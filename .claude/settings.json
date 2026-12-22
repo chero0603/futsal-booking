@@ -1,0 +1,193 @@
+{
+  "enabledPlugins": {
+    "pr-review-toolkit@claude-plugins-official": false,
+    "code-review@claude-plugins-official": false
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.config/member-auth/**)",
+      "Read(/.dev.vars)",
+      "Read(/.dev.vars.*)",
+      "Read(/.env)",
+      "Read(/.env.*)",
+      "Read(/.envrc)",
+      "Bash(npm run dev)",
+      "Bash(npm run dev *)",
+      "Bash(npm run dev:nodocker*)",
+      "Bash(node scripts/dev.mjs*)",
+      "Bash(wrangler dev*)",
+      "Bash(npm run deploy*)",
+      "Bash(wrangler deploy*)",
+      "Bash(wrangler secret*)",
+      "Bash(wrangler login*)",
+      "Bash(wrangler auth*)",
+      "Bash(wrangler versions*)",
+      "Bash(wrangler delete*)",
+      "Bash(wrangler rollback*)",
+      "Bash(wrangler triggers*)",
+      "Bash(wrangler preview*)",
+      "Bash(wrangler tail*)",
+      "Bash(wrangler d1 delete*)",
+      "Bash(wrangler d1 time-travel*)",
+      "Bash(wrangler r2 bucket*)",
+      "Bash(wrangler --remote*)",
+      "Bash(wrangler * --remote*)",
+      "Bash(wrangler2)",
+      "Bash(wrangler2 *)",
+      "Bash(cf)",
+      "Bash(cf *)",
+      "mcp__plugin_cloudflare_cloudflare__*",
+      "Bash(git commit -n*)",
+      "Bash(git commit --no-verify*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git reset --hard*)",
+      "Bash(git reset * --hard*)",
+      "Bash(git clean*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout * -- *)",
+      "Bash(git checkout .)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(gh repo delete*)",
+      "Bash(gh repo edit*)"
+    ],
+    "ask": [
+      "Bash(npm install*)",
+      "Bash(npm* install)",
+      "Bash(npm* install *)",
+      "Bash(npm* add)",
+      "Bash(npm* add *)",
+      "Bash(npm* i)",
+      "Bash(npm* i *)",
+      "Bash(npm* uninstall)",
+      "Bash(npm* uninstall *)",
+      "Bash(npm* un)",
+      "Bash(npm* un *)",
+      "Bash(npm* unlink)",
+      "Bash(npm* unlink *)",
+      "Bash(npm* remove)",
+      "Bash(npm* remove *)",
+      "Bash(npm* rm)",
+      "Bash(npm* rm *)",
+      "Bash(npm* update)",
+      "Bash(npm* update *)",
+      "Bash(npm* up)",
+      "Bash(npm* up *)",
+      "Bash(npm* upgrade)",
+      "Bash(npm* upgrade *)",
+      "Bash(npm audit fix)",
+      "Bash(npm audit fix *)",
+      "Bash(npm audit -* fix)",
+      "Bash(npm audit -* fix *)",
+      "Bash(npm dedupe)",
+      "Bash(npm dedupe *)",
+      "Bash(npm ddp)",
+      "Bash(npm ddp *)",
+      "Bash(npm link)",
+      "Bash(npm link *)",
+      "Bash(npm ln)",
+      "Bash(npm ln *)",
+      "Bash(npm it)",
+      "Bash(npm it *)",
+      "Bash(npm pkg fix)",
+      "Bash(npm pkg fix *)",
+      "Bash(npm prune)",
+      "Bash(npm prune *)",
+      "Bash(npm approve-scripts)",
+      "Bash(npm approve-scripts *)",
+      "Bash(npm pkg set *)",
+      "Bash(npm pkg delete *)",
+      "Bash(npm pkg -* set *)",
+      "Bash(npm pkg -* delete *)",
+      "Bash(npm pkg -* fix)",
+      "Bash(npm pkg -* fix *)",
+      "Bash(npm -* audit fix)",
+      "Bash(npm -* audit fix *)",
+      "Bash(npm -* audit -* fix)",
+      "Bash(npm -* audit -* fix *)",
+      "Bash(npm -* dedupe)",
+      "Bash(npm -* dedupe *)",
+      "Bash(npm -* ddp)",
+      "Bash(npm -* ddp *)",
+      "Bash(npm -* link)",
+      "Bash(npm -* link *)",
+      "Bash(npm -* ln)",
+      "Bash(npm -* ln *)",
+      "Bash(npm -* it)",
+      "Bash(npm -* it *)",
+      "Bash(npm -* pkg fix)",
+      "Bash(npm -* pkg fix *)",
+      "Bash(npm -* prune)",
+      "Bash(npm -* prune *)",
+      "Bash(npm -* approve-scripts)",
+      "Bash(npm -* approve-scripts *)",
+      "Bash(npm -* install-scripts)",
+      "Bash(npm -* install-scripts *)",
+      "Bash(npm -* install-test)",
+      "Bash(npm -* install-test *)",
+      "Bash(npm -* pkg set *)",
+      "Bash(npm -* pkg delete *)",
+      "Bash(npm -* pkg -* set *)",
+      "Bash(npm -* pkg -* delete *)",
+      "Bash(npm -* pkg -* fix)",
+      "Bash(npm -* pkg -* fix *)",
+      "Edit(/package.json)",
+      "Edit(/package-lock.json)"
+    ]
+  },
+  "statusLine": { "type": "command", "command": "node \"$(git rev-parse --show-toplevel)/.claude/statusline.mjs\"" },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|mcp__.*github.*",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/merge-gate.mjs\"", "timeout": 30 }
+        ]
+      },
+      {
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/private-files.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/ja-reminder.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/ja-reminder.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-check.mjs\"",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

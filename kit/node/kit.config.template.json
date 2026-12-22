@@ -1,0 +1,61 @@
+{
+  "commands": {
+    "ciInstall": "npm ci",
+    "decisions": "node kit/analyze-mutation.mjs --all",
+    "install": "node kit/npm-install.mjs",
+    "check": "npm run -s check",
+    "test": "npm test",
+    "secrets": "npm run -s check:secrets"
+  },
+  "dependencyFiles": ["package.json", "package-lock.json"],
+  "nodeVersionFile": ".nvmrc",
+  "securityReviewPaths": [
+    "AGENTS.md",
+    ".agents/",
+    ".claude/",
+    ".codex/",
+    ".githooks/",
+    "kit/",
+    "kit.config.json",
+    "package.json",
+    "package-lock.json",
+    ".npmrc",
+    ".nvmrc",
+    "tsconfig.json",
+    ".oxlintrc.json",
+    "biome.json"
+  ],
+  "docs": {
+    "rules": "",
+    "shared": ["docs"]
+  },
+  "mutation": {
+    "paths": ["src/"],
+    "extensions": [".ts"],
+    "command": "node kit/node/mutate.mjs"
+  },
+  "regressionTests": [
+    {
+      "paths": ["test/"],
+      "extensions": [".test.ts"],
+      "command": "node --test"
+    }
+  ],
+  "bypass": {
+    "extensions": [".ts", ".js", ".mjs", ".cjs"],
+    "patterns": [
+      {
+        "pattern": "\\b(?:oxlint|eslint)-(?:disable|enable)\\b",
+        "why": "lint の抑止コメント"
+      },
+      {
+        "pattern": "\\bbiome-ignore\\b",
+        "why": "整形の抑止コメント"
+      },
+      {
+        "pattern": "@ts-(?:ignore|expect-error|nocheck)\\b",
+        "why": "型検査の抑止コメント"
+      }
+    ]
+  }
+}

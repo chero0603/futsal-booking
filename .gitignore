@@ -1,0 +1,16 @@
+node_modules/
+.wrangler/
+dist/
+*.log
+.DS_Store
+
+# 秘密の値を入れるファイル。見本は、この名前の外の dev.vars.example に置く（docs/setup.md「秘密の値の置き場所」）
+.dev.vars*
+.env*
+
+# Claude Code の個人設定
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Claude Code が作る作業者の worktree（中は別の作業ツリーなので、取り込まず、検査の対象にもしない）
+.claude/worktrees/

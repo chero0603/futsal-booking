@@ -1,0 +1,90 @@
+name: ci
+run-name: ci ${{ github.event_name }} ${{ github.event.pull_request.number || github.sha }} ${{ github.base_ref || github.ref_name }}
+
+# PR と 既定ブランチの検査は kit/merge.mjs で照合する。必須ステップ名を変更するときは判定とテストも変更する。
+on:
+  pull_request:
+    branches: [main, master]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch) ||
+      (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # origin/<既定> との差分を見る検査のために、既定ブランチの履歴も取ってくる（最初の本番デプロイのあとに戻す、当て済みのマイグレーションの検査。docs/production.md）
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set origin HEAD
+        shell: bash
+        env:
+          PRIMARY: ${{ github.event.repository.default_branch }}
+        run: git remote set-head origin "$PRIMARY"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install dependencies
+        run: node kit/run.mjs ciInstall
+      # 整形・lint・型・迂回・文書・未使用・単体テスト
+      - name: Check code and tests
+        run: node kit/run.mjs check
+      - name: Check secrets
+        run: node kit/run.mjs secrets
+  decisions:
+    if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+      - run: node kit/run.mjs ciInstall
+      - name: Measure decisions
+        run: node kit/run.mjs decisions
+        timeout-minutes: 2
+  audit:
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set origin HEAD
+        shell: bash
+        env:
+          PRIMARY: ${{ github.event.repository.default_branch }}
+        run: git remote set-head origin "$PRIMARY"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+      - name: Verify merge evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: node kit/merge.mjs --audit "$BEFORE" "$GITHUB_SHA"

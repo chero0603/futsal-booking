@@ -1,0 +1,1090 @@
+[
+  {
+    "file": "src/domain/email.ts",
+    "code": "const graphemes = new Intl.Segmenter(\"ja\", { granularity: \"grapheme\" });",
+    "nth": "1/1",
+    "at": 44,
+    "change": "{ granularity: \"grapheme\" } → {}",
+    "reason": "Intl.Segmenter の granularity の既定は grapheme なので、書かなくても同じ区切り方になる"
+  },
+  {
+    "file": "src/domain/email.ts",
+    "code": "const [local = \"\", domain = \"\"] = email.split(\"@\");",
+    "nth": "1/1",
+    "at": 16,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "split は必ず 1 つ以上の要素を返すので、local の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "src/domain/fields.ts",
+    "code": "const normalizeCode = (value: unknown) => text(value).normalize(\"NFKC\").replace(/\\s+/g, \"\");",
+    "nth": "1/1",
+    "at": 81,
+    "change": "/\\s+/g → /\\s/g",
+    "reason": "一致した空白をすべて空文字にするので、まとめて消しても 1 つずつ消しても同じ"
+  },
+  {
+    "file": "src/domain/member.ts",
+    "code": "fieldError(\"name\", \"\", value) === null ? normalizeField(\"name\", value) : null;",
+    "nth": "1/1",
+    "at": 20,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "誤りの文は null かどうかだけを見て捨てるので、欄の名前は何でもよい"
+  },
+  {
+    "file": "src/domain/member.ts",
+    "code": "return labels.length > 1 ? `${labels.join(\"、\")} のどれか` : (labels[0] ?? \"\");",
+    "nth": "1/1",
+    "at": 71,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "otherLoginLabels はいつも「顔・指紋」を含むので、labels[0] の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "src/domain/seal.ts",
+    "code": "false,",
+    "nth": "1/1",
+    "at": 1,
+    "change": "false → true",
+    "reason": "作った鍵はこのファイルの関数の外に出ないので、書き出せるかは結果に表れない（書き出せない方にしておく）"
+  },
+  {
+    "file": "src/domain/base64url.ts",
+    "code": ".replace(/=+$/, \"\");",
+    "nth": "1/1",
+    "at": 10,
+    "change": "/=+$/ → /=+/",
+    "reason": "base64 の = は末尾にしか出ないので、$ が無くても同じところを消す"
+  },
+  {
+    "file": "src/domain/seal.ts",
+    "code": "if (bytes.length <= IV_BYTES) return null;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "bytes.length <= IV_BYTES → false",
+    "reason": "短すぎる値は、この行が無くても復号が失敗し、catch で同じ null になる"
+  },
+  {
+    "file": "src/domain/seal.ts",
+    "code": "if (bytes.length <= IV_BYTES) return null;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "bytes.length <= IV_BYTES → bytes.length < IV_BYTES",
+    "reason": "ちょうど IV だけの値は、次の復号が認証タグが無くて失敗し、catch で同じ null になる"
+  },
+  {
+    "file": "src/domain/signup.ts",
+    "code": "const familyName = providerId.data === \"google\" ? cleanName(v.profile[\"family_name\"]) : null;",
+    "nth": "1/1",
+    "at": 20,
+    "change": "providerId.data === \"google\" → true",
+    "reason": "下書きは姓と名の両方がそろったときだけ作る。LINE では名が null のままなので、姓だけ読んでも結果は同じ"
+  },
+  {
+    "file": "src/domain/signup.ts",
+    "code": "const givenName = providerId.data === \"google\" ? cleanName(v.profile[\"given_name\"]) : null;",
+    "nth": "1/1",
+    "at": 19,
+    "change": "providerId.data === \"google\" → true",
+    "reason": "下書きは姓と名の両方がそろったときだけ作る。LINE では姓が null のままなので、名だけ読んでも結果は同じ"
+  },
+  {
+    "file": "src/domain/signup.ts",
+    "code": "at !== undefined && now - at <= CODE_REUSE_MS ? at : undefined;",
+    "nth": "1/1",
+    "at": 1,
+    "change": "at !== undefined → true",
+    "reason": "at が undefined なら now - at は NaN で、比較が false になり、同じ undefined を返す"
+  },
+  {
+    "file": "src/domain/throttle.ts",
+    "code": "const gaps = limit.minGapSec ?? [];",
+    "nth": "1/1",
+    "at": 33,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "文字列に 1000 を掛けた NaN は偽とみなされ、間隔の判定（judge の gap &&）に入らないので、間隔を決めていないのと同じ"
+  },
+  {
+    "file": "src/domain/throttle.ts",
+    "code": "const [head = \"\", tail, extra] = ip.split(\"::\");",
+    "nth": "1/1",
+    "at": 15,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "split は必ず 1 つ以上の要素を返すので、head の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "src/domain/throttle.ts",
+    "code": "if (!/^[0-9a-f:]+$/i.test(ip) || !ip.includes(\":\")) return null;",
+    "nth": "1/1",
+    "at": 47,
+    "change": "\":\" → \"\"",
+    "reason": ": が無い値は、まとまりが 1 つで省略も無いので、次の数の検査で同じ null になる"
+  },
+  {
+    "file": "src/domain/throttle.ts",
+    "code": "const groups = [...left, ...Array<string>(tail === undefined ? 0 : missing).fill(\"0\"), ...right];",
+    "nth": "1/1",
+    "at": 43,
+    "change": "tail === undefined → false",
+    "reason": "省略（::）が無ければ、前の行の検査で missing は必ず 0 なので、0 と書いても missing と書いても同じ"
+  },
+  {
+    "file": "kit/attention.ts",
+    "code": "if (json === null) return null;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "json === null → false",
+    "reason": "JSON.parse(null) は null を返すので、この行が無くても、次の配列かの検査で同じく読めなかったことになる"
+  },
+  {
+    "file": "kit/attention.ts",
+    "code": "} catch {",
+    "nth": "1/1",
+    "at": 9,
+    "change": "{ return null; } → {}",
+    "reason": "JSON として読めなければ undefined が返るが、次の配列かの検査で、null と同じく読めなかったことになる"
+  },
+  {
+    "file": "kit/attention.ts",
+    "code": "if (!isRecord(pr) || typeof pr[\"number\"] !== \"number\" || !Number.isInteger(pr[\"number\"])) return null;",
+    "nth": "1/1",
+    "at": 22,
+    "change": "typeof pr[\"number\"] !== \"number\" → false",
+    "reason": "数でない値は、後ろの Number.isInteger でも false になる（型を絞るために書いている）"
+  },
+  {
+    "file": "kit/attention.ts",
+    "code": "if (run === undefined) return \"\";",
+    "nth": "1/1",
+    "at": 31,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "run が無いときの値は、\"failure\" でも null でもなければ何でも同じ扱い（失敗とも、読めなかったともみなさない）"
+  },
+  {
+    "file": "kit/config.ts",
+    "code": "const isNumber = (v: unknown): v is number => typeof v === \"number\" && Number.isInteger(v) && v > 0;",
+    "nth": "1/1",
+    "at": 47,
+    "change": "typeof v === \"number\" → true",
+    "reason": "数でない値は、後ろの Number.isInteger でも false になる（型を絞るために書いている）"
+  },
+  {
+    "file": "kit/config.ts",
+    "code": "} catch {",
+    "nth": "1/1",
+    "at": 9,
+    "change": "{ return false; } → {}",
+    "reason": "正規表現として読めなければ undefined が返るが、呼び出し元は真偽だけを見るので false と同じ"
+  },
+  {
+    "file": "kit/config.ts",
+    "code": "return pattern && why ? { pattern, why } : undefined;",
+    "nth": "1/1",
+    "at": 8,
+    "change": "pattern && why → true",
+    "reason": "pattern か why が欠けていれば、どちらの値でも problems に入って、patterns を使う前に返る"
+  },
+  {
+    "file": "kit/config.ts",
+    "code": "return pattern && why ? { pattern, why } : undefined;",
+    "nth": "1/1",
+    "at": 8,
+    "change": "pattern && why → pattern || why",
+    "reason": "pattern か why が欠けていれば、どちらの値でも problems に入って、patterns を使う前に返る"
+  },
+  {
+    "file": "kit/config.ts",
+    "code": "if (v === undefined) throw new Error(\"kit.config.json の確かめに漏れがあります\");",
+    "nth": "1/1",
+    "at": 5,
+    "change": "v === undefined → false",
+    "reason": "problems が空のときだけ通り、そのときは undefined が残っていない（確かめの漏れに気づくための守り）"
+  },
+  {
+    "file": "kit/config.ts",
+    "code": "if (v === undefined) throw new Error(\"kit.config.json の確かめに漏れがあります\");",
+    "nth": "1/1",
+    "at": 38,
+    "change": "\"kit.config.json の確かめに漏れがあります\" → \"\"",
+    "reason": "problems が空のときだけ通り、そのときは undefined が残っていないので、この文は出ない"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "files: isTexts(files) ? files : [],",
+    "nth": "1/1",
+    "at": 33,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "files の形が違えば problems に入り、manifest（この値）を返さない"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "description: isText(description) ? description : \"\",",
+    "nth": "1/1",
+    "at": 50,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "description の形が違えば problems に入り、manifest（この値）を返さない"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "const line = /^projects:.*$/m.exec(text)?.[0];",
+    "nth": "1/1",
+    "at": 14,
+    "change": "/^projects:.*$/m → /^projects:.*/m",
+    "reason": ". は改行に当たらないので、$ が無くても同じく行の終わりまで読む"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "const [, owner, number] = /^projects: \\[\"([A-Za-z0-9-]+)\\/([1-9][0-9]*)\"\\]\\s*$/.exec(line) ?? [];",
+    "nth": "1/1",
+    "at": 95,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "形が違うときの既定値。使うのは 2 番目からの要素で、要素が 1 つでも owner は undefined のまま"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "const [first = \"\", ...rest] = text.split(\"\\n\");",
+    "nth": "1/1",
+    "at": 16,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "split は必ず 1 つ以上の要素を返すので、first の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "return { version, commit, presets: line.slice(\"presets:\".length).split(/\\s+/).filter(Boolean) };",
+    "nth": "1/1",
+    "at": 72,
+    "change": "/\\s+/ → /\\s/",
+    "reason": "空の要素は後ろの filter(Boolean) で消えるので、空白を 1 つずつ区切っても同じ"
+  },
+  {
+    "file": "kit/export.ts",
+    "code": "return isText(matcher) ? matcher : \"\";",
+    "nth": "1/1",
+    "at": 36,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "比べる両方に同じ既定値が入るので、matcher の無いもの同士が等しいことは変わらない（変異の文字列を matcher に書いた設定は無い）"
+  },
+  {
+    "file": "kit/gate.ts",
+    "code": "].map((m) => `${(m[1] ?? m[2] ?? repo).toLowerCase()}#${m[3] ?? \"\"}`);",
+    "nth": "1/1",
+    "at": 65,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "正規表現に当たれば 3 番目の組（番号）は必ずあるので、既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "kit/metrics.ts",
+    "code": "return sorted.length % 2 === 0 && lower !== undefined ? (lower + upper) / 2 : upper;",
+    "nth": "1/1",
+    "at": 35,
+    "change": "lower !== undefined → true",
+    "reason": "要素の数が偶数で upper があれば、その 1 つ前も必ずある（型のために書いている）"
+  },
+  {
+    "file": "kit/metrics.ts",
+    "code": "return comments.some((body) => Number(ROUND.exec(body.split(/\\r?\\n/, 1)[0] ?? \"\")?.[1]) >= 2);",
+    "nth": "1/1",
+    "at": 79,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "split は必ず 1 つ以上の要素を返すので、見出しの既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "kit/metrics.ts",
+    "code": "const events = isRecord(root[\"hooks\"]) ? Object.values(root[\"hooks\"]) : [];",
+    "nth": "1/1",
+    "at": 73,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "hooks が無いときの既定値。変異で入る文字列はフックのまとまりではないので、次の行で飛ばされ、数は 0 のまま"
+  },
+  {
+    "file": "kit/metrics.ts",
+    "code": ".flatMap((groups) => (isList(groups) ? groups : []))",
+    "nth": "1/1",
+    "at": 49,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "まとまりの一覧でないときの既定値。変異で入る文字列はフックを持たないので、数は 0 のまま"
+  },
+  {
+    "file": "kit/project.ts",
+    "code": "const i = PRIORITY.indexOf(priority ?? \"\");",
+    "nth": "1/1",
+    "at": 40,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "priority が無いときの既定値は、PRIORITY に無い文字列なら何でも同じ（最後に並ぶ）"
+  },
+  {
+    "file": "kit/worktree.ts",
+    "code": "const first = porcelain.split(\"\\n\")[0] ?? \"\";",
+    "nth": "1/1",
+    "at": 43,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "split は必ず 1 つ以上の要素を返すので、first の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "src/infra/auth.ts",
+    "code": "telemetry: { enabled: false },",
+    "nth": "1/1",
+    "at": 12,
+    "change": "{ enabled: false } → {}",
+    "reason": "enabled を省いたときの Better Auth の既定も false で、振る舞いは同じ。既定が変わっても送らないよう、明示している"
+  },
+  {
+    "file": "src/infra/auth.ts",
+    "code": "telemetry: { enabled: false },",
+    "nth": "1/1",
+    "at": 23,
+    "change": "false → true",
+    "reason": "送り先（環境変数 BETTER_AUTH_TELEMETRY_ENDPOINT）を置いていないので、true でも Better Auth は何も送らない。送らない意思を明示している"
+  },
+  {
+    "file": "src/infra/auth.ts",
+    "code": "trustedOrigins: [new URL(config.baseUrl).origin],",
+    "nth": "1/1",
+    "at": 17,
+    "change": "[new URL(config.baseUrl).origin] → []",
+    "reason": "Better Auth は baseURL の Origin をいつも信頼するので、空でも同じ。信頼する範囲を読み手に分かるよう、明示している"
+  },
+  {
+    "file": "src/infra/auth.ts",
+    "code": "if (verdict && source.method === \"oauth\" && source.oauth) {",
+    "nth": "1/1",
+    "at": 16,
+    "change": "source.method === \"oauth\" → true",
+    "reason": "source.oauth があるのは method が oauth のときだけ（Better Auth の型と assertValidUserInfoSource）なので、後ろの source.oauth の条件だけで決まる"
+  },
+  {
+    "file": "src/infra/auth.ts",
+    "code": "const sending: Promise<void>[] = [];",
+    "nth": "1/1",
+    "at": 34,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "sendCode は始めに空にしてから使うので、最初の中身は使われない"
+  },
+  {
+    "file": "src/infra/auth.ts",
+    "code": "} catch {",
+    "nth": "2/2",
+    "at": 9,
+    "change": "{ return null; } → {}",
+    "reason": "呼び出し側は ?? と真偽でだけ見るので、undefined でも null でも、地域の行を出さない"
+  },
+  {
+    "file": "src/infra/db/credentials.ts",
+    "code": "(",
+    "nth": "1/1",
+    "at": 1,
+    "change": "( await one( db.prepare('SELECT COUNT(*) AS \"n\" FROM \"passkey\" WHERE \"userId\" = ?').bind(userId), z.object({ n: z.number() }), ) )?.n → (await one(db.prepare('SELECT COUNT(*) AS \"n\" FROM \"passkey\" WHERE \"userId\" = ?').bind(userId), z.object({ n: z.number() }))).n",
+    "reason": "COUNT(*) はいつも 1 行を返すので、one が null を返すことはない（型のための ?.）"
+  },
+  {
+    "file": "src/infra/db/devices.ts",
+    "code": "(",
+    "nth": "2/2",
+    "at": 1,
+    "change": "( await one( db.prepare('SELECT COUNT(*) AS \"n\" FROM \"knownDevice\" WHERE \"userId\" = ?').bind(userId), z.object({ n: z.number() }), ) )?.n → (await one(db.prepare('SELECT COUNT(*) AS \"n\" FROM \"knownDevice\" WHERE \"userId\" = ?').bind(userId), z.object({ n: z.number() }))).n",
+    "reason": "COUNT(*) はいつも 1 行を返すので、one が null を返すことはない（型のための ?.）"
+  },
+  {
+    "file": "src/infra/db/signups.ts",
+    "code": "if (taken?.meta.changes) return \"done\";",
+    "nth": "1/1",
+    "at": 5,
+    "change": "taken?.meta → taken.meta",
+    "reason": "batch は渡した文と同じ数の結果を返すので、無いことはない（型のための ?.）"
+  },
+  {
+    "file": "src/infra/db/signups.ts",
+    "code": "return busy?.results.length ? \"busy\" : \"gone\";",
+    "nth": "1/1",
+    "at": 8,
+    "change": "busy?.results → busy.results",
+    "reason": "batch は渡した文と同じ数の結果を返すので、無いことはない（型のための ?.）"
+  },
+  {
+    "file": "src/infra/db/throttle.ts",
+    "code": "const gapsMs = (limit: Limit): number[] => (limit.minGapSec ?? []).map((sec) => sec * 1000);",
+    "nth": "1/1",
+    "at": 64,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "文字列に 1000 を掛けた NaN が JSON の null になり、SQL の「間隔 > 0」が成り立たないので、間隔を決めていないのと同じ"
+  },
+  {
+    "file": "src/infra/db/throttle.ts",
+    "code": "const rows = z.array(keyedRow).parse(before?.results ?? []);",
+    "nth": "1/1",
+    "at": 38,
+    "change": "before?.results → before.results",
+    "reason": "batch は渡した文と同じ数の結果を返すので、無いことはない（型のための ?.）"
+  },
+  {
+    "file": "src/infra/db/throttle.ts",
+    "code": "const rows = z.array(keyedRow).parse(before?.results ?? []);",
+    "nth": "1/1",
+    "at": 57,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "batch は渡した文と同じ数の結果を返すので、?? の右は使われない（型のため）"
+  },
+  {
+    "file": "src/infra/db/users.ts",
+    "code": ".bind(phone, userId ?? \"\")",
+    "nth": "1/1",
+    "at": 24,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "会員の id と一致しなければよい値で、空でもこの文字列でも、誰も除かない"
+  },
+  {
+    "file": "src/infra/db/users.ts",
+    "code": ".bind(email, userId ?? \"\")",
+    "nth": "1/1",
+    "at": 24,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "会員の id と一致しなければよい値で、空でもこの文字列でも、誰も除かない"
+  },
+  {
+    "file": "src/infra/mail.ts",
+    "code": "service: \"ses\",",
+    "nth": "1/1",
+    "at": 10,
+    "change": "\"ses\" → \"\"",
+    "reason": "空なら aws4fetch が送り先のホスト名（email.…）から ses と判断するので、署名は同じ。テストが署名の中の ses を確かめている"
+  },
+  {
+    "file": "src/infra/mail.ts",
+    "code": "method: \"POST\",",
+    "nth": "2/2",
+    "at": 9,
+    "change": "\"POST\" → \"\"",
+    "reason": "本文があれば aws4fetch が POST にするので同じ。テストが POST で送ることを確かめている"
+  },
+  {
+    "file": "src/infra/mail.ts",
+    "code": "const body = sesErrorBody.safeParse(await res.json().catch(() => null));",
+    "nth": "1/1",
+    "at": 60,
+    "change": "() => null → () => undefined",
+    "reason": "JSON でない本文を null と undefined のどちらにしても、次の safeParse が失敗して、同じに扱う"
+  },
+  {
+    "file": "src/infra/mail.ts",
+    "code": "res.headers.get(\"x-amzn-errortype\")?.split(\",\", 1)[0]?.trim() ||",
+    "nth": "1/1",
+    "at": 1,
+    "change": "res.headers.get(\"x-amzn-errortype\")?.split(\",\", 1)[0]?.trim → res.headers.get(\"x-amzn-errortype\")?.split(\",\", 1)[0].trim",
+    "reason": "split は必ず 1 つ以上を返すので、[0] が無いことはない（型のための ?.）"
+  },
+  {
+    "file": "src/infra/mail.ts",
+    "code": "const beforeColon = raw?.split(\":\", 1)[0] ?? \"\";",
+    "nth": "1/1",
+    "at": 46,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "この文字列は空白と記号を含むので、次の形の検査で落ち、空のときと同じ「種類は不明」になる"
+  },
+  {
+    "file": "src/infra/schema.ts",
+    "code": "id: \"app-tables\",",
+    "nth": "1/1",
+    "at": 5,
+    "change": "\"app-tables\" → \"\"",
+    "reason": "プラグインの名前で、どこからも読まない。表の定義は schema だけで決まる"
+  },
+  {
+    "file": "src/infra/schema.ts",
+    "code": "type: \"string\",",
+    "nth": "1/3",
+    "at": 7,
+    "change": "\"string\" → \"\"",
+    "reason": "参照（references）のある列は、Better Auth が参照先の id から型を決めるので、作る表は同じ"
+  },
+  {
+    "file": "src/infra/schema.ts",
+    "code": "type: \"string\",",
+    "nth": "2/3",
+    "at": 7,
+    "change": "\"string\" → \"\"",
+    "reason": "参照（references）のある列は、Better Auth が参照先の id から型を決めるので、作る表は同じ"
+  },
+  {
+    "file": "src/infra/schema.ts",
+    "code": "type: \"string\",",
+    "nth": "3/3",
+    "at": 7,
+    "change": "\"string\" → \"\"",
+    "reason": "参照（references）のある列は、Better Auth が参照先の id から型を決めるので、作る表は同じ"
+  },
+  {
+    "file": "src/infra/schema.ts",
+    "code": "references: { model: \"user\", field: \"id\", onDelete: \"cascade\" },",
+    "nth": "1/1",
+    "at": 53,
+    "change": "\"cascade\" → \"\"",
+    "reason": "省いたとき（空を含む）の Better Auth の既定も cascade で、作る表は同じ。会員と一緒に消すことを明示している"
+  },
+  {
+    "file": "src/infra/signup-completion.ts",
+    "code": "id: \"signup-completion\",",
+    "nth": "1/1",
+    "at": 5,
+    "change": "\"signup-completion\" → \"\"",
+    "reason": "プラグインの名前で、どこからも読まない。API は endpoints だけで決まる"
+  },
+  {
+    "file": "src/infra/signup-completion.ts",
+    "code": "{ method: \"POST\", body, metadata: { SERVER_ONLY: true } },",
+    "nth": "1/1",
+    "at": 11,
+    "change": "\"POST\" → \"\"",
+    "reason": "サーバーの中から関数として呼ぶだけ（SERVER_ONLY）で、HTTP のメソッドは使われない"
+  },
+  {
+    "file": "src/infra/smtp.ts",
+    "code": "new SmtpFailure(`SMTP の送信に失敗しました（${detail}）`, cause === undefined ? undefined : { cause });",
+    "nth": "1/1",
+    "at": 47,
+    "change": "cause === undefined → false",
+    "reason": "cause の項目が undefined で残るかどうかだけの違いで、誤りの文と、読んだ値は同じ"
+  },
+  {
+    "file": "src/infra/smtp.ts",
+    "code": "const enhanced = (reply.lines[0] ?? \"\").match(/^([245]\\.[0-9]{1,3}\\.[0-9]{1,3})(?: |$)/)?.[1];",
+    "nth": "1/1",
+    "at": 37,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "応答は必ず 1 行以上あるので、?? の右は使われない（型のため）"
+  },
+  {
+    "file": "src/infra/smtp.ts",
+    "code": "`Date: ${new Date().toUTCString().replace(/GMT$/, \"+0000\")}`,",
+    "nth": "1/1",
+    "at": 43,
+    "change": "/GMT$/ → /GMT/",
+    "reason": "toUTCString の結果で GMT が出るのは末尾だけなので、$ が無くても同じところに当たる"
+  },
+  {
+    "file": "src/infra/smtp.ts",
+    "code": "lines.push(m[3] ?? \"\");",
+    "nth": "1/1",
+    "at": 20,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "(.*) の組は空でも必ず当たるので、?? の右は使われない（型のため）"
+  },
+  {
+    "file": "src/infra/smtp.ts",
+    "code": "signal.addEventListener(\"abort\", () => reject(failure(`${state.stage}: 時間切れ`, signal.reason)), { once: true });",
+    "nth": "1/1",
+    "at": 96,
+    "change": "{ once: true } → {}",
+    "reason": "abort の出来事は 1 つの signal で 1 回しか起きないので、once が無くても同じ"
+  },
+  {
+    "file": "src/infra/smtp.ts",
+    "code": "signal.addEventListener(\"abort\", () => reject(failure(`${state.stage}: 時間切れ`, signal.reason)), { once: true });",
+    "nth": "1/1",
+    "at": 104,
+    "change": "true → false",
+    "reason": "abort の出来事は 1 つの signal で 1 回しか起きないので、once が無くても同じ"
+  },
+  {
+    "file": "src/infra/social-signup.ts",
+    "code": "if (!provider || !v.oauth.profile) return;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "!provider || !v.oauth.profile → false",
+    "reason": "コールバックの処理中の provider と、OAuth の profile は必ずある（Better Auth のコールバック）。型のための確かめ"
+  },
+  {
+    "file": "src/infra/social-signup.ts",
+    "code": "if (!provider || !v.oauth.profile) return;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "!provider || !v.oauth.profile → !provider && !v.oauth.profile",
+    "reason": "コールバックの処理中の provider と、OAuth の profile は必ずある（Better Auth のコールバック）。型のための確かめ"
+  },
+  {
+    "file": "src/infra/social-signup.ts",
+    "code": "email: typeof v.user.email === \"string\" ? v.user.email : \"\",",
+    "nth": "1/1",
+    "at": 8,
+    "change": "typeof v.user.email === \"string\" → true",
+    "reason": "メールアドレスの無い人は、ここより前に Better Auth が email_not_found で断るので、文字列でないことはない（型のための確かめ）"
+  },
+  {
+    "file": "src/infra/social-signup.ts",
+    "code": "email: typeof v.user.email === \"string\" ? v.user.email : \"\",",
+    "nth": "1/1",
+    "at": 58,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "メールアドレスの無い人は、ここより前に Better Auth が email_not_found で断るので、: の右は使われない（型のため）"
+  },
+  {
+    "file": "src/infra/social-signup.ts",
+    "code": "if (!started) return;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "!started → false",
+    "reason": "null になるのは識別子が空のときだけで、その前に Better Auth が OAUTH_ACCOUNT_SUBJECT_INVALID で断る（空の sub で確かめた）。型のための確かめ"
+  },
+  {
+    "file": "src/infra/turnstile.ts",
+    "code": "const parsed = siteverifyBody.safeParse(await res.json().catch(() => null));",
+    "nth": "1/1",
+    "at": 64,
+    "change": "() => null → () => undefined",
+    "reason": "JSON でない本文を null と undefined のどちらにしても、次の safeParse が失敗して、同じに扱う"
+  },
+  {
+    "file": "src/app.ts",
+    "code": "site.route(\"/\", feature);",
+    "nth": "1/1",
+    "at": 12,
+    "change": "\"/\" → \"\"",
+    "reason": "Hono の route は mergePath で根のパスに足す。根 / に / を足しても \"\" を足しても / になるので、同じパスに登録される"
+  },
+  {
+    "file": "src/app.ts",
+    "code": "app.route(\"/\", site);",
+    "nth": "1/1",
+    "at": 11,
+    "change": "\"/\" → \"\"",
+    "reason": "Hono の route は mergePath で根のパスに足す。根 / に / を足しても \"\" を足しても / になるので、同じパスに登録される"
+  },
+  {
+    "file": "src/app.ts",
+    "code": "if (/^(text\\/html|application\\/json)/.test(c.res.headers.get(\"content-type\") ?? \"\"))",
+    "nth": "1/1",
+    "at": 5,
+    "change": "/^(text\\/html|application\\/json)/ → /(text\\/html|application\\/json)/",
+    "reason": "このアプリの画面・配信するファイル（text/css・text/javascript）と Better Auth の応答（application/json）の Content-Type は、どれも text/html・application/json を途中に含まないので、先頭に限っても限らなくても同じ応答に no-store を付ける"
+  },
+  {
+    "file": "src/app.ts",
+    "code": "if (/^(text\\/html|application\\/json)/.test(c.res.headers.get(\"content-type\") ?? \"\"))",
+    "nth": "1/1",
+    "at": 81,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "Content-Type が無いときに比べる文字列で、空でも Stryker was here! でも、text/html・application/json で始まらないので、どちらも no-store を付けない"
+  },
+  {
+    "file": "src/app.ts",
+    "code": "site.route(\"/\", assets);",
+    "nth": "1/1",
+    "at": 12,
+    "change": "\"/\" → \"\"",
+    "reason": "Hono の route は mergePath で根のパスに足す。根 / に / を足しても \"\" を足しても / になるので、同じパスに登録される"
+  },
+  {
+    "file": "src/config.ts",
+    "code": "s && (/^https:\\/\\/[^\\s/]+\\S*$/.test(s) || /^mailto:[^\\s@]+@[^\\s@]+$/.test(s)) ? s : undefined;",
+    "nth": "1/1",
+    "at": 7,
+    "change": "/^https:\\/\\/[^\\s/]+\\S*$/ → /^https:\\/\\/[^\\s/]\\S*$/",
+    "reason": "[^\\s/]+\\S* と [^\\s/]\\S* は、どちらも「空白でも / でもない 1 文字と、続く空白でない文字の並び」で、受け付ける文字列が同じ"
+  },
+  {
+    "file": "src/config.ts",
+    "code": "const port = /^[0-9]{1,5}$/.test(portText ?? \"\") ? Number(portText) : 0;",
+    "nth": "1/1",
+    "at": 46,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "SMTP_PORT が無いときに数字の形かを見る文字列で、空でも Stryker was here! でも数字の形でないので、どちらもポート 0（使わない）になる"
+  },
+  {
+    "file": "src/config.ts",
+    "code": "const keys = [...new Set(parsed.error.issues.map((i) => i.path.join(\".\")))].join(\", \");",
+    "nth": "1/1",
+    "at": 69,
+    "change": "\".\" → \"\"",
+    "reason": "環境変数の検査は入れ子の無い 1 段の object なので、誤りの path は項目名の 1 要素だけで、つなぐ文字は出てこない"
+  },
+  {
+    "file": "src/dev-origin.ts",
+    "code": "const isLoopbackHost = (hostname: string) => hostname === \"localhost\" || /^127(\\.\\d{1,3}){3}$/.test(hostname);",
+    "nth": "1/1",
+    "at": 74,
+    "change": "/^127(\\.\\d{1,3}){3}$/ → /127(\\.\\d{1,3}){3}$/",
+    "reason": "URL を通したホスト名なので、数字で終わるものは IPv4 として 0〜255 の 4 つの数に直される（直せなければ URL が例外）。末尾が 127.x.x.x になるのは先頭の数が 127 のときだけで、^ が無くても同じものに当たる"
+  },
+  {
+    "file": "src/dev-origin.ts",
+    "code": "const m = hostname.match(/^(\\d{1,3})\\.(\\d{1,3})\\.\\d{1,3}\\.\\d{1,3}$/);",
+    "nth": "1/1",
+    "at": 26,
+    "change": "/^(\\d{1,3})\\.(\\d{1,3})\\.\\d{1,3}\\.\\d{1,3}$/ → /(\\d{1,3})\\.(\\d{1,3})\\.\\d{1,3}\\.\\d{1,3}$/",
+    "reason": "URL を通したホスト名なので、数字で終わるものは 4 つの数の a.b.c.d に直される。正規表現は左から最初に当たる位置を取るので、^ が無くても先頭から当たり、同じ a・b を取り出す"
+  },
+  {
+    "file": "src/dev-origin.ts",
+    "code": "return /^https?:$/.test(u.protocol) && isLoopbackHost(u.hostname);",
+    "nth": "1/1",
+    "at": 8,
+    "change": "/^https?:$/ → /^https?:/",
+    "reason": "URL の protocol は末尾の : を 1 つだけ含むので、http: か https: で始まるものは、それで終わる"
+  },
+  {
+    "file": "src/http/auth-response.ts",
+    "code": "const parsed = schema.safeParse(await res.json().catch(() => null));",
+    "nth": "1/1",
+    "at": 56,
+    "change": "() => null → () => undefined",
+    "reason": "JSON として読めないときの値で、null でも undefined でも、スキーマ（object）の検査に通らないので、どちらも null を返す"
+  },
+  {
+    "file": "src/http/code-cookies.ts",
+    "code": "return value !== null && isEmail(value) ? value : null;",
+    "nth": "1/1",
+    "at": 8,
+    "change": "value !== null → true",
+    "reason": "Cookie が無いときの null を isEmail に渡しても、正規表現が \"null\" として調べ、@ が無いので false になり、同じく null を返す"
+  },
+  {
+    "file": "src/http/send-code.ts",
+    "code": "export const clientIp = (c: C) => limitKeyIp(c.req.header(\"cf-connecting-ip\") ?? \"unknown\");",
+    "nth": "1/1",
+    "at": 82,
+    "change": "\"unknown\" → \"\"",
+    "reason": "cf-connecting-ip は Cloudflare が必ず付ける。無いときの鍵が unknown でも空でも、無い要求どうしは 1 つに数え、IP アドレスの鍵とも重ならない（違うのは、空の値を付けた要求と同じ鍵になるかだけで、その値は届かない）"
+  },
+  {
+    "file": "src/http/session.ts",
+    "code": "if (typeof raw !== \"string\") return null;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "typeof raw !== \"string\" → false",
+    "reason": "Cookie が無いときの null を JSON.parse すると null になり、スキーマの検査に通らないので、同じく null を返す"
+  },
+  {
+    "file": "src/http/session.ts",
+    "code": "if (!parsed.success) return null;",
+    "nth": "1/1",
+    "at": 5,
+    "change": "!parsed.success → false",
+    "reason": "検査に通らないときの data は undefined で、次の intent.exp が TypeError になり、catch で同じく null を返す"
+  },
+  {
+    "file": "src/http/session.ts",
+    "code": "} catch {",
+    "nth": "1/1",
+    "at": 9,
+    "change": "{ return null; } → {}",
+    "reason": "読めないときに null でなく undefined を返しても、呼び出し側（本人確認の画面）は !intent で見るので、同じく扱う"
+  },
+  {
+    "file": "kit/mutation.ts",
+    "code": "export const isTarget = (file: string, { paths, extensions, exclude = [] }: Target) =>",
+    "nth": "1/1",
+    "at": 71,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "exclude を書かないときの既定の値。空でない配列に変わると、その要素とちょうど同じパスのファイルだけが除かれる。変異の値（Stryker was here）は、拡張子（kit.config.json の extensions の .ts）で終わらないので、対象のファイルのパスと同じにならない"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return failed(new Error(`新規登録を完了できませんでした（${res.status}）`));",
+    "nth": "1/1",
+    "at": 25,
+    "change": "`新規登録を完了できませんでした（${res.status}）` → ``",
+    "reason": "completeSignUp（src/infra/signup-completion.ts）が応答で返す失敗は、受け付ける値を画面と同じ規則で確かめたうえで、上で分けた 3 つのコードの APIError だけ。ほかの失敗は例外で投げて catch の failed に届くので、この行には来ない"
+  },
+  {
+    "file": "src/features/email-change/routes.ts",
+    "code": "const r = await sendChangeCode(c, email, \"known\");",
+    "nth": "1/1",
+    "at": 42,
+    "change": "\"known\" → \"\"",
+    "reason": "送れなかったときの文は to === \"entered\" かどうかだけで分ける（src/usecases/send-code.ts の sendFailed）ので、空文字は known と同じ文になる"
+  },
+  {
+    "file": "src/features/login/email.ts",
+    "code": "const r = await sendLoginCode(c, email, \"known\");",
+    "nth": "1/1",
+    "at": 41,
+    "change": "\"known\" → \"\"",
+    "reason": "送れなかったときの文は to === \"entered\" かどうかだけで分ける（src/usecases/send-code.ts の sendFailed）ので、空文字は known と同じ文になる"
+  },
+  {
+    "file": "src/features/login/routes.ts",
+    "code": "login.get(\"/\", async (c) => {",
+    "nth": "1/1",
+    "at": 11,
+    "change": "\"/\" → \"\"",
+    "reason": "Hono は空のパスを / として登録するので、同じ経路になる"
+  },
+  {
+    "file": "src/features/login/routes.ts",
+    "code": "notice: DONE_NOTICES.get(c.req.query(\"done\") ?? \"\") ?? null,",
+    "nth": "1/1",
+    "at": 49,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "知らせの表に空文字のキーも Stryker was here! のキーも無いので、どちらでも null になる"
+  },
+  {
+    "file": "src/features/login/routes.ts",
+    "code": "body: { provider, callbackURL: \"/mypage\", errorCallbackURL: \"/\", requestSignUp: true },",
+    "nth": "1/1",
+    "at": 61,
+    "change": "\"/\" → \"\"",
+    "reason": "Better Auth の失敗の戻り先の既定（src/infra/auth.ts の onAPIError.errorURL）も BASE_URL の / なので、空にしても同じところへ戻る"
+  },
+  {
+    "file": "src/features/login/routes.ts",
+    "code": "login.route(\"/\", emailLogin);",
+    "nth": "1/1",
+    "at": 13,
+    "change": "\"/\" → \"\"",
+    "reason": "Hono の route は空のパスを / として扱うので、同じところに付く"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "(await currentDeviceHash(c)) ?? \"\",",
+    "nth": "1/1",
+    "at": 33,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "端末の Cookie が無いときに除く値で、端末の記録の hash は SHA-256 の 16 進文字列なので、空文字も Stryker was here! もどの端末にも当たらない"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "createdAt: formatJst(new Date(user.createdAt)).replace(/\\s*\\d{1,2}:\\d{2}$/, \"\"),",
+    "nth": "1/1",
+    "at": 56,
+    "change": "/\\s*\\d{1,2}:\\d{2}$/ → /\\s*\\d{1,2}:\\d{2}/",
+    "reason": "formatJst は「年月日 時:分」の形で、時:分 は末尾にしか無いので、$ が無くても同じところを消す"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "createdAt: formatJst(new Date(user.createdAt)).replace(/\\s*\\d{1,2}:\\d{2}$/, \"\"),",
+    "nth": "1/1",
+    "at": 56,
+    "change": "/\\s*\\d{1,2}:\\d{2}$/ → /\\s\\d{1,2}:\\d{2}$/",
+    "reason": "formatJst は日付と時刻のあいだに必ず空白を 1 つ入れるので、\\s* と \\s は同じところに当たる"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "createdAt: p.createdAt ? formatJst(new Date(p.createdAt)).replace(/\\s*\\d{1,2}:\\d{2}$/, \"\") : \"\",",
+    "nth": "1/1",
+    "at": 67,
+    "change": "/\\s*\\d{1,2}:\\d{2}$/ → /\\s*\\d{1,2}:\\d{2}/",
+    "reason": "formatJst は「年月日 時:分」の形で、時:分 は末尾にしか無いので、$ が無くても同じところを消す"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "createdAt: p.createdAt ? formatJst(new Date(p.createdAt)).replace(/\\s*\\d{1,2}:\\d{2}$/, \"\") : \"\",",
+    "nth": "1/1",
+    "at": 67,
+    "change": "/\\s*\\d{1,2}:\\d{2}$/ → /\\s\\d{1,2}:\\d{2}$/",
+    "reason": "formatJst は日付と時刻のあいだに必ず空白を 1 つ入れるので、\\s* と \\s は同じところに当たる"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "notice: edit || customer ? null : (NOTICES.get(c.req.query(\"done\") ?? \"\") ?? null),",
+    "nth": "1/1",
+    "at": 71,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "知らせの表に空文字のキーも Stryker was here! のキーも無いので、どちらでも null になる"
+  },
+  {
+    "file": "src/features/mypage/routes.ts",
+    "code": "error: c.req.query(\"error\") ? loginError(c.req.query(\"error\")) : null,",
+    "nth": "1/1",
+    "at": 20,
+    "change": "\"error\" → \"\"",
+    "reason": "c.req.query(\"\") は全部のクエリのオブジェクトを返し、いつも真になるが、loginError（src/http/auth-response.ts）が空や無いコードに null を返すので、表示は同じ"
+  },
+  {
+    "file": "src/features/phone-change/routes.ts",
+    "code": "if (invalid.length || !phone) return phoneChangeEntry(c, invalid, shown);",
+    "nth": "1/1",
+    "at": 5,
+    "change": "invalid.length || !phone → invalid.length && !phone",
+    "reason": "電話番号の欄の誤り（invalid）と mobilePhone が null を返すことは同じ規則（src/domain/fields.ts の MOBILE）で決まるので、invalid.length && !phone でも同じ分岐になる"
+  },
+  {
+    "file": "src/features/reauth/routes.ts",
+    "code": "{ status: state.errors?.length ? 400 : 200, resend: true, form: true },",
+    "nth": "1/1",
+    "at": 11,
+    "change": "state.errors?.length → state.errors.length",
+    "reason": "reauthCodePage を呼ぶところは、どれも errors を渡す（pageError は誤りが無ければ空の配列を返す）ので、errors が無いことはない"
+  },
+  {
+    "file": "src/features/reauth/routes.ts",
+    "code": "const r = await sendLoginCode(c, email, \"known\");",
+    "nth": "1/1",
+    "at": 41,
+    "change": "\"known\" → \"\"",
+    "reason": "送れなかったときの文は to === \"entered\" かどうかだけで分ける（src/usecases/send-code.ts の sendFailed）ので、空文字は known と同じ文になる"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "...(needEmail ? [FIELDS.email] : []),",
+    "nth": "1/1",
+    "at": 34,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "欄の決まりを持たない値は checkFields（src/http/fields.ts）の fieldError の switch のどれにも当たらず誤りを返さないので、足りている項目の欄が増えても誤りは増えない"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "const providerLabel = (data: SignUpData) => (data.account?.providerId === \"google\" ? \"Google\" : \"LINE\");",
+    "nth": "1/1",
+    "at": 46,
+    "change": "data.account?.providerId → data.account.providerId",
+    "reason": "コードを送る（sendCode）のはメールアドレスを確かめていない登録だけで、それは LINE・Google から始めた登録（いつも account がある）。メールアドレスから始めた登録は email があるので、ここに来ない"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
+    "nth": "1/1",
+    "at": 34,
+    "change": "e.field === \"phone\" → false",
+    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
+    "nth": "1/1",
+    "at": 5,
+    "change": "phone && !errors.some((e) => e.field === \"phone\") → phone || !errors.some(e => e.field === \"phone\")",
+    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
+    "nth": "1/1",
+    "at": 46,
+    "change": "\"phone\" → \"\"",
+    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
+    "nth": "1/1",
+    "at": 27,
+    "change": "(e) => e.field === \"phone\" → () => undefined",
+    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName && familyNameKana && givenNameKana && phoneNumber → true",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName && familyNameKana && givenNameKana && phoneNumber → familyName && givenName && familyNameKana && givenNameKana || phoneNumber",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName && familyNameKana && givenNameKana → true",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName && familyNameKana && givenNameKana → familyName && givenName && familyNameKana || givenNameKana",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName && familyNameKana → true",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName && familyNameKana → familyName && givenName || familyNameKana",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName → true",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
+    "nth": "1/1",
+    "at": 8,
+    "change": "familyName && givenName → familyName || givenName",
+    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "if (code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN) {",
+    "nth": "1/1",
+    "at": 5,
+    "change": "code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN → true",
+    "reason": "completeSignUp が応答で返す失敗は SIGNUP_PHONE_TAKEN（上で返す）・SIGNUP_EMAIL_TAKEN・SIGNUP_ACCOUNT_TAKEN の 3 つだけ（ほかの失敗は例外で投げて catch の failed に届く）なので、この条件はいつも真"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "const { result, notified } = await sendCode(c, s, s.entered.email, \"known\");",
+    "nth": "1/1",
+    "at": 68,
+    "change": "\"known\" → \"\"",
+    "reason": "送れなかったときの文は to === \"entered\" かどうかだけで分ける（src/usecases/send-code.ts の sendFailed）ので、空文字は known と同じ文になる"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "if (token) await c.var.store.sessions.removeByToken(token);",
+    "nth": "1/1",
+    "at": 5,
+    "change": "token → true",
+    "reason": "signInEmailOTP が成功した応答には必ずログイン状態の token があり、無くても removeByToken は一致する行が無いだけなので、条件を外しても同じ"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return code === SIGNUP_REQUIRED ? { kind: \"verified\" } : { kind: \"error\", message: otpError(code) };",
+    "nth": "1/1",
+    "at": 35,
+    "change": "{ kind: \"verified\" } → {}",
+    "reason": "verified は verifyCode の最後の結果で、画面の処理は error と registered だけを分け、それ以外を verified として会員を作るので、kind が無くても同じ"
+  },
+  {
+    "file": "src/features/signup/routes.ts",
+    "code": "return code === SIGNUP_REQUIRED ? { kind: \"verified\" } : { kind: \"error\", message: otpError(code) };",
+    "nth": "1/1",
+    "at": 43,
+    "change": "\"verified\" → \"\"",
+    "reason": "verified は verifyCode の最後の結果で、画面の処理は error と registered だけを分け、それ以外を verified として会員を作るので、kind が無くても同じ"
+  },
+  {
+    "file": "kit/metrics.ts",
+    "code": "for (const s of isList(found[\"steps\"]) ? found[\"steps\"] : []) {",
+    "nth": "1/1",
+    "at": 59,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "工程の一覧が配列でないときの空の代わりに文字列が 1 つ入っても、次の行で記録（オブジェクト）でない工程は飛ばすので、数える工程は同じ"
+  },
+  {
+    "file": "kit/mutation-watch.ts",
+    "code": "runs = runsJson === null ? null : JSON.parse(runsJson);",
+    "nth": "1/1",
+    "at": 8,
+    "change": "runsJson === null → false",
+    "reason": "JSON.parse(null) は null を文字列 \"null\" として読んで null を返すので、gh の失敗（null）は、どちらでも「調べられない」（2）になる"
+  },
+  {
+    "file": "kit/mutation-watch.ts",
+    "code": "} catch {",
+    "nth": "1/2",
+    "at": 9,
+    "change": "{ runs = null; } → {}",
+    "reason": "読めなかったときの runs は、null でも未定義でも、次の配列の確かめで「調べられない」（2）になる"
+  }
+]

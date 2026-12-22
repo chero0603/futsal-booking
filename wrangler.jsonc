@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "member-auth",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // ブラウザ用スクリプト（*.client.js）は文字列として取り込み、Worker から配信する
+  "rules": [{ "type": "Text", "globs": ["**/*.client.js"], "fallthrough": false }],
+  // 送信待ち通知を5分ごとに処理し、期限切れの記録を毎日3:23 JSTに消す（cron は UTC）
+  "triggers": { "crons": ["*/5 * * * *", "23 18 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "member-auth",
+      // `npx wrangler d1 create member-auth` の出力に置き換える
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // アイコンの画像の置き場所。初めてデプロイする前に、人がバケットを作る（docs/production.md「アイコンの画像の置き場所」）
+  "r2_buckets": [{ "binding": "ICONS", "bucket_name": "member-auth-icons" }],
+  // アイコンを 512×512 の WebP に作り直す（Cloudflare Images。ローカルでは sharp で動く）
+  "images": { "binding": "IMAGES" },
+  // 確認コードの送信と照合の匿名集計（Workers Analytics Engine）。データセットは最初の書き込みで作られる
+  // （docs/code-alerts.md）
+  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "member_auth_code_metrics" }],
+  // 本番の値。ローカルでは --env-file で渡すファイルが上書きする（npm run dev は ~/.config/member-auth/dev.vars、
+  // dev:isolated と e2e はダミーの設定）
+  "vars": {
+    "APP_NAME": "会員サービス",
+    "BASE_URL": "https://example.jp",
+    "MAIL_TRANSPORT": "smtp",
+    "MAIL_FROM": "",
+    "SES_REGION": "ap-northeast-1",
+    // 契約先の SMTP ホスト名を指定する（ユーザーとパスワードは秘密として登録する。docs/production.md「本番環境に出す」）
+    "SMTP_HOST": "",
+    "SMTP_PORT": "465",
+    "TURNSTILE_SITE_KEY": "",
+    // ログイン画面からリンクする利用規約・プライバシーポリシー
+    "TERMS_URL": "",
+    "PRIVACY_URL": "",
+    // お問い合わせ先（https: のページか mailto:）。空なら、お問い合わせの案内を出さない（値が決まったら人が設定する。#94）
+    "SUPPORT_URL": ""
+  }
+}

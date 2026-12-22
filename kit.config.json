@@ -1,0 +1,93 @@
+{
+  "project": { "owner": "chero0603", "number": 2 },
+  "commands": {
+    "ciInstall": "npm ci",
+    "decisions": "node scripts/measure-decisions.mjs",
+    "install": "node kit/npm-install.mjs",
+    "fast": "npm run -s check:fast",
+    "check": "npm run -s check",
+    "test": "npm test",
+    "secrets": "npm run -s check:secrets"
+  },
+  "dependencyFiles": ["package.json", "package-lock.json"],
+  "nodeVersionFile": ".nvmrc",
+  "securityReviewPaths": [
+    "src/",
+    "migrations/",
+    "wrangler.jsonc",
+    "AGENTS.md",
+    ".agents/",
+    ".codex/",
+    ".claude/",
+    ".githooks/",
+    ".github/",
+    "kit/",
+    "kit.config.json",
+    "package.json",
+    "package-lock.json",
+    ".npmrc",
+    "tsconfig.json",
+    "test/tsconfig.json",
+    ".oxlintrc.json",
+    "biome.json",
+    "knip.json",
+    ".gitignore",
+    "scripts/decision-runner.mjs",
+    "scripts/measure-decisions.mjs",
+    "test/decision.ts"
+  ],
+  "deployPaths": ["src/", "migrations/", "wrangler.jsonc", "package.json", "package-lock.json"],
+  "mutation": {
+    "paths": ["src/", "kit/"],
+    "extensions": [".ts"],
+    "exclude": [
+      "src/http/views/",
+      "src/features/admin/views.ts",
+      "src/features/staff/views.ts",
+      "src/features/help/views.ts",
+      "src/features/login/views.ts",
+      "src/features/mypage/views.ts",
+      "src/features/passkeys/views.ts",
+      "src/features/phone-change/views.ts",
+      "src/features/reauth/views.ts",
+      "src/features/signup/views.ts"
+    ],
+    "command": "node kit/node/mutate.mjs"
+  },
+  "regressionTests": [
+    { "paths": ["test/"], "extensions": [".test.ts"], "command": "node --test" },
+    {
+      "paths": ["e2e/"],
+      "extensions": [".mjs"],
+      "support": ["e2e/harness.mjs", "e2e/helpers.mjs", "scripts/e2e.mjs"],
+      "command": "node --no-warnings scripts/e2e.mjs"
+    }
+  ],
+  "codeReview": "node kit/codex-review.mjs",
+  "sandbox": {
+    "packages": ["python3"],
+    "allow": ["api.anthropic.com", "platform.claude.com", "claude.ai", "registry.npmjs.org"],
+    "agent": {
+      "install": "npm install -g @anthropic-ai/claude-code@2.1.353",
+      "env": { "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1" },
+      "login": ["claude", "auth", "login", "--claudeai"],
+      "status": ["claude", "auth", "status"],
+      "run": ["claude", "-p", "--dangerously-skip-permissions"],
+      "resume": ["claude", "-p", "--continue", "--dangerously-skip-permissions"]
+    }
+  },
+  "docs": {
+    "rules": "docs/rules.md",
+    "devProcess": "docs/dev-process.md",
+    "dependencyReview": "docs/dependency-review.md",
+    "shared": ["README.md", "PORTING.md", "docs"]
+  },
+  "bypass": {
+    "extensions": [".ts", ".js", ".mjs", ".cjs"],
+    "patterns": [
+      { "pattern": "\\b(?:oxlint|eslint)-(?:disable|enable)\\b", "why": "lint の抑止コメント" },
+      { "pattern": "\\bbiome-ignore\\b", "why": "整形の抑止コメント" },
+      { "pattern": "@ts-(?:ignore|expect-error|nocheck)\\b", "why": "型検査の抑止コメント" }
+    ]
+  }
+}
