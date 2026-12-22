@@ -24,6 +24,7 @@
 | `/api/auth/*` | Better Auth（OAuth のコールバック、パスキーなど） |
 | `/admin/*` | サービス管理者の画面（`docs/security-admin.md`） |
 | `/staff/*` | 施設のスタッフの画面（`docs/security-staff.md`） |
+| `/f/*` | お客さんが見る施設のページ（`docs/security-booking.md`） |
 
 ## 登録・認証の守り
 

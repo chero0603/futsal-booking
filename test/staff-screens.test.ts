@@ -1,35 +1,10 @@
 // 施設のスタッフの画面（src/features/staff）のうち、DB の障害を起こして確かめる部分。役割ごとの可否や施設をまたぐ操作は e2e/14-staff.mjs
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { startApp } from "./app.ts";
-import { lastCode, screen, wrongCode } from "./flows.ts";
+import { screen, signedInStaff, wrongCode } from "./flows.ts";
 
-const OWNER = "owner@example.jp";
 const NEWCOMER = "new@example.jp";
-
-/** 施設 t1 の代表者 s1 として、メールのコードでログインする */
-async function signedInOwner(t: TestContext) {
-  const app = startApp(t);
-  const now = new Date().toISOString();
-  app.db
-    .prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)')
-    .run("t1", "うみ", "t1", now);
-  app.db
-    .prepare(
-      'INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
-    )
-    .run("s1", "", OWNER, now, now);
-  app.db
-    .prepare(
-      'INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?, ?, ?, ?, ?)',
-    )
-    .run("m1", "t1", "s1", "owner", now);
-  const tab = app.browser();
-  assert.equal((await tab.post("/staff/login", { email: OWNER })).location, "/staff/login/code");
-  await app.settle();
-  assert.equal((await tab.post("/staff/login/verify", { otp: lastCode(app) })).location, "/staff");
-  return { app, tab };
-}
 
 test("ログイン画面の「会員の方はこちら」は、会員のログイン画面を開く", async (t) => {
   const tab = startApp(t).browser();
@@ -40,7 +15,7 @@ test("ログイン画面の「会員の方はこちら」は、会員のログ�
 });
 
 test("メニューの印は、下の階層の画面（入力の誤りを出した画面）でも、いちばん近いリンクに付く", async (t) => {
-  const { tab } = await signedInOwner(t);
+  const { tab } = await signedInStaff(t);
   /** 「いまの画面」の印が付いたリンクの文言 */
   const current = (page: { text: string }) => [...page.text.matchAll(/aria-current="page">([^<]*)</g)].map((m) => m[1]);
   assert.deepEqual(current(await tab.get("/staff/t/t1")), ["スタッフ"]);
@@ -50,7 +25,7 @@ test("メニューの印は、下の階層の画面（入力の誤りを出し�
 });
 
 test("操作の記録の書き込みが失敗しても、作った招待のメールは送る（招待はあるのにメールが届かない状態にしない）", async (t) => {
-  const { app, tab } = await signedInOwner(t);
+  const { app, tab } = await signedInStaff(t);
   app.hook.before = (sql) => {
     if (/INSERT INTO "auditLog"/i.test(sql)) throw new Error("記録の書き込みの障害");
   };
@@ -64,7 +39,7 @@ test("操作の記録の書き込みが失敗しても、作った招待のメ�
 });
 
 test("スタッフでも招待でもない人にも、コードを間違えたときに同じ誤りを同じ回数で返し、メールは送らない", async (t) => {
-  const { app } = await signedInOwner(t);
+  const { app } = await signedInStaff(t);
   /** 間違ったコードを続けて送ったときの、状態コードと誤りの文 */
   const wrongs = async (email: string) => {
     const tab = app.browser();
@@ -92,7 +67,7 @@ test("スタッフでも招待でもない人にも、コードを間違えた�
 });
 
 test("スタッフの操作は、スタッフの操作として、対象の種類と端末名つきで記録する", async (t) => {
-  const { app, tab } = await signedInOwner(t);
+  const { app, tab } = await signedInStaff(t);
   tab.headers.set(
     "user-agent",
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",

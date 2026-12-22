@@ -12,6 +12,7 @@ import { account } from "./features/account/routes.ts";
 import { admin } from "./features/admin/routes.ts";
 import { api } from "./features/api/routes.ts";
 import { emailChange } from "./features/email-change/routes.ts";
+import { facility } from "./features/facility/routes.ts";
 import { help } from "./features/help/routes.ts";
 import { icons } from "./features/icons/routes.ts";
 import { link } from "./features/link/routes.ts";
@@ -20,6 +21,7 @@ import { mypage } from "./features/mypage/routes.ts";
 import { passkeys } from "./features/passkeys/routes.ts";
 import { phoneChange } from "./features/phone-change/routes.ts";
 import { reauth } from "./features/reauth/routes.ts";
+import { settings } from "./features/settings/routes.ts";
 import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
 import { assets } from "./http/assets.ts";
@@ -133,8 +135,10 @@ for (const feature of [
   account,
   help,
   icons,
+  facility,
   admin,
   staff,
+  settings,
 ]) {
   site.route("/", feature);
 }

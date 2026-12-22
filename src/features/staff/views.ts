@@ -126,11 +126,6 @@ ${roleSelect(m.invitable, "役割")}
 <button type="submit" class="btn">招待する</button>
 </form></section>`;
 
-export const staffTenantUnavailableBody = (): Html => html`
-<h1>この施設の画面は使えません</h1>
-<p>所属していないか、施設の利用が停止されています。施設の代表者にお問い合わせください。</p>
-${homeLink}`;
-
 export const staffPasskeyBody = (deviceName: string): Html => html`
 <h1>パスキーの登録</h1>
 <p>登録すると、次からはメールのコードの代わりに、スマホの顔認証・指紋認証・画面ロックでログインできます。</p>

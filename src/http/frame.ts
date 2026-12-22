@@ -14,7 +14,7 @@ export function menuOf(c: C, links: { href: string; label: string }[]): Frame["m
 
 /**
  * 枠を指定しない画面の枠。会員の画面と、施設を選ぶ前のスタッフの画面には、それぞれのメニューを出し
- * （施設ごとの画面の枠は features/staff/tenant.ts）、サービス管理者の画面は名前だけにする
+ * （施設ごとの画面の枠は http/staff.ts）、サービス管理者の画面は名前だけにする
  */
 export async function defaultFrame(c: C): Promise<Frame> {
   const under = (top: string) => `${c.req.path}/`.startsWith(`${top}/`);

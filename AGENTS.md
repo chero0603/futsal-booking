@@ -1,6 +1,6 @@
 # futsal-booking
 
-フットサル施設のコート予約・イベント予約。Cloudflare Workers + Hono + Better Auth + D1。画面は Hono の `html` で組み立て、自前のブラウザ用 JavaScript は `src/client/*.client.js` だけ。
+フットサル施設の予約。Cloudflare Workers + Hono + Better Auth + D1。画面は Hono の `html` で組み立て、自前のブラウザ用 JavaScript は `src/client/*.client.js` だけ。
 
 人への報告・質問・まとめと、Issue・PR・コミットの文は日本語で書く（コード・識別子・コマンド・引用は原文のまま）。
 
@@ -26,7 +26,7 @@
 - `*.client.js` は wrangler の `rules` で文字列として取り込まれ、Worker から配信される
 - `src/infra/schema.ts` は `scripts/generate-migration.mjs` から Node で直接読まれる
 - 相対 import には `.ts` を付ける（Node から `src` を直接読むため）
-- 業務ルールの正本は `docs/rules.md`。変えるのは、Issue にそう書かれているときだけ
+- 業務ルールの正本は `docs/rules.md` と `docs/booking.md`（予約）。変えるのは、Issue にそう書かれているときだけ
 
 ## 作業の流れ
 

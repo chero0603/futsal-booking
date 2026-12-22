@@ -6,6 +6,7 @@ import {
   canOpenTenant,
   invitableRoles,
   invitationState,
+  isManager,
 } from "../src/domain/tenant.ts";
 import { decision as test } from "./decision.ts";
 import { T0 } from "./helpers.ts";
@@ -26,6 +27,10 @@ test("施設の画面を使えるのは、所属していて、施設が停止�
   assert.equal(canOpenTenant({ disabledAt: null }), true);
   assert.equal(canOpenTenant({ disabledAt: new Date(T0) }), false);
   assert.equal(canOpenTenant(null), false);
+});
+
+test("施設の設定を変えられるのは、代表者と管理者。担当者は変えられない", () => {
+  assert.deepEqual([isManager("owner"), isManager("admin"), isManager("member")], [true, true, false]);
 });
 
 test("スタッフを扱えるのは、代表者はすべて、管理者は代表者以外。担当者は扱えない", () => {

@@ -7,7 +7,7 @@ import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
-import { requireStaff, staffReturnPath } from "./session.ts";
+import { requireStaff, staffReturnPath } from "../../http/staff.ts";
 import { tenantPages } from "./tenant.ts";
 import { staffHomeBody, staffLoginBody, staffPasskeyBody } from "./views.ts";
 

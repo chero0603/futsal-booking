@@ -44,6 +44,7 @@
       "src/http/views/",
       "src/features/admin/views.ts",
       "src/features/email-change/views.ts",
+      "src/features/facility/views.ts",
       "src/features/staff/views.ts",
       "src/features/help/views.ts",
       "src/features/login/views.ts",
@@ -51,6 +52,7 @@
       "src/features/passkeys/views.ts",
       "src/features/phone-change/views.ts",
       "src/features/reauth/views.ts",
+      "src/features/settings/views.ts",
       "src/features/signup/views.ts"
     ],
     "command": "node kit/node/mutate.mjs"

@@ -15,6 +15,7 @@ main.wide{max-width:var(--broad)}
 .wide>form.stack{max-width:var(--read)}
 h1{font-size:var(--t5);line-height:1.4;margin:0 0 var(--s4);overflow-wrap:anywhere}
 h2{font-size:var(--t4);margin:0 0 var(--s3);overflow-wrap:anywhere}
+h3{font-size:var(--t3);margin:var(--s4) 0 var(--s2)}
 section{background:var(--paper);border:1px solid var(--line);border-radius:var(--round);padding:var(--s4);margin:var(--s5) 0}
 a{color:inherit}
 form{margin:0}
@@ -36,6 +37,10 @@ body:has(.menu){padding-bottom:var(--bar)}
 ::view-transition{pointer-events:none}
 ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:.15s}
 
+.tabs{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.tabs a{display:flex;align-items:center;min-height:var(--tap);padding:0 var(--s3);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);font-size:var(--t2);text-decoration:none}
+.tabs a[aria-current]{border:2px solid var(--ink);font-weight:700}
+
 .stack{display:flex;flex-direction:column;gap:var(--s4);margin:var(--s5) 0}
 .stack>p.hint{margin:calc(var(--s2)*-1) 0 0}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--tap);padding:var(--s2) var(--s4);border:2px solid var(--ink);border-radius:var(--round);font-family:inherit;font-size:var(--t3);font-weight:700;text-align:center;text-decoration:none;cursor:pointer;background:var(--ink);color:var(--paper)}
@@ -49,10 +54,17 @@ body:has(.menu){padding-bottom:var(--bar)}
 .actions form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 
 label{font-weight:700}
-input[type=email],input[type=text],input[type=tel]{width:100%;min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
+input[type=email],input[type=text],input[type=tel],textarea{width:100%;min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
 input.code{letter-spacing:.4em;font-size:var(--t-code);text-align:center}
 select{min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);margin-left:var(--s2);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
-.stack>select{margin-left:0}
+.stack>select,.field>select,.fee select{margin-left:0}
+.with-unit,.fee{display:flex;align-items:center;gap:var(--s2)}
+.with-unit input,.fee input{flex:0 1 5em;min-width:0;text-align:right}
+.check{display:flex;align-items:center;gap:var(--s2);min-height:var(--tap);font-weight:400}
+.check input{flex:none;width:24px;height:24px;margin:0}
+fieldset{display:flex;flex-direction:column;gap:var(--s2);margin:0;padding:var(--s3);border:1px solid var(--line);border-radius:var(--round);min-width:0}
+fieldset .hint,fieldset .field-error{margin:0}
+legend{padding:0 var(--s1);font-weight:700}
 .pair{display:flex;gap:var(--s3)}
 .pair>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--s2)}
 .pair .field input{margin-top:auto}
@@ -69,7 +81,7 @@ select{min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);mar
 p.alert.error::before,.field-error::before,.error-summary-title::before{content:"！";font-weight:700}
 .alert ul{margin:0 0 var(--s2);padding-left:var(--s5)}
 .field-error{font-weight:700;font-size:var(--t2)}
-.field-invalid input{border-color:var(--ink);border-width:4px}
+.field-invalid input,.field-invalid textarea,.field-invalid select,.fee [aria-invalid],fieldset.group-invalid{border-color:var(--ink);border-width:4px}
 .photo:has(.field-invalid){border:4px solid var(--ink);border-radius:var(--round);padding:var(--s3)}
 .error-summary{border:4px solid var(--ink);border-radius:var(--round);padding:var(--s3) var(--s4);margin:var(--s4) 0;background:var(--paper)}
 .error-summary-title{margin:0 0 var(--s2);font-weight:700;font-size:var(--t4)}
@@ -84,8 +96,11 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .rows li:last-child{border-bottom:0}
 .rows li>div{min-width:0;overflow-wrap:anywhere}
 .rows li.with-actions{display:block}
+.rows .hint{margin:0}
+.rows div+.actions{margin-top:var(--s2)}
 dl{margin:0}dt{font-size:var(--t2);color:var(--sub)}dd{margin:0 0 var(--s3)}
 dd,.alert,p{overflow-wrap:anywhere}
+.lines{white-space:pre-line}
 
 .editor.stack,.editor h2,.editor p{margin:0}
 .profile-row,.photo{display:flex;align-items:center;gap:var(--s3);cursor:pointer}

@@ -1,0 +1,471 @@
+// 施設の設定の画面（src/features/settings）と、お客さんが見る施設のページ（src/features/facility）。決まりは docs/booking.md
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { type App, startApp } from "./app.ts";
+import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+
+const { settings } = await import("../src/features/settings/routes.ts");
+
+const TOP = "/staff/t/t1/settings";
+const GUIDE = {
+  slug: "umi-futsal",
+  about: "海のそばのコートです。\nシャワーがあります。",
+  address: "東京都みなと区港町1-2-3",
+  access: "港町駅の東口から歩いて6分",
+  phone: "03-0000-0000",
+};
+const RULES = { step: "30", minMinutes: "60", maxMinutes: "240", openDays: "60", closeHours: "1" };
+
+/** 選ばれている値と、付いているチェック */
+const selected = (html: string, id: string) =>
+  /<option value="([^"]*)" selected>/.exec(html.split(`<select id="${id}"`)[1]?.split("</select>")[0] ?? "")?.[1];
+const isChecked = (html: string, id: string) =>
+  / checked>/.test(
+    new RegExp(`<input type="checkbox" id="${id}"[^>]*>`).exec(html)?.[0] ?? assert.fail(`${id} が無い`),
+  );
+
+const courtsOf = (app: App) =>
+  app.db
+    .prepare('SELECT "id", "name", "note", "hidden", "parts" FROM "court" WHERE "tenantId" = ? ORDER BY "position"')
+    .all("t1")
+    .map((r) => ({ ...r }));
+const names = (app: App) => courtsOf(app).map((court) => court["name"]);
+const idOf = (app: App, name: string) =>
+  String(courtsOf(app).find((court) => court["name"] === name)?.["id"] ?? assert.fail(`${name} が無い`));
+const facilityOf = ({ db }: App) => ({ ...db.prepare('SELECT * FROM "facility" WHERE "tenantId" = ?').get("t1") });
+
+/** 案内と A・B のコートを入れて、公開できるところまで進める */
+async function prepared(t: TestContext) {
+  const { app, tab } = await signedInStaff(t);
+  assert.equal((await tab.post(TOP, GUIDE)).location, `${TOP}?done=saved`);
+  for (const name of ["Aコート", "Bコート"]) await tab.post(`${TOP}/courts`, { name, note: "人工芝" });
+  return { app, tab };
+}
+
+test("はじめの値は、刻み 30 分・いちばん短い時間 1 時間・上限 4 時間で、チームとイベントの名前を出す", async (t) => {
+  const { tab } = await signedInStaff(t);
+  const { text } = await tab.get(`${TOP}/booking`);
+  assert.deepEqual(
+    [selected(text, "step"), selected(text, "minMinutes"), selected(text, "maxMinutes")],
+    ["30", "60", "240"],
+  );
+  assert.deepEqual([isChecked(text, "showTeam"), isChecked(text, "showEvent")], [true, true]);
+  assert.match(text, /お客さん個人の名前は、どの設定でも出ません/);
+});
+
+test("予約の受け方を保存すると、次に開いたときも同じ値が出る", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const sent = { step: "15", minMinutes: "45", maxMinutes: "90", openDays: "９０", closeHours: "0", showEvent: "1" };
+  assert.equal((await tab.post(`${TOP}/booking`, sent)).location, `${TOP}/booking?done=saved`);
+  const { text } = await tab.get(`${TOP}/booking?done=saved`);
+  assert.deepEqual(
+    [selected(text, "step"), selected(text, "minMinutes"), selected(text, "maxMinutes")],
+    ["15", "45", "90"],
+  );
+  assert.deepEqual([isChecked(text, "showTeam"), isChecked(text, "showEvent")], [false, true]);
+  const { openDays, closeHours } = facilityOf(app);
+  assert.deepEqual([openDays, closeHours], [90, 0], "全角の数字も受け取る");
+});
+
+test("刻みの倍数でない長さと、いちばん短い時間より短い上限は、欄のそばに誤りを出して保存しない", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const before = facilityOf(app);
+  for (const [sent, field, message] of [
+    [{ step: "60", minMinutes: "90" }, "minMinutes", "いちばん短い時間は、刻み（1時間）の倍数から選んでください。"],
+    [{ step: "30", minMinutes: "45" }, "minMinutes", "いちばん短い時間は、刻み（30分）の倍数から選んでください。"],
+    [{ step: "60", maxMinutes: "90" }, "maxMinutes", "長さの上限は、刻み（1時間）の倍数から選んでください。"],
+    [
+      { minMinutes: "120", maxMinutes: "90" },
+      "maxMinutes",
+      "長さの上限は、いちばん短い時間（2時間）以上にしてください。",
+    ],
+    [{ step: "20" }, "step", "一覧から選んでください。"],
+    [{ minMinutes: "" }, "minMinutes", "一覧から選んでください。"],
+  ] as const) {
+    const page = screen(await tab.post(`${TOP}/booking`, { ...RULES, ...sent }));
+    assert.equal(page.status, 400);
+    assert.deepEqual(page.errors, { [field]: message });
+  }
+  assert.deepEqual(facilityOf(app), before);
+  // 上限は、いちばん短い時間と同じ長さまで縮められる
+  assert.equal((await tab.post(`${TOP}/booking`, { ...RULES, maxMinutes: "60" })).status, 302);
+});
+
+test("受けるのは 1〜90 日先まで、締め切りは開始の 0〜24 時間前まで。外れた値と、数字でない値は保存しない", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const send = async (over: Record<string, string>) => {
+    const page = screen(await tab.post(`${TOP}/booking`, { ...RULES, ...over }));
+    return page.status === 302 ? "保存" : Object.values(page.errors)[0];
+  };
+  for (const [openDays, expected] of [
+    ["1", "保存"],
+    ["90", "保存"],
+    ["0", "受ける期間は、1 以上にしてください。"],
+    ["91", "受ける期間は、90 以下にしてください。"],
+    ["", "受ける期間を、1〜90 の数字で入力してください。"],
+    ["-1", "受ける期間を、1〜90 の数字で入力してください。"],
+    ["1.5", "受ける期間を、1〜90 の数字で入力してください。"],
+  ] as const)
+    assert.equal(await send({ openDays }), expected, openDays);
+  for (const [closeHours, expected] of [
+    ["0", "保存"],
+    ["24", "保存"],
+    ["25", "締め切りは、24 以下にしてください。"],
+  ] as const)
+    assert.equal(await send({ closeHours }), expected, closeHours);
+  assert.equal(facilityOf(app)["openDays"], 60);
+  assert.equal(facilityOf(app)["closeHours"], 24);
+});
+
+test("公開ページのアドレスは、英小文字・数字・ハイフンの 3〜30 文字で、ほかの施設と重ならない", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  addTenant(app, "t2", "やま");
+  app.db.prepare('UPDATE "facility" SET "slug" = ? WHERE "tenantId" = ?').run("yama", "t2");
+  for (const slug of ["", "ab", "-abc", "abc-", "みなと", "a b", "a_b", "a/b", "a".repeat(31), "../abc"]) {
+    const page = screen(await tab.post(TOP, { ...GUIDE, slug }));
+    assert.equal(page.status, 400, slug);
+    assert.match(page.errors["slug"] ?? "", /^英小文字・数字・ハイフンで、3〜30文字にしてください/, slug);
+    assert.equal(page.values["slug"], slug, "入力した値は残す");
+  }
+  const taken = screen(await tab.post(TOP, { ...GUIDE, slug: "yama" }));
+  assert.equal(taken.errors["slug"], "このアドレスは、ほかの施設が使っています。別の名前にしてください。");
+  assert.equal(taken.values["address"], GUIDE.address, "ほかの欄の入力も残す");
+  assert.equal(facilityOf(app)["slug"], null);
+  for (const [sent, saved] of [
+    ["abc", "abc"],
+    ["a".repeat(30), "a".repeat(30)],
+    [" Minato-Futsal2 ", "minato-futsal2"],
+    ["ａｂｃ", "abc"],
+  ] as const) {
+    assert.equal((await tab.post(TOP, { ...GUIDE, slug: sent })).status, 302, sent);
+    assert.equal(facilityOf(app)["slug"], saved);
+  }
+});
+
+test("住所と電話番号は必須で、紹介文と行き方は省ける。誤りがあれば、どの欄も保存しない", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const empty = screen(await tab.post(TOP, { ...GUIDE, address: " ", phone: "" }));
+  assert.deepEqual(empty.errors, {
+    address: "住所を入力してください。",
+    phone: "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。",
+  });
+  for (const phone of [
+    "03-0000-000",
+    "03-0000-00000-0",
+    "13-0000-0000",
+    "03--0000-0000",
+    "03-0000-0000-",
+    "03(0000)0000",
+  ])
+    assert.ok(screen(await tab.post(TOP, { ...GUIDE, phone })).errors["phone"], phone);
+  for (const [field, max] of [
+    ["about", 500],
+    ["address", 100],
+    ["access", 100],
+  ] as const) {
+    const page = screen(await tab.post(TOP, { ...GUIDE, [field]: "あ".repeat(max + 1) }));
+    assert.match(page.errors[field] ?? "", new RegExp(`は${max}文字以内で入力してください。$`));
+  }
+  // 文字の向きを変える文字は、画面の見た目と中身を食い違わせる
+  assert.match(
+    screen(await tab.post(TOP, { ...GUIDE, address: "港\u202e町" })).errors["address"] ?? "",
+    /使えない文字/,
+  );
+  assert.equal(facilityOf(app)["address"], "");
+
+  assert.equal((await tab.post(TOP, { ...GUIDE, about: "", access: "", phone: "０９０ー0000ー0000" })).status, 302);
+  const { about, access, phone } = facilityOf(app);
+  assert.deepEqual({ about, access, phone }, { about: "", access: "", phone: "090-0000-0000" });
+});
+
+test("コートは、足した順に並び、上へ・下へで入れ替わる。端のコートは、それより先へ動かない", async (t) => {
+  const { app, tab } = await prepared(t);
+  await tab.post(`${TOP}/courts`, { name: "Cコート", note: "" });
+  const move = async (name: string, to: "up" | "down") => {
+    assert.equal((await tab.post(`${TOP}/courts/${idOf(app, name)}/${to}`)).location, `${TOP}/courts`);
+    return names(app);
+  };
+  assert.deepEqual(names(app), ["Aコート", "Bコート", "Cコート"]);
+  assert.deepEqual(await move("Cコート", "up"), ["Aコート", "Cコート", "Bコート"]);
+  assert.deepEqual(await move("Aコート", "down"), ["Cコート", "Aコート", "Bコート"]);
+  assert.deepEqual(await move("Cコート", "up"), ["Cコート", "Aコート", "Bコート"]);
+  assert.deepEqual(await move("Bコート", "down"), ["Cコート", "Aコート", "Bコート"]);
+});
+
+test("コートの名前は必須で 20 文字まで、同じ施設の中で重ならない。直すときも同じ", async (t) => {
+  const { app, tab } = await prepared(t);
+  const before = courtsOf(app);
+  const top = `${TOP}/courts`;
+  for (const path of [top, `${top}/${idOf(app, "Bコート")}`])
+    for (const [sent, field, message] of [
+      [{ name: "", note: "" }, "name", "コートの名前を入力してください。"],
+      [{ name: "あ".repeat(21), note: "" }, "name", "コートの名前は20文字以内で入力してください。"],
+      [{ name: "Dコート", note: "あ".repeat(61) }, "note", "説明は60文字以内で入力してください。"],
+      [{ name: " Aコート ", note: "" }, "name", "同じ名前のコートがあります。別の名前にしてください。"],
+    ] as const) {
+      const page = screen(await tab.post(path, sent));
+      assert.equal(page.status, 400);
+      assert.deepEqual(page.errors, { [field]: message });
+    }
+  assert.deepEqual(courtsOf(app), before);
+  const id = idOf(app, "Bコート");
+  assert.equal((await tab.post(`${top}/${id}`, { name: "Bコート", note: "屋根あり" })).location, `${top}?done=saved`);
+  assert.deepEqual(courtsOf(app)[1], { id, name: "Bコート", note: "屋根あり", hidden: 0, parts: null });
+  assert.deepEqual(screen(await tab.get(`${top}/${id}`)).values, { name: "Bコート", note: "屋根あり" });
+});
+
+test("コートは 30 面まで足せる。それ以上は、欄を出さず、送られても足さない", async (t) => {
+  const { app, tab } = await prepared(t);
+  for (let i = 3; i <= 30; i++) await tab.post(`${TOP}/courts`, { name: `${i}番`, note: "" });
+  assert.equal(names(app).length, 30);
+  assert.doesNotMatch((await tab.get(`${TOP}/courts`)).text, /コートを足す/);
+  assert.equal((await tab.post(`${TOP}/courts`, { name: "31番", note: "" })).location, `${TOP}/courts?done=failed`);
+  assert.equal(names(app).length, 30);
+});
+
+test("つなげて貸すコートは、この施設の 1 面のコートを 2 面以上選んで足す", async (t) => {
+  const { app, tab } = await prepared(t);
+  addTenant(app, "t2", "やま");
+  app.db
+    .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
+    .run("other", "t2", "山コート", 1);
+  const [a, b] = [idOf(app, "Aコート"), idOf(app, "Bコート")];
+  const join = (joinedName: string, ...parts: string[]) =>
+    tab.post(`${TOP}/courts/joined`, {
+      joinedName,
+      joinedNote: "",
+      ...Object.fromEntries(parts.map((id) => [`part-${id}`, "1"])),
+    });
+  for (const parts of [[], [a], [a, "other"], [a, "none"]]) {
+    const page = await join("A＋Bコート", ...parts);
+    assert.equal(page.status, 400);
+    assert.match(page.text, /使う面を、2 面以上選んでください。/);
+    assert.equal(screen(page).values["joinedName"], "A＋Bコート");
+    if (parts.length) assert.ok(isChecked(page.text, `part-${a}`), "選んだ面は残す");
+  }
+  assert.deepEqual(screen(await join("Aコート", a, b)).errors, {
+    joinedName: "同じ名前のコートがあります。別の名前にしてください。",
+  });
+  assert.equal((await join("A＋Bコート", a, b)).location, `${TOP}/courts?done=added`);
+  const joined = courtsOf(app).find((court) => court["name"] === "A＋Bコート");
+  assert.deepEqual(JSON.parse(String(joined?.["parts"])), [a, b]);
+  assert.match((await tab.get(`${TOP}/courts`)).text, /Aコート・Bコート をつなげて使います/);
+  // つなげたコートを、さらにつなげることはできない
+  assert.equal((await join("全面", a, String(joined?.["id"]))).status, 400);
+});
+
+test("キャンセル料は 5 段まで保存でき、空の段は数えない", async (t) => {
+  const { app, tab } = await prepared(t);
+  const path = `${TOP}/cancel-fees`;
+  const row = (kind: string, i: number, unit: string, before: string, percent: string) => ({
+    [`${kind}-${i}-unit`]: unit,
+    [`${kind}-${i}-before`]: before,
+    [`${kind}-${i}-percent`]: percent,
+  });
+  const five = {
+    ...row("court", 0, "day", "7", "20"),
+    ...row("court", 1, "day", "3", "５０"),
+    ...row("court", 2, "day", "1", "80"),
+    ...row("court", 3, "day", "0", "90"),
+    ...row("court", 4, "hour", "3", "100"),
+  };
+  assert.equal(
+    (await tab.post(path, { ...five, ...row("event", 0, "day", "", ""), ...row("event", 3, "hour", "24", "100") }))
+      .location,
+    `${path}?done=saved`,
+  );
+  await tab.post(`${TOP}/publish`);
+  const { text } = await tab.get("/f/umi-futsal");
+  assert.deepEqual(
+    [...text.matchAll(/<li>([^<]*%)<\/li>/g)].map((m) => m[1]),
+    [
+      "7日前から 20%",
+      "3日前から 50%",
+      "前日から 80%",
+      "当日から 90%",
+      "開始の3時間前から 100%",
+      "開始の24時間前から 100%",
+    ],
+  );
+  const reopened = (await tab.get(path)).text;
+  const value = (id: string) => new RegExp(`id="${id}"[^>]* value="([^"]*)"`).exec(reopened)?.[1];
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((i) => [
+      selected(reopened, `court-${i}-unit`),
+      value(`court-${i}-before`),
+      value(`court-${i}-percent`),
+    ]),
+    [
+      ["day", "7", "20"],
+      ["day", "3", "50"],
+      ["day", "1", "80"],
+      ["day", "0", "90"],
+      ["hour", "3", "100"],
+    ],
+    "開き直しても、保存した段が出る",
+  );
+
+  const saved = facilityOf(app);
+  for (const [sent, message] of [
+    [row("court", 0, "day", "3", ""), "1 段目の割合を、1〜100 の数字で入力してください。"],
+    [row("event", 1, "day", "", "50"), "2 段目の時期を、0〜90 の数字で入力してください。"],
+    [row("court", 0, "day", "91", "50"), "1 段目の時期は、90 以下にしてください。"],
+    [row("court", 0, "hour", "0", "50"), "1 段目の時期は、1 以上にしてください。"],
+    [row("court", 0, "hour", "73", "50"), "1 段目の時期は、72 以下にしてください。"],
+    [row("court", 0, "day", "3", "0"), "1 段目の割合は、1 以上にしてください。"],
+    [row("court", 0, "day", "3", "101"), "1 段目の割合は、100 以下にしてください。"],
+    [
+      { ...row("event", 0, "day", "3", "80"), ...row("event", 1, "day", "1", "50") },
+      "「前日から」が 50% で、それより前の「3日前から」の 80% より安くなっています。開始に近い段ほど、同じか高い割合にしてください。",
+    ],
+    [
+      { ...row("court", 0, "day", "1", "50"), ...row("court", 1, "day", "1", "50") },
+      "「前日から」の段が 2 つあります。1 つにしてください。",
+    ],
+  ] as const) {
+    const page = await tab.post(path, sent);
+    assert.equal(page.status, 400, message);
+    assert.ok(page.text.includes(`class="field-error" id="`) && page.text.includes(`>${message}</p>`), message);
+  }
+  assert.deepEqual(facilityOf(app), saved, "誤りがあれば、どちらの段も変えない");
+});
+
+test("案内とコートがそろうまで公開できず、公開すると、案内・出しているコート・キャンセル料が出る", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const guest = app.browser();
+  const missing = async () =>
+    [...(await tab.get(TOP)).text.matchAll(/<li><a href="[^"]*">([^<]*)<\/a><\/li>/g)].map((m) => m[1]);
+  const publish = async () => (await tab.post(`${TOP}/publish`)).location;
+  assert.deepEqual(await missing(), ["施設の案内（アドレス・住所・電話番号）", "コート（1 面から）"]);
+  assert.equal(await publish(), `${TOP}?done=failed`);
+  await tab.post(TOP, GUIDE);
+  assert.deepEqual(await missing(), ["コート（1 面から）"]);
+  assert.equal(await publish(), `${TOP}?done=failed`);
+  await tab.post(`${TOP}/courts`, { name: "Aコート", note: "" });
+  await tab.post(`${TOP}/courts/${idOf(app, "Aコート")}/hide`);
+  assert.deepEqual(await missing(), ["コート（1 面から）"], "隠したコートしか無い");
+  assert.equal(await publish(), `${TOP}?done=failed`);
+  await tab.post(`${TOP}/courts/${idOf(app, "Aコート")}/show`);
+  await tab.post(`${TOP}/courts`, { name: "Bコート", note: "屋根あり" });
+  await tab.post(`${TOP}/courts`, { name: "使わないコート", note: "" });
+  await tab.post(`${TOP}/courts/${idOf(app, "使わないコート")}/hide`);
+  assert.deepEqual(await missing(), []);
+  assert.equal((await guest.get("/f/umi-futsal")).status, 404, "公開する前は開けない");
+  assert.equal(await publish(), `${TOP}?done=published`);
+
+  const page = await guest.get("/f/umi-futsal");
+  assert.equal(page.status, 200);
+  assert.equal(screen(page).heading, "うみ");
+  for (const text of [GUIDE.about, GUIDE.address, GUIDE.access, "Aコート", "Bコート", "屋根あり", "かかりません。"])
+    assert.ok(page.text.includes(text), text);
+  assert.match(page.text, /<a href="tel:0300000000">03-0000-0000<\/a>/);
+  assert.doesNotMatch(page.text, /使わないコート/);
+
+  app.db.prepare('UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = ?').run(new Date().toISOString(), "t1");
+  assert.equal((await guest.get("/f/umi-futsal")).status, 404, "停止中の施設は開けない");
+  app.db.prepare('UPDATE "tenant" SET "disabledAt" = NULL WHERE "id" = ?').run("t1");
+  assert.equal((await tab.post(`${TOP}/unpublish`)).location, `${TOP}?done=unpublished`);
+  assert.equal((await guest.get("/f/umi-futsal")).status, 404, "公開をやめると開けない");
+});
+
+test("操作のあとに、結果の知らせが出る。公開していれば、そのアドレスも出る", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  /** 操作を送って移った先の、いま見ているタブと知らせ */
+  const after = async (path: string, sent: Record<string, string> = {}) => {
+    const { location } = await tab.post(TOP + path, sent);
+    const page = await tab.get(location ?? assert.fail(`${path} が移らない`));
+    const current = [...page.text.matchAll(/aria-current="page">([^<]*)</g)].map((m) => m[1]);
+    return [...current, ...screen(page).notices];
+  };
+  const [top, courts] = [
+    ["設定", "施設の案内"],
+    ["設定", "コート"],
+  ];
+  assert.deepEqual(await after("/publish"), [
+    ...top,
+    "error: 操作できませんでした。今の状態を確かめて、もう一度お試しください。",
+  ]);
+  assert.deepEqual(await after("", GUIDE), [...top, "info: 保存しました。"]);
+  assert.deepEqual(await after("/courts", { name: "Aコート", note: "" }), [...courts, "info: コートを足しました。"]);
+  const court = `/courts/${idOf(app, "Aコート")}`;
+  assert.deepEqual(await after(`${court}/hide`), [...courts, "info: コートを隠しました。お客さんの画面には出ません。"]);
+  assert.deepEqual(await after(`${court}/show`), [...courts, "info: コートをまた出しました。"]);
+  const address = `<a href="${app.bindings.config.baseUrl}/f/umi-futsal">`;
+  assert.ok(!(await tab.get(TOP)).text.includes(address));
+  assert.deepEqual(await after("/publish"), [...top, "info: 公開しました。下のアドレスで、お客さんが見られます。"]);
+  assert.ok((await tab.get(TOP)).text.includes(address));
+  assert.deepEqual(await after("/unpublish"), [...top, "info: 公開をやめました。"]);
+  // 入力の誤りを出すときは、前の知らせを出さない。知らない値でも出さない
+  assert.deepEqual(screen(await tab.post(`${TOP}?done=saved`, { ...GUIDE, slug: "" })).notices, []);
+  assert.deepEqual(screen(await tab.get(`${TOP}?done=unknown`)).notices, []);
+});
+
+/** 設定のルートを、施設 t1 の実際のパスにする。ルートを足すと、ここにも自動で入る */
+const paths = settings.routes.map(({ method, path }) => ({
+  method,
+  path: path
+    .replace(":id", "t1")
+    .replace(":courtId", "c1")
+    .replace(/:operation\{(\w+).*\}/, "$1"),
+}));
+const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
+  method === "GET" ? tab.get(path) : tab.post(path, { ...GUIDE, ...RULES, slug: "changed", name: "変更" });
+
+test("担当者は、設定のどの画面も開けず、保存もできない。管理者は使える", async (t) => {
+  assert.ok(paths.length >= 12, "ルートを読めている");
+  for (const [role, expected] of [
+    ["member", 403],
+    ["admin", 200],
+  ] as const) {
+    const { app, tab } = await signedInStaff(t, role);
+    app.db
+      .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
+      .run("c1", "t1", "Aコート", 1);
+    const before = [facilityOf(app), courtsOf(app)];
+    for (const route of paths) {
+      const res = await visit(tab, route);
+      if (role === "member") {
+        assert.equal(res.status, expected, `${route.method} ${route.path}`);
+        assert.match(res.text, /代表者と管理者だけが使えます/);
+      } else if (route.method === "GET") assert.equal(res.status, expected, route.path);
+      else assert.notEqual(res.status, 403, route.path);
+    }
+    if (role === "member") assert.deepEqual([facilityOf(app), courtsOf(app)], before, "何も変わらない");
+    const menu = (await tab.get("/staff/t/t1")).text;
+    assert.equal(/>設定<\/a>/.test(menu), role === "admin", "使えない人のメニューには出さない");
+  }
+});
+
+test("ほかの施設のスタッフとログインしていない人は、設定のどの画面も開けず、保存もできない", async (t) => {
+  const { app } = await prepared(t);
+  addTenant(app, "t2", "やま");
+  addStaff(app, "s2", "other@example.jp", "t2", "owner");
+  const other = await staffTab(app, "other@example.jp");
+  const before = [facilityOf(app), courtsOf(app)];
+  for (const route of paths) {
+    const label = `${route.method} ${route.path}`;
+    assert.equal((await visit(other, route)).status, 404, label);
+    assert.equal((await visit(app.browser(), route)).location, "/staff/login?next=/staff/t/t1", label);
+  }
+  // 自分の施設の URL に、ほかの施設のコートの ID を入れても、そのコートには届かない
+  const court = idOf(app, "Aコート");
+  for (const [method, path] of [
+    ["GET", `/staff/t/t2/settings/courts/${court}`],
+    ["POST", `/staff/t/t2/settings/courts/${court}`],
+    ["POST", `/staff/t/t2/settings/courts/${court}/hide`],
+    ["POST", `/staff/t/t2/settings/courts/${court}/down`],
+  ] as const)
+    assert.equal((await visit(other, { method, path })).status, 404, path);
+  assert.deepEqual([facilityOf(app), courtsOf(app)], before);
+});
+
+test("施設を作ると設定の行も 1 つでき、施設を消すと、設定とコートも消える", (t) => {
+  const app = startApp(t);
+  addTenant(app, "t1", "うみ");
+  assert.deepEqual(rows(app, "facility", "tenantId", "slug", "publishedAt"), [["t1", null, null]]);
+  app.db
+    .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
+    .run("c1", "t1", "Aコート", 1);
+  app.db.prepare('DELETE FROM "tenant" WHERE "id" = ?').run("t1");
+  assert.deepEqual([rows(app, "facility", "tenantId"), rows(app, "court", "id")], [[], []]);
+});

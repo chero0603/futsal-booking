@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
   canChangeStaff,
   canManageStaff,
-  canOpenTenant,
   invitableRoles,
   invitationState,
   TENANT_ROLE_IDS,
@@ -16,11 +15,10 @@ import { tenantInviteMail } from "../../domain/mail.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "../../http/fields.ts";
 import { emailForm, readForm } from "../../http/forms.ts";
-import { menuOf } from "../../http/frame.ts";
 import { render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
-import { requireStaff } from "./session.ts";
-import { staffTenantBody, staffTenantUnavailableBody } from "./views.ts";
+import { openTenant, tenantFrame } from "../../http/staff.ts";
+import { staffTenantBody } from "./views.ts";
 
 export const tenantPages = new Hono<AppEnv>();
 
@@ -40,43 +38,29 @@ const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("member") });
 /** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる（最初が既定） */
 const choices = (roles: readonly TenantRole[]) => roles.map((id) => ({ id, label: TENANT_ROLES[id] })).reverse();
 
-/** ログイン中のスタッフと、その施設での役割。使えない施設なら 404 の画面を返す */
-async function openTenant(c: C) {
-  const id = c.req.param("id") ?? "";
-  const s = await requireStaff(c, { next: `/staff/t/${id}` });
-  if (s instanceof Response) return s;
-  const membership = await c.var.store.memberships.membership(s.user.id, id);
-  if (!membership || !canOpenTenant(membership))
-    return render(c, "この施設の画面は使えません", staffTenantUnavailableBody(), { status: 404 });
-  const tenant = await c.var.store.tenants.find(id);
-  if (!tenant) return render(c, "この施設の画面は使えません", staffTenantUnavailableBody(), { status: 404 });
-  return { userId: s.user.id, role: membership.role, tenant };
+/** 開いている施設と、そのスタッフ・招待 */
+async function openStaffing(c: C) {
+  const o = await openTenant(c);
+  if (o instanceof Response) return o;
+  const found = await c.var.store.tenants.find(o.tenant.id);
+  return { ...o, members: found?.members ?? [], invitations: found?.invitations ?? [] };
 }
-type Opened = Exclude<Awaited<ReturnType<typeof openTenant>>, Response>;
-/** 施設の画面の枠: 左上に施設名、メニューにこの施設の画面 */
-const frameOf = (c: C, { tenant }: Opened) => {
-  const top = `/staff/t/${tenant.id}`;
-  const links = [
-    { href: top, label: "スタッフ" },
-    { href: "/staff", label: "切り替え" },
-  ];
-  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links) };
-};
-const ownersOf = (t: Opened["tenant"]) => t.members.filter((m) => m.role === "owner").length;
+type Opened = Exclude<Awaited<ReturnType<typeof openStaffing>>, Response>;
+const ownersOf = (o: Opened) => o.members.filter((m) => m.role === "owner").length;
 
 const tenantPage = (c: C, o: Opened, errors: FieldError[] = [], email = "") => {
   const done = c.req.query("done") ?? "";
-  const owners = ownersOf(o.tenant);
+  const owners = ownersOf(o);
   const manage = invitableRoles(o.role).length
     ? {
-        members: o.tenant.members.map((m) => ({
+        members: o.members.map((m) => ({
           id: m.id,
           email: m.email,
           role: TENANT_ROLES[m.role],
           roles: choices(TENANT_ROLE_IDS.filter((to) => canChangeStaff(o.role, m.role, to, owners))),
           removable: canChangeStaff(o.role, m.role, null, owners),
         })),
-        invitations: o.tenant.invitations
+        invitations: o.invitations
           .filter((i) => invitationState(i) === "pending")
           .map((i) => ({ ...i, role: TENANT_ROLES[i.role], cancellable: canManageStaff(o.role, i.role) })),
         invitable: choices(invitableRoles(o.role)),
@@ -93,7 +77,7 @@ const tenantPage = (c: C, o: Opened, errors: FieldError[] = [], email = "") => {
     manage,
   });
   return render(c, o.tenant.name, body, {
-    frame: frameOf(c, o),
+    frame: tenantFrame(c, o),
     form: Boolean(manage),
     status: errors.length ? 400 : 200,
   });
@@ -102,19 +86,19 @@ const tenantPage = (c: C, o: Opened, errors: FieldError[] = [], email = "") => {
 const finish = (c: C, o: Opened, done: string) => c.redirect(`/staff/t/${o.tenant.id}?done=${done}`);
 
 tenantPages.get("/staff/t/:id", async (c) => {
-  const o = await openTenant(c);
+  const o = await openStaffing(c);
   return o instanceof Response ? o : tenantPage(c, o);
 });
 
 tenantPages.post("/staff/t/:id/invite", async (c) => {
-  const o = await openTenant(c);
+  const o = await openStaffing(c);
   if (o instanceof Response) return o;
   const [{ email }, { role }] = [await readForm(c, emailForm), await readForm(c, roleForm)];
   const invalid = checkSendableEmail(email);
   if (invalid.length) return tenantPage(c, o, invalid, email);
   if (!canManageStaff(o.role, role)) return finish(c, o, "failed");
   // 招待し直しで前の招待を黙って取り消さない（扱えない役割の招待を消せてしまい、途中で失敗すると前の招待だけが消えるため）
-  const invited = o.tenant.invitations.some(
+  const invited = o.invitations.some(
     (i) => invitationState(i) === "pending" && i.email.toLowerCase() === email.toLowerCase(),
   );
   if (invited) return tenantPage(c, o, errorOn("email", ALREADY_INVITED), email);
@@ -132,9 +116,9 @@ tenantPages.post("/staff/t/:id/invite", async (c) => {
 });
 
 tenantPages.post("/staff/t/:id/invitations/:invitationId/cancel", async (c) => {
-  const o = await openTenant(c);
+  const o = await openStaffing(c);
   if (o instanceof Response) return o;
-  const invitation = o.tenant.invitations.find((i) => i.id === c.req.param("invitationId"));
+  const invitation = o.invitations.find((i) => i.id === c.req.param("invitationId"));
   if (!invitation || invitationState(invitation) !== "pending" || !canManageStaff(o.role, invitation.role))
     return finish(c, o, "failed");
   const res = await c.var.staffAuth.api.cancelInvitation({
@@ -148,11 +132,11 @@ tenantPages.post("/staff/t/:id/invitations/:invitationId/cancel", async (c) => {
 });
 
 tenantPages.post("/staff/t/:id/members/:memberId/:operation{role|remove}", async (c) => {
-  const o = await openTenant(c);
+  const o = await openStaffing(c);
   if (o instanceof Response) return o;
-  const target = o.tenant.members.find((m) => m.id === c.req.param("memberId"));
+  const target = o.members.find((m) => m.id === c.req.param("memberId"));
   const to = c.req.param("operation") === "role" ? (await readForm(c, roleForm)).role : null;
-  if (!target || !canChangeStaff(o.role, target.role, to, ownersOf(o.tenant))) return finish(c, o, "failed");
+  if (!target || !canChangeStaff(o.role, target.role, to, ownersOf(o))) return finish(c, o, "failed");
   const { api } = c.var.staffAuth;
   const headers = c.req.raw.headers;
   const res = to

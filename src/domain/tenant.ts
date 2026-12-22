@@ -24,6 +24,9 @@ export function invitationState(invitation: Invitation, now = Date.now()): Invit
 export const canOpenTenant = (membership: { disabledAt: Date | null } | null) =>
   membership !== null && membership.disabledAt === null;
 
+/** 施設を管理する役割（代表者・管理者）か。施設の設定は、この役割だけが変えられる */
+export const isManager = (role: TenantRole) => role !== "member";
+
 /**
  * スタッフ（または招待）を扱えるか。代表者はすべて、管理者は代表者以外、担当者はどれも扱えない。
  * 招待・招待の取り消し・役割の変更・解除のどれにも使う（target は相手の今の役割か、招待の役割）

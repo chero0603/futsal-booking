@@ -1,0 +1,66 @@
+// コートの読み書き（docs/booking.md「コート」）。どの文も tenantId で絞り、ほかの施設のコートには触れない
+import { z } from "zod";
+import { MAX_COURTS } from "../../domain/facility.ts";
+import { all, changed, flag, json } from "./rows.ts";
+
+const courtRow = z.object({
+  id: z.string(),
+  name: z.string(),
+  note: z.string(),
+  hidden: flag,
+  parts: z.union([z.null(), json.pipe(z.array(z.string()))]),
+});
+
+/** 施設のすべてのコート（並び順） */
+export const courtsOf = (db: D1Database, tenantId: string) =>
+  all(
+    db
+      .prepare(
+        `SELECT "id", "name", "note", "hidden", "parts" FROM "court" WHERE "tenantId" = ? ORDER BY "position", "id"`,
+      )
+      .bind(tenantId),
+    courtRow,
+  );
+
+export const courtStore = (db: D1Database) => ({
+  /**
+   * コートを最後に足す。parts は、つなげて貸すコートが使う面（この施設の、1 面のコートだけ）。
+   * 同じ名前のコートがあるか、数の上限に達しているか、使えない面があれば、何もせず false
+   */
+  add: (tenantId: string, court: { name: string; note: string; parts: string[] | null }) => {
+    const parts = court.parts && JSON.stringify(court.parts);
+    return changed(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO "court" ("id", "tenantId", "name", "note", "parts", "position")
+           SELECT ?2, ?1, ?3, ?4, ?5, coalesce(max("position"), 0) + 1 FROM "court" WHERE "tenantId" = ?1
+           HAVING count(*) < ?6 AND (?5 IS NULL OR json_array_length(?5) = (
+             SELECT count(*) FROM "court" p WHERE p."tenantId" = ?1 AND p."parts" IS NULL
+               AND p."id" IN (SELECT "value" FROM json_each(?5))))`,
+        )
+        .bind(tenantId, crypto.randomUUID(), court.name, court.note, parts, MAX_COURTS),
+    );
+  },
+
+  /** コートの名前と説明を直す。同じ名前のコートがあれば、何もせず false */
+  edit: (tenantId: string, id: string, court: { name: string; note: string }) =>
+    changed(
+      db
+        .prepare(`UPDATE OR IGNORE "court" SET "name" = ?, "note" = ? WHERE "id" = ? AND "tenantId" = ?`)
+        .bind(court.name, court.note, id, tenantId),
+    ),
+
+  /** コートを隠す（hidden = true）か、また出す */
+  hide: (tenantId: string, id: string, hidden: boolean) =>
+    changed(
+      db
+        .prepare(`UPDATE "court" SET "hidden" = ? WHERE "id" = ? AND "tenantId" = ?`)
+        .bind(Number(hidden), id, tenantId),
+    ),
+
+  /** コートを ids の順に並べ直す */
+  sort: async (tenantId: string, ids: string[]) => {
+    const stmt = db.prepare(`UPDATE "court" SET "position" = ? WHERE "id" = ? AND "tenantId" = ?`);
+    await db.batch(ids.map((id, i) => stmt.bind(i + 1, id, tenantId)));
+  },
+});

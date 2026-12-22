@@ -1,6 +1,6 @@
 # 施設の画面の守り
 
-施設のスタッフの画面と URL、守りです（索引は `README.md`、規則は `docs/rules.md`「施設とスタッフ」）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。
+施設のスタッフの画面と URL、守りです（索引は `README.md`、規則は `docs/rules.md`「施設とスタッフ」と `docs/booking.md`）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。
 
 ## 画面と URL
 
@@ -8,6 +8,7 @@
 | --- | --- |
 | `/staff/login`、`/staff/login/code` | スタッフのログイン（パスキーかメールのコード） |
 | `/staff`、`/staff/t/:id` | 所属している施設と届いている招待、施設の画面（代表者・管理者はスタッフの管理） |
+| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コート・キャンセル料）と公開。代表者・管理者だけ |
 | `/staff/passkey` | パスキーの登録（ログインから 10 分以内） |
 | `/staff/api/auth/passkey/*` | スタッフのパスキーの登録とログイン（Better Auth。この 4 つだけを開く） |
 
@@ -19,6 +20,7 @@
 - 招待で参加できるのは、招待されたアドレスでログインした本人が、期限（7 日）内の参加待ちの招待を使うときだけです（プラグインが確かめる）。停止中の施設の招待では参加できません。
 - 施設の画面は、開くたびに所属と施設の停止を確かめます（`src/domain/tenant.ts` の `canOpenTenant`）。停止するとログイン中のスタッフもすぐ使えません。
 - スタッフの管理は、操作する人の役割と相手の役割から `src/domain/tenant.ts` の `canManageStaff`・`canChangeStaff` で判定し、通ったものだけ Better Auth の API を呼びます。プラグインも、招待・役割の変更・解除では同じ規則（担当者は扱えない、管理者は代表者に触れない、最後の代表者は外せない）で確かめ直します。ただし招待の取り消しでは、プラグインは取り消す招待の役割を確かめないので、`canManageStaff` だけが守ります（`cancelInvitation` を呼ぶ経路を足すときは、必ずこれを通す）。最後の代表者は、DB のトリガー（`migrations/0001_init.sql` の `tenantMember_keep_owner_on_update`・`tenantMember_keep_owner_on_delete`）でも外せません。
+- 施設の設定は、画面を開くときも保存するときも、代表者か管理者かを確かめます（`src/http/staff.ts` の `openTenant`）。担当者には 403、ほかの施設のスタッフには、施設が無いときと同じ 404 を返します。設定のルートを足すと、`test/facility-screens.test.ts` がそのルートも確かめます。書き込みは、どれも URL の施設の行だけに絞ります。
 - 操作の対象（スタッフ・招待）は、URL の施設のものだけから探します。ほかの施設の ID を入れても見つからず、何もしません（e2e `14-staff`）。
 - 残る危険: スタッフの管理の操作の記録は、Better Auth の操作が済んだあとに書くので、記録の書き込みだけが失敗すると、操作だけが残ります。
 - 残る危険: 招待されたメールを読める人は、本人として参加できます（会員のメールでのログインと同じ）。参加したあとで気づいたら、サービス管理者が施設を停止します。
@@ -41,4 +43,13 @@
 | `POST` `/staff/t/:id/invite` | メールアドレス、役割 | `/staff/t/:id` へ | スタッフへの招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/staff/t/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id` へ | なし | なし | なし |
 | `POST` `/staff/t/:id/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id` へ | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings` | 施設の ID、`?done`（決まったコードだけを文に引く）。保存は、ページのアドレス・紹介文・住所・行き方・電話番号 | 施設の案内と公開の状態。保存したら同じ画面へ。誤りがあれば 400 で同じ画面（この下の設定も同じ）。代表者・管理者でなければ 403、所属していないか停止中なら 404（この下のすべてで同じ） | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/booking` | 予約の受け方（刻み・長さ・期間・締め切り・名前を出すか） | 予約の受け方 | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/courts` | コートの名前と説明 | コートの一覧。`POST` はコートを足す | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/courts/:courtId` | コートの ID（この施設のものだけ）、名前と説明 | コートを直す画面。保存したら一覧へ | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/courts/:courtId/:operation{up\|down\|hide\|show}` | コートの ID（この施設のものだけ） | コートの一覧へ | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/cancel-fees` | コートの予約とイベントの、キャンセル料の段 | キャンセル料 | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/publish` | なし | 施設の案内へ（足りないものがあれば公開しない） | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/unpublish` | なし | 施設の案内へ | なし | なし | なし |
 | `GET` `/staff/passkey` | なし | パスキーの登録の画面。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |
