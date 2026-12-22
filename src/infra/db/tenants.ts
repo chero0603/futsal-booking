@@ -4,7 +4,7 @@ import { z } from "zod";
 import { TENANT_INVITE_DAYS, TENANT_ROLE_IDS } from "../../domain/tenant.ts";
 import type { Actor } from "../../domain/audit.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { all, flag, nullableDate, one } from "./rows.ts";
+import { all, changes, flag, nullableDate, one } from "./rows.ts";
 
 const role = z.enum(TENANT_ROLE_IDS);
 const tenantRow = z.object({ id: z.string(), name: z.string(), disabledAt: nullableDate });
@@ -16,7 +16,7 @@ const usableInvitation = (now: string) => `i."status" = 'pending' AND i."expires
 
 /** 変える文と記録をまとめて行い、変えたかを返す */
 const change = async (db: D1Database, operation: D1PreparedStatement, log: D1PreparedStatement) =>
-  ((await db.batch([operation, log]))[0]?.meta.changes ?? 0) > 0;
+  changes(await db.batch([operation, log]));
 
 /**
  * 代表者を招待する。同じ人への前の招待は取り消す。停止中の施設と、すでに所属している人には何もせず false。

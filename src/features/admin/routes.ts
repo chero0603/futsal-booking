@@ -114,6 +114,7 @@ admin.get("/admin/log", async (c) => {
     targetId: e.targetId,
     device: e.device,
     reason: e.reason,
+    detail: e.detail,
     at: formatJst(new Date(e.createdAt)),
   }));
   const roles = ACTOR_TYPE_IDS.map((id) => ({ id, label: ACTOR_TYPES[id] }));

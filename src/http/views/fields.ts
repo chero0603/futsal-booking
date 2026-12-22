@@ -75,7 +75,7 @@ ${v.content}
 </fieldset>`;
 }
 
-export type Choice = { value: string; label: string };
+export type Choice = { value: string; label: string; disabled?: boolean };
 
 /** 1 つを選ぶ欄 */
 export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }): Html =>
@@ -83,7 +83,8 @@ export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }
     v,
     (state) =>
       html`<select id="${v.id}" name="${v.id}"${state}>${v.choices.map(
-        (o) => html`<option value="${o.value}"${o.value === v.value ? html` selected` : ""}>${o.label}</option>`,
+        (o) =>
+          html`<option value="${o.value}"${o.value === v.value ? html` selected` : ""}${o.disabled ? html` disabled` : ""}>${o.label}</option>`,
       )}</select>`,
   );
 

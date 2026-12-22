@@ -15,6 +15,7 @@ import { emailChange } from "./features/email-change/routes.ts";
 import { facility } from "./features/facility/routes.ts";
 import { help } from "./features/help/routes.ts";
 import { icons } from "./features/icons/routes.ts";
+import { ledger } from "./features/ledger/routes.ts";
 import { link } from "./features/link/routes.ts";
 import { login } from "./features/login/routes.ts";
 import { mypage } from "./features/mypage/routes.ts";
@@ -141,6 +142,7 @@ for (const feature of [
   staff,
   settings,
   rates,
+  ledger,
 ]) {
   site.route("/", feature);
 }

@@ -102,6 +102,7 @@ export const auditLogBody = (v: {
     targetId: string;
     device: string | null;
     reason: string | null;
+    detail: string | null;
     at: string;
   }[];
   roles: { id: string; label: string }[];
@@ -138,7 +139,7 @@ ${v.roles.map((r) => html`<option value="${r.id}"${v.filter.role === r.id ? html
           (e) =>
             html`<li><div>${e.action}<p class="small">${e.at}　${actor(e.actor)}${e.device ? html`　${e.device}` : ""}<br>対象の ID: ${e.targetId}${
               e.reason ? html`<br>理由: ${e.reason}` : ""
-            }</p></div></li>`,
+            }${e.detail ? html`<br>内容: ${e.detail}` : ""}</p></div></li>`,
         )}</ul>`
       : html`<p>記録はありません。</p>`
   }</section>

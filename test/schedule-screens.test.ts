@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
+import { courtUseStore } from "../src/infra/db/court-uses.ts";
+import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
+import { booking, log, noMail } from "./booking.ts";
 import { addTenant } from "./flows.ts";
 
 const NOW = timeOf("2026-12-23", 14 * 60 + 30);
@@ -27,12 +30,18 @@ function opened(t: TestContext) {
   }
   return { app, guest: app.browser() };
 }
-const occupy = ({ db }: App, courtId: string, start: number, end: number, note: string | null = null) =>
-  db
-    .prepare(
-      'INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (hex(randomblob(8)), ?, ?, ?, ?, ?)',
-    )
-    .run("t1", courtId, timeOf(FRIDAY, start * 60).toISOString(), timeOf(FRIDAY, end * 60).toISOString(), note);
+const onFriday = (start: number, end: number) => ({
+  startAt: timeOf(FRIDAY, start * 60),
+  endAt: timeOf(FRIDAY, end * 60),
+});
+/** 金曜の start 時から end 時まで、山田さんの予約を入れる */
+const book = (
+  { bindings }: App,
+  courtId: string,
+  start: number,
+  end: number,
+  over: Parameters<typeof booking>[0] = {},
+) => bookingStore(bindings.DB).add("t1", booking({ ...onFriday(start, end), courtId, ...over }), log(), noMail);
 const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");
 const daysOf = (html: string) => names(html, /<h2 class="day-name">([^<]*)</g);
 /** 週を移るリンク（行き先と名前） */
@@ -68,8 +77,13 @@ test("今日から 7 日分が出て、前の週と次の週へ移れる。今�
 
 test("空き・予約済み・休業・定休日が、読み上げでも分かる文で出る。休業の理由は出さない", async (t) => {
   const { app, guest } = opened(t);
-  occupy(app, "B", 10, 19);
-  occupy(app, "B", 20.5, 21, "たなか様の都合（090-0000-0000）");
+  await book(app, "B", 10, 19);
+  await courtUseStore(app.bindings.DB).close(
+    "t1",
+    ["B"],
+    { ...onFriday(20.5, 21), note: "たなか様の都合（090-0000-0000）" },
+    log(),
+  );
   app.db.prepare(`UPDATE "courtRate" SET "days" = '[1,2,3,4,5,7,8]' WHERE "id" = 'A'`).run();
   const { text } = await guest.get("/f/umi");
   const friday = text.split('id="d-2026-12-25"')[1]?.split('class="day"')[0] ?? "";
@@ -87,6 +101,7 @@ test("空き・予約済み・休業・定休日が、読み上げでも分か�
   const saturday = text.split('id="d-2026-12-26"')[1]?.split('class="day"')[0] ?? "";
   assert.match(saturday, /Aコート<\/h3>\s*<ul class="line"><li class="off">定休日<\/li><\/ul>/);
   assert.doesNotMatch(text, /たなか|090-/);
+  assert.doesNotMatch(text, /山田|0900000/, "予約した人の名前と電話番号");
   // 位置は、目盛りの始まり（10 時）から数えた番号の class で決まる
   assert.match(line, /<li class="taken s0 n36">/);
   assert.match(line, /<li class="free s36 n4"><a href="\/f\/umi\/slot\?court=B&amp;date=2026-12-25&amp;start=1140"/);
@@ -105,7 +120,7 @@ test("○ を押すと、選んだ枠が出て、同じ日の表に戻れる。�
   assert.match(free.text, /href="\/f\/umi\?from=2026-12-23#d-2026-12-25">スケジュールに戻る/);
   assert.match((await slot({ date: "2027-01-01" })).text, /href="\/f\/umi\?from=2026-12-30#d-2027-01-01"/);
   const refused = /この時間は、空いていません/;
-  occupy(app, "B", 20, 21);
+  await book(app, "B", 20, 21);
   assert.match((await slot({ start: "1155" })).text, refused, "次の予約まで 1 時間に足りない");
   assert.doesNotMatch((await slot()).text, refused, "次の予約の手前まで");
   for (const over of [{ start: "1200" }, { start: "540" }, { date: "2026-12-22" }, { date: "2027-03-01" }])
@@ -113,6 +128,22 @@ test("○ を押すと、選んだ枠が出て、同じ日の表に戻れる。�
   assert.match((await slot({ date: "2026-12-22" })).text, /href="\/f\/umi\?from=2026-12-23#/, "過ぎた日なら、今日の表");
   for (const over of [{ court: "Z" }, { date: "2026-02-30" }, { start: "x" }, { start: "1441" }, { start: "-15" }])
     assert.equal((await slot(over)).status, 404, JSON.stringify(over));
+});
+
+test("チーム名は、表に出すと決めた予約だけに出る。出さないものと、チーム名の無いものは「予約済み」で、名前は HTML に入らない", async (t) => {
+  const { app, guest } = opened(t);
+  const customer = { name: "鈴木 花子", phone: "09012345678", email: "hanako@example.jp" };
+  await book(app, "A", 10, 12, { customer, teamName: "みなとFC <1軍>" });
+  await book(app, "A", 13, 15, { customer, teamName: "ひみつの練習", showName: false });
+  await book(app, "A", 16, 18, { customer });
+  const { text } = await guest.get("/f/umi");
+  const line = text.split('id="d-2026-12-25"')[1]?.split("Aコート</h3>")[1]?.split("</ul>")[0] ?? "";
+  assert.deepEqual(names(line, /<li class="taken [^"]*">(.*?)<\/li>/g), [
+    '<span class="unseen">10時から12時まで、</span>みなとFC &lt;1軍&gt;',
+    '<span class="unseen">13時から15時まで、</span>予約済み',
+    '<span class="unseen">16時から18時まで、</span>予約済み',
+  ]);
+  assert.doesNotMatch(text, /ひみつ|鈴木|花子|09012345678|hanako/);
 });
 
 test("5 面以上のコートには、4 面ずつ切り替える選択肢が付く。4 面までは付かない", async (t) => {

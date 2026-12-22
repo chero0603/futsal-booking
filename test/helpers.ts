@@ -41,6 +41,15 @@ export const unusedConnect: Connect = () => assert.fail("SMTP 以外の送信方
 /** 2026-12-11 09:00（日本時間） */
 export const T0 = Date.parse("2026-12-11T00:00:00Z");
 
+/**
+ * value の形を先に確かめて、そのまま返す。変異の計測は、欠けた値を読んだときの TypeError を、テストの失敗とは数えないので、
+ * 読む前に気づけるようにする
+ */
+export function shaped<T>(shape: z.ZodType, value: T): T {
+  assert.equal(shape.safeParse(value).error, undefined);
+  return value;
+}
+
 /** サーバーの時刻帯を変えながら run を動かし、[時刻帯, 結果] の並びを返す */
 export function inEachTimeZone<T>(run: () => T): [string, T][] {
   // process は Workers の型で any になっているので、使う形を書いて受け取る（test/codex-review.test.ts と同じ）

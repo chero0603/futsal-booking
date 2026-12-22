@@ -157,7 +157,8 @@ create table "auditLog" (
   "reason" text,
   "actorType" text not null,
   "targetType" text not null,
-  "device" text
+  "device" text,
+  "detail" text
 );
 create index "auditLog_createdAt_idx" on "auditLog" ("createdAt");
 create index "auditLog_actorId_idx" on "auditLog" ("actorId");

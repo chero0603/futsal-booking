@@ -1,6 +1,6 @@
 // 操作の記録（監査ログ）の規則（docs/rules.md「サービス管理者」の「操作の記録を残す。」と、
 // 「設計書からの変更点・実装で決めたこと」の「会員の操作を記録し、マイページで見せる。」）。
-// 誰が（会員・管理者・スタッフの別と ID）・いつ・何を・対象の ID・端末の種類を残す。IP アドレスと連絡先は残さない
+// 誰が（会員・管理者・スタッフの別と ID）・いつ・何を・対象の ID・端末の種類を残す。IP アドレスと、名前・連絡先は残さない
 
 /** 操作の記録を残す日数（退会した会員の記録も同じ） */
 export const AUDIT_LOG_DAYS = 365;
@@ -21,7 +21,7 @@ export type Actor = { type: ActorType; id: string; device: string };
 export type AuditFilter = { role?: ActorType | undefined; user?: string | undefined };
 
 /** 対象の ID が指すもの */
-type TargetType = "admin" | "tenant" | "invitation" | "staff" | "member";
+type TargetType = "admin" | "tenant" | "invitation" | "staff" | "member" | "booking";
 
 /** 操作の記録に残す操作と、画面での呼び名・対象の種類 */
 export const AUDIT_ACTIONS = {
@@ -38,6 +38,11 @@ export const AUDIT_ACTIONS = {
   "staff.cancel_invite": { label: "スタッフの招待を取り消し", target: "invitation" },
   "staff.change_role": { label: "スタッフの役割を変更", target: "staff" },
   "staff.remove": { label: "スタッフを解除", target: "staff" },
+  "booking.create": { label: "予約を入れる", target: "booking" },
+  "booking.change_price": { label: "予約の料金を変更", target: "booking" },
+  "booking.cancel": { label: "予約を取り消し", target: "booking" },
+  "closure.create": { label: "休業を入れる", target: "tenant" },
+  "closure.remove": { label: "休業をやめる", target: "tenant" },
   "member.change_email": { label: "会員のメールアドレスを変更", target: "member" },
   "member.remove_phone": { label: "会員の電話番号を外す", target: "member" },
   "member.suspend": { label: "会員の利用を停止", target: "member" },

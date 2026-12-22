@@ -16,8 +16,16 @@ export async function all<T>(stmt: D1PreparedStatement, schema: z.ZodType<T>): P
 /** 書き込みが、1 行でも変えたか */
 export const changed = async (stmt: D1PreparedStatement) => ((await stmt.run()).meta.changes ?? 0) > 0;
 
+/** まとめて行った書き込み（batch）の最初の文が、1 行でも変えたか */
+export const changes = (results: D1Result[]) => (results[0]?.meta.changes ?? 0) > 0;
+
 /** JSON の文字列で持つ値（中身は、続けてスキーマで確かめる） */
 export const json = z.string().transform((v): unknown => JSON.parse(v));
+
+/** キャンセル料の段（src/domain/cancel-fee.ts） */
+export const fees = json.pipe(
+  z.array(z.object({ unit: z.enum(["day", "hour"]), before: z.number(), percent: z.number() })),
+);
 
 /** SQLite の真偽値（0 / 1） */
 export const flag = z.number().transform((n) => n !== 0);

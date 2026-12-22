@@ -65,13 +65,23 @@ export async function openTenant(
   return render(c, "この画面は使えません", body, { status: 403, frame: tenantFrame(c, opened) });
 }
 
-/** 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面 */
-export function tenantFrame(c: C, { role, tenant }: OpenedTenant): Frame {
+/** openTenant に加えて、施設の設定とコートも読む */
+export async function openFacility(c: C, options?: Parameters<typeof openTenant>[1]) {
+  const o = await openTenant(c, options);
+  if (o instanceof Response) return o;
+  const facility = await c.var.store.facilities.find(o.tenant.id);
+  return facility ? { ...o, facility } : c.notFound();
+}
+export type OpenedFacility = Exclude<Awaited<ReturnType<typeof openFacility>>, Response>;
+
+/** 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面。path は、メニューのどれを開いていることにするか */
+export function tenantFrame(c: C, { role, tenant }: OpenedTenant, path?: string): Frame {
   const top = `/staff/t/${tenant.id}`;
   const links = [
+    { href: `${top}/schedule`, label: "台帳" },
     { href: top, label: "スタッフ" },
     ...(isManager(role) ? [{ href: `${top}/settings`, label: "設定" }] : []),
     { href: "/staff", label: "切り替え" },
   ];
-  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links) };
+  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links, path) };
 }

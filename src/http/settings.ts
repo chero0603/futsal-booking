@@ -4,7 +4,7 @@ import { isManager } from "../domain/tenant.ts";
 import type { C } from "./context.ts";
 import type { FieldError } from "./fields.ts";
 import { render } from "./render.ts";
-import { openTenant, tenantFrame } from "./staff.ts";
+import { openFacility, tenantFrame } from "./staff.ts";
 import type { Html } from "./views/layout.ts";
 import { settingsBody, type TabPath } from "./views/settings.ts";
 
@@ -27,10 +27,8 @@ const DONE_NOTICES = new Map(
 
 /** 代表者か管理者として開いた施設と、その設定 */
 async function open(c: C) {
-  const o = await openTenant(c, { allowed: isManager });
-  if (o instanceof Response) return o;
-  const facility = await c.var.store.facilities.find(o.tenant.id);
-  return facility ? { ...o, facility, base: `/staff/t/${o.tenant.id}/settings` } : c.notFound();
+  const o = await openFacility(c, { allowed: isManager });
+  return o instanceof Response ? o : { ...o, base: `/staff/t/${o.tenant.id}/settings` };
 }
 export type OpenedSettings = Exclude<Awaited<ReturnType<typeof open>>, Response>;
 

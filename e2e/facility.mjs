@@ -1,0 +1,79 @@
+// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。20・21・23 が使う
+import { isHoliday } from "../src/domain/holiday.ts";
+import { B, db } from "./harness.mjs";
+import { STILL, staffLogin } from "./browser.mjs";
+import { Client, UA } from "./helpers.mjs";
+
+export const WIDE = { ...STILL, viewport: { width: 1240, height: 780 } };
+export const PHONE = { ...STILL, viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true };
+
+export const weekdayOf = (date) => new Date(date).getUTCDay();
+/** 曜日も付けた日付（例: 12月25日（金）、1月1日（金・祝）） */
+export const fullDate = (date) => {
+  const day = `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`;
+  return `${day}（${"日月火水木金土"[weekdayOf(date)]}${isHoliday(date) ? "・祝" : ""}）`;
+};
+
+const now = new Date().toISOString();
+/** 施設を足し、スタッフ（メールアドレスと役割）を所属させる */
+export function addFacility(id, name, staff = []) {
+  db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(id, name, id, now);
+  for (const { email, role } of staff) {
+    db.prepare(
+      'INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
+    ).run(email, "", email, now, now);
+    db.prepare(
+      'INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?, ?, ?, ?, ?)',
+    ).run(`${id}-${email}`, id, email, role, now);
+  }
+}
+
+/**
+ * 施設を公開し、10〜23 時に 1 時間 8,000 円（メンバーは 7,000 円）で借りられるコートを足す。コートの ID は「施設の ID-名前」。
+ * days は、開ける日（1 = 月 … 7 = 日、8 = 祝）
+ */
+export function openCourts(id, courts, days = [1, 2, 3, 4, 5, 6, 7, 8]) {
+  db.prepare('UPDATE "facility" SET "slug" = ?, "phone" = ?, "publishedAt" = ? WHERE "tenantId" = ?').run(
+    id,
+    "03-0000-0000",
+    now,
+    id,
+  );
+  for (const [position, court] of courts.entries()) {
+    db.prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)').run(
+      `${id}-${court}`,
+      id,
+      `${court}コート`,
+      position,
+    );
+    db.prepare(
+      'INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      `${id}-${court}`,
+      id,
+      `${id}-${court}`,
+      JSON.stringify(days),
+      600,
+      1380,
+      JSON.stringify({ general: { visitor: 8000, member: 7000 } }),
+    );
+  }
+}
+
+/** page で開いた画面の、ブラウザのエラー（CSP 違反を含む）を problems にためる */
+export function watch(page, problems) {
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(String(e)));
+  return page;
+}
+
+/** メールのコードでログインしたスタッフの、ブラウザの画面 */
+export async function openAs(browser, email, problems, options = STILL) {
+  const client = new Client(UA.windows);
+  await staffLogin(client, email);
+  const context = await browser.newContext(options);
+  await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
+  return { client, page: watch(await context.newPage(), problems) };
+}
+
+export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();

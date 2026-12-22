@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { type CourtRate, DAY_END, DAY_LABELS, MAX_PRICE, type RateKind, SLOT } from "../../domain/court-rate.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
-import { field, integer, line, optionalLine } from "../../http/forms.ts";
+import { field, line, optionalLine, yen } from "../../http/forms.ts";
 
 type Sent = Record<string, string>;
 
@@ -36,9 +36,6 @@ export function readKinds(kinds: RateKind[], sent: Sent): { kinds: RateKind[]; e
   return { kinds: all.map((kind) => (kind.id === "new" ? { ...kind, id: crypto.randomUUID() } : kind)), errors };
 }
 
-/** 円。「8,000」のような区切りも受け取る */
-const yen = (label: string) =>
-  field.transform((v) => v.normalize("NFKC").replaceAll(",", "")).pipe(integer(label, 0, MAX_PRICE));
 /** 0 時からの分。画面の一覧にある時刻だけ */
 const minute = field.transform(Number).pipe(z.number().multipleOf(SLOT).min(0).max(DAY_END));
 const hours = z.object({ start: minute, end: minute }).refine((v) => v.start < v.end);
@@ -53,7 +50,7 @@ export function readRate(kinds: RateKind[], sent: Sent): { rate: CourtRate; erro
 
   const filled = (id: string) => Boolean(sent[id]?.trim());
   const read = (id: string, label: string) => {
-    const amount = yen(label).safeParse(sent[id]);
+    const amount = yen(label, MAX_PRICE).safeParse(sent[id]);
     if (!amount.success) errors.push(...errorOn(id, amount.error.issues[0]?.message ?? ""));
     return amount.data;
   };

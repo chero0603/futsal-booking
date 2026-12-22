@@ -1,4 +1,5 @@
 // キャンセル料の段の規則（docs/booking.md「キャンセル料」）
+import { addDays, dateOf, timeOf } from "./jst.ts";
 
 /** 1 つの段。before 日前の 0 時から（0 は当日）か、開始の before 時間前から、料金の percent % がかかる */
 export type CancelFee = { unit: "day" | "hour"; before: number; percent: number };
@@ -31,6 +32,17 @@ export function feesError(fees: readonly CancelFee[]): string | null {
   }
   return null;
 }
+
+/** 段が始まる時。日の段は日本時間の日付で、時間の段は開始の時刻から数える */
+const startsAt = ({ unit, before }: CancelFee, startAt: Date) =>
+  unit === "day" ? timeOf(addDays(dateOf(startAt), -before), 0) : new Date(startAt.getTime() - before * 36e5);
+
+/** startAt に始まる予約を now に取り消すときの割合（%）。始まっている段のうち、いちばん高いもの。まだどれも始まっていなければ 0 */
+export const percentAt = (fees: readonly CancelFee[], startAt: Date, now: Date) =>
+  Math.max(0, ...fees.filter((fee) => startsAt(fee, startAt) <= now).map((fee) => fee.percent));
+
+/** キャンセル料（円）。1 円未満は切り捨てる */
+export const cancelFee = (price: number, percent: number) => Math.floor((price * percent) / 100);
 
 /** 段の始まり（画面の文） */
 function startOf({ unit, before }: CancelFee) {

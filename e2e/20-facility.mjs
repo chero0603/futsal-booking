@@ -1,23 +1,11 @@
 // e2e の項目: 施設の設定（案内・予約の受け方・コートと料金・キャンセル料）と公開、お客さんが見る施設のページ。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { addFacility, openAs as openStaff, press } from "./facility.mjs";
 import { B, db, one } from "./harness.mjs";
-import { STILL, staffLogin } from "./browser.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
 const now = new Date().toISOString();
-/** 施設を足し、スタッフ（メールアドレスと役割）を所属させる */
-function addFacility(id, name, staff) {
-  db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(id, name, id, now);
-  for (const { email, role } of staff) {
-    db.prepare(
-      'INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
-    ).run(email, "", email, now, now);
-    db.prepare(
-      'INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?, ?, ?, ?, ?)',
-    ).run(`${id}-${email}`, id, email, role, now);
-  }
-}
 const OWNER = "facility-owner@example.com";
 const MANAGER = "facility-admin@example.com";
 const MEMBER = "facility-member@example.com";
@@ -35,18 +23,7 @@ const facility = () => one('SELECT * FROM "facility" WHERE "tenantId" = ?', "min
 
 const browser = await chromium.launch();
 const problems = [];
-/** メールのコードでログインしたスタッフの、ブラウザの画面 */
-async function openAs(email, options = {}) {
-  const client = new Client(UA.windows);
-  await staffLogin(client, email);
-  const context = await browser.newContext({ ...STILL, ...options });
-  await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
-  const page = await context.newPage();
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  page.on("pageerror", (e) => problems.push(String(e)));
-  return { client, page };
-}
-const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+const openAs = (email) => openStaff(browser, email, problems);
 const owner = await openAs(OWNER);
 const { page } = owner;
 

@@ -28,6 +28,7 @@ await import("../e2e/16-member-suspension.mjs");
 await import("../e2e/17-layout.mjs");
 await import("../e2e/20-facility.mjs");
 await import("../e2e/21-schedule.mjs");
+await import("../e2e/23-ledger.mjs");
 await import("../e2e/09-leaks-and-mail.mjs");
 await import("../e2e/11-guide.mjs");
 

@@ -1,8 +1,10 @@
 // D1 の読み書きをまとめて渡す（リクエストごとに作る）。SQL はこの下の db/ にだけ書く
 import { adminStore } from "./db/admins.ts";
 import { auditLogStore } from "./db/audit-log.ts";
+import { bookingStore } from "./db/bookings.ts";
 import { courtStore } from "./db/courts.ts";
 import { courtUseStore } from "./db/court-uses.ts";
+import { customerStore } from "./db/customers.ts";
 import { deviceStore } from "./db/devices.ts";
 import { facilityStore } from "./db/facilities.ts";
 import { rateStore } from "./db/rates.ts";
@@ -29,6 +31,8 @@ export const createStore = (db: D1Database) => ({
   courts: courtStore(db),
   rates: rateStore(db),
   courtUses: courtUseStore(db),
+  bookings: bookingStore(db),
+  customers: customerStore(db),
 });
 
 export type Store = ReturnType<typeof createStore>;

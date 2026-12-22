@@ -4,9 +4,8 @@ import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { offered } from "../../domain/court-rate.ts";
 import { type BookingRules, STEPS } from "../../domain/facility.ts";
 import { courtsOf } from "./courts.ts";
-import { changed, flag, json, nullableDate, one } from "./rows.ts";
+import { changed, fees, flag, json, nullableDate, one } from "./rows.ts";
 
-const fees = json.pipe(z.array(z.object({ unit: z.enum(["day", "hour"]), before: z.number(), percent: z.number() })));
 const kind = z.object({ id: z.string(), name: z.string(), note: z.string(), hidden: z.boolean() });
 const facilityRow = z.object({
   tenantId: z.string(),

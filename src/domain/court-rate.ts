@@ -18,6 +18,8 @@ export type RateKind = { id: string; name: string; note: string; hidden: boolean
 
 /** 1 時間の料金の上限（円。桁の打ち間違いを止める） */
 export const MAX_PRICE = 1_000_000;
+/** 1 回の予約の料金の上限（円）。いちばん高い料金で、1 日借りたとき */
+export const MAX_TOTAL = 24 * MAX_PRICE;
 /** 1 時間の料金（円） */
 type Price = { visitor: number; member: number };
 /** 料金 1 つ: days の日の start から end まで（0 時からの分）。prices は、種類の id から引く。無い種類は選べない */
@@ -104,7 +106,7 @@ export type RateLine = {
 };
 /** 金額の書き方（例: 8,000）。金額ごとに作り直すと遅いので、1 つを使い回す */
 const amounts = new Intl.NumberFormat("ja-JP");
-const yen = (amount: number) => `${amounts.format(amount)}円`;
+export const yen = (amount: number) => `${amounts.format(amount)}円`;
 
 /** 料金を、画面に出す文にする */
 export const rateLine = (rate: CourtRate, kinds: RateKind[]): RateLine => ({

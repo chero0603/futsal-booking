@@ -1,0 +1,38 @@
+// スタッフの台帳の見た目（src/features/ledger/views.ts）。表の並びは schedule-css.ts のまま、名前とチーム名を 2 行で出す。
+// 選んだものの欄（panel）は、幅の広い画面では表の右に、狭い画面では表の代わりに出す
+export const LEDGER_CSS = `
+.panel{background:var(--paper);border:1px solid var(--ink);padding:var(--s4)}
+.panel h2{margin:0}
+.panel ul{margin:var(--s3) 0 0;padding-left:var(--s5)}
+.panel .stack{margin:var(--s4) 0 0}
+.panel .stack>p:not(.hint){margin:0}
+.panel dl{margin-top:var(--s4)}
+.panel dd{margin-bottom:var(--s2)}
+.panel details{margin-top:var(--s4);border-top:1px solid var(--line)}
+.panel summary{display:flex;align-items:center;min-height:var(--tap);font-weight:700;text-decoration:underline;cursor:pointer}
+.panel summary+*,.panel summary+.stack{margin-top:0}
+.panel select{width:100%}
+.panel .pair>:last-child{flex-grow:1.5}
+.panel .stack>.hint:empty{display:none}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
+.views{display:none}
+.table .line li{padding:0}
+.table .line a{display:block;height:100%;overflow:hidden;padding:var(--s1);color:inherit;font-size:inherit;line-height:1.3;text-decoration:none}
+.table .line :is(b,small){display:block;overflow:hidden;font-size:inherit;text-overflow:ellipsis}
+.table .line a:hover{outline:2px solid var(--ink);outline-offset:-2px}
+.table .line :is(a:focus-visible,a[aria-current]){outline:4px solid var(--ink);outline-offset:-4px}
+@media (max-width:1000px){.picked .table,.ledger:not(.picked) .panel{display:none}}
+@media (min-width:641px){
+.views{display:flex;margin-left:auto}
+.views a{display:flex;align-items:center;min-height:var(--tap);padding:0 var(--s4);border:1px solid var(--edge);background:var(--paper);text-decoration:none}
+.views a[aria-current]{border:2px solid var(--ink);font-weight:700}
+.table .week{margin-top:0}
+.table .line a{padding:0 var(--s1);align-content:center}
+.table .line b,.table .line small{white-space:nowrap}
+}
+@media (min-width:1001px){
+.ledger{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:var(--s5);align-items:start}
+.table{grid-area:1/1}
+.panel{grid-area:1/2;position:sticky;top:var(--s2);max-height:calc(100vh - var(--s4));overflow-y:auto}
+}
+`;

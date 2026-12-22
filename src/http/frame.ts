@@ -5,9 +5,9 @@ import type { Page } from "./views/layout.ts";
 
 export type Frame = Required<Pick<Page, "home" | "menu">>;
 
-/** メニューのリンクに、いま開いている画面の印を付ける。リンクの先より下の階層の画面は、いちばん近いリンクに付ける */
-export function menuOf(c: C, links: { href: string; label: string }[]): Frame["menu"] {
-  const above = links.map((link) => link.href).filter((href) => `${c.req.path}/`.startsWith(`${href}/`));
+/** メニューのリンクに、いま開いている画面（path）の印を付ける。リンクの先より下の階層の画面は、いちばん近いリンクに付ける */
+export function menuOf(c: C, links: { href: string; label: string }[], path = c.req.path): Frame["menu"] {
+  const above = links.map((link) => link.href).filter((href) => `${path}/`.startsWith(`${href}/`));
   const nearest = above.sort((a, b) => b.length - a.length)[0];
   return links.map((link) => ({ ...link, current: link.href === nearest }));
 }

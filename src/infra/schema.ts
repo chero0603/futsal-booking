@@ -67,7 +67,8 @@ export const appTables = {
     // 会員・サービス管理者・施設のスタッフの操作の記録（src/domain/audit.ts）。操作した人や対象を消しても残すので、
     // ID は参照（外部キー）にしない。連絡先・IP アドレスなどの値は入れない。actorType は操作した人の種類、
     // targetType は対象の ID が指すもの、device は端末名（User-Agent そのものは残さない）。
-    // reason は、管理者が入力した操作の理由（会員の連絡先の修正と利用の停止・再開のとき）
+    // reason は、管理者が入力した操作の理由（会員の連絡先の修正と利用の停止・再開のとき）。
+    // detail は、対象のコートと時間や、前と後の金額（予約と休業のとき）
     auditLog: {
       fields: {
         actorId: { type: "string", required: true, index: true },
@@ -77,6 +78,7 @@ export const appTables = {
         targetId: { type: "string", required: true, index: true },
         device: { type: "string", required: false },
         reason: { type: "string", required: false },
+        detail: { type: "string", required: false },
         createdAt: { type: "date", required: true, index: true },
       },
     },
