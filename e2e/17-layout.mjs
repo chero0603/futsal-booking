@@ -14,7 +14,8 @@ db.prepare(
 ).run("layoutMember01", "山田 三郎", MEMBER, now, now, "山田", "三郎", "ヤマダ", "サブロウ", "07098760201");
 db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(
   "layout",
-  "とても長い名前の屋内フットサルコートみなと駅前店",
+  // 途中に空白の無い、いちばん長い名前（30 文字）でも、横にはみ出さない
+  "MinatoEkimaeIndoorFutsalPark01",
   "layout",
   now,
 );
@@ -50,6 +51,9 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
   for (const { client, path, label } of [
     { client: undefined, path: "/", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
+    { client: staff, path: "/staff", label: "切り替え" },
+    { client: staff, path: "/staff/passkey", label: "切り替え" },
+    { client: staff, path: "/staff/t/none", label: "切り替え" },
     { client: staff, path: "/staff/t/layout", label: "スタッフ" },
   ]) {
     const page = await pageAs(client);
@@ -87,8 +91,12 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add"],
       most: read,
     },
-    { page: await pageAs(staff), paths: ["/staff", "/staff/t/layout"], most: read },
-    { page: admin.page, paths: ["/admin", "/admin/tenants", "/admin/members/layoutMember01"], most: read },
+    { page: await pageAs(staff), paths: ["/staff", "/staff/passkey", "/staff/t/layout"], most: read },
+    {
+      page: admin.page,
+      paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],
+      most: read,
+    },
     { page: admin.page, paths: ["/admin/log"], most: wide },
   ];
   for (const { page, paths, most } of screens)

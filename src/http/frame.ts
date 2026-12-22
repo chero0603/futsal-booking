@@ -20,8 +20,17 @@ const memberFrame = async (c: C): Promise<Frame> => ({
   ]),
 });
 
-/** 枠を指定しない画面の枠。スタッフとサービス管理者の画面は名前だけにし、ほかの画面には会員のメニューを出す */
+/**
+ * 枠を指定しない画面の枠。スタッフには、事業者を選ぶ画面へのメニューを出す（事業者ごとの画面の枠は features/staff/tenant.ts）。
+ * スタッフのログインの画面と、サービス管理者の画面は、名前だけにする
+ */
 export async function defaultFrame(c: C): Promise<Frame> {
-  const top = ["/staff", "/admin"].find((path) => c.req.path === path || c.req.path.startsWith(`${path}/`));
-  return top ? { home: { name: c.env.config.appName, href: top }, menu: [] } : memberFrame(c);
+  const under = (top: string) => `${c.req.path}/`.startsWith(`${top}/`);
+  const top = ["/staff", "/admin"].find(under);
+  if (!top) return memberFrame(c);
+  const chooses = top === "/staff" && !under("/staff/login");
+  return {
+    home: { name: c.env.config.appName, href: top },
+    menu: chooses ? menuOf(c, [{ href: "/staff", label: "切り替え" }]) : [],
+  };
 }

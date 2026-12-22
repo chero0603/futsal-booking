@@ -13,8 +13,8 @@ body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP"
 main{max-width:var(--read);margin:0 auto;padding:var(--s5) var(--s4) var(--s6)}
 main.wide{max-width:var(--broad)}
 .wide>form.stack{max-width:var(--read)}
-h1{font-size:var(--t5);line-height:1.4;margin:0 0 var(--s4)}
-h2{font-size:var(--t4);margin:0 0 var(--s3)}
+h1{font-size:var(--t5);line-height:1.4;margin:0 0 var(--s4);overflow-wrap:anywhere}
+h2{font-size:var(--t4);margin:0 0 var(--s3);overflow-wrap:anywhere}
 section{background:var(--paper);border:1px solid var(--line);border-radius:var(--round);padding:var(--s4);margin:var(--s5) 0}
 a{color:inherit}
 form{margin:0}
@@ -69,6 +69,7 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .alert ul{margin:0 0 var(--s2);padding-left:var(--s5)}
 .field-error{font-weight:700;font-size:var(--t2)}
 .field-invalid input{border-color:var(--ink);border-width:4px}
+.photo:has(.field-invalid){border:4px solid var(--ink);border-radius:var(--round);padding:var(--s3)}
 .error-summary{border:4px solid var(--ink);border-radius:var(--round);padding:var(--s3) var(--s4);margin:var(--s4) 0;background:var(--paper)}
 .error-summary-title{margin:0 0 var(--s2);font-weight:700;font-size:var(--t4)}
 .error-summary ul{margin:0;padding-left:var(--s5)}
