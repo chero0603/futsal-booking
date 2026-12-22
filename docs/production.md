@@ -37,7 +37,7 @@ npx wrangler login
 ```
 
 ```bash
-npx wrangler d1 create member-auth
+npx wrangler d1 create futsal-booking
 ```
 
 続けて、アイコンの画像の置き場所（R2）を用意します（下の「アイコンの画像の置き場所」）。
@@ -54,7 +54,7 @@ npx wrangler d1 create member-auth
 2. バケットを作る（名前は `wrangler.jsonc` の `r2_buckets` と同じ）
 
    ```bash
-   npx wrangler r2 bucket create member-auth-icons
+   npx wrangler r2 bucket create futsal-booking-icons
    ```
 
 バケットは公開しません（公開の URL も独自ドメインも設定しない）。画像は Worker が `/icons/<キー>.webp` で配信します。Images の変換は、Worker の `images` の設定（`wrangler.jsonc`）だけで使え、ダッシュボードでの設定は要りません。
@@ -164,7 +164,7 @@ npm run deploy
 
 ### 6. 本番で確かめる
 
-ログイン画面を開き、LINE・Google・メールアドレスでそれぞれ会員登録・ログインできること、マイページでパスキーを登録できることを確かめます。ログは Cloudflare のダッシュボード（Workers & Pages → member-auth → Logs）で見られます。
+ログイン画面を開き、LINE・Google・メールアドレスでそれぞれ会員登録・ログインできること、マイページでパスキーを登録できることを確かめます。ログは Cloudflare のダッシュボード（Workers & Pages → futsal-booking → Logs）で見られます。
 
 ### 7. ログアウトする
 
@@ -307,7 +307,7 @@ npx wrangler d1 execute DB --remote --command "UPDATE adminUser SET inviteExpire
 2. 画像を消す
 
    ```sh
-   npx wrangler r2 object delete member-auth-icons/icons/<キー>.webp --remote
+   npx wrangler r2 object delete futsal-booking-icons/icons/<キー>.webp --remote
    ```
 
 3. 会員のアイコンを未設定にする（人の形の既定のアイコンに戻る）

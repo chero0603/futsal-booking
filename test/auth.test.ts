@@ -561,7 +561,7 @@ test("認証 API はコールバックの誤りも端末記録の例外も標準
     timestamp: at(0),
     operation_id: id,
     severity: "ERROR",
-    service: "member-auth",
+    service: "futsal-booking",
     phase: "http",
     event: "http.failed",
     operation: "unknown",

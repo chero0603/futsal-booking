@@ -16,7 +16,7 @@ const wranglerEnv = { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" };
 // ---------- 準備 ----------
 
 rmSync(PERSIST, { recursive: true, force: true });
-// 実際の秘密の値（~/.config/member-auth/dev.vars）は使わない。ダミー値の env ファイルを --env-file で渡す
+// 実際の秘密の値（~/.config/futsal-booking/dev.vars）は使わない。ダミー値の env ファイルを --env-file で渡す
 export const ENV_FILE = writeIsolatedEnv(PERSIST, B);
 
 const migrate = spawnSync("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "--persist-to", PERSIST], {

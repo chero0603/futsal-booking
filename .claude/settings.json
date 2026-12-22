@@ -5,7 +5,7 @@
   },
   "permissions": {
     "deny": [
-      "Read(~/.config/member-auth/**)",
+      "Read(~/.config/futsal-booking/**)",
       "Read(/.dev.vars)",
       "Read(/.dev.vars.*)",
       "Read(/.env)",

@@ -8,7 +8,7 @@ const IV_BYTES = 12;
 async function keyOf(secret: string): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode("member-auth sealed cookie") },
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode("futsal-booking sealed cookie") },
     base,
     { name: "AES-GCM", length: 256 },
     false,

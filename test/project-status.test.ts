@@ -27,7 +27,7 @@ let state;
 const issueNode = (number) => {
   const issue = state.issues[number];
   if (!issue) return null;
-  const item = { id: "item-" + number, project: { id: "project", number: 2 }, Status: { name: issue.status }, Priority: { name: "low" } };
+  const item = { id: "item-" + number, project: { id: "project", number: 5 }, Status: { name: issue.status }, Priority: { name: "low" } };
   return {
     title: "題 " + number,
     state: "OPEN",
@@ -62,7 +62,7 @@ const answer = (args) => {
       const end = start + 2;
       const items = { pageInfo: { hasNextPage: end < all.length, endCursor: String(end) }, nodes: all.slice(start, end) };
       return JSON.stringify({ data: { repositoryOwner: { projectV2: { items } } } });
-    } else if (/repositoryOwner[\\s\\S]*projectV2\\(number: 2\\)/.test(query))
+    } else if (/repositoryOwner[\\s\\S]*projectV2\\(number: 5\\)/.test(query))
       return JSON.stringify({ data: { repositoryOwner: { projectV2: { fields: { nodes: [
         { id: "status", name: "Status", options: options("status:", ["Backlog", "Todo", "In progress", "In review", "Done"]) },
         { id: "priority", name: "Priority", options: options("priority:", ["critical", "high", "middle", "low"]) },

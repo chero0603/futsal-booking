@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
-  "name": "member-public-guide",
+  "name": "futsal-booking-guide",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,

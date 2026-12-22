@@ -1,6 +1,6 @@
-# member-auth
+# futsal-booking
 
-会員ログイン・マイページ基盤。Cloudflare Workers + Hono + Better Auth + D1。画面は Hono の `html` で組み立て、自前のブラウザ用 JavaScript は `src/client/*.client.js` だけ。
+フットサル施設のコート予約・イベント予約。Cloudflare Workers + Hono + Better Auth + D1。画面は Hono の `html` で組み立て、自前のブラウザ用 JavaScript は `src/client/*.client.js` だけ。
 
 人への報告・質問・まとめと、Issue・PR・コミットの文は日本語で書く（コード・識別子・コマンド・引用は原文のまま）。
 
@@ -16,13 +16,13 @@
 
 ## 人だけが行う操作
 
-本番（Cloudflare）に届く操作と、実際の秘密の値（リポジトリの外の `~/.config/member-auth/dev.vars`。直下に `.dev.vars` が残っていれば、それも）を読むこと・それを使う起動（`npm run dev`、`wrangler dev`）は、`.claude/settings.json` の `deny` と共通フックで拒否している。必要になったら、何をしてほしいかを人に伝える。
+本番（Cloudflare）に届く操作と、実際の秘密の値（リポジトリの外の `~/.config/futsal-booking/dev.vars`。直下に `.dev.vars` が残っていれば、それも）を読むこと・それを使う起動（`npm run dev`、`wrangler dev`）は、`.claude/settings.json` の `deny` と共通フックで拒否している。必要になったら、何をしてほしいかを人に伝える。
 
 依存の追加・更新（`npm install` など、`package.json`・`package-lock.json` の編集）は、その場で人の承認が要る。ほかのガードの設定とマイグレーションの追加に承認は要らないが、変えたことを PR の説明に書く（審査で見る）。ガード（lint、permissions、フック、マージの関門）は、うっかりを止める柵として置いている。柵を迂回しない。抜け道は、事故で書いてしまう形のときだけ問題として扱う。
 
 ## 誤解しやすい点
 
-- `wrangler dev` に `--env-file` を渡すと `.dev.vars` は読まれない。`npm run dev` はこれで `~/.config/member-auth/dev.vars` を渡し、`dev:isolated` と e2e はダミーの設定を渡す
+- `wrangler dev` に `--env-file` を渡すと `.dev.vars` は読まれない。`npm run dev` はこれで `~/.config/futsal-booking/dev.vars` を渡し、`dev:isolated` と e2e はダミーの設定を渡す
 - `*.client.js` は wrangler の `rules` で文字列として取り込まれ、Worker から配信される
 - `src/infra/schema.ts` は `scripts/generate-migration.mjs` から Node で直接読まれる
 - 相対 import には `.ts` を付ける（Node から `src` を直接読むため）

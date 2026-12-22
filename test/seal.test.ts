@@ -44,7 +44,7 @@ test("どの長さの値も、Cookie にそのまま置ける文字だけにな�
 
 test("前に暗号化した値を読める（鍵の作り方を変えると、入力の途中の人の Cookie が読めなくなる）", async () => {
   assert.equal(
-    await unseal(SECRET, "onboard", "951grIOfDKk0fHVIs5W86bAfj0fR3WQcl-X2hSHckj8o8HL089aDYrOWzw"),
+    await unseal(SECRET, "onboard", "Z-rhNrS8op2tbuqJPClFb2O9Fmm2uQRbl64bLdglDD8c8iT0l0f53yrgjA"),
     "taro@example.jp",
   );
 });

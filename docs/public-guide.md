@@ -1,6 +1,6 @@
 # 認証から独立した公開案内
 
-案内は [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/) だけで配信します。管理者が認証と別の名前の Worker（`member-public-guide`）に専用の HTTPS ホストを割り当てます。認証のルートと重ならないことを確認します。認証 Worker、D1、R2、秘密、外部スクリプト、フォームは使いません。認証 Cookie の Domain や CSP の許可先も広げません。
+案内は [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/) だけで配信します。管理者が認証と別の名前の Worker（`futsal-booking-guide`）に専用の HTTPS ホストを割り当てます。認証のルートと重ならないことを確認します。認証 Worker、D1、R2、秘密、外部スクリプト、フォームは使いません。認証 Cookie の Domain や CSP の許可先も広げません。
 
 ## 原稿の確認と反映
 

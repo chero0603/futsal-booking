@@ -98,11 +98,11 @@ export async function buildGuide(source, dir, preview, authUrl, guideUrl) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} | 会員サービス</title>
+<title>${title} | フットサル予約</title>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<header>会員サービス <span>ご利用案内</span></header>
+<header>フットサル予約 <span>ご利用案内</span></header>
 ${preview ? html`<aside>検証用サンプルです。実際のサービスに関するお知らせではありません。</aside>` : ""}
 <main><h1>${title}</h1>${body}</main>
 <nav aria-label="ご利用案内">${nav.map(([path, label]) => html`<a href="/${path}" ${key === path ? "aria-current=page" : ""}>${label}</a>`)}</nav>

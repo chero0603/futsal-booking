@@ -1,7 +1,7 @@
 name: タスク
 description: 機能の追加・変更以外の作業（整備、調査、依存の更新など）
 type: Task
-projects: ["chero0603/2"]
+projects: ["chero0603/5"]
 body:
   - type: textarea
     id: background

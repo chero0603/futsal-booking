@@ -40,7 +40,7 @@ export default {
           .finally(() => log.finish()),
       );
     if (controller.cron === "*/5 * * * *") {
-      const loaded = loadBindings(new Request("https://scheduled.member-auth.invalid"), env);
+      const loaded = loadBindings(new Request("https://scheduled.futsal-booking.invalid"), env);
       if (!loaded.ok) {
         log.emit({ event: "config.invalid" });
         log.finish();

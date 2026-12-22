@@ -1,7 +1,7 @@
 // 実際の秘密の値を使わない開発サーバー。使い方: npm run dev:isolated（止める: npm run dev:isolated -- --stop）
 //
 // npm run dev との違い:
-// - 実際の秘密の値（~/.config/member-auth/dev.vars）も、直下の .dev.vars も読まない（ダミー値の env ファイルを
+// - 実際の秘密の値（~/.config/futsal-booking/dev.vars）も、直下の .dev.vars も読まない（ダミー値の env ファイルを
 //   --env-file で渡す。scripts/isolated-env.mjs）
 // - 別ポート（OS が選ぶ空いているポート。URL は起動時に出す）・別の保存先（.wrangler/isolated）を使うので、
 //   npm run dev のデータに触れない

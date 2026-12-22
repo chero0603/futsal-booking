@@ -1,7 +1,7 @@
 name: 不具合
 description: 期待どおりに動かないこと
 type: Bug
-projects: ["chero0603/2"]
+projects: ["chero0603/5"]
 body:
   - type: textarea
     id: steps

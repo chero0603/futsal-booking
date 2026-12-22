@@ -1,4 +1,4 @@
-// npm run dev（scripts/dev.mjs）が、実際の秘密の値のファイル（リポジトリの外の ~/.config/member-auth/dev.vars）を
+// npm run dev（scripts/dev.mjs）が、実際の秘密の値のファイル（リポジトリの外の ~/.config/futsal-booking/dev.vars）を
 // 扱うときの判定。docs/setup.md「秘密の値の置き場所」
 
 /**

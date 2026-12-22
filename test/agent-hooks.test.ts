@@ -48,9 +48,9 @@ test("秘密の値のファイル（.claude/settings.json の deny の対象）�
     { tool_name: "Write", tool_input: { file_path: join(ROOT, ".env.local"), content: "x" } },
     { tool_name: "NotebookEdit", tool_input: { notebook_path: join(ROOT, ".dev.vars.prod"), new_source: "x" } },
     { tool_name: "Grep", tool_input: { pattern: "KEY", path: secret } },
-    { tool_name: "Read", tool_input: { file_path: join(homedir(), ".config/member-auth/dev.vars") } },
+    { tool_name: "Read", tool_input: { file_path: join(homedir(), ".config/futsal-booking/dev.vars") } },
     // ディレクトリそのもの（中の名前の一覧）も
-    { tool_name: "Read", tool_input: { file_path: join(homedir(), ".config/member-auth") } },
+    { tool_name: "Read", tool_input: { file_path: join(homedir(), ".config/futsal-booking") } },
     // 相対のパスは入力の cwd から。.. を挟んでも同じファイル
     { tool_name: "Read", tool_input: { file_path: "kit/../.dev.vars" }, cwd: ROOT },
     // Copilot（path・paths）
@@ -78,7 +78,7 @@ test("秘密の値のファイル（.claude/settings.json の deny の対象）�
   }
 });
 
-test("リポジトリの外にある拒否の対象（~/.config/member-auth/**）を含むディレクトリを起点に、中身を検索させない（ファイル名だけの Glob は通す）", () => {
+test("リポジトリの外にある拒否の対象（~/.config/futsal-booking/**）を含むディレクトリを起点に、中身を検索させない（ファイル名だけの Glob は通す）", () => {
   for (const input of [
     { tool_name: "Grep", tool_input: { pattern: "KEY", path: homedir() } },
     { tool_name: "Grep", tool_input: { pattern: "KEY", paths: join(homedir(), ".config") } },
@@ -100,7 +100,7 @@ test("リポジトリの外にある拒否の対象（~/.config/member-auth/**�
 
 test("~ から始まるパスは、ホームに展開したパスでも確かめる（道具が ~ を展開しても抜けられない）", () => {
   for (const input of [
-    { tool_name: "Read", tool_input: { path: "~/.config/member-auth/dev.vars" }, cwd: ROOT },
+    { tool_name: "Read", tool_input: { path: "~/.config/futsal-booking/dev.vars" }, cwd: ROOT },
     { tool_name: "Grep", tool_input: { pattern: "KEY", path: "~" }, cwd: ROOT },
   ]) {
     assert.match(denied(run("private-files.mjs", input)) ?? "", /秘密の値のファイル/, JSON.stringify(input));
@@ -254,9 +254,9 @@ test("シェルから秘密の値のファイルを読むコマンドは止め�
     "cat .dev.vars",
     "cat .dev.vars.prod",
     "grep KEY= .env",
-    "ls ~/.config/member-auth",
-    "cat ~/.config/member-auth/dev.vars",
-    `cat ${join(homedir(), ".config/member-auth/dev.vars")}`,
+    "ls ~/.config/futsal-booking",
+    "cat ~/.config/futsal-booking/dev.vars",
+    `cat ${join(homedir(), ".config/futsal-booking/dev.vars")}`,
   ])
     assert.match(shell(command) ?? "", /秘密の値のファイル/, command);
   for (const command of [
