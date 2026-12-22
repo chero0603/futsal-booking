@@ -1,0 +1,33 @@
+// 日本時間の日付と時刻（src/domain/jst.ts）
+import assert from "node:assert/strict";
+import { addDays, dateOf, minutesOf, timeOf, weekday } from "../src/domain/jst.ts";
+import { decision as test } from "./decision.ts";
+import { inEachTimeZone } from "./helpers.ts";
+
+test("日付は、サーバーの時刻帯によらず、日本の 0 時（世界時の 15 時）に変わる", () => {
+  const dates = inEachTimeZone(() => [
+    dateOf(new Date("2026-12-24T14:59:59.999Z")),
+    dateOf(new Date("2026-12-24T15:00:00.000Z")),
+    timeOf("2026-12-25", 19 * 60 + 30),
+    minutesOf("2026-12-25", new Date("2026-12-25T10:30:00Z")),
+  ]);
+  for (const [zone, actual] of dates)
+    assert.deepEqual(actual, ["2026-12-24", "2026-12-25", new Date("2026-12-25T10:30:00Z"), 1170], zone);
+});
+
+test("その日の 0 時からの分は、前の日なら負、次の日なら 1440 以上になる", () => {
+  assert.equal(minutesOf("2026-12-25", new Date("2026-12-24T14:00:00Z")), -60);
+  assert.equal(minutesOf("2026-12-25", new Date("2026-12-25T15:30:00Z")), 1470);
+  assert.deepEqual(timeOf("2026-12-25", 1440), timeOf("2026-12-26", 0));
+});
+
+test("日付を足し引きすると、月と年をまたぐ", () => {
+  assert.deepEqual(
+    [addDays("2026-12-31", 1), addDays("2027-03-01", -1), addDays("2028-02-28", 1), addDays("2026-12-25", 0)],
+    ["2027-01-01", "2027-02-28", "2028-02-29", "2026-12-25"],
+  );
+});
+
+test("曜日は、日曜の 0 から土曜の 6 まで", () => {
+  assert.deepEqual(["2026-12-26", "2026-12-27", "2026-12-28"].map(weekday), [6, 0, 1]);
+});

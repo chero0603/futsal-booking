@@ -283,7 +283,7 @@ test("施設のページに、コートごとの料金表が出る。料金が�
   const student = { id: "s", name: "学生", note: "受付で学生証をお見せください", hidden: false };
   set("kinds", JSON.stringify([GENERAL, student]));
   const tables = async () => {
-    const page = await app.browser().get("/f/umi");
+    const page = await app.browser().get("/f/umi/guide");
     const [, section = ""] = page.text.split("<h2>料金</h2>");
     return (section.split("</section>")[0] ?? "")
       .replace(/<\/(thead|tbody|h3|p|dd)>/g, "\n")

@@ -2,6 +2,7 @@
 import { adminStore } from "./db/admins.ts";
 import { auditLogStore } from "./db/audit-log.ts";
 import { courtStore } from "./db/courts.ts";
+import { courtUseStore } from "./db/court-uses.ts";
 import { deviceStore } from "./db/devices.ts";
 import { facilityStore } from "./db/facilities.ts";
 import { rateStore } from "./db/rates.ts";
@@ -27,6 +28,7 @@ export const createStore = (db: D1Database) => ({
   facilities: facilityStore(db),
   courts: courtStore(db),
   rates: rateStore(db),
+  courtUses: courtUseStore(db),
 });
 
 export type Store = ReturnType<typeof createStore>;

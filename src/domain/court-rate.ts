@@ -1,5 +1,6 @@
 // コートの料金の規則（docs/booking.md「料金と営業時間」）。料金のある時間が、そのまま営業時間になる
 import { isHoliday } from "./holiday.ts";
+import { weekday } from "./jst.ts";
 
 /** 料金を区切れる単位と、1 日の終わり（分） */
 export const SLOT = 15;
@@ -24,10 +25,21 @@ export type CourtRate = { days: number[]; start: number; end: number; prices: Re
 type Span = Pick<CourtRate, "days" | "start" | "end">;
 
 /** 日付（日本時間の YYYY-MM-DD）の区分。祝日は、曜日によらず「祝」 */
-const dayType = (date: string) => (isHoliday(date) ? HOLIDAY : new Date(date).getUTCDay() || 7);
+const dayType = (date: string) => (isHoliday(date) ? HOLIDAY : weekday(date) || 7);
 
 /** その日に使う料金 */
 const ratesOn = (rates: CourtRate[], date: string) => rates.filter((rate) => rate.days.includes(dayType(date)));
+
+/** その日の営業時間（料金のある時間）。続いている時間帯は 1 つにまとめる。空なら定休日 */
+export function openHours(rates: CourtRate[], date: string): { start: number; end: number }[] {
+  const hours: { start: number; end: number }[] = [];
+  for (const { start, end } of ratesOn(rates, date).sort((a, b) => a.start - b.start)) {
+    const last = hours.at(-1);
+    if (last?.end === start) last.end = end;
+    else hours.push({ start, end });
+  }
+  return hours;
+}
 
 /** 曜日と時間帯が、どちらも重なるか（同じコートに、両方は登録できない） */
 export const overlaps = (a: Span, b: Span) =>

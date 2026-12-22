@@ -22,6 +22,9 @@ export const json = z.string().transform((v): unknown => JSON.parse(v));
 /** SQLite の真偽値（0 / 1） */
 export const flag = z.number().transform((n) => n !== 0);
 
+/** ISO 8601 の文字列で持つ日時 */
+export const date = z.string().transform((v) => new Date(v));
+
 /** ISO 8601 の文字列で持つ日時。無ければ null */
 export const nullableDate = z
   .string()

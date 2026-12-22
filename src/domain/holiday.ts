@@ -1,11 +1,9 @@
 // 国民の祝日と、振替休日・国民の休日（「国民の祝日に関する法律」）。計算で決めるので、毎年の一覧は要らない。
 // 法律が変わったら、ここを直す。日付は、日本時間の「YYYY-MM-DD」
+import { addDays, weekday } from "./jst.ts";
 
-const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
-const on = (year: number, month: number, day: number) => iso(Date.UTC(year, month - 1, day));
-const plusDays = (date: string, days: number) => iso(Date.parse(date) + days * 86_400_000);
-/** 曜日。0 = 日 … 6 = 土 */
-const weekday = (date: string) => new Date(date).getUTCDay();
+const on = (year: number, month: number, day: number) =>
+  new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
 
 /** その月の第 n 月曜 */
 const nthMonday = (year: number, month: number, n: number) =>
@@ -37,10 +35,10 @@ function holidaysOf(year: number): Set<string> {
   const all = new Set(named);
   for (const date of named) {
     // 振替休日: 日曜の祝日のあと、いちばん近い、祝日でない日（祝日は、続いても 3 日まで）
-    const next = [1, 2, 3].map((n) => plusDays(date, n)).find((day) => !named.has(day));
+    const next = [1, 2, 3].map((n) => addDays(date, n)).find((day) => !named.has(day));
     if (weekday(date) === 0 && next) all.add(next);
     // 国民の休日: 前の日と次の日が、どちらも祝日の日
-    if (named.has(plusDays(date, 2))) all.add(plusDays(date, 1));
+    if (named.has(addDays(date, 2))) all.add(addDays(date, 1));
   }
   return all;
 }

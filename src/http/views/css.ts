@@ -1,11 +1,14 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
 // トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す
+import { SCHEDULE_CSS } from "./schedule-css.ts";
+
 export const CSS = `:root{
 --ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;
 --round:0;--round-tag:0;
 --t1:13px;--t2:15px;--t3:16px;--t4:18px;--t5:24px;--t-code:28px;
 --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:48px;
---read:560px;--broad:1560px;--tap:48px;--bar:60px
+--read:560px;--broad:1560px;--tap:48px;--bar:60px;
+--at:1;--len:1;--hours:1;--slots:4
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -111,6 +114,8 @@ dd,.alert,p{overflow-wrap:anywhere}
 .rates thead th{background:var(--fill)}
 .rates th[colspan]{background:var(--ground)}
 .rates th+th,.rates td{text-align:right;white-space:nowrap}
+.guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:var(--s5);align-items:start;margin-top:var(--s5)}
+.guide section{margin:0}
 
 .editor.stack,.editor h2,.editor p{margin:0}
 .profile-row,.photo{display:flex;align-items:center;gap:var(--s3);cursor:pointer}
@@ -137,5 +142,6 @@ details[open] .profile-row{display:none}
 input[type=checkbox]{accent-color:var(--ink)}
 .crop-result{display:flex;align-items:center;gap:var(--s3);margin:0}
 .crop-preview{width:96px;height:96px;border-radius:50%}
+${SCHEDULE_CSS}
 @media print{.head{display:none}body{background:var(--paper)}}
 `;

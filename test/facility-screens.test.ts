@@ -276,7 +276,7 @@ test("キャンセル料は 5 段まで保存でき、空の段は数えない",
     `${path}?done=saved`,
   );
   await tab.post(`${TOP}/publish`);
-  const { text } = await tab.get("/f/umi-futsal");
+  const { text } = await tab.get("/f/umi-futsal/guide");
   assert.deepEqual(
     [...text.matchAll(/<li>([^<]*%)<\/li>/g)].map((m) => m[1]),
     [
@@ -351,11 +351,14 @@ test("案内とコートがそろうまで公開できず、公開すると、�
   await tab.post(`${TOP}/courts`, { name: "使わないコート", note: "" });
   await tab.post(`${TOP}/courts/${idOf(app, "使わないコート")}/hide`);
   assert.deepEqual(await missing(), []);
-  assert.equal((await guest.get("/f/umi-futsal")).status, 404, "公開する前は開けない");
+  const slot = new URLSearchParams({ court: idOf(app, "Aコート"), date: "2026-12-25", start: "1140" });
+  const statuses = () =>
+    Promise.all(["", "/guide", `/slot?${slot}`].map(async (path) => (await guest.get(`/f/umi-futsal${path}`)).status));
+  assert.deepEqual(await statuses(), [404, 404, 404], "公開する前は開けない");
   assert.equal(await publish(), `${TOP}?done=published`);
+  assert.deepEqual(await statuses(), [200, 200, 200]);
 
-  const page = await guest.get("/f/umi-futsal");
-  assert.equal(page.status, 200);
+  const page = await guest.get("/f/umi-futsal/guide");
   assert.equal(screen(page).heading, "うみ");
   for (const text of [GUIDE.about, GUIDE.address, GUIDE.access, "Aコート", "Bコート", "屋根あり", "かかりません。"])
     assert.ok(page.text.includes(text), text);
@@ -363,10 +366,10 @@ test("案内とコートがそろうまで公開できず、公開すると、�
   assert.doesNotMatch(page.text, /使わないコート/);
 
   app.db.prepare('UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = ?').run(new Date().toISOString(), "t1");
-  assert.equal((await guest.get("/f/umi-futsal")).status, 404, "停止中の施設は開けない");
+  assert.deepEqual(await statuses(), [404, 404, 404], "停止中の施設は開けない");
   app.db.prepare('UPDATE "tenant" SET "disabledAt" = NULL WHERE "id" = ?').run("t1");
   assert.equal((await tab.post(`${TOP}/unpublish`)).location, `${TOP}?done=unpublished`);
-  assert.equal((await guest.get("/f/umi-futsal")).status, 404, "公開をやめると開けない");
+  assert.deepEqual(await statuses(), [404, 404, 404], "公開をやめると開けない");
 });
 
 test("操作のあとに、結果の知らせが出る。公開していれば、そのアドレスも出る", async (t) => {

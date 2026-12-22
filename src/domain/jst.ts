@@ -1,0 +1,21 @@
+// 日本時間の日付と時刻。日付は「YYYY-MM-DD」の文字列、時刻はその日の 0 時からの分で持つ。
+// サーバーの時刻帯は使わない（日本に夏時間は無いので、いつも UTC より 9 時間進んでいる）
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const OFFSET = 9 * 60 * MINUTE;
+
+const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+/** その時の、日本の日付 */
+export const dateOf = (at: Date) => iso(at.getTime() + OFFSET);
+
+/** date の 0 時から minutes 分たった時 */
+export const timeOf = (date: string, minutes: number) => new Date(Date.parse(date) - OFFSET + minutes * MINUTE);
+
+/** date の 0 時から at までの分（前の日なら負、次の日なら 1440 以上） */
+export const minutesOf = (date: string, at: Date) => (at.getTime() - timeOf(date, 0).getTime()) / MINUTE;
+
+export const addDays = (date: string, days: number) => iso(Date.parse(date) + days * DAY);
+
+/** 曜日。0 = 日 … 6 = 土 */
+export const weekday = (date: string) => new Date(date).getUTCDay();

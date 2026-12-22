@@ -1,0 +1,80 @@
+// スケジュール表の見た目（src/features/facility/views.ts の boardView）。同じ HTML を、スマホでは時間を縦・コートを横に、
+// PC では時間を横・日付とコートを縦に並べる。画面ごとの style は CSP で使えないので、マスの位置は、15 分を 1 とする番号の
+// class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める
+const each = (count: number, rule: (i: number) => string) => Array.from({ length: count }, (_, i) => rule(i)).join("");
+const POSITIONS = `${each(96, (i) => `.s${i}{--at:${i + 1}}.n${i + 1}{--len:${i + 1}}`)}
+${each(24, (i) => `.h${i + 1}{--hours:${i + 1};--slots:${4 * (i + 1)}}`)}`;
+/** 5 面以上あるとき、スマホでは、選んだ組（4 面ずつ）だけを出す。組は 8 つまで（コートは 30 面まで） */
+const GROUPS = each(8, (i) => {
+  const hidden = `.board:has(#g${i + 1}:checked) :is(.court,.court-names b):not(.g${i + 1})`;
+  return `${hidden}{display:none}`;
+});
+
+export const SCHEDULE_CSS = `
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.week{display:flex;align-items:center;gap:var(--s3);margin:var(--s4) 0 var(--s2)}
+.board{margin-bottom:var(--s3);background:var(--paper);font-size:var(--t1);line-height:1.3}
+.line{display:grid;margin:0;padding:0;list-style:none}
+.line li{overflow:hidden;border:1px solid var(--line);padding:var(--s1)}
+.line .free{padding:0;background:var(--paper)}
+.free a{display:grid;place-items:center;height:100%;font-size:var(--t4);line-height:1;text-decoration:none}
+.free a:hover{outline:2px solid var(--ink);outline-offset:-2px}
+.free a:focus-visible{outline:3px solid var(--ink);outline-offset:-3px}
+.taken{background:var(--fill)}
+.shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
+.line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
+.hours i{font-style:normal;color:var(--sub)}
+${POSITIONS}
+
+@media (max-width:640px){
+.week strong{flex:1;text-align:center}
+.board{margin:0 calc(var(--s4)*-1) var(--s3)}
+.board-head{position:sticky;top:0;z-index:4;background:var(--paper);border:solid var(--ink);border-width:1px 0}
+.dates{position:relative;display:grid;grid-template-columns:repeat(7,1fr)}
+.dates a{display:grid;justify-items:center;align-content:center;min-height:64px;text-decoration:none}
+.dates small{font-size:inherit}
+.dates b{font-size:var(--t4)}
+.groups{display:flex;flex-wrap:wrap;gap:0 var(--s4);padding:0 var(--s4);border-top:1px solid var(--line)}
+.groups label{display:flex;align-items:center;gap:var(--s2);min-height:var(--tap)}
+.groups input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
+.court-names{display:grid;grid-template-columns:44px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1);padding:var(--s1) var(--s1) var(--s1) 0;border-top:1px solid var(--line);text-align:center;overflow-wrap:anywhere}
+${GROUPS}
+.board-body{display:grid;grid-template-columns:44px minmax(0,1fr)}
+.hours b{display:none}
+.hours b:first-child{display:block;height:32px;visibility:hidden}
+.hours i{display:block;height:52px;padding-right:var(--s1);line-height:1;text-align:right}
+.days{position:relative;display:flex;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none}
+.day{flex:0 0 100%;min-width:0;padding-right:var(--s1);scroll-snap-align:start;scroll-snap-stop:always;scroll-margin-top:94px}
+.board:has(.groups) .day{scroll-margin-top:144px}
+.day-name{height:32px;margin:0;font-size:var(--t2);line-height:32px}
+.courts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1)}
+.court-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.line{grid-auto-rows:13px;min-height:calc(var(--hours)*52px);background:repeating-linear-gradient(var(--line) 0 1px,var(--ground) 1px 52px)}
+.line li{grid-area:var(--at)/1/span var(--len)/auto}
+@supports (animation-timeline:scroll()){
+.board{timeline-scope:--days}
+.days{scroll-timeline:--days inline}
+.dates::after{content:"";position:absolute;inset:auto auto 0 0;width:calc(100%/7);height:4px;background:var(--ink);animation:to-day linear both;animation-timeline:--days}
+@keyframes to-day{to{translate:600% 0}}
+}
+}
+
+@media (min-width:641px){
+.board{border:1px solid var(--ink)}
+.board-head,.marks{display:none}
+.hours{position:sticky;top:0;z-index:4;display:grid;grid-template-columns:84px 88px repeat(var(--hours),minmax(0,1fr));background:var(--paper);border-bottom:1px solid var(--ink)}
+.hours>*{padding:var(--s2) var(--s1)}
+.hours b{padding-left:var(--s2)}
+.hours i{border-left:1px solid var(--line)}
+.day{display:grid;grid-template-columns:84px minmax(0,1fr)}
+.day+.day{border-top:1px solid var(--ink)}
+.day-name{margin:0;padding:var(--s2) 0 var(--s2) var(--s2);font-size:inherit;line-height:1.5}
+.day-name span{display:block}
+.court{display:grid;grid-template-columns:88px minmax(0,1fr)}
+.court+.court{border-top:1px solid var(--line)}
+.court-name{display:grid;align-items:center;margin:0;padding:0 var(--s1) 0 var(--s2);border-left:1px solid var(--line);font-size:inherit;font-weight:400;overflow-wrap:anywhere}
+.line{grid-template:minmax(40px,1fr)/repeat(var(--slots),minmax(0,1fr));background:repeating-linear-gradient(90deg,var(--line) 0 1px,var(--ground) 1px calc(100%/var(--hours)))}
+.line li{grid-area:1/var(--at)/auto/span var(--len);border-width:0 0 0 1px;padding:0 var(--s1);line-height:40px;white-space:nowrap;text-overflow:ellipsis}
+}
+@media (min-width:641px) and (max-width:1000px){.hours span{display:none}}
+`;

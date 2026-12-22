@@ -8,6 +8,7 @@ import {
   DAY_END,
   daysText,
   offered,
+  openHours,
   overlaps,
   quote,
   rateLine,
@@ -60,6 +61,21 @@ test("金額を入れていない種類は、その時間には選べない", ()
   assert.equal(ask(h(14), h(16), { kind: "student" }), 10000);
   assert.equal(ask(h(16), h(18), { kind: "student" }), null);
   assert.equal(ask(h(14), h(16), { kind: "none" }), null);
+});
+
+test("営業時間は、その日の料金のある時間。続いている時間帯は 1 つにまとめ、あいだが空けば分ける", () => {
+  assert.deepEqual(openHours(RATES, FRIDAY), [{ start: h(10), end: h(23) }]);
+  assert.deepEqual(openHours(RATES, HOLIDAY_MONDAY), [{ start: h(9), end: h(23) }]);
+  assert.deepEqual(openHours(RATES, MONDAY), []);
+  const split: CourtRate[] = [
+    { days: [5], start: h(18), end: h(22), prices: {} },
+    { days: [5], start: h(7), end: h(9, 30), prices: {} },
+    { days: [5], start: h(9, 30), end: h(12), prices: {} },
+  ];
+  assert.deepEqual(openHours(split, FRIDAY), [
+    { start: h(7), end: h(12) },
+    { start: h(18), end: h(22) },
+  ]);
 });
 
 test("料金の無い曜日は定休日になる。祝日は、曜日によらず「祝」の料金だけを使う", () => {

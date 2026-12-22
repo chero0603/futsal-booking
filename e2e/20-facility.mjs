@@ -30,6 +30,7 @@ addFacility("minato", "みなとフットサルパーク", [
 addFacility("yamanote", "やまのてフットサル", [{ email: NEIGHBOR, role: "owner" }]);
 const TOP = "/staff/t/minato/settings";
 const PUBLIC = "/f/minato-futsal";
+const GUIDE = `${PUBLIC}/guide`;
 const facility = () => one('SELECT * FROM "facility" WHERE "tenantId" = ?', "minato");
 
 const browser = await chromium.launch();
@@ -276,11 +277,14 @@ await step(
 
 await step("公開するまで施設のページは 404 で、公開すると案内・コート・キャンセル料が出る", async () => {
   const guest = new Client(UA.iphone);
-  assert.equal((await guest.get(PUBLIC)).status, 404);
+  const statuses = async () => [(await guest.get(PUBLIC)).status, (await guest.get(GUIDE)).status];
+  assert.deepEqual(await statuses(), [404, 404]);
   await press(page, "公開する");
   await page.waitForURL(`${B + TOP}?done=published`);
   await page.getByRole("link", { name: B + PUBLIC }).click();
   await page.waitForURL(B + PUBLIC);
+  await page.getByRole("link", { name: "料金と案内" }).click();
+  await page.waitForURL(B + GUIDE);
   const text = await page.locator("main").innerText();
   for (const shown of [
     "みなとフットサルパーク",
@@ -298,7 +302,6 @@ await step("公開するまで施設のページは 404 で、公開すると案
   ])
     assert.ok(text.includes(shown), shown);
   assert.doesNotMatch(text, /旧コート|旧料金/, "隠したコートと料金の種類は出さない");
-  await page.getByRole("link", { name: "料金と案内" }).waitFor();
   // 料金が同じコートは、1 つの表にまとまる
   assert.deepEqual(await page.locator("section", { hasText: "1 時間の料金です" }).locator("h3").allInnerTexts(), [
     "Aコート・B面",
@@ -317,9 +320,9 @@ await step("公開するまで施設のページは 404 で、公開すると案
   assert.match(await table(1), /土・日・祝 9:00〜18:00 一般・大人 24,000円 22,000円$/);
   assert.match(text, /定休日：月\n/);
   assert.match(text, /受付で学生証をお見せください/);
-  assert.equal((await guest.get(PUBLIC)).status, 200, "ログインしていなくても開ける");
+  assert.deepEqual(await statuses(), [200, 200], "ログインしていなくても開ける");
   db.prepare('UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = ?').run(now, "minato");
-  assert.equal((await guest.get(PUBLIC)).status, 404, "停止中");
+  assert.deepEqual(await statuses(), [404, 404], "停止中");
   db.prepare('UPDATE "tenant" SET "disabledAt" = NULL WHERE "id" = ?').run("minato");
 });
 
@@ -380,6 +383,7 @@ await step("設定の画面と施設のページは、長い名前や文でも�
     `${TOP}/kinds`,
     `${TOP}/cancel-fees`,
     PUBLIC,
+    GUIDE,
     "/staff/t/yamanote/settings",
   ]) {
     await page.goto(B + path);
