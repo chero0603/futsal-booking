@@ -1062,5 +1062,21 @@
     "at": 9,
     "change": "{ runs = null; } → {}",
     "reason": "読めなかったときの runs は、null でも未定義でも、次の配列の確かめで「調べられない」（2）になる"
+  },
+  {
+    "file": "src/domain/court-rate.ts",
+    "code": "const label = (day: number | undefined) => DAY_LABELS[(day ?? 0) - 1] ?? \"\";",
+    "nth": "1/1",
+    "at": 74,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "日の区分は 1〜8 だけなので、呼び名の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "src/domain/holiday.ts",
+    "code": "years.set(year, known);",
+    "nth": "1/1",
+    "at": 1,
+    "change": "years.set(year, known); → ;",
+    "reason": "計算を年ごとに 1 回で済ませるための覚え書き。覚えなくても、毎回計算し直すだけで、答えは同じ"
   }
 ]

@@ -216,9 +216,12 @@ export function screen(res: Res) {
     pageErrors: all(html, /<li>(?!<a)([^<]+)(.*?)<\/li>/g)
       .filter((m) => html.indexOf("data-error-summary") >= 0 && m.index < html.indexOf("<form"))
       .map((m) => text(m[0])),
-    errors: table(all(html, /id="([A-Za-z]+)-error">(.*?)<\/p>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")])),
+    errors: table(all(html, /id="([\w-]+)-error">(.*?)<\/p>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")])),
     values: table(
-      all(html, /<input id="([A-Za-z]+)"[^>]* value="([^"]*)"/g).map((m) => [m[1] ?? "", text(m[2] ?? "")]),
+      all(html, /<input id="([\w-]+)"(?! type="range")[^>]* value="([^"]*)"/g).map((m) => [
+        m[1] ?? "",
+        text(m[2] ?? ""),
+      ]),
     ),
     actions: all(
       html,

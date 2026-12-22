@@ -3,20 +3,32 @@ import { z } from "zod";
 import { MAX_COURTS } from "../../domain/facility.ts";
 import { all, changed, flag, json } from "./rows.ts";
 
+const rate = z.object({
+  id: z.string(),
+  days: z.array(z.number()),
+  start: z.number(),
+  end: z.number(),
+  prices: z.record(z.string(), z.object({ visitor: z.number(), member: z.number() })),
+});
 const courtRow = z.object({
   id: z.string(),
   name: z.string(),
   note: z.string(),
   hidden: flag,
   parts: z.union([z.null(), json.pipe(z.array(z.string()))]),
+  rates: json.pipe(z.array(rate)),
 });
 
-/** 施設のすべてのコート（並び順） */
+/** 施設のすべてのコート（並び順）と、その料金（曜日・時間帯の順。書き込みは rates.ts） */
 export const courtsOf = (db: D1Database, tenantId: string) =>
   all(
     db
       .prepare(
-        `SELECT "id", "name", "note", "hidden", "parts" FROM "court" WHERE "tenantId" = ? ORDER BY "position", "id"`,
+        `SELECT "id", "name", "note", "hidden", "parts", (
+           SELECT json_group_array(json_object('id', r."id", 'days', json(r."days"), 'start', r."start", 'end', r."end",
+             'prices', json(r."prices")) ORDER BY r."days", r."start")
+           FROM "courtRate" r WHERE r."courtId" = c."id"
+         ) AS "rates" FROM "court" c WHERE "tenantId" = ? ORDER BY "position", "id"`,
       )
       .bind(tenantId),
     courtRow,

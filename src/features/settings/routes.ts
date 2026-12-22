@@ -1,4 +1,4 @@
-// 施設の設定: 案内・予約の受け方・コート・キャンセル料を決めて、公開する（docs/booking.md）。使えるのは代表者と管理者だけ
+// 施設の設定: 案内・予約の受け方・コート・キャンセル料を決めて、公開する（docs/booking.md）。料金は src/features/rates
 import { Hono } from "hono";
 import { MAX_FEES } from "../../domain/cancel-fee.ts";
 import {
@@ -12,83 +12,25 @@ import {
   MIN_LENGTHS,
   STEPS,
 } from "../../domain/facility.ts";
-import { isManager } from "../../domain/tenant.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkForm, sentValues } from "../../http/forms.ts";
-import { render } from "../../http/render.ts";
-import { openTenant, tenantFrame } from "../../http/staff.ts";
-import type { Html } from "../../http/views/layout.ts";
+import { courtOf, finish, managed, type OpenedSettings, SETTINGS, settingsPage } from "../../http/settings.ts";
 import { courtForm, feeValues, guideForm, joinedCourtForm, readFees, rulesForm } from "./forms.ts";
-import {
-  courtContent,
-  courtsContent,
-  feesContent,
-  guideContent,
-  rulesContent,
-  settingsBody,
-  type TabPath,
-} from "./views.ts";
+import { courtContent, courtsContent, feesContent, guideContent, rulesContent } from "./views.ts";
 
 export const settings = new Hono<AppEnv>();
 
-const TOP = "/staff/t/:id/settings";
-const DONE_NOTICES = new Map(
-  Object.entries({
-    saved: "保存しました。",
-    added: "コートを足しました。",
-    hidden: "コートを隠しました。お客さんの画面には出ません。",
-    shown: "コートをまた出しました。",
-    published: "公開しました。下のアドレスで、お客さんが見られます。",
-    unpublished: "公開をやめました。",
-    failed: "操作できませんでした。今の状態を確かめて、もう一度お試しください。",
-  }),
-);
 const SLUG_TAKEN = "このアドレスは、ほかの施設が使っています。別の名前にしてください。";
 const COURT_TAKEN = "同じ名前のコートがあります。別の名前にしてください。";
 
-/** 代表者か管理者として開いた施設と、その設定 */
-async function open(c: C) {
-  const o = await openTenant(c, isManager);
-  if (o instanceof Response) return o;
-  const facility = await c.var.store.facilities.find(o.tenant.id);
-  return facility ? { ...o, facility, base: `/staff/t/${o.tenant.id}/settings` } : c.notFound();
-}
-type Opened = Exclude<Awaited<ReturnType<typeof open>>, Response>;
-
-/** どの画面と操作も、open を通ってから run に進む */
-const managed = (run: (c: C, o: Opened) => Response | Promise<Response>) => async (c: C) => {
-  const o = await open(c);
-  return o instanceof Response ? o : run(c, o);
-};
-
-const page = (c: C, o: Opened, tab: TabPath, content: Html, errors: FieldError[]) => {
-  const { facility } = o;
-  const done = c.req.query("done") ?? "";
-  const missing: { path: TabPath; label: string }[] = [];
-  if (!facility.slug) missing.push({ path: "", label: "施設の案内（アドレス・住所・電話番号）" });
-  if (facility.courts.every((court) => court.hidden)) missing.push({ path: "/courts", label: "コート（1 面から）" });
-  const body = settingsBody({
-    base: o.base,
-    tab,
-    notice: errors.length ? null : (DONE_NOTICES.get(done) ?? null),
-    failed: done === "failed",
-    publicUrl: facility.publishedAt ? `${c.env.config.baseUrl}/f/${facility.slug}` : null,
-    missing,
-    content,
-  });
-  return render(c, "設定", body, { frame: tenantFrame(c, o), form: true, status: errors.length ? 400 : 200 });
-};
-/** 操作のあと、結果の知らせ（done）を出す画面へ移る */
-const finish = (c: C, o: Opened, tab: TabPath, done: string) => c.redirect(`${o.base}${tab}?done=${done}`);
-
 // ---------- 施設の案内 ----------
 
-const guidePage = (c: C, o: Opened, values: Record<string, string>, errors: FieldError[] = []) =>
-  page(c, o, "", guideContent({ base: o.base, values, errors, prefix: `${c.env.config.baseUrl}/f/` }), errors);
+const guidePage = (c: C, o: OpenedSettings, values: Record<string, string>, errors: FieldError[] = []) =>
+  settingsPage(c, o, "", guideContent({ base: o.base, values, errors, prefix: `${c.env.config.baseUrl}/f/` }), errors);
 
 settings.get(
-  TOP,
+  SETTINGS,
   managed((c, o) => {
     const { slug, about, address, access, phone } = o.facility;
     return guidePage(c, o, { slug: slug ?? "", about, address, access, phone });
@@ -96,7 +38,7 @@ settings.get(
 );
 
 settings.post(
-  TOP,
+  SETTINGS,
   managed(async (c, o) => {
     const form = await checkForm(c, guideForm);
     if (!form.ok) return guidePage(c, o, form.sent, form.errors);
@@ -108,7 +50,7 @@ settings.post(
 // ---------- 予約の受け方 ----------
 
 const lengths = (minutes: readonly number[]) => minutes.map((m) => ({ value: String(m), label: duration(m) }));
-const rulesPage = (c: C, o: Opened, values: Record<string, string>, errors: FieldError[] = []) => {
+const rulesPage = (c: C, o: OpenedSettings, values: Record<string, string>, errors: FieldError[] = []) => {
   const content = rulesContent({
     base: o.base,
     values,
@@ -119,7 +61,7 @@ const rulesPage = (c: C, o: Opened, values: Record<string, string>, errors: Fiel
     maxOpenDays: MAX_OPEN_DAYS,
     maxCloseHours: MAX_CLOSE_HOURS,
   });
-  return page(c, o, "/booking", content, errors);
+  return settingsPage(c, o, "/booking", content, errors);
 };
 
 const ruleValues = (r: BookingRules) => ({
@@ -133,12 +75,12 @@ const ruleValues = (r: BookingRules) => ({
 });
 
 settings.get(
-  `${TOP}/booking`,
+  `${SETTINGS}/booking`,
   managed((c, o) => rulesPage(c, o, ruleValues(o.facility))),
 );
 
 settings.post(
-  `${TOP}/booking`,
+  `${SETTINGS}/booking`,
   managed(async (c, o) => {
     const form = await checkForm(c, rulesForm);
     if (!form.ok) return rulesPage(c, o, form.sent, form.errors);
@@ -151,22 +93,25 @@ settings.post(
 
 // ---------- コート ----------
 
-const courtsPage = (c: C, o: Opened, values: Record<string, string> = {}, errors: FieldError[] = []) => {
+const courtsPage = (c: C, o: OpenedSettings, values: Record<string, string> = {}, errors: FieldError[] = []) => {
   const { courts } = o.facility;
-  const rows = courts.map(({ parts, ...court }) => ({
+  const rows = courts.map(({ parts, rates, ...court }) => ({
     ...court,
     parts: parts && courts.filter((other) => parts.includes(other.id)).map((other) => other.name),
+    priced: rates.length > 0,
   }));
-  return page(c, o, "/courts", courtsContent({ base: o.base, values, errors, courts: rows, max: MAX_COURTS }), errors);
+  const kinds = o.facility.kinds.filter((kind) => !kind.hidden).map((kind) => kind.name);
+  const content = courtsContent({ base: o.base, values, errors, courts: rows, max: MAX_COURTS, kinds });
+  return settingsPage(c, o, "/courts", content, errors);
 };
 
 settings.get(
-  `${TOP}/courts`,
+  `${SETTINGS}/courts`,
   managed((c, o) => courtsPage(c, o)),
 );
 
 settings.post(
-  `${TOP}/courts`,
+  `${SETTINGS}/courts`,
   managed(async (c, o) => {
     const form = await checkForm(c, courtForm);
     if (!form.ok) return courtsPage(c, o, form.sent, form.errors);
@@ -178,7 +123,7 @@ settings.post(
 );
 
 settings.post(
-  `${TOP}/courts/joined`,
+  `${SETTINGS}/courts/joined`,
   managed(async (c, o) => {
     const { courts } = o.facility;
     const form = await checkForm(c, joinedCourtForm);
@@ -194,13 +139,11 @@ settings.post(
   }),
 );
 
-const courtOf = (c: C, o: Opened) => o.facility.courts.find((court) => court.id === c.req.param("courtId"));
-
-const courtPage = (c: C, o: Opened, id: string, values: Record<string, string>, errors: FieldError[] = []) =>
-  page(c, o, "/courts", courtContent({ base: o.base, id, values, errors }), errors);
+const courtPage = (c: C, o: OpenedSettings, id: string, values: Record<string, string>, errors: FieldError[] = []) =>
+  settingsPage(c, o, "/courts", courtContent({ base: o.base, id, values, errors }), errors);
 
 settings.get(
-  `${TOP}/courts/:courtId`,
+  `${SETTINGS}/courts/:courtId`,
   managed((c, o) => {
     const court = courtOf(c, o);
     return court ? courtPage(c, o, court.id, { name: court.name, note: court.note }) : c.notFound();
@@ -208,7 +151,7 @@ settings.get(
 );
 
 settings.post(
-  `${TOP}/courts/:courtId`,
+  `${SETTINGS}/courts/:courtId`,
   managed(async (c, o) => {
     const court = courtOf(c, o);
     if (!court) return c.notFound();
@@ -222,7 +165,7 @@ settings.post(
 );
 
 settings.post(
-  `${TOP}/courts/:courtId/:operation{up|down|hide|show}`,
+  `${SETTINGS}/courts/:courtId/:operation{up|down|hide|show}`,
   managed(async (c, o) => {
     const { courts } = c.var.store;
     const court = courtOf(c, o);
@@ -244,18 +187,18 @@ settings.post(
 
 // ---------- キャンセル料 ----------
 
-const feesPage = (c: C, o: Opened, values: Record<string, string>, errors: FieldError[] = []) =>
-  page(c, o, "/cancel-fees", feesContent({ base: o.base, values, errors, rows: MAX_FEES }), errors);
+const feesPage = (c: C, o: OpenedSettings, values: Record<string, string>, errors: FieldError[] = []) =>
+  settingsPage(c, o, "/cancel-fees", feesContent({ base: o.base, values, errors, rows: MAX_FEES }), errors);
 
 settings.get(
-  `${TOP}/cancel-fees`,
+  `${SETTINGS}/cancel-fees`,
   managed((c, o) =>
     feesPage(c, o, { ...feeValues("court", o.facility.courtFees), ...feeValues("event", o.facility.eventFees) }),
   ),
 );
 
 settings.post(
-  `${TOP}/cancel-fees`,
+  `${SETTINGS}/cancel-fees`,
   managed(async (c, o) => {
     const sent = await sentValues(c);
     const [court, event] = [readFees("court", sent), readFees("event", sent)];
@@ -269,14 +212,14 @@ settings.post(
 // ---------- 公開 ----------
 
 settings.post(
-  `${TOP}/publish`,
+  `${SETTINGS}/publish`,
   managed(async (c, o) =>
     finish(c, o, "", (await c.var.store.facilities.publish(o.tenant.id)) ? "published" : "failed"),
   ),
 );
 
 settings.post(
-  `${TOP}/unpublish`,
+  `${SETTINGS}/unpublish`,
   managed(async (c, o) => {
     await c.var.store.facilities.unpublish(o.tenant.id);
     return finish(c, o, "", "unpublished");

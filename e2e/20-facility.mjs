@@ -1,4 +1,4 @@
-// e2e の項目: 施設の設定（案内・予約の受け方・コート・キャンセル料）と公開、お客さんが見る施設のページ。scripts/e2e.mjs が順に読む
+// e2e の項目: 施設の設定（案内・予約の受け方・コートと料金・キャンセル料）と公開、お客さんが見る施設のページ。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { B, db, one } from "./harness.mjs";
@@ -115,7 +115,7 @@ await step("予約の受け方と、スケジュール表に出す名前のは�
 const row = (name) => page.locator("ul.rows li", { has: page.getByText(name, { exact: true }) });
 const courtNames = () => page.locator("ul.rows li strong").allInnerTexts();
 await step("コートを足し、名前・説明・並び順を直し、使わないコートを隠せる", async () => {
-  await page.getByRole("link", { name: "コート", exact: true }).click();
+  await page.getByRole("link", { name: "コートと料金" }).click();
   for (const name of ["Aコート", "Bコート", "旧コート"]) {
     await page.fill("#name", name);
     await page.fill("#note", "38m×18m、人工芝");
@@ -147,6 +147,110 @@ await step("2 面以上を選んで、つなげて貸すコートを 1 つのコ
   await page.waitForURL(`${B + TOP}/courts?done=added`);
   assert.deepEqual(await courtNames(), ["Aコート", "旧コート", "B面", "A＋B"]);
   assert.match(await row("A＋B").innerText(), /Aコート・B面 をつなげて使います/);
+});
+
+await step("料金の種類を足し、名前と注意書きを直し、使わない種類を隠せる", async () => {
+  await page.getByRole("link", { name: "料金の種類を直す" }).click();
+  const group = (legend) => page.getByRole("group", { name: legend, exact: true });
+  for (const name of ["学生", "旧料金"]) {
+    await group("種類を足す").getByLabel("名前").fill(name);
+    await press(page, "保存する");
+    await page.waitForURL(`${B + TOP}/kinds?done=saved`);
+  }
+  await group("学生").getByLabel("注意書き").fill("受付で学生証をお見せください");
+  await group("一般").getByLabel("名前").fill("一般・大人");
+  await group("旧料金").getByLabel("隠す").check();
+  await press(page, "保存する");
+  await page.waitForURL(`${B + TOP}/kinds?done=saved`);
+  assert.equal(await group("学生").getByLabel("注意書き").inputValue(), "受付で学生証をお見せください");
+  assert.equal(await group("旧料金").getByLabel("隠す").isChecked(), true);
+  for (const name of ["シニア", "女性", "団体"]) {
+    await group("種類を足す").getByLabel("名前").fill(name);
+    await press(page, "保存する");
+  }
+  assert.equal(await group("種類を足す").count(), 0, "6 つになったら、足す欄は出ない");
+  for (const name of ["シニア", "女性", "団体"]) await group(name).getByLabel("隠す").check();
+  await press(page, "保存する");
+  await page.getByRole("link", { name: "コートの一覧に戻る" }).click();
+  await page.getByText("一般・大人・学生", { exact: true }).waitFor();
+});
+
+/** 料金の画面で、料金を 1 つ足す。prices は、種類の名前から [ビジター, メンバー] */
+async function addRate({ days, start, end, prices }) {
+  for (const day of days) await page.getByLabel(day, { exact: true }).check();
+  await page.selectOption("#start", { label: start });
+  await page.selectOption("#end", { label: end });
+  for (const [kind, { visitor, member }] of Object.entries(prices)) {
+    const group = page.getByRole("group", { name: `${kind}の 1 時間の料金` });
+    await group.getByLabel("ビジター").fill(visitor);
+    await group.getByLabel("メンバー").fill(member);
+  }
+  await press(page, "料金を足す");
+}
+const openRates = async (name) => {
+  await page.goto(`${B + TOP}/courts`);
+  await row(name).getByRole("link", { name: "料金", exact: true }).click();
+  await page.getByRole("heading", { name: `${name}の料金` }).waitFor();
+};
+const rateNames = () => page.locator("ul.rows li strong").allInnerTexts();
+await step("コートごとに、曜日の組・時間帯・種類ごとの料金を登録し、削除できる。重なる料金は保存できない", async () => {
+  await openRates("Aコート");
+  await page.getByText("「祝」の料金が無いので、祝日は休みになります。").waitFor();
+  const weekdays = ["火", "水", "木", "金"];
+  const day = {
+    days: weekdays,
+    start: "10:00",
+    end: "16:45",
+    prices: { "一般・大人": { visitor: "8,000", member: "7000" }, 学生: { visitor: "5000", member: "" } },
+  };
+  await addRate(day);
+  await page.waitForURL(/\/rates\?done=rateAdded$/);
+  await addRate({ ...day, days: ["金"], start: "16:30", end: "23:00" });
+  assert.match(await page.locator("#days-error").innerText(), /「火〜金 10:00〜16:45」の料金と重なっています/);
+  assert.equal(await page.getByLabel("金", { exact: true }).isChecked(), true, "入力は残る");
+  for (const name of weekdays) await page.getByLabel(name, { exact: true }).check();
+  await page.selectOption("#start", { label: "16:45" });
+  await press(page, "料金を足す");
+  await page.waitForURL(/done=rateAdded$/);
+  assert.deepEqual(await rateNames(), ["火〜金 10:00〜16:45", "火〜金 16:45〜23:00"]);
+  await page.getByText("月・土・日は、料金が無いので定休日になります。").waitFor();
+  await row("火〜金 16:45〜23:00").getByRole("button", { name: "消す" }).click();
+  await page.waitForURL(/done=rateRemoved$/);
+  await addRate({
+    days: weekdays,
+    start: "16:45",
+    end: "23:00",
+    prices: { "一般・大人": { visitor: "13000", member: "11500" } },
+  });
+  await page.getByText("「祝」の料金が無いので、祝日は休みになります。").waitFor();
+  await addRate({
+    days: ["土", "日", "祝"],
+    start: "9:00",
+    end: "24:00",
+    prices: { "一般・大人": { visitor: "14000", member: "12500" } },
+  });
+  await page.waitForURL(/done=rateAdded$/);
+  assert.equal(await page.getByText("祝日は休みになります").count(), 0);
+});
+
+await step("ほかのコートの料金をまとめて写せる。つなげて貸すコートには、別の料金を付けられる", async () => {
+  await openRates("B面");
+  await page.selectOption("#from", { label: "Aコート" });
+  await press(page, "料金を写す");
+  await page.waitForURL(/done=copied$/);
+  assert.deepEqual(await rateNames(), ["火〜金 10:00〜16:45", "火〜金 16:45〜23:00", "土・日・祝 9:00〜24:00"]);
+  await openRates("A＋B");
+  await addRate({
+    days: ["土", "日", "祝"],
+    start: "9:00",
+    end: "18:00",
+    prices: { "一般・大人": { visitor: "24000", member: "22000" } },
+  });
+  await page.waitForURL(/done=rateAdded$/);
+  await page.goto(`${B + TOP}/courts`);
+  assert.deepEqual(await page.locator("li", { hasText: "料金がありません" }).locator("strong").allInnerTexts(), [
+    "旧コート",
+  ]);
 });
 
 await step(
@@ -193,7 +297,26 @@ await step("公開するまで施設のページは 404 で、公開すると案
     "開始の24時間前から 100%",
   ])
     assert.ok(text.includes(shown), shown);
-  assert.doesNotMatch(text, /旧コート/, "隠したコートは出さない");
+  assert.doesNotMatch(text, /旧コート|旧料金/, "隠したコートと料金の種類は出さない");
+  await page.getByRole("link", { name: "料金と案内" }).waitFor();
+  // 料金が同じコートは、1 つの表にまとまる
+  assert.deepEqual(await page.locator("section", { hasText: "1 時間の料金です" }).locator("h3").allInnerTexts(), [
+    "Aコート・B面",
+    "A＋B",
+  ]);
+  const table = async (i) => (await page.locator("table.rates").nth(i).innerText()).replace(/\s+/g, " ");
+  assert.equal(
+    await table(0),
+    [
+      "種類 ビジター メンバー",
+      "火〜金 10:00〜16:45 一般・大人 8,000円 7,000円 学生 5,000円 5,000円",
+      "火〜金 16:45〜23:00 一般・大人 13,000円 11,500円",
+      "土・日・祝 9:00〜24:00 一般・大人 14,000円 12,500円",
+    ].join(" "),
+  );
+  assert.match(await table(1), /土・日・祝 9:00〜18:00 一般・大人 24,000円 22,000円$/);
+  assert.match(text, /定休日：月\n/);
+  assert.match(text, /受付で学生証をお見せください/);
   assert.equal((await guest.get(PUBLIC)).status, 200, "ログインしていなくても開ける");
   db.prepare('UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = ?').run(now, "minato");
   assert.equal((await guest.get(PUBLIC)).status, 404, "停止中");
@@ -207,12 +330,15 @@ await step("担当者とほかの施設のスタッフは、設定の画面を�
     { email: NEIGHBOR, status: 404 },
   ]) {
     const { client } = await openAs(email);
-    for (const tab of ["", "/booking", "/courts", "/cancel-fees"])
+    const { id } = one('SELECT "id" FROM "court" WHERE "tenantId" = ? LIMIT 1', "minato");
+    for (const tab of ["", "/booking", "/courts", `/courts/${id}/rates`, "/kinds", "/cancel-fees"])
       assert.equal((await client.get(TOP + tab)).status, status, `${email} ${tab}`);
     for (const { path, form } of [
       { path: "", form: { slug: "changed", address: "変更", phone: "03-1111-1111" } },
       { path: "/booking", form: { step: "60", minMinutes: "60", maxMinutes: "60", openDays: "1", closeHours: "1" } },
       { path: "/courts", form: { name: "変更" } },
+      { path: `/courts/${id}/rates`, form: { "day-1": "1", start: "0", end: "60", "price-general-visitor": "1" } },
+      { path: "/kinds", form: { "kind-new-name": "変更" } },
       { path: "/cancel-fees", form: {} },
       { path: "/unpublish", form: {} },
     ])
@@ -238,12 +364,20 @@ await step("設定の画面と施設のページは、長い名前や文でも�
     "minato",
     "Aコート",
   );
+  const kinds = JSON.parse(facility().kinds).map((kind) => ({
+    ...kind,
+    name: long.slice(0, 10),
+    note: long.repeat(2),
+  }));
+  db.prepare('UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = ?').run(JSON.stringify(kinds), "minato");
   const { id } = one('SELECT "id" FROM "court" WHERE "tenantId" = ? LIMIT 1', "minato");
   for (const path of [
     TOP,
     `${TOP}/booking`,
     `${TOP}/courts`,
     `${TOP}/courts/${id}`,
+    `${TOP}/courts/${id}/rates`,
+    `${TOP}/kinds`,
     `${TOP}/cancel-fees`,
     PUBLIC,
     "/staff/t/yamanote/settings",

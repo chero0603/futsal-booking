@@ -5,6 +5,7 @@ import { type App, startApp } from "./app.ts";
 import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
 
 const { settings } = await import("../src/features/settings/routes.ts");
+const { rates } = await import("../src/features/rates/routes.ts");
 
 const TOP = "/staff/t/t1/settings";
 const GUIDE = {
@@ -379,7 +380,7 @@ test("操作のあとに、結果の知らせが出る。公開していれば�
   };
   const [top, courts] = [
     ["設定", "施設の案内"],
-    ["設定", "コート"],
+    ["設定", "コートと料金"],
   ];
   assert.deepEqual(await after("/publish"), [
     ...top,
@@ -401,18 +402,19 @@ test("操作のあとに、結果の知らせが出る。公開していれば�
 });
 
 /** 設定のルートを、施設 t1 の実際のパスにする。ルートを足すと、ここにも自動で入る */
-const paths = settings.routes.map(({ method, path }) => ({
+const paths = [...settings.routes, ...rates.routes].map(({ method, path }) => ({
   method,
   path: path
     .replace(":id", "t1")
     .replace(":courtId", "c1")
+    .replace(":rateId", "r1")
     .replace(/:operation\{(\w+).*\}/, "$1"),
 }));
 const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
   method === "GET" ? tab.get(path) : tab.post(path, { ...GUIDE, ...RULES, slug: "changed", name: "変更" });
 
 test("担当者は、設定のどの画面も開けず、保存もできない。管理者は使える", async (t) => {
-  assert.ok(paths.length >= 12, "ルートを読めている");
+  assert.ok(paths.length >= 18, "ルートを読めている");
   for (const [role, expected] of [
     ["member", 403],
     ["admin", 200],
@@ -421,7 +423,12 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
     app.db
       .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
       .run("c1", "t1", "Aコート", 1);
-    const before = [facilityOf(app), courtsOf(app)];
+    app.db
+      .prepare(
+        'INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run("r1", "t1", "c1", "[1]", 600, 720, "{}");
+    const before = [facilityOf(app), courtsOf(app), rows(app, "courtRate", "id")];
     for (const route of paths) {
       const res = await visit(tab, route);
       if (role === "member") {
@@ -430,7 +437,8 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
       } else if (route.method === "GET") assert.equal(res.status, expected, route.path);
       else assert.notEqual(res.status, 403, route.path);
     }
-    if (role === "member") assert.deepEqual([facilityOf(app), courtsOf(app)], before, "何も変わらない");
+    if (role === "member")
+      assert.deepEqual([facilityOf(app), courtsOf(app), rows(app, "courtRate", "id")], before, "何も変わらない");
     const menu = (await tab.get("/staff/t/t1")).text;
     assert.equal(/>設定<\/a>/.test(menu), role === "admin", "使えない人のメニューには出さない");
   }
@@ -454,18 +462,29 @@ test("ほかの施設のスタッフとログインしていない人は、設�
     ["POST", `/staff/t/t2/settings/courts/${court}`],
     ["POST", `/staff/t/t2/settings/courts/${court}/hide`],
     ["POST", `/staff/t/t2/settings/courts/${court}/down`],
+    ["GET", `/staff/t/t2/settings/courts/${court}/rates`],
+    ["POST", `/staff/t/t2/settings/courts/${court}/rates`],
+    ["POST", `/staff/t/t2/settings/courts/${court}/rates/copy`],
   ] as const)
     assert.equal((await visit(other, { method, path })).status, 404, path);
   assert.deepEqual([facilityOf(app), courtsOf(app)], before);
 });
 
-test("施設を作ると設定の行も 1 つでき、施設を消すと、設定とコートも消える", (t) => {
+test("施設を作ると設定の行も 1 つでき、施設を消すと、設定・コート・料金も消える", (t) => {
   const app = startApp(t);
   addTenant(app, "t1", "うみ");
   assert.deepEqual(rows(app, "facility", "tenantId", "slug", "publishedAt"), [["t1", null, null]]);
   app.db
     .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
     .run("c1", "t1", "Aコート", 1);
+  app.db
+    .prepare(
+      'INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run("r1", "t1", "c1", "[1]", 600, 720, "{}");
   app.db.prepare('DELETE FROM "tenant" WHERE "id" = ?').run("t1");
-  assert.deepEqual([rows(app, "facility", "tenantId"), rows(app, "court", "id")], [[], []]);
+  assert.deepEqual(
+    ["facility", "court", "courtRate"].map((name) => rows(app, name, "tenantId")),
+    [[], [], []],
+  );
 });

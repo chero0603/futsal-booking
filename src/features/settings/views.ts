@@ -1,54 +1,20 @@
 // 施設の設定の画面（HTML）
 import { html } from "hono/html";
 import type { FieldError } from "../../http/fields.ts";
-import { areaField, checkField, type Choice, choiceField, errorSummary, lineField } from "../../http/views/fields.ts";
-import { alert, type Html, postButton } from "../../http/views/layout.ts";
+import {
+  areaField,
+  checkField,
+  type Choice,
+  choiceField,
+  errorSummary,
+  groupField,
+  lineField,
+} from "../../http/views/fields.ts";
+import { type Html, postButton } from "../../http/views/layout.ts";
 
 /** 送られたままの値か、保存してある値（欄の id から引く） */
 type Values = Record<string, string>;
 type FormProps = { base: string; values: Values; errors: FieldError[] };
-
-const TABS = [
-  { path: "", label: "施設の案内" },
-  { path: "/booking", label: "予約の受け方" },
-  { path: "/courts", label: "コート" },
-  { path: "/cancel-fees", label: "キャンセル料" },
-] as const;
-export type TabPath = (typeof TABS)[number]["path"];
-
-/** 設定の画面の外枠: タブ、知らせ、公開の状態。base は設定の画面のパス */
-export const settingsBody = (v: {
-  base: string;
-  tab: TabPath;
-  notice: string | null;
-  failed: boolean;
-  /** 公開しているページのアドレス。公開していなければ null */
-  publicUrl: string | null;
-  /** 公開する前に入れるもの */
-  missing: { path: TabPath; label: string }[];
-  content: Html;
-}): Html => html`
-<h1>設定</h1>
-<nav class="tabs" aria-label="設定の種類">${TABS.map(
-  (t) => html`<a href="${v.base}${t.path}"${t.path === v.tab ? html` aria-current="page"` : ""}>${t.label}</a>`,
-)}</nav>
-${alert(v.notice, v.failed ? "error" : "info")}
-<section>${publishing(v)}</section>
-${v.content}`;
-
-const publishing = (v: Pick<Parameters<typeof settingsBody>[0], "base" | "publicUrl" | "missing">) =>
-  v.publicUrl
-    ? html`<h2>公開しています</h2>
-<p><a href="${v.publicUrl}">${v.publicUrl}</a></p>
-${postButton(`${v.base}/unpublish`, "公開をやめる", "btn btn-small")}`
-    : html`<h2>まだ公開していません</h2>
-${
-  v.missing.length
-    ? html`<p>公開する前に、次のものを入れてください。</p>
-<ul>${v.missing.map((m) => html`<li><a href="${v.base}${m.path}">${m.label}</a></li>`)}</ul>`
-    : html`<p>公開すると、お客さんが施設のページを開けるようになります。</p>
-${postButton(`${v.base}/publish`, "公開する")}`
-}`;
 
 const SAVE = html`<button type="submit" class="btn">保存する</button>`;
 
@@ -156,25 +122,37 @@ ${lineField({
   value: values["closeHours"] ?? "",
   errors,
 })}
-<fieldset><legend>スケジュール表に出す名前（はじめの値）</legend>
-${checkField({ id: "showTeam", label: "チームの名前を出す", checked: values["showTeam"] === "1" })}
-${checkField({ id: "showEvent", label: "イベントの名前を出す", checked: values["showEvent"] === "1" })}
-<p class="hint">予約とイベントの 1 件ごとに変えられ、そちらが優先です。お客さん個人の名前は、どの設定でも出ません。</p>
-</fieldset>
+${groupField({
+  id: "names",
+  label: "スケジュール表に出す名前（はじめの値）",
+  hint: "予約とイベントの 1 件ごとに変えられ、そちらが優先です。お客さん個人の名前は、どの設定でも出ません。",
+  content: [
+    checkField({ id: "showTeam", label: "チームの名前を出す", checked: values["showTeam"] === "1" }),
+    checkField({ id: "showEvent", label: "イベントの名前を出す", checked: values["showEvent"] === "1" }),
+  ],
+})}
 ${SAVE}
 </form>`;
 
-/** コート 1 つ。parts は、つなげて貸すコートが使う面の名前（1 面のコートは null） */
-type CourtRow = { id: string; name: string; note: string; hidden: boolean; parts: string[] | null };
+/** コート 1 つ。parts は、つなげて貸すコートが使う面の名前（1 面のコートは null）。priced は、料金があるか */
+type CourtRow = {
+  id: string;
+  name: string;
+  note: string;
+  hidden: boolean;
+  parts: string[] | null;
+  priced: boolean;
+};
 
-/** max は、足せるコートの数 */
+/** max は、足せるコートの数。kinds は、出している料金の種類の名前 */
 export const courtsContent = ({
   base,
   values,
   errors,
   courts,
   max,
-}: FormProps & { courts: CourtRow[]; max: number }): Html => {
+  kinds,
+}: FormProps & { courts: CourtRow[]; max: number; kinds: string[] }): Html => {
   const top = `${base}/courts`;
   const single = courts.filter((court) => !court.parts);
   const move = (court: CourtRow, i: number) =>
@@ -188,10 +166,10 @@ ${errorSummary(errors)}
       ? html`<ul class="rows">${courts.map(
           (court, i) => html`<li class="with-actions"><div><strong>${court.name}</strong>${
             court.hidden ? html`<span class="tag">隠しています</span>` : ""
-          }${court.parts ? html`<p class="hint">${court.parts.join("・")} をつなげて使います</p>` : ""}${
+          }${court.priced ? "" : html`<span class="tag">料金がありません</span>`}${court.parts ? html`<p class="hint">${court.parts.join("・")} をつなげて使います</p>` : ""}${
             court.note ? html`<p class="hint">${court.note}</p>` : ""
           }</div>
-<div class="actions"><a class="btn btn-small" href="${top}/${court.id}">直す</a>${move(court, i)}${
+<div class="actions"><a class="btn btn-small" href="${top}/${court.id}/rates">料金</a><a class="btn btn-small" href="${top}/${court.id}">直す</a>${move(court, i)}${
             court.hidden
               ? postButton(`${top}/${court.id}/show`, "また出す", "btn btn-small")
               : postButton(`${top}/${court.id}/hide`, "隠す", "btn btn-small")
@@ -200,6 +178,9 @@ ${errorSummary(errors)}
 <p class="hint">この順に、お客さんの画面に並びます。使わないコートは「隠す」で出なくなります。</p>`
       : html`<p>まだコートがありません。下の欄から足してください。</p>`
   }</section>
+<section><h2>料金の種類</h2>
+<p>${kinds.join("・")}</p>
+<a class="btn btn-line" href="${base}/kinds">料金の種類を直す</a></section>
 ${
   courts.length >= max
     ? html`<p>コートは ${max} 面まで足せます。</p>`
@@ -236,22 +217,23 @@ ${lineField({
   errors,
 })}`;
 
-const joinedCourtForm = (top: string, single: CourtRow[], values: Values, errors: FieldError[]) => {
-  const error = errors.find((e) => e.field === "parts")?.message;
-  return html`<section><h2>つなげて貸すコートを足す</h2>
+const joinedCourtForm = (top: string, single: CourtRow[], values: Values, errors: FieldError[]) =>
+  html`<section><h2>つなげて貸すコートを足す</h2>
 <p>何面かをつなげて、1 つの広いコートとして貸すときに足します。どれか 1 面でもふさがっていれば、このコートは予約できません。</p>
 <form method="post" action="${top}/joined" class="stack" novalidate>
 ${courtFields({ name: "joinedName", note: "joinedNote" }, "例：A＋Bコート", values, errors)}
-<fieldset id="parts"${error ? html` class="group-invalid" aria-describedby="parts-error"` : ""}><legend>使う面<span class="req">必須</span></legend>
-<p class="hint">2 面以上を選びます。足したあとは変えられません（変えるときは、隠して足し直します）。</p>
-${error ? html`<p class="field-error" id="parts-error">${error}</p>` : ""}
-${single.map((court) =>
-  checkField({ id: `part-${court.id}`, label: court.name, checked: values[`part-${court.id}`] === "1" }),
-)}
-</fieldset>
+${groupField({
+  id: "parts",
+  label: "使う面",
+  required: true,
+  hint: "2 面以上を選びます。足したあとは変えられません（変えるときは、隠して足し直します）。",
+  errors,
+  content: single.map((court) =>
+    checkField({ id: `part-${court.id}`, label: court.name, checked: values[`part-${court.id}`] === "1" }),
+  ),
+})}
 <button type="submit" class="btn">つなげて貸すコートを足す</button>
 </form></section>`;
-};
 
 export const courtContent = ({ base, values, errors, id }: FormProps & { id: string }): Html => html`
 ${errorSummary(errors)}
@@ -269,26 +251,28 @@ const FEE_UNITS = [
 
 const feeRows = (kind: string, title: string, rows: number, values: Values, errors: FieldError[]) => {
   const errorOf = (id: string) => errors.find((e) => e.field === id)?.message;
-  const whole = errorOf(`${kind}-fees`);
   /** 数字の欄 1 つ。誤りの文は、段の下にまとめて出す */
   const number = (id: string, row: number, label: string) =>
     html`<input type="text" inputmode="numeric" maxlength="3" id="${id}" name="${id}" aria-label="${row + 1} 段目の${label}"${
       errorOf(id) ? html` aria-invalid="true" aria-describedby="${id}-error"` : ""
     } value="${values[id] ?? ""}">`;
-  return html`<fieldset id="${kind}-fees"${whole ? html` class="group-invalid" aria-describedby="${kind}-fees-error"` : ""}><legend>${title}</legend>
-${whole ? html`<p class="field-error" id="${kind}-fees-error">${whole}</p>` : ""}
-${Array.from({ length: rows }, (_, i) => {
-  const id = `${kind}-${i}`;
-  const invalid = [`${id}-before`, `${id}-percent`].filter(errorOf);
-  return html`<div class="fee">${number(`${id}-before`, i, "時期")}
+  const row = (i: number) => {
+    const id = `${kind}-${i}`;
+    const invalid = [`${id}-before`, `${id}-percent`].filter(errorOf);
+    return html`<div class="fee">${number(`${id}-before`, i, "時期")}
 <select id="${id}-unit" name="${id}-unit" aria-label="${i + 1} 段目の単位">${FEE_UNITS.map(
-    (u) =>
-      html`<option value="${u.value}"${u.value === values[`${id}-unit`] ? html` selected` : ""}>${u.label}</option>`,
-  )}</select>
+      (u) =>
+        html`<option value="${u.value}"${u.value === values[`${id}-unit`] ? html` selected` : ""}>${u.label}</option>`,
+    )}</select>
 ${number(`${id}-percent`, i, "割合")}<span>%</span></div>
 ${invalid.map((field) => html`<p class="field-error" id="${field}-error">${errorOf(field)}</p>`)}`;
-})}
-</fieldset>`;
+  };
+  return groupField({
+    id: `${kind}-fees`,
+    label: title,
+    errors,
+    content: Array.from({ length: rows }, (_, i) => row(i)),
+  });
 };
 
 /** rows は、設定できる段の数 */

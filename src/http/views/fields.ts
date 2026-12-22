@@ -65,6 +65,16 @@ export const areaField = (v: FieldProps & { value: string; maxlength: number }):
       html`<textarea id="${v.id}" name="${v.id}" rows="4" maxlength="${v.maxlength}"${state}>${v.value}</textarea>`,
   );
 
+/** いくつかの欄の組。errors のうち、組（id）のものを上に出す */
+export function groupField(v: FieldProps & { content: Html | Html[] }): Html {
+  const error = v.errors?.find((e) => e.field === v.id)?.message;
+  return html`<fieldset id="${v.id}"${error ? html` class="group-invalid" aria-describedby="${v.id}-error"` : ""}><legend>${v.label}${v.required ? html`<span class="req">必須</span>` : ""}</legend>
+${v.hint ? html`<p class="hint">${v.hint}</p>` : ""}
+${error ? html`<p class="field-error" id="${v.id}-error">${error}</p>` : ""}
+${v.content}
+</fieldset>`;
+}
+
 export type Choice = { value: string; label: string };
 
 /** 1 つを選ぶ欄 */

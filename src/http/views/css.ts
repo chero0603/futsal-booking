@@ -60,9 +60,12 @@ select{min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);mar
 .stack>select,.field>select,.fee select{margin-left:0}
 .with-unit,.fee{display:flex;align-items:center;gap:var(--s2)}
 .with-unit input,.fee input{flex:0 1 5em;min-width:0;text-align:right}
+.pair .with-unit input{flex-basis:6em}
+.choices{display:flex;flex-wrap:wrap;gap:0 var(--s3)}
 .check{display:flex;align-items:center;gap:var(--s2);min-height:var(--tap);font-weight:400}
+.choices .check{gap:var(--s1)}
 .check input{flex:none;width:24px;height:24px;margin:0}
-fieldset{display:flex;flex-direction:column;gap:var(--s2);margin:0;padding:var(--s3);border:1px solid var(--line);border-radius:var(--round);min-width:0}
+fieldset{display:flex;flex-direction:column;gap:var(--s3);margin:0;padding:var(--s3);border:1px solid var(--line);border-radius:var(--round);min-width:0}
 fieldset .hint,fieldset .field-error{margin:0}
 legend{padding:0 var(--s1);font-weight:700}
 .pair{display:flex;gap:var(--s3)}
@@ -95,12 +98,19 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .rows li{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
 .rows li:last-child{border-bottom:0}
 .rows li>div{min-width:0;overflow-wrap:anywhere}
+.rows li>form{flex:none}
 .rows li.with-actions{display:block}
 .rows .hint{margin:0}
 .rows div+.actions{margin-top:var(--s2)}
 dl{margin:0}dt{font-size:var(--t2);color:var(--sub)}dd{margin:0 0 var(--s3)}
 dd,.alert,p{overflow-wrap:anywhere}
 .lines{white-space:pre-line}
+.rates{width:100%;border-collapse:collapse;font-size:var(--t2);overflow-wrap:anywhere}
+.rates th,.rates td{padding:var(--s2);border:1px solid var(--line);text-align:left}
+.rates tbody th[scope=row]{font-weight:400}
+.rates thead th{background:var(--fill)}
+.rates th[colspan]{background:var(--ground)}
+.rates th+th,.rates td{text-align:right;white-space:nowrap}
 
 .editor.stack,.editor h2,.editor p{margin:0}
 .profile-row,.photo{display:flex;align-items:center;gap:var(--s3);cursor:pointer}

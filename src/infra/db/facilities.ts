@@ -1,11 +1,13 @@
 // 施設の設定の読み書き（docs/booking.md）。どの文も tenantId で絞り、ほかの施設の行には触れない（コートは courts.ts）
 import { z } from "zod";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
+import { offered } from "../../domain/court-rate.ts";
 import { type BookingRules, STEPS } from "../../domain/facility.ts";
 import { courtsOf } from "./courts.ts";
 import { changed, flag, json, nullableDate, one } from "./rows.ts";
 
 const fees = json.pipe(z.array(z.object({ unit: z.enum(["day", "hour"]), before: z.number(), percent: z.number() })));
+const kind = z.object({ id: z.string(), name: z.string(), note: z.string(), hidden: z.boolean() });
 const facilityRow = z.object({
   tenantId: z.string(),
   name: z.string(),
@@ -23,6 +25,7 @@ const facilityRow = z.object({
   showEvent: flag,
   courtFees: fees,
   eventFees: fees,
+  kinds: json.pipe(z.array(kind)),
   publishedAt: nullableDate,
 });
 
@@ -43,7 +46,7 @@ export const facilityStore = (db: D1Database) => ({
     return facility && { ...facility, courts: await courtsOf(db, tenantId) };
   },
 
-  /** 公開ページに出す施設。公開していない施設と、停止中の施設は null。隠したコートは含めない */
+  /** 公開ページに出す施設。公開していない施設と、停止中の施設は null。隠したコートと料金の種類は含めない */
   findPublic: async (slug: string) => {
     const facility = await one(
       db
@@ -55,7 +58,9 @@ export const facilityStore = (db: D1Database) => ({
       facilityRow,
     );
     if (!facility) return null;
-    return { ...facility, courts: (await courtsOf(db, facility.tenantId)).filter((court) => !court.hidden) };
+    const kinds = facility.kinds.filter((k) => !k.hidden);
+    const courts = (await courtsOf(db, facility.tenantId)).filter((court) => !court.hidden);
+    return { ...facility, kinds, courts: courts.map((court) => ({ ...court, rates: offered(court.rates, kinds) })) };
   },
 
   /** 案内を保存する。アドレスをほかの施設が使っていれば、何も変えずに false */

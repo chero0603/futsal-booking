@@ -68,13 +68,15 @@ export const paragraph = (label: string, max: number) =>
 export const integer = (label: string, min: number, max: number) =>
   field
     .transform((v) => v.normalize("NFKC").trim())
-    .pipe(z.string().regex(/^\d{1,9}$/, `${label}を、${min}〜${max} の数字で入力してください。`))
+    .pipe(
+      z.string().regex(/^\d{1,9}$/, `${label}を、${min}〜${max.toLocaleString("ja-JP")} の数字で入力してください。`),
+    )
     .transform(Number)
     .pipe(
       z
         .number()
         .min(min, `${label}は、${min} 以上にしてください。`)
-        .max(max, `${label}は、${max} 以下にしてください。`),
+        .max(max, `${label}は、${max.toLocaleString("ja-JP")} 以下にしてください。`),
     );
 
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */

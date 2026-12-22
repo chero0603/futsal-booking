@@ -8,7 +8,7 @@
 | --- | --- |
 | `/staff/login`、`/staff/login/code` | スタッフのログイン（パスキーかメールのコード） |
 | `/staff`、`/staff/t/:id` | 所属している施設と届いている招待、施設の画面（代表者・管理者はスタッフの管理） |
-| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コート・キャンセル料）と公開。代表者・管理者だけ |
+| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コートと料金・キャンセル料）と公開。代表者・管理者だけ |
 | `/staff/passkey` | パスキーの登録（ログインから 10 分以内） |
 | `/staff/api/auth/passkey/*` | スタッフのパスキーの登録とログイン（Better Auth。この 4 つだけを開く） |
 
@@ -49,6 +49,10 @@
 | `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/courts/:courtId` | コートの ID（この施設のものだけ）、名前と説明 | コートを直す画面。保存したら一覧へ | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/courts/:courtId/:operation{up\|down\|hide\|show}` | コートの ID（この施設のものだけ） | コートの一覧へ | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/kinds` | 料金の種類の名前・注意書き・隠すか | 料金の種類 | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/courts/:courtId/rates` | コートの ID（この施設のものだけ）、曜日・時間帯・種類ごとの金額 | コートの料金。`POST` は料金を足す | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/courts/:courtId/rates/copy` | コートの ID（写す先と、写すもと。どちらもこの施設のものだけ） | コートの料金へ | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/courts/:courtId/rates/:rateId/delete` | コートと料金の ID（この施設のものだけ） | コートの料金へ | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/cancel-fees` | コートの予約とイベントの、キャンセル料の段 | キャンセル料 | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/publish` | なし | 施設の案内へ（足りないものがあれば公開しない） | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/unpublish` | なし | 施設の案内へ | なし | なし | なし |
