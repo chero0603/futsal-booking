@@ -1,6 +1,13 @@
 // 予約の規則（src/domain/booking.ts。docs/booking.md「予約」）
 import assert from "node:assert/strict";
-import { BOOKING_STATUSES, type BookingContent, changeText, codeText, newCode } from "../src/domain/booking.ts";
+import {
+  BOOKING_STATUSES,
+  type BookingContent,
+  changeText,
+  codeText,
+  isActive,
+  newCode,
+} from "../src/domain/booking.ts";
 import { at, FRIDAY, h } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -14,8 +21,9 @@ test("受付番号は、読み上げやすく 4 桁ずつに分けて出す", ()
   assert.equal(codeText("12345678"), "1234 5678");
 });
 
-test("予約の状態は、入っているか、取り消したか", () => {
-  assert.deepEqual(BOOKING_STATUSES, ["booked", "canceled"]);
+test("予約の状態は、受付の前・受付済み・来なかった・取り消した。直すことと取り消すことができるのは、はじめの 2 つ", () => {
+  assert.deepEqual(BOOKING_STATUSES, ["booked", "arrived", "noShow", "canceled"]);
+  assert.deepEqual(BOOKING_STATUSES.filter(isActive), ["booked", "arrived"]);
 });
 
 test("予約を直した記録には、変わった所だけを、前と後で書く。チーム名とメモは、変えたことだけを書く", () => {

@@ -5,9 +5,10 @@ import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { LEDGER_DAYS, slotOf } from "../../domain/ledger.ts";
 import { isTaken } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
+import type { Booking } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import type { Choice } from "../../http/views/fields.ts";
-import { type Booking, shownKinds } from "./page.ts";
+import { shownKinds } from "./page.ts";
 
 export const TAKEN = "先に予約が入りました。ほかの時間かコートを選んでください。";
 export const NOT_LENT = "この時間は、このコートを借りられません。はじまりとおわりを選び直してください。";

@@ -246,8 +246,8 @@ export const bookingPanel = (v: {
   edit: string;
   /** お客さんの表にチーム名を出すか。チーム名が無ければ null */
   team: { shown: string; action: string; next: { label: string; value: string } } | null;
-  /** 取り消した予約なら、そのキャンセル料の文 */
-  canceled: string | null;
+  /** 取り消したか、来なかった予約なら、その文。visit は、受付の前に戻せるときの、「今日」の画面へのリンク */
+  closed: { text: string; visit: string | null } | null;
   cancel: {
     action: string;
     /** 規定のキャンセル料の文と、押せる金額 */
@@ -259,12 +259,13 @@ export const bookingPanel = (v: {
 }): Html => html`
 ${panelHead(`${v.name} 様`, v.close)}
 ${alert(v.notice, "info")}
-${v.canceled === null ? "" : html`<p><strong>取り消した予約です。${v.canceled}</strong></p>`}
+${v.closed ? html`<p><strong>${v.closed.text}</strong></p>` : ""}
+${v.closed?.visit ? html`<p><a href="${v.closed.visit}">「今日」の画面</a>で受付の前に戻すと、直したり、取り消したりできます。</p>` : ""}
 ${factList(v.facts)}
 ${
-  v.canceled === null
-    ? html`<div class="stack"><a class="btn" href="${v.edit}">予約を直す</a></div>${teamForm(v.team)}${cancelForm(v.cancel)}`
-    : ""
+  v.closed
+    ? ""
+    : html`<div class="stack"><a class="btn" href="${v.edit}">予約を直す</a></div>${teamForm(v.team)}${cancelForm(v.cancel)}`
 }`;
 
 const teamForm = (team: Parameters<typeof bookingPanel>[0]["team"]) =>

@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { isFresh } from "../domain/session.ts";
 import { canOpenTenant, isManager, type TenantRole } from "../domain/tenant.ts";
 import type { AppEnv, C } from "./context.ts";
-import { type Frame, menuOf } from "./frame.ts";
+import { type Frame, menuOf, STAFF_ACCOUNT } from "./frame.ts";
 import { render } from "./render.ts";
 import { messageBody } from "./views/pages.ts";
 
@@ -30,14 +30,19 @@ export type OpenedTenant = { userId: string; role: TenantRole; fresh: boolean; t
 
 /**
  * ログイン中のスタッフと、その施設での役割。所属していないか停止中の施設なら 404 の画面を、
- * allowed に当たらない役割なら 403 の画面を返す。fresh なら、ログインから 10 分以内であることも求める
+ * allowed に当たらない役割なら 403 の画面を返す。fresh なら、ログインから 10 分以内であることも求める。
+ * next は、ログインの後に戻る画面（施設の画面からのパス）
  */
 export async function openTenant(
   c: C,
-  { allowed = () => true, fresh = false }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean } = {},
+  {
+    allowed = () => true,
+    fresh = false,
+    next = "",
+  }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean; next?: string } = {},
 ): Promise<OpenedTenant | Response> {
   const id = c.req.param("id") ?? "";
-  const s = await requireStaff(c, { fresh, next: `/staff/t/${id}` });
+  const s = await requireStaff(c, { fresh, next: `/staff/t/${id}${next}` });
   if (s instanceof Response) return s;
   const found = await c.var.store.memberships.membership(s.user.id, id);
   if (!found || !canOpenTenant(found)) {
@@ -74,14 +79,17 @@ export async function openFacility(c: C, options?: Parameters<typeof openTenant>
 }
 export type OpenedFacility = Exclude<Awaited<ReturnType<typeof openFacility>>, Response>;
 
-/** 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面。path は、メニューのどれを開いていることにするか */
+/**
+ * 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面（画面ができたら足す）。path は、メニューのどれを開いている
+ * ことにするか
+ */
 export function tenantFrame(c: C, { role, tenant }: OpenedTenant, path?: string): Frame {
   const top = `/staff/t/${tenant.id}`;
   const links = [
+    { href: top, label: "今日" },
     { href: `${top}/schedule`, label: "台帳" },
-    { href: top, label: "スタッフ" },
     ...(isManager(role) ? [{ href: `${top}/settings`, label: "設定" }] : []),
-    { href: "/staff", label: "切り替え" },
+    STAFF_ACCOUNT,
   ];
   return { home: { name: tenant.name, href: top }, menu: menuOf(c, links, path) };
 }

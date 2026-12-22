@@ -1,7 +1,9 @@
-// 台帳の操作の記録（docs/booking.md「台帳」）。予約と休業の、入れる・直す・取り消すと、手で直した料金を、操作したスタッフと一緒に残す。
+// 台帳と受付の操作の記録（docs/booking.md「台帳」「受付」）。予約と休業の、入れる・直す・取り消すと、手で直した料金、
+// 受付の状態を、操作したスタッフと一緒に残す。
 // お客さんの名前・連絡先・チーム名・メモと、休業の理由は残さない
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { rows } from "./flows.ts";
 import { book, FRIDAY, h, opened, send, TOP } from "./ledger.ts";
@@ -101,6 +103,24 @@ test("毎週の予約は 1 回ごとに、毎週の休業は 1 つにまとめ�
     `booking.change_price / booking ${second} / 16,000円 → 10,000円`,
     `closure.create / tenant t1 / すべてのコート ${FRIDAY} 10:00〜12:00 から毎週 3 回`,
   ]);
+});
+
+test("受付の状態を変えると、変えた後の状態とキャンセル料が記録に残る。変わらなかった操作は残さない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, { teamName: "はとば" });
+  t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
+  for (const visit of ["arrived", "arrived", "booked", "noShow", "free", "free", "noShow", "booked", "booked"])
+    await tab.post(`${path}/visit`, { visit });
+  const id = `booking ${path.split("/").at(-1)}`;
+  assert.deepEqual(logs(app).slice(1), [
+    `booking.visit / ${id} / 受付済み`,
+    `booking.visit / ${id} / 受付の前に戻す`,
+    `booking.visit / ${id} / 来なかった、キャンセル料 16,000円`,
+    `booking.visit / ${id} / 来なかった、キャンセル料 16,000円 → 0円`,
+    `booking.visit / ${id} / 来なかった、キャンセル料 16,000円`,
+    `booking.visit / ${id} / 受付の前に戻す`,
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows(app, "auditLog", "reason", "detail")), /はとば|山田/);
 });
 
 test("断られた操作は、記録に残さない", async (t) => {

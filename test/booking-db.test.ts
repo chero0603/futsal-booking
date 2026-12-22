@@ -304,3 +304,96 @@ test("毎週の予約は、1 回ごとに別の予約になる。お客さんは
   assert.deepEqual(rows("booking", "status").flat(), ["booked", "canceled", "booked"]);
   assert.equal(taken().length, 2);
 });
+
+/** 受付の操作の後の、状態と記録の文 */
+const after = (status: "booked" | "arrived" | "noShow", cancelFee: number | null = null) => ({
+  status,
+  cancelFee,
+  detail: `${status} ${cancelFee}`,
+});
+
+test("受付の操作は、見ていた状態のままのときだけ書き込み、記録を残す。ほかの施設の予約は変えない", async () => {
+  const { bookings, taken, rows } = facilityDb();
+  const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
+  await bookings.add("t1", booking({ courtId: "B" }), log(), noMail);
+  const [booked, arrived] = [
+    { id, ...after("booked") },
+    { id, ...after("arrived") },
+  ];
+  const [noShow, free] = [
+    { id, ...after("noShow", 16000) },
+    { id, ...after("noShow", 0) },
+  ];
+  assert.equal(await bookings.visit("t2", booked, arrived, STAFF), false);
+  assert.equal(await bookings.visit("t1", arrived, booked, STAFF), false);
+  assert.deepEqual(rows("booking", "status", "cancelFee"), [
+    ["booked", null],
+    ["booked", null],
+  ]);
+  assert.equal(await bookings.visit("t1", booked, noShow, STAFF), true);
+  assert.equal(await bookings.visit("t1", booked, arrived, STAFF), false, "先に「来なかった」になっている");
+  assert.equal(await bookings.visit("t1", free, booked, STAFF), false, "キャンセル料が、見ていたものと違う");
+  assert.equal(await bookings.visit("t1", noShow, free, STAFF), true);
+  assert.deepEqual(rows("booking", "status", "cancelFee"), [
+    ["noShow", 0],
+    ["booked", null],
+  ]);
+  assert.deepEqual(taken(), ["A 10:00-12:00", "B 10:00-12:00"], "枠は、ふさがったまま");
+  assert.deepEqual(rows("auditLog", "actorId", "action", "targetId", "detail").slice(2), [
+    ["s1", "booking.visit", id, "noShow 16000"],
+    ["s1", "booking.visit", id, "noShow 0"],
+  ]);
+});
+
+test("受付済みの予約は、日本時間の同じ日に動かす間は受付済みのまま、別の日に動かすと受付の前に戻る", async () => {
+  const { bookings, taken, rows } = facilityDb();
+  const id = (await bookings.add("t1", booking(span(h(8), h(9))), log(), noMail)) ?? assert.fail();
+  await bookings.visit("t1", { id, ...after("booked") }, after("arrived"), STAFF);
+  let version = 0;
+  const move = async (start: number, date?: string) => {
+    version += 1;
+    const v = changed({ ...span(start, start + 60, date), courtId: "A" });
+    assert.equal(await bookings.change("t1", { id, version }, v, log(), null), "changed");
+    return rows("booking", "status").flat()[0];
+  };
+  // 世界時では、8 時は前の日、9 時と 23 時はその日になる
+  assert.equal(await move(h(9)), "arrived");
+  assert.equal(await move(h(23)), "arrived");
+  assert.deepEqual(taken(), ["A 14:00-15:00"], "動かした先が、ふさがる");
+  assert.equal(await move(h(0), "2026-12-26"), "booked", "世界時では同じ日");
+});
+
+test("来なかった予約は、直すことも、取り消すこともできない。同じ枠に二重に送られたときは、その予約を引ける", async () => {
+  const { bookings, taken, rows } = facilityDb();
+  const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
+  await bookings.visit("t1", { id, ...after("booked") }, after("noShow", 16000), STAFF);
+  assert.equal(await bookings.change("t1", { id, version: 1 }, changed(), log(), null), "stale");
+  assert.equal(await bookings.cancel("t1", id, 0, log(), null), false);
+  assert.deepEqual(rows("booking", "status", "cancelFee", "courtId"), [["noShow", 16000, "A"]]);
+  assert.deepEqual(taken(), ["A 10:00-12:00"]);
+  const slot = { courtId: "A", ...span(h(19), h(21)), customer: TARO };
+  assert.equal(await bookings.twin("t1", slot), id);
+});
+
+test("その日に始まる予約を、時刻の順に、同じ時刻ならコートの並び順に読む。取り消した予約と、ほかの施設の予約は読まない", async () => {
+  const { db, bookings } = facilityDb();
+  db.exec(`UPDATE "court" SET "position" = CASE "id" WHEN 'C' THEN 1 WHEN 'A' THEN 2 ELSE 3 END`);
+  const add = (memo: string, over: Parameters<typeof booking>[0], tenantId = "t1") =>
+    bookings.add(tenantId, booking({ memo, ...over }), log(), noMail);
+  await add("次の日の 0 時", { ...span(h(0), h(1), "2026-12-26") });
+  await add("夜の B", { courtId: "B" });
+  await add("夜の A", {});
+  await add("夜の C", { courtId: "C" });
+  await add("0 時", { ...span(h(0), h(1)) });
+  await add("前の日の夜", { ...span(h(23), h(24), "2026-12-24") });
+  await add("ほかの施設", { courtId: "Z" }, "t2");
+  const canceled = (await add("取り消した", { ...span(h(12), h(13)) })) ?? assert.fail();
+  await bookings.cancel("t1", canceled, 0, log(), null);
+  const { startAt: from, endAt: to } = span(h(0), h(24));
+  const found = await bookings.between("t1", from, to);
+  assert.deepEqual(
+    found.map(({ memo }) => memo),
+    ["0 時", "夜の C", "夜の A", "夜の B"],
+  );
+  assert.deepEqual(found[0], await bookings.find("t1", String(found[0]?.id)), "予約の画面と同じ中身");
+});

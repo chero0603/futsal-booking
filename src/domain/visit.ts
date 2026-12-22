@@ -1,0 +1,44 @@
+// 来た人の受付の規則（docs/booking.md「受付」）
+import type { BookingStatus } from "./booking.ts";
+import { type CancelFee, cancelFee, percentAt } from "./cancel-fee.ts";
+import { yen } from "./court-rate.ts";
+import { dateOf } from "./jst.ts";
+
+/** 受付の操作。free は、キャンセル料を 0 円にして「来なかった」にする。booked は、受付の前に戻す */
+export const VISITS = ["arrived", "noShow", "free", "booked"] as const;
+export type Visit = (typeof VISITS)[number];
+
+type Booking = {
+  status: BookingStatus;
+  startAt: Date;
+  price: number;
+  fees: readonly CancelFee[];
+  cancelFee: number | null;
+};
+
+/** 来なかったときの、規定のキャンセル料（円）。開始の時刻に取り消したときと同じ */
+export const noShowFee = ({ price, fees, startAt }: Pick<Booking, "price" | "fees" | "startAt">) =>
+  cancelFee(price, percentAt(fees, startAt, startAt));
+
+/** いまの状態からできる、受付の操作。その日になれば受け付けられ、開始の時刻になれば「来なかった」にできる */
+export function visitsOf(booking: Booking, now: Date) {
+  const { status, startAt } = booking;
+  const isMissed = status === "noShow";
+  const can: Record<Visit, boolean> = {
+    arrived: status === "booked" && dateOf(startAt) <= dateOf(now),
+    noShow: isMissed ? booking.cancelFee !== noShowFee(booking) : status === "booked" && startAt <= now,
+    free: isMissed && booking.cancelFee !== 0,
+    booked: isMissed || status === "arrived",
+  };
+  return VISITS.filter((visit) => can[visit]);
+}
+
+/** 受付の操作をした後の、状態とキャンセル料と、操作の記録に残す文 */
+export type Visited = Pick<Booking, "status" | "cancelFee"> & { detail: string };
+export function visited(booking: Booking, visit: Visit): Visited {
+  const fee = noShowFee(booking);
+  if (visit === "noShow") return { status: "noShow", cancelFee: fee, detail: `来なかった、キャンセル料 ${yen(fee)}` };
+  if (visit === "free")
+    return { status: "noShow", cancelFee: 0, detail: `来なかった、キャンセル料 ${yen(fee)} → ${yen(0)}` };
+  return { status: visit, cancelFee: null, detail: visit === "arrived" ? "受付済み" : "受付の前に戻す" };
+}

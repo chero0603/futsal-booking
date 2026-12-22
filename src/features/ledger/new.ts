@@ -13,10 +13,11 @@ import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
+import { opened } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, timeError, usesOn, type Values } from "./entry.ts";
 import { bookingForm, closeForm, readPhone } from "./forms.ts";
-import { ledgerPage, linkTo, opened } from "./page.ts";
+import { ledgerPage, linkTo } from "./page.ts";
 import { fullPanel, newPanel } from "./views.ts";
 
 export const newEntry = new Hono<AppEnv>();

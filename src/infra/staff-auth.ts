@@ -104,7 +104,7 @@ export function createStaffAuth(
         invitationExpiresIn: TENANT_INVITE_DAYS * 24 * 60 * 60,
         requireEmailVerificationOnInvitation: true,
         // cancelPendingInvitationsOnReInvite は付けない: 既定のまま、招待中の人への招待し直しを断る。
-        // 付けると前の招待が役割を確かめずに取り消されるため（features/staff/tenant.ts で先に取り消しを求める）
+        // 付けると前の招待が役割を確かめずに取り消されるため（features/staff/staffing.ts で先に取り消しを求める）
 
         organizationHooks: {
           // 停止中の施設の招待では、参加できない

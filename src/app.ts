@@ -26,6 +26,7 @@ import { rates } from "./features/rates/routes.ts";
 import { settings } from "./features/settings/routes.ts";
 import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
+import { today } from "./features/today/routes.ts";
 import { assets } from "./http/assets.ts";
 import type { AppEnv, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
@@ -143,6 +144,7 @@ for (const feature of [
   settings,
   rates,
   ledger,
+  today,
 ]) {
   site.route("/", feature);
 }

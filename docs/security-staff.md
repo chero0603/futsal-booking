@@ -7,9 +7,11 @@
 | URL | 内容 |
 | --- | --- |
 | `/staff/login`、`/staff/login/code` | スタッフのログイン（パスキーかメールのコード） |
-| `/staff`、`/staff/t/:id` | 所属している施設と届いている招待、施設の画面（代表者・管理者はスタッフの管理） |
+| `/staff` | ログインの後の入口。所属が 1 つなら施設の画面へ、ほかはアカウントの画面へ移す |
+| `/staff/account` | アカウント（所属している施設の切り替え、届いている招待、ログアウト） |
+| `/staff/t/:id` | 施設の「今日」の画面（その日の予約と受付）。どの役割でも使える |
 | `/staff/t/:id/schedule`、`/staff/t/:id/bookings/:bookingId`、`/staff/t/:id/closures/:useId` とその下 | 台帳（名前の入ったスケジュール表）と、予約・休業を入れる・見る・直す・取り消す。どの役割でも使える |
-| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コートと料金・キャンセル料）と公開。代表者・管理者だけ |
+| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コートと料金・キャンセル料・スタッフの管理）と公開。代表者・管理者だけ |
 | `/staff/passkey` | パスキーの登録（ログインから 10 分以内） |
 | `/staff/api/auth/passkey/*` | スタッフのパスキーの登録とログイン（Better Auth。この 4 つだけを開く） |
 
@@ -27,7 +29,8 @@
 - 施設の画面は、開くたびに所属と施設の停止を確かめます（`src/domain/tenant.ts` の `canOpenTenant`）。停止するとログイン中のスタッフもすぐ使えません。
 - スタッフの管理は、操作する人の役割と相手の役割から `src/domain/tenant.ts` の `canManageStaff`・`canChangeStaff` で判定し、通ったものだけ Better Auth の API を呼びます。プラグインも、招待・役割の変更・解除では同じ規則（担当者は扱えない、管理者は代表者に触れない、最後の代表者は外せない）で確かめ直します。ただし招待の取り消しでは、プラグインは取り消す招待の役割を確かめないので、`canManageStaff` だけが守ります（`cancelInvitation` を呼ぶ経路を足すときは、必ずこれを通す）。最後の代表者は、DB のトリガー（`migrations/0001_init.sql` の `tenantMember_keep_owner_on_update`・`tenantMember_keep_owner_on_delete`）でも外せません。
 - 施設の設定は、画面を開くときも保存するときも、代表者か管理者かを確かめます（`src/http/staff.ts` の `openTenant`）。担当者には 403、ほかの施設のスタッフには、施設が無いときと同じ 404 を返します。設定のルートを足すと、`test/facility-screens.test.ts` がそのルートも確かめます。書き込みは、どれも URL の施設の行だけに絞ります。
-- 台帳は、代表者・管理者・担当者が使えます。開くたびに所属と施設の停止を確かめ、予約・休業・コート・お客さんは、URL の施設のものだけから探します。ほかの施設のスタッフにも、ほかの施設の ID にも、無いときと同じ 404 を返します。台帳のルートを足すと、`test/ledger-screens.test.ts` がそのルートも確かめます。
+- 台帳と「今日」の画面は、代表者・管理者・担当者が使えます。開くたびに所属と施設の停止を確かめ、予約・休業・コート・お客さんは、URL の施設のものだけから探します。ほかの施設のスタッフにも、ほかの施設の ID にも、無いときと同じ 404 を返します。台帳のルートを足すと、`test/ledger-screens.test.ts` がそのルートも確かめます（「今日」は `test/today-screens.test.ts`）。
+- 受付の操作は、いまの状態からできるもの（`src/domain/visit.ts`）だけを受け付けます。見ていた状態からほかの人が先に変えていれば、何も変えません（`src/infra/db/bookings.ts` の `visit`）。
 - お客さんの名前と連絡先は、URL・ログ・操作の記録に入れません。電話番号からお客さんを引くときも、フォームの本文で送ります（`src/features/ledger/new.ts`）。
 - 二重予約は、データベースのトリガーで断ります（`migrations/0004_court_use.sql` の `courtUse_no_overlap`）。別の施設のコートやお客さんを混ぜた予約は、外部キーで断ります（`migrations/0005_booking.sql`、`test/booking-db.test.ts`）。
 - 予約・変更・取り消し・休業は、使う面のふさがり・操作の記録・お客さんへのメールと、1 つのトランザクションで行います（`src/infra/db/bookings.ts`・`court-uses.ts`）。毎週まとめて入れるときも、全部で 1 つです。
@@ -49,13 +52,12 @@
 | `POST` `/staff/login/verify` | コード、`?next`（同上） | `?next` の画面へ。無ければ `/staff` へ（はじめての人はアカウントができる）。誤りはコードの入力画面（コードを使えないアドレスでも同じ応答） | なし | なし | スタッフのセッション。`staff_otp_email` を消す |
 | `GET` `POST` `/staff/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答 | Better Auth の応答。登録はログインから 10 分以内の本人だけ | パスキーの登録の知らせ | 通知の失敗は共通のイベント（5xx は共通の診断ログ） | チャレンジの Cookie、スタッフのセッション |
 | `POST` `/staff/logout` | なし | `/staff/login` へ | なし | なし | スタッフのセッションを消す |
-| `POST` `/staff/sessions/revoke-others` | なし | `/staff` へ。同じアカウントの、ほかのセッションと、すべてのパスキーを消す。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |
-| `GET` `/staff` | `?done`（決まったコードだけを文に引く） | 自分のアドレス、所属している施設（役割・停止中）、参加できる招待 | なし | なし | なし |
-| `POST` `/staff/invitations/:id/accept` | 招待の ID | `/staff` へ（使えない招待は失敗の案内） | なし | なし | なし |
-| `GET` `/staff/t/:id` | 施設の ID、`?done`（決まったコードだけを文に引く） | 施設の名前と自分の役割。代表者・管理者には、スタッフ（メールアドレス・役割）と参加待ちの招待。所属していないか停止中なら 404 | なし | なし | なし |
-| `POST` `/staff/t/:id/invite` | メールアドレス、役割 | `/staff/t/:id` へ。ログインから 10 分を過ぎていれば `/staff/login` へ（取り消し・役割の変更・解除も同じ） | スタッフへの招待（リンクなし） | 通知の失敗は共通のイベント | なし |
-| `POST` `/staff/t/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id` へ | なし | なし | なし |
-| `POST` `/staff/t/:id/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id` へ | なし | なし | なし |
+| `POST` `/staff/sessions/revoke-others` | なし | `/staff/account` へ。同じアカウントの、ほかのセッションと、すべてのパスキーを消す。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |
+| `GET` `/staff` | なし | 所属が 1 つで、招待も届いていなければ `/staff/t/:id` へ。ほかは `/staff/account` へ | なし | なし | なし |
+| `GET` `/staff/account` | `?done`（決まったコードだけを文に引く） | 自分のアドレス、所属している施設（役割・停止中）、参加できる招待 | なし | なし | なし |
+| `POST` `/staff/invitations/:id/accept` | 招待の ID | `/staff/account` へ（使えない招待は失敗の案内） | なし | なし | なし |
+| `GET` `/staff/t/:id` | 施設の ID、`?date`（見る日。見られる期間の外と、日付でない値では今日） | その日の予約（お客さんの名前・チーム名・コート・時間・料金・受付番号・受付の状態）。所属していないか停止中なら 404 | なし | なし | なし |
+| `POST` `/staff/t/:id/bookings/:bookingId/visit` | 予約の ID（この施設のものだけ）、受付の操作（決まった 4 つだけ） | 「今日」の画面の、その予約の行へ。取り消した予約なら予約の画面へ | なし | 操作の記録（受付の後の状態とキャンセル料） | なし |
 | `GET` `/staff/t/:id/schedule` | 施設の ID。URL の `date`（表に入れる日。見られる期間の外と、日付でない値では今日）・`view`（`day` なら 1 日）・`?done`（決まったコードだけを文に引く） | 1 週間か 1 日の台帳（お客さんの名前・チーム名・休業の理由）。所属していないか停止中なら 404（台帳のすべてで同じ） | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/schedule/new` | URL の `date`（入れる日）と、空きを押したときの `court`・`start`、なぞったときの `end`。フォームは、時間・コート・毎週くり返す回数・電話番号・名前・チーム名・メールアドレス・種類・料金・メモ、休業の範囲と理由、押したボタン（`do`） | 予約か休業を入れる欄と、台帳。電話番号が同じお客さんがいれば、名前・チーム名・メールアドレス。入れたら、その予約か休業の画面へ。誤りと、ふさがっている時間（毎週なら、その日付）は 400。入れられない日と、出していないコートは 404 | 予約の確認（メールアドレスを入れた予約だけ。毎週の予約は、まとめて 1 通） | 操作の記録（予約・手で直した料金・休業）。通知の失敗は共通のイベント | なし |
 | `GET` `/staff/t/:id/bookings/:bookingId` | 予約の ID（この施設のものだけ）、`?view`・`?done`（上と同じ） | 予約（名前・電話番号・メールアドレス・チーム名・日時・コート・料金・受付番号・メモ・キャンセル料）と、台帳 | なし | なし | なし |
@@ -66,6 +68,10 @@
 | `GET` `POST` `/staff/t/:id/closures/:useId/edit` | 休業の ID（この施設のものだけ）、表で動かしたときの URL の `date`・`start`・`end`・`court`。フォームは、日付・時間・コート・理由、押したボタン（`do`） | 休業を直す欄と、台帳。直したら休業の画面へ。誤りと、ふさがっている時間は 400。無いコートと、やめた休業は 404 | なし | 操作の記録（変わった所。理由は、変えたことだけ） | なし |
 | `POST` `/staff/t/:id/closures/:useId/remove` | 休業の ID（この施設のものだけ）、同じ時間にまとめて入れた休業もやめるか | 台帳へ | なし | 操作の記録（休業をやめる） | なし |
 | `GET` `POST` `/staff/t/:id/settings` | 施設の ID、`?done`（決まったコードだけを文に引く）。保存は、ページのアドレス・紹介文・住所・行き方・電話番号 | 施設の案内と公開の状態。保存したら同じ画面へ。誤りがあれば 400 で同じ画面（この下の設定も同じ）。代表者・管理者でなければ 403、所属していないか停止中なら 404（この下のすべてで同じ） | なし | なし | なし |
+| `GET` `/staff/t/:id/settings/staff` | `?done`（同上） | スタッフ（メールアドレス・役割）と参加待ちの招待 | なし | なし | なし |
+| `POST` `/staff/t/:id/settings/staff/invite` | メールアドレス、役割 | `/staff/t/:id/settings/staff` へ。ログインから 10 分を過ぎていれば `/staff/login` へ（取り消し・役割の変更・解除も同じ） | スタッフへの招待（リンクなし） | 操作の記録（招待）。通知の失敗は共通のイベント | なし |
+| `POST` `/staff/t/:id/settings/staff/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（招待の取り消し） | なし |
+| `POST` `/staff/t/:id/settings/staff/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（役割の変更・解除） | なし |
 | `GET` `POST` `/staff/t/:id/settings/booking` | 予約の受け方（刻み・長さ・期間・締め切り・名前を出すか） | 予約の受け方 | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/courts` | コートの名前と説明 | コートの一覧。`POST` はコートを足す | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |

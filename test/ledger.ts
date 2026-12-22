@@ -87,6 +87,21 @@ export async function book(tab: Tab, over: Form = {}, url = NEW) {
   return path ?? assert.fail(`予約が入らない: ${location}`);
 }
 
+/** 金曜の 19〜21 時、A コート、16,000 円の予約を、開いて直すときに送る値 */
+export const SAME = {
+  do: "save",
+  date: FRIDAY,
+  start: String(h(19)),
+  end: String(h(21)),
+  court: "A",
+  kind: "general",
+  price: "16000",
+  quoted: "16000",
+  teamName: "",
+  memo: "",
+  notify: "1",
+  version: "1",
+};
 /** 空きを確かめた後、台帳に書き込む直前に、run を 1 回だけ割り込ませる */
 export function beforeWrite({ hook }: App, run: () => Promise<unknown>) {
   let ran = false;

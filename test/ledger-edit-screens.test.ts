@@ -20,6 +20,7 @@ import {
   opened,
   panelOf,
   plain,
+  SAME,
   select,
   send,
   TAKEN,
@@ -44,21 +45,6 @@ type Edit = Partial<
     string
   >
 >;
-/** 金曜の 19〜21 時、A コート、16,000 円の予約を、開いて直すときに送る値 */
-const SAME = {
-  do: "save",
-  date: FRIDAY,
-  start: String(h(19)),
-  end: String(h(21)),
-  court: "A",
-  kind: "general",
-  price: "16000",
-  quoted: "16000",
-  teamName: "",
-  memo: "",
-  notify: "1",
-  version: "1",
-};
 /** 土曜の 10〜12 時、つなげたコートへ動かす */
 const MOVED = {
   date: SATURDAY,

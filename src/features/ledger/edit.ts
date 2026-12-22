@@ -4,7 +4,7 @@
 // JavaScript が動かないときは、「保存する」を押したときに同じ画面を出し、確かめてからもう一度押してもらう
 import { Hono } from "hono";
 import { changedMail } from "../../domain/booking-mail.ts";
-import { type BookingContent, changeText } from "../../domain/booking.ts";
+import { type BookingContent, changeText, isActive } from "../../domain/booking.ts";
 import { quote, yen } from "../../domain/court-rate.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import { isOpen } from "../../domain/ledger.ts";
@@ -13,11 +13,12 @@ import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
+import { type Booking, courtName, onBooking } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, type Values } from "./entry.ts";
 import { changeForm } from "./forms.ts";
-import { type Booking, courtName, kindName, ledgerPage, linkTo, onBooking } from "./page.ts";
+import { kindName, ledgerPage, linkTo } from "./page.ts";
 import { editPanel } from "./views.ts";
 
 export const editBooking = new Hono<AppEnv>();
@@ -131,9 +132,9 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
   return ledgerPage(c, o, { date, status, panel, picked });
 }
 
-/** いまの予約か、表で動かした先（moved）を入れた画面。取り消した予約は直せないので、予約の画面へ移す */
+/** いまの予約か、表で動かした先（moved）を入れた画面。取り消した予約と、来なかった予約は直せないので、予約の画面へ移す */
 async function current(c: C, o: OpenedFacility, booking: Booking, v: Outcome & { moved?: Values } = {}) {
-  if (booking.status === "canceled") return c.redirect(bookingLink(c, o, booking));
+  if (!isActive(booking.status)) return c.redirect(bookingLink(c, o, booking));
   const values = { ...valuesOf(booking), ...v.moved };
   const entry = await open(c, o, booking, values);
   return entry ? page(c, o, booking, entry, resolve(entry, booking, values), v) : c.notFound();
@@ -187,7 +188,7 @@ editBooking.get(
 editBooking.post(
   PATH,
   onBooking(async (c, o, booking) => {
-    if (booking.status === "canceled") return current(c, o, booking);
+    if (!isActive(booking.status)) return current(c, o, booking);
     const sent = await sentValues(c);
     const entry = await open(c, o, booking, sent);
     if (!entry) return c.notFound();

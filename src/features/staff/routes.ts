@@ -1,6 +1,7 @@
-// 施設のスタッフの画面: ログイン、招待への参加、パスキーの登録。施設ごとの画面は tenant.ts
+// 施設のスタッフの画面: ログイン、入口、アカウント（施設の切り替え・招待への参加・ログアウト）、パスキーの登録。
+// スタッフの管理は staffing.ts
 import { Hono } from "hono";
-import { TENANT_ROLES } from "../../domain/tenant.ts";
+import { canOpenTenant, TENANT_ROLES } from "../../domain/tenant.ts";
 import { deviceLabel } from "../../domain/ua.ts";
 import { redirectWithCookies } from "../../http/auth-response.ts";
 import { codeLogin } from "../../http/code-login.ts";
@@ -8,11 +9,11 @@ import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
 import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
-import { tenantPages } from "./tenant.ts";
-import { staffHomeBody, staffLoginBody, staffPasskeyBody } from "./views.ts";
+import { staffing } from "./staffing.ts";
+import { staffAccountBody, staffLoginBody, staffPasskeyBody } from "./views.ts";
 
 export const staff = new Hono<AppEnv>();
-staff.route("/", tenantPages);
+staff.route("/", staffing);
 
 const DONE_NOTICES = new Map(
   Object.entries({
@@ -77,25 +78,35 @@ staff.post("/staff/logout", async (c) => {
 // パスキーも消す。共有アカウントに自分のスマホのパスキーを登録した人が、辞めた後もログインできてしまうため。
 // ログインが残っているだけの端末から、残った人を締め出せないように、本人を確かめ直した人だけができる
 staff.post("/staff/sessions/revoke-others", async (c) => {
-  const s = await requireStaff(c, { fresh: true });
+  const s = await requireStaff(c, { fresh: true, next: "/staff/account" });
   if (s instanceof Response) return s;
   await c.var.store.memberships.signOutOthers(s.user.id, s.session.token);
-  return c.redirect("/staff?done=revoked");
+  return c.redirect("/staff/account?done=revoked");
 });
 
+/** 入口。所属が 1 つで、招待も届いていなければ、その施設の「今日」をすぐ開く。ほかは、施設を選ぶ画面を出す */
 staff.get("/staff", async (c) => {
   const s = await requireStaff(c);
   if (s instanceof Response) return s;
   const { tenants, invitations } = await c.var.store.memberships.forStaff(s.user.id, s.user.email);
+  const [tenant, ...others] = tenants;
+  const isOnly = tenant && canOpenTenant(tenant) && !others.length && !invitations.length;
+  return c.redirect(isOnly ? `/staff/t/${tenant.id}` : "/staff/account");
+});
+
+staff.get("/staff/account", async (c) => {
+  const s = await requireStaff(c, { next: "/staff/account" });
+  if (s instanceof Response) return s;
+  const { tenants, invitations } = await c.var.store.memberships.forStaff(s.user.id, s.user.email);
   const done = c.req.query("done") ?? "";
-  const body = staffHomeBody({
+  const body = staffAccountBody({
     email: s.user.email,
     tenants: tenants.map((t) => ({ ...t, disabled: t.disabledAt !== null, role: TENANT_ROLES[t.role] })),
     invitations,
     notice: DONE_NOTICES.get(done) ?? null,
     failed: done === "failed",
   });
-  return render(c, "施設の画面", body);
+  return render(c, "アカウント", body);
 });
 
 staff.post("/staff/invitations/:id/accept", async (c) => {
@@ -106,7 +117,7 @@ staff.post("/staff/invitations/:id/accept", async (c) => {
     headers: c.req.raw.headers,
     asResponse: true,
   });
-  return c.redirect(`/staff?done=${res.ok ? "joined" : "failed"}`);
+  return c.redirect(`/staff/account?done=${res.ok ? "joined" : "failed"}`);
 });
 
 staff.get("/staff/passkey", async (c) => {

@@ -421,7 +421,7 @@ test("取り消すと、規定のキャンセル料か 0 円で記録し、枠�
   assert.equal((await tab.post(`${first}/cancel`, { fee: "8000" })).location, `${first}#d-${FRIDAY}`);
   const done = await tab.get(first);
   assert.match(panelOf(done.text), /取り消した予約です。キャンセル料は、8,000円です。/);
-  assert.doesNotMatch(panelOf(done.text), /<button/, "取り消した予約は、もう変えられない");
+  assert.doesNotMatch(panelOf(done.text), /<button|「今日」/, "取り消した予約は、もう変えられない");
   assert.deepEqual(
     cells(done.text).filter((cell) => cell),
     ["10時から12時まで、 佐藤 次郎"],

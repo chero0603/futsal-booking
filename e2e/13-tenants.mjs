@@ -99,35 +99,36 @@ await step("招待された人は、メールのコードでログインして�
   await page.waitForURL(`${B}/staff/login/code`);
   await page.fill("#otp", codeOf(await staffMail(OWNER, mark)));
   await page.click("text=確認する");
-  await page.waitForURL(`${B}/staff`);
+  await page.waitForURL(`${B}/staff/account`);
   await page.click("button:has-text('参加する')");
-  await page.waitForURL(`${B}/staff?done=joined`);
+  await page.waitForURL(`${B}/staff/account?done=joined`);
+  assert.match(await page.content(), /さくらゴルフ<\/a><span class="tag">代表者/);
   await page.click("text=さくらゴルフ");
   await page.waitForURL(`${B}/staff/t/${sakura}`);
-  assert.match(await page.content(), /あなたの役割: 代表者/);
 
   const beforePasskey = log.length;
   await page.goto(`${B}/staff/passkey`);
   await page.click("text=パスキーを登録する");
-  await page.waitForURL(`${B}/staff?done=passkey`);
+  await page.waitForURL(`${B}/staff/account?done=passkey`);
   const notice = await waitMail((m) => m.to === OWNER && /パスキーを登録しました/.test(m.subject), beforePasskey);
   assert.match(notice.body, /心当たりがない場合は、施設の画面にログインし、「ほかの端末をログアウト」を押してください/);
   assert.doesNotMatch(notice.body, /https?:\/\//, "メールにリンクは入れない");
   await page.click("text=ログアウト");
   await page.waitForURL(`${B}/staff/login`);
   await page.click("text=パスキーでログインする");
-  await page.waitForURL(`${B}/staff`);
-  assert.match(await page.content(), new RegExp(`${OWNER} でログイン`));
+  await page.waitForURL(`${B}/staff/t/${sakura}`);
 
   // ログインから 10 分を過ぎたら、パスキーで確かめ直すと、元の画面でスタッフを招待できる
   ageSessions(one('SELECT "id" FROM "staffUser" WHERE "email" = ?', OWNER).id, "staffSession");
-  await page.click("text=さくらゴルフ");
+  await page.getByRole("link", { name: "設定" }).click();
+  await page.getByRole("link", { name: "スタッフ" }).click();
+  await page.getByRole("heading", { name: "本人の確認" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "招待する" }).count(), 0);
   await page.click("text=本人の確認をする");
-  await page.getByRole("heading", { name: "本人の確認" }).waitFor();
+  await page.waitForURL(`${B}/staff/login?next=/staff/t/${sakura}/settings/staff`);
   assert.equal(await page.inputValue("#email"), OWNER);
   await page.click("text=パスキーでログインする");
-  await page.waitForURL(`${B}/staff/t/${sakura}`);
+  await page.waitForURL(`${B}/staff/t/${sakura}/settings/staff`);
   await page.getByRole("button", { name: "招待する" }).waitFor();
   assert.deepEqual(problems, [], "ブラウザのエラー（CSP 違反を含む）がない");
 
@@ -161,14 +162,14 @@ await step("招待は、使用済み・別のアドレス・取り消し後・7 
   const used = invitationId(OWNER, "accepted");
   assert.equal(
     (await postApi(owner.context, `/staff/invitations/${used}/accept`)).headers()["location"],
-    "/staff?done=failed",
+    "/staff/account?done=failed",
   );
 
   await inviteOwner(sakura, STAFF);
   const forStaff = invitationId(STAFF);
   assert.equal(
     (await postApi(owner.context, `/staff/invitations/${forStaff}/accept`)).headers()["location"],
-    "/staff?done=failed",
+    "/staff/account?done=failed",
     "別のアドレス",
   );
   const staff = new Client(UA.iphone);
@@ -178,7 +179,7 @@ await step("招待は、使用済み・別のアドレス・取り消し後・7 
   await admin.page.waitForURL(`${B}/admin/tenants/${sakura}?done=cancelled`);
   assert.equal(
     (await staff.post(`/staff/invitations/${forStaff}/accept`)).location,
-    "/staff?done=failed",
+    "/staff/account?done=failed",
     "取り消し後",
   );
 
@@ -189,10 +190,10 @@ await step("招待は、使用済み・別のアドレス・取り消し後・7 
   );
   assert.equal(
     (await staff.post(`/staff/invitations/${invitationId(STAFF)}/accept`)).location,
-    "/staff?done=failed",
+    "/staff/account?done=failed",
     "期限切れ",
   );
-  assert.doesNotMatch((await staff.get("/staff")).text, /参加する/, "使えない招待は出さない");
+  assert.doesNotMatch((await staff.get("/staff/account")).text, /参加する/, "使えない招待は出さない");
   await admin.page.goto(`${B}/admin/tenants/${sakura}`);
   assert.match(await admin.page.content(), /期限切れ/);
   assert.equal(q('SELECT 1 FROM "tenantMember" WHERE "organizationId" = ?', sakura).length, 1);
@@ -226,7 +227,7 @@ await step(
     await inviteOwner(midori, OWNER);
     await owner.page.goto(`${B}/staff`);
     await owner.page.click("button:has-text('参加する')");
-    await owner.page.waitForURL(`${B}/staff?done=joined`);
+    await owner.page.waitForURL(`${B}/staff/account?done=joined`);
     await inviteOwner(sakura, STAFF);
 
     await admin.page.goto(`${B}/admin/tenants/${sakura}`);
@@ -236,7 +237,10 @@ await step(
     assert.equal((await callApi(owner.context, `/staff/t/${midori}`)).status(), 200);
     const staff = new Client(UA.iphone);
     await staffLogin(staff, STAFF);
-    assert.equal((await staff.post(`/staff/invitations/${invitationId(STAFF)}/accept`)).location, "/staff?done=failed");
+    assert.equal(
+      (await staff.post(`/staff/invitations/${invitationId(STAFF)}/accept`)).location,
+      "/staff/account?done=failed",
+    );
 
     await admin.page.click("button:has-text('再開する')");
     await admin.page.waitForURL(`${B}/admin/tenants/${sakura}?done=enabled`);

@@ -5,11 +5,12 @@ import type { CancelFee } from "../../domain/cancel-fee.ts";
 import type { Actor, AuditAction } from "../../domain/audit.ts";
 import type { Mail } from "../../domain/mail.ts";
 import type { Period } from "../../domain/schedule.ts";
+import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, PARTS, unlessTaken } from "./court-uses.ts";
 import { type Customer, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
-import { changed, changes, date, fees, flag, one } from "./rows.ts";
+import { all, changed, changes, date, fees, flag, one } from "./rows.ts";
 
 /** 同じ枠の、同じお客さんか */
 type Slot = Period & { courtId: string; customer: Customer };
@@ -51,6 +52,10 @@ const bookingRow = z.object({
   email: z.string().nullable(),
 });
 
+/** 予約とお客さんを読む文の、はじめ */
+const SELECT = `SELECT b.*, p."name", p."phone", p."email" FROM "booking" b
+  JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId"`;
+
 /** 受付番号（times の順）からメールを作る。送らないなら null */
 type MailOf = (codes: string[]) => Mail | null;
 
@@ -90,6 +95,9 @@ const insertBooking = (
       now.toISOString(),
     );
 
+/** 直すことも取り消すこともできる予約の行（src/domain/booking.ts の isActive） */
+const ACTIVE = `"status" IN ('booked', 'arrived')`;
+
 /** 予約の行のとおりに、使う面をふさぐ文。取り消した予約ではふさがない */
 const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
   db
@@ -97,12 +105,14 @@ const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId")
        SELECT lower(hex(randomblob(16))), b."tenantId", part."value", b."startAt", b."endAt", b."id"
        FROM "booking" b JOIN "court" c ON c."id" = b."courtId", ${PARTS}
-       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" = 'booked'`,
+       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" <> 'canceled'`,
     )
     .bind(tenantId, JSON.stringify(bookingIds));
-/** 予約がふさいでいる面を空ける文 */
-const release = (db: D1Database, tenantId: string, id: string) =>
-  db.prepare(`DELETE FROM "courtUse" WHERE "tenantId" = ? AND "bookingId" = ?`).bind(tenantId, id);
+/** 予約のふさがりを、予約の行のとおりに作り直す文。行を変えなかったときは同じものに戻り、取り消したときは空く */
+const reoccupy = (db: D1Database, tenantId: string, id: string) => [
+  db.prepare(`DELETE FROM "courtUse" WHERE "tenantId" = ? AND "bookingId" = ?`).bind(tenantId, id),
+  occupy(db, tenantId, [id]),
+];
 
 async function addBookings(
   db: D1Database,
@@ -142,7 +152,7 @@ async function addBookings(
 
 /**
  * 予約を直す。version は、直す人が見ていた版。動かす先がふさがっていれば "taken"、ほかの人が先に直したか取り消していれば
- * "stale" を返し、どちらも、元の予約とふさがりのまま残す
+ * "stale" を返し、どちらも、元の予約とふさがりのまま残す。受付済みの予約を別の日（日本時間）に動かすと、受付の前に戻す
  */
 async function changeBooking(
   db: D1Database,
@@ -156,8 +166,10 @@ async function changeBooking(
   const saved = await unlessTaken(db, [
     db
       .prepare(
-        `UPDATE "booking" SET "courtId" = ?, "startAt" = ?, "endAt" = ?, "kind" = ?, "price" = ?, "teamName" = ?, "memo" = ?,
-           "version" = "version" + 1 WHERE "tenantId" = ? AND "id" = ? AND "version" = ? AND "status" = 'booked'`,
+        `UPDATE "booking" SET "courtId" = ?1, "startAt" = ?2, "endAt" = ?3, "kind" = ?4, "price" = ?5, "teamName" = ?6,
+           "memo" = ?7, "version" = "version" + 1,
+           "status" = CASE WHEN date("startAt", '+9 hours') = date(?2, '+9 hours') THEN "status" ELSE 'booked' END
+           WHERE "tenantId" = ?8 AND "id" = ?9 AND "version" = ?10 AND ${ACTIVE}`,
       )
       .bind(
         v.courtId,
@@ -173,13 +185,33 @@ async function changeBooking(
       ),
     recordIfChanged(db, "booking.change", actor, id, now, { detail }),
     ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-    // ふさがりは、予約の行のとおりに作り直す（直さなかったときは、同じものに戻る）
-    release(db, tenantId, id),
-    occupy(db, tenantId, [id]),
+    ...reoccupy(db, tenantId, id),
   ]);
   if (!saved) return "taken";
   return changes(saved) ? "changed" : "stale";
 }
+
+type Before = Pick<z.infer<typeof bookingRow>, "id" | "status" | "cancelFee">;
+/** 受付の操作で、予約の状態を変える。before は、操作する人が見ていた状態。ほかの人が先に変えていれば、何もせず false */
+const visitBooking = async (
+  db: D1Database,
+  tenantId: string,
+  before: Before,
+  { status, cancelFee, detail }: Visited,
+  actor: Actor,
+  now: Date,
+) =>
+  changes(
+    await db.batch([
+      db
+        .prepare(
+          `UPDATE "booking" SET "status" = ?, "cancelFee" = ?
+             WHERE "tenantId" = ? AND "id" = ? AND "status" = ? AND "cancelFee" IS ?`,
+        )
+        .bind(status, cancelFee, tenantId, before.id, before.status, before.cancelFee),
+      recordIfChanged(db, "booking.visit", actor, before.id, now, { detail }),
+    ]),
+  );
 
 export const bookingStore = (db: D1Database) => ({
   /**
@@ -192,16 +224,24 @@ export const bookingStore = (db: D1Database) => ({
   change: (tenantId: string, id: Version, v: Changed, log: Log, mail: Mail | null, now = new Date()) =>
     changeBooking(db, tenantId, id, v, log, mail, now),
 
-  find: (tenantId: string, id: string) =>
-    one(
+  visit: (tenantId: string, before: Before, after: Visited, actor: Actor, now = new Date()) =>
+    visitBooking(db, tenantId, before, after, actor, now),
+
+  /** from から to までに始まる予約（取り消したものを除く）。時刻の順で、同じ時刻なら、コートの並び順 */
+  between: (tenantId: string, from: Date, to: Date) =>
+    all(
       db
         .prepare(
-          `SELECT b.*, p."name", p."phone", p."email" FROM "booking" b
-             JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId" WHERE b."tenantId" = ? AND b."id" = ?`,
+          `${SELECT} JOIN "court" c ON c."id" = b."courtId"
+             WHERE b."tenantId" = ? AND b."startAt" >= ? AND b."startAt" < ? AND b."status" <> 'canceled'
+             ORDER BY b."startAt", c."position", b."id"`,
         )
-        .bind(tenantId, id),
+        .bind(tenantId, from.toISOString(), to.toISOString()),
       bookingRow,
     ),
+
+  find: (tenantId: string, id: string) =>
+    one(db.prepare(`${SELECT} WHERE b."tenantId" = ? AND b."id" = ?`).bind(tenantId, id), bookingRow),
 
   /** 同じ枠に、同じ名前と電話番号で入っている予約の ID（二重に送られたとき、先に入ったものを見せる） */
   twin: async (tenantId: string, { courtId, startAt, endAt, customer }: Slot) =>
@@ -210,7 +250,7 @@ export const bookingStore = (db: D1Database) => ({
         db
           .prepare(
             `SELECT b."id" FROM "booking" b JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId"
-               WHERE b."tenantId" = ? AND b."courtId" = ? AND b."startAt" = ? AND b."endAt" = ? AND b."status" = 'booked'
+               WHERE b."tenantId" = ? AND b."courtId" = ? AND b."startAt" = ? AND b."endAt" = ? AND b."status" <> 'canceled'
                  AND p."phone" = ? AND p."name" = ?`,
           )
           .bind(tenantId, courtId, startAt.toISOString(), endAt.toISOString(), customer.phone, customer.name),
@@ -231,12 +271,12 @@ export const bookingStore = (db: D1Database) => ({
       await db.batch([
         db
           .prepare(
-            `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = ? WHERE "tenantId" = ? AND "id" = ? AND "status" = 'booked'`,
+            `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = ? WHERE "tenantId" = ? AND "id" = ? AND ${ACTIVE}`,
           )
           .bind(fee, tenantId, id),
         recordIfChanged(db, "booking.cancel", actor, id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        release(db, tenantId, id),
+        ...reoccupy(db, tenantId, id),
       ]),
     ),
 

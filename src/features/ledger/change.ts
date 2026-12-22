@@ -7,9 +7,9 @@ import { LEDGER_DAYS, timesOn } from "../../domain/ledger.ts";
 import { isTaken, type Period, periodParts } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn } from "../../http/fields.ts";
+import { courtName } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { choice, type Entry, NOT_LENT, readAsked, readDate, TAKEN, type Values } from "./entry.ts";
-import { courtName } from "./page.ts";
 
 const BUSY = "この時間は、ふさがっています。ほかの時間かコートを選んでください。";
 const NO_DATE = "日付は、今日から 1 年先までの日を選んでください。";

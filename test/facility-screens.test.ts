@@ -6,6 +6,7 @@ import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } 
 
 const { settings } = await import("../src/features/settings/routes.ts");
 const { rates } = await import("../src/features/rates/routes.ts");
+const { staffing } = await import("../src/features/staff/staffing.ts");
 
 const TOP = "/staff/t/t1/settings";
 const GUIDE = {
@@ -428,19 +429,21 @@ test("操作のあとに、結果の知らせが出る。公開していれば�
 });
 
 /** 設定のルートを、施設 t1 の実際のパスにする。ルートを足すと、ここにも自動で入る */
-const paths = [...settings.routes, ...rates.routes].map(({ method, path }) => ({
+const paths = [...settings.routes, ...rates.routes, ...staffing.routes].map(({ method, path }) => ({
   method,
   path: path
     .replace(":id", "t1")
     .replace(":courtId", "c1")
     .replace(":rateId", "r1")
+    .replace(":invitationId", "i1")
+    .replace(":memberId", "m1")
     .replace(/:operation\{(\w+).*\}/, "$1"),
 }));
 const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
   method === "GET" ? tab.get(path) : tab.post(path, { ...GUIDE, ...RULES, slug: "changed", name: "変更" });
 
 test("担当者は、設定のどの画面も開けず、保存もできない。管理者は使える", async (t) => {
-  assert.ok(paths.length >= 18, "ルートを読めている");
+  assert.ok(paths.length >= 22, "ルートを読めている");
   for (const [role, expected] of [
     ["member", 403],
     ["admin", 200],
@@ -479,7 +482,8 @@ test("ほかの施設のスタッフとログインしていない人は、設�
   for (const route of paths) {
     const label = `${route.method} ${route.path}`;
     assert.equal((await visit(other, route)).status, 404, label);
-    assert.equal((await visit(app.browser(), route)).location, "/staff/login?next=/staff/t/t1", label);
+    const { location } = await visit(app.browser(), route);
+    assert.match(location ?? "", /^\/staff\/login\?next=\/staff\/t\/t1(\/settings\/staff)?$/, label);
   }
   // 自分の施設の URL に、ほかの施設のコートの ID を入れても、そのコートには届かない
   const court = idOf(app, "Aコート");

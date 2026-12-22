@@ -42,8 +42,10 @@ const roleOf = (tenant, email) =>
 const pending = (email) =>
   one('SELECT "id" FROM "tenantInvitation" WHERE "email" = ? AND "status" = ? ORDER BY rowid DESC', email, "pending")
     ?.id;
-/** スタッフの画面での操作。転送先の done の値を返す */
-const act = async (client, path, form = {}) => (await client.post(`/staff/t${path}`, form)).location?.split("done=")[1];
+/** 施設の設定の「スタッフ」のパス。"/umi/invite" なら、施設 umi の招待 */
+const staffing = (path) => path.replace(/^\/(\w+)/, "/staff/t/$1/settings/staff");
+/** スタッフの管理の操作。転送先の done の値を返す */
+const act = async (client, path, form = {}) => (await client.post(staffing(path), form)).location?.split("done=")[1];
 
 const owner = new Client(UA.windows);
 const admin = new Client(UA.windows);
@@ -53,7 +55,7 @@ await staffLogin(admin, ADMIN);
 await staffLogin(member, MEMBER);
 
 await step("代表者と管理者は、スタッフの一覧・招待・招待の取り消し・役割の変更・解除ができる", async () => {
-  const page = (await admin.get("/staff/t/umi")).text;
+  const page = (await admin.get(staffing("/umi"))).text;
   for (const email of [OWNER, ADMIN, MEMBER]) assert.match(page, new RegExp(email));
   const mark = log.length;
   assert.equal(await act(admin, "/umi/invite", { email: NEWCOMER, role: "member" }), "invited");
@@ -70,7 +72,10 @@ await step("代表者と管理者は、スタッフの一覧・招待・招待�
   assert.equal(await act(admin, "/umi/invite", { email: NEWCOMER, role: "admin" }), "invited");
   const newcomer = new Client(UA.iphone);
   await staffLogin(newcomer, NEWCOMER);
-  assert.equal((await newcomer.post(`/staff/invitations/${pending(NEWCOMER)}/accept`)).location, "/staff?done=joined");
+  assert.equal(
+    (await newcomer.post(`/staff/invitations/${pending(NEWCOMER)}/accept`)).location,
+    "/staff/account?done=joined",
+  );
   assert.equal(roleOf("umi", NEWCOMER), "admin");
   assert.equal((await newcomer.get("/staff/t/umi")).status, 200);
 
@@ -85,26 +90,26 @@ await step("招待・取り消し・役割の変更・解除は、ログイン�
   assert.equal(await act(owner, "/umi/invite", { email: NEWCOMER, role: "member" }), "invited");
   const invitation = pending(NEWCOMER);
   ageSessions(staffId(OWNER), "staffSession");
-  const login = "/staff/login?next=/staff/t/umi";
+  const login = `/staff/login?next=${staffing("/umi")}`;
   for (const { path, form } of [
     { path: "/umi/invite", form: { email: "umi-late@example.com", role: "member" } },
     { path: `/umi/invitations/${invitation}/cancel`, form: {} },
     { path: `/umi/members/${memberId("umi", MEMBER)}/role`, form: { role: "admin" } },
     { path: `/umi/members/${memberId("umi", MEMBER)}/remove`, form: {} },
   ])
-    assert.equal((await owner.post(`/staff/t${path}`, form)).location, login, path);
+    assert.equal((await owner.post(staffing(path), form)).location, login, path);
   assert.deepEqual([pending("umi-late@example.com"), pending(NEWCOMER)], [undefined, invitation]);
   assert.equal(roleOf("umi", MEMBER), "member");
-  const page = (await owner.get("/staff/t/umi")).text;
+  const page = (await owner.get(staffing("/umi"))).text;
   assert.match(page, new RegExp(MEMBER), "一覧は見られる");
   assert.doesNotMatch(page, />招待する<|>解除する<|>変更する<|>招待を取り消す</);
   assert.match(page, new RegExp(`href="${login.replace("?", "\\?")}">本人の確認をする`));
 
   resetThrottle();
   const mark = log.length;
-  assert.equal((await owner.post(login, { email: OWNER })).location, "/staff/login/code?next=/staff/t/umi");
+  assert.equal((await owner.post(login, { email: OWNER })).location, login.replace("login", "login/code"));
   const otp = codeOf(await staffMail(OWNER, mark));
-  assert.equal((await owner.post("/staff/login/verify?next=/staff/t/umi", { otp })).location, "/staff/t/umi");
+  assert.equal((await owner.post(login.replace("login", "login/verify"), { otp })).location, staffing("/umi"));
   assert.equal(await act(owner, `/umi/invitations/${invitation}/cancel`), "cancelled");
 });
 
@@ -116,8 +121,8 @@ await step("「ほかの端末をログアウト」を押すと、押した端�
       `INSERT INTO "staffPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp")
        VALUES (?1, 'k', ?1, ?1, 0, 'singleDevice', 0)`,
     ).run(id);
-  assert.match((await owner.get("/staff")).text, /ほかの端末をログアウト/);
-  assert.equal((await owner.post("/staff/sessions/revoke-others")).location, "/staff?done=revoked");
+  assert.match((await owner.get("/staff/account")).text, /ほかの端末をログアウト/);
+  assert.equal((await owner.post("/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
   assert.equal((await phone.get("/staff/t/umi")).location, "/staff/login?next=/staff/t/umi");
   assert.equal((await owner.get("/staff/t/umi")).status, 200);
   assert.equal((await admin.get("/staff/t/umi")).status, 200, "ほかのスタッフには及ばない");
@@ -128,32 +133,35 @@ await step("「ほかの端末をログアウト」を押すと、押した端�
   );
 });
 
-await step("担当者は、スタッフの招待・取り消し・役割の変更・解除ができない", async () => {
-  const page = (await member.get("/staff/t/umi")).text;
-  assert.doesNotMatch(page, /招待する|解除する|変更する/);
-  assert.equal(await act(member, "/umi/invite", { email: NEWCOMER, role: "member" }), "failed");
-  assert.equal(pending(NEWCOMER), undefined);
+await step("担当者は、スタッフの一覧も見られず、招待・取り消し・役割の変更・解除ができない", async () => {
+  assert.equal((await member.get(staffing("/umi"))).status, 403);
+  assert.doesNotMatch((await member.get("/staff/t/umi")).text, /招待する|解除する|変更する|>設定</);
   assert.equal(await act(admin, "/umi/invite", { email: NEWCOMER, role: "member" }), "invited");
-  assert.equal(await act(member, `/umi/invitations/${pending(NEWCOMER)}/cancel`), "failed");
+  for (const [path, form] of [
+    ["/umi/invite", { email: "umi-late@example.com", role: "member" }],
+    [`/umi/invitations/${pending(NEWCOMER)}/cancel`],
+    [`/umi/members/${memberId("umi", ADMIN)}/role`, { role: "member" }],
+    [`/umi/members/${memberId("umi", ADMIN)}/remove`],
+  ])
+    assert.equal((await member.post(staffing(path), form)).status, 403, path);
+  assert.equal(pending("umi-late@example.com"), undefined);
   assert.ok(pending(NEWCOMER));
-  assert.equal(await act(member, `/umi/members/${memberId("umi", ADMIN)}/role`, { role: "member" }), "failed");
-  assert.equal(await act(member, `/umi/members/${memberId("umi", ADMIN)}/remove`), "failed");
   assert.equal(roleOf("umi", ADMIN), "admin");
 });
 
 await step("管理者は、代表者の変更・解除も、誰かを代表者にすることもできない", async () => {
-  const page = (await admin.get("/staff/t/umi")).text;
+  const page = (await admin.get(staffing("/umi"))).text;
   assert.doesNotMatch(page, /<option value="owner">/, "代表者を選べない");
-  assert.equal(await act(admin, `/umi/members/${memberId("umi", OWNER)}/role`, { role: "admin" }), "failed");
-  assert.equal(await act(admin, `/umi/members/${memberId("umi", OWNER)}/remove`), "failed");
-  assert.equal(await act(admin, `/umi/members/${memberId("umi", MEMBER)}/role`, { role: "owner" }), "failed");
-  assert.equal(await act(admin, "/umi/invite", { email: "umi-boss@example.com", role: "owner" }), "failed");
+  assert.equal(await act(admin, `/umi/members/${memberId("umi", OWNER)}/role`, { role: "admin" }), "refused");
+  assert.equal(await act(admin, `/umi/members/${memberId("umi", OWNER)}/remove`), "refused");
+  assert.equal(await act(admin, `/umi/members/${memberId("umi", MEMBER)}/role`, { role: "owner" }), "refused");
+  assert.equal(await act(admin, "/umi/invite", { email: "umi-boss@example.com", role: "owner" }), "refused");
   assert.equal(pending("umi-boss@example.com"), undefined);
   assert.deepEqual([roleOf("umi", OWNER), roleOf("umi", MEMBER)], ["owner", "member"]);
   // 代表者として招待中の人を招待し直して、代表者の招待を取り消すこともできない
   assert.equal(await act(owner, "/umi/invite", { email: "umi-boss@example.com", role: "owner" }), "invited");
   const boss = pending("umi-boss@example.com");
-  const retry = await admin.post("/staff/t/umi/invite", { email: "umi-boss@example.com", role: "member" });
+  const retry = await admin.post(staffing("/umi/invite"), { email: "umi-boss@example.com", role: "member" });
   assert.equal(retry.status, 400);
   assert.match(retry.text, /先に招待を取り消してから/);
   assert.equal(pending("umi-boss@example.com"), boss);
@@ -161,8 +169,8 @@ await step("管理者は、代表者の変更・解除も、誰かを代表者�
 });
 
 await step("最後の代表者は、解除も役割の変更もできない", async () => {
-  assert.equal(await act(owner, `/umi/members/${memberId("umi", OWNER)}/role`, { role: "admin" }), "failed");
-  assert.equal(await act(owner, `/umi/members/${memberId("umi", OWNER)}/remove`), "failed");
+  assert.equal(await act(owner, `/umi/members/${memberId("umi", OWNER)}/role`, { role: "admin" }), "refused");
+  assert.equal(await act(owner, `/umi/members/${memberId("umi", OWNER)}/remove`), "refused");
   assert.equal(roleOf("umi", OWNER), "owner");
   // ほかに代表者がいれば、変えられる
   assert.equal(await act(owner, `/umi/members/${memberId("umi", ADMIN)}/role`, { role: "owner" }), "changed");
@@ -173,30 +181,34 @@ await step("最後の代表者は、解除も役割の変更もできない", as
 });
 
 await step("URL や ID を書き換えても、ほかの施設の情報は見えず、変更もできない", async () => {
-  const other = await admin.get("/staff/t/yama");
+  const other = await admin.get(staffing("/yama"));
   assert.equal(other.status, 404);
+  assert.equal((await admin.get("/staff/t/yama")).status, 404);
   assert.doesNotMatch(other.text, new RegExp(YAMA_OWNER));
-  assert.equal((await admin.post(`/staff/t/yama/members/${memberId("yama", MEMBER)}/remove`)).status, 404);
-  assert.equal(await act(admin, `/umi/members/${memberId("yama", MEMBER)}/remove`), "failed");
-  assert.equal(await act(admin, `/umi/members/${memberId("yama", MEMBER)}/role`, { role: "admin" }), "failed");
+  assert.equal((await admin.post(staffing(`/yama/members/${memberId("yama", MEMBER)}/remove`))).status, 404);
+  assert.equal(await act(admin, `/umi/members/${memberId("yama", MEMBER)}/remove`), "refused");
+  assert.equal(await act(admin, `/umi/members/${memberId("yama", MEMBER)}/role`, { role: "admin" }), "refused");
   assert.equal(roleOf("yama", MEMBER), "member");
   const yama = new Client(UA.windows);
   await staffLogin(yama, YAMA_OWNER);
   assert.equal(await act(yama, "/yama/invite", { email: "yama-new@example.com", role: "member" }), "invited");
   const invitation = pending("yama-new@example.com");
-  assert.equal(await act(admin, `/umi/invitations/${invitation}/cancel`), "failed");
+  assert.equal(await act(admin, `/umi/invitations/${invitation}/cancel`), "refused");
   assert.equal(pending("yama-new@example.com"), invitation);
 });
 
-await step("複数の施設に所属する人は、使う施設を切り替えられる", async () => {
-  const home = (await member.get("/staff")).text;
-  assert.match(home, /href="\/staff\/t\/umi">うみ/);
-  assert.match(home, /href="\/staff\/t\/yama">やま/);
-  for (const id of ["umi", "yama"]) {
+await step("複数の施設に所属する人は、アカウントの画面で、使う施設を切り替えられる", async () => {
+  assert.equal((await member.get("/staff")).location, "/staff/account");
+  const account = (await member.get("/staff/account")).text;
+  for (const [id, name] of [
+    ["umi", "うみ"],
+    ["yama", "やま"],
+  ]) {
+    assert.match(account, new RegExp(`href="/staff/t/${id}">${name}</a><span class="tag">担当者`));
     const page = await member.get(`/staff/t/${id}`);
     assert.equal(page.status, 200);
-    assert.match(page.text, /あなたの役割: 担当者/);
-    assert.match(page.text, /href="\/staff">切り替え</);
+    assert.match(page.text, new RegExp(`<a class="brand" href="/staff/t/${id}">${name}<`));
+    assert.match(page.text, /href="\/staff\/account">アカウント</);
   }
 });
 

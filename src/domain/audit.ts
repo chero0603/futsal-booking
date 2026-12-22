@@ -42,6 +42,7 @@ export const AUDIT_ACTIONS = {
   "booking.change_price": { label: "予約の料金を変更", target: "booking" },
   "booking.change": { label: "予約を変更", target: "booking" },
   "booking.cancel": { label: "予約を取り消し", target: "booking" },
+  "booking.visit": { label: "受付の状態を変更", target: "booking" },
   "closure.create": { label: "休業を入れる", target: "tenant" },
   "closure.change": { label: "休業を変更", target: "tenant" },
   "closure.remove": { label: "休業をやめる", target: "tenant" },

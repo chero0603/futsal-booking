@@ -2,7 +2,7 @@
 // 休業は closures.ts
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
-import { codeText } from "../../domain/booking.ts";
+import { codeText, isActive } from "../../domain/booking.ts";
 import { cancelFee, percentAt } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
@@ -10,22 +10,13 @@ import { periodText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
+import { askedDate, type Booking, courtName, onBooking, opened, visitLink } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { closures } from "./closures.ts";
 import { editBooking } from "./edit.ts";
 import { teamNameForm } from "./forms.ts";
 import { newEntry } from "./new.ts";
-import {
-  askedDate,
-  type Booking,
-  courtName,
-  kindName,
-  ledgerPage,
-  linkTo,
-  noticeOf,
-  onBooking,
-  opened,
-} from "./page.ts";
+import { kindName, ledgerPage, linkTo, noticeOf } from "./page.ts";
 import { bookingPanel } from "./views.ts";
 
 export const ledger = new Hono<AppEnv>();
@@ -50,8 +41,18 @@ function regularFee({ price, fees, startAt }: Booking) {
   return { percent, fee: cancelFee(price, percent) };
 }
 
+/** 直すことも取り消すこともできない予約の文。来なかった予約は、「今日」の画面で受付の前に戻せる */
+function closedOf(o: OpenedFacility, booking: Booking) {
+  if (isActive(booking.status)) return null;
+  const isCanceled = booking.status === "canceled";
+  return {
+    text: `${isCanceled ? "取り消した" : "来なかった"}予約です。キャンセル料は、${yen(booking.cancelFee ?? 0)}です。`,
+    visit: isCanceled ? null : visitLink(o, booking),
+  };
+}
+
 function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
-  const { id, startAt, name, teamName, showName, email, price, memo } = booking;
+  const { id, startAt, name, teamName, showName, email, price, memo, status } = booking;
   const date = dateOf(startAt);
   const { percent, fee } = regularFee(booking);
   const path = `/bookings/${id}`;
@@ -67,6 +68,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ...(email ? [{ label: "メールアドレス", value: email }] : []),
       { label: "料金", value: `${yen(price)}（${kindName(o, booking.kind)}）` },
       { label: "受付番号", value: codeText(booking.code) },
+      ...(status === "arrived" ? [{ label: "受付", value: "受付済み" }] : []),
       ...(memo ? [{ label: "メモ", value: memo }] : []),
     ],
     edit: linkTo(c, o, `${path}/edit`),
@@ -77,7 +79,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
           next: showName ? { label: "チーム名を出さない", value: "" } : { label: "チーム名を出す", value: "1" },
         }
       : null,
-    canceled: booking.status === "canceled" ? `キャンセル料は、${yen(booking.cancelFee ?? 0)}です。` : null,
+    closed: closedOf(o, booking),
     cancel: {
       action: linkTo(c, o, `${path}/cancel`),
       rule: fee ? `規定のキャンセル料は、${yen(fee)}（${percent}%）です。` : "キャンセル料は、かかりません。",

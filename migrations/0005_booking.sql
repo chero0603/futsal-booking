@@ -27,8 +27,8 @@ create table "booking" (
   "showName" integer not null check ("showName" in (0, 1)), -- お客さんの表に、チーム名を出すか
   "memo" text not null default '', -- スタッフだけが見るメモ。無ければ ''
   "code" text not null unique, -- 受付番号（8 桁の数字）
-  "status" text not null default 'booked' check ("status" in ('booked', 'canceled')),
-  "cancelFee" integer, -- 取り消したときに決めたキャンセル料（円）
+  "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- arrived は受付済み、noShow は来なかった
+  "cancelFee" integer, -- 取り消したときか、来なかったときに決めたキャンセル料（円）
   "version" integer not null default 1, -- 直すたびに 1 を足す（ほかの人が先に直したことに気づくため）
   "createdAt" text not null,
   unique ("tenantId", "id"),
@@ -37,3 +37,4 @@ create table "booking" (
   foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
 create index "booking_customer" on "booking" ("tenantId", "customerId");
+create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
