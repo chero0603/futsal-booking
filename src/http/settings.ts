@@ -26,7 +26,7 @@ const DONE_NOTICES = new Map(
 
 /** 代表者か管理者として開いた施設と、その設定 */
 async function open(c: C) {
-  const o = await openTenant(c, isManager);
+  const o = await openTenant(c, { allowed: isManager });
   if (o instanceof Response) return o;
   const facility = await c.var.store.facilities.find(o.tenant.id);
   return facility ? { ...o, facility, base: `/staff/t/${o.tenant.id}/settings` } : c.notFound();

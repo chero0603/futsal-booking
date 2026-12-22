@@ -8,7 +8,7 @@ import { type Frame, menuOf } from "./frame.ts";
 import { render } from "./render.ts";
 import { messageBody } from "./views/pages.ts";
 
-const staffSession = (c: C) => c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
+export const staffSession = (c: C) => c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
 type StaffSession = NonNullable<Awaited<ReturnType<typeof staffSession>>>;
 
 /** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止） */
@@ -25,19 +25,19 @@ export async function requireStaff(
   return current;
 }
 
-/** 開いている施設と、ログイン中のスタッフの役割 */
-export type OpenedTenant = { userId: string; role: TenantRole; tenant: { id: string; name: string } };
+/** 開いている施設と、ログイン中のスタッフの役割。fresh は、ログインから 10 分以内か */
+export type OpenedTenant = { userId: string; role: TenantRole; fresh: boolean; tenant: { id: string; name: string } };
 
 /**
  * ログイン中のスタッフと、その施設での役割。所属していないか停止中の施設なら 404 の画面を、
- * allowed に当たらない役割なら 403 の画面を返す
+ * allowed に当たらない役割なら 403 の画面を返す。fresh なら、ログインから 10 分以内であることも求める
  */
 export async function openTenant(
   c: C,
-  allowed: (role: TenantRole) => boolean = () => true,
+  { allowed = () => true, fresh = false }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean } = {},
 ): Promise<OpenedTenant | Response> {
   const id = c.req.param("id") ?? "";
-  const s = await requireStaff(c, { next: `/staff/t/${id}` });
+  const s = await requireStaff(c, { fresh, next: `/staff/t/${id}` });
   if (s instanceof Response) return s;
   const found = await c.var.store.memberships.membership(s.user.id, id);
   if (!found || !canOpenTenant(found)) {
@@ -49,7 +49,12 @@ export async function openTenant(
     });
     return render(c, "この施設の画面は使えません", body, { status: 404 });
   }
-  const opened = { userId: s.user.id, role: found.role, tenant: { id: found.id, name: found.name } };
+  const opened = {
+    userId: s.user.id,
+    role: found.role,
+    fresh: isFresh(s.session.createdAt),
+    tenant: { id: found.id, name: found.name },
+  };
   if (allowed(found.role)) return opened;
   const body = messageBody({
     heading: "この画面は使えません",

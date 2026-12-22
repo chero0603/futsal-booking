@@ -12,6 +12,7 @@ import {
   accountRegisteredMail,
   memberChangedMail,
   signUpTakenMail,
+  staffPasskeyMail,
 } from "../src/domain/mail.ts";
 import { appConfig } from "./helpers.ts";
 
@@ -130,6 +131,7 @@ test("どのメールにもリンクを入れず、リンク付きのメール�
     signUpTakenMail(config, "taro@example.jp", "LINE"),
     adminInviteMail(config, "taro@example.jp"),
     tenantInviteMail(config, "taro@example.jp", "さくら", "member"),
+    staffPasskeyMail(config, "taro@example.jp", WHEN, "Windows・Chrome"),
     supportChangedMail(config, "taro@example.jp", WHEN, "email"),
     supportChangedMail(config, "taro@example.jp", WHEN, "phone"),
     supportChangedMail(config, "taro@example.jp", WHEN, "suspend"),
@@ -169,6 +171,19 @@ test("通知のメールの本文: 何があったか、日時と内容、操作
   assert.equal(
     invite?.text,
     `テスト会員の管理者に招待されました。\n\n7日以内に、招待した管理者から伝えられた管理画面のアドレスを開き、「はじめて使う方」にこのメールアドレスを入力してください。\n心当たりがない場合は、このメールを削除してください。${footer}`,
+  );
+});
+
+test("施設のスタッフがパスキーを登録したときの通知: 日時と端末と、心当たりが無いときは所属を外してもらうことを書く", () => {
+  const m = staffPasskeyMail(config, "taro@example.jp", WHEN, "Windows・Chrome");
+  assert.deepEqual([m?.to, m?.subject], ["taro@example.jp", "【テスト会員】パスキーを登録しました"]);
+  assert.match(
+    m.text,
+    new RegExp(
+      `^このメールアドレスのアカウントに、テスト会員の画面にログインできるパスキーを登録しました。\n\n` +
+        `日時：${WHEN}（日本時間）\n端末：Windows・Chrome\n\nご自身の操作であれば、対応は不要です。\n` +
+        `心当たりがない場合は、すぐに施設の代表者に連絡し、このアカウントをスタッフから外してもらってください。代表者の方は、運営へお問い合わせください。\n`,
+    ),
   );
 });
 

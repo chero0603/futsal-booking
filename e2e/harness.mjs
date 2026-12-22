@@ -151,10 +151,10 @@ export const db = new DatabaseSync(dbFile);
 export const q = (sql, ...args) => db.prepare(sql).all(...args);
 export const one = (sql, ...args) => db.prepare(sql).get(...args);
 export const userId = (email) => one('SELECT "id" FROM "user" WHERE "email" = ?', email)?.id;
-/** セッションを「ログインから1時間たった」状態にする */
-export const ageSessions = (uid) =>
+/** セッションを「ログインから1時間たった」状態にする。table は、会員なら session、スタッフなら staffSession */
+export const ageSessions = (uid, table = "session") =>
   db
-    .prepare('UPDATE "session" SET "createdAt" = ? WHERE "userId" = ?')
+    .prepare(`UPDATE "${table}" SET "createdAt" = ? WHERE "userId" = ?`)
     .run(new Date(Date.now() - 3600_000).toISOString(), uid);
 /** コード送信の回数制限（再送の間隔・回数の上限）をテストのために消す */
 export const resetThrottle = () => db.exec('DELETE FROM "throttle"');

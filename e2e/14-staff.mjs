@@ -1,9 +1,9 @@
 // e2e の項目: 施設の中でのスタッフの管理（招待・取り消し・役割の変更・解除）と役割ごとの可否、最後の代表者、
 // ほかの施設への書き換え、複数の施設の切り替え、操作の記録。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
-import { db, log, one, q } from "./harness.mjs";
-import { staffLogin } from "./browser.mjs";
-import { Client, UA, step, waitMail } from "./helpers.mjs";
+import { ageSessions, db, log, one, q, resetThrottle } from "./harness.mjs";
+import { staffLogin, staffMail } from "./browser.mjs";
+import { Client, codeOf, UA, step, waitMail } from "./helpers.mjs";
 
 const OWNER = "umi-owner@example.com";
 const ADMIN = "umi-admin@example.com";
@@ -79,6 +79,43 @@ await step("代表者と管理者は、スタッフの一覧・招待・招待�
   assert.equal(roleOf("umi", NEWCOMER), undefined);
   // 解除されたスタッフは、ログイン中でもすぐ使えない
   assert.equal((await newcomer.get("/staff/t/umi")).status, 404);
+});
+
+await step("招待・取り消し・役割の変更・解除は、ログインから 10 分を過ぎたら、確かめ直してから行う", async () => {
+  assert.equal(await act(owner, "/umi/invite", { email: NEWCOMER, role: "member" }), "invited");
+  const invitation = pending(NEWCOMER);
+  ageSessions(staffId(OWNER), "staffSession");
+  const login = "/staff/login?next=/staff/t/umi";
+  for (const { path, form } of [
+    { path: "/umi/invite", form: { email: "umi-late@example.com", role: "member" } },
+    { path: `/umi/invitations/${invitation}/cancel`, form: {} },
+    { path: `/umi/members/${memberId("umi", MEMBER)}/role`, form: { role: "admin" } },
+    { path: `/umi/members/${memberId("umi", MEMBER)}/remove`, form: {} },
+  ])
+    assert.equal((await owner.post(`/staff/t${path}`, form)).location, login, path);
+  assert.deepEqual([pending("umi-late@example.com"), pending(NEWCOMER)], [undefined, invitation]);
+  assert.equal(roleOf("umi", MEMBER), "member");
+  const page = (await owner.get("/staff/t/umi")).text;
+  assert.match(page, new RegExp(MEMBER), "一覧は見られる");
+  assert.doesNotMatch(page, />招待する<|>解除する<|>変更する<|>招待を取り消す</);
+  assert.match(page, new RegExp(`href="${login.replace("?", "\\?")}">本人の確認をする`));
+
+  resetThrottle();
+  const mark = log.length;
+  assert.equal((await owner.post(login, { email: OWNER })).location, "/staff/login/code?next=/staff/t/umi");
+  const otp = codeOf(await staffMail(OWNER, mark));
+  assert.equal((await owner.post("/staff/login/verify?next=/staff/t/umi", { otp })).location, "/staff/t/umi");
+  assert.equal(await act(owner, `/umi/invitations/${invitation}/cancel`), "cancelled");
+});
+
+await step("「ほかの端末をログアウト」を押すと、押した端末だけが残る", async () => {
+  const phone = new Client(UA.iphone);
+  await staffLogin(phone, OWNER);
+  assert.match((await owner.get("/staff")).text, /ほかの端末をログアウト/);
+  assert.equal((await owner.post("/staff/sessions/revoke-others")).location, "/staff?done=revoked");
+  assert.equal((await phone.get("/staff/t/umi")).location, "/staff/login?next=/staff/t/umi");
+  assert.equal((await owner.get("/staff/t/umi")).status, 200);
+  assert.equal((await admin.get("/staff/t/umi")).status, 200, "ほかのスタッフには及ばない");
 });
 
 await step("担当者は、スタッフの招待・取り消し・役割の変更・解除ができない", async () => {

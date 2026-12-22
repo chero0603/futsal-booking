@@ -17,6 +17,10 @@
 - 会員・サービス管理者とは、テーブル・Cookie の名前・API の経路を分けます（`src/infra/staff-auth.ts`）。会員・管理者の Cookie では施設の画面を開けず、名前を付け替えても通りません（e2e `13-tenants`）。
 - 施設・所属・招待は、Better Auth の `organization` プラグインの標準のテーブルと参加の処理を使います。スタッフが自分で施設を作ることはできません。施設の作成と代表者の招待は、サービス管理者の画面からだけ行います。
 - メールのコードを送るのは、スタッフのアカウントがある人と、停止されていない施設の期限内の招待がある人だけです。ほかのアドレスにも同じ応答を返し、コードは送りません（管理画面と同じ部品、`src/http/code-login.ts`）。
+- ログインは、使い続けていても 7 日で切れます（`disableSessionRefresh`）。辞めた人の端末に、ログインが残り続けないようにするためです。
+- スタッフの招待・招待の取り消し・役割の変更・解除は、ログインから 10 分以内の人だけができます（`src/http/staff.ts` の `openTenant`）。過ぎていれば、画面にはボタンの代わりに「本人の確認をする」を出し、送られた操作も受け付けずに `/staff/login` へ移します。確かめると、元の画面に戻ります。戻り先（`?next`）は `/staff` の下のパスだけです。
+- 「ほかの端末をログアウト」で、同じアカウントのほかのログインをすべて消せます（e2e `14-staff`）。
+- パスキーを登録すると、そのアカウントのメールアドレスに、日時と端末を知らせます（`src/infra/staff-auth.ts`）。スタッフの画面にはパスキーを消す操作が無いので、心当たりが無いときは、所属を外してもらうよう案内します。
 - 招待で参加できるのは、招待されたアドレスでログインした本人が、期限（7 日）内の参加待ちの招待を使うときだけです（プラグインが確かめる）。停止中の施設の招待では参加できません。
 - 施設の画面は、開くたびに所属と施設の停止を確かめます（`src/domain/tenant.ts` の `canOpenTenant`）。停止するとログイン中のスタッフもすぐ使えません。
 - スタッフの管理は、操作する人の役割と相手の役割から `src/domain/tenant.ts` の `canManageStaff`・`canChangeStaff` で判定し、通ったものだけ Better Auth の API を呼びます。プラグインも、招待・役割の変更・解除では同じ規則（担当者は扱えない、管理者は代表者に触れない、最後の代表者は外せない）で確かめ直します。ただし招待の取り消しでは、プラグインは取り消す招待の役割を確かめないので、`canManageStaff` だけが守ります（`cancelInvitation` を呼ぶ経路を足すときは、必ずこれを通す）。最後の代表者は、DB のトリガー（`migrations/0001_init.sql` の `tenantMember_keep_owner_on_update`・`tenantMember_keep_owner_on_delete`）でも外せません。
@@ -30,17 +34,18 @@
 
 | ルート | 受け取る値 | 返す値（画面・転送先） | 送るメール | ログ | 置く Cookie |
 | --- | --- | --- | --- | --- | --- |
-| `GET` `/staff/login` | `?next`（`/staff` の下のパスだけ） | パスキーでのログインと、メールアドレスの入力画面 | なし | なし | なし |
-| `POST` `/staff/login` | メールアドレス、Turnstile のトークン | `/staff/login/code` へ（コードを使えないアドレスでも同じ） | 認証コード（アカウントか使える招待がある人だけ） | `code.send_failed`（画面には出さない） | `staff_otp_email`（暗号化） |
-| `GET` `/staff/login/code` | なし | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
-| `POST` `/staff/login/resend` | なし | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
-| `POST` `/staff/login/verify` | コード | `/staff` へ（はじめての人はアカウントができる）。誤りはコードの入力画面（コードを使えないアドレスでも同じ応答） | なし | なし | スタッフのセッション。`staff_otp_email` を消す |
-| `GET` `POST` `/staff/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答 | Better Auth の応答。登録はログインから 10 分以内の本人だけ | なし | なし（5xx は共通の診断ログ） | チャレンジの Cookie、スタッフのセッション |
+| `GET` `/staff/login` | `?next`（`/staff` の下のパスだけ） | パスキーでのログインと、メールアドレスの入力画面。`?next` があり、ログイン中なら、自分のアドレスの入った本人の確認の画面 | なし | なし | なし |
+| `POST` `/staff/login` | メールアドレス、Turnstile のトークン、`?next`（同上。コードの入力まで引き継ぐ） | `/staff/login/code` へ（コードを使えないアドレスでも同じ） | 認証コード（アカウントか使える招待がある人だけ） | `code.send_failed`（画面には出さない） | `staff_otp_email`（暗号化） |
+| `GET` `/staff/login/code` | `?next`（同上） | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
+| `POST` `/staff/login/resend` | `?next`（同上） | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
+| `POST` `/staff/login/verify` | コード、`?next`（同上） | `?next` の画面へ。無ければ `/staff` へ（はじめての人はアカウントができる）。誤りはコードの入力画面（コードを使えないアドレスでも同じ応答） | なし | なし | スタッフのセッション。`staff_otp_email` を消す |
+| `GET` `POST` `/staff/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答 | Better Auth の応答。登録はログインから 10 分以内の本人だけ | パスキーの登録の知らせ | 通知の失敗は共通のイベント（5xx は共通の診断ログ） | チャレンジの Cookie、スタッフのセッション |
 | `POST` `/staff/logout` | なし | `/staff/login` へ | なし | なし | スタッフのセッションを消す |
+| `POST` `/staff/sessions/revoke-others` | なし | `/staff` へ。同じアカウントの、ほかのセッションを消す | なし | なし | なし |
 | `GET` `/staff` | `?done`（決まったコードだけを文に引く） | 自分のアドレス、所属している施設（役割・停止中）、参加できる招待 | なし | なし | なし |
 | `POST` `/staff/invitations/:id/accept` | 招待の ID | `/staff` へ（使えない招待は失敗の案内） | なし | なし | なし |
 | `GET` `/staff/t/:id` | 施設の ID、`?done`（決まったコードだけを文に引く） | 施設の名前と自分の役割。代表者・管理者には、スタッフ（メールアドレス・役割）と参加待ちの招待。所属していないか停止中なら 404 | なし | なし | なし |
-| `POST` `/staff/t/:id/invite` | メールアドレス、役割 | `/staff/t/:id` へ | スタッフへの招待（リンクなし） | 通知の失敗は共通のイベント | なし |
+| `POST` `/staff/t/:id/invite` | メールアドレス、役割 | `/staff/t/:id` へ。ログインから 10 分を過ぎていれば `/staff/login` へ（取り消し・役割の変更・解除も同じ） | スタッフへの招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/staff/t/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id` へ | なし | なし | なし |
 | `POST` `/staff/t/:id/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id` へ | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings` | 施設の ID、`?done`（決まったコードだけを文に引く）。保存は、ページのアドレス・紹介文・住所・行き方・電話番号 | 施設の案内と公開の状態。保存したら同じ画面へ。誤りがあれば 400 で同じ画面（この下の設定も同じ）。代表者・管理者でなければ 403、所属していないか停止中なら 404（この下のすべてで同じ） | なし | なし | なし |

@@ -7,7 +7,7 @@ import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
-import { requireStaff, staffReturnPath } from "../../http/staff.ts";
+import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
 import { tenantPages } from "./tenant.ts";
 import { staffHomeBody, staffLoginBody, staffPasskeyBody } from "./views.ts";
 
@@ -18,15 +18,28 @@ const DONE_NOTICES = new Map(
   Object.entries({
     joined: "施設に参加しました。",
     passkey: "パスキーを登録しました。次からはパスキーでログインできます。",
+    revoked: "ほかの端末をログアウトしました。",
     failed:
       "参加できませんでした。招待の期限が切れたか、取り消された可能性があります。招待した方にお問い合わせください。",
   }),
 );
 
-const loginPage = (c: C, errors: FieldError[] = [], email = "") => {
+/** ログインの画面。ログイン中の人が操作の途中で来たとき（?next が付く）は、自分のアドレスを入れて、本人の確認の画面にする */
+const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
   const { turnstileSiteKey } = c.env.config;
-  const next = staffReturnPath(c.req.query("next"));
-  return render(c, "施設の画面にログイン", staffLoginBody({ next, email, errors, turnstileSiteKey }), {
+  const asked = c.req.query("next");
+  const next = asked ? staffReturnPath(asked) : null;
+  const current = next ? await staffSession(c) : null;
+  const heading = current ? "本人の確認" : "施設の画面にログイン";
+  const body = staffLoginBody({
+    heading,
+    confirming: Boolean(current),
+    next,
+    email: email || (current?.user.email ?? ""),
+    errors,
+    turnstileSiteKey,
+  });
+  return render(c, heading, body, {
     turnstile: Boolean(turnstileSiteKey),
     passkey: true,
     form: true,
@@ -45,7 +58,7 @@ staff.route(
     canUseCode: (c, email) => c.var.store.memberships.canUseCode(email),
     api: (c) => c.var.staffAuth.api,
     loginPage,
-    done: "/staff",
+    done: (c) => staffReturnPath(c.req.query("next")),
   }),
 );
 
@@ -59,6 +72,13 @@ staff.on(
 staff.post("/staff/logout", async (c) => {
   const res = await c.var.staffAuth.api.signOut({ headers: c.req.raw.headers, asResponse: true });
   return redirectWithCookies(c, "/staff/login", res.headers);
+});
+
+staff.post("/staff/sessions/revoke-others", async (c) => {
+  const s = await requireStaff(c);
+  if (s instanceof Response) return s;
+  await c.var.staffAuth.api.revokeOtherSessions({ headers: c.req.raw.headers });
+  return c.redirect("/staff?done=revoked");
 });
 
 staff.get("/staff", async (c) => {

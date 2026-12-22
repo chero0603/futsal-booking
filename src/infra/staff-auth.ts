@@ -3,17 +3,31 @@
 // 施設を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
 import { connect } from "cloudflare:sockets";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { organization } from "better-auth/plugins/organization";
 import { passkey } from "@better-auth/passkey";
-import type { Bindings } from "../config.ts";
-import { otpMail } from "../domain/mail.ts";
+import type { AppConfig, Bindings } from "../config.ts";
+import { type Mail, otpMail, staffPasskeyMail } from "../domain/mail.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
 import { TENANT_INVITE_DAYS } from "../domain/tenant.ts";
+import { deviceLabel, formatJst } from "../domain/ua.ts";
 import type { Logger } from "./log.ts";
-import { sendCodeMail } from "./mail.ts";
+import { sendCodeMail, sendMail } from "./mail.ts";
+import { notificationQueue } from "./notification-outbox.ts";
 import { staffModels, staffTables, tenantSchema } from "./schema.ts";
+
+const SESSION_SEC = 7 * 24 * 60 * 60;
+
+/** パスキーを登録したら、本人にメールで知らせる（知らないうちに足されたときに、気づけるようにする） */
+const passkeyNotice = (config: AppConfig, queueMail: (mail: Mail) => Promise<void>) =>
+  createAuthMiddleware(async (ctx) => {
+    if (ctx.path !== "/passkey/verify-registration" || isAPIError(ctx.context.returned)) return;
+    const current = await getSessionFromCtx(ctx);
+    if (!current) return;
+    const device = deviceLabel(ctx.headers?.get("user-agent"));
+    await queueMail(staffPasskeyMail(config, current.user.email, formatJst(new Date()), device));
+  });
 
 export function createStaffAuth(
   { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
@@ -22,6 +36,12 @@ export function createStaffAuth(
 ) {
   const appName = `${config.appName} 施設`;
   const origin = new URL(config.baseUrl).origin;
+  const queueMail = notificationQueue(
+    DB,
+    (mail) => sendMail(config, secrets, mail, connect),
+    (task) => executionCtx.waitUntil(task),
+    log,
+  );
 
   const { api, handler } = betterAuth({
     ...staffModels,
@@ -35,13 +55,15 @@ export function createStaffAuth(
     trustedOrigins: [origin],
     onAPIError: { throw: true },
     rateLimit: { enabled: true, storage: "database", window: 60, max: 60 },
-    session: { ...staffModels.session, freshAge: FRESH_AGE_SEC },
+    // 使い続けても延ばさない（辞めた人の端末に、ログインが残り続けないようにする）
+    session: { ...staffModels.session, expiresIn: SESSION_SEC, disableSessionRefresh: true, freshAge: FRESH_AGE_SEC },
     advanced: {
       cookiePrefix: "staff",
       useSecureCookies: config.secure,
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       backgroundTasks: { handler: (p: Promise<unknown>) => executionCtx.waitUntil(p) },
     },
+    hooks: { after: passkeyNotice({ ...config, appName }, queueMail) },
     plugins: [
       emailOTP({
         otpLength: 6,

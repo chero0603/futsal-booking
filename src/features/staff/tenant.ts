@@ -38,9 +38,9 @@ const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("member") });
 /** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる（最初が既定） */
 const choices = (roles: readonly TenantRole[]) => roles.map((id) => ({ id, label: TENANT_ROLES[id] })).reverse();
 
-/** 開いている施設と、そのスタッフ・招待 */
-async function openStaffing(c: C) {
-  const o = await openTenant(c);
+/** 開いている施設と、そのスタッフ・招待。変える操作（fresh）は、ログインから 10 分以内の人だけ */
+async function openStaffing(c: C, { fresh = false } = {}) {
+  const o = await openTenant(c, { fresh });
   if (o instanceof Response) return o;
   const found = await c.var.store.tenants.find(o.tenant.id);
   return { ...o, members: found?.members ?? [], invitations: found?.invitations ?? [] };
@@ -51,19 +51,20 @@ const ownersOf = (o: Opened) => o.members.filter((m) => m.role === "owner").leng
 const tenantPage = (c: C, o: Opened, errors: FieldError[] = [], email = "") => {
   const done = c.req.query("done") ?? "";
   const owners = ownersOf(o);
+  // ログインから 10 分を過ぎていたら、一覧だけを出し、変える操作の代わりに、本人の確認へのリンクを出す
   const manage = invitableRoles(o.role).length
     ? {
         members: o.members.map((m) => ({
           id: m.id,
           email: m.email,
           role: TENANT_ROLES[m.role],
-          roles: choices(TENANT_ROLE_IDS.filter((to) => canChangeStaff(o.role, m.role, to, owners))),
-          removable: canChangeStaff(o.role, m.role, null, owners),
+          roles: choices(TENANT_ROLE_IDS.filter((to) => o.fresh && canChangeStaff(o.role, m.role, to, owners))),
+          removable: o.fresh && canChangeStaff(o.role, m.role, null, owners),
         })),
         invitations: o.invitations
           .filter((i) => invitationState(i) === "pending")
-          .map((i) => ({ ...i, role: TENANT_ROLES[i.role], cancellable: canManageStaff(o.role, i.role) })),
-        invitable: choices(invitableRoles(o.role)),
+          .map((i) => ({ ...i, role: TENANT_ROLES[i.role], cancellable: o.fresh && canManageStaff(o.role, i.role) })),
+        invitable: o.fresh ? choices(invitableRoles(o.role)) : [],
         errors,
         email,
       }
@@ -91,7 +92,7 @@ tenantPages.get("/staff/t/:id", async (c) => {
 });
 
 tenantPages.post("/staff/t/:id/invite", async (c) => {
-  const o = await openStaffing(c);
+  const o = await openStaffing(c, { fresh: true });
   if (o instanceof Response) return o;
   const [{ email }, { role }] = [await readForm(c, emailForm), await readForm(c, roleForm)];
   const invalid = checkSendableEmail(email);
@@ -116,7 +117,7 @@ tenantPages.post("/staff/t/:id/invite", async (c) => {
 });
 
 tenantPages.post("/staff/t/:id/invitations/:invitationId/cancel", async (c) => {
-  const o = await openStaffing(c);
+  const o = await openStaffing(c, { fresh: true });
   if (o instanceof Response) return o;
   const invitation = o.invitations.find((i) => i.id === c.req.param("invitationId"));
   if (!invitation || invitationState(invitation) !== "pending" || !canManageStaff(o.role, invitation.role))
@@ -132,7 +133,7 @@ tenantPages.post("/staff/t/:id/invitations/:invitationId/cancel", async (c) => {
 });
 
 tenantPages.post("/staff/t/:id/members/:memberId/:operation{role|remove}", async (c) => {
-  const o = await openStaffing(c);
+  const o = await openStaffing(c, { fresh: true });
   if (o instanceof Response) return o;
   const target = o.members.find((m) => m.id === c.req.param("memberId"));
   const to = c.req.param("operation") === "role" ? (await readForm(c, roleForm)).role : null;

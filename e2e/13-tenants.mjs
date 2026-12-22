@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
-import { B, db, log, one, q, resetThrottle } from "./harness.mjs";
+import { ageSessions, B, db, log, one, q, resetThrottle } from "./harness.mjs";
 import { enterAdminCode, openPasskeyBrowser, registerAdminPasskey, staffLogin, staffMail } from "./browser.mjs";
 import { Client, OTHER, UA, codeOf, mails, step, waitMail } from "./helpers.mjs";
 
@@ -106,14 +106,29 @@ await step("招待された人は、メールのコードでログインして�
   await page.waitForURL(`${B}/staff/t/${sakura}`);
   assert.match(await page.content(), /あなたの役割: 代表者/);
 
+  const beforePasskey = log.length;
   await page.goto(`${B}/staff/passkey`);
   await page.click("text=パスキーを登録する");
   await page.waitForURL(`${B}/staff?done=passkey`);
+  const notice = await waitMail((m) => m.to === OWNER && /パスキーを登録しました/.test(m.subject), beforePasskey);
+  assert.match(notice.body, /心当たりがない場合は、すぐに施設の代表者に連絡/);
+  assert.doesNotMatch(notice.body, /https?:\/\//, "メールにリンクは入れない");
   await page.click("text=ログアウト");
   await page.waitForURL(`${B}/staff/login`);
   await page.click("text=パスキーでログインする");
   await page.waitForURL(`${B}/staff`);
   assert.match(await page.content(), new RegExp(`${OWNER} でログイン`));
+
+  // ログインから 10 分を過ぎたら、パスキーで確かめ直すと、元の画面でスタッフを招待できる
+  ageSessions(one('SELECT "id" FROM "staffUser" WHERE "email" = ?', OWNER).id, "staffSession");
+  await page.click("text=さくらゴルフ");
+  assert.equal(await page.getByRole("button", { name: "招待する" }).count(), 0);
+  await page.click("text=本人の確認をする");
+  await page.getByRole("heading", { name: "本人の確認" }).waitFor();
+  assert.equal(await page.inputValue("#email"), OWNER);
+  await page.click("text=パスキーでログインする");
+  await page.waitForURL(`${B}/staff/t/${sakura}`);
+  await page.getByRole("button", { name: "招待する" }).waitFor();
   assert.deepEqual(problems, [], "ブラウザのエラー（CSP 違反を含む）がない");
 
   await admin.page.goto(`${B}/admin/tenants/${sakura}`);

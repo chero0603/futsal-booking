@@ -173,6 +173,21 @@ export function supportChangedMail(
   };
 }
 
+/** 施設のスタッフがパスキーを登録したときの通知。スタッフの画面にパスキーを消す操作は無いので、所属を外す方法を案内する */
+export function staffPasskeyMail(config: AppConfig, to: string, when: string, device: string): Mail {
+  const app = config.appName;
+  return {
+    to,
+    subject: `【${app}】パスキーを登録しました`,
+    text:
+      `このメールアドレスのアカウントに、${app}の画面にログインできるパスキーを登録しました。\n\n` +
+      `日時：${when}（日本時間）\n端末：${device}\n\n` +
+      `ご自身の操作であれば、対応は不要です。\n` +
+      `心当たりがない場合は、すぐに施設の代表者に連絡し、このアカウントをスタッフから外してもらってください。代表者の方は、運営へお問い合わせください。` +
+      FOOTER(app),
+  };
+}
+
 /** サービス管理者への招待。リンクは入れず、管理画面のアドレスは招待した人から伝えてもらう */
 export function adminInviteMail(config: AppConfig, to: string): Mail {
   const app = config.appName;
