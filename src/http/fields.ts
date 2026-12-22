@@ -64,9 +64,9 @@ export const FIELDS = {
   },
   tenantName: {
     id: "name",
-    label: "事業者名",
+    label: "施設名",
     rule: "username",
-    hint: "1〜30文字。例：さくらゴルフ倶楽部",
+    hint: "1〜30文字。例：みなとフットサルパーク",
     autocomplete: "organization",
     maxlength: 30,
   },

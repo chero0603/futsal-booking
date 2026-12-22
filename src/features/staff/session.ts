@@ -1,4 +1,4 @@
-// 事業者スタッフの画面の入口の確認。どの画面も、ここを通ってから進む
+// 施設のスタッフの画面の入口の確認。どの画面も、ここを通ってから進む
 import type { Context } from "hono";
 import { isFresh } from "../../domain/session.ts";
 import type { AppEnv, C } from "../../http/context.ts";

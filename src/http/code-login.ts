@@ -1,4 +1,4 @@
-// メールのコードでのログイン（送信・入力・再送・照合）。サービス管理者と事業者スタッフの画面で使う。
+// メールのコードでのログイン（送信・入力・再送・照合）。サービス管理者と施設のスタッフの画面で使う。
 // コードを使えない人にも同じ応答（間違えた回数・有効期限を含む）を返し、コードは作るだけで送らない。
 // 使える人かどうかを、画面から知らせないため
 import { Hono } from "hono";
@@ -14,7 +14,7 @@ import { clientIp, NOTICE_OTP_TYPE } from "./send-code.ts";
 import { codeBody, type CodeState } from "./views/pages.ts";
 import { emailWait, resendNotice, sendEmailCode, sendError } from "../usecases/send-code.ts";
 
-/** コードを作って送る・照合する Better Auth の API（管理者と事業者スタッフで同じ形） */
+/** コードを作って送る・照合する Better Auth の API（管理者と施設のスタッフで同じ形） */
 type CodeApi = Pick<
   Services["adminAuth"]["api"],
   "sendVerificationOTP" | "createVerificationOTP" | "signInEmailOTP" | "checkVerificationOTP"

@@ -188,18 +188,18 @@ export function adminInviteMail(config: AppConfig, to: string): Mail {
 }
 
 /**
- * 事業者のスタッフ（代表者はサービス管理者から、ほかは事業者の代表者・管理者から）への招待。
- * リンクは入れず、事業者の画面のアドレスは招待した人から伝えてもらう
+ * 施設のスタッフ（代表者はサービス管理者から、ほかは施設の代表者・管理者から）への招待。
+ * リンクは入れず、施設の画面のアドレスは招待した人から伝えてもらう
  */
 export function tenantInviteMail(config: AppConfig, to: string, tenantName: string, role: TenantRole): Mail {
   const app = config.appName;
   const roleName = TENANT_ROLES[role];
   return {
     to,
-    subject: `【${app}】事業者の${roleName}への招待`,
+    subject: `【${app}】施設の${roleName}への招待`,
     text:
       `${app}で、「${tenantName}」の${roleName}に招待されました。\n\n` +
-      `${TENANT_INVITE_DAYS}日以内に、招待した方から伝えられた事業者の画面のアドレスを開き、このメールアドレスに届く認証コードでログインして「参加する」を押してください。\n` +
+      `${TENANT_INVITE_DAYS}日以内に、招待した方から伝えられた施設の画面のアドレスを開き、このメールアドレスに届く認証コードでログインして「参加する」を押してください。\n` +
       `心当たりがない場合は、このメールを削除してください。` +
       FOOTER(app),
   };

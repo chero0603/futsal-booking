@@ -233,7 +233,7 @@ create table "adminVerification" (
 );
 create index "adminVerification_identifier_idx" on "adminVerification" ("identifier");
 
--- ---------- 事業者スタッフ（src/infra/staff-auth.ts） ----------
+-- ---------- 施設のスタッフ（src/infra/staff-auth.ts） ----------
 
 create table "staffUser" (
   "id" text not null primary key,
@@ -334,7 +334,7 @@ create table "tenantInvitation" (
 create index "tenantInvitation_organizationId_idx" on "tenantInvitation" ("organizationId");
 create index "tenantInvitation_email_idx" on "tenantInvitation" ("email");
 
--- 事業者の最後の代表者を、解除やほかの役割への変更で外さない（docs/rules.md「事業者とスタッフ」）。
+-- 施設の最後の代表者を、解除やほかの役割への変更で外さない（docs/rules.md「施設とスタッフ」）。
 -- organization プラグインも数えてから断るが、同時の操作では両方が通り得るので、DB でも断る
 CREATE TRIGGER "tenantMember_keep_owner_on_update" BEFORE UPDATE OF "role" ON "tenantMember"
 WHEN OLD."role" = 'owner' AND NEW."role" <> 'owner'

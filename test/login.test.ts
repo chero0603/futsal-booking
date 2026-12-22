@@ -31,10 +31,18 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
     config: { termsUrl: "https://example.jp/terms", privacyUrl: "https://example.jp/privacy" },
   })
     .browser()
-    .get("/");
+    .get("/login");
   assert.equal(screen(res).title, "ログイン・会員登録");
-  assert.deepEqual(screen(res).actions, ["/login/line LINEでログイン", "/login/google Googleでログイン"]);
-  assert.deepEqual(screen(res).links, ["/login/email メールアドレスでログイン"]);
+  assert.deepEqual(screen(res).actions, [
+    "/login/email コードを送る",
+    "/login/line LINEでログイン",
+    "/login/google Googleでログイン",
+  ]);
+  assert.deepEqual(screen(res).values, { email: "" });
+  assert.ok(
+    res.text.indexOf("顔・指紋でログイン") > res.text.indexOf("Googleでログイン"),
+    "メールアドレスの欄の下に並ぶ",
+  );
   assert.match(
     res.text,
     /href="https:\/\/example\.jp\/terms">利用規約.*href="https:\/\/example\.jp\/privacy">プライバシー/,
@@ -43,29 +51,29 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
 
   const off = await startApp(t, { config: { providers: { line: false, google: true }, mail: { transport: "off" } } })
     .browser()
-    .get("/");
-  assert.deepEqual([screen(off).actions, screen(off).links], [["/login/google Googleでログイン"], []]);
+    .get("/login");
+  assert.deepEqual([screen(off).actions, screen(off).values], [["/login/google Googleでログイン"], {}]);
   assert.doesNotMatch(off.text, /利用規約|プライバシー/);
 
   const { tab } = await signedIn(t);
-  assert.equal((await tab.get("/")).location, "/mypage");
-  assert.equal((await tab.get("/?error=unknown")).location, "/mypage");
+  assert.equal((await tab.get("/login")).location, "/mypage");
+  assert.equal((await tab.get("/login?error=unknown")).location, "/mypage");
 });
 
 test("ログイン画面の知らせ: 退会・登録の取り消しのあと", async (t) => {
   const tab = startApp(t).browser();
-  const shown = async (code: string) => screen(await tab.get(`/?done=${code}`)).notices;
+  const shown = async (code: string) => screen(await tab.get(`/login?done=${code}`)).notices;
   assert.deepEqual(await shown("deleted"), ["info: 退会しました。ご利用ありがとうございました。"]);
   assert.deepEqual(await shown("signup_cancelled"), ["info: 会員登録をやめました。入力した内容は保存していません。"]);
   assert.deepEqual(await shown("constructor"), []);
-  assert.equal((await tab.get("/?error=SIGNUP_REQUIRED")).location, "/signup");
+  assert.equal((await tab.get("/login?error=SIGNUP_REQUIRED")).location, "/signup");
 });
 
 test("ログイン中に、登録の操作を断られたとき: 処理が進んでいるか、完了しているかを伝える", async (t) => {
   // 登録の期限は DB の時計でも比べるので、登録するところは今の時刻で動かす
   const realNow = Date.now();
   const { tab } = await signedIn(t);
-  const res = await tab.get("/?error=signup_busy");
+  const res = await tab.get("/login?error=signup_busy");
   assert.deepEqual(
     [screen(res).title, screen(res).heading, screen(res).links],
     ["会員登録", "会員登録の処理が進んでいます", ["/mypage マイページへ"]],
@@ -83,7 +91,7 @@ test("ログイン中に、登録の操作を断られたとき: 処理が進ん
     givenNameKana: "ハナコ",
     phone: "07020000001",
   });
-  const finished = await done.get("/?error=signup_busy");
+  const finished = await done.get("/login?error=signup_busy");
   assert.equal(screen(finished).heading, "会員登録は完了しています");
   assert.match(finished.text, /<p>登録が先に済んだため、受け付けられませんでした。<\/p>/);
 });
@@ -91,8 +99,8 @@ test("ログイン中に、登録の操作を断られたとき: 処理が進ん
 test("LINE・Google でのログイン: 止めている方法は始められず、始められなければ知らせる", async (t) => {
   const app = startApp(t, { config: { providers: { line: false, google: true } }, secrets: { google: undefined } });
   const tab = app.browser();
-  assert.equal((await tab.post("/login/line")).location, "/");
-  assert.equal((await tab.post("/login/google")).location, "/?error=unknown");
+  assert.equal((await tab.post("/login/line")).location, "/login");
+  assert.equal((await tab.post("/login/google")).location, "/login?error=unknown");
 });
 
 test("LINE・Google でのログイン: 相手の画面でやめれば、ログイン画面へ戻って知らせる", async (t) => {
@@ -100,7 +108,7 @@ test("LINE・Google でのログイン: 相手の画面でやめれば、ログ�
   const start = await tab.post("/login/line");
   const state = new URL(start.location ?? assert.fail("LINE の画面へ送られない")).searchParams.get("state");
   const back = await tab.get(`/api/auth/callback/line?error=access_denied&state=${state}`);
-  assert.match(back.location ?? "", /^\/\?error=access_denied/);
+  assert.match(back.location ?? "", /^\/login\?error=access_denied/);
 });
 
 test("ログアウトすると、ログイン状態と Cookie が消える", async (t) => {
@@ -110,24 +118,19 @@ test("ログアウトすると、ログイン状態と Cookie が消える", asy
   assert.equal(tab.cookies.has("better-auth.session_token"), false);
 });
 
-test("メールアドレスでのログイン: 入力の画面。送れない設定ならログイン画面へ、ログイン中ならマイページへ", async (t) => {
+test("トップと、メールアドレスの送り先を開き直したときは、ログイン画面へ。メールを送れない設定なら受け付けない", async (t) => {
   const tab = startApp(t).browser();
-  const page = screen(await tab.get("/login/email"));
-  assert.deepEqual(
-    [page.status, page.title, page.actions, page.values],
-    [200, "メールアドレスでログイン", ["/login/email コードを送る"], { email: "" }],
-  );
-  const off = startApp(t, { config: { mail: { transport: "off" } } }).browser();
-  assert.equal((await off.get("/login/email")).location, "/");
-  assert.equal((await off.post("/login/email", { email: TARO })).location, "/");
-  assert.equal((await (await signedIn(t)).tab.get("/login/email")).location, "/mypage");
+  for (const path of ["/", "/login/email"]) assert.equal((await tab.get(path)).location, "/login", path);
+  const off = startApp(t, { config: { mail: { transport: "off" } } });
+  assert.equal((await off.browser().post("/login/email", { email: TARO })).location, "/login");
+  assert.deepEqual(off.mails(), []);
 });
 
 test("メールアドレスでのログイン: 形の誤りは欄に出し、送らない", async (t) => {
   const app = startApp(t);
   const res = await app.browser().post("/login/email", { email: "taro@" });
   const page = screen(res);
-  assert.deepEqual([page.status, page.title, page.errors], [400, "メールアドレスでログイン", { email: BAD_EMAIL }]);
+  assert.deepEqual([page.status, page.title, page.errors], [400, "ログイン・会員登録", { email: BAD_EMAIL }]);
   assert.deepEqual(page.values, { email: "taro@" });
   assert.match(res.text, /src="\/assets\/form\.js"/);
   assert.deepEqual(app.mails(), []);
@@ -160,7 +163,7 @@ test("メールアドレスでのログイン: Turnstile を通らなければ�
     "/login/email/code",
   );
   assert.deepEqual(sent, ["bad", "good"]);
-  assert.match((await tab.get("/login/email")).text, /data-sitekey="site-key"/);
+  assert.match((await tab.get("/login")).text, /data-sitekey="site-key"/);
 });
 
 test("メールアドレスでのログイン: コードを送れなければ、入力したアドレスを確かめてもらう", async (t) => {
@@ -177,9 +180,9 @@ test("メールアドレスでのログイン: コードを送れなければ、
 test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 秒待つ。早ければ前のコードを使ってもらう", async (t) => {
   const app = startAt(t);
   const tab = app.browser();
-  for (const path of ["/login/email/code"]) assert.equal((await tab.get(path)).location, "/login/email");
+  for (const path of ["/login/email/code"]) assert.equal((await tab.get(path)).location, "/login");
   for (const path of ["/login/email/resend", "/login/email/verify"]) {
-    assert.equal((await tab.post(path)).location, "/login/email", path);
+    assert.equal((await tab.post(path)).location, "/login", path);
   }
   await tab.post("/login/email", { email: TARO });
   const res = await tab.get("/login/email/code");
@@ -191,7 +194,7 @@ test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 �
   assert.deepEqual(page.actions, ["/login/email/verify 確認する", "/login/email/resend コードを再送する"]);
   assert.match(res.text, /<p>t[^<]*@example\.jp に6桁のコード/);
   assert.doesNotMatch(res.text, /taro@/);
-  assert.match(res.text, /<a href="\/login\/email">戻る/);
+  assert.match(res.text, /<a href="\/login">戻る/);
   assert.match(res.text, /src="\/assets\/resend\.js"/);
 
   const early = screen(await tab.post("/login/email/resend"));
@@ -286,7 +289,10 @@ test("本人確認: ログインしていないか、続きの操作が無けれ
   const { app, tab } = await asked(t);
   const guest = app.browser();
   guest.cookies.set("reauth_intent", tab.cookies.get("reauth_intent") ?? "");
-  assert.deepEqual([(await guest.get("/reauth")).location, (await guest.get("/reauth/done")).location], ["/", "/"]);
+  assert.deepEqual(
+    [(await guest.get("/reauth")).location, (await guest.get("/reauth/done")).location],
+    ["/login", "/login"],
+  );
   for (const path of ["/reauth/email", "/reauth/email/verify", "/reauth/line"]) {
     assert.equal((await guest.post(path)).location, "/mypage", path);
   }

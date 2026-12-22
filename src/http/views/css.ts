@@ -43,6 +43,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .btn-danger,.btn-danger-outline{border-width:4px}
 .btn-small{width:auto;font-size:var(--t2);flex:none}
 .btn:disabled{background:var(--fill);color:var(--sub);border-color:var(--line);cursor:default}
+.or{margin:0;text-align:center;color:var(--sub)}
 .resend-wait{margin:var(--s1) 0 0;text-align:center}
 .actions{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .actions form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}

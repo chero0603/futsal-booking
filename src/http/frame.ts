@@ -13,8 +13,8 @@ export function menuOf(c: C, links: { href: string; label: string }[]): Frame["m
 }
 
 /**
- * 枠を指定しない画面の枠。会員の画面と、事業者を選ぶ前のスタッフの画面には、それぞれのメニューを出し
- * （事業者ごとの画面の枠は features/staff/tenant.ts）、サービス管理者の画面は名前だけにする
+ * 枠を指定しない画面の枠。会員の画面と、施設を選ぶ前のスタッフの画面には、それぞれのメニューを出し
+ * （施設ごとの画面の枠は features/staff/tenant.ts）、サービス管理者の画面は名前だけにする
  */
 export async function defaultFrame(c: C): Promise<Frame> {
   const under = (top: string) => `${c.req.path}/`.startsWith(`${top}/`);
@@ -26,5 +26,5 @@ export async function defaultFrame(c: C): Promise<Frame> {
   if (under("/staff/login")) return named("/staff", { href: "/staff/login", label: "ログイン" });
   if (under("/staff")) return named("/staff", { href: "/staff", label: "切り替え" });
   const signedIn = await getSession(c);
-  return named("/", signedIn ? { href: "/mypage", label: "マイページ" } : { href: "/", label: "ログイン" });
+  return named("/", signedIn ? { href: "/mypage", label: "マイページ" } : { href: "/login", label: "ログイン" });
 }

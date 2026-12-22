@@ -58,7 +58,7 @@ export const adminHomeBody = (email: string): Html => html`
 <p>${email} でログインしています。</p>
 <div class="stack">
 <a class="btn btn-plain" href="/admin/members">会員</a>
-<a class="btn btn-plain" href="/admin/tenants">事業者</a>
+<a class="btn btn-plain" href="/admin/tenants">施設</a>
 <a class="btn btn-plain" href="/admin/admins">管理者</a>
 <a class="btn btn-plain" href="/admin/log">操作の記録</a>
 ${postButton("/admin/logout", "ログアウト", "btn btn-plain")}
@@ -247,7 +247,7 @@ export const tenantsBody = (v: {
   errors: FieldError[];
   name: string;
 }): Html => html`
-<h1>事業者</h1>
+<h1>施設</h1>
 ${errorSummary(v.errors)}
 <section>${
   v.tenants.length
@@ -255,17 +255,17 @@ ${errorSummary(v.errors)}
         (t) =>
           html`<li><div><a href="/admin/tenants/${t.id}">${t.name}</a><span class="tag">${t.status}</span></div></li>`,
       )}</ul>`
-    : html`<p>事業者はまだありません。</p>`
+    : html`<p>施設はまだありません。</p>`
 }</section>
-<section><h2>事業者を作成する</h2>
-<p class="small">作成したあと、事業者の画面で代表者を招待します。</p>
+<section><h2>施設を作成する</h2>
+<p class="small">作成したあと、施設の画面で代表者を招待します。</p>
 <form method="post" action="/admin/tenants" class="stack" novalidate>
 ${textField(FIELDS.tenantName, v.name, v.errors)}
 <button type="submit" class="btn">作成する</button>
 </form></section>
 ${homeLink}`;
 
-/** 事業者 1 件の画面。invitations の cancellable は、取り消せる（参加待ち）か */
+/** 施設 1 件の画面。invitations の cancellable は、取り消せる（参加待ち）か */
 export const tenantBody = (v: {
   tenant: { id: string; name: string; status: string; disabled: boolean };
   members: { email: string; role: string }[];
@@ -274,7 +274,7 @@ export const tenantBody = (v: {
   email: string;
   notice: string | null;
   failed: boolean;
-  /** 事業者の画面のログインの URL（招待した人に伝えてもらう） */
+  /** 施設の画面のログインの URL（招待した人に伝えてもらう） */
   staffLoginUrl: string;
 }): Html => {
   const base = `/admin/tenants/${v.tenant.id}`;
@@ -300,8 +300,8 @@ ${alert(v.notice, v.failed ? "error" : "info")}${errorSummary(v.errors)}
   }
 ${
   v.tenant.disabled
-    ? html`<p>停止中の事業者には招待できません。</p>`
-    : html`<p class="small">招待された人は、7日以内に事業者の画面（${v.staffLoginUrl}）にログインして参加します。このアドレスは、本人に直接伝えてください。ここから送るのは代表者への招待です。同じ人を招待し直すと、前の招待は使えなくなります。</p>
+    ? html`<p>停止中の施設には招待できません。</p>`
+    : html`<p class="small">招待された人は、7日以内に施設の画面（${v.staffLoginUrl}）にログインして参加します。このアドレスは、本人に直接伝えてください。ここから送るのは代表者への招待です。同じ人を招待し直すと、前の招待は使えなくなります。</p>
 <form method="post" action="${base}/invite" class="stack" novalidate>
 ${textField(FIELDS.email, v.email, v.errors)}
 <button type="submit" class="btn">招待する</button>
@@ -309,8 +309,8 @@ ${textField(FIELDS.email, v.email, v.errors)}
 }</section>
 <section><h2>利用の停止</h2>${
     v.tenant.disabled
-      ? html`<p>停止中です。再開すると、スタッフはすぐに事業者の画面を使えるようになります。</p>${postButton(`${base}/enable`, "再開する", "btn btn-plain")}`
-      : html`<p>停止すると、ログイン中のスタッフもすぐに事業者の画面を使えなくなり、招待でも参加できなくなります。</p>${postButton(`${base}/disable`, "停止する", "btn btn-danger")}`
+      ? html`<p>停止中です。再開すると、スタッフはすぐに施設の画面を使えるようになります。</p>${postButton(`${base}/enable`, "再開する", "btn btn-plain")}`
+      : html`<p>停止すると、ログイン中のスタッフもすぐに施設の画面を使えなくなり、招待でも参加できなくなります。</p>${postButton(`${base}/disable`, "停止する", "btn btn-danger")}`
   }</section>
-<p><a href="/admin/tenants">事業者の一覧に戻る</a></p>`;
+<p><a href="/admin/tenants">施設の一覧に戻る</a></p>`;
 };

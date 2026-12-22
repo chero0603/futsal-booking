@@ -88,13 +88,13 @@ export const resendButton = (action: string, label: string, wait: number) => htm
 
 export const passkeyButton = (mode: "login" | "reauth", next: string, label: string) => html`
 <div class="passkey" data-passkey="${mode}" data-next="${next}" hidden>
-<button type="button" class="btn btn-passkey">${label}</button>
+<button type="button" class="btn btn-passkey${mode === "login" ? " btn-plain" : ""}">${label}</button>
 <p class="hint">パスキーを使います。スマホの顔認証・指紋認証・画面ロックで確認します。</p>
 <p class="passkey-status alert error" role="alert" hidden></p>
 </div>`;
 
 /**
- * サービス管理者・事業者スタッフの画面のパスキーのボタン。会員とは別の API（api）を使い、失敗したときの案内（failed）も画面ごとに出す
+ * サービス管理者・施設のスタッフの画面のパスキーのボタン。会員とは別の API（api）を使い、失敗したときの案内（failed）も画面ごとに出す
  */
 export const scopedPasskey = (v: {
   api: string;

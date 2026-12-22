@@ -1,4 +1,4 @@
-// e2e の項目: 事業者の作成・停止・再開と代表者の招待（管理画面）、スタッフのログイン（メールのコード・パスキー）と参加、
+// e2e の項目: 施設の作成・停止・再開と代表者の招待（管理画面）、スタッフのログイン（メールのコード・パスキー）と参加、
 // 会員・管理者・スタッフのログイン状態の分離、操作の記録。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -35,7 +35,7 @@ const admin = await openPasskeyBrowser(browser);
 await enterAdminCode(admin.page, ADMIN);
 await registerAdminPasskey(admin.page);
 
-/** 管理画面で事業者を作り、その ID を返す */
+/** 管理画面で施設を作り、その ID を返す */
 async function createTenant(name) {
   await admin.page.goto(`${B}/admin/tenants`);
   await admin.page.fill("#name", name);
@@ -50,11 +50,11 @@ async function inviteOwner(id, email) {
   await admin.page.fill("#email", email);
   await admin.page.click("button:has-text('招待する')");
   await admin.page.waitForURL(`${B}/admin/tenants/${id}?done=invited`);
-  return waitMail((m) => m.to === email && /事業者の代表者への招待/.test(m.subject), mark);
+  return waitMail((m) => m.to === email && /施設の代表者への招待/.test(m.subject), mark);
 }
 
 let sakura;
-await step("管理者が事業者を作成・一覧できる", async () => {
+await step("管理者が施設を作成・一覧できる", async () => {
   sakura = await createTenant("さくらゴルフ");
   assert.ok(sakura);
   await admin.page.goto(`${B}/admin/tenants`);
@@ -66,7 +66,7 @@ await step("招待も登録もないアドレスでも画面の応答は同じ�
   const mail = await inviteOwner(sakura, OWNER);
   assert.match(mail.body, /「さくらゴルフ」の代表者/);
   assert.doesNotMatch(mail.body, /https?:\/\//, "メールにリンクは入れない");
-  assert.match(await admin.page.content(), new RegExp(`${B}/staff/login`), "事業者の画面のアドレスは管理画面に出す");
+  assert.match(await admin.page.content(), new RegExp(`${B}/staff/login`), "施設の画面のアドレスは管理画面に出す");
   const replies = [];
   for (const email of [OWNER, STRANGER]) {
     resetThrottle();
@@ -184,7 +184,7 @@ await step("招待は、使用済み・別のアドレス・取り消し後・7 
 });
 
 await step(
-  "会員・管理者の Cookie では事業者の画面を開けず、スタッフの Cookie では管理画面とマイページを開けない",
+  "会員・管理者の Cookie では施設の画面を開けず、スタッフの Cookie では管理画面とマイページを開けない",
   async () => {
     const member = new Client(UA.iphone);
     await member.loginByEmail(OTHER);
@@ -195,7 +195,7 @@ await step(
     assert.equal((await member.get("/staff")).location, "/staff/login?next=/staff", "名前を付け替えても通らない");
     assert.equal((await callApi(admin.context, "/staff")).headers()["location"], "/staff/login?next=/staff");
     assert.equal((await callApi(owner.context, "/admin")).headers()["location"], "/admin/login?next=/admin");
-    assert.equal((await callApi(owner.context, "/mypage")).headers()["location"], "/");
+    assert.equal((await callApi(owner.context, "/mypage")).headers()["location"], "/login");
     assert.equal(
       (await callApi(owner.context, "/staff/api/auth/get-session")).status(),
       404,
@@ -205,7 +205,7 @@ await step(
 );
 
 await step(
-  "停止した事業者の画面は、ログイン中のスタッフもすぐ使えず、招待でも参加できない。ほかの所属先は使える",
+  "停止した施設の画面は、ログイン中のスタッフもすぐ使えず、招待でも参加できない。ほかの所属先は使える",
   async () => {
     const midori = await createTenant("みどりテニス");
     await inviteOwner(midori, OWNER);
@@ -229,7 +229,7 @@ await step(
   },
 );
 
-await step("事業者の作成・招待・招待の取り消し・停止・再開が、操作の記録に残る", async () => {
+await step("施設の作成・招待・招待の取り消し・停止・再開が、操作の記録に残る", async () => {
   const actions = q(
     'SELECT DISTINCT "action" FROM "auditLog" WHERE "targetId" = ? AND "actorId" = ? ORDER BY "action"',
     sakura,
@@ -244,13 +244,7 @@ await step("事業者の作成・招待・招待の取り消し・停止・再�
   ]);
   await admin.page.goto(`${B}/admin/log`);
   const html = await admin.page.content();
-  for (const label of [
-    "事業者を作成",
-    "事業者の代表者を招待",
-    "事業者の招待を取り消し",
-    "事業者を停止",
-    "事業者を再開",
-  ])
+  for (const label of ["施設を作成", "施設の代表者を招待", "施設の招待を取り消し", "施設を停止", "施設を再開"])
     assert.match(html, new RegExp(label));
   assert.equal(q('SELECT 1 FROM "auditLog" WHERE "targetId" LIKE ?', "%@%").length, 0, "アドレスは残さない");
 });

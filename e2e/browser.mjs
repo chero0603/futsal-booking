@@ -1,4 +1,4 @@
-// 仮想のパスキーを持つブラウザと、サービス管理者の登録・事業者スタッフのログインの手順。e2e の 12（管理者）・13（事業者）・14（スタッフ）が使う
+// 仮想のパスキーを持つブラウザと、サービス管理者の登録・施設のスタッフのログインの手順。e2e の 12（管理者）・13（施設）・14（スタッフ）が使う
 import assert from "node:assert/strict";
 import { B, log, resetThrottle } from "./harness.mjs";
 import { codeOf, waitMail } from "./helpers.mjs";
@@ -54,9 +54,9 @@ export async function registerAdminPasskey(page) {
   await page.waitForURL(`${B}/admin`);
 }
 
-export const staffMail = (email, mark) => waitMail((m) => m.to === email && /事業者】認証コード/.test(m.subject), mark);
+export const staffMail = (email, mark) => waitMail((m) => m.to === email && /施設】認証コード/.test(m.subject), mark);
 
-/** 事業者の画面に、メールのコードでログインする（ブラウザを使わない。client は helpers.mjs の Client） */
+/** 施設の画面に、メールのコードでログインする（ブラウザを使わない。client は helpers.mjs の Client） */
 export async function staffLogin(client, email) {
   resetThrottle();
   const mark = log.length;

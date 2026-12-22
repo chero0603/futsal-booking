@@ -6,7 +6,7 @@ import { turnstileWidget } from "../../http/views/pages.ts";
 import { alert, type Html, mailHelp, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
-const homeLink = html`<p><a href="/staff">事業者の画面のトップに戻る</a></p>`;
+const homeLink = html`<p><a href="/staff">施設の画面のトップに戻る</a></p>`;
 
 export const staffLoginBody = (v: {
   next: string;
@@ -14,8 +14,8 @@ export const staffLoginBody = (v: {
   errors: FieldError[];
   turnstileSiteKey: string | undefined;
 }): Html => html`
-<h1>事業者の画面にログイン</h1>
-<p>施設などを運営する事業者のスタッフ用の画面です。会員の方は<a href="/">こちら</a>からログインしてください。</p>
+<h1>施設の画面にログイン</h1>
+<p>施設のスタッフ用の画面です。会員の方は<a href="/login">こちら</a>からログインしてください。</p>
 ${scopedPasskey({
   api: API,
   mode: "login",
@@ -41,7 +41,7 @@ export const staffHomeBody = (v: {
   notice: string | null;
   failed: boolean;
 }): Html => html`
-<h1>事業者の画面</h1>
+<h1>施設の画面</h1>
 <p>${v.email} でログインしています。</p>
 ${alert(v.notice, v.failed ? "error" : "info")}
 ${
@@ -52,14 +52,14 @@ ${
       )}</ul></section>`
     : ""
 }
-<section><h2>所属している事業者</h2>${
+<section><h2>所属している施設</h2>${
   v.tenants.length
     ? html`<ul class="rows">${v.tenants.map((t) =>
         t.disabled
           ? html`<li><div>${t.name}<span class="tag">停止中</span></div></li>`
           : html`<li><div><a href="/staff/t/${t.id}">${t.name}</a><span class="tag">${t.role}</span></div></li>`,
       )}</ul>`
-    : html`<p>所属している事業者はありません。</p>`
+    : html`<p>所属している施設はありません。</p>`
 }</section>
 <div class="stack">
 <a class="btn btn-plain" href="/staff/passkey">パスキーを登録する</a>
@@ -75,7 +75,7 @@ export type StaffRow = {
   removable: boolean;
 };
 
-/** 事業者の画面。manage は、スタッフを管理できる人（代表者・管理者）にだけ渡す */
+/** 施設の画面。manage は、スタッフを管理できる人（代表者・管理者）にだけ渡す */
 export const staffTenantBody = (v: {
   id: string;
   name: string;
@@ -119,7 +119,7 @@ ${errorSummary(m.errors)}
       )}</ul>`
     : html`<p>招待中の人はいません。</p>`
 }
-<p class="small">招待された人は、7日以内に事業者の画面（このページを開いたアドレス）にログインして参加します。招待のメールにリンクは入らないので、アドレスは本人に直接伝えてください。</p>
+<p class="small">招待された人は、7日以内に施設の画面（このページを開いたアドレス）にログインして参加します。招待のメールにリンクは入らないので、アドレスは本人に直接伝えてください。</p>
 <form method="post" action="${base}/invite" class="stack" novalidate>
 ${textField(FIELDS.email, m.email, m.errors)}
 ${roleSelect(m.invitable, "役割")}
@@ -127,8 +127,8 @@ ${roleSelect(m.invitable, "役割")}
 </form></section>`;
 
 export const staffTenantUnavailableBody = (): Html => html`
-<h1>この事業者の画面は使えません</h1>
-<p>所属していないか、事業者の利用が停止されています。事業者の代表者にお問い合わせください。</p>
+<h1>この施設の画面は使えません</h1>
+<p>所属していないか、施設の利用が停止されています。施設の代表者にお問い合わせください。</p>
 ${homeLink}`;
 
 export const staffPasskeyBody = (deviceName: string): Html => html`

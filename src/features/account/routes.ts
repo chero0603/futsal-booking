@@ -38,5 +38,5 @@ account.post("/account/delete", async (c) => {
     return c.redirect("/mypage?error=delete_failed");
   }
   clearCookie(c, deviceCookieName(c.env.config));
-  return redirectWithCookies(c, "/?done=deleted", res.headers);
+  return redirectWithCookies(c, "/login?done=deleted", res.headers);
 });

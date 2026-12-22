@@ -1,4 +1,4 @@
-// 事業者スタッフの画面（src/features/staff）のうち、DB の障害を起こして確かめる部分。役割ごとの可否や事業者をまたぐ操作は e2e/14-staff.mjs
+// 施設のスタッフの画面（src/features/staff）のうち、DB の障害を起こして確かめる部分。役割ごとの可否や施設をまたぐ操作は e2e/14-staff.mjs
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { startApp } from "./app.ts";
@@ -7,7 +7,7 @@ import { lastCode, screen, wrongCode } from "./flows.ts";
 const OWNER = "owner@example.jp";
 const NEWCOMER = "new@example.jp";
 
-/** 事業者 t1 の代表者 s1 として、メールのコードでログインする */
+/** 施設 t1 の代表者 s1 として、メールのコードでログインする */
 async function signedInOwner(t: TestContext) {
   const app = startApp(t);
   const now = new Date().toISOString();
@@ -58,7 +58,7 @@ test("操作の記録の書き込みが失敗しても、作った招待のメ�
   await app.settle();
   assert.equal(app.db.prepare('SELECT 1 FROM "tenantInvitation" WHERE "email" = ?').all(NEWCOMER).length, 1);
   assert.ok(
-    app.mails().some((m) => m.to === NEWCOMER && /事業者の担当者への招待/.test(m.subject)),
+    app.mails().some((m) => m.to === NEWCOMER && /施設の担当者への招待/.test(m.subject)),
     "招待のメールが送られている",
   );
 });

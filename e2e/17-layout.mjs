@@ -52,7 +52,7 @@ const sized = (page, width) => page.setViewportSize({ width, height: HEIGHT });
 
 await step("会員とスタッフの画面の共通のメニューは、PC では上、スマホでは下に出て、いまの画面が分かる", async () => {
   for (const { client, path, label } of [
-    { client: undefined, path: "/", label: "ログイン" },
+    { client: undefined, path: "/login", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
     { client: entering, path: "/staff/login/code", label: "ログイン" },
@@ -88,7 +88,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
   const screens = [
     {
       page: await pageAs(undefined),
-      paths: ["/", "/login/email", "/help/recovery", "/staff/login", "/admin/login", "/none"],
+      paths: ["/login", "/help/recovery", "/staff/login", "/admin/login", "/none"],
       most: read,
     },
     {
@@ -128,9 +128,9 @@ await step("画面を移るときはなめらかに切り替わり、動きを�
     await page.addInitScript(() => {
       addEventListener("pagereveal", (event) => (window.moved = Boolean(event.viewTransition)));
     });
-    await page.goto(`${B}/`);
-    await page.getByRole("link", { name: "メールアドレスでログイン" }).click();
-    await page.waitForURL(`${B}/login/email`);
+    await page.goto(`${B}/login`);
+    await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).click();
+    await page.waitForURL(`${B}/help/recovery`);
     // 最初に描くときに決まるので、それまで待つ
     await page.waitForFunction(() => window.moved !== undefined);
     assert.equal(await page.evaluate(() => window.moved), expected, reducedMotion);

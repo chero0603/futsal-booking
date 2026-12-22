@@ -16,8 +16,8 @@ set_error_handler(static function (): never {
 
 function probe(string $url): string
 {
-    // 管理者が設定した固定の HTTPS Origin のみ。資格情報・クエリ・別パスは禁止。
-    if (!preg_match('~\Ahttps://([a-zA-Z0-9.-]+)(?::[0-9]{1,5})?/\z~', $url, $match)
+    // 管理者が設定した固定の HTTPS のログイン画面のみ。資格情報・クエリ・別パスは禁止。
+    if (!preg_match('~\Ahttps://([a-zA-Z0-9.-]+)(?::[0-9]{1,5})?/login\z~', $url, $match)
         || !filter_var($match[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
         || !filter_var($url, FILTER_VALIDATE_URL)) {
         throw new RuntimeException();

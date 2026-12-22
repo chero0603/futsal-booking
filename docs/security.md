@@ -6,8 +6,9 @@
 
 | URL | 内容 |
 | --- | --- |
-| `/` | ログイン・会員登録 |
-| `/login/email`、`/login/email/code` | メールアドレスでのログイン（会員がいなければ、会員を作らずに `/signup` へ） |
+| `/` | 施設をさがす画面ができるまで、`/login` へ |
+| `/login` | ログイン・会員登録（メールアドレスの欄と、LINE・Google・パスキーのボタン） |
+| `/login/email/code` | メールアドレスでのログインの、確認コードの入力（会員がいなければ、会員を作らずに `/signup` へ） |
 | `/signup`、`/signup/verify`、`/signup/resend`、`/signup/cancel` | 新規登録（必須の情報の入力、メールアドレスの確認コードとその再送、登録をやめる）。会員は、そろって確かめられた時点で作る |
 | `/phone/change` | 電話番号の無い会員の登録（本人確認つき。確認コードは送らない）。登録するまでマイページなどからここへ進む（開くだけなら本人確認は要らない）。番号のある会員は `/mypage` へ移す |
 | `/mypage/public-profile`、`/signup/icon` | 本人のユーザーネームとアイコンの設定・変更・削除 |
@@ -17,12 +18,12 @@
 | `/passkeys/add`、`/passkeys/{id}/delete` | パスキーの登録・削除（本人確認つき） |
 | `/email/change` | メールアドレスの登録・変更（本人確認つき） |
 | `/account/delete` | 退会（本人確認つき） |
-| `/help/recovery` | メールアドレス・電話番号が使えなくなった方への案内（ログインしていなくても開ける。ログイン画面とメールアドレスでのログインの画面からリンク） |
+| `/help/recovery` | メールアドレス・電話番号が使えなくなった方への案内（ログインしていなくても開ける。ログイン画面からリンク） |
 | `/reauth` | 本人確認 |
 | `/api/me` | ログイン中の会員の情報（JSON。未ログインは 401）。ユーザーネームとアイコンの URL（`iconUrl`）（どちらも未設定なら `null`）・氏名とその読み（セイ・メイ）・電話番号と、会員登録が済んでいるか（`onboarded`。運営が電話番号を外すと `false`）を含む。契約などの前に `onboarded` を確かめる |
 | `/api/auth/*` | Better Auth（OAuth のコールバック、パスキーなど） |
 | `/admin/*` | サービス管理者の画面（`docs/security-admin.md`） |
-| `/staff/*` | 事業者スタッフの画面（`docs/security-staff.md`） |
+| `/staff/*` | 施設のスタッフの画面（`docs/security-staff.md`） |
 
 ## 登録・認証の守り
 
@@ -41,18 +42,19 @@
 
 | ルート | 受け取る値 | 返す値（画面・転送先） | 送るメール | ログ | 置く Cookie |
 | --- | --- | --- | --- | --- | --- |
-| `GET` `/` | `?error`・`?done`（決まったコードだけを文に引く） | ログイン画面。ログイン中は `/mypage`（`?error=signup_busy` なら、登録が済んだか処理中かの案内の画面）、`?error=SIGNUP_REQUIRED` は `/signup` へ | なし | なし | なし |
+| `GET` `/` | なし | `/login` へ | なし | なし | なし |
+| `GET` `/login` | `?error`・`?done`（決まったコードだけを文に引く） | ログイン画面。ログイン中は `/mypage`（`?error=signup_busy` なら、登録が済んだか処理中かの案内の画面）、`?error=SIGNUP_REQUIRED` は `/signup` へ | なし | なし | なし |
 | `POST` `/login/:provider{line\|google}` | なし | LINE・Google の認可の画面へ | なし | なし | Better Auth の state（OAuth の照合） |
 | `POST` `/logout` | なし | `/` へ | なし | 記録（ログアウト） | セッションを消す |
-| `GET` `POST` `/login/email` | メールアドレス、Turnstile のトークン | コードの画面へ（会員の有無で変わらない） | 認証コード（会員の有無を問わず。回数制限） | なし | `otp_email`（暗号化・10 分） |
+| `GET` `POST` `/login/email` | メールアドレス、Turnstile のトークン | コードの画面へ（会員の有無で変わらない）。誤りがあればログイン画面。`GET` は `/login` へ | 認証コード（会員の有無を問わず。回数制限） | なし | `otp_email`（暗号化・10 分） |
 | `GET` `/login/email/code` | なし | コードの画面（宛先は伏せる） | なし | なし | なし |
 | `POST` `/login/email/resend` | なし | コードの画面と再送の案内 | 認証コード | なし | なし |
 | `POST` `/login/email/verify` | 確認コード | 会員なら `/mypage`、いなければ会員を作らずに `/signup` | 新しい端末の通知（会員で、初めての端末のとき） | 会員なら記録（ログイン） | セッション・端末（`mdev`）、登録の途中（`signup`。乱数で、D1 にはハッシュ） |
-| `GET` `POST` `/signup` | 姓・名・セイ・メイ・電話番号（確かめたアドレスが無ければメールアドレスも）、任意の公開名・画像・解除指定・表示した一時画像の識別用ハッシュ | 一時画像を引き継ぐときは画面と保存中の画像が一致するか確認する。画像は登録ごとに20回まで。変換後のWebPのみR2の非公開領域に置き、登録完了後に別のキーで公開。残った一時画像は作成から2時間経過後の日次処理で回収。入力の画面。完了なら `/mypage?done=registered`、コードが要れば `/signup/verify`、途中の情報が無い・期限切れならログイン画面、登録を完了する処理が先に受け付けていれば `/?error=signup_busy` | 完了なら確認済みメールアドレスへ会員登録完了通知。コードが要るときは、認証コードか、会員のアドレスならお知らせ | 完了なら記録（ログイン） | 完了ならセッション・端末を置く（`signup` は済んだ印を指したまま、切れるまで残る） |
+| `GET` `POST` `/signup` | 姓・名・セイ・メイ・電話番号（確かめたアドレスが無ければメールアドレスも）、任意の公開名・画像・解除指定・表示した一時画像の識別用ハッシュ | 一時画像を引き継ぐときは画面と保存中の画像が一致するか確認する。画像は登録ごとに20回まで。変換後のWebPのみR2の非公開領域に置き、登録完了後に別のキーで公開。残った一時画像は作成から2時間経過後の日次処理で回収。入力の画面。完了なら `/mypage?done=registered`、コードが要れば `/signup/verify`、途中の情報が無い・期限切れならログイン画面、登録を完了する処理が先に受け付けていれば `/login?error=signup_busy` | 完了なら確認済みメールアドレスへ会員登録完了通知。コードが要るときは、認証コードか、会員のアドレスならお知らせ | 完了なら記録（ログイン） | 完了ならセッション・端末を置く（`signup` は済んだ印を指したまま、切れるまで残る） |
 | `GET` `/signup/verify` | なし | コードの画面（宛先は伏せる。会員の有無で変わらない） | なし | なし | なし |
 | `POST` `/signup/resend` | なし | コードの画面と再送の案内 | 認証コードかお知らせ | なし | なし |
-| `POST` `/signup/verify` | 確認コード | 完了なら `/mypage?done=registered`、確かめるあいだに同じアドレスの会員ができたら `/?error=signup_registered` | 完了なら確認済みメールアドレスへ会員登録完了通知 | 完了なら記録（ログイン） | セッション・端末を置く（`signup` は同上） |
-| `POST` `/signup/cancel` | なし | `/?done=signup_cancelled`。登録を完了する処理が先に受け付けていれば `/?error=signup_busy` | なし | なし | `signup` を消す |
+| `POST` `/signup/verify` | 確認コード | 完了なら `/mypage?done=registered`、確かめるあいだに同じアドレスの会員ができたら `/login?error=signup_registered` | 完了なら確認済みメールアドレスへ会員登録完了通知 | 完了なら記録（ログイン） | セッション・端末を置く（`signup` は同上） |
+| `POST` `/signup/cancel` | なし | `/login?done=signup_cancelled`。登録を完了する処理が先に受け付けていれば `/login?error=signup_busy` | なし | なし | `signup` を消す |
 | `GET` `/mypage` | `?done`・`?error`（決まったコードだけ）・`?edit=customer` | マイページ（本人の情報だけ）。最近の操作（本人と運営の操作。運営は管理者と理由を出さず「運営」と出す）。編集時は本人確認後に同じページで入力 | なし | なし | 編集時は `reauth_intent`（ログインから 10 分を過ぎたとき。暗号化） |
 | `POST` `/mypage/customer` | 姓・名・セイ・メイ・電話番号・編集開始時の値のハッシュ | 本人確認後に一括更新し `/mypage?done=customer#customer` へ。入力不備・重複・回数超過・競合は更新せず 400 | 実際に変更した場合だけ会員情報変更通知を1通 | 電話番号を変えたら記録（電話番号の変更） | `reauth_intent` |
 | `POST` `/sessions/revoke-others` | なし | `/mypage?done=revoked` | なし | 記録（ほかの端末のログアウト） | なし |
@@ -74,7 +76,7 @@
 | `GET` `POST` `/unlink/:provider{line\|google}` | なし | 確認の画面、`/mypage?done=unlinked` | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent` |
 | `GET` `/passkeys/add` | なし | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
-| `GET` `POST` `/account/delete` | なし | 確認の画面、`/?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 退会失敗は `account.delete_failed` と `upstream_status`（応答本文は記録しない）。記録（退会。1 年残す） | セッションを消す |
+| `GET` `POST` `/account/delete` | なし | 確認の画面、`/login?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 退会失敗は `account.delete_failed` と `upstream_status`（応答本文は記録しない）。記録（退会。1 年残す） | セッションを消す |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON）。未ログインは 401 | なし | なし | なし |
 | `GET` `POST` `/api/auth/*` | Better Auth の API（下の表） | Better Auth の応答 | 新しい端末の通知（ログインのとき） | 記録（下の表）。5xx は共通の診断ログ | セッション・端末・登録の途中・Better Auth の state など |
@@ -85,7 +87,7 @@
 
 | API | 受け取る値 | 返す値 | 送るメール | ログ | 置く Cookie | 守り |
 | --- | --- | --- | --- | --- | --- | --- |
-| `GET` `POST` `/api/auth/callback/:id` | LINE・Google からの code・state | 会員なら戻り先（`/mypage` など）。新しい人は会員を作らず `/?error=SIGNUP_REQUIRED`、失敗は `/?error=…` | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法の追加完了通知 | 会員なら記録（ログイン・追加）。5xx は共通の診断ログ | セッション・端末（会員）、`signup`（新しい人）。state を消す | state を Cookie と照合する。新しい会員は作らない（`src/infra/social-signup.ts`） |
+| `GET` `POST` `/api/auth/callback/:id` | LINE・Google からの code・state | 会員なら戻り先（`/mypage` など）。新しい人は会員を作らず `/login?error=SIGNUP_REQUIRED`、失敗は `/login?error=…` | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法の追加完了通知 | 会員なら記録（ログイン・追加）。5xx は共通の診断ログ | セッション・端末（会員）、`signup`（新しい人）。state を消す | state を Cookie と照合する。新しい会員は作らない（`src/infra/social-signup.ts`） |
 | `POST` `/api/auth/sign-in/social` | provider・戻り先（`callbackURL` など）・ID トークン | LINE・Google の認可の画面の URL（ID トークンなら会員のセッション。新しい人は登録の途中） | 新しい端末の通知・追加したら会員情報変更通知（ID トークンで会員のとき） | ID トークンで会員なら記録（ログイン・追加） | state、セッション・端末、`signup` | 戻り先は同じオリジンだけ（e2e「戻り先にほかのサイトを渡しても…」）。画面は `/login/:provider` から呼ぶ |
 | `GET` `/api/auth/passkey/generate-authenticate-options` | なし | パスキーでのログインのチャレンジ | なし | なし | チャレンジの Cookie | 会員の情報を返さない |
 | `POST` `/api/auth/passkey/verify-authentication` | パスキーの応答 | 会員のセッション（JSON） | 新しい端末の通知 | 記録（ログイン） | セッション・端末 | 署名を確かめる（Playwright の e2e「パスキーの登録・ログイン…」） |
@@ -117,7 +119,7 @@
 | `POST` `/api/auth/send-verification-email` | メールアドレス | 断る | なし | なし（5xx は共通の診断ログ） | なし | 確認のメールを設定していない（e2e） |
 | `GET` `/api/auth/verify-email` | トークン | 断る | なし | なし | なし | 確認のメールを送らないので、トークンができない（トークンは秘密の値で署名） |
 | `GET` `/api/auth/ok` | なし | `{ "ok": true }` | なし | なし | なし | 会員の情報を返さない |
-| `GET` `/api/auth/error` | `?error` | Better Auth の誤りの画面 | なし | なし | なし | 会員の情報を出さない（使わない。誤りは `/` に回す） |
+| `GET` `/api/auth/error` | `?error` | Better Auth の誤りの画面 | なし | なし | なし | 会員の情報を出さない（使わない。誤りは `/login` に回す） |
 
 ### 観点ごとの守りとテスト
 

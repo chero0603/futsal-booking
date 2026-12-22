@@ -1,6 +1,6 @@
-// 事業者スタッフの認証（Better Auth）。会員（auth.ts）・サービス管理者（admin-auth.ts）とは、テーブル・Cookie・API の経路を分ける。
-// ログインはメールのコードかパスキー。事業者・所属・招待は organization プラグインの標準の機能を使い、
-// 事業者を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
+// 施設のスタッフの認証（Better Auth）。会員（auth.ts）・サービス管理者（admin-auth.ts）とは、テーブル・Cookie・API の経路を分ける。
+// ログインはメールのコードかパスキー。施設・所属・招待は organization プラグインの標準の機能を使い、
+// 施設を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
 import { connect } from "cloudflare:sockets";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
@@ -20,7 +20,7 @@ export function createStaffAuth(
   executionCtx: Pick<ExecutionContext, "waitUntil">,
   log: Logger,
 ) {
-  const appName = `${config.appName} 事業者`;
+  const appName = `${config.appName} 施設`;
   const origin = new URL(config.baseUrl).origin;
 
   const { api, handler } = betterAuth({
@@ -72,7 +72,7 @@ export function createStaffAuth(
         // 付けると前の招待が役割を確かめずに取り消されるため（features/staff/tenant.ts で先に取り消しを求める）
 
         organizationHooks: {
-          // 停止中の事業者の招待では、参加できない
+          // 停止中の施設の招待では、参加できない
           beforeAcceptInvitation: async ({ organization: tenant }) => {
             if (tenant["disabledAt"]) throw new APIError("FORBIDDEN");
           },

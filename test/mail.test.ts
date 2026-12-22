@@ -172,17 +172,17 @@ test("通知のメールの本文: 何があったか、日時と内容、操作
   );
 });
 
-test("事業者のスタッフへの招待: 事業者の名前と役割、7 日以内にログインして参加することを書く", () => {
+test("施設のスタッフへの招待: 施設の名前と役割、7 日以内にログインして参加することを書く", () => {
   assert.equal(
     tenantInviteMail(config, "taro@example.jp", "さくら", "admin")?.subject,
-    "【テスト会員】事業者の管理者への招待",
+    "【テスト会員】施設の管理者への招待",
   );
   const m = tenantInviteMail(config, "taro@example.jp", "さくらゴルフ", "owner");
   assert.equal(m?.to, "taro@example.jp");
-  assert.equal(m?.subject, "【テスト会員】事業者の代表者への招待");
+  assert.equal(m?.subject, "【テスト会員】施設の代表者への招待");
   assert.match(
     m.text,
-    /^テスト会員で、「さくらゴルフ」の代表者に招待されました。\n\n7日以内に、招待した方から伝えられた事業者の画面のアドレスを開き、/,
+    /^テスト会員で、「さくらゴルフ」の代表者に招待されました。\n\n7日以内に、招待した方から伝えられた施設の画面のアドレスを開き、/,
   );
   assert.match(
     m.text,

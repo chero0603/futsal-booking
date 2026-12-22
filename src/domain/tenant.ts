@@ -1,4 +1,4 @@
-// 事業者とスタッフの規則（docs/rules.md「事業者とスタッフ」）
+// 施設とスタッフの規則（docs/rules.md「施設とスタッフ」）
 
 /** 招待から参加までの日数 */
 export const TENANT_INVITE_DAYS = 7;
@@ -20,7 +20,7 @@ export function invitationState(invitation: Invitation, now = Date.now()): Invit
   return invitation.expiresAt.getTime() > now ? "pending" : "expired";
 }
 
-/** スタッフが事業者の画面を使えるか。所属していて、事業者が停止されていないときだけ */
+/** スタッフが施設の画面を使えるか。所属していて、施設が停止されていないときだけ */
 export const canOpenTenant = (membership: { disabledAt: Date | null } | null) =>
   membership !== null && membership.disabledAt === null;
 
@@ -36,7 +36,7 @@ export const invitableRoles = (actor: TenantRole) => TENANT_ROLE_IDS.filter((rol
 
 /**
  * 相手の役割を to に変えられるか（to が null なら解除）。扱えない相手・役割は変えられず、
- * 最後の代表者（owners は事業者の代表者の数）は、解除も、ほかの役割への変更もできない
+ * 最後の代表者（owners は施設の代表者の数）は、解除も、ほかの役割への変更もできない
  */
 export function canChangeStaff(actor: TenantRole, target: TenantRole, to: TenantRole | null, owners: number) {
   if (!canManageStaff(actor, target) || (to !== null && (to === target || !canManageStaff(actor, to)))) return false;

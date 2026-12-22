@@ -1,4 +1,4 @@
-// 会員・サービス管理者・事業者スタッフの操作の記録（auditLog。規則は src/domain/audit.ts）
+// 会員・サービス管理者・施設のスタッフの操作の記録（auditLog。規則は src/domain/audit.ts）
 import { z } from "zod";
 import {
   ACTOR_TYPE_IDS,
@@ -78,7 +78,7 @@ const historyRow = z.object({
 });
 
 /**
- * 操作を記録する。Better Auth が行う操作（事業者のスタッフの管理）は同じトランザクションにできないので、
+ * 操作を記録する。Better Auth が行う操作（施設のスタッフの管理）は同じトランザクションにできないので、
  * 操作が済んだあとに呼ぶ
  */
 const record = async (db: D1Database, action: AuditAction, actor: Actor, target: string, now = new Date()) => {

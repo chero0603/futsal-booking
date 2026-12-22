@@ -19,7 +19,7 @@ export type Metric =
 /** 結果を 1 件数える（失敗しても例外を出さない） */
 export type Count = (metric: Metric) => void;
 
-/** 誰（会員・サービス管理者・事業者スタッフ）のコードかを決めて、結果を数える関数を返す。管理者への総当たりを会員の利用と分けて見るため */
+/** 誰（会員・サービス管理者・施設のスタッフ）のコードかを決めて、結果を数える関数を返す。管理者への総当たりを会員の利用と分けて見るため */
 export type CountFor = (role: ActorType) => Count;
 
 // Better Auth の確認コードのエラー。SIGNUP_REQUIRED は、コードは正しく、会員を作るところで止めたとき（src/infra/auth.ts）

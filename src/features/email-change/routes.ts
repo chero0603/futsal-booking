@@ -14,20 +14,19 @@ import { render } from "../../http/render.ts";
 import { emailWait, sendChangeCode } from "../../http/send-code.ts";
 import { requireFresh } from "../../http/session.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "../../http/fields.ts";
-import { codeBody, type CodeState, emailEntryBody } from "../../http/views/pages.ts";
+import { codeBody, type CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
+import { emailChangeBody } from "./views.ts";
 
 export const emailChange = new Hono<AppEnv>();
 
 const CHANGE_COOKIE = "change_email";
 
 const emailChangeEntry = (c: C, errors: FieldError[] = [], email?: string) =>
-  render(
-    c,
-    "メールアドレスの登録・変更",
-    emailEntryBody({ heading: "メールアドレスの登録・変更", action: "/email/change", errors, email }),
-    { status: errors.length ? 400 : 200, form: true },
-  );
+  render(c, "メールアドレスの登録・変更", emailChangeBody({ errors, email }), {
+    status: errors.length ? 400 : 200,
+    form: true,
+  });
 
 const emailChangeCode = async (c: C, email: string, state: CodeState = {}) =>
   render(

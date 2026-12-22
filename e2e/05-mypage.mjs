@@ -73,8 +73,7 @@ await step(
   "ログイン画面に「メールアドレスが使えなくなった方」を出し、案内のページでほかのログイン方法とお問い合わせ先を案内する",
   async () => {
     const LINK = '<a href="/help/recovery">メールアドレスが使えなくなった方</a>';
-    assert.ok((await anon.get("/")).text.includes(LINK), "ログイン画面");
-    assert.ok((await anon.get("/login/email")).text.includes(LINK), "メールアドレスでのログインの画面");
+    assert.ok((await anon.get("/login")).text.includes(LINK), "ログイン画面");
     assert.ok(!(await A.get("/email/change")).text.includes(LINK), "メールアドレスの変更の画面には出さない");
     const page = await anon.get("/help/recovery");
     assert.equal(page.status, 200);

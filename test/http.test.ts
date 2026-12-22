@@ -75,7 +75,7 @@ test("どの応答にも守りのヘッダーを付ける。https のときだ�
   const http = startApp(t).browser();
   const https = startApp(t, { config: { secure: true, baseUrl: "https://member.example.jp" } }).browser();
   for (const [path, status, type, cache] of [
-    ["/", 200, /^text\/html/, "no-store"],
+    ["/login", 200, /^text\/html/, "no-store"],
     ["/api/me", 401, /^application\/json/, "no-store"],
     ["/none", 404, /^text\/html/, "no-store"],
     ["/assets/app.css", 200, /^text\/css; charset=utf-8$/, "public, max-age=3600"],
@@ -100,13 +100,12 @@ test("CSP は、その画面で使うスクリプトだけを許す", async (t) 
   const csp = async (tab: Tab, path: string) => (await tab.get(path)).headers.get("content-security-policy");
   assert.equal(await csp(plain, "/help/recovery"), BASE);
   assert.equal(await csp(plain, "/none"), BASE);
-  assert.equal(await csp(plain, "/"), `${BASE}; script-src 'self'; connect-src 'self'`);
-  assert.equal(await csp(plain, "/login/email"), `${BASE}; script-src 'self'`);
+  // ログインの画面は、パスキーの API（自分のサイト）と Turnstile の両方を使う
+  assert.equal(await csp(plain, "/login"), `${BASE}; script-src 'self'; connect-src 'self'`);
   assert.equal(
-    await csp(app.browser(), "/login/email"),
-    `${BASE}; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com`,
+    await csp(app.browser(), "/login"),
+    `${BASE}; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com 'self'`,
   );
-  // 管理画面のログインは、パスキーの API（自分のサイト）と Turnstile の両方を使う
   assert.equal(await csp(plain, "/admin/login"), `${BASE}; script-src 'self'; connect-src 'self'`);
   assert.match(
     (await csp(app.browser(), "/admin/login")) ?? "",
@@ -123,9 +122,9 @@ test("画面は、使うスクリプトだけを読み込む", async (t) => {
   const scripts = async (tab: Tab, path: string) =>
     [...(await tab.get(path)).text.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(await scripts(plain, "/help/recovery"), []);
-  assert.deepEqual(await scripts(plain, "/"), ["/assets/passkey.js"]);
-  assert.deepEqual(await scripts(plain, "/login/email"), ["/assets/field-rules.js", "/assets/form.js"]);
-  assert.deepEqual(await scripts(turnstile, "/login/email"), [
+  assert.deepEqual(await scripts(plain, "/login"), ["/assets/passkey.js", "/assets/field-rules.js", "/assets/form.js"]);
+  assert.deepEqual(await scripts(turnstile, "/login"), [
+    "/assets/passkey.js",
     "/assets/field-rules.js",
     "/assets/form.js",
     "https://challenges.cloudflare.com/turnstile/v0/api.js",
@@ -140,7 +139,7 @@ test("画面は、使うスクリプトだけを読み込む", async (t) => {
 
 test("CSS の内容に応じて読み込み先を変え、旧版のキャッシュを使わない", async (t) => {
   const tab = startApp(t).browser();
-  const page = await tab.get("/");
+  const page = await tab.get("/login");
   const url = page.text.match(/<link rel="stylesheet" href="([^"]+)"/)?.[1];
   assert.ok(url);
   const css = await tab.get(url);
@@ -221,7 +220,7 @@ test("電話番号の無い会員は、マイページなどを開くと電話�
   }
   app.db.prepare('UPDATE "user" SET "phoneNumber" = ?').run("09011112222");
   assert.equal((await tab.get("/mypage")).status, 200);
-  assert.equal((await app.browser().get("/mypage")).location, "/", "ログインしていなければ、ログインの画面へ");
+  assert.equal((await app.browser().get("/mypage")).location, "/login", "ログインしていなければ、ログインの画面へ");
 });
 
 test("会員情報の変更はマイページに一本化し、お名前だけの画面と、公開プロフィールへの転送は無い", async (t) => {
@@ -276,7 +275,7 @@ test("10 分ルール: 10 分を過ぎた重要な操作は、続きを Cookie �
 
 test("10 分ルール: ログインしていなければ、ログインの画面へ", async (t) => {
   const tab = startApp(t).browser();
-  assert.equal((await tab.get("/email/change")).location, "/");
+  assert.equal((await tab.get("/email/change")).location, "/login");
   assert.equal(tab.cookies.has("reauth_intent"), false);
 });
 
@@ -336,7 +335,7 @@ test("新しい端末の知らせには、画面から受け取った要求の�
 test("ログインの画面に戻ったときの誤りの文", async (t) => {
   const tab = startApp(t).browser();
   const shown = async (code: string) =>
-    /<p class="alert error" role="alert">([^<]*)<\/p>/.exec((await tab.get(`/?error=${code}`)).text)?.[1];
+    /<p class="alert error" role="alert">([^<]*)<\/p>/.exec((await tab.get(`/login?error=${code}`)).text)?.[1];
   for (const [code, text] of [
     ["access_denied", "ログインがキャンセルされました。もう一度お試しください。"],
     ["account_not_linked", "同じメールアドレスの会員情報がすでにあります。前回と同じ方法でログインしてください。"],
@@ -399,7 +398,7 @@ test("確認コードの Cookie: 10 分で切れ、メールアドレスの形�
   assert.equal((await tab.get("/login/email/code")).status, 200);
   for (const value of [await seal(app.bindings.secrets.authSecret, "otp_email", "not-an-email"), "x", ""]) {
     tab.cookies.set("otp_email", value);
-    assert.equal((await tab.get("/login/email/code")).location, "/login/email", value);
+    assert.equal((await tab.get("/login/email/code")).location, "/login", value);
   }
 });
 
@@ -488,7 +487,7 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
     BASE_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "x".repeat(32),
   };
-  const res = await worker.fetch(incoming("http://localhost:8787/"), env, app.context);
+  const res = await worker.fetch(incoming("http://localhost:8787/login"), env, app.context);
   assert.equal(res.status, 500);
   assert.equal(await res.text(), "エラーが発生しました。時間をおいて、もう一度お試しください。");
   assert.deepEqual(
@@ -504,7 +503,7 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
       "content-type": "text/plain; charset=utf-8",
     },
   );
-  const ok = await worker.fetch(incoming("http://localhost:8787/"), { ...env, APP_NAME: "会員" }, app.context);
+  const ok = await worker.fetch(incoming("http://localhost:8787/login"), { ...env, APP_NAME: "会員" }, app.context);
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /ログイン・会員登録｜会員</);
 });
@@ -575,7 +574,7 @@ test("入力欄の定義: ラベル・決まり・自動入力・キーボード
       ["givenName", "名", "name", undefined, "given-name", undefined, 30, undefined],
       ["familyNameKana", "セイ", "kana", undefined, undefined, undefined, 30, undefined],
       ["givenNameKana", "メイ", "kana", undefined, undefined, undefined, 30, undefined],
-      ["name", "事業者名", "username", undefined, "organization", undefined, 30, undefined],
+      ["name", "施設名", "username", undefined, "organization", undefined, 30, undefined],
       ["reason", "理由", "username", undefined, undefined, undefined, 30, undefined],
       ["email", "メールアドレス", "email", "email", "email", "email", undefined, undefined],
       ["phone", "携帯電話番号", "phone", "tel", "tel-national", "tel", undefined, undefined],
@@ -602,7 +601,7 @@ test("入力欄の定義: ラベル・決まり・自動入力・キーボード
       "例：太郎",
       "例：ヤマダ。ひらがなで入力しても、カタカナに直します",
       "例：タロウ。ひらがなで入力しても、カタカナに直します",
-      "1〜30文字。例：さくらゴルフ倶楽部",
+      "1〜30文字。例：みなとフットサルパーク",
       "1〜30文字。例：問い合わせ番号 1234、本人確認済み。お名前・連絡先などの個人情報は書かないでください（操作の記録に残ります）。",
       "例：taro@example.com",
       "例：09012345678（ハイフンなしの11桁。入れても取り除きます）",

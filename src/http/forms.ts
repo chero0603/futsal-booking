@@ -13,7 +13,7 @@ export const otpForm = z.object({ otp: code });
 export const emailForm = z.object({ email: emailField });
 /** 操作の理由（src/features/admin/members.ts） */
 export const reasonForm = z.object({ reason: field.transform((v) => normalizeField("username", v)) });
-/** 事業者名（src/features/admin/tenants.ts） */
+/** 施設名（src/features/admin/tenants.ts） */
 export const tenantForm = z.object({ name: field.transform((v) => normalizeField("username", v)) });
 /** コードを送る前に Turnstile（ボット対策）を確かめるフォーム */
 export const emailLoginForm = emailForm.extend({ "cf-turnstile-response": field });

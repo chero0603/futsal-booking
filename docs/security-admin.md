@@ -8,7 +8,7 @@
 | --- | --- |
 | `/admin/login`、`/admin/login/code`、`/admin/passkey` | サービス管理者のログイン（パスキー）と、メールのコードで確かめてからのパスキーの登録 |
 | `/admin`、`/admin/admins`、`/admin/log` | 管理画面の入口、管理者の招待・停止・パスキーのやり直し（本人確認つき）、操作の記録 |
-| `/admin/tenants`、`/admin/tenants/:id` | 事業者の作成・停止・再開と、代表者の招待・取り消し（本人確認つき。`docs/rules.md`「事業者とスタッフ」） |
+| `/admin/tenants`、`/admin/tenants/:id` | 施設の作成・停止・再開と、代表者の招待・取り消し（本人確認つき。`docs/rules.md`「施設とスタッフ」） |
 | `/admin/members`、`/admin/members/:id` | 会員の検索と、メールアドレスの書き換え・電話番号の解除・利用の停止と再開（本人確認つき。`docs/rules.md`「サービス管理者」の「会員の連絡先を直す」と「会員の利用停止」） |
 | `/admin/api/auth/passkey/*` | サービス管理者のパスキーの登録とログイン（Better Auth。この 4 つだけを開く） |
 
@@ -43,11 +43,11 @@
 | `GET` `/admin/admins` | `?done`（決まったコードだけを文に引く） | 管理者の一覧（メールアドレス・状態・ID）。本人確認つき | なし | なし | なし |
 | `POST` `/admin/admins/invite` | メールアドレス | `/admin/admins` へ | 招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/admins/:id/:operation{cancel\|disable\|reset-passkey}` | 対象の ID | `/admin/admins` へ | なし | なし | なし |
-| `GET` `/admin/tenants` | なし | 事業者の一覧（名前・状態）と作成の画面。本人確認つき | なし | なし | なし |
-| `POST` `/admin/tenants` | 事業者名 | `/admin/tenants/:id` へ | なし | なし | なし |
-| `GET` `/admin/tenants/:id` | `?done`（決まったコードだけを文に引く） | 事業者の状態、スタッフ（メールアドレス・役割）、招待（メールアドレス・役割・状態・期限。スタッフが送った招待も含む）。本人確認つき | なし | なし | なし |
+| `GET` `/admin/tenants` | なし | 施設の一覧（名前・状態）と作成の画面。本人確認つき | なし | なし | なし |
+| `POST` `/admin/tenants` | 施設名 | `/admin/tenants/:id` へ | なし | なし | なし |
+| `GET` `/admin/tenants/:id` | `?done`（決まったコードだけを文に引く） | 施設の状態、スタッフ（メールアドレス・役割）、招待（メールアドレス・役割・状態・期限。スタッフが送った招待も含む）。本人確認つき | なし | なし | なし |
 | `POST` `/admin/tenants/:id/invite` | メールアドレス | `/admin/tenants/:id` へ（停止中と所属済みは断る） | 代表者への招待（リンクなし） | 通知の失敗は共通のイベント | なし |
-| `POST` `/admin/tenants/:id/invitations/:invitationId/cancel` | 招待の ID（その事業者の参加待ちだけ） | `/admin/tenants/:id` へ | なし | なし | なし |
+| `POST` `/admin/tenants/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/admin/tenants/:id` へ | なし | なし | なし |
 | `POST` `/admin/tenants/:id/:operation{disable\|enable}` | なし | `/admin/tenants/:id` へ | なし | なし | なし |
 | `GET` `/admin/members` | なし | 会員の検索の画面。本人確認つき | なし | なし | なし |
 | `POST` `/admin/members` | 探す値（メールアドレス・携帯電話番号・会員の ID。完全一致だけ。URL に載せず、画面にも戻さない） | 会員の一覧（お名前・伏せた連絡先・ID）。本人確認つき | なし | なし | なし |

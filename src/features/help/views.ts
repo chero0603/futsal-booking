@@ -21,7 +21,7 @@ export function recoveryBody(v: RecoveryView): Html {
 <li>ログイン画面で、登録しているログイン方法（${others}）を押してログインします。</li>
 <li>マイページの「お客様情報」で、メールアドレスの「変更」を押し、新しいメールアドレスを登録します（届いた6桁のコードを入力します）。</li>
 </ol>
-<p><a class="btn" href="/">ログイン画面へ</a></p>
+<p><a class="btn" href="/login">ログイン画面へ</a></p>
 </section>
 ${
   v.supportUrl

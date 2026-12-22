@@ -22,7 +22,7 @@ export type Services = {
   auth: Auth;
   /** サービス管理者の認証。会員とはテーブルも Cookie も別（src/infra/admin-auth.ts） */
   adminAuth: AdminAuth;
-  /** 事業者スタッフの認証。会員・サービス管理者とはテーブルも Cookie も別（src/infra/staff-auth.ts） */
+  /** 施設のスタッフの認証。会員・サービス管理者とはテーブルも Cookie も別（src/infra/staff-auth.ts） */
   staffAuth: StaffAuth;
   /** D1 の読み書き（src/infra/store.ts） */
   store: Store;

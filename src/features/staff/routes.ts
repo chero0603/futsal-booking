@@ -1,4 +1,4 @@
-// 事業者スタッフの画面: ログイン、招待への参加、パスキーの登録。事業者ごとの画面は tenant.ts
+// 施設のスタッフの画面: ログイン、招待への参加、パスキーの登録。施設ごとの画面は tenant.ts
 import { Hono } from "hono";
 import { TENANT_ROLES } from "../../domain/tenant.ts";
 import { deviceLabel } from "../../domain/ua.ts";
@@ -16,7 +16,7 @@ staff.route("/", tenantPages);
 
 const DONE_NOTICES = new Map(
   Object.entries({
-    joined: "事業者に参加しました。",
+    joined: "施設に参加しました。",
     passkey: "パスキーを登録しました。次からはパスキーでログインできます。",
     failed:
       "参加できませんでした。招待の期限が切れたか、取り消された可能性があります。招待した方にお問い合わせください。",
@@ -26,7 +26,7 @@ const DONE_NOTICES = new Map(
 const loginPage = (c: C, errors: FieldError[] = [], email = "") => {
   const { turnstileSiteKey } = c.env.config;
   const next = staffReturnPath(c.req.query("next"));
-  return render(c, "事業者の画面にログイン", staffLoginBody({ next, email, errors, turnstileSiteKey }), {
+  return render(c, "施設の画面にログイン", staffLoginBody({ next, email, errors, turnstileSiteKey }), {
     turnstile: Boolean(turnstileSiteKey),
     passkey: true,
     form: true,
@@ -73,7 +73,7 @@ staff.get("/staff", async (c) => {
     notice: DONE_NOTICES.get(done) ?? null,
     failed: done === "failed",
   });
-  return render(c, "事業者の画面", body);
+  return render(c, "施設の画面", body);
 });
 
 staff.post("/staff/invitations/:id/accept", async (c) => {

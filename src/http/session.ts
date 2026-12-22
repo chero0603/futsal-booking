@@ -14,6 +14,9 @@ export async function getSession(c: C): Promise<Session | null> {
   return s;
 }
 
+/** ログインしていない人を、ログイン画面へ移す */
+export const toLogin = (c: C) => c.redirect("/login");
+
 // ---------- 再認証（重要操作の前の本人確認） ----------
 // 続きの操作（intent）を読むのは本人確認の画面（src/features/reauth）だけだが、Cookie の形と戻り先の一覧は
 // 書く側の requireFresh（各機能から呼ぶ）と同じものでなければならないので、ここにまとめて置く
@@ -60,7 +63,7 @@ export async function readIntent(c: C): Promise<Intent | null> {
  */
 export async function requireFresh(c: C, ret: string, purpose: string): Promise<Session | Response> {
   const s = await getSession(c);
-  if (!s) return c.redirect("/");
+  if (!s) return toLogin(c);
   if (isFresh(s.session.createdAt)) return s;
   const intent: Intent = { ret, purpose, uid: s.user.id, sid: s.session.id, exp: Date.now() + FRESH_AGE_SEC * 1000 };
   await c.var.cookies.set(c, INTENT_COOKIE, JSON.stringify(intent), cookieOptions(c.env.config, FRESH_AGE_SEC));

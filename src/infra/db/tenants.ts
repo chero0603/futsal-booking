@@ -1,4 +1,4 @@
-// 事業者（organization プラグインの tenant・tenantMember・tenantInvitation）の読み書き。
+// 施設（organization プラグインの tenant・tenantMember・tenantInvitation）の読み書き。
 // サービス管理者の操作は、操作の記録（audit-log.ts）と一緒に行う。スタッフの参加は Better Auth（src/infra/staff-auth.ts）が行う
 import { z } from "zod";
 import { TENANT_INVITE_DAYS, TENANT_ROLE_IDS } from "../../domain/tenant.ts";
@@ -10,7 +10,7 @@ const role = z.enum(TENANT_ROLE_IDS);
 const tenantRow = z.object({ id: z.string(), name: z.string(), disabledAt: nullableDate });
 const membershipRow = tenantRow.extend({ role });
 
-/** 停止されていない事業者の、期限内の参加待ちの招待（SQL の条件。i は tenantInvitation、now は今の時刻の引数） */
+/** 停止されていない施設の、期限内の参加待ちの招待（SQL の条件。i は tenantInvitation、now は今の時刻の引数） */
 const usableInvitation = (now: string) => `i."status" = 'pending' AND i."expiresAt" > ${now}
   AND EXISTS (SELECT 1 FROM "tenant" t WHERE t."id" = i."organizationId" AND t."disabledAt" IS NULL)`;
 
@@ -19,7 +19,7 @@ const change = async (db: D1Database, operation: D1PreparedStatement, log: D1Pre
   ((await db.batch([operation, log]))[0]?.meta.changes ?? 0) > 0;
 
 /**
- * 代表者を招待する。同じ人への前の招待は取り消す。停止中の事業者と、すでに所属している人には何もせず false。
+ * 代表者を招待する。同じ人への前の招待は取り消す。停止中の施設と、すでに所属している人には何もせず false。
  * 取り消しと追加に同じ条件を付け、断るときは何も変えない
  */
 async function invite(db: D1Database, tenantId: string, email: string, actor: Actor, now: Date) {
@@ -46,11 +46,11 @@ async function invite(db: D1Database, tenantId: string, email: string, actor: Ac
 }
 
 export const tenantStore = (db: D1Database) => ({
-  /** 事業者の一覧（新しい順） */
+  /** 施設の一覧（新しい順） */
   list: () =>
     all(db.prepare(`SELECT "id", "name", "disabledAt" FROM "tenant" ORDER BY "createdAt" DESC, "id"`), tenantRow),
 
-  /** 事業者と、そのスタッフ・招待（管理画面と、事業者の画面のスタッフの管理で見る） */
+  /** 施設と、そのスタッフ・招待（管理画面と、施設の画面のスタッフの管理で見る） */
   find: async (id: string) => {
     const tenant = await one(
       db.prepare(`SELECT "id", "name", "disabledAt" FROM "tenant" WHERE "id" = ?`).bind(id),
@@ -84,7 +84,7 @@ export const tenantStore = (db: D1Database) => ({
     return { ...tenant, members, invitations };
   },
 
-  /** 事業者を作る。作った事業者の ID を返す */
+  /** 施設を作る。作った施設の ID を返す */
   create: async (name: string, actor: Actor, now = new Date()) => {
     const id = crypto.randomUUID();
     await db.batch([
@@ -111,7 +111,7 @@ export const tenantStore = (db: D1Database) => ({
       recordIfChanged(db, "tenant.cancel_invite", actor, tenantId, now),
     ),
 
-  /** 事業者を停止する（disabled = true）か、再開する */
+  /** 施設を停止する（disabled = true）か、再開する */
   setDisabled: (id: string, disabled: boolean, actor: Actor, now = new Date()) =>
     change(
       db,
@@ -162,7 +162,7 @@ export const membershipStore = (db: D1Database) => ({
     ),
   }),
 
-  /** スタッフの、ある事業者への所属。所属していなければ null */
+  /** スタッフの、ある施設への所属。所属していなければ null */
   membership: (userId: string, tenantId: string) =>
     one(
       db

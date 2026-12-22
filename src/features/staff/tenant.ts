@@ -1,4 +1,4 @@
-// 事業者ごとの画面: 所属と停止を確かめて開き、代表者・管理者はスタッフの招待・取り消し・役割の変更・解除を行う。
+// 施設ごとの画面: 所属と停止を確かめて開き、代表者・管理者はスタッフの招待・取り消し・役割の変更・解除を行う。
 // 誰が何をできるかは src/domain/tenant.ts で決め、Better Auth（organization プラグイン）も同じ規則で確かめ直す
 import { Hono } from "hono";
 import { z } from "zod";
@@ -26,7 +26,7 @@ export const tenantPages = new Hono<AppEnv>();
 
 const DONE_NOTICES = new Map(
   Object.entries({
-    invited: "招待のメールを送りました。事業者の画面のアドレスを、本人に直接伝えてください。",
+    invited: "招待のメールを送りました。施設の画面のアドレスを、本人に直接伝えてください。",
     cancelled: "招待を取り消しました。",
     changed: "役割を変更しました。",
     removed: "スタッフを解除しました。",
@@ -40,20 +40,20 @@ const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("member") });
 /** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる（最初が既定） */
 const choices = (roles: readonly TenantRole[]) => roles.map((id) => ({ id, label: TENANT_ROLES[id] })).reverse();
 
-/** ログイン中のスタッフと、その事業者での役割。使えない事業者なら 404 の画面を返す */
+/** ログイン中のスタッフと、その施設での役割。使えない施設なら 404 の画面を返す */
 async function openTenant(c: C) {
   const id = c.req.param("id") ?? "";
   const s = await requireStaff(c, { next: `/staff/t/${id}` });
   if (s instanceof Response) return s;
   const membership = await c.var.store.memberships.membership(s.user.id, id);
   if (!membership || !canOpenTenant(membership))
-    return render(c, "この事業者の画面は使えません", staffTenantUnavailableBody(), { status: 404 });
+    return render(c, "この施設の画面は使えません", staffTenantUnavailableBody(), { status: 404 });
   const tenant = await c.var.store.tenants.find(id);
-  if (!tenant) return render(c, "この事業者の画面は使えません", staffTenantUnavailableBody(), { status: 404 });
+  if (!tenant) return render(c, "この施設の画面は使えません", staffTenantUnavailableBody(), { status: 404 });
   return { userId: s.user.id, role: membership.role, tenant };
 }
 type Opened = Exclude<Awaited<ReturnType<typeof openTenant>>, Response>;
-/** 事業者の画面の枠: 左上に事業者名、メニューにこの事業者の画面 */
+/** 施設の画面の枠: 左上に施設名、メニューにこの施設の画面 */
 const frameOf = (c: C, { tenant }: Opened) => {
   const top = `/staff/t/${tenant.id}`;
   const links = [

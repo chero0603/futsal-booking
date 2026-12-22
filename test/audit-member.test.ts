@@ -262,7 +262,7 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   await anon.post("/login/email/verify", { otp: wrongCode(app) });
   t.mock.timers.tick(6 * MINUTE);
   await anon.post("/login/email/verify", { otp: lastCode(app) });
-  assert.equal((await anon.get("/mypage")).location, "/", "違うコード・期限切れのコードではログインしない");
+  assert.equal((await anon.get("/mypage")).location, "/login", "違うコード・期限切れのコードではログインしない");
 
   const back = async (path: string) => {
     const state = new URL((await anon.post(path)).location ?? assert.fail("LINE へ送られない")).searchParams.get(
@@ -301,7 +301,7 @@ test("失敗した操作・取り消した操作と、セッションの延長�
 test("退会: 1 行残り、会員が消えたあとも /admin/log?user=<ID> で見られる。1 年を過ぎたら毎日の掃除で消える", async (t) => {
   const { app, tab } = await member(t);
   const next = recorder(app);
-  assert.equal((await tab.post("/account/delete")).location, "/?done=deleted");
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.deepEqual(next(), [`account.delete u1 ${DEVICE}`]);
 
@@ -354,7 +354,7 @@ test("記録に失敗しても会員の操作の結果は変えず、診断ロ�
   assert.deepEqual(rows(app, "user", "phoneNumber"), [["09055556666"]]);
   assert.equal(auditFailures(errors.mock.calls).length, 2, "電話番号の変更");
   assert.equal((await tab.post("/logout")).location, "/");
-  assert.equal((await tab.get("/mypage")).location, "/", "ログアウトできている");
+  assert.equal((await tab.get("/mypage")).location, "/login", "ログアウトできている");
   assert.equal(auditFailures(errors.mock.calls).length, 3, "ログアウト");
   assert.match(auditFailures(errors.mock.calls)[0] ?? "", /"operation":"audit.write"/);
   assert.deepEqual(rows(app, "auditLog", "id"), []);

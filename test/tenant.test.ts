@@ -1,4 +1,4 @@
-// 事業者とスタッフの判定（src/domain/tenant.ts）
+// 施設とスタッフの判定（src/domain/tenant.ts）
 import assert from "node:assert/strict";
 import {
   canChangeStaff,
@@ -22,7 +22,7 @@ test("招待は期限まで参加待ちで、期限を過ぎると切れる。�
     assert.equal(invitationState({ status, expiresAt: new Date(expiresAt) }, T0), state, `${status} ${expiresAt}`);
 });
 
-test("事業者の画面を使えるのは、所属していて、事業者が停止されていないときだけ", () => {
+test("施設の画面を使えるのは、所属していて、施設が停止されていないときだけ", () => {
   assert.equal(canOpenTenant({ disabledAt: null }), true);
   assert.equal(canOpenTenant({ disabledAt: new Date(T0) }), false);
   assert.equal(canOpenTenant(null), false);

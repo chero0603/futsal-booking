@@ -28,8 +28,8 @@ test("アイコンは10分後でも本人だけが登録・変更・削除でき
   const { app, tab } = await signedIn(t);
   t.mock.timers.setTime(T0 + 11 * MINUTE);
   const anon = app.browser();
-  assert.equal((await anon.upload("/mypage/public-profile", { icon: new File([PNG], "a.png") })).location, "/");
-  assert.equal((await anon.post("/mypage/public-profile", { removeIcon: "1" })).location, "/");
+  assert.equal((await anon.upload("/mypage/public-profile", { icon: new File([PNG], "a.png") })).location, "/login");
+  assert.equal((await anon.post("/mypage/public-profile", { removeIcon: "1" })).location, "/login");
   // 未設定のときは、人の形の既定のアイコンを出す（本名の頭文字は使わない）
   for (const page of ["/mypage"]) {
     const html = (await tab.get(page)).text;
@@ -225,7 +225,7 @@ test("変換のあいだに退会していたら、置いた画像を残さな�
   const { app, tab } = await signedIn(t, {}, { images: { convert: (b) => (during.convert(), new Uint8Array(b)) } });
   during.convert = () => app.db.prepare('DELETE FROM "user" WHERE "id" = ?').run("u1");
   const res = await upload(tab, PNG);
-  assert.equal(res.location, "/");
+  assert.equal(res.location, "/login");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.equal(app.icons.size, 0);
 });

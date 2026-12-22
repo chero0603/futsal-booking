@@ -15,7 +15,7 @@
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   };
 
-  // サービス管理者・事業者スタッフの画面は、会員と別の API を使う（data-api）
+  // サービス管理者・施設のスタッフの画面は、会員と別の API を使う（data-api）
   const base = document.querySelector("[data-passkey][data-api]")?.dataset.api || "/api/auth";
 
   async function api(path, body) {
@@ -117,7 +117,7 @@
         location.assign(box.dataset.next || "/mypage");
       } catch (err) {
         // 利用を停止した会員は、ほかのログイン方法と同じ案内（ログイン画面）へ
-        if (err && err.code === "BANNED_USER") return location.assign("/?error=BANNED_USER");
+        if (err && err.code === "BANNED_USER") return location.assign("/login?error=BANNED_USER");
         status.textContent = message(err, mode, box.dataset.failed);
         status.hidden = false;
         button.disabled = false;

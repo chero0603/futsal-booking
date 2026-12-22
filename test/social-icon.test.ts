@@ -279,7 +279,7 @@ for (const provider of ["line", "google"] as const) {
     await comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
     assert.ok((await tab.get("/signup")).text.includes(NOTICE[provider]));
     assert.equal(app.icons.size, 1);
-    assert.equal((await tab.post("/signup/cancel")).location, "/?done=signup_cancelled");
+    assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
     assert.deepEqual([images.length, rows(app, "user", "id"), app.icons.size], [1, [], 0]);
   });
 

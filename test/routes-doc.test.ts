@@ -1,4 +1,4 @@
-// docs/security.md（会員）・docs/security-admin.md（サービス管理者）・docs/security-staff.md（事業者スタッフ）の「登録・認証の守り」の表が、アプリのルート（src/features の Hono の経路）と、/api/auth で開いている Better Auth の
+// docs/security.md（会員）・docs/security-admin.md（サービス管理者）・docs/security-staff.md（施設のスタッフ）の「登録・認証の守り」の表が、アプリのルート（src/features の Hono の経路）と、/api/auth で開いている Better Auth の
 // API と一致するか。ルートを足したり、Better Auth の更新で API が増えたりして、表に書き忘れると落ちる
 // （表には、受け取る値・返す値・送るメール・残すログ・置く Cookie を書く）
 import assert from "node:assert/strict";

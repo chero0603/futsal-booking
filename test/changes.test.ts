@@ -238,7 +238,7 @@ test("電話番号の登録: 番号の無い会員は、ログインから 10 �
   assert.equal((await tab.get("/reauth/done")).location, "/phone/change");
   assert.equal((await tab.post("/logout")).location, "/");
   for (const send of [tab.get, tab.post] as const)
-    assert.equal((await send("/phone/change")).location, "/", "ログインしていなければログイン画面へ");
+    assert.equal((await send("/phone/change")).location, "/login", "ログインしていなければログイン画面へ");
 });
 
 test("電話番号の登録: 2 つのタブから同時に送ったら、先の番号だけを登録し、後の方は番号・記録・通知を変えずにマイページへ移す", async (t) => {

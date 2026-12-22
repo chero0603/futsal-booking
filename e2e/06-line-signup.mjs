@@ -52,7 +52,7 @@ await step(
     plantSignUp(L, { username: "ねこ", account: { providerId: "line", accountId: "U-line-1" } });
     const before = counts();
     // LINE・Google のコールバックは、会員を作らずに ?error=SIGNUP_REQUIRED でログイン画面に戻る。ログイン画面は /signup へ回す
-    assert.equal((await L.get("/?error=SIGNUP_REQUIRED&error_description=SIGNUP_REQUIRED")).location, "/signup");
+    assert.equal((await L.get("/login?error=SIGNUP_REQUIRED&error_description=SIGNUP_REQUIRED")).location, "/signup");
     const form = await L.get("/signup");
     assert.match(form.text, /name="username"[^>]*value="ねこ"/);
     assert.doesNotMatch(
@@ -227,7 +227,7 @@ await step(
     const before = counts();
     const form = await L.get("/signup");
     assert.ok(form.text.includes("<p>LINE のアイコンを使います。ほかの会員に見えます。あとで変更・削除できます。</p>"));
-    assert.equal((await L.post("/signup/cancel")).location, "/?done=signup_cancelled");
+    assert.equal((await L.post("/signup/cancel")).location, "/login?done=signup_cancelled");
     assert.deepEqual(counts(), before);
   },
 );
