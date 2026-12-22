@@ -33,6 +33,9 @@ const member = new Client(UA.iphone);
 await member.loginByEmail(MEMBER);
 const staff = new Client(UA.windows);
 await staffLogin(staff, STAFF);
+// コードの入力を待っているところ（スタッフでないアドレスでも、同じ画面になる）
+const entering = new Client(UA.windows);
+await entering.post("/staff/login", { email: "layout-nobody@example.com" });
 const browser = await chromium.launch();
 const admin = await openPasskeyBrowser(browser);
 await enterAdminCode(admin.page, ADMIN);
@@ -51,6 +54,8 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
   for (const { client, path, label } of [
     { client: undefined, path: "/", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
+    { client: undefined, path: "/staff/login", label: "ログイン" },
+    { client: entering, path: "/staff/login/code", label: "ログイン" },
     { client: staff, path: "/staff", label: "切り替え" },
     { client: staff, path: "/staff/passkey", label: "切り替え" },
     { client: staff, path: "/staff/t/none", label: "切り替え" },

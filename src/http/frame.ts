@@ -12,25 +12,19 @@ export function menuOf(c: C, links: { href: string; label: string }[]): Frame["m
   return links.map((link) => ({ ...link, current: link.href === nearest }));
 }
 
-/** 会員の画面の枠 */
-const memberFrame = async (c: C): Promise<Frame> => ({
-  home: { name: c.env.config.appName, href: "/" },
-  menu: menuOf(c, [
-    (await getSession(c)) ? { href: "/mypage", label: "マイページ" } : { href: "/", label: "ログイン" },
-  ]),
-});
-
 /**
- * 枠を指定しない画面の枠。スタッフには、事業者を選ぶ画面へのメニューを出す（事業者ごとの画面の枠は features/staff/tenant.ts）。
- * スタッフのログインの画面と、サービス管理者の画面は、名前だけにする
+ * 枠を指定しない画面の枠。会員の画面と、事業者を選ぶ前のスタッフの画面には、それぞれのメニューを出し
+ * （事業者ごとの画面の枠は features/staff/tenant.ts）、サービス管理者の画面は名前だけにする
  */
 export async function defaultFrame(c: C): Promise<Frame> {
   const under = (top: string) => `${c.req.path}/`.startsWith(`${top}/`);
-  const top = ["/staff", "/admin"].find(under);
-  if (!top) return memberFrame(c);
-  const chooses = top === "/staff" && !under("/staff/login");
-  return {
-    home: { name: c.env.config.appName, href: top },
-    menu: chooses ? menuOf(c, [{ href: "/staff", label: "切り替え" }]) : [],
-  };
+  const named = (href: string, ...links: { href: string; label: string }[]): Frame => ({
+    home: { name: c.env.config.appName, href },
+    menu: menuOf(c, links),
+  });
+  if (under("/admin")) return named("/admin");
+  if (under("/staff/login")) return named("/staff", { href: "/staff/login", label: "ログイン" });
+  if (under("/staff")) return named("/staff", { href: "/staff", label: "切り替え" });
+  const signedIn = await getSession(c);
+  return named("/", signedIn ? { href: "/mypage", label: "マイページ" } : { href: "/", label: "ログイン" });
 }
