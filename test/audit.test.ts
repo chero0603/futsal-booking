@@ -51,6 +51,7 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["booking.change", "予約を変更", "booking"],
       ["booking.cancel", "予約を取り消し", "booking"],
       ["closure.create", "休業を入れる", "tenant"],
+      ["closure.change", "休業を変更", "tenant"],
       ["closure.remove", "休業をやめる", "tenant"],
       ["member.change_email", "会員のメールアドレスを変更", "member"],
       ["member.remove_phone", "会員の電話番号を外す", "member"],

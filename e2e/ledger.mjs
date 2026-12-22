@@ -1,5 +1,5 @@
 // 台帳の e2e の部品（施設「かわべ」とスタッフを足す、台帳を開く、空きと選んだものの欄を指す、マスの文を読む）。
-// 23-ledger.mjs・23-ledger-weekly.mjs が使う
+// 23-ledger.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs が使う
 import assert from "node:assert/strict";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { addFacility, fullDate, openCourts } from "./facility.mjs";

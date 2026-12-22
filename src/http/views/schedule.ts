@@ -1,8 +1,17 @@
 // スケジュール表の HTML。お客さんの表（features/facility）と、スタッフの台帳（features/ledger）で使う。中身は http/schedule.ts が作る
 import { html, raw } from "hono/html";
 
-/** マスに出すもの。text は見せる文、note はその下の小さな文。href があれば押せる。current は、いま選んでいるマス */
-export type Shown = { text: string; note?: string; href?: string; current?: boolean };
+/**
+ * マスに出すもの。text は見せる文、note はその下の小さな文。href があれば押せる。current は、いま選んでいるマス。
+ * span（0 時からの分）は、台帳のスクリプト（/assets/ledger-drag.js）が、つかんで動かすのに使う
+ */
+export type Shown = {
+  text: string;
+  note?: string;
+  href?: string;
+  current?: boolean;
+  span?: { start: number; end: number };
+};
 /** 表のマス。at は位置の class、time は読み上げる時刻（例: 19時から、19時から21時まで） */
 export type Cell = Shown & { at: string; kind: "free" | "taken" | "shut"; time: string };
 type Day = {
@@ -12,8 +21,8 @@ type Day = {
   date: string;
   weekday: string;
   mark: "○" | "△" | "×" | "休";
-  /** コートごと（courts の順）の並び。off は定休日 */
-  lines: { off: boolean; cells: Cell[] }[];
+  /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日 */
+  lines: { courtId: string; off: boolean; cells: Cell[] }[];
 };
 export type Board = {
   /** 目盛りの時（例: 10〜22） */
@@ -28,12 +37,13 @@ const GROUP = 4;
 const groupOf = (index: number) => Math.floor(index / GROUP) + 1;
 
 /** where は、日付とコート。空きは文だけでは何の空きか分からないので、読み上げに付ける */
-const cellView = ({ at, kind, time, text, note, href, current }: Cell, where: string) => {
+const cellView = ({ at, kind, time, text, note, href, current, span }: Cell, where: string) => {
   const label = kind === "free" ? html` aria-label="${where} ${time}、空き"` : "";
   const content = html`${kind === "free" ? "" : html`<span class="unseen">${time}、</span>`}${
     note === undefined ? text : html`<b>${text}</b><small>${note}</small>`
   }`;
-  return html`<li class="${kind} ${at}">${
+  const data = span ? html` data-start="${String(span.start)}" data-end="${String(span.end)}"` : "";
+  return html`<li class="${kind} ${at}"${data}>${
     href ? html`<a href="${href}"${label}${current ? raw(' aria-current="true"') : ""}>${content}</a>` : content
   }</li>`;
 };
@@ -41,7 +51,10 @@ const cellView = ({ at, kind, time, text, note, href, current }: Cell, where: st
 const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<div class="day" id="${id}">
 <h2 class="day-name">${date}<span>（${weekday}）</span></h2>
 <div class="courts">${lines.map(
-  ({ off, cells }, i) => html`<div class="court g${groupOf(i)}"><h3 class="court-name">${courts[i]}</h3>
+  (
+    { courtId, off, cells },
+    i,
+  ) => html`<div class="court g${groupOf(i)}" data-court="${courtId}"><h3 class="court-name">${courts[i]}</h3>
 <ul class="line">${
     off ? html`<li class="off">定休日</li>` : cells.map((cell) => cellView(cell, `${date}（${weekday}） ${courts[i]}`))
   }</ul></div>`,

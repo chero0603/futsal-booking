@@ -43,21 +43,20 @@ export const weekdayText = (date: string) =>
 export const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date)}）`;
 /** 予約か休業の、始まりと終わり */
 export type Period = Pick<CourtUse, "startAt" | "endAt">;
-/** 日付と時刻。終わりが次の日の 0 時なら 24:00 と書く */
-function partsOf({ startAt, endAt }: Period) {
+/** 画面に出す日付（例: 2026年12月25日（金））と時刻（例: 19:00〜21:00）。終わりが次の日の 0 時なら 24:00 と書く */
+export function periodParts({ startAt, endAt }: Period) {
   const date = dateOf(startAt);
-  return { date, hours: `${clock(minutesOf(date, startAt))}〜${clock(minutesOf(date, endAt))}` };
+  const hours = `${clock(minutesOf(date, startAt))}〜${clock(minutesOf(date, endAt))}`;
+  return { day: `${date.slice(0, 4)}年${fullDate(date)}`, hours };
 }
 /** 日時（例: 2026年12月25日（金） 19:00〜21:00） */
 export function periodText(period: Period) {
-  const { date, hours } = partsOf(period);
-  return `${date.slice(0, 4)}年${fullDate(date)} ${hours}`;
+  const { day, hours } = periodParts(period);
+  return `${day} ${hours}`;
 }
 /** 操作の記録に残す、コートと時間（例: Aコート 2026-12-25 19:00〜21:00） */
-export function placeText(court: string, period: Period) {
-  const { date, hours } = partsOf(period);
-  return `${court} ${date} ${hours}`;
-}
+export const placeText = (court: string, period: Period) =>
+  `${court} ${dateOf(period.startAt)} ${periodParts(period).hours}`;
 
 /** その日のふさがり。面ごとに分けておき、コートを見るたびに、全部の面を見直さない */
 function takenOn<U extends CourtUse>(date: string, uses: U[]) {

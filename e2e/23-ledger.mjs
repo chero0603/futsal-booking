@@ -1,5 +1,6 @@
 // e2e の項目: スタッフの台帳（週・日・スマホの表、予約と休業を入れる、お客さんを引く、料金を直す、チーム名の出し方、予約を直す、
-// 取り消し、同時に入れたとき、JavaScript なし）。毎週の予約は 23-ledger-weekly.mjs。scripts/e2e.mjs が順に読む
+// 取り消し、同時に入れたとき、JavaScript なし）。毎週の予約は 23-ledger-weekly.mjs、マウスの操作は 23-ledger-drag.mjs。
+// scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
@@ -227,7 +228,7 @@ await step("ふさがっている所へは動かせず、元の予約はその�
   await error.filter({ hasText: "この時間は、ふさがっています。ほかの時間かコートを選んでください。" }).waitFor();
   await press(page, "保存する");
   await page.locator("[data-error-summary]").waitFor();
-  assert.match(await error.innerText(), /^この時間は、ふさがっています。/);
+  assert.match(await error.innerText(), /^先に予約が入りました。/);
   assert.deepEqual([await page.inputValue("#date"), await page.inputValue("#start")], [day, "600"]);
   await page.goto(booked);
   assert.ok((await panel(page).innerText()).includes(`${fullDate(nextDay)} 10:00〜13:00`));

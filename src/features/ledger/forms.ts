@@ -32,11 +32,10 @@ export const bookingForm = z.object({
 /** 予約を直すときに、日時・コート・種類のほかに直せるもの */
 export const changeForm = bookingForm.pick({ price: true, teamName: true, memo: true });
 
-/** 休業の範囲と、台帳に出す理由 */
-export const closeForm = z.object({
-  scope: z.enum(["one", "all", "day"]).catch("one"),
-  note: optionalLine("理由", 30),
-});
+/** 休業を直すときに、日時とコートのほかに直せるもの（台帳に出す理由） */
+export const moveForm = z.object({ note: optionalLine("理由", 30) });
+/** 休業の範囲と理由 */
+export const closeForm = moveForm.extend({ scope: z.enum(["one", "all", "day"]).catch("one") });
 
 export const teamNameForm = z.object({ show: checked });
 export const reopenForm = z.object({ all: checked });

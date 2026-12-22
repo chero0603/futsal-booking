@@ -1,33 +1,34 @@
-// スタッフの台帳（docs/booking.md「台帳」）。表、予約、休業を見る・やめる。空きを押して入れる所は new.ts、予約を直す所は edit.ts
+// スタッフの台帳（docs/booking.md「台帳」）。表と、予約を見る・取り消す。空きを押して入れる所は new.ts、予約を直す所は edit.ts、
+// 休業は closures.ts
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { codeText } from "../../domain/booking.ts";
 import { cancelFee, percentAt } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
-import { periodText, placeText } from "../../domain/schedule.ts";
+import { periodText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { reopenForm, teamNameForm } from "./forms.ts";
+import { closures } from "./closures.ts";
 import { editBooking } from "./edit.ts";
+import { teamNameForm } from "./forms.ts";
 import { newEntry } from "./new.ts";
-import { askedDate, type Booking, courtName, kindName, ledgerPage, linkTo, onBooking, opened } from "./page.ts";
-import { bookingPanel, closurePanel } from "./views.ts";
+import {
+  askedDate,
+  type Booking,
+  courtName,
+  kindName,
+  ledgerPage,
+  linkTo,
+  noticeOf,
+  onBooking,
+  opened,
+} from "./page.ts";
+import { bookingPanel } from "./views.ts";
 
 export const ledger = new Hono<AppEnv>();
-
-const DONE_NOTICES = new Map([
-  ["booked", "予約を入れました。"],
-  ["weekly", "毎週の予約を入れました。1 回ずつ直したり、取り消したりできます。"],
-  ["changed", "予約を直しました。受付番号は変わりません。"],
-  ["changed-mailed", "予約を直しました。受付番号は変わりません。お客さんにメールで知らせました。"],
-  ["closed", "休業を入れました。"],
-  ["weekly-closed", "毎週の休業を入れました。1 回ずつやめられます。"],
-  ["reopened", "休業をやめました。"],
-]);
-const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
 
 const actor = (c: C, o: OpenedFacility) => actorOf(c, "staff", o.userId);
 
@@ -36,6 +37,7 @@ ledger.get(
   opened((c, o) => ledgerPage(c, o, { date: askedDate(c.req.query("date")), notice: noticeOf(c) })),
 );
 ledger.route("/", newEntry);
+ledger.route("/", closures);
 
 // ---------- 予約 ----------
 
@@ -122,51 +124,5 @@ ledger.post(
     const { show } = await readForm(c, teamNameForm);
     await c.var.store.bookings.showName(o.tenant.id, id, show);
     return c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
-  }),
-);
-
-// ---------- 休業 ----------
-
-const CLOSURE = "/staff/t/:id/closures/:useId";
-type Closure = NonNullable<Awaited<ReturnType<C["var"]["store"]["courtUses"]["closure"]>>>;
-
-/** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404 */
-const onClosure = (run: (c: C, o: OpenedFacility, closure: Closure) => Response | Promise<Response>) =>
-  opened(async (c, o) => {
-    const closure = await c.var.store.courtUses.closure(o.tenant.id, c.req.param("useId") ?? "");
-    return closure ? run(c, o, closure) : c.notFound();
-  });
-
-ledger.get(
-  CLOSURE,
-  onClosure((c, o, closure) => {
-    const { id, courtId, startAt, note, together } = closure;
-    const date = dateOf(startAt);
-    const panel = closurePanel({
-      close: linkTo(c, o, "/schedule", { date }, date),
-      notice: noticeOf(c),
-      facts: [
-        { label: "日時", value: periodText(closure) },
-        { label: "コート", value: courtName(o, courtId) },
-        ...(note ? [{ label: "理由", value: note }] : []),
-      ],
-      action: linkTo(c, o, `/closures/${id}/remove`),
-      together: together > 1 ? `同じ時間の ${together} 面の休業をやめる` : null,
-    });
-    return ledgerPage(c, o, { date, panel, picked: { id } });
-  }),
-);
-
-ledger.post(
-  `${CLOSURE}/remove`,
-  onClosure(async (c, o, closure) => {
-    const { all } = await readForm(c, reopenForm);
-    const date = dateOf(closure.startAt);
-    const where = all ? `${closure.together} 面` : courtName(o, closure.courtId);
-    await c.var.store.courtUses.reopen(o.tenant.id, closure, all, {
-      actor: actor(c, o),
-      detail: placeText(where, closure),
-    });
-    return c.redirect(linkTo(c, o, "/schedule", { date, done: "reopened" }, date));
   }),
 );

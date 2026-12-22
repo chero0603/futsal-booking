@@ -14,6 +14,7 @@ import {
   FRIDAY,
   h,
   names,
+  NOT_LENT,
   NOW,
   opened,
   panelOf,
@@ -46,6 +47,7 @@ test("台帳には、お客さんと同じ形の表が、名前・チーム名�
     "/assets/field-rules.js",
     "/assets/form.js",
     "/assets/ledger.js",
+    "/assets/ledger-drag.js",
   ]);
   assert.match(week.headers.get("content-security-policy") ?? "", /; script-src 'self'; connect-src 'self'$/);
   assert.match(
@@ -109,6 +111,44 @@ test("空きを押すと、選べるはじまりとおわり、コート、種�
   const late = await open(`court=A&date=${FRIDAY}&start=${h(10)}`);
   assert.equal(select(late, "start").value, String(h(12)));
   assert.ok(late.includes(TAKEN));
+});
+
+test("表をなぞった長さ（URL のおわり）で開くと、その長さを選んだ欄が出る。借りられない長さなら、理由を出す", async (t) => {
+  const { tab } = await opened(t);
+  await book(tab, { start: String(h(15)), end: String(h(17)) });
+  const open = (end: number) => tab.get(`${TOP}/schedule/new?court=A&date=${FRIDAY}&start=${h(11)}&end=${end}`);
+  const page = await open(h(14, 30));
+  assert.deepEqual([screen(page).errors, screen(page).values["price"]], [{}, "28000"]);
+  assert.deepEqual(
+    [select(page.text, "start").value, select(page.text, "end").value],
+    [String(h(11)), String(h(14, 30))],
+  );
+  for (const end of [h(16), h(11)]) {
+    const refused = await open(end);
+    assert.deepEqual([refused.status, screen(refused).errors["start"]], [200, end === h(16) ? TAKEN : NOT_LENT]);
+    assert.equal(select(refused.text, "end").value, String(h(13)), "はじめに選んでおく長さ");
+  }
+});
+
+test("台帳の表には、つかんで動かすのに使う、目盛りと、面と、マスのほんとうの時間が付く", async (t) => {
+  const { app, tab } = await opened(t);
+  app.db.prepare(`UPDATE "facility" SET "step" = 15`).run();
+  await book(tab, { start: String(h(12)), end: String(h(13, 45)), price: "14000", quoted: "14000" });
+  await send(tab, { do: "close", scope: "day" }, `${TOP}/schedule/new?date=2026-12-26`);
+  const { text } = await tab.get(`${TOP}/schedule`);
+  assert.match(text, /<div class="table" data-start="600" data-end="1380" data-step="15">/);
+  const day = (date: string) => text.split(`id="d-${date}"`)[1]?.split('class="day"')[0] ?? "";
+  assert.deepEqual(names(day(FRIDAY), /<div class="court [^"]*" data-court="([^"]*)"/g), ["A", "B"]);
+  const spans = (html: string) =>
+    names(html, /<li class="(?:free|taken|shut) [^"]*" data-start="(\d+" data-end="\d+)"/g);
+  assert.deepEqual(spans(day(FRIDAY)).slice(1, 5), [
+    '660" data-end="720',
+    '720" data-end="825',
+    '825" data-end="900',
+    '900" data-end="960',
+  ]);
+  // 1 日の休業は、表の外まで続いている
+  assert.deepEqual(spans(day("2026-12-26")), ['0" data-end="1440', '0" data-end="1440']);
 });
 
 test("電話番号を入れると、前に予約した人の名前・チーム名・アドレスが入る。はじめての人なら、入れた名前を残す", async (t) => {
@@ -497,7 +537,7 @@ test("台帳は、代表者・管理者・担当者が使える。ほかの施�
     assert.equal((await staff.get(booked)).status, 200);
   }
   const other = await staffTab(app, "other@example.jp");
-  assert.equal(paths("t1").length, 10);
+  assert.equal(paths("t1").length, 12);
   for (const { method, path } of paths("t1")) {
     const visit = (who: Tab) => (method === "GET" ? who.get(path) : who.post(path, FORM));
     assert.equal((await visit(other)).status, 404, path);

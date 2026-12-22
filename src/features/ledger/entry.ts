@@ -1,4 +1,4 @@
-// 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking.md「台帳」）。入れる所は new.ts、直す所は edit.ts
+// 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking.md「台帳」）。入れる所は new.ts、直す所は change.ts
 import { z } from "zod";
 import { DAY_END, offered, yen } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
@@ -20,10 +20,26 @@ export type Entry = NonNullable<Awaited<ReturnType<typeof readEntry>>>;
 /** その日の、全コートのふさがり */
 export const usesOn = (c: C, o: OpenedFacility, date: string) =>
   c.var.store.courtUses.ledger(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
+type Use = Awaited<ReturnType<typeof usesOn>>[number];
+
+/** 送られた日付。入れられない日（過ぎた日と、1 年より先）なら null。直しているものの日（own）なら、過ぎていても開ける */
+export function readDate(sent: string | undefined, own?: Date) {
+  const today = dateOf(new Date());
+  const date = z.iso.date().safeParse(sent).data ?? "";
+  const isOwn = own !== undefined && date === dateOf(own);
+  return isOwn || (today <= date && date <= addDays(today, LEDGER_DAYS)) ? date : null;
+}
+
+/** その日のふさがりと、刻み。isOwn は、直しているもの（それがふさいでいる時間は、空きと数える）か */
+export async function readDay(c: C, o: OpenedFacility, date: string, isOwn: (use: Use) => boolean) {
+  const now = new Date();
+  const uses = (await usesOn(c, o, date)).filter((use) => !isOwn(use));
+  return { date, uses, step: o.facility.step, now: date < dateOf(now) ? timeOf(date, 0) : now };
+}
 
 /**
- * 日とコートを開く。入れられない日（過ぎた日と、1 年より先）か、出していないコートなら null。booking を直すときは、
- * その予約の日・コート・種類なら、過ぎていても、隠していても開ける。その予約がふさいでいる時間は、空きと数える
+ * 日とコートを開く。入れられない日か、出していないコートなら null。booking を直すときは、その予約の日・コート・種類なら、
+ * 過ぎていても、隠していても開ける
  */
 export async function readEntry(
   c: C,
@@ -31,25 +47,17 @@ export async function readEntry(
   sent: { date?: string | undefined; court?: string | undefined },
   booking?: Booking,
 ) {
-  const now = new Date();
-  const today = dateOf(now);
-  const date = z.iso.date().safeParse(sent.date).data ?? "";
-  const isOwnDate = booking && date === dateOf(booking.startAt);
-  if (!isOwnDate && (date < today || date > addDays(today, LEDGER_DAYS))) return null;
+  const date = readDate(sent.date, booking?.startAt);
   const courts = o.facility.courts
     .filter((court) => !court.hidden || court.id === booking?.courtId)
     .map((court) => ({ ...court, rates: court.hidden ? [] : offered(court.rates, shownKinds(o)) }));
   const court = courts.find(({ id }) => id === sent.court);
-  if (!court) return null;
-  const uses = await usesOn(c, o, date);
+  if (!date || !court) return null;
   return {
-    date,
+    ...(await readDay(c, o, date, (use) => use.bookingId === booking?.id)),
     court,
     courts,
     kinds: o.facility.kinds.filter((kind) => !kind.hidden || kind.id === booking?.kind),
-    uses: booking ? uses.filter((use) => use.bookingId !== booking.id) : uses,
-    step: o.facility.step,
-    now: date < today ? timeOf(date, 0) : now,
   };
 }
 

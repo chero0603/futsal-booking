@@ -21,7 +21,7 @@ export async function render(
     form?: boolean;
     /** アイコンの切り抜き（/assets/icon.js） */
     icon?: boolean;
-    /** 台帳の、新しい予約の欄（/assets/ledger.js） */
+    /** 台帳の、予約を入れる・直す欄（/assets/ledger.js）と、表をマウスでさわる操作（/assets/ledger-drag.js） */
     ledger?: boolean;
     /** 左上の名前と共通のメニュー（指定しなければ defaultFrame） */
     frame?: Frame;

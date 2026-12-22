@@ -28,6 +28,7 @@ export const boardOf = <U extends CourtUse>(
     weekday: weekdayText(date),
     mark,
     lines: lines.map(({ courtId, off, cells }) => ({
+      courtId,
       off,
       cells: cells.map((cell) => ({
         ...show(cell, { date, courtId }),

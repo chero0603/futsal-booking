@@ -150,12 +150,12 @@ test("空きを確かめた後に、ほかの人が先の週へ入れても、1 
   assert.equal(rows(app, "courtUse").length, 2);
 });
 
-test("毎週の休業を、1 面でも、すべてのコートでも入れられる。1 回ずつやめられる", async (t) => {
+test("毎週の休業を、1 面でも、すべてのコートでも入れられる。1 回ずつ直し、やめられる", async (t) => {
   const { app, tab } = await opened(t);
   const close = { do: "close", weeks: "3", note: "スクール", start: String(h(10)), end: String(h(12)) };
   const res = await send(tab, { ...close, scope: "all" });
   const page = await tab.get(res.location ?? "");
-  assert.deepEqual(screen(page).notices, ["info: 毎週の休業を入れました。1 回ずつやめられます。"]);
+  assert.deepEqual(screen(page).notices, ["info: 毎週の休業を入れました。1 回ずつ直したり、やめたりできます。"]);
   assert.match(plain(panelOf(page.text)), /日時 2026年12月25日（金） 10:00〜12:00 .* 理由 スクール/);
   const uses = () =>
     rows(app, "courtUse", "startAt", "courtId")

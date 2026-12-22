@@ -19,7 +19,7 @@ export const LEDGER_CSS = `
 .panel .weekly{list-style:none;margin:0;padding:0}
 .weekly li{display:flex;justify-content:space-between;gap:var(--s3);padding:var(--s1) 0;border-bottom:1px solid var(--line);font-size:var(--t2)}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
-.views{display:none}
+.views,.by-mouse{display:none}
 .table .line li{padding:0}
 .table .line a{display:block;height:100%;overflow:hidden;padding:var(--s1);color:inherit;font-size:inherit;line-height:1.3;text-decoration:none}
 .table .line :is(b,small){display:block;overflow:hidden;font-size:inherit;text-overflow:ellipsis}
@@ -33,6 +33,19 @@ export const LEDGER_CSS = `
 .table .week{margin-top:0}
 .table .line a{padding:0 var(--s1);align-content:center}
 .table .line b,.table .line small{white-space:nowrap}
+.table .line .ghost{position:relative;z-index:3;overflow:visible;border:2px solid var(--ink);background:var(--paper);pointer-events:none}
+.table .line .ghost b{position:absolute;inset:100% auto auto 0;padding:0 var(--s2);overflow:visible;background:var(--ink);color:var(--paper);line-height:2}
+.refused .line .ghost{border-style:dashed;background:var(--fill)}
+.grabbed{opacity:.4}
+}
+@media (min-width:641px) and (hover:hover) and (pointer:fine){
+.can-drag .by-mouse{display:list-item}
+.can-drag .line :is(.taken,.shut) a{position:relative;cursor:grab}
+.can-drag .line :is(.taken,.shut) a::after{content:"";position:absolute;inset:0 0 0 auto;width:8px;cursor:ew-resize}
+.can-drag .line :is(.taken,.shut) a:hover::after{background:var(--ink)}
+.dragging{cursor:grabbing}
+.refused{cursor:not-allowed}
+.dragging .line a{pointer-events:none}
 }
 @media (min-width:1001px){
 .ledger{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:var(--s5);align-items:start}

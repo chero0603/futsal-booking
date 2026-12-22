@@ -159,6 +159,41 @@ test("休業は、1 面ずつでも、同じ時間と理由の全コートをま
   );
 });
 
+test("休業を、同じ番号のまま、別の時間・面・理由に直せる。ふさがっている所と、やめた休業・予約・ほかの施設の休業は動かさない", async () => {
+  const { bookings, uses, taken, rows } = courts();
+  const id = (await uses.close("t1", ["A"], { times: [span(h(10), h(12))], note: "点検" }, log())) ?? assert.fail();
+  await bookings.add("t1", booking({ courtId: "B" }), log(), noMail);
+  const to = (courtId: string, start: number, end: number) => ({ courtId, ...span(start, end), note: "整備" });
+  assert.equal(await uses.move("t1", id, to("B", h(18), h(20)), log("だめ")), "taken");
+  assert.equal(await uses.move("t2", id, to("Z", h(10), h(12)), log("だめ")), "gone", "ほかの施設");
+  assert.deepEqual(taken(), ["A 01:00-03:00", "B 10:00-12:00"], "元の休業が残る");
+  await assert.rejects(uses.move("t1", id, to("Z", h(10), h(12)), log("だめ")), /FOREIGN KEY/);
+  assert.deepEqual(taken(), ["A 01:00-03:00", "B 10:00-12:00"]);
+
+  assert.equal(await uses.move("t1", id, to("A", h(11), h(13)), log("少しだけ")), "changed");
+  assert.equal(await uses.move("t1", id, to("B", h(12), h(14)), log("B へ")), "changed");
+  const moved = await uses.closure("t1", id);
+  assert.deepEqual(moved && { courtId: moved.courtId, startAt: moved.startAt, note: moved.note }, {
+    courtId: "B",
+    startAt: timeOf(FRIDAY, h(12)),
+    note: "整備",
+  });
+  const use = String(rows("courtUse", "bookingId", "id").find(([bookingId]) => bookingId)?.[1]);
+  assert.equal(await uses.move("t1", use, to("C", h(10), h(12)), log("だめ")), "gone", "予約の行");
+  assert.deepEqual(taken(), ["B 03:00-05:00", "B 10:00-12:00"]);
+
+  if (moved) await uses.reopen("t1", moved, false, log());
+  assert.equal(await uses.move("t1", id, to("A", h(10), h(12)), log("だめ")), "gone", "やめた休業");
+  assert.deepEqual(taken(), ["B 10:00-12:00"]);
+  assert.deepEqual(
+    rows("auditLog", "action", "actorId", "targetId", "detail").filter(([action]) => action === "closure.change"),
+    [
+      ["closure.change", "s1", "t1", "少しだけ"],
+      ["closure.change", "s1", "t1", "B へ"],
+    ],
+  );
+});
+
 test("ほかの施設のコートは、休業にできず、読めない", async () => {
   const { uses, close, taken, rows } = courts();
   assert.equal(await close("Z", h(10), h(12)), false);

@@ -1,0 +1,183 @@
+// 台帳で、休業を直す画面（src/features/ledger/closures.ts）。DB は test/court-use-db.test.ts、マウスの操作は e2e/23-ledger-drag.mjs。
+// 決まりは docs/booking.md「台帳」
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { timeOf } from "../src/domain/jst.ts";
+import type { App } from "./app.ts";
+import { rows, screen } from "./flows.ts";
+import {
+  beforeWrite,
+  book,
+  BUSY,
+  cells,
+  changeOf,
+  type Form,
+  FRIDAY,
+  h,
+  names,
+  NOT_LENT,
+  opened,
+  panelOf,
+  plain,
+  select,
+  send,
+  TAKEN,
+} from "./ledger.ts";
+
+const SATURDAY = "2026-12-26";
+/** 金曜の 10〜12 時、A コートの休業を、開いて直すときに送る値 */
+const SAME = { do: "save", date: FRIDAY, start: String(h(10)), end: String(h(12)), court: "A", note: "点検" };
+
+/** 台帳に、直す休業が 1 つあるところ（over で、まとめて入れることもできる）。edit は、変えた所だけを渡して送る */
+async function closed(t: TestContext, over: Form = {}) {
+  const { app, tab } = await opened(t);
+  const { location } = await send(tab, { ...SAME, do: "close", ...over });
+  const path = /^(.*)\?done=closed#/.exec(location ?? "")?.[1] ?? assert.fail(`休業が入らない: ${location}`);
+  const edit = (change: Partial<typeof SAME> = {}) => tab.post(`${path}/edit`, { ...SAME, ...change });
+  return { app, tab, path, edit };
+}
+/** 休業（面・始まり・終わりの日本時間・理由） */
+const closures = (app: App) =>
+  rows(app, "courtUse", "note", "courtId", "startAt", "endAt")
+    .filter(([note]) => note !== null)
+    .map(([note, courtId, ...times]) =>
+      [
+        courtId,
+        ...times.map((at) => new Date(Date.parse(String(at)) + 9 * 36e5).toISOString().slice(5, 16)),
+        note,
+      ].join(" "),
+    );
+const BEFORE = ["A 12-25T10:00 12-25T12:00 点検"];
+
+test("休業の画面から、日付・時間・コート・理由を直せる。保存するまでは変わらない", async (t) => {
+  const { app, tab, path, edit } = await closed(t);
+  const ids = rows(app, "courtUse", "id");
+  assert.match(panelOf((await tab.get(path)).text), new RegExp(`<a class="btn" href="${path}/edit">休業を直す</a>`));
+
+  const open = await tab.get(`${path}/edit`);
+  const form = panelOf(open.text);
+  assert.match(form, /<h2>休業を直す<\/h2>/);
+  assert.equal(changeOf(form), "いまの休業 2026年12月25日（金） 10:00〜12:00 Aコート");
+  assert.deepEqual([screen(open).values["date"], screen(open).values["note"]], [FRIDAY, "点検"]);
+  assert.deepEqual(
+    ["start", "end", "court"].map((id) => select(form, id).value),
+    [String(h(10)), String(h(12)), "A"],
+  );
+  assert.doesNotMatch(form, /料金|メールで知らせる|ほかの面の休業/);
+
+  const moved = { date: SATURDAY, start: String(h(14)), end: String(h(17)), court: "B", note: "床の整備" };
+  const draft = await edit({ ...moved, do: "draft" });
+  assert.deepEqual([draft.status, screen(draft).errors], [200, {}]);
+  assert.equal(
+    changeOf(draft.text),
+    "いまの休業 2026年12月25日（金） 10:00〜12:00 Aコート 直した後 2026年12月26日（土） 14:00〜17:00 Bコート",
+  );
+  assert.deepEqual(closures(app), BEFORE);
+
+  const res = await edit(moved);
+  assert.equal(res.location, `${path}?done=moved#d-${SATURDAY}`);
+  assert.deepEqual(closures(app), ["B 12-26T14:00 12-26T17:00 床の整備"]);
+  assert.deepEqual(rows(app, "courtUse", "id"), ids, "同じ休業のまま");
+  const page = await tab.get(res.location ?? "");
+  assert.deepEqual(screen(page).notices, ["info: 休業を直しました。"]);
+  const facts = plain(/<dl>(.*?)<\/dl>/s.exec(panelOf(page.text))?.[1] ?? "");
+  assert.equal(facts, "日時 2026年12月26日（土） 14:00〜17:00 コート Bコート 理由 床の整備");
+});
+
+test("ふさがっている所と、借りられない時間へは動かせず、元の休業がそのまま残る", async (t) => {
+  const { app, tab, edit } = await closed(t);
+  await book(tab, { start: String(h(14)), end: String(h(16)) });
+  const others = rows(app, "courtUse").length;
+  for (const [change, chosen, asked] of [
+    [{ start: String(h(13)), end: String(h(15)) }, BUSY, TAKEN],
+    [{ start: String(h(22)), end: String(h(24)) }, NOT_LENT, NOT_LENT],
+    [{ start: String(h(9)) }, NOT_LENT, NOT_LENT],
+    [{ start: String(h(12)), end: String(h(12)) }, NOT_LENT, NOT_LENT],
+    [{ start: "x", end: "y" }, NOT_LENT, NOT_LENT],
+  ] as const) {
+    const draft = await edit({ ...change, do: "draft" });
+    assert.deepEqual([draft.status, screen(draft).errors], [200, { start: chosen }], JSON.stringify(change));
+    const res = await edit(change);
+    assert.deepEqual([res.status, screen(res).errors], [400, { start: asked }], JSON.stringify(change));
+    assert.deepEqual(closures(app), BEFORE);
+  }
+  const far = await edit({ date: "2027-12-24" });
+  assert.equal(screen(far).errors["date"], "日付は、今日から 1 年先までの日を選んでください。");
+  const long = await edit({ start: String(h(17)), end: String(h(18)), note: "あ".repeat(31) });
+  assert.deepEqual([long.status, screen(long).errors], [400, { note: "理由は30文字以内で入力してください。" }]);
+
+  // 空きを確かめた後、書き込む直前に、ほかの予約が入る
+  beforeWrite(app, () => book(tab, { start: String(h(17)), end: String(h(19)), name: "鈴木 花子" }));
+  const late = await edit({ start: String(h(17)), end: String(h(18)) });
+  assert.deepEqual([late.status, screen(late).errors["start"]], [400, TAKEN]);
+  assert.deepEqual([closures(app), rows(app, "courtUse").length], [BEFORE, others + 1]);
+});
+
+test("自分のいる時間に重ねて、少しだけ動かせる。つなげたコートだけが開いている時間へも、1 面ずつ動かせる", async (t) => {
+  const { app, edit } = await closed(t);
+  assert.match((await edit({ start: String(h(11)), end: String(h(13)) })).location ?? "", /\?done=moved#/);
+  app.db.prepare(`DELETE FROM "courtRate" WHERE "courtId" = 'A' AND "start" = 1020`).run();
+  assert.match((await edit({ start: String(h(20)), end: String(h(22)) })).location ?? "", /\?done=moved#/);
+  assert.deepEqual(closures(app), ["A 12-25T20:00 12-25T22:00 点検"]);
+});
+
+test("1 日の休業は、空いている日なら、営業時間によらず動かせる。まとめて入れた休業は、直した 1 面だけが動く", async (t) => {
+  const { app, tab, path, edit } = await closed(t, { scope: "day" });
+  app.db.prepare(`UPDATE "courtRate" SET "days" = '[1,2,3,4,5]'`).run();
+  const day = { start: "0", end: String(h(24)) };
+  const open = panelOf((await tab.get(`${path}/edit`)).text);
+  assert.match(open, /同じ時間の、ほかの面の休業は、そのまま残ります。/);
+  assert.equal(changeOf(open), "いまの休業 2026年12月25日（金） 0:00〜24:00 Aコート");
+  assert.deepEqual([select(open, "start").value, select(open, "end").value], ["0", String(h(24))]);
+  assert.deepEqual(select(open, "court"), {
+    options: ["Aコート", "Bコート（空いていません）"],
+    disabled: ["Bコート（空いていません）"],
+    value: "A",
+  });
+  assert.equal((await edit({ ...day, court: "AB" })).status, 404, "つなげて貸すコートには動かせない");
+
+  // 土曜は定休日。1 日の休業なら動かせて、時間を区切ると動かせない
+  assert.equal(screen(await edit({ ...day, date: SATURDAY, start: String(h(10)) })).errors["start"], NOT_LENT);
+  assert.match((await edit({ ...day, date: SATURDAY })).location ?? "", /\?done=moved#/);
+  assert.deepEqual(closures(app).sort(), ["A 12-26T00:00 12-27T00:00 点検", "B 12-25T00:00 12-26T00:00 点検"]);
+  await book(tab, { start: String(h(10)), end: String(h(12)) });
+  assert.equal(screen(await edit({ ...day, date: FRIDAY })).errors["start"], TAKEN, "1 件でも予約のある日");
+});
+
+test("表でつかんで動かした先（URL の日時とコート）で開くと、前と後だけを先に出して確かめる", async (t) => {
+  const { app, tab, path } = await closed(t);
+  const res = await tab.get(`${path}/edit?date=${SATURDAY}&start=${h(14)}&end=${h(16)}&court=B`);
+  const [top = "", folded = ""] = panelOf(res.text).split("<summary>ほかの所も直す</summary>");
+  assert.match(plain(top), /直した後 2026年12月26日（土） 14:00〜16:00 Bコート 保存する$/);
+  assert.deepEqual(names(folded, /<(?:input|select) id="([^"]*)"/g), ["date", "start", "end", "court", "note"]);
+  assert.deepEqual(closures(app), BEFORE, "開いただけでは変わらない");
+  assert.equal(cells(res.text).filter((cell) => cell).length, 1);
+  assert.equal((await tab.get(`${path}/edit?date=${SATURDAY}&start=600&end=720&court=Z`)).status, 404);
+});
+
+test("二重に送ったときは、直した休業を見せる。直しているあいだにやめていれば 404", async (t) => {
+  const { app, tab, path, edit } = await closed(t);
+  const moved = { start: String(h(14)), end: String(h(16)) };
+  const first = await edit(moved);
+  assert.equal((await edit(moved)).location, first.location);
+  assert.deepEqual(rows(app, "auditLog", "action").flat(), ["closure.create", "closure.change"]);
+
+  beforeWrite(app, () => tab.post(`${path}/remove`));
+  assert.equal((await edit()).status, 404);
+  assert.deepEqual(closures(app), [], "やめた休業が、もう一度入ることはない");
+  assert.equal((await tab.get(`${path}/edit`)).status, 404);
+});
+
+test("コートと料金の設定を後から変えても、日時とコートが元のままなら、理由を直せる。過ぎた休業は、同じ日の中でなら直せる", async (t) => {
+  const { app, tab, path, edit } = await closed(t);
+  app.db.prepare(`UPDATE "court" SET "hidden" = 1`).run();
+  assert.deepEqual(select((await tab.get(`${path}/edit`)).text, "court").options, ["Aコート"]);
+  assert.match((await edit({ note: "" })).location ?? "", /\?done=moved#/);
+  assert.deepEqual(closures(app), ["A 12-25T10:00 12-25T12:00 "]);
+  assert.equal(screen(await edit({ start: String(h(11)) })).errors["start"], NOT_LENT);
+  app.db.prepare(`UPDATE "court" SET "hidden" = 0`).run();
+
+  t.mock.timers.setTime(timeOf("2026-12-27", h(9)).getTime());
+  assert.match((await edit({ end: String(h(13)) })).location ?? "", /\?done=moved#/);
+  assert.ok(screen(await edit({ date: SATURDAY })).errors["date"], "過ぎたほかの日");
+});

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { clock } from "../src/domain/court-rate.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import {
+  canClose,
   isOpen,
   ledgerCourts,
   type LedgerDay,
@@ -144,6 +145,39 @@ test("頼まれた時間に借りられるかは、刻み・ふさがり・料�
   ] as const)
     assert.equal(at(start, end), false, why);
   assert.equal(at(h(19), h(21), { courts: [court("A", { rates: [] })] }), false, "貸していないコート");
+});
+
+test("1 面を休業にできるのは、その面を使うどれかのコートを借りられる時間か、空いている 1 日", () => {
+  const [day0, day24] = [0, h(24)];
+  const at = (start: number, end: number, over: Partial<LedgerDay> = {}) =>
+    canClose(day({ courts: [court("A"), court("B")], uses: [use("A", h(12), h(19))], ...over }), court("A"), {
+      start,
+      end,
+    });
+  assert.equal(at(h(19), h(21)), true);
+  assert.equal(at(h(18), h(20)), false, "その面がふさがっている");
+  assert.equal(at(h(22), h(24)), false, "営業時間の外");
+  assert.equal(at(day0, day24), false, "空いていない 1 日");
+  assert.equal(at(day0, day24, { uses: [use("B", h(12), h(19))] }), true, "ほかの面だけがふさがっている");
+  assert.equal(at(day0, day24, { uses: [], courts: [] }), true, "定休日の 1 日");
+  assert.equal(at(day0, h(23), { uses: [] }), false, "1 日より短ければ、営業時間の中だけ");
+  assert.equal(at(h(1), day24, { uses: [] }), false);
+
+  // A は 17 時までで、その後は、つなげた A＋B だけが借りられる
+  const joined = court("AB", { parts: ["A", "B"], rates: [rate(h(17), h(23))] });
+  const evening = { courts: [court("A", { rates: [rate(h(10), h(17))] }), court("B"), joined] };
+  assert.equal(at(h(19), h(21), evening), true);
+  assert.equal(
+    at(h(19), h(21), { ...evening, uses: [use("B", h(19), h(21))] }),
+    true,
+    "つなげる相手のふさがりは見ない",
+  );
+  assert.equal(at(h(19), h(21), { ...evening, uses: [use("A", h(20), h(21))] }), false);
+  assert.equal(
+    at(h(19), h(21), { courts: [court("A", { rates: [] }), court("B")] }),
+    false,
+    "ほかの面だけが借りられる",
+  );
 });
 
 test("毎週くり返せるのは 12 回まで。台帳から入れられる 1 年先を越えない", () => {

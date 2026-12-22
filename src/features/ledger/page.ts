@@ -1,7 +1,7 @@
 // 台帳の画面（docs/booking.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
 import { z } from "zod";
 import { DAY_END } from "../../domain/court-rate.ts";
-import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
+import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { LEDGER_DAYS, ledgerCourts, staffRules } from "../../domain/ledger.ts";
 import { dayText, fullDate, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
@@ -35,6 +35,19 @@ export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) 
 export const courtName = (o: OpenedFacility, id: string) =>
   o.facility.courts.find((court) => court.id === id)?.name ?? "";
 export const kindName = (o: OpenedFacility, id: string) => o.facility.kinds.find((kind) => kind.id === id)?.name ?? "";
+
+const DONE_NOTICES = new Map([
+  ["booked", "予約を入れました。"],
+  ["weekly", "毎週の予約を入れました。1 回ずつ直したり、取り消したりできます。"],
+  ["changed", "予約を直しました。受付番号は変わりません。"],
+  ["changed-mailed", "予約を直しました。受付番号は変わりません。お客さんにメールで知らせました。"],
+  ["closed", "休業を入れました。"],
+  ["weekly-closed", "毎週の休業を入れました。1 回ずつ直したり、やめたりできます。"],
+  ["moved", "休業を直しました。"],
+  ["reopened", "休業をやめました。"],
+]);
+/** 終わった操作を知らせる文 */
+export const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
 
 /** 1 日の表を見ているか */
 const isDayView = (c: C) => c.req.query("view") === "day";
@@ -76,29 +89,38 @@ export async function ledgerPage(
   const kinds = shownKinds(o);
   const courts = ledgerCourts(o.facility.courts, kinds, uses);
   const { id, time } = v.picked ?? {};
-  const board = boardOf(
-    schedule({ courts, uses, from, days, ...staffRules(o.facility.step, now) }),
-    (cell, { date, courtId }) => {
-      if ("from" in cell) {
-        const start = String(cell.from);
-        const isPicked = time?.parts.includes(courtId) && cell.start < time.end && time.start < cell.end;
-        return {
-          text: "",
-          href: linkTo(c, o, "/schedule/new", { court: cell.courtId, date, start }, date),
-          current: date === v.date && isPicked === true,
+  const { step } = o.facility;
+  const table = schedule({ courts, uses, from, days, ...staffRules(step, now) });
+  const board = boardOf(table, (cell, { date, courtId }) => {
+    if ("from" in cell) {
+      const { start, end } = cell;
+      const isPicked = time?.parts.includes(courtId) && start < time.end && time.start < end;
+      return {
+        text: "",
+        href: linkTo(c, o, "/schedule/new", { court: cell.courtId, date, start: String(cell.from) }, date),
+        current: date === v.date && isPicked === true,
+        span: { start, end },
+      };
+    }
+    const { bookingId, name, teamName, note, startAt, endAt } = cell.use;
+    // 表の端で切れていても、ほんとうの時間を渡す
+    const span = { start: minutesOf(date, startAt), end: minutesOf(date, endAt) };
+    return bookingId
+      ? {
+          text: name,
+          note: teamName,
+          href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
+          current: bookingId === id,
+          span,
+        }
+      : {
+          text: "休業",
+          note,
+          href: linkTo(c, o, `/closures/${cell.use.id}`, {}, date),
+          current: cell.use.id === id,
+          span,
         };
-      }
-      const { bookingId, name, teamName, note } = cell.use;
-      return bookingId
-        ? {
-            text: name,
-            note: teamName,
-            href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
-            current: bookingId === id,
-          }
-        : { text: "休業", note, href: linkTo(c, o, `/closures/${cell.use.id}`, {}, date), current: cell.use.id === id };
-    },
-  );
+  });
   const goTo = (date: string) => (isVisible(date, today) ? linkTo(c, o, "/schedule", { date }) : null);
   const top = `/staff/t/${o.tenant.id}`;
   const body = ledgerBody({
@@ -111,6 +133,7 @@ export async function ledgerPage(
       { label: "日", href: `${top}/schedule?date=${v.date}&view=day`, current: days === 1 },
     ],
     board: uses.length || courts.some((court) => court.rates.length) ? board : null,
+    scale: { start: table.start, end: table.end, step },
     settings: isManager(o.role) ? `${top}/settings/courts` : null,
     notice: v.notice ?? null,
     panel: v.panel ?? null,

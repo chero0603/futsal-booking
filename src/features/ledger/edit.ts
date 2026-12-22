@@ -1,20 +1,21 @@
 // 予約を直す画面（docs/booking.md「台帳」）。選んだ日時とコートを動かさずに出し、ふさがっていれば、そばに理由を出す。
 // 日付・時間・コート・種類を変えると、/assets/ledger.js が同じフォームを送り（do=draft）、料金の入った画面を受け取る。
+// 表でつかんで動かすと、/assets/ledger-drag.js が、動かした先を URL に付けて開く。
 // JavaScript が動かないときは、「保存する」を押したときに同じ画面を出し、確かめてからもう一度押してもらう
 import { Hono } from "hono";
 import { changedMail } from "../../domain/booking-mail.ts";
 import { type BookingContent, changeText } from "../../domain/booking.ts";
-import { clock, DAY_END, quote, yen } from "../../domain/court-rate.ts";
-import { duration } from "../../domain/facility.ts";
-import { addDays, dateOf, minutesOf } from "../../domain/jst.ts";
-import { isOpen, LEDGER_DAYS, timesOn } from "../../domain/ledger.ts";
-import { isTaken, periodText } from "../../domain/schedule.ts";
+import { quote, yen } from "../../domain/court-rate.ts";
+import { dateOf, minutesOf } from "../../domain/jst.ts";
+import { isOpen } from "../../domain/ledger.ts";
+import type { Period } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { choice, kindChoice, NOT_LENT, readAsked, readEntry, spanOf, type Values } from "./entry.ts";
+import { dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
+import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, type Values } from "./entry.ts";
 import { changeForm } from "./forms.ts";
 import { type Booking, courtName, kindName, ledgerPage, linkTo, onBooking } from "./page.ts";
 import { editPanel } from "./views.ts";
@@ -23,8 +24,6 @@ export const editBooking = new Hono<AppEnv>();
 
 const PATH = "/staff/t/:id/bookings/:bookingId/edit";
 const CHECK = "料金を確かめて、もう一度「保存する」を押してください。";
-const TAKEN = "この時間は、ふさがっています。ほかの時間かコートを選んでください。";
-const NO_DATE = "日付は、今日から 1 年先までの日を選んでください。";
 const STALE = "ほかの人が、この予約を先に直しました。いまの内容を出したので、もう一度直してください。";
 
 type Entry = NonNullable<Awaited<ReturnType<typeof open>>>;
@@ -47,9 +46,16 @@ function valuesOf({ startAt, endAt, courtId, kind, price, teamName, memo, versio
     quoted: String(price),
     teamName,
     memo,
+    notify: "1",
     version: String(version),
   };
 }
+
+/** 画面に出す、直す前と後 */
+const summary = (o: OpenedFacility, v: Period & { courtId: string; kind: string; price: number }) => [
+  ...placeLines(o, v),
+  `${kindName(o, v.kind)}、${yen(v.price)}`,
+];
 
 /** 記録とメールに書く、予約の中身。コートと種類は、名前にする */
 const contentOf = (o: OpenedFacility, v: Omit<BookingContent, "court"> & { courtId: string }): BookingContent => ({
@@ -58,12 +64,11 @@ const contentOf = (o: OpenedFacility, v: Omit<BookingContent, "court"> & { court
   kind: kindName(o, v.kind),
 });
 
-/** 選んだ日とコートを開く。選べない日なら、予約の日を開いて知らせる */
+/** 選んだ日とコートを開く */
 async function open(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
-  const entry = await readEntry(c, o, sent, booking);
-  if (entry) return { ...entry, dateError: null };
-  const own = await readEntry(c, o, { ...sent, date: dateOf(booking.startAt) }, booking);
-  return own && { ...own, dateError: NO_DATE };
+  const { date, dateError } = dayOf(sent["date"], booking);
+  const entry = await readEntry(c, o, { date, court: sent["court"] }, booking);
+  return entry && { ...entry, dateError };
 }
 
 /**
@@ -72,68 +77,50 @@ async function open(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
  */
 function resolve(entry: Entry, booking: Booking, sent: Values) {
   const { date, court } = entry;
-  const asked = readAsked(sent);
-  const time = { start: asked.start, end: Math.min(asked.end, DAY_END) };
+  const time = readTime(sent);
   const span = spanOf(date, time);
-  const isSame =
-    court.id === booking.courtId &&
-    span.startAt.getTime() === booking.startAt.getTime() &&
-    span.endAt.getTime() === booking.endAt.getTime();
+  const isSame = isUnmoved(booking, { ...span, courtId: court.id });
   const priceOf = (kind: string) => {
     if (isSame && kind === booking.kind) return booking.price;
     return time.start < time.end ? quote(court.rates, { date, ...time, kind, member: false }) : null;
   };
   const prices = entry.kinds.map(({ id, name }) => ({ id, name, price: priceOf(id) }));
   const priced = prices.filter(({ price }) => price !== null);
-  const picked = priced.find(({ id }) => id === asked.kind) ?? priced[0];
+  const { kind } = readAsked(sent);
+  const picked = priced.find(({ id }) => id === kind) ?? priced[0];
   const quoted = String(picked?.price ?? "");
-  const isFree = isSame || isOpen(entry, court, time);
   return {
     time,
     span,
     prices,
     values: {
       ...sent,
-      kind: picked?.id ?? asked.kind,
+      kind: picked?.id ?? kind,
       ...(quoted === sent["quoted"] ? {} : { price: quoted, quoted }),
     },
-    errors: [
-      ...errorOn("date", entry.dateError),
-      ...errorOn("start", isFree ? null : isTaken(court, date, entry.uses, time) ? TAKEN : NOT_LENT),
-    ],
+    errors: placeErrors(entry, sent, { time, isFree: isSame || isOpen(entry, court, time) }),
   };
 }
 
-type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400 };
+type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; folded?: boolean };
 function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: Asked, v: Outcome = {}) {
   const { date, court, courts } = entry;
-  const { time, prices, values } = asked;
-  const { errors = asked.errors, notice = null, status = 200 } = v;
-  const today = dateOf(new Date());
-  const own = dateOf(booking.startAt);
-  const times = timesOn(entry, [time.start, time.end]);
+  const { time, span, prices, values } = asked;
+  const { errors = asked.errors, notice = null, status = 200, folded = false } = v;
+  const price = changeForm.shape.price.safeParse(values["price"]).data;
   const panel = editPanel({
     close: bookingLink(c, o, booking),
     action: linkTo(c, o, `/bookings/${booking.id}/edit`),
-    before: [periodText(booking), courtName(o, booking.courtId), kindName(o, booking.kind), yen(booking.price)].join(
-      "、",
-    ),
+    before: summary(o, booking),
+    after:
+      asked.errors.length || price === undefined
+        ? null
+        : summary(o, { ...span, courtId: court.id, kind: values.kind, price }),
     values,
     errors,
     notice,
-    dates: { min: own < today ? own : today, max: addDays(today, LEDGER_DAYS) },
-    place: {
-      starts: times.slice(0, -1).map((at) => choice(String(at), clock(at))),
-      ends: times
-        .filter((at) => at > time.start)
-        .map((at) => choice(String(at), `${clock(at)}（${duration(at - time.start)}）`)),
-      courts: courts.map((other) =>
-        choice(other.id, other.name, other === court || isOpen(entry, other, time), "空いていません"),
-      ),
-      start: String(time.start),
-      end: String(time.end),
-      court: court.id,
-    },
+    folded: folded && !errors.length,
+    ...placeOf(entry, { own: booking, time, choices: courts, isFree: (other) => isOpen(entry, other, time) }),
     // 選んである種類は、料金が無くても選べる形のままにする（選べない形にすると、ブラウザが送らない）
     kinds: prices.map((kind) =>
       kind.id === values.kind && kind.price === null ? choice(kind.id, kind.name) : kindChoice(kind),
@@ -144,13 +131,12 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
   return ledgerPage(c, o, { date, status, panel, picked });
 }
 
-/** いまの予約を入れた画面。取り消した予約は直せないので、予約の画面へ移す */
-async function current(c: C, o: OpenedFacility, booking: Booking, errors: FieldError[] = []) {
+/** いまの予約か、表で動かした先（moved）を入れた画面。取り消した予約は直せないので、予約の画面へ移す */
+async function current(c: C, o: OpenedFacility, booking: Booking, v: Outcome & { moved?: Values } = {}) {
   if (booking.status === "canceled") return c.redirect(bookingLink(c, o, booking));
-  const values = valuesOf(booking);
+  const values = { ...valuesOf(booking), ...v.moved };
   const entry = await open(c, o, booking, values);
-  if (!entry) return c.notFound();
-  return page(c, o, booking, entry, resolve(entry, booking, values), { errors, status: errors.length ? 400 : 200 });
+  return entry ? page(c, o, booking, entry, resolve(entry, booking, values), v) : c.notFound();
 }
 
 /** 直したものを保存する。変わった所が無ければ（二重に送られたときも）、何もせずに予約を見せる */
@@ -166,14 +152,16 @@ async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sen
   const after = { ...v.data, ...span, courtId: entry.court.id, kind: values.kind };
   const [from, to] = [contentOf(o, booking), contentOf(o, after)];
   const detail = changeText(from, to);
+  const stale = { errors: pageError(STALE), status: 400 } as const;
   const saved = (done: string) => c.redirect(bookingLink(c, o, { ...booking, ...after }, { done }));
   if (!detail) return saved("changed");
-  if (sent["version"] !== String(booking.version)) return current(c, o, booking, pageError(STALE));
+  if (sent["version"] !== String(booking.version)) return current(c, o, booking, stale);
 
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: to.court };
-  const mail = booking.email
-    ? changedMail(c.env.config, { ...place, to: booking.email }, booking.code, from, to)
-    : null;
+  const mail =
+    booking.email && sent["notify"]
+      ? changedMail(c.env.config, { ...place, to: booking.email }, booking.code, from, to)
+      : null;
   const log = { actor: actorOf(c, "staff", o.userId), detail };
   const result = await c.var.store.bookings.change(o.tenant.id, booking, after, log, mail);
   if (result === "changed") {
@@ -182,7 +170,7 @@ async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sen
   }
   const latest = await c.var.store.bookings.find(o.tenant.id, booking.id);
   if (!latest) return c.notFound();
-  if (result === "stale") return current(c, o, latest, pageError(STALE));
+  if (result === "stale") return current(c, o, latest, stale);
   const again = await open(c, o, latest, sent);
   if (!again) return c.notFound();
   return page(c, o, latest, again, resolve(again, latest, sent), { errors: errorOn("start", TAKEN), status: 400 });
@@ -190,7 +178,10 @@ async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sen
 
 editBooking.get(
   PATH,
-  onBooking((c, o, booking) => current(c, o, booking)),
+  onBooking((c, o, booking) => {
+    const moved = movedTo(c);
+    return current(c, o, booking, moved ? { moved, folded: true } : {});
+  }),
 );
 
 editBooking.post(

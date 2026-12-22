@@ -12,6 +12,8 @@ export const FRIDAY = "2026-12-25";
 export const TOP = "/staff/t/t1";
 export const PHONE = "09000000001";
 export const TAKEN = "先に予約が入りました。ほかの時間かコートを選んでください。";
+export const BUSY = "この時間は、ふさがっています。ほかの時間かコートを選んでください。";
+export const NOT_LENT = "この時間は、このコートを借りられません。はじまりとおわりを選び直してください。";
 
 /** 毎日 10〜23 時に借りられる 3 つのコート（A・B と、つなげた A＋B）。学生の金額は A の 17 時までだけ */
 export function addCourts({ db }: App) {
@@ -115,6 +117,9 @@ export function select(html: string, id: string) {
 /** 選んだものの欄（PC では表の右、スマホでは次の画面） */
 export const panelOf = (html: string) =>
   /<aside class="panel"[^>]*>(.*?)<\/aside>/s.exec(html)?.[1] ?? assert.fail("欄が無い");
+/** 直す欄に出る、直す前と後 */
+export const changeOf = (html: string) =>
+  plain(/<div id="change"[^>]*>(.*?)<\/div>/s.exec(html)?.[1] ?? assert.fail("直す前と後が無い"));
 /** 表の、金曜の 1 面（行の順）のマス */
 export const cells = (html: string, line = 0) =>
   names(

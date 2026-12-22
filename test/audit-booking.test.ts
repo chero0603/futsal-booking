@@ -1,4 +1,4 @@
-// 台帳の操作の記録（docs/booking.md「台帳」）。予約・変更・休業・取り消しと、手で直した料金を、操作したスタッフと一緒に残す。
+// 台帳の操作の記録（docs/booking.md「台帳」）。予約と休業の、入れる・直す・取り消すと、手で直した料金を、操作したスタッフと一緒に残す。
 // お客さんの名前・連絡先・チーム名・メモと、休業の理由は残さない
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -68,6 +68,25 @@ test("予約を直すと、前と後のコート・日時・種類・料金が�
     `booking.change / ${id} / メモ`,
   ]);
   assert.doesNotMatch(JSON.stringify(rows(app, "auditLog", "reason", "detail")), /はとば|みなと|鈴木|佐藤/);
+});
+
+test("休業を直すと、前と後のコートと日時が記録に残る。理由は、変えたことだけを残す", async (t) => {
+  const { app, tab } = await opened(t);
+  const { location } = await send(tab, { do: "close", start: String(h(10)), end: String(h(12)), note: "鈴木様の大会" });
+  const edit = (change: Record<string, string>) =>
+    tab.post(`${(location ?? "").split("?")[0]}/edit`, { do: "save", date: FRIDAY, court: "A", ...change });
+  const noon = { start: String(h(12)), end: String(h(14)) };
+  await edit({ ...noon, note: "鈴木様の大会" });
+  await edit({ ...noon, date: "2026-12-26", court: "B", note: "佐藤様の大会" });
+  await edit({ ...noon, date: "2026-12-26", court: "B", note: "" });
+  await edit({ ...noon, date: "2026-12-26", court: "B", note: "" });
+  await edit({ ...noon, start: String(h(8)), note: "" });
+  assert.deepEqual(logs(app).slice(1), [
+    `closure.change / tenant t1 / Aコート ${FRIDAY} 10:00〜12:00 → Aコート ${FRIDAY} 12:00〜14:00`,
+    `closure.change / tenant t1 / Aコート ${FRIDAY} 12:00〜14:00 → Bコート 2026-12-26 12:00〜14:00、理由`,
+    "closure.change / tenant t1 / Bコート 2026-12-26 12:00〜14:00、理由",
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows(app, "auditLog", "reason", "detail")), /鈴木|佐藤|大会/);
 });
 
 test("毎週の予約は 1 回ごとに、毎週の休業は 1 つにまとめて、記録に残る", async (t) => {

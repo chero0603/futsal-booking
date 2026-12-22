@@ -239,10 +239,12 @@ async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
 newEntry.get(
   PATH,
   opened(async (c, o) => {
-    const asked = { court: c.req.query("court") ?? "", start: c.req.query("start") ?? "" };
+    // end は、表をなぞったときだけ付く（/assets/ledger-drag.js）
+    const [court = "", start = "", end = ""] = ["court", "start", "end"].map((name) => c.req.query(name));
+    const asked = { court, start, end };
     const entry = await open(c, o, asked);
     if (!entry) return c.notFound();
-    const errors = errorOn("start", timeError(entry, asked, { endless: true }));
+    const errors = errorOn("start", timeError(entry, asked, { endless: !end }));
     return page(c, o, entry, await fill(c, o, entry, asked), { errors });
   }),
 );
