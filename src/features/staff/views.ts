@@ -95,8 +95,7 @@ export const staffTenantBody = (v: {
 <h1>${v.name}</h1>
 <p>あなたの役割: ${v.role}</p>
 ${alert(v.notice, v.failed ? "error" : "info")}
-${v.manage ? manageSection(base, v.manage) : ""}
-<p><a href="/staff">ほかの事業者に切り替える</a></p>`;
+${v.manage ? manageSection(base, v.manage) : ""}`;
 };
 
 const roleSelect = (roles: { id: string; label: string }[], label: string) => html`

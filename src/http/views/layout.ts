@@ -4,9 +4,18 @@ import type { HtmlEscapedString } from "hono/utils/html";
 
 export type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
+/** メニューの 1 つ。current は、いま開いている画面か */
+type MenuLink = { href: string; label: string; current: boolean };
+
 export type Page = {
   title: string;
   app: string;
+  /** 左上に出す名前と、押したときに開く画面（無ければサービスの名前だけを出す） */
+  home?: { name: string; href: string } | undefined;
+  /** 共通のメニュー。PC では上、スマホでは下に出る（src/http/views/css.ts） */
+  menu?: MenuLink[] | undefined;
+  /** 表や一覧のように、幅を広く使う画面 */
+  wide?: boolean | undefined;
   body: Html;
   passkeyScript?: boolean | undefined;
   turnstile?: boolean | undefined;
@@ -17,10 +26,16 @@ export type Page = {
   iconScript?: boolean | undefined;
 };
 
+const menuLink = ({ href, label, current }: MenuLink) =>
+  html`<a href="${href}"${current ? raw(' aria-current="page"') : ""}>${label}</a>`;
+
 export function pageHtml({
   cssVersion,
   title,
   app,
+  home,
+  menu = [],
+  wide,
   body,
   passkeyScript,
   turnstile,
@@ -43,8 +58,11 @@ ${iconScript ? raw('<script src="/assets/icon-rules.js" defer></script><script s
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>
-<main>
-<p class="app">${app}</p>
+<header class="head">
+${home ? html`<a class="brand" href="${home.href}">${home.name}</a>` : html`<span class="brand">${app}</span>`}
+${menu.length ? html`<nav class="menu" aria-label="メニュー">${menu.map(menuLink)}</nav>` : ""}
+</header>
+<main${wide ? raw(' class="wide"') : ""}>
 ${body}
 </main>
 </body>

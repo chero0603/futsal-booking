@@ -1,6 +1,7 @@
 // e2e で使うアイコンの画像を作り、配信された画像を読む。描くのと読むのは Playwright の Chromium の canvas で行う
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { STILL } from "./browser.mjs";
 import { B } from "./harness.mjs";
 
 let browser;
@@ -112,7 +113,7 @@ export async function fetchIcon(path) {
 
 export async function openEditor(browser, image, iconPathOf, A) {
   const context = await browser.newContext({
-    locale: "ja-JP",
+    ...STILL,
     viewport: { width: 375, height: 812 },
     hasTouch: true,
   });
