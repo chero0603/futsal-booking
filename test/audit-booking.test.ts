@@ -1,5 +1,5 @@
-// 台帳の操作の記録（docs/booking.md「台帳」）。予約・休業・取り消しと、手で直した料金を、操作したスタッフと一緒に残す。
-// お客さんの名前・連絡先・チーム名と、休業の理由は残さない
+// 台帳の操作の記録（docs/booking.md「台帳」）。予約・変更・休業・取り消しと、手で直した料金を、操作したスタッフと一緒に残す。
+// お客さんの名前・連絡先・チーム名・メモと、休業の理由は残さない
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type App } from "./app.ts";
@@ -52,12 +52,45 @@ test("予約・取り消し・休業は、対象のコートと時間、前と�
   assert.doesNotMatch(written, /鈴木|花子|0901234|hanako|はとば|点検/);
 });
 
+test("予約を直すと、前と後のコート・日時・種類・料金が記録に残る。チーム名とメモは、変えたことだけを残す", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, { teamName: "はとば", memo: "鈴木様の紹介" });
+  const same = { date: FRIDAY, start: String(h(19)), end: String(h(21)), court: "A", kind: "general" };
+  const edit = (change: Record<string, string>) => tab.post(`${path}/edit`, { do: "save", ...same, ...change });
+  const moved = { date: "2026-12-26", start: String(h(10)), end: String(h(12)), kind: "student" };
+  await edit({ ...moved, price: "9000", quoted: "10000", teamName: "みなとFC", memo: "佐藤様へ交代", version: "1" });
+  await edit({ ...moved, price: "9000", quoted: "9000", teamName: "みなとFC", memo: "", version: "2" });
+  await edit({ ...moved, price: "9000", quoted: "9000", teamName: "みなとFC", memo: "", version: "3" });
+  const id = `booking ${path.split("/").at(-1)}`;
+  assert.deepEqual(logs(app), [
+    `booking.create / ${id} / Aコート ${FRIDAY} 19:00〜21:00`,
+    `booking.change / ${id} / Aコート ${FRIDAY} 19:00〜21:00 → Aコート 2026-12-26 10:00〜12:00、種類 一般 → 学生、料金 16,000円 → 9,000円、チーム名、メモ`,
+    `booking.change / ${id} / メモ`,
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows(app, "auditLog", "reason", "detail")), /はとば|みなと|鈴木|佐藤/);
+});
+
+test("毎週の予約は 1 回ごとに、毎週の休業は 1 つにまとめて、記録に残る", async (t) => {
+  const { app, tab } = await opened(t);
+  await send(tab, { weeks: "2", listed: "16000,16000", price: "10000" });
+  await send(tab, { do: "close", weeks: "3", scope: "all", start: String(h(10)), end: String(h(12)) });
+  const [first, second] = rows(app, "booking", "id").flat().map(String);
+  assert.deepEqual(logs(app), [
+    `booking.create / booking ${first} / Aコート ${FRIDAY} 19:00〜21:00`,
+    `booking.change_price / booking ${first} / 16,000円 → 10,000円`,
+    `booking.create / booking ${second} / Aコート 2027-01-01 19:00〜21:00`,
+    `booking.change_price / booking ${second} / 16,000円 → 10,000円`,
+    `closure.create / tenant t1 / すべてのコート ${FRIDAY} 10:00〜12:00 から毎週 3 回`,
+  ]);
+});
+
 test("断られた操作は、記録に残さない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab);
   await tab.post(`${path}/cancel`, { fee: "1" });
   await send(tab, { name: "鈴木 花子" });
   await send(tab, { do: "close" });
+  await tab.post(`${path}/edit`, { do: "save", date: FRIDAY, start: String(h(8)), end: String(h(9)), court: "A" });
   await tab.post(`${path}/cancel`, { fee: "0" });
   await tab.post(`${path}/cancel`, { fee: "0" });
   assert.deepEqual(

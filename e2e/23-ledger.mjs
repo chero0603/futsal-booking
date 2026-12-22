@@ -1,51 +1,33 @@
-// e2e の項目: スタッフの台帳（週・日・スマホの表、予約と休業を入れる、お客さんを引く、料金を直す、チーム名の出し方、取り消し、
-// 同時に入れたとき、JavaScript なし）。scripts/e2e.mjs が順に読む
+// e2e の項目: スタッフの台帳（週・日・スマホの表、予約と休業を入れる、お客さんを引く、料金を直す、チーム名の出し方、予約を直す、
+// 取り消し、同時に入れたとき、JavaScript なし）。毎週の予約は 23-ledger-weekly.mjs。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { addDays, dateOf } from "../src/domain/jst.ts";
-import { addFacility, fullDate, openAs as openStaff, openCourts, PHONE, press, watch, WIDE } from "./facility.mjs";
-import { B, db, log, one } from "./harness.mjs";
+import { addDays } from "../src/domain/jst.ts";
+import { fullDate, openAs as openStaff, PHONE, press, watch, WIDE } from "./facility.mjs";
+import { B, log, one } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
+import {
+  day,
+  filled,
+  form,
+  free,
+  MANAGER,
+  MEMBER,
+  OWNER,
+  panel,
+  table,
+  TOP,
+  unfold,
+  unexpected,
+  uses,
+} from "./ledger.mjs";
 
-const OWNER = "ledger-owner@example.com";
-const MANAGER = "ledger-admin@example.com";
-const MEMBER = "ledger-member@example.com";
-addFacility("kawabe", "かわべフットサル", [
-  { email: OWNER, role: "owner" },
-  { email: MANAGER, role: "admin" },
-  { email: MEMBER, role: "member" },
-]);
-openCourts("kawabe", ["A", "B"]);
-// ネットで借りられるのは 2 時間まで。キャンセル料は、3 日前から 50%
-db.prepare('UPDATE "facility" SET "maxMinutes" = 120, "courtFees" = ? WHERE "tenantId" = ?').run(
-  JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
-  "kawabe",
-);
-const TOP = `${B}/staff/t/kawabe`;
 const GUEST = `${B}/f/kawabe`;
-/** 予約を入れる日（あさって）と、その次の日 */
-const day = addDays(dateOf(new Date()), 2);
 const nextDay = addDays(day, 1);
 
 const browser = await chromium.launch();
 const problems = [];
 const openAs = (email, options) => openStaff(browser, email, problems, options);
-const free = (page, court, time, date = day) =>
-  page.getByRole("link", { name: `${fullDate(date)} ${court}コート ${time}から、空き`, exact: true });
-/** 選んだものの欄 */
-const panel = (page) => page.getByRole("complementary", { name: "選んだもの" });
-const unfold = (page, name) => panel(page).locator("summary", { hasText: name }).click();
-/** 1 日の 1 面の、空きのほかのマスの文 */
-const uses = async (page, court, date = day) => {
-  const cells = page.locator(`#d-${date} .court`, { hasText: `${court}コート` }).locator("li:not(.free)");
-  return (await cells.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
-};
-/** 欄の値が value になるまで待つ（お客さんの名前と料金は、サーバーに聞いてから入る） */
-async function filled(page, id, value) {
-  for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);
-  assert.equal(await page.inputValue(id), value, id);
-}
-const table = (page, date = day) => page.goto(`${TOP}/schedule?date=${date}`);
 
 const desk = await openAs(MEMBER, WIDE);
 const { page } = desk;
@@ -119,6 +101,9 @@ await step(
     ])
       assert.ok(text.includes(shown), shown);
     assert.deepEqual(await uses(page, "A"), ["19時から22時まで、 川辺 太郎 かわべFC"]);
+    const cell = page.locator(`#d-${day} li.taken`);
+    const [square, link] = await Promise.all([cell.boundingBox(), cell.getByRole("link").boundingBox()]);
+    assert.ok(link.width > square.width - 2 && link.height > square.height - 2, "マスのどこを押しても開く");
     const mail = await waitMail((m) => m.to === "taro-kawabe@example.com", mark);
     assert.match(mail.subject, /予約を受け付けました$/);
     assert.ok(mail.body.includes(code));
@@ -195,19 +180,73 @@ await step(
   },
 );
 
-/** 名前を引いて料金を見た後の、A コートの 19〜21 時の予約のフォーム */
-const form = (name, tel) => ({
-  do: "book",
-  court: "kawabe-A",
-  start: String(19 * 60),
-  end: String(21 * 60),
-  kind: "general",
-  phone: tel,
-  known: tel,
-  name,
-  price: "16000",
-  quoted: "16000",
+await step(
+  "予約の画面から、日付・時間・コート・種類・料金・チーム名・メモを直せる。受付番号は変わらず、変わった所がメールで届く",
+  async () => {
+    const codeOf = async () => (await panel(page).innerText()).match(/受付番号\s+(\d{4} \d{4})/)?.[1];
+    const code = await codeOf();
+    assert.ok(code);
+    await panel(page).getByRole("link", { name: "予約を直す" }).click();
+    await panel(page).getByRole("heading", { name: "予約を直す" }).waitFor();
+    await page.fill("#memo", "ビブスを貸す");
+    const typing = await page.locator("#date").elementHandle();
+    await page.fill("#date", nextDay);
+    await filled(page, "#price", "24000");
+    await page.locator(`#d-${nextDay} [aria-current]`).first().waitFor();
+    assert.ok(await typing.evaluate((input) => input.isConnected), "打っている途中の欄は、作り直さない");
+    await page.selectOption("#start", "600");
+    await filled(page, "#end", String(13 * 60));
+    await page.selectOption("#court", { label: "Bコート" });
+    await page.selectOption("#kind", { label: "学生（15,000円）" });
+    await filled(page, "#price", "15000");
+    await page.fill("#price", "14,000");
+    await page.fill("#teamName", "かわべジュニア");
+    assert.equal(await page.inputValue("#memo"), "ビブスを貸す", "欄を差し替えても、入れた文は残る");
+    const mark = log.length;
+    await press(page, "保存する");
+    await page.waitForURL(/\?done=changed-mailed#/);
+    await page.getByText("予約を直しました。受付番号は変わりません。お客さんにメールで知らせました。").waitFor();
+    assert.equal(await codeOf(), code);
+    const text = await panel(page).innerText();
+    for (const shown of [`${fullDate(nextDay)} 10:00〜13:00`, "Bコート", "14,000円（学生）", "ビブスを貸す"])
+      assert.ok(text.includes(shown), shown);
+    assert.deepEqual(await uses(page, "A"), [], "元の枠は空く");
+    assert.deepEqual(await uses(page, "B", nextDay), ["10時から13時まで、 川辺 太郎 かわべジュニア"]);
+    const mail = await waitMail((m) => m.to === "taro-kawabe@example.com", mark);
+    assert.match(mail.subject, /予約の内容が変わりました$/);
+    assert.match(mail.body, /・コート：Aコート → Bコート/);
+    assert.doesNotMatch(mail.body, /ビブス/);
+  },
+);
+
+await step("ふさがっている所へは動かせず、元の予約はそのまま残る。選んだ所がふさがっていると、すぐ分かる", async () => {
+  await panel(page).getByRole("link", { name: "予約を直す" }).click();
+  await page.fill("#date", day);
+  // B コートの 10 時から 11 時半は休業
+  const error = page.locator("#start-error");
+  await error.filter({ hasText: "この時間は、ふさがっています。ほかの時間かコートを選んでください。" }).waitFor();
+  await press(page, "保存する");
+  await page.locator("[data-error-summary]").waitFor();
+  assert.match(await error.innerText(), /^この時間は、ふさがっています。/);
+  assert.deepEqual([await page.inputValue("#date"), await page.inputValue("#start")], [day, "600"]);
+  await page.goto(booked);
+  assert.ok((await panel(page).innerText()).includes(`${fullDate(nextDay)} 10:00〜13:00`));
+  // 空いている元の所へ戻す
+  await panel(page).getByRole("link", { name: "予約を直す" }).click();
+  await page.fill("#date", day);
+  await error.filter({ hasText: "ふさがっています" }).waitFor();
+  await page.selectOption("#court", { label: "Aコート" });
+  await error.waitFor({ state: "hidden" });
+  await page.selectOption("#start", String(19 * 60));
+  await filled(page, "#end", String(22 * 60));
+  await page.selectOption("#kind", { label: "一般（24,000円）" });
+  await filled(page, "#price", "24000");
+  await page.fill("#price", "20000");
+  await press(page, "保存する");
+  await page.waitForURL(/\?done=changed-mailed#/);
+  assert.deepEqual(await uses(page, "A"), ["19時から22時まで、 川辺 太郎 かわべジュニア"]);
 });
+
 await step("取り消すと、規定のキャンセル料か 0 円が記録され、枠はすぐ空く", async () => {
   const cancel = async (label) => {
     await unfold(page, "この予約を取り消す");
@@ -273,17 +312,21 @@ await step("JavaScript を切っても、お客さんと料金を確かめてか
   assert.deepEqual([await plain.inputValue("#name"), await plain.inputValue("#price")], ["川辺 太郎", "24000"]);
   await press(plain, "予約を入れる");
   await plain.waitForURL(/\/bookings\/[^?]+\?done=booked#/);
+  // 直すときも、料金を確かめてから保存する
+  await panel(plain).getByRole("link", { name: "予約を直す" }).tap();
+  await plain.selectOption("#end", { label: "21:00（2時間）" });
+  await press(plain, "保存する");
+  await plain.getByText("料金を確かめて、もう一度「保存する」を押してください。").waitFor();
+  assert.equal(await plain.inputValue("#price"), "16000");
+  await press(plain, "保存する");
+  await plain.waitForURL(/\?done=changed-mailed#/);
   await panel(plain).getByRole("link", { name: "閉じる" }).tap();
   await free(plain, "A", "10時").waitFor();
-  assert.deepEqual((await uses(plain, "B")).at(-1), "19時から22時まで、 川辺 太郎 かわべFC");
+  assert.deepEqual((await uses(plain, "B")).at(-1), "19時から21時まで、 川辺 太郎 かわべジュニア");
 });
 
 await step("台帳の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  // 断られた操作（400）は、ブラウザがエラーとして数えるので除く
-  assert.deepEqual(
-    problems.filter((p) => !/the server responded with a status of 400/.test(p)),
-    [],
-  );
+  assert.deepEqual(unexpected(problems), []);
 });
 
 await browser.close();

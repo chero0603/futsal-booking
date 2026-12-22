@@ -2,7 +2,7 @@
 // 同じ枠の取り合いは test/court-use-db.test.ts。決まりは docs/booking.md「予約」
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001", email: null };
 const MAIL = { ...TARO, email: "taro@example.jp" };
@@ -12,7 +12,7 @@ test("予約を入れると、決めた金額とキャンセル料の段、8 桁
   const fees = [{ unit: "day", before: 1, percent: 50 } as const];
   const id = await bookings.add(
     "t1",
-    booking({ courtId: "AB", customer: MAIL, price: 30000, fees, teamName: "みなと", showName: false }),
+    booking({ courtId: "AB", customer: MAIL, price: 30000, fees, teamName: "みなと", showName: false, memo: "ビブス" }),
     log(),
     noMail,
   );
@@ -29,8 +29,10 @@ test("予約を入れると、決めた金額とキャンセル料の段、8 桁
     fees,
     teamName: "みなと",
     showName: false,
+    memo: "ビブス",
     status: "booked",
     cancelFee: null,
+    version: 1,
     name: "山田 太郎",
     phone: "09000000001",
     email: "taro@example.jp",
@@ -195,7 +197,8 @@ test("チーム名を表に出すかを、1 件ごとに変えられる。ほか
 test("二重に送られた予約は、同じ枠・同じお客さんなら、先に入ったものを引ける", async () => {
   const { bookings } = facilityDb();
   const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
-  assert.equal(await bookings.twin("t1", booking()), id);
+  const slot = { courtId: "A", ...span(h(19), h(21)), customer: TARO };
+  assert.equal(await bookings.twin("t1", slot), id);
   for (const over of [
     { courtId: "B" },
     span(h(19), h(20)),
@@ -203,8 +206,101 @@ test("二重に送られた予約は、同じ枠・同じお客さんなら、�
     { customer: { ...TARO, name: "山田 花子" } },
     { customer: { ...TARO, phone: "09000000002" } },
   ])
-    assert.equal(await bookings.twin("t1", booking(over)), null, JSON.stringify(over));
-  assert.equal(await bookings.twin("t2", booking()), null);
+    assert.equal(await bookings.twin("t1", { ...slot, ...over }), null, JSON.stringify(over));
+  assert.equal(await bookings.twin("t2", slot), null);
   await bookings.cancel("t1", id, 0, log(), null);
-  assert.equal(await bookings.twin("t1", booking()), null, "取り消した予約");
+  assert.equal(await bookings.twin("t1", slot), null, "取り消した予約");
+});
+
+/** 予約を直すときの、直した後の中身 */
+const changed = (over: Partial<Parameters<ReturnType<typeof facilityDb>["bookings"]["change"]>[2]> = {}) => ({
+  ...span(h(10), h(12), "2026-12-26"),
+  courtId: "AB",
+  kind: "student",
+  price: 30000,
+  teamName: "はとば",
+  memo: "ゴールを足す",
+  ...over,
+});
+
+test("予約を直すと、受付番号とキャンセル料の段はそのままで、使う面のふさがりが移る。記録とメールも一緒に残る", async () => {
+  const { bookings, taken, rows } = facilityDb();
+  const fees = [{ unit: "day", before: 1, percent: 50 } as const];
+  const id = (await bookings.add("t1", booking({ fees }), log(), noMail)) ?? assert.fail();
+  const other = await bookings.add("t1", booking({ courtId: "C" }), log(), noMail);
+  const before = (await bookings.find("t1", id)) ?? assert.fail();
+  const mail = { to: "taro@example.jp", subject: "変更", text: "変わった所" };
+  assert.equal(await bookings.change("t1", { id, version: 1 }, changed(), log("直した所"), mail), "changed");
+  assert.deepEqual(await bookings.find("t1", id), { ...before, ...changed(), version: 2 });
+  const uses = rows("courtUse", "courtId", "startAt", "bookingId").map((use) => use.map(String).join(" "));
+  assert.deepEqual(uses.sort(), [
+    `A 2026-12-26T01:00:00.000Z ${id}`,
+    `B 2026-12-26T01:00:00.000Z ${id}`,
+    `C 2026-12-25T10:00:00.000Z ${other}`,
+  ]);
+  assert.deepEqual(rows("auditLog", "action", "targetId", "actorId", "detail").at(-1), [
+    "booking.change",
+    id,
+    "s1",
+    "直した所",
+  ]);
+  assert.deepEqual(rows("mailOutbox", "text"), [["変わった所"]]);
+  // もとの時間と重なる所へも、動かせる
+  const later = changed({ ...span(h(11), h(13), "2026-12-26"), courtId: "A" });
+  assert.equal(await bookings.change("t1", { id, version: 2 }, later, log(), null), "changed");
+  assert.deepEqual(taken(), ["A 02:00-04:00", "C 10:00-12:00"]);
+});
+
+test("ほかの人が先に直したか取り消した予約と、ほかの施設の予約は、直さない。記録もメールも残さない", async () => {
+  const { bookings, taken, rows } = facilityDb();
+  const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
+  const mail = { to: "taro@example.jp", subject: "変更", text: "変わった所" };
+  const change = (tenantId: string, version: number) =>
+    bookings.change(tenantId, { id, version }, changed({ courtId: "C" }), log(), mail);
+  assert.equal(await change("t1", 0), "stale");
+  assert.equal(await change("t1", 2), "stale");
+  assert.equal(await change("t2", 1), "stale");
+  assert.deepEqual(taken(), ["A 10:00-12:00"]);
+  assert.deepEqual(rows("booking", "courtId", "version"), [["A", 1]]);
+  await bookings.cancel("t1", id, 0, log(), null);
+  assert.equal(await change("t1", 1), "stale", "取り消した予約");
+  assert.deepEqual(taken(), [], "取り消した予約で、枠をふさがない");
+  assert.deepEqual(rows("auditLog", "action"), [["booking.create"], ["booking.cancel"]]);
+  assert.deepEqual(rows("mailOutbox"), []);
+});
+
+test("毎週の予約は、1 回ごとに別の予約になる。お客さんは 1 行で、メールは 1 通。1 回だけ取り消せる", async () => {
+  const { bookings, taken, rows } = facilityDb();
+  const dates = ["2026-12-25", "2027-01-01", "2027-01-08"];
+  const times = dates.map((date, i) =>
+    time({ ...span(h(19), h(21), date), price: 10000 + i, detail: date, ...(i ? {} : { repriced: "直した料金" }) }),
+  );
+  let codes: string[] = [];
+  const first = await bookings.add("t1", { ...booking({ memo: "毎週" }), times }, log(), (all) => {
+    codes = all;
+    return { to: "taro@example.jp", subject: "予約", text: all.join() };
+  });
+  const saved = rows("booking", "id", "startAt", "price", "memo", "code", "customerId");
+  assert.deepEqual(
+    saved.map(([, startAt, price, memo, code]) => [startAt, price, memo, code]),
+    [
+      ["2026-12-25T10:00:00.000Z", 10000, "毎週", codes[0]],
+      ["2027-01-01T10:00:00.000Z", 10001, "毎週", codes[1]],
+      ["2027-01-08T10:00:00.000Z", 10002, "毎週", codes[2]],
+    ],
+  );
+  assert.equal(new Set(codes).size, 3);
+  assert.equal(saved[0]?.[0], first, "1 回めの予約を返す");
+  assert.equal(rows("customer").length, 1);
+  assert.deepEqual(rows("mailOutbox", "text"), [[codes.join()]]);
+  const ids = saved.map(([id]) => id);
+  assert.deepEqual(rows("auditLog", "action", "targetId", "detail"), [
+    ["booking.create", ids[0], dates[0]],
+    ["booking.change_price", ids[0], "直した料金"],
+    ["booking.create", ids[1], dates[1]],
+    ["booking.create", ids[2], dates[2]],
+  ]);
+  await bookings.cancel("t1", String(ids[1]), 0, log(), null);
+  assert.deepEqual(rows("booking", "status").flat(), ["booked", "canceled", "booked"]);
+  assert.equal(taken().length, 2);
 });

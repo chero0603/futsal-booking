@@ -4,7 +4,16 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { clock } from "../src/domain/court-rate.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { ledgerCourts, type LedgerDay, slotOf, staffRules } from "../src/domain/ledger.ts";
+import {
+  isOpen,
+  ledgerCourts,
+  type LedgerDay,
+  slotOf,
+  staffRules,
+  timesOn,
+  weeklySlots,
+  weeksFrom,
+} from "../src/domain/ledger.ts";
 import { type CourtUse, startTimes } from "../src/domain/schedule.ts";
 import { type Court, court, EVERY_DAY, FRIDAY, h, price, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
@@ -114,4 +123,69 @@ test("台帳で空きを選ぶと、同じ時間に借りられるほかのコ�
   // どの時間にも、1 つの種類だけで通せる所までしか選べない
   const split = [rate(h(10), h(17), EVERY_DAY, { student }), rate(h(17), h(23))];
   assert.equal(pick(h(15), 0, { kinds, courts: [court("A", { rates: split })] })?.ends.at(-1), h(17));
+});
+
+test("頼まれた時間に借りられるかは、刻み・ふさがり・料金のとおりに決まる。時刻は動かさない", () => {
+  const at = (start: number, end: number, over: Partial<LedgerDay> = {}) => {
+    const asked = day({ uses: [use("A", h(12), h(19))], ...over });
+    return isOpen(asked, asked.courts[0] ?? assert.fail("コートが無い"), { start, end });
+  };
+  assert.equal(at(h(19), h(21)), true);
+  assert.equal(at(h(10), h(12)), true, "すきまなく続く時間");
+  for (const [start, end, why] of [
+    [h(11), h(12, 30), "途中がふさがっている"],
+    [h(18), h(20), "はじめがふさがっている"],
+    [h(19, 15), h(21), "刻みに無いはじまり"],
+    [h(19), h(20, 45), "刻みに無いおわり"],
+    [h(22), h(24), "営業時間の外"],
+    [h(21), h(21), "長さが 0"],
+    [h(21), h(19), "おわりのほうが早い"],
+    [Number.NaN, h(21), "数でない"],
+  ] as const)
+    assert.equal(at(start, end), false, why);
+  assert.equal(at(h(19), h(21), { courts: [court("A", { rates: [] })] }), false, "貸していないコート");
+});
+
+test("毎週くり返せるのは 12 回まで。台帳から入れられる 1 年先を越えない", () => {
+  const now = timeOf(TODAY, h(23, 59));
+  const days = shaped(z.array(z.string()), weeksFrom(FRIDAY, now));
+  assert.deepEqual([days.length, days[0], days[1], days.at(-1)], [12, FRIDAY, "2027-01-01", "2027-03-12"]);
+  const last = addDays(TODAY, 365);
+  assert.deepEqual(weeksFrom(last, now), [last]);
+  assert.deepEqual(weeksFrom(addDays(last, -7), now), [addDays(last, -7), last]);
+  assert.deepEqual(weeksFrom(addDays(last, -6), now), [addDays(last, -6)]);
+});
+
+test("毎週くり返すと、日ごとに料金が決まる。ふさがっている日と、料金の無い日が分かる", () => {
+  const days = [
+    { date: FRIDAY, uses: [use("A", h(21), h(23))] },
+    { date: "2027-01-01", uses: [] },
+    { date: "2027-01-08", uses: [use("A", h(20), h(22), { date: "2027-01-08" })] },
+  ];
+  // 祝日（1 月 1 日）だけ、金額が違う
+  const holiday = [
+    rate(h(10), h(23), [1, 2, 3, 4, 5, 6, 7]),
+    rate(h(10), h(23), [8], { general: { visitor: 9000, member: 1 } }),
+  ];
+  const slots = (rates: Court["rates"], kind = "general") =>
+    weeklySlots(court("A", { rates }), days, { start: h(19), end: h(21), kind });
+  assert.deepEqual(slots(holiday), [
+    { date: FRIDAY, taken: false, price: 16000 },
+    { date: "2027-01-01", taken: false, price: 18000 },
+    { date: "2027-01-08", taken: true, price: 16000 },
+  ]);
+  const prices = (rates: Court["rates"], kind?: string) => slots(rates, kind).map((slot) => slot.price);
+  assert.deepEqual(prices([rate(h(10), h(23), [5])]), [16000, null, 16000], "祝日は休み");
+  assert.deepEqual(prices(holiday, "student"), [null, null, null], "金額の無い種類");
+});
+
+test("予約を直すときは、どれかのコートが開いているあいだの刻みから、時刻を選べる。いま選んでいる時刻は、いつでも残す", () => {
+  const courts = [court("A", { rates: [rate(h(10), h(12))] }), court("B", { rates: [rate(h(22), h(24), [5])] })];
+  const times = (step: 15 | 30 | 60, chosen: number[] = [], date = FRIDAY) =>
+    shaped(z.array(z.number()), timesOn({ date, courts, step }, chosen)).map(clock).join(" ");
+  assert.equal(times(60), "10:00 11:00 12:00 22:00 23:00 24:00");
+  assert.equal(times(30), "10:00 10:30 11:00 11:30 12:00 22:00 22:30 23:00 23:30 24:00");
+  assert.equal(times(60, [], "2026-12-26"), "10:00 11:00 12:00");
+  assert.equal(times(60, [h(11), h(9, 15), h(12, 30)]), "9:15 10:00 11:00 12:00 12:30 22:00 23:00 24:00");
+  assert.equal(times(60, [h(9, 10), h(25), Number.NaN]), times(60), "刻みに無い時刻は出さない");
 });

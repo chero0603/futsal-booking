@@ -2,22 +2,34 @@
 import { z } from "zod";
 import { BOOKING_STATUSES, newCode } from "../../domain/booking.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
+import type { Actor, AuditAction } from "../../domain/audit.ts";
 import type { Mail } from "../../domain/mail.ts";
+import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { type Log, occupy, unlessTaken } from "./court-uses.ts";
+import { type Log, PARTS, unlessTaken } from "./court-uses.ts";
 import { type Customer, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { changed, changes, date, fees, flag, one } from "./rows.ts";
 
 /** 同じ枠の、同じお客さんか */
-type Slot = { courtId: string; startAt: Date; endAt: Date; customer: Customer };
-type NewBooking = Slot & {
+type Slot = Period & { courtId: string; customer: Customer };
+/** 1 回分の日時と料金。detail と repriced は、操作の記録に残す、コートと時間と、手で直した料金の前と後 */
+type Time = Period & { price: number; detail: string; repriced?: string | undefined };
+/** 予約。毎週の予約では、times の数だけ行ができる */
+type NewBooking = {
+  courtId: string;
+  customer: Customer;
   kind: string;
-  price: number;
   fees: CancelFee[];
   teamName: string;
   showName: boolean;
+  memo: string;
+  times: Time[];
 };
+/** 直す予約と、直す人が見ていた版 */
+type Version = { id: string; version: number };
+/** 直した後の予約 */
+type Changed = Period & { courtId: string; kind: string; price: number; teamName: string; memo: string };
 
 const bookingRow = z.object({
   id: z.string(),
@@ -29,28 +41,35 @@ const bookingRow = z.object({
   fees,
   teamName: z.string(),
   showName: flag,
+  memo: z.string(),
   code: z.string(),
   status: z.enum(BOOKING_STATUSES),
   cancelFee: z.number().nullable(),
+  version: z.number(),
   name: z.string(),
   phone: z.string(),
   email: z.string().nullable(),
 });
 
-/** repriced は、料金を手で直したときの、前と後の金額 */
-type NewLog = Log & { repriced?: string | undefined };
-/** 受付番号からメールを作る。送らないなら null */
-type MailOf = (code: string) => Mail | null;
+/** 受付番号（times の順）からメールを作る。送らないなら null */
+type MailOf = (codes: string[]) => Mail | null;
 
 /** 受付番号がほかの予約と重なったときに、作り直す回数 */
 const RETRIES = 3;
 
 /** 予約の行を入れる文。お客さんの行を入れる文（saveCustomer）の後に置く */
-const insertBooking = (db: D1Database, tenantId: string, id: string, code: string, v: NewBooking, now: Date) =>
+const insertBooking = (
+  db: D1Database,
+  tenantId: string,
+  v: NewBooking,
+  { id, code, startAt, endAt, price }: Time & { id: string; code: string },
+  now: Date,
+) =>
   db
     .prepare(
       `INSERT INTO "booking" ("tenantId", "customerId", "id", "courtId", "startAt", "endAt", "kind", "price", "fees",
-         "teamName", "showName", "code", "createdAt") VALUES (?1, ${SAME_CUSTOMER}, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
+         "teamName", "showName", "memo", "code", "createdAt")
+       VALUES (?1, ${SAME_CUSTOMER}, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
     )
     .bind(
       tenantId,
@@ -59,54 +78,119 @@ const insertBooking = (db: D1Database, tenantId: string, id: string, code: strin
       v.customer.name,
       id,
       v.courtId,
-      v.startAt.toISOString(),
-      v.endAt.toISOString(),
+      startAt.toISOString(),
+      endAt.toISOString(),
       v.kind,
-      v.price,
+      price,
       JSON.stringify(v.fees),
       v.teamName,
       Number(v.showName),
+      v.memo,
       code,
       now.toISOString(),
     );
 
-async function addBooking(
+/** 予約の行のとおりに、使う面をふさぐ文。取り消した予約ではふさがない */
+const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
+  db
+    .prepare(
+      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId")
+       SELECT lower(hex(randomblob(16))), b."tenantId", part."value", b."startAt", b."endAt", b."id"
+       FROM "booking" b JOIN "court" c ON c."id" = b."courtId", ${PARTS}
+       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" = 'booked'`,
+    )
+    .bind(tenantId, JSON.stringify(bookingIds));
+/** 予約がふさいでいる面を空ける文 */
+const release = (db: D1Database, tenantId: string, id: string) =>
+  db.prepare(`DELETE FROM "courtUse" WHERE "tenantId" = ? AND "bookingId" = ?`).bind(tenantId, id);
+
+async function addBookings(
   db: D1Database,
   tenantId: string,
   v: NewBooking,
-  log: NewLog,
+  actor: Actor,
   mailOf: MailOf,
   now: Date,
   left = RETRIES,
 ): Promise<string | null> {
-  const { actor, detail, repriced } = log;
-  const id = crypto.randomUUID();
-  const code = newCode();
-  const mail = mailOf(code);
+  const bookings = v.times.map((time) => ({ ...time, id: crypto.randomUUID(), code: newCode() }));
+  const mail = mailOf(bookings.map(({ code }) => code));
+  const log = (action: AuditAction, id: string, detail: string) =>
+    recordIfChanged(db, action, actor, id, now, { detail });
   try {
     const saved = await unlessTaken(db, [
       saveCustomer(db, tenantId, v.customer, now),
-      insertBooking(db, tenantId, id, code, v, now),
-      occupy(db, tenantId, [v.courtId], { startAt: v.startAt, endAt: v.endAt, bookingId: id, note: null }),
-      recordIfChanged(db, "booking.create", actor, id, now, { detail }),
-      ...(repriced ? [recordIfChanged(db, "booking.change_price", actor, id, now, { detail: repriced })] : []),
+      ...bookings.flatMap((booking) => [
+        insertBooking(db, tenantId, v, booking, now),
+        log("booking.create", booking.id, booking.detail),
+        ...(booking.repriced ? [log("booking.change_price", booking.id, booking.repriced)] : []),
+      ]),
       ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+      occupy(
+        db,
+        tenantId,
+        bookings.map(({ id }) => id),
+      ),
     ]);
-    return saved ? id : null;
+    return (saved && bookings[0]?.id) ?? null;
   } catch (e) {
     if (left && e instanceof Error && e.message.includes("booking.code"))
-      return addBooking(db, tenantId, v, log, mailOf, now, left - 1);
+      return addBookings(db, tenantId, v, actor, mailOf, now, left - 1);
     throw e;
   }
 }
 
+/**
+ * 予約を直す。version は、直す人が見ていた版。動かす先がふさがっていれば "taken"、ほかの人が先に直したか取り消していれば
+ * "stale" を返し、どちらも、元の予約とふさがりのまま残す
+ */
+async function changeBooking(
+  db: D1Database,
+  tenantId: string,
+  { id, version }: Version,
+  v: Changed,
+  { actor, detail }: Log,
+  mail: Mail | null,
+  now: Date,
+) {
+  const saved = await unlessTaken(db, [
+    db
+      .prepare(
+        `UPDATE "booking" SET "courtId" = ?, "startAt" = ?, "endAt" = ?, "kind" = ?, "price" = ?, "teamName" = ?, "memo" = ?,
+           "version" = "version" + 1 WHERE "tenantId" = ? AND "id" = ? AND "version" = ? AND "status" = 'booked'`,
+      )
+      .bind(
+        v.courtId,
+        v.startAt.toISOString(),
+        v.endAt.toISOString(),
+        v.kind,
+        v.price,
+        v.teamName,
+        v.memo,
+        tenantId,
+        id,
+        version,
+      ),
+    recordIfChanged(db, "booking.change", actor, id, now, { detail }),
+    ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+    // ふさがりは、予約の行のとおりに作り直す（直さなかったときは、同じものに戻る）
+    release(db, tenantId, id),
+    occupy(db, tenantId, [id]),
+  ]);
+  if (!saved) return "taken";
+  return changes(saved) ? "changed" : "stale";
+}
+
 export const bookingStore = (db: D1Database) => ({
   /**
-   * 予約を入れて、その ID を返す。お客さんの行、使う面のふさがり、操作の記録、メールまでを、1 つのトランザクションで行う。
-   * 1 面でもふさがっていれば、何もせず null
+   * 予約を times の数だけ入れて、1 つめの ID を返す。お客さんの行、使う面のふさがり、操作の記録、メールまでを、1 つの
+   * トランザクションで行う。どれか 1 面でもふさがっていれば、1 つも入れず null
    */
-  add: (tenantId: string, v: NewBooking, log: NewLog, mailOf: MailOf, now = new Date()) =>
-    addBooking(db, tenantId, v, log, mailOf, now),
+  add: (tenantId: string, v: NewBooking, { actor }: Pick<Log, "actor">, mailOf: MailOf, now = new Date()) =>
+    addBookings(db, tenantId, v, actor, mailOf, now),
+
+  change: (tenantId: string, id: Version, v: Changed, log: Log, mail: Mail | null, now = new Date()) =>
+    changeBooking(db, tenantId, id, v, log, mail, now),
 
   find: (tenantId: string, id: string) =>
     one(
@@ -152,7 +236,7 @@ export const bookingStore = (db: D1Database) => ({
           .bind(fee, tenantId, id),
         recordIfChanged(db, "booking.cancel", actor, id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        db.prepare(`DELETE FROM "courtUse" WHERE "tenantId" = ? AND "bookingId" = ?`).bind(tenantId, id),
+        release(db, tenantId, id),
       ]),
     ),
 

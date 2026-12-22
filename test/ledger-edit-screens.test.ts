@@ -1,0 +1,306 @@
+// 台帳で、予約を直す画面（src/features/ledger/edit.ts）。DB は test/booking-db.test.ts、JavaScript の動きは e2e/23-ledger.mjs。
+// 決まりは docs/booking.md「台帳」
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { timeOf } from "../src/domain/jst.ts";
+import type { App } from "./app.ts";
+import { rows, screen, type Tab } from "./flows.ts";
+import { beforeWrite, book, cells, type Form, FRIDAY, h, NOW, opened, panelOf, plain, select, send } from "./ledger.ts";
+
+const BUSY = "この時間は、ふさがっています。ほかの時間かコートを選んでください。";
+const NOT_LENT = "この時間は、このコートを借りられません。はじまりとおわりを選び直してください。";
+const SATURDAY = "2026-12-26";
+
+type Edit = Partial<
+  Record<
+    "do" | "date" | "start" | "end" | "court" | "kind" | "price" | "teamName" | "memo" | "quoted" | "version",
+    string
+  >
+>;
+/** 金曜の 19〜21 時、A コート、16,000 円の予約を、開いて直すときに送る値 */
+const SAME = {
+  do: "save",
+  date: FRIDAY,
+  start: String(h(19)),
+  end: String(h(21)),
+  court: "A",
+  kind: "general",
+  price: "16000",
+  quoted: "16000",
+  teamName: "",
+  memo: "",
+  version: "1",
+};
+/** 土曜の 10〜12 時、つなげたコートへ動かす */
+const MOVED = {
+  date: SATURDAY,
+  start: String(h(10)),
+  end: String(h(12)),
+  court: "AB",
+  price: "30000",
+  quoted: "30000",
+};
+
+/** 台帳に、直す予約が 1 つあるところ。edit は、変えた所だけを渡して送る */
+async function booked(t: TestContext, over: Form = {}) {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, over);
+  const edit = (change: Edit = {}, who: Tab = tab) => who.post(`${path}/edit`, { ...SAME, ...change });
+  return { app, tab, path, edit };
+}
+const saved = (app: App) =>
+  rows(app, "booking", "startAt", "endAt", "courtId", "kind", "price", "teamName", "memo", "version")[0];
+const BEFORE = [`${FRIDAY}T10:00:00.000Z`, `${FRIDAY}T12:00:00.000Z`, "A", "general", 16000, "", "", 1];
+
+test("予約の画面から、日付・時間・コート・種類・料金・チーム名・メモを直せる。受付番号とキャンセル料の段は変わらない", async (t) => {
+  const { app, tab, path, edit } = await booked(t, { teamName: "みなとFC", memo: "ビブスを貸す" });
+  const kept = rows(app, "booking", "id", "code", "fees", "customerId", "showName");
+  assert.match(panelOf((await tab.get(path)).text), new RegExp(`<a class="btn" href="${path}/edit">予約を直す</a>`));
+
+  const open = await tab.get(`${path}/edit`);
+  const form = panelOf(open.text);
+  assert.match(form, /<h2>予約を直す<\/h2>/);
+  assert.ok(form.includes("いまの予約：2026年12月25日（金） 19:00〜21:00、Aコート、一般、16,000円"));
+  const { date, price, quoted, teamName, version } = screen(open).values;
+  assert.deepEqual([date, price, quoted, teamName, version], [FRIDAY, "16000", "16000", "みなとFC", "1"]);
+  assert.match(form, /<textarea id="memo"[^>]*>ビブスを貸す<\/textarea>/);
+  assert.match(form, /<input id="date"[^>]* min="2026-12-23" max="2027-12-23"/);
+  assert.deepEqual(
+    ["start", "end", "court", "kind"].map((id) => select(form, id).value),
+    [String(h(19)), String(h(21)), "A", "general"],
+  );
+
+  const moved = { ...MOVED, court: "A", kind: "student", price: "9,000", quoted: "10000" };
+  const res = await edit({ ...moved, teamName: "はとば", memo: "ゴールを足す\r\n2 台" });
+  assert.equal(res.location, `${path}?done=changed#d-${SATURDAY}`);
+  assert.deepEqual(saved(app), [
+    `${SATURDAY}T01:00:00.000Z`,
+    `${SATURDAY}T03:00:00.000Z`,
+    "A",
+    "student",
+    9000,
+    "はとば",
+    "ゴールを足す\n2 台",
+    2,
+  ]);
+  assert.deepEqual(rows(app, "booking", "id", "code", "fees", "customerId", "showName"), kept);
+  const page = await tab.get(res.location ?? "");
+  assert.deepEqual(screen(page).notices, ["info: 予約を直しました。受付番号は変わりません。"]);
+  const facts = plain(/<dl[^>]*>(.*?)<\/dl>/s.exec(panelOf(page.text))?.[1] ?? "");
+  assert.match(facts, /^日時 2026年12月26日（土） 10:00〜12:00 コート Aコート チーム名 はとば /);
+  assert.match(facts, /料金 9,000円（学生） 受付番号 \d{4} \d{4} メモ ゴールを足す 2 台$/);
+  // 元の時間は空き、動かした先がふさがる
+  assert.deepEqual(rows(app, "courtUse", "courtId", "startAt"), [["A", `${SATURDAY}T01:00:00.000Z`]]);
+});
+
+test("日時・コート・種類を変えると、料金を計算し直して見せる。保存するまでは変わらない", async (t) => {
+  const { app, edit } = await booked(t, { price: "12000" });
+  const own = { price: "12000", quoted: "12000" };
+  const draft = async (change: Edit) => {
+    const res = await edit({ do: "draft", ...own, ...change });
+    assert.deepEqual([res.status, screen(res).errors], [200, {}]);
+    const { price, quoted } = screen(res).values;
+    return [price, quoted, select(res.text, "kind").value];
+  };
+  assert.deepEqual(await draft({}), ["12000", "12000", "general"], "元のままなら、予約したときの料金");
+  assert.deepEqual(await draft({ end: String(h(22)) }), ["24000", "24000", "general"]);
+  assert.deepEqual(await draft({ date: SATURDAY }), ["16000", "16000", "general"]);
+  assert.deepEqual(await draft({ court: "B" }), ["18000", "18000", "general"]);
+  assert.deepEqual(await draft({ court: "B", price: "15000", quoted: "18000" }), ["15000", "18000", "general"]);
+  const noon = { start: String(h(12)), end: String(h(14)) };
+  assert.deepEqual(await draft({ ...noon, kind: "student" }), ["10000", "10000", "student"]);
+  // 選んだ種類の料金が無い時間なら、ある種類にする
+  assert.deepEqual(await draft({ kind: "student" }), ["12000", "12000", "general"]);
+  // 途中で変えても、元に戻せば、元の料金になる
+  assert.deepEqual(await draft({ price: "24000", quoted: "24000" }), ["12000", "12000", "general"]);
+  assert.deepEqual(saved(app), [...BEFORE.slice(0, 4), 12000, "", "", 1]);
+});
+
+test("ふさがっている所へは動かせず、元の予約はそのまま残る。選んだ日時は動かさずに、空いているコートが分かる", async (t) => {
+  const { app, tab, edit } = await booked(t);
+  await send(tab, { do: "close", start: String(h(12)), end: String(h(14)) });
+  await book(tab, { start: String(h(16)), end: String(h(18)) });
+  for (const [change, error] of [
+    [{ start: String(h(13)), end: String(h(15)) }, BUSY],
+    [{ start: String(h(17)), end: String(h(20)) }, BUSY],
+    [{ start: String(h(22)), end: String(h(24)) }, NOT_LENT],
+    [{ start: String(h(21)), end: String(h(19)) }, NOT_LENT],
+    [{ start: String(h(19, 15)) }, NOT_LENT],
+    [{ start: "x", end: "y" }, NOT_LENT],
+  ] as const) {
+    const res = await edit(change);
+    assert.deepEqual([res.status, screen(res).errors["start"]], [400, error], JSON.stringify(change));
+    assert.deepEqual(saved(app), BEFORE);
+  }
+  const draft = await edit({ do: "draft", start: String(h(13)), end: String(h(15)) });
+  assert.equal(screen(draft).errors["start"], BUSY);
+  assert.deepEqual(
+    [select(draft.text, "start").value, select(draft.text, "end").value],
+    [String(h(13)), String(h(15))],
+  );
+  assert.deepEqual(select(draft.text, "court"), {
+    options: ["Aコート", "Bコート", "A＋B（空いていません）"],
+    disabled: ["A＋B（空いていません）"],
+    value: "A",
+  });
+  assert.equal(rows(app, "courtUse").length, 3);
+
+  // 空きを確かめた後、書き込む直前に、ほかの予約が入る
+  beforeWrite(app, () => book(tab, { start: String(h(10)), end: String(h(12)), name: "鈴木 花子" }));
+  const late = await edit({ start: String(h(10)), end: String(h(12)) });
+  assert.deepEqual([late.status, screen(late).errors["start"]], [400, BUSY]);
+  assert.deepEqual(saved(app), BEFORE);
+});
+
+test("自分のいる時間に重ねて、少しだけ動かせる。24:00 を越えるおわりは、24:00 にする", async (t) => {
+  const { app, edit } = await booked(t);
+  assert.match((await edit({ start: String(h(20)), end: String(h(22)) })).location ?? "", /\?done=changed#/);
+  assert.equal(saved(app)?.[0], `${FRIDAY}T11:00:00.000Z`);
+  app.db.prepare(`UPDATE "courtRate" SET "end" = 1440 WHERE "end" = 1380`).run();
+  const late = await edit({ do: "draft", start: String(h(23)), end: String(h(25)) });
+  assert.deepEqual(screen(late).errors, {});
+  assert.deepEqual(
+    [select(late.text, "end").options, select(late.text, "end").value],
+    [["23:30（30分）", "24:00（1時間）"], "1440"],
+  );
+});
+
+test("料金・コート・種類の設定を後から変えても、日時とコートが元のままなら、ほかの所を直せる", async (t) => {
+  const { app, tab, path, edit } = await booked(t);
+  app.db.prepare(`UPDATE "courtRate" SET "prices" = json_set("prices", '$.general.visitor', 1)`).run();
+  app.db.prepare(`UPDATE "court" SET "hidden" = 1 WHERE "id" = 'A'`).run();
+  app.db.prepare(`UPDATE "facility" SET "step" = 60, "kinds" = ?`).run(
+    JSON.stringify([
+      { id: "general", name: "一般", note: "", hidden: true },
+      { id: "student", name: "学生", note: "", hidden: false },
+    ]),
+  );
+  const open = panelOf((await tab.get(`${path}/edit`)).text);
+  assert.deepEqual(select(open, "court").options.slice(0, 1), ["Aコート"]);
+  assert.deepEqual(select(open, "kind").options, ["一般（16,000円）", "学生（この時間の料金がありません）"]);
+  assert.match((await edit({ memo: "カギを渡す" })).location ?? "", /\?done=changed#/);
+  assert.deepEqual(saved(app), [...BEFORE.slice(0, 6), "カギを渡す", 2]);
+  // 隠したコートの、ほかの時間へは動かせない
+  const refused = await edit({ start: String(h(10)), end: String(h(12)), version: "2" });
+  assert.equal(screen(refused).errors["start"], NOT_LENT);
+});
+
+test("直した内容は、アドレスのあるお客さんにだけ、メールで知らせる。メモだけを直したときは知らせない", async (t) => {
+  const { app, tab, path, edit } = await booked(t, { email: "taro@example.jp" });
+  await app.settle();
+  const before = app.mails().length;
+  assert.match(panelOf((await tab.get(`${path}/edit`)).text), /保存すると、お客さんにメールで知らせます/);
+  const res = await edit(MOVED);
+  assert.equal(res.location, `${path}?done=changed-mailed#d-${SATURDAY}`);
+  assert.deepEqual(screen(await tab.get(res.location ?? "")).notices, [
+    "info: 予約を直しました。受付番号は変わりません。お客さんにメールで知らせました。",
+  ]);
+  await app.settle();
+  const mails = app.mails().slice(before);
+  assert.deepEqual(
+    mails.map((mail) => [mail.to, mail.subject]),
+    [["taro@example.jp", "【テスト会員】予約の内容が変わりました"]],
+  );
+  const code = String(rows(app, "booking", "code")[0]?.[0]);
+  for (const text of [
+    "うみが、次の予約の内容を変えました。",
+    "・日時：2026年12月25日（金） 19:00〜21:00 → 2026年12月26日（土） 10:00〜12:00\n",
+    "・コート：Aコート → A＋B\n・料金：16,000円 → 30,000円\n",
+    `受付番号：${code.slice(0, 4)} ${code.slice(4)}\n`,
+    "施設（電話 03-0000-0000）",
+  ])
+    assert.ok(mails[0]?.text.includes(text), text);
+
+  assert.equal((await edit({ ...MOVED, memo: "ひみつ", version: "2" })).location, `${path}?done=changed#d-${SATURDAY}`);
+  await app.settle();
+  assert.equal(app.mails().length, before + 1);
+
+  const other = await book(tab, { name: "鈴木 花子", phone: "09000000002", known: "09000000002" });
+  assert.doesNotMatch(panelOf((await tab.get(`${other}/edit`)).text), /メールで知らせます/);
+  await tab.post(`${other}/edit`, { ...SAME, teamName: "はとば" });
+  await app.settle();
+  assert.equal(app.mails().length, before + 1, "アドレスを聞いていないお客さん");
+});
+
+test("ほかの人が先に直していたら、上書きせずに、いまの内容を出す。同じ内容を二重に送ったときは、直した予約を見せる", async (t) => {
+  const { app, path, edit } = await booked(t);
+  const first = await edit({ ...MOVED, memo: "1 人め" });
+  assert.equal((await edit({ ...MOVED, memo: "1 人め" })).location, first.location, "二重に送った");
+  assert.deepEqual([saved(app)?.[2], saved(app)?.[7]], ["AB", 2]);
+
+  const late = await edit({ memo: "2 人め" });
+  assert.equal(late.status, 400);
+  assert.match(late.text, /ほかの人が、この予約を先に直しました。いまの内容を出したので、もう一度直してください。/);
+  assert.deepEqual([screen(late).values["date"], screen(late).values["version"]], [SATURDAY, "2"]);
+  assert.match(late.text, />1 人め<\/textarea>/);
+  assert.equal(saved(app)?.[6], "1 人め");
+
+  // 確かめた後、書き込む直前に、ほかの人が直す
+  beforeWrite(app, () => edit({ ...MOVED, memo: "3 人め", version: "2" }));
+  const race = await edit({ ...MOVED, memo: "4 人め", version: "2" });
+  assert.equal(race.status, 400);
+  assert.match(race.text, />3 人め<\/textarea>/);
+  assert.equal(saved(app)?.[6], "3 人め");
+  assert.equal((await edit({ ...MOVED, memo: "4 人め", version: "3" })).location, `${path}?done=changed#d-${SATURDAY}`);
+});
+
+test("取り消した予約は直せず、予約の画面へ移る。直しているあいだに取り消されたときも同じ", async (t) => {
+  const { app, tab, path, edit } = await booked(t);
+  beforeWrite(app, () => tab.post(`${path}/cancel`, { fee: "0" }));
+  const back = `${path}#d-${FRIDAY}`;
+  assert.equal((await edit({ memo: "カギ" })).location, back);
+  assert.equal((await tab.get(`${path}/edit`)).location, back);
+  assert.equal((await edit(MOVED)).location, back);
+  assert.deepEqual(saved(app), BEFORE);
+  assert.deepEqual(rows(app, "courtUse"), []);
+  assert.doesNotMatch(panelOf((await tab.get(path)).text), /予約を直す/);
+});
+
+test("日付は、今日から 1 年先まで。過ぎた予約は、同じ日の中でなら直せる", async (t) => {
+  const { app, tab, path, edit } = await booked(t);
+  const bad = "日付は、今日から 1 年先までの日を選んでください。";
+  for (const date of ["2026-12-22", "2027-12-24", "2026-02-30", ""]) {
+    const res = await edit({ date });
+    assert.deepEqual([res.status, screen(res).errors["date"]], [400, bad], date);
+    assert.equal(screen(res).values["date"], date, "入れた値を残す");
+  }
+  assert.deepEqual(saved(app), BEFORE);
+  assert.match((await edit({ date: "2027-12-23" })).location ?? "", /#d-2027-12-23$/);
+  await edit({ version: "2" });
+
+  t.mock.timers.setTime(timeOf("2026-12-27", h(9)).getTime());
+  assert.match((await tab.get(`${path}/edit`)).text, /<input id="date"[^>]* min="2026-12-25" max="2027-12-27"/);
+  const longer = { end: String(h(22)), price: "24000", quoted: "24000", version: "3" };
+  assert.match((await edit(longer)).location ?? "", /\?done=changed#/);
+  assert.equal(saved(app)?.[1], `${FRIDAY}T13:00:00.000Z`);
+  assert.equal(screen(await edit({ ...longer, date: SATURDAY })).errors["date"], bad, "過ぎたほかの日");
+  t.mock.timers.setTime(NOW.getTime());
+});
+
+test("料金を見る前に送られたら、保存せずに見せて、もう一度押してもらう（JavaScript が動かないとき）。誤りのある欄は、入れた値を残す", async (t) => {
+  const { app, edit } = await booked(t);
+  const again = "info: 料金を確かめて、もう一度「保存する」を押してください。";
+  const res = await edit({ court: "B" });
+  assert.deepEqual([res.status, screen(res).notices, screen(res).values["price"]], [200, [again], "18000"]);
+  assert.deepEqual(screen(await edit({ kind: "x" })).notices, [again]);
+  for (const [change, errors] of [
+    [{ price: "" }, { price: "料金を、0〜24,000,000 の数字で入力してください。" }],
+    [{ teamName: "あ".repeat(31) }, { teamName: "チーム名は30文字以内で入力してください。" }],
+    [{ memo: "あ".repeat(201) }, { memo: "メモは200文字以内で入力してください。" }],
+  ] as const) {
+    const page = await edit({ memo: "カギ", ...change });
+    assert.deepEqual([page.status, screen(page).errors], [400, errors]);
+    assert.match(page.text, /(カギ|あ)<\/textarea>/);
+  }
+  assert.deepEqual(saved(app), BEFORE);
+  assert.equal((await edit({ court: "Z" })).status, 404);
+});
+
+test("直しているあいだは、表の、いまの予約と、動かす先に印が付く", async (t) => {
+  const { edit } = await booked(t);
+  const marked = (html: string) =>
+    [...html.slice(html.indexOf('<div class="board')).matchAll(/<a [^>]*aria-current="true"[^>]*>(.*?)<\/a>/g)].length;
+  const { text } = await edit({ do: "draft", start: String(h(14)), end: String(h(16)) });
+  assert.equal(marked(text), 3, "19〜21 時の予約と、14 時と 15 時の空き");
+  assert.equal(cells(text).filter((cell) => cell).length, 1);
+});

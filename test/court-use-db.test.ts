@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { booking, facilityDb, FRIDAY, h, log, noMail, span } from "./booking.ts";
+import { booking, facilityDb, FRIDAY, h, log, noMail, span, time } from "./booking.ts";
 
 /** 休業を入れるところまで */
 function courts() {
   const at = facilityDb();
   /** 1 つのコートを休業にする。入ったかを返す */
   const close = async (courtId: string, start: number, end: number, note = "") =>
-    Boolean(await at.uses.close("t1", [courtId], { ...span(start, end), note }, log()));
+    Boolean(await at.uses.close("t1", [courtId], { times: [span(start, end)], note }, log()));
   return { ...at, close };
 }
 
@@ -100,7 +100,7 @@ test("予約と休業は、互いの時間に入れられない", async () => {
 
 test("すべてのコートを、1 回で休業にできる。1 面でもふさがっていれば、どの面にも入らず、記録も残らない", async () => {
   const { uses, taken, rows } = courts();
-  const day = { ...span(h(0), h(24)), note: "点検" };
+  const day = { times: [span(h(0), h(24))], note: "点検" };
   // 一覧にはつなげて貸すコートも入る。同じ面に 2 行は入れない
   const closed = await uses.close("t1", ["A", "B", "C", "AB"], day, log("すべてのコート"));
   assert.deepEqual(taken(), ["A 15:00-15:00", "B 15:00-15:00", "C 15:00-15:00"]);
@@ -119,10 +119,10 @@ test("すべてのコートを、1 回で休業にできる。1 面でもふさ�
 test("休業は、1 面ずつでも、同じ時間と理由の全コートをまとめてでも、やめられる。予約と、ほかの施設の行は消えない", async () => {
   const { bookings, uses, close, taken, rows } = courts();
   await bookings.add("t1", booking(), log(), noMail);
-  await uses.close("t1", ["A", "B", "C"], { ...span(h(10), h(12)), note: "点検" }, log());
+  await uses.close("t1", ["A", "B", "C"], { times: [span(h(10), h(12))], note: "点検" }, log());
   await close("B", h(12), h(14), "点検");
   await close("C", h(12), h(14), "雨");
-  await uses.close("t2", ["Z"], { ...span(h(10), h(12)), note: "点検" }, log());
+  await uses.close("t2", ["Z"], { times: [span(h(10), h(12))], note: "点検" }, log());
   const idOf = async (courtId: string, start: number) =>
     (await uses.ledger("t1", timeOf(FRIDAY, 0), timeOf(FRIDAY, h(24)))).find(
       (use) => use.courtId === courtId && use.startAt.getTime() === timeOf(FRIDAY, start).getTime(),
@@ -164,7 +164,7 @@ test("ほかの施設のコートは、休業にできず、読めない", async
   assert.equal(await close("Z", h(10), h(12)), false);
   assert.equal(await close("none", h(10), h(12)), false);
   assert.deepEqual([taken(), rows("auditLog")], [[], []]);
-  await uses.close("t2", ["Z"], { ...span(h(10), h(12)), note: "" }, log());
+  await uses.close("t2", ["Z"], { times: [span(h(10), h(12))], note: "" }, log());
   for (const read of [uses.between, uses.ledger])
     assert.deepEqual(await read("t1", timeOf(FRIDAY, 0), timeOf(FRIDAY, h(24))), []);
 });
@@ -252,4 +252,51 @@ test("お客さんの表に渡すのは、面と時間、休業かどうか、�
       { id: "", courtId: "A", ...at(12), closed: false, bookingId: none, name: "山田 太郎", teamName: "", note: "" },
     ],
   );
+});
+
+test("ふさがっている所へは予約を動かせず、元の予約と、そのふさがりが残る", async () => {
+  const { bookings, close, taken, rows } = courts();
+  const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
+  await close("B", h(20), h(22));
+  await bookings.add("t1", booking({ courtId: "C", ...span(h(10), h(12)) }), log(), noMail);
+  const before = taken();
+  const move = (courtId: string, start: number, end: number) =>
+    bookings.change(
+      "t1",
+      { id, version: 1 },
+      { ...span(start, end), courtId, kind: "general", price: 1, teamName: "", memo: "" },
+      log(),
+      { to: "taro@example.jp", subject: "変更", text: "" },
+    );
+  assert.equal(await move("B", h(19), h(21)), "taken", "休業");
+  assert.equal(await move("C", h(11), h(13)), "taken", "ほかの予約");
+  assert.equal(await move("AB", h(19), h(21)), "taken", "使う面の 1 つがふさがっている");
+  assert.deepEqual(taken(), before);
+  assert.deepEqual(rows("booking", "courtId", "price", "version")[0], ["A", 16000, 1]);
+  assert.deepEqual(rows("auditLog", "action").flat(), ["booking.create", "closure.create", "booking.create"]);
+  assert.deepEqual(rows("mailOutbox"), []);
+  assert.equal(await move("B", h(18), h(20)), "changed", "すきまなく続く時間");
+});
+
+test("毎週の予約と休業は、1 回でもふさがっていれば、1 つも入らない", async () => {
+  const { bookings, uses, taken, rows } = courts();
+  const weekly = (start: number, end: number) =>
+    ["2026-12-25", "2027-01-01", "2027-01-08"].map((date) => span(start, end, date));
+  const book = (start: number, end: number) =>
+    bookings.add("t1", { ...booking(), times: weekly(start, end).map((span) => time(span)) }, log(), noMail);
+  const close = (start: number, end: number, courtIds = ["A", "B"]) =>
+    uses.close("t1", courtIds, { times: weekly(start, end), note: "点検" }, log("毎週"));
+  // 3 回めだけがふさがっている
+  await bookings.add("t1", booking({ courtId: "B", ...span(h(20), h(22), "2027-01-08") }), log(), noMail);
+  assert.equal(await close(h(19), h(21)), null);
+  assert.deepEqual(taken(), ["B 11:00-13:00"]);
+  assert.ok(await book(h(19), h(21)), "ほかのコートなら入る");
+  assert.equal(await book(h(20), h(22)), null);
+  assert.equal(rows("booking").length, 4);
+
+  const first = (await close(h(10), h(12))) ?? assert.fail("休業が入らない");
+  assert.equal((await uses.closure("t1", first))?.startAt.toISOString(), "2026-12-25T01:00:00.000Z", "1 回めを返す");
+  assert.equal((await uses.closure("t1", first))?.together, 2, "ほかの週の休業は、別に数える");
+  assert.equal(rows("courtUse", "note").filter(([note]) => note === "点検").length, 6);
+  assert.deepEqual(rows("auditLog", "action", "detail").at(-1), ["closure.create", "毎週"], "記録は 1 つ");
 });

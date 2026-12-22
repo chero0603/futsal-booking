@@ -8,8 +8,8 @@ import { addDays, dateOf, minutesBetween, minutesOf, timeOf, weekday } from "./j
 export const WEEK = 7;
 const HOUR = 60;
 type Span = { start: number; end: number };
-/** 1 日の、15 分ごとの時刻と、正時（24:00 まで） */
-const TIMES = Array.from({ length: 96 }, (_, i) => i * SLOT);
+/** 1 日の、15 分ごとの時刻（24:00 は入らない）と、正時（24:00 まで） */
+export const TIMES = Array.from({ length: 96 }, (_, i) => i * SLOT);
 const HOURS = Array.from({ length: 25 }, (_, i) => i * HOUR);
 /** 表のマスの、いちばん短い長さ（分）。これより短い空きは、次の 1 時間とまとめる（スマホの指で押せる大きさにする） */
 const MIN_CELL = 30;
@@ -41,7 +41,8 @@ export const weekdayText = (date: string) =>
   `${"日月火水木金土".charAt(weekday(date))}${isHoliday(date) ? "・祝" : ""}`;
 /** 曜日も付けた日付（例: 12月25日（金）） */
 export const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date)}）`;
-type Period = Pick<CourtUse, "startAt" | "endAt">;
+/** 予約か休業の、始まりと終わり */
+export type Period = Pick<CourtUse, "startAt" | "endAt">;
 /** 日付と時刻。終わりが次の日の 0 時なら 24:00 と書く */
 function partsOf({ startAt, endAt }: Period) {
   const date = dateOf(startAt);

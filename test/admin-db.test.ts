@@ -32,6 +32,7 @@ const TARGETS: Record<string, string> = {
   "staff.remove": "staff",
   "booking.create": "booking",
   "booking.change_price": "booking",
+  "booking.change": "booking",
   "booking.cancel": "booking",
   "closure.create": "tenant",
   "closure.remove": "tenant",

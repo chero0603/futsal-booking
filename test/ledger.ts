@@ -1,4 +1,4 @@
-// 台帳の画面のテストの補助（test/ledger-screens.test.ts・test/audit-booking.test.ts）
+// 台帳の画面のテストの補助（test/ledger-*screens.test.ts・test/audit-booking.test.ts）
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
@@ -70,6 +70,9 @@ export const FORM = {
   known: PHONE,
   matched: "",
   quoted: "16000",
+  memo: "",
+  weeks: "1",
+  listed: "",
   scope: "one",
   note: "",
 };
@@ -91,3 +94,30 @@ export function beforeWrite({ hook }: App, run: () => Promise<unknown>) {
     await run();
   };
 }
+
+/** pattern の 1 つめの組に当たるものを、すべて取り出す */
+export const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");
+/** タグを除いた文 */
+export const plain = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+/** 一覧の欄の、選べる値と文、選ばれている値 */
+export function select(html: string, id: string) {
+  const box = new RegExp(`<select id="${id}"[^>]*>(.*?)</select>`, "s").exec(html)?.[1] ?? assert.fail(`${id} が無い`);
+  return {
+    options: names(box, /<option [^>]*>([^<]*)</g),
+    disabled: names(box, /<option [^>]* disabled>([^<]*)</g),
+    value: /<option value="([^"]*)" selected/.exec(box)?.[1],
+  };
+}
+/** 選んだものの欄（PC では表の右、スマホでは次の画面） */
+export const panelOf = (html: string) =>
+  /<aside class="panel"[^>]*>(.*?)<\/aside>/s.exec(html)?.[1] ?? assert.fail("欄が無い");
+/** 表の、金曜の 1 面（行の順）のマス */
+export const cells = (html: string, line = 0) =>
+  names(
+    html.split('id="d-2026-12-25"')[1]?.split('class="day"')[0]?.split('<ul class="line">')[line + 1] ?? "",
+    /<li [^>]*>(.*?)<\/li>/g,
+  ).map(plain);

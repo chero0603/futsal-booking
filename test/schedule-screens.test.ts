@@ -81,7 +81,7 @@ test("空き・予約済み・休業・定休日が、読み上げでも分か�
   await courtUseStore(app.bindings.DB).close(
     "t1",
     ["B"],
-    { ...onFriday(20.5, 21), note: "たなか様の都合（090-0000-0000）" },
+    { times: [onFriday(20.5, 21)], note: "たなか様の都合（090-0000-0000）" },
     log(),
   );
   app.db.prepare(`UPDATE "courtRate" SET "days" = '[1,2,3,4,5,7,8]' WHERE "id" = 'A'`).run();

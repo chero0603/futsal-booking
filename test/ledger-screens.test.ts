@@ -8,44 +8,24 @@ import {
   addCourts,
   beforeWrite,
   book,
+  cells,
   FORM,
   type Form,
   FRIDAY,
   h,
+  names,
   NOW,
   opened,
+  panelOf,
   PHONE,
+  plain,
+  select,
   send,
   TAKEN,
   TOP,
 } from "./ledger.ts";
 
 const { ledger } = await import("../src/features/ledger/routes.ts");
-
-const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");
-const plain = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-/** 一覧の欄の、選べる値と文、選ばれている値 */
-function select(html: string, id: string) {
-  const box = new RegExp(`<select id="${id}"[^>]*>(.*?)</select>`, "s").exec(html)?.[1] ?? assert.fail(`${id} が無い`);
-  return {
-    options: names(box, /<option [^>]*>([^<]*)</g),
-    disabled: names(box, /<option [^>]* disabled>([^<]*)</g),
-    value: /<option value="([^"]*)" selected/.exec(box)?.[1],
-  };
-}
-/** 選んだものの欄（PC では表の右、スマホでは次の画面） */
-const panelOf = (html: string) =>
-  /<aside class="panel"[^>]*>(.*?)<\/aside>/s.exec(html)?.[1] ?? assert.fail("欄が無い");
-/** 表の、金曜の 1 面（行の順）のマス */
-const cells = (html: string, line = 0) =>
-  names(
-    html.split('id="d-2026-12-25"')[1]?.split('class="day"')[0]?.split('<ul class="line">')[line + 1] ?? "",
-    /<li [^>]*>(.*?)<\/li>/g,
-  ).map(plain);
 
 test("台帳には、お客さんと同じ形の表が、名前・チーム名・休業の理由の入った形で出る。週と日を切り替えられる", async (t) => {
   const { tab } = await opened(t);
@@ -517,7 +497,7 @@ test("台帳は、代表者・管理者・担当者が使える。ほかの施�
     assert.equal((await staff.get(booked)).status, 200);
   }
   const other = await staffTab(app, "other@example.jp");
-  assert.equal(paths("t1").length, 8);
+  assert.equal(paths("t1").length, 10);
   for (const { method, path } of paths("t1")) {
     const visit = (who: Tab) => (method === "GET" ? who.get(path) : who.post(path, FORM));
     assert.equal((await visit(other)).status, 404, path);

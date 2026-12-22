@@ -1,4 +1,4 @@
-// スタッフの台帳（docs/booking.md「台帳」）。表、予約、休業を見る・直す。空きを押して入れる所は new.ts
+// スタッフの台帳（docs/booking.md「台帳」）。表、予約、休業を見る・やめる。空きを押して入れる所は new.ts、予約を直す所は edit.ts
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { codeText } from "../../domain/booking.ts";
@@ -11,20 +11,24 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { reopenForm, teamNameForm } from "./forms.ts";
+import { editBooking } from "./edit.ts";
 import { newEntry } from "./new.ts";
-import { askedDate, ledgerPage, linkTo, opened } from "./page.ts";
+import { askedDate, type Booking, courtName, kindName, ledgerPage, linkTo, onBooking, opened } from "./page.ts";
 import { bookingPanel, closurePanel } from "./views.ts";
 
 export const ledger = new Hono<AppEnv>();
 
 const DONE_NOTICES = new Map([
   ["booked", "予約を入れました。"],
+  ["weekly", "毎週の予約を入れました。1 回ずつ直したり、取り消したりできます。"],
+  ["changed", "予約を直しました。受付番号は変わりません。"],
+  ["changed-mailed", "予約を直しました。受付番号は変わりません。お客さんにメールで知らせました。"],
   ["closed", "休業を入れました。"],
+  ["weekly-closed", "毎週の休業を入れました。1 回ずつやめられます。"],
   ["reopened", "休業をやめました。"],
 ]);
 const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
 
-const courtName = (o: OpenedFacility, id: string) => o.facility.courts.find((court) => court.id === id)?.name ?? "";
 const actor = (c: C, o: OpenedFacility) => actorOf(c, "staff", o.userId);
 
 ledger.get(
@@ -36,14 +40,7 @@ ledger.route("/", newEntry);
 // ---------- 予約 ----------
 
 const BOOKING = "/staff/t/:id/bookings/:bookingId";
-type Booking = NonNullable<Awaited<ReturnType<C["var"]["store"]["bookings"]["find"]>>>;
-
-/** URL の予約を開いて、run に進む。ほかの施設の予約と、無い予約は 404 */
-const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Response | Promise<Response>) =>
-  opened(async (c, o) => {
-    const booking = await c.var.store.bookings.find(o.tenant.id, c.req.param("bookingId") ?? "");
-    return booking ? run(c, o, booking) : c.notFound();
-  });
+ledger.route("/", editBooking);
 
 /** いま取り消すときの、規定のキャンセル料 */
 function regularFee({ price, fees, startAt }: Booking) {
@@ -52,10 +49,9 @@ function regularFee({ price, fees, startAt }: Booking) {
 }
 
 function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
-  const { id, startAt, name, teamName, showName, email, price } = booking;
+  const { id, startAt, name, teamName, showName, email, price, memo } = booking;
   const date = dateOf(startAt);
   const { percent, fee } = regularFee(booking);
-  const kind = o.facility.kinds.find((k) => k.id === booking.kind)?.name ?? "";
   const path = `/bookings/${id}`;
   const panel = bookingPanel({
     name,
@@ -67,9 +63,11 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ...(teamName ? [{ label: "チーム名", value: teamName }] : []),
       { label: "電話番号", value: booking.phone, tel: true },
       ...(email ? [{ label: "メールアドレス", value: email }] : []),
-      { label: "料金", value: `${yen(price)}（${kind}）` },
+      { label: "料金", value: `${yen(price)}（${kindName(o, booking.kind)}）` },
       { label: "受付番号", value: codeText(booking.code) },
+      ...(memo ? [{ label: "メモ", value: memo }] : []),
     ],
+    edit: linkTo(c, o, `${path}/edit`),
     team: teamName
       ? {
           shown: showName ? teamName : "予約済み",
@@ -108,15 +106,9 @@ ledger.post(
     if (sent !== "0" && sent !== String(regular))
       return bookingPage(c, o, booking, "キャンセル料が変わりました。確かめて、もう一度押してください。");
     const fee = Number(sent);
-    const { id, email, startAt, endAt, code } = booking;
-    const court = courtName(o, booking.courtId);
-    const mail = email
-      ? canceledMail(
-          c.env.config,
-          { to: email, facility: o.tenant.name, phone: o.facility.phone, court, startAt, endAt, code },
-          fee,
-        )
-      : null;
+    const { id, email, startAt } = booking;
+    const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
+    const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, fee) : null;
     const detail = `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`;
     await c.var.store.bookings.cancel(o.tenant.id, id, fee, { actor: actor(c, o), detail }, mail);
     c.var.sendQueuedMails();

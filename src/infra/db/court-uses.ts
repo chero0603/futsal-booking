@@ -1,11 +1,11 @@
 // ふさがっている面と時間の読み書き（docs/booking.md「スケジュール表」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
+import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { all, changes, date, flag, one } from "./rows.ts";
 
 const DAY = 864e5;
-type Time = { startAt: Date; endAt: Date };
 /** 操作の記録に残すこと。detail は、対象のコートと時間や、前と後の金額 */
 export type Log = { actor: Actor; detail: string };
 
@@ -26,33 +26,10 @@ const closureRow = z.object({
 });
 type Closure = z.infer<typeof closureRow>;
 
-/**
- * コートをふさぐ文。つなげて貸すコートは、使う面のすべてに 1 行ずつ入れる。予約なら bookingId を、休業なら note（理由。無ければ ''）を渡す。
- * 1 面でもふさがっていれば、トリガー courtUse_no_overlap が断る（unlessTaken で受ける）
- */
-export const occupy = (
-  db: D1Database,
-  tenantId: string,
-  courtIds: string[],
-  use: Time & { bookingId: string | null; note: string | null },
-) =>
-  db
-    .prepare(
-      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId", "note")
-       SELECT lower(hex(randomblob(16))), c."tenantId", part."value", ?3, ?4, ?5, ?6
-       FROM "court" c, json_each(coalesce(c."parts", json_array(c."id"))) part
-       WHERE c."tenantId" = ?1 AND c."id" IN (SELECT "value" FROM json_each(?2)) GROUP BY part."value" RETURNING "id"`,
-    )
-    .bind(
-      tenantId,
-      JSON.stringify(courtIds),
-      use.startAt.toISOString(),
-      use.endAt.toISOString(),
-      use.bookingId,
-      use.note,
-    );
+/** コート c が使う面。つなげて貸すコートは、使う面のすべてに 1 行ずつ入れる */
+export const PARTS = `json_each(coalesce(c."parts", json_array(c."id"))) part`;
 
-/** まとめて書き込む。ふさがっている面があれば、何も書き込まずに null */
+/** まとめて書き込む。1 面でもふさがっていれば、トリガー courtUse_no_overlap が断るので、何も書き込まずに null */
 export async function unlessTaken(db: D1Database, statements: D1PreparedStatement[]) {
   try {
     return await db.batch(statements);
@@ -92,19 +69,31 @@ export const courtUseStore = (db: D1Database) => ({
       ledgerRow,
     ),
 
-  /** コートを休業にし、入れた休業の 1 つの ID を返す。1 面でもふさがっているか、この施設のコートが無ければ、何もせず null */
+  /**
+   * コートを、times のすべてで休業にし、いちばん早い休業の 1 つの ID を返す。1 つでもふさがっているか、この施設のコートが
+   * 無ければ、何もせず null
+   */
   close: async (
     tenantId: string,
     courtIds: string[],
-    { note, ...time }: Time & { note: string },
+    { times, note }: { times: Period[]; note: string },
     { actor, detail }: Log,
     now = new Date(),
   ) => {
     const saved = await unlessTaken(db, [
-      occupy(db, tenantId, courtIds, { ...time, bookingId: null, note }),
+      db
+        .prepare(
+          `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note")
+           SELECT lower(hex(randomblob(16))), c."tenantId", part."value", time."value" ->> 'startAt', time."value" ->> 'endAt', ?4
+           FROM "court" c, ${PARTS}, json_each(?3) time
+           WHERE c."tenantId" = ?1 AND c."id" IN (SELECT "value" FROM json_each(?2)) GROUP BY time."key", part."value"
+           RETURNING "id", "startAt"`,
+        )
+        .bind(tenantId, JSON.stringify(courtIds), JSON.stringify(times), note),
       recordIfChanged(db, "closure.create", actor, tenantId, now, { detail }),
     ]);
-    return z.array(z.object({ id: z.string() })).parse(saved?.[0]?.results ?? [])[0]?.id ?? null;
+    const closed = z.array(z.object({ id: z.string(), startAt: z.string() })).parse(saved?.[0]?.results ?? []);
+    return closed.sort((a, b) => a.startAt.localeCompare(b.startAt))[0]?.id ?? null;
   },
 
   /** 休業 1 つ。together は、同じ時間と理由の休業の数（まとめて入れたもの。これ自身を含む） */

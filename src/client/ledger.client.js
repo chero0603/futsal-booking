@@ -1,12 +1,12 @@
-// 台帳の、新しい予約の欄（/assets/ledger.js）。電話番号・時間・コート・種類を変えたら、同じフォームを do=draft で送り、
-// お客さんの名前と料金の入った画面を受け取って、欄と表を差し替える（入れるのは、ボタンを押したときだけ）。
-// 受け取れなければ何もしない。「予約を入れる」を押したときに、サーバーが同じことをして、確かめてもらう
-// （src/features/ledger/new.ts）
+// 台帳の、予約を入れる欄と直す欄（/assets/ledger.js）。電話番号・日時・コート・種類・回数・料金を変えたら、同じフォームを
+// do=draft で送り、お客さんの名前と料金と空きの入った画面を受け取って、欄と表を差し替える（保存するのは、ボタンを押したときだけ）。
+// 受け取れなければ何もしない。ボタンを押したときに、サーバーが同じことをして、確かめてもらう
+// （src/features/ledger/new.ts・edit.ts）
 {
-  const SOURCES = ["phone", "start", "end", "court", "kind"];
+  const SOURCES = ["phone", "date", "start", "end", "court", "kind", "weeks", "price"];
   const form = document.querySelector("form[data-draft]");
   /** 欄（.field）か、隠した値（input）の、入力そのもの */
-  const controlOf = (el) => (el.matches("input") ? el : el.querySelector("input, select"));
+  const controlOf = (el) => (el.matches("input") ? el : el.querySelector("input, select, textarea"));
   const PARTS = "form[data-draft] :is(.field, input[type=hidden])";
   let latest = 0;
 
@@ -16,16 +16,21 @@
       const { id } = controlOf(next);
       const control = document.getElementById(id);
       const part = control.closest(".field") ?? control;
+      // いまの値を HTML にも写して比べる。同じなら作り直さず、打っている途中の欄（日付やメモ）の、カーソルの位置を保つ
+      if (!control.matches("select")) control.defaultValue = control.value;
       if (control.value !== shown.get(id) || part.isEqualNode(next)) continue;
       const focused = document.activeElement === control;
       part.replaceWith(next);
       if (focused) document.getElementById(id).focus();
     }
-    document.getElementById("found").textContent = page.getElementById("found").textContent;
-    document.querySelector(".board").replaceWith(page.querySelector(".board"));
+    for (const next of page.querySelectorAll("[data-live]"))
+      document.getElementById(next.id).replaceChildren(...next.childNodes);
+    document.querySelector(".table").replaceWith(page.querySelector(".table"));
   }
 
   async function refresh(changed) {
+    // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
+    if (!changed.validity.valid) return;
     const turn = ++latest;
     const shown = new FormData(form);
     const body = new URLSearchParams(shown);

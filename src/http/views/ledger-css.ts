@@ -12,8 +12,12 @@ export const LEDGER_CSS = `
 .panel summary{display:flex;align-items:center;min-height:var(--tap);font-weight:700;text-decoration:underline;cursor:pointer}
 .panel summary+*,.panel summary+.stack{margin-top:0}
 .panel select{width:100%}
+.panel .pair{flex-wrap:wrap}
 .panel .pair>:last-child{flex-grow:1.5}
-.panel .stack>.hint:empty{display:none}
+.panel .pair>.field-invalid{flex-basis:100%}
+.panel [data-live]:empty{display:none}
+.panel .weekly{list-style:none;margin:0;padding:0}
+.weekly li{display:flex;justify-content:space-between;gap:var(--s3);padding:var(--s1) 0;border-bottom:1px solid var(--line);font-size:var(--t2)}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
 .views{display:none}
 .table .line li{padding:0}
@@ -33,6 +37,6 @@ export const LEDGER_CSS = `
 @media (min-width:1001px){
 .ledger{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:var(--s5);align-items:start}
 .table{grid-area:1/1}
-.panel{grid-area:1/2;position:sticky;top:var(--s2);max-height:calc(100vh - var(--s4));overflow-y:auto}
+.panel{grid-area:1/2;position:sticky;top:var(--s2);max-height:calc(100vh - 64px);overflow-y:auto}
 }
 `;

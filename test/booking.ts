@@ -9,24 +9,33 @@ import { memoryD1 } from "./d1.ts";
 
 export const FRIDAY = "2026-12-25";
 export const h = (hour: number, minute = 0) => hour * 60 + minute;
-/** 金曜の start から end まで（分） */
-export const span = (start: number, end: number) => ({ startAt: timeOf(FRIDAY, start), endAt: timeOf(FRIDAY, end) });
+/** 金曜（date を渡せばその日）の start から end まで（分） */
+export const span = (start: number, end: number, date = FRIDAY) => ({
+  startAt: timeOf(date, start),
+  endAt: timeOf(date, end),
+});
 export const STAFF: Actor = { type: "staff", id: "s1", device: "Windows の Chrome" };
 export const log = (detail = "") => ({ actor: STAFF, detail });
 
 type NewBooking = Parameters<ReturnType<typeof bookingStore>["add"]>[1];
-/** A コートの 19〜21 時の予約 */
-export const booking = (over: Partial<NewBooking> = {}): NewBooking => ({
-  ...span(h(19), h(21)),
-  courtId: "A",
-  customer: { name: "山田 太郎", phone: "09000000001", email: null },
-  kind: "general",
-  price: 16000,
-  fees: [],
-  teamName: "",
-  showName: true,
-  ...over,
-});
+type Time = NewBooking["times"][number];
+/** 1 回分の日時と料金 */
+export const time = (over: Partial<Time> = {}): Time => ({ ...span(h(19), h(21)), price: 16000, detail: "", ...over });
+/** A コートの 19〜21 時の予約。日時・料金・記録に残すことも、そのまま渡せる */
+export function booking(over: Partial<Omit<NewBooking, "times"> & Time> = {}): NewBooking {
+  const { startAt, endAt, price, detail, repriced, ...rest } = { ...time(), ...over };
+  return {
+    courtId: "A",
+    customer: { name: "山田 太郎", phone: "09000000001", email: null },
+    kind: "general",
+    fees: [],
+    teamName: "",
+    showName: true,
+    memo: "",
+    ...rest,
+    times: [{ startAt, endAt, price, detail, repriced }],
+  };
+}
 export const noMail = (): Mail | null => null;
 
 export function facilityDb() {

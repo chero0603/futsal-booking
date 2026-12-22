@@ -58,7 +58,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .actions form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 
 label{font-weight:700}
-input[type=email],input[type=text],input[type=tel],textarea{width:100%;min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
+input[type=email],input[type=text],input[type=tel],input[type=date],textarea{width:100%;min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
 input.code{letter-spacing:.4em;font-size:var(--t-code);text-align:center}
 select{min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);margin-left:var(--s2);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
 .stack>select,.field>select,.fee select{margin-left:0}

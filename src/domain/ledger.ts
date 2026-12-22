@@ -1,11 +1,13 @@
 // スタッフの台帳の規則（docs/booking.md「台帳」）。表は、お客さんのスケジュール表と同じもの（schedule.ts）
-import { DAY_END, offered, quote, type RateKind } from "./court-rate.ts";
+import { DAY_END, offered, openHours, quote, type RateKind } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";
-import { dateOf, timeOf } from "./jst.ts";
-import { type CourtUse, type schedule, startTimes } from "./schedule.ts";
+import { addDays, dateOf, timeOf } from "./jst.ts";
+import { type CourtUse, isTaken, type schedule, startTimes, TIMES, WEEK } from "./schedule.ts";
 
 /** 台帳から、何日先まで入れられるか */
 export const LEDGER_DAYS = 365;
+/** 毎週くり返せる回数の上限 */
+const MAX_WEEKS = 12;
 /** はじめに選んでおく長さの上限（分） */
 const USUAL_LENGTH = 120;
 
@@ -61,6 +63,12 @@ function openingsOf({ date, kinds, uses, step, now }: LedgerDay, court: Court) {
   return { starts, endsFrom };
 }
 
+/** コートを、start から end まで借りられるか */
+export const isOpen = (day: LedgerDay, court: Court, { start, end }: { start: number; end: number }) =>
+  openingsOf(day, court)
+    .endsFrom(start)
+    .some((option) => option.end === end);
+
 /**
  * コートを借りるときの、選べる時間・コート・種類と料金。asked は、頼まれた時間と種類。はじまりが使えなければ、その次に
  * 空いている時刻に、おわりが使えなければ、2 時間後までのいちばん遅い時刻にする。種類の料金が無ければ、ある種類にする。
@@ -81,15 +89,35 @@ export function slotOf(day: LedgerDay, court: Court, asked: { start: number; end
     starts,
     ends: ends.map((option) => option.end),
     /** ほかのコートも、同じ時間に借りられるか */
-    courts: day.courts.map((other) => ({
-      id: other.id,
-      name: other.name,
-      free: openingsOf(day, other)
-        .endsFrom(start)
-        .some((option) => option.end === end),
-    })),
+    courts: day.courts.map((other) => ({ id: other.id, name: other.name, free: isOpen(day, other, { start, end }) })),
     kinds: day.kinds.map(({ id, name }) => ({ id, name, price: prices.find((v) => v.id === id)?.price ?? null })),
     kind: chosen.id,
     price: chosen.price,
   };
+}
+
+/** date から毎週くり返せる日（date も入る）。台帳から入れられる、いちばん先の日までにする */
+export const weeksFrom = (date: string, now: Date) =>
+  Array.from({ length: MAX_WEEKS }, (_, i) => addDays(date, i * WEEK)).filter(
+    (day) => day <= addDays(dateOf(now), LEDGER_DAYS),
+  );
+
+/** 毎週くり返すときの、それぞれの日の料金と、ふさがっているか。借りられない日は、料金が null */
+export const weeklySlots = (
+  court: Court,
+  days: Pick<LedgerDay, "date" | "uses">[],
+  { start, end, kind }: { start: number; end: number; kind: string },
+) =>
+  days.map(({ date, uses }) => ({
+    date,
+    taken: isTaken(court, date, uses, { start, end }),
+    price: quote(court.rates, { date, start, end, kind, member: false }),
+  }));
+
+/** 予約を直すときに選べる時刻。その日に、どれかのコートが開いているあいだの刻みと、いま選んでいる時刻 */
+export function timesOn({ date, courts, step }: Pick<LedgerDay, "date" | "courts" | "step">, chosen: number[]) {
+  const hours = courts.flatMap((court) => openHours(court.rates, date));
+  return [...TIMES, DAY_END].filter(
+    (at) => chosen.includes(at) || (at % step === 0 && hours.some(({ start, end }) => start <= at && at <= end)),
+  );
 }

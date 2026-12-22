@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MAX_TOTAL } from "../../domain/court-rate.ts";
 import { normalizeField } from "../../domain/fields.ts";
 import { checkSendableEmail } from "../../http/fields.ts";
-import { checked, field, line, optionalLine, yen } from "../../http/forms.ts";
+import { checked, field, line, optionalLine, paragraph, yen } from "../../http/forms.ts";
 
 /** お客さんの電話番号。固定電話も受け付け、数字だけにそろえる */
 const phone = field
@@ -20,14 +20,17 @@ const email = field
   })
   .transform((v) => v || null);
 
-/** 予約の、お客さんと料金 */
+/** 予約の、お客さんと料金とメモ */
 export const bookingForm = z.object({
   phone,
   name: line("名前", 60),
   teamName: optionalLine("チーム名", 30),
   email,
   price: yen("料金", MAX_TOTAL),
+  memo: paragraph("メモ", 200),
 });
+/** 予約を直すときに、日時・コート・種類のほかに直せるもの */
+export const changeForm = bookingForm.pick({ price: true, teamName: true, memo: true });
 
 /** 休業の範囲と、台帳に出す理由 */
 export const closeForm = z.object({

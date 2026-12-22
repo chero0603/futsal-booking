@@ -20,8 +20,21 @@ export const opened =
     return o instanceof Response ? o : run(c, o);
   };
 
+export type Booking = NonNullable<Awaited<ReturnType<C["var"]["store"]["bookings"]["find"]>>>;
+
+/** URL の予約を開いて、run に進む。ほかの施設の予約と、無い予約は 404 */
+export const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Response | Promise<Response>) =>
+  opened(async (c, o) => {
+    const booking = await c.var.store.bookings.find(o.tenant.id, c.req.param("bookingId") ?? "");
+    return booking ? run(c, o, booking) : c.notFound();
+  });
+
 /** 隠していない料金の種類 */
 export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) => !kind.hidden);
+/** コートと、料金の種類の名前 */
+export const courtName = (o: OpenedFacility, id: string) =>
+  o.facility.courts.find((court) => court.id === id)?.name ?? "";
+export const kindName = (o: OpenedFacility, id: string) => o.facility.kinds.find((kind) => kind.id === id)?.name ?? "";
 
 /** 1 日の表を見ているか */
 const isDayView = (c: C) => c.req.query("view") === "day";

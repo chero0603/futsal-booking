@@ -40,6 +40,7 @@ export const AUDIT_ACTIONS = {
   "staff.remove": { label: "スタッフを解除", target: "staff" },
   "booking.create": { label: "予約を入れる", target: "booking" },
   "booking.change_price": { label: "予約の料金を変更", target: "booking" },
+  "booking.change": { label: "予約を変更", target: "booking" },
   "booking.cancel": { label: "予約を取り消し", target: "booking" },
   "closure.create": { label: "休業を入れる", target: "tenant" },
   "closure.remove": { label: "休業をやめる", target: "tenant" },
