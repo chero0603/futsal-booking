@@ -1,6 +1,6 @@
 # 確認コードの異常の通知
 
-確認コードの送信と照合の結果を、要求ごと・処理ごとに 1 点だけ Workers Analytics Engine のデータセット `member_auth_code_metrics` に書きます（`src/infra/security-metrics.ts`。#267）。成功も数えるので、件数と率の両方を出せます。宛先・IP アドレス・会員 ID・コードは書きません。書けなくても画面の結果は変わらず、ログに `metrics.write_failed` が出ます。
+確認コードの送信と照合の結果を、要求ごと・処理ごとに 1 点だけ Workers Analytics Engine のデータセット `futsal_booking_code_metrics` に書きます（`src/infra/security-metrics.ts`。#267）。成功も数えるので、件数と率の両方を出せます。宛先・IP アドレス・会員 ID・コードは書きません。書けなくても画面の結果は変わらず、ログに `metrics.write_failed` が出ます。
 
 | 列 | 値 |
 | --- | --- |
@@ -13,13 +13,13 @@
 
 ```sql
 SELECT blob2 AS outcome, SUM(_sample_interval) AS n
-FROM member_auth_code_metrics
+FROM futsal_booking_code_metrics
 WHERE blob1 = 'code.verify' AND blob3 = '<本番のホスト名>' AND blob4 = 'admin'
   AND timestamp > NOW() - INTERVAL '1' DAY
 GROUP BY outcome
 ```
 
-通知は Cloudflare の [Monitors](https://developers.cloudflare.com/notifications/monitors/)（**Alerts** → **Monitors**）で、データセット `events.analyticsEngine.member_auth_code_metrics` を評価して出します。Cloudflare が送るので、確認コードと同じ SMTP の障害でも届きます。宛先は XServer 以外の管理者のアドレスにします。この SQL API の `COUNT` には標本の重みが自動でかかります（Analytics Engine 専用の SQL API で数えるときは `SUM(_sample_interval)` を使います）。Free プランの目安は書き込み 1 日 10 万点、読み取り 1 日 1 万回で、現時点では課金されません（[料金](https://developers.cloudflare.com/analytics/analytics-engine/pricing/)）。Monitors は、このアカウントでプランを変えずに作成できることを、人がダッシュボードで確かめました（2026-12-18。#267）。
+通知は Cloudflare の [Monitors](https://developers.cloudflare.com/notifications/monitors/)（**Alerts** → **Monitors**）で、データセット `events.analyticsEngine.futsal_booking_code_metrics` を評価して出します。Cloudflare が送るので、確認コードと同じ SMTP の障害でも届きます。宛先は XServer 以外の管理者のアドレスにします。この SQL API の `COUNT` には標本の重みが自動でかかります（Analytics Engine 専用の SQL API で数えるときは `SUM(_sample_interval)` を使います）。Free プランの目安は書き込み 1 日 10 万点、読み取り 1 日 1 万回で、現時点では課金されません（[料金](https://developers.cloudflare.com/analytics/analytics-engine/pricing/)）。Monitors は、このアカウントでプランを変えずに作成できることを、人がダッシュボードで確かめました（2026-12-18。#267）。
 
 公開前に人が作る Monitors（数値は初期値。公開後 2 週間の実績で見直し、変えた値と理由をここに書きます）:
 

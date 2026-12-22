@@ -39,7 +39,7 @@ export function createLogger(
         operation_id: operationId,
         severity: "ERROR",
       };
-      const line = JSON.stringify({ ...base, service: "member-auth", phase: current, event, operation, ...fields });
+      const line = JSON.stringify({ ...base, service: "futsal-booking", phase: current, event, operation, ...fields });
       write(new TextEncoder().encode(line).length <= 1024 ? line : JSON.stringify({ ...base, event: "log.oversize" }));
     }
     const emit: Emit = (input) =>

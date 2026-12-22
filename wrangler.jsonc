@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "member-auth",
+  "name": "futsal-booking",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -12,23 +12,23 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "member-auth",
-      // `npx wrangler d1 create member-auth` の出力に置き換える
+      "database_name": "futsal-booking",
+      // `npx wrangler d1 create futsal-booking` の出力に置き換える
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
   // アイコンの画像の置き場所。初めてデプロイする前に、人がバケットを作る（docs/production.md「アイコンの画像の置き場所」）
-  "r2_buckets": [{ "binding": "ICONS", "bucket_name": "member-auth-icons" }],
+  "r2_buckets": [{ "binding": "ICONS", "bucket_name": "futsal-booking-icons" }],
   // アイコンを 512×512 の WebP に作り直す（Cloudflare Images。ローカルでは sharp で動く）
   "images": { "binding": "IMAGES" },
   // 確認コードの送信と照合の匿名集計（Workers Analytics Engine）。データセットは最初の書き込みで作られる
   // （docs/code-alerts.md）
-  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "member_auth_code_metrics" }],
-  // 本番の値。ローカルでは --env-file で渡すファイルが上書きする（npm run dev は ~/.config/member-auth/dev.vars、
+  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "futsal_booking_code_metrics" }],
+  // 本番の値。ローカルでは --env-file で渡すファイルが上書きする（npm run dev は ~/.config/futsal-booking/dev.vars、
   // dev:isolated と e2e はダミーの設定）
   "vars": {
-    "APP_NAME": "会員サービス",
+    "APP_NAME": "フットサル予約",
     "BASE_URL": "https://example.jp",
     "MAIL_TRANSPORT": "smtp",
     "MAIL_FROM": "",

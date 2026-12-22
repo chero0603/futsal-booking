@@ -246,18 +246,18 @@ test("ダミー値の隔離・書込制限・通信制限: 確かめは、ダミ
 
 // ---------- 判定（kit/sandbox.ts） ----------
 
-const names = sandboxNames("Member Auth", 7);
+const names = sandboxNames("Futsal Booking", 7);
 
 test("名前は、プロジェクトの名前を Docker の名前の形にし、ログインのホームはプロジェクトで 1 つ、ほかは Issue ごとに分ける（作業ツリーの場所も。エージェントが続ける会話を、作業の場所で選ぶため）", () => {
   assert.deepEqual(names, {
-    home: "kit-sandbox-member-auth-home",
-    network: "kit-sandbox-member-auth-7",
-    proxy: "kit-sandbox-member-auth-7-proxy",
-    work: "kit-sandbox-member-auth-7-work",
-    agent: "kit-sandbox-member-auth-7",
+    home: "kit-sandbox-futsal-booking-home",
+    network: "kit-sandbox-futsal-booking-7",
+    proxy: "kit-sandbox-futsal-booking-7-proxy",
+    work: "kit-sandbox-futsal-booking-7-work",
+    agent: "kit-sandbox-futsal-booking-7",
     repo: "/work/issue-7",
   });
-  assert.equal(sandboxNames("Member Auth", 8).repo, "/work/issue-8");
+  assert.equal(sandboxNames("Futsal Booking", 8).repo, "/work/issue-8");
   assert.equal(sandboxNames("--", "login").network, "kit-sandbox-project-login");
   assert.equal(sandboxNames("a.b_c", 1).home, "kit-sandbox-a.b_c-home");
   assert.equal(imageTag("My App", "0123456789abcdef"), "kit-sandbox-my-app:0123456789ab");
@@ -271,7 +271,7 @@ test("Issue のブランチ（<種類>/<番号>-…）から番号を読み、�
 
 test("コンテナには、プロキシの指定とエージェントの設定の環境変数だけを渡し、ホストのパスをマウントせず、権限を外して読み取りだけにする", () => {
   const vars = containerEnv(names, { AGENT_FLAG: "1" });
-  assert.equal(vars["HTTPS_PROXY"], "http://kit-sandbox-member-auth-7-proxy:3128");
+  assert.equal(vars["HTTPS_PROXY"], "http://kit-sandbox-futsal-booking-7-proxy:3128");
   assert.equal(vars["https_proxy"], vars["HTTPS_PROXY"]);
   assert.equal(vars["AGENT_FLAG"], "1");
   const args = isolationArgs(names, vars, true);
@@ -412,7 +412,7 @@ test("確かめに渡すもの: ダミーの値、ホストとコンテナのホ
   );
   assert.deepEqual(spec.readOnly, ["/", "/usr", "/opt/kit-sandbox", "/home"]);
   assert.deepEqual(spec.writable, ["/work"]);
-  assert.equal(spec.proxy, "http://kit-sandbox-member-auth-7-proxy:3128");
+  assert.equal(spec.proxy, "http://kit-sandbox-futsal-booking-7-proxy:3128");
   assert.equal(spec.refused, "api.cloudflare.com:443");
   assert.deepEqual(spec.direct, ["1.1.1.1:443", "api.cloudflare.com:443"]);
   assert.deepEqual(
@@ -448,7 +448,7 @@ test("秘密の値の場所は、.claude/settings.json の deny のうち、フ�
     assert.deepEqual(privatePatterns(settings), [], JSON.stringify(settings));
   }
   const real: unknown = JSON.parse(readFileSync(join(ROOT, ".claude/settings.json"), "utf8"));
-  assert.ok(privatePatterns(real).includes("~/.config/member-auth/**"), "実際の秘密の値の置き場所を含む");
+  assert.ok(privatePatterns(real).includes("~/.config/futsal-booking/**"), "実際の秘密の値の置き場所を含む");
 });
 
 test("origin の URL から資格情報を除き、gh の Issue を Markdown にし、端末を操る制御文字を除く", () => {
@@ -484,7 +484,7 @@ test("ネットワークは、内部で、ホストにアドレスを付けず�
     "--internal",
     "-o",
     "com.docker.network.bridge.inhibit_ipv4=true",
-    "kit-sandbox-member-auth-7",
+    "kit-sandbox-futsal-booking-7",
   ]);
 });
 
@@ -513,14 +513,18 @@ test("git のフックの変更は、有効なフックの場所（作業ツリ�
 });
 
 test("プロジェクトの名前は origin（資格情報を除いた URL）で決め、名前が同じ別のリポジトリと分ける（Issue の番号はリポジトリごと）", () => {
-  const a = projectName("https://github.com/org-a/member-auth.git");
-  assert.match(a, /^member-auth-[0-9a-f]{8}$/);
+  const a = projectName("https://github.com/org-a/futsal-booking.git");
+  assert.match(a, /^futsal-booking-[0-9a-f]{8}$/);
   assert.notEqual(
-    projectName("https://github.com/org-b/member-auth.git"),
+    projectName("https://github.com/org-b/futsal-booking.git"),
     a,
     "ログイン・会話・作業ツリーを取り違えない",
   );
-  assert.equal(projectName("https://github.com/org-a/member-auth.git"), a, "同じリポジトリの別の複製・worktree は同じ");
+  assert.equal(
+    projectName("https://github.com/org-a/futsal-booking.git"),
+    a,
+    "同じリポジトリの別の複製・worktree は同じ",
+  );
   assert.match(projectName("git@github.com:o/r.git"), /^r-[0-9a-f]{8}$/);
   assert.match(projectName("https://github.com/o/r/"), /^r-[0-9a-f]{8}$/);
   assert.equal(sandboxNames(a, 7).agent, `kit-sandbox-${a}-7`);
@@ -669,7 +673,7 @@ type Place = { repo: string; home: string; bin: string; state: string; base: str
 /** 作業ツリー（Issue #7 のブランチ、origin/main、トークン付きの origin）、偽のホーム（ダミーの秘密）、偽の docker・gh */
 const withPlace = async (fn: (p: Place) => Promise<void> | void) =>
   withTemp(async (dir) => {
-    const repo = join(dir, "member-auth");
+    const repo = join(dir, "futsal-booking");
     const home = join(dir, "home");
     const bin = join(dir, "bin");
     const state = join(dir, "state");

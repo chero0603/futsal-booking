@@ -156,7 +156,7 @@ test("SMTP は、465 番なら最初から TLS、587 番なら STARTTLS で送�
 
 test("SMTP は、送信元のアドレスとホスト名の形が正しいときだけ使う（形が違えば、使えるように見せて送るたびに失敗しないよう、止める）", () => {
   for (const MAIL_FROM of [
-    "会員サービス <no-reply@example.jp>",
+    "フットサル予約 <no-reply@example.jp>",
     "no-reply",
     "no reply@example.jp",
     "太郎@example.jp",

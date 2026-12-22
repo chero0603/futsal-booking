@@ -227,8 +227,8 @@ await step(
     assert.equal(sent.location, "/login/email/code", sent.text);
     const mail = await smtp.wait((m) => m.to === F_EMAIL && /認証コード/.test(m.subject));
     assert.equal(mail.from, "no-reply@example.jp");
-    assert.equal(mail.fromName, "会員サービス", "差出人の名前は APP_NAME");
-    assert.match(mail.subject, /^【会員サービス】認証コード \d{6}$/);
+    assert.equal(mail.fromName, "フットサル予約", "差出人の名前は APP_NAME");
+    assert.match(mail.subject, /^【フットサル予約】認証コード \d{6}$/);
     assert.match(mail.body, /^認証コードは \d{6} です。\r\n5分以内に画面に入力してください。/);
     const done = await C.post("/login/email/verify", { otp: codeOf(mail) });
     assert.equal(done.location, "/mypage", done.text);

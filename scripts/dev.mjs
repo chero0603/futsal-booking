@@ -1,6 +1,6 @@
 // ローカル開発サーバーの起動。使い方: npm run dev（Docker なし: npm run dev:nodocker）
 //
-// 1. 実際の秘密の値（リポジトリの外の ~/.config/member-auth/dev.vars）がなければ dev.vars.example から作る
+// 1. 実際の秘密の値（リポジトリの外の ~/.config/futsal-booking/dev.vars）がなければ dev.vars.example から作る
 //    （BETTER_AUTH_SECRET は自動で生成）。足りない設定があれば知らせる。リポジトリの直下に秘密の値の
 //    ファイル（.dev.vars・.env など）があれば起動しない
 // 2. MAIL_TRANSPORT が mailpit なら Mailpit（compose.yaml）を起動する
@@ -19,10 +19,10 @@ import { changedByExpand, envFileIgnored, secretLeftovers } from "../src/dev-var
 
 const PORT = Number(process.env.PORT ?? 8787);
 // 実際の秘密の値は、リポジトリ（Claude Code の作業ディレクトリ）の外に置く（docs/setup.md「ローカルで動かす」）
-const VARS_DIR = join(homedir(), ".config", "member-auth");
+const VARS_DIR = join(homedir(), ".config", "futsal-booking");
 const VARS = join(VARS_DIR, "dev.vars");
 /** 画面に出す名前 */
-const VARS_LABEL = "~/.config/member-auth/dev.vars";
+const VARS_LABEL = "~/.config/futsal-booking/dev.vars";
 const EXAMPLE = "dev.vars.example";
 /** リポジトリの直下にある、秘密の値が入りうるファイル（src/dev-vars.ts。同じ名前のディレクトリは除く） */
 const leftovers = secretLeftovers(

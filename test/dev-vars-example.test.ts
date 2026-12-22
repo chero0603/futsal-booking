@@ -1,5 +1,5 @@
 // 設定の見本（dev.vars.example）に、Worker が受け取る環境変数（src/env.ts の Env）がすべて書かれているか。
-// 環境変数を足したときに見本の直し忘れを止める。npm run dev は、無ければこの見本から ~/.config/member-auth/dev.vars を作る
+// 環境変数を足したときに見本の直し忘れを止める。npm run dev は、無ければこの見本から ~/.config/futsal-booking/dev.vars を作る
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";

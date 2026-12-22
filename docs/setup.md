@@ -20,7 +20,7 @@ git に入らないものを、PC ごとに用意します。
 | Codex CLI（作業に使うとき） | プロジェクトを信頼し（最初の起動の確認か `codex exec --trust`）、`/hooks` で `.codex/hooks.json` のフックの中身を見て信頼する。信頼はフックの中身に紐づき、`.codex/hooks.json` が変わったフックは信頼し直すまで動かない（`codex exec` では知らせずに飛ばす）。worktree で動かしても、元のリポジトリの `.codex/hooks.json` を読む | Mac と同じ |
 | Claude Code の手元の設定 | `.claude/settings.local.example.json` を `.claude/settings.local.json` に写し、`env.GH_CONFIG_DIR` を、このリポジトリを読める gh のアカウントの設定フォルダの絶対パスに直す（作るときは `GH_CONFIG_DIR=<フォルダ> gh auth login` と `GH_CONFIG_DIR=<フォルダ> gh auth refresh -s project`）。Claude Code は値の `~`・`$HOME` を展開しないので、`/Users/` から書く。既定のアカウントで読めるなら `env` ごと消す。worktree には `node kit/worktree-setup.mjs` が写す | Mac と同じ（`/home/` から書く） |
 | Docker Desktop | Docker Desktop for Mac（`npm run dev` の Mailpit。無ければ `npm run dev:nodocker`） | Windows 側に Docker Desktop を入れ、設定の WSL integration で使う Ubuntu を有効にする |
-| 実際の秘密の値 | `~/.config/member-auth/dev.vars`（下の「秘密の値の置き場所」）。git やチャットを通さず、安全な経路で移す | Mac と同じ（WSL2 のホームの下に置く） |
+| 実際の秘密の値 | `~/.config/futsal-booking/dev.vars`（下の「秘密の値の置き場所」）。git やチャットを通さず、安全な経路で移す | Mac と同じ（WSL2 のホームの下に置く） |
 | Playwright の Chromium | `npm test` が最初に自動で入れる | Mac と同じ。起動しないときは、OS のライブラリを入れる（下の「確認」） |
 | Codex（無くてもよい） | 使わない（`/pr-merge` の正しさの審査は、`docs/dev-process.md` の「審査の動かし方」の代わりで行う） | `/pr-merge` の正しさの審査を Codex（既定モデル）で行うときだけ。bwrap（apt の `bubblewrap`）と、実体が `~/.codex` の下に入る形で Codex を入れ、`CODEX_HOME` を付けずに `codex login` で ChatGPT のアカウントにログインする（API キーは使わない）。Codex は bwrap の中で動かし、作業ツリー（読み取りだけ）など決めた場所だけを見せる（`kit/codex-review.mjs`。#125・#156）。`~/.codex` から見せるのは Codex の実体とログインだけで、Codex 自身の sandbox は、読み取りだけで `~/.codex/auth.json` を読めなくした permission profile（Codex の beta の機能）にする（Codex の本体だけがログインを読める。profile はコマンドの引数で決め、作業ツリーの `.codex` などほかの設定は読ませない）。二重の守りとして、外の人が書いた文を読む審査（Dependabot の PR と、owner・member・collaborator 以外が書いた文のある Issue）は Codex で行わない。どれかが無いか、上限に当たったときは、同じ表の代わりで行う。Codex で作業するときは、審査役もこのスクリプトで動かす（`--agent`。#293） |
 
@@ -36,12 +36,12 @@ npm run dev
 
 `npm run dev`（`scripts/dev.mjs`）は、次の順に行います。
 
-1. 実際の秘密の値のファイル（`~/.config/member-auth/dev.vars`。下の「秘密の値の置き場所」）がなければ `dev.vars.example` から作る（`BETTER_AUTH_SECRET` も自動で生成）。リポジトリの直下に秘密の値のファイル（`.dev.vars`・`.dev.vars.<env>`・`.env`・`.env.<env>`）があれば、起動せずに止まる
+1. 実際の秘密の値のファイル（`~/.config/futsal-booking/dev.vars`。下の「秘密の値の置き場所」）がなければ `dev.vars.example` から作る（`BETTER_AUTH_SECRET` も自動で生成）。リポジトリの直下に秘密の値のファイル（`.dev.vars`・`.dev.vars.<env>`・`.env`・`.env.<env>`）があれば、起動せずに止まる
 2. Mailpit のコンテナを起動する（`compose.yaml`。`MAIL_TRANSPORT=mailpit` のとき）
 3. ローカル D1 にマイグレーションを適用する（適用済みなら何もしない）
 4. 開く URL を表示し、秘密の値のファイルを `wrangler dev --env-file` で渡してアプリを起動する
 
-秘密の値のファイルに、あとから増えた設定がないときや、メールが Mailpit に届かない設定（`console`）のときは、起動時に「⚠」で知らせます。`console` で `BASE_URL` が localhost でないときは、送信方法が off になり、メールでのログインの機能が出ないことを知らせます。表示に従って `~/.config/member-auth/dev.vars` を直し、起動し直してください。
+秘密の値のファイルに、あとから増えた設定がないときや、メールが Mailpit に届かない設定（`console`）のときは、起動時に「⚠」で知らせます。`console` で `BASE_URL` が localhost でないときは、送信方法が off になり、メールでのログインの機能が出ないことを知らせます。表示に従って `~/.config/futsal-booking/dev.vars` を直し、起動し直してください。
 
 - アプリ：http://localhost:8787
 - 届いたメール（認証コード・新しい端末の通知など）：http://localhost:8025
@@ -58,7 +58,7 @@ npm の出力が案内する `npm install-scripts approve`（`npm approve-script
 
 #### 秘密の値の置き場所
 
-実際の秘密の値（LINE・Google・SES などの鍵と `BETTER_AUTH_SECRET`）は、リポジトリの外の `~/.config/member-auth/dev.vars` に置きます。リポジトリの中（AI エージェントの作業ディレクトリ）に置くと、作業ディレクトリを走査する道具（検索、整形、secretlint など）がうっかり読んでしまうためです。同じユーザーで動くコードからは今も読めます（守りの限界は、下と `docs/dev-process.md` の「秘密の値とガードの設定を守っているものと、その限界」）。`npm run dev` はこのファイルを `--env-file` で渡すので、wrangler はリポジトリの直下の `.dev.vars` を読みません。
+実際の秘密の値（LINE・Google・SES などの鍵と `BETTER_AUTH_SECRET`）は、リポジトリの外の `~/.config/futsal-booking/dev.vars` に置きます。リポジトリの中（AI エージェントの作業ディレクトリ）に置くと、作業ディレクトリを走査する道具（検索、整形、secretlint など）がうっかり読んでしまうためです。同じユーザーで動くコードからは今も読めます（守りの限界は、下と `docs/dev-process.md` の「秘密の値とガードの設定を守っているものと、その限界」）。`npm run dev` はこのファイルを `--env-file` で渡すので、wrangler はリポジトリの直下の `.dev.vars` を読みません。
 
 ほかの PC で使うときも、git やチャットを通さず、安全な経路で同じ場所に置きます。
 
@@ -66,7 +66,7 @@ wrangler は、このファイルの値の `$NAME`・`${NAME}` を展開し、`\
 
 見本の `dev.vars.example`（リポジトリの直下）には、秘密の値は入れません。Claude Code の permissions は `.dev.vars`・`.dev.vars.<env>` を読ませないよう `.dev.vars` で始まる名前を広く拒否しているので、見本はその外の名前にして、環境変数を足すときは AI エージェントが見本も直します（直し忘れは `test/dev-vars-example.test.ts` が `npm run check` で止める）。
 
-Claude Code の permissions は、このファイル（`~/.config/member-auth/` の下）と、直下の `.dev.vars`・`.env` の類を読むことと、それを使う起動（`npm run dev`・`wrangler dev`）を拒否しています（`.claude/settings.json` の `deny`）。パスの文字列で判定するので、`~/.config` の全体を検索するコマンドなどには当たりません。また、`npm run dev` は秘密の値を `wrangler dev --env-file` で渡します。wrangler はこのファイルを dotenv として読み（`$NAME` を展開する）、wrangler 自身の環境変数にも読み込みます。そのため実行中は、wrangler と、wrangler が起動する workerd のプロセスの環境変数にも秘密の値が入り、同じユーザーなら `/proc/<pid>/environ` などから読めます（`dev:isolated`・e2e のダミーの設定も同じ読み方）。
+Claude Code の permissions は、このファイル（`~/.config/futsal-booking/` の下）と、直下の `.dev.vars`・`.env` の類を読むことと、それを使う起動（`npm run dev`・`wrangler dev`）を拒否しています（`.claude/settings.json` の `deny`）。パスの文字列で判定するので、`~/.config` の全体を検索するコマンドなどには当たりません。また、`npm run dev` は秘密の値を `wrangler dev --env-file` で渡します。wrangler はこのファイルを dotenv として読み（`$NAME` を展開する）、wrangler 自身の環境変数にも読み込みます。そのため実行中は、wrangler と、wrangler が起動する workerd のプロセスの環境変数にも秘密の値が入り、同じユーザーなら `/proc/<pid>/environ` などから読めます（`dev:isolated`・e2e のダミーの設定も同じ読み方）。
 
 #### iPhone など、同じネットワークの端末から開く
 
@@ -93,7 +93,7 @@ WSL2 では、既定のネットワーク（NAT）のままだと、表示され
 npm run mail:stop
 ```
 
-LINE・Google は、`~/.config/member-auth/dev.vars` に実際のチャネル・クライアントを入れ、コールバック URL に `http://localhost:8787/api/auth/callback/line`（google）を登録すると試せます。
+LINE・Google は、`~/.config/futsal-booking/dev.vars` に実際のチャネル・クライアントを入れ、コールバック URL に `http://localhost:8787/api/auth/callback/line`（google）を登録すると試せます。
 
 #### Docker を使わない場合
 
@@ -109,14 +109,14 @@ Mailpit を起動せず、認証コード・通知メールの本文をターミ
 npm run dev:isolated
 ```
 
-実際の秘密の値（`~/.config/member-auth/dev.vars`）を読まず、ダミーの設定でアプリを起動します（OS が選ぶ空いているポートで、出力に URL を出します。保存先は `.wrangler/isolated`）。メールは送らず、認証コードはターミナルに出ます。LINE・Google はダミー値なので、ボタンは出ますがログインはできません。AI エージェントに動作を確かめさせるときは、こちらを使います。止めるときは `npm run dev:isolated -- --stop` です。
+実際の秘密の値（`~/.config/futsal-booking/dev.vars`）を読まず、ダミーの設定でアプリを起動します（OS が選ぶ空いているポートで、出力に URL を出します。保存先は `.wrangler/isolated`）。メールは送らず、認証コードはターミナルに出ます。LINE・Google はダミー値なので、ボタンは出ますがログインはできません。AI エージェントに動作を確かめさせるときは、こちらを使います。止めるときは `npm run dev:isolated -- --stop` です。
 
 #### パスキーを試す
 
 1. メールアドレスなどでログインし、マイページの「顔・指紋でログインできるようにする」で登録します。PC の Windows Hello（顔・指紋・PIN）や Mac の Touch ID がそのまま使えます。
 2. ログアウトし、ログイン画面の「顔・指紋でログイン」を押します。
 
-ログイン画面で QR コードが出るのは、その PC にこのサイトのパスキーがないときです。この QR はスマートフォンの標準カメラで読むもので、Google Authenticator などの認証アプリでは読めません（読むと失敗します）。また、`localhost` で作ったパスキーは `localhost` でしか使えません。スマートフォンで試すときは、HTTPS のトンネル（例：`cloudflared tunnel --url http://localhost:8787`）を使い、`~/.config/member-auth/dev.vars` の `BASE_URL` を発行された `https://…` の URL にしてアプリを起動し直します。トンネルの URL は起動のたびに変わり、変わると登録済みのパスキーは使えなくなります。
+ログイン画面で QR コードが出るのは、その PC にこのサイトのパスキーがないときです。この QR はスマートフォンの標準カメラで読むもので、Google Authenticator などの認証アプリでは読めません（読むと失敗します）。また、`localhost` で作ったパスキーは `localhost` でしか使えません。スマートフォンで試すときは、HTTPS のトンネル（例：`cloudflared tunnel --url http://localhost:8787`）を使い、`~/.config/futsal-booking/dev.vars` の `BASE_URL` を発行された `https://…` の URL にしてアプリを起動し直します。トンネルの URL は起動のたびに変わり、変わると登録済みのパスキーは使えなくなります。
 
 ### 確認
 
@@ -124,7 +124,7 @@ npm run dev:isolated
 npm test
 ```
 
-最初に `npm run check`（下の表）を行い、そのあと別ポート（OS が選ぶ空いているポート）と別の保存先（`.wrangler/e2e`）で `wrangler dev` を起動し、`e2e/` の項目を順に確かめます。ふだんの `npm run dev` のデータには触れないので、起動したままでも実行できます。実際の秘密の値（`~/.config/member-auth/dev.vars`）は使わず、ダミーの設定で動かします。
+最初に `npm run check`（下の表）を行い、そのあと別ポート（OS が選ぶ空いているポート）と別の保存先（`.wrangler/e2e`）で `wrangler dev` を起動し、`e2e/` の項目を順に確かめます。ふだんの `npm run dev` のデータには触れないので、起動したままでも実行できます。実際の秘密の値（`~/.config/futsal-booking/dev.vars`）は使わず、ダミーの設定で動かします。
 
 `npm run check` は次の順に確かめ、1 つでも失敗したら止まります。CI でも同じものが動きます。コミット前と Stop フックでは `npm run check:fast` で 1〜3 と秘密情報の検査を行います。
 
@@ -150,9 +150,9 @@ npm test
 
 ```bash
 # 作る
-gh api -X POST repos/chero0603/member-auth/rulesets --input .github/rulesets/main.json
-# 定義を変えたとき（ID は gh api repos/chero0603/member-auth/rulesets で見る）
-gh api -X PUT repos/chero0603/member-auth/rulesets/<ID> --input .github/rulesets/main.json
+gh api -X POST repos/chero0603/futsal-booking/rulesets --input .github/rulesets/main.json
+# 定義を変えたとき（ID は gh api repos/chero0603/futsal-booking/rulesets で見る）
+gh api -X PUT repos/chero0603/futsal-booking/rulesets/<ID> --input .github/rulesets/main.json
 ```
 
 `integration_id` の 15368 は GitHub Actions です。`ci` と `decisions` は、Actions が出した結果だけを認めます。
@@ -160,7 +160,7 @@ gh api -X PUT repos/chero0603/member-auth/rulesets/<ID> --input .github/rulesets
 公開しているあいだは、secret scanning と push protection も有効にします。
 
 ```bash
-gh api -X PATCH repos/chero0603/member-auth \
+gh api -X PATCH repos/chero0603/futsal-booking \
   -f 'security_and_analysis[secret_scanning][status]=enabled' \
   -f 'security_and_analysis[secret_scanning_push_protection][status]=enabled'
 ```

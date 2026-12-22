@@ -184,7 +184,7 @@ await step(
     assert.equal(unmask(taken.page.text), unmask(free.page.text));
     // 会員のアドレスにはコードを送らず、お知らせ（リンクなし）を送る。会員のいないアドレスにはコードを送る
     const notice = await waitMail((m) => m.to === takenEmail, mark);
-    assert.equal(notice.subject, "【会員サービス】会員登録についてのお知らせ");
+    assert.equal(notice.subject, "【フットサル予約】会員登録についてのお知らせ");
     assert.match(
       notice.body,
       /このメールアドレスは会員登録済みです。メールアドレスでログインしてから、マイページで LINE を追加してください。/,
