@@ -173,7 +173,7 @@ export function supportChangedMail(
   };
 }
 
-/** 施設のスタッフがパスキーを登録したときの通知。スタッフの画面にパスキーを消す操作は無いので、所属を外す方法を案内する */
+/** 施設のスタッフがパスキーを登録したときの通知。パスキーは「ほかの端末をログアウト」で消える */
 export function staffPasskeyMail(config: AppConfig, to: string, when: string, device: string): Mail {
   const app = config.appName;
   return {
@@ -183,7 +183,7 @@ export function staffPasskeyMail(config: AppConfig, to: string, when: string, de
       `このメールアドレスのアカウントに、${app}の画面にログインできるパスキーを登録しました。\n\n` +
       `日時：${when}（日本時間）\n端末：${device}\n\n` +
       `ご自身の操作であれば、対応は不要です。\n` +
-      `心当たりがない場合は、すぐに施設の代表者に連絡し、このアカウントをスタッフから外してもらってください。代表者の方は、運営へお問い合わせください。` +
+      `心当たりがない場合は、施設の画面にログインし、「ほかの端末をログアウト」を押してください。登録したパスキーも消えます。` +
       FOOTER(app),
   };
 }

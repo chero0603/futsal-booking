@@ -255,7 +255,7 @@ test("つなげて貸すコートは、この施設の 1 面のコートを 2 �
   assert.equal((await join("全面", a, String(joined?.["id"]))).status, 400);
 });
 
-test("キャンセル料は 5 段まで保存でき、空の段は数えない", async (t) => {
+test("キャンセル料は 5 段まで保存でき、空の段は数えない。施設のページには、入れた順によらず、早く始まる段から出す", async (t) => {
   const { app, tab } = await prepared(t);
   const path = `${TOP}/cancel-fees`;
   const row = (kind: string, i: number, unit: string, before: string, percent: string) => ({
@@ -264,8 +264,8 @@ test("キャンセル料は 5 段まで保存でき、空の段は数えない",
     [`${kind}-${i}-percent`]: percent,
   });
   const five = {
-    ...row("court", 0, "day", "7", "20"),
-    ...row("court", 1, "day", "3", "５０"),
+    ...row("court", 0, "day", "3", "５０"),
+    ...row("court", 1, "day", "7", "20"),
     ...row("court", 2, "day", "1", "80"),
     ...row("court", 3, "day", "0", "90"),
     ...row("court", 4, "hour", "3", "100"),
@@ -297,8 +297,8 @@ test("キャンセル料は 5 段まで保存でき、空の段は数えない",
       value(`court-${i}-percent`),
     ]),
     [
-      ["day", "7", "20"],
       ["day", "3", "50"],
+      ["day", "7", "20"],
       ["day", "1", "80"],
       ["day", "0", "90"],
       ["hour", "3", "100"],

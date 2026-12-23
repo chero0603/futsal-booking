@@ -108,14 +108,24 @@ await step("招待・取り消し・役割の変更・解除は、ログイン�
   assert.equal(await act(owner, `/umi/invitations/${invitation}/cancel`), "cancelled");
 });
 
-await step("「ほかの端末をログアウト」を押すと、押した端末だけが残る", async () => {
+await step("「ほかの端末をログアウト」を押すと、押した端末だけが残り、そのアカウントのパスキーも消える", async () => {
   const phone = new Client(UA.iphone);
   await staffLogin(phone, OWNER);
+  for (const id of [OWNER, ADMIN].map(staffId))
+    db.prepare(
+      `INSERT INTO "staffPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp")
+       VALUES (?1, 'k', ?1, ?1, 0, 'singleDevice', 0)`,
+    ).run(id);
   assert.match((await owner.get("/staff")).text, /ほかの端末をログアウト/);
   assert.equal((await owner.post("/staff/sessions/revoke-others")).location, "/staff?done=revoked");
   assert.equal((await phone.get("/staff/t/umi")).location, "/staff/login?next=/staff/t/umi");
   assert.equal((await owner.get("/staff/t/umi")).status, 200);
   assert.equal((await admin.get("/staff/t/umi")).status, 200, "ほかのスタッフには及ばない");
+  const left = q('SELECT "userId" FROM "staffPasskey" WHERE "userId" IN (?, ?)', staffId(OWNER), staffId(ADMIN));
+  assert.deepEqual(
+    left.map((row) => row.userId),
+    [staffId(ADMIN)],
+  );
 });
 
 await step("担当者は、スタッフの招待・取り消し・役割の変更・解除ができない", async () => {

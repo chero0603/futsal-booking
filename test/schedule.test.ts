@@ -197,6 +197,20 @@ test("目盛りは、その週の営業時間がすべて入る 1 時間ごと�
   assert.ok(none.days.every((day) => day.mark === "休"));
 });
 
+test("営業時間の外に残った予約があれば、目盛りをそこまで広げて、表に出す。休業では広げない", () => {
+  const daytime = { courts: [court("A", { rates: [rate(h(10), h(17))] })] };
+  const night = board({ ...daytime, uses: [use("A", h(20, 30), h(22, 30))] });
+  assert.deepEqual([night.start, night.end, show(dayOf(night)).at(-1)], [h(10), h(23), "20:30-22:30 済"]);
+  const morning = board({ ...daytime, uses: [use("A", h(6, 30), h(8)), use("B", h(3), h(4))] });
+  assert.deepEqual([morning.start, morning.end, show(dayOf(morning))[0]], [h(6), h(17), "6:30-8:00 済"]);
+  const closed = board({ ...daytime, uses: [use("A", h(0), h(24), { closed: true })] });
+  assert.deepEqual([closed.start, closed.end], [h(10), h(17)]);
+  const other = board({ ...daytime, uses: [use("A", h(20), h(22), { date: addDays(TODAY, 7) })] });
+  assert.deepEqual([other.start, other.end], [h(10), h(17)], "次の 7 日の予約");
+  const holiday = board({ courts: [court("A", { rates: [] })], uses: [use("A", h(20), h(22))] });
+  assert.deepEqual([holiday.start, holiday.end], [h(9), h(22)]);
+});
+
 test("2 つの料金をまたぐ時間は、どちらにも同じ種類の金額があるときだけ始められる", () => {
   const firstTwo = (daytime: CourtRate["prices"]) => {
     const rates = [rate(h(10), h(17), EVERY_DAY, daytime), rate(h(17), h(23))];
@@ -261,13 +275,13 @@ test("でたらめな予約でも、マスは時刻の順に並び、重なら�
         uses.push(use("A", start, end));
     }
     const step = ([15, 30, 60] as const)[i % 3] ?? 15;
-    const cells = dayOf(board({ uses, rules: { ...RULES, step } })).lines[0]?.cells ?? [];
+    const table = board({ uses, rules: { ...RULES, step } });
+    const cells = dayOf(table).lines[0]?.cells ?? [];
     cells.reduce((end, cell) => {
-      assert.ok(end <= cell.start && cell.start < cell.end && cell.end <= h(23));
+      assert.ok(end <= cell.start && cell.start < cell.end && cell.end <= table.end);
       return cell.end;
-    }, h(10));
-    const inside = uses.filter((u) => minutesOf(FRIDAY, u.endAt) > h(10) && minutesOf(FRIDAY, u.startAt) < h(23));
-    assert.equal(cells.filter((cell) => cell.kind === "taken").length, inside.length);
+    }, table.start);
+    assert.equal(cells.filter((cell) => cell.kind === "taken").length, uses.length);
   }
 });
 

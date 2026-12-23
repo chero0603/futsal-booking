@@ -1,7 +1,7 @@
 // お客さんが見る、施設のページ（docs/booking.md）。ログインは要らない
 import { Hono } from "hono";
 import { z } from "zod";
-import { feeText } from "../../domain/cancel-fee.ts";
+import { feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { clock, closedDays, DAY_END, daysText, rateLine, SLOT } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { dayText, lastDay, schedule, startTimes, WEEK, weekdayText, weekOf } from "../../domain/schedule.ts";
@@ -129,8 +129,8 @@ facility.get("/f/:slug/guide", async (c) => {
     path: `/f/${found.slug}`,
     rateTables: rateTables(found),
     kindNotes: found.kinds.filter((kind) => kind.note),
-    courtFees: courtFees.map(feeText),
-    eventFees: eventFees.map(feeText),
+    courtFees: sortFees(courtFees).map(feeText),
+    eventFees: sortFees(eventFees).map(feeText),
   });
   return render(c, found.name, body, { wide: true });
 });

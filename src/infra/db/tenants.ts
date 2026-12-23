@@ -124,8 +124,16 @@ export const tenantStore = (db: D1Database) => ({
     ),
 });
 
-/** スタッフの画面から読む、所属と招待 */
+/** スタッフの画面から使う、所属と招待と、ログインの管理 */
 export const membershipStore = (db: D1Database) => ({
+  /** token のログインだけを残して、そのスタッフのほかのログインと、すべてのパスキーを消す */
+  signOutOthers: async (userId: string, token: string) => {
+    await db.batch([
+      db.prepare('DELETE FROM "staffSession" WHERE "userId" = ? AND "token" <> ?').bind(userId, token),
+      db.prepare('DELETE FROM "staffPasskey" WHERE "userId" = ?').bind(userId),
+    ]);
+  },
+
   /** メールのコードでログインできるか。スタッフのアカウントがあるか、使える招待があるときだけ */
   canUseCode: async (email: string, now = new Date()) =>
     (

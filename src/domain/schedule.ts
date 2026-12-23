@@ -110,7 +110,8 @@ function markOf(lines: Line[]): "○" | "△" | "×" | "休" {
 
 /**
  * from から 7 日分の表。行は、1 面のコート（使う面をどれも出していない「つなげて貸すコート」は、それ自身を行にする）。
- * つなげて貸すコートだけが借りられる時間も、使う面の行に空きとして出す。start から end までが目盛り（営業時間がすべて入る）
+ * つなげて貸すコートだけが借りられる時間も、使う面の行に空きとして出す。start から end までが目盛り。営業時間と、その外に残った
+ * 予約（後から営業時間を短くしたときなど）が、すべて入る
  */
 export function schedule({ from, courts, ...conditions }: Conditions & { from: string; courts: Court[] }) {
   const rows = courts
@@ -120,12 +121,12 @@ export function schedule({ from, courts, ...conditions }: Conditions & { from: s
   const dates = Array.from({ length: WEEK }, (_, i) => addDays(from, i));
   const openOn = (lent: Court[], date: string) => lent.flatMap((court) => openHours(court.rates, date));
   const open = dates.flatMap((date) => rows.flatMap(({ lent }) => openOn(lent, date)));
-  const range = open.length
-    ? {
-        start: Math.floor(Math.min(...open.map((span) => span.start)) / HOUR) * HOUR,
-        end: Math.ceil(Math.max(...open.map((span) => span.end)) / HOUR) * HOUR,
-      }
-    : DEFAULT_RANGE;
+  const booked = dates.flatMap((date) => rows.flatMap(({ row }) => takenOn(row, date, conditions.uses)));
+  const spans = [...(open.length ? open : [DEFAULT_RANGE]), ...booked.filter((use) => !use.closed)];
+  const range = {
+    start: Math.floor(Math.min(...spans.map((span) => span.start)) / HOUR) * HOUR,
+    end: Math.ceil(Math.max(...spans.map((span) => span.end)) / HOUR) * HOUR,
+  };
   const lineOf = ({ row, lent }: (typeof rows)[number], date: string): Line => {
     const hours = openOn(lent, date);
     const taken = takenOn(row, date, conditions.uses);

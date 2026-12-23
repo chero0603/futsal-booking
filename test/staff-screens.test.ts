@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startApp } from "./app.ts";
-import { addStaff, lastCode, MINUTE, OWNER, rows, screen, signedInStaff, staffTab, wrongCode } from "./flows.ts";
+import {
+  addStaff,
+  lastCode,
+  MINUTE,
+  OWNER,
+  rows,
+  screen,
+  signedInStaff,
+  staffTab,
+  type Tab,
+  wrongCode,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { authenticator } from "./webauthn.ts";
 
@@ -108,16 +119,37 @@ test("ログインの後に戻る先は、施設の画面の中だけ。ログ�
   }
 });
 
-test("「ほかの端末をログアウト」を押すと、押した端末だけが残る", async (t) => {
+const PASSKEY_API = "/staff/api/auth/passkey";
+type Key = ReturnType<typeof authenticator>;
+/** パスキーを登録したときの、応答の状態 */
+async function registerPasskey(tab: Tab, key: Key) {
+  const options: unknown = JSON.parse((await tab.get(`${PASSKEY_API}/generate-register-options`)).text);
+  return (await tab.json(`${PASSKEY_API}/verify-registration`, { response: key.register(options) })).status;
+}
+/** パスキーでログインしたときの、応答の状態 */
+async function passkeySignIn(tab: Tab, key: Key) {
+  const options: unknown = JSON.parse((await tab.get(`${PASSKEY_API}/generate-authenticate-options`)).text);
+  return (await tab.json(`${PASSKEY_API}/verify-authentication`, { response: key.authenticate(options) })).status;
+}
+
+test("「ほかの端末をログアウト」を押すと、押した端末だけが残り、登録していたパスキーではログインできなくなる", async (t) => {
   const { app, tab } = await signedInStaff(t);
   addStaff(app, "s2", "member@example.jp", "t1", "member");
   const colleague = await staffTab(app, "member@example.jp");
   app.db.exec('DELETE FROM "throttle"');
   const phone = await staffTab(app, OWNER);
+  const [mine, theirs] = [authenticator(app.bindings.config.baseUrl), authenticator(app.bindings.config.baseUrl)];
+  assert.equal(await registerPasskey(phone, mine), 200);
+  assert.equal(await registerPasskey(colleague, theirs), 200);
+  assert.equal(await passkeySignIn(app.browser(), mine), 200);
   const page = await tab.get("/staff");
   assert.ok(screen(page).actions.includes("/staff/sessions/revoke-others ほかの端末をログアウト"));
   const { location } = await tab.post("/staff/sessions/revoke-others");
-  assert.deepEqual(screen(await tab.get(location ?? "")).notices, ["info: ほかの端末をログアウトしました。"]);
+  assert.deepEqual(screen(await tab.get(location ?? "")).notices, [
+    "info: ほかの端末をログアウトし、登録していたパスキーを消しました。",
+  ]);
+  assert.equal(await passkeySignIn(app.browser(), mine), 401);
+  assert.equal(await passkeySignIn(app.browser(), theirs), 200, "ほかのスタッフのパスキーには及ばない");
   assert.equal((await phone.get(TENANT)).location, LOGIN);
   assert.equal((await tab.get(TENANT)).status, 200);
   assert.equal((await colleague.get(TENANT)).status, 200, "ほかのスタッフには及ばない");
@@ -127,10 +159,8 @@ test("「ほかの端末をログアウト」を押すと、押した端末だ�
 test("パスキーを登録すると、日時と端末を書いた知らせが、そのアカウントのメールアドレスに届く。登録できなければ届かない", async (t) => {
   const { app, tab } = await signedInStaff(t);
   tab.headers.set("user-agent", IPHONE);
-  const api = "/staff/api/auth/passkey";
-  const register = async (key: ReturnType<typeof authenticator>) => {
-    const options: unknown = JSON.parse((await tab.get(`${api}/generate-register-options`)).text);
-    const { status } = await tab.json(`${api}/verify-registration`, { response: key.register(options) });
+  const register = async (key: Key) => {
+    const status = await registerPasskey(tab, key);
     await app.settle();
     return status;
   };

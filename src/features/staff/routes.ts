@@ -18,7 +18,7 @@ const DONE_NOTICES = new Map(
   Object.entries({
     joined: "施設に参加しました。",
     passkey: "パスキーを登録しました。次からはパスキーでログインできます。",
-    revoked: "ほかの端末をログアウトしました。",
+    revoked: "ほかの端末をログアウトし、登録していたパスキーを消しました。",
     failed:
       "参加できませんでした。招待の期限が切れたか、取り消された可能性があります。招待した方にお問い合わせください。",
   }),
@@ -74,10 +74,11 @@ staff.post("/staff/logout", async (c) => {
   return redirectWithCookies(c, "/staff/login", res.headers);
 });
 
+// パスキーも消す。共有アカウントに自分のスマホのパスキーを登録した人が、辞めた後もログインできてしまうため
 staff.post("/staff/sessions/revoke-others", async (c) => {
   const s = await requireStaff(c);
   if (s instanceof Response) return s;
-  await c.var.staffAuth.api.revokeOtherSessions({ headers: c.req.raw.headers });
+  await c.var.store.memberships.signOutOthers(s.user.id, s.session.token);
   return c.redirect("/staff?done=revoked");
 });
 
