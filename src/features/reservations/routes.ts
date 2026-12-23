@@ -34,7 +34,7 @@ const rowOf = (booking: Own, now: Date) => ({
   ...periodParts(booking),
   facility: booking.facility,
   page: booking.slug && `/f/${booking.slug}`,
-  court: booking.court,
+  what: booking.what,
   price: yen(booking.price),
   code: codeText(booking.code),
   state: stateOf(booking),
@@ -82,7 +82,7 @@ function cancelPage(c: C, booking: Own, now: Date, notice: string | null = null)
   const isOpen = check.result !== "closed";
   const body = cancelBody({
     ...periodParts(booking),
-    place: `${booking.facility}・${booking.court}`,
+    place: `${booking.facility}・${booking.what}`,
     code: codeText(booking.code),
     price: yen(booking.price),
     notice: isOpen ? notice : null,
@@ -106,9 +106,15 @@ reservations.post(
     const check = checkCancel(booking, now, terms);
     if (check.result !== "ok") return cancelPage(c, booking, now, CHANGED);
     const { fee } = check.charge;
-    const mail = email ? canceledMail(c.env.config, { ...booking, to: email }, booking, { fee, by: "customer" }) : null;
+    const { tenantId, eventId, facility, phone, what } = booking;
+    const isEvent = eventId !== null;
+    const place = { facility, phone, ...(isEvent ? { event: what } : { court: what }) };
+    const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "customer" }) : null;
     const log = { actor: visitorActor(c, userId), detail: `キャンセル料 ${yen(fee)}` };
-    const canceled = await c.var.store.bookings.cancel(booking.tenantId, booking, fee, log, mail, now);
+    const { bookings, entries } = c.var.store;
+    const canceled = await (isEvent
+      ? entries.cancel(tenantId, booking, fee, log, mail, now)
+      : bookings.cancel(tenantId, booking, fee, log, mail, now));
     c.var.sendQueuedMails();
     // 確かめた後に、ほかの端末かスタッフが先に取り消すか直していたら、いまの状態を見せる
     return c.redirect(canceled ? CANCELED : cancelPath(booking));

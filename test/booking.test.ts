@@ -27,9 +27,17 @@ import { decision as test } from "./decision.ts";
 import { shaped } from "./helpers.ts";
 
 test("受付番号は、8 桁の数字。続けて作っても、ばらばらになる", () => {
-  const codes = Array.from({ length: 50 }, newCode);
+  const codes = Array.from({ length: 50 }, () => newCode("court"));
   for (const code of codes) assert.match(code, /^\d{8}$/);
   assert.equal(new Set(codes).size, 50);
+});
+
+test("イベントの申し込みの受付番号だけが 9 で始まるので、コートの予約と重ならない", (t) => {
+  // はじめの桁は 0〜8、ほかの桁は 0〜9 になる
+  const random = t.mock.method(crypto, "getRandomValues", (bytes: Uint8Array) => bytes.fill(8, 0, 1).fill(9, 1));
+  assert.deepEqual([newCode("court"), newCode("event")], ["89999999", "99999999"]);
+  random.mock.mockImplementation((bytes: Uint8Array) => bytes.fill(9, 0, 1).fill(10, 1));
+  assert.deepEqual([newCode("court"), newCode("event")], ["00000000", "90000000"]);
 });
 
 test("受付番号は、読み上げやすく 4 桁ずつに分けて出す", () => {
@@ -392,7 +400,7 @@ test("1 回の予約は 1 コートで、1 人が持てる先の予約は、1 �
 
 /** A コートの、金曜の 19〜21 時の予約。3 日前から 50%、開始の 3 時間前から 100% のキャンセル料がかかる */
 const BOOKED = {
-  court: "Aコート",
+  what: "Aコート",
   startAt: at(FRIDAY, h(19)),
   endAt: at(FRIDAY, h(21)),
   price: 16000,
@@ -426,7 +434,7 @@ test("取り消す前に、その時点のキャンセル料を見せる。見�
   assert.deepEqual(checkCancel(BOOKED, later, free), { result: "changed", ...half });
   assert.deepEqual(checkCancel(BOOKED, later, half.terms), { result: "ok", ...half });
   // スタッフが、別の日かコートに動かした
-  assert.equal(checkCancel({ ...BOOKED, court: "Bコート" }, early, free).result, "changed");
+  assert.equal(checkCancel({ ...BOOKED, what: "Bコート" }, early, free).result, "changed");
   const moved = { ...BOOKED, startAt: at("2026-12-26", h(19)), endAt: at("2026-12-26", h(21)) };
   assert.equal(checkCancel(moved, early, free).result, "changed");
 });

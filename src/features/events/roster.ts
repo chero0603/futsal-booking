@@ -1,0 +1,124 @@
+// イベントの名簿（docs/booking.md「イベントの申し込み」）。申し込んだ人を受け付け、申し込みを取り消す
+import { Hono } from "hono";
+import { codeText, customerText, isActive } from "../../domain/booking.ts";
+import { canceledMail } from "../../domain/booking-mail.ts";
+import { yen } from "../../domain/court-rate.ts";
+import { countsText } from "../../domain/entry.ts";
+import { periodText } from "../../domain/schedule.ts";
+import { actorOf } from "../../http/actor.ts";
+import type { AppEnv, C } from "../../http/context.ts";
+import type { Event } from "../../http/events.ts";
+import { sentValues } from "../../http/forms.ts";
+import {
+  cancelFees,
+  chosenFee,
+  eventLink,
+  FEE_CHANGED,
+  onStaffEvent,
+  sentVisit,
+  stateOf,
+  visitButtons,
+} from "../../http/ledger.ts";
+import { render } from "../../http/render.ts";
+import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { cancelEntryBody } from "./views.ts";
+
+export const roster = new Hono<AppEnv>();
+
+const ENTRY = "/staff/t/:id/events/:eventId/entries/:entryId";
+type Entry = NonNullable<Awaited<ReturnType<C["var"]["store"]["entries"]["find"]>>>;
+
+/** 名簿に出すもの。取り消した申し込みは、後ろに並ぶ */
+export async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date) {
+  const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
+  return entries.map((entry) => {
+    const path = `${eventLink(o, event.id)}/entries/${entry.id}`;
+    return {
+      id: entry.id,
+      name: customerText(entry.name),
+      phone: entry.phone,
+      people: countsText(event, o.facility.kinds, entry.counts),
+      price: yen(entry.price),
+      code: codeText(entry.code),
+      state: stateOf(entry),
+      action: `${path}/visit`,
+      visits: visitButtons(entry, now),
+      cancel: isActive(entry.status) ? `${path}/cancel` : null,
+    };
+  });
+}
+
+/** URL の申し込みを開いて、run に進む。ほかの施設やイベントの申し込みと、無い申し込みは 404 */
+const onEntry = (run: (c: C, o: OpenedFacility, v: { event: Event; entry: Entry }) => Response | Promise<Response>) =>
+  onStaffEvent(async (c, o, event) => {
+    const entry = await c.var.store.entries.find(o.tenant.id, event.id, c.req.param("entryId") ?? "");
+    return entry ? run(c, o, { event, entry }) : c.notFound();
+  });
+
+/** 名簿の、申し込みの行へのリンク */
+const rowLink = (o: OpenedFacility, { eventId, id }: Entry, done = "") =>
+  `${eventLink(o, eventId)}${done && `?done=${done}`}#e-${id}`;
+
+/** 受付の操作。いまの状態からできないものは、何もせずに、いまの状態を見せる */
+roster.post(
+  `${ENTRY}/visit`,
+  onEntry(async (c, o, { entry }) => {
+    const after = await sentVisit(c, entry);
+    if (after) await c.var.store.entries.visit(o.tenant.id, entry, after, actorOf(c, "staff", o.userId));
+    return c.redirect(rowLink(o, entry));
+  }),
+);
+
+/** 取り消す前に、キャンセル料を選ぶ。もう取り消したか、来なかった申し込みなら、名簿を見せる */
+function cancelPage(c: C, o: OpenedFacility, { event, entry }: { event: Event; entry: Entry }, error?: string) {
+  if (!isActive(entry.status)) return c.redirect(rowLink(o, entry));
+  const body = cancelEntryBody({
+    name: customerText(entry.name, " 様"),
+    event: event.name,
+    when: periodText(event),
+    people: countsText(event, o.facility.kinds, entry.counts),
+    price: yen(entry.price),
+    error: error ?? null,
+    action: `${eventLink(o, event.id)}/entries/${entry.id}/cancel`,
+    ...cancelFees(entry),
+    mailed: entry.email !== null,
+    back: rowLink(o, entry),
+  });
+  return render(c, "申し込みを取り消す", body, { frame: tenantFrame(c, o), status: error ? 400 : 200 });
+}
+
+roster.get(
+  `${ENTRY}/cancel`,
+  onEntry((c, o, v) => cancelPage(c, o, v)),
+);
+
+/** 見ていた内容のままなら取り消す。ほかの人が先に変えていたら、いまの内容を出し直す。sent は、押したボタンの値 */
+async function cancel(
+  c: C,
+  o: OpenedFacility,
+  { event, entry }: { event: Event; entry: Entry },
+  sent: string | undefined,
+): Promise<Response> {
+  const chosen = chosenFee(entry, sent);
+  if (!chosen) return cancelPage(c, o, { event, entry }, FEE_CHANGED);
+
+  const { fee, detail } = chosen;
+  const what = `${event.name}（${countsText(event, o.facility.kinds, entry.counts)}）`;
+  const place = { facility: o.tenant.name, phone: o.facility.phone, event: what };
+  const mail = entry.email
+    ? canceledMail(c.env.config, { ...place, to: entry.email }, entry, { fee, by: "facility" })
+    : null;
+  const log = { actor: actorOf(c, "staff", o.userId), detail };
+  const { entries } = c.var.store;
+  if (await entries.cancel(o.tenant.id, entry, fee, log, mail)) {
+    c.var.sendQueuedMails();
+    return c.redirect(rowLink(o, entry, "entry-canceled"));
+  }
+  // 読んでから書き込むまでに、ほかの人が変えた
+  const latest = await entries.find(o.tenant.id, event.id, entry.id);
+  return latest ? cancel(c, o, { event, entry: latest }, sent) : c.notFound();
+}
+roster.post(
+  `${ENTRY}/cancel`,
+  onEntry(async (c, o, v) => cancel(c, o, v, (await sentValues(c))["fee"])),
+);

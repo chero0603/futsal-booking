@@ -9,18 +9,13 @@ import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { pointText } from "../../domain/place.ts";
 import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import {
-  type Facility,
-  memberOf,
-  onFacility,
-  phoneLink,
-  slotPath,
-  type Visitor,
-  visitorOf,
-} from "../../http/facility.ts";
+import { eventSlotPath } from "../../http/entry.ts";
+import type { Event } from "../../http/events.ts";
+import { type Facility, memberUntilOf, onFacility, phoneLink, slotPath, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
-import { events, eventPath } from "./events.ts";
+import { askedEvent, chosenEvent } from "./entry.ts";
+import { events } from "./events.ts";
 import { askedSlot, chosenSlot } from "./slot.ts";
 import { guideBody, scheduleBody } from "./views.ts";
 
@@ -37,24 +32,30 @@ function lostOf(c: C) {
 
 type Store = C["var"]["store"];
 type Use = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
-type Event = Awaited<ReturnType<Store["events"]["shown"]>>[number];
 /**
- * ふさがっているマスに出すもの。events は、名前を出すイベント（出さないものは「予約済み」になる）。自分の予約は、チーム名を
- * 出すかによらず、自分のものと分かるようにする
+ * ふさがっているマスに出すもの。events は、名前を出すイベント（出さないものは「予約済み」になる）で、chosen は、いま選んでいる
+ * イベントの ID。自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする
  */
-function takenCell(found: Facility, { closed, mine, teamName, eventId }: Use, events: Event[], now: Date) {
+function takenCell(
+  found: Facility,
+  { closed, mine, teamName, eventId }: Use,
+  { events, chosen, now }: { events: Event[]; chosen: string | undefined; now: Date },
+) {
   const event = events.find(({ id }) => id === eventId);
-  if (event) return { text: event.name, note: statusText(event, now), href: eventPath(found, event), event: true };
+  if (event)
+    return {
+      text: event.name,
+      note: statusText(event, now),
+      href: eventSlotPath(found, event),
+      event: true,
+      current: event.id === chosen,
+    };
   if (closed) return { text: "休業" };
   return { text: mine ? "あなたの予約" : teamName || "予約済み", mine };
 }
 
-/** 本人の、この施設のメンバーの期限。メンバーでなければ null、本人を確かめていなければ undefined */
-const memberUntilOf = async (c: C, found: Facility, who: Visitor | null) =>
-  who ? ((await memberOf(c, found, who))?.memberUntil ?? null) : undefined;
-
 /**
- * 表の先頭の日。枠を選んでいれば、その日（chosen）にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）。URL の from は、
+ * 表の先頭の日。枠かイベントを選んでいれば、その日（chosen）にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）。URL の from は、
  * 見ている表の先頭の日で、選んだ日がその 7 日に入れば、こちらを使う（/assets/schedule.js が、窓を開くときに付ける）
  */
 function firstDay(c: C, chosen: string | undefined, { today, last }: { today: string; last: string }) {
@@ -73,7 +74,8 @@ facility.get(
     const today = dateOf(now);
     const last = lastDay(found, now);
     const asked = askedSlot(c);
-    const from = firstDay(c, asked?.date, { today, last });
+    const event = askedEvent(c);
+    const from = firstDay(c, (event ?? asked)?.date, { today, last });
     const who = await visitorOf(c);
     const { courtUses, events: eventStore } = c.var.store;
     const [start, end] = [timeOf(from, 0), timeOf(from, WEEK * DAY_END)];
@@ -81,8 +83,9 @@ facility.get(
       courtUses.between(found.tenantId, start, end, who),
       eventStore.shown(found.tenantId, start, end),
     ]);
-    const memberUntil = asked && (await memberUntilOf(c, found, who));
-    const chosen = asked && chosenSlot(found, asked, { uses, now, memberUntil });
+    const chosen = event
+      ? await chosenEvent(c, found, event, { uses, events: shown, now })
+      : asked && chosenSlot(found, asked, { uses, now, memberUntil: await memberUntilOf(c, found, who) });
     const table = schedule({ courts: found.courts, uses, rules: found, from, now });
     const linkTo = (date: string) => (date > today ? `${found.path}?from=${date}` : found.path);
     const [previous, next] = [addDays(from, -WEEK), addDays(from, WEEK)];
@@ -90,7 +93,7 @@ facility.get(
       table,
       (cell, { date }) =>
         cell.use
-          ? takenCell(found, cell.use, shown, now)
+          ? takenCell(found, cell.use, { events: shown, chosen: event?.event, now })
           : { text: "○", href: slotPath(found, { court: cell.courtId, date, start: cell.from }) },
       chosen?.frame,
     );

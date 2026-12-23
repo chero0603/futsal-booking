@@ -5,6 +5,7 @@ import type { Mail } from "../src/domain/mail.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
+import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
@@ -41,6 +42,8 @@ export function booking(over: Partial<Omit<NewBooking, "times"> & Time> = {}): N
 }
 /** 操作する人が見ていた、受付の前の予約 */
 export const booked = (id: string, version = 1) => ({ id, version, status: "booked" as const, cancelFee: null });
+/** 操作する人が見ていた、受付の前の、イベントの申し込み */
+export const entered = (id: string) => ({ id, status: "booked" as const, cancelFee: null });
 export const noMail = (): Mail | null => null;
 
 type NewEvent = Parameters<ReturnType<typeof eventStore>["add"]>[1];
@@ -58,6 +61,22 @@ export const event = (over: Partial<NewEvent> = {}): NewEvent => ({
   times: [{ ...span(h(19), h(21)), detail: "" }],
   ...over,
 });
+
+/** イベントに、people 人分の申し込みを 1 件足す（お客さんも足す）。数を合わせるためのもので、定員などは確かめない */
+export function fill(db: ReturnType<typeof memoryD1>["db"], eventId: string, people: number, status = "booked") {
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "phone", "name", "createdAt")
+     SELECT ?, "tenantId", '09000000000', '申し込んだ人', '' FROM "event" WHERE "id" = ?`,
+  ).run(id, eventId);
+  return db
+    .prepare(
+      `INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "customerId", "counts", "people", "price", "fees", "code",
+         "status", "createdAt")
+       SELECT ?1, "tenantId", "id", ?1, json_object('general', ?2), ?2, 0, '[]', ?1, ?3, '' FROM "event" WHERE "id" = ?4`,
+    )
+    .run(id, people, status, eventId);
+}
 
 export function facilityDb() {
   const { db, binding, hook } = memoryD1();
@@ -80,14 +99,6 @@ export function facilityDb() {
     ).run(userId, email, userId);
     return { userId, email };
   };
-  /** イベントに、people 人分の申し込みを 1 件足す */
-  const enter = (eventId: string, people: number, status = "booked") =>
-    db
-      .prepare(
-        `INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "people", "status")
-         SELECT hex(randomblob(8)), "tenantId", "id", ?, ? FROM "event" WHERE "id" = ?`,
-      )
-      .run(people, status, eventId);
   /** ふさがっている面の一覧（面・始まり・終わりの時。世界時） */
   const taken = () =>
     db
@@ -104,12 +115,12 @@ export function facilityDb() {
     db,
     hook,
     addUser,
-    enter,
     taken,
     rows,
     uses: courtUseStore(binding),
     bookings: bookingStore(binding),
     events: eventStore(binding),
+    entries: entryStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
     members: memberStore(binding),

@@ -3,14 +3,23 @@
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { codeText, customerText, isActive } from "../../domain/booking.ts";
-import { feeAt } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
-import { askedDate, type Booking, courtName, onBooking, opened, visitLink } from "../../http/ledger.ts";
+import {
+  askedDate,
+  type Booking,
+  cancelFees,
+  chosenFee,
+  courtName,
+  FEE_CHANGED,
+  onBooking,
+  opened,
+  visitLink,
+} from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { closures } from "./closures.ts";
 import { editBooking } from "./edit.ts";
@@ -35,26 +44,6 @@ ledger.route("/", closures);
 const BOOKING = "/staff/t/:id/bookings/:bookingId";
 ledger.route("/", editBooking);
 
-const CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
-/**
- * 選べるキャンセル料（fee）と、規定の額（regular）。value は、ボタンの値。見ていた版・状態・規定の額も入れ、ほかの人が先に
- * 変えたか、次の段が始まったら、合わなくなるようにする
- */
-function feeChoices(booking: Booking) {
-  const { fee: regular } = feeAt(booking, new Date());
-  const choices = regular
-    ? [
-        { fee: regular, label: "規定どおりで取り消す" },
-        { fee: 0, label: "0円で取り消す" },
-      ]
-    : [{ fee: 0, label: "取り消しを確定する" }];
-  return choices.map((choice) => ({
-    ...choice,
-    regular,
-    value: [booking.version, booking.status, regular, choice.fee].join(),
-  }));
-}
-
 /** 直すことも取り消すこともできない予約の文。来なかった予約は、「今日」の画面で受付の前に戻せる */
 function closedOf(o: OpenedFacility, booking: Booking) {
   if (isActive(booking.status)) return null;
@@ -68,7 +57,6 @@ function closedOf(o: OpenedFacility, booking: Booking) {
 function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
   const { id, startAt, name, phone, teamName, showName, email, price, memo, status } = booking;
   const date = dateOf(startAt);
-  const { percent, fee } = feeAt(booking, new Date());
   const path = `/bookings/${id}`;
   const panel = bookingPanel({
     name: customerText(name, " 様"),
@@ -94,13 +82,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
         }
       : null,
     closed: closedOf(o, booking),
-    cancel: {
-      action: linkTo(c, o, `${path}/cancel`),
-      rule: fee ? `規定のキャンセル料は、${yen(fee)}（${percent}%）です。` : "キャンセル料は、かかりません。",
-      choices: feeChoices(booking),
-      error,
-      mailed: email !== null,
-    },
+    cancel: { action: linkTo(c, o, `${path}/cancel`), ...cancelFees(booking), error, mailed: email !== null },
   });
   return ledgerPage(c, o, { date, panel, picked: { id }, status: error ? 400 : 200 });
 }
@@ -116,13 +98,12 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
   const show = () => c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
   // もう取り消した予約（二重に送られたとき）と、来なかった予約は、そのまま見せる
   if (!isActive(booking.status)) return show();
-  const chosen = feeChoices(booking).find(({ value }) => value === sent);
-  if (!chosen) return bookingPage(c, o, booking, CHANGED);
+  const chosen = chosenFee(booking, sent);
+  if (!chosen) return bookingPage(c, o, booking, FEE_CHANGED);
 
-  const { fee, regular } = chosen;
+  const { fee, detail } = chosen;
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
   const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "facility" }) : null;
-  const detail = `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`;
   const { bookings } = c.var.store;
   if (await bookings.cancel(o.tenant.id, booking, fee, { actor: actor(c, o), detail }, mail)) {
     c.var.sendQueuedMails();

@@ -182,7 +182,7 @@ test("予約の途中でなければ、登録の途中の情報に戻り先を�
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
 });
 
-test("予約の画面と予約の一覧のほかは、戻り先として受け付けない", async (t) => {
+test("コートとイベントを予約する画面と、予約の一覧のほかは、戻り先として受け付けない", async (t) => {
   const { tab: member } = await signedIn(t);
   const app = startApp(t);
   addMember(app);
@@ -202,6 +202,13 @@ test("予約の画面と予約の一覧のほかは、戻り先として受け�
     "/f/../admin/book?a=1",
     "/f/UMI/book?a=1",
     "/x/f/umi/book?a=1",
+    "/f/umi/events/e1?a=1",
+    "/f/umi/events/e1/entry",
+    "/f/umi/events/e1/entry?a=1#x",
+    "/f/umi/events//entry?a=1",
+    "/f/umi/events/../entry?a=1",
+    "/f/umi/events/e1/x/entry?a=1",
+    "//evil.example/f/umi/events/e1/entry?a=1",
     "/reservations/x/cancel",
     "/reservations?view=past",
     "//evil.example/reservations",

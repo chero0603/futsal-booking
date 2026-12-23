@@ -69,6 +69,13 @@ begin
       select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
       where other."email" = new."email" and other."userId" is null
     );
+  -- イベントの申し込み（0006_event.sql）も、同じように移す
+  update "eventEntry" set "customerId" = (
+      select "id" from "customer" where "userId" = new."id" and "tenantId" = "eventEntry"."tenantId"
+    ) where "customerId" in (
+      select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
+      where other."email" = new."email" and other."userId" is null
+    );
   update "customer" set ("name", "phone", "byStaff", "bySelf", "memberUntil") = (
       select same."name", same."phone", same."byStaff", same."bySelf", same."memberUntil" from "customer" same
       where same."tenantId" = "customer"."tenantId"

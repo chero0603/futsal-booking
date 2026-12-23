@@ -1,9 +1,10 @@
 // e2e の項目: スタッフが、イベントを作り（毎週くり返すこともできる）、直し、中止する。お客さんの表と一覧、スタッフの「今日」と台帳に、
-// 申し込みの数から決まる状態が出る。scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/event-screens.test.ts・
-// event-public-screens.test.ts、コートの重なりは test/court-use-db.test.ts
+// 申し込みの数から決まる状態が出る。申し込む所は 27-event-entry.mjs。scripts/e2e.mjs が順に読む。画面の細かい場合分けは
+// test/event-screens.test.ts・event-public-screens.test.ts、コートの重なりは test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { addEntry } from "./events.mjs";
 import {
   addFacility,
   fits,
@@ -67,11 +68,7 @@ const WEEKLY = {
 
 /** 名前のイベント。毎週のものは、いちばん早い回 */
 const eventOf = (name) => one('SELECT * FROM "event" WHERE "name" = ? ORDER BY "startAt" LIMIT 1', name);
-/** people 人（大会は people チーム）の申し込みを、1 件足す */
-const enter = (name, people) =>
-  db
-    .prepare('INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "people") VALUES (hex(randomblob(8)), ?, ?, ?)')
-    .run("tsubaki", eventOf(name).id, people);
+const enter = (name, people) => addEntry(eventOf(name).id, people);
 const count = () => q(`SELECT 1 FROM "event" WHERE "tenantId" = 'tsubaki'`).length;
 
 const browser = await chromium.launch();
@@ -200,7 +197,7 @@ await step(
   },
 );
 
-await step("表のイベントを押すと、PC でもスマホでも、枠を選ぶ窓ではなく、イベントのページが開く", async () => {
+await step("表のイベントを押すと、その内容が出て、PC でもスマホでも、イベントのページを開ける", async () => {
   for (const [on, name] of [
     [wide, "冬のカップ"],
     [phone, "エンジョイ個サル"],
@@ -209,9 +206,9 @@ await step("表のイベントを押すと、PC でもスマホでも、枠を�
     const date = on.locator(`.dates a[href="#d-${day}"]`);
     if (await date.isVisible()) await date.click();
     await on.getByRole("link", { name }).first().click();
+    await on.getByRole("dialog", { name }).getByRole("link", { name: "締め切りと料金表を見る" }).click();
     await on.waitForURL(`${PAGE}/events/${eventOf(name).id}`);
     await heading(on, name);
-    assert.equal(await on.getByRole("dialog").count(), 0);
   }
   assert.equal(await textOf(phone.locator(".big")), "満員");
   assert.match(await facts(phone), /申し込み 15 \/ 15人 最少の開催人数 8人/);
@@ -337,7 +334,7 @@ await step(
     await wide.goto(`${PAGE}/events/${eventOf("ナイト個サル").id}`);
     assert.equal(
       await textOf(wide.locator("main")),
-      `つばきフットサル › イベント ナイト個サル 残り 3 人 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 質問は、施設（電話 03-0000-0000）へ。`,
+      `つばきフットサル › イベント ナイト個サル 残り 3 人 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 申し込む 人数 1人 1,500円 1人 2人 3人 4人 5人 合計 1人 1,500円 この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消しても、キャンセル料はかかりません。 質問は、施設（電話 03-0000-0000）へ。`,
     );
   },
 );

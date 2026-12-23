@@ -18,13 +18,22 @@ export const countText = ({ type, entered, capacity }: Counted) => `${entered} /
 /** 最少の開催人数に足りないときの文（例: あと 3 人で開催） */
 export const shortText = (event: Counted) => `あと ${amount(event, missing(event))}で開催`;
 
+/** 申し込みの残り */
+export const leftOf = ({ capacity, entered }: Pick<Counted, "capacity" | "entered">) => capacity - entered;
+
+/** 申し込めるか。申し込めなければ、そのわけ（closed は締め切りの後） */
+export function stateOf(event: Omit<Event, "minimum">, now: Date) {
+  if (event.canceledAt) return "canceled";
+  if (deadlineOf(event) < now) return "closed";
+  return leftOf(event) > 0 ? "open" : "full";
+}
+
+const CLOSED = { canceled: "中止", closed: "受付終了", full: "満員" };
 /** お客さんに見せる、いまの状態（例: あと 3 人で開催、残り 4 人、満員） */
 export function statusText(event: Event, now: Date) {
-  if (event.canceledAt) return "中止";
-  if (deadlineOf(event) < now) return "受付終了";
-  const left = event.capacity - event.entered;
-  if (left <= 0) return "満員";
-  return missing(event) > 0 ? shortText(event) : `残り ${amount(event, left)}`;
+  const state = stateOf(event, now);
+  if (state !== "open") return CLOSED[state];
+  return missing(event) > 0 ? shortText(event) : `残り ${amount(event, leftOf(event))}`;
 }
 
 /** 直すことと、中止することができるか。終わったイベントは、もう変えられない */

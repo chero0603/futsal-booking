@@ -1,6 +1,6 @@
 // イベントの、いまの状態（src/domain/event-status.ts）。決まりは docs/booking.md「イベント」
 import assert from "node:assert/strict";
-import { canChange, countText, isShort, shortText, statusText } from "../src/domain/event-status.ts";
+import { canChange, countText, isShort, leftOf, shortText, stateOf, statusText } from "../src/domain/event-status.ts";
 import { at, FRIDAY, h, TODAY } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -55,6 +55,16 @@ test("中止したイベントは、いつでも「中止」と出す", () => {
   assert.equal(status({ canceledAt }), "中止");
   assert.equal(status({ canceledAt, entered: 15 }), "中止");
   assert.equal(status({ canceledAt }, at(FRIDAY, h(22))), "中止");
+});
+
+test("申し込めるのは、中止しておらず、締め切りの前で、残りがあるとき。申し込めなければ、そのわけが分かる", () => {
+  const state = (over: Partial<Event>, now = at(TODAY, h(12))) => stateOf(event(over), now);
+  assert.equal(state({ entered: 14 }), "open");
+  assert.equal(state({ entered: 15 }), "full");
+  assert.equal(state({ entered: 14 }, at(FRIDAY, h(18))), "open", "ちょうどの時刻まで");
+  assert.equal(state({ entered: 15 }, at(FRIDAY, h(18, 1))), "closed", "締め切りの後は、満員でも受付終了");
+  assert.equal(state({ canceledAt: at(TODAY, 0) }, at(FRIDAY, h(18, 1))), "canceled");
+  assert.equal(leftOf(event({ entered: 4 })), 11);
 });
 
 test("直すことと中止は、終わるまでできる。中止したイベントには、できない", () => {

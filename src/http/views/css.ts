@@ -135,6 +135,7 @@ dd,.alert,p{overflow-wrap:anywhere}
 .rates thead th{background:var(--fill)}
 .rates th[colspan]{background:var(--ground)}
 .rates th+th,.rates td{text-align:right;white-space:nowrap}
+.rates+h2{margin-top:var(--s5)}
 .guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:var(--s5);align-items:start;margin-top:var(--s5)}
 .guide section{margin:0}
 .guide+.stack{max-width:var(--read)}

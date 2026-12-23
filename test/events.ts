@@ -1,6 +1,7 @@
 // イベントの画面のテストの補助（test/event-*screens.test.ts）
 import assert from "node:assert/strict";
 import type { App } from "./app.ts";
+import { fill } from "./booking.ts";
 import type { Tab } from "./flows.ts";
 import { FRIDAY, h, TOP } from "./ledger.ts";
 
@@ -32,11 +33,5 @@ export async function make(tab: Tab, over: Record<string, string> = {}) {
 /** スタッフのイベントの画面のパスから、お客さんのページのパス */
 export const publicPath = (path: string) => `/f/umi/events/${path.split("/").at(-1)}`;
 
-/** イベントに、people 人分の申し込みを 1 件足す */
-export const enter = ({ db }: App, path: string, people: number) =>
-  db
-    .prepare(
-      `INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "people")
-       SELECT hex(randomblob(8)), "tenantId", "id", ? FROM "event" WHERE "id" = ?`,
-    )
-    .run(people, path.split("/").at(-1) ?? "");
+/** イベントに、people 人分の申し込みを 1 件足す（booking.ts の fill） */
+export const enter = ({ db }: App, path: string, people: number) => fill(db, path.split("/").at(-1) ?? "", people);

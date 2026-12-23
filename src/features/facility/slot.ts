@@ -18,6 +18,7 @@ type AskedSlot = z.infer<typeof askedQuery>;
 /** URL で選んでいる枠。選んでいないか、形の違う値なら undefined */
 export const askedSlot = (c: C) => askedQuery.safeParse(c.req.query()).data;
 
+const NO_SLOT = "この時間は、空いていません。表から、ほかの時間を選んでください。";
 type Opened = NonNullable<ReturnType<typeof pressedSlot>>;
 
 /** 選択肢。どれかを選ぶと、ほかの選んだものを保ったまま開き直す。はじまりを替えたら、長さを保つ */
@@ -90,7 +91,7 @@ export function chosenSlot(
     asked.court === undefined ? longestCourt(day, asked.start) : courts.find(({ id }) => id === asked.court);
   const slot = court && pressedSlot(day, court, { ...asked, memberUntil: memberUntil ?? null });
   const back = dayPath(facility, date);
-  if (!slot) return { panel: { title: fullDate(date), back, offer: null }, frame: null };
+  if (!slot) return { panel: { title: fullDate(date), back, offer: { text: NO_SLOT } }, frame: null };
   const { start, end, kind, price } = slot;
   const chosen = { court: court.id, date, start, end, kind };
   const forMember = quote(court.rates, { ...chosen, memberUntil: date });
@@ -104,11 +105,11 @@ export function chosenSlot(
         changed: changedText(asked, slot, chosenKind?.name ?? ""),
         picks: picksOf(facility, chosen, slot),
         kindNote: kinds.find(({ id }) => id === kind)?.note ?? "",
-        hours: `${clock(start)}〜${clock(end)}`,
+        total: `${clock(start)}〜${clock(end)}`,
         price: yen(price),
         memberNote: memberUntil ? memberText(memberUntil, date) : memberUntil === undefined ? unknown : "",
         cancel: chargeText(feeAt({ price, fees, startAt: timeOf(date, start) }, day.now)),
-        next: bookPath(facility, chosen),
+        next: { href: bookPath(facility, chosen) },
       },
     },
     frame: { date, start, end, courtIds: [court.id, ...(court.parts ?? [])] },

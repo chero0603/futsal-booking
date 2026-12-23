@@ -386,7 +386,7 @@ test("中止すると、コートが空き、「中止」と出る。確かめ�
   assert.equal(screen(confirm).heading, "「エンジョイ個サル」を中止しますか？");
   assert.match(
     plain(confirm.text),
-    /2026年12月25日（金） 19:00〜21:00 個人参加・Aコート・Bコート 中止すると、コートが空き/,
+    /2026年12月25日（金） 19:00〜21:00 個人参加・Aコート・Bコート 中止すると、申し込んだ全員にメールが届き、キャンセル料は 0円になります。 コートが空き/,
   );
   assert.deepEqual(screen(confirm).actions, [`${path}/cancel 中止する`]);
   assert.ok(confirm.text.includes(`href="${path}"`), "やめるリンク");
@@ -493,18 +493,21 @@ test("ほかの施設のスタッフには、イベントの画面と操作が�
   addStaff(app, "s2", "other@example.jp", "t2", "owner");
   const other = await staffTab(app, "other@example.jp");
   const id = path.split("/").at(-1) ?? "";
-  const before = [rows(app, "event", "name", "canceledAt"), counts(app)];
-  assert.equal(events.routes.length, 8);
+  enter(app, path, 2);
+  const [[entry] = []] = rows(app, "eventEntry", "id");
+  const all = () => [rows(app, "event", "name", "canceledAt"), rows(app, "eventEntry", "status"), counts(app)];
+  const before = all();
+  assert.equal(events.routes.length, 11);
   for (const { method, path: route } of events.routes) {
     const visit = (who: Tab, tenant: string) => {
-      const url = route.replace(":id", tenant).replace(":eventId", id);
-      return method === "GET" ? who.get(url) : who.post(url, EDIT);
+      const url = route.replace(":id", tenant).replace(":eventId", id).replace(":entryId", String(entry));
+      return method === "GET" ? who.get(url) : who.post(url, { ...EDIT, visit: "arrived", fee: "0" });
     };
     assert.equal((await visit(other, "t1")).status, 404, route);
     if (route.includes(":eventId")) assert.equal((await visit(other, "t2")).status, 404, `ほかの施設の ID で ${route}`);
     assert.equal((await visit(app.browser(), "t1")).location, `/staff/login?next=${TOP}`, route);
   }
   assert.deepEqual(list((await other.get("/staff/t/t2/events")).text), []);
-  assert.deepEqual([rows(app, "event", "name", "canceledAt"), counts(app)], before);
+  assert.deepEqual(all(), before);
   assert.equal((await tab.get(`${EVENTS}/none`)).status, 404);
 });

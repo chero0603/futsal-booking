@@ -12,6 +12,7 @@ import {
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Board, boardView } from "../../http/views/schedule.ts";
+import { feeForm } from "../../http/views/visit.ts";
 
 /** by-mouse は、表をマウスで直接さわれるときだけ出す（/assets/ledger-drag.js、views/ledger-css.ts） */
 const HOW_TO = html`<h2>使い方</h2>
@@ -275,13 +276,7 @@ const teamForm = (team: Parameters<typeof bookingPanel>[0]["team"]) =>
 const cancelForm = (v: Parameters<typeof bookingPanel>[0]["cancel"]) => html`<details${v.error ? raw(" open") : ""}>
 <summary>この予約を取り消す</summary>
 ${alert(v.error)}
-<form method="post" action="${v.action}" class="stack">
-<p>${v.rule}${v.mailed ? "取り消すと、お客さんにメールで知らせます。" : ""}</p>
-${v.choices.map(
-  ({ value, label }) =>
-    html`<button type="submit" name="fee" value="${value}" class="btn btn-danger">${label}</button>`,
-)}
-</form></details>`;
+${feeForm(v)}</details>`;
 
 /** 休業の欄 */
 export const closurePanel = (v: {

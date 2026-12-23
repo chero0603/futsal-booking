@@ -29,7 +29,7 @@ export type Actor = { type: ActorType; id: string; device: string };
 export type AuditFilter = { role?: ActorType | undefined; user?: string | undefined };
 
 /** 対象の ID が指すもの */
-type TargetType = "admin" | "tenant" | "invitation" | "staff" | "member" | "booking" | "event" | "customer";
+type TargetType = "admin" | "tenant" | "invitation" | "staff" | "member" | "booking" | "event" | "entry" | "customer";
 
 /** 操作の記録に残す操作と、画面での呼び名・対象の種類 */
 export const AUDIT_ACTIONS = {
@@ -55,6 +55,9 @@ export const AUDIT_ACTIONS = {
   "event.create": { label: "イベントを作成", target: "event" },
   "event.change": { label: "イベントを変更", target: "event" },
   "event.cancel": { label: "イベントを中止", target: "event" },
+  "entry.create": { label: "イベントに申し込む", target: "entry" },
+  "entry.cancel": { label: "申し込みを取り消し", target: "entry" },
+  "entry.visit": { label: "申し込みの受付の状態を変更", target: "entry" },
   "customer.create": { label: "お客さんを追加", target: "customer" },
   "customer.change": { label: "お客さんの情報を変更", target: "customer" },
   "customer.change_member": { label: "メンバーの期限を変更", target: "customer" },

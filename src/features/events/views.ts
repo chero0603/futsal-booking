@@ -14,6 +14,7 @@ import {
   priceFields,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
+import { feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
 
 /** 名前と説明の長さの上限 */
 export const MAX_NAME = 30;
@@ -153,6 +154,24 @@ ${limitFields(v)}
 <a class="btn btn-plain" href="${v.back}">やめる</a>
 </form>`;
 
+/** 1 件の申し込み。cancel は、取り消す画面（もう取り消せなければ null） */
+type Entry = Visits & {
+  name: string;
+  phone: string;
+  people: string;
+  price: string;
+  code: string;
+  cancel: string | null;
+};
+const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="done"` : ""}>
+<div class="full"><strong id="n-${v.id}">${v.name}</strong></div>
+<span>${v.phone}</span>
+<span>${v.people}</span>
+<span class="price">${v.price}</span>
+<span><small>受付番号</small> <span class="keep">${v.code}</span></span>
+${visitForm(v, v.cancel)}
+</li>`;
+
 /** publicUrl は、お客さんのページ（施設を公開していなければ null）。path は、このイベントの画面で、直せなければ null */
 export const eventBody = (
   v: EventDetails & {
@@ -161,6 +180,7 @@ export const eventBody = (
     notice: string | null;
     publicUrl: string | null;
     path: string | null;
+    roster: Entry[];
     back: string;
   },
 ): Html => html`
@@ -175,4 +195,24 @@ ${
     ? html`<p><a href="${v.publicUrl}">${v.publicUrl}</a></p>`
     : html`<p>施設を公開すると、開けるようになります。</p>`
 }
+<div class="broad" id="roster"><h2>名簿</h2>
+${v.roster.length ? html`<ol class="entries visits roster">${v.roster.map(entryRow)}</ol>` : html`<p>申し込みは、まだありません。</p>`}</div>
 <p><a href="${v.back}">イベントの一覧に戻る</a></p>`;
+
+/** 申し込みを取り消す前に、キャンセル料を選ぶ */
+export const cancelEntryBody = (
+  v: Parameters<typeof feeForm>[0] & {
+    name: string;
+    event: string;
+    when: string;
+    people: string;
+    price: string;
+    error: string | null;
+    back: string;
+  },
+): Html => html`
+<h1>${v.name}の申し込みを取り消す</h1>
+${alert(v.error)}
+<p>${v.event}<br>${v.when}<br>${v.people}　${v.price}</p>
+${feeForm(v)}
+<a class="btn btn-plain" href="${v.back}">やめる</a>`;

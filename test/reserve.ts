@@ -1,12 +1,12 @@
-// お客さんの予約の画面のテストの補助（test/booking-screens.test.ts・booking-guest-screens.test.ts）
+// お客さんの予約の画面のテストの補助（test/booking-*screens.test.ts・entry-screens.test.ts）
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
 import { booking, log, noMail } from "./booking.ts";
-import { addTenant, type Tab } from "./flows.ts";
-import { addCourts, cells, FRIDAY, h, NOW, plain } from "./ledger.ts";
+import { addTenant, screen, type Tab } from "./flows.ts";
+import { addCourts, cells, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 
 /** 金曜の 19〜21 時に、A コートを借りる枠 */
 const SLOT = { court: "A", date: FRIDAY, start: "1140", end: "1260", kind: "general" };
@@ -51,3 +51,42 @@ export const facts = (html: string) =>
   );
 /** スケジュール表の、ふさがっているマスの文 */
 export const taken = async (tab: Tab) => cells((await tab.get("/f/umi")).text).filter((cell) => !cell.includes("○"));
+
+// ---------- 選ぶ所（表の上の窓と、イベントのページ） ----------
+
+/** 選択肢の組。選んであるものには ＊、選べないものには × を付ける */
+export const picks = (html: string) =>
+  [...html.matchAll(/<h3 id="pick-[\w-]+">(.*?)<\/h3>\s*<ul class="picks"[^>]*>(.*?)<\/ul>/gs)].map(
+    ([, label = "", list = ""]) => [
+      plain(label),
+      ...names(list, /<li>(.*?)<\/li>/g).map(
+        (option) =>
+          (option.includes('aria-current="true"') ? "＊" : option.startsWith("<a") ? "" : "×") + plain(option),
+      ),
+    ],
+  );
+/** 選択肢 text を押した先 */
+export const linkOf = (html: string, text: string) =>
+  names(html, /<li>(<a.*?<\/a>)<\/li>/g)
+    .find((option) => plain(option) === text)
+    ?.match(/href="([^"]*)"/)?.[1]
+    ?.replaceAll("&amp;", "&") ?? assert.fail(`${text} を選べない`);
+/** 表に出ている枠（日付・行の面・位置の class） */
+export const frames = (html: string) =>
+  [...html.matchAll(/<div class="day" id="d-([\d-]+)">(.*?)(?=<div class="day"|$)/gs)].flatMap(([, date, day = ""]) =>
+    [...day.matchAll(/data-court="(\w+)">((?:(?!data-court).)*?)<li class="frame ([^"]*)" aria-hidden="true">/gs)].map(
+      ([, court, , at]) => `${date} ${court} ${at}`,
+    ),
+  );
+/** 押せるリンク */
+export const links = (res: Awaited<ReturnType<Tab["get"]>>) =>
+  screen(res).links.map((link) => link.replaceAll("&amp;", "&"));
+export const total = (html: string) => plain(/<p class="total"[^>]*>(.*?)<\/p>/.exec(html)?.[1] ?? "");
+/** 枠を選ぶ所の見出しと、選ぶのをやめて表に戻るリンク */
+export const slotOf = (html: string) => {
+  const [, title, back = ""] =
+    /<section class="slot">\s*<div class="panel-head"><h2 id="slot-title">([^<]*)<\/h2><a class="close" href="([^"]*)" aria-label="閉じる">/.exec(
+      html,
+    ) ?? assert.fail("枠を選ぶ所が無い");
+  return [title, back.replaceAll("&amp;", "&")];
+};

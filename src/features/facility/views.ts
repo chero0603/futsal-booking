@@ -23,55 +23,83 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
     html`<a href="${v.path}${path}"${path === current ? raw(' aria-current="page"') : ""}>${label}</a>`,
 )}</nav>`;
 
-/** 選択肢の組（はじまり・おわり・コート・料金の種類） */
-export type Picks = { id: string; label: string; options: PickOption[] };
-const pickGroup = ({ id, label, options }: Picks) => html`<div class="pick"><h3 id="pick-${id}">${label}</h3>
+/** 選択肢の組（はじまり・おわり・コート・料金の種類か、イベントの人数）。note は、label に添える小さな文 */
+export type Picks = { id: string; label: string; note?: string; options: PickOption[] };
+const pickGroup = (
+  { id, label, note, options }: Picks,
+  layout: "pick" | "count",
+) => html`<div class="${layout}"><h3 id="pick-${id}">${label}${note ? html` <small>${note}</small>` : ""}</h3>
 <ul class="picks" aria-labelledby="pick-${id}">${options.map(pickItem)}</ul></div>`;
 
-/** 表の上で、枠を選ぶ所 */
-type SlotPanel = {
-  /** 日付とコート */
-  title: string;
-  /** null なら、もう空いていない */
-  offer: {
-    /** 選んだとおりにできずに、変えたこと。無ければ空 */
-    changed: string;
-    picks: Picks[];
-    /** 選んだ種類の注意書き */
-    kindNote: string;
-    hours: string;
-    price: string;
-    /** メンバーの料金のこと。知らせることが無ければ空 */
-    memberNote: string;
-    /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
-    cancel: string | null;
-    next: string;
-  } | null;
-  back: string;
-};
-const slotPanel = ({ title, offer, back }: SlotPanel) => html`<section class="slot">
-<div class="panel-head"><h2 id="slot-title">${title}</h2><a class="close" href="${back}" aria-label="閉じる">✕</a></div>
-${
-  offer
-    ? html`${alert(offer.changed)}${offer.picks.map(pickGroup)}
+/** 選ぶ所に出すもの。いま選べなければ、そのわけ（text）だけにする */
+export type Offer =
+  | {
+      /** 選んだとおりにできずに、変えたこと。無ければ空 */
+      changed?: string;
+      picks: Picks[];
+      /** 選んだ種類の注意書き */
+      kindNote: string;
+      /** 選んだもの（例: 19:00〜21:00、合計 2人） */
+      total: string;
+      price: string;
+      /** メンバーの料金のこと。知らせることが無ければ空 */
+      memberNote: string;
+      /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
+      cancel: string | null;
+      /** 確かめる画面。まだ進めなければ、そのわけ（error） */
+      next: { href: string } | { error: string };
+    }
+  | { text: string; link?: { href: string; label: string } };
+const offerView = (offer: Offer, layout: Parameters<typeof pickGroup>[1]) =>
+  "text" in offer
+    ? html`<p role="alert">${offer.text}</p>${offer.link ? html`<p><a href="${offer.link.href}">${offer.link.label}</a></p>` : ""}`
+    : html`${alert(offer.changed)}${offer.picks.map((picks) => pickGroup(picks, layout))}
 ${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
-<div class="slot-foot"><p class="total" role="status"><span>${offer.hours}</span> <span>${offer.price}</span></p>
-<a class="btn" href="${offer.next}">この内容で進む</a></div>
+<div class="slot-foot"><p class="total" role="status"><span>${offer.total}</span> <span>${offer.price}</span></p>
+${"error" in offer.next ? html`<p role="alert">${offer.next.error}</p>` : html`<a class="btn" href="${offer.next.href}">この内容で進む</a>`}</div>
 <p class="hint">${offer.memberNote}支払いは当日、施設で。いま予約して取り消${
         offer.cancel ? `すと、キャンセル料が ${offer.cancel}かかります。` : "しても、キャンセル料はかかりません。"
-      }</p>`
-    : html`<p role="alert">この時間は、空いていません。表から、ほかの時間を選んでください。</p>`
-}</section>`;
+      }</p>`;
+
+/** 選んだイベントの内容。place は種類とコート、count は申し込みの数、page はイベントのページ */
+type EventLead = {
+  day: string;
+  hours: string;
+  place: string;
+  status: string;
+  count: string;
+  about: string;
+  page: string;
+};
+const eventLead = (
+  v: EventLead,
+) => html`<p><strong>${v.day} <span class="keep">${v.hours}</span></strong><br>${v.place}<br>
+<strong>${v.status}</strong>（申し込み ${v.count}）</p>
+${v.about ? html`<p class="lines">${v.about}</p>` : ""}
+<p><a href="${v.page}">締め切りと料金表を見る</a></p>`;
+
+/** 表の上で、枠か、イベントに申し込む人数を選ぶ所 */
+type SlotPanel = {
+  /** 日付とコートか、イベントの名前 */
+  title: string;
+  /** イベントを選んだときだけ */
+  event?: EventLead;
+  offer: Offer;
+  back: string;
+};
+const slotPanel = ({ title, event, offer, back }: SlotPanel) => html`<section class="slot">
+<div class="panel-head"><h2 id="slot-title">${title}</h2><a class="close" href="${back}" aria-label="閉じる">✕</a></div>
+${event ? eventLead(event) : ""}${offerView(offer, event ? "count" : "pick")}</section>`;
 
 /**
- * 施設のページのスケジュール。枠を選ぶ所（slotPanel）は、/assets/schedule.js が、表の上の窓（dialog）に移す。スクリプトが
+ * 施設のページのスケジュール。枠かイベントを選ぶ所（slotPanel）は、/assets/schedule.js が、表の上の窓（dialog）に移す。スクリプトが
  * 動かなければ、表の上に並ぶ。data-fresh は、開いている間、同じスクリプトが新しくする所
  */
 export const scheduleBody = (
   v: Head & {
     /** 選んだ枠が取れなかったときの知らせと、その日へのリンク */
     lost: { text: string; date: string; href: string } | null;
-    /** 枠を選んでいなければ null */
+    /** 枠もイベントも選んでいなければ null */
     slot: SlotPanel | null;
     /** 表に出している期間（例: 12月23日〜12月29日） */
     period: string;
@@ -99,7 +127,7 @@ ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の週</a>` : ""}
 ${boardView(v.board)}
 <p class="hint">○ は、始められる時間です。押すと、その枠を選べます。${v.last}まで、${
   v.closeHours ? `開始の${v.closeHours}時間前まで` : "開始の時刻まで"
-}受け付けます。${v.hasEvents ? "イベントは、名前を押すと、内容が出ます。" : ""}</p>
+}受け付けます。${v.hasEvents ? "イベントは、名前を押すと、申し込めます。" : ""}</p>
 <p class="hint marks">日付の下の印は、${Object.entries(MARK_TEXT)
   .map(([mark, text]) => `${mark} ${text}`)
   .join("、")}です。</p>
@@ -119,14 +147,27 @@ ${head(v, "/events")}
 <nav aria-label="イベントの種類"><ul class="picks">${v.types.map(pickItem)}</ul></nav>
 ${v.cards.length ? html`<ul class="cards">${v.cards.map(eventCard)}</ul>` : html`<p>${v.none}</p>`}`;
 
-/** イベントのページ。facility は、施設の名前とパス */
+/** イベントのページ。facility は、施設の名前とパス、lost は、確かめる間に申し込めなくなったときの知らせ */
 export const eventBody = (
-  v: EventDetails & { facility: Head; name: string; status: string; phone: string; tel: string },
+  v: EventDetails & {
+    facility: Head;
+    name: string;
+    status: string;
+    lost: string | null;
+    offer: Offer;
+    phone: string;
+    tel: string;
+  },
 ): Html => html`
 <nav class="crumb" aria-label="いまの場所"><a href="${v.facility.path}">${v.facility.name}</a><span aria-hidden="true">›</span><a href="${v.facility.path}/events">イベント</a></nav>
+<div data-fresh>
+${alert(v.lost)}
 <h1>${v.name}</h1>
 <p class="big">${v.status}</p>
 ${eventDetails(v)}
+<section class="slot" id="entry"><h2>申し込む</h2>
+${offerView(v.offer, "count")}</section>
+</div>
 <p>質問は、${facilityContact(v)}へ。</p>`;
 
 const feeList = (title: string, fees: string[]) => html`<h3>${title}</h3>

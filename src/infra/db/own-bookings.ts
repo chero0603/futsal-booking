@@ -1,31 +1,43 @@
-// 本人（会員か、登録なしで予約した人）が見る、自分の予約（docs/booking.md「ネットの予約」「予約の一覧」）。どの文も、本人の予約
-// （OWN_ROWS）だけを読む。入れる所と取り消す所は bookings.ts
+// 本人（会員か、登録なしで予約した人）が見る、自分の予約（docs/booking.md「ネットの予約」「予約の一覧」）。コートの予約と、
+// イベントの申し込みを、いっしょに読む。どの文も、本人のもの（OWN_ROWS）だけを読む。入れる所と取り消す所は bookings.ts・entries.ts
 import { z } from "zod";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
+import { EVENT_TYPE_IDS, EVENT_TYPES } from "../../domain/event.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { PUBLISHED } from "./facilities.ts";
 import { all, changed, date, fees, flag, one } from "./rows.ts";
 
-const ownRow = z.object({
-  id: z.string(),
-  tenantId: z.string(),
-  startAt: date,
-  endAt: date,
-  price: z.number(),
-  fees,
-  code: z.string(),
-  status: z.enum(BOOKING_STATUSES),
-  cancelFee: z.number().nullable(),
-  version: z.number(),
-  court: z.string(),
-  /** 施設の名前と電話番号 */
-  facility: z.string(),
-  phone: z.string(),
-  /** 施設のページの名前。公開していなければ null */
-  slug: z.string().nullable(),
-});
+const ownRow = z
+  .object({
+    id: z.string(),
+    tenantId: z.string(),
+    /** イベントの申し込みなら、そのイベントの ID と種類と人数。コートの予約なら null */
+    eventId: z.string().nullable(),
+    type: z.enum(EVENT_TYPE_IDS).nullable(),
+    people: z.number().nullable(),
+    /** コートかイベントの名前 */
+    what: z.string(),
+    startAt: date,
+    endAt: date,
+    price: z.number(),
+    fees,
+    code: z.string(),
+    status: z.enum(BOOKING_STATUSES),
+    cancelFee: z.number().nullable(),
+    version: z.number(),
+    /** 施設の名前と電話番号 */
+    facility: z.string(),
+    phone: z.string(),
+    /** 施設のページの名前。公開していなければ null */
+    slug: z.string().nullable(),
+  })
+  // イベントなら、人数も付ける（例: エンジョイ個サル（2人））
+  .transform(({ type, people, what, ...row }) => ({
+    ...row,
+    what: type ? `${what}（${people}${EVENT_TYPES[type].unit}）` : what,
+  }));
 /** 予約の ID と、確かめる画面で入れた内容 */
 const twinRow = z.object({
   id: z.string(),
@@ -35,12 +47,28 @@ const twinRow = z.object({
   teamName: z.string(),
   showName: flag,
 });
-/** 本人の予約と、その施設 */
-const FROM = `FROM "customer" p JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
-  JOIN "tenant" t ON t."id" = b."tenantId" JOIN "facility" f ON f."tenantId" = b."tenantId"`;
-/** 本人の予約を読む文の、はじめ。値は、会員の番号・アドレスの順に渡す */
-const SELECT = `SELECT b.*, c."name" AS "court", t."name" AS "facility", f."phone", iif(${PUBLISHED}, f."slug", NULL) AS "slug"
-  ${FROM} JOIN "court" c ON c."id" = b."courtId" WHERE p."id" IN ${OWN_ROWS}`;
+
+const COLUMNS = ["id", "tenantId", "price", "fees", "code", "status", "cancelFee", "createdAt"];
+/** 予約か申し込みの表 table の、本人の行を、列をそろえて読む文 */
+const mine = (table: string, columns: string, join: string) =>
+  `SELECT ${COLUMNS.map((column) => `v."${column}"`).join(", ")}, p."name", p."phone" AS "contact", p."bySelf", ${columns}
+   FROM "customer" p JOIN "${table}" v ON v."tenantId" = p."tenantId" AND v."customerId" = p."id" ${join}
+   WHERE p."id" IN ${OWN_ROWS}`;
+/** 本人の予約 b と、その施設。?1 に会員の番号、?2 にアドレスを渡す */
+const FROM = `FROM (
+    ${mine(
+      "booking",
+      `v."startAt", v."endAt", v."version", v."courtId", NULL AS "eventId", NULL AS "type", NULL AS "people", c."name" AS "what"`,
+      `JOIN "court" c ON c."id" = v."courtId"`,
+    )}
+    UNION ALL
+    ${mine(
+      "eventEntry",
+      `e."startAt", e."endAt", 1, NULL, v."eventId", e."type", v."people", e."name"`,
+      `JOIN "event" e ON e."id" = v."eventId"`,
+    )}
+  ) b JOIN "tenant" t ON t."id" = b."tenantId" JOIN "facility" f ON f."tenantId" = b."tenantId"`;
+const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", iif(${PUBLISHED}, f."slug", NULL) AS "slug" ${FROM}`;
 /** これからの予約か。使っている最中のものも入る。値は、いまの時刻 */
 const UPCOMING = `(b."endAt" > ? AND b.${ACTIVE})`;
 
@@ -50,12 +78,12 @@ const RECENT = 3;
 export const ownBookingStore = (db: D1Database) => ({
   /** どの施設の予約でも、取り消した予約でもよい。ほかの人の予約と、無い予約は null */
   find: (id: string, { userId, email }: Booker) =>
-    one(db.prepare(`${SELECT} AND b."id" = ?`).bind(userId, email, id), ownRow),
+    one(db.prepare(`${SELECT} WHERE b."id" = ?`).bind(userId, email, id), ownRow),
 
   /** これからの予約（近い順） */
   upcoming: ({ userId, email }: Booker, now = new Date()) =>
     all(
-      db.prepare(`${SELECT} AND ${UPCOMING} ORDER BY b."startAt", b."id"`).bind(userId, email, now.toISOString()),
+      db.prepare(`${SELECT} WHERE ${UPCOMING} ORDER BY b."startAt", b."id"`).bind(userId, email, now.toISOString()),
       ownRow,
     ),
 
@@ -76,7 +104,7 @@ export const ownBookingStore = (db: D1Database) => ({
   past: ({ userId, email }: Booker, now = new Date()) =>
     all(
       db
-        .prepare(`${SELECT} AND NOT ${UPCOMING} ORDER BY b."startAt" DESC, b."id"`)
+        .prepare(`${SELECT} WHERE NOT ${UPCOMING} ORDER BY b."startAt" DESC, b."id"`)
         .bind(userId, email, now.toISOString()),
       ownRow,
     ),
@@ -86,7 +114,7 @@ export const ownBookingStore = (db: D1Database) => ({
     all(
       db
         .prepare(
-          `SELECT t."name", f."slug" ${FROM} WHERE p."id" IN ${OWN_ROWS} AND ${PUBLISHED}
+          `SELECT t."name", f."slug" ${FROM} WHERE ${PUBLISHED}
              GROUP BY b."tenantId" ORDER BY max(b."createdAt") DESC, b."tenantId" LIMIT ${RECENT}`,
         )
         .bind(userId, email),
@@ -107,6 +135,15 @@ export const ownBookingStore = (db: D1Database) => ({
       twinRow,
     ),
 
+  /** イベントに、いま申し込んでいるもの。無ければ null */
+  entered: (tenantId: string, eventId: string, { userId, email }: Booker) =>
+    one(
+      db
+        .prepare(`${SELECT} WHERE b."tenantId" = ? AND b."eventId" = ? AND b."status" <> 'canceled'`)
+        .bind(userId, email, tenantId, eventId),
+      ownRow,
+    ),
+
   /**
    * 1 つの施設に持っている、先の予約の数（スタッフが入れたものも数える）。+ は、索引 booking_start を使わせないため（使うと、施設の
    * 先の予約をすべて読む）
@@ -114,9 +151,7 @@ export const ownBookingStore = (db: D1Database) => ({
   ahead: async (tenantId: string, { userId, email }: Booker, now = new Date()) => {
     const row = await one(
       db
-        .prepare(
-          `SELECT count(*) AS "count" ${FROM} WHERE p."id" IN ${OWN_ROWS} AND b."tenantId" = ? AND +b."startAt" > ? AND b.${ACTIVE}`,
-        )
+        .prepare(`SELECT count(*) AS "count" ${FROM} WHERE b."tenantId" = ? AND +b."startAt" > ? AND b.${ACTIVE}`)
         .bind(userId, email, tenantId, now.toISOString()),
       z.object({ count: z.number() }),
     );
@@ -124,15 +159,14 @@ export const ownBookingStore = (db: D1Database) => ({
   },
 
   /**
-   * いちばん新しい予約の、名前と電話番号（どの施設の予約でもよい）。本人がネットで入れたものだけを返し、無ければ null。スタッフが
+   * いちばん新しい予約か申し込みの、名前と電話番号（どの施設のものでもよい）。本人がネットで入れたものだけを返し、無ければ null。スタッフが
    * 入れただけのものは、アドレスの打ち間違いで、別の人のものかもしれない
    */
   contact: ({ userId, email }: Booker) =>
     one(
       db
         .prepare(
-          `SELECT p."name", p."phone" ${FROM} WHERE p."id" IN ${OWN_ROWS} AND p."bySelf"
-             ORDER BY b."createdAt" DESC, b."id" LIMIT 1`,
+          `SELECT b."name", b."contact" AS "phone" ${FROM} WHERE b."bySelf" ORDER BY b."createdAt" DESC, b."id" LIMIT 1`,
         )
         .bind(userId, email),
       z.object({ name: z.string(), phone: z.string() }),

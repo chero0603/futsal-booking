@@ -21,8 +21,8 @@ export async function getSession(c: C): Promise<Session | null> {
 /** 予約の一覧の画面 */
 export const RESERVATIONS = "/reservations";
 
-/** 予約を確かめる画面と、予約が入った後の画面 */
-const BOOKING = /^\/f\/[a-z0-9-]+\/(book\?[\w=&%-]*|booked\/[\w-]+)$/;
+/** コートの予約と、イベントの申し込みを、確かめる画面と、確定した後の画面 */
+const BOOKING = /^\/f\/[a-z0-9-]+\/((book|events\/[\w-]+\/entry)\?[\w=&%-]*|booked\/[\w-]+)$/;
 
 /** URL の next。予約を確かめる画面・予約が入った後の画面・予約の一覧のほかは受け付けない（オープンリダイレクト防止） */
 export function nextOf(c: C) {

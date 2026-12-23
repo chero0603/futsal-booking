@@ -17,7 +17,9 @@ async function opened() {
       for (const row of db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()) plan.push(String(row["detail"]));
     };
     await read();
-    const found = plan.filter((step) => new RegExp(`^(SCAN|SEARCH) (${tables})\\b`).test(step));
+    // 予約と申し込みを合わせた後の b（CO-ROUTINE）は、もう本人のものだけなので、そのまま読む
+    const own = plan.includes("CO-ROUTINE b") ? ["SCAN b"] : [];
+    const found = plan.filter((step) => new RegExp(`^(SCAN|SEARCH) (${tables})\\b`).test(step) && !own.includes(step));
     assert.ok(found.length, name);
     for (const step of found) assert.match(step, new RegExp(`^SEARCH .*\\b(${keys})=\\?`), name);
   };
@@ -25,7 +27,7 @@ async function opened() {
 }
 
 test("本人の予約と、お客さんの予約を読むときは、ほかの人の予約を読まない", async () => {
-  const { bookings, ownBookings, customers, check, id } = await opened();
+  const { bookings, entries, ownBookings, customers, check, id } = await opened();
   const slot = { courtId: "A", ...span(h(19), h(21)) };
   const reads = {
     find: () => ownBookings.find("x", TARO),
@@ -33,14 +35,17 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     past: () => ownBookings.past(TARO),
     facilities: () => ownBookings.facilities(TARO),
     twin: () => ownBookings.twin("t1", slot, TARO),
+    entered: () => ownBookings.entered("t1", "x", TARO),
     ahead: () => ownBookings.ahead("t1", TARO),
     contact: () => ownBookings.contact(TARO),
     ofCustomer: () => bookings.ofCustomer("t1", id),
+    entriesOf: () => entries.ofCustomer("t1", id),
     latest: () => customers.latest("t1", customer.phone),
     search: () => customers.search("t1", { name: "", phone: "", email: "" }),
   };
-  // 予約は、お客さんか、予約の ID か、枠の時刻で引く
-  for (const [name, read] of Object.entries(reads)) await check(name, read, ["b|booking", "customerId|id|startAt"]);
+  // 予約とイベントの申し込み（表の別名は b・v・n）は、お客さんか、ID か、枠の時刻か、イベントで引く
+  for (const [name, read] of Object.entries(reads))
+    await check(name, read, ["b|v|n|booking|eventEntry", "customerId|id|startAt|eventId"]);
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {

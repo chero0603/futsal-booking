@@ -22,7 +22,7 @@ const CUP = {
   "price-general-member": "",
 };
 
-test("スケジュール表には、イベントの名前と、申し込みの数から決まる状態が出る。押すと、イベントのページが開く", async (t) => {
+test("スケジュール表には、イベントの名前と、申し込みの数から決まる状態が出る。押すと、表の上で申し込める", async (t) => {
   const { app, tab } = await opened(t);
   const guest = app.browser();
   assert.doesNotMatch((await guest.get("/f/umi")).text, /イベントは、名前を押すと/);
@@ -37,8 +37,9 @@ test("スケジュール表には、イベントの名前と、申し込みの�
     assert.deepEqual(await cell(), [`19時から21時まで、 エンジョイ個サル ${status}`]);
   }
   const { text } = await guest.get("/f/umi");
-  assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${publicPath(path)}"><span class="unseen">`));
-  assert.match(text, /イベントは、名前を押すと、内容が出ます。/);
+  const slot = `/f/umi\\?event=${path.split("/").at(-1)}&amp;date=2026-12-25`;
+  assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${slot}"><span class="unseen">`));
+  assert.match(text, /イベントは、名前を押すと、申し込めます。/);
 
   await tab.post(`${path}/cancel`);
   const after = await guest.get("/f/umi");

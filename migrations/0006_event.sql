@@ -22,13 +22,22 @@ create table "event" (
 );
 create index "event_start" on "event" ("tenantId", "startAt");
 
--- 1 行が、1 件の申し込み。何人分でも、まとめて 1 件にする
+-- 1 行が、1 件の申し込み。何人分でも、まとめて 1 件にする。price・fees・code・status・cancelFee は、予約（booking）と同じ
 create table "eventEntry" (
   "id" text not null primary key,
   "tenantId" text not null,
   "eventId" text not null,
-  "people" integer not null check ("people" > 0), -- 人数（大会は、チームの数）
-  "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- 予約（booking）と同じ
-  foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade
+  "customerId" text not null,
+  "counts" text not null, -- 料金の種類ごとの人数（JSON。料金の種類の id から引く）
+  "people" integer not null check ("people" > 0), -- 合わせた人数（大会は、チームの数）
+  "price" integer not null check ("price" >= 0),
+  "fees" text not null,
+  "code" text not null unique,
+  "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')),
+  "cancelFee" integer,
+  "createdAt" text not null,
+  foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade,
+  foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
 create index "eventEntry_event" on "eventEntry" ("tenantId", "eventId");
+create index "eventEntry_customer" on "eventEntry" ("tenantId", "customerId", "createdAt");

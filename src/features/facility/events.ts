@@ -5,16 +5,17 @@ import { priceLines } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType, leastPrice } from "../../domain/event.ts";
 import { statusText } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
-import type { AppEnv } from "../../http/context.ts";
+import type { AppEnv, C } from "../../http/context.ts";
+import { eventEntryPath, eventPath } from "../../http/entry.ts";
 import { type Event, factsOf, lastTime, placeOf } from "../../http/events.ts";
 import { type Facility, onFacility, phoneLink } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
+import { entryOfferOf } from "./entry.ts";
 import { eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
 
 const PATH = "/f/:slug/events";
-export const eventPath = ({ path }: Facility, { id }: Pick<Event, "id">) => `${path}/events/${id}`;
 
 /** 絞り込む種類。無いものは、すべて */
 const askedType = z.object({ type: z.enum(EVENT_TYPE_IDS).nullable().catch(null) });
@@ -54,6 +55,17 @@ events.get(
   }),
 );
 
+/** 確かめる間に申し込めなくなって、イベントのページに戻ったときの知らせ（URL の error。src/features/booking） */
+const LOST = {
+  taken: "先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。",
+  closed: "確かめている間に、申し込めなくなりました。まだ申し込んでいません。",
+};
+const lostQuery = z.object({ error: z.enum(["taken", "closed"]) });
+const lostOf = (c: C) => {
+  const { data } = lostQuery.safeParse(c.req.query());
+  return data ? LOST[data.error] : null;
+};
+
 events.get(
   `${PATH}/:eventId`,
   onFacility(async (c, found) => {
@@ -69,8 +81,10 @@ events.get(
       unit: `1 ${EVENT_TYPES[event.type].unit}`,
       prices: priceLines(event.prices, found.kinds),
       about: event.about,
+      lost: lostOf(c),
+      offer: await entryOfferOf(c, found, event, (counts) => eventEntryPath(found, event, counts)),
       ...phoneLink(found),
     });
-    return render(c, `${event.name}（${found.name}）`, body);
+    return render(c, `${event.name}（${found.name}）`, body, { schedule: true });
   }),
 );

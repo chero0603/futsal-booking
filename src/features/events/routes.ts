@@ -1,5 +1,6 @@
 // スタッフが、イベントを見る・直す・中止する（docs/booking.md「イベント」）。どの役割でも使える。作る所は new.ts
 import { Hono } from "hono";
+import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
 import { contentChange, countError, EVENT_TYPES } from "../../domain/event.ts";
 import { canChange, countText, statusText } from "../../domain/event-status.ts";
@@ -9,16 +10,18 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, factsOf, lastTime, placeOf } from "../../http/events.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm } from "../../http/forms.ts";
-import { eventLink, opened, shownKinds } from "../../http/ledger.ts";
+import { eventLink, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
 import { contentForm, DEADLINES, errorList } from "./forms.ts";
 import { newEvent } from "./new.ts";
+import { roster, rosterOf } from "./roster.ts";
 import { editBody, eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
 events.route("/", newEvent);
+events.route("/", roster);
 
 const PATH = "/staff/t/:id/events";
 const DONE_NOTICES = new Map([
@@ -26,6 +29,7 @@ const DONE_NOTICES = new Map([
   ["weekly", "毎週のイベントを作りました。1 回ずつ直したり、中止したりできます。"],
   ["saved", "保存しました。"],
   ["canceled", "イベントを中止しました。コートは空きました。"],
+  ["entry-canceled", "申し込みを取り消しました。"],
 ]);
 const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
 
@@ -62,19 +66,13 @@ events.get(
 
 const EVENT = `${PATH}/:eventId`;
 
-/** URL のイベントを開いて、run に進む。ほかの施設のイベントと、無いイベントは 404 */
-const onEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
-  opened(async (c, o) => {
-    const event = await c.var.store.events.find(o.tenant.id, c.req.param("eventId") ?? "");
-    return event ? run(c, o, event) : c.notFound();
-  });
 /** 直すか、中止する。中止したイベントと、終わったイベントなら、何もせずに、その内容を見せる */
 const onOpenEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
-  onEvent((c, o, event) => (canChange(event, new Date()) ? run(c, o, event) : c.redirect(eventLink(o, event.id))));
+  onStaffEvent((c, o, event) => (canChange(event, new Date()) ? run(c, o, event) : c.redirect(eventLink(o, event.id))));
 
 events.get(
   EVENT,
-  onEvent((c, o, event) => {
+  onStaffEvent(async (c, o, event) => {
     const { id, type, name, about, prices, showName } = event;
     const { slug, publishedAt } = o.facility;
     const now = new Date();
@@ -89,6 +87,7 @@ events.get(
       about,
       publicUrl: publishedAt ? `${c.env.config.baseUrl}/f/${slug}/events/${id}` : null,
       path: canChange(event, now) ? eventLink(o, id) : null,
+      roster: await rosterOf(c, o, event, now),
       back: `/staff/t/${o.tenant.id}/events`,
     });
     return render(c, name, body, { frame: tenantFrame(c, o) });
@@ -159,7 +158,8 @@ events.get(
       lines: [
         periodText(event),
         placeOf(event),
-        "中止すると、コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
+        "中止すると、申し込んだ全員にメールが届き、キャンセル料は 0円になります。",
+        "コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
       ],
       action: `${path}/cancel`,
       button: "中止する",
@@ -173,8 +173,10 @@ events.get(
 events.post(
   `${EVENT}/cancel`,
   onOpenEvent(async (c, o, event) => {
-    const detail = placeText(event.courts.join("・"), event);
-    await c.var.store.events.cancel(o.tenant.id, event.id, { actor: actorOf(c, "staff", o.userId), detail });
+    const log = { actor: actorOf(c, "staff", o.userId), detail: placeText(event.courts.join("・"), event) };
+    const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
+    await c.var.store.events.cancel(o.tenant.id, event.id, log, eventCanceledMail(c.env.config, place, event));
+    c.var.sendQueuedMails();
     return c.redirect(`${eventLink(o, event.id)}?done=canceled`);
   }),
 );

@@ -10,7 +10,8 @@ type Row = {
   facility: string;
   /** 施設のページ。公開していなければ null */
   page: string | null;
-  court: string;
+  /** コートか、申し込んだイベントの名前 */
+  what: string;
   price: string;
   code: string;
   /** 受付済み・取り消し済みなど。無ければ null */
@@ -21,7 +22,7 @@ type Row = {
 const row = (
   b: Row,
 ) => html`<li class="with-actions"><div><strong id="b-${b.id}">${b.day} <span class="keep">${b.hours}</span></strong><br>
-${b.page ? html`<a href="${b.page}">${b.facility}</a>` : b.facility}・${b.court}<br>
+${b.page ? html`<a href="${b.page}">${b.facility}</a>` : b.facility}・${b.what}<br>
 <span class="sub">料金 ${b.price}　<span class="keep">受付番号 ${b.code}</span>${b.state ? html`<br>${b.state}` : ""}</span></div>
 ${b.cancel ? html`<div class="actions"><a class="btn btn-small btn-danger-outline" href="${b.cancel}" aria-describedby="b-${b.id}">取り消す</a></div>` : ""}</li>`;
 

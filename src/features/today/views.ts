@@ -1,22 +1,14 @@
 // 「今日」の画面（HTML）
 import { html } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
+import { visitForm, type Visits } from "../../http/views/visit.ts";
 
-type Row = {
-  id: string;
-  hours: string;
-  court: string;
-  name: string;
-  /** 予約の画面 */
-  href: string;
-  teamName: string;
-  price: string;
-  code: string;
-  /** 受付した後の状態。受付の前なら null */
-  state: string | null;
-  action: string;
-  visits: { value: string; label: string }[];
-};
+/** 日時と場所と、予約した人かイベントの名前。href は、その予約かイベントの画面 */
+type Head = { hours: string; court: string; name: string; href: string };
+type Row =
+  | (Head & Visits & { kind: "booking"; teamName: string; price: string; code: string })
+  /** count は申し込みの数、status は、いまの状態（例: 残り 10 人） */
+  | (Head & { kind: "event"; count: string; status: string });
 
 /** 最少の開催人数に足りないイベント。text は、あと何人で開催かと、申し込みの数 */
 type ShortEvent = { href: string; name: string; period: string; text: string };
@@ -33,7 +25,7 @@ export const todayBody = (v: {
   previous: string | null;
   next: string | null;
   back: string | null;
-  bookings: Row[];
+  rows: Row[];
 }): Html => html`<div data-fresh>
 ${v.short.map(
   ({ href, name, period, text }) =>
@@ -50,18 +42,25 @@ ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の日</a>`
 ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の日</a>` : ""}
 ${v.back ? html`<a href="${v.back}">今日に戻る</a>` : ""}
 </nav>
-${v.bookings.length ? html`<ol class="entries visits">${v.bookings.map(row)}</ol>` : html`<p>予約はありません。</p>`}
+${v.rows.length ? html`<ol class="entries visits">${v.rows.map(row)}</ol>` : html`<p>予約はありません。</p>`}
 </div>`;
 
-/** 受付の後は、押したボタンの所に状態の文が来る。続けて 2 回押しても、「戻す」には当たらない */
-const row = (b: Row) => html`<li id="b-${b.id}"${b.state ? html` class="done"` : ""}>
+/** 予約なら、受付のボタン。イベントなら、名簿を開くボタン */
+const row = (b: Row) =>
+  b.kind === "event"
+    ? html`<li>
+<strong>${b.hours}</strong>
+<span>${b.court}</span>
+<div class="full"><a href="${b.href}">${b.name}</a></div>
+<span class="price">${b.count}</span>
+<span>${b.status}</span>
+<div class="do"><a class="btn btn-small" href="${b.href}#roster">名簿</a></div>
+</li>`
+    : html`<li id="b-${b.id}"${b.state ? html` class="done"` : ""}>
 <strong>${b.hours}</strong>
 <span>${b.court}</span>
 <div class="full"><a href="${b.href}" id="n-${b.id}">${b.name}</a>${b.teamName ? html` <span>${b.teamName}</span>` : ""}</div>
 <span class="price">${b.price}</span>
-<span><small>受付番号</small> ${b.code}</span>
-<form method="post" action="${b.action}" class="do">${b.state ? html`<strong>${b.state}</strong>` : ""}${b.visits.map(
-  ({ value, label }) =>
-    html`<button type="submit" name="visit" value="${value}" class="btn btn-small" aria-describedby="n-${b.id}">${label}</button>`,
-)}</form>
+<span><small>受付番号</small> <span class="keep">${b.code}</span></span>
+${visitForm(b)}
 </li>`;

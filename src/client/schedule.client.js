@@ -1,7 +1,8 @@
 // スケジュール表の画面（お客さんの表・台帳）と「今日」の動き（/assets/schedule.js）。
 // - 1 分ごとと、ほかの画面から戻ったときに、同じ画面を取り直し、data-fresh の中の、変わった所だけを直す
-// - お客さんの表では、○ を押すと、枠を選ぶ所（.slot）を、表の上の窓（dialog）に出す。選んだものは、いつも URL に入れる。
-//   窓を開くと履歴が 1 つ増えるので、「戻る」でも閉じる
+// - お客さんの表では、○ かイベントを押すと、枠か人数を選ぶ所（.slot）を、表の上の窓（dialog）に出す。選んだものは、いつも URL に
+//   入れる。窓を開くと履歴が 1 つ増えるので、「戻る」でも閉じる
+// - イベントのページでは、人数を選ぶと、同じ画面のまま、合計を出し直す
 // 画面の中身は、どれもサーバーが作る。スクリプトが動かないときや、取り直せないときは、リンクのとおりに、同じ内容が普通のページで開く
 {
   const MINUTE = 60_000;
@@ -9,7 +10,7 @@
   const PATIENCE = 10_000;
   /** 窓と、選んだ枠や画面の端とのあいだ（px） */
   const GAP = 8;
-  /** 枠を選ぶ窓。お客さんの表にだけある */
+  /** 枠か人数を選ぶ窓。お客さんの表にだけある */
   const sheet = document.querySelector("dialog");
   /** 窓を、選んだ枠のそばに出す幅（schedule-css.ts）。これより狭ければ、下から出す */
   const wide = matchMedia("(min-width:1200px)");
@@ -97,7 +98,7 @@
     // ログインが切れたときや、サーバーの調子が悪いときは、別の画面が返る
     if (!fresh) throw new Error("表の無い画面が返った");
     patch(document.querySelector("[data-fresh]"), fresh);
-    if (!slot) return;
+    if (!sheet || !slot) return;
     if (sheet.open) {
       const height = sheet.offsetHeight;
       patch(sheet.firstElementChild, slot);
@@ -118,9 +119,10 @@
 
   // ---------- 枠を選ぶ窓 ----------
 
-  /** 押した ○ の位置。押してから、窓を開くまで */
+  /** 押した ○ かイベントの位置。押してから、窓を開くまで */
   let pressed = null;
-  const isChoosing = () => new URLSearchParams(location.search).has("start");
+  /** 枠（start）かイベント（event）を選んでいるか */
+  const isChoosing = () => ["start", "event"].some((name) => new URLSearchParams(location.search).has(name));
   /** 見ている表の、先頭の日 */
   const firstDay = () => document.querySelector(".day").id.slice(2);
   /** 表に出ている枠。つなげて貸すコートでは、使う面ごとにある */
@@ -181,17 +183,33 @@
     pressed = null;
   }
 
-  /** いまの URL の画面にする。枠を選んでいるのに取り直せなければ、普通のページとして開く */
-  function follow() {
+  /** いまの URL の画面にする。取り直せないときは、must なら、普通のページとして開く */
+  function follow(must) {
     load().then(reveal, () => {
-      if (!isChoosing()) return;
+      if (!must) return;
       // 開いた画面では、枠の見える所へ送るので、ブラウザには、いまの位置へ戻させない
       history.scrollRestoration = "manual";
       location.reload();
     });
   }
 
-  /** 表の ○ か、窓の中の選択肢を選び、その画面を受け取る */
+  /** link を選び、その画面を受け取る。正しい印には、受け取った画面が直す */
+  function select(link) {
+    // 押したことが、すぐ分かるようにする
+    for (const other of link.closest("ul").querySelectorAll("[aria-current]")) other.removeAttribute("aria-current");
+    link.setAttribute("aria-current", "true");
+    // 前に選んだもののまま進まないように、受け取るまでは「この内容で進む」を押せなくする
+    document.querySelector(".slot .btn")?.toggleAttribute("inert", true);
+    follow(true);
+  }
+
+  /** イベントのページで、人数を選ぶ */
+  function count(link) {
+    history.replaceState(history.state, "", link.href);
+    select(link);
+  }
+
+  /** 表の ○ かイベントか、窓の中の選択肢を選ぶ */
   function choose(link) {
     const url = new URL(link.href);
     // 選んでいる間も、見ている 7 日のままにする
@@ -202,14 +220,9 @@
       history.replaceState(history.state, "", location.pathname + location.search);
       history.pushState({ sheet: true }, "", url);
     }
-    // 押したことが、すぐ分かるようにする（正しい印には、受け取った画面が直す）
-    for (const other of link.closest("ul").querySelectorAll("[aria-current]")) other.removeAttribute("aria-current");
-    link.setAttribute("aria-current", "true");
-    // 前に選んだ枠のまま進まないように、受け取るまでは「この内容で進む」を押せなくする
-    sheet.querySelector(".btn")?.toggleAttribute("inert", true);
     // 閉じたときに戻る所。リンクを押してもフォーカスしないブラウザがある
     link.focus({ preventScroll: true });
-    follow();
+    select(link);
   }
 
   function press(link) {
@@ -223,10 +236,10 @@
     return target === sheet && (clientX < left || clientX >= right || clientY < top || clientY >= bottom);
   }
 
-  /** 窓の外を押したら、閉じる。広い画面で、そこに ○ があれば、その枠で開き直す */
+  /** 窓の外を押したら、閉じる。広い画面で、そこに ○ かイベントがあれば、それで開き直す */
   function pressOutside({ clientX, clientY }) {
     sheet.close();
-    const link = wide.matches && document.elementFromPoint(clientX, clientY)?.closest(".free a");
+    const link = wide.matches && document.elementFromPoint(clientX, clientY)?.closest(".free a, .event a");
     if (link) press(link);
   }
 
@@ -253,15 +266,16 @@
     else history.replaceState(null, "", `?from=${firstDay()}`);
   });
 
-  // 枠を選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）
+  // 枠かイベントを選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）
   if (sheet) show(document);
   reveal();
 
   const ACTIONS = [
     [".dates a", goTo],
+    ["#entry .picks a", count],
     ...(sheet
       ? [
-          [".free a", press],
+          [".free a, .event a", press],
           [".picks a", choose],
           [".close", () => sheet.close()],
         ]
@@ -283,7 +297,7 @@
   });
   addEventListener("popstate", () => {
     if (!isChoosing()) sheet?.close();
-    follow();
+    follow(isChoosing());
   });
   if (sheet) addEventListener("resize", place);
 

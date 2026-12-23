@@ -7,7 +7,25 @@ import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import { addMember, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { beforeWrite, FRIDAY, h, names, plain } from "./ledger.ts";
-import { at, BOOK, book, enter, facts, FORM, LOGIN, taken, TERMS, termsOf, umi } from "./reserve.ts";
+import {
+  at,
+  BOOK,
+  book,
+  enter,
+  facts,
+  FORM,
+  frames,
+  linkOf,
+  links,
+  LOGIN,
+  picks,
+  slotOf,
+  taken,
+  TERMS,
+  termsOf,
+  total,
+  umi,
+} from "./reserve.ts";
 
 const FULL = "先の予約は、1 つの施設で 10 件までです。どれかが終わるか、取り消すと、また予約できます。";
 
@@ -22,41 +40,6 @@ async function opened(t: TestContext, member: Record<string, string | null> = {}
 /** 施設の設定を変える */
 const set = ({ db }: App, column: string, value: string | number) =>
   db.prepare(`UPDATE "facility" SET "${column}" = ?`).run(value);
-/** 選択肢の組。選んであるものには ＊、選べないものには × を付ける */
-const picks = (html: string) =>
-  [...html.matchAll(/<h3 id="pick-\w+">([^<]*)<\/h3>\s*<ul class="picks"[^>]*>(.*?)<\/ul>/gs)].map(
-    ([, label, list = ""]) => [
-      label,
-      ...names(list, /<li>(.*?)<\/li>/g).map(
-        (option) =>
-          (option.includes('aria-current="true"') ? "＊" : option.startsWith("<a") ? "" : "×") + plain(option),
-      ),
-    ],
-  );
-/** 選択肢 text を押した先 */
-const linkOf = (html: string, text: string) =>
-  names(html, /<li>(<a.*?<\/a>)<\/li>/g)
-    .find((option) => plain(option) === text)
-    ?.match(/href="([^"]*)"/)?.[1]
-    ?.replaceAll("&amp;", "&") ?? assert.fail(`${text} を選べない`);
-/** 表に出ている枠（日付・行の面・位置の class） */
-const frames = (html: string) =>
-  [...html.matchAll(/<div class="day" id="d-([\d-]+)">(.*?)(?=<div class="day"|$)/gs)].flatMap(([, date, day = ""]) =>
-    [...day.matchAll(/data-court="(\w+)">((?:(?!data-court).)*?)<li class="frame ([^"]*)" aria-hidden="true">/gs)].map(
-      ([, court, , at]) => `${date} ${court} ${at}`,
-    ),
-  );
-/** 押せるリンク */
-const links = (res: Awaited<ReturnType<Tab["get"]>>) => screen(res).links.map((link) => link.replaceAll("&amp;", "&"));
-const total = (html: string) => plain(/<p class="total"[^>]*>(.*?)<\/p>/.exec(html)?.[1] ?? "");
-/** 枠を選ぶ所の見出しと、選ぶのをやめて表に戻るリンク */
-const slotOf = (html: string) => {
-  const [, title, back = ""] =
-    /<section class="slot">\s*<div class="panel-head"><h2 id="slot-title">([^<]*)<\/h2><a class="close" href="([^"]*)" aria-label="閉じる">/.exec(
-      html,
-    ) ?? assert.fail("枠を選ぶ所が無い");
-  return [title, back.replaceAll("&amp;", "&")];
-};
 /** 表の日付 */
 const days = (html: string) => names(html, /<div class="day" id="d-([\d-]+)"/g);
 
