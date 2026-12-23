@@ -12,10 +12,7 @@ const errorsOf = (prefix: string, error: z.ZodError): FieldError[] =>
 
 const kindForm = z.object({ name: line("種類の名前", 10), note: optionalLine("注意書き", 60) });
 
-/**
- * 料金の種類を読む。いまの種類 kinds は、送られた欄で直す（欄が送られなかった種類は、画面を開いた後に
- * ほかの人が足したものなので、そのまま残す）。新しい種類（id は new）は、何か入れたときだけ最後に足す
- */
+/** 料金の種類を読む。いまの種類 kinds を、送られた欄で直す。新しい種類（id は new）は、何か入れたときだけ最後に足す */
 export function readKinds(kinds: RateKind[], sent: Sent): { kinds: RateKind[]; errors: FieldError[] } {
   const errors: FieldError[] = [];
   const read = (id: string) => {
@@ -24,11 +21,11 @@ export function readKinds(kinds: RateKind[], sent: Sent): { kinds: RateKind[]; e
     if (!row.success) errors.push(...errorsOf(prefix, row.error));
     return row.data;
   };
-  const next = kinds.map((kind) =>
-    sent[`kind-${kind.id}-name`] === undefined
-      ? kind
-      : { ...kind, ...read(kind.id), hidden: sent[`kind-${kind.id}-hidden`] === "1" },
-  );
+  const next = kinds.map((kind) => ({
+    ...kind,
+    ...read(kind.id),
+    hidden: sent[`kind-${kind.id}-hidden`] === "1",
+  }));
   const added = sent["kind-new-name"]?.trim() || sent["kind-new-note"]?.trim() ? read("new") : undefined;
   const all = added ? [...next, { id: "new", ...added, hidden: false }] : next;
   for (const [i, kind] of all.entries())

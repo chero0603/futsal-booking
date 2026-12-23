@@ -39,9 +39,10 @@ const kindField = (id: string, label: string, values: Values, errors: FieldError
     ],
   });
 
-/** max は、足せる種類の数 */
+/** seen は、画面を開いたときの一覧（保存するときに一緒に送る）。max は、足せる種類の数 */
 export const kindsContent = (v: {
   base: string;
+  seen: string;
   values: Values;
   errors: FieldError[];
   kinds: { id: string; name: string }[];
@@ -51,6 +52,7 @@ ${errorSummary(v.errors)}
 <h2>料金の種類</h2>
 <p>「一般」「学生」のように、使う人によって料金を分けるときに足します。${v.max} つまで足せます。種類は消せません。使わなくなったら、隠してください。</p>
 <form method="post" action="${v.base}/kinds" class="stack" novalidate>
+<input id="seen" type="hidden" name="seen" value="${v.seen}">
 ${v.kinds.map((kind) => kindField(kind.id, kind.name, v.values, v.errors, true))}
 ${v.kinds.length < v.max ? kindField("new", "種類を足す", v.values, v.errors, false) : ""}
 <button type="submit" class="btn">保存する</button>

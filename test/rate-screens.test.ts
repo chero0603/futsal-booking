@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
 import type { App } from "./app.ts";
-import { addTenant, screen, signedInStaff } from "./flows.ts";
+import { addTenant, screen, signedInStaff, type Tab } from "./flows.ts";
 import { rateStore } from "../src/infra/db/rates.ts";
 
 const h = (hour: number, minute = 0) => hour * 60 + minute;
@@ -197,8 +197,9 @@ test("料金の画面に、定休日になる曜日と、祝日が休みにな�
   assert.deepEqual(screen(await tab.get(`${path}?done=rateAdded`)).notices, ["info: 料金を足しました。"]);
 });
 
+type Kinds = Record<string, { name: string; note?: string; hidden?: boolean }>;
 /** 料金の種類の画面から送る値。種類ごとに、名前・注意書き・隠すか */
-const kinds = (rows: Record<string, { name: string; note?: string; hidden?: boolean }>): Record<string, string> =>
+const kinds = (rows: Kinds): Record<string, string> =>
   Object.fromEntries(
     Object.entries(rows).flatMap(([id, { name, note = "", hidden = false }]) => [
       [`kind-${id}-name`, name],
@@ -206,6 +207,17 @@ const kinds = (rows: Record<string, { name: string; note?: string; hidden?: bool
       [`kind-${id}-hidden`, hidden ? "1" : ""],
     ]),
   );
+/** 印の付いた「隠す」 */
+const CHECKED = /<input type="checkbox" id="([^"]*)"[^>]* checked>/g;
+/** 料金の種類の画面を開き、欄を直して保存する。直さない欄は、画面にあるままで送る。meanwhile は、開いてから保存するまでに行うこと */
+async function saveKinds(tab: Tab, rows: Kinds, meanwhile = async () => {}) {
+  const page = await tab.get(`${TOP}/kinds`);
+  const sent: Record<string, string> = {};
+  for (const [id, value = ""] of Object.entries(screen(page).values)) sent[id] = value;
+  for (const [, id = ""] of page.text.matchAll(CHECKED)) sent[id] = "1";
+  await meanwhile();
+  return tab.post(`${TOP}/kinds`, { ...sent, ...kinds(rows) });
+}
 const kindsOf = ({ db }: App) =>
   z
     .array(z.object({ id: z.string(), name: z.string(), note: z.string(), hidden: z.boolean() }))
@@ -217,12 +229,12 @@ test("料金の種類は、はじめは「一般」だけ。6 つまで足せて
   const path = `${TOP}/kinds`;
   assert.deepEqual(kindsOf(app), [GENERAL]);
   const student = { name: "学生", note: "受付で学生証をお見せください" };
-  assert.equal((await tab.post(path, kinds({ general: GENERAL, new: student }))).location, `${path}?done=saved`);
+  assert.equal((await saveKinds(tab, { new: student })).location, `${path}?done=saved`);
   const id = kindsOf(app)[1]?.id ?? assert.fail("学生が無い");
   assert.deepEqual(kindsOf(app), [GENERAL, { id, ...student, hidden: false }]);
   assert.equal(screen(await tab.get(path)).values[`kind-${id}-note`], student.note);
 
-  await tab.post(path, kinds({ general: { name: "大人" }, [id]: { name: "学生（平日）", hidden: true } }));
+  await saveKinds(tab, { general: { name: "大人" }, [id]: { name: "学生（平日）", hidden: true } });
   const edited = [
     { ...GENERAL, name: "大人" },
     { id, name: "学生（平日）", note: "", hidden: true },
@@ -230,24 +242,48 @@ test("料金の種類は、はじめは「一般」だけ。6 つまで足せて
   assert.deepEqual(kindsOf(app), edited);
   const shown = await tab.get(path);
   assert.equal(screen(shown).values["kind-general-name"], "大人");
-  const hidden = [...shown.text.matchAll(/<input type="checkbox" id="([^"]*)"[^>]* checked>/g)].map((m) => m[1]);
-  assert.deepEqual(hidden, [`kind-${id}-hidden`]);
+  assert.deepEqual(
+    [...shown.text.matchAll(CHECKED)].map((m) => m[1]),
+    [`kind-${id}-hidden`],
+  );
   // 新しい種類の欄が空白だけなら、足さない
-  assert.equal((await tab.post(path, kinds({ new: { name: " ", note: " " } }))).location, `${path}?done=saved`);
+  assert.equal((await saveKinds(tab, { new: { name: " ", note: " " } })).location, `${path}?done=saved`);
   assert.deepEqual(kindsOf(app), edited);
   assert.match((await tab.get(`${TOP}/courts`)).text, /<h2>料金の種類<\/h2>\s*<p>大人<\/p>/);
 
-  // 画面を開いた後にほかの人が足した種類は、欄が送られないので、そのまま残る
-  await tab.post(path, kinds({ general: GENERAL, new: { name: "女性" } }));
-  assert.deepEqual(
-    kindsOf(app).map((kind) => kind.name),
-    ["一般", "学生（平日）", "女性"],
-  );
-  for (const name of ["子ども", "シニア", "団体"]) await tab.post(path, kinds({ new: { name } }));
+  for (const name of ["女性", "子ども", "シニア", "団体"]) await saveKinds(tab, { new: { name } });
   assert.equal(kindsOf(app).length, 6);
   assert.doesNotMatch((await tab.get(path)).text, /kind-new-name/);
-  assert.equal((await tab.post(path, kinds({ new: { name: "七つ目" } }))).location, `${path}?done=failed`);
+  assert.equal((await saveKinds(tab, { new: { name: "七つ目" } })).location, `${path}?done=failed`);
   assert.equal(kindsOf(app).length, 6);
+});
+
+test("種類の画面を開いてから保存するまでに、ほかの人が変えていたら、保存しない（足した種類も、隠したことも、元に戻さない）", async (t) => {
+  const { app, tab } = await withCourts(t);
+  const path = `${TOP}/kinds`;
+  const [saved, failed] = [`${path}?done=saved`, `${path}?done=failed`];
+  const save = async (rows: Kinds, meanwhile?: () => Promise<void>) => (await saveKinds(tab, rows, meanwhile)).location;
+  const shown = () => kindsOf(app).map((kind) => (kind.hidden ? `（${kind.name}）` : kind.name));
+  const addStudent = async () => assert.equal(await save({ new: { name: "学生" } }), saved);
+  assert.equal(await save({ new: { name: "シニア" } }, addStudent), failed);
+  assert.deepEqual(shown(), ["一般", "学生"]);
+  assert.deepEqual(screen(await tab.get(failed)).notices, [
+    "error: 操作できませんでした。今の状態を確かめて、もう一度お試しください。",
+  ]);
+  const id = kindsOf(app)[1]?.id ?? assert.fail("学生が無い");
+  const hideStudent = async () => assert.equal(await save({ [id]: { name: "学生", hidden: true } }), saved);
+  assert.equal(await save({ general: { name: "大人" } }, hideStudent), failed);
+  assert.deepEqual(shown(), ["一般", "（学生）"]);
+  // 確かめてから書き込むまでの一瞬に割り込まれても、同じ
+  app.hook.before = async (sql) => {
+    if (!sql.startsWith('UPDATE "facility" SET "kinds"')) return;
+    app.hook.before = () => {};
+    assert.equal(await save({ new: { name: "女性" } }), saved);
+  };
+  assert.equal(await save({ new: { name: "シニア" } }), failed);
+  assert.deepEqual(shown(), ["一般", "（学生）", "女性"]);
+  assert.equal(await save({ new: { name: "シニア" } }), saved);
+  assert.deepEqual(shown(), ["一般", "（学生）", "女性", "シニア"]);
 });
 
 test("種類の名前は必須で 10 文字まで、重ならない。すべての種類は隠せない", async (t) => {
@@ -266,7 +302,7 @@ test("種類の名前は必須で 10 文字まで、重ならない。すべて�
     ],
     [{ general: { name: "一般", hidden: true } }, { "kind-general": "1 つは、隠さずに残してください。" }],
   ] as const) {
-    const page = await tab.post(`${TOP}/kinds`, kinds(rows));
+    const page = await saveKinds(tab, rows);
     assert.equal(page.status, 400);
     const shown = Object.entries(screen(page).errors).filter(([, message]) => message);
     assert.deepEqual(Object.fromEntries(shown), errors);

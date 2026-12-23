@@ -75,7 +75,7 @@ staff.post("/staff/logout", async (c) => {
 });
 
 // パスキーも消す。共有アカウントに自分のスマホのパスキーを登録した人が、辞めた後もログインできてしまうため。
-// 辞めた人が、ログインしたままの端末から、残った人を締め出せないように、本人を確かめ直した人だけができる
+// ログインが残っているだけの端末から、残った人を締め出せないように、本人を確かめ直した人だけができる
 staff.post("/staff/sessions/revoke-others", async (c) => {
   const s = await requireStaff(c, { fresh: true });
   if (s instanceof Response) return s;

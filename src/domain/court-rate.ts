@@ -28,7 +28,10 @@ type Span = Pick<CourtRate, "days" | "start" | "end">;
 const dayType = (date: string) => (isHoliday(date) ? HOLIDAY : weekday(date) || 7);
 
 /** その日に使う料金 */
-const ratesOn = (rates: CourtRate[], date: string) => rates.filter((rate) => rate.days.includes(dayType(date)));
+function ratesOn(rates: CourtRate[], date: string) {
+  const type = dayType(date);
+  return rates.filter((rate) => rate.days.includes(type));
+}
 
 /** その日の営業時間（料金のある時間）。続いている時間帯は 1 つにまとめる。空なら定休日 */
 export function openHours(rates: CourtRate[], date: string): { start: number; end: number }[] {
@@ -99,7 +102,9 @@ export type RateLine = {
   hours: string;
   prices: { kind: string; visitor: string; member: string }[];
 };
-const yen = (amount: number) => `${amount.toLocaleString("ja-JP")}円`;
+/** 金額の書き方（例: 8,000）。金額ごとに作り直すと遅いので、1 つを使い回す */
+const amounts = new Intl.NumberFormat("ja-JP");
+const yen = (amount: number) => `${amounts.format(amount)}円`;
 
 /** 料金を、画面に出す文にする */
 export const rateLine = (rate: CourtRate, kinds: RateKind[]): RateLine => ({

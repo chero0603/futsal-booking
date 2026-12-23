@@ -30,9 +30,12 @@ type Values = Record<string, string>;
 
 // ---------- 料金の種類 ----------
 
+/** 画面を開いたときの一覧。保存するときに一緒に送り、その間にほかの人が変えていたら、黙って元に戻さないように、保存しない */
+const seenOf = (o: OpenedSettings) => JSON.stringify(o.facility.kinds);
+
 const kindsPage = (c: C, o: OpenedSettings, values: Values, errors: FieldError[] = []) => {
   const { kinds } = o.facility;
-  const content = kindsContent({ base: o.base, values, errors, kinds, max: MAX_KINDS });
+  const content = kindsContent({ base: o.base, seen: seenOf(o), values, errors, kinds, max: MAX_KINDS });
   return settingsPage(c, o, "/courts", content, errors);
 };
 
@@ -54,11 +57,12 @@ rates.post(
   KINDS,
   managed(async (c, o) => {
     const sent = await sentValues(c);
+    if (sent["seen"] !== seenOf(o)) return finish(c, o, "/kinds", "failed");
     const { kinds, errors } = readKinds(o.facility.kinds, sent);
     if (errors.length) return kindsPage(c, o, sent, errors);
     if (kinds.length > MAX_KINDS) return finish(c, o, "/kinds", "failed");
-    await c.var.store.rates.saveKinds(o.tenant.id, kinds);
-    return finish(c, o, "/kinds", "saved");
+    const saved = await c.var.store.rates.saveKinds(o.tenant.id, o.facility.kinds, kinds);
+    return finish(c, o, "/kinds", saved ? "saved" : "failed");
   }),
 );
 

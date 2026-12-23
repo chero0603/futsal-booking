@@ -12,8 +12,10 @@ export const dateOf = (at: Date) => iso(at.getTime() + OFFSET);
 /** date の 0 時から minutes 分たった時 */
 export const timeOf = (date: string, minutes: number) => new Date(Date.parse(date) - OFFSET + minutes * MINUTE);
 
+export const minutesBetween = (from: Date, to: Date) => (to.getTime() - from.getTime()) / MINUTE;
+
 /** date の 0 時から at までの分（前の日なら負、次の日なら 1440 以上） */
-export const minutesOf = (date: string, at: Date) => (at.getTime() - timeOf(date, 0).getTime()) / MINUTE;
+export const minutesOf = (date: string, at: Date) => minutesBetween(timeOf(date, 0), at);
 
 export const addDays = (date: string, days: number) => iso(Date.parse(date) + days * DAY);
 

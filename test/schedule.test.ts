@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { clock, type CourtRate } from "../src/domain/court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../src/domain/jst.ts";
-import { type CourtUse, dayText, lastDay, schedule, weekdayText, weekOf } from "../src/domain/schedule.ts";
+import { type CourtUse, dayText, lastDay, schedule, startTimes, weekdayText, weekOf } from "../src/domain/schedule.ts";
 import { decision as test } from "./decision.ts";
 import { inEachTimeZone } from "./helpers.ts";
 
@@ -252,6 +252,12 @@ test("つなげて貸すコートは、使う面の行にまとめ、使う面�
   const whole = board({ courts: courts.slice(2), uses });
   assert.deepEqual(whole.courts, ["全面"]);
   assert.deepEqual(show(dayOf(whole, saturday)).slice(0, 2), ["10:00-20:00 済", "20:00-21:00 ○20:00"]);
+});
+
+test("コートを 1 つ選んで聞いても、その日に始められる時刻が、表と同じように決まる", () => {
+  const uses = [use("A", h(10), h(20)), use("B", h(20), h(23)), use("A", h(20), h(23), { date: TODAY })];
+  const starts = startTimes(court("A"), FRIDAY, { uses, rules: RULES, now: timeOf(TODAY, 0) });
+  assert.deepEqual(starts, [h(20), h(20, 30), h(21), h(21, 30), h(22)]);
 });
 
 test("同じ時刻に、1 面でもつなげても借りられるなら、押した行のコートを選ぶ", () => {

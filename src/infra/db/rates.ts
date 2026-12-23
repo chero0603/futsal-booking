@@ -4,8 +4,13 @@ import type { CourtRate, RateKind } from "../../domain/court-rate.ts";
 import { changed } from "./rows.ts";
 
 export const rateStore = (db: D1Database) => ({
-  saveKinds: (tenantId: string, kinds: RateKind[]) =>
-    changed(db.prepare(`UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = ?`).bind(JSON.stringify(kinds), tenantId)),
+  /** 種類の一覧を、from から to に変える。読んだ後に、ほかの人が変えていれば、何もせず false（その人が足した種類を消さない） */
+  saveKinds: (tenantId: string, from: RateKind[], to: RateKind[]) =>
+    changed(
+      db
+        .prepare(`UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = ? AND "kinds" = ?`)
+        .bind(JSON.stringify(to), tenantId, JSON.stringify(from)),
+    ),
 
   /** 料金を足す。同じコートの料金と、曜日と時間帯の両方が重なっていれば、何もせず false */
   add: (tenantId: string, courtId: string, rate: CourtRate) =>
