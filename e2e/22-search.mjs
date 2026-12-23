@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addFacility, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
-import { B, db } from "./harness.mjs";
+import { B, db, log, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
 const now = new Date().toISOString();
@@ -52,8 +52,13 @@ await step(
   "トップの画面に、文字の欄、接続元から推定した都道府県の施設、都道府県の一覧（施設の数つき）が並ぶ。推定は、どこにも残さない",
   async () => {
     const client = new Client(UA.windows);
+    const kept = () =>
+      q("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => q(`SELECT * FROM "${name}"`));
+    const [before, logged] = [kept(), log.length];
     const res = await client.get("/");
     assert.deepEqual([res.status, res.headers.getSetCookie(), client.cookies.size], [200, [], 0]);
+    assert.deepEqual(kept(), before);
+    assert.doesNotMatch(log.slice(logged), /東京|regionCode|"13"/);
     await page.goto(B);
     assert.ok(await page.getByLabel("市区町村・駅・施設の名前").isVisible());
     const first = page.locator("section", { has: page.getByRole("heading", { name: "東京都の施設" }) });

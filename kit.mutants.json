@@ -749,7 +749,7 @@
     "nth": "1/1",
     "at": 25,
     "change": "`新規登録を完了できませんでした（${res.status}）` → ``",
-    "reason": "completeSignUp（src/infra/signup-completion.ts）が応答で返す失敗は、受け付ける値を画面と同じ規則で確かめたうえで、上で分けた 3 つのコードの APIError だけ。ほかの失敗は例外で投げて catch の failed に届くので、この行には来ない"
+    "reason": "completeSignUp（src/infra/signup-completion.ts）が応答で返す失敗は、受け付ける値を画面と同じ規則で確かめたうえで、上で分けた 2 つのコードの APIError だけ。ほかの失敗は例外で投げて catch の failed に届くので、この行には来ない"
   },
   {
     "file": "src/features/email-change/routes.ts",
@@ -861,7 +861,7 @@
     "nth": "1/1",
     "at": 5,
     "change": "code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN → true",
-    "reason": "completeSignUp が応答で返す失敗は SIGNUP_PHONE_TAKEN（上で返す）・SIGNUP_EMAIL_TAKEN・SIGNUP_ACCOUNT_TAKEN の 3 つだけ（ほかの失敗は例外で投げて catch の failed に届く）なので、この条件はいつも真"
+    "reason": "completeSignUp が応答で返す失敗は SIGNUP_EMAIL_TAKEN・SIGNUP_ACCOUNT_TAKEN の 2 つだけ（ほかの失敗は例外で投げて catch の failed に届く）なので、この条件はいつも真"
   },
   {
     "file": "src/features/signup/routes.ts",
