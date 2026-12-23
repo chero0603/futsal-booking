@@ -33,8 +33,11 @@ async function closed(t: TestContext, over: Form = {}) {
   const { app, tab } = await opened(t);
   const { location } = await send(tab, { ...SAME, do: "close", ...over });
   const path = /^(.*)\?done=closed#/.exec(location ?? "")?.[1] ?? assert.fail(`休業が入らない: ${location}`);
-  const edit = (change: Partial<typeof SAME> = {}) => tab.post(`${path}/edit`, { ...SAME, ...change });
-  return { app, tab, path, edit };
+  /** 直す画面を開いたときの中身（ほかの人が先に直したかを見分ける、隠した欄） */
+  const seen = async () => screen(await tab.get(`${path}/edit`)).values["seen"] ?? "";
+  const edit = async (change: Partial<typeof SAME & { seen: string }> = {}) =>
+    tab.post(`${path}/edit`, { ...SAME, seen: await seen(), ...change });
+  return { app, tab, path, edit, seen };
 }
 /** 休業（面・始まり・終わりの日本時間・理由） */
 const closures = (app: App) =>
@@ -166,6 +169,28 @@ test("二重に送ったときは、直した休業を見せる。直してい�
   assert.equal((await edit()).status, 404);
   assert.deepEqual(closures(app), [], "やめた休業が、もう一度入ることはない");
   assert.equal((await tab.get(`${path}/edit`)).status, 404);
+});
+
+test("ほかの人が先に直していたら、上書きせずに、いまの内容を出す", async (t) => {
+  const { app, edit, seen } = await closed(t);
+  const opened = await seen();
+  const first = { start: String(h(14)), end: String(h(16)), note: "1 人め" };
+  assert.match((await edit(first)).location ?? "", /\?done=moved#/);
+  const second = { start: String(h(18)), end: String(h(20)), note: "2 人め" };
+  const late = await edit({ ...second, seen: opened });
+  assert.equal(late.status, 400);
+  assert.match(late.text, /ほかの人が、この休業を先に直しました。いまの内容を出したので、もう一度直してください。/);
+  assert.deepEqual([screen(late).values["note"], select(late.text, "start").value], ["1 人め", String(h(14))]);
+  assert.deepEqual(closures(app), ["A 12-25T14:00 12-25T16:00 1 人め"]);
+  // 出し直した画面からなら、直せる
+  const again = { ...second, seen: screen(late).values["seen"] ?? "" };
+  assert.match((await edit(again)).location ?? "", /\?done=moved#/);
+
+  // 確かめた後、書き込む直前に、ほかの人が直す
+  beforeWrite(app, () => edit({ ...first, note: "3 人め" }));
+  const race = await edit({ ...second, note: "4 人め" });
+  assert.deepEqual([race.status, screen(race).values["note"]], [400, "3 人め"]);
+  assert.deepEqual(closures(app), ["A 12-25T14:00 12-25T16:00 3 人め"]);
 });
 
 test("コートと料金の設定を後から変えても、日時とコートが元のままなら、理由を直せる。過ぎた休業は、同じ日の中でなら直せる", async (t) => {

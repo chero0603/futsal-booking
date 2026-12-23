@@ -6,7 +6,7 @@ import { canClose, ledgerCourts } from "../../domain/ledger.ts";
 import { periodText, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { errorOn, type FieldError } from "../../http/fields.ts";
+import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, readForm, sentValues } from "../../http/forms.ts";
 import { courtName, opened } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
@@ -19,6 +19,7 @@ import { closurePanel, moveClosurePanel } from "./views.ts";
 export const closures = new Hono<AppEnv>();
 
 const CLOSURE = "/staff/t/:id/closures/:useId";
+const STALE = "ほかの人が、この休業を先に直しました。いまの内容を出したので、もう一度直してください。";
 type Closure = NonNullable<Awaited<ReturnType<C["var"]["store"]["courtUses"]["closure"]>>>;
 
 /** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404 */
@@ -110,6 +111,18 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
   return ledgerPage(c, o, { date, status, panel, picked: { id, time: { parts: [court.id], ...time } } });
 }
 
+/** 欄を開いたときの中身。保存するまでに、ほかの人が直していないかを見分ける */
+const seen = ({ courtId, startAt, endAt, note }: Closure) => JSON.stringify([courtId, startAt, endAt, note]);
+/** いまの休業か、表で動かした先（moved）を入れた画面 */
+async function current(c: C, o: OpenedFacility, closure: Closure, v: Outcome & { moved?: Values } = {}) {
+  const { startAt, endAt, courtId, note } = closure;
+  const date = dateOf(startAt);
+  const [start = "", end = ""] = [startAt, endAt].map((at) => String(minutesOf(date, at)));
+  const values = { date, start, end, court: courtId, note, seen: seen(closure), ...v.moved };
+  const entry = await open(c, o, closure, values);
+  return entry ? page(c, o, closure, entry, values, v) : c.notFound();
+}
+
 /** 直したものを保存する。変わった所が無ければ（二重に送られたときも）、何もせずに休業を見せる */
 async function save(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Values) {
   const { to, errors: refused } = resolve(entry, closure, sent);
@@ -122,26 +135,27 @@ async function save(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sen
   const moved = from === after ? `${from}` : `${from} → ${after}`;
   // 理由は、変えたことだけを残す（お客さんのことを書くことがあるため）
   const detail = note === closure.note ? moved : `${moved}、理由`;
+  const saved = () => c.redirect(linkTo(c, o, `/closures/${closure.id}`, { done: "moved" }, dateOf(to.startAt)));
+  if (detail === from) return saved();
+  const stale = { errors: pageError(STALE), status: 400 } as const;
+  if (sent["seen"] !== seen(closure)) return current(c, o, closure, stale);
+
+  const { courtUses } = c.var.store;
   const log = { actor: actorOf(c, "staff", o.userId), detail };
-  const result =
-    detail === from ? "changed" : await c.var.store.courtUses.move(o.tenant.id, closure.id, { ...to, note }, log);
-  if (result === "gone") return c.notFound();
-  if (result === "changed")
-    return c.redirect(linkTo(c, o, `/closures/${closure.id}`, { done: "moved" }, dateOf(to.startAt)));
-  const latest = await open(c, o, closure, sent);
-  return latest ? page(c, o, closure, latest, sent, { errors: errorOn("start", TAKEN), status: 400 }) : c.notFound();
+  const result = await courtUses.move(o.tenant.id, closure, { ...to, note }, log);
+  if (result === "changed") return saved();
+  const latest = await courtUses.closure(o.tenant.id, closure.id);
+  if (!latest) return c.notFound();
+  if (result === "stale") return current(c, o, latest, stale);
+  const again = await open(c, o, latest, sent);
+  return again ? page(c, o, latest, again, sent, { errors: errorOn("start", TAKEN), status: 400 }) : c.notFound();
 }
 
 closures.get(
   `${CLOSURE}/edit`,
-  onClosure(async (c, o, closure) => {
-    const { startAt, endAt, courtId, note } = closure;
-    const date = dateOf(startAt);
-    const [start, end] = [startAt, endAt].map((at) => String(minutesOf(date, at)));
+  onClosure((c, o, closure) => {
     const moved = movedTo(c);
-    const values = { date, start: start ?? "", end: end ?? "", court: courtId, note, ...moved };
-    const entry = await open(c, o, closure, values);
-    return entry ? page(c, o, closure, entry, values, { folded: moved !== undefined }) : c.notFound();
+    return current(c, o, closure, moved ? { moved, folded: true } : {});
   }),
 );
 

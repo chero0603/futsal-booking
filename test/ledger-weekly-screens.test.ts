@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "./app.ts";
 import { rows, screen } from "./flows.ts";
-import { beforeWrite, type Form, h, names, opened, panelOf, plain, select, send, TOP } from "./ledger.ts";
+import { beforeWrite, book, type Form, h, names, opened, panelOf, plain, select, send, TAKEN, TOP } from "./ledger.ts";
 
 /** 金曜（12 月 25 日）から 4 回 */
 const FOUR = { weeks: "4", listed: "16000,16000,16000,16000" };
@@ -48,6 +48,8 @@ test("毎週くり返す回数を選ぶと、それぞれの日の料金と、�
   // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
   const manual = await send(tab, { do: "draft", weeks: "2", price: "12000" });
   assert.deepEqual(daysOf(manual.text), ["12月25日（金）", "1月1日（金・祝）"]);
+  const comma = await send(tab, { do: "draft", weeks: "2", price: "16,000" });
+  assert.equal(daysOf(comma.text)[0], "12月25日（金） 16,000円", "書き方だけが違うものは、直したことにしない");
   // 祝日が定休日なら、借りられない
   app.db.prepare(`DELETE FROM "courtRate" WHERE "id" = 'holiday'`).run();
   assert.deepEqual(daysOf((await send(tab, { do: "draft", weeks: "2" })).text)[1], "1月1日（金・祝） 借りられません");
@@ -125,6 +127,24 @@ test("1 回でもふさがっているか借りられなければ、予約は 1 
   assert.equal(screen(holiday).errors["weeks"], `${none}1月1日（金・祝）は借りられません。`);
   // はじめの日がふさがっていれば、はじまりの欄に出る
   assert.ok(screen(await refused({ ...FOUR, start: String(h(9)) })).errors["start"]);
+});
+
+test("同じ毎週の予約を二重に送ったら、入った 1 つめを見せる。1 回でも無いか、どこかが違えば、入れずに知らせる", async (t) => {
+  const { app, tab } = await opened(t);
+  raiseHolidays(app);
+  const weekly = { weeks: "2", listed: "16000,20000" };
+  // はじめの日だけ、同じ予約がある
+  await book(tab);
+  const once = await send(tab, weekly);
+  assert.deepEqual([once.status, screen(once).errors], [400, { start: TAKEN }]);
+
+  const morning = { ...weekly, start: String(h(10)), end: String(h(12)) };
+  const first = await send(tab, morning);
+  assert.match(first.location ?? "", /\?done=weekly#/);
+  assert.equal((await send(tab, morning)).location, first.location);
+  for (const over of [{ memo: "カギ" }, { price: "15000" }, { weeks: "3", listed: "16000,20000,16000" }])
+    assert.equal((await send(tab, { ...morning, ...over })).status, 400, JSON.stringify(over));
+  assert.equal(rows(app, "booking").length, 3);
 });
 
 test("空きを確かめた後に、ほかの人が先の週へ入れても、1 つも入らず、その日が出る", async (t) => {

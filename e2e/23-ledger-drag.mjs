@@ -2,7 +2,7 @@
 // 施設と、ほかの日の予約は、23-ledger.mjs・23-ledger-weekly.mjs の続き。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { addDays } from "../src/domain/jst.ts";
+import { addDays, timeOf } from "../src/domain/jst.ts";
 import { fullDate, openAs, press, unexpected, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
@@ -26,9 +26,9 @@ const desk = await openAs(browser, MEMBER, problems, WIDE);
 const { page } = desk;
 
 /** その週の表を、7 日分がすべて見える所まで送って開く */
-const open = async (on = page) => {
-  await table(on, first);
-  await on.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+const open = async (date = first) => {
+  await table(page, date);
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
 };
 /** 1 日の 1 面の、hour 時の所 */
 async function spot(date, court, hour) {
@@ -52,6 +52,18 @@ const dropped = async (hours) => {
   await page.mouse.up();
   await page.waitForURL(/\/(edit|new)\?.*&end=/);
 };
+/** 置けない所まで動かして、離す。見た目で分かり、離しても、画面は変わらない */
+async function refused(from, to, hours) {
+  const url = page.url();
+  await drag(from, to);
+  await target.filter({ hasText: `${hours} には置けません` }).waitFor();
+  const ghost = page.locator(".ghost").first();
+  assert.equal(await ghost.evaluate((el) => getComputedStyle(el).borderStyle), "dashed");
+  assert.equal(await page.locator(".ledger").evaluate((el) => getComputedStyle(el).cursor), "not-allowed");
+  await page.mouse.up();
+  await target.waitFor({ state: "detached" });
+  assert.equal(page.url(), url, hours);
+}
 /** 直す前と後 */
 const change = async (on = page) => (await on.locator("#change").innerText()).replace(/\s+/g, " ").trim();
 const at = (date, hours, court) => `${date.slice(0, 4)}年${fullDate(date)} ${hours} ${court}コート`;
@@ -166,16 +178,6 @@ await step("休業もつかんで動かし、右の端を引ける。1 日の休
 
 await step("ふさがっている所と営業時間の外には、置けないことが見た目で分かり、離しても動かない", async () => {
   await open();
-  const url = page.url();
-  const refused = async (from, to, hours) => {
-    await drag(from, to);
-    await target.filter({ hasText: `${hours} には置けません` }).waitFor();
-    assert.equal(await page.locator(".ghost").evaluate((el) => getComputedStyle(el).borderStyle), "dashed");
-    assert.equal(await page.locator(".ledger").evaluate((el) => getComputedStyle(el).cursor), "not-allowed");
-    await page.mouse.up();
-    await target.waitFor({ state: "detached" });
-    assert.equal(page.url(), url, hours);
-  };
   const booking = await spot(second, "B", 17);
   await refused(booking, await spot(first, "B", 15), "14:00〜17:00");
   await refused(booking, await spot(last, "A", 17), "16:00〜19:00");
@@ -261,6 +263,37 @@ await step("つなげて貸すコートの予約は、つかんで動かすと�
   await press(page, "保存する");
   await page.waitForURL(/\?done=changed#/);
   for (const court of ["A", "B"]) assert.equal((await uses(page, court, second))[0], "12時から14時まで、 全面の人");
+  // 全面を貸すのが 18 時からなら、使う面がどちらも空いていても、昼には置けない
+  const lent = db.prepare(`UPDATE "courtRate" SET "start" = ? WHERE "id" = 'kawabe-AB'`);
+  lent.run(1080);
+  await open();
+  await refused(await spot(second, "B", 12.6), await spot(first, "A", 15.6), "15:00〜17:00");
+  lent.run(720);
+});
+
+await step("過ぎた日のものは、その日の中でだけ動かせる。隠したコートには、1 日の休業も置けない", async () => {
+  const add = db.prepare(
+    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, 'kawabe', ?, ?, ?, '')`,
+  );
+  const close = (id, court, date) =>
+    add.run(id, court, timeOf(date, 720).toISOString(), timeOf(date, 840).toISOString());
+  const [yesterday, before] = [-3, -4].map((days) => addDays(day, days));
+  close("past", "kawabe-A", yesterday);
+  await open(yesterday);
+  await refused(await spot(yesterday, "A", 12.5), await spot(before, "A", 12.5), "12:00〜14:00");
+  const edge = await spot(yesterday, "A", 14);
+  await drag({ x: edge.x - 3, y: edge.y }, await spot(yesterday, "A", 16.1));
+  await dropped("12:00〜16:00");
+  assert.match(await change(), new RegExp(`直した後 ${at(yesterday, "12:00〜16:00", "A")}$`));
+
+  // 隠したコートも、休業か予約のある週は、行が残る
+  db.prepare(
+    `INSERT INTO "court" ("id", "tenantId", "name", "position", "hidden") VALUES ('kawabe-C', 'kawabe', 'Cコート', 10, 1)`,
+  ).run();
+  close("hidden", "kawabe-C", first);
+  await open();
+  await refused(await spot(spare, "B", 15), await spot(last, "C", 15), "0:00〜24:00");
+  db.exec(`DELETE FROM "courtUse" WHERE "id" IN ('past', 'hidden'); DELETE FROM "court" WHERE "id" = 'kawabe-C'`);
 });
 
 await step(

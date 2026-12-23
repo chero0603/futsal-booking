@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
-import { rows } from "./flows.ts";
+import { rows, screen } from "./flows.ts";
 import { book, FRIDAY, h, opened, send, TOP } from "./ledger.ts";
 
 /** 残した記録（操作・対象・内容）。どれも、台帳を使っているスタッフ s1 の操作 */
@@ -75,8 +75,11 @@ test("予約を直すと、前と後のコート・日時・種類・料金が�
 test("休業を直すと、前と後のコートと日時が記録に残る。理由は、変えたことだけを残す", async (t) => {
   const { app, tab } = await opened(t);
   const { location } = await send(tab, { do: "close", start: String(h(10)), end: String(h(12)), note: "鈴木様の大会" });
-  const edit = (change: Record<string, string>) =>
-    tab.post(`${(location ?? "").split("?")[0]}/edit`, { do: "save", date: FRIDAY, court: "A", ...change });
+  const url = `${(location ?? "").split("?")[0]}/edit`;
+  const edit = async (change: Record<string, string>) => {
+    const { seen = "" } = screen(await tab.get(url)).values;
+    return tab.post(url, { do: "save", date: FRIDAY, court: "A", seen, ...change });
+  };
   const noon = { start: String(h(12)), end: String(h(14)) };
   await edit({ ...noon, note: "鈴木様の大会" });
   await edit({ ...noon, date: "2026-12-26", court: "B", note: "佐藤様の大会" });

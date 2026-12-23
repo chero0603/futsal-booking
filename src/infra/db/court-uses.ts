@@ -50,24 +50,38 @@ const within = (db: D1Database, columns: string, [tenantId, from, to]: [string, 
     )
     .bind(tenantId, new Date(from.getTime() - DAY).toISOString(), from.toISOString(), to.toISOString());
 
-/** 直した後の休業。courtId は 1 面のコート */
-type Moved = Pick<Closure, "courtId" | "startAt" | "endAt" | "note">;
+/** 休業の中身。courtId は 1 面のコート */
+type Content = Pick<Closure, "courtId" | "startAt" | "endAt" | "note">;
 /**
- * 休業を、同じ ID のまま入れ直す。動かす先がふさがっていれば "taken"、もうやめた休業なら "gone" を返し、どちらも何も変えない
+ * 休業を、同じ ID のまま入れ直す。from は、直す人が見ていた中身。動かす先がふさがっていれば "taken"、ほかの人が先に直したか
+ * やめていれば "stale" を返し、どちらも何も変えない
  */
-async function moveClosure(db: D1Database, tenantId: string, id: string, to: Moved, { actor, detail }: Log, now: Date) {
+async function moveClosure(
+  db: D1Database,
+  tenantId: string,
+  { id, ...from }: Content & { id: string },
+  to: Content,
+  { actor, detail }: Log,
+  now: Date,
+) {
+  const values = (v: Content) => [id, tenantId, v.courtId, v.startAt.toISOString(), v.endAt.toISOString(), v.note];
   const saved = await unlessTaken(db, [
-    db.prepare(`DELETE FROM "courtUse" WHERE "tenantId" = ? AND "id" = ? AND "note" IS NOT NULL`).bind(tenantId, id),
+    db
+      .prepare(
+        `DELETE FROM "courtUse"
+         WHERE "id" = ? AND "tenantId" = ? AND "courtId" = ? AND "startAt" = ? AND "endAt" = ? AND "note" = ?`,
+      )
+      .bind(...values(from)),
     db
       .prepare(
         `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note")
          SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
       )
-      .bind(id, tenantId, to.courtId, to.startAt.toISOString(), to.endAt.toISOString(), to.note),
+      .bind(...values(to)),
     recordIfChanged(db, "closure.change", actor, tenantId, now, { detail }),
   ]);
   if (!saved) return "taken";
-  return changes(saved) ? "changed" : "gone";
+  return changes(saved) ? "changed" : "stale";
 }
 
 export const courtUseStore = (db: D1Database) => ({
@@ -130,8 +144,8 @@ export const courtUseStore = (db: D1Database) => ({
       closureRow,
     ),
 
-  move: (tenantId: string, id: string, to: Moved, log: Log, now = new Date()) =>
-    moveClosure(db, tenantId, id, to, log, now),
+  move: (tenantId: string, from: Content & { id: string }, to: Content, log: Log, now = new Date()) =>
+    moveClosure(db, tenantId, from, to, log, now),
 
   /** 休業をやめる。together なら、同じ時間と理由の休業をすべてやめる */
   reopen: async (

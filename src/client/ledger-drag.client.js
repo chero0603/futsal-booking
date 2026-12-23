@@ -41,7 +41,7 @@
     const span = spanOf(cell);
     const isFree = cell.matches(".free");
     // つなげて貸すコートの予約は、使う面のすべてにマスがある
-    const parts = isFree ? [row] : rowsOf(row).filter((other) => cellsOf(other, linkOf(cell)).some(isUsed));
+    const parts = isFree ? [row] : rowsOf(row).filter((other) => ownCells(other, linkOf(cell)).length);
     // 1 日の休業と、表の端で切れているものは、日とコートだけを動かす
     const isAllDay = span.start === 0 && span.end === DAY;
     const keepsTime = isAllDay || span.start < table.start || span.end > table.end;
@@ -58,12 +58,14 @@
       isShut: cell.matches(".shut"),
       isEdge: !isFree && !keepsTime && cell.getBoundingClientRect().right - x <= EDGE,
       parts: parts.map((part) => rowsOf(part).indexOf(part)),
+      // 日ごとの、置ける所（src/domain/ledger.ts の dropsOn）
+      drops: JSON.parse(scale().dataset.drops),
     };
   }
   const isUsed = (cell) => !cell.matches(".free");
-  const allCells = (row) => [...row.querySelectorAll("li[data-start]")];
-  /** 行のうち、置ける所。空きと、つかんでいるもの（href）がいまいる所 */
-  const cellsOf = (row, href) => allCells(row).filter((cell) => !isUsed(cell) || linkOf(cell) === href);
+  const usedCells = (row) => [...row.querySelectorAll("li[data-start]")].filter(isUsed);
+  /** 行のうち、その予約か休業（href）がいまいる所 */
+  const ownCells = (row, href) => usedCells(row).filter((cell) => linkOf(cell) === href);
 
   /** いまのマウスの位置での、置く先。表の外なら null */
   function targetOf({ x, y, from, row, span, isFree, keepsTime, isEdge, parts }) {
@@ -89,32 +91,51 @@
     const from = Math.min(Math.max(start, table.start), table.end - SLOT);
     return { start: from, end: Math.max(Math.min(end, table.end), from + SLOT) };
   }
-  /** 置く先が、どの面でも、すべて空いているか。1 日の休業は、営業時間によらず、空いている日に置ける（docs/booking.md「台帳」） */
-  function isOpen(target) {
-    const { start, end } = held.keepsTime ? visible(target) : target;
-    const covered = (row) =>
-      cellsOf(row, held.href)
-        .map(spanOf)
-        .reduce((sum, cell) => sum + Math.max(0, Math.min(end, cell.end) - Math.max(start, cell.start)), 0);
-    return target.rows.every((row) =>
-      held.isAllDay ? allCells(row).length === cellsOf(row, held.href).length : covered(row) === end - start,
-    );
+  /** いまの行のまま動かすか。つなげて貸すコートの予約は、いつもいまの行のまま */
+  const isOwnRow = (row) => rowsOf(row).indexOf(row) === held.parts[0];
+  /**
+   * 置く先で借りるコート（休業なら、休みにする面）の ID。置けなければ undefined。開いた画面で保存できるかと、同じ決まりにする
+   * （docs/booking.md「台帳」）
+   */
+  function courtAt({ rows: [row], start, end }) {
+    const day = row.closest(".day");
+    const { fixed, courts } = held.drops[day.id];
+    if (fixed && day !== held.row.closest(".day")) return undefined;
+    const surface = row.dataset.court;
+    const step = Number(scale().dataset.step);
+    /** その面に、つかんでいるもののほかの予約か休業が無いか */
+    const isEmpty = (id) =>
+      usedCells(rowsOf(row).find((other) => other.dataset.court === id)).every(
+        (cell) => linkOf(cell) === held.href || spanOf(cell).end <= start || end <= spanOf(cell).start,
+      );
+    const isLent = ({ open }) =>
+      [start, end].every((at) => at % step === 0) && open.some(([from, to]) => from <= start && end <= to);
+    const lent = courts.filter(({ on }) => on.includes(surface));
+    // 休業は 1 面ずつ。1 日の休業は、営業時間によらない
+    if (held.isShut)
+      return isEmpty(surface) && lent.some((court) => held.isAllDay || isLent(court)) ? surface : undefined;
+    // いまの行のままなら、いまのコート（使う面が同じもの）のまま動かす
+    const own = held.parts.map((i) => rowsOf(row)[i].dataset.court);
+    const isOwn = ({ on }) => on.length === own.length && on.every((id) => own.includes(id));
+    const choices = held.isFree || !isOwnRow(row) ? lent : lent.filter(isOwn);
+    return choices.find((court) => isLent(court) && court.on.every(isEmpty))?.id;
   }
+  const canPlace = (target) => isSamePlace(target) || courtAt(target) !== undefined;
 
   /** 置く先を、表に重ねて見せる。置けない所なら、置けないと分かる形にする */
   function show(target) {
-    const canPlace = target !== null && isOpen(target);
+    const isPlaceable = target !== null && canPlace(target);
     const place = target && [
       target.rows[0].closest(".day").id,
       rowsOf(target.rows[0]).indexOf(target.rows[0]),
       target.start,
     ];
     // 前と同じ所なら、作り直さない
-    const shown = [place, target?.end, canPlace].join();
+    const shown = [place, target?.end, isPlaceable].join();
     if (shown === held.shown) return;
     held.shown = shown;
     for (const ghost of ledger.querySelectorAll(".ghost")) ghost.remove();
-    ledger.classList.toggle("refused", !canPlace);
+    ledger.classList.toggle("refused", !isPlaceable);
     if (!target) return;
     const { start, end } = visible(target);
     for (const row of target.rows) {
@@ -122,7 +143,7 @@
       ghost.className = `ghost s${(start - spanOf(scale()).start) / SLOT} n${(end - start) / SLOT}`;
       ghost.ariaHidden = "true";
       const label = document.createElement("b");
-      label.textContent = `${clock(target.start)}〜${clock(target.end)}${canPlace ? "" : " には置けません"}`;
+      label.textContent = `${clock(target.start)}〜${clock(target.end)}${isPlaceable ? "" : " には置けません"}`;
       if (row === target.rows.at(-1)) ghost.append(label);
       row.querySelector(".line").append(ghost);
     }
@@ -158,13 +179,10 @@
     const { rows, start, end } = target;
     const [row] = rows;
     const day = row.closest(".day").id;
-    const at = visible(target).start;
-    const free = cellsOf(row).find((cell) => spanOf(cell).start <= at && at < spanOf(cell).end);
-    const url = new URL(held.isFree ? linkOf(free) : held.href);
+    const url = new URL(held.href);
     if (!held.isFree) url.pathname += "/edit";
-    // 別の行に移したときだけ、コートを変える。予約なら、その空きを押したときに借りるコートにする
-    if (!held.isFree && rowsOf(row).indexOf(row) !== held.parts[0])
-      url.searchParams.set("court", held.isShut ? row.dataset.court : new URL(linkOf(free)).searchParams.get("court"));
+    // 予約か休業を動かしたときは、別の行に移したときだけ、コートを変える
+    if (held.isFree || !isOwnRow(row)) url.searchParams.set("court", courtAt(target));
     url.searchParams.set("date", day.slice(2));
     url.searchParams.set("start", start);
     url.searchParams.set("end", end);
@@ -174,9 +192,7 @@
   /** いまと同じ所に置いたか */
   const isSamePlace = ({ rows, start, end }) =>
     rows.every((row) =>
-      cellsOf(row, held.href).some(
-        (cell) => isUsed(cell) && cell.dataset.start === String(start) && cell.dataset.end === String(end),
-      ),
+      ownCells(row, held.href).some((cell) => cell.dataset.start === String(start) && cell.dataset.end === String(end)),
     );
 
   if (ledger) {
@@ -198,7 +214,7 @@
     });
     document.addEventListener("mouseup", () => {
       const target = isDragging && held && targetOf(held);
-      const url = target && isOpen(target) && !isSamePlace(target) ? urlOf(target) : null;
+      const url = target && canPlace(target) && !isSamePlace(target) ? urlOf(target) : null;
       // 開くまでは、置いた形のまま見せる
       if (url) held = null;
       else stop();

@@ -1,8 +1,8 @@
 // 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking.md「台帳」）。入れる所は new.ts、直す所は change.ts
 import { z } from "zod";
 import { DAY_END, offered, yen } from "../../domain/court-rate.ts";
-import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
-import { LEDGER_DAYS, slotOf } from "../../domain/ledger.ts";
+import { dateOf, timeOf } from "../../domain/jst.ts";
+import { canEnter, slotOf } from "../../domain/ledger.ts";
 import { isTaken } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import type { Booking } from "../../http/ledger.ts";
@@ -25,10 +25,9 @@ type Use = Awaited<ReturnType<typeof usesOn>>[number];
 
 /** 送られた日付。入れられない日（過ぎた日と、1 年より先）なら null。直しているものの日（own）なら、過ぎていても開ける */
 export function readDate(sent: string | undefined, own?: Date) {
-  const today = dateOf(new Date());
   const date = z.iso.date().safeParse(sent).data ?? "";
   const isOwn = own !== undefined && date === dateOf(own);
-  return isOwn || (today <= date && date <= addDays(today, LEDGER_DAYS)) ? date : null;
+  return isOwn || canEnter(date, dateOf(new Date())) ? date : null;
 }
 
 /** その日のふさがりと、刻み。isOwn は、直しているもの（それがふさいでいる時間は、空きと数える）か */

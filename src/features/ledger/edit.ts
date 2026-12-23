@@ -17,7 +17,7 @@ import { type Booking, courtName, onBooking } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, type Values } from "./entry.ts";
-import { changeForm } from "./forms.ts";
+import { changeForm, readPrice } from "./forms.ts";
 import { kindName, ledgerPage, linkTo } from "./page.ts";
 import { editPanel } from "./views.ts";
 
@@ -108,13 +108,13 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
   const { date, court, courts } = entry;
   const { time, span, prices, values } = asked;
   const { errors = asked.errors, notice = null, status = 200, folded = false } = v;
-  const price = changeForm.shape.price.safeParse(values["price"]).data;
+  const price = readPrice(values["price"]);
   const panel = editPanel({
     close: bookingLink(c, o, booking),
     action: linkTo(c, o, `/bookings/${booking.id}/edit`),
     before: summary(o, booking),
     after:
-      asked.errors.length || price === undefined
+      asked.errors.length || price === null
         ? null
         : summary(o, { ...span, courtId: court.id, kind: values.kind, price }),
     values,

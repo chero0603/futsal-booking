@@ -78,6 +78,17 @@ const meet = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
 export const isTaken = (court: Court, date: string, uses: CourtUse[], span: Span) =>
   takenIn(court, takenOn(date, uses)).some((taken) => meet(taken, span));
 
+/** コートを、その日に借りられる時間。どれか 1 つの種類の料金が、続いてそろっている時間帯（種類ごとに並べる） */
+export function lentHours(rates: CourtRate[], date: string): Span[] {
+  const kinds = new Set(rates.flatMap((rate) => Object.keys(rate.prices)));
+  return [...kinds].flatMap((kind) =>
+    openHours(
+      rates.filter((rate) => rate.prices[kind]),
+      date,
+    ),
+  );
+}
+
 /**
  * コートを、その日に借り始められる時刻（0 時からの分）。刻みの時刻のうち、受付の締め切りの前で、いちばん短い時間のあいだ、
  * 使う面がすべて空いていて、どれか 1 つの種類の料金がそろっているもの
@@ -90,13 +101,7 @@ function startsOn(court: Court, { date, taken }: Day, { rules, now }: Omit<Condi
   if (date > lastDay(rules, now)) return [];
   const deadline = minutesOf(date, now) + rules.closeHours * HOUR;
   const busy = takenIn(court, taken);
-  const kinds = new Set(court.rates.flatMap((rate) => Object.keys(rate.prices)));
-  const open = [...kinds].flatMap((kind) =>
-    openHours(
-      court.rates.filter((rate) => rate.prices[kind]),
-      date,
-    ),
-  );
+  const open = lentHours(court.rates, date);
   return TIMES.filter((start) => {
     const end = start + rules.minMinutes;
     return (

@@ -29,6 +29,8 @@ export const bookingForm = z.object({
   price: yen("料金", MAX_TOTAL),
   memo: paragraph("メモ", 200),
 });
+/** 送られた料金。金額として読めなければ null */
+export const readPrice = (sent: string | undefined) => bookingForm.shape.price.safeParse(sent).data ?? null;
 /** 予約を直すときに、日時・コート・種類のほかに直せるもの */
 export const changeForm = bookingForm.pick({ price: true, teamName: true, memo: true });
 

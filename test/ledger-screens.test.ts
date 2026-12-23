@@ -2,6 +2,7 @@
 // 決まりは docs/booking.md「台帳」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import { timeOf } from "../src/domain/jst.ts";
 import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
 import {
@@ -130,13 +131,26 @@ test("表をなぞった長さ（URL のおわり）で開くと、その長さ�
   }
 });
 
-test("台帳の表には、つかんで動かすのに使う、目盛りと、面と、マスのほんとうの時間が付く", async (t) => {
+test("台帳の表には、つかんで動かすのに使う、目盛りと、面と、マスのほんとうの時間と、置ける所が付く", async (t) => {
   const { app, tab } = await opened(t);
   app.db.prepare(`UPDATE "facility" SET "step" = 15`).run();
   await book(tab, { start: String(h(12)), end: String(h(13, 45)), price: "14000", quoted: "14000" });
   await send(tab, { do: "close", scope: "day" }, `${TOP}/schedule/new?date=2026-12-26`);
   const { text } = await tab.get(`${TOP}/schedule`);
-  assert.match(text, /<div class="table" data-start="600" data-end="1380" data-step="15">/);
+  assert.match(text, /<div class="table" data-start="600" data-end="1380" data-step="15" data-drops="/);
+  const drops = z
+    .record(z.string(), z.unknown())
+    .parse(JSON.parse(names(text, /data-drops="([^"]*)"/g)[0]?.replaceAll("&quot;", '"') ?? ""));
+  assert.equal(Object.keys(drops).length, 7);
+  const night = [h(10), h(23)];
+  assert.deepEqual(drops[`d-${FRIDAY}`], {
+    fixed: false,
+    courts: [
+      { id: "A", on: ["A"], open: [night, [h(10), h(17)]] },
+      { id: "B", on: ["B"], open: [night] },
+      { id: "AB", on: ["A", "B"], open: [night] },
+    ],
+  });
   const day = (date: string) => text.split(`id="d-${date}"`)[1]?.split('class="day"')[0] ?? "";
   assert.deepEqual(names(day(FRIDAY), /<div class="court [^"]*" data-court="([^"]*)"/g), ["A", "B"]);
   const spans = (html: string) =>
@@ -151,7 +165,7 @@ test("台帳の表には、つかんで動かすのに使う、目盛りと、�
   assert.deepEqual(spans(day("2026-12-26")), ['0" data-end="1440', '0" data-end="1440']);
 });
 
-test("電話番号を入れると、前に予約した人の名前・チーム名・アドレスが入る。はじめての人なら、入れた名前を残す", async (t) => {
+test("電話番号を入れると、前に予約した人の名前とチーム名が入る。はじめての人なら、入れた名前を残す", async (t) => {
   const { tab } = await opened(t);
   const customer = { name: "鈴木 花子", phone: "03-1234-5678", known: "0312345678", email: "hanako@example.jp" };
   await book(tab, { ...customer, teamName: "はとば", start: String(h(10)), end: String(h(12)) });
@@ -166,19 +180,22 @@ test("電話番号を入れると、前に予約した人の名前・チーム�
       hint: /id="found"[^>]*>([^<]*)</.exec(res.text)?.[1],
     };
   };
+  // アドレスは入れない（番号を家族などで使っていると、別の人のもの）。聞いて入れたものは残す
   const found = {
-    filled: ["鈴木 花子", "はとば", "hanako@example.jp", "0312345678"],
+    filled: ["鈴木 花子", "はとば", "", "0312345678"],
     known: "0312345678",
     matched: "1",
     hint: "登録済みのお客さんです。",
   };
   assert.deepEqual(await draft({ phone: "０３ー１２３４ー５６７８", name: "すずき" }), found);
+  const asked = await draft({ phone: "0312345678", email: "suzuki@example.jp" });
+  assert.deepEqual(asked.filled, ["鈴木 花子", "はとば", "suzuki@example.jp", "0312345678"]);
   const unknown = { known: "09099999999", matched: "", hint: "はじめてのお客さんです。" };
   assert.deepEqual(await draft({ phone: "09099999999", name: "田中 一郎", teamName: "たなか会" }), {
     filled: ["田中 一郎", "たなか会", "", "09099999999"],
     ...unknown,
   });
-  // 番号を打ち直して、はじめての人になったら、前の番号で入った名前とアドレスを残さない
+  // 番号を打ち直して、はじめての人になったら、前の番号で入った名前と、その人に聞いたアドレスを残さない
   assert.deepEqual(
     await draft({ ...customer, teamName: "はとば", phone: "09099999999", known: "0312345678", matched: "1" }),
     { filled: ["", "", "", "09099999999"], ...unknown },
@@ -314,6 +331,11 @@ test("埋まった枠には入らず、入れた値を残したまま「先に�
   assert.equal(rows(app, "booking").length, 2);
 
   assert.equal(await book(tab, { start: String(h(20)), end: String(h(22)) }), first);
+  // どこかを直して送り直したものは、同じ予約とみなさない（直したことが、黙って消えてしまうため）
+  for (const over of [{ price: "15000" }, { teamName: "みなと" }, { memo: "カギ" }, { email: "taro@example.jp" }]) {
+    const other = await send(tab, { start: String(h(20)), end: String(h(22)), ...over });
+    assert.deepEqual([other.status, screen(other).errors["start"]], [400, TAKEN], JSON.stringify(over));
+  }
   assert.equal(rows(app, "booking").length, 2);
 });
 
@@ -457,14 +479,17 @@ test("見ている間にキャンセル料が変わったら、取り消さず�
   assert.match(panelOf(refused.text), /キャンセル料が変わりました。確かめて、もう一度押してください。/);
   assert.match(panelOf(refused.text), /規定のキャンセル料は、16,000円（100%）です。/);
   assert.match(panelOf(refused.text), /<details open>/);
-  for (const fee of ["1", "", "x", "16000.0"])
+  // free は、かからないうちに開いた画面のボタン。段が始まってから押しても、知らせずに 0 円にはしない
+  for (const fee of ["1", "", "x", "16000.0", "free"])
     assert.equal((await tab.post(`${path}/cancel`, { fee })).status, 400, fee);
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
 
   app.db.prepare(`UPDATE "booking" SET "fees" = '[]'`).run();
   const free = panelOf((await tab.get(path)).text);
   assert.match(free, /キャンセル料は、かかりません。/);
-  assert.deepEqual(names(free, /<button[^>]* name="fee" value="(\d+)"/g), ["0"]);
+  assert.deepEqual(names(free, /<button[^>]* name="fee" value="([^"]*)"/g), ["free"]);
+  assert.equal((await tab.post(`${path}/cancel`, { fee: "free" })).location, `${path}#d-${FRIDAY}`);
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [["canceled", 0]]);
 });
 
 test("キャンセル料は、予約したときの段で計算する。後で設定を変えても、前の予約には効かない", async (t) => {

@@ -35,6 +35,8 @@ ledger.route("/", closures);
 const BOOKING = "/staff/t/:id/bookings/:bookingId";
 ledger.route("/", editBooking);
 
+/** 規定のキャンセル料がかからないときに送る値。スタッフが選んだ 0 円（"0"）と分ける（段が始まったら、知らせるため） */
+const FREE = "free";
 /** いま取り消すときの、規定のキャンセル料 */
 function regularFee({ price, fees, startAt }: Booking) {
   const percent = percentAt(fees, startAt, new Date());
@@ -85,10 +87,10 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       rule: fee ? `規定のキャンセル料は、${yen(fee)}（${percent}%）です。` : "キャンセル料は、かかりません。",
       choices: fee
         ? [
-            { fee, label: "規定どおりで取り消す" },
-            { fee: 0, label: "0円で取り消す" },
+            { value: String(fee), label: "規定どおりで取り消す" },
+            { value: "0", label: "0円で取り消す" },
           ]
-        : [{ fee, label: "取り消しを確定する" }],
+        : [{ value: FREE, label: "取り消しを確定する" }],
       error,
       mailed: email !== null,
     },
@@ -106,10 +108,10 @@ ledger.post(
   onBooking(async (c, o, booking) => {
     const { fee: sent } = await sentValues(c);
     const regular = regularFee(booking).fee;
-    // 画面で見せた金額か 0 円でだけ取り消す（見ている間に、次の段が始まったら出し直す）
-    if (sent !== "0" && sent !== String(regular))
+    // 画面で見せた規定の金額か、選んだ 0 円でだけ取り消す（見ている間に、次の段が始まったら出し直す）
+    if (sent !== "0" && sent !== (regular ? String(regular) : FREE))
       return bookingPage(c, o, booking, "キャンセル料が変わりました。確かめて、もう一度押してください。");
-    const fee = Number(sent);
+    const fee = sent === "0" ? 0 : regular;
     const { id, email, startAt } = booking;
     const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
     const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, fee) : null;

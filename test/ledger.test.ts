@@ -6,6 +6,7 @@ import { clock } from "../src/domain/court-rate.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import {
   canClose,
+  dropsOn,
   isOpen,
   ledgerCourts,
   type LedgerDay,
@@ -23,6 +24,7 @@ import { shaped } from "./helpers.ts";
 const KINDS = [{ id: "general", name: "一般", note: "", hidden: false }];
 /** 台帳の行・入れるときの条件・選んだ空きの形（欠けた値を読む前に気づく） */
 const ROWS = z.array(z.object({ id: z.string(), rates: z.array(z.unknown()) }));
+const DROPS = z.object({ courts: z.array(z.object({ on: z.array(z.string()), open: z.array(z.unknown()) })) });
 const STAFF = z.object({ rules: z.object({ openDays: z.number() }), now: z.date() });
 const SLOT = z
   .object({ ends: z.array(z.number()), courts: z.array(z.object({ free: z.boolean() })), kinds: z.array(z.unknown()) })
@@ -48,6 +50,39 @@ test("台帳の行は、出しているコートと、つなげて貸すコー�
     ledgerCourts([shown("A", { rates: student })], KINDS, [])[0]?.rates.map((r) => r.start),
     [h(17)],
   );
+});
+
+test("表でつかんだものを置けるのは、出しているコートの、料金がそろっている時間。過ぎた日と、1 年より先の日には、ほかの日から移せない", () => {
+  const student = [
+    rate(h(10), h(12), EVERY_DAY, { student: price }),
+    rate(h(12), h(17), EVERY_DAY, { student: price }),
+  ];
+  const courts = [
+    { ...court("AB", { parts: ["A", "B"], rates: [rate(h(18), h(23))] }), hidden: false },
+    { ...court("A", { rates: [...student, rate(h(17), h(23))] }), hidden: false },
+    { ...court("B"), hidden: true },
+  ];
+  assert.deepEqual(shaped(DROPS, dropsOn(courts, FRIDAY, TODAY)), {
+    fixed: false,
+    courts: [
+      {
+        id: "A",
+        on: ["A"],
+        open: [
+          [h(10), h(17)],
+          [h(17), h(23)],
+        ],
+      },
+      { id: "AB", on: ["A", "B"], open: [[h(18), h(23)]] },
+    ],
+  });
+  for (const [days, fixed] of [
+    [-1, true],
+    [0, false],
+    [365, false],
+    [366, true],
+  ] as const)
+    assert.equal(dropsOn([], addDays(TODAY, days), TODAY).fixed, fixed, `${days} 日後`);
 });
 
 test("台帳からは、今日の 0 時から 1 年先まで、締め切りと、いちばん短い時間によらず入れられる", () => {

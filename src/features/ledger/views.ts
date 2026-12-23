@@ -42,8 +42,8 @@ export const ledgerBody = (v: {
   next: string | null;
   views: { label: string; href: string; current: boolean }[];
   board: Board | null;
-  /** 表の目盛りの始まりと終わりと、時刻の刻み（分） */
-  scale: { start: number; end: number; step: number };
+  /** 表の目盛りの始まりと終わりと、時刻の刻み（分）。drops は、つかんだものを置ける所（domain/ledger.ts の dropsOn の JSON） */
+  scale: { start: number; end: number; step: number; drops: string };
   settings: string | null;
   notice: string | null;
   panel: Html | null;
@@ -54,7 +54,7 @@ ${
   v.board
     ? html`<div class="ledger${v.panel ? " picked" : ""}">
 <aside class="panel" aria-label="選んだもの">${v.panel ?? HOW_TO}</aside>
-<div class="table" data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}">
+<div class="table" data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
 <nav class="week" aria-label="表の期間">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の${v.unit}</a>` : ""}
 <strong>${v.period}</strong>
@@ -224,7 +224,7 @@ export const moveClosurePanel = (v: Change & { together: number }): Html =>
   changePanel({
     ...v,
     target: "休業",
-    hidden: [],
+    hidden: ["seen"],
     fields: noteField(v),
     note: v.together > 1 ? html`<p class="hint">同じ時間の、ほかの面の休業は、そのまま残ります。</p>` : "",
   });
@@ -250,9 +250,9 @@ export const bookingPanel = (v: {
   closed: { text: string; visit: string | null } | null;
   cancel: {
     action: string;
-    /** 規定のキャンセル料の文と、押せる金額 */
+    /** 規定のキャンセル料の文と、選べるキャンセル料 */
     rule: string;
-    choices: { fee: number; label: string }[];
+    choices: { value: string; label: string }[];
     error: string | null;
     mailed: boolean;
   };
@@ -282,8 +282,8 @@ ${alert(v.error)}
 <form method="post" action="${v.action}" class="stack">
 <p>${v.rule}${v.mailed ? "取り消すと、お客さんにメールで知らせます。" : ""}</p>
 ${v.choices.map(
-  ({ fee, label }) =>
-    html`<button type="submit" name="fee" value="${String(fee)}" class="btn btn-danger">${label}</button>`,
+  ({ value, label }) =>
+    html`<button type="submit" name="fee" value="${value}" class="btn btn-danger">${label}</button>`,
 )}
 </form></details>`;
 

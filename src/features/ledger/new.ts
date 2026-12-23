@@ -16,7 +16,7 @@ import { checkValues, sentValues } from "../../http/forms.ts";
 import { opened } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, timeError, usesOn, type Values } from "./entry.ts";
-import { bookingForm, closeForm, readPhone } from "./forms.ts";
+import { bookingForm, closeForm, readPhone, readPrice } from "./forms.ts";
 import { ledgerPage, linkTo } from "./page.ts";
 import { fullPanel, newPanel } from "./views.ts";
 
@@ -85,11 +85,13 @@ async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promis
   if (!phone) return { ...values, known: "" };
   if (phone === sent["known"]) return { ...values, phone };
   const found = await c.var.store.customers.latest(o.tenant.id, phone);
-  if (found) return { ...values, ...found, email: found.email ?? "", phone, known: phone, matched: "1" };
-  // 前の番号で入った名前は、別の人のもの
+  // 前の番号で入った名前と、その人に聞いたアドレスは、別の人のもの
   const forgotten = sent["matched"] ? { name: "", teamName: "", email: "" } : {};
-  return { ...values, ...forgotten, phone, known: phone, matched: "" };
+  return { ...values, ...forgotten, ...found, phone, known: phone, matched: found ? "1" : "" };
 }
+
+/** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
+const isManual = ({ price, quoted }: Values) => readPrice(price) !== Number(quoted);
 
 type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; closing?: boolean };
 function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome = {}) {
@@ -105,7 +107,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
   const { start, end } = slot;
   const { known, matched } = values;
   // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
-  const isManual = values["price"] !== values["quoted"];
+  const isFixed = isManual(values);
   const panel = newPanel({
     title,
     close,
@@ -127,7 +129,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
     days: (weeks > 1 ? weeklySlots(court, entry.days, slot) : []).map((day) => ({
       date: fullDate(day.date),
       refused: day.taken ? "ふさがっています" : day.price === null ? "借りられません" : null,
-      price: isManual || day.price === null ? "" : yen(day.price),
+      price: isFixed || day.price === null ? "" : yen(day.price),
     })),
     scopes: SCOPES,
     found: !known ? "" : matched ? "登録済みのお客さんです。" : "はじめてのお客さんです。",
@@ -135,6 +137,30 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
     closing,
   });
   return ledgerPage(c, o, { date, status, panel, picked: { time: { parts: court.parts ?? [court.id], start, end } } });
+}
+
+/**
+ * 送られたもの（sent）とまったく同じ予約が、もう入っていれば（二重に送られた）、その ID。毎週くり返すなら、すべての日に
+ * あるときの、1 つめ。どこかを直して送り直したものは、先の予約とは別のものとする
+ */
+async function sameBooking(c: C, o: OpenedFacility, { court, days }: Entry, sent: Values) {
+  const v = checkValues(bookingForm, sent);
+  if (!v.ok) return null;
+  const { price: paid, teamName, memo, ...customer } = v.data;
+  const asked = readAsked(sent);
+  const slots = weeklySlots(court, days, asked);
+  if (slots.some(({ taken }) => !taken)) return null;
+  const content = { courtId: court.id, customer, kind: asked.kind, teamName, memo };
+  const found = await Promise.all(
+    slots.map(({ date, price }) =>
+      c.var.store.bookings.twin(o.tenant.id, {
+        ...content,
+        ...spanOf(date, asked),
+        price: isManual(sent) ? paid : price,
+      }),
+    ),
+  );
+  return found.includes(null) ? null : (found[0]?.id ?? null);
 }
 
 /** 予約を入れる。毎週くり返すなら、すべての日に入れる */
@@ -145,12 +171,10 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const asked = readAsked(values);
   const show = (id: string) =>
     c.redirect(linkTo(c, o, `/bookings/${id}`, { done: weeks > 1 ? "weekly" : "booked" }, date));
-  /** 入れずに知らせる。先に埋まっていても、それが同じ予約なら（二重に送られた）、その予約を見せる */
+  /** 入れずに知らせる。先に埋まっていても、それが同じ予約なら、その予約を見せる */
   const refuse = async (at: Entry, errors: FieldError[]) => {
-    const isTwin = v.ok && errors.some(({ message }) => message === TAKEN);
-    const slot = { courtId: court.id, ...spanOf(date, asked) };
-    const twin = isTwin && (await c.var.store.bookings.twin(o.tenant.id, { ...slot, customer: v.data }));
-    return twin ? show(twin) : page(c, o, at, values, { errors, status: 400 });
+    const same = await sameBooking(c, o, at, sent);
+    return same ? show(same) : page(c, o, at, values, { errors, status: 400 });
   };
   const refused = refusals(entry, values);
   if (refused.length) return refuse(entry, refused);
@@ -159,11 +183,10 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   if (!v.ok) return page(c, o, entry, values, { errors: v.errors, status: 400 });
 
   const { price, teamName, memo, email, ...customer } = v.data;
-  const isManual = price !== Number(values["quoted"]);
   const times = weeklySlots(court, days, asked).flatMap(({ date: day, price: quoted }) => {
     if (quoted === null) return [];
     const span = spanOf(day, asked);
-    const paid = isManual ? price : quoted;
+    const paid = isManual(values) ? price : quoted;
     const repriced = paid === quoted ? undefined : `${yen(quoted)} → ${yen(paid)}`;
     return [{ ...span, price: paid, detail: placeText(court.name, span), repriced }];
   });

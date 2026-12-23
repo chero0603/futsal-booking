@@ -2,7 +2,7 @@
 import { DAY_END, offered, openHours, quote, type RateKind } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";
 import { addDays, dateOf, timeOf } from "./jst.ts";
-import { type CourtUse, isTaken, type schedule, startTimes, TIMES, WEEK } from "./schedule.ts";
+import { type CourtUse, isTaken, lentHours, type schedule, startTimes, TIMES, WEEK } from "./schedule.ts";
 
 /** 台帳から、何日先まで入れられるか */
 export const LEDGER_DAYS = 365;
@@ -31,6 +31,21 @@ export function ledgerCourts<T extends Court & { hidden: boolean }>(courts: T[],
     .filter((court) => !court.hidden || isNeeded(court))
     .map((court) => ({ ...court, rates: court.hidden ? [] : offered(court.rates, kinds) }));
 }
+
+/** 台帳から入れられる日か。今日から 1 年先まで */
+export const canEnter = (date: string, today: string) => today <= date && date <= addDays(today, LEDGER_DAYS);
+
+/**
+ * 台帳の表でつかんだものを、その日に置けるかを見分けるもの（/assets/ledger-drag.js が使う）。fixed は、ほかの日からは移せない日。
+ * courts は、出しているコートの、使う面（on）と、借りられる時間（open）。空きを押したときに選ぶ順（1 面のコートが先）に並べる
+ */
+export const dropsOn = (courts: (Court & { hidden: boolean })[], date: string, today: string) => ({
+  fixed: !canEnter(date, today),
+  courts: [courts.filter(({ parts }) => !parts), courts.filter(({ parts }) => parts)].flat().flatMap((court) => {
+    const open = lentHours(court.rates, date).map(({ start, end }) => [start, end]);
+    return court.hidden ? [] : [{ id: court.id, on: court.parts ?? [court.id], open }];
+  }),
+});
 
 /** 台帳から入れる 1 日。courts は、隠していないコート（料金は、隠していない種類 kinds のものだけ）。uses は、その日のふさがり */
 export type LedgerDay = {

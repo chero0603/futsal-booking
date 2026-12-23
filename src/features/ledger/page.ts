@@ -1,7 +1,7 @@
 // 台帳の画面（docs/booking.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
 import { DAY_END } from "../../domain/court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
-import { ledgerCourts, staffRules } from "../../domain/ledger.ts";
+import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
 import { dayText, fullDate, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
 import type { C } from "../../http/context.ts";
@@ -91,6 +91,7 @@ export async function ledgerPage(
           span,
         };
   });
+  const drops = Object.fromEntries(table.days.map(({ date }) => [dayId(date), dropsOn(courts, date, today)]));
   const goTo = (date: string) => (isVisible(date, today) ? linkTo(c, o, "/schedule", { date }) : null);
   const top = `/staff/t/${o.tenant.id}`;
   const body = ledgerBody({
@@ -103,7 +104,7 @@ export async function ledgerPage(
       { label: "日", href: `${top}/schedule?date=${v.date}&view=day`, current: days === 1 },
     ],
     board: uses.length || courts.some((court) => court.rates.length) ? board : null,
-    scale: { start: table.start, end: table.end, step },
+    scale: { start: table.start, end: table.end, step, drops: JSON.stringify(drops) },
     settings: isManager(o.role) ? `${top}/settings/courts` : null,
     notice: v.notice ?? null,
     panel: v.panel ?? null,

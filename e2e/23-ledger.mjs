@@ -306,7 +306,8 @@ await step("JavaScript を切っても、お客さんと料金を確かめてか
   await plain.getByText("料金を確かめて、もう一度「保存する」を押してください。").waitFor();
   assert.equal(await plain.inputValue("#price"), "16000");
   await press(plain, "保存する");
-  await plain.waitForURL(/\?done=changed-mailed#/);
+  // 電話番号からは、アドレスを引かない（この予約では聞いていない）ので、メールは送らない
+  await plain.waitForURL(/\?done=changed#/);
   await panel(plain).getByRole("link", { name: "閉じる" }).tap();
   await free(plain, "A", "10時").waitFor();
   assert.deepEqual((await uses(plain, "B")).at(-1), "19時から21時まで、 川辺 太郎 かわべジュニア");
