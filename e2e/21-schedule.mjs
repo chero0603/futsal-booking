@@ -52,6 +52,11 @@ function addFacility(id, name, courts) {
 }
 addFacility("hamabe", "はまべフットサル", ["A", "B", "C"]);
 addFacility("hiroba", "ひろばフットサル", ["A", "B", "C", "D", "E", "F"]);
+addFacility(
+  "kujira",
+  "くじらフットサル",
+  Array.from({ length: 13 }, (_, i) => `屋内フットサル場の人工芝第${i + 1}`),
+);
 const REASON = "たなか様の貸し切り（090-0000-0000）";
 for (const { start, end, note } of [
   { start: 10, end: 19, note: null },
@@ -250,6 +255,18 @@ await step("コートが 5 面以上あると、スマホでは 4 面ずつ切�
   await page.setViewportSize({ width: 1240, height: 780 });
   assert.deepEqual((await shown())[1], [...first, ...rest]);
   assert.equal(await page.getByRole("radio").count(), 0, "PC では、切り替えは出ない");
+});
+
+await step("コートが多く、名前が長くても、スマホで日付を押すと、その日の見出しから見える", async () => {
+  const page = await open(`${B}/f/kujira`, { ...PHONE, javaScriptEnabled: false });
+  await dates(page).nth(2).tap();
+  await waitForDay(page, busy);
+  const [head, day] = [await page.locator(".board-head").boundingBox(), await page.locator(`#d-${busy}`).boundingBox()];
+  assert.ok(day.y >= head.y + head.height, `見出しの下端 ${head.y + head.height}、日の上端 ${day.y}`);
+  await fits(page);
+  const last = "屋内フットサル場の人工芝第13コート";
+  await page.getByRole("radio", { name: last }).tap();
+  assert.equal(await page.locator(".court-names b:visible").innerText(), last);
 });
 
 await step("スケジュール表の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {

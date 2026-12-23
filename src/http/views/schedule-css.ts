@@ -1,6 +1,8 @@
 // スケジュール表の見た目（src/features/facility/views.ts の boardView）。同じ HTML を、スマホでは時間を縦・コートを横に、
 // PC では時間を横・日付とコートを縦に並べる。画面ごとの style は CSP で使えないので、マスの位置は、15 分を 1 とする番号の
-// class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める
+// class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める。
+// --head は、スマホで上に残る見出し（日付・組・コートの名前）の、いちばん高いときの高さ。日付を押したとき、その日が見出しに隠れない
+// 所で止める。高さが決まるよう、組は 1 行（横に送る）、コートの名前は 3 行までにする
 const each = (count: number, rule: (i: number) => string) => Array.from({ length: count }, (_, i) => rule(i)).join("");
 const POSITIONS = `${each(96, (i) => `.s${i}{--at:${i + 1}}.n${i + 1}{--len:${i + 1}}`)}
 ${each(24, (i) => `.h${i + 1}{--hours:${i + 1};--slots:${4 * (i + 1)}}`)}`;
@@ -28,24 +30,25 @@ ${POSITIONS}
 
 @media (max-width:640px){
 .week strong{flex:1;text-align:center}
-.board{margin:0 calc(var(--s4)*-1) var(--s3)}
+.board{--head:126px;margin:0 calc(var(--s4)*-1) var(--s3)}
+.board:has(.groups){--head:175px}
 .board-head{position:sticky;top:0;z-index:4;background:var(--paper);border:solid var(--ink);border-width:1px 0}
 .dates{position:relative;display:grid;grid-template-columns:repeat(7,1fr)}
 .dates a{display:grid;justify-items:center;align-content:center;min-height:64px;text-decoration:none}
 .dates small{font-size:inherit}
 .dates b{font-size:var(--t4)}
-.groups{display:flex;flex-wrap:wrap;gap:0 var(--s4);padding:0 var(--s4);border-top:1px solid var(--line)}
-.groups label{display:flex;align-items:center;gap:var(--s2);min-height:var(--tap)}
-.groups input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
+.groups{display:flex;gap:var(--s2);padding:0 var(--s2);border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.groups label{flex:none;max-width:60%;padding-left:var(--s2);overflow:hidden;line-height:var(--tap);white-space:nowrap;text-overflow:ellipsis}
+.groups input{width:20px;height:20px;margin:0 var(--s1) 0 0;vertical-align:middle;accent-color:var(--ink)}
 .court-names{display:grid;grid-template-columns:44px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1);padding:var(--s1) var(--s1) var(--s1) 0;border-top:1px solid var(--line);text-align:center;overflow-wrap:anywhere}
+.court-names b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 ${GROUPS}
 .board-body{display:grid;grid-template-columns:44px minmax(0,1fr)}
 .hours b{display:none}
 .hours b:first-child{display:block;height:32px;visibility:hidden}
 .hours i{display:block;height:52px;padding-right:var(--s1);line-height:1;text-align:right}
 .days{position:relative;display:flex;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none}
-.day{flex:0 0 100%;min-width:0;padding-right:var(--s1);scroll-snap-align:start;scroll-snap-stop:always;scroll-margin-top:94px}
-.board:has(.groups) .day{scroll-margin-top:144px}
+.day{flex:0 0 100%;min-width:0;padding-right:var(--s1);scroll-snap-align:start;scroll-snap-stop:always;scroll-margin-top:var(--head)}
 .day-name{height:32px;margin:0;font-size:var(--t2);line-height:32px}
 .courts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1)}
 .court-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
