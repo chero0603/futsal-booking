@@ -3,9 +3,15 @@ import assert from "node:assert/strict";
 import { B, log, resetThrottle } from "./harness.mjs";
 import { codeOf, waitMail } from "./helpers.mjs";
 
+/**
+ * ブラウザのエラーが無いことを確かめるときの開き方。画面の切り替えの動きの途中で次の画面へ移ると、消えていく画面の中で
+ * ブラウザがエラーを出すので、動きを減らす設定で開く（動きは 17-layout.mjs で確かめる）
+ */
+export const STILL = { locale: "ja-JP", reducedMotion: "reduce" };
+
 /** 仮想のパスキーを持つブラウザ。problems に、ブラウザのエラー（CSP 違反を含む）がたまる */
 export async function openPasskeyBrowser(browser) {
-  const context = await browser.newContext({ locale: "ja-JP" });
+  const context = await browser.newContext(STILL);
   const page = await context.newPage();
   const problems = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));

@@ -117,5 +117,5 @@ admin.get("/admin/log", async (c) => {
     at: formatJst(new Date(e.createdAt)),
   }));
   const roles = ACTOR_TYPE_IDS.map((id) => ({ id, label: ACTOR_TYPES[id] }));
-  return render(c, "操作の記録", auditLogBody({ entries: shown, roles, filter, hasNext, page }));
+  return render(c, "操作の記録", auditLogBody({ entries: shown, roles, filter, hasNext, page }), { wide: true });
 });

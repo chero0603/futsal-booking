@@ -49,12 +49,15 @@
     const draw = () => {
       const ctx = area.getContext("2d");
       drawCrop(ctx, SIZE);
-      // 丸い枠の外を暗くする（ほかの会員には丸く見えるため）
-      ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+      // 丸い枠の外を、文字の色（CSS の変数で決まる）で暗くする（ほかの会員には丸く見えるため）
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = getComputedStyle(area).color;
       ctx.beginPath();
       ctx.rect(0, 0, SIZE, SIZE);
       ctx.arc(SIZE / 2, SIZE / 2, SIZE / 2, 0, Math.PI * 2);
       ctx.fill("evenodd");
+      ctx.restore();
       const p = preview.getContext("2d");
       p.save();
       p.beginPath();

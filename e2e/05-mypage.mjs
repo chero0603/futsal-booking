@@ -341,11 +341,15 @@ await step(
       await page.locator("#icon-error").waitFor({ state: "visible" });
       assert.match(await page.locator("#icon-error").innerText(), /SVG などほかの形式は使えません/);
       assert.equal(await cropper.isVisible(), false);
+      // 誤りは色に頼らず、ほかの欄と同じ太い枠でも分かるようにする
+      const border = () => page.locator(".photo").evaluate((el) => getComputedStyle(el).borderTopWidth);
+      assert.equal(await border(), "4px");
 
       // 左が赤・右が青の横長の画像。はじめは中央（境目）が枠の中心に来る
       await page.setInputFiles("#icon", { name: "stripes.png", mimeType: "image/png", buffer: Buffer.from(image) });
       await cropper.waitFor({ state: "visible" });
       assert.equal(await page.locator("#icon-error").isVisible(), false);
+      assert.equal(await border(), "0px");
       const preview = (x) =>
         page
           .locator("canvas.crop-preview")

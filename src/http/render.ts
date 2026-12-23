@@ -1,4 +1,5 @@
 import type { C } from "./context.ts";
+import { defaultFrame, type Frame } from "./frame.ts";
 import { CSP_PASSKEY, CSP_PASSKEY_TURNSTILE, CSP_SCRIPT, CSP_TURNSTILE } from "./headers.ts";
 import { pageHtml, type Page } from "./views/layout.ts";
 import { CSS } from "./views/css.ts";
@@ -8,7 +9,7 @@ import { sha256 } from "../domain/hash.ts";
 export const layout = async (page: Page) => pageHtml({ ...page, cssVersion: await sha256(CSS) });
 
 /** 画面を返す。使うスクリプトに合わせて CSP を選ぶ */
-export function render(
+export async function render(
   c: C,
   title: string,
   body: Page["body"],
@@ -20,6 +21,10 @@ export function render(
     form?: boolean;
     /** アイコンの切り抜き（/assets/icon.js） */
     icon?: boolean;
+    /** 左上の名前と共通のメニュー（指定しなければ defaultFrame） */
+    frame?: Frame;
+    /** 表や一覧のように、幅を広く使う画面 */
+    wide?: boolean;
     status?: 200 | 400 | 404 | 429 | 503 | undefined;
   } = {},
 ) {
@@ -30,6 +35,8 @@ export function render(
     layout({
       title,
       app: c.env.config.appName,
+      ...(opts.frame ?? (await defaultFrame(c))),
+      wide: opts.wide,
       body,
       passkeyScript: opts.passkey,
       turnstile: opts.turnstile,

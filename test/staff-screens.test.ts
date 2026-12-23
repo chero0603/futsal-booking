@@ -39,6 +39,16 @@ test("ログイン画面の「会員の方はこちら」は、会員のログ�
   assert.match(page.text, /<h1>ログイン・会員登録<\/h1>/);
 });
 
+test("メニューの印は、下の階層の画面（入力の誤りを出した画面）でも、いちばん近いリンクに付く", async (t) => {
+  const { tab } = await signedInOwner(t);
+  /** 「いまの画面」の印が付いたリンクの文言 */
+  const current = (page: { text: string }) => [...page.text.matchAll(/aria-current="page">([^<]*)</g)].map((m) => m[1]);
+  assert.deepEqual(current(await tab.get("/staff/t/t1")), ["スタッフ"]);
+  const invalid = await tab.post("/staff/t/t1/invite", { email: "", role: "member" });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(current(invalid), ["スタッフ"]);
+});
+
 test("操作の記録の書き込みが失敗しても、作った招待のメールは送る（招待はあるのにメールが届かない状態にしない）", async (t) => {
   const { app, tab } = await signedInOwner(t);
   app.hook.before = (sql) => {

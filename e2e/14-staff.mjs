@@ -149,7 +149,7 @@ await step("複数の事業者に所属する人は、使う事業者を切り�
     const page = await member.get(`/staff/t/${id}`);
     assert.equal(page.status, 200);
     assert.match(page.text, /あなたの役割: 担当者/);
-    assert.match(page.text, /href="\/staff">ほかの事業者に切り替える/);
+    assert.match(page.text, /href="\/staff">切り替え</);
   }
 });
 

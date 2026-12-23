@@ -16,6 +16,7 @@ import { tenantInviteMail } from "../../domain/mail.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "../../http/fields.ts";
 import { emailForm, readForm } from "../../http/forms.ts";
+import { menuOf } from "../../http/frame.ts";
 import { render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { requireStaff } from "./session.ts";
@@ -52,6 +53,15 @@ async function openTenant(c: C) {
   return { userId: s.user.id, role: membership.role, tenant };
 }
 type Opened = Exclude<Awaited<ReturnType<typeof openTenant>>, Response>;
+/** 事業者の画面の枠: 左上に事業者名、メニューにこの事業者の画面 */
+const frameOf = (c: C, { tenant }: Opened) => {
+  const top = `/staff/t/${tenant.id}`;
+  const links = [
+    { href: top, label: "スタッフ" },
+    { href: "/staff", label: "切り替え" },
+  ];
+  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links) };
+};
 const ownersOf = (t: Opened["tenant"]) => t.members.filter((m) => m.role === "owner").length;
 
 const tenantPage = (c: C, o: Opened, errors: FieldError[] = [], email = "") => {
@@ -82,7 +92,11 @@ const tenantPage = (c: C, o: Opened, errors: FieldError[] = [], email = "") => {
     failed: done === "failed",
     manage,
   });
-  return render(c, o.tenant.name, body, { form: Boolean(manage), status: errors.length ? 400 : 200 });
+  return render(c, o.tenant.name, body, {
+    frame: frameOf(c, o),
+    form: Boolean(manage),
+    status: errors.length ? 400 : 200,
+  });
 };
 
 const finish = (c: C, o: Opened, done: string) => c.redirect(`/staff/t/${o.tenant.id}?done=${done}`);

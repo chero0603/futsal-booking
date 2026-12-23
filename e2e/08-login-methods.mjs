@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { setTimeout as sleep } from "node:timers/promises";
 import { A, NEW_EMAIL, OTHER, PHONE_A2, codeOf, mails, step, waitMail } from "./helpers.mjs";
+import { STILL } from "./browser.mjs";
 import { B, ageSessions, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 
 await step("ログイン方法の解除（最後のログイン方法は外せない）", async () => {
@@ -76,7 +77,7 @@ await step(
         return page;
       };
 
-      const context = await browser.newContext({ locale: "ja-JP" });
+      const context = await browser.newContext(STILL);
       const page = await toSignUp(context, "ui.check@example.com");
       const problems = [];
       page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
@@ -153,7 +154,7 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
   const PK_EMAIL = "hanako@example.com";
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ locale: "ja-JP" });
+    const context = await browser.newContext(STILL);
     const page = await context.newPage();
     const problems = [];
     page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
