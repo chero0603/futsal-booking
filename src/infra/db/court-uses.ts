@@ -147,11 +147,14 @@ export const courtUseStore = (db: D1Database) => ({
   move: (tenantId: string, from: Content & { id: string }, to: Content, log: Log, now = new Date()) =>
     moveClosure(db, tenantId, from, to, log, now),
 
-  /** 休業をやめる。together なら、同じ時間と理由の休業をすべてやめる */
+  /**
+   * 休業をやめる。together は、同じ時間と理由の休業をまとめてやめるときの、面の数（この面だけなら 0）。ほかの人が先に変えて
+   * いれば、何もせず false
+   */
   reopen: async (
     tenantId: string,
-    { id, startAt, endAt, note }: Pick<Closure, "id" | "startAt" | "endAt" | "note">,
-    together: boolean,
+    { id, courtId, startAt, endAt, note }: Content & { id: string },
+    together: number,
     { actor, detail }: Log,
     now = new Date(),
   ) =>
@@ -159,9 +162,12 @@ export const courtUseStore = (db: D1Database) => ({
       await db.batch([
         db
           .prepare(
-            `DELETE FROM "courtUse" WHERE "tenantId" = ?1 AND "startAt" = ?3 AND "endAt" = ?4 AND "note" = ?5 AND ("id" = ?2 OR ?6)`,
+            `DELETE FROM "courtUse" WHERE "tenantId" = ?1 AND "startAt" = ?2 AND "endAt" = ?3 AND "note" = ?4
+               AND ("id" = ?6 AND "courtId" = ?7 OR ?5 = (
+                 SELECT count(*) FROM "courtUse" WHERE "tenantId" = ?1 AND "startAt" = ?2 AND "endAt" = ?3 AND "note" = ?4
+               ))`,
           )
-          .bind(tenantId, id, startAt.toISOString(), endAt.toISOString(), note, Number(together)),
+          .bind(tenantId, startAt.toISOString(), endAt.toISOString(), note, together, id, courtId),
         recordIfChanged(db, "closure.remove", actor, tenantId, now, { detail }),
       ]),
     ),

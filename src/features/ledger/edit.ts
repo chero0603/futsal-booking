@@ -15,7 +15,7 @@ import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import { type Booking, courtName, onBooking } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
+import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, type Values } from "./entry.ts";
 import { changeForm, readPrice } from "./forms.ts";
 import { kindName, ledgerPage, linkTo } from "./page.ts";
@@ -121,7 +121,8 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
     errors,
     notice,
     folded: folded && !errors.length,
-    ...placeOf(entry, { own: booking, time, choices: courts, isFree: (other) => isOpen(entry, other, time) }),
+    dates: datesOf(booking),
+    place: placeOf(entry, { time, choices: courts, isFree: (other) => isOpen(entry, other, time) }),
     // 選んである種類は、料金が無くても選べる形のままにする（選べない形にすると、ブラウザが送らない）
     kinds: prices.map((kind) =>
       kind.id === values.kind && kind.price === null ? choice(kind.id, kind.name) : kindChoice(kind),

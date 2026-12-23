@@ -7,12 +7,12 @@ import { periodText, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
-import { checkValues, readForm, sentValues } from "../../http/forms.ts";
+import { checkValues, sentValues } from "../../http/forms.ts";
 import { courtName, opened } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
+import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
 import { readDay, spanOf, TAKEN, type Values } from "./entry.ts";
-import { moveForm, reopenForm } from "./forms.ts";
+import { moveForm } from "./forms.ts";
 import { ledgerPage, linkTo, noticeOf, shownKinds } from "./page.ts";
 import { closurePanel, moveClosurePanel } from "./views.ts";
 
@@ -20,7 +20,10 @@ export const closures = new Hono<AppEnv>();
 
 const CLOSURE = "/staff/t/:id/closures/:useId";
 const STALE = "ほかの人が、この休業を先に直しました。いまの内容を出したので、もう一度直してください。";
+const CHANGED = "ほかの人が、この休業を先に変えました。いまの内容を確かめて、もう一度押してください。";
 type Closure = NonNullable<Awaited<ReturnType<C["var"]["store"]["courtUses"]["closure"]>>>;
+/** 画面を開いたときの中身。押すまでに、ほかの人が直していないかを見分ける */
+const seen = ({ courtId, startAt, endAt, note }: Closure) => JSON.stringify([courtId, startAt, endAt, note]);
 
 /** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404 */
 const onClosure = (run: (c: C, o: OpenedFacility, closure: Closure) => Response | Promise<Response>) =>
@@ -29,39 +32,58 @@ const onClosure = (run: (c: C, o: OpenedFacility, closure: Closure) => Response 
     return closure ? run(c, o, closure) : c.notFound();
   });
 
+// ---------- 見る・やめる ----------
+
+/**
+ * やめる面の選び方。together は、まとめてやめる面の数（この面だけなら 0）。value は、ボタンの値。見ていた中身と面の数も入れ、
+ * ほかの人が先に変えていたら、合わなくなるようにする
+ */
+const removals = (closure: Closure) => {
+  const { together } = closure;
+  const all = { together, label: `同じ時間の ${together} 面の休業をやめる`, value: `${together} ${seen(closure)}` };
+  return [{ together: 0, label: "この休業をやめる", value: seen(closure) }, ...(together > 1 ? [all] : [])];
+};
+
+function closurePage(c: C, o: OpenedFacility, closure: Closure, error: string | null = null) {
+  const { id, courtId, startAt, note } = closure;
+  const date = dateOf(startAt);
+  const panel = closurePanel({
+    close: linkTo(c, o, "/schedule", { date }, date),
+    notice: noticeOf(c),
+    error,
+    facts: [
+      { label: "日時", value: periodText(closure) },
+      { label: "コート", value: courtName(o, courtId) },
+      ...(note ? [{ label: "理由", value: note }] : []),
+    ],
+    edit: linkTo(c, o, `/closures/${id}/edit`),
+    action: linkTo(c, o, `/closures/${id}/remove`),
+    removals: removals(closure),
+  });
+  return ledgerPage(c, o, { date, panel, picked: { id }, status: error ? 400 : 200 });
+}
 closures.get(
   CLOSURE,
-  onClosure((c, o, closure) => {
-    const { id, courtId, startAt, note, together } = closure;
-    const date = dateOf(startAt);
-    const panel = closurePanel({
-      close: linkTo(c, o, "/schedule", { date }, date),
-      notice: noticeOf(c),
-      facts: [
-        { label: "日時", value: periodText(closure) },
-        { label: "コート", value: courtName(o, courtId) },
-        ...(note ? [{ label: "理由", value: note }] : []),
-      ],
-      edit: linkTo(c, o, `/closures/${id}/edit`),
-      action: linkTo(c, o, `/closures/${id}/remove`),
-      together: together > 1 ? `同じ時間の ${together} 面の休業をやめる` : null,
-    });
-    return ledgerPage(c, o, { date, panel, picked: { id } });
-  }),
+  onClosure((c, o, closure) => closurePage(c, o, closure)),
 );
 
+/** 見ていた中身のままならやめる。ほかの人が先に変えていたら、いまの内容を出し直す。sent は、押したボタンの値 */
+async function reopen(c: C, o: OpenedFacility, closure: Closure, sent: string | undefined): Promise<Response> {
+  const chosen = removals(closure).find(({ value }) => value === sent);
+  if (!chosen) return closurePage(c, o, closure, CHANGED);
+  const { courtUses } = c.var.store;
+  const date = dateOf(closure.startAt);
+  const where = chosen.together ? `${chosen.together} 面` : courtName(o, closure.courtId);
+  const log = { actor: actorOf(c, "staff", o.userId), detail: placeText(where, closure) };
+  if (await courtUses.reopen(o.tenant.id, closure, chosen.together, log))
+    return c.redirect(linkTo(c, o, "/schedule", { date, done: "reopened" }, date));
+  // 読んでから書き込むまでに、ほかの人が変えた
+  const latest = await courtUses.closure(o.tenant.id, closure.id);
+  return latest ? reopen(c, o, latest, sent) : c.notFound();
+}
 closures.post(
   `${CLOSURE}/remove`,
-  onClosure(async (c, o, closure) => {
-    const { all } = await readForm(c, reopenForm);
-    const date = dateOf(closure.startAt);
-    const where = all ? `${closure.together} 面` : courtName(o, closure.courtId);
-    await c.var.store.courtUses.reopen(o.tenant.id, closure, all, {
-      actor: actorOf(c, "staff", o.userId),
-      detail: placeText(where, closure),
-    });
-    return c.redirect(linkTo(c, o, "/schedule", { date, done: "reopened" }, date));
-  }),
+  onClosure(async (c, o, closure) => reopen(c, o, closure, (await sentValues(c))["remove"])),
 );
 
 // ---------- 直す ----------
@@ -100,8 +122,8 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
     values: sent,
     errors,
     folded: folded && !errors.length,
-    ...placeOf(entry, {
-      own: closure,
+    dates: datesOf(closure),
+    place: placeOf(entry, {
       time,
       choices: courts.filter(({ parts }) => !parts),
       isFree: (other) => canClose(entry, other, time),
@@ -111,8 +133,6 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
   return ledgerPage(c, o, { date, status, panel, picked: { id, time: { parts: [court.id], ...time } } });
 }
 
-/** 欄を開いたときの中身。保存するまでに、ほかの人が直していないかを見分ける */
-const seen = ({ courtId, startAt, endAt, note }: Closure) => JSON.stringify([courtId, startAt, endAt, note]);
 /** いまの休業か、表で動かした先（moved）を入れた画面 */
 async function current(c: C, o: OpenedFacility, closure: Closure, v: Outcome & { moved?: Values } = {}) {
   const { startAt, endAt, courtId, note } = closure;

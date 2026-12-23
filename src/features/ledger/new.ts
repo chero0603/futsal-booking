@@ -7,7 +7,7 @@ import { bookedMail } from "../../domain/booking-mail.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
 import { duration } from "../../domain/facility.ts";
 import { minutesOf } from "../../domain/jst.ts";
-import { slotOf, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
+import { isOpen, slotOf, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -15,10 +15,11 @@ import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import { opened } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
+import { placeOf } from "./change.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, timeError, usesOn, type Values } from "./entry.ts";
 import { bookingForm, closeForm, readPhone, readPrice } from "./forms.ts";
 import { ledgerPage, linkTo } from "./page.ts";
-import { fullPanel, newPanel } from "./views.ts";
+import { newPanel } from "./views.ts";
 
 export const newEntry = new Hono<AppEnv>();
 
@@ -69,7 +70,8 @@ function refusals(entry: Entry, sent: Values): FieldError[] {
 
 /**
  * 電話番号からお客さんを引き、料金を計算し直して、欄の値にする。番号も計算した料金も、前に見せたもの（known・quoted）から
- * 変わっていなければ、手で直した値を残す。種類は、その時間に選べるものにそろえる。listed は、毎週の日ごとの料金
+ * 変わっていなければ、手で直した値を残す。種類は、その時間に選べるものにそろえる（その日にもう空きが無ければ、選んだもの
+ * のまま）。listed は、毎週の日ごとの料金
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
   const slot = slotOf(entry, entry.court, readAsked(sent));
@@ -77,7 +79,7 @@ async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promis
   const weekly = slot && entry.weeks > 1 ? weeklySlots(entry.court, entry.days, slot) : [];
   const values = {
     ...sent,
-    kind: slot?.kind ?? "",
+    kind: slot?.kind ?? sent["kind"] ?? "",
     listed: weekly.map(({ price }) => price ?? "").join(),
     ...(quoted === sent["quoted"] ? {} : { price: quoted, quoted }),
   };
@@ -93,40 +95,50 @@ async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promis
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
 const isManual = ({ price, quoted }: Values) => readPrice(price) !== Number(quoted);
 
+/**
+ * 時間・コート・種類の欄。使えない時間なら、次の空きを選んでおく。その日にもう空きが無ければ、選んだ時間のまま、ほかの時間か
+ * コートを選び直してもらう（入れた名前やメモを、消さないため）
+ */
+function choicesOf(entry: Entry, asked: ReturnType<typeof readAsked>) {
+  const { court, courts, kinds } = entry;
+  const slot = slotOf(entry, court, asked);
+  if (!slot) {
+    const time = { ...asked, end: Math.min(Math.max(asked.end, asked.start + entry.step), DAY_END) };
+    const place = placeOf(entry, { time, choices: courts, isFree: (other) => isOpen(entry, other, time) });
+    return { asked: time, place, kinds: kinds.map(({ id, name }) => choice(id, name)) };
+  }
+  const { start, end } = slot;
+  const place = {
+    starts: slot.starts.map((at) => choice(String(at), clock(at))),
+    ends: slot.ends.map((at) => choice(String(at), `${clock(at)}（${duration(at - start)}）`)),
+    courts: slot.courts.map(({ id, name, free }) => choice(id, name, free, "空いていません")),
+    start: String(start),
+    end: String(end),
+    court: court.id,
+  };
+  return { asked: { start, end, kind: slot.kind }, place, kinds: slot.kinds.map(kindChoice) };
+}
+
 type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; closing?: boolean };
 function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome = {}) {
   const { date, court, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
-  const title = fullDate(date);
-  const close = linkTo(c, o, "/schedule", { date }, date);
-  const slot = slotOf(entry, court, readAsked(values));
-  if (!slot) {
-    const text = `${court.name}は、この日の空きがありません。`;
-    return ledgerPage(c, o, { date, status, panel: fullPanel({ title, close, text }) });
-  }
-  const { start, end } = slot;
+  const { asked, place, kinds } = choicesOf(entry, readAsked(values));
   const { known, matched } = values;
   // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
   const isFixed = isManual(values);
   const panel = newPanel({
-    title,
-    close,
+    title: fullDate(date),
+    close: linkTo(c, o, "/schedule", { date }, date),
     action: linkTo(c, o, "/schedule/new", { date }),
     values,
     errors,
     notice,
-    place: {
-      starts: slot.starts.map((at) => choice(String(at), clock(at))),
-      ends: slot.ends.map((at) => choice(String(at), `${clock(at)}（${duration(at - start)}）`)),
-      courts: slot.courts.map(({ id, name, free }) => choice(id, name, free, "空いていません")),
-      start: String(start),
-      end: String(end),
-      court: court.id,
-    },
-    kinds: slot.kinds.map(kindChoice),
+    place,
+    kinds,
     weeks: Array.from({ length: entry.maxWeeks }, (_, i) => choice(String(i + 1), i ? `${i + 1} 回` : "しない")),
     week: String(weeks),
-    days: (weeks > 1 ? weeklySlots(court, entry.days, slot) : []).map((day) => ({
+    days: (weeks > 1 ? weeklySlots(court, entry.days, asked) : []).map((day) => ({
       date: fullDate(day.date),
       refused: day.taken ? "ふさがっています" : day.price === null ? "借りられません" : null,
       price: isFixed || day.price === null ? "" : yen(day.price),
@@ -136,6 +148,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
     teamHint: `お客さんのスケジュール表に${o.facility.showTeam ? "出ます" : "は出ません"}。`,
     closing,
   });
+  const { start, end } = asked;
   return ledgerPage(c, o, { date, status, panel, picked: { time: { parts: court.parts ?? [court.id], start, end } } });
 }
 

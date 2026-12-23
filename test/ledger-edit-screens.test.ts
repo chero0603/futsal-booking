@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { rows, screen, type Tab } from "./flows.ts";
+import { press, rows, screen, type Tab } from "./flows.ts";
 import {
   beforeWrite,
   book,
@@ -314,7 +314,7 @@ test("ほかの人が先に直していたら、上書きせずに、いまの�
 
 test("取り消した予約は直せず、予約の画面へ移る。直しているあいだに取り消されたときも同じ", async (t) => {
   const { app, tab, path, edit } = await booked(t);
-  beforeWrite(app, () => tab.post(`${path}/cancel`, { fee: "0" }));
+  beforeWrite(app, () => press(tab, path, "0円で取り消す"));
   const back = `${path}#d-${FRIDAY}`;
   assert.equal((await edit({ memo: "カギ" })).location, back);
   assert.equal((await tab.get(`${path}/edit`)).location, back);

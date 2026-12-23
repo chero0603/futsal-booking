@@ -146,6 +146,25 @@ await step(
   },
 );
 
+await step("ボタンを続けて 2 回押しても、1 回だけ送られ、断りの文や、無い画面は出ない", async () => {
+  const twice = (name) => panel(page).getByRole("button", { name, exact: true }).dblclick({ delay: 100 });
+  // 応答が返る前に、2 回めを押したことにする
+  const network = await page.context().newCDPSession(page);
+  const slow = { offline: false, latency: 400, downloadThroughput: -1, uploadThroughput: -1 };
+  await network.send("Network.emulateNetworkConditions", slow);
+  await free(page, "A", "10時", nextDay).click();
+  await unfold(page, "休業にする");
+  await page.fill("#note", "ライン引き");
+  await twice("休業にする");
+  await page.waitForURL(/\/closures\/[^?]+\?done=closed#/);
+  assert.deepEqual(await uses(page, "A", nextDay), ["10時から12時まで、 休業 ライン引き"]);
+  await twice("この休業をやめる");
+  await page.waitForURL(/done=reopened/);
+  await page.getByText("休業をやめました。").waitFor();
+  assert.deepEqual(await uses(page, "A", nextDay), []);
+  await network.detach();
+});
+
 const guest = watch(await (await browser.newContext(WIDE)).newPage(), problems);
 await step(
   "チーム名を、お客さんの表に出すかを 1 件ごとに選べる。名前と、出さないチーム名は HTML に入らない",

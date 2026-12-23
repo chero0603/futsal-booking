@@ -198,8 +198,13 @@ async function changeBooking(
   return changes(saved) ? "changed" : "stale";
 }
 
-type Before = Pick<z.infer<typeof bookingRow>, "id" | "status" | "cancelFee">;
-/** 受付の操作で、予約の状態を変える。before は、操作する人が見ていた状態。ほかの人が先に変えていれば、何もせず false */
+/** 操作する人が見ていた、予約の版と状態 */
+type Before = Pick<z.infer<typeof bookingRow>, "id" | "version" | "status" | "cancelFee">;
+/** 見ていたままの予約の行。ほかの人が先に変えていれば、当たらない */
+const UNCHANGED = `"tenantId" = ? AND "id" = ? AND "version" = ? AND "status" = ? AND "cancelFee" IS ?`;
+const unchanged = (tenantId: string, v: Before) => [tenantId, v.id, v.version, v.status, v.cancelFee];
+
+/** 受付の操作で、予約の状態を変える。ほかの人が先に変えていれば、何もせず false */
 const visitBooking = async (
   db: D1Database,
   tenantId: string,
@@ -211,11 +216,8 @@ const visitBooking = async (
   changes(
     await db.batch([
       db
-        .prepare(
-          `UPDATE "booking" SET "status" = ?, "cancelFee" = ?
-             WHERE "tenantId" = ? AND "id" = ? AND "status" = ? AND "cancelFee" IS ?`,
-        )
-        .bind(status, cancelFee, tenantId, before.id, before.status, before.cancelFee),
+        .prepare(`UPDATE "booking" SET "status" = ?, "cancelFee" = ? WHERE ${UNCHANGED}`)
+        .bind(status, cancelFee, ...unchanged(tenantId, before)),
       recordIfChanged(db, "booking.visit", actor, before.id, now, { detail }),
     ]),
   );
@@ -278,10 +280,10 @@ export const bookingStore = (db: D1Database) => ({
 
   twin: (tenantId: string, v: Content) => twinBooking(db, tenantId, v),
 
-  /** 予約を取り消し、枠を空ける。取り消し済みなら、何もせず false */
+  /** 予約を取り消し、枠を空ける。取り消し済みか、ほかの人が先に変えていれば、何もせず false */
   cancel: async (
     tenantId: string,
-    id: string,
+    before: Before,
     fee: number,
     { actor, detail }: Log,
     mail: Mail | null,
@@ -290,13 +292,11 @@ export const bookingStore = (db: D1Database) => ({
     changes(
       await db.batch([
         db
-          .prepare(
-            `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = ? WHERE "tenantId" = ? AND "id" = ? AND ${ACTIVE}`,
-          )
-          .bind(fee, tenantId, id),
-        recordIfChanged(db, "booking.cancel", actor, id, now, { detail }),
+          .prepare(`UPDATE "booking" SET "status" = 'canceled', "cancelFee" = ? WHERE ${UNCHANGED} AND ${ACTIVE}`)
+          .bind(fee, ...unchanged(tenantId, before)),
+        recordIfChanged(db, "booking.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...reoccupy(db, tenantId, id),
+        ...reoccupy(db, tenantId, before.id),
       ]),
     ),
 

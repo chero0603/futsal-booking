@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "./app.ts";
-import { rows, screen } from "./flows.ts";
+import { press, rows, screen } from "./flows.ts";
 import { beforeWrite, book, type Form, h, names, opened, panelOf, plain, select, send, TAKEN, TOP } from "./ledger.ts";
 
 /** 金曜（12 月 25 日）から 4 回 */
@@ -55,6 +55,16 @@ test("毎週くり返す回数を選ぶと、それぞれの日の料金と、�
   assert.deepEqual(daysOf((await send(tab, { do: "draft", weeks: "2" })).text)[1], "1月1日（金・祝） 借りられません");
 });
 
+test("はじめの日に、もう空きが無くても、ほかの日に入れられるかが分かる", async (t) => {
+  const { tab } = await opened(t);
+  await send(tab, { do: "close", scope: "day" });
+  assert.deepEqual(daysOf((await send(tab, { do: "draft", weeks: "3" })).text), [
+    "12月25日（金） ふさがっています",
+    "1月1日（金・祝）",
+    "1月8日（金）",
+  ]);
+});
+
 test("毎週の予約を入れると、日ごとの料金で、回数分の予約が入る。メールは 1 通で、1 回ずつ直し、取り消せる", async (t) => {
   const { app, tab } = await opened(t);
   raiseHolidays(app);
@@ -83,7 +93,7 @@ test("毎週の予約を入れると、日ごとの料金で、回数分の予�
   const kept = { teamName: "", memo: "毎週", version: "1" };
   const change = { do: "save", ...place, price: "18000", quoted: "18000", ...kept };
   await tab.post(`${TOP}/bookings/${second}/edit`, change);
-  await tab.post(`${path}/cancel`, { fee: "0" });
+  await press(tab, path, "0円で取り消す");
   assert.deepEqual(starts(app), ["2026-12-25T10 16000", "2027-01-02T01 18000", "2027-01-08T10 16000"]);
   assert.deepEqual(rows(app, "booking", "status").flat(), ["canceled", "booked", "booked"]);
 });
@@ -186,7 +196,7 @@ test("毎週の休業を、1 面でも、すべてのコートでも入れられ
     uses(),
     days.flatMap((day) => [`${day} A`, `${day} B`]),
   );
-  await tab.post(`${(res.location ?? "").split("?")[0]}/remove`, { all: "1" });
+  await press(tab, res.location ?? "", "同じ時間の 2 面の休業をやめる");
   assert.deepEqual(
     uses(),
     days.slice(1).flatMap((day) => [`${day} A`, `${day} B`]),

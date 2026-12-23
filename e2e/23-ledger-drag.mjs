@@ -57,9 +57,12 @@ async function refused(from, to, hours) {
   const url = page.url();
   await drag(from, to);
   await target.filter({ hasText: `${hours} には置けません` }).waitFor();
-  const ghost = page.locator(".ghost").first();
-  assert.equal(await ghost.evaluate((el) => getComputedStyle(el).borderStyle), "dashed");
-  assert.equal(await page.locator(".ledger").evaluate((el) => getComputedStyle(el).cursor), "not-allowed");
+  // 動かすたびに作り直すので、いまあるものを 1 回で読む
+  const look = await page.evaluate(() => {
+    const [ghost, ledger] = [".ghost", ".ledger"].map((name) => getComputedStyle(document.querySelector(name)));
+    return [ghost.borderStyle, ledger.cursor];
+  });
+  assert.deepEqual(look, ["dashed", "not-allowed"]);
   await page.mouse.up();
   await target.waitFor({ state: "detached" });
   assert.equal(page.url(), url, hours);

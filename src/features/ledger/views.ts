@@ -10,7 +10,7 @@ import {
   errorSummary,
   lineField,
 } from "../../http/views/fields.ts";
-import { alert, type Html, postButton } from "../../http/views/layout.ts";
+import { alert, type Html } from "../../http/views/layout.ts";
 import { type Board, boardView } from "../../http/views/schedule.ts";
 
 /** by-mouse は、表をマウスで直接さわれるときだけ出す（/assets/ledger-drag.js、views/ledger-css.ts） */
@@ -72,11 +72,6 @@ ${boardView(v.board)}
 /** 欄の見出しと、選ぶのをやめるリンク */
 const panelHead = (title: string, close: string, label = "閉じる") =>
   html`<div class="panel-head"><h2>${title}</h2><a class="btn btn-small" href="${close}">${label}</a></div>`;
-
-/** 選んだ日に、もう空きが無いとき */
-export const fullPanel = (v: { title: string; close: string; text: string }): Html => html`
-${panelHead(v.title, v.close)}
-<p role="alert">${v.text}</p>`;
 
 /** 予約か休業を入れる・直す欄の、値と誤り */
 type Filled = { values: Record<string, string | undefined>; errors: FieldError[] };
@@ -287,25 +282,26 @@ ${v.choices.map(
 )}
 </form></details>`;
 
-/** 休業の欄。together は、まとめて入れた休業を、まとめてやめるボタンの文（1 面だけなら null） */
+/** 休業の欄 */
 export const closurePanel = (v: {
   close: string;
   notice: string | null;
+  error: string | null;
   facts: Facts;
   /** 休業を直す画面 */
   edit: string;
   action: string;
-  together: string | null;
+  /** やめるボタン。まとめて入れた休業なら、1 面だけやめるものと、すべてやめるもの */
+  removals: { value: string; label: string }[];
 }): Html => html`
 ${panelHead("休業", v.close)}
 ${alert(v.notice, "info")}
+${alert(v.error)}
 ${factList(v.facts)}
-<div class="stack">
-<a class="btn" href="${v.edit}">休業を直す</a>
-${postButton(v.action, "この休業をやめる", "btn btn-line")}
-${
-  v.together
-    ? html`<form method="post" action="${v.action}"><button type="submit" name="all" value="1" class="btn btn-line">${v.together}</button></form>`
-    : ""
-}
-</div>`;
+<div class="stack"><a class="btn" href="${v.edit}">休業を直す</a></div>
+<form method="post" action="${v.action}" class="stack">
+${v.removals.map(
+  ({ value, label }) =>
+    html`<button type="submit" name="remove" value="${value}" class="btn btn-line">${label}</button>`,
+)}
+</form>`;

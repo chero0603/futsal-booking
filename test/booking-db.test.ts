@@ -172,11 +172,14 @@ test("取り消すと、キャンセル料が残り、枠はすぐ空く。2 回
   const { bookings, taken, rows } = facilityDb();
   const mail = (text: string) => ({ to: "taro@example.jp", subject: "予約", text });
   const id = (await bookings.add("t1", booking({ courtId: "AB" }), log(), () => mail("受付"))) ?? assert.fail();
-  assert.equal(await bookings.cancel("t2", id, 0, log(), mail("ほかの施設")), false);
+  const seen = booked(id);
+  assert.equal(await bookings.cancel("t2", seen, 0, log(), mail("ほかの施設")), false);
+  for (const changed of [{ version: 2 }, { status: "arrived" as const }])
+    assert.equal(await bookings.cancel("t1", { ...seen, ...changed }, 0, log(), mail("見ていたものと違う")), false);
   assert.deepEqual(taken(), ["A 10:00-12:00", "B 10:00-12:00"]);
-  assert.equal(await bookings.cancel("t1", id, 8000, log("キャンセル料 8,000円"), mail("取り消し")), true);
+  assert.equal(await bookings.cancel("t1", seen, 8000, log("キャンセル料 8,000円"), mail("取り消し")), true);
   assert.deepEqual(taken(), []);
-  assert.equal(await bookings.cancel("t1", id, 0, log(), mail("2 回め")), false);
+  assert.equal(await bookings.cancel("t1", seen, 0, log(), mail("2 回め")), false);
   assert.deepEqual(rows("booking", "status", "cancelFee"), [["canceled", 8000]]);
   assert.deepEqual(rows("mailOutbox", "text"), [["受付"], ["取り消し"]]);
   assert.deepEqual(rows("auditLog", "actorType", "actorId", "action", "targetType", "targetId", "detail", "device"), [
@@ -228,7 +231,7 @@ test("二重に送られた予約は、中身がすべて同じなら、先に�
   ])
     assert.equal(await bookings.twin("t1", { ...SAME, ...over }), null, JSON.stringify(over));
   assert.equal(await bookings.twin("t2", SAME), null);
-  await bookings.cancel("t1", id, 0, log(), null);
+  await bookings.cancel("t1", booked(id), 0, log(), null);
   assert.equal(await bookings.twin("t1", SAME), null, "取り消した予約");
 
   // アドレスは、聞いたときだけ比べる
@@ -291,7 +294,7 @@ test("ほかの人が先に直したか取り消した予約と、ほかの施�
   assert.equal(await change("t2", 1), "stale");
   assert.deepEqual(taken(), ["A 10:00-12:00"]);
   assert.deepEqual(rows("booking", "courtId", "version"), [["A", 1]]);
-  await bookings.cancel("t1", id, 0, log(), null);
+  await bookings.cancel("t1", booked(id), 0, log(), null);
   assert.equal(await change("t1", 1), "stale", "取り消した予約");
   assert.deepEqual(taken(), [], "取り消した予約で、枠をふさがない");
   assert.deepEqual(rows("auditLog", "action"), [["booking.create"], ["booking.cancel"]]);
@@ -329,7 +332,7 @@ test("毎週の予約は、1 回ごとに別の予約になる。お客さんは
     ["booking.create", ids[1], dates[1]],
     ["booking.create", ids[2], dates[2]],
   ]);
-  await bookings.cancel("t1", String(ids[1]), 0, log(), null);
+  await bookings.cancel("t1", booked(String(ids[1])), 0, log(), null);
   assert.deepEqual(rows("booking", "status").flat(), ["booked", "canceled", "booked"]);
   assert.equal(taken().length, 2);
 });
@@ -340,28 +343,28 @@ const after = (status: "booked" | "arrived" | "noShow", cancelFee: number | null
   cancelFee,
   detail: `${status} ${cancelFee}`,
 });
+/** 操作する人が見ていた、受付の前の予約 */
+const booked = (id: string, version = 1) => ({ id, version, ...after("booked") });
 
 test("受付の操作は、見ていた状態のままのときだけ書き込み、記録を残す。ほかの施設の予約は変えない", async () => {
   const { bookings, taken, rows } = facilityDb();
   const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
   await bookings.add("t1", booking({ courtId: "B" }), log(), noMail);
-  const [booked, arrived] = [
-    { id, ...after("booked") },
-    { id, ...after("arrived") },
-  ];
+  const [before, arrived] = [booked(id), { ...booked(id), ...after("arrived") }];
   const [noShow, free] = [
-    { id, ...after("noShow", 16000) },
-    { id, ...after("noShow", 0) },
+    { ...before, ...after("noShow", 16000) },
+    { ...before, ...after("noShow", 0) },
   ];
-  assert.equal(await bookings.visit("t2", booked, arrived, STAFF), false);
-  assert.equal(await bookings.visit("t1", arrived, booked, STAFF), false);
+  assert.equal(await bookings.visit("t2", before, arrived, STAFF), false);
+  assert.equal(await bookings.visit("t1", arrived, before, STAFF), false);
+  assert.equal(await bookings.visit("t1", booked(id, 2), arrived, STAFF), false, "見ていた後に、直されている");
   assert.deepEqual(rows("booking", "status", "cancelFee"), [
     ["booked", null],
     ["booked", null],
   ]);
-  assert.equal(await bookings.visit("t1", booked, noShow, STAFF), true);
-  assert.equal(await bookings.visit("t1", booked, arrived, STAFF), false, "先に「来なかった」になっている");
-  assert.equal(await bookings.visit("t1", free, booked, STAFF), false, "キャンセル料が、見ていたものと違う");
+  assert.equal(await bookings.visit("t1", before, noShow, STAFF), true);
+  assert.equal(await bookings.visit("t1", before, arrived, STAFF), false, "先に「来なかった」になっている");
+  assert.equal(await bookings.visit("t1", free, before, STAFF), false, "キャンセル料が、見ていたものと違う");
   assert.equal(await bookings.visit("t1", noShow, free, STAFF), true);
   assert.deepEqual(rows("booking", "status", "cancelFee"), [
     ["noShow", 0],
@@ -377,7 +380,7 @@ test("受付の操作は、見ていた状態のままのときだけ書き込�
 test("受付済みの予約は、日本時間の同じ日に動かす間は受付済みのまま、別の日に動かすと受付の前に戻る", async () => {
   const { bookings, taken, rows } = facilityDb();
   const id = (await bookings.add("t1", booking(span(h(8), h(9))), log(), noMail)) ?? assert.fail();
-  await bookings.visit("t1", { id, ...after("booked") }, after("arrived"), STAFF);
+  await bookings.visit("t1", booked(id), after("arrived"), STAFF);
   let version = 0;
   const move = async (start: number, date?: string) => {
     version += 1;
@@ -395,9 +398,9 @@ test("受付済みの予約は、日本時間の同じ日に動かす間は受�
 test("来なかった予約は、直すことも、取り消すこともできない。同じ枠に二重に送られたときは、その予約を引ける", async () => {
   const { bookings, taken, rows } = facilityDb();
   const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
-  await bookings.visit("t1", { id, ...after("booked") }, after("noShow", 16000), STAFF);
+  await bookings.visit("t1", booked(id), after("noShow", 16000), STAFF);
   assert.equal(await bookings.change("t1", { id, version: 1 }, changed(), log(), null), "stale");
-  assert.equal(await bookings.cancel("t1", id, 0, log(), null), false);
+  assert.equal(await bookings.cancel("t1", { ...booked(id), ...after("noShow", 16000) }, 0, log(), null), false);
   assert.deepEqual(rows("booking", "status", "cancelFee", "courtId"), [["noShow", 16000, "A"]]);
   assert.deepEqual(taken(), ["A 10:00-12:00"]);
   assert.deepEqual(await bookings.twin("t1", SAME), { id });
@@ -416,7 +419,7 @@ test("その日に始まる予約を、時刻の順に、同じ時刻ならコ�
   await add("前の日の夜", { ...span(h(23), h(24), "2026-12-24") });
   await add("ほかの施設", { courtId: "Z" }, "t2");
   const canceled = (await add("取り消した", { ...span(h(12), h(13)) })) ?? assert.fail();
-  await bookings.cancel("t1", canceled, 0, log(), null);
+  await bookings.cancel("t1", booked(canceled), 0, log(), null);
   const { startAt: from, endAt: to } = span(h(0), h(24));
   const found = await bookings.between("t1", from, to);
   assert.deepEqual(

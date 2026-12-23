@@ -40,4 +40,3 @@ export const moveForm = z.object({ note: optionalLine("理由", 30) });
 export const closeForm = moveForm.extend({ scope: z.enum(["one", "all", "day"]).catch("one") });
 
 export const teamNameForm = z.object({ show: checked });
-export const reopenForm = z.object({ all: checked });

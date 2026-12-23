@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
-import { rows, screen } from "./flows.ts";
+import { button, press, rows, screen } from "./flows.ts";
 import { book, FRIDAY, h, opened, send, TOP } from "./ledger.ts";
 
 /** 残した記録（操作・対象・内容）。どれも、台帳を使っているスタッフ s1 の操作 */
@@ -30,14 +30,14 @@ test("予約・取り消し・休業は、対象のコートと時間、前と�
   const id = (path: string) => `booking ${path.split("/").at(-1)}`;
   const first = id(await book(tab, secret));
   const second = id(await book(tab, { ...secret, start: String(h(10)), end: String(h(12)), price: "12000" }));
-  await tab.post(`${TOP}/bookings/${first.slice(8)}/cancel`, { fee: "8000" });
-  await tab.post(`${TOP}/bookings/${second.slice(8)}/cancel`, { fee: "0" });
+  await press(tab, `${TOP}/bookings/${first.slice(8)}`, "規定どおりで取り消す");
+  await press(tab, `${TOP}/bookings/${second.slice(8)}`, "0円で取り消す");
   const one = await send(tab, { do: "close", start: String(h(21)), end: String(h(23)), note: "はとばの大会" });
   await send(tab, { do: "close", scope: "day", note: "点検" }, `${TOP}/schedule/new?date=2026-12-26`);
-  await tab.post(`${(one.location ?? "").split("?")[0]}/remove`);
+  await press(tab, one.location ?? "", "この休業をやめる");
   const day = await tab.get(`${TOP}/schedule?date=2026-12-26`);
   const closed = /href="(\/staff\/t\/t1\/closures\/[^"#]*)#d-2026-12-26"/.exec(day.text)?.[1];
-  await tab.post(`${closed}/remove`, { all: "1" });
+  await press(tab, closed ?? "", "同じ時間の 2 面の休業をやめる");
 
   assert.deepEqual(logs(app), [
     `booking.create / ${first} / Aコート ${FRIDAY} 19:00〜21:00`,
@@ -112,8 +112,11 @@ test("受付の状態を変えると、変えた後の状態とキャンセル�
   const { app, tab } = await opened(t);
   const path = await book(tab, { teamName: "はとば" });
   t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
-  for (const visit of ["arrived", "arrived", "booked", "noShow", "free", "free", "noShow", "booked", "booked"])
-    await tab.post(`${path}/visit`, { visit });
+  for (const label of ["受付", "戻す", "来なかった", "0円にする", "16,000円にする", "戻す"]) {
+    const visit = button(tab, (await tab.get(TOP)).text, label, path);
+    await visit();
+    await visit();
+  }
   const id = `booking ${path.split("/").at(-1)}`;
   assert.deepEqual(logs(app).slice(1), [
     `booking.visit / ${id} / 受付済み`,
@@ -133,8 +136,9 @@ test("断られた操作は、記録に残さない", async (t) => {
   await send(tab, { name: "鈴木 花子" });
   await send(tab, { do: "close" });
   await tab.post(`${path}/edit`, { do: "save", date: FRIDAY, start: String(h(8)), end: String(h(9)), court: "A" });
-  await tab.post(`${path}/cancel`, { fee: "0" });
-  await tab.post(`${path}/cancel`, { fee: "0" });
+  const cancel = button(tab, (await tab.get(path)).text, "0円で取り消す");
+  await cancel();
+  await cancel();
   assert.deepEqual(
     rows(app, "auditLog", "action").flat(),
     ["booking.create", "booking.cancel"],

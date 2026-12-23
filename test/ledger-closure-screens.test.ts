@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { rows, screen } from "./flows.ts";
+import { button, press, rows, screen } from "./flows.ts";
 import {
   beforeWrite,
   book,
@@ -165,7 +165,7 @@ test("二重に送ったときは、直した休業を見せる。直してい�
   assert.equal((await edit(moved)).location, first.location);
   assert.deepEqual(rows(app, "auditLog", "action").flat(), ["closure.create", "closure.change"]);
 
-  beforeWrite(app, () => tab.post(`${path}/remove`));
+  beforeWrite(app, () => press(tab, path, "この休業をやめる"));
   assert.equal((await edit()).status, 404);
   assert.deepEqual(closures(app), [], "やめた休業が、もう一度入ることはない");
   assert.equal((await tab.get(`${path}/edit`)).status, 404);
@@ -191,6 +191,38 @@ test("ほかの人が先に直していたら、上書きせずに、いまの�
   const race = await edit({ ...second, note: "4 人め" });
   assert.deepEqual([race.status, screen(race).values["note"]], [400, "3 人め"]);
   assert.deepEqual(closures(app), ["A 12-25T14:00 12-25T16:00 3 人め"]);
+});
+
+test("やめるボタンを押すまでに、ほかの人が休業を変えていたら、やめずに、いまの内容を出す", async (t) => {
+  const { app, tab, path, edit } = await closed(t, { scope: "all" });
+  app.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('C', 't1', 'Cコート', 3);
+    INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note")
+      SELECT 'c', 't1', 'C', "startAt", "endAt", "note" FROM "courtUse" WHERE "courtId" = 'A'`);
+  const refused = (res: Awaited<ReturnType<typeof press>>, hours: string) => {
+    assert.equal(res.status, 400);
+    const panel = plain(panelOf(res.text));
+    assert.match(panel, /ほかの人が、この休業を先に変えました。いまの内容を確かめて、もう一度押してください。/);
+    assert.match(panel, new RegExp(`12月25日（金） ${hours} コート Aコート`));
+    assert.equal(closures(app).length, 3, "どの面も残る");
+  };
+  const { text } = await tab.get(path);
+  const [one, both] = [button(tab, text, "この休業をやめる"), button(tab, text, "同じ時間の 3 面の休業をやめる")];
+  await edit({ start: String(h(14)), end: String(h(16)) });
+  refused(await one(), "14:00〜16:00");
+  refused(await both(), "14:00〜16:00");
+  // ほかの面だけが変わったときは、まとめてやめるほうだけを、確かめ直してもらう
+  await edit();
+  app.db.exec(`UPDATE "courtUse" SET "note" = '掃除' WHERE "courtId" = 'B'`);
+  refused(await both(), "10:00〜12:00");
+  // 確かめた後、書き込む直前に、ほかの人が直す
+  beforeWrite(app, () => edit({ start: String(h(17)), end: String(h(18)) }));
+  refused(await press(tab, path, "同じ時間の 2 面の休業をやめる"), "17:00〜18:00");
+  await edit();
+  beforeWrite(app, () => edit({ start: String(h(17)), end: String(h(18)) }));
+  refused(await one(), "17:00〜18:00");
+  beforeWrite(app, () => press(tab, path, "この休業をやめる"));
+  assert.equal((await press(tab, path, "この休業をやめる")).status, 404, "先にやめられていた");
+  assert.deepEqual(closures(app), ["B 12-25T10:00 12-25T12:00 掃除", "C 12-25T10:00 12-25T12:00 点検"]);
 });
 
 test("コートと料金の設定を後から変えても、日時とコートが元のままなら、理由を直せる。過ぎた休業は、同じ日の中でなら直せる", async (t) => {

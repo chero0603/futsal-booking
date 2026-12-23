@@ -139,15 +139,16 @@ test("休業は、1 面ずつでも、同じ時間と理由の全コートをま
   assert.equal(await uses.closure("t2", await idOf("A", h(10))), null, "ほかの施設");
 
   assert.ok(first);
-  assert.equal(await uses.reopen("t2", first, false, log()), false);
-  assert.equal(await uses.reopen("t1", first, false, log("Aコート")), true);
-  assert.equal(await uses.reopen("t1", first, false, log()), false, "2 回めは何もしない");
+  assert.equal(await uses.reopen("t2", first, 0, log()), false);
+  assert.equal(await uses.reopen("t1", first, 0, log("Aコート")), true);
+  assert.equal(await uses.reopen("t1", first, 0, log()), false, "2 回めは何もしない");
+  assert.equal(await uses.reopen("t1", first, 3, log()), false, "見ていた 3 面から、2 面に減っている");
   assert.deepEqual(taken().slice(0, 4), ["A 10:00-12:00", "B 01:00-03:00", "B 03:00-05:00", "C 01:00-03:00"]);
   const second = (await uses.closure("t1", await idOf("B", h(10)))) ?? assert.fail();
-  assert.equal(await uses.reopen("t1", second, true, log("ほかのコートも")), true);
+  assert.equal(await uses.reopen("t1", second, 2, log("ほかのコートも")), true);
   assert.deepEqual(taken(), ["A 10:00-12:00", "B 03:00-05:00", "C 03:00-05:00", "Z 01:00-03:00"]);
   const third = (await uses.closure("t1", await idOf("B", h(12)))) ?? assert.fail();
-  assert.equal(await uses.reopen("t1", third, true, log("点検だけ")), true);
+  assert.equal(await uses.reopen("t1", third, 1, log("点検だけ")), true);
   assert.deepEqual(taken(), ["A 10:00-12:00", "C 03:00-05:00", "Z 01:00-03:00"], "理由の違う休業は残る");
   assert.deepEqual(
     rows("auditLog", "action", "targetId", "detail").filter(([action]) => action === "closure.remove"),
@@ -188,7 +189,7 @@ test("休業を、同じ番号のまま、別の時間・面・理由に直せ�
   assert.equal(await uses.move("t1", booked, to("C", h(10), h(12)), log("だめ")), "stale", "予約の行");
   assert.deepEqual(taken(), ["B 03:00-05:00", "B 10:00-12:00"]);
 
-  if (moved) await uses.reopen("t1", moved, false, log());
+  if (moved) await uses.reopen("t1", moved, 0, log());
   assert.equal(await uses.move("t1", moved ?? from, to("A", h(10), h(12)), log("だめ")), "stale", "やめた休業");
   assert.deepEqual(taken(), ["B 10:00-12:00"]);
   assert.deepEqual(

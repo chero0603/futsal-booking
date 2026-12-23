@@ -1,15 +1,14 @@
 // 「今日」の画面（docs/booking.md「受付」）。その日の予約を時刻の順に並べ、来た人を受け付ける
 import { Hono } from "hono";
-import { z } from "zod";
 import { codeText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { fullDate, periodParts } from "../../domain/schedule.ts";
 import { daysLeft, daysLeftText, isExpiring, isManager } from "../../domain/tenant.ts";
-import { noShowFee, type Visit, visited, VISITS, visitsOf } from "../../domain/visit.ts";
+import { noShowFee, type Visit, visited, visitsOf } from "../../domain/visit.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { readForm } from "../../http/forms.ts";
+import { sentValues } from "../../http/forms.ts";
 import {
   askedDate,
   type Booking,
@@ -34,6 +33,8 @@ const labelOf = (booking: Booking, visit: Visit) =>
     free: "0円にする",
     booked: "戻す",
   })[visit];
+/** 受付の操作のボタンの値。見ていた状態も入れ、ほかの人が先に変えていたら、合わなくなるようにする */
+const valueOf = ({ status }: Booking, visit: Visit) => [visit, status].join();
 
 const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
   const { id, courtId, name, teamName, price, code, status, cancelFee } = booking;
@@ -54,7 +55,7 @@ const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
           ? `来なかった（キャンセル料 ${yen(cancelFee ?? 0)}）`
           : null,
     action: `${top}/visit`,
-    visits: visitsOf(booking, now).map((visit) => ({ value: visit, label: labelOf(booking, visit) })),
+    visits: visitsOf(booking, now).map((visit) => ({ value: valueOf(booking, visit), label: labelOf(booking, visit) })),
   };
 };
 
@@ -89,18 +90,17 @@ today.get(
   }),
 );
 
-const visitForm = z.object({ visit: z.enum(VISITS).nullable().catch(null) });
-
 /**
- * 受付の操作。いまの状態からできないもの（二重に送られたとき、ほかの人が先に変えたとき）は、何もせずに、いまの状態を見せる。
+ * 受付の操作。いまの画面のボタンの値と違うもの（二重に送られたとき、ほかの人が先に変えたとき）は、何もせずに、いまの状態を見せる。
  * 取り消した予約は「今日」に出ないので、予約の画面を開く
  */
 today.post(
   "/staff/t/:id/bookings/:bookingId/visit",
   onBooking(async (c, o, booking) => {
     if (booking.status === "canceled") return c.redirect(`/staff/t/${o.tenant.id}/bookings/${booking.id}`);
-    const { visit } = await readForm(c, visitForm);
-    if (visit && visitsOf(booking, new Date()).includes(visit))
+    const { visit: sent } = await sentValues(c);
+    const visit = visitsOf(booking, new Date()).find((choice) => valueOf(booking, choice) === sent);
+    if (visit)
       await c.var.store.bookings.visit(o.tenant.id, booking, visited(booking, visit), actorOf(c, "staff", o.userId));
     return c.redirect(visitLink(o, booking));
   }),

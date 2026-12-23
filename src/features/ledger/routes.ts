@@ -35,12 +35,29 @@ ledger.route("/", closures);
 const BOOKING = "/staff/t/:id/bookings/:bookingId";
 ledger.route("/", editBooking);
 
-/** 規定のキャンセル料がかからないときに送る値。スタッフが選んだ 0 円（"0"）と分ける（段が始まったら、知らせるため） */
-const FREE = "free";
+const CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
 /** いま取り消すときの、規定のキャンセル料 */
 function regularFee({ price, fees, startAt }: Booking) {
   const percent = percentAt(fees, startAt, new Date());
   return { percent, fee: cancelFee(price, percent) };
+}
+/**
+ * 選べるキャンセル料（fee）と、規定の額（regular）。value は、ボタンの値。見ていた版・状態・規定の額も入れ、ほかの人が先に
+ * 変えたか、次の段が始まったら、合わなくなるようにする
+ */
+function feeChoices(booking: Booking) {
+  const { fee: regular } = regularFee(booking);
+  const choices = regular
+    ? [
+        { fee: regular, label: "規定どおりで取り消す" },
+        { fee: 0, label: "0円で取り消す" },
+      ]
+    : [{ fee: 0, label: "取り消しを確定する" }];
+  return choices.map((choice) => ({
+    ...choice,
+    regular,
+    value: [booking.version, booking.status, regular, choice.fee].join(),
+  }));
 }
 
 /** 直すことも取り消すこともできない予約の文。来なかった予約は、「今日」の画面で受付の前に戻せる */
@@ -85,12 +102,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
     cancel: {
       action: linkTo(c, o, `${path}/cancel`),
       rule: fee ? `規定のキャンセル料は、${yen(fee)}（${percent}%）です。` : "キャンセル料は、かかりません。",
-      choices: fee
-        ? [
-            { value: String(fee), label: "規定どおりで取り消す" },
-            { value: "0", label: "0円で取り消す" },
-          ]
-        : [{ value: FREE, label: "取り消しを確定する" }],
+      choices: feeChoices(booking),
       error,
       mailed: email !== null,
     },
@@ -103,23 +115,31 @@ ledger.get(
   onBooking((c, o, booking) => bookingPage(c, o, booking)),
 );
 
+/** 見ていた内容のままなら取り消す。ほかの人が先に変えていたら、いまの内容を出し直す。sent は、押したボタンの値 */
+async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | undefined): Promise<Response> {
+  const { id, email, startAt } = booking;
+  const show = () => c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
+  // もう取り消した予約（二重に送られたとき）と、来なかった予約は、そのまま見せる
+  if (!isActive(booking.status)) return show();
+  const chosen = feeChoices(booking).find(({ value }) => value === sent);
+  if (!chosen) return bookingPage(c, o, booking, CHANGED);
+
+  const { fee, regular } = chosen;
+  const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
+  const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, fee) : null;
+  const detail = `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`;
+  const { bookings } = c.var.store;
+  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: actor(c, o), detail }, mail)) {
+    c.var.sendQueuedMails();
+    return show();
+  }
+  // 読んでから書き込むまでに、ほかの人が変えた
+  const latest = await bookings.find(o.tenant.id, id);
+  return latest ? cancel(c, o, latest, sent) : c.notFound();
+}
 ledger.post(
   `${BOOKING}/cancel`,
-  onBooking(async (c, o, booking) => {
-    const { fee: sent } = await sentValues(c);
-    const regular = regularFee(booking).fee;
-    // 画面で見せた規定の金額か、選んだ 0 円でだけ取り消す（見ている間に、次の段が始まったら出し直す）
-    if (sent !== "0" && sent !== (regular ? String(regular) : FREE))
-      return bookingPage(c, o, booking, "キャンセル料が変わりました。確かめて、もう一度押してください。");
-    const fee = sent === "0" ? 0 : regular;
-    const { id, email, startAt } = booking;
-    const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
-    const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, fee) : null;
-    const detail = `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`;
-    await c.var.store.bookings.cancel(o.tenant.id, id, fee, { actor: actor(c, o), detail }, mail);
-    c.var.sendQueuedMails();
-    return c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
-  }),
+  onBooking(async (c, o, booking) => cancel(c, o, booking, (await sentValues(c))["fee"])),
 );
 
 ledger.post(

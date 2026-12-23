@@ -1,6 +1,6 @@
 // 入力フォームの欄ごとの検査（/assets/form.js。先に読み込む /assets/field-rules.js の規則を使う）。
 // 欄を離れたとき（何か入力されているときだけ）に整形してから確かめ、誤りをその欄のそばに出す。入力の途中では出さず、
-// 直したらすぐ消す。送るボタンは止めない（送ったときは、サーバーが同じ規則で確かめる。src/domain/fields.ts）。
+// 直したらすぐ消す。誤りがあっても、送るボタンは止めない（送ったときは、サーバーが同じ規則で確かめる。src/domain/fields.ts）。
 // 送ったあとにサーバーが出した誤り（ほかの会員の番号など、形では分からないものを含む）は、値を変えるまで残す。
 // 欄の作りは src/http/views/fields.ts（data-rule・data-label と、<id>-error の誤りの文）
 // ほかのスクリプトと名前がぶつからないよう、ブロックの中に置く
@@ -37,6 +37,14 @@
       if (input.getAttribute("aria-invalid") === "true" && !errorOf(input.value)) show(input, null);
     });
   }
+
+  // 続けて 2 回押しても、1 回だけ送る。2 つめを送ると、入ったばかりのものと重なって、断られたように見える。
+  // 通信が途中で止まったら押し直せるように、止めるのは 1 秒だけ
+  let sentAt = -Infinity;
+  document.addEventListener("submit", (event) => {
+    if (event.timeStamp - sentAt < 1000) event.preventDefault();
+    else sentAt = event.timeStamp;
+  });
 
   // 送ったあとの誤りの一覧にフォーカスを移す（読み上げとキーボードで、すぐに直す欄へ進めるように）
   document.querySelector("[data-error-summary]")?.focus();

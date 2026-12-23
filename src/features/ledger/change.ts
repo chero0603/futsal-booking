@@ -1,4 +1,5 @@
-// 台帳で予約か休業を直すときに、共通で使う所（docs/booking.md「台帳」）。予約は edit.ts、休業は closures.ts
+// 台帳で予約か休業を直すときに、共通で使う所（docs/booking.md「台帳」）。予約は edit.ts、休業は closures.ts。
+// 日時とコートの欄（placeOf）は、空きの無い日に入れるとき（new.ts）にも使う
 import { z } from "zod";
 import { clock, DAY_END } from "../../domain/court-rate.ts";
 import { duration } from "../../domain/facility.ts";
@@ -56,28 +57,28 @@ export const placeErrors = (entry: Opened, sent: Values, v: { time: Span; isFree
   return [...errorOn("date", entry.dateError), ...errorOn("start", v.isFree ? null : reason)];
 };
 
-/** 日付・はじまり・おわり・コートの欄。choices は選べるコート、isFree は、そのコートへ、選んだ時間のまま動かせるか */
+/** 直すときに選べる日付。過ぎたものは、同じ日の中でも直せる */
+export function datesOf({ startAt }: Own) {
+  const [today, own] = [dateOf(new Date()), dateOf(startAt)];
+  return { min: own < today ? own : today, max: addDays(today, LEDGER_DAYS) };
+}
+
+/** はじまり・おわり・コートの欄。choices は選べるコート、isFree は、そのコートを、選んだ時間のまま使えるか */
 export function placeOf(
-  entry: Opened,
-  v: { own: Own; time: Span; choices: Court[]; isFree: (court: Court) => boolean },
+  entry: Omit<Opened, "dateError">,
+  { time, choices, isFree }: { time: Span; choices: Court[]; isFree: (court: Court) => boolean },
 ) {
-  const { time } = v;
-  const today = dateOf(new Date());
-  const own = dateOf(v.own.startAt);
   const times = timesOn(entry, [time.start, time.end]);
   return {
-    dates: { min: own < today ? own : today, max: addDays(today, LEDGER_DAYS) },
-    place: {
-      starts: times.slice(0, -1).map((at) => choice(String(at), clock(at))),
-      ends: times
-        .filter((at) => at > time.start)
-        .map((at) => choice(String(at), `${clock(at)}（${duration(at - time.start)}）`)),
-      courts: v.choices.map((court) =>
-        choice(court.id, court.name, court === entry.court || v.isFree(court), "空いていません"),
-      ),
-      start: String(time.start),
-      end: String(time.end),
-      court: entry.court.id,
-    },
+    starts: times.slice(0, -1).map((at) => choice(String(at), clock(at))),
+    ends: times
+      .filter((at) => at > time.start)
+      .map((at) => choice(String(at), `${clock(at)}（${duration(at - time.start)}）`)),
+    courts: choices.map((court) =>
+      choice(court.id, court.name, court === entry.court || isFree(court), "空いていません"),
+    ),
+    start: String(time.start),
+    end: String(time.end),
+    court: entry.court.id,
   };
 }

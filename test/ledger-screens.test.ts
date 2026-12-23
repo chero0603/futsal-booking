@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { timeOf } from "../src/domain/jst.ts";
-import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import { addStaff, addTenant, button, press, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
 import {
   addCourts,
   beforeWrite,
@@ -21,6 +21,7 @@ import {
   panelOf,
   PHONE,
   plain,
+  SAME,
   select,
   send,
   TAKEN,
@@ -339,6 +340,51 @@ test("埋まった枠には入らず、入れた値を残したまま「先に�
   assert.equal(rows(app, "booking").length, 2);
 });
 
+test("その日の最後の空きを競り負けても、入れた値が残り、ほかの時間かコートを選び直せる", async (t) => {
+  const { app, tab } = await opened(t);
+  for (const [start, end] of [
+    [h(10), h(19)],
+    [h(21), h(23)],
+  ])
+    await send(tab, { do: "close", start: String(start), end: String(end) });
+  const typed = { name: "鈴木 花子", phone: "09000000002", known: "09000000002", memo: "ゴールを 2 つ使う" };
+  beforeWrite(app, () => book(tab));
+  const late = await send(tab, typed);
+  assert.deepEqual([late.status, screen(late).errors], [400, { start: TAKEN }]);
+  const { name, phone, price } = screen(late).values;
+  assert.deepEqual([name, phone, price], ["鈴木 花子", "09000000002", "16000"]);
+  assert.match(late.text, />ゴールを 2 つ使う<\/textarea>/);
+  assert.deepEqual([select(late.text, "start").value, select(late.text, "end").value], [String(h(19)), String(h(21))]);
+  assert.deepEqual(select(late.text, "court"), {
+    options: ["Aコート", "Bコート", "A＋B（空いていません）"],
+    disabled: ["A＋B（空いていません）"],
+    value: "A",
+  });
+  assert.deepEqual(select(late.text, "kind").options, ["一般", "学生"]);
+  const other = await send(tab, { ...typed, do: "draft", court: "B" });
+  assert.deepEqual([screen(other).values["name"], screen(other).values["price"]], ["鈴木 花子", "18000"]);
+
+  // 送る前に、もう埋まっていたときも、選んだ種類のまま。ほかのコートを選び直すと、その種類の料金になる
+  app.db.exec(`UPDATE "courtRate" SET "prices" = '{"student":{"visitor":6000,"member":6000}}' WHERE "courtId" = 'B'`);
+  const student = await send(tab, { ...typed, kind: "student" });
+  assert.deepEqual([student.status, screen(student).errors], [400, { start: TAKEN }]);
+  const { value: kind = "" } = select(student.text, "kind");
+  assert.equal(kind, "student");
+  assert.equal(screen(await send(tab, { ...typed, do: "draft", court: "B", kind })).values["price"], "12000");
+  // はじまりと一緒に動いたおわりが 24:00 を越えたら、24:00 にする
+  const evening = await send(tab, { ...typed, do: "draft", start: String(h(22, 30)), end: String(h(24, 30)) });
+  assert.deepEqual(
+    [select(evening.text, "start").value, select(evening.text, "end").value],
+    [String(h(22, 30)), String(h(24))],
+  );
+
+  // 空いているうちに出した表の、空きを押した
+  const old = await tab.get(`${TOP}/schedule/new?court=A&date=${FRIDAY}&start=${h(19)}`);
+  assert.deepEqual([old.status, screen(old).errors], [200, { start: TAKEN }]);
+  const { options, value } = select(old.text, "start");
+  assert.deepEqual([options.at(0), value, select(old.text, "end").value], ["10:00", String(h(19)), String(h(19, 30))]);
+});
+
 test("使えない時間とコートでは、入らない", async (t) => {
   const { app, tab } = await opened(t);
   const bad = "この時間は、このコートを借りられません。はじまりとおわりを選び直してください。";
@@ -413,7 +459,7 @@ test("休業を押すと、やめられる。まとめて入れた休業は、1 
   );
   assert.deepEqual(names(panel, /<button[^>]*>([^<]*)</g), ["この休業をやめる", "同じ時間の 2 面の休業をやめる"]);
   const back = `${TOP}/schedule?date=${FRIDAY}&done=reopened#d-${FRIDAY}`;
-  assert.equal((await tab.post(`${path}/remove`)).location, back);
+  assert.equal((await press(tab, path, "この休業をやめる")).location, back);
   assert.deepEqual(rows(app, "courtUse", "courtId"), [["B"]]);
   assert.equal((await tab.get(path)).status, 404, "やめた休業");
   assert.equal((await tab.post(`${path}/remove`)).status, 404);
@@ -426,10 +472,12 @@ test("休業を押すと、やめられる。まとめて入れた休業は、1 
   );
   const next = await tab.get(`${TOP}/schedule?date=2026-12-26&view=day`);
   const both = /href="(\/staff\/t\/t1\/closures\/[^"?#]*)\?view=day#/.exec(next.text)?.[1] ?? assert.fail("休業が無い");
-  await tab.post(`${both}/remove`, { all: "1" });
+  await press(tab, both, "同じ時間の 2 面の休業をやめる");
   assert.deepEqual(rows(app, "courtUse", "courtId").flat().map(String).sort(), ["A", "B"], "ほかの日の休業は残る");
 });
 
+/** キャンセル料を選んで、取り消すボタンの文 */
+const FEES = /<button[^>]* name="fee"[^>]*>([^<]*)</g;
 test("取り消すと、規定のキャンセル料か 0 円で記録し、枠はすぐ空く。アドレスがあれば、メールで知らせる", async (t) => {
   const { app, tab } = await opened(t);
   const first = await book(tab, { email: "taro@example.jp" });
@@ -439,8 +487,8 @@ test("取り消すと、規定のキャンセル料か 0 円で記録し、枠�
   const before = app.mails().length;
   const open = await tab.get(first);
   assert.match(panelOf(open.text), /規定のキャンセル料は、8,000円（50%）です。/);
-  assert.deepEqual(names(panelOf(open.text), /<button[^>]* name="fee" value="(\d+)"/g), ["8000", "0"]);
-  assert.equal((await tab.post(`${first}/cancel`, { fee: "8000" })).location, `${first}#d-${FRIDAY}`);
+  assert.deepEqual(names(panelOf(open.text), FEES), ["規定どおりで取り消す", "0円で取り消す"]);
+  assert.equal((await press(tab, first, "規定どおりで取り消す")).location, `${first}#d-${FRIDAY}`);
   const done = await tab.get(first);
   assert.match(panelOf(done.text), /取り消した予約です。キャンセル料は、8,000円です。/);
   assert.doesNotMatch(panelOf(done.text), /<button|「今日」/, "取り消した予約は、もう変えられない");
@@ -464,7 +512,7 @@ test("取り消すと、規定のキャンセル料か 0 円で記録し、枠�
   // 空いた枠に、すぐ入れられる
   await book(tab, { name: "鈴木 花子" });
 
-  await tab.post(`${second}/cancel`, { fee: "0" });
+  await press(tab, second, "0円で取り消す");
   assert.match(panelOf((await tab.get(second)).text), /取り消した予約です。キャンセル料は、0円です。/);
   await app.settle();
   assert.equal(app.mails().length, before + 1, "アドレスの無い予約では送らない");
@@ -473,23 +521,62 @@ test("取り消すと、規定のキャンセル料か 0 円で記録し、枠�
 test("見ている間にキャンセル料が変わったら、取り消さずに、新しい金額を見せる。かからないときは、確かめるボタンが 1 つだけ出る", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab);
-  t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
-  const refused = await tab.post(`${path}/cancel`, { fee: "8000" });
-  assert.equal(refused.status, 400);
-  assert.match(panelOf(refused.text), /キャンセル料が変わりました。確かめて、もう一度押してください。/);
-  assert.match(panelOf(refused.text), /規定のキャンセル料は、16,000円（100%）です。/);
-  assert.match(panelOf(refused.text), /<details open>/);
-  // free は、かからないうちに開いた画面のボタン。段が始まってから押しても、知らせずに 0 円にはしない
-  for (const fee of ["1", "", "x", "16000.0", "free"])
-    assert.equal((await tab.post(`${path}/cancel`, { fee })).status, 400, fee);
+  /** いまの画面を開いておき、金曜の 16 時（100% の段）になってから押す */
+  const late = async (...labels: string[]) => {
+    t.mock.timers.setTime(NOW.getTime());
+    const { text } = await tab.get(path);
+    t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
+    for (const label of labels) {
+      const refused = await button(tab, text, label)();
+      assert.equal(refused.status, 400, label);
+      const panel = panelOf(refused.text);
+      assert.match(panel, /予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。/);
+      assert.match(panel, /規定のキャンセル料は、16,000円（100%）です。/);
+      assert.match(panel, /<details open>/);
+    }
+  };
+  await late("規定どおりで取り消す", "0円で取り消す");
+  for (const fee of ["16000", "0", "", "x"]) assert.equal((await tab.post(`${path}/cancel`, { fee })).status, 400, fee);
+  app.db.prepare(`UPDATE "booking" SET "fees" = '[{"unit":"hour","before":3,"percent":100}]'`).run();
+  await late("取り消しを確定する");
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
 
   app.db.prepare(`UPDATE "booking" SET "fees" = '[]'`).run();
   const free = panelOf((await tab.get(path)).text);
   assert.match(free, /キャンセル料は、かかりません。/);
-  assert.deepEqual(names(free, /<button[^>]* name="fee" value="([^"]*)"/g), ["free"]);
-  assert.equal((await tab.post(`${path}/cancel`, { fee: "free" })).location, `${path}#d-${FRIDAY}`);
+  assert.deepEqual(names(free, FEES), ["取り消しを確定する"]);
+  assert.equal((await press(tab, path, "取り消しを確定する")).location, `${path}#d-${FRIDAY}`);
   assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [["canceled", 0]]);
+});
+
+test("取り消しを押すまでに、ほかの人が予約を変えていたら、取り消さずに、いまの内容を出す。もう取り消していれば、その予約を見せる", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, { email: "taro@example.jp" });
+  await app.settle();
+  const mails = app.mails().length;
+  const edit = (date: string, version: string) => tab.post(`${path}/edit`, { ...SAME, date, version, notify: "" });
+  const refused = (res: Awaited<ReturnType<typeof press>>, date: string) => {
+    assert.equal(res.status, 400);
+    assert.match(panelOf(res.text), /予約の内容かキャンセル料が変わりました。/);
+    assert.match(plain(panelOf(res.text)), new RegExp(`日時 2026年${date}`), "いまの日時");
+    assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [["booked", null]]);
+  };
+  const { text } = await tab.get(path);
+  await edit("2026-12-26", "1");
+  for (const label of ["規定どおりで取り消す", "0円で取り消す"]) refused(await button(tab, text, label)(), "12月26日");
+  // 確かめた後、書き込む直前に、ほかの人が直す
+  beforeWrite(app, () => edit("2026-12-24", "2"));
+  refused(await press(tab, path, "0円で取り消す"), "12月24日");
+
+  const late = button(tab, (await tab.get(path)).text, "0円で取り消す");
+  t.mock.timers.setTime(timeOf("2026-12-24", h(10)).getTime());
+  await press(tab, TOP, "受付", path);
+  assert.equal((await late()).status, 400, "受付済みになっている");
+  await press(tab, path, "規定どおりで取り消す");
+  assert.equal((await late()).location, `${path}#d-2026-12-24`);
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [["canceled", 8000]]);
+  await app.settle();
+  assert.equal(app.mails().length, mails + 1, "知らせるのは、取り消したときの 1 通だけ");
 });
 
 test("キャンセル料は、予約したときの段で計算する。後で設定を変えても、前の予約には効かない", async (t) => {
@@ -513,12 +600,12 @@ test("チーム名を表に出すかは、はじめは施設の設定で、1 件
   assert.match(panelOf((await tab.get(path)).text), /お客さんのスケジュール表には「予約済み」と出ます。/);
   await tab.post(`${path}/team-name`, { show: "1" });
   assert.equal(await seen(), "みなとFC");
-  await tab.post(`${path}/cancel`, { fee: "0" });
+  await press(tab, path, "0円で取り消す");
 
   app.db.prepare('UPDATE "facility" SET "showTeam" = 0').run();
   const hidden = await book(tab, { teamName: "ひみつ" });
   assert.equal(await seen(), "予約済み");
-  await tab.post(`${hidden}/cancel`, { fee: "0" });
+  await press(tab, hidden, "0円で取り消す");
   // チーム名の無い予約には、選ぶ所が出ない
   assert.doesNotMatch(panelOf((await tab.get(await book(tab))).text), /チーム名を/);
 });
