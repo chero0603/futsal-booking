@@ -92,13 +92,23 @@ ${locateButton({
 const prefectureList = (areas: AreaLink[]) =>
   html`<section id="prefectures"><h2>都道府県からさがす</h2>${areaList("都道府県", areas)}</section>`;
 
+/** 前に予約した施設。文字の欄のすぐ下に出す */
+const visitedList = (visited: PickOption[]) =>
+  visited.length
+    ? html`<nav class="visited" aria-labelledby="visited"><p id="visited" class="hint">前に予約した施設</p>
+<ul class="picks">${visited.map(pickItem)}</ul></nav>`
+    : "";
+
 export const homeBody = (v: {
   when: WhenView;
+  /** 前に予約した施設（会員だけ） */
+  visited: PickOption[];
   /** はじめに出す地域。reason は、何から決めたか。分からなければ undefined */
   first: { title: string; reason: string; cards: Card[]; more: { href: string; label: string } } | undefined;
   prefectures: AreaLink[];
 }): Html => html`<h1>施設をさがす</h1>
 ${searchForm(v.when, "")}
+${visitedList(v.visited)}
 ${locateForm(v.when)}
 ${whenPicker(v.when)}
 ${

@@ -231,7 +231,7 @@ const factList = (facts: Facts) =>
       html`<dt>${label}</dt><dd class="lines">${tel ? html`<a href="tel:${value}">${value}</a>` : value}</dd>`,
   )}</dl>`;
 
-/** 予約の欄 */
+/** 予約の欄。name は、お客さんの名前（敬称つき） */
 export const bookingPanel = (v: {
   name: string;
   close: string;
@@ -252,7 +252,7 @@ export const bookingPanel = (v: {
     mailed: boolean;
   };
 }): Html => html`
-${panelHead(`${v.name} 様`, v.close)}
+${panelHead(v.name, v.close)}
 ${alert(v.notice, "info")}
 ${v.closed ? html`<p><strong>${v.closed.text}</strong></p>` : ""}
 ${v.closed?.visit ? html`<p><a href="${v.closed.visit}">「今日」の画面</a>で受付の前に戻すと、直したり、取り消したりできます。</p>` : ""}

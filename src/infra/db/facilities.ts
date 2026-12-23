@@ -63,6 +63,9 @@ const rulesRow = facilityColumns.pick({
   kinds: true,
 });
 
+/** お客さんに見せる施設か（公開していて、停止中でない）。f は facility、t は tenant の行 */
+export const PUBLISHED = `(f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL)`;
+
 const readers = (db: D1Database) => ({
   /** 施設の設定と、すべてのコート（並び順） */
   find: async (tenantId: string) => {
@@ -83,7 +86,7 @@ const readers = (db: D1Database) => ({
       db
         .prepare(
           `SELECT f.*, t."name" FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
-           WHERE f."slug" = ? AND f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL`,
+           WHERE f."slug" = ? AND ${PUBLISHED}`,
         )
         .bind(slug),
       facilityRow,
@@ -97,7 +100,7 @@ const readers = (db: D1Database) => ({
       db.prepare(
         `SELECT f."tenantId", f."slug", t."name", f."city", f."access", f."lat", f."lng"
          FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
-         WHERE f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL ORDER BY f."city", t."name", t."id"`,
+         WHERE ${PUBLISHED} ORDER BY f."city", t."name", t."id"`,
       ),
       listed,
     ),

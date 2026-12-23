@@ -15,13 +15,16 @@ export async function getSession(c: C): Promise<Session | null> {
 }
 
 // ---------- 本人を確かめた後に戻る画面（next） ----------
-// 予約の途中（docs/booking.md「ネットの予約」）だけで使う。URL で引き継ぎ、LINE・Google からの会員登録では、登録の途中の情報に
-// 入れて運ぶ
+// 会員登録をしなくても使える画面（docs/booking.md「ネットの予約」「予約の一覧」）だけで使う。URL で引き継ぎ、LINE・Google からの
+// 会員登録では、登録の途中の情報に入れて運ぶ
 
-/** URL の next。予約を確かめる画面と、予約が入った後の画面のほかは受け付けない（オープンリダイレクト防止） */
+/** 予約の一覧の画面 */
+export const RESERVATIONS = "/reservations";
+
+/** URL の next。予約を確かめる画面と、予約の一覧のほかは受け付けない（オープンリダイレクト防止） */
 export function nextOf(c: C) {
   const next = c.req.query("next");
-  return next && /^\/f\/[a-z0-9-]+\/(book\?[\w=&%-]*|booked\/[\w-]+)$/.test(next) ? next : null;
+  return next && (next === RESERVATIONS || /^\/f\/[a-z0-9-]+\/book\?[\w=&%-]*$/.test(next)) ? next : null;
 }
 
 /** path に、query と next を付けた URL */

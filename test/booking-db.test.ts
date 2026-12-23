@@ -284,7 +284,7 @@ test("予約を直すと、受付番号とキャンセル料の段はそのま�
   assert.deepEqual(taken(), ["A 02:00-04:00", "C 10:00-12:00"]);
 });
 
-test("ほかの人が先に直したか取り消した予約と、ほかの施設の予約は、直さない。記録もメールも残さない", async () => {
+test("ほかの人が先に直したか取り消した予約と、ほかの施設の予約は、直さず、取り消さない。記録もメールも残さない", async () => {
   const { bookings, taken, rows } = facilityDb();
   const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
   const mail = { to: "taro@example.jp", subject: "変更", text: "変わった所" };
@@ -293,6 +293,7 @@ test("ほかの人が先に直したか取り消した予約と、ほかの施�
   assert.equal(await change("t1", 0), "stale");
   assert.equal(await change("t1", 2), "stale");
   assert.equal(await change("t2", 1), "stale");
+  assert.equal(await bookings.cancel("t1", booked(id, 2), 0, log(), mail), false);
   assert.deepEqual(taken(), ["A 10:00-12:00"]);
   assert.deepEqual(rows("booking", "courtId", "version"), [["A", 1]]);
   await bookings.cancel("t1", booked(id), 0, log(), null);

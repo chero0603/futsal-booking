@@ -147,23 +147,41 @@ test("自分の予約は、会員の行か、まだだれとも結んでいな�
   assert.deepEqual(await mine(taro), [true, true, false]);
   assert.deepEqual(await mine(jiro), [false, false, true]);
   assert.deepEqual(await mine(null), [false, false, false], "ログインしていない人");
-  const { id: _, ...shown } = (await ownBookings.find("t1", reserved.id, taro)) ?? assert.fail();
+  const { id, ...shown } = (await ownBookings.find(reserved.id, taro)) ?? assert.fail();
   const [[code] = []] = db
     .rows("booking", "code", "startAt")
     .filter(([, at]) => at === span(h(11), 0).startAt.toISOString());
-  assert.deepEqual(shown, { ...span(h(11), h(12)), price: 16000, fees: [], code, court: "A" });
+  assert.deepEqual(
+    [id, shown],
+    [
+      reserved.id,
+      {
+        ...span(h(11), h(12)),
+        tenantId: "t1",
+        facility: "t1",
+        phone: "",
+        slug: null,
+        court: "A",
+        price: 16000,
+        fees: [],
+        code,
+        status: "booked",
+        cancelFee: null,
+        version: 1,
+      },
+    ],
+  );
   for (const id of [entered, reserved.id]) {
-    assert.equal((await ownBookings.find("t1", id, taro))?.id, id);
-    assert.equal(await ownBookings.find("t1", id, jiro), null, "ほかの会員");
-    assert.equal(await ownBookings.find("t2", id, taro), null, "ほかの施設の URL");
+    assert.equal((await ownBookings.find(id, taro))?.id, id);
+    assert.equal(await ownBookings.find(id, jiro), null, "ほかの会員");
   }
-  assert.equal((await ownBookings.find("t1", entered, { ...taro, userId: "u3" }))?.id, undefined, "会員と結んだ後の行");
+  assert.equal(await ownBookings.find(entered, { ...taro, userId: "u3" }), null, "会員と結んだ後の行");
 
   // アドレスを確かめていなければ、アドレスでは見分けない
   const unlinked = facilityDb();
-  const id = (await enter(unlinked, 10, "taro@example.jp")) ?? assert.fail();
-  assert.equal((await unlinked.ownBookings.find("t1", id, { userId: "u1", email: "taro@example.jp" }))?.id, id);
-  assert.equal(await unlinked.ownBookings.find("t1", id, { userId: "u1", email: null }), null);
+  const old = (await enter(unlinked, 10, "taro@example.jp")) ?? assert.fail();
+  assert.equal((await unlinked.ownBookings.find(old, { userId: "u1", email: "taro@example.jp" }))?.id, old);
+  assert.equal(await unlinked.ownBookings.find(old, { userId: "u1", email: null }), null);
 });
 
 test("1 人が持てる先の予約は、1 つの施設で 10 件まで。越えたら、予約も記録もメールも残さない", async () => {
@@ -249,7 +267,7 @@ test("予約を送っている間にアドレスを変えても、新しいア�
   assert.equal(await db.ownBookings.ahead("t1", { ...before, email: "new@example.jp" }, NOW), 2);
 });
 
-test("二重に送られた予約は、本人が同じ枠に先に入れたものを引ける。取り消した予約は、引くことも開くこともできない", async () => {
+test("二重に送られた予約は、本人が同じ枠に先に入れたものを引ける。取り消した予約は引けない", async () => {
   const db = facilityDb();
   const { bookings, ownBookings } = db;
   const taro = db.addUser("u1", "taro@example.jp");
@@ -264,7 +282,6 @@ test("二重に送られた予約は、本人が同じ枠に先に入れたも�
   assert.equal(await twin({ userId: "u2", email: "jiro@example.jp" }), undefined, "ほかの会員");
   await bookings.cancel("t1", booked(saved.id), 0, log(), null);
   assert.equal(await twin(taro), undefined);
-  assert.equal(await ownBookings.find("t1", saved.id, taro), null);
 });
 
 test("前に予約した名前と電話番号を、いちばん新しい予約から引ける。どの施設の予約でもよい", async () => {
@@ -359,8 +376,14 @@ test("会員がアドレスを変えると、お客さんの行も新しいア�
   assert.equal(await db.ownBookings.ahead("t2", changed, NOW), 1);
   assert.equal(typeof (await reserve(db, changed, 12)), "object", "変えた後も、同じ行に予約できる");
   assert.equal(await db.ownBookings.ahead("t1", changed, NOW), 2);
-  const next = db.addUser("u3", "old@example.jp");
-  for (const tenantId of ["t1", "t2"]) assert.equal(await db.ownBookings.ahead(tenantId, next, NOW), 0);
+  assert.deepEqual(listed(await db.ownBookings.upcoming(changed, NOW)), [
+    "t1 12-25T10 booked",
+    "t1 12-25T12 booked",
+    "t2 12-25T19 booked",
+  ]);
+  // 前のアドレスで会員になっても、登録なしで確かめても、見えない
+  for (const next of [{ userId: null, email: "old@example.jp" }, db.addUser("u3", "old@example.jp")])
+    assert.deepEqual([await db.ownBookings.upcoming(next, NOW), await db.ownBookings.past(next, NOW)], [[], []]);
 });
 
 test("変えた先のアドレスで入っていた予約は、会員の行にまとめる。ほかの施設とほかの人の行は、そのまま", async () => {
@@ -381,47 +404,9 @@ test("変えた先のアドレスで入っていた予約は、会員の行に�
     ["t1", null, null, "別の人", "09000000009"],
   ]);
   const taro = { userId: "u1", email: "new@example.jp" };
-  assert.equal((await db.ownBookings.find("t1", entered, taro))?.id, entered);
+  assert.equal((await db.ownBookings.find(entered, taro))?.id, entered);
   assert.equal(await db.ownBookings.ahead("t1", taro, NOW), 2);
   assert.equal(await db.ownBookings.ahead("t2", taro, NOW), 1);
-});
-
-test("退会した会員のアドレスを、後で別の人が使っても、前の予約と連絡先は見えない。施設には、予約の記録が残る", async () => {
-  const db = facilityDb();
-  const { ownBookings, rows } = db;
-  const taro = db.addUser("u1", "taro@example.jp");
-  await reserve(db, taro, 10);
-  // t2 では、登録なしで予約して、まだ会員と結んでいない
-  await reserve(db, { userId: null, email: "taro@example.jp" }, 10, { tenantId: "t2", courtId: "Z" });
-  await reserve(db, db.addUser("u2", "jiro@example.jp"), 11);
-  const before = rows("booking", "id", "customerId", "price", "code");
-  db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
-  assert.deepEqual(customers(db), [
-    ["t1", null, null, TARO.name, TARO.phone],
-    ["t2", null, null, TARO.name, TARO.phone],
-    ["t1", "u2", "jiro@example.jp", TARO.name, TARO.phone],
-  ]);
-  assert.deepEqual(rows("booking", "id", "customerId", "price", "code"), before);
-  for (const again of [{ userId: null, email: "taro@example.jp" }, db.addUser("u3", "taro@example.jp")]) {
-    for (const tenantId of ["t1", "t2"]) assert.equal(await ownBookings.ahead(tenantId, again, NOW), 0);
-    assert.equal(await ownBookings.contact(again), null);
-  }
-  // 退会した人が電話で予約し、スタッフが別の人のアドレスを入れてしまっても、その人には、名前と電話番号を出さない
-  await enter(db, 12, HANAKO.email);
-  assert.equal(await ownBookings.contact(HANAKO), null);
-});
-
-test("確かめていないアドレスの会員が退会しても、同じアドレスのほかの行は、そのままにする", async () => {
-  const db = facilityDb();
-  db.addUser("u1", "taro@example.jp");
-  db.db.exec('UPDATE "user" SET "emailVerified" = 0');
-  await reserve(db, { userId: "u1", email: null }, 10);
-  await enter(db, 11, "taro@example.jp");
-  db.db.exec('DELETE FROM "user"');
-  assert.deepEqual(customers(db), [
-    ["t1", null, null, TARO.name, TARO.phone],
-    ["t1", null, "taro@example.jp", TARO.name, TARO.phone],
-  ]);
 });
 
 test("確かめていないアドレスから変えたときは、前のアドレスの行を、その会員のものにしない", async () => {
@@ -431,4 +416,126 @@ test("確かめていないアドレスから変えたときは、前のアド�
   await enter(db, 10, "old@example.jp");
   db.db.prepare('UPDATE "user" SET "email" = ?, "emailVerified" = 1').run("new@example.jp");
   assert.deepEqual(customers(db), [["t1", null, "old@example.jp", TARO.name, TARO.phone]]);
+});
+
+/** 本人の予約の、施設・始まる時・状態 */
+const listed = (found: Awaited<ReturnType<Db["ownBookings"]["upcoming"]>>) =>
+  found.map((b) => `${b.facility} ${new Date(b.startAt.getTime() + 9 * 36e5).toISOString().slice(5, 13)} ${b.status}`);
+
+test("これからの予約は、どの施設のものも近い順に引ける。終わった・来なかった・取り消した予約は、新しい順に引ける", async () => {
+  const db = facilityDb();
+  const { bookings, ownBookings } = db;
+  const taro = db.addUser("u1", "taro@example.jp");
+  const saved = async (...v: Parameters<typeof reserve> extends [Db, Booker, ...infer Rest] ? Rest : never) => {
+    const booked = await reserve(db, taro, ...v);
+    return typeof booked === "object" ? booked.id : assert.fail(booked);
+  };
+  const visited = async (id: string, status: "arrived" | "noShow") =>
+    bookings.visit("t1", booked(id), { status, cancelFee: null, detail: "" }, log().actor, NOW);
+  const canceled = await saved(20);
+  const missed = await saved(10, { date: "2026-12-22" });
+  await saved(12, { date: "2026-12-20" });
+  const arrived = await saved(14, { date: "2026-12-23" });
+  await saved(9, { tenantId: "t2", courtId: "Z", date: "2026-12-24" });
+  await enter(db, 11, "taro@example.jp");
+  await reserve(db, db.addUser("u2", "jiro@example.jp"), 12);
+  await bookings.cancel("t1", booked(canceled), 8000, log(), null);
+  await visited(missed, "noShow");
+  await visited(arrived, "arrived");
+  // いまは 14 時 30 分。14〜15 時の予約は、使っている最中
+  assert.deepEqual(listed(await ownBookings.upcoming(taro, NOW)), [
+    "t1 12-23T14 arrived",
+    "t2 12-24T09 booked",
+    "t1 12-25T11 booked",
+  ]);
+  const past = await ownBookings.past(taro, NOW);
+  assert.deepEqual(listed(past), ["t1 12-25T20 canceled", "t1 12-22T10 noShow", "t1 12-20T12 booked"]);
+  assert.deepEqual([past[0]?.id, past[0]?.cancelFee], [canceled, 8000]);
+  // 終わる時刻になったら、これまでの予約に移る
+  const end = span(0, h(15), "2026-12-23").endAt;
+  assert.equal((await ownBookings.upcoming(taro, new Date(end.getTime() - 1))).length, 3);
+  assert.equal((await ownBookings.upcoming(taro, end)).length, 2);
+  assert.equal((await ownBookings.past(taro, end)).length, 4);
+  const jiro = { userId: "u2", email: "jiro@example.jp" };
+  assert.deepEqual(listed(await ownBookings.upcoming(jiro, NOW)), ["t1 12-25T12 booked"]);
+  assert.deepEqual(await ownBookings.past(jiro, NOW), []);
+});
+
+test("前に予約した施設は、新しく予約した順に 3 つまで引ける。公開していない施設と、停止中の施設は出さない", async () => {
+  const db = facilityDb();
+  const taro = db.addUser("u1", "taro@example.jp");
+  for (const id of ["t3", "t4", "t5"]) {
+    db.db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('${id}', '${id}', '${id}', '')`);
+    db.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('${id}', '${id}', 'A', 1)`);
+  }
+  db.db.exec(`UPDATE "facility" SET "slug" = 'f-' || "tenantId", "publishedAt" = 'd'`);
+  const at = (minute: number) => new Date(NOW.getTime() + minute * 60_000);
+  const visit = (tenantId: string, courtId: string, minute: number, start = 10) =>
+    reserve(db, taro, start, { tenantId, courtId, now: at(minute) });
+  const names = async () => (await db.ownBookings.facilities(taro)).map(({ name, slug }) => `${name} ${slug}`);
+  assert.deepEqual(await names(), []);
+  await visit("t1", "A", 1);
+  await visit("t2", "Z", 2);
+  await visit("t3", "t3", 3);
+  await visit("t4", "t4", 4);
+  await reserve(db, db.addUser("u2", "jiro@example.jp"), 10, { tenantId: "t5", courtId: "t5", now: at(9) });
+  assert.deepEqual(await names(), ["t4 f-t4", "t3 f-t3", "t2 f-t2"]);
+  // 前の施設をもう一度予約すると、先頭になる。2 回予約しても 1 つだけ出す
+  await visit("t1", "A", 5, 12);
+  assert.deepEqual(await names(), ["t1 f-t1", "t4 f-t4", "t3 f-t3"]);
+  db.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 't4'`);
+  db.db.exec(`UPDATE "tenant" SET "disabledAt" = 'd' WHERE "id" = 't3'`);
+  assert.deepEqual(await names(), ["t1 f-t1", "t2 f-t2"]);
+  // 予約そのものは、施設が公開をやめても、停止中でも見える。施設のページへのリンクは出さない
+  const upcoming = await db.ownBookings.upcoming(taro, NOW);
+  assert.deepEqual(upcoming.map(({ facility, slug }) => `${facility} ${slug}`).sort(), [
+    "t1 f-t1",
+    "t1 f-t1",
+    "t2 f-t2",
+    "t3 null",
+    "t4 null",
+  ]);
+});
+
+test("退会すると、どの施設のお客さんの行からも、名前・連絡先・会員の番号が消え、予約の記録だけが残る", async () => {
+  const db = facilityDb();
+  const { ownBookings, rows } = db;
+  const taro = db.addUser("u1", "taro@example.jp");
+  const jiro = db.addUser("u2", "jiro@example.jp");
+  await reserve(db, taro, 10);
+  await reserve(db, jiro, 11);
+  // t2 では、スタッフが同じアドレスで入れただけで、まだ会員と結んでいない
+  const inT2 = { ...booking({ courtId: "Z" }), customer: { ...TARO, email: "taro@example.jp" } };
+  await db.bookings.add("t2", inT2, log(), noMail, NOW);
+  const before = [rows("booking", "id", "customerId", "price", "code"), rows("courtUse", "bookingId")];
+  db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  assert.deepEqual(customers(db), [
+    ["t1", null, null, "", ""],
+    ["t1", "u2", "jiro@example.jp", TARO.name, TARO.phone],
+    ["t2", null, null, "", ""],
+  ]);
+  assert.deepEqual([rows("booking", "id", "customerId", "price", "code"), rows("courtUse", "bookingId")], before);
+  // 同じアドレスで登録し直しても、登録なしで確かめても、前の予約は戻らない
+  for (const again of [db.addUser("u3", "taro@example.jp"), { userId: null, email: "taro@example.jp" }]) {
+    assert.deepEqual([await ownBookings.upcoming(again, NOW), await ownBookings.past(again, NOW)], [[], []]);
+    assert.equal(await ownBookings.contact(again), null);
+  }
+  // 名前の無い行を、後から来た人の行にしない
+  await enter(db, 12, null);
+  assert.equal(customers(db).length, 4);
+  assert.equal(typeof (await reserve(db, { userId: "u3", email: "taro@example.jp" }, 13)), "object");
+  assert.equal((await ownBookings.upcoming({ userId: "u3", email: "taro@example.jp" }, NOW)).length, 1);
+});
+
+test("確かめていないアドレスの会員が退会しても、同じアドレスのほかの行は消さない", async () => {
+  const db = facilityDb();
+  db.addUser("u1", "taro@example.jp");
+  db.db.exec('UPDATE "user" SET "emailVerified" = 0');
+  await reserve(db, { userId: "u1", email: null }, 10);
+  await enter(db, 11, "taro@example.jp");
+  db.db.exec('DELETE FROM "user"');
+  assert.deepEqual(customers(db), [
+    ["t1", null, null, "", ""],
+    ["t1", null, "taro@example.jp", TARO.name, TARO.phone],
+  ]);
 });

@@ -7,6 +7,9 @@ export const SEARCH_CSS = `
 .find{max-width:var(--read);margin-bottom:var(--s5)}
 .find div{display:flex;gap:var(--s2);margin-top:var(--s1)}
 .find .btn{flex:none;width:auto}
+.find:has(+.visited){margin-bottom:var(--s2)}
+.visited{margin-bottom:var(--s5)}
+.visited .hint{margin:0 0 var(--s1)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--s3);margin:var(--s3) 0;padding:0;list-style:none}
 .cards>li{min-width:0;padding:var(--s3) var(--s4);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);overflow-wrap:anywhere}
 .cards>li>a{display:block;text-decoration:none}

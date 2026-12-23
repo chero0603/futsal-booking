@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
 import { type App, startApp } from "./app.ts";
+import { addTenant } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
@@ -309,7 +310,11 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
   await fails({ email: TARO }, "SIGNUP_EMAIL_TAKEN", "Email already registered");
   assert.equal(rows(app, "user", "id").length, 1);
 
-  // 会員を作った後に、同じアカウントを先に付けられた
+  // 会員を作った後に、同じアカウントを先に付けられた。登録なしで予約していた、本人のお客さんの行は、退会ではないので残す
+  addTenant(app, "t1", "うみ");
+  app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "createdAt")
+    VALUES ('c1', 't1', 'hanako@example.jp', '山田 花子', '09011112222', '')`);
+  const guest = rows(app, "customer", "userId", "email", "name", "phone");
   app.hook.before = (sql) => {
     if (!/^insert into "account"/i.test(sql)) return;
     app.hook.before = () => {};
@@ -317,6 +322,7 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
   };
   await fails({ account: { ...account, accountId: "U-2" } }, "SIGNUP_ACCOUNT_TAKEN", "Account already registered");
   assert.equal(rows(app, "user", "id").length, 1, "ログイン方法の無い会員を残さない");
+  assert.deepEqual(rows(app, "customer", "userId", "email", "name", "phone"), guest);
 
   // ほかの理由の失敗は、そのまま伝える
   for (const table of ["user", "account"]) {

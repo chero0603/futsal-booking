@@ -1,13 +1,12 @@
 // お客さんが、ネットでコートを予約する画面（HTML）。文と金額は routes.ts が決める
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { bookedHead, facilityContact } from "../../http/views/booking.ts";
 import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
 /** 予約の内容。place は施設とコート */
 type Booked = { day: string; hours: string; place: string; price: string; fees: string };
-const bookedHead = ({ day, hours, place }: Booked) => html`<h2>${day} <span class="keep">${hours}</span></h2>
-<p>${place}</p>`;
 const priceRows = ({ price, fees }: Booked) => html`<dt>料金</dt><dd><strong>${price}</strong></dd>
 <dt>支払い</dt><dd>当日、施設で支払う</dd>
 <dt>キャンセル料</dt><dd>${fees}</dd>`;
@@ -68,6 +67,8 @@ export const bookedBody = (
     isGuest: boolean;
     phone: string;
     tel: string;
+    /** 予約の一覧 */
+    list: string;
     back: string;
   },
 ): Html => html`
@@ -76,6 +77,7 @@ ${alert(v.again ? "先に確定した予約です。後から入れた内容は�
 <section>${bookedHead(v)}
 <dl><dt>受付番号</dt><dd class="big">${v.code}</dd>
 ${priceRows(v)}</dl></section>
-<p>${v.mailed ? "確認のメールを送りました。" : ""}変更と取り消しは、施設（電話 <a class="keep" href="tel:${v.tel}">${v.phone}</a>）へご連絡ください。</p>
-<a class="btn" href="${v.back}">スケジュールに戻る</a>
+<p>${v.mailed ? "確認のメールを送りました。" : ""}開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
+<div class="stack"><a class="btn" href="${v.list}">予約の一覧を見る</a>
+<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a></div>
 ${v.isGuest ? joinForm : ""}`;

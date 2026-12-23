@@ -2,7 +2,7 @@
 // 休業は closures.ts
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
-import { codeText, isActive } from "../../domain/booking.ts";
+import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { feeAt } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
@@ -66,19 +66,19 @@ function closedOf(o: OpenedFacility, booking: Booking) {
 }
 
 function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
-  const { id, startAt, name, teamName, showName, email, price, memo, status } = booking;
+  const { id, startAt, name, phone, teamName, showName, email, price, memo, status } = booking;
   const date = dateOf(startAt);
   const { percent, fee } = feeAt(booking, new Date());
   const path = `/bookings/${id}`;
   const panel = bookingPanel({
-    name,
+    name: customerText(name, " 様"),
     close: linkTo(c, o, "/schedule", { date }, date),
     notice: noticeOf(c),
     facts: [
       { label: "日時", value: periodText(booking) },
       { label: "コート", value: courtName(o, booking.courtId) },
       ...(teamName ? [{ label: "チーム名", value: teamName }] : []),
-      { label: "電話番号", value: booking.phone, tel: true },
+      ...(phone ? [{ label: "電話番号", value: phone, tel: true }] : []),
       ...(email ? [{ label: "メールアドレス", value: email }] : []),
       { label: "料金", value: `${yen(price)}（${kindName(o, booking.kind)}）` },
       { label: "受付番号", value: codeText(booking.code) },
@@ -121,7 +121,7 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
 
   const { fee, regular } = chosen;
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
-  const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, fee) : null;
+  const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "facility" }) : null;
   const detail = `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`;
   const { bookings } = c.var.store;
   if (await bookings.cancel(o.tenant.id, booking, fee, { actor: actor(c, o), detail }, mail)) {

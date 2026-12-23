@@ -41,6 +41,9 @@ export async function book(tab: Tab, over: Record<string, string> = {}, url = BO
   assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
   return location ?? "";
 }
+/** 確かめる画面で見せた内容（確定するときに、一緒に送る） */
+export const termsOf = (html: string) =>
+  /name="terms" value="([^"]*)"/.exec(html)?.[1] ?? assert.fail("確かめる画面でない");
 /** 予約の内容の、見出しと値 */
 export const facts = (html: string) =>
   [...html.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)].map(

@@ -18,6 +18,9 @@ export const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(8)
 /** 受付番号を、読み上げやすく 4 桁ずつに分ける */
 export const codeText = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
 
+/** スタッフの画面に出す、お客さんの名前。会員が退会すると名前を消すので、空ならそのことを書く。honorific は、名前に付ける敬称 */
+export const customerText = (name: string, honorific = "") => (name ? `${name}${honorific}` : "退会したお客さん");
+
 /** 予約のうち、スタッフが直せる所。court と kind は、画面に出す名前 */
 export type BookingContent = Period & { court: string; kind: string; price: number; teamName: string; memo: string };
 
@@ -152,4 +155,24 @@ export function checkBooking(
   const cancel = feeAt({ price, fees, startAt: timeOf(day.date, span.start) }, day.now);
   const terms = [yen(price), `いま取り消すと ${yen(cancel.fee)}`, ...sortFees(fees).map(feeText)].join("、");
   return { result: terms === shown ? "ok" : "changed", price, cancel, terms } as const;
+}
+
+/** 本人が、now に取り消せる予約か。開始の時刻まで取り消せる */
+export const canCancel = ({ status, startAt }: { status: BookingStatus; startAt: Date }, now: Date) =>
+  isActive(status) && now < startAt;
+
+/**
+ * 本人が、予約を now に取り消すとき。done は取り消し済み、closed はもう取り消せない。terms は、確かめる画面で見せる日時・コート・
+ * 規定のキャンセル料を 1 つの文にしたもの。見せたもの（shown）と違えば changed で、見せ直してから確定してもらう
+ */
+export function checkCancel(
+  booking: Period & { court: string; price: number; fees: CancelFee[]; status: BookingStatus },
+  now: Date,
+  shown?: string,
+) {
+  if (booking.status === "canceled") return { result: "done" } as const;
+  if (!canCancel(booking, now)) return { result: "closed" } as const;
+  const charge = feeAt(booking, now);
+  const terms = `${placeText(booking.court, booking)} ${yen(charge.fee)}`;
+  return { result: terms === shown ? "ok" : "changed", charge, terms } as const;
 }

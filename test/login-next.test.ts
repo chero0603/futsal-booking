@@ -1,5 +1,6 @@
-// 予約の途中でログインか会員登録をした後に、選んだ枠の画面へ戻るところ（src/http/session.ts の nextOf・withNext）。
-// どの方法でも戻れて、予約の画面のほかへは送らないことを確かめる。予約の画面は test/booking-screens.test.ts
+// 予約の途中か、予約の一覧を開くときに、ログインか会員登録をした後で、その画面へ戻るところ（src/http/session.ts の nextOf・withNext）。
+// どの方法でも戻れて、ほかの画面へは送らないことを確かめる。予約の画面は test/booking-screens.test.ts、一覧は
+// test/reservation-screens.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
@@ -35,10 +36,9 @@ test("予約の途中なら、ログイン画面は「予約する方の確認�
   assert.doesNotMatch(page.text, /会員登録になります/);
   assert.deepEqual(actions(page), [`/login/email?${NEXT}`, `/login/line?${NEXT}`, `/login/google?${NEXT}`]);
   assert.ok(page.text.includes(`data-passkey="login" data-next="${BOOK.replaceAll("&", "&amp;")}"`), "顔・指紋");
-  // ログイン中なら、そのまま枠へ。予約した後の画面（1 時間たって開き直した、会員でない人が通る）へも戻れる
+  // ログイン中なら、そのまま枠へ
   const { tab: member } = await signedIn(t);
-  for (const next of [BOOK, "/f/umi/booked/0c4e035b-2c54"])
-    assert.equal((await member.get(`/login?${new URLSearchParams({ next })}`)).location, next);
+  assert.equal((await member.get(`/login?${NEXT}`)).location, BOOK);
 });
 
 test("メールのコードでログインすると、選んだ枠へ戻る。コードを直しても、送り直しても、忘れない", async (t) => {
@@ -142,6 +142,31 @@ test("会員登録をやめても、登録済みと分かっても、ログイ�
   assert.deepEqual(actions(await late.get(taken))[0], `/login/email?${NEXT}`);
 });
 
+test("予約の一覧を開くときは、ログイン画面が「予約した方の確認」になり、どの方法でも、一覧へ進む", async (t) => {
+  const LIST = "/reservations";
+  const next = `next=${encodeURIComponent(LIST)}`;
+  const { app, tab: member } = await signedIn(t);
+  assert.equal((await member.get(`/login?${next}`)).location, LIST);
+  const tab = app.browser();
+  assert.equal((await tab.get(LIST)).location, `/login?${next}`);
+  const page = await tab.get(`/login?${next}`);
+  assert.deepEqual([screen(page).title, screen(page).heading], ["予約した方の確認", "予約した方の確認"]);
+  assert.match(
+    page.text,
+    /<p>会員でない方も、予約したときのメールアドレスだけで、予約の一覧を開けます。会員登録は要りません。<\/p>/,
+  );
+  assert.match(page.text, /会員の方は、次の方法でも/);
+  assert.deepEqual(actions(page), [`/login/email?${next}`, `/login/line?${next}`, `/login/google?${next}`]);
+  assert.ok(page.text.includes(`data-passkey="login" data-next="${LIST}"`), "顔・指紋");
+  await tab.post(`/login/email?${next}`, { email: TARO });
+  assert.equal((await tab.post(`/login/email/verify?${next}`, { otp: lastCode(app) })).location, LIST);
+  addAccount(app, "line");
+  answerAs(t, { sub: "line-1", name: "x" });
+  const line = app.browser();
+  const started = await line.post(`/login/line?${next}`);
+  assert.equal((await comeBack(line, "line", started.location)).location, LIST);
+});
+
 test("予約の途中でなければ、登録の途中の情報に戻り先を残さず、マイページへ進む", async (t) => {
   const app = startApp(t);
   const tab = await signingUp(t, app);
@@ -151,7 +176,7 @@ test("予約の途中でなければ、登録の途中の情報に戻り先を�
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage?done=registered");
 });
 
-test("予約の画面のほかは、戻り先として受け付けない", async (t) => {
+test("予約の画面と予約の一覧のほかは、戻り先として受け付けない", async (t) => {
   const { tab: member } = await signedIn(t);
   const app = startApp(t);
   addMember(app);
@@ -165,12 +190,13 @@ test("予約の画面のほかは、戻り先として受け付けない", async
     "/f/umi/book",
     "/f/umi/book?a=1#x",
     "/f/umi?a=1",
-    "/f/umi/booked/",
-    "/f/umi/booked/a?b=1",
-    "/f/umi/booked/../a",
+    "/f/umi/booked/a",
     "/f/../admin/book?a=1",
     "/f/UMI/book?a=1",
     "/x/f/umi/book?a=1",
+    "/reservations/x/cancel",
+    "/reservations?view=past",
+    "//evil.example/reservations",
     "/mypage",
     "",
   ]) {

@@ -5,8 +5,8 @@ create table "customer" (
   "tenantId" text not null references "tenant" ("id") on delete cascade,
   "userId" text references "user" ("id") on delete set null, -- ネットで予約した会員。同じ施設では、1 人に 1 行
   "email" text, -- 同じ施設では、1 つのアドレスに 1 行。聞いていなければ null
-  "name" text not null,
-  "phone" text not null, -- ハイフンなしの数字
+  "name" text not null, -- 退会した会員なら ''
+  "phone" text not null, -- ハイフンなしの数字。退会した会員なら ''
   "byStaff" integer not null default 0 check ("byStaff" in (0, 1)), -- いまの名前と電話番号を、スタッフが聞いて入れたか
   "bySelf" integer not null default 0 check ("bySelf" in (0, 1)), -- いまの名前と電話番号を、本人がネットで入れたか（どちらも同じものを入れれば、両方 1）
   "createdAt" text not null,
@@ -43,13 +43,12 @@ create table "booking" (
 create index "booking_customer" on "booking" ("tenantId", "customerId");
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
 
--- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、アドレスを消す。残すと、その
--- アドレスを後で使う別の人のものになり、前の予約と連絡先が見えてしまう。後からスタッフが、この行に別のアドレスを入れても、その
--- アドレスの人が自分で入れた名前と電話番号とはみなさない（"bySelf"）。登録の途中で作り損ねた会員を消すときは、先に
--- 「確かめていない」に戻して、ここで消えないようにする（src/infra/signup-completion.ts）
+-- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
+-- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に
+-- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
-  update "customer" set "userId" = null, "email" = null, "bySelf" = 0
+  update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = ''
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;
 

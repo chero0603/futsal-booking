@@ -1,6 +1,6 @@
 // 「今日」の画面（docs/booking.md「受付」）。その日の予約を時刻の順に並べ、来た人を受け付ける
 import { Hono } from "hono";
-import { codeText } from "../../domain/booking.ts";
+import { codeText, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { fullDate, periodParts } from "../../domain/schedule.ts";
@@ -43,7 +43,7 @@ const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
     id,
     hours: periodParts(booking).hours,
     court: courtName(o, courtId),
-    name,
+    name: customerText(name),
     href: top,
     teamName,
     price: yen(price),

@@ -18,6 +18,7 @@ import {
 import { readRoughPoint } from "../../domain/place.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { cookieOptions } from "../../http/cookies.ts";
+import { visitorOf } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { cardsFor, type Facility, type When, whenOf } from "./open-times.ts";
@@ -71,12 +72,21 @@ async function preview(c: C, when: When, area: Prefecture | City, facilities: Fa
   };
 }
 
+/** 会員が前に予約した施設へのリンク */
+async function visitedOf(c: C, when: When) {
+  const who = await visitorOf(c);
+  if (!who?.userId) return [];
+  const visited = await c.var.store.ownBookings.facilities(who);
+  return visited.map(({ name, slug }) => ({ label: name, href: when.table(`/f/${slug}`) }));
+}
+
 search.get("/", async (c) => {
   const when = whenOf(c);
   const facilities = await c.var.store.facilities.listPublic();
   const first = firstArea(c);
   const body = homeBody({
     when: when.view,
+    visited: await visitedOf(c, when),
     first: first && { ...(await preview(c, when, first.area, facilities)), reason: first.reason },
     prefectures: counted(when, PREFECTURES, facilities),
   });

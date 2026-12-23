@@ -22,6 +22,7 @@ import { mypage } from "./features/mypage/routes.ts";
 import { passkeys } from "./features/passkeys/routes.ts";
 import { reauth } from "./features/reauth/routes.ts";
 import { rates } from "./features/rates/routes.ts";
+import { reservations } from "./features/reservations/routes.ts";
 import { search } from "./features/search/routes.ts";
 import { settings } from "./features/settings/routes.ts";
 import { signup } from "./features/signup/routes.ts";
@@ -131,6 +132,7 @@ for (const feature of [
   icons,
   facility,
   booking,
+  reservations,
   admin,
   staff,
   settings,

@@ -6,9 +6,12 @@ import {
   BOOKING_STATUSES,
   type BookingContent,
   type BookingDay,
+  canCancel,
   changeText,
   checkBooking,
+  checkCancel,
   codeText,
+  customerText,
   isActive,
   isOpen,
   longestCourt,
@@ -36,6 +39,11 @@ test("受付番号は、読み上げやすく 4 桁ずつに分けて出す", ()
 test("予約の状態は、受付の前・受付済み・来なかった・取り消した。直すことと取り消すことができるのは、はじめの 2 つ", () => {
   assert.deepEqual(BOOKING_STATUSES, ["booked", "arrived", "noShow", "canceled"]);
   assert.deepEqual(BOOKING_STATUSES.filter(isActive), ["booked", "arrived"]);
+});
+
+test("お客さんの名前は、敬称を付けて出す。退会して名前の無い人は、退会したと分かるように書く", () => {
+  assert.deepEqual([customerText("山田 太郎"), customerText("山田 太郎", " 様")], ["山田 太郎", "山田 太郎 様"]);
+  assert.deepEqual([customerText(""), customerText("", " 様")], ["退会したお客さん", "退会したお客さん"]);
 });
 
 test("予約を直した記録には、変わった所だけを、前と後で書く。チーム名とメモは、変えたことだけを書く", () => {
@@ -344,4 +352,53 @@ test("1 回の予約は 1 コートで、1 人が持てる先の予約は、1 �
   // つなげて貸すコートも 1 コートと数える。枠のほかのコートは選べるだけで、料金は選んだコートの分だけ
   const courts = [court("AB", { parts: ["A", "B"] }), court("A"), court("B")];
   assert.deepEqual(check({ shown: TERMS, ahead: 9 }, { courts }), { result: "ok", ...OFFER });
+});
+
+/** A コートの、金曜の 19〜21 時の予約。3 日前から 50%、開始の 3 時間前から 100% のキャンセル料がかかる */
+const BOOKED = {
+  court: "Aコート",
+  startAt: at(FRIDAY, h(19)),
+  endAt: at(FRIDAY, h(21)),
+  price: 16000,
+  fees: [
+    { unit: "day", before: 3, percent: 50 },
+    { unit: "hour", before: 3, percent: 100 },
+  ] satisfies CancelFee[],
+  status: "booked" as const,
+};
+
+test("本人は、開始の時刻まで取り消せる。受付済みでも同じ。来なかった予約と、取り消した予約は、取り消せない", () => {
+  const before = new Date(BOOKED.startAt.getTime() - 1);
+  for (const status of BOOKING_STATUSES) {
+    const isActive = status === "booked" || status === "arrived";
+    assert.equal(canCancel({ ...BOOKED, status }, before), isActive, status);
+    assert.equal(canCancel({ ...BOOKED, status }, BOOKED.startAt), false, status);
+  }
+});
+
+test("取り消す前に、その時点のキャンセル料を見せる。見せた後に、段か予約の内容が変わったら、確定せずに見せ直す", () => {
+  const early = at("2026-12-21", h(23, 59));
+  const free = "Aコート 2026-12-25 19:00〜21:00 0円";
+  assert.deepEqual(checkCancel(BOOKED, early), {
+    result: "changed",
+    charge: { percent: 0, fee: 0 },
+    terms: free,
+  });
+  assert.deepEqual(checkCancel(BOOKED, early, free).result, "ok");
+  const half = { charge: { percent: 50, fee: 8000 }, terms: "Aコート 2026-12-25 19:00〜21:00 8,000円" };
+  const later = at("2026-12-22", 0);
+  assert.deepEqual(checkCancel(BOOKED, later, free), { result: "changed", ...half });
+  assert.deepEqual(checkCancel(BOOKED, later, half.terms), { result: "ok", ...half });
+  // スタッフが、別の日かコートに動かした
+  assert.equal(checkCancel({ ...BOOKED, court: "Bコート" }, early, free).result, "changed");
+  const moved = { ...BOOKED, startAt: at("2026-12-26", h(19)), endAt: at("2026-12-26", h(21)) };
+  assert.equal(checkCancel(moved, early, free).result, "changed");
+});
+
+test("取り消した予約と、開始の時刻を過ぎた予約では、キャンセル料を出さない", () => {
+  const now = at(TODAY, h(10));
+  assert.deepEqual(checkCancel({ ...BOOKED, status: "canceled" }, now), { result: "done" });
+  assert.deepEqual(checkCancel({ ...BOOKED, status: "canceled" }, BOOKED.endAt), { result: "done" });
+  assert.deepEqual(checkCancel({ ...BOOKED, status: "noShow" }, now), { result: "closed" });
+  assert.deepEqual(checkCancel(BOOKED, BOOKED.startAt), { result: "closed" });
 });

@@ -9,7 +9,7 @@ import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { maskEmail } from "../../domain/email.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
 import { periodParts, placeText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import {
   bookPath,
@@ -17,6 +17,7 @@ import {
   type Facility,
   onFacility,
   phoneLink,
+  RESERVATIONS_LOGIN,
   type Slot,
   slotQuery,
   type Visitor,
@@ -26,7 +27,7 @@ import {
 import type { FieldError } from "../../http/fields.ts";
 import { type Checked, checked, checkForm, customerName, customerPhone, teamName } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
-import { withNext } from "../../http/session.ts";
+import { RESERVATIONS, withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
 import { bookBody, bookedBody } from "./views.ts";
 
@@ -180,7 +181,7 @@ booking.post(
         memo: "",
         times: [{ ...time, detail: placeText(court.name, time) }],
       },
-      { actor: userId === null ? actorOf(c, "guest", "") : actorOf(c, "member", userId) },
+      { actor: visitorActor(c, userId) },
       ([code = ""]) => (email ? bookedMail(c.env.config, { ...place, to: email }, [{ ...time, code }], fees) : null),
     );
     // 確かめた後に、ほかの人が先に入れたか、自分の別の予約で上限に達した
@@ -196,10 +197,12 @@ booking.get(
   "/f/:slug/booked/:id",
   onFacility(async (c, facility) => {
     const who = await visitorOf(c);
-    if (!who) return c.redirect(withNext("/login", c.req.path));
+    if (!who) return c.redirect(RESERVATIONS_LOGIN);
     const isGuest = who.userId === null;
-    const booked = await c.var.store.ownBookings.find(facility.tenantId, c.req.param("id") ?? "", who);
-    if (!booked) return c.notFound();
+    const booked = await c.var.store.ownBookings.find(c.req.param("id") ?? "", who);
+    if (booked?.tenantId !== facility.tenantId) return c.notFound();
+    // 取り消した後に、戻って開いたとき
+    if (booked.status === "canceled") return c.redirect(RESERVATIONS);
     const body = bookedBody({
       ...periodParts(booked),
       place: `${facility.name}・${booked.court}`,
@@ -210,6 +213,7 @@ booking.get(
       mailed: who.email !== null,
       isGuest,
       ...phoneLink(facility),
+      list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),
     });
     return render(c, TITLE, body, { form: isGuest });

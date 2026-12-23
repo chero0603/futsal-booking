@@ -1,4 +1,4 @@
-// お客さんが見る施設の画面（features/facility・features/booking）で、いっしょに使うもの
+// お客さんが見る施設と予約の画面（features/facility・features/booking・features/reservations）で、いっしょに使うもの
 import { z } from "zod";
 import { DAY_END } from "../domain/court-rate.ts";
 import { dateOf } from "../domain/jst.ts";
@@ -6,7 +6,7 @@ import { phoneOf } from "../domain/member.ts";
 import { weekOf } from "../domain/schedule.ts";
 import type { C } from "./context.ts";
 import { dayId } from "./schedule.ts";
-import { getSession } from "./session.ts";
+import { getSession, RESERVATIONS, withNext } from "./session.ts";
 import { guestEmail } from "./signup.ts";
 
 type Found = NonNullable<Awaited<ReturnType<C["var"]["store"]["facilities"]["findPublic"]>>>;
@@ -23,7 +23,7 @@ export const onFacility =
   };
 
 /** 施設の電話番号と、電話をかけるリンクに使う数字 */
-export const phoneLink = ({ phone }: Facility) => ({ phone, tel: phone.replaceAll("-", "") });
+export const phoneLink = ({ phone }: Pick<Facility, "phone">) => ({ phone, tel: phone.replaceAll("-", "") });
 
 /**
  * 本人を確かめた人。ログイン中の会員か、メールアドレスを確かめた、会員でない人（userId は null）。email は、確かめたものだけ。
@@ -43,6 +43,16 @@ export async function visitorOf(c: C): Promise<Visitor | null> {
   const email = await guestEmail(c);
   return email ? { userId: null, email, name: "", phone: null } : null;
 }
+
+/** 本人を確かめていなければ、確かめた後に予約の一覧を開くログイン画面 */
+export const RESERVATIONS_LOGIN = withNext("/login", RESERVATIONS);
+/** 本人を確かめた人にだけ、run の画面を出す */
+export const onVisitor =
+  (run: (c: C, who: Visitor) => Response | Promise<Response>) =>
+  async (c: C): Promise<Response> => {
+    const who = await visitorOf(c);
+    return who ? run(c, who) : c.redirect(RESERVATIONS_LOGIN);
+  };
 
 /** スケジュール表で、date の入る週を開く URL。過ぎた日なら、今日の週にする */
 export function weekPath({ path }: Facility, date: string, query: Record<string, string> = {}) {

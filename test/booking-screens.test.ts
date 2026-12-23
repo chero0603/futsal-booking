@@ -7,7 +7,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import { addMember, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { beforeWrite, FRIDAY, h, names, plain } from "./ledger.ts";
-import { at, BOOK, book, enter, facts, FORM, LOGIN, taken, TERMS, umi } from "./reserve.ts";
+import { at, BOOK, book, enter, facts, FORM, LOGIN, taken, TERMS, termsOf, umi } from "./reserve.ts";
 
 const FULL = "先の予約は、1 つの施設で 10 件までです。どれかが終わるか、取り消すと、また予約できます。";
 
@@ -223,7 +223,7 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   ]);
   assert.match(
     plain(done.text),
-    /確認のメールを送りました。変更と取り消しは、施設（電話 03-0000-0000 ）へご連絡ください。/,
+    /確認のメールを送りました。開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
   );
   const mail = app.mails().at(-1);
   assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】予約を受け付けました"]);
@@ -322,7 +322,7 @@ test("確かめている間に料金かキャンセル料が変わったら、�
   assert.equal(facts(page.text)[0], "料金: 18,000円");
   assert.equal(screen(page).values["teamName"], "みなとFC");
   assert.deepEqual(rows(app, "booking"), []);
-  const terms = /name="terms" value="([^"]*)"/.exec(page.text)?.[1] ?? "";
+  const terms = termsOf(page.text);
   assert.equal(terms, TERMS.replace("16,000", "18,000").replace("8,000円、3日", "9,000円、3日"));
   // 入力の誤りと重なっても、変わったことを知らせる
   const wrong = await tab.post(BOOK, { ...FORM, phone: "" });
@@ -344,7 +344,7 @@ test("アドレスを確かめていない会員でも予約できる。同じ�
   await app.settle();
   const mails = app.mails().length;
   const done = await tab.get(await book(tab));
-  assert.match(plain(done.text), /100% 変更と取り消しは、施設（電話 /, "メールを送ったとは書かない");
+  assert.match(plain(done.text), /100% 開始の時刻まで、予約の一覧から取り消せます。/, "メールを送ったとは書かない");
   await app.settle();
   assert.equal(app.mails().length, mails);
   assert.deepEqual(rows(app, "customer", "userId", "email", "name"), [
@@ -499,7 +499,7 @@ test("予約の完了の画面を開けるのは、予約した本人だけ", as
   await signIn(app, other, "jiro@example.jp");
   assert.equal((await other.get(path)).status, 404);
   assert.equal((await tab.get(`${path}x`)).status, 404);
-  assert.equal((await guest.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
+  assert.equal((await guest.get(path)).location, "/login?next=%2Freservations");
   addTenant(app, "t2", "やま");
   app.db.exec(`UPDATE "facility" SET "slug" = 'yama', "publishedAt" = 'x' WHERE "tenantId" = 't2'`);
   assert.equal((await tab.get(path.replace("umi", "yama"))).status, 404, "ほかの施設の URL");

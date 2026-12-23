@@ -1,0 +1,73 @@
+// お客さんが、自分の予約を見て、取り消す画面（HTML）
+import { html } from "hono/html";
+import { bookedHead, facilityContact } from "../../http/views/booking.ts";
+import { alert, type Html } from "../../http/views/layout.ts";
+
+type Row = {
+  id: string;
+  day: string;
+  hours: string;
+  facility: string;
+  /** 施設のページ。公開していなければ null */
+  page: string | null;
+  court: string;
+  price: string;
+  code: string;
+  /** 受付済み・取り消し済みなど。無ければ null */
+  state: string | null;
+  /** 取り消す画面。もう取り消せなければ null */
+  cancel: string | null;
+};
+const row = (
+  b: Row,
+) => html`<li class="with-actions"><div><strong id="b-${b.id}">${b.day} <span class="keep">${b.hours}</span></strong><br>
+${b.page ? html`<a href="${b.page}">${b.facility}</a>` : b.facility}・${b.court}<br>
+<span class="sub">料金 ${b.price}　<span class="keep">受付番号 ${b.code}</span>${b.state ? html`<br>${b.state}` : ""}</span></div>
+${b.cancel ? html`<div class="actions"><a class="btn btn-small btn-danger-outline" href="${b.cancel}" aria-describedby="b-${b.id}">取り消す</a></div>` : ""}</li>`;
+
+/** tabs は、これからの予約と、これまでの予約。guest は、会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面 */
+export const listBody = (v: {
+  guest: { email: string; change: string } | null;
+  notice: string | null;
+  tabs: { href: string; label: string; current: boolean }[];
+  rows: Row[];
+  /** rows が無いときの文 */
+  none: string;
+}): Html => html`
+<h1>予約の一覧</h1>
+${v.guest ? html`<p class="hint">${v.guest.email} の予約です。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
+${alert(v.notice, "info")}
+<nav class="tabs" aria-label="いつの予約か">${v.tabs.map(
+  (tab) => html`<a href="${tab.href}"${tab.current ? html` aria-current="page"` : ""}>${tab.label}</a>`,
+)}</nav>
+<section>${v.rows.length ? html`<ul class="rows">${v.rows.map(row)}</ul>` : html`<p>${v.none}</p>`}</section>
+<a class="btn btn-plain" href="/">施設をさがす</a>`;
+
+/** 取り消す前に、キャンセル料を確かめる。もう取り消せなければ、施設の連絡先を出す */
+export const cancelBody = (v: {
+  day: string;
+  hours: string;
+  place: string;
+  code: string;
+  price: string;
+  notice: string | null;
+  /** charge は、いま取り消すときのキャンセル料（かからなければ null）、terms は、ここで見せた内容。取り消せなければ null */
+  cancel: { action: string; charge: string | null; terms: string } | null;
+  phone: string;
+  tel: string;
+  back: string;
+}): Html => html`
+<h1>予約を取り消す</h1>
+${alert(v.notice)}
+<section>${bookedHead(v)}
+<dl><dt>受付番号</dt><dd>${v.code}</dd>
+<dt>料金</dt><dd>${v.price}</dd>
+${v.cancel ? html`<dt>キャンセル料</dt><dd class="big">${v.cancel.charge ?? "かかりません"}</dd>` : ""}</dl>
+${
+  v.cancel
+    ? html`${v.cancel.charge ? html`<p>キャンセル料は、施設でお支払いください。</p>` : ""}
+<form method="post" action="${v.cancel.action}"><input type="hidden" name="terms" value="${v.cancel.terms}">
+<button type="submit" class="btn btn-danger">取り消しを確定する</button></form>`
+    : html`<p>開始の時刻を過ぎたので、この画面からは取り消せません。${facilityContact(v)}へご連絡ください。</p>`
+}</section>
+<a class="btn btn-plain" href="${v.back}">${v.cancel ? "やめる" : "予約の一覧に戻る"}</a>`;

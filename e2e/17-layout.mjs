@@ -56,6 +56,7 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
     { client: undefined, path: "/area/13", label: "さがす" },
     { client: undefined, path: "/login", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
+    { client: member, path: "/reservations", label: "予約の一覧" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
     { client: entering, path: "/staff/login/code", label: "ログイン" },
     { client: staff, path: "/staff/account", label: "アカウント" },
@@ -96,7 +97,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
     },
     {
       page: await pageAs(member),
-      paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add"],
+      paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add", "/reservations"],
       most: read,
     },
     {
