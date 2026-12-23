@@ -161,13 +161,17 @@ test("申し込みを取り消すときは、規定のキャンセル料か 0 �
 test("見ている間にキャンセル料が変わったら、取り消さずに、新しい金額を出す。アドレスの無い人には、メールのことを書かない", async (t) => {
   const { app, tab, taro, entry } = await withEntries(t);
   app.db.exec(`UPDATE "customer" SET "email" = NULL`);
+  // キャンセル料のかからないうちに開いた画面
+  t.mock.timers.setTime(timeOf("2026-12-21", 0).getTime());
+  const free = button(tab, (await tab.get(`${entry(taro)}/cancel`)).text, "取り消しを確定する");
+  t.mock.timers.setTime(NOW.getTime());
   const old = (await tab.get(`${entry(taro)}/cancel`)).text;
   assert.doesNotMatch(old, /メールで知らせます/);
   t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
   const send = (fee: string) => () => tab.post(`${entry(taro)}/cancel`, { fee });
   // 0 円を選んでいても、規定の金額が変わったら、もう一度確かめてもらう
   const pressed = ["規定どおりで取り消す", "0円で取り消す"].map((label) => button(tab, old, label));
-  for (const sent of [...pressed, send(""), send("x")]) {
+  for (const sent of [free, ...pressed, send(""), send("x")]) {
     const page = await sent();
     assert.equal(page.status, 400);
     assert.deepEqual(screen(page).notices, [CHANGED]);

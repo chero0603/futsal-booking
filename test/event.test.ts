@@ -150,4 +150,10 @@ test("イベントに使えないコートを、ふさがっている所と、�
   assert.deepEqual(check(h(19), h(21)), { ...none, taken: ["Aコート"], closed: ["Bコート"] });
   assert.deepEqual(check(h(18, 30), h(19, 30)), { ...none, taken: ["Cコート"] });
   assert.deepEqual(check(h(21), h(23)), { ...none, closed: ["Bコート", "Dコート"] });
+  const [day0, day24] = [0, h(24)];
+  assert.deepEqual(
+    check(day0, day24),
+    { ...none, taken: ["Aコート", "Cコート"], closed: ["Bコート", "Dコート"] },
+    "休業とちがって、1 日中でも、営業時間の中だけ",
+  );
 });

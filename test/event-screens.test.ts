@@ -220,7 +220,7 @@ test("予約・休業・ほかのイベントのある時間と、営業時間�
   assert.deepEqual(counts(app), before);
 });
 
-test("続けて 2 回送られても、イベントは 1 つ。日時・コート・種類・名前のどれかが違えば、別のイベントとして扱う", async (t) => {
+test("続けて 2 回送られても、イベントは 1 つ。どこかを直して送り直したものは、別のイベントとして扱い、先のものを見せない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab);
   assert.equal(await make(tab), path, "先に作ったものを見せる");
@@ -234,6 +234,13 @@ test("続けて 2 回送られても、イベントは 1 つ。日時・コー�
     { "court-A": "1" },
     { start: String(h(20)) },
     { end: String(h(20)) },
+    { about: "" },
+    { capacity: "14" },
+    { minimum: "" },
+    { closeHours: "1" },
+    { showName: "" },
+    { "price-general-visitor": "2,000" },
+    { "price-general-member": "1200" },
   ])
     assert.equal((await create(tab, over)).status, 400, JSON.stringify(over));
   const other = await make(tab, { "court-A": "1", "court-B": "" });

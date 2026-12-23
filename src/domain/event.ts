@@ -2,7 +2,7 @@
 import type { BookingDay } from "./booking.ts";
 import { clock, type CourtRate, DAY_END, type RateKind, yen } from "./court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "./jst.ts";
-import { canClose, LEDGER_DAYS, weeksFrom } from "./ledger.ts";
+import { canUse, LEDGER_DAYS, weeksFrom } from "./ledger.ts";
 import { fullDate, isTaken, TIMES } from "./schedule.ts";
 
 /** イベントの種類と、申し込みを数える単位 */
@@ -100,6 +100,6 @@ type Surface = BookingDay["courts"][number];
 /** surfaces（1 面のコート）のうち、その日の span にイベントを入れられないものの名前。closed は、営業時間の外 */
 export function unavailable(day: BookingDay, surfaces: Surface[], span: { start: number; end: number }) {
   const taken = surfaces.filter((court) => isTaken(court, day.date, day.uses, span));
-  const closed = surfaces.filter((court) => !taken.includes(court) && !canClose(day, court, span));
+  const closed = surfaces.filter((court) => !taken.includes(court) && !canUse(day, court, span));
   return { date: day.date, taken: taken.map(({ name }) => name), closed: closed.map(({ name }) => name) };
 }

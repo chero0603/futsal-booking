@@ -56,6 +56,16 @@ export function factsOf(event: Event, now: Date) {
   ];
 }
 
-/** 空きが出たことを、待っている全員に知らせる文。event は、空いた後のもの。もう申し込めないイベントなら null */
-export const openedNotice = (c: C, { name, phone }: { name: string; phone: string }, event: Event, now: Date) =>
-  isAccepting(event, now) ? openedMail(c.env.config, { facility: name, phone, event: event.name }, event) : null;
+/**
+ * 空きが出たことを、待っている全員に知らせる文。event は、空いた後のもの。もう申し込めない（受付が終わったか、施設が公開を
+ * やめている）なら null
+ */
+export const openedNotice = (
+  c: C,
+  { name, phone, isPublic }: { name: string; phone: string; isPublic: boolean },
+  event: Event,
+  now: Date,
+) =>
+  isPublic && isAccepting(event, now)
+    ? openedMail(c.env.config, { facility: name, phone, event: event.name }, event)
+    : null;

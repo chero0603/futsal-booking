@@ -47,14 +47,14 @@ export const dropsOn = (courts: (Court & { hidden: boolean })[], date: string, t
   }),
 });
 
-/** 1 面を、その時間に休業にできるか。この面を使うどれかのコートを借りられる時間か、空いている 1 日なら、できる */
+/** 1 面を、その時間に使えるか（空いていて、この面を使うどれかのコートを借りられる時間） */
+export const canUse = (day: BookingDay, surface: Court, span: Span) =>
+  day.courts.some(
+    (court) => (court.parts ?? [court.id]).includes(surface.id) && isOpen(day, { ...court, parts: [surface.id] }, span),
+  );
+/** 1 面を、その時間に休業にできるか。使える時間のほか、空いている 1 日なら、営業時間によらず、できる */
 export const canClose = (day: BookingDay, surface: Court, span: Span) =>
-  span.start === 0 && span.end === DAY_END
-    ? !isTaken(surface, day.date, day.uses, span)
-    : day.courts.some(
-        (court) =>
-          (court.parts ?? [court.id]).includes(surface.id) && isOpen(day, { ...court, parts: [surface.id] }, span),
-      );
+  span.start === 0 && span.end === DAY_END ? !isTaken(surface, day.date, day.uses, span) : canUse(day, surface, span);
 
 /** date から毎週くり返せる日（date も入る）。台帳から入れられる、いちばん先の日までにする */
 export const weeksFrom = (date: string, now: Date) =>

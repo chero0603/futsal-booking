@@ -172,7 +172,7 @@ await step("会員も、イベントのページから登録できる。登録�
   await wide.goto(B + pageOf(PICKUP));
   assert.match(
     await textOf(wide.locator("#entry")),
-    /キャンセル待ちに登録しています（一般 3人）。空きが出たら、メールで知らせます。 予約の一覧を見る$/,
+    /キャンセル待ちに登録しています（3人）。空きが出たら、メールで知らせます。 予約の一覧を見る$/,
   );
 });
 

@@ -73,6 +73,28 @@ test("表のイベントを押しても、イベントのページでも、同�
   assert.doesNotMatch(linkOf(board.text, "2人"), /#/);
 });
 
+test("受ける期間より後の日のイベントも、表に並んでいれば、そのリンクから開ける", async (t) => {
+  const { app, guest, id } = await opened(t);
+  /** 開いた表の、先頭の日と、窓の見出し */
+  const opens = async (path: string) => {
+    const { text } = await guest.get(path);
+    return [names(text, /<div class="day" id="d-([\d-]+)">/g)[0], slotOf(text)[0]];
+  };
+  const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
+  const [found, lost] = ["エンジョイ個サル", "12月25日（金）"];
+  app.db.exec(`UPDATE "facility" SET "openDays" = 1`);
+  for (const [today, from, title] of [
+    ["2026-12-24", FRIDAY, found],
+    ["2026-12-23", "2026-12-24", found],
+    ["2026-12-18", "2026-12-19", found],
+    // 表の終わりの週にも並ばない日なら、今日からの表で、出ていないと知らせる
+    ["2026-12-17", "2026-12-17", lost],
+  ] as const) {
+    t.mock.timers.setTime(timeOf(today, h(9)).getTime());
+    assert.deepEqual(await opens(SLOT), [from, title], today);
+  }
+});
+
 test("料金の種類の注意書きは、その種類を選んだときだけ出る", async (t) => {
   const { app, guest, id } = await opened(t);
   app.db.exec(

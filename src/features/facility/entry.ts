@@ -3,15 +3,7 @@
 import { z } from "zod";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import {
-  choicesOf,
-  countsText,
-  entryKinds,
-  entryOffer,
-  forWaiting,
-  memberNote,
-  peopleError,
-} from "../../domain/entry.ts";
+import { choicesOf, entryKinds, entryOffer, forWaiting, memberNote, peopleError } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { type Counts, peopleOf } from "../../domain/event-price.ts";
 import { countText, stateOf, statusText } from "../../domain/event-status.ts";
@@ -37,7 +29,7 @@ async function appliedOf(c: C, { facility, event, who }: Applied, isFull: boolea
     return { text: "このイベントには、申し込み済みです。", link: LIST };
   const mine = isFull && (await waits.of(who)).find(({ eventId }) => eventId === event.id);
   if (!mine) return null;
-  const people = countsText(event, facility.kinds, mine.counts);
+  const people = `${peopleOf(mine.counts)}${EVENT_TYPES[event.type].unit}`;
   return { text: `キャンセル待ちに登録しています（${people}）。空きが出たら、メールで知らせます。`, link: LIST };
 }
 

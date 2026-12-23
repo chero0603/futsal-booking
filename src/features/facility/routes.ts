@@ -56,7 +56,8 @@ function takenCell(
 
 /**
  * 表の先頭の日。枠かイベントを選んでいれば、その日（chosen）にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）。URL の from は、
- * 見ている表の先頭の日で、選んだ日がその 7 日に入れば、こちらを使う（/assets/schedule.js が、窓を開くときに付ける）
+ * 見ている表の先頭の日で、選んだ日がその 7 日に入れば、こちらを使う（/assets/schedule.js が、窓を開くときに付ける）。表の終わりの週には、
+ * 受ける期間より後の日も並ぶので、そこのイベントなら、最後の日（last）からにする
  */
 function firstDay(c: C, chosen: string | undefined, { today, last }: { today: string; last: string }) {
   const from = z.iso
@@ -64,6 +65,7 @@ function firstDay(c: C, chosen: string | undefined, { today, last }: { today: st
     .catch(chosen ?? today)
     .parse(c.req.query("from"));
   const first = chosen && (chosen < from || addDays(from, WEEK) <= chosen) ? chosen : from;
+  if (first > last && first === chosen && first < addDays(last, WEEK)) return last;
   return first < today || first > last ? today : first;
 }
 

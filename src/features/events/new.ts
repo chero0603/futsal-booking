@@ -109,13 +109,18 @@ const refusedText = (refused: Awaited<ReturnType<typeof refusedDays>>, weeks: nu
     .map((sentence) => `${sentence}。`)
     .join("");
 
+/** 比べるための、作るときに決めるもの（日時とコートのほか）のすべて */
+const contentOf = ({ type, name, about, capacity, minimum, closeHours, showName, prices }: New["event"]) =>
+  JSON.stringify([type, name, about, capacity, minimum, closeHours, showName, prices]);
 type Times = Parameters<C["var"]["store"]["events"]["add"]>[1]["times"];
-/** 同じ内容のイベントが、もうすべての日にあれば、その 1 つめ（二重に送られたときは、先に作ったものを見せる） */
+/**
+ * 中身がすべて同じイベントが、もうすべての日にあれば（二重に送られた）、その 1 つめ。どこかを直して送り直したものは、先のイベントとは
+ * 別のものとする（直したことが、黙って消えないように）
+ */
 async function sameEvent(c: C, o: OpenedFacility, { event, chosen }: New, times: Times) {
   const courts = chosen.map(({ name }) => name).join();
   const isSame = (e: Event, { startAt, endAt }: Times[number]) =>
-    e.type === event.type &&
-    e.name === event.name &&
+    contentOf(e) === contentOf(event) &&
     e.startAt.getTime() === startAt.getTime() &&
     e.endAt.getTime() === endAt.getTime() &&
     e.courts.join() === courts;

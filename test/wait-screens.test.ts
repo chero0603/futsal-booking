@@ -158,7 +158,7 @@ test("ログインした会員は、名前と人数を確かめて登録する�
     const { text } = await tab.get(shown);
     assert.match(
       offerOf(text),
-      /キャンセル待ちに登録しています（一般 1人・学生 2人）。空きが出たら、メールで知らせます。 予約の一覧を見る$/,
+      /キャンセル待ちに登録しています（3人）。空きが出たら、メールで知らせます。 予約の一覧を見る$/,
     );
     assert.ok(text.includes('<a href="/reservations">予約の一覧を見る</a>'));
   }
@@ -251,8 +251,6 @@ test("お客さんが自分で取り消したときと、定員を増やした�
 test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで。ほかの人とほかのイベントの分は、別に数える", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
-  const first = await enter(tab, entryOf(id, { general: 2 }));
-  const hanako = await joined(app, id, HANAKO, { general: 1 });
   /** 取り消して、届いた空きの知らせの数 */
   const opened = async (who: Tab, entered: string) => {
     const sent = await mailsOf(app, () => cancelOwn(who, entered));
@@ -260,11 +258,25 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
   };
   const again = async (who: Tab, over = {}) => opened(who, await enter(who, entryOf(id, { general: 2 }), over));
   assert.deepEqual(
+    [await again(tab), await again(tab), await again(tab)],
+    [0, 0, 0],
+    "だれも待っていないなら、数えない",
+  );
+  const first = await enter(tab, entryOf(id, { general: 2 }));
+  const hanako = await joined(app, id, HANAKO, { general: 1 });
+  assert.deepEqual(
     [await opened(tab, first), await again(tab), await again(tab), await again(tab), await again(tab)],
     [1, 1, 1, 0, 0],
   );
+  // 会員でない人は、確かめたアドレスで数える
   const ada = await identify(app, ADA.email);
-  assert.equal(await again(ada, { name: ADA.name, phone: ADA.phone }), 1);
+  assert.deepEqual([await again(ada), await again(ada), await again(ada), await again(ada)], [1, 1, 1, 0]);
+  assert.equal(await again(await identify(app, "bob@example.jp")), 1);
+  const keys = rows(app, "throttle", "key").flat().map(String);
+  assert.deepEqual(
+    [keys.filter((key) => key.includes("@")), keys.filter((key) => key.includes("opened:")).length],
+    [[], 3],
+  );
   const later = [{ ...span(h(21), h(22)), detail: "" }];
   const other = await add(app, { times: later, capacity: 2, minimum: null });
   const entered = await enter(tab, entryOf(other, { general: 2 }));
@@ -297,15 +309,50 @@ test("空きが出ると、一覧から申し込める。空きが足りなけ�
   assert.match(String((await waitsOf(hanako))[0]?.[0]), /空きが出たら、メールで知らせます。 待つのをやめる$/);
 });
 
-test("公開をやめた施設では、空きが出ても、申し込む画面へは案内しない", async (t) => {
+test("待っている間に、施設が料金の種類を隠したら、選び直すよう知らせてから進む。人数は、黙って変えない", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
-  await tab.post(waitOf(id), NAMES);
+  await tab.post(waitOf(id, { student: 2 }), NAMES);
   await cancelEntry(staff, id, held);
+  const HIDE = `UPDATE "facility" SET "kinds" = replace("kinds", '"name":"学生","note":"","hidden":false', '"name":"学生","note":"","hidden":true')`;
+  app.db.exec(HIDE);
+  const [[, [url = ""] = []] = []] = await waitsOf(tab);
+  assert.equal(url, entryOf(id, { student: 2 }));
+  const { location } = await tab.get(url);
+  assert.equal(location, `${page(id)}?n-general=1&error=hidden#entry`);
+  assert.equal((await tab.post(url, NAMES)).location, location, "確かめている間に隠したとき");
+  const shown = await tab.get(location ?? "");
+  assert.deepEqual(screen(shown).notices, [
+    "error: 選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。",
+  ]);
+  assert.equal(total(shown.text), "合計 1人 1,500円");
+  assert.deepEqual(rows(app, "eventEntry", "status").flat(), ["canceled", "booked"]);
+  // また満員になっても、待っている人数は、そのまま出る
+  fill(app.db, id, 2);
+  assert.match(offerOf((await tab.get(page(id))).text), /キャンセル待ちに登録しています（2人）。/);
+});
+
+test("公開をやめた施設では、空きが出ても知らせず、申し込む画面へも案内しない", async (t) => {
+  const { app, held, id, staff, tab } = await full(t);
+  await cancelEntry(staff, id, held);
+  const entered = await enter(tab, entryOf(id, { general: 1 }));
+  fill(app.db, id, 1);
+  const [[last] = []] = rows(app, "eventEntry", "id", "people").filter(
+    ([entry, people]) => people === 1 && !entered.endsWith(String(entry)),
+  );
+  const hanako = await joined(app, id, HANAKO, { general: 1 });
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
-  const [[text, hrefs] = []] = await waitsOf(tab);
+  const toHanako = async (run: () => Promise<unknown>) =>
+    (await mailsOf(app, run)).filter(({ to }) => to === HANAKO.email);
+  const edit = { name: "エンジョイ個サル", about: "", capacity: "7", minimum: "", closeHours: "3", version: "1" };
+  assert.deepEqual(await toHanako(() => cancelOwn(tab, entered)), [], "本人が取り消した");
+  assert.deepEqual(await toHanako(() => cancelEntry(staff, id, String(last))), [], "スタッフが取り消した");
+  assert.deepEqual(await toHanako(() => staff.post(`${EVENTS}/${id}/edit`, edit)), [], "定員を増やした");
+  assert.deepEqual(rows(app, "event", "capacity"), [[7]]);
+  assert.equal(rows(app, "eventEntry", "status").filter(([status]) => status === "canceled").length, 3);
+  const [[text, hrefs] = []] = await waitsOf(hanako);
   assert.match(String(text), /空きが出たら、メールで知らせます。 待つのをやめる$/);
   assert.deepEqual(hrefs, []);
-  assert.doesNotMatch((await tab.get("/reservations")).text, /href="\/f\//);
+  assert.doesNotMatch((await hanako.get("/reservations")).text, /href="\/f\//);
 });
 
 /** 登録できずに、イベントのページに戻ったときの、一番上の知らせ。無ければ null */

@@ -16,6 +16,11 @@ const count = z.coerce.number().int().min(0).optional().catch(undefined);
 /** URL で選んだ人数（n-<種類の id>=2 の形）。kinds は、選べる種類 */
 export const askedCounts = (c: C, kinds: Pick<RateKind, "id">[]) =>
   countsOf(kinds, Object.fromEntries(kinds.map(({ id }) => [id, count.parse(c.req.query(`n-${id}`))])));
+/** URL で選んだ種類に、kinds に無いもの（施設が後から隠したもの）があるか */
+export const isKindGone = (c: C, kinds: Pick<RateKind, "id">[]) =>
+  Object.entries(c.req.query()).some(
+    ([name, value]) => name.startsWith("n-") && count.parse(value) && !kinds.some(({ id }) => name === `n-${id}`),
+  );
 const queryOf = (counts: Counts) => Object.entries(counts).map(([id, n]) => [`n-${id}`, String(n)]);
 
 /** 人数を選んだところで開く、イベントのページ。選ぶ所（#entry）から見せる */

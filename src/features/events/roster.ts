@@ -56,6 +56,12 @@ export const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
     people: countsText(event, o.facility.kinds, counts),
   }));
 
+/** この施設のイベントが空くことを、待っている全員に知らせる文。event は、空いた後のもの */
+export const openedOf = (c: C, { tenant, facility }: OpenedFacility, event: Event, now: Date) => {
+  const isPublic = facility.publishedAt !== null;
+  return openedNotice(c, { name: tenant.name, phone: facility.phone, isPublic }, event, now);
+};
+
 /** URL の申し込みを開いて、run に進む。ほかの施設やイベントの申し込みと、無い申し込みは 404 */
 const onEntry = (run: (c: C, o: OpenedFacility, v: { event: Event; entry: Entry }) => Response | Promise<Response>) =>
   onStaffEvent(async (c, o, event) => {
@@ -118,7 +124,7 @@ async function cancel(
     : null;
   const log = { actor: actorOf(c, "staff", o.userId), detail };
   const after = { ...event, entered: event.entered - entry.people };
-  const opened = openedNotice(c, { name: o.tenant.name, phone: o.facility.phone }, after, new Date());
+  const opened = openedOf(c, o, after, new Date());
   const { entries } = c.var.store;
   if (await entries.cancel(o.tenant.id, entry, fee, log, mail, opened)) {
     c.var.sendQueuedMails();

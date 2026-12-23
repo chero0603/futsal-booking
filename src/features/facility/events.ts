@@ -50,8 +50,9 @@ const LOST = {
   taken: "先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。",
   closed: "確かめている間に、申し込めなくなりました。まだ申し込んでいません。",
   opened: "確かめている間に、空きが出ました。いまなら申し込めます。",
+  hidden: "選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。",
 };
-const lostQuery = z.object({ error: z.enum(["taken", "closed", "opened"]) });
+const lostQuery = z.object({ error: z.enum(["taken", "closed", "opened", "hidden"]) });
 const lostOf = (c: C) => {
   const { data } = lostQuery.safeParse(c.req.query());
   return data ? LOST[data.error] : null;

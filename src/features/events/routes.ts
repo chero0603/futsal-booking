@@ -7,7 +7,7 @@ import { canChange, countText, isAccepting, statusText } from "../../domain/even
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Event, factsOf, lastTime, openedNotice, placeOf, waitingText } from "../../http/events.ts";
+import { type Event, factsOf, lastTime, placeOf, waitingText } from "../../http/events.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm } from "../../http/forms.ts";
 import { eventLink, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
@@ -16,7 +16,7 @@ import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
 import { contentForm, DEADLINES, errorList } from "./forms.ts";
 import { newEvent } from "./new.ts";
-import { roster, rosterOf, waitersOf } from "./roster.ts";
+import { openedOf, roster, rosterOf, waitersOf } from "./roster.ts";
 import { editBody, eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
@@ -142,8 +142,7 @@ events.post(
     if (!v.ok || errors.length) return editPage(c, o, event, { values: v.sent, errors });
     const detail = contentChange(event, v.data);
     const now = new Date();
-    const place = { name: o.tenant.name, phone: o.facility.phone };
-    const opened = v.data.capacity > event.capacity ? openedNotice(c, place, { ...event, ...v.data }, now) : null;
+    const opened = v.data.capacity > event.capacity ? openedOf(c, o, { ...event, ...v.data }, now) : null;
     const saved =
       !detail ||
       (v.sent["version"] === String(version) &&
