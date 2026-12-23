@@ -30,7 +30,7 @@ import { today } from "./features/today/routes.ts";
 import { assets } from "./http/assets.ts";
 import type { AppEnv, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
-import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
+import { CSP_BASE, PERMISSIONS_LOCATION, SECURITY_HEADERS } from "./http/headers.ts";
 import { layout } from "./http/render.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
@@ -95,10 +95,12 @@ app.use("*", async (c, next) => {
   c.set("sendMail", services.sendMail);
   c.set("countFor", services.countFor);
   c.set("csp", CSP_BASE);
+  c.set("location", false);
   await next();
   // c.header は、ヘッダーを変更できない Response でも作り直して設定する
   c.header("Content-Security-Policy", c.get("csp"));
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) c.header(name, value);
+  if (c.get("location")) c.header("Permissions-Policy", PERMISSIONS_LOCATION);
   if (config.secure) c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   // 画面と、会員の情報を返す JSON は、ブラウザや途中のキャッシュに残さない
   if (/^(text\/html|application\/json)/.test(c.res.headers.get("content-type") ?? ""))

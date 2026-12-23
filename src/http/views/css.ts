@@ -90,6 +90,9 @@ legend{padding:0 var(--s1);font-weight:700}
 .field{display:flex;flex-direction:column;gap:var(--s1);min-width:0}
 .field .hint,.field .field-error{margin:0}
 .field-help{margin:0;font-size:var(--t2)}
+.locate{display:grid;gap:var(--s2);max-width:var(--read);margin-bottom:var(--s5)}
+.stack>.locate{margin:calc(var(--s2)*-1) 0 0}
+.locate p{margin:0}
 .verified-email dt{font-size:inherit;font-weight:700;color:inherit}
 .verified-email dd{margin:0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--round);background:var(--fill)}
 .req,.tag{display:inline-block;margin-left:var(--s2);padding:0 var(--s2);border:1px solid var(--ink);border-radius:var(--round-tag);font-size:var(--t1);font-weight:400;vertical-align:middle}

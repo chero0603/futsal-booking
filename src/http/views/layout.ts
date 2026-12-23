@@ -26,6 +26,8 @@ export type Page = {
   iconScript?: boolean | undefined;
   /** 台帳の、予約を入れる・直す欄（/assets/ledger.js）と、表をマウスでさわる操作（/assets/ledger-drag.js） */
   ledgerScript?: boolean | undefined;
+  /** 現在地を使うボタン（/assets/location.js） */
+  locationScript?: boolean | undefined;
 };
 
 const menuLink = ({ href, label, current }: MenuLink) =>
@@ -45,6 +47,7 @@ export function pageHtml({
   formScript,
   iconScript,
   ledgerScript,
+  locationScript,
 }: Page & { cssVersion: string }): Html {
   return html`<!doctype html>
 <html lang="ja">
@@ -59,6 +62,7 @@ ${resendScript ? raw('<script src="/assets/resend.js" defer></script>') : ""}
 ${formScript ? raw('<script src="/assets/field-rules.js" defer></script><script src="/assets/form.js" defer></script>') : ""}
 ${iconScript ? raw('<script src="/assets/icon-rules.js" defer></script><script src="/assets/icon.js" defer></script>') : ""}
 ${ledgerScript ? raw('<script src="/assets/ledger.js" defer></script><script src="/assets/ledger-drag.js" defer></script>') : ""}
+${locationScript ? raw('<script src="/assets/location.js" defer></script>') : ""}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>
@@ -114,6 +118,23 @@ export const scopedPasskey = (v: {
 <p class="passkey-unsupported alert error" hidden>この端末・ブラウザはパスキーに対応していません。SafariやChromeで開き直してください。</p>
 </div>
 <noscript><p class="alert error">この機能はJavaScriptが有効なブラウザでだけ使えます。</p></noscript>`;
+
+/**
+ * 現在地を使うボタン（/assets/location.js）。スクリプトが動かなければ、出さない。調べた位置を欄 field に入れ、send なら、
+ * 約 1km の粗さに丸めて、その欄のフォームを送る。分からなければ、理由に続けて otherwise（ほかにできること）を出す
+ */
+export const locateButton = (v: {
+  field: string;
+  label: string;
+  hint: string;
+  otherwise: string;
+  send?: boolean;
+}) => html`
+<div class="locate" data-locate="${v.field}" data-otherwise="${v.otherwise}"${v.send ? raw(" data-send") : ""} hidden>
+<button type="button" class="btn btn-line">${v.label}</button>
+<p class="hint">${v.hint}</p>
+<p class="alert error" role="alert" hidden></p>
+</div>`;
 
 export const mailHelp = () => html`
 <details class="help">

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { closedDays, DAY_END, daysText, rateLine } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
+import { pointText } from "../../domain/place.ts";
 import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Facility, onFacility, phoneLink, visitorOf } from "../../http/facility.ts";
@@ -81,9 +82,11 @@ facility.get(
   "/f/:slug/guide",
   onFacility((c, found) => {
     const { courtFees, eventFees, ...guide } = found;
+    const place = found.point ? pointText(found.point) : found.address;
     const body = guideBody({
       ...guide,
       ...phoneLink(found),
+      mapUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`,
       rateTables: rateTables(found),
       kindNotes: found.kinds.filter((kind) => kind.note),
       courtFees: sortFees(courtFees).map(feeText),

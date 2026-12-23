@@ -5,9 +5,9 @@ import type { Page } from "./views/layout.ts";
 
 export type Frame = Required<Pick<Page, "home" | "menu">>;
 
-/** お客さんが施設をさがす画面。地域の画面・さがした結果・施設のページ（BELOW_SEARCH）は、この下にあるものとして扱う */
+/** お客さんが施設をさがす画面。地域と現在地の画面・さがした結果・施設のページ（BELOW_SEARCH）は、この下にあるものとして扱う */
 const SEARCH = { href: "/", label: "さがす" };
-const BELOW_SEARCH = ["/area", "/search", "/f"];
+const BELOW_SEARCH = ["/area", "/near", "/search", "/f"];
 
 /** スタッフのアカウントの画面（施設の切り替え・パスキー・ログアウト） */
 export const STAFF_ACCOUNT = { href: "/staff/account", label: "アカウント" };

@@ -10,7 +10,7 @@ import {
   groupField,
   lineField,
 } from "../../http/views/fields.ts";
-import { type Html, postButton } from "../../http/views/layout.ts";
+import { type Html, locateButton, postButton } from "../../http/views/layout.ts";
 
 /** 送られたままの値か、保存してある値（欄の id から引く） */
 type Values = Record<string, string>;
@@ -72,6 +72,20 @@ ${lineField({
   maxlength: 100,
   value: values["access"] ?? "",
   errors,
+})}
+${lineField({
+  id: "point",
+  label: "施設の位置（緯度と経度）",
+  hint: "近い順に並べるときと、お客さんのページの「地図で見る」に使います。地図のサービスで写した「35.68124, 139.76712」の形で貼り付けます。入れなければ、市区町村の中心と住所を使います。",
+  maxlength: 60,
+  value: values["point"] ?? "",
+  errors,
+})}
+${locateButton({
+  field: "point",
+  label: "いまいる場所を使う",
+  hint: "施設にいるときに押します。入れた位置は、「保存する」を押すと登録されます。",
+  otherwise: "地図で写した緯度と経度を、貼り付けてください。",
 })}
 ${lineField({
   id: "phone",

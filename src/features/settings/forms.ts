@@ -3,6 +3,7 @@ import { z } from "zod";
 import { cityOf, searchAreas } from "../../domain/area.ts";
 import { type CancelFee, FEE_STARTS, feesError, MAX_FEES } from "../../domain/cancel-fee.ts";
 import { MAX_CLOSE_HOURS, MAX_LENGTHS, MAX_OPEN_DAYS, MIN_LENGTHS, STEPS } from "../../domain/facility.ts";
+import { readPoint } from "../../domain/place.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checked, field, integer, line, optionalLine, paragraph } from "../../http/forms.ts";
 
@@ -38,6 +39,14 @@ const city = line("市区町村", 40).transform((text, ctx) => {
   return z.NEVER;
 });
 
+/** 施設の位置。省いてよい欄 */
+const point = optionalLine("施設の位置", 60).transform((text, ctx) => {
+  const found = readPoint(text);
+  if (found || !text) return found;
+  ctx.addIssue("施設の位置は、地図で写した「35.68124, 139.76712」の形で入れてください。");
+  return z.NEVER;
+});
+
 /** 施設の案内 */
 export const guideForm = z.object({
   slug: field
@@ -54,6 +63,7 @@ export const guideForm = z.object({
   city,
   address: line("住所", 100),
   access: optionalLine("最寄り駅からの行き方", 100),
+  point,
   phone,
 });
 

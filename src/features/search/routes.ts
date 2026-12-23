@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   around,
   type City,
+  cityNear,
   cityOf,
   estimatedPrefecture,
   inArea,
@@ -14,10 +15,12 @@ import {
   searchAreas,
   searchFacilities,
 } from "../../domain/area.ts";
+import { distanceText, readRoughPoint } from "../../domain/place.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { cookieOptions } from "../../http/cookies.ts";
+import { field, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
-import { cityBody, foundBody, homeBody, MAX_TEXT, prefectureBody } from "./views.ts";
+import { cityBody, foundBody, homeBody, MAX_TEXT, nearBody, prefectureBody } from "./views.ts";
 
 export const search = new Hono<AppEnv>();
 
@@ -26,15 +29,17 @@ const SEEN = "area";
 const YEAR = 365 * 24 * 60 * 60;
 
 type Facility = Awaited<ReturnType<C["var"]["store"]["facilities"]["listPublic"]>>[number];
-/** 施設の札。km は、出すときだけ渡す */
-const card = ({ slug, name, city, access }: Facility, km?: number) => ({
+/** 施設の札 */
+const card = ({ slug, name, city, access }: Facility, distance = "") => ({
   href: `/f/${slug}`,
   name,
   place: cityOf(city)?.label ?? "",
   access,
-  distance: km === undefined ? "" : `約 ${Math.round(km)}km`,
+  distance,
 });
 const cards = (facilities: Facility[]) => facilities.map((facility) => card(facility));
+/** 距離つきの札 */
+const placed = ({ facility, km }: { facility: Facility; km: number }) => card(facility, distanceText(km));
 
 const areaPath = ({ code }: { code: string }) => `/area/${code}`;
 /** 地域へのリンクと、その地域にある施設の数 */
@@ -65,7 +70,7 @@ function preview(area: Prefecture | City, facilities: Facility[]) {
   const { here, near, nearest } = around(area, facilities);
   return {
     title: `${area.name}の近く`,
-    cards: nearest ? [card(nearest.facility, nearest.km)] : cards([...here, ...near].slice(0, FIRST)),
+    cards: nearest ? [placed(nearest)] : cards([...here, ...near.map((v) => v.facility)].slice(0, FIRST)),
     more: { href, label: "近い順に、もっと見る" },
   };
 }
@@ -77,7 +82,7 @@ search.get("/", async (c) => {
     first: first && { ...preview(first.area, facilities), reason: first.reason },
     prefectures: counted(PREFECTURES, facilities),
   });
-  return render(c, "施設をさがす", body, { wide: true });
+  return render(c, "施設をさがす", body, { wide: true, location: true });
 });
 
 // ---------- 地域の画面 ----------
@@ -99,10 +104,36 @@ search.get("/area/:code", async (c) => {
     name: area.name,
     prefecture: { href: areaPath(area.prefecture), name: area.prefecture.name },
     here: cards(here),
-    near: cards(near),
-    nearest: nearest && card(nearest.facility, nearest.km),
+    near: cards(near.map((v) => v.facility)),
+    nearest: nearest && placed(nearest),
   });
   return render(c, title, body, { wide: true });
+});
+
+// ---------- 現在地からさがす ----------
+
+/** 現在地（約 1km の粗さ）を、暗号化して、この端末に 30 分だけ置く。サーバーには残さない */
+const HERE = "here";
+const HALF_HOUR = 30 * 60;
+const hereForm = z.object({ here: field });
+
+search.post("/near", async (c) => {
+  const { here } = await readForm(c, hereForm);
+  if (!readRoughPoint(here)) return c.redirect("/");
+  await c.var.cookies.set(c, HERE, here, cookieOptions(c.env.config, HALF_HOUR));
+  return c.redirect("/near");
+});
+
+search.get("/near", async (c) => {
+  const here = readRoughPoint((await c.var.cookies.get(c, HERE)) ?? "");
+  if (!here) return c.redirect("/");
+  const { near, nearest } = around(here, await c.var.store.facilities.listPublic());
+  const body = nearBody({
+    city: cityNear(here)?.name,
+    near: near.map(placed),
+    nearest: nearest && placed(nearest),
+  });
+  return render(c, "現在地の近く", body, { wide: true });
 });
 
 // ---------- 文字でさがす ----------

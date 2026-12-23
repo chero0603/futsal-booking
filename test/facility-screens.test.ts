@@ -15,6 +15,7 @@ const GUIDE = {
   city: "江東区",
   address: "東京都みなと区港町1-2-3",
   access: "港町駅の東口から歩いて6分",
+  point: "35.67301, 139.81702",
   phone: "03-0000-0000",
 };
 const RULES = { step: "30", minMinutes: "60", maxMinutes: "240", openDays: "60", closeHours: "1" };

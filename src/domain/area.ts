@@ -3,11 +3,12 @@
 import { z } from "zod";
 import areas from "./areas.json" with { type: "json" };
 import { normalizeKana } from "./kana.ts";
+import { distance, type Point } from "./place.ts";
 
 /** 都道府県と市区町村に共通のもの。label は、都道府県から書いた名前（例: 東京都江東区） */
 type Named = { code: string; name: string; kana: string; label: string };
 /** 市区町村。code は 5 桁（JIS X 0402。先頭の 2 桁は都道府県）。lat と lng は、中心の緯度と経度 */
-export type City = Named & { prefecture: { code: string; name: string }; lat: number; lng: number };
+export type City = Named & Point & { prefecture: { code: string; name: string } };
 /** 都道府県。code は 2 桁（JIS X 0401。Cloudflare の地域コードも同じ） */
 export type Prefecture = Named & { cities: City[] };
 
@@ -80,35 +81,36 @@ export const searchFacilities = <F extends { name: string; access: string }>(tex
 
 // ---------- 近い順に並べる ----------
 
-/** 近くの施設として出す距離（km） */
+/** 近くとして扱う距離（km） */
 const NEARBY = 50;
-const EARTH_RADIUS = 6371;
 
-type Point = { lat: number; lng: number };
-/** 2 つの場所の、まっすぐな距離（km。100m の刻み） */
-export function distance(a: Point, b: Point): number {
-  const rad = (degree: number) => (degree * Math.PI) / 180;
-  const half = (from: number, to: number) => Math.sin(rad(to - from) / 2) ** 2;
-  const chord = half(a.lat, b.lat) + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * half(a.lng, b.lng);
-  return Math.round(2 * EARTH_RADIUS * Math.asin(Math.sqrt(chord)) * 10) / 10;
-}
+type Placed = { city: string; point: Point | null };
+/** 施設の場所。登録した位置か、無ければ市区町村の中心 */
+const placeOf = ({ city, point }: Placed) => point ?? cityOf(city);
 
 /** 番号が code の地域にある施設。都道府県の番号なら、その中の市区町村の施設も入る */
 export const inArea = <F extends { city: string }>(code: string, facilities: readonly F[]) =>
   facilities.filter((facility) => facility.city.startsWith(code));
 
 /**
- * 市区町村 from から見た施設。here は、その市区町村にあるもの。near は、50km までのほかの市区町村のもので、近い順（県の境目は見ない）。
- * どちらにも無ければ、いちばん近い 1 件を nearest に入れる。距離は、市区町村の中心の間で測る
+ * 市区町村か場所の from から見た施設。here は、その市区町村にあるもの（場所からなら空）。near は、50km までのほかの施設と
+ * 距離で、近い順（県の境目は見ない）。どちらにも無ければ、いちばん近い 1 件を nearest に入れる
  */
-export function around<F extends { city: string }>(from: City, facilities: readonly F[]) {
+export function around<F extends Placed>(from: City | Point, facilities: readonly F[]) {
+  const here = "code" in from ? inArea(from.code, facilities) : [];
   const others = facilities
+    .filter((facility) => !here.includes(facility))
     .flatMap((facility) => {
-      const city = cityOf(facility.city);
-      return city && city !== from ? [{ facility, km: distance(from, city) }] : [];
+      const place = placeOf(facility);
+      return place ? [{ facility, km: distance(from, place) }] : [];
     })
     .sort((a, b) => a.km - b.km);
-  const here = inArea(from.code, facilities);
-  const near = others.filter(({ km }) => km <= NEARBY).map(({ facility }) => facility);
+  const near = others.filter(({ km }) => km <= NEARBY);
   return { here, near, nearest: here.length + near.length > 0 ? undefined : others[0] };
 }
+
+/** 場所 point のあたりの市区町村（中心がいちばん近いもの）。50km までに無ければ undefined（国外など） */
+export const cityNear = (point: Point): City | undefined =>
+  CITIES.map((city) => ({ city, km: distance(point, city) }))
+    .filter(({ km }) => km <= NEARBY)
+    .sort((a, b) => a.km - b.km)[0]?.city;

@@ -1,6 +1,6 @@
 // お客さんが施設をさがす画面（HTML）
 import { html } from "hono/html";
-import type { Html } from "../../http/views/layout.ts";
+import { type Html, locateButton } from "../../http/views/layout.ts";
 
 /** 文字の欄に入れられる長さ */
 export const MAX_TEXT = 50;
@@ -47,6 +47,18 @@ const searchForm = (text: string) => html`<form class="find" action="/search" ro
 <button type="submit" class="btn">さがす</button></div>
 </form>`;
 
+/** 現在地からさがすボタン。スクリプトが動くときだけ出る */
+const locateForm = html`<form method="post" action="/near">
+<input type="hidden" id="here" name="here">
+${locateButton({
+  field: "here",
+  label: "現在地からさがす",
+  hint: "位置は約 1km の粗さに丸めて使い、30 分で消えます。",
+  otherwise: "地域か、駅や施設の名前からさがしてください。",
+  send: true,
+})}
+</form>`;
+
 const prefectureList = (areas: AreaLink[]) =>
   html`<section id="prefectures"><h2>都道府県からさがす</h2>${areaList("都道府県", areas)}</section>`;
 
@@ -56,6 +68,7 @@ export const homeBody = (v: {
   prefectures: AreaLink[];
 }): Html => html`<h1>施設をさがす</h1>
 ${searchForm("")}
+${locateForm}
 ${
   v.first
     ? html`<section><h2>${v.first.title}</h2>
@@ -87,6 +100,24 @@ ${crumb([v.prefecture], v.name)}
 ${v.here.length ? cardList(v.here) : ""}
 ${v.near.length ? html`<h2>近くの市区町村の施設</h2>${cardList(v.near)}` : ""}
 ${v.nearest ? html`<h2>いちばん近い施設</h2>${cardList([v.nearest])}` : ""}`;
+
+export const nearBody = (v: {
+  /** 現在地のあたりの市区町村。分からなければ undefined */
+  city: string | undefined;
+  /** 50km までの施設（近い順） */
+  near: Card[];
+  /** near が無いときの、いちばん近い施設 */
+  nearest: Card | undefined;
+}): Html => html`
+${crumb([], "現在地")}
+<h1>現在地の近く${v.city ? html`<span class="keep">（${v.city}のあたり）</span>` : ""}</h1>
+${v.near.length ? cardList(v.near) : ""}
+${v.nearest ? html`<h2>いちばん近い施設</h2>${cardList([v.nearest])}` : ""}
+${
+  v.near.length || v.nearest
+    ? html`<p class="hint">距離は、まっすぐな長さです。位置を登録していない施設は、市区町村の中心までの距離です。</p>`
+    : html`<p>まだ施設がありません。</p>`
+}`;
 
 export const foundBody = (v: {
   text: string;

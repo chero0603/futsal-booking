@@ -84,6 +84,8 @@ export const guideBody = (
   v: Head & {
     about: string;
     address: string;
+    /** 地図のサービスで、施設の場所を開くリンク */
+    mapUrl: string;
     access: string;
     phone: string;
     tel: string;
@@ -104,7 +106,7 @@ ${v.about ? html`<p class="lines">${v.about}</p>` : ""}
 ${v.rateTables.map(rateTable)}
 ${v.kindNotes.length ? html`<dl>${v.kindNotes.map((kind) => html`<dt>${kind.name}</dt><dd>${kind.note}</dd>`)}</dl>` : ""}</section>
 <section><h2>場所と連絡先</h2>
-<dl><dt>住所</dt><dd>${v.address}</dd>
+<dl><dt>住所</dt><dd>${v.address}<br><a href="${v.mapUrl}">地図で見る</a></dd>
 ${v.access ? html`<dt>行き方</dt><dd>${v.access}</dd>` : ""}
 <dt>電話番号</dt><dd><a href="tel:${v.tel}">${v.phone}</a></dd></dl></section>
 <section><h2>コート</h2>

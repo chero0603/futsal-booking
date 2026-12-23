@@ -1,15 +1,17 @@
-// e2e の項目: 施設をさがす（はじめの画面、地域の画面と近い順、文字でさがす、最後に見た地域）。scripts/e2e.mjs が順に読む。
+// e2e の項目: 施設をさがす（はじめの画面、地域の画面と近い順、文字でさがす、最後に見た地域、現在地）。scripts/e2e.mjs が順に読む。
 // 接続元は東京都（harness.mjs）。市区町村の欄は 20-facility.mjs
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { addFacility, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
-import { B, db, log, q } from "./harness.mjs";
+import { addFacility, openAs, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import { B, db, log, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
 const now = new Date().toISOString();
+const OWNER = "search-owner@example.com";
+const MANAGER = "search-admin@example.com";
 /** 公開している施設を足す */
-function open(id, name, city, access = "") {
-  addFacility(id, name);
+function open(id, name, city, access = "", staff = []) {
+  addFacility(id, name, staff);
   db.prepare('UPDATE "facility" SET "slug" = ?, "city" = ?, "access" = ?, "publishedAt" = ? WHERE "tenantId" = ?').run(
     id,
     city,
@@ -20,7 +22,10 @@ function open(id, name, city, access = "") {
 }
 // ほかの項目の施設は、どの地域にも出さない（数を決めておくため）
 db.exec(`UPDATE "facility" SET "city" = ''`);
-open("search-koto", "りんかいコート", "13108", "潮見台駅の東口から歩いて6分");
+open("search-koto", "りんかいコート", "13108", "潮見台駅の東口から歩いて6分", [
+  { email: OWNER, role: "owner" },
+  { email: MANAGER, role: "admin" },
+]);
 open("search-chiyoda", "おほりばたコート", "13101");
 open("search-fuchu", "けやきコート", "13206");
 open("search-ichikawa", "えどがわベースコート", "12203");
@@ -166,6 +171,160 @@ await step("公開していない施設と、停止中の施設は、数にも�
     "/search?q=コート",
   ])
     assert.doesNotMatch((await guest.get(encodeURI(decodeURI(path)))).text, /ひみつのコート|おやすみコート/, path);
+});
+
+/** 江東区の中の 1 か所。画面が送るのは、丸めた 35.66, 139.81 だけ */
+const SPOT = { latitude: 35.664321, longitude: 139.814321 };
+const ROUGH = "35.66, 139.81";
+/** ブラウザが位置を聞いた回数と、聞き方。answer は、位置の代わりに返す誤り（無ければ、本物を動かす） */
+async function openAt(options, answer) {
+  const context = await browser.newContext({ ...PHONE, ...options });
+  const asked = [];
+  await context.exposeFunction("recordAsk", (how) => asked.push(how));
+  await context.addInitScript((failure) => {
+    const { geolocation } = navigator;
+    const ask = geolocation.getCurrentPosition.bind(geolocation);
+    geolocation.getCurrentPosition = (done, failed, how) => {
+      void window.recordAsk(how);
+      if (failure) failed(failure);
+      else ask(done, failed, how);
+    };
+  }, answer);
+  return { asked, context, page: watch(await context.newPage(), problems) };
+}
+
+await step(
+  "「現在地からさがす」を押したときだけ位置の許可を聞き、近い順に、距離と一緒に出る。送るのは、約 1km の粗さに丸めた位置だけ",
+  async () => {
+    const { asked, context, page: near } = await openAt({ geolocation: SPOT, permissions: ["geolocation"] });
+    for (const path of ["/", "/area/13", "/search?q=コート"]) await near.goto(B + path);
+    await near.goto(B);
+    assert.deepEqual(asked, [], "開いただけでは聞かない");
+    const mark = log.length;
+    const [sent] = await Promise.all([
+      near.waitForRequest((request) => request.method() === "POST"),
+      press(near, "現在地からさがす"),
+    ]);
+    await near.waitForURL((url) => url.pathname === "/near");
+    assert.equal(asked.length, 1);
+    assert.equal(new URLSearchParams(sent.postData()).get("here"), ROUGH);
+    assert.equal(near.url(), `${B}/near`, "URL に位置は入らない");
+    assert.equal(await near.locator("h1").innerText(), "現在地の近く（江東区のあたり）");
+    // 位置を登録していない施設は、市区町村の中心から測る
+    assert.deepEqual(await near.locator("ul.cards strong").allInnerTexts(), [
+      "りんかいコート",
+      "おほりばたコート",
+      "えどがわベースコート",
+      "けやきコート",
+      "みなとみらいコート",
+    ]);
+    assert.match(await textOf(near.locator("ul.cards li").first()), /^りんかいコート 約 1\.6km /);
+
+    const cookie = (await context.cookies()).find(({ name }) => name === "here");
+    const minutes = (cookie.expires - Date.now() / 1000) / 60;
+    assert.ok(cookie.httpOnly && minutes > 28 && minutes <= 30.1, `${minutes} 分`);
+    // 時刻の秒（14:44:35.660）は除く
+    const places = /(?<!\d:)35\.66|139\.81/;
+    assert.doesNotMatch(decodeURIComponent(cookie.value), places);
+    assert.doesNotMatch(log.slice(mark), places, "サーバーの記録");
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+    for (const { name } of tables)
+      assert.doesNotMatch(JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()), places, name);
+    await near.getByRole("link", { name: "りんかいコート" }).click();
+    await near.waitForURL(`${B}/f/search-koto`);
+    await context.close();
+  },
+);
+
+await step(
+  "位置を許可しないとき・10 秒で分からないとき・対応していないときは、理由が出て、地域からさがせる",
+  async () => {
+    const denied = await openAt({});
+    await denied.page.goto(B);
+    await press(denied.page, "現在地からさがす");
+    const reason = denied.page.locator(".locate [role=alert]");
+    await reason.waitFor();
+    assert.equal(
+      await reason.innerText(),
+      "位置情報の利用が、許可されていません。地域か、駅や施設の名前からさがしてください。",
+    );
+    assert.equal(new URL(denied.page.url()).pathname, "/");
+    await denied.page.getByLabel("市区町村・駅・施設の名前").fill("江東区");
+    await press(denied.page, "さがす");
+    await denied.page.waitForURL(`${B}/area/13108`);
+    await denied.context.close();
+
+    const late = await openAt({}, { code: 3, PERMISSION_DENIED: 1 });
+    await late.page.goto(B);
+    await press(late.page, "現在地からさがす");
+    await late.page.locator(".locate [role=alert]").waitFor();
+    assert.equal(late.asked[0].timeout, 10_000);
+    assert.match(await textOf(late.page.locator(".locate")), /現在地が分かりませんでした。地域か、/);
+    assert.ok(
+      await late.page.getByRole("button", { name: "現在地からさがす", exact: true }).isEnabled(),
+      "もう一度押せる",
+    );
+    await late.context.close();
+
+    const old = await browser.newContext(PHONE);
+    await old.addInitScript(() => Object.defineProperty(Navigator.prototype, "geolocation", { get: () => undefined }));
+    const oldPage = watch(await old.newPage(), problems);
+    await oldPage.goto(B);
+    await press(oldPage, "現在地からさがす");
+    assert.match(await textOf(oldPage.locator(".locate")), /この端末では、現在地を使えません。地域か、/);
+    await oldPage.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
+    await oldPage.waitForURL(`${B}/area/13`);
+    await old.close();
+  },
+);
+
+await step("JavaScript を切ると、現在地のボタンは出ず、地域からさがせる", async () => {
+  const off = await browser.newContext({ ...PHONE, javaScriptEnabled: false });
+  const plain = await off.newPage();
+  await plain.goto(B);
+  assert.equal(await plain.getByRole("button", { name: "現在地からさがす" }).count(), 0);
+  await plain.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
+  await plain.waitForURL(`${B}/area/13`);
+  await plain.goto(`${B}/near`);
+  assert.equal(plain.url(), `${B}/`, "現在地が無ければ、さがす画面へ");
+  await off.close();
+});
+
+await step("代表者と管理者は、「いまいる場所を使う」か緯度と経度の貼り付けで、施設の位置を登録できる", async () => {
+  const { page: owner } = await openAs(browser, OWNER, problems, { ...PHONE, geolocation: SPOT });
+  const settings = `${B}/staff/t/search-koto/settings`;
+  const place = () => ({ ...one('SELECT "lat", "lng" FROM "facility" WHERE "tenantId" = ?', "search-koto") });
+  db.exec(`UPDATE "facility" SET "address" = '港町1-2-3', "phone" = '03-0000-0000' WHERE "tenantId" = 'search-koto'`);
+  await owner.context().grantPermissions(["geolocation"]);
+  await owner.goto(settings);
+  await press(owner, "いまいる場所を使う");
+  await owner.waitForFunction(() => document.querySelector("#point").value !== "");
+  assert.equal(await owner.inputValue("#point"), "35.66432, 139.81432", "施設の位置は、丸めない");
+  assert.deepEqual(place(), { lat: null, lng: null }, "保存するまでは、登録しない");
+  await press(owner, "保存する");
+  await owner.waitForURL(`${settings}?done=saved`);
+  assert.deepEqual(place(), { lat: 35.66432, lng: 139.81432 });
+  await owner.goto(`${B}/f/search-koto/guide`);
+  assert.match(
+    await owner.getByRole("link", { name: "地図で見る" }).getAttribute("href"),
+    /query=35\.66432%2C%20139\.81432$/,
+  );
+
+  const { page: manager } = await openAs(browser, MANAGER, problems);
+  await manager.goto(settings);
+  assert.equal(await manager.inputValue("#point"), "35.66432, 139.81432");
+  await manager.fill("#point", "35.70000° N, 139.90000° E");
+  await press(manager, "保存する");
+  await manager.waitForURL(`${settings}?done=saved`);
+  assert.deepEqual(place(), { lat: 35.7, lng: 139.9 });
+  // 登録した位置が、並び順と距離に使われる
+  await page.goto(B);
+  await page.context().grantPermissions(["geolocation"]);
+  await page.context().setGeolocation({ latitude: 35.7001, longitude: 139.9001 });
+  await press(page, "現在地からさがす");
+  await page.waitForURL((url) => url.pathname === "/near");
+  assert.match(await textOf(page.locator("ul.cards li").first()), /^りんかいコート 約 1km 以内/);
+  for (const staff of [owner, manager]) await staff.context().close();
 });
 
 await step("PC の幅では、施設が横に並ぶ。ブラウザのエラーは出ない", async () => {
