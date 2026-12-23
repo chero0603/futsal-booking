@@ -1,7 +1,7 @@
 // e2e の準備と起動（保存先と設定、マイグレーション、Chromium、wrangler dev の起動と止め方、ローカル D1 の読み書き）。読み込むと準備をして wrangler dev を起動する
 import { spawn, spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -11,13 +11,21 @@ import { freePort, writeIsolatedEnv } from "../scripts/isolated-env.mjs";
 const PORT = process.env.E2E_PORT ? Number(process.env.E2E_PORT) : await freePort();
 export const B = `http://localhost:${PORT}`;
 export const PERSIST = ".wrangler/e2e";
-const wranglerEnv = { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" };
+const CF_FILE = join(PERSIST, "cf.json");
+const wranglerEnv = {
+  ...process.env,
+  WRANGLER_SEND_METRICS: "false",
+  CI: "1",
+  // 接続元の場所（request.cf）。決めないと、wrangler がこの PC の場所を外に問い合わせ、動かす場所で画面が変わる
+  CLOUDFLARE_CF_FETCH_PATH: CF_FILE,
+};
 
 // ---------- 準備 ----------
 
 rmSync(PERSIST, { recursive: true, force: true });
 // 実際の秘密の値（~/.config/futsal-booking/dev.vars）は使わない。ダミー値の env ファイルを --env-file で渡す
 export const ENV_FILE = writeIsolatedEnv(PERSIST, B);
+writeFileSync(CF_FILE, JSON.stringify({ country: "JP", regionCode: "13" }));
 
 const migrate = spawnSync("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "--persist-to", PERSIST], {
   env: wranglerEnv,

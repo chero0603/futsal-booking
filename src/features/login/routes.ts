@@ -13,9 +13,6 @@ import { loginPage } from "./page.ts";
 
 export const login = new Hono<AppEnv>();
 
-// 施設をさがす画面ができるまでは、ログイン画面へ移す
-login.get("/", toLogin);
-
 login.get("/login", async (c) => {
   const next = nextOf(c);
   if (await getSession(c)) {

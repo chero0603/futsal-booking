@@ -934,5 +934,13 @@
     "at": 5,
     "change": "latest?.year !== year → true",
     "reason": "同じ年の計算をくり返さないための覚え書き。覚えなくても、毎回計算し直すだけで、答えは同じ"
+  },
+  {
+    "file": "src/domain/area.ts",
+    "code": "const keyOf = (text: string) => normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toLowerCase();",
+    "nth": "1/1",
+    "at": 33,
+    "change": "normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toLowerCase() → normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toUpperCase()",
+    "reason": "比べる両方に同じ変換をかけるので、大文字にそろえても結果は同じ"
   }
 ]

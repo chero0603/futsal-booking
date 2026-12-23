@@ -4,7 +4,6 @@ import { PHONE_A, anon, step } from "./helpers.mjs";
 import { B, userId } from "./harness.mjs";
 
 await step("ログイン画面とセキュリティヘッダー", async () => {
-  assert.equal((await anon.get("/")).location, "/login", "施設をさがす画面ができるまでは、ログイン画面へ");
   const r = await anon.get("/login");
   assert.equal(r.status, 200);
   assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);

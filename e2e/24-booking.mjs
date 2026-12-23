@@ -293,7 +293,7 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
   const logout = async () => {
     await page.goto(`${B}/mypage`);
     await press(page, "ログアウト");
-    await page.waitForURL(`${B}/login`);
+    await page.waitForURL(`${B}/`);
     await page.goto(B + BOOK);
     await page.waitForURL(`${B}/login?${nextOf(BOOK)}`);
   };

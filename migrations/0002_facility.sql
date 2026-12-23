@@ -6,6 +6,7 @@ create table "facility" (
   "tenantId" text not null primary key references "tenant" ("id") on delete cascade,
   "slug" text unique, -- 公開ページのアドレス（/f/<slug>）。決めるまで空
   "about" text not null default '',
+  "city" text not null default '', -- 市区町村の番号（5 桁。src/domain/area.ts）。案内を保存するまで空
   "address" text not null default '',
   "access" text not null default '',
   "phone" text not null default '',

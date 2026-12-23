@@ -43,10 +43,10 @@ export const T0 = Date.parse("2026-12-11T00:00:00Z");
 
 /**
  * value の形を先に確かめて、そのまま返す。変異の計測は、欠けた値を読んだときの TypeError を、テストの失敗とは数えないので、
- * 読む前に気づけるようにする
+ * 読む前に気づけるようにする。比べるのは、はじめの食い違いだけ（長い一覧のすべてを文にすると、計測が時間切れになる）
  */
 export function shaped<T>(shape: z.ZodType, value: T): T {
-  assert.equal(shape.safeParse(value).error, undefined);
+  assert.equal(shape.safeParse(value).error?.issues[0], undefined);
   return value;
 }
 

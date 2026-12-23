@@ -5,6 +5,10 @@ import type { Page } from "./views/layout.ts";
 
 export type Frame = Required<Pick<Page, "home" | "menu">>;
 
+/** お客さんが施設をさがす画面。地域の画面・さがした結果・施設のページ（BELOW_SEARCH）は、この下にあるものとして扱う */
+const SEARCH = { href: "/", label: "さがす" };
+const BELOW_SEARCH = ["/area", "/search", "/f"];
+
 /** スタッフのアカウントの画面（施設の切り替え・パスキー・ログアウト） */
 export const STAFF_ACCOUNT = { href: "/staff/account", label: "アカウント" };
 
@@ -28,6 +32,6 @@ export async function defaultFrame(c: C): Promise<Frame> {
   if (under("/admin")) return named("/admin");
   if (under("/staff/login")) return named("/staff", { href: "/staff/login", label: "ログイン" });
   if (under("/staff")) return { ...named("/staff"), menu: menuOf(c, [STAFF_ACCOUNT], STAFF_ACCOUNT.href) };
-  const signedIn = await getSession(c);
-  return named("/", signedIn ? { href: "/mypage", label: "マイページ" } : { href: "/login", label: "ログイン" });
+  const mine = (await getSession(c)) ? { href: "/mypage", label: "マイページ" } : { href: "/login", label: "ログイン" };
+  return { ...named("/"), menu: menuOf(c, [SEARCH, mine], BELOW_SEARCH.some(under) ? SEARCH.href : c.req.path) };
 }

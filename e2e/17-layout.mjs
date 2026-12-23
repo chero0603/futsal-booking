@@ -52,6 +52,8 @@ const sized = (page, width) => page.setViewportSize({ width, height: HEIGHT });
 
 await step("会員とスタッフの画面の共通のメニューは、PC では上、スマホでは下に出て、いまの画面が分かる", async () => {
   for (const { client, path, label } of [
+    { client: undefined, path: "/", label: "さがす" },
+    { client: undefined, path: "/area/13", label: "さがす" },
     { client: undefined, path: "/login", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
@@ -103,6 +105,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       most: read,
     },
     { page: await pageAs(staff), paths: ["/staff/t/layout"], most: wide },
+    { page: await pageAs(undefined), paths: ["/", "/area/13", "/area/13108", "/search?q=府中市"], most: wide },
     {
       page: admin.page,
       paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],

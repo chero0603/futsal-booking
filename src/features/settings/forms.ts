@@ -1,5 +1,6 @@
 // 施設の設定の入力（docs/booking.md）。欄の名前は、画面の欄の id と同じ
 import { z } from "zod";
+import { cityOf, searchAreas } from "../../domain/area.ts";
 import { type CancelFee, FEE_STARTS, feesError, MAX_FEES } from "../../domain/cancel-fee.ts";
 import { MAX_CLOSE_HOURS, MAX_LENGTHS, MAX_OPEN_DAYS, MIN_LENGTHS, STEPS } from "../../domain/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
@@ -19,6 +20,24 @@ const phone = field
     }),
   );
 
+/** 市区町村の名前か読みに当てはまるもの。2 つ以上あるときに画面が出す選択肢は、番号で送られる */
+export function citiesFor(text: string) {
+  const city = cityOf(text);
+  return city ? [city] : searchAreas(text).areas.filter((area) => "prefecture" in area);
+}
+
+/** 市区町村。1 つに決まれば、番号にする */
+const city = line("市区町村", 40).transform((text, ctx) => {
+  const [found, ...others] = citiesFor(text);
+  if (found && !others.length) return found.code;
+  ctx.addIssue(
+    found
+      ? `「${text}」は ${others.length + 1} つあります。どれかを選んでください。`
+      : "市区町村が見つかりません。名前か読みを入れてください。政令指定都市は市まで、町と村は郡の名前を付けずに入れます。",
+  );
+  return z.NEVER;
+});
+
 /** 施設の案内 */
 export const guideForm = z.object({
   slug: field
@@ -32,6 +51,7 @@ export const guideForm = z.object({
         ),
     ),
   about: paragraph("紹介文", 500),
+  city,
   address: line("住所", 100),
   access: optionalLine("最寄り駅からの行き方", 100),
   phone,

@@ -227,6 +227,8 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
     assert.match(await page.content(), /顔・指紋（パスキー）/);
 
     await page.click("text=ログアウト");
+    await page.waitForURL(`${B}/`);
+    await page.getByRole("link", { name: "ログイン", exact: true }).click();
     await page.waitForURL(`${B}/login`);
     await page.click("text=顔・指紋でログイン");
     await page.waitForURL(`${B}/mypage`);

@@ -3,6 +3,7 @@
 import { LEDGER_CSS } from "./ledger-css.ts";
 import { LIST_CSS } from "./list-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
+import { SEARCH_CSS } from "./search-css.ts";
 
 export const CSS = `:root{
 --ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;
@@ -158,5 +159,6 @@ input[type=checkbox]{accent-color:var(--ink)}
 ${SCHEDULE_CSS}
 ${LEDGER_CSS}
 ${LIST_CSS}
+${SEARCH_CSS}
 @media print{.head{display:none}body{background:var(--paper)}}
 `;

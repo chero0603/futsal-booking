@@ -112,9 +112,8 @@ test("ログアウトすると、ログイン状態と Cookie が消える", asy
   assert.equal(tab.cookies.has("better-auth.session_token"), false);
 });
 
-test("トップと、メールアドレスの送り先を開き直したときは、ログイン画面へ。メールを送れない設定なら受け付けない", async (t) => {
-  const tab = startApp(t).browser();
-  for (const path of ["/", "/login/email"]) assert.equal((await tab.get(path)).location, "/login", path);
+test("メールアドレスの送り先を開き直したときは、ログイン画面へ。メールを送れない設定なら受け付けない", async (t) => {
+  assert.equal((await startApp(t).browser().get("/login/email")).location, "/login");
   const off = startApp(t, { config: { mail: { transport: "off" } } });
   assert.equal((await off.browser().post("/login/email", { email: TARO })).location, "/login");
   assert.deepEqual(off.mails(), []);

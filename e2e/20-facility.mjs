@@ -38,12 +38,24 @@ await step("代表者と管理者は、公開ページのアドレスと案内�
   assert.equal(await page.locator("[data-error-summary]").evaluate((el) => el === document.activeElement), true);
   assert.match(await page.locator("#slug-error").innerText(), /英小文字・数字・ハイフン/);
   assert.match(await page.locator("#phone-error").innerText(), /電話番号/);
+  assert.equal(await page.locator("#city-error").innerText(), "市区町村を入力してください。");
   assert.equal(await page.inputValue("#address"), "東京都みなと区港町1-2-3");
   db.prepare('UPDATE "facility" SET "slug" = ? WHERE "tenantId" = ?').run("minato-futsal", "yamanote");
   await page.fill("#slug", "minato-futsal");
   await page.fill("#phone", "03-0000-0000");
+  // 市区町村は、名前か読みで入れる。同じ名前が 2 つ以上あれば、都道府県つきの選択肢から選ぶ
+  await page.fill("#city", "府中市");
+  await press(page, "保存する");
+  assert.match(await page.locator("#city-error").innerText(), /「府中市」は 2 つあります/);
+  assert.deepEqual(await page.locator("#city option").allInnerTexts(), [
+    "選んでください",
+    "東京都府中市",
+    "広島県府中市",
+  ]);
+  await page.selectOption("#city", { label: "広島県府中市" });
   await press(page, "保存する");
   assert.match(await page.locator("#slug-error").innerText(), /ほかの施設が使っています/);
+  assert.equal(await page.inputValue("#city"), "広島県府中市", "選んだものは残る");
   db.prepare('UPDATE "facility" SET "slug" = NULL WHERE "tenantId" = ?').run("yamanote");
   await press(page, "保存する");
   await page.waitForURL(`${B + TOP}?done=saved`);
@@ -53,14 +65,18 @@ await step("代表者と管理者は、公開ページのアドレスと案内�
   assert.equal(await manager.page.inputValue("#slug"), "minato-futsal");
   await manager.page.fill("#about", "港のそばの、屋根つきのコートです。\nシャワーがあります。");
   await manager.page.fill("#access", "港町駅の東口から歩いて6分");
+  assert.equal(await manager.page.inputValue("#city"), "広島県府中市");
+  await manager.page.fill("#city", "こうとう");
   await press(manager.page, "保存する");
   await manager.page.waitForURL(`${B + TOP}?done=saved`);
-  const { slug, about, address, access, phone } = facility();
+  assert.equal(await manager.page.inputValue("#city"), "東京都江東区");
+  const { slug, about, city, address, access, phone } = facility();
   assert.deepEqual(
-    { slug, about, address, access, phone },
+    { slug, about, city, address, access, phone },
     {
       slug: "minato-futsal",
       about: "港のそばの、屋根つきのコートです。\nシャワーがあります。",
+      city: "13108",
       address: "東京都みなと区港町1-2-3",
       access: "港町駅の東口から歩いて6分",
       phone: "03-0000-0000",

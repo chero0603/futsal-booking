@@ -1,8 +1,8 @@
 // 画面から Better Auth を呼ぶときの共通の処理（ヘッダー、応答の読み取り、エラーの文言）
 import { z } from "zod";
+import { regionLabel } from "../domain/area.ts";
 import type { ActorType } from "../domain/audit.ts";
 import { verifyOutcome } from "../domain/code-outcome.ts";
-import { regionLabel } from "../domain/ua.ts";
 import type { C } from "./context.ts";
 
 /**

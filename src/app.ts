@@ -22,6 +22,7 @@ import { mypage } from "./features/mypage/routes.ts";
 import { passkeys } from "./features/passkeys/routes.ts";
 import { reauth } from "./features/reauth/routes.ts";
 import { rates } from "./features/rates/routes.ts";
+import { search } from "./features/search/routes.ts";
 import { settings } from "./features/settings/routes.ts";
 import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
@@ -115,6 +116,7 @@ site.use("*", sameOrigin);
 site.route("/", assets);
 for (const feature of [
   api,
+  search,
   login,
   signup,
   mypage,
