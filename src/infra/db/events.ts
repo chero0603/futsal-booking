@@ -4,6 +4,7 @@ import type { Actor } from "../../domain/audit.ts";
 import type { Notice } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, type EventContent, type EventType } from "../../domain/event.ts";
+import { type Asked, LIMIT, startsIn } from "../../domain/event-search.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, unlessTaken } from "./court-uses.ts";
@@ -67,6 +68,40 @@ const within = (db: D1Database, tenantId: string, from: Date, to: Date, shown = 
     eventRow,
   );
 
+/** さがす画面に出す回。kinds は、施設の料金の種類（隠したものを除く） */
+const searchRow = eventRow.omit({ courts: true, waiting: true }).extend({
+  tenantId: z.string(),
+  kinds: json
+    .pipe(z.array(z.object({ id: z.string(), hidden: z.boolean() })))
+    .transform((kinds) => kinds.filter((kind) => !kind.hidden)),
+});
+/**
+ * さがす画面に出す回を、始まる順に、上限の 1 つ先まで。問い合わせは、施設の数によらず 1 回。出さない回をここでも除くのは、上限を、
+ * それで使い切らないため
+ */
+function search(db: D1Database, tenantIds: string[], { date: day, type, now }: Asked) {
+  const { from, to } = startsIn({ date: day });
+  return all(
+    db
+      .prepare(
+        `SELECT e.*, ${ENTERED} AS "entered", f."kinds" FROM "event" e JOIN "facility" f ON f."tenantId" = e."tenantId"
+         WHERE e."tenantId" IN (SELECT "value" FROM json_each(?1)) AND e."startAt" >= ?2 AND e."startAt" < ?3
+           AND e."type" = coalesce(?4, e."type") AND e."showName" AND e."canceledAt" IS NULL
+           AND strftime('%Y-%m-%dT%H:%M:%fZ', e."startAt", '-' || e."closeHours" || ' hours') >= ?5
+         ORDER BY e."startAt", e."endAt", e."id" LIMIT ?6`,
+      )
+      .bind(
+        JSON.stringify(tenantIds),
+        from.toISOString(),
+        to.toISOString(),
+        type ?? null,
+        now.toISOString(),
+        LIMIT + 1,
+      ),
+    searchRow,
+  );
+}
+
 const insertEvent = (
   db: D1Database,
   tenantId: string,
@@ -125,6 +160,9 @@ export const eventStore = (db: D1Database) => ({
 
   /** between のうち、お客さんの表と一覧に出すもの */
   shown: (tenantId: string, from: Date, to: Date) => within(db, tenantId, from, to, `AND e."showName"`),
+
+  /** 近くのイベント（src/domain/event-search.ts）の候補 */
+  search: (tenantIds: string[], asked: Asked) => search(db, tenantIds, asked),
 
   /**
    * 内容を直す。version は、直す人が見ていた版。ほかの人が先に直したか中止していれば、何もせず false。定員が申し込み済みの数より

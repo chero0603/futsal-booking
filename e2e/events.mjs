@@ -8,10 +8,19 @@ const now = new Date().toISOString();
 export function addEvent(facility, name, times, { courts, prices, ...over }) {
   const id = `${facility}-${name}`;
   const at = times.map((time) => time.toISOString());
-  const v = { type: "pickup", about: "", capacity: 15, minimum: null, closeHours: 0, canceledAt: null, ...over };
+  const v = {
+    type: "pickup",
+    about: "",
+    capacity: 15,
+    minimum: null,
+    closeHours: 0,
+    showName: 1,
+    canceledAt: null,
+    ...over,
+  };
   db.prepare(
     `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "startAt", "endAt", "capacity", "minimum", "prices",
-       "closeHours", "showName", "canceledAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+       "closeHours", "showName", "canceledAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     facility,
@@ -23,6 +32,7 @@ export function addEvent(facility, name, times, { courts, prices, ...over }) {
     v.minimum,
     JSON.stringify(prices),
     v.closeHours,
+    v.showName,
     v.canceledAt,
     now,
   );

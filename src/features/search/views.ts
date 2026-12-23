@@ -1,5 +1,6 @@
 // お客さんが施設をさがす画面（HTML）
-import { html } from "hono/html";
+import { html, raw } from "hono/html";
+import { type EventCard, eventCards } from "../../http/views/event.ts";
 import { alert, type Html, locateButton } from "../../http/views/layout.ts";
 import { HOME_AREA_NOTE } from "../../http/views/pages.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
@@ -7,21 +8,31 @@ import { pickItem, type PickOption } from "../../http/views/picks.ts";
 /** 文字の欄に入れられる長さ */
 export const MAX_TEXT = 50;
 
-/** どの画面にも要る、選んだ日にちと時間帯のこと（open-times.ts） */
+/** どの画面にも要る、選んだもののこと（open-times.ts） */
 export type WhenView = {
-  /** 日にちと時間帯を選ぶ札 */
+  /** 「コートを借りる」と「イベントに参加する」 */
+  sides: PickOption[];
+  /** 日にちを選ぶ札 */
   days: PickOption[];
-  parts: PickOption[];
+  /** 時間帯か、イベントの種類を選ぶ札 */
+  narrow: { label: string; options: PickOption[] };
   /** さがす画面と、現在地の画面の URL。選んだものを引き継ぐ */
   home: string;
   near: string;
   /** 文字の欄と一緒に送る値 */
   values: Record<string, string>;
 };
-/** 日にちと時間帯を選ぶ札。選ぶと、同じ画面を、ここが見える位置で開き直す */
-const whenPicker = ({ days, parts }: WhenView) => html`<nav class="when" id="when" aria-label="日にちと時間帯">
+/** さがすものと、日にちと、時間帯か種類を選ぶ札。選ぶと、同じ画面を、ここが見える位置で開き直す */
+const whenPicker = ({
+  sides,
+  days,
+  narrow,
+}: WhenView) => html`<nav class="when" id="when" aria-label="日にちと${narrow.label}">
+<div class="tabs">${sides.map(
+  ({ href, label, current }) => html`<a href="${href}"${current ? raw(' aria-current="true"') : ""}>${label}</a>`,
+)}</div>
 <ul class="picks" aria-label="日にち">${days.map(pickItem)}</ul>
-<ul class="picks" aria-label="時間帯">${parts.map(pickItem)}</ul>
+<ul class="picks" aria-label="${narrow.label}">${narrow.options.map(pickItem)}</ul>
 </nav>`;
 
 /**
@@ -46,12 +57,32 @@ ${
     ? html`<ul class="picks" aria-label="${card.when}に始められる時刻">${card.times.map(pickItem)}</ul>`
     : html`<p class="none">${card.when}は、空きがありません。</p>`
 }</li>`;
-const cardList = (cards: Card[]) => html`<ul class="cards">${cards.map(cardView)}</ul>`;
 
-/** 地域へのリンク。count は、その地域の施設の数 */
-type AreaLink = { href: string; name: string; count: number };
+/** 近くのイベント（日時の順）。title は、見出し（無ければ空）、note は、出している期間、more は、上限を超えて出していない回があるか */
+type EventList = { title: string; note: string; cards: EventCard[]; none: string; more: boolean };
+/** 日にちと時間帯か種類に合うもの。コートの側は施設の札を見出し（無ければ空）ごとに、イベントの側はイベントを 1 つの一覧に */
+export type Listing = { groups: { title: string; cards: Card[] }[] } | { events: EventList };
+
+const subhead = (title: string) => (title ? html`<h2>${title}</h2>` : "");
+const eventList = (v: EventList) => html`${subhead(v.title)}
+${v.cards.length ? html`<p class="hint">${v.note}</p>` : ""}
+${eventCards(v)}
+${
+  v.more
+    ? html`<p>イベントが多いので、はじめの ${v.cards.length}件を出しています。<a href="#when">日にちか種類で絞ってください</a>。</p>`
+    : ""
+}`;
+const listing = (list: Listing) =>
+  "events" in list
+    ? eventList(list.events)
+    : html`${list.groups.map(
+        ({ title, cards }) => html`${subhead(title)}<ul class="cards">${cards.map(cardView)}</ul>`,
+      )}`;
+
+/** 地域へのリンク。count は、その地域の施設の数（note は、画面に出す文） */
+type AreaLink = { href: string; name: string; count: number; note: string };
 const picks = (areas: AreaLink[]) =>
-  html`<ul class="picks">${areas.map(({ href, name, count }) => pickItem({ href, label: name, note: `${count}件` }))}</ul>`;
+  html`<ul class="picks">${areas.map(({ href, name, note }) => pickItem({ href, label: name, note }))}</ul>`;
 
 /** 地域の一覧。施設の無い地域は、たたんでおく（そこから近い施設は、選べば見られる） */
 function areaList(kind: string, areas: AreaLink[]): Html {
@@ -111,19 +142,25 @@ const visitedList = (visited: PickOption[]) =>
 <ul class="picks">${visited.map(pickItem)}</ul></nav>`
     : "";
 
+/** 施設が 1 件も無いとき */
+const NO_FACILITY = html`<p>まだ施設がありません。</p>`;
+
 export const homeBody = (v: {
   when: WhenView;
   /** お住まいの地域を登録した直後の知らせ */
   notice: string | null;
   /** 前に予約した施設（会員だけ） */
   visited: PickOption[];
-  /** はじめに出す地域。reason は、何から決めたか、seen は、近道として出す、前に見た地域。分からなければ undefined */
+  /**
+   * はじめに出す地域。reason は、何から決めたか、list は、はじめの数件（施設が無ければ undefined）、more は、続きへのリンク、
+   * seen は、近道として出す、前に見た地域。分からなければ undefined
+   */
   first:
     | {
         title: string;
         reason: string;
-        cards: Card[];
-        more: { href: string; label: string };
+        list: Listing | undefined;
+        more: { href: string; label: string } | undefined;
         seen: { href: string; name: string } | undefined;
       }
     | undefined;
@@ -138,58 +175,45 @@ ${
   v.first
     ? html`<section><h2>${v.first.title}</h2>
 <p class="hint">${v.first.reason}<a class="keep" href="#prefectures">地域を変える</a></p>
-${v.first.cards.length ? cardList(v.first.cards) : html`<p>まだ施設がありません。</p>`}
-<a class="btn btn-line" href="${v.first.more.href}">${v.first.more.label}</a>
+${v.first.list ? listing(v.first.list) : NO_FACILITY}
+${v.first.more ? html`<a class="btn btn-line" href="${v.first.more.href}">${v.first.more.label}</a>` : ""}
 ${v.first.seen ? html`<p>前に見た地域: <a href="${v.first.seen.href}">${v.first.seen.name}</a></p>` : ""}</section>`
     : ""
 }
 ${prefectureList(v.prefectures)}
 <p class="hint">市区町村の一覧と位置は、「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia が作った<a href="https://github.com/geolonia/japanese-addresses-v2">データ</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）を加工したものです。</p>`;
 
-export const prefectureBody = (v: { when: WhenView; name: string; cities: AreaLink[]; cards: Card[] }): Html => html`
-${crumb(v.when, [], v.name)}
-<h1>${v.name}の施設 ${v.cards.length}件</h1>
-${areaList("市区町村", v.cities)}
-${v.cards.length ? html`${whenPicker(v.when)}${cardList(v.cards)}` : ""}`;
+/** 地域の画面。heading は見出し、list は、並べる施設が無ければ undefined */
+type AreaView = { when: WhenView; name: string; heading: string; list: Listing | undefined };
+const pickedList = ({ when, list }: Pick<AreaView, "when" | "list">) =>
+  list ? html`${whenPicker(when)}${listing(list)}` : "";
 
-export const cityBody = (v: {
-  when: WhenView;
-  name: string;
-  prefecture: { href: string; name: string };
-  here: Card[];
-  /** 近くのほかの市区町村の施設（近い順） */
-  near: Card[];
-  /** here も near も無いときの、いちばん近い施設 */
-  nearest: Card | undefined;
-  home: HomeButton;
-}): Html => html`
+export const prefectureBody = (v: AreaView & { cities: AreaLink[] }): Html => html`
+${crumb(v.when, [], v.name)}
+<h1>${v.heading}</h1>
+${areaList("市区町村", v.cities)}
+${pickedList(v)}`;
+
+export const cityBody = (v: AreaView & { prefecture: { href: string; name: string }; home: HomeButton }): Html => html`
 ${crumb(v.when, [v.prefecture], v.name)}
-<h1>${v.name}の施設 ${v.here.length}件</h1>
-${v.here.length || v.near.length || v.nearest ? whenPicker(v.when) : ""}
-${v.here.length ? cardList(v.here) : ""}
-${v.near.length ? html`<h2>近くの市区町村の施設</h2>${cardList(v.near)}` : ""}
-${v.nearest ? html`<h2>いちばん近い施設</h2>${cardList([v.nearest])}` : ""}
+<h1>${v.heading}</h1>
+${pickedList(v)}
 ${homeAreaForm(v.home)}`;
 
 export const nearBody = (v: {
   when: WhenView;
   /** 現在地のあたりの市区町村。分からなければ undefined */
   city: string | undefined;
-  /** 50km までの施設（近い順） */
-  near: Card[];
-  /** near が無いときの、いちばん近い施設 */
-  nearest: Card | undefined;
+  list: Listing | undefined;
   home: HomeButton;
 }): Html => html`
 ${crumb(v.when, [], "現在地")}
 <h1>現在地の近く${v.city ? html`<span class="keep">（${v.city}のあたり）</span>` : ""}</h1>
-${v.near.length || v.nearest ? whenPicker(v.when) : ""}
-${v.near.length ? cardList(v.near) : ""}
-${v.nearest ? html`<h2>いちばん近い施設</h2>${cardList([v.nearest])}` : ""}
 ${
-  v.near.length || v.nearest
-    ? html`<p class="hint">距離は、まっすぐな長さです。位置を登録していない施設は、市区町村の中心までの距離です。</p>`
-    : html`<p>まだ施設がありません。</p>`
+  v.list
+    ? html`${pickedList(v)}
+<p class="hint">距離は、まっすぐな長さです。位置を登録していない施設は、市区町村の中心までの距離です。</p>`
+    : NO_FACILITY
 }
 ${homeAreaForm(v.home)}`;
 
@@ -198,16 +222,18 @@ export const foundBody = (v: {
   text: string;
   /** 名前の当てはまる地域（名前は、都道府県から） */
   areas: AreaLink[];
-  cards: Card[];
+  /** 見つかった施設の数と、その見出し */
+  title: string;
+  list: Listing | undefined;
   prefectures: AreaLink[];
 }): Html => html`
 ${crumb(v.when, [], "さがした結果")}
 <h1>「${v.text}」でさがした結果</h1>
 ${searchForm(v.when, v.text)}
 ${v.areas.length ? html`<section><h2>地域</h2>${picks(v.areas)}</section>` : ""}
-${v.cards.length ? html`<h2>施設 ${v.cards.length}件</h2>${whenPicker(v.when)}${cardList(v.cards)}` : ""}
+${v.list ? html`<h2>${v.title}</h2>${pickedList(v)}` : ""}
 ${
-  v.areas.length || v.cards.length
+  v.areas.length || v.list
     ? ""
     : html`<p>見つかりませんでした。市区町村か駅の名前でさがすか、都道府県から選んでください。</p>${prefectureList(v.prefectures)}`
 }`;

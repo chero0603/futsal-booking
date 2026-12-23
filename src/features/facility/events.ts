@@ -2,12 +2,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";
-import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType, leastPrice } from "../../domain/event.ts";
-import { stateOf, statusText } from "../../domain/event-status.ts";
+import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType } from "../../domain/event.ts";
+import { statusText } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { eventEntryPath, eventPath } from "../../http/entry.ts";
-import { type Event, factsOf, lastTime, placeOf } from "../../http/events.ts";
+import { eventEntryPath } from "../../http/entry.ts";
+import { cardOf, factsOf, lastTime, placeOf } from "../../http/events.ts";
 import { type Facility, onFacility, phoneLink } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { entryOfferOf } from "./entry.ts";
@@ -26,19 +26,6 @@ const typePick = ({ path }: Facility, type: EventType | null, asked: EventType |
   current: type === asked,
 });
 
-function cardOf(found: Facility, event: Event, now: Date) {
-  const price = leastPrice(event.prices, found.kinds);
-  return {
-    href: eventPath(found, event),
-    name: event.name,
-    status: statusText(event, now),
-    period: periodText(event),
-    place: placeOf(event),
-    price:
-      price && `1 ${EVENT_TYPES[event.type].unit} ${price}${stateOf(event, now) === "full" ? "　空きを待てます" : ""}`,
-  };
-}
-
 events.get(
   PATH,
   onFacility(async (c, found) => {
@@ -49,7 +36,9 @@ events.get(
       name: found.name,
       path: found.path,
       types: [null, ...EVENT_TYPE_IDS].map((id) => typePick(found, id, type)),
-      cards: shown.filter((event) => !type || event.type === type).map((event) => cardOf(found, event, now)),
+      cards: shown
+        .filter((event) => !type || event.type === type)
+        .map((event) => ({ ...cardOf(found, event, now), period: periodText(event), place: placeOf(event) })),
       none: `これからの${type ? EVENT_TYPES[type].label : "イベント"}は、ありません。`,
     });
     return render(c, `イベント（${found.name}）`, body, { wide: true });

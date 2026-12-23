@@ -62,9 +62,9 @@ homeArea.post(PATH, async (c) => {
   await c.var.store.users.saveHomeArea(s.user.id, area.code);
   const joined = joinedOf(c);
   if (joined) return c.redirect(joined.to);
-  // さがす画面で、登録した地域が先に出るところを見せる。選んでいた日にちと時間帯（src/features/search/open-times.ts）は引き継ぐ
+  // さがす画面で、登録した地域が先に出るところを見せる。選んでいたもの（src/features/search/open-times.ts の whenOf）は引き継ぐ
   const query = new URLSearchParams({ done: "home-area" });
-  for (const name of ["date", "time"]) {
+  for (const name of ["show", "date", "time", "type"]) {
     const value = c.req.query(name);
     if (value) query.set(name, value);
   }

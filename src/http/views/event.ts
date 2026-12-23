@@ -1,4 +1,4 @@
-// イベントの内容の HTML（お客さんの施設のページと、スタッフのイベントの画面で、いっしょに使う）
+// イベントの HTML。内容は、お客さんの施設のページとスタッフのイベントの画面で、札は、施設のページとさがす画面で、いっしょに使う
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
 
@@ -22,3 +22,17 @@ const priceTable = (
 <tbody>${prices.map(
   ({ kind, visitor, member }) => html`<tr><th scope="row">${kind}</th><td>${visitor}</td><td>${member}</td></tr>`,
 )}</tbody></table>`;
+
+/**
+ * イベントの札。status は、いまの状態（例: あと 3 人で開催）。place は、施設のページでは種類とコート、さがす画面では施設と
+ * 市区町村、price は料金（例: 1 人 1,000円から）
+ */
+export type EventCard = { href: string; name: string; status: string; period: string; place: string; price: string };
+const eventCard = (
+  card: EventCard,
+) => html`<li><a href="${card.href}"><strong>${card.name}</strong> <span class="tag">${card.status}</span>
+<p>${card.period}</p>
+<p>${card.place}</p>${card.price ? html`<p>${card.price}</p>` : ""}</a></li>`;
+/** イベントの札の一覧。none は、1 つも無いときの文 */
+export const eventCards = ({ cards, none }: { cards: EventCard[]; none: string }): Html =>
+  cards.length ? html`<ul class="cards">${cards.map(eventCard)}</ul>` : html`<p>${none}</p>`;

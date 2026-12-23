@@ -1,4 +1,5 @@
-// お客さんが施設をさがす画面（docs/booking.md「施設をさがす」）: はじめの画面、地域の画面、文字でさがした結果。ログインは要らない
+// お客さんが施設か、近くのイベントをさがす画面（docs/booking.md「施設をさがす」）: はじめの画面、地域の画面、現在地の近く、文字で
+// さがした結果。ログインは要らない
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
@@ -21,8 +22,9 @@ import { visitorOf } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { getSession } from "../../http/session.ts";
-import { cardsFor, type Facility, type When, whenOf } from "./open-times.ts";
-import { cityBody, foundBody, homeBody, MAX_TEXT, nearBody, prefectureBody } from "./views.ts";
+import { eventsFor } from "./events.ts";
+import { cardsFor, type Facility, type Place, type When, whenOf } from "./open-times.ts";
+import { cityBody, foundBody, homeBody, type Listing, MAX_TEXT, nearBody, prefectureBody } from "./views.ts";
 
 export const search = new Hono<AppEnv>();
 
@@ -31,13 +33,38 @@ const SEEN = "area";
 const YEAR = 365 * 24 * 60 * 60;
 
 const areaPath = ({ code }: { code: string }) => `/area/${code}`;
-/** 地域へのリンクと、その地域にある施設の数 */
+/** 地域へのリンクと、その地域にある施設の数。イベントの側では、イベントの数と間違えないように、施設と書く */
 const counted = (when: When, areas: { code: string; name: string }[], facilities: Facility[]) =>
-  areas.map(({ code, name }) => ({
-    href: when.link(areaPath({ code })),
-    name,
-    count: inArea(code, facilities).length,
-  }));
+  areas.map(({ code, name }) => {
+    const count = inArea(code, facilities).length;
+    return { href: when.link(areaPath({ code })), name, count, note: `${when.events ? "施設 " : ""}${count}件` };
+  });
+
+/** 距離を出さずに並べる施設 */
+const plain = (facilities: Facility[]): Place[] => facilities.map((facility) => ({ facility }));
+/** 並べる施設の組と、その見出し（無ければ空） */
+type Group = { title: string; places: Place[] };
+/**
+ * first と others の施設の札か、その施設のイベント。イベントは、日時の順の 1 つの一覧にまとめ、first の見出しを付ける。
+ * 施設が 1 件も無ければ undefined。count を渡すと、はじめのその数だけにする
+ */
+async function listOf(
+  c: C,
+  when: When,
+  { first, others, count }: { first: Group; others?: Group; count?: number },
+): Promise<Listing | undefined> {
+  const groups = [first, ...(others ? [others] : [])].filter((group) => group.places.length > 0);
+  const places = groups.flatMap((group) => group.places);
+  if (!places.length) return undefined;
+  if (when.events) return { events: { title: first.title, ...(await eventsFor(c, when, places, count)) } };
+  const card = await cardsFor(c, when, places.slice(0, count));
+  return { groups: groups.map((group) => ({ title: group.title, cards: group.places.slice(0, count).map(card) })) };
+}
+/** 近くに施設が無いときに出す、いちばん近い 1 件 */
+const nearestOnly = (nearest: Place): Group => ({ title: "いちばん近い施設", places: [nearest] });
+
+/** 市区町村と、その近くのイベントの見出し */
+const nearbyTitle = ({ name }: City) => `${name}の近くのイベント`;
 
 // ---------- はじめの画面 ----------
 
@@ -61,25 +88,29 @@ function firstArea(c: C, home: Prefecture | City | undefined) {
   return estimated && { area: estimated, reason: "いまの接続元から推定した都道府県です。" };
 }
 
-/** はじめの画面に出す施設の数 */
+/** はじめの画面に出す、施設かイベントの数 */
 const FIRST = 3;
-/** はじめの画面に出す、地域の見出しと施設、続きへのリンク */
+/** はじめの画面に出す、地域の見出しと、施設かイベント、続きへのリンク（続きが無ければ undefined） */
 async function preview(c: C, when: When, area: Prefecture | City, facilities: Facility[]) {
+  const show = (places: Place[]) => listOf(c, when, { first: { title: "", places }, count: FIRST });
   const href = when.link(areaPath(area));
+  const hasEvents = (list: Listing | undefined) => list && "events" in list && list.events.cards.length > 0;
   if ("cities" in area) {
     const found = inArea(area.code, facilities);
-    const first = found.slice(0, FIRST);
-    const card = await cardsFor(c, when, first);
-    const label = found.length ? `${area.name}の ${found.length}件をすべて見る` : `${area.name}の市区町村を選ぶ`;
-    return { title: `${area.name}の施設`, cards: first.map((facility) => card({ facility })), more: { href, label } };
+    const list = await show(plain(found));
+    const all = when.events
+      ? hasEvents(list) && `${area.name}のイベントを、もっと見る`
+      : found.length > 0 && `${area.name}の ${found.length}件をすべて見る`;
+    const title = `${area.name}の${when.events ? "イベント" : "施設"}`;
+    return { title, list, more: { href, label: all || `${area.name}の市区町村を選ぶ` } };
   }
   const { here, near, nearest } = around(area, facilities);
-  const first = [...here, ...near.map((v) => v.facility)].slice(0, FIRST);
-  const card = await cardsFor(c, when, nearest ? [nearest.facility] : first);
+  const list = await show(nearest ? [nearest] : plain([...here, ...near.map((v) => v.facility)]));
+  if (!when.events) return { title: `${area.name}の近く`, list, more: { href, label: "近い順に、もっと見る" } };
   return {
-    title: `${area.name}の近く`,
-    cards: nearest ? [card(nearest)] : first.map((facility) => card({ facility })),
-    more: { href, label: "近い順に、もっと見る" },
+    title: nearbyTitle(area),
+    list,
+    more: hasEvents(list) ? { href, label: "近くのイベントを、もっと見る" } : undefined,
   };
 }
 
@@ -128,28 +159,32 @@ search.get("/area/:code", async (c) => {
   setCookie(c, SEEN, code, cookieOptions(c.env.config, YEAR));
   const when = whenOf(c);
   const facilities = await c.var.store.facilities.listPublic();
-  const title = `${area.name}の施設`;
   if ("cities" in area) {
     const found = inArea(code, facilities);
-    const card = await cardsFor(c, when, found);
+    const title = `${area.name}の${when.events ? "イベント" : "施設"}`;
     const body = prefectureBody({
       when: when.view,
       name: area.name,
+      heading: when.events ? title : `${title} ${found.length}件`,
       cities: counted(when, area.cities, facilities),
-      cards: found.map((facility) => card({ facility })),
+      list: await listOf(c, when, { first: { title: "", places: plain(found) } }),
     });
     return render(c, title, body, { wide: true });
   }
   const { here, near, nearest } = around(area, facilities);
-  const others = (nearest ? [nearest] : near).map((v) => v.facility);
-  const card = await cardsFor(c, when, [...here, ...others]);
+  const title = when.events ? nearbyTitle(area) : `${area.name}の施設`;
+  const groups = nearest
+    ? { first: nearestOnly(nearest) }
+    : {
+        first: { title: "", places: plain(here) },
+        others: { title: "近くの市区町村の施設", places: plain(near.map((v) => v.facility)) },
+      };
   const body = cityBody({
     when: when.view,
     name: area.name,
+    heading: when.events ? title : `${title} ${here.length}件`,
     prefecture: { href: when.link(areaPath(area.prefecture)), name: area.prefecture.name },
-    here: here.map((facility) => card({ facility })),
-    near: near.map(({ facility }) => card({ facility })),
-    nearest: nearest && card(nearest),
+    list: await listOf(c, when, groups),
     home: await homeButton(c, when, area),
   });
   return render(c, title, body, { wide: true });
@@ -175,18 +210,11 @@ search.get("/near", async (c) => {
   const here = readRoughPoint((await c.var.cookies.get(c, HERE)) ?? "");
   if (!here) return c.redirect(when.link("/"));
   const { near, nearest } = around(here, await c.var.store.facilities.listPublic());
-  const shown = nearest ? [nearest] : near;
-  const card = await cardsFor(
-    c,
-    when,
-    shown.map((v) => v.facility),
-  );
   const city = cityNear(here);
   const body = nearBody({
     when: when.view,
     city: city?.name,
-    near: near.map(card),
-    nearest: nearest && card(nearest),
+    list: await listOf(c, when, { first: nearest ? nearestOnly(nearest) : { title: "", places: near } }),
     home: await homeButton(c, when, city),
   });
   return render(c, "現在地の近く", body, { wide: true });
@@ -205,7 +233,6 @@ search.get("/search", async (c) => {
   // 駅や施設の名前が、離れた地域と同じことがある（「三田」など）。その地域の外にも当たれば、移らずに、どちらも出す
   if (exact && area && !others.length && inArea(area.code, found).length === found.length)
     return c.redirect(when.link(areaPath(area)));
-  const card = await cardsFor(c, when, found);
   const body = foundBody({
     when: when.view,
     text,
@@ -214,7 +241,8 @@ search.get("/search", async (c) => {
       areas.map(({ code, label }) => ({ code, name: label })),
       facilities,
     ),
-    cards: found.map((facility) => card({ facility })),
+    title: when.events ? "見つかった施設のイベント" : `施設 ${found.length}件`,
+    list: await listOf(c, when, { first: { title: "", places: plain(found) } }),
     prefectures: counted(when, PREFECTURES, facilities),
   });
   return render(c, "さがした結果", body, { wide: true });

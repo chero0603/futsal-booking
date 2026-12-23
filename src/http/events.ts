@@ -1,11 +1,13 @@
-// イベントを出す画面（お客さんの施設のページ・スタッフのイベントの画面と「今日」）で、いっしょに使うもの
+// イベントを出す画面（お客さんの施設のページとさがす画面、スタッフのイベントの画面と「今日」）で、いっしょに使うもの
 import { openedMail } from "../domain/booking-mail.ts";
-import { deadlineText, EVENT_TYPES } from "../domain/event.ts";
-import { countText, isAccepting } from "../domain/event-status.ts";
+import { deadlineText, EVENT_TYPES, leastPrice } from "../domain/event.ts";
+import { countText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
 import { periodText } from "../domain/schedule.ts";
 import type { C } from "./context.ts";
+import { eventPath } from "./entry.ts";
+import type { Facility } from "./facility.ts";
 
 export type Event = NonNullable<Awaited<ReturnType<C["var"]["store"]["events"]["find"]>>>;
 
@@ -18,6 +20,26 @@ export const placeOf = ({ type, courts }: Event) => [EVENT_TYPES[type].label, ..
 /** 待っている組の数の文（例: 2 組）。だれも待っていないか、もう申し込めなければ空 */
 export const waitingText = (event: Event, now: Date) =>
   event.waiting && isAccepting(event, now) ? `${event.waiting} 組` : "";
+
+/** お客さんに出す一覧の札（src/http/views/event.ts）のうち、施設のページでも、さがす画面でも同じもの */
+export function cardOf(
+  facility: Pick<Facility, "path"> & { kinds: Pick<Facility["kinds"][number], "id">[] },
+  event: Omit<Event, "courts" | "waiting">,
+  now: Date,
+) {
+  const price = leastPrice(event.prices, facility.kinds);
+  return {
+    href: eventPath(facility, event),
+    name: event.name,
+    status: statusText(event, now),
+    price: [
+      price && `1 ${EVENT_TYPES[event.type].unit} ${price}`,
+      stateOf(event, now) === "full" ? "空きを待てます" : "",
+    ]
+      .filter(Boolean)
+      .join("　"),
+  };
+}
 
 /** イベントの内容。お客さんにもスタッフにも、同じものを見せる */
 export function factsOf(event: Event, now: Date) {

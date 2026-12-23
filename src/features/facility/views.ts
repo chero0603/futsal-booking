@@ -1,7 +1,7 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
 import { facilityContact } from "../../http/views/booking.ts";
-import { type EventDetails, eventDetails } from "../../http/views/event.ts";
+import { type EventCard, eventCards, type EventDetails, eventDetails } from "../../http/views/event.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
@@ -136,19 +136,11 @@ ${boardView(v.board)}
   .join("、")}です。</p>
 </div>`;
 
-/** イベントの札。status は、いまの状態（例: あと 3 人で開催）。place は種類とコート、price は料金（例: 1 人 1,000円から） */
-type EventCard = { href: string; name: string; status: string; period: string; place: string; price: string };
-const eventCard = (
-  card: EventCard,
-) => html`<li><a href="${card.href}"><strong>${card.name}</strong> <span class="tag">${card.status}</span>
-<p>${card.period}</p>
-<p>${card.place}</p>${card.price ? html`<p>${card.price}</p>` : ""}</a></li>`;
-
 /** イベントの一覧。types は種類で絞り込む札、none は、1 つも無いときの文 */
 export const eventsBody = (v: Head & { types: PickOption[]; cards: EventCard[]; none: string }): Html => html`
 ${head(v, "/events")}
 <nav aria-label="イベントの種類"><ul class="picks">${v.types.map(pickItem)}</ul></nav>
-${v.cards.length ? html`<ul class="cards">${v.cards.map(eventCard)}</ul>` : html`<p>${v.none}</p>`}`;
+${eventCards(v)}`;
 
 /** イベントのページ。facility は、施設の名前とパス、lost は、確かめる間に申し込めなくなったときの知らせ */
 export const eventBody = (
