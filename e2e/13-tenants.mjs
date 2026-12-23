@@ -100,6 +100,7 @@ await step("招待された人は、メールのコードでログインして�
   await page.fill("#otp", codeOf(await staffMail(OWNER, mark)));
   await page.click("text=確認する");
   await page.waitForURL(`${B}/staff/account`);
+  await page.fill("#name", "店長");
   await page.click("button:has-text('参加する')");
   await page.waitForURL(`${B}/staff/account?done=joined`);
   assert.match(await page.content(), /さくらゴルフ<\/a><span class="tag">代表者/);
@@ -178,7 +179,7 @@ await step("招待は、使用済み・別のアドレス・取り消し後・7 
   await admin.page.locator("li", { hasText: STAFF }).locator("button:has-text('招待を取り消す')").click();
   await admin.page.waitForURL(`${B}/admin/tenants/${sakura}?done=cancelled`);
   assert.equal(
-    (await staff.post(`/staff/invitations/${forStaff}/accept`)).location,
+    (await staff.post(`/staff/invitations/${forStaff}/accept`, { name: "佐藤" })).location,
     "/staff/account?done=failed",
     "取り消し後",
   );

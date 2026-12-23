@@ -4,24 +4,10 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { fullDate, openAs as openStaff, PHONE, press, watch, WIDE } from "./facility.mjs";
+import { fullDate, openAs as openStaff, PHONE, press, unexpected, watch, WIDE } from "./facility.mjs";
 import { B, log, one } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import {
-  day,
-  filled,
-  form,
-  free,
-  MANAGER,
-  MEMBER,
-  OWNER,
-  panel,
-  table,
-  TOP,
-  unfold,
-  unexpected,
-  uses,
-} from "./ledger.mjs";
+import { day, filled, form, free, MANAGER, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 const GUEST = `${B}/f/kawabe`;
 const nextDay = addDays(day, 1);

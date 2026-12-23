@@ -436,7 +436,7 @@ const paths = [...settings.routes, ...rates.routes, ...staffing.routes].map(({ m
     .replace(":courtId", "c1")
     .replace(":rateId", "r1")
     .replace(":invitationId", "i1")
-    .replace(":memberId", "m1")
+    .replace(":memberId", "s2-t1")
     .replace(/:operation\{(\w+).*\}/, "$1"),
 }));
 const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
@@ -449,6 +449,7 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
     ["admin", 200],
   ] as const) {
     const { app, tab } = await signedInStaff(t, role);
+    addStaff(app, "s2", "member@example.jp", "t1", "member");
     app.db
       .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
       .run("c1", "t1", "Aコート", 1);
@@ -457,7 +458,13 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
         'INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES (?, ?, ?, ?, ?, ?, ?)',
       )
       .run("r1", "t1", "c1", "[1]", 600, 720, "{}");
-    const before = [facilityOf(app), courtsOf(app), rows(app, "courtRate", "id")];
+    const state = () => [
+      facilityOf(app),
+      courtsOf(app),
+      rows(app, "courtRate", "id"),
+      rows(app, "tenantMember", "userId", "role", "renewedAt"),
+    ];
+    const before = state();
     for (const route of paths) {
       const res = await visit(tab, route);
       if (role === "member") {
@@ -466,8 +473,7 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
       } else if (route.method === "GET") assert.equal(res.status, expected, route.path);
       else assert.notEqual(res.status, 403, route.path);
     }
-    if (role === "member")
-      assert.deepEqual([facilityOf(app), courtsOf(app), rows(app, "courtRate", "id")], before, "何も変わらない");
+    if (role === "member") assert.deepEqual(state(), before, "何も変わらない");
     const menu = (await tab.get("/staff/t/t1")).text;
     assert.equal(/>設定<\/a>/.test(menu), role === "admin", "使えない人のメニューには出さない");
   }

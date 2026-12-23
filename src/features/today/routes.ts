@@ -5,9 +5,10 @@ import { codeText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { fullDate, periodParts } from "../../domain/schedule.ts";
+import { daysLeft, daysLeftText, isExpiring, isManager } from "../../domain/tenant.ts";
 import { noShowFee, type Visit, visited, VISITS, visitsOf } from "../../domain/visit.ts";
 import { actorOf } from "../../http/actor.ts";
-import type { AppEnv } from "../../http/context.ts";
+import type { AppEnv, C } from "../../http/context.ts";
 import { readForm } from "../../http/forms.ts";
 import {
   askedDate,
@@ -57,6 +58,16 @@ const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
   };
 };
 
+/** もうすぐ使えなくなるスタッフと、もう止まっているスタッフ。知らせるのは、続けられる人（代表者と管理者）にだけ */
+async function expiringStaff(c: C, o: OpenedFacility, now: Date) {
+  if (!isManager(o.role)) return [];
+  const members = await c.var.store.tenants.members(o.tenant.id);
+  return members
+    .map((m) => ({ name: m.name, days: daysLeft(m, now) }))
+    .filter(({ days }) => isExpiring(days))
+    .map(({ name, days }) => `${name}（${daysLeftText(days)}）`);
+}
+
 today.get(
   "/staff/t/:id",
   opened(async (c, o) => {
@@ -67,6 +78,8 @@ today.get(
     const bookings = await c.var.store.bookings.between(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
     const body = todayBody({
       heading: `${date === current ? "今日 " : ""}${fullDate(date)}`,
+      expiring: await expiringStaff(c, o, now),
+      staffing: `/staff/t/${o.tenant.id}/settings/staff`,
       previous: goTo(addDays(date, -1)),
       next: goTo(addDays(date, 1)),
       back: date === current ? null : dayLink(o, current),

@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { fullDate, openAs, press, WIDE } from "./facility.mjs";
+import { fullDate, openAs, press, unexpected, WIDE } from "./facility.mjs";
 import { one } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, filled, form, free, OWNER, panel, table, unexpected, unfold, uses } from "./ledger.mjs";
+import { day, filled, form, free, OWNER, panel, table, unfold, uses } from "./ledger.mjs";
 
 const browser = await chromium.launch();
 const problems = [];

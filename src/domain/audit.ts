@@ -37,6 +37,7 @@ export const AUDIT_ACTIONS = {
   "staff.invite": { label: "スタッフを招待", target: "invitation" },
   "staff.cancel_invite": { label: "スタッフの招待を取り消し", target: "invitation" },
   "staff.change_role": { label: "スタッフの役割を変更", target: "staff" },
+  "staff.renew": { label: "スタッフの所属を続ける", target: "staff" },
   "staff.remove": { label: "スタッフを解除", target: "staff" },
   "booking.create": { label: "予約を入れる", target: "booking" },
   "booking.change_price": { label: "予約の料金を変更", target: "booking" },

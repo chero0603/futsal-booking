@@ -45,6 +45,7 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["staff.invite", "スタッフを招待", "invitation"],
       ["staff.cancel_invite", "スタッフの招待を取り消し", "invitation"],
       ["staff.change_role", "スタッフの役割を変更", "staff"],
+      ["staff.renew", "スタッフの所属を続ける", "staff"],
       ["staff.remove", "スタッフを解除", "staff"],
       ["booking.create", "予約を入れる", "booking"],
       ["booking.change_price", "予約の料金を変更", "booking"],

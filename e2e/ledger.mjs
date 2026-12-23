@@ -63,7 +63,3 @@ export const form = (name, tel) => ({
   price: "16000",
   quoted: "16000",
 });
-
-/** ブラウザのエラー。断られた操作（400）は、ブラウザがエラーとして数えるので除く */
-export const unexpected = (problems) =>
-  problems.filter((problem) => !/the server responded with a status of 400/.test(problem));

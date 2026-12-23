@@ -131,22 +131,29 @@ export const adminTables = {
 
 /**
  * 施設のスタッフのテーブル。会員・サービス管理者とはテーブルごと分ける（src/infra/staff-auth.ts）。
- * 施設・所属・招待は organization プラグインの標準のテーブルを、名前だけ変えて使う
+ * 施設・所属・招待は organization プラグインの標準のテーブルを使う（tenantSchema）
  */
 export const staffModels = {
-  user: { modelName: "staffUser" },
+  user: {
+    modelName: "staffUser",
+    // 最後にログインした日時。ログアウトや期限でログインが消えても残す
+    additionalFields: { lastLoginAt: { type: "date", required: false, input: false } },
+  },
   session: { modelName: "staffSession" },
   account: { modelName: "staffAccount" },
   verification: { modelName: "staffVerification" },
 } satisfies Pick<BetterAuthOptions, "user" | "session" | "account" | "verification">;
 
-/** organization プラグインに渡すテーブルの名前と、施設の停止 */
+/** organization プラグインに渡すテーブルの名前と、施設の停止、所属を続けることを確かめた日時（参加してから確かめるまでは空） */
 export const tenantSchema = {
   organization: {
     modelName: "tenant",
     additionalFields: { disabledAt: { type: "date", required: false, input: false } },
   },
-  member: { modelName: "tenantMember" },
+  member: {
+    modelName: "tenantMember",
+    additionalFields: { renewedAt: { type: "date", required: false, input: false } },
+  },
   invitation: { modelName: "tenantInvitation" },
 } satisfies OrganizationOptions["schema"];
 

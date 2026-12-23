@@ -18,8 +18,8 @@ addFacility("midori", "みどりフットサル", [
 openCourts("midori", ["A", "B"]);
 addFacility("aoba", "あおばフットサル", [{ email: BOTH, role: "admin" }]);
 db.prepare(
-  `INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES ('midori-both', 'midori', ?, 'member', '')`,
-).run(BOTH);
+  `INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES ('midori-both', 'midori', ?, 'member', ?)`,
+).run(BOTH, new Date().toISOString());
 
 const TOP = `${B}/staff/t/midori`;
 const today = dateOf(new Date());
@@ -220,7 +220,7 @@ await step("「今日」の画面は、長い名前・チーム名・コート�
         .map((part) => part.textContent),
     );
     assert.deepEqual(spilled, [], `幅 ${width}`);
-    const who = await row(page, first).locator(".who").boundingBox();
+    const who = await row(page, first).locator(".full").boundingBox();
     assert.ok(who.width >= 180, `幅 ${width} で、名前の欄が ${who.width} しか無い`);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= width, `幅 ${width}`);
   }

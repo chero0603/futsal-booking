@@ -60,7 +60,9 @@ test("ログインすると、所属が 1 つなら「今日」の画面が、2 
     ]);
   };
   addTenant(app, "t2", "やま");
-  app.db.exec(`INSERT INTO "tenantMember" SELECT 's1-t2', 't2', "userId", 'admin', "createdAt" FROM "tenantMember"`);
+  app.db.exec(
+    `INSERT INTO "tenantMember" SELECT 's1-t2', 't2', "userId", 'admin', "createdAt", "renewedAt" FROM "tenantMember"`,
+  );
   assert.equal(await entrance(), "/staff/account");
   assert.deepEqual(await choices(), [
     [["うみ", "担当者"], "/staff/t/t1"],
@@ -74,8 +76,8 @@ test("ログインすると、所属が 1 つなら「今日」の画面が、2 
   );
   invited.run(OWNER);
   assert.equal(await entrance(), "/staff/account");
-  assert.deepEqual(screen(await tab.get("/staff/account")).actions[0], "/staff/invitations/i1/accept 参加する");
-  app.db.exec(`DELETE FROM "tenantInvitation"; UPDATE "tenant" SET "disabledAt" = 'x' WHERE "id" = 't1'`);
+  assert.match((await tab.get("/staff/account")).text, /formaction="\/staff\/invitations\/i1\/accept"/);
+  app.db.exec(`DELETE FROM "tenantInvitation"; UPDATE "tenant" SET "disabledAt" = '2026-01-01T00:00:00Z'`);
   assert.equal(await entrance(), "/staff/account");
   assert.deepEqual(await choices(), [[["うみ", "停止中"], undefined]]);
   app.db.exec('DELETE FROM "tenantMember"');
@@ -101,7 +103,7 @@ test("スタッフのログインは、使い続けていても、ログイン�
   assert.equal((await tab.get(TENANT)).location, LOGIN);
 });
 
-test("スタッフの招待・取り消し・役割の変更・解除は、ログインから 10 分を過ぎたら、確かめ直すまでできない", async (t) => {
+test("スタッフの招待・取り消し・続ける・役割の変更・解除は、ログインから 10 分を過ぎたら、確かめ直すまでできない", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
   const { app, tab } = await signedInStaff(t);
   addStaff(app, "s2", "member@example.jp", "t1", "member");
@@ -111,21 +113,28 @@ test("スタッフの招待・取り消し・役割の変更・解除は、ロ�
   const operations = [
     { path: `${STAFFING}/invite`, form: { email: "another@example.jp", role: "member" } },
     { path: `${STAFFING}/invitations/${invitation}/cancel`, form: {} },
+    { path: `${STAFFING}/members/s2-t1/renew`, form: {} },
     { path: `${STAFFING}/members/s2-t1/role`, form: { role: "admin" } },
     { path: `${STAFFING}/members/s2-t1/remove`, form: {} },
   ];
-  const state = () => [rows(app, "tenantInvitation", "email", "status"), rows(app, "tenantMember", "userId", "role")];
-  const buttons = async () => screen(await tab.get(STAFFING)).actions.map((action) => action.split(" ")[1]);
+  const state = () => [
+    rows(app, "tenantInvitation", "email", "status"),
+    rows(app, "tenantMember", "userId", "role", "renewedAt"),
+  ];
+  const member = `${STAFFING}/members/s2-t1`;
+  const buttons = async () => {
+    const { actions, links } = screen(await tab.get(STAFFING));
+    return [...actions.map((action) => action.split(" ")[1]), ...links];
+  };
   const before = state();
-  assert.deepEqual(await buttons(), ["変更する", "解除する", "招待を取り消す", "招待する"]);
+  assert.deepEqual(await buttons(), ["続ける", "招待を取り消す", "招待する", `${member} 変更`]);
   t.mock.timers.setTime(T0 + 10 * MINUTE);
   for (const { path, form } of operations) assert.equal((await tab.post(path, form)).location, confirmPath, path);
+  assert.equal((await tab.get(member)).location, confirmPath, "変更の画面");
   assert.deepEqual(state(), before);
   // 一覧は見られる。ボタンの代わりに、本人の確認へのリンクが出る
-  assert.deepEqual(await buttons(), []);
-  const page = await tab.get(STAFFING);
-  assert.match(page.text, /member@example\.jp/);
-  assert.deepEqual(screen(page).links, [`${confirmPath} 本人の確認をする`]);
+  assert.deepEqual(await buttons(), [`${confirmPath} 本人の確認をする`]);
+  assert.match((await tab.get(STAFFING)).text, /member@example\.jp/);
 
   // 自分のアドレスが入った画面から、コードで確かめると、元の画面に戻って操作できる
   const confirm = await tab.get(confirmPath);
@@ -141,9 +150,14 @@ test("スタッフの招待・取り消し・役割の変更・解除は、ロ�
   ]);
   await app.settle();
   assert.equal((await tab.post(`/staff/login/verify?next=${STAFFING}`, { otp: lastCode(app) })).location, STAFFING);
-  assert.deepEqual(await buttons(), ["変更する", "解除する", "招待を取り消す", "招待する"]);
+  assert.deepEqual(await buttons(), ["続ける", "招待を取り消す", "招待する", `${member} 変更`]);
+  assert.equal((await tab.get(member)).status, 200);
   for (const { path, form } of operations)
-    assert.match((await tab.post(path, form)).location ?? "", /done=(invited|cancelled|changed|removed)$/, path);
+    assert.match(
+      (await tab.post(path, form)).location ?? "",
+      /done=(invited|cancelled|renewed|changed|removed)$/,
+      path,
+    );
 });
 
 test("スタッフの管理の結果は、設定の「スタッフ」の上に知らせる。できなかったときは、誤りとして出す", async (t) => {
@@ -159,6 +173,7 @@ test("スタッフの管理の結果は、設定の「スタッフ」の上に�
   ]);
   const invitation = String(rows(app, "tenantInvitation", "id")[0]?.[0]);
   assert.deepEqual(await after(`/invitations/${invitation}/cancel`), ["info: 招待を取り消しました。"]);
+  assert.deepEqual(await after("/members/s2-t1/renew"), ["info: 続けて使えるようにしました。"]);
   assert.deepEqual(await after("/members/s2-t1/role", { role: "admin" }), ["info: 役割を変更しました。"]);
   assert.deepEqual(await after("/members/s2-t1/remove"), ["info: スタッフを解除しました。"]);
   assert.deepEqual(await after("/members/s1-t1/remove"), [

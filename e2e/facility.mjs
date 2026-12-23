@@ -1,4 +1,4 @@
-// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。20・21・23 が使う
+// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。14・20・21・23 が使う
 import { isHoliday } from "../src/domain/holiday.ts";
 import { B, db } from "./harness.mjs";
 import { STILL, staffLogin } from "./browser.mjs";
@@ -66,6 +66,10 @@ export function watch(page, problems) {
   page.on("pageerror", (e) => problems.push(String(e)));
   return page;
 }
+
+/** ブラウザのエラー。断られた操作（400）は、ブラウザがエラーとして数えるので除く */
+export const unexpected = (problems) =>
+  problems.filter((problem) => !/the server responded with a status of 400/.test(problem));
 
 /** メールのコードでログインしたスタッフの、ブラウザの画面 */
 export async function openAs(browser, email, problems, options = STILL) {

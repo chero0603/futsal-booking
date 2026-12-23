@@ -4,11 +4,17 @@ import { z } from "zod";
 import { TENANT_INVITE_DAYS, TENANT_ROLE_IDS } from "../../domain/tenant.ts";
 import type { Actor } from "../../domain/audit.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { all, changes, flag, nullableDate, one } from "./rows.ts";
+import { all, changes, date, flag, nullableDate, one } from "./rows.ts";
 
 const role = z.enum(TENANT_ROLE_IDS);
 const tenantRow = z.object({ id: z.string(), name: z.string(), disabledAt: nullableDate });
-const membershipRow = tenantRow.extend({ role });
+const membershipRow = tenantRow.extend({ role, renewedAt: date });
+
+/** 所属を続けることを確かめた日時。まだ確かめていなければ、参加した日時（m は tenantMember） */
+const RENEWED_AT = `coalesce(m."renewedAt", m."createdAt") AS "renewedAt"`;
+/** スタッフの所属先（あとに WHERE を続ける） */
+const MEMBERSHIPS = `SELECT t."id", t."name", t."disabledAt", m."role", ${RENEWED_AT}
+  FROM "tenantMember" m JOIN "tenant" t ON t."id" = m."organizationId"`;
 
 /** 停止されていない施設の、期限内の参加待ちの招待（SQL の条件。i は tenantInvitation、now は今の時刻の引数） */
 const usableInvitation = (now: string) => `i."status" = 'pending' AND i."expiresAt" > ${now}
@@ -45,6 +51,27 @@ async function invite(db: D1Database, tenantId: string, email: string, actor: Ac
   return (invited?.meta.changes ?? 0) > 0;
 }
 
+/** 施設のスタッフ（参加した順） */
+const members = (db: D1Database, tenantId: string) =>
+  all(
+    db
+      .prepare(
+        `SELECT m."id", m."userId", u."name", u."email", m."role", u."lastLoginAt", ${RENEWED_AT}
+         FROM "tenantMember" m JOIN "staffUser" u ON u."id" = m."userId"
+         WHERE m."organizationId" = ? ORDER BY m."createdAt", m."id"`,
+      )
+      .bind(tenantId),
+    z.object({
+      id: z.string(),
+      userId: z.string(),
+      name: z.string(),
+      email: z.string(),
+      role,
+      lastLoginAt: nullableDate,
+      renewedAt: date,
+    }),
+  );
+
 export const tenantStore = (db: D1Database) => ({
   /** 施設の一覧（新しい順） */
   list: () =>
@@ -57,15 +84,6 @@ export const tenantStore = (db: D1Database) => ({
       tenantRow,
     );
     if (!tenant) return null;
-    const members = await all(
-      db
-        .prepare(
-          `SELECT m."id", m."userId", u."email", m."role" FROM "tenantMember" m JOIN "staffUser" u ON u."id" = m."userId"
-           WHERE m."organizationId" = ? ORDER BY m."createdAt", m."id"`,
-        )
-        .bind(id),
-      z.object({ id: z.string(), userId: z.string(), email: z.string(), role }),
-    );
     const invitations = await all(
       db
         .prepare(
@@ -78,11 +96,32 @@ export const tenantStore = (db: D1Database) => ({
         email: z.string(),
         role,
         status: z.string(),
-        expiresAt: z.string().transform((v) => new Date(v)),
+        expiresAt: date,
       }),
     );
-    return { ...tenant, members, invitations };
+    return { ...tenant, members: await members(db, id), invitations };
   },
+
+  members: (id: string) => members(db, id),
+
+  /**
+   * スタッフの所属を続けることを確かめ、その日から数え直す。役割を変えた後も、同じように数え直す
+   * （action は、どちらとして記録するか）
+   */
+  renew: (
+    tenantId: string,
+    member: { id: string; userId: string },
+    action: "staff.renew" | "staff.change_role",
+    actor: Actor,
+    now = new Date(),
+  ) =>
+    change(
+      db,
+      db
+        .prepare(`UPDATE "tenantMember" SET "renewedAt" = ? WHERE "id" = ? AND "organizationId" = ?`)
+        .bind(now.toISOString(), member.id, tenantId),
+      recordIfChanged(db, action, actor, member.userId, now),
+    ),
 
   /** 施設を作る。作った施設の ID を返す */
   create: async (name: string, actor: Actor, now = new Date()) => {
@@ -151,12 +190,7 @@ export const membershipStore = (db: D1Database) => ({
   /** スタッフの所属先（停止中を含む）と、参加できる招待 */
   forStaff: async (userId: string, email: string, now = new Date()) => ({
     tenants: await all(
-      db
-        .prepare(
-          `SELECT t."id", t."name", t."disabledAt", m."role" FROM "tenantMember" m JOIN "tenant" t ON t."id" = m."organizationId"
-           WHERE m."userId" = ? ORDER BY t."name", t."id"`,
-        )
-        .bind(userId),
+      db.prepare(`${MEMBERSHIPS} WHERE m."userId" = ? ORDER BY t."name", t."id"`).bind(userId),
       membershipRow,
     ),
     invitations: await all(
@@ -173,12 +207,7 @@ export const membershipStore = (db: D1Database) => ({
   /** スタッフの、ある施設への所属。所属していなければ null */
   membership: (userId: string, tenantId: string) =>
     one(
-      db
-        .prepare(
-          `SELECT t."id", t."name", t."disabledAt", m."role" FROM "tenantMember" m JOIN "tenant" t ON t."id" = m."organizationId"
-           WHERE m."userId" = ? AND m."organizationId" = ?`,
-        )
-        .bind(userId, tenantId),
+      db.prepare(`${MEMBERSHIPS} WHERE m."userId" = ? AND m."organizationId" = ?`).bind(userId, tenantId),
       membershipRow,
     ),
 });

@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import {
   canChangeStaff,
   canManageStaff,
-  canOpenTenant,
+  daysLeft,
+  daysLeftText,
   invitableRoles,
   invitationState,
+  isExpiring,
   isManager,
+  membershipState,
 } from "../src/domain/tenant.ts";
 import { decision as test } from "./decision.ts";
 import { T0 } from "./helpers.ts";
@@ -23,10 +26,38 @@ test("招待は期限まで参加待ちで、期限を過ぎると切れる。�
     assert.equal(invitationState({ status, expiresAt: new Date(expiresAt) }, T0), state, `${status} ${expiresAt}`);
 });
 
-test("施設の画面を使えるのは、所属していて、施設が停止されていないときだけ", () => {
-  assert.equal(canOpenTenant({ disabledAt: null }), true);
-  assert.equal(canOpenTenant({ disabledAt: new Date(T0) }), false);
-  assert.equal(canOpenTenant(null), false);
+/** 2026-10-01 の 9:00（日本時間）から、days 日後の、日本時間の hour 時 */
+const after = (days: number, hour = 9) => new Date(Date.UTC(2026, 9, 1 + days, hour - 9));
+
+test("担当者は、参加した日か、最後に確かめた日から 90 日たつと使えなくなる。時刻によらず、日で数える", () => {
+  const left = (days: number, hour?: number) => daysLeft({ role: "member", renewedAt: after(0) }, after(days, hour));
+  assert.deepEqual([left(0), left(0, 23), left(1, 0)], [90, 90, 89]);
+  assert.deepEqual([left(89, 23), left(90, 0), left(200)], [1, 0, 0]);
+  for (const role of ["owner", "admin"] as const)
+    assert.equal(daysLeft({ role, renewedAt: after(0) }, after(200)), null, `${role} は止めない`);
+});
+
+test("残りが 14 日を切ると知らせる。止まった人も含め、期限の無い人は含めない", () => {
+  assert.deepEqual([14, 13, 1, 0, null].map(isExpiring), [false, true, true, true, false]);
+  assert.deepEqual([90, 1, 0, null].map(daysLeftText), ["あと90日", "あと1日", "止まっています", "期限なし"]);
+});
+
+test("施設の画面を使えるのは、施設が停止されておらず、使い続けるかの確認が済んでいる人だけ", () => {
+  const cases = [
+    ["member", null, 89, "open"],
+    ["member", null, 90, "paused"],
+    ["owner", null, 90, "open"],
+    ["admin", null, 90, "open"],
+    ["member", after(0), 0, "disabled"],
+    ["member", after(0), 90, "disabled"],
+    ["owner", after(0), 0, "disabled"],
+  ] as const;
+  for (const [role, disabledAt, days, state] of cases)
+    assert.equal(
+      membershipState({ role, disabledAt, renewedAt: after(0) }, after(days)),
+      state,
+      `${role} ${days} 日後`,
+    );
 });
 
 test("施設の設定を変えられるのは、代表者と管理者。担当者は変えられない", () => {

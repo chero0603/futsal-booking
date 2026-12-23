@@ -182,6 +182,7 @@ await step(
       "staff.invite": "invitation",
       "staff.cancel_invite": "invitation",
       "staff.change_role": "staff",
+      "staff.renew": "staff",
       "staff.remove": "staff",
     };
     const rows = q('SELECT "action", "actorType", "targetType", "device" FROM "auditLog"');
@@ -191,6 +192,7 @@ await step(
       "tenant.create",
       "staff.invite",
       "staff.change_role",
+      "staff.renew",
       "staff.remove",
       "member.suspend",
       "account.sign_in",

@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { fullDate, openAs, press, WIDE } from "./facility.mjs";
+import { fullDate, openAs, press, unexpected, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, filled, form, MEMBER, OWNER, panel, table, TOP, unexpected, unfold, uses } from "./ledger.mjs";
+import { day, filled, form, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 // B コートは 12 時からで、1 時間 9,000 円。A と B は、つなげても貸す
 const prices = { general: { visitor: 9000, member: 9000 } };

@@ -243,7 +243,8 @@ create table "staffUser" (
   "emailVerified" integer not null,
   "image" text,
   "createdAt" date not null,
-  "updatedAt" date not null
+  "updatedAt" date not null,
+  "lastLoginAt" date
 );
 
 create table "staffSession" (
@@ -317,7 +318,8 @@ create table "tenantMember" (
   "organizationId" text not null references "tenant" ("id") on delete cascade,
   "userId" text not null references "staffUser" ("id") on delete cascade,
   "role" text not null,
-  "createdAt" date not null
+  "createdAt" date not null,
+  "renewedAt" date
 );
 create index "tenantMember_organizationId_idx" on "tenantMember" ("organizationId");
 create index "tenantMember_userId_idx" on "tenantMember" ("userId");

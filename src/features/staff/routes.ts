@@ -1,12 +1,14 @@
-// 施設のスタッフの画面: ログイン、入口、アカウント（施設の切り替え・招待への参加・ログアウト）、パスキーの登録。
+// 施設のスタッフの画面: ログイン、入口、アカウント（施設の切り替え・招待への参加・名前・ログアウト）、パスキーの登録。
 // スタッフの管理は staffing.ts
 import { Hono } from "hono";
-import { canOpenTenant, TENANT_ROLES } from "../../domain/tenant.ts";
+import { z } from "zod";
+import { membershipState, TENANT_ROLES } from "../../domain/tenant.ts";
 import { deviceLabel } from "../../domain/ua.ts";
 import { redirectWithCookies } from "../../http/auth-response.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
+import { checkForm, line } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
 import { staffing } from "./staffing.ts";
@@ -18,6 +20,7 @@ staff.route("/", staffing);
 const DONE_NOTICES = new Map(
   Object.entries({
     joined: "施設に参加しました。",
+    named: "名前を保存しました。",
     passkey: "パスキーを登録しました。次からはパスキーでログインできます。",
     revoked: "ほかの端末をログアウトし、登録していたパスキーを消しました。",
     failed:
@@ -90,28 +93,59 @@ staff.get("/staff", async (c) => {
   if (s instanceof Response) return s;
   const { tenants, invitations } = await c.var.store.memberships.forStaff(s.user.id, s.user.email);
   const [tenant, ...others] = tenants;
-  const isOnly = tenant && canOpenTenant(tenant) && !others.length && !invitations.length;
+  const isOnly = tenant && membershipState(tenant, new Date()) === "open" && !others.length && !invitations.length;
   return c.redirect(isOnly ? `/staff/t/${tenant.id}` : "/staff/account");
 });
 
-staff.get("/staff/account", async (c) => {
-  const s = await requireStaff(c, { next: "/staff/account" });
-  if (s instanceof Response) return s;
-  const { tenants, invitations } = await c.var.store.memberships.forStaff(s.user.id, s.user.email);
+const nameForm = z.object({ name: line("名前", 30) });
+type Account = Exclude<Awaited<ReturnType<typeof requireStaff>>, Response>;
+
+/** アカウントの画面。errors と sent は、名前を入れ直してもらうときの、誤りと送られた値 */
+async function accountPage(
+  c: C,
+  { user }: Account,
+  { errors = [], sent = { name: user.name } }: { errors?: FieldError[]; sent?: Record<string, string> } = {},
+) {
+  const { tenants, invitations } = await c.var.store.memberships.forStaff(user.id, user.email);
+  const now = new Date();
   const done = c.req.query("done") ?? "";
   const body = staffAccountBody({
-    email: s.user.email,
-    tenants: tenants.map((t) => ({ ...t, disabled: t.disabledAt !== null, role: TENANT_ROLES[t.role] })),
+    email: user.email,
+    name: { value: sent["name"] ?? "", saved: user.name !== "", errors },
+    tenants: tenants.map((t) => ({ ...t, role: TENANT_ROLES[t.role], state: membershipState(t, now) })),
     invitations,
     notice: DONE_NOTICES.get(done) ?? null,
     failed: done === "failed",
   });
-  return render(c, "アカウント", body);
+  return render(c, "アカウント", body, { form: true, status: errors.length ? 400 : 200 });
+}
+
+/** ログイン中のスタッフの名前を変える。どの施設のスタッフの一覧にも、この名前が出る */
+const rename = (c: C, name: string) => c.var.staffAuth.api.updateUser({ body: { name }, headers: c.req.raw.headers });
+
+staff.get("/staff/account", async (c) => {
+  const s = await requireStaff(c, { next: "/staff/account" });
+  return s instanceof Response ? s : accountPage(c, s);
 });
 
+staff.post("/staff/name", async (c) => {
+  const s = await requireStaff(c, { next: "/staff/account" });
+  if (s instanceof Response) return s;
+  const form = await checkForm(c, nameForm);
+  if (!form.ok) return accountPage(c, s, form);
+  await rename(c, form.data.name);
+  return c.redirect("/staff/account?done=named");
+});
+
+/** 招待に参加する。はじめて参加する人（まだ名前の無い人）は、名前も入れる */
 staff.post("/staff/invitations/:id/accept", async (c) => {
   const s = await requireStaff(c);
   if (s instanceof Response) return s;
+  if (!s.user.name) {
+    const form = await checkForm(c, nameForm);
+    if (!form.ok) return accountPage(c, s, form);
+    await rename(c, form.data.name);
+  }
   const res = await c.var.staffAuth.api.acceptInvitation({
     body: { invitationId: c.req.param("id") },
     headers: c.req.raw.headers,

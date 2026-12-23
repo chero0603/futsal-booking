@@ -1,4 +1,5 @@
 // 施設とスタッフの規則（docs/rules.md「施設とスタッフ」）
+import { daysBetween } from "./jst.ts";
 
 /** 招待から参加までの日数 */
 export const TENANT_INVITE_DAYS = 7;
@@ -20,12 +21,39 @@ export function invitationState(invitation: Invitation, now = Date.now()): Invit
   return invitation.expiresAt.getTime() > now ? "pending" : "expired";
 }
 
-/** スタッフが施設の画面を使えるか。所属していて、施設が停止されていないときだけ */
-export const canOpenTenant = (membership: { disabledAt: Date | null } | null) =>
-  membership !== null && membership.disabledAt === null;
-
 /** 施設を管理する役割（代表者・管理者）か。施設の設定は、この役割だけが変えられる */
 export const isManager = (role: TenantRole) => role !== "member";
+
+/** 代表者と管理者のほかのスタッフが、使い続けるかを確かめる間隔（日） */
+const RENEWAL_DAYS = 90;
+/** 残りの日数がこれより少なくなったら、代表者と管理者に知らせる */
+const RENEWAL_NOTICE_DAYS = 14;
+
+/**
+ * 使い続けられる残りの日数（日本の日付で数える）。0 なら止まっている。代表者と管理者は止めないので null。
+ * renewedAt は、参加した日時か、最後に確かめた日時
+ */
+export const daysLeft = ({ role, renewedAt }: { role: TenantRole; renewedAt: Date }, now: Date) =>
+  isManager(role) ? null : Math.max(0, RENEWAL_DAYS - daysBetween(renewedAt, now));
+
+/** もうすぐ使えなくなるか、もう止まっているか */
+export const isExpiring = (days: number | null) => days !== null && days < RENEWAL_NOTICE_DAYS;
+
+/** 残りの日数の文 */
+export const daysLeftText = (days: number | null) =>
+  days === null ? "期限なし" : days === 0 ? "止まっています" : `あと${days}日`;
+
+/**
+ * 所属している施設の画面を使えるか。open だけが使える。disabled は施設の利用の停止中（だれも使えない）、
+ * paused は使い続けるかの確認がまだ（その人だけが使えない）
+ */
+export function membershipState(
+  membership: { role: TenantRole; renewedAt: Date; disabledAt: Date | null },
+  now: Date,
+): "open" | "disabled" | "paused" {
+  if (membership.disabledAt) return "disabled";
+  return daysLeft(membership, now) === 0 ? "paused" : "open";
+}
 
 /**
  * スタッフ（または招待）を扱えるか。代表者はすべて、管理者は代表者以外、担当者はどれも扱えない。

@@ -29,17 +29,23 @@ const passkeyNotice = (config: AppConfig, queueMail: (mail: Mail) => Promise<voi
     await queueMail(staffPasskeyMail(config, current.user.email, formatJst(new Date()), device));
   });
 
-/** 同じ端末でログインし直したら（本人の確認も）、前のログインを消す。Cookie を置き換えるだけだと、使えるまま残る */
-const replaceSession = {
+/**
+ * ログインしたら、その日時をスタッフに残す（スタッフの一覧に出す）。同じ端末でログインし直したときは（本人の確認も）、
+ * 前のログインを消す。Cookie を置き換えるだけだと、使えるまま残る
+ */
+const databaseHooks: NonNullable<BetterAuthOptions["databaseHooks"]> = {
   session: {
     create: {
-      after: async (_, ctx) => {
-        const current = ctx && (await getSessionFromCtx(ctx));
-        if (current) await ctx.context.internalAdapter.deleteSession(current.session.token);
+      after: async ({ userId, createdAt }, ctx) => {
+        if (!ctx) return;
+        const { internalAdapter } = ctx.context;
+        await internalAdapter.updateUser(userId, { lastLoginAt: createdAt });
+        const current = await getSessionFromCtx(ctx);
+        if (current) await internalAdapter.deleteSession(current.session.token);
       },
     },
   },
-} satisfies BetterAuthOptions["databaseHooks"];
+};
 
 export function createStaffAuth(
   { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
@@ -76,7 +82,7 @@ export function createStaffAuth(
       backgroundTasks: { handler: (p: Promise<unknown>) => executionCtx.waitUntil(p) },
     },
     hooks: { after: passkeyNotice({ ...config, appName }, queueMail) },
-    databaseHooks: replaceSession,
+    databaseHooks,
     plugins: [
       emailOTP({
         otpLength: 6,

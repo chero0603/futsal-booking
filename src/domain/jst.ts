@@ -19,5 +19,8 @@ export const minutesOf = (date: string, at: Date) => minutesBetween(timeOf(date,
 
 export const addDays = (date: string, days: number) => iso(Date.parse(date) + days * DAY);
 
+/** from の日から to の日までの日数。同じ日なら、時刻によらず 0 */
+export const daysBetween = (from: Date, to: Date) => (Date.parse(dateOf(to)) - Date.parse(dateOf(from))) / DAY;
+
 /** 曜日。0 = 日 … 6 = 土 */
 export const weekday = (date: string) => new Date(date).getUTCDay();

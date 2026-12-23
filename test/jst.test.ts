@@ -1,6 +1,6 @@
 // 日本時間の日付と時刻（src/domain/jst.ts）
 import assert from "node:assert/strict";
-import { addDays, dateOf, minutesOf, timeOf, weekday } from "../src/domain/jst.ts";
+import { addDays, dateOf, daysBetween, minutesOf, timeOf, weekday } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { inEachTimeZone } from "./helpers.ts";
 
@@ -26,6 +26,17 @@ test("日付を足し引きすると、月と年をまたぐ", () => {
     [addDays("2026-12-31", 1), addDays("2027-03-01", -1), addDays("2028-02-28", 1), addDays("2026-12-25", 0)],
     ["2027-01-01", "2027-02-28", "2028-02-29", "2026-12-25"],
   );
+});
+
+test("日数は、時刻によらず、日本の日付で数える", () => {
+  const night = new Date("2026-12-31T14:59:00Z"); // 31 日の 23:59
+  const cases = [
+    [night, new Date("2026-12-31T15:00:00Z"), 1],
+    [night, new Date("2026-12-30T15:00:00Z"), 0],
+    [night, new Date("2026-12-30T14:59:00Z"), -1],
+    [new Date("2026-12-01T00:00:00Z"), new Date("2027-03-01T14:00:00Z"), 90],
+  ] as const;
+  for (const [from, to, days] of cases) assert.equal(daysBetween(from, to), days, to.toISOString());
 });
 
 test("曜日は、日曜の 0 から土曜の 6 まで", () => {

@@ -1,7 +1,7 @@
 import { html } from "hono/html";
 import type { FieldError } from "../../http/fields.ts";
 import { FIELDS } from "../../http/fields.ts";
-import { errorSummary, textField } from "../../http/views/fields.ts";
+import { type Choice, choiceField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
 import { alert, type Html, mailHelp, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
@@ -41,35 +41,73 @@ ${turnstileWidget(v.turnstileSiteKey)}
 </form>
 ${mailHelp()}</section>`;
 
-/** アカウントの画面。2 つ以上の施設に所属する人は、ログインするとここで施設を選ぶ */
+type AccountName = { value: string; saved: boolean; errors: FieldError[] };
+type AccountTenant = { id: string; name: string; role: string; state: "open" | "disabled" | "paused" };
+
+/** アカウントの名前の欄 */
+const nameField = ({ value, errors }: AccountName) =>
+  lineField({
+    id: "name",
+    label: "名前",
+    hint: "施設のスタッフの一覧に出ます。何人かで使うアカウントは、「受付」のように、何のアカウントか分かる名前にしてください。",
+    value,
+    errors,
+    required: true,
+    autocomplete: "name",
+    maxlength: 30,
+  });
+
+const tenantRow = (t: AccountTenant) =>
+  html`<li><div>${
+    t.state === "open"
+      ? html`<a href="/staff/t/${t.id}">${t.name}</a><span class="tag">${t.role}</span>`
+      : t.state === "disabled"
+        ? html`${t.name}<span class="tag">停止中</span>`
+        : html`${t.name}<span class="tag">確認待ち</span><p class="hint">使い続けるかの確認が済んでいません。代表者か管理者に「続ける」を押してもらうと、使えます。</p>`
+  }</div></li>`;
+
+/**
+ * アカウントの画面。2 つ以上の施設に所属する人は、ログインするとここで施設を選ぶ。tenants の role は役割の呼び名。
+ * 名前の欄は 1 か所だけに出す: はじめて招待に参加する人には、参加するボタンと一緒に、ほかの人には、直す欄として
+ */
 export const staffAccountBody = (v: {
   email: string;
-  /** role は役割の呼び名 */
-  tenants: { id: string; name: string; disabled: boolean; role: string }[];
+  name: AccountName;
+  tenants: AccountTenant[];
   invitations: { id: string; name: string }[];
   notice: string | null;
   failed: boolean;
-}): Html => html`
+}): Html => {
+  const isJoining = v.invitations.length > 0 && !v.name.saved;
+  return html`
 <h1>アカウント</h1>
 <p>${v.email} でログインしています。</p>
 ${alert(v.notice, v.failed ? "error" : "info")}
+${errorSummary(v.name.errors)}
 ${
   v.invitations.length
-    ? html`<section><h2>届いている招待</h2><ul class="rows">${v.invitations.map(
-        (i) => html`<li class="with-actions"><div>${i.name}</div>
-<div class="actions">${postButton(`/staff/invitations/${i.id}/accept`, "参加する", "btn btn-small")}</div></li>`,
-      )}</ul></section>`
+    ? html`<section><h2>届いている招待</h2>
+<form method="post" class="stack" novalidate>${isJoining ? nameField(v.name) : ""}
+<ul class="rows">${v.invitations.map(
+        (i) => html`<li><div>${i.name}</div>
+<button type="submit" formaction="/staff/invitations/${i.id}/accept" class="btn btn-small">参加する</button></li>`,
+      )}</ul></form></section>`
     : ""
 }
 <section><h2>施設を選ぶ</h2>${
-  v.tenants.length
-    ? html`<ul class="rows">${v.tenants.map((t) =>
-        t.disabled
-          ? html`<li><div>${t.name}<span class="tag">停止中</span></div></li>`
-          : html`<li><div><a href="/staff/t/${t.id}">${t.name}</a><span class="tag">${t.role}</span></div></li>`,
-      )}</ul>`
-    : html`<p>所属している施設はありません。</p>`
-}</section>
+    v.tenants.length
+      ? html`<ul class="rows">${v.tenants.map(tenantRow)}</ul>`
+      : html`<p>所属している施設はありません。</p>`
+  }</section>
+${
+  isJoining
+    ? ""
+    : html`<section><h2>自分の名前</h2>
+<form method="post" action="/staff/name" class="stack" novalidate>
+${nameField(v.name)}
+<button type="submit" class="btn btn-plain">名前を保存する</button>
+</form></section>`
+}
 <section><h2>ログインの管理</h2>
 <div class="stack">
 <a class="btn btn-plain" href="/staff/passkey">パスキーを登録する</a>
@@ -77,18 +115,33 @@ ${postButton("/staff/logout", "ログアウト", "btn btn-plain")}
 </div>
 <p>端末をなくしたときや、同じアカウントを使っていた人が辞めたときは、ほかの端末をログアウトしてください。このアカウントに登録したパスキーも、すべて消えます。この端末は、ログインしたままです。ログインから 10 分を過ぎていれば、先に、もう一度本人の確認をします。</p>
 ${postButton("/staff/sessions/revoke-others", "ほかの端末をログアウト", "btn btn-plain")}</section>`;
-
-/** スタッフ 1 人の行。roles は変えられる役割（id と呼び名）、removable は解除できるか */
-export type StaffRow = {
-  id: string;
-  email: string;
-  role: string;
-  roles: { id: string; label: string }[];
-  removable: boolean;
 };
 
-const roleSelect = (roles: { id: string; label: string }[], label: string) => html`
-<label>${label}<select name="role">${roles.map((r) => html`<option value="${r.id}">${r.label}</option>`)}</select></label>`;
+/** スタッフ 1 人の行。renew と edit は、「続ける」の送り先と「変更」の画面（操作できない人には null） */
+export type StaffRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  login: string;
+  left: string;
+  isExpiring: boolean;
+  renew: string | null;
+  edit: string | null;
+};
+
+const staffRow = (s: StaffRow) => html`<li>
+<strong class="full" id="n-${s.id}">${s.name}</strong>
+<span class="full">${s.email}</span>
+<span>${s.role}</span>
+<span><small>使える期間</small> ${s.isExpiring ? html`<strong>${s.left}</strong>` : s.left}</span>
+<span class="full"><small>最後のログイン</small> ${s.login}</span>
+<div class="do">${
+  s.renew
+    ? html`<form method="post" action="${s.renew}"><button type="submit" class="btn btn-small" aria-describedby="n-${s.id}">続ける</button></form>`
+    : ""
+}${s.edit ? html`<a class="btn btn-small" href="${s.edit}" aria-describedby="n-${s.id}">変更</a>` : ""}</div>
+</li>`;
 
 /** スタッフの一覧と招待。本人の確認が要るときは、invitable が空になる */
 export const staffingContent = (m: {
@@ -96,7 +149,7 @@ export const staffingContent = (m: {
   base: string;
   members: StaffRow[];
   invitations: { id: string; email: string; role: string; cancellable: boolean }[];
-  invitable: { id: string; label: string }[];
+  invitable: Choice[];
   /** 招待した人に伝えてもらう、ログインの画面のアドレス */
   loginUrl: string;
   errors: FieldError[];
@@ -106,17 +159,12 @@ ${errorSummary(m.errors)}
 ${
   m.invitable.length
     ? ""
-    : html`<section><h2>本人の確認</h2><p>スタッフを招待・変更・解除するには、もう一度、本人の確認が要ります。</p>
+    : html`<section><h2>本人の確認</h2><p>スタッフの招待や変更をするには、もう一度、本人の確認が要ります。</p>
 <a class="btn" href="/staff/login?next=${m.base}">本人の確認をする</a></section>`
 }
-<section><h2>スタッフ</h2><ul class="rows">${m.members.map(
-  (s) => html`<li class="with-actions"><div>${s.email}<span class="tag">${s.role}</span></div>
-<div class="actions">${
-    s.roles.length
-      ? html`<form method="post" action="${m.base}/members/${s.id}/role">${roleSelect(s.roles, "役割")}<button type="submit" class="btn btn-small">変更する</button></form>`
-      : ""
-  }${s.removable ? postButton(`${m.base}/members/${s.id}/remove`, "解除する", "btn btn-small btn-danger-outline") : ""}</div></li>`,
-)}</ul></section>
+<section class="broad"><h2>スタッフ</h2>
+<ul class="entries staff">${m.members.map(staffRow)}</ul>
+<p class="small">担当者は、参加した日か、最後に「続ける」を押した日から 90 日で止まります。辞めた人は、「変更」から解除してください。</p></section>
 <section><h2>招待中</h2>${
   m.invitations.length
     ? html`<ul class="rows">${m.invitations.map(
@@ -131,11 +179,31 @@ ${
 <p class="small">何人かで使う共有アカウントは、施設のメールアドレスで招待し、役割を「担当者」にしてください。</p>
 <form method="post" action="${m.base}/invite" class="stack" novalidate>
 ${textField(FIELDS.email, m.email, m.errors)}
-${roleSelect(m.invitable, "役割")}
+${choiceField({ id: "role", label: "役割", value: "member", choices: m.invitable })}
 <button type="submit" class="btn">招待する</button>
 </form>`
     : ""
 }</section>`;
+
+/** スタッフ 1 人の、役割の変更と解除。base はこの人のパス、back はスタッフの一覧 */
+export const staffMemberContent = (m: {
+  base: string;
+  back: string;
+  name: string;
+  email: string;
+  role: string;
+  roles: Choice[];
+}): Html => html`
+<section><h2>${m.name}</h2>
+<p>${m.email}</p>
+<form method="post" action="${m.base}/role" class="stack">
+${choiceField({ id: "role", label: "役割", value: m.role, choices: m.roles })}
+<button type="submit" class="btn">役割を変更する</button>
+</form></section>
+<section><h2>解除</h2>
+<p>解除すると、この施設の画面を、すぐに使えなくなります。もう一度使うには、招待し直します。</p>
+${postButton(`${m.base}/remove`, "解除する", "btn btn-danger")}</section>
+<p><a href="${m.back}">スタッフの一覧に戻る</a></p>`;
 
 export const staffPasskeyBody = (deviceName: string): Html => html`
 <h1>パスキーの登録</h1>
