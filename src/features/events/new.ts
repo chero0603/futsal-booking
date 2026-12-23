@@ -1,4 +1,4 @@
-// イベントを作る（docs/booking.md「イベント」）。毎週くり返すこともできる。どの役割でも使える
+// イベントを作る（docs/booking.md「イベント」）。毎週くり返すこともできる。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
 import { clock } from "../../domain/court-rate.ts";
 import { countError, EVENT_TYPE_IDS, EVENT_TYPES, timeError, timesOpen, unavailable } from "../../domain/event.ts";

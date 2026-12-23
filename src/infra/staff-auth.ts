@@ -6,6 +6,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { organization } from "better-auth/plugins/organization";
+import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
 import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
 import { type Mail, otpMail, staffPasskeyMail } from "../domain/mail.ts";
@@ -105,6 +106,8 @@ export function createStaffAuth(
       }),
       organization({
         schema: tenantSchema,
+        // 標準の役割（owner・admin・member）に足す、外部スタッフ（src/domain/tenant.ts）。担当者と同じく、だれも扱えない
+        roles: { ...defaultRoles, external: memberAc },
         allowUserToCreateOrganization: false,
         disableOrganizationDeletion: true,
         invitationExpiresIn: TENANT_INVITE_DAYS * 24 * 60 * 60,

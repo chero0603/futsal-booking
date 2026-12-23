@@ -12,13 +12,21 @@ import type { Event } from "./events.ts";
 import { sentValues } from "./forms.ts";
 import { type OpenedFacility, openFacility } from "./staff.ts";
 
-/** 施設を開いて、run に進む。どの役割でも使える */
-export const opened =
-  (run: (c: C, o: OpenedFacility) => Response | Promise<Response>) =>
+type Run = (c: C, o: OpenedFacility) => Response | Promise<Response>;
+const openedFor =
+  (options?: Parameters<typeof openFacility>[1]) =>
+  (run: Run) =>
   async (c: C): Promise<Response> => {
-    const o = await openFacility(c);
+    const o = await openFacility(c, options);
     return o instanceof Response ? o : run(c, o);
   };
+/** 施設を開いて、run に進む。使えるのは、施設の中の人（代表者・管理者・担当者）だけ */
+export const opened = openedFor();
+/**
+ * opened と同じだが、外部スタッフにも見せる。run は、外部スタッフ（domain/tenant.ts の isInsider でない人）には、お客さんの
+ * 名前・連絡先・表に出さないチーム名と、自由に書ける欄（メモ・休業の理由）と、変える操作を、渡さない
+ */
+export const viewed = openedFor({ allowed: () => true });
 
 export type Booking = NonNullable<Awaited<ReturnType<C["var"]["store"]["bookings"]["find"]>>>;
 
@@ -29,12 +37,15 @@ export const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Re
     return booking ? run(c, o, booking) : c.notFound();
   });
 
-/** URL のイベントを開いて、run に進む。ほかの施設のイベントと、無いイベントは 404 */
-export const onStaffEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
-  opened(async (c, o) => {
-    const event = await c.var.store.events.find(o.tenant.id, c.req.param("eventId") ?? "");
-    return event ? run(c, o, event) : c.notFound();
-  });
+type EventRun = (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>;
+const withEvent = (run: EventRun) => async (c: C, o: OpenedFacility) => {
+  const event = await c.var.store.events.find(o.tenant.id, c.req.param("eventId") ?? "");
+  return event ? run(c, o, event) : c.notFound();
+};
+/** URL のイベントを開いて、run に進む（opened）。ほかの施設のイベントと、無いイベントは 404 */
+export const onStaffEvent = (run: EventRun) => opened(withEvent(run));
+/** onStaffEvent と同じだが、外部スタッフにも見せる（viewed） */
+export const onViewedEvent = (run: EventRun) => viewed(withEvent(run));
 
 export const courtName = (o: OpenedFacility, id: string) =>
   o.facility.courts.find((court) => court.id === id)?.name ?? "";

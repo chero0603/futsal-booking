@@ -222,14 +222,18 @@ test("役割の変更と解除は、「変更」を押した先の画面で行�
   const sato = await page(tab, "s2-t1");
   assert.equal(sato.status, 200);
   assert.match(sato.text, /<h2>佐藤 次郎<\/h2>\s*<p>sato@example\.jp<\/p>/);
-  assert.deepEqual(roleChoices(sato.text), ["member*", "admin", "owner"]);
+  assert.deepEqual(roleChoices(sato.text), ["external", "member*", "admin", "owner"]);
   assert.deepEqual(screen(sato).actions, [
     `${STAFFING}/members/s2-t1/role 役割を変更する`,
     `${STAFFING}/members/s2-t1/remove 解除する`,
   ]);
-  assert.deepEqual(roleChoices((await page(tab, "s3-t1")).text), ["member", "admin*", "owner"]);
+  assert.deepEqual(roleChoices((await page(tab, "s3-t1")).text), ["external", "member", "admin*", "owner"]);
   const admin = await staffTab(app, "admin@example.jp");
-  assert.deepEqual(roleChoices((await page(admin, "s2-t1")).text), ["member*", "admin"], "管理者は、代表者にできない");
+  assert.deepEqual(
+    roleChoices((await page(admin, "s2-t1")).text),
+    ["external", "member*", "admin"],
+    "管理者は、代表者にできない",
+  );
   // 変えられない人の画面は開かない（最後の代表者、管理者から見た代表者、いない人、ほかの施設の人）
   addTenant(app, "t2", "やま");
   addStaff(app, "s4", "other@example.jp", "t2", "member");

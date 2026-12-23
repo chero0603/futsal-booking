@@ -48,6 +48,7 @@ await import("../e2e/27-event-wait.mjs");
 await import("../e2e/28-after-booking.mjs");
 await import("../e2e/28-reminder.mjs");
 await import("../e2e/28-checkin.mjs");
+await import("../e2e/29-external-staff.mjs");
 await import("../e2e/09-leaks-and-mail.mjs");
 await import("../e2e/11-guide.mjs");
 

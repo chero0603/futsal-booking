@@ -30,8 +30,9 @@ export const staffing = new Hono<AppEnv>();
 const TAB = "/staff";
 const ALREADY_INVITED =
   "この人はすでに招待中です。招待し直すときは、先に招待を取り消してから、もう一度招待してください。";
-const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("member") });
-/** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる（最初が既定） */
+/** 送られた役割。知らない値なら、できることのいちばん少ない役割にする */
+const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("external") });
+/** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる */
 const choices = (roles: readonly TenantRole[]) => roles.map((id) => ({ value: id, label: TENANT_ROLES[id] })).reverse();
 
 /** 開いている施設の、スタッフと招待を読んで、run に進む */

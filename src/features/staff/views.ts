@@ -145,6 +145,10 @@ const staffRow = (s: StaffRow) => html`<li>
 }${s.edit ? html`<a class="btn btn-small" href="${s.edit}" aria-describedby="n-${s.id}">変更</a>` : ""}</div>
 </li>`;
 
+/** 役割の欄の案内。施設の外の人に、お客さんの情報を見せてしまわないように、選ぶ所に出す */
+const ROLE_HINT =
+  "外部スタッフは、Web の制作会社や大会を手伝う人など、施設の外の人に使います。「今日」・台帳・イベントを見るだけで、お客さんの名前と連絡先は見られません。";
+
 /** スタッフの一覧と招待。本人の確認が要るときは、invitable が空になる */
 export const staffingContent = (m: {
   /** この画面のパス。操作は、この下に送る */
@@ -166,7 +170,7 @@ ${
 }
 <section class="broad"><h2>スタッフ</h2>
 <ul class="entries staff">${m.members.map(staffRow)}</ul>
-<p class="small">担当者は、参加した日か、最後に「続ける」を押した日から 90 日で止まります。辞めた人は、「変更」から解除してください。</p></section>
+<p class="small">担当者と外部スタッフは、参加した日か、最後に「続ける」を押した日から 90 日で止まります。辞めた人は、「変更」から解除してください。</p></section>
 <section><h2>招待中</h2>${
   m.invitations.length
     ? html`<ul class="rows">${m.invitations.map(
@@ -181,7 +185,7 @@ ${
 <p class="small">何人かで使う共有アカウントは、施設のメールアドレスで招待し、役割を「担当者」にしてください。</p>
 <form method="post" action="${m.base}/invite" class="stack" novalidate>
 ${textField(FIELDS.email, m.email, m.errors)}
-${choiceField({ id: "role", label: "役割", value: "member", choices: m.invitable })}
+${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: "member", choices: m.invitable })}
 <button type="submit" class="btn">招待する</button>
 </form>`
     : ""
@@ -199,7 +203,7 @@ export const staffMemberContent = (m: {
 <section><h2>${m.name}</h2>
 <p>${m.email}</p>
 <form method="post" action="${m.base}/role" class="stack">
-${choiceField({ id: "role", label: "役割", value: m.role, choices: m.roles })}
+${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: m.role, choices: m.roles })}
 <button type="submit" class="btn">役割を変更する</button>
 </form></section>
 <section><h2>解除</h2>

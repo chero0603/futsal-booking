@@ -18,7 +18,7 @@ import {
   courtName,
   FEE_CHANGED,
   onBooking,
-  opened,
+  viewed,
   visitLink,
 } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
@@ -35,7 +35,7 @@ const actor = (c: C, o: OpenedFacility) => actorOf(c, "staff", o.userId);
 
 ledger.get(
   "/staff/t/:id/schedule",
-  opened((c, o) => ledgerPage(c, o, { date: askedDate(c.req.query("date")), notice: noticeOf(c) })),
+  viewed((c, o) => ledgerPage(c, o, { date: askedDate(c.req.query("date")), notice: noticeOf(c) })),
 );
 ledger.route("/", newEntry);
 ledger.route("/", closures);

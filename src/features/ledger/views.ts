@@ -30,11 +30,8 @@ const emptyBody = (settings: string | null) => html`<section>
 ${settings ? html`<a class="btn" href="${settings}">コートと料金を足す</a>` : html`<p>代表者か管理者に頼んでください。</p>`}
 </section>`;
 
-/**
- * 台帳。選んだものの欄（panel）を先に置く。幅の広い画面では、表の右に並べる（panel が無ければ使い方を出す）。
- * 狭い画面では、panel があれば panel だけを、無ければ表だけを出す（views/ledger-css.ts）。コートか料金が無いときも、選んだものは出す
- */
-export const ledgerBody = (v: {
+/** 表と、表の期間を変えるリンク */
+export type Table = {
   /** 表に出している期間（例: 12月23日〜12月29日） */
   period: string;
   /** 前と次へ移る単位と、リンク。移れなければ null */
@@ -42,7 +39,25 @@ export const ledgerBody = (v: {
   previous: string | null;
   next: string | null;
   views: { label: string; href: string; current: boolean }[];
-  board: Board | null;
+  board: Board;
+};
+const tableView = (v: Table) => html`<nav class="week" aria-label="表の期間">
+${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の${v.unit}</a>` : ""}
+<strong>${v.period}</strong>
+${v.next ? html`<a class="btn btn-small" href="${v.next}">次の${v.unit}</a>` : ""}
+<span class="views">${v.views.map(
+  ({ label, href, current }) => html`<a href="${href}"${current ? raw(' aria-current="true"') : ""}>${label}</a>`,
+)}</span>
+</nav>
+${boardView(v.board)}`;
+
+/**
+ * 台帳。table は、コートか料金がまだ無ければ null（そのときも、選んだものは出す）。選んだものの欄（panel）を先に置く。幅の広い画面では、
+ * 表の右に並べる（panel が無ければ使い方を出す）。狭い画面では、panel があれば panel だけを、無ければ表だけを出す
+ * （views/ledger-css.ts）
+ */
+export const ledgerBody = (v: {
+  table: Table | null;
   /** 表の目盛りの始まりと終わりと、時刻の刻み（分）。drops は、つかんだものを置ける所（domain/ledger.ts の dropsOn の JSON） */
   scale: { start: number; end: number; step: number; drops: string };
   settings: string | null;
@@ -52,22 +67,26 @@ export const ledgerBody = (v: {
 <h1>台帳</h1>
 ${alert(v.notice, "info")}
 ${
-  v.board || v.panel
+  v.table || v.panel
     ? html`<div class="ledger${v.panel ? " picked" : ""}">
 <aside class="panel" aria-label="選んだもの">${v.panel ?? HOW_TO}</aside>
 <div class="table" data-fresh data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
-<nav class="week" aria-label="表の期間">
-${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の${v.unit}</a>` : ""}
-<strong>${v.period}</strong>
-${v.next ? html`<a class="btn btn-small" href="${v.next}">次の${v.unit}</a>` : ""}
-<span class="views">${v.views.map(
-        ({ label, href, current }) => html`<a href="${href}"${current ? raw(' aria-current="true"') : ""}>${label}</a>`,
-      )}</span>
-</nav>
-${v.board ? boardView(v.board) : emptyBody(v.settings)}
+${v.table ? tableView(v.table) : emptyBody(v.settings)}
 </div>
 </div>`
     : emptyBody(v.settings)
+}`;
+
+/** 外部スタッフに見せる台帳。お客さんの表と同じ見た目で、選んだものの欄が無い */
+export const glanceBody = (table: Table | null): Html => html`
+<h1>台帳</h1>
+${
+  table
+    ? html`<p>見るだけの台帳です。予約には、お客さんのスケジュール表に出しているチーム名だけが出ます。ほかは「予約済み」です。</p>
+<div data-fresh>
+${tableView(table)}
+</div>`
+    : emptyBody(null)
 }`;
 
 /** 欄の見出しと、選ぶのをやめるリンク */

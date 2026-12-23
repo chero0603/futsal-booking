@@ -1,5 +1,6 @@
 // 1 件を、広い画面では 1 行に、狭い画面では何行かに分けて出す一覧の見た目（「今日」の予約、イベントとその名簿、お客さん、設定の「スタッフ」）。
-// full は、狭い画面で 1 行を使い切るもの、do は、ボタンの並び。broad は、読む幅の画面で、一覧だけを広げる枠
+// full は、狭い画面で 1 行を使い切るもの、do は、ボタンの並び、rest は、広い画面で残りの幅を使うもの（外部スタッフの「今日」の状態）。
+// broad は、読む幅の画面で、一覧だけを広げる枠
 export const LIST_CSS = `
 .entries{list-style:none;margin:0;padding:0;border:solid var(--ink);border-width:1px 0;background:var(--paper)}
 .entries li{display:grid;grid-template-columns:auto 1fr;gap:0 var(--s4);align-items:center;padding:var(--s3);border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -18,6 +19,7 @@ export const LIST_CSS = `
 .visits li{grid-template-columns:130px 150px 1fr 90px 160px 340px}
 .roster li{grid-template-columns:1fr 112px 150px 80px 150px 330px}
 .visits .price{text-align:right}
+.visits .rest{grid-column:4/-1}
 .events li{grid-template-columns:320px 5fr 4fr 176px 168px}
 .people li{grid-template-columns:2fr 112px 88px 2fr 272px 3fr}
 .staff li{grid-template-columns:2fr 3fr 96px 192px 172px 164px}
