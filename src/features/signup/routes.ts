@@ -1,6 +1,6 @@
 // 新規登録。メールのコード・LINE・Google で本人を確かめたあと、ここで必須の情報を入力してもらい、そろって確かめられた時点で
 // 会員とログイン状態をまとめて作る（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）。途中でやめても会員は残らない。
-//   /signup        お名前・セイ・メイ・電話番号。確かめたメールアドレスが無ければ（LINE など）メールアドレスも入力する
+//   /signup        ユーザーネームと、任意のアイコン。確かめたメールアドレスが無ければ（LINE・Google）メールアドレスも入力する
 //   /signup/verify 入力したメールアドレスに届いたコードを入力する（メールアドレスを入力したときだけ）
 // 登録の途中の情報と Cookie は src/http/signup.ts、会員を作るのは src/infra/signup-completion.ts
 import { bodyLimit } from "hono/body-limit";
@@ -9,15 +9,11 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { sha256 } from "../../domain/hash.ts";
 import { maskEmail } from "../../domain/email.ts";
-import { mobilePhone, normalizeField } from "../../domain/fields.ts";
-import { cleanKana } from "../../domain/kana.ts";
 import { accountRegisteredMail } from "../../domain/mail.ts";
-import { cleanName } from "../../domain/member.ts";
 import {
   reusableAt,
   SIGNUP_ACCOUNT_TAKEN,
   SIGNUP_EMAIL_TAKEN,
-  SIGNUP_PHONE_TAKEN,
   SIGNUP_REQUIRED,
   type SignUpData,
   type SignUpEntered,
@@ -33,8 +29,8 @@ import {
   sessionToken,
 } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { emailForm, kanaForm, nameForm, otpForm, phoneForm, phoneTakenError, readForm } from "../../http/forms.ts";
-import { sendLater, takenCheckLimit } from "../../http/member.ts";
+import { emailForm, otpForm, readForm } from "../../http/forms.ts";
+import { sendLater } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { emailWait, NOTICE_OTP_TYPE, sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession } from "../../http/session.ts";
@@ -42,27 +38,13 @@ import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/
 import { checkFields, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
 import type { CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
-import { signUpBody, type SignUpView, signUpVerifyBody } from "./views.ts";
+import { signUpBody, signUpVerifyBody } from "./views.ts";
 
 export const signup = new Hono<AppEnv>();
-
-const signUpForm = nameForm.extend(kanaForm.shape).extend(emailForm.shape).extend(phoneForm.shape);
-type SignUpValues = z.infer<typeof signUpForm>;
-/** 入力する欄。確かめたメールアドレスが無ければ、メールアドレスも */
-const signUpFields = (needEmail: boolean) => [
-  FIELDS.familyName,
-  FIELDS.givenName,
-  FIELDS.familyNameKana,
-  FIELDS.givenNameKana,
-  ...(needEmail ? [FIELDS.email] : []),
-  FIELDS.phone,
-];
 
 type Active = { data: SignUpData; tokenHash: string; expiresAt: Date };
 /** 登録の完了の応答（src/infra/signup-completion.ts） */
 const completed = z.object({ userId: z.string() });
-/** 会員にする値（確かめて整形したもの） */
-type MemberFields = Omit<SignUpEntered, "email" | "sentAt" | "notified">;
 
 /** 先に受け付けた登録があるので断る。ログイン中でも、ログイン画面の URL が案内を出す（src/features/login） */
 const BUSY = "/login?error=signup_busy";
@@ -89,11 +71,10 @@ const iconVersion = async (data: SignUpData) => (data.draftIcon ? sha256(data.dr
 async function signUpPage(
   c: C,
   data: SignUpData,
-  values: SignUpView["values"],
+  email: string,
   errors: FieldError[] = [],
   status: 400 | 429 | 503 = 400,
 ) {
-  const prefilled = Boolean(data.draft && !data.entered && values.familyName === data.draft.familyName);
   return render(
     c,
     "会員情報の登録",
@@ -102,8 +83,7 @@ async function signUpPage(
       iconVersion: await iconVersion(data),
       iconFrom: data.socialIcon ? providerLabel(data) : null,
       verifiedEmail: data.email ?? null,
-      values,
-      prefilled,
+      email,
       errors,
     }),
     {
@@ -114,71 +94,29 @@ async function signUpPage(
   );
 }
 
-/** 初めに欄へ入れる値。コードの画面から「入力した内容を直す」で戻ったときは前の入力、それ以外は Google のお名前とメールアドレスの下書き */
-function initialValues(data: SignUpData): SignUpView["values"] {
-  if (data.entered) return { ...data.entered, phone: data.entered.phoneNumber };
-  return { ...data.draft, email: data.draftEmail };
-}
-
-/** 誤りがあったときに欄へ戻す値（入力し直しやすいよう、整形した形にする） */
-const shownValues = (values: SignUpValues): SignUpView["values"] => ({
-  familyName: normalizeField("name", values.familyName),
-  givenName: normalizeField("name", values.givenName),
-  familyNameKana: normalizeField("kana", values.familyNameKana),
-  givenNameKana: normalizeField("kana", values.givenNameKana),
-  email: values.email,
-  phone: normalizeField("phone", values.phone),
-});
-
-/**
- * 入力の誤りを、まとめて1回で知らせるために集める。電話番号は、形が正しければほかの会員のものかを確かめる（回数に上限がある）。
- * メールアドレスがほかの会員のものかは、画面では知らせない（会員かどうかを分からないようにするため。お知らせのメールを送る）
- */
-async function signUpErrors(c: C, values: SignUpValues, needEmail: boolean): Promise<FieldError[]> {
-  const errors = checkFields(signUpFields(needEmail), values);
-  const phone = mobilePhone(values.phone);
-  if (phone && !errors.some((e) => e.field === "phone")) {
-    const limited = await takenCheckLimit(c);
-    if (limited) errors.push(...errorOn("phone", limited));
-    else if (await c.var.store.users.phoneTaken(phone)) errors.push(...phoneTakenError(c.env.config));
-  }
-  return errors;
-}
-
-/** 確かめた入力を、会員にする形にする。どれかが受け付けない形なら null（signUpErrors が誤りを返すので、ここには来ない） */
-function memberFields(values: SignUpValues): MemberFields | null {
-  const familyName = cleanName(values.familyName);
-  const givenName = cleanName(values.givenName);
-  const familyNameKana = cleanKana(values.familyNameKana);
-  const givenNameKana = cleanKana(values.givenNameKana);
-  const phoneNumber = mobilePhone(values.phone);
-  return familyName && givenName && familyNameKana && givenNameKana && phoneNumber
-    ? { familyName, givenName, familyNameKana, givenNameKana, phoneNumber }
-    : null;
-}
+/** 初めにメールアドレスの欄へ入れる値。コードの画面から「入力した内容を直す」で戻ったときは前の入力、それ以外は Google の下書き */
+const initialEmail = (data: SignUpData) => data.entered?.email ?? data.draftEmail ?? "";
 
 /**
  * 会員・ログイン方法・ログイン状態を作る。ほかの会員と重なったときは、作らずに知らせる。作る前に途中の情報を受け取り、
  * 「登録をやめる」や期限切れ、ほかの画面からの完了が先なら作らない（先に受け付けた方だけを有効にする）
  */
-async function complete(c: C, s: Active, email: string, fields: MemberFields) {
+async function complete(c: C, s: Active, email: string, username: string) {
   const { signUps } = c.var.store;
   const taken = await signUps.claim(s.tokenHash, signUpMarkExpiresAt(new Date()));
   if (taken !== "done") return c.redirect(taken === "busy" ? BUSY : "/login?error=signup_expired");
-  /** 作れなかったときに、送り直せるよう途中の情報を戻す */
-  const release = (data: SignUpData) => signUps.release(s.tokenHash, data, new Date(), s.expiresAt);
   /** 受け取った印を済んだ印にする。会員はもうできているので、書き換えられなくても登録は完了とする（印は処理中のまま残る） */
   const finish = () =>
     signUps.finish(s.tokenHash).catch(() => {
       c.var.emit({ event: "signup.finish_failed" });
     });
   /**
-   * 思いがけない失敗。会員ができていない（調べて確かめられた）ときだけ、途中の情報を戻す。会員ができた後の失敗（ログイン状態を
-   * 作れなかったなど）なら、登録は済んでいるので、ログインしてもらう
+   * 思いがけない失敗。会員ができていない（調べて確かめられた）ときだけ、送り直せるよう途中の情報を戻す。会員ができた後の失敗
+   * （ログイン状態を作れなかったなど）なら、登録は済んでいるので、ログインしてもらう
    */
   const failed = async (error: unknown) => {
     if (!(await c.var.store.users.emailTaken(email))) {
-      await release(s.data);
+      await signUps.release(s.tokenHash, s.data, new Date(), s.expiresAt);
       throw error;
     }
     c.var.emit({ event: "signup.complete_failed" });
@@ -188,7 +126,7 @@ async function complete(c: C, s: Active, email: string, fields: MemberFields) {
   let res: Response;
   try {
     res = await c.get("auth").api.completeSignUp({
-      body: { email, ...fields, username: s.data.username, ...(s.data.account ? { account: s.data.account } : {}) },
+      body: { email, username, ...(s.data.account ? { account: s.data.account } : {}) },
       headers: authHeaders(c),
       asResponse: true,
     });
@@ -197,14 +135,6 @@ async function complete(c: C, s: Active, email: string, fields: MemberFields) {
   }
   if (!res.ok) {
     const { code } = await apiError(res);
-    // 確かめたあとに、ほかの会員が同じ番号を登録した。確かめたメールアドレスは残し（コードは使い切っているため）、
-    // 番号を直して送れば、コードを入れ直さずに登録できるようにする
-    if (code === SIGNUP_PHONE_TAKEN) {
-      const { entered: _entered, ...rest } = s.data;
-      const data: SignUpData = { ...rest, email };
-      await release(data);
-      return signUpPage(c, data, { ...fields, phone: fields.phoneNumber }, phoneTakenError(c.env.config));
-    }
     // ほかの端末などで、先に同じメールアドレス・同じ LINE・Google のアカウントの登録が済んだ。この登録の途中の情報は使えない
     if (code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN) {
       await discardSignUp(c, s.tokenHash);
@@ -241,7 +171,7 @@ async function sendCode(c: C, s: Active, email: string, to: "entered" | "known")
 signup.get("/signup", async (c) => {
   const s = await activeSignUp(c);
   if (s instanceof Response) return s;
-  return signUpPage(c, s.data, initialValues(s.data));
+  return signUpPage(c, s.data, initialEmail(s.data));
 });
 
 signup.get("/signup/icon", async (c) => {
@@ -258,50 +188,35 @@ signup.post(
     maxSize: profileLimit,
     onError: async (c) => {
       const s = await activeSignUp(c);
-      return s instanceof Response ? s : signUpPage(c, s.data, initialValues(s.data), errorOn("icon", tooBig));
+      return s instanceof Response ? s : signUpPage(c, s.data, initialEmail(s.data), errorOn("icon", tooBig));
     },
   }),
   async (c) => {
     const s = await activeSignUp(c);
     if (s instanceof Response) return s;
     const raw = await c.req.parseBody();
-    const values = signUpForm.parse(raw);
+    const { email } = emailForm.parse(raw);
     const profile = publicForm.safeParse(raw);
-    if (!profile.success)
-      return signUpPage(c, s.data, shownValues(values), errorOn("icon", "入力を確認してください。"));
-    const { username, icon, removeIcon } = profile.data;
-    const name = publicName(username, s.data.username);
-    const needEmail = !s.data.email;
-    const errors = await signUpErrors(c, values, needEmail);
-    const fields = memberFields(values);
-    errors.push(...name.errors);
-    const failure = await changeDraft(c, s, name, icon, removeIcon, raw["iconVersion"]);
-    if (failure)
-      return signUpPage(
-        c,
-        { ...s.data, username: name.username },
-        shownValues(values),
-        [...errors, ...errorOn("icon", failure.message)],
-        failure.status,
-      );
-    if (errors.length || !fields)
-      return signUpPage(c, { ...s.data, username: name.username }, shownValues(values), errors);
-    if (s.data.email) return complete(c, s, s.data.email, fields);
+    if (!profile.success) return signUpPage(c, s.data, email, errorOn("icon", "入力を確認してください。"));
+    const { icon, removeIcon } = profile.data;
+    const { username, errors: nameErrors } = publicName(profile.data.username, s.data.username);
+    // 入力の誤りは、まとめて1回で知らせる。メールアドレスがほかの会員のものかは、画面では知らせない（会員かどうかを
+    // 分からないようにするため。お知らせのメールを送る）
+    const errors = [...(s.data.email ? [] : checkFields([FIELDS.email], { email })), ...nameErrors];
+    const failure = await changeDraft(c, s, nameErrors.length ? null : username, icon, removeIcon, raw["iconVersion"]);
+    if (failure) errors.push(...errorOn("icon", failure.message));
+    if (errors.length) return signUpPage(c, { ...s.data, username }, email, errors, failure?.status);
+    if (s.data.email) return complete(c, s, s.data.email, username);
 
-    // メールアドレスをコードで確かめる（LINE など）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
+    // メールアドレスをコードで確かめる（LINE・Google）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
     // 送り直さない
-    const prev = s.data.entered;
-    let sent: { sentAt: number; notified: boolean } | null =
-      prev?.email === values.email && reusableAt(prev.sentAt) !== undefined
-        ? { sentAt: prev.sentAt, notified: prev.notified }
-        : null;
-    if (!sent) {
-      const { result, notified } = await sendCode(c, s, values.email, "entered");
+    let entered = s.data.entered;
+    if (entered?.email !== email || reusableAt(entered.sentAt) === undefined) {
+      const { result, notified } = await sendCode(c, s, email, "entered");
       const error = sendError(result);
-      if (error) return signUpPage(c, s.data, shownValues(values), errorOn("email", error));
-      sent = { sentAt: Date.now(), notified };
+      if (error) return signUpPage(c, s.data, email, errorOn("email", error));
+      entered = { email, sentAt: Date.now(), notified };
     }
-    const entered = { ...fields, email: values.email, sentAt: sent.sentAt, notified: sent.notified };
     await saveSignUp(c, s.tokenHash, { ...s.data, editing: undefined, entered });
     return c.redirect("/signup/verify");
   },
@@ -317,10 +232,11 @@ async function verifyPage(c: C, entered: SignUpEntered, state: CodeState = {}) {
 }
 
 /** コードを入力する段階の登録の途中の情報。無ければ入力の画面へ回す */
-async function enteredSignUp(c: C): Promise<(Active & { entered: SignUpEntered }) | Response> {
+async function enteredSignUp(c: C): Promise<(Active & { entered: SignUpEntered; username: string }) | Response> {
   const s = await activeSignUp(c);
   if (s instanceof Response) return s;
-  return s.data.entered && !s.data.editing ? { ...s, entered: s.data.entered } : c.redirect("/signup");
+  const { entered, editing, username } = s.data;
+  return entered && username && !editing ? { ...s, entered, username } : c.redirect("/signup");
 }
 
 signup.get("/signup/verify", async (c) => {
@@ -386,8 +302,7 @@ signup.post("/signup/verify", async (c) => {
     await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
     return c.redirect("/login?error=signup_registered");
   }
-  const { email, sentAt: _sentAt, notified: _notified, ...fields } = s.entered;
-  return complete(c, s, email, fields);
+  return complete(c, s, s.entered.email, s.username);
 });
 
 // 登録をやめる。登録の途中の情報を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を
@@ -425,10 +340,11 @@ async function finishIcon(c: C, s: Active, res: Response) {
   return !attached;
 }
 
+/** 登録の途中のユーザーネーム（誤りがあって変えないなら null）とアイコンを入れ替える。できなければ、画面に出す文を返す */
 async function changeDraft(
   c: C,
   s: Active,
-  name: ReturnType<typeof publicName>,
+  username: string | null,
   icon: File | undefined,
   removeIcon: string | undefined,
   shownIcon: unknown,
@@ -441,7 +357,7 @@ async function changeDraft(
       status: 400 as const,
     };
   const previous = s.data.username;
-  if (!name.errors.length) s.data.username = name.username || undefined;
+  if (username) s.data.username = username;
   if (keepIcon && previous === s.data.username) return null;
   const old = s.data.draftIcon;
   const saved = icon ? await uploadIcon(c, icon, "signup-icon:" + s.tokenHash, true) : null;

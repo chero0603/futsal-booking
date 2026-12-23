@@ -1,20 +1,13 @@
 // 新規登録の完了と「登録をやめる」が重なったとき、先に受け付けた方だけが有効になるか（docs/rules.md「会員は、必須の情報が
 // そろって確かめられた時点で作る」）。実物の画面の処理を、会員を作る問い合わせの直前で止めて、別のタブの操作を割り込ませる
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
 
 const EMAIL = "hanako@example.jp";
-const FORM = {
-  familyName: "佐藤",
-  givenName: "花子",
-  familyNameKana: "サトウ",
-  givenNameKana: "ハナコ",
-  phone: "07020000001",
-};
+const FORM = { username: "はなこ" };
 
 /** メールのコードで本人を確かめ、新規登録の画面まで進む */
 async function startSignUp(app: App, tab: ReturnType<App["browser"]>, email: string) {
@@ -48,16 +41,13 @@ function interrupt(app: App, sql: RegExp, work: () => Promise<void> | void) {
   };
 }
 
-/** 同じ電話番号の会員が、先にできる */
-const takePhone = (app: App) =>
-  app.db
-    .prepare(
-      'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?)',
-    )
-    .run("other", "", "other@example.jp", "d", "d", FORM.phone);
+/** D1 が一時的に失敗する */
+function fail(): never {
+  throw new Error("D1 の一時的な失敗");
+}
 
-/** 送った電話番号がほかの会員のものかを調べるところ（途中の情報を読んだ後、受け取る前） */
-const CHECK_PHONE = /^SELECT .* FROM "user" WHERE "phoneNumber"/;
+/** 入力した内容を途中の情報に残すところ（途中の情報を読んだ後、受け取る前） */
+const SAVE = /^UPDATE "verification" SET "value" = \?, "updatedAt" = \? WHERE/;
 /** 途中の情報を読むところ */
 const READ = /^SELECT .* FROM "verification" WHERE "identifier"/;
 /** 会員を作るところ（途中の情報を受け取った後） */
@@ -140,14 +130,13 @@ test("受け付けてから会員を作るまでのあいだに期限が過ぎ�
 });
 
 test("会員を作れずに途中の情報を戻すときは、元の期限に戻す（延ばさない）", async (t) => {
+  t.mock.method(console, "error", () => {});
   const { app, tab } = await signingUp(t);
   const expiry = () =>
     app.db.prepare('SELECT "expiresAt" FROM "verification" WHERE "identifier" LIKE ?').all("signup:%");
   const before = expiry();
-  interrupt(app, CREATE_USER, () => {
-    takePhone(app);
-  });
-  assert.equal((await tab.post("/signup", FORM)).status, 400);
+  interrupt(app, CREATE_USER, fail);
+  assert.equal((await tab.post("/signup", FORM)).status, 500);
   assert.equal(before.length, 1);
   assert.deepEqual(expiry(), before);
 });
@@ -157,7 +146,7 @@ test("登録をやめて、すでにある会員でログインした後に、�
   // ほかのブラウザで、会員になっておく（別のメールアドレス）
   const member = app.browser();
   await startSignUp(app, member, "existing@example.jp");
-  assert.equal((await member.post("/signup", { ...FORM, phone: "07020000009" })).location, "/mypage?done=registered");
+  assert.equal((await member.post("/signup", FORM)).location, "/mypage?done=registered");
   assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
   for (const [name, value] of member.cookies) if (name !== "signup") tab.cookies.set(name, value);
   assert.equal((await tab.post("/signup/cancel")).location, "/login");
@@ -168,7 +157,7 @@ test("登録の処理が動いているあいだに、ほかの会員でログ�
   const { app, tab } = await signingUp(t);
   const member = app.browser();
   await startSignUp(app, member, "existing@example.jp");
-  await member.post("/signup", { ...FORM, phone: "07020000009" });
+  await member.post("/signup", FORM);
   const other = app.browser();
   for (const [name, value] of [...member.cookies, ...tab.cookies]) other.cookies.set(name, value);
   let shown = "";
@@ -180,15 +169,14 @@ test("登録の処理が動いているあいだに、ほかの会員でログ�
   assert.match(shown, /会員登録の処理が進んでいます/);
 });
 
-test("登録が済んだ後に、電話番号の無い会員でログインし直していても、「登録をやめる」を受け付けられなかったことを伝える", async (t) => {
+test("登録が済んだ後に、ほかの会員でログインし直していても、「登録をやめる」を受け付けられなかったことを伝える", async (t) => {
   const { app, tab } = await signingUp(t);
   const member = app.browser();
   await startSignUp(app, member, "existing@example.jp");
-  await member.post("/signup", { ...FORM, phone: "07020000009" });
-  app.db.prepare('UPDATE "user" SET "phoneNumber" = NULL WHERE "email" = ?').run("existing@example.jp");
+  await member.post("/signup", FORM);
   assert.equal((await tab.post("/signup", FORM)).location, "/mypage?done=registered");
   for (const [name, value] of member.cookies) if (name !== "signup") tab.cookies.set(name, value);
-  assert.equal((await tab.get("/mypage")).location, "/phone/change");
+  assert.match((await tab.get("/mypage")).text, /existing@example\.jp/);
   assert.equal((await tab.post("/signup/cancel")).location, "/login?error=signup_busy");
   assert.match((await tab.get("/login?error=signup_busy")).text, /会員登録は完了しています/);
 });
@@ -220,7 +208,7 @@ test("「登録をやめる」が途中の情報を読んだ後に、登録が�
 test("登録の処理が途中の情報を受け取る前に「登録をやめる」を押すと、会員はできない", async (t) => {
   const { app, tab } = await signingUp(t);
   let cancelled: string | null = null;
-  interrupt(app, CHECK_PHONE, async () => {
+  interrupt(app, SAVE, async () => {
     cancelled = (await tab.post("/signup/cancel")).location;
   });
   const done = await tab.post("/signup", FORM);
@@ -231,7 +219,7 @@ test("登録の処理が途中の情報を受け取る前に「登録をやめ�
 
 test("入力を確かめるあいだに期限が切れると、会員はできない", async (t) => {
   const { app, tab } = await signingUp(t);
-  interrupt(app, CHECK_PHONE, () => {
+  interrupt(app, SAVE, () => {
     app.db.prepare('UPDATE "verification" SET "expiresAt" = ?').run(new Date(Date.now() - 1).toISOString());
   });
   assert.equal((await tab.post("/signup", FORM)).location, "/login?error=signup_expired");
@@ -268,7 +256,7 @@ test("2 回の送信が、どちらも途中の情報を読んだ後で重なっ
   const resume = Promise.withResolvers<void>();
   let overtaking: ReturnType<typeof tab.post> | undefined;
   // 先の送信が止まっているあいだに、後の送信が追い越して途中の情報を受け取り、会員を作る直前で待つ
-  interrupt(app, CHECK_PHONE, async () => {
+  interrupt(app, SAVE, async () => {
     interrupt(app, CREATE_USER, () => {
       reached.resolve();
       return resume.promise;
@@ -284,7 +272,7 @@ test("2 回の送信が、どちらも途中の情報を読んだ後で重なっ
 
 test("登録を受け取る文が届くまでのあいだに期限が切れると、会員はできない", async (t) => {
   const { app, tab } = await signingUp(t);
-  interrupt(app, CHECK_PHONE, () => {
+  interrupt(app, SAVE, () => {
     // 次の BEGIN は、途中の情報を受け取る文（画面の処理は、もう送り出している）
     interrupt(app, /^BEGIN$/, async () => {
       await setTimeout(5);
@@ -298,9 +286,7 @@ test("登録を受け取る文が届くまでのあいだに期限が切れる�
 test("会員ができた後にログイン状態を作れなかったら、会員になったことを伝え、「登録をやめる」に、やめたとは伝えない", async (t) => {
   const { app, tab } = await signingUp(t);
   const errors = t.mock.method(console, "error", () => {});
-  interrupt(app, /^insert into "session"/i, () => {
-    throw new Error("D1 の一時的な失敗");
-  });
+  interrupt(app, /^insert into "session"/i, fail);
   assert.equal((await tab.post("/signup", FORM)).location, "/login?error=signup_registered");
   assert.deepEqual(
     errors.mock.calls.map((c) => /"event":"([^"]+)"/.exec(String(c.arguments[0]))?.[1]),
@@ -317,9 +303,7 @@ test("会員ができた後に、済んだ印へ書き換えられなくても�
   for (const failure of [null, /^insert into "session"/i]) {
     const { app, tab } = await signingUp(t);
     app.hook.before = (sql) => {
-      if (sql.startsWith('UPDATE "verification" SET "value" = ? WHERE') || failure?.test(sql)) {
-        throw new Error("D1 の一時的な失敗");
-      }
+      if (sql.startsWith('UPDATE "verification" SET "value" = ? WHERE') || failure?.test(sql)) fail();
     };
     const { location } = await tab.post("/signup", FORM);
     assert.equal(location, failure ? "/login?error=signup_registered" : "/mypage?done=registered");
@@ -342,7 +326,7 @@ test("失敗した後に、会員ができたかを調べられなければ、�
   app.hook.before = (sql) => {
     const session = /^insert into "session"/i.test(sql);
     failing ||= session;
-    if (session || (failing && /^SELECT .* FROM "user"/.test(sql))) throw new Error("D1 の一時的な失敗");
+    if (session || (failing && /^SELECT .* FROM "user"/.test(sql))) fail();
   };
   assert.equal((await tab.post("/signup", FORM)).status, 500);
   app.hook.before = () => {};
@@ -350,40 +334,23 @@ test("失敗した後に、会員ができたかを調べられなければ、�
   assert.equal((await tab.post("/signup/cancel")).location, "/login?error=signup_busy");
 });
 
-test("会員を作れずに失敗したら、途中の情報を戻すので、送り直して登録できる", async (t) => {
-  const { app, tab } = await signingUp(t);
+test("会員を作れずに失敗したら、途中の情報を戻すので、送り直して登録でき、「登録をやめる」も効く", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
-  interrupt(app, CREATE_USER, () => {
-    throw new Error("D1 の一時的な失敗");
-  });
-  assert.equal((await tab.post("/signup", FORM)).status, 500);
-  assert.ok(errors.mock.callCount() > 0);
-  assert.equal(count(app, "user"), 0);
-  assert.equal((await tab.post("/signup", FORM)).location, "/mypage?done=registered");
-});
-
-test("ほかの会員の電話番号と重なったら、途中の情報を戻すので、番号を直して登録でき、「登録をやめる」も効く", async (t) => {
   for (const cancel of [false, true]) {
     const { app, tab } = await signingUp(t);
-    interrupt(app, CREATE_USER, () => {
-      takePhone(app);
-    });
-    const taken = await tab.post("/signup", FORM);
-    assert.equal(taken.status, 400);
-    assert.match(taken.text, /value="佐藤"/, "入力した内容を残す");
-    assert.equal(count(app, "user"), 1);
-    if (cancel) {
-      assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
-      assert.deepEqual([count(app, "user"), pending(app)], [1, 0]);
-    } else {
-      const done = await tab.post("/signup", { ...FORM, phone: "07020000002" });
-      assert.equal(done.location, "/mypage?done=registered");
-      assert.deepEqual([count(app, "user"), pending(app)], [2, 0]);
-    }
+    interrupt(app, CREATE_USER, fail);
+    assert.equal((await tab.post("/signup", FORM)).status, 500);
+    assert.equal(count(app, "user"), 0);
+    assert.match((await tab.get("/signup")).text, /value="はなこ"/, "入力した内容を残す");
+    const next = await (cancel ? tab.post("/signup/cancel") : tab.post("/signup", FORM));
+    assert.equal(next.location, cancel ? "/login?done=signup_cancelled" : "/mypage?done=registered");
+    assert.deepEqual([count(app, "user"), pending(app)], [cancel ? 0 : 1, 0]);
   }
+  assert.ok(errors.mock.callCount() > 0);
 });
 
-test("電話番号が重なって途中の情報を戻すあいだに、別のタブで画面を開いても、番号を直して登録できる", async (t) => {
+test("会員を作れずに途中の情報を戻すあいだに、別のタブで画面を開いても、送り直して登録できる", async (t) => {
+  t.mock.method(console, "error", () => {});
   const { app, tab } = await signingUp(t);
   const reopened = app.browser();
   for (const [name, value] of tab.cookies) reopened.cookies.set(name, value);
@@ -391,7 +358,6 @@ test("電話番号が重なって途中の情報を戻すあいだに、別の�
   const resume = Promise.withResolvers<void>();
   let opening: ReturnType<typeof tab.get> | undefined;
   interrupt(app, CREATE_USER, async () => {
-    takePhone(app);
     // 別のタブは、途中の情報を読んだ次の問い合わせの前（あれば）で、登録の処理が途中の情報を戻すまで待つ
     interrupt(app, READ, () => {
       interrupt(app, /"verification"|^BEGIN$/, () => {
@@ -402,44 +368,12 @@ test("電話番号が重なって途中の情報を戻すあいだに、別の�
     opening = reopened.get("/signup");
     await Promise.race([opening, read.promise]);
     app.hook.before = () => {};
+    fail();
   });
-  assert.equal((await tab.post("/signup", FORM)).status, 400);
+  assert.equal((await tab.post("/signup", FORM)).status, 500);
   resume.resolve();
   await opening;
-  const done = await tab.post("/signup", { ...FORM, phone: "07020000002" });
-  assert.equal(done.location, "/mypage?done=registered");
-});
-
-test("LINE の登録でコードを確かめた後に電話番号が重なっても、コードを入れ直さずに、番号を直して登録できる", async (t) => {
-  const app = startApp(t);
-  const tab = app.browser();
-  // LINE で本人を確かめて戻ってきたところ（確かめたメールアドレスはまだ無い）
-  const token = "line-signup-token";
-  tab.cookies.set("signup", token);
-  const now = Date.now();
-  app.db
-    .prepare(
-      'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-    )
-    .run(
-      "v1",
-      `signup:${createHash("sha256").update(token).digest("hex")}`,
-      JSON.stringify({ account: { providerId: "line", accountId: "U-1" } }),
-      new Date(now + 3_600_000).toISOString(),
-      new Date(now).toISOString(),
-      new Date(now).toISOString(),
-    );
-  assert.equal((await tab.post("/signup", { ...FORM, email: EMAIL })).location, "/signup/verify");
-  const otp = /\d{6}/.exec(app.mails().at(-1)?.subject ?? "")?.[0] ?? assert.fail("コードが届かない");
-  interrupt(app, CREATE_USER, () => {
-    takePhone(app);
-  });
-  assert.equal((await tab.post("/signup/verify", { otp })).status, 400);
-  const done = await tab.post("/signup", { ...FORM, phone: "07020000002" });
-  assert.equal(done.location, "/mypage?done=registered");
-  const created = app.db.prepare('SELECT "email", "phoneNumber" FROM "user" WHERE "id" != ?').all("other");
-  assert.deepEqual({ ...created[0] }, { email: EMAIL, phoneNumber: "07020000002" });
-  assert.equal(app.db.prepare('SELECT 1 FROM "account" WHERE "accountId" = ?').all("U-1").length, 1);
+  assert.equal((await tab.post("/signup", FORM)).location, "/mypage?done=registered");
 });
 
 test("登録の途中の情報は、期限の時刻になったら使えず、開くと期限切れを知らせて、情報と Cookie を消す", async (t) => {
@@ -480,9 +414,9 @@ test("登録の完了の前に、同じメールアドレスの会員がほか�
   const { app, tab } = await signingUp(t);
   app.db
     .prepare(
-      'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
+      'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, 1, ?, ?)',
     )
-    .run("other", "", EMAIL, "d", "d");
+    .run("other", "", "たろう", EMAIL, "d", "d");
   assert.equal((await tab.post("/signup", FORM)).location, "/login?error=signup_registered");
   assert.equal(count(app, "user"), 1);
   assert.deepEqual(app.db.prepare('SELECT 1 FROM "verification" WHERE "identifier" LIKE ?').all("signup%"), []);

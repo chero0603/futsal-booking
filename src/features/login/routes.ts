@@ -19,7 +19,7 @@ login.get("/", toLogin);
 login.get("/login", async (c) => {
   if (await getSession(c)) {
     if (c.req.query("error") !== "signup_busy") return c.redirect("/mypage");
-    // 「登録をやめる」や送り直しを断った（src/features/signup）。マイページは足りない項目の登録へ回ることがあるので、ここで伝える
+    // 「登録をやめる」や送り直しを断った（src/features/signup）。マイページへ移す前に、理由をここで伝える
     const done = (await readSignUp(c)).kind === "done";
     return render(
       c,

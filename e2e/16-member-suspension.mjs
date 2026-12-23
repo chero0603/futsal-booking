@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { B, db, log, one, q, resetThrottle } from "./harness.mjs";
 import { enterAdminCode, openPasskeyBrowser, registerAdminPasskey } from "./browser.mjs";
+import { saveCustomer } from "./customer.mjs";
 import { Client, UA, codeOf, step, waitMail } from "./helpers.mjs";
 
 const ADMIN = "suspend-admin@example.com";
@@ -14,8 +15,8 @@ const SUSPENDED = /運営が利用を停止しています[^<]*<a href="mailto:s
 
 const now = new Date().toISOString();
 db.prepare(
-  'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
-).run(JIRO.id, "山田 次郎", JIRO.email, now, now, "山田", "次郎", "ヤマダ", "ジロウ", JIRO.phone);
+  'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "username", "familyName", "givenName", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)',
+).run(JIRO.id, "山田 次郎", JIRO.email, now, now, "じろう", "山田", "次郎", JIRO.phone);
 db.prepare(
   'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 0, 0, ?, ?, ?)',
 ).run("suspend-admin", ADMIN, ADMIN, new Date(Date.now() + 3600_000).toISOString(), now, now);
@@ -120,19 +121,19 @@ await step(
   },
 );
 
-await step("停止中の会員のメールアドレスと電話番号では、新しく会員登録できない", async () => {
+await step("停止中の会員のメールアドレスでは新しく会員登録できず、電話番号もほかの会員は登録できない", async () => {
   const before = one('SELECT count(*) AS "n" FROM "user"').n;
   // メールアドレス: コードを確かめると、新規登録ではなく停止中の会員のログインになる
   const { res } = await codeLogin(JIRO.email);
   assert.equal(res.location, "/login?error=BANNED_USER");
-  // 電話番号: 別のアドレスで登録を始めても、停止中の会員の番号は受け付けない
-  const { client, res: started } = await codeLogin("jiro.another@example.com");
-  assert.equal(started.location, "/signup");
-  const names = { familyName: "山田", givenName: "次郎", familyNameKana: "ヤマダ", givenNameKana: "ジロウ" };
-  const taken = await client.post("/signup", { ...names, phone: JIRO.phone });
+  assert.equal(one('SELECT count(*) AS "n" FROM "user"').n, before);
+  // 電話番号: 別のアドレスで登録し直しても、停止中の会員の番号は、その人のものとして残る
+  const another = new Client(UA.iphone);
+  await another.signUpByEmail("jiro.another@example.com", "じろう2");
+  const taken = await saveCustomer(another, { phone: JIRO.phone });
   assert.equal(taken.status, 400);
   assert.match(taken.text, /この電話番号は、ほかの会員情報で登録されています/);
-  assert.equal(one('SELECT count(*) AS "n" FROM "user"').n, before);
+  assert.equal(JSON.parse((await another.get("/api/me")).text).phoneNumber, null);
 });
 
 await step("再開すると、元のログイン方法と会員情報のまま使え、確認済みのアドレスに知らせる", async () => {

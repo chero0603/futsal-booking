@@ -196,7 +196,7 @@ test("R2 の画像を消せないとき、削除は会員の情報を変えず�
   const first = iconPath(app);
   app.iconFaults.delete = true;
   const refused = await tab.post("/mypage/public-profile", { removeIcon: "1", username: "新しい名前" });
-  assert.deepEqual(rows(app, "user", "username"), [[null]]);
+  assert.deepEqual(rows(app, "user", "username"), [["たろう"]]);
   assert.equal(refused.status, 503);
   assert.equal(
     iconError(refused.text),
@@ -345,8 +345,12 @@ test("公開名と画像をまとめて更新し、片方が不正・保存不�
   assert.match(failed.text, /<details open>/);
   assert.match(failed.text, /name="username"[^>]*value="犬"/);
   check();
-  assert.equal((await tab.post(path, { username: "", removeIcon: "1" })).status, 302);
-  assert.deepEqual(rows(app, "user", "username", "iconKey"), [[null, null]]);
+  app.iconFaults.put = false;
+  for (const values of [{ removeIcon: "1" }, { icon: file }])
+    assert.equal((await tab.upload(path, { username: "", ...values })).status, 400, "ユーザーネームは空にできない");
+  check();
+  assert.equal((await tab.post(path, { username: "犬", removeIcon: "1" })).status, 302);
+  assert.deepEqual(rows(app, "user", "username", "iconKey"), [["犬", null]]);
   assert.equal(app.icons.size, 0);
 });
 
@@ -360,5 +364,5 @@ test("一括削除のD1更新に失敗しても画像と公開名が残る", asy
   assert.equal(res.status, 503);
   assert.equal(iconPath(app), before);
   assert.equal((await tab.get(before ?? "")).status, 200);
-  assert.deepEqual(rows(app, "user", "username"), [[null]]);
+  assert.deepEqual(rows(app, "user", "username"), [["たろう"]]);
 });

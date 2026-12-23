@@ -50,8 +50,8 @@
 | `POST` `/admin/tenants/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/admin/tenants/:id` へ | なし | なし | なし |
 | `POST` `/admin/tenants/:id/:operation{disable\|enable}` | なし | `/admin/tenants/:id` へ | なし | なし | なし |
 | `GET` `/admin/members` | なし | 会員の検索の画面。本人確認つき | なし | なし | なし |
-| `POST` `/admin/members` | 探す値（メールアドレス・携帯電話番号・会員の ID。完全一致だけ。URL に載せず、画面にも戻さない） | 会員の一覧（お名前・伏せた連絡先・ID）。本人確認つき | なし | なし | なし |
-| `GET` `/admin/members/:id` | `?done`（決まったコードだけを文に引く） | 会員のお名前・伏せた連絡先・登録日時と、書き換え・解除のフォーム。本人確認つき | なし | なし | なし |
+| `POST` `/admin/members` | 探す値（メールアドレス・携帯電話番号・会員の ID。完全一致だけ。URL に載せず、画面にも戻さない） | 会員の一覧（ユーザーネーム・お名前・伏せた連絡先・ID）。本人確認つき | なし | なし | なし |
+| `GET` `/admin/members/:id` | `?done`（決まったコードだけを文に引く） | 会員のユーザーネーム・お名前・伏せた連絡先・登録日時と、書き換え・解除のフォーム。本人確認つき | なし | なし | なし |
 | `POST` `/admin/members/:id/email` | 新しいメールアドレス、理由 | `/admin/members/:id` へ（ほかの会員のアドレスは断る） | 前（確認済みのとき）と新しいアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | 会員のセッションをすべて消す |
 | `POST` `/admin/members/:id/phone/remove` | 理由 | `/admin/members/:id` へ | 確認済みのアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/members/:id/:operation{suspend\|resume}` | 理由 | `/admin/members/:id` へ（すでにその状態なら何もしない） | 確認済みのアドレスへの通知（理由・リンクなし） | 通知の失敗は共通のイベント | 停止のとき、会員のセッションをすべて消す |

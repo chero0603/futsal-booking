@@ -32,8 +32,8 @@ export type MypageView = {
     | { revision: string; values: NameValues & KanaValues & { phone: string }; errors: FieldError[] }
     | undefined;
   mailEnabled: boolean;
+  /** お名前・読み（セイ メイ）・電話番号は、登録していなければ空 */
   name: string;
-  /** お名前の読み（セイ メイ） */
   kana: string;
   email: string;
   phone: string;
@@ -122,9 +122,9 @@ function profileSection(v: MypageView): Html {
   return html`<section id="public-profile">
 <h2>公開プロフィール</h2>
 <details${v.edit ? html` open` : ""}>
-<summary class="profile-row">${iconImage(v.iconKey, 64)}<strong>${v.username || "未設定"}</strong><span class="btn btn-small">編集</span></summary>
+<summary class="profile-row">${iconImage(v.iconKey, 64)}<strong>${v.username}</strong><span class="btn btn-small">編集</span></summary>
 <form method="post" action="/mypage/public-profile" class="stack editor" enctype="multipart/form-data" novalidate data-icon-form data-current="${v.username}">
-<p class="hint">ほかの会員に表示されます。ユーザーネームは空欄で保存すると削除できます。</p>
+<p class="hint">ほかの会員に表示されます。</p>
 ${errorSummary(v.edit?.errors ?? [])}
 ${publicFields({ username: v.edit?.username ?? v.username, iconKey: v.iconKey, errors: v.edit?.errors ?? [] })}
 <div class="pair"><a class="btn btn-plain" href="/mypage?cancel=1#public-profile">キャンセル</a><button class="btn" type="submit">保存</button></div>
@@ -133,6 +133,9 @@ ${publicFields({ username: v.edit?.username ?? v.username, iconKey: v.iconKey, e
 </section>
 `;
 }
+
+/** お客様情報のうち、登録していない項目 */
+const UNSET = "未登録";
 
 function customerSection(v: MypageView): Html {
   const edit = v.customer;
@@ -143,6 +146,7 @@ ${
   edit
     ? html`<form method="post" action="/mypage/customer" class="stack editor" novalidate>
 <input id="revision" type="hidden" name="revision" value="${edit.revision}">
+<p class="hint">どれも任意です。空にして保存すると、登録を消せます。</p>
 ${errorSummary(edit.errors)}
 ${nameFields(edit.values, edit.errors)}
 ${kanaFields(edit.values, edit.errors)}
@@ -150,9 +154,9 @@ ${textField(FIELDS.phone, edit.values.phone, edit.errors)}
 <div class="pair"><a class="btn btn-plain" href="/mypage#customer">キャンセル</a><button class="btn" type="submit">保存</button></div>
 </form>`
     : html`<dl>
-<dt>お名前</dt><dd>${v.name}</dd>
-<dt>お名前（カナ）</dt><dd>${v.kana}</dd>
-<dt>電話番号</dt><dd>${v.phone}</dd>
+<dt>お名前</dt><dd>${v.name || UNSET}</dd>
+<dt>お名前（カナ）</dt><dd>${v.kana || UNSET}</dd>
+<dt>電話番号</dt><dd>${v.phone || UNSET}</dd>
 </dl>`
 }
 <dl><dt class="customer-row">メールアドレス

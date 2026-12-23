@@ -10,8 +10,8 @@ const STAFF = "layout-staff@example.com";
 const ADMIN = "layout-admin@example.com";
 const now = new Date().toISOString();
 db.prepare(
-  'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
-).run("layoutMember01", "山田 三郎", MEMBER, now, now, "山田", "三郎", "ヤマダ", "サブロウ", "07098760201");
+  'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "username") VALUES (?, ?, ?, 1, ?, ?, ?)',
+).run("layoutMember01", "", MEMBER, now, now, "さぶろう");
 db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(
   "layout",
   // 途中に空白の無い、いちばん長い名前（30 文字）でも、横にはみ出さない

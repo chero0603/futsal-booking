@@ -84,13 +84,7 @@ test("ログイン中に、登録の操作を断られたとき: 処理が進ん
   const app = startApp(t);
   const done = app.browser();
   await signIn(app, done, "hanako@example.jp");
-  await done.post("/signup", {
-    familyName: "佐藤",
-    givenName: "花子",
-    familyNameKana: "サトウ",
-    givenNameKana: "ハナコ",
-    phone: "07020000001",
-  });
+  await done.post("/signup", { username: "はなこ" });
   const finished = await done.get("/login?error=signup_busy");
   assert.equal(screen(finished).heading, "会員登録は完了しています");
   assert.match(finished.text, /<p>登録が先に済んだため、受け付けられませんでした。<\/p>/);

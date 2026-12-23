@@ -13,6 +13,8 @@ export function publicFields(v: {
 }): Html {
   const error = v.errors.find((e) => e.field === "icon")?.message;
   return html`
+${textField(FIELDS.username, v.username, v.errors)}
+<span class="hint counter" data-count hidden></span>
 <div class="photo">
 <label for="icon">${v.draft ? html`<img class="icon" src="/signup/icon" alt="選んだ画像" width="80" height="80">` : iconImage(v.iconKey, 80)}</label>
 <div class="field${error ? " field-invalid" : ""}">
@@ -30,7 +32,5 @@ ${v.iconKey || v.draft || v.removable ? html`<label class="small"><input type="c
 <label for="icon-zoom">大きさ</label>
 <input id="icon-zoom" type="range" min="1" max="4" step="0.01" value="1">
 <p class="crop-result">仕上がり <canvas class="crop-preview" width="96" height="96" aria-label="仕上がり"></canvas></p>
-</div>
-${textField(FIELDS.username, v.username, v.errors)}
-<span class="hint counter" data-count hidden></span>`;
+</div>`;
 }

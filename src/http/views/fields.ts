@@ -41,7 +41,7 @@ ${found?.help ? html`<p class="field-help">${helpLink(found.help)}</p>` : ""}
 export function textField(spec: FieldSpec, value: string | undefined, errors: FieldError[] = []): Html {
   const { id, label, hint } = spec;
   return fieldFrame(
-    { id, label, hint, required: spec.rule !== "username", errors },
+    { id, label, hint, required: !spec.optional, errors },
     (state) =>
       html`<input id="${id}" name="${id}" type="${spec.type ?? "text"}"${inputOptions(spec)} data-rule="${spec.rule}" data-label="${label}"${state} value="${value ?? ""}">`,
   );

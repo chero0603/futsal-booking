@@ -1,4 +1,4 @@
-// お名前の読み（セイ・メイ）。全角カタカナで持つ（docs/rules.md「メールアドレス・電話番号・お名前を必須にする」）
+// お名前の読み（セイ・メイ）。全角カタカナで持つ（docs/rules.md「必須はメールアドレスとユーザーネームだけにする」）
 
 const MAX = 30;
 
@@ -16,12 +16,6 @@ export function normalizeKana(value: unknown): string {
 
 /** カタカナ（長音「ー」・中点「・」・繰り返し記号を含む）と、途中の空白だけ */
 const KANA = /^[ァ-ヺ・ーヽヾ]+(?: [ァ-ヺ・ーヽヾ]+)*$/;
-
-/** 整形したカナ。受け付けない形（空・カタカナ以外・31 文字以上）なら null */
-export function cleanKana(value: unknown): string | null {
-  const s = normalizeKana(value);
-  return s.length <= MAX && KANA.test(s) ? s : null;
-}
 
 /** 受け付けないときに画面に出す文（label は欄の名前）。受け付けるなら null */
 export function kanaError(label: string, value: unknown): string | null {

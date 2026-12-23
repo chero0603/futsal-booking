@@ -200,15 +200,15 @@ export class Client {
     const done = await this.post("/login/email/verify", { otp: codeOf(mail) });
     assert.equal(done.location, "/signup", done.text);
   }
-  /** 新規登録の画面で、お名前と電話番号を入力して会員を作る */
-  async signUp(familyName, givenName, familyNameKana, givenNameKana, phone) {
-    const done = await this.post("/signup", { familyName, givenName, familyNameKana, givenNameKana, phone });
+  /** 新規登録の画面で、ユーザーネームを入力して会員を作る */
+  async signUp(username) {
+    const done = await this.post("/signup", { username });
     assert.equal(done.location, "/mypage?done=registered", done.text);
   }
   /** メールアドレスで新規登録する */
-  async signUpByEmail(email, familyName, givenName, familyNameKana, givenNameKana, phone) {
+  async signUpByEmail(email, username) {
     await this.startSignUp(email);
-    await this.signUp(familyName, givenName, familyNameKana, givenNameKana, phone);
+    await this.signUp(username);
   }
   /** すでにいる会員として、メールのコードでログインする */
   async loginByEmail(email) {
@@ -234,6 +234,7 @@ export function assertFieldError(html, id, message) {
 
 /** 欄のヒント（Issue #91 の表） */
 export const HINT = {
+  username: "1〜30文字。日本語、記号、絵文字が使えます。",
   familyName: "例：山田",
   givenName: "例：太郎",
   familyNameKana: "例：ヤマダ。ひらがなで入力しても、カタカナに直します",
@@ -243,28 +244,29 @@ export const HINT = {
   code: "メールに届いた6桁の数字",
 };
 export const CODE_ATTRS = ['autocomplete="one-time-code"', 'inputmode="numeric"'];
-export const PHONE_ATTRS = ['type="tel"', 'autocomplete="tel-national"', 'inputmode="tel"'];
 
-/** 姓・名・セイ・メイの欄（会員登録とお客様情報の編集） */
-export function assertNameFields(html) {
-  assertField(html, "familyName", HINT.familyName, ['autocomplete="family-name"']);
-  assertField(html, "givenName", HINT.givenName, ['autocomplete="given-name"']);
-  assertField(html, "familyNameKana", HINT.familyNameKana);
-  assertField(html, "givenNameKana", HINT.givenNameKana);
+/** お客様情報の編集の欄（姓・名・セイ・メイ・携帯電話番号）。どれも任意 */
+export function assertCustomerFields(html) {
+  assertField(html, "familyName", HINT.familyName, ['autocomplete="family-name"'], false);
+  assertField(html, "givenName", HINT.givenName, ['autocomplete="given-name"'], false);
+  assertField(html, "familyNameKana", HINT.familyNameKana, [], false);
+  assertField(html, "givenNameKana", HINT.givenNameKana, [], false);
+  assertField(html, "phone", HINT.phone, ['type="tel"', 'autocomplete="tel-national"', 'inputmode="tel"'], false);
 }
 
-/** 欄 id の作り（必須・ヒント・aria-describedby・自動入力）と、その欄のフォームがブラウザ標準の検査を使わないこと */
-export function assertField(html, id, hint, attrs = []) {
+/** 欄 id の作り（必須か任意か・ヒント・aria-describedby・自動入力）と、その欄のフォームがブラウザ標準の検査を使わないこと */
+export function assertField(html, id, hint, attrs = [], required = true) {
   const form = html.match(new RegExp(`<form [^>]*>(?:(?!</form>)[\\s\\S])*?<input id="${id}"`))?.[0] ?? "";
   assert.match(form, /^<form [^>]*novalidate>/, `${id} のフォームはブラウザ標準の検査を使わない`);
   assert.match(
     html,
-    new RegExp(`<label for="${id}">[^<]*<span class="req">必須</span></label>`),
-    `${id} のラベルと必須`,
+    new RegExp(`<label for="${id}">[^<]*${required ? '<span class="req">必須</span>' : ""}</label>`),
+    `${id} のラベルと、${required ? "必須" : "任意（必須の印なし）"}`,
   );
   assert.ok(html.includes(`<p class="hint" id="${id}-hint">${hint}</p>`), `${id} のヒント: ${hint}`);
   const input = html.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] ?? "";
   assert.ok(input.includes(`aria-describedby="${id}-hint ${id}-error"`), `${id} の aria-describedby`);
+  assert.equal(input.includes('aria-required="true"'), required, `${id} の aria-required`);
   assert.ok(!/\srequired[\s>]/.test(input), `${id} に required を付けない`);
   for (const attr of attrs) assert.ok(input.includes(attr), `${id} の ${attr}`);
 }

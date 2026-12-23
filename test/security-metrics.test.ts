@@ -133,22 +133,20 @@ test("照合: 本人確認・メールアドレスの変更・新規登録のコ
   assert.deepEqual(counted(app), ["code.send sent", "code.verify unknown"]);
 });
 
-const SIGNUP = { familyName: "佐藤", givenName: "花子", familyNameKana: "サトウ", givenNameKana: "ハナコ" };
-
 test("照合: LINE の新規登録で確かめるコードも数える。ほかの会員のアドレス（お知らせを送った）でも結果どおりに数える", async (t) => {
   const app = startApp(t);
   addMember(app);
   const tab = app.browser();
   answerAs(t, { sub: "U-1", name: "はなこ" });
   await comeBack(tab, "line", (await tab.post("/login/line")).location);
-  await tab.post("/signup", { ...SIGNUP, phone: "07020000001", email: TARO });
+  await tab.post("/signup", { username: "はなこ", email: TARO });
   await tab.post("/signup/verify", { otp: "123456" });
   assert.deepEqual(counted(app), ["code.send sent", "code.verify mismatch"]);
 
   const next = app.browser();
   answerAs(t, { sub: "U-2", name: "じろう" });
   await comeBack(next, "line", (await next.post("/login/line")).location);
-  await next.post("/signup", { ...SIGNUP, phone: "07020000002", email: "jiro@example.jp" });
+  await next.post("/signup", { username: "じろう", email: "jiro@example.jp" });
   assert.equal((await next.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage?done=registered");
   assert.deepEqual(counted(app), ["code.send sent", "code.verify success"]);
 });

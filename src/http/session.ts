@@ -5,7 +5,7 @@ import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 import { cookieOptions } from "./cookies.ts";
 
-/** ログイン中の会員。同じリクエストの中では1回だけ読む（登録が済んでいるかの確かめ（src/app.ts）と、画面の処理の両方で使うため） */
+/** ログイン中の会員。同じリクエストの中では1回だけ読む（画面の処理と、共通のメニュー（src/http/frame.ts）の両方で使うため） */
 export async function getSession(c: C): Promise<Session | null> {
   const cached = c.get("session");
   if (cached !== undefined) return cached;
@@ -38,7 +38,6 @@ const RETURN_PATHS = [
   /^\/passkeys\/add$/,
   /^\/passkeys\/[A-Za-z0-9_-]+\/delete$/,
   /^\/email\/change$/,
-  /^\/phone\/change$/,
   /^\/mypage\?edit=customer#customer$/,
   /^\/account\/delete$/,
 ];

@@ -37,6 +37,7 @@ const addMember = ({ db }: App, over: Record<string, string | number | null> = {
     emailVerified: 1,
     createdAt: new Date(T0).toISOString(),
     updatedAt: new Date(T0).toISOString(),
+    username: "たろう",
     familyName: "山田",
     givenName: "太郎",
     familyNameKana: "ヤマダ",
@@ -211,24 +212,35 @@ test("無いページは 404、思わぬ失敗は 500 にし、失敗はログ�
   assert.match(String(errors.mock.calls.at(-1)?.arguments[0]), /http\.failed/);
 });
 
-test("電話番号の無い会員は、マイページなどを開くと電話番号の登録へ回す。本人確認・ログアウト・退会は回さない", async (t) => {
-  const { app, tab } = await signedIn(t, { phoneNumber: null });
-  for (const path of ["/mypage", "/link/line", "/unlink/line", "/passkeys/add"]) {
-    assert.equal((await tab.get(path)).location, "/phone/change", path);
-  }
-  assert.equal((await tab.post("/sessions/revoke-others")).location, "/phone/change");
-  for (const path of ["/account/delete", "/email/change", "/my/mypage/"]) {
-    assert.notEqual((await tab.get(path)).location, "/phone/change", path);
-  }
-  app.db.prepare('UPDATE "user" SET "phoneNumber" = ?').run("09011112222");
-  assert.equal((await tab.get("/mypage")).status, 200);
+test("お名前・読み・電話番号の無い会員も、マイページと、そこから開く操作をそのまま使える", async (t) => {
+  const { app, tab } = await signedIn(t, {
+    name: "",
+    familyName: null,
+    givenName: null,
+    familyNameKana: null,
+    givenNameKana: null,
+    phoneNumber: null,
+  });
+  for (const path of [
+    "/mypage",
+    "/mypage?edit=customer",
+    "/link/line",
+    "/unlink/line",
+    "/passkeys/add",
+    "/email/change",
+    "/account/delete",
+  ])
+    assert.equal((await tab.get(path)).status, 200, path);
+  assert.equal((await tab.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
   assert.equal((await app.browser().get("/mypage")).location, "/login", "ログインしていなければ、ログインの画面へ");
 });
 
-test("会員情報の変更はマイページに一本化し、お名前だけの画面と、公開プロフィールへの転送は無い", async (t) => {
+test("会員情報の変更はマイページに一本化し、お名前だけ・電話番号だけの画面と、公開プロフィールへの転送は無い", async (t) => {
   const { tab } = await signedIn(t);
-  for (const path of ["/profile", "/public-profile"]) assert.equal((await tab.get(path)).status, 404, path);
+  for (const path of ["/profile", "/public-profile", "/phone/change"])
+    assert.equal((await tab.get(path)).status, 404, path);
   assert.equal((await tab.post("/profile", { familyName: "佐藤" })).status, 404);
+  assert.equal((await tab.post("/phone/change", { phone: "09055556666" })).status, 404);
 });
 
 test("会員の読み出しは、1 つの要求の中で 1 回だけにする", async (t) => {
@@ -237,7 +249,7 @@ test("会員の読み出しは、1 つの要求の中で 1 回だけにする", 
   app.hook.before = (sql) => {
     if (/from "session"/i.test(sql) && /"token"/.test(sql)) reads++;
   };
-  // 登録が済んでいるかの確かめと、画面の処理の両方で会員を使う
+  // 共通のメニューと、画面の処理の両方で会員を使う
   assert.equal((await tab.get("/link/line")).status, 200);
   assert.equal(reads, 1);
 });
@@ -296,16 +308,14 @@ test("続きの操作の Cookie: 期限を過ぎたもの・戻り先が一覧�
   assert.equal(await open(JSON.stringify(intent), "別の名前"), 302);
   assert.equal(await open("{"), 302);
   assert.equal(await open(JSON.stringify({ ...intent, uid: 1 })), 302);
-  for (const ret of ["/passkeys/Ab_-9/delete", "/phone/change"]) {
-    assert.equal(await open(JSON.stringify({ ...intent, ret })), 200, ret);
-  }
+  const ret = "/passkeys/Ab_-9/delete";
+  assert.equal(await open(JSON.stringify({ ...intent, ret })), 200, ret);
   const paths = [
     "/link/line",
     "/unlink/google",
     "/passkeys/add",
     "/passkeys/a/delete",
     "/email/change",
-    "/phone/change",
     "/account/delete",
   ];
   for (const ret of [
@@ -583,6 +593,11 @@ test("入力欄の定義: ラベル・決まり・自動入力・キーボード
       ["otp", "確認コード", "code", undefined, "one-time-code", "numeric", 12, true],
     ],
   );
+  assert.deepEqual(
+    fields.filter((f) => f.optional).map((f) => f.id),
+    ["familyName", "givenName", "familyNameKana", "givenNameKana", "phone"],
+    "空のままでもよい欄",
+  );
   assert.deepEqual(Object.keys(FIELDS), [
     "username",
     "familyName",
@@ -612,13 +627,20 @@ test("入力欄の定義: ラベル・決まり・自動入力・キーボード
   );
 });
 
-test("入力の確かめ: 誤りのある欄だけを、欄の順に返す。欄に結び付かない誤りもある", async () => {
+test("入力の確かめ: 誤りのある欄だけを、欄の順に返す。任意の欄は、空なら確かめない。欄に結び付かない誤りもある", async () => {
   const { checkFields, errorOn, FIELDS, pageError } = await import("../src/http/fields.ts");
-  const specs = [FIELDS.familyName, FIELDS.givenName, FIELDS.email];
-  assert.deepEqual(checkFields(specs, { familyName: "", givenName: "太郎", email: "x" }), [
-    { field: "familyName", message: "姓を入力してください。" },
-    { field: "email", message: "メールアドレスは、taro@example.com のような形で入力してください。" },
-  ]);
+  const specs = [FIELDS.familyName, FIELDS.givenName, FIELDS.phone, FIELDS.username, FIELDS.email];
+  assert.deepEqual(
+    checkFields(specs, { familyName: "あ".repeat(31), givenName: "太郎", phone: "090", username: "", email: "x" }),
+    [
+      { field: "familyName", message: "姓は30文字以内で入力してください。" },
+      { field: "phone", message: "携帯電話番号は、070・080・090 で始まる11桁の番号を入力してください。" },
+      { field: "username", message: "ユーザーネームを入力してください。" },
+      { field: "email", message: "メールアドレスは、taro@example.com のような形で入力してください。" },
+    ],
+  );
+  const empty = { familyName: "", givenName: "　", phone: " - ", username: "たろう", email: TARO };
+  assert.deepEqual(checkFields(specs, empty), []);
   assert.deepEqual([errorOn("otp", "誤り"), errorOn("otp", null)], [[{ field: "otp", message: "誤り" }], []]);
   assert.deepEqual([pageError("誤り"), pageError(null)], [[{ field: null, message: "誤り" }], []]);
 });
@@ -667,44 +689,6 @@ test("続きの操作の Cookie は、本人確認へ回してから 10 分ま�
   assert.equal((await tab.get("/reauth")).status, 200);
   t.mock.timers.setTime(T0 + 20 * MINUTE + 1);
   assert.equal((await tab.get("/reauth")).location, "/mypage");
-});
-
-test("電話番号の登録: 番号を登録し、会員情報の変更完了を知らせる", async (t) => {
-  const { app, tab } = await signedIn(t, { phoneNumber: null });
-  const phone = () => app.db.prepare('SELECT "phoneNumber" FROM "user"').get()?.["phoneNumber"];
-  assert.equal((await tab.post("/phone/change", { phone: "090-3333-4444" })).location, "/mypage?done=phone");
-  assert.equal(phone(), "09033334444");
-  await app.settle();
-  const mail = app.mails().at(-1);
-  assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】会員情報を変更しました"]);
-  assert.match(mail?.text ?? "", /「電話番号」/);
-  assert.doesNotMatch(mail?.text ?? "", /09033334444|https?:\/\/|mailto:/);
-
-  const errors = t.mock.method(console, "error", () => {});
-  t.mock.method(console, "log", () => {
-    throw new Error("送信の障害");
-  });
-  app.db.exec('UPDATE "user" SET "phoneNumber" = NULL');
-  assert.equal((await tab.post("/phone/change", { phone: "09055556666" })).location, "/mypage?done=phone");
-  assert.equal(phone(), "09055556666");
-  await app.settle();
-  assert.equal(app.db.prepare('SELECT "id" FROM "mailOutbox"').all().length, 1, "失敗した通知を再試行待ちにする");
-  assert.equal(errors.mock.calls.length, 1);
-  assert.ok(String(errors.mock.calls[0]?.arguments[0]).includes("notification.retry"));
-  assert.equal(errors.mock.calls[0]?.arguments.length, 1);
-});
-
-test("電話番号の登録: ほかの会員のものかを確かめるのは、同じ IP アドレスから 1 時間に 30 回まで", async (t) => {
-  const { app, tab } = await signedIn(t);
-  for (let i = 1; i <= 30; i++) {
-    const phone = `0903333${String(i).padStart(4, "0")}`;
-    app.db.exec('UPDATE "user" SET "phoneNumber" = NULL');
-    assert.equal((await tab.post("/phone/change", { phone })).location, "/mypage?done=phone", phone);
-  }
-  app.db.exec('UPDATE "user" SET "phoneNumber" = NULL');
-  const res = await tab.post("/phone/change", { phone: "09044445555" });
-  assert.equal(res.status, 400);
-  assert.equal(app.db.prepare('SELECT "phoneNumber" FROM "user"').get()?.["phoneNumber"], null);
 });
 
 test("メールアドレスの変更: コードを送れなければ、画面で知らせ、ログに出す", async (t) => {

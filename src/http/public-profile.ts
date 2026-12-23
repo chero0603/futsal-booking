@@ -24,9 +24,10 @@ export const publicForm = z
       .transform((f) => (f && (f.name || f.size) ? f : undefined)),
   })
   .transform((v) => ({ ...v, icon: v.removeIcon ? undefined : v.icon }));
-export function publicName(raw: string | undefined, current: string | null | undefined) {
-  const username = normalizeField("username", raw ?? current ?? "");
-  return { username, errors: username ? checkFields([FIELDS.username], { username }) : [] };
+/** 送られたユーザーネーム（送られていなければ、今のもの）を整えて確かめる */
+export function publicName(raw: string | undefined, current: string | undefined) {
+  const username = normalizeField("username", raw ?? current);
+  return { username, errors: checkFields([FIELDS.username], { username }) };
 }
 const failed = (message: string, status: 400 | 429 | 503 = 400) => ({ message, status });
 const imagesFailed = (failure: IconFailure) =>

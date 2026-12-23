@@ -78,6 +78,25 @@ test("マイページ: 登録の済んだ会員の情報・ログイン方法・
   assert.equal((await app.browser().get("/mypage")).location, "/login");
 });
 
+test("マイページ: お名前・カナ・電話番号の無い会員には「未登録」と出し、「編集」から足せるようにする", async (t) => {
+  const { app, tab } = await signedIn(t, { name: "", familyName: null, givenName: "太郎", familyNameKana: null });
+  assert.partialDeepStrictEqual(details((await tab.get("/mypage")).text), {
+    お名前: "太郎",
+    "お名前（カナ）": "タロウ",
+    電話番号: "09011112222",
+  });
+  app.db.exec('UPDATE "user" SET "givenName" = NULL, "givenNameKana" = NULL, "phoneNumber" = NULL');
+  const res = await tab.get("/mypage");
+  assert.deepEqual(details(res.text), {
+    お名前: "未登録",
+    "お名前（カナ）": "未登録",
+    電話番号: "未登録",
+    メールアドレス: "taro@example.jp",
+    登録日: "2026年12月11日",
+  });
+  assert.ok(screen(res).links.includes("/mypage?edit=customer#customer 編集"));
+});
+
 test("マイページ: ほかのログイン方法があれば解除でき、勧めは出さない。止めている方法は、登録済みのときだけ出す", async (t) => {
   const { app, tab } = await signedIn(t);
   addAccount(app, "line");
@@ -183,7 +202,6 @@ test("マイページの知らせと誤りの文", async (t) => {
     ["passkey", "顔・指紋でログインできるようにしました。"],
     ["passkey-deleted", "パスキーを削除しました。"],
     ["email", "メールアドレスを登録しました。"],
-    ["phone", "電話番号を登録しました。"],
     ["customer", "お客様情報を更新しました。"],
     [
       "registered",
@@ -367,7 +385,7 @@ test("/api/me: 会員の情報を返す。足りない項目は null にする",
   const { app, tab } = await signedIn(t);
   const body = async (): Promise<unknown> => JSON.parse((await tab.get("/api/me")).text);
   const full = {
-    username: null,
+    username: "たろう",
     iconUrl: null,
     id: "u1",
     name: "山田 太郎",
@@ -378,24 +396,21 @@ test("/api/me: 会員の情報を返す。足りない項目は null にする",
     email: "taro@example.jp",
     emailVerified: true,
     phoneNumber: "09011112222",
-    onboarded: true,
     createdAt: new Date(T0).toISOString(),
   };
   assert.deepEqual(await body(), full);
-  app.db.exec('UPDATE "user" SET "phoneNumber" = NULL');
-  assert.deepEqual(await body(), { ...full, phoneNumber: null, onboarded: false }, "電話番号だけで決まる");
-  app.db
-    .prepare(
-      'UPDATE "user" SET "emailVerified" = 0, "familyName" = NULL, "givenName" = NULL, "familyNameKana" = NULL, "givenNameKana" = NULL, "phoneNumber" = \'09011112222\'',
-    )
-    .run();
+  app.db.exec(
+    `UPDATE "user" SET "emailVerified" = 0, "name" = '', "familyName" = NULL, "givenName" = NULL, "familyNameKana" = NULL, "givenNameKana" = NULL, "phoneNumber" = NULL`,
+  );
   assert.deepEqual(await body(), {
     ...full,
+    name: null,
     familyName: null,
     givenName: null,
     familyNameKana: null,
     givenNameKana: null,
     emailVerified: false,
+    phoneNumber: null,
   });
   const none = await app.browser().get("/api/me");
   assert.deepEqual([none.status, none.text], [401, '{"error":"unauthorized"}']);
@@ -415,7 +430,7 @@ test("メールアドレスが使えなくなった方への案内: 使えるロ
   assert.doesNotMatch(off.text, /LINE|Google|お問い合わせ/);
 });
 
-test("公開プロフィールは任意で、10分後でも本人だけが変更・削除できる", async (t) => {
+test("公開プロフィールは、10分後でも本人だけが変更できる。ユーザーネームは空にできない", async (t) => {
   const { app, tab } = await signedIn(t);
   t.mock.timers.setTime(T0 + 11 * MINUTE);
   const path = "/mypage/public-profile";
@@ -423,8 +438,12 @@ test("公開プロフィールは任意で、10分後でも本人だけが変更
   assert.equal((await anon.post(path, { username: "猫" })).location, "/login");
   const page = await tab.get("/mypage");
   assert.equal(page.status, 200);
-  assert.doesNotMatch(page.text, /必須|aria-required="true"/);
-  assert.match(page.text, /value=""/);
+  assert.equal(screen(page).values["username"], "たろう");
+  assert.deepEqual(
+    [...page.text.matchAll(/<input id="([^"]+)"[^>]* aria-required="true"/g)].map((m) => m[1]),
+    ["username"],
+    "必須の欄",
+  );
   for (const name of ["猫", "星 ☆"]) {
     assert.equal(
       (await tab.post(path, { username: "　" + name + " " })).location,
@@ -434,22 +453,25 @@ test("公開プロフィールは任意で、10分後でも本人だけが変更
     assert.ok((await tab.get("/mypage")).text.includes('value="' + name + '"'));
     assert.partialDeepStrictEqual(JSON.parse((await tab.get("/api/me")).text), { username: name });
   }
-  const bad = await tab.post(path, { username: "<猫>" });
-  assert.equal(bad.status, 400);
-  assert.match(bad.text, /id="username-error">ユーザーネームに/);
+  for (const [username, message] of [
+    ["<猫>", "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。"],
+    ["　", "ユーザーネームを入力してください。"],
+  ] as const) {
+    const bad = screen(await tab.post(path, { username }));
+    assert.deepEqual([bad.status, bad.errors], [400, { username: message }]);
+  }
+  assert.equal((await tab.post(path)).status, 302, "送られて来なければ、今の名前のままにする");
   assert.deepEqual(rows(app, "user", "username"), [["星 ☆"]]);
-  assert.equal((await tab.post(path, { username: "" })).location, "/mypage?done=public-profile#public-profile");
-  assert.deepEqual(rows(app, "user", "username"), [[null]]);
 });
 
-test("同じユーザーネームを設定でき、削除は自分だけに反映する", async (t) => {
+test("同じユーザーネームを設定でき、変更は自分だけに反映する", async (t) => {
   const { app, tab } = await signedIn(t);
   addOther(app, { username: "猫" });
   await tab.post("/mypage/public-profile", { username: "猫" });
   assert.deepEqual(rows(app, "user", "username"), [["猫"], ["猫"]]);
-  await tab.post("/mypage/public-profile", { username: "" });
+  await tab.post("/mypage/public-profile", { username: "犬" });
   assert.deepEqual(rows(app, "user", "id", "username"), [
-    ["u1", null],
+    ["u1", "犬"],
     ["u2", "猫"],
   ]);
 });

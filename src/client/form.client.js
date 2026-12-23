@@ -20,12 +20,13 @@
 
   for (const input of document.querySelectorAll("input[data-rule]")) {
     const { rule, label } = input.dataset;
+    const optional = !input.hasAttribute("aria-required");
     // サーバーが出した誤りと、そのときの値
     const served = input.getAttribute("aria-invalid") === "true" ? input.value : null;
     const servedMessage = document.getElementById(`${input.id}-error`)?.textContent ?? null;
-    /** 今の値の誤り。サーバーが誤りとした値のままなら、その文 */
+    /** 今の値の誤り。任意の欄は、空なら誤りなし。サーバーが誤りとした値のままなら、その文 */
     const errorOf = (value) =>
-      rule === "username" && value === "" ? null : value === served ? servedMessage : fieldError(rule, label, value);
+      optional && value === "" ? null : value === served ? servedMessage : fieldError(rule, label, value);
     input.addEventListener("blur", () => {
       if (input.value === "") return;
       const normalized = normalizeField(rule, input.value);

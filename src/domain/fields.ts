@@ -21,6 +21,7 @@ const hasVisibleCharacter = (s: string) =>
   Boolean(s.replace(/[\p{Default_Ignorable_Code_Point}\p{M}\p{Z}\u2800\p{C}]/gu, ""));
 function usernameError(label: string, value: unknown) {
   const s = normalizeUsername(value);
+  if (!s) return `${label}を入力してください。`;
   if (s.search(forbidden) !== -1) return `${label}に「<」「>」や制御文字、文字の向きを変える文字は使えません。`;
   if (!hasVisibleCharacter(s)) return `${label}に見える文字を入力してください。`;
   let count = 0;

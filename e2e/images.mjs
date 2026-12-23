@@ -141,9 +141,10 @@ export async function openEditor(browser, image, iconPathOf, A) {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.click("#public-profile summary");
   assert.ok(await page.locator("#public-profile button[type=submit]").isDisabled());
+  const username = await page.inputValue("#username");
   await page.fill("#username", "取消");
   await page.click("#public-profile a");
   await page.click("#public-profile summary");
-  assert.equal(await page.inputValue("#username"), "");
+  assert.equal(await page.inputValue("#username"), username);
   return { page, problems, context };
 }

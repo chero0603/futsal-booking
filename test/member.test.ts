@@ -5,9 +5,8 @@ import {
   otherLoginLabels,
   recommendsOtherLogins,
   canUseEmailLogin,
-  cleanName,
+  fullName,
   type LinkedAccount,
-  onboarded,
   phoneOf,
   SUSPENDED,
 } from "../src/domain/member.ts";
@@ -15,13 +14,16 @@ import { appConfig, member } from "./helpers.ts";
 
 const OFF = { transport: "off" } as const;
 
-test("会員登録が済んでいるのは、電話番号があるとき（ほかの必須の項目は、会員を作る時点でそろっている）", () => {
+test("電話番号を登録していない会員は、番号が無いものとして扱う", () => {
   assert.equal(phoneOf(member()), "09011112222");
-  assert.equal(onboarded(member()), true);
-  for (const phoneNumber of [null, ""]) {
-    assert.equal(phoneOf(member({ phoneNumber })), null);
-    assert.equal(onboarded(member({ phoneNumber })), false);
-  }
+  for (const phoneNumber of [undefined, null, ""]) assert.equal(phoneOf(member({ phoneNumber })), null);
+});
+
+test("お名前は、姓と名を空白でつなげる。片方だけならその文字だけ、どちらも無ければ空にする", () => {
+  assert.equal(fullName("山田", "太郎"), "山田 太郎");
+  assert.equal(fullName("山田", null), "山田");
+  assert.equal(fullName("", "太郎"), "太郎");
+  assert.equal(fullName(undefined, null), "");
 });
 
 test("メールの送信方法が無い環境では、メールのコードでのログインを使わない", () => {
@@ -51,20 +53,6 @@ test("最後のログイン方法は外せない", () => {
     false,
     "設定から外した Google は、残るログイン方法に数えない",
   );
-});
-
-test("お名前は全角英数・空白をそろえ、空・31 文字以上・制御文字・<> は受け付けない", () => {
-  assert.equal(cleanName("  山田  "), "山田");
-  assert.equal(cleanName("ＴＡＲＯ"), "TARO");
-  assert.equal(cleanName("山田　 \t太郎"), "山田 太郎");
-  assert.equal(cleanName("あ".repeat(30)), "あ".repeat(30));
-  assert.equal(cleanName("あ".repeat(31)), null);
-  assert.equal(cleanName(""), null);
-  assert.equal(cleanName("　"), null);
-  assert.equal(cleanName("山\u0000田"), null);
-  assert.equal(cleanName("<b>山田</b>"), null);
-  assert.equal(cleanName(undefined), null);
-  assert.equal(cleanName(123), null);
 });
 
 test("ログイン方法がメールアドレスだけの会員にだけ、ほかのログイン方法の登録を勧める", () => {

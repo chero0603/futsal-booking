@@ -20,7 +20,7 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   ...over,
 });
 
-/** 登録が済んだ会員（お名前・確認済みのメールアドレス・電話番号） */
+/** 任意の項目（お名前・電話番号）も登録した、確認済みのメールアドレスの会員 */
 export const member = (over: Partial<Member> = {}): Member => ({
   id: "u1",
   name: "山田 太郎",

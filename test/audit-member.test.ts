@@ -137,8 +137,7 @@ test("ログイン: 新規登録の完了でも、作った会員の操作とし
   const next = recorder(app);
   const fresh = iphone(app);
   assert.equal((await signIn(app, fresh, "hanako@example.jp")).location, "/signup");
-  const form = { familyName: "佐藤", givenName: "花子", familyNameKana: "サトウ", givenNameKana: "ハナコ" };
-  const done = await fresh.post("/signup", { ...form, phone: "07020000001" });
+  const done = await fresh.post("/signup", { username: "はなこ" });
   assert.equal(done.location, "/mypage?done=registered");
   const [id] =
     rows(app, "user", "id", "email").find((r) => r[1] === "hanako@example.jp") ?? assert.fail("会員ができた");
@@ -148,7 +147,7 @@ test("ログイン: 新規登録の完了でも、作った会員の操作とし
   answerAs(t, { sub: "line-new", name: "次郎" });
   const viaLine = iphone(app);
   await comeBack(viaLine, "line", (await viaLine.post("/login/line")).location);
-  const jiro = { ...form, givenName: "次郎", givenNameKana: "ジロウ", phone: "07020000002", email: "jiro@example.jp" };
+  const jiro = { username: "じろう", email: "jiro@example.jp" };
   assert.equal((await viaLine.post("/signup", jiro)).location, "/signup/verify");
   assert.equal((await viaLine.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage?done=registered");
   const [lineMember] = rows(app, "account", "userId", "providerId").find((r) => r[1] === "line") ?? assert.fail("LINE");
@@ -177,12 +176,11 @@ test("設定の変更: メールアドレス・電話番号・パスキー・LIN
   assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
   assert.deepEqual(next(), [`account.change_email u1 ${DEVICE}`]);
 
-  // 電話番号は、番号の無い会員の登録と、お客様情報の保存のどちらでも残る。お名前だけの変更は残さない（範囲外）
-  app.db.exec('UPDATE "user" SET "phoneNumber" = NULL');
-  assert.equal((await tab.post("/phone/change", { phone: "09055556666" })).location, "/mypage?done=phone");
+  // 電話番号は、変えたときと消したときに残る。お名前だけの変更は残さない（範囲外）
   const customer = async (values: Record<string, string>) => (await saveCustomer(tab, values)).location;
   assert.equal(await customer({ phone: "09077778888" }), "/mypage?done=customer#customer");
   assert.equal(await customer({ phone: "09077778888", givenName: "次郎" }), "/mypage?done=customer#customer");
+  assert.equal(await customer({ phone: "", givenName: "次郎" }), "/mypage?done=customer#customer");
   assert.deepEqual(next(), [`account.change_phone u1 ${DEVICE}`, `account.change_phone u1 ${DEVICE}`]);
 
   assert.equal((await registerPasskey(tab, authenticator(ORIGIN))).status, 200);
