@@ -136,4 +136,12 @@ test("5 面以上のコートには、4 面ずつ切り替える選択肢が付�
   assert.deepEqual(await groups(), ["Aコート〜Dコート", "Eコート"]);
   add.run("F", "t1", "Fコート", 11);
   assert.deepEqual(await groups(), ["Aコート〜Dコート", "Eコート〜Fコート"]);
+
+  // はじめに出す組。枠を選んで開いたら、そのコートのある組
+  const shown = async (path: string) =>
+    names((await guest.get(path)).text, /<input type="radio"[^>]*id="(\w+)" checked>/g);
+  app.db.exec(`INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices")
+    SELECT 'F', "tenantId", 'F', "days", "start", "end", "prices" FROM "courtRate" WHERE "id" = 'A'`);
+  const at = (court: string) => `/f/umi?date=${FRIDAY}&start=1140&court=${court}`;
+  assert.deepEqual([await shown("/f/umi"), await shown(at("B")), await shown(at("F"))], [["g1"], ["g1"], ["g2"]]);
 });

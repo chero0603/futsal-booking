@@ -257,7 +257,7 @@ await step("これからの予約がある間は退会できず、先に取り�
 });
 
 await step(
-  "退会すると、施設のお客さんの行から、名前・電話番号・メールアドレス・会員の番号が消え、予約の記録だけが残る",
+  "退会すると、施設のお客さんの行から、名前・電話番号・メールアドレス・会員の番号・メンバーの期限が消え、予約の記録だけが残る",
   async () => {
     const id = userId(MEMBER);
     const rowsOf = () => q('SELECT "id" FROM "customer" WHERE "userId" = ? OR "email" = ?', id, MEMBER);
@@ -267,6 +267,8 @@ await step(
       q(`SELECT * FROM "booking" WHERE "customerId" IN (${customers.map(() => "?")})`, ...customers);
     const before = bookings();
     assert.equal(before.length, 5);
+    for (const customer of customers)
+      db.prepare('UPDATE "customer" SET "memberUntil" = ? WHERE "id" = ?').run(today, customer);
     await wide.goto(`${B}/account/delete`);
     await wide.getByText("予約した施設からも、お名前・電話番号・メールアドレスを消します。").waitFor();
     await press(wide, "退会する");
@@ -275,8 +277,8 @@ await step(
     assert.deepEqual(rowsOf(), []);
     for (const customer of customers)
       assert.deepEqual(
-        { ...one('SELECT "userId", "email", "name", "phone" FROM "customer" WHERE "id" = ?', customer) },
-        { userId: null, email: null, name: "", phone: "" },
+        { ...one('SELECT "userId", "email", "name", "phone", "memberUntil" FROM "customer" WHERE "id" = ?', customer) },
+        { userId: null, email: null, name: "", phone: "", memberUntil: null },
       );
     assert.deepEqual(bookings(), before);
 

@@ -210,8 +210,7 @@ await step(
       press(near, "現在地からさがす"),
     ]);
     await near.waitForURL((url) => url.pathname === "/near");
-    assert.equal(asked.length, 1);
-    assert.equal(new URLSearchParams(sent.postData()).get("here"), ROUGH);
+    assert.deepEqual([asked.length, new URLSearchParams(sent.postData()).get("here")], [1, ROUGH]);
     assert.equal(near.url(), `${B}/near`, "URL に位置は入らない");
     assert.equal(await near.locator("h1").innerText(), "現在地の近く（江東区のあたり）");
     // 位置を登録していない施設は、市区町村の中心から測る
@@ -318,6 +317,10 @@ await step("代表者と管理者は、「いまいる場所を使う」か緯�
   await manager.fill("#point", "35.70000° N, 139.90000° E");
   await press(manager, "保存する");
   await manager.waitForURL(`${settings}?done=saved`);
+  // 位置に触れずに、もう一度保存できる
+  assert.equal(await manager.inputValue("#point"), "35.70000, 139.90000");
+  const [again] = await Promise.all([manager.waitForResponse(settings), press(manager, "保存する")]);
+  assert.equal(again.status(), 302);
   assert.deepEqual(place(), { lat: 35.7, lng: 139.9 });
   // 登録した位置が、並び順と距離に使われる
   await page.goto(B);

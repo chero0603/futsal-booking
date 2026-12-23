@@ -1,6 +1,6 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
-import type { Html } from "../../http/views/layout.ts";
+import { alert, type Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
 
@@ -31,6 +31,8 @@ type SlotPanel = {
   title: string;
   /** null なら、もう空いていない */
   offer: {
+    /** 選んだとおりにできずに、変えたこと。無ければ空 */
+    changed: string;
     picks: Picks[];
     /** 選んだ種類の注意書き */
     kindNote: string;
@@ -48,7 +50,7 @@ const slotPanel = ({ title, offer, back }: SlotPanel) => html`<section class="sl
 <div class="panel-head"><h2 id="slot-title">${title}</h2><a class="close" href="${back}" aria-label="閉じる">✕</a></div>
 ${
   offer
-    ? html`${offer.picks.map(pickGroup)}
+    ? html`${alert(offer.changed)}${offer.picks.map(pickGroup)}
 ${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
 <div class="slot-foot"><p class="total" role="status"><span>${offer.hours}</span> <span>${offer.price}</span></p>
 <a class="btn" href="${offer.next}">この内容で進む</a></div>

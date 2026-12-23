@@ -66,8 +66,9 @@ function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
 
 /**
  * 枠を選ぶ所に出すもの（panel）と、表に枠で出す時間（frame）。コートを選んでいなければ、いちばん長く借りられるコートにする。
- * もう空いていないか、出していないコートなら、panel で知らせる。memberUntil は、本人の、この施設のメンバーの期限。本人を
- * 確かめていなければ undefined で、ビジターの料金と、メンバーならいくらかを出す
+ * もう空いていないか、出していないコートなら、panel で知らせる。選んだおわりまで借りられずに、短くしたとき（一部だけが先に
+ * 埋まったときや、はじまりを遅くしたとき）も、同じ。memberUntil は、本人の、この施設のメンバーの期限。本人を確かめていなければ
+ * undefined で、ビジターの料金と、メンバーならいくらかを出す
  */
 export function chosenSlot(
   facility: Facility,
@@ -91,6 +92,10 @@ export function chosenSlot(
       title: `${fullDate(date)} ${court.name}`,
       back,
       offer: {
+        changed:
+          asked.end && asked.end !== end
+            ? `${clock(asked.end)} までは空いていないので、おわりを ${clock(end)} にしました。`
+            : "",
         picks: picksOf(facility, chosen, slot),
         kindNote: kinds.find(({ id }) => id === kind)?.note ?? "",
         hours: `${clock(start)}〜${clock(end)}`,

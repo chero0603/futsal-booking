@@ -26,7 +26,8 @@ export function readPoint(text: string): Point | null {
   const isInJapan = lat > 20 && lat < 46 && lng > 122 && lng < 154;
   return isInJapan && others.length === 0 ? { lat, lng } : null;
 }
-export const pointText = ({ lat, lng }: Point) => `${lat}, ${lng}`;
+/** 位置の文。readPoint が読める形（終わりの 0 も書く） */
+export const pointText = ({ lat, lng }: Point) => `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 
 /**
  * 現在地を読む。小数第 2 位（約 1km の粗さ）に丸めたものだけを受け取り、それより細かければ null

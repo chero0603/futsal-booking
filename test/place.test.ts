@@ -55,7 +55,17 @@ test("地図のサービスで写した緯度と経度を読む。約 1m の細�
     ["20.001, 122.001", 20.001, 122.001],
   ] as const)
     assert.deepEqual(readPoint(text), point(lat, lng), text);
-  assert.equal(pointText(point(35.68124, 139.76712)), "35.68124, 139.76712");
+});
+
+test("登録した位置の文は、そのまま読み直せる。終わりが 0 でも、短くしない", () => {
+  for (const [at, text] of [
+    [point(35.68124, 139.76712), "35.68124, 139.76712"],
+    [point(35.7, 139.9), "35.70000, 139.90000"],
+    [point(35, 140), "35.00000, 140.00000"],
+  ] as const) {
+    assert.equal(pointText(at), text);
+    assert.deepEqual(readPoint(text), at);
+  }
 });
 
 test("緯度と経度の形でないもの・100m より粗いもの・日本の外は、読まない", () => {

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { timeOf } from "../src/domain/jst.ts";
-import { becomes, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
+import { becomes, fullDate, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
 import { db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 import {
@@ -122,7 +122,31 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
     assert.equal(await textOf(alert), gone);
     if (options === WIDE) assert.ok(Math.abs(gap(await edgesOf(sheet(page)), stale) - 8) <= 1, "押した所のそば");
     await dismiss(page);
-    await press(page, court, hour + 7);
+
+    // 一部だけが埋まったら、短くして、そのことを知らせる。選び直すと、知らせは消える
+    const [start, end] = [hour + 7, hour + 9];
+    await press(page, court, start);
+    await total(page, `${start}:00〜${end}:00 16,000円`);
+    fill(court, start + 1);
+    await wait(page, 60);
+    await alert.waitFor();
+    assert.equal(await textOf(alert), `${end}:00 までは空いていないので、おわりを ${start + 1}:00 にしました。`);
+    await total(page, `${start}:00〜${start + 1}:00 8,000円`);
+    const [box, frame] = [await edgesOf(sheet(page)), await edgesOf(page.locator(".frame"))];
+    assert.ok(gap(box, frame) >= -1, `知らせの分だけ窓が高くなっても、枠は隠れない ${JSON.stringify({ box, frame })}`);
+    await pick(page, `${start + 1}:00 1時間`);
+    await alert.waitFor({ state: "detached" });
+    await dismiss(page);
+
+    // コートを選ばずに開いたとき（さがす画面の時刻から）も、知らせずに、別のコートへ変えない
+    await page.goto(`${PAGE}?date=${day}&start=${(hour + 2) * 60}`);
+    await sheet(page)
+      .getByRole("heading", { name: `${fullDate(day)} Bコート`, exact: true })
+      .waitFor();
+    fill("B", hour + 2);
+    await wait(page, 60);
+    await alert.waitFor();
+    assert.equal(await textOf(alert), gone);
     await page.context().close();
   }
 });

@@ -254,6 +254,48 @@ await step("コートが多く、名前が長くても、スマホで日付を�
   assert.equal(await page.locator(".court-names b:visible").innerText(), last);
 });
 
+await step("スマホで、いま出していない組のコートを選んでも、その組に切り替わって、選んだ枠が見える", async () => {
+  const page = await open(`${B}/f/hiroba`, PHONE);
+  const [first, rest] = ["Aコート〜Dコート", "Eコート〜Fコート"];
+  /** 枠が見えていて、その組が選んである */
+  const framed = async (on, group) => {
+    await on.locator(".frame:visible").waitFor();
+    assert.equal(await on.getByRole("radio", { name: group, includeHidden: true }).isChecked(), true);
+  };
+  /** 窓を閉じる。表を取り直しても、見ていた組のまま */
+  const close = async () => {
+    await page.getByRole("link", { name: "閉じる" }).tap();
+    await page.waitForURL((url) => !url.searchParams.has("start"));
+    await page.waitForTimeout(200);
+    await Promise.all([page.waitForResponse(/\/f\/hiroba(\?from=[\d-]+)?$/), hide(page, false)]);
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator(".frame").count(), 0);
+    assert.equal(await page.getByRole("radio", { name: rest }).isChecked(), true);
+  };
+  await dates(page).nth(2).tap();
+  await waitForDay(page, busy);
+  await page.getByRole("radio", { name: rest }).tap();
+  await slot(page, "F", "19時").tap();
+  await framed(page, rest);
+  await close();
+  await page.getByRole("radio", { name: first }).tap();
+  await slot(page, "B", "19時").tap();
+  await framed(page, first);
+  await page.getByRole("link", { name: "Eコート", exact: true }).tap();
+  await page.getByRole("heading", { name: `${fullDate(busy)} Eコート` }).waitFor();
+  await framed(page, rest);
+  const url = page.url();
+  await close();
+  await page.goto(url);
+  await framed(page, rest);
+  await close();
+  await page.context().close();
+  // スクリプトが動かなくても、はじめから、その組が出る
+  const plain = await open(url, { ...PHONE, javaScriptEnabled: false });
+  await framed(plain, rest);
+  await plain.context().close();
+});
+
 /** 表の、busy の日の E コートのマス */
 const cellE = (page, time) =>
   page.getByRole("link", { name: `${fullDate(busy)} Eコート ${time}から、空き`, exact: true });

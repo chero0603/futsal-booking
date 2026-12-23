@@ -106,7 +106,7 @@ test("施設の位置は、緯度と経度を貼り付けて登録し、空に�
   const save = (point: string) => tab.post(TOP, { ...GUIDE, point });
   assert.equal((await save("35.673012345, 139.817")).location, `${TOP}?done=saved`);
   assert.deepEqual(placeOf(app), { lat: 35.67301, lng: 139.817 });
-  assert.equal(screen(await tab.get(TOP)).values["point"], "35.67301, 139.817");
+  assert.equal(screen(await tab.get(TOP)).values["point"], "35.67301, 139.81700");
   for (const point of ["139.817, 35.673", "35.67, 139.81", "江東区港町1-2-3"]) {
     const page = screen(await save(point));
     assert.deepEqual(page.errors, {

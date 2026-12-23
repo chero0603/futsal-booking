@@ -160,6 +160,34 @@ test("空いていない枠と、出していないコートは、選べない�
     assert.equal((await guest.get(at("/book", over))).status, 404, JSON.stringify(over));
 });
 
+test("選んだおわりまで借りられなければ、借りられる所までにして、そのことを知らせる。選び直すと、知らせは消える", async (t) => {
+  const { app, guest } = await opened(t);
+  /** 知らせと、選んである時間 */
+  const read = async (path: string) => {
+    const { text } = await guest.get(path);
+    return [
+      names(text, /<p class="alert error" role="alert">(.*?)<\/p>/g).join(),
+      total(text),
+      frames(text),
+      text,
+    ] as const;
+  };
+  assert.deepEqual((await read(at(""))).slice(0, 2), ["", "19:00〜21:00 16,000円"]);
+  await enter(app, 20, 22);
+  const [notice, price, frame, shorter] = await read(at(""));
+  assert.equal(notice, "21:00 までは空いていないので、おわりを 20:00 にしました。");
+  assert.deepEqual([price, frame], ["19:00〜20:00 8,000円", ["2026-12-25 A s36 n4"]]);
+  assert.deepEqual((await read(linkOf(shorter, "20:00 1時間"))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
+  // おわりを選ばずに開いたときは、借りられる所までを、はじめから選んでおく
+  assert.deepEqual((await read(at("", { end: "0" }))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
+  // はじまりを替えると、長さを保つ。保てなければ、知らせる
+  const [, , , morning] = await read(at("", { start: "1080", end: "1200" }));
+  assert.deepEqual((await read(linkOf(morning, "18:30"))).slice(0, 2), [
+    "20:30 までは空いていないので、おわりを 20:00 にしました。",
+    "18:30〜20:00 12,000円",
+  ]);
+});
+
 test("選んでいる時間は、表にも枠で出る。つなげて貸すコートなら、使う面のすべてに出る", async (t) => {
   const { app, guest } = await opened(t);
   assert.deepEqual(frames((await guest.get(at(""))).text), ["2026-12-25 A s36 n8"]);

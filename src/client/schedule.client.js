@@ -18,9 +18,12 @@
 
   const isSame = (a, b) => a.nodeName === b.nodeName && a.id === b.id && a.className === b.className;
 
-  /** いまの now を、取り直した next と同じにする。変わらない所は作り直さないので、フォーカスと、横に送った位置が残る */
+  /**
+   * いまの now を、取り直した next と同じにする。変わらない所は作り直さないので、フォーカスと、横に送った位置が残る。
+   * 表に出すコートの組（ラジオボタン）は、見ている人が選んだままにする
+   */
   function patch(now, next) {
-    if (now.isEqualNode(next)) return;
+    if (now.isEqualNode(next) || now.type === "radio") return;
     if (now.nodeType === Node.TEXT_NODE) {
       now.data = next.data;
       return;
@@ -76,6 +79,18 @@
     }
   }
 
+  /**
+   * 開いたときに決まったもの（コート・おわり・種類）も、URL に入れる。入れないと、選んでいる間に一部が埋まったときに、
+   * 知らせずに、別の枠に変わってしまう
+   */
+  function keepChoice(slot) {
+    const chosen = slot.querySelector('[aria-labelledby="pick-end"] [aria-current]');
+    if (!chosen || new URLSearchParams(location.search).has("end")) return;
+    const url = new URL(chosen.href);
+    url.searchParams.set("from", firstDay());
+    history.replaceState(history.state, "", url);
+  }
+
   /** 受け取った画面（はじめは、いまの画面）を出す。枠を選んでいれば、窓に出す */
   function show(page) {
     const [fresh, slot] = ["[data-fresh]", ".slot"].map((selector) => page.querySelector(selector));
@@ -84,9 +99,13 @@
     patch(document.querySelector("[data-fresh]"), fresh);
     if (!slot) return;
     if (sheet.open) {
+      const height = sheet.offsetHeight;
       patch(sheet.firstElementChild, slot);
+      // 知らせが増えて窓が高くなったら、選んだ枠が隠れないようにし直す
+      if (sheet.offsetHeight !== height) reveal();
       return;
     }
+    keepChoice(slot);
     sheet.showModal();
     sheet.replaceChildren(slot);
     // 横に送って選ぶスマホで、選んであるものを見せる
@@ -147,11 +166,17 @@
     sheet.style.setProperty("--y", `${toY}px`);
   }
 
-  /** 選んだ枠が、窓に隠れないようにする。狭い画面では表を送り、広い画面では窓を動かす */
+  /**
+   * 選んだ枠が見えるようにする。コートの組を切り替え、狭い画面では、窓に隠れない所まで表を送り、広い画面では窓を動かす。
+   * 組は、コートの class（g1、g2 …）と同じ名前のラジオボタンで選ぶ（schedule.ts）
+   */
   function reveal() {
     if (!sheet?.open) return;
     document.documentElement.style.setProperty("--sheet", `${sheet.offsetHeight}px`);
-    for (const frame of allFrames()) frame.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const frames = allFrames();
+    const group = document.getElementById(frames[0]?.closest(".court").classList[1]);
+    if (group) group.checked = true;
+    for (const frame of frames) frame.scrollIntoView({ block: "nearest", inline: "nearest" });
     place();
     pressed = null;
   }
