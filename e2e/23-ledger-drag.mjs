@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { filled, fullDate, openAs, press, unexpected, WIDE } from "./facility.mjs";
+import { filled, fullDate, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
 import { day, form, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
@@ -258,6 +258,26 @@ await step("いまの所で離すと、何も起きない。手が少しぶれ�
   await page.mouse.up();
   await opened();
   assert.deepEqual(await uses(page, "B", second), ["16時から19時まで、 動かす人"]);
+});
+
+await step("つかんでいるあいだは、1 分たっても表は変わらない。離すと、次の 1 分で新しくなる", async () => {
+  await page.clock.install();
+  await open();
+  await drag(await spot(second, "B", 17), await spot(first, "A", 12));
+  await target.waitFor();
+  const rename = db.prepare(`UPDATE "court" SET "name" = ? WHERE "id" = 'kawabe-A'`);
+  const renamed = page.locator(".table .court-name", { hasText: "Aコート（手前）" });
+  rename.run("Aコート（手前）");
+  const answered = page.waitForResponse(/\/schedule\?date=/);
+  await wait(page, 60);
+  await (await answered).finished();
+  await page.waitForTimeout(100);
+  assert.deepEqual([await target.count(), await renamed.count()], [1, 0]);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await wait(page, 60);
+  await renamed.first().waitFor();
+  rename.run("Aコート");
 });
 
 await step("つなげて貸すコートの予約は、つかんで動かすと、使う面がまとめて動き、日時だけが変わる", async () => {

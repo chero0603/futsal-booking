@@ -1,6 +1,11 @@
 // 施設をさがす画面の見た目: いまの場所、文字の欄、日にちと時間帯、施設の一覧（広い画面では、横に並べる）。
-// 日にちは 7 つずつ並べ、同じ列を同じ曜日にする。時刻は、スマホでは 1 行に並べ、横に送って見る（右の端を薄くして、続きが
-// あると分かるようにする）
+// 日にちは 7 つずつ並べ、同じ列を同じ曜日にする
+
+/** 札（css.ts の .picks）を 1 行に並べ、横に送って見る。右の端を薄くして、続きがあると分かるようにする */
+export const oneLine = (picks: string) => `
+${picks}{flex-wrap:nowrap;margin-right:calc(var(--s4)*-1);padding-right:var(--s5);overflow-x:auto;overscroll-behavior-x:contain;mask-image:linear-gradient(to left,transparent,var(--ink) var(--s5))}
+${picks} a:focus-visible{outline-offset:-3px}`;
+
 export const SEARCH_CSS = `
 .crumb{display:flex;flex-wrap:wrap;gap:0 var(--s2);margin-bottom:var(--s2);font-size:var(--t2)}
 .crumb>*{padding:var(--s1) 0}
@@ -22,8 +27,6 @@ export const SEARCH_CSS = `
 .when{display:grid;gap:var(--s2);max-width:var(--read);margin:var(--s5) 0 var(--s4);scroll-margin-top:var(--s4)}
 .when ul:first-child{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s1)}
 .when ul:first-child a{min-width:0;padding:var(--s1) 0}
-@media (max-width:640px){
-.cards .picks{flex-wrap:nowrap;margin-right:calc(var(--s4)*-1);padding-right:var(--s5);overflow-x:auto;overscroll-behavior-x:contain;mask-image:linear-gradient(to left,transparent,var(--ink) var(--s5))}
-.cards .picks a:focus-visible{outline-offset:-3px}
+@media (max-width:640px){${oneLine(".cards .picks")}
 }
 `;

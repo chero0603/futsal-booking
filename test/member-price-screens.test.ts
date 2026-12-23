@@ -148,7 +148,7 @@ async function identified(t: TestContext, who: "guest" | "member", until: string
   await signIn(app, tab);
   return { app, tab };
 }
-const total = (html: string) => plain(/<p class="total">(.*?)<\/p>/.exec(html)?.[1] ?? "");
+const total = (html: string) => plain(/<p class="total"[^>]*>(.*?)<\/p>/.exec(html)?.[1] ?? "");
 /** 選んだ枠の、料金の下の文 */
 const note = (html: string) =>
   plain(/<p class="hint">([^<]*支払いは当日[^<]*)</.exec(html)?.[1] ?? assert.fail("枠が無い"));

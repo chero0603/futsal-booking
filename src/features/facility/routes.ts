@@ -42,6 +42,19 @@ function textOf(use: { closed: boolean; mine: boolean; teamName: string }) {
 const memberUntilOf = async (c: C, found: Facility, who: Visitor | null) =>
   who ? ((await memberOf(c, found, who))?.memberUntil ?? null) : undefined;
 
+/**
+ * 表の先頭の日。枠を選んでいれば、その日（chosen）にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）。URL の from は、
+ * 見ている表の先頭の日で、選んだ日がその 7 日に入れば、こちらを使う（/assets/schedule.js が、窓を開くときに付ける）
+ */
+function firstDay(c: C, chosen: string | undefined, { today, last }: { today: string; last: string }) {
+  const from = z.iso
+    .date()
+    .catch(chosen ?? today)
+    .parse(c.req.query("from"));
+  const first = chosen && (chosen < from || addDays(from, WEEK) <= chosen) ? chosen : from;
+  return first < today || first > last ? today : first;
+}
+
 facility.get(
   "/f/:slug",
   onFacility(async (c, found) => {
@@ -49,9 +62,7 @@ facility.get(
     const today = dateOf(now);
     const last = lastDay(found, now);
     const asked = askedSlot(c);
-    // 枠を選んでいれば、その日を表の先頭にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）
-    const first = asked?.date ?? z.iso.date().catch(today).parse(c.req.query("from"));
-    const from = first < today || first > last ? today : first;
+    const from = firstDay(c, asked?.date, { today, last });
     const who = await visitorOf(c);
     const uses = await c.var.store.courtUses.between(
       found.tenantId,
@@ -84,7 +95,7 @@ facility.get(
       last: fullDate(last),
       closeHours: found.closeHours,
     });
-    return render(c, found.name, body, { wide: true });
+    return render(c, found.name, body, { wide: true, schedule: true });
   }),
 );
 

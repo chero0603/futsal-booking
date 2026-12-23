@@ -9,6 +9,7 @@ import ledgerScript from "../client/ledger.client.js";
 import locationScript from "../client/location.client.js";
 import passkeyScript from "../client/passkey.client.js";
 import resendScript from "../client/resend.client.js";
+import scheduleScript from "../client/schedule.client.js";
 import { CSS } from "./views/css.ts";
 
 export const assets = new Hono();
@@ -26,6 +27,7 @@ for (const [path, type, source] of [
   ["/assets/ledger-drag.js", JS, ledgerDragScript],
   ["/assets/location.js", JS, locationScript],
   ["/assets/passkey.js", JS, passkeyScript],
+  ["/assets/schedule.js", JS, scheduleScript],
 ] as const) {
   assets.get(path, (c) => c.body(source, 200, { "content-type": type, "cache-control": "public, max-age=3600" }));
 }

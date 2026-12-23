@@ -22,8 +22,8 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
 
 /** 選択肢の組（はじまり・おわり・コート・料金の種類） */
 export type Picks = { id: string; label: string; options: PickOption[] };
-const pickGroup = ({ id, label, options }: Picks) => html`<h3 id="pick-${id}">${label}</h3>
-<ul class="picks" aria-labelledby="pick-${id}">${options.map(pickItem)}</ul>`;
+const pickGroup = ({ id, label, options }: Picks) => html`<div class="pick"><h3 id="pick-${id}">${label}</h3>
+<ul class="picks" aria-labelledby="pick-${id}">${options.map(pickItem)}</ul></div>`;
 
 /** 表の上で、枠を選ぶ所 */
 type SlotPanel = {
@@ -44,20 +44,24 @@ type SlotPanel = {
   } | null;
   back: string;
 };
-const slotPanel = ({ title, offer, back }: SlotPanel) => html`<section class="slot"><h2>${title}</h2>
+const slotPanel = ({ title, offer, back }: SlotPanel) => html`<section class="slot">
+<div class="panel-head"><h2 id="slot-title">${title}</h2><a class="close" href="${back}" aria-label="閉じる">✕</a></div>
 ${
   offer
     ? html`${offer.picks.map(pickGroup)}
 ${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
-<p class="total"><span>${offer.hours}</span> <span>${offer.price}</span></p>
-<a class="btn" href="${offer.next}">この内容で進む</a>
+<div class="slot-foot"><p class="total" role="status"><span>${offer.hours}</span> <span>${offer.price}</span></p>
+<a class="btn" href="${offer.next}">この内容で進む</a></div>
 <p class="hint">${offer.memberNote}支払いは当日、施設で。いま予約して取り消${
         offer.cancel ? `すと、キャンセル料が ${offer.cancel}かかります。` : "しても、キャンセル料はかかりません。"
       }</p>`
     : html`<p role="alert">この時間は、空いていません。表から、ほかの時間を選んでください。</p>`
-}
-<a class="btn btn-plain" href="${back}">選ぶのをやめる</a></section>`;
+}</section>`;
 
+/**
+ * 施設のページのスケジュール。枠を選ぶ所（slotPanel）は、/assets/schedule.js が、表の上の窓（dialog）に移す。スクリプトが
+ * 動かなければ、表の上に並ぶ。data-fresh は、開いている間、同じスクリプトが新しくする所
+ */
 export const scheduleBody = (
   v: Head & {
     /** 選んだ枠が取れなかったときの知らせと、その日へのリンク */
@@ -78,6 +82,8 @@ export const scheduleBody = (
 ${head(v, "")}
 ${v.lost ? html`<p class="alert error" role="alert">${v.lost.text}<a href="${v.lost.href}">${v.lost.date}</a>の、ほかの時間かコートを選んでください。</p>` : ""}
 ${v.slot ? slotPanel(v.slot) : ""}
+<dialog class="sheet" aria-labelledby="slot-title"></dialog>
+<div data-fresh>
 <nav class="week" aria-label="週">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の週</a>` : ""}
 <strong>${v.period}</strong>
@@ -89,7 +95,8 @@ ${boardView(v.board)}
 }受け付けます。</p>
 <p class="hint marks">日付の下の印は、${Object.entries(MARK_TEXT)
   .map(([mark, text]) => `${mark} ${text}`)
-  .join("、")}です。</p>`;
+  .join("、")}です。</p>
+</div>`;
 
 const feeList = (title: string, fees: string[]) => html`<h3>${title}</h3>
 ${

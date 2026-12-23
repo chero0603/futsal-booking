@@ -115,6 +115,7 @@ export async function ledgerPage(
     wide: true,
     form: true,
     ledger: true,
+    schedule: true,
     status: v.status,
   });
 }

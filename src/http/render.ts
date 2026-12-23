@@ -25,6 +25,8 @@ export async function render(
     ledger?: boolean;
     /** 現在地を使うボタン（/assets/location.js。views/layout.ts の locateButton）。ほかの画面では、位置情報を使えない */
     location?: boolean;
+    /** スケジュール表と「今日」を 1 分ごとに新しくする動きと、枠を選ぶ窓（/assets/schedule.js） */
+    schedule?: boolean;
     /** 左上の名前と共通のメニュー（指定しなければ defaultFrame） */
     frame?: Frame;
     /** 表や一覧のように、幅を広く使う画面 */
@@ -33,7 +35,7 @@ export async function render(
   } = {},
 ) {
   if (opts.resend || opts.form || opts.icon || opts.location) c.set("csp", CSP_SCRIPT);
-  if (opts.passkey || opts.ledger) c.set("csp", CSP_FETCH);
+  if (opts.passkey || opts.ledger || opts.schedule) c.set("csp", CSP_FETCH);
   if (opts.location) c.set("location", true);
   if (opts.turnstile) c.set("csp", opts.passkey ? CSP_PASSKEY_TURNSTILE : CSP_TURNSTILE);
   return c.html(
@@ -50,6 +52,7 @@ export async function render(
       iconScript: opts.icon,
       ledgerScript: opts.ledger,
       locationScript: opts.location,
+      scheduleScript: opts.schedule,
     }),
     opts.status ?? 200,
   );

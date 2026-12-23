@@ -50,6 +50,7 @@ test("台帳には、お客さんと同じ形の表が、名前・チーム名�
     "/assets/form.js",
     "/assets/ledger.js",
     "/assets/ledger-drag.js",
+    "/assets/schedule.js",
   ]);
   assert.match(week.headers.get("content-security-policy") ?? "", /; script-src 'self'; connect-src 'self'$/);
   assert.match(
@@ -138,7 +139,7 @@ test("台帳の表には、つかんで動かすのに使う、目盛りと、�
   await book(tab, { start: String(h(12)), end: String(h(13, 45)), price: "14000", quoted: "14000" });
   await send(tab, { do: "close", scope: "day" }, `${TOP}/schedule/new?date=2026-12-26`);
   const { text } = await tab.get(`${TOP}/schedule`);
-  assert.match(text, /<div class="table" data-start="600" data-end="1380" data-step="15" data-drops="/);
+  assert.match(text, /<div class="table" data-fresh data-start="600" data-end="1380" data-step="15" data-drops="/);
   const drops = z
     .record(z.string(), z.unknown())
     .parse(JSON.parse(names(text, /data-drops="([^"]*)"/g)[0]?.replaceAll("&quot;", '"') ?? ""));

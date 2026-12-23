@@ -28,6 +28,8 @@ export type Page = {
   ledgerScript?: boolean | undefined;
   /** 現在地を使うボタン（/assets/location.js） */
   locationScript?: boolean | undefined;
+  /** 表を新しくする動きと、枠を選ぶ窓（/assets/schedule.js） */
+  scheduleScript?: boolean | undefined;
 };
 
 const menuLink = ({ href, label, current }: MenuLink) =>
@@ -48,6 +50,7 @@ export function pageHtml({
   iconScript,
   ledgerScript,
   locationScript,
+  scheduleScript,
 }: Page & { cssVersion: string }): Html {
   return html`<!doctype html>
 <html lang="ja">
@@ -63,6 +66,7 @@ ${formScript ? raw('<script src="/assets/field-rules.js" defer></script><script 
 ${iconScript ? raw('<script src="/assets/icon-rules.js" defer></script><script src="/assets/icon.js" defer></script>') : ""}
 ${ledgerScript ? raw('<script src="/assets/ledger.js" defer></script><script src="/assets/ledger-drag.js" defer></script>') : ""}
 ${locationScript ? raw('<script src="/assets/location.js" defer></script>') : ""}
+${scheduleScript ? raw('<script src="/assets/schedule.js" defer></script>') : ""}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>

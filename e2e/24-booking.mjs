@@ -5,7 +5,18 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPasskeyBrowser } from "./browser.mjs";
-import { addFacility, fullDate, openCourts, PHONE, press, textOf, unexpected, watch, WIDE } from "./facility.mjs";
+import {
+  addFacility,
+  becomes,
+  fullDate,
+  openCourts,
+  PHONE,
+  press,
+  textOf,
+  unexpected,
+  watch,
+  WIDE,
+} from "./facility.mjs";
 import { B, db, log, one, q, resetThrottle, throttleKey, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
@@ -37,7 +48,6 @@ const browser = await chromium.launch();
 const problems = [];
 const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
 const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
-const total = (page) => textOf(page.locator(".total"));
 /** 表の、その日の court のコートで、ふさがっているマス */
 const taken = async (page, court) => {
   const cells = await page
@@ -57,16 +67,15 @@ await step(
   "表の ○ を押すと、はじまり・おわり・コート・料金の種類を選べ、料金と、いま取り消すときのキャンセル料が出る。空いていないコートは選べない",
   async () => {
     await pressSlot(phone, "A", 19);
-    assert.equal(await total(phone), "19:00〜21:00 16,000円");
+    const total = phone.locator(".total");
+    await becomes(total, "19:00〜21:00 16,000円");
     for (const { pick, sum } of [
       { pick: "19:30", sum: "19:30〜21:30 16,000円" },
       { pick: "22:00 2時間30分", sum: "19:30〜22:00 20,000円" },
       { pick: "学生 12,500円", sum: "19:30〜22:00 12,500円" },
     ]) {
       await phone.getByRole("link", { name: pick, exact: true }).tap();
-      await phone.getByText(sum.split(" ")[1]).last().waitFor();
-      await phone.waitForLoadState();
-      assert.equal(await total(phone), sum);
+      await becomes(total, sum);
     }
     const courts = phone.getByRole("list", { name: "コート" });
     assert.deepEqual(await courts.getByRole("link").allInnerTexts(), ["Aコート", "Cコート"]);

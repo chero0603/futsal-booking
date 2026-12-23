@@ -48,14 +48,24 @@ const frames = (html: string) =>
   );
 /** 押せるリンク */
 const links = (res: Awaited<ReturnType<Tab["get"]>>) => screen(res).links.map((link) => link.replaceAll("&amp;", "&"));
-const total = (html: string) => plain(/<p class="total">(.*?)<\/p>/.exec(html)?.[1] ?? "");
+const total = (html: string) => plain(/<p class="total"[^>]*>(.*?)<\/p>/.exec(html)?.[1] ?? "");
+/** 枠を選ぶ所の見出しと、選ぶのをやめて表に戻るリンク */
+const slotOf = (html: string) => {
+  const [, title, back = ""] =
+    /<section class="slot">\s*<div class="panel-head"><h2 id="slot-title">([^<]*)<\/h2><a class="close" href="([^"]*)" aria-label="閉じる">/.exec(
+      html,
+    ) ?? assert.fail("枠を選ぶ所が無い");
+  return [title, back.replaceAll("&amp;", "&")];
+};
+/** 表の日付 */
+const days = (html: string) => names(html, /<div class="day" id="d-([\d-]+)"/g);
 
 test("○ を押すと、はじまり・おわり・コート・料金の種類を選べ、料金と、いま取り消すときのキャンセル料が出る。ログインは要らない", async (t) => {
   const { app, guest } = await opened(t);
   await enter(app, 21, 22, { courtId: "B" });
   const first = await guest.get(`/f/umi?court=A&date=${FRIDAY}&start=1140`);
   assert.match(first.text, /<h1>うみ<\/h1>/);
-  assert.match(first.text, /<section class="slot"><h2>12月25日（金） Aコート<\/h2>/);
+  assert.deepEqual(slotOf(first.text), ["12月25日（金） Aコート", "/f/umi?from=2026-12-23#d-2026-12-25"]);
   assert.deepEqual(picks(first.text), [
     ["はじまり", "＊19:00", "19:30"],
     [
@@ -73,10 +83,7 @@ test("○ を押すと、はじまり・おわり・コート・料金の種類�
   ]);
   assert.equal(total(first.text), "19:00〜21:00 16,000円");
   assert.match(first.text, /支払いは当日、施設で。いま予約して取り消すと、キャンセル料が 8,000円（50%）かかります。/);
-  assert.deepEqual(links(first).slice(0, 2), [
-    `${BOOK} この内容で進む`,
-    "/f/umi?from=2026-12-23#d-2026-12-25 選ぶのをやめる",
-  ]);
+  assert.equal(links(first)[0], `${BOOK} この内容で進む`);
 
   // ほかの選んだものを保ったまま、選び直せる。はじまりを替えると、同じ長さのまま動く
   const long = await guest.get(linkOf(first.text, "21:30 2時間30分"));
@@ -84,7 +91,7 @@ test("○ を押すと、はじまり・おわり・コート・料金の種類�
   assert.equal(total(later.text), "19:30〜22:00 20,000円");
   assert.deepEqual(picks(later.text)[2], ["コート", "＊Aコート", "×Bコート 空いていません", "×A＋B 空いていません"]);
   const joined = await guest.get(linkOf(first.text, "A＋B"));
-  assert.match(joined.text, /<h2>12月25日（金） A＋B<\/h2>/);
+  assert.equal(slotOf(joined.text)[0], "12月25日（金） A＋B");
   assert.equal(total(joined.text), "19:00〜21:00 30,000円");
 
   // 学生の料金があるのは、17 時まで。種類の注意書きは、選んだものだけに出る
@@ -134,11 +141,14 @@ test("空いていない枠と、出していないコートは、選べない�
     assert.deepEqual([page.status, picks(page.text), frames(page.text)], [200, [], []]);
   }
   assert.equal(
-    links(await slot({ date: "2027-01-01" }))[1],
-    "/f/umi?from=2026-12-30#d-2027-01-01 選ぶのをやめる",
+    slotOf((await slot({ date: "2027-01-01" })).text)[1],
+    "/f/umi?from=2026-12-30#d-2027-01-01",
     "その日の週へ戻る",
   );
-  assert.equal(links(await slot({ date: "2026-12-22" }))[0], "/f/umi?from=2026-12-23#d-2026-12-22 選ぶのをやめる");
+  assert.deepEqual(slotOf((await slot({ date: "2026-12-22" })).text), [
+    "12月22日（火）",
+    "/f/umi?from=2026-12-23#d-2026-12-22",
+  ]);
   // 確かめる画面は、形の違う値と、出していないコートでは開けない
   await signIn(app, guest);
   const broken = [{ date: "2026-02-30" }, { start: "x" }, { start: "1441" }, { start: "-15" }];
@@ -150,11 +160,9 @@ test("空いていない枠と、出していないコートは、選べない�
     assert.equal((await guest.get(at("/book", over))).status, 404, JSON.stringify(over));
 });
 
-test("選んでいる時間は、表にも枠で出る。つなげて貸すコートなら、使う面のすべてに出る。表は、選んだ日から始まる", async (t) => {
+test("選んでいる時間は、表にも枠で出る。つなげて貸すコートなら、使う面のすべてに出る", async (t) => {
   const { app, guest } = await opened(t);
-  const first = await guest.get(at(""));
-  assert.deepEqual(frames(first.text), ["2026-12-25 A s36 n8"]);
-  assert.equal(names(first.text, /<h2 class="day-name">([^<]*)</g)[0], "12月25日");
+  assert.deepEqual(frames((await guest.get(at(""))).text), ["2026-12-25 A s36 n8"]);
   assert.deepEqual(frames((await guest.get(at("", { court: "AB", start: "630", end: "690" }))).text), [
     "2026-12-25 A s2 n4",
     "2026-12-25 B s2 n4",
@@ -165,13 +173,29 @@ test("選んでいる時間は、表にも枠で出る。つなげて貸すコ�
   assert.deepEqual(frames((await guest.get(at("", { court: "AB" }))).text), ["2026-12-25 AB s36 n8"]);
 });
 
+test("枠を選んだ表は、選んだ日から始まる。見ていた表の先頭の日も送れば、その 7 日のまま", async (t) => {
+  const { guest } = await opened(t);
+  const first = async (over: Record<string, string>) => {
+    const { text } = await guest.get(at("", over));
+    assert.deepEqual([slotOf(text)[0], days(text).length], ["12月25日（金） Aコート", 7]);
+    return days(text)[0];
+  };
+  assert.equal(await first({}), FRIDAY);
+  for (const from of ["2026-12-23", "2026-12-24", FRIDAY]) assert.equal(await first({ from }), from);
+  // その 7 日に選んだ日が入らないときと、日付でない値のとき
+  for (const from of ["2026-12-26", "2026-12-18", "2027-03-01", "x", ""])
+    assert.equal(await first({ from }), FRIDAY, from);
+  // 開いたまま日が変わったとき。先頭の日は過ぎたが、選んだ日は、その 7 日に入る
+  assert.equal(await first({ from: "2026-12-19" }), "2026-12-23");
+});
+
 test("日付と時刻だけで開くと、そこからいちばん長く借りられるコートを選んでおく", async (t) => {
   const { app, guest } = await opened(t);
   const open = (start: number) => guest.get(`/f/umi?date=${FRIDAY}&start=${start}`);
-  assert.match((await open(1140)).text, /<h2>12月25日（金） Aコート<\/h2>/);
+  assert.equal(slotOf((await open(1140)).text)[0], "12月25日（金） Aコート");
   await enter(app, 21, 22);
   const page = await open(1140);
-  assert.match(page.text, /<h2>12月25日（金） Bコート<\/h2>/);
+  assert.equal(slotOf(page.text)[0], "12月25日（金） Bコート");
   assert.deepEqual([total(page.text), frames(page.text)], ["19:00〜21:00 18,000円", ["2026-12-25 B s36 n8"]]);
   assert.equal(links(page)[0], `${at("/book", { court: "B" })} この内容で進む`);
   assert.match((await open(1155)).text, /この時間は、空いていません。/);

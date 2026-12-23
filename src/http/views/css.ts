@@ -6,12 +6,13 @@ import { SCHEDULE_CSS } from "./schedule-css.ts";
 import { SEARCH_CSS } from "./search-css.ts";
 
 export const CSS = `:root{
---ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;
+--ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;--shade:rgb(0 0 0/.3);
 --round:0;--round-tag:0;
 --t1:13px;--t2:15px;--t3:16px;--t4:18px;--t5:24px;--t-code:28px;
 --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:48px;
 --read:560px;--broad:1560px;--tap:48px;--bar:60px;
---at:1;--len:1;--hours:1;--slots:4
+--at:1;--len:1;--hours:1;--slots:4;
+--sheet:0px;--x:calc(50% - 215px);--y:64px
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}

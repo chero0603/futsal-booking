@@ -33,6 +33,8 @@ await import("../e2e/23-ledger.mjs");
 await import("../e2e/23-ledger-weekly.mjs");
 await import("../e2e/23-ledger-drag.mjs");
 await import("../e2e/23-today.mjs");
+await import("../e2e/24-slot-window.mjs");
+await import("../e2e/24-slot-window-late.mjs");
 await import("../e2e/24-booking.mjs");
 await import("../e2e/24-reservations.mjs");
 await import("../e2e/25-customers.mjs");

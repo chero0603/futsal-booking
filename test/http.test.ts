@@ -99,7 +99,8 @@ test("どの応答にも守りのヘッダーを付ける。https のときだ�
   }
 });
 
-test("位置情報を使えるのは、さがす画面と、施設の設定の案内だけ。ほかのどのルートでも使えない", async (t) => {
+/** 公開した施設「うみ」のあるアプリの、お客さん・会員・スタッフの端末と、GET のルートのすべて（無い番号の予約などは「none」） */
+async function everyScreen(t: TestContext) {
   const { app, tab: member } = await signedIn(t);
   addTenant(app, "t1", "うみ");
   addStaff(app, "s1", "owner@example.jp", "t1", "owner");
@@ -114,8 +115,13 @@ test("位置情報を使えるのは、さがす画面と、施設の設定の�
         .replaceAll(/:\w+\{(\w+)[^}]*\}/g, "$1")
         .replaceAll(/:\w+/g, "none"),
     );
+  return { tabs: [app.browser(), member, await staffTab(app, "owner@example.jp")], paths };
+}
+
+test("位置情報を使えるのは、さがす画面と、施設の設定の案内だけ。ほかのどのルートでも使えない", async (t) => {
+  const { tabs, paths } = await everyScreen(t);
   const allowed: string[] = [];
-  for (const tab of [app.browser(), member, await staffTab(app, "owner@example.jp")]) {
+  for (const tab of tabs) {
     assert.equal((await tab.post("/near", { here: "35.67, 139.80" })).location, "/near", "現在地の画面も開けるように");
     for (const path of [...paths, "/none", "/api/auth/get-session"]) {
       const res = await tab.get(path);
@@ -172,6 +178,24 @@ test("画面は、使うスクリプトだけを読み込む", async (t) => {
   ]);
 });
 
+test("表を新しくするスクリプトは、スケジュール表の画面と「今日」だけが読み込む。CSP に足すのは、自分のサイトのスクリプトと通信だけ", async (t) => {
+  const { tabs, paths } = await everyScreen(t);
+  const loaded: string[] = [];
+  for (const tab of tabs) {
+    for (const path of paths) {
+      const { text, headers } = await tab.get(path);
+      if (!text.includes('<script src="/assets/schedule.js" defer></script>')) continue;
+      loaded.push(path);
+      assert.equal(headers.get("content-security-policy"), `${BASE}; script-src 'self'; connect-src 'self'`, path);
+    }
+  }
+  assert.deepEqual(
+    loaded,
+    ["/f/umi", "/f/umi", "/f/umi", "/staff/t/t1/schedule", "/staff/t/t1"],
+    "お客さん・会員・スタッフ",
+  );
+});
+
 test("CSS の内容に応じて読み込み先を変え、旧版のキャッシュを使わない", async (t) => {
   const tab = startApp(t).browser();
   const page = await tab.get("/login");
@@ -193,6 +217,7 @@ test("自前のスクリプトと CSS を、種類とキャッシュの期限を
     ["ledger.js", "ledger.client.js"],
     ["ledger-drag.js", "ledger-drag.client.js"],
     ["location.js", "location.client.js"],
+    ["schedule.js", "schedule.client.js"],
   ] as const) {
     const res = await tab.get(`/assets/${name}`);
     assert.equal(res.status, 200, name);

@@ -54,7 +54,7 @@ ${
   v.board || v.panel
     ? html`<div class="ledger${v.panel ? " picked" : ""}">
 <aside class="panel" aria-label="選んだもの">${v.panel ?? HOW_TO}</aside>
-<div class="table" data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
+<div class="table" data-fresh data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
 <nav class="week" aria-label="表の期間">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の${v.unit}</a>` : ""}
 <strong>${v.period}</strong>

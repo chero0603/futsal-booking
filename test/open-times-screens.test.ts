@@ -192,8 +192,8 @@ test("時刻を押すと、施設の表が、その日とその時刻を選ん�
   close(app, "umi", "A", h(21), h(23));
   const [umi] = cards(await mainOf(tab, `/?${CHOSEN}`));
   const page = await mainOf(tab, umi?.links[2] ?? "");
-  assert.match(page, /<section class="slot"><h2>12月25日（金） B<\/h2>/);
-  assert.match(page, /<p class="total"><span>19:00〜21:00<\/span>/);
+  assert.match(page, /<h2 id="slot-title">12月25日（金） B<\/h2>/);
+  assert.match(page, /<p class="total" role="status"><span>19:00〜21:00<\/span>/);
   assert.equal(names(page, /<div class="day" id="d-([\d-]+)"/g)[0], FRIDAY, "表は、その日から");
 });
 

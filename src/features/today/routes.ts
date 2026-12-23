@@ -82,7 +82,7 @@ today.get(
       back: date === current ? null : dayLink(o, current),
       bookings: bookings.map((booking) => rowOf(o, booking, now)),
     });
-    return render(c, "今日", body, { frame: tenantFrame(c, o), wide: true });
+    return render(c, "今日", body, { frame: tenantFrame(c, o), wide: true, schedule: true });
   }),
 );
 

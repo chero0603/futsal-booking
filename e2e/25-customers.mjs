@@ -6,6 +6,7 @@ import { chromium } from "playwright";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import {
   addFacility,
+  becomes,
   filled,
   fits,
   fullDate,
@@ -179,14 +180,14 @@ async function pick(on, date, hour) {
   await heading(on, `${fullDate(date)} Aコート`);
   await on.getByRole("link", { name: /^20:00 1時間$|^21:00 1時間$/ }).click();
 }
-const total = (on) => textOf(on.locator(".total"));
+const total = (on, expected) => becomes(on.locator(".total"), expected);
 const slot = (on) => textOf(on.locator(".slot"));
 const guest = watch(await (await browser.newContext(PHONE)).newPage(), problems);
 await step(
   "窓口で登録したメンバーは、同じメールアドレスを確かめると、会員登録をしなくても、メンバーの料金で予約できる",
   async () => {
     await pick(guest, last, 19);
-    assert.equal(await total(guest), "19:00〜20:00 8,000円");
+    await total(guest, "19:00〜20:00 8,000円");
     assert.match(await slot(guest), /施設のメンバーは 7,000円。/);
     await fits(guest);
     await guest.getByRole("link", { name: "この内容で進む" }).click();
@@ -214,10 +215,10 @@ await step(
 
 await step("本人を確かめた後の画面には、その人の料金だけが出る", async () => {
   await pick(guest, last, 20);
-  assert.equal(await total(guest), "20:00〜21:00 7,000円");
+  await total(guest, "20:00〜21:00 7,000円");
   assert.match(await slot(guest), new RegExp(IN_TIME));
   await pick(guest, after, 20);
-  assert.equal(await total(guest), "20:00〜21:00 8,000円");
+  await total(guest, "20:00〜21:00 8,000円");
   assert.match(await slot(guest), new RegExp(TOO_LATE));
   const columns = async (on) => {
     await on.goto(`${B}/f/nagisa/guide`);
@@ -233,7 +234,7 @@ await step("本人を確かめた後の画面には、その人の料金だけ�
   await other.context().addCookies([...visitor.cookies].map(([name, value]) => ({ name, value, url: B })));
   assert.deepEqual(await columns(other), ["種類", "ビジター"]);
   await pick(other, last, 20);
-  assert.equal(await total(other), "20:00〜21:00 8,000円");
+  await total(other, "20:00〜21:00 8,000円");
   assert.doesNotMatch(await textOf(other.locator("main")), /メンバー/);
 });
 

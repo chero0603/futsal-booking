@@ -99,3 +99,24 @@ export async function textOf(locator) {
   await locator.page().waitForLoadState();
   return (await locator.innerText()).replace(/\s+/g, " ").trim();
 }
+/** locator の文が expected になるまで待つ（枠を選ぶ窓は、選ぶたびに、サーバーから受け取る） */
+export async function becomes(locator, expected) {
+  for (let i = 0; i < 50 && (await textOf(locator)) !== expected; i++) await locator.page().waitForTimeout(100);
+  assert.equal(await textOf(locator), expected);
+}
+
+/** 開いたまま、時間がたったことにする（開く前に page.clock.install() を呼んでおく。実際の時間も、その間に進む） */
+export const wait = (page, seconds) => page.clock.runFor(seconds * 1000);
+/** ほかの画面に移る（true）か、戻る（false）。画面を出さないブラウザは、いつも見えていることになるので、そう見せかける */
+export const hide = (page, hidden) =>
+  page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { value, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+/** 新しくなった所（data-fresh）が、いま開き直した画面と同じか */
+export const isFresh = (page) =>
+  page.evaluate(async () => {
+    const html = await (await fetch(location.href)).text();
+    const opened = new DOMParser().parseFromString(html, "text/html");
+    return document.querySelector("[data-fresh]").isEqualNode(opened.querySelector("[data-fresh]"));
+  });

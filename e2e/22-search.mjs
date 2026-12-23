@@ -411,10 +411,6 @@ await step(
       for (const [i, edge] of edges(frame).entries())
         assert.ok(Math.abs(edge - (i < 2 ? from : to)[i]) <= 2, JSON.stringify({ frame, cells }));
       assert.ok(frame.x >= 0 && frame.x + frame.width <= size.viewport.width);
-      // 枠の下の ○ も押せる
-      await cell(18).click();
-      await guest.getByText("18:00〜20:00").waitFor();
-      await guest.goBack();
       await guest.goBack();
       await guest.waitForURL(url);
       assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
