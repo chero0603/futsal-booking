@@ -9,7 +9,7 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { emailLoginForm, otpForm, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { emailWait, sendLoginCode } from "../../http/send-code.ts";
-import { toLogin } from "../../http/session.ts";
+import { nextOf, toLogin, withNext } from "../../http/session.ts";
 import { startSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "../../http/fields.ts";
 import { codeBody, type CodeState } from "../../http/views/pages.ts";
@@ -36,7 +36,7 @@ emailLogin.post("/login/email", async (c) => {
   const error = sendError(await sendLoginCode(c, email, "entered"));
   if (error) return again(errorOn("email", error));
   await setCodeCookie(c, OTP_COOKIE, email);
-  return c.redirect("/login/email/code");
+  return c.redirect(withNext("/login/email/code", nextOf(c)));
 });
 
 const loginCodePage = async (c: C, email: string, state: CodeState = {}) =>
@@ -46,10 +46,10 @@ const loginCodePage = async (c: C, email: string, state: CodeState = {}) =>
     codeBody({
       heading: "認証コードの入力",
       destination: maskEmail(email),
-      action: "/login/email/verify",
-      resendAction: "/login/email/resend",
+      action: withNext("/login/email/verify", nextOf(c)),
+      resendAction: withNext("/login/email/resend", nextOf(c)),
       resendWait: await emailWait(c, email),
-      backHref: "/login",
+      backHref: withNext("/login", nextOf(c)),
       ...state,
     }),
     { status: state.errors?.length ? 400 : 200, resend: true, form: true },
@@ -74,6 +74,7 @@ emailLogin.post("/login/email/verify", async (c) => {
   const { otp } = await readForm(c, otpForm);
   const invalid = checkFields([FIELDS.otp], { otp });
   if (invalid.length) return loginCodePage(c, email, { errors: invalid, otp });
+  const next = nextOf(c);
   const {
     res,
     err: { code },
@@ -84,16 +85,16 @@ emailLogin.post("/login/email/verify", async (c) => {
     // コードは正しく、そのアドレスの会員がいない（Better Auth が会員の作成を止めた）。会員を作らずに新規登録へ進む
     if (code === SIGNUP_REQUIRED) {
       clearCookie(c, OTP_COOKIE);
-      await startSignUp(c, { email });
+      await startSignUp(c, { email, ...(next ? { next } : {}) });
       return c.redirect("/signup");
     }
     // 停止中の会員は、どのログイン方法でも同じログイン画面の案内へ戻す
     if (code === SUSPENDED) {
       clearCookie(c, OTP_COOKIE);
-      return c.redirect(`/login?error=${SUSPENDED}`);
+      return c.redirect(withNext("/login", next, { error: SUSPENDED }));
     }
     return loginCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
   }
   clearCookie(c, OTP_COOKIE);
-  return redirectWithCookies(c, "/mypage", res.headers);
+  return redirectWithCookies(c, next ?? "/mypage", res.headers);
 });

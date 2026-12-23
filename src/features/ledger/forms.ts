@@ -3,14 +3,19 @@ import { z } from "zod";
 import { MAX_TOTAL } from "../../domain/court-rate.ts";
 import { normalizeField } from "../../domain/fields.ts";
 import { checkSendableEmail } from "../../http/fields.ts";
-import { checked, field, line, optionalLine, paragraph, yen } from "../../http/forms.ts";
+import {
+  checked,
+  customerName,
+  customerPhone,
+  field,
+  optionalLine,
+  paragraph,
+  teamName,
+  yen,
+} from "../../http/forms.ts";
 
-/** お客さんの電話番号。固定電話も受け付け、数字だけにそろえる */
-const phone = field
-  .transform((v) => normalizeField("phone", v))
-  .pipe(z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"));
 /** 送られた電話番号を、数字だけにそろえたもの。形が違えば null */
-export const readPhone = (sent: string | undefined) => phone.safeParse(sent).data ?? null;
+export const readPhone = (sent: string | undefined) => customerPhone.safeParse(sent).data ?? null;
 
 /** お客さんのメールアドレス。聞いていなければ null */
 const email = field
@@ -22,9 +27,9 @@ const email = field
 
 /** 予約の、お客さんと料金とメモ */
 export const bookingForm = z.object({
-  phone,
-  name: line("名前", 60),
-  teamName: optionalLine("チーム名", 30),
+  phone: customerPhone,
+  name: customerName,
+  teamName,
   email,
   price: yen("料金", MAX_TOTAL),
   memo: paragraph("メモ", 200),

@@ -1,8 +1,9 @@
 // e2e の共通の部品（メールの読み取り、仮の SMTP サーバー、HTTP の部品、入力欄の確かめ、step、項目で使い回す端末とアドレス）
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "node:net";
 import assert from "node:assert/strict";
-import { B, log, resetThrottle } from "./harness.mjs";
+import { B, db, log, resetThrottle } from "./harness.mjs";
 
 // ---------- メール（ログ）----------
 
@@ -220,6 +221,26 @@ export class Client {
     const done = await this.post("/login/email/verify", { otp: codeOf(mail) });
     assert.equal(done.location, "/mypage", done.text);
   }
+}
+
+/**
+ * LINE・Google から戻ったときと同じ登録の途中の情報を D1 に置き、それを指す Cookie を client に持たせる
+ * （src/infra/social-signup.ts と同じ形。識別子は Better Auth が確かめたトークンから取ったものという想定）
+ */
+export function plantSignUp(client, data) {
+  const token = randomBytes(32).toString("base64url");
+  const now = Date.now();
+  db.prepare(
+    'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    randomUUID(),
+    `signup:${createHash("sha256").update(token).digest("hex")}`,
+    JSON.stringify(data),
+    new Date(now + 3600_000).toISOString(),
+    new Date(now).toISOString(),
+    new Date(now).toISOString(),
+  );
+  client.cookies.set("signup", token);
 }
 
 // ---------- 入力欄（src/http/views/fields.ts）----------

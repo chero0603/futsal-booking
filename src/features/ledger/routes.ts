@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { codeText, isActive } from "../../domain/booking.ts";
-import { cancelFee, percentAt } from "../../domain/cancel-fee.ts";
+import { feeAt } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodText } from "../../domain/schedule.ts";
@@ -36,17 +36,12 @@ const BOOKING = "/staff/t/:id/bookings/:bookingId";
 ledger.route("/", editBooking);
 
 const CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
-/** いま取り消すときの、規定のキャンセル料 */
-function regularFee({ price, fees, startAt }: Booking) {
-  const percent = percentAt(fees, startAt, new Date());
-  return { percent, fee: cancelFee(price, percent) };
-}
 /**
  * 選べるキャンセル料（fee）と、規定の額（regular）。value は、ボタンの値。見ていた版・状態・規定の額も入れ、ほかの人が先に
  * 変えたか、次の段が始まったら、合わなくなるようにする
  */
 function feeChoices(booking: Booking) {
-  const { fee: regular } = regularFee(booking);
+  const { fee: regular } = feeAt(booking, new Date());
   const choices = regular
     ? [
         { fee: regular, label: "規定どおりで取り消す" },
@@ -73,7 +68,7 @@ function closedOf(o: OpenedFacility, booking: Booking) {
 function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
   const { id, startAt, name, teamName, showName, email, price, memo, status } = booking;
   const date = dateOf(startAt);
-  const { percent, fee } = regularFee(booking);
+  const { percent, fee } = feeAt(booking, new Date());
   const path = `/bookings/${id}`;
   const panel = bookingPanel({
     name,

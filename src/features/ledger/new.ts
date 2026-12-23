@@ -4,10 +4,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
+import { isOpen, slotOf } from "../../domain/booking.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
 import { duration } from "../../domain/facility.ts";
 import { minutesOf, timeOf } from "../../domain/jst.ts";
-import { isOpen, slotOf, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
+import { weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -130,7 +131,7 @@ function choicesOf(entry: Entry, asked: ReturnType<typeof readAsked>) {
   const { court, courts, kinds } = entry;
   const slot = slotOf(entry, court, asked);
   if (!slot) {
-    const time = { ...asked, end: Math.min(Math.max(asked.end, asked.start + entry.step), DAY_END) };
+    const time = { ...asked, end: Math.min(Math.max(asked.end, asked.start + entry.rules.step), DAY_END) };
     const place = placeOf(entry, { time, choices: courts, isFree: (other) => isOpen(entry, other, time) });
     return { asked: time, place, kinds: kinds.map(({ id, name }) => choice(id, name)) };
   }

@@ -1,9 +1,8 @@
 // e2e の項目: LINE で始めた新規登録。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
 import { ANIMATED_GIF } from "./images.mjs";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { db, log, one, q, resetThrottle, rewindThrottle, throttleKey, userId } from "./harness.mjs";
+import { log, one, q, resetThrottle, rewindThrottle, throttleKey, userId } from "./harness.mjs";
 import {
   CODE_ATTRS,
   Client,
@@ -14,29 +13,11 @@ import {
   assertFieldError,
   codeOf,
   mails,
+  plantSignUp,
   step,
   waitMail,
 } from "./helpers.mjs";
 
-/**
- * LINE・Google から戻ったときと同じ登録の途中の情報を D1 に置き、それを指す Cookie を client に持たせる
- * （src/infra/social-signup.ts と同じ形。識別子は Better Auth が確かめたトークンから取ったものという想定）
- */
-export function plantSignUp(client, data) {
-  const token = randomBytes(32).toString("base64url");
-  const now = Date.now();
-  db.prepare(
-    'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(
-    randomUUID(),
-    `signup:${createHash("sha256").update(token).digest("hex")}`,
-    JSON.stringify(data),
-    new Date(now + 3600_000).toISOString(),
-    new Date(now).toISOString(),
-    new Date(now).toISOString(),
-  );
-  client.cookies.set("signup", token);
-}
 export const counts = () => ["user", "account", "session"].map((t) => one(`SELECT count(*) AS "n" FROM "${t}"`).n);
 export const accountOf = (providerId, accountId) =>
   one('SELECT "userId" FROM "account" WHERE "providerId" = ? AND "accountId" = ?', providerId, accountId);

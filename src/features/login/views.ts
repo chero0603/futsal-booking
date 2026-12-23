@@ -16,6 +16,10 @@ export type LoginView = {
   /** 利用を停止した会員（docs/rules.md「会員の利用停止」）。お問い合わせ先が設定されていればリンクにする */
   suspended?: { supportUrl: string | undefined };
   notice?: string | null;
+  /** フォームの送り先に付ける、戻る画面（?next=…）。無ければ空 */
+  query: string;
+  /** ログインの後に開く画面 */
+  next: string;
   termsUrl?: string | undefined;
   privacyUrl?: string | undefined;
 };
@@ -25,7 +29,7 @@ const suspendedAlert = (supportUrl: string | undefined) =>
 
 /** メールアドレスの欄。同じ画面に並ぶほかの方法より先に、いちばん多く使う入口として出す */
 const emailForm = (v: LoginView) => html`
-<form method="post" action="/login/email" class="stack" novalidate>
+<form method="post" action="/login/email${v.query}" class="stack" novalidate>
 ${textField(FIELDS.email, v.address, v.errors)}
 ${turnstileWidget(v.turnstileSiteKey)}
 <button type="submit" class="btn">コードを送る</button>
@@ -40,9 +44,9 @@ export function loginBody(v: LoginView): Html {
 ${errorSummary(v.errors)}${alert(v.error)}${v.suspended ? suspendedAlert(v.suspended.supportUrl) : ""}${alert(v.notice, "info")}
 ${v.email ? emailForm(v) : ""}
 <div class="stack">
-${v.line ? postButton("/login/line", "LINEでログイン", "btn btn-line") : ""}
-${v.google ? postButton("/login/google", "Googleでログイン", "btn btn-google") : ""}
-${passkeyButton("login", "/mypage", "顔・指紋でログイン")}
+${v.line ? postButton(`/login/line${v.query}`, "LINEでログイン", "btn btn-line") : ""}
+${v.google ? postButton(`/login/google${v.query}`, "Googleでログイン", "btn btn-google") : ""}
+${passkeyButton("login", v.next, "顔・指紋でログイン")}
 ${!v.line && !v.google && !v.email ? html`<p class="alert error">ログイン方法が設定されていません（管理者向け：docs/production.md の手順で認証情報を登録してください）。</p>` : ""}
 </div>
 <p class="small"><a href="/help/recovery">メールアドレスが使えなくなった方</a></p>

@@ -211,7 +211,7 @@ test("ほかの施設のコートは、休業にできず、読めない", async
   assert.equal(await close("none", h(10), h(12)), false);
   assert.deepEqual([taken(), rows("auditLog")], [[], []]);
   await uses.close("t2", ["Z"], { times: [span(h(10), h(12))], note: "" }, log());
-  for (const read of [uses.between, uses.ledger])
+  for (const read of [uses.ledger, (...args: Parameters<typeof uses.ledger>) => uses.between(...args, null)])
     assert.deepEqual(await read("t1", timeOf(FRIDAY, 0), timeOf(FRIDAY, h(24))), []);
 });
 
@@ -223,7 +223,7 @@ test("見る期間に少しでもかかる行だけを、始まりの順に読�
   await close("C", h(-2), h(0));
   await close("C", h(24), h(25));
   await close("C", h(10), h(12));
-  for (const read of [uses.between, uses.ledger])
+  for (const read of [uses.ledger, (...args: Parameters<typeof uses.ledger>) => uses.between(...args, null)])
     assert.deepEqual(
       (await read("t1", timeOf(FRIDAY, 0), timeOf(FRIDAY, h(24)))).map(({ courtId, startAt, endAt }) => ({
         courtId,
@@ -238,11 +238,11 @@ test("見る期間に少しでもかかる行だけを、始まりの順に読�
     );
   // 24 時間の行は、終わりの直前だけを見ても見つかる
   await close("A", h(-24), h(0));
-  const last = await uses.between("t1", timeOf(FRIDAY, h(0) - 1), timeOf(FRIDAY, h(0)));
+  const last = await uses.between("t1", timeOf(FRIDAY, h(0) - 1), timeOf(FRIDAY, h(0)), null);
   assert.deepEqual(last.map((use) => use.courtId).sort(), ["A", "B", "C"]);
 });
 
-test("お客さんの表に渡すのは、面と時間、休業かどうか、出してよいチーム名だけ。台帳には、名前とチーム名、休業の理由も渡す", async () => {
+test("お客さんの表に渡すのは、面と時間、休業か、本人の予約か、出してよいチーム名だけ。台帳には、名前とチーム名、休業の理由も渡す", async () => {
   const { uses, bookings, close } = courts();
   const customer = { name: "山田 太郎", phone: "09000000001", email: "yamada@example.jp" };
   const at = (start: number) => span(h(start), h(start + 1));
@@ -256,12 +256,16 @@ test("お客さんの表に渡すのは、面と時間、休業かどうか、�
   );
   const none = await bookings.add("t1", booking({ ...at(12), customer }), log(), noMail);
   const day = [timeOf(FRIDAY, 0), timeOf(FRIDAY, h(24))] as const;
-  assert.deepEqual(await uses.between("t1", ...day), [
-    { courtId: "A", ...at(9), closed: true, teamName: "" },
-    { courtId: "A", ...at(10), closed: false, teamName: "みなと" },
-    { courtId: "A", ...at(11), closed: false, teamName: "" },
-    { courtId: "A", ...at(12), closed: false, teamName: "" },
-  ]);
+  for (const [booker, mine] of [
+    [null, false],
+    [{ userId: "u1", email: customer.email }, true],
+  ] as const)
+    assert.deepEqual(await uses.between("t1", ...day, booker), [
+      { courtId: "A", ...at(9), closed: true, teamName: "", mine: false },
+      { courtId: "A", ...at(10), closed: false, teamName: "みなと", mine },
+      { courtId: "A", ...at(11), closed: false, teamName: "", mine },
+      { courtId: "A", ...at(12), closed: false, teamName: "", mine },
+    ]);
   assert.deepEqual(
     (await uses.ledger("t1", ...day)).map((use) => ({ ...use, id: "" })),
     [

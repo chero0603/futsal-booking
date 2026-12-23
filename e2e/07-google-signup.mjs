@@ -3,8 +3,8 @@ import { chromium } from "playwright";
 import { ANIMATED_GIF } from "./images.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { Client, HINT, NEW_EMAIL, UA, assertField, codeOf, step, waitMail } from "./helpers.mjs";
-import { accountOf, counts, plantSignUp } from "./06-line-signup.mjs";
+import { Client, HINT, NEW_EMAIL, UA, assertField, codeOf, plantSignUp, step, waitMail } from "./helpers.mjs";
+import { accountOf, counts } from "./06-line-signup.mjs";
 import { B, db, log, q, resetThrottle, userId } from "./harness.mjs";
 
 await step(

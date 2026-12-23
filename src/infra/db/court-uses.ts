@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
+import { type Booker, OWNED } from "./customers.ts";
 import { all, changes, date, flag, one } from "./rows.ts";
 
 const DAY = 864e5;
@@ -10,6 +11,7 @@ const DAY = 864e5;
 export type Log = { actor: Actor; detail: string };
 
 const useRow = z.object({ courtId: z.string(), startAt: date, endAt: date, closed: flag, teamName: z.string() });
+const publicRow = useRow.extend({ mine: flag });
 const ledgerRow = useRow.extend({
   id: z.string(),
   bookingId: z.string().nullable(),
@@ -39,16 +41,24 @@ export async function unlessTaken(db: D1Database, statements: D1PreparedStatemen
   }
 }
 
-/** from から to までのどこかにかかる行を読む文。1 行は 24 時間までなので、始まりが from の 24 時間前より後の行だけを見る */
-const within = (db: D1Database, columns: string, [tenantId, from, to]: [string, Date, Date]) =>
+/**
+ * from から to までのどこかにかかる行を読む文。1 行は 24 時間までなので、始まりが from の 24 時間前より後の行だけを見る。
+ * values は、columns の ? に入れる値
+ */
+const within = (
+  db: D1Database,
+  columns: string,
+  [tenantId, from, to]: [string, Date, Date],
+  values: (string | null)[] = [],
+) =>
   db
     .prepare(
       `SELECT u."courtId", u."startAt", u."endAt", u."note" IS NOT NULL AS "closed", ${columns}
-       FROM "court" c JOIN "courtUse" u ON u."courtId" = c."id" AND u."startAt" > ?2 AND u."startAt" < ?4
+       FROM "court" c JOIN "courtUse" u ON u."courtId" = c."id" AND u."startAt" > ? AND u."startAt" < ?
        LEFT JOIN "booking" b ON b."id" = u."bookingId" LEFT JOIN "customer" p ON p."id" = b."customerId"
-       WHERE c."tenantId" = ?1 AND u."endAt" > ?3 ORDER BY u."startAt", c."position", c."id"`,
+       WHERE c."tenantId" = ? AND u."endAt" > ? ORDER BY u."startAt", c."position", c."id"`,
     )
-    .bind(tenantId, new Date(from.getTime() - DAY).toISOString(), from.toISOString(), to.toISOString());
+    .bind(...values, new Date(from.getTime() - DAY).toISOString(), to.toISOString(), tenantId, from.toISOString());
 
 /** 休業の中身。courtId は 1 面のコート */
 type Content = Pick<Closure, "courtId" | "startAt" | "endAt" | "note">;
@@ -86,11 +96,19 @@ async function moveClosure(
 
 export const courtUseStore = (db: D1Database) => ({
   /**
-   * お客さんの表に出す、ふさがり。closed は、休業か。teamName は、表に出すと決めた予約のものだけを読む。
-   * お客さんの名前と、出さないチーム名、休業の理由は読まない
+   * お客さんの表に出す、ふさがり。closed は休業か、mine は booker（ログイン中の会員）の予約か。teamName は、表に出すと決めた
+   * 予約のものだけを読む。お客さんの名前と、出さないチーム名、休業の理由は読まない
    */
-  between: (tenantId: string, from: Date, to: Date) =>
-    all(within(db, `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName"`, [tenantId, from, to]), useRow),
+  between: (tenantId: string, from: Date, to: Date, booker: Booker | null) =>
+    all(
+      within(
+        db,
+        `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName", coalesce(${OWNED}, 0) AS "mine"`,
+        [tenantId, from, to],
+        [booker?.userId ?? null, booker?.email ?? null],
+      ),
+      publicRow,
+    ),
 
   /** 台帳に出す、ふさがり（スタッフだけが見る） */
   ledger: (tenantId: string, from: Date, to: Date) =>

@@ -20,7 +20,7 @@ type Span = { start: number; end: number };
 /** 直しているものの、いまの日時とコート */
 type Own = Period & { courtId: string };
 /** 開いた日とコート */
-type Opened = Pick<Entry, "date" | "court" | "courts" | "uses" | "step"> & { dateError: string | null };
+type Opened = Pick<Entry, "date" | "court" | "courts" | "uses" | "rules"> & { dateError: string | null };
 
 const MOVED = z.object({ date: z.string(), start: z.string(), end: z.string(), court: z.string().exactOptional() });
 /** 表でつかんで動かした先（/assets/ledger-drag.js が URL に付ける）。コートが変わらなければ、court は無い */

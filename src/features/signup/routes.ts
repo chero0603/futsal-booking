@@ -33,7 +33,7 @@ import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { emailWait, NOTICE_OTP_TYPE, sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
-import { getSession } from "../../http/session.ts";
+import { getSession, withNext } from "../../http/session.ts";
 import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
 import type { CodeState } from "../../http/views/pages.ts";
@@ -62,6 +62,9 @@ async function activeSignUp(c: C): Promise<Active | Response> {
   if (refused) return c.redirect(BUSY);
   return c.redirect(s.kind === "expired" ? "/login?error=signup_expired" : "/login");
 }
+
+/** ログイン画面の URL。登録の後に戻る画面が決まっていれば、引き継ぐ */
+const loginPath = (data: SignUpData, query: Record<string, string>) => withNext("/login", data.next, query);
 
 /** 登録を始めた方法（お知らせのメールに書く） */
 const providerLabel = (data: SignUpData) => (data.account?.providerId === "google" ? "Google" : "LINE");
@@ -121,7 +124,7 @@ async function complete(c: C, s: Active, email: string, username: string) {
     }
     c.var.emit({ event: "signup.complete_failed" });
     await finish();
-    return c.redirect("/login?error=signup_registered");
+    return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   };
   let res: Response;
   try {
@@ -139,9 +142,8 @@ async function complete(c: C, s: Active, email: string, username: string) {
     if (code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN) {
       await discardSignUp(c, s.tokenHash);
       if (s.data.draftIcon) await c.var.icons.remove(s.data.draftIcon, true);
-      return c.redirect(
-        `/login?error=${code === SIGNUP_EMAIL_TAKEN ? "signup_registered" : "signup_account_registered"}`,
-      );
+      const error = code === SIGNUP_EMAIL_TAKEN ? "signup_registered" : "signup_account_registered";
+      return c.redirect(loginPath(s.data, { error }));
     }
     return failed(new Error(`新規登録を完了できませんでした（${res.status}）`));
   }
@@ -149,11 +151,8 @@ async function complete(c: C, s: Active, email: string, username: string) {
   const iconFailed = await finishIcon(c, s, res);
   // 登録の完了を、確認済みメールアドレスに知らせる
   sendLater(c)(accountRegisteredMail(c.env.config, email, formatJst(new Date())));
-  return redirectWithCookies(
-    c,
-    iconFailed ? "/mypage?done=registered-icon-failed" : "/mypage?done=registered",
-    res.headers,
-  );
+  const mypage = iconFailed ? "/mypage?done=registered-icon-failed" : "/mypage?done=registered";
+  return redirectWithCookies(c, s.data.next ?? mypage, res.headers);
 }
 
 /**
@@ -300,7 +299,7 @@ signup.post("/signup/verify", async (c) => {
   if (verdict.kind === "error") return verifyPage(c, s.entered, { errors: errorOn("otp", verdict.message), otp });
   if (verdict.kind === "registered") {
     await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
-    return c.redirect("/login?error=signup_registered");
+    return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   }
   return complete(c, s, s.entered.email, s.username);
 });
@@ -312,7 +311,8 @@ signup.post("/signup/cancel", async (c) => {
   const s = await readSignUp(c);
   if (s.kind === "none") return c.redirect("/login");
   const cancelled = s.kind === "active" ? await cancelSignUp(c, s.tokenHash, s.data.draftIcon) : s.kind === "expired";
-  return c.redirect(cancelled ? "/login?done=signup_cancelled" : BUSY);
+  const next = s.kind === "active" ? s.data.next : null;
+  return c.redirect(cancelled ? withNext("/login", next, { done: "signup_cancelled" }) : BUSY);
 });
 
 /** 登録画面の一時画像を公開して、できた会員のアイコンにする。できなかったら true（登録は終わっているので、あとで登録してもらう） */

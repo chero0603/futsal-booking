@@ -1,0 +1,175 @@
+// 予約の途中でログインか会員登録をした後に、選んだ枠の画面へ戻るところ（src/http/session.ts の nextOf・withNext）。
+// どの方法でも戻れて、予約の画面のほかへは送らないことを確かめる。予約の画面は test/booking-screens.test.ts
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { type App, startApp } from "./app.ts";
+import {
+  addAccount,
+  addMember,
+  answerAs,
+  comeBack,
+  lastCode,
+  rows,
+  screen,
+  signedIn,
+  type Tab,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
+
+/** 選んだ枠の画面 */
+const BOOK = "/f/umi/book?court=A&date=2026-12-25&start=1140&end=1260&kind=general";
+const NEXT = `next=${encodeURIComponent(BOOK)}`;
+const TO_BOOK = "info: 予約を続けるために、ログインか会員登録をしてください。終わると、選んだ枠に戻ります。";
+/** 画面のフォームの送り先 */
+const actions = (res: Awaited<ReturnType<Tab["get"]>>) => screen(res).actions.map((action) => action.split(" ")[0]);
+
+test("予約の途中なら、ログイン画面のどの方法も、選んだ枠へ戻る", async (t) => {
+  const tab = startApp(t).browser();
+  const page = await tab.get(`/login?${NEXT}`);
+  assert.deepEqual(screen(page).notices, [TO_BOOK]);
+  assert.deepEqual(actions(page), [`/login/email?${NEXT}`, `/login/line?${NEXT}`, `/login/google?${NEXT}`]);
+  assert.ok(page.text.includes(`data-passkey="login" data-next="${BOOK.replaceAll("&", "&amp;")}"`), "顔・指紋");
+  // ログイン中なら、そのまま枠へ
+  const { tab: member } = await signedIn(t);
+  assert.equal((await member.get(`/login?${NEXT}`)).location, BOOK);
+});
+
+test("メールのコードでログインすると、選んだ枠へ戻る。コードを直しても、送り直しても、忘れない", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  const tab = app.browser();
+  assert.deepEqual(actions(await tab.post(`/login/email?${NEXT}`, { email: "x" }))[0], `/login/email?${NEXT}`);
+  const code = `/login/email/code?${NEXT}`;
+  assert.equal((await tab.post(`/login/email?${NEXT}`, { email: TARO })).location, code);
+  const forms = [`/login/email/verify?${NEXT}`, `/login/email/resend?${NEXT}`];
+  const back = `href="/login?${NEXT}">戻る</a>`;
+  for (const page of [
+    await tab.get(code),
+    await tab.post(`/login/email/resend?${NEXT}`),
+    await tab.post(`/login/email/verify?${NEXT}`, { otp: wrongCode(app) }),
+  ]) {
+    assert.deepEqual(actions(page), forms);
+    assert.ok(page.text.includes(back));
+  }
+  assert.equal((await tab.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) })).location, BOOK);
+  // 送り先を忘れたブラウザでは、ログイン画面からやり直す。利用を停止された会員は、ログイン画面で知る。どちらも、枠は忘れない
+  const fresh = app.browser();
+  assert.equal((await fresh.get(code)).location, `/login?${NEXT}`);
+  app.db.exec('UPDATE "user" SET "banned" = 1');
+  app.db.exec('DELETE FROM "throttle"');
+  await fresh.post(`/login/email?${NEXT}`, { email: TARO });
+  const refused = await fresh.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) });
+  assert.equal(refused.location, `/login?error=BANNED_USER&${NEXT}`);
+});
+
+test("LINE・Google でログインすると、選んだ枠へ戻る。相手の画面でやめても、始められなくても、忘れない", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  for (const provider of ["line", "google"] as const) {
+    addAccount(app, provider);
+    const tab = app.browser();
+    const canceled = await tab.post(`/login/${provider}?${NEXT}`);
+    const state = new URL(canceled.location ?? "").searchParams.get("state");
+    const back = await tab.get(`/api/auth/callback/${provider}?error=access_denied&state=${state}`);
+    const page = await tab.get(back.location ?? "");
+    assert.deepEqual(actions(page), [`/login/email?${NEXT}`, `/login/line?${NEXT}`, `/login/google?${NEXT}`]);
+
+    answerAs(t, { sub: `${provider}-1`, name: "x", email: TARO, email_verified: true });
+    const started = await tab.post(`/login/${provider}?${NEXT}`);
+    assert.equal((await comeBack(tab, provider, started.location)).location, BOOK, provider);
+  }
+  const off = startApp(t, { secrets: { line: undefined } }).browser();
+  assert.equal((await off.post(`/login/line?${NEXT}`)).location, `/login?error=unknown&${NEXT}`);
+});
+
+/** ユーザーネームとメールアドレスを入れて、会員登録を済ませる */
+async function register(app: App, tab: Tab, email: string) {
+  assert.equal((await tab.post("/signup", { username: "はなこ", email })).location, "/signup/verify");
+  return tab.post("/signup/verify", { otp: lastCode(app) });
+}
+
+test("会員登録から始めても、済めば選んだ枠へ戻る", async (t) => {
+  const app = startApp(t);
+  const mail = app.browser();
+  await mail.post(`/login/email?${NEXT}`, { email: "mail@example.jp" });
+  assert.equal((await mail.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) })).location, "/signup");
+  assert.equal((await mail.post("/signup", { username: "はなこ" })).location, BOOK);
+  for (const provider of ["line", "google"] as const) {
+    const tab = app.browser();
+    answerAs(t, { sub: `${provider}-new`, name: "x", email: `${provider}@example.jp`, email_verified: true });
+    const started = await tab.post(`/login/${provider}?${NEXT}`);
+    const { location } = await comeBack(tab, provider, started.location);
+    assert.equal((await tab.get(location ?? "")).location, "/signup", provider);
+    assert.equal((await register(app, tab, `${provider}@example.jp`)).location, BOOK, provider);
+  }
+  assert.equal(rows(app, "user").length, 3);
+});
+
+/** LINE で会員登録を始めたところ */
+async function signingUp(t: TestContext, app: App) {
+  const tab = app.browser();
+  answerAs(t, { sub: "line-new", name: "x" });
+  const { location } = await comeBack(tab, "line", (await tab.post(`/login/line?${NEXT}`)).location);
+  await tab.get(location ?? "");
+  return tab;
+}
+
+test("会員登録をやめても、登録済みと分かっても、ログインし直せば選んだ枠へ戻る", async (t) => {
+  const app = startApp(t);
+  const quit = await signingUp(t, app);
+  assert.equal((await quit.post("/signup/cancel")).location, `/login?done=signup_cancelled&${NEXT}`);
+
+  // コードを確かめるまでに、同じアドレスの会員ができた
+  const late = await signingUp(t, app);
+  await late.post("/signup", { username: "はなこ", email: TARO });
+  addMember(app);
+  const taken = `/login?error=signup_registered&${NEXT}`;
+  assert.equal((await late.post("/signup/verify", { otp: lastCode(app) })).location, taken);
+  assert.deepEqual(actions(await late.get(taken))[0], `/login/email?${NEXT}`);
+});
+
+test("予約の途中でなければ、登録の途中の情報に戻り先を残さず、マイページへ進む", async (t) => {
+  const app = startApp(t);
+  const tab = await signingUp(t, app);
+  // 予約の途中で始めた登録の Cookie が残っていても、別の登録を始めれば、そちらに従う
+  await tab.post("/login/email", { email: "new@example.jp" });
+  await tab.post("/login/email/verify", { otp: lastCode(app) });
+  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage?done=registered");
+});
+
+test("予約の画面のほかは、戻り先として受け付けない", async (t) => {
+  const { tab: member } = await signedIn(t);
+  const app = startApp(t);
+  addMember(app);
+  addAccount(app, "line");
+  answerAs(t, { sub: "line-1", name: "x" });
+  for (const next of [
+    "https://evil.example/f/umi/book?a=1",
+    "//evil.example/f/umi/book?a=1",
+    "/\\evil.example/f/umi/book?a=1",
+    "/f/umi/book?a=1\n//evil.example",
+    "/f/umi/book",
+    "/f/umi/book?a=1#x",
+    "/f/umi/slot?a=1",
+    "/f/../admin/book?a=1",
+    "/f/UMI/book?a=1",
+    "/x/f/umi/book?a=1",
+    "/mypage",
+    "",
+  ]) {
+    const query = new URLSearchParams({ next });
+    const page = await app.browser().get(`/login?${query}`);
+    assert.deepEqual(screen(page).notices, [], next);
+    assert.deepEqual(actions(page), ["/login/email", "/login/line", "/login/google"], next);
+    assert.match(page.text, /data-passkey="login" data-next="\/mypage"/);
+    assert.equal((await member.get(`/login?${query}`)).location, "/mypage", next);
+    const tab = app.browser();
+    const started = await tab.post(`/login/line?${query}`);
+    assert.equal((await comeBack(tab, "line", started.location)).location, "/mypage", next);
+  }
+  const tab = app.browser();
+  const evil = "next=https%3A%2F%2Fevil.example%2Ff%2Fumi%2Fbook%3Fa%3D1";
+  assert.equal((await tab.post(`/login/email?${evil}`, { email: TARO })).location, "/login/email/code");
+  assert.equal((await tab.post(`/login/email/verify?${evil}`, { otp: lastCode(app) })).location, "/mypage");
+});

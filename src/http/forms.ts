@@ -86,6 +86,13 @@ export const yen = (label: string, max: number) =>
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");
 
+/** 予約で聞くこと（台帳と、ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
+export const customerName = line("名前", 60);
+export const customerPhone = field
+  .transform((v) => normalizeField("phone", v))
+  .pipe(z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"));
+export const teamName = optionalLine("チーム名", 30);
+
 /** ほかの会員が登録している電話番号（docs/rules.md「ほかの会員が登録している電話番号は受け付けない」） */
 const PHONE_TAKEN =
   "この電話番号は、ほかの会員情報で登録されています。ご自身の別の会員情報で登録した場合は、そちらでログインしてください。";

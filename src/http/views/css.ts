@@ -45,6 +45,16 @@ body:has(.menu){padding-bottom:var(--bar)}
 .tabs{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .tabs a{display:flex;align-items:center;min-height:var(--tap);padding:0 var(--s3);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);font-size:var(--t2);text-decoration:none}
 .tabs a[aria-current]{border:2px solid var(--ink);font-weight:700}
+.picks{display:flex;flex-wrap:wrap;gap:var(--s2);margin:0;padding:0;list-style:none}
+.picks li>*{display:grid;place-content:center;justify-items:center;min-width:72px;min-height:var(--tap);padding:var(--s1) var(--s3);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);font-size:var(--t2);line-height:1.3;text-decoration:none}
+.picks a[aria-current]{border-color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink);font-weight:700}
+.picks span{border-style:dashed;background:var(--ground);color:var(--sub)}
+.picks small{font-size:var(--t1)}
+.team{display:flex;flex-direction:column;gap:var(--s2)}
+.team>.hint{margin:0}
+.team:has(#teamName:placeholder-shown)>:not(.field){display:none}
+.big{font-size:var(--t5);font-weight:700}
+.total{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 var(--s3);margin:var(--s5) 0 var(--s3);padding-top:var(--s3);border-top:1px solid var(--ink);font-size:var(--t4);font-weight:700}
 
 .stack{display:flex;flex-direction:column;gap:var(--s4);margin:var(--s5) 0}
 .stack>p.hint{margin:calc(var(--s2)*-1) 0 0}
@@ -110,6 +120,7 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 dl{margin:0}dt{font-size:var(--t2);color:var(--sub)}dd{margin:0 0 var(--s3)}
 dd,.alert,p{overflow-wrap:anywhere}
 .lines{white-space:pre-line}
+.keep{white-space:nowrap}
 .rates{width:100%;border-collapse:collapse;font-size:var(--t2);overflow-wrap:anywhere}
 .rates th,.rates td{padding:var(--s2);border:1px solid var(--line);text-align:left}
 .rates tbody th[scope=row]{font-weight:400}

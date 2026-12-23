@@ -3,12 +3,14 @@
 create table "customer" (
   "id" text not null primary key,
   "tenantId" text not null references "tenant" ("id") on delete cascade,
+  "userId" text references "user" ("id") on delete set null, -- ネットで予約した会員。同じ施設では、1 人に 1 行
   "email" text, -- 同じ施設では、1 つのアドレスに 1 行。聞いていなければ null
   "name" text not null,
   "phone" text not null, -- ハイフンなしの数字
   "createdAt" text not null,
   unique ("tenantId", "id"),
-  unique ("tenantId", "email")
+  unique ("userId", "tenantId"), -- 施設をまたいで、会員とアドレスから引けるように、どちらも先に置く
+  unique ("email", "tenantId")
 );
 create index "customer_phone" on "customer" ("tenantId", "phone");
 
@@ -38,3 +40,22 @@ create table "booking" (
 );
 create index "booking_customer" on "booking" ("tenantId", "customerId");
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
+
+-- 会員がメールアドレスを変えたら、その会員のお客さんの行も変える（アドレスを変える所は、会員の画面と管理画面の 2 つある）。
+-- 前のアドレスを後で別の人が使っても、その人のものにならないように、前のアドレスで入れた行を先に会員と結ぶ。
+-- 新しいアドレスの行が別にあれば、1 行にまとめる
+create trigger "customer_follow_email" after update of "email" on "user"
+when new."email" <> old."email"
+begin
+  update "customer" set "userId" = new."id"
+    where "email" = old."email" and "userId" is null and old."emailVerified" = 1;
+  update "booking" set "customerId" = (
+      select "id" from "customer" where "userId" = new."id" and "tenantId" = "booking"."tenantId"
+    ) where "customerId" in (
+      select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
+      where other."email" = new."email" and other."userId" is null
+    );
+  delete from "customer" where "email" = new."email" and "userId" is null
+    and "tenantId" in (select "tenantId" from "customer" where "userId" = new."id");
+  update "customer" set "email" = new."email" where "userId" = new."id";
+end;

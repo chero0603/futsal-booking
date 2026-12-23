@@ -43,6 +43,7 @@
     "exclude": [
       "src/http/views/",
       "src/features/admin/views.ts",
+      "src/features/booking/views.ts",
       "src/features/email-change/views.ts",
       "src/features/facility/views.ts",
       "src/features/ledger/views.ts",

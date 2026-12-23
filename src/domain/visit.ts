@@ -1,6 +1,6 @@
 // 来た人の受付の規則（docs/booking.md「受付」）
 import type { BookingStatus } from "./booking.ts";
-import { type CancelFee, cancelFee, percentAt } from "./cancel-fee.ts";
+import { type CancelFee, feeAt } from "./cancel-fee.ts";
 import { yen } from "./court-rate.ts";
 import { dateOf } from "./jst.ts";
 
@@ -17,8 +17,7 @@ type Booking = {
 };
 
 /** 来なかったときの、規定のキャンセル料（円）。開始の時刻に取り消したときと同じ */
-export const noShowFee = ({ price, fees, startAt }: Pick<Booking, "price" | "fees" | "startAt">) =>
-  cancelFee(price, percentAt(fees, startAt, startAt));
+export const noShowFee = (booking: Pick<Booking, "price" | "fees" | "startAt">) => feeAt(booking, booking.startAt).fee;
 
 /** いまの状態からできる、受付の操作。その日になれば受け付けられ、開始の時刻になれば「来なかった」にできる */
 export function visitsOf(booking: Booking, now: Date) {

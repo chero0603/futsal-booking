@@ -73,6 +73,8 @@ export const signUpDataSchema = z.object({
   entered: enteredSchema.optional(),
   /** 入力を修正中。送信履歴を残し、前の入力での登録は止める */
   editing: z.boolean().optional(),
+  /** 登録の後に戻る画面（予約の途中で始めたとき。src/http/session.ts の nextOf で確かめたもの） */
+  next: z.string().optional(),
 });
 export type SignUpData = z.infer<typeof signUpDataSchema>;
 
