@@ -109,6 +109,8 @@ ${textField(FIELDS.username, "")}
 export const bookedBody = (
   v: Booked & {
     code: string;
+    /** 先に入った予約に、違う内容がもう一度送られたか */
+    again: boolean;
     /** 確認のメールを送ったか */
     mailed: boolean;
     isGuest: boolean;
@@ -117,7 +119,8 @@ export const bookedBody = (
     back: string;
   },
 ): Html => html`
-<h1>予約できました</h1>
+<h1>${v.again ? "予約済みです" : "予約できました"}</h1>
+${alert(v.again ? "先に確定した予約です。後から入れた内容は、反映していません。" : null)}
 <section>${bookedHead(v)}
 <dl><dt>受付番号</dt><dd class="big">${v.code}</dd>
 ${priceRows(v)}</dl></section>

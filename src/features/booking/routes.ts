@@ -15,10 +15,10 @@ import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Facility, onFacility, phoneLink, type Visitor, visitorOf, weekPath } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
-import { checked, checkForm, customerName, customerPhone, teamName } from "../../http/forms.ts";
+import { type Checked, checked, checkForm, customerName, customerPhone, teamName } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { dayId } from "../../http/schedule.ts";
-import { toLogin, withNext } from "../../http/session.ts";
+import { withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
 import { bookBody, bookedBody, type Picks, slotBody } from "./views.ts";
 
@@ -142,16 +142,8 @@ booking.get(
 /** 確定できるときの、料金とキャンセル料 */
 type Offer = Extract<ReturnType<typeof checkBooking>, { price: number }>;
 const bookForm = z.object({ name: customerName, phone: customerPhone, teamName, showName: checked });
-
-/** 枠が取れなかったとき。同じ枠に本人の予約があれば（二重に送られたか、確定の後で前の画面に戻った）、それを見せる。無ければ、表に戻す */
-async function lost(c: C, o: Opened, who: Visitor, error: "taken" | "closed") {
-  const { facility, court, asked } = o;
-  const slot = { courtId: court.id, ...spanOf(asked) };
-  const twin = await c.var.store.ownBookings.twin(facility.tenantId, slot, who);
-  return c.redirect(
-    twin ? `${facility.path}/booked/${twin.id}` : weekPath(facility, asked.date, { error, date: asked.date }),
-  );
-}
+/** 確かめる画面から送られた値 */
+type Sent = Checked<z.infer<typeof bookForm>>;
 
 /** 先の予約が、上限に達しているとき */
 const full = (c: C, o: Opened) =>
@@ -166,26 +158,41 @@ const full = (c: C, o: Opened) =>
     }),
   );
 
-/** 確定できるかを確かめる。できなければ、そのときの画面を返す。shown は、確かめる画面で見せた金額 */
-async function offerOf(c: C, o: Opened, who: Visitor, shown?: string): Promise<Offer | Response> {
+/**
+ * 枠が取れなかったとき。同じ枠に本人の予約があれば（二重に送られたか、確定の後で前の画面に戻った）、それを見せる。後から送られた
+ * 内容が違えば、反映していないことも知らせる。無ければ、取れなかったわけを知らせる
+ */
+async function lost(c: C, o: Opened, who: Visitor, error: "taken" | "closed" | "full", sent?: Sent) {
+  const { facility, court, asked } = o;
+  const slot = { courtId: court.id, ...spanOf(asked) };
+  const twin = await c.var.store.ownBookings.twin(facility.tenantId, slot, who);
+  if (twin) {
+    const { id, ...content } = twin;
+    const v: Record<string, unknown> = { ...(sent?.ok && sent.data), kind: asked.kind };
+    const isSame = !sent || Object.entries(content).every(([key, value]) => v[key] === value);
+    return c.redirect(`${facility.path}/booked/${id}${isSame ? "" : "?again=1"}`);
+  }
+  return error === "full" ? full(c, o) : c.redirect(weekPath(facility, asked.date, { error, date: asked.date }));
+}
+
+/** 確定できるかを確かめる。できなければ、そのときの画面を返す。sent は、確定するときに送られた値（見せた金額も入っている） */
+async function offerOf(c: C, o: Opened, who: Visitor, sent?: Sent): Promise<Offer | Response> {
   const { facility, court, day, asked } = o;
   const ahead = await c.var.store.ownBookings.ahead(facility.tenantId, who, day.now);
-  const check = checkBooking(day, court, asked, { fees: facility.courtFees, ahead, shown });
-  if (check.result === "full") return full(c, o);
-  if (check.result === "taken" || check.result === "closed") return lost(c, o, who, check.result);
-  return check;
+  const check = checkBooking(day, court, asked, { fees: facility.courtFees, ahead, shown: sent?.sent["terms"] });
+  return check.result === "ok" || check.result === "changed" ? check : lost(c, o, who, check.result, sent);
 }
 
 /** 本人の確認の後に、同じ枠の画面へ戻る、ログイン画面の URL */
 const loginPath = ({ facility, asked }: Opened) => withNext("/login", slotPath(facility, "book", asked));
 
-type Filled = { values: Record<string, string>; errors?: FieldError[]; notice?: string };
+type Filled = { values: Record<string, string>; errors?: FieldError[]; notice?: string | null };
 function bookPage(
   c: C,
   o: Opened,
   who: Visitor,
   { price, cancel, terms }: Offer,
-  { values, errors = [], notice }: Filled,
+  { values, errors = [], notice = null }: Filled,
 ) {
   const { facility, court, asked } = o;
   const kind = facility.kinds.length > 1 ? facility.kinds.find(({ id }) => id === asked.kind)?.name : undefined;
@@ -200,7 +207,7 @@ function bookPage(
     terms,
     values,
     errors,
-    notice: notice ?? null,
+    notice,
     back: backTo(o),
   });
   return render(c, TITLE, body, { form: true, status: errors.length || notice ? 400 : 200 });
@@ -233,10 +240,11 @@ booking.post(
   "/f/:slug/book",
   onBook(async (c, o, who) => {
     const v = await checkForm(c, bookForm);
-    const offer = await offerOf(c, o, who, v.sent["terms"]);
+    const offer = await offerOf(c, o, who, v);
     if (offer instanceof Response) return offer;
-    if (!v.ok) return bookPage(c, o, who, offer, { values: v.sent, errors: v.errors });
-    if (offer.result === "changed") return bookPage(c, o, who, offer, { values: v.sent, notice: CHANGED });
+    const notice = offer.result === "changed" ? CHANGED : null;
+    if (!v.ok) return bookPage(c, o, who, offer, { values: v.sent, errors: v.errors, notice });
+    if (notice) return bookPage(c, o, who, offer, { values: v.sent, notice });
     const { facility, court, asked } = o;
     const { courtFees: fees } = facility;
     const { name, phone, ...team } = v.data;
@@ -258,8 +266,7 @@ booking.post(
       ([code = ""]) => (email ? bookedMail(c.env.config, { ...place, to: email }, [{ ...time, code }], fees) : null),
     );
     // 確かめた後に、ほかの人が先に入れたか、自分の別の予約で上限に達した
-    if (saved === "taken") return lost(c, o, who, saved);
-    if (saved === "full") return full(c, o);
+    if (typeof saved === "string") return lost(c, o, who, saved, v);
     c.var.sendQueuedMails();
     return c.redirect(`${facility.path}/booked/${saved.id}`);
   }),
@@ -271,7 +278,7 @@ booking.get(
   "/f/:slug/booked/:id",
   onFacility(async (c, facility) => {
     const who = await visitorOf(c);
-    if (!who) return toLogin(c);
+    if (!who) return c.redirect(withNext("/login", c.req.path));
     const isGuest = who.userId === null;
     const booked = await c.var.store.ownBookings.find(facility.tenantId, c.req.param("id") ?? "", who);
     if (!booked) return c.notFound();
@@ -281,6 +288,7 @@ booking.get(
       price: yen(booked.price),
       fees: feesText(booked.fees),
       code: codeText(booked.code),
+      again: c.req.query("again") === "1",
       mailed: who.email !== null,
       isGuest,
       ...phoneLink(facility),

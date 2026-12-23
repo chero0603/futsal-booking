@@ -26,7 +26,7 @@ export const readForm = async <T>(c: C, schema: z.ZodType<T>) => schema.parse(aw
 /** 送られた値を、そのまま読む（欄の数が決まっていないフォームと、入力し直してもらうとき） */
 export const sentValues = (c: C) => readForm(c, z.record(z.string(), field));
 
-type Checked<T> =
+export type Checked<T> =
   | { ok: true; data: T; sent: Record<string, string> }
   | { ok: false; errors: FieldError[]; sent: Record<string, string> };
 

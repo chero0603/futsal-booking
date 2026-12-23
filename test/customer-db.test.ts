@@ -122,7 +122,7 @@ test("会員でない人の予約は、確かめたアドレスの行に入り�
   assert.equal(await ahead(member), 10);
   assert.ok(await reserve(db, member, 10, { tenantId: "t2", courtId: "Z" }));
   assert.equal(await reserve(db, member, 21), "full");
-  await db.bookings.cancel("t1", String(rows("booking", "id")[1]?.[0]), 0, log(), null);
+  await db.bookings.cancel("t1", booked(String(rows("booking", "id")[1]?.[0])), 0, log(), null);
   assert.equal(typeof (await reserve(db, member, 21)), "object");
   assert.deepEqual(customers(db)[1], row("u1"), "行は増えず、会員と結ばれる");
   assert.equal(await ahead(HANAKO), 0, "会員と結ばれた後は、ログインしないと見えない");
@@ -181,7 +181,9 @@ test("1 人が持てる先の予約は、1 つの施設で 10 件まで。越え
 
   const before = ["booking", "courtUse", "auditLog", "mailOutbox"].map((table) => rows(table).length);
   const mail = { to: "taro@example.jp", subject: "予約", text: "受け付けました" };
-  assert.equal(await reserve(db, taro, 20, { mail }), "full");
+  const [customer] = customers(db);
+  assert.equal(await reserve(db, taro, 20, { mail, customer: { name: "別の名前", phone: "0300000000" } }), "full");
+  assert.deepEqual(customers(db)[0], customer, "断った人の入れた名前と電話番号は残さない");
   assert.deepEqual(
     ["booking", "courtUse", "auditLog", "mailOutbox"].map((table) => rows(table).length),
     before,
@@ -190,7 +192,9 @@ test("1 人が持てる先の予約は、1 つの施設で 10 件まで。越え
   assert.equal(typeof (await reserve(db, db.addUser("u2", "jiro@example.jp"), 21)), "object", "ほかの会員");
   // 予約の時刻を過ぎれば、また入れられる
   assert.equal(await ownBookings.ahead("t1", taro, span(h(10), h(11)).startAt), 10);
-  assert.equal(await ownBookings.ahead("t1", taro, span(h(11), h(12)).startAt), 9);
+  const later = span(h(11), h(12)).startAt;
+  assert.equal(await ownBookings.ahead("t1", taro, later), 9);
+  assert.equal(typeof (await reserve(db, taro, 22, { now: later })), "object");
 });
 
 test("予約が重なって送られても、上限を越えず、枠の取り合いにも負けたと分かる。記録には、会員の操作として残る", async () => {
@@ -234,6 +238,7 @@ test("二重に送られた予約は、本人が同じ枠に先に入れたも�
   const twin = async (booker: Booker, start = 19, courtId = "A") =>
     (await ownBookings.twin("t1", { courtId, ...span(h(start), h(20)) }, booker))?.id;
   assert.equal(await twin(taro), saved.id);
+  assert.equal(await ownBookings.twin("t2", { courtId: "A", ...span(h(19), h(20)) }, taro), null, "ほかの施設");
   assert.equal(await twin(taro, 18), undefined, "ほかの枠");
   assert.equal(await twin(taro, 19, "B"), undefined, "ほかのコート");
   assert.equal(await twin({ userId: "u2", email: "jiro@example.jp" }), undefined, "ほかの会員");

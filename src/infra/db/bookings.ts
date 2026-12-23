@@ -72,10 +72,12 @@ const RETRIES = 3;
 /** 直すことも取り消すこともできる予約の行（src/domain/booking.ts の isActive） */
 export const ACTIVE = `"status" IN ('booked', 'arrived')`;
 
-/**
- * 予約の行を入れる文。お客さんの行を入れる文（saveCustomer）の後に置く。本人がネットで入れるときは、先の予約が上限に達して
- * いれば入れない
- */
+/** 本人がネットで入れるときは、先の予約が上限に達していないこと（saveCustomer の when） */
+const HAS_ROOM = `(?6 OR ${MAX_AHEAD} > (
+  SELECT count(*) FROM "booking" WHERE "tenantId" = ?1 AND "customerId" = p."id" AND "startAt" > ?7 AND ${ACTIVE}
+))`;
+
+/** 予約の行を入れる文。お客さんの行を書く文（saveCustomer）の後に置き、それが書き込んだときだけ入れる */
 const insertBooking = (
   db: D1Database,
   tenantId: string,
@@ -87,10 +89,7 @@ const insertBooking = (
     .prepare(
       `INSERT INTO "booking" ("tenantId", "customerId", "id", "courtId", "startAt", "endAt", "kind", "price", "fees",
          "teamName", "showName", "memo", "code", "createdAt")
-       SELECT ?1, p."id", ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18 FROM "customer" p
-       WHERE p."id" = ${SAME_CUSTOMER} AND (?6 OR ${MAX_AHEAD} > (
-         SELECT count(*) FROM "booking" WHERE "tenantId" = ?1 AND "customerId" = p."id" AND "startAt" > ?18 AND ${ACTIVE}
-       ))`,
+       SELECT ?1, ${SAME_CUSTOMER}, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18 WHERE changes() > 0`,
     )
     .bind(
       ...customerKey(tenantId, v.customer),
@@ -139,7 +138,7 @@ async function addBookings(
     recordIfChanged(db, action, actor, id, now, { detail });
   try {
     const saved = await unlessTaken(db, [
-      saveCustomer(db, tenantId, v.customer, now),
+      saveCustomer(db, tenantId, v.customer, now, HAS_ROOM),
       ...bookings.flatMap((booking) => [
         insertBooking(db, tenantId, v, booking, now),
         log("booking.create", booking.id, booking.detail),
@@ -154,8 +153,7 @@ async function addBookings(
     ]);
     if (!saved) return "taken";
     const [first] = bookings;
-    // 1 つめの文はお客さんの行、2 つめが予約の行
-    return first && changes(saved.slice(1)) ? { id: first.id } : "full";
+    return first && changes(saved) ? { id: first.id } : "full";
   } catch (e) {
     if (left && e instanceof Error && e.message.includes("booking.code"))
       return addBookings(db, tenantId, v, actor, mailOf, now, left - 1);

@@ -285,6 +285,12 @@ test("確かめている間に料金かキャンセル料が変わったら、�
   assert.deepEqual(rows(app, "booking"), []);
   const terms = /name="terms" value="([^"]*)"/.exec(page.text)?.[1] ?? "";
   assert.equal(terms, TERMS.replace("16,000", "18,000").replace("8,000円、3日", "9,000円、3日"));
+  // 入力の誤りと重なっても、変わったことを知らせる
+  const wrong = await tab.post(BOOK, { ...FORM, phone: "" });
+  assert.deepEqual(
+    [screen(wrong).notices, screen(wrong).errors],
+    [[CHANGED], { phone: "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。" }],
+  );
   // 見せた金額を送らなければ（作り替えたフォーム）、受け付けない
   assert.deepEqual(screen(await tab.post(BOOK, { ...FORM, terms: "" })).notices, [CHANGED]);
   await book(tab, { terms });
@@ -348,7 +354,7 @@ test("二重に送っても、確定の後に戻っても、予約は 1 つの�
   await app.settle();
   const mails = app.mails().length;
   const path = await book(tab);
-  assert.equal(await book(tab, { name: "山田 花子" }), path);
+  assert.equal(await book(tab), path);
   assert.equal((await tab.get(BOOK)).location, path);
   // 同時に届いて、先のものが書き込む直前に割り込んだ
   const NEXT = at("book", { start: "600", end: "720" });
@@ -361,18 +367,81 @@ test("二重に送っても、確定の後に戻っても、予約は 1 つの�
   assert.deepEqual([rows(app, "booking").length, app.mails().length - mails], [2, 2]);
 });
 
+test("同じ枠に、違う内容でもう一度送られたら、先の予約を見せて、後の内容は反映していないと知らせる", async (t) => {
+  const { app, tab } = await opened(t);
+  const noon = { start: "720", end: "840" };
+  /** 画面で見せた金額のまま、確定する */
+  const confirm = async (url: string, over: Record<string, string> = {}) => {
+    const terms = /name="terms" value="([^"]*)"/.exec((await tab.get(url)).text)?.[1] ?? TERMS;
+    return (await tab.post(url, { ...FORM, teamName: "みなとFC", terms, ...over })).location;
+  };
+  const path = await confirm(at("book", noon));
+  await app.settle();
+  const mails = app.mails().length;
+  const saved = () => [
+    rows(app, "booking", "kind", "price", "teamName", "showName"),
+    rows(app, "customer", "name", "phone"),
+  ];
+  const before = saved();
+  assert.equal(await confirm(at("book", noon)), path);
+  const others = [
+    { name: "佐藤 花子" },
+    { phone: "0312345678" },
+    { teamName: "はとば" },
+    { showName: "" },
+    { name: "" },
+  ];
+  for (const over of others)
+    assert.equal(await confirm(at("book", noon), over), `${path}?again=1`, JSON.stringify(over));
+  assert.equal(await confirm(at("book", { ...noon, kind: "student" })), `${path}?again=1`, "料金の種類だけが違う");
+
+  const page = await tab.get(`${path}?again=1`);
+  const { heading, notices } = screen(page);
+  assert.deepEqual(
+    [heading, notices],
+    ["予約済みです", ["error: 先に確定した予約です。後から入れた内容は、反映していません。"]],
+  );
+  assert.equal(facts(page.text)[1], "料金: 16,000円");
+  assert.deepEqual(screen(await tab.get(path ?? "")).notices, []);
+  await app.settle();
+  assert.deepEqual([saved(), app.mails().length], [before, mails]);
+});
+
+/** 先の予約を 9 件にする（スタッフが B コートに入れる） */
+async function nearLimit(app: App) {
+  const customer = { name: "山田", phone: "0312345678", email: TARO };
+  for (let i = 0; i < 9; i++) await enter(app, 10 + i, 11 + i, { courtId: "B", customer });
+}
 test("先の予約が 10 件になったら、確かめる画面でも、確定するときも、これ以上は予約できないと知らせる", async (t) => {
   const { app, tab } = await opened(t);
-  for (let i = 0; i < 9; i++)
-    await enter(app, 10 + i, 11 + i, { courtId: "B", customer: { name: "山田", phone: "0312345678", email: TARO } });
+  await nearLimit(app);
   assert.equal((await tab.get(BOOK)).status, 200);
   // 確かめた後に、ほかの画面で 10 件めを入れた
   beforeWrite(app, () => book(tab, {}, at("book", { date: "2026-12-26" })));
-  for (const page of [await tab.post(BOOK, FORM), await tab.post(BOOK, FORM), await tab.get(BOOK)]) {
+  const form = { ...FORM, name: "佐藤 花子", phone: "0399999999" };
+  for (const page of [await tab.post(BOOK, form), await tab.post(BOOK, form), await tab.get(BOOK)]) {
     assert.equal(screen(page).heading, "これ以上は、予約できません");
     assert.ok(page.text.includes(FULL));
     assert.deepEqual(links(page), ["/f/umi?from=2026-12-23#d-2026-12-25 スケジュールに戻る"]);
   }
+  assert.equal(rows(app, "booking").length, 10);
+  assert.deepEqual(
+    rows(app, "customer", "name", "phone"),
+    [["山田 太郎", "09011112222"]],
+    "断った人の入れた名前は残さない",
+  );
+});
+
+test("10 件めが二重に送られても、上限とは言わずに、入った予約を見せる", async (t) => {
+  const { app, tab } = await opened(t);
+  await nearLimit(app);
+  let first = "";
+  beforeWrite(app, async () => {
+    first = await book(tab);
+  });
+  assert.equal(await book(tab), first, "同時に届いた");
+  assert.equal(await book(tab), first, "後から届いた");
+  assert.equal((await tab.get(BOOK)).location, first, "前の画面に戻った");
   assert.equal(rows(app, "booking").length, 10);
 });
 
@@ -391,7 +460,7 @@ test("予約の完了の画面を開けるのは、予約した本人だけ", as
   await signIn(app, other, "jiro@example.jp");
   assert.equal((await other.get(path)).status, 404);
   assert.equal((await tab.get(`${path}x`)).status, 404);
-  assert.equal((await guest.get(path)).location, "/login");
+  assert.equal((await guest.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
   addTenant(app, "t2", "やま");
   app.db.exec(`UPDATE "facility" SET "slug" = 'yama', "publishedAt" = 'x' WHERE "tenantId" = 't2'`);
   assert.equal((await tab.get(path.replace("umi", "yama"))).status, 404, "ほかの施設の URL");

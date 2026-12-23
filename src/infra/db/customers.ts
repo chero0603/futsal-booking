@@ -30,12 +30,17 @@ export const customerKey = (tenantId: string, { email, phone, name, userId }: Cu
   Number(userId === undefined),
 ];
 
-/** お客さんの行を直すか、無ければ作る文。会員が予約したら、その会員と結ぶ。聞いていないアドレスでは、前に聞いたものを消さない */
-export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now: Date) =>
+/**
+ * お客さんの行を直すか、無ければ作る文。会員が予約したら、その会員と結ぶ。聞いていないアドレスでは、前に聞いたものを消さない。
+ * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻）。予約の行は、
+ * この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
+ */
+export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now: Date, when: string) =>
   db
     .prepare(
       `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "createdAt")
-       VALUES (coalesce(${SAME_CUSTOMER}, lower(hex(randomblob(16)))), ?1, ?2, ?3, ?4, ?5, ?7)
+       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ?2, ?3, ?4, ?5, ?7 FROM (SELECT ${SAME_CUSTOMER} AS "id") p
+       WHERE ${when}
        ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"), "phone" = excluded."phone",
          "name" = excluded."name", "userId" = coalesce(excluded."userId", "userId")`,
     )

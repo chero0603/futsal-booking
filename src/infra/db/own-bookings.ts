@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Period } from "../../domain/schedule.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWNED } from "./customers.ts";
-import { date, fees, one } from "./rows.ts";
+import { date, fees, flag, one } from "./rows.ts";
 
 const ownRow = z.object({
   id: z.string(),
@@ -14,6 +14,15 @@ const ownRow = z.object({
   fees,
   code: z.string(),
   court: z.string(),
+});
+/** 予約の ID と、確かめる画面で入れた内容 */
+const twinRow = z.object({
+  id: z.string(),
+  kind: z.string(),
+  name: z.string(),
+  phone: z.string(),
+  teamName: z.string(),
+  showName: flag,
 });
 /** 本人の、取り消していない予約を読む文の、はじめ。値は、会員の番号・アドレス・施設の順に渡す */
 const SELECT = `SELECT b.*, c."name" AS "court" FROM "customer" p
@@ -29,9 +38,14 @@ export const ownBookingStore = (db: D1Database) => ({
   twin: (tenantId: string, { courtId, startAt, endAt }: Period & { courtId: string }, { userId, email }: Booker) =>
     one(
       db
-        .prepare(`${SELECT} AND b."courtId" = ? AND b."startAt" = ? AND b."endAt" = ?`)
+        .prepare(
+          `SELECT b."id", b."kind", p."name", p."phone", b."teamName", b."showName" FROM "customer" p
+             JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
+             WHERE ${OWNED} AND p."tenantId" = ? AND b."courtId" = ? AND b."startAt" = ? AND b."endAt" = ?
+               AND b."status" <> 'canceled'`,
+        )
         .bind(userId, email, tenantId, courtId, startAt.toISOString(), endAt.toISOString()),
-      ownRow,
+      twinRow,
     ),
 
   /** 1 つの施設に持っている、先の予約の数（スタッフが入れたものも数える） */

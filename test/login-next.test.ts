@@ -35,9 +35,10 @@ test("予約の途中なら、ログイン画面は「予約する方の確認�
   assert.doesNotMatch(page.text, /会員登録になります/);
   assert.deepEqual(actions(page), [`/login/email?${NEXT}`, `/login/line?${NEXT}`, `/login/google?${NEXT}`]);
   assert.ok(page.text.includes(`data-passkey="login" data-next="${BOOK.replaceAll("&", "&amp;")}"`), "顔・指紋");
-  // ログイン中なら、そのまま枠へ
+  // ログイン中なら、そのまま枠へ。予約した後の画面（1 時間たって開き直した、会員でない人が通る）へも戻れる
   const { tab: member } = await signedIn(t);
-  assert.equal((await member.get(`/login?${NEXT}`)).location, BOOK);
+  for (const next of [BOOK, "/f/umi/booked/0c4e035b-2c54"])
+    assert.equal((await member.get(`/login?${new URLSearchParams({ next })}`)).location, next);
 });
 
 test("メールのコードでログインすると、選んだ枠へ戻る。コードを直しても、送り直しても、忘れない", async (t) => {
@@ -164,6 +165,9 @@ test("予約の画面のほかは、戻り先として受け付けない", async
     "/f/umi/book",
     "/f/umi/book?a=1#x",
     "/f/umi/slot?a=1",
+    "/f/umi/booked/",
+    "/f/umi/booked/a?b=1",
+    "/f/umi/booked/../a",
     "/f/../admin/book?a=1",
     "/f/UMI/book?a=1",
     "/x/f/umi/book?a=1",
