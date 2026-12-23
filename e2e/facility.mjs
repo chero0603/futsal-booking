@@ -1,4 +1,5 @@
-// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。14・20・21・23 が使う
+// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。14・20〜24 が使う
+import assert from "node:assert/strict";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { B, db } from "./harness.mjs";
 import { STILL, staffLogin } from "./browser.mjs";
@@ -81,6 +82,13 @@ export async function openAs(browser, email, problems, options = STILL) {
 }
 
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** 画面が横にはみ出していないこと（スマホの innerWidth は、はみ出した分だけ広がるので、使わない）。画面を読み終わるのを待つ */
+export async function fits(page) {
+  await page.waitForLoadState();
+  const { width } = page.viewportSize();
+  const content = await page.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(content <= width, `幅 ${width} で ${content} まではみ出す`);
+}
 /** locator の文。改行と空白は 1 つの空白にする。どこで改行するかは CSS で決まるので、画面を読み終わるのを待つ */
 export async function textOf(locator) {
   await locator.page().waitForLoadState();

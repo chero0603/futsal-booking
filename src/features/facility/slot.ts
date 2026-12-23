@@ -1,0 +1,96 @@
+// スケジュール表の上で、借りる枠を選ぶ（docs/booking.md「ネットの予約」の 1）。選んだものは URL に入れ、選び直すたびに開き直す。
+// 表の ○ か、施設をさがす画面の時刻から開く
+import { z } from "zod";
+import { type BookingDay, longestCourt, pressedSlot } from "../../domain/booking.ts";
+import { chargeText, feeAt } from "../../domain/cancel-fee.ts";
+import { clock, yen } from "../../domain/court-rate.ts";
+import { duration } from "../../domain/facility.ts";
+import { timeOf } from "../../domain/jst.ts";
+import { fullDate } from "../../domain/schedule.ts";
+import type { C } from "../../http/context.ts";
+import { bookPath, dayPath, type Facility, type Slot, slotPath, slotQuery } from "../../http/facility.ts";
+import type { Picks } from "./views.ts";
+
+/** ○ から開いたときは、end と kind が無い。さがす画面の時刻から開いたときは、court も無い */
+const askedQuery = slotQuery.extend({ court: z.string().optional() });
+type AskedSlot = z.infer<typeof askedQuery>;
+/** URL で選んでいる枠。選んでいないか、形の違う値なら undefined */
+export const askedSlot = (c: C) => askedQuery.safeParse(c.req.query()).data;
+
+type Opened = NonNullable<ReturnType<typeof pressedSlot>>;
+
+/** 選択肢。どれかを選ぶと、ほかの選んだものを保ったまま開き直す。はじまりを替えたら、長さを保つ */
+function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
+  const { court, start, end, kind } = chosen;
+  const to = (over: Partial<Slot>) => slotPath(facility, { ...chosen, ...over });
+  const kinds = slot.kinds.map(({ id, name, price }) => ({
+    label: name,
+    note: price === null ? "この時間は選べません" : yen(price),
+    href: price === null ? null : to({ kind: id }),
+    current: id === kind,
+  }));
+  return [
+    {
+      id: "start",
+      label: "はじまり",
+      options: slot.starts.map((at) => ({
+        label: clock(at),
+        href: to({ start: at, end: at + end - start }),
+        current: at === start,
+      })),
+    },
+    {
+      id: "end",
+      label: "おわり",
+      options: slot.ends.map((at) => ({
+        label: clock(at),
+        note: duration(at - start),
+        href: to({ end: at }),
+        current: at === end,
+      })),
+    },
+    {
+      id: "court",
+      label: "コート",
+      options: slot.courts.map(({ id, name, free }) => ({
+        label: name,
+        note: free ? "" : "空いていません",
+        href: free ? to({ court: id }) : null,
+        current: id === court,
+      })),
+    },
+    ...(kinds.length > 1 ? [{ id: "kind", label: "料金の種類", options: kinds }] : []),
+  ];
+}
+
+/**
+ * 枠を選ぶ所に出すもの（panel）と、表に枠で出す時間（frame）。コートを選んでいなければ、いちばん長く借りられるコートにする。
+ * もう空いていないか、出していないコートなら、panel で知らせる
+ */
+export function chosenSlot(facility: Facility, asked: AskedSlot, now: Pick<BookingDay, "uses" | "now">) {
+  const { courts, kinds, courtFees: fees } = facility;
+  const { date } = asked;
+  const day = { date, courts, kinds, rules: facility, ...now };
+  const court =
+    asked.court === undefined ? longestCourt(day, asked.start) : courts.find(({ id }) => id === asked.court);
+  const slot = court && pressedSlot(day, court, asked);
+  const back = dayPath(facility, date);
+  if (!slot) return { panel: { title: fullDate(date), back, offer: null }, frame: null };
+  const { start, end, kind, price } = slot;
+  const chosen = { court: court.id, date, start, end, kind };
+  return {
+    panel: {
+      title: `${fullDate(date)} ${court.name}`,
+      back,
+      offer: {
+        picks: picksOf(facility, chosen, slot),
+        kindNote: kinds.find(({ id }) => id === kind)?.note ?? "",
+        hours: `${clock(start)}〜${clock(end)}`,
+        price: yen(price),
+        cancel: chargeText(feeAt({ price, fees, startAt: timeOf(date, start) }, day.now)),
+        next: bookPath(facility, chosen),
+      },
+    },
+    frame: { date, start, end, courtIds: [court.id, ...(court.parts ?? [])] },
+  };
+}

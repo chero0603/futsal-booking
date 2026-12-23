@@ -7,9 +7,10 @@ import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { pointText } from "../../domain/place.ts";
 import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Facility, onFacility, phoneLink, visitorOf } from "../../http/facility.ts";
+import { type Facility, onFacility, phoneLink, slotPath, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
+import { askedSlot, chosenSlot } from "./slot.ts";
 import { guideBody, scheduleBody } from "./views.ts";
 
 export const facility = new Hono<AppEnv>();
@@ -34,26 +35,33 @@ facility.get(
     const now = new Date();
     const today = dateOf(now);
     const last = lastDay(found, now);
-    const asked = z.iso.date().catch(today).parse(c.req.query("from"));
-    const from = asked < today || asked > last ? today : asked;
+    const asked = askedSlot(c);
+    // 枠を選んでいれば、その日を表の先頭にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）
+    const first = asked?.date ?? z.iso.date().catch(today).parse(c.req.query("from"));
+    const from = first < today || first > last ? today : first;
     const uses = await c.var.store.courtUses.between(
       found.tenantId,
       timeOf(from, 0),
       timeOf(from, WEEK * DAY_END),
       await visitorOf(c),
     );
+    const chosen = asked && chosenSlot(found, asked, { uses, now });
     const table = schedule({ courts: found.courts, uses, rules: found, from, now });
     const linkTo = (date: string) => (date > today ? `${found.path}?from=${date}` : found.path);
     const [previous, next] = [addDays(from, -WEEK), addDays(from, WEEK)];
-    const board = boardOf(table, (cell, { date }) => {
-      if (cell.use) return { text: textOf(cell.use), mine: cell.use.mine };
-      const slot = new URLSearchParams({ court: cell.courtId, date, start: String(cell.from) });
-      return { text: "○", href: `${found.path}/slot?${slot}` };
-    });
+    const board = boardOf(
+      table,
+      (cell, { date }) =>
+        cell.use
+          ? { text: textOf(cell.use), mine: cell.use.mine }
+          : { text: "○", href: slotPath(found, { court: cell.courtId, date, start: cell.from }) },
+      chosen?.frame,
+    );
     const body = scheduleBody({
       name: found.name,
       path: found.path,
       lost: lostOf(c),
+      slot: chosen?.panel ?? null,
       period: `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
       previous: from > today ? linkTo(previous) : null,
       next: next <= last ? linkTo(next) : null,

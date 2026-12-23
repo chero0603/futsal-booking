@@ -1,6 +1,7 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
+import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
 
 type Head = {
@@ -19,10 +20,48 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
     html`<a href="${v.path}${path}"${path === current ? raw(' aria-current="page"') : ""}>${label}</a>`,
 )}</nav>`;
 
+/** 選択肢の組（はじまり・おわり・コート・料金の種類） */
+export type Picks = { id: string; label: string; options: PickOption[] };
+const pickGroup = ({ id, label, options }: Picks) => html`<h3 id="pick-${id}">${label}</h3>
+<ul class="picks" aria-labelledby="pick-${id}">${options.map(pickItem)}</ul>`;
+
+/** 表の上で、枠を選ぶ所 */
+type SlotPanel = {
+  /** 日付とコート */
+  title: string;
+  /** null なら、もう空いていない */
+  offer: {
+    picks: Picks[];
+    /** 選んだ種類の注意書き */
+    kindNote: string;
+    hours: string;
+    price: string;
+    /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
+    cancel: string | null;
+    next: string;
+  } | null;
+  back: string;
+};
+const slotPanel = ({ title, offer, back }: SlotPanel) => html`<section class="slot"><h2>${title}</h2>
+${
+  offer
+    ? html`${offer.picks.map(pickGroup)}
+${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
+<p class="total"><span>${offer.hours}</span> <span>${offer.price}</span></p>
+<a class="btn" href="${offer.next}">この内容で進む</a>
+<p class="hint">支払いは当日、施設で。いま予約して取り消${
+        offer.cancel ? `すと、キャンセル料が ${offer.cancel}かかります。` : "しても、キャンセル料はかかりません。"
+      }</p>`
+    : html`<p role="alert">この時間は、空いていません。表から、ほかの時間を選んでください。</p>`
+}
+<a class="btn btn-plain" href="${back}">選ぶのをやめる</a></section>`;
+
 export const scheduleBody = (
   v: Head & {
     /** 選んだ枠が取れなかったときの知らせと、その日へのリンク */
     lost: { text: string; date: string; href: string } | null;
+    /** 枠を選んでいなければ null */
+    slot: SlotPanel | null;
     /** 表に出している期間（例: 12月23日〜12月29日） */
     period: string;
     /** 前の週と次の週へのリンク。無ければ null */
@@ -36,6 +75,7 @@ export const scheduleBody = (
 ): Html => html`
 ${head(v, "")}
 ${v.lost ? html`<p class="alert error" role="alert">${v.lost.text}<a href="${v.lost.href}">${v.lost.date}</a>の、ほかの時間かコートを選んでください。</p>` : ""}
+${v.slot ? slotPanel(v.slot) : ""}
 <nav class="week" aria-label="週">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の週</a>` : ""}
 <strong>${v.period}</strong>

@@ -105,7 +105,7 @@ test("空き・予約済み・休業・定休日が、読み上げでも分か�
   assert.doesNotMatch(text, /山田|0900000/, "予約した人の名前と電話番号");
   // 位置は、目盛りの始まり（10 時）から数えた番号の class で決まる
   assert.match(line, /<li class="taken s0 n36">/);
-  assert.match(line, /<li class="free s36 n4"><a href="\/f\/umi\/slot\?court=B&amp;date=2026-12-25&amp;start=1140"/);
+  assert.match(line, /<li class="free s36 n4"><a href="\/f\/umi\?court=B&amp;date=2026-12-25&amp;start=1140"/);
   assert.match(text, /class="board h13"/);
 });
 

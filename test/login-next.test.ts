@@ -164,7 +164,7 @@ test("予約の画面のほかは、戻り先として受け付けない", async
     "/f/umi/book?a=1\n//evil.example",
     "/f/umi/book",
     "/f/umi/book?a=1#x",
-    "/f/umi/slot?a=1",
+    "/f/umi?a=1",
     "/f/umi/booked/",
     "/f/umi/booked/a?b=1",
     "/f/umi/booked/../a",

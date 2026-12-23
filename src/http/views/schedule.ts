@@ -22,8 +22,8 @@ type Day = {
   date: string;
   weekday: string;
   mark: "○" | "△" | "×" | "休";
-  /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日 */
-  lines: { courtId: string; off: boolean; cells: Cell[] }[];
+  /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日。frame は、いま選んでいる時間に重ねる枠の位置の class */
+  lines: { courtId: string; off: boolean; cells: Cell[]; frame: string | null }[];
 };
 export type Board = {
   /** 目盛りの時（例: 10〜22） */
@@ -53,12 +53,12 @@ const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<d
 <h2 class="day-name">${date}<span>（${weekday}）</span></h2>
 <div class="courts">${lines.map(
   (
-    { courtId, off, cells },
+    { courtId, off, cells, frame },
     i,
   ) => html`<div class="court g${groupOf(i)}" data-court="${courtId}"><h3 class="court-name">${courts[i]}</h3>
 <ul class="line">${
     off ? html`<li class="off">定休日</li>` : cells.map((cell) => cellView(cell, `${date}（${weekday}） ${courts[i]}`))
-  }</ul></div>`,
+  }${frame ? html`<li class="frame ${frame}" aria-hidden="true"></li>` : ""}</ul></div>`,
 )}</div></div>`;
 
 /** スマホで、5 面めから先のコートへ切り替える */

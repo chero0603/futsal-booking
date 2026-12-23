@@ -11,6 +11,7 @@ import {
   codeText,
   isActive,
   isOpen,
+  longestCourt,
   MAX_AHEAD,
   newCode,
   pressedSlot,
@@ -240,6 +241,30 @@ test("お客さんが頼んだ時刻が空いていなければ、ほかの時�
   assert.equal(press(h(19), today), null, "開始の 1 時間前を過ぎた");
   assert.equal(span(press(h(19, 30), today)), "19:30-21:30");
   assert.equal(press(h(19), { now: at("2026-10-25", 0) }), null, "61 日先");
+});
+
+test("時刻だけで選ぶと、そこからいちばん長く借りられるコートになる。同じ長さなら、1 面のコートを先に、並び順で選ぶ", () => {
+  const joined = court("AB", { parts: ["A", "B"] });
+  const from = (start: number, over: Partial<BookingDay> = {}) =>
+    longestCourt(day({ courts: [joined, court("A"), court("B")], ...over }), start)?.id;
+  assert.equal(from(h(19)), "A");
+  assert.equal(from(h(19), { courts: [court("B"), joined, court("A")] }), "B");
+  assert.equal(from(h(19), { uses: [use("A", h(21), h(23))] }), "B", "A は 2 時間まで、B は 4 時間");
+  assert.equal(from(h(19), { uses: [use("A", h(19), h(20)), use("B", h(20), h(21))] }), "B", "A からは借りられない");
+  const short = court("A", { rates: [rate(h(10), h(20))] });
+  assert.equal(from(h(19), { courts: [short, joined] }), "AB", "つなげて貸すコートのほうが長い");
+  // 長さの上限（4 時間）より先まで空いていても、長くは借りられない
+  const late = court("B", { rates: [rate(h(10), h(24))] });
+  assert.equal(from(h(19), { courts: [court("A"), late] }), "A");
+  assert.equal(from(h(20), { courts: [court("A"), late] }), "B");
+  const none: [number, Partial<BookingDay>, string][] = [
+    [h(19), { uses: [use("A", h(19), h(20)), use("B", h(19), h(20))] }, "どれもふさがっている"],
+    [h(19, 15), {}, "刻みに無い時刻"],
+    [h(22, 30), {}, "いちばん短い時間が取れない"],
+    [h(15), { date: TODAY }, "締め切りを過ぎた"],
+    [h(19), { courts: [] }, "コートが無い"],
+  ];
+  for (const [start, over, why] of none) assert.equal(from(start, over), undefined, why);
 });
 
 const FEES: CancelFee[] = [

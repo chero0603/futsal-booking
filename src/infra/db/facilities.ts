@@ -4,6 +4,7 @@ import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { offered } from "../../domain/court-rate.ts";
 import { type BookingRules, STEPS } from "../../domain/facility.ts";
 import type { Point } from "../../domain/place.ts";
+import { busyOf } from "./court-uses.ts";
 import { courtsOf } from "./courts.ts";
 import { all, changed, fees, flag, json, nullableDate, one } from "./rows.ts";
 
@@ -38,13 +39,29 @@ const facilityColumns = place.extend({
 });
 const facilityRow = facilityColumns.transform(withPoint);
 
+/** お客さんに貸しているもの。隠したコートと料金の種類を除く */
+function lent<F extends { kinds: z.output<typeof kind>[] }>(facility: F, courts: Awaited<ReturnType<typeof courtsOf>>) {
+  const kinds = facility.kinds.filter((k) => !k.hidden);
+  const shown = courts.filter((court) => !court.hidden);
+  return { ...facility, kinds, courts: shown.map((court) => ({ ...court, rates: offered(court.rates, kinds) })) };
+}
+
 /** 案内（公開ページに出す）。city は、市区町村の番号。point は、施設の位置 */
 type Guide = Record<"slug" | "about" | "city" | "address" | "access" | "phone", string> & { point: Point | null };
 
 /** 施設をさがす画面に出すもの */
 const listed = place
-  .extend({ slug: z.string(), name: z.string(), city: z.string(), access: z.string() })
+  .extend({ tenantId: z.string(), slug: z.string(), name: z.string(), city: z.string(), access: z.string() })
   .transform(withPoint);
+/** 空きを数えるのに使う、施設の設定 */
+const rulesRow = facilityColumns.pick({
+  tenantId: true,
+  step: true,
+  minMinutes: true,
+  openDays: true,
+  closeHours: true,
+  kinds: true,
+});
 
 const readers = (db: D1Database) => ({
   /** 施設の設定と、すべてのコート（並び順） */
@@ -71,22 +88,46 @@ const readers = (db: D1Database) => ({
         .bind(slug),
       facilityRow,
     );
-    if (!facility) return null;
-    const kinds = facility.kinds.filter((k) => !k.hidden);
-    const courts = (await courtsOf(db, facility.tenantId)).filter((court) => !court.hidden);
-    return { ...facility, kinds, courts: courts.map((court) => ({ ...court, rates: offered(court.rates, kinds) })) };
+    return facility && lent(facility, await courtsOf(db, facility.tenantId));
   },
 
   /** 公開していて、停止中でない施設のすべて。市区町村の番号の順（同じなら、名前の順） */
   listPublic: () =>
     all(
       db.prepare(
-        `SELECT f."slug", t."name", f."city", f."access", f."lat", f."lng"
+        `SELECT f."tenantId", f."slug", t."name", f."city", f."access", f."lat", f."lng"
          FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
          WHERE f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL ORDER BY f."city", t."name", t."id"`,
       ),
       listed,
     ),
+
+  /**
+   * 空きを数えるのに使うもの（予約の受け方、貸しているコート、from から to までのふさがり）を、施設の ID から引けるように返す。
+   * 問い合わせの回数は、施設の数によらない
+   */
+  openings: async (tenantIds: string[], from: Date, to: Date) => {
+    const [facilities, courts, uses] = await Promise.all([
+      all(
+        db
+          .prepare(
+            `SELECT "tenantId", "step", "minMinutes", "openDays", "closeHours", "kinds" FROM "facility"
+             WHERE "tenantId" IN (SELECT "value" FROM json_each(?))`,
+          )
+          .bind(JSON.stringify(tenantIds)),
+        rulesRow,
+      ),
+      courtsOf(db, ...tenantIds),
+      busyOf(db, tenantIds, from, to),
+    ]);
+    const own = <T extends { tenantId: string }>(rows: T[], id: string) => rows.filter((row) => row.tenantId === id);
+    return new Map(
+      facilities.map((facility) => {
+        const { tenantId: id } = facility;
+        return [id, { ...lent(facility, own(courts, id)), uses: own(uses, id) }] as const;
+      }),
+    );
+  },
 });
 
 const writers = (db: D1Database) => ({

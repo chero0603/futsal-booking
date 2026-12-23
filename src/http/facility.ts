@@ -1,8 +1,11 @@
 // お客さんが見る施設の画面（features/facility・features/booking）で、いっしょに使うもの
+import { z } from "zod";
+import { DAY_END } from "../domain/court-rate.ts";
 import { dateOf } from "../domain/jst.ts";
 import { phoneOf } from "../domain/member.ts";
 import { weekOf } from "../domain/schedule.ts";
 import type { C } from "./context.ts";
+import { dayId } from "./schedule.ts";
 import { getSession } from "./session.ts";
 import { guestEmail } from "./signup.ts";
 
@@ -46,3 +49,24 @@ export function weekPath({ path }: Facility, date: string, query: Record<string,
   const today = dateOf(new Date());
   return `${path}?${new URLSearchParams({ from: weekOf(date < today ? today : date, today), ...query })}`;
 }
+/** スケジュール表で、date の日を開く URL */
+export const dayPath = (facility: Facility, date: string) => `${weekPath(facility, date)}#${dayId(date)}`;
+
+const minutes = z.coerce.number().int().min(0).max(DAY_END);
+/** 借りる枠（コート・日付・時刻・料金の種類）を表す、URL の値。時刻は、0 時からの分 */
+export const slotQuery = z.object({
+  court: z.string(),
+  date: z.iso.date(),
+  start: minutes,
+  end: minutes.catch(0),
+  kind: z.string().catch(""),
+});
+export type Slot = z.infer<typeof slotQuery>;
+const queryOf = (slot: Partial<Slot>) =>
+  new URLSearchParams(Object.entries(slot).map(([name, value]) => [name, String(value)]));
+
+/** スケジュール表を、枠を選んだところで開く URL。日付とはじまりだけなら、ほかは、開いたときに決まる */
+export const slotPath = ({ path }: Pick<Facility, "path">, slot: Pick<Slot, "date" | "start"> & Partial<Slot>) =>
+  `${path}?${queryOf(slot)}`;
+/** 選んだ枠を確かめて、確定する画面の URL */
+export const bookPath = ({ path }: Facility, slot: Slot) => `${path}/book?${queryOf(slot)}`;

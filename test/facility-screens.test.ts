@@ -406,7 +406,7 @@ test("案内とコートがそろうまで公開できず、公開すると、�
   assert.deepEqual(await missing(), []);
   const slot = new URLSearchParams({ court: idOf(app, "Aコート"), date: "2026-12-25", start: "1140" });
   const statuses = () =>
-    Promise.all(["", "/guide", `/slot?${slot}`].map(async (path) => (await guest.get(`/f/umi-futsal${path}`)).status));
+    Promise.all(["", "/guide", `?${slot}`].map(async (path) => (await guest.get(`/f/umi-futsal${path}`)).status));
   assert.deepEqual(await statuses(), [404, 404, 404], "公開する前は開けない");
   assert.equal(await publish(), `${TOP}?done=published`);
   assert.deepEqual(await statuses(), [200, 200, 200]);

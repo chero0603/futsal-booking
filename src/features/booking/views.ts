@@ -1,56 +1,8 @@
 // お客さんが、ネットでコートを予約する画面（HTML）。文と金額は routes.ts が決める
-import { html, raw } from "hono/html";
+import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
-
-/** 選択肢の組（はじまり・おわり・コート・料金の種類）。href が null なら選べない（note に、そのわけを書く） */
-export type Picks = {
-  id: string;
-  label: string;
-  options: { label: string; note?: string; href: string | null; current: boolean }[];
-};
-const pickList = ({ id, label, options }: Picks) => html`<h3 id="pick-${id}">${label}</h3>
-<ul class="picks" aria-labelledby="pick-${id}">${options.map((option) => {
-  const text = html`${option.label}${option.note ? html`<small>${option.note}</small>` : ""}`;
-  return html`<li>${
-    option.href
-      ? html`<a href="${option.href}"${option.current ? raw(' aria-current="true"') : ""}>${text}</a>`
-      : html`<span>${text}</span>`
-  }</li>`;
-})}</ul>`;
-
-/** スケジュール表の ○ から、枠を選ぶ。slot が null なら、もう空いていない */
-export const slotBody = (v: {
-  name: string;
-  /** 日付とコート */
-  title: string;
-  slot: {
-    picks: Picks[];
-    /** 選んだ種類の注意書き */
-    kindNote: string;
-    hours: string;
-    price: string;
-    /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
-    cancel: string | null;
-    next: string;
-  } | null;
-  back: string;
-}): Html => html`
-<h1>${v.name}</h1>
-<section><h2>${v.title}</h2>
-${
-  v.slot
-    ? html`${v.slot.picks.map(pickList)}
-${v.slot.kindNote ? html`<p class="hint">${v.slot.kindNote}</p>` : ""}
-<p class="total"><span>${v.slot.hours}</span> <span>${v.slot.price}</span></p>
-<a class="btn" href="${v.slot.next}">この内容で進む</a>
-<p class="hint">支払いは当日、施設で。いま予約して取り消${
-        v.slot.cancel ? `すと、キャンセル料が ${v.slot.cancel}かかります。` : "しても、キャンセル料はかかりません。"
-      }</p>`
-    : html`<p role="alert">この時間は、空いていません。表に戻って、ほかの時間を選んでください。</p>`
-}</section>
-<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>`;
 
 /** 予約の内容。place は施設とコート */
 type Booked = { day: string; hours: string; place: string; price: string; fees: string };

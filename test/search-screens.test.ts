@@ -1,16 +1,11 @@
-// お客さんが施設をさがす画面（src/features/search）。名前のさがし方と近い順の決まりは test/area.test.ts。決まりは docs/booking.md
+// お客さんが施設をさがす画面（src/features/search）。名前のさがし方と近い順の決まりは test/area.test.ts、日にちと空いている時刻は
+// test/open-times-screens.test.ts。決まりは docs/booking.md
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { addTenant, screen, signedIn } from "./flows.ts";
+import { screen, signedIn } from "./flows.ts";
+import { open } from "./search.ts";
 
-/** 公開している施設を足す。id は、施設のページのアドレスにも使う */
-function open(app: App, id: string, name: string, city: string, access = "") {
-  addTenant(app, id, name);
-  app.db
-    .prepare(`UPDATE "facility" SET "slug" = ?, "city" = ?, "access" = ?, "publishedAt" = 'x' WHERE "tenantId" = ?`)
-    .run(id, city, access, id);
-}
 /** 江東区・市川市・横浜市・八王子市・広島県府中市に、施設のあるアプリ */
 function opened(t: TestContext) {
   const app = startApp(t);

@@ -1,8 +1,9 @@
-// e2e の項目: 施設をさがす（はじめの画面、地域の画面と近い順、文字でさがす、最後に見た地域、現在地）。scripts/e2e.mjs が順に読む。
-// 接続元は東京都（harness.mjs）。市区町村の欄は 20-facility.mjs
+// e2e の項目: 施設をさがす（はじめの画面、地域の画面と近い順、文字でさがす、最後に見た地域、現在地、日にちと空いている時刻）。
+// scripts/e2e.mjs が順に読む。接続元は東京都（harness.mjs）。市区町村の欄は 20-facility.mjs
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { addFacility, openAs, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
 import { B, db, log, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
@@ -40,9 +41,14 @@ const browser = await chromium.launch();
 const problems = [];
 const openOn = async (size) => watch(await (await browser.newContext(size)).newPage(), problems);
 const page = await openOn(PHONE);
+/** DB のすべての行 */
+const kept = () =>
+  JSON.stringify(
+    q("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => q(`SELECT * FROM "${name}"`)),
+  );
+const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
 /** 地域のリンク（「東京都 3件」の形）。施設のある所だけ */
-const areas = async () =>
-  (await page.locator("ul.picks a:visible").allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
+const areas = () => textsOf(page.locator('ul.picks a[href^="/area/"]:not([href$="#when"]):visible'));
 const cards = () => page.locator("ul.cards strong").allInnerTexts();
 const crumb = () => textOf(page.getByRole("navigation", { name: "いまの場所" }));
 const find = async (text) => {
@@ -57,12 +63,10 @@ await step(
   "トップの画面に、文字の欄、接続元から推定した都道府県の施設、都道府県の一覧（施設の数つき）が並ぶ。推定は、どこにも残さない",
   async () => {
     const client = new Client(UA.windows);
-    const kept = () =>
-      q("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => q(`SELECT * FROM "${name}"`));
     const [before, logged] = [kept(), log.length];
     const res = await client.get("/");
     assert.deepEqual([res.status, res.headers.getSetCookie(), client.cookies.size], [200, [], 0]);
-    assert.deepEqual(kept(), before);
+    assert.equal(kept(), before);
     assert.doesNotMatch(log.slice(logged), /東京|regionCode|"13"/);
     await page.goto(B);
     assert.ok(await page.getByLabel("市区町村・駅・施設の名前").isVisible());
@@ -111,7 +115,7 @@ await step("市区町村の画面に、その施設と、50km までの施設が
   assert.equal(await crumb(), "全国 › 沖縄県 › 石垣市");
   assert.equal(await page.locator("h1").innerText(), "石垣市の施設 0件");
   assert.ok(await page.getByRole("heading", { name: "いちばん近い施設" }).isVisible());
-  assert.match(await textOf(page.locator("ul.cards")), /^びんごコート 約 1434km 広島県府中市$/);
+  assert.match(await textOf(page.locator("ul.cards")), /^びんごコート 約 1434km 広島県府中市 /);
 });
 
 await step("名前か読みを入れると、その地域へ移る。同じ名前が 2 つ以上あれば、都道府県つきの候補から選ぶ", async () => {
@@ -218,7 +222,7 @@ await step(
       "けやきコート",
       "みなとみらいコート",
     ]);
-    assert.match(await textOf(near.locator("ul.cards li").first()), /^りんかいコート 約 1\.6km /);
+    assert.match(await textOf(near.locator("ul.cards > li").first()), /^りんかいコート 約 1\.6km /);
 
     const cookie = (await context.cookies()).find(({ name }) => name === "here");
     const minutes = (cookie.expires - Date.now() / 1000) / 60;
@@ -227,9 +231,7 @@ await step(
     const places = /(?<!\d:)35\.66|139\.81/;
     assert.doesNotMatch(decodeURIComponent(cookie.value), places);
     assert.doesNotMatch(log.slice(mark), places, "サーバーの記録");
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
-    for (const { name } of tables)
-      assert.doesNotMatch(JSON.stringify(db.prepare(`SELECT * FROM "${name}"`).all()), places, name);
+    assert.doesNotMatch(kept(), places, "DB");
     await near.getByRole("link", { name: "りんかいコート" }).click();
     await near.waitForURL(`${B}/f/search-koto`);
     await context.close();
@@ -323,9 +325,108 @@ await step("代表者と管理者は、「いまいる場所を使う」か緯�
   await page.context().setGeolocation({ latitude: 35.7001, longitude: 139.9001 });
   await press(page, "現在地からさがす");
   await page.waitForURL((url) => url.pathname === "/near");
-  assert.match(await textOf(page.locator("ul.cards li").first()), /^りんかいコート 約 1km 以内/);
+  assert.match(await textOf(page.locator("ul.cards > li").first()), /^りんかいコート 約 1km 以内/);
   for (const staff of [owner, manager]) await staff.context().close();
 });
+
+// 空きを見る日は、あさって。りんかいは、A が 19 時から、B が 20 時から先までふさがっている。おほりばたは、17 時からふさがっている
+const day = addDays(dateOf(new Date()), 2);
+openCourts("search-koto", ["A", "B"]);
+openCourts("search-chiyoda", ["A"]);
+for (const [facility, court, start] of [
+  ["search-koto", "A", 19],
+  ["search-koto", "B", 20],
+  ["search-chiyoda", "A", 17],
+])
+  db.prepare(
+    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, ?, ?, ?, ?, '')`,
+  ).run(
+    `${facility}-${court}`,
+    facility,
+    `${facility}-${court}`,
+    ...[start, 23].map((hour) => timeOf(day, hour * 60).toISOString()),
+  );
+/** 日にちの札の文（例: 25 金、1/1 金・祝） */
+const [, month, date, weekday] = /^(\d+)月(\d+)日（(.*)）$/.exec(fullDate(day));
+const DAY = `${date === "1" ? `${month}/1` : date} ${weekday}`;
+const NIGHT = "夜 17時から";
+const picker = (guest) => guest.getByRole("navigation", { name: "日にちと時間帯" });
+const chosen = (guest) => textsOf(picker(guest).locator("[aria-current]"));
+/** 札の文の、行き方の後（空いている時刻か、空きが無いという知らせ） */
+const openTimes = async (guest, name) => {
+  const text = await textOf(guest.locator("ul.cards > li", { hasText: name }));
+  return text.replace(/^.*(?:歩いて6分|千代田区) /, "");
+};
+
+await step(
+  "さがす・地域・現在地の画面で、日にち（14 日分）と時間帯を選べる。施設ごとに、その日に始められる時刻が並び、空きの無い施設も残る",
+  async () => {
+    const { context, page: guest } = await openAt({ geolocation: SPOT, permissions: ["geolocation"] });
+    await guest.goto(`${B}/area/13108`);
+    await guest.goto(B);
+    await press(guest, "現在地からさがす");
+    await guest.waitForURL((url) => url.pathname === "/near");
+    for (const path of ["/", "/area/13", "/area/13108", "/near"]) {
+      await guest.goto(B + path);
+      const days = await textsOf(picker(guest).getByRole("list", { name: "日にち" }).getByRole("link"));
+      assert.deepEqual([days.length, days[2]], [14, DAY], path);
+      assert.deepEqual(await chosen(guest), [days[0], "いつでも"]);
+      assert.match(days[0], / 今日$/);
+      await picker(guest).getByRole("link", { name: DAY, exact: true }).tap();
+      await guest.waitForURL(`${B}${path}?date=${day}#when`);
+      const DAYTIME = "10:00 11:00 12:00 13:00 14:00 15:00 16:00";
+      assert.equal(await openTimes(guest, "りんかいコート"), `${DAYTIME} 17:00 18:00 19:00`, path);
+      assert.equal(await openTimes(guest, "おほりばたコート"), DAYTIME);
+      await fits(guest);
+      await picker(guest).getByRole("link", { name: NIGHT, exact: true }).tap();
+      await guest.waitForURL(`${B}${path}?date=${day}&time=night#when`);
+      assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
+      assert.equal(await openTimes(guest, "りんかいコート"), "17:00 18:00 19:00");
+      assert.equal(await openTimes(guest, "おほりばたコート"), `${fullDate(day)}の夜は、空きがありません。`);
+    }
+    await context.close();
+  },
+);
+
+await step(
+  "時刻を押すと、施設の表が、その日とその時刻を選んだところで開き、いちばん長く借りられるコートが選ばれる。戻っても、日にちと時間帯は残る",
+  async () => {
+    for (const size of [PHONE, WIDE]) {
+      const guest = await openOn(size);
+      const url = `${B}/area/13108?date=${day}&time=night`;
+      await guest.goto(url);
+      const card = guest.locator("ul.cards > li", { hasText: "りんかいコート" });
+      const cell = (hour) =>
+        guest.getByRole("link", { name: `${fullDate(day)} Bコート ${hour}時から、空き`, exact: true });
+      await card.getByRole("link", { name: "17:00", exact: true }).click();
+      // A は 2 時間、B は 3 時間借りられる
+      await guest.getByRole("heading", { name: `${fullDate(day)} Bコート`, exact: true }).waitFor();
+      assert.equal(await textOf(guest.locator(".total")), "17:00〜19:00 16,000円");
+      // 選んだ時間が、表の同じ所に、枠で出る。スマホでも、その日が見えている
+      const [frame, ...cells] = await Promise.all(
+        [guest.locator(".frame"), cell(17), cell(18)].map((locator) => locator.boundingBox()),
+      );
+      const edges = ({ x, y, width, height }) => [x, y, x + width, y + height];
+      const [from, to] = cells.map(edges);
+      for (const [i, edge] of edges(frame).entries())
+        assert.ok(Math.abs(edge - (i < 2 ? from : to)[i]) <= 2, JSON.stringify({ frame, cells }));
+      assert.ok(frame.x >= 0 && frame.x + frame.width <= size.viewport.width);
+      // 枠の下の ○ も押せる
+      await cell(18).click();
+      await guest.getByText("18:00〜20:00").waitFor();
+      await guest.goBack();
+      await guest.goBack();
+      await guest.waitForURL(url);
+      assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
+      await card.getByRole("link", { name: "りんかいコート" }).click();
+      await guest.waitForURL(`${B}/f/search-koto?from=${day}`);
+      assert.equal(await guest.locator(".day").first().getAttribute("id"), `d-${day}`);
+      await guest.goBack();
+      assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
+      await guest.context().close();
+    }
+  },
+);
 
 await step("PC の幅では、施設が横に並ぶ。ブラウザのエラーは出ない", async () => {
   const pc = await openOn(WIDE);
@@ -333,7 +434,7 @@ await step("PC の幅では、施設が横に並ぶ。ブラウザのエラー�
   const tops = await pc
     .locator("ul.cards")
     .last()
-    .locator("li")
+    .locator("> li")
     .evaluateAll((list) => list.map((li) => li.getBoundingClientRect().top));
   assert.equal(new Set(tops.slice(0, 3)).size, 1, "1 行に 3 件");
   assert.deepEqual(problems, []);

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { addFacility, fullDate, openCourts, PHONE, textOf, watch, weekdayOf, WIDE } from "./facility.mjs";
+import { addFacility, fits, fullDate, openCourts, PHONE, textOf, watch, weekdayOf, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -87,14 +87,6 @@ async function swipe(page, from, to) {
   }
   await touch("touchEnd", []);
 }
-/** 画面の横にはみ出していないこと */
-const fits = async (page) => {
-  const { content, width } = await page.evaluate(() => ({
-    content: document.documentElement.scrollWidth,
-    width: innerWidth,
-  }));
-  assert.ok(content <= width, `幅 ${width} で ${content} まではみ出す`);
-};
 /** 画面を下へ送っても、locator がほかの物に隠れずに見えていること */
 async function staysOnTop(page, locator) {
   await page.evaluate(() => scrollTo(0, 500));
@@ -179,7 +171,7 @@ await step("JavaScript を切っても、表を見て、日を移り、枠を選
   await page.getByRole("link", { name: "20:00 1時間" }).tap();
   await page.getByText("19:00〜20:00").waitFor();
   assert.equal(await textOf(page.locator(".total")), "19:00〜20:00 8,000円");
-  await page.getByRole("link", { name: "スケジュールに戻る" }).tap();
+  await page.getByRole("link", { name: "選ぶのをやめる" }).tap();
   await waitForDay(page, busy);
 });
 

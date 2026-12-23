@@ -1,4 +1,5 @@
 // キャンセル料の段の規則（docs/booking.md「キャンセル料」）
+import { yen } from "./court-rate.ts";
 import { addDays, dateOf, timeOf } from "./jst.ts";
 
 /** 1 つの段。before 日前の 0 時から（0 は当日）か、開始の before 時間前から、料金の percent % がかかる */
@@ -52,6 +53,9 @@ export function feeAt(
   const percent = percentAt(fees, startAt, now);
   return { percent, fee: cancelFee(price, percent) };
 }
+
+/** キャンセル料の文（例: 8,000円（50%））。かからなければ null */
+export const chargeText = ({ fee, percent }: ReturnType<typeof feeAt>) => (fee ? `${yen(fee)}（${percent}%）` : null);
 
 /** 段の始まり（画面の文） */
 function startOf({ unit, before }: CancelFee) {

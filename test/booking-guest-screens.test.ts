@@ -53,7 +53,7 @@ test("会員でない人は、メールのコードを確かめるだけで、�
   // 本人の表には「あなたの予約」と出る。次の予約には、名前と電話番号が入る
   assert.deepEqual(await taken(tab), ["19時から21時まで、 あなたの予約"]);
   assert.deepEqual(await taken(app.browser()), ["19時から21時まで、 予約済み"]);
-  const again = screen(await tab.get(at("book", { start: "600", end: "660" }))).values;
+  const again = screen(await tab.get(at("/book", { start: "600", end: "660" }))).values;
   assert.deepEqual([again["name"], again["phone"]], ["山田 太郎", "09011112222"]);
   assert.equal((await tab.get(BOOK)).location, path, "二重に送っても、入った予約が出る");
 });
@@ -63,7 +63,7 @@ test("確かめてから 1 時間で切れる。切れた後は、もう一度�
   const tab = app.browser();
   await identify(app, tab);
   const path = await book(tab);
-  const NOON = at("book", { start: "720", end: "780" });
+  const NOON = at("/book", { start: "720", end: "780" });
   const mine = ["19時から21時まで、 あなたの予約"];
   t.mock.timers.setTime(NOW.getTime() + 60 * MINUTE - 1);
   assert.deepEqual([(await tab.get(NOON)).status, (await tab.get(path)).status, await taken(tab)], [200, 200, mine]);
@@ -96,7 +96,7 @@ test("予約を見られるのは、同じアドレスを確かめた人だけ�
   addMember(app);
   await signIn(app, same);
   assert.equal((await same.get(path)).status, 404);
-  assert.equal(screen(await same.get(at("book", { start: "600", end: "660" }))).values["phone"], "09011112222");
+  assert.equal(screen(await same.get(at("/book", { start: "600", end: "660" }))).values["phone"], "09011112222");
   assert.deepEqual(await taken(same), ["19時から21時まで、 予約済み"]);
 
   // Google のアドレスは、当サービスのコードで確かめるまで下書き
@@ -165,7 +165,7 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
   const app = umi(t, Date.now());
   const tab = app.browser();
   const date = addDays(dateOf(new Date()), 2);
-  const [evening, morning] = [at("book", { date }), at("book", { date, start: "600", end: "660" })];
+  const [evening, morning] = [at("/book", { date }), at("/book", { date, start: "600", end: "660" })];
   /** 画面で見せた金額のまま、確定する */
   const confirm = async (slot: string) => {
     const terms = /name="terms" value="([^"]*)"/.exec((await tab.get(slot)).text)?.[1] ?? "";

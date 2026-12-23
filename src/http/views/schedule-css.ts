@@ -14,6 +14,7 @@ const GROUPS = each(8, (i) => {
 
 export const SCHEDULE_CSS = `
 .unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.slot{max-width:var(--read)}
 .week{display:flex;align-items:center;gap:var(--s3);margin:var(--s4) 0 var(--s2)}
 .board{margin-bottom:var(--s3);background:var(--paper);font-size:var(--t1);line-height:1.3}
 .line{display:grid;margin:0;padding:0;list-style:none}
@@ -25,6 +26,7 @@ export const SCHEDULE_CSS = `
 .taken{background:var(--fill)}
 .mine{background:var(--ink);color:var(--paper);font-weight:700}
 .shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
+.line .frame{z-index:1;padding:0;border:4px solid var(--ink);pointer-events:none}
 .line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
 .hours i{font-style:normal;color:var(--sub)}
 ${POSITIONS}
