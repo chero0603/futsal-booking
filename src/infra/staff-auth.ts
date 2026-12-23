@@ -2,7 +2,7 @@
 // ログインはメールのコードかパスキー。施設・所属・招待は organization プラグインの標準の機能を使い、
 // 施設を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
 import { connect } from "cloudflare:sockets";
-import { betterAuth } from "better-auth";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { organization } from "better-auth/plugins/organization";
@@ -28,6 +28,18 @@ const passkeyNotice = (config: AppConfig, queueMail: (mail: Mail) => Promise<voi
     const device = deviceLabel(ctx.headers?.get("user-agent"));
     await queueMail(staffPasskeyMail(config, current.user.email, formatJst(new Date()), device));
   });
+
+/** 同じ端末でログインし直したら（本人の確認も）、前のログインを消す。Cookie を置き換えるだけだと、使えるまま残る */
+const replaceSession = {
+  session: {
+    create: {
+      after: async (_, ctx) => {
+        const current = ctx && (await getSessionFromCtx(ctx));
+        if (current) await ctx.context.internalAdapter.deleteSession(current.session.token);
+      },
+    },
+  },
+} satisfies BetterAuthOptions["databaseHooks"];
 
 export function createStaffAuth(
   { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
@@ -64,6 +76,7 @@ export function createStaffAuth(
       backgroundTasks: { handler: (p: Promise<unknown>) => executionCtx.waitUntil(p) },
     },
     hooks: { after: passkeyNotice({ ...config, appName }, queueMail) },
+    databaseHooks: replaceSession,
     plugins: [
       emailOTP({
         otpLength: 6,

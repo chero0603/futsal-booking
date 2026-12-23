@@ -1073,10 +1073,10 @@
   },
   {
     "file": "src/domain/holiday.ts",
-    "code": "years.set(year, known);",
+    "code": "if (latest?.year !== year) latest = { year, dates: holidaysOf(year) };",
     "nth": "1/1",
-    "at": 1,
-    "change": "years.set(year, known); → ;",
-    "reason": "計算を年ごとに 1 回で済ませるための覚え書き。覚えなくても、毎回計算し直すだけで、答えは同じ"
+    "at": 5,
+    "change": "latest?.year !== year → true",
+    "reason": "同じ年の計算をくり返さないための覚え書き。覚えなくても、毎回計算し直すだけで、答えは同じ"
   }
 ]

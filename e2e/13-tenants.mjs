@@ -111,7 +111,7 @@ await step("招待された人は、メールのコードでログインして�
   await page.click("text=パスキーを登録する");
   await page.waitForURL(`${B}/staff?done=passkey`);
   const notice = await waitMail((m) => m.to === OWNER && /パスキーを登録しました/.test(m.subject), beforePasskey);
-  assert.match(notice.body, /心当たりがない場合は、すぐに施設の代表者に連絡/);
+  assert.match(notice.body, /心当たりがない場合は、施設の画面にログインし、「ほかの端末をログアウト」を押してください/);
   assert.doesNotMatch(notice.body, /https?:\/\//, "メールにリンクは入れない");
   await page.click("text=ログアウト");
   await page.waitForURL(`${B}/staff/login`);

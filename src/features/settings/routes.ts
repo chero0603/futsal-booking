@@ -172,7 +172,8 @@ settings.post(
     if (!court) return c.notFound();
     const operation = c.req.param("operation");
     if (operation === "hide" || operation === "show") {
-      await courts.hide(o.tenant.id, court.id, operation === "hide");
+      const done = await courts.hide(o.tenant.id, court.id, operation === "hide");
+      if (!done) return finish(c, o, "/courts", "last");
       return finish(c, o, "/courts", operation === "hide" ? "hidden" : "shown");
     }
     const ids = o.facility.courts.map((other) => other.id);

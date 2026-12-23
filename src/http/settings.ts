@@ -21,6 +21,7 @@ const DONE_NOTICES = new Map(
     published: "公開しました。下のアドレスで、お客さんが見られます。",
     unpublished: "公開をやめました。",
     failed: "操作できませんでした。今の状態を確かめて、もう一度お試しください。",
+    last: "公開しているあいだは、最後のコートを隠せません。先に、公開をやめてください。",
   }),
 );
 
@@ -56,7 +57,7 @@ export const settingsPage = (c: C, o: OpenedSettings, tab: TabPath, content: Htm
     base: o.base,
     tab,
     notice: errors.length ? null : (DONE_NOTICES.get(done) ?? null),
-    failed: done === "failed",
+    failed: done === "failed" || done === "last",
     publicUrl: facility.publishedAt ? `${c.env.config.baseUrl}/f/${facility.slug}` : null,
     missing,
     content,

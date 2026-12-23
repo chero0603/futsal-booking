@@ -156,6 +156,40 @@ test("「ほかの端末をログアウト」を押すと、押した端末だ�
   assert.equal((await phone.post("/staff/sessions/revoke-others")).location, "/staff/login?next=/staff");
 });
 
+test("ログインから 10 分を過ぎた端末（辞めた人が、ログインしたまま持っているものなど）からは、ほかの端末をログアウトできない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app, tab } = await signedInStaff(t);
+  app.db.exec('DELETE FROM "throttle"');
+  const shop = await staffTab(app, OWNER);
+  const key = authenticator(app.bindings.config.baseUrl);
+  assert.equal(await registerPasskey(shop, key), 200);
+  t.mock.timers.setTime(T0 + 11 * MINUTE);
+  assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/login?next=/staff");
+  assert.equal((await shop.get(TENANT)).status, 200);
+  // 残った人が確かめ直して押せば、その端末が切れる
+  assert.equal(await passkeySignIn(shop, key), 200);
+  assert.equal((await shop.post("/staff/sessions/revoke-others")).location, "/staff?done=revoked");
+  assert.equal((await tab.get(TENANT)).location, LOGIN);
+});
+
+test("同じ端末でログインし直すと（コードでも、パスキーでも）、前のログインは使えなくなる", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const key = authenticator(app.bindings.config.baseUrl);
+  assert.equal(await registerPasskey(tab, key), 200);
+  const tokens = () => rows(app, "staffSession", "token").flat();
+  const [first] = tokens();
+  assert.equal(await passkeySignIn(tab, key), 200);
+  const [second, ...others] = tokens();
+  assert.deepEqual([second === first, others], [false, []]);
+  app.db.exec('DELETE FROM "throttle"');
+  await tab.post("/staff/login", { email: OWNER });
+  await app.settle();
+  await tab.post("/staff/login/verify", { otp: lastCode(app) });
+  const [third, ...rest] = tokens();
+  assert.deepEqual([third === second, rest], [false, []]);
+  assert.equal((await tab.get(TENANT)).status, 200);
+});
+
 test("パスキーを登録すると、日時と端末を書いた知らせが、そのアカウントのメールアドレスに届く。登録できなければ届かない", async (t) => {
   const { app, tab } = await signedInStaff(t);
   tab.headers.set("user-agent", IPHONE);

@@ -43,12 +43,12 @@ function holidaysOf(year: number): Set<string> {
   return all;
 }
 
-const years = new Map<number, Set<string>>();
+/** いちばん後に計算した年。日付は URL からも来るので、年ごとに残さない（どの年でも送れるので、いくらでも増える） */
+let latest: { year: number; dates: Set<string> } | undefined;
 
 /** 祝日（振替休日・国民の休日を含む）か */
 export function isHoliday(date: string): boolean {
   const year = Number(date.slice(0, 4));
-  const known = years.get(year) ?? holidaysOf(year);
-  years.set(year, known);
-  return known.has(date);
+  if (latest?.year !== year) latest = { year, dates: holidaysOf(year) };
+  return latest.dates.has(date);
 }

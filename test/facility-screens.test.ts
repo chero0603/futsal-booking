@@ -372,6 +372,25 @@ test("案内とコートがそろうまで公開できず、公開すると、�
   assert.deepEqual(await statuses(), [404, 404, 404], "公開をやめると開けない");
 });
 
+test("公開しているあいだは、出している最後のコートを隠せない。公開をやめれば隠せる", async (t) => {
+  const { app, tab } = await prepared(t);
+  const operate = async (name: string, operation: string) =>
+    (await tab.post(`${TOP}/courts/${idOf(app, name)}/${operation}`)).location;
+  const hidden = () => courtsOf(app).map((court) => court["hidden"]);
+  await tab.post(`${TOP}/publish`);
+  assert.equal(await operate("Aコート", "hide"), `${TOP}/courts?done=hidden`);
+  const refused = await operate("Bコート", "hide");
+  assert.deepEqual(screen(await tab.get(refused ?? "")).notices, [
+    "error: 公開しているあいだは、最後のコートを隠せません。先に、公開をやめてください。",
+  ]);
+  assert.deepEqual(hidden(), [1, 0]);
+  await tab.post(`${TOP}/unpublish`);
+  assert.equal(await operate("Bコート", "hide"), `${TOP}/courts?done=hidden`);
+  assert.deepEqual(hidden(), [1, 1]);
+  assert.equal(await operate("Bコート", "show"), `${TOP}/courts?done=shown`);
+  assert.deepEqual(hidden(), [1, 0]);
+});
+
 test("操作のあとに、結果の知らせが出る。公開していれば、そのアドレスも出る", async (t) => {
   const { app, tab } = await signedInStaff(t);
   /** 操作を送って移った先の、いま見ているタブと知らせ */

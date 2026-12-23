@@ -62,12 +62,16 @@ export const courtStore = (db: D1Database) => ({
         .bind(court.name, court.note, id, tenantId),
     ),
 
-  /** コートを隠す（hidden = true）か、また出す */
+  /** コートを隠す（hidden = true）か、また出す。公開しているあいだは、出している最後のコートを隠せない（何もせず false） */
   hide: (tenantId: string, id: string, hidden: boolean) =>
     changed(
       db
-        .prepare(`UPDATE "court" SET "hidden" = ? WHERE "id" = ? AND "tenantId" = ?`)
-        .bind(Number(hidden), id, tenantId),
+        .prepare(
+          `UPDATE "court" SET "hidden" = ?3 WHERE "tenantId" = ?1 AND "id" = ?2 AND (?3 = 0
+             OR EXISTS (SELECT 1 FROM "court" WHERE "tenantId" = ?1 AND "id" <> ?2 AND "hidden" = 0)
+             OR EXISTS (SELECT 1 FROM "facility" WHERE "tenantId" = ?1 AND "publishedAt" IS NULL))`,
+        )
+        .bind(tenantId, id, Number(hidden)),
     ),
 
   /** コートを ids の順に並べ直す */
