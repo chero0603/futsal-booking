@@ -205,7 +205,7 @@ test("送り先から返事が来ず、届いたか分からないお知らせ�
     o.at(hour, minute);
     await o.cron();
   }
-  assert.deepEqual([tried, o.sent.length], [2, 1]);
+  assert.deepEqual([tried, o.sent.length, o.queued()], [2, 1, 0]);
 });
 
 test("1 通が送れなくても、続けて、ほかの人の分を送る", async (t) => {
@@ -433,15 +433,27 @@ test("知らせた後に別の日へ動かした予約は、新しい日の前�
   assert.deepEqual(o.times(), [FRIDAY_NIGHT, "2026年12月26日（土） 10:00〜12:00"]);
 });
 
+/** 1 週間前に入れた、金曜の 10 時からの予約を count 件、じかに置く。over の列だけを変える */
+function put({ db, rows }: ReturnType<typeof opened>, count: number, over: Record<string, string | null> = {}) {
+  const row: Record<string, string | null> = {
+    customerId: String(rows("customer", "id")[0]?.[0]),
+    startAt: timeOf(FRIDAY, h(10)).toISOString(),
+    endAt: timeOf(FRIDAY, h(11)).toISOString(),
+    createdAt: "2026-12-18T03:00:00.000Z",
+    ...over,
+  };
+  const add = db.prepare(
+    `INSERT INTO "booking" ("id", "code", ${Object.keys(row).join(", ")}, "tenantId", "courtId", "kind", "price", "fees", "teamName", "showName")
+     VALUES (?, ?, ${Object.keys(row)
+       .map(() => "?")
+       .join(", ")}, 't1', 'A', 'general', 0, '[]', '', 0)`,
+  );
+  for (let i = 1; i <= count; i++) add.run(`b${i}`, String(i).padStart(8, "0"), ...Object.values(row));
+}
+
 test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の処理で D1 を呼ぶのは、無料のプランの上限（50 回）より少ない", async (t) => {
   const o = await booked(t);
-  const customer = String(o.rows("customer", "id")[0]?.[0]);
-  const add = o.db.prepare(
-    `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName", "code", "createdAt")
-     VALUES (?, 't1', 'A', ?, ?, ?, 'general', 0, '[]', '', 0, ?, '2026-12-18T03:00:00.000Z')`,
-  );
-  const [start, end] = [timeOf(FRIDAY, h(10)).toISOString(), timeOf(FRIDAY, h(11)).toISOString()];
-  for (let i = 1; i < 700; i++) add.run(`b${i}`, customer, start, end, String(i).padStart(8, "0"));
+  put(o, 699);
   const calls: number[] = [];
   let count = 0;
   o.hook.before = () => {
@@ -459,6 +471,25 @@ test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の
   assert.equal(Math.max(...calls), 42, "読む 1 回と、入れる 1 回（まとめて流す）と、1 通につき 2 回");
 });
 
+test("1 回に読むのは、知らせる予約だけ。知らせない予約が先にいくつ並んでいても、その回で知らせる", async (t) => {
+  for (const over of [
+    { status: "canceled", cancelFee: "0" },
+    { createdAt: "2026-12-24T09:00:00.000Z" },
+    { remindedAt: "2026-12-24T09:00:00.000Z" },
+    { customerId: "no-email" },
+  ]) {
+    const o = await booked(t);
+    o.db.exec(
+      `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('no-email', 't1', '電話の人', '', '')`,
+    );
+    put(o, EVERY_FIVE_MINUTES.limit, over);
+    o.at(18, 5);
+    await o.cron();
+    assert.deepEqual(o.times(), [FRIDAY_NIGHT], JSON.stringify(over));
+    t.mock.timers.reset();
+  }
+});
+
 test("お知らせを読む文は、これまでの予約と申し込みをすべて読まずに、施設ごとに日時の索引で引く", async (t) => {
   const o = opened(t);
   const read: string[] = [];
@@ -468,7 +499,7 @@ test("お知らせを読む文は、これまでの予約と申し込みをす�
   o.at(18);
   await o.enqueue();
   assert.equal(read.length, 1);
-  const plan = o.db.prepare(`EXPLAIN QUERY PLAN ${read[0]}`).all("", "");
+  const plan = o.db.prepare(`EXPLAIN QUERY PLAN ${read[0]}`).all("", "", "", 0);
   const steps = plan.map(({ detail }) => String(detail));
   assert.deepEqual(
     new Set(steps.filter((step) => step.startsWith("SCAN"))),

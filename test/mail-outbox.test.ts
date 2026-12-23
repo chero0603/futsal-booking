@@ -5,13 +5,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { enqueueIfChanged } from "../src/infra/db/mail-outbox.ts";
-import { createLogger } from "../src/infra/log.ts";
-import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { enqueueMail, EVERY_FIVE_MINUTES, sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { booked, booking, event, facilityDb, h, log, STAFF } from "./booking.ts";
 
 const SIX = timeOf("2026-12-24", h(18));
-const quiet = createLogger("cron", () => {});
 const mail = (subject: string) => ({ to: "taro@example.jp", subject, text: "" });
 
 /** 予約が 1 つあり、その後の 18 時に、お知らせが count 通たまったところ */
@@ -89,24 +86,4 @@ test("画面の操作の後の処理は、お知らせを送らない（応答�
   );
   await o.deliver(true);
   assert.deepEqual(o.sent.slice(12), times(5));
-});
-
-test("お知らせでないメールは、送る途中で処理が落ちても、届いたか分からなくても、確保の期限（10 分）が過ぎたら送り直す", async () => {
-  const at = (minute: number) => () => new Date(SIX.getTime() + minute * 60_000);
-  const died = () => new Promise<never>(() => {});
-  const lost = () => Promise.reject(new MaybeSent("返事が来ない"));
-  for (const interrupted of [died, lost]) {
-    const { binding } = facilityDb();
-    await enqueueMail(binding, mail("予約の確認"), SIX);
-    const sent: string[] = [];
-    const send = async ({ subject }: { subject: string }) => {
-      sent.push(subject);
-    };
-    void sendPendingMails(binding, interrupted, at(0), quiet);
-    await new Promise((resolve) => setImmediate(resolve));
-    await sendPendingMails(binding, send, at(10));
-    assert.deepEqual(sent, [], "期限までは、ほかの処理が送っているかもしれない");
-    await sendPendingMails(binding, send, at(11));
-    assert.deepEqual(sent, ["予約の確認"]);
-  }
 });

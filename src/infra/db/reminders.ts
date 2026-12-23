@@ -5,6 +5,7 @@ import { z } from "zod";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
 import { enteredText, EVENT_TYPE_IDS } from "../../domain/event.ts";
 import type { Mail } from "../../domain/mail.ts";
+import type { ReminderDay } from "../../domain/reminder.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, date, fees, nullableDate } from "./rows.ts";
 
@@ -38,15 +39,17 @@ type Target = z.infer<typeof targetRow>;
 
 const COLUMNS = ["id", "price", "fees", "code", "status", "createdAt", "remindedAt"];
 /**
- * すべての施設の、?1 から ?2 までに始まる予約か申し込み v を、列をそろえて読む文。timed は、日時の入った表。施設ごとに日時の索引で
- * 引くよう、CROSS JOIN で読む順を決める（決めないと、これまでの分をすべて読む）
+ * すべての施設の、?1 から ?2 までに始まり、?3 からは知らせていない予約か申し込み v を、列をそろえて読む文（送る相手の決まりは
+ * src/domain/reminder.ts の needsReminder）。timed は、日時の入った表。施設ごとに日時の索引で引くよう、CROSS JOIN で読む順を
+ * 決める（決めないと、これまでの分をすべて読む）
  */
 const startingIn = (timed: "v" | "e", columns: string, from: string) =>
   `SELECT ${COLUMNS.map((column) => `v."${column}" AS "${column}"`).join(", ")}, ${timed}."startAt", ${timed}."endAt", ${timed}."version",
      ${columns}, p."email", t."name" AS "facility", f."phone", f."access"
    FROM "tenant" t CROSS JOIN ${from} JOIN "facility" f ON f."tenantId" = t."id"
    JOIN "customer" p ON p."tenantId" = t."id" AND p."id" = v."customerId"
-   WHERE ${timed}."startAt" >= ?1 AND ${timed}."startAt" < ?2`;
+   WHERE ${timed}."startAt" >= ?1 AND ${timed}."startAt" < ?2 AND v."status" <> 'canceled' AND p."email" IS NOT NULL
+     AND coalesce(v."remindedAt", v."createdAt") < ?3`;
 const SELECT = `${startingIn(
   "v",
   `c."name", NULL AS "type", NULL AS "people"`,
@@ -55,7 +58,7 @@ const SELECT = `${startingIn(
   "e",
   `e."name", e."type", v."people"`,
   `"event" e ON e."tenantId" = t."id" CROSS JOIN "eventEntry" v ON v."tenantId" = e."tenantId" AND v."eventId" = e."id"`,
-)} ORDER BY "startAt", "id"`;
+)} ORDER BY "startAt", "id" LIMIT ?4`;
 
 /** 予約か申し込みに、知らせた印を付ける文の、表と、いまの版 */
 const markOf = ({ what }: Target) =>
@@ -64,8 +67,9 @@ const markOf = ({ what }: Target) =>
     : { table: "booking", version: `"version"` };
 
 export const reminderStore = (db: D1Database) => ({
-  /** from から to までに始まる、すべての施設の予約と申し込み（取り消したものも）。始まる順 */
-  targets: (from: Date, to: Date) => all(db.prepare(SELECT).bind(from.toISOString(), to.toISOString()), targetRow),
+  /** すべての施設の、day にまだ知らせていない予約と申し込みを、始まる順に limit 件まで */
+  targets: ({ from, to, since }: ReminderDay, limit: number) =>
+    all(db.prepare(SELECT).bind(from.toISOString(), to.toISOString(), since.toISOString(), limit), targetRow),
 
   /**
    * お知らせを送信待ちに入れ、同じトランザクションで、知らせた印（now）を付ける。読んだ後に、ほかの処理が先に知らせたか、予約か

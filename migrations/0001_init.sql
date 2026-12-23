@@ -140,7 +140,8 @@ create table "mailOutbox" (
   "to" text not null,
   "subject" text not null,
   "text" text not null,
-  "attempts" integer not null,
+  "attempts" integer not null, -- 送ろうとした回数
+  "unsure" integer not null default 0, -- そのうち、届いたか分からない回数（送っている間も数え、届かなかったと分かれば戻す）
   "state" text not null,
   "nextAttemptAt" date not null,
   "lockedUntil" date,

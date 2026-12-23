@@ -7,7 +7,7 @@ import { addDays, dateOf, timeOf } from "./jst.ts";
 const SEND_FROM = 18 * 60;
 
 /** 知らせる日。from と to は、その日の始まりと終わり。since は、前の日の 18 時 */
-type ReminderDay = { since: Date; from: Date; to: Date };
+export type ReminderDay = { since: Date; from: Date; to: Date };
 /** 日付 eve の次の日 */
 const dayAfter = (eve: string): ReminderDay => {
   const date = addDays(eve, 1);

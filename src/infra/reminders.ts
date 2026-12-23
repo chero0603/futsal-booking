@@ -13,9 +13,8 @@ export async function enqueueReminders(db: D1Database, config: AppConfig, now: D
   const day = reminderDay(now);
   if (!day) return;
   const store = reminderStore(db);
-  const reminders = (await store.targets(day.from, day.to))
+  const reminders = (await store.targets(day, EVERY_FIVE_MINUTES.limit))
     .filter((target) => needsReminder(target, day))
-    .slice(0, EVERY_FIVE_MINUTES.limit)
     .map((target) => {
       const { facility, phone, access, email: to, what } = target;
       return { target, mail: remindMail(config, { facility, phone, access, to, ...what }, target, now) };

@@ -44,6 +44,8 @@ const checkins = (app: App) =>
   );
 /** 受付の画面の、予約ごとの文 */
 const list = (html: string) => names(html, /<section>(.*?)<\/section>/gs).map(plain);
+/** 受け付けるものが無いとき */
+const NONE = "きょうの予約はありません。 電話や窓口で予約した方は、受付のスタッフに声をかけてください。";
 
 /** 金曜の minutes 分（既定は 18:30）に、施設「うみ」が公開されているところ */
 const onFriday = (t: TestContext, minutes = h(18, 30)) => umi(t, timeOf(FRIDAY, minutes));
@@ -142,7 +144,7 @@ test("ログイン画面は「受付する方の確認」になる。会員は�
   const area = (await line.post("/signup/verify", { otp: lastCode(app) })).location ?? "";
   assert.equal(area, `/mypage/area?done=registered&next=${encodeURIComponent(path)}`, "お住まいの地域を 1 回はさむ");
   assert.ok((await line.get(area)).text.includes(`href="${path}">あとで決める</a>`));
-  assert.deepEqual(list((await line.get(path)).text), ["きょうの予約はありません。"]);
+  assert.deepEqual(list((await line.get(path)).text), [NONE]);
 });
 
 test("「受付する」を押すと、受付が済み、支払いは受付で行うことが出る。二重に押しても、記録は 1 つ", async (t) => {
@@ -236,7 +238,7 @@ test("スタッフが先に受け付けたか、取り消した後に押して�
   assert.deepEqual(await raced(`UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0`), [
     "canceled",
     null,
-    "きょうの予約はありません。",
+    NONE,
   ]);
   assert.deepEqual(checkins(app), []);
 });
@@ -312,7 +314,6 @@ test("申し込みも、スタッフが先に受け付けたか、取り消し�
     app.db.exec(`UPDATE "eventEntry" SET "status" = 'booked', "cancelFee" = NULL, "arrivedBy" = NULL`);
     return seen;
   };
-  const NONE = "きょうの予約はありません。";
   const CARD = "きょう 19:00〜21:00 エンジョイ個サル（2人） 3,000円";
   assert.deepEqual(
     await raced(() => entries.visit("t1", before, { status: "arrived", cancelFee: null, detail: "" }, STAFF)),

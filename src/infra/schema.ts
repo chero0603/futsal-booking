@@ -63,6 +63,7 @@ export const appTables = {
         subject: { type: "string", required: true },
         text: { type: "string", required: true },
         attempts: { type: "number", required: true },
+        unsure: { type: "number", required: true, defaultValue: 0 },
         state: { type: "string", required: true, index: true },
         nextAttemptAt: { type: "date", required: true, index: true },
         lockedUntil: { type: "date", required: false },

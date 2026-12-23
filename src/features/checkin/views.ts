@@ -43,7 +43,12 @@ export const checkinBody = (v: {
 <h1>受付</h1>
 <p>${v.facility}</p>
 ${v.guest ? html`<p class="hint">${v.guest.email} の予約です。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
-${v.rows.length ? v.rows.map((b) => row(b, v.action)) : html`<section><p>きょうの予約はありません。</p></section>`}
+${
+  v.rows.length
+    ? v.rows.map((b) => row(b, v.action))
+    : html`<section><p>きょうの予約はありません。</p>
+<p>電話や窓口で予約した方は、受付のスタッフに声をかけてください。</p></section>`
+}
 <a class="btn btn-plain" href="${v.list}">予約の一覧</a>`;
 
 /** 作り直す前の QR で開いたときの案内。page は、施設のページ */
