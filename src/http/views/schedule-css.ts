@@ -1,8 +1,8 @@
 // スケジュール表の見た目（src/features/facility/views.ts の boardView）。同じ HTML を、スマホでは時間を縦・コートを横に、
 // PC では時間を横・日付とコートを縦に並べる。画面ごとの style は CSP で使えないので、マスの位置は、15 分を 1 とする番号の
 // class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める。
-// --head は、スマホで上に残る見出し（日付・組・コートの名前）の、いちばん高いときの高さ。日付を押したとき、その日が見出しに隠れない
-// 所で止める。高さが決まるよう、組は 1 行（横に送る）、コートの名前は 3 行までにする
+// スマホで日付を押すと、上に残る見出し（日付・組・コートの名前）の下で止まるように、いちばん高いときの高さ（126px、組があれば
+// 175px）を空ける。高さが決まるよう、組は 1 行（横に送る）、コートの名前は 3 行までにする
 const each = (count: number, rule: (i: number) => string) => Array.from({ length: count }, (_, i) => rule(i)).join("");
 const POSITIONS = `${each(96, (i) => `.s${i}{--at:${i + 1}}.n${i + 1}{--len:${i + 1}}`)}
 ${each(24, (i) => `.h${i + 1}{--hours:${i + 1};--slots:${4 * (i + 1)}}`)}`;
@@ -30,8 +30,7 @@ ${POSITIONS}
 
 @media (max-width:640px){
 .week strong{flex:1;text-align:center}
-.board{--head:126px;margin:0 calc(var(--s4)*-1) var(--s3)}
-.board:has(.groups){--head:175px}
+.board{margin:0 calc(var(--s4)*-1) var(--s3)}
 .board-head{position:sticky;top:0;z-index:4;background:var(--paper);border:solid var(--ink);border-width:1px 0}
 .dates{position:relative;display:grid;grid-template-columns:repeat(7,1fr)}
 .dates a{display:grid;justify-items:center;align-content:center;min-height:64px;text-decoration:none}
@@ -48,7 +47,8 @@ ${GROUPS}
 .hours b:first-child{display:block;height:32px;visibility:hidden}
 .hours i{display:block;height:52px;padding-right:var(--s1);line-height:1;text-align:right}
 .days{position:relative;display:flex;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none}
-.day{flex:0 0 100%;min-width:0;padding-right:var(--s1);scroll-snap-align:start;scroll-snap-stop:always;scroll-margin-top:var(--head)}
+.day{flex:0 0 100%;min-width:0;padding-right:var(--s1);scroll-snap-align:start;scroll-snap-stop:always;scroll-margin-top:126px}
+.board:has(.groups) .day{scroll-margin-top:175px}
 .day-name{height:32px;margin:0;font-size:var(--t2);line-height:32px}
 .courts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1)}
 .court-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
