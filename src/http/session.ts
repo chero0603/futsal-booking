@@ -23,11 +23,13 @@ export const RESERVATIONS = "/reservations";
 
 /** コートの予約と、イベントの申し込みと、キャンセル待ちを、確かめる画面と、予約か申し込みが入った後の画面 */
 const BOOKING = /^\/f\/[a-z0-9-]+\/((book|events\/[\w-]+\/(entry|wait))\?[\w=&%-]*|booked\/[\w-]+)$/;
+/** 店頭の QR で受付する画面（src/features/checkin）のパスか */
+export const isCheckin = (path: string) => /^\/f\/[a-z0-9-]+\/in\/[0-9a-f]+$/.test(path);
 
-/** URL の next。予約を確かめる画面・予約が入った後の画面・予約の一覧のほかは受け付けない（オープンリダイレクト防止） */
+/** URL の next。予約を確かめる画面・予約が入った後の画面・予約の一覧・店頭の QR で受付する画面のほかは受け付けない（オープンリダイレクト防止） */
 export function nextOf(c: C) {
   const next = c.req.query("next");
-  return next && (next === RESERVATIONS || BOOKING.test(next)) ? next : null;
+  return next && (next === RESERVATIONS || BOOKING.test(next) || isCheckin(next)) ? next : null;
 }
 
 /** path に、query と next を付けた URL */

@@ -3,6 +3,7 @@ import type { Actor } from "../src/domain/audit.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { Mail } from "../src/domain/mail.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
+import { checkinStore } from "../src/infra/db/checkins.ts";
 import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
@@ -124,6 +125,7 @@ export function facilityDb() {
     bookings: bookingStore(binding),
     events: eventStore(binding),
     entries: entryStore(binding),
+    checkins: checkinStore(binding),
     waits: waitStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),

@@ -114,7 +114,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
   const upcoming = await tab.get("/reservations");
   assert.deepEqual(tabs(upcoming.text), [' aria-current="page">これから', ">これまで"]);
   assert.deepEqual(list(upcoming.text), [
-    `2026年12月23日（水） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, now)} 受付済み ${AFTER}`,
+    `2026年12月23日（水） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, now)} 受付が済みました ${AFTER}`,
     `2026年12月24日（木） 9:00〜10:00 はとば・Zコート 料金 5,000円 受付番号 ${codeOf(app, hatoba)} ${AFTER} 取り消す`,
     `2026年12月25日（金） 19:00〜21:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, friday)} ${AFTER} 取り消す`,
     `2027年1月1日（金・祝） 10:00〜11:00 うみ ・A＋B 料金 0円 受付番号 ${codeOf(app, january)} ${AFTER} 取り消す`,

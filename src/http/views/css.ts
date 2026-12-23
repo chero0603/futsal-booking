@@ -9,7 +9,7 @@ import { SEARCH_CSS } from "./search-css.ts";
 export const CSS = `:root{
 --ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;--shade:rgb(0 0 0/.3);
 --round:0;--round-tag:0;
---t1:13px;--t2:15px;--t3:16px;--t4:18px;--t5:24px;--t-code:28px;
+--t1:13px;--t2:15px;--t3:16px;--t4:18px;--t5:24px;--t-code:28px;--t-paper:44px;
 --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:48px;
 --read:560px;--broad:1560px;--tap:48px;--bar:60px;
 --at:1;--len:1;--hours:1;--slots:4;
@@ -141,6 +141,9 @@ dd,.alert,p{overflow-wrap:anywhere}
 .guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:var(--s5);align-items:start;margin-top:var(--s5)}
 .guide section{margin:0}
 .guide+.stack{max-width:var(--read)}
+.poster{display:grid;justify-items:center;gap:var(--s2);padding:var(--s4);border:2px solid var(--ink);background:var(--paper);text-align:center;overflow-wrap:anywhere}
+.poster strong{font-size:var(--t4)}
+.poster svg{width:200px;height:200px}
 
 .editor.stack,.editor h2,.editor p{margin:0}
 .profile-row,.photo{display:flex;align-items:center;gap:var(--s3);cursor:pointer}
@@ -172,5 +175,14 @@ ${LEDGER_CSS}
 ${LIST_CSS}
 ${SEARCH_CSS}
 ${AFTER_CSS}
-@media print{.head{display:none}body{background:var(--paper)}}
+@media print{
+.head{display:none}
+body{background:var(--paper)}
+main:has(.poster)>:not(.guide),.poster~*{display:none}
+main:has(.poster){max-width:none;padding:0}
+main .guide:has(.poster){display:block;margin:0}
+.poster{gap:var(--s5);padding:var(--s6) var(--s4);break-inside:avoid;font-size:var(--t-code)}
+.poster strong{font-size:var(--t-paper)}
+.poster svg{width:110mm;height:110mm}
+}
 `;

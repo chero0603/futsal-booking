@@ -226,7 +226,7 @@ export const eventStore = (db: D1Database) => ({
         enqueueToEntered(db, tenantId, id, notices.entered, now),
         db
           .prepare(
-            `UPDATE "eventEntry" SET "status" = 'canceled', "cancelFee" = 0
+            `UPDATE "eventEntry" SET "status" = 'canceled', "cancelFee" = 0, "arrivedBy" = NULL
              WHERE "tenantId" = ? AND "eventId" = ? AND "status" <> 'canceled'`,
           )
           .bind(tenantId, id),

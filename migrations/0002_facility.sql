@@ -22,6 +22,7 @@ create table "facility" (
   "courtFees" text not null default '[]', -- コートの予約のキャンセル料の段（JSON。src/domain/cancel-fee.ts）
   "eventFees" text not null default '[]', -- イベントのキャンセル料の段
   "publishedAt" text, -- 公開した時刻。公開していなければ空
+  "checkinKey" text not null default (lower(hex(randomblob(10)))), -- 店頭の QR の合い言葉（80 ビットの乱数）。作り直せる
   check (("lat" is null) = ("lng" is null)),
   check ("minMinutes" > 0 and "minMinutes" <= "maxMinutes" and "minMinutes" % "step" = 0 and "maxMinutes" % "step" = 0)
 );

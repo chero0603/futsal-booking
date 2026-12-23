@@ -215,6 +215,7 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
     plain(done.text),
     /確認のメールを送りました。前の日の 18 時にも、メールで知らせます。.*人数を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
   );
+  assert.match(done.text, /<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。<\/p>/);
   const mail = app.mails().at(-1);
   assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】予約を受け付けました"]);
   for (const text of [

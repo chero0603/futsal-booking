@@ -13,7 +13,7 @@
 | `/staff/t/:id/schedule`、`/staff/t/:id/bookings/:bookingId`、`/staff/t/:id/closures/:useId` とその下 | 台帳（名前の入ったスケジュール表）と、予約・休業を入れる・見る・直す・取り消す。どの役割でも使える |
 | `/staff/t/:id/events` とその下 | イベントを作る・見る・直す・中止する。名簿で、申し込んだ人を受け付け、申し込みを取り消す。キャンセル待ちの人を見る。どの役割でも使える |
 | `/staff/t/:id/customers` とその下 | お客さんを探す・追加する・直す、メンバーの期限を付ける。どの役割でも使える |
-| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コートと料金・キャンセル料・スタッフの管理）と公開。代表者・管理者だけ |
+| `/staff/t/:id/settings` とその下 | 施設の設定（案内・予約の受け方・コートと料金・キャンセル料・受付の QR・スタッフの管理）と公開。代表者・管理者だけ |
 | `/staff/passkey` | パスキーの登録（ログインから 10 分以内） |
 | `/staff/api/auth/passkey/*` | スタッフのパスキーの登録とログイン（Better Auth。この 4 つだけを開く） |
 
@@ -34,6 +34,7 @@
 - 台帳・「今日」・イベント・お客さんの画面は、代表者・管理者・担当者が使えます。開くたびに所属と施設の停止を確かめ、予約・イベント・休業・コート・お客さんは、URL の施設のものだけから探します。ほかの施設のスタッフにも、ほかの施設の ID にも、無いときと同じ 404 を返します。台帳のルートを足すと、`test/ledger-screens.test.ts` がそのルートも確かめます（「今日」は `test/today-screens.test.ts`、イベントは `test/event-screens.test.ts`、お客さんは `test/customer-screens.test.ts`）。
 - 受付の操作は、いまの状態からできるもの（`src/domain/visit.ts`）だけを受け付けます。
 - 受付・取り消し・休業をやめるボタンの値には、見ていた内容（受付は状態、取り消しは状態と規定のキャンセル料（予約なら版も）、休業は中身と面の数）を入れます。ほかの人が先に変えていれば、何も変えずに、いまの内容を出します。書き込むときにも、もう一度確かめます（`src/infra/db/bookings.ts`・`entries.ts`・`court-uses.ts`）。
+- 店頭の QR の合い言葉（`docs/security-booking.md`）を見られるのも、作り直せるのも、代表者と管理者だけです。作り直すと、前の QR はすぐ 404 になります。操作の記録には、作り直したことだけを残し、合い言葉は残しません（`test/checkin-screens.test.ts`・`test/checkin-db.test.ts`）。QR の絵は、サーバーが SVG で作ります。合い言葉を、外のサービスには渡しません（`src/features/checkin/qr.ts`）。
 - お客さんの名前と連絡先は、URL・ログ・操作の記録に入れません。電話番号からお客さんを引くときも、お客さんをさがすときも、フォームの本文で送ります（`src/features/ledger/new.ts`・`src/features/customers/routes.ts`）。お客さんの画面では、ブラウザの履歴に残る題名にも、名前を出しません。
 - お客さんを直すときは、見ていた内容から変わっていれば、何も変えません（開いたままの画面から、古い連絡先や期限を書き戻さないように）。会員がネットの予約に使ったアドレスは、送られても変えません（予約が、別の人のものになるため）。メンバーかどうかは、台帳でもネットでも、保存するときにデータベースから引き直します（`test/member-price-screens.test.ts`）。
 - 二重予約は、データベースのトリガーで断ります（`migrations/0004_court_use.sql` の `courtUse_no_overlap`）。別の施設のコートやお客さんを混ぜた予約は、外部キーで断ります（`migrations/0005_booking.sql`、`test/booking-db.test.ts`）。
@@ -101,6 +102,8 @@
 | `POST` `/staff/t/:id/settings/courts/:courtId/rates/copy` | コートの ID（写す先と、写すもと。どちらもこの施設のものだけ） | コートの料金へ | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/courts/:courtId/rates/:rateId/delete` | コートと料金の ID（この施設のものだけ） | コートの料金へ | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/cancel-fees` | コートの予約とイベントの、キャンセル料の段 | キャンセル料 | なし | なし | なし |
+| `GET` `/staff/t/:id/settings/checkin` | `?done`（同上） | 施設の名前と、受付の QR の入った、貼る紙。公開していなければ、公開すると使えることだけ | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/checkin/renew` | なし | 前の QR が使えなくなることを確かめる画面。`POST` は、合い言葉を作り直して `/staff/t/:id/settings/checkin` へ | なし | 操作の記録（QR を作り直す。合い言葉は残さない） | なし |
 | `POST` `/staff/t/:id/settings/publish` | なし | 施設の案内へ（足りないものがあれば公開しない） | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/unpublish` | なし | 施設の案内へ | なし | なし | なし |
 | `GET` `/staff/passkey` | なし | パスキーの登録の画面。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |

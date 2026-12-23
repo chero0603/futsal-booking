@@ -11,6 +11,7 @@ import { account } from "./features/account/routes.ts";
 import { admin } from "./features/admin/routes.ts";
 import { api } from "./features/api/routes.ts";
 import { booking } from "./features/booking/routes.ts";
+import { checkin } from "./features/checkin/routes.ts";
 import { customers } from "./features/customers/routes.ts";
 import { emailChange } from "./features/email-change/routes.ts";
 import { events } from "./features/events/routes.ts";
@@ -139,6 +140,7 @@ for (const feature of [
   booking,
   reservations,
   share,
+  checkin,
   admin,
   staff,
   settings,

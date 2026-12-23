@@ -31,6 +31,7 @@ test("予約を入れると、決めた金額とキャンセル料の段、8 桁
     showName: false,
     memo: "ビブス",
     status: "booked",
+    arrivedBy: null,
     cancelFee: null,
     version: 1,
     name: "山田 太郎",

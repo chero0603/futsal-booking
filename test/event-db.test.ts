@@ -259,6 +259,7 @@ test("申し込むと、お客さん・人数・料金・キャンセル料の�
     price: 1500,
     fees: [{ unit: "day", before: 1, percent: 50 }],
     status: "booked",
+    arrivedBy: null,
     cancelFee: null,
     name: "山田 太郎",
     phone: "09000000001",

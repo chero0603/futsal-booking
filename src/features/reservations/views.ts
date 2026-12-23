@@ -15,7 +15,7 @@ type Row = {
   what: string;
   price: string;
   code: string;
-  /** 受付済み・取り消し済みなど。無ければ null */
+  /** 受付が済んだ・取り消し済みなど。無ければ null */
   state: string | null;
   after: AfterBooking;
   /** 取り消す画面。もう取り消せなければ null */

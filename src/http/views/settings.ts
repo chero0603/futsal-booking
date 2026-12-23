@@ -7,6 +7,7 @@ const TABS = [
   { path: "/booking", label: "予約の受け方" },
   { path: "/courts", label: "コートと料金" },
   { path: "/cancel-fees", label: "キャンセル料" },
+  { path: "/checkin", label: "受付の QR" },
   { path: "/staff", label: "スタッフ" },
 ] as const;
 export type TabPath = (typeof TABS)[number]["path"];

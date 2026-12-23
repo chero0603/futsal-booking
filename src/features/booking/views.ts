@@ -132,6 +132,7 @@ ${alert(v.again ? "先に確定した予約です。後から入れた内容は�
 ${priceRows(v)}</dl></section>
 ${afterButtons(v.after)}
 <p>${v.mailed ? "確認のメールを送りました。" : ""}${v.reminds ? "前の日の 18 時にも、メールで知らせます。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
+<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。</p>
 <div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧を見る</a>
 <a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a></div>
 ${v.isGuest ? joinForm : ""}`;

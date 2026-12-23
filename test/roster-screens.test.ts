@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
+import { checkinStore } from "../src/infra/db/checkins.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { type App } from "./app.ts";
 import { create, make } from "./events.ts";
@@ -113,6 +114,30 @@ test("名簿で、受付・来なかった・元に戻すができる。押し�
       ["entry.visit", "staff", "s1", hanako, "来なかった、キャンセル料 1,500円 → 0円"],
     ],
   );
+});
+
+test("お客さんが QR で受け付けた申し込みは、名簿とお客さんの画面に「受付済み（QR）」と出て、名簿で戻せる", async (t) => {
+  const { app, tab, path, taro, hanako, entry } = await withEntries(t);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(18, 30)).getTime());
+  const checkins = checkinStore(app.bindings.DB);
+  const [seen] = await checkins.today("t1", TARO);
+  assert.ok(await checkins.arrive("t1", seen ?? assert.fail(), { type: "guest", id: "", device: "" }));
+  await press(tab, path, "受付", entry(hanako));
+  /** 名簿の、受付の状態とボタン */
+  const states = async () =>
+    roster((await tab.get(path)).text).map((text) => text.replace(/^.* 受付番号 \d+ \d+ /, ""));
+  assert.deepEqual(await states(), ["受付済み（QR） 戻す 取り消す", "受付済み 戻す 取り消す"]);
+  const customer = String(rows(app, "customer", "id", "email").find(([, email]) => email === TARO.email)?.[0]);
+  assert.match(
+    plain((await tab.get(`${TOP}/customers/${customer}`)).text),
+    /エンジョイ個サル（一般 1人・学生 2人） 3,500円 受付済み（QR）/,
+  );
+  assert.equal((await press(tab, path, "戻す", entry(taro))).location, `${path}#e-${taro}`);
+  assert.deepEqual(await states(), ["受付 取り消す", "受付済み 戻す 取り消す"]);
+  assert.deepEqual(rows(app, "eventEntry", "status", "arrivedBy"), [
+    ["booked", null],
+    ["arrived", "staff"],
+  ]);
 });
 
 test("申し込みを取り消すときは、規定のキャンセル料か 0 円を選ぶ。お客さんにメールが届き、その人数の分だけ空く", async (t) => {

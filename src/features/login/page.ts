@@ -4,7 +4,7 @@ import { loginError } from "../../http/auth-response.ts";
 import type { C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
-import { nextOf, RESERVATIONS, withNext } from "../../http/session.ts";
+import { isCheckin, nextOf, RESERVATIONS, withNext } from "../../http/session.ts";
 import { loginBody } from "./views.ts";
 
 /** 退会・登録の取り消しのあとの案内（?done=） */
@@ -18,6 +18,11 @@ const DONE_NOTICES = new Map(
 /** 題名と、はじめの説明。next は、本人を確かめた後に戻る画面 */
 function leadOf(next: string | null) {
   if (next === null) return { title: "ログイン・会員登録", lead: "初めての方は、そのまま会員登録になります。" };
+  if (isCheckin(next))
+    return {
+      title: "受付する方の確認",
+      lead: "会員でない方も、予約したときのメールアドレスだけで受付できます。会員登録は要りません。",
+    };
   return next === RESERVATIONS
     ? {
         title: "予約した方の確認",

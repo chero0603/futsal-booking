@@ -6,6 +6,7 @@ import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } 
 
 const { settings } = await import("../src/features/settings/routes.ts");
 const { rates } = await import("../src/features/rates/routes.ts");
+const { poster } = await import("../src/features/checkin/poster.ts");
 const { staffing } = await import("../src/features/staff/staffing.ts");
 
 const TOP = "/staff/t/t1/settings";
@@ -481,7 +482,7 @@ test("操作のあとに、結果の知らせが出る。公開していれば�
 });
 
 /** 設定のルートを、施設 t1 の実際のパスにする。ルートを足すと、ここにも自動で入る */
-const paths = [...settings.routes, ...rates.routes, ...staffing.routes].map(({ method, path }) => ({
+const paths = [...settings.routes, ...rates.routes, ...poster.routes, ...staffing.routes].map(({ method, path }) => ({
   method,
   path: path
     .replace(":id", "t1")
@@ -495,7 +496,7 @@ const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
   method === "GET" ? tab.get(path) : tab.post(path, { ...GUIDE, ...RULES, slug: "changed", name: "変更" });
 
 test("担当者は、設定のどの画面も開けず、保存もできない。管理者は使える", async (t) => {
-  assert.ok(paths.length >= 22, "ルートを読めている");
+  assert.ok(paths.length >= 25, "ルートを読めている");
   for (const [role, expected] of [
     ["member", 403],
     ["admin", 200],

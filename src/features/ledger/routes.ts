@@ -10,6 +10,7 @@ import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
 import {
+  arrivedText,
   askedDate,
   type Booking,
   cancelFees,
@@ -70,7 +71,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ...(email ? [{ label: "メールアドレス", value: email }] : []),
       { label: "料金", value: `${yen(price)}（${kindName(o, booking.kind)}）` },
       { label: "受付番号", value: codeText(booking.code) },
-      ...(status === "arrived" ? [{ label: "受付", value: "受付済み" }] : []),
+      ...(status === "arrived" ? [{ label: "受付", value: arrivedText(booking) }] : []),
       ...(memo ? [{ label: "メモ", value: memo }] : []),
     ],
     edit: linkTo(c, o, `${path}/edit`),

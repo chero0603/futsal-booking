@@ -44,9 +44,13 @@ export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) 
 export const usesOn = (c: C, o: OpenedFacility, date: string) =>
   c.var.store.courtUses.ledger(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
 
+/** 受付済みの文。お客さんが、店頭の QR で受け付けたなら、そのことも書く */
+export const arrivedText = ({ arrivedBy }: Pick<Booking, "arrivedBy">) =>
+  arrivedBy === "customer" ? "受付済み（QR）" : "受付済み";
+
 /** 受付をしたか、取り消した予約の状態の文。キャンセル料が決まっていれば、それも書く。受付の前なら null */
-export function stateOf({ status, cancelFee }: Pick<Booking, "status" | "cancelFee">) {
-  if (isActive(status)) return status === "arrived" ? "受付済み" : null;
+export function stateOf({ status, cancelFee, arrivedBy }: Pick<Booking, "status" | "cancelFee" | "arrivedBy">) {
+  if (isActive(status)) return status === "arrived" ? arrivedText({ arrivedBy }) : null;
   return `${status === "canceled" ? "取り消し" : "来なかった"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
 }
 

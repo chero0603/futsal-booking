@@ -34,6 +34,7 @@ create table "booking" (
   "memo" text not null default '', -- スタッフだけが見るメモ。無ければ ''
   "code" text not null unique, -- 受付番号（8 桁の数字）
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- arrived は受付済み、noShow は来なかった
+  "arrivedBy" text check ("arrivedBy" in ('staff', 'customer')), -- 受け付けた人（customer は、お客さんが店頭の QR で）。受付済みでなければ null
   "cancelFee" integer, -- 取り消したときか、来なかったときに決めたキャンセル料（円）
   "version" integer not null default 1, -- 直すか、受付か取り消しで状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
   "shareKey" text unique, -- 共有のリンクの合い言葉（src/domain/share.ts）。共有していなければ null

@@ -34,6 +34,7 @@ create table "eventEntry" (
   "fees" text not null,
   "code" text not null unique,
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')),
+  "arrivedBy" text check ("arrivedBy" in ('staff', 'customer')),
   "cancelFee" integer,
   "createdAt" text not null,
   "remindedAt" text, -- 前の日のお知らせを、最後に送信待ちに入れた時刻（予約と同じ）
