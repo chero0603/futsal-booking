@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { type BookingDay, longestCourt, pressedSlot } from "../../domain/booking.ts";
 import { chargeText, feeAt } from "../../domain/cancel-fee.ts";
-import { clock, yen } from "../../domain/court-rate.ts";
+import { clock, quote, yen } from "../../domain/court-rate.ts";
+import { memberText } from "../../domain/customer.ts";
 import { duration } from "../../domain/facility.ts";
 import { timeOf } from "../../domain/jst.ts";
 import { fullDate } from "../../domain/schedule.ts";
@@ -65,19 +66,26 @@ function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
 
 /**
  * 枠を選ぶ所に出すもの（panel）と、表に枠で出す時間（frame）。コートを選んでいなければ、いちばん長く借りられるコートにする。
- * もう空いていないか、出していないコートなら、panel で知らせる
+ * もう空いていないか、出していないコートなら、panel で知らせる。memberUntil は、本人の、この施設のメンバーの期限。本人を
+ * 確かめていなければ undefined で、ビジターの料金と、メンバーならいくらかを出す
  */
-export function chosenSlot(facility: Facility, asked: AskedSlot, now: Pick<BookingDay, "uses" | "now">) {
+export function chosenSlot(
+  facility: Facility,
+  asked: AskedSlot,
+  { memberUntil, ...now }: Pick<BookingDay, "uses" | "now"> & { memberUntil: string | null | undefined },
+) {
   const { courts, kinds, courtFees: fees } = facility;
   const { date } = asked;
   const day = { date, courts, kinds, rules: facility, ...now };
   const court =
     asked.court === undefined ? longestCourt(day, asked.start) : courts.find(({ id }) => id === asked.court);
-  const slot = court && pressedSlot(day, court, asked);
+  const slot = court && pressedSlot(day, court, { ...asked, memberUntil: memberUntil ?? null });
   const back = dayPath(facility, date);
   if (!slot) return { panel: { title: fullDate(date), back, offer: null }, frame: null };
   const { start, end, kind, price } = slot;
   const chosen = { court: court.id, date, start, end, kind };
+  const forMember = quote(court.rates, { ...chosen, memberUntil: date });
+  const unknown = forMember === null || forMember === price ? "" : `施設のメンバーは ${yen(forMember)}。`;
   return {
     panel: {
       title: `${fullDate(date)} ${court.name}`,
@@ -87,6 +95,7 @@ export function chosenSlot(facility: Facility, asked: AskedSlot, now: Pick<Booki
         kindNote: kinds.find(({ id }) => id === kind)?.note ?? "",
         hours: `${clock(start)}〜${clock(end)}`,
         price: yen(price),
+        memberNote: memberUntil ? memberText(memberUntil, date) : memberUntil === undefined ? unknown : "",
         cancel: chargeText(feeAt({ price, fees, startAt: timeOf(date, start) }, day.now)),
         next: bookPath(facility, chosen),
       },

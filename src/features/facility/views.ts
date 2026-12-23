@@ -36,6 +36,8 @@ type SlotPanel = {
     kindNote: string;
     hours: string;
     price: string;
+    /** メンバーの料金のこと。知らせることが無ければ空 */
+    memberNote: string;
     /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
     cancel: string | null;
     next: string;
@@ -49,7 +51,7 @@ ${
 ${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
 <p class="total"><span>${offer.hours}</span> <span>${offer.price}</span></p>
 <a class="btn" href="${offer.next}">この内容で進む</a>
-<p class="hint">支払いは当日、施設で。いま予約して取り消${
+<p class="hint">${offer.memberNote}支払いは当日、施設で。いま予約して取り消${
         offer.cancel ? `すと、キャンセル料が ${offer.cancel}かかります。` : "しても、キャンセル料はかかりません。"
       }</p>`
     : html`<p role="alert">この時間は、空いていません。表から、ほかの時間を選んでください。</p>`
@@ -106,14 +108,18 @@ type RateTable = {
   rates: { days: string; hours: string; prices: { kind: string; visitor: string; member: string }[] }[];
 };
 
-const rateTable = ({ courts, closed, rates }: RateTable) => html`<h3>${courts.join("・")}</h3>
+const PRICES = { visitor: "ビジター", member: "メンバー" };
+/** 料金表に出す料金 */
+type Prices = readonly (keyof typeof PRICES)[];
+
+const rateTable = ({ courts, closed, rates }: RateTable, shown: Prices) => html`<h3>${courts.join("・")}</h3>
 ${
   rates.length
-    ? html`<table class="rates"><thead><tr><th scope="col">種類</th><th scope="col">ビジター</th><th scope="col">メンバー</th></tr></thead>
+    ? html`<table class="rates"><thead><tr><th scope="col">種類</th>${shown.map((name) => html`<th scope="col">${PRICES[name]}</th>`)}</tr></thead>
 ${rates.map(
   (rate) =>
-    html`<tbody><tr><th scope="rowgroup" colspan="3">${rate.days} ${rate.hours}</th></tr>${rate.prices.map(
-      (price) => html`<tr><th scope="row">${price.kind}</th><td>${price.visitor}</td><td>${price.member}</td></tr>`,
+    html`<tbody><tr><th scope="rowgroup" colspan="${shown.length + 1}">${rate.days} ${rate.hours}</th></tr>${rate.prices.map(
+      (price) => html`<tr><th scope="row">${price.kind}</th>${shown.map((name) => html`<td>${price[name]}</td>`)}</tr>`,
     )}</tbody>`,
 )}</table>
 ${closed ? html`<p>定休日：${closed}</p>` : ""}`
@@ -131,6 +137,9 @@ export const guideBody = (
     tel: string;
     courts: { name: string; note: string }[];
     rateTables: RateTable[];
+    prices: Prices;
+    /** メンバーの料金のこと。知らせることが無ければ空 */
+    memberNote: string;
     /** 注意書きのある、料金の種類 */
     kindNotes: { name: string; note: string }[];
     /** キャンセル料の段の文（例: 3日前から 50%） */
@@ -143,7 +152,8 @@ ${v.about ? html`<p class="lines">${v.about}</p>` : ""}
 <div class="guide">
 <section><h2>料金</h2>
 <p>1 時間の料金です。15 分ごとに 4 分の 1 ずつ足して計算し、1 円未満は切り捨てます。</p>
-${v.rateTables.map(rateTable)}
+${v.memberNote ? html`<p>${v.memberNote}</p>` : ""}
+${v.rateTables.map((table) => rateTable(table, v.prices))}
 ${v.kindNotes.length ? html`<dl>${v.kindNotes.map((kind) => html`<dt>${kind.name}</dt><dd>${kind.note}</dd>`)}</dl>` : ""}</section>
 <section><h2>場所と連絡先</h2>
 <dl><dt>住所</dt><dd>${v.address}<br><a href="${v.mapUrl}">地図で見る</a></dd>

@@ -5,37 +5,54 @@ import { bookedHead, facilityContact } from "../../http/views/booking.ts";
 import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
-/** 予約の内容。place は施設とコート */
-type Booked = { day: string; hours: string; place: string; price: string; fees: string };
-const priceRows = ({ price, fees }: Booked) => html`<dt>料金</dt><dd><strong>${price}</strong></dd>
+/** 予約の内容。place は施設とコート、memberNote は、メンバーの料金のこと */
+type Booked = { day: string; hours: string; place: string; price: string; memberNote?: string; fees: string };
+const priceRows = ({
+  price,
+  memberNote,
+  fees,
+}: Booked) => html`<dt>料金</dt><dd><strong>${price}</strong>${memberNote ? html`<br><span class="sub">${memberNote}</span>` : ""}</dd>
 <dt>支払い</dt><dd>当日、施設で支払う</dd>
 <dt>キャンセル料</dt><dd>${fees}</dd>`;
+
+/** 名前と電話番号の欄。施設のメンバー（member）なら、登録してあるものを出すだけにする */
+const contactFields = (v: {
+  member: { name: string; phone: string } | null;
+  values: Record<string, string>;
+  errors: FieldError[];
+  /** 施設の電話番号 */
+  phone: string;
+  tel: string;
+}) =>
+  v.member
+    ? html`<dl><dt>名前</dt><dd>${v.member.name}</dd><dt>電話番号</dt><dd>${v.member.phone}</dd></dl>
+<p class="hint">メンバーとして、施設に登録してある名前と電話番号です。変えるときは、${facilityContact(v)}へご連絡ください。</p>`
+    : html`${lineField({ id: "name", label: "名前", value: v.values["name"] ?? "", errors: v.errors, required: true, autocomplete: "name", maxlength: 60 })}
+${lineField({ id: "phone", label: "電話番号", value: v.values["phone"] ?? "", errors: v.errors, required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}`;
 
 /**
  * 名前と連絡先を入れ、金額を確かめて確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる）。
  * チーム名が空のあいだは、CSS で、表に出すかの欄を隠す（空かどうかは、空白の placeholder が出ているかで見分ける）
  */
 export const bookBody = (
-  v: Booked & {
-    /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
-    guest: { email: string; change: string } | null;
-    action: string;
-    values: Record<string, string>;
-    errors: FieldError[];
-    notice: string | null;
-    /** いま取り消すときのキャンセル料。かからなければ null */
-    cancel: string | null;
-    terms: string;
-    back: string;
-  },
+  v: Booked &
+    Parameters<typeof contactFields>[0] & {
+      /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
+      guest: { email: string; change: string } | null;
+      action: string;
+      notice: string | null;
+      /** いま取り消すときのキャンセル料。かからなければ null */
+      cancel: string | null;
+      terms: string;
+      back: string;
+    },
 ): Html => html`
 <h1>確かめて、確定する</h1>
 ${errorSummary(v.errors)}${alert(v.notice)}
 <section>${bookedHead(v)}
 ${v.guest ? html`<p class="hint">確認のメールは、${v.guest.email} に送ります。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
 <form method="post" action="${v.action}" class="stack" novalidate>
-${lineField({ id: "name", label: "名前", value: v.values["name"] ?? "", errors: v.errors, required: true, autocomplete: "name", maxlength: 60 })}
-${lineField({ id: "phone", label: "電話番号", value: v.values["phone"] ?? "", errors: v.errors, required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}
+${contactFields(v)}
 <div class="team">
 ${lineField({ id: "teamName", label: "チーム名", hint: "なくてもかまいません。", value: v.values["teamName"] ?? "", errors: v.errors, autocomplete: "off", maxlength: 30, placeholder: " " })}
 ${checkField({ id: "showName", label: "スケジュール表に、チーム名を出す（ほかの人にも見えます）", checked: v.values["showName"] === "1" })}

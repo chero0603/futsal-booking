@@ -63,11 +63,11 @@ export const weeksFrom = (date: string, now: Date) =>
   );
 
 /** 毎週くり返すときの、それぞれの日の料金と、ふさがっているか。借りられない日は、料金が null */
-export const weeklySlots = (court: Court, days: Pick<BookingDay, "date" | "uses">[], { start, end, kind }: Asked) =>
+export const weeklySlots = (court: Court, days: Pick<BookingDay, "date" | "uses">[], asked: Asked) =>
   days.map(({ date, uses }) => ({
     date,
-    taken: isTaken(court, date, uses, { start, end }),
-    price: quote(court.rates, { date, start, end, kind, member: false }),
+    taken: isTaken(court, date, uses, asked),
+    price: quote(court.rates, { ...asked, date }),
   }));
 
 /** 予約か休業を直すときに選べる時刻。その日に、どれかのコートが開いているあいだの刻みと、いま選んでいる時刻 */

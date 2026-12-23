@@ -110,7 +110,7 @@ const dayList = (days: Days) =>
       html`<li>${date}${refused ? html`<strong>${refused}</strong>` : html`<span>${price}</span>`}</li>`,
   )}</ul>`;
 
-/** 新しい予約か休業を入れる欄。電話番号・時間・コート・種類・回数を変えると、/assets/ledger.js が中身を差し替える */
+/** 新しい予約か休業を入れる欄。お客さん・時間・コート・種類・回数を変えると、/assets/ledger.js が中身を差し替える */
 export const newPanel = (
   v: Filled & {
     title: string;
@@ -124,8 +124,9 @@ export const newPanel = (
     weeks: Choice[];
     week: string;
     days: Days;
-    /** 電話番号からお客さんを引いた結果 */
+    /** 電話番号からお客さんを引いた結果と、確認のメールの案内 */
     found: string;
+    mailHint: string;
     /** チーム名が、お客さんの表に出るか */
     teamHint: string;
     /** 休業の欄を開いておくか */
@@ -144,7 +145,7 @@ ${lineField({ ...valueOf(v, "phone"), label: "電話番号", hint: "前に来た
 <p class="hint" id="found" data-live role="status">${v.found}</p>
 ${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: 60 })}
 ${teamField(v, v.teamHint)}
-${lineField({ ...valueOf(v, "email"), label: "メールアドレス", hint: "入れると、確認のメールが届きます。", type: "email", inputmode: "email" })}
+${lineField({ ...valueOf(v, "email"), label: "メールアドレス", hint: v.mailHint, type: "email", inputmode: "email" })}
 ${priceFields(v)}
 ${memoField(v)}
 <button type="submit" name="do" value="book" class="btn">予約を入れる</button>

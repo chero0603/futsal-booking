@@ -76,7 +76,8 @@ export const spanOf = (date: string, { start, end }: { start: number; end: numbe
 /** 送られた時間に借りられなければ、その理由。endless なら、はじまりだけを確かめる */
 export function timeError(entry: Entry, sent: Record<string, string | undefined>, { endless = false } = {}) {
   const { start, end, kind } = readAsked(sent);
-  const slot = slotOf(entry, entry.court, { start, end, kind });
+  // メンバーかどうかは、借りられる時間には関わらない
+  const slot = slotOf(entry, entry.court, { start, end, kind, memberUntil: null });
   if (slot?.start === start && (endless || slot.end === end)) return null;
   const span = { start, end: endless ? start + 1 : end };
   return isTaken(entry.court, entry.date, entry.uses, span) ? TAKEN : NOT_LENT;

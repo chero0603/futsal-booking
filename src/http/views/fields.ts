@@ -47,10 +47,11 @@ export function textField(spec: FieldSpec, value: string | undefined, errors: Fi
   );
 }
 
-/** 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄） */
+/** 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄）。type の date は、省いてよい日付（必ず入れるものは dateField） */
 export const lineField = (
   v: FieldProps &
-    Pick<FieldSpec, "type" | "autocomplete" | "inputmode" | "maxlength"> & {
+    Pick<FieldSpec, "autocomplete" | "inputmode" | "maxlength"> & {
+      type?: FieldSpec["type"] | "date";
       value: string;
       unit?: string;
       placeholder?: string;

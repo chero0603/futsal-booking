@@ -36,6 +36,7 @@ test("予約を入れると、決めた金額とキャンセル料の段、8 桁
     name: "山田 太郎",
     phone: "09000000001",
     email: "taro@example.jp",
+    memberUntil: null,
   });
   assert.deepEqual(taken(), ["A 10:00-12:00", "B 10:00-12:00"]);
   assert.deepEqual(rows("courtUse", "bookingId", "note"), [

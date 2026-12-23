@@ -102,14 +102,20 @@ const SLOT = z
   .nullable();
 type Slot = ReturnType<typeof slotOf>;
 /** はじめのコートを、頼まれた時間で借りる */
-const pick = (start: number, end = 0, over: Partial<BookingDay> = {}, kind = "general") => {
+const pick = (
+  start: number,
+  end = 0,
+  over: Partial<BookingDay> = {},
+  kind = "general",
+  memberUntil: string | null = null,
+) => {
   const asked = day(over);
-  return shaped(SLOT, slotOf(asked, first(asked), { start, end, kind }));
+  return shaped(SLOT, slotOf(asked, first(asked), { start, end, kind, memberUntil }));
 };
 /** 表の ○ を押して、はじめのコートを選ぶ */
-const press = (start: number, over: Partial<BookingDay> = {}, end = 0) => {
+const press = (start: number, over: Partial<BookingDay> = {}, end = 0, memberUntil: string | null = null) => {
   const asked = day(over);
-  return shaped(SLOT, pressedSlot(asked, first(asked), { start, end, kind: "general" }));
+  return shaped(SLOT, pressedSlot(asked, first(asked), { start, end, kind: "general", memberUntil }));
 };
 /** 選んだ時間（例: 19:00-21:00）と、選べる時刻 */
 const span = (slot: Slot) => slot && `${clock(slot.start)}-${clock(slot.end)}`;
@@ -290,7 +296,7 @@ const check = (
     checkBooking(
       target,
       first(target),
-      { start: h(19), end: h(21), kind: "general", ...asked },
+      { start: h(19), end: h(21), kind: "general", memberUntil: null, ...asked },
       { fees, ahead, shown },
     ),
   );
@@ -326,6 +332,33 @@ test("料金は、確定するときに計算し直す。見せた料金かキ�
   const free = [rate(h(10), h(23), EVERY_DAY, { general: { visitor: 0, member: 0 } })];
   const shown = "0円、いま取り消すと 0円";
   assert.equal(check({ shown, fees: [] }, { courts: [court("A", { rates: free })] }).result, "ok");
+});
+
+// pick は電話（台帳）、press と check は会員と登録なし（ネットで、選ぶときと確定するとき）が使う
+test("利用日が期限の日までなら、会員・登録なし・電話のどの予約でも、メンバーの料金になる。期限の次の日からは、ビジターの料金", () => {
+  const rates = [rate(h(10), h(23), EVERY_DAY, { general: price, student })];
+  const over = { courts: [court("A", { rates })], kinds: BOTH };
+  for (const [until, general, students] of [
+    [FRIDAY, 14000, 8000],
+    ["2026-12-24", 16000, 10000],
+  ] as const) {
+    const slot = pick(h(19), h(21), over, "student", until);
+    assert.equal(slot?.price, students, until);
+    assert.deepEqual(slot?.kinds, [
+      { id: "general", name: "一般", price: general },
+      { id: "student", name: "学生", price: students },
+    ]);
+    assert.equal(press(h(19), over, h(21), until)?.price, general, until);
+    const shown = `${general.toLocaleString("ja-JP")}円、いま取り消すと 0円`;
+    assert.deepEqual(check({ memberUntil: until, fees: [], shown }, over), {
+      result: "ok",
+      price: general,
+      cancel: { percent: 0, fee: 0 },
+      terms: shown,
+    });
+  }
+  // 見ている間に、施設がメンバーに登録した
+  assert.equal(check({ memberUntil: FRIDAY, shown: TERMS }).result, "changed");
 });
 
 test("先に予約が入ったか、受けられなくなった枠は、確定できない。そのわけも分かる", () => {

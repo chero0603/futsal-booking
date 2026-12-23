@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizeField } from "../domain/fields.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
-import { type FieldError } from "./fields.ts";
+import { checkSendableEmail, type FieldError } from "./fields.ts";
 
 export const field = z.string().catch("");
 /** 確認コード（全角数字を半角に、空白を除く。src/domain/fields.ts） */
@@ -86,12 +86,19 @@ export const yen = (label: string, max: number) =>
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");
 
-/** 予約で聞くこと（台帳と、ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
+/** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
 export const customerName = line("名前", 60);
 export const customerPhone = field
   .transform((v) => normalizeField("phone", v))
   .pipe(z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"));
 export const teamName = optionalLine("チーム名", 30);
+/** スタッフが入れる、お客さんのメールアドレス。聞いていなければ null */
+export const customerEmail = field
+  .transform((v) => normalizeField("email", v))
+  .superRefine((v, ctx) => {
+    for (const { message } of v ? checkSendableEmail(v) : []) ctx.addIssue({ code: "custom", message });
+  })
+  .transform((v) => v || null);
 
 /** ほかの会員が登録している電話番号（docs/rules.md「ほかの会員が登録している電話番号は受け付けない」） */
 const PHONE_TAKEN =

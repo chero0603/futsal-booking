@@ -1,4 +1,4 @@
-// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。14・20〜24 が使う
+// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。14・20〜25 が使う
 import assert from "node:assert/strict";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { B, db } from "./harness.mjs";
@@ -82,6 +82,11 @@ export async function openAs(browser, email, problems, options = STILL) {
 }
 
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** 欄の値が value になるまで待つ（台帳の、お客さんの名前と料金は、サーバーに聞いてから入る） */
+export async function filled(page, id, value) {
+  for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);
+  assert.equal(await page.inputValue(id), value, id);
+}
 /** 画面が横にはみ出していないこと（スマホの innerWidth は、はみ出した分だけ広がるので、使わない）。画面を読み終わるのを待つ */
 export async function fits(page) {
   await page.waitForLoadState();

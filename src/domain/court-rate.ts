@@ -50,20 +50,23 @@ export function openHours(rates: CourtRate[], date: string): { start: number; en
 export const overlaps = (a: Span, b: Span) =>
   a.start < b.end && b.start < a.end && a.days.some((day) => b.days.includes(day));
 
+/** 施設のメンバーか。memberUntil は期限の日（メンバーでなければ null）。その日の利用まで、メンバーの料金になる */
+export const isMember = (memberUntil: string | null, date: string) => date <= (memberUntil ?? "");
+
 /**
  * date の start から end までの料金（円）。15 分ごとに 1 時間の金額の 4 分の 1 を足し、1 円未満は最後に切り捨てる。
- * 料金の無い時間か、kind の金額を入れていない時間が混ざれば、借りられないので null
+ * 料金の無い時間か、kind の金額を入れていない時間が混ざれば、借りられないので null。memberUntil は、借りる人のメンバーの期限
  */
 export function quote(
   rates: CourtRate[],
-  v: { date: string; start: number; end: number; kind: string; member: boolean },
+  v: { date: string; start: number; end: number; kind: string; memberUntil: string | null },
 ): number | null {
   const today = ratesOn(rates, v.date);
   let sum = 0;
   for (let at = v.start; at < v.end; at += SLOT) {
     const price = today.find((rate) => rate.start <= at && at < rate.end)?.prices[v.kind];
     if (!price) return null;
-    sum += v.member ? price.member : price.visitor;
+    sum += isMember(v.memberUntil, v.date) ? price.member : price.visitor;
   }
   return Math.floor(sum / (60 / SLOT));
 }

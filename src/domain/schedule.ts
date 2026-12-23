@@ -41,13 +41,15 @@ export const weekdayText = (date: string) =>
   `${"日月火水木金土".charAt(weekday(date))}${isHoliday(date) ? "・祝" : ""}`;
 /** 曜日も付けた日付（例: 12月25日（金）） */
 export const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date)}）`;
+/** 年も付けた日付（例: 2026年12月25日） */
+export const longDate = (date: string) => `${date.slice(0, 4)}年${dayText(date)}`;
 /** 予約か休業の、始まりと終わり */
 export type Period = Pick<CourtUse, "startAt" | "endAt">;
 /** 画面に出す日付（例: 2026年12月25日（金））と時刻（例: 19:00〜21:00）。終わりが次の日の 0 時なら 24:00 と書く */
 export function periodParts({ startAt, endAt }: Period) {
   const date = dateOf(startAt);
   const hours = `${clock(minutesOf(date, startAt))}〜${clock(minutesOf(date, endAt))}`;
-  return { day: `${date.slice(0, 4)}年${fullDate(date)}`, hours };
+  return { day: `${longDate(date)}（${weekdayText(date)}）`, hours };
 }
 /** 日時（例: 2026年12月25日（金） 19:00〜21:00） */
 export function periodText(period: Period) {

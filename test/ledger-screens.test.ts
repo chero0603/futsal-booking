@@ -196,7 +196,7 @@ test("電話番号を入れると、前に予約した人の名前とチーム�
   assert.deepEqual(await draft({ phone: "0312345678", name: "鈴木 一郎" }), {
     ...found,
     filled: ["鈴木 一郎", "", "", "0312345678"],
-    hint: "同じ番号で、鈴木 花子 様の予約があります。",
+    hint: "同じ番号で、鈴木 花子 様が登録されています。",
   });
   const relative = screen(await send(tab, { do: "draft", known: "", phone: "0312345678", name: "鈴木 一郎" })).values;
   const typed = await draft({ ...relative, teamName: "はとば", phone: "09099999999" });
@@ -230,7 +230,7 @@ test("電話番号を入れると、前に予約した人の名前とチーム�
   assert.deepEqual((await draft({ ...retyped, name: "佐藤 次郎" })).filled.slice(0, 2), ["佐藤 次郎", "じろう会"]);
   // 同じ番号のままなら、手で直した名前を変えない
   const renamed = await draft({ ...customer, name: "鈴木 華子", matched: "鈴木 花子" });
-  assert.deepEqual([renamed.filled[0], renamed.hint], ["鈴木 華子", "同じ番号で、鈴木 花子 様の予約があります。"]);
+  assert.deepEqual([renamed.filled[0], renamed.hint], ["鈴木 華子", "同じ番号で、鈴木 花子 様が登録されています。"]);
   // 途中の番号では引かない
   assert.deepEqual(await draft({ phone: "031234", name: "田中" }), {
     filled: ["田中", "", "", "031234"],

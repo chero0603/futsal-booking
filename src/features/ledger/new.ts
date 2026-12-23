@@ -1,11 +1,12 @@
 // 台帳の空きを押した先（docs/booking.md「台帳」）。予約か休業を入れる。毎週くり返すこともできる。
-// 電話番号・時間・コート・種類・回数を変えると、/assets/ledger.js が同じフォームを送り（do=draft）、お客さんの名前と料金の入った
+// お客さん・時間・コート・種類・回数を変えると、/assets/ledger.js が同じフォームを送り（do=draft）、お客さんの名前と料金の入った
 // 画面を受け取る。JavaScript が動かないときは、「予約を入れる」を押したときに同じ画面を出し、確かめてからもう一度押してもらう
 import { Hono } from "hono";
 import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { isOpen, slotOf } from "../../domain/booking.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
+import { memberText } from "../../domain/customer.ts";
 import { duration } from "../../domain/facility.ts";
 import { minutesOf, timeOf } from "../../domain/jst.ts";
 import { weeklySlots, weeksFrom } from "../../domain/ledger.ts";
@@ -18,7 +19,7 @@ import { opened } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { placeOf } from "./change.ts";
 import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, timeError, usesOn, type Values } from "./entry.ts";
-import { bookingForm, closeForm, readPhone, readPrice } from "./forms.ts";
+import { bookingForm, closeForm, customerForm, readPhone, readPrice } from "./forms.ts";
 import { ledgerPage, linkTo } from "./page.ts";
 import { newPanel } from "./views.ts";
 
@@ -51,6 +52,9 @@ async function open(c: C, o: OpenedFacility, sent: Record<string, string | undef
   return { ...entry, weeks, maxWeeks: dates.length, days: [{ date, uses }, ...later] };
 }
 
+/** 欄の値（fill の後）の時間と種類と、お客さんのメンバーの期限 */
+const askedOf = (values: Values) => ({ ...readAsked(values), memberUntil: values["member"] || null });
+
 /** 毎週くり返すときの、入れられない日の知らせ */
 const refusedDays = (days: { date: string; taken: boolean }[]) =>
   [
@@ -64,7 +68,7 @@ const refusedDays = (days: { date: string; taken: boolean }[]) =>
 function refusals(entry: Entry, sent: Values): FieldError[] {
   const error = timeError(entry, sent);
   if (error) return errorOn("start", error);
-  const slots = weeklySlots(entry.court, entry.days, readAsked(sent));
+  const slots = weeklySlots(entry.court, entry.days, askedOf(sent));
   const refused = slots.filter(({ taken, price }) => taken || price === null);
   return refused.length ? errorOn("weeks", refusedDays(refused)) : [];
 }
@@ -99,25 +103,33 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
 /**
  * お客さんを引き、料金を計算し直して、欄の値にする。計算した料金が、前に見せたもの（quoted）から変わっていなければ、手で直した
  * 料金を残す。種類は、その時間に選べるものにそろえる（その日にもう空きが無ければ、選んだもののまま）。listed は、毎週の日ごとの
- * 料金
+ * 料金。member と registered は、欄ではなく、その人のメンバーの期限と、登録してあるアドレス（いつも引き直すので、送られた値は
+ * 使わない）
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
-  const slot = slotOf(entry, entry.court, readAsked(sent));
+  const values = await named(c, o, sent);
+  const { data: customer } = customerForm.safeParse(values);
+  const known = customer && (await c.var.store.customers.match(o.tenant.id, customer));
+  const asked = { ...values, member: known?.memberUntil ?? "", registered: known?.email ?? "" };
+  const slot = slotOf(entry, entry.court, askedOf(asked));
   const quoted = String(slot?.price ?? "");
   const weekly = slot && entry.weeks > 1 ? weeklySlots(entry.court, entry.days, slot) : [];
   return {
-    ...(await named(c, o, sent)),
+    ...asked,
     kind: slot?.kind ?? sent["kind"] ?? "",
     listed: weekly.map(({ price }) => price ?? "").join(),
     ...(quoted === sent["quoted"] ? {} : { price: quoted, quoted }),
   };
 }
 
-/** 電話番号から引いた結果。スタッフが入れた名前が、同じ番号の人（matched）と違えば、そのことを知らせる */
-function foundText({ known, matched, name }: Values) {
+/**
+ * 電話番号から引いた結果。メンバーなら、date の料金のことも。スタッフが入れた名前が、同じ番号の人（matched）と違えば、そのことを知らせる
+ */
+function foundText({ known, matched, name, member }: Values, date: string) {
   if (!known) return "";
+  if (member) return memberText(member, date);
   if (!matched) return "はじめてのお客さんです。";
-  return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様の予約があります。`;
+  return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様が登録されています。`;
 }
 
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
@@ -127,7 +139,7 @@ const isManual = ({ price, quoted }: Values) => readPrice(price) !== Number(quot
  * 時間・コート・種類の欄。使えない時間なら、次の空きを選んでおく。その日にもう空きが無ければ、選んだ時間のまま、ほかの時間か
  * コートを選び直してもらう（入れた名前やメモを、消さないため）
  */
-function choicesOf(entry: Entry, asked: ReturnType<typeof readAsked>) {
+function choicesOf(entry: Entry, asked: ReturnType<typeof askedOf>) {
   const { court, courts, kinds } = entry;
   const slot = slotOf(entry, court, asked);
   if (!slot) {
@@ -144,14 +156,14 @@ function choicesOf(entry: Entry, asked: ReturnType<typeof readAsked>) {
     end: String(end),
     court: court.id,
   };
-  return { asked: { start, end, kind: slot.kind }, place, kinds: slot.kinds.map(kindChoice) };
+  return { asked: { ...asked, start, end, kind: slot.kind }, place, kinds: slot.kinds.map(kindChoice) };
 }
 
 type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; closing?: boolean };
 function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome = {}) {
   const { date, court, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
-  const { asked, place, kinds } = choicesOf(entry, readAsked(values));
+  const { asked, place, kinds } = choicesOf(entry, askedOf(values));
   // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
   const isFixed = isManual(values);
   const panel = newPanel({
@@ -171,7 +183,10 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
       price: isFixed || day.price === null ? "" : yen(day.price),
     })),
     scopes: SCOPES,
-    found: foundText(values),
+    found: foundText(values, date),
+    mailHint: values["registered"]
+      ? `空のままなら、確認のメールは ${values["registered"]} に届きます。`
+      : "入れると、確認のメールが届きます。",
     teamHint: `お客さんのスケジュール表に${o.facility.showTeam ? "出ます" : "は出ません"}。`,
     closing,
   });
@@ -187,7 +202,7 @@ async function sameBooking(c: C, o: OpenedFacility, { court, days }: Entry, sent
   const v = checkValues(bookingForm, sent);
   if (!v.ok) return null;
   const { price: paid, teamName, memo, ...customer } = v.data;
-  const asked = readAsked(sent);
+  const asked = askedOf(sent);
   const slots = weeklySlots(court, days, asked);
   if (slots.some(({ taken }) => !taken)) return null;
   const content = { courtId: court.id, customer, kind: asked.kind, teamName, memo };
@@ -208,12 +223,12 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const { date, court, days, weeks } = entry;
   const values = await fill(c, o, entry, sent);
   const v = checkValues(bookingForm, values);
-  const asked = readAsked(values);
+  const asked = askedOf(values);
   const show = (id: string) =>
     c.redirect(linkTo(c, o, `/bookings/${id}`, { done: weeks > 1 ? "weekly" : "booked" }, date));
   /** 入れずに知らせる。先に埋まっていても、それが同じ予約なら、その予約を見せる */
   const refuse = async (at: Entry, errors: FieldError[]) => {
-    const same = await sameBooking(c, o, at, sent);
+    const same = await sameBooking(c, o, at, { ...sent, member: values["member"] ?? "" });
     return same ? show(same) : page(c, o, at, values, { errors, status: 400 });
   };
   const refused = refusals(entry, values);
@@ -223,6 +238,7 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   if (!v.ok) return page(c, o, entry, values, { errors: v.errors, status: 400 });
 
   const { price, teamName, memo, email, ...customer } = v.data;
+  const to = email ?? (values["registered"] || null);
   const times = weeklySlots(court, days, asked).flatMap(({ date: day, price: quoted }) => {
     if (quoted === null) return [];
     const span = spanOf(day, asked);
@@ -239,7 +255,7 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
     { actor: actorOf(c, "staff", o.userId) },
     (codes) => {
       const booked = times.map((time, i) => ({ ...time, code: codes[i] ?? "" }));
-      return email ? bookedMail(c.env.config, { ...place, to: email }, booked, fees) : null;
+      return to ? bookedMail(c.env.config, { ...place, to }, booked, fees) : null;
     },
   );
   if (id) {
@@ -284,7 +300,8 @@ function sameClosure({ days }: Entry, courts: Entry["courts"], time: { start: nu
 /** 休業にする。毎週くり返すなら、すべての日を休業にする */
 async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const { date, court, days, weeks } = entry;
-  const invalid = (errors: FieldError[], at = entry) => page(c, o, at, sent, { errors, status: 400, closing: true });
+  const invalid = async (errors: FieldError[], at = entry) =>
+    page(c, o, at, await fill(c, o, at, sent), { errors, status: 400, closing: true });
   const v = checkValues(closeForm, sent);
   if (!v.ok) return invalid(v.errors);
   const { scope, note } = v.data;

@@ -1,4 +1,4 @@
-// 1 件を、広い画面では 1 行に、狭い画面では何行かに分けて出す一覧の見た目（「今日」の予約、設定の「スタッフ」）。
+// 1 件を、広い画面では 1 行に、狭い画面では何行かに分けて出す一覧の見た目（「今日」の予約、お客さん、設定の「スタッフ」）。
 // full は、狭い画面で 1 行を使い切るもの、do は、ボタンの並び。broad は、読む幅の画面で、一覧だけを広げる枠
 export const LIST_CSS = `
 .entries{list-style:none;margin:0;padding:0;border:solid var(--ink);border-width:1px 0;background:var(--paper)}
@@ -8,13 +8,15 @@ export const LIST_CSS = `
 .entries .do{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:var(--s2)}
 .visits li{scroll-margin-top:40vh}
 .visits .done{background:var(--ground)}
-.visits .full a{display:inline-block;padding:var(--s2) 0;font-weight:700}
+:is(.visits,.people) .full a{display:inline-block;padding:var(--s2) 0;font-weight:700}
 .visits .do:has(button+button) strong{flex-basis:100%}
 .visits [value=arrived]{background:var(--ink);color:var(--paper)}
+.people .memo{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 @media (min-width:1200px){
 .entries .full,.entries .do{grid-column:auto;margin:0}
 .visits li{grid-template-columns:130px 150px 1fr 90px 160px 340px}
 .visits .price{text-align:right}
+.people li{grid-template-columns:2fr 112px 88px 2fr 272px 3fr}
 .staff li{grid-template-columns:2fr 3fr 96px 192px 172px 164px}
 .broad{position:relative;left:50%;width:1152px;translate:-50%}
 }

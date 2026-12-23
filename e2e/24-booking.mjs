@@ -222,8 +222,9 @@ await step("予約した後の画面から、ユーザーネームを入れる�
 const BOOK = path("A", 14, 15);
 await step("コードを確かめるまで、そのアドレスが会員か、施設のお客さんかは、画面にも応答の違いにも出ない", async () => {
   const REGULAR = "irie-regular@example.com";
+  // 施設のメンバー
   db.prepare(
-    `INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "createdAt") VALUES ('irie-regular', 'irie', ?, '常連', '09033330009', ?)`,
+    `INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "memberUntil", "createdAt") VALUES ('irie-regular', 'irie', ?, '常連', '09033330009', '2099-12-31', ?)`,
   ).run(REGULAR, new Date().toISOString());
   assert.ok(userId(MEMBER), "会員");
   resetThrottle();

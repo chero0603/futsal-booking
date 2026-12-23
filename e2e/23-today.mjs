@@ -181,25 +181,40 @@ await step("「来なかった」を押すと、規定のキャンセル料が�
   assert.deepEqual(saved(first), ["booked", null], "ほかの予約は変わらない");
 });
 
-await step("メニューから、今日・台帳・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない", async () => {
-  const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
-  await page.goto(TOP);
-  assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), ["今日", "台帳", "設定", "アカウント"]);
-  for (const [name, path, heading] of [
-    ["台帳", "/staff/t/midori/schedule", "台帳"],
-    ["設定", "/staff/t/midori/settings", "設定"],
-    ["今日", "/staff/t/midori", `今日 ${fullDate(today)}`],
-    ["アカウント", "/staff/account", "アカウント"],
-  ]) {
-    await menuOf(page).getByRole("link", { name, exact: true }).click();
-    await page.waitForURL(B + path);
-    assert.equal(await page.locator("h1").innerText(), heading);
-    assert.equal(await menuOf(page).locator('[aria-current="page"]').innerText(), name);
-  }
-  const member = (await openAs(browser, MEMBER, problems)).page;
-  await member.goto(TOP);
-  assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), ["今日", "台帳", "アカウント"]);
-});
+await step(
+  "メニューから、今日・台帳・お客さん・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない",
+  async () => {
+    const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
+    await page.goto(TOP);
+    assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), [
+      "今日",
+      "台帳",
+      "お客さん",
+      "設定",
+      "アカウント",
+    ]);
+    for (const [name, path, heading] of [
+      ["台帳", "/staff/t/midori/schedule", "台帳"],
+      ["お客さん", "/staff/t/midori/customers", "お客さん"],
+      ["設定", "/staff/t/midori/settings", "設定"],
+      ["今日", "/staff/t/midori", `今日 ${fullDate(today)}`],
+      ["アカウント", "/staff/account", "アカウント"],
+    ]) {
+      await menuOf(page).getByRole("link", { name, exact: true }).click();
+      await page.waitForURL(B + path);
+      assert.equal(await page.locator("h1").innerText(), heading);
+      assert.equal(await menuOf(page).locator('[aria-current="page"]').innerText(), name);
+    }
+    const member = (await openAs(browser, MEMBER, problems)).page;
+    await member.goto(TOP);
+    assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), [
+      "今日",
+      "台帳",
+      "お客さん",
+      "アカウント",
+    ]);
+  },
+);
 
 await step("「今日」の画面は、長い名前・チーム名・コートの名前でも、どの幅でも、自分の列からはみ出さない", async () => {
   const long = "MinatoEkimaeIndoorFutsalPark01".repeat(2);

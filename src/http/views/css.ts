@@ -35,7 +35,7 @@ form{margin:0}
 .menu a[aria-current]{font-weight:700;border-bottom-color:var(--ink)}
 @media (max-width:640px){
 .menu{position:fixed;inset:auto 0 0;z-index:5;min-height:var(--bar);background:var(--paper);border-top:1px solid var(--ink)}
-.menu a{flex:1;padding:0 var(--s1);font-size:var(--t1);text-align:center}
+.menu a{flex:1;padding:0;font-size:var(--t1);white-space:nowrap}
 .menu a[aria-current]{border-bottom-color:transparent;border-top-color:var(--ink)}
 body:has(.menu){padding-bottom:var(--bar)}
 }

@@ -17,6 +17,7 @@ import {
   isVisible,
   onBooking,
   opened,
+  stateOf,
   visitLink,
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
@@ -37,7 +38,7 @@ const labelOf = (booking: Booking, visit: Visit) =>
 const valueOf = ({ status }: Booking, visit: Visit) => [visit, status].join();
 
 const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
-  const { id, courtId, name, teamName, price, code, status, cancelFee } = booking;
+  const { id, courtId, name, teamName, price, code } = booking;
   const top = `/staff/t/${o.tenant.id}/bookings/${id}`;
   return {
     id,
@@ -48,12 +49,7 @@ const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
     teamName,
     price: yen(price),
     code: codeText(code),
-    state:
-      status === "arrived"
-        ? "受付済み"
-        : status === "noShow"
-          ? `来なかった（キャンセル料 ${yen(cancelFee ?? 0)}）`
-          : null,
+    state: stateOf(booking),
     action: `${top}/visit`,
     visits: visitsOf(booking, now).map((visit) => ({ value: valueOf(booking, visit), label: labelOf(booking, visit) })),
   };

@@ -6,6 +6,7 @@ import { type BookingDay, checkBooking, codeText, MAX_AHEAD } from "../../domain
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { type CancelFee, chargeText, feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
+import { memberText } from "../../domain/customer.ts";
 import { maskEmail } from "../../domain/email.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
 import { periodParts, placeText } from "../../domain/schedule.ts";
@@ -15,6 +16,7 @@ import {
   bookPath,
   dayPath,
   type Facility,
+  memberOf,
   onFacility,
   phoneLink,
   RESERVATIONS_LOGIN,
@@ -25,7 +27,15 @@ import {
   weekPath,
 } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
-import { type Checked, checked, checkForm, customerName, customerPhone, teamName } from "../../http/forms.ts";
+import {
+  type Checked,
+  checked,
+  checkValues,
+  customerName,
+  customerPhone,
+  sentValues,
+  teamName,
+} from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
@@ -60,6 +70,8 @@ const onSlot = (run: (c: C, o: Opened) => Response | Promise<Response>) =>
 
 /** 確定できるときの、料金とキャンセル料 */
 type Offer = Extract<ReturnType<typeof checkBooking>, { price: number }>;
+/** 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限 */
+type Applicant = Visitor & { member: Awaited<ReturnType<typeof memberOf>> };
 const bookForm = z.object({ name: customerName, phone: customerPhone, teamName, showName: checked });
 /** 確かめる画面から送られた値 */
 type Sent = Checked<z.infer<typeof bookForm>>;
@@ -95,10 +107,12 @@ async function lost(c: C, o: Opened, who: Visitor, error: "taken" | "closed" | "
 }
 
 /** 確定できるかを確かめる。できなければ、そのときの画面を返す。sent は、確定するときに送られた値（見せた金額も入っている） */
-async function offerOf(c: C, o: Opened, who: Visitor, sent?: Sent): Promise<Offer | Response> {
+async function offerOf(c: C, o: Opened, who: Applicant, sent?: Sent): Promise<Offer | Response> {
   const { facility, court, day, asked } = o;
+  const memberUntil = who.member?.memberUntil ?? null;
   const ahead = await c.var.store.ownBookings.ahead(facility.tenantId, who, day.now);
-  const check = checkBooking(day, court, asked, { fees: facility.courtFees, ahead, shown: sent?.sent["terms"] });
+  const given = { fees: facility.courtFees, ahead, shown: sent?.sent["terms"] };
+  const check = checkBooking(day, court, { ...asked, memberUntil }, given);
   return check.result === "ok" || check.result === "changed" ? check : lost(c, o, who, check.result, sent);
 }
 
@@ -109,7 +123,7 @@ type Filled = { values: Record<string, string>; errors?: FieldError[]; notice?: 
 function bookPage(
   c: C,
   o: Opened,
-  who: Visitor,
+  { member, ...who }: Applicant,
   { price, cancel, terms }: Offer,
   { values, errors = [], notice = null }: Filled,
 ) {
@@ -117,10 +131,13 @@ function bookPage(
   const kind = facility.kinds.length > 1 ? facility.kinds.find(({ id }) => id === asked.kind)?.name : undefined;
   const body = bookBody({
     guest: who.userId === null ? { email: maskEmail(who.email), change: loginPath(o) } : null,
+    member,
+    ...phoneLink(facility),
     action: bookPath(facility, asked),
     ...periodParts(spanOf(asked)),
     place: [facility.name, court.name, ...(kind ? [kind] : [])].join("・"),
     price: yen(price),
+    memberNote: member ? memberText(member.memberUntil, asked.date) : "",
     fees: feesText(facility.courtFees),
     cancel: chargeText(cancel),
     terms,
@@ -133,10 +150,10 @@ function bookPage(
 }
 
 /** 本人を確かめていなければ、確かめた後に、同じ枠の画面へ戻ってもらう */
-const onBook = (run: (c: C, o: Opened, who: Visitor) => Promise<Response>) =>
+const onBook = (run: (c: C, o: Opened, who: Applicant) => Promise<Response>) =>
   onSlot(async (c, o) => {
     const who = await visitorOf(c);
-    return who ? run(c, o, who) : c.redirect(loginPath(o));
+    return who ? run(c, o, { ...who, member: await memberOf(c, o.facility, who) }) : c.redirect(loginPath(o));
   });
 
 booking.get(
@@ -158,12 +175,14 @@ booking.get(
 booking.post(
   "/f/:slug/book",
   onBook(async (c, o, who) => {
-    const v = await checkForm(c, bookForm);
+    const sent = await sentValues(c);
+    // メンバーの名前と電話番号は、送られたものを使わない
+    const v = checkValues(bookForm, { ...sent, ...who.member });
     const offer = await offerOf(c, o, who, v);
     if (offer instanceof Response) return offer;
     const notice = offer.result === "changed" ? CHANGED : null;
-    if (!v.ok) return bookPage(c, o, who, offer, { values: v.sent, errors: v.errors, notice });
-    if (notice) return bookPage(c, o, who, offer, { values: v.sent, notice });
+    if (!v.ok) return bookPage(c, o, who, offer, { values: sent, errors: v.errors, notice });
+    if (notice) return bookPage(c, o, who, offer, { values: sent, notice });
     const { facility, court, asked } = o;
     const { courtFees: fees } = facility;
     const { name, phone, ...team } = v.data;

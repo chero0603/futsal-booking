@@ -44,6 +44,13 @@ export async function visitorOf(c: C): Promise<Visitor | null> {
   return email ? { userId: null, email, name: "", phone: null } : null;
 }
 
+/** 本人が、この施設のメンバー（期限が切れた人も）なら、施設に登録してある名前・電話番号・期限。メンバーでなければ null */
+export async function memberOf(c: C, { tenantId }: Pick<Facility, "tenantId">, { userId, email }: Visitor) {
+  // ネットで名乗る名前と電話番号は、本人の見分けに使わない（src/infra/db/customers.ts の SAME_CUSTOMER）
+  const found = await c.var.store.customers.match(tenantId, { userId, email, name: "", phone: "" });
+  return found?.memberUntil ? { name: found.name, phone: found.phone, memberUntil: found.memberUntil } : null;
+}
+
 /** 本人を確かめていなければ、確かめた後に予約の一覧を開くログイン画面 */
 export const RESERVATIONS_LOGIN = withNext("/login", RESERVATIONS);
 /** 本人を確かめた人にだけ、run の画面を出す */

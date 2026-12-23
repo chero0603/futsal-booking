@@ -1,6 +1,9 @@
-// 施設のお客さんの読み書き（docs/booking.md「予約」）。どの文も tenantId で絞り、ほかの施設の行には触れない
+// 施設のお客さんの読み書き（docs/booking.md「予約」「お客さんとメンバー」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
-import { one } from "./rows.ts";
+import type { Actor } from "../../domain/audit.ts";
+import { contactChange, type CustomerContent, MAX_LISTED, memberChange } from "../../domain/customer.ts";
+import { recordIfChanged } from "./audit-log.ts";
+import { all, changes, one } from "./rows.ts";
 
 /** ネットで予約する本人。userId は会員の番号（会員でなければ null）、email は確かめたメールアドレス（確かめていなければ null） */
 export type Booker = { userId: string | null; email: string | null };
@@ -10,6 +13,9 @@ export type Customer = { name: string; phone: string; email: string | null; user
 /** お客さんの行 p が、本人のものか。会員と結んでいない行は、アドレスで見分ける。値は、会員の番号・アドレスの順に渡す */
 export const OWNED = `(p."userId" = ? OR (p."userId" IS NULL AND p."email" = ?))`;
 
+/** 電話番号（?3）と名前（?4）が同じ。名前の空白は、あってもなくても同じとする */
+const SAME_CONTACT = `("phone" = ?3 AND replace("name", ' ', '') = replace(?4, ' ', ''))`;
+
 /**
  * 予約する人のアドレス。会員なら、渡された値（予約を送ったときに読んだもの）ではなく、書き込むときに確かめてあるものを使う。その間に
  * アドレスを変えていると、前のアドレスの行ができて、後でそのアドレスを使う人の予約が、この会員のものになるため
@@ -18,14 +24,16 @@ const EMAIL = `iif(?5 IS NULL, ?2, (SELECT "email" FROM "user" WHERE "id" = ?5 A
 
 /**
  * 同じお客さんの行の ID を引く式。値は customerKey の順に渡す。同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、
- * アドレスを聞いていない、電話番号と名前が同じ行を使う。会員が自分で予約したときは、会員の行か、だれとも結んでいない同じ
- * アドレスの行だけを使う。ネットで名乗った電話番号と名前は、本人のものか確かめていないので、それだけを手がかりに、本人の予約にも、
- * ほかの人の予約にもしない（予約が、別の人から見えてしまうため）
+ * 電話番号と名前が同じ、アドレスを聞いていない行か、メンバーの行（いまアドレスを聞いていないときだけ）を使う。会員が自分で
+ * 予約したときは、会員の行か、だれとも結んでいない同じアドレスの行だけを使う。ネットで名乗った電話番号と名前は、本人のものか
+ * 確かめていないので、それだけを手がかりに、本人の予約にも、ほかの人の予約にもしない（予約が、別の人から見えてしまうため）。
+ * メンバーの電話番号と名前は、施設が確かめて登録したもので、ネットでは変えられない（saveCustomer）ので、手がかりにする
  */
 export const SAME_CUSTOMER = `(SELECT "id" FROM "customer" WHERE "tenantId" = ?1
   AND ("userId" = ?5 OR ("email" = ${EMAIL} AND (?5 IS NULL OR "userId" IS NULL))
-    OR (?6 AND "userId" IS NULL AND "email" IS NULL AND "phone" = ?3 AND "name" = ?4))
-  ORDER BY "userId" = ?5 DESC, "email" = ${EMAIL} DESC, "createdAt", "id" LIMIT 1)`;
+    OR (?6 AND ${SAME_CONTACT}
+      AND (("userId" IS NULL AND "email" IS NULL) OR (?2 IS NULL AND "memberUntil" IS NOT NULL))))
+  ORDER BY "userId" = ?5 DESC, "email" = ${EMAIL} DESC, "memberUntil" DESC, "createdAt", "id" LIMIT 1)`;
 /** SAME_CUSTOMER を使う文の、?1〜?6 の値（施設・アドレス・電話番号・名前・会員・スタッフが入れるか） */
 export const customerKey = (tenantId: string, { email, phone, name, userId }: Customer) => [
   tenantId,
@@ -38,7 +46,8 @@ export const customerKey = (tenantId: string, { email, phone, name, userId }: Cu
 
 /**
  * お客さんの行を直すか、無ければ作る文。会員が予約したら、その会員と結ぶ。聞いていないアドレスでは、前に聞いたものを消さない。
- * byStaff（スタッフが聞いたか）と bySelf（本人が入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。
+ * 本人がネットで入れた電話番号と名前では、施設が登録したメンバーのものを変えない。byStaff（スタッフが聞いたか）と bySelf（本人が
+ * 入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。
  * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻）。予約の行は、
  * この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
  */
@@ -49,28 +58,160 @@ export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now:
        SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ${EMAIL}, ?3, ?4, ?5, ?6, NOT ?6, ?7
        FROM (SELECT ${SAME_CUSTOMER} AS "id") p
        WHERE ${when}
-       ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"), "phone" = excluded."phone",
-         "name" = excluded."name", "userId" = coalesce(excluded."userId", "userId"),
-         "byStaff" = ?6 OR ("byStaff" AND "phone" = excluded."phone" AND "name" = excluded."name"),
-         "bySelf" = NOT ?6 OR ("bySelf" AND "phone" = excluded."phone" AND "name" = excluded."name")`,
+       ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"),
+         "phone" = iif(?6 OR "memberUntil" IS NULL, excluded."phone", "phone"),
+         "name" = iif(?6 OR "memberUntil" IS NULL, excluded."name", "name"),
+         "userId" = coalesce(excluded."userId", "userId"),
+         "byStaff" = ?6 OR ("byStaff" AND ("memberUntil" IS NOT NULL OR ("phone" = excluded."phone" AND "name" = excluded."name"))),
+         "bySelf" = iif("phone" = excluded."phone" AND "name" = excluded."name", "bySelf" OR NOT ?6,
+           NOT ?6 AND ("bySelf" OR "memberUntil" IS NULL))`,
     )
     .bind(...customerKey(tenantId, v), now.toISOString());
 
+const customerRow = z.object({
+  id: z.string(),
+  name: z.string(),
+  phone: z.string(),
+  email: z.string().nullable(),
+  memberUntil: z.string().nullable(),
+  /** ネットで予約した会員なら、その番号 */
+  userId: z.string().nullable(),
+});
+type CustomerRow = z.infer<typeof customerRow>;
+const listRow = customerRow
+  .pick({ id: true, name: true, phone: true, memberUntil: true })
+  /** 取り消したものを除いた予約の数と、いちばん新しい予約のチーム名とメモ（予約が無ければ null） */
+  .extend({ count: z.number(), teamName: z.string().nullable(), memo: z.string().nullable() });
+
+/**
+ * スタッフが足そうとしているお客さんと、同じ人の行の ID を引く式。値は、施設・アドレス・電話番号・名前の順に渡す。アドレスが
+ * 同じ人か、電話番号と名前が同じ人（どちらのアドレスも分かっていて、違うときは、別の人とする）。ネットで名乗っただけの人も
+ * 出し、スタッフに確かめてもらう
+ */
+const REGISTERED = `(SELECT "id" FROM "customer" WHERE "tenantId" = ?1
+  AND ("email" = ?2 OR (${SAME_CONTACT} AND (?2 IS NULL OR "email" IS NULL)))
+  ORDER BY "email" = ?2 DESC, "createdAt", "id" LIMIT 1)`;
+
+/** お客さんの行の中身。直す前と同じままかを確かめるのに使う */
+const COLUMNS = ["name", "phone", "email", "memberUntil", "userId"] as const;
+
+/**
+ * お客さんを直す。before は、直す人が見ていた行。その間に変わっていたか、同じアドレスのお客さんがほかにいれば、何もせず false
+ */
+async function changeCustomer(
+  db: D1Database,
+  tenantId: string,
+  before: CustomerRow,
+  after: CustomerContent,
+  actor: Actor,
+  now: Date,
+) {
+  const log = (action: "customer.change" | "customer.change_member", detail: string) =>
+    detail ? [recordIfChanged(db, action, actor, before.id, now, { detail })] : [];
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE OR IGNORE "customer" SET "name" = ?, "phone" = ?, "email" = ?, "memberUntil" = ?, "byStaff" = 1,
+           "bySelf" = "bySelf" AND "name" = ? AND "phone" = ? AND "email" IS ?
+         WHERE "tenantId" = ? AND "id" = ? AND ${COLUMNS.map((column) => `"${column}" IS ?`).join(" AND ")}`,
+      )
+      .bind(
+        after.name,
+        after.phone,
+        after.email,
+        after.memberUntil,
+        ...[after.name, after.phone, after.email],
+        tenantId,
+        before.id,
+        ...COLUMNS.map((column) => before[column]),
+      ),
+    ...log("customer.change", contactChange(before, after)),
+    ...log("customer.change_member", memberChange(before.memberUntil, after.memberUntil)),
+  ]);
+  return changes(results);
+}
+
 export const customerStore = (db: D1Database) => ({
   /**
-   * 電話番号が同じお客さんの名前と、その予約のチーム名。何人かいれば、いちばん新しく予約した人。ネットで名乗っただけの番号は
-   * 打ち間違いかもしれないので、スタッフが聞いた人を先にする。アドレスは返さない（台帳にそのまま入ると、予約がアドレスの持ち主の
-   * ものになる）
+   * 電話番号が同じお客さんの名前と、その予約のチーム名。何人かいれば、いちばん新しく予約したか、登録された人。ネットで名乗った
+   * だけの番号は打ち間違いかもしれないので、スタッフが聞いた人を先にする。アドレスは返さない（台帳にそのまま入ると、予約が
+   * アドレスの持ち主のものになる）
    */
   latest: (tenantId: string, phone: string) =>
     one(
       db
         .prepare(
-          `SELECT p."name", b."teamName" FROM "customer" p
-           JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
-           WHERE p."tenantId" = ? AND p."phone" = ? ORDER BY p."byStaff" DESC, b."createdAt" DESC, b."id" LIMIT 1`,
+          `SELECT p."name", coalesce(b."teamName", '') AS "teamName" FROM "customer" p
+           LEFT JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
+           WHERE p."tenantId" = ? AND p."phone" = ?
+           ORDER BY p."byStaff" DESC, coalesce(b."createdAt", p."createdAt") DESC, p."id", b."id" LIMIT 1`,
         )
         .bind(tenantId, phone),
       z.object({ name: z.string(), teamName: z.string() }),
     ),
+
+  /** v の人が予約すると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */
+  match: (tenantId: string, v: Customer) =>
+    one(
+      db.prepare(`SELECT * FROM "customer" WHERE "id" = ${SAME_CUSTOMER}`).bind(...customerKey(tenantId, v)),
+      customerRow,
+    ),
+
+  /** v の人が、もう登録されていれば、その行 */
+  registered: (tenantId: string, v: CustomerContent) =>
+    one(
+      db.prepare(`SELECT * FROM "customer" WHERE "id" = ${REGISTERED}`).bind(tenantId, v.email, v.phone, v.name),
+      customerRow,
+    ),
+
+  /** 退会したお客さんと、ほかの施設のお客さんは null */
+  find: (tenantId: string, id: string) =>
+    one(
+      db.prepare(`SELECT * FROM "customer" WHERE "tenantId" = ? AND "id" = ? AND "name" <> ''`).bind(tenantId, id),
+      customerRow,
+    ),
+
+  /**
+   * 名前（空白を除く）・電話番号・メールアドレスのどれかに、さがす文字が入っているお客さん。空なら全員。phone は、電話番号の形で
+   * なければ null。新しく予約したか、登録された順に、MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
+   */
+  search: (tenantId: string, v: { name: string; phone: string | null; email: string }) =>
+    all(
+      db
+        .prepare(
+          `SELECT p."id", p."name", p."phone", p."memberUntil", b."teamName", b."memo", (
+             SELECT count(*) FROM "booking"
+             WHERE "tenantId" = p."tenantId" AND "customerId" = p."id" AND "status" <> 'canceled'
+           ) AS "count"
+           FROM "customer" p LEFT JOIN "booking" b ON b."id" = (
+             SELECT "id" FROM "booking" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
+             ORDER BY "createdAt" DESC, "id" LIMIT 1
+           )
+           WHERE p."tenantId" = ? AND p."name" <> ''
+             AND (instr(replace(lower(p."name"), ' ', ''), lower(?)) OR instr(p."phone", ?) OR instr(p."email", ?))
+           ORDER BY coalesce(b."createdAt", p."createdAt") DESC, p."id" LIMIT ${MAX_LISTED + 1}`,
+        )
+        .bind(tenantId, v.name, v.phone, v.email),
+      listRow,
+    ),
+
+  /** お客さんを足して、その ID を返す。同じ人がもう登録されていれば、足さずに null */
+  add: async (tenantId: string, v: CustomerContent, actor: Actor, now = new Date()) => {
+    const id = crypto.randomUUID();
+    const member = memberChange(null, v.memberUntil);
+    const results = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "memberUntil", "createdAt")
+           SELECT ?5, ?1, ?2, ?3, ?4, 1, ?6, ?7 WHERE ${REGISTERED} IS NULL`,
+        )
+        .bind(tenantId, v.email, v.phone, v.name, id, v.memberUntil, now.toISOString()),
+      recordIfChanged(db, "customer.create", actor, id, now),
+      ...(member ? [recordIfChanged(db, "customer.change_member", actor, id, now, { detail: member })] : []),
+    ]);
+    return changes(results) ? id : null;
+  },
+
+  change: (tenantId: string, before: CustomerRow, after: CustomerContent, actor: Actor, now = new Date()) =>
+    changeCustomer(db, tenantId, before, after, actor, now),
 });

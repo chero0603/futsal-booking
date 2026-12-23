@@ -9,6 +9,7 @@ create table "customer" (
   "phone" text not null, -- ハイフンなしの数字。退会した会員なら ''
   "byStaff" integer not null default 0 check ("byStaff" in (0, 1)), -- いまの名前と電話番号を、スタッフが聞いて入れたか
   "bySelf" integer not null default 0 check ("bySelf" in (0, 1)), -- いまの名前と電話番号を、本人がネットで入れたか（どちらも同じものを入れれば、両方 1）
+  "memberUntil" text, -- 施設のメンバーの期限の日（日本時間の YYYY-MM-DD）。この日の利用まで、メンバーの料金になる。メンバーでなければ null
   "createdAt" text not null,
   unique ("tenantId", "id"),
   unique ("userId", "tenantId"), -- 施設をまたいで、会員とアドレスから引けるように、どちらも先に置く
@@ -48,13 +49,14 @@ create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の�
 -- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
-  update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = ''
+  update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = '', "memberUntil" = null
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;
 
 -- 会員がメールアドレスを変えたら、その会員のお客さんの行も変える（アドレスを変える所は、会員の画面と管理画面の 2 つある）。
 -- 前のアドレスを後で別の人が使っても、その人のものにならないように、前のアドレスで入れた行を先に会員と結ぶ。
--- 新しいアドレスの行が別にあれば、1 行にまとめる
+-- 新しいアドレスの行が別にあれば、1 行にまとめる（名前・電話番号・それをスタッフが聞いたか・メンバーの期限は、期限の遅いほうの
+-- ものを残す）
 create trigger "customer_follow_email" after update of "email" on "user"
 when new."email" <> old."email"
 begin
@@ -66,6 +68,12 @@ begin
       select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
       where other."email" = new."email" and other."userId" is null
     );
+  update "customer" set ("name", "phone", "byStaff", "bySelf", "memberUntil") = (
+      select same."name", same."phone", same."byStaff", same."bySelf", same."memberUntil" from "customer" same
+      where same."tenantId" = "customer"."tenantId"
+        and (same."userId" = new."id" or (same."userId" is null and same."email" = new."email"))
+      order by same."memberUntil" desc, same."userId" is null limit 1
+    ) where "userId" = new."id";
   delete from "customer" where "email" = new."email" and "userId" is null
     and "tenantId" in (select "tenantId" from "customer" where "userId" = new."id");
   update "customer" set "email" = new."email" where "userId" = new."id";
