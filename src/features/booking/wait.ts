@@ -18,8 +18,9 @@ const PATH = "/f/:slug/events/:eventId/wait";
 
 /** 待てないときに、人数を選ぶ所で出す知らせ。選べない人数なら、そのわけは、選ぶ所がいつも出している */
 const REFUSED = { open: "opened", canceled: "closed", closed: "closed", short: undefined } as const;
-/** 待てなければ、人数を選ぶ所に戻す。待てれば null */
-function refused(c: C, o: Opened) {
+/** 待てなければ、人数を選ぶ所に戻す（申し込み済みなら、そこで、そう知らせる）。待てれば null */
+async function refused(c: C, o: Opened, who: Applicant) {
+  if (await entered(c, o, who)) return pickAgain(c, o);
   const check = checkWait(o.event, o.counts, new Date());
   return check === "ok" ? null : pickAgain(c, o, REFUSED[check]);
 }
@@ -38,11 +39,10 @@ function waitPage(c: C, { facility, event, counts }: Opened, who: Applicant, fil
 
 wait.get(
   PATH,
-  onEvent(waitPath, async (c, o, who) => {
-    // 申し込み済みなら、イベントのページが、そう知らせる
-    if (await entered(c, o, who)) return pickAgain(c, o);
-    return refused(c, o) ?? waitPage(c, o, who, { values: await lastContact(c, who) });
-  }),
+  onEvent(
+    waitPath,
+    async (c, o, who) => (await refused(c, o, who)) ?? waitPage(c, o, who, { values: await lastContact(c, who) }),
+  ),
 );
 
 wait.post(
@@ -52,7 +52,7 @@ wait.post(
     const sent = await sentValues(c);
     // メンバーの名前と電話番号は、送られたものを使わない
     const v = checkValues(contactForm, { ...sent, ...who.member });
-    const back = refused(c, o);
+    const back = await refused(c, o, who);
     if (back) return back;
     if (!v.ok) return waitPage(c, o, who, { values: sent, errors: v.errors });
     const { userId, email } = who;
@@ -62,7 +62,8 @@ wait.post(
       { actor: visitorActor(c, userId), detail: countsText(event, facility.kinds, counts) },
     );
     if (added) return c.redirect(`${RESERVATIONS}?done=waiting`);
-    // 申し込み済みか、確かめた後に、空きが出たか、中止になった
-    return refused(c, { ...o, event: (await findEvent(c, facility)) ?? event }) ?? pickAgain(c, o);
+    // 確かめた後に、空きが出たか、中止になったか、自分の別の端末が先に申し込んだ
+    const latest = { ...o, event: (await findEvent(c, facility)) ?? event };
+    return (await refused(c, latest, who)) ?? pickAgain(c, o);
   }),
 );

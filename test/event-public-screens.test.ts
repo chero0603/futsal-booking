@@ -185,5 +185,7 @@ test("ほかの施設のイベントは、一覧にも表にも混ざらない",
   }
   // 自分の施設のイベントに、ほかの施設のコートは使えない
   const stolen = await create(tab, { "court-B": "", "court-Z": "1", name: "だめ" });
-  assert.deepEqual(screen(stolen).errors, { courts: "コートを、1 つ以上選んでください。" });
+  assert.deepEqual(screen(stolen).errors, {
+    courts: "選んだコートに、使えなくなったものがあります。選び直してください。",
+  });
 });

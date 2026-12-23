@@ -3,6 +3,7 @@
 // test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { LEFT } from "../src/domain/booking-mail.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 
@@ -508,7 +509,12 @@ test("本人は、コートの予約とイベントの申し込みを、いっ�
   assert.deepEqual([found?.price, found?.status, found?.facility], [1500, "booked", "t1"]);
   assert.equal(await ownBookings.find(mine, HANAKO), null, "ほかの人の申し込み");
   // 申し込み済みか
-  assert.equal((await ownBookings.entered("t1", id, taro))?.id, mine);
+  assert.deepEqual(await ownBookings.entered("t1", id, taro), {
+    id: mine,
+    counts: { general: 2 },
+    name: "山田 次郎",
+    phone: "09000000001",
+  });
   assert.equal(await ownBookings.entered("t2", id, taro), null);
   assert.equal(await ownBookings.entered("t1", id, { userId: null, email: "c@example.jp" }), null);
   // 名前と電話番号は、いちばん新しく予約したときのもの。前に使った施設にも、イベントの施設が入る
@@ -681,6 +687,41 @@ test("取り消しで空くと、待っている全員に 1 通ずつ届く。�
   assert.equal(sent.length, 3);
 });
 
+test("空いた人数は、知らせを入れるときの残りになる。空きが無ければ、知らせない", async () => {
+  const db = await setUp({ capacity: 6, minimum: null });
+  const { events, id, rows } = db;
+  const [first = "", second = ""] = [
+    await enter(db, id, HANAKO, { counts: { general: 2 } }),
+    await enter(db, id, JIRO),
+  ].map(String);
+  fill(db.db, id, 3);
+  await wait(db, id);
+  const opened = { subject: "空き", text: `空いた人数：${LEFT}人。残りは、${LEFT}人` };
+  const texts = () => rows("mailOutbox", "text").flat();
+  // ほとんど同時に取り消されて、どちらも、もう一方が空ける前に知らせる文を作っていても、合わせた数になる
+  await cancel(db, first, { opened });
+  await cancel(db, second, { opened });
+  assert.deepEqual(texts(), ["空いた人数：2人。残りは、2人", "空いた人数：3人。残りは、3人"]);
+  fill(db.db, id, 3);
+  const before = (await events.find("t1", id)) ?? assert.fail();
+  assert.equal(await events.change("t1", before, { ...before, closeHours: 0 }, log(), opened), true);
+  assert.equal(texts().length, 2, "満員のまま");
+});
+
+test("断った申し込みと、待てなかったときは、お客さんの行を残さない。前からある名前も変えない", async () => {
+  const db = await setUpFull();
+  const { held, id, rows } = db;
+  const before = rows("customer", "email", "name");
+  assert.equal(before.length, 1);
+  assert.equal(await enter(db, id, TARO), null, "満員");
+  assert.equal(await enter(db, id, HANAKO, { name: "別の名前" }), null, "申し込み済み");
+  assert.equal(await wait(db, id, HANAKO, { name: "別の名前" }), false, "申し込み済み");
+  await cancel(db, held);
+  assert.equal(await wait(db, id, TARO), false, "空きがある");
+  assert.equal(await wait(db, id, HANAKO, { name: "別の名前" }), false, "空きがある");
+  assert.deepEqual(rows("customer", "email", "name"), before);
+});
+
 test("定員を増やしたときも、待っている全員に届く。直せなかったときと、知らせる文を渡さないときは、届かない", async () => {
   const db = await setUpFull();
   const { events, id, rows } = db;
@@ -825,4 +866,27 @@ test("会員がアドレスを変えると、変えた先のアドレスでの�
     ["山田 太郎"],
   );
   assert.equal(rows("eventWait").length, 1);
+});
+
+test("会員がアドレスを変えて、申し込んだ行と待っている行がまとまると、申し込み済みのイベントは、もう待たない", async () => {
+  const db = await setUpFull();
+  const { events, held, id, waits } = db;
+  const old = db.addUser("u1", "old@example.jp");
+  const next = { userId: null, email: "new@example.jp" };
+  await wait(db, id, next);
+  await wait(db, id, JIRO);
+  await cancel(db, held);
+  await enter(db, id, old);
+  // 前のアドレスで申し込んで取り消したイベントは、待ったまま
+  const other =
+    (await events.add("t1", event({ capacity: 1, minimum: null, courtIds: ["A"] }), STAFF)) ?? assert.fail();
+  await cancel({ ...db, id: other }, (await enter(db, other, old)) ?? assert.fail());
+  await enter(db, other, HANAKO);
+  await wait(db, other, next);
+  db.db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').run(next.email, "u1");
+  assert.deepEqual(
+    (await waits.of({ userId: "u1", email: next.email }, NOW)).map(({ eventId }) => eventId),
+    [other],
+  );
+  assert.equal((await waits.ofEvent("t1", id)).length, 1, "ほかの人は、待ったまま");
 });

@@ -4,7 +4,6 @@ import { type BookingContent, codeText } from "./booking.ts";
 import { type CancelFee, feeText, sortFees } from "./cancel-fee.ts";
 import { yen } from "./court-rate.ts";
 import { EVENT_TYPES, type EventType } from "./event.ts";
-import { leftOf } from "./event-status.ts";
 import { FOOTER, type Mail } from "./mail.ts";
 import { type Period, periodText } from "./schedule.ts";
 
@@ -119,17 +118,15 @@ export const eventCanceledMail = (
   ),
 });
 
-/** 空きが出たとき。event は、空いた後のもの */
-export const openedMail = (
-  { appName }: AppConfig,
-  v: EventMail,
-  event: Period & Parameters<typeof leftOf>[0] & { type: EventType },
-): Notice => ({
+/** 空きが出たときのメールで、空いた人数を書く所。送信待ちに入れるときに、そのときの残りに置き換える（src/infra/db/events.ts） */
+export const LEFT = "{残り}";
+/** 空きが出たとき */
+export const openedMail = ({ appName }: AppConfig, v: EventMail, event: Period & { type: EventType }): Notice => ({
   subject: `【${appName}】イベントに空きが出ました`,
   text: body(
     appName,
     `${v.facility}の、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n` +
-      `${eventLines(v, event)}空いた人数：${leftOf(event)}${EVENT_TYPES[event.type].unit}\n\n` +
+      `${eventLines(v, event)}空いた人数：${LEFT}${EVENT_TYPES[event.type].unit}\n\n` +
       `申し込みは、先着順です。申し込むときと、待つのをやめるときは、${appName}を開いて、「予約の一覧」を選んでください。\n` +
       `ご不明な点は、${contact(v)}へご連絡ください。`,
   ),

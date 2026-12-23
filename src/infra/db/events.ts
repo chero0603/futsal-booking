@@ -1,14 +1,14 @@
 // イベントの読み書き（docs/booking.md「イベント」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import type { Notice } from "../../domain/booking-mail.ts";
+import { LEFT, type Notice } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, type EventContent, type EventType } from "../../domain/event.ts";
 import { type Asked, LIMIT, startsIn } from "../../domain/event-search.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, unlessTaken } from "./court-uses.ts";
-import { enqueueToEntered, enqueueToWaitingIfChanged } from "./mail-outbox.ts";
+import { enqueueToEntered, enqueueToWaitingIfChanged, toEveryone } from "./mail-outbox.ts";
 import { all, changes, date, flag, json, nullableDate, one, prices } from "./rows.ts";
 
 const DAY = 864e5;
@@ -47,6 +47,18 @@ const eventRow = z.object({
 /** イベント e に申し込みのある人数。取り消した申し込みは数えない */
 export const ENTERED = `(SELECT coalesce(sum(n."people"), 0) FROM "eventEntry" n
   WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id" AND n."status" <> 'canceled')`;
+
+/** 待っている行 v のイベントの、いまの残り */
+const LEFT_NOW = `(SELECT e."capacity" - ${ENTERED} FROM "event" e WHERE e."tenantId" = v."tenantId" AND e."id" = v."eventId")`;
+/**
+ * 直前の文が行を変えて、空きがあるときだけ、待っている全員に知らせる文。空いた人数は、ここで数える（同時に 2 件取り消されても、
+ * 合うように）
+ */
+export const enqueueOpenedIfChanged = toEveryone(
+  "eventWait",
+  `changes() > 0 AND ${LEFT_NOW} > 0`,
+  `replace(?, '${LEFT}', ${LEFT_NOW})`,
+);
 
 const SELECT = `SELECT e.*, ${ENTERED} AS "entered", (
     SELECT count(*) FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id"
@@ -166,8 +178,8 @@ export const eventStore = (db: D1Database) => ({
 
   /**
    * 内容を直す。version は、直す人が見ていた版。ほかの人が先に直したか中止していれば、何もせず false。定員が申し込み済みの数より
-   * 少なくなるときも同じ（確かめてから書き込むまでのあいだに、申し込みが入ったときのため）。opened は、定員を増やして空いたことを、
-   * 待っている全員に知らせる文（空かないなら null）
+   * 少なくなるときも同じ（確かめてから書き込むまでのあいだに、申し込みが入ったときのため）。opened は、これで空くことを、待っている
+   * 全員に知らせる文（空かないなら null）
    */
   change: async (
     tenantId: string,
@@ -187,7 +199,7 @@ export const eventStore = (db: D1Database) => ({
           )
           .bind(v.name, v.about, v.capacity, v.minimum, v.closeHours, Number(v.showName), tenantId, id, version),
         recordIfChanged(db, "event.change", actor, id, now, { detail }),
-        ...(opened ? [enqueueToWaitingIfChanged(db, tenantId, id, opened, now)] : []),
+        ...(opened ? [enqueueOpenedIfChanged(db, tenantId, id, opened, now)] : []),
       ]),
     ),
 

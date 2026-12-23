@@ -26,7 +26,7 @@ async function appliedOf(c: C, { facility, event, who }: Applied, isFull: boolea
   if (!who) return null;
   const { ownBookings, waits } = c.var.store;
   if (await ownBookings.entered(facility.tenantId, event.id, who))
-    return { text: "このイベントには、申し込み済みです。", link: LIST };
+    return { text: "このイベントには、申し込み済みです。", link: LIST, entered: true };
   const mine = isFull && (await waits.of(who)).find(({ eventId }) => eventId === event.id);
   if (!mine) return null;
   const people = `${peopleOf(mine.counts)}${EVENT_TYPES[event.type].unit}`;

@@ -111,16 +111,16 @@ test("イベントを中止したときのメール: 中止したイベントと
   });
 });
 
-test("空きが出たときのメール: イベントと、空いた人数、先着順であることを書く。大会は、チームの数を書く", () => {
-  const mail = (over: Partial<Parameters<typeof openedMail>[2]>) =>
-    shaped(NOTICE, openedMail(config, EVENT, { ...FRIDAY, type: "pickup", capacity: 15, entered: 13, ...over }));
+test("空きが出たときのメール: イベントと、空いた人数を書く所（数は、送信待ちに入れるときに決まる）、先着順であることを書く", () => {
+  const mail = (type: Parameters<typeof openedMail>[2]["type"]) =>
+    shaped(NOTICE, openedMail(config, EVENT, { ...FRIDAY, type }));
   const text = (left: string) =>
     "みなとフットサルの、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n" +
     `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n空いた人数：${left}\n\n` +
     "申し込みは、先着順です。申し込むときと、待つのをやめるときは、テスト会員を開いて、「予約の一覧」を選んでください。\n" +
     `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`;
-  assert.deepEqual(mail({}), { subject: "【テスト会員】イベントに空きが出ました", text: text("2人") });
-  assert.equal(mail({ type: "tournament", capacity: 8, entered: 7 }).text, text("1チーム"));
+  assert.deepEqual(mail("pickup"), { subject: "【テスト会員】イベントに空きが出ました", text: text("{残り}人") });
+  assert.equal(mail("tournament").text, text("{残り}チーム"), "大会は、チームの数を書く");
 });
 
 test("毎週の予約の確認は、1 通にまとめて、1 回ごとの日時・料金・受付番号を書く", () => {
@@ -201,7 +201,7 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
     eventCanceledMail(config, event, FRIDAY, "entered"),
     eventCanceledMail(config, event, FRIDAY, "waiting"),
-    openedMail(config, event, { ...FRIDAY, type: "pickup", capacity: 15, entered: 13 }),
+    openedMail(config, event, { ...FRIDAY, type: "pickup" }),
   ];
   for (const mail of mails) {
     const text = textOf(mail);

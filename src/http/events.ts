@@ -56,10 +56,7 @@ export function factsOf(event: Event, now: Date) {
   ];
 }
 
-/**
- * 空きが出たことを、待っている全員に知らせる文。event は、空いた後のもの。もう申し込めない（受付が終わったか、施設が公開を
- * やめている）なら null
- */
+/** 空きが出たことを、待っている全員に知らせる文。もう申し込めない（受付が終わったか、施設が公開をやめている）なら null */
 export const openedNotice = (
   c: C,
   { name, phone, isPublic }: { name: string; phone: string; isPublic: boolean },

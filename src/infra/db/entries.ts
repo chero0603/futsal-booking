@@ -13,8 +13,8 @@ import { recordIfChanged } from "./audit-log.ts";
 import { ACTIVE, type Before, HAS_ROOM, updateUnchanged, visitRow, withNewCode } from "./bookings.ts";
 import type { Log } from "./court-uses.ts";
 import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
-import { ENTERED } from "./events.ts";
-import { enqueueIfChanged, enqueueToWaitingIfChanged } from "./mail-outbox.ts";
+import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
+import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
 
 type NewEntry = {
@@ -154,7 +154,7 @@ export const entryStore = (db: D1Database) => ({
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened ? [enqueueToWaitingIfChanged(db, tenantId, before.eventId, opened, now)] : []),
+        ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
       ]),
     ),
 });

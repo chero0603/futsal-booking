@@ -7,7 +7,7 @@ import type { Period } from "../../domain/schedule.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { PUBLISHED } from "./facilities.ts";
-import { all, changed, date, fees, flag, one } from "./rows.ts";
+import { all, changed, counts, date, fees, flag, one } from "./rows.ts";
 
 const ownRow = z
   .object({
@@ -47,6 +47,7 @@ const twinRow = z.object({
   teamName: z.string(),
   showName: flag,
 });
+const enteredRow = z.object({ id: z.string(), counts, name: z.string(), phone: z.string() });
 
 const COLUMNS = ["id", "tenantId", "price", "fees", "code", "status", "cancelFee", "createdAt"];
 /** 予約か申し込みの表 table の、本人の行を、列をそろえて読む文 */
@@ -89,15 +90,14 @@ export const ownBookingStore = (db: D1Database) => ({
 
   /**
    * 会員が退会する。会員の行を消す（ログインの記録などは外部キーで、お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に
-   * 消える）。これからの予約があれば、何もせず false。確かめることと消すことを 1 つの文で行い、間に予約が入らないようにする
+   * 消える）。これからの予約か申し込みがあれば、何もせず false。確かめることと消すことを 1 つの文で行い、間に予約が入らないように
+   * する
    */
   leave: ({ userId, email }: Booker, now = new Date()) =>
     changed(
       db
-        .prepare(
-          `DELETE FROM "user" WHERE "id" = ? AND NOT EXISTS (SELECT 1 ${FROM} WHERE p."id" IN ${OWN_ROWS} AND ${UPCOMING})`,
-        )
-        .bind(userId, userId, email, now.toISOString()),
+        .prepare(`DELETE FROM "user" WHERE "id" = ?1 AND NOT EXISTS (SELECT 1 ${FROM} WHERE ${UPCOMING})`)
+        .bind(userId, email, now.toISOString()),
     ),
 
   /** 終わった予約と、取り消したか、来なかった予約（新しい順） */
@@ -135,13 +135,17 @@ export const ownBookingStore = (db: D1Database) => ({
       twinRow,
     ),
 
-  /** イベントに、いま申し込んでいるもの。無ければ null */
+  /** イベントに、いま申し込んでいるもの（twin と同じく、申し込む画面で入れた内容）。無ければ null */
   entered: (tenantId: string, eventId: string, { userId, email }: Booker) =>
     one(
       db
-        .prepare(`${SELECT} WHERE b."tenantId" = ? AND b."eventId" = ? AND b."status" <> 'canceled'`)
+        .prepare(
+          `SELECT n."id", n."counts", p."name", p."phone" FROM "customer" p
+             JOIN "eventEntry" n ON n."tenantId" = p."tenantId" AND n."customerId" = p."id"
+             WHERE p."id" IN ${OWN_ROWS} AND p."tenantId" = ? AND n."eventId" = ? AND n."status" <> 'canceled'`,
+        )
         .bind(userId, email, tenantId, eventId),
-      ownRow,
+      enteredRow,
     ),
 
   /**

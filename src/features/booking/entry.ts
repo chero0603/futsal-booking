@@ -1,17 +1,27 @@
 // お客さんが、イベントに申し込む（docs/booking.md「イベントの申し込み」）。選んだ人数（features/facility）の、名前と金額を確かめて
 // 確定する。申し込んだ後の画面と、一覧・取り消しは、コートの予約と同じ
 import { Hono } from "hono";
+import type { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { checkEntry, countsText } from "../../domain/entry.ts";
+import { isSameCounts } from "../../domain/event-price.ts";
 import { placeText } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { entryPath, eventEntryPath } from "../../http/entry.ts";
-import { checkValues, sentValues } from "../../http/forms.ts";
+import { type Checked, checkValues, sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
-import { type Applicant, confirmPage, contactForm, type Filled, lastContact, limitPage } from "./confirm.ts";
+import {
+  type Applicant,
+  bookedPath,
+  confirmPage,
+  contactForm,
+  type Filled,
+  lastContact,
+  limitPage,
+} from "./confirm.ts";
 import { entered, findEvent, onEvent, type Opened, pickAgain } from "./event.ts";
 
 export const entry = new Hono<AppEnv>();
@@ -68,17 +78,27 @@ entry.get(
   }),
 );
 
+/**
+ * もう申し込んでいれば（二重に送られたか、確定の後で前の画面に戻った）、それを見せる。後から送られた内容 v が違えば、反映していない
+ * ことも知らせる。申し込んでいなければ null
+ */
+async function enteredPage(c: C, o: Opened, who: Applicant, v: Checked<z.infer<typeof contactForm>>) {
+  const mine = await entered(c, o, who);
+  if (!mine) return null;
+  const isSame =
+    v.ok && v.data.name === mine.name && v.data.phone === mine.phone && isSameCounts(o.counts, mine.counts);
+  return c.redirect(bookedPath(o.facility, mine.id, isSame));
+}
+
 entry.post(
   PATH,
   onEvent(entryPath, async (c, o, who) => {
     const { facility, event, counts } = o;
-    // もう申し込んでいれば（二重に送られたか、確定の後で前の画面に戻った）、それを見せる
-    const booked = (id: string) => c.redirect(`${facility.path}/booked/${id}`);
-    const mine = await entered(c, o, who);
-    if (mine) return booked(mine.id);
     const sent = await sentValues(c);
     // メンバーの名前と電話番号は、送られたものを使わない
     const v = checkValues(contactForm, { ...sent, ...who.member });
+    const mine = await enteredPage(c, o, who, v);
+    if (mine) return mine;
     const offer = await offerOf(c, o, who, sent["terms"]);
     if (offer instanceof Response) return offer;
     const notice = offer.result === "changed" ? CHANGED : null;
@@ -97,11 +117,11 @@ entry.post(
     );
     if (id) {
       c.var.sendQueuedMails();
-      return booked(id);
+      return c.redirect(bookedPath(facility, id));
     }
     // 確かめた後に、ほかの人か、自分の別の端末が先に申し込んだ
-    const twin = await entered(c, o, who);
-    if (twin) return booked(twin.id);
+    const twin = await enteredPage(c, o, who, v);
+    if (twin) return twin;
     const again = await offerOf(c, { ...o, event: (await findEvent(c, facility)) ?? event }, who);
     return again instanceof Response ? again : pickAgain(c, o, "taken");
   }),

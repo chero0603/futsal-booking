@@ -87,6 +87,11 @@ begin
       select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
       where other."email" = new."email" and other."userId" is null
     );
+  -- まとめたことで、もう申し込んでいるイベントを待つことになったら、待つのは終わり
+  delete from "eventWait" where "customerId" in (select "id" from "customer" where "userId" = new."id") and exists (
+      select 1 from "eventEntry" n where n."tenantId" = "eventWait"."tenantId" and n."eventId" = "eventWait"."eventId"
+        and n."customerId" = "eventWait"."customerId" and n."status" <> 'canceled'
+    );
   update "customer" set ("name", "phone", "byStaff", "bySelf", "memberUntil") = (
       select same."name", same."phone", same."byStaff", same."bySelf", same."memberUntil" from "customer" same
       where same."tenantId" = "customer"."tenantId"

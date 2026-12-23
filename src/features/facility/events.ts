@@ -66,6 +66,7 @@ events.get(
     const now = new Date();
     // 名前を出さないイベントは、リンクを知っている人だけが開けるようにする
     if (!event.showName) c.header("X-Robots-Tag", "noindex");
+    const offer = await entryOfferOf(c, found, event, (counts) => eventEntryPath(found, event, counts));
     const body = eventBody({
       facility: found,
       name: event.name,
@@ -74,8 +75,9 @@ events.get(
       unit: `1 ${EVENT_TYPES[event.type].unit}`,
       prices: priceLines(event.prices, found.kinds),
       about: event.about,
-      lost: lostOf(c),
-      offer: await entryOfferOf(c, found, event, (counts) => eventEntryPath(found, event, counts)),
+      // 申し込んだ後に、前の URL を開き直したら、「まだ申し込んでいません」とは知らせない
+      lost: "entered" in offer ? null : lostOf(c),
+      offer,
       ...phoneLink(found),
     });
     return render(c, `${event.name}（${found.name}）`, body, { schedule: true });

@@ -301,7 +301,7 @@ test("書き込む直前に中止になったか、締め切られたときも�
   assert.deepEqual(entries(app), []);
 });
 
-test("二重に送っても、確定の後に戻っても、申し込みは 1 件のまま。人数を変えて送っても増えない", async (t) => {
+test("二重に送っても、確定の後に戻っても、申し込みは 1 件のまま。内容を変えて送ったら、反映していないと知らせる", async (t) => {
   const { app, tab, id } = await opened(t);
   await app.settle();
   const mails = app.mails().length;
@@ -314,13 +314,44 @@ test("二重に送っても、確定の後に戻っても、申し込みは 1 �
   });
   assert.equal((await tab.post(url, { ...NAMES, terms })).location, first);
   assert.equal((await tab.post(url, { ...NAMES, terms })).location, first);
-  assert.equal((await tab.post(entryOf(id, { general: 3 }), { ...NAMES, terms })).location, first);
+  assert.equal((await tab.post(entryOf(id, { general: 1, student: 0 }), { ...NAMES, terms })).location, first);
+  for (const [counts, over] of [
+    [{ general: 3 }, {}],
+    [{ general: 1, student: 1 }, {}],
+    [{ student: 1 }, {}],
+    [{ general: 1 }, { name: "山田 次郎" }],
+    [{ general: 1 }, { phone: "090-1111-3333" }],
+    [{ general: 1 }, { name: "" }],
+  ] as const) {
+    const sent = await tab.post(entryOf(id, counts), { ...NAMES, terms, ...over });
+    assert.equal(sent.location, `${first}?again=1`, JSON.stringify([counts, over]));
+  }
+  const kept = await tab.get(`${first}?again=1`);
+  assert.equal(screen(kept).heading, "予約済みです");
+  assert.deepEqual(screen(kept).notices, ["error: 先に確定した予約です。後から入れた内容は、反映していません。"]);
+  assert.match(plain(kept.text), / うみ・エンジョイ個サル（1人） /);
   const again = await tab.get(url);
   assert.equal(screen(again).heading, "このイベントには、申し込み済みです");
   assert.match(plain(again.text), /同じイベントに申し込めるのは、1 件だけです。/);
   assert.deepEqual(links(again), ["/reservations 予約の一覧を見る"]);
   await app.settle();
   assert.deepEqual([entries(app).length, app.mails().length - mails], [1, 1]);
+});
+
+test("申し込んだ後に、申し込めなかったときの URL を開き直しても、施設が料金の種類を隠しても、申し込み済みとだけ知らせる", async (t) => {
+  const { app, tab, id } = await opened(t);
+  const url = entryOf(id, { student: 1 });
+  await enter(tab, url);
+  /** 知らせと、申し込む所に出たもの */
+  const shown = async (path: string) => {
+    const { text } = await tab.get(path);
+    return [names(text, /<p class="alert error" role="alert">(.*?)<\/p>/g), offerOf(text)];
+  };
+  const DONE = [[], "申し込む このイベントには、申し込み済みです。 予約の一覧を見る"];
+  for (const error of ["taken", "closed", "opened", "hidden"])
+    assert.deepEqual(await shown(`${page(id)}?n-student=1&error=${error}`), DONE, error);
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  assert.deepEqual(await shown((await tab.post(url, { ...NAMES, terms: "x" })).location ?? ""), DONE);
 });
 
 test("先の予約がコートと合わせて 10 件になったら、申し込めないと知らせる", async (t) => {
@@ -416,12 +447,19 @@ test("申し込んだイベントも、スケジュール表では、名前と�
   assert.deepEqual(taken, ["19時から21時まで、 エンジョイ個サル あと 6 人で開催"]);
 });
 
-test("これからの申し込みがあるあいだは、退会できない。取り消せば、退会できる", async (t) => {
-  const { tab, id } = await opened(t);
+test("これからの申し込みがあるあいだは、退会できない。取り消せば、退会できる。途中でまた申し込んだら、止める", async (t) => {
+  const { app, tab, id } = await opened(t);
   const entry = (await enter(tab, entryOf(id))).split("/").at(-1);
   const heading = async () => screen(await tab.get("/account/delete")).heading;
   assert.equal(await heading(), "いまは退会できません");
   const cancel = `/reservations/${entry}/cancel`;
   await tab.post(cancel, { terms: termsOf((await tab.get(cancel)).text) });
   assert.equal(await heading(), "退会する");
+  app.hook.before = async (sql) => {
+    if (!sql.startsWith('DELETE FROM "user"')) return;
+    app.hook.before = () => {};
+    await enter(tab, entryOf(id));
+  };
+  assert.equal((await tab.post("/account/delete")).location, "/account/delete");
+  assert.equal(await heading(), "いまは退会できません");
 });

@@ -163,11 +163,10 @@ const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
 
 /** イベントの申し込みを取り消して空くことを、待っている人に知らせる文。コートの予約か、くり返しの上限を超えていれば null */
 async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
-  const { tenantId, eventId, people, facility: name, phone, slug } = booking;
+  const { tenantId, eventId, facility: name, phone, slug } = booking;
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
-  const after = { ...event, entered: event.entered - (people ?? 0) };
-  const notice = openedNotice(c, { name, phone, isPublic: slug !== null }, after, now);
+  const notice = openedNotice(c, { name, phone, isPublic: slug !== null }, event, now);
   // まだだれも待っていないなら、数えない（取り消すまでの間に待ち始めた人には、届く）
   if (!notice || !event.waiting) return notice;
   const key = `opened:${event.id}:${who.userId ?? (await sha256(who.email))}`;

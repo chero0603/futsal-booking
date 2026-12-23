@@ -24,7 +24,16 @@ import {
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS } from "../../http/session.ts";
-import { type Applicant, applicantOf, confirmPage, contactForm, feesText, lastContact, limitPage } from "./confirm.ts";
+import {
+  type Applicant,
+  applicantOf,
+  bookedPath,
+  confirmPage,
+  contactForm,
+  feesText,
+  lastContact,
+  limitPage,
+} from "./confirm.ts";
 import { entry } from "./entry.ts";
 import { bookedBody } from "./views.ts";
 import { wait } from "./wait.ts";
@@ -79,7 +88,7 @@ async function lost(c: C, o: Opened, who: Visitor, error: "taken" | "closed" | "
     const { id, ...content } = twin;
     const v: Record<string, unknown> = { ...(sent?.ok && sent.data), kind: asked.kind };
     const isSame = !sent || Object.entries(content).every(([key, value]) => v[key] === value);
-    return c.redirect(`${facility.path}/booked/${id}${isSame ? "" : "?again=1"}`);
+    return c.redirect(bookedPath(facility, id, isSame));
   }
   return error === "full" ? full(c, o) : c.redirect(weekPath(facility, asked.date, { error, date: asked.date }));
 }
@@ -161,7 +170,7 @@ booking.post(
     // 確かめた後に、ほかの人が先に入れたか、自分の別の予約で上限に達した
     if (typeof saved === "string") return lost(c, o, who, saved, v);
     c.var.sendQueuedMails();
-    return c.redirect(`${facility.path}/booked/${saved.id}`);
+    return c.redirect(bookedPath(facility, saved.id));
   }),
 );
 

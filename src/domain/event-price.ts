@@ -8,6 +8,10 @@ export type Counts = Record<string, number>;
 /** 種類を合わせた人数 */
 export const peopleOf = (counts: Counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 
+/** 選んだ人数が同じか。無い種類は、0 人と同じ */
+export const isSameCounts = (a: Counts, b: Counts) =>
+  Object.keys({ ...a, ...b }).every((id) => (a[id] ?? 0) === (b[id] ?? 0));
+
 /** 料金が、どの種類も同じか。同じなら、人数を種類に分けずに聞く */
 export const isUniform = (prices: Prices) =>
   new Set(Object.values(prices).map(({ visitor, member }) => `${visitor} ${member}`)).size <= 1;

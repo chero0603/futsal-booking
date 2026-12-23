@@ -19,14 +19,14 @@ export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date) =>
     )
     .bind(crypto.randomUUID(), mail.to, mail.subject, mail.text, "ready", now.toISOString());
 
-/** イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文で送る文 */
-const toEveryone =
-  (table: "eventEntry" | "eventWait", condition: string) =>
+/** イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文で送る文。body は、本文の値（?）を使う式 */
+export const toEveryone =
+  (table: "eventEntry" | "eventWait", condition: string, body = "?") =>
   (db: D1Database, tenantId: string, eventId: string, { subject, text }: Notice, now: Date) =>
     db
       .prepare(
         `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt")
-         SELECT lower(hex(randomblob(16))), p."email", ?, ?, 0, 'ready', ?
+         SELECT lower(hex(randomblob(16))), p."email", ?, ${body}, 0, 'ready', ?
          FROM "${table}" v JOIN "customer" p ON p."tenantId" = v."tenantId" AND p."id" = v."customerId"
          WHERE v."tenantId" = ? AND v."eventId" = ? AND p."email" IS NOT NULL AND ${condition}`,
       )

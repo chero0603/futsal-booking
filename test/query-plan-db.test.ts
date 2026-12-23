@@ -27,7 +27,7 @@ async function opened() {
 }
 
 test("本人の予約と、お客さんの予約を読むときは、ほかの人の予約を読まない", async () => {
-  const { bookings, entries, ownBookings, customers, check, id } = await opened();
+  const { bookings, entries, waits, ownBookings, customers, check, id } = await opened();
   const slot = { courtId: "A", ...span(h(19), h(21)) };
   const reads = {
     find: () => ownBookings.find("x", TARO),
@@ -36,6 +36,7 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     facilities: () => ownBookings.facilities(TARO),
     twin: () => ownBookings.twin("t1", slot, TARO),
     entered: () => ownBookings.entered("t1", "x", TARO),
+    waiting: () => waits.of(TARO),
     ahead: () => ownBookings.ahead("t1", TARO),
     contact: () => ownBookings.contact(TARO),
     ofCustomer: () => bookings.ofCustomer("t1", id),
@@ -43,9 +44,9 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     latest: () => customers.latest("t1", customer.phone),
     search: () => customers.search("t1", { name: "", phone: "", email: "" }),
   };
-  // 予約とイベントの申し込み（表の別名は b・v・n）は、お客さんか、ID か、枠の時刻か、イベントで引く
+  // 予約とイベントの申し込みとキャンセル待ち（表の別名は b・v・n・w）は、お客さんか、ID か、枠の時刻か、イベントで引く
   for (const [name, read] of Object.entries(reads))
-    await check(name, read, ["b|v|n|booking|eventEntry", "customerId|id|startAt|eventId"]);
+    await check(name, read, ["b|v|n|w|booking|eventEntry|eventWait", "customerId|id|startAt|eventId"]);
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {

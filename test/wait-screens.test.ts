@@ -67,6 +67,13 @@ async function cancelOwn(tab: Tab, entered: string) {
   const path = `/reservations/${entered.split("/").at(-1)}/cancel`;
   await tab.post(path, { terms: termsOf((await tab.get(path)).text) });
 }
+/** スタッフがイベントを直す。over のほかは、はじめの内容のまま */
+async function edit(app: App, staff: Tab, id: string, over: Record<string, string>) {
+  const [[version] = []] = rows(app, "event", "version");
+  const form = { name: "エンジョイ個サル", about: "", capacity: "6", minimum: "", closeHours: "3", showName: "1" };
+  const { location } = await staff.post(`${EVENTS}/${id}/edit`, { ...form, version: String(version), ...over });
+  assert.equal(location, `${EVENTS}/${id}?done=saved`);
+}
 const WHEN = "2026年12月25日（金） 19:00〜21:00";
 
 test("満員のイベントでは、表の窓でも、イベントのページでも、いまの残りによらず人数を選び、キャンセル待ちに進める", async (t) => {
@@ -213,7 +220,7 @@ test("お客さんが自分で取り消したときと、定員を増やした�
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
   const entered = await enter(tab, entryOf(id, { general: 2 }));
-  const hanako = await joined(app, id, HANAKO, { general: 1 });
+  await joined(app, id, HANAKO, { general: 1 });
   const own = await mailsOf(app, () => cancelOwn(tab, entered));
   assert.deepEqual(
     own.map(({ to, subject }) => [to, subject]),
@@ -225,27 +232,42 @@ test("お客さんが自分で取り消したときと、定員を増やした�
   assert.match(own[1]?.text ?? "", /空いた人数：2人\n/);
 
   fill(app.db, id, 2);
-  const edit = async (over: Record<string, string>) => {
-    const [[version] = []] = rows(app, "event", "version");
-    const form = { name: "エンジョイ個サル", about: "", capacity: "6", minimum: "", closeHours: "3", showName: "1" };
-    const { location } = await staff.post(`${EVENTS}/${id}/edit`, { ...form, version: String(version), ...over });
-    assert.equal(location, `${EVENTS}/${id}?done=saved`);
-  };
-  assert.deepEqual(await mailsOf(app, () => edit({ about: "持ち物は、シューズ" })), []);
-  const more = await mailsOf(app, () => edit({ capacity: "9" }));
+  assert.deepEqual(await mailsOf(app, () => edit(app, staff, id, { about: "持ち物は、シューズ" })), []);
+  const more = await mailsOf(app, () => edit(app, staff, id, { capacity: "9" }));
   assert.deepEqual(
     more.map(({ to }) => to),
     [HANAKO.email],
   );
   assert.match(more[0]?.text ?? "", /空いた人数：3人\n/);
   // 定員を減らしたとき
-  assert.deepEqual(await mailsOf(app, () => edit({ capacity: "6" })), []);
+  assert.deepEqual(await mailsOf(app, () => edit(app, staff, id, { capacity: "6" })), []);
   // 締め切りの後
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
-  assert.deepEqual(await mailsOf(app, () => edit({ capacity: "8" })), []);
+  assert.deepEqual(await mailsOf(app, () => edit(app, staff, id, { capacity: "8" })), []);
   const [[last] = []] = rows(app, "eventEntry", "id", "status").filter(([, status]) => status === "booked");
   assert.deepEqual(await mailsOf(app, () => cancelEntry(staff, id, String(last))), []);
-  assert.deepEqual(await waitsOf(hanako), []);
+  const shown = await (await identify(app, HANAKO.email)).get("/reservations");
+  assert.equal(screen(shown).heading, "予約の一覧");
+  assert.doesNotMatch(shown.text, /キャンセル待ち/);
+});
+
+test("空きを残して締め切った後で、施設が締め切りを延ばすと、待っていた人に知らせる。満員のままなら、知らせない", async (t) => {
+  const { app, held, id, staff } = await full(t);
+  await joined(app, id, HANAKO, { general: 1 });
+  const extend = (closeHours: string) => edit(app, staff, id, { closeHours });
+  t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
+  assert.deepEqual(await mailsOf(app, () => extend("2")), [], "満員のまま");
+  assert.equal((await waitsOf(await identify(app, HANAKO.email))).length, 1, "また、待っている");
+  t.mock.timers.setTime(timeOf(FRIDAY, h(17, 1)).getTime());
+  assert.deepEqual(await mailsOf(app, () => cancelEntry(staff, id, held)), []);
+  const sent = await mailsOf(app, () => extend("1"));
+  assert.deepEqual(
+    sent.map(({ to, subject }) => [to, subject]),
+    [[HANAKO.email, "【テスト会員】イベントに空きが出ました"]],
+  );
+  assert.match(sent[0]?.text ?? "", /空いた人数：2人\n/);
+  // まだ申し込める間に延ばしても、空きは増えない
+  assert.deepEqual(await mailsOf(app, () => extend("0")), []);
 });
 
 test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで。ほかの人とほかのイベントの分は、別に数える", async (t) => {
@@ -416,9 +438,14 @@ test("もう申し込んだ人には、登録する画面を出さず、申し�
     await enter(tab, entryOf(id));
     fill(app.db, id, 1);
   });
-  for (const shown of [await tab.post(url, NAMES), await tab.post(url, NAMES), await tab.get(url)]) {
-    assert.equal(await backOf(tab, shown.location), null);
-    assert.match(offerOf((await tab.get(shown.location ?? "")).text), /このイベントには、申し込み済みです。/);
+  const shown = [await tab.post(url, NAMES), await tab.post(url, NAMES), await tab.get(url)];
+  // また空きが出ても、申し込めるとは知らせない
+  const [[rest] = []] = rows(app, "eventEntry", "id", "people").filter(([, people]) => people === 4);
+  await cancelEntry(staff, id, String(rest));
+  shown.push(await tab.post(url, NAMES), await tab.get(url));
+  for (const { location } of shown) {
+    assert.equal(await backOf(tab, location), null);
+    assert.match(offerOf((await tab.get(location ?? "")).text), /このイベントには、申し込み済みです。/);
   }
   assert.deepEqual(waits(app), []);
   assert.ok(!rows(app, "auditLog", "action").flat().includes("event.wait"));

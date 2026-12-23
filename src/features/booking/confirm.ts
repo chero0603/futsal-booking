@@ -86,6 +86,10 @@ export function confirmPage(
   return render(c, v.title, body, { form: true, status: statusOf(filled) });
 }
 
+/** 確定した後の画面。isSame は、もう確定していたものと、後から送られた内容が同じか（違えば、反映していないと知らせる） */
+export const bookedPath = ({ path }: Facility, id: string, isSame = true) =>
+  `${path}/booked/${id}${isSame ? "" : "?again=1"}`;
+
 /** 先の予約が、上限に達しているとき */
 export const limitPage = (c: C, title: string, back: { href: string; link: string }) =>
   render(

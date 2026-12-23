@@ -1,6 +1,6 @@
 // イベントの申し込みの料金（src/domain/event-price.ts）。決まりは docs/booking.md「イベントの申し込み」
 import assert from "node:assert/strict";
-import { entryPrice, isUniform, peopleOf } from "../src/domain/event-price.ts";
+import { entryPrice, isSameCounts, isUniform, peopleOf } from "../src/domain/event-price.ts";
 import { decision as test } from "./decision.ts";
 
 /** メンバーの割引は、一般が 200 円、学生が 300 円。子どもには無い */
@@ -41,6 +41,16 @@ test("料金の無い種類は、数えない", () => {
 test("人数は、種類を合わせて数える", () => {
   assert.equal(peopleOf({ general: 2, student: 0, child: 1 }), 3);
   assert.equal(peopleOf({}), 0);
+});
+
+test("選んだ人数が同じかは、種類ごとに見る。無い種類は、0 人と同じ", () => {
+  assert.equal(isSameCounts({ general: 2, student: 1 }, { student: 1, general: 2 }), true);
+  assert.equal(isSameCounts({ general: 2 }, { general: 2, student: 0 }), true);
+  assert.equal(isSameCounts({ general: 2, student: 0 }, { general: 2 }), true);
+  assert.equal(isSameCounts({ general: 1 }, { general: 2 }), false);
+  assert.equal(isSameCounts({ general: 2 }, { general: 2, student: 1 }), false);
+  assert.equal(isSameCounts({ general: 2, student: 1 }, { general: 2 }), false);
+  assert.equal(isSameCounts({ general: 1, student: 1 }, { general: 2 }), false, "合わせた人数だけが同じ");
 });
 
 test("料金がどの種類も同じかは、ビジターとメンバーの両方で見る", () => {

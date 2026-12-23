@@ -138,24 +138,25 @@ events.post(
   onOpenEvent(async (c, o, event) => {
     const { id, type, entered, version } = event;
     const v = await checkForm(c, contentForm);
+    const saved = `${eventLink(o, id)}?done=saved`;
+    // 変わった所が無い（二重に送られたときも、2 回めはここに来る）
+    if (v.ok && !contentChange(event, v.data)) return c.redirect(saved);
+    // ほかの人が先に直していたら、入力の誤りより先に知らせる（誤りを直してもう一度送ると、その人の直しを消してしまうため）
+    if (v.sent["version"] !== String(version)) return editPage(c, o, event, { notice: STALE });
     const errors = v.ok ? errorList(countError(type, v.data, entered)) : v.errors;
     if (!v.ok || errors.length) return editPage(c, o, event, { values: v.sent, errors });
-    const detail = contentChange(event, v.data);
+
     const now = new Date();
-    const opened = v.data.capacity > event.capacity ? openedOf(c, o, { ...event, ...v.data }, now) : null;
-    const saved =
-      !detail ||
-      (v.sent["version"] === String(version) &&
-        (await c.var.store.events.change(
-          o.tenant.id,
-          { id, version },
-          v.data,
-          { actor: actorOf(c, "staff", o.userId), detail },
-          opened,
-          now,
-        )));
-    c.var.sendQueuedMails();
-    if (saved) return c.redirect(`${eventLink(o, id)}?done=saved`);
+    const after = { ...event, ...v.data };
+    // 空くのは、定員を増やしたときと、空きを残して締め切った後で、締め切りを延ばしたとき
+    const isOpened = after.capacity > event.capacity || !isAccepting(event, now);
+    const opened = isOpened ? openedOf(c, o, after, now) : null;
+    const log = { actor: actorOf(c, "staff", o.userId), detail: contentChange(event, v.data) };
+    if (await c.var.store.events.change(o.tenant.id, { id, version }, v.data, log, opened, now)) {
+      c.var.sendQueuedMails();
+      return c.redirect(saved);
+    }
+    // 読んでから書き込むまでに、ほかの人が直したか、申し込みが入った
     const latest = await c.var.store.events.find(o.tenant.id, id);
     return latest ? editPage(c, o, latest, { notice: STALE }) : c.notFound();
   }),

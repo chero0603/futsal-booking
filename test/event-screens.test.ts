@@ -143,13 +143,38 @@ test("入れ忘れと誤りは、すべてを一度に、画面の順に知ら�
       "price-general-visitor",
       "一般のビジターの料金を、0〜1,000,000 の数字で入力してください。",
     ],
-    [{ "court-B": "", "court-AB": "1", "court-x": "1" }, "courts", "コートを、1 つ以上選んでください。"],
+    [{ "court-B": "" }, "courts", "コートを、1 つ以上選んでください。"],
   ] as const) {
     const page = await create(tab, sent);
     assert.deepEqual([page.status, screen(page).errors], [400, { [field]: message }], message);
     assert.equal(screen(page).values["name"], "エンジョイ個サル", "入れたものは残る");
   }
   assert.deepEqual(counts(app), [0, 0, 0]);
+});
+
+test("画面を開いている間に、選んだコートか、料金を入れた種類が隠されたら、作らずに知らせる。残りだけで、黙って作らない", async (t) => {
+  const { app, tab } = await opened(t);
+  const over = { "court-A": "1", "price-student-visitor": "1000" };
+  const gone = "選んだコートに、使えなくなったものがあります。選び直してください。";
+  // 1 面のコートは、それを使う「つなげて貸すコート」（AB）が出ていれば、隠してもイベントに使える
+  app.db.exec(`UPDATE "court" SET "hidden" = iif("id" = 'B', 0, 1)`);
+  const court = await create(tab, over);
+  assert.deepEqual([court.status, screen(court).errors], [400, { courts: gone }]);
+  assert.equal(isChecked(court.text, "court-B"), true, "残りは、選んだまま");
+  app.db.exec(`UPDATE "court" SET "hidden" = iif("id" = 'A', 0, 1)`);
+  assert.deepEqual(screen(await create(tab)).errors, { courts: gone }, "ほかに選んだコートが無い");
+  // つなげて貸すコートと、無いコート
+  assert.deepEqual(screen(await create(tab, { "court-B": "", "court-AB": "1" })).errors, { courts: gone });
+
+  app.db.exec(`UPDATE "court" SET "hidden" = 0;
+    UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  const kind = { "price-general-visitor": "料金を入れた種類に、使えなくなったものがあります。確かめてください。" };
+  assert.deepEqual(screen(await create(tab, over)).errors, kind);
+  assert.deepEqual(screen(await create(tab, { "price-student-member": "0" })).errors, kind);
+  const only = { "price-general-visitor": "", "price-general-member": "", "price-student-visitor": "1000" };
+  assert.deepEqual(screen(await create(tab, only)).errors, kind, "ほかに料金を入れた種類が無い");
+  assert.deepEqual(counts(app), [0, 0, 0]);
+  await make(tab, { "price-student-visitor": " ", "court-A": "" });
 });
 
 test("毎週くり返すと、同じ内容のイベントが 1 回ずつできて、一覧に並ぶ", async (t) => {
@@ -373,6 +398,13 @@ test("見ている間に、ほかの人が直したか、申し込みが入っ�
   const page = await tab.post(`${path}/edit`, EDIT);
   assert.deepEqual([page.status, screen(page).notices], [400, [STALE]]);
   assert.equal(screen(page).values["name"], "先に直した名前");
+  // 入力の誤りがあっても、いまの内容を出す（誤りだけを直してもう一度送ると、ほかの人の直しが消えてしまうため）
+  const wrong = await tab.post(`${path}/edit`, { ...EDIT, capacity: "" });
+  assert.deepEqual([wrong.status, screen(wrong).notices, screen(wrong).errors], [400, [STALE], {}]);
+  assert.equal(screen(wrong).values["name"], "先に直した名前");
+  // 二重に送られたときは、もう保存してある
+  const twice = await tab.post(`${path}/edit`, { ...EDIT, name: "先に直した名前" });
+  assert.equal(twice.location, `${path}?done=saved`);
 
   let raced = false;
   app.hook.before = async (_, batch = []) => {

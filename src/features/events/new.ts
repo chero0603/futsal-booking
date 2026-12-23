@@ -67,6 +67,10 @@ function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] =
   });
 }
 
+/** prefix で始まる欄のうち、いまの画面の欄（fields）に無いものに、値が入っているか（画面を開いている間に、隠されたとき） */
+const isGone = (sent: Values, prefix: string, fields: string[]) =>
+  Object.entries(sent).some(([name, value]) => name.startsWith(prefix) && value.trim() && !fields.includes(name));
+
 /** 送られた値を、すべて確かめる。誤りは、画面の順に並べる */
 function readNew({ kinds, surfaces, times }: Place, sent: Values, now: Date) {
   const what = checkValues(typeForm, sent);
@@ -74,13 +78,18 @@ function readNew({ kinds, surfaces, times }: Place, sent: Values, now: Date) {
   const limit = checkValues(limitForm, sent);
   const { prices, errors: priceErrors } = readPrices(kinds, sent);
   const chosen = surfaces.filter((court) => sent[fieldOf(court)]);
+  const isCourtGone = isGone(sent, "court-", surfaces.map(fieldOf));
+  const priceFields = kinds.flatMap(({ id }) => [`price-${id}-visitor`, `price-${id}-member`]);
   const errors: FieldError[] = [
     ...(what.ok ? [] : what.errors),
     ...(when.ok ? errorList(timeError(when.data, now)) : when.errors),
-    ...(chosen.length ? [] : errorOn("courts", "コートを、1 つ以上選んでください。")),
+    ...(isCourtGone ? errorOn("courts", "選んだコートに、使えなくなったものがあります。選び直してください。") : []),
+    ...(isCourtGone || chosen.length ? [] : errorOn("courts", "コートを、1 つ以上選んでください。")),
     ...(limit.ok ? [] : limit.errors),
     ...(what.ok && limit.ok ? errorList(countError(what.data.type, limit.data, 0)) : []),
-    ...priceErrors,
+    ...(isGone(sent, "price-", priceFields)
+      ? errorOn(priceFields[0] ?? "", "料金を入れた種類に、使えなくなったものがあります。確かめてください。")
+      : priceErrors),
   ];
   return what.ok && when.ok && limit.ok && !errors.length
     ? ({ ok: true, event: { ...what.data, ...limit.data, prices }, when: when.data, chosen } as const)

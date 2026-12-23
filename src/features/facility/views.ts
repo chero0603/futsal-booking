@@ -51,7 +51,8 @@ export type Offer =
       /** 確かめる画面。まだ進めなければ、そのわけ（error） */
       next: { href: string } | { error: string };
     }
-  | { text: string; link?: { href: string; label: string } };
+  /** entered は、本人がもう申し込んでいるときだけ */
+  | { text: string; link?: { href: string; label: string }; entered?: true };
 const paymentNote = (cancel: string | null) =>
   `支払いは当日、施設で。いま予約して取り消${cancel ? `すと、キャンセル料が ${cancel}かかります。` : "しても、キャンセル料はかかりません。"}`;
 const offerView = (offer: Offer, layout: Parameters<typeof pickGroup>[1]) =>

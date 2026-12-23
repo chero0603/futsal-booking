@@ -40,7 +40,7 @@ create table "eventEntry" (
   foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
 create index "eventEntry_event" on "eventEntry" ("tenantId", "eventId");
-create index "eventEntry_customer" on "eventEntry" ("tenantId", "customerId", "createdAt");
+create index "eventEntry_customer" on "eventEntry" ("customerId", "tenantId", "createdAt"); -- 0005_booking.sql のトリガーが、施設をまたいで引く
 
 -- キャンセル待ち。1 行が、1 人（1 組）。空きが出ると、待っている全員にメールで知らせ、先に申し込んだ人から埋まる（自動では
 -- 割り当てない）。申し込みではないので、受付番号・料金・状態は持たない。申し込むか、やめると、行を消す
@@ -54,7 +54,7 @@ create table "eventWait" (
   foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade,
   foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
-create index "eventWait_customer" on "eventWait" ("tenantId", "customerId");
+create index "eventWait_customer" on "eventWait" ("customerId", "tenantId"); -- 0005_booking.sql のトリガーが、施設をまたいで引く
 
 create trigger "eventEntry_ends_wait" after insert on "eventEntry"
 begin
