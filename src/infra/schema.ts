@@ -75,7 +75,8 @@ export const appTables = {
     // ID は参照（外部キー）にしない。連絡先・IP アドレスなどの値は入れない。actorType は操作した人の種類、
     // targetType は対象の ID が指すもの、device は端末名（User-Agent そのものは残さない）。
     // reason は、管理者が入力した操作の理由（会員の連絡先の修正と利用の停止・再開のとき）。
-    // detail は、対象のコートと時間や、前と後の金額（予約と休業のとき）
+    // detail は、対象のコートと時間や、前と後の金額（予約と休業のとき）。
+    // tenantId は、どの施設の記録か（その施設の画面に出る）。施設の操作でなければ null
     auditLog: {
       fields: {
         actorId: { type: "string", required: true, index: true },
@@ -83,11 +84,14 @@ export const appTables = {
         action: { type: "string", required: true },
         targetType: { type: "string", required: true },
         targetId: { type: "string", required: true, index: true },
+        tenantId: { type: "string", required: false },
         device: { type: "string", required: false },
         reason: { type: "string", required: false },
         detail: { type: "string", required: false },
         createdAt: { type: "date", required: true, index: true },
       },
+      // 施設ごとに、新しい順に読む
+      indexes: [{ fields: ["tenantId", "createdAt"] }],
     },
   },
 } satisfies BetterAuthPlugin;

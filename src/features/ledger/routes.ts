@@ -6,7 +6,7 @@ import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
 import {
@@ -30,8 +30,6 @@ import { kindName, ledgerPage, linkTo, noticeOf } from "./page.ts";
 import { bookingPanel } from "./views.ts";
 
 export const ledger = new Hono<AppEnv>();
-
-const actor = (c: C, o: OpenedFacility) => actorOf(c, "staff", o.userId);
 
 ledger.get(
   "/staff/t/:id/schedule",
@@ -106,7 +104,7 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
   const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "facility" }) : null;
   const { bookings } = c.var.store;
-  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: actor(c, o), detail }, mail)) {
+  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: staffActor(c, o), detail }, mail)) {
     c.var.sendQueuedMails();
     return show();
   }

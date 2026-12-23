@@ -5,7 +5,7 @@ import { connect } from "cloudflare:sockets";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
-import { organization } from "better-auth/plugins/organization";
+import { organization, type OrganizationOptions } from "better-auth/plugins/organization";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
 import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
@@ -16,6 +16,7 @@ import { deviceLabel, formatJst } from "../domain/ua.ts";
 import type { Logger } from "./log.ts";
 import { sendCodeMail, sendMail } from "./mail.ts";
 import { notificationQueue } from "./notification-outbox.ts";
+import { loginAudit } from "./own-audit.ts";
 import { staffModels, staffTables, tenantSchema } from "./schema.ts";
 
 const SESSION_SEC = 7 * 24 * 60 * 60;
@@ -45,6 +46,13 @@ const databaseHooks: NonNullable<BetterAuthOptions["databaseHooks"]> = {
         if (current) await internalAdapter.deleteSession(current.session.token);
       },
     },
+  },
+};
+
+/** 停止中の施設の招待では、参加できない */
+const organizationHooks: OrganizationOptions["organizationHooks"] = {
+  beforeAcceptInvitation: async ({ organization: tenant }) => {
+    if (tenant["disabledAt"]) throw new APIError("FORBIDDEN");
   },
 };
 
@@ -114,15 +122,10 @@ export function createStaffAuth(
         requireEmailVerificationOnInvitation: true,
         // cancelPendingInvitationsOnReInvite は付けない: 既定のまま、招待中の人への招待し直しを断る。
         // 付けると前の招待が役割を確かめずに取り消されるため（features/staff/staffing.ts で先に取り消しを求める）
-
-        organizationHooks: {
-          // 停止中の施設の招待では、参加できない
-          beforeAcceptInvitation: async ({ organization: tenant }) => {
-            if (tenant["disabledAt"]) throw new APIError("FORBIDDEN");
-          },
-        },
+        organizationHooks,
       }),
       staffTables,
+      loginAudit(DB, log.emit, "staff"),
     ],
   });
   return {

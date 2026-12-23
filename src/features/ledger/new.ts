@@ -11,7 +11,7 @@ import { duration } from "../../domain/facility.ts";
 import { minutesOf, timeOf } from "../../domain/jst.ts";
 import { weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, placeText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
@@ -252,7 +252,7 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const id = await c.var.store.bookings.add(
     o.tenant.id,
     { courtId: court.id, customer: { ...customer, email }, kind: asked.kind, fees, teamName, showName, memo, times },
-    { actor: actorOf(c, "staff", o.userId) },
+    { actor: staffActor(c, o) },
     (codes) => {
       const booked = times.map((time, i) => ({ ...time, code: codes[i] ?? "" }));
       return to ? bookedMail(c.env.config, { ...place, to }, booked, fees) : null;
@@ -322,7 +322,7 @@ async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
     o.tenant.id,
     courts.map((closed) => closed.id),
     { times: days.map((day) => spanOf(day.date, time)), note },
-    { actor: actorOf(c, "staff", o.userId), detail: weeks > 1 ? `${place} から毎週 ${weeks} 回` : place },
+    { actor: staffActor(c, o), detail: weeks > 1 ? `${place} から毎週 ${weeks} 回` : place },
   );
   if (id) return show(id);
   const latest = await open(c, o, sent);

@@ -247,7 +247,8 @@ await step("操作の記録に、誰が・何を・対象の ID が残り、対�
   const { page } = main;
   // 管理者の操作だけ（会員本人の操作も同じ一覧に残る。#379）
   await page.goto(`${B}/admin/log?role=admin`);
-  const entries = await page.locator(".rows li").allTextContents();
+  const all = await page.locator(".rows li").allTextContents();
+  const entries = all.filter((text) => text.startsWith("管理者"));
   const labels = [
     "管理者を停止",
     "管理者の招待を取り消し",
@@ -261,6 +262,9 @@ await step("操作の記録に、誰が・何を・対象の ID が残り、対�
   labels.forEach((label, i) => assert.ok(entries[i].startsWith(label) && entries[i].includes(FIRST), entries[i]));
   assert.ok(entries[0].includes(adminId(SECOND)));
   for (const email of [SECOND, THIRD]) assert.ok(!entries.join().includes(email), email);
+  // 残りは、管理者本人のログイン・ログアウト・パスキーの登録
+  for (const text of all.filter((entry) => !entries.includes(entry)))
+    assert.match(text, /^(ログイン|ログアウト|パスキーを登録)/);
 });
 
 await step("管理者が全員入れなくなったときの手順で、パスキーを登録し直せる", async () => {

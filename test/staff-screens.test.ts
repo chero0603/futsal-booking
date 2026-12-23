@@ -8,6 +8,7 @@ import {
   addTenant,
   lastCode,
   MINUTE,
+  operations,
   OWNER,
   rows,
   screen,
@@ -344,19 +345,7 @@ test("スタッフの操作は、スタッフの操作として、対象の種�
   assert.equal((await tab.post(`${STAFFING}/invite`, { email: NEWCOMER, role: "member" })).status, 302);
   await app.settle();
   const invitation = app.db.prepare('SELECT "id" FROM "tenantInvitation" WHERE "email" = ?').get(NEWCOMER);
-  assert.deepEqual(
-    {
-      ...app.db
-        .prepare('SELECT "actorId", "actorType", "action", "targetType", "targetId", "device" FROM "auditLog"')
-        .get(),
-    },
-    {
-      actorId: "s1",
-      actorType: "staff",
-      action: "staff.invite",
-      targetType: "invitation",
-      targetId: invitation?.["id"],
-      device: "iPhone・Safari",
-    },
-  );
+  assert.deepEqual(operations(app, "actorId", "actorType", "action", "targetType", "targetId", "tenantId", "device"), [
+    ["s1", "staff", "staff.invite", "invitation", invitation?.["id"], "t1", "iPhone・Safari"],
+  ]);
 });

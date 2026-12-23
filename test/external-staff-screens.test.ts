@@ -27,6 +27,7 @@ const OPEN = [
 ];
 /** 外部スタッフが開けない画面と、できない操作。ルートを足したら、OPEN とこの一覧のどちらかに書き足す（書くまで落ちる） */
 const CLOSED = [
+  "GET /staff/t/:id/log",
   "GET /staff/t/:id/bookings/:bookingId",
   "GET /staff/t/:id/bookings/:bookingId/edit",
   "POST /staff/t/:id/bookings/:bookingId/cancel",

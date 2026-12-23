@@ -6,7 +6,7 @@ import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { LEDGER_DAYS, ledgerCourts, staffRules, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, placeText } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
@@ -181,7 +181,7 @@ newEvent.post(
       : await c.var.store.events.add(
           o.tenant.id,
           { ...v.event, courtIds: v.chosen.map((court) => court.id), times },
-          actorOf(c, "staff", o.userId),
+          staffActor(c, o),
         );
     const made = id ?? (await sameEvent(c, o, v, times))?.id;
     if (made) return show(made);

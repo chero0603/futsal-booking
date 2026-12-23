@@ -1,5 +1,5 @@
 // 施設のスタッフの画面: ログイン、入口、アカウント（施設の切り替え・招待への参加・名前・ログアウト）、パスキーの登録。
-// スタッフの管理は staffing.ts
+// スタッフの管理は staffing.ts、操作の記録は log.ts
 import { Hono } from "hono";
 import { z } from "zod";
 import { membershipState, TENANT_ROLES } from "../../domain/tenant.ts";
@@ -11,11 +11,13 @@ import type { FieldError } from "../../http/fields.ts";
 import { checkForm, line } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
+import { tenantLog } from "./log.ts";
 import { staffing } from "./staffing.ts";
 import { staffAccountBody, staffLoginBody, staffPasskeyBody } from "./views.ts";
 
 export const staff = new Hono<AppEnv>();
 staff.route("/", staffing);
+staff.route("/", tenantLog);
 
 const DONE_NOTICES = new Map(
   Object.entries({

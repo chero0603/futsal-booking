@@ -18,7 +18,7 @@ import {
 import { dateOf, daysBetween } from "../../domain/jst.ts";
 import { tenantInviteMail } from "../../domain/mail.ts";
 import { dayText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "../../http/fields.ts";
 import { emailForm, readForm } from "../../http/forms.ts";
@@ -112,7 +112,7 @@ staffing.post(
     if (!invitation.success) return done(c, o, "refused");
     // 招待はもうできているので、記録より先にメールを送る（記録が失敗しても、メールの届かない招待を残さない）
     await c.var.queueMail(tenantInviteMail(c.env.config, email, o.tenant.name, role));
-    await c.var.store.auditLog.record("staff.invite", actorOf(c, "staff", o.userId), invitation.data.id);
+    await c.var.store.auditLog.record("staff.invite", staffActor(c, o), invitation.data.id);
     return done(c, o, "invited");
   }),
 );
@@ -129,7 +129,7 @@ staffing.post(
       asResponse: true,
     });
     if (!res.ok) return done(c, o, "refused");
-    await c.var.store.auditLog.record("staff.cancel_invite", actorOf(c, "staff", o.userId), invitation.id);
+    await c.var.store.auditLog.record("staff.cancel_invite", staffActor(c, o), invitation.id);
     return done(c, o, "cancelled");
   }),
 );
@@ -160,7 +160,7 @@ staffing.post(
   changing(async (c, o) => {
     const target = targetOf(c, o);
     if (!target || daysLeft(target, new Date()) === null) return done(c, o, "refused");
-    const renewed = await c.var.store.tenants.renew(o.tenant.id, target, actorOf(c, "staff", o.userId));
+    const renewed = await c.var.store.tenants.renew(o.tenant.id, target, staffActor(c, o));
     return done(c, o, renewed ? "renewed" : "refused");
   }),
 );
@@ -197,7 +197,7 @@ staffing.post(
         });
     if (!res.ok) return done(c, o, "refused");
     const action = to ? "staff.change_role" : "staff.remove";
-    await auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
+    await auditLog.record(action, staffActor(c, o), target.userId);
     return changedPage(c, o, target, to);
   }),
 );

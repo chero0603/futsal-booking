@@ -9,8 +9,13 @@ const TABS = [
   { path: "/cancel-fees", label: "キャンセル料" },
   { path: "/checkin", label: "受付の QR" },
   { path: "/staff", label: "スタッフ" },
+  { path: "/log", label: "操作の記録" },
 ] as const;
 export type TabPath = (typeof TABS)[number]["path"];
+
+/** タブの画面のパス。操作の記録だけは、設定の画面（base）の下ではなく、隣（/staff/t/:id/log）にある */
+const tabUrl = (base: string, path: TabPath) =>
+  path === "/log" ? base.replace(/\/settings$/, path) : `${base}${path}`;
 
 /**
  * 設定の画面の外枠: タブ、知らせ、公開の状態。base は設定の画面のパス。
@@ -29,7 +34,7 @@ export const settingsBody = (v: {
 }): Html => html`
 <h1>設定</h1>
 <nav class="tabs" aria-label="設定の種類">${TABS.map(
-  (t) => html`<a href="${v.base}${t.path}"${t.path === v.tab ? html` aria-current="page"` : ""}>${t.label}</a>`,
+  (t) => html`<a href="${tabUrl(v.base, t.path)}"${t.path === v.tab ? html` aria-current="page"` : ""}>${t.label}</a>`,
 )}</nav>
 ${alert(v.notice, v.failed ? "error" : "info")}
 ${v.publicUrl && v.tab ? "" : html`<section>${publishing(v)}</section>`}

@@ -161,11 +161,13 @@ create table "auditLog" (
   "actorType" text not null,
   "targetType" text not null,
   "device" text,
-  "detail" text
+  "detail" text,
+  "tenantId" text -- どの施設の記録か。施設の操作でなければ null
 );
 create index "auditLog_createdAt_idx" on "auditLog" ("createdAt");
 create index "auditLog_actorId_idx" on "auditLog" ("actorId");
 create index "auditLog_targetId_idx" on "auditLog" ("targetId");
+create index "auditLog_tenantId_createdAt_idx" on "auditLog" ("tenantId", "createdAt");
 
 -- ---------- サービス管理者（src/infra/admin-auth.ts） ----------
 

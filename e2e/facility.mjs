@@ -82,6 +82,10 @@ export async function openAs(browser, email, problems, options = STILL) {
 }
 
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** client が開いた画面 path の、ボタン name の値（受付や取り消しは、見ていた状態を送る） */
+export const valueOn = async (client, path, name) =>
+  new RegExp(` name="${name}" value="([^"]*)"`).exec((await client.get(path)).text)?.[1] ??
+  assert.fail(`${path} に、${name} のボタンが無い`);
 /** 欄の値が value になるまで待つ（台帳の、お客さんの名前と料金は、サーバーに聞いてから入る） */
 export async function filled(page, id, value) {
   for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);

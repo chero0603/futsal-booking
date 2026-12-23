@@ -6,7 +6,7 @@ import { yen } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
 import { isAccepting } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, openedNotice } from "../../http/events.ts";
 import { sentValues } from "../../http/forms.ts";
@@ -88,7 +88,7 @@ roster.post(
   `${ENTRY}/visit`,
   onEntry(async (c, o, { entry }) => {
     const after = await sentVisit(c, entry);
-    if (after) await c.var.store.entries.visit(o.tenant.id, entry, after, actorOf(c, "staff", o.userId));
+    if (after) await c.var.store.entries.visit(o.tenant.id, entry, after, staffActor(c, o));
     return c.redirect(rowLink(o, entry));
   }),
 );
@@ -134,7 +134,7 @@ async function cancel(
   const mail = entry.email
     ? canceledMail(c.env.config, { ...place, to: entry.email }, entry, { fee, by: "facility" })
     : null;
-  const log = { actor: actorOf(c, "staff", o.userId), detail };
+  const log = { actor: staffActor(c, o), detail };
   const opened = openedOf(c, o, event, new Date());
   const { entries } = c.var.store;
   if (await entries.cancel(o.tenant.id, entry, fee, log, mail, opened)) {

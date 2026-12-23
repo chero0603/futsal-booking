@@ -6,7 +6,7 @@ import { countText, isShort, NOTICE_DAYS, shortText, statusText } from "../../do
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { fullDate, periodParts, periodText } from "../../domain/schedule.ts";
 import { daysLeft, daysLeftText, isExpiring, isInsider, isManager } from "../../domain/tenant.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
 import {
@@ -138,7 +138,7 @@ today.post(
   onBooking(async (c, o, booking) => {
     if (booking.status === "canceled") return c.redirect(`/staff/t/${o.tenant.id}/bookings/${booking.id}`);
     const after = await sentVisit(c, booking);
-    if (after) await c.var.store.bookings.visit(o.tenant.id, booking, after, actorOf(c, "staff", o.userId));
+    if (after) await c.var.store.bookings.visit(o.tenant.id, booking, after, staffActor(c, o));
     return c.redirect(visitLink(o, booking));
   }),
 );

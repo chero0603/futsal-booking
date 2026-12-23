@@ -3,7 +3,7 @@ import type { FieldError } from "../../http/fields.ts";
 import { FIELDS } from "../../http/fields.ts";
 import { type Choice, choiceField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
-import { alert, type Html, mailHelp, postButton, scopedPasskey } from "../../http/views/layout.ts";
+import { alert, type Html, mailHelp, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
 const accountLink = html`<p><a href="/staff/account">アカウントに戻る</a></p>`;
@@ -210,6 +210,30 @@ ${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: m.role, cho
 <p>解除すると、この施設の画面を、すぐに使えなくなります。もう一度使うには、招待し直します。</p>
 ${postButton(`${m.base}/remove`, "解除する", "btn btn-danger")}</section>
 <p><a href="${m.back}">スタッフの一覧に戻る</a></p>`;
+
+/** 操作の記録の 1 行。target の href は、対象の画面（無ければ null）、detail は、残した内容（無ければ null） */
+type LogRow = {
+  at: string;
+  actor: string;
+  action: string;
+  target: { text: string; href: string | null };
+  detail: string | null;
+  device: string | null;
+};
+const logRow = (r: LogRow) => html`<li>
+<span>${r.at}</span>
+<span>${r.actor}</span>
+<strong class="full">${r.action}</strong>
+<span class="full">${r.target.href ? html`<a href="${r.target.href}">${r.target.text}</a>` : r.target.text}${r.detail ? html` ${r.detail}` : ""}</span>
+<span class="full"><small>端末</small> ${r.device}</span>
+</li>`;
+
+/** 施設の操作の記録（新しい順）。path は、この画面のパス */
+export const tenantLogContent = (v: { path: string; rows: LogRow[]; page: number; hasNext: boolean }): Html => html`
+<section class="broad"><h2>操作の記録</h2>
+<p class="small">この施設のスタッフと、このサービスの運営が行った操作です。お客さんが自分で行った予約や取り消しは、出ません。1年を過ぎた記録は消えます。</p>
+${v.rows.length ? html`<ol class="entries log">${v.rows.map(logRow)}</ol>` : html`<p>記録はありません。</p>`}
+${pager(v.page, v.hasNext, (page) => `${v.path}?page=${page}`)}</section>`;
 
 export const staffPasskeyBody = (deviceName: string): Html => html`
 <h1>パスキーの登録</h1>

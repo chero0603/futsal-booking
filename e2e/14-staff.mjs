@@ -378,6 +378,7 @@ await step("招待・招待の取り消し・続ける・役割の変更・解�
     `${staffId(ADMIN)} staff.remove`,
   ])
     assert.ok(rows.includes(row), row);
-  assert.equal(q('SELECT 1 FROM "auditLog" WHERE "actorId" = ?', staffId(MEMBER)).length, 0, "断った操作は記録しない");
+  const own = q('SELECT DISTINCT "action" FROM "auditLog" WHERE "actorId" = ?', staffId(MEMBER)).map((r) => r.action);
+  assert.deepEqual(own, ["staff.sign_in"], "断った操作は記録しない");
   assert.equal(q('SELECT 1 FROM "auditLog" WHERE "targetId" LIKE ?', "%@%").length, 0, "アドレスは残さない");
 });

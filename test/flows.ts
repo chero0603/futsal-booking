@@ -192,6 +192,10 @@ export const rows = ({ db }: App, table: string, ...columns: string[]) =>
     .all()
     .map((r) => columns.map((c) => r[c]));
 
+/** 施設の記録になる操作だけの、操作の記録（スタッフのログインなど、どの施設のものでもない記録は除く） */
+export const operations = (app: App, ...columns: string[]) =>
+  rows(app, "auditLog", "tenantId", ...columns).flatMap(([tenantId, ...row]) => (tenantId === null ? [] : [row]));
+
 const text = (html: string) =>
   html
     .replace(/<[^>]*>/g, "")

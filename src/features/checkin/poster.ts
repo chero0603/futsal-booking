@@ -1,6 +1,6 @@
 // 施設の設定の「受付の QR」: 入口や受付に貼る紙と、QR の作り直し（docs/booking.md「店頭の QR での受付」）
 import { Hono } from "hono";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { finish, managed, SETTINGS, settingsPage } from "../../http/settings.ts";
 import { qrOf } from "./qr.ts";
@@ -36,7 +36,7 @@ poster.get(
 poster.post(
   RENEW,
   managed(async (c, o) => {
-    await c.var.store.checkins.renewKey(o.tenant.id, actorOf(c, "staff", o.userId));
+    await c.var.store.checkins.renewKey(o.tenant.id, staffActor(c, o));
     return finish(c, o, TAB, "renewedQr");
   }),
 );

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import { canClose, ledgerCourts } from "../../domain/ledger.ts";
 import { periodText, placeText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
@@ -74,7 +74,7 @@ async function reopen(c: C, o: OpenedFacility, closure: Closure, sent: string | 
   const { courtUses } = c.var.store;
   const date = dateOf(closure.startAt);
   const where = chosen.together ? `${chosen.together} 面` : courtName(o, closure.courtId);
-  const log = { actor: actorOf(c, "staff", o.userId), detail: placeText(where, closure) };
+  const log = { actor: staffActor(c, o), detail: placeText(where, closure) };
   if (await courtUses.reopen(o.tenant.id, closure, chosen.together, log))
     return c.redirect(linkTo(c, o, "/schedule", { date, done: "reopened" }, date));
   // 読んでから書き込むまでに、ほかの人が変えた
@@ -161,7 +161,7 @@ async function save(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sen
   if (sent["seen"] !== seen(closure)) return current(c, o, closure, stale);
 
   const { courtUses } = c.var.store;
-  const log = { actor: actorOf(c, "staff", o.userId), detail };
+  const log = { actor: staffActor(c, o), detail };
   const result = await courtUses.move(o.tenant.id, closure, { ...to, note }, log);
   if (result === "changed") return saved();
   const latest = await courtUses.closure(o.tenant.id, closure.id);

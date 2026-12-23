@@ -3,10 +3,21 @@ import type { Actor, ActorType, MemberAction } from "../domain/audit.ts";
 import { deviceLabel } from "../domain/ua.ts";
 import type { C } from "./context.ts";
 
-export const actorOf = (c: C, type: ActorType, id: string): Actor => ({
+const deviceOf = (c: C) => deviceLabel(c.req.header("user-agent"));
+
+/** スタッフのほかの人。スタッフは staffActor（どの施設の操作かが要る） */
+export const actorOf = (c: C, type: Exclude<ActorType, "staff">, id: string): Actor => ({
   type,
   id,
-  device: deviceLabel(c.req.header("user-agent")),
+  device: deviceOf(c),
+});
+
+/** 施設の画面を開いているスタッフ（o は src/http/staff.ts の openTenant で開いた施設）。操作は、その施設の記録になる */
+export const staffActor = (c: C, o: { userId: string; tenant: { id: string } }): Actor => ({
+  type: "staff",
+  id: o.userId,
+  device: deviceOf(c),
+  tenantId: o.tenant.id,
 });
 
 /** お客さん本人。会員でない人（userId は null）は、番号の無い「登録なしのお客さん」 */
@@ -18,4 +29,4 @@ export const visitorActor = (c: C, userId: string | null) =>
  * ログインと Better Auth の API で行う操作は src/infra/member-audit.ts が記録する。記録できなくても例外は出さない
  */
 export const recordMemberAction = (c: C, action: MemberAction, userId: string) =>
-  c.var.store.auditLog.recordMember(action, userId, deviceLabel(c.req.header("user-agent")), c.var.emit);
+  c.var.store.auditLog.recordOwn(action, userId, deviceOf(c), c.var.emit);

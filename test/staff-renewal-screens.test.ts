@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { App } from "./app.ts";
-import { addStaff, addTenant, MINUTE, OWNER, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import {
+  addStaff,
+  addTenant,
+  MINUTE,
+  operations,
+  OWNER,
+  rows,
+  screen,
+  signedInStaff,
+  staffTab,
+  type Tab,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { tenantRoutes } from "./routes.ts";
 
@@ -174,7 +185,7 @@ test("90 日たった担当者は、その施設の画面を使えなくなる�
   assert.equal((await owner.post(`${STAFFING}/members/s2-t1/renew`)).location, `${STAFFING}?done=renewed`);
   assert.equal((await sato.get(TENANT)).status, 200);
   assert.match((await listed(owner))[1] ?? "", /担当者 使える期間 あと90日 /);
-  assert.deepEqual(rows(app, "auditLog", "actorType", "actorId", "action", "targetType", "targetId"), [
+  assert.deepEqual(operations(app, "actorType", "actorId", "action", "targetType", "targetId"), [
     ["staff", "s1", "staff.renew", "staff", "s2"],
   ]);
 });
@@ -252,14 +263,14 @@ test("役割を変えると、その日から数え直す。同じ役割のま�
   const change = (role: string) => owner.post(`${STAFFING}/members/s2-t1/role`, { role });
   assert.equal((await change("member")).location, STAFFING);
   assert.match((await listed(owner))[1] ?? "", /担当者 使える期間 あと10日 /);
-  assert.deepEqual(rows(app, "auditLog"), []);
+  assert.deepEqual(operations(app), []);
   assert.equal((await change("admin")).location, `${STAFFING}?done=changed`);
   assert.match((await listed(owner))[1] ?? "", /管理者 使える期間 期限なし /);
   assert.equal((await change("member")).location, `${STAFFING}?done=changed`);
   assert.match((await listed(owner))[1] ?? "", /担当者 使える期間 あと90日 /);
   assert.equal((await owner.post(`${STAFFING}/members/s2-t1/remove`)).location, `${STAFFING}?done=removed`);
   assert.equal((await listed(owner)).length, 1);
-  assert.deepEqual(rows(app, "auditLog", "actorId", "action", "targetId"), [
+  assert.deepEqual(operations(app, "actorId", "action", "targetId"), [
     ["s1", "staff.change_role", "s2"],
     ["s1", "staff.change_role", "s2"],
     ["s1", "staff.remove", "s2"],

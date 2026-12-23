@@ -78,7 +78,7 @@ export const settingsPage = (c: C, o: OpenedSettings, tab: TabPath, content: Htm
   });
   const status = errors.length ? 400 : 200;
   // 位置情報を使うのは、施設の案内（tab が空）だけ
-  return render(c, "設定", body, { frame: tenantFrame(c, o), form: true, location: !tab, status });
+  return render(c, "設定", body, { frame: tenantFrame(c, o, o.base), form: true, location: !tab, status });
 };
 
 /** 操作のあと、結果の知らせ（done）を出す画面（設定の画面からのパス）へ移る */

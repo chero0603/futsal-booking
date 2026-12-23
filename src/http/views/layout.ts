@@ -92,6 +92,11 @@ export const postButton = (action: string, label: string, cls = "btn") => html`
 <button type="submit" class="${cls}">${label}</button>
 </form>`;
 
+/** 新しい順の一覧のページ送り。link は、そのページの URL */
+export const pager = (page: number, hasNext: boolean, link: (page: number) => string) => html`
+${page > 1 ? html`<p><a href="${link(page - 1)}">新しい記録</a></p>` : ""}
+${hasNext ? html`<p><a href="${link(page + 1)}">前の記録</a></p>` : ""}`;
+
 /**
  * コードの再送ボタン。wait 秒たつまでは押せないようにし、残り時間を出す（/assets/resend.js）。
  * JavaScript が動かないときは押せるままにし、早すぎればサーバーが「前のコードが使える」と案内する

@@ -7,7 +7,7 @@ import { adminInviteMail } from "../../domain/mail.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "../../http/fields.ts";
-import { emailForm, readForm } from "../../http/forms.ts";
+import { emailForm, pageOf, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { adminLogin } from "./login.ts";
@@ -100,7 +100,7 @@ admin.post(`${ADMINS}/:id/:operation{cancel|disable|reset-passkey}`, async (c) =
 admin.get("/admin/log", async (c) => {
   const s = await requireAdmin(c, { next: "/admin/log" });
   if (s instanceof Response) return s;
-  const page = z.coerce.number().int().min(1).max(100_000).catch(1).parse(c.req.query("page"));
+  const page = pageOf(c);
   // 決まった値でなければ、その条件では絞り込まない
   const filter = {
     role: z.enum(ACTOR_TYPE_IDS).optional().catch(undefined).parse(c.req.query("role")),

@@ -180,11 +180,9 @@ await step(
       admin: "admin",
       tenant: "tenant",
       member: "member",
+      staff: "staff",
       "staff.invite": "invitation",
       "staff.cancel_invite": "invitation",
-      "staff.change_role": "staff",
-      "staff.renew": "staff",
-      "staff.remove": "staff",
     };
     const rows = q('SELECT "action", "actorType", "targetType", "device" FROM "auditLog"');
     const actions = new Set(rows.map((r) => r.action));
@@ -195,6 +193,9 @@ await step(
       "staff.change_role",
       "staff.renew",
       "staff.remove",
+      "staff.sign_in",
+      "admin.sign_in",
+      "admin.add_passkey",
       "member.suspend",
       "account.sign_in",
     ])

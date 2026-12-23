@@ -6,7 +6,7 @@ import { contentChange, countError, EVENT_TYPES } from "../../domain/event.ts";
 import { canChange, countText, isAccepting, statusText } from "../../domain/event-status.ts";
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
 import { isInsider } from "../../domain/tenant.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, factsOf, lastTime, placeOf, waitingText } from "../../http/events.ts";
 import type { FieldError } from "../../http/fields.ts";
@@ -150,7 +150,7 @@ events.post(
     // 空くのは、定員を増やしたときと、空きを残して締め切った後で、締め切りを延ばしたとき
     const isOpened = after.capacity > event.capacity || !isAccepting(event, now);
     const opened = isOpened ? openedOf(c, o, after, now) : null;
-    const log = { actor: actorOf(c, "staff", o.userId), detail: contentChange(event, v.data) };
+    const log = { actor: staffActor(c, o), detail: contentChange(event, v.data) };
     if (await c.var.store.events.change(o.tenant.id, { id, version }, v.data, log, opened, now)) {
       c.var.sendQueuedMails();
       return c.redirect(saved);
@@ -185,7 +185,7 @@ events.get(
 events.post(
   `${EVENT}/cancel`,
   onOpenEvent(async (c, o, event) => {
-    const log = { actor: actorOf(c, "staff", o.userId), detail: placeText(event.courts.join("・"), event) };
+    const log = { actor: staffActor(c, o), detail: placeText(event.courts.join("・"), event) };
     const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
     const noticeTo = (to: "entered" | "waiting") => eventCanceledMail(c.env.config, place, event, to);
     const now = new Date();

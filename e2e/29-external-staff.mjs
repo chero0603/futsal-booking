@@ -16,6 +16,7 @@ import {
   press,
   textOf,
   unexpected,
+  valueOn,
   wait,
   WIDE,
 } from "./facility.mjs";
@@ -121,10 +122,6 @@ const roleOf = (email) =>
     `SELECT m."role" FROM "tenantMember" m JOIN "staffUser" u ON u."id" = m."userId" WHERE m."organizationId" = 'misaki' AND u."email" = ?`,
     email,
   )?.role;
-/** 担当者の画面 path の、ボタン name の値 */
-const valueOn = async (path, name) =>
-  new RegExp(` name="${name}" value="([^"]*)"`).exec((await member.get(path)).text)?.[1] ??
-  assert.fail(`${path} に、${name} のボタンが無い`);
 const { page: desk } = await openAs(browser, OWNER, problems, WIDE);
 /** スタッフの一覧の、1 人の行 */
 const row = (email) => desk.locator(".staff li").filter({ hasText: email });
@@ -179,7 +176,7 @@ await step("外部スタッフの「今日」には、表に出しているチ�
   ]);
   await assertView(page, "今日");
   assert.equal(await page.locator(".visits a").count(), 0, "予約の画面へのリンクも無い");
-  await member.post(`${shown}/visit`, { visit: await valueOn(PATH, "visit") });
+  await member.post(`${shown}/visit`, { visit: await valueOn(member, PATH, "visit") });
   await page.reload();
   assert.equal((await rows())[0], "10:00〜11:00 Aコート みさきFC 受付済み");
   // 人数の足りない大会の知らせから、内容を見られる
@@ -302,6 +299,7 @@ await step(
       `${event}/edit`,
       `${event}/cancel`,
       `${entry}/cancel`,
+      `${PATH}/log`,
     ]) {
       const res = await client.get(path);
       assert.equal(res.status, 403, path);
@@ -310,17 +308,17 @@ await step(
     }
     // 送るのは、担当者の画面にあるボタンの値（できないのが、値のせいにならないように）
     for (const [path, form] of [
-      [`${shown}/visit`, { visit: await valueOn(PATH, "visit") }],
-      [`${shown}/cancel`, { fee: await valueOn(shown, "fee") }],
+      [`${shown}/visit`, { visit: await valueOn(member, PATH, "visit") }],
+      [`${shown}/cancel`, { fee: await valueOn(member, shown, "fee") }],
       [`${shown}/edit`, { do: "save" }],
       [`${hidden}/team-name`, { show: "1" }],
       [`${PATH}/schedule/new?date=${today}`, { do: "close", ...slot("A", 20), scope: "one" }],
-      [`${closure}/remove`, { remove: await valueOn(closure, "remove") }],
+      [`${closure}/remove`, { remove: await valueOn(member, closure, "remove") }],
       [`${PATH}/events/new`, { name: "勝手な大会" }],
       [`${event}/edit`, { name: "勝手な大会" }],
       [`${event}/cancel`, {}],
       [`${entry}/visit`, { visit: "arrived,booked" }],
-      [`${entry}/cancel`, { fee: await valueOn(`${entry}/cancel`, "fee") }],
+      [`${entry}/cancel`, { fee: await valueOn(member, `${entry}/cancel`, "fee") }],
       [`${PATH}/customers`, { q: "岬" }],
       [`${PATH}/settings/unpublish`, {}],
       [`${PATH}/settings/checkin/renew`, {}],

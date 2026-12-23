@@ -71,6 +71,13 @@ const TARGETS: Record<string, string> = {
   "account.unlink_line": "member",
   "account.unlink_google": "member",
   "account.delete": "member",
+  "staff.sign_in": "staff",
+  "staff.sign_out": "staff",
+  "staff.sign_out_others": "staff",
+  "staff.add_passkey": "staff",
+  "admin.sign_in": "admin",
+  "admin.sign_out": "admin",
+  "admin.add_passkey": "admin",
 };
 
 /** 参加済みの管理者 a1・a2（それぞれログイン中で、パスキーがある）がいる DB */
@@ -338,7 +345,7 @@ test("記録: どの操作も、決まった対象の種類と、渡した操作
   assert.deepEqual(Object.keys(AUDIT_ACTIONS).sort(), Object.keys(TARGETS).sort(), "記録する操作が仕様の表と同じ");
   const actions = Object.keys(TARGETS).filter((a): a is keyof typeof AUDIT_ACTIONS => Object.hasOwn(AUDIT_ACTIONS, a));
   for (const [i, action] of actions.entries())
-    await log.record(action, { ...A1, type: i % 2 ? "staff" : "admin" }, `t${i}`, NOW);
+    await log.record(action, i % 2 ? { ...A1, type: "staff", tenantId: "t1" } : A1, `t${i}`, NOW);
   assert.deepEqual(
     db
       .prepare('SELECT "action", "actorType", "targetType" FROM "auditLog" ORDER BY rowid')

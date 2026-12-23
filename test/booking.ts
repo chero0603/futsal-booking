@@ -21,7 +21,7 @@ export const span = (start: number, end: number, date = FRIDAY) => ({
   startAt: timeOf(date, start),
   endAt: timeOf(date, end),
 });
-export const STAFF: Actor = { type: "staff", id: "s1", device: "Windows の Chrome" };
+export const STAFF: Actor = { type: "staff", id: "s1", device: "Windows の Chrome", tenantId: "t1" };
 export const log = (detail = "") => ({ actor: STAFF, detail });
 
 type NewBooking = Parameters<ReturnType<typeof bookingStore>["add"]>[1];
