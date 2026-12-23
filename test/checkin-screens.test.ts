@@ -165,7 +165,7 @@ test("「受付する」を押すと、受付が済み、支払いは受付で�
   ]);
   assert.deepEqual(checkins(app), [["guest", "", "booking.check_in", first]]);
   assert.ok(!JSON.stringify(rows(app, "auditLog", "reason", "detail", "targetId")).includes(keyOf(app)));
-  assert.match((await tab.get("/reservations")).text, /受付が済みました/);
+  assert.match((await tab.get("/reservations")).text, /受付済み/);
 });
 
 test("ほかの人の予約・ほかの日の予約・ほかの施設の予約は、番号を送られても受け付けない", async (t) => {
@@ -286,7 +286,7 @@ test("きょうのイベントの申し込みも、コートの予約といっ�
   assert.deepEqual(checkins(app), [["guest", "", "entry.check_in", pickup.id]]);
   assert.match(
     plain((await tab.get("/reservations")).text),
-    /エンジョイ個サル（2人） 料金 3,000円 受付番号 [\d ]+ 受付が済みました/,
+    /エンジョイ個サル（2人） 料金 3,000円 受付番号 [\d ]+ 受付済み/,
   );
 });
 

@@ -5,6 +5,7 @@
 import type { AppConfig, SmtpSettings } from "../config.ts";
 import { isSmtpAddress } from "../domain/email.ts";
 import type { Mail } from "../domain/mail.ts";
+import { MaybeSent } from "./maybe-sent.ts";
 
 /** ソケットを開く関数（cloudflare:sockets の connect）。合成（src/app.ts・src/infra/auth.ts）から渡す */
 export type Connect = (address: SocketAddress, options: SocketOptions) => Socket;
@@ -37,8 +38,11 @@ class SmtpFailure extends Error {}
 const failure = (detail: string, cause?: unknown) =>
   new SmtpFailure(`SMTP の送信に失敗しました（${detail}）`, cause === undefined ? undefined : { cause });
 
-/** やり取りの途中の状態。stage は今の段階（時間切れやソケットの誤りのときに、誤りの文に入れる） */
-type State = { socket: Socket; stage: string };
+/**
+ * やり取りの途中の状態。stage は今の段階（時間切れやソケットの誤りのときに、誤りの文に入れる）。accepted は、サーバーがメールを
+ * 受け付けたか（本文を渡してから返事を読むまでは、分からないので null）
+ */
+type State = { socket: Socket; stage: string; accepted: boolean | null };
 
 /** 失敗した段階と応答コード。拡張ステータスコード（5.1.1 など）があれば添える。応答の文そのものは入れない */
 function rejected(stage: string, reply: Reply): Error {
@@ -125,7 +129,10 @@ function lineOf(socket: Socket, state: State): Line {
   async function expect(stage: string, expected: number[]): Promise<Reply> {
     state.stage = stage;
     const reply = await readReply(stage, []);
-    if (!expected.includes(reply.code)) throw rejected(stage, reply);
+    if (!expected.includes(reply.code)) {
+      state.accepted = false;
+      throw rejected(stage, reply);
+    }
     return reply;
   }
 
@@ -188,12 +195,17 @@ async function converse(
   await line.command(`MAIL FROM:<${envelope.from}>`, "送信元", [250]);
   await line.command(`RCPT TO:<${envelope.to}>`, "宛先", [250, 251]);
   await line.command("DATA", "本文", [354]);
+  state.accepted = null;
   await line.command(`${data}\r\n.`, "本文", [250]);
-  // メールは受け付けられたので、QUIT は送るだけにし、応答は待たない（応答が無くても送れたことにする）
+  state.accepted = true;
+  // メールは受け付けられたので、QUIT は送るだけにし、応答は待たない（QUIT を送れなくても、送れたことにする）
   await line.write("QUIT");
 }
 
-/** SMTP で 1 通送る。signal が止まったら（送信の上限）、接続を閉じてその理由で失敗する */
+/**
+ * SMTP で 1 通送る。signal が止まったら（送信の上限）、接続を閉じてその理由で失敗する。本文を渡した後で、受け付けたという返事を
+ * 受け取れなければ、MaybeSent にする
+ */
 export async function sendSmtp(
   config: AppConfig,
   settings: SmtpSettings,
@@ -205,8 +217,9 @@ export async function sendSmtp(
   const envelope = { from: settings.from, to: mail.to };
   if (!isSmtpAddress(envelope.from) || !isSmtpAddress(envelope.to)) throw failure("アドレスの形が正しくありません");
   signal.throwIfAborted();
-  const state = {
+  const state: State = {
     stage: "接続",
+    accepted: false,
     socket: connect(
       { hostname: settings.host, port: settings.port },
       { secureTransport: SECURE_TRANSPORT[settings.security], allowHalfOpen: false },
@@ -224,6 +237,9 @@ export async function sendSmtp(
       ),
       aborted,
     ]);
+  } catch (e) {
+    if (state.accepted) return;
+    throw state.accepted === null && e instanceof Error ? new MaybeSent(e.message, { cause: e.cause }) : e;
   } finally {
     // 閉じるのは後片付けなので、終わるのを待たない（signal の上限を、閉じる処理も含めた送信の全体にかけるため）
     void state.socket.close().catch(() => undefined);

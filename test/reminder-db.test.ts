@@ -7,6 +7,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import type { Mail } from "../src/domain/mail.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { createLogger } from "../src/infra/log.ts";
+import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { EVERY_FIVE_MINUTES, sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { enqueueReminders } from "../src/infra/reminders.ts";
 import {
@@ -185,6 +186,26 @@ test("送れなければ、間をおいて送り直し、届くのは 1 通だ�
   o.at(18, 10);
   await o.cron();
   assert.deepEqual([o.times(), o.queued()], [[FRIDAY_NIGHT], 0]);
+});
+
+test("送り先から返事が来ず、届いたか分からないお知らせは、送り直さない。ほかの人の分は続けて送る", async (t) => {
+  const o = await booked(t);
+  await o.bookings.add("t1", booking({ ...span(h(10), h(11)), customer: TARO }), log(), noMail);
+  let tried = 0;
+  o.mailer.before = () => {
+    tried++;
+    if (tried === 1) throw new MaybeSent("返事が来ない");
+  };
+  for (const [hour, minute] of [
+    [18, 0],
+    [18, 5],
+    [18, 30],
+    [23, 55],
+  ] as const) {
+    o.at(hour, minute);
+    await o.cron();
+  }
+  assert.deepEqual([tried, o.sent.length], [2, 1]);
 });
 
 test("1 通が送れなくても、続けて、ほかの人の分を送る", async (t) => {

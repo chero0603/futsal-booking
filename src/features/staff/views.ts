@@ -231,7 +231,7 @@ const logRow = (r: LogRow) => html`<li>
 /** 施設の操作の記録（新しい順）。path は、この画面のパス */
 export const tenantLogContent = (v: { path: string; rows: LogRow[]; page: number; hasNext: boolean }): Html => html`
 <section class="broad"><h2>操作の記録</h2>
-<p class="small">この施設のスタッフと、このサービスの運営が行った操作です。お客さんが自分で行った予約や取り消しは、出ません。1年を過ぎた記録は消えます。</p>
+<p class="small">この施設のスタッフと、このサービスの運営が行った、予約・休業・イベント・お客さん・スタッフの管理の操作です。施設の設定の変更と、お客さんが自分で行った予約や取り消しは、出ません。1年を過ぎた記録は消えます。</p>
 ${v.rows.length ? html`<ol class="entries log">${v.rows.map(logRow)}</ol>` : html`<p>記録はありません。</p>`}
 ${pager(v.page, v.hasNext, (page) => `${v.path}?page=${page}`)}</section>`;
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import type { Secrets } from "../src/config.ts";
 import { sendCodeMail, sendMail } from "../src/infra/mail.ts";
+import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { appConfig, unusedConnect } from "./helpers.ts";
 
 /** 送信にかける時間の上限（docs/production.md「運用メモ」の 5 秒） */
@@ -73,18 +74,26 @@ function shortenTimeouts(): number[] {
   return requested;
 }
 
-const sends: [string, () => Promise<void>][] = [
-  ["SES", () => sendCodeMail(appConfig(), secrets, mail, unusedConnect)],
-  ["Mailpit へのメール", () => sendCodeMail(mailpit, secrets, mail, unusedConnect)],
+/** 送り方と、時間切れの誤りの入る所（SES は、届いたか分からない失敗の cause に入れる） */
+const sends: [string, () => Promise<void>, (e: unknown) => unknown][] = [
+  [
+    "SES",
+    () => sendCodeMail(appConfig(), secrets, mail, unusedConnect),
+    (e) => e instanceof MaybeSent && e.message === "SES の送信に失敗しました（応答を受け取れない）" && e.cause,
+  ],
+  ["Mailpit へのメール", () => sendCodeMail(mailpit, secrets, mail, unusedConnect), (e) => e],
 ];
 
-for (const [name, send] of sends) {
+for (const [name, send, reasonOf] of sends) {
   test(`${name}: 送り先が応答しなければ、時間の上限で打ち切って、送れなかったことにする`, {
     timeout: 2000,
   }, async () => {
     const requested = shortenTimeouts();
     mock.method(globalThis, "fetch", hangingFetch);
-    await assert.rejects(send(), { name: "TimeoutError" });
+    await assert.rejects(send(), (e) => {
+      const reason = reasonOf(e);
+      return reason instanceof Error && reason.name === "TimeoutError";
+    });
     assert.deepEqual(requested, [LIMIT_MS]);
   });
 }

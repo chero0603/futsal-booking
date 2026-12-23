@@ -133,7 +133,7 @@ test("できなかったログイン・ログアウト・パスキーの登録�
     assert.equal((await tab.post(`/${who}/logout`)).location, `/${who}/login`, "ログインしていない");
     assert.notEqual(await passkeyLogin(tab, who, authenticator(ORIGIN)), 200, "登録していないパスキー");
   }
-  assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/login?next=/staff");
+  assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/login?next=/staff/account");
   assert.deepEqual(next(), []);
 
   await enterCode(app, tab, "staff", OWNER);

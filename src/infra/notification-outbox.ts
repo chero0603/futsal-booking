@@ -1,6 +1,7 @@
 import { createLogger, type Logger } from "./log.ts";
 import type { Mail } from "../domain/mail.ts";
 import { mailOutboxStore } from "./db/mail-outbox.ts";
+import { MaybeSent } from "./maybe-sent.ts";
 
 const LEASE_MS = 10 * 60_000;
 
@@ -63,7 +64,8 @@ export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<voi
 }
 
 /**
- * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは間隔を延ばして再試行する。
+ * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは間隔を延ばして再試行する。届いたか分からないものは、送る途中で
+ * 処理が落ちたときと同じく、確保したまま残す（お知らせは二度と送らない。ほかは、確保の期限が過ぎたら送り直す）。
  * 送る直前に 1 通ずつ確保（リース）するので、Cron とリクエストが重なっても二重に送らず、途中で入った急ぎのメールが、
  * たまっているお知らせより先に出て、取り消された予約のお知らせは出ない。
  */
@@ -82,7 +84,11 @@ export async function sendPendingMails(
     if (!message) return;
     try {
       await send({ to: message.to, subject: message.subject, text: message.text });
-    } catch {
+    } catch (e) {
+      if (e instanceof MaybeSent) {
+        log.emit({ event: "notification.send_failed" });
+        continue;
+      }
       const delaySec = Math.min(60 * 2 ** (message.attempts - 1), 3600);
       await store.retry(message.id, lockedUntil, new Date(now.getTime() + delaySec * 1000));
       log.emit({ event: "notification.retry" });

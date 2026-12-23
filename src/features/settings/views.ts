@@ -49,7 +49,7 @@ ${lineField({
   id: "slug",
   label: "公開ページのアドレス",
   required: true,
-  hint: `${prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜30文字。例：minato-futsal。あとで変えると、前のアドレスでは開けなくなります。`,
+  hint: `${prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜30文字。例：minato-futsal。あとで変えると、前のアドレスと、印刷した受付の QR では、開けなくなります。`,
   maxlength: 30,
   value: values["slug"] ?? "",
   errors,

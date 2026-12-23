@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { membershipState, TENANT_ROLES } from "../../domain/tenant.ts";
 import { deviceLabel } from "../../domain/ua.ts";
+import { recordOwnAction } from "../../http/actor.ts";
 import { redirectWithCookies } from "../../http/auth-response.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -88,6 +89,7 @@ staff.post("/staff/sessions/revoke-others", async (c) => {
   const s = await requireStaff(c, { fresh: true, next: "/staff/account" });
   if (s instanceof Response) return s;
   await c.var.store.memberships.signOutOthers(s.user.id, s.session.token);
+  await recordOwnAction(c, "staff.sign_out_others", s.user.id);
   return c.redirect("/staff/account?done=revoked");
 });
 

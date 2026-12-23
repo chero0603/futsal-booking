@@ -35,7 +35,7 @@ const cancelPath = ({ id }: Own) => `${RESERVATIONS}/${id}/cancel`;
 
 /** 予約の状態の文。取り消したか、来なかった予約なら、決まったキャンセル料も書く。知らせることが無ければ null */
 function stateOf({ status, cancelFee }: Own) {
-  if (isActive(status)) return status === "arrived" ? "受付が済みました" : null;
+  if (isActive(status)) return status === "arrived" ? "受付済み" : null;
   return `${status === "canceled" ? "取り消し済み" : "来店なし"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
 }
 

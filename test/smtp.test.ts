@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import type { AppConfig, Secrets } from "../src/config.ts";
 import { newDeviceMail, otpMail } from "../src/domain/mail.ts";
 import { sendCodeMail, sendMail } from "../src/infra/mail.ts";
+import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { type Connect, sendSmtp } from "../src/infra/smtp.ts";
 import { appConfig } from "./helpers.ts";
 
@@ -43,6 +44,8 @@ type Behavior = {
   brokenTls?: boolean;
   /** QUIT に応答しない */
   silentQuit?: boolean;
+  /** このコマンド（本文の終わりは END）を受けたら、応答せずに接続を切る。その後は、書き込みも失敗する */
+  cutAt?: string;
   /** 最初の応答（既定は 220 …）。届く単位ごとに区切る。文字列でないものは、そのまま流す */
   greeting?: unknown[];
   /** 最初の応答の後に、サーバーから接続を切る */
@@ -117,6 +120,10 @@ function fakeSocket(session: Session, behavior: Behavior, tls: boolean, first: b
 
   // 差し替えが空の文字列なら、応答しない
   const reply = (verb: string, fallback: string) => {
+    if (behavior.cutAt === verb) {
+      end();
+      throw new Error("connection reset");
+    }
     const text = behavior.replies?.[verb] ?? fallback;
     if (text === "") mute = true;
     else send(`${text}\r\n`);
@@ -458,6 +465,43 @@ describe("SMTP での送信", { timeout: 10_000 }, () => {
     await sendCodeMail(TLS, secrets, mail, connect);
     assert.equal(commandsOf(sessions[0]).at(-1), "QUIT");
     assert.ok(sessions[0]?.closed);
+  });
+
+  test("受け付けられた後で、QUIT を送れなくても、送れたことにする", { timeout: 2000 }, async () => {
+    const { connect, sessions } = smtpServer({ cutAt: "QUIT" });
+    await sendCodeMail(TLS, secrets, mail, connect);
+    assert.equal(commandsOf(sessions[0]).at(-1), "QUIT");
+    assert.ok(sessions[0]?.closed);
+  });
+
+  test("本文を渡した後で、受け付けたという返事を受け取れなければ、届いたか分からない失敗にする。渡す前の失敗と、断られたときは、届いていない失敗にする", {
+    timeout: 2000,
+  }, async () => {
+    /** 届いたか分からない失敗か。送れたら null */
+    const cases: [Behavior, boolean | null][] = [
+      [{ replies: { END: "" } }, true],
+      [{ cutAt: "END" }, true],
+      [{ replies: { END: "250" } }, null],
+      [{ replies: { END: "451 4.3.0 x" } }, false],
+      [{ replies: { DATA: "" } }, false],
+      [{ cutAt: "DATA" }, false],
+      [{ cutAt: "AUTH" }, false],
+      [{ replies: { RCPT: "550 5.1.1 x" } }, false],
+    ];
+    for (const [behavior, unknown] of cases) {
+      const error = await sendMail(TLS, secrets, mail, smtpServer(behavior).connect).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      assert.equal(error && error instanceof MaybeSent, unknown, JSON.stringify(behavior));
+    }
+  });
+
+  test("届いたか分からない失敗も、誤りの文に段階を入れ、元の誤りは cause に入れる", { timeout: 2000 }, async () => {
+    await assert.rejects(
+      sendMail(TLS, secrets, mail, smtpServer({ replies: { END: "" } }).connect),
+      timedOutAt("本文"),
+    );
   });
 
   /** 送って、失敗の文を返す。送れたら null */

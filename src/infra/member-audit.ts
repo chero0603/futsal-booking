@@ -1,6 +1,6 @@
 // 会員本人のログインと設定の変更のうち Better Auth が行うものを、操作の記録に残すプラグイン（docs/rules.md
 // 「会員の操作を記録し、マイページで見せる」）。成功した操作だけを残す。画面の処理だけで行う変更（メールアドレス・
-// 電話番号）は、画面の処理が残す（src/http/actor.ts の recordMemberAction）
+// 電話番号）は、画面の処理が残す（src/http/actor.ts の recordOwnAction）
 import type { BetterAuthPlugin } from "better-auth";
 import type { MemberAction } from "../domain/audit.ts";
 import type { Emit } from "../domain/log.ts";

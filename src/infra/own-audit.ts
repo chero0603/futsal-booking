@@ -46,7 +46,6 @@ export function ownAudit(DB: D1Database, emit: Emit, actions: ReadonlyMap<string
 const LOGIN_ACTIONS = {
   staff: new Map<string, OwnAction>([
     ["/sign-out", "staff.sign_out"],
-    ["/revoke-other-sessions", "staff.sign_out_others"],
     ["/passkey/verify-registration", "staff.add_passkey"],
   ]),
   admin: new Map<string, OwnAction>([
@@ -56,8 +55,9 @@ const LOGIN_ACTIONS = {
 };
 
 /**
- * 施設のスタッフ・サービス管理者の、ログイン・ログアウト・パスキーの登録を残すプラグイン。サービス管理者のログインは、
- * パスキーでのログインだけ（メールのコードは、パスキーを登録する前の本人の確認で、管理の操作はできない）
+ * 施設のスタッフ・サービス管理者の、ログイン・ログアウト・パスキーの登録を残すプラグイン（スタッフの「ほかの端末をログアウト」は、
+ * 画面の処理が残す）。サービス管理者のログインは、パスキーでのログインだけ（メールのコードは、パスキーを登録する前の本人の確認で、
+ * 管理の操作はできない）
  */
 export function loginAudit(DB: D1Database, emit: Emit, who: keyof typeof LOGIN_ACTIONS) {
   const { record, hooks } = ownAudit(DB, emit, LOGIN_ACTIONS[who]);
