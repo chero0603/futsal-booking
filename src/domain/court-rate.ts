@@ -101,22 +101,22 @@ export function daysText(days: number[]): string {
     .join("・");
 }
 
-/** 画面に出す料金 1 つ。prices は、kinds の順 */
-export type RateLine = {
-  days: string;
-  hours: string;
-  prices: { kind: string; visitor: string; member: string }[];
-};
 /** 金額の書き方（例: 8,000）。金額ごとに作り直すと遅いので、1 つを使い回す */
 const amounts = new Intl.NumberFormat("ja-JP");
 export const yen = (amount: number) => `${amounts.format(amount)}円`;
+/** 種類ごとの料金を、画面に出す文にする。kinds の順で、金額の無い種類は出さない */
+export const priceLines = (prices: CourtRate["prices"], kinds: Pick<RateKind, "id" | "name">[]) =>
+  kinds.flatMap(({ id, name }) => {
+    const price = prices[id];
+    return price ? [{ kind: name, visitor: yen(price.visitor), member: yen(price.member) }] : [];
+  });
+
+/** 画面に出す料金 1 つ */
+export type RateLine = { days: string; hours: string; prices: ReturnType<typeof priceLines> };
 
 /** 料金を、画面に出す文にする */
 export const rateLine = (rate: CourtRate, kinds: RateKind[]): RateLine => ({
   days: daysText(rate.days),
   hours: `${clock(rate.start)}〜${clock(rate.end)}`,
-  prices: kinds.flatMap(({ id, name }) => {
-    const price = rate.prices[id];
-    return price ? [{ kind: name, visitor: yen(price.visitor), member: yen(price.member) }] : [];
-  }),
+  prices: priceLines(rate.prices, kinds),
 });

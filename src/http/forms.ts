@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.ts";
 import { normalizeField } from "../domain/fields.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
-import { checkSendableEmail, type FieldError } from "./fields.ts";
+import { checkSendableEmail, errorOn, type FieldError } from "./fields.ts";
 
 export const field = z.string().catch("");
 /** 確認コード（全角数字を半角に、空白を除く。src/domain/fields.ts） */
@@ -79,9 +80,39 @@ export const integer = (label: string, min: number, max: number) =>
         .max(max, `${label}は、${max.toLocaleString("ja-JP")} 以下にしてください。`),
     );
 
+/** 整数。空なら null（省いてよい欄） */
+export const optionalInteger = (label: string, min: number, max: number) =>
+  field.transform((v) => v.trim() || null).pipe(integer(label, min, max).nullable());
+
+/** 一覧から選ぶ数 */
+export const oneOf = <T extends number>(values: readonly T[]) =>
+  field.transform(Number).pipe(z.literal(values, "一覧から選んでください。"));
+
 /** 円。「8,000」のような区切りも受け取る */
 export const yen = (label: string, max: number) =>
   field.transform((v) => v.normalize("NFKC").replaceAll(",", "")).pipe(integer(label, 0, max));
+
+/** 種類ごとの料金を読む（欄は views/fields.ts の priceFields）。金額を入れていない種類は、選べなくなる */
+export function readPrices(kinds: Pick<RateKind, "id" | "name">[], sent: Record<string, string>) {
+  const errors: FieldError[] = [];
+  const filled = (id: string) => Boolean(sent[id]?.trim());
+  const read = (id: string, label: string) => {
+    const amount = yen(label, MAX_PRICE).safeParse(sent[id]);
+    if (!amount.success) errors.push(...errorOn(id, amount.error.issues[0]?.message ?? ""));
+    return amount.data;
+  };
+  const prices: CourtRate["prices"] = {};
+  const priced = kinds.filter(({ id }) => filled(`price-${id}-visitor`) || filled(`price-${id}-member`));
+  for (const { id, name } of priced) {
+    const visitor = read(`price-${id}-visitor`, `${name}のビジターの料金`);
+    // メンバーの欄が空なら、ビジターと同じ金額にする
+    const member = filled(`price-${id}-member`) ? read(`price-${id}-member`, `${name}のメンバーの料金`) : visitor;
+    if (visitor !== undefined && member !== undefined) prices[id] = { visitor, member };
+  }
+  if (!priced.length)
+    errors.push(...errorOn(`price-${kinds[0]?.id}-visitor`, "どれか 1 つの種類に、料金を入力してください。"));
+  return { prices, errors };
+}
 
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");

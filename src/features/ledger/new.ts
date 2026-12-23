@@ -15,10 +15,10 @@ import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
-import { opened } from "../../http/ledger.ts";
+import { opened, usesOn } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { placeOf } from "./change.ts";
-import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, timeError, usesOn, type Values } from "./entry.ts";
+import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, timeError, type Values } from "./entry.ts";
 import { bookingForm, closeForm, customerForm, readPhone, readPrice } from "./forms.ts";
 import { ledgerPage, linkTo } from "./page.ts";
 import { newPanel } from "./views.ts";
@@ -280,7 +280,8 @@ function busyText(
   const listed = busy.slice(0, MAX_LISTED).map((use) => {
     const name = o.facility.courts.find(({ id }) => id === use.courtId)?.name ?? "";
     const [start, end] = [Math.max(0, minutesOf(date, use.startAt)), Math.min(DAY_END, minutesOf(date, use.endAt))];
-    return `${name} ${clock(start)}〜${clock(end)}（${use.closed ? "休業" : "予約"}）`;
+    const what = use.closed ? "休業" : use.eventId ? "イベント" : "予約";
+    return `${name} ${clock(start)}〜${clock(end)}（${what}）`;
   });
   const rest = busy.length - listed.length;
   return `ふさがっている所があるので、休業にできません。${listed.join("、")}${rest ? `、ほか ${rest} 件` : ""}`;

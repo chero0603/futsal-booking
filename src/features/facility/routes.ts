@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { feeText, sortFees } from "../../domain/cancel-fee.ts";
+import { statusText } from "../../domain/event-status.ts";
 import { closedDays, DAY_END, daysText, isMember, rateLine } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
@@ -19,10 +20,12 @@ import {
 } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
+import { events, eventPath } from "./events.ts";
 import { askedSlot, chosenSlot } from "./slot.ts";
 import { guideBody, scheduleBody } from "./views.ts";
 
 export const facility = new Hono<AppEnv>();
+facility.route("/", events);
 
 /** 選んだ枠が取れずに、表に戻ったときの知らせ（URL の error。date は、その枠の日。src/features/booking） */
 const LOST = { taken: "先に予約が入りました。", closed: "選んだ時間は、いまは予約できません。" };
@@ -32,10 +35,18 @@ function lostOf(c: C) {
   return lost ? { text: LOST[lost.error], date: fullDate(lost.date), href: `#${dayId(lost.date)}` } : null;
 }
 
-/** 表のマスに出す文。自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする */
-function textOf(use: { closed: boolean; mine: boolean; teamName: string }) {
-  if (use.closed) return "休業";
-  return use.mine ? "あなたの予約" : use.teamName || "予約済み";
+type Store = C["var"]["store"];
+type Use = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
+type Event = Awaited<ReturnType<Store["events"]["shown"]>>[number];
+/**
+ * ふさがっているマスに出すもの。events は、名前を出すイベント（出さないものは「予約済み」になる）。自分の予約は、チーム名を
+ * 出すかによらず、自分のものと分かるようにする
+ */
+function takenCell(found: Facility, { closed, mine, teamName, eventId }: Use, events: Event[], now: Date) {
+  const event = events.find(({ id }) => id === eventId);
+  if (event) return { text: event.name, note: statusText(event, now), href: eventPath(found, event), event: true };
+  if (closed) return { text: "休業" };
+  return { text: mine ? "あなたの予約" : teamName || "予約済み", mine };
 }
 
 /** 本人の、この施設のメンバーの期限。メンバーでなければ null、本人を確かめていなければ undefined */
@@ -64,12 +75,12 @@ facility.get(
     const asked = askedSlot(c);
     const from = firstDay(c, asked?.date, { today, last });
     const who = await visitorOf(c);
-    const uses = await c.var.store.courtUses.between(
-      found.tenantId,
-      timeOf(from, 0),
-      timeOf(from, WEEK * DAY_END),
-      who,
-    );
+    const { courtUses, events: eventStore } = c.var.store;
+    const [start, end] = [timeOf(from, 0), timeOf(from, WEEK * DAY_END)];
+    const [uses, shown] = await Promise.all([
+      courtUses.between(found.tenantId, start, end, who),
+      eventStore.shown(found.tenantId, start, end),
+    ]);
     const memberUntil = asked && (await memberUntilOf(c, found, who));
     const chosen = asked && chosenSlot(found, asked, { uses, now, memberUntil });
     const table = schedule({ courts: found.courts, uses, rules: found, from, now });
@@ -79,7 +90,7 @@ facility.get(
       table,
       (cell, { date }) =>
         cell.use
-          ? { text: textOf(cell.use), mine: cell.use.mine }
+          ? takenCell(found, cell.use, shown, now)
           : { text: "○", href: slotPath(found, { court: cell.courtId, date, start: cell.from }) },
       chosen?.frame,
     );
@@ -92,6 +103,7 @@ facility.get(
       previous: from > today ? linkTo(previous) : null,
       next: next <= last ? linkTo(next) : null,
       board,
+      hasEvents: shown.length > 0,
       last: fullDate(last),
       closeHours: found.closeHours,
     });

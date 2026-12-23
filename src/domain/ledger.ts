@@ -8,7 +8,7 @@ import { type CourtUse, isTaken, lentHours, TIMES, WEEK } from "./schedule.ts";
 /** 台帳から、何日先まで入れられるか */
 export const LEDGER_DAYS = 365;
 /** 毎週くり返せる回数の上限 */
-const MAX_WEEKS = 12;
+export const MAX_WEEKS = 12;
 
 type Court = BookingDay["courts"][number];
 type Span = { start: number; end: number };

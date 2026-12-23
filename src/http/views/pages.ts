@@ -36,19 +36,21 @@ ${mailHelp()}
 <p><a href="${v.backHref}">戻る</a></p>`;
 }
 
+/** back は、やめたときに戻る画面（決めなければマイページ） */
 export function confirmBody(v: {
   heading: string;
   lines: string[];
   action: string;
   button: string;
   danger?: boolean;
+  back?: string;
 }): Html {
   return html`
 <h1>${v.heading}</h1>
 ${v.lines.map((l) => html`<p>${l}</p>`)}
 <div class="stack">
 ${postButton(v.action, v.button, v.danger ? "btn btn-danger" : "btn")}
-<a class="btn btn-plain" href="/mypage">やめる</a>
+<a class="btn btn-plain" href="${v.back ?? "/mypage"}">やめる</a>
 </div>`;
 }
 

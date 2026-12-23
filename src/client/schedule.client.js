@@ -226,7 +226,7 @@
   /** 窓の外を押したら、閉じる。広い画面で、そこに ○ があれば、その枠で開き直す */
   function pressOutside({ clientX, clientY }) {
     sheet.close();
-    const link = wide.matches && document.elementFromPoint(clientX, clientY)?.closest(".line a");
+    const link = wide.matches && document.elementFromPoint(clientX, clientY)?.closest(".free a");
     if (link) press(link);
   }
 
@@ -261,7 +261,7 @@
     [".dates a", goTo],
     ...(sheet
       ? [
-          [".line a", press],
+          [".free a", press],
           [".picks a", choose],
           [".close", () => sheet.close()],
         ]

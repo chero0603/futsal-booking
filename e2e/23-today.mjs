@@ -250,19 +250,21 @@ await step(
 );
 
 await step(
-  "メニューから、今日・台帳・お客さん・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない",
+  "メニューから、今日・台帳・イベント・お客さん・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない",
   async () => {
     const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
     await page.goto(TOP);
     assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), [
       "今日",
       "台帳",
+      "イベント",
       "お客さん",
       "設定",
       "アカウント",
     ]);
     for (const [name, path, heading] of [
       ["台帳", "/staff/t/midori/schedule", "台帳"],
+      ["イベント", "/staff/t/midori/events", "イベント"],
       ["お客さん", "/staff/t/midori/customers", "お客さん"],
       ["設定", "/staff/t/midori/settings", "設定"],
       ["今日", "/staff/t/midori", `今日 ${fullDate(today)}`],
@@ -278,6 +280,7 @@ await step(
     assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), [
       "今日",
       "台帳",
+      "イベント",
       "お客さん",
       "アカウント",
     ]);

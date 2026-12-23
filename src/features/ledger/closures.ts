@@ -8,12 +8,12 @@ import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
-import { courtName, opened } from "../../http/ledger.ts";
+import { courtName, opened, shownKinds } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
 import { readDay, spanOf, TAKEN, type Values } from "./entry.ts";
 import { moveForm } from "./forms.ts";
-import { ledgerPage, linkTo, noticeOf, shownKinds } from "./page.ts";
+import { ledgerPage, linkTo, noticeOf } from "./page.ts";
 import { closurePanel, moveClosurePanel } from "./views.ts";
 
 export const closures = new Hono<AppEnv>();

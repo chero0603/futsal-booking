@@ -36,7 +36,7 @@ form{margin:0}
 .menu a[aria-current]{font-weight:700;border-bottom-color:var(--ink)}
 @media (max-width:640px){
 .menu{position:fixed;inset:auto 0 0;z-index:5;min-height:var(--bar);background:var(--paper);border-top:1px solid var(--ink)}
-.menu a{flex:1;padding:0;font-size:var(--t1);white-space:nowrap}
+.menu a{flex:1;padding:0 var(--s1);font-size:var(--t1);white-space:nowrap}
 .menu a[aria-current]{border-bottom-color:transparent;border-top-color:var(--ink)}
 body:has(.menu){padding-bottom:var(--bar)}
 }
@@ -52,6 +52,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .picks a[aria-current]{border-color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink);font-weight:700}
 .picks span{border-style:dashed;background:var(--ground);color:var(--sub)}
 .picks small{font-size:var(--t1)}
+.tabs+nav>.picks{margin-top:var(--s4)}
 .team{display:flex;flex-direction:column;gap:var(--s2)}
 .team>.hint{margin:0}
 .team:has(#teamName:placeholder-shown)>:not(.field){display:none}
@@ -68,6 +69,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .or{margin:0;text-align:center;color:var(--sub)}
 .resend-wait{margin:var(--s1) 0 0;text-align:center}
 .actions{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.big+.actions{margin-bottom:var(--s4)}
 .actions form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 
 label{font-weight:700}
@@ -134,6 +136,7 @@ dd,.alert,p{overflow-wrap:anywhere}
 .rates th+th,.rates td{text-align:right;white-space:nowrap}
 .guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:var(--s5);align-items:start;margin-top:var(--s5)}
 .guide section{margin:0}
+.guide+.stack{max-width:var(--read)}
 
 .editor.stack,.editor h2,.editor p{margin:0}
 .profile-row,.photo{display:flex;align-items:center;gap:var(--s3);cursor:pointer}

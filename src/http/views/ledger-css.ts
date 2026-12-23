@@ -22,9 +22,8 @@ export const LEDGER_CSS = `
 .views,.by-mouse{display:none}
 .table .line li{padding:0}
 .table .line a{display:block;height:100%;overflow:hidden;padding:var(--s1);color:inherit;font-size:inherit;line-height:1.3;text-decoration:none}
-.table .line :is(b,small){display:block;overflow:hidden;font-size:inherit;text-overflow:ellipsis}
-.table .line a:hover{outline:2px solid var(--ink);outline-offset:-2px}
-.table .line :is(a:focus-visible,a[aria-current]){outline:4px solid var(--ink);outline-offset:-4px}
+.table .line a:hover{outline:2px solid;outline-offset:-2px}
+.table .line :is(a:focus-visible,a[aria-current]){outline:4px solid;outline-offset:-4px}
 @media (max-width:1000px){.picked .table,.ledger:not(.picked) .panel{display:none}}
 @media (min-width:641px){
 .views{display:flex;margin-left:auto}
@@ -32,7 +31,6 @@ export const LEDGER_CSS = `
 .views a[aria-current]{border:2px solid var(--ink);font-weight:700}
 .table .week{margin-top:0}
 .table .line a{padding:0 var(--s1);align-content:center}
-.table .line b,.table .line small{white-space:nowrap}
 .table .line .ghost{position:relative;z-index:3;overflow:visible;border:2px solid var(--ink);background:var(--paper);pointer-events:none}
 .table .line .ghost b{position:absolute;inset:100% auto auto 0;padding:0 var(--s2);overflow:visible;background:var(--ink);color:var(--paper);line-height:2}
 .refused .line .ghost{border-style:dashed;background:var(--fill)}

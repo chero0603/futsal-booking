@@ -12,10 +12,11 @@ export type Log = { actor: Actor; detail: string };
 
 const useRow = z.object({ courtId: z.string(), startAt: date, endAt: date, closed: flag });
 const busyRow = useRow.extend({ tenantId: z.string() });
-const publicRow = useRow.extend({ teamName: z.string(), mine: flag });
+const publicRow = useRow.extend({ eventId: z.string().nullable(), teamName: z.string(), mine: flag });
 const ledgerRow = useRow.extend({
   id: z.string(),
   bookingId: z.string().nullable(),
+  eventId: z.string().nullable(),
   teamName: z.string(),
   name: z.string(),
   note: z.string(),
@@ -110,13 +111,15 @@ async function moveClosure(
 export const courtUseStore = (db: D1Database) => ({
   /**
    * お客さんの表に出す、ふさがり。closed は休業か、mine は booker（本人を確かめた人）の予約か。teamName は、表に出すと決めた
-   * 予約のものだけを読む。お客さんの名前と、出さないチーム名、休業の理由は読まない
+   * 予約のものだけを読む。お客さんの名前と、出さないチーム名、休業の理由は読まない。イベントの名前は、eventId から引く
+   * （events.ts の shown）
    */
   between: (tenantId: string, from: Date, to: Date, booker: Booker | null) =>
     all(
       within(
         db,
-        `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName", coalesce(b."customerId" IN ${OWN_ROWS}, 0) AS "mine"`,
+        `u."eventId", CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName",
+           coalesce(b."customerId" IN ${OWN_ROWS}, 0) AS "mine"`,
         [[tenantId], from, to],
         [booker?.userId ?? null, booker?.email ?? null],
       ),
@@ -128,7 +131,8 @@ export const courtUseStore = (db: D1Database) => ({
     all(
       within(
         db,
-        `u."id", u."bookingId", coalesce(p."name", '') AS "name", coalesce(b."teamName", '') AS "teamName", coalesce(u."note", '') AS "note"`,
+        `u."id", u."bookingId", u."eventId", coalesce(p."name", '') AS "name", coalesce(b."teamName", '') AS "teamName",
+         coalesce(u."note", '') AS "note"`,
         [[tenantId], from, to],
       ),
       ledgerRow,

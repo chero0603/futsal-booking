@@ -18,11 +18,15 @@ type Row = {
   visits: { value: string; label: string }[];
 };
 
+/** 最少の開催人数に足りないイベント。text は、あと何人で開催かと、申し込みの数 */
+type ShortEvent = { href: string; name: string; period: string; text: string };
+
 /**
- * 見出しは日付。previous と next は、前の日と次の日（見られない日なら null）、back は、ほかの日を見ているときの今日。
+ * 一番上に、足りないイベントを出す。見出しは日付。previous と next は、前の日と次の日（見られない日なら null）、back は、ほかの日を見ているときの今日。
  * expiring は、使い続けるかの確認が要るスタッフの名前と残りの日数、staffing は、確かめる画面
  */
 export const todayBody = (v: {
+  short: ShortEvent[];
   heading: string;
   expiring: string[];
   staffing: string;
@@ -31,6 +35,10 @@ export const todayBody = (v: {
   back: string | null;
   bookings: Row[];
 }): Html => html`<div data-fresh>
+${v.short.map(
+  ({ href, name, period, text }) =>
+    html`<p class="alert">${period}<br><a href="${href}"><strong>${name}</strong></a> は、<strong>${text}</strong></p>`,
+)}
 <h1>${v.heading}</h1>
 ${
   v.expiring.length

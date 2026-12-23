@@ -5,7 +5,7 @@ import { type CancelFee, FEE_STARTS, feesError, MAX_FEES } from "../../domain/ca
 import { MAX_CLOSE_HOURS, MAX_LENGTHS, MAX_OPEN_DAYS, MIN_LENGTHS, STEPS } from "../../domain/facility.ts";
 import { readPoint } from "../../domain/place.ts";
 import type { FieldError } from "../../http/fields.ts";
-import { checked, field, integer, line, optionalLine, paragraph } from "../../http/forms.ts";
+import { checked, field, integer, line, oneOf, optionalLine, paragraph } from "../../http/forms.ts";
 
 /** 電話番号。固定電話も受け付け、ハイフンは入れたまま残す（公開ページに、その形で出す） */
 const phone = field
@@ -66,9 +66,6 @@ export const guideForm = z.object({
   point,
   phone,
 });
-
-const oneOf = <T extends number>(values: readonly T[]) =>
-  field.transform(Number).pipe(z.literal(values, "一覧から選んでください。"));
 
 /** 予約の受け方 */
 export const rulesForm = z.object({

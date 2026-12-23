@@ -5,6 +5,7 @@ import type { Mail } from "../src/domain/mail.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
+import { eventStore } from "../src/infra/db/events.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
 import { memoryD1 } from "./d1.ts";
@@ -42,6 +43,22 @@ export function booking(over: Partial<Omit<NewBooking, "times"> & Time> = {}): N
 export const booked = (id: string, version = 1) => ({ id, version, status: "booked" as const, cancelFee: null });
 export const noMail = (): Mail | null => null;
 
+type NewEvent = Parameters<ReturnType<typeof eventStore>["add"]>[1];
+/** C コートの 19〜21 時の個人参加。定員は 15 人、最少は 8 人 */
+export const event = (over: Partial<NewEvent> = {}): NewEvent => ({
+  type: "pickup",
+  name: "エンジョイ個サル",
+  about: "はじめての人も、どうぞ",
+  capacity: 15,
+  minimum: 8,
+  prices: { general: { visitor: 1500, member: 1300 } },
+  closeHours: 1,
+  showName: true,
+  courtIds: ["C"],
+  times: [{ ...span(h(19), h(21)), detail: "" }],
+  ...over,
+});
+
 export function facilityDb() {
   const { db, binding, hook } = memoryD1();
   for (const id of ["t1", "t2"])
@@ -63,6 +80,14 @@ export function facilityDb() {
     ).run(userId, email, userId);
     return { userId, email };
   };
+  /** イベントに、people 人分の申し込みを 1 件足す */
+  const enter = (eventId: string, people: number, status = "booked") =>
+    db
+      .prepare(
+        `INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "people", "status")
+         SELECT hex(randomblob(8)), "tenantId", "id", ?, ? FROM "event" WHERE "id" = ?`,
+      )
+      .run(people, status, eventId);
   /** ふさがっている面の一覧（面・始まり・終わりの時。世界時） */
   const taken = () =>
     db
@@ -79,10 +104,12 @@ export function facilityDb() {
     db,
     hook,
     addUser,
+    enter,
     taken,
     rows,
     uses: courtUseStore(binding),
     bookings: bookingStore(binding),
+    events: eventStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
     members: memberStore(binding),

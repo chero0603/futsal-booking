@@ -17,7 +17,7 @@ import { type Board, boardView } from "../../http/views/schedule.ts";
 const HOW_TO = html`<h2>使い方</h2>
 <ul>
 <li>空いている所を押すと、予約か休業を入れられます。</li>
-<li>予約か休業を押すと、内容が出ます。直すことも、やめることもできます。</li>
+<li>予約・イベント・休業を押すと、内容が出ます。直すことも、やめることもできます。</li>
 <li class="by-mouse">空いている所をなぞると、その長さで入れられます。</li>
 <li class="by-mouse">予約か休業をつかんで動かすと、別の時間・コート・日に移せます。右の端を引くと、長さが変わります。変える前に、確かめる欄が出ます。</li>
 <li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>

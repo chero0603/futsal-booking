@@ -1,8 +1,9 @@
-// 台帳・「今日」・お客さんの画面で、いっしょに使うもの（施設と予約を開く、コートの名前、予約の状態、見られる日）
+// スタッフが毎日使う画面（台帳・「今日」・イベント・お客さん）で、いっしょに使うもの（施設と予約を開く、コートの名前とふさがり、
+// 予約の状態、見られる日）
 import { z } from "zod";
 import { isActive } from "../domain/booking.ts";
-import { yen } from "../domain/court-rate.ts";
-import { addDays, dateOf } from "../domain/jst.ts";
+import { DAY_END, yen } from "../domain/court-rate.ts";
+import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
 import type { C } from "./context.ts";
 import { type OpenedFacility, openFacility } from "./staff.ts";
@@ -26,12 +27,20 @@ export const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Re
 
 export const courtName = (o: OpenedFacility, id: string) =>
   o.facility.courts.find((court) => court.id === id)?.name ?? "";
+/** 隠していない料金の種類 */
+export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) => !kind.hidden);
+/** その日の、全コートのふさがり */
+export const usesOn = (c: C, o: OpenedFacility, date: string) =>
+  c.var.store.courtUses.ledger(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
 
 /** 受付をしたか、取り消した予約の状態の文。キャンセル料が決まっていれば、それも書く。受付の前なら null */
 export function stateOf({ status, cancelFee }: Pick<Booking, "status" | "cancelFee">) {
   if (isActive(status)) return status === "arrived" ? "受付済み" : null;
   return `${status === "canceled" ? "取り消し" : "来なかった"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
 }
+
+/** スタッフの、イベントの画面へのリンク */
+export const eventLink = (o: OpenedFacility, id: string) => `/staff/t/${o.tenant.id}/events/${id}`;
 
 /** 見られる日か。今日の前と後の、どちらも 1 年まで */
 export const isVisible = (date: string, today: string) =>

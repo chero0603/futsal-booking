@@ -1,7 +1,15 @@
 // 料金の種類と、コートの料金の画面（HTML）
 import { html } from "hono/html";
 import type { FieldError } from "../../http/fields.ts";
-import { checkField, type Choice, choiceField, errorSummary, groupField, lineField } from "../../http/views/fields.ts";
+import {
+  checkField,
+  type Choice,
+  choiceField,
+  errorSummary,
+  groupField,
+  lineField,
+  priceFields,
+} from "../../http/views/fields.ts";
 import { type Html, postButton } from "../../http/views/layout.ts";
 
 /** 送られたままの値か、保存してある値（欄の id から引く） */
@@ -117,14 +125,7 @@ ${groupField({
 ${choiceField({ id: "start", label: "はじまり", value: v.values["start"] ?? "", choices: v.starts, errors: v.errors })}
 ${choiceField({ id: "end", label: "おわり", value: v.values["end"] ?? "", choices: v.ends, errors: v.errors })}
 </div>
-${v.kinds.map((kind) =>
-  groupField({
-    id: `price-${kind.id}`,
-    label: `${kind.name}の 1 時間の料金`,
-    content: html`<div class="pair">${priceField(v, kind.id, "visitor", "ビジター")}${priceField(v, kind.id, "member", "メンバー")}</div>`,
-  }),
-)}
-<p class="hint">メンバーの欄が空なら、ビジターと同じ金額にします。どちらも入れなかった種類は、この時間には選べません。</p>
+${priceFields({ ...v, label: "の 1 時間の料金", missing: "この時間には選べません。" })}
 <button type="submit" class="btn">料金を足す</button>
 </form></section>
 ${
@@ -143,16 +144,3 @@ ${choiceField({
     : ""
 }
 <a class="btn btn-plain" href="${v.base}/courts">コートの一覧に戻る</a>`;
-
-const priceField = (v: RatesProps, kind: string, who: "visitor" | "member", label: string) => {
-  const id = `price-${kind}-${who}`;
-  return lineField({
-    id,
-    label,
-    inputmode: "numeric",
-    maxlength: 9,
-    unit: "円",
-    value: v.values[id] ?? "",
-    errors: v.errors,
-  });
-};

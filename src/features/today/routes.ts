@@ -2,8 +2,9 @@
 import { Hono } from "hono";
 import { codeText, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
+import { countText, isShort, NOTICE_DAYS, shortText } from "../../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
-import { fullDate, periodParts } from "../../domain/schedule.ts";
+import { fullDate, periodParts, periodText } from "../../domain/schedule.ts";
 import { daysLeft, daysLeftText, isExpiring, isManager } from "../../domain/tenant.ts";
 import { noShowFee, type Visit, visited, visitsOf } from "../../domain/visit.ts";
 import { actorOf } from "../../http/actor.ts";
@@ -14,6 +15,7 @@ import {
   type Booking,
   courtName,
   dayLink,
+  eventLink,
   isVisible,
   onBooking,
   opened,
@@ -55,6 +57,20 @@ const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
   };
 };
 
+/** もうすぐ始まるのに、最少の開催人数に足りないイベント。どの日を見ていても、知らせる */
+async function shortEvents(c: C, o: OpenedFacility, now: Date) {
+  const until = timeOf(addDays(dateOf(now), NOTICE_DAYS + 1), 0);
+  const events = await c.var.store.events.between(o.tenant.id, now, until);
+  return events
+    .filter((event) => isShort(event, now))
+    .map((event) => ({
+      href: eventLink(o, event.id),
+      name: event.name,
+      period: periodText(event),
+      text: `${shortText(event)}（申し込み ${countText(event)}）`,
+    }));
+}
+
 /** もうすぐ使えなくなるスタッフと、もう止まっているスタッフ。知らせるのは、続けられる人（代表者と管理者）にだけ */
 async function expiringStaff(c: C, o: OpenedFacility, now: Date) {
   if (!isManager(o.role)) return [];
@@ -72,8 +88,12 @@ today.get(
     const current = dateOf(now);
     const date = askedDate(c.req.query("date"));
     const goTo = (day: string) => (isVisible(day, current) ? dayLink(o, day) : null);
-    const bookings = await c.var.store.bookings.between(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
+    const [bookings, short] = await Promise.all([
+      c.var.store.bookings.between(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END)),
+      shortEvents(c, o, now),
+    ]);
     const body = todayBody({
+      short,
       heading: `${date === current ? "今日 " : ""}${fullDate(date)}`,
       expiring: await expiringStaff(c, o, now),
       staffing: `/staff/t/${o.tenant.id}/settings/staff`,

@@ -1,15 +1,14 @@
 // 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking.md「台帳」）。入れる所は new.ts、直す所は change.ts
 import { z } from "zod";
 import { slotOf } from "../../domain/booking.ts";
-import { DAY_END, offered, yen } from "../../domain/court-rate.ts";
+import { offered, yen } from "../../domain/court-rate.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
 import { canEnter, staffRules } from "../../domain/ledger.ts";
 import { isTaken } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
-import type { Booking } from "../../http/ledger.ts";
+import { type Booking, shownKinds, usesOn } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import type { Choice } from "../../http/views/fields.ts";
-import { shownKinds } from "./page.ts";
 
 export const TAKEN = "先に予約が入りました。ほかの時間かコートを選んでください。";
 export const NOT_LENT = "この時間は、このコートを借りられません。はじまりとおわりを選び直してください。";
@@ -19,9 +18,6 @@ export type Values = Record<string, string>;
 /** 開いた日とコート */
 export type Entry = NonNullable<Awaited<ReturnType<typeof readEntry>>>;
 
-/** その日の、全コートのふさがり */
-export const usesOn = (c: C, o: OpenedFacility, date: string) =>
-  c.var.store.courtUses.ledger(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
 type Use = Awaited<ReturnType<typeof usesOn>>[number];
 
 /** 送られた日付。入れられない日（過ぎた日と、1 年より先）なら null。直しているものの日（own）なら、過ぎていても開ける */

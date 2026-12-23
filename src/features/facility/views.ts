@@ -1,5 +1,7 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
+import { facilityContact } from "../../http/views/booking.ts";
+import { type EventDetails, eventDetails } from "../../http/views/event.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
@@ -11,6 +13,7 @@ type Head = {
 };
 const TABS = [
   ["", "スケジュール"],
+  ["/events", "イベント"],
   ["/guide", "料金と案内"],
 ] as const;
 /** 施設の名前と、タブ */
@@ -76,6 +79,8 @@ export const scheduleBody = (
     previous: string | null;
     next: string | null;
     board: Board;
+    /** 表に、イベントがあるか */
+    hasEvents: boolean;
     /** 予約を受ける、いちばん先の日と、開始の何時間前まで受けるか */
     last: string;
     closeHours: number;
@@ -94,11 +99,35 @@ ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の週</a>` : ""}
 ${boardView(v.board)}
 <p class="hint">○ は、始められる時間です。押すと、その枠を選べます。${v.last}まで、${
   v.closeHours ? `開始の${v.closeHours}時間前まで` : "開始の時刻まで"
-}受け付けます。</p>
+}受け付けます。${v.hasEvents ? "イベントは、名前を押すと、内容が出ます。" : ""}</p>
 <p class="hint marks">日付の下の印は、${Object.entries(MARK_TEXT)
   .map(([mark, text]) => `${mark} ${text}`)
   .join("、")}です。</p>
 </div>`;
+
+/** イベントの札。status は、いまの状態（例: あと 3 人で開催）。place は種類とコート、price は料金（例: 1 人 1,000円から） */
+type EventCard = { href: string; name: string; status: string; period: string; place: string; price: string };
+const eventCard = (
+  card: EventCard,
+) => html`<li><a href="${card.href}"><strong>${card.name}</strong> <span class="tag">${card.status}</span>
+<p>${card.period}</p>
+<p>${card.place}</p>${card.price ? html`<p>${card.price}</p>` : ""}</a></li>`;
+
+/** イベントの一覧。types は種類で絞り込む札、none は、1 つも無いときの文 */
+export const eventsBody = (v: Head & { types: PickOption[]; cards: EventCard[]; none: string }): Html => html`
+${head(v, "/events")}
+<nav aria-label="イベントの種類"><ul class="picks">${v.types.map(pickItem)}</ul></nav>
+${v.cards.length ? html`<ul class="cards">${v.cards.map(eventCard)}</ul>` : html`<p>${v.none}</p>`}`;
+
+/** イベントのページ。facility は、施設の名前とパス */
+export const eventBody = (
+  v: EventDetails & { facility: Head; name: string; status: string; phone: string; tel: string },
+): Html => html`
+<nav class="crumb" aria-label="いまの場所"><a href="${v.facility.path}">${v.facility.name}</a><span aria-hidden="true">›</span><a href="${v.facility.path}/events">イベント</a></nav>
+<h1>${v.name}</h1>
+<p class="big">${v.status}</p>
+${eventDetails(v)}
+<p>質問は、${facilityContact(v)}へ。</p>`;
 
 const feeList = (title: string, fees: string[]) => html`<h3>${title}</h3>
 ${

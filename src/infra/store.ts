@@ -6,6 +6,7 @@ import { courtStore } from "./db/courts.ts";
 import { courtUseStore } from "./db/court-uses.ts";
 import { customerStore } from "./db/customers.ts";
 import { deviceStore } from "./db/devices.ts";
+import { eventStore } from "./db/events.ts";
 import { facilityStore } from "./db/facilities.ts";
 import { rateStore } from "./db/rates.ts";
 import { memberStore } from "./db/members.ts";
@@ -33,6 +34,7 @@ export const createStore = (db: D1Database) => ({
   rates: rateStore(db),
   courtUses: courtUseStore(db),
   bookings: bookingStore(db),
+  events: eventStore(db),
   ownBookings: ownBookingStore(db),
   customers: customerStore(db),
 });

@@ -61,7 +61,12 @@ export const SCHEDULE_CSS = `
 @media (hover:hover){.free a:hover{outline:2px solid var(--ink);outline-offset:-2px}}
 .free a:is(:focus-visible,[aria-current]){outline:3px solid var(--ink);outline-offset:-3px}
 .taken{background:var(--fill)}
-.mine{background:var(--ink);color:var(--paper);font-weight:700}
+.line .mine{border:4px solid var(--ink);background:var(--paper);font-weight:700}
+.line .event{padding:0;background:var(--ink);color:var(--paper)}
+.event a{display:block;height:100%;padding:var(--s1);color:inherit;text-decoration:none}
+.event a:hover{text-decoration:underline}
+.event a:focus-visible{outline:3px solid;outline-offset:-5px}
+.line :is(b,small){display:block;overflow:hidden;font-size:inherit;text-overflow:ellipsis}
 .shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
 .line .frame{z-index:1;padding:0;border:4px solid var(--ink);pointer-events:none}
 .line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
@@ -118,6 +123,8 @@ ${GROUPS}
 .court-name{display:grid;align-items:center;margin:0;padding:0 var(--s1) 0 var(--s2);border-left:1px solid var(--line);font-size:inherit;font-weight:400;overflow-wrap:anywhere}
 .line{grid-template:minmax(40px,1fr)/repeat(var(--slots),minmax(0,1fr));background:repeating-linear-gradient(90deg,var(--line) 0 1px,var(--ground) 1px calc(100%/var(--hours)))}
 .line li{grid-area:1/var(--at)/auto/span var(--len);border-width:0 0 0 1px;padding:0 var(--s1);line-height:40px;white-space:nowrap;text-overflow:ellipsis}
+.line .mine{line-height:32px}
+.event a{padding:0 var(--s1);align-content:center;line-height:1.3}
 }
 @media (min-width:641px) and (max-width:1000px){.hours span{display:none}}
 ${SLOT}`;

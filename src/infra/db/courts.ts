@@ -1,14 +1,14 @@
 // コートの読み書き（docs/booking.md「コート」）。どの文も tenantId で絞り、ほかの施設のコートには触れない
 import { z } from "zod";
 import { MAX_COURTS } from "../../domain/facility.ts";
-import { all, changed, flag, json } from "./rows.ts";
+import { all, changed, flag, json, prices } from "./rows.ts";
 
 const rate = z.object({
   id: z.string(),
   days: z.array(z.number()),
   start: z.number(),
   end: z.number(),
-  prices: z.record(z.string(), z.object({ visitor: z.number(), member: z.number() })),
+  prices,
 });
 const courtRow = z.object({
   id: z.string(),
