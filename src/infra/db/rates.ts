@@ -42,10 +42,15 @@ export const rateStore = (db: D1Database) => ({
         .bind(id, courtId, tenantId),
     ),
 
-  /** コート to の料金を、コート from の料金と入れ替える */
+  /** コート to の料金を、コート from の料金と入れ替える。from に料金が無ければ、何もせず false（to の料金を消すだけにしない） */
   copy: async (tenantId: string, from: string, to: string) => {
-    await db.batch([
-      db.prepare(`DELETE FROM "courtRate" WHERE "courtId" = ? AND "tenantId" = ?`).bind(to, tenantId),
+    const [, copied] = await db.batch([
+      db
+        .prepare(
+          `DELETE FROM "courtRate" WHERE "courtId" = ?2 AND "tenantId" = ?1
+             AND EXISTS (SELECT 1 FROM "courtRate" WHERE "courtId" = ?3 AND "tenantId" = ?1)`,
+        )
+        .bind(tenantId, to, from),
       db
         .prepare(
           `INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices")
@@ -55,5 +60,6 @@ export const rateStore = (db: D1Database) => ({
         )
         .bind(tenantId, to, from),
     ]);
+    return Boolean(copied?.meta.changes);
   },
 });

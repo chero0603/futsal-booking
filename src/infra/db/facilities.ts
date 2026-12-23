@@ -100,12 +100,12 @@ export const facilityStore = (db: D1Database) => ({
         .bind(JSON.stringify(court), JSON.stringify(event), tenantId),
     ),
 
-  /** 公開する。案内を保存していないか、出すコートが無ければ、何もせず false */
+  /** 公開する（もう公開していれば、そのまま）。案内を保存していないか、出すコートが無ければ、何もせず false */
   publish: (tenantId: string, now = new Date()) =>
     changed(
       db
         .prepare(
-          `UPDATE "facility" SET "publishedAt" = ?2 WHERE "tenantId" = ?1 AND "publishedAt" IS NULL AND "slug" IS NOT NULL
+          `UPDATE "facility" SET "publishedAt" = coalesce("publishedAt", ?2) WHERE "tenantId" = ?1 AND "slug" IS NOT NULL
              AND EXISTS (SELECT 1 FROM "court" WHERE "tenantId" = ?1 AND "hidden" = 0)`,
         )
         .bind(tenantId, now.toISOString()),

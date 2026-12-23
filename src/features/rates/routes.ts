@@ -146,8 +146,8 @@ rates.post(
     const { from } = await sentValues(c);
     const source = o.facility.courts.find((other) => other.id === from && other.id !== court.id && other.rates.length);
     if (!source) return finish(c, o, pathOf(court), "failed");
-    await c.var.store.rates.copy(o.tenant.id, source.id, court.id);
-    return finish(c, o, pathOf(court), "copied");
+    const copied = await c.var.store.rates.copy(o.tenant.id, source.id, court.id);
+    return finish(c, o, pathOf(court), copied ? "copied" : "failed");
   }),
 );
 

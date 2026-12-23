@@ -357,6 +357,10 @@ test("案内とコートがそろうまで公開できず、公開すると、�
   assert.deepEqual(await statuses(), [404, 404, 404], "公開する前は開けない");
   assert.equal(await publish(), `${TOP}?done=published`);
   assert.deepEqual(await statuses(), [200, 200, 200]);
+  const before = "2026-12-01T00:00:00.000Z";
+  app.db.prepare('UPDATE "facility" SET "publishedAt" = ?').run(before);
+  assert.equal(await publish(), `${TOP}?done=published`, "もう公開していても、できなかったとは知らせない");
+  assert.equal(facilityOf(app)["publishedAt"], before, "公開した時刻は変えない");
 
   const page = await guest.get("/f/umi-futsal/guide");
   assert.equal(screen(page).heading, "うみ");

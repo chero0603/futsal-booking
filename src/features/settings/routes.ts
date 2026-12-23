@@ -1,6 +1,7 @@
 // 施設の設定: 案内・予約の受け方・コート・キャンセル料を決めて、公開する（docs/booking.md）。料金は src/features/rates
 import { Hono } from "hono";
 import { MAX_FEES } from "../../domain/cancel-fee.ts";
+import { offered } from "../../domain/court-rate.ts";
 import {
   type BookingRules,
   duration,
@@ -95,12 +96,13 @@ settings.post(
 
 const courtsPage = (c: C, o: OpenedSettings, values: Record<string, string> = {}, errors: FieldError[] = []) => {
   const { courts } = o.facility;
+  const visible = o.facility.kinds.filter((kind) => !kind.hidden);
   const rows = courts.map(({ parts, rates, ...court }) => ({
     ...court,
     parts: parts && courts.filter((other) => parts.includes(other.id)).map((other) => other.name),
-    priced: rates.length > 0,
+    priced: offered(rates, visible).length > 0,
   }));
-  const kinds = o.facility.kinds.filter((kind) => !kind.hidden).map((kind) => kind.name);
+  const kinds = visible.map((kind) => kind.name);
   const content = courtsContent({ base: o.base, values, errors, courts: rows, max: MAX_COURTS, kinds });
   return settingsPage(c, o, "/courts", content, errors);
 };

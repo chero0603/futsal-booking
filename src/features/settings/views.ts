@@ -134,7 +134,7 @@ ${groupField({
 ${SAVE}
 </form>`;
 
-/** コート 1 つ。parts は、つなげて貸すコートが使う面の名前（1 面のコートは null）。priced は、料金があるか */
+/** コート 1 つ。parts は、つなげて貸すコートが使う面の名前（1 面のコートは null）。priced は、借りられる料金があるか */
 type CourtRow = {
   id: string;
   name: string;

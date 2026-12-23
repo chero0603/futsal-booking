@@ -164,6 +164,29 @@ test("ほかのコートの料金を写すと、いまの料金と入れ替わ�
   for (const from of ["b", "e", "none", ""])
     assert.equal((await tab.post(`${b}/copy`, { from })).location, `${b}?done=failed`, from);
   assert.deepEqual(saved(app, "b"), registered);
+  // 確かめてから書き込むまでの一瞬に、もとの料金が消されても、同じ
+  app.hook.before = (_, batch) => {
+    if (batch?.[0]?.startsWith('DELETE FROM "courtRate"')) app.db.exec(`DELETE FROM "courtRate" WHERE "courtId" = 'a'`);
+  };
+  assert.equal((await tab.post(`${b}/copy`, { from: "a" })).location, `${b}?done=failed`);
+  assert.deepEqual([saved(app, "a"), saved(app, "b")], [[], registered]);
+});
+
+test("コートの一覧で、借りられる料金の無いコートに印が付く。隠した種類の料金しか無いコートにも付く", async (t) => {
+  const { app, tab } = await withCourts(t);
+  const marked = async () =>
+    [
+      ...(await tab.get(`${TOP}/courts`)).text.matchAll(
+        /<strong>([^<]*)<\/strong><span class="tag">料金がありません</g,
+      ),
+    ].map((m) => m[1]);
+  assert.deepEqual(await marked(), ["A", "B"]);
+  await tab.post(`${TOP}/courts/a/rates`, form("1", h(10), h(17)));
+  assert.deepEqual(await marked(), ["B"]);
+  app.db
+    .prepare('UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = ?')
+    .run(JSON.stringify([{ id: "general", name: "一般", note: "", hidden: true }]), "t1");
+  assert.deepEqual(await marked(), ["A", "B"]);
 });
 
 test("料金の画面に、定休日になる曜日と、祝日が休みになることが出る。隠した種類の金額しか無い曜日も、定休日になる", async (t) => {
