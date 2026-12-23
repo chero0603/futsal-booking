@@ -38,6 +38,7 @@ create table "booking" (
   "version" integer not null default 1, -- 直すか、受付か取り消しで状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
   "shareKey" text unique, -- 共有のリンクの合い言葉（src/domain/share.ts）。共有していなければ null
   "createdAt" text not null,
+  "remindedAt" text, -- 前の日のお知らせ（src/domain/reminder.ts）を、最後に送信待ちに入れた時刻。まだなら null
   unique ("tenantId", "id"),
   check ("startAt" < "endAt"),
   foreign key ("tenantId", "courtId") references "court" ("tenantId", "id") on delete cascade,
@@ -45,6 +46,32 @@ create table "booking" (
 );
 create index "booking_customer" on "booking" ("customerId", "tenantId", "createdAt"); -- 下のトリガーが、施設をまたいで引く
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
+
+-- 前の日のお知らせに書いたことが変わったら（取り消したときも）、送信待ちのお知らせをやめる。まだ送り始めていなければ、印も消して、
+-- 新しい内容で知らせ直せるようにする（送っている途中のものは、届いたかもしれないので、印を残す）
+create trigger "booking_recall_reminder" after update on "booking"
+when (new."startAt", new."endAt", new."courtId", new."price", new."status")
+  <> (old."startAt", old."endAt", old."courtId", old."price", old."status")
+begin
+  update "booking" set "remindedAt" = null where "id" = new."id"
+    and exists (select 1 from "mailOutbox" where "remindId" = new."id" and "lockedUntil" is null);
+  delete from "mailOutbox" where "remindId" = new."id";
+end;
+
+-- お客さんのメールアドレスが変わったとき（会員が変えた、スタッフが直した、退会して消えた）も、同じようにやめる。前のアドレスには
+-- 届けず、新しいアドレスに知らせ直す。イベントの申し込み（0006_event.sql）も同じ
+create trigger "customer_recall_reminder" after update of "email" on "customer"
+when new."email" is not old."email"
+begin
+  update "booking" set "remindedAt" = null where "tenantId" = new."tenantId" and "customerId" = new."id"
+    and exists (select 1 from "mailOutbox" where "remindId" = "booking"."id" and "lockedUntil" is null);
+  update "eventEntry" set "remindedAt" = null where "tenantId" = new."tenantId" and "customerId" = new."id"
+    and exists (select 1 from "mailOutbox" where "remindId" = "eventEntry"."id" and "lockedUntil" is null);
+  delete from "mailOutbox" where "remindId" in (
+    select "id" from "booking" where "tenantId" = new."tenantId" and "customerId" = new."id"
+    union all select "id" from "eventEntry" where "tenantId" = new."tenantId" and "customerId" = new."id"
+  );
+end;
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
 -- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に

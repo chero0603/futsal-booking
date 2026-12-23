@@ -115,6 +115,7 @@ export function facilityDb() {
       .map((r) => columns.map((column) => r[column]));
   return {
     db,
+    binding,
     hook,
     addUser,
     taken,

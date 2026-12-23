@@ -114,6 +114,8 @@ export const bookedBody = (
     fixed: string;
     /** 確認のメールを送ったか */
     mailed: boolean;
+    /** 前の日のお知らせも届くか */
+    reminds: boolean;
     isGuest: boolean;
     after: AfterBooking;
     phone: string;
@@ -129,7 +131,7 @@ ${alert(v.again ? "先に確定した予約です。後から入れた内容は�
 <dl><dt>受付番号</dt><dd class="big">${v.code}</dd>
 ${priceRows(v)}</dl></section>
 ${afterButtons(v.after)}
-<p>${v.mailed ? "確認のメールを送りました。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
+<p>${v.mailed ? "確認のメールを送りました。" : ""}${v.reminds ? "前の日の 18 時にも、メールで知らせます。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
 <div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧を見る</a>
 <a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a></div>
 ${v.isGuest ? joinForm : ""}`;

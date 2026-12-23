@@ -19,7 +19,7 @@ test("通知メールは一時的な送信失敗後も永続化され、再試�
     async () => {
       throw new Error("temporary failure");
     },
-    now,
+    () => now,
   );
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM "mailOutbox"').get()?.["n"], 1);
 
@@ -29,7 +29,7 @@ test("通知メールは一時的な送信失敗後も永続化され、再試�
     async (queued) => {
       sent.push(queued.subject);
     },
-    new Date(now.getTime() + 60_000),
+    () => new Date(now.getTime() + 60_000),
   );
   assert.deepEqual(sent, [mail.subject]);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM "mailOutbox"').get()?.["n"], 0);
@@ -47,14 +47,14 @@ test("送信待ち通知は同時に処理しても同じ行を二重に取得�
       async (queued) => {
         sent.push(queued.subject);
       },
-      new Date("2026-12-17T00:00:01.000Z"),
+      () => new Date("2026-12-17T00:00:01.000Z"),
     ),
     sendPendingMails(
       binding,
       async (queued) => {
         sent.push(queued.subject);
       },
-      new Date("2026-12-17T00:00:01.000Z"),
+      () => new Date("2026-12-17T00:00:01.000Z"),
     ),
   ]);
   assert.deepEqual(sent, [mail.subject]);

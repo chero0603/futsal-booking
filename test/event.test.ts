@@ -7,6 +7,7 @@ import {
   countError,
   deadlineOf,
   deadlineText,
+  enteredText,
   leastPrice,
   timeError,
   timesOpen,
@@ -59,6 +60,15 @@ test("一覧に出す料金は、いちばん安い種類のビジターの料�
     "隠した種類は数えない",
   );
   assert.equal(least({ hidden: { visitor: 500, member: 500 } }), "");
+});
+
+test("申し込んだイベントは、名前と人数で書く。大会は、チームの数", () => {
+  assert.deepEqual(
+    (["pickup", "school", "tournament"] as const).map((type, i) =>
+      enteredText({ name: "冬の回", type, people: i + 1 }),
+    ),
+    ["冬の回（1人）", "冬の回（2人）", "冬の回（3チーム）"],
+  );
 });
 
 test("日時は、これから 1 年先まで。おわりは、はじまりより後。毎週くり返すときは、最後の回も 1 年先まで", () => {

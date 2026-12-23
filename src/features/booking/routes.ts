@@ -7,6 +7,7 @@ import { bookedMail } from "../../domain/booking-mail.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
+import { willRemind } from "../../domain/reminder.ts";
 import { periodParts, placeText } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -198,6 +199,7 @@ booking.get(
       again: c.req.query("again") === "1",
       fixed: booked.eventId === null ? "日時" : "人数",
       mailed: who.email !== null,
+      reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
       after: afterBooking(booked, new Date()),
       ...phoneLink(facility),

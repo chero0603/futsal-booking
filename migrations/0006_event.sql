@@ -36,11 +36,30 @@ create table "eventEntry" (
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')),
   "cancelFee" integer,
   "createdAt" text not null,
+  "remindedAt" text, -- 前の日のお知らせを、最後に送信待ちに入れた時刻（予約と同じ）
   foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade,
   foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
 create index "eventEntry_event" on "eventEntry" ("tenantId", "eventId");
 create index "eventEntry_customer" on "eventEntry" ("customerId", "tenantId", "createdAt"); -- 0005_booking.sql のトリガーが、施設をまたいで引く
+
+-- 申し込みを取り消したら（イベントの中止でも）、送信待ちの、前の日のお知らせをやめる。元には戻せないので、印は残してよい
+create trigger "eventEntry_recall_reminder" after update of "status" on "eventEntry"
+when new."status" = 'canceled'
+begin
+  delete from "mailOutbox" where "remindId" = new."id";
+end;
+-- イベントの名前を変えたら、送信待ちのお知らせをやめて、新しい名前で知らせ直す（0005_booking.sql の booking_recall_reminder と
+-- 同じ）。お客さんのアドレスが変わったときは、customer_recall_reminder
+create trigger "event_recall_reminder" after update of "name" on "event"
+when new."name" <> old."name"
+begin
+  update "eventEntry" set "remindedAt" = null where "tenantId" = new."tenantId" and "eventId" = new."id"
+    and exists (select 1 from "mailOutbox" where "remindId" = "eventEntry"."id" and "lockedUntil" is null);
+  delete from "mailOutbox" where "remindId" in (
+    select "id" from "eventEntry" where "tenantId" = new."tenantId" and "eventId" = new."id"
+  );
+end;
 
 -- キャンセル待ち。1 行が、1 人（1 組）。空きが出ると、待っている全員にメールで知らせ、先に申し込んだ人から埋まる（自動では
 -- 割り当てない）。申し込みではないので、受付番号・料金・状態は持たない。申し込むか、やめると、行を消す

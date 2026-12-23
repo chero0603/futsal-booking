@@ -66,6 +66,9 @@ export const appTables = {
         state: { type: "string", required: true, index: true },
         nextAttemptAt: { type: "date", required: true, index: true },
         lockedUntil: { type: "date", required: false },
+        // 前の日のお知らせだけが持つ、予約か申し込みの ID と、送らなくなる時
+        remindId: { type: "string", required: false },
+        expiresAt: { type: "date", required: false },
       },
     },
     // 会員・サービス管理者・施設のスタッフの操作の記録（src/domain/audit.ts）。操作した人や対象を消しても残すので、

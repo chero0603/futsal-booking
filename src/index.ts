@@ -7,7 +7,8 @@ import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
 import { cleanupDrafts } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
 import { sendMail } from "./infra/mail.ts";
-import { dispatch } from "./infra/notification-outbox.ts";
+import { dispatch, EVERY_FIVE_MINUTES } from "./infra/notification-outbox.ts";
+import { enqueueReminders } from "./infra/reminders.ts";
 import { connect } from "cloudflare:sockets";
 
 export default {
@@ -47,7 +48,12 @@ export default {
         return;
       }
       const { config, secrets } = loaded.bindings;
-      ctx.waitUntil(dispatch(env.DB, (mail) => sendMail(config, secrets, mail, connect), log));
+      // お知らせを入れられなくても、ほかのメールは送る
+      ctx.waitUntil(
+        enqueueReminders(env.DB, config, new Date(controller.scheduledTime))
+          .catch(() => log.emit({ event: "notification.enqueue_failed" }))
+          .then(() => dispatch(env.DB, (mail) => sendMail(config, secrets, mail, connect), log, EVERY_FIVE_MINUTES)),
+      );
     }
   },
 } satisfies ExportedHandler<Env>;

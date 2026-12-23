@@ -7,9 +7,12 @@ import { z } from "zod";
 import { type App, startApp } from "./app.ts";
 import { memoryD1 } from "./d1.ts";
 import { addStaff, addTenant, staffTab } from "./flows.ts";
+import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
 import { enqueueMail } from "../src/infra/notification-outbox.ts";
 import { T0 } from "./helpers.ts";
+import { h } from "./ledger.ts";
+import { enter, umi } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
 
 const { default: worker } = await import("../src/index.ts");
@@ -634,6 +637,49 @@ test("入口: 5 分ごとの処理は、送信待ち通知を再試行する", a
   worker.scheduled({ scheduledTime: 0, cron: "*/5 * * * *", noRetry: () => {} }, env, app.context);
   await app.settle();
   assert.match(String(errors.mock.calls[0]?.arguments[0]), /"phase":"cron".*"event":"notification\.dispatch_failed"/);
+});
+
+test("入口: 5 分ごとの処理は、決まった時刻が 18 時を過ぎると前の日のお知らせを送る。入れられなくても、ほかのメールは送る", async (t) => {
+  const app = umi(t);
+  await enter(app, 19, 21, { customer: { name: "山田 太郎", phone: "09000000001", email: TARO } });
+  const env = {
+    DB: app.bindings.DB,
+    ICONS: app.bindings.ICONS,
+    IMAGES: app.bindings.IMAGES,
+    APP_NAME: "会員",
+    BASE_URL: "http://localhost:8787",
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    MAIL_TRANSPORT: "console",
+  };
+  const cron = async (hour: number, minute: number) => {
+    const scheduledTime = timeOf("2026-12-24", h(hour, minute)).getTime();
+    worker.scheduled({ scheduledTime, cron: "*/5 * * * *", noRetry: () => {} }, env, app.context);
+    await app.settle();
+  };
+  const errors = t.mock.method(console, "error", () => {});
+  await cron(17, 55);
+  assert.deepEqual(app.mails(), []);
+  await enqueueMail(app.bindings.DB, { to: TARO, subject: "予約の確認", text: "" });
+  app.hook.before = (sql) => {
+    if (sql === "BEGIN") throw new Error("D1");
+  };
+  await cron(18, 0);
+  assert.deepEqual(
+    app.mails().map(({ subject }) => subject),
+    ["予約の確認"],
+  );
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /"phase":"cron".*"event":"notification\.enqueue_failed"/);
+  app.hook.before = () => {};
+  await cron(18, 5);
+  await cron(18, 10);
+  assert.deepEqual(
+    app.mails().map(({ to, subject }) => [to, subject]),
+    [
+      [TARO, "予約の確認"],
+      [TARO, "【会員】明日の予約のお知らせ（12月25日 19:00から）"],
+    ],
+  );
+  assert.match(app.mails()[1]?.text ?? "", /いま（12月24日 18:05）取り消した場合/);
 });
 
 test("入力欄の定義: ラベル・決まり・自動入力・キーボードの種類・長さと、書き方の例", async () => {

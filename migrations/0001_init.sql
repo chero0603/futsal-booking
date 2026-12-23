@@ -143,7 +143,9 @@ create table "mailOutbox" (
   "attempts" integer not null,
   "state" text not null,
   "nextAttemptAt" date not null,
-  "lockedUntil" date
+  "lockedUntil" date,
+  "remindId" text, -- 前の日のお知らせなら、その予約か申し込みの ID。ほかのメールなら null
+  "expiresAt" date -- 前の日のお知らせを、送らなくなる時（予約の日の 0 時）。ほかのメールなら null
 );
 create index "mailOutbox_state_idx" on "mailOutbox" ("state");
 create index "mailOutbox_nextAttemptAt_idx" on "mailOutbox" ("nextAttemptAt");

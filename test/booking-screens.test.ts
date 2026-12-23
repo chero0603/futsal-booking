@@ -272,7 +272,7 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   ]);
   assert.match(
     plain(done.text),
-    /確認のメールを送りました。開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
+    /確認のメールを送りました。前の日の 18 時にも、メールで知らせます。開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
   );
   const mail = app.mails().at(-1);
   assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】予約を受け付けました"]);
@@ -292,6 +292,23 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
     "u1",
     "Aコート 2026-12-25 19:00〜21:00",
   ]);
+});
+
+test("前の日のお知らせのことは、これから届くときだけ書く", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab);
+  const shown = async () => plain((await tab.get(path)).text).includes("前の日の 18 時にも、メールで知らせます。");
+  const at = (minutes: number) => t.mock.timers.setTime(timeOf("2026-12-24", minutes).getTime());
+  at(h(17, 59));
+  assert.equal(await shown(), true);
+  at(h(18));
+  assert.equal(await shown(), false, "18 時を過ぎた");
+  at(h(17, 59));
+  app.db.exec('UPDATE "customer" SET "email" = NULL');
+  assert.equal(await shown(), false, "お客さんのアドレスを、施設が消した");
+  // 施設がアドレスを足しても、確認のメールを送っていない会員には書かない
+  app.db.exec(`UPDATE "customer" SET "email" = 'other@example.jp'; UPDATE "user" SET "emailVerified" = 0`);
+  assert.equal(await shown(), false);
 });
 
 test("名前と電話番号は、マイページに無ければ、前に自分で入れた予約のものが入る。どちらにも無ければ空", async (t) => {
