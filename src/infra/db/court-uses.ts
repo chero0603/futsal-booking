@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { type Booker, OWNED } from "./customers.ts";
+import { type Booker, OWN_ROWS } from "./customers.ts";
 import { all, changes, date, flag, one } from "./rows.ts";
 
 const DAY = 864e5;
@@ -116,7 +116,7 @@ export const courtUseStore = (db: D1Database) => ({
     all(
       within(
         db,
-        `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName", coalesce(${OWNED}, 0) AS "mine"`,
+        `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName", coalesce(b."customerId" IN ${OWN_ROWS}, 0) AS "mine"`,
         [[tenantId], from, to],
         [booker?.userId ?? null, booker?.email ?? null],
       ),

@@ -69,13 +69,16 @@ export function weekPath({ path }: Facility, date: string, query: Record<string,
 /** スケジュール表で、date の日を開く URL */
 export const dayPath = (facility: Facility, date: string) => `${weekPath(facility, date)}#${dayId(date)}`;
 
-const minutes = z.coerce.number().int().min(0).max(DAY_END);
-/** 借りる枠（コート・日付・時刻・料金の種類）を表す、URL の値。時刻は、0 時からの分 */
+const minutes = (max: number) => z.coerce.number().int().min(0).max(max);
+/**
+ * 借りる枠（コート・日付・時刻・料金の種類）を表す、URL の値。時刻は、0 時からの分。end は、長さを保ったままはじまりを遅くすると
+ * 24:00 を過ぎることがある（開いたときに、借りられる所までに縮めて知らせる）
+ */
 export const slotQuery = z.object({
   court: z.string(),
   date: z.iso.date(),
-  start: minutes,
-  end: minutes.catch(0),
+  start: minutes(DAY_END),
+  end: minutes(2 * DAY_END).catch(0),
   kind: z.string().catch(""),
 });
 export type Slot = z.infer<typeof slotQuery>;

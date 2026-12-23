@@ -1,6 +1,9 @@
 // 施設をさがす画面に出す、空いている時刻（docs/booking.md「施設をさがす」）。空きの数え方は、スケジュール表（schedule.ts）と同じ
 import { addDays } from "./jst.ts";
-import { schedule } from "./schedule.ts";
+import { startTimes } from "./schedule.ts";
+
+type Court = Parameters<typeof startTimes>[0];
+type Conditions = Parameters<typeof startTimes>[2];
 
 /** 選べる日にちの数 */
 const DAYS = 14;
@@ -22,13 +25,12 @@ const hourOf = (at: number) => Math.floor(at / HOUR);
  * part があれば、その時間帯だけ
  */
 export function openTimes(
-  { date, ...day }: Omit<Parameters<typeof schedule>[0], "from" | "days"> & { date: string },
+  { date, courts, ...conditions }: Conditions & { date: string; courts: Court[] },
   part?: DayPart,
 ): number[] {
-  const starts = schedule({ ...day, from: date, days: 1 })
-    .days.flatMap(({ lines }) => lines.flatMap((line) => [...line.starts.keys()]))
-    .filter((at) => !part || (part === "night") === at >= NIGHT);
-  return [...new Set(starts.map(hourOf))]
-    .map((hour) => Math.min(...starts.filter((at) => hourOf(at) === hour)))
+  const starts = courts
+    .flatMap((court) => startTimes(court, date, conditions))
+    .filter((at) => !part || (part === "night") === at >= NIGHT)
     .sort((a, b) => a - b);
+  return starts.filter((at, i) => i === 0 || hourOf(at) !== hourOf(starts[i - 1] ?? 0));
 }

@@ -15,7 +15,7 @@ create table "customer" (
   unique ("userId", "tenantId"), -- 施設をまたいで、会員とアドレスから引けるように、どちらも先に置く
   unique ("email", "tenantId")
 );
-create index "customer_phone" on "customer" ("tenantId", "phone");
+create index "customer_phone" on "customer" ("phone", "tenantId");
 
 -- ふさがっている面と時間は、courtUse に持つ
 create table "booking" (
@@ -41,7 +41,7 @@ create table "booking" (
   foreign key ("tenantId", "courtId") references "court" ("tenantId", "id") on delete cascade,
   foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
-create index "booking_customer" on "booking" ("tenantId", "customerId");
+create index "booking_customer" on "booking" ("customerId", "tenantId", "createdAt"); -- 下のトリガーが、施設をまたいで引く
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。

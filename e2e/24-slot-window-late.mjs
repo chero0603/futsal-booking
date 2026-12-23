@@ -130,7 +130,7 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
     fill(court, start + 1);
     await wait(page, 60);
     await alert.waitFor();
-    assert.equal(await textOf(alert), `${end}:00 までは空いていないので、おわりを ${start + 1}:00 にしました。`);
+    assert.equal(await textOf(alert), `選んだ長さでは借りられないので、おわりを ${start + 1}:00 にしました。`);
     await total(page, `${start}:00〜${start + 1}:00 8,000円`);
     const [box, frame] = [await edgesOf(sheet(page)), await edgesOf(page.locator(".frame"))];
     assert.ok(gap(box, frame) >= -1, `知らせの分だけ窓が高くなっても、枠は隠れない ${JSON.stringify({ box, frame })}`);

@@ -3,7 +3,7 @@ import { type CancelFee, feeAt, feeText, sortFees } from "./cancel-fee.ts";
 import { DAY_END, quote, type RateKind, yen } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";
 import { timeOf } from "./jst.ts";
-import { type CourtUse, isTaken, type Period, placeText, schedule, startTimes, TIMES } from "./schedule.ts";
+import { busyOn, type CourtUse, meets, type Period, placeText, schedule, startTimes, TIMES } from "./schedule.ts";
 
 /** 予約の状態。arrived は受付済み、noShow は来なかった（visit.ts） */
 export const BOOKING_STATUSES = ["booked", "arrived", "noShow", "canceled"] as const;
@@ -57,11 +57,19 @@ export type BookingDay = {
   now: Date;
 };
 
-/** コートを、その時間だけ借りるときの、種類ごとの料金。長さが受け方に合わないか、途中がふさがっていれば、1 つも無い */
-function pricesOf({ date, kinds, uses, rules }: BookingDay, court: Court, { start, end, memberUntil }: MemberSpan) {
+/**
+ * コートを、その時間だけ借りるときの、種類ごとの料金。長さが受け方に合わないか、途中がふさがっていれば、1 つも無い。busy は、
+ * コートのふさがり（busyOn。時刻を替えながら呼ぶので、1 回だけ数えて渡す）
+ */
+function pricesOf(
+  { date, kinds, rules }: BookingDay,
+  court: Court,
+  busy: Span[],
+  { start, end, memberUntil }: MemberSpan,
+) {
   const length = end - start;
   const fits = length % rules.step === 0 && rules.minMinutes <= length && length <= rules.maxMinutes;
-  if (!fits || isTaken(court, date, uses, { start, end })) return [];
+  if (!fits || meets(busy, { start, end })) return [];
   return kinds.flatMap(({ id }) => {
     const price = quote(court.rates, { date, start, end, kind: id, memberUntil });
     return price === null ? [] : [{ id, price }];
@@ -69,30 +77,30 @@ function pricesOf({ date, kinds, uses, rules }: BookingDay, court: Court, { star
 }
 
 /** start から借りられる、おわりの時刻と、そのときの種類ごとの料金 */
-const endsOf = (day: BookingDay, court: Court, start: number, memberUntil: string | null) =>
-  [...TIMES, DAY_END].flatMap((end) => {
-    const [first, ...others] = pricesOf(day, court, { start, end, memberUntil });
+function endsOf(day: BookingDay, court: Court, start: number, memberUntil: string | null) {
+  const busy = busyOn(court, day.date, day.uses);
+  return [...TIMES, DAY_END].flatMap((end) => {
+    const [first, ...others] = pricesOf(day, court, busy, { start, end, memberUntil });
     return first ? [{ end, first, prices: [first, ...others] }] : [];
   });
+}
 
 /** コートを、start から end まで借りられるか */
 export const isOpen = (day: BookingDay, court: Court, span: Span) =>
   startTimes(court, day.date, day).includes(span.start) &&
-  pricesOf(day, court, { ...span, memberUntil: null }).length > 0;
+  pricesOf(day, court, busyOn(court, day.date, day.uses), { ...span, memberUntil: null }).length > 0;
 
 /**
  * コートを借りるときの、選べる時間・コート・種類と料金。asked は、頼まれた時間と種類。はじまりが使えなければ、その次に
- * 空いている時刻にする。おわりが使えなければ、2 時間後までのいちばん遅い時刻（いちばん短い時間がそれより長ければ、
- * いちばん早い時刻）にする。種類の料金が無ければ、ある種類にする。その日に、もう空きが無ければ null
+ * 空いている時刻にする。おわりは、頼まれた時刻（無ければ、はじまりの 2 時間後）までで、いちばん遅い時刻（そこまでに 1 つも
+ * 無ければ、いちばん早い時刻）にする。種類の料金が無ければ、ある種類にする。その日に、もう空きが無ければ null
  */
 export function slotOf(day: BookingDay, court: Court, asked: Asked) {
   const starts = startTimes(court, day.date, day);
   const start = starts.find((at) => at >= asked.start) ?? starts.at(-1) ?? DAY_END;
   const ends = endsOf(day, court, start, asked.memberUntil);
-  const picked =
-    ends.find(({ end }) => end === asked.end) ??
-    ends.filter(({ end }) => end <= start + USUAL_LENGTH).at(-1) ??
-    ends[0];
+  const wish = asked.end > start ? asked.end : start + USUAL_LENGTH;
+  const picked = ends.filter(({ end }) => end <= wish).at(-1) ?? ends[0];
   if (!picked) return null;
   const { end, first, prices } = picked;
   const chosen = prices.find(({ id }) => id === asked.kind) ?? first;
@@ -151,8 +159,9 @@ export function checkBooking(
   { kind, ...span }: Asked,
   { fees, ahead, shown }: { fees: CancelFee[]; ahead: number; shown?: string | undefined },
 ) {
-  const offer = isOpen(day, court, span) && pricesOf(day, court, span).find(({ id }) => id === kind);
-  if (!offer && isTaken(court, day.date, day.uses, span)) return { result: "taken" } as const;
+  const busy = busyOn(court, day.date, day.uses);
+  const offer = isOpen(day, court, span) && pricesOf(day, court, busy, span).find(({ id }) => id === kind);
+  if (!offer && meets(busy, span)) return { result: "taken" } as const;
   if (!offer) return { result: "closed" } as const;
   if (ahead >= MAX_AHEAD) return { result: "full" } as const;
   const { price } = offer;

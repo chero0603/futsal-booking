@@ -301,11 +301,14 @@ export const bookingStore = (db: D1Database) => ({
   find: (tenantId: string, id: string) =>
     one(db.prepare(`${SELECT} WHERE b."tenantId" = ? AND b."id" = ?`).bind(tenantId, id), bookingRow),
 
-  /** 1 人のお客さんの、すべての予約（利用日の新しい順。取り消したものも） */
+  /**
+   * 1 人のお客さんの、すべての予約（利用日の新しい順。取り消したものも）。+ は、並べるのに索引 booking_start を使わせないため
+   * （使うと、施設の予約をすべて読む）
+   */
   ofCustomer: (tenantId: string, customerId: string) =>
     all(
       db
-        .prepare(`${SELECT} WHERE b."tenantId" = ? AND b."customerId" = ? ORDER BY b."startAt" DESC, b."id"`)
+        .prepare(`${SELECT} WHERE b."tenantId" = ? AND b."customerId" = ? ORDER BY +b."startAt" DESC, b."id"`)
         .bind(tenantId, customerId),
       bookingRow,
     ),

@@ -160,7 +160,7 @@ test("空いていない枠と、出していないコートは、選べない�
     assert.equal((await guest.get(at("/book", over))).status, 404, JSON.stringify(over));
 });
 
-test("選んだおわりまで借りられなければ、借りられる所までにして、そのことを知らせる。選び直すと、知らせは消える", async (t) => {
+test("選んだおわりか種類で借りられなければ、借りられるものに替えて、そのことを知らせる。選び直すと、知らせは消える", async (t) => {
   const { app, guest } = await opened(t);
   /** 知らせと、選んである時間 */
   const read = async (path: string) => {
@@ -175,17 +175,30 @@ test("選んだおわりまで借りられなければ、借りられる所ま�
   assert.deepEqual((await read(at(""))).slice(0, 2), ["", "19:00〜21:00 16,000円"]);
   await enter(app, 20, 22);
   const [notice, price, frame, shorter] = await read(at(""));
-  assert.equal(notice, "21:00 までは空いていないので、おわりを 20:00 にしました。");
+  assert.equal(notice, "選んだ長さでは借りられないので、おわりを 20:00 にしました。");
   assert.deepEqual([price, frame], ["19:00〜20:00 8,000円", ["2026-12-25 A s36 n4"]]);
   assert.deepEqual((await read(linkOf(shorter, "20:00 1時間"))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
   // おわりを選ばずに開いたときは、借りられる所までを、はじめから選んでおく
-  assert.deepEqual((await read(at("", { end: "0" }))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
+  assert.deepEqual((await read(at("", { end: "0", kind: "" }))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
   // はじまりを替えると、長さを保つ。保てなければ、知らせる
   const [, , , morning] = await read(at("", { start: "1080", end: "1200" }));
   assert.deepEqual((await read(linkOf(morning, "18:30"))).slice(0, 2), [
-    "20:30 までは空いていないので、おわりを 20:00 にしました。",
+    "選んだ長さでは借りられないので、おわりを 20:00 にしました。",
     "18:30〜20:00 12,000円",
   ]);
+  // 24:00 まで貸す施設で、24:00 を過ぎる長さになったときも、借りられる所までにして知らせる
+  app.db.exec(`UPDATE "courtRate" SET "end" = 1440 WHERE "end" = 1380`);
+  const [, , , night] = await read(at("", { court: "B", start: "1200", end: "1440" }));
+  assert.deepEqual((await read(linkOf(night, "20:30"))).slice(0, 2), [
+    "選んだ長さでは借りられないので、おわりを 24:00 にしました。",
+    "20:30〜24:00 31,500円",
+  ]);
+  // 選んだ種類の料金が無い時間（学生は 17 時まで）に替えると、ほかの種類になるので、知らせる
+  const [, , , student] = await read(at("", { start: "900", end: "1020", kind: "student" }));
+  const [changed, general, , late] = await read(linkOf(student, "15:30"));
+  assert.equal(changed, "選んだ料金の種類は、この枠では使えないので、一般にしました。");
+  assert.equal(general, "15:30〜17:30 16,000円");
+  assert.deepEqual((await read(linkOf(late, "15:00"))).slice(0, 2), ["", "15:00〜17:00 16,000円"]);
 });
 
 test("選んでいる時間は、表にも枠で出る。つなげて貸すコートなら、使う面のすべてに出る", async (t) => {

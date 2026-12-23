@@ -156,6 +156,8 @@ test("お客さんは、名前・電話番号・メールアドレスの一部�
     },
   ]);
   assert.deepEqual(await found(""), ["佐藤 花子", TARO.name, "Kato Ken"], "新しく予約したか、登録された順");
+  await enter(db, 13, { name: "Kato Ken", phone: "0312345678", email: "ken@example.jp" }, {}, 6);
+  assert.deepEqual(await found(""), ["Kato Ken", "佐藤 花子", TARO.name], "前からのお客さんも、予約すると先頭になる");
   assert.deepEqual(await found("山田太"), [TARO.name], "空白によらない");
   assert.deepEqual(await found("katok"), ["Kato Ken"], "大文字と小文字によらない");
   assert.deepEqual(await found("KATO"), ["Kato Ken"]);

@@ -75,10 +75,13 @@ function takenOn<U extends CourtUse>(date: string, uses: U[]) {
 const takenIn = <U>(court: Court, taken: Day<U>["taken"]) =>
   (court.parts ?? [court.id]).flatMap((id) => taken.get(id) ?? []);
 
-const meet = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
+/** コートの使う面が、その日にふさがっている時間 */
+export const busyOn = (court: Court, date: string, uses: CourtUse[]): Span[] => takenIn(court, takenOn(date, uses));
+/** ふさがっている時間（busyOn）が、span のどこかに重なるか */
+export const meets = (busy: Span[], span: Span) => busy.some(({ start, end }) => start < span.end && span.start < end);
 /** コートの使う面が、その日の span のどこかでふさがっているか */
 export const isTaken = (court: Court, date: string, uses: CourtUse[], span: Span) =>
-  takenIn(court, takenOn(date, uses)).some((taken) => meet(taken, span));
+  meets(busyOn(court, date, uses), span);
 
 /** コートを、その日に借りられる時間。どれか 1 つの種類の料金が、続いてそろっている時間帯（種類ごとに並べる） */
 export function lentHours(rates: CourtRate[], date: string): Span[] {
@@ -110,7 +113,7 @@ function startsOn(court: Court, { date, taken }: Day, { rules, now }: Omit<Condi
       start % rules.step === 0 &&
       start >= deadline &&
       open.some((hours) => hours.start <= start && end <= hours.end) &&
-      !busy.some((span) => meet(span, { start, end }))
+      !meets(busy, { start, end })
     );
   });
 }

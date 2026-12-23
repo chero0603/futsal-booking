@@ -30,6 +30,7 @@ await import("../e2e/20-facility.mjs");
 await import("../e2e/21-schedule.mjs");
 await import("../e2e/22-search.mjs");
 await import("../e2e/23-ledger.mjs");
+await import("../e2e/23-ledger-refresh.mjs");
 await import("../e2e/23-ledger-weekly.mjs");
 await import("../e2e/23-ledger-drag.mjs");
 await import("../e2e/23-today.mjs");

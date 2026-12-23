@@ -262,6 +262,8 @@ http.request.uri.path in {"/login/email" "/login/email/resend" "/admin/login" "/
 | [R2](https://developers.cloudflare.com/r2/pricing/) | 7 GB-month、月 A 70 万回・B 700 万回 | 従量費を確認 |
 | [XServer SMTP](https://www.xserver.ne.jp/support/faq/service_mail_transmission_limit.php) | 1,050 通/時、10,500 通/日 | 遅延や拒否が続けば専用の配送サービスを比較 |
 
+- スケジュール表と台帳は、見えている間、1 分ごとに取り直します。1 回に読むのは、4 面・1 面に 1 日 8 件で約 1,000 行です（2026-12-24、手元の D1）。1 日 10 時間見せたままの画面が 6 つあると、読取の目安に届きます。
+- CPU は、台帳の 1 週間の表、枠を選ぶ窓、施設をさがす画面も測ります。さがす画面は並べる施設の数だけ空きを数え、手元では 50 件で約 10 ms です（無料枠は 1 回 10 ms まで）。
 - 7 万要求/日に近づき、静的な要求が 20% 以上なら、CSS・JS だけを [Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) で直接配信できるか調べます。
 - 1 日 8 万実行・平均 CPU 5 ms なら月 240 万実行・1,200 万 CPU ms です。Workers Paid は月 1,000 万実行・3,000 万 CPU ms まで基本料 5 ドル、月 1,500 万実行・平均 7 ms なら 5 + 5 × 0.30 + 75 × 0.02 = 8 ドルです（税・為替・ほかの製品は別）。仮の予算を月 10 ドルとし、7 ドルの見込みで調べ、9 ドルで対策を決めます。
 

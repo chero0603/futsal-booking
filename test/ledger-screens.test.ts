@@ -126,10 +126,14 @@ test("表をなぞった長さ（URL のおわり）で開くと、その長さ�
     [select(page.text, "start").value, select(page.text, "end").value],
     [String(h(11)), String(h(14, 30))],
   );
-  for (const end of [h(16), h(11)]) {
+  // 選んでおくのは、なぞった長さの手前で、借りられる所まで。長さが無ければ、2 時間
+  for (const [end, error, picked] of [
+    [h(16), TAKEN, h(15)],
+    [h(11), NOT_LENT, h(13)],
+  ] as const) {
     const refused = await open(end);
-    assert.deepEqual([refused.status, screen(refused).errors["start"]], [200, end === h(16) ? TAKEN : NOT_LENT]);
-    assert.equal(select(refused.text, "end").value, String(h(13)), "はじめに選んでおく長さ");
+    assert.deepEqual([refused.status, screen(refused).errors["start"]], [200, error]);
+    assert.equal(select(refused.text, "end").value, String(picked));
   }
 });
 
