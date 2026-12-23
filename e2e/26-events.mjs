@@ -80,7 +80,7 @@ const rows = (page) => textsOf(page.locator(".events > li"));
 const cards = (page) => textsOf(page.locator(".cards > li"));
 /** お客さんの表と台帳の、イベントのマスの文 */
 const cells = (page, name) => textsOf(page.locator(".line .event", { hasText: name }));
-const facts = (page) => textOf(page.locator("dl"));
+const facts = (page) => textOf(page.locator("dl").first());
 
 /** 「イベントを作る」の欄を埋める */
 async function fill(page, { choices, texts, courts }) {
@@ -334,7 +334,7 @@ await step(
     await wide.goto(`${PAGE}/events/${eventOf("ナイト個サル").id}`);
     assert.equal(
       await textOf(wide.locator("main")),
-      `つばきフットサル › イベント ナイト個サル 残り 3 人 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 申し込む 人数 1人 1,500円 1人 2人 3人 4人 5人 合計 1人 1,500円 この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消しても、キャンセル料はかかりません。 質問は、施設（電話 03-0000-0000）へ。`,
+      `つばきフットサル › イベント ナイト個サル 残り 3 人 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 場所 つばきフットサル 地図で見る 申し込む 人数 1人 1,500円 1人 2人 3人 4人 5人 合計 1人 1,500円 この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消しても、キャンセル料はかかりません。 質問は、施設（電話 03-0000-0000）へ。`,
     );
   },
 );

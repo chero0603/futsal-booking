@@ -60,6 +60,7 @@
       "src/features/reservations/views.ts",
       "src/features/search/views.ts",
       "src/features/settings/views.ts",
+      "src/features/share/views.ts",
       "src/features/signup/views.ts"
     ],
     "command": "node kit/node/mutate.mjs"

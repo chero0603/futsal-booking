@@ -20,3 +20,5 @@ export const SECURITY_HEADERS = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Permissions-Policy": permissions(""),
 };
+/** URL に合い言葉の入る画面（予約の共有のリンク）で、上のものに代えて付けるヘッダー。ほかのサイトに URL を渡さず、検索サイトに載せない */
+export const SECRET_URL_HEADERS = { "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };

@@ -36,6 +36,7 @@ create table "booking" (
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- arrived は受付済み、noShow は来なかった
   "cancelFee" integer, -- 取り消したときか、来なかったときに決めたキャンセル料（円）
   "version" integer not null default 1, -- 直すか、受付か取り消しで状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
+  "shareKey" text unique, -- 共有のリンクの合い言葉（src/domain/share.ts）。共有していなければ null
   "createdAt" text not null,
   unique ("tenantId", "id"),
   check ("startAt" < "endAt"),
@@ -47,13 +48,18 @@ create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の�
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
 -- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に
--- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
+-- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）。
+-- 予約の共有も止める（退会した後は、本人が止められない）
 create trigger "customer_forget" before delete on "user"
 begin
   delete from "eventWait" where "customerId" in (
       select "id" from "customer"
       where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1)
     );
+  update "booking" set "shareKey" = null where "customerId" in (
+    select "id" from "customer"
+    where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1)
+  );
   update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = '', "memberUntil" = null
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;

@@ -304,8 +304,8 @@ await step(
     const [entry] = entriesOf(PICKUP);
     await phone.goto(`${B}/reservations`);
     assert.deepEqual(await rowsOf(phone, ".rows"), [
-      `${dated} 10:00〜16:00 ${NAME}・冬のカップ（1チーム） 料金 24,000円 受付番号 ${codeText(entriesOf(CUP)[0])} 取り消す`,
-      `${dated} 19:00〜21:00 ${NAME}・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${codeText(entry)} 取り消す`,
+      `${dated} 10:00〜16:00 ${NAME}・冬のカップ（1チーム） 料金 24,000円 受付番号 ${codeText(entriesOf(CUP)[0])} 共有 カレンダー 取り消す`,
+      `${dated} 19:00〜21:00 ${NAME}・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${codeText(entry)} 共有 カレンダー 取り消す`,
     ]);
     await phone
       .locator(".rows > li", { hasText: codeText(entry) })

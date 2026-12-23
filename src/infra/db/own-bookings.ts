@@ -6,17 +6,28 @@ import { EVENT_TYPE_IDS, EVENT_TYPES } from "../../domain/event.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
+import { COURTS } from "./events.ts";
 import { PUBLISHED } from "./facilities.ts";
-import { all, changed, counts, date, fees, flag, one } from "./rows.ts";
+import { all, changed, counts, date, fees, flag, json, one } from "./rows.ts";
 
 const ownRow = z
   .object({
     id: z.string(),
     tenantId: z.string(),
-    /** イベントの申し込みなら、そのイベントの ID と種類と人数。コートの予約なら null */
+    /** イベントの申し込みなら、そのイベントの ID と、内容と、申し込んだ人数。コートの予約なら null */
     eventId: z.string().nullable(),
-    type: z.enum(EVENT_TYPE_IDS).nullable(),
-    people: z.number().nullable(),
+    event: json
+      .pipe(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          type: z.enum(EVENT_TYPE_IDS),
+          people: z.number(),
+          courts: z.array(z.string()),
+          closeHours: z.number(),
+        }),
+      )
+      .nullable(),
     /** コートかイベントの名前 */
     what: z.string(),
     startAt: date,
@@ -27,17 +38,22 @@ const ownRow = z
     status: z.enum(BOOKING_STATUSES),
     cancelFee: z.number().nullable(),
     version: z.number(),
-    /** 施設の名前と電話番号 */
+    /** 共有のリンクの合い言葉。共有していなければ null */
+    shareKey: z.string().nullable(),
+    /** 施設の名前・電話番号・住所・行き方 */
     facility: z.string(),
     phone: z.string(),
+    address: z.string(),
+    access: z.string(),
     /** 施設のページの名前。公開していなければ null */
     slug: z.string().nullable(),
   })
-  // イベントなら、人数も付ける（例: エンジョイ個サル（2人））
-  .transform(({ type, what, ...row }) => ({
-    ...row,
-    what: type ? `${what}（${row.people}${EVENT_TYPES[type].unit}）` : what,
-  }));
+  // イベントなら、人数も付ける（例: エンジョイ個サル（2人））。event に残すのは、ほかの人にも見せてよいものだけ
+  .transform(({ event, what, ...row }) => {
+    if (!event) return { ...row, event, what };
+    const { type, people, ...shown } = event;
+    return { ...row, event: shown, what: `${what}（${people}${EVENT_TYPES[type].unit}）` };
+  });
 /** 予約の ID と、確かめる画面で入れた内容 */
 const twinRow = z.object({
   id: z.string(),
@@ -59,17 +75,19 @@ const mine = (table: string, columns: string, join: string) =>
 const FROM = `FROM (
     ${mine(
       "booking",
-      `v."startAt", v."endAt", v."version", v."courtId", NULL AS "eventId", NULL AS "type", NULL AS "people", c."name" AS "what"`,
+      `v."startAt", v."endAt", v."version", v."courtId", v."kind", v."shareKey", NULL AS "eventId", NULL AS "event", c."name" AS "what"`,
       `JOIN "court" c ON c."id" = v."courtId"`,
     )}
     UNION ALL
     ${mine(
       "eventEntry",
-      `e."startAt", e."endAt", 1, NULL, v."eventId", e."type", v."people", e."name"`,
+      `e."startAt", e."endAt", 1, NULL, NULL, NULL, v."eventId", json_object('id', e."id", 'name', e."name", 'type', e."type",
+         'people', v."people", 'courts', json(${COURTS}), 'closeHours', e."closeHours"), e."name"`,
       `JOIN "event" e ON e."id" = v."eventId"`,
     )}
   ) b JOIN "tenant" t ON t."id" = b."tenantId" JOIN "facility" f ON f."tenantId" = b."tenantId"`;
-const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", iif(${PUBLISHED}, f."slug", NULL) AS "slug" ${FROM}`;
+const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", f."address", f."access",
+  iif(${PUBLISHED}, f."slug", NULL) AS "slug" ${FROM}`;
 /** これからの予約か。使っている最中のものも入る。値は、いまの時刻 */
 const UPCOMING = `(b."endAt" > ? AND b.${ACTIVE})`;
 
@@ -146,6 +164,22 @@ export const ownBookingStore = (db: D1Database) => ({
         )
         .bind(userId, email, tenantId, eventId),
       enteredRow,
+    ),
+
+  /**
+   * その施設で、いちばん新しく入れた、取り消していない予約（スタッフが入れたものも）。毎週の予約のように、同時に入れたものなら、
+   * いちばん先の日のもの。無ければ null
+   */
+  last: (tenantId: string, { userId, email }: Booker) =>
+    one(
+      db
+        .prepare(
+          `SELECT b."courtId", b."startAt", b."endAt", b."kind" ${FROM}
+             WHERE b."courtId" IS NOT NULL AND b."tenantId" = ? AND b."status" <> 'canceled'
+             ORDER BY b."createdAt" DESC, b."startAt" DESC, b."id" LIMIT 1`,
+        )
+        .bind(userId, email, tenantId),
+      z.object({ courtId: z.string(), startAt: date, endAt: date, kind: z.string() }),
     ),
 
   /**

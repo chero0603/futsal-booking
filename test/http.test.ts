@@ -218,6 +218,7 @@ test("自前のスクリプトと CSS を、種類とキャッシュの期限を
     ["ledger-drag.js", "ledger-drag.client.js"],
     ["location.js", "location.client.js"],
     ["schedule.js", "schedule.client.js"],
+    ["share.js", "share.client.js"],
   ] as const) {
     const res = await tab.get(`/assets/${name}`);
     assert.equal(res.status, 200, name);

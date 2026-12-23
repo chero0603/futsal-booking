@@ -1,0 +1,54 @@
+// 予約した後にすることの HTML（features/booking・features/reservations・features/share で、いっしょに使う）。見た目は after-css.ts
+import { html } from "hono/html";
+import type { Html } from "./layout.ts";
+
+/** 「カレンダーに追加」で選ぶもの */
+type Calendar = { google: string; file: string };
+/** 共有の画面。team はコートの予約、friends はイベント */
+type Share = { path: string; to: "team" | "friends" };
+/** どちらも、できなければ null */
+export type AfterBooking = { share: Share | null; calendar: Calendar | null };
+
+const choices = ({ google, file }: Calendar) => html`<ul>
+<li><a href="${google}">Google カレンダー</a></li>
+<li><a href="${file}">カレンダーのファイル（.ics）<small>iPhone や Outlook など</small></a></li>
+</ul>`;
+
+/** 「カレンダーに追加」。押すと、どのカレンダーに入れるかを選べる */
+export const calendarMenu = (calendar: Calendar) => html`<details class="calendar">
+<summary class="btn btn-plain">カレンダーに追加</summary>
+${choices(calendar)}
+</details>`;
+
+const SHARE = { team: "チームに共有", friends: "友だちに教える" };
+/** 共有の画面を開くボタン。チームに送るリンクは、押したときに作るので、フォームで送る */
+const shareButton = (
+  { path, to }: Share,
+  { style, text, attrs = "" }: { style: string; text: string; attrs?: Html | string },
+) =>
+  to === "team"
+    ? html`<form method="post" action="${path}"><button type="submit" class="${style}"${attrs}>${text}</button></form>`
+    : html`<a class="${style}" href="${path}"${attrs}>${text}</a>`;
+
+/** 予約の完了の画面の、2 つのボタン */
+export const afterButtons = ({ share, calendar }: AfterBooking) => html`<div class="after">
+${share ? shareButton(share, { style: "btn", text: SHARE[share.to] }) : ""}
+${calendar ? calendarMenu(calendar) : ""}
+</div>`;
+
+/** 予約の一覧の、1 件ごとの小さなボタン。about は、どの予約かを書いた所の id。1 つを開くと、ほかの 1 件のものは閉じる */
+export const afterActions = ({ share, calendar }: AfterBooking, about: string) =>
+  html`${
+    share
+      ? shareButton(share, {
+          style: "btn btn-small",
+          text: "共有",
+          attrs: html` aria-label="${SHARE[share.to]}" aria-describedby="${about}"`,
+        })
+      : ""
+  }${
+    calendar
+      ? html`<details class="calendar" name="calendar"><summary class="btn btn-small" aria-label="カレンダーに追加" aria-describedby="${about}">カレンダー</summary>
+${choices(calendar)}</details>`
+      : ""
+  }`;

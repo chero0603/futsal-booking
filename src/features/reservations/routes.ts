@@ -18,13 +18,13 @@ import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
 import { onVisitor, phoneLink, RESERVATIONS_LOGIN, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
+import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS } from "../../http/session.ts";
 import { cancelBody, listBody } from "./views.ts";
 
 export const reservations = new Hono<AppEnv>();
 
-type Own = NonNullable<Awaited<ReturnType<C["var"]["store"]["ownBookings"]["find"]>>>;
 type Wait = Awaited<ReturnType<C["var"]["store"]["waits"]["of"]>>[number];
 
 // ---------- 一覧 ----------
@@ -48,6 +48,7 @@ const rowOf = (booking: Own, now: Date) => ({
   price: yen(booking.price),
   code: codeText(booking.code),
   state: stateOf(booking),
+  after: afterBooking(booking, now),
   cancel: canCancel(booking, now) ? cancelPath(booking) : null,
 });
 
@@ -127,13 +128,6 @@ reservations.post(
 const CANCEL = `${RESERVATIONS}/:id/cancel`;
 const CANCELED = `${RESERVATIONS}?done=canceled`;
 const CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
-
-/** URL の予約を開いて、run に進む。ほかの人の予約と、無い予約は 404 */
-const onOwn = (run: (c: C, booking: Own, who: Visitor) => Response | Promise<Response>) =>
-  onVisitor(async (c, who) => {
-    const booking = await c.var.store.ownBookings.find(c.req.param("id") ?? "", who);
-    return booking ? run(c, booking, who) : c.notFound();
-  });
 
 /** いまのキャンセル料を見せる。取り消し済みなら（二重に送られたとき、戻って開いたとき）、一覧へ移す */
 function cancelPage(c: C, booking: Own, now: Date, notice: string | null = null) {

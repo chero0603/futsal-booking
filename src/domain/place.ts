@@ -37,3 +37,7 @@ export function readRoughPoint(text: string): Point | null {
   const found = text.match(/^(-?\d{1,2}\.\d\d), (-?\d{1,3}\.\d\d)$/);
   return found && { lat: Number(found[1]), lng: Number(found[2]) };
 }
+
+/** 地図のサービス（Google マップ）で、施設の場所を開くリンク。位置を登録していなければ、住所でさがす */
+export const mapUrl = ({ point, address }: { point: Point | null; address: string }) =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(point ? pointText(point) : address)}`;

@@ -1,5 +1,6 @@
 // お客さんが、自分の予約を見て、取り消す画面（HTML）
 import { html } from "hono/html";
+import { afterActions, type AfterBooking } from "../../http/views/after.ts";
 import { bookedHead, facilityContact } from "../../http/views/booking.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
@@ -16,6 +17,7 @@ type Row = {
   code: string;
   /** 受付済み・取り消し済みなど。無ければ null */
   state: string | null;
+  after: AfterBooking;
   /** 取り消す画面。もう取り消せなければ null */
   cancel: string | null;
 };
@@ -24,7 +26,11 @@ const row = (
 ) => html`<li class="with-actions"><div><strong id="b-${b.id}">${b.day} <span class="keep">${b.hours}</span></strong><br>
 ${b.page ? html`<a href="${b.page}">${b.facility}</a>` : b.facility}・${b.what}<br>
 <span class="sub">料金 ${b.price}　<span class="keep">受付番号 ${b.code}</span>${b.state ? html`<br>${b.state}` : ""}</span></div>
-${b.cancel ? html`<div class="actions"><a class="btn btn-small btn-danger-outline" href="${b.cancel}" aria-describedby="b-${b.id}">取り消す</a></div>` : ""}</li>`;
+${
+  b.after.share || b.after.calendar || b.cancel
+    ? html`<div class="actions">${afterActions(b.after, `b-${b.id}`)}${b.cancel ? html`<a class="btn btn-small btn-danger-outline" href="${b.cancel}" aria-describedby="b-${b.id}">取り消す</a>` : ""}</div>`
+    : ""
+}</li>`;
 
 /** キャンセル待ちのイベント */
 type Wait = {

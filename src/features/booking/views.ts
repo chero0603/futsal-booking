@@ -1,6 +1,7 @@
 // お客さんが、ネットでコートを予約し、イベントに申し込むか、待つ画面（HTML）。文と金額は、呼ぶ側が決める
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { afterButtons, type AfterBooking } from "../../http/views/after.ts";
 import { bookedHead, facilityContact } from "../../http/views/booking.ts";
 import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
@@ -114,6 +115,7 @@ export const bookedBody = (
     /** 確認のメールを送ったか */
     mailed: boolean;
     isGuest: boolean;
+    after: AfterBooking;
     phone: string;
     tel: string;
     /** 予約の一覧 */
@@ -126,7 +128,8 @@ ${alert(v.again ? "先に確定した予約です。後から入れた内容は�
 <section>${bookedHead(v)}
 <dl><dt>受付番号</dt><dd class="big">${v.code}</dd>
 ${priceRows(v)}</dl></section>
+${afterButtons(v.after)}
 <p>${v.mailed ? "確認のメールを送りました。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
-<div class="stack"><a class="btn" href="${v.list}">予約の一覧を見る</a>
+<div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧を見る</a>
 <a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a></div>
 ${v.isGuest ? joinForm : ""}`;

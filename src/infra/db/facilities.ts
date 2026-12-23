@@ -9,8 +9,8 @@ import { courtsOf } from "./courts.ts";
 import { all, changed, fees, flag, json, nullableDate, one } from "./rows.ts";
 
 /** 施設の位置の列。登録していなければ、どちらも null */
-const place = z.object({ lat: z.number().nullable(), lng: z.number().nullable() });
-const withPoint = <T extends z.output<typeof place>>({ lat, lng, ...row }: T) => ({
+export const place = z.object({ lat: z.number().nullable(), lng: z.number().nullable() });
+export const withPoint = <T extends z.output<typeof place>>({ lat, lng, ...row }: T) => ({
   ...row,
   point: lat === null || lng === null ? null : { lat, lng },
 });

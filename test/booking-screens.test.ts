@@ -261,7 +261,8 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   const number = `${String(code).slice(0, 4)} ${String(code).slice(4)}`;
   const done = await tab.get(path);
   assert.equal(screen(done).heading, "予約できました");
-  assert.deepEqual(screen(done).actions, [], "会員になる欄は、会員でない人だけに出す");
+  const share = `/reservations/${path.split("/").at(-1)}/share チームに共有`;
+  assert.deepEqual(screen(done).actions, [share], "会員になる欄は、会員でない人だけに出す");
   assert.match(plain(done.text), /2026年12月25日（金） 19:00〜21:00 うみ・Aコート /);
   assert.deepEqual(facts(done.text), [
     `受付番号: ${number}`,
@@ -392,7 +393,7 @@ test("アドレスを確かめていない会員でも予約できる。同じ�
   await app.settle();
   const mails = app.mails().length;
   const done = await tab.get(await book(tab));
-  assert.match(plain(done.text), /100% 開始の時刻まで、予約の一覧から取り消せます。/, "メールを送ったとは書かない");
+  assert.match(plain(done.text), / 開始の時刻まで、予約の一覧から取り消せます。/, "メールを送ったとは書かない");
   await app.settle();
   assert.equal(app.mails().length, mails);
   assert.deepEqual(rows(app, "customer", "userId", "email", "name"), [

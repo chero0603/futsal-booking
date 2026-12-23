@@ -4,6 +4,7 @@ import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType } from "../../domain/event.ts";
 import { statusText } from "../../domain/event-status.ts";
+import { mapUrl } from "../../domain/place.ts";
 import { periodText } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { eventEntryPath } from "../../http/entry.ts";
@@ -68,7 +69,7 @@ events.get(
     if (!event.showName) c.header("X-Robots-Tag", "noindex");
     const offer = await entryOfferOf(c, found, event, (counts) => eventEntryPath(found, event, counts));
     const body = eventBody({
-      facility: found,
+      facility: { ...found, mapUrl: mapUrl(found) },
       name: event.name,
       status: statusText(event, now),
       facts: factsOf(event, now),

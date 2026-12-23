@@ -52,6 +52,8 @@ export const AUDIT_ACTIONS = {
   "booking.change": { label: "予約を変更", target: "booking" },
   "booking.cancel": { label: "予約を取り消し", target: "booking" },
   "booking.visit": { label: "受付の状態を変更", target: "booking" },
+  "booking.share": { label: "予約の共有を始める", target: "booking" },
+  "booking.unshare": { label: "予約の共有を止める", target: "booking" },
   "event.create": { label: "イベントを作成", target: "event" },
   "event.change": { label: "イベントを変更", target: "event" },
   "event.cancel": { label: "イベントを中止", target: "event" },

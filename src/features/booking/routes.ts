@@ -23,6 +23,7 @@ import {
   weekPath,
 } from "../../http/facility.ts";
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
+import { afterBooking } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
 import {
@@ -198,6 +199,7 @@ booking.get(
       fixed: booked.eventId === null ? "日時" : "人数",
       mailed: who.email !== null,
       isGuest,
+      after: afterBooking(booked, new Date()),
       ...phoneLink(facility),
       list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),

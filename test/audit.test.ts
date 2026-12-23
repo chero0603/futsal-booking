@@ -53,6 +53,8 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["booking.change", "予約を変更", "booking"],
       ["booking.cancel", "予約を取り消し", "booking"],
       ["booking.visit", "受付の状態を変更", "booking"],
+      ["booking.share", "予約の共有を始める", "booking"],
+      ["booking.unshare", "予約の共有を止める", "booking"],
       ["event.create", "イベントを作成", "event"],
       ["event.change", "イベントを変更", "event"],
       ["event.cancel", "イベントを中止", "event"],

@@ -46,6 +46,8 @@ type Vars = Services & {
   csp: string;
   /** 位置情報を使う画面か（src/http/headers.ts の PERMISSIONS_LOCATION を付ける） */
   location: boolean;
+  /** URL に合い言葉の入る画面か（src/http/headers.ts の SECRET_URL_HEADERS を付ける） */
+  secretUrl: boolean;
   session: Session | null | undefined;
 };
 

@@ -71,9 +71,12 @@ const codeOf = ({ db }: App, id: string) => {
   const code = String(db.prepare('SELECT "code" FROM "booking" WHERE "id" = ?').get(id)?.["code"]);
   return `${code.slice(0, 4)} ${code.slice(4)}`;
 };
-/** 一覧の行の文 */
-const list = (html: string) =>
-  names(/<ul class="rows">(.*?)<\/ul>/s.exec(html)?.[1] ?? "", /<li[^>]*>(.*?)<\/li>/gs).map(plain);
+/** 一覧の行の文。「カレンダー」で開くものは除く（test/share-screens.test.ts で確かめる） */
+const list = (html: string) => {
+  const rows = html.replaceAll(/<\/summary>.*?<\/details>/gs, "");
+  return names(/<ul class="rows">(.*?)<\/ul>/s.exec(rows)?.[1] ?? "", /<li[^>]*>(.*?)<\/li>/gs).map(plain);
+};
+const AFTER = "共有 カレンダー";
 const tabs = (html: string) =>
   names(/<nav class="tabs"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1] ?? "", /<a href="[^"]*"([^<]*)<\/a>/g);
 /** 取り消しを確定する。terms は、画面で見せた内容 */
@@ -111,10 +114,10 @@ test("これからの予約が、どの施設のものも近い順に、施設�
   const upcoming = await tab.get("/reservations");
   assert.deepEqual(tabs(upcoming.text), [' aria-current="page">これから', ">これまで"]);
   assert.deepEqual(list(upcoming.text), [
-    `2026年12月23日（水） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, now)} 受付済み`,
-    `2026年12月24日（木） 9:00〜10:00 はとば・Zコート 料金 5,000円 受付番号 ${codeOf(app, hatoba)} 取り消す`,
-    `2026年12月25日（金） 19:00〜21:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, friday)} 取り消す`,
-    `2027年1月1日（金・祝） 10:00〜11:00 うみ ・A＋B 料金 0円 受付番号 ${codeOf(app, january)} 取り消す`,
+    `2026年12月23日（水） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, now)} 受付済み ${AFTER}`,
+    `2026年12月24日（木） 9:00〜10:00 はとば・Zコート 料金 5,000円 受付番号 ${codeOf(app, hatoba)} ${AFTER} 取り消す`,
+    `2026年12月25日（金） 19:00〜21:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, friday)} ${AFTER} 取り消す`,
+    `2027年1月1日（金・祝） 10:00〜11:00 うみ ・A＋B 料金 0円 受付番号 ${codeOf(app, january)} ${AFTER} 取り消す`,
   ]);
   assert.deepEqual(
     names(upcoming.text, /<a href="(\/f\/[^"]*)"/g),
@@ -131,9 +134,9 @@ test("これからの予約が、どの施設のものも近い順に、施設�
   assert.deepEqual(tabs(past.text), [">これから", ' aria-current="page">これまで']);
   assert.deepEqual(list(past.text), [
     `2026年12月25日（金） 12:00〜13:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, canceled)} 取り消し済み（キャンセル料 8,000円）`,
-    `2026年12月22日（火） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, ended)}`,
-    `2026年12月21日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, missed)} 来店なし（キャンセル料 0円）`,
-    `2025年12月22日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, older)}`,
+    `2026年12月22日（火） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, ended)} ${AFTER}`,
+    `2026年12月21日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, missed)} 来店なし（キャンセル料 0円） ${AFTER}`,
+    `2025年12月22日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, older)} ${AFTER}`,
   ]);
   assert.deepEqual(screen(past).links, ["/ 施設をさがす"], "取り消すボタンは出さない");
 });
@@ -279,7 +282,11 @@ test("開始の時刻を過ぎたら、画面からは取り消せず、施設�
   const late = await tab.post(cancelPath(id), { terms });
   assert.deepEqual([late.status, screen(late).notices, screen(late).actions], [400, [], []]);
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
-  assert.match(list((await tab.get("/reservations")).text)[0] ?? "", /受付番号 \d{4} \d{4}$/, "取り消すボタンは無い");
+  assert.match(
+    list((await tab.get("/reservations")).text)[0] ?? "",
+    /受付番号 \d{4} \d{4} 共有 カレンダー$/,
+    "取り消すボタンは無い",
+  );
   // 電話番号を決めていない施設
   app.db.exec(`UPDATE "facility" SET "phone" = ''`);
   assert.match((await tab.get(cancelPath(id))).text, /取り消せません。施設へご連絡ください。/);

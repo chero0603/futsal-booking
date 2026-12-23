@@ -6,7 +6,7 @@ import { statusText } from "../../domain/event-status.ts";
 import { closedDays, DAY_END, daysText, isMember, rateLine } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
-import { pointText } from "../../domain/place.ts";
+import { mapUrl } from "../../domain/place.ts";
 import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { eventSlotPath } from "../../http/entry.ts";
@@ -14,6 +14,7 @@ import type { Event } from "../../http/events.ts";
 import { type Facility, memberUntilOf, onFacility, phoneLink, slotPath, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
+import { againOf } from "./again.ts";
 import { askedEvent, chosenEvent } from "./entry.ts";
 import { events } from "./events.ts";
 import { askedSlot, chosenSlot } from "./slot.ts";
@@ -104,6 +105,7 @@ facility.get(
       path: found.path,
       lost: lostOf(c),
       slot: chosen?.panel ?? null,
+      again: who && (await againOf(c, found, who, now)),
       period: `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
       previous: from > today ? linkTo(previous) : null,
       next: next <= last ? linkTo(next) : null,
@@ -144,11 +146,10 @@ facility.get(
   "/f/:slug/guide",
   onFacility(async (c, found) => {
     const { courtFees, eventFees, ...guide } = found;
-    const place = found.point ? pointText(found.point) : found.address;
     const body = guideBody({
       ...guide,
       ...phoneLink(found),
-      mapUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`,
+      mapUrl: mapUrl(found),
       rateTables: rateTables(found),
       ...(await pricesFor(c, found)),
       kindNotes: found.kinds.filter((kind) => kind.note),

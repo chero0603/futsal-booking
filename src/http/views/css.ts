@@ -1,5 +1,6 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
 // トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す
+import { AFTER_CSS } from "./after-css.ts";
 import { LEDGER_CSS } from "./ledger-css.ts";
 import { LIST_CSS } from "./list-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
@@ -170,5 +171,6 @@ ${SCHEDULE_CSS}
 ${LEDGER_CSS}
 ${LIST_CSS}
 ${SEARCH_CSS}
+${AFTER_CSS}
 @media print{.head{display:none}body{background:var(--paper)}}
 `;
