@@ -1,6 +1,7 @@
 // 地域の一覧と、名前でのさがし方、近い順、接続元からの推定（src/domain/area.ts。docs/booking.md「施設をさがす」）
 import assert from "node:assert/strict";
 import {
+  areaOf,
   around,
   cityNear,
   cityOf,
@@ -96,6 +97,13 @@ test("番号の無い地域は無い", () => {
   assert.equal(prefectureOf("13108"), undefined);
   assert.equal(cityOf("13"), undefined);
   assert.equal(cityOf(""), undefined);
+});
+
+test("番号から、市区町村（5 桁）か都道府県（2 桁）を引ける", () => {
+  assert.deepEqual(
+    ["13108", "13", "01", "", "00", "131", "14103", "131083"].map((code) => areaOf(code)?.label),
+    ["東京都江東区", "東京都", "北海道", undefined, undefined, undefined, undefined, undefined],
+  );
 });
 
 test("接続元の都道府県は、国内で、都道府県まで分かるときだけ出す", () => {

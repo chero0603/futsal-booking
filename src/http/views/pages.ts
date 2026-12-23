@@ -4,6 +4,10 @@ import { type FieldError, FIELDS } from "../fields.ts";
 import { errorSummary, textField } from "./fields.ts";
 import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.ts";
 
+/** お住まいの地域を登録する所に書く、使いみちと、見せない相手 */
+export const HOME_AREA_NOTE =
+  "近くの施設を先に出すためだけに使います。施設やほかの会員には見せません。マイページで、いつでも消せます。";
+
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";

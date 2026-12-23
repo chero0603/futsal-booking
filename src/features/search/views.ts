@@ -1,6 +1,7 @@
 // お客さんが施設をさがす画面（HTML）
 import { html } from "hono/html";
-import { type Html, locateButton } from "../../http/views/layout.ts";
+import { alert, type Html, locateButton } from "../../http/views/layout.ts";
+import { HOME_AREA_NOTE } from "../../http/views/pages.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 
 /** 文字の欄に入れられる長さ */
@@ -92,6 +93,17 @@ ${locateButton({
 const prefectureList = (areas: AreaLink[]) =>
   html`<section id="prefectures"><h2>都道府県からさがす</h2>${areaList("都道府県", areas)}</section>`;
 
+/** 市区町村を、お住まいの地域にするボタン。registered は、もう登録しているか。会員でなければ undefined */
+type HomeButton = { action: string; code: string; name: string; registered: boolean } | undefined;
+function homeAreaForm(home: HomeButton) {
+  if (!home) return "";
+  if (home.registered) return html`<p class="hint">お住まいの地域に登録しています。</p>`;
+  return html`<form method="post" action="${home.action}" class="stack">
+<button type="submit" class="btn btn-line" name="area" value="${home.code}">${home.name}を、お住まいの地域にする</button>
+<p class="hint">${HOME_AREA_NOTE}</p>
+</form>`;
+}
+
 /** 前に予約した施設。文字の欄のすぐ下に出す */
 const visitedList = (visited: PickOption[]) =>
   visited.length
@@ -101,12 +113,23 @@ const visitedList = (visited: PickOption[]) =>
 
 export const homeBody = (v: {
   when: WhenView;
+  /** お住まいの地域を登録した直後の知らせ */
+  notice: string | null;
   /** 前に予約した施設（会員だけ） */
   visited: PickOption[];
-  /** はじめに出す地域。reason は、何から決めたか。分からなければ undefined */
-  first: { title: string; reason: string; cards: Card[]; more: { href: string; label: string } } | undefined;
+  /** はじめに出す地域。reason は、何から決めたか、seen は、近道として出す、前に見た地域。分からなければ undefined */
+  first:
+    | {
+        title: string;
+        reason: string;
+        cards: Card[];
+        more: { href: string; label: string };
+        seen: { href: string; name: string } | undefined;
+      }
+    | undefined;
   prefectures: AreaLink[];
 }): Html => html`<h1>施設をさがす</h1>
+${alert(v.notice, "info")}
 ${searchForm(v.when, "")}
 ${visitedList(v.visited)}
 ${locateForm(v.when)}
@@ -114,9 +137,10 @@ ${whenPicker(v.when)}
 ${
   v.first
     ? html`<section><h2>${v.first.title}</h2>
-<p class="hint">${v.first.reason}<a href="#prefectures">地域を変える</a></p>
+<p class="hint">${v.first.reason}<a class="keep" href="#prefectures">地域を変える</a></p>
 ${v.first.cards.length ? cardList(v.first.cards) : html`<p>まだ施設がありません。</p>`}
-<a class="btn btn-line" href="${v.first.more.href}">${v.first.more.label}</a></section>`
+<a class="btn btn-line" href="${v.first.more.href}">${v.first.more.label}</a>
+${v.first.seen ? html`<p>前に見た地域: <a href="${v.first.seen.href}">${v.first.seen.name}</a></p>` : ""}</section>`
     : ""
 }
 ${prefectureList(v.prefectures)}
@@ -137,13 +161,15 @@ export const cityBody = (v: {
   near: Card[];
   /** here も near も無いときの、いちばん近い施設 */
   nearest: Card | undefined;
+  home: HomeButton;
 }): Html => html`
 ${crumb(v.when, [v.prefecture], v.name)}
 <h1>${v.name}の施設 ${v.here.length}件</h1>
 ${v.here.length || v.near.length || v.nearest ? whenPicker(v.when) : ""}
 ${v.here.length ? cardList(v.here) : ""}
 ${v.near.length ? html`<h2>近くの市区町村の施設</h2>${cardList(v.near)}` : ""}
-${v.nearest ? html`<h2>いちばん近い施設</h2>${cardList([v.nearest])}` : ""}`;
+${v.nearest ? html`<h2>いちばん近い施設</h2>${cardList([v.nearest])}` : ""}
+${homeAreaForm(v.home)}`;
 
 export const nearBody = (v: {
   when: WhenView;
@@ -153,6 +179,7 @@ export const nearBody = (v: {
   near: Card[];
   /** near が無いときの、いちばん近い施設 */
   nearest: Card | undefined;
+  home: HomeButton;
 }): Html => html`
 ${crumb(v.when, [], "現在地")}
 <h1>現在地の近く${v.city ? html`<span class="keep">（${v.city}のあたり）</span>` : ""}</h1>
@@ -163,7 +190,8 @@ ${
   v.near.length || v.nearest
     ? html`<p class="hint">距離は、まっすぐな長さです。位置を登録していない施設は、市区町村の中心までの距離です。</p>`
     : html`<p>まだ施設がありません。</p>`
-}`;
+}
+${homeAreaForm(v.home)}`;
 
 export const foundBody = (v: {
   when: WhenView;

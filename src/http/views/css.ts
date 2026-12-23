@@ -49,7 +49,8 @@ body:has(.menu){padding-bottom:var(--bar)}
 .tabs a[aria-current]{border:2px solid var(--ink);font-weight:700}
 .picks{display:flex;flex-wrap:wrap;gap:var(--s2);margin:0;padding:0;list-style:none}
 .picks li>*{display:grid;place-content:center;justify-items:center;min-width:72px;min-height:var(--tap);padding:var(--s1) var(--s3);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);font-size:var(--t2);line-height:1.3;text-decoration:none}
-.picks a[aria-current]{border-color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink);font-weight:700}
+.picks button{font-family:inherit;color:inherit;cursor:pointer}
+.picks [aria-current]{border-color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink);font-weight:700}
 .picks span{border-style:dashed;background:var(--ground);color:var(--sub)}
 .picks small{font-size:var(--t1)}
 .tabs+nav>.picks{margin-top:var(--s4)}

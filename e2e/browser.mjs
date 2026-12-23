@@ -54,6 +54,13 @@ export async function registerAdminPasskey(page) {
   await page.waitForURL(`${B}/admin`);
 }
 
+/** 会員登録を終えた直後の、お住まいの地域の画面を「あとで決める」で抜けて、マイページへ進む */
+export async function skipArea(page) {
+  await page.waitForURL(`${B}/mypage/area?done=registered`);
+  await page.click("text=あとで決める");
+  await page.waitForURL(`${B}/mypage?done=registered`);
+}
+
 export const staffMail = (email, mark) => waitMail((m) => m.to === email && /施設】認証コード/.test(m.subject), mark);
 
 /** 施設の画面に、メールのコードでログインする（ブラウザを使わない。client は helpers.mjs の Client） */

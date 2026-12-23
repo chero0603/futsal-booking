@@ -53,12 +53,14 @@ test("マイページ: 登録の済んだ会員の情報・ログイン方法・
     "お名前（カナ）",
     "電話番号",
     "メールアドレス",
+    "お住まいの地域（任意）",
     "登録日",
   ]);
   assert.deepEqual(details(res.text), {
     お名前: "山田 太郎",
     "お名前（カナ）": "ヤマダ タロウ",
     メールアドレス: "taro@example.jp",
+    "お住まいの地域（任意）": "未登録",
     電話番号: "09011112222",
     登録日: "2026年12月11日",
   });
@@ -69,6 +71,7 @@ test("マイページ: 登録の済んだ会員の情報・ログイン方法・
     "/mypage?cancel=1#public-profile キャンセル",
     "/mypage?edit=customer#customer 編集",
     "/email/change 変更",
+    "/mypage/area 登録",
     "/link/line 登録する",
     "/link/google 登録する",
     "/passkeys/add 顔・指紋でログインできるようにする",
@@ -92,6 +95,7 @@ test("マイページ: お名前・カナ・電話番号の無い会員には「
     "お名前（カナ）": "未登録",
     電話番号: "未登録",
     メールアドレス: "taro@example.jp",
+    "お住まいの地域（任意）": "未登録",
     登録日: "2026年12月11日",
   });
   assert.ok(screen(res).links.includes("/mypage?edit=customer#customer 編集"));
@@ -529,6 +533,7 @@ test("お客様情報をまとめて変更し、メールアドレスと登録�
     "お名前（カナ）": "サトウ ハル",
     電話番号: "08012345678",
     メールアドレス: "taro@example.jp",
+    "お住まいの地域（任意）": "未登録",
     登録日: "2026年12月11日",
   });
   const stale = await tab.post(path, { ...input, phone: "09011112222", givenName: "夏" });

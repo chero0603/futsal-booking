@@ -22,6 +22,8 @@ const CITIES = PREFECTURES.flatMap((prefecture) => prefecture.cities);
 const cityByCode = new Map(CITIES.map((city) => [city.code, city]));
 export const cityOf = (code: string) => cityByCode.get(code);
 export const prefectureOf = (code: string | undefined) => PREFECTURES.find((prefecture) => prefecture.code === code);
+/** 市区町村（5 桁）か都道府県（2 桁）の番号の地域。無い番号なら undefined */
+export const areaOf = (code: string) => cityOf(code) ?? prefectureOf(code);
 
 // ---------- 接続元からの推定 ----------
 

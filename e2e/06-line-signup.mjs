@@ -90,7 +90,7 @@ await step(
     assertFieldError(short.text, "otp", "確認コードは6桁の数字で入力してください。");
     assert.match(short.text, /<input id="otp"[^>]*value="123"/, "整形して残す");
     const done = await L.post("/signup/verify", { otp: mail });
-    assert.equal(done.location, "/mypage?done=registered");
+    assert.equal(done.location, "/mypage/area?done=registered");
     const notice = await waitMail((m) => m.to === LINE_EMAIL && /会員登録が完了しました/.test(m.subject), mark);
     assert.match(notice.body, /日時：/);
     assert.doesNotMatch(notice.body, /https?:\/\/|mailto:/);

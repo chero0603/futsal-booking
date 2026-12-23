@@ -1,4 +1,5 @@
-// マイページ
+// マイページ。お住まいの地域は area.ts
+import { areaOf } from "../../domain/area.ts";
 import { sha256 } from "../../domain/hash.ts";
 import { normalizeField } from "../../domain/fields.ts";
 import { field, nameForm, kanaForm, phoneForm, readForm, phoneTakenError } from "../../http/forms.ts";
@@ -27,9 +28,11 @@ import type { AppEnv } from "../../http/context.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { getSession, requireFresh, toLogin } from "../../http/session.ts";
+import { homeArea } from "./area.ts";
 import { type MethodRow, mypageBody } from "./views.ts";
 
 export const mypage = new Hono<AppEnv>();
+mypage.route("/", homeArea);
 
 // クエリのコードで引くので、Object.prototype の名前（constructor など）が当たらないよう Map にする
 const NOTICES = new Map(
@@ -186,6 +189,7 @@ async function showPage(
       kana: fullName(familyNameKana, givenNameKana),
       email: user.email,
       phone,
+      homeArea: areaOf(user.homeArea ?? "")?.label ?? "",
       createdAt: formatJst(new Date(user.createdAt)).replace(/\s*\d{1,2}:\d{2}$/, ""),
       methods,
       passkeys: passkeys.map((p) => ({

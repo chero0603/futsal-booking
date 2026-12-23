@@ -7,7 +7,7 @@ import type { OrganizationOptions } from "better-auth/plugins/organization";
 export const appTables = {
   id: "app-tables",
   schema: {
-    // 会員のユーザーネーム・アイコン・氏名・読み（カナ）・電話番号（本人の入力）。input: false なので /api/auth/update-user からは変えられず、
+    // 会員のユーザーネーム・アイコン・氏名・読み（カナ）・電話番号・お住まいの地域（本人の入力）。input: false なので /api/auth/update-user からは変えられず、
     // 画面（/signup・/mypage）からだけ登録・変更する
     user: {
       fields: {
@@ -26,6 +26,8 @@ export const appTables = {
         givenNameKana: { type: "string", required: false, input: false },
         // ハイフンなしの 11 桁。確認コードでは確かめない連絡先で、1 つの会員だけが使える
         phoneNumber: { type: "string", required: false, input: false, unique: true },
+        // お住まいの地域（任意）。市区町村（5 桁）か都道府県（2 桁）の番号（src/domain/area.ts の areaOf）。見られるのは本人だけ
+        homeArea: { type: "string", required: false, input: false },
       },
     },
     // ログインに使った端末（ブラウザ）の記録。新しい端末からのログイン通知に使う

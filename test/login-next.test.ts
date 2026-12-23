@@ -104,10 +104,10 @@ test("会員でない人は、メールのコードを確かめると、会員�
   assert.deepEqual([rows(app, "user"), rows(app, "session")], [[], []]);
   assert.deepEqual(rows(app, "verification", "value"), [['{"email":"mail@example.jp"}']]);
   // 後から会員登録をしても、途中で始めた予約には戻らない
-  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage?done=registered");
+  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
 });
 
-test("LINE・Google から会員登録を始めても、済めば選んだ枠へ戻る", async (t) => {
+test("LINE・Google から会員登録を始めても、済めば、お住まいの地域の画面を 1 回はさんで、選んだ枠へ戻る", async (t) => {
   const app = startApp(t);
   for (const provider of ["line", "google"] as const) {
     const tab = app.browser();
@@ -115,7 +115,12 @@ test("LINE・Google から会員登録を始めても、済めば選んだ枠へ
     const started = await tab.post(`/login/${provider}?${NEXT}`);
     const { location } = await comeBack(tab, provider, started.location);
     assert.equal((await tab.get(location ?? "")).location, "/signup", provider);
-    assert.equal((await register(app, tab, `${provider}@example.jp`)).location, BOOK, provider);
+    const area = (await register(app, tab, `${provider}@example.jp`)).location ?? "";
+    assert.equal(area, `/mypage/area?done=registered&${NEXT}`, provider);
+    assert.ok(
+      (await tab.get(area)).text.includes(`href="${BOOK.replaceAll("&", "&amp;")}">あとで決める</a>`),
+      provider,
+    );
   }
   assert.equal(rows(app, "user").length, 2);
 });
@@ -174,7 +179,7 @@ test("予約の途中でなければ、登録の途中の情報に戻り先を�
   // 予約の途中で始めた登録の Cookie が残っていても、別の登録を始めれば、そちらに従う
   await tab.post("/login/email", { email: "new@example.jp" });
   await tab.post("/login/email/verify", { otp: lastCode(app) });
-  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage?done=registered");
+  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
 });
 
 test("予約の画面と予約の一覧のほかは、戻り先として受け付けない", async (t) => {

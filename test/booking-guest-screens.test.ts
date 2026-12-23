@@ -176,7 +176,7 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
   assert.deepEqual(screen(await tab.get(path)).actions, ["/signup 会員になる"]);
   const wrong = await tab.post("/signup", { username: "" });
   assert.deepEqual([wrong.status, screen(wrong).title], [400, "会員情報の登録"], "誤りは、会員登録の画面で直す");
-  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage?done=registered");
+  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
   assert.deepEqual(rows(app, "user", "email", "emailVerified", "username"), [[GUEST, 1, "はなこ"]]);
 
   const done = await tab.get(path);

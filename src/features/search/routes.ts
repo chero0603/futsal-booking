@@ -3,15 +3,14 @@ import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import {
+  areaOf,
   around,
   type City,
   cityNear,
-  cityOf,
   estimatedPrefecture,
   inArea,
   PREFECTURES,
   type Prefecture,
-  prefectureOf,
   searchAreas,
   searchFacilities,
 } from "../../domain/area.ts";
@@ -21,6 +20,7 @@ import { cookieOptions } from "../../http/cookies.ts";
 import { visitorOf } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
+import { getSession } from "../../http/session.ts";
 import { cardsFor, type Facility, type When, whenOf } from "./open-times.ts";
 import { cityBody, foundBody, homeBody, MAX_TEXT, nearBody, prefectureBody } from "./views.ts";
 
@@ -41,11 +41,22 @@ const counted = (when: When, areas: { code: string; name: string }[], facilities
 
 // ---------- はじめの画面 ----------
 
-/** はじめに出す地域と、何から決めたか。前に見た地域が無ければ、接続元から推定する（推定したものは、どこにも残さない） */
-function firstArea(c: C) {
-  const seen = getCookie(c, SEEN) ?? "";
-  const area = cityOf(seen) ?? prefectureOf(seen);
-  if (area) return { area, reason: "前に見た地域です。" };
+/** ログイン中の会員の、お住まいの地域。登録していないか、会員でなければ undefined */
+const homeOf = async (c: C) => areaOf((await getSession(c))?.user.homeArea ?? "");
+
+/**
+ * はじめに出す地域と、何から決めたか。お住まいの地域、前に見た地域、接続元からの推定の順に決める（推定したものは、どこにも残さない）。
+ * other は、お住まいの地域を出すときの、それと違う、前に見た地域
+ */
+function firstArea(c: C, home: Prefecture | City | undefined) {
+  const seen = areaOf(getCookie(c, SEEN) ?? "");
+  if (home)
+    return {
+      area: home,
+      reason: "お住まいの地域から出しています。",
+      other: seen?.code === home.code ? undefined : seen,
+    };
+  if (seen) return { area: seen, reason: "前に見た地域です。" };
   const estimated = estimatedPrefecture(c.req.raw.cf);
   return estimated && { area: estimated, reason: "いまの接続元から推定した都道府県です。" };
 }
@@ -83,21 +94,36 @@ async function visitedOf(c: C, when: When) {
 search.get("/", async (c) => {
   const when = whenOf(c);
   const facilities = await c.var.store.facilities.listPublic();
-  const first = firstArea(c);
+  const home = await homeOf(c);
+  const first = firstArea(c, home);
+  const saved = home && c.req.query("done") === "home-area";
   const body = homeBody({
     when: when.view,
+    notice: saved ? `お住まいの地域を「${home.label}」にしました。` : null,
     visited: await visitedOf(c, when),
-    first: first && { ...(await preview(c, when, first.area, facilities)), reason: first.reason },
+    first: first && {
+      ...(await preview(c, when, first.area, facilities)),
+      reason: first.reason,
+      seen: first.other && { href: when.link(areaPath(first.other)), name: first.other.label },
+    },
     prefectures: counted(when, PREFECTURES, facilities),
   });
   return render(c, "施設をさがす", body, { wide: true, location: true });
 });
 
+/** 市区町村を、お住まいの地域にするボタン（送り先は src/features/mypage/area.ts）。ログイン中の会員にだけ出す */
+async function homeButton(c: C, when: When, city: City | undefined) {
+  const s = await getSession(c);
+  if (!s || !city) return undefined;
+  const { code, name } = city;
+  return { action: when.link("/mypage/area"), code, name, registered: s.user.homeArea === code };
+}
+
 // ---------- 地域の画面 ----------
 
 search.get("/area/:code", async (c) => {
   const code = c.req.param("code");
-  const area = cityOf(code) ?? prefectureOf(code);
+  const area = areaOf(code);
   if (!area) return c.notFound();
   setCookie(c, SEEN, code, cookieOptions(c.env.config, YEAR));
   const when = whenOf(c);
@@ -124,6 +150,7 @@ search.get("/area/:code", async (c) => {
     here: here.map((facility) => card({ facility })),
     near: near.map(({ facility }) => card({ facility })),
     nearest: nearest && card(nearest),
+    home: await homeButton(c, when, area),
   });
   return render(c, title, body, { wide: true });
 });
@@ -154,11 +181,13 @@ search.get("/near", async (c) => {
     when,
     shown.map((v) => v.facility),
   );
+  const city = cityNear(here);
   const body = nearBody({
     when: when.view,
-    city: cityNear(here)?.name,
+    city: city?.name,
     near: near.map(card),
     nearest: nearest && card(nearest),
+    home: await homeButton(c, when, city),
   });
   return render(c, "現在地の近く", body, { wide: true });
 });

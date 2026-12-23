@@ -11,7 +11,7 @@ import { addAccount, addMember, lastCode, MINUTE, rows, screen, signIn, type Tab
 const NEW = "new@example.jp";
 const FORM = { username: " はなこ　" };
 const SHOWN = { username: "はなこ" };
-const DONE = "/mypage?done=registered";
+const DONE = "/mypage/area?done=registered";
 const LINE: SignUpData = { account: { providerId: "line", accountId: "U-1" } };
 const GOOGLE: SignUpData = { account: { providerId: "google", accountId: "G-1" }, draftEmail: "hana@gmail.com" };
 const TITLE = "会員情報の登録";
@@ -493,7 +493,10 @@ test("公開画像の関連付けでD1が失敗したときは一時画像も公
   const { app, tab } = await signingUp(t, { email: NEW });
   t.mock.method(console, "error", () => {});
   app.db.exec(`CREATE TRIGGER failIcon BEFORE UPDATE OF iconKey ON user BEGIN SELECT RAISE(ABORT,'D1'); END`);
-  assert.equal((await tab.upload("/signup", { ...FORM, icon: photo })).location, "/mypage?done=registered-icon-failed");
+  assert.equal(
+    (await tab.upload("/signup", { ...FORM, icon: photo })).location,
+    "/mypage/area?done=registered-icon-failed",
+  );
   assert.equal(app.icons.size, 0);
 });
 for (const [username, expected] of [

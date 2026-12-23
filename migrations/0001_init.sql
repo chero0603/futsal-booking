@@ -2,7 +2,7 @@
 
 -- ---------- 会員（src/infra/auth.ts） ----------
 
--- 会員。確かめたメールアドレスとユーザーネームで作り、氏名・カナ・電話番号はマイページで足す（docs/rules.md「会員登録の流れ」）
+-- 会員。確かめたメールアドレスとユーザーネームで作り、氏名・カナ・電話番号・お住まいの地域はマイページで足す（docs/rules.md「会員登録の流れ」）
 create table "user" (
   "id" text not null primary key,
   "name" text not null,
@@ -18,6 +18,7 @@ create table "user" (
   "givenNameKana" text,
   "username" text not null,
   "iconKey" text,
+  "homeArea" text,
   "role" text,
   "banned" integer default 0,
   "banReason" text,

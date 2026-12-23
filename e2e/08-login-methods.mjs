@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { setTimeout as sleep } from "node:timers/promises";
 import { A, NEW_EMAIL, OTHER, PHONE_A2, codeOf, mails, step, waitMail } from "./helpers.mjs";
-import { STILL } from "./browser.mjs";
+import { skipArea, STILL } from "./browser.mjs";
 import { B, ageSessions, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 
 await step("ログイン方法の解除（最後のログイン方法は外せない）", async () => {
@@ -98,7 +98,7 @@ await step(
       await page.fill("#username", "うみ");
       assert.equal(await errorOf("username").isHidden(), true, "直したらすぐ消す");
       await page.click("button[type=submit]");
-      await page.waitForURL(`${B}/mypage?done=registered`);
+      await skipArea(page);
 
       // 任意の欄（マイページの「お客様情報」）。ひらがなは、欄を離れるとカタカナに直る
       await page.goto(`${B}/mypage?edit=customer`);
@@ -155,7 +155,7 @@ await step(
       assert.equal(await plain.locator("#username-error").textContent(), "ユーザーネームを入力してください。");
       await plain.fill("#username", "　そら ");
       await plain.click("button[type=submit]");
-      await plain.waitForURL(`${B}/mypage?done=registered`);
+      await skipArea(plain);
       assert.equal(await plain.locator("#public-profile summary strong").textContent(), "そら");
       await plain.goto(`${B}/mypage?edit=customer`);
       await plain.fill("#familyNameKana", "やまだ");
@@ -206,7 +206,7 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
     await page.waitForURL(`${B}/signup`);
     await page.fill("#username", "はなこ");
     await page.click("text=登録する");
-    await page.waitForURL(`${B}/mypage?done=registered`);
+    await skipArea(page);
 
     // 完了の案内にも同じ文があるので、ボタン（リンク）を選ぶ
     await page.click("a[href='/passkeys/add']");
