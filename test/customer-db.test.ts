@@ -162,6 +162,7 @@ test("自分の予約は、会員の行か、まだだれとも結んでいな�
         phone: "",
         slug: null,
         eventId: null,
+        people: null,
         what: "A",
         price: 16000,
         fees: [],

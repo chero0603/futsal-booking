@@ -50,6 +50,10 @@ create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の�
 -- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
+  delete from "eventWait" where "customerId" in (
+      select "id" from "customer"
+      where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1)
+    );
   update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = '', "memberUntil" = null
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;
@@ -72,6 +76,13 @@ begin
   -- イベントの申し込み（0006_event.sql）も、同じように移す
   update "eventEntry" set "customerId" = (
       select "id" from "customer" where "userId" = new."id" and "tenantId" = "eventEntry"."tenantId"
+    ) where "customerId" in (
+      select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
+      where other."email" = new."email" and other."userId" is null
+    );
+  -- キャンセル待ちも移す。どちらの行でも同じイベントを待っていれば、残ったほうは、下でお客さんの行と一緒に消える
+  update or ignore "eventWait" set "customerId" = (
+      select "id" from "customer" where "userId" = new."id" and "tenantId" = "eventWait"."tenantId"
     ) where "customerId" in (
       select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
       where other."email" = new."email" and other."userId" is null

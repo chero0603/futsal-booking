@@ -1,8 +1,10 @@
-// 予約とイベントの申し込みのメールの文（docs/booking.md「予約」「イベントの申し込み」）。リンクは入れない
+// 予約とイベントの申し込みのメールの文（docs/booking.md「予約」「イベントの申し込み」「キャンセル待ち」）。リンクは入れない
 import type { AppConfig } from "../config.ts";
 import { type BookingContent, codeText } from "./booking.ts";
 import { type CancelFee, feeText, sortFees } from "./cancel-fee.ts";
 import { yen } from "./court-rate.ts";
+import { EVENT_TYPES, type EventType } from "./event.ts";
+import { leftOf } from "./event-status.ts";
 import { FOOTER, type Mail } from "./mail.ts";
 import { type Period, periodText } from "./schedule.ts";
 
@@ -91,18 +93,44 @@ export const canceledMail = (
   ),
 });
 
-/** 施設がイベントを中止したときの、申し込んでいる全員への知らせ。だれに送っても同じ文にする */
+// ---------- イベントの、申し込んでいるか待っている全員への知らせ。だれに送っても同じ文にする ----------
+
+/** 全員に送るメール。宛先は、送信待ちに入れるときに決まる（src/infra/db/mail-outbox.ts） */
+export type Notice = Pick<Mail, "subject" | "text">;
+type EventMail = Facility & { event: string };
+const eventLines = ({ event }: EventMail, period: Period) => `日時：${periodText(period)}\nイベント：${event}\n`;
+
+const ENDED = {
+  entered: "申し込みは、取り消しになりました。キャンセル料は、かかりません。",
+  waiting: "キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。",
+};
+/** 施設がイベントを中止したとき。to は、申し込んでいる人か、待っている人 */
 export const eventCanceledMail = (
   { appName }: AppConfig,
-  v: Facility & { event: string },
+  v: EventMail,
   period: Period,
-): Pick<Mail, "subject" | "text"> => ({
+  to: keyof typeof ENDED,
+): Notice => ({
   subject: `【${appName}】イベントが中止になりました`,
   text: body(
     appName,
-    `${v.facility}が、次のイベントを中止しました。\n\n` +
-      `日時：${periodText(period)}\nイベント：${v.event}\n\n` +
-      `申し込みは、取り消しになりました。キャンセル料は、かかりません。\n` +
+    `${v.facility}が、次のイベントを中止しました。\n\n${eventLines(v, period)}\n${ENDED[to]}\n` +
+      `ご不明な点は、${contact(v)}へご連絡ください。`,
+  ),
+});
+
+/** 空きが出たとき。event は、空いた後のもの */
+export const openedMail = (
+  { appName }: AppConfig,
+  v: EventMail,
+  event: Period & Parameters<typeof leftOf>[0] & { type: EventType },
+): Notice => ({
+  subject: `【${appName}】イベントに空きが出ました`,
+  text: body(
+    appName,
+    `${v.facility}の、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n` +
+      `${eventLines(v, event)}空いた人数：${leftOf(event)}${EVENT_TYPES[event.type].unit}\n\n` +
+      `申し込みは、先着順です。申し込むときと、待つのをやめるときは、${appName}を開いて、「予約の一覧」を選んでください。\n` +
       `ご不明な点は、${contact(v)}へご連絡ください。`,
   ),
 });

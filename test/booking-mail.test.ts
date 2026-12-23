@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BookingContent } from "../src/domain/booking.ts";
-import { bookedMail, canceledMail, changedMail, eventCanceledMail } from "../src/domain/booking-mail.ts";
+import { bookedMail, canceledMail, changedMail, eventCanceledMail, openedMail } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { appConfig, shaped } from "./helpers.ts";
@@ -90,21 +90,37 @@ test("イベントの申し込みの確認と取り消しのメール: コート
   );
 });
 
-test("イベントを中止したときのメール: 中止したイベントと、キャンセル料がかからないことを書く", () => {
-  const { startAt, endAt } = FRIDAY;
-  const mail = shaped(
-    MAIL.omit({ to: true }),
-    eventCanceledMail(config, { ...FACILITY, event: "エンジョイ個サル" }, { startAt, endAt }),
-  );
-  assert.equal(mail.subject, "【テスト会員】イベントが中止になりました");
-  assert.equal(
-    mail.text,
+/** 全員に同じ文で送るメール */
+const NOTICE = MAIL.omit({ to: true });
+const EVENT = { ...FACILITY, event: "エンジョイ個サル" };
+
+test("イベントを中止したときのメール: 中止したイベントと、申し込みかキャンセル待ちが、費用なしで終わったことを書く", () => {
+  const mail = (to: "entered" | "waiting") => shaped(NOTICE, eventCanceledMail(config, EVENT, FRIDAY, to));
+  const text = (ended: string) =>
     "みなとフットサルが、次のイベントを中止しました。\n\n" +
-      "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n" +
-      "申し込みは、取り消しになりました。キャンセル料は、かかりません。\n" +
-      "ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。" +
-      FOOTER,
-  );
+    `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n${ended}\n` +
+    `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`;
+  const subject = "【テスト会員】イベントが中止になりました";
+  assert.deepEqual(mail("entered"), {
+    subject,
+    text: text("申し込みは、取り消しになりました。キャンセル料は、かかりません。"),
+  });
+  assert.deepEqual(mail("waiting"), {
+    subject,
+    text: text("キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。"),
+  });
+});
+
+test("空きが出たときのメール: イベントと、空いた人数、先着順であることを書く。大会は、チームの数を書く", () => {
+  const mail = (over: Partial<Parameters<typeof openedMail>[2]>) =>
+    shaped(NOTICE, openedMail(config, EVENT, { ...FRIDAY, type: "pickup", capacity: 15, entered: 13, ...over }));
+  const text = (left: string) =>
+    "みなとフットサルの、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n" +
+    `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n空いた人数：${left}\n\n` +
+    "申し込みは、先着順です。申し込むときと、待つのをやめるときは、テスト会員を開いて、「予約の一覧」を選んでください。\n" +
+    `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`;
+  assert.deepEqual(mail({}), { subject: "【テスト会員】イベントに空きが出ました", text: text("2人") });
+  assert.equal(mail({ type: "tournament", capacity: 8, entered: 7 }).text, text("1チーム"));
 });
 
 test("毎週の予約の確認は、1 通にまとめて、1 回ごとの日時・料金・受付番号を書く", () => {
@@ -183,7 +199,9 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     changed({ kind: LINKED }),
     changed({ teamName: LINKED }),
     canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
-    eventCanceledMail(config, event, FRIDAY),
+    eventCanceledMail(config, event, FRIDAY, "entered"),
+    eventCanceledMail(config, event, FRIDAY, "waiting"),
+    openedMail(config, event, { ...FRIDAY, type: "pickup", capacity: 15, entered: 13 }),
   ];
   for (const mail of mails) {
     const text = textOf(mail);

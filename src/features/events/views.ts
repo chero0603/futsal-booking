@@ -30,6 +30,8 @@ type Row = {
   /** 申し込みの数と、最少の開催人数 */
   count: string;
   status: string;
+  /** 待っている組の数。無ければ空 */
+  waiting: string;
   /** お客さんの表と一覧に出さないか */
   hidden: boolean;
 };
@@ -38,7 +40,7 @@ const row = (v: Row) => html`<li>
 <div class="full"><a href="${v.href}">${v.name}</a>${v.hidden ? html` <span class="tag">表に出さない</span>` : ""}</div>
 <span class="full">${v.place}</span>
 <span>${v.count}</span>
-<span class="keep">${v.status}</span>
+<span><span class="keep">${v.status}</span>${v.waiting ? html`　<span class="keep">待ち ${v.waiting}</span>` : ""}</span>
 </li>`;
 
 /** ledger は、終わったイベントをさがす台帳 */
@@ -181,6 +183,8 @@ export const eventBody = (
     publicUrl: string | null;
     path: string | null;
     roster: Entry[];
+    waiters: { name: string; phone: string; people: string }[];
+    waitNote: string;
     back: string;
   },
 ): Html => html`
@@ -197,6 +201,16 @@ ${
 }
 <div class="broad" id="roster"><h2>名簿</h2>
 ${v.roster.length ? html`<ol class="entries visits roster">${v.roster.map(entryRow)}</ol>` : html`<p>申し込みは、まだありません。</p>`}</div>
+${
+  v.waiters.length
+    ? html`<section><h2>キャンセル待ち</h2>
+<p class="hint">${v.waitNote}</p>
+<ol class="rows">${v.waiters.map(
+        ({ name, phone, people }) =>
+          html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`,
+      )}</ol></section>`
+    : ""
+}
 <p><a href="${v.back}">イベントの一覧に戻る</a></p>`;
 
 /** 申し込みを取り消す前に、キャンセル料を選ぶ */

@@ -34,9 +34,9 @@ const ownRow = z
     slug: z.string().nullable(),
   })
   // イベントなら、人数も付ける（例: エンジョイ個サル（2人））
-  .transform(({ type, people, what, ...row }) => ({
+  .transform(({ type, what, ...row }) => ({
     ...row,
-    what: type ? `${what}（${people}${EVENT_TYPES[type].unit}）` : what,
+    what: type ? `${what}（${row.people}${EVENT_TYPES[type].unit}）` : what,
   }));
 /** 予約の ID と、確かめる画面で入れた内容 */
 const twinRow = z.object({
@@ -159,14 +159,20 @@ export const ownBookingStore = (db: D1Database) => ({
   },
 
   /**
-   * いちばん新しい予約か申し込みの、名前と電話番号（どの施設のものでもよい）。本人がネットで入れたものだけを返し、無ければ null。スタッフが
-   * 入れただけのものは、アドレスの打ち間違いで、別の人のものかもしれない
+   * いちばん新しい予約かキャンセル待ちの、名前と電話番号（どの施設のものでもよい）。本人がネットで入れたものだけを返し、無ければ
+   * null。スタッフが入れただけのものは、アドレスの打ち間違いで、別の人のものかもしれない
    */
   contact: ({ userId, email }: Booker) =>
     one(
       db
         .prepare(
-          `SELECT b."name", b."contact" AS "phone" ${FROM} WHERE b."bySelf" ORDER BY b."createdAt" DESC, b."id" LIMIT 1`,
+          `SELECT "name", "phone" FROM (
+             SELECT b."name", b."contact" AS "phone", b."createdAt", b."id" ${FROM} WHERE b."bySelf"
+             UNION ALL
+             SELECT p."name", p."phone", w."createdAt", w."eventId" FROM "customer" p
+               JOIN "eventWait" w ON w."tenantId" = p."tenantId" AND w."customerId" = p."id"
+               WHERE p."id" IN ${OWN_ROWS} AND p."bySelf"
+           ) ORDER BY "createdAt" DESC, "id" LIMIT 1`,
         )
         .bind(userId, email),
       z.object({ name: z.string(), phone: z.string() }),

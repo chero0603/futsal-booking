@@ -3,6 +3,7 @@
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES, newCode } from "../../domain/booking.ts";
+import type { Notice } from "../../domain/booking-mail.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { EVENT_TYPE_IDS } from "../../domain/event.ts";
 import { type Counts, peopleOf } from "../../domain/event-price.ts";
@@ -13,8 +14,8 @@ import { ACTIVE, type Before, HAS_ROOM, updateUnchanged, visitRow, withNewCode }
 import type { Log } from "./court-uses.ts";
 import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { ENTERED } from "./events.ts";
-import { enqueueIfChanged } from "./mail-outbox.ts";
-import { all, changes, date, fees, json, one, prices } from "./rows.ts";
+import { enqueueIfChanged, enqueueToWaitingIfChanged } from "./mail-outbox.ts";
+import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
 
 type NewEntry = {
   eventId: string;
@@ -27,7 +28,7 @@ type NewEntry = {
 const entryRow = z.object({
   id: z.string(),
   eventId: z.string(),
-  counts: json.pipe(z.record(z.string(), z.number())),
+  counts,
   people: z.number(),
   price: z.number(),
   fees,
@@ -50,13 +51,15 @@ const SELECT = `SELECT n.*, p."name", p."phone", p."email", e."name" AS "event",
   JOIN "customer" p ON p."tenantId" = n."tenantId" AND p."id" = n."customerId"
   JOIN "event" e ON e."tenantId" = n."tenantId" AND e."id" = n."eventId"`;
 
+/** お客さん p が、イベント e に申し込んでいないか（取り消した申し込みは数えない） */
+export const NOT_ENTERED = `NOT EXISTS (
+  SELECT 1 FROM "eventEntry" n
+  WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id" AND n."customerId" = p."id" AND n."status" <> 'canceled'
+)`;
 /** 申し込めるか（saveCustomer の when）。中止した・残りが足りない・もう申し込んでいる・先の予約が上限に達している、のどれでもないこと */
 const CAN_ENTER = `EXISTS (
     SELECT 1 FROM "event" e WHERE e."tenantId" = p."tenantId" AND e."id" = ?8 AND e."canceledAt" IS NULL
-      AND ${ENTERED} + ?9 <= e."capacity" AND NOT EXISTS (
-        SELECT 1 FROM "eventEntry" n
-        WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id" AND n."customerId" = p."id" AND n."status" <> 'canceled'
-      )
+      AND ${ENTERED} + ?9 <= e."capacity" AND ${NOT_ENTERED}
   ) AND ${HAS_ROOM}`;
 
 /** 申し込みの行を入れる文。お客さんの行を書く文（saveCustomer）の後に置き、それが書き込んだときだけ入れる */
@@ -133,13 +136,17 @@ export const entryStore = (db: D1Database) => ({
   visit: (tenantId: string, before: Before, after: Visited, actor: Actor, now = new Date()) =>
     visitRow(db, "eventEntry", tenantId, before, after, actor, now),
 
-  /** 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false */
+  /**
+   * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
+   * 知らせる文（もう申し込めないイベントなら null）
+   */
   cancel: async (
     tenantId: string,
-    before: Before,
+    before: Before & { eventId: string },
     fee: number,
     { actor, detail }: Log,
     mail: Mail | null,
+    opened: Notice | null,
     now = new Date(),
   ) =>
     changes(
@@ -147,6 +154,7 @@ export const entryStore = (db: D1Database) => ({
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+        ...(opened ? [enqueueToWaitingIfChanged(db, tenantId, before.eventId, opened, now)] : []),
       ]),
     ),
 });

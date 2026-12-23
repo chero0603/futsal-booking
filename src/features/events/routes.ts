@@ -3,11 +3,11 @@ import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
 import { contentChange, countError, EVENT_TYPES } from "../../domain/event.ts";
-import { canChange, countText, statusText } from "../../domain/event-status.ts";
+import { canChange, countText, isAccepting, statusText } from "../../domain/event-status.ts";
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Event, factsOf, lastTime, placeOf } from "../../http/events.ts";
+import { type Event, factsOf, lastTime, openedNotice, placeOf, waitingText } from "../../http/events.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm } from "../../http/forms.ts";
 import { eventLink, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
@@ -16,7 +16,7 @@ import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
 import { contentForm, DEADLINES, errorList } from "./forms.ts";
 import { newEvent } from "./new.ts";
-import { roster, rosterOf } from "./roster.ts";
+import { roster, rosterOf, waitersOf } from "./roster.ts";
 import { editBody, eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
@@ -42,6 +42,7 @@ function rowOf(o: OpenedFacility, event: Event, now: Date) {
     place: placeOf(event),
     count: `${countText(event)}${minimum === null ? "" : `（最少 ${minimum}）`}`,
     status: statusText(event, now),
+    waiting: waitingText(event, now),
     hidden: !showName,
   };
 }
@@ -81,13 +82,17 @@ events.get(
       name,
       status: statusText(event, now),
       notice: noticeOf(c),
-      facts: [...factsOf(event), { label: "スケジュール表とイベントの一覧", value: shown }],
+      facts: [...factsOf(event, now), { label: "スケジュール表とイベントの一覧", value: shown }],
       unit: `1 ${EVENT_TYPES[type].unit}`,
       prices: priceLines(prices, shownKinds(o)),
       about,
       publicUrl: publishedAt ? `${c.env.config.baseUrl}/f/${slug}/events/${id}` : null,
       path: canChange(event, now) ? eventLink(o, id) : null,
       roster: await rosterOf(c, o, event, now),
+      waiters: await waitersOf(c, o, event),
+      waitNote: isAccepting(event, now)
+        ? "空きが出ると、全員にメールが届きます。先に申し込んだ人から入ります。"
+        : "申し込みの締め切りを過ぎたので、キャンセル待ちは終わりました。",
       back: `/staff/t/${o.tenant.id}/events`,
     });
     return render(c, name, body, { frame: tenantFrame(c, o) });
@@ -136,13 +141,21 @@ events.post(
     const errors = v.ok ? errorList(countError(type, v.data, entered)) : v.errors;
     if (!v.ok || errors.length) return editPage(c, o, event, { values: v.sent, errors });
     const detail = contentChange(event, v.data);
+    const now = new Date();
+    const place = { name: o.tenant.name, phone: o.facility.phone };
+    const opened = v.data.capacity > event.capacity ? openedNotice(c, place, { ...event, ...v.data }, now) : null;
     const saved =
       !detail ||
       (v.sent["version"] === String(version) &&
-        (await c.var.store.events.change(o.tenant.id, { id, version }, v.data, {
-          actor: actorOf(c, "staff", o.userId),
-          detail,
-        })));
+        (await c.var.store.events.change(
+          o.tenant.id,
+          { id, version },
+          v.data,
+          { actor: actorOf(c, "staff", o.userId), detail },
+          opened,
+          now,
+        )));
+    c.var.sendQueuedMails();
     if (saved) return c.redirect(`${eventLink(o, id)}?done=saved`);
     const latest = await c.var.store.events.find(o.tenant.id, id);
     return latest ? editPage(c, o, latest, { notice: STALE }) : c.notFound();
@@ -158,7 +171,7 @@ events.get(
       lines: [
         periodText(event),
         placeOf(event),
-        "中止すると、申し込んだ全員にメールが届き、キャンセル料は 0円になります。",
+        `中止すると、申し込んだ全員${waitingText(event, new Date()) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,
         "コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
       ],
       action: `${path}/cancel`,
@@ -175,7 +188,10 @@ events.post(
   onOpenEvent(async (c, o, event) => {
     const log = { actor: actorOf(c, "staff", o.userId), detail: placeText(event.courts.join("・"), event) };
     const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
-    await c.var.store.events.cancel(o.tenant.id, event.id, log, eventCanceledMail(c.env.config, place, event));
+    const noticeTo = (to: "entered" | "waiting") => eventCanceledMail(c.env.config, place, event, to);
+    const now = new Date();
+    const notices = { entered: noticeTo("entered"), waiting: isAccepting(event, now) ? noticeTo("waiting") : null };
+    await c.var.store.events.cancel(o.tenant.id, event.id, log, notices, now);
     c.var.sendQueuedMails();
     return c.redirect(`${eventLink(o, event.id)}?done=canceled`);
   }),

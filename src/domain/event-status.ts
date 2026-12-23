@@ -28,6 +28,9 @@ export function stateOf(event: Omit<Event, "minimum">, now: Date) {
   return leftOf(event) > 0 ? "open" : "full";
 }
 
+/** 申し込みを受け付けている間か。満員でも、キャンセル待ちはできる */
+export const isAccepting = (event: Omit<Event, "minimum">, now: Date) => ["open", "full"].includes(stateOf(event, now));
+
 const CLOSED = { canceled: "中止", closed: "受付終了", full: "満員" };
 /** お客さんに見せる、いまの状態（例: あと 3 人で開催、残り 4 人、満員） */
 export function statusText(event: Event, now: Date) {

@@ -1,13 +1,14 @@
 // お客さんが、イベントに申し込む画面（人数を選ぶ所は src/features/facility/entry.ts、確かめて確定する所は
 // src/features/booking/entry.ts）。人数と料金の決まりは test/entry.test.ts・event-price.test.ts、DB は test/event-db.test.ts、
-// スタッフの名簿は test/roster-screens.test.ts。決まりは docs/booking.md「イベントの申し込み」
+// スタッフの名簿は test/roster-screens.test.ts、満員のときは test/wait-screens.test.ts。決まりは docs/booking.md「イベントの申し込み」
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
-import { event, fill, log, span, STAFF } from "./booking.ts";
-import { addMember, addTenant, lastCode, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
+import { fill, log, span } from "./booking.ts";
+import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page } from "./entries.ts";
+import { addTenant, lastCode, rows, screen, type Tab, TARO } from "./flows.ts";
 import { cells, FRIDAY, h, names, plain } from "./ledger.ts";
 import {
   at,
@@ -21,53 +22,12 @@ import {
   slotOf,
   termsOf,
   total,
-  umi,
 } from "./reserve.ts";
 
-const PRICES = { general: { visitor: 1500, member: 1300 }, student: { visitor: 1000, member: 700 } };
 const SAME = { general: { visitor: 1500, member: 1300 } };
-type Over = Parameters<typeof event>[0];
-/** 施設「うみ」に、金曜 19〜21 時の B コートのイベント（定員 15 人・最少 8 人・締め切りは 3 時間前）を足して、ID を返す */
-const add = async ({ bindings }: App, over: Over = {}) =>
-  (await eventStore(bindings.DB).add(
-    "t1",
-    event({ courtIds: ["B"], closeHours: 3, prices: PRICES, ...over }),
-    STAFF,
-  )) ?? assert.fail("イベントができない");
-/** そのイベントと、申し込む会員 u1 */
-async function opened(t: TestContext, over: Over = {}) {
-  const app = umi(t);
-  app.db.exec(`UPDATE "facility" SET "eventFees" = '[{"unit":"day","before":3,"percent":50}]'`);
-  addMember(app);
-  const tab = app.browser();
-  await signIn(app, tab);
-  return { app, tab, id: await add(app, over), guest: app.browser() };
-}
-const page = (id: string) => `/f/umi/events/${id}`;
-/** 人数を選んで、確かめる画面の URL */
-const entryOf = (id: string, counts: Record<string, number> = { general: 1 }) =>
-  `${page(id)}/entry?${new URLSearchParams(Object.entries(counts).map(([kind, count]) => [`n-${kind}`, String(count)]))}`;
-const NAMES = { name: "山田 太郎", phone: "090-1111-2222" };
-/** 確かめる画面を開いて、そのまま確定し、完了の画面のパスを返す */
-async function enter(tab: Tab, url: string, over: Record<string, string> = {}) {
-  const terms = termsOf((await tab.get(url)).text);
-  const { location } = await tab.post(url, { ...NAMES, terms, ...over });
-  assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
-  return location ?? "";
-}
+/** 中止の知らせ。中身は、ここでは見ない */
+const NOTICES = { entered: { subject: "", text: "" }, waiting: null };
 const entries = (app: App) => rows(app, "eventEntry", "counts", "people", "price", "status");
-/** 申し込みの書き込みの直前に、run を 1 回だけ割り込ませる */
-function beforeEntry({ hook }: App, run: () => Promise<unknown>) {
-  let ran = false;
-  hook.before = async (_, batch = []) => {
-    if (ran || !batch.some((sql) => sql.includes('INTO "eventEntry"'))) return;
-    ran = true;
-    await run();
-  };
-}
-/** 選ぶ所か、イベントのページの、申し込む欄の文 */
-const offerOf = (html: string) =>
-  plain(/<section class="slot"[^>]*>(.*?)<\/section>/s.exec(html)?.[1] ?? assert.fail("申し込む欄が無い"));
 
 test("表のイベントを押しても、イベントのページでも、同じように人数を選べて、料金といま取り消すときのキャンセル料が出る。ログインは要らない", async (t) => {
   const { app, guest, id } = await opened(t);
@@ -143,7 +103,7 @@ test("どの種類も同じ料金なら、人数だけを選ぶ。大会は 1 �
   assert.equal(total((await guest.get(linkOf(kinds.text, "学生 1,000円"))).text), "合計 1チーム 1,000円");
 });
 
-test("満員・締め切りの後・中止・料金の準備中のイベントには、申し込めないと知らせる", async (t) => {
+test("締め切りの後・中止・料金の準備中のイベントには、申し込めないと知らせる", async (t) => {
   const { app, guest, id } = await opened(t);
   const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
   /** 申し込む欄の文。どちらの画面にも、進むボタンは無い */
@@ -160,13 +120,10 @@ test("満員・締め切りの後・中止・料金の準備中のイベント�
   const PREPARING = "料金を準備しているので、まだ申し込めません。";
   assert.deepEqual(await refused(), [PREPARING, PREPARING]);
   app.db.exec(`UPDATE "facility" SET "kinds" = replace("kinds", '"hidden":true', '"hidden":false')`);
-  fill(app.db, id, 15);
-  const FULL = "満員です。取り消しが出ると、また申し込めます。";
-  assert.deepEqual(await refused(), [FULL, FULL]);
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   const CLOSED = "申し込みの受付は、終わりました。";
   assert.deepEqual(await refused(), [CLOSED, CLOSED]);
-  await eventStore(app.bindings.DB).cancel("t1", id, log(), { subject: "", text: "" });
+  await eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES);
   const CANCELED = "このイベントは、中止になりました。";
   assert.deepEqual(await refused(), [CANCELED, CANCELED]);
   app.db.exec(`UPDATE "event" SET "showName" = 0`);
@@ -291,7 +248,7 @@ test("確かめている間に空きが足りなくなったか、締め切ら�
   const terms = termsOf((await tab.get(url)).text);
   const TAKEN = ["先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。"];
   // 書き込む直前に、ほかの人が先に申し込んだ
-  beforeEntry(app, async () => fill(app.db, id, 14));
+  beforeWrite(app, "eventEntry", async () => fill(app.db, id, 14));
   const refused = await tab.post(url, { ...NAMES, terms });
   assert.deepEqual(await lostOf(tab, refused.location), TAKEN);
   const again = await tab.get(refused.location ?? "");
@@ -304,7 +261,7 @@ test("確かめている間に空きが足りなくなったか、締め切ら�
   const CLOSED = ["確かめている間に、申し込めなくなりました。まだ申し込んでいません。"];
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   assert.deepEqual(await lostOf(tab, (await tab.post(url, { ...NAMES, terms })).location), CLOSED);
-  await eventStore(app.bindings.DB).cancel("t1", id, log(), { subject: "", text: "" });
+  await eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES);
   assert.deepEqual(await lostOf(tab, (await tab.get(url)).location), CLOSED);
   await app.settle();
   assert.equal(entries(app).length, 2, "入ったのは、ほかの人の 2 件だけ");
@@ -316,7 +273,7 @@ test("書き込む直前に中止になったか、締め切られたときも�
   const { app, tab, id } = await opened(t);
   const url = entryOf(id, { general: 2 });
   const terms = termsOf((await tab.get(url)).text);
-  beforeEntry(app, () => eventStore(app.bindings.DB).cancel("t1", id, log(), { subject: "", text: "" }));
+  beforeWrite(app, "eventEntry", () => eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES));
   const { location } = await tab.post(url, { ...NAMES, terms });
   assert.match(location ?? "", /error=closed#entry$/);
   assert.deepEqual(entries(app), []);
@@ -330,7 +287,7 @@ test("二重に送っても、確定の後に戻っても、申し込みは 1 �
   const terms = termsOf((await tab.get(url)).text);
   // 同時に届いて、先のものが書き込む直前に割り込んだ
   let first = "";
-  beforeEntry(app, async () => {
+  beforeWrite(app, "eventEntry", async () => {
     first = await enter(tab, url);
   });
   assert.equal((await tab.post(url, { ...NAMES, terms })).location, first);

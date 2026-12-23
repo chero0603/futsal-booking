@@ -43,6 +43,7 @@ await import("../e2e/25-customers.mjs");
 await import("../e2e/26-events.mjs");
 await import("../e2e/27-event-entry.mjs");
 await import("../e2e/27-event-roster.mjs");
+await import("../e2e/27-event-wait.mjs");
 await import("../e2e/09-leaks-and-mail.mjs");
 await import("../e2e/11-guide.mjs");
 

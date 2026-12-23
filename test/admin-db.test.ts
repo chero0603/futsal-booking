@@ -39,6 +39,8 @@ const TARGETS: Record<string, string> = {
   "event.create": "event",
   "event.change": "event",
   "event.cancel": "event",
+  "event.wait": "event",
+  "event.stop_waiting": "event",
   "entry.create": "entry",
   "entry.cancel": "entry",
   "entry.visit": "entry",

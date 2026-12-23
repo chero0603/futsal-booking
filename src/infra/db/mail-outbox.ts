@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Notice } from "../../domain/booking-mail.ts";
 import type { Mail } from "../../domain/mail.ts";
 import { all } from "./rows.ts";
 
@@ -17,6 +18,23 @@ export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date) =>
       'INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt") SELECT ?, ?, ?, ?, 0, ?, ? WHERE changes() > 0',
     )
     .bind(crypto.randomUUID(), mail.to, mail.subject, mail.text, "ready", now.toISOString());
+
+/** イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文で送る文 */
+const toEveryone =
+  (table: "eventEntry" | "eventWait", condition: string) =>
+  (db: D1Database, tenantId: string, eventId: string, { subject, text }: Notice, now: Date) =>
+    db
+      .prepare(
+        `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt")
+         SELECT lower(hex(randomblob(16))), p."email", ?, ?, 0, 'ready', ?
+         FROM "${table}" v JOIN "customer" p ON p."tenantId" = v."tenantId" AND p."id" = v."customerId"
+         WHERE v."tenantId" = ? AND v."eventId" = ? AND p."email" IS NOT NULL AND ${condition}`,
+      )
+      .bind(subject, text, now.toISOString(), tenantId, eventId);
+/** イベントに申し込んでいる全員に送る文 */
+export const enqueueToEntered = toEveryone("eventEntry", `v."status" <> 'canceled'`);
+/** 直前の文が行を変えたときだけ、イベントを待っている全員に送る文。置く所は、enqueueIfChanged と同じ */
+export const enqueueToWaitingIfChanged = toEveryone("eventWait", "changes() > 0");
 
 export const mailOutboxStore = (db: D1Database) => ({
   enqueue: async (mail: Mail, now: Date, state: "ready" | "prepared" = "ready") => {

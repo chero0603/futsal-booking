@@ -1,12 +1,13 @@
 // イベントの読み書き（docs/booking.md「イベント」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
+import type { Notice } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, type EventContent, type EventType } from "../../domain/event.ts";
-import type { Mail } from "../../domain/mail.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, unlessTaken } from "./court-uses.ts";
+import { enqueueToEntered, enqueueToWaitingIfChanged } from "./mail-outbox.ts";
 import { all, changes, date, flag, json, nullableDate, one, prices } from "./rows.ts";
 
 const DAY = 864e5;
@@ -36,6 +37,8 @@ const eventRow = z.object({
   version: z.number(),
   /** 申し込みのある人数（大会は、チームの数） */
   entered: z.number(),
+  /** キャンセル待ちの組の数 */
+  waiting: z.number(),
   /** 使うコートの名前。中止した後は、空 */
   courts: json.pipe(z.array(z.string())),
 });
@@ -45,6 +48,8 @@ export const ENTERED = `(SELECT coalesce(sum(n."people"), 0) FROM "eventEntry" n
   WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id" AND n."status" <> 'canceled')`;
 
 const SELECT = `SELECT e.*, ${ENTERED} AS "entered", (
+    SELECT count(*) FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id"
+  ) AS "waiting", (
     SELECT json_group_array(c."name" ORDER BY c."position", c."id")
     FROM "courtUse" u JOIN "court" c ON c."id" = u."courtId"
     WHERE u."tenantId" = e."tenantId" AND u."eventId" = e."id"
@@ -123,13 +128,15 @@ export const eventStore = (db: D1Database) => ({
 
   /**
    * 内容を直す。version は、直す人が見ていた版。ほかの人が先に直したか中止していれば、何もせず false。定員が申し込み済みの数より
-   * 少なくなるときも同じ（確かめてから書き込むまでのあいだに、申し込みが入ったときのため）
+   * 少なくなるときも同じ（確かめてから書き込むまでのあいだに、申し込みが入ったときのため）。opened は、定員を増やして空いたことを、
+   * 待っている全員に知らせる文（空かないなら null）
    */
   change: async (
     tenantId: string,
     { id, version }: { id: string; version: number },
     v: EventContent,
     { actor, detail }: Log,
+    opened: Notice | null,
     now = new Date(),
   ) =>
     changes(
@@ -142,18 +149,20 @@ export const eventStore = (db: D1Database) => ({
           )
           .bind(v.name, v.about, v.capacity, v.minimum, v.closeHours, Number(v.showName), tenantId, id, version),
         recordIfChanged(db, "event.change", actor, id, now, { detail }),
+        ...(opened ? [enqueueToWaitingIfChanged(db, tenantId, id, opened, now)] : []),
       ]),
     ),
 
   /**
-   * 中止して、コートを空ける。申し込んでいる全員に mail を送り（アドレスを聞いている人だけ）、申し込みを、キャンセル料 0 円で
-   * 取り消す。もう中止していれば、何もせず false（そのときは、残っている申し込みも無い）
+   * 中止して、コートを空ける。申し込んでいる全員と、待っている全員（もう締め切ったなら、null にして知らせない）に知らせ、申し込みを、
+   * キャンセル料 0 円で取り消し、キャンセル待ちを終わらせる。もう中止していれば、何もせず false（そのときは、残っている申し込みも、待って
+   * いる人もいない）
    */
   cancel: async (
     tenantId: string,
     id: string,
     { actor, detail }: Log,
-    mail: Pick<Mail, "subject" | "text">,
+    notices: { entered: Notice; waiting: Notice | null },
     now = new Date(),
   ) =>
     changes(
@@ -162,20 +171,15 @@ export const eventStore = (db: D1Database) => ({
           .prepare(`UPDATE "event" SET "canceledAt" = ? WHERE "tenantId" = ? AND "id" = ? AND "canceledAt" IS NULL`)
           .bind(now.toISOString(), tenantId, id),
         recordIfChanged(db, "event.cancel", actor, id, now, { detail }),
-        db
-          .prepare(
-            `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt")
-             SELECT lower(hex(randomblob(16))), p."email", ?, ?, 0, 'ready', ?
-             FROM "eventEntry" n JOIN "customer" p ON p."tenantId" = n."tenantId" AND p."id" = n."customerId"
-             WHERE n."tenantId" = ? AND n."eventId" = ? AND n."status" <> 'canceled' AND p."email" IS NOT NULL`,
-          )
-          .bind(mail.subject, mail.text, now.toISOString(), tenantId, id),
+        ...(notices.waiting ? [enqueueToWaitingIfChanged(db, tenantId, id, notices.waiting, now)] : []),
+        enqueueToEntered(db, tenantId, id, notices.entered, now),
         db
           .prepare(
             `UPDATE "eventEntry" SET "status" = 'canceled', "cancelFee" = 0
              WHERE "tenantId" = ? AND "eventId" = ? AND "status" <> 'canceled'`,
           )
           .bind(tenantId, id),
+        db.prepare(`DELETE FROM "eventWait" WHERE "tenantId" = ? AND "eventId" = ?`).bind(tenantId, id),
         db.prepare(`DELETE FROM "courtUse" WHERE "tenantId" = ? AND "eventId" = ?`).bind(tenantId, id),
       ]),
     ),

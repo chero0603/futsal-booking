@@ -205,6 +205,8 @@ test("コートとイベントを予約する画面と、予約の一覧のほ�
     "/f/umi/events/e1?a=1",
     "/f/umi/events/e1/entry",
     "/f/umi/events/e1/entry?a=1#x",
+    "/f/umi/events/e1/wait",
+    "/f/umi/events/e1/waits?a=1",
     "/f/umi/events//entry?a=1",
     "/f/umi/events/../entry?a=1",
     "/f/umi/events/e1/x/entry?a=1",

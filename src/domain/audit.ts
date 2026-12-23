@@ -55,6 +55,8 @@ export const AUDIT_ACTIONS = {
   "event.create": { label: "イベントを作成", target: "event" },
   "event.change": { label: "イベントを変更", target: "event" },
   "event.cancel": { label: "イベントを中止", target: "event" },
+  "event.wait": { label: "キャンセル待ちに登録", target: "event" },
+  "event.stop_waiting": { label: "キャンセル待ちをやめる", target: "event" },
   "entry.create": { label: "イベントに申し込む", target: "entry" },
   "entry.cancel": { label: "申し込みを取り消し", target: "entry" },
   "entry.visit": { label: "申し込みの受付の状態を変更", target: "entry" },

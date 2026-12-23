@@ -109,6 +109,7 @@ export function chosenSlot(
         price: yen(price),
         memberNote: memberUntil ? memberText(memberUntil, date) : memberUntil === undefined ? unknown : "",
         cancel: chargeText(feeAt({ price, fees, startAt: timeOf(date, start) }, day.now)),
+        waiting: null,
         next: { href: bookPath(facility, chosen) },
       },
     },

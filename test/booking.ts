@@ -9,6 +9,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
+import { waitStore } from "../src/infra/db/waits.ts";
 import { memoryD1 } from "./d1.ts";
 
 export const FRIDAY = "2026-12-25";
@@ -121,6 +122,7 @@ export function facilityDb() {
     bookings: bookingStore(binding),
     events: eventStore(binding),
     entries: entryStore(binding),
+    waits: waitStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
     members: memberStore(binding),

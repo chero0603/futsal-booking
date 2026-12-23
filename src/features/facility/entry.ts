@@ -1,27 +1,45 @@
-// イベントに申し込む人数を選ぶ所（docs/booking.md「イベントの申し込み」の 1）。スケジュール表の窓と、イベントのページの、両方で
-// 使う。選んだものは URL に入れ、選び直すたびに開き直す
+// イベントに申し込むか、待つ人数を選ぶ所（docs/booking.md「イベントの申し込み」の 1、「キャンセル待ち」）。スケジュール表の窓と、
+// イベントのページの、両方で使う。選んだものは URL に入れ、選び直すたびに開き直す
 import { z } from "zod";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { choicesOf, entryKinds, entryOffer, memberNote, peopleError } from "../../domain/entry.ts";
+import {
+  choicesOf,
+  countsText,
+  entryKinds,
+  entryOffer,
+  forWaiting,
+  memberNote,
+  peopleError,
+} from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { type Counts, peopleOf } from "../../domain/event-price.ts";
 import { countText, stateOf, statusText } from "../../domain/event-status.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import { fullDate, periodParts } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
-import { askedCounts, entryPath, eventPath, eventSlotPath } from "../../http/entry.ts";
-import { type Event, placeOf } from "../../http/events.ts";
-import { dayPath, type Facility, memberUntilOf, visitorOf } from "../../http/facility.ts";
+import { askedCounts, entryPath, eventPath, eventSlotPath, WAIT_NOTE, waitPath } from "../../http/entry.ts";
+import { type Event, placeOf, waitingText } from "../../http/events.ts";
+import { dayPath, type Facility, memberUntilOf, type Visitor, visitorOf } from "../../http/facility.ts";
 import { RESERVATIONS } from "../../http/session.ts";
 import type { Offer } from "./views.ts";
 
 /** 申し込めない、そのわけ */
-const CLOSED = {
-  canceled: "このイベントは、中止になりました。",
-  closed: "申し込みの受付は、終わりました。",
-  full: "満員です。取り消しが出ると、また申し込めます。",
-};
+const CLOSED = { canceled: "このイベントは、中止になりました。", closed: "申し込みの受付は、終わりました。" };
+const LIST = { href: RESERVATIONS, label: "予約の一覧を見る" };
+
+type Applied = { facility: Facility; event: Event; who: Visitor | null };
+/** 本人が、もう申し込んだか、満員のイベントを待っているときに、出すもの。どちらでもなければ null */
+async function appliedOf(c: C, { facility, event, who }: Applied, isFull: boolean): Promise<Offer | null> {
+  if (!who) return null;
+  const { ownBookings, waits } = c.var.store;
+  if (await ownBookings.entered(facility.tenantId, event.id, who))
+    return { text: "このイベントには、申し込み済みです。", link: LIST };
+  const mine = isFull && (await waits.of(who)).find(({ eventId }) => eventId === event.id);
+  if (!mine) return null;
+  const people = countsText(event, facility.kinds, mine.counts);
+  return { text: `キャンセル待ちに登録しています（${people}）。空きが出たら、メールで知らせます。`, link: LIST };
+}
 
 /** 人数を選ぶ所に出すもの。linkTo は、選んだ人数で、同じ画面を開き直す URL */
 export async function entryOfferOf(
@@ -32,19 +50,20 @@ export async function entryOfferOf(
 ): Promise<Offer> {
   const now = new Date();
   const who = await visitorOf(c);
-  const mine = who && (await c.var.store.ownBookings.entered(facility.tenantId, event.id, who));
-  if (mine)
-    return { text: "このイベントには、申し込み済みです。", link: { href: RESERVATIONS, label: "予約の一覧を見る" } };
   const state = stateOf(event, now);
-  if (state !== "open") return { text: CLOSED[state] };
+  const isFull = state === "full";
+  const applied = await appliedOf(c, { facility, event, who }, isFull);
+  if (applied) return applied;
+  if (state === "canceled" || state === "closed") return { text: CLOSED[state] };
   const kinds = entryKinds(event, facility.kinds);
   if (!kinds.length) return { text: "料金を準備しているので、まだ申し込めません。" };
   const counts = askedCounts(c, kinds);
   const until = await memberUntilOf(c, facility, who);
   const { price, cancel } = entryOffer(event, { counts, memberUntil: until ?? null }, facility.eventFees, now);
-  const error = peopleError(event, counts);
+  const countable = isFull ? forWaiting(event) : event;
+  const error = peopleError(countable, counts);
   return {
-    picks: choicesOf(event, kinds, counts).map(({ options, ...choices }) => ({
+    picks: choicesOf(countable, kinds, counts).map(({ options, ...choices }) => ({
       ...choices,
       options: options.map((option) => ({ ...option, href: option.counts && linkTo(option.counts) })),
     })),
@@ -53,7 +72,8 @@ export async function entryOfferOf(
     price: yen(price),
     memberNote: memberNote(event, counts, until),
     cancel: chargeText(cancel),
-    next: error ? { error } : { href: entryPath(facility, event, counts) },
+    waiting: isFull ? WAIT_NOTE : null,
+    next: error ? { error } : { href: (isFull ? waitPath : entryPath)(facility, event, counts) },
   };
 }
 
@@ -93,6 +113,7 @@ export async function chosenEvent(
         place: placeOf(event),
         status: statusText(event, now),
         count: countText(event),
+        waiting: waitingText(event, now),
         about: event.about,
         page: eventPath(facility, event),
       },

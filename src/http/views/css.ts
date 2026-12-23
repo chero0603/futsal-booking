@@ -66,6 +66,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .btn-line,.btn-google,.btn-plain,.btn-small,.btn-danger{background:var(--paper);color:var(--ink)}
 .btn-danger,.btn-danger-outline{border-width:4px}
 .btn-small{width:auto;font-size:var(--t2);flex:none}
+.btn-main{background:var(--ink);color:var(--paper)}
 .btn:disabled{background:var(--fill);color:var(--sub);border-color:var(--line);cursor:default}
 .or{margin:0;text-align:center;color:var(--sub)}
 .resend-wait{margin:var(--s1) 0 0;text-align:center}

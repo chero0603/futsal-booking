@@ -1,4 +1,5 @@
-// イベントの申し込みの規則（docs/booking.md「イベントの申し込み」）。料金の計算は event-price.ts
+// イベントの申し込みと、キャンセル待ちの規則（docs/booking.md「イベントの申し込み」「キャンセル待ち」）。料金の計算は
+// event-price.ts
 import { MAX_AHEAD, termsOf } from "./booking.ts";
 import { type CancelFee, feeAt } from "./cancel-fee.ts";
 import { type CourtRate, isMember, type RateKind, yen } from "./court-rate.ts";
@@ -134,4 +135,26 @@ export function checkEntry(
   if (ahead >= MAX_AHEAD) return { result: "limit" } as const;
   const offer = entryOffer(event, asked, fees, now);
   return { result: offer.terms === shown ? "ok" : "changed", ...offer } as const;
+}
+
+// ---------- キャンセル待ち ----------
+
+/** 待つ人数を選ぶときのイベント。いまの残りは見ないで、定員まで選べるようにする */
+export const forWaiting = <E extends Event>(event: E): E => ({ ...event, entered: 0 });
+
+/**
+ * いま、キャンセル待ちに登録できるか（ok）。できなければ、そのわけ（open は空きがあって申し込める、canceled・closed は
+ * event-status.ts の stateOf と同じ、short は選べない人数）
+ */
+export function checkWait(event: Event, counts: Counts, now: Date) {
+  const state = stateOf(event, now);
+  if (state !== "full") return state;
+  return peopleError(forWaiting(event), counts) ? "short" : "ok";
+}
+
+/** 待っている人数 people で、いま申し込めるか（none は空きが無い、some は人数を減らせば申し込める） */
+export function openingOf(event: Parameters<typeof leftOf>[0], people: number) {
+  const left = leftOf(event);
+  if (!left) return "none";
+  return left < people ? "some" : "all";
 }

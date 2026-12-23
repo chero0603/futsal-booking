@@ -1,13 +1,20 @@
-// お客さんが、自分の予約を見て、取り消す（docs/booking.md「予約の一覧」）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
+// お客さんが、自分の予約を見て、取り消す（docs/booking.md「予約の一覧」）。イベントのキャンセル待ちも、ここで見て、申し込むか、やめる
+// （「キャンセル待ち」）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { Hono } from "hono";
 import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { maskEmail } from "../../domain/email.ts";
+import { openingOf } from "../../domain/entry.ts";
+import { EVENT_TYPES } from "../../domain/event.ts";
+import { peopleOf } from "../../domain/event-price.ts";
+import { isAccepting, leftOf } from "../../domain/event-status.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
+import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
+import { openedNotice } from "../../http/events.ts";
 import { onVisitor, phoneLink, RESERVATIONS_LOGIN, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
@@ -17,10 +24,12 @@ import { cancelBody, listBody } from "./views.ts";
 export const reservations = new Hono<AppEnv>();
 
 type Own = NonNullable<Awaited<ReturnType<C["var"]["store"]["ownBookings"]["find"]>>>;
+type Wait = Awaited<ReturnType<C["var"]["store"]["waits"]["of"]>>[number];
 
 // ---------- 一覧 ----------
 
 const PAST = `${RESERVATIONS}?view=past`;
+const WAITS = `${RESERVATIONS}/waits`;
 const cancelPath = ({ id }: Own) => `${RESERVATIONS}/${id}/cancel`;
 
 /** 予約の状態の文。取り消したか、来なかった予約なら、決まったキャンセル料も書く。知らせることが無ければ null */
@@ -41,24 +50,74 @@ const rowOf = (booking: Own, now: Date) => ({
   cancel: canCancel(booking, now) ? cancelPath(booking) : null,
 });
 
+/** 待っているイベント。空きがあれば、申し込む画面へ進める。空きが人数に足りなければ、人数を選び直せる画面を開く */
+function waitOf(wait: Wait) {
+  const { eventId, counts, slug } = wait;
+  const { unit } = EVENT_TYPES[wait.type];
+  const facility = { path: `/f/${slug}` };
+  const event = { id: eventId };
+  const people = peopleOf(counts);
+  const { opening, entry } = {
+    none: { opening: "空きが出たら、メールで知らせます。", entry: null },
+    some: {
+      opening: `いま空いているのは、${leftOf(wait)}${unit}です。`,
+      entry: { href: eventEntryPath(facility, event, counts), label: "人数を変えて申し込む" },
+    },
+    all: {
+      opening: "空きが出ました。申し込みは先着順です。",
+      entry: { href: entryPath(facility, event, counts), label: "申し込む" },
+    },
+  }[slug === null ? "none" : openingOf(wait, people)];
+  return {
+    id: eventId,
+    ...periodParts(wait),
+    facility: wait.facility,
+    page: slug && eventPath(facility, event),
+    what: `${wait.name}（${people}${unit}）`,
+    opening,
+    entry,
+    stop: `${WAITS}/${eventId}/stop`,
+  };
+}
+
+const NOTICES = new Map([
+  ["canceled", "予約を取り消しました。"],
+  [
+    "waiting",
+    "キャンセル待ちに登録しました。空きが出たら、メールで知らせます。待っている間は、料金もキャンセル料もかかりません。",
+  ],
+  ["stopped", "キャンセル待ちをやめました。"],
+]);
+
 reservations.get(
   RESERVATIONS,
   onVisitor(async (c, who) => {
     const now = new Date();
-    const { ownBookings } = c.var.store;
+    const { ownBookings, waits } = c.var.store;
     const isPast = c.req.query("view") === "past";
     const bookings = await (isPast ? ownBookings.past(who, now) : ownBookings.upcoming(who, now));
+    const waiting = isPast ? [] : (await waits.of(who, now)).filter((wait) => isAccepting(wait, now));
     const body = listBody({
       guest: who.userId === null ? { email: maskEmail(who.email), change: RESERVATIONS_LOGIN } : null,
-      notice: c.req.query("done") === "canceled" ? "予約を取り消しました。" : null,
+      notice: NOTICES.get(c.req.query("done") ?? "") ?? null,
       tabs: [
         { href: RESERVATIONS, label: "これから", current: !isPast },
         { href: PAST, label: "これまで", current: isPast },
       ],
+      waits: waiting.map(waitOf),
       rows: bookings.map((booking) => rowOf(booking, now)),
       none: isPast ? "終わった予約と、取り消した予約はありません。" : "これからの予約はありません。",
     });
     return render(c, "予約の一覧", body);
+  }),
+);
+
+/** 待つのをやめる。もうやめていても（二重に送られたとき）、同じ画面を見せる */
+reservations.post(
+  `${WAITS}/:eventId/stop`,
+  onVisitor(async (c, who) => {
+    await c.var.store.waits.stop(c.req.param("eventId") ?? "", who, visitorActor(c, who.userId));
+    return c.redirect(`${RESERVATIONS}?done=stopped`);
   }),
 );
 
@@ -98,23 +157,36 @@ reservations.get(
   onOwn((c, booking) => cancelPage(c, booking, new Date())),
 );
 
+/** 1 人が、1 つのイベントで空きを知らせられる回数。申し込みと取り消しをくり返して、待っている人に何度もメールを送れないようにする */
+const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
+
+/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文。コートの予約か、くり返しの上限を超えていれば null */
+async function openedOf(c: C, booking: Own, { userId, email }: Visitor, now: Date) {
+  const { tenantId, eventId, people, facility: name, phone } = booking;
+  const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
+  if (!event) return null;
+  const key = `opened:${event.id}:${userId ?? email}`;
+  const { ok } = await c.var.store.throttle.take([{ key, limit: OPENED_LIMIT }]);
+  return ok ? openedNotice(c, { name, phone }, { ...event, entered: event.entered - (people ?? 0) }, now) : null;
+}
+
 reservations.post(
   CANCEL,
-  onOwn(async (c, booking, { userId, email }) => {
+  onOwn(async (c, booking, who) => {
+    const { userId, email } = who;
     const now = new Date();
     const { terms } = await sentValues(c);
     const check = checkCancel(booking, now, terms);
     if (check.result !== "ok") return cancelPage(c, booking, now, CHANGED);
     const { fee } = check.charge;
     const { tenantId, eventId, facility, phone, what } = booking;
-    const isEvent = eventId !== null;
-    const place = { facility, phone, ...(isEvent ? { event: what } : { court: what }) };
+    const place = { facility, phone, ...(eventId === null ? { court: what } : { event: what }) };
     const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "customer" }) : null;
     const log = { actor: visitorActor(c, userId), detail: `キャンセル料 ${yen(fee)}` };
     const { bookings, entries } = c.var.store;
-    const canceled = await (isEvent
-      ? entries.cancel(tenantId, booking, fee, log, mail, now)
-      : bookings.cancel(tenantId, booking, fee, log, mail, now));
+    const canceled = await (eventId === null
+      ? bookings.cancel(tenantId, booking, fee, log, mail, now)
+      : entries.cancel(tenantId, { ...booking, eventId }, fee, log, mail, await openedOf(c, booking, who, now), now));
     c.var.sendQueuedMails();
     // 確かめた後に、ほかの端末かスタッフが先に取り消すか直していたら、いまの状態を見せる
     return c.redirect(canceled ? CANCELED : cancelPath(booking));

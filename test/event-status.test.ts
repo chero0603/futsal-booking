@@ -1,6 +1,15 @@
 // イベントの、いまの状態（src/domain/event-status.ts）。決まりは docs/booking.md「イベント」
 import assert from "node:assert/strict";
-import { canChange, countText, isShort, leftOf, shortText, stateOf, statusText } from "../src/domain/event-status.ts";
+import {
+  canChange,
+  countText,
+  isAccepting,
+  isShort,
+  leftOf,
+  shortText,
+  stateOf,
+  statusText,
+} from "../src/domain/event-status.ts";
 import { at, FRIDAY, h, TODAY } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -65,6 +74,14 @@ test("申し込めるのは、中止しておらず、締め切りの前で、�
   assert.equal(state({ entered: 15 }, at(FRIDAY, h(18, 1))), "closed", "締め切りの後は、満員でも受付終了");
   assert.equal(state({ canceledAt: at(TODAY, 0) }, at(FRIDAY, h(18, 1))), "canceled");
   assert.equal(leftOf(event({ entered: 4 })), 11);
+});
+
+test("受け付けている間は、満員でも待てる。中止と、締め切りの後は、受け付けていない", () => {
+  const accepting = (over: Partial<Event>, now = at(TODAY, h(12))) => isAccepting(event(over), now);
+  assert.equal(accepting({ entered: 14 }), true);
+  assert.equal(accepting({ entered: 15 }), true);
+  assert.equal(accepting({ entered: 15 }, at(FRIDAY, h(18, 1))), false);
+  assert.equal(accepting({ canceledAt: at(TODAY, 0) }), false);
 });
 
 test("直すことと中止は、終わるまでできる。中止したイベントには、できない", () => {

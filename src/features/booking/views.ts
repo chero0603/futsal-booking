@@ -1,4 +1,4 @@
-// お客さんが、ネットでコートを予約し、イベントに申し込む画面（HTML）。文と金額は、呼ぶ側が決める
+// お客さんが、ネットでコートを予約し、イベントに申し込むか、待つ画面（HTML）。文と金額は、呼ぶ側が決める
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { bookedHead, facilityContact } from "../../http/views/booking.ts";
@@ -39,35 +39,61 @@ ${checkField({ id: "showName", label: "スケジュール表に、チーム名�
 <p class="hint">外すと「予約済み」と出ます。あなたの名前は、どちらでも出ません。</p>
 </div>`;
 
-/** 名前と連絡先を入れ、金額を確かめて確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる） */
+/** 名前と連絡先を入れて、送る画面。place は、施設と、コートかイベント */
+type Form = Parameters<typeof contactFields>[0] &
+  Parameters<typeof bookedHead>[0] & {
+    /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
+    guest: { email: string; change: string } | null;
+    action: string;
+    notice: string | null;
+    back: string;
+  };
+/** mail は、送るメールの呼び名、back は、戻る先の呼び名、content は、連絡先の下に出すもの */
+const contactPage = (
+  v: Form,
+  { heading, mail, back }: { heading: string; mail: string; back: string },
+  content: Html,
+): Html => html`
+<h1>${heading}</h1>
+${errorSummary(v.errors)}${alert(v.notice)}
+<section>${bookedHead(v)}
+${v.guest ? html`<p class="hint">${mail}は、${v.guest.email} に送ります。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
+<form method="post" action="${v.action}" class="stack" novalidate>
+${contactFields(v)}
+${content}
+</form></section>
+<a class="btn btn-plain" href="${v.back}">${back}に戻る</a>`;
+
+/** 金額を確かめて、確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる） */
 export const bookBody = (
   v: Booked &
-    Parameters<typeof contactFields>[0] & {
-      /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
-      guest: { email: string; change: string } | null;
-      action: string;
+    Form & {
       /** イベントの申し込みなら、人数（例: 一般 1人・学生 1人）。コートの予約なら null で、チーム名を聞く */
       people: string | null;
-      notice: string | null;
       /** いま取り消すときのキャンセル料。かからなければ null */
       cancel: string | null;
       terms: string;
-      back: string;
     },
-): Html => html`
-<h1>確かめて、確定する</h1>
-${errorSummary(v.errors)}${alert(v.notice)}
-<section>${bookedHead(v)}
-${v.guest ? html`<p class="hint">確認のメールは、${v.guest.email} に送ります。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
-<form method="post" action="${v.action}" class="stack" novalidate>
-${contactFields(v)}
-${v.people === null ? teamFields(v) : ""}
+): Html =>
+  contactPage(
+    v,
+    { heading: "確かめて、確定する", mail: "確認のメール", back: v.people === null ? "スケジュール" : "イベント" },
+    html`${v.people === null ? teamFields(v) : ""}
 <dl>${v.people === null ? "" : html`<dt>人数</dt><dd>${v.people}</dd>`}${priceRows(v)}
 <dt>いま取り消すと</dt><dd>${v.cancel ?? "無料"}</dd></dl>
 <input type="hidden" name="terms" value="${v.terms}">
-<button type="submit" class="btn">${v.people === null ? "予約" : "申し込み"}を確定する</button>
-</form></section>
-<a class="btn btn-plain" href="${v.back}">${v.people === null ? "スケジュール" : "イベント"}に戻る</a>`;
+<button type="submit" class="btn">${v.people === null ? "予約" : "申し込み"}を確定する</button>`,
+  );
+
+/** 満員のイベントで、待つ。people は人数、note は、待つ前に知らせること */
+export const waitBody = (v: Form & { people: string; note: string }): Html =>
+  contactPage(
+    v,
+    { heading: "キャンセル待ちに登録する", mail: "空きの知らせ", back: "イベント" },
+    html`<dl><dt>人数</dt><dd>${v.people}</dd></dl>
+<p>${v.note}</p>
+<button type="submit" class="btn">登録する</button>`,
+  );
 
 /** 登録なしで予約した人が、会員になる欄。アドレスは確かめてあるので、ユーザーネームだけで済む（続きは features/signup） */
 const joinForm = html`<section><h2>次から、もっと早く</h2>

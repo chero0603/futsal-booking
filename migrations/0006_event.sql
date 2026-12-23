@@ -1,4 +1,4 @@
--- イベントと、その申し込み（docs/booking.md「イベント」）。どちらも施設ごとに持ち、別の施設の行は、下の外部キーで結べない
+-- イベントと、その申し込みとキャンセル待ち（docs/booking.md「イベント」）。どれも施設ごとに持ち、別の施設の行は、下の外部キーで結べない
 
 -- 使うコートは、courtUse に持つ。中止すると、courtUse の行だけを消す
 create table "event" (
@@ -41,3 +41,23 @@ create table "eventEntry" (
 );
 create index "eventEntry_event" on "eventEntry" ("tenantId", "eventId");
 create index "eventEntry_customer" on "eventEntry" ("tenantId", "customerId", "createdAt");
+
+-- キャンセル待ち。1 行が、1 人（1 組）。空きが出ると、待っている全員にメールで知らせ、先に申し込んだ人から埋まる（自動では
+-- 割り当てない）。申し込みではないので、受付番号・料金・状態は持たない。申し込むか、やめると、行を消す
+create table "eventWait" (
+  "tenantId" text not null,
+  "eventId" text not null,
+  "customerId" text not null,
+  "counts" text not null, -- 待っている人数（eventEntry と同じ形）
+  "createdAt" text not null,
+  primary key ("tenantId", "eventId", "customerId"),
+  foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade,
+  foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
+);
+create index "eventWait_customer" on "eventWait" ("tenantId", "customerId");
+
+create trigger "eventEntry_ends_wait" after insert on "eventEntry"
+begin
+  delete from "eventWait"
+    where "tenantId" = new."tenantId" and "eventId" = new."eventId" and "customerId" = new."customerId";
+end;

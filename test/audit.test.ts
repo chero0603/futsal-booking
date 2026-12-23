@@ -56,6 +56,8 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["event.create", "イベントを作成", "event"],
       ["event.change", "イベントを変更", "event"],
       ["event.cancel", "イベントを中止", "event"],
+      ["event.wait", "キャンセル待ちに登録", "event"],
+      ["event.stop_waiting", "キャンセル待ちをやめる", "event"],
       ["entry.create", "イベントに申し込む", "entry"],
       ["entry.cancel", "申し込みを取り消し", "entry"],
       ["entry.visit", "申し込みの受付の状態を変更", "entry"],

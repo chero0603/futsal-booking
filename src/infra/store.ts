@@ -17,6 +17,7 @@ import { ownBookingStore } from "./db/own-bookings.ts";
 import { membershipStore, tenantStore } from "./db/tenants.ts";
 import { throttleStore } from "./db/throttle.ts";
 import { userStore } from "./db/users.ts";
+import { waitStore } from "./db/waits.ts";
 
 export const createStore = (db: D1Database) => ({
   users: userStore(db),
@@ -37,6 +38,7 @@ export const createStore = (db: D1Database) => ({
   bookings: bookingStore(db),
   events: eventStore(db),
   entries: entryStore(db),
+  waits: waitStore(db),
   ownBookings: ownBookingStore(db),
   customers: customerStore(db),
 });

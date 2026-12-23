@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   checkEntry,
+  checkWait,
   choicesOf,
   countsOf,
   countsText,
   entryKinds,
   entryOffer,
+  forWaiting,
   memberNote,
+  openingOf,
   peopleError,
 } from "../src/domain/entry.ts";
 import { at, FRIDAY, h, TODAY } from "./courts.ts";
@@ -215,4 +218,31 @@ test("中止・締め切りの後・満員・残りが足りない・先の予�
   assert.deepEqual(check({}, { ahead: 10 }), { result: "limit" });
   assert.equal(check({}, { ahead: 9 }).result, "changed");
   assert.deepEqual(check({ entered: 14 }, { counts: { general: 2 }, ahead: 10 }), { result: "short" });
+});
+
+test("待つ人数は、いまの残りを見ずに、1 件で申し込める人数まで選べる。定員がそれより少なければ、定員まで", () => {
+  const waiting = (over: Partial<Event>) => choices(forWaiting(event({ prices: SAME, ...over })), { general: 2 });
+  assert.deepEqual(waiting({ entered: 15 }), [["人数 1人 1,500円", "1人", "＊2人", "3人", "4人", "5人"]]);
+  assert.deepEqual(waiting({ entered: 3, capacity: 3 }), [["人数 1人 1,500円", "1人", "＊2人", "3人", "×4人", "×5人"]]);
+});
+
+test("待てるのは、満員のときだけ。空きがあれば申し込めるので待てず、中止と締め切りの後は、もう待てない", () => {
+  const wait = (over: Partial<Event>, counts: Record<string, number> = { general: 1 }) =>
+    checkWait(event({ entered: 15, ...over }), counts, NOW);
+  assert.equal(wait({}), "ok");
+  assert.equal(wait({}, { general: 3, student: 2 }), "ok");
+  assert.equal(wait({}, { general: 3, student: 3 }), "short");
+  assert.equal(wait({}, { general: 0 }), "short");
+  assert.equal(wait({ entered: 14 }), "open");
+  assert.equal(wait({ startAt: at(TODAY, h(12, 59)) }), "closed");
+  assert.equal(wait({ canceledAt: NOW }), "canceled");
+});
+
+test("待っている人が、いま申し込めるかは、空きが、待っている人数に足りるかで決まる", () => {
+  const opening = (entered: number, people: number) => openingOf(event({ entered }), people);
+  assert.equal(opening(15, 1), "none");
+  assert.equal(opening(14, 2), "some");
+  assert.equal(opening(14, 1), "all");
+  assert.equal(opening(13, 2), "all");
+  assert.equal(opening(13, 1), "all");
 });

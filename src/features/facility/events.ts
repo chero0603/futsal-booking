@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType, leastPrice } from "../../domain/event.ts";
-import { statusText } from "../../domain/event-status.ts";
+import { stateOf, statusText } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { eventEntryPath, eventPath } from "../../http/entry.ts";
@@ -34,7 +34,8 @@ function cardOf(found: Facility, event: Event, now: Date) {
     status: statusText(event, now),
     period: periodText(event),
     place: placeOf(event),
-    price: price && `1 ${EVENT_TYPES[event.type].unit} ${price}`,
+    price:
+      price && `1 ${EVENT_TYPES[event.type].unit} ${price}${stateOf(event, now) === "full" ? "　空きを待てます" : ""}`,
   };
 }
 
@@ -59,8 +60,9 @@ events.get(
 const LOST = {
   taken: "先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。",
   closed: "確かめている間に、申し込めなくなりました。まだ申し込んでいません。",
+  opened: "確かめている間に、空きが出ました。いまなら申し込めます。",
 };
-const lostQuery = z.object({ error: z.enum(["taken", "closed"]) });
+const lostQuery = z.object({ error: z.enum(["taken", "closed", "opened"]) });
 const lostOf = (c: C) => {
   const { data } = lostQuery.safeParse(c.req.query());
   return data ? LOST[data.error] : null;
@@ -71,13 +73,14 @@ events.get(
   onFacility(async (c, found) => {
     const event = await c.var.store.events.find(found.tenantId, c.req.param("eventId") ?? "");
     if (!event) return c.notFound();
+    const now = new Date();
     // 名前を出さないイベントは、リンクを知っている人だけが開けるようにする
     if (!event.showName) c.header("X-Robots-Tag", "noindex");
     const body = eventBody({
       facility: found,
       name: event.name,
-      status: statusText(event, new Date()),
-      facts: factsOf(event),
+      status: statusText(event, now),
+      facts: factsOf(event, now),
       unit: `1 ${EVENT_TYPES[event.type].unit}`,
       prices: priceLines(event.prices, found.kinds),
       about: event.about,

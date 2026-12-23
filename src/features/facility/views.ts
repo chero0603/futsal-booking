@@ -46,35 +46,38 @@ export type Offer =
       memberNote: string;
       /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
       cancel: string | null;
+      /** 満員のイベントなら、キャンセル待ちのこと。進むと、申し込まずに、待つことになる */
+      waiting: string | null;
       /** 確かめる画面。まだ進めなければ、そのわけ（error） */
       next: { href: string } | { error: string };
     }
   | { text: string; link?: { href: string; label: string } };
+const paymentNote = (cancel: string | null) =>
+  `支払いは当日、施設で。いま予約して取り消${cancel ? `すと、キャンセル料が ${cancel}かかります。` : "しても、キャンセル料はかかりません。"}`;
 const offerView = (offer: Offer, layout: Parameters<typeof pickGroup>[1]) =>
   "text" in offer
     ? html`<p role="alert">${offer.text}</p>${offer.link ? html`<p><a href="${offer.link.href}">${offer.link.label}</a></p>` : ""}`
     : html`${alert(offer.changed)}${offer.picks.map((picks) => pickGroup(picks, layout))}
 ${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
 <div class="slot-foot"><p class="total" role="status"><span>${offer.total}</span> <span>${offer.price}</span></p>
-${"error" in offer.next ? html`<p role="alert">${offer.next.error}</p>` : html`<a class="btn" href="${offer.next.href}">この内容で進む</a>`}</div>
-<p class="hint">${offer.memberNote}支払いは当日、施設で。いま予約して取り消${
-        offer.cancel ? `すと、キャンセル料が ${offer.cancel}かかります。` : "しても、キャンセル料はかかりません。"
-      }</p>`;
+${"error" in offer.next ? html`<p role="alert">${offer.next.error}</p>` : html`<a class="btn" href="${offer.next.href}">${offer.waiting ? "キャンセル待ちに登録する" : "この内容で進む"}</a>`}</div>
+<p class="hint">${offer.memberNote}${offer.waiting ?? paymentNote(offer.cancel)}</p>`;
 
-/** 選んだイベントの内容。place は種類とコート、count は申し込みの数、page はイベントのページ */
+/** 選んだイベントの内容。place は種類とコート、count は申し込みの数、waiting は待っている組の数（無ければ空）、page はイベントのページ */
 type EventLead = {
   day: string;
   hours: string;
   place: string;
   status: string;
   count: string;
+  waiting: string;
   about: string;
   page: string;
 };
 const eventLead = (
   v: EventLead,
 ) => html`<p><strong>${v.day} <span class="keep">${v.hours}</span></strong><br>${v.place}<br>
-<strong>${v.status}</strong>（申し込み ${v.count}）</p>
+<strong>${v.status}</strong>（申し込み ${v.count}${v.waiting ? html`、<span class="keep">待っている人 ${v.waiting}</span>` : ""}）</p>
 ${v.about ? html`<p class="lines">${v.about}</p>` : ""}
 <p><a href="${v.page}">締め切りと料金表を見る</a></p>`;
 

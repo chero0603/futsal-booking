@@ -26,11 +26,35 @@ ${b.page ? html`<a href="${b.page}">${b.facility}</a>` : b.facility}・${b.what}
 <span class="sub">料金 ${b.price}　<span class="keep">受付番号 ${b.code}</span>${b.state ? html`<br>${b.state}` : ""}</span></div>
 ${b.cancel ? html`<div class="actions"><a class="btn btn-small btn-danger-outline" href="${b.cancel}" aria-describedby="b-${b.id}">取り消す</a></div>` : ""}</li>`;
 
+/** キャンセル待ちのイベント */
+type Wait = {
+  id: string;
+  day: string;
+  hours: string;
+  facility: string;
+  /** イベントのページ。施設を公開していなければ null */
+  page: string | null;
+  /** イベントの名前と人数 */
+  what: string;
+  /** いまの空き */
+  opening: string;
+  /** 申し込む画面。空きが無ければ null */
+  entry: { href: string; label: string } | null;
+  stop: string;
+};
+const waitRow = (
+  w: Wait,
+) => html`<li class="with-actions"><div><strong id="w-${w.id}">${w.day} <span class="keep">${w.hours}</span></strong><br>
+${w.facility}・${w.page ? html`<a href="${w.page}">${w.what}</a>` : w.what}<br>
+<span class="sub">${w.opening}</span></div>
+<form method="post" action="${w.stop}" class="actions">${w.entry ? html`<a class="btn btn-small btn-main" href="${w.entry.href}" aria-describedby="w-${w.id}">${w.entry.label}</a>` : ""}<button type="submit" class="btn btn-small" aria-describedby="w-${w.id}">待つのをやめる</button></form></li>`;
+
 /** tabs は、これからの予約と、これまでの予約。guest は、会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面 */
 export const listBody = (v: {
   guest: { email: string; change: string } | null;
   notice: string | null;
   tabs: { href: string; label: string; current: boolean }[];
+  waits: Wait[];
   rows: Row[];
   /** rows が無いときの文 */
   none: string;
@@ -41,7 +65,8 @@ ${alert(v.notice, "info")}
 <nav class="tabs" aria-label="いつの予約か">${v.tabs.map(
   (tab) => html`<a href="${tab.href}"${tab.current ? html` aria-current="page"` : ""}>${tab.label}</a>`,
 )}</nav>
-<section>${v.rows.length ? html`<ul class="rows">${v.rows.map(row)}</ul>` : html`<p>${v.none}</p>`}</section>
+${v.waits.length ? html`<section><h2>キャンセル待ち</h2><ul class="rows">${v.waits.map(waitRow)}</ul></section>` : ""}
+<section>${v.waits.length ? html`<h2>予約</h2>` : ""}${v.rows.length ? html`<ul class="rows">${v.rows.map(row)}</ul>` : html`<p>${v.none}</p>`}</section>
 <a class="btn btn-plain" href="/">施設をさがす</a>`;
 
 /** 取り消す前に、キャンセル料を確かめる。もう取り消せなければ、施設の連絡先を出す */

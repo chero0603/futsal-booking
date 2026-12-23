@@ -7,7 +7,7 @@ import { countsText } from "../../domain/entry.ts";
 import { periodText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import type { Event } from "../../http/events.ts";
+import { type Event, openedNotice } from "../../http/events.ts";
 import { sentValues } from "../../http/forms.ts";
 import {
   cancelFees,
@@ -47,6 +47,14 @@ export async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date)
     };
   });
 }
+
+/** 名簿の下に出す、キャンセル待ちの人（登録した順） */
+export const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
+  (await c.var.store.waits.ofEvent(o.tenant.id, event.id)).map(({ name, phone, counts }) => ({
+    name,
+    phone,
+    people: countsText(event, o.facility.kinds, counts),
+  }));
 
 /** URL の申し込みを開いて、run に進む。ほかの施設やイベントの申し込みと、無い申し込みは 404 */
 const onEntry = (run: (c: C, o: OpenedFacility, v: { event: Event; entry: Entry }) => Response | Promise<Response>) =>
@@ -109,8 +117,10 @@ async function cancel(
     ? canceledMail(c.env.config, { ...place, to: entry.email }, entry, { fee, by: "facility" })
     : null;
   const log = { actor: actorOf(c, "staff", o.userId), detail };
+  const after = { ...event, entered: event.entered - entry.people };
+  const opened = openedNotice(c, { name: o.tenant.name, phone: o.facility.phone }, after, new Date());
   const { entries } = c.var.store;
-  if (await entries.cancel(o.tenant.id, entry, fee, log, mail)) {
+  if (await entries.cancel(o.tenant.id, entry, fee, log, mail, opened)) {
     c.var.sendQueuedMails();
     return c.redirect(rowLink(o, entry, "entry-canceled"));
   }

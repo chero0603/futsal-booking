@@ -27,9 +27,11 @@ import { RESERVATIONS } from "../../http/session.ts";
 import { type Applicant, applicantOf, confirmPage, contactForm, feesText, lastContact, limitPage } from "./confirm.ts";
 import { entry } from "./entry.ts";
 import { bookedBody } from "./views.ts";
+import { wait } from "./wait.ts";
 
 export const booking = new Hono<AppEnv>();
 booking.route("/", entry);
+booking.route("/", wait);
 
 const TITLE = "コートの予約";
 const CHANGED = "料金かキャンセル料が変わりました。新しい金額を確かめて、もう一度「予約を確定する」を押してください。";
