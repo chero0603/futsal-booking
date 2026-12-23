@@ -7,7 +7,6 @@ import { render } from "../../http/render.ts";
 import { nextOf, withNext } from "../../http/session.ts";
 import { loginBody } from "./views.ts";
 
-const TO_BOOK = "予約を続けるために、ログインか会員登録をしてください。終わると、選んだ枠に戻ります。";
 /** 退会・登録の取り消しのあとの案内（?done=） */
 const DONE_NOTICES = new Map(
   Object.entries({
@@ -21,6 +20,7 @@ export function loginPage(c: C, errors: FieldError[] = [], address = "") {
   const error = c.req.query("error");
   const email = mailEnabled(config);
   const next = nextOf(c);
+  const title = next ? "予約する方の確認" : "ログイン・会員登録";
   const body = loginBody({
     ...config.providers,
     email,
@@ -29,13 +29,15 @@ export function loginPage(c: C, errors: FieldError[] = [], address = "") {
     turnstileSiteKey: config.turnstileSiteKey,
     // 利用の停止は、本人を確かめた後にだけここへ戻るので、停止とお問い合わせ先を伝える
     ...(error === SUSPENDED ? { suspended: { supportUrl: config.supportUrl } } : { error: loginError(error) }),
-    notice: DONE_NOTICES.get(c.req.query("done") ?? "") ?? (next ? TO_BOOK : null),
+    notice: DONE_NOTICES.get(c.req.query("done") ?? "") ?? null,
+    title,
+    isBooking: next !== null,
     query: withNext("", next),
     next: next ?? "/mypage",
     termsUrl: config.termsUrl,
     privacyUrl: config.privacyUrl,
   });
-  return render(c, "ログイン・会員登録", body, {
+  return render(c, title, body, {
     passkey: true,
     turnstile: email && Boolean(config.turnstileSiteKey),
     form: email,

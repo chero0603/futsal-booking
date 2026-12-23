@@ -235,6 +235,12 @@ test("操作の記録: 操作した人の種類と端末名を出し、種類と
   assert.match(wrong, /スタッフを解除/, "決まった値でなければ絞り込まない");
   assert.match(wrong, /会員の利用を停止/);
 
+  // 会員登録をせずに予約した人には、番号が無い
+  addLog(app, 60, "guest", "", "booking.create", "b1");
+  const guest = (await tab.get("/admin/log?role=guest")).text;
+  assert.match(guest, /予約を入れる<p class="small">[^<]*　登録なしのお客さん 　iPhone・Safari<br>対象の ID: b1<\/p>/);
+  assert.doesNotMatch(guest, /スタッフを解除/);
+
   for (let i = 4; i < 60; i++) addLog(app, i, "member", "m1", "member.change_email", "m1");
   const first = (await tab.get("/admin/log?role=member&user=m1")).text;
   assert.match(first, /href="\/admin\/log\?role=member&amp;user=m1&amp;page=2"/, "ページを送っても条件を保つ");

@@ -1,7 +1,7 @@
-// 会員が、ネットでコートを予約する画面（HTML）。文と金額は routes.ts が決める
+// お客さんが、ネットでコートを予約する画面（HTML）。文と金額は routes.ts が決める
 import { html, raw } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
-import { checkField, errorSummary, lineField } from "../../http/views/fields.ts";
+import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
 /** 選択肢の組（はじまり・おわり・コート・料金の種類）。href が null なら選べない（note に、そのわけを書く） */
@@ -66,6 +66,8 @@ const priceRows = ({ price, fees }: Booked) => html`<dt>料金</dt><dd><strong>$
  */
 export const bookBody = (
   v: Booked & {
+    /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
+    guest: { email: string; change: string } | null;
     action: string;
     values: Record<string, string>;
     errors: FieldError[];
@@ -79,6 +81,7 @@ export const bookBody = (
 <h1>確かめて、確定する</h1>
 ${errorSummary(v.errors)}${alert(v.notice)}
 <section>${bookedHead(v)}
+${v.guest ? html`<p class="hint">確認のメールは、${v.guest.email} に送ります。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
 <form method="post" action="${v.action}" class="stack" novalidate>
 ${lineField({ id: "name", label: "名前", value: v.values["name"] ?? "", errors: v.errors, required: true, autocomplete: "name", maxlength: 60 })}
 ${lineField({ id: "phone", label: "電話番号", value: v.values["phone"] ?? "", errors: v.errors, required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}
@@ -94,12 +97,21 @@ ${checkField({ id: "showName", label: "スケジュール表に、チーム名�
 </form></section>
 <a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>`;
 
+/** 登録なしで予約した人が、会員になる欄。アドレスは確かめてあるので、ユーザーネームだけで済む（続きは features/signup） */
+const joinForm = html`<section><h2>次から、もっと早く</h2>
+<p>ユーザーネームを入れるだけで、会員になれます。いまの予約も引き継ぎます。登録しなくても、困ることはありません。</p>
+<form method="post" action="/signup" class="stack" novalidate>
+${textField(FIELDS.username, "")}
+<button type="submit" class="btn btn-plain">会員になる</button>
+</form></section>`;
+
 /** 予約が入った後 */
 export const bookedBody = (
   v: Booked & {
     code: string;
     /** 確認のメールを送ったか */
     mailed: boolean;
+    isGuest: boolean;
     phone: string;
     tel: string;
     back: string;
@@ -110,4 +122,5 @@ export const bookedBody = (
 <dl><dt>受付番号</dt><dd class="big">${v.code}</dd>
 ${priceRows(v)}</dl></section>
 <p>${v.mailed ? "確認のメールを送りました。" : ""}変更と取り消しは、施設（電話 <a class="keep" href="tel:${v.tel}">${v.phone}</a>）へご連絡ください。</p>
-<a class="btn" href="${v.back}">スケジュールに戻る</a>`;
+<a class="btn" href="${v.back}">スケジュールに戻る</a>
+${v.isGuest ? joinForm : ""}`;

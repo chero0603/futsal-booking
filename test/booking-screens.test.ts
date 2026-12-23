@@ -1,29 +1,19 @@
 // 会員が、ネットでコートを予約する画面（src/features/booking）と、表に出る自分の予約。空きと料金の計算は test/booking.test.ts、
-// ログインの後に戻るところは test/login-next.test.ts。決まりは docs/booking.md「ネットの予約」
+// ログインの後に戻るところは test/login-next.test.ts、会員でない人の予約は test/booking-guest-screens.test.ts。
+// 決まりは docs/booking.md「ネットの予約」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { bookingStore } from "../src/infra/db/bookings.ts";
-import { type App, startApp } from "./app.ts";
-import { booking, log, noMail } from "./booking.ts";
+import type { App } from "./app.ts";
 import { addMember, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
-import { addCourts, beforeWrite, cells, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
+import { beforeWrite, FRIDAY, h, names, plain } from "./ledger.ts";
+import { at, BOOK, book, enter, facts, FORM, LOGIN, taken, TERMS, umi } from "./reserve.ts";
 
-/** 金曜の 19〜21 時に、A コートを借りる枠 */
-const SLOT = { court: "A", date: FRIDAY, start: "1140", end: "1260", kind: "general" };
-const at = (page: string, over: Record<string, string> = {}) =>
-  `/f/umi/${page}?${new URLSearchParams({ ...SLOT, ...over })}`;
-const BOOK = at("book");
-const TERMS = "16,000円、いま取り消すと 8,000円、3日前から 50%、開始の3時間前から 100%";
-const FORM = { name: "山田 太郎", phone: "090-1111-2222", teamName: "", showName: "1", terms: TERMS };
 const FULL = "先の予約は、1 つの施設で 10 件までです。どれかが終わるか、取り消すと、また予約できます。";
 
-/** 2026-12-23（水）の 14:30 に、施設「うみ」（A・B と、つなげた A＋B。毎日 10〜23 時）の予約を始める会員 u1 */
+/** 施設「うみ」の予約を始める会員 u1 */
 async function opened(t: TestContext, member: Record<string, string | null> = {}) {
-  t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  const app = startApp(t);
-  addTenant(app, "t1", "うみ");
-  addCourts(app);
+  const app = umi(t);
   addMember(app, member);
   const tab = app.browser();
   await signIn(app, tab);
@@ -32,20 +22,6 @@ async function opened(t: TestContext, member: Record<string, string | null> = {}
 /** 施設の設定を変える */
 const set = ({ db }: App, column: string, value: string | number) =>
   db.prepare(`UPDATE "facility" SET "${column}" = ?`).run(value);
-/** スタッフが、金曜の start 時から end 時まで予約を入れる */
-const enter = ({ bindings }: App, start: number, end: number, over: Parameters<typeof booking>[0] = {}) =>
-  bookingStore(bindings.DB).add(
-    "t1",
-    booking({ startAt: timeOf(FRIDAY, h(start)), endAt: timeOf(FRIDAY, h(end)), ...over }),
-    log(),
-    noMail,
-  );
-/** 確定して、完了の画面のパスを返す */
-async function book(tab: Tab, over: Record<string, string> = {}, url = BOOK) {
-  const { location } = await tab.post(url, { ...FORM, ...over });
-  assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
-  return location ?? "";
-}
 /** 選択肢の組。選んであるものには ＊、選べないものには × を付ける */
 const picks = (html: string) =>
   [...html.matchAll(/<h3 id="pick-\w+">([^<]*)<\/h3>\s*<ul class="picks"[^>]*>(.*?)<\/ul>/gs)].map(
@@ -65,11 +41,6 @@ const linkOf = (html: string, text: string) =>
     ?.replaceAll("&amp;", "&") ?? assert.fail(`${text} を選べない`);
 /** 押せるリンク */
 const links = (res: Awaited<ReturnType<Tab["get"]>>) => screen(res).links.map((link) => link.replaceAll("&amp;", "&"));
-/** 予約の内容の、見出しと値 */
-const facts = (html: string) =>
-  [...html.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)].map(
-    ([, label, value = ""]) => `${label}: ${plain(value)}`,
-  );
 const total = (html: string) => plain(/<p class="total">(.*?)<\/p>/.exec(html)?.[1] ?? "");
 
 test("○ を押すと、はじまり・おわり・コート・料金の種類を選べ、料金と、いま取り消すときのキャンセル料が出る。ログインは要らない", async (t) => {
@@ -169,10 +140,9 @@ test("空いていない枠は、選べないと知らせて、表に戻れる�
 
 test("ログインしていなければ、選んだ枠を持って、ログイン画面へ進む。確定するときに切れていても同じ", async (t) => {
   const { app, tab, guest } = await opened(t);
-  const login = `/login?${new URLSearchParams({ next: BOOK })}`;
-  assert.equal((await guest.get(BOOK)).location, login);
-  assert.equal((await guest.post(BOOK, FORM)).location, login);
-  assert.equal((await tab.get(login)).location, BOOK, "ログインした後");
+  assert.equal((await guest.get(BOOK)).location, LOGIN);
+  assert.equal((await guest.post(BOOK, FORM)).location, LOGIN);
+  assert.equal((await tab.get(LOGIN)).location, BOOK, "ログインした後");
   assert.deepEqual(rows(app, "booking"), []);
 });
 
@@ -189,6 +159,7 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
     "いま取り消すと: 8,000円（50%）",
   ]);
   assert.ok(page.text.includes(`<input type="hidden" name="terms" value="${TERMS}">`));
+  assert.doesNotMatch(page.text, /別のアドレスにする/, "会員でない人だけに出す");
 
   const path = await book(tab, { teamName: " みなとFC " });
   await app.settle();
@@ -203,6 +174,7 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   const number = `${String(code).slice(0, 4)} ${String(code).slice(4)}`;
   const done = await tab.get(path);
   assert.equal(screen(done).heading, "予約できました");
+  assert.deepEqual(screen(done).actions, [], "会員になる欄は、会員でない人だけに出す");
   assert.match(plain(done.text), /2026年12月25日（金） 19:00〜21:00 うみ・Aコート /);
   assert.deepEqual(facts(done.text), [
     `受付番号: ${number}`,
@@ -264,7 +236,6 @@ test("チーム名を表に出すかは、施設の設定が初めの値で、�
   const terms = "8,000円、いま取り消すと 4,000円、3日前から 50%、開始の3時間前から 100%";
   assert.match((await tab.post(HIDDEN, { ...hidden, terms })).location ?? "", /booked/);
   await enter(app, 12, 13, { teamName: "はとば" });
-  const taken = async (browser: Tab) => cells((await browser.get("/f/umi")).text).filter((cell) => !cell.includes("○"));
   assert.deepEqual(await taken(guest), [
     "10時から11時まで、 予約済み",
     "12時から13時まで、 はとば",

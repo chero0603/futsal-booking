@@ -8,13 +8,21 @@ export const AUDIT_LOG_DAYS = 365;
 /** マイページの「最近の操作」に出す件数（新しい順） */
 export const MEMBER_HISTORY_SIZE = 20;
 
-/** 操作した人の種類 */
-export const ACTOR_TYPE_IDS = ["member", "admin", "staff"] as const;
+/** 操作した人の種類。guest は、会員登録をせずに予約した人 */
+export const ACTOR_TYPE_IDS = ["member", "guest", "admin", "staff"] as const;
 export type ActorType = (typeof ACTOR_TYPE_IDS)[number];
 /** 操作した人の種類の、画面での呼び名 */
-export const ACTOR_TYPES: Record<ActorType, string> = { member: "会員", admin: "管理者", staff: "スタッフ" };
+export const ACTOR_TYPES: Record<ActorType, string> = {
+  member: "会員",
+  guest: "登録なしのお客さん",
+  admin: "管理者",
+  staff: "スタッフ",
+};
 
-/** 操作した人。device は User-Agent から作った端末名（src/domain/ua.ts の deviceLabel） */
+/**
+ * 操作した人。device は User-Agent から作った端末名（src/domain/ua.ts の deviceLabel）。guest には番号が無いので、id は空にする
+ * （だれかは、対象の予約のお客さんで分かる）
+ */
 export type Actor = { type: ActorType; id: string; device: string };
 
 /** 一覧の絞り込み。role は操作した人の種類、user は操作した人か対象の ID（完全一致） */

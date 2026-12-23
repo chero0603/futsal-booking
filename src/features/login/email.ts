@@ -82,11 +82,12 @@ emailLogin.post("/login/email/verify", async (c) => {
     c.get("auth").api.signInEmailOTP({ body: { email, otp }, headers: authHeaders(c), asResponse: true }),
   );
   if (!res.ok) {
-    // コードは正しく、そのアドレスの会員がいない（Better Auth が会員の作成を止めた）。会員を作らずに新規登録へ進む
+    // コードは正しく、そのアドレスの会員がいない（Better Auth が会員の作成を止めた）。会員を作らずに新規登録へ進む。
+    // 予約の途中なら、登録もせずに、選んだ枠へ進む（docs/booking.md「登録なしの予約」）
     if (code === SIGNUP_REQUIRED) {
       clearCookie(c, OTP_COOKIE);
-      await startSignUp(c, { email, ...(next ? { next } : {}) });
-      return c.redirect("/signup");
+      await startSignUp(c, { email });
+      return c.redirect(next ?? "/signup");
     }
     // 停止中の会員は、どのログイン方法でも同じログイン画面の案内へ戻す
     if (code === SUSPENDED) {

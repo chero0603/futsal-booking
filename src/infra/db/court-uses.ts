@@ -96,7 +96,7 @@ async function moveClosure(
 
 export const courtUseStore = (db: D1Database) => ({
   /**
-   * お客さんの表に出す、ふさがり。closed は休業か、mine は booker（ログイン中の会員）の予約か。teamName は、表に出すと決めた
+   * お客さんの表に出す、ふさがり。closed は休業か、mine は booker（本人を確かめた人）の予約か。teamName は、表に出すと決めた
    * 予約のものだけを読む。お客さんの名前と、出さないチーム名、休業の理由は読まない
    */
   between: (tenantId: string, from: Date, to: Date, booker: Booker | null) =>

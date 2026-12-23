@@ -10,9 +10,12 @@ const TARO = { name: "山田 太郎", phone: "09000000001" };
 /** 2026-12-23 14:30 */
 const NOW = new Date("2026-12-23T05:30:00.000Z");
 type Db = ReturnType<typeof facilityDb>;
-const memberLog = (userId: string) => ({ actor: { type: "member", id: userId, device: "iPhone・Safari" } }) as const;
+/** 会員登録をせずに、アドレスを確かめて予約する人 */
+const HANAKO = { userId: null, email: "hanako@example.jp" };
+const bookerLog = (userId: string | null) =>
+  ({ actor: { type: userId === null ? "guest" : "member", id: userId ?? "", device: "iPhone・Safari" } }) as const;
 
-/** 会員が、start 時から 1 時間を予約する */
+/** 本人が、start 時から 1 時間を予約する */
 const reserve = (
   { bookings }: Db,
   booker: Booker,
@@ -24,7 +27,7 @@ const reserve = (
   return bookings.reserve(
     tenantId,
     { ...asked, customer: { ...customer, ...booker } },
-    memberLog(booker.userId),
+    bookerLog(booker.userId),
     () => mail,
     now,
   );
@@ -78,16 +81,51 @@ test("ネットで名乗った名前と電話番号だけでは、ほかの人�
   await assert.rejects(reserve(db, jiro, 12), /UNIQUE/);
   assert.equal(await db.ownBookings.ahead("t1", taro, NOW), 1);
 
-  // 先に会員が名乗り、後でその名前と番号の人から電話を受けた（アドレスは聞いていない）。会員がアドレスを確かめていなくても同じ
-  for (const email of ["taro@example.jp", null]) {
+  // 先にネットで名乗り、後でその名前と番号の人から電話を受けた（アドレスは聞いていない）。会員がアドレスを確かめていなくても、
+  // 会員でない人でも同じ
+  for (const booker of [taro, { ...taro, email: null }, HANAKO]) {
     const other = facilityDb();
-    const booker = { ...other.addUser("u1", "taro@example.jp"), email };
+    other.addUser("u1", "taro@example.jp");
     await reserve(other, booker, 10);
     await enter(other, 11, null);
-    const named = ["t1", "u1", email, TARO.name, TARO.phone];
+    const named = ["t1", booker.userId, booker.email, TARO.name, TARO.phone];
     assert.deepEqual(customers(other), [named, ["t1", null, null, TARO.name, TARO.phone]]);
     assert.equal(await other.ownBookings.ahead("t1", booker, NOW), 1);
   }
+});
+
+test("会員でない人の予約は、確かめたアドレスの行に入り、同じアドレスで会員になると、その会員の予約になる", async () => {
+  const db = facilityDb();
+  const { ownBookings, rows } = db;
+  const ahead = (booker: Booker) => ownBookings.ahead("t1", booker, NOW);
+  const row = (userId: string | null) => ["t1", userId, HANAKO.email, TARO.name, TARO.phone];
+  // 同じ名前と電話番号の、アドレスを聞いていない予約は、本人のものにしない
+  await enter(db, 10, null);
+  assert.ok(await reserve(db, HANAKO, 11));
+  assert.deepEqual(customers(db), [["t1", null, null, TARO.name, TARO.phone], row(null)]);
+  assert.equal(await ahead(HANAKO), 1);
+  // スタッフが、同じアドレスを聞いて入れた予約は、本人のもの
+  await enter(db, 12, HANAKO.email);
+  assert.equal(await ahead(HANAKO), 2);
+  assert.equal(rows("customer").length, 2);
+  assert.deepEqual(rows("auditLog", "actorType", "actorId").slice(0, 2), [
+    ["staff", "s1"],
+    ["guest", ""],
+  ]);
+
+  // 上限の 10 件は、会員でない人にも同じ
+  for (let i = 0; i < 8; i++) assert.equal(typeof (await reserve(db, HANAKO, 13 + i)), "object");
+  assert.equal(await reserve(db, HANAKO, 21), "full");
+  assert.equal(await ahead(HANAKO), 10);
+
+  const member = db.addUser("u1", HANAKO.email);
+  assert.equal(await ahead(member), 10);
+  assert.ok(await reserve(db, member, 10, { tenantId: "t2", courtId: "Z" }));
+  assert.equal(await reserve(db, member, 21), "full");
+  await db.bookings.cancel("t1", String(rows("booking", "id")[1]?.[0]), 0, log(), null);
+  assert.equal(typeof (await reserve(db, member, 21)), "object");
+  assert.deepEqual(customers(db)[1], row("u1"), "行は増えず、会員と結ばれる");
+  assert.equal(await ahead(HANAKO), 0, "会員と結ばれた後は、ログインしないと見えない");
 });
 
 test("自分の予約は、会員の行か、まだだれとも結んでいない同じアドレスの行のもの。ほかの人の予約は読めない", async () => {

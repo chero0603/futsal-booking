@@ -18,11 +18,12 @@ test("マイページの最近の操作は 20 件出す", () => {
   assert.equal(MEMBER_HISTORY_SIZE, 20);
 });
 
-test("操作した人の種類は会員・管理者・スタッフの 3 つで、画面ではその呼び名で出す", () => {
+test("操作した人の種類は会員・登録なしのお客さん・管理者・スタッフの 4 つで、画面ではその呼び名で出す", () => {
   assert.deepEqual(
     ACTOR_TYPE_IDS.map((id) => [id, ACTOR_TYPES[id]]),
     [
       ["member", "会員"],
+      ["guest", "登録なしのお客さん"],
       ["admin", "管理者"],
       ["staff", "スタッフ"],
     ],

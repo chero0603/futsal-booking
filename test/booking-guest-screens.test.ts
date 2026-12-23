@@ -1,0 +1,165 @@
+// 会員登録をせずに、メールの確認コードで予約する画面（src/features/booking・login、src/http/facility.ts の visitorOf）。
+// 会員の予約は test/booking-screens.test.ts、お客さんの行との結び付きは test/customer-db.test.ts。
+// 決まりは docs/booking.md「登録なしの予約」
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { addDays, dateOf } from "../src/domain/jst.ts";
+import type { App } from "./app.ts";
+import { addMember, answerAs, comeBack, lastCode, MINUTE, rows, screen, signIn, type Tab } from "./flows.ts";
+import { NOW, plain } from "./ledger.ts";
+import { at, BOOK, book, enter, FORM, LOGIN, taken, umi } from "./reserve.ts";
+
+const GUEST = "hanako@example.jp";
+const NEXT = LOGIN.slice("/login".length);
+
+/** メールのコードで、本人を確かめる。返すのは、確かめた後に移る画面 */
+async function identify(app: App, tab: Tab, email = GUEST) {
+  await tab.post(`/login/email${NEXT}`, { email });
+  return (await tab.post(`/login/email/verify${NEXT}`, { otp: lastCode(app) })).location;
+}
+
+test("会員でない人は、メールのコードを確かめるだけで、会員登録をせずに、選んだ枠を予約できる", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  assert.equal((await tab.get(BOOK)).location, LOGIN);
+  assert.equal(await identify(app, tab), BOOK);
+  const page = await tab.get(BOOK);
+  assert.deepEqual([page.status, screen(page).heading], [200, "確かめて、確定する"]);
+  assert.deepEqual(screen(page).values, { name: "", phone: "", teamName: "" });
+  assert.match(plain(page.text), /確認のメールは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
+  assert.ok(page.text.includes(`<a class="keep" href="${LOGIN}">別のアドレスにする</a>`));
+  assert.equal((await tab.post(BOOK, { ...FORM, name: "" })).status, 400);
+
+  const path = await book(tab);
+  await app.settle();
+  assert.deepEqual(rows(app, "customer", "tenantId", "userId", "email", "name", "phone"), [
+    ["t1", null, GUEST, "山田 太郎", "09011112222"],
+  ]);
+  assert.deepEqual([rows(app, "user"), rows(app, "session")], [[], []], "会員にも、ログインの状態にもしない");
+  assert.deepEqual(rows(app, "auditLog", "action", "actorType", "actorId", "detail"), [
+    ["booking.create", "guest", "", "Aコート 2026-12-25 19:00〜21:00"],
+  ]);
+  const mail = app.mails().at(-1);
+  assert.deepEqual([mail?.to, mail?.subject], [GUEST, "【テスト会員】予約を受け付けました"]);
+
+  const done = await tab.get(path);
+  assert.equal(screen(done).heading, "予約できました");
+  assert.match(plain(done.text), /確認のメールを送りました。/);
+  assert.match(
+    plain(done.text),
+    /次から、もっと早く .*いまの予約も引き継ぎます。登録しなくても、困ることはありません。/,
+  );
+  assert.match(done.text, /src="\/assets\/form\.js"/, "会員になる欄も、入れたときに確かめる");
+  // 本人の表には「あなたの予約」と出る。次の予約には、名前と電話番号が入る
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 あなたの予約"]);
+  assert.deepEqual(await taken(app.browser()), ["19時から21時まで、 予約済み"]);
+  const again = screen(await tab.get(at("book", { start: "600", end: "660" }))).values;
+  assert.deepEqual([again["name"], again["phone"]], ["山田 太郎", "09011112222"]);
+  assert.equal((await tab.get(BOOK)).location, path, "二重に送っても、入った予約が出る");
+});
+
+test("確かめてから 1 時間で切れる。切れた後は、もう一度確かめるまで、予約することも、入れた予約を見ることもできない", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await identify(app, tab);
+  const path = await book(tab);
+  const NOON = at("book", { start: "720", end: "780" });
+  const mine = ["19時から21時まで、 あなたの予約"];
+  t.mock.timers.setTime(NOW.getTime() + 60 * MINUTE - 1);
+  assert.deepEqual([(await tab.get(NOON)).status, (await tab.get(path)).status, await taken(tab)], [200, 200, mine]);
+  t.mock.timers.setTime(NOW.getTime() + 60 * MINUTE);
+  const login = `/login?${new URLSearchParams({ next: NOON })}`;
+  assert.equal((await tab.get(NOON)).location, login);
+  assert.equal((await tab.post(NOON, FORM)).location, login);
+  assert.equal((await tab.get(path)).location, "/login");
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+  assert.equal(rows(app, "booking").length, 1);
+  await identify(app, tab);
+  assert.deepEqual([(await tab.get(path)).status, await taken(tab)], [200, mine]);
+});
+
+test("予約を見られるのは、同じアドレスを確かめた人だけ。まだアドレスを確かめていない、登録の途中の人は、予約に進めない", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await identify(app, tab);
+  const path = await book(tab);
+  const other = app.browser();
+  await identify(app, other, "jiro@example.jp");
+  assert.equal((await other.get(path)).status, 404);
+  assert.deepEqual(await taken(other), ["19時から21時まで、 予約済み"]);
+  const same = app.browser();
+  app.db.exec('DELETE FROM "throttle"');
+  await identify(app, same);
+  assert.equal((await same.get(path)).status, 200, "ほかの端末でも、同じアドレスを確かめれば本人");
+  // 確かめた後にログインしたら、ログインした会員として予約する
+  addMember(app);
+  await signIn(app, same);
+  assert.equal((await same.get(path)).status, 404);
+  assert.equal(screen(await same.get(at("book", { start: "600", end: "660" }))).values["phone"], "09011112222");
+  assert.deepEqual(await taken(same), ["19時から21時まで、 予約済み"]);
+
+  // Google のアドレスは、当サービスのコードで確かめるまで下書き
+  const draft = app.browser();
+  answerAs(t, { sub: "google-new", name: "x", email: GUEST, email_verified: true });
+  const { location } = await comeBack(draft, "google", (await draft.post(`/login/google${NEXT}`)).location);
+  assert.equal((await draft.get(location ?? "")).location, "/signup");
+  assert.equal((await draft.get(BOOK)).location, LOGIN);
+  assert.equal((await draft.get(path)).location, "/login");
+});
+
+test("確かめた後に同じアドレスの会員ができたら、ログインしてもらう。利用を停止された会員は、登録なしでも予約できない", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await identify(app, tab);
+  addMember(app, { email: GUEST });
+  assert.equal((await tab.get(BOOK)).location, LOGIN);
+  app.db.exec('UPDATE "user" SET "banned" = 1');
+  assert.equal((await tab.post(BOOK, FORM)).location, LOGIN);
+  const suspended = app.browser();
+  app.db.exec('DELETE FROM "throttle"');
+  assert.equal(await identify(app, suspended), `/login?error=BANNED_USER&${NEXT.slice(1)}`);
+  assert.equal((await suspended.get(BOOK)).location, LOGIN);
+  assert.deepEqual([rows(app, "booking"), suspended.cookies.has("signup")], [[], false]);
+});
+
+test("予約した後の画面から、ユーザーネームを入れるだけで会員になれて、それまでの予約を引き継ぐ", async (t) => {
+  // 会員登録の期限は DB の時計でも比べるので、今の時刻で動かす
+  const app = umi(t, Date.now());
+  const tab = app.browser();
+  const date = addDays(dateOf(new Date()), 2);
+  const [evening, morning] = [at("book", { date }), at("book", { date, start: "600", end: "660" })];
+  /** 画面で見せた金額のまま、確定する */
+  const confirm = async (slot: string) => {
+    const terms = /name="terms" value="([^"]*)"/.exec((await tab.get(slot)).text)?.[1] ?? "";
+    return book(tab, { terms }, slot);
+  };
+  await identify(app, tab);
+  const path = await confirm(evening);
+  assert.deepEqual(screen(await tab.get(path)).actions, ["/signup 会員になる"]);
+  const wrong = await tab.post("/signup", { username: "" });
+  assert.deepEqual([wrong.status, screen(wrong).title], [400, "会員情報の登録"], "誤りは、会員登録の画面で直す");
+  assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage?done=registered");
+  assert.deepEqual(rows(app, "user", "email", "emailVerified", "username"), [[GUEST, 1, "はなこ"]]);
+
+  const done = await tab.get(path);
+  assert.deepEqual([done.status, screen(done).actions], [200, []], "会員になった後は、会員になる欄を出さない");
+  assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
+  const { values } = screen(await tab.get(morning));
+  assert.deepEqual([values["name"], values["phone"]], ["山田 太郎", "09011112222"]);
+  await confirm(morning);
+  assert.deepEqual(
+    rows(app, "customer", "userId", "email"),
+    rows(app, "user", "id", "email"),
+    "お客さんの行は 1 つのままで、会員と結ばれる",
+  );
+});
+
+test("スタッフが電話で受けた予約は、同じ名前と電話番号を入れても、本人のものにならない", async (t) => {
+  const app = umi(t);
+  const { name, phone } = { name: FORM.name, phone: "09011112222" };
+  await enter(app, 10, 11, { customer: { name, phone, email: null } });
+  const tab = app.browser();
+  await identify(app, tab);
+  await book(tab);
+  assert.deepEqual(await taken(tab), ["10時から11時まで、 予約済み", "19時から21時まで、 あなたの予約"]);
+});

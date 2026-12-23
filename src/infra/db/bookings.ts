@@ -8,7 +8,7 @@ import type { Period } from "../../domain/schedule.ts";
 import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, PARTS, unlessTaken } from "./court-uses.ts";
-import { type Booker, type Customer, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
+import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changed, changes, date, fees, flag, one } from "./rows.ts";
 
@@ -73,7 +73,7 @@ const RETRIES = 3;
 export const ACTIVE = `"status" IN ('booked', 'arrived')`;
 
 /**
- * 予約の行を入れる文。お客さんの行を入れる文（saveCustomer）の後に置く。会員が自分で入れるときは、先の予約が上限に達して
+ * 予約の行を入れる文。お客さんの行を入れる文（saveCustomer）の後に置く。本人がネットで入れるときは、先の予約が上限に達して
  * いれば入れない
  */
 const insertBooking = (
@@ -87,17 +87,13 @@ const insertBooking = (
     .prepare(
       `INSERT INTO "booking" ("tenantId", "customerId", "id", "courtId", "startAt", "endAt", "kind", "price", "fees",
          "teamName", "showName", "memo", "code", "createdAt")
-       SELECT ?1, p."id", ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17 FROM "customer" p
-       WHERE p."id" = ${SAME_CUSTOMER} AND (?5 IS NULL OR ${MAX_AHEAD} > (
-         SELECT count(*) FROM "booking" WHERE "tenantId" = ?1 AND "customerId" = p."id" AND "startAt" > ?17 AND ${ACTIVE}
+       SELECT ?1, p."id", ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18 FROM "customer" p
+       WHERE p."id" = ${SAME_CUSTOMER} AND (?6 OR ${MAX_AHEAD} > (
+         SELECT count(*) FROM "booking" WHERE "tenantId" = ?1 AND "customerId" = p."id" AND "startAt" > ?18 AND ${ACTIVE}
        ))`,
     )
     .bind(
-      tenantId,
-      v.customer.email,
-      v.customer.phone,
-      v.customer.name,
-      v.customer.userId ?? null,
+      ...customerKey(tenantId, v.customer),
       id,
       v.courtId,
       startAt.toISOString(),
@@ -272,8 +268,8 @@ export const bookingStore = (db: D1Database) => ({
   },
 
   /**
-   * 会員が、自分で予約を入れる（customer.userId がその会員）。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限
-   * （MAX_AHEAD）に達していれば "full" を返し、どちらも予約を入れない
+   * 本人が、ネットで予約を入れる。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限（MAX_AHEAD）に達していれば
+   * "full" を返し、どちらも予約を入れない
    */
   reserve: (
     tenantId: string,

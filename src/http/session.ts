@@ -14,8 +14,9 @@ export async function getSession(c: C): Promise<Session | null> {
   return s;
 }
 
-// ---------- ログインか会員登録の後に戻る画面（next） ----------
-// 予約の途中（docs/booking.md「ネットの予約」）だけで使う。URL で引き継ぎ、会員登録では、登録の途中の情報に入れて運ぶ
+// ---------- 本人を確かめた後に戻る画面（next） ----------
+// 予約の途中（docs/booking.md「ネットの予約」）だけで使う。URL で引き継ぎ、LINE・Google からの会員登録では、登録の途中の情報に
+// 入れて運ぶ
 
 /** URL の next。予約を確かめる画面のほかは受け付けない（オープンリダイレクト防止） */
 export function nextOf(c: C) {
@@ -29,7 +30,7 @@ export function withNext(path: string, next: string | null | undefined, query: R
   return params ? `${path}?${params}` : path;
 }
 
-/** ログインしていない人を、ログイン画面へ移す */
+/** 本人を確かめていない人を、ログイン画面へ移す */
 export const toLogin = (c: C) => c.redirect(withNext("/login", nextOf(c)));
 
 // ---------- 再認証（重要操作の前の本人確認） ----------

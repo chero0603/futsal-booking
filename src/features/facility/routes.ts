@@ -6,10 +6,9 @@ import { closedDays, DAY_END, daysText, rateLine } from "../../domain/court-rate
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { bookerOf, type Facility, onFacility, phoneLink } from "../../http/facility.ts";
+import { type Facility, onFacility, phoneLink, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
-import { getSession } from "../../http/session.ts";
 import { guideBody, scheduleBody } from "./views.ts";
 
 export const facility = new Hono<AppEnv>();
@@ -36,12 +35,11 @@ facility.get(
     const last = lastDay(found, now);
     const asked = z.iso.date().catch(today).parse(c.req.query("from"));
     const from = asked < today || asked > last ? today : asked;
-    const s = await getSession(c);
     const uses = await c.var.store.courtUses.between(
       found.tenantId,
       timeOf(from, 0),
       timeOf(from, WEEK * DAY_END),
-      s && bookerOf(s.user),
+      await visitorOf(c),
     );
     const table = schedule({ courts: found.courts, uses, rules: found, from, now });
     const linkTo = (date: string) => (date > today ? `${found.path}?from=${date}` : found.path);

@@ -1,11 +1,12 @@
-// e2e の項目: 会員が、スケジュール表の空きを押して、コートを予約する（枠を選ぶ、本人を確かめる、確定する、表に出る、先に埋まる）。
-// scripts/e2e.mjs が順に読む。空きと料金の決まりは test/booking.test.ts、画面の細かい場合分けは test/booking-screens.test.ts
+// e2e の項目: お客さんが、スケジュール表の空きを押して、コートを予約する（枠を選ぶ、本人を確かめる、確定する、表に出る、先に埋まる）。
+// 会員登録をしない人と会員の、両方で確かめる。scripts/e2e.mjs が順に読む。空きと料金の決まりは test/booking.test.ts、画面の細かい
+// 場合分けは test/booking-screens.test.ts・booking-guest-screens.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPasskeyBrowser } from "./browser.mjs";
 import { addFacility, fullDate, openCourts, PHONE, press, textOf, unexpected, watch, WIDE } from "./facility.mjs";
-import { B, db, log, one, q, resetThrottle } from "./harness.mjs";
+import { B, db, log, one, q, resetThrottle, throttleKey, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
 const NAME = "いりえフットサル";
@@ -78,11 +79,10 @@ await step(
 );
 
 const GUEST = "irie-guest@example.com";
-await step("ログインしていなくても、会員登録の後に、選んだ枠のまま続けられる", async () => {
-  await phone.getByRole("link", { name: "この内容で進む" }).tap();
-  const book = path("A", 19.5, 22, "student");
+/** 会員でない人が、メールのコードで本人を確かめて、選んだ枠（book）の画面に戻る */
+async function identify(book) {
   await phone.waitForURL(`${B}/login?${nextOf(book)}`);
-  await phone.getByText("終わると、選んだ枠に戻ります。").waitFor();
+  await heading(phone, "予約する方の確認");
   resetThrottle();
   const mark = log.length;
   await phone.fill("#email", GUEST);
@@ -90,12 +90,15 @@ await step("ログインしていなくても、会員登録の後に、選ん�
   await phone.waitForURL(`${B}/login/email/code?${nextOf(book)}`);
   await phone.fill("#otp", codeOf(await waitMail((m) => m.to === GUEST, mark)));
   await press(phone, "確認する");
-  await phone.waitForURL(`${B}/signup`);
-  await phone.fill("#username", "いりえ");
-  await press(phone, "登録する");
   await phone.waitForURL(B + book);
   await heading(phone, "確かめて、確定する");
+}
+await step("会員でない人は、メールアドレスと確認コードだけで、会員登録をせずに、選んだ枠のまま続けられる", async () => {
+  await phone.getByRole("link", { name: "この内容で進む" }).tap();
+  await phone.getByText("会員でない方も、メールアドレスだけで予約できます。会員登録は要りません。").waitFor();
+  await identify(path("A", 19.5, 22, "student"));
   assert.match(await textOf(phone.locator("main")), /19:30〜22:00 いりえフットサル・Aコート・学生/);
+  assert.equal(userId(GUEST), undefined, "会員を作らない");
 });
 
 await step(
@@ -171,8 +174,117 @@ await step("確かめている間に埋まると、「先に予約が入りま�
   assert.equal(q(`SELECT 1 FROM "booking" WHERE "tenantId" = 'irie'`).length, 3);
 });
 
+await step(
+  "確かめた状態は 1 時間で切れ、もう一度確かめるまで、予約することも、自分の予約を見ることもできない",
+  async () => {
+    const guest = JSON.stringify({ email: GUEST });
+    const { createdAt, expiresAt } = one(
+      'SELECT "createdAt", "expiresAt" FROM "verification" WHERE "value" = ?',
+      guest,
+    );
+    assert.equal(Date.parse(expiresAt) - Date.parse(createdAt), 3600_000);
+    await phone.goto(PAGE);
+    assert.deepEqual(await taken(phone, "A"), ["19時30分から22時まで、 あなたの予約"]);
+    db.prepare('UPDATE "verification" SET "expiresAt" = ? WHERE "value" = ?').run(new Date().toISOString(), guest);
+    await phone.reload();
+    assert.deepEqual(await taken(phone, "A"), ["19時30分から22時まで、 いりえFC"]);
+    const book = path("A", 10, 11);
+    await phone.goto(B + book);
+    await identify(book);
+  },
+);
+
+await step("予約した後の画面から、ユーザーネームを入れるだけで会員になれて、それまでの予約を引き継ぐ", async () => {
+  await press(phone, "予約を確定する");
+  await heading(phone, "予約できました");
+  const done = phone.url();
+  await heading(phone, "次から、もっと早く");
+  await phone.fill("#username", "いりえ");
+  await press(phone, "会員になる");
+  await phone.waitForURL(`${B}/mypage?done=registered`);
+  await phone.goto(done);
+  await heading(phone, "予約できました");
+  assert.equal(await phone.getByRole("button", { name: "会員になる" }).count(), 0);
+  await phone.goto(PAGE);
+  assert.deepEqual(await taken(phone, "A"), ["10時から11時まで、 あなたの予約", "19時30分から22時まで、 あなたの予約"]);
+  await phone.goto(B + path("A", 12, 13));
+  assert.deepEqual([await phone.inputValue("#name"), await phone.inputValue("#phone")], ["入江 一郎", "09033330001"]);
+  await press(phone, "予約を確定する");
+  await heading(phone, "予約できました");
+  const customers = q(`SELECT "userId", "email" FROM "customer" WHERE "tenantId" = 'irie' AND "phone" = '09033330001'`);
+  assert.deepEqual(
+    customers.map((row) => ({ ...row })),
+    [{ userId: userId(GUEST), email: GUEST }],
+    "お客さんの行は 1 つのまま",
+  );
+});
+
+const BOOK = path("A", 14, 15);
+await step("コードを確かめるまで、そのアドレスが会員か、施設のお客さんかは、画面にも応答の違いにも出ない", async () => {
+  const REGULAR = "irie-regular@example.com";
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "createdAt") VALUES ('irie-regular', 'irie', ?, '常連', '09033330009', ?)`,
+  ).run(REGULAR, new Date().toISOString());
+  assert.ok(userId(MEMBER), "会員");
+  resetThrottle();
+  const seen = [];
+  for (const email of [MEMBER, REGULAR, "irie-nobody@example.com"]) {
+    const visitor = new Client(UA.iphone);
+    const sent = await visitor.post(`/login/email?${nextOf(BOOK)}`, { email });
+    const page = await visitor.get(sent.location);
+    const wrong = await visitor.post(`/login/email/verify?${nextOf(BOOK)}`, { otp: "000000" });
+    const resent = await visitor.post(`/login/email/resend?${nextOf(BOOK)}`);
+    seen.push(
+      [sent, page, wrong, resent].map((res) => ({
+        status: res.status,
+        location: res.location,
+        headers: [...res.headers.keys()],
+        cookies: [...visitor.cookies.keys()],
+        text: res.text
+          .replace(/<p>[^<]*に6桁のコードを送りました。/, "<p>＊に6桁のコードを送りました。")
+          .replace(/data-wait="\d+"/, 'data-wait="N"'),
+      })),
+    );
+  }
+  assert.deepEqual(
+    seen[0].map(({ status }) => status),
+    [302, 200, 400, 200],
+  );
+  assert.deepEqual(seen[1], seen[0]);
+  assert.deepEqual(seen[2], seen[0]);
+});
+
+await step(
+  "予約の途中で送るコードにも、ログインと同じ回数制限がかかる。利用を停止された会員は、登録なしでも予約できない",
+  async () => {
+    const login = `/login?${nextOf(BOOK)}`;
+    const visitor = new Client(UA.iphone);
+    const send = (email) => visitor.post(`/login/email?${nextOf(BOOK)}`, { email });
+    resetThrottle();
+    const mark = log.length;
+    db.prepare('UPDATE "user" SET "banned" = 1 WHERE "email" = ?').run(MEMBER);
+    await send(MEMBER);
+    const otp = codeOf(await waitMail((m) => m.to === MEMBER, mark));
+    const refused = await visitor.post(`/login/email/verify?${nextOf(BOOK)}`, { otp });
+    assert.equal(refused.location, `/login?error=BANNED_USER&${nextOf(BOOK)}`);
+    assert.match((await visitor.get(refused.location)).text, /運営が利用を停止しています/);
+    assert.equal((await visitor.get(BOOK)).location, login);
+    // 停止の前に、登録なしで確かめていた端末でも、進めない
+    plantSignUp(visitor, { email: MEMBER });
+    assert.equal((await visitor.get(BOOK)).location, login);
+    db.prepare('UPDATE "user" SET "banned" = 0 WHERE "email" = ?').run(MEMBER);
+
+    db.prepare('UPDATE "throttle" SET "count" = 5, "lastAt" = "lastAt" - 600000 WHERE "key" = ?').run(
+      throttleKey("otp:email:", MEMBER),
+    );
+    const over = await send(MEMBER);
+    assert.equal(over.status, 400);
+    assert.match(over.text, /送信回数の上限に達しました。/);
+    assert.ok(over.text.includes(`action="/login/email?${nextOf(BOOK)}"`), "選んだ枠は忘れない");
+  },
+);
+
 await step("会員は、メール・LINE・Google・顔や指紋のどれでログインしても、選んだ枠に戻る", async () => {
-  const book = path("A", 10, 12);
   const { context, page, problems: errors } = await openPasskeyBrowser(browser);
   await context.addCookies([...member.cookies].map(([name, value]) => ({ name, value, url: B })));
   await page.goto(`${B}/passkeys/add`);
@@ -182,21 +294,21 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     await page.goto(`${B}/mypage`);
     await press(page, "ログアウト");
     await page.waitForURL(`${B}/login`);
-    await page.goto(B + book);
-    await page.waitForURL(`${B}/login?${nextOf(book)}`);
+    await page.goto(B + BOOK);
+    await page.waitForURL(`${B}/login?${nextOf(BOOK)}`);
   };
   await logout();
   await page.click("text=顔・指紋でログイン");
-  await page.waitForURL(B + book);
+  await page.waitForURL(B + BOOK);
   await logout();
   resetThrottle();
   const mark = log.length;
   await page.fill("#email", MEMBER);
   await press(page, "コードを送る");
-  await page.waitForURL(`${B}/login/email/code?${nextOf(book)}`);
+  await page.waitForURL(`${B}/login/email/code?${nextOf(BOOK)}`);
   await page.fill("#otp", codeOf(await waitMail((m) => m.to === MEMBER, mark)));
   await press(page, "確認する");
-  await page.waitForURL(B + book);
+  await page.waitForURL(B + BOOK);
   await context.close();
   assert.deepEqual(errors, []);
 
@@ -204,11 +316,11 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
   // 会員登録を経て枠に戻ることを確かめる（相手から戻る所は test/login-next.test.ts）
   for (const provider of ["line", "google"]) {
     const visitor = new Client(UA.iphone);
-    const sent = await visitor.post(`/login/${provider}?${nextOf(book)}`);
+    const sent = await visitor.post(`/login/${provider}?${nextOf(BOOK)}`);
     const state = new URL(sent.location).searchParams.get("state");
     const { value } = one(`SELECT "value" FROM "verification" WHERE "value" LIKE '%' || ? || '%'`, state);
     const saved = JSON.parse(value);
-    assert.deepEqual([saved.callbackURL, saved.errorURL], [book, `/login?${nextOf(book)}`]);
+    assert.deepEqual([saved.callbackURL, saved.errorURL], [BOOK, `/login?${nextOf(BOOK)}`]);
     const address = `irie-${provider}@example.com`;
     plantSignUp(visitor, { account: { providerId: provider, accountId: `irie-${provider}` } });
     const back = await visitor.get(`${saved.errorURL}&error=SIGNUP_REQUIRED`);
@@ -217,8 +329,8 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     const since = log.length;
     assert.equal((await visitor.post("/signup", { username: "x", email: address })).location, "/signup/verify");
     const code = codeOf(await waitMail((m) => m.to === address, since));
-    assert.equal((await visitor.post("/signup/verify", { otp: code })).location, book);
-    assert.match((await visitor.get(book)).text, /確かめて、確定する/);
+    assert.equal((await visitor.post("/signup/verify", { otp: code })).location, BOOK);
+    assert.match((await visitor.get(BOOK)).text, /確かめて、確定する/);
   }
 });
 

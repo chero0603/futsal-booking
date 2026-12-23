@@ -1,4 +1,5 @@
-// 会員が見る、自分の予約（docs/booking.md「ネットの予約」）。どの文も、会員の予約（OWNED）だけを読む。入れる所は bookings.ts の reserve
+// 本人（会員か、登録なしで予約した人）が見る、自分の予約（docs/booking.md「ネットの予約」）。どの文も、本人の予約（OWNED）だけを
+// 読む。入れる所は bookings.ts の reserve
 import { z } from "zod";
 import type { Period } from "../../domain/schedule.ts";
 import { ACTIVE } from "./bookings.ts";
@@ -14,7 +15,7 @@ const ownRow = z.object({
   code: z.string(),
   court: z.string(),
 });
-/** 会員の、取り消していない予約を読む文の、はじめ。値は、会員の番号・アドレス・施設の順に渡す */
+/** 本人の、取り消していない予約を読む文の、はじめ。値は、会員の番号・アドレス・施設の順に渡す */
 const SELECT = `SELECT b.*, c."name" AS "court" FROM "customer" p
   JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id" JOIN "court" c ON c."id" = b."courtId"
   WHERE ${OWNED} AND p."tenantId" = ? AND b."status" <> 'canceled'`;
