@@ -66,14 +66,7 @@ export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<voi
 }
 
 /**
- * 送れなかったものを、送り直すまでの分。1 分から 2 倍ずつ、1 時間まで延ばす（30 回で、丸 1 日ほど）。もう届いているかもしれないもの
- * は、10 分から延ばす
- */
-const waitMinutes = ({ attempts, unsure }: { attempts: number; unsure: number }, isUnsure: boolean) =>
-  Math.min(isUnsure ? 10 * 2 ** (unsure - 1) : 2 ** (attempts - 1), 60);
-
-/**
- * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは、間隔を延ばして、決めた回数まで送り直す。
+ * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは、間隔を 1 時間まで延ばして送り直す。
  * 送る直前に 1 通ずつ確保（リース）するので、Cron とリクエストが重なっても二重に送らず、途中で入った急ぎのメールが、
  * たまっているお知らせより先に出て、取り消された予約のお知らせは出ない。
  * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
@@ -96,7 +89,7 @@ export async function sendPendingMails(
       await send({ to: message.to, subject: message.subject, text: message.text });
     } catch (e) {
       const isUnsure = e instanceof MaybeSent;
-      const nextAttemptAt = new Date(now.getTime() + waitMinutes(message, isUnsure) * 60_000);
+      const nextAttemptAt = new Date(now.getTime() + Math.min(2 ** (message.attempts - 1), 60) * 60_000);
       const willRetry = await store.retry(message.id, lockedUntil, { nextAttemptAt, isUnsure });
       log.emit({ event: willRetry ? "notification.retry" : "notification.send_failed" });
       if (isUnsure) return;

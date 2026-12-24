@@ -56,59 +56,21 @@ test("送れなければ、送信待ちに残して、次の処理で送り直�
   assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
 });
 
-test("送れない間は、間隔を 1 分から 1 時間まで延ばして送り直し、30 回（丸 1 日ほど）であきらめて、送信待ちから消す", async () => {
-  const o = await queued();
-  assert.deepEqual(await gaps(o, new Error("宛先が無い"), 2), [
-    1,
-    2,
-    4,
-    8,
-    16,
-    32,
-    ...Array.from({ length: 23 }, () => 60),
-  ]);
-  assert.equal(o.rows(), 0);
-  assert.deepEqual(
-    [o.events.length, o.events.indexOf("notification.send_failed")],
-    [30, 29],
-    "もう送らないことは、最後の 1 回だけに残す",
-  );
+test("送れない間は、間隔を 1 分から 1 時間まで延ばして、届くまで送り直す。届いたか分からないときも同じ（2 通届くことはある）", async () => {
+  for (const error of [new Error("つながらない"), new MaybeSent("返事が来ない")]) {
+    const o = await queued();
+    assert.deepEqual(
+      await gaps(o, error, 3),
+      [1, 2, 4, 8, 16, 32, ...Array.from({ length: 70 }, () => 60)],
+      error.message,
+    );
+    assert.deepEqual([o.rows(), new Set(o.events)], [1, new Set(["notification.retry"])]);
+    await o.run(4 * 24 * 60);
+    assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
+  }
 });
 
-test("届いたか分からないメールは、2 通届くことがあるので、10 分と 20 分おいて、3 回までにする", async () => {
-  const o = await queued();
-  assert.deepEqual(await gaps(o, new MaybeSent("返事が来ない"), 1), [10, 20]);
-  assert.equal(o.rows(), 0);
-  assert.deepEqual(o.events, ["notification.retry", "notification.retry", "notification.send_failed"]);
-});
-
-test("送れない間が続いた後に、届いたか分からなくなったものも、10 分と 20 分おいて送り直す。送れない間の回数は、数に入れない", async () => {
-  const o = await queued();
-  const tried: string[] = [];
-  /** はじめの 4 回と、6 回めは、つながらない */
-  const errors = [1, 1, 1, 1, 0, 1, 0, 0].map((down) =>
-    down ? new Error("つながらない") : new MaybeSent("返事が来ない"),
-  );
-  for (let at = 0; at < 300; at++)
-    await o.run(at, async () => {
-      const error = errors[tried.length] ?? assert.fail("送りすぎ");
-      tried.push(`${at} ${error.message}`);
-      throw error;
-    });
-  assert.deepEqual(tried, [
-    "0 つながらない",
-    "1 つながらない",
-    "3 つながらない",
-    "7 つながらない",
-    "15 返事が来ない",
-    "25 つながらない",
-    "57 返事が来ない",
-    "77 返事が来ない",
-  ]);
-  assert.deepEqual([o.rows(), o.events.at(-2), o.events.at(-1)], [0, "notification.retry", "notification.send_failed"]);
-});
-
-test("送る途中で処理が落ちたら、確保の期限（10 分）が過ぎてから送り直す。もう届いているかもしれないので 3 回までで、毎日の掃除で消す", async (t) => {
+test("送る途中で処理が落ちたら、確保の期限（10 分）が過ぎてから送り直す。何度落ちても、毎日の掃除では消さない", async (t) => {
   const o = await queued();
   /** 返事の無いまま、処理が落ちる */
   const die = async (at: number) => {
@@ -120,17 +82,14 @@ test("送る途中で処理が落ちたら、確保の期限（10 分）が過�
     await new Promise((resolve) => setImmediate(resolve));
     return tried;
   };
-  const clean = async (at: number) => {
-    t.mock.timers.enable({ apis: ["Date"], now: START + at * MINUTE });
-    await cleanup(o.binding);
-    t.mock.timers.reset();
-    return o.rows();
-  };
   assert.equal(await die(0), true);
   assert.equal(await die(10), false, "期限までは、ほかの処理が送っているかもしれない");
-  assert.deepEqual([await clean(11), await die(11), await die(22)], [1, true, true]);
-  assert.equal(await clean(32), 1, "期限までは、送っている途中かもしれない");
-  assert.deepEqual([await die(24 * 60), await clean(33)], [false, 0]);
+  for (let at = 11; at < 24 * 60; at += 11) assert.equal(await die(at), true);
+  t.mock.timers.enable({ apis: ["Date"], now: START + 48 * 60 * MINUTE });
+  await cleanup(o.binding);
+  t.mock.timers.reset();
+  await o.run(48 * 60);
+  assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
 });
 
 test("送信待ち通知は同時に処理しても同じ行を二重に取得しない", async () => {
