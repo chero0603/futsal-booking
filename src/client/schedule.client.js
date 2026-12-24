@@ -61,13 +61,15 @@
   let changed = null;
 
   /**
-   * 台帳の欄の内容。打っている途中の欄は、前に受け取った値にする（途中の日付や名前では、表が別の週に、料金が別の人のものになる）
+   * 台帳の欄の内容。打っている途中の欄（まだ変え終えていないか、日付としてそろっていない欄）は、前に受け取った値にする（途中の日付や
+   * 名前では、表が別の週に、料金が別の人のものになる）
    */
   function draftOf() {
     const draft = new FormData(form);
     const at = document.activeElement;
-    const isTyping = at !== changed && at.matches("form[data-draft] :is(input:not([type=checkbox]), textarea)");
-    if (isTyping) draft.set(at.id, at.defaultValue);
+    const isDone = at === changed && at.validity.valid;
+    if (!isDone && at.matches("form[data-draft] :is(input:not([type=checkbox]), textarea)"))
+      draft.set(at.id, at.defaultValue);
     draft.set("do", "draft");
     return draft;
   }

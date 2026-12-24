@@ -6,7 +6,7 @@ import { addDays } from "../src/domain/jst.ts";
 import { filled, hide, isFresh, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, form, free, MEMBER, OWNER, panel, table, unfold } from "./ledger.mjs";
+import { day, follow, form, free, MEMBER, OWNER, panel, table, unfold } from "./ledger.mjs";
 
 const nextDay = addDays(day, 1);
 const browser = await chromium.launch();
@@ -33,7 +33,7 @@ await step(
     const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
     await open.clock.install();
     await table(open);
-    await free(open, "B", "13時").click();
+    await follow(free(open, "B", "13時"));
     await open.selectOption("#end", { label: "16:00（3時間）" });
     await filled(open, "#price", "24000");
     await open.fill("#teamName", "書いている途中");
@@ -83,7 +83,7 @@ await step(
 
     // 直している途中も、日付・時間・メモは残る
     await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
-    await panel(open).getByRole("link", { name: "予約を直す" }).click();
+    await follow(panel(open).getByRole("link", { name: "予約を直す" }));
     await open.fill("#date", nextDay);
     await open.locator(`#d-${nextDay} [aria-current]`).first().waitFor();
     await open.fill("#memo", "打っている途中");
@@ -118,7 +118,7 @@ await step(
     const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
     await open.clock.install();
     await table(open);
-    await free(open, "B", "13時").click();
+    await follow(free(open, "B", "13時"));
     await open.selectOption("#end", { label: "16:00（3時間）" });
     await filled(open, "#price", "24000");
     await open.fill("#name", "とちゅうの人");
@@ -169,7 +169,7 @@ await step("名前を打っている途中に 1 分たっても、メンバー�
       .run(date);
   setUntil(day);
   await table(open);
-  await free(open, "B", "13時").click();
+  await follow(free(open, "B", "13時"));
   await open.fill("#phone", "09011110001");
   await open.press("#phone", "Tab");
   await filled(open, "#price", "14000");
@@ -231,7 +231,7 @@ await step(
         .prepare(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json(?)) WHERE "tenantId" = ?`)
         .run(String(hidden), "kawabe");
     await table(open);
-    await free(open, "B", "13時").click();
+    await follow(free(open, "B", "13時"));
     await open.fill("#phone", "09011110001");
     await open.press("#phone", "Tab");
     await filled(open, "#name", "川辺 太郎");
@@ -264,15 +264,20 @@ await step("欄を変えたときに通信が切れていても、つながれ�
     await wait(open, 60);
   };
   await table(open);
-  await free(open, "B", "13時").click();
+  await follow(free(open, "B", "13時"));
   await lose(() => open.selectOption("#end", { label: "16:00（3時間）" }));
   await filled(open, "#price", "24000");
   await table(open);
   await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
-  await panel(open).getByRole("link", { name: "予約を直す" }).click();
+  await follow(panel(open).getByRole("link", { name: "予約を直す" }));
   const nextWeek = addDays(day, 7);
   await lose(() => open.fill("#date", nextWeek));
   await open.locator(`#d-${nextWeek} [aria-current]`).first().waitFor();
+  // 切れた後に、同じ日付を打ち直している途中なら、表の週は動かない
+  const undo = await interrupt("来週の人", 17, nextWeek);
+  await lose(() => open.fill("#date", addDays(day, 14)).then(() => open.press("#date", "Backspace")));
+  await open.locator(`#d-${nextWeek}`).getByRole("link", { name: "来週の人" }).waitFor();
+  undo();
 });
 
 await step("直す日付を打っている途中に 1 分たっても、表の週は動かない", async () => {
@@ -280,7 +285,7 @@ await step("直す日付を打っている途中に 1 分たっても、表の�
   await open.clock.install();
   await table(open);
   await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
-  await panel(open).getByRole("link", { name: "予約を直す" }).click();
+  await follow(panel(open).getByRole("link", { name: "予約を直す" }));
   const nextWeek = addDays(day, 7);
   await open.fill("#date", nextWeek);
   await open.locator(`#d-${nextWeek} [aria-current]`).first().waitFor();
@@ -296,7 +301,7 @@ await step("直す日付を打っている途中に 1 分たっても、表の�
 await step("選んである所をもう一度押したときに、通信が切れていても、入れた内容は消えない", async () => {
   const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
   await table(open);
-  await free(open, "B", "13時").click();
+  await follow(free(open, "B", "13時"));
   const answered = open.waitForResponse(/\/schedule\/new/);
   await open.fill("#name", "とちゅうの人");
   await open.press("#name", "Tab");
