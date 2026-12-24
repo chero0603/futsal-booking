@@ -99,6 +99,17 @@ test("修正後のコードでも落ちるテスト（依存が足りないと�
   }
 });
 
+test("足したテストだけか、既存テストの変更との混在なら、足したテストを消さずに、修正前のコードでも流す", (t) => {
+  for (const files of [{}, { "test/fixture.test.ts": "export {};\n" }]) {
+    const r = check(t, { ...files, "test/new.test.ts": "export {};\n" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^足した・変えたテストが、修正前のコードでも通りました/);
+    assert.match(r.stderr, /test\/new\.test\.ts（修正前のコード。終了コード 0）/);
+    assert.doesNotMatch(r.stderr, /fixture failure/);
+    assert.equal(r.dirty, "");
+  }
+});
+
 test("既存テストの変更にテスト以外の変更か削除が混ざれば、直したテストを、修正前のコードでも流す", (t) => {
   const addTest = `import assert from "node:assert/strict";
 import { add } from "../src/add.ts";
@@ -150,12 +161,16 @@ test("修正前のコードで落ちる再現テストは、出力を返す。�
   assert.deepEqual(there, ["false,true", "true,false"], "修正前では、足した・消したファイルも修正前に戻す");
   assert.match(r.stdout, /-1 !== 3/, "Issue の症状と比べられるよう、落ちた理由が入っている");
   assert.deepEqual([r.dirty, r.add], ["", FIXED]);
-  const place = /流した場所: (.+)/.exec(r.stdout)?.[1] ?? assert.fail(r.stdout);
+  const [place = "", ...others] = [...r.stdout.matchAll(/流した場所: (.+)/g)].map(([, found]) => found);
+  assert.deepEqual(others, [place], "修正前と修正後を、同じ複製で流す");
   assert.notEqual(place, realpathSync(r.dir));
   assert.ok(!existsSync(place), "終わったら複製を消す");
 });
 
-test("修正前のコードでも通るテストだけなら、理由と出力を出して止まる", (t) => {
+test("テストの変更が無いか、修正前のコードでも通るテストだけなら、理由を出して止まる", (t) => {
+  const untested = check(t, { "src/add.ts": FIXED });
+  assert.deepEqual([untested.status, untested.stdout], [1, ""]);
+  assert.match(untested.stderr, /テストがありません/);
   const files = { "src/add.ts": FIXED, "src/new.ts": "export {};\n", "src/old.ts": null };
   const r = check(t, { ...files, "test/add.test.ts": testOf(1, 0, 1) });
   assert.equal(r.status, 1);

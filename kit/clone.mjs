@@ -20,6 +20,7 @@ export function inClone(commit, work) {
     if (existsSync(modules)) symlinkSync(modules, join(dir, "node_modules"));
     return work(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // work が動かした処理（e2e の wrangler など）が、止まるまでのあいだに書き足すことがあるので、消し直す
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
