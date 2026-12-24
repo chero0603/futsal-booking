@@ -89,7 +89,7 @@ test("操作が終わらずに残った通知は、送らずに、24 時間た�
   assert.equal(o.rows(), 0);
 });
 
-test("送る途中で処理が落ちたら、確保の期限（10 分）が過ぎてから送り直す。何度落ちても、24 時間のうちは、毎日の掃除では消さない", async () => {
+test("送る途中で処理が落ちたら、確保の期限（2 分）が過ぎてから送り直す。何度落ちても、24 時間のうちは、毎日の掃除では消さない", async () => {
   const o = await queued();
   /** 返事の無いまま、処理が落ちる */
   const die = async (at: number) => {
@@ -102,8 +102,8 @@ test("送る途中で処理が落ちたら、確保の期限（10 分）が過�
     return tried;
   };
   assert.equal(await die(0), true);
-  assert.equal(await die(10), false, "期限までは、ほかの処理が送っているかもしれない");
-  for (let at = 11; at < 22 * 60; at += 11) assert.equal(await die(at), true);
+  assert.equal(await die(2), false, "期限までは、ほかの処理が送っているかもしれない");
+  for (let at = 3; at < 22 * 60; at += 3) assert.equal(await die(at), true);
   await o.clean(23);
   await o.run(23 * 60);
   assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);

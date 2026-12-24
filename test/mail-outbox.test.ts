@@ -89,7 +89,8 @@ test("画面の操作の後の処理は、お知らせを送らない（応答�
   assert.deepEqual(o.sent.slice(12), times(5));
 });
 
-test("申し込みの多いイベントの中止の知らせがたまっていても、後から入ったほかの施設の予約の確認が、操作の直後に、最初に出る。送り直すときも同じ", async () => {
+/** 100 人が申し込んだイベントを、中止したところ */
+async function canceled() {
   const o = await piled(0);
   const id =
     (await o.events.add("t1", event({ capacity: 100 }), STAFF, timeOf("2026-12-18", 0))) ??
@@ -97,6 +98,23 @@ test("申し込みの多いイベントの中止の知らせがたまってい�
   for (let i = 0; i < 100; i++) fill(o.db, id, 1);
   o.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
   await o.events.cancel("t1", id, log(), { entered: { subject: "中止", text: "" }, waiting: null }, at(0));
+  return o;
+}
+
+test("イベントの中止の後の送信が、途中で止められても（応答の後に動けるのは 30 秒まで）、10 分以内に、100 人の全員に送り終える", async () => {
+  const o = await canceled();
+  // 8 通めを渡したところで、止められる
+  await new Promise<void>((stop) => {
+    o.mailer.after = () => (o.sent.length < 8 ? Promise.resolve() : new Promise(() => stop()));
+    void o.deliver(false, 0);
+  });
+  o.mailer.after = async () => {};
+  for (let minute = 1; minute <= 10; minute++) await o.deliver(true, minute);
+  assert.deepEqual(o.db.prepare('SELECT "to" FROM "mailOutbox"').all(), []);
+});
+
+test("申し込みの多いイベントの中止の知らせがたまっていても、後から入ったほかの施設の予約の確認が、操作の直後に、最初に出る。送り直すときも同じ", async () => {
+  const o = await canceled();
   const byGuest = { actor: { type: "guest", id: "", device: "" }, detail: "" } as const;
   await o.bookings.add("t2", booking({ courtId: "Z" }), byGuest, () => mail("予約の確認"), o.later);
   o.mailer.after = async (subject) => {

@@ -3,7 +3,8 @@ import type { Mail } from "../domain/mail.ts";
 import { mailOutboxStore } from "./db/mail-outbox.ts";
 import { MaybeSent } from "./maybe-sent.ts";
 
-const LEASE_MS = 10 * 60_000;
+/** 1 通を確保しておく時間。送るのは 30 秒で打ち切る（mail.ts の sendMail）ので、過ぎても残っていれば、送る途中で処理が止まっている */
+const LEASE_MS = 2 * 60_000;
 
 /** 1 回の処理で送る数と、前の日のお知らせも送るか */
 type Run = { limit: number; reminders: boolean };
