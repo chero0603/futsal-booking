@@ -61,7 +61,7 @@ test("会員が予約すると、確かめたアドレスのお客さんの行�
   assert.deepEqual(customers(db), [row, ["t2", "u1", "taro@example.jp", TARO.name, TARO.phone]]);
   // アプリを通さずに足しても、同じ会員の 2 行めは、データベースが断る
   const copy = db.db.prepare(
-    `INSERT INTO "customer" SELECT 'copy', "tenantId", "userId", NULL, "name", "phone", "createdAt" FROM "customer" WHERE "tenantId" = 't1'`,
+    `INSERT INTO "customer" SELECT 'copy', "tenantId", "userId", NULL, "name", "phone", 0, "createdAt" FROM "customer" WHERE "tenantId" = 't1'`,
   );
   assert.throws(() => copy.run(), /UNIQUE/);
 });
@@ -257,6 +257,38 @@ test("前に予約した名前と電話番号を、いちばん新しい予約�
   await reserve(db, taro, 10, { tenantId: "t2", courtId: "Z", customer: latest, now: at(2) });
   assert.deepEqual(await db.ownBookings.contact(taro), latest);
   assert.equal(await db.ownBookings.contact(db.addUser("u2", "jiro@example.jp")), null);
+});
+
+test("電話番号から引くのは、スタッフが番号を聞いた人が先。ネットで名乗っただけの人は、ほかにいないときだけ", async () => {
+  const db = facilityDb();
+  const [taro, hanako] = ["taro", "hanako"].map((name) => ({ userId: null, email: `${name}@example.jp` }));
+  assert.ok(taro && hanako);
+  let hour = 9;
+  /** 1 分後に、ネットで予約する */
+  const online = (booker: Booker, name: string, phone = TARO.phone) =>
+    reserve(db, booker, ++hour, { customer: { name, phone }, now: new Date(NOW.getTime() + hour * 60_000) });
+  const latest = async () => (await db.customers.latest("t1", TARO.phone))?.name;
+  await online(hanako, "鈴木 花子");
+  assert.equal(await latest(), "鈴木 花子");
+  const entered = booking({ ...span(h(9), h(10)), customer: { ...TARO, email: taro.email } });
+  await db.bookings.add("t1", entered, log(), noMail, NOW);
+  await online(hanako, "鈴木 花子");
+  assert.equal(await latest(), TARO.name);
+  // 本人が、聞いたとおりの番号と名前でネットの予約をしても、スタッフが聞いた人のまま
+  await online(taro, TARO.name);
+  await online(hanako, "鈴木 花子");
+  assert.equal(await latest(), TARO.name);
+  // ネットで名前を変えたら、名乗っただけの人になる
+  await online(taro, "山田 タロウ");
+  await online(hanako, "鈴木 花子");
+  assert.equal(await latest(), "鈴木 花子");
+  // 番号を変えたときも同じ
+  await db.bookings.add("t1", { ...entered, times: [time({ ...span(h(21), h(22)) })] }, log(), noMail, NOW);
+  assert.equal(await latest(), TARO.name);
+  await online(taro, TARO.name, "09000000009");
+  await online(taro, TARO.name);
+  await online(hanako, "鈴木 花子");
+  assert.equal(await latest(), "鈴木 花子");
 });
 
 test("会員がアドレスを変えると、お客さんの行も新しいアドレスになる。前のアドレスを後で使う人には見えない", async () => {

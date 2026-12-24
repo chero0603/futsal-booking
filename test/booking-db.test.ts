@@ -85,7 +85,7 @@ test("同じアドレスのお客さんは 1 行のまま。名前と電話番�
   await add(11, { ...MAIL, name: "山田 花子", phone: "09000000002" });
   // アプリを通さずに足しても、2 行めはデータベースが断る
   const copy = db.prepare(
-    `INSERT INTO "customer" SELECT 'copy', "tenantId", NULL, "email", "name", "phone", "createdAt" FROM "customer"`,
+    `INSERT INTO "customer" SELECT 'copy', "tenantId", NULL, "email", "name", "phone", 1, "createdAt" FROM "customer"`,
   );
   assert.throws(() => copy.run(), /UNIQUE/);
   assert.deepEqual(rows("customer", "email", "name", "phone"), [["taro@example.jp", "山田 花子", "09000000002"]]);

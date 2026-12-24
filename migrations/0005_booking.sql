@@ -7,6 +7,7 @@ create table "customer" (
   "email" text, -- 同じ施設では、1 つのアドレスに 1 行。聞いていなければ null
   "name" text not null,
   "phone" text not null, -- ハイフンなしの数字
+  "byStaff" integer not null default 0 check ("byStaff" in (0, 1)), -- 名前と電話番号を、スタッフが聞いて入れたか（ネットで名乗っただけなら 0）
   "createdAt" text not null,
   unique ("tenantId", "id"),
   unique ("userId", "tenantId"), -- 施設をまたいで、会員とアドレスから引けるように、どちらも先に置く
