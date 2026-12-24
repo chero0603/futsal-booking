@@ -1,6 +1,7 @@
 // 変異の計測。既定は --diff（既定ブランチとの分岐点から変えた行）。--all は対象の全体で、どの生き残りにも当たらない古い記録も知らせる
 import { defaultBranch } from "./default-branch.mjs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { inClone } from "./clone.mjs";
 import { loadAllowed, loadConfig } from "./load-config.mjs";
 import {
   ALLOWED_FILE,
@@ -10,7 +11,6 @@ import {
   survivorsMessage,
   wholeRanges,
 } from "./mutation.ts";
-import { runMutation } from "./run-mutation.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 // 計測を始めたあとで開発を続けても、記録の照合には計測したコミットを使う。
@@ -20,6 +20,15 @@ const read = (file) => {
   if (!sources.has(file)) sources.set(file, git("show", `${head}:${file}`));
   return sources.get(file);
 };
+/** 計測するコミットの複製で、ranges に変異を当てるコマンド（line）を動かした標準出力。最後まで測れなければ投げる */
+const measure = (line, ranges) =>
+  inClone(head, (cwd) => {
+    const [command = "", ...args] = line.split(/\s+/).filter(Boolean);
+    const stdio = ["ignore", "pipe", "inherit"];
+    const r = spawnSync(command, [...args, ...ranges], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio });
+    if (r.status === 0) return r.stdout;
+    throw new Error(`変異の計測が未完了です（${line}）\n${r.stdout ?? ""}${r.error ?? r.signal ?? ""}`);
+  });
 /** どの生き残りにも当たらなかった記録を知らせる（全体に当てたときだけ意味がある） */
 const reportStale = (stale) => {
   for (const { file, code, change } of stale)
@@ -56,7 +65,7 @@ if (!ranges.length) {
 } else {
   console.log(head, "計測対象（完了の表示がない場合は全範囲が未確定）", ranges.join(" "));
   const started = performance.now();
-  const { left, kept, stale } = checkSurvivors(runMutation(mutation, ranges, head), allowed, read);
+  const { left, kept, stale } = checkSurvivors(measure(mutation.command, ranges), allowed, read);
   console.log(
     `計測完了（${Math.round((performance.now() - started) / 1000)} 秒）。理由を記録して残したもの ${kept} 件`,
   );

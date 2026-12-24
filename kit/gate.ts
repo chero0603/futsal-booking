@@ -186,13 +186,14 @@ export const securityReviewFiles = (changed: string[], paths: string[]) =>
 type Result = { status: string; conclusion: string | null };
 type Job = Result & { steps: (Result & { name: string })[] };
 
+/** 終わっていて、成功しているか（スキップと取り消しは成功にしない） */
+export const succeeded = <T extends Result>(item: T | undefined): item is T =>
+  item?.status === "completed" && item.conclusion === "success";
+
 /** PR のマージ前と main の監査で同じジョブ・工程を照合する。 */
 export function ciPassed(ci: Job | undefined, extra: Job | undefined, event?: "push"): boolean {
-  const success = (item: Result) => item.status === "completed" && item.conclusion === "success";
   const passed = (job: Job | undefined, names: string[]) =>
-    job !== undefined &&
-    success(job) &&
-    names.every((name) => job.steps.some((step) => step.name === name && success(step)));
+    succeeded(job) && names.every((name) => job.steps.some((step) => step.name === name && succeeded(step)));
   return (
     passed(ci, ["Install dependencies", "Check code and tests", "Check secrets"]) &&
     passed(extra, [event === "push" ? "Verify merge evidence" : "Measure decisions"])

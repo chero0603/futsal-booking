@@ -4,22 +4,17 @@
 // その Issue を閉じる PR のうち、URL をまだコメントしていない PR にだけコメントする（作った後にコメントが失敗しても、もう一度
 // 出せば貼られる）。gh の `gh issue artifact` を使うので、どの AI エージェントでも同じに出せる。gh が 2.103.0 より古ければ、
 // 何も書かずに 1 で止まる
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { capture, stop } from "./command.mjs";
 
 const NAME = "変更の解説";
 const MIN = [2, 103, 0];
 const USAGE = "使い方: node kit/explain-publish.mjs <Markdown のファイル> <PR 番号>...";
 
-const stop = (message) => {
-  console.error(message);
-  process.exit(1);
-};
 const gh = (...args) => {
-  const r = spawnSync("gh", args, { encoding: "utf8" });
-  if (r.status !== 0)
-    stop(`gh ${args.slice(0, 3).join(" ")} が失敗しました（${(r.stderr ?? r.error?.message ?? "").trim()}）。`);
-  return r.stdout;
+  const r = capture("gh", ...args);
+  if (!r.ok) stop(`gh ${args.slice(0, 3).join(" ")} が失敗しました（${r.err}）。`);
+  return r.out;
 };
 
 const [file, ...prs] = process.argv.slice(2);

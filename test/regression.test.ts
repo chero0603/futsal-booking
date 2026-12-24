@@ -1,13 +1,14 @@
-// バグ修正の PR の再現テストが、修正前のコードで落ちるかの確かめ。判定（kit/regression.ts）と、作業ツリーを修正前に戻して
+// バグ修正の PR の再現テストが、修正前のコードで落ちるかの確かめ。判定（kit/regression.ts）と、一時の複製を修正前に戻して
 // 流す処理（kit/run-regression.mjs。一時的な git リポジトリで、本物の node --test を動かす）
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import { parseKitConfig } from "../kit/config.ts";
 import { regressionBlocker, regressionPlan } from "../kit/regression.ts";
+import { commit, git } from "./kit.ts";
 
 const TESTS = [
   { paths: ["test/"], extensions: [".test.ts"], command: "node --test" },
@@ -66,28 +67,12 @@ function check(t: { after: (fn: () => void) => void }, files: Record<string, str
   const base = mkdtempSync(join(tmpdir(), "regression-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const dir = join(base, "work");
-  mkdirSync(dir);
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
-      cwd: dir,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  const commit = (changes: Record<string, string | null>) => {
-    for (const [name, text] of Object.entries(changes)) {
-      mkdirSync(dirname(join(dir, name)), { recursive: true });
-      if (text === null) rmSync(join(dir, name));
-      else writeFileSync(join(dir, name), text);
-    }
-    git("add", "-A");
-    git("commit", "-q", "-m", "変更");
-  };
-  git("init", "-q", "-b", "main");
-  commit({ "test/fixture.test.ts": 'throw new Error("fixture failure");\n', "test/pass.test.ts": "export {};\n" });
-  commit({ "src/add.ts": "export const add = (a: number, b: number) => a - b;\n", "src/old.ts": "export {};\n" });
-  git("update-ref", "refs/remotes/origin/main", "HEAD");
-  git("switch", "-q", "-c", "fix/9-add");
-  commit(files);
+  git(base, "init", "-q", "-b", "main", dir);
+  commit(dir, { "test/fixture.test.ts": 'throw new Error("fixture failure");\n', "test/pass.test.ts": "export {};\n" });
+  commit(dir, { "src/add.ts": "export const add = (a: number, b: number) => a - b;\n", "src/old.ts": "export {};\n" });
+  git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(dir, "switch", "-q", "-c", "fix/9-add");
+  commit(dir, files);
   const module = new URL("../kit/run-regression.mjs", import.meta.url).href;
   const tests = [{ ...TESTS[0], command }];
   // このテスト自体が node --test の中で動くので、内側の node --test を別の実行として動かす
@@ -99,22 +84,33 @@ catch (e) { console.error(e.message); process.exitCode = 1; }`;
     cwd: dir,
     encoding: "utf8",
   });
-  return { ...r, dirty: git("status", "--porcelain"), add: readFileSync(join(dir, "src/add.ts"), "utf8") };
+  return { ...r, dir, dirty: git(dir, "status", "--porcelain"), add: readFileSync(join(dir, "src/add.ts"), "utf8") };
 }
 
 const FIXED = "export const add = (a: number, b: number) => a + b;\n";
-test("新規テストだけ、または既存テストとの混在なら追加したテストで従来の再現判定をする", (t) => {
-  const added = { "test/new.test.ts": 'throw new Error("new failure");\n' };
-  for (const files of [added, { ...added, "test/fixture.test.ts": "export {};\n" }]) {
-    const r = check(t, files);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /new failure/);
-    assert.doesNotMatch(r.stdout, /修正後のコード|fixture failure/);
+test("修正後のコードでも落ちるテスト（依存が足りないときも）は、再現とみなさずに止まる", (t) => {
+  const missing = 'import "a-package-the-clone-does-not-have";\n';
+  for (const text of ['throw new Error("new failure");\n', missing]) {
+    const r = check(t, { "src/add.ts": FIXED, "test/new.test.ts": text });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^修正後のコードで、テストが落ちました/);
+    assert.match(r.stderr, /new failure|a-package-the-clone-does-not-have/);
+    assert.deepEqual([r.dirty, r.add], ["", FIXED]);
+  }
+});
+
+test("足したテストだけか、既存テストの変更との混在なら、足したテストを消さずに、修正前のコードでも流す", (t) => {
+  for (const files of [{}, { "test/fixture.test.ts": "export {};\n" }]) {
+    const r = check(t, { ...files, "test/new.test.ts": "export {};\n" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^足した・変えたテストが、修正前のコードでも通りました/);
+    assert.match(r.stderr, /test\/new\.test\.ts（修正前のコード。終了コード 0）/);
+    assert.doesNotMatch(r.stderr, /fixture failure/);
     assert.equal(r.dirty, "");
   }
 });
 
-test("既存テストの変更にテスト以外の変更か削除が混ざれば、直したテストを修正前のコードで流す従来の判定をする", (t) => {
+test("既存テストの変更にテスト以外の変更か削除が混ざれば、直したテストを、修正前のコードでも流す", (t) => {
   const addTest = `import assert from "node:assert/strict";
 import { add } from "../src/add.ts";
 assert.equal(add(1, 2), 3);
@@ -122,16 +118,16 @@ assert.equal(add(1, 2), 3);
   const mixed = check(t, { "src/add.ts": FIXED, "test/fixture.test.ts": addTest });
   assert.equal(mixed.status, 0, mixed.stderr);
   assert.match(mixed.stdout, /-1 !== 3/);
-  assert.doesNotMatch(mixed.stdout, /修正後のコード|fixture failure/);
+  assert.doesNotMatch(mixed.stdout, /fixture failure/);
   assert.deepEqual([mixed.dirty, mixed.add], ["", FIXED]);
   const removed = check(t, { "test/fixture.test.ts": "export {};\n", "test/pass.test.ts": null });
   assert.equal(removed.status, 1);
   assert.match(removed.stderr, /修正前のコードでも通りました/);
-  assert.doesNotMatch(removed.stderr, /修正後のコード|fixture failure/);
+  assert.doesNotMatch(removed.stderr, /fixture failure/);
   assert.equal(removed.dirty, "");
 });
 
-test("既存テストだけの変更は修正前の失敗と修正後の成功を両方確かめて復元する", (t) => {
+test("既存テストだけの変更は修正前の失敗と修正後の成功を両方確かめる", (t) => {
   const r = check(t, { "test/fixture.test.ts": "export {};\n" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /fixture failure/);
@@ -150,22 +146,31 @@ const testOf = (a: number, b: number, sum: number) => `import assert from "node:
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { add } from "../src/add.ts";
-test("足す", () => {
-  assert.deepEqual([existsSync("src/new.ts"), existsSync("src/old.ts")], [false, true], "足した・消したファイルも修正前に戻す");
-  assert.equal(add(${a}, ${b}), ${sum});
-});
+console.log("流した場所: " + process.cwd());
+console.log("new.ts と old.ts: " + [existsSync("src/new.ts"), existsSync("src/old.ts")]);
+test("足す", () => assert.equal(add(${a}, ${b}), ${sum}));
 `;
 
-test("修正前のコードで落ちる再現テストは、出力を返し、作業ツリーを元に戻す", (t) => {
+test("修正前のコードで落ちる再現テストは、出力を返す。流すのは一時の複製で、作業ツリーは変えない", (t) => {
   const files = { "src/add.ts": FIXED, "src/new.ts": "export {};\n", "src/old.ts": null };
   const r = check(t, { ...files, "test/add.test.ts": testOf(1, 2, 3) });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^\$ node --test test\/add\.test\.ts（修正前のコード。終了コード 1）/);
+  assert.match(r.stdout, /^\$ node --test test\/add\.test\.ts（修正後のコード。終了コード 0）/m);
+  const there = [...r.stdout.matchAll(/new\.ts と old\.ts: (\S+)/g)].map(([, state]) => state);
+  assert.deepEqual(there, ["false,true", "true,false"], "修正前では、足した・消したファイルも修正前に戻す");
   assert.match(r.stdout, /-1 !== 3/, "Issue の症状と比べられるよう、落ちた理由が入っている");
   assert.deepEqual([r.dirty, r.add], ["", FIXED]);
+  const [place = "", ...others] = [...r.stdout.matchAll(/流した場所: (.+)/g)].map(([, found]) => found);
+  assert.deepEqual(others, [place], "修正前と修正後を、同じ複製で流す");
+  assert.notEqual(place, realpathSync(r.dir));
+  assert.ok(!existsSync(place), "終わったら複製を消す");
 });
 
-test("修正前のコードでも通るテストだけなら、理由と出力を出して止まり、作業ツリーを元に戻す", (t) => {
+test("テストの変更が無いか、修正前のコードでも通るテストだけなら、理由を出して止まる", (t) => {
+  const untested = check(t, { "src/add.ts": FIXED });
+  assert.deepEqual([untested.status, untested.stdout], [1, ""]);
+  assert.match(untested.stderr, /テストがありません/);
   const files = { "src/add.ts": FIXED, "src/new.ts": "export {};\n", "src/old.ts": null };
   const r = check(t, { ...files, "test/add.test.ts": testOf(1, 0, 1) });
   assert.equal(r.status, 1);
@@ -173,7 +178,7 @@ test("修正前のコードでも通るテストだけなら、理由と出力�
   assert.deepEqual([r.dirty, r.add], ["", FIXED]);
 });
 
-test("コマンドを始められないことと、合図で止められたことは、テストが落ちたとみなさずに止まり、作業ツリーを元に戻す", (t) => {
+test("コマンドを始められないことと、合図で止められたことは、テストが落ちたとみなさずに止まる", (t) => {
   const killed = 'process.kill(process.pid, "SIGKILL");\n';
   for (const [command, text] of [
     ["no-such-command", testOf(1, 2, 3)],

@@ -1,7 +1,7 @@
 // AI と人の共通入口。合格を確認した SHA だけをマージする。--audit は 既定ブランチ への push 後の読み取り専用検査。
 import { defaultBranch, githubBranch } from "./default-branch.mjs";
 import { execFileSync } from "node:child_process";
-import { agentReviewBlocker, ciPassed, closesBlocker, decisionsBlocker, localTestBlocker } from "./gate.ts";
+import { agentReviewBlocker, ciPassed, closesBlocker, decisionsBlocker, localTestBlocker, succeeded } from "./gate.ts";
 import { repoName } from "./load-config.mjs";
 import { diffFingerprint } from "./review-fingerprint.mjs";
 
@@ -26,9 +26,8 @@ function evidence(repo, number, head, branch, base, tree, primary) {
   // ci.yml が実行時に記録した PR 番号・対象ブランチも照合する。
   const query = `event=pull_request&branch=${encodeURIComponent(branch)}&head_sha=${head}&per_page=1`;
   const [latest] = api(`actions/workflows/ci.yml/runs?${query}`).workflow_runs;
-  const success = (item) => item?.status === "completed" && item.conclusion === "success";
   check(
-    success(latest) &&
+    succeeded(latest) &&
       latest.display_title === `ci pull_request ${number} ${primary}` &&
       latest.head_sha === head &&
       latest.head_branch === branch &&

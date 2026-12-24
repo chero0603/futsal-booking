@@ -1,16 +1,11 @@
 // 変異の対象行の選択と、残してよいものの記録との照合。
-import { isRecord } from "./config.ts";
-
-/** 再現テスト中に Stop フックの検査を避けるためのプロセス番号の置き場所 */
-export const MUTATION_MARKER = "kit-mutation.pid";
+import { inAny, isRecord } from "./config.ts";
 
 /** 対象のファイル。paths（/ で終わるものはディレクトリ）にあり、extensions のどれかで終わり、exclude（書き方は paths と同じ）に無いもの */
 export type Target = { paths: string[]; extensions: string[]; exclude?: string[] };
 
-const isIn = (file: string, paths: string[]) => paths.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p));
-
 export const isTarget = (file: string, { paths, extensions, exclude = [] }: Target) =>
-  extensions.some((e) => file.endsWith(e)) && isIn(file, paths) && !isIn(file, exclude);
+  extensions.some((e) => file.endsWith(e)) && inAny(paths, file) && !inAny(exclude, file);
 
 /** 区切りの行（@@ -<前の行>[,<数>] +<後の行>[,<数>] @@）の、前の行の数と、後の始めの行と行の数 */
 const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;

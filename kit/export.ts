@@ -1,6 +1,6 @@
 // 開発の仕組みをほかのプロジェクトへ書き出すときの判定（kit/export.mjs が使う）。持ち出すファイルの一覧（kit/manifest.json）の
 // 形、写すファイルの選び方、Issue のテンプレートの Project の書き換え、.kit-version の形、権限とフックの規則の足し合わせ
-import { isRecord } from "./config.ts";
+import { inAny, isNumber, isRecord, isText, isTexts, parseJson } from "./config.ts";
 
 /** 書き出すときに、コピー先に無ければ作るファイル（コピー先のパス → 元のファイルのパスか、JSON の中身） */
 type Create = Record<string, string | Record<string, unknown> | unknown[]>;
@@ -17,8 +17,6 @@ type Preset = Part & { description: string; requires: string[]; with: Record<str
 /** kit/manifest.json の中身 */
 export type Manifest = { core: Part; presets: Record<string, Preset> };
 
-const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
-const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(isText);
 const isCreate = (v: unknown): v is Create =>
   isRecord(v) && Object.values(v).every((s) => isText(s) || isRecord(s) || Array.isArray(s));
 
@@ -66,10 +64,6 @@ export function parseManifest(raw: unknown): { manifest: Manifest } | { problems
   return problems.length ? { problems } : { manifest: { core, presets } };
 }
 
-/** file が entry（/ で終わればディレクトリ）に入るか */
-const under = (entry: string, file: string) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry);
-const inAny = (entries: string[], file: string) => entries.some((e) => under(e, file));
-
 /**
  * 写すファイル（並べ替えたもの）。listed（リポジトリのファイル）のうち、中核の一覧に入り、どのプリセットの一覧にも入らない
  * ものと、選んだプリセットの一覧に入るもの。プリセットに書いたファイルは、中核のディレクトリの中にあっても中核に入れない
@@ -115,14 +109,6 @@ export const createdPaths = (manifest: Manifest, presets: string[]): string[] =>
 
 /** JSON として重ねる create の値か（JSON の中身か、.json のファイルのパス） */
 const isJsonSource = (source: Create[string]) => typeof source !== "string" || source.endsWith(".json");
-/** JSON の文字列を読む（読めなければ undefined） */
-const parseJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
 
 /**
@@ -199,11 +185,9 @@ export function createdFiles(
       result[path] = typeof last === "string" ? read(last) : formatJson(last);
       continue;
     }
-    const values = sources.filter(isJsonSource).map((source) => {
-      if (typeof source !== "string") return source;
-      const text = read(source);
-      return text === null ? undefined : parseJson(text);
-    });
+    const values = sources
+      .filter(isJsonSource)
+      .map((source) => (typeof source === "string" ? parseJson(read(source)) : source));
     result[path] = values.includes(undefined) ? null : formatJson(values.reduce(overlayJson));
   }
   return result;
@@ -279,29 +263,41 @@ export const omitOf = (config: unknown): string[] => {
   return Array.isArray(omit) ? omit.filter(isText) : [];
 };
 
+/**
+ * kit.config.json（config）の Project（ひな形のままか、owner が GitHub の名前の形でなければ null）。owner は Issue のテンプレート
+ * （YAML）に入れるので、GitHub のユーザー・organization の名前に使える文字だけを許す
+ */
+export const projectOf = (config: unknown): Project | null => {
+  const { owner, number } = isRecord(config) && isRecord(config["project"]) ? config["project"] : {};
+  return isText(owner) && /^[A-Za-z0-9-]+$/.test(owner) && isNumber(number) ? { owner, number } : null;
+};
+
 /** file（書き出すファイルのパス）が、omit で外したものか（/ で終わる要素は、その下のファイル全部） */
 export const isOmitted = (omit: string[], file: string): boolean => inAny(omit, file);
 
+/** hooks（イベントからまとまりへの対応）のうち、呼ぶスクリプトが keep に当たるフックだけ（空になったまとまりとイベントも除く） */
+const filterHooks = (hooks: Record<string, unknown>, keep: (scripts: string[]) => boolean): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(hooks).flatMap(([event, groups]): [string, unknown][] => {
+      if (!Array.isArray(groups)) return [[event, groups]];
+      const left = groups.flatMap((group: unknown): unknown[] => {
+        if (!isHookGroup(group)) return [group];
+        const inner = group.hooks.filter((hook) => keep(hookScriptsIn(JSON.stringify(hook))));
+        return inner.length ? [{ ...group, hooks: inner }] : [];
+      });
+      return left.length ? [[event, left]] : [];
+    }),
+  );
+
 /**
- * settings（中核と選んだプリセットの規則）から、omit で外したスクリプト（.claude/hooks/ の）を呼ぶフックを除いた規則（フックが
- * 無くなったまとまりとイベントも除く）。権限の規則は保護なので、omit では外さない
+ * settings（中核と選んだプリセットの規則）から、omit で外したスクリプト（.claude/hooks/ の）を呼ぶフックを除いた規則。権限の規則は
+ * 保護なので、omit では外さない
  */
 export function withoutOmitted(settings: unknown, omit: string[]): Record<string, unknown> {
   const root = isRecord(settings) ? settings : {};
   const hooks = root["hooks"];
   if (!omit.length || !isRecord(hooks)) return root;
-  const kept = (hook: unknown) => !hookScriptsIn(JSON.stringify(hook)).some((script) => isOmitted(omit, script));
-  const events = Object.entries(hooks).flatMap(([event, groups]): [string, unknown][] => {
-    if (!Array.isArray(groups)) return [[event, groups]];
-    const list: unknown[] = groups;
-    const left = list.flatMap((group): unknown[] => {
-      if (!isHookGroup(group)) return [group];
-      const inner = group.hooks.filter(kept);
-      return inner.length ? [{ ...group, hooks: inner }] : [];
-    });
-    return left.length ? [[event, left]] : [];
-  });
-  return { ...root, hooks: Object.fromEntries(events) };
+  return { ...root, hooks: filterHooks(hooks, (scripts) => !scripts.some((script) => isOmitted(omit, script))) };
 }
 
 /**
@@ -314,22 +310,7 @@ export function exportedCodexHooks(text: string, settings: unknown): string {
   const root = parseJson(text);
   const events = isRecord(root) ? root["hooks"] : undefined;
   if (!isRecord(root) || !isRecord(events)) return text;
-  const keep = (hook: unknown) => hookScriptsIn(JSON.stringify(hook)).every((script) => allowed.has(script));
-  const hooks: Record<string, unknown> = {};
-  for (const [event, groups] of Object.entries(events)) {
-    if (!Array.isArray(groups)) {
-      hooks[event] = groups;
-      continue;
-    }
-    const list: unknown[] = groups;
-    const kept = list.flatMap((group): unknown[] => {
-      if (!isHookGroup(group)) return [group];
-      const inner = group.hooks.filter(keep);
-      return inner.length ? [{ ...group, hooks: inner }] : [];
-    });
-    if (kept.length) hooks[event] = kept;
-  }
-  const result = { ...root, hooks };
+  const result = { ...root, hooks: filterHooks(events, (scripts) => scripts.every((script) => allowed.has(script))) };
   return JSON.stringify(result) === JSON.stringify(root) ? text : formatJson(result);
 }
 

@@ -2,26 +2,25 @@
 // 3 つが読める形で答えるかを確かめる。入力の形は 2026-12-19 に 3 つの CLI を動かして記録したもの（Codex の apply_patch は
 // 公式の資料）
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { env } from "./env.ts";
+import { configWith, git } from "./kit.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const hookPath = (name: string) => join(ROOT, ".claude/hooks", name);
 
-/**
- * フックを実行する。env は足す環境変数。COPILOT_PROJECT_DIR は、テストを Copilot から流しても残らないよう env -u で消す
- * （env は Linux と Mac のどちらにもある。テストの型では process が any になるので、ここでは環境を組み立てない）
- */
-const run = (name: string, input: unknown, env: Record<string, string> = {}) =>
-  spawnSync(
-    "env",
-    ["-u", "COPILOT_PROJECT_DIR", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), "node", hookPath(name)],
-    { input: typeof input === "string" ? input : JSON.stringify(input), encoding: "utf8" },
-  );
+/** フックを実行する。extra は足す環境変数。COPILOT_PROJECT_DIR は、テストを Copilot から流しても残らないよう消す */
+const run = (name: string, input: unknown, extra: Record<string, string> = {}) =>
+  spawnSync("node", [hookPath(name)], {
+    input: typeof input === "string" ? input : JSON.stringify(input),
+    encoding: "utf8",
+    env: { ...env, COPILOT_PROJECT_DIR: undefined, ...extra },
+  });
 
 /** PreToolUse の答え（止めたなら理由、通したなら null）。答えの形は 3 つの CLI が読む hookSpecificOutput */
 const denied = (r: ReturnType<typeof run>) => {
@@ -324,14 +323,10 @@ test("終了時の検査は、失敗を出力付きで知らせて直させ、�
     rmSync(dir, { recursive: true, force: true });
     rmSync(join(tmpdir(), `kit-stop-${session}`), { force: true });
   });
-  execFileSync("git", ["init", "-q"], { cwd: dir });
-  const config: unknown = JSON.parse(readFileSync(join(ROOT, "kit.config.json"), "utf8"));
-  assert.ok(typeof config === "object" && config !== null && "commands" in config);
-  const commands = config.commands;
-  assert.ok(typeof commands === "object" && commands !== null);
+  git(dir, "init", "-q");
   // fixed があれば通り、無ければ出力を出して失敗する検査
   const fast = `node -e "if (require('node:fs').existsSync('fixed')) process.exit(0); console.log('検査の出力'); process.exit(1)"`;
-  writeFileSync(join(dir, "kit.config.json"), JSON.stringify({ ...config, commands: { ...commands, fast } }));
+  writeFileSync(join(dir, "kit.config.json"), configWith({ fast }));
   const stop = (active: boolean) => {
     const r = run(
       "stop-check.mjs",

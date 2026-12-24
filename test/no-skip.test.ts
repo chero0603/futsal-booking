@@ -7,17 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { z } from "zod";
+import { env } from "./env.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /** package.json の検査（scripts.check）が node --test に付けている、reporter の引数 */
 const REPORTERS =
   readFileSync(join(ROOT, "package.json"), "utf8").match(/--test-reporter(?:-destination)?=[^\s"\\]+/g) ?? [];
-
-// process は Workers の型で any になっているので、形を確かめて受け取る
-const { env } = z
-  .object({ env: z.custom<Record<string, string | undefined>>((v) => typeof v === "object" && v !== null) })
-  .parse(globalThis.process);
 
 /** lines をテストのファイルに書いて動かす。found は、見つけたものの「行の番号: 題名」 */
 function run(t: TestContext, lines: string[]) {

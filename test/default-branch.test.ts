@@ -1,34 +1,24 @@
 // 既定ブランチの照合（kit/default-branch.mjs）。食い違えば、マージに要る確かめ（kit/verify.mjs）も始めない
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-
-/** 手元の origin/HEAD が、リモートの既定（main）と違う master を指すリポジトリ */
-function staleRepo() {
-  const dir = mkdtempSync(join(tmpdir(), "verify-gate-"));
-  const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
-      cwd: dir,
-      stdio: "ignore",
-    });
-  git("init", "-q", "-b", "main");
-  git("commit", "-q", "--allow-empty", "-m", "init");
-  const origin = join(dir, ".git", "remote.git");
-  git("clone", "-q", "--bare", dir, origin);
-  git("remote", "add", "origin", origin);
-  git("fetch", "-q", "origin");
-  git("update-ref", "refs/remotes/origin/master", "HEAD");
-  git("remote", "set-head", "origin", "master");
-  return { dir, git };
-}
+import { git } from "./kit.ts";
 
 test("手元の origin/HEAD がリモートの既定より古いときは、local-test を記録する確かめ（verify.mjs）を始めない", (t) => {
-  const { dir } = staleRepo();
+  const dir = mkdtempSync(join(tmpdir(), "verify-gate-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const origin = join(dir, ".git", "remote.git");
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "init");
+  git(dir, "clone", "-q", "--bare", dir, origin);
+  git(dir, "remote", "add", "origin", origin);
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "update-ref", "refs/remotes/origin/master", "HEAD");
+  git(dir, "remote", "set-head", "origin", "master");
   for (const name of ["kit.config.json", ".nvmrc"])
     copyFileSync(new URL(`../${name}`, import.meta.url), join(dir, name));
   const verify = fileURLToPath(new URL("../kit/verify.mjs", import.meta.url));

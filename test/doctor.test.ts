@@ -18,16 +18,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { z } from "zod";
 import { isRecord } from "../kit/config.ts";
-
-// process は Workers の型で any になっているので、使う形を確かめて受け取る（test/codex-review.test.ts と同じ）
-const { env, execPath } = z
-  .object({
-    env: z.custom<Record<string, string | undefined>>((v) => typeof v === "object" && v !== null),
-    execPath: z.string(),
-  })
-  .parse(globalThis.process);
+import { env, execPath } from "./env.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const DUMMY = "dummy-secret-7f3a9c";

@@ -1,23 +1,5 @@
-// 開発の仕組みを、ほかのプロジェクトへ書き出す。持ち出すファイルは kit/manifest.json（検査だけの中核と、GitHub の流れ・言語・任意の
-// 機能のプリセット）。判定は kit/export.ts。使い方は USAGE。
-// - 中核の一覧（ディレクトリは、その下の git が扱うファイル）から、プリセットに書いたファイルを除いたものと、選んだプリセットの
-//   ファイルを写す。プリセットの requires に書いたプリセットを選んでいなければ止まる。Issue のテンプレートの projects は、
-//   コピー先の kit.config.json の Project にする（無ければ消す）
-// - コピー先に無いときだけ、manifest の create のファイル（kit.config.json・AGENTS.md のひな形など）を、中核、選んだプリセットの
-//   順に重ねて書く（JSON は合わせ、ほかはファイルごと置き換える。kit/export.ts の createdFiles）。.claude/settings.json は、
-//   中核と選んだプリセットの規則のうち、足りないものだけを足す（既存の規則は残す）
-// - 書き出すときは、コピー先にすでにあるファイルは上書きせず、その一覧を出す（違いは --diff）
-// - --update は、.kit-version に記録した版・コピー先・今の版を、ファイルごとに git merge-file で合わせる（手元の変更は残り、
-//   ぶつかったところには印が付く）。合わせた後の確かめも、途中で止まったときのやり直しも、コピー先の git で行えるように、
-//   コピー先に未コミットの変更が無いときだけ動く。今の版で無くなったファイルは消さずに一覧を出す
-// - コピー先の kit.config.json の omit に書いたもの（移植先が承認した計画で外したファイルと、そのスクリプトを呼ぶフック）は、
-//   書き出し・--update で写さず、--diff で比べない（重複を解消した設定が、もう一度の書き出しや更新で戻らないように。判定は
-//   kit/export.ts の isOmitted・withoutOmitted）。omit が保護（kit/config.ts の OMIT_GUARDS）を外そうとしていれば、書き出しと --update は止まる
-// - 書き出した先（.kit-version がある）へは、同じ版からだけ書き出せる（足りないものを写す）。別の版なら --diff と --update を案内して
-//   止まる（版を混ぜない）。--preset を付けなければ、書き出しと --diff は .kit-version に記録したプリセットを使う。記録と違う
-//   プリセットを付けた書き出しは止まる（--diff は付けたプリセットで比べる。プリセットを変えるのは --update）
-// - シンボリックリンクをたどるとコピー先の外になる場所には書かない
-// - 元でシンボリックリンクのもの（.claude/skills など）は、中身を写さず、同じ先を指すリンクとして書く（リポジトリの中を指すものだけ）
+// 開発の仕組みを、ほかのプロジェクトへ書き出す。使い方は USAGE、動きの決まりは元のリポジトリの PORTING.md「書き出しの仕組み」。
+// 持ち出すファイルは kit/manifest.json、判定は kit/export.ts。ここには、ファイルと git の読み書きだけを書く
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   accessSync,
@@ -38,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stop } from "./command.mjs";
 import { guardsIn, isRecord, parseKitConfig } from "./config.ts";
 import {
   addedReviewPaths,
@@ -54,14 +37,11 @@ import {
   omitOf,
   parseKitVersion,
   parseManifest,
+  projectOf,
   settingsFiles,
   withoutOmitted,
 } from "./export.ts";
 
-const stop = (message) => {
-  console.error(message);
-  process.exit(1);
-};
 const USAGE = `使い方:
   node kit/export.mjs <コピー先> [--preset <名前>]...         書き出す（プリセットを選ばなければ検査だけ。GitHub の流れは --preset github）
   node kit/export.mjs <コピー先> [--preset <名前>]... --diff  コピー先のファイルと今の版の違いを見る
@@ -170,19 +150,20 @@ const listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard
   .split("\0")
   .filter((f) => f && existsSync(join(root, f)));
 /**
- * コピー先の kit.config.json の omit（移植先が外したもの。無ければ空）。あるのに読めなければ、外したものが分からず写し直して
- * しまうので、何も書かずに止まる
+ * コピー先の kit.config.json（無ければ null）。あるのに読めなければ、移植先が外したもの（omit）が分からず写し直してしまうので、
+ * 何も書かずに止まる
  */
-const omit = (() => {
-  if (!existsSync(target("kit.config.json"))) return [];
+const destConfig = () => {
+  if (!existsSync(target("kit.config.json"))) return null;
   try {
-    return omitOf(JSON.parse(readFileSync(target("kit.config.json"), "utf8")));
+    return JSON.parse(readFileSync(target("kit.config.json"), "utf8"));
   } catch (e) {
     return stop(
       `コピー先の kit.config.json を JSON として読めません（${e.message}）。omit で外したものが分からないので、何も書かずに止まります。直してから実行してください。`,
     );
   }
-})();
+};
+const omit = omitOf(destConfig());
 const guards = guardsIn(omit);
 if (guards.length && mode !== "diff") {
   stop(
@@ -206,18 +187,7 @@ const links = new Map(
 const sameLink = (file) => found(file)?.isSymbolicLink() === true && readlinkSync(target(file)) === links.get(file);
 /** file が元のリンクを通る場所か（コピー先でリンクをたどって見えるものを、前の版の別のファイルと取り違えないように） */
 const throughLink = (file) => [...links.keys()].some((link) => file.startsWith(`${link}/`));
-/** コピー先の kit.config.json の Project（読めない・ひな形のまま・owner が GitHub の名前の形でなければ null） */
-const destProject = (() => {
-  try {
-    const project = JSON.parse(readFileSync(target("kit.config.json"), "utf8")).project;
-    // owner は Issue のテンプレート（YAML）に入れるので、GitHub のユーザー・organization の名前に使える文字だけを許す
-    return /^[A-Za-z0-9-]+$/.test(project?.owner ?? "") && Number.isInteger(project.number) && project.number > 0
-      ? { owner: project.owner, number: project.number }
-      : null;
-  } catch {
-    return null;
-  }
-})();
+const destProject = projectOf(destConfig());
 const isIssueTemplate = (file) => /^\.github\/ISSUE_TEMPLATE\/.*\.ya?ml$/.test(file);
 /**
  * 元の中身 data の file を、Project が project のコピー先へ書き出すときの中身。.codex/hooks.json は、中核と選んだプリセットの
@@ -485,7 +455,7 @@ else
   report(".claude/settings.json はシンボリックリンクなどで書けません。足りない次の規則を、手で足してください:", added);
 report(".claude/settings.json に、既存の値と違うので変えなかった規則:", conflicting);
 if (written.includes("kit.config.json")) {
-  const check = parseKitConfig(JSON.parse(readFileSync(target("kit.config.json"), "utf8")));
+  const check = parseKitConfig(destConfig());
   if ("problems" in check) console.log(`kit.config.json の埋める項目: ${check.problems.join("、")}`);
 }
 if (mode === "export") {
@@ -498,14 +468,6 @@ const unfinishedSettings = before === null || (!settingsWritable && added.length
 const configTemplate = (m, chosen, read) => {
   try {
     return JSON.parse(createdFiles(m, chosen, read)["kit.config.json"] ?? "null");
-  } catch {
-    return null;
-  }
-};
-/** コピー先の kit.config.json（読めなければ null） */
-const destConfig = () => {
-  try {
-    return JSON.parse(readFileSync(target("kit.config.json"), "utf8"));
   } catch {
     return null;
   }

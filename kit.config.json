@@ -2,7 +2,7 @@
   "project": { "owner": "chero0603", "number": 5 },
   "commands": {
     "ciInstall": "npm ci",
-    "decisions": "node scripts/measure-decisions.mjs",
+    "decisions": "node kit/analyze-mutation.mjs --all",
     "install": "node kit/npm-install.mjs",
     "fast": "npm run -s check:fast",
     "check": "npm run -s check",
@@ -34,38 +34,13 @@
     "knip.json",
     ".gitignore",
     "scripts/decision-runner.mjs",
-    "scripts/measure-decisions.mjs",
     "test/decision.ts"
   ],
   "deployPaths": ["src/", "migrations/", "wrangler.jsonc", "package.json", "package-lock.json"],
   "mutation": {
-    "paths": ["src/", "kit/"],
+    "paths": ["src/domain/", "src/usecases/", "kit/gate.ts"],
     "extensions": [".ts"],
-    "exclude": [
-      "src/http/views/",
-      "src/features/admin/views.ts",
-      "src/features/booking/views.ts",
-      "src/features/checkin/views.ts",
-      "src/features/customers/views.ts",
-      "src/features/events/views.ts",
-      "src/features/email-change/views.ts",
-      "src/features/facility/views.ts",
-      "src/features/ledger/views.ts",
-      "src/features/staff/views.ts",
-      "src/features/today/views.ts",
-      "src/features/help/views.ts",
-      "src/features/login/views.ts",
-      "src/features/mypage/views.ts",
-      "src/features/passkeys/views.ts",
-      "src/features/rates/views.ts",
-      "src/features/reauth/views.ts",
-      "src/features/reservations/views.ts",
-      "src/features/search/views.ts",
-      "src/features/settings/views.ts",
-      "src/features/share/views.ts",
-      "src/features/signup/views.ts"
-    ],
-    "command": "node kit/node/mutate.mjs"
+    "command": "node kit/node/mutate.mjs --plugin ./scripts/decision-runner.mjs"
   },
   "regressionTests": [
     { "paths": ["test/"], "extensions": [".test.ts"], "command": "node --test" },

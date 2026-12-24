@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
-import { z } from "zod";
 import { T0 } from "./helpers.ts";
+import { env } from "./env.ts";
 
 // 日時は、動かす環境の時間帯（Workers は UTC）によらず日本時間で書く。手元が日本時間でも確かめられるよう、
-// 日本と日付の変わり目が違う UTC にしてから読み込む（時間帯は書式を作るときに決まるため）。
-// process は Workers の型で any になっているので、使う形を確かめて受け取る
-const { env } = z
-  .object({ env: z.custom<Record<string, string | undefined>>((v) => typeof v === "object" && v !== null) })
-  .parse(globalThis.process);
+// 日本と日付の変わり目が違う UTC にしてから読み込む（時間帯は書式を作るときに決まるため）
 env["TZ"] = "UTC";
 const { deviceLabel, formatJst, resumeTime } = await import("../src/domain/ua.ts");
 

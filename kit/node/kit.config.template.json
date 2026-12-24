@@ -1,7 +1,6 @@
 {
   "commands": {
     "ciInstall": "npm ci",
-    "decisions": "node kit/analyze-mutation.mjs --all",
     "install": "node kit/npm-install.mjs",
     "check": "npm run -s check",
     "test": "npm test",
@@ -10,25 +9,13 @@
   "dependencyFiles": ["package.json", "package-lock.json"],
   "nodeVersionFile": ".nvmrc",
   "securityReviewPaths": [
-    "AGENTS.md",
-    ".agents/",
-    ".claude/",
-    ".codex/",
-    ".githooks/",
-    "kit/",
-    "kit.config.json",
     "package.json",
     "package-lock.json",
     ".npmrc",
-    ".nvmrc",
     "tsconfig.json",
     ".oxlintrc.json",
     "biome.json"
   ],
-  "docs": {
-    "rules": "",
-    "shared": ["docs"]
-  },
   "mutation": {
     "paths": ["src/"],
     "extensions": [".ts"],

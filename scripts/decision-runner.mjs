@@ -43,7 +43,6 @@ class DecisionRunner {
     try {
       for (const suite of suites[file]) {
         const cases = await collect(() => import(`../test/${suite}.test.ts${query}`));
-        if (process.env.DECISION_REVERSE === "1") cases.reverse();
         for (const item of cases) {
           const failure = await evaluate([item], target + query);
           if (failure) failures.push(suite + ": " + failure);

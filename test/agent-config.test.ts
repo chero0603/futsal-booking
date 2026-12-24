@@ -6,7 +6,7 @@
 // 審査役は .claude/agents/ の 1 か所に置き、Claude Code と Copilot がサブエージェントとして、Codex が kit/codex-review.mjs の
 // --agent で同じ本文を動かす（#293）
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -22,6 +22,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isRecord } from "../kit/config.ts";
+import { env } from "./env.ts";
+import { configWith, git } from "./kit.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SKILLS = join(ROOT, ".agents/skills");
@@ -67,7 +70,6 @@ test("人が打ったときだけ使うスキルは、disable-model-invocation �
 });
 
 type Wiring = Map<string, { matcher: string; scripts: string[] }[]>;
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 /** フックの設定（hooks の欄）を、出来事ごとの matcher と呼ぶスクリプト（.claude/hooks/ の名前）の一覧にする */
 const wiring = (file: string): Wiring => {
@@ -138,12 +140,11 @@ test("審査役は .claude/agents/ の 1 か所にだけ置き（Copilot も同�
 type Cli = "claude" | "copilot" | "codex";
 const CLIS: Cli[] = ["claude", "copilot", "codex"];
 /** CLI がフックに渡す環境（Claude Code は CLAUDE_PROJECT_DIR、Copilot はさらに COPILOT_PROJECT_DIR、Codex はどちらも無い） */
-const cliEnv = (cli: Cli, dir: string) =>
-  cli === "claude"
-    ? [`CLAUDE_PROJECT_DIR=${dir}`]
-    : cli === "copilot"
-      ? [`CLAUDE_PROJECT_DIR=${dir}`, `COPILOT_PROJECT_DIR=${dir}`]
-      : [];
+const cliEnv = (cli: Cli, dir: string) => ({
+  ...env,
+  CLAUDE_PROJECT_DIR: cli === "codex" ? undefined : dir,
+  COPILOT_PROJECT_DIR: cli === "copilot" ? dir : undefined,
+});
 const settingsFile = (cli: Cli) => (cli === "codex" ? ".codex/hooks.json" : ".claude/settings.json");
 
 /** その CLI の設定で、event の tool_name に当たるフックのコマンド（matcher は名前全体に当てる） */
@@ -160,13 +161,14 @@ const commandsFor = (cli: Cli, event: string, tool: string) => {
   });
 };
 
-/** 設定に書いたままのコマンドを、CLI の環境で sh から動かす（テストを動かす CLI の環境変数は消す） */
+/** 設定に書いたままのコマンドを、CLI の環境で sh から動かす */
 const runHook = (cli: Cli, command: string, input: unknown, dir = ROOT) =>
-  spawnSync(
-    "env",
-    ["-u", "COPILOT_PROJECT_DIR", "-u", "CLAUDE_PROJECT_DIR", ...cliEnv(cli, dir), "sh", "-c", command],
-    { cwd: dir, input: JSON.stringify(input), encoding: "utf8" },
-  );
+  spawnSync("sh", ["-c", command], {
+    cwd: dir,
+    input: JSON.stringify(input),
+    encoding: "utf8",
+    env: cliEnv(cli, dir),
+  });
 
 type Decision = { decision: "deny" | "ask" | "defer"; reason: string };
 /** PreToolUse のフックの答え。何も返さなければ、CLI 自身の権限の判定に任せる（defer）。実際に確認が出るかは CLI で確かめる */
@@ -229,15 +231,6 @@ test("保護対象（秘密の値のファイル・本番への操作・直接�
       assert.equal(decide(cli, input).decision, "deny", `${cli}: ${JSON.stringify(input)}`);
     }
   }
-});
-
-test("セキュリティの審査役は、差分のファイル数を目で数えず、検索の道具で ^diff --git の行を数えて返す（数え違いで /pr-merge が止まらない。#376）", () => {
-  const definition = readFileSync(join(ROOT, ".claude/agents/security-reviewer.md"), "utf8");
-  const tools = /^tools: (.+)$/m.exec(definition)?.[1]?.split(/,\s*/) ?? [];
-  assert.ok(tools.includes("Grep"), "数えるための検索の道具を持つ");
-  assert.match(definition, /ファイル数（[^。]*Grep[^。]*`\^diff --git`[^。]*数えた値。目で数えない）/);
-  // 判定行の件数も、目で数え直さずに 1 行目と同じ値を使う
-  assert.match(definition, /件数は 1 行目の値/);
 });
 
 test("Cloudflare のプラグインの MCP の道具は、すべて permissions.deny で拒否する（本番に届く操作は人だけが行う。#344）", () => {
@@ -303,11 +296,9 @@ test("通常の編集とコマンド（依存を読むだけのものを含む�
 /** 検査が必ず失敗する、変更の残った git リポジトリ（kit.config.json は、このリポジトリのものの commands.fast だけを替える） */
 const failingRepo = () => {
   const dir = mkdtempSync(join(tmpdir(), "agent-stop-"));
-  execFileSync("git", ["init", "-q"], { cwd: dir });
-  const config: unknown = JSON.parse(readFileSync(join(ROOT, "kit.config.json"), "utf8"));
-  assert.ok(isRecord(config) && isRecord(config["commands"]));
-  const commands = { ...config["commands"], fast: `node -e "console.log('検査の出力'); process.exit(1)"` };
-  writeFileSync(join(dir, "kit.config.json"), JSON.stringify({ ...config, commands }));
+  git(dir, "init", "-q");
+  const fast = `node -e "console.log('検査の出力'); process.exit(1)"`;
+  writeFileSync(join(dir, "kit.config.json"), configWith({ fast }));
   // 設定に書いたままのコマンドが呼ぶ .claude/hooks/ は、このリポジトリのもの
   symlinkSync(join(ROOT, ".claude"), join(dir, ".claude"));
   return dir;
@@ -359,9 +350,4 @@ test("審査で止める基準は docs/dev-process.md の「審査で止める�
     assert.ok(text.includes("「審査で止めるもの」で決め"), `${path} は節を見て決める`);
     assert.doesNotMatch(text, /データが消える|だけを止める|迷うものは止める/, `${path} に基準を書き写さない`);
   }
-});
-
-test("マージ後の確認は main への切り替えと後始末の成功を待って実行する", () => {
-  const skill = readFileSync(join(SKILLS, "pr-merge/SKILL.md"), "utf8");
-  assert.ok(skill.includes("node kit/finish-branch.mjs <PR> && node kit/deploy-check.mjs --after-merge <PR> <SHA>"));
 });

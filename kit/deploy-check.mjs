@@ -8,7 +8,8 @@ import { defaultBranch } from "./default-branch.mjs";
 import { spawnSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { ciPassed } from "./gate.ts";
+import { capture, git } from "./command.mjs";
+import { ciPassed, succeeded } from "./gate.ts";
 import { repoName } from "./load-config.mjs";
 
 const [mode, number, reviewed, ...extra] = process.argv.slice(2);
@@ -17,13 +18,9 @@ const stop = (reason, fix) => {
   console.error(`${after ? "マージ後の確認は未完了です" : "デプロイを止めました"}: ${reason}\n${fix}`);
   process.exit(1);
 };
-const run = (cmd, args) => {
-  const r = spawnSync(cmd, args, { encoding: "utf8" });
-  return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
-};
 
 // 未追跡のファイル（新しいマイグレーションなど）を出さない設定でも見つけるよう、--untracked-files=all を付ける
-const status = run("git", ["status", "--porcelain", "--untracked-files=all"]);
+const status = git("status", "--porcelain", "--untracked-files=all");
 if (!status.ok) stop(`手元の変更を調べられませんでした（${status.err}）。`, "git のリポジトリの中で実行してください。");
 if (status.out) {
   stop(
@@ -32,11 +29,11 @@ if (status.out) {
   );
 }
 const primary = defaultBranch();
-if (!run("git", ["fetch", "-q", "origin", primary]).ok) {
+if (!git("fetch", "-q", "origin", primary).ok) {
   stop(`origin の ${primary} を取得できませんでした。`, "ネットワークと gh・git のログインを確かめてください。");
 }
-const head = run("git", ["rev-parse", "HEAD"]).out;
-const main = run("git", ["rev-parse", `origin/${primary}`]).out;
+const head = git("rev-parse", "HEAD").out;
+const main = git("rev-parse", `origin/${primary}`).out;
 if (!head || head !== main) {
   stop(
     `手元（${head.slice(0, 7)}）が最新の origin/${primary}（${main.slice(0, 7)}）と違います。`,
@@ -51,22 +48,15 @@ try {
   stop(e.message, "gh のログインを確かめてください。");
 }
 const api = (path) => {
-  const r = run("gh", ["api", `repos/${repo}/${path}`]);
+  const r = capture("gh", "api", `repos/${repo}/${path}`);
   if (!r.ok) stop(`GitHub を読めませんでした（${r.err}）。`, "gh のログインとネットワークを確かめてください。");
   return JSON.parse(r.out);
 };
 if (mode !== undefined) {
   if (!after || !/^[1-9]\d*$/.test(number ?? "") || !/^[a-f0-9]{40}$/.test(reviewed ?? "") || extra.length)
     stop("引数が違います。", "マージ後は --after-merge <PR> <審査した SHA> を指定してください。");
-  const result = run("gh", [
-    "pr",
-    "view",
-    number,
-    "--repo",
-    repo,
-    "--json",
-    "state,baseRefName,headRefOid,mergeCommit",
-  ]);
+  const fields = "state,baseRefName,headRefOid,mergeCommit";
+  const result = capture("gh", "pr", "view", number, "--repo", repo, "--json", fields);
   const pr = result.ok && JSON.parse(result.out);
   if (pr.state !== "MERGED" || pr.baseRefName !== primary || pr.headRefOid !== reviewed || pr.mergeCommit?.oid !== head)
     stop(
@@ -74,7 +64,6 @@ if (mode !== undefined) {
       `PR と ${primary} の SHA を確認してください。`,
     );
 }
-const success = (item) => item?.status === "completed" && item.conclusion === "success";
 // Actions への登録待ちを含め、マージ後だけ最長約 15 分待つ。人のデプロイ前検査は即答する。
 let latest;
 for (let i = 0; ; i++) {
@@ -103,9 +92,9 @@ if (latest.status !== "completed") {
   );
 }
 const { jobs, total_count } = api(`actions/runs/${latest.id}/attempts/${latest.run_attempt}/jobs`);
-const failed = ["ci", "audit"].filter((name) => !jobs.some((job) => job.name === name && success(job)));
+const failed = ["ci", "audit"].filter((name) => !jobs.some((job) => job.name === name && succeeded(job)));
 if (
-  !success(latest) ||
+  !succeeded(latest) ||
   failed.length ||
   (total_count !== undefined && total_count !== jobs.length) ||
   !ciPassed(
@@ -115,7 +104,7 @@ if (
   )
 ) {
   stop(
-    `${head.slice(0, 7)} の ${primary} の ci が成功していません（${failed.join("・") || (success(latest) ? "必須工程が未確認" : latest.conclusion)}）。`,
+    `${head.slice(0, 7)} の ${primary} の ci が成功していません（${failed.join("・") || (succeeded(latest) ? "必須工程が未確認" : latest.conclusion)}）。`,
     `原因を ${url} で確かめ、${primary} を直す PR をマージして、その ${primary} の ci が成功してから、もう一度実行してください。`,
   );
 }

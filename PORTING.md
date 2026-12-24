@@ -54,8 +54,6 @@ git -C "$kit" -c advice.detachedHead=false checkout -q "$sha"
 
 再実行では、前に承認した判断（`omit` に書いたもの、残した既存のフック・設定、入れなかったプリセット）を変える案を出しません（人が見直しを頼んだときだけ。版の更新の後の見直しは 7 の 4）。どの場合も、kit に無い移植元のファイル・設定を写す案は出しません。
 
-`--diff` と書き出しは、`--preset` を付けなければ `.kit-version` に記録したプリセットを使います。書き出した先へ別の版から書き出すと、何も書かずに止まります（版を混ぜない）。
-
 ## 4. 調べる（読み取りだけ）
 
 移植先の次のものについて、役割と、kit と重なるところを一覧にします（値は出さない）。
@@ -107,7 +105,7 @@ git -C "$kit" -c advice.detachedHead=false checkout -q "$sha"
 
 ## 書き出しの仕組み
 
-この開発の仕組みは、言語を問わず、ほかのプロジェクトへ写せます。持ち出すファイルは `kit/manifest.json` に書きます。中核は検査だけです（`kit/` の検査と診断と書き出し、`.claude/hooks/` と Codex のフック、コミット前の git のフック、kit 用の Node の版、権限とフックの中核 `kit/settings.core.json`）。GitHub での Issue からマージまでの流れは `github` のプリセットです（Issue と PR のテンプレート、PR と main の CI、main への push を止める git のフック、スキル `/issue-new`・`/issue-run`・`/issue-loop`・`/pr-merge` と審査役、審査とマージの関門の `kit/` のファイル、`docs/dev-process.md`。`gh` が要る）。言語ごとの設定もプリセットに分けます（今は Node.js と TypeScript の `node`。依存の入れ方、整形・lint・型の設定の基本、ミューテーションテスト）。流れに必須でないものもプリセットに分け（計測と振り返り、週 1 回の定期の起動の `upkeep`、人向けの解説の `explain`、Docker のコンテナで AI エージェントに確認なしで Issue を進めさせる無人実行の隔離環境の `sandbox`。どれも `github` が要る。`sandbox` の使い方と限界は、一緒に写す docs/sandbox.md。#310）、要るプロジェクトだけが選びます（中核を薄く保つため。2026-12-14 に決定、#178。検査だけを入れられるように GitHub の流れを分けた、#308）。プリセットに書いたファイルは、中核のディレクトリの中にあっても中核に入れません。プリセットの `requires` に書いたプリセットを一緒に選ばなければ、理由を出して止まります。プリセットの `with` に書いたファイルは、相手のプリセットも選んだときだけ写します（Dependabot の設定は `node` と `github` の両方のとき）。フック（`.claude/hooks/merge-gate.mjs`）は、直接のマージ（`gh pr merge` や API）・合格の記録の手書き・`main` への push・強制 push・フックの迂回を、どの構成でも止めます（`kit/merge.mjs` が消えても関門が外れないように）。構成で変わるのは止めた理由の文だけで、`kit/merge.mjs` が無ければ（検査だけの構成）、写していない関門を案内せず、人が行うと伝えます。どのコマンドも、移植元の版（2 の `<kit>`）で実行します。
+この開発の仕組みは、言語を問わず、ほかのプロジェクトへ写せます。どのコマンドも、移植元の版（2 の `<kit>`）で実行します。
 
 ```sh
 node kit/export.mjs <コピー先> [--preset github] [--preset node]  # 書き出す（新しいプロジェクト、既存の開発環境。--preset は並べて書ける）
@@ -115,12 +113,82 @@ node kit/export.mjs <コピー先> --update                          # 書き出
 node kit/export.mjs <コピー先> [--preset github] --diff          # 違いを見る
 ```
 
-- 書き出すと、コピー先に無いファイルだけを写し、`kit.config.json` と `AGENTS.md` のひな形、`.claude/settings.json`（`kit/settings.core.json` と、選んだプリセットの規則を足し合わせたもの。Node のプリセットは、依存の追加・更新を `permissions.ask` に入れる）、写した元のコミットと選んだプリセット（`.kit-version`）を書きます。すでにあるファイル（シンボリックリンクを含む）は上書きせず、その一覧を出します。ひな形は、中核、選んだプリセット（`kit/manifest.json` に書いた順）の順に重ねます。JSON はオブジェクトを項目ごとに合わせ、文字列の配列（`securityReviewPaths` など。それぞれが対象を足す一覧）は合わせて重なりを除き、ほかの値は後のもので置き換えます。`AGENTS.md` のような JSON でないものは、ファイルごと後のもので置き換えます（中核の `kit/agents.template.md` は検査のコマンドと規則の置き場所だけ、`github` の `kit/github/agents.template.md` は作業の流れも書いたもの）。`.claude/settings.json` がすでにあれば（既存の開発環境）、足りない規則（ask・deny・フック）だけを足し、既存の規則と値は残します。表示・言語・プラグインの好みと、事前の許可（allow）は配らず、`.codex/hooks.json` も規則にあるフックだけを書きます（既存の登録は残します）。リンクをたどるとコピー先の外になる場所には書きません。Issue のテンプレートの `projects` は、コピー先の `kit.config.json` の Project にします（まだひな形なら、その行を消します）。書き出した先（`.kit-version` がある）へは、同じ版からだけ書き出せます（無くなったものを写し直す）。別の版からなら、`--diff` と `--update` を案内して止まります。`--preset` を付けなければ、記録したプリセットを使います。記録と違うプリセットを付けた書き出しは止まります（`--diff` は付けたプリセットで比べます。プリセットを変えるのは `--update`）。
-- 移植先が承認した計画で kit から外したものは、移植先の `kit.config.json` の `omit` に書きます（#329）。書けるのは、書き出すファイルとひな形のパスです（`/` で終わるものはディレクトリ。`.claude/hooks/` のスクリプトなら、それを呼ぶ Claude Code と Codex のフックも外れる）。書いたものは、もう一度の書き出しと `--update` で写さず、`--diff` は比べずに一覧だけを出し、`node kit/doctor.mjs` は必須にせずに、代わりが働いているかを「実機確認待ち」に挙げます。消しただけで書かなければ、足りないものとして写し直します。保護（Git のフック、直接のマージや秘密の値のファイルを止めるフック、Codex への配線、kit の道具。`kit/config.ts` の `OMIT_GUARDS`）と権限の規則は外せません。保護を書くと、書き出しと `--update` は何も書かずに止まり、`node kit/doctor.mjs` は設定不足にします。
-- `--update` は、`.kit-version` に記録した版・コピー先・今の版を、ファイルごとに git の 3 方向マージ（`git merge-file`）で合わせ、`.claude/settings.json` に足りない規則を足して、`.kit-version` を今のコミットにします。プリセットは `.kit-version` の記録を使います。手元の変更は残り、ぶつかったところには `<<<<<<<` の印が付くので、そのファイルの一覧を見て直します（1 で終える）。今の版で無くなったファイルと、選んでいないプリセットに移ったファイルは、消さずに一覧を出します（古いまま残るので、一覧の案内のとおり消すか、そのプリセットを足す）。結果を確かめるのも、途中で止まったときに戻すのも、コピー先の git で行います。そのため、コピー先に未コミットの変更があるときと、書けない場所（リンクの先など）や git が管理していないファイルがあるときは、何も変えずに止まります（2026-12-14 に決定、#166）。元のリポジトリに `.kit-version` のコミットが要ります。
-- CI（`github`）は、Node 版を選んでも同じです。依存は `commands.ciInstall`（省略時は `commands.install`）、検査は `commands.check` と `commands.secrets`、PR の変異計測は `commands.decisions` で実行します。新規のひな形では `node kit/analyze-mutation.mjs --all` で `mutation` の対象を測ります。更新先の既存の設定には自動で追加されないので、同じコマンドか移植先の判定用の変異計測を `commands.decisions` に指定します。未設定なら CI は失敗します。すでに CI がある場合も `ci` と `decisions` のジョブ名と必須工程名を合わせます。
-- `github` は Codex での審査（`kit/codex-review.mjs`）も写します。動くのは、Codex と bwrap がそろう Linux だけです。Codex CLI で作業するときの審査役は、これで動きます。ほかの CLI でも正しさの審査を Codex で行うなら、`kit.config.json` の `codeReview` に `node kit/codex-review.mjs` と書きます（書かなければ、CLI ごとの代わりで審査する。`docs/dev-process.md` の「審査の動かし方」）
-- コピー先では、人が次を行います: `github` を選んだときは、GitHub の Project を作り、Status（Backlog・Todo・In progress・In review・Done）と Priority（`docs/dev-process.md` の「Issue の優先度」）の欄を用意する。Project の Settings の Workflows で、組み込みのワークフロー「Item added to project」（Status を Backlog に）と「Item closed」（Status を Done に）を有効にする（gh で作った Project では無効のままで、API では有効にできない）。`kit.config.json` を埋める（書き出したときに埋める項目が出る。`project` は `github` を選んだときだけ書く）。業務ルールの文書を用意し、`AGENTS.md` のひな形を埋める。`kit.config.json` の `commands` と `mutation` が呼ぶコマンドを用意する（Node のプリセットの `mutation` が使う道具は、kit/node/mutate.mjs を見る。ほかの言語では `mutation` を書き足す）（プリセットの設定が使う道具を入れるのは、依存の追加なので人の承認が要る。Node のプリセットでは、飛ばしたテストで検査が落ちるように、単体テストの reporter に kit/node/no-skip.mjs を付ける。付け方はそのファイルの先頭）。プリセットを使わないときは、依存を入れるコマンドと依存のファイルの編集を `.claude/settings.json` の `permissions.ask` に足す。Git の `core.hooksPath` は `.githooks` を指す相対・絶対パスを使えます。
-- 導入・更新後はコピー先で `node kit/doctor.mjs` と `node kit/run.mjs fast` を実行し、各 CLI の設定は標準機能で確認します。書き出したファイル・`kit.config.json`・`.claude/settings.json` の規則・`core.hooksPath`・`git` の不足（`github` を選んだときは `project`・`commands.decisions`・`gh` も）を「設定不足」、設定やフックが指すファイルが無いものを「参照切れ」として挙げ、どちらかがあれば 1 で終えます。任意の機能（変異テストなど）や AI エージェントの CLI が使えないものは「未対応」、Project の Workflows・マージの必須検査（`github` を選んだときだけ）・Codex の個人設定・`omit` で外したものの代わりなど、この診断では読めないものは「実機確認待ち」として挙げます。秘密の値を含みうる設定の値は出さず、パスと項目の名前だけを出します。
-- `--diff` は、コピー先のファイルと今の中核（と選んだプリセット）の違いを、ファイルごとに出します。`.claude/settings.json` は、`kit/settings.core.json`（と選んだプリセット）の規則のうち、コピー先に無いものを出します。秘密の値（認証のトークンなど）を書くことのある `.npmrc` は、違いの行を出さずに違うことだけを知らせます（画面と AI エージェントの会話に値が入らないように）。
-- 中核に、このリポジトリの名前・owner やアプリの道具の名前が混ざると、コピー先で動きません。このリポジトリの単体テスト（test/kit-export.test.ts）が、一時的なディレクトリへ書き出して止めます。中核の文書には中核のファイルのパスだけを書きます（書き出した先で `kit/check-docs.mjs` が通ることも、同じテストで確かめます）。
+### 中核とプリセット
+
+持ち出すファイルは `kit/manifest.json` に書きます。中核は薄く保ち、ほかはプリセットに分けて、要るプロジェクトだけが選びます（2026-12-14 に決定、#178。検査だけを入れられるように GitHub の流れを分けた、#308）。
+
+| 選ぶもの | 中身 |
+| --- | --- |
+| 中核（いつも入る） | 検査だけ。`kit/` の検査と診断と書き出し、`.claude/hooks/` と Codex のフック、コミット前の git のフック、kit 用の Node の版、権限とフックの中核 `kit/settings.core.json` |
+| `github` | Issue からマージまでの流れ。Issue と PR のテンプレート、PR と main の CI、main への push を止める git のフック、スキル `/issue-new`・`/issue-run`・`/issue-loop`・`/pr-merge` と審査役、審査とマージの関門の `kit/` のファイル、`docs/dev-process.md`。`gh` が要る |
+| `node` | Node.js と TypeScript の設定。依存の入れ方、整形・lint・型の設定の基本、ミューテーションテスト |
+| `upkeep` | 計測と振り返り、週 1 回の定期の起動。`github` が要る |
+| `explain` | 人向けの解説。`github` が要る |
+| `sandbox` | Docker のコンテナで、AI エージェントに確認なしで Issue を進めさせる、無人実行の隔離環境。使い方と限界は、一緒に写す docs/sandbox.md（#310）。`github` が要る |
+
+- プリセットに書いたファイルは、中核のディレクトリの中にあっても、中核に入れません
+- `requires` に書いたプリセットを一緒に選ばなければ、理由を出して止まります
+- `with` に書いたファイルは、相手のプリセットも選んだときだけ写します（Dependabot の設定は `node` と `github` の両方のとき）
+- フック（`.claude/hooks/merge-gate.mjs`）は、直接のマージ（`gh pr merge` や API）・合格の記録の手書き・`main` への push・強制 push・フックの迂回を、どの構成でも止めます（`kit/merge.mjs` が消えても関門が外れないように）。`kit/merge.mjs` が無い構成（検査だけ）で変わるのは、止めた理由の文だけです（写していない関門を案内せず、人が行うと伝える）
+- 中核に、このリポジトリの名前・owner やアプリの道具の名前が混ざると、コピー先で動きません。中核の文書には、中核のファイルのパスだけを書きます。どちらも、このリポジトリの単体テスト（test/kit-export.test.ts）が、一時的なディレクトリへ書き出して確かめます
+
+### 書き出す
+
+- コピー先に無いファイルだけを写します。すでにあるファイル（シンボリックリンクを含む）は上書きせず、その一覧を出します。リンクをたどるとコピー先の外になる場所には書きません
+- ひな形（`kit.config.json`・`AGENTS.md` など）は、コピー先に無いときだけ、中核、選んだプリセット（`kit/manifest.json` に書いた順）の順に重ねて書きます
+  - JSON は、オブジェクトを項目ごとに合わせ、文字列の配列（`securityReviewPaths` など。それぞれが対象を足す一覧）は合わせて重なりを除き、ほかの値は後のもので置き換えます
+  - JSON でないものは、ファイルごと後のもので置き換えます（`AGENTS.md` は、中核の `kit/agents.template.md` が検査のコマンドと規則の置き場所だけ、`github` の `kit/github/agents.template.md` が作業の流れも書いたもの）
+- `.claude/settings.json` には、`kit/settings.core.json` と選んだプリセットの規則（ask・deny・フック）のうち、足りないものだけを足し、既存の規則と値は残します。Node のプリセットは、依存の追加・更新を `permissions.ask` に入れます。表示・言語・プラグインの好みと、事前の許可（allow）は配りません
+- `.codex/hooks.json` も、規則にあるフックだけを書きます（既存の登録は残す）
+- Issue のテンプレートの `projects` は、コピー先の `kit.config.json` の Project にします（まだひな形なら、その行を消す）
+- `.kit-version` に、写した元のコミットと選んだプリセットを書きます
+  - 書き出した先へは、同じ版からだけ書き出せます（無くなったものを写し直す）。別の版なら、`--diff` と `--update` を案内して止まります（版を混ぜない）
+  - `--preset` を付けなければ、書き出しと `--diff` は、記録したプリセットを使います。違うプリセットを付けると、`--diff` は付けたもので比べ、書き出しは止まります。変えるときは、`.kit-version` の `presets:` の行を変えてコミットしてから `--update` を使います
+
+### `--diff`
+
+- コピー先のファイルと、今の中核（と選んだプリセット）の違いを、ファイルごとに出します
+- `.claude/settings.json` は、規則のうち、コピー先に無いものを出します
+- 秘密の値（認証のトークンなど）を書くことのある `.npmrc` は、違うことだけを知らせます（画面と AI エージェントの会話に値が入らないように）
+
+### `--update`
+
+- `.kit-version` に記録した版・コピー先・今の版を、ファイルごとに git の 3 方向マージ（`git merge-file`）で合わせ、`.claude/settings.json` に足りない規則を足して、`.kit-version` を今のコミットにします。元のリポジトリに、記録したコミットが要ります
+- 手元の変更は残り、ぶつかったところには `<<<<<<<` の印が付くので、出た一覧のファイルを直します（1 で終える）
+- 今の版で無くなったファイルと、選んでいないプリセットに移ったファイルは、消さずに一覧を出します（古いまま残るので、一覧の案内のとおり消すか、そのプリセットを足す）
+- 結果を確かめるのも、途中で止まったときに戻すのも、コピー先の git で行います。そのため、コピー先に未コミットの変更があるときと、書けない場所（リンクの先など）や git が管理していないファイルがあるときは、何も変えずに止まります（2026-12-14 に決定、#166）
+
+### `omit`（kit から外したもの）
+
+- 移植先が承認した計画で kit から外したものは、移植先の `kit.config.json` の `omit` に書きます（#329）。書けるのは、書き出すファイルとひな形のパスです（`/` で終わるものはディレクトリ。`.claude/hooks/` のスクリプトなら、それを呼ぶ Claude Code と Codex のフックも外れる）
+- 書いたものは、もう一度の書き出しと `--update` で写さず、`--diff` は比べずに一覧だけを出し、`node kit/doctor.mjs` は必須にせずに、代わりが働いているかを「実機確認待ち」に挙げます。消しただけで書かなければ、足りないものとして写し直します
+- 保護（Git のフック、直接のマージや秘密の値のファイルを止めるフック、Codex への配線、kit の道具。`kit/config.ts` の `OMIT_GUARDS`）と権限の規則は外せません。保護を書くと、書き出しと `--update` は何も書かずに止まり、`node kit/doctor.mjs` は設定不足にします
+
+### CI と審査（`github`）
+
+- CI は、Node 版を選んでも同じです。依存は `commands.ciInstall`（省略時は `commands.install`）、検査は `commands.check` と `commands.secrets`、PR の変異計測は `commands.decisions` で実行します。`commands.decisions` が無ければ、CI は失敗します
+- 新規のひな形では、`node kit/analyze-mutation.mjs --all` で `mutation` の対象を測ります。更新先の既存の設定には自動で追加されないので、同じコマンドか、移植先の判定用の変異計測を `commands.decisions` に書きます
+- すでに CI がある場合も、`ci` と `decisions` のジョブ名と必須工程名を合わせます
+- Codex での審査（`kit/codex-review.mjs`）も写します。動くのは、Codex と bwrap がそろう Linux だけです。Codex CLI で作業するときの審査役は、これで動きます。ほかの CLI でも正しさの審査を Codex で行うなら、`kit.config.json` の `codeReview` に `node kit/codex-review.mjs` と書きます（書かなければ、CLI ごとの代わりで審査する。`docs/dev-process.md` の「審査の動かし方」）
+
+### コピー先で、人が行うこと
+
+- `kit.config.json` を埋めます（書き出したときに、埋める項目が出る。`project` は `github` を選んだときだけ書く）。`commands` と `mutation` が呼ぶコマンドも用意します（Node のプリセットの `mutation` が使う道具は、kit/node/mutate.mjs を見る。ほかの言語では `mutation` を書き足す）
+- 業務ルールの文書を用意し、`AGENTS.md` のひな形を埋めます
+- `github` を選んだときは、GitHub の Project を作ります
+  - Status（Backlog・Todo・In progress・In review・Done）と Priority（`docs/dev-process.md` の「Issue の優先度」）の欄を用意する
+  - Project の Settings の Workflows で、組み込みのワークフロー「Item added to project」（Status を Backlog に）と「Item closed」（Status を Done に）を有効にする（gh で作った Project では無効のままで、API では有効にできない）
+- プリセットの設定が使う道具を入れるのは、依存の追加なので、人の承認が要ります。Node のプリセットでは、飛ばしたテストで検査が落ちるように、単体テストの reporter に kit/node/no-skip.mjs を付けます（付け方は、そのファイルの先頭）
+- プリセットを使わないときは、依存を入れるコマンドと依存のファイルの編集を、`.claude/settings.json` の `permissions.ask` に足します
+- Git の `core.hooksPath` は、`.githooks` を指す相対・絶対パスを使えます
+
+### 導入・更新の後の診断
+
+コピー先で `node kit/doctor.mjs` と `node kit/run.mjs fast` を実行し、各 CLI の設定は標準機能で確認します。`node kit/doctor.mjs` は、次のように挙げます。秘密の値を含みうる設定の値は出さず、パスと項目の名前だけを出します。
+
+| 挙げ方 | 当たるもの | 終了コード |
+| --- | --- | --- |
+| 設定不足 | 書き出したファイル・`kit.config.json`・`.claude/settings.json` の規則・`core.hooksPath`・`git` の不足（`github` を選んだときは `project`・`commands.decisions`・`gh` も） | 1 |
+| 参照切れ | 設定やフックが指すファイルが無い | 1 |
+| 未対応 | 任意の機能（変異テストなど）や AI エージェントの CLI が使えない | 変えない |
+| 実機確認待ち | この診断では読めないもの（Project の Workflows、マージの必須検査（`github` を選んだときだけ）、Codex の個人設定、`omit` で外したものの代わりなど） | 変えない |

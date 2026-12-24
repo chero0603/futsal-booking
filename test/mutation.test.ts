@@ -1,7 +1,16 @@
 // 変異の個別計測と、PR 審査の独立性を一時リポジトリで確かめる。
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -15,6 +24,8 @@ import {
   survivorsMessage,
   wholeRanges,
 } from "../kit/mutation.ts";
+import { env } from "./env.ts";
+import { commit, git, runWithPr } from "./kit.ts";
 
 const INPUT = fileURLToPath(new URL("../kit/review-input.mjs", import.meta.url));
 const RECORD = fileURLToPath(new URL("../kit/review-record.mjs", import.meta.url));
@@ -64,26 +75,16 @@ test("除くと書いたファイルとディレクトリは、対象のディ�
   assert.deepEqual(mutationRanges(diff, target), ["src/a.ts:3-3", "src/views.ts:3-3"]);
 });
 
-test("このリポジトリの設定では、src/ の直下と src/http/・src/infra/・src/usecases/ などの変えた行が対象になり、画面の HTML・CSS は対象にならない", () => {
+test("このリポジトリの対象は、src/domain/・src/usecases/ のすべての .ts と kit/gate.ts（PR の decisions が毎回すべて測る範囲）", () => {
   const parsed = parseKitConfig(JSON.parse(readFileSync(CONFIG, "utf8")));
   assert.ok("config" in parsed && parsed.config.mutation);
-  const targets = [
-    "src/app.ts",
-    "src/config.ts",
-    "src/domain/kana.ts",
-    "src/http/fields.ts",
-    "src/http/session.ts",
-    "src/infra/db/users.ts",
-    "src/infra/mail.ts",
-    "src/usecases/send-code.ts",
-    "kit/gate.ts",
-  ];
-  const diff = [...targets, "src/http/views/layout.ts", "src/http/views/css.ts", "src/client/form.client.js"]
-    .map((path) => fileDiff(path, "@@ -3 +3 @@\n-a\n+b"))
-    .join("\n");
+  const files = (...patterns: string[]) =>
+    globSync(patterns, { cwd: dirname(CONFIG) })
+      .map((file) => file.replaceAll("\\", "/"))
+      .toSorted();
   assert.deepEqual(
-    mutationRanges(diff, parsed.config.mutation),
-    targets.map((path) => `${path}:3-3`),
+    wholeRanges(files("{e2e,kit,scripts,src,test}/**/*"), parsed.config.mutation, () => ""),
+    files("kit/gate.ts", "src/domain/**/*.ts", "src/usecases/**/*.ts").map((file) => `${file}:1-1`),
   );
 });
 
@@ -147,32 +148,9 @@ test("変えた行の中身やファイルの名前が diff の見出しと同�
   ]);
 });
 
-/** dir のリポジトリで git を動かす（コミットの名前は仮のもの） */
-const git = (dir: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
-    cwd: dir,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-
-/** dir のリポジトリでファイルを書いてコミットし、その SHA を返す */
-function commit(dir: string, files: Record<string, string>) {
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, name)), { recursive: true });
-    writeFileSync(join(dir, name), text);
-  }
-  git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", Object.keys(files).join(" "));
-  return git(dir, "rev-parse", "HEAD").trim();
-}
-
 const ANALYZE = fileURLToPath(new URL("../kit/analyze-mutation.mjs", import.meta.url));
-function analyze(dir: string, mode: string, ...args: string[]) {
-  return spawnSync("node", ["--import", `data:text/javascript,process.env.FAKE_MODE='${mode}'`, ANALYZE, ...args], {
-    cwd: dir,
-    encoding: "utf8",
-  });
-}
+const analyze = (dir: string, mode: string, ...args: string[]) =>
+  spawnSync("node", [ANALYZE, ...args], { cwd: dir, encoding: "utf8", env: { ...env, FAKE_MODE: mode } });
 
 // origin のモードは、テストが origin の URL から固有名を読む（test/kit-export.test.ts）ことを真似て、計測するコピーの origin が
 // 元のリポジトリの origin（origin.git）でなければ、最初のテスト実行が落ちたものとして失敗する
@@ -190,24 +168,6 @@ writeFileSync("kit/gate.ts", "// interrupted");
 if (process.env.FAKE_MODE === "fail") process.exit(2);
 if (process.env.FAKE_MODE === "stop") process.kill(process.pid, "SIGTERM");
 if (process.env.FAKE_MODE !== "none") console.log("kit/gate.ts:2:1 a → b");
-`;
-
-/**
- * 偽の gh（node --require で先に読み込む）。隣の pr.json を gh pr view の答えに、決まった文を gh issue view の答え（コメントは無し）にし、
- * ほかの gh の呼び出しは失敗にする
- */
-const FAKE_GH = `const cp = require("node:child_process");
-const fs = require("node:fs");
-const { syncBuiltinESMExports } = require("node:module");
-const file = require("node:path").join(__dirname, "pr.json");
-const real = cp.execFileSync;
-cp.execFileSync = (command, args, options) => {
-  if (command !== "gh") return real(command, args, options);
-  if (args[0] === "pr" && args[1] === "view") return fs.readFileSync(file, "utf8");
-  if (args[0] === "issue" && args[1] === "view") return args.includes("--json") ? '{"comments":[]}' : "Issue の本文";
-  throw new Error("偽の gh が知らない呼び出し");
-};
-syncBuiltinESMExports();
 `;
 
 /**
@@ -241,24 +201,12 @@ function repo(t: { after: (fn: () => void) => void }, mutation: object | null = 
   return { base, dir };
 }
 
-function reviewInput(base: string, dir: string, args: string[], { author = "someone" } = {}) {
-  const fake = mkdtempSync(join(base, "gh-"));
-  writeFileSync(join(fake, "gh.cjs"), FAKE_GH);
-  const head = git(dir, "rev-parse", "HEAD").trim();
-  const pr = {
-    baseRefName: "main",
-    headRefName: "fix/9-sample",
-    headRefOid: head,
-    author: { login: author },
-    body: "Closes #9",
-  };
-  writeFileSync(join(fake, "pr.json"), JSON.stringify(pr));
-  const r = spawnSync("node", ["--require", join(fake, "gh.cjs"), INPUT, ...args], {
-    cwd: dir,
-    encoding: "utf8",
-  });
-  const paths = r.stdout.trim().split("\n").filter(Boolean);
-  return { ...r, paths };
+/** dir で kit/review-input.mjs を args で実行する。over は PR の値の差し替え */
+function reviewInput(dir: string, args: string[], { author = "someone", ...over } = {}) {
+  const headRefOid = git(dir, "rev-parse", "HEAD");
+  const pr = { headRefName: "fix/9-sample", headRefOid, author: { login: author }, body: "Closes #9", ...over };
+  const r = runWithPr(dir, pr, INPUT, ...args);
+  return { ...r, paths: r.stdout.split("\n").filter(Boolean) };
 }
 
 test("変異の計測は変更行だけ。失敗や中断でも元の作業ツリーを変えない", (t) => {
@@ -293,7 +241,7 @@ test("worktree の中から実行しても、計測するコピーの origin は
 });
 
 test("審査の入力: バグ修正（fix/）の PR では、再現テストが修正前のコードで落ちた出力を審査役に渡し、落ちなければ何も渡さずに止まる", (t) => {
-  const { base, dir } = repo(t);
+  const { dir } = repo(t);
   const config: unknown = JSON.parse(readFileSync(join(dir, "kit.config.json"), "utf8"));
   assert.ok(isRecord(config));
   const regressionTests = [{ paths: ["test/"], extensions: [".mjs"], command: "node" }];
@@ -308,30 +256,30 @@ if (!readFileSync("kit/gate.ts", "utf8").includes(${JSON.stringify(text)})) {
     "kit/gate.ts": "export const a = 10;\nexport const b = 2;\nexport const c = 3;\n",
     "test/a.mjs": reproduces("a = 10"),
   });
-  const r = reviewInput(base, dir, ["9"]);
+  const r = reviewInput(dir, ["9"]);
   assert.equal(r.status, 0, r.stderr);
   const output = r.paths.find((p) => p.endsWith("pr-9-regression.txt"));
   assert.ok(output, r.stdout);
   assert.match(readFileSync(output, "utf8"), /^\$ node test\/a\.mjs（修正前のコード。終了コード 1）\nバグの症状\n/);
 
   commit(dir, { "test/a.mjs": reproduces("b = 2") });
-  const passed = reviewInput(base, dir, ["9"]);
+  const passed = reviewInput(dir, ["9"]);
   assert.deepEqual([passed.status, passed.stdout], [1, ""]);
   assert.match(passed.stderr, /修正前のコードでも通りました/);
 });
 
 test("審査の入力: 対象のファイルを変えていない PR・Dependabot の PR・mutation を書いていないプロジェクトでは、コマンドを動かさない", (t) => {
-  const { base, dir } = repo(t);
+  const { dir } = repo(t);
   commit(dir, { "docs/a.md": "文書だけを直した\n", "kit/verify.mjs": "// 対象の拡張子でない\n" });
-  const docs = reviewInput(base, dir, ["9"]);
+  const docs = reviewInput(dir, ["9"]);
   assert.equal(docs.status, 0, docs.stderr);
   // Dependabot の PR は、新しい依存のコードを、審査と承認の前に手元で動かさない（対象のファイルを変えていても動かさない）
   commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
-  const bot = reviewInput(base, dir, ["9"], { author: "app/dependabot" });
+  const bot = reviewInput(dir, ["9"], { author: "app/dependabot" });
   assert.equal(bot.status, 0, bot.stderr);
   const none = repo(t, null);
   commit(none.dir, { "kit/gate.ts": "export const a = 10;\n" });
-  const r = reviewInput(none.base, none.dir, ["9"]);
+  const r = reviewInput(none.dir, ["9"]);
   assert.equal(r.status, 0, r.stderr);
 });
 
@@ -341,16 +289,16 @@ test("再審査は前回からの差分だけを渡す", (t) => {
   commit(dir, { "kit/gate.ts": "export const a = 10;\nexport const b = 2;\nexport const c = 30;\n" });
   const noted = join(base, "pr-9-blocking.md");
   writeFileSync(noted, "## 止める指摘\n\n- kit/gate.ts:1 生き残った変異\n");
-  const r = reviewInput(base, dir, ["9", reviewed, noted]);
+  const r = reviewInput(dir, ["9", reviewed, noted]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(readFileSync(join(dir, ".git", "agent-review", "pr-9-delta.diff"), "utf8"), /c = 30/);
 });
 
 test("未コミットの変更がある場合は審査と変異の計測を止める", (t) => {
-  const { base, dir } = repo(t);
+  const { dir } = repo(t);
   commit(dir, { "kit/gate.ts": "changed" });
   writeFileSync(join(dir, "docs/a.md"), "dirty");
-  for (const r of [reviewInput(base, dir, ["9"]), analyze(dir, "none")]) {
+  for (const r of [reviewInput(dir, ["9"]), analyze(dir, "none")]) {
     assert.equal(r.status, 1);
     assert.match(r.stderr, /未コミット/);
   }
@@ -456,7 +404,7 @@ test("記録: 配列でない・項目が欠けている・形が違う・理由
   assert.throws(() => parseAllowed(["x"]), /1 件目/);
 });
 
-/** 偽の gh（kit/review-record.mjs 用）。PR は隣の pr.json、記録した合格は隣の posted.txt に書く */
+/** 偽の gh（kit/review-record.mjs 用）。PR は隣の pr.json、記録した合格は隣の posted.txt に書く（無ければ、記録を読めない） */
 const FAKE_RECORD_GH = `const cp = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -472,6 +420,7 @@ cp.spawnSync = (command, args, options) => {
   if (args[0] === "repo") return ok("o/r");
   if (args[1] === "user") return ok("reviewer");
   if (args[1].includes("/commits/")) {
+    if (!fs.existsSync(path.join(__dirname, "posted.txt"))) return { status: 1, stdout: "", stderr: "Not Found" };
     const description = fs.readFileSync(path.join(__dirname, "posted.txt"), "utf8");
     return ok(JSON.stringify({ statuses: [{ context: "agent-review", state: "success", description }] }));
   }
@@ -481,12 +430,12 @@ cp.spawnSync = (command, args, options) => {
 syncBuiltinESMExports();
 `;
 
-/** dir で kit/review-record.mjs を実行する。posted は、合格を記録したか */
-function record(base: string, dir: string, args: string[] = [], verdict = true, evidence = true) {
+/** dir で kit/review-record.mjs を実行する。over は PR の値の差し替え、posted は、合格を記録したか */
+function record(base: string, dir: string, args: string[] = [], verdict = true, evidence = true, over = {}) {
   const posted = join(base, "posted.txt");
   if (!args.length) rmSync(posted, { force: true });
   writeFileSync(join(base, "record-gh.cjs"), FAKE_RECORD_GH);
-  const headRefOid = git(dir, "rev-parse", "HEAD").trim();
+  const headRefOid = git(dir, "rev-parse", "HEAD");
   const comments = verdict
     ? [
         {
@@ -513,7 +462,7 @@ function record(base: string, dir: string, args: string[] = [], verdict = true, 
     : [];
   writeFileSync(
     join(base, "pr.json"),
-    JSON.stringify({ baseRefName: "main", headRefName: "fix/9-sample", headRefOid, comments }),
+    JSON.stringify({ baseRefName: "main", headRefName: "fix/9-sample", headRefOid, comments, ...over }),
   );
   const r = spawnSync("node", ["--require", join(base, "record-gh.cjs"), RECORD, "9", ...args], {
     cwd: dir,
@@ -525,12 +474,12 @@ function record(base: string, dir: string, args: string[] = [], verdict = true, 
 test("合格の記録は削除時だけ分岐点を参照し、変更後の読み取り失敗なら止まる", (t) => {
   const { base, dir } = repo(t);
   commit(dir, { "kit/gate.ts": "export const value = 1;\n" });
-  assert.equal(reviewInput(base, dir, ["9"]).status, 0);
+  assert.equal(reviewInput(dir, ["9"]).status, 0);
   writeFileSync(join(base, "unreadable"), "");
   assert.equal(record(base, dir).posted, false);
   git(dir, "rm", "kit/gate.ts");
   git(dir, "commit", "-qm", "削除");
-  assert.equal(reviewInput(base, dir, ["9"]).status, 0);
+  assert.equal(reviewInput(dir, ["9"]).status, 0);
   const deleted = record(base, dir);
   assert.ok(deleted.posted, deleted.stderr);
 });
@@ -543,7 +492,7 @@ test("合格の記録は変異の結果によらず審査入力のコミット�
   assert.match(unchecked.stderr, /今のコミットの審査入力がありません/);
   assert.ok(!unchecked.posted);
 
-  const input = reviewInput(base, dir, ["9"]);
+  const input = reviewInput(dir, ["9"]);
   assert.equal(input.status, 0, input.stderr);
   assert.doesNotMatch(input.stderr, /kit\/gate\.ts:2-2/);
   assert.ok(!existsSync(join(dir, ".git", "agent-review", "pr-9-mutants.txt")));
@@ -565,10 +514,51 @@ test("合格の記録は変異の結果によらず審査入力のコミット�
   assert.match(record(base, dir).stderr, /今のコミットの審査入力がありません/);
 });
 
+test("合格の引き継ぎは、前のコミットの記録を読めないか、審査した後に PR の差分が変わっていれば、記録せずに止まる", (t) => {
+  const { base, dir } = repo(t);
+  const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+  const unread = record(base, dir, ["--carry", reviewed]);
+  assert.equal(unread.status, 1);
+  assert.match(unread.stderr, /引き継げません: agent-review の記録がありません/);
+  assert.ok(!unread.posted);
+
+  assert.equal(reviewInput(dir, ["9"]).status, 0);
+  assert.ok(record(base, dir).posted);
+  const before = readFileSync(join(base, "posted.txt"), "utf8");
+  commit(dir, { "kit/gate.ts": "export const a = 11;\n" });
+  const changed = record(base, dir, ["--carry", reviewed]);
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /引き継げません: 審査した後に PR の差分が変わっています/);
+  assert.equal(readFileSync(join(base, "posted.txt"), "utf8"), before);
+});
+
+test("審査の入力と合格の記録は、PR の対象・ブランチ・最新のコミットが手元と違うか、未コミットの変更があれば、何も出さず、記録せずに止まる", (t) => {
+  const { base, dir } = repo(t);
+  commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+  assert.equal(reviewInput(dir, ["9"]).status, 0);
+  const stops = (over: object, reason: RegExp) => {
+    const input = reviewInput(dir, ["9"], over);
+    const recorded = record(base, dir, [], true, true, over);
+    for (const r of [input, recorded]) {
+      assert.equal(r.status, 1, r.stdout);
+      assert.match(r.stderr, reason);
+    }
+    assert.equal(input.stdout, "");
+    assert.ok(!recorded.posted, JSON.stringify(over));
+  };
+  stops({ baseRefName: "release" }, /PR の対象が既定ブランチと違います/);
+  stops({ headRefName: "fix/9-other" }, /PR の/);
+  stops({ headRefOid: "0".repeat(40) }, /PR の最新のコミット/);
+  writeFileSync(join(dir, "docs/a.md"), "まだコミットしていない変更\n");
+  stops({}, /未コミットの変更があります/);
+  git(dir, "restore", "docs/a.md");
+  assert.ok(record(base, dir).posted, "そろっていれば記録する");
+});
+
 test("合格の記録: mutation を書いていないプロジェクトでは、変異の確かめを求めない", (t) => {
   const { base, dir } = repo(t, null);
   commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
-  assert.equal(reviewInput(base, dir, ["9"]).status, 0);
+  assert.equal(reviewInput(dir, ["9"]).status, 0);
   const r = record(base, dir);
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.posted);

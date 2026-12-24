@@ -37,8 +37,7 @@ const TOP_DIRS = [
       .map((f) => f.slice(0, f.indexOf("/"))),
   ),
 ];
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const IN_DIR = TOP_DIRS.length ? `(?:${TOP_DIRS.map(escape).join("|")})\\/[\\w./-]+|` : "";
+const IN_DIR = TOP_DIRS.length ? `(?:${TOP_DIRS.map(RegExp.escape).join("|")})\\/[\\w./-]+|` : "";
 const PATH = new RegExp(`^(?:${IN_DIR}[\\w.-]+\\.(?:md|json|jsonc|yaml|yml)|\\.nvmrc)$`);
 // <番号>・*.client.js などの書き方の見本は、実在するファイルではないので確かめない
 const PLACEHOLDER = /[<>*…{}$]/;
