@@ -17,7 +17,7 @@ const isOwn = (owner: Person, who: Person) =>
  * 受付の画面での状態。ready は受け付けられる、done は受付済み、missed は、スタッフが「来なかった」にした。ended は、受け付けないまま
  * 終わった（来なかった人が、後から受付済みにできないように、スタッフに声をかけてもらう）
  */
-export type CheckinState = "ready" | "done" | "missed" | "ended";
+type CheckinState = "ready" | "done" | "missed" | "ended";
 /** 終わる前の状態。取り消した予約は出さない */
 const STATES: Record<BookingStatus, CheckinState | null> = {
   booked: "ready",

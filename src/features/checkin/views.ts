@@ -1,6 +1,5 @@
 // 店頭の QR での受付の画面（HTML）: お客さんの受付と、設定の「受付の QR」
 import { html } from "hono/html";
-import type { CheckinState } from "../../domain/checkin.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
 
 /** what は、コートか、イベントの名前と人数 */
@@ -10,7 +9,7 @@ type Row = {
   what: string;
   isEvent: boolean;
   price: string;
-  state: CheckinState;
+  state: "ready" | "done" | "missed" | "ended";
 };
 
 /** 始まりの時刻の案内 */
