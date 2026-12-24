@@ -2,6 +2,8 @@
 // test/open-times-screens.test.ts。決まりは docs/booking.md
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { searchDates } from "../src/domain/availability.ts";
+import { dateOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
 import { booking, log, noMail } from "./booking.ts";
@@ -125,6 +127,33 @@ test("市区町村の画面には、その市区町村の施設と、近くの�
   assert.deepEqual([alone.heading, alone.headings, alone.cards], ["府中市の施設 1件", [], ["ふちゅう"]]);
 });
 
+test("30 件より多ければ、はじめの 30 件と、ほかの施設のさがし方を出す。市区町村の画面では、近くの施設も合わせて数える", async (t) => {
+  const app = startApp(t);
+  const tab = app.browser();
+  const add = (city: string, from: number, to: number) => {
+    for (let i = from; i <= to; i++) open(app, `${city}-${i}`, `${city}の${i}`, city);
+  };
+  const seen = async (path: string) => {
+    const page = await tab.get(path);
+    const { headings, cards } = shown(page);
+    const [, home] = /はじめの 30件を出しています。<a href="([^"]*)">市区町村か施設の名前で/.exec(page.text) ?? [];
+    return { headings, count: cards.length, last: cards.at(-1), home };
+  };
+  add("13108", 11, 38);
+  add("13107", 11, 12);
+  const near = ["近くの市区町村の施設"];
+  assert.deepEqual(await seen("/area/13"), { headings: [], count: 30, last: "13108の38", home: undefined });
+  assert.deepEqual(await seen("/area/13108"), { headings: near, count: 30, last: "13107の12", home: undefined });
+  add("13107", 13, 13);
+  const DAY = `date=${searchDates(dateOf(new Date()))[1]}`;
+  assert.deepEqual(await seen(`/area/13?${DAY}`), { headings: [], count: 30, last: "13108の37", home: `/?${DAY}` });
+  assert.deepEqual(await seen("/area/13108"), { headings: near, count: 30, last: "13107の12", home: "/" });
+  assert.deepEqual(await seen("/search?q=の"), { headings: ["施設 31件"], count: 30, last: "13108の37", home: "/" });
+  add("13108", 39, 41);
+  assert.deepEqual(await seen("/area/13108"), { headings: [], count: 30, last: "13108の40", home: "/" });
+  assert.equal((await seen("/")).home, undefined, "はじめの画面は、はじめから 3 件だけ");
+});
+
 test("無い番号の地域は 404 で、Cookie も置かない", async (t) => {
   const tab = opened(t).browser();
   for (const code of ["48", "1", "13999", "14103", "131083", "東京都"]) {
@@ -163,6 +192,22 @@ test("同じ名前の地域が 2 つ以上あれば、都道府県つきの候�
   assert.match(page.text, /<a href="\/area\/13206">東京都府中市<small>0件<\/small><\/a>/);
   assert.match(page.text, /<a href="\/area\/34208">広島県府中市<small>1件<\/small><\/a>/);
   assert.deepEqual(cards, ["まちなか"]);
+});
+
+test("政令指定都市の区は、区の名前だけでも、その市の画面へ移る。同じ名前の区がほかにもあれば、移らずに候補を出す", async (t) => {
+  const app = opened(t);
+  open(app, "osaka", "おおさか", "27100");
+  const tab = app.browser();
+  assert.equal((await search(tab, "住之江区")).location, "/area/27100");
+  for (const [text, tokyo, osaka] of [
+    ["中央区", "13102", "大阪府大阪市中央区"],
+    ["北区", "13117", "大阪府大阪市北区"],
+  ] as const) {
+    const page = await search(tab, text);
+    assert.deepEqual([page.status, shown(page).headings], [200, ["地域"]], text);
+    assert.match(page.text, new RegExp(`<a href="/area/${tokyo}">東京都${text}<small>0件</small></a>`));
+    assert.match(page.text, new RegExp(`<a href="/area/27100">${osaka}<small>1件</small></a>`));
+  }
 });
 
 test("1 つの地域の名前でも、ほかの地域の施設の名前か行き方に入っていれば、移らずに、地域と施設を並べて出す", async (t) => {

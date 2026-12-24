@@ -1,5 +1,6 @@
-// 予約の内容の HTML（features/booking と features/reservations で、いっしょに使う）
+// お客さんが見る予約の画面で、いっしょに使う HTML（features/booking・features/reservations・features/checkin）
 import { html } from "hono/html";
+import { postButton } from "./layout.ts";
 
 /** 日時と、place（施設とコート）の見出し */
 export const bookedHead = ({ day, hours, place }: { day: string; hours: string; place: string }) =>
@@ -9,3 +10,7 @@ export const bookedHead = ({ day, hours, place }: { day: string; hours: string; 
 /** 施設への連絡先（例: 施設（電話 03-0000-0000））。電話番号が無ければ「施設」 */
 export const facilityContact = ({ phone, tel }: { phone: string; tel: string }) =>
   html`施設${phone ? html`（電話 <a class="keep" href="tel:${tel}">${phone}</a>）` : ""}`;
+
+/** 会員でない人が、確かめた状態を終わらせるボタン（送り先は features/login）。共用の端末で、次の人に予約を見せないため */
+export const endGuest = html`${postButton("/logout", "この端末での確認を終える", "btn btn-plain")}
+<p class="hint">ほかの人も使う端末では、使い終わったら押してください。次の人に、あなたの名前や予約が見えなくなります。</p>`;

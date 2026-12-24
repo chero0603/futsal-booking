@@ -212,26 +212,46 @@ test("市区町村は必須で、名前か読みで入れる。都道府県か�
   assert.equal(await city(), "");
 });
 
+/** 市区町村の選択肢の、番号と名前 */
+const cityChoices = (html: string) =>
+  [...(html.split('<select id="city"')[1] ?? "").matchAll(/<option value="(\d*)"(?: selected)?>([^<]*)</g)].map(
+    ([, code, label]) => `${code} ${label}`.trim(),
+  );
+
 test("同じ名前の市区町村が 2 つ以上あれば、都道府県つきの選択肢から選ぶ。選ばずに送れば、名前から入れ直せる", async (t) => {
   const { app, tab } = await signedInStaff(t);
   const asked = await tab.post(TOP, { ...GUIDE, city: "府中市" });
   assert.equal(screen(asked).errors["city"], "「府中市」は 2 つあります。どれかを選んでください。");
-  const options = [
-    ...(asked.text.split('<select id="city"')[1] ?? "").matchAll(/<option value="(\d*)"(?: selected)?>([^<]*)</g),
-  ];
-  assert.deepEqual(
-    options.map((m) => [m[1], m[2]]),
-    [
-      ["", "選んでください"],
-      ["13206", "東京都府中市"],
-      ["34208", "広島県府中市"],
-    ],
-  );
+  assert.deepEqual(cityChoices(asked.text), ["選んでください", "13206 東京都府中市", "34208 広島県府中市"]);
   assert.equal(screen(await tab.post(TOP, { ...GUIDE, city: "" })).values["city"], "", "文字の欄に戻る");
   const phone = screen(await tab.post(TOP, { ...GUIDE, city: "34208", phone: "" }));
   assert.equal(phone.values["city"], "広島県府中市", "選んだものは、名前で残る");
   assert.equal((await tab.post(TOP, { ...GUIDE, city: "34208" })).location, `${TOP}?done=saved`);
   assert.equal(facilityOf(app)["city"], "34208");
+});
+
+test("区の名前だけなら、同じ名前の区がある政令指定都市も選択肢に出し、確かめずに東京都の区とはしない。保存するのは市", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const asked = await tab.post(TOP, { ...GUIDE, city: "港区" });
+  assert.equal(screen(asked).errors["city"], "「港区」は 3 つあります。どれかを選んでください。");
+  assert.deepEqual(cityChoices(asked.text), [
+    "選んでください",
+    "13103 東京都港区",
+    "23100 愛知県名古屋市港区",
+    "27100 大阪府大阪市港区",
+  ]);
+  const kita = await tab.post(TOP, { ...GUIDE, city: "北区" });
+  assert.ok(cityChoices(kita.text).includes("27100 大阪府大阪市北区"));
+  assert.equal(facilityOf(app)["city"], "", "選ぶまでは、保存しない");
+  for (const [sent, code, label] of [
+    ["27100", "27100", "大阪府大阪市"],
+    ["東京都港区", "13103", "東京都港区"],
+    ["名古屋市港区", "23100", "愛知県名古屋市"],
+    ["住之江区", "27100", "大阪府大阪市"],
+  ] as const) {
+    assert.equal((await tab.post(TOP, { ...GUIDE, city: sent })).location, `${TOP}?done=saved`, sent);
+    assert.deepEqual([facilityOf(app)["city"], screen(await tab.get(TOP)).values["city"]], [code, label], sent);
+  }
 });
 
 test("コートは、足した順に並び、上へ・下へで入れ替わる。端のコートは、それより先へ動かない", async (t) => {

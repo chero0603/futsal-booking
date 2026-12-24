@@ -28,12 +28,16 @@ const at = (code: string, name = code, access = "", point: { lat: number; lng: n
 });
 const names = (facilities: { name: string }[]) =>
   shaped(z.array(z.object({ name: z.string() })), facilities).map((facility) => facility.name);
+const found = (text: string) =>
+  shaped(z.object({ areas: z.array(z.object({ code: z.string(), label: z.string() })) }), searchAreas(text));
 /** さがした地域の、都道府県から書いた名前（比べやすいよう、地域そのものは返さない） */
 function search(text: string) {
-  const found = shaped(z.object({ areas: z.array(z.object({ label: z.string() })) }), searchAreas(text));
-  return { exact: found.exact, labels: found.areas.map(({ label }) => label) };
+  const { exact, areas } = found(text);
+  return { exact, labels: areas.map(({ label }) => label) };
 }
 const labels = (text: string) => search(text).labels;
+/** さがした地域の、番号と名前。選ぶと、その番号の地域になる */
+const choices = (text: string) => found(text).areas.map(({ code, label }) => `${code} ${label}`);
 type Facility = ReturnType<typeof at>;
 /** 市区町村か場所の from から見た施設の名前 */
 function seenFrom(from: string | { lat: number; lng: number }, facilities: Facility[]) {
@@ -90,6 +94,14 @@ test("政令指定都市は、区に分けず市で 1 つ", () => {
     .map(({ name, code }) => `${name} ${code}`);
   assert.equal(found.join(" "), designated);
   assert.equal(cityOf("14103"), undefined, "横浜市西区");
+});
+
+test("政令指定都市は、区の名前と読みを持つ。総務省の数と同じ 171", () => {
+  const cities = shaped(z.array(z.object({ wards: z.array(z.object({})) })), allCities());
+  const wards = cities.flatMap((city) => city.wards.map((ward) => ({ city: city.name, ...ward })));
+  assert.equal(wards.length, 171);
+  assert.equal(new Set(wards.map(({ city }) => city)).size, 20, "区があるのは、政令指定都市だけ");
+  for (const { city, name, kana } of wards) assert.ok(name.endsWith("区") && /^[ァ-ヶー]+ク$/.test(kana), city + name);
 });
 
 test("番号の無い地域は無い", () => {
@@ -170,6 +182,50 @@ test("名前で始まるだけなら、その市区町村を候補にする（�
   assert.deepEqual(labels("東村平良"), ["沖縄県東村"]);
   assert.deepEqual(labels("府中市宮西町"), ["東京都府中市", "広島県府中市"], "同じ長さなら、すべて出す");
   assert.deepEqual(labels("町の横浜市"), [], "途中に入っているだけでは、当てない");
+});
+
+test("政令指定都市の区は、区の名前か読みだけでも見つかり、その市になる。同じ名前の区があれば、すべて出す", () => {
+  const kita = [
+    "01100 北海道札幌市北区",
+    "11100 埼玉県さいたま市北区",
+    "13117 東京都北区",
+    "15100 新潟県新潟市北区",
+    "23100 愛知県名古屋市北区",
+    "26100 京都府京都市北区",
+    "27100 大阪府大阪市北区",
+    "27140 大阪府堺市北区",
+    "28100 兵庫県神戸市北区",
+    "33100 岡山県岡山市北区",
+    "43100 熊本県熊本市北区",
+  ];
+  for (const text of ["北区", "きたく", "ｷﾀｸ", " 北 区 ", "北", "北区港町1-2-3"])
+    assert.deepEqual(choices(text), kita, text);
+  assert.deepEqual(choices("港区"), ["13103 東京都港区", "23100 愛知県名古屋市港区", "27100 大阪府大阪市港区"]);
+  assert.deepEqual(choices("こうなんく"), ["14100 神奈川県横浜市港南区", "15100 新潟県新潟市江南区"]);
+  for (const [text, choice] of [
+    ["住之江区", "27100 大阪府大阪市住之江区"],
+    ["すみのえく", "27100 大阪府大阪市住之江区"],
+    ["保土ヶ谷区", "14100 神奈川県横浜市保土ケ谷区"],
+    ["住之江区港町1-2-3", "27100 大阪府大阪市住之江区"],
+  ] as const)
+    assert.deepEqual(choices(text), [choice], text);
+  assert.deepEqual([found("住之江区").exact, found("住之江区港町1-2-3").exact], [true, false]);
+});
+
+test("都道府県か市から書いた区は、1 つに決まる", () => {
+  for (const [text, choice] of [
+    ["東京都北区", "13117 東京都北区"],
+    ["大阪市北区", "27100 大阪府大阪市"],
+    ["大阪府大阪市北区", "27100 大阪府大阪市"],
+    ["堺市堺区", "27140 大阪府堺市"],
+  ] as const)
+    assert.deepEqual(choices(text), [choice], text);
+});
+
+test("終わりの「区」が無ければ、政令指定都市の区とは取らない（県・市・駅の名前でもあるため）", () => {
+  assert.deepEqual(choices("神奈川"), ["14 神奈川県"], "横浜市神奈川区");
+  assert.deepEqual(choices("堺"), ["27140 大阪府堺市"], "堺市堺区");
+  for (const text of ["天王寺", "天王寺駅", "大宮", "にしくぼ"]) assert.deepEqual(choices(text), [], text);
 });
 
 test("施設は、名前か行き方に入っている文で見つかる。かなと全角・半角、大文字と小文字、空白の違いは見ない", () => {

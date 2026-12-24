@@ -2,7 +2,7 @@
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { afterButtons, type AfterBooking } from "../../http/views/after.ts";
-import { bookedHead, facilityContact } from "../../http/views/booking.ts";
+import { bookedHead, endGuest, facilityContact } from "../../http/views/booking.ts";
 import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
@@ -63,7 +63,7 @@ ${v.guest ? html`<p class="hint">${mail}は、${v.guest.email} に送ります�
 ${contactFields(v)}
 ${content}
 </form></section>
-<a class="btn btn-plain" href="${v.back}">${back}に戻る</a>`;
+<div class="stack"><a class="btn btn-plain" href="${v.back}">${back}に戻る</a>${v.guest ? endGuest : ""}</div>`;
 
 /** 金額を確かめて、確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる） */
 export const bookBody = (
@@ -85,6 +85,10 @@ export const bookBody = (
 <input type="hidden" name="terms" value="${v.terms}">
 <button type="submit" class="btn">${v.people === null ? "予約" : "申し込み"}を確定する</button>`,
   );
+
+/** 1 つの接続元からの確定が、1 日の上限（max 件）に達したわけと、次にすること。resume は、また確定できる時刻 */
+export const connectionLimitText = (v: { max: number; resume: string; phone: string; tel: string }): Html =>
+  html`同じ回線（Wi-Fi など）からの予約が、1 日の上限の ${v.max} 件に達しました。${v.resume}以降にお試しいただくか、${facilityContact(v)}へご連絡ください。`;
 
 /** 満員のイベントで、待つ。people は人数、note は、待つ前に知らせること */
 export const waitBody = (v: Form & { people: string; note: string }): Html =>
@@ -134,5 +138,5 @@ ${afterButtons(v.after)}
 <p>${v.mailed ? "確認のメールを送りました。" : ""}${v.reminds ? "前の日の 18 時にも、メールで知らせます。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
 <p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。</p>
 <div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧を見る</a>
-<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a></div>
+<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest : ""}</div>
 ${v.isGuest ? joinForm : ""}`;

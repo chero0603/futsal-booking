@@ -6,13 +6,16 @@ import { test } from "node:test";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import { addMember, answerAs, comeBack, lastCode, MINUTE, rows, screen, signIn, type Tab } from "./flows.ts";
-import { NOW, plain } from "./ledger.ts";
-import { at, BOOK, book, enter, FORM, LOGIN, taken, termsOf, umi } from "./reserve.ts";
+import { h, NOW, plain } from "./ledger.ts";
+import { at, BOOK, book, enter, FORM, LOGIN, links, taken, termsOf, umi } from "./reserve.ts";
 
 const GUEST = "hanako@example.jp";
 const NEXT = LOGIN.slice("/login".length);
 /** 予約した後の画面（path）を、本人を確かめずに開いたとき */
 const loginTo = (path: string) => `/login?${new URLSearchParams({ next: path })}`;
+
+/** 確かめた状態を終わらせるボタン */
+const END = "/logout この端末での確認を終える";
 
 /** メールのコードで、本人を確かめる。返すのは、確かめた後に移る画面 */
 async function identify(app: App, tab: Tab, email = GUEST, next = NEXT) {
@@ -132,6 +135,27 @@ test("会員登録が途中で失敗しても、登録なしで入れた予約�
   assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
 });
 
+test("予約の画面と予約の一覧から、この端末での確認を終えられる。終えると、次の人に、前の人の名前も予約も出ない（共用の端末）", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  const NOON = at("/book", { start: "720", end: "780" });
+  await identify(app, tab);
+  const path = await book(tab);
+  for (const page of [NOON, path, "/reservations"])
+    assert.ok(screen(await tab.get(page)).actions.includes(END), `${page} に、終わらせるボタンが無い`);
+
+  assert.equal((await tab.post("/logout")).location, "/");
+  assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
+  assert.deepEqual(rows(app, "auditLog", "action"), [["booking.create"]], "会員でないので、ログアウトの記録は残さない");
+  for (const page of [NOON, path, "/reservations"]) assert.equal((await tab.get(page)).location, loginTo(page));
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+
+  await identify(app, tab, "jiro@example.jp");
+  assert.deepEqual(screen(await tab.get(NOON)).values, { name: "", phone: "", teamName: "" });
+  assert.equal((await tab.get(path)).status, 404);
+  assert.match((await tab.get("/reservations")).text, /これからの予約はありません。/);
+});
+
 test("ログアウトすると、同じ端末で先に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
   const app = umi(t);
   const tab = app.browser();
@@ -174,14 +198,18 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
   await identify(app, tab);
   const path = await confirm(evening);
   const share = `/reservations/${path.split("/").at(-1)}/share チームに共有`;
-  assert.deepEqual(screen(await tab.get(path)).actions, [share, "/signup 会員になる"]);
+  assert.deepEqual(screen(await tab.get(path)).actions, [share, END, "/signup 会員になる"]);
   const wrong = await tab.post("/signup", { username: "" });
   assert.deepEqual([wrong.status, screen(wrong).title], [400, "会員情報の登録"], "誤りは、会員登録の画面で直す");
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
   assert.deepEqual(rows(app, "user", "email", "emailVerified", "username"), [[GUEST, 1, "はなこ"]]);
 
   const done = await tab.get(path);
-  assert.deepEqual([done.status, screen(done).actions], [200, [share]], "会員になった後は、会員になる欄を出さない");
+  assert.deepEqual(
+    [done.status, screen(done).actions],
+    [200, [share]],
+    "会員になった後は、会員になる欄も、終わらせるボタンも出さない",
+  );
   assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
   const { values } = screen(await tab.get(morning));
   assert.deepEqual([values["name"], values["phone"]], ["山田 太郎", "09011112222"]);
@@ -191,6 +219,48 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
     rows(app, "user", "id", "email"),
     "お客さんの行は 1 つのままで、会員と結ばれる",
   );
+});
+
+test("アドレスを替えても、1 つの接続元から予約を確定できるのは、1 日 30 件まで。超えたら、いつから確定できるかと、施設の電話番号を出す", async (t) => {
+  const app = umi(t);
+  const [tab, other, member] = [app.browser(), app.browser(), app.browser()];
+  await identify(app, tab);
+  await identify(app, other, "jiro@example.jp");
+  addMember(app);
+  await signIn(app, member);
+  /** 金曜の start 時から 1 時間を、見せた金額のまま確定する */
+  const confirm = async (who: Tab, start: number, over: Record<string, string> = {}) => {
+    const url = at("/book", { start: String(h(start)), end: String(h(start + 1)) });
+    const seen = await who.get(url);
+    return who.post(url, { ...FORM, terms: seen.location ? "" : termsOf(seen.text), ...over });
+  };
+  const booked = /^\/f\/umi\/booked\/[\w-]+$/;
+  const { location: first } = await confirm(tab, 10);
+  assert.match(first ?? "", booked);
+  app.db.exec(`UPDATE "throttle" SET "count" = 29 WHERE "key" LIKE 'confirm:ip:%'`);
+
+  // 断られた確定と、二重に送られた確定は、数えない
+  for (const over of [{ name: "" }, { terms: "x" }]) assert.equal((await confirm(tab, 11, over)).status, 400);
+  assert.match((await confirm(other, 10)).location ?? "", /[?&]error=taken&/);
+  assert.equal((await confirm(tab, 10)).location, first);
+  assert.match((await confirm(other, 11)).location ?? "", booked, "30 件め");
+
+  // 31 件めは、会員でも断る。ほかの接続元からと、はじめの確定から 1 日たった後は、確定できる
+  const refused = await confirm(member, 12);
+  assert.deepEqual([refused.status, screen(refused).heading], [429, "いまは、予約できません"]);
+  assert.match(
+    plain(refused.text),
+    /同じ回線（Wi-Fi など）からの予約が、1 日の上限の 30 件に達しました。明日 14:30以降にお試しいただくか、施設（電話 03-0000-0000 ）へご連絡ください。/,
+  );
+  assert.deepEqual(links(refused), ["/f/umi?from=2026-12-23#d-2026-12-25 スケジュールに戻る"]);
+  assert.equal(rows(app, "booking").length, 2);
+  member.headers.set("cf-connecting-ip", "192.0.2.2");
+  assert.match((await confirm(member, 12)).location ?? "", booked);
+  member.headers.delete("cf-connecting-ip");
+  t.mock.timers.setTime(NOW.getTime() + 24 * 60 * MINUTE - 1);
+  assert.equal((await confirm(member, 13)).status, 429);
+  t.mock.timers.setTime(NOW.getTime() + 24 * 60 * MINUTE);
+  assert.match((await confirm(member, 13)).location ?? "", booked);
 });
 
 test("スタッフが電話で受けた予約は、同じ名前と電話番号を入れても、本人のものにならない", async (t) => {

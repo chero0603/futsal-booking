@@ -33,6 +33,7 @@ import {
   bookedPath,
   confirmPage,
   contactForm,
+  countConfirm,
   feesText,
   lastContact,
   limitPage,
@@ -75,9 +76,8 @@ const bookForm = contactForm.extend({ teamName, showName: checked });
 /** 確かめる画面から送られた値 */
 type Sent = Checked<z.infer<typeof bookForm>>;
 
-/** 先の予約が、上限に達しているとき */
-const full = (c: C, { facility, asked }: Opened) =>
-  limitPage(c, TITLE, { href: dayPath(facility, asked.date), link: "スケジュールに戻る" });
+/** 上限に達していて確定できないときに、戻る所 */
+const backOf = ({ facility, asked }: Opened) => ({ href: dayPath(facility, asked.date), link: "スケジュールに戻る" });
 
 /**
  * 枠が取れなかったとき。同じ枠に本人の予約があれば（二重に送られたか、確定の後で前の画面に戻った）、それを見せる。後から送られた
@@ -93,7 +93,9 @@ async function lost(c: C, o: Opened, who: Visitor, error: "taken" | "closed" | "
     const isSame = !sent || Object.entries(content).every(([key, value]) => v[key] === value);
     return c.redirect(bookedPath(facility, id, isSame));
   }
-  return error === "full" ? full(c, o) : c.redirect(weekPath(facility, asked.date, { error, date: asked.date }));
+  return error === "full"
+    ? limitPage(c, TITLE, backOf(o))
+    : c.redirect(weekPath(facility, asked.date, { error, date: asked.date }));
 }
 
 /** 確定できるかを確かめる。できなければ、そのときの画面を返す。sent は、確定するときに送られた値（見せた金額も入っている） */
@@ -152,6 +154,8 @@ booking.post(
     if (!v.ok) return bookPage(c, o, who, offer, { values: sent, errors: v.errors, notice });
     if (notice) return bookPage(c, o, who, offer, { values: sent, notice });
     const { facility, court, asked } = o;
+    const over = await countConfirm(c, facility, TITLE, backOf(o));
+    if (over) return over;
     const { courtFees: fees } = facility;
     const { name, phone, ...team } = v.data;
     const { userId, email } = who;

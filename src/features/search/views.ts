@@ -7,6 +7,8 @@ import { pickItem, type PickOption } from "../../http/views/picks.ts";
 
 /** 文字の欄に入れられる長さ */
 export const MAX_TEXT = 50;
+/** 1 つの画面に並べる施設の数。空きを読んで数えるので、並べるほど画面を作る時間が延びる（docs/production.md「公開前の判断と費用試算」） */
+export const MAX_CARDS = 30;
 
 /** どの画面にも要る、選んだもののこと（open-times.ts） */
 export type WhenView = {
@@ -61,7 +63,7 @@ ${
 /** 近くのイベント（日時の順）。title は、見出し（無ければ空）、note は、出している期間、more は、上限を超えて出していない回があるか */
 type EventList = { title: string; note: string; cards: EventCard[]; none: string; more: boolean };
 /** 日にちと時間帯か種類に合うもの。コートの側は施設の札を見出し（無ければ空）ごとに、イベントの側はイベントを 1 つの一覧に */
-export type Listing = { groups: { title: string; cards: Card[] }[] } | { events: EventList };
+export type Listing = { groups: { title: string; cards: Card[] }[]; more: boolean } | { events: EventList };
 
 const subhead = (title: string) => (title ? html`<h2>${title}</h2>` : "");
 const eventList = (v: EventList) => html`${subhead(v.title)}
@@ -72,12 +74,17 @@ ${
     ? html`<p>イベントが多いので、はじめの ${v.cards.length}件を出しています。<a href="#when">日にちか種類で絞ってください</a>。</p>`
     : ""
 }`;
-const listing = (list: Listing) =>
+const listing = (list: Listing, { home }: WhenView) =>
   "events" in list
     ? eventList(list.events)
     : html`${list.groups.map(
         ({ title, cards }) => html`${subhead(title)}<ul class="cards">${cards.map(cardView)}</ul>`,
-      )}`;
+      )}
+${
+  list.more
+    ? html`<p>施設が多いので、はじめの ${MAX_CARDS}件を出しています。<a href="${home}">市区町村か施設の名前でさがしてください</a>。</p>`
+    : ""
+}`;
 
 /** 地域へのリンク。count は、その地域の施設の数（note は、画面に出す文） */
 type AreaLink = { href: string; name: string; count: number; note: string };
@@ -175,7 +182,7 @@ ${
   v.first
     ? html`<section><h2>${v.first.title}</h2>
 <p class="hint">${v.first.reason}<a class="keep" href="#prefectures">地域を変える</a></p>
-${v.first.list ? listing(v.first.list) : NO_FACILITY}
+${v.first.list ? listing(v.first.list, v.when) : NO_FACILITY}
 ${v.first.more ? html`<a class="btn btn-line" href="${v.first.more.href}">${v.first.more.label}</a>` : ""}
 ${v.first.seen ? html`<p>前に見た地域: <a href="${v.first.seen.href}">${v.first.seen.name}</a></p>` : ""}</section>`
     : ""
@@ -186,7 +193,7 @@ ${prefectureList(v.prefectures)}
 /** 地域の画面。heading は見出し、list は、並べる施設が無ければ undefined */
 type AreaView = { when: WhenView; name: string; heading: string; list: Listing | undefined };
 const pickedList = ({ when, list }: Pick<AreaView, "when" | "list">) =>
-  list ? html`${whenPicker(when)}${listing(list)}` : "";
+  list ? html`${whenPicker(when)}${listing(list, when)}` : "";
 
 export const prefectureBody = (v: AreaView & { cities: AreaLink[] }): Html => html`
 ${crumb(v.when, [], v.name)}

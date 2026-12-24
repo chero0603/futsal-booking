@@ -79,7 +79,7 @@ test("台帳からは、今日の 0 時から 1 年先まで、締め切りと�
   const now = timeOf(TODAY, h(14, 40));
   assert.deepEqual(staffRules(30, now), { rules: RULES, now: timeOf(TODAY, 0) });
   const times = (date: string, uses: CourtUse[] = [], step: 15 | 30 | 60 = 30) =>
-    startTimes(court("A"), date, { uses, ...shaped(STAFF, staffRules(step, now)) });
+    startTimes([court("A")], date, { uses, ...shaped(STAFF, staffRules(step, now)) });
   assert.deepEqual([times(TODAY)[0], times(TODAY).at(-1)], [h(10), h(22, 30)]);
   assert.deepEqual(times(addDays(TODAY, -1)), [], "過ぎた日");
   assert.equal(times(addDays(TODAY, 365)).length, 26);

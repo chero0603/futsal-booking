@@ -8,7 +8,7 @@ import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill, log, span } from "./booking.ts";
 import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page } from "./entries.ts";
-import { addTenant, lastCode, rows, screen, type Tab, TARO } from "./flows.ts";
+import { addOther, addTenant, lastCode, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { cells, FRIDAY, h, names, plain } from "./ledger.ts";
 import {
   at,
@@ -401,6 +401,24 @@ test("先の予約がコートと合わせて 10 件になったら、申し込�
     assert.deepEqual(links(shown), [`${page(id)}?n-general=1#entry イベントに戻る`]);
   }
   assert.deepEqual(entries(app), []);
+});
+
+test("1 つの接続元から 1 日に確定できる 30 件には、コートの予約と、イベントの申し込みを合わせて数える", async (t) => {
+  const { app, tab, id } = await opened(t);
+  addOther(app);
+  const other = app.browser();
+  await signIn(app, other, "jiro@example.jp");
+  const url = entryOf(id);
+  const path = await enter(tab, url);
+  app.db.exec(`UPDATE "throttle" SET "count" = 29 WHERE "key" LIKE 'confirm:ip:%'`);
+  await book(tab);
+  const refused = await other.post(url, { ...NAMES, terms: termsOf((await other.get(url)).text) });
+  assert.deepEqual([refused.status, screen(refused).heading], [429, "いまは、予約できません"]);
+  assert.deepEqual(links(refused), [`${page(id)}?n-general=1#entry イベントに戻る`]);
+  assert.equal(entries(app).length, 1);
+  assert.equal((await tab.post(url, NAMES)).location, path, "二重に送られたら、上限の後でも、申し込んだものを見せる");
+  other.headers.set("cf-connecting-ip", "192.0.2.2");
+  await enter(other, url);
 });
 
 test("施設のメンバーは、本人の 1 人分だけが、いちばん安くなる種類でメンバーの料金になる。名前と電話番号は、登録してあるものを使う", async (t) => {

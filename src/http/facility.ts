@@ -1,6 +1,7 @@
 // お客さんが見る施設と予約の画面（features/facility・features/booking・features/reservations）で、いっしょに使うもの
 import { z } from "zod";
 import { DAY_END } from "../domain/court-rate.ts";
+import { maskEmail } from "../domain/email.ts";
 import { dateOf } from "../domain/jst.ts";
 import { phoneOf } from "../domain/member.ts";
 import { weekOf } from "../domain/schedule.ts";
@@ -44,6 +45,10 @@ export async function visitorOf(c: C): Promise<Visitor | null> {
   return email ? { userId: null, email, name: "", phone: null } : null;
 }
 
+/** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。path は、確かめた後に戻る画面。会員なら null */
+export const guestOf = ({ userId, email }: Visitor, path: string) =>
+  userId === null ? { email: maskEmail(email), change: withNext("/login", path) } : null;
+
 /** 本人が、この施設のメンバー（期限が切れた人も）なら、施設に登録してある名前・電話番号・期限。メンバーでなければ null */
 export async function memberOf(c: C, { tenantId }: Pick<Facility, "tenantId">, { userId, email }: Visitor) {
   // ネットで名乗る名前と電話番号は、本人の見分けに使わない（src/infra/db/customers.ts の SAME_CUSTOMER）
@@ -55,14 +60,12 @@ export async function memberOf(c: C, { tenantId }: Pick<Facility, "tenantId">, {
 export const memberUntilOf = async (c: C, facility: Facility, who: Visitor | null) =>
   who ? ((await memberOf(c, facility, who))?.memberUntil ?? null) : undefined;
 
-/** 本人を確かめていなければ、確かめた後に予約の一覧を開くログイン画面 */
-export const RESERVATIONS_LOGIN = withNext("/login", RESERVATIONS);
-/** 本人を確かめた人にだけ、run の画面を出す */
+/** 本人を確かめた人にだけ、run の画面を出す。まだなら、確かめた後に予約の一覧を開く */
 export const onVisitor =
   (run: (c: C, who: Visitor) => Response | Promise<Response>) =>
   async (c: C): Promise<Response> => {
     const who = await visitorOf(c);
-    return who ? run(c, who) : c.redirect(RESERVATIONS_LOGIN);
+    return who ? run(c, who) : c.redirect(withNext("/login", RESERVATIONS));
   };
 
 /** スケジュール表で、date の入る週を開く URL。過ぎた日なら、今日の週にする */

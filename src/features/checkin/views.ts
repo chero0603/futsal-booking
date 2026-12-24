@@ -1,5 +1,6 @@
 // 店頭の QR での受付の画面（HTML）: お客さんの受付と、設定の「受付の QR」
 import { html } from "hono/html";
+import { endGuest } from "../../http/views/booking.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
 
 /** what は、コートか、イベントの名前と人数 */
@@ -56,7 +57,7 @@ ${
     : html`<section><p>きょうの予約はありません。</p>
 <p>電話や窓口で予約した方は、受付のスタッフに声をかけてください。</p></section>`
 }
-<a class="btn btn-plain" href="${v.list}">予約の一覧</a>`;
+<div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧</a>${v.guest ? endGuest : ""}</div>`;
 
 /** 作り直す前の QR で開いたときの案内。page は、施設のページ */
 export const goneBody = (page: string): Html => html`

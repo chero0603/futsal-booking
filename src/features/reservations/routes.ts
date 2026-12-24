@@ -5,7 +5,6 @@ import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { maskEmail } from "../../domain/email.ts";
 import { openingOf } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { peopleOf } from "../../domain/event-price.ts";
@@ -15,7 +14,7 @@ import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
-import { onVisitor, phoneLink, RESERVATIONS_LOGIN, type Visitor } from "../../http/facility.ts";
+import { guestOf, onVisitor, phoneLink, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
@@ -99,7 +98,7 @@ reservations.get(
     const bookings = await (isPast ? ownBookings.past(who, now) : ownBookings.upcoming(who, now));
     const waiting = isPast ? [] : (await waits.of(who, now)).filter((wait) => isAccepting(wait, now));
     const body = listBody({
-      guest: who.userId === null ? { email: maskEmail(who.email), change: RESERVATIONS_LOGIN } : null,
+      guest: guestOf(who, RESERVATIONS),
       notice: NOTICES.get(c.req.query("done") ?? "") ?? null,
       tabs: [
         { href: RESERVATIONS, label: "これから", current: !isPast },

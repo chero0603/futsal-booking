@@ -25,8 +25,8 @@ type Rules = Pick<BookingRules, "step" | "minMinutes" | "openDays" | "closeHours
 type Conditions<U = CourtUse> = { uses: U[]; rules: Rules; now: Date };
 /** ふさがりと、その日のどこからどこまでか（0 時からの分） */
 type Taken<U = CourtUse> = Span & { use: U };
-/** 1 日と、その日の、面ごとのふさがり（takenOn） */
-type Day<U = CourtUse> = { date: string; taken: Map<string, Taken<U>[]> };
+/** 1 日の、面ごとのふさがり（takenOn）と、受付の締め切りの前の、刻みの時刻 */
+type Day<U = CourtUse> = { date: string; taken: Map<string, Taken<U>[]>; times: number[] };
 
 /** 予約を受ける、いちばん先の日 */
 export const lastDay = ({ openDays }: Pick<Rules, "openDays">, now: Date) => addDays(dateOf(now), openDays);
@@ -94,26 +94,28 @@ export function lentHours(rates: CourtRate[], date: string): Span[] {
   );
 }
 
+/** 1 日の、どのコートにも同じもの。コートの数だけ数え直さないように、先に 1 回だけ数える */
+function dayOf<U extends CourtUse>(date: string, { uses, rules, now }: Conditions<U>): Day<U> {
+  // 受ける期間より後の日は、どの時刻からも借りられない
+  const deadline = date > lastDay(rules, now) ? DAY_END : minutesOf(date, now) + rules.closeHours * HOUR;
+  return { date, taken: takenOn(date, uses), times: TIMES.filter((at) => at % rules.step === 0 && at >= deadline) };
+}
+
 /**
- * コートを、その日に借り始められる時刻（0 時からの分）。刻みの時刻のうち、受付の締め切りの前で、いちばん短い時間のあいだ、
+ * courts のどれかを、その日に借り始められる時刻（0 時からの分）。刻みの時刻のうち、受付の締め切りの前で、いちばん短い時間のあいだ、
  * 使う面がすべて空いていて、どれか 1 つの種類の料金がそろっているもの
  */
-export const startTimes = (court: Court, date: string, { uses, ...rest }: Conditions) =>
-  startsOn(court, { date, taken: takenOn(date, uses) }, rest);
+export const startTimes = (courts: Court[], date: string, conditions: Conditions) =>
+  startsOn(courts, dayOf(date, conditions), conditions.rules);
 
-/** startTimes と同じ。その日のふさがりを先に数えておき、コートの数だけ数え直さない */
-function startsOn(court: Court, { date, taken }: Day, { rules, now }: Omit<Conditions, "uses">): number[] {
-  if (date > lastDay(rules, now)) return [];
-  const deadline = minutesOf(date, now) + rules.closeHours * HOUR;
-  const busy = takenIn(court, taken);
-  const open = lentHours(court.rates, date);
-  return TIMES.filter((start) => {
-    const end = start + rules.minMinutes;
-    return (
-      start % rules.step === 0 &&
-      start >= deadline &&
-      open.some((hours) => hours.start <= start && end <= hours.end) &&
-      !meets(busy, { start, end })
+/** startTimes と同じ。day は、dayOf で先に数えたもの */
+function startsOn(courts: Court[], { date, taken, times }: Day, { minMinutes }: Rules): number[] {
+  const lent = courts.map((court) => ({ open: lentHours(court.rates, date), busy: takenIn(court, taken) }));
+  return times.filter((start) => {
+    const end = start + minMinutes;
+    return lent.some(
+      ({ open, busy }) =>
+        open.some((hours) => hours.start <= start && end <= hours.end) && !meets(busy, { start, end }),
     );
   });
 }
@@ -169,10 +171,7 @@ export function schedule<U extends CourtUse>({
     .filter((court) => !court.parts?.some((id) => courts.some((other) => other.id === id)))
     // この行の面を使うコート。同じ時刻にどれも借りられるなら、先のものを選ぶ
     .map((row) => ({ row, lent: [row, ...courts.filter((court) => court.parts?.includes(row.id))] }));
-  const dates = Array.from({ length: days }, (_, i) => addDays(from, i)).map((date) => ({
-    date,
-    taken: takenOn(date, uses),
-  }));
+  const dates = Array.from({ length: days }, (_, i) => dayOf(addDays(from, i), { ...conditions, uses }));
   const openOn = (lent: Court[], date: string) => lent.flatMap((court) => openHours(court.rates, date));
   const open = dates.flatMap(({ date }) => rows.flatMap(({ lent }) => openOn(lent, date)));
   const booked = dates.flatMap(({ taken }) => rows.flatMap(({ row }) => takenIn(row, taken)));
@@ -186,7 +185,7 @@ export function schedule<U extends CourtUse>({
     const taken = takenIn(row, day.taken);
     const starts: Starts = new Map();
     for (const court of lent)
-      for (const at of startsOn(court, day, conditions)) if (!starts.has(at)) starts.set(at, court.id);
+      for (const at of startsOn([court], day, conditions.rules)) if (!starts.has(at)) starts.set(at, court.id);
     const off = !hours.length && !taken.length;
     return { courtId: row.id, off, cells: cellsOf(range, hours, taken, starts), starts };
   };

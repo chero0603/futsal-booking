@@ -128,7 +128,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
     screen(upcoming).links,
     [hatoba, friday, january].map((id) => `${cancelPath(id)} 取り消す`).concat("/ 施設をさがす"),
   );
-  assert.doesNotMatch(upcoming.text, /別のアドレスにする/);
+  assert.doesNotMatch(upcoming.text, /別のアドレスにする|確認を終える/);
 
   const past = await tab.get("/reservations?view=past");
   assert.deepEqual(tabs(past.text), [">これから", ' aria-current="page">これまで']);
