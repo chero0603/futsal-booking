@@ -261,7 +261,8 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   const number = `${String(code).slice(0, 4)} ${String(code).slice(4)}`;
   const done = await tab.get(path);
   assert.equal(screen(done).heading, "予約できました");
-  assert.deepEqual(screen(done).actions, [], "会員になる欄は、会員でない人だけに出す");
+  const share = `/reservations/${path.split("/").at(-1)}/share チームに共有`;
+  assert.deepEqual(screen(done).actions, [share], "会員になる欄は、会員でない人だけに出す");
   assert.match(plain(done.text), /2026年12月25日（金） 19:00〜21:00 うみ・Aコート /);
   assert.deepEqual(facts(done.text), [
     `受付番号: ${number}`,
@@ -271,8 +272,9 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   ]);
   assert.match(
     plain(done.text),
-    /確認のメールを送りました。開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
+    /確認のメールを送りました。前の日の 18 時にも、メールで知らせます。開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
   );
+  assert.match(done.text, /<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。<\/p>/);
   const mail = app.mails().at(-1);
   assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】予約を受け付けました"]);
   for (const text of [
@@ -291,6 +293,23 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
     "u1",
     "Aコート 2026-12-25 19:00〜21:00",
   ]);
+});
+
+test("前の日のお知らせのことは、これから届くときだけ書く", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab);
+  const shown = async () => plain((await tab.get(path)).text).includes("前の日の 18 時にも、メールで知らせます。");
+  const at = (minutes: number) => t.mock.timers.setTime(timeOf("2026-12-24", minutes).getTime());
+  at(h(17, 59));
+  assert.equal(await shown(), true);
+  at(h(18));
+  assert.equal(await shown(), false, "18 時を過ぎた");
+  at(h(17, 59));
+  app.db.exec('UPDATE "customer" SET "email" = NULL');
+  assert.equal(await shown(), false, "お客さんのアドレスを、施設が消した");
+  // 施設がアドレスを足しても、確認のメールを送っていない会員には書かない
+  app.db.exec(`UPDATE "customer" SET "email" = 'other@example.jp'; UPDATE "user" SET "emailVerified" = 0`);
+  assert.equal(await shown(), false);
 });
 
 test("名前と電話番号は、マイページに無ければ、前に自分で入れた予約のものが入る。どちらにも無ければ空", async (t) => {
@@ -392,7 +411,7 @@ test("アドレスを確かめていない会員でも予約できる。同じ�
   await app.settle();
   const mails = app.mails().length;
   const done = await tab.get(await book(tab));
-  assert.match(plain(done.text), /100% 開始の時刻まで、予約の一覧から取り消せます。/, "メールを送ったとは書かない");
+  assert.match(plain(done.text), / 開始の時刻まで、予約の一覧から取り消せます。/, "メールを送ったとは書かない");
   await app.settle();
   assert.equal(app.mails().length, mails);
   assert.deepEqual(rows(app, "customer", "userId", "email", "name"), [

@@ -5,6 +5,7 @@ import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES, newCode } from "../../domain/booking.ts";
 import type { Notice } from "../../domain/booking-mail.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
+import { ARRIVED_BY } from "../../domain/checkin.ts";
 import { EVENT_TYPE_IDS } from "../../domain/event.ts";
 import { type Counts, peopleOf } from "../../domain/event-price.ts";
 import type { Mail } from "../../domain/mail.ts";
@@ -34,6 +35,7 @@ const entryRow = z.object({
   fees,
   code: z.string(),
   status: z.enum(BOOKING_STATUSES),
+  arrivedBy: z.enum(ARRIVED_BY).nullable(),
   cancelFee: z.number().nullable(),
   name: z.string(),
   phone: z.string(),

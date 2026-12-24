@@ -25,6 +25,9 @@ const visit = (tab: Tab, path: string, label: string, on = TOP) => press(tab, on
 const sendVisit = (tab: Tab, path: string, value: string) => tab.post(`${path}/visit`, { visit: value });
 const ARRIVE = "arrived,booked";
 
+/** お客さんが、店頭の QR で受け付けたことにする（受付の画面は test/checkin-screens.test.ts） */
+const byQr = (app: App) => app.db.exec(`UPDATE "booking" SET "status" = 'arrived', "arrivedBy" = 'customer'`);
+
 /** 金曜に予約を入れ、時計を金曜の minutes 分に進めた後の「今日」 */
 async function onFriday(t: Parameters<typeof opened>[0], minutes: number, ...forms: Form[]) {
   const { app, tab } = await opened(t);
@@ -101,6 +104,17 @@ test("「受付」を 1 回押すと「受付済み」になり、同じ所で�
   const friday = `${TOP}?date=${FRIDAY}`;
   assert.equal((await visit(tab, path, "受付", friday)).location, `${friday}#${rowId(path)}`);
   assert.deepEqual(saved(app)[0], ["arrived", null]);
+});
+
+test("お客さんが QR で受け付けた予約は「受付済み（QR）」と出て、戻せる。スタッフが受け付け直せば「受付済み」になる", async (t) => {
+  const { app, tab, path, html } = await onFriday(t, h(18), {});
+  byQr(app);
+  assert.deepEqual(rowOf(await html(), path), { state: "受付済み（QR）", buttons: ["戻す"] });
+  assert.match(plain(panelOf((await tab.get(path)).text)), /受付番号 \d{4} \d{4} 受付 受付済み（QR）/);
+  await visit(tab, path, "戻す");
+  assert.deepEqual(rowOf(await html(), path), { state: null, buttons: ["受付"] });
+  await visit(tab, path, "受付");
+  assert.deepEqual(rowOf(await html(), path), { state: "受付済み", buttons: ["戻す"] });
 });
 
 test("開始の時刻を過ぎたら「来なかった」を押せて、規定のキャンセル料が残る。0 円にも、規定の額にも変えられ、戻すと消える", async (t) => {

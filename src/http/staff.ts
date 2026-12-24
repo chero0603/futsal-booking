@@ -2,7 +2,7 @@
 // どの画面と操作も、ここを通ってから進む
 import type { Context } from "hono";
 import { isFresh } from "../domain/session.ts";
-import { isManager, membershipState, type TenantRole } from "../domain/tenant.ts";
+import { isInsider, isManager, membershipState, type TenantRole } from "../domain/tenant.ts";
 import type { AppEnv, C } from "./context.ts";
 import { type Frame, menuOf, STAFF_ACCOUNT } from "./frame.ts";
 import { render } from "./render.ts";
@@ -28,16 +28,23 @@ export async function requireStaff(
 /** 開いている施設と、ログイン中のスタッフの役割。fresh は、ログインから 10 分以内か */
 export type OpenedTenant = { userId: string; role: TenantRole; fresh: boolean; tenant: { id: string; name: string } };
 
+/** 使えない画面を開いた人に、使えるのはだれか（外部スタッフには、何が使えるか）と、頼む人を知らせる文 */
+const refusedText = (role: TenantRole) =>
+  isInsider(role)
+    ? "代表者と管理者だけが使えます。必要なときは、代表者に役割の変更を頼んでください。"
+    : "外部スタッフが使えるのは、「今日」・台帳・イベントを見る画面だけです。必要なときは、代表者か管理者に頼んでください。";
+
 /**
  * ログイン中のスタッフと、その施設での役割。所属していないか停止中の施設なら 404 の画面を、
- * 使い続けるかの確認がまだの人と、allowed に当たらない役割なら 403 の画面を返す。
+ * 使い続けるかの確認がまだの人と、allowed に当たらない役割なら 403 の画面を返す。allowed を渡さなければ、外部スタッフは通さない
+ * （外部スタッフに見せる画面だけが、はっきり許す。http/ledger.ts の viewed）。
  * fresh なら、ログインから 10 分以内であることも求める。
  * next は、ログインの後に戻る画面（施設の画面からのパス）
  */
 export async function openTenant(
   c: C,
   {
-    allowed = () => true,
+    allowed = isInsider,
     fresh = false,
     next = "",
   }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean; next?: string } = {},
@@ -75,7 +82,7 @@ export async function openTenant(
   if (allowed(found.role)) return opened;
   const body = messageBody({
     heading: "この画面は使えません",
-    text: "代表者と管理者だけが使えます。必要なときは、代表者に役割の変更を頼んでください。",
+    text: refusedText(found.role),
     href: `/staff/t/${id}`,
     link: "施設の画面に戻る",
   });
@@ -101,7 +108,7 @@ export function tenantFrame(c: C, { role, tenant }: OpenedTenant, path?: string)
     { href: top, label: "今日" },
     { href: `${top}/schedule`, label: "台帳" },
     { href: `${top}/events`, label: "イベント" },
-    { href: `${top}/customers`, label: "お客さん" },
+    ...(isInsider(role) ? [{ href: `${top}/customers`, label: "お客さん" }] : []),
     ...(isManager(role) ? [{ href: `${top}/settings`, label: "設定" }] : []),
     STAFF_ACCOUNT,
   ];

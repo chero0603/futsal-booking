@@ -34,9 +34,12 @@ create table "booking" (
   "memo" text not null default '', -- スタッフだけが見るメモ。無ければ ''
   "code" text not null unique, -- 受付番号（8 桁の数字）
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- arrived は受付済み、noShow は来なかった
+  "arrivedBy" text check ("arrivedBy" in ('staff', 'customer')), -- 受け付けた人（customer は、お客さんが店頭の QR で）。受付済みでなければ null
   "cancelFee" integer, -- 取り消したときか、来なかったときに決めたキャンセル料（円）
   "version" integer not null default 1, -- 直すか、受付か取り消しで状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
+  "shareKey" text unique, -- 共有のリンクの合い言葉（src/domain/share.ts）。共有していなければ null
   "createdAt" text not null,
+  "remindedAt" text, -- 前の日のお知らせ（src/domain/reminder.ts）を、最後に送信待ちに入れた時刻。まだなら null
   unique ("tenantId", "id"),
   check ("startAt" < "endAt"),
   foreign key ("tenantId", "courtId") references "court" ("tenantId", "id") on delete cascade,
@@ -44,6 +47,43 @@ create table "booking" (
 );
 create index "booking_customer" on "booking" ("customerId", "tenantId", "createdAt"); -- 下のトリガーが、施設をまたいで引く
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
+
+-- 前の日のお知らせに書いたことが変わったら（取り消したときも）、送信待ちのお知らせをやめる
+create trigger "booking_recall_reminder" after update on "booking"
+when (new."startAt", new."endAt", new."courtId", new."price", new."status")
+  <> (old."startAt", old."endAt", old."courtId", old."price", old."status")
+begin
+  update "mailOutbox" set "state" = 'recalled' where "remindId" = new."id";
+end;
+
+-- お客さんのメールアドレスが変わったとき（会員が変えた、スタッフが直した、退会して消えた）も、同じようにやめる。前のアドレスには
+-- 届けず、新しいアドレスに知らせ直す。イベントの申し込み（0006_event.sql）も同じ
+create trigger "customer_recall_reminder" after update of "email" on "customer"
+when new."email" is not old."email"
+begin
+  update "mailOutbox" set "state" = 'recalled' where "remindId" in (
+    select "id" from "booking" where "tenantId" = new."tenantId" and "customerId" = new."id"
+    union all select "id" from "eventEntry" where "tenantId" = new."tenantId" and "customerId" = new."id"
+  );
+end;
+
+-- 退会するか、会員でないお客さんのアドレスをスタッフが直したら、その人の予約の共有を止める（前のアドレスの人は、もう自分で
+-- 止められない）。会員が自分でアドレスを変えたときは、続ける
+create trigger "customer_stop_sharing" after update of "email" on "customer"
+when new."email" is not old."email" and new."userId" is null
+begin
+  update "booking" set "shareKey" = null where "tenantId" = new."tenantId" and "customerId" = new."id";
+end;
+
+-- やめたお知らせを消す。届いていなければ、知らせた印も消して、新しい内容で知らせ直せるようにする。送っている途中のものは、届いたかが
+-- 分かってから消す（src/infra/db/mail-outbox.ts の retry が、確保を外したとき。届いたら markSent が消し、知らせ直さない）
+create trigger "mailOutbox_recall_reminder" after update on "mailOutbox"
+when new."state" = 'recalled' and new."lockedUntil" is null
+begin
+  update "booking" set "remindedAt" = null where "id" = new."remindId" and new."unsure" = 0;
+  update "eventEntry" set "remindedAt" = null where "id" = new."remindId" and new."unsure" = 0;
+  delete from "mailOutbox" where "id" = new."id";
+end;
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
 -- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に

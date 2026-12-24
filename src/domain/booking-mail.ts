@@ -1,11 +1,12 @@
 // 予約とイベントの申し込みのメールの文（docs/booking.md「予約」「イベントの申し込み」「キャンセル待ち」）。リンクは入れない
 import type { AppConfig } from "../config.ts";
 import { type BookingContent, codeText } from "./booking.ts";
-import { type CancelFee, feeText, sortFees } from "./cancel-fee.ts";
-import { yen } from "./court-rate.ts";
+import { type CancelFee, chargeText, feeAt, feeText, sortFees } from "./cancel-fee.ts";
+import { clock, yen } from "./court-rate.ts";
 import { EVENT_TYPES, type EventType } from "./event.ts";
+import { dateOf, minutesOf } from "./jst.ts";
 import { FOOTER, type Mail } from "./mail.ts";
-import { type Period, periodText } from "./schedule.ts";
+import { dayText, type Period, periodText } from "./schedule.ts";
 
 /** 施設の名前と、電話番号（決めていなければ空） */
 type Facility = { facility: string; phone: string };
@@ -19,6 +20,9 @@ const summary = (what: What, booked: Booked) =>
   `受付番号：${codeText(booked.code)}\n`;
 const toPay = (price: number) => `料金：${yen(price)}（当日、施設でお支払いください）\n`;
 const contact = ({ phone }: Pick<Facility, "phone">) => (phone ? `施設（電話 ${phone}）` : "施設");
+const howToCancel = (appName: string, v: BookingMail) =>
+  `取り消すときは、${appName}を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n` +
+  `${"event" in v ? "人数" : "日時"}を変えたい場合と、心当たりがない場合は、${contact(v)}へご連絡ください。`;
 
 /**
  * 本文。メールにリンクは入れない（FOOTER にもそう書いている）ので、施設やお客さんが書いた名前などに入っていても、開けない形にする。
@@ -41,8 +45,35 @@ export const bookedMail = (
     `${v.facility}で、次の予約を受け付けました。\n\n` +
       bookings.map((booked) => `${summary(v, booked)}${toPay(booked.price)}\n`).join("") +
       `キャンセル料：${sortFees(fees).map(feeText).join("、") || "かかりません"}\n\n` +
-      `取り消すときは、${appName}を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n` +
-      `${"event" in v ? "人数" : "日時"}を変えたい場合と、心当たりがない場合は、${contact(v)}へご連絡ください。`,
+      howToCancel(appName, v),
+  ),
+});
+
+/** 日付と時刻（例: 12月24日 18:00）。秒は切り捨てる */
+function timeText(at: Date) {
+  const date = dateOf(at);
+  return `${dayText(date)} ${clock(Math.floor(minutesOf(date, at)))}`;
+}
+
+/**
+ * 前の日のお知らせ（reminder.ts）。access は、施設の行き方（無ければ空）。キャンセル料は、読むころには変わっていることが
+ * あるので、now に取り消した場合の金額だと分かるように書く
+ */
+export const remindMail = (
+  { appName }: AppConfig,
+  v: BookingMail & { access: string },
+  booked: Booked & { price: number; fees: CancelFee[] },
+  now: Date,
+): Mail => ({
+  to: v.to,
+  subject: `【${appName}】明日の予約のお知らせ（${timeText(booked.startAt)}から）`,
+  text: body(
+    appName,
+    `明日、${v.facility}の予約があります。\n\n` +
+      summary(v, booked) +
+      (v.access ? `行き方：${v.access}\n` : "") +
+      `\nいま（${timeText(now)}）取り消した場合のキャンセル料：${chargeText(feeAt(booked, now)) ?? "かかりません"}\n\n` +
+      howToCancel(appName, v),
   ),
 });
 

@@ -9,7 +9,7 @@ import { quote, yen } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import type { Period } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
@@ -178,7 +178,7 @@ async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sen
     booking.email && sent["notify"]
       ? changedMail(c.env.config, { ...place, to: booking.email }, booking.code, from, to)
       : null;
-  const log = { actor: actorOf(c, "staff", o.userId), detail };
+  const log = { actor: staffActor(c, o), detail };
   const result = await c.var.store.bookings.change(o.tenant.id, booking, after, log, mail);
   if (result === "changed") {
     c.var.sendQueuedMails();

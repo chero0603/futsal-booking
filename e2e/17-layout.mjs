@@ -104,7 +104,13 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
     },
     {
       page: await pageAs(staff),
-      paths: ["/staff/account", "/staff/passkey", "/staff/t/layout/settings/staff", "/staff/t/layout/customers/new"],
+      paths: [
+        "/staff/account",
+        "/staff/passkey",
+        "/staff/t/layout/settings/staff",
+        "/staff/t/layout/log",
+        "/staff/t/layout/customers/new",
+      ],
       most: read,
     },
     { page: await pageAs(staff), paths: ["/staff/t/layout", "/staff/t/layout/customers"], most: wide },

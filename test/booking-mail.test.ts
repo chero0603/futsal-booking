@@ -2,7 +2,14 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BookingContent } from "../src/domain/booking.ts";
-import { bookedMail, canceledMail, changedMail, eventCanceledMail, openedMail } from "../src/domain/booking-mail.ts";
+import {
+  bookedMail,
+  canceledMail,
+  changedMail,
+  eventCanceledMail,
+  openedMail,
+  remindMail,
+} from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { appConfig, shaped } from "./helpers.ts";
@@ -184,6 +191,51 @@ test("施設が直したときのメール: 変わった所を前と後で書き
   assert.equal(mailOf({}), null);
 });
 
+/** 木曜の 18 時 5 分 40 秒に送る、金曜の 19 時からの予約のお知らせ */
+const reminder = (over: { access?: string; phone?: string; fees?: Parameters<typeof bookedMail>[3] } = {}) =>
+  shaped(
+    MAIL,
+    remindMail(
+      config,
+      { ...booking({ phone: over.phone ?? "03-0000-0000" }), access: over.access ?? "みなと駅 A2 出口から徒歩5分" },
+      { ...FRIDAY, price: 16000, fees: over.fees ?? [{ unit: "day", before: 3, percent: 50 }] },
+      new Date(timeOf("2026-12-24", 18 * 60 + 5).getTime() + 40_000),
+    ),
+  );
+
+test("前の日のお知らせのメール: 施設・日時・コート・受付番号・行き方と、いま取り消した場合のキャンセル料、取り消し方を書く", () => {
+  const mail = reminder();
+  assert.equal(mail.to, "taro@example.jp");
+  assert.equal(mail.subject, "【テスト会員】明日の予約のお知らせ（12月25日 19:00から）");
+  assert.equal(
+    mail.text,
+    "明日、みなとフットサルの予約があります。\n\n" +
+      "日時：2026年12月25日（金） 19:00〜21:00\nコート：Aコート\n受付番号：1234 5678\n行き方：みなと駅 A2 出口から徒歩5分\n\n" +
+      "いま（12月24日 18:05）取り消した場合のキャンセル料：8,000円（50%）\n\n" +
+      "取り消すときは、テスト会員を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n" +
+      "日時を変えたい場合と、心当たりがない場合は、施設（電話 03-0000-0000）へご連絡ください。" +
+      FOOTER,
+  );
+});
+
+test("前の日のお知らせのメール: イベントの申し込みなら、コートの代わりに、イベントの名前と人数を書く", () => {
+  const cup = { ...ENTRY, event: "冬のカップ（1チーム）", access: "" };
+  const booked = { ...FRIDAY, price: 24000, fees: [] };
+  const { subject, text } = shaped(MAIL, remindMail(config, cup, booked, timeOf("2026-12-24", 18 * 60)));
+  assert.equal(subject, "【テスト会員】明日の予約のお知らせ（12月25日 19:00から）");
+  assert.match(
+    text,
+    /\n日時：2026年12月25日（金） 19:00〜21:00\nイベント：冬のカップ（1チーム）\n受付番号：1234 5678\n\n/,
+  );
+  assert.match(text, /\n人数を変えたい場合と、心当たりがない場合は、/);
+});
+
+test("前の日のお知らせのメール: 行き方が無ければ書かない。まだかからないキャンセル料は「かかりません」と書く", () => {
+  const { text } = reminder({ access: "", phone: "", fees: [{ unit: "day", before: 0, percent: 100 }] });
+  assert.match(text, /\n受付番号：1234 5678\n\nいま（12月24日 18:05）取り消した場合のキャンセル料：かかりません\n\n/);
+  assert.match(text, /心当たりがない場合は、施設へご連絡ください。/);
+});
+
 const textOf = (mail: { text: string }) => shaped(MAIL.pick({ text: true }), mail).text;
 /** コートの名前などに、リンクを書いたもの */
 const LINKED = "A面 https://a.example.jp/b?c=1#d と www.example.jp";
@@ -202,6 +254,8 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     eventCanceledMail(config, event, FRIDAY, "entered"),
     eventCanceledMail(config, event, FRIDAY, "waiting"),
     openedMail(config, event, { ...FRIDAY, type: "pickup" }),
+    reminder({ access: LINKED }),
+    remindMail(config, { ...ENTRY, event: LINKED, access: "" }, { ...FRIDAY, price: 0, fees: [] }, FRIDAY.startAt),
   ];
   for (const mail of mails) {
     const text = textOf(mail);

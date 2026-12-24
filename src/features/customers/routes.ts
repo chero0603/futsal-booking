@@ -1,4 +1,4 @@
-// スタッフが、施設のお客さんを探し、追加し、直す（docs/booking.md「お客さんとメンバー」）。どの役割でも使える。
+// スタッフが、施設のお客さんを探し、追加し、直す（docs/booking.md「お客さんとメンバー」）。使えるのは、代表者・管理者・担当者。
 // 名前と連絡先は、さがす文字も含めて、URL・ブラウザの履歴・ログに残さない（どれも POST で受け、画面の題名にも出さない）
 import { Hono } from "hono";
 import { z } from "zod";
@@ -14,7 +14,7 @@ import {
 import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import {
@@ -136,7 +136,7 @@ customers.post(
     const v = await checkForm(c, contentForm);
     if (!v.ok) return newPage(c, o, v.sent, v.errors);
     const store = c.var.store.customers;
-    const id = await store.add(o.tenant.id, v.data, actorOf(c, "staff", o.userId));
+    const id = await store.add(o.tenant.id, v.data, staffActor(c, o));
     const found = id === null ? await store.registered(o.tenant.id, v.data) : null;
     // 中身がすべて同じなら（二重に送られたとき）、追加できたものとして、その人を見せる
     if (found && !isSame(found, v.data)) return newPage(c, o, v.sent, registeredError(o, found, v.data));
@@ -247,7 +247,7 @@ customers.post(
     const found = email === null ? null : await store.registered(o.tenant.id, v.data);
     if (found && found.id !== customer.id && found.email === email)
       return customerPage(c, o, customer, { errors: registeredError(o, found, v.data), sent });
-    if (await store.change(o.tenant.id, customer, v.data, actorOf(c, "staff", o.userId))) return c.redirect(done);
+    if (await store.change(o.tenant.id, customer, v.data, staffActor(c, o))) return c.redirect(done);
     // 確かめた後に、ほかで変わった
     const latest = await store.find(o.tenant.id, customer.id);
     return latest ? customerPage(c, o, latest, { notice: STALE }) : c.notFound();

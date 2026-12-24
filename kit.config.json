@@ -44,6 +44,7 @@
       "src/http/views/",
       "src/features/admin/views.ts",
       "src/features/booking/views.ts",
+      "src/features/checkin/views.ts",
       "src/features/customers/views.ts",
       "src/features/events/views.ts",
       "src/features/email-change/views.ts",
@@ -60,6 +61,7 @@
       "src/features/reservations/views.ts",
       "src/features/search/views.ts",
       "src/features/settings/views.ts",
+      "src/features/share/views.ts",
       "src/features/signup/views.ts"
     ],
     "command": "node kit/node/mutate.mjs"

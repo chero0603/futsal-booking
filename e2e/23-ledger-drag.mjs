@@ -120,6 +120,8 @@ await step(
     // 欄を直した後に、もう一度同じ所に置いても、置いた時間に戻って開く
     await unfold(page, "ほかの所も直す");
     await page.selectOption("#start", String(15 * 60));
+    // 返事が来ると、表も新しいものに替わる。替わる途中では、位置を読めない
+    await page.locator("#change", { hasText: "15:00〜16:30" }).waitFor();
     await drag(await spot(first, "A", 19.5), await spot(second, "B", 16.6));
     await target.filter({ hasText: /^16:00〜17:30$/ }).waitFor();
     await Promise.all([page.waitForEvent("load"), page.mouse.up()]);

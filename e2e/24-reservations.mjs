@@ -60,6 +60,8 @@ const heading = (page, name) => page.getByRole("heading", { name, exact: true })
 /** 一覧の行の文 */
 const rows = async (page) => Promise.all((await page.locator(".rows > li").all()).map(textOf));
 const menuLink = (page) => page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "予約の一覧" });
+/** 一覧の、取り消していない予約のボタン（28-after-booking.mjs が押す） */
+const AFTER = "共有 カレンダー";
 /** 一覧の行の「取り消す」を押し、キャンセル料を確かめて、確定する */
 async function cancel(page, { code }, fee) {
   await page.locator(".rows > li", { hasText: code }).getByRole("link", { name: "取り消す" }).click();
@@ -94,8 +96,8 @@ await step(
     await heading(phone, "予約の一覧");
     assert.equal(userId(GUEST), undefined, "会員を作らない");
     assert.deepEqual(await rows(phone), [
-      `${dated(near)} 19:00〜20:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.near.code} 取り消す`,
-      `${dated(far)} 12:00〜13:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.far.code} 取り消す`,
+      `${dated(near)} 19:00〜20:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.near.code} ${AFTER} 取り消す`,
+      `${dated(far)} 12:00〜13:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.far.code} ${AFTER} 取り消す`,
     ]);
     await fits(phone);
   },
@@ -154,15 +156,15 @@ await step(
     await menuLink(wide).click();
     await wide.waitForURL(LIST);
     assert.deepEqual(await rows(wide), [
-      `${dated(near)} 10:00〜11:00 さんばし広場・Aコート 料金 8,000円 受付番号 ${mine.sanbashi.code} 取り消す`,
-      `${dated(near)} 21:00〜22:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${mine.hatoba.code} 取り消す`,
-      `${dated(far)} 11:00〜12:00 とうだいコート・Aコート 料金 8,000円 受付番号 ${mine.todai.code} 取り消す`,
-      `${dated(far)} 20:00〜21:00 いそざき・Aコート 料金 8,000円 受付番号 ${mine.isozaki.code} 取り消す`,
+      `${dated(near)} 10:00〜11:00 さんばし広場・Aコート 料金 8,000円 受付番号 ${mine.sanbashi.code} ${AFTER} 取り消す`,
+      `${dated(near)} 21:00〜22:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${mine.hatoba.code} ${AFTER} 取り消す`,
+      `${dated(far)} 11:00〜12:00 とうだいコート・Aコート 料金 8,000円 受付番号 ${mine.todai.code} ${AFTER} 取り消す`,
+      `${dated(far)} 20:00〜21:00 いそざき・Aコート 料金 8,000円 受付番号 ${mine.isozaki.code} ${AFTER} 取り消す`,
     ]);
     await wide.getByRole("link", { name: "これまで" }).click();
     await wide.waitForURL(`${LIST}?view=past`);
     assert.deepEqual(await rows(wide), [
-      `${dated(yesterday)} 10:00〜11:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${mine.past.code}`,
+      `${dated(yesterday)} 10:00〜11:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${mine.past.code} ${AFTER}`,
     ]);
   },
 );

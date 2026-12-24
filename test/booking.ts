@@ -3,12 +3,14 @@ import type { Actor } from "../src/domain/audit.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { Mail } from "../src/domain/mail.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
+import { checkinStore } from "../src/infra/db/checkins.ts";
 import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
+import { shareStore } from "../src/infra/db/shares.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
 import { memoryD1 } from "./d1.ts";
 
@@ -19,7 +21,7 @@ export const span = (start: number, end: number, date = FRIDAY) => ({
   startAt: timeOf(date, start),
   endAt: timeOf(date, end),
 });
-export const STAFF: Actor = { type: "staff", id: "s1", device: "Windows の Chrome" };
+export const STAFF: Actor = { type: "staff", id: "s1", device: "Windows の Chrome", tenantId: "t1" };
 export const log = (detail = "") => ({ actor: STAFF, detail });
 
 type NewBooking = Parameters<ReturnType<typeof bookingStore>["add"]>[1];
@@ -114,6 +116,7 @@ export function facilityDb() {
       .map((r) => columns.map((column) => r[column]));
   return {
     db,
+    binding,
     hook,
     addUser,
     taken,
@@ -122,9 +125,11 @@ export function facilityDb() {
     bookings: bookingStore(binding),
     events: eventStore(binding),
     entries: entryStore(binding),
+    checkins: checkinStore(binding),
     waits: waitStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
     members: memberStore(binding),
+    shares: shareStore(binding),
   };
 }

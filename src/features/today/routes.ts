@@ -1,15 +1,16 @@
-// 「今日」の画面（docs/booking.md「受付」）。その日の予約とイベントを時刻の順に並べ、来た人を受け付ける
+// 「今日」の画面（docs/booking.md「受付」）。その日の予約とイベントを時刻の順に並べ、来た人を受け付ける。外部スタッフは、見るだけ
 import { Hono } from "hono";
 import { codeText, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { countText, isShort, NOTICE_DAYS, shortText, statusText } from "../../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { fullDate, periodParts, periodText } from "../../domain/schedule.ts";
-import { daysLeft, daysLeftText, isExpiring, isManager } from "../../domain/tenant.ts";
-import { actorOf } from "../../http/actor.ts";
+import { daysLeft, daysLeftText, isExpiring, isInsider, isManager } from "../../domain/tenant.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
 import {
+  arrivedText,
   askedDate,
   type Booking,
   courtName,
@@ -17,24 +18,23 @@ import {
   eventLink,
   isVisible,
   onBooking,
-  opened,
   sentVisit,
   stateOf,
+  viewed,
   visitButtons,
   visitLink,
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
-import { todayBody } from "./views.ts";
+import { eventRow, glanceRow, todayBody, visitRow } from "./views.ts";
 
 export const today = new Hono<AppEnv>();
 
-const bookingRow = (o: OpenedFacility, booking: Booking, now: Date) => {
-  const { id, courtId, name, teamName, price, code, startAt } = booking;
+/** 受け付ける人に見せる、予約の行 */
+const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
+  const { id, courtId, name, teamName, price, code } = booking;
   const top = `/staff/t/${o.tenant.id}/bookings/${id}`;
   return {
-    kind: "booking" as const,
-    startAt,
     id,
     hours: periodParts(booking).hours,
     court: courtName(o, courtId),
@@ -48,15 +48,26 @@ const bookingRow = (o: OpenedFacility, booking: Booking, now: Date) => {
     visits: visitButtons(booking, now),
   };
 };
-const eventRow = (o: OpenedFacility, event: Event, now: Date) => ({
-  kind: "event" as const,
-  startAt: event.startAt,
+/** イベントの行。名簿は、外部スタッフには見せない */
+const eventOf = (o: OpenedFacility, event: Event, now: Date) => ({
   hours: periodParts(event).hours,
   court: event.courts.join("・"),
   name: event.name,
   href: eventLink(o, event.id),
   count: countText(event),
   status: statusText(event, now),
+  roster: isInsider(o.role) ? `${eventLink(o, event.id)}#roster` : null,
+});
+
+/**
+ * 外部スタッフに見せる、予約の行。だれの予約かは、お客さんの表に出しているチーム名だけにする。受付で本人と支払いを確かめるための
+ * もの（受付番号・料金・キャンセル料）も渡さない
+ */
+const glanceOf = (o: OpenedFacility, booking: Booking) => ({
+  hours: periodParts(booking).hours,
+  court: courtName(o, booking.courtId),
+  name: (booking.showName && booking.teamName) || "予約済み",
+  state: { booked: null, arrived: arrivedText(booking), noShow: "来なかった", canceled: null }[booking.status],
 });
 
 /** もうすぐ始まるのに、最少の開催人数に足りないイベント。どの日を見ていても、知らせる */
@@ -85,7 +96,7 @@ async function expiringStaff(c: C, o: OpenedFacility, now: Date) {
 
 today.get(
   "/staff/t/:id",
-  opened(async (c, o) => {
+  viewed(async (c, o) => {
     const now = new Date();
     const current = dateOf(now);
     const date = askedDate(c.req.query("date"));
@@ -96,10 +107,14 @@ today.get(
       c.var.store.events.between(o.tenant.id, ...day),
       shortEvents(c, o, now),
     ]);
+    const bookingRow = (booking: Booking) =>
+      isInsider(o.role) ? visitRow(visitOf(o, booking, now)) : glanceRow(glanceOf(o, booking));
     const rows = [
-      ...events.filter((event) => !event.canceledAt).map((event) => eventRow(o, event, now)),
-      ...bookings.map((booking) => bookingRow(o, booking, now)),
-    ].sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+      ...events
+        .filter((event) => !event.canceledAt)
+        .map((event) => ({ at: event.startAt, row: eventRow(eventOf(o, event, now)) })),
+      ...bookings.map((booking) => ({ at: booking.startAt, row: bookingRow(booking) })),
+    ].sort((a, b) => a.at.getTime() - b.at.getTime());
     const body = todayBody({
       short,
       heading: `${date === current ? "今日 " : ""}${fullDate(date)}`,
@@ -108,7 +123,7 @@ today.get(
       previous: goTo(addDays(date, -1)),
       next: goTo(addDays(date, 1)),
       back: date === current ? null : dayLink(o, current),
-      rows,
+      rows: rows.map(({ row }) => row),
     });
     return render(c, "今日", body, { frame: tenantFrame(c, o), wide: true, schedule: true });
   }),
@@ -123,7 +138,7 @@ today.post(
   onBooking(async (c, o, booking) => {
     if (booking.status === "canceled") return c.redirect(`/staff/t/${o.tenant.id}/bookings/${booking.id}`);
     const after = await sentVisit(c, booking);
-    if (after) await c.var.store.bookings.visit(o.tenant.id, booking, after, actorOf(c, "staff", o.userId));
+    if (after) await c.var.store.bookings.visit(o.tenant.id, booking, after, staffActor(c, o));
     return c.redirect(visitLink(o, booking));
   }),
 );

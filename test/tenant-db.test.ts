@@ -152,7 +152,7 @@ test("最後の代表者は、DB でも解除・ほかの役割への変更を�
   remove("s1-t1");
 });
 
-const S1: Actor = { type: "staff", id: "s1", device: "" };
+const S1: Actor = { type: "staff", id: "s1", device: "", tenantId: "t1" };
 const later = (days: number) => new Date(T0 + days * DAY);
 
 test("担当者は、参加した日か、最後に「続ける」を押した日から 90 日たつと、その施設の画面だけを使えなくなる。代表者と管理者は止まらない", async () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import type { Secrets } from "../src/config.ts";
 import { sendMail } from "../src/infra/mail.ts";
+import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { appConfig, unusedConnect } from "./helpers.ts";
 
 const config = appConfig();
@@ -88,6 +89,22 @@ test("SES の失敗: 本文が JSON でなくても、本文は誤りの文に�
   const message = await failureOf(new Response(`<html>${REJECTED_MESSAGE}</html>`, { status: 403 }));
   assert.doesNotMatch(message, /taro@example\.jp/);
   assert.match(message, /403/);
+});
+
+test("SES の失敗: 応答を受け取れなければ、届いたか分からない失敗にする。断られたときは、届いていない失敗にする", async () => {
+  const lost = new TypeError("Network connection lost.");
+  const replies: [() => Promise<Response>, boolean][] = [
+    [() => Promise.reject(lost), true],
+    [async () => new Response("{}", { status: 400 }), false],
+  ];
+  for (const [reply, unknown] of replies) {
+    mock.method(globalThis, "fetch", reply);
+    await assert.rejects(sendMail(config, secrets, mail, unusedConnect), (e: unknown) => {
+      assert.deepEqual([e instanceof MaybeSent, e instanceof Error && e.cause], [unknown, unknown ? lost : undefined]);
+      return true;
+    });
+    mock.restoreAll();
+  }
 });
 
 test("SES の成功: 宛先・件名・本文を SES API v2 の形で送る", async () => {

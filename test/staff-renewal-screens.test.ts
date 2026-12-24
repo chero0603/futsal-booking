@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { App } from "./app.ts";
-import { addStaff, addTenant, MINUTE, OWNER, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import {
+  addStaff,
+  addTenant,
+  MINUTE,
+  operations,
+  OWNER,
+  rows,
+  screen,
+  signedInStaff,
+  staffTab,
+  type Tab,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { tenantRoutes } from "./routes.ts";
 
@@ -174,7 +185,7 @@ test("90 日たった担当者は、その施設の画面を使えなくなる�
   assert.equal((await owner.post(`${STAFFING}/members/s2-t1/renew`)).location, `${STAFFING}?done=renewed`);
   assert.equal((await sato.get(TENANT)).status, 200);
   assert.match((await listed(owner))[1] ?? "", /担当者 使える期間 あと90日 /);
-  assert.deepEqual(rows(app, "auditLog", "actorType", "actorId", "action", "targetType", "targetId"), [
+  assert.deepEqual(operations(app, "actorType", "actorId", "action", "targetType", "targetId"), [
     ["staff", "s1", "staff.renew", "staff", "s2"],
   ]);
 });
@@ -222,14 +233,18 @@ test("役割の変更と解除は、「変更」を押した先の画面で行�
   const sato = await page(tab, "s2-t1");
   assert.equal(sato.status, 200);
   assert.match(sato.text, /<h2>佐藤 次郎<\/h2>\s*<p>sato@example\.jp<\/p>/);
-  assert.deepEqual(roleChoices(sato.text), ["member*", "admin", "owner"]);
+  assert.deepEqual(roleChoices(sato.text), ["external", "member*", "admin", "owner"]);
   assert.deepEqual(screen(sato).actions, [
     `${STAFFING}/members/s2-t1/role 役割を変更する`,
     `${STAFFING}/members/s2-t1/remove 解除する`,
   ]);
-  assert.deepEqual(roleChoices((await page(tab, "s3-t1")).text), ["member", "admin*", "owner"]);
+  assert.deepEqual(roleChoices((await page(tab, "s3-t1")).text), ["external", "member", "admin*", "owner"]);
   const admin = await staffTab(app, "admin@example.jp");
-  assert.deepEqual(roleChoices((await page(admin, "s2-t1")).text), ["member*", "admin"], "管理者は、代表者にできない");
+  assert.deepEqual(
+    roleChoices((await page(admin, "s2-t1")).text),
+    ["external", "member*", "admin"],
+    "管理者は、代表者にできない",
+  );
   // 変えられない人の画面は開かない（最後の代表者、管理者から見た代表者、いない人、ほかの施設の人）
   addTenant(app, "t2", "やま");
   addStaff(app, "s4", "other@example.jp", "t2", "member");
@@ -248,14 +263,14 @@ test("役割を変えると、その日から数え直す。同じ役割のま�
   const change = (role: string) => owner.post(`${STAFFING}/members/s2-t1/role`, { role });
   assert.equal((await change("member")).location, STAFFING);
   assert.match((await listed(owner))[1] ?? "", /担当者 使える期間 あと10日 /);
-  assert.deepEqual(rows(app, "auditLog"), []);
+  assert.deepEqual(operations(app), []);
   assert.equal((await change("admin")).location, `${STAFFING}?done=changed`);
   assert.match((await listed(owner))[1] ?? "", /管理者 使える期間 期限なし /);
   assert.equal((await change("member")).location, `${STAFFING}?done=changed`);
   assert.match((await listed(owner))[1] ?? "", /担当者 使える期間 あと90日 /);
   assert.equal((await owner.post(`${STAFFING}/members/s2-t1/remove`)).location, `${STAFFING}?done=removed`);
   assert.equal((await listed(owner)).length, 1);
-  assert.deepEqual(rows(app, "auditLog", "actorId", "action", "targetId"), [
+  assert.deepEqual(operations(app, "actorId", "action", "targetId"), [
     ["s1", "staff.change_role", "s2"],
     ["s1", "staff.change_role", "s2"],
     ["s1", "staff.remove", "s2"],
@@ -298,12 +313,12 @@ test("役割を変えた後の記録に失敗しても、担当者になった�
   assert.equal((await (await staffTab(app, "admin@example.jp")).get(TENANT)).status, 200);
 });
 
-test("役割の変更が断られるか、途中で失敗したら、止まっている担当者は、止まったまま", async (t) => {
+test("役割の変更が断られるか、途中で失敗したら、止まっている担当者は、止まったまま。外部スタッフにするときも同じ", async (t) => {
   const { app, after } = await opened(t);
   addStaff(app, "s3", "owner2@example.jp", "t1", "owner");
   const owner = await after(100);
   const sato = await staffTab(app, SATO);
-  const change = () => owner.post(`${STAFFING}/members/s2-t1/role`, { role: "admin" });
+  const change = (role: string) => owner.post(`${STAFFING}/members/s2-t1/role`, { role });
   const isStopped = async () => {
     assert.deepEqual(rows(app, "tenantMember", "role", "renewedAt")[1], ["member", null]);
     assert.equal((await sato.get(TENANT)).status, 403);
@@ -311,17 +326,23 @@ test("役割の変更が断られるか、途中で失敗したら、止まっ�
   app.hook.before = (sql) => {
     if (sql.startsWith('update "tenantMember"')) throw new Error("D1 の障害");
   };
-  assert.equal((await change()).status, 500);
+  for (const role of ["admin", "external"]) assert.equal((await change(role)).status, 500);
   app.hook.before = () => {};
   await isStopped();
   // 画面で確かめた後、Better Auth が確かめる前に、操作している人が担当者に変えられる
-  app.hook.before = (sql) => {
-    if (sql.includes('"tenantMember"."userId" = ?'))
-      app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
-  };
-  assert.equal((await change()).location, `${STAFFING}?done=refused`);
-  app.hook.before = () => {};
-  await isStopped();
+  for (const role of ["admin", "external"]) {
+    app.hook.before = (sql) => {
+      if (sql.includes('"tenantMember"."userId" = ?'))
+        app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
+    };
+    assert.equal((await change(role)).location, `${STAFFING}?done=refused`);
+    app.hook.before = () => {};
+    app.db.exec(`UPDATE "tenantMember" SET "role" = 'owner' WHERE "id" = 's1-t1'`);
+    await isStopped();
+  }
+  // 変えられたら、その日から数え直す
+  assert.equal((await change("external")).location, `${STAFFING}?done=changed`);
+  assert.match((await listed(owner)).join(), /外部スタッフ 使える期間 あと90日 /);
 });
 
 test("残りが 14 日を切った担当者がいると、代表者と管理者の「今日」に知らせが出る。担当者には出ない", async (t) => {

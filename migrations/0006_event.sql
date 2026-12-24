@@ -34,13 +34,30 @@ create table "eventEntry" (
   "fees" text not null,
   "code" text not null unique,
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')),
+  "arrivedBy" text check ("arrivedBy" in ('staff', 'customer')),
   "cancelFee" integer,
   "createdAt" text not null,
+  "remindedAt" text, -- 前の日のお知らせを、最後に送信待ちに入れた時刻（予約と同じ）
   foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade,
   foreign key ("tenantId", "customerId") references "customer" ("tenantId", "id") on delete cascade
 );
 create index "eventEntry_event" on "eventEntry" ("tenantId", "eventId");
 create index "eventEntry_customer" on "eventEntry" ("customerId", "tenantId", "createdAt"); -- 0005_booking.sql のトリガーが、施設をまたいで引く
+
+-- 申し込みを取り消したとき（イベントの中止でも）と、イベントの名前を変えたときは、送信待ちの、前の日のお知らせをやめる（0005_booking.sql
+-- の booking_recall_reminder と同じ）。お客さんのアドレスが変わったときは、customer_recall_reminder
+create trigger "eventEntry_recall_reminder" after update of "status" on "eventEntry"
+when new."status" = 'canceled'
+begin
+  update "mailOutbox" set "state" = 'recalled' where "remindId" = new."id";
+end;
+create trigger "event_recall_reminder" after update of "name" on "event"
+when new."name" <> old."name"
+begin
+  update "mailOutbox" set "state" = 'recalled' where "remindId" in (
+    select "id" from "eventEntry" where "tenantId" = new."tenantId" and "eventId" = new."id"
+  );
+end;
 
 -- キャンセル待ち。1 行が、1 人（1 組）。空きが出ると、待っている全員にメールで知らせ、先に申し込んだ人から埋まる（自動では
 -- 割り当てない）。申し込みではないので、受付番号・料金・状態は持たない。申し込むか、やめると、行を消す

@@ -43,11 +43,16 @@ const row = (v: Row) => html`<li>
 <span><span class="keep">${v.status}</span>${v.waiting ? html`　<span class="keep">待ち ${v.waiting}</span>` : ""}</span>
 </li>`;
 
-/** ledger は、終わったイベントをさがす台帳 */
-export const eventsBody = (v: { base: string; ledger: string; notice: string | null; rows: Row[] }): Html => html`
+/** create は、イベントを作る画面（使えない役割なら null）。ledger は、終わったイベントをさがす台帳 */
+export const eventsBody = (v: {
+  create: string | null;
+  ledger: string;
+  notice: string | null;
+  rows: Row[];
+}): Html => html`
 <h1>イベント</h1>
 ${alert(v.notice, "info")}
-<div class="actions"><a class="btn btn-small" href="${v.base}/new">イベントを作る</a></div>
+${v.create ? html`<div class="actions"><a class="btn btn-small" href="${v.create}">イベントを作る</a></div>` : ""}
 <p>これからのイベントです。終わったものは、<a href="${v.ledger}">台帳</a>のその日の表から開けます。</p>
 ${v.rows.length ? html`<ol class="entries events">${v.rows.map(row)}</ol>` : html`<p>これからのイベントは、ありません。</p>`}`;
 
@@ -174,7 +179,25 @@ const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="d
 ${visitForm(v, v.cancel)}
 </li>`;
 
-/** publicUrl は、お客さんのページ（施設を公開していなければ null）。path は、このイベントの画面で、直せなければ null */
+/** 申し込んだ人と、待っている人。waitNote は、待っている人の欄の案内 */
+type People = { roster: Entry[]; waiters: { name: string; phone: string; people: string }[]; waitNote: string };
+const peopleView = ({ roster, waiters, waitNote }: People) => html`<div class="broad" id="roster"><h2>名簿</h2>
+${roster.length ? html`<ol class="entries visits roster">${roster.map(entryRow)}</ol>` : html`<p>申し込みは、まだありません。</p>`}</div>
+${
+  waiters.length
+    ? html`<section><h2>キャンセル待ち</h2>
+<p class="hint">${waitNote}</p>
+<ol class="rows">${waiters.map(
+        ({ name, phone, people }) =>
+          html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`,
+      )}</ol></section>`
+    : ""
+}`;
+
+/**
+ * publicUrl は、お客さんのページ（施設を公開していなければ null）。見るだけの役割なら、path（このイベントの画面。直せないときも）と、
+ * people は null
+ */
 export const eventBody = (
   v: EventDetails & {
     name: string;
@@ -182,9 +205,7 @@ export const eventBody = (
     notice: string | null;
     publicUrl: string | null;
     path: string | null;
-    roster: Entry[];
-    waiters: { name: string; phone: string; people: string }[];
-    waitNote: string;
+    people: People | null;
     back: string;
   },
 ): Html => html`
@@ -199,18 +220,7 @@ ${
     ? html`<p><a href="${v.publicUrl}">${v.publicUrl}</a></p>`
     : html`<p>施設を公開すると、開けるようになります。</p>`
 }
-<div class="broad" id="roster"><h2>名簿</h2>
-${v.roster.length ? html`<ol class="entries visits roster">${v.roster.map(entryRow)}</ol>` : html`<p>申し込みは、まだありません。</p>`}</div>
-${
-  v.waiters.length
-    ? html`<section><h2>キャンセル待ち</h2>
-<p class="hint">${v.waitNote}</p>
-<ol class="rows">${v.waiters.map(
-        ({ name, phone, people }) =>
-          html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`,
-      )}</ol></section>`
-    : ""
-}
+${v.people ? peopleView(v.people) : ""}
 <p><a href="${v.back}">イベントの一覧に戻る</a></p>`;
 
 /** 申し込みを取り消す前に、キャンセル料を選ぶ */

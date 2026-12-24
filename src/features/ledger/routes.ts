@@ -6,10 +6,11 @@ import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { readForm, sentValues } from "../../http/forms.ts";
 import {
+  arrivedText,
   askedDate,
   type Booking,
   cancelFees,
@@ -17,7 +18,7 @@ import {
   courtName,
   FEE_CHANGED,
   onBooking,
-  opened,
+  viewed,
   visitLink,
 } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
@@ -30,11 +31,9 @@ import { bookingPanel } from "./views.ts";
 
 export const ledger = new Hono<AppEnv>();
 
-const actor = (c: C, o: OpenedFacility) => actorOf(c, "staff", o.userId);
-
 ledger.get(
   "/staff/t/:id/schedule",
-  opened((c, o) => ledgerPage(c, o, { date: askedDate(c.req.query("date")), notice: noticeOf(c) })),
+  viewed((c, o) => ledgerPage(c, o, { date: askedDate(c.req.query("date")), notice: noticeOf(c) })),
 );
 ledger.route("/", newEntry);
 ledger.route("/", closures);
@@ -70,7 +69,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ...(email ? [{ label: "メールアドレス", value: email }] : []),
       { label: "料金", value: `${yen(price)}（${kindName(o, booking.kind)}）` },
       { label: "受付番号", value: codeText(booking.code) },
-      ...(status === "arrived" ? [{ label: "受付", value: "受付済み" }] : []),
+      ...(status === "arrived" ? [{ label: "受付", value: arrivedText(booking) }] : []),
       ...(memo ? [{ label: "メモ", value: memo }] : []),
     ],
     edit: linkTo(c, o, `${path}/edit`),
@@ -105,7 +104,7 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
   const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "facility" }) : null;
   const { bookings } = c.var.store;
-  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: actor(c, o), detail }, mail)) {
+  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: staffActor(c, o), detail }, mail)) {
     c.var.sendQueuedMails();
     return show();
   }

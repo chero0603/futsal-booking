@@ -8,6 +8,7 @@ import {
   invitableRoles,
   invitationState,
   isExpiring,
+  isInsider,
   isManager,
   membershipState,
 } from "../src/domain/tenant.ts";
@@ -29,10 +30,12 @@ test("招待は期限まで参加待ちで、期限を過ぎると切れる。�
 /** 2026-10-01 の 9:00（日本時間）から、days 日後の、日本時間の hour 時 */
 const after = (days: number, hour = 9) => new Date(Date.UTC(2026, 9, 1 + days, hour - 9));
 
-test("担当者は、参加した日か、最後に確かめた日から 90 日たつと使えなくなる。時刻によらず、日で数える", () => {
-  const left = (days: number, hour?: number) => daysLeft({ role: "member", renewedAt: after(0) }, after(days, hour));
-  assert.deepEqual([left(0), left(0, 23), left(1, 0)], [90, 90, 89]);
-  assert.deepEqual([left(89, 23), left(90, 0), left(200)], [1, 0, 0]);
+test("担当者と外部スタッフは、参加した日か、最後に確かめた日から 90 日たつと使えなくなる。時刻によらず、日で数える", () => {
+  for (const role of ["member", "external"] as const) {
+    const left = (days: number, hour?: number) => daysLeft({ role, renewedAt: after(0) }, after(days, hour));
+    assert.deepEqual([left(0), left(0, 23), left(1, 0)], [90, 90, 89], role);
+    assert.deepEqual([left(89, 23), left(90, 0), left(200)], [1, 0, 0], role);
+  }
   for (const role of ["owner", "admin"] as const)
     assert.equal(daysLeft({ role, renewedAt: after(0) }, after(200)), null, `${role} は止めない`);
 });
@@ -46,9 +49,12 @@ test("施設の画面を使えるのは、施設が停止されておらず、�
   const cases = [
     ["member", null, 89, "open"],
     ["member", null, 90, "paused"],
+    ["external", null, 89, "open"],
+    ["external", null, 90, "paused"],
     ["owner", null, 90, "open"],
     ["admin", null, 90, "open"],
     ["member", after(0), 0, "disabled"],
+    ["external", after(0), 0, "disabled"],
     ["member", after(0), 90, "disabled"],
     ["owner", after(0), 0, "disabled"],
   ] as const;
@@ -60,27 +66,40 @@ test("施設の画面を使えるのは、施設が停止されておらず、�
     );
 });
 
-test("施設の設定を変えられるのは、代表者と管理者。担当者は変えられない", () => {
-  assert.deepEqual([isManager("owner"), isManager("admin"), isManager("member")], [true, true, false]);
+const ROLES = ["owner", "admin", "member", "external"] as const;
+
+test("施設の設定を変えられるのは、代表者と管理者。担当者と外部スタッフは変えられない", () => {
+  assert.deepEqual(ROLES.map(isManager), [true, true, false, false]);
 });
 
-test("スタッフを扱えるのは、代表者はすべて、管理者は代表者以外。担当者は扱えない", () => {
+test("お客さんの情報を見て、受付・予約・イベントを扱えるのは、施設の中の人だけ。外部スタッフは入らない", () => {
+  assert.deepEqual(ROLES.map(isInsider), [true, true, true, false]);
+});
+
+test("スタッフを扱えるのは、代表者はすべて、管理者は代表者以外。担当者と外部スタッフは、だれも扱えない", () => {
   const cases = [
     ["owner", "owner", true],
     ["owner", "admin", true],
     ["owner", "member", true],
+    ["owner", "external", true],
     ["admin", "owner", false],
     ["admin", "admin", true],
     ["admin", "member", true],
+    ["admin", "external", true],
     ["member", "owner", false],
     ["member", "admin", false],
     ["member", "member", false],
+    ["member", "external", false],
+    ["external", "owner", false],
+    ["external", "admin", false],
+    ["external", "member", false],
+    ["external", "external", false],
   ] as const;
   for (const [actor, target, allowed] of cases)
     assert.equal(canManageStaff(actor, target), allowed, `${actor} → ${target}`);
-  assert.deepEqual(invitableRoles("owner"), ["owner", "admin", "member"]);
-  assert.deepEqual(invitableRoles("admin"), ["admin", "member"], "管理者は誰も代表者にできない");
-  assert.deepEqual(invitableRoles("member"), []);
+  assert.deepEqual(invitableRoles("owner"), ["owner", "admin", "member", "external"]);
+  assert.deepEqual(invitableRoles("admin"), ["admin", "member", "external"], "管理者は誰も代表者にできない");
+  assert.deepEqual([...invitableRoles("member"), ...invitableRoles("external")], []);
 });
 
 test("役割の変更と解除: 扱えない相手・役割は変えられず、同じ役割には変えない。最後の代表者は、解除も変更もできない", () => {
@@ -99,8 +118,18 @@ test("役割の変更と解除: 扱えない相手・役割は変えられず、
     ["admin", "member", "owner", 1, false],
     ["admin", "owner", "admin", 2, false],
     ["admin", "owner", null, 2, false],
+    ["owner", "member", "external", 1, true],
+    ["owner", "external", "member", 1, true],
+    ["owner", "owner", "external", 1, false],
+    ["admin", "member", "external", 1, true],
+    ["admin", "external", "admin", 1, true],
+    ["admin", "external", null, 1, true],
+    ["admin", "external", "owner", 1, false],
     ["member", "member", null, 1, false],
     ["member", "member", "admin", 1, false],
+    ["member", "external", null, 1, false],
+    ["external", "external", "member", 1, false],
+    ["external", "external", null, 1, false],
   ] as const;
   for (const [actor, target, to, owners, allowed] of cases)
     assert.equal(

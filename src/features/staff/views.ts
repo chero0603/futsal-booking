@@ -3,7 +3,7 @@ import type { FieldError } from "../../http/fields.ts";
 import { FIELDS } from "../../http/fields.ts";
 import { type Choice, choiceField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
-import { alert, type Html, mailHelp, postButton, scopedPasskey } from "../../http/views/layout.ts";
+import { alert, type Html, mailHelp, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
 const accountLink = html`<p><a href="/staff/account">アカウントに戻る</a></p>`;
@@ -145,6 +145,10 @@ const staffRow = (s: StaffRow) => html`<li>
 }${s.edit ? html`<a class="btn btn-small" href="${s.edit}" aria-describedby="n-${s.id}">変更</a>` : ""}</div>
 </li>`;
 
+/** 役割の欄の案内。施設の外の人に、お客さんの情報を見せてしまわないように、選ぶ所に出す */
+const ROLE_HINT =
+  "外部スタッフは、Web の制作会社や大会を手伝う人など、施設の外の人に使います。「今日」・台帳・イベントを見るだけで、お客さんの名前と連絡先は見られません。";
+
 /** スタッフの一覧と招待。本人の確認が要るときは、invitable が空になる */
 export const staffingContent = (m: {
   /** この画面のパス。操作は、この下に送る */
@@ -155,7 +159,8 @@ export const staffingContent = (m: {
   /** 招待した人に伝えてもらう、ログインの画面のアドレス */
   loginUrl: string;
   errors: FieldError[];
-  email: string;
+  /** 招待の欄に、はじめに入れておくもの */
+  sent: { email: string; role: string };
 }): Html => html`
 ${errorSummary(m.errors)}
 ${
@@ -166,7 +171,7 @@ ${
 }
 <section class="broad"><h2>スタッフ</h2>
 <ul class="entries staff">${m.members.map(staffRow)}</ul>
-<p class="small">担当者は、参加した日か、最後に「続ける」を押した日から 90 日で止まります。辞めた人は、「変更」から解除してください。</p></section>
+<p class="small">担当者と外部スタッフは、参加した日か、最後に「続ける」を押した日から 90 日で止まります。辞めた人は、「変更」から解除してください。</p></section>
 <section><h2>招待中</h2>${
   m.invitations.length
     ? html`<ul class="rows">${m.invitations.map(
@@ -180,8 +185,8 @@ ${
     ? html`<p class="small">招待された人は、7日以内に施設の画面（${m.loginUrl}）にログインして参加します。招待のメールにリンクは入らないので、アドレスは本人に直接伝えてください。</p>
 <p class="small">何人かで使う共有アカウントは、施設のメールアドレスで招待し、役割を「担当者」にしてください。</p>
 <form method="post" action="${m.base}/invite" class="stack" novalidate>
-${textField(FIELDS.email, m.email, m.errors)}
-${choiceField({ id: "role", label: "役割", value: "member", choices: m.invitable })}
+${textField(FIELDS.email, m.sent.email, m.errors)}
+${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: m.sent.role, choices: m.invitable })}
 <button type="submit" class="btn">招待する</button>
 </form>`
     : ""
@@ -199,13 +204,37 @@ export const staffMemberContent = (m: {
 <section><h2>${m.name}</h2>
 <p>${m.email}</p>
 <form method="post" action="${m.base}/role" class="stack">
-${choiceField({ id: "role", label: "役割", value: m.role, choices: m.roles })}
+${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: m.role, choices: m.roles })}
 <button type="submit" class="btn">役割を変更する</button>
 </form></section>
 <section><h2>解除</h2>
 <p>解除すると、この施設の画面を、すぐに使えなくなります。もう一度使うには、招待し直します。</p>
 ${postButton(`${m.base}/remove`, "解除する", "btn btn-danger")}</section>
 <p><a href="${m.back}">スタッフの一覧に戻る</a></p>`;
+
+/** 操作の記録の 1 行。target の href は、対象の画面（無ければ null）、detail は、残した内容（無ければ null） */
+type LogRow = {
+  at: string;
+  actor: string;
+  action: string;
+  target: { text: string; href: string | null };
+  detail: string | null;
+  device: string | null;
+};
+const logRow = (r: LogRow) => html`<li>
+<span>${r.at}</span>
+<span>${r.actor}</span>
+<strong class="full">${r.action}</strong>
+<span class="full">${r.target.href ? html`<a href="${r.target.href}">${r.target.text}</a>` : r.target.text}${r.detail ? html` ${r.detail}` : ""}</span>
+<span class="full"><small>端末</small> ${r.device}</span>
+</li>`;
+
+/** 施設の操作の記録（新しい順）。path は、この画面のパス */
+export const tenantLogContent = (v: { path: string; rows: LogRow[]; page: number; hasNext: boolean }): Html => html`
+<section class="broad"><h2>操作の記録</h2>
+<p class="small">この施設のスタッフと、このサービスの運営が行った、予約・休業・イベント・お客さん・スタッフの管理の操作と、受付の QR の作り直しです。ほかの設定の変更と、お客さんが自分で行った予約や取り消しは、出ません。1年を過ぎた記録は消えます。</p>
+${v.rows.length ? html`<ol class="entries log">${v.rows.map(logRow)}</ol>` : html`<p>記録はありません。</p>`}
+${pager(v.page, v.hasNext, (page) => `${v.path}?page=${page}`)}</section>`;
 
 export const staffPasskeyBody = (deviceName: string): Html => html`
 <h1>パスキーの登録</h1>

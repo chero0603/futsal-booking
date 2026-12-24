@@ -1,6 +1,6 @@
-// 予約の途中か、予約の一覧を開くときに、ログインか会員登録をした後で、その画面へ戻るところ（src/http/session.ts の nextOf・withNext）。
+// 予約の途中か、予約の一覧か店頭の QR での受付を開くときに、ログインか会員登録をした後で、その画面へ戻るところ（src/http/session.ts の nextOf・withNext）。
 // どの方法でも戻れて、ほかの画面へは送らないことを確かめる。予約の画面は test/booking-screens.test.ts、一覧は
-// test/reservation-screens.test.ts
+// test/reservation-screens.test.ts、受付は test/checkin-screens.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
@@ -182,7 +182,7 @@ test("予約の途中でなければ、登録の途中の情報に戻り先を�
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
 });
 
-test("コートとイベントを予約する画面と、予約の一覧のほかは、戻り先として受け付けない", async (t) => {
+test("コートとイベントを予約する画面・予約の一覧・受付の画面のほかは、戻り先として受け付けない", async (t) => {
   const { tab: member } = await signedIn(t);
   const app = startApp(t);
   addMember(app);
@@ -214,6 +214,14 @@ test("コートとイベントを予約する画面と、予約の一覧のほ�
     "/reservations/x/cancel",
     "/reservations?view=past",
     "//evil.example/reservations",
+    "//evil.example/f/umi/in/0123456789abcdef0123",
+    "/f/umi/in/",
+    "/f/umi/in/0123456789abcdef0123/x",
+    "/f/umi/in/0123456789abcdef0123?a=1",
+    "/f/umi/in/0123456789abcdef0123\n//evil.example",
+    "/f/umi/in/..",
+    "/f/UMI/in/0123456789abcdef0123",
+    "/x/f/umi/in/0123456789abcdef0123",
     "/mypage",
     "",
   ]) {

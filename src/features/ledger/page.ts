@@ -5,14 +5,14 @@ import { countText } from "../../domain/event-status.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
 import { dayText, fullDate, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
-import { isManager } from "../../domain/tenant.ts";
+import { isInsider, isManager } from "../../domain/tenant.ts";
 import type { C } from "../../http/context.ts";
 import { eventLink, isVisible, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { ledgerBody } from "./views.ts";
+import { glanceBody, ledgerBody, type Table } from "./views.ts";
 
 export const kindName = (o: OpenedFacility, id: string) => o.facility.kinds.find((kind) => kind.id === id)?.name ?? "";
 
@@ -47,19 +47,28 @@ type Picked = {
 
 type Store = C["var"]["store"];
 type Use = Awaited<ReturnType<Store["courtUses"]["ledger"]>>[number];
+/** 外部スタッフに見せる、ふさがり。お客さんの表と同じもので、お客さんの名前・表に出さないチーム名・休業の理由を、はじめから読まない */
+type GlanceUse = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
 type Event = Awaited<ReturnType<Store["events"]["between"]>>[number];
-/** ふさがっているマスに出すもの。picked は、選んだ予約か休業の ID。イベントは、台帳の欄ではなく、イベントの画面を開く */
+/** イベントのマスに出すもの。台帳の欄ではなく、イベントの画面を開く */
+const eventCell = (o: OpenedFacility, event: Event) => ({
+  text: event.name,
+  note: countText(event),
+  href: eventLink(o, event.id),
+  event: true,
+});
+/** 外部スタッフの表の、予約か休業のマスに出すもの。押しても、何も開かない */
+const glanceCell = ({ closed, teamName }: GlanceUse) => ({ text: closed ? "休業" : teamName || "予約済み" });
+/** ふさがっているマスに出すもの。picked は、選んだ予約か休業の ID */
 function takenCell(
   c: C,
   o: OpenedFacility,
   use: Use,
-  v: { date: string; events: Event[]; picked: string | undefined },
+  { date, event, picked }: { date: string; event: Event | undefined; picked: string | undefined },
 ) {
-  const { date, picked } = v;
   // 表の端で切れていても、ほんとうの時間を渡す
   const span = { start: minutesOf(date, use.startAt), end: minutesOf(date, use.endAt) };
-  const event = v.events.find(({ id }) => id === use.eventId);
-  if (event) return { text: event.name, note: countText(event), href: eventLink(o, event.id), event: true, span };
+  if (event) return { ...eventCell(o, event), span };
   const { bookingId } = use;
   return bookingId
     ? {
@@ -78,7 +87,7 @@ function takenCell(
       };
 }
 
-/** date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す */
+/** date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す。外部スタッフには、表だけを出す */
 export async function ledgerPage(
   c: C,
   o: OpenedFacility,
@@ -90,10 +99,10 @@ export async function ledgerPage(
   const from = isDayView(c) ? v.date : weekOf(v.date, today);
   const { courtUses, events: eventStore } = c.var.store;
   const period = [timeOf(from, 0), timeOf(from, days * DAY_END)] as const;
-  const [uses, events] = await Promise.all([
-    courtUses.ledger(o.tenant.id, ...period),
-    eventStore.between(o.tenant.id, ...period),
-  ]);
+  const canEdit = isInsider(o.role);
+  const usesIn: () => Promise<(Use | GlanceUse)[]> = () =>
+    canEdit ? courtUses.ledger(o.tenant.id, ...period) : courtUses.between(o.tenant.id, ...period, null);
+  const [uses, events] = await Promise.all([usesIn(), eventStore.between(o.tenant.id, ...period)]);
   const kinds = shownKinds(o);
   const courts = ledgerCourts(o.facility.courts, kinds, uses);
   const { id, time } = v.picked ?? {};
@@ -101,6 +110,7 @@ export async function ledgerPage(
   const table = schedule({ courts, uses, from, days, ...staffRules(step, now) });
   const board = boardOf(table, (cell, { date, courtId }) => {
     if ("from" in cell) {
+      if (!canEdit) return { text: "" };
       const { start, end } = cell;
       const isPicked = time?.parts.includes(courtId) && start < time.end && time.start < end;
       return {
@@ -110,12 +120,15 @@ export async function ledgerPage(
         span: { start, end },
       };
     }
-    return takenCell(c, o, cell.use, { date, events, picked: id });
+    const { use } = cell;
+    const event = events.find((found) => found.id === use.eventId);
+    if ("name" in use) return takenCell(c, o, use, { date, event, picked: id });
+    return event ? eventCell(o, event) : glanceCell(use);
   });
   const drops = Object.fromEntries(table.days.map(({ date }) => [dayId(date), dropsOn(courts, date, today)]));
   const goTo = (date: string) => (isVisible(date, today) ? linkTo(c, o, "/schedule", { date }) : null);
   const top = `/staff/t/${o.tenant.id}`;
-  const body = ledgerBody({
+  const shown: Table = {
     period: days === 1 ? fullDate(from) : `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
     unit: days === 1 ? "日" : "週",
     previous: goTo(addDays(from, -days)),
@@ -124,17 +137,23 @@ export async function ledgerPage(
       { label: "週", href: `${top}/schedule?date=${v.date}`, current: days > 1 },
       { label: "日", href: `${top}/schedule?date=${v.date}&view=day`, current: days === 1 },
     ],
-    board: uses.length || courts.some((court) => court.rates.length) ? board : null,
-    scale: { start: table.start, end: table.end, step, drops: JSON.stringify(drops) },
-    settings: isManager(o.role) ? `${top}/settings/courts` : null,
-    notice: v.notice ?? null,
-    panel: v.panel ?? null,
-  });
+    board,
+  };
+  const ready = uses.length || courts.some((court) => court.rates.length) ? shown : null;
+  const body = canEdit
+    ? ledgerBody({
+        table: ready,
+        scale: { start: table.start, end: table.end, step, drops: JSON.stringify(drops) },
+        settings: isManager(o.role) ? `${top}/settings/courts` : null,
+        notice: v.notice ?? null,
+        panel: v.panel ?? null,
+      })
+    : glanceBody(ready);
   return render(c, "台帳", body, {
     frame: tenantFrame(c, o, `${top}/schedule`),
     wide: true,
-    form: true,
-    ledger: true,
+    form: canEdit,
+    ledger: canEdit,
     schedule: true,
     status: v.status,
   });

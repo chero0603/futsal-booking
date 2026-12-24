@@ -42,13 +42,16 @@ async function joined(app: App, id: string, who: typeof HANAKO, counts: Record<s
   assert.equal((await tab.post(waitOf(id, counts), { name: who.name, phone: who.phone })).location, DONE);
   return tab;
 }
-/** これまでに届いたメールを読み終えて、run の間に届いたものを返す */
+/** これまでに届いたメールを読み終えて、run の間に届いたものを、宛先の順に返す（同時に送るものの、送る順は決まっていない） */
 async function mailsOf(app: App, run: () => Promise<unknown>) {
   await app.settle();
   const before = app.mails().length;
   await run();
   await app.settle();
-  return app.mails().slice(before);
+  return app
+    .mails()
+    .slice(before)
+    .toSorted((a, b) => a.to.localeCompare(b.to));
 }
 /** 予約の一覧の、キャンセル待ちの行（文と、押せるもの）。無ければ空 */
 async function waitsOf(tab: Tab) {
@@ -225,11 +228,11 @@ test("お客さんが自分で取り消したときと、定員を増やした�
   assert.deepEqual(
     own.map(({ to, subject }) => [to, subject]),
     [
-      [TARO, "【テスト会員】予約を取り消しました"],
       [HANAKO.email, "【テスト会員】イベントに空きが出ました"],
+      [TARO, "【テスト会員】予約を取り消しました"],
     ],
   );
-  assert.match(own[1]?.text ?? "", /空いた人数：2人\n/);
+  assert.match(own[0]?.text ?? "", /空いた人数：2人\n/);
 
   fill(app.db, id, 2);
   assert.deepEqual(await mailsOf(app, () => edit(app, staff, id, { about: "持ち物は、シューズ" })), []);

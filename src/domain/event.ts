@@ -14,6 +14,10 @@ export const EVENT_TYPES = {
 export type EventType = keyof typeof EVENT_TYPES;
 export const EVENT_TYPE_IDS = ["pickup", "tournament", "school"] as const satisfies readonly EventType[];
 
+/** 申し込んだイベントの名前と、人数（例: エンジョイ個サル（2人））。大会は、チームの数 */
+export const enteredText = ({ name, type, people }: { name: string; type: EventType; people: number }) =>
+  `${name}（${people}${EVENT_TYPES[type].unit}）`;
+
 /** 申し込みの締め切りとして選べる、開始の前の時間（時間） */
 export const CLOSE_HOURS = [0, 1, 2, 3, 6, 12, 24, 48, 72, 168, 336];
 /** 締め切りの文（例: 開始の3時間前まで） */

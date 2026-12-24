@@ -18,7 +18,7 @@ import {
 import { dateOf, daysBetween } from "../../domain/jst.ts";
 import { tenantInviteMail } from "../../domain/mail.ts";
 import { dayText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "../../http/fields.ts";
 import { emailForm, readForm } from "../../http/forms.ts";
@@ -30,8 +30,9 @@ export const staffing = new Hono<AppEnv>();
 const TAB = "/staff";
 const ALREADY_INVITED =
   "この人はすでに招待中です。招待し直すときは、先に招待を取り消してから、もう一度招待してください。";
-const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("member") });
-/** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる（最初が既定） */
+/** 送られた役割。知らない値なら、できることのいちばん少ない役割にする */
+const roleForm = z.object({ role: z.enum(TENANT_ROLE_IDS).catch("external") });
+/** 選べる役割。うっかり強い役割を選ばないように、権限の低い順に並べる */
 const choices = (roles: readonly TenantRole[]) => roles.map((id) => ({ value: id, label: TENANT_ROLES[id] })).reverse();
 
 /** 開いている施設の、スタッフと招待を読んで、run に進む */
@@ -69,7 +70,13 @@ function rowOf(o: Opened, m: Member, now: Date) {
   };
 }
 
-function staffPage(c: C, o: Opened, errors: FieldError[] = [], email = "") {
+/** sent は、招待の欄に入れておくもの。誤りで出し直すときは、送られた役割も残す（担当者に戻ると、気付かずに招待してしまうため） */
+function staffPage(
+  c: C,
+  o: Opened,
+  errors: FieldError[] = [],
+  sent: { email: string; role: TenantRole } = { email: "", role: "member" },
+) {
   const now = new Date();
   // ログインから 10 分を過ぎていたら、一覧だけを出し、変える操作の代わりに、本人の確認へのリンクを出す
   const content = staffingContent({
@@ -81,7 +88,7 @@ function staffPage(c: C, o: Opened, errors: FieldError[] = [], email = "") {
     invitable: o.fresh ? choices(invitableRoles(o.role)) : [],
     loginUrl: `${c.env.config.baseUrl}/staff/login`,
     errors,
-    email,
+    sent,
   });
   return settingsPage(c, o, TAB, content, errors);
 }
@@ -95,13 +102,13 @@ staffing.post(
   changing(async (c, o) => {
     const [{ email }, { role }] = [await readForm(c, emailForm), await readForm(c, roleForm)];
     const invalid = checkSendableEmail(email);
-    if (invalid.length) return staffPage(c, o, invalid, email);
+    if (invalid.length) return staffPage(c, o, invalid, { email, role });
     if (!canManageStaff(o.role, role)) return done(c, o, "refused");
     // 招待し直しで前の招待を黙って取り消さない（扱えない役割の招待を消せてしまい、途中で失敗すると前の招待だけが消えるため）
     const invited = o.invitations.some(
       (i) => invitationState(i) === "pending" && i.email.toLowerCase() === email.toLowerCase(),
     );
-    if (invited) return staffPage(c, o, errorOn("email", ALREADY_INVITED), email);
+    if (invited) return staffPage(c, o, errorOn("email", ALREADY_INVITED), { email, role });
     const res = await c.var.staffAuth.api.createInvitation({
       body: { email, role, organizationId: o.tenant.id },
       headers: c.req.raw.headers,
@@ -111,7 +118,7 @@ staffing.post(
     if (!invitation.success) return done(c, o, "refused");
     // 招待はもうできているので、記録より先にメールを送る（記録が失敗しても、メールの届かない招待を残さない）
     await c.var.queueMail(tenantInviteMail(c.env.config, email, o.tenant.name, role));
-    await c.var.store.auditLog.record("staff.invite", actorOf(c, "staff", o.userId), invitation.data.id);
+    await c.var.store.auditLog.record("staff.invite", staffActor(c, o), invitation.data.id);
     return done(c, o, "invited");
   }),
 );
@@ -128,7 +135,7 @@ staffing.post(
       asResponse: true,
     });
     if (!res.ok) return done(c, o, "refused");
-    await c.var.store.auditLog.record("staff.cancel_invite", actorOf(c, "staff", o.userId), invitation.id);
+    await c.var.store.auditLog.record("staff.cancel_invite", staffActor(c, o), invitation.id);
     return done(c, o, "cancelled");
   }),
 );
@@ -159,7 +166,7 @@ staffing.post(
   changing(async (c, o) => {
     const target = targetOf(c, o);
     if (!target || daysLeft(target, new Date()) === null) return done(c, o, "refused");
-    const renewed = await c.var.store.tenants.renew(o.tenant.id, target, actorOf(c, "staff", o.userId));
+    const renewed = await c.var.store.tenants.renew(o.tenant.id, target, staffActor(c, o));
     return done(c, o, renewed ? "renewed" : "refused");
   }),
 );
@@ -180,9 +187,13 @@ staffing.post(
     const { api } = c.var.staffAuth;
     const headers = c.req.raw.headers;
     const { tenants, auditLog } = c.var.store;
-    // 担当者にするときは、役割より先に、使える期間を数え直す。後にすると、間で失敗したとき、前の日時のまま担当者になり、すぐ使えなく
-    // なることがある。いまは期限の無い人なので、先に数え直しておいて、役割を変えられなくても、何も変わらない
-    if (to && !isManager(to)) await tenants.restart(o.tenant.id, target.id);
+    // 期限のある役割にするときは、使える期間を数え直す。いま期限の無い人なら、役割より先に。後にすると、間で失敗したとき、前の日時の
+    // まま期限がつき、すぐ使えなくなることがある。もう期限のある人なら、役割を変えた後に。先にすると、変えられなかったときに、
+    // 止まっている人が、また使えるようになる
+    const restartIf = async (when: boolean) => {
+      if (when && to && !isManager(to)) await tenants.restart(o.tenant.id, target.id);
+    };
+    await restartIf(isManager(target.role));
     const res = to
       ? await api.updateMemberRole({
           body: { memberId: target.id, role: to, organizationId: o.tenant.id },
@@ -195,8 +206,9 @@ staffing.post(
           asResponse: true,
         });
     if (!res.ok) return done(c, o, "refused");
+    await restartIf(!isManager(target.role));
     const action = to ? "staff.change_role" : "staff.remove";
-    await auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
+    await auditLog.record(action, staffActor(c, o), target.userId);
     return changedPage(c, o, target, to);
   }),
 );

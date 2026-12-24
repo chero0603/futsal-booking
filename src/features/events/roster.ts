@@ -4,8 +4,9 @@ import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
+import { isAccepting } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, openedNotice } from "../../http/events.ts";
 import { sentValues } from "../../http/forms.ts";
@@ -29,7 +30,7 @@ const ENTRY = "/staff/t/:id/events/:eventId/entries/:entryId";
 type Entry = NonNullable<Awaited<ReturnType<C["var"]["store"]["entries"]["find"]>>>;
 
 /** 名簿に出すもの。取り消した申し込みは、後ろに並ぶ */
-export async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date) {
+async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date) {
   const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
   return entries.map((entry) => {
     const path = `${eventLink(o, event.id)}/entries/${entry.id}`;
@@ -49,12 +50,21 @@ export async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date)
 }
 
 /** 名簿の下に出す、キャンセル待ちの人（登録した順） */
-export const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
+const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
   (await c.var.store.waits.ofEvent(o.tenant.id, event.id)).map(({ name, phone, counts }) => ({
     name,
     phone,
     people: countsText(event, o.facility.kinds, counts),
   }));
+
+/** 申し込んだ人と、待っている人。お客さんの名前と電話番号が入るので、施設の中の人（domain/tenant.ts の isInsider）にだけ見せる */
+export const peopleOf = async (c: C, o: OpenedFacility, event: Event, now: Date) => ({
+  roster: await rosterOf(c, o, event, now),
+  waiters: await waitersOf(c, o, event),
+  waitNote: isAccepting(event, now)
+    ? "空きが出ると、全員にメールが届きます。先に申し込んだ人から入ります。"
+    : "申し込みの締め切りを過ぎたので、キャンセル待ちは終わりました。",
+});
 
 /** この施設のイベントが空くことを、待っている全員に知らせる文 */
 export const openedOf = (c: C, { tenant, facility }: OpenedFacility, event: Event, now: Date) => {
@@ -78,7 +88,7 @@ roster.post(
   `${ENTRY}/visit`,
   onEntry(async (c, o, { entry }) => {
     const after = await sentVisit(c, entry);
-    if (after) await c.var.store.entries.visit(o.tenant.id, entry, after, actorOf(c, "staff", o.userId));
+    if (after) await c.var.store.entries.visit(o.tenant.id, entry, after, staffActor(c, o));
     return c.redirect(rowLink(o, entry));
   }),
 );
@@ -124,7 +134,7 @@ async function cancel(
   const mail = entry.email
     ? canceledMail(c.env.config, { ...place, to: entry.email }, entry, { fee, by: "facility" })
     : null;
-  const log = { actor: actorOf(c, "staff", o.userId), detail };
+  const log = { actor: staffActor(c, o), detail };
   const opened = openedOf(c, o, event, new Date());
   const { entries } = c.var.store;
   if (await entries.cancel(o.tenant.id, entry, fee, log, mail, opened)) {

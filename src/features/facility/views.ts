@@ -95,6 +95,12 @@ const slotPanel = ({ title, event, offer, back }: SlotPanel) => html`<section cl
 <div class="panel-head"><h2 id="slot-title">${title}</h2><a class="close" href="${back}" aria-label="閉じる">✕</a></div>
 ${event ? eventLead(event) : ""}${offerView(offer, event ? "count" : "pick")}</section>`;
 
+/** 前と同じ枠で、次に予約できるものと、確かめる画面 */
+type Again = Record<"day" | "hours" | "court" | "href", string>;
+const againBox = ({ day, hours, court, href }: Again) => html`<p class="again">
+<span><strong>前と同じ枠が、空いています</strong>${day} <span class="keep">${hours}</span>・${court}</span>
+<a class="btn btn-small" href="${href}">予約へ</a></p>`;
+
 /**
  * 施設のページのスケジュール。枠かイベントを選ぶ所（slotPanel）は、/assets/schedule.js が、表の上の窓（dialog）に移す。スクリプトが
  * 動かなければ、表の上に並ぶ。data-fresh は、開いている間、同じスクリプトが新しくする所
@@ -105,6 +111,8 @@ export const scheduleBody = (
     lost: { text: string; date: string; href: string } | null;
     /** 枠もイベントも選んでいなければ null */
     slot: SlotPanel | null;
+    /** 無ければ null */
+    again: Again | null;
     /** 表に出している期間（例: 12月23日〜12月29日） */
     period: string;
     /** 前の週と次の週へのリンク。無ければ null */
@@ -123,6 +131,7 @@ ${v.lost ? html`<p class="alert error" role="alert">${v.lost.text}<a href="${v.l
 ${v.slot ? slotPanel(v.slot) : ""}
 <dialog class="sheet" aria-labelledby="slot-title"></dialog>
 <div data-fresh>
+${v.again ? againBox(v.again) : ""}
 <nav class="week" aria-label="週">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の週</a>` : ""}
 <strong>${v.period}</strong>
@@ -143,10 +152,20 @@ ${head(v, "/events")}
 <nav aria-label="イベントの種類"><ul class="picks">${v.types.map(pickItem)}</ul></nav>
 ${eventCards(v)}`;
 
-/** イベントのページ。facility は、施設の名前とパス、lost は、確かめる間に申し込めなくなったときの知らせ */
+/** 施設の場所。mapUrl は、地図のサービスで開くリンク、access は行き方（決めていなければ空） */
+type Where = Head & { address: string; mapUrl: string; access: string };
+/** 場所と行き方の行（dl の中） */
+const whereRows = (
+  label: string,
+  place: Html | string,
+  { mapUrl, access }: Where,
+) => html`<dt>${label}</dt><dd>${place}<br><a href="${mapUrl}">地図で見る</a></dd>
+${access ? html`<dt>行き方</dt><dd>${access}</dd>` : ""}`;
+
+/** イベントのページ。lost は、確かめる間に申し込めなくなったときの知らせ */
 export const eventBody = (
   v: EventDetails & {
-    facility: Head;
+    facility: Where;
     name: string;
     status: string;
     lost: string | null;
@@ -161,6 +180,7 @@ ${alert(v.lost)}
 <h1>${v.name}</h1>
 <p class="big">${v.status}</p>
 ${eventDetails(v)}
+<dl>${whereRows("場所", html`${v.facility.name}<br>${v.facility.address}`, v.facility)}</dl>
 <section class="slot" id="entry"><h2>申し込む</h2>
 ${offerView(v.offer, "count")}</section>
 </div>
@@ -202,12 +222,8 @@ ${closed ? html`<p>定休日：${closed}</p>` : ""}`
 }`;
 
 export const guideBody = (
-  v: Head & {
+  v: Where & {
     about: string;
-    address: string;
-    /** 地図のサービスで、施設の場所を開くリンク */
-    mapUrl: string;
-    access: string;
     phone: string;
     tel: string;
     courts: { name: string; note: string }[];
@@ -231,8 +247,7 @@ ${v.memberNote ? html`<p>${v.memberNote}</p>` : ""}
 ${v.rateTables.map((table) => rateTable(table, v.prices))}
 ${v.kindNotes.length ? html`<dl>${v.kindNotes.map((kind) => html`<dt>${kind.name}</dt><dd>${kind.note}</dd>`)}</dl>` : ""}</section>
 <section><h2>場所と連絡先</h2>
-<dl><dt>住所</dt><dd>${v.address}<br><a href="${v.mapUrl}">地図で見る</a></dd>
-${v.access ? html`<dt>行き方</dt><dd>${v.access}</dd>` : ""}
+<dl>${whereRows("住所", v.address, v)}
 <dt>電話番号</dt><dd><a href="tel:${v.tel}">${v.phone}</a></dd></dl></section>
 <section><h2>コート</h2>
 <ul class="rows">${v.courts.map(

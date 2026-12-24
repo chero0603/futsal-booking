@@ -1,23 +1,40 @@
 import { z } from "zod";
 import type { Notice } from "../../domain/booking-mail.ts";
 import type { Mail } from "../../domain/mail.ts";
-import { all } from "./rows.ts";
+import { one } from "./rows.ts";
 
 const rowSchema = z.object({
   id: z.string(),
   to: z.string(),
   subject: z.string(),
   text: z.string(),
+  /** この回も入れた、送ろうとした回数 */
   attempts: z.number(),
 });
 
-/** 直前の文が行を変えたときだけ、メールを送信待ちに入れる文。操作と同じトランザクション（batch）の、操作のすぐ後に置く */
-export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date) =>
+/** 前の日のお知らせ。id は、知らせる予約か申し込み。expiresAt を過ぎたら送らない */
+type Reminder = { id: string; expiresAt: Date };
+
+/**
+ * 直前の文が行を変えたときだけ、メールを送信待ちに入れる文。操作と同じトランザクション（batch）の、操作のすぐ後に置く。
+ * 前の日のお知らせなら、reminder も渡す（ほかのメールの後に送り、予約や申し込みが変わったらやめる）
+ */
+export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date, reminder?: Reminder) =>
   db
     .prepare(
-      'INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt") SELECT ?, ?, ?, ?, 0, ?, ? WHERE changes() > 0',
+      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt", "remindId", "expiresAt")
+       SELECT ?, ?, ?, ?, 0, ?, ?, ?, ? WHERE changes() > 0`,
     )
-    .bind(crypto.randomUUID(), mail.to, mail.subject, mail.text, "ready", now.toISOString());
+    .bind(
+      crypto.randomUUID(),
+      mail.to,
+      mail.subject,
+      mail.text,
+      "ready",
+      now.toISOString(),
+      reminder?.id ?? null,
+      reminder?.expiresAt.toISOString() ?? null,
+    );
 
 /** イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文で送る文。body は、本文の値（?）を使う式 */
 export const toEveryone =
@@ -55,20 +72,25 @@ export const mailOutboxStore = (db: D1Database) => ({
       .run();
   },
 
-  claimDue: (now: Date, lockedUntil: Date, limit: number) =>
-    all(
+  /**
+   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。前の日のお知らせは、reminders が true のときだけ、ほかのメールが
+   * 無くなってから取る。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、期限が過ぎたら取り直す。届いたか分からないので、
+   * お知らせなら取り直さない
+   */
+  claimNext: (now: Date, lockedUntil: Date, reminders: boolean) =>
+    one(
       db
         .prepare(
-          `UPDATE "mailOutbox"
-          SET "attempts" = "attempts" + 1, "lockedUntil" = ?
-          WHERE "id" IN (
+          `UPDATE "mailOutbox" SET "attempts" = "attempts" + 1, "unsure" = 1, "lockedUntil" = ?1
+          WHERE "id" = (
             SELECT "id" FROM "mailOutbox"
-            WHERE "state" = ? AND "nextAttemptAt" <= ? AND ("lockedUntil" IS NULL OR "lockedUntil" < ?)
-            ORDER BY "nextAttemptAt", "id" LIMIT ?
+            WHERE "state" = 'ready' AND "nextAttemptAt" <= ?2 AND ("lockedUntil" IS NULL OR "lockedUntil" < ?2)
+              AND ("remindId" IS NULL OR ("unsure" = 0 AND "expiresAt" > ?2 AND ?3))
+            ORDER BY "remindId" IS NOT NULL, "nextAttemptAt", "id" LIMIT 1
           )
           RETURNING "id", "to", "subject", "text", "attempts"`,
         )
-        .bind(lockedUntil.toISOString(), "ready", now.toISOString(), now.toISOString(), limit),
+        .bind(lockedUntil.toISOString(), now.toISOString(), Number(reminders)),
       rowSchema,
     ),
 
@@ -79,10 +101,28 @@ export const mailOutboxStore = (db: D1Database) => ({
       .run();
   },
 
-  retry: async (id: string, lockedUntil: Date, nextAttemptAt: Date) => {
-    await db
-      .prepare('UPDATE "mailOutbox" SET "nextAttemptAt" = ?, "lockedUntil" = NULL WHERE "id" = ? AND "lockedUntil" = ?')
-      .bind(nextAttemptAt.toISOString(), id, lockedUntil.toISOString())
-      .run();
+  /**
+   * 送れなかったものを、nextAttemptAt に送り直せるように戻す。届いたか分からない（isUnsure）お知らせなら、送り直さないので、消して
+   * false
+   */
+  retry: async (
+    id: string,
+    lockedUntil: Date,
+    { nextAttemptAt, isUnsure }: { nextAttemptAt: Date; isUnsure: boolean },
+  ) => {
+    const [, removed] = await db.batch([
+      db
+        .prepare(
+          `UPDATE "mailOutbox" SET "nextAttemptAt" = ?, "unsure" = ?, "lockedUntil" = NULL
+           WHERE "id" = ? AND "lockedUntil" = ?`,
+        )
+        .bind(nextAttemptAt.toISOString(), Number(isUnsure), id, lockedUntil.toISOString()),
+      db
+        .prepare(
+          'DELETE FROM "mailOutbox" WHERE "id" = ? AND "lockedUntil" IS NULL AND "remindId" IS NOT NULL AND "unsure" = 1',
+        )
+        .bind(id),
+    ]);
+    return !removed?.meta.changes;
   },
 });

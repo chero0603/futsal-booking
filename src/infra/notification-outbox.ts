@@ -1,9 +1,21 @@
 import { createLogger, type Logger } from "./log.ts";
 import type { Mail } from "../domain/mail.ts";
 import { mailOutboxStore } from "./db/mail-outbox.ts";
+import { MaybeSent } from "./maybe-sent.ts";
 
 const LEASE_MS = 10 * 60_000;
-const BATCH_SIZE = 10;
+
+/** 1 回の処理で送る数と、前の日のお知らせも送るか */
+type Run = { limit: number; reminders: boolean };
+/** 画面の操作の後に送るとき。応答の後は 30 秒で打ち切られることがあるので、急がないお知らせは送らない */
+const AFTER_REQUEST: Run = { limit: 10, reminders: false };
+/**
+ * 5 分ごとの処理。D1 を呼ぶのは、1 通につき 2 回（取る・消す）と、お知らせを入れる 2 回（読む・batch で書く）なので、20 通なら、無料の
+ * プランの上限（1 回の実行で 50 回）に収まる。batch は、中の文の数によらず 1 回と数える
+ * （https://developers.cloudflare.com/d1/platform/limits/）。18 時から 24 時までの 72 回で 1,440 通、1 時間に 240 通になる
+ * （SMTP の目安の 1 時間 1,050 通にも収まる。docs/production.md）
+ */
+export const EVERY_FIVE_MINUTES: Run = { limit: 20, reminders: true };
 
 /** メールを送信待ちとして永続化する */
 export const enqueueMail = (db: D1Database, mail: Mail, now = new Date()) => mailOutboxStore(db).enqueue(mail, now);
@@ -42,9 +54,10 @@ export const pendingMailSender =
   (db: D1Database, send: (mail: Mail) => Promise<void>, waitUntil: BackgroundTask, log: Logger) => () =>
     waitUntil(dispatch(db, send, log.background()));
 
-export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<void>, log: Logger) {
+/** 送信待ちのメールを送る。失敗は記録するだけで、呼んだ側には伝えない */
+export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<void>, log: Logger, run?: Run) {
   try {
-    await sendPendingMails(db, send, new Date(), log);
+    await sendPendingMails(db, send, () => new Date(), log, run);
   } catch {
     log.emit({ event: "notification.dispatch_failed" });
   } finally {
@@ -53,26 +66,36 @@ export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<voi
 }
 
 /**
- * 送信待ちの通知を最大10通処理する。失敗した通知は間隔を延ばして再試行する。
- * 送信中の行はリースで確保し、Cron とリクエストが重なっても二重送信しない。
+ * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは、間隔を 1 時間まで延ばして送り直す。
+ * 送る直前に 1 通ずつ確保（リース）するので、Cron とリクエストが重なっても二重に送らず、途中で入った急ぎのメールが、
+ * たまっているお知らせより先に出て、取り消された予約のお知らせは出ない。
+ * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
+ * ようにするため
  */
 export async function sendPendingMails(
   db: D1Database,
   send: (mail: Mail) => Promise<void>,
-  now = new Date(),
+  clock = () => new Date(),
   log = createLogger("cron"),
+  { limit, reminders }: Run = AFTER_REQUEST,
 ) {
   const store = mailOutboxStore(db);
-  const lockedUntil = new Date(now.getTime() + LEASE_MS);
-  const messages = await store.claimDue(now, lockedUntil, BATCH_SIZE);
-  for (const message of messages) {
+  for (let count = 0; count < limit; count++) {
+    const now = clock();
+    const lockedUntil = new Date(now.getTime() + LEASE_MS);
+    const message = await store.claimNext(now, lockedUntil, reminders);
+    if (!message) return;
     try {
       await send({ to: message.to, subject: message.subject, text: message.text });
-      await store.markSent(message.id, lockedUntil);
-    } catch {
-      const delaySec = Math.min(60 * 2 ** (message.attempts - 1), 3600);
-      await store.retry(message.id, lockedUntil, new Date(now.getTime() + delaySec * 1000));
-      log.emit({ event: "notification.retry" });
+    } catch (e) {
+      const isUnsure = e instanceof MaybeSent;
+      const nextAttemptAt = new Date(now.getTime() + Math.min(2 ** (message.attempts - 1), 60) * 60_000);
+      const willRetry = await store.retry(message.id, lockedUntil, { nextAttemptAt, isUnsure });
+      log.emit({ event: willRetry ? "notification.retry" : "notification.send_failed" });
+      if (isUnsure) return;
+      continue;
     }
+    // ここで失敗しても、送り直しには回さない（もう届いているため）。確保したまま残り、お知らせなら二度と送らない
+    await store.markSent(message.id, lockedUntil);
   }
 }

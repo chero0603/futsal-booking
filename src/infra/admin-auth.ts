@@ -14,6 +14,7 @@ import { FRESH_AGE_SEC } from "../domain/session.ts";
 import { adminStore } from "./db/admins.ts";
 import type { Logger } from "./log.ts";
 import { sendCodeMail } from "./mail.ts";
+import { loginAudit } from "./own-audit.ts";
 import { adminModels, adminTables } from "./schema.ts";
 
 const SESSION_SEC = 12 * 60 * 60;
@@ -127,6 +128,7 @@ export function createAdminAuth(
         authenticatorSelection: { residentKey: "required", userVerification: "required" },
       }),
       adminTables,
+      loginAudit(DB, log.emit, "admin"),
     ],
   });
   return {

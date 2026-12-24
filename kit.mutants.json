@@ -617,19 +617,19 @@
   },
   {
     "file": "src/app.ts",
-    "code": "if (/^(text\\/html|application\\/json)/.test(c.res.headers.get(\"content-type\") ?? \"\"))",
+    "code": "if (/^(text\\/(html|calendar)|application\\/json)/.test(c.res.headers.get(\"content-type\") ?? \"\"))",
     "nth": "1/1",
     "at": 5,
-    "change": "/^(text\\/html|application\\/json)/ → /(text\\/html|application\\/json)/",
-    "reason": "このアプリの画面・配信するファイル（text/css・text/javascript）と Better Auth の応答（application/json）の Content-Type は、どれも text/html・application/json を途中に含まないので、先頭に限っても限らなくても同じ応答に no-store を付ける"
+    "change": "/^(text\\/(html|calendar)|application\\/json)/ → /(text\\/(html|calendar)|application\\/json)/",
+    "reason": "このアプリの画面・カレンダーのファイル（text/calendar）・配信するファイル（text/css・text/javascript）と Better Auth の応答（application/json）の Content-Type は、どれも text/html・text/calendar・application/json を途中に含まないので、先頭に限っても限らなくても同じ応答に no-store を付ける"
   },
   {
     "file": "src/app.ts",
-    "code": "if (/^(text\\/html|application\\/json)/.test(c.res.headers.get(\"content-type\") ?? \"\"))",
+    "code": "if (/^(text\\/(html|calendar)|application\\/json)/.test(c.res.headers.get(\"content-type\") ?? \"\"))",
     "nth": "1/1",
-    "at": 81,
+    "at": 92,
     "change": "\"\" → \"Stryker was here!\"",
-    "reason": "Content-Type が無いときに比べる文字列で、空でも Stryker was here! でも、text/html・application/json で始まらないので、どちらも no-store を付けない"
+    "reason": "Content-Type が無いときに比べる文字列で、空でも Stryker was here! でも、text/html・text/calendar・application/json で始まらないので、どちらも no-store を付けない"
   },
   {
     "file": "src/app.ts",

@@ -2,6 +2,7 @@
 import { adminStore } from "./db/admins.ts";
 import { auditLogStore } from "./db/audit-log.ts";
 import { bookingStore } from "./db/bookings.ts";
+import { checkinStore } from "./db/checkins.ts";
 import { courtStore } from "./db/courts.ts";
 import { courtUseStore } from "./db/court-uses.ts";
 import { customerStore } from "./db/customers.ts";
@@ -11,6 +12,7 @@ import { eventStore } from "./db/events.ts";
 import { facilityStore } from "./db/facilities.ts";
 import { rateStore } from "./db/rates.ts";
 import { memberStore } from "./db/members.ts";
+import { shareStore } from "./db/shares.ts";
 import { passkeyStore, sessionStore } from "./db/credentials.ts";
 import { signUpStore } from "./db/signups.ts";
 import { ownBookingStore } from "./db/own-bookings.ts";
@@ -40,7 +42,9 @@ export const createStore = (db: D1Database) => ({
   entries: entryStore(db),
   waits: waitStore(db),
   ownBookings: ownBookingStore(db),
+  shares: shareStore(db),
   customers: customerStore(db),
+  checkins: checkinStore(db),
 });
 
 export type Store = ReturnType<typeof createStore>;

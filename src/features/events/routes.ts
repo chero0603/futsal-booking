@@ -1,22 +1,23 @@
-// スタッフが、イベントを見る・直す・中止する（docs/booking.md「イベント」）。どの役割でも使える。作る所は new.ts
+// スタッフが、イベントを見る・直す・中止する（docs/booking.md「イベント」）。外部スタッフは、見るだけ。作る所は new.ts
 import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
 import { contentChange, countError, EVENT_TYPES } from "../../domain/event.ts";
 import { canChange, countText, isAccepting, statusText } from "../../domain/event-status.ts";
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { isInsider } from "../../domain/tenant.ts";
+import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, factsOf, lastTime, placeOf, waitingText } from "../../http/events.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm } from "../../http/forms.ts";
-import { eventLink, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
+import { eventLink, onStaffEvent, onViewedEvent, shownKinds, viewed } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
 import { contentForm, DEADLINES, errorList } from "./forms.ts";
 import { newEvent } from "./new.ts";
-import { openedOf, roster, rosterOf, waitersOf } from "./roster.ts";
+import { openedOf, peopleOf, roster } from "./roster.ts";
 import { editBody, eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
@@ -49,12 +50,12 @@ function rowOf(o: OpenedFacility, event: Event, now: Date) {
 
 events.get(
   PATH,
-  opened(async (c, o) => {
+  viewed(async (c, o) => {
     const now = new Date();
     const found = await c.var.store.events.between(o.tenant.id, now, lastTime(now));
     const top = `/staff/t/${o.tenant.id}`;
     const body = eventsBody({
-      base: `${top}/events`,
+      create: isInsider(o.role) ? `${top}/events/new` : null,
       ledger: `${top}/schedule`,
       notice: noticeOf(c),
       rows: found.map((event) => rowOf(o, event, now)),
@@ -71,13 +72,15 @@ const EVENT = `${PATH}/:eventId`;
 const onOpenEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
   onStaffEvent((c, o, event) => (canChange(event, new Date()) ? run(c, o, event) : c.redirect(eventLink(o, event.id))));
 
+/** イベントの内容。外部スタッフには、直すボタンと中止するボタンと、申し込んだ人と待っている人を出さない */
 events.get(
   EVENT,
-  onStaffEvent(async (c, o, event) => {
+  onViewedEvent(async (c, o, event) => {
     const { id, type, name, about, prices, showName } = event;
     const { slug, publishedAt } = o.facility;
     const now = new Date();
     const shown = showName ? "出す" : "出さない（下のアドレスを知っている人だけが開けます）";
+    const inside = isInsider(o.role);
     const body = eventBody({
       name,
       status: statusText(event, now),
@@ -87,12 +90,8 @@ events.get(
       prices: priceLines(prices, shownKinds(o)),
       about,
       publicUrl: publishedAt ? `${c.env.config.baseUrl}/f/${slug}/events/${id}` : null,
-      path: canChange(event, now) ? eventLink(o, id) : null,
-      roster: await rosterOf(c, o, event, now),
-      waiters: await waitersOf(c, o, event),
-      waitNote: isAccepting(event, now)
-        ? "空きが出ると、全員にメールが届きます。先に申し込んだ人から入ります。"
-        : "申し込みの締め切りを過ぎたので、キャンセル待ちは終わりました。",
+      path: inside && canChange(event, now) ? eventLink(o, id) : null,
+      people: inside ? await peopleOf(c, o, event, now) : null,
       back: `/staff/t/${o.tenant.id}/events`,
     });
     return render(c, name, body, { frame: tenantFrame(c, o) });
@@ -151,7 +150,7 @@ events.post(
     // 空くのは、定員を増やしたときと、空きを残して締め切った後で、締め切りを延ばしたとき
     const isOpened = after.capacity > event.capacity || !isAccepting(event, now);
     const opened = isOpened ? openedOf(c, o, after, now) : null;
-    const log = { actor: actorOf(c, "staff", o.userId), detail: contentChange(event, v.data) };
+    const log = { actor: staffActor(c, o), detail: contentChange(event, v.data) };
     if (await c.var.store.events.change(o.tenant.id, { id, version }, v.data, log, opened, now)) {
       c.var.sendQueuedMails();
       return c.redirect(saved);
@@ -186,7 +185,7 @@ events.get(
 events.post(
   `${EVENT}/cancel`,
   onOpenEvent(async (c, o, event) => {
-    const log = { actor: actorOf(c, "staff", o.userId), detail: placeText(event.courts.join("・"), event) };
+    const log = { actor: staffActor(c, o), detail: placeText(event.courts.join("・"), event) };
     const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
     const noticeTo = (to: "entered" | "waiting") => eventCanceledMail(c.env.config, place, event, to);
     const now = new Date();

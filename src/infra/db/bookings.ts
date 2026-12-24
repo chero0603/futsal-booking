@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { BOOKING_STATUSES, MAX_AHEAD, newCode } from "../../domain/booking.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
+import { ARRIVED_BY } from "../../domain/checkin.ts";
 import type { Actor, AuditAction } from "../../domain/audit.ts";
 import type { Mail } from "../../domain/mail.ts";
 import type { Period } from "../../domain/schedule.ts";
@@ -52,6 +53,7 @@ const bookingRow = z.object({
   memo: z.string(),
   code: z.string(),
   status: z.enum(BOOKING_STATUSES),
+  arrivedBy: z.enum(ARRIVED_BY).nullable(),
   cancelFee: z.number().nullable(),
   version: z.number(),
   name: z.string(),
@@ -189,7 +191,8 @@ async function changeBooking(
       .prepare(
         `UPDATE "booking" SET "courtId" = ?1, "startAt" = ?2, "endAt" = ?3, "kind" = ?4, "price" = ?5, "teamName" = ?6,
            "memo" = ?7, "version" = "version" + 1,
-           "status" = CASE WHEN date("startAt", '+9 hours') = date(?2, '+9 hours') THEN "status" ELSE 'booked' END
+           "status" = CASE WHEN date("startAt", '+9 hours') = date(?2, '+9 hours') THEN "status" ELSE 'booked' END,
+           "arrivedBy" = CASE WHEN date("startAt", '+9 hours') = date(?2, '+9 hours') THEN "arrivedBy" END
            WHERE "tenantId" = ?8 AND "id" = ?9 AND "version" = ?10 AND ${ACTIVE}`,
       )
       .bind(
@@ -232,12 +235,13 @@ export function updateUnchanged(
   const [step, version] = isBooking ? [', "version" = "version" + 1', ' AND "version" = ?'] : ["", ""];
   return db
     .prepare(
-      `UPDATE "${table}" SET "status" = ?, "cancelFee" = ?${step}
+      `UPDATE "${table}" SET "status" = ?, "cancelFee" = ?, "arrivedBy" = ?${step}
          WHERE ${when} AND "tenantId" = ? AND "id" = ? AND "status" = ? AND "cancelFee" IS ?${version}`,
     )
     .bind(
       after.status,
       after.cancelFee,
+      after.status === "arrived" ? "staff" : null,
       tenantId,
       before.id,
       before.status,
@@ -246,7 +250,10 @@ export function updateUnchanged(
     );
 }
 
-/** 受付の操作で、予約かイベントの申し込み（table）の状態を変える。ほかの人が先に変えていれば、何もせず false */
+/**
+ * スタッフの受付の操作で、予約かイベントの申し込み（table）の状態を変える（お客さんが QR で受け付けるのは checkins.ts）。ほかの人が先に
+ * 変えていれば、何もせず false
+ */
 export const visitRow = async (
   db: D1Database,
   table: keyof typeof VISITS,

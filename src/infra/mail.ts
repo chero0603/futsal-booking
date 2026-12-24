@@ -4,6 +4,7 @@ import { AwsClient } from "aws4fetch";
 import { z } from "zod";
 import type { AppConfig, Secrets } from "../config.ts";
 import type { Mail } from "../domain/mail.ts";
+import { MaybeSent } from "./maybe-sent.ts";
 import { SEND_TIMEOUT_MS } from "./send-timeout.ts";
 import { type Connect, sendSmtp } from "./smtp.ts";
 
@@ -72,7 +73,10 @@ async function deliver(
   }
 }
 
-/** Amazon SES（API v2）で送る。limit が無ければ（通知メール）、aws4fetch の既定どおり送り直す */
+/**
+ * Amazon SES（API v2）で送る。limit が無ければ（通知メール）、aws4fetch の既定どおり送り直す。応答を受け取れなければ、受け付けられた
+ * かもしれないので、MaybeSent にする（つながらなかっただけでも、例外からは見分けられない）
+ */
 async function sendSes(
   settings: Extract<AppConfig["mail"], { transport: "ses" }>,
   secrets: Secrets,
@@ -87,22 +91,26 @@ async function sendSes(
     service: "ses",
     ...(limit && { retries: limit.retries }),
   });
-  const res = await aws.fetch(`https://email.${settings.region}.amazonaws.com/v2/email/outbound-emails`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      FromEmailAddress: settings.from,
-      Destination: { ToAddresses: [mail.to] },
-      Content: {
-        Simple: {
-          Subject: { Data: mail.subject, Charset: "UTF-8" },
-          Body: { Text: { Data: mail.text, Charset: "UTF-8" } },
+  const res = await aws
+    .fetch(`https://email.${settings.region}.amazonaws.com/v2/email/outbound-emails`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        FromEmailAddress: settings.from,
+        Destination: { ToAddresses: [mail.to] },
+        Content: {
+          Simple: {
+            Subject: { Data: mail.subject, Charset: "UTF-8" },
+            Body: { Text: { Data: mail.text, Charset: "UTF-8" } },
+          },
         },
-      },
-    }),
-    // 送り直しのどの回にも同じ signal を渡すので、送り直しを含めた全体の上限になる
-    signal: limit?.signal ?? null,
-  });
+      }),
+      // 送り直しのどの回にも同じ signal を渡すので、送り直しを含めた全体の上限になる
+      signal: limit?.signal ?? null,
+    })
+    .catch((e: unknown) => {
+      throw new MaybeSent("SES の送信に失敗しました（応答を受け取れない）", { cause: e });
+    });
   if (!res.ok) throw new Error(`SES の送信に失敗しました（${res.status} ${await sesErrorType(res)}）`);
 }
 

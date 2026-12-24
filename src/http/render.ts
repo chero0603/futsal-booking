@@ -27,6 +27,8 @@ export async function render(
     location?: boolean;
     /** スケジュール表と「今日」を 1 分ごとに新しくする動きと、枠を選ぶ窓（/assets/schedule.js） */
     schedule?: boolean;
+    /** 予約の共有のボタン（/assets/share.js） */
+    share?: boolean;
     /** 左上の名前と共通のメニュー（指定しなければ defaultFrame） */
     frame?: Frame;
     /** 表や一覧のように、幅を広く使う画面 */
@@ -34,7 +36,7 @@ export async function render(
     status?: 200 | 400 | 403 | 404 | 429 | 503 | undefined;
   } = {},
 ) {
-  if (opts.resend || opts.form || opts.icon || opts.location) c.set("csp", CSP_SCRIPT);
+  if (opts.resend || opts.form || opts.icon || opts.location || opts.share) c.set("csp", CSP_SCRIPT);
   if (opts.passkey || opts.ledger || opts.schedule) c.set("csp", CSP_FETCH);
   if (opts.location) c.set("location", true);
   if (opts.turnstile) c.set("csp", opts.passkey ? CSP_PASSKEY_TURNSTILE : CSP_TURNSTILE);
@@ -53,6 +55,7 @@ export async function render(
       ledgerScript: opts.ledger,
       locationScript: opts.location,
       scheduleScript: opts.schedule,
+      shareScript: opts.share,
     }),
     opts.status ?? 200,
   );

@@ -74,6 +74,27 @@ const within = (
 export const busyOf = (db: D1Database, tenantIds: string[], from: Date, to: Date) =>
   all(within(db, `c."tenantId"`, [tenantIds, from, to]), busyRow);
 
+/**
+ * 施設の面 courtIds の、times のどれかにかかる、ふさがり。だれの予約かは読まない。times がいくつでも、問い合わせは 1 回で、読むのは、
+ * それぞれの始まりの 24 時間前より後の行だけ（within と同じ）
+ */
+const during = (db: D1Database, tenantId: string, courtIds: string[], times: Period[]) =>
+  all(
+    db
+      .prepare(
+        `SELECT u."courtId", u."startAt", u."endAt", u."note" IS NOT NULL AS "closed"
+         FROM json_each(?) time CROSS JOIN json_each(?) court CROSS JOIN "courtUse" u ON u."courtId" = court."value"
+           AND u."startAt" > time."value" ->> 'after' AND u."startAt" < time."value" ->> 'endAt'
+         WHERE u."tenantId" = ? AND u."endAt" > time."value" ->> 'startAt'`,
+      )
+      .bind(
+        JSON.stringify(times.map((time) => ({ ...time, after: new Date(time.startAt.getTime() - DAY) }))),
+        JSON.stringify(courtIds),
+        tenantId,
+      ),
+    useRow,
+  );
+
 /** 休業の中身。courtId は 1 面のコート */
 type Content = Pick<Closure, "courtId" | "startAt" | "endAt" | "note">;
 /**
@@ -125,6 +146,9 @@ export const courtUseStore = (db: D1Database) => ({
       ),
       publicRow,
     ),
+
+  /** 面 courtIds の、times のどれかにかかる、ふさがり */
+  during: (tenantId: string, courtIds: string[], times: Period[]) => during(db, tenantId, courtIds, times),
 
   /** 台帳に出す、ふさがり（スタッフだけが見る） */
   ledger: (tenantId: string, from: Date, to: Date) =>

@@ -173,14 +173,15 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
   };
   await identify(app, tab);
   const path = await confirm(evening);
-  assert.deepEqual(screen(await tab.get(path)).actions, ["/signup 会員になる"]);
+  const share = `/reservations/${path.split("/").at(-1)}/share チームに共有`;
+  assert.deepEqual(screen(await tab.get(path)).actions, [share, "/signup 会員になる"]);
   const wrong = await tab.post("/signup", { username: "" });
   assert.deepEqual([wrong.status, screen(wrong).title], [400, "会員情報の登録"], "誤りは、会員登録の画面で直す");
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
   assert.deepEqual(rows(app, "user", "email", "emailVerified", "username"), [[GUEST, 1, "はなこ"]]);
 
   const done = await tab.get(path);
-  assert.deepEqual([done.status, screen(done).actions], [200, []], "会員になった後は、会員になる欄を出さない");
+  assert.deepEqual([done.status, screen(done).actions], [200, [share]], "会員になった後は、会員になる欄を出さない");
   assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
   const { values } = screen(await tab.get(morning));
   assert.deepEqual([values["name"], values["phone"]], ["山田 太郎", "09011112222"]);

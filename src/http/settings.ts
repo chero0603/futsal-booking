@@ -22,6 +22,7 @@ const DONE_NOTICES = new Map(
     unpublished: "公開をやめました。",
     failed: "操作できませんでした。今の状態を確かめて、もう一度お試しください。",
     last: "公開しているあいだは、最後のコートを隠せません。先に、公開をやめてください。",
+    renewedQr: "QR を作り直しました。前の QR は、もう使えません。新しい紙を印刷して、貼り替えてください。",
     invited: "招待のメールを送りました。施設の画面のアドレスを、本人に直接伝えてください。",
     cancelled: "招待を取り消しました。",
     changed: "役割を変更しました。",
@@ -77,7 +78,7 @@ export const settingsPage = (c: C, o: OpenedSettings, tab: TabPath, content: Htm
   });
   const status = errors.length ? 400 : 200;
   // 位置情報を使うのは、施設の案内（tab が空）だけ
-  return render(c, "設定", body, { frame: tenantFrame(c, o), form: true, location: !tab, status });
+  return render(c, "設定", body, { frame: tenantFrame(c, o, o.base), form: true, location: !tab, status });
 };
 
 /** 操作のあと、結果の知らせ（done）を出す画面（設定の画面からのパス）へ移る */

@@ -1,6 +1,6 @@
 // 緯度と経度を文から読むことと、距離（src/domain/place.ts。docs/booking.md「施設をさがす」）
 import assert from "node:assert/strict";
-import { distance, distanceText, pointText, readPoint, readRoughPoint } from "../src/domain/place.ts";
+import { distance, distanceText, mapUrl, pointText, readPoint, readRoughPoint } from "../src/domain/place.ts";
 import { decision as test } from "./decision.ts";
 
 const point = (lat: number, lng: number) => ({ lat, lng });
@@ -109,4 +109,10 @@ test("現在地は、小数第 2 位（約 1km の粗さ）に丸めたものだ
     "35.68, .77",
   ])
     assert.equal(readRoughPoint(text), null, text);
+});
+
+test("地図のリンクは、登録した位置で開く。登録していなければ、住所でさがす", () => {
+  const map = (query: string) => `https://www.google.com/maps/search/?api=1&query=${query}`;
+  assert.equal(mapUrl({ point: point(35.68124, 139.76712), address: "港町1-2-3" }), map("35.68124%2C%20139.76712"));
+  assert.equal(mapUrl({ point: null, address: "港町 1&2" }), map("%E6%B8%AF%E7%94%BA%201%262"));
 });

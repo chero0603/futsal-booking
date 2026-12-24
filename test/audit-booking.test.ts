@@ -5,12 +5,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
-import { button, press, rows, screen } from "./flows.ts";
+import { button, operations, press, rows, screen } from "./flows.ts";
 import { book, FRIDAY, h, opened, send, TOP } from "./ledger.ts";
 
 /** 残した記録（操作・対象・内容）。どれも、台帳を使っているスタッフ s1 の操作 */
 function logs(app: App) {
-  const all = rows(app, "auditLog", "action", "targetType", "targetId", "detail", "actorType", "actorId", "device");
+  const all = operations(app, "action", "targetType", "targetId", "detail", "actorType", "actorId", "device");
   return all.map(([action, type, id, detail, ...actor]) => {
     assert.deepEqual(actor.slice(0, 2), ["staff", "s1"]);
     assert.ok(actor[2], "端末の名前");
@@ -140,7 +140,7 @@ test("断られた操作は、記録に残さない", async (t) => {
   await cancel();
   await cancel();
   assert.deepEqual(
-    rows(app, "auditLog", "action").flat(),
+    operations(app, "action").flat(),
     ["booking.create", "booking.cancel"],
     "2 回めの取り消しも残さない",
   );

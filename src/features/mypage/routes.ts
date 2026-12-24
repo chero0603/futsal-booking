@@ -23,7 +23,7 @@ import {
 } from "../../domain/member.ts";
 import { deviceLabel, formatJst } from "../../domain/ua.ts";
 import { loginError } from "../../http/auth-response.ts";
-import { recordMemberAction } from "../../http/actor.ts";
+import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
@@ -135,7 +135,7 @@ mypage.post("/mypage/customer", async (c) => {
     );
   }
   // 電話番号の変更は操作の記録に残す（お名前の変更は残さない）
-  if (phoneChanged) await recordMemberAction(c, "account.change_phone", s.user.id);
+  if (phoneChanged) await recordOwnAction(c, "account.change_phone", s.user.id);
   if (changed) notifyMemberChange(c, s.user, "お客様情報", now);
   return c.redirect("/mypage?done=customer#customer");
 });

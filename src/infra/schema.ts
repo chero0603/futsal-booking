@@ -63,16 +63,21 @@ export const appTables = {
         subject: { type: "string", required: true },
         text: { type: "string", required: true },
         attempts: { type: "number", required: true },
+        unsure: { type: "number", required: true, defaultValue: 0 },
         state: { type: "string", required: true, index: true },
         nextAttemptAt: { type: "date", required: true, index: true },
         lockedUntil: { type: "date", required: false },
+        // 前の日のお知らせだけが持つ、予約か申し込みの ID と、送らなくなる時
+        remindId: { type: "string", required: false },
+        expiresAt: { type: "date", required: false },
       },
     },
     // 会員・サービス管理者・施設のスタッフの操作の記録（src/domain/audit.ts）。操作した人や対象を消しても残すので、
     // ID は参照（外部キー）にしない。連絡先・IP アドレスなどの値は入れない。actorType は操作した人の種類、
     // targetType は対象の ID が指すもの、device は端末名（User-Agent そのものは残さない）。
     // reason は、管理者が入力した操作の理由（会員の連絡先の修正と利用の停止・再開のとき）。
-    // detail は、対象のコートと時間や、前と後の金額（予約と休業のとき）
+    // detail は、対象のコートと時間や、前と後の金額（予約と休業のとき）。
+    // tenantId は、どの施設の記録か（その施設の画面に出る）。施設の操作でなければ null
     auditLog: {
       fields: {
         actorId: { type: "string", required: true, index: true },
@@ -80,11 +85,14 @@ export const appTables = {
         action: { type: "string", required: true },
         targetType: { type: "string", required: true },
         targetId: { type: "string", required: true, index: true },
+        tenantId: { type: "string", required: false },
         device: { type: "string", required: false },
         reason: { type: "string", required: false },
         detail: { type: "string", required: false },
         createdAt: { type: "date", required: true, index: true },
       },
+      // 施設ごとに、新しい順に読む
+      indexes: [{ fields: ["tenantId", "createdAt"] }],
     },
   },
 } satisfies BetterAuthPlugin;

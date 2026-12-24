@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { button, press, rows, screen } from "./flows.ts";
+import { button, operations, press, rows, screen } from "./flows.ts";
 import {
   beforeWrite,
   book,
@@ -163,7 +163,7 @@ test("二重に送ったときは、直した休業を見せる。直してい�
   const moved = { start: String(h(14)), end: String(h(16)) };
   const first = await edit(moved);
   assert.equal((await edit(moved)).location, first.location);
-  assert.deepEqual(rows(app, "auditLog", "action").flat(), ["closure.create", "closure.change"]);
+  assert.deepEqual(operations(app, "action").flat(), ["closure.create", "closure.change"]);
 
   beforeWrite(app, () => press(tab, path, "この休業をやめる"));
   assert.equal((await edit()).status, 404);

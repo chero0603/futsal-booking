@@ -1,61 +1,99 @@
+// 送信待ちのメールの送り直し（src/infra/notification-outbox.ts）。ほかのメールとの順番は test/mail-outbox.test.ts、前の日の
+// お知らせは test/reminder-db.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { cleanup } from "../src/infra/db/cleanup.ts";
+import { createLogger } from "../src/infra/log.ts";
+import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { enqueueMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { memoryD1 } from "./d1.ts";
 
-test("通知メールは一時的な送信失敗後も永続化され、再試行で送信済みになる", async (t) => {
-  t.mock.method(console, "error", () => {});
+const MINUTE = 60_000;
+const START = Date.parse("2026-12-17T00:00:00.000Z");
+const mail = { to: "taro@example.jp", subject: "会員情報を変更しました", text: "電話番号を変更しました。" };
+
+/** メールが 1 通、送信待ちに入ったところ。at は、そこからの分 */
+async function queued() {
   const { db, binding } = memoryD1();
-  const now = new Date("2026-12-17T00:00:00.000Z");
-  const mail = {
-    to: "taro@example.jp",
-    subject: "会員情報を変更しました",
-    text: "電話番号を変更しました。",
-  };
-  await enqueueMail(binding, mail, now);
-
-  await sendPendingMails(
-    binding,
-    async () => {
-      throw new Error("temporary failure");
-    },
-    now,
-  );
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM "mailOutbox"').get()?.["n"], 1);
-
+  await enqueueMail(binding, mail, new Date(START));
   const sent: string[] = [];
-  await sendPendingMails(
+  const events: string[] = [];
+  const write = (line: string) => events.push(/"event":"([^"]*)"/.exec(line)?.[1] ?? line);
+  const deliver = async ({ subject }: { subject: string }) => {
+    sent.push(subject);
+  };
+  return {
+    db,
     binding,
-    async (queued) => {
-      sent.push(queued.subject);
-    },
-    new Date(now.getTime() + 60_000),
-  );
-  assert.deepEqual(sent, [mail.subject]);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM "mailOutbox"').get()?.["n"], 0);
+    sent,
+    /** 残した診断ログ */
+    events,
+    run: (at: number, send: () => Promise<void> = async () => deliver(mail)) =>
+      sendPendingMails(binding, send, () => new Date(START + at * MINUTE), createLogger("cron", write)),
+    rows: () => db.prepare('SELECT * FROM "mailOutbox"').all().length,
+  };
+}
+type Queued = Awaited<ReturnType<typeof queued>>;
+
+/** 1 分ごとに処理を動かし続けたとき（days 日）の、送ろうとした時刻の間隔（分） */
+async function gaps(o: Queued, error: Error, days: number) {
+  const tried: number[] = [];
+  for (let at = 0; at < days * 24 * 60; at++)
+    await o.run(at, async () => {
+      tried.push(at);
+      throw error;
+    });
+  return tried.slice(1).map((at, i) => at - (tried[i] ?? 0));
+}
+
+test("送れなければ、送信待ちに残して、次の処理で送り直す", async () => {
+  const o = await queued();
+  await o.run(0, async () => {
+    throw new Error("つながらない");
+  });
+  assert.deepEqual([o.sent, o.rows(), o.events], [[], 1, ["notification.retry"]]);
+  await o.run(1);
+  assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
+});
+
+test("送れない間は、間隔を 1 分から 1 時間まで延ばして、届くまで送り直す。届いたか分からないときも同じ（2 通届くことはある）", async () => {
+  for (const error of [new Error("つながらない"), new MaybeSent("返事が来ない")]) {
+    const o = await queued();
+    assert.deepEqual(
+      await gaps(o, error, 3),
+      [1, 2, 4, 8, 16, 32, ...Array.from({ length: 70 }, () => 60)],
+      error.message,
+    );
+    assert.deepEqual([o.rows(), new Set(o.events)], [1, new Set(["notification.retry"])]);
+    await o.run(4 * 24 * 60);
+    assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
+  }
+});
+
+test("送る途中で処理が落ちたら、確保の期限（10 分）が過ぎてから送り直す。何度落ちても、毎日の掃除では消さない", async (t) => {
+  const o = await queued();
+  /** 返事の無いまま、処理が落ちる */
+  const die = async (at: number) => {
+    let tried = false;
+    void o.run(at, async () => {
+      tried = true;
+      await new Promise(() => {});
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    return tried;
+  };
+  assert.equal(await die(0), true);
+  assert.equal(await die(10), false, "期限までは、ほかの処理が送っているかもしれない");
+  for (let at = 11; at < 24 * 60; at += 11) assert.equal(await die(at), true);
+  t.mock.timers.enable({ apis: ["Date"], now: START + 48 * 60 * MINUTE });
+  await cleanup(o.binding);
+  t.mock.timers.reset();
+  await o.run(48 * 60);
+  assert.deepEqual([o.sent, o.rows()], [[mail.subject], 0]);
 });
 
 test("送信待ち通知は同時に処理しても同じ行を二重に取得しない", async () => {
-  const { binding } = memoryD1();
-  const mail = { to: "taro@example.jp", subject: "完了", text: "完了しました。" };
-  await enqueueMail(binding, mail, new Date("2026-12-17T00:00:00.000Z"));
-
-  const sent: string[] = [];
-  await Promise.all([
-    sendPendingMails(
-      binding,
-      async (queued) => {
-        sent.push(queued.subject);
-      },
-      new Date("2026-12-17T00:00:01.000Z"),
-    ),
-    sendPendingMails(
-      binding,
-      async (queued) => {
-        sent.push(queued.subject);
-      },
-      new Date("2026-12-17T00:00:01.000Z"),
-    ),
-  ]);
-  assert.deepEqual(sent, [mail.subject]);
+  const o = await queued();
+  await Promise.all([o.run(1), o.run(1)]);
+  assert.deepEqual(o.sent, [mail.subject]);
 });

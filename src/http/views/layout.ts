@@ -30,6 +30,8 @@ export type Page = {
   locationScript?: boolean | undefined;
   /** 表を新しくする動きと、枠を選ぶ窓（/assets/schedule.js） */
   scheduleScript?: boolean | undefined;
+  /** 予約の共有のボタン（/assets/share.js） */
+  shareScript?: boolean | undefined;
 };
 
 const menuLink = ({ href, label, current }: MenuLink) =>
@@ -51,13 +53,13 @@ export function pageHtml({
   ledgerScript,
   locationScript,
   scheduleScript,
+  shareScript,
 }: Page & { cssVersion: string }): Html {
   return html`<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>${title}｜${app}</title>
 <link rel="stylesheet" href="/assets/app.css?v=${cssVersion}">
 ${passkeyScript ? raw('<script src="/assets/passkey.js" defer></script>') : ""}
@@ -67,6 +69,7 @@ ${iconScript ? raw('<script src="/assets/icon-rules.js" defer></script><script s
 ${ledgerScript ? raw('<script src="/assets/ledger.js" defer></script><script src="/assets/ledger-drag.js" defer></script>') : ""}
 ${locationScript ? raw('<script src="/assets/location.js" defer></script>') : ""}
 ${scheduleScript ? raw('<script src="/assets/schedule.js" defer></script>') : ""}
+${shareScript ? raw('<script src="/assets/share.js" defer></script>') : ""}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>
@@ -88,6 +91,11 @@ export const postButton = (action: string, label: string, cls = "btn") => html`
 <form method="post" action="${action}">
 <button type="submit" class="${cls}">${label}</button>
 </form>`;
+
+/** 新しい順の一覧のページ送り。link は、そのページの URL */
+export const pager = (page: number, hasNext: boolean, link: (page: number) => string) => html`
+${page > 1 ? html`<p><a href="${link(page - 1)}">新しい記録</a></p>` : ""}
+${hasNext ? html`<p><a href="${link(page + 1)}">前の記録</a></p>` : ""}`;
 
 /**
  * コードの再送ボタン。wait 秒たつまでは押せないようにし、残り時間を出す（/assets/resend.js）。

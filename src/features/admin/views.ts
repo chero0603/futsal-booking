@@ -2,7 +2,7 @@ import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField } from "../../http/views/fields.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
-import { alert, type Html, mailHelp, postButton, scopedPasskey } from "../../http/views/layout.ts";
+import { alert, type Html, mailHelp, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 /** パスキーのボタン。会員とは別の API を使い、失敗したときの案内も管理画面のものにする */
 const adminPasskey = (v: { mode: "login" | "register"; next: string; label: string; name?: string; failed: string }) =>
@@ -143,8 +143,7 @@ ${v.roles.map((r) => html`<option value="${r.id}"${v.filter.role === r.id ? html
         )}</ul>`
       : html`<p>記録はありません。</p>`
   }</section>
-${v.page > 1 ? html`<p><a href="${pageLink(v.page - 1)}">新しい記録</a></p>` : ""}
-${v.hasNext ? html`<p><a href="${pageLink(v.page + 1)}">前の記録</a></p>` : ""}
+${pager(v.page, v.hasNext, pageLink)}
 ${homeLink}`;
 };
 

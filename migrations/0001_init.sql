@@ -140,10 +140,13 @@ create table "mailOutbox" (
   "to" text not null,
   "subject" text not null,
   "text" text not null,
-  "attempts" integer not null,
-  "state" text not null,
+  "attempts" integer not null, -- 送ろうとした回数
+  "unsure" integer not null default 0, -- 1 なら、届いたか分からない（送っている間も 1 にし、届かなかったと分かれば 0 に戻す）
+  "state" text not null, -- ready は送ってよい、prepared は操作が終わるのを待っている、recalled は前の日のお知らせをやめた（0005_booking.sql）
   "nextAttemptAt" date not null,
-  "lockedUntil" date
+  "lockedUntil" date,
+  "remindId" text, -- 前の日のお知らせなら、その予約か申し込みの ID。ほかのメールなら null
+  "expiresAt" date -- 前の日のお知らせを、送らなくなる時（予約の日の 0 時）。ほかのメールなら null
 );
 create index "mailOutbox_state_idx" on "mailOutbox" ("state");
 create index "mailOutbox_nextAttemptAt_idx" on "mailOutbox" ("nextAttemptAt");
@@ -159,11 +162,13 @@ create table "auditLog" (
   "actorType" text not null,
   "targetType" text not null,
   "device" text,
-  "detail" text
+  "detail" text,
+  "tenantId" text -- どの施設の記録か。施設の操作でなければ null
 );
 create index "auditLog_createdAt_idx" on "auditLog" ("createdAt");
 create index "auditLog_actorId_idx" on "auditLog" ("actorId");
 create index "auditLog_targetId_idx" on "auditLog" ("targetId");
+create index "auditLog_tenantId_createdAt_idx" on "auditLog" ("tenantId", "createdAt");
 
 -- ---------- サービス管理者（src/infra/admin-auth.ts） ----------
 

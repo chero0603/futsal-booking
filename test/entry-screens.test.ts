@@ -211,7 +211,11 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
   assert.equal(screen(done).heading, "予約できました");
   assert.match(plain(done.text), /2026年12月25日（金） 19:00〜21:00 うみ・エンジョイ個サル（3人） /);
   assert.deepEqual(facts(done.text).slice(0, 2), [`受付番号: ${number}`, "料金: 3,500円"]);
-  assert.match(plain(done.text), /人数を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/);
+  assert.match(
+    plain(done.text),
+    /確認のメールを送りました。前の日の 18 時にも、メールで知らせます。.*人数を変えたいときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
+  );
+  assert.match(done.text, /<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。<\/p>/);
   const mail = app.mails().at(-1);
   assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】予約を受け付けました"]);
   for (const text of [
@@ -228,14 +232,23 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
     "u1",
     "Bコート 2026-12-25 19:00〜21:00、一般 1人・学生 2人",
   ]);
-  const list = plain((await tab.get("/reservations")).text);
-  assert.ok(list.includes(`うみ ・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${number} 取り消す`));
+  // 「カレンダー」で開くものは除く（test/entry-share-screens.test.ts）
+  const list = plain((await tab.get("/reservations")).text.replaceAll(/<\/summary>.*?<\/details>/gs, ""));
+  assert.ok(list.includes(`うみ ・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${number} 共有 カレンダー 取り消す`));
   // 申し込んだ後は、どの画面でも、申し込み済みと分かる
   for (const shown of [page(id), `/f/umi?event=${id}&date=${FRIDAY}`]) {
     const { text } = await tab.get(shown);
     assert.match(offerOf(text), /このイベントには、申し込み済みです。 予約の一覧を見る/);
     assert.ok(text.includes('<a href="/reservations">予約の一覧を見る</a>'));
   }
+});
+
+test("前の日の 18 時を過ぎて申し込んだら、前の日のお知らせのことは書かない", async (t) => {
+  const { tab, id } = await opened(t);
+  t.mock.timers.setTime(timeOf("2026-12-24", h(18)).getTime());
+  const done = plain((await tab.get(await enter(tab, entryOf(id)))).text);
+  assert.match(done, /確認のメールを送りました。/);
+  assert.doesNotMatch(done, /前の日/);
 });
 
 test("会員でない人も、メールのコードを確かめるだけで申し込める。次の画面から、会員にもなれる", async (t) => {

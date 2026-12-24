@@ -1,0 +1,26 @@
+// 店頭の QR での受付の規則（docs/booking.md「店頭の QR での受付」）。スタッフが受け付けるときの規則は visit.ts
+import type { BookingStatus } from "./booking.ts";
+import { dateOf } from "./jst.ts";
+
+/** 受け付けた人。customer は、お客さんが店頭の QR で */
+export const ARRIVED_BY = ["staff", "customer"] as const;
+
+/** 本人を確かめた人か、予約（イベントの申し込みも、ここでは同じ）のお客さん。userId は会員の番号（会員でなければ null）、email はメールアドレス（無ければ null） */
+type Person = { userId: string | null; email: string | null };
+
+/** 予約が、本人のものか。会員と結んでいない予約は、アドレスで見分ける */
+const isOwn = (owner: Person, who: Person) =>
+  owner.userId === null ? owner.email !== null && owner.email === who.email : owner.userId === who.userId;
+
+/** 受付の画面での状態。ready は受け付けられる、done は受付済み、missed は、スタッフが「来なかった」にした。取り消した予約は出さない */
+const STATES = { booked: "ready", arrived: "done", noShow: "missed", canceled: null } as const satisfies Record<
+  BookingStatus,
+  string | null
+>;
+
+/** 本人 who が、now に受付の画面で見る、予約の状態。ほかの人の予約と、その日（日本時間）に始まらない予約は出さない（null） */
+export const checkinOf = (
+  { status, startAt, owner }: { status: BookingStatus; startAt: Date; owner: Person },
+  who: Person,
+  now: Date,
+) => (isOwn(owner, who) && dateOf(startAt) === dateOf(now) ? STATES[status] : null);

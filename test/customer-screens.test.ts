@@ -132,9 +132,9 @@ test("お客さんを追加すると、その人の画面が開き、だれが�
   });
   await add(tab, { name: "佐藤 花子" });
   assert.deepEqual(audit(app), [
-    "customer.create / staff / s1",
-    "customer.change_member / staff / s1 / なし → 2027年3月31日",
-    "customer.create / staff / s1",
+    "customer.create / staff / s1 / t1",
+    "customer.change_member / staff / s1 / t1 / なし → 2027年3月31日",
+    "customer.create / staff / s1 / t1",
   ]);
 });
 
@@ -246,11 +246,11 @@ test("名前・連絡先・メンバーの期限を直せる。変えたこと�
   assert.deepEqual(saved(app), [["山田 次郎", "0312345678", "jiro@example.jp", null]]);
   await save(tab, path);
   assert.deepEqual(audit(app), [
-    "customer.create / staff / s1",
-    "customer.change / staff / s1 / 名前、電話番号、メールアドレス",
-    "customer.change_member / staff / s1 / なし → 2027年3月31日",
-    "customer.change_member / staff / s1 / 2027年3月31日 → 2026年12月22日",
-    "customer.change_member / staff / s1 / 2026年12月22日 → なし",
+    "customer.create / staff / s1 / t1",
+    "customer.change / staff / s1 / t1 / 名前、電話番号、メールアドレス",
+    "customer.change_member / staff / s1 / t1 / なし → 2027年3月31日",
+    "customer.change_member / staff / s1 / t1 / 2027年3月31日 → 2026年12月22日",
+    "customer.change_member / staff / s1 / t1 / 2026年12月22日 → なし",
   ]);
 });
 
@@ -326,7 +326,7 @@ test("確かめてから書き込むまでの間に変わったときも、上�
     };
     const res = await tab.post(path, sent);
     assert.deepEqual([ran, res.status], [true, status]);
-    assert.deepEqual(audit(app), ["customer.create / staff / s1"]);
+    assert.deepEqual(audit(app), ["customer.create / staff / s1 / t1"]);
     assert.notEqual(saved(app)[0]?.[0], "山田 次郎");
     t.mock.timers.reset();
   }

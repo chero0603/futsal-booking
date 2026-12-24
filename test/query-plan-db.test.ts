@@ -38,6 +38,7 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     entered: () => ownBookings.entered("t1", "x", TARO),
     waiting: () => waits.of(TARO),
     ahead: () => ownBookings.ahead("t1", TARO),
+    last: () => ownBookings.last("t1", TARO),
     contact: () => ownBookings.contact(TARO),
     ofCustomer: () => bookings.ofCustomer("t1", id),
     entriesOf: () => entries.ofCustomer("t1", id),
