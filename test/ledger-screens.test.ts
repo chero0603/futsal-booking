@@ -9,6 +9,7 @@ import {
   addCourts,
   beforeWrite,
   book,
+  BUSY,
   cells,
   FORM,
   type Form,
@@ -354,14 +355,14 @@ test("埋まった枠には入らず、入れた値を残したまま「先に�
   assert.equal(page.status, 400);
   assert.equal(page.errors["start"], TAKEN);
   assert.equal(page.values["name"], "鈴木 花子");
-  assert.equal(select(refused.text, "start").value, String(h(19)));
-  assert.deepEqual(select(refused.text, "end").options.at(-1), "20:00（1時間）");
+  const timeOn = ({ text }: { text: string }) => ["start", "end"].map((id) => Number(select(text, id).value));
+  assert.deepEqual(timeOn(refused), [h(19), h(21)]);
 
   // 空きを確かめた後、書き込む直前に、ほかの予約が入る
   beforeWrite(app, () => send(tab, { start: String(h(10)), end: String(h(12)), price: "16000" }));
   const late = await send(tab, { start: String(h(11)), end: String(h(13)), name: "鈴木 花子" });
   assert.equal(screen(late).errors["start"], TAKEN);
-  assert.equal(select(late.text, "start").value, String(h(12)));
+  assert.deepEqual(timeOn(late), [h(11), h(13)]);
   assert.equal(rows(app, "booking").length, 2);
 
   assert.equal(await book(tab, { start: String(h(20)), end: String(h(22)) }), first);
@@ -371,6 +372,42 @@ test("埋まった枠には入らず、入れた値を残したまま「先に�
     assert.deepEqual([other.status, screen(other).errors["start"]], [400, TAKEN], JSON.stringify(over));
   }
   assert.equal(rows(app, "booking").length, 2);
+});
+
+test("予約を入れる途中で、選んだ時間が埋まったら、選んだ時間を変えずに、欄のそばで知らせる。表の印も、その時間の外には付かない", async (t) => {
+  const { tab } = await opened(t);
+  /** 欄を変えたときと、1 分ごとの取り直しの返事: 選んである時間、誤り、料金、表で選んである所 */
+  const draft = async (over: Form = {}) => {
+    const res = await send(tab, { do: "draft", ...over });
+    const board = res.text.slice(res.text.indexOf('<div class="board'));
+    return {
+      time: [select(res.text, "start").value, select(res.text, "end").value].map(Number),
+      errors: screen(res).errors,
+      price: screen(res).values["price"],
+      picked: names(board, /aria-label="12月25日（金） Aコート ([^"]*)から、空き" aria-current="true"/g),
+    };
+  };
+  const chosen = { time: [h(19), h(21)], price: "16000" };
+  assert.deepEqual(await draft(), { ...chosen, errors: {}, picked: ["19時", "20時"] });
+  // 一部だけが埋まったとき、全部が埋まったとき
+  await book(tab, { start: String(h(20)), end: String(h(22)) });
+  assert.deepEqual(await draft(), { ...chosen, errors: { start: BUSY }, picked: ["19時"] });
+  await book(tab, { start: String(h(18)), end: String(h(20)) });
+  assert.deepEqual(await draft(), { ...chosen, errors: { start: BUSY }, picked: [] });
+  assert.deepEqual(await draft({ price: "12000" }), {
+    ...chosen,
+    price: "12000",
+    errors: { start: BUSY },
+    picked: [],
+  });
+  // 空いている時間を選び直すと、消える
+  const other = { start: String(h(16)), end: String(h(18)) };
+  assert.deepEqual(await draft(other), {
+    time: [h(16), h(18)],
+    errors: {},
+    price: "16000",
+    picked: ["16時", "17時"],
+  });
 });
 
 test("その日の最後の空きを競り負けても、入れた値が残り、ほかの時間かコートを選び直せる", async (t) => {
@@ -393,17 +430,17 @@ test("その日の最後の空きを競り負けても、入れた値が残り�
     disabled: ["A＋B（空いていません）"],
     value: "A",
   });
-  assert.deepEqual(select(late.text, "kind").options, ["一般", "学生"]);
+  assert.deepEqual(select(late.text, "kind").options, ["一般（16,000円）", "学生（この時間の料金がありません）"]);
   const other = await send(tab, { ...typed, do: "draft", court: "B" });
   assert.deepEqual([screen(other).values["name"], screen(other).values["price"]], ["鈴木 花子", "18000"]);
 
   // 送る前に、もう埋まっていたときも、選んだ種類のまま。ほかのコートを選び直すと、その種類の料金になる
   app.db.exec(`UPDATE "courtRate" SET "prices" = '{"student":{"visitor":6000,"member":6000}}' WHERE "courtId" = 'B'`);
-  const student = await send(tab, { ...typed, kind: "student" });
+  const daytime = { ...typed, kind: "student", start: String(h(14)), end: String(h(16)) };
+  const student = await send(tab, { ...daytime, price: "10000", quoted: "10000" });
   assert.deepEqual([student.status, screen(student).errors], [400, { start: TAKEN }]);
-  const { value: kind = "" } = select(student.text, "kind");
-  assert.equal(kind, "student");
-  assert.equal(screen(await send(tab, { ...typed, do: "draft", court: "B", kind })).values["price"], "12000");
+  assert.deepEqual([select(student.text, "kind").value, screen(student).values["price"]], ["student", "10000"]);
+  assert.equal(screen(await send(tab, { ...daytime, do: "draft", court: "B" })).values["price"], "12000");
   // はじまりと一緒に動いたおわりが 24:00 を越えたら、24:00 にする
   const evening = await send(tab, { ...typed, do: "draft", start: String(h(22, 30)), end: String(h(24, 30)) });
   assert.deepEqual(
@@ -430,6 +467,13 @@ test("使えない時間とコートでは、入らない", async (t) => {
     { start: "x", end: "y" },
   ])
     assert.equal(screen(await send(tab, over)).errors["start"], bad, JSON.stringify(over));
+  // 料金の無い時間でも、選んである種類は選べる形のまま残す（選べない形にすると、ブラウザが送らない）
+  const closed = "学生（この時間の料金がありません）";
+  assert.deepEqual(select((await send(tab, { start: String(h(9)), end: String(h(10)) })).text, "kind"), {
+    options: ["一般", closed],
+    disabled: [closed],
+    value: "general",
+  });
   for (const over of [{ court: "Z" }, { court: "" }]) assert.equal((await send(tab, over)).status, 404);
   for (const date of ["2026-12-22", "2027-12-24", "x"])
     assert.equal((await send(tab, {}, `${TOP}/schedule/new?date=${date}`)).status, 404, date);
