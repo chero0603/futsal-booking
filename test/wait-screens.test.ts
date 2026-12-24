@@ -360,11 +360,11 @@ test("待っている間に、施設が料金の種類を隠したら、選び�
   const [[, [url = ""] = []] = []] = await waitsOf(tab);
   assert.equal(url, entryOf(id, { student: 2 }));
   const { location } = await tab.get(url);
-  assert.equal(location, `${page(id)}?n-general=1&error=hidden#entry`);
+  assert.equal(location, `${page(id)}?n-student=2#entry`);
   assert.equal((await tab.post(url, NAMES)).location, location, "確かめている間に隠したとき");
   const shown = await tab.get(location ?? "");
   assert.deepEqual(screen(shown).notices, [
-    "error: 選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。",
+    "error: 選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。選び直してください。",
   ]);
   assert.equal(total(shown.text), "合計 1人 1,500円");
   assert.deepEqual(rows(app, "eventEntry", "status").flat(), ["canceled", "booked"]);

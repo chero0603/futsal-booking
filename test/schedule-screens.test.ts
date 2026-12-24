@@ -44,7 +44,7 @@ const book = (
   over: Parameters<typeof booking>[0] = {},
 ) => bookingStore(bindings.DB).add("t1", booking({ ...onFriday(start, end), courtId, ...over }), log(), noMail);
 const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");
-const daysOf = (html: string) => names(html, /<h2 class="day-name">([^<]*)</g);
+const daysOf = (html: string) => names(html, /<h2 class="day-name"[^>]*>([^<]*)</g);
 /** 週を移るリンク（行き先と名前） */
 const weeks = (html: string) => names(html, /<a class="btn btn-small" (href="[^"]*">[^<]*)</g);
 
@@ -103,10 +103,10 @@ test("空き・予約済み・休業・定休日が、読み上げでも分か�
   assert.match(saturday, /Aコート<\/h3>\s*<ul class="line"><li class="off">定休日<\/li><\/ul>/);
   assert.doesNotMatch(text, /たなか|090-/);
   assert.doesNotMatch(text, /山田|0900000/, "予約した人の名前と電話番号");
-  // 位置は、目盛りの始まり（10 時）から数えた番号の class で決まる
-  assert.match(line, /<li class="taken s0 n36">/);
-  assert.match(line, /<li class="free s36 n4"><a href="\/f\/umi\?court=B&amp;date=2026-12-25&amp;start=1140"/);
-  assert.match(text, /class="board h13"/);
+  // 位置は、0 時から数えた番号の class と、目盛りの始まり（10 時）と数で決まる
+  assert.match(line, /<li class="taken s40 n36">/);
+  assert.match(line, /<li class="free s76 n4"><a href="\/f\/umi\?court=B&amp;date=2026-12-25&amp;start=1140"/);
+  assert.match(text, /class="board" data-from="10" data-hours="13"/);
 });
 
 test("チーム名は、表に出すと決めた予約だけに出る。出さないものと、チーム名の無いものは「予約済み」で、名前は HTML に入らない", async (t) => {

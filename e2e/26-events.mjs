@@ -207,7 +207,7 @@ await step("表のイベントを押すと、その内容が出て、PC でも�
     if (await date.isVisible()) await date.click();
     await on.getByRole("link", { name }).first().click();
     await on.getByRole("dialog", { name }).getByRole("link", { name: "締め切りと料金表を見る" }).click();
-    await on.waitForURL(`${PAGE}/events/${eventOf(name).id}`);
+    await on.waitForURL(({ origin, pathname }) => origin + pathname === `${PAGE}/events/${eventOf(name).id}`);
     await heading(on, name);
   }
   assert.equal(await textOf(phone.locator(".big")), "満員");

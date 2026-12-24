@@ -23,19 +23,22 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
     html`<a href="${v.path}${path}"${path === current ? raw(' aria-current="page"') : ""}>${label}</a>`,
 )}</nav>`;
 
-/** 選択肢の組（はじまり・おわり・コート・料金の種類か、イベントの人数）。note は、label に添える小さな文 */
-export type Picks = { id: string; label: string; note?: string; options: PickOption[] };
+/**
+ * 選択肢の組（はじまり・おわり・コート・料金の種類か、イベントの人数）。name は、選んだものを入れる URL の値の名前（/assets/schedule.js
+ * が使う）、note は、label に添える小さな文
+ */
+export type Picks = { name: string; label: string; note?: string; options: PickOption[] };
 const pickGroup = (
-  { id, label, note, options }: Picks,
+  { name, label, note, options }: Picks,
   layout: "pick" | "count",
-) => html`<div class="${layout}"><h3 id="pick-${id}">${label}${note ? html` <small>${note}</small>` : ""}</h3>
-<ul class="picks" aria-labelledby="pick-${id}">${options.map(pickItem)}</ul></div>`;
+) => html`<div class="${layout}"><h3 id="pick-${name}">${label}${note ? html` <small>${note}</small>` : ""}</h3>
+<ul class="picks" aria-labelledby="pick-${name}" data-name="${name}">${options.map(pickItem)}</ul></div>`;
 
 /** 選ぶ所に出すもの。いま選べなければ、そのわけ（text）だけにする */
 export type Offer =
   | {
       /** 選んだとおりにできずに、変えたこと。無ければ空 */
-      changed?: string;
+      changed: string;
       picks: Picks[];
       /** 選んだ種類の注意書き */
       kindNote: string;

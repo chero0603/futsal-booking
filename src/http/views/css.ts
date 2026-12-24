@@ -12,7 +12,7 @@ export const CSS = `:root{
 --t1:13px;--t2:15px;--t3:16px;--t4:18px;--t5:24px;--t-code:28px;--t-paper:44px;
 --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:48px;
 --read:560px;--broad:1560px;--tap:48px;--bar:60px;
---at:1;--len:1;--hours:1;--slots:4;
+--at:0;--len:1;--from:0;--hours:1;--slots:4;
 --sheet:0px;--x:calc(50% - 215px);--y:64px
 }
 *{box-sizing:border-box}
