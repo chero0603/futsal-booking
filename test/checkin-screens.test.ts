@@ -248,6 +248,27 @@ test("スタッフが先に受け付けたか、取り消した後に押して�
   assert.deepEqual(checkins(app), []);
 });
 
+test("終わりの時刻を過ぎたら、前に開いた画面から押しても受け付けず、スタッフに声をかけてもらう", async (t) => {
+  const app = onFriday(t, h(20, 59));
+  const [court, entry] = [await book(app, 19, 21), await apply(app, 19, 21)];
+  const tab = app.browser();
+  await identify(app, tab);
+  const CARDS = ["きょう 19:00〜21:00 エンジョイ個サル（2人） 3,000円", "きょう 19:00〜21:00 Aコート 16,000円"];
+  const cards = async () => list((await tab.get(pathOf(app))).text);
+  assert.deepEqual(
+    await cards(),
+    CARDS.map((card) => `${card} 受付する`),
+  );
+  t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());
+  for (const id of [court, entry.id]) assert.equal((await checkIn(app, tab, id)).location, pathOf(app));
+  assert.deepEqual(
+    await cards(),
+    CARDS.map((card) => `${card} 終わりの時刻を過ぎたので、受付できません。受付のスタッフに声をかけてください。`),
+  );
+  assert.deepEqual([...state(app), ...entryState(app)], Array(2).fill(["booked", null]));
+  assert.deepEqual(checkins(app), []);
+});
+
 test("きょうのイベントの申し込みも、コートの予約といっしょに、時刻の順に出る。何人分でも 1 回で受け付け、支払いは受付で行うことが出る", async (t) => {
   const app = onFriday(t);
   const court = await book(app, 20, 21);
