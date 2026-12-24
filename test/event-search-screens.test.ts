@@ -120,6 +120,14 @@ test("イベントの側で選んだものは、ほかの地域・文字の検�
   assert.equal(saved.location, `/?done=home-area&${EVENTS}&type=school`);
 });
 
+test("施設が、1 つの画面に並べる 30 件より多くても、すべての施設の回を出す", async (t) => {
+  const { app, tab } = await opened(t);
+  for (let i = 11; i <= 41; i++) open(app, `f${i}`, `施設${i}`, "13108");
+  await hold(app, "f41", "最後の施設の回");
+  for (const path of ["/area/13", "/area/13108", "/near", `/search?${new URLSearchParams({ q: "施設" })}`])
+    assert.deepEqual(titles(await mainOf(tab, withQuery(path, `${EVENTS}&date=${FRIDAY}`))), ["最後の施設の回"], path);
+});
+
 test("その地域と近くの施設の回が、選んだ日から 14 日先まで、日時の順に出る。種類で絞れる。押すと、その回のページが開く", async (t) => {
   const { app, tab } = await opened(t);
   const cup = await hold(app, "umi", "冬のカップ", { type: "tournament", date: "2027-01-08", start: h(9) });

@@ -108,7 +108,7 @@ const CONFIRM_LIMIT = { windowSec: 24 * 60 * 60, max: 30 };
 
 /**
  * 確定の 1 件を数える。上限に達していれば、数えずに、そう知らせる画面を返す。確定できるかを確かめ終えて、書き込む直前に呼ぶ
- * （入力の誤りや、二重に送られたもので、数を使わないように）
+ * （入力の誤りや、確定した後にもう一度送られたもので、数を使わないように）
  */
 export async function countConfirm(c: C, facility: Facility, title: string, back: Back) {
   const v = await c.var.store.throttle.take([{ key: `confirm:ip:${clientIp(c)}`, limit: CONFIRM_LIMIT }]);

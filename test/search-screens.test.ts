@@ -149,6 +149,9 @@ test("30 件より多ければ、はじめの 30 件と、ほかの施設のさ�
   assert.deepEqual(await seen(`/area/13?${DAY}`), { headings: [], count: 30, last: "13108の37", home: `/?${DAY}` });
   assert.deepEqual(await seen("/area/13108"), { headings: near, count: 30, last: "13107の12", home: "/" });
   assert.deepEqual(await seen("/search?q=の"), { headings: ["施設 31件"], count: 30, last: "13108の37", home: "/" });
+  await tab.post("/near", { here: "35.67, 139.80" });
+  const far = "13107の12 約 4.6km";
+  assert.deepEqual(await seen(`/near?${DAY}`), { headings: [], count: 30, last: far, home: `/?${DAY}` });
   add("13108", 39, 41);
   assert.deepEqual(await seen("/area/13108"), { headings: [], count: 30, last: "13108の40", home: "/" });
   assert.equal((await seen("/")).home, undefined, "はじめの画面は、はじめから 3 件だけ");
