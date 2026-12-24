@@ -4,10 +4,9 @@ import { z } from "zod";
 import { MAX_AHEAD } from "../../domain/booking.ts";
 import { type CancelFee, chargeText, feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { maskEmail } from "../../domain/email.ts";
 import { type Period, periodParts } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
-import { type Facility, memberOf, phoneLink, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, guestOf, memberOf, phoneLink, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
@@ -40,12 +39,12 @@ type Page = { path: string; period: Period; what: string[]; back: string };
 /** 名前と電話番号の欄と、いっしょに出すもの */
 export const formOf = (
   facility: Facility,
-  { member, userId, email }: Applicant,
+  who: Applicant,
   v: Page,
   { values, errors = [], notice = null }: Filled,
 ) => ({
-  guest: userId === null ? { email: maskEmail(email), change: withNext("/login", v.path) } : null,
-  isMember: member !== null,
+  guest: guestOf(who, v.path),
+  isMember: who.member !== null,
   ...phoneLink(facility),
   action: v.path,
   ...periodParts(v.period),

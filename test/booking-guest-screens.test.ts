@@ -14,6 +14,9 @@ const NEXT = LOGIN.slice("/login".length);
 /** 予約した後の画面（path）を、本人を確かめずに開いたとき */
 const loginTo = (path: string) => `/login?${new URLSearchParams({ next: path })}`;
 
+/** 確かめた状態を終わらせるボタン */
+const END = "/logout この端末での確認を終える";
+
 /** メールのコードで、本人を確かめる。返すのは、確かめた後に移る画面 */
 async function identify(app: App, tab: Tab, email = GUEST, next = NEXT) {
   await tab.post(`/login/email${next}`, { email });
@@ -132,6 +135,27 @@ test("会員登録が途中で失敗しても、登録なしで入れた予約�
   assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
 });
 
+test("予約の画面と予約の一覧から、この端末での確認を終えられる。終えると、次の人に、前の人の名前も予約も出ない（共用の端末）", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  const NOON = at("/book", { start: "720", end: "780" });
+  await identify(app, tab);
+  const path = await book(tab);
+  for (const page of [NOON, path, "/reservations"])
+    assert.ok(screen(await tab.get(page)).actions.includes(END), `${page} に、終わらせるボタンが無い`);
+
+  assert.equal((await tab.post("/logout")).location, "/");
+  assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
+  assert.deepEqual(rows(app, "auditLog", "action"), [["booking.create"]], "会員でないので、ログアウトの記録は残さない");
+  for (const page of [NOON, path, "/reservations"]) assert.equal((await tab.get(page)).location, loginTo(page));
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+
+  await identify(app, tab, "jiro@example.jp");
+  assert.deepEqual(screen(await tab.get(NOON)).values, { name: "", phone: "", teamName: "" });
+  assert.equal((await tab.get(path)).status, 404);
+  assert.match((await tab.get("/reservations")).text, /これからの予約はありません。/);
+});
+
 test("ログアウトすると、同じ端末で先に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
   const app = umi(t);
   const tab = app.browser();
@@ -174,14 +198,18 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
   await identify(app, tab);
   const path = await confirm(evening);
   const share = `/reservations/${path.split("/").at(-1)}/share チームに共有`;
-  assert.deepEqual(screen(await tab.get(path)).actions, [share, "/signup 会員になる"]);
+  assert.deepEqual(screen(await tab.get(path)).actions, [share, END, "/signup 会員になる"]);
   const wrong = await tab.post("/signup", { username: "" });
   assert.deepEqual([wrong.status, screen(wrong).title], [400, "会員情報の登録"], "誤りは、会員登録の画面で直す");
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
   assert.deepEqual(rows(app, "user", "email", "emailVerified", "username"), [[GUEST, 1, "はなこ"]]);
 
   const done = await tab.get(path);
-  assert.deepEqual([done.status, screen(done).actions], [200, [share]], "会員になった後は、会員になる欄を出さない");
+  assert.deepEqual(
+    [done.status, screen(done).actions],
+    [200, [share]],
+    "会員になった後は、会員になる欄も、終わらせるボタンも出さない",
+  );
   assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
   const { values } = screen(await tab.get(morning));
   assert.deepEqual([values["name"], values["phone"]], ["山田 太郎", "09011112222"]);

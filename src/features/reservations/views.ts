@@ -1,7 +1,7 @@
 // お客さんが、自分の予約を見て、取り消す画面（HTML）
 import { html } from "hono/html";
 import { afterActions, type AfterBooking } from "../../http/views/after.ts";
-import { bookedHead, facilityContact } from "../../http/views/booking.ts";
+import { bookedHead, endGuest, facilityContact } from "../../http/views/booking.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
 type Row = {
@@ -73,7 +73,7 @@ ${alert(v.notice, "info")}
 )}</nav>
 ${v.waits.length ? html`<section><h2>キャンセル待ち</h2><ul class="rows">${v.waits.map(waitRow)}</ul></section>` : ""}
 <section>${v.waits.length ? html`<h2>予約</h2>` : ""}${v.rows.length ? html`<ul class="rows">${v.rows.map(row)}</ul>` : html`<p>${v.none}</p>`}</section>
-<a class="btn btn-plain" href="/">施設をさがす</a>`;
+<div class="stack"><a class="btn btn-plain" href="/">施設をさがす</a>${v.guest ? endGuest : ""}</div>`;
 
 /** 取り消す前に、キャンセル料を確かめる。もう取り消せなければ、施設の連絡先を出す */
 export const cancelBody = (v: {

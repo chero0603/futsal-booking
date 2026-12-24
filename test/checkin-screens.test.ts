@@ -106,7 +106,11 @@ test("QR を読んで、会員でない人がメールのコードで本人を�
     "きょう 21:00〜22:00 Aコート 16,000円 受付する",
   ]);
   assert.deepEqual(names(page.text, /name="booking" value="([^"]*)"/g), [first, late]);
-  assert.deepEqual(screen(page).actions, [`${pathOf(app)} 受付する`, `${pathOf(app)} 受付する`]);
+  assert.deepEqual(screen(page).actions, [
+    `${pathOf(app)} 受付する`,
+    `${pathOf(app)} 受付する`,
+    "/logout この端末での確認を終える",
+  ]);
   assert.match(plain(page.text), /ha\*+@example\.jp の予約です。 別のアドレスにする/);
   assert.doesNotMatch(page.text, new RegExp(HANAKO), "アドレスは伏せる");
   assert.ok(page.text.includes(`href="${loginOf(pathOf(app))}">別のアドレスにする</a>`));
@@ -130,7 +134,7 @@ test("ログイン画面は「受付する方の確認」になる。会員は�
   assert.equal((await member.get(loginOf(path))).location, path, "ログイン中なら、そのまま受付へ");
   const page = await member.get(path);
   assert.deepEqual(list(page.text), ["きょう 19:00〜21:00 Aコート 16,000円 受付する"]);
-  assert.doesNotMatch(page.text, /別のアドレスにする/);
+  assert.doesNotMatch(page.text, /別のアドレスにする|確認を終える/);
   await checkIn(app, member, own);
   assert.deepEqual(state(app), [["arrived", "customer"]]);
   assert.deepEqual(checkins(app), [["member", "u1", "booking.check_in", own]]);

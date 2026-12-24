@@ -183,6 +183,20 @@ await step("確かめている間に埋まると、「先に予約が入りま�
   assert.equal(q(`SELECT 1 FROM "booking" WHERE "tenantId" = 'irie'`).length, 3);
 });
 
+await step("共用の端末で「この端末での確認を終える」を押すと、ブラウザで戻っても、前の人の予約は見えない", async () => {
+  await phone.goto(`${B}/reservations`);
+  await phone.getByText(NAME).first().waitFor();
+  await press(phone, "この端末での確認を終える");
+  await phone.waitForURL(`${B}/`);
+  await phone.goBack();
+  await phone.waitForURL(`${B}/login?${nextOf("/reservations")}`);
+  await phone.goto(PAGE);
+  assert.deepEqual(await taken(phone, "A"), ["19時30分から22時まで、 いりえFC"]);
+  const book = path("A", 10, 11);
+  await phone.goto(B + book);
+  await identify(book);
+});
+
 await step(
   "確かめた状態は 1 時間で切れ、もう一度確かめるまで、予約することも、自分の予約を見ることもできない",
   async () => {

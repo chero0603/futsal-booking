@@ -246,7 +246,7 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
     "いま取り消すと: 8,000円（50%）",
   ]);
   assert.ok(page.text.includes(`<input type="hidden" name="terms" value="${TERMS}">`));
-  assert.doesNotMatch(page.text, /別のアドレスにする/, "会員でない人だけに出す");
+  assert.doesNotMatch(page.text, /別のアドレスにする|確認を終える/, "会員でない人だけに出す");
 
   const path = await book(tab, { teamName: " みなとFC " });
   await app.settle();

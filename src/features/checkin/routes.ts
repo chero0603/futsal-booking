@@ -3,11 +3,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { checkinOf } from "../../domain/checkin.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { maskEmail } from "../../domain/email.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Facility, onFacility, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, guestOf, onFacility, type Visitor, visitorOf } from "../../http/facility.ts";
 import { readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
@@ -48,7 +47,7 @@ checkin.get(
     const bookings = await bookingsOf(c, o, new Date());
     const body = checkinBody({
       facility: facility.name,
-      guest: who.userId === null ? { email: maskEmail(who.email), change: withNext("/login", path) } : null,
+      guest: guestOf(who, path),
       action: path,
       rows: bookings.map(({ table, id, what, price, state, ...period }) => {
         const { hours } = periodParts(period);
