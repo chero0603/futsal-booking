@@ -13,7 +13,7 @@ import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { ACTIVE, type Before, HAS_ROOM, updateUnchanged, visitRow, withNewCode } from "./bookings.ts";
 import type { Log } from "./court-uses.ts";
-import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
+import { type Booker, type Customer, customerKey, OWN_ROWS, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
@@ -137,6 +137,26 @@ export const entryStore = (db: D1Database) => ({
 
   visit: (tenantId: string, before: Before, after: Visited, actor: Actor, now = new Date()) =>
     visitRow(db, "eventEntry", tenantId, before, after, actor, now),
+
+  /**
+   * 本人が、イベントの申し込みを、since より後に、自分で取り消した数。いま待っている人が待ち始める前の分は、数えない（だれも待って
+   * いなければ 0）。操作の記録から数えるので、実際に取り消した分だけになる。1 人が同時に持てる申し込みは 1 件なので、取り消す前に
+   * 読んでも、その取り消しが済むまで変わらない
+   */
+  cancelCount: async (tenantId: string, eventId: string, { userId, email }: Booker, since: Date) => {
+    const row = await one(
+      db
+        .prepare(
+          `SELECT count(*) AS "count" FROM "eventEntry" n
+             JOIN "auditLog" l ON l."targetId" = n."id" AND l."action" = 'entry.cancel' AND l."actorType" <> 'staff'
+           WHERE n."customerId" IN ${OWN_ROWS} AND n."tenantId" = ?3 AND n."eventId" = ?4 AND l."createdAt" > ?5
+             AND l."createdAt" >= (SELECT min("createdAt") FROM "eventWait" WHERE "tenantId" = ?3 AND "eventId" = ?4)`,
+        )
+        .bind(userId, email, tenantId, eventId, since.toISOString()),
+      z.object({ count: z.number() }),
+    );
+    return row?.count ?? 0;
+  },
 
   /**
    * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
