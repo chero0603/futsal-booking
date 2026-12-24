@@ -1,13 +1,13 @@
 // スケジュール表の見た目（schedule.ts の boardView）。同じ HTML を、スマホでは時間を縦・コートを横に、
 // PC では時間を横・日付とコートを縦に並べる。画面ごとの style は CSP で使えないので、マスの位置は、15 分を 1 とする番号の
-// class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める。
+// class（s0〜s95 が 0 時から数えた始まり、n1〜n96 が長さ）と、表の data-from（目盛りの始まりの時）・data-hours（目盛りの数）で決める。
 // スマホで日付を押すと、上に残る見出し（日付・組・コートの名前）の下で止まるように、いちばん高いときの高さ（126px、組があれば
 // 175px）を空ける。高さが決まるよう、組は 1 行（横に送る）、コートの名前は 3 行までにする
 import { oneLine } from "./search-css.ts";
 
 const each = (count: number, rule: (i: number) => string) => Array.from({ length: count }, (_, i) => rule(i)).join("");
-const POSITIONS = `${each(96, (i) => `.s${i}{--at:${i + 1}}.n${i + 1}{--len:${i + 1}}`)}
-${each(24, (i) => `.h${i + 1}{--hours:${i + 1};--slots:${4 * (i + 1)}}`)}`;
+const POSITIONS = `${each(96, (i) => `.s${i}{--at:${i}}.n${i + 1}{--len:${i + 1}}`)}
+${each(24, (i) => `[data-from="${i}"]{--from:${4 * i}}[data-hours="${i + 1}"]{--hours:${i + 1};--slots:${4 * (i + 1)}}`)}`;
 /** 5 面以上あるとき、スマホでは、選んだ組（4 面ずつ）だけを出す。組は 8 つまで（コートは 30 面まで） */
 const GROUPS = each(8, (i) => {
   const hidden = `.board:has(#g${i + 1}:checked) :is(.court,.court-names b):not(.g${i + 1})`;
@@ -76,7 +76,7 @@ export const SCHEDULE_CSS = `
 .line :is(b,small){display:block;overflow:hidden;font-size:inherit;text-overflow:ellipsis}
 .shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
 .line .frame{z-index:1;padding:0;border:4px solid var(--ink);pointer-events:none}
-.line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
+.line .off{--at:var(--from);--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
 .hours i{font-style:normal;color:var(--sub)}
 ${POSITIONS}
 
@@ -105,7 +105,7 @@ ${GROUPS}
 .courts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1)}
 .court-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .line{grid-auto-rows:13px;min-height:calc(var(--hours)*52px);background:repeating-linear-gradient(var(--line) 0 1px,var(--ground) 1px 52px)}
-.line li{grid-area:var(--at)/1/span var(--len)/auto}
+.line li{grid-area:calc(var(--at) - var(--from) + 1)/1/span var(--len)/auto}
 @supports (animation-timeline:scroll()){
 .board{timeline-scope:--days}
 .days{scroll-timeline:--days inline}
@@ -129,7 +129,7 @@ ${GROUPS}
 .court+.court{border-top:1px solid var(--line)}
 .court-name{display:grid;align-items:center;margin:0;padding:0 var(--s1) 0 var(--s2);border-left:1px solid var(--line);font-size:inherit;font-weight:400;overflow-wrap:anywhere}
 .line{grid-template:minmax(40px,1fr)/repeat(var(--slots),minmax(0,1fr));background:repeating-linear-gradient(90deg,var(--line) 0 1px,var(--ground) 1px calc(100%/var(--hours)))}
-.line li{grid-area:1/var(--at)/auto/span var(--len);border-width:0 0 0 1px;padding:0 var(--s1);line-height:40px;white-space:nowrap;text-overflow:ellipsis}
+.line li{grid-area:1/calc(var(--at) - var(--from) + 1)/auto/span var(--len);border-width:0 0 0 1px;padding:0 var(--s1);line-height:40px;white-space:nowrap;text-overflow:ellipsis}
 .line .mine{line-height:32px}
 .event a{padding:0 var(--s1);align-content:center;line-height:1.3}
 }

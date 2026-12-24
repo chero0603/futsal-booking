@@ -140,7 +140,7 @@
     const { start, end } = visible(target);
     for (const row of target.rows) {
       const ghost = document.createElement("li");
-      ghost.className = `ghost s${(start - spanOf(scale()).start) / SLOT} n${(end - start) / SLOT}`;
+      ghost.className = `ghost s${start / SLOT} n${(end - start) / SLOT}`;
       ghost.ariaHidden = "true";
       const label = document.createElement("b");
       label.textContent = `${clock(target.start)}〜${clock(target.end)}${isPlaceable ? "" : " には置けません"}`;

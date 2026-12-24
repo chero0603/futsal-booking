@@ -36,7 +36,7 @@ test("表のイベントを押しても、イベントのページでも、同�
   const [, slot = ""] = /<li class="event [^"]*"><a href="([^"]*)"/.exec((await guest.get("/f/umi")).text) ?? [];
   const board = await guest.get(slot.replaceAll("&amp;", "&"));
   assert.deepEqual(slotOf(board.text), ["エンジョイ個サル", "/f/umi?from=2026-12-23#d-2026-12-25"]);
-  assert.deepEqual(frames(board.text), ["2026-12-25 B s36 n8"], "表にも、選んだイベントだけが枠で出る");
+  assert.deepEqual(frames(board.text), ["2026-12-25 B s76 n8"], "表にも、選んだイベントだけが枠で出る");
   assert.equal(names(board.text, /<div class="day" id="d-([\d-]+)">/g)[0], FRIDAY, "その日が、はじめに見える");
   assert.match(board.text, /<li class="event [^"]*"><a href="[^"]*" aria-current="true">/);
   assert.match(

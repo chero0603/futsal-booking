@@ -52,8 +52,9 @@ const cellView = ({ at, kind, time, text, note, mine, event, href, current, span
   }</li>`;
 };
 
+/** 見出しには、日付を押したときに、/assets/schedule.js がフォーカスを移す */
 const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<div class="day" id="${id}">
-<h2 class="day-name">${date}<span>（${weekday}）</span></h2>
+<h2 class="day-name" tabindex="-1">${date}<span>（${weekday}）</span></h2>
 <div class="courts">${lines.map(
   (
     { courtId, off, cells, frame },
@@ -81,9 +82,12 @@ const groupPicker = (courts: string[], days: Day[]) => {
 
 /**
  * スケジュール表。同じ HTML を、CSS（schedule-css.ts）が、スマホでは時間を縦・コートを横に、PC では時間を横・
- * 日付とコートを縦に並べる。board-head（日付とコートの名前）はスマホだけ、hours の「日付」「コート」は PC だけに出る
+ * 日付とコートを縦に並べる。board-head（日付とコートの名前）はスマホだけ、hours の「日付」「コート」は PC だけに出る。
+ * 開いている間に目盛りが増えても、見ている所が動かないように、目盛りの始まりと数は class に入れず、目盛りには時刻ごとの id を付ける
+ * （/assets/schedule.js の isSame）
  */
-export const boardView = ({ hours, courts, days }: Board) => html`<div class="board h${hours.length}">
+export const boardView = ({ hours, courts, days }: Board) => html`
+<div class="board" data-from="${hours[0]}" data-hours="${hours.length}">
 <div class="board-head">
 <nav class="dates" aria-label="日付">${days.map(
   (day) =>
@@ -93,6 +97,6 @@ ${groupPicker(courts, days)}
 <div class="court-names" aria-hidden="true"><i></i>${courts.map((name, i) => html`<b class="g${groupOf(i)}">${name}</b>`)}</div>
 </div>
 <div class="board-body">
-<div class="hours" aria-hidden="true"><b>日付</b><b>コート</b>${hours.map((hour) => html`<i>${hour}<span>:00</span></i>`)}</div>
+<div class="hours" aria-hidden="true"><b>日付</b><b>コート</b>${hours.map((hour) => html`<i id="h${hour}">${hour}<span>:00</span></i>`)}</div>
 <div class="days">${days.map((day) => dayView(day, courts))}</div>
 </div></div>`;

@@ -306,43 +306,82 @@ const shut = (id, court, start, end) =>
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, 'hiroba', ?, ?, ?, '')`,
     )
     .run(id, `hiroba-${court}`, ...[start, end].map((hour) => timeOf(busy, hour * 60).toISOString()));
+/** hiroba を開き、スマホでは E コートの組と busy の日を出す。時間は、wait で進める */
+async function openHiroba(options) {
+  const page = watch(await (await browser.newContext(options)).newPage(), problems);
+  await page.clock.install();
+  await page.goto(`${B}/f/hiroba`);
+  if (options === PHONE) {
+    await page.getByRole("radio", { name: "Eコート〜Fコート" }).tap();
+    await dates(page).nth(2).tap();
+    await waitForDay(page, busy);
+  }
+  return page;
+}
+/** 見ている所: 横に送った位置、コートの組、フォーカスのあるマスか見出しと、その縦の位置 */
+const look = (page) =>
+  page.evaluate(() => {
+    const focused = document.querySelector(".days :focus");
+    return {
+      left: document.querySelector(".days").scrollLeft,
+      group: document.querySelector("[name=courts]:checked").id,
+      focus: focused?.ariaLabel ?? focused?.innerText,
+      top: focused && Math.round(focused.getBoundingClientRect().top),
+    };
+  });
+await step("開いている間に、営業時間が延びて、表の目盛りが前や後に増えても、見ている所は変わらない", async () => {
+  for (const options of [PHONE, WIDE]) {
+    const page = await openHiroba(options);
+    await cellE(page, "18時").focus();
+    const before = await look(page);
+    for (const { side, minutes, added } of [
+      { side: "end", minutes: 1440, added: /^23:00$/ },
+      { side: "start", minutes: 540, added: /^9:00$/ },
+    ]) {
+      db.prepare(`UPDATE "courtRate" SET "${side}" = ? WHERE "id" = 'hiroba-E'`).run(minutes);
+      await wait(page, 60);
+      await page.locator(".hours i", { hasText: added }).waitFor();
+      assert.deepEqual(await look(page), before, side);
+    }
+    db.exec(`UPDATE "courtRate" SET "start" = 600, "end" = 1380 WHERE "id" = 'hiroba-E'`);
+  }
+});
+await step("日付を押して移ったフォーカスは、表が新しくなっても残る", async () => {
+  const page = await openHiroba(PHONE);
+  const before = await look(page);
+  assert.equal(before.focus, fullDate(busy));
+  shut("hiroba-new", "E", 12, 14);
+  await wait(page, 60);
+  await cellE(page, "12時").waitFor({ state: "detached" });
+  assert.deepEqual(await look(page), before);
+  db.exec(`DELETE FROM "courtUse" WHERE "id" = 'hiroba-new'`);
+});
 await step(
   "表を開いている間は 1 分ごとに、ほかの画面から戻ったときはすぐに、見ている所を変えずに、空きが新しくなる",
   async () => {
     const pages = [];
     for (const options of [WIDE, PHONE]) {
-      const page = watch(await (await browser.newContext(options)).newPage(), problems);
+      const page = await openHiroba(options);
       let count = 0;
       page.on("request", (request) => {
         if (request.resourceType() === "fetch") count += 1;
       });
-      await page.clock.install();
-      await page.goto(`${B}/f/hiroba`);
-      if (options === PHONE) {
-        await page.getByRole("radio", { name: "Eコート〜Fコート" }).tap();
-        await dates(page).nth(2).tap();
-        await waitForDay(page, busy);
-      }
       await cellE(page, "18時").focus();
-      const look = () =>
-        page.evaluate(() => [scrollY, document.querySelector(".days").scrollLeft, document.activeElement.ariaLabel]);
-      const before = await look();
+      const before = await look(page);
 
       shut("hiroba-new", "E", 12, 14);
       await wait(page, 50);
       assert.equal(count, 0, "1 分たつまでは、取り直さない");
       await wait(page, 10);
       await cellE(page, "12時").waitFor({ state: "detached" });
-      assert.deepEqual(await look(), before, "見ている所と、フォーカス");
+      assert.deepEqual(await look(page), before, "見ている所と、フォーカス");
       await hide(page, true);
       db.exec(`DELETE FROM "courtUse" WHERE "id" = 'hiroba-new'`);
       await wait(page, 300);
       assert.equal(count, 1, "見ていない間は、取り直さない");
       await hide(page, false);
       await cellE(page, "12時").waitFor();
-      assert.deepEqual(await look(), before);
-      if (options === PHONE)
-        assert.equal(await page.getByRole("radio", { name: "Eコート〜Fコート" }).isChecked(), true);
+      assert.deepEqual(await look(page), before);
       pages.push(page);
     }
 

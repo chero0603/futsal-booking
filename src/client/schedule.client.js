@@ -17,6 +17,10 @@
 
   // ---------- 変わった所だけを直す ----------
 
+  /**
+   * 同じ所か。class と id は、それが何か（マスなら、空きか予約かと、その時刻）を表す。目盛りの数のように、同じ所のままで変わる値を
+   * 入れると、丸ごと作り直されて、見ている所が失われる
+   */
   const isSame = (a, b) => a.nodeName === b.nodeName && a.id === b.id && a.className === b.className;
 
   /**
@@ -246,10 +250,8 @@
   /** スマホの日付。縦の位置を変えずに、その日へ横に送る */
   function goTo({ hash }) {
     const day = document.getElementById(hash.slice(1));
-    const name = day.querySelector("h2");
     day.parentElement.scrollLeft = day.offsetLeft;
-    name.tabIndex = -1;
-    name.focus({ preventScroll: true });
+    day.querySelector("h2").focus({ preventScroll: true });
     history.replaceState(history.state, "", hash);
   }
 

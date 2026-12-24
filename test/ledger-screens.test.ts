@@ -36,7 +36,7 @@ test("台帳には、お客さんと同じ形の表が、名前・チーム名�
   await send(tab, { do: "close", court: "B", start: String(h(10)), end: String(h(12)), note: "ネットの張り替え" });
   const week = await tab.get(`${TOP}/schedule`);
   assert.equal(screen(week).heading, "台帳");
-  assert.equal(names(week.text, /<h2 class="day-name">([^<]*)</g).length, 7);
+  assert.equal(names(week.text, /<h2 class="day-name"[^>]*>([^<]*)</g).length, 7);
   assert.deepEqual(
     cells(week.text, 0).filter((cell) => cell),
     ["19時から21時まで、 山田 太郎 みなとFC"],
@@ -59,7 +59,7 @@ test("台帳には、お客さんと同じ形の表が、名前・チーム名�
   );
 
   const day = await tab.get(`${TOP}/schedule?date=${FRIDAY}&view=day`);
-  assert.deepEqual(names(day.text, /<h2 class="day-name">([^<]*)</g), ["12月25日"]);
+  assert.deepEqual(names(day.text, /<h2 class="day-name"[^>]*>([^<]*)</g), ["12月25日"]);
   assert.match(day.text, new RegExp(`href="${booked}\\?view=day#d-2026-12-25"`), "日の表から開いても、日の表のまま");
   const around = names(day.text, /<a class="btn btn-small" href="([^"]*)">[前次]の日/g);
   assert.deepEqual(around, [
