@@ -252,6 +252,22 @@ test("役割を変えた後の記録に失敗しても、担当者になった�
   assert.equal((await (await staffTab(app, "admin@example.jp")).get(TENANT)).status, 200);
 });
 
+test("役割の変更が断られたら、止まっている担当者は、止まったまま", async (t) => {
+  const { app, after } = await opened(t);
+  addStaff(app, "s3", "owner2@example.jp", "t1", "owner");
+  const owner = await after(100);
+  // 画面で確かめた後、役割を変える前に、操作している人が担当者に変えられる
+  app.hook.before = (sql) => {
+    if (!sql.includes('SET "renewedAt"')) return;
+    app.hook.before = () => {};
+    app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
+  };
+  const { location } = await owner.post(`${STAFFING}/members/s2-t1/role`, { role: "admin" });
+  assert.equal(location, `${STAFFING}?done=refused`);
+  assert.deepEqual(rows(app, "tenantMember", "role").flat(), ["member", "member", "owner"]);
+  assert.equal((await (await staffTab(app, SATO)).get(TENANT)).status, 403);
+});
+
 test("残りが 14 日を切った担当者がいると、代表者と管理者の「今日」に知らせが出る。担当者には出ない", async (t) => {
   const { app, after } = await opened(t);
   named(app, "s2", "佐藤 次郎");

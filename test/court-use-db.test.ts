@@ -142,9 +142,13 @@ test("休業は、1 面ずつでも、同じ時間と理由の全コートをま
   assert.equal(await uses.reopen("t2", first, 0, log()), false);
   assert.equal(await uses.reopen("t1", first, 0, log("Aコート")), true);
   assert.equal(await uses.reopen("t1", first, 0, log()), false, "2 回めは何もしない");
-  assert.equal(await uses.reopen("t1", first, 3, log()), false, "見ていた 3 面から、2 面に減っている");
-  assert.deepEqual(taken().slice(0, 4), ["A 10:00-12:00", "B 01:00-03:00", "B 03:00-05:00", "C 01:00-03:00"]);
   const second = (await uses.closure("t1", await idOf("B", h(10)))) ?? assert.fail();
+  assert.equal(
+    await uses.reopen("t1", second, 3, log()),
+    false,
+    "見ていた 3 面から 2 面に減っていれば、1 面もやめない",
+  );
+  assert.deepEqual(taken().slice(0, 4), ["A 10:00-12:00", "B 01:00-03:00", "B 03:00-05:00", "C 01:00-03:00"]);
   assert.equal(await uses.reopen("t1", second, 2, log("ほかのコートも")), true);
   assert.deepEqual(taken(), ["A 10:00-12:00", "B 03:00-05:00", "C 03:00-05:00", "Z 01:00-03:00"]);
   const third = (await uses.closure("t1", await idOf("B", h(12)))) ?? assert.fail();

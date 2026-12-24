@@ -173,7 +173,8 @@ staffing.post(
     const { api } = c.var.staffAuth;
     const headers = c.req.raw.headers;
     // 役割より先に数え直す。後にすると、間で失敗したとき、前の期限のままの担当者になり、すぐ使えなくなることがある
-    if (to) await c.var.store.tenants.restart(o.tenant.id, target.id);
+    const { tenants, auditLog } = c.var.store;
+    if (to) await tenants.restart(o.tenant.id, target.id);
     const res = to
       ? await api.updateMemberRole({
           body: { memberId: target.id, role: to, organizationId: o.tenant.id },
@@ -185,9 +186,12 @@ staffing.post(
           headers,
           asResponse: true,
         });
-    if (!res.ok) return done(c, o, "refused");
+    if (!res.ok) {
+      if (to) await tenants.restart(o.tenant.id, target.id, target.renewedAt);
+      return done(c, o, "refused");
+    }
     const action = to ? "staff.change_role" : "staff.remove";
-    await c.var.store.auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
+    await auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
     return done(c, o, to ? "changed" : "removed");
   }),
 );

@@ -149,7 +149,7 @@ export const courtUseStore = (db: D1Database) => ({
 
   /**
    * 休業をやめる。together は、同じ時間と理由の休業をまとめてやめるときの、面の数（この面だけなら 0）。ほかの人が先に変えて
-   * いれば、何もせず false
+   * いれば（まとめてやめるときは、面の数が違えば）、何もせず false
    */
   reopen: async (
     tenantId: string,
@@ -163,7 +163,7 @@ export const courtUseStore = (db: D1Database) => ({
         db
           .prepare(
             `DELETE FROM "courtUse" WHERE "tenantId" = ?1 AND "startAt" = ?2 AND "endAt" = ?3 AND "note" = ?4
-               AND ("id" = ?6 AND "courtId" = ?7 OR ?5 = (
+               AND iif(?5 = 0, "id" = ?6 AND "courtId" = ?7, ?5 = (
                  SELECT count(*) FROM "courtUse" WHERE "tenantId" = ?1 AND "startAt" = ?2 AND "endAt" = ?3 AND "note" = ?4
                ))`,
           )
