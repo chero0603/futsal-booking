@@ -2,21 +2,23 @@
 import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
-import { contentChange, countError, EVENT_TYPES } from "../../domain/event.ts";
-import { canChange, countText, isAccepting, statusText } from "../../domain/event-status.ts";
+import { contentChange, countError, EVENT_TYPES, type EventContent } from "../../domain/event.ts";
+import { canChange, canMove, countText, isAccepting, statusText } from "../../domain/event-status.ts";
+import { timeOf } from "../../domain/jst.ts";
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
 import { isInsider } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, factsOf, lastTime, placeOf, waitingText } from "../../http/events.ts";
-import type { FieldError } from "../../http/fields.ts";
-import { checkForm } from "../../http/forms.ts";
-import { eventLink, onStaffEvent, onViewedEvent, shownKinds, viewed } from "../../http/ledger.ts";
+import { errorOn, type FieldError } from "../../http/fields.ts";
+import { checkForm, sentValues } from "../../http/forms.ts";
+import { eventLink, movedTo, onStaffEvent, onViewedEvent, shownKinds, viewed } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
-import { contentForm, contentValues, DEADLINES, errorList } from "./forms.ts";
+import { contentForm, contentValues, DEADLINES, errorList, type Values } from "./forms.ts";
 import { newEvent } from "./new.ts";
+import { type Placed, placeChoices, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf, peopleOf, roster } from "./roster.ts";
 import { editBody, eventBody, eventsBody } from "./views.ts";
 
@@ -99,91 +101,135 @@ events.get(
   }),
 );
 
+const savedLink = (o: OpenedFacility, event: Event) => `${eventLink(o, event.id)}?done=saved`;
 const STALE = "見ている間に、内容か申し込みが変わりました。いまの内容を出したので、もう一度直してください。";
 
-type Outcome = { values?: Record<string, string>; errors?: FieldError[]; notice?: string };
-function editPage(c: C, o: OpenedFacility, event: Event, v: Outcome = {}) {
-  const { errors = [], notice = null } = v;
+type Outcome = { values?: Values; errors?: FieldError[]; notice?: string; status?: 200 | 400 };
+function editPage(c: C, o: OpenedFacility, event: Event, v: Outcome) {
   const body = editBody({
     action: `${eventLink(o, event.id)}/edit`,
     back: eventLink(o, event.id),
     when: periodText(event),
     place: placeOf(event),
+    choices: canMove(event, new Date()) ? placeChoices(o, event) : null,
     version: String(event.version),
-    notice,
-    values: v.values ?? contentValues(event),
-    errors,
+    notice: v.notice ?? null,
+    values: v.values ?? { ...contentValues(event), ...placeValues(event) },
+    errors: v.errors ?? [],
     deadlines: DEADLINES,
   });
-  const status = errors.length || notice ? 400 : 200;
-  return render(c, "イベントを直す", body, { frame: tenantFrame(c, o), form: true, status });
+  return render(c, "イベントを直す", body, { frame: tenantFrame(c, o), form: true, status: v.status ?? 400 });
 }
 
+/** 台帳でつかんで動かしたなら、動かした先を欄に入れて開く。そこに変えられなければ（過ぎた時刻など）、開いたときから知らせる */
 events.get(
   `${EVENT}/edit`,
-  onOpenEvent((c, o, event) => editPage(c, o, event)),
-);
-
-events.post(
-  `${EVENT}/edit`,
-  onOpenEvent(async (c, o, event) => {
-    const { id, type, entered, version } = event;
-    const v = await checkForm(c, contentForm);
-    const saved = `${eventLink(o, id)}?done=saved`;
-    // 変わった所が無い（二重に送られたときも、2 回めはここに来る）
-    if (v.ok && !contentChange(event, v.data)) return c.redirect(saved);
-    // ほかの人が先に直していたら、入力の誤りより先に知らせる（誤りを直してもう一度送ると、その人の直しを消してしまうため）
-    if (v.sent["version"] !== String(version)) return editPage(c, o, event, { notice: STALE });
-    const errors = v.ok ? errorList(countError(type, v.data, entered)) : v.errors;
-    if (!v.ok || errors.length) return editPage(c, o, event, { values: v.sent, errors });
-
-    const now = new Date();
-    const after = { ...event, ...v.data };
-    // 空くのは、定員を増やしたときと、空きを残して締め切った後で、締め切りを延ばしたとき
-    const isOpened = after.capacity > event.capacity || !isAccepting(event, now);
-    const opened = isOpened ? openedOf(c, o, after, now) : null;
-    const log = { actor: staffActor(c, o), detail: contentChange(event, v.data) };
-    if (await c.var.store.events.change(o.tenant.id, { id, version }, v.data, log, opened, now)) {
-      c.var.sendQueuedMails();
-      return c.redirect(saved);
-    }
-    // 読んでから書き込むまでに、ほかの人が直したか、申し込みが入った
-    const latest = await c.var.store.events.find(o.tenant.id, id);
-    return latest ? editPage(c, o, latest, { notice: STALE }) : c.notFound();
-  }),
-);
-
-events.get(
-  `${EVENT}/cancel`,
   onOpenEvent((c, o, event) => {
-    const path = eventLink(o, event.id);
-    const body = confirmBody({
-      heading: `「${event.name}」を中止しますか？`,
-      lines: [
-        periodText(event),
-        placeOf(event),
-        `中止すると、申し込んだ全員${waitingText(event, new Date()) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,
-        "コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
-      ],
-      action: `${path}/cancel`,
-      button: "中止する",
-      danger: true,
-      back: path,
-    });
-    return render(c, "イベントを中止する", body, { frame: tenantFrame(c, o) });
+    const now = new Date();
+    const values = { ...contentValues(event), ...placeValues(event, canMove(event, now) ? movedTo(c) : undefined) };
+    const move = readMove(o, event, values, now);
+    return editPage(c, o, event, { values, errors: move && !move.ok ? move.errors : [], status: 200 });
   }),
 );
 
+/** 確かめた内容（data）と、動かす先（move。日時もコートも元のままなら null）を保存する。sent は、送られたままの値 */
+async function save(c: C, o: OpenedFacility, event: Event, data: EventContent, move: Placed | null, sent: Values) {
+  const now = new Date();
+  const { events: store } = c.var.store;
+  const to = move && {
+    startAt: timeOf(move.when.date, move.when.start),
+    endAt: timeOf(move.when.date, move.when.end),
+    courtIds: move.chosen.map((court) => court.id),
+    courts: move.chosen.map((court) => court.name),
+  };
+  const after = { ...event, ...data, ...to };
+  // 空くのは、定員を増やしたときと、空きを残して締め切った後で、締め切りを延ばしたとき
+  const isOpened = after.capacity > event.capacity || !isAccepting(event, now);
+  const opened = isOpened ? openedOf(c, o, after, now) : null;
+  const log = { actor: staffActor(c, o), detail: contentChange(event, after) };
+
+  const refusals = async () => (move ? refusalsOf(c, o, move, [move.when.date], event) : []);
+  const refused = await refusals();
+  const result = refused.length ? "taken" : await store.change(o.tenant.id, event, after, log, opened, now);
+  if (result === "changed") {
+    c.var.sendQueuedMails();
+    return c.redirect(savedLink(o, event));
+  }
+  if (result === "stale") {
+    // 読んでから書き込むまでに、ほかの人が直したか、申し込みが入った
+    const latest = await store.find(o.tenant.id, event.id);
+    return latest ? editPage(c, o, latest, { notice: STALE }) : c.notFound();
+  }
+  // 空きを確かめた後に、ほかの人が入れたなら、もう一度確かめて、ふさがっている所を出す
+  const latest = refused.length ? refused : await refusals();
+  const errors = errorOn("courts", `コートに入れられないので、直していません。${latest.join("")}`);
+  return editPage(c, o, event, { values: sent, errors });
+}
+
+events.post(
+  `${EVENT}/edit`,
+  onOpenEvent(async (c, o, event) => {
+    const now = new Date();
+    const v = await checkForm(c, contentForm);
+    const { sent } = v;
+    const move = readMove(o, event, sent, now);
+    // 変わった所が無い（二重に送られたときも、2 回めはここに来る）
+    if (v.ok && !move && !contentChange(event, { ...event, ...v.data })) return c.redirect(savedLink(o, event));
+    // ほかの人が先に直したか、申し込みが入って動かせなくなっていたら、入力の誤りより先に知らせる（誤りを直してもう一度送ると、その人の
+    // 直しを消してしまうため）
+    const isStale = sent["version"] !== String(event.version) || (move && !canMove(event, now));
+    if (isStale) return editPage(c, o, event, { notice: STALE });
+    const errors = [
+      ...(move && !move.ok ? move.errors : []),
+      ...(v.ok ? errorList(countError(event.type, v.data, event.entered)) : v.errors),
+    ];
+    if (!v.ok || (move && !move.ok) || errors.length) return editPage(c, o, event, { values: sent, errors });
+    return save(c, o, event, v.data, move, sent);
+  }),
+);
+
+const CHANGED = "見ている間に、内容か日時が変わりました。確かめて、もう一度「中止する」を押してください。";
+function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null = null) {
+  const path = eventLink(o, event.id);
+  const body = confirmBody({
+    heading: `「${event.name}」を中止しますか？`,
+    notice,
+    lines: [
+      periodText(event),
+      placeOf(event),
+      `中止すると、申し込んだ全員${waitingText(event, new Date()) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,
+      "コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
+    ],
+    action: `${path}/cancel`,
+    button: "中止する",
+    version: event.version,
+    danger: true,
+    back: path,
+  });
+  return render(c, "イベントを中止する", body, { frame: tenantFrame(c, o), status: notice ? 400 : 200 });
+}
+events.get(
+  `${EVENT}/cancel`,
+  onOpenEvent((c, o, event) => cancelPage(c, o, event)),
+);
+
+/** 見ていた版のままなら中止する。ほかの人が先に直していたら（日時かコートも変えられる）、いまの内容を確かめ直してもらう */
 events.post(
   `${EVENT}/cancel`,
   onOpenEvent(async (c, o, event) => {
+    if ((await sentValues(c))["version"] !== String(event.version)) return cancelPage(c, o, event, CHANGED);
+    const { events: store } = c.var.store;
     const log = { actor: staffActor(c, o), detail: placeText(event.courts.join("・"), event) };
     const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
     const noticeTo = (to: "entered" | "waiting") => eventCanceledMail(c.env.config, place, event, to);
     const now = new Date();
     const notices = { entered: noticeTo("entered"), waiting: isAccepting(event, now) ? noticeTo("waiting") : null };
-    await c.var.store.events.cancel(o.tenant.id, event.id, log, notices, now);
-    c.var.sendQueuedMails();
+    if (await store.cancel(o.tenant.id, event, log, notices, now)) c.var.sendQueuedMails();
+    else {
+      // 読んでから書き込むまでに、ほかの人が直したか、中止した
+      const latest = await store.find(o.tenant.id, event.id);
+      if (latest && !latest.canceledAt) return cancelPage(c, o, latest, CHANGED);
+    }
     return c.redirect(`${eventLink(o, event.id)}?done=canceled`);
   }),
 );

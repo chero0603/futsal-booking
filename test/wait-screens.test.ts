@@ -436,7 +436,7 @@ test("確かめている間に空きが出たか、締め切られたか、中�
   assert.equal(await backOf(tab, (await tab.get(url)).location), OPENED);
   assert.match(offerOf((await tab.get(page(id))).text), /この内容で進む/);
   fill(app.db, id, 2);
-  beforeWrite(app, "eventWait", () => eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES));
+  beforeWrite(app, "eventWait", () => eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES));
   assert.equal(await backOf(tab, (await tab.post(url, NAMES)).location), CLOSED);
   assert.equal(await backOf(tab, (await tab.get(url)).location), CLOSED);
   assert.deepEqual(waits(app), []);
@@ -464,7 +464,7 @@ test("締め切りの後は、登録できない。待っていたものも、�
   assert.doesNotMatch((await staff.get(EVENTS)).text, /待ち 1 組/);
   // もう待っていないので、中止しても知らせない
   assert.doesNotMatch((await staff.get(`${EVENTS}/${id}/cancel`)).text, /待っている全員/);
-  assert.deepEqual(await mailsOf(app, () => staff.post(`${EVENTS}/${id}/cancel`)), []);
+  assert.deepEqual(await mailsOf(app, () => press(staff, `${EVENTS}/${id}/cancel`, "中止する")), []);
   assert.deepEqual([rows(app, "event", "canceledAt").flat().map(Boolean), waits(app)], [[true], []]);
 });
 
@@ -561,7 +561,7 @@ test("中止すると、待っている全員にも、申し込んだ人とは�
   assert.ok(
     (await staff.get(`${EVENTS}/${id}/cancel`)).text.includes(LINE.replace("全員に", "全員と、待っている全員に")),
   );
-  const sent = await mailsOf(app, () => staff.post(`${EVENTS}/${id}/cancel`));
+  const sent = await mailsOf(app, () => press(staff, `${EVENTS}/${id}/cancel`, "中止する"));
   const of = (email: string) => sent.filter(({ to }) => to === email).map(({ text }) => text);
   assert.deepEqual([of(TARO).length, of(ADA.email).length], [1, 1]);
   assert.match(of(TARO)[0] ?? "", /キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。/);

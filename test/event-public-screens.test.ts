@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { create, enter, make, publicPath } from "./events.ts";
-import { addStaff, addTenant, screen, staffTab } from "./flows.ts";
+import { addStaff, addTenant, press, screen, staffTab } from "./flows.ts";
 import { cells, FRIDAY, h, names, opened, plain } from "./ledger.ts";
 import { facts, taken } from "./reserve.ts";
 
@@ -41,7 +41,7 @@ test("スケジュール表には、イベントの名前と、申し込みの�
   assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${slot}"><span class="unseen">`));
   assert.match(text, /イベントは、名前を押すと、申し込めます。/);
 
-  await tab.post(`${path}/cancel`);
+  await press(tab, `${path}/cancel`, "中止する");
   const after = await guest.get("/f/umi");
   assert.doesNotMatch(after.text, /個サル/);
   assert.match(after.text, /href="\/f\/umi\?court=B&amp;date=2026-12-25&amp;start=1140"/, "空いて、予約できる");
@@ -67,7 +67,7 @@ test("イベントの一覧には、これからのイベントが日付の順�
   const cup = await make(tab, CUP);
   await make(tab, { "price-student-visitor": "1000" });
   const early = await make(tab, { name: "朝の回", date: "2026-12-24", start: String(h(10)), end: String(h(12)) });
-  await tab.post(`${early}/cancel`);
+  await press(tab, `${early}/cancel`, "中止する");
   enter(app, cup, 1);
   const page = await guest.get(LIST);
   assert.equal(screen(page).title, "イベント（うみ）");
@@ -127,7 +127,7 @@ test("イベントのページには、内容・申し込みの数・締め切�
   assert.match((await open()).text, /<p>料金を準備しています。<\/p>/, "隠した種類の料金は出さない");
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   assert.match((await open()).text, /<p class="big">受付終了<\/p>/);
-  await tab.post(`${path}/cancel`);
+  await press(tab, `${path}/cancel`, "中止する");
   const canceled = await open();
   assert.match(canceled.text, /<p class="big">中止<\/p>/);
   assert.doesNotMatch(canceled.text, /Bコート/);

@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { filled, fullDate, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
+import { addEntry, addEvent } from "./events.mjs";
+import { filled, fullDate, openAs, press, textOf, unexpected, wait, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
 import { day, form, MEMBER, mouse, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
@@ -264,6 +265,82 @@ await step("つなげて貸すコートの予約は、つかんで動かすと�
   await refused(await spot(second, "B", 12.6), await spot(first, "A", 15.6), "15:00〜17:00");
   lent.run(720);
 });
+
+await step(
+  "申し込みの無いイベントも、つかんで動かし、右の端を引ける。開いた画面で、前と後を確かめて保存したときに変わる。申し込みが入ったら、つかめない",
+  async () => {
+    const id = addEvent("kawabe", "moving", [timeOf(last, 19 * 60), timeOf(last, 21 * 60)], {
+      title: "夜の個サル",
+      courts: ["B"],
+      prices,
+    });
+    const cell = (hours) => `${hours}、 夜の個サル 0 / 15人`;
+    const places = async () => [await uses(page, "B", last), await uses(page, "A", spare)];
+    /** 直す画面に出る、いまの日時とコートと、欄に入っている日時とコート */
+    const shown = async () => {
+      await page.getByRole("heading", { name: "イベントを直す" }).waitFor();
+      const values = await page.locator("main form").evaluate((form) => Object.fromEntries(new FormData(form)));
+      const courts = Object.keys(values).filter((name) => name.startsWith("court-"));
+      return [await textOf(page.locator("dl").first()), values.date, values.start, values.end, ...courts];
+    };
+    const before = (date, hours, court) =>
+      `いまの日時とコート ${date.slice(0, 4)}年${fullDate(date)} ${hours} 個人参加・${court}コート`;
+    const save = async () => {
+      await press(page, "保存する");
+      await page.waitForURL(`${TOP}/events/${id}?done=saved`);
+      await open();
+    };
+
+    await open();
+    await drag(await spot(last, "B", 19.5), await spot(spare, "A", 15.6));
+    await dropped("15:00〜17:00");
+    const moved = [spare, String(15 * 60), String(17 * 60), "court-kawabe-A"];
+    assert.deepEqual(await shown(), [before(last, "19:00〜21:00", "B"), ...moved]);
+    await page.goBack();
+    assert.deepEqual(await places(), [[cell("19時から21時まで")], []], "離しただけでは、変わらない");
+    await page.goForward();
+    await save();
+    assert.deepEqual(await places(), [[], [cell("15時から17時まで")]]);
+
+    const edge = await spot(spare, "A", 17);
+    await drag({ x: edge.x - 3, y: edge.y }, await spot(spare, "A", 18.1));
+    await dropped("15:00〜18:00");
+    const longer = [spare, String(15 * 60), String(18 * 60), "court-kawabe-A"];
+    assert.deepEqual(await shown(), [before(spare, "15:00〜17:00", "A"), ...longer]);
+    await save();
+    assert.deepEqual(await places(), [[], [cell("15時から18時まで")]]);
+
+    const entry = addEntry(id, 1);
+    await open();
+    const url = page.url();
+    await drag(await spot(spare, "A", 16), await spot(spare, "A", 20));
+    assert.equal(await target.count(), 0);
+    await page.mouse.up();
+    assert.equal(page.url(), url);
+    await page.goto(`${TOP}/events/${id}/edit?date=${last}&start=${19 * 60}&end=${21 * 60}`);
+    await page.getByRole("heading", { name: "イベントを直す" }).waitFor();
+    assert.equal(await page.locator("#date").count(), 0);
+    for (const [table, column, value] of [
+      ["eventEntry", "id", entry],
+      ["customer", "id", entry],
+      ["courtUse", "eventId", id],
+      ["event", "id", id],
+    ])
+      db.prepare(`DELETE FROM "${table}" WHERE "${column}" = ?`).run(value);
+
+    // 24 時間営業のコートの、1 日のイベントも、短くできる（日とコートだけが動くのは、1 日の休業だけ）
+    db.exec(`UPDATE "courtRate" SET "start" = 0, "end" = 1440 WHERE "id" = 'kawabe-B'`);
+    const title = "24 時間フットサル";
+    addEvent("kawabe", "day", [timeOf(last, 0), timeOf(last, 24 * 60)], { title, courts: ["B"], prices });
+    await open();
+    const night = await spot(last, "B", 24);
+    await drag({ x: night.x - 3, y: night.y }, await spot(last, "B", 22.1));
+    await dropped("0:00〜22:00");
+    assert.deepEqual((await shown()).slice(1), [last, "0", String(22 * 60), "court-kawabe-B"]);
+    db.exec(`UPDATE "courtRate" SET "start" = 720, "end" = 1380 WHERE "id" = 'kawabe-B';
+      DELETE FROM "courtUse" WHERE "eventId" = 'kawabe-day'; DELETE FROM "event" WHERE "id" = 'kawabe-day'`);
+  },
+);
 
 await step("過ぎた日のものは、その日の中でだけ動かせる。隠したコートには、1 日の休業も置けない", async () => {
   const add = db.prepare(

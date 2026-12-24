@@ -241,6 +241,10 @@ test("複製する欄で、お客さんを別の人に変えると、もとの�
     const shown = { ...name, ...phone, ...kept, memo: GUEST.memo, found: "はじめてのお客さんです。" };
     assert.deepEqual(customerOf(page), shown, JSON.stringify(steps));
   }
+  // 同じ名前でも、電話番号が違えば、別の人とする
+  const moved = await submit(tab, await copy(tab, path), { do: "draft", ...phone });
+  const namesake = customerOf(await submit(tab, moved, { do: "draft", name: COPIED.name }));
+  assert.deepEqual([namesake.name, namesake.email], [COPIED.name, ""]);
 });
 
 test("複製する欄で、電話番号はそのままで、別の人の名前にすると、もとの人のアドレスは残らない。もとの人に戻せば、また入る", async (t) => {

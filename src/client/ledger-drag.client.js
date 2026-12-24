@@ -1,7 +1,7 @@
-// 台帳の表を、マウスで直接さわる（/assets/ledger-drag.js）。空きをなぞると、その長さで入れる欄を、予約か休業を動かすか、
+// 台帳の表を、マウスで直接さわる（/assets/ledger-drag.js）。空きをなぞると、その長さで入れる欄を、予約・休業・イベントを動かすか、
 // 右の端を引くと、その日時とコートを入れた「直す」欄を開く。Ctrl キー（Mac は option キー）を押しながら動かすと、同じように
-// 「複製する」欄を開く（イベントは、複製だけができる）。ここでは何も保存しない（確かめて保存するのは、開いた画面。
-// src/features/ledger と src/features/events）。マウスのイベントだけを見るので、タッチでは、いつもどおり画面が動く
+// 「複製する」欄を開く（申し込みの入ったイベントなどは、複製だけができる）。ここでは何も保存しない（確かめて保存するのは、開いた
+// 画面。src/features/ledger と src/features/events）。マウスのイベントだけを見るので、タッチでは、いつもどおり画面が動く
 {
   /** これだけ動いたら、押したのではなく、つかんだとみなす（px） */
   const THRESHOLD = 5;
@@ -41,10 +41,11 @@
     const table = spanOf(scale());
     const span = spanOf(cell);
     const isFree = cell.matches(".free");
+    const isShut = cell.matches(".shut");
     // つなげて貸すコートの予約とイベントは、使う面のすべてにマスがある
     const parts = isFree ? [row] : rowsOf(row).filter((other) => ownCells(other, linkOf(cell)).length);
     // 1 日の休業と、表の端で切れているものは、日とコートだけを動かす
-    const isAllDay = span.start === 0 && span.end === DAY;
+    const isAllDay = isShut && span.start === 0 && span.end === DAY;
     const keepsTime = isAllDay || span.start < table.start || span.end > table.end;
     return {
       x,
@@ -57,8 +58,9 @@
       keepsTime,
       court: cell.dataset.court,
       href: linkOf(cell),
-      isShut: cell.matches(".shut"),
+      isShut,
       isEvent: cell.matches(".event"),
+      isCopyOnly: "copyOnly" in cell.dataset,
       isCopy: false,
       isEdge: !isFree && !keepsTime && cell.getBoundingClientRect().right - x <= EDGE,
       parts: parts.map((part) => rowsOf(part).indexOf(part)),
@@ -71,8 +73,8 @@
   /** 行のうち、その予約・休業・イベント（href）がいまいる所 */
   const ownCells = (row, href) => usedCells(row).filter((cell) => linkOf(cell) === href);
 
-  /** 動かせないものか。イベントは、複製するときだけ動かせる */
-  const isFixed = () => held.isEvent && !held.isCopy;
+  /** 動かせないものか。もう動かせないイベントは、複製するときだけつかめる */
+  const isFixed = () => held.isCopyOnly && !held.isCopy;
 
   /** いまのマウスの位置での、置く先。表の外なら null、動かせないものなら undefined */
   function targetOf({ x, y, from, row, span, isFree, isCopy, keepsTime, isEdge, parts }) {
@@ -123,7 +125,7 @@
       );
     // 1 日の休業は、営業時間によらない
     const isLent = ({ open }) =>
-      (held.isShut && held.isAllDay) ||
+      held.isAllDay ||
       ([start, end].every((at) => at % step === 0) && open.some(([from, to]) => from <= start && end <= to));
     const lent = courts.filter(isLent);
     // 休業を入れる欄では、隠した面を選べない

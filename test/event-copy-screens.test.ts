@@ -6,13 +6,12 @@ import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, STAFF } from "./booking.ts";
-import { enter, EVENTS, make } from "./events.ts";
-import { rows, screen, type Tab } from "./flows.ts";
+import { enter, EVENTS, filled, idOf, make, place } from "./events.ts";
+import { press, rows, screen, type Tab } from "./flows.ts";
 import { FRIDAY, h, names, opened } from "./ledger.ts";
 import { facts } from "./reserve.ts";
 
 const NEW = `${EVENTS}/new`;
-const idOf = (path: string) => path.split("/").at(-1) ?? "";
 /** ひととおりの欄を、はじめの値とは違うものにした、A と B の 2 面を使う大会 */
 const CUP = {
   type: "tournament",
@@ -30,28 +29,8 @@ const CUP = {
   "price-student-visitor": "12000",
 };
 
-const attribute = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(` ${tag}`)?.[1] ?? "";
-/** 作る画面を、そのまま送ったときに、ブラウザが送る値。一覧の欄で、どれも選ばれていなければ、先頭のもの */
-function filled(html: string) {
-  const [, form = assert.fail("作る欄が無い")] =
-    new RegExp(`<form method="post" action="${NEW}"[^>]*>(.*?)</form>`, "s").exec(html) ?? [];
-  const sent: Record<string, string> = {};
-  for (const tag of names(form, /<input ([^>]*)>/g))
-    if (attribute(tag, "type") !== "checkbox" || tag.endsWith(" checked"))
-      sent[attribute(tag, "name")] = attribute(tag, "value");
-  for (const [, tag = "", value = ""] of form.matchAll(/<textarea ([^>]*)>([^<]*)</g))
-    sent[attribute(tag, "name")] = value;
-  for (const [, id = "", options = ""] of form.matchAll(/<select id="([^"]*)"[^>]*>(.*?)<\/select>/gs))
-    sent[id] = /value="([^"]*)" selected/.exec(options)?.[1] ?? attribute(options, "value");
-  return sent;
-}
 /** 「複製する」を押した画面 */
 const copy = (tab: Tab, path: string, query = "") => tab.get(`${path}/copy${query}`);
-/** 日時とコートの欄 */
-const place = (html: string) => {
-  const { date, start, end, ...rest } = filled(html);
-  return [date, start, end, ...Object.keys(rest).filter((name) => name.startsWith("court-"))];
-};
 /** やめるリンクの先 */
 const back = (html: string) => names(html, /<a class="btn btn-plain" href="([^"]*)">やめる<\/a>/g);
 const contents = (app: App) =>
@@ -120,7 +99,7 @@ test("決めていない所は、空のまま複製する。表に出すかは�
 test("中止したイベントと、終わったイベントも、もとにできる。日付は、1 週間後も過ぎていれば、今日から先の、はじめの同じ曜日にする", async (t) => {
   const { app, tab } = await opened(t);
   const canceled = await make(tab, CUP);
-  await tab.post(`${canceled}/cancel`);
+  await press(tab, `${canceled}/cancel`, "中止する");
   assert.deepEqual(screen(await tab.get(canceled)).links, [`${canceled}/copy 複製する`]);
   const page = await copy(tab, canceled);
   assert.deepEqual(place(page.text), ["2027-01-01", String(h(10)), String(h(16)), "court-A", "court-B"]);
@@ -207,7 +186,7 @@ test("同じ内容のイベントがある日時には、複製できない。�
   assert.deepEqual([rows(app, "event").length, rows(app, "courtUse").length], [1, 1]);
   assert.match((await tab.post(NEW, next)).location ?? "", /\?done=created$/);
   await refused({});
-  await tab.post(`${path}/cancel`);
+  await press(tab, `${path}/cancel`, "中止する");
   assert.match((await tab.post(NEW, { ...next, date: FRIDAY })).location ?? "", /\?done=created$/);
   assert.equal(rows(app, "event").length, 3);
   assert.deepEqual(rows(app, "event", "startAt")[0], rows(app, "event", "startAt")[2]);

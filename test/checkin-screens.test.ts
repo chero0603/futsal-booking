@@ -8,6 +8,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { booking, event, log, noMail, span, STAFF } from "./booking.ts";
+import { seen } from "./events.ts";
 import {
   addMember,
   addStaff,
@@ -62,7 +63,7 @@ async function apply(app: App, start: number, end: number, v: ApplyOver = {}) {
   const id = await entryStore(DB).add(
     "t1",
     {
-      eventId,
+      event: await seen(app, eventId),
       customer: { userId: null, email, name: "鈴木 花子", phone: "09000000002" },
       counts: { general: people },
       price: people * 1500,
@@ -285,7 +286,7 @@ test("きょうのイベントの申し込みも、コートの予約といっ�
     await apply(app, 12, 13),
   ];
   const canceled = others.at(-1)?.eventId ?? "";
-  await eventStore(app.bindings.DB).cancel("t1", canceled, log(), NOTICES);
+  await eventStore(app.bindings.DB).cancel("t1", { id: canceled, version: 1 }, log(), NOTICES);
   const tab = app.browser();
   await identify(app, tab);
   const page = await tab.get(pathOf(app));
@@ -358,7 +359,11 @@ test("申し込みも、スタッフが先に受け付けたか、取り消し�
     null,
     NONE,
   ]);
-  assert.deepEqual(await raced(() => events.cancel("t1", eventId, log(), NOTICES)), ["canceled", null, NONE]);
+  assert.deepEqual(await raced(() => events.cancel("t1", { id: eventId, version: 1 }, log(), NOTICES)), [
+    "canceled",
+    null,
+    NONE,
+  ]);
   assert.deepEqual(checkins(app), []);
 });
 

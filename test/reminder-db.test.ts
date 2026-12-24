@@ -557,7 +557,7 @@ async function entered(t: TestContext) {
     (await entries.add(
       "t1",
       {
-        eventId,
+        event: (await events.find("t1", eventId)) ?? assert.fail(),
         customer: { ...TARO, email, userId },
         counts: { general: people },
         price: 1500 * people,
@@ -577,8 +577,10 @@ async function entered(t: TestContext) {
     /** 申し込み（初めは、TARO のもの）を取り消す */
     cancel: (entryId: string = id) => entries.cancel("t1", { ...seenEntry(entryId), eventId }, 0, log(), null, null),
     /** イベントの over の所だけを直す（version は、直す前の版） */
-    change: (over: Partial<Parameters<typeof events.change>[2]>, version = 1) =>
-      events.change("t1", { id: eventId, version }, { ...event(), ...over }, log(), null),
+    change: async (over: Partial<Parameters<typeof events.change>[2]>, version = 1) => {
+      const before = (await events.find("t1", eventId)) ?? assert.fail();
+      return events.change("t1", { id: eventId, version }, { ...before, ...over }, log(), null);
+    },
     /** 届いたお知らせの、宛先とイベント */
     got: () => o.sent.map(({ to, text }) => `${to} ${/^(?:イベント|コート)：(.*)$/m.exec(text)?.[1]}`),
   };
@@ -683,7 +685,10 @@ test("送信待ちの間に申し込みを取り消すか、イベントを中�
   assert.equal(o.queued(), 3, "取り消しのほかは、そのまま送る");
   assert.equal(await o.cancel(canceled), true);
   assert.equal(o.queued(), 2);
-  assert.equal(await o.events.cancel("t1", o.eventId, log(), { entered: NOTICE, waiting: null }), true);
+  assert.equal(
+    await o.events.cancel("t1", { id: o.eventId, version: 1 }, log(), { entered: NOTICE, waiting: null }),
+    true,
+  );
   await o.cron();
   o.at(18, 5);
   await o.cron();
@@ -699,9 +704,9 @@ test("送信待ちの間にイベントの名前を変えたら、新しい名�
   await o.enter(other, "other@example.jp");
   o.at(18);
   await o.enqueue();
-  assert.equal(await o.change({ about: "持ち物は、飲み物だけ", capacity: 20 }), true);
+  assert.equal(await o.change({ about: "持ち物は、飲み物だけ", capacity: 20 }), "changed");
   assert.equal(o.queued(), 2);
-  assert.equal(await o.change({ name: "夜の個サル" }, 2), true);
+  assert.equal(await o.change({ name: "夜の個サル" }, 2), "changed");
   assert.deepEqual([o.queued(), o.marks("eventEntry")], [1, [null, "2026-12-24T09:00:00.000Z"]]);
   await o.cron();
   o.at(18, 5);

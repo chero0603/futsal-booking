@@ -120,7 +120,8 @@ test("回と一緒に、申し込みの数と、施設の料金の種類を読�
   fill(app.db, id, 5, "canceled");
   const store = eventStore(app.bindings.DB);
   const [event] = await store.search(["f1"], { ...ASKED, date: FRIDAY });
-  const { courts: _courts, waiting: _waiting, ...same } = (await store.find("f1", id)) ?? assert.fail();
+  const found = (await store.find("f1", id)) ?? assert.fail();
+  const { courts: _courts, hasEntries: _hasEntries, waiting: _waiting, ...same } = found;
   assert.deepEqual(event, { ...same, tenantId: "f1", kinds: [{ id: "general", hidden: false }] });
   assert.equal(event.entered, 4);
 });

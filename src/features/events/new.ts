@@ -1,21 +1,21 @@
 // イベントを作る・複製する（docs/booking.md「イベント」）。毎週くり返すこともできる。複製は、もとの内容を入れた作る欄を開くだけで、
 // 作る経路は同じ。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
-import { clock } from "../../domain/court-rate.ts";
-import { countError, EVENT_TYPE_IDS, EVENT_TYPES, timeError, timesOpen, unavailable } from "../../domain/event.ts";
-import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
-import { copyDate, LEDGER_DAYS, ledgerCourts, staffRules, weeksFrom } from "../../domain/ledger.ts";
-import { fullDate, placeText } from "../../domain/schedule.ts";
+import { countError, EVENT_TYPE_IDS, EVENT_TYPES } from "../../domain/event.ts";
+import { dateOf, timeOf } from "../../domain/jst.ts";
+import { copyDate, weeksFrom } from "../../domain/ledger.ts";
+import { placeText } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues, readPrices, sentValues } from "../../http/forms.ts";
-import { eventLink, movedTo, onStaffEvent, opened, shownKinds, usesOn } from "../../http/ledger.ts";
+import { eventLink, movedTo, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
-import { contentValues, DEADLINES, errorList, limitForm, typeForm, WEEKS, whenForm } from "./forms.ts";
+import { contentValues, DEADLINES, errorList, isGone, limitForm, typeForm, type Values, WEEKS } from "./forms.ts";
+import { placeChoices, placeValues, readPlace, refusalsOf } from "./place.ts";
 import { newBody, noCourtBody } from "./views.ts";
 
 export const newEvent = new Hono<AppEnv>();
@@ -24,100 +24,48 @@ const PATH = "/staff/t/:id/events/new";
 const SAME = "同じ内容で、もう入っています。ほかの日時かコートを選んでください。";
 const listOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/events`;
 
-type Values = Record<string, string>;
-/** 面の欄の id */
-const fieldOf = ({ id }: { id: string }) => `court-${id}`;
-
-/** イベントに使える面（1 面のコート）と、選べる時刻。courts は、台帳の行のコート（つなげて貸すコートも入る） */
-function placeFor(o: OpenedFacility) {
-  const kinds = shownKinds(o);
-  const courts = ledgerCourts(o.facility.courts, kinds, []);
-  return {
-    kinds,
-    courts,
-    surfaces: courts.filter(({ parts }) => !parts),
-    times: timesOpen(courts, o.facility.step),
-  };
-}
-type Place = ReturnType<typeof placeFor>;
-
 /** 作る欄。values の from は、複製するもとのイベントの ID（やめると、そこに戻る） */
 function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] = [], status: 200 | 400 = 200) {
-  const { kinds, surfaces, times } = placeFor(o);
-  const today = dateOf(new Date());
+  const choices = placeChoices(o);
   const settings = isManager(o.role) ? `/staff/t/${o.tenant.id}/settings/courts` : null;
-  const body = times.length
+  const body = choices.times.length
     ? newBody({
+        ...choices,
         action: `${listOf(o)}/new`,
         back: values["from"] ? eventLink(o, values["from"]) : listOf(o),
         values,
         errors,
         types: EVENT_TYPE_IDS.map((id) => ({ value: id, label: EVENT_TYPES[id].label })),
-        min: today,
-        max: addDays(today, LEDGER_DAYS),
-        times: times.map((at) => ({ value: String(at), label: clock(at) })),
         weeks: WEEKS.map((count) => ({ value: String(count), label: count > 1 ? `${count} 回` : "しない" })),
-        courts: surfaces.map((court) => ({ id: fieldOf(court), name: court.name })),
         deadlines: DEADLINES,
-        kinds,
+        kinds: shownKinds(o),
       })
     : noCourtBody(settings);
   return render(c, "イベントを作る", body, { frame: tenantFrame(c, o), wide: true, form: true, status });
 }
 
-/**
- * prefix で始まる欄のうち、いまの画面の欄（fields）に無いものに、値が入っているか（画面を開いている間か、複製するもとのイベントを作った
- * 後に、隠されたとき）
- */
-const isGone = (sent: Values, prefix: string, fields: string[]) =>
-  Object.entries(sent).some(([name, value]) => name.startsWith(prefix) && value.trim() && !fields.includes(name));
-
 /** 送られた値を、すべて確かめる。誤りは、画面の順に並べる */
-function readNew({ kinds, surfaces, times }: Place, sent: Values, now: Date) {
+function readNew(o: OpenedFacility, sent: Values, now: Date) {
+  const kinds = shownKinds(o);
   const what = checkValues(typeForm, sent);
-  const when = checkValues(whenForm(times), sent);
+  const placed = readPlace(o, sent, now);
   const limit = checkValues(limitForm, sent);
   const { prices, errors: priceErrors } = readPrices(kinds, sent);
-  const chosen = surfaces.filter((court) => sent[fieldOf(court)]);
-  const isCourtGone = isGone(sent, "court-", surfaces.map(fieldOf));
   const priceFields = kinds.flatMap(({ id }) => [`price-${id}-visitor`, `price-${id}-member`]);
   const errors: FieldError[] = [
     ...(what.ok ? [] : what.errors),
-    ...(when.ok ? errorList(timeError(when.data, now)) : when.errors),
-    ...(isCourtGone ? errorOn("courts", "選んだコートに、使えなくなったものがあります。選び直してください。") : []),
-    ...(isCourtGone || chosen.length ? [] : errorOn("courts", "コートを、1 つ以上選んでください。")),
+    ...(placed.ok ? [] : placed.errors),
     ...(limit.ok ? [] : limit.errors),
     ...(what.ok && limit.ok ? errorList(countError(what.data.type, limit.data, 0)) : []),
     ...(isGone(sent, "price-", priceFields)
       ? errorOn(priceFields[0] ?? "", "料金を入れた種類に、使えなくなったものがあります。確かめてください。")
       : priceErrors),
   ];
-  return what.ok && when.ok && limit.ok && !errors.length
-    ? ({ ok: true, event: { ...what.data, ...limit.data, prices }, when: when.data, chosen } as const)
+  return what.ok && placed.ok && limit.ok && !errors.length
+    ? ({ ok: true, event: { ...what.data, ...limit.data, prices }, placed } as const)
     : ({ ok: false, errors } as const);
 }
 type New = Extract<ReturnType<typeof readNew>, { ok: true }>;
-
-/** コートを押さえられない日と、そのわけ */
-async function refusedDays(c: C, o: OpenedFacility, { courts, kinds }: Place, { when, chosen }: New, dates: string[]) {
-  const rules = staffRules(o.facility.step, new Date());
-  const days = await Promise.all(
-    dates.map(async (date) =>
-      unavailable({ date, courts, kinds, uses: await usesOn(c, o, date), ...rules }, chosen, when),
-    ),
-  );
-  return days.filter(({ taken, closed }) => taken.length || closed.length);
-}
-const refusedText = (refused: Awaited<ReturnType<typeof refusedDays>>, weeks: number) =>
-  [
-    weeks > 1 ? "入れられない日があるので、1 つも作っていません" : "コートに入れられないので、作っていません",
-    ...refused.flatMap(({ date, taken, closed }) => [
-      ...(taken.length ? [`${fullDate(date)}は、${taken.join("・")}がふさがっています`] : []),
-      ...(closed.length ? [`${fullDate(date)}は、${closed.join("・")}の営業時間の外です`] : []),
-    ]),
-  ]
-    .map((sentence) => `${sentence}。`)
-    .join("");
 
 /** 比べるための、作るときに決めるもの（日時とコートのほか）のすべて */
 const contentOf = ({ type, name, about, capacity, minimum, closeHours, showName, prices }: New["event"]) =>
@@ -127,8 +75,8 @@ type Times = Parameters<C["var"]["store"]["events"]["add"]>[1]["times"];
  * 中身がすべて同じイベントが、もうすべての日にあれば（二重に送られた）、その 1 つめ。どこかを直して送り直したものは、先のイベントとは
  * 別のものとする（直したことが、黙って消えないように）
  */
-async function sameEvent(c: C, o: OpenedFacility, { event, chosen }: New, times: Times) {
-  const courts = chosen.map(({ name }) => name).join();
+async function sameEvent(c: C, o: OpenedFacility, { event, placed }: New, times: Times) {
+  const courts = placed.chosen.map(({ name }) => name).join();
   const isSame = (e: Event, { startAt, endAt }: Times[number]) =>
     contentOf(e) === contentOf(event) &&
     e.startAt.getTime() === startAt.getTime() &&
@@ -159,19 +107,13 @@ newEvent.get(
 
 /** もとのイベントを、作る欄の値にする。日時は、1 週間後の同じ時間か、台帳でつかんで動かした先（moved） */
 function copied(event: Event, moved: ReturnType<typeof movedTo>, now: Date): Values {
-  const { id, type, startAt, endAt, prices } = event;
-  const date = dateOf(startAt);
-  const courtIds = moved?.court ? [moved.court] : event.courtIds;
+  const { id, type, startAt, prices } = event;
   return {
     from: id,
     type,
     ...contentValues(event),
-    date: copyDate(date, dateOf(now)),
-    start: String(minutesOf(date, startAt)),
-    end: String(minutesOf(date, endAt)),
-    ...moved,
+    ...placeValues(event, moved ?? { date: copyDate(dateOf(startAt), dateOf(now)) }),
     weeks: "1",
-    ...Object.fromEntries(courtIds.map((courtId) => [fieldOf({ id: courtId }), "1"])),
     ...Object.fromEntries(
       Object.entries(prices).flatMap(([kind, { visitor, member }]) => [
         [`price-${kind}-visitor`, String(visitor)],
@@ -187,7 +129,7 @@ newEvent.get(
   onStaffEvent((c, o, event) => {
     const now = new Date();
     const values = copied(event, movedTo(c), now);
-    const v = readNew(placeFor(o), values, now);
+    const v = readNew(o, values, now);
     return newPage(c, o, values, v.ok ? [] : v.errors);
   }),
 );
@@ -197,13 +139,13 @@ newEvent.post(
   opened(async (c, o) => {
     const now = new Date();
     const sent = await sentValues(c);
-    const place = placeFor(o);
-    const v = readNew(place, sent, now);
+    const v = readNew(o, sent, now);
     if (!v.ok) return newPage(c, o, sent, v.errors, 400);
 
-    const { date, start, end, weeks } = v.when;
+    const { when, chosen } = v.placed;
+    const { date, start, end, weeks } = when;
     const dates = weeksFrom(date, now).slice(0, weeks);
-    const names = v.chosen.map(({ name }) => name).join("・");
+    const names = chosen.map(({ name }) => name).join("・");
     const times = dates.map((day) => {
       const span = { startAt: timeOf(day, start), endAt: timeOf(day, end) };
       return { ...span, detail: placeText(names, span) };
@@ -211,12 +153,12 @@ newEvent.post(
     const show = (id: string) =>
       c.redirect(weeks > 1 ? `${listOf(o)}?done=weekly` : `${eventLink(o, id)}?done=created`);
 
-    const refused = await refusedDays(c, o, place, v, dates);
+    const refused = await refusalsOf(c, o, v.placed, dates);
     const id = refused.length
       ? null
       : await c.var.store.events.add(
           o.tenant.id,
-          { ...v.event, courtIds: v.chosen.map((court) => court.id), times },
+          { ...v.event, courtIds: chosen.map((court) => court.id), times },
           staffActor(c, o),
         );
     if (id) return show(id);
@@ -224,7 +166,9 @@ newEvent.post(
     // 複製（from）なら、もとのイベントか、毎週くり返したほかの回かもしれないので、作ったものとしては見せない
     if (same) return sent["from"] ? newPage(c, o, sent, errorOn("courts", SAME), 400) : show(same.id);
     // 空きを確かめた後に、ほかの人が入れたなら、もう一度確かめて、ふさがった日を出す
-    const latest = refused.length ? refused : await refusedDays(c, o, place, v, dates);
-    return newPage(c, o, sent, errorOn("courts", refusedText(latest, weeks)), 400);
+    const latest = refused.length ? refused : await refusalsOf(c, o, v.placed, dates);
+    const lead =
+      weeks > 1 ? "入れられない日があるので、1 つも作っていません。" : "コートに入れられないので、作っていません。";
+    return newPage(c, o, sent, errorOn("courts", lead + latest.join("")), 400);
   }),
 );

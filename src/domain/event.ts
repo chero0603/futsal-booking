@@ -3,7 +3,7 @@ import type { BookingDay } from "./booking.ts";
 import { clock, type CourtRate, DAY_END, type RateKind, yen } from "./court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "./jst.ts";
 import { canUse, LEDGER_DAYS, weeksFrom } from "./ledger.ts";
-import { fullDate, isTaken, TIMES } from "./schedule.ts";
+import { fullDate, isTaken, type Period, placeText, TIMES } from "./schedule.ts";
 
 /** イベントの種類と、申し込みを数える単位 */
 export const EVENT_TYPES = {
@@ -42,7 +42,7 @@ export function leastPrice(prices: CourtRate["prices"], kinds: Pick<RateKind, "i
   return `${yen(least)}${least === amounts.at(-1) ? "" : "から"}`;
 }
 
-/** 作った後に直せる内容。minimum は、最少の開催人数（決めなければ null） */
+/** 作った後に、いつでも直せる内容。minimum は、最少の開催人数（決めなければ null） */
 export type EventContent = {
   name: string;
   about: string;
@@ -52,7 +52,7 @@ export type EventContent = {
   showName: boolean;
 };
 
-/** 新しいイベントの日時（時刻は、0 時からの分）と、毎週くり返す回数の誤り（欄と文） */
+/** これから入れる日時（時刻は、0 時からの分）と、毎週くり返す回数の誤り（欄と文） */
 export function timeError(v: { date: string; start: number; end: number; weeks: number }, now: Date) {
   const today = dateOf(now);
   if (v.date < today || v.date > addDays(today, LEDGER_DAYS))
@@ -88,9 +88,14 @@ const LABELS = [
   ["closeHours", "締め切り"],
   ["showName", "表に出すか"],
 ] as const satisfies readonly (readonly [keyof EventContent, string])[];
-/** 直した所の名前。操作の記録に残す。同じなら空 */
-export const contentChange = (before: EventContent, after: EventContent) =>
-  LABELS.flatMap(([key, label]) => (before[key] === after[key] ? [] : [label])).join("、");
+/** 内容と、日時と、使う面の名前 */
+type Placed = EventContent & Period & { courts: string[] };
+/** 操作の記録に残す、直した所。コートと日時は、前と後。ほかは、直した所の名前だけ。同じなら空 */
+export function contentChange(before: Placed, after: Placed) {
+  const [from, to] = [before, after].map((event) => placeText(event.courts.join("・"), event));
+  const changed = LABELS.flatMap(([key, label]) => (before[key] === after[key] ? [] : [label]));
+  return [...(from === to ? [] : [`${from} → ${to}`]), ...changed].join("、");
+}
 
 /** はじまりとおわりに選べる時刻。どれかの曜日に、どれかのコートが開いている時間の、刻みごと */
 export function timesOpen(courts: { rates: CourtRate[] }[], step: number) {

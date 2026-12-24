@@ -65,6 +65,31 @@ ${settings ? html`<a class="btn" href="${settings}">コートと料金を足す<
 type Filled = { values: Record<string, string>; errors: FieldError[] };
 const valueOf = ({ values, errors }: Filled, id: string) => ({ id, value: values[id] ?? "", errors });
 
+/** 日時とコートの欄の選択肢。weeks は、毎週くり返す回数（作るときだけ） */
+type PlaceChoices = {
+  /** 選べる日の、はじめと終わり */
+  min: string;
+  max: string;
+  times: Choice[];
+  weeks?: Choice[];
+  /** 使う面（1 面のコート）と、その欄の id */
+  courts: { id: string; name: string }[];
+};
+const placeFields = (v: Filled & PlaceChoices) => html`
+${dateField({ ...valueOf(v, "date"), label: "日付", required: true, min: v.min, max: v.max })}
+<div class="pair">
+${choiceField({ ...valueOf(v, "start"), label: "はじまり", choices: v.times })}
+${choiceField({ ...valueOf(v, "end"), label: "おわり", choices: v.times })}
+</div>
+${v.weeks ? choiceField({ ...valueOf(v, "weeks"), label: "毎週くり返す", choices: v.weeks }) : ""}
+${groupField({
+  id: "courts",
+  label: "コート",
+  required: true,
+  errors: v.errors,
+  content: html`<div class="choices">${v.courts.map(({ id, name }) => checkField({ id, label: name, checked: Boolean(v.values[id]) }))}</div>`,
+})}`;
+
 const nameFields = (v: Filled) => html`
 ${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: MAX_NAME })}
 ${areaField({ ...valueOf(v, "about"), label: "説明", hint: "対象やレベル、持ち物など。お客さんに見えます。", maxlength: MAX_ABOUT })}`;
@@ -82,21 +107,16 @@ ${choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り
 ${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(v.values["showName"]) })}
 <p class="hint">外すと、表では「予約済み」になり、一覧にも出ません。リンクを知っている人だけが開けます。</p>`;
 
-/** 新しいイベントの欄。courts は、使う面（1 面のコート）と、その欄の id。複製するときは、もとのイベント（from）も送る */
+/** 新しいイベントの欄。複製するときは、もとのイベント（from）も送る */
 export const newBody = (
-  v: Filled & {
-    action: string;
-    back: string;
-    types: Choice[];
-    /** 選べる日の、はじめと終わり */
-    min: string;
-    max: string;
-    times: Choice[];
-    weeks: Choice[];
-    courts: { id: string; name: string }[];
-    deadlines: Choice[];
-    kinds: { id: string; name: string }[];
-  },
+  v: Filled &
+    PlaceChoices & {
+      action: string;
+      back: string;
+      types: Choice[];
+      deadlines: Choice[];
+      kinds: { id: string; name: string }[];
+    },
 ): Html => html`
 <h1>イベントを作る</h1>
 ${errorSummary(v.errors)}
@@ -108,19 +128,7 @@ ${choiceField({ ...valueOf(v, "type"), label: "種類", choices: v.types })}
 ${nameFields(v)}
 </div></section>
 <section><h2>日時とコート</h2><div class="stack">
-${dateField({ ...valueOf(v, "date"), label: "日付", required: true, min: v.min, max: v.max })}
-<div class="pair">
-${choiceField({ ...valueOf(v, "start"), label: "はじまり", choices: v.times })}
-${choiceField({ ...valueOf(v, "end"), label: "おわり", choices: v.times })}
-</div>
-${choiceField({ ...valueOf(v, "weeks"), label: "毎週くり返す", choices: v.weeks })}
-${groupField({
-  id: "courts",
-  label: "コート",
-  required: true,
-  errors: v.errors,
-  content: html`<div class="choices">${v.courts.map(({ id, name }) => checkField({ id, label: name, checked: Boolean(v.values[id]) }))}</div>`,
-})}
+${placeFields(v)}
 </div></section>
 <section><h2>定員と締め切り</h2><div class="stack">
 ${limitFields(v)}
@@ -136,14 +144,15 @@ ${priceFields({ ...v, label: "の料金", missing: "申し込めません。" })
 </div>
 </form>`;
 
-/** version は、直す人が見ている版 */
+/** choices は、日時とコートの欄の選択肢（もう変えられなければ null）。version は、直す人が見ている版 */
 export const editBody = (
   v: Filled & {
     action: string;
     back: string;
-    /** 直しているイベントの日時と、種類・コート */
+    /** いまの日時と、種類・コート */
     when: string;
     place: string;
+    choices: PlaceChoices | null;
     version: string;
     notice: string | null;
     deadlines: Choice[];
@@ -152,10 +161,11 @@ export const editBody = (
 <h1>イベントを直す</h1>
 ${alert(v.notice)}
 ${errorSummary(v.errors)}
-<p>${v.when}<br>${v.place}</p>
-<p class="hint">種類・日時・コート・料金は、変えられません。変えるときは、中止して、作り直してください。</p>
-<form method="post" action="${v.action}" class="stack">
+<dl><dt>いまの日時とコート</dt><dd>${v.when}<br>${v.place}</dd></dl>
+<p class="hint">${v.choices ? "種類と料金" : "種類・日時・コート・料金"}は、変えられません。変えるときは、中止して、作り直してください。</p>
+<form method="post" action="${v.action}" class="stack" novalidate>
 <input type="hidden" name="version" value="${v.version}">
+${v.choices ? placeFields({ ...v, ...v.choices }) : ""}
 ${nameFields(v)}
 ${limitFields(v)}
 <button type="submit" class="btn">保存する</button>

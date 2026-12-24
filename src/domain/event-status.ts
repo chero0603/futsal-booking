@@ -43,6 +43,15 @@ export function statusText(event: Event, now: Date) {
 export const canChange = ({ canceledAt, endAt }: { canceledAt: Date | null; endAt: Date }, now: Date) =>
   !canceledAt && now < endAt;
 
+/**
+ * 日時とコートを変えることができるか。申し込みが 1 件でも入ったら（後で取り消したものも）、できない。キャンセル待ちは、満員のときに
+ * だけ入るので、申し込みがあるかだけを見ればよい
+ */
+export const canMove = (
+  { hasEntries, ...event }: Parameters<typeof canChange>[0] & { hasEntries: boolean },
+  now: Date,
+) => canChange(event, now) && !hasEntries;
+
 /** もうすぐ始まるのに、最少の開催人数に足りないか */
 export const isShort = (event: Event, now: Date) =>
   !event.canceledAt &&

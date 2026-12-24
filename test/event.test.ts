@@ -111,8 +111,18 @@ test("定員は、申し込み済みの数より少なくできない。最少�
   });
 });
 
-test("直した記録には、どれを変えたかだけを書く", () => {
-  const before = { name: "個サル", about: "", capacity: 15, minimum: 8, closeHours: 1, showName: true };
+test("直した記録には、日時とコートは前と後を、ほかは、どれを変えたかだけを書く", () => {
+  const before = {
+    startAt: at(FRIDAY, h(19)),
+    endAt: at(FRIDAY, h(21)),
+    courts: ["Aコート"],
+    name: "個サル",
+    about: "",
+    capacity: 15,
+    minimum: 8,
+    closeHours: 1,
+    showName: true,
+  };
   const change = (over: Partial<Parameters<typeof contentChange>[0]>) => contentChange(before, { ...before, ...over });
   assert.equal(change({}), "");
   assert.equal(change({ name: "朝サル" }), "名前");
@@ -122,6 +132,12 @@ test("直した記録には、どれを変えたかだけを書く", () => {
   assert.equal(change({ closeHours: 0 }), "締め切り");
   assert.equal(change({ showName: false }), "表に出すか");
   assert.equal(change({ name: "朝サル", capacity: 12, showName: false }), "名前、定員、表に出すか");
+  const from = "Aコート 2026-12-25 19:00〜21:00 → ";
+  assert.equal(change({ endAt: at(FRIDAY, h(22)) }), `${from}Aコート 2026-12-25 19:00〜22:00`);
+  assert.equal(
+    change({ courts: ["Aコート", "Bコート"], name: "朝サル" }),
+    `${from}Aコート・Bコート 2026-12-25 19:00〜21:00、名前`,
+  );
 });
 
 test("選べる時刻は、どれかの曜日に、どれかのコートが開いている時間の、刻みごと。閉まる時刻も入る", () => {

@@ -93,9 +93,10 @@ ${body}
 export const alert = (text?: string | null, kind: "error" | "info" = "error") =>
   text ? html`<p class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : "";
 
-export const postButton = (action: string, label: string, cls = "btn") => html`
+/** version は、押す人が見ていた版（ボタンの値として送り、変わっていないかを確かめる） */
+export const postButton = (action: string, label: string, cls = "btn", version?: number) => html`
 <form method="post" action="${action}">
-<button type="submit" class="${cls}">${label}</button>
+<button type="submit"${version === undefined ? "" : html` name="version" value="${String(version)}"`} class="${cls}">${label}</button>
 </form>`;
 
 /** 新しい順の一覧のページ送り。link は、そのページの URL */
