@@ -1,4 +1,4 @@
-// e2e の項目: 前の日の 18 時に、コートの予約とイベントの申し込みのお知らせのメールが届く。5 分ごとの処理を、時刻を進めて動かす。だれに送るかの決まりは
+// e2e の項目: 前の日の 18 時に、コートの予約とイベントの申し込みのお知らせのメールが届く。1 分ごとの処理を、時刻を進めて動かす。だれに送るかの決まりは
 // test/reminder.test.ts、2 通にしないことは test/reminder-db.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
@@ -48,11 +48,11 @@ function enter(email, start, people, { price, ...event }) {
   });
   return confirm(email, `/f/tsukimi/events/${id}/entry?n-general=${people}`);
 }
-/** 5 分ごとの処理を、date の hour 時 minute 分に動かし、終わるまで待つ。その間に届いた、この施設の予約のメールを返す */
+/** 1 分ごとの処理を、date の hour 時 minute 分に動かし、終わるまで待つ。その間に届いた、この施設の予約のメールを返す */
 async function cron(date, hour, minute = 0) {
   const mark = log.length;
   const time = timeOf(date, hour * 60 + minute).getTime();
-  const query = new URLSearchParams({ cron: "*/5 * * * *", time: String(time) });
+  const query = new URLSearchParams({ cron: "* * * * *", time: String(time) });
   const res = await fetch(`${B}/cdn-cgi/local/scheduled?${query}`);
   assert.equal(res.status, 200, await res.text());
   // メールは、処理が終わった後に、少し遅れてログに出ることがある

@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
+import type { Mail } from "../src/domain/mail.ts";
+import { sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { type App, startApp } from "./app.ts";
 import { addTenant } from "./flows.ts";
 import { T0 } from "./helpers.ts";
@@ -581,7 +583,7 @@ test("認証 API はコールバックの誤りも端末記録の例外も標準
   });
 });
 
-test("新しい端末の知らせ: メールアドレスが未確認か、送れない設定なら送らない。会員ごとに 1 時間 3 通まで", async (t) => {
+test("新しい端末の知らせ: メールアドレスが未確認か、送れない設定なら送らない。会員ごとに 1 時間 3 通まで。送れなくてもログインは続き、後で送り直す", async (t) => {
   const start = (config?: Parameters<typeof startApp>[1]) => {
     const app = startApp(t, config);
     addMember(app, "1", TARO);
@@ -625,7 +627,7 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
   await loginOnce(off);
   assert.deepEqual([errors.mock.callCount(), rows(off, "throttle", "key")], [0, []]);
 
-  // 送れなくてもログインは続く
+  // 送れなくてもログインは続く。知らせは送信待ちに残り、送れるようになれば届く
   t.mock.restoreAll();
   answerAs(t, { sub: "U-1", name: "太郎" });
   const failed = t.mock.method(console, "error", () => {});
@@ -633,9 +635,16 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
     config: { mail: { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" } },
   });
   await loginOnce(broken);
-  assert.match(String(failed.mock.calls[0]?.arguments[0]), /notification\.send_failed/);
+  assert.match(String(failed.mock.calls[0]?.arguments[0]), /notification\.retry/);
   assert.match(String(failed.mock.calls[0]?.arguments[0]), /"phase":"background"/);
   assert.doesNotMatch(JSON.stringify(failed.mock.calls[0]?.arguments), /メール送信が設定されていません/);
+  const sent: Mail[] = [];
+  const send = async (mail: Mail) => void sent.push(mail);
+  await sendPendingMails(broken.bindings.DB, send, () => new Date(Date.now() + MINUTE));
+  assert.deepEqual(
+    sent.map(({ to, subject }) => [to, subject]),
+    [[TARO, "【テスト会員】新しい端末またはブラウザからログインがありました"]],
+  );
 });
 
 test("新しい端末の知らせの地域: 画面から渡されたヘッダーの値を読む。読めなければ地域を入れない", async (t) => {

@@ -3,17 +3,17 @@ import type { AppConfig } from "../config.ts";
 import { remindMail } from "../domain/booking-mail.ts";
 import { needsReminder, reminderDay } from "../domain/reminder.ts";
 import { reminderStore } from "./db/reminders.ts";
-import { EVERY_FIVE_MINUTES } from "./notification-outbox.ts";
+import { EVERY_MINUTE } from "./notification-outbox.ts";
 
 /**
- * now（5 分ごとの処理の、決まった時刻）に知らせる予約と申し込みを、送信待ちに入れる。1 回に入れるのは、1 回に送れる数まで（先に入れて
+ * now（1 分ごとの処理の、決まった時刻）に知らせる予約と申し込みを、送信待ちに入れる。1 回に入れるのは、1 回に送れる数まで（先に入れて
  * おくと、送るまでの間に、書いたキャンセル料が古くなるため）
  */
 export async function enqueueReminders(db: D1Database, config: AppConfig, now: Date) {
   const day = reminderDay(now);
   if (!day) return;
   const store = reminderStore(db);
-  const reminders = (await store.targets(day, EVERY_FIVE_MINUTES.limit))
+  const reminders = (await store.targets(day, EVERY_MINUTE.limit))
     .filter((target) => needsReminder(target, day))
     .map((target) => {
       const { facility, phone, access, email: to, what } = target;

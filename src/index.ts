@@ -7,7 +7,7 @@ import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
 import { cleanupDrafts } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
 import { sendMail } from "./infra/mail.ts";
-import { dispatch, EVERY_FIVE_MINUTES } from "./infra/notification-outbox.ts";
+import { dispatch, EVERY_MINUTE } from "./infra/notification-outbox.ts";
 import { enqueueReminders } from "./infra/reminders.ts";
 import { connect } from "cloudflare:sockets";
 
@@ -40,7 +40,7 @@ export default {
           })
           .finally(() => log.finish()),
       );
-    if (controller.cron === "*/5 * * * *") {
+    if (controller.cron === "* * * * *") {
       const loaded = loadBindings(new Request("https://scheduled.futsal-booking.invalid"), env);
       if (!loaded.ok) {
         log.emit({ event: "config.invalid" });
@@ -52,7 +52,7 @@ export default {
       ctx.waitUntil(
         enqueueReminders(env.DB, config, new Date(controller.scheduledTime))
           .catch(() => log.emit({ event: "notification.enqueue_failed" }))
-          .then(() => dispatch(env.DB, (mail) => sendMail(config, secrets, mail, connect), log, EVERY_FIVE_MINUTES)),
+          .then(() => dispatch(env.DB, (mail) => sendMail(config, secrets, mail, connect), log, EVERY_MINUTE)),
       );
     }
   },

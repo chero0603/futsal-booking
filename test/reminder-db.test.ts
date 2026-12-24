@@ -8,7 +8,7 @@ import type { Mail } from "../src/domain/mail.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { EVERY_FIVE_MINUTES, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { EVERY_MINUTE, sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { enqueueReminders } from "../src/infra/reminders.ts";
 import {
   booking,
@@ -53,8 +53,8 @@ function opened(t: TestContext) {
     /** date の hour 時 minute 分にする */
     at: (hour: number, minute = 0, date = EVE) => t.mock.timers.setTime(timeOf(date, h(hour, minute)).getTime()),
     enqueue: () => enqueueReminders(binding, appConfig(), new Date()),
-    deliver: () => sendPendingMails(binding, send, undefined, quiet, EVERY_FIVE_MINUTES),
-    /** 5 分ごとの処理 */
+    deliver: () => sendPendingMails(binding, send, undefined, quiet, EVERY_MINUTE),
+    /** 1 分ごとの処理 */
     async cron() {
       await this.enqueue();
       await this.deliver();
@@ -481,7 +481,7 @@ function put({ db, rows }: ReturnType<typeof opened>, count: number, over: Recor
   for (let i = 1; i <= count; i++) add.run(`b${i}`, String(i).padStart(8, "0"), ...Object.values(row));
 }
 
-test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の処理で D1 を呼ぶのは、無料のプランの上限（50 回）より少ない", async (t) => {
+test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の処理で D1 を呼ぶ回数は、件数によらない", async (t) => {
   const o = await booked(t);
   put(o, 699);
   const calls: number[] = [];
@@ -489,7 +489,7 @@ test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の
   o.hook.before = () => {
     count++;
   };
-  for (let minute = 0; minute < 360; minute += 5) {
+  for (let minute = 0; minute < 360; minute++) {
     o.at(18, minute);
     count = 0;
     await o.cron();
@@ -498,7 +498,7 @@ test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の
   }
   const codes = o.sent.map(({ text }) => /^受付番号：(.*)$/m.exec(text)?.[1]);
   assert.deepEqual([codes.length, new Set(codes).size, o.queued()], [700, 700, 0]);
-  assert.equal(Math.max(...calls), 42, "読む 1 回と、入れる 1 回（まとめて流す）と、1 通につき 2 回");
+  assert.equal(Math.max(...calls), 32, "読む 1 回と、入れる 1 回（まとめて流す）と、1 通につき 2 回");
 });
 
 test("1 回に読むのは、知らせる予約だけ。知らせない予約が先にいくつ並んでいても、その回で知らせる", async (t) => {
@@ -512,7 +512,7 @@ test("1 回に読むのは、知らせる予約だけ。知らせない予約が
     o.db.exec(
       `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('no-email', 't1', '電話の人', '', '')`,
     );
-    put(o, EVERY_FIVE_MINUTES.limit, over);
+    put(o, EVERY_MINUTE.limit, over);
     o.at(18, 5);
     await o.cron();
     assert.deepEqual(o.times(), [FRIDAY_NIGHT], JSON.stringify(over));

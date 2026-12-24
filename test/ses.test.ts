@@ -84,7 +84,6 @@ test("SES の失敗: エラーの種類のヘッダーが空なら、本文の c
   assert.doesNotMatch(message, /taro@example\.jp/);
 });
 
-// 429 と 5xx は aws4fetch が待ちながら送り直すので、テストでは送り直さない 4xx で確かめる
 test("SES の失敗: 本文が JSON でなくても、本文は誤りの文に入れない", async () => {
   const message = await failureOf(new Response(`<html>${REJECTED_MESSAGE}</html>`, { status: 403 }));
   assert.doesNotMatch(message, /taro@example\.jp/);

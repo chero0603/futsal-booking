@@ -12,6 +12,10 @@ const rowSchema = z.object({
   attempts: z.number(),
 });
 
+/** 入れてから、送るのをやめるまで。断られ続ける宛先のメールが、いつまでも残って、送り直され続けないようにする */
+const KEEP_MS = 24 * 60 * 60_000;
+const expiryOf = (now: Date) => new Date(now.getTime() + KEEP_MS).toISOString();
+
 /** 前の日のお知らせ。id は、知らせる予約か申し込み。expiresAt を過ぎたら送らない */
 type Reminder = { id: string; expiresAt: Date };
 
@@ -23,31 +27,33 @@ export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date, reminder
   db
     .prepare(
       `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt", "remindId", "expiresAt")
-       SELECT ?, ?, ?, ?, 0, ?, ?, ?, ? WHERE changes() > 0`,
+       SELECT ?, ?, ?, ?, 0, 'ready', ?, ?, ? WHERE changes() > 0`,
     )
     .bind(
       crypto.randomUUID(),
       mail.to,
       mail.subject,
       mail.text,
-      "ready",
       now.toISOString(),
       reminder?.id ?? null,
-      reminder?.expiresAt.toISOString() ?? null,
+      reminder?.expiresAt.toISOString() ?? expiryOf(now),
     );
 
-/** イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文で送る文。body は、本文の値（?）を使う式 */
+/**
+ * イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文を、一斉のメールとして送る文。body は、本文の
+ * 値（?）を使う式
+ */
 export const toEveryone =
   (table: "eventEntry" | "eventWait", condition: string, body = "?") =>
   (db: D1Database, tenantId: string, eventId: string, { subject, text }: Notice, now: Date) =>
     db
       .prepare(
-        `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt")
-         SELECT lower(hex(randomblob(16))), p."email", ?, ${body}, 0, 'ready', ?
+        `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt", "bulk", "expiresAt")
+         SELECT lower(hex(randomblob(16))), p."email", ?, ${body}, 0, 'ready', ?, 1, ?
          FROM "${table}" v JOIN "customer" p ON p."tenantId" = v."tenantId" AND p."id" = v."customerId"
          WHERE v."tenantId" = ? AND v."eventId" = ? AND p."email" IS NOT NULL AND ${condition}`,
       )
-      .bind(subject, text, now.toISOString(), tenantId, eventId);
+      .bind(subject, text, now.toISOString(), expiryOf(now), tenantId, eventId);
 /** イベントに申し込んでいる全員に送る文 */
 export const enqueueToEntered = toEveryone("eventEntry", `v."status" <> 'canceled'`);
 /** 直前の文が行を変えたときだけ、イベントを待っている全員に送る文。置く所は、enqueueIfChanged と同じ */
@@ -58,9 +64,9 @@ export const mailOutboxStore = (db: D1Database) => ({
     const id = crypto.randomUUID();
     await db
       .prepare(
-        'INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt") VALUES (?, ?, ?, ?, 0, ?, ?)',
+        'INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt", "expiresAt") VALUES (?, ?, ?, ?, 0, ?, ?, ?)',
       )
-      .bind(id, mail.to, mail.subject, mail.text, state, now.toISOString())
+      .bind(id, mail.to, mail.subject, mail.text, state, now.toISOString(), expiryOf(now))
       .run();
     return id;
   },
@@ -73,9 +79,10 @@ export const mailOutboxStore = (db: D1Database) => ({
   },
 
   /**
-   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。前の日のお知らせは、reminders が true のときだけ、ほかのメールが
-   * 無くなってから取る。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、期限が過ぎたら取り直す。届いたか分からないので、
-   * お知らせなら取り直さない
+   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、一斉のメール、前の日のお知らせ（reminders が true の
+   * ときだけ）の順に取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールがたまっていても、新しいメールを
+   * 待たせないように）。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら取り直す。届いたか
+   * 分からないので、お知らせなら取り直さない
    */
   claimNext: (now: Date, lockedUntil: Date, reminders: boolean) =>
     one(
@@ -85,8 +92,8 @@ export const mailOutboxStore = (db: D1Database) => ({
           WHERE "id" = (
             SELECT "id" FROM "mailOutbox"
             WHERE "state" = 'ready' AND "nextAttemptAt" <= ?2 AND ("lockedUntil" IS NULL OR "lockedUntil" < ?2)
-              AND ("remindId" IS NULL OR ("unsure" = 0 AND "expiresAt" > ?2 AND ?3))
-            ORDER BY "remindId" IS NOT NULL, "nextAttemptAt", "id" LIMIT 1
+              AND "expiresAt" > ?2 AND ("remindId" IS NULL OR ("unsure" = 0 AND ?3))
+            ORDER BY "remindId" IS NOT NULL, "bulk", "attempts", "nextAttemptAt", "id" LIMIT 1
           )
           RETURNING "id", "to", "subject", "text", "attempts"`,
         )

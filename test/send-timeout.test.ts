@@ -1,13 +1,14 @@
 // メールの送信の時間の上限（docs/production.md「運用メモ」）。送り先（fetch）と時刻（AbortSignal.timeout）を差し替える
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import type { Secrets } from "../src/config.ts";
+import type { AppConfig, Secrets } from "../src/config.ts";
 import { sendCodeMail, sendMail } from "../src/infra/mail.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { appConfig, unusedConnect } from "./helpers.ts";
 
-/** 送信にかける時間の上限（docs/production.md「運用メモ」の 5 秒） */
-const LIMIT_MS = 5000;
+/** 送信にかける時間の上限（docs/production.md「運用メモ」）。確認コードは 5 秒、通知は 30 秒 */
+const CODE_LIMIT_MS = 5000;
+const NOTICE_LIMIT_MS = 30_000;
 
 const secrets: Secrets = {
   authSecret: "x".repeat(32),
@@ -25,36 +26,37 @@ afterEach(() => {
   mock.restoreAll();
 });
 
-for (const status of [429, 503]) {
-  test(`SES が ${status} を返し続けても、送り直しは 2 回までにして、待ちの合計が時間の上限より短いうちに、送れなかったことにする`, async () => {
-    // 送り直しの前の待ち（aws4fetch の setTimeout）は、本物の時間を待たずに進め、進めた時間を Date.now() で読む
-    mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
-    let calls = 0;
-    let sending = true;
-    mock.method(globalThis, "fetch", async () => {
-      calls++;
-      // 応答を受けた aws4fetch が待ちを始めてから、その待ちを終わらせる（送り終えた後は進めない）
-      setImmediate(() => sending && mock.timers.runAll());
-      return new Response("{}", { status });
-    });
-    await assert.rejects(
-      sendCodeMail(appConfig(), secrets, mail, unusedConnect),
-      new RegExp(`SES の送信に失敗しました（${status} `),
-    );
-    sending = false;
-    assert.equal(calls, 3);
-    assert.ok(Date.now() < LIMIT_MS, `待ちの合計が ${Date.now()} ミリ秒`);
+/** SES が status を返し続けるとき、1 通で外に送る回数と、送り直しの前の待ち（aws4fetch の setTimeout）の合計（ミリ秒） */
+async function attempts(send: typeof sendMail, status: number) {
+  // 待ちは、本物の時間を待たずに進め、進めた時間を Date.now() で読む
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  let calls = 0;
+  let sending = true;
+  mock.method(globalThis, "fetch", async () => {
+    calls++;
+    // 応答を受けた aws4fetch が待ちを始めてから、その待ちを終わらせる（送り終えた後は進めない）
+    setImmediate(() => sending && mock.timers.runAll());
+    return new Response("{}", { status });
   });
+  await assert.rejects(
+    send(appConfig(), secrets, mail, unusedConnect),
+    new RegExp(`SES の送信に失敗しました（${status} `),
+  );
+  sending = false;
+  return { calls, waited: Date.now() };
 }
 
-test("通知メールは画面が待たないので、上限をかけず、SES の 429 が 3 回続いても送り直して届ける", async () => {
-  const requested = shortenTimeouts();
-  let calls = 0;
-  mock.method(globalThis, "fetch", async () => new Response("{}", { status: ++calls <= 3 ? 429 : 200 }));
-  await sendMail(appConfig(), secrets, mail, unusedConnect);
-  assert.equal(calls, 4);
-  assert.deepEqual(requested, []);
-});
+for (const status of [429, 503]) {
+  test(`確認コードは、SES が ${status} を返し続けても、送り直しは 2 回までにして、待ちの合計が時間の上限より短いうちに、送れなかったことにする`, async () => {
+    const { calls, waited } = await attempts(sendCodeMail, status);
+    assert.equal(calls, 3);
+    assert.ok(waited < CODE_LIMIT_MS, `待ちの合計が ${waited} ミリ秒`);
+  });
+
+  test(`通知は、SES が ${status} を返したら、その場では送り直さない（送り直すのは、送信待ちの次の処理）`, async () => {
+    assert.deepEqual(await attempts(sendMail, status), { calls: 1, waited: 0 });
+  });
+}
 
 /** 接続を受けたまま応答しない送り先。fetch に渡した signal が止まったときだけ、fetch と同じく止まった理由で失敗する */
 function hangingFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -74,26 +76,28 @@ function shortenTimeouts(): number[] {
   return requested;
 }
 
-/** 送り方と、時間切れの誤りの入る所（SES は、届いたか分からない失敗の cause に入れる） */
-const sends: [string, () => Promise<void>, (e: unknown) => unknown][] = [
-  [
-    "SES",
-    () => sendCodeMail(appConfig(), secrets, mail, unusedConnect),
-    (e) => e instanceof MaybeSent && e.message === "SES の送信に失敗しました（応答を受け取れない）" && e.cause,
-  ],
-  ["Mailpit へのメール", () => sendCodeMail(mailpit, secrets, mail, unusedConnect), (e) => e],
+/** SES の、届いたか分からない失敗の cause */
+const inMaybeSent = (e: unknown) =>
+  e instanceof MaybeSent && e.message === "SES の送信に失敗しました（応答を受け取れない）" && e.cause;
+
+/** 送り方と、かける時間の上限と、時間切れの誤りの入る所（SES は、届いたか分からない失敗の cause に入れる） */
+const sends: [string, typeof sendMail, AppConfig, number, (e: unknown) => unknown][] = [
+  ["SES への確認コード", sendCodeMail, appConfig(), CODE_LIMIT_MS, inMaybeSent],
+  ["Mailpit への確認コード", sendCodeMail, mailpit, CODE_LIMIT_MS, (e) => e],
+  ["SES への通知", sendMail, appConfig(), NOTICE_LIMIT_MS, inMaybeSent],
+  ["Mailpit への通知", sendMail, mailpit, NOTICE_LIMIT_MS, (e) => e],
 ];
 
-for (const [name, send, reasonOf] of sends) {
+for (const [name, send, config, limit, reasonOf] of sends) {
   test(`${name}: 送り先が応答しなければ、時間の上限で打ち切って、送れなかったことにする`, {
     timeout: 2000,
   }, async () => {
     const requested = shortenTimeouts();
     mock.method(globalThis, "fetch", hangingFetch);
-    await assert.rejects(send(), (e) => {
+    await assert.rejects(send(config, secrets, mail, unusedConnect), (e) => {
       const reason = reasonOf(e);
       return reason instanceof Error && reason.name === "TimeoutError";
     });
-    assert.deepEqual(requested, [LIMIT_MS]);
+    assert.deepEqual(requested, [limit]);
   });
 }
