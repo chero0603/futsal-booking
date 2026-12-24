@@ -35,7 +35,7 @@ create table "booking" (
   "code" text not null unique, -- 受付番号（8 桁の数字）
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- arrived は受付済み、noShow は来なかった
   "cancelFee" integer, -- 取り消したときか、来なかったときに決めたキャンセル料（円）
-  "version" integer not null default 1, -- 直すか、受付の状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
+  "version" integer not null default 1, -- 直すか、受付か取り消しで状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
   "createdAt" text not null,
   unique ("tenantId", "id"),
   check ("startAt" < "endAt"),

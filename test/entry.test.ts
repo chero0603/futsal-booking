@@ -139,6 +139,21 @@ test("選んだ後の人数は、ほかの種類の人数を保つ", () => {
   );
 });
 
+test("選んだ後に残りが減って、申し込めない人数になっていても、減らすほうは選べる", () => {
+  const counts = (chosen: Record<string, number>) =>
+    shaped(CHOICES, choicesOf(event({ entered: 13 }), entryKinds(event(), KINDS), chosen)).map(({ options }) =>
+      options.map((option) => option.counts),
+    );
+  assert.deepEqual(counts({ general: 2, student: 2 }), [
+    [{ general: 0, student: 2 }, { general: 1, student: 2 }, null, null, null, null],
+    [{ general: 2, student: 0 }, { general: 2, student: 1 }, null, null, null, null],
+  ]);
+  assert.deepEqual(counts({ general: 3 }), [
+    [{ general: 0 }, { general: 1 }, { general: 2 }, null, null, null],
+    [null, null, null, null, null, null],
+  ]);
+});
+
 test("大会は 1 チームずつなので、料金の種類だけを選ぶ。種類が 1 つなら、選ぶものは無い", () => {
   const cup = event({ type: "tournament", capacity: 8 });
   assert.deepEqual(choicesOf(cup, entryKinds(cup, KINDS), { student: 1 }), [

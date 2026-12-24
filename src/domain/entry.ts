@@ -90,7 +90,8 @@ export function choicesOf(event: Event, kinds: ReturnType<typeof entryKinds>, co
       const next = { ...counts, [id]: count };
       return {
         label: `${count}人`,
-        counts: peopleOf(next) <= mostOf(event) ? next : null,
+        // 選んだ後に残りが減って、上限を超えていても、減らすほうは選べる（どの種類も選べなくならないように）
+        counts: peopleOf(next) <= mostOf(event) || count < (counts[id] ?? 0) ? next : null,
         current: (counts[id] ?? 0) === count,
       };
     }),

@@ -352,7 +352,7 @@ test("取り消した予約は直せず、予約の画面へ移る。直して�
   assert.equal((await edit({ memo: "カギ" })).location, back);
   assert.equal((await tab.get(`${path}/edit`)).location, back);
   assert.equal((await edit(MOVED)).location, back);
-  assert.deepEqual(saved(app), BEFORE);
+  assert.deepEqual(saved(app), BEFORE.with(-1, 2), "版のほかは、直す前のまま");
   assert.deepEqual(rows(app, "courtUse"), []);
   assert.doesNotMatch(panelOf((await tab.get(path)).text), /予約を直す/);
 });
