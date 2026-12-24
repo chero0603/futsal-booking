@@ -6,7 +6,7 @@ import type { Period } from "../../domain/schedule.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { PUBLISHED } from "./facilities.ts";
-import { all, date, fees, flag, one } from "./rows.ts";
+import { all, changed, date, fees, flag, one } from "./rows.ts";
 
 const ownRow = z.object({
   id: z.string(),
@@ -57,6 +57,19 @@ export const ownBookingStore = (db: D1Database) => ({
     all(
       db.prepare(`${SELECT} AND ${UPCOMING} ORDER BY b."startAt", b."id"`).bind(userId, email, now.toISOString()),
       ownRow,
+    ),
+
+  /**
+   * 会員が退会する。会員の行を消す（ログインの記録などは外部キーで、お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に
+   * 消える）。これからの予約があれば、何もせず false。確かめることと消すことを 1 つの文で行い、間に予約が入らないようにする
+   */
+  leave: ({ userId, email }: Booker, now = new Date()) =>
+    changed(
+      db
+        .prepare(
+          `DELETE FROM "user" WHERE "id" = ? AND NOT EXISTS (SELECT 1 ${FROM} WHERE p."id" IN ${OWN_ROWS} AND ${UPCOMING})`,
+        )
+        .bind(userId, userId, email, now.toISOString()),
     ),
 
   /** 終わった予約と、取り消したか、来なかった予約（新しい順） */

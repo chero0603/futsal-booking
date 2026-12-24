@@ -283,14 +283,18 @@ function userOptions(
       // 退会したら、アイコンの画像も消す。会員はもう消えているので、画像を消し損ねても退会は止めず、キーをログに出す
       // （運営が手で消す）。施設のお客さんの行から名前と連絡先を消すのは、DB のトリガー（customer_forget）
       beforeDelete: async (user) => {
+        const bookings = ownBookingStore(DB);
         const booker = { userId: user.id, email: user.emailVerified ? user.email : null };
-        if ((await ownBookingStore(DB).upcoming(booker)).length)
-          throw new APIError("CONFLICT", { code: "UPCOMING_BOOKINGS", message: "Upcoming bookings must be canceled" });
+        const refused = () =>
+          new APIError("CONFLICT", { code: "UPCOMING_BOOKINGS", message: "Upcoming bookings must be canceled" });
+        if ((await bookings.upcoming(booker)).length) throw refused();
         const email = await userStore(DB).notificationEmail(user.id);
-        if (!email || !mailEnabled(config)) return;
-        const mail = accountDeletedMail(config, email, formatJst(new Date()));
-        const id = await prepareMail(DB, mail);
-        pendingDeletionMails.set(user.id, id);
+        if (email && mailEnabled(config)) {
+          const mail = accountDeletedMail(config, email, formatJst(new Date()));
+          pendingDeletionMails.set(user.id, await prepareMail(DB, mail));
+        }
+        // 会員の行は、ここで消す。確かめた後に、ほかの端末かスタッフが予約を入れていたら、消さずに断る
+        if (!(await bookings.leave(booker))) throw refused();
       },
       afterDelete: async (user) => {
         const { iconKey } = deletedUser.parse(user);

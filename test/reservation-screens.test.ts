@@ -375,6 +375,27 @@ test("これからの予約があるあいだは退会できず、先に取り�
   assert.deepEqual(rows(app, "booking", "id", "status"), [[id, "booked"]]);
 });
 
+test("退会の途中で、ほかの端末やスタッフが予約を入れたら、退会を止めて、先に取り消すよう案内する", async (t) => {
+  const { app, tab } = await opened(t);
+  const before = rows(app, "customer", "userId", "email", "name");
+  app.hook.before = async (sql) => {
+    if (!sql.startsWith('DELETE FROM "user"')) return;
+    app.hook.before = () => {};
+    await enter(app, FRIDAY, 19, 21);
+  };
+  assert.equal((await tab.post("/account/delete")).location, "/account/delete");
+  await app.settle();
+  assert.equal(rows(app, "booking").length, 1, "退会の途中で入った予約");
+  assert.deepEqual([rows(app, "user").length, rows(app, "session").length], [1, 1]);
+  assert.notDeepEqual(rows(app, "customer", "userId", "email", "name"), before);
+  assert.ok(
+    rows(app, "customer", "name").every(([name]) => name !== ""),
+    "お客さんの名前も残る",
+  );
+  assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0);
+  assert.equal(screen(await tab.get("/account/delete")).heading, "いまは退会できません");
+});
+
 test("退会を止めるのは、本人の、これからの予約だけ。確かめていないアドレスの予約では止めず、会員でない人はログイン画面へ進む", async (t) => {
   const { app, tab } = await opened(t);
   app.db.exec('UPDATE "user" SET "emailVerified" = 0');

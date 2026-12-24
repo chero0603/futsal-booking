@@ -264,6 +264,11 @@ test("会員が確かめたアドレスは、スタッフには変えられな�
   assert.match(plain(text), new RegExp(`メールアドレス 確認済み ${EMAIL} 会員登録のアドレスです。`));
   await save(tab, path, { email: "other@example.jp", memberUntil: UNTIL });
   assert.deepEqual(saved(app), [["山田 太郎", "09012345678", EMAIL, UNTIL]]);
+  // まだアドレスを確かめていない会員にも、入れられる欄は出さない
+  app.db.exec(`UPDATE "customer" SET "email" = NULL`);
+  const unverified = await tab.get(path);
+  assert.doesNotMatch(unverified.text, /name="email"/);
+  assert.match(plain(unverified.text), / メールアドレス 会員ですが、まだアドレスを確かめていません。 /);
 });
 
 test("見ている間に情報が変わっていたら、上書きせずに、いまの内容を出す。二重に送ったときは、保存できたものとする", async (t) => {

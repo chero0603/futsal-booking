@@ -186,7 +186,7 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outc
     errors,
     seen: seenOf(customer),
     values: { name, phone, email, memberUntil: memberUntil ?? "", ...sent },
-    confirmed: customer.userId === null ? null : email,
+    confirmed: customer.userId === null ? null : (email ?? ""),
     isMember: memberUntil !== null,
     bookings: bookings.map((booking) => bookingRow(o, booking)),
   });
