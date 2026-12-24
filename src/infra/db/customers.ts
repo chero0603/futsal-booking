@@ -11,15 +11,21 @@ export type Customer = { name: string; phone: string; email: string | null; user
 export const OWNED = `(p."userId" = ? OR (p."userId" IS NULL AND p."email" = ?))`;
 
 /**
+ * 予約する人のアドレス。会員なら、渡された値（予約を送ったときに読んだもの）ではなく、書き込むときに確かめてあるものを使う。その間に
+ * アドレスを変えていると、前のアドレスの行ができて、後でそのアドレスを使う人の予約が、この会員のものになるため
+ */
+const EMAIL = `iif(?5 IS NULL, ?2, (SELECT "email" FROM "user" WHERE "id" = ?5 AND "emailVerified" = 1))`;
+
+/**
  * 同じお客さんの行の ID を引く式。値は customerKey の順に渡す。同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、
  * アドレスを聞いていない、電話番号と名前が同じ行を使う。会員が自分で予約したときは、会員の行か、だれとも結んでいない同じ
  * アドレスの行だけを使う。ネットで名乗った電話番号と名前は、本人のものか確かめていないので、それだけを手がかりに、本人の予約にも、
  * ほかの人の予約にもしない（予約が、別の人から見えてしまうため）
  */
 export const SAME_CUSTOMER = `(SELECT "id" FROM "customer" WHERE "tenantId" = ?1
-  AND ("userId" = ?5 OR ("email" = ?2 AND (?5 IS NULL OR "userId" IS NULL))
+  AND ("userId" = ?5 OR ("email" = ${EMAIL} AND (?5 IS NULL OR "userId" IS NULL))
     OR (?6 AND "userId" IS NULL AND "email" IS NULL AND "phone" = ?3 AND "name" = ?4))
-  ORDER BY "userId" = ?5 DESC, "email" = ?2 DESC, "createdAt", "id" LIMIT 1)`;
+  ORDER BY "userId" = ?5 DESC, "email" = ${EMAIL} DESC, "createdAt", "id" LIMIT 1)`;
 /** SAME_CUSTOMER を使う文の、?1〜?6 の値（施設・アドレス・電話番号・名前・会員・スタッフが入れるか） */
 export const customerKey = (tenantId: string, { email, phone, name, userId }: Customer) => [
   tenantId,
@@ -40,7 +46,7 @@ export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now:
   db
     .prepare(
       `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "bySelf", "createdAt")
-       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ?2, ?3, ?4, ?5, ?6, NOT ?6, ?7
+       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ${EMAIL}, ?3, ?4, ?5, ?6, NOT ?6, ?7
        FROM (SELECT ${SAME_CUSTOMER} AS "id") p
        WHERE ${when}
        ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"), "phone" = excluded."phone",
