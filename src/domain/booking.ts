@@ -12,8 +12,12 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 /** 直すことも取り消すこともできる予約か。来なかった予約は、受付の前に戻してから */
 export const isActive = (status: BookingStatus) => status === "booked" || status === "arrived";
 
-/** 受付番号（8 桁の数字）を作る */
-export const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => n % 10).join("");
+/** 受付番号（8 桁の数字）を作る。イベントの申し込みだけを 9 で始めて、コートの予約と重ならないようにする */
+export const newCode = (type: "court" | "event") =>
+  Array.from(crypto.getRandomValues(new Uint8Array(8)), (n, i) => {
+    if (i) return n % 10;
+    return type === "event" ? 9 : n % 9;
+  }).join("");
 
 /** 受付番号を、読み上げやすく 4 桁ずつに分ける */
 export const codeText = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
@@ -120,7 +124,7 @@ export function slotOf(day: BookingDay, court: Court, asked: Asked) {
 
 // ---------- ネットの予約 ----------
 
-/** 1 人が、1 つの施設に持てる、先の予約の数 */
+/** 1 人が、1 つの施設に持てる、先の予約の数。コートの予約と、イベントの申し込みを合わせて数える */
 export const MAX_AHEAD = 10;
 
 /** start から、いちばん長く借りられるコート。同じ長さなら、1 面のコートを先に、並び順で選ぶ。どれも借りられなければ undefined */
@@ -148,10 +152,14 @@ export function pressedSlot(day: BookingDay, court: Court, asked: Asked) {
   return { ...slot, starts: slot.starts.filter((at) => pressed.some(({ start, end }) => start <= at && at < end)) };
 }
 
+/** 確かめる画面で見せる、金額とキャンセル料の段を 1 つの文にしたもの。確定するときに、変わっていないかを確かめる */
+export const termsOf = (price: number, { fee }: { fee: number }, fees: CancelFee[]) =>
+  [yen(price), `いま取り消すと ${yen(fee)}`, ...sortFees(fees).map(feeText)].join("、");
+
 /**
  * 選んだ枠を、いま確定できるか。料金は、ここで計算し直す。taken は先に予約が入った、closed は受付の外か、貸していない時間、
- * full は先の予約（いま ahead 件）が上限に達している。cancel は、いま取り消すときのキャンセル料。terms は、確かめる画面で見せる
- * 金額と段を 1 つの文にしたもの。見せたもの（shown）と違えば changed で、見せ直してから確定してもらう
+ * full は先の予約（いま ahead 件）が上限に達している。cancel は、いま取り消すときのキャンセル料。terms（termsOf）が、確かめる画面で
+ * 見せたもの（shown）と違えば changed で、見せ直してから確定してもらう
  */
 export function checkBooking(
   day: BookingDay,
@@ -166,7 +174,7 @@ export function checkBooking(
   if (ahead >= MAX_AHEAD) return { result: "full" } as const;
   const { price } = offer;
   const cancel = feeAt({ price, fees, startAt: timeOf(day.date, span.start) }, day.now);
-  const terms = [yen(price), `いま取り消すと ${yen(cancel.fee)}`, ...sortFees(fees).map(feeText)].join("、");
+  const terms = termsOf(price, cancel, fees);
   return { result: terms === shown ? "ok" : "changed", price, cancel, terms } as const;
 }
 
@@ -175,17 +183,18 @@ export const canCancel = ({ status, startAt }: { status: BookingStatus; startAt:
   isActive(status) && now < startAt;
 
 /**
- * 本人が、予約を now に取り消すとき。done は取り消し済み、closed はもう取り消せない。terms は、確かめる画面で見せる日時・コート・
- * 規定のキャンセル料を 1 つの文にしたもの。見せたもの（shown）と違えば changed で、見せ直してから確定してもらう
+ * 本人が、予約を now に取り消すとき。done は取り消し済み、closed はもう取り消せない。what は、コートか、申し込んだイベントの名前。
+ * terms は、確かめる画面で見せる日時・what・規定のキャンセル料を 1 つの文にしたもの。見せたもの（shown）と違えば changed で、
+ * 見せ直してから確定してもらう
  */
 export function checkCancel(
-  booking: Period & { court: string; price: number; fees: CancelFee[]; status: BookingStatus },
+  booking: Period & { what: string; price: number; fees: CancelFee[]; status: BookingStatus },
   now: Date,
   shown?: string,
 ) {
   if (booking.status === "canceled") return { result: "done" } as const;
   if (!canCancel(booking, now)) return { result: "closed" } as const;
   const charge = feeAt(booking, now);
-  const terms = `${placeText(booking.court, booking)} ${yen(charge.fee)}`;
+  const terms = `${placeText(booking.what, booking)} ${yen(charge.fee)}`;
   return { result: terms === shown ? "ok" : "changed", charge, terms } as const;
 }

@@ -151,8 +151,10 @@ async function complete(c: C, s: Active, email: string, username: string) {
   const iconFailed = await finishIcon(c, s, res);
   // 登録の完了を、確認済みメールアドレスに知らせる
   sendLater(c)(accountRegisteredMail(c.env.config, email, formatJst(new Date())));
-  const mypage = iconFailed ? "/mypage?done=registered-icon-failed" : "/mypage?done=registered";
-  return redirectWithCookies(c, s.data.next ?? mypage, res.headers);
+  // 登録を終えたときに 1 回だけ、お住まいの地域を選ぶ画面をはさむ。もともと行くはずだった画面へは、そこから進む
+  // （src/features/mypage/area.ts）
+  const done = iconFailed ? "registered-icon-failed" : "registered";
+  return redirectWithCookies(c, withNext("/mypage/area", s.data.next, { done }), res.headers);
 }
 
 /**

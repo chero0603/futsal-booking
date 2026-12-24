@@ -35,7 +35,7 @@ create table "booking" (
   "code" text not null unique, -- 受付番号（8 桁の数字）
   "status" text not null default 'booked' check ("status" in ('booked', 'arrived', 'noShow', 'canceled')), -- arrived は受付済み、noShow は来なかった
   "cancelFee" integer, -- 取り消したときか、来なかったときに決めたキャンセル料（円）
-  "version" integer not null default 1, -- 直すか、受付の状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
+  "version" integer not null default 1, -- 直すか、受付か取り消しで状態を変えるたびに 1 を足す（ほかの人が先に変えたことに気づくため）
   "createdAt" text not null,
   unique ("tenantId", "id"),
   check ("startAt" < "endAt"),
@@ -50,6 +50,10 @@ create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の�
 -- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
+  delete from "eventWait" where "customerId" in (
+      select "id" from "customer"
+      where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1)
+    );
   update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = '', "memberUntil" = null
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;
@@ -68,6 +72,25 @@ begin
     ) where "customerId" in (
       select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
       where other."email" = new."email" and other."userId" is null
+    );
+  -- イベントの申し込み（0006_event.sql）も、同じように移す
+  update "eventEntry" set "customerId" = (
+      select "id" from "customer" where "userId" = new."id" and "tenantId" = "eventEntry"."tenantId"
+    ) where "customerId" in (
+      select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
+      where other."email" = new."email" and other."userId" is null
+    );
+  -- キャンセル待ちも移す。どちらの行でも同じイベントを待っていれば、残ったほうは、下でお客さんの行と一緒に消える
+  update or ignore "eventWait" set "customerId" = (
+      select "id" from "customer" where "userId" = new."id" and "tenantId" = "eventWait"."tenantId"
+    ) where "customerId" in (
+      select other."id" from "customer" other join "customer" mine on mine."userId" = new."id" and mine."tenantId" = other."tenantId"
+      where other."email" = new."email" and other."userId" is null
+    );
+  -- まとめたことで、もう申し込んでいるイベントを待つことになったら、待つのは終わり
+  delete from "eventWait" where "customerId" in (select "id" from "customer" where "userId" = new."id") and exists (
+      select 1 from "eventEntry" n where n."tenantId" = "eventWait"."tenantId" and n."eventId" = "eventWait"."eventId"
+        and n."customerId" = "eventWait"."customerId" and n."status" <> 'canceled'
     );
   update "customer" set ("name", "phone", "byStaff", "bySelf", "memberUntil") = (
       select same."name", same."phone", same."byStaff", same."bySelf", same."memberUntil" from "customer" same

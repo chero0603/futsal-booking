@@ -63,6 +63,7 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
     { client: staff, path: "/staff/passkey", label: "アカウント" },
     { client: staff, path: "/staff/t/none", label: "アカウント" },
     { client: staff, path: "/staff/t/layout", label: "今日" },
+    { client: staff, path: "/staff/t/layout/events", label: "イベント" },
     { client: staff, path: "/staff/t/layout/customers/new", label: "お客さん" },
     { client: staff, path: "/staff/t/layout/settings/staff", label: "設定" },
   ]) {

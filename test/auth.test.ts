@@ -164,7 +164,7 @@ for (const secure of [false, true]) {
 
     assert.equal((await tab.post("/signup", { ...FORM, email: "hanako@example.jp" })).location, "/signup/verify");
     const done = await tab.post("/signup/verify", { otp: lastCode(app) });
-    assert.equal(done.location, "/mypage?done=registered");
+    assert.equal(done.location, "/mypage/area?done=registered");
     // お名前・読み・電話番号は聞かない（マイページで足せる）
     assert.deepEqual(
       rows(
@@ -218,7 +218,7 @@ for (const profile of [
     const otp = lastCode(app);
     assert.equal((await tab.post("/signup/verify", { otp: otp === "111111" ? "222222" : "111111" })).status, 400);
     for (const table of ["user", "account", "session"]) assert.deepEqual(rows(app, table, "id"), []);
-    assert.equal((await tab.post("/signup/verify", { otp })).location, "/mypage?done=registered");
+    assert.equal((await tab.post("/signup/verify", { otp })).location, "/mypage/area?done=registered");
     assert.deepEqual(rows(app, "user", "email", "emailVerified"), [[email, 1]]);
     assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
     const [token] = rows(app, "account", "accessToken").flat();

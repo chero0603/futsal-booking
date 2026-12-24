@@ -19,6 +19,13 @@ export const userStore = (db: D1Database) => ({
       .bind(username, new Date().toISOString(), userId)
       .run();
   },
+  /** お住まいの地域の番号を保存する。null なら消す */
+  saveHomeArea: async (userId: string, code: string | null) => {
+    await db
+      .prepare('UPDATE "user" SET "homeArea" = ?, "updatedAt" = ? WHERE "id" = ?')
+      .bind(code, new Date().toISOString(), userId)
+      .run();
+  },
   /**
    * アイコンの画像のキーを入れ替え（null なら外し）、前のキーと公開名を返す。会員がもういない（変換のあいだに
    * 退会したなど）ときは null を返す。前のキーを読むのと入れ替えを 1 つのバッチ（D1 のトランザクション）で行うので、

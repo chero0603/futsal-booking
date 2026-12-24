@@ -11,10 +11,10 @@ export type Booker = { userId: string | null; email: string | null };
 export type Customer = { name: string; phone: string; email: string | null; userId?: string | null };
 
 /**
- * 本人の、お客さんの行の ID（IN の右に置く）。会員と結んでいない行は、アドレスで見分ける。値は、会員の番号・アドレスの順に渡す。
+ * 本人の、お客さんの行の ID（IN の右に置く）。会員と結んでいない行は、アドレスで見分ける。?1 に会員の番号、?2 にアドレスを渡す。
  * 予約と結んだ文の条件に、じかに書くと、すべての施設の予約を読む計画になる
  */
-export const OWN_ROWS = `(SELECT "id" FROM "customer" WHERE "userId" = ? OR ("userId" IS NULL AND "email" = ?))`;
+export const OWN_ROWS = `(SELECT "id" FROM "customer" WHERE "userId" = ?1 OR ("userId" IS NULL AND "email" = ?2))`;
 
 /** 電話番号（?3）と名前（?4）が同じ。名前の空白は、あってもなくても同じとする */
 const SAME_CONTACT = `("phone" = ?3 AND replace("name", ' ', '') = replace(?4, ' ', ''))`;
@@ -53,16 +53,22 @@ export const customerKey = (tenantId: string, { email, phone, name, userId }: Cu
  * 本人がネットで入れた電話番号と名前では、施設が登録したメンバーのものを変えない。byStaff（スタッフが聞いたか）と bySelf（本人が
  * 入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。メンバーのネットの予約は、登録してあるものを使うので、
  * bySelf を変えない。emailUsed（本人がアドレスを使ったか）は、スタッフが何を入れても、そのままにする。
- * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻）。予約の行は、
- * この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
+ * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻、?8 からが
+ * values）。予約や申し込みの行は、この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
  */
-export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now: Date, when: string) =>
+export const saveCustomer = (
+  db: D1Database,
+  tenantId: string,
+  v: Customer,
+  now: Date,
+  when: string,
+  values: (string | number)[] = [],
+) =>
   db
     .prepare(
       `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "bySelf", "emailUsed", "createdAt")
        SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ${EMAIL}, ?3, ?4, ?5, ?6, NOT ?6, NOT ?6, ?7
-       FROM (SELECT ${SAME_CUSTOMER} AS "id") p
-       WHERE ${when}
+       FROM (SELECT ?1 AS "tenantId", ${SAME_CUSTOMER} AS "id") p WHERE ${when}
        ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"),
          "phone" = iif(?6 OR "memberUntil" IS NULL, excluded."phone", "phone"),
          "name" = iif(?6 OR "memberUntil" IS NULL, excluded."name", "name"),
@@ -72,7 +78,7 @@ export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now:
            "bySelf" OR "memberUntil" IS NULL),
          "emailUsed" = "emailUsed" OR NOT ?6`,
     )
-    .bind(...customerKey(tenantId, v), now.toISOString());
+    .bind(...customerKey(tenantId, v), now.toISOString(), ...values);
 
 const customerRow = z.object({
   id: z.string(),
@@ -86,7 +92,7 @@ const customerRow = z.object({
 type CustomerRow = z.infer<typeof customerRow>;
 const listRow = customerRow
   .pick({ id: true, name: true, phone: true, memberUntil: true })
-  /** 取り消したものを除いた予約の数と、いちばん新しい予約のチーム名とメモ（予約が無ければ null） */
+  /** 取り消したものを除いた予約とイベントの申し込みの数と、いちばん新しい予約のチーム名とメモ（予約が無ければ null） */
   .extend({ count: z.number(), teamName: z.string().nullable(), memo: z.string().nullable() });
 
 /**
@@ -193,18 +199,23 @@ export const customerStore = (db: D1Database) => ({
 
   /**
    * 名前（空白を除く）・電話番号・メールアドレスのどれかに、さがす文字が入っているお客さん。空なら全員。phone は、電話番号の形で
-   * なければ null。新しく予約したか、登録された順に、MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
+   * なければ null。新しく予約したか、イベントに申し込んだか、登録された順に、MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
    */
   search: (tenantId: string, v: { name: string; phone: string | null; email: string }) =>
     all(
       db
         .prepare(
-          `SELECT v.*, (
+          `SELECT r.*, (
              SELECT count(*) FROM "booking"
-             WHERE "tenantId" = v."tenantId" AND "customerId" = v."id" AND "status" <> 'canceled'
+             WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
+           ) + (
+             SELECT count(*) FROM "eventEntry"
+             WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
            ) AS "count"
            FROM (
-             SELECT p.*, b."teamName", b."memo", coalesce(b."createdAt", p."createdAt") AS "latest"
+             SELECT p.*, b."teamName", b."memo", max(p."createdAt", coalesce(b."createdAt", ''), coalesce((
+               SELECT max("createdAt") FROM "eventEntry" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
+             ), '')) AS "latest"
              FROM "customer" p LEFT JOIN "booking" b ON b."id" = (
                SELECT "id" FROM "booking" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
                ORDER BY "createdAt" DESC, "id" LIMIT 1
@@ -212,7 +223,7 @@ export const customerStore = (db: D1Database) => ({
              WHERE p."tenantId" = ? AND p."name" <> ''
                AND (instr(replace(lower(p."name"), ' ', ''), lower(?)) OR instr(p."phone", ?) OR instr(p."email", ?))
              ORDER BY "latest" DESC, p."id" LIMIT ${MAX_LISTED + 1}
-           ) v ORDER BY v."latest" DESC, v."id"`,
+           ) r ORDER BY r."latest" DESC, r."id"`,
         )
         .bind(tenantId, v.name, v.phone, v.email),
       listRow,

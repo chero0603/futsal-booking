@@ -210,7 +210,7 @@ await step("予約した後の画面から、ユーザーネームを入れる�
   await heading(phone, "次から、もっと早く");
   await phone.fill("#username", "いりえ");
   await press(phone, "会員になる");
-  await phone.waitForURL(`${B}/mypage?done=registered`);
+  await phone.waitForURL(`${B}/mypage/area?done=registered`);
   await phone.goto(done);
   await heading(phone, "予約できました");
   assert.equal(await phone.getByRole("button", { name: "会員になる" }).count(), 0);
@@ -339,7 +339,11 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     const since = log.length;
     assert.equal((await visitor.post("/signup", { username: "x", email: address })).location, "/signup/verify");
     const code = codeOf(await waitMail((m) => m.to === address, since));
-    assert.equal((await visitor.post("/signup/verify", { otp: code })).location, BOOK);
+    // 会員になった直後の、お住まいの地域の画面（22-home-area.mjs）をはさんで、枠に戻る
+    const area = (await visitor.post("/signup/verify", { otp: code })).location;
+    assert.equal(area, `/mypage/area?done=registered&${nextOf(BOOK)}`);
+    assert.ok((await visitor.get(area)).text.includes(`href="${BOOK.replaceAll("&", "&amp;")}">あとで決める</a>`));
+    assert.equal((await visitor.post(area, { area: "13108" })).location, BOOK);
     assert.match((await visitor.get(BOOK)).text, /確かめて、確定する/);
   }
 });

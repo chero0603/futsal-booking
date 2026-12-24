@@ -1,0 +1,36 @@
+// イベントの入力（docs/booking.md「イベント」）。欄の名前は、画面の欄の id と同じ
+import { z } from "zod";
+import { CLOSE_HOURS, closeText, EVENT_TYPE_IDS } from "../../domain/event.ts";
+import { MAX_WEEKS } from "../../domain/ledger.ts";
+import type { FieldError } from "../../http/fields.ts";
+import { checked, field, integer, line, oneOf, optionalInteger, paragraph } from "../../http/forms.ts";
+import { MAX_ABOUT, MAX_NAME } from "./views.ts";
+
+/** 定員の上限（桁の打ち間違いを止める） */
+const MAX_COUNT = 999;
+/** 毎週くり返す回数。1 は、くり返さない */
+export const WEEKS = Array.from({ length: MAX_WEEKS }, (_, i) => i + 1);
+/** 締め切りの選択肢 */
+export const DEADLINES = CLOSE_HOURS.map((hours) => ({ value: String(hours), label: closeText(hours) }));
+
+/** 決まりの誤り（無ければ null）を、欄の誤りの一覧にする */
+export const errorList = (error: FieldError | null) => (error ? [error] : []);
+
+const nameForm = z.object({ name: line("名前", MAX_NAME), about: paragraph("説明", MAX_ABOUT) });
+export const typeForm = nameForm.extend({ type: field.pipe(z.enum(EVENT_TYPE_IDS, "一覧から選んでください。")) });
+/** times は、はじまりとおわりに選べる時刻 */
+export const whenForm = (times: number[]) =>
+  z.object({
+    date: field.pipe(z.iso.date("日付を入力してください。")),
+    start: oneOf(times),
+    end: oneOf(times),
+    weeks: oneOf(WEEKS),
+  });
+export const limitForm = z.object({
+  capacity: integer("定員", 1, MAX_COUNT),
+  minimum: optionalInteger("最少の開催人数", 1, MAX_COUNT),
+  closeHours: oneOf(CLOSE_HOURS),
+  showName: checked,
+});
+/** 作った後に直せるもの */
+export const contentForm = nameForm.extend(limitForm.shape);

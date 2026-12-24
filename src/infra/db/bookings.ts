@@ -68,16 +68,30 @@ const SELECT = `SELECT b.*, p."name", p."phone", p."email", p."memberUntil" FROM
 /** 受付番号（times の順）からメールを作る。送らないなら null */
 type MailOf = (codes: string[]) => Mail | null;
 
-/** 受付番号がほかの予約と重なったときに、作り直す回数 */
-const RETRIES = 3;
+/** 受付番号がほかの予約と重なったら、run をやり直す（番号は、run の中で作る） */
+export async function withNewCode<T>(run: () => Promise<T>, left = 3): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (left && e instanceof Error && e.message.includes(".code")) return withNewCode(run, left - 1);
+    throw e;
+  }
+}
 
 /** 直すことも取り消すこともできる予約の行（src/domain/booking.ts の isActive） */
 export const ACTIVE = `"status" IN ('booked', 'arrived')`;
 
-/** 本人がネットで入れるときは、先の予約が上限に達していないこと（saveCustomer の when） */
-const HAS_ROOM = `(?6 OR ${MAX_AHEAD} > (
-  SELECT count(*) FROM "booking" WHERE "tenantId" = ?1 AND "customerId" = p."id" AND "startAt" > ?7 AND ${ACTIVE}
-))`;
+/**
+ * お客さん p の、先の予約とイベントの申し込みが、上限（MAX_AHEAD）に達していないか（saveCustomer の when で使う。?7 が、いまの
+ * 時刻）
+ */
+export const HAS_ROOM = `${MAX_AHEAD} > (
+    SELECT count(*) FROM "booking" b
+    WHERE b."tenantId" = p."tenantId" AND b."customerId" = p."id" AND b."startAt" > ?7 AND b.${ACTIVE}
+  ) + (
+    SELECT count(*) FROM "eventEntry" n JOIN "event" e ON e."id" = n."eventId"
+    WHERE n."tenantId" = p."tenantId" AND n."customerId" = p."id" AND e."startAt" > ?7 AND n.${ACTIVE}
+  )`;
 
 /** 予約の行を入れる文。お客さんの行を書く文（saveCustomer）の後に置き、それが書き込んだときだけ入れる */
 const insertBooking = (
@@ -132,35 +146,29 @@ async function addBookings(
   actor: Actor,
   mailOf: MailOf,
   now: Date,
-  left = RETRIES,
 ): Promise<{ id: string } | "taken" | "full"> {
-  const bookings = v.times.map((time) => ({ ...time, id: crypto.randomUUID(), code: newCode() }));
+  const bookings = v.times.map((time) => ({ ...time, id: crypto.randomUUID(), code: newCode("court") }));
   const mail = mailOf(bookings.map(({ code }) => code));
   const log = (action: AuditAction, id: string, detail: string) =>
     recordIfChanged(db, action, actor, id, now, { detail });
-  try {
-    const saved = await unlessTaken(db, [
-      saveCustomer(db, tenantId, v.customer, now, HAS_ROOM),
-      ...bookings.flatMap((booking) => [
-        insertBooking(db, tenantId, v, booking, now),
-        log("booking.create", booking.id, booking.detail),
-        ...(booking.repriced ? [log("booking.change_price", booking.id, booking.repriced)] : []),
-      ]),
-      ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-      occupy(
-        db,
-        tenantId,
-        bookings.map(({ id }) => id),
-      ),
-    ]);
-    if (!saved) return "taken";
-    const [first] = bookings;
-    return first && changes(saved) ? { id: first.id } : "full";
-  } catch (e) {
-    if (left && e instanceof Error && e.message.includes("booking.code"))
-      return addBookings(db, tenantId, v, actor, mailOf, now, left - 1);
-    throw e;
-  }
+  const saved = await unlessTaken(db, [
+    // 本人がネットで入れるときは、先の予約が上限に達していないこと
+    saveCustomer(db, tenantId, v.customer, now, `?6 OR ${HAS_ROOM}`),
+    ...bookings.flatMap((booking) => [
+      insertBooking(db, tenantId, v, booking, now),
+      log("booking.create", booking.id, booking.detail),
+      ...(booking.repriced ? [log("booking.change_price", booking.id, booking.repriced)] : []),
+    ]),
+    ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+    occupy(
+      db,
+      tenantId,
+      bookings.map(({ id }) => id),
+    ),
+  ]);
+  if (!saved) return "taken";
+  const [first] = bookings;
+  return first && changes(saved) ? { id: first.id } : "full";
 }
 
 /**
@@ -204,18 +212,44 @@ async function changeBooking(
   return changes(saved) ? "changed" : "stale";
 }
 
-/** 操作する人が見ていた、予約の版と状態 */
-type Before = Pick<z.infer<typeof bookingRow>, "id" | "version" | "status" | "cancelFee">;
-/** 見ていたままの予約の行。ほかの人が先に変えていれば、当たらない */
-const UNCHANGED = `"tenantId" = ? AND "id" = ? AND "version" = ? AND "status" = ? AND "cancelFee" IS ?`;
-const unchanged = (tenantId: string, v: Before) => [tenantId, v.id, v.version, v.status, v.cancelFee];
-
+/** 受付をする表と、そのときの操作の記録 */
+const VISITS = { booking: "booking.visit", eventEntry: "entry.visit" } as const;
+/** 操作する人が見ていた、予約かイベントの申し込み。版（version）は、予約だけにある */
+export type Before = { id: string; status: string; cancelFee: number | null; version?: number };
 /**
- * 受付の操作で、予約の状態を変える。ほかの人が先に変えていれば、何もせず false。版も進めて、直している途中の人が、受付を消さない
- * ようにする
+ * 見ていたままの行（table）の、状態とキャンセル料を変える文。ほかの人が先に変えていれば、何もしない。when は、ほかの条件。予約は版も
+ * 進めて、直している途中の人が、受付を消さないようにする
  */
-const visitBooking = async (
+export function updateUnchanged(
   db: D1Database,
+  table: keyof typeof VISITS,
+  tenantId: string,
+  before: Before,
+  after: { status: string; cancelFee: number | null },
+  when = "TRUE",
+) {
+  const isBooking = table === "booking";
+  const [step, version] = isBooking ? [', "version" = "version" + 1', ' AND "version" = ?'] : ["", ""];
+  return db
+    .prepare(
+      `UPDATE "${table}" SET "status" = ?, "cancelFee" = ?${step}
+         WHERE ${when} AND "tenantId" = ? AND "id" = ? AND "status" = ? AND "cancelFee" IS ?${version}`,
+    )
+    .bind(
+      after.status,
+      after.cancelFee,
+      tenantId,
+      before.id,
+      before.status,
+      before.cancelFee,
+      ...(isBooking ? [before.version ?? null] : []),
+    );
+}
+
+/** 受付の操作で、予約かイベントの申し込み（table）の状態を変える。ほかの人が先に変えていれば、何もせず false */
+export const visitRow = async (
+  db: D1Database,
+  table: keyof typeof VISITS,
   tenantId: string,
   before: Before,
   { status, cancelFee, detail }: Visited,
@@ -224,10 +258,8 @@ const visitBooking = async (
 ) =>
   changes(
     await db.batch([
-      db
-        .prepare(`UPDATE "booking" SET "status" = ?, "cancelFee" = ?, "version" = "version" + 1 WHERE ${UNCHANGED}`)
-        .bind(status, cancelFee, ...unchanged(tenantId, before)),
-      recordIfChanged(db, "booking.visit", actor, before.id, now, { detail }),
+      updateUnchanged(db, table, tenantId, before, { status, cancelFee }),
+      recordIfChanged(db, VISITS[table], actor, before.id, now, { detail }),
     ]),
   );
 
@@ -263,12 +295,12 @@ export const bookingStore = (db: D1Database) => ({
    * トランザクションで行う。どれか 1 面でもふさがっていれば、1 つも入れず null
    */
   add: async (tenantId: string, v: NewBooking, { actor }: Pick<Log, "actor">, mailOf: MailOf, now = new Date()) => {
-    const added = await addBookings(db, tenantId, v, actor, mailOf, now);
+    const added = await withNewCode(() => addBookings(db, tenantId, v, actor, mailOf, now));
     return typeof added === "string" ? null : added.id;
   },
 
   /**
-   * 本人が、ネットで予約を入れる。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限（MAX_AHEAD）に達していれば
+   * 本人が、ネットで予約を入れる。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限（HAS_ROOM）に達していれば
    * "full" を返し、どちらも予約を入れない
    */
   reserve: (
@@ -277,13 +309,13 @@ export const bookingStore = (db: D1Database) => ({
     { actor }: Pick<Log, "actor">,
     mailOf: MailOf,
     now = new Date(),
-  ) => addBookings(db, tenantId, v, actor, mailOf, now),
+  ) => withNewCode(() => addBookings(db, tenantId, v, actor, mailOf, now)),
 
   change: (tenantId: string, id: Version, v: Changed, log: Log, mail: Mail | null, now = new Date()) =>
     changeBooking(db, tenantId, id, v, log, mail, now),
 
   visit: (tenantId: string, before: Before, after: Visited, actor: Actor, now = new Date()) =>
-    visitBooking(db, tenantId, before, after, actor, now),
+    visitRow(db, "booking", tenantId, before, after, actor, now),
 
   /** from から to までに始まる予約（取り消したものを除く）。時刻の順で、同じ時刻なら、コートの並び順 */
   between: (tenantId: string, from: Date, to: Date) =>
@@ -326,9 +358,7 @@ export const bookingStore = (db: D1Database) => ({
   ) =>
     changes(
       await db.batch([
-        db
-          .prepare(`UPDATE "booking" SET "status" = 'canceled', "cancelFee" = ? WHERE ${UNCHANGED} AND ${ACTIVE}`)
-          .bind(fee, ...unchanged(tenantId, before)),
+        updateUnchanged(db, "booking", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "booking.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
         ...reoccupy(db, tenantId, before.id),

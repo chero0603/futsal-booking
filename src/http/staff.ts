@@ -100,6 +100,7 @@ export function tenantFrame(c: C, { role, tenant }: OpenedTenant, path?: string)
   const links = [
     { href: top, label: "今日" },
     { href: `${top}/schedule`, label: "台帳" },
+    { href: `${top}/events`, label: "イベント" },
     { href: `${top}/customers`, label: "お客さん" },
     ...(isManager(role) ? [{ href: `${top}/settings`, label: "設定" }] : []),
     STAFF_ACCOUNT,

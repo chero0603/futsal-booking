@@ -96,6 +96,19 @@ test("お客様情報の保存: その会員だけを書き換え、空の項目
   assert.deepEqual(state("u1"), ["", null, null, null, null, null, at(2000)], "空にして消す");
 });
 
+test("お住まいの地域の保存と消去: その会員だけを書き換える", async () => {
+  const { binding, user } = members();
+  const users = userStore(binding);
+  const saved = () => ["u1", "u2"].map((id) => user(id)["homeArea"]);
+  assert.deepEqual(saved(), [null, null]);
+  await users.saveHomeArea("u1", "13108");
+  await users.saveHomeArea("u2", "13");
+  assert.deepEqual(saved(), ["13108", "13"]);
+  assert.notEqual(user("u1")["updatedAt"], at(0));
+  await users.saveHomeArea("u1", null);
+  assert.deepEqual(saved(), [null, "13"]);
+});
+
 test("端末の記録: 会員と端末の組で見分け、使うたびに最後の日時と名前を書き換える", async () => {
   const { binding, rows } = members();
   const devices = deviceStore(binding);

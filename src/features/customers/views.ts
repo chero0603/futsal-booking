@@ -79,11 +79,12 @@ ${contentFields(v.values, null, v.errors)}
 </form>`;
 
 type BookingRow = {
-  /** 予約の画面 */
+  /** 予約か、申し込んだイベントの画面 */
   href: string;
   day: string;
   hours: string;
-  court: string;
+  /** コートか、イベントの名前と人数 */
+  what: string;
   price: string;
   /** 受付済み・取り消しなど。無ければ空 */
   state: string;
@@ -92,7 +93,7 @@ type BookingRow = {
 };
 const bookingRow = (b: BookingRow) => html`<li><div>
 <a href="${b.href}"><strong>${b.day} <span class="keep">${b.hours}</span></strong></a><br>
-${b.court}　${b.price}${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`<br><small>チーム</small> ${b.teamName}` : ""}${
+${b.what}　${b.price}${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`<br><small>チーム</small> ${b.teamName}` : ""}${
   b.memo ? html`<br><small>メモ</small> <span class="lines">${b.memo}</span>` : ""
 }</div></li>`;
 

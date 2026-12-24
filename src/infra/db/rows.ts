@@ -27,6 +27,12 @@ export const fees = json.pipe(
   z.array(z.object({ unit: z.enum(["day", "hour"]), before: z.number(), percent: z.number() })),
 );
 
+/** 料金の種類ごとの金額（種類の id から引く。src/domain/court-rate.ts） */
+export const prices = z.record(z.string(), z.object({ visitor: z.number(), member: z.number() }));
+
+/** イベントに申し込むか、待つ人数（料金の種類の id から引く。src/domain/event-price.ts） */
+export const counts = json.pipe(z.record(z.string(), z.number()));
+
 /** SQLite の真偽値（0 / 1） */
 export const flag = z.number().transform((n) => n !== 0);
 

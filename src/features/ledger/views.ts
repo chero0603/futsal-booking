@@ -12,12 +12,13 @@ import {
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Board, boardView } from "../../http/views/schedule.ts";
+import { feeForm } from "../../http/views/visit.ts";
 
 /** by-mouse は、表をマウスで直接さわれるときだけ出す（/assets/ledger-drag.js、views/ledger-css.ts） */
 const HOW_TO = html`<h2>使い方</h2>
 <ul>
 <li>空いている所を押すと、予約か休業を入れられます。</li>
-<li>予約か休業を押すと、内容が出ます。直すことも、やめることもできます。</li>
+<li>予約・イベント・休業を押すと、内容が出ます。直すことも、やめることもできます。</li>
 <li class="by-mouse">空いている所をなぞると、その長さで入れられます。</li>
 <li class="by-mouse">予約か休業をつかんで動かすと、別の時間・コート・日に移せます。右の端を引くと、長さが変わります。変える前に、確かめる欄が出ます。</li>
 <li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>
@@ -275,13 +276,7 @@ const teamForm = (team: Parameters<typeof bookingPanel>[0]["team"]) =>
 const cancelForm = (v: Parameters<typeof bookingPanel>[0]["cancel"]) => html`<details${v.error ? raw(" open") : ""}>
 <summary>この予約を取り消す</summary>
 ${alert(v.error)}
-<form method="post" action="${v.action}" class="stack">
-<p>${v.rule}${v.mailed ? "取り消すと、お客さんにメールで知らせます。" : ""}</p>
-${v.choices.map(
-  ({ value, label }) =>
-    html`<button type="submit" name="fee" value="${value}" class="btn btn-danger">${label}</button>`,
-)}
-</form></details>`;
+${feeForm(v)}</details>`;
 
 /** 休業の欄 */
 export const closurePanel = (v: {

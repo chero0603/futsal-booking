@@ -4,6 +4,10 @@ import { type FieldError, FIELDS } from "../fields.ts";
 import { errorSummary, textField } from "./fields.ts";
 import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.ts";
 
+/** お住まいの地域を登録する所に書く、使いみちと、見せない相手 */
+export const HOME_AREA_NOTE =
+  "近くの施設を先に出すためだけに使います。施設やほかの会員には見せません。マイページで、いつでも消せます。";
+
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";
@@ -36,19 +40,21 @@ ${mailHelp()}
 <p><a href="${v.backHref}">戻る</a></p>`;
 }
 
+/** back は、やめたときに戻る画面（決めなければマイページ） */
 export function confirmBody(v: {
   heading: string;
   lines: string[];
   action: string;
   button: string;
   danger?: boolean;
+  back?: string;
 }): Html {
   return html`
 <h1>${v.heading}</h1>
 ${v.lines.map((l) => html`<p>${l}</p>`)}
 <div class="stack">
 ${postButton(v.action, v.button, v.danger ? "btn btn-danger" : "btn")}
-<a class="btn btn-plain" href="/mypage">やめる</a>
+<a class="btn btn-plain" href="${v.back ?? "/mypage"}">やめる</a>
 </div>`;
 }
 

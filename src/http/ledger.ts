@@ -1,10 +1,15 @@
-// 台帳・「今日」・お客さんの画面で、いっしょに使うもの（施設と予約を開く、コートの名前、予約の状態、見られる日）
+// スタッフが毎日使う画面（台帳・「今日」・イベント・お客さん）で、いっしょに使うもの（施設と予約を開く、コートの名前とふさがり、
+// 予約の状態、受付、施設が取り消すときのキャンセル料、見られる日）
 import { z } from "zod";
 import { isActive } from "../domain/booking.ts";
-import { yen } from "../domain/court-rate.ts";
-import { addDays, dateOf } from "../domain/jst.ts";
+import { feeAt } from "../domain/cancel-fee.ts";
+import { DAY_END, yen } from "../domain/court-rate.ts";
+import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
+import { noShowFee, type Visit, visited, visitsOf } from "../domain/visit.ts";
 import type { C } from "./context.ts";
+import type { Event } from "./events.ts";
+import { sentValues } from "./forms.ts";
 import { type OpenedFacility, openFacility } from "./staff.ts";
 
 /** 施設を開いて、run に進む。どの役割でも使える */
@@ -24,14 +29,89 @@ export const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Re
     return booking ? run(c, o, booking) : c.notFound();
   });
 
+/** URL のイベントを開いて、run に進む。ほかの施設のイベントと、無いイベントは 404 */
+export const onStaffEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
+  opened(async (c, o) => {
+    const event = await c.var.store.events.find(o.tenant.id, c.req.param("eventId") ?? "");
+    return event ? run(c, o, event) : c.notFound();
+  });
+
 export const courtName = (o: OpenedFacility, id: string) =>
   o.facility.courts.find((court) => court.id === id)?.name ?? "";
+/** 隠していない料金の種類 */
+export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) => !kind.hidden);
+/** その日の、全コートのふさがり */
+export const usesOn = (c: C, o: OpenedFacility, date: string) =>
+  c.var.store.courtUses.ledger(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));
 
 /** 受付をしたか、取り消した予約の状態の文。キャンセル料が決まっていれば、それも書く。受付の前なら null */
 export function stateOf({ status, cancelFee }: Pick<Booking, "status" | "cancelFee">) {
   if (isActive(status)) return status === "arrived" ? "受付済み" : null;
   return `${status === "canceled" ? "取り消し" : "来なかった"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
 }
+
+// ---------- 受付と、施設の取り消し（予約と、イベントの申し込みで使う） ----------
+
+type Visitable = Parameters<typeof visitsOf>[0];
+/** 受付の操作のボタンの値。見ていた状態も入れ、ほかの人が先に変えていたら、合わなくなるようにする */
+const visitValue = ({ status }: Visitable, visit: Visit) => [visit, status].join();
+/** いまの状態からできる、受付の操作のボタン */
+export const visitButtons = (booking: Visitable, now: Date) =>
+  visitsOf(booking, now).map((visit) => ({
+    value: visitValue(booking, visit),
+    label: {
+      arrived: "受付",
+      noShow: booking.status === "noShow" ? `${yen(noShowFee(booking))}にする` : "来なかった",
+      free: "0円にする",
+      booked: "戻す",
+    }[visit],
+  }));
+
+/**
+ * 押したボタンの操作をした後の状態。いまの画面のボタンの値と違うもの（二重に送られたとき、ほかの人が先に変えたとき）なら null
+ */
+export async function sentVisit(c: C, booking: Visitable) {
+  const { visit: sent } = await sentValues(c);
+  const visit = visitsOf(booking, new Date()).find((choice) => visitValue(booking, choice) === sent);
+  return visit ? visited(booking, visit) : null;
+}
+
+/** 取り消す予約か申し込み。版（version）があるのは、予約だけ */
+type Charged = Parameters<typeof feeAt>[0] & { status: string; version?: number };
+/**
+ * 選べるキャンセル料と、操作の記録に残す文。value は、ボタンの値。見ていた版・状態・規定の額（regular）も入れ、ほかの人が先に
+ * 変えたか、次の段が始まったら、合わなくなるようにする
+ */
+function feeChoices(booking: Charged) {
+  const { fee: regular } = feeAt(booking, new Date());
+  const choices = regular
+    ? [
+        { fee: regular, label: "規定どおりで取り消す" },
+        { fee: 0, label: "0円で取り消す" },
+      ]
+    : [{ fee: 0, label: "取り消しを確定する" }];
+  return choices.map(({ fee, label }) => ({
+    fee,
+    label,
+    value: [booking.version, booking.status, regular, fee].join(),
+    detail: `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`,
+  }));
+}
+/** 押したボタン（値が sent）のキャンセル料。いまの画面のボタンの値と違えば undefined（そのときは、FEE_CHANGED を付けて出し直す） */
+export const chosenFee = (booking: Charged, sent: string | undefined) =>
+  feeChoices(booking).find(({ value }) => value === sent);
+export const FEE_CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
+/** 施設が取り消すときの、規定のキャンセル料の文と、選べる金額 */
+export function cancelFees(booking: Charged) {
+  const { percent, fee } = feeAt(booking, new Date());
+  return {
+    rule: fee ? `規定のキャンセル料は、${yen(fee)}（${percent}%）です。` : "キャンセル料は、かかりません。",
+    choices: feeChoices(booking),
+  };
+}
+
+/** スタッフの、イベントの画面へのリンク */
+export const eventLink = (o: OpenedFacility, id: string) => `/staff/t/${o.tenant.id}/events/${id}`;
 
 /** 見られる日か。今日の前と後の、どちらも 1 年まで */
 export const isVisible = (date: string, today: string) =>

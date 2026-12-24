@@ -15,10 +15,11 @@ const GROUPS = each(8, (i) => {
 });
 
 /**
- * 枠を選ぶ所（features/facility/views.ts の slotPanel）と、それを表の上に出す窓。狭い画面では下から出し、選択肢は組ごとに 1 行に
- * する。広い画面では、選んだ枠のそばに出す（位置 --x・--y は /assets/schedule.js が決める）。--sheet は窓の高さで、狭い画面で、
- * 選んだ枠が窓に隠れない所まで表を送るのに使う。狭い画面では、窓の上に表を残すが、背の低い画面（横向きのスマホなど）では、窓の
- * 見出しと合計のあいだで選べるように、窓を 320px までは高くする
+ * 枠か、イベントの人数を選ぶ所（features/facility/views.ts の slotPanel）と、それを表の上に出す窓。狭い画面では下から出し、枠の
+ * 選択肢は組ごとに 1 行にする。人数の選択肢（.count）は、見出しの下に、小さな札で 1 行に並べる。広い画面では、選んだ枠のそばに出す（位置
+ * --x・--y は /assets/schedule.js が決める）。--sheet は窓の高さで、狭い画面で、選んだ枠が窓に隠れない所まで表を送るのに使う。狭い
+ * 画面では、窓の上に表を残すが、背の低い画面（横向きのスマホなど）では、窓の見出しと合計のあいだで選べるように、窓を 320px までは
+ * 高くする
  */
 const SLOT = `
 .slot{max-width:var(--read)}
@@ -27,6 +28,12 @@ const SLOT = `
 .pick{display:grid;grid-template-columns:5em minmax(0,1fr);gap:var(--s2);margin-top:var(--s2)}
 .pick h3{font-size:var(--t2);line-height:var(--tap)}
 .pick li{flex:none}
+.count{margin-top:var(--s3)}
+.count h3{margin-bottom:var(--s1);font-size:var(--t2)}
+.count h3 small{margin-left:var(--s2);font-size:var(--t1);font-weight:400}
+.count .picks{flex-wrap:nowrap}
+.count li{flex:0 1 var(--tap)}
+.count li>*{min-width:0;padding:var(--s1)}
 .slot-foot{margin-top:var(--s4);padding-bottom:var(--s2)}
 .slot-foot .total{margin-top:0}
 .slot-foot:has([inert]){opacity:.4;transition:opacity 0s .2s}
@@ -61,7 +68,12 @@ export const SCHEDULE_CSS = `
 @media (hover:hover){.free a:hover{outline:2px solid var(--ink);outline-offset:-2px}}
 .free a:is(:focus-visible,[aria-current]){outline:3px solid var(--ink);outline-offset:-3px}
 .taken{background:var(--fill)}
-.mine{background:var(--ink);color:var(--paper);font-weight:700}
+.line .mine{border:4px solid var(--ink);background:var(--paper);font-weight:700}
+.line .event{padding:0;background:var(--ink);color:var(--paper)}
+.event a{display:block;height:100%;padding:var(--s1);color:inherit;text-decoration:none}
+.event a:hover{text-decoration:underline}
+.event a:is(:focus-visible,[aria-current]){outline:3px solid;outline-offset:-5px}
+.line :is(b,small){display:block;overflow:hidden;font-size:inherit;text-overflow:ellipsis}
 .shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
 .line .frame{z-index:1;padding:0;border:4px solid var(--ink);pointer-events:none}
 .line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
@@ -118,6 +130,8 @@ ${GROUPS}
 .court-name{display:grid;align-items:center;margin:0;padding:0 var(--s1) 0 var(--s2);border-left:1px solid var(--line);font-size:inherit;font-weight:400;overflow-wrap:anywhere}
 .line{grid-template:minmax(40px,1fr)/repeat(var(--slots),minmax(0,1fr));background:repeating-linear-gradient(90deg,var(--line) 0 1px,var(--ground) 1px calc(100%/var(--hours)))}
 .line li{grid-area:1/var(--at)/auto/span var(--len);border-width:0 0 0 1px;padding:0 var(--s1);line-height:40px;white-space:nowrap;text-overflow:ellipsis}
+.line .mine{line-height:32px}
+.event a{padding:0 var(--s1);align-content:center;line-height:1.3}
 }
 @media (min-width:641px) and (max-width:1000px){.hours span{display:none}}
 ${SLOT}`;

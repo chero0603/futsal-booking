@@ -11,6 +11,7 @@ import {
   memberLabel,
   searchKeys,
 } from "../../domain/customer.ts";
+import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
@@ -26,7 +27,7 @@ import {
   readForm,
   sentValues,
 } from "../../http/forms.ts";
-import { type Booking, courtName, opened, stateOf } from "../../http/ledger.ts";
+import { type Booking, courtName, eventLink, opened, stateOf } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { customerBody, customersBody, MAX_TEXT, newBody } from "./views.ts";
@@ -164,20 +165,36 @@ const onCustomer = (run: (c: C, o: OpenedFacility, customer: Customer) => Respon
 const seenOf = ({ name, phone, email, memberUntil }: Customer) => JSON.stringify([name, phone, email, memberUntil]);
 
 const bookingRow = (o: OpenedFacility, booking: Booking) => ({
+  startAt: booking.startAt,
   href: `/staff/t/${o.tenant.id}/bookings/${booking.id}`,
   ...periodParts(booking),
-  court: courtName(o, booking.courtId),
+  what: courtName(o, booking.courtId),
   price: yen(booking.price),
   state: stateOf(booking) ?? "",
   teamName: booking.teamName,
   memo: booking.memo,
+});
+type Entry = Awaited<ReturnType<C["var"]["store"]["entries"]["ofCustomer"]>>[number];
+const entryRow = (o: OpenedFacility, entry: Entry) => ({
+  startAt: entry.startAt,
+  href: `${eventLink(o, entry.eventId)}#e-${entry.id}`,
+  ...periodParts(entry),
+  what: `${entry.event}（${countsText(entry, o.facility.kinds, entry.counts)}）`,
+  price: yen(entry.price),
+  state: stateOf(entry) ?? "",
+  teamName: "",
+  memo: "",
 });
 
 type Outcome = { notice?: string; errors?: FieldError[]; sent?: Record<string, string> };
 async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outcome = {}) {
   const { id, name, phone, email, memberUntil } = customer;
   const { notice = null, errors = [], sent = {} } = v;
-  const bookings = await c.var.store.bookings.ofCustomer(o.tenant.id, id);
+  const { bookings, entries } = c.var.store;
+  const [booked, entered] = await Promise.all([
+    bookings.ofCustomer(o.tenant.id, id),
+    entries.ofCustomer(o.tenant.id, id),
+  ]);
   const failed = notice !== null || errors.length > 0;
   const body = customerBody({
     name: `${name} 様`,
@@ -191,7 +208,9 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outc
     values: { name, phone, email, memberUntil: memberUntil ?? "", ...sent },
     confirmed: customer.ownsEmail ? (email ?? "") : null,
     isMember: memberUntil !== null,
-    bookings: bookings.map((booking) => bookingRow(o, booking)),
+    bookings: [...booked.map((booking) => bookingRow(o, booking)), ...entered.map((entry) => entryRow(o, entry))].sort(
+      (a, b) => b.startAt.getTime() - a.startAt.getTime(),
+    ),
   });
   return render(c, "お客さん", body, {
     frame: tenantFrame(c, o),

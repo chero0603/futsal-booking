@@ -1,6 +1,10 @@
-// 施設をさがす画面のテストの補助（test/search-screens.test.ts・open-times-screens.test.ts・availability-db.test.ts）
+// 施設とイベントをさがす画面のテストの補助（test/search-screens.test.ts・open-times-screens.test.ts・availability-db.test.ts・
+// event-search-screens.test.ts・event-search-db.test.ts）
+import assert from "node:assert/strict";
 import { timeOf } from "../src/domain/jst.ts";
+import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
+import { event, fill, span, STAFF } from "./booking.ts";
 import { addTenant } from "./flows.ts";
 import { FRIDAY } from "./ledger.ts";
 
@@ -35,3 +39,19 @@ export const close = (app: App, tenantId: string, name: string, start: number, e
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (hex(randomblob(4)), ?, ?, ?, ?, '')`,
     )
     .run(tenantId, `${tenantId}-${name}`, timeOf(FRIDAY, start).toISOString(), timeOf(FRIDAY, end).toISOString());
+
+type Held = Parameters<typeof event>[0] & { date?: string; start?: number; entered?: number };
+/** 施設が、金曜の 19 時から 2 時間の個人参加（定員 15 人・最少 8 人・1 時間前まで）を開く。entered は、申し込みのある人数。ID を返す */
+export async function hold(
+  app: App,
+  tenantId: string,
+  name: string,
+  { date, start = 1140, entered, ...over }: Held = {},
+) {
+  const times = [{ ...span(start, start + 120, date), detail: "" }];
+  const id =
+    (await eventStore(app.bindings.DB).add(tenantId, event({ name, courtIds: [], times, ...over }), STAFF)) ??
+    assert.fail("イベントができない");
+  if (entered) fill(app.db, id, entered);
+  return id;
+}

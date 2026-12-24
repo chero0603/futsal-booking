@@ -22,11 +22,11 @@ export const SEARCH_CSS = `
 .cards+h2{margin-top:var(--s5)}
 .cards p{margin:0;font-size:var(--t2)}
 .cards .picks,.cards .none{margin-top:var(--s2)}
-.cards .picks a{min-width:64px;padding:var(--s1) var(--s2)}
+:is(.cards,.when) .picks a{min-width:64px;padding:var(--s1) var(--s2)}
 .cards .none{color:var(--sub)}
 .when{display:grid;gap:var(--s2);max-width:var(--read);margin:var(--s5) 0 var(--s4);scroll-margin-top:var(--s4)}
-.when ul:first-child{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s1)}
-.when ul:first-child a{min-width:0;padding:var(--s1) 0}
+.when .tabs+ul{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s1)}
+.when .tabs+ul a{min-width:0;padding:var(--s1) 0}
 @media (max-width:640px){${oneLine(".cards .picks")}
 }
 `;

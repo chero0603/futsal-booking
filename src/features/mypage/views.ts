@@ -11,6 +11,8 @@ import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { html } from "hono/html";
 import { iconImage } from "../../http/views/icon.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
+import { HOME_AREA_NOTE } from "../../http/views/pages.ts";
+import { pickItem, type PickOption } from "../../http/views/picks.ts";
 
 export type MethodRow = {
   name: string;
@@ -37,6 +39,8 @@ export type MypageView = {
   kana: string;
   email: string;
   phone: string;
+  /** お住まいの地域（例: 東京都江東区）。登録していなければ空 */
+  homeArea: string;
   createdAt: string;
   methods: MethodRow[];
   passkeys: PasskeyRow[];
@@ -162,6 +166,53 @@ ${textField(FIELDS.phone, edit.values.phone, edit.errors)}
 <dl><dt class="customer-row">メールアドレス
 ${v.mailEnabled ? html`<a class="btn btn-small" href="/email/change">変更</a>` : ""}
 </dt><dd>${v.email}</dd>
+<dt class="customer-row">お住まいの地域（任意）
+<a class="btn btn-small" href="/mypage/area">${v.homeArea ? "変更" : "登録"}</a>
+</dt><dd>${v.homeArea || UNSET}</dd>
 <dt>登録日</dt><dd>${v.createdAt}</dd></dl>
 </section>`;
 }
+
+export type AreaView = {
+  error: string | undefined;
+  notice: string | null;
+  /** いまの地域（例: 東京都江東区）。登録していなければ undefined */
+  home: string | undefined;
+  /** 会員登録を終えた直後だけ: 「あとで決める」で進む画面 */
+  later: string | undefined;
+  /** 選んだ地域の送り先 */
+  action: string;
+  prefectures: PickOption[];
+  /** 選んだ都道府県。まだなら undefined */
+  prefecture: { code: string; name: string; cities: { code: string; name: string; current: boolean }[] } | undefined;
+};
+
+/** いまの地域と「消す」 */
+const currentArea = (home: string | undefined) => html`<ul class="rows">
+<li><div><strong>${home ?? UNSET}</strong><br><span class="sub">いまの地域</span></div>
+${home ? postButton("/mypage/area/delete", "消す", "btn btn-small") : ""}</li>
+</ul>`;
+
+/** お住まいの地域を選ぶ画面。都道府県を選んでから、市区町村か、都道府県までを選ぶ */
+export const areaBody = (v: AreaView): Html => html`
+<h1>お住まいの地域（任意）</h1>
+${alert(v.error)}${alert(v.notice, "info")}
+<p>${HOME_AREA_NOTE}</p>
+${v.later ? html`<a class="btn btn-plain" href="${v.later}">あとで決める</a>` : currentArea(v.home)}
+${
+  v.prefecture
+    ? html`<section>
+<h2>${v.prefecture.name}</h2>
+<form method="post" action="${v.action}">
+<button type="submit" class="btn btn-line" name="area" value="${v.prefecture.code}">${v.prefecture.name}だけを登録する</button>
+<h3>市区町村まで登録する</h3>
+<ul class="picks">${v.prefecture.cities.map(
+        ({ code, name, current }) =>
+          html`<li><button type="submit" name="area" value="${code}"${current ? html` aria-current="true"` : ""}>${name}</button></li>`,
+      )}</ul>
+</form>
+<p><a href="${v.action}">ほかの都道府県を選ぶ</a></p>
+</section>`
+    : html`<section><h2>都道府県を選ぶ</h2><ul class="picks">${v.prefectures.map(pickItem)}</ul></section>`
+}
+${v.later ? "" : html`<p><a href="/mypage">マイページに戻る</a></p>`}`;

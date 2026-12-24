@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { booking, facilityDb, FRIDAY, h, log, noMail, span, time } from "./booking.ts";
+import { booking, event, facilityDb, FRIDAY, h, log, noMail, span, STAFF, time } from "./booking.ts";
 
 /** 休業を入れるところまで */
 function courts() {
@@ -96,6 +96,61 @@ test("予約と休業は、互いの時間に入れられない", async () => {
   assert.ok(await bookings.add("t1", booking(span(h(12), h(13))), log(), noMail));
   assert.equal(await close("A", h(12), h(14)), false);
   assert.deepEqual(taken(), ["A 01:00-03:00", "A 03:00-04:00"]);
+});
+
+test("イベントは、予約と休業と、互いの時間に入れられない。どちらが先でも同じ", async () => {
+  const { bookings, events, close, taken, rows } = courts();
+  /** B と C の 2 面を使うイベントを入れる */
+  const hold = (start: number, end: number) =>
+    events.add("t1", event({ courtIds: ["B", "C"], times: [{ ...span(start, end), detail: "" }] }), STAFF);
+  await close("B", h(10), h(12));
+  await bookings.add("t1", booking({ courtId: "C", ...span(h(12), h(14)) }), log(), noMail);
+  assert.equal(await hold(h(11), h(13)), null, "B は休業、C は予約");
+  assert.equal(await hold(h(11), h(12)), null, "B だけがふさがっている");
+  assert.equal(await hold(h(13), h(14)), null, "C だけがふさがっている");
+  assert.deepEqual(taken(), ["B 01:00-03:00", "C 03:00-05:00"], "空いている面にも入れない");
+  assert.equal(rows("event").length, 0);
+
+  assert.ok(await hold(h(14), h(16)));
+  assert.equal(await close("C", h(15), h(17)), false);
+  assert.equal(await bookings.add("t1", booking({ courtId: "AB", ...span(h(15), h(17)) }), log(), noMail), null);
+  assert.equal(await hold(h(15), h(17)), null, "イベントどうし");
+  assert.deepEqual(taken(), ["B 01:00-03:00", "B 05:00-07:00", "C 03:00-05:00", "C 05:00-07:00"]);
+  assert.ok(await hold(h(16), h(17)), "続けては入る");
+});
+
+test("同じ時間に、イベントと予約が同時に来ても、1 つだけが入る", async () => {
+  const { bookings, events, taken, rows } = courts();
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      i % 2
+        ? events.add("t1", event({ courtIds: ["A"] }), STAFF)
+        : bookings.add("t1", booking({ courtId: "A" }), log(), noMail),
+    ),
+  );
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.deepEqual(taken(), ["A 10:00-12:00"]);
+  assert.equal(rows("event").length + rows("booking").length, 1);
+  assert.equal(rows("auditLog").length, 1);
+});
+
+test("ふさがりの行は、予約・イベント・休業の、どれか 1 つだけのもの", async () => {
+  const { db, bookings, events } = courts();
+  const bookingId = await bookings.add("t1", booking(), log(), noMail);
+  const eventId = await events.add("t1", event(), STAFF);
+  const insert = (ids: { bookingId?: string | null; eventId?: string | null; note?: string }, tenantId = "t1") =>
+    db
+      .prepare(
+        `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId", "eventId", "note")
+         VALUES (hex(randomblob(8)), ?, ?, '2026-12-25T01:00:00.000Z', '2026-12-25T02:00:00.000Z', ?, ?, ?)`,
+      )
+      .run(tenantId, tenantId === "t1" ? "B" : "Z", ids.bookingId ?? null, ids.eventId ?? null, ids.note ?? null);
+  assert.throws(() => insert({}), /CHECK/);
+  assert.throws(() => insert({ bookingId, eventId }), /CHECK/);
+  assert.throws(() => insert({ eventId, note: "" }), /CHECK/);
+  assert.throws(() => insert({ bookingId, eventId, note: "" }), /CHECK/);
+  assert.throws(() => insert({ eventId }, "t2"), /FOREIGN KEY/, "ほかの施設のイベント");
+  assert.doesNotThrow(() => insert({ eventId }));
 });
 
 test("すべてのコートを、1 回で休業にできる。1 面でもふさがっていれば、どの面にも入らず、記録も残らない", async () => {
@@ -243,7 +298,7 @@ test("見る期間に少しでもかかる行だけを、始まりの順に読�
 });
 
 test("お客さんの表に渡すのは、面と時間、休業か、本人の予約か、出してよいチーム名だけ。台帳には、名前とチーム名、休業の理由も渡す", async () => {
-  const { uses, bookings, close } = courts();
+  const { uses, bookings, events, close } = courts();
   const customer = { name: "山田 太郎", phone: "09000000001", email: "yamada@example.jp" };
   const at = (start: number) => span(h(start), h(start + 1));
   await close("A", h(9), h(10), "山田様の貸し切り");
@@ -255,16 +310,18 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
     noMail,
   );
   const none = await bookings.add("t1", booking({ ...at(12), customer }), log(), noMail);
+  const eventId = await events.add("t1", event({ courtIds: ["A"], times: [{ ...at(13), detail: "" }] }), STAFF);
   const day = [timeOf(FRIDAY, 0), timeOf(FRIDAY, h(24))] as const;
   for (const [booker, mine] of [
     [null, false],
     [{ userId: "u1", email: customer.email }, true],
   ] as const)
     assert.deepEqual(await uses.between("t1", ...day, booker), [
-      { courtId: "A", ...at(9), closed: true, teamName: "", mine: false },
-      { courtId: "A", ...at(10), closed: false, teamName: "みなと", mine },
-      { courtId: "A", ...at(11), closed: false, teamName: "", mine },
-      { courtId: "A", ...at(12), closed: false, teamName: "", mine },
+      { courtId: "A", ...at(9), closed: true, eventId: null, teamName: "", mine: false },
+      { courtId: "A", ...at(10), closed: false, eventId: null, teamName: "みなと", mine },
+      { courtId: "A", ...at(11), closed: false, eventId: null, teamName: "", mine },
+      { courtId: "A", ...at(12), closed: false, eventId: null, teamName: "", mine },
+      { courtId: "A", ...at(13), closed: false, eventId, teamName: "", mine: false },
     ]);
   assert.deepEqual(
     (await uses.ledger("t1", ...day)).map((use) => ({ ...use, id: "" })),
@@ -275,6 +332,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
         ...at(9),
         closed: true,
         bookingId: null,
+        eventId: null,
         name: "",
         teamName: "",
         note: "山田様の貸し切り",
@@ -285,6 +343,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
         ...at(10),
         closed: false,
         bookingId: shown,
+        eventId: null,
         name: "山田 太郎",
         teamName: "みなと",
         note: "",
@@ -295,11 +354,33 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
         ...at(11),
         closed: false,
         bookingId: hidden,
+        eventId: null,
         name: "山田 太郎",
         teamName: "ひみつ",
         note: "",
       },
-      { id: "", courtId: "A", ...at(12), closed: false, bookingId: none, name: "山田 太郎", teamName: "", note: "" },
+      {
+        id: "",
+        courtId: "A",
+        ...at(12),
+        closed: false,
+        bookingId: none,
+        eventId: null,
+        name: "山田 太郎",
+        teamName: "",
+        note: "",
+      },
+      {
+        id: "",
+        courtId: "A",
+        ...at(13),
+        closed: false,
+        bookingId: null,
+        eventId,
+        name: "",
+        teamName: "",
+        note: "",
+      },
     ],
   );
 });

@@ -37,9 +37,9 @@ async function mainOf(tab: Tab, url: string) {
   assert.equal(status, 200, url);
   return (text.split("<main")[1] ?? "").replaceAll("&amp;", "&");
 }
-/** 日にちと時間帯の札。current は、選んでいる札の文 */
+/** 日にちと時間帯の札（その上の「コートを借りる」「イベントに参加する」は、event-search-screens.test.ts）。current は、選んでいる札の文 */
 function picker(html: string) {
-  const nav = /<nav class="when" id="when"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1] ?? "";
+  const nav = /<nav class="when" id="when" aria-label="日にちと時間帯">.*?<\/div>(.*?)<\/nav>/s.exec(html)?.[1] ?? "";
   const options = [...nav.matchAll(/<a href="([^"]*)"( aria-current="true")?>(.*?)<\/a>/g)].map(
     ([, href = "", current, text = ""]) => ({ href, text: plain(text), current }),
   );

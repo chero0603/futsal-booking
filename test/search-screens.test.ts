@@ -54,7 +54,7 @@ test("接続元から都道府県を推定できれば、はじめに出し、�
   assert.deepEqual(shown(page).cards, ["うみ", "はち"]);
   assert.match(
     page.text,
-    /<p class="hint">いまの接続元から推定した都道府県です。<a href="#prefectures">地域を変える<\/a><\/p>/,
+    /<p class="hint">いまの接続元から推定した都道府県です。<a class="keep" href="#prefectures">地域を変える<\/a><\/p>/,
   );
   assert.match(page.text, /<section id="prefectures">/);
   assert.deepEqual(screen(page).links, ["/area/13 東京都の 2件をすべて見る"]);
@@ -76,7 +76,10 @@ test("前に見た地域があれば、接続元より先に出す。置く Cook
   const page = await tab.get("/");
   assert.deepEqual(shown(page).headings, ["江東区の近く", "都道府県からさがす"]);
   assert.deepEqual(shown(page).cards, ["うみ", "いち", "よこ"], "近い順に 3 件まで");
-  assert.match(page.text, /<p class="hint">前に見た地域です。<a href="#prefectures">地域を変える<\/a><\/p>/);
+  assert.match(
+    page.text,
+    /<p class="hint">前に見た地域です。<a class="keep" href="#prefectures">地域を変える<\/a><\/p>/,
+  );
   assert.deepEqual(screen(page).links, ["/area/13108 近い順に、もっと見る"]);
   await tab.get("/area/14");
   assert.deepEqual(shown(await tab.get("/")).headings[0], "神奈川県の施設", "最後に見た地域に変わる");

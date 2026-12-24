@@ -1,5 +1,6 @@
 // e2e の項目: Google で始めた新規登録と、登録の完了のときの重なり。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
 import { chromium } from "playwright";
+import { skipArea } from "./browser.mjs";
 import { ANIMATED_GIF } from "./images.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -42,7 +43,7 @@ await step(
     assert.deepEqual(counts(), before);
     const otp = codeOf(await waitMail((m) => m.to === G_EMAIL && /認証コード/.test(m.subject), mark));
     const done = await G.post("/signup/verify", { otp });
-    assert.equal(done.location, "/mypage?done=registered");
+    assert.equal(done.location, "/mypage/area?done=registered");
     const uid = userId(G_EMAIL);
     assert.equal(accountOf("google", "google-sub-2").userId, uid);
     assert.equal(accountOf("google", "attacker-sub"), undefined);
@@ -75,7 +76,7 @@ await step(
       const otp = codeOf(await waitMail((m) => m.to === email && /認証コード/.test(m.subject), mark));
       return client.post("/signup/verify", { otp });
     }
-    assert.equal((await finish(first, "race.first@example.com")).location, "/mypage?done=registered");
+    assert.equal((await finish(first, "race.first@example.com")).location, "/mypage/area?done=registered");
     const before = counts();
     const r = await finish(late, "race.late@example.com");
     assert.equal(r.location, "/login?error=signup_account_registered");
@@ -162,7 +163,7 @@ await step("PCでJavaScriptを使わずメール登録・公開プロフィー�
     const photo = { name: "flower.gif", mimeType: "image/gif", buffer: Buffer.from(ANIMATED_GIF) };
     await page.setInputFiles("#icon", photo);
     await page.click("form[action='/signup'] button[type=submit]");
-    await page.waitForURL(B + "/mypage?done=registered");
+    await skipArea(page);
     const profile = page.locator("#public-profile");
     assert.equal(await profile.locator("summary strong").textContent(), "花");
     assert.ok(await profile.locator("summary img").isVisible());

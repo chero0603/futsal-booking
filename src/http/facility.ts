@@ -51,6 +51,10 @@ export async function memberOf(c: C, { tenantId }: Pick<Facility, "tenantId">, {
   return found?.memberUntil ? { name: found.name, phone: found.phone, memberUntil: found.memberUntil } : null;
 }
 
+/** 本人の、この施設のメンバーの期限。メンバーでなければ null、本人を確かめていなければ undefined */
+export const memberUntilOf = async (c: C, facility: Facility, who: Visitor | null) =>
+  who ? ((await memberOf(c, facility, who))?.memberUntil ?? null) : undefined;
+
 /** 本人を確かめていなければ、確かめた後に予約の一覧を開くログイン画面 */
 export const RESERVATIONS_LOGIN = withNext("/login", RESERVATIONS);
 /** 本人を確かめた人にだけ、run の画面を出す */

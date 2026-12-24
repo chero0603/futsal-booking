@@ -6,6 +6,8 @@ import { courtStore } from "./db/courts.ts";
 import { courtUseStore } from "./db/court-uses.ts";
 import { customerStore } from "./db/customers.ts";
 import { deviceStore } from "./db/devices.ts";
+import { entryStore } from "./db/entries.ts";
+import { eventStore } from "./db/events.ts";
 import { facilityStore } from "./db/facilities.ts";
 import { rateStore } from "./db/rates.ts";
 import { memberStore } from "./db/members.ts";
@@ -15,6 +17,7 @@ import { ownBookingStore } from "./db/own-bookings.ts";
 import { membershipStore, tenantStore } from "./db/tenants.ts";
 import { throttleStore } from "./db/throttle.ts";
 import { userStore } from "./db/users.ts";
+import { waitStore } from "./db/waits.ts";
 
 export const createStore = (db: D1Database) => ({
   users: userStore(db),
@@ -33,6 +36,9 @@ export const createStore = (db: D1Database) => ({
   rates: rateStore(db),
   courtUses: courtUseStore(db),
   bookings: bookingStore(db),
+  events: eventStore(db),
+  entries: entryStore(db),
+  waits: waitStore(db),
   ownBookings: ownBookingStore(db),
   customers: customerStore(db),
 });

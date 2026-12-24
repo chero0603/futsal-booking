@@ -5,8 +5,11 @@ import type { Mail } from "../src/domain/mail.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
+import { entryStore } from "../src/infra/db/entries.ts";
+import { eventStore } from "../src/infra/db/events.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
+import { waitStore } from "../src/infra/db/waits.ts";
 import { memoryD1 } from "./d1.ts";
 
 export const FRIDAY = "2026-12-25";
@@ -40,7 +43,41 @@ export function booking(over: Partial<Omit<NewBooking, "times"> & Time> = {}): N
 }
 /** 操作する人が見ていた、受付の前の予約 */
 export const booked = (id: string, version = 1) => ({ id, version, status: "booked" as const, cancelFee: null });
+/** 操作する人が見ていた、受付の前の、イベントの申し込み */
+export const entered = (id: string) => ({ id, status: "booked" as const, cancelFee: null });
 export const noMail = (): Mail | null => null;
+
+type NewEvent = Parameters<ReturnType<typeof eventStore>["add"]>[1];
+/** C コートの 19〜21 時の個人参加。定員は 15 人、最少は 8 人 */
+export const event = (over: Partial<NewEvent> = {}): NewEvent => ({
+  type: "pickup",
+  name: "エンジョイ個サル",
+  about: "はじめての人も、どうぞ",
+  capacity: 15,
+  minimum: 8,
+  prices: { general: { visitor: 1500, member: 1300 } },
+  closeHours: 1,
+  showName: true,
+  courtIds: ["C"],
+  times: [{ ...span(h(19), h(21)), detail: "" }],
+  ...over,
+});
+
+/** イベントに、people 人分の申し込みを 1 件足す（お客さんも足す）。数を合わせるためのもので、定員などは確かめない */
+export function fill(db: ReturnType<typeof memoryD1>["db"], eventId: string, people: number, status = "booked") {
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "phone", "name", "createdAt")
+     SELECT ?, "tenantId", '09000000000', '申し込んだ人', '' FROM "event" WHERE "id" = ?`,
+  ).run(id, eventId);
+  return db
+    .prepare(
+      `INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "customerId", "counts", "people", "price", "fees", "code",
+         "status", "createdAt")
+       SELECT ?1, "tenantId", "id", ?1, json_object('general', ?2), ?2, 0, '[]', ?1, ?3, '' FROM "event" WHERE "id" = ?4`,
+    )
+    .run(id, people, status, eventId);
+}
 
 export function facilityDb() {
   const { db, binding, hook } = memoryD1();
@@ -83,6 +120,9 @@ export function facilityDb() {
     rows,
     uses: courtUseStore(binding),
     bookings: bookingStore(binding),
+    events: eventStore(binding),
+    entries: entryStore(binding),
+    waits: waitStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
     members: memberStore(binding),

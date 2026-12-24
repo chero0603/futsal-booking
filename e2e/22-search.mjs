@@ -354,7 +354,7 @@ const [, month, date, weekday] = /^(\d+)月(\d+)日（(.*)）$/.exec(fullDate(da
 const DAY = `${date === "1" ? `${month}/1` : date} ${weekday}`;
 const NIGHT = "夜 17時から";
 const picker = (guest) => guest.getByRole("navigation", { name: "日にちと時間帯" });
-const chosen = (guest) => textsOf(picker(guest).locator("[aria-current]"));
+const chosen = (guest) => textsOf(picker(guest).locator("ul [aria-current]"));
 /** 札の文の、行き方の後（空いている時刻か、空きが無いという知らせ） */
 const openTimes = async (guest, name) => {
   const text = await textOf(guest.locator("ul.cards > li", { hasText: name }));

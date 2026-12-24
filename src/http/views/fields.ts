@@ -105,6 +105,37 @@ export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }
 export const checkField = (v: { id: string; label: string; checked: boolean }): Html =>
   html`<label class="check"><input type="checkbox" id="${v.id}" name="${v.id}" value="1"${v.checked ? html` checked` : ""}>${v.label}</label>`;
 
+/**
+ * 種類ごとの料金の欄（読むのは http/forms.ts の readPrices）。label は、種類の名前に続ける文、values は、欄の id から引く値。
+ * missing は、金額を入れなかった種類がどうなるか
+ */
+export const priceFields = (v: {
+  kinds: { id: string; name: string }[];
+  label: string;
+  missing: string;
+  values: Record<string, string>;
+  errors: FieldError[];
+}): Html => {
+  const amountField = (id: string, label: string) =>
+    lineField({
+      id,
+      label,
+      inputmode: "numeric",
+      maxlength: 9,
+      unit: "円",
+      value: v.values[id] ?? "",
+      errors: v.errors,
+    });
+  return html`${v.kinds.map(({ id, name }) =>
+    groupField({
+      id: `price-${id}`,
+      label: `${name}${v.label}`,
+      content: html`<div class="pair">${amountField(`price-${id}-visitor`, "ビジター")}${amountField(`price-${id}-member`, "メンバー")}</div>`,
+    }),
+  )}
+<p class="hint">メンバーの欄が空なら、ビジターと同じ金額にします。どちらも入れなかった種類は、${v.missing}</p>`;
+};
+
 /** 当サービスの確認コードを通したアドレスは送信欄にしない */
 export const verifiedEmailField = (email: string) =>
   html`<dl class="field verified-email"><dt>メールアドレス<span class="tag">確認済み</span></dt><dd>${email}</dd></dl>`;

@@ -161,6 +161,11 @@ test("会員の検索と詳細: お名前や電話番号の無い会員も見つ
     removesPhone: false,
   });
   assert.partialDeepStrictEqual(await detail("m2"), { heading: "やま", removesPhone: true });
+  app.db.exec(`UPDATE "user" SET "homeArea" = '47207'`);
+  for (const { text } of [await tab.get("/admin/members/m2"), await tab.post("/admin/members", { q: "m2" })]) {
+    assert.match(text, /やま/);
+    assert.doesNotMatch(text, /47207|石垣市|沖縄県|お住まい/, "お住まいの地域は、管理者にも見せない");
+  }
 });
 
 test("会員の連絡先の修正は、通知を送信待ちに入れられなければ行わない（知らせの届かない書き換えを残さない）", async (t) => {

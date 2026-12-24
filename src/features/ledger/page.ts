@@ -1,20 +1,19 @@
 // 台帳の画面（docs/booking.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
 import { customerText } from "../../domain/booking.ts";
 import { DAY_END } from "../../domain/court-rate.ts";
+import { countText } from "../../domain/event-status.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
 import { dayText, fullDate, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
 import type { C } from "../../http/context.ts";
-import { isVisible } from "../../http/ledger.ts";
+import { eventLink, isVisible, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { ledgerBody } from "./views.ts";
 
-/** 隠していない料金の種類 */
-export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) => !kind.hidden);
 export const kindName = (o: OpenedFacility, id: string) => o.facility.kinds.find((kind) => kind.id === id)?.name ?? "";
 
 const DONE_NOTICES = new Map([
@@ -46,6 +45,39 @@ type Picked = {
   time?: { parts: string[]; start: number; end: number } | null;
 };
 
+type Store = C["var"]["store"];
+type Use = Awaited<ReturnType<Store["courtUses"]["ledger"]>>[number];
+type Event = Awaited<ReturnType<Store["events"]["between"]>>[number];
+/** ふさがっているマスに出すもの。picked は、選んだ予約か休業の ID。イベントは、台帳の欄ではなく、イベントの画面を開く */
+function takenCell(
+  c: C,
+  o: OpenedFacility,
+  use: Use,
+  v: { date: string; events: Event[]; picked: string | undefined },
+) {
+  const { date, picked } = v;
+  // 表の端で切れていても、ほんとうの時間を渡す
+  const span = { start: minutesOf(date, use.startAt), end: minutesOf(date, use.endAt) };
+  const event = v.events.find(({ id }) => id === use.eventId);
+  if (event) return { text: event.name, note: countText(event), href: eventLink(o, event.id), event: true, span };
+  const { bookingId } = use;
+  return bookingId
+    ? {
+        text: customerText(use.name),
+        note: use.teamName,
+        href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
+        current: bookingId === picked,
+        span,
+      }
+    : {
+        text: "休業",
+        note: use.note,
+        href: linkTo(c, o, `/closures/${use.id}`, {}, date),
+        current: use.id === picked,
+        span,
+      };
+}
+
 /** date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す */
 export async function ledgerPage(
   c: C,
@@ -56,7 +88,12 @@ export async function ledgerPage(
   const today = dateOf(now);
   const days = isDayView(c) ? 1 : WEEK;
   const from = isDayView(c) ? v.date : weekOf(v.date, today);
-  const uses = await c.var.store.courtUses.ledger(o.tenant.id, timeOf(from, 0), timeOf(from, days * DAY_END));
+  const { courtUses, events: eventStore } = c.var.store;
+  const period = [timeOf(from, 0), timeOf(from, days * DAY_END)] as const;
+  const [uses, events] = await Promise.all([
+    courtUses.ledger(o.tenant.id, ...period),
+    eventStore.between(o.tenant.id, ...period),
+  ]);
   const kinds = shownKinds(o);
   const courts = ledgerCourts(o.facility.courts, kinds, uses);
   const { id, time } = v.picked ?? {};
@@ -73,24 +110,7 @@ export async function ledgerPage(
         span: { start, end },
       };
     }
-    const { bookingId, name, teamName, note, startAt, endAt } = cell.use;
-    // 表の端で切れていても、ほんとうの時間を渡す
-    const span = { start: minutesOf(date, startAt), end: minutesOf(date, endAt) };
-    return bookingId
-      ? {
-          text: customerText(name),
-          note: teamName,
-          href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
-          current: bookingId === id,
-          span,
-        }
-      : {
-          text: "休業",
-          note,
-          href: linkTo(c, o, `/closures/${cell.use.id}`, {}, date),
-          current: cell.use.id === id,
-          span,
-        };
+    return takenCell(c, o, cell.use, { date, events, picked: id });
   });
   const drops = Object.fromEntries(table.days.map(({ date }) => [dayId(date), dropsOn(courts, date, today)]));
   const goTo = (date: string) => (isVisible(date, today) ? linkTo(c, o, "/schedule", { date }) : null);

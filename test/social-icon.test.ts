@@ -82,7 +82,7 @@ for (const provider of ["line", "google"] as const) {
     const tab = app.browser();
     const images = answerWith(t, PROFILE[provider], png);
     const done = await signUpWith(app, tab, provider, true);
-    assert.equal(done.location, "/mypage?done=registered");
+    assert.equal(done.location, "/mypage/area?done=registered");
     assert.deepEqual(
       images.map((r) => [r.url, r.redirect, r.signal instanceof AbortSignal]),
       [[PICTURE[provider], "manual", true]],
@@ -125,7 +125,7 @@ for (const provider of ["line", "google"] as const) {
       const tab = app.browser();
       const errors = t.mock.method(console, "error", () => {});
       const images = answerWith(t, PROFILE[provider], image);
-      assert.equal((await signUpWith(app, tab, provider)).location, "/mypage?done=registered");
+      assert.equal((await signUpWith(app, tab, provider)).location, "/mypage/area?done=registered");
       // 画像の URL は会員を指しうるので、ログに出さない
       const logged = errors.mock.calls
         .flatMap((c) => c.arguments)
@@ -146,7 +146,7 @@ test("縦横が大きすぎる画像は、変換せずに取り込まない（�
   const app = startApp(t, { images: { info: () => ({ width: 12001, height: 100 }) } });
   const tab = app.browser();
   answerWith(t, PROFILE.google, png);
-  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage?done=registered");
+  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage/area?done=registered");
   assert.deepEqual([iconOf(app), app.icons.size, app.conversions.length], [[[null, null]], 0, 0]);
 });
 
@@ -156,7 +156,7 @@ test("R2 に置けないときも、新規登録は終わり、アイコンは�
   const errors = t.mock.method(console, "error", () => {});
   app.iconFaults.put = true;
   answerWith(t, PROFILE.line, png);
-  assert.equal((await signUpWith(app, tab, "line")).location, "/mypage?done=registered");
+  assert.equal((await signUpWith(app, tab, "line")).location, "/mypage/area?done=registered");
   assert.deepEqual([iconOf(app), app.icons.size], [[[null, null]], 0]);
   assert.equal((await tab.get("/mypage")).status, 200, "ログインできている");
   assert.ok(errors.mock.calls.length > 0, "運営が気付けるようにログに出す");
@@ -179,7 +179,10 @@ for (const provider of ["line", "google"] as const) {
         assert.equal(sent.location, "/signup/verify");
         assert.ok(!app.icons.has(old));
         assert.doesNotMatch((await tab.get("/signup")).text, /のアイコンを使います/);
-        assert.equal((await tab.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage?done=registered");
+        assert.equal(
+          (await tab.post("/signup/verify", { otp: lastCode(app) })).location,
+          "/mypage/area?done=registered",
+        );
         assert.equal(images.length, 1);
         assert.equal(app.icons.size, remove ? 0 : 1);
         if (remove) assert.deepEqual(iconOf(app), [[null, null]]);
@@ -204,7 +207,7 @@ for (const provider of ["line", "google"] as const) {
       const tab = app.browser();
       t.mock.method(console, "error", () => {});
       answerWith(t, PROFILE[provider], png);
-      assert.equal((await signUpWith(app, tab, provider)).location, "/mypage?done=registered");
+      assert.equal((await signUpWith(app, tab, provider)).location, "/mypage/area?done=registered");
       assert.deepEqual(iconOf(app), [[null, null]]);
       assert.equal(app.icons.size, 0);
     });
@@ -233,7 +236,7 @@ test("大きさを申告せずに 10MB を超えて送ってくる画像は、�
       }),
     );
   });
-  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage?done=registered");
+  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage/area?done=registered");
   assert.ok(cancelled, "配信元からの読み込みを止める");
   assert.ok(sent <= 12 * MB, `${sent / MB}MB まで読んだ`);
   assert.deepEqual(iconOf(app), [[null, null]]);
@@ -258,7 +261,7 @@ test("配信元が 3 秒以内に応えないときは打ち切り、新規登�
       }),
   );
   const started = performance.now();
-  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage?done=registered");
+  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage/area?done=registered");
   const waited = performance.now() - started;
   assert.ok(waited >= 2900 && waited < 5000, `${waited}ms`);
   assert.deepEqual(iconOf(app), [[null, null]]);

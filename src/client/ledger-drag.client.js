@@ -205,7 +205,8 @@
     document.addEventListener("mousedown", (event) => {
       isDragging = false;
       const cell = event.target.closest(".ledger .line a")?.parentElement;
-      if (!cell || event.button || !wide.matches) return;
+      // イベントは、動かせない（docs/booking.md「イベント」）
+      if (!cell || cell.matches(".event") || event.button || !wide.matches) return;
       // リンクをつかむブラウザの動きと、文字の選択を止める
       event.preventDefault();
       held = hold(cell, event);

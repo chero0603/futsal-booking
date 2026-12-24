@@ -2,27 +2,25 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { feeText, sortFees } from "../../domain/cancel-fee.ts";
+import { statusText } from "../../domain/event-status.ts";
 import { closedDays, DAY_END, daysText, isMember, rateLine } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { pointText } from "../../domain/place.ts";
 import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import {
-  type Facility,
-  memberOf,
-  onFacility,
-  phoneLink,
-  slotPath,
-  type Visitor,
-  visitorOf,
-} from "../../http/facility.ts";
+import { eventSlotPath } from "../../http/entry.ts";
+import type { Event } from "../../http/events.ts";
+import { type Facility, memberUntilOf, onFacility, phoneLink, slotPath, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
+import { askedEvent, chosenEvent } from "./entry.ts";
+import { events } from "./events.ts";
 import { askedSlot, chosenSlot } from "./slot.ts";
 import { guideBody, scheduleBody } from "./views.ts";
 
 export const facility = new Hono<AppEnv>();
+facility.route("/", events);
 
 /** 選んだ枠が取れずに、表に戻ったときの知らせ（URL の error。date は、その枠の日。src/features/booking） */
 const LOST = { taken: "先に予約が入りました。", closed: "選んだ時間は、いまは予約できません。" };
@@ -32,19 +30,34 @@ function lostOf(c: C) {
   return lost ? { text: LOST[lost.error], date: fullDate(lost.date), href: `#${dayId(lost.date)}` } : null;
 }
 
-/** 表のマスに出す文。自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする */
-function textOf(use: { closed: boolean; mine: boolean; teamName: string }) {
-  if (use.closed) return "休業";
-  return use.mine ? "あなたの予約" : use.teamName || "予約済み";
+type Store = C["var"]["store"];
+type Use = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
+/**
+ * ふさがっているマスに出すもの。events は、名前を出すイベント（出さないものは「予約済み」になる）で、chosen は、いま選んでいる
+ * イベントの ID。自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする
+ */
+function takenCell(
+  found: Facility,
+  { closed, mine, teamName, eventId }: Use,
+  { events, chosen, now }: { events: Event[]; chosen: string | undefined; now: Date },
+) {
+  const event = events.find(({ id }) => id === eventId);
+  if (event)
+    return {
+      text: event.name,
+      note: statusText(event, now),
+      href: eventSlotPath(found, event),
+      event: true,
+      current: event.id === chosen,
+    };
+  if (closed) return { text: "休業" };
+  return { text: mine ? "あなたの予約" : teamName || "予約済み", mine };
 }
 
-/** 本人の、この施設のメンバーの期限。メンバーでなければ null、本人を確かめていなければ undefined */
-const memberUntilOf = async (c: C, found: Facility, who: Visitor | null) =>
-  who ? ((await memberOf(c, found, who))?.memberUntil ?? null) : undefined;
-
 /**
- * 表の先頭の日。枠を選んでいれば、その日（chosen）にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）。URL の from は、
- * 見ている表の先頭の日で、選んだ日がその 7 日に入れば、こちらを使う（/assets/schedule.js が、窓を開くときに付ける）
+ * 表の先頭の日。枠かイベントを選んでいれば、その日（chosen）にする（1 日ずつ出すスマホでも、選んだ日がはじめに見える）。URL の from は、
+ * 見ている表の先頭の日で、選んだ日がその 7 日に入れば、こちらを使う（/assets/schedule.js が、窓を開くときに付ける）。表の終わりの週には、
+ * 受ける期間より後の日も並ぶので、そこのイベントなら、最後の日（last）からにする
  */
 function firstDay(c: C, chosen: string | undefined, { today, last }: { today: string; last: string }) {
   const from = z.iso
@@ -52,6 +65,7 @@ function firstDay(c: C, chosen: string | undefined, { today, last }: { today: st
     .catch(chosen ?? today)
     .parse(c.req.query("from"));
   const first = chosen && (chosen < from || addDays(from, WEEK) <= chosen) ? chosen : from;
+  if (first > last && first === chosen && first < addDays(last, WEEK)) return last;
   return first < today || first > last ? today : first;
 }
 
@@ -62,16 +76,18 @@ facility.get(
     const today = dateOf(now);
     const last = lastDay(found, now);
     const asked = askedSlot(c);
-    const from = firstDay(c, asked?.date, { today, last });
+    const event = askedEvent(c);
+    const from = firstDay(c, (event ?? asked)?.date, { today, last });
     const who = await visitorOf(c);
-    const uses = await c.var.store.courtUses.between(
-      found.tenantId,
-      timeOf(from, 0),
-      timeOf(from, WEEK * DAY_END),
-      who,
-    );
-    const memberUntil = asked && (await memberUntilOf(c, found, who));
-    const chosen = asked && chosenSlot(found, asked, { uses, now, memberUntil });
+    const { courtUses, events: eventStore } = c.var.store;
+    const [start, end] = [timeOf(from, 0), timeOf(from, WEEK * DAY_END)];
+    const [uses, shown] = await Promise.all([
+      courtUses.between(found.tenantId, start, end, who),
+      eventStore.shown(found.tenantId, start, end),
+    ]);
+    const chosen = event
+      ? await chosenEvent(c, found, event, { uses, events: shown, now })
+      : asked && chosenSlot(found, asked, { uses, now, memberUntil: await memberUntilOf(c, found, who) });
     const table = schedule({ courts: found.courts, uses, rules: found, from, now });
     const linkTo = (date: string) => (date > today ? `${found.path}?from=${date}` : found.path);
     const [previous, next] = [addDays(from, -WEEK), addDays(from, WEEK)];
@@ -79,7 +95,7 @@ facility.get(
       table,
       (cell, { date }) =>
         cell.use
-          ? { text: textOf(cell.use), mine: cell.use.mine }
+          ? takenCell(found, cell.use, { events: shown, chosen: event?.event, now })
           : { text: "○", href: slotPath(found, { court: cell.courtId, date, start: cell.from }) },
       chosen?.frame,
     );
@@ -92,6 +108,7 @@ facility.get(
       previous: from > today ? linkTo(previous) : null,
       next: next <= last ? linkTo(next) : null,
       board,
+      hasEvents: shown.length > 0,
       last: fullDate(last),
       closeHours: found.closeHours,
     });

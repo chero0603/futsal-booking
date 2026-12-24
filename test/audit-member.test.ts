@@ -138,7 +138,7 @@ test("ログイン: 新規登録の完了でも、作った会員の操作とし
   const fresh = iphone(app);
   assert.equal((await signIn(app, fresh, "hanako@example.jp")).location, "/signup");
   const done = await fresh.post("/signup", { username: "はなこ" });
-  assert.equal(done.location, "/mypage?done=registered");
+  assert.equal(done.location, "/mypage/area?done=registered");
   const [id] =
     rows(app, "user", "id", "email").find((r) => r[1] === "hanako@example.jp") ?? assert.fail("会員ができた");
   assert.deepEqual(next(), [`account.sign_in ${String(id)} ${DEVICE}`], "新規登録の完了");
@@ -149,7 +149,7 @@ test("ログイン: 新規登録の完了でも、作った会員の操作とし
   await comeBack(viaLine, "line", (await viaLine.post("/login/line")).location);
   const jiro = { username: "じろう", email: "jiro@example.jp" };
   assert.equal((await viaLine.post("/signup", jiro)).location, "/signup/verify");
-  assert.equal((await viaLine.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage?done=registered");
+  assert.equal((await viaLine.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage/area?done=registered");
   const [lineMember] = rows(app, "account", "userId", "providerId").find((r) => r[1] === "line") ?? assert.fail("LINE");
   assert.deepEqual(next(), [`account.sign_in ${String(lineMember)} ${DEVICE}`], "LINE で始めた新規登録の完了");
   await app.settle();

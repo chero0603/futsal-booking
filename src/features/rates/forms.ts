@@ -1,8 +1,8 @@
 // 料金の種類と、コートの料金の入力（docs/booking.md「料金と営業時間」）。欄の名前は、画面の欄の id と同じ
 import { z } from "zod";
-import { type CourtRate, DAY_END, DAY_LABELS, MAX_PRICE, type RateKind, SLOT } from "../../domain/court-rate.ts";
+import { type CourtRate, DAY_END, DAY_LABELS, type RateKind, SLOT } from "../../domain/court-rate.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
-import { field, line, optionalLine, yen } from "../../http/forms.ts";
+import { field, line, optionalLine, readPrices } from "../../http/forms.ts";
 
 type Sent = Record<string, string>;
 
@@ -40,29 +40,13 @@ export function readKinds(kinds: RateKind[], sent: Sent): { kinds: RateKind[]; e
 const minute = field.transform(Number).pipe(z.number().multipleOf(SLOT).min(0).max(DAY_END));
 const hours = z.object({ start: minute, end: minute }).refine((v) => v.start < v.end);
 
-/** 料金 1 つを読む。kinds は、金額を入れられる種類。金額を入れていない種類は、その時間には選べなくなる */
+/** 料金 1 つを読む。kinds は、金額を入れられる種類 */
 export function readRate(kinds: RateKind[], sent: Sent): { rate: CourtRate; errors: FieldError[] } {
   const errors: FieldError[] = [];
   const days = DAY_LABELS.map((_, i) => i + 1).filter((day) => sent[`day-${day}`] === "1");
   if (!days.length) errors.push(...errorOn("days", "曜日を、1 つ以上選んでください。"));
   const time = hours.safeParse(sent);
   if (!time.success) errors.push(...errorOn("end", "おわりは、はじまりより後にしてください。"));
-
-  const filled = (id: string) => Boolean(sent[id]?.trim());
-  const read = (id: string, label: string) => {
-    const amount = yen(label, MAX_PRICE).safeParse(sent[id]);
-    if (!amount.success) errors.push(...errorOn(id, amount.error.issues[0]?.message ?? ""));
-    return amount.data;
-  };
-  const prices: CourtRate["prices"] = {};
-  const priced = kinds.filter(({ id }) => filled(`price-${id}-visitor`) || filled(`price-${id}-member`));
-  for (const { id, name } of priced) {
-    const visitor = read(`price-${id}-visitor`, `${name}のビジターの料金`);
-    // メンバーの欄が空なら、ビジターと同じ金額にする
-    const member = filled(`price-${id}-member`) ? read(`price-${id}-member`, `${name}のメンバーの料金`) : visitor;
-    if (visitor !== undefined && member !== undefined) prices[id] = { visitor, member };
-  }
-  if (!priced.length)
-    errors.push(...errorOn(`price-${kinds[0]?.id}-visitor`, "どれか 1 つの種類に、料金を入力してください。"));
-  return { rate: { days, start: 0, end: 0, ...time.data, prices }, errors };
+  const { prices, errors: priceErrors } = readPrices(kinds, sent);
+  return { rate: { days, start: 0, end: 0, ...time.data, prices }, errors: [...errors, ...priceErrors] };
 }

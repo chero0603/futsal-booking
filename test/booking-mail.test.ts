@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BookingContent } from "../src/domain/booking.ts";
-import { bookedMail, type BookingMail, canceledMail, changedMail } from "../src/domain/booking-mail.ts";
+import { bookedMail, canceledMail, changedMail, eventCanceledMail, openedMail } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { appConfig, shaped } from "./helpers.ts";
@@ -16,13 +16,15 @@ const FRIDAY = {
   endAt: timeOf("2026-12-25", 21 * 60),
   code: "12345678",
 };
-const booking = (over: Partial<BookingMail> = {}): BookingMail => ({
+const FACILITY = { facility: "みなとフットサル", phone: "03-0000-0000" };
+const booking = (over: Partial<typeof FACILITY & { court: string }> = {}) => ({
   to: "taro@example.jp",
-  facility: "みなとフットサル",
-  phone: "03-0000-0000",
+  ...FACILITY,
   court: "Aコート",
   ...over,
 });
+/** イベントの申し込み */
+const ENTRY = { to: "taro@example.jp", ...FACILITY, event: "エンジョイ個サル（2人）" };
 
 test("予約の確認のメール: 施設・日時・コート・料金・受付番号・キャンセル料と、変えたいときの連絡先を書く", () => {
   const fees = [
@@ -67,6 +69,58 @@ test("取り消したときのメール: 施設と本人のどちらが取り消
       "心当たりがない場合は、施設（電話 03-0000-0000）へご連絡ください。" +
       FOOTER,
   );
+});
+
+test("イベントの申し込みの確認と取り消しのメール: コートの代わりに、イベントの名前と人数を書く", () => {
+  const mail = shaped(MAIL, bookedMail(config, ENTRY, [{ ...FRIDAY, price: 3000 }], []));
+  assert.equal(mail.subject, "【テスト会員】予約を受け付けました");
+  const summary = "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル（2人）\n受付番号：1234 5678\n";
+  assert.equal(
+    mail.text,
+    `みなとフットサルで、次の予約を受け付けました。\n\n${summary}` +
+      "料金：3,000円（当日、施設でお支払いください）\n\nキャンセル料：かかりません\n\n" +
+      "取り消すときは、テスト会員を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n" +
+      "人数を変えたい場合と、心当たりがない場合は、施設（電話 03-0000-0000）へご連絡ください。" +
+      FOOTER,
+  );
+  const canceled = shaped(MAIL, canceledMail(config, ENTRY, FRIDAY, { fee: 0, by: "facility" }));
+  assert.ok(
+    canceled.text.includes(`次の予約を取り消しました。\n\n${summary}キャンセル料：かかりません`),
+    canceled.text,
+  );
+});
+
+/** 全員に同じ文で送るメール */
+const NOTICE = MAIL.omit({ to: true });
+const EVENT = { ...FACILITY, event: "エンジョイ個サル" };
+
+test("イベントを中止したときのメール: 中止したイベントと、申し込みかキャンセル待ちが、費用なしで終わったことを書く", () => {
+  const mail = (to: "entered" | "waiting") => shaped(NOTICE, eventCanceledMail(config, EVENT, FRIDAY, to));
+  const text = (ended: string) =>
+    "みなとフットサルが、次のイベントを中止しました。\n\n" +
+    `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n${ended}\n` +
+    `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`;
+  const subject = "【テスト会員】イベントが中止になりました";
+  assert.deepEqual(mail("entered"), {
+    subject,
+    text: text("申し込みは、取り消しになりました。キャンセル料は、かかりません。"),
+  });
+  assert.deepEqual(mail("waiting"), {
+    subject,
+    text: text("キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。"),
+  });
+});
+
+test("空きが出たときのメール: イベントと、空いた人数を書く所（数は、送信待ちに入れるときに決まる）、先着順であることを書く", () => {
+  const mail = (type: Parameters<typeof openedMail>[2]["type"]) =>
+    shaped(NOTICE, openedMail(config, EVENT, { ...FRIDAY, type }));
+  const text = (left: string) =>
+    "みなとフットサルの、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n" +
+    `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n空いた人数：${left}\n\n` +
+    "申し込みは、先着順です。申し込むときと、待つのをやめるときは、テスト会員を開いて、「予約の一覧」を選んでください。\n" +
+    `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`;
+  assert.deepEqual(mail("pickup"), { subject: "【テスト会員】イベントに空きが出ました", text: text("{残り}人") });
+  assert.equal(mail("tournament").text, text("{残り}チーム"), "大会は、チームの数を書く");
 });
 
 test("毎週の予約の確認は、1 通にまとめて、1 回ごとの日時・料金・受付番号を書く", () => {
@@ -137,12 +191,17 @@ test("施設やお客さんがリンクを書いていても、どのメール�
   const plain: BookingContent = { ...FRIDAY, court: "", kind: "", price: 0, teamName: "", memo: "" };
   const changed = (over: Partial<BookingContent>) =>
     changedMail(config, booking(), "12345678", plain, { ...plain, ...over }) ?? { text: "送らない" };
+  const event = { ...FACILITY, event: LINKED };
   const mails = [
     bookedMail(config, booking({ court: LINKED }), [{ ...FRIDAY, price: 0 }], []),
+    bookedMail(config, { ...ENTRY, event: LINKED }, [{ ...FRIDAY, price: 0 }], []),
     changed({ court: LINKED }),
     changed({ kind: LINKED }),
     changed({ teamName: LINKED }),
     canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
+    eventCanceledMail(config, event, FRIDAY, "entered"),
+    eventCanceledMail(config, event, FRIDAY, "waiting"),
+    openedMail(config, event, { ...FRIDAY, type: "pickup" }),
   ];
   for (const mail of mails) {
     const text = textOf(mail);

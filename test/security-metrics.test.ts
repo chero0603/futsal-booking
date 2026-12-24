@@ -147,7 +147,7 @@ test("照合: LINE の新規登録で確かめるコードも数える。ほか�
   answerAs(t, { sub: "U-2", name: "じろう" });
   await comeBack(next, "line", (await next.post("/login/line")).location);
   await next.post("/signup", { username: "じろう", email: "jiro@example.jp" });
-  assert.equal((await next.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage?done=registered");
+  assert.equal((await next.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage/area?done=registered");
   assert.deepEqual(counted(app), ["code.send sent", "code.verify success"]);
 });
 

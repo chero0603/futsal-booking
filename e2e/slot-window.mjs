@@ -1,5 +1,5 @@
 // 枠を選ぶ窓の e2e の部品（施設「はやせ」を足す、○ を押して窓を開く、窓の中で選ぶ、窓と枠の位置を確かめる、返事を止める）。
-// 24-slot-window.mjs・24-slot-window-late.mjs が使う
+// 24-slot-window.mjs・24-slot-window-late.mjs が使う。27-event-entry.mjs も、窓の部品だけを使う
 import assert from "node:assert/strict";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { addFacility, becomes, fullDate, openCourts } from "./facility.mjs";
@@ -38,7 +38,7 @@ export async function press(page, court, hour, date = day) {
 export async function dismiss(page) {
   await page.keyboard.press("Escape");
   await sheet(page).waitFor({ state: "hidden" });
-  await page.waitForURL((url) => !url.searchParams.has("start"));
+  await page.waitForURL(({ searchParams }) => !["start", "event"].some((name) => searchParams.has(name)));
 }
 export const edgesOf = async (locator) => {
   const { x, y, width, height } = await locator.boundingBox();
