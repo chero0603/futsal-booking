@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import type { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
-import { checkEntry, countsText } from "../../domain/entry.ts";
+import { checkEntry, countsText, memberNote } from "../../domain/entry.ts";
 import { isSameCounts } from "../../domain/event-price.ts";
 import { placeText } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
@@ -58,6 +58,7 @@ function entryPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Filled
     period: event,
     what: [event.name],
     people: countsText(event, facility.kinds, counts),
+    memberNote: memberNote(event, counts, who.member?.memberUntil ?? null),
     fees: facility.eventFees,
     back: eventEntryPath(facility, event, counts),
     ...offer,

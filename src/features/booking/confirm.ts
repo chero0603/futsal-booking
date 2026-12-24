@@ -4,9 +4,7 @@ import { z } from "zod";
 import { MAX_AHEAD } from "../../domain/booking.ts";
 import { type CancelFee, chargeText, feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { memberText } from "../../domain/customer.ts";
 import { maskEmail } from "../../domain/email.ts";
-import { dateOf } from "../../domain/jst.ts";
 import { type Period, periodParts } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import { type Facility, memberOf, phoneLink, type Visitor, visitorOf } from "../../http/facility.ts";
@@ -58,7 +56,7 @@ export const formOf = (
   back: v.back,
 });
 
-/** 確かめて、確定する画面。people は、イベントの人数（コートの予約なら null） */
+/** 確かめて、確定する画面。people は、イベントの人数（コートの予約なら null）、memberNote は、メンバーの料金のこと（無ければ ""） */
 export function confirmPage(
   c: C,
   facility: Facility,
@@ -67,18 +65,18 @@ export function confirmPage(
     title: string;
     people: string | null;
     price: number;
+    memberNote: string;
     cancel: { percent: number; fee: number };
     fees: CancelFee[];
     terms: string;
   },
   filled: Filled,
 ) {
-  const { member } = who;
   const body = bookBody({
     ...formOf(facility, who, v, filled),
     people: v.people,
     price: yen(v.price),
-    memberNote: member ? memberText(member.memberUntil, dateOf(v.period.startAt)) : "",
+    memberNote: v.memberNote,
     fees: feesText(v.fees),
     cancel: chargeText(v.cancel),
     terms: v.terms,

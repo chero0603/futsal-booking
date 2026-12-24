@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { type BookingDay, checkBooking, codeText } from "../../domain/booking.ts";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
+import { memberText } from "../../domain/customer.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
 import { periodParts, placeText } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
@@ -23,7 +24,7 @@ import {
 } from "../../http/facility.ts";
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
-import { RESERVATIONS } from "../../http/session.ts";
+import { RESERVATIONS, withNext } from "../../http/session.ts";
 import {
   type Applicant,
   applicantOf,
@@ -112,6 +113,7 @@ function bookPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Paramet
     period: spanOf(asked),
     what: [court.name, ...(kind ? [kind] : [])],
     people: null,
+    memberNote: who.member ? memberText(who.member.memberUntil, asked.date) : "",
     fees: facility.courtFees,
     back: dayPath(facility, asked.date),
     ...offer,

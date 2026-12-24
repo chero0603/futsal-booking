@@ -397,8 +397,8 @@ test("施設のメンバーは、本人の 1 人分だけが、いちばん安�
   const url = entryOf(id, { general: 2, student: 1 });
   const shown = await tab.get(`${page(id)}?n-general=2&n-student=1`);
   assert.equal(total(shown.text), "合計 3人 3,700円");
-  const NOTE = "メンバーの料金です（期限は2027年3月31日）。";
-  assert.ok(offerOf(shown.text).includes(`${NOTE}安くなるのは、本人の 1 人分だけです。支払いは`));
+  const NOTE = "メンバーの料金です（期限は2027年3月31日）。安くなるのは、本人の 1 人分だけです。";
+  assert.ok(offerOf(shown.text).includes(`${NOTE}支払いは`));
   const confirm = await tab.get(url);
   assert.equal(
     facts(confirm.text).find((fact) => fact.startsWith("料金")),

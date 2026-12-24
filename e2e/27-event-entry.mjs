@@ -286,10 +286,12 @@ await step("会員も申し込める。施設のメンバーなら、本人の 1
   await total(wide, "合計 1人 1,300円");
   await pick(wide, GENERAL, "3人");
   await total(wide, "合計 3人 4,300円");
-  assert.match(await textOf(sheet(wide)), /メンバーの料金です（期限は.*）。安くなるのは、本人の 1 人分だけです。/);
+  const NOTE = /メンバーの料金です（期限は.*）。安くなるのは、本人の 1 人分だけです。/;
+  assert.match(await textOf(sheet(wide)), NOTE);
   await sheet(wide).getByRole("link", { name: "この内容で進む" }).click();
   await heading(wide, "確かめて、確定する");
-  assert.match(await main(wide), /名前 集井 次郎 電話番号 09066660002 .* 人数 一般 3人 料金 4,300円/);
+  assert.match(await main(wide), /施設に登録してあるものを使います。.* 人数 一般 3人 料金 4,300円 メンバーの料金です/);
+  assert.match(await main(wide), NOTE);
   await press(wide, "申し込みを確定する");
   await heading(wide, "予約できました");
   const entry = entriesOf(PICKUP).at(-1);
