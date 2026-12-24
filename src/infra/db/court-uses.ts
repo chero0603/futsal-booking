@@ -20,6 +20,7 @@ const ledgerRow = useRow.extend({
   teamName: z.string(),
   name: z.string(),
   note: z.string(),
+  placedOn: z.string(),
 });
 const closureRow = z.object({
   id: z.string(),
@@ -150,13 +151,13 @@ export const courtUseStore = (db: D1Database) => ({
   /** 面 courtIds の、times のどれかにかかる、ふさがり */
   during: (tenantId: string, courtIds: string[], times: Period[]) => during(db, tenantId, courtIds, times),
 
-  /** 台帳に出す、ふさがり（スタッフだけが見る） */
+  /** 台帳に出す、ふさがり（スタッフだけが見る）。placedOn は、予約なら借りているコート、ほかは使う面 */
   ledger: (tenantId: string, from: Date, to: Date) =>
     all(
       within(
         db,
         `u."id", u."bookingId", u."eventId", coalesce(p."name", '') AS "name", coalesce(b."teamName", '') AS "teamName",
-         coalesce(u."note", '') AS "note"`,
+         coalesce(u."note", '') AS "note", coalesce(b."courtId", u."courtId") AS "placedOn"`,
         [[tenantId], from, to],
       ),
       ledgerRow,

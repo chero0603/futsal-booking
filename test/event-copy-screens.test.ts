@@ -191,19 +191,26 @@ test("もとのコート・料金の種類・時刻・日付が、いまは使�
   });
 });
 
-test("もとと同じ日時に複製しようとしたら、断る。もとのイベントを、作ったものとして見せない。中止した後なら、同じ日時に作り直せる", async (t) => {
+test("同じ内容のイベントがある日時には、複製できない。もとのイベントも、毎週くり返したほかの回も、作ったものとしては見せない。中止した後なら、同じ日時に作り直せる", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab);
-  const same = { ...filled((await copy(tab, path)).text), date: FRIDAY };
-  const page = await tab.post(NEW, same);
-  assert.deepEqual(
-    [page.status, screen(page).errors],
-    [400, { courts: "コートに入れられないので、作っていません。12月25日（金）は、Bコートがふさがっています。" }],
-  );
+  const next = filled((await copy(tab, path)).text);
+  const same = "同じ内容で、もう入っています。ほかの日時かコートを選んでください。";
+  /** 欄を over に変えて送って、断られるか */
+  const refused = async (over: Record<string, string>, courts = same) => {
+    const page = await tab.post(NEW, { ...next, ...over });
+    assert.deepEqual([page.status, screen(page).errors], [400, { courts }], JSON.stringify(over));
+  };
+  await refused({ date: FRIDAY });
+  const taken = "コートに入れられないので、作っていません。12月25日（金）は、Bコートがふさがっています。";
+  await refused({ date: FRIDAY, name: "名前だけを変えた回" }, taken);
   assert.deepEqual([rows(app, "event").length, rows(app, "courtUse").length], [1, 1]);
+  assert.match((await tab.post(NEW, next)).location ?? "", /\?done=created$/);
+  await refused({});
   await tab.post(`${path}/cancel`);
-  assert.match((await tab.post(NEW, same)).location ?? "", /\?done=created$/);
-  assert.deepEqual(rows(app, "event", "startAt")[0], rows(app, "event", "startAt")[1]);
+  assert.match((await tab.post(NEW, { ...next, date: FRIDAY })).location ?? "", /\?done=created$/);
+  assert.equal(rows(app, "event").length, 3);
+  assert.deepEqual(rows(app, "event", "startAt")[0], rows(app, "event", "startAt")[2]);
 });
 
 test("複製をやめると、もとのイベントに戻る。誤りを知らせて出し直した後も同じ。ふつうに作るときは、一覧に戻る", async (t) => {

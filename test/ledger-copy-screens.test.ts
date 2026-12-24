@@ -19,7 +19,6 @@ import {
   PHONE,
   select,
   send,
-  TAKEN,
   TOP,
 } from "./ledger.ts";
 
@@ -143,18 +142,30 @@ test("表でつかんで複製した先（URL の日時とコート）で開く�
   }
 });
 
-test("もとと同じ日時とコートには、複製できない。もとのものを、入れたものとして見せることもない", async (t) => {
+test("同じ内容のものが入っている所には、複製できない。もとのものも、毎週くり返したほかの回も、入れたものとしては見せない。二重に送ったときも同じ", async (t) => {
   const { app, tab } = await opened(t);
-  const booking = await copy(tab, await book(tab, GUEST), [FRIDAY, 19, 21]);
-  const closure = await copy(tab, await close(tab, { note: "点検" }), [FRIDAY, 10, 12]);
-  for (const [res, over] of [
-    [booking, { do: "book" }],
-    [closure, { do: "close", scope: "one" }],
+  const same = { start: "同じ内容で、もう入っています。ほかの日時かコートを選んでください。" };
+  for (const [button, own, hours] of [
+    [{ do: "book" }, GUEST, [19, 21]],
+    [{ do: "close", scope: "one" }, { note: "点検" }, [10, 12]],
   ] as const) {
-    const refused = await submit(tab, res, over);
-    assert.deepEqual([refused.status, screen(refused).errors], [400, { start: TAKEN }], over.do);
+    const [start, end] = hours;
+    const time = { start: String(h(start)), end: String(h(end)) };
+    const weekly = await send(tab, { ...button, ...own, ...time, weeks: "2", listed: "16000,16000" });
+    const path = weekly.location?.split("?")[0] ?? "";
+    const before = rows(app, "courtUse").length;
+    /** date に複製して、断られるか */
+    const refused = async (date: string) => {
+      const res = await submit(tab, await copy(tab, path, [date, ...hours]), button);
+      assert.deepEqual([res.status, screen(res).errors], [400, same], `${button.do} ${date}`);
+    };
+    await refused(FRIDAY);
+    await refused(NEXT);
+    assert.equal(rows(app, "courtUse").length, before);
+    await submit(tab, await copy(tab, path, [SATURDAY, ...hours]), button);
+    await refused(SATURDAY);
+    assert.equal(rows(app, "courtUse").length, before + 1);
   }
-  assert.equal(rows(app, "courtUse").length, 2);
 });
 
 test("取り消した予約・来なかった予約・過ぎたものからも複製できる。1 週間後も過ぎていれば、今日から先の、はじめの同じ曜日の日にする", async (t) => {
@@ -190,6 +201,113 @@ test("もとのコートを隠していたら、出しているコートを選�
   }
   hide("A", "B", "AB");
   for (const path of paths) assert.equal((await tab.get(`${path}/copy`)).status, 404);
+});
+
+test("お客さんの表にチーム名を出さない予約を複製しても、出さない。出す予約なら、施設の設定のとおりにする", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  /** path を date に複製したときの、チーム名の欄の説明と、お客さんの表に出るもの */
+  const shown = async (date: string) => {
+    const draft = await submit(tab, await copy(tab, path, [date, 19, 21]), { do: "draft" });
+    const hint = /スケジュール表に(出ます|は出ません)。/.exec(draft.text)?.[1];
+    await submit(tab, draft, { do: "book" });
+    const { text } = await app.browser().get("/f/umi?view=week");
+    const [, day = ""] = new RegExp(`id="d-${date}"(.*?)(?:id="d-|</main>)`, "s").exec(text) ?? [];
+    return [hint, names(day, /class="taken [^"]*"><span class="unseen">[^<]*<\/span>([^<]*)</g)];
+  };
+  assert.deepEqual(await shown("2026-12-26"), ["出ます", [GUEST.teamName]]);
+  await tab.post(`${path}/team-name`, { show: "" });
+  assert.deepEqual(await shown("2026-12-27"), ["は出ません", ["予約済み"]]);
+  await tab.post(`${path}/team-name`, { show: "1" });
+  app.db.exec('UPDATE "facility" SET "showTeam" = 0');
+  assert.deepEqual(await shown("2026-12-28"), ["は出ません", ["予約済み"]]);
+});
+
+test("複製する欄で、お客さんを別の人に変えると、もとの人のチーム名とアドレスは、名前と電話番号のどちらを先に直しても残らない。入れ直したものは残る", async (t) => {
+  const { tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  const [name, phone] = [{ name: "鈴木 花子" }, { phone: "09000000002" }];
+  const own = { teamName: "はなこ会", email: "hanako@example.jp" };
+  const none = { teamName: "", email: "" };
+  for (const [steps, kept] of [
+    [[name, phone], none],
+    [[phone, name], none],
+    [[{ ...name, ...phone }], none],
+    [[{ ...name, ...own }, phone], own],
+    [[name, { ...phone, ...own }], own],
+  ] as const) {
+    let page = await copy(tab, path);
+    for (const step of steps) page = await submit(tab, page, { do: "draft", ...step });
+    const shown = { ...name, ...phone, ...kept, memo: GUEST.memo, found: "はじめてのお客さんです。" };
+    assert.deepEqual(customerOf(page), shown, JSON.stringify(steps));
+  }
+});
+
+test("複製する欄で、電話番号はそのままで、別の人の名前にすると、もとの人のアドレスは残らない。もとの人に戻せば、また入る", async (t) => {
+  const { app, tab } = await opened(t);
+  const res = await copy(tab, await book(tab, GUEST));
+  const other = await submit(tab, res, { do: "draft", name: "山田 花子" });
+  assert.deepEqual(customerOf(other), {
+    ...COPIED,
+    name: "山田 花子",
+    email: "",
+    found: "同じ番号で、山田 太郎 様が登録されています。",
+  });
+  assert.deepEqual(customerOf(await submit(tab, other, { do: "draft", name: COPIED.name })), COPIED);
+  // 空白だけの違いなら、もとの人のまま
+  for (const name of ["山田太郎", "山田　太郎"])
+    assert.equal(customerOf(await submit(tab, res, { do: "draft", name })).email, GUEST.email, name);
+  // 欄が変わるのを待たずに押しても、入れずに見せる
+  const pressed = await submit(tab, res, { do: "book", name: "山田 花子" });
+  assert.deepEqual([pressed.status, customerOf(pressed)], [200, customerOf(other)]);
+  await submit(tab, pressed, { do: "book" });
+  assert.deepEqual(rows(app, "customer", "name", "email"), [
+    ["山田 太郎", GUEST.email],
+    ["山田 花子", null],
+  ]);
+});
+
+test("複製する欄を開いた後に、もとのお客さんのアドレスと、チーム名を出すかが変わったら、いまのものにする。手で消したアドレスは、空のまま", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  const res = await copy(tab, path);
+  const email = "taro.new@example.jp";
+  app.db.exec(`UPDATE "customer" SET "email" = '${email}'`);
+  await tab.post(`${path}/team-name`, { show: "" });
+
+  const checked = await submit(tab, res, { do: "book" });
+  assert.deepEqual([checked.status, customerOf(checked)], [200, { ...COPIED, email }], "確かめてもらう");
+  assert.match(panelOf(checked.text), /お客さんのスケジュール表には出ません。/);
+  await submit(tab, checked, { do: "book" });
+  await app.settle();
+  assert.equal(app.mails().at(-1)?.to, email);
+  assert.deepEqual(rows(app, "booking", "showName").flat(), [0, 0]);
+
+  // 開いたときに出さなかった名前は、その後で、別の名前にして出すように変えても、出さない
+  await tab.post(`${path}/team-name`, { show: "1" });
+  await submit(tab, checked, { do: "book", date: SATURDAY });
+  assert.deepEqual(rows(app, "booking", "showName").flat(), [1, 0, 0]);
+
+  const emptied = await submit(tab, checked, { do: "draft", email: "" });
+  assert.equal(customerOf(await submit(tab, emptied, { do: "draft" })).email, "");
+});
+
+test("もとの料金の種類が、入れる日時で使えなければ、ほかの種類を選んだ欄を開き、種類と料金を確かめてもらう", async (t) => {
+  const { app, tab } = await opened(t);
+  // 1 月 1 日（祝日）の A コートだけ、学生の料金が無い
+  app.db.exec(`UPDATE "courtRate" SET "days" = '[1,2,3,4,5,6,7]' WHERE "courtId" = 'A';
+    INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES
+      ('holiday', 't1', 'A', '[8]', 600, 1380, '{"general":{"visitor":9000,"member":1}}')`);
+  const student = { start: String(h(14)), end: String(h(16)), kind: "student", quoted: "10000", price: "10000" };
+  const path = await book(tab, { ...GUEST, ...student });
+  const kindOf = (res: Res) => [formOf(res)["kind"], formOf(res)["price"], screen(res).errors];
+  const kind = "もとの料金の種類は、この日時では使えません。種類と料金を確かめてください。";
+  assert.deepEqual(kindOf(await copy(tab, path)), ["general", "18000", { kind }]);
+  assert.deepEqual(kindOf(await copy(tab, path, [SATURDAY, 14, 16])), ["student", "10000", {}], "料金のある日");
+
+  // 学生を隠したら、料金のある日でも使えない
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  assert.deepEqual(kindOf(await copy(tab, path, [SATURDAY, 14, 16])), ["general", "16000", { kind }]);
 });
 
 test("休業の「複製する」を押すと、1 週間後の同じ時間・コート・理由が入り、「休業にする」の開いた欄が出る。1 日の休業も、1 面のまま複製できる", async (t) => {

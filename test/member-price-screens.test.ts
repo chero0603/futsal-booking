@@ -90,6 +90,19 @@ test("メンバーのメールアドレスの形が誤っていても、料金�
   assert.deepEqual([first.status, first.errors, first.notices, first.values["price"]], [400, errors, [CHECK], "14000"]);
 });
 
+test("メンバーの予約を二重に送っても、入るのは 1 つだけ。毎週の予約も同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  await enroll(app, { email: EMAIL, memberUntil: "2027-01-01" });
+  const member = { price: "14000", quoted: "14000" };
+  const once = await book(tab, member);
+  assert.equal(await book(tab, member), once);
+  const weekly = { ...member, start: "600", end: "720", weeks: "3", listed: "14000,14000,16000" };
+  const first = await send(tab, weekly);
+  assert.match(first.location ?? "", /done=weekly/);
+  assert.equal((await send(tab, weekly)).location, first.location);
+  assert.deepEqual(prices(app), [14000, 14000, 14000, 16000]);
+});
+
 test("毎週の予約は、期限の日までの回だけ、メンバーの料金になる", async (t) => {
   const { app, tab } = await opened(t);
   await enroll(app, { memberUntil: "2027-01-01" });

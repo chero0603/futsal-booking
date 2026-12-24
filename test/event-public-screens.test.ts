@@ -72,7 +72,7 @@ test("イベントの一覧には、これからのイベントが日付の順�
   const page = await guest.get(LIST);
   assert.equal(screen(page).title, "イベント（うみ）");
   const [morning, friday, weekend] = [
-    "朝の回 中止 2026年12月24日（木） 10:00〜12:00 個人参加・Bコート 1 人 1,500円",
+    "朝の回 中止 2026年12月24日（木） 10:00〜12:00 個人参加 1 人 1,500円",
     "エンジョイ個サル あと 8 人で開催 2026年12月25日（金） 19:00〜21:00 個人参加・Bコート 1 人 1,000円から",
     "冬のカップ 残り 7 チーム 2026年12月26日（土） 19:00〜21:00 大会・Bコート 1 チーム 24,000円",
   ];
@@ -130,7 +130,7 @@ test("イベントのページには、内容・申し込みの数・締め切�
   await tab.post(`${path}/cancel`);
   const canceled = await open();
   assert.match(canceled.text, /<p class="big">中止<\/p>/);
-  assert.ok(facts(canceled.text).includes("コート: Bコート"), "使うはずだったコート");
+  assert.doesNotMatch(canceled.text, /Bコート/);
 });
 
 test("ほかの施設のイベント・無いイベント・公開していない施設と停止中の施設のイベントは、同じ 404 になる", async (t) => {

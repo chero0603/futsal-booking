@@ -9,11 +9,14 @@ export type CustomerContent = { name: string; phone: string; email: string | nul
 /** 一覧に出す人数 */
 export const MAX_LISTED = 50;
 
+/** 空白を除いた名前。同じ名前かは、これで比べる（infra/db/customers.ts の SAME_CONTACT と同じ決まり） */
+export const bareName = (name: string) => name.replace(/\s/g, "");
+
 /** お客さんをさがす文字を、名前（空白を除く）・電話番号・メールアドレスと比べる形にする。phone は、番号でなければ null */
 export function searchKeys(text: string) {
   const phone = normalizeField("phone", text);
   return {
-    name: text.replace(/\s/g, ""),
+    name: bareName(text),
     phone: /^\d+$/.test(phone) ? phone : null,
     email: normalizeField("email", text),
   };

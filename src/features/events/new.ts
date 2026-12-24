@@ -21,6 +21,7 @@ import { newBody, noCourtBody } from "./views.ts";
 export const newEvent = new Hono<AppEnv>();
 
 const PATH = "/staff/t/:id/events/new";
+const SAME = "同じ内容で、もう入っています。ほかの日時かコートを選んでください。";
 const listOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/events`;
 
 type Values = Record<string, string>;
@@ -118,6 +119,30 @@ const refusedText = (refused: Awaited<ReturnType<typeof refusedDays>>, weeks: nu
     .map((sentence) => `${sentence}。`)
     .join("");
 
+/** 比べるための、作るときに決めるもの（日時とコートのほか）のすべて */
+const contentOf = ({ type, name, about, capacity, minimum, closeHours, showName, prices }: New["event"]) =>
+  JSON.stringify([type, name, about, capacity, minimum, closeHours, showName, prices]);
+type Times = Parameters<C["var"]["store"]["events"]["add"]>[1]["times"];
+/**
+ * 中身がすべて同じイベントが、もうすべての日にあれば（二重に送られた）、その 1 つめ。どこかを直して送り直したものは、先のイベントとは
+ * 別のものとする（直したことが、黙って消えないように）
+ */
+async function sameEvent(c: C, o: OpenedFacility, { event, chosen }: New, times: Times) {
+  const courts = chosen.map(({ name }) => name).join();
+  const isSame = (e: Event, { startAt, endAt }: Times[number]) =>
+    contentOf(e) === contentOf(event) &&
+    e.startAt.getTime() === startAt.getTime() &&
+    e.endAt.getTime() === endAt.getTime() &&
+    e.courts.join() === courts;
+  const found = await Promise.all(
+    times.map(async (time) => {
+      const events = await c.var.store.events.between(o.tenant.id, time.startAt, time.endAt);
+      return events.find((e) => isSame(e, time));
+    }),
+  );
+  return found.every(Boolean) ? found[0] : undefined;
+}
+
 newEvent.get(
   PATH,
   opened((c, o) =>
@@ -183,6 +208,8 @@ newEvent.post(
       const span = { startAt: timeOf(day, start), endAt: timeOf(day, end) };
       return { ...span, detail: placeText(names, span) };
     });
+    const show = (id: string) =>
+      c.redirect(weeks > 1 ? `${listOf(o)}?done=weekly` : `${eventLink(o, id)}?done=created`);
 
     const refused = await refusedDays(c, o, place, v, dates);
     const id = refused.length
@@ -192,7 +219,10 @@ newEvent.post(
           { ...v.event, courtIds: v.chosen.map((court) => court.id), times },
           staffActor(c, o),
         );
-    if (id) return c.redirect(weeks > 1 ? `${listOf(o)}?done=weekly` : `${eventLink(o, id)}?done=created`);
+    if (id) return show(id);
+    const same = await sameEvent(c, o, v, times);
+    // 複製（from）なら、もとのイベントか、毎週くり返したほかの回かもしれないので、作ったものとしては見せない
+    if (same) return sent["from"] ? newPage(c, o, sent, errorOn("courts", SAME), 400) : show(same.id);
     // 空きを確かめた後に、ほかの人が入れたなら、もう一度確かめて、ふさがった日を出す
     const latest = refused.length ? refused : await refusedDays(c, o, place, v, dates);
     return newPage(c, o, sent, errorOn("courts", refusedText(latest, weeks)), 400);

@@ -188,7 +188,7 @@ await step(
     await page.keyboard.down("Control");
     await drag({ x: edge.x - 3, y: edge.y }, await spot(second, "A", 18.9));
     await shows("17:00〜19:00 に複製");
-    assert.deepEqual(await copied(), [`/bookings/${id}/copy`, sentTo(second, 17, 19)]);
+    assert.deepEqual(await copied(), [`/bookings/${id}/copy`, sentTo(second, 17, 19, { court: "kawabe-A" })]);
     assert.deepEqual(await place(), [second, String(17 * 60), String(19 * 60), "kawabe-A"]);
   },
 );
@@ -223,7 +223,7 @@ await step(
     await drag(await spot(last, "B", 20), await spot(third, "A", 19));
     await shows("18:00〜20:00 に複製");
     assert.equal(await page.locator(".ghost").count(), 2);
-    assert.deepEqual(await copied(), [`/bookings/${wide}/copy`, sentTo(third, 18, 20)]);
+    assert.deepEqual(await copied(), [`/bookings/${wide}/copy`, sentTo(third, 18, 20, { court: "kawabe-AB" })]);
     assert.deepEqual(await place(), [third, String(18 * 60), String(20 * 60), "kawabe-AB"]);
   },
 );
@@ -319,6 +319,10 @@ await step("イベントは、複製するときだけつかめて、イベン�
   await page.keyboard.down("Control");
   await refused(await spot(last, "A", 14), await spot(first, "A", 14), "13:00〜15:00");
   await refused(await spot(addDays(last, 1), "A", 14), await spot(addDays(last, 2), "A", 14), "0:00〜24:00");
+  // 過ぎた時刻にも置けない（ブラウザの時計だけを、third の 13 時にする）
+  await page.clock.setFixedTime(timeOf(third, 13 * 60));
+  await refused(await spot(first, "B", 17), await spot(third, "A", 13), "12:00〜14:00");
+  await page.clock.setSystemTime(Date.now());
   await page.keyboard.up("Control");
   for (const id of events) {
     db.prepare('DELETE FROM "courtUse" WHERE "eventId" = ?').run(id);

@@ -348,9 +348,9 @@ test("名前を引く前か、料金を見る前に送られたら、入れず�
   assert.equal(rows(app, "booking").length, 1);
 });
 
-test("埋まった枠には入らず、入れた値を残したまま「先に予約が入りました」と出る。二重に送っても、入るのは 1 つだけ", async (t) => {
+test("埋まった枠には入らず、入れた値を残したまま「先に予約が入りました」と出る。同じ内容を二重に送ったときは、入った予約を見せる", async (t) => {
   const { app, tab } = await opened(t);
-  await book(tab, { start: String(h(20)), end: String(h(22)) });
+  const first = await book(tab, { start: String(h(20)), end: String(h(22)) });
   const refused = await send(tab, { name: "鈴木 花子", phone: "09000000002", known: "09000000002" });
   const page = screen(refused);
   assert.equal(page.status, 400);
@@ -366,8 +366,12 @@ test("埋まった枠には入らず、入れた値を残したまま「先に�
   assert.deepEqual(timeOn(late), [h(11), h(13)]);
   assert.equal(rows(app, "booking").length, 2);
 
-  const again = await send(tab, { start: String(h(20)), end: String(h(22)) });
-  assert.deepEqual([again.status, screen(again).errors["start"]], [400, TAKEN]);
+  assert.equal(await book(tab, { start: String(h(20)), end: String(h(22)) }), first);
+  // どこかを直して送り直したものは、同じ予約とみなさない（直したことが、黙って消えてしまうため）
+  for (const over of [{ price: "15000" }, { teamName: "みなと" }, { memo: "カギ" }, { email: "taro@example.jp" }]) {
+    const other = await send(tab, { start: String(h(20)), end: String(h(22)), ...over });
+    assert.deepEqual([other.status, screen(other).errors["start"]], [400, TAKEN], JSON.stringify(over));
+  }
   assert.equal(rows(app, "booking").length, 2);
 
   // 書き込む直前に入ったほかの予約が、すぐに取り消されて、いまは空いていても、入らなかったことを知らせる
@@ -520,6 +524,13 @@ test("入れる日は、日付の欄で選び直せて、見出しと表も、�
       assert.deepEqual([res.status, screen(res).errors, ...shown(res)], [status, { date: NO_DATE }, date, ...today]);
   }
   assert.deepEqual(rows(app, "courtUse"), []);
+
+  // 今日に同じ内容のものがあっても、それを、入れたものとして見せない
+  for (const over of [{}, { do: "close", court: "B" }]) {
+    assert.match((await send(tab, { ...over, date: "2026-12-23" })).location ?? "", /\?done=(booked|closed)#/);
+    const refused = await send(tab, { ...over, date: "x" });
+    assert.deepEqual([refused.status, screen(refused).errors["date"]], [400, NO_DATE], JSON.stringify(over));
+  }
 });
 
 test("予約を入れられない時間でも、つなげて貸すコートを借りられるなら、その 1 面を休業にできる", async (t) => {

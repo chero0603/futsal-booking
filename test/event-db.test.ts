@@ -112,7 +112,7 @@ test("定員は、申し込み済みの数より少なくできない。確か�
   assert.equal(await change(20, 2), true);
 });
 
-test("中止すると、コートが空き、イベントは、中止した時刻と、使うはずだったコートと一緒に残る。2 回めは何もしない", async () => {
+test("中止すると、コートが空き、イベントは、中止した時刻と、使うはずだったコートの ID と一緒に残る。2 回めは何もしない", async () => {
   const { bookings, events, taken, rows } = facilityDb();
   const id = (await events.add("t1", event({ courtIds: ["B", "C"] }), STAFF)) ?? assert.fail();
   await events.add("t1", event({ courtIds: ["A"] }), STAFF);
@@ -121,7 +121,7 @@ test("中止すると、コートが空き、イベントは、中止した時�
   assert.equal(await events.cancel("t1", id, log("C"), NOTICE, NOW), true);
   assert.deepEqual(taken(), ["A 10:00-12:00"], "ほかのイベントのコートは空かない");
   const canceled = (await events.find("t1", id)) ?? assert.fail();
-  assert.deepEqual([canceled.canceledAt, canceled.courtIds, canceled.courts], [NOW, ["B", "C"], ["B", "C"]]);
+  assert.deepEqual([canceled.canceledAt, canceled.courtIds, canceled.courts], [NOW, ["B", "C"], []]);
   assert.ok(await bookings.add("t1", booking({ courtId: "C" }), log(), noMail), "空いた時間に、予約が入る");
 
   assert.equal(await events.cancel("t1", id, log("だめ"), NOTICE, timeOf(FRIDAY, 0)), false);

@@ -41,7 +41,7 @@ const eventRow = z.object({
   entered: z.number(),
   /** キャンセル待ちの組の数 */
   waiting: z.number(),
-  /** 使うコート（courtIds）の名前 */
+  /** 使うコートの名前。中止した後は、空 */
   courts: json.pipe(z.array(z.string())),
 });
 
@@ -61,9 +61,10 @@ export const enqueueOpenedIfChanged = toEveryone(
   `replace(?, '${LEFT}', ${LEFT_NOW})`,
 );
 
-/** イベント e の使うコートの名前（JSON。並び順） */
-export const COURTS = `(SELECT json_group_array(c."name" ORDER BY c."position", c."id") FROM "court" c
-  WHERE c."tenantId" = e."tenantId" AND c."id" IN (SELECT "value" FROM json_each(e."courtIds")))`;
+/** イベント e の使うコートの名前（JSON。並び順）。中止した後は、空 */
+export const COURTS = `(SELECT json_group_array(c."name" ORDER BY c."position", c."id")
+  FROM "courtUse" u JOIN "court" c ON c."id" = u."courtId"
+  WHERE u."tenantId" = e."tenantId" AND u."eventId" = e."id")`;
 
 const SELECT = `SELECT e.*, ${ENTERED} AS "entered", (
     SELECT count(*) FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id"

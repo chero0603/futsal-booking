@@ -396,7 +396,7 @@ await step(
     assert.deepEqual(await copy(cup), { ...texts, ...place, ...rest, "price-general-member": "24000" });
     await page.fill("#date", next);
     await press(page, "イベントを作る");
-    assert.match(await textOf(page.locator("#courts-error")), /は、Aコート・Bコートがふさがっています。$/);
+    assert.match(await textOf(page.locator("#courts-error")), /^同じ内容で、もう入っています。/);
     assert.equal(count(), made);
     await page.fill("#date", free);
     await press(page, "イベントを作る");

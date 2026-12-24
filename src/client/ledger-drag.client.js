@@ -55,6 +55,7 @@
       isFree,
       isAllDay,
       keepsTime,
+      court: cell.dataset.court,
       href: linkOf(cell),
       isShut: cell.matches(".shut"),
       isEvent: cell.matches(".event"),
@@ -110,6 +111,8 @@
     const day = row.closest(".day");
     const { fixed, courts } = held.drops[day.id];
     if (fixed && (held.isCopy || day !== held.row.closest(".day"))) return undefined;
+    // イベントは、過ぎた時刻には作れない
+    if (held.isEvent && Date.parse(`${day.id.slice(2)}T00:00+09:00`) + start * 60_000 < Date.now()) return undefined;
     const surfaces = rows.map(({ dataset }) => dataset.court);
     const step = Number(scale().dataset.step);
     /** その面が空いているか。つかんでいるものがいまいる所も、複製でなければ、空く */
@@ -128,8 +131,8 @@
     // 休業とイベントは、どの面も、その面を使うどれかのコートを借りられればよい
     if (held.isShut || held.isEvent)
       return surfaces.every((id) => isEmpty(id) && lent.some(({ on }) => on.includes(id))) ? surfaces[0] : undefined;
-    // いまの行のままなら、いまのコート（使う面が同じもの）のまま動かす
-    const isOwn = ({ on }) => on.length === surfaces.length && on.every((id) => surfaces.includes(id));
+    // いまの行のままなら、いまのコートのまま動かす
+    const isOwn = ({ id }) => id === held.court;
     const choices = lent.filter(held.isFree || !isOwnRow(row) ? ({ on }) => on.includes(surfaces[0]) : isOwn);
     return choices.find(({ on }) => on.every(isEmpty))?.id;
   }
@@ -202,8 +205,9 @@
     const day = row.closest(".day").id;
     const url = new URL(held.href);
     if (!held.isFree) url.pathname += held.isCopy ? "/copy" : "/edit";
-    // 空きをなぞったのでなければ、別の行に移したときだけ、コートを変える
-    if (held.isFree || !isOwnRow(row)) url.searchParams.set("court", courtAt(target));
+    // いまの行のまま動かすなら、コートは変えない。複製するときは、開くまでにもとが移っても変わらないように、いまのコートを渡す
+    const court = held.isFree || !isOwnRow(row) ? courtAt(target) : held.isCopy && held.court;
+    if (court) url.searchParams.set("court", court);
     url.searchParams.set("date", day.slice(2));
     url.searchParams.set("start", start);
     url.searchParams.set("end", end);
