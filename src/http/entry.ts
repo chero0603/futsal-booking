@@ -1,7 +1,5 @@
 // イベントに申し込む画面（features/facility の選ぶ所と、features/booking の確かめる画面）で、いっしょに使うもの
 import { z } from "zod";
-import type { RateKind } from "../domain/court-rate.ts";
-import { countsOf } from "../domain/entry.ts";
 import type { Counts } from "../domain/event-price.ts";
 import { dateOf } from "../domain/jst.ts";
 import type { C } from "./context.ts";
@@ -12,14 +10,14 @@ type Place = Pick<Facility, "path">;
 type Named = Pick<Event, "id">;
 export const eventPath = ({ path }: Place, { id }: Named) => `${path}/events/${id}`;
 
-const count = z.coerce.number().int().min(0).optional().catch(undefined);
-/** URL で選んだ人数（n-<種類の id>=2 の形）。kinds は、選べる種類 */
-export const askedCounts = (c: C, kinds: Pick<RateKind, "id">[]) =>
-  countsOf(kinds, Object.fromEntries(kinds.map(({ id }) => [id, count.parse(c.req.query(`n-${id}`))])));
-/** URL で選んだ種類に、kinds に無いもの（施設が後から隠したもの）があるか */
-export const isKindGone = (c: C, kinds: Pick<RateKind, "id">[]) =>
-  Object.entries(c.req.query()).some(
-    ([name, value]) => name.startsWith("n-") && count.parse(value) && !kinds.some(({ id }) => name === `n-${id}`),
+const count = z.coerce.number().int().min(0);
+/** URL で選んだ人数（n-<種類の id>=2 の形）。形の違うものは、選んでいないのと同じ */
+export const askedCounts = (c: C): Counts =>
+  Object.fromEntries(
+    Object.entries(c.req.query()).flatMap(([name, value]) => {
+      const { data } = count.safeParse(value);
+      return name.startsWith("n-") && data !== undefined ? [[name.slice(2), data] as const] : [];
+    }),
   );
 const queryOf = (counts: Counts) => Object.entries(counts).map(([id, n]) => [`n-${id}`, String(n)]);
 

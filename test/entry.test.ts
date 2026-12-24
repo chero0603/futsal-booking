@@ -10,6 +10,7 @@ import {
   entryKinds,
   entryOffer,
   forWaiting,
+  isKindGone,
   memberNote,
   openingOf,
   peopleError,
@@ -51,12 +52,31 @@ test("選べるのは、料金のある種類だけ。どれも同じ料金な�
 });
 
 test("人数を頼まれていなければ、はじめの種類を 1 人にする。0 人と頼まれたら、そのまま", () => {
-  assert.deepEqual(countsOf(KINDS, {}), { general: 1 });
-  assert.deepEqual(countsOf(KINDS, { other: 3 }), { general: 1 });
-  assert.deepEqual(countsOf(KINDS, { general: 0 }), { general: 0 });
-  assert.deepEqual(countsOf(KINDS, { student: 2, other: 3 }), { student: 2 });
-  assert.deepEqual(countsOf(KINDS, { general: 1, student: 2 }), { general: 1, student: 2 });
-  assert.deepEqual(countsOf([], { general: 1 }), {});
+  assert.deepEqual(countsOf(event(), KINDS, {}), { general: 1 });
+  assert.deepEqual(countsOf(event(), KINDS, { other: 3 }), { general: 1 });
+  assert.deepEqual(countsOf(event(), KINDS, { general: 0 }), { general: 0 });
+  assert.deepEqual(countsOf(event(), KINDS, { student: 2, other: 3 }), { student: 2 });
+  assert.deepEqual(countsOf(event(), KINDS, { general: 1, student: 2 }), { general: 1, student: 2 });
+  assert.deepEqual(countsOf(event(), [STUDENT], { general: 2 }), { student: 1 });
+  for (const prices of [event().prices, SAME]) assert.deepEqual(countsOf({ prices }, [], { general: 1 }), {});
+});
+
+test("どの種類も同じ料金なら、合わせた人数を、いま出しているはじめの種類のものにする", () => {
+  const same = { prices: SAME };
+  assert.deepEqual(countsOf(same, [GENERAL], { general: 2 }), { general: 2 });
+  assert.deepEqual(countsOf(same, [STUDENT], { general: 2 }), { student: 2 });
+  assert.deepEqual(countsOf(same, [STUDENT], { general: 2, student: 1, other: 4 }), { student: 3 });
+  assert.deepEqual(countsOf(same, [STUDENT], { general: 0 }), { student: 0 });
+  for (const asked of [{}, { other: 4 }]) assert.deepEqual(countsOf(same, [STUDENT], asked), { student: 1 });
+});
+
+test("選んだ種類が、後から隠されたかが分かる。どの種類も同じ料金なら、1 つでも残っていれば、隠されていない", () => {
+  assert.equal(isKindGone(event(), KINDS, { general: 1, student: 2 }), false);
+  assert.equal(isKindGone(event(), [STUDENT], { student: 2 }), false);
+  assert.equal(isKindGone(event(), [STUDENT], { general: 1, student: 2 }), true);
+  assert.equal(isKindGone(event(), [STUDENT], { general: 0, student: 2 }), false);
+  assert.equal(isKindGone({ prices: SAME }, [STUDENT], { general: 2 }), false);
+  assert.equal(isKindGone({ prices: SAME }, [], { general: 2 }), true);
 });
 
 test("人数の文は、種類ごとに書く。どれも同じ料金なら、合わせた人数だけにする。大会はチームで数える", () => {

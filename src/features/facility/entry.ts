@@ -3,7 +3,15 @@
 import { z } from "zod";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { choicesOf, entryKinds, entryOffer, forWaiting, memberNote, peopleError } from "../../domain/entry.ts";
+import {
+  choicesOf,
+  countsOf,
+  entryKinds,
+  entryOffer,
+  forWaiting,
+  memberNote,
+  peopleError,
+} from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { type Counts, peopleOf } from "../../domain/event-price.ts";
 import { countText, stateOf, statusText } from "../../domain/event-status.ts";
@@ -49,7 +57,7 @@ export async function entryOfferOf(
   if (state === "canceled" || state === "closed") return { text: CLOSED[state] };
   const kinds = entryKinds(event, facility.kinds);
   if (!kinds.length) return { text: "料金を準備しているので、まだ申し込めません。" };
-  const counts = askedCounts(c, kinds);
+  const counts = countsOf(event, kinds, askedCounts(c));
   const until = await memberUntilOf(c, facility, who);
   const { price, cancel } = entryOffer(event, { counts, memberUntil: until ?? null }, facility.eventFees, now);
   const countable = isFull ? forWaiting(event) : event;

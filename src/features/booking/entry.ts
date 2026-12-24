@@ -85,8 +85,8 @@ entry.get(
 async function enteredPage(c: C, o: Opened, who: Applicant, v: Checked<z.infer<typeof contactForm>>) {
   const mine = await entered(c, o, who);
   if (!mine) return null;
-  const isSame =
-    v.ok && v.data.name === mine.name && v.data.phone === mine.phone && isSameCounts(o.counts, mine.counts);
+  const isSamePeople = isSameCounts(o.event.prices, o.counts, mine.counts);
+  const isSame = v.ok && v.data.name === mine.name && v.data.phone === mine.phone && isSamePeople;
   return c.redirect(bookedPath(o.facility, mine.id, isSame));
 }
 

@@ -26,16 +26,31 @@ export function entryKinds<K extends Kind>({ prices }: Pick<Event, "prices">, ki
   return isUniform(prices) ? priced.slice(0, 1) : priced;
 }
 
-/** 頼まれた人数のうち、選べる種類 kinds のもの。1 つも無ければ、はじめの種類を 1 人にする */
-export function countsOf(kinds: Pick<Kind, "id">[], asked: Record<string, number | undefined>): Counts {
+/** 料金のある種類の人数を合わせて、種類 id のものにする。1 つも頼まれていなければ空 */
+function merged(prices: Event["prices"], asked: Counts, id: string): Counts {
+  const known = Object.entries(asked).filter(([kind]) => prices[kind]);
+  return known.length ? { [id]: peopleOf(Object.fromEntries(known)) } : {};
+}
+
+/**
+ * 頼まれた人数 asked のうち、選べる種類 kinds のもの。1 つも無ければ、はじめの種類を 1 人にする。どの種類も同じ料金なら、種類は
+ * 聞いていないので、合わせた人数にする（人数を選んだ後で、施設がはじめの種類を隠しても、同じ人数のままにする）
+ */
+export function countsOf({ prices }: Pick<Event, "prices">, kinds: Pick<Kind, "id">[], asked: Counts): Counts {
+  const [first] = kinds;
+  if (!first) return {};
+  const wanted = isUniform(prices) ? merged(prices, asked, first.id) : asked;
   const counts: Counts = {};
   for (const { id } of kinds) {
-    const count = asked[id];
+    const count = wanted[id];
     if (count !== undefined) counts[id] = count;
   }
-  const [first] = kinds;
-  return first && !Object.keys(counts).length ? { [first.id]: 1 } : counts;
+  return Object.keys(counts).length ? counts : { [first.id]: 1 };
 }
+
+/** 頼まれた人数に、いまは選べない種類（施設が後から隠したもの）のものがあるか。どの種類も同じ料金なら、選べるものが 1 つでもあれば無い */
+export const isKindGone = ({ prices }: Pick<Event, "prices">, kinds: Pick<Kind, "id">[], asked: Counts) =>
+  Object.entries(asked).some(([id, count]) => count > 0 && !kinds.some((kind) => kind.id === id || isUniform(prices)));
 
 /** 人数の文（例: 2人、一般 1人・学生 1人）。kinds は、名前を引くもの */
 export function countsText({ type, prices }: Pick<Event, "type" | "prices">, kinds: Kind[], counts: Counts) {

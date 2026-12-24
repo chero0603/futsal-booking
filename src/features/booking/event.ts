@@ -1,8 +1,8 @@
 // イベントに申し込む画面（entry.ts）と、キャンセル待ちに登録する画面（wait.ts）で、いっしょに使うもの
-import { entryKinds } from "../../domain/entry.ts";
+import { countsOf, entryKinds, isKindGone } from "../../domain/entry.ts";
 import type { Counts } from "../../domain/event-price.ts";
 import type { C } from "../../http/context.ts";
-import { askedCounts, type entryPath, eventEntryPath, isKindGone } from "../../http/entry.ts";
+import { askedCounts, type entryPath, eventEntryPath } from "../../http/entry.ts";
 import type { Event } from "../../http/events.ts";
 import { type Facility, onFacility } from "../../http/facility.ts";
 import { type Applicant, applicantOf } from "./confirm.ts";
@@ -22,8 +22,9 @@ export const onEvent = (pathOf: typeof entryPath, run: (c: C, o: Opened, who: Ap
     const event = await findEvent(c, facility);
     if (!event) return c.notFound();
     const kinds = entryKinds(event, facility.kinds);
-    const counts = askedCounts(c, kinds);
-    if (isKindGone(c, kinds)) return pickAgain(c, { facility, event, counts }, "hidden");
+    const asked = askedCounts(c);
+    const counts = countsOf(event, kinds, asked);
+    if (isKindGone(event, kinds, asked)) return pickAgain(c, { facility, event, counts }, "hidden");
     const who = await applicantOf(c, facility, pathOf(facility, event, counts));
     return who instanceof Response ? who : run(c, { facility, event, counts }, who);
   });

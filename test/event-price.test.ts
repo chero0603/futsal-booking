@@ -44,13 +44,19 @@ test("人数は、種類を合わせて数える", () => {
 });
 
 test("選んだ人数が同じかは、種類ごとに見る。無い種類は、0 人と同じ", () => {
-  assert.equal(isSameCounts({ general: 2, student: 1 }, { student: 1, general: 2 }), true);
-  assert.equal(isSameCounts({ general: 2 }, { general: 2, student: 0 }), true);
-  assert.equal(isSameCounts({ general: 2, student: 0 }, { general: 2 }), true);
-  assert.equal(isSameCounts({ general: 1 }, { general: 2 }), false);
-  assert.equal(isSameCounts({ general: 2 }, { general: 2, student: 1 }), false);
-  assert.equal(isSameCounts({ general: 2, student: 1 }, { general: 2 }), false);
-  assert.equal(isSameCounts({ general: 1, student: 1 }, { general: 2 }), false, "合わせた人数だけが同じ");
+  assert.equal(isSameCounts(PRICES, { general: 2, student: 1 }, { student: 1, general: 2 }), true);
+  assert.equal(isSameCounts(PRICES, { general: 2 }, { general: 2, student: 0 }), true);
+  assert.equal(isSameCounts(PRICES, { general: 2, student: 0 }, { general: 2 }), true);
+  assert.equal(isSameCounts(PRICES, { general: 1 }, { general: 2 }), false);
+  assert.equal(isSameCounts(PRICES, { general: 2 }, { general: 2, student: 1 }), false);
+  assert.equal(isSameCounts(PRICES, { general: 2, student: 1 }, { general: 2 }), false);
+  assert.equal(isSameCounts(PRICES, { general: 1, student: 1 }, { general: 2 }), false, "合わせた人数だけが同じ");
+});
+
+test("どの種類も同じ料金なら、選んだ人数が同じかは、合わせた人数で見る", () => {
+  const same = { general: PRICES.general, student: PRICES.general };
+  assert.equal(isSameCounts(same, { general: 2 }, { student: 2 }), true);
+  assert.equal(isSameCounts(same, { general: 2 }, { student: 1 }), false);
 });
 
 test("料金がどの種類も同じかは、ビジターとメンバーの両方で見る", () => {

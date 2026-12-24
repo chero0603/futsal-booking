@@ -125,6 +125,26 @@ test("どの種類も同じ料金なら、人数だけを選ぶ。大会は 1 �
   assert.equal(total((await guest.get(linkOf(kinds.text, "学生 1,000円"))).text), "合計 1チーム 1,000円");
 });
 
+test("どの種類も同じ料金なら、選んだ後で種類が隠されても、同じ人数のまま申し込める。どれも隠されたら、選び直してもらう", async (t) => {
+  const price = { visitor: 1500, member: 1300 };
+  const { app, tab, id } = await opened(t, { prices: { general: price, student: price } });
+  const setHidden = (kind: number, hidden: boolean) =>
+    app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[${kind}].hidden', json('${hidden}'))`);
+  const url = entryOf(id, { general: 2 });
+  const terms = termsOf((await tab.get(url)).text);
+  setHidden(0, true);
+  setHidden(1, true);
+  assert.equal((await tab.post(url, { ...NAMES, terms })).location, `${page(id)}?error=hidden#entry`);
+  setHidden(1, false);
+  assert.equal(total((await tab.get(`${page(id)}?n-general=2`)).text), "合計 2人 3,000円");
+  const { location } = await tab.post(url, { ...NAMES, terms });
+  assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
+  assert.deepEqual(entries(app), [['{"student":2}', 2, 3000, "booked"]]);
+  // 種類が戻った後で、前の画面から送り直しても、違う内容だとは知らせない
+  setHidden(0, false);
+  assert.equal((await tab.post(url, { ...NAMES, terms })).location, location);
+});
+
 test("締め切りの後・中止・料金の準備中のイベントには、申し込めないと知らせる", async (t) => {
   const { app, guest, id } = await opened(t);
   const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
