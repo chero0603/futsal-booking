@@ -54,8 +54,10 @@ export const toEveryone =
          WHERE v."tenantId" = ? AND v."eventId" = ? AND p."email" IS NOT NULL AND ${condition}`,
       )
       .bind(subject, text, now.toISOString(), expiryOf(now), tenantId, eventId);
-/** イベントに申し込んでいる全員に送る文 */
-export const enqueueToEntered = toEveryone("eventEntry", `v."status" <> 'canceled'`);
+/** 申し込みか待ちの行のイベントを、中止しているか */
+export const IS_CANCELED = `EXISTS (SELECT 1 FROM "event" WHERE "event"."id" = "eventId" AND "canceledAt" IS NOT NULL)`;
+/** 中止したイベントに申し込んでいる全員に送る文 */
+export const enqueueToEntered = toEveryone("eventEntry", `v."status" <> 'canceled' AND ${IS_CANCELED}`);
 /** 直前の文が行を変えたときだけ、イベントを待っている全員に送る文。置く所は、enqueueIfChanged と同じ */
 export const enqueueToWaitingIfChanged = toEveryone("eventWait", "changes() > 0");
 

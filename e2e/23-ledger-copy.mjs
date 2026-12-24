@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { addEvent, codeText } from "./events.mjs";
+import { addEntry, addEvent, codeText } from "./events.mjs";
 import { filled, fullDate, openAs, PHONE, press, unexpected, watch, weekdayOf, WIDE } from "./facility.mjs";
 import { B, db, log, q } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
@@ -263,72 +263,86 @@ await step(
   },
 );
 
-await step("イベントは、複製するときだけつかめて、イベントを複製する画面が開く。ほかは、何も起きない", async () => {
-  const add = (name, date, [start, end], courts) =>
-    addEvent("kawabe", name, [timeOf(date, start * 60), timeOf(date, end * 60)], {
-      title: name,
-      courts,
-      prices: { general: { visitor: 1000, member: 1000 } },
-    });
-  const events = [
-    add("both", last, [13, 15], ["A", "B"]),
-    add("single", first, [16, 18], ["B"]),
-    add("whole-day", addDays(last, 1), [0, 24], ["A"]),
-  ];
-  const [both, single] = events;
-  /** 開いた画面の、イベントの名前・日時・コート */
-  const filledIn = async () => {
-    await page.getByRole("heading", { name: "イベントを作る" }).waitFor();
-    const values = await page.locator("main form").evaluate((form) => Object.fromEntries(new FormData(form)));
-    const courts = Object.keys(values).filter((name) => name.startsWith("court-"));
-    return [values.name, values.date, values.start, values.end, ...courts];
-  };
+await step(
+  "イベントも同じように複製できる。申し込みの入ったものは、複製するときだけつかめて、ほかは、何も起きない",
+  async () => {
+    const add = (name, date, [start, end], courts) =>
+      addEvent("kawabe", name, [timeOf(date, start * 60), timeOf(date, end * 60)], {
+        title: name,
+        courts,
+        prices: { general: { visitor: 1000, member: 1000 } },
+      });
+    const events = [
+      add("both", last, [13, 15], ["A", "B"]),
+      add("single", first, [16, 18], ["B"]),
+      add("whole-day", addDays(last, 1), [0, 24], ["A"]),
+    ];
+    const [both, single] = events;
+    const entry = addEntry(both, 1);
+    /** 開いた画面の、イベントの名前・日時・コート */
+    const filledIn = async () => {
+      await page.getByRole("heading", { name: "イベントを作る" }).waitFor();
+      const values = await page.locator("main form").evaluate((form) => Object.fromEntries(new FormData(form)));
+      const courts = Object.keys(values).filter((name) => name.startsWith("court-"));
+      return [values.name, values.date, values.start, values.end, ...courts];
+    };
 
-  await open(second);
-  const url = page.url();
-  const [from, to] = [await spot(last, "A", 14), await spot(second, "B", 14.1)];
-  const scrolled = () =>
-    page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
-  const before = await scrolled();
-  await drag(from, { x: to.x, y: 5 });
-  assert.equal(await scrolled(), before, "画面の端でも、画面は送られない");
-  await page.mouse.move(to.x, to.y);
-  await page.keyboard.down("Control");
-  await shows("13:00〜15:00 に複製");
-  assert.equal(await page.locator(".ghost").count(), 2);
-  await page.keyboard.up("Control");
-  await target.waitFor({ state: "detached" });
-  await page.mouse.up();
-  assert.equal(page.url(), url);
+    await open(second);
+    const url = page.url();
+    const [from, to] = [await spot(last, "A", 14), await spot(second, "B", 14.1)];
+    const scrolled = () =>
+      page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))),
+      );
+    const before = await scrolled();
+    await drag(from, { x: to.x, y: 5 });
+    assert.equal(await scrolled(), before, "画面の端でも、画面は送られない");
+    await page.mouse.move(to.x, to.y);
+    await page.keyboard.down("Control");
+    await shows("13:00〜15:00 に複製");
+    assert.equal(await page.locator(".ghost").count(), 2);
+    await page.keyboard.up("Control");
+    await target.waitFor({ state: "detached" });
+    await page.mouse.up();
+    assert.equal(page.url(), url);
 
-  await page.keyboard.down("Control");
-  await drag(from, to);
-  await shows("13:00〜15:00 に複製");
-  assert.deepEqual(await copied(), [`/events/${both}/copy`, sentTo(second, 13, 15)]);
-  assert.deepEqual(await filledIn(), ["both", second, "780", "900", "court-kawabe-A", "court-kawabe-B"]);
+    await page.keyboard.down("Control");
+    await drag(from, to);
+    await shows("13:00〜15:00 に複製");
+    assert.deepEqual(await copied(), [`/events/${both}/copy`, sentTo(second, 13, 15)]);
+    assert.deepEqual(await filledIn(), ["both", second, "780", "900", "court-kawabe-A", "court-kawabe-B"]);
 
-  await open(second);
-  await page.keyboard.down("Control");
-  await drag(await spot(first, "B", 17), await spot(third, "A", 13));
-  await shows("12:00〜14:00 に複製");
-  assert.deepEqual(await copied(), [`/events/${single}/copy`, sentTo(third, 12, 14, { court: "kawabe-A" })]);
-  assert.deepEqual(await filledIn(), ["single", third, "720", "840", "court-kawabe-A"]);
+    await open(second);
+    await page.keyboard.down("Control");
+    await drag(await spot(first, "B", 17), await spot(third, "A", 13));
+    await shows("12:00〜14:00 に複製");
+    assert.deepEqual(await copied(), [`/events/${single}/copy`, sentTo(third, 12, 14, { court: "kawabe-A" })]);
+    assert.deepEqual(await filledIn(), ["single", third, "720", "840", "court-kawabe-A"]);
 
-  // どの面も空いていないと置けない。1 日の休業と違い、営業時間の外には置けない
-  await open(second);
-  await page.keyboard.down("Control");
-  await refused(await spot(last, "A", 14), await spot(first, "A", 14), "13:00〜15:00");
-  await refused(await spot(addDays(last, 1), "A", 14), await spot(addDays(last, 2), "A", 14), "0:00〜24:00");
-  // 過ぎた時刻にも置けない（ブラウザの時計だけを、third の 13 時にする）
-  await page.clock.setFixedTime(timeOf(third, 13 * 60));
-  await refused(await spot(first, "B", 17), await spot(third, "A", 13), "12:00〜14:00");
-  await page.clock.setSystemTime(Date.now());
-  await page.keyboard.up("Control");
-  for (const id of events) {
-    db.prepare('DELETE FROM "courtUse" WHERE "eventId" = ?').run(id);
-    db.prepare('DELETE FROM "event" WHERE "id" = ?').run(id);
-  }
-});
+    // いまの行のままでも、見えていたコートを渡す（開くまでに、もとが動いても変わらない）
+    await open(second);
+    await page.keyboard.down("Control");
+    await drag(await spot(first, "B", 17), await spot(second, "B", 14));
+    await shows("13:00〜15:00 に複製");
+    assert.deepEqual(await copied(), [`/events/${single}/copy`, sentTo(second, 13, 15, { court: "kawabe-B" })]);
+
+    // どの面も空いていないと置けない。1 日の休業と違い、営業時間の外には置けない
+    await open(second);
+    await page.keyboard.down("Control");
+    await refused(await spot(last, "A", 14), await spot(first, "A", 14), "13:00〜15:00");
+    await refused(await spot(addDays(last, 1), "A", 14), await spot(addDays(last, 2), "A", 14), "0:00〜24:00");
+    // 過ぎた時刻にも置けない（ブラウザの時計だけを、third の 13 時にする）
+    await page.clock.setFixedTime(timeOf(third, 13 * 60));
+    await refused(await spot(first, "B", 17), await spot(third, "A", 13), "12:00〜14:00");
+    await page.clock.setSystemTime(Date.now());
+    await page.keyboard.up("Control");
+    for (const from of ["eventEntry", "customer"]) db.prepare(`DELETE FROM "${from}" WHERE "id" = ?`).run(entry);
+    for (const id of events) {
+      db.prepare('DELETE FROM "courtUse" WHERE "eventId" = ?').run(id);
+      db.prepare('DELETE FROM "event" WHERE "id" = ?').run(id);
+    }
+  },
+);
 
 await step(
   "刻みが 15 分の施設では、:15 と :45 から始まる予約が、お客さんの表と台帳の、その時刻の所に、その長さで出る",

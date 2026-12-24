@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { create, enter, EVENTS, make, publicPath } from "./events.ts";
-import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import { addStaff, addTenant, button, press, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
 import {
   addCourts,
   beforeWrite,
@@ -303,7 +303,7 @@ test("一覧には、これからのイベントが、1 年先まで時刻の順
   ];
   enter(app, paths[0] ?? "", 15);
   enter(app, paths[1] ?? "", 1);
-  await tab.post(`${paths[2]}/cancel`);
+  await press(tab, `${paths[2]}/cancel`, "中止する");
   assert.deepEqual(await listed(tab), [
     "2026年12月24日（木） 10:00〜12:00 朝の回 個人参加 0 / 15人（最少 8） 中止",
     "2026年12月25日（金） 10:00〜16:00 冬のカップ 大会・Aコート・Bコート 1 / 8チーム 残り 7 チーム",
@@ -334,7 +334,7 @@ const EDIT = {
   version: "1",
 };
 
-test("名前・説明・定員・最少の開催人数・締め切り・表に出すかを直せる。種類・日時・コート・料金は、送られても変わらない", async (t) => {
+test("名前・説明・定員・最少の開催人数・締め切り・表に出すかを直せる。種類と料金は、送られても変わらない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab);
   const form = await tab.get(`${path}/edit`);
@@ -342,15 +342,8 @@ test("名前・説明・定員・最少の開催人数・締め切り・表に�
   assert.deepEqual([values["name"], values["capacity"], values["minimum"]], ["エンジョイ個サル", "15", "8"]);
   assert.match(form.text, /<textarea [^>]*>はじめての人も、どうぞ。\n持ち物は、室内用のシューズ<\/textarea>/);
   assert.deepEqual([select(form.text, "closeHours").value, isChecked(form.text, "showName")], ["3", true]);
-  assert.match(form.text, /<p>2026年12月25日（金） 19:00〜21:00<br>個人参加・Bコート<\/p>/);
 
-  const more = {
-    type: "school",
-    date: "2026-12-26",
-    start: String(h(10)),
-    "court-A": "1",
-    "price-general-visitor": "1",
-  };
+  const more = { type: "school", "price-general-visitor": "1" };
   const { location } = await tab.post(`${path}/edit`, { ...EDIT, ...more });
   assert.equal(location, `${path}?done=saved`);
   const page = await tab.get(location ?? "");
@@ -432,7 +425,7 @@ test("中止すると、コートが空き、「中止」と出る。確かめ�
   assert.ok(confirm.text.includes(`href="${path}"`), "やめるリンク");
   assert.equal(rows(app, "courtUse").length, 2, "開いただけでは、中止しない");
 
-  const { location } = await tab.post(`${path}/cancel`);
+  const { location } = await press(tab, `${path}/cancel`, "中止する");
   assert.equal(location, `${path}?done=canceled`);
   const page = await tab.get(location ?? "");
   assert.deepEqual(screen(page).notices, ["info: イベントを中止しました。コートは空きました。"]);
@@ -452,6 +445,36 @@ test("中止すると、コートが空き、「中止」と出る。確かめ�
   assert.deepEqual(rows(app, "event", "name"), [["エンジョイ個サル"]]);
   assert.deepEqual(rows(app, "courtUse", "courtId"), [["A"]], "後から入った予約は消えない");
   assert.deepEqual(audit(app).slice(1), ["event.cancel / s1 / Aコート・Bコート 2026-12-25 19:00〜21:00"]);
+});
+
+test("中止を確かめている間に、ほかの人がイベントを動かしたら、中止せずに、動いた後を確かめ直してもらう。書き込む直前でも同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await make(tab);
+  const move = async (date: string) => {
+    const version = String(rows(app, "event", "version")[0]?.[0]);
+    const moved = { ...EDIT, date, start: String(h(10)), end: String(h(12)), "court-A": "1", version };
+    assert.equal((await tab.post(`${path}/edit`, moved)).location, `${path}?done=saved`);
+  };
+  const asksAgain = (page: Awaited<ReturnType<typeof tab.post>>, day: string) => {
+    const CHANGED = "見ている間に、内容か日時が変わりました。確かめて、もう一度「中止する」を押してください。";
+    assert.deepEqual([page.status, screen(page).notices], [400, [`error: ${CHANGED}`]]);
+    assert.match(plain(page.text), new RegExp(`${day} 10:00〜12:00 個人参加・Aコート `));
+    assert.deepEqual(rows(app, "event", "canceledAt"), [[null]]);
+  };
+  const cancel = button(tab, (await tab.get(`${path}/cancel`)).text, "中止する");
+  await move("2026-12-26");
+  const second = await cancel();
+  asksAgain(second, "2026年12月26日（土）");
+  let isMoved = false;
+  app.hook.before = async (_, batch = []) => {
+    if (isMoved || !batch.some((sql) => sql.includes('SET "canceledAt"'))) return;
+    isMoved = true;
+    await move("2026-12-27");
+  };
+  const third = await button(tab, second.text, "中止する")();
+  asksAgain(third, "2026年12月27日（日）");
+  assert.equal((await button(tab, third.text, "中止する")()).location, `${path}?done=canceled`);
+  assert.equal(audit(app).at(-1), "event.cancel / s1 / Aコート 2026-12-27 10:00〜12:00");
 });
 
 test("開いている最中のイベントは、直すことも中止もできる。終わったイベントは、見るだけになる", async (t) => {
@@ -508,7 +531,7 @@ test("開始の 3 日前から、人数の足りないイベントが、どの�
     "2026年12月27日（日） 19:00〜21:00 日曜の回 は、 あと 8 人で開催（申し込み 0 / 15人）",
   ]);
   enter(app, near, 3);
-  await tab.post(`${far}/cancel`);
+  await press(tab, `${far}/cancel`, "中止する");
   assert.deepEqual(await shown(), []);
 });
 
@@ -522,7 +545,13 @@ test("台帳の表には、イベントの名前と申し込みの数が出て�
       cells(text, line).filter((cell) => cell),
       ["19時から21時まで、 エンジョイ個サル 5 / 15人"],
     );
-  assert.equal(names(text, new RegExp(`<li class="(event) [^"]*"[^>]*><a href="${path}">`, "g")).length, 2);
+  const cellOf = (html: string, event: string) =>
+    names(html, new RegExp(`<li class="event [^"]*"([^>]*)><a href="${event}">`, "g"));
+  const span = ' data-start="1140" data-end="1260"';
+  assert.deepEqual(cellOf(text, path), [`${span} data-copy-only`, `${span} data-copy-only`]);
+  // 1 面だけのイベントは、いまのコートも渡す（表でつかんで複製するとき、開くまでにもとが動いても、見えていたコートになる）
+  const single = await make(tab, { date: "2026-12-26" });
+  assert.deepEqual(cellOf((await tab.get(`${TOP}/schedule`)).text, single), [`${span} data-court="B"`]);
   assert.match(plain(panelOf(text)), /予約・イベント・休業を押すと、内容が出ます。/);
 });
 

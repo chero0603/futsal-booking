@@ -1,9 +1,10 @@
 // イベントの画面のテストの補助（test/event-*screens.test.ts）
 import assert from "node:assert/strict";
+import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill } from "./booking.ts";
 import type { Tab } from "./flows.ts";
-import { FRIDAY, h, TOP } from "./ledger.ts";
+import { FRIDAY, h, names, TOP } from "./ledger.ts";
 
 export const EVENTS = `${TOP}/events`;
 /** 金曜の 19〜21 時に、B コートで開く個人参加（定員 15 人・最少 8 人・3 時間前まで）を作る欄 */
@@ -30,8 +31,35 @@ export async function make(tab: Tab, over: Record<string, string> = {}) {
   const path = /^(\/staff\/t\/t1\/events\/[^?#/]*)\?done=created/.exec(location ?? "")?.[1];
   return path ?? assert.fail(`イベントができない: ${location}`);
 }
-/** スタッフのイベントの画面のパスから、お客さんのページのパス */
-export const publicPath = (path: string) => `/f/umi/events/${path.split("/").at(-1)}`;
+/** スタッフのイベントの画面のパスから、イベントの ID と、お客さんのページのパス */
+export const idOf = (path: string) => path.split("/").at(-1) ?? "";
+export const publicPath = (path: string) => `/f/umi/events/${idOf(path)}`;
 
 /** イベントに、people 人分の申し込みを 1 件足す（booking.ts の fill） */
-export const enter = ({ db }: App, path: string, people: number) => fill(db, path.split("/").at(-1) ?? "", people);
+export const enter = ({ db }: App, path: string, people: number, status?: string) =>
+  fill(db, idOf(path), people, status);
+
+/** ID のイベントの、いまの内容 */
+export const seen = async ({ bindings }: App, id: string) =>
+  (await eventStore(bindings.DB).find("t1", id)) ?? assert.fail("イベントが無い");
+
+const attribute = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(` ${tag}`)?.[1] ?? "";
+/** action に送る欄を、そのまま送ったときに、ブラウザが送る値。一覧の欄で、どれも選ばれていなければ、先頭のもの */
+export function filled(html: string, action = `${EVENTS}/new`) {
+  const [, form = assert.fail("欄が無い")] =
+    new RegExp(`<form method="post" action="${action}"[^>]*>(.*?)</form>`, "s").exec(html) ?? [];
+  const sent: Record<string, string> = {};
+  for (const tag of names(form, /<input ([^>]*)>/g))
+    if (attribute(tag, "type") !== "checkbox" || tag.endsWith(" checked"))
+      sent[attribute(tag, "name")] = attribute(tag, "value");
+  for (const [, tag = "", value = ""] of form.matchAll(/<textarea ([^>]*)>([^<]*)</g))
+    sent[attribute(tag, "name")] = value;
+  for (const [, id = "", options = ""] of form.matchAll(/<select id="([^"]*)"[^>]*>(.*?)<\/select>/gs))
+    sent[id] = /value="([^"]*)" selected/.exec(options)?.[1] ?? attribute(options, "value");
+  return sent;
+}
+/** 日時とコートの欄 */
+export function place(html: string, action?: string) {
+  const { date, start, end, ...rest } = filled(html, action);
+  return [date, start, end, ...Object.keys(rest).filter((name) => name.startsWith("court-"))];
+}

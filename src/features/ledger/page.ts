@@ -1,7 +1,7 @@
 // 台帳の画面（docs/booking.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
 import { customerText } from "../../domain/booking.ts";
 import { DAY_END } from "../../domain/court-rate.ts";
-import { countText } from "../../domain/event-status.ts";
+import { canMove, countText } from "../../domain/event-status.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
 import { dayText, fullDate, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
@@ -52,12 +52,15 @@ type GlanceUse = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
 type Event = Awaited<ReturnType<Store["events"]["between"]>>[number];
 /**
  * イベントのマスに出すもの。台帳の欄ではなく、イベントの画面を開く。開くのと同時にほかのスタッフが作ったイベントは、events に
- * 入っていないことがあるので、「イベント」とだけ出す
+ * 入っていないことがあるので、「イベント」とだけ出し、動かせないことにする。court は、使うのが 1 面のときだけ渡す（画面を開く URL で
+ * 渡せるコートは、1 つだけのため）
  */
-function eventCell(o: OpenedFacility, eventId: string, events: Event[]) {
+function eventCell(o: OpenedFacility, eventId: string, events: Event[], now: Date) {
   const event = events.find(({ id }) => id === eventId);
   const [text, note] = event ? [event.name, countText(event)] : ["イベント", ""];
-  return { text, note, href: eventLink(o, eventId), event: true };
+  const [court, ...others] = event?.courtIds ?? [];
+  const cell = { text, note, href: eventLink(o, eventId), event: true, copyOnly: !event || !canMove(event, now) };
+  return court && !others.length ? { ...cell, court } : cell;
 }
 /** 外部スタッフの表の、予約か休業のマスに出すもの。押しても、何も開かない */
 const glanceCell = ({ closed, teamName }: GlanceUse) => ({ text: closed ? "休業" : teamName || "予約済み" });
@@ -125,7 +128,7 @@ export async function ledgerPage(
       };
     }
     const { use } = cell;
-    const event = use.eventId === null ? null : eventCell(o, use.eventId, events);
+    const event = use.eventId === null ? null : eventCell(o, use.eventId, events, now);
     if ("name" in use) return takenCell(c, o, use, { date, event, picked: id });
     return event ?? glanceCell(use);
   });

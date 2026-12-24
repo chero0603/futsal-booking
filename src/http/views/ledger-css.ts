@@ -38,9 +38,9 @@ export const LEDGER_CSS = `
 }
 @media (min-width:641px) and (hover:hover) and (pointer:fine){
 .can-drag .by-mouse{display:list-item}
-.can-drag .line :is(.taken,.shut) a{position:relative;cursor:grab}
-.can-drag .line :is(.taken,.shut) a::after{content:"";position:absolute;inset:0 0 0 auto;width:8px;cursor:ew-resize}
-.can-drag .line :is(.taken,.shut) a:hover::after{background:var(--ink)}
+.can-drag .line li:not(.free,[data-copy-only]) a{position:relative;cursor:grab}
+.can-drag .line li:not(.free,[data-copy-only]) a::after{content:"";position:absolute;inset:0 0 0 auto;width:8px;cursor:ew-resize}
+.can-drag .line li:not(.free,[data-copy-only]) a:hover::after{background:currentColor}
 .dragging{cursor:grabbing}
 .copying{cursor:copy}
 .refused{cursor:not-allowed}

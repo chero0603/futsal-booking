@@ -178,7 +178,7 @@ async function join(
 ) {
   const eventId = (await events.add("t1", event(over), STAFF, NOW)) ?? assert.fail();
   const v = {
-    eventId,
+    event: (await events.find("t1", eventId)) ?? assert.fail(),
     customer: { ...customer, name: "山田 太郎", phone: "09000000001" },
     counts: { general: 2 },
     price: 3000,

@@ -30,7 +30,7 @@ export const entry = new Hono<AppEnv>();
 const TITLE = "イベントの申し込み";
 const PATH = "/f/:slug/events/:eventId/entry";
 const CHANGED =
-  "料金かキャンセル料が変わりました。新しい金額を確かめて、もう一度「申し込みを確定する」を押してください。";
+  "日時・コート・料金・キャンセル料のどれかが変わりました。新しい内容を確かめて、もう一度「申し込みを確定する」を押してください。";
 
 /** 確定できるときの、料金とキャンセル料 */
 type Offer = Extract<ReturnType<typeof checkEntry>, { price: number }>;
@@ -44,7 +44,7 @@ const backOf = ({ facility, event, counts }: Opened) => ({
   link: "イベントに戻る",
 });
 
-/** 申し込めるかを確かめる。申し込めなければ、そのときの画面を返す。shown は、確かめる画面で見せた金額 */
+/** 申し込めるかを確かめる。申し込めなければ、そのときの画面を返す。shown は、確かめる画面で見せた日時・コート・金額 */
 async function offerOf(c: C, o: Opened, who: Applicant, shown?: string): Promise<Offer | Response> {
   const { facility, event, counts } = o;
   const now = new Date();
@@ -61,7 +61,7 @@ function entryPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Filled
     title: TITLE,
     path: entryPath(facility, event, counts),
     period: event,
-    what: [event.name],
+    what: [event.name, ...event.courts],
     people: countsText(event, facility.kinds, counts),
     memberNote: memberNote(event, counts, who.member?.memberUntil ?? null),
     fees: facility.eventFees,
@@ -119,7 +119,7 @@ entry.post(
     const place = { facility: facility.name, phone: facility.phone, event: `${event.name}（${people}）` };
     const id = await c.var.store.entries.add(
       facility.tenantId,
-      { eventId: event.id, customer: { userId, email, ...v.data }, counts, price, fees },
+      { event, customer: { userId, email, ...v.data }, counts, price, fees },
       { actor: visitorActor(c, userId), detail: `${placeText(event.courts.join("・"), event)}、${people}` },
       (code) => (email ? bookedMail(c.env.config, { ...place, to: email }, [{ ...event, code, price }], fees) : null),
     );
@@ -127,10 +127,11 @@ entry.post(
       c.var.sendQueuedMails();
       return c.redirect(bookedPath(facility, id));
     }
-    // 確かめた後に、ほかの人か、自分の別の端末が先に申し込んだ
+    // 確かめた後に、ほかの人か、自分の別の端末が先に申し込んだか、施設が日時かコートを変えた
     const twin = await enteredPage(c, o, who, v);
     if (twin) return twin;
-    const again = await offerOf(c, { ...o, event: (await findEvent(c, facility)) ?? event }, who);
-    return again instanceof Response ? again : pickAgain(c, o, "taken");
+    const latest = { ...o, event: (await findEvent(c, facility)) ?? event };
+    const again = await offerOf(c, latest, who);
+    return again instanceof Response ? again : entryPage(c, latest, who, again, { values: sent, notice: CHANGED });
   }),
 );

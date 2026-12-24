@@ -24,7 +24,7 @@ export const waitingText = (event: Event, now: Date) =>
 /** お客さんに出す一覧の札（src/http/views/event.ts）のうち、施設のページでも、さがす画面でも同じもの */
 export function cardOf(
   facility: Pick<Facility, "path"> & { kinds: Pick<Facility["kinds"][number], "id">[] },
-  event: Omit<Event, "courts" | "waiting">,
+  event: Omit<Event, "courts" | "hasEntries" | "waiting">,
   now: Date,
 ) {
   const price = leastPrice(event.prices, facility.kinds);

@@ -30,12 +30,13 @@ async function apply(
   v: { date?: string; tenantId?: string; courtId?: string; email?: string; type?: "pickup" | "tournament" } = {},
 ) {
   const { date = DAY, tenantId = "t1", courtId = "C", email = HANAKO.email, type = "pickup" } = v;
-  const times = [{ ...span(h(start), h(start + 1), date), detail: "" }];
+  const time = span(h(start), h(start + 1), date);
+  const times = [{ ...time, detail: "" }];
   const eventId = (await events.add(tenantId, event({ type, courtIds: [courtId], times }), STAFF)) ?? assert.fail();
   const id = await entries.add(
     tenantId,
     {
-      eventId,
+      event: { id: eventId, courtIds: [courtId], ...time },
       customer: { userId: null, email, name: "鈴木 花子", phone: "09000000002" },
       counts: { general: 2 },
       price: 3000,
@@ -217,7 +218,13 @@ test("申し込みも、本人が受け付けると、お客さんが受け付�
   await entries.cancel("t1", { id, eventId, ...arrived }, 500, log(), null, null, NOW);
   await unseen(["canceled", 500, null], "取り消した");
   db.db.exec(`UPDATE "eventEntry" SET "status" = 'arrived', "cancelFee" = NULL, "arrivedBy" = 'customer'`);
-  await events.cancel("t1", eventId, log(), { entered: { subject: "", text: "" }, waiting: null }, NOW);
+  await events.cancel(
+    "t1",
+    { id: eventId, version: 1 },
+    log(),
+    { entered: { subject: "", text: "" }, waiting: null },
+    NOW,
+  );
   await unseen(["canceled", 0, null], "中止した");
   assert.equal(visits(db).filter(([, , action]) => action === "entry.check_in").length, 1);
 });
