@@ -62,14 +62,17 @@ export const ownBookingStore = (db: D1Database) => ({
     return row?.count ?? 0;
   },
 
-  /** いちばん新しい予約の、名前と電話番号（どの施設の予約でもよい）。まだ予約が無ければ null */
+  /**
+   * いちばん新しい予約の、名前と電話番号（どの施設の予約でもよい）。本人がネットで入れたものだけを返し、無ければ null。スタッフが
+   * 入れただけのものは、アドレスの打ち間違いで、別の人のものかもしれない
+   */
   contact: ({ userId, email }: Booker) =>
     one(
       db
         .prepare(
           `SELECT p."name", p."phone" FROM "customer" p
              JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
-             WHERE ${OWNED} ORDER BY b."createdAt" DESC, b."id" LIMIT 1`,
+             WHERE ${OWNED} AND p."bySelf" ORDER BY b."createdAt" DESC, b."id" LIMIT 1`,
         )
         .bind(userId, email),
       z.object({ name: z.string(), phone: z.string() }),

@@ -61,7 +61,8 @@ test("会員が予約すると、確かめたアドレスのお客さんの行�
   assert.deepEqual(customers(db), [row, ["t2", "u1", "taro@example.jp", TARO.name, TARO.phone]]);
   // アプリを通さずに足しても、同じ会員の 2 行めは、データベースが断る
   const copy = db.db.prepare(
-    `INSERT INTO "customer" SELECT 'copy', "tenantId", "userId", NULL, "name", "phone", 0, "createdAt" FROM "customer" WHERE "tenantId" = 't1'`,
+    `INSERT INTO "customer" ("id", "tenantId", "userId", "name", "phone", "createdAt")
+       SELECT 'copy', "tenantId", "userId", "name", "phone", "createdAt" FROM "customer" WHERE "tenantId" = 't1'`,
   );
   assert.throws(() => copy.run(), /UNIQUE/);
 });
@@ -257,6 +258,28 @@ test("前に予約した名前と電話番号を、いちばん新しい予約�
   await reserve(db, taro, 10, { tenantId: "t2", courtId: "Z", customer: latest, now: at(2) });
   assert.deepEqual(await db.ownBookings.contact(taro), latest);
   assert.equal(await db.ownBookings.contact(db.addUser("u2", "jiro@example.jp")), null);
+});
+
+test("スタッフが入れただけの名前と電話番号は、そのアドレスの持ち主にも返さない（アドレスを打ち間違えると、別の人のものになる）", async () => {
+  const db = facilityDb();
+  const hanako = { name: "鈴木 花子", phone: "09000000002" };
+  const contact = () => db.ownBookings.contact(HANAKO);
+  await enter(db, 10, HANAKO.email);
+  assert.equal(await contact(), null, "山田さんの予約を、花子さんのアドレスで入れた");
+  await reserve(db, HANAKO, 11, { customer: hanako });
+  assert.deepEqual(await contact(), hanako);
+  await enter(db, 12, HANAKO.email, hanako);
+  assert.deepEqual(await contact(), hanako, "本人が入れたものと同じなら、そのまま");
+  for (const wrong of [
+    { ...hanako, name: TARO.name },
+    { ...hanako, phone: TARO.phone },
+  ]) {
+    await enter(db, 13, HANAKO.email, wrong, wrong.phone === TARO.phone ? "B" : "A");
+    assert.equal(await contact(), null, JSON.stringify(wrong));
+    await reserve(db, HANAKO, 14, { customer: hanako, courtId: wrong.phone === TARO.phone ? "B" : "A" });
+    assert.deepEqual(await contact(), hanako);
+  }
+  assert.equal(db.rows("customer").length, 1);
 });
 
 test("電話番号から引くのは、スタッフが番号を聞いた人が先。ネットで名乗っただけの人は、ほかにいないときだけ", async () => {

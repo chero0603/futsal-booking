@@ -54,20 +54,24 @@ const bare = (key: string) => key.replace(/([都府県市区町村]|ト|フ|ケ�
 const indexOf = <T extends Named>(list: T[]) =>
   list.map((area) => {
     const [name, label] = [keyOf(area.name), keyOf(area.label)];
-    return { area, name, label, keys: [name, label, area.kana, bare(name), bare(area.kana)] };
+    return { area, name, label, keys: [name, label, area.kana, ...[name, label, area.kana].map(bare)] };
   });
 const cityIndex = indexOf(CITIES);
 const index = [...indexOf<Prefecture | City>(PREFECTURES), ...cityIndex];
 
 /**
  * 名前か読みが text の地域（exact は true）。終わりの「都・府・県・市・区・町・村」は無くてもよい。「東京都府中市」のように、
- * 都道府県から書いてもよい。1 つも無ければ、text が名前で始まる市区町村（「横浜市西区」なら横浜市）
+ * 都道府県から書いてもよい。1 つも無ければ、text が名前で始まる市区町村（「横浜市西区」なら横浜市）。「東村山駅」を東村としない
+ * ように、もっと長く合う名前（終わりの字を除いた「東村山」も）があれば、当てない
  */
 export function searchAreas(text: string): { exact: boolean; areas: (Prefecture | City)[] } {
   const key = keyOf(text);
   const named = index.filter(({ keys }) => keys.includes(key));
-  const found = named.length > 0 ? named : cityIndex.filter((v) => key.startsWith(v.name) || key.startsWith(v.label));
-  return { exact: named.length > 0, areas: found.map(({ area }) => area) };
+  if (named.length > 0) return { exact: true, areas: named.map(({ area }) => area) };
+  const starts = (names: string[]) => names.filter((name) => key.startsWith(name)).map((name) => name.length);
+  const longest = Math.max(...cityIndex.flatMap(({ keys }) => starts(keys)));
+  const found = cityIndex.filter(({ name, label }) => starts([name, label]).includes(longest));
+  return { exact: false, areas: found.map(({ area }) => area) };
 }
 
 /** 名前か、駅からの行き方に、text が入っている施設 */

@@ -165,6 +165,18 @@ test("同じ名前の地域が 2 つ以上あれば、都道府県つきの候�
   assert.deepEqual(cards, ["まちなか"]);
 });
 
+test("1 つの地域の名前でも、ほかの地域の施設の名前か行き方に入っていれば、移らずに、地域と施設を並べて出す", async (t) => {
+  const app = opened(t);
+  const tab = app.browser();
+  open(app, "sanda", "さんだ", "28219", "三田駅の北口");
+  assert.equal((await search(tab, "三田")).location, "/area/28219", "その地域の中だけなら、移る");
+  open(app, "mita", "みなと", "13103", "三田駅から歩いて3分");
+  const page = shown(await search(tab, "三田"));
+  assert.deepEqual([page.headings, page.areas], [["地域", "施設 2件"], ["28219 1件"]]);
+  assert.deepEqual(page.cards, ["みなと", "さんだ"]);
+  assert.equal((await search(tab, "兵庫県三田市")).location, "/area/28219");
+});
+
 test("駅と施設の名前でさがせる。見つからなければ、次にすることと都道府県の一覧を出す", async (t) => {
   const tab = opened(t).browser();
   const station = shown(await search(tab, "港町駅"));

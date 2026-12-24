@@ -6,7 +6,7 @@ import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { render } from "../../http/render.ts";
 import { getSession, nextOf, toLogin, withNext } from "../../http/session.ts";
-import { readSignUp, saveSignUp } from "../../http/signup.ts";
+import { cancelSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { messageBody } from "../../http/views/pages.ts";
 import { emailLogin } from "./email.ts";
 import { loginPage } from "./page.ts";
@@ -60,6 +60,9 @@ login.post("/login/:provider{line|google}", async (c) => {
 
 login.post("/logout", async (c) => {
   const res = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
+  // この端末で、ログインの前に登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
+  const s = await readSignUp(c);
+  if (s.kind === "active") await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
   return redirectWithCookies(c, "/", res.headers);
 });
 

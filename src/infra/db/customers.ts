@@ -32,19 +32,21 @@ export const customerKey = (tenantId: string, { email, phone, name, userId }: Cu
 
 /**
  * お客さんの行を直すか、無ければ作る文。会員が予約したら、その会員と結ぶ。聞いていないアドレスでは、前に聞いたものを消さない。
- * byStaff（スタッフが聞いたか）は、本人がネットで同じ電話番号と名前を入れたときは、そのままにする。
+ * byStaff（スタッフが聞いたか）と bySelf（本人が入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。
  * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻）。予約の行は、
  * この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
  */
 export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now: Date, when: string) =>
   db
     .prepare(
-      `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "createdAt")
-       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM (SELECT ${SAME_CUSTOMER} AS "id") p
+      `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "bySelf", "createdAt")
+       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ?2, ?3, ?4, ?5, ?6, NOT ?6, ?7
+       FROM (SELECT ${SAME_CUSTOMER} AS "id") p
        WHERE ${when}
        ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"), "phone" = excluded."phone",
          "name" = excluded."name", "userId" = coalesce(excluded."userId", "userId"),
-         "byStaff" = ?6 OR ("byStaff" AND "phone" = excluded."phone" AND "name" = excluded."name")`,
+         "byStaff" = ?6 OR ("byStaff" AND "phone" = excluded."phone" AND "name" = excluded."name"),
+         "bySelf" = NOT ?6 OR ("bySelf" AND "phone" = excluded."phone" AND "name" = excluded."name")`,
     )
     .bind(...customerKey(tenantId, v), now.toISOString());
 

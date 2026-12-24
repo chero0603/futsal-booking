@@ -118,6 +118,8 @@ test("都道府県と市区町村は、名前か読みで見つかる。終わ�
     [["幕別町", "まくべつちょう", "まくべつ"], "北海道幕別町"],
     [["鎌ケ谷市", "鎌ヶ谷市", "鎌ヶ谷", "かまがや"], "千葉県鎌ケ谷市"],
     [["茅ヶ崎", "茅ケ崎市"], "神奈川県茅ヶ崎市"],
+    [["東京都府中", "東京都府中市"], "東京都府中市"],
+    [["東村山", "東京都東村山"], "東京都東村山市"],
   ] as const)
     for (const text of texts) assert.deepEqual(search(text), { exact: true, labels: [label] }, text);
 });
@@ -143,6 +145,12 @@ test("名前で始まるだけなら、その市区町村を候補にする（�
   ] as const)
     assert.deepEqual(search(text), { exact: false, labels: [label] }, text);
   assert.deepEqual(labels("新宿駅"), []);
+  // 「東村」（沖縄県）で始まるが、「東村山」のほうが長く合う
+  assert.deepEqual(labels("東村山駅"), []);
+  assert.deepEqual(labels("東京都東村山駅"), []);
+  assert.deepEqual(labels("東村山市本町"), ["東京都東村山市"]);
+  assert.deepEqual(labels("東村平良"), ["沖縄県東村"]);
+  assert.deepEqual(labels("府中市宮西町"), ["東京都府中市", "広島県府中市"], "同じ長さなら、すべて出す");
   assert.deepEqual(labels("町の横浜市"), [], "途中に入っているだけでは、当てない");
 });
 

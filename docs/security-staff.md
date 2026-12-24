@@ -75,7 +75,7 @@
 | `POST` `/staff/t/:id/settings/staff/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（招待の取り消し） | なし |
 | `GET` `/staff/t/:id/settings/staff/members/:memberId` | 所属の ID（その施設のものだけ） | 役割の変更と解除の画面（名前・メールアドレス・役割）。変えられない人なら `/staff/t/:id/settings/staff` へ | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/staff/members/:memberId/renew` | 所属の ID（その施設の担当者だけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（続ける） | なし |
-| `POST` `/staff/t/:id/settings/staff/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（役割の変更・解除） | なし |
+| `POST` `/staff/t/:id/settings/staff/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id/settings/staff` へ。自分を担当者にするか解除したら `/staff/account` へ | なし | 操作の記録（役割の変更・解除） | なし |
 | `GET` `POST` `/staff/t/:id/settings/booking` | 予約の受け方（刻み・長さ・期間・締め切り・名前を出すか） | 予約の受け方 | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/courts` | コートの名前と説明 | コートの一覧。`POST` はコートを足す | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |

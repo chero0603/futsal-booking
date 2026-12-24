@@ -108,6 +108,20 @@ test("予約を見られるのは、同じアドレスを確かめた人だけ�
   assert.equal((await draft.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
 });
 
+test("ログアウトすると、同じ端末で先に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await identify(app, tab);
+  const path = await book(tab);
+  addMember(app, { email: "taro@example.jp" });
+  await signIn(app, tab, "taro@example.jp");
+  assert.equal((await tab.get(path)).status, 404, "ログイン中は、ログインした会員として見る");
+  assert.equal((await tab.post("/logout")).location, "/");
+  assert.equal((await tab.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+  assert.deepEqual(rows(app, "verification"), []);
+});
+
 test("確かめた後に同じアドレスの会員ができたら、ログインしてもらう。利用を停止された会員は、登録なしでも予約できない", async (t) => {
   const app = umi(t);
   const tab = app.browser();

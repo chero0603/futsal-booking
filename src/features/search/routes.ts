@@ -112,15 +112,18 @@ search.get("/search", async (c) => {
   if (!text) return c.redirect("/");
   const { exact, areas } = searchAreas(text);
   const [area, ...others] = areas;
-  if (exact && area && !others.length) return c.redirect(areaPath(area));
   const facilities = await c.var.store.facilities.listPublic();
+  const found = searchFacilities(text, facilities);
+  // 駅や施設の名前が、離れた地域と同じことがある（「三田」など）。その地域の外にも当たれば、移らずに、どちらも出す
+  if (exact && area && !others.length && inArea(area.code, found).length === found.length)
+    return c.redirect(areaPath(area));
   const body = foundBody({
     text,
     areas: counted(
       areas.map(({ code, label }) => ({ code, name: label })),
       facilities,
     ),
-    cards: cards(searchFacilities(text, facilities)),
+    cards: cards(found),
     prefectures: counted(PREFECTURES, facilities),
   });
   return render(c, "さがした結果", body, { wide: true });

@@ -206,16 +206,16 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
   ]);
 });
 
-test("名前と電話番号は、マイページに無ければ、前の予約のものが入る。どちらにも無ければ空", async (t) => {
+test("名前と電話番号は、マイページに無ければ、前に自分で入れた予約のものが入る。どちらにも無ければ空", async (t) => {
   const { app, tab } = await opened(t, { name: "", phoneNumber: null });
   const contact = async () => {
     const { name, phone } = screen(await tab.get(BOOK)).values;
     return [name, phone];
   };
   assert.deepEqual(await contact(), ["", ""]);
-  // 電話で予約したときに、スタッフが同じアドレスで入れた
+  // スタッフがこのアドレスで入れたものは、アドレスを打ち間違えた別の人のものかもしれないので、出さない
   await enter(app, 10, 11, { customer: { name: "山田", phone: "0312345678", email: TARO } });
-  assert.deepEqual(await contact(), ["山田", "0312345678"]);
+  assert.deepEqual(await contact(), ["", ""]);
   await book(tab, { name: "山田 タロウ", phone: "０３−８７６５−４３２１" }, at("book", { start: "660", end: "780" }));
   assert.deepEqual(await contact(), ["山田 タロウ", "0387654321"]);
   assert.equal(rows(app, "customer").length, 1, "同じ施設では 1 行のまま");
