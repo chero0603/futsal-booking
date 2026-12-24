@@ -86,6 +86,29 @@ test("招待された人は、参加するときに自分の名前を入れる�
   assert.equal(nameOf(app, NEWCOMER), "高橋 一");
 });
 
+test("招待が 2 つ以上届いている人が、名前の欄で Enter を押しても、名前を保存するだけで、どの施設にも参加しない", async (t) => {
+  const { app } = await opened(t);
+  addTenant(app, "t2", "やま");
+  invite(app, "i1", "t1", NEWCOMER);
+  const tab = await staffTab(app, NEWCOMER);
+  /** 名前の欄のあるフォームの、ボタンの送り先。Enter は、最初のボタンを押したことになる */
+  const targets = async () => {
+    const form =
+      /<form[^>]*>(?:(?!<\/form>).)*<input id="name".*?<\/form>/s.exec((await tab.get(ACCOUNT)).text)?.[0] ?? "";
+    return [...form.matchAll(/<button type="submit" formaction="([^"]*)"/g)].map((m) => m[1]);
+  };
+  assert.deepEqual(await targets(), ["/staff/invitations/i1/accept"]);
+  invite(app, "i2", "t2", NEWCOMER);
+  assert.deepEqual(await targets(), ["/staff/name", "/staff/invitations/i1/accept", "/staff/invitations/i2/accept"]);
+  const before = joined(app);
+  assert.equal((await tab.post("/staff/name", { name: "高橋 一" })).location, `${ACCOUNT}?done=named`);
+  assert.deepEqual([joined(app), nameOf(app, NEWCOMER)], [before, "高橋 一"]);
+  // 名前を保存しなくても、入れたまま参加できる
+  app.db.exec(`UPDATE "staffUser" SET "name" = '' WHERE "email" = '${NEWCOMER}'`);
+  assert.equal((await tab.post("/staff/invitations/i2/accept", { name: "高橋" })).location, `${ACCOUNT}?done=joined`);
+  assert.deepEqual([joined(app).length, nameOf(app, NEWCOMER)], [before.length + 1, "高橋"]);
+});
+
 test("自分の名前は、あとからアカウントの画面で直せる。直すと、スタッフの一覧に出る", async (t) => {
   const { app, tab } = await opened(t);
   const saved = await tab.post("/staff/name", { name: "店長" });
@@ -252,20 +275,30 @@ test("役割を変えた後の記録に失敗しても、担当者になった�
   assert.equal((await (await staffTab(app, "admin@example.jp")).get(TENANT)).status, 200);
 });
 
-test("役割の変更が断られたら、止まっている担当者は、止まったまま", async (t) => {
+test("役割の変更が断られるか、途中で失敗したら、止まっている担当者は、止まったまま", async (t) => {
   const { app, after } = await opened(t);
   addStaff(app, "s3", "owner2@example.jp", "t1", "owner");
   const owner = await after(100);
-  // 画面で確かめた後、役割を変える前に、操作している人が担当者に変えられる
-  app.hook.before = (sql) => {
-    if (!sql.includes('SET "renewedAt"')) return;
-    app.hook.before = () => {};
-    app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
+  const sato = await staffTab(app, SATO);
+  const change = () => owner.post(`${STAFFING}/members/s2-t1/role`, { role: "admin" });
+  const isStopped = async () => {
+    assert.deepEqual(rows(app, "tenantMember", "role", "renewedAt")[1], ["member", null]);
+    assert.equal((await sato.get(TENANT)).status, 403);
   };
-  const { location } = await owner.post(`${STAFFING}/members/s2-t1/role`, { role: "admin" });
-  assert.equal(location, `${STAFFING}?done=refused`);
-  assert.deepEqual(rows(app, "tenantMember", "role").flat(), ["member", "member", "owner"]);
-  assert.equal((await (await staffTab(app, SATO)).get(TENANT)).status, 403);
+  app.hook.before = (sql) => {
+    if (sql.startsWith('update "tenantMember"')) throw new Error("D1 の障害");
+  };
+  assert.equal((await change()).status, 500);
+  app.hook.before = () => {};
+  await isStopped();
+  // 画面で確かめた後、Better Auth が確かめる前に、操作している人が担当者に変えられる
+  app.hook.before = (sql) => {
+    if (sql.includes('"tenantMember"."userId" = ?'))
+      app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
+  };
+  assert.equal((await change()).location, `${STAFFING}?done=refused`);
+  app.hook.before = () => {};
+  await isStopped();
 });
 
 test("残りが 14 日を切った担当者がいると、代表者と管理者の「今日」に知らせが出る。担当者には出ない", async (t) => {

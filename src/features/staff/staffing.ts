@@ -10,6 +10,7 @@ import {
   invitableRoles,
   invitationState,
   isExpiring,
+  isManager,
   TENANT_ROLE_IDS,
   TENANT_ROLES,
   type TenantRole,
@@ -172,9 +173,10 @@ staffing.post(
     if (!target || !canChange(o, target, to)) return done(c, o, "refused");
     const { api } = c.var.staffAuth;
     const headers = c.req.raw.headers;
-    // 役割より先に数え直す。後にすると、間で失敗したとき、前の期限のままの担当者になり、すぐ使えなくなることがある
     const { tenants, auditLog } = c.var.store;
-    if (to) await tenants.restart(o.tenant.id, target.id);
+    // 担当者にするときは、役割より先に、使える期間を数え直す。後にすると、間で失敗したとき、前の日時のまま担当者になり、すぐ使えなく
+    // なることがある。いまは期限の無い人なので、先に数え直しておいて、役割を変えられなくても、何も変わらない
+    if (to && !isManager(to)) await tenants.restart(o.tenant.id, target.id);
     const res = to
       ? await api.updateMemberRole({
           body: { memberId: target.id, role: to, organizationId: o.tenant.id },
@@ -186,10 +188,7 @@ staffing.post(
           headers,
           asResponse: true,
         });
-    if (!res.ok) {
-      if (to) await tenants.restart(o.tenant.id, target.id, target.renewedAt);
-      return done(c, o, "refused");
-    }
+    if (!res.ok) return done(c, o, "refused");
     const action = to ? "staff.change_role" : "staff.remove";
     await auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
     return done(c, o, to ? "changed" : "removed");

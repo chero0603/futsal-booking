@@ -57,6 +57,7 @@ const nameField = ({ value, errors }: AccountName) =>
     maxlength: 30,
   });
 
+const SAVE_NAME = html`<button type="submit" formaction="/staff/name" class="btn btn-plain">名前を保存する</button>`;
 const tenantRow = (t: AccountTenant) =>
   html`<li><div>${
     t.state === "open"
@@ -68,7 +69,8 @@ const tenantRow = (t: AccountTenant) =>
 
 /**
  * アカウントの画面。2 つ以上の施設に所属する人は、ログインするとここで施設を選ぶ。tenants の role は役割の呼び名。
- * 名前の欄は 1 か所だけに出す: はじめて招待に参加する人には、参加するボタンと一緒に、ほかの人には、直す欄として
+ * 名前の欄は 1 か所だけに出す: はじめて招待に参加する人には、参加するボタンと一緒に、ほかの人には、直す欄として。
+ * 招待が 2 つ以上あるときは、名前の欄で Enter を押しても、どれかの施設に参加しないように、保存するボタンを先に置く
  */
 export const staffAccountBody = (v: {
   email: string;
@@ -87,7 +89,7 @@ ${errorSummary(v.name.errors)}
 ${
   v.invitations.length
     ? html`<section><h2>届いている招待</h2>
-<form method="post" class="stack" novalidate>${isJoining ? nameField(v.name) : ""}
+<form method="post" class="stack" novalidate>${isJoining ? nameField(v.name) : ""}${isJoining && v.invitations.length > 1 ? SAVE_NAME : ""}
 <ul class="rows">${v.invitations.map(
         (i) => html`<li><div>${i.name}</div>
 <button type="submit" formaction="/staff/invitations/${i.id}/accept" class="btn btn-small">参加する</button></li>`,
@@ -105,7 +107,7 @@ ${
     : html`<section><h2>自分の名前</h2>
 <form method="post" action="/staff/name" class="stack" novalidate>
 ${nameField(v.name)}
-<button type="submit" class="btn btn-plain">名前を保存する</button>
+${SAVE_NAME}
 </form></section>`
 }
 <section><h2>ログインの管理</h2>

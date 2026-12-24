@@ -655,6 +655,23 @@ test("コートと料金が無い施設では、足す所を案内する。隠�
   assert.equal((await tab.get(`${TOP}/schedule/new?court=B&date=${FRIDAY}&start=600`)).status, 404, "隠したコート");
 });
 
+test("料金をすべて消した後も、選んだ予約の内容は出る。表に出すものが無ければ、表の代わりに、足す所を案内する", async (t) => {
+  const { app, tab } = await opened(t);
+  const [canceled, moved] = [await book(tab), await book(tab, { court: "B", price: "18000", quoted: "18000" })];
+  app.db.exec('DELETE FROM "courtRate"');
+  const guided = (html: string) => {
+    assert.match(html, /<div class="table"[^>]*>.*コートと料金を足すと、ここに台帳が出ます。/s);
+    assert.doesNotMatch(html, /class="board/);
+    return panelOf(html);
+  };
+  // 直す日を、何も入っていない週に変えた
+  const draft = await tab.post(`${moved}/edit`, { ...SAME, do: "draft", court: "B", date: "2027-01-08" });
+  assert.match(guided(draft.text), /<h2>予約を直す<\/h2>/);
+  await press(tab, moved, "0円で取り消す");
+  await press(tab, canceled, "0円で取り消す");
+  assert.match(guided((await tab.get(canceled)).text), /取り消した予約です。キャンセル料は、0円です。/);
+});
+
 /** 台帳のルートを、施設 t1 の実際のパスにする。ルートを足すと、ここにも自動で入る */
 const paths = (id: string) =>
   ledger.routes.map(({ method, path }) => ({

@@ -127,7 +127,8 @@ await step("スマホで空きを押すと、入れる画面だけが出て、�
   await phone.page.selectOption("#end", { label: "11:30（1時間30分）" });
   await unfold(phone.page, "休業にする");
   await phone.page.fill("#note", "ネットの張り替え");
-  await press(phone.page, "休業にする");
+  // 理由の欄で Enter を押しても、予約ではなく、休業になる
+  await phone.page.press("#note", "Enter");
   await phone.page.waitForURL(/\/closures\/[^?]+\?done=closed#/);
   await panel(phone.page).getByRole("link", { name: "閉じる" }).tap();
   await free(phone.page, "A", "10時").waitFor();

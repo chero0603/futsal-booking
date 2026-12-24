@@ -60,4 +60,12 @@
   form?.addEventListener("change", ({ target }) => {
     if (SOURCES.includes(target.id)) refresh(target).catch(() => {});
   });
+
+  // 休業の理由で Enter を押したら、休業のボタンを押したことにする。ブラウザは、フォームの最初のボタン（予約を入れる）を押したことに
+  // して、click を送ってくる（detail が 0 なら、マウスや指で押したものではない）
+  form?.addEventListener("click", (event) => {
+    if (event.target.value !== "book" || event.detail || document.activeElement.id !== "note") return;
+    event.preventDefault();
+    form.querySelector("button[value=close]").click();
+  });
 }

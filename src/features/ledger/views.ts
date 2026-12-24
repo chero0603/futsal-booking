@@ -23,7 +23,7 @@ const HOW_TO = html`<h2>使い方</h2>
 <li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>
 </ul>`;
 
-/** コートか料金がまだ無いとき。settings は、足す画面（使えない役割なら null） */
+/** コートか料金がまだ無いときに、表の代わりに出す文。settings は、足す画面（使えない役割なら null） */
 const emptyBody = (settings: string | null) => html`<section>
 <p>コートと料金を足すと、ここに台帳が出ます。</p>
 ${settings ? html`<a class="btn" href="${settings}">コートと料金を足す</a>` : html`<p>代表者か管理者に頼んでください。</p>`}
@@ -31,7 +31,7 @@ ${settings ? html`<a class="btn" href="${settings}">コートと料金を足す<
 
 /**
  * 台帳。選んだものの欄（panel）を先に置く。幅の広い画面では、表の右に並べる（panel が無ければ使い方を出す）。
- * 狭い画面では、panel があれば panel だけを、無ければ表だけを出す（views/ledger-css.ts）
+ * 狭い画面では、panel があれば panel だけを、無ければ表だけを出す（views/ledger-css.ts）。コートか料金が無いときも、選んだものは出す
  */
 export const ledgerBody = (v: {
   /** 表に出している期間（例: 12月23日〜12月29日） */
@@ -51,7 +51,7 @@ export const ledgerBody = (v: {
 <h1>台帳</h1>
 ${alert(v.notice, "info")}
 ${
-  v.board
+  v.board || v.panel
     ? html`<div class="ledger${v.panel ? " picked" : ""}">
 <aside class="panel" aria-label="選んだもの">${v.panel ?? HOW_TO}</aside>
 <div class="table" data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
@@ -63,7 +63,7 @@ ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の${v.unit}</a>` :
         ({ label, href, current }) => html`<a href="${href}"${current ? raw(' aria-current="true"') : ""}>${label}</a>`,
       )}</span>
 </nav>
-${boardView(v.board)}
+${v.board ? boardView(v.board) : emptyBody(v.settings)}
 </div>
 </div>`
     : emptyBody(v.settings)
