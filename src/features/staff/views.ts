@@ -159,7 +159,8 @@ export const staffingContent = (m: {
   /** 招待した人に伝えてもらう、ログインの画面のアドレス */
   loginUrl: string;
   errors: FieldError[];
-  email: string;
+  /** 招待の欄に、はじめに入れておくもの */
+  sent: { email: string; role: string };
 }): Html => html`
 ${errorSummary(m.errors)}
 ${
@@ -184,8 +185,8 @@ ${
     ? html`<p class="small">招待された人は、7日以内に施設の画面（${m.loginUrl}）にログインして参加します。招待のメールにリンクは入らないので、アドレスは本人に直接伝えてください。</p>
 <p class="small">何人かで使う共有アカウントは、施設のメールアドレスで招待し、役割を「担当者」にしてください。</p>
 <form method="post" action="${m.base}/invite" class="stack" novalidate>
-${textField(FIELDS.email, m.email, m.errors)}
-${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: "member", choices: m.invitable })}
+${textField(FIELDS.email, m.sent.email, m.errors)}
+${choiceField({ id: "role", label: "役割", hint: ROLE_HINT, value: m.sent.role, choices: m.invitable })}
 <button type="submit" class="btn">招待する</button>
 </form>`
     : ""

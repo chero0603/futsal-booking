@@ -409,6 +409,17 @@ test("送られた役割が知らない値なら、できることのいちば�
   assert.deepEqual(rows(app, "tenantInvitation", "role"), [["external"], ["external"], ["external"]]);
 });
 
+test("招待の画面が誤りで出し直されても、選んだ役割のまま（担当者に戻ると、お客さんの情報を見られる人として招待してしまう）", async (t) => {
+  const { tab } = await signedInStaff(t);
+  const again = async (email: string) => {
+    const res = await tab.post(`${STAFFING}/invite`, { email, role: "external" });
+    return [res.status, screen(res).values["email"], names(res.text, /<option value="(\w+)" selected/g)];
+  };
+  assert.deepEqual(await again("gaibu@example"), [400, "gaibu@example", ["external"]], "アドレスの打ち間違い");
+  await tab.post(`${STAFFING}/invite`, { email: EXTERNAL, role: "external" });
+  assert.deepEqual(await again(EXTERNAL), [400, EXTERNAL, ["external"]], "もう招待している人");
+});
+
 test("外部スタッフも、90 日ごとに「続ける」を押さないと止まる。押すと、すぐ使える", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { app } = await signedInStaff(t);

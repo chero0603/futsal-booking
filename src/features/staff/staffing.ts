@@ -70,7 +70,13 @@ function rowOf(o: Opened, m: Member, now: Date) {
   };
 }
 
-function staffPage(c: C, o: Opened, errors: FieldError[] = [], email = "") {
+/** sent は、招待の欄に入れておくもの。誤りで出し直すときは、送られた役割も残す（担当者に戻ると、気付かずに招待してしまうため） */
+function staffPage(
+  c: C,
+  o: Opened,
+  errors: FieldError[] = [],
+  sent: { email: string; role: TenantRole } = { email: "", role: "member" },
+) {
   const now = new Date();
   // ログインから 10 分を過ぎていたら、一覧だけを出し、変える操作の代わりに、本人の確認へのリンクを出す
   const content = staffingContent({
@@ -82,7 +88,7 @@ function staffPage(c: C, o: Opened, errors: FieldError[] = [], email = "") {
     invitable: o.fresh ? choices(invitableRoles(o.role)) : [],
     loginUrl: `${c.env.config.baseUrl}/staff/login`,
     errors,
-    email,
+    sent,
   });
   return settingsPage(c, o, TAB, content, errors);
 }
@@ -96,13 +102,13 @@ staffing.post(
   changing(async (c, o) => {
     const [{ email }, { role }] = [await readForm(c, emailForm), await readForm(c, roleForm)];
     const invalid = checkSendableEmail(email);
-    if (invalid.length) return staffPage(c, o, invalid, email);
+    if (invalid.length) return staffPage(c, o, invalid, { email, role });
     if (!canManageStaff(o.role, role)) return done(c, o, "refused");
     // 招待し直しで前の招待を黙って取り消さない（扱えない役割の招待を消せてしまい、途中で失敗すると前の招待だけが消えるため）
     const invited = o.invitations.some(
       (i) => invitationState(i) === "pending" && i.email.toLowerCase() === email.toLowerCase(),
     );
-    if (invited) return staffPage(c, o, errorOn("email", ALREADY_INVITED), email);
+    if (invited) return staffPage(c, o, errorOn("email", ALREADY_INVITED), { email, role });
     const res = await c.var.staffAuth.api.createInvitation({
       body: { email, role, organizationId: o.tenant.id },
       headers: c.req.raw.headers,
