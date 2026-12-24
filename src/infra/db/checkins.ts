@@ -10,12 +10,16 @@ import { recordIfChanged } from "./audit-log.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { all, changes, date, one } from "./rows.ts";
 
-/** 受け付ける表ごとの、始まりの時刻と、操作の記録 */
+/**
+ * 受け付ける表ごとの、始まりの時刻・操作の記録・いっしょに変える列。予約は、スタッフの受付（bookings.ts の updateUnchanged）と同じく
+ * 版も進めて、直している途中のスタッフが、受付を消さないようにする
+ */
 const TABLES = {
-  booking: { startAt: `"startAt"`, action: "booking.check_in" },
+  booking: { startAt: `"startAt"`, action: "booking.check_in", step: ', "version" = "version" + 1' },
   eventEntry: {
     startAt: `(SELECT e."startAt" FROM "event" e WHERE e."id" = "eventId")`,
     action: "entry.check_in",
+    step: "",
   },
 } as const;
 
@@ -99,7 +103,7 @@ export const checkinStore = (db: D1Database) => ({
       await db.batch([
         db
           .prepare(
-            `UPDATE "${table}" SET "status" = 'arrived', "arrivedBy" = 'customer'
+            `UPDATE "${table}" SET "status" = 'arrived', "arrivedBy" = 'customer'${TABLES[table].step}
                WHERE "tenantId" = ? AND "id" = ? AND "status" = ? AND ${TABLES[table].startAt} = ?`,
           )
           .bind(tenantId, id, status, startAt.toISOString()),

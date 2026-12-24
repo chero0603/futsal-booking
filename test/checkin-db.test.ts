@@ -133,12 +133,12 @@ test("本人が受け付けると、お客さんが受け付けたことが残�
   assert.deepEqual(visits(db), [["guest", "", "booking.check_in", id, null]]);
 
   // スタッフが先に受け付けたか、取り消した後では、上書きしない
-  await bookings.visit("t1", { id, version: 1, ...arrived }, booked, STAFF, NOW);
+  await bookings.visit("t1", { id, version: 2, ...arrived }, booked, STAFF, NOW);
   assert.deepEqual(state(db)[0], ["booked", null, null], "戻すと、だれが受け付けたかも消える");
-  await bookings.visit("t1", { id, version: 1, ...booked }, arrived, STAFF, NOW);
+  await bookings.visit("t1", { id, version: 3, ...booked }, arrived, STAFF, NOW);
   assert.equal(await checkins.arrive("t1", seen, GUEST, NOW), false);
   assert.deepEqual(state(db)[0], ["arrived", null, "staff"]);
-  await bookings.cancel("t1", { id, version: 1, ...arrived }, 0, log(), null);
+  await bookings.cancel("t1", { id, version: 4, ...arrived }, 0, log(), null);
   assert.equal(await checkins.arrive("t1", seen, GUEST, NOW), false);
   assert.deepEqual(state(db)[0], ["canceled", 0, null]);
   assert.equal(visits(db).filter(([, , action]) => action === "booking.check_in").length, 1);
@@ -232,7 +232,7 @@ test("QR で受け付けた予約を、同じ日の中で動かしても、受�
   };
   await checkIn();
   let version = 0;
-  const move = async (start: number, date: string) => {
+  const move = async (start: number, date: string, result = "changed") => {
     version += 1;
     const v = {
       ...span(h(start), h(start + 1), date),
@@ -242,9 +242,10 @@ test("QR で受け付けた予約を、同じ日の中で動かしても、受�
       teamName: "",
       memo: "",
     };
-    assert.equal(await bookings.change("t1", { id, version }, v, log(), null), "changed");
+    assert.equal(await bookings.change("t1", { id, version }, v, log(), null), result);
     return state(db)[0];
   };
+  assert.deepEqual(await move(8, "2026-12-24", "stale"), ["arrived", null, "customer"], "受付の前に開いた画面から");
   assert.deepEqual(await move(8, DAY), ["arrived", null, "customer"], "世界時では、前の日");
   assert.deepEqual(await move(0, "2026-12-24"), ["booked", null, null], "世界時では、同じ日");
   const before = { id, version: version + 1, ...booked };

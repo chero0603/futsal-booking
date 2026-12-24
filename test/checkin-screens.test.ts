@@ -114,7 +114,7 @@ test("QR を読んで、会員でない人がメールのコードで本人を�
   assert.deepEqual([rows(app, "user"), rows(app, "session")], [[], []], "会員登録はしない");
 });
 
-test("ログイン画面は「受付する方の確認」になる。会員は、ログインすると受付へ戻り、LINE から会員登録をしても戻る", async (t) => {
+test("ログイン画面は「受付する方の確認」になる。会員は、ログインすると受付へ戻る", async (t) => {
   const app = onFriday(t);
   const path = pathOf(app);
   const login = await app.browser().get(loginOf(path));
@@ -134,7 +134,12 @@ test("ログイン画面は「受付する方の確認」になる。会員は�
   await checkIn(app, member, own);
   assert.deepEqual(state(app), [["arrived", "customer"]]);
   assert.deepEqual(checkins(app), [["member", "u1", "booking.check_in", own]]);
+});
 
+test("受付の途中で、LINE から会員登録をしても、受付へ戻る", async (t) => {
+  // 会員登録の期限は DB の時計でも比べるので、今の時刻で動かす
+  const app = umi(t, Date.now());
+  const path = pathOf(app);
   const line = app.browser();
   answerAs(t, { sub: "line-new", name: "x" });
   const query = loginOf(path).slice("/login".length);
