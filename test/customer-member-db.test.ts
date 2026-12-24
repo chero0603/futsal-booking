@@ -31,13 +31,14 @@ const enter = (
     noMail,
     new Date(NOW.getTime() + at * 60_000),
   );
-const reserve = ({ bookings }: Db, start: number, customer: Customer & Booker) =>
+/** at 分後に、お客さんがネットで、start 時から 1 時間の予約を入れる */
+const reserve = ({ bookings }: Db, start: number, customer: Customer & Booker, at = 0) =>
   bookings.reserve(
     "t1",
     { ...booking(span(h(start), h(start + 1))), customer },
     { actor: { type: "guest", id: "", device: "" } },
     noMail,
-    NOW,
+    new Date(NOW.getTime() + at * 60_000),
   );
 const audit = ({ rows }: Db) =>
   rows("auditLog", "actorId", "action", "targetId", "detail").map((row) => row.map(String).join(" / "));
@@ -133,6 +134,25 @@ test("電話番号から名前を引くと、予約がまだ無い、登録し�
   await enter(db, 11, MEMBER, { teamName: "みなと" }, 3);
   assert.deepEqual(await latest(), { name: TARO.name, teamName: "みなと" });
   assert.equal(await db.customers.latest("t2", TARO.phone), null, "ほかの施設");
+});
+
+test("電話番号から名前を引くときは、スタッフが登録したか直した人を、ネットで名乗っただけの人より先にする", async () => {
+  const db = facilityDb();
+  const latest = async () => (await db.customers.latest("t1", TARO.phone))?.name;
+  const web = (name: string) => ({ name, phone: TARO.phone, email: `${name}@example.jp`, userId: null });
+  await reserve(db, 10, web("jiro"));
+  assert.equal(await latest(), "jiro", "ほかにいなければ、名乗っただけの人");
+  await added(db, {}, 1);
+  await reserve(db, 11, web("hanako"), 2);
+  assert.equal(await latest(), TARO.name);
+  // メンバーが、違う名前と電話番号で予約しても、登録した行は変わらず、スタッフが聞いた人のまま
+  await reserve(db, 12, { name: "saburo", phone: "09000000002", email: EMAIL, userId: null }, 3);
+  await reserve(db, 13, web("hanako"), 4);
+  assert.equal(await latest(), TARO.name);
+  // ネットで予約した人も、スタッフが確かめて直せば、聞いた人になる
+  const hanako = (await db.customers.registered("t1", { ...MEMBER, ...web("hanako") })) ?? assert.fail();
+  assert.equal(await db.customers.change("t1", hanako, { ...hanako, name: "山田 花子" }, STAFF), true);
+  assert.equal(await latest(), "山田 花子");
 });
 
 test("お客さんは、名前・電話番号・メールアドレスの一部で探せる。予約の数と、いちばん新しい予約のチーム名とメモも分かる", async () => {
@@ -300,7 +320,7 @@ test("退会すると、メンバーの期限も消える。施設の一覧に�
   assert.equal(await db.customers.find("t1", id), null);
 });
 
-test("会員がアドレスを変えて、2 つの行が 1 つになるときは、メンバーの期限が遅いほうの、名前・電話番号・期限を残す", async () => {
+test("会員がアドレスを変えて、2 つの行が 1 つになるときは、メンバーの期限が遅いほうの、名前・電話番号・期限と、スタッフが聞いたかを残す", async () => {
   const OTHER = { name: "窓口で登録した行", phone: "09000000002" };
   for (const [mine, other, contact, kept] of [
     [null, UNTIL, OTHER, UNTIL],
@@ -316,10 +336,10 @@ test("会員がアドレスを変えて、2 つの行が 1 つになるときは
     await add(db, { memberUntil: "2030-01-01" }, 0, "t2");
     db.db.prepare(`UPDATE "user" SET "email" = ?`).run(EMAIL);
     assert.deepEqual(
-      db.rows("customer", "tenantId", "userId", "email", "name", "phone", "memberUntil"),
+      db.rows("customer", "tenantId", "userId", "email", "name", "phone", "byStaff", "memberUntil"),
       [
-        ["t1", "u1", EMAIL, contact.name, contact.phone, kept],
-        ["t2", null, EMAIL, TARO.name, TARO.phone, "2030-01-01"],
+        ["t1", "u1", EMAIL, contact.name, contact.phone, Number(contact === OTHER), kept],
+        ["t2", null, EMAIL, TARO.name, TARO.phone, 1, "2030-01-01"],
       ],
       `${mine} と ${other}`,
     );

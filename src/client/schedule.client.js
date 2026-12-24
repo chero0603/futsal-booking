@@ -217,6 +217,12 @@
     choose(link);
   }
 
+  /** 窓の外を押したか。窓の余白（選択肢の左右など）を押したときも、押したものは窓そのものになるので、位置で見分ける */
+  function isOutside({ target, clientX, clientY }) {
+    const { left, top, right, bottom } = sheet?.getBoundingClientRect() ?? {};
+    return target === sheet && (clientX < left || clientX >= right || clientY < top || clientY >= bottom);
+  }
+
   /** 窓の外を押したら、閉じる。広い画面で、そこに ○ があれば、その枠で開き直す */
   function pressOutside({ clientX, clientY }) {
     sheet.close();
@@ -264,8 +270,9 @@
   document.addEventListener("click", (event) => {
     const { target, detail } = event;
     const link = target.closest("a");
-    const action =
-      target === sheet ? () => pressOutside(event) : ACTIONS.find(([selector]) => link?.matches(selector))?.[1];
+    const action = isOutside(event)
+      ? () => pressOutside(event)
+      : ACTIONS.find(([selector]) => link?.matches(selector))?.[1];
     // 続けて 2 回押したときの 2 回目は、開いたばかりの窓や、窓を閉じた後の表に当たるので、使わない
     const isRepeat = detail > 1 && (action || sheet?.open);
     if (!action && !isRepeat) return;

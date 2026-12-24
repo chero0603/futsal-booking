@@ -221,6 +221,33 @@ await step("PC では、窓を開いたまま表のほかの ○ を押すと、
   await tab.close();
 });
 
+await step(
+  "タブレットでは、窓の余白を押しても閉じず、窓の外を押すと閉じる。横向きのスマホでも、窓の中で選べる",
+  async () => {
+    // 窓が動いている途中の位置を読まないように、動きを止める
+    const page = await open({ viewport: { width: 768, height: 1024 }, reducedMotion: "reduce" });
+    await page.goto(PAGE);
+    await press(page, "A", 19);
+    const { left, top, right } = await edgesOf(sheet(page));
+    assert.deepEqual([left, right], [0, 768]);
+    for (const x of [20, 748]) await page.mouse.click(x, top + 120);
+    await pick(page, "20:00 1時間");
+    await total(page, "19:00〜20:00 8,000円");
+    await page.mouse.click(20, top - 20);
+    await sheet(page).waitFor({ state: "hidden" });
+    await page.waitForURL(PAGE);
+
+    await page.setViewportSize({ width: 844, height: 340 });
+    await press(page, "A", 19);
+    for (const name of ["20:00 1時間", "Cコート", "19:30"]) await pick(page, name);
+    await total(page, "19:30〜20:30 8,000円");
+    const parts = [".panel-head", ".slot-foot"].map((part) => edgesOf(sheet(page).locator(part)));
+    const [head, foot] = await Promise.all(parts);
+    assert.ok(foot.top - head.bottom > 100, JSON.stringify({ head, foot }));
+    await page.close();
+  },
+);
+
 await step("窓で選ぶのは枠だけで、本人の確認からは普通のページで進む。戻ると、同じ枠を選んだ窓が開く", async () => {
   for (const page of [phone, wide]) {
     await page.goto(PAGE);

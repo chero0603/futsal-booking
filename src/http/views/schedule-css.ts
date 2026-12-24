@@ -17,7 +17,8 @@ const GROUPS = each(8, (i) => {
 /**
  * 枠を選ぶ所（features/facility/views.ts の slotPanel）と、それを表の上に出す窓。狭い画面では下から出し、選択肢は組ごとに 1 行に
  * する。広い画面では、選んだ枠のそばに出す（位置 --x・--y は /assets/schedule.js が決める）。--sheet は窓の高さで、狭い画面で、
- * 選んだ枠が窓に隠れない所まで表を送るのに使う
+ * 選んだ枠が窓に隠れない所まで表を送るのに使う。狭い画面では、窓の上に表を残すが、背の低い画面（横向きのスマホなど）では、窓の
+ * 見出しと合計のあいだで選べるように、窓を 320px までは高くする
  */
 const SLOT = `
 .slot{max-width:var(--read)}
@@ -34,7 +35,7 @@ const SLOT = `
 .sheet .slot{margin:0 auto;padding:0 var(--s4) var(--s4);border:0}
 .sheet :is(.panel-head,.slot-foot){position:sticky;z-index:1;top:0;bottom:0;background:var(--paper)}
 @media (max-width:1199px){${oneLine(".pick .picks")}
-.sheet{inset:auto 0 0;width:auto;max-width:none;max-height:calc(100dvh - 245px);border-top-width:2px}
+.sheet{inset:auto 0 0;width:auto;max-width:none;max-height:max(100dvh - 245px,min(100dvh,320px));border-top-width:2px}
 .sheet::backdrop{background:var(--shade)}
 body:has(.sheet[open]){padding-bottom:var(--sheet)}
 .line .frame{scroll-margin:126px 0 var(--sheet)}
