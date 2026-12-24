@@ -170,6 +170,18 @@ test("ログアウトすると、同じ端末で先に登録なしで確かめ�
   assert.deepEqual(rows(app, "verification"), []);
 });
 
+test("退会しても、同じ端末で先に登録なしで確かめた人の画面には戻らない（共用の端末）", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await identify(app, tab);
+  const path = await book(tab);
+  addMember(app);
+  await signIn(app, tab);
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await tab.get(path)).location, loginTo(path));
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+});
+
 test("確かめた後に同じアドレスの会員ができたら、ログインしてもらう。利用を停止された会員は、登録なしでも予約できない", async (t) => {
   const app = umi(t);
   const tab = app.browser();

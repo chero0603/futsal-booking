@@ -76,7 +76,7 @@
 | `GET` `POST` `/unlink/:provider{line\|google}` | なし | 確認の画面、`/mypage?done=unlinked` | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent` |
 | `GET` `/passkeys/add` | なし | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
-| `GET` `POST` `/account/delete` | なし | 確認の画面（これからの予約があれば、退会できないことの案内）、`/login?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 記録（退会。1 年残す） | セッションと端末（`mdev`）を消す |
+| `GET` `POST` `/account/delete` | なし | 確認の画面（これからの予約があれば、退会できないことの案内）、`/login?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 記録（退会。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）を消す |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON）。未ログインは 401 | なし | なし | なし |
 | `GET` `POST` `/api/auth/*` | Better Auth の API（下の表） | Better Auth の応答 | 新しい端末の通知（ログインのとき） | 記録（下の表）。5xx は共通の診断ログ | セッション・端末・登録の途中・Better Auth の state など |

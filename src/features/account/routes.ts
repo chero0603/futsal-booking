@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { accountDeletedMail } from "../../domain/mail.ts";
 import { canUseEmailLogin } from "../../domain/member.ts";
 import { deviceCookieName } from "../../domain/session.ts";
+import { signUpCookieName } from "../../domain/signup.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { actorOf } from "../../http/actor.ts";
 import { redirectWithCookies } from "../../http/auth-response.ts";
@@ -62,6 +63,8 @@ account.post("/account/delete", async (c) => {
   c.var.sendQueuedMails();
   if (iconKey) await c.var.icons.remove(iconKey);
   clearCookie(c, deviceCookieName(config));
+  // この端末で、先に登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
+  clearCookie(c, signUpCookieName(config));
   const { headers } = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
   return redirectWithCookies(c, "/login?done=deleted", headers);
 });
