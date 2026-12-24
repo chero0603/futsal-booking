@@ -1,5 +1,5 @@
 // 予約した後のための、DB の読み書き（src/infra/db/shares.ts、own-bookings.ts の last、court-uses.ts の during、
-// migrations/0005_booking.sql の customer_forget）。決まりは docs/booking.md「カレンダーと共有」「前と同じ枠」
+// migrations/0005_booking.sql の customer_stop_sharing）。決まりは docs/booking.md「カレンダーと共有」「前と同じ枠」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { booking, event, facilityDb, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
@@ -48,6 +48,35 @@ test("確かめていないアドレスの会員が退会しても、同じア�
   db.db.exec(`UPDATE "booking" SET "shareKey" = 'key'`);
   db.db.exec('DELETE FROM "user"');
   assert.deepEqual(db.rows("booking", "shareKey"), [["key"]]);
+});
+
+test("スタッフがアドレスを直すか消すと、前のアドレスの人が始めた共有は止まる。名前だけを直したときと、会員が自分でアドレスを変えたときは、続く", async () => {
+  const db = facilityDb();
+  const { customers, shares } = db;
+  const id = await enter(db, span(h(10), h(11)));
+  const shared = async () => (await shares.find("key"))?.id;
+  const edit = async (over: { name?: string; email?: string | null }) => {
+    await shares.start("t1", id, "key", STAFF, NOW);
+    assert.equal(await shared(), id);
+    const [customerId] = db.rows("booking", "customerId")[0] ?? [];
+    const before = (await customers.find("t1", String(customerId))) ?? assert.fail("お客さんが無い");
+    assert.equal(await customers.change("t1", before, { ...before, ...over }, STAFF, NOW), true);
+    return shared();
+  };
+  assert.equal(await edit({ name: "山田 次郎" }), id);
+  assert.equal(await edit({ email: "jiro@example.jp" }), undefined);
+  assert.equal(await edit({ email: null }), undefined);
+  assert.equal(await edit({ email: TARO }), undefined);
+
+  await shares.start("t1", id, "key", STAFF, NOW);
+  const other = await enter(db, span(h(12), h(13)), { email: "hanako@example.jp" });
+  db.db.exec(`UPDATE "booking" SET "shareKey" = 'other' WHERE "id" = '${other}'`);
+  await edit({ email: "jiro@example.jp" });
+  assert.equal((await shares.find("other"))?.id, other, "ほかの人の共有は、そのまま");
+  db.addUser("u2", "hanako@example.jp");
+  db.db.exec(`UPDATE "user" SET "email" = 'new@example.jp' WHERE "id" = 'u2'`);
+  assert.deepEqual(db.rows("customer", "email", "userId").at(-1), ["new@example.jp", "u2"]);
+  assert.equal((await shares.find("other"))?.id, other);
 });
 
 test("共有は、ほかの施設の番号では、始めることも、止めることもできない", async () => {

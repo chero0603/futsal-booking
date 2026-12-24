@@ -67,6 +67,14 @@ begin
   );
 end;
 
+-- 退会するか、会員でないお客さんのアドレスをスタッフが直したら、その人の予約の共有を止める（前のアドレスの人は、もう自分で
+-- 止められない）。会員が自分でアドレスを変えたときは、続ける
+create trigger "customer_stop_sharing" after update of "email" on "customer"
+when new."email" is not old."email" and new."userId" is null
+begin
+  update "booking" set "shareKey" = null where "tenantId" = new."tenantId" and "customerId" = new."id";
+end;
+
 -- やめたお知らせを消す。届いていなければ、知らせた印も消して、新しい内容で知らせ直せるようにする。送っている途中のものは、届いたかが
 -- 分かってから消す（src/infra/db/mail-outbox.ts の retry が、確保を外したとき。届いたら markSent が消し、知らせ直さない）
 create trigger "mailOutbox_recall_reminder" after update on "mailOutbox"
@@ -79,18 +87,13 @@ end;
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
 -- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に
--- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）。
--- 予約の共有も止める（退会した後は、本人が止められない）
+-- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
   delete from "eventWait" where "customerId" in (
       select "id" from "customer"
       where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1)
     );
-  update "booking" set "shareKey" = null where "customerId" in (
-    select "id" from "customer"
-    where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1)
-  );
   update "customer" set "userId" = null, "email" = null, "name" = '', "phone" = '', "memberUntil" = null
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;
