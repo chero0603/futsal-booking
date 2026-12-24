@@ -91,7 +91,7 @@ function endsOf(day: BookingDay, court: Court, start: number, memberUntil: strin
 
 /** コートを、start から end まで借りられるか */
 export const isOpen = (day: BookingDay, court: Court, span: Span) =>
-  startTimes(court, day.date, day).includes(span.start) &&
+  startTimes([court], day.date, day).includes(span.start) &&
   pricesOf(day, court, busyOn(court, day.date, day.uses), { ...span, memberUntil: null }).length > 0;
 
 /**
@@ -100,7 +100,7 @@ export const isOpen = (day: BookingDay, court: Court, span: Span) =>
  * 無ければ、いちばん早い時刻）にする。種類の料金が無ければ、ある種類にする。その日に、もう空きが無ければ null
  */
 export function slotOf(day: BookingDay, court: Court, asked: Asked) {
-  const starts = startTimes(court, day.date, day);
+  const starts = startTimes([court], day.date, day);
   const start = starts.find((at) => at >= asked.start) ?? starts.at(-1) ?? DAY_END;
   const ends = endsOf(day, court, start, asked.memberUntil);
   const wish = asked.end > start ? asked.end : start + USUAL_LENGTH;
@@ -130,7 +130,7 @@ export const MAX_AHEAD = 10;
 /** start から、いちばん長く借りられるコート。同じ長さなら、1 面のコートを先に、並び順で選ぶ。どれも借りられなければ undefined */
 export function longestCourt(day: BookingDay, start: number): Court | undefined {
   const free = day.courts
-    .filter((court) => startTimes(court, day.date, day).includes(start))
+    .filter((court) => startTimes([court], day.date, day).includes(start))
     .map((court) => ({ court, end: Math.max(...endsOf(day, court, start, null).map(({ end }) => end)) }));
   const latest = Math.max(...free.map(({ end }) => end));
   const longest = free.filter(({ end }) => end === latest).map(({ court }) => court);

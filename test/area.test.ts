@@ -28,12 +28,16 @@ const at = (code: string, name = code, access = "", point: { lat: number; lng: n
 });
 const names = (facilities: { name: string }[]) =>
   shaped(z.array(z.object({ name: z.string() })), facilities).map((facility) => facility.name);
+const found = (text: string) =>
+  shaped(z.object({ areas: z.array(z.object({ code: z.string(), label: z.string() })) }), searchAreas(text));
 /** さがした地域の、都道府県から書いた名前（比べやすいよう、地域そのものは返さない） */
 function search(text: string) {
-  const found = shaped(z.object({ areas: z.array(z.object({ label: z.string() })) }), searchAreas(text));
-  return { exact: found.exact, labels: found.areas.map(({ label }) => label) };
+  const { exact, areas } = found(text);
+  return { exact, labels: areas.map(({ label }) => label) };
 }
 const labels = (text: string) => search(text).labels;
+/** さがした地域の、番号と名前。選ぶと、その番号の地域になる */
+const choices = (text: string) => found(text).areas.map(({ code, label }) => `${code} ${label}`);
 type Facility = ReturnType<typeof at>;
 /** 市区町村か場所の from から見た施設の名前 */
 function seenFrom(from: string | { lat: number; lng: number }, facilities: Facility[]) {
@@ -180,12 +184,6 @@ test("名前で始まるだけなら、その市区町村を候補にする（�
   assert.deepEqual(labels("町の横浜市"), [], "途中に入っているだけでは、当てない");
 });
 
-/** さがした地域の、番号と名前。選ぶと、その番号の地域になる */
-const choices = (text: string) =>
-  shaped(z.array(z.object({ code: z.string(), label: z.string() })), searchAreas(text).areas).map(
-    ({ code, label }) => `${code} ${label}`,
-  );
-
 test("政令指定都市の区は、区の名前か読みだけでも見つかり、その市になる。同じ名前の区があれば、すべて出す", () => {
   const kita = [
     "01100 北海道札幌市北区",
@@ -211,7 +209,7 @@ test("政令指定都市の区は、区の名前か読みだけでも見つか�
     ["住之江区港町1-2-3", "27100 大阪府大阪市住之江区"],
   ] as const)
     assert.deepEqual(choices(text), [choice], text);
-  assert.deepEqual([searchAreas("住之江区").exact, searchAreas("住之江区港町1-2-3").exact], [true, false]);
+  assert.deepEqual([found("住之江区").exact, found("住之江区港町1-2-3").exact], [true, false]);
 });
 
 test("都道府県か市から書いた区は、1 つに決まる", () => {
