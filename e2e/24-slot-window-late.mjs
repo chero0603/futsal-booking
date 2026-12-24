@@ -17,6 +17,7 @@ import {
   PAGE,
   pick,
   press,
+  receives,
   sheet,
   today,
   total,
@@ -100,9 +101,9 @@ await step(
         const [start, end] = [from, to].map((hour) => `${Math.floor(hour)}:${hour % 1 ? "30" : "00"}`);
         await total(page, `${start}〜${end} ${price}`);
         await framed(page, [court], from, to);
+        assert.equal(await page.locator(".day").first().getAttribute("id"), `d-${today}`, "見ている 7 日のまま");
         // 先に選んだものの返事が、後から来ても変わらない
-        await Promise.all([page.waitForResponse(`${PAGE}?*`), first()]);
-        await page.waitForTimeout(100);
+        await receives(page, first);
         await total(page, `${start}〜${end} ${price}`);
         await dismiss(page);
       }
@@ -152,7 +153,7 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
     if (options === WIDE) assert.ok(Math.abs(gap(await edgesOf(sheet(page)), stale) - 8) <= 1, "押した所のそば");
     await dismiss(page);
 
-    // 一部だけが埋まったら、短くして、そのことを知らせる。選び直すと、知らせは消える
+    // 一部だけが埋まったら、短くして、そのことを知らせる。知らせは、選び直すまで消えない
     const [start, end] = [hour + 7, hour + 9];
     await press(page, court, start);
     await total(page, `${start}:00〜${end}:00 16,000円`);
@@ -163,6 +164,8 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
     await total(page, `${start}:00〜${start + 1}:00 8,000円`);
     const [box, frame] = [await edgesOf(sheet(page)), await edgesOf(page.locator(".frame"))];
     assert.ok(gap(box, frame) >= -1, `知らせの分だけ窓が高くなっても、枠は隠れない ${JSON.stringify({ box, frame })}`);
+    await receives(page, () => wait(page, 60));
+    assert.equal(await alert.count(), 1);
     await pick(page, `${start + 1}:00 1時間`);
     await alert.waitFor({ state: "detached" });
     await dismiss(page);

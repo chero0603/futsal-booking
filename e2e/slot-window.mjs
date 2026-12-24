@@ -91,3 +91,9 @@ export async function hold(page, path = "/f/hayase") {
   );
   return gate.resolve;
 }
+/** act をして、path の画面を 1 回受け取るのを待つ（受け取っても変わらないことを見るとき） */
+export async function receives(page, act, path = "/f/hayase") {
+  const [response] = await Promise.all([page.waitForResponse(`**${path}?*`), act()]);
+  await response.finished();
+  await page.waitForTimeout(100);
+}

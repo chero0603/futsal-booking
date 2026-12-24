@@ -7,7 +7,7 @@ import { addEvent } from "./events.mjs";
 import { addFacility, becomes, openCourts, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { hold } from "./slot-window.mjs";
+import { hold, receives } from "./slot-window.mjs";
 
 addFacility("kodama", "こだまフットサル");
 openCourts("kodama", ["A"]);
@@ -52,8 +52,7 @@ await step("返事を待つ間に続けて選んでも、どの種類の人数�
     const first = await hold(page, pathname);
     for (const [kind, name] of names) await pick(page, kind, name);
     await total(page, expected);
-    await Promise.all([page.waitForResponse(`**${pathname}?*`), first()]);
-    await page.waitForTimeout(100);
+    await receives(page, first, pathname);
     await total(page, expected);
   }
   for (const [i, options] of [PHONE, WIDE].entries()) {
@@ -99,12 +98,8 @@ await step(
     for (const path of pagesOf(PICKUP)) {
       const page = await open(PHONE, path);
       const alert = page.locator(".slot .alert");
-      for (const { picked, before, hidden, after } of [
-        { picked: null, before: "合計 1人 1,500円", hidden: "general", after: "合計 1人 1,000円" },
-        { picked: "2人", before: "合計 3人 3,500円", hidden: "student", after: "合計 1人 1,500円" },
-      ]) {
-        if (picked) await pick(page, STUDENT, picked);
-        await total(page, before);
+      /** 種類 hidden を隠すと、合計が after に変わって、知らせが出る。残った種類 left を 2人に選び直すと、消える */
+      async function check(hidden, after, left, again) {
         assert.equal(await alert.count(), 0);
         hideKind(hidden);
         await wait(page, 60);
@@ -115,13 +110,19 @@ await step(
           `${path} ${hidden}`,
         );
         // 選び直すまでは、知らせたままにする
-        await wait(page, 60);
+        await receives(page, () => wait(page, 60), new URL(page.url()).pathname);
         assert.equal(await alert.count(), 1);
+        await pick(page, left, "2人");
+        await total(page, again);
+        assert.equal(await alert.count(), 0);
         hideKind(null);
         await wait(page, 60);
-        await total(page, before);
-        await pick(page, GENERAL, "1人");
       }
+      await total(page, "合計 1人 1,500円");
+      await check("general", "合計 1人 1,000円", STUDENT, "合計 2人 2,000円");
+      await pick(page, GENERAL, "1人");
+      await total(page, "合計 3人 3,500円");
+      await check("student", "合計 1人 1,500円", GENERAL, "合計 2人 3,000円");
       await page.context().close();
     }
   },
