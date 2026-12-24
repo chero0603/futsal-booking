@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
 import { filled, hide, isFresh, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
-import { db } from "./harness.mjs";
+import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, form, free, MEMBER, OWNER, panel, table } from "./ledger.mjs";
+import { day, form, free, MEMBER, OWNER, panel, table, unfold } from "./ledger.mjs";
 
 const nextDay = addDays(day, 1);
 const browser = await chromium.launch();
@@ -136,55 +136,90 @@ await step(
     await wait(open, 60);
     await error.filter({ hasText: "この時間は、ふさがっています。ほかの時間かコートを選んでください。" }).waitFor();
     assert.deepEqual(await look(), [...chosen, "13時"]);
-    // 空いている長さを選び直すと、知らせは消える
-    await open.selectOption("#end", { label: "14:00（1時間）" });
-    await error.waitFor({ state: "hidden" });
-    await filled(open, "#price", "8000");
+    // その予約が無くなれば、知らせも消える
     undo();
+    await wait(open, 60);
+    await error.waitFor({ state: "hidden" });
+    assert.deepEqual(await look(), [...chosen, "13時", "14時", "15時"]);
   },
 );
 
-await step(
-  "名前を打っている途中に 1 分たっても、メンバーの料金と、手で直した料金は変わらない。断られた欄の誤りも、直すまで残る",
-  async () => {
-    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
-    await open.clock.install();
-    const setUntil = (date) =>
-      db
-        .prepare(`UPDATE "customer" SET "memberUntil" = ? WHERE "tenantId" = 'kawabe' AND "name" = '川辺 太郎'`)
-        .run(date);
-    setUntil(day);
+await step("予約を表で動かした後、確かめている間に、動かした先が埋まっても、ボタンを押す前に分かる", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  await table(open);
+  await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
+  const { pathname } = new URL(open.url());
+  // つかんで離したときに開く画面（23-ledger-drag.mjs）。時間の欄は、「ほかの所も直す」にたたんである
+  await open.goto(`${B}${pathname}/edit?date=${day}&court=kawabe-B&start=${13 * 60}&end=${15 * 60}`);
+  await panel(open).getByText("13:00〜15:00 Bコート").waitFor();
+  assert.equal(await open.locator("#start").isVisible(), false);
+  const undo = await interrupt("先の人", 14);
+  await wait(open, 60);
+  await open.locator("#start-error", { hasText: "この時間は、ふさがっています。" }).waitFor();
+  undo();
+});
+
+await step("名前を打っている途中に 1 分たっても、メンバーの料金と、手で直した料金は変わらない", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  const setUntil = (date) =>
+    db
+      .prepare(`UPDATE "customer" SET "memberUntil" = ? WHERE "tenantId" = 'kawabe' AND "name" = '川辺 太郎'`)
+      .run(date);
+  setUntil(day);
+  await table(open);
+  await free(open, "B", "13時").click();
+  await open.fill("#phone", "09011110001");
+  await open.press("#phone", "Tab");
+  await filled(open, "#price", "14000");
+  await open.fill("#price", "12,000");
+  await open.fill("#name", "川辺 太");
+  const undo = await interrupt("割り込む人", 17);
+  await wait(open, 60);
+  await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor();
+  assert.deepEqual([await open.inputValue("#name"), await open.inputValue("#price")], ["川辺 太", "12,000"]);
+  await panel(open).getByText("メンバーの料金です").waitFor();
+  // 打ち終えた名前が別の人なら、その人の料金になる
+  await open.press("#name", "Tab");
+  await filled(open, "#price", "16000");
+  undo();
+  setUntil(null);
+});
+
+await step("ボタンを押して断られた理由は、1 分たっても、直すまで、欄のそばに残る", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  for (const { button, id, reason, mend } of [
+    {
+      button: "休業にする",
+      id: "scope",
+      reason: "ふさがっている所があるので、休業にできません。",
+      mend: () => open.selectOption("#start", { label: "14:00" }),
+    },
+    {
+      button: "予約を入れる",
+      id: "name",
+      reason: "名前を入力してください。",
+      mend: () => open.fill("#name", "川辺 太郎").then(() => open.press("#name", "Tab")),
+    },
+  ]) {
+    const undo = await interrupt("割り込む人", 17);
     await table(open);
     await free(open, "B", "13時").click();
-    await open.fill("#phone", "09011110001");
-    await open.press("#phone", "Tab");
-    await filled(open, "#price", "14000");
-    await open.fill("#price", "12,000");
-    await open.fill("#name", "川辺 太");
-    const undo = await interrupt("割り込む人", 17);
-    const other = open.locator(".table").getByRole("link", { name: "割り込む人" });
-    await wait(open, 60);
-    await other.waitFor();
-    assert.deepEqual([await open.inputValue("#name"), await open.inputValue("#price")], ["川辺 太", "12,000"]);
-    await panel(open).getByText("メンバーの料金です").waitFor();
-    // 打ち終えた名前が別の人なら、その人の料金になる
-    await open.press("#name", "Tab");
-    await filled(open, "#price", "16000");
-
-    await open.fill("#name", "");
-    await press(open, "予約を入れる");
-    const error = open.locator("#name-error");
-    await error.filter({ hasText: "名前を入力してください。" }).waitFor();
+    await unfold(open, "休業にする");
+    await open.selectOption("#scope", { label: "すべてのコートの、1 日" });
+    await press(open, button);
+    const error = open.locator(`#${id}-error`, { hasText: reason });
+    await error.waitFor();
     undo();
     await wait(open, 60);
-    await other.waitFor({ state: "detached" });
-    assert.equal(await error.innerText(), "名前を入力してください。");
-    await open.fill("#name", "川辺 太郎");
-    await open.press("#name", "Tab");
+    await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor({ state: "detached" });
+    assert.equal(await error.isVisible(), true, reason);
+    await mend();
     await error.waitFor({ state: "hidden" });
-    setUntil(null);
-  },
-);
+  }
+});
 
 await step("直す日付を打っている途中に 1 分たっても、表の週は動かない", async () => {
   const { page: open } = await openAs(browser, MEMBER, problems, WIDE);

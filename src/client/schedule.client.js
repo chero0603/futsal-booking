@@ -76,19 +76,20 @@
     return known && known.value !== sent.get("known") && name.value !== sent.get("name") ? name : null;
   }
 
-  /** 台帳の欄を、受け取った画面のとおりに直す。sent（送った内容）と違う値の欄は、打っている途中なので、値を変えない */
-  function fill(page, sent) {
+  /**
+   * 台帳の欄を、受け取った画面のとおりに直す。sent（送った内容）と違う値の欄は、打っている途中なので、値を変えない。ボタンを押して
+   * 断られた理由は、どこかの欄（changed）を変えるまで残す。時間の誤りは、ほかの人の予約でも変わるので、いつも直す
+   */
+  function fill(page, sent, changed) {
     const fresh = page.querySelector("form[data-draft]").elements;
     for (const control of form.elements) {
       const next = fresh[control.id];
-      if (!next) continue;
+      if (!next || (!changed && control.matches("[aria-invalid]:not(#start)"))) continue;
       const value = control.value === sent.get(control.id) ? next.value : control.value;
-      // ボタンを押して断られた欄の誤りは、値を変えるまで残す。選ぶ欄（defaultValue は無い）の誤りは、ほかの人の予約でも変わるので、
-      // いつも直す
-      const isKept = control.value === control.defaultValue && control.value === value;
-      if (isKept && control.matches("[aria-invalid]")) continue;
       patch(control.closest(".field") ?? control, next.closest(".field") ?? next);
       if (control.value !== value) control.value = value;
+      // 表で動かした後の、確かめるだけの形では、欄をたたんである（views.ts の folded）。誤りが出たら、開いて見せる
+      if (control.matches("[aria-invalid]")) control.closest("details")?.toggleAttribute("open", true);
     }
     for (const next of page.querySelectorAll("[data-live]")) patch(document.getElementById(next.id), next);
   }
@@ -110,7 +111,7 @@
       if (name) return load(name);
       // 台帳の表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、表はそのままにする
       if (!document.querySelector(".dragging")) show(page);
-      if (form) fill(page, sent);
+      if (form) fill(page, sent, changed);
     } catch (error) {
       if (turn === latest) throw error;
     } finally {
