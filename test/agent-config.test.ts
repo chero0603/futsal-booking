@@ -348,6 +348,19 @@ test("終了時の検査が失敗し続けても、続けて止めるのは 3 �
   }
 });
 
+test("審査で止める基準は docs/dev-process.md の「審査で止めるもの」だけに書き、審査の手順と Codex への指示はそこを見る", () => {
+  const guide = readFileSync(join(ROOT, "docs/dev-process.md"), "utf8");
+  const section = /\n### 審査で止めるもの\n([\s\S]*?)\n### /.exec(guide)?.[1] ?? "";
+  const severe = "脆弱性・情報もれ、金額や予約などのデータの間違い、データが消える、画面が使えない";
+  assert.ok(section.includes(severe), "重大な不具合の 4 つが節にある");
+  assert.equal(guide.split(severe).length, 2, "ほかの節に書き写さない");
+  for (const path of [".agents/skills/pr-merge/SKILL.md", "kit/codex-review.mjs"]) {
+    const text = readFileSync(join(ROOT, path), "utf8");
+    assert.ok(text.includes("「審査で止めるもの」で決め"), `${path} は節を見て決める`);
+    assert.doesNotMatch(text, /データが消える|だけを止める|迷うものは止める/, `${path} に基準を書き写さない`);
+  }
+});
+
 test("マージ後の確認は main への切り替えと後始末の成功を待って実行する", () => {
   const skill = readFileSync(join(SKILLS, "pr-merge/SKILL.md"), "utf8");
   assert.ok(skill.includes("node kit/finish-branch.mjs <PR> && node kit/deploy-check.mjs --after-merge <PR> <SHA>"));
