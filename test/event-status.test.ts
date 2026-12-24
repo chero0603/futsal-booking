@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   canChange,
+  canMove,
   countText,
   isAccepting,
   isShort,
@@ -89,6 +90,16 @@ test("直すことと中止は、終わるまでできる。中止したイベ�
   assert.equal(check(at(FRIDAY, h(20, 59))), true);
   assert.equal(check(at(FRIDAY, h(21))), false);
   assert.equal(check(at(TODAY, 0), at(TODAY, 0)), false);
+});
+
+test("日時とコートを変えることは、申し込みが 1 件でも入ったら（取り消したものも）、できない。中止したか、終わったイベントにも、できない", () => {
+  const check = (over: Partial<Parameters<typeof canMove>[0]>, now = at(TODAY, h(12))) =>
+    canMove({ canceledAt: null, endAt: at(FRIDAY, h(21)), hasEntries: false, ...over }, now);
+  assert.equal(check({}), true);
+  assert.equal(check({ hasEntries: true }), false);
+  assert.equal(check({ canceledAt: at(TODAY, 0) }), false);
+  assert.equal(check({}, at(FRIDAY, h(20, 59))), true);
+  assert.equal(check({}, at(FRIDAY, h(21))), false);
 });
 
 test("人数が足りないことは、開始の 3 日前の 0 時から、始まるまで知らせる", () => {

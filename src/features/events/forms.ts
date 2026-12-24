@@ -15,6 +15,14 @@ export const DEADLINES = CLOSE_HOURS.map((hours) => ({ value: String(hours), lab
 
 /** 決まりの誤り（無ければ null）を、欄の誤りの一覧にする */
 export const errorList = (error: FieldError | null) => (error ? [error] : []);
+/** 欄の値（欄の id から引く） */
+export type Values = Record<string, string>;
+/**
+ * prefix で始まる欄のうち、いまの画面の欄（fields）に無いものに、値が入っているか（画面を開いている間か、もとのイベントを作った後に、
+ * 隠されたとき）
+ */
+export const isGone = (sent: Values, prefix: string, fields: string[]) =>
+  Object.entries(sent).some(([name, value]) => name.startsWith(prefix) && value.trim() && !fields.includes(name));
 
 const nameForm = z.object({ name: line("名前", MAX_NAME), about: paragraph("説明", MAX_ABOUT) });
 export const typeForm = nameForm.extend({ type: field.pipe(z.enum(EVENT_TYPE_IDS, "一覧から選んでください。")) });
@@ -32,7 +40,7 @@ export const limitForm = z.object({
   closeHours: oneOf(CLOSE_HOURS),
   showName: checked,
 });
-/** 作った後に直せるもの */
+/** 作った後に、いつでも直せるもの */
 export const contentForm = nameForm.extend(limitForm.shape);
 /** いまの内容を、欄の値にする（直すときと、複製するとき） */
 export const contentValues = ({ name, about, capacity, minimum, closeHours, showName }: EventContent) => ({

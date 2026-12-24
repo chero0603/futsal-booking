@@ -8,7 +8,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
 import type { App } from "./app.ts";
 import { fill, log, noMail } from "./booking.ts";
-import { EVENTS, make } from "./events.ts";
+import { EVENTS, make, seen } from "./events.ts";
 import { addStaff, OWNER, press, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
 import { addCourts, book, cells, FORM, FRIDAY, h, names, NOW, opened, panelOf, plain, send, TOP } from "./ledger.ts";
 import { codeRoutes } from "./routes.ts";
@@ -120,7 +120,13 @@ async function filled(t: TestContext) {
   await tab.post(`${hidden}/team-name`, { show: "" });
   const plainOne = await book(tab, { ...JIRO, ...hour(14) });
   const event = await make(tab);
-  const entry = { eventId: lastPart(event), customer: SABURO, counts: { general: 2 }, price: 3000, fees: [] };
+  const entry = {
+    event: await seen(app, lastPart(event)),
+    customer: SABURO,
+    counts: { general: 2 },
+    price: 3000,
+    fees: [],
+  };
   assert.ok(await entryStore(app.bindings.DB).add("t1", entry, log(), noMail));
   const { location } = await send(tab, { do: "close", court: "B", ...hour(10), note: "鈴木さんの工事" });
   const closure = /^(\/staff\/t\/t1\/closures\/[^?#]*)\?done=closed/.exec(location ?? "")?.[1] ?? assert.fail("休業");
@@ -290,7 +296,7 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
     assert.deepEqual(names(table, /<a [^>]*href="([^"]*)"/g), [paths.event], "押せるのは、イベントだけ");
     assert.doesNotMatch(
       text,
-      /\/(ledger|ledger-drag|form|field-rules)\.js|by-mouse|<li [^>]*data-start|aria-label="[^"]*空き/,
+      /\/(ledger|ledger-drag|form|field-rules)\.js|by-mouse|<li [^>]*data-(start|court|copy-only)|aria-label="[^"]*空き/,
     );
     assert.match(text, /<div data-fresh>\s*<nav class="week"/, "開いたままの表は、新しくなる");
     assert.match(text, /\/assets\/schedule\.js/);
@@ -313,7 +319,7 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
   const page = await external.get(paths.event);
   assert.equal(screen(page).heading, "エンジョイ個サル");
   assert.match(plain(page.text), /申し込み 2 \/ 15人/);
-  await tab.post(`${hidden}/cancel`);
+  await press(tab, `${hidden}/cancel`, "中止する");
   for (const html of [list, page.text, (await external.get(hidden)).text]) {
     assertHidden(html, "イベント");
     assertReadOnly(html, "イベント");

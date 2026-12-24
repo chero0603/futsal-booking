@@ -9,7 +9,7 @@ import { fill } from "./booking.ts";
 import { DAILY, MAILING, runCron } from "./cron.ts";
 import { memoryD1 } from "./d1.ts";
 import { make } from "./events.ts";
-import { addStaff, addTenant, staffTab } from "./flows.ts";
+import { addStaff, addTenant, press, staffTab } from "./flows.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
 import { enqueueMail } from "../src/infra/notification-outbox.ts";
@@ -654,7 +654,7 @@ test("入口: 100 人が申し込んだイベントを中止すると、10 分�
   for (let i = 0; i < 100; i++) fill(app.db, path.split("/").at(-1) ?? "", 1);
   app.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
   const before = app.mails().length;
-  await tab.post(`${path}/cancel`);
+  await press(tab, `${path}/cancel`, "中止する");
   await app.settle();
   // wrangler.jsonc の間隔（分）で動かす
   const interval = Number(/^\*\/(\d+) /.exec(MAILING)?.[1] ?? 1);

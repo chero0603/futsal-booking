@@ -8,7 +8,7 @@ import { cleanup } from "../src/infra/db/cleanup.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
 import type { App } from "./app.ts";
-import { create, make } from "./events.ts";
+import { create, idOf, make, seen } from "./events.ts";
 import { addMember, addStaff, addTenant, MINUTE, press, rows, screen, signIn, staffTab, type Tab } from "./flows.ts";
 import { book, h, opened, plain, send, TOP } from "./ledger.ts";
 import { book as reserve } from "./reserve.ts";
@@ -113,7 +113,7 @@ test("イベントの申し込みを、受け付け、取り消した記録か�
   tab.headers.set("user-agent", MAC);
   const path = await make(tab);
   const customer = { userId: null, email: "sato@example.jp", name: "佐藤 太郎", phone: "09012345678" };
-  const entry = { eventId: path.split("/").at(-1) ?? "", customer, counts: { general: 2 }, price: 3000, fees: [] };
+  const entry = { event: await seen(app, idOf(path)), customer, counts: { general: 2 }, price: 3000, fees: [] };
   const guest: Actor = { type: "guest", id: "", device: DEVICE };
   assert.ok(await entryStore(app.bindings.DB).add("t1", entry, { actor: guest, detail: "2 人" }, () => null));
   const id = String(rows(app, "eventEntry", "id")[0]?.[0]);

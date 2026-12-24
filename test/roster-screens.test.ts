@@ -7,7 +7,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import { checkinStore } from "../src/infra/db/checkins.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { type App } from "./app.ts";
-import { create, make } from "./events.ts";
+import { create, idOf, make, seen } from "./events.ts";
 import { button, press, rows, screen } from "./flows.ts";
 import { book, FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
 import { facts } from "./reserve.ts";
@@ -22,12 +22,12 @@ const FEES = [
 async function withEntries(t: TestContext, over: Record<string, string> = {}) {
   const { app, tab } = await opened(t);
   const path = await make(tab, { "price-student-visitor": "1000", ...over });
-  const eventId = path.split("/").at(-1) ?? "";
+  const event = await seen(app, idOf(path));
   /** ネットで申し込んだ、minute 分あとの申し込み */
   const enter = async (customer: typeof TARO, counts: Record<string, number>, price: number, minute = 0) =>
     (await entryStore(app.bindings.DB).add(
       "t1",
-      { eventId, customer, counts, price, fees: [...FEES] },
+      { event, customer, counts, price, fees: [...FEES] },
       { actor: { type: "guest", id: "", device: "" }, detail: "" },
       () => null,
       new Date(NOW.getTime() + minute * 60_000),
@@ -236,7 +236,7 @@ test("イベントを中止すると、申し込んだ全員に知らせが届�
   await press(tab, `${entry(taro)}/cancel`, "規定どおりで取り消す");
   await app.settle();
   const mails = app.mails().length;
-  const { location } = await tab.post(`${path}/cancel`);
+  const { location } = await press(tab, `${path}/cancel`, "中止する");
   await app.settle();
   const sent = app.mails().slice(mails);
   assert.deepEqual(
@@ -256,7 +256,7 @@ test("イベントを中止すると、申し込んだ全員に知らせが届�
 test("「今日」には、その日のイベントも、時刻の順に、申し込みの数といっしょに並び、名簿を開ける。中止したものは出ない", async (t) => {
   const { tab, path } = await withEntries(t, { "court-A": "1", start: String(h(12)), end: String(h(14)) });
   const morning = await make(tab, { name: "朝の回", start: String(h(10)), end: String(h(11)) });
-  await tab.post(`${morning}/cancel`);
+  await press(tab, `${morning}/cancel`, "中止する");
   await book(tab, { start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" });
   await book(tab);
   const { text } = await tab.get(`${TOP}?date=${FRIDAY}`);

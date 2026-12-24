@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LEFT } from "../src/domain/booking-mail.ts";
+import { contentChange } from "../src/domain/event.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 
@@ -35,6 +36,7 @@ test("作ったイベントを、内容・使うコートの ID と名前（並�
     canceledAt: null,
     version: 1,
     entered: 0,
+    hasEntries: false,
     waiting: 0,
     courts: ["第C", "A"],
   });
@@ -62,7 +64,7 @@ test("毎週のイベントは、12 回までまとめて作れる。1 回ずつ
     rows("auditLog", "action", "actorId", "targetId", "detail"),
     weekly(12).map(({ detail }, i) => ["event.create", "s1", ids[i], detail]),
   );
-  assert.equal(await events.cancel("t1", String(ids[1]), log(), NOTICE), true);
+  assert.equal(await events.cancel("t1", { id: String(ids[1]), version: 1 }, log(), NOTICE), true);
   assert.equal(taken().length, 22, "ほかの回は残る");
 });
 
@@ -82,17 +84,18 @@ test("申し込みの数は、まとめて申し込んだ人数を足したも�
   );
 });
 
-test("内容を直せる。種類・日時・料金は変わらない。ほかの人が先に直していれば、何もしない", async () => {
+test("内容を直せる。種類・料金は変わらない。ほかの人が先に直していれば、何もしない", async () => {
   const { events, rows } = facilityDb();
   const id = (await events.add("t1", event(), STAFF)) ?? assert.fail();
   const before = (await events.find("t1", id)) ?? assert.fail();
-  const to = { name: "朝サル", about: "", capacity: 12, minimum: null, closeHours: 24, showName: false };
-  assert.equal(await events.change("t2", before, to, log(), null), false, "ほかの施設");
-  assert.equal(await events.change("t1", before, to, log("名前、定員"), null), true);
-  assert.deepEqual(await events.find("t1", id), { ...before, ...to, version: 2 });
+  const changed = { name: "朝サル", about: "", capacity: 12, minimum: null, closeHours: 24, showName: false };
+  const to = { ...before, ...changed };
+  assert.equal(await events.change("t2", before, to, log(), null), "stale", "ほかの施設");
+  assert.equal(await events.change("t1", before, to, log("名前、定員"), null), "changed");
+  assert.deepEqual(await events.find("t1", id), { ...to, version: 2 });
   assert.equal(
     await events.change("t1", before, { ...to, name: "夜サル" }, log("だめ"), null),
-    false,
+    "stale",
     "見ていた版が古い",
   );
   assert.equal((await events.find("t1", id))?.name, "朝サル");
@@ -107,26 +110,26 @@ test("定員は、申し込み済みの数より少なくできない。確か�
   fill(db, id, 3, "canceled");
   const change = (capacity: number, version = 1) =>
     events.change("t1", { id, version }, { ...before, capacity, minimum: null }, log(), null);
-  assert.equal(await change(9), false);
-  assert.equal(await change(10), true);
-  assert.equal(await change(20, 2), true);
+  assert.equal(await change(9), "stale");
+  assert.equal(await change(10), "changed");
+  assert.equal(await change(20, 2), "changed");
 });
 
 test("中止すると、コートが空き、イベントは、中止した時刻と、使うはずだったコートの ID と一緒に残る。2 回めは何もしない", async () => {
   const { bookings, events, taken, rows } = facilityDb();
   const id = (await events.add("t1", event({ courtIds: ["B", "C"] }), STAFF)) ?? assert.fail();
   await events.add("t1", event({ courtIds: ["A"] }), STAFF);
-  assert.equal(await events.cancel("t2", id, log("だめ"), NOTICE), false, "ほかの施設");
+  assert.equal(await events.cancel("t2", { id, version: 1 }, log("だめ"), NOTICE), false, "ほかの施設");
   assert.equal(taken().length, 3);
-  assert.equal(await events.cancel("t1", id, log("C"), NOTICE, NOW), true);
+  assert.equal(await events.cancel("t1", { id, version: 1 }, log("C"), NOTICE, NOW), true);
   assert.deepEqual(taken(), ["A 10:00-12:00"], "ほかのイベントのコートは空かない");
   const canceled = (await events.find("t1", id)) ?? assert.fail();
   assert.deepEqual([canceled.canceledAt, canceled.courtIds, canceled.courts], [NOW, ["B", "C"], []]);
   assert.ok(await bookings.add("t1", booking({ courtId: "C" }), log(), noMail), "空いた時間に、予約が入る");
 
-  assert.equal(await events.cancel("t1", id, log("だめ"), NOTICE, timeOf(FRIDAY, 0)), false);
+  assert.equal(await events.cancel("t1", { id, version: 1 }, log("だめ"), NOTICE, timeOf(FRIDAY, 0)), false);
   assert.deepEqual((await events.find("t1", id))?.canceledAt, NOW);
-  assert.equal(await events.change("t1", canceled, canceled, log("だめ"), null), false, "中止した後は直せない");
+  assert.equal(await events.change("t1", canceled, canceled, log("だめ"), null), "stale", "中止した後は直せない");
   assert.equal(taken().length, 2, "後から入った予約は消えない");
   assert.deepEqual(
     rows("auditLog", "action", "targetId", "detail").filter(([action]) => action !== "event.create"),
@@ -135,6 +138,25 @@ test("中止すると、コートが空き、イベントは、中止した時�
       ["booking.create", rows("booking", "id")[0]?.[0], ""],
     ],
   );
+});
+
+test("ほかの人が先に直していたら、中止しない。申し込みも、待っている人も、コートもそのままで、だれにも知らせない", async () => {
+  const db = await setUpFull();
+  const { events, id, rows, taken } = db;
+  assert.ok(await wait(db, id));
+  const before = (await events.find("t1", id)) ?? assert.fail();
+  assert.equal(await events.change("t1", before, { ...before, name: "朝サル" }, log(), null), "changed");
+  const state = () => [
+    taken(),
+    rows("eventEntry", "status"),
+    rows("eventWait", "eventId"),
+    rows("mailOutbox", "to"),
+    rows("auditLog", "action"),
+  ];
+  const kept = state();
+  assert.equal(await events.cancel("t1", before, log(), NOTICE), false);
+  assert.deepEqual(state(), kept);
+  assert.equal(await events.cancel("t1", { id, version: 2 }, log(), NOTICE), true);
 });
 
 test("期間に少しでもかかるイベントを、時刻の順に読む。中止したものも入る。お客さんには、表に出すものだけを読む", async () => {
@@ -150,7 +172,7 @@ test("期間に少しでもかかるイベントを、時刻の順に読む。�
   await add("夜", h(23), h(24));
   await add("出さない", h(10), h(12), { showName: false });
   const canceled = await add("中止", h(12), h(14));
-  await events.cancel("t1", canceled, log(), NOTICE);
+  await events.cancel("t1", { id: canceled, version: 1 }, log(), NOTICE);
   await events.add("t2", event({ name: "ほかの施設", courtIds: ["Z"] }), STAFF);
   const names = (list: { name: string }[]) => list.map(({ name }) => name);
   assert.deepEqual(names(await events.between("t1", ...DAY)), ["前の日から", "出さない", "中止", "夜"]);
@@ -200,9 +222,9 @@ type Db = ReturnType<typeof facilityDb>;
 const HANAKO = { userId: null, email: "hanako@example.jp" };
 const TARO = { userId: null, email: "taro@example.jp" };
 const mail = (text: string) => ({ to: "taro@example.jp", subject: "申し込み", text });
-/** ネットで、本人が申し込む。ID か、入れられなければ null */
-const enter = (
-  { entries }: Db,
+/** ネットで、本人が、イベントのいまの日時を見て申し込む。ID か、入れられなければ null */
+const enter = async (
+  { entries, events }: Db,
   eventId: string,
   booker: { userId: string | null; email: string } = TARO,
   v: { counts?: Record<string, number>; tenantId?: string; name?: string; now?: Date; text?: string } = {},
@@ -210,7 +232,7 @@ const enter = (
   entries.add(
     v.tenantId ?? "t1",
     {
-      eventId,
+      event: (await events.find("t1", eventId)) ?? { id: eventId, courtIds: ["C"], ...span(h(19), h(21)) },
       customer: { ...booker, name: v.name ?? "山田 太郎", phone: "09000000001" },
       counts: v.counts ?? { general: 1 },
       price: 1500,
@@ -345,7 +367,7 @@ test("中止したイベントと、ほかの施設のイベントには、申�
   const db = await setUp();
   assert.equal(await enter(db, db.id, TARO, { tenantId: "t2" }), null);
   assert.equal(await enter(db, "none"), null);
-  await db.events.cancel("t1", db.id, log(), NOTICE);
+  await db.events.cancel("t1", { id: db.id, version: 1 }, log(), NOTICE);
   assert.equal(await enter(db, db.id), null);
   assert.deepEqual(db.rows("eventEntry"), []);
 });
@@ -445,11 +467,11 @@ test("中止すると、申し込んでいる全員にメールが届き、申�
   await cancel(db, a, { fee: 750 });
   await entries.visit("t1", entered(b), NO_SHOW, STAFF);
   await entries.visit("t1", entered(c), { ...NO_SHOW, status: "arrived" }, STAFF);
-  assert.equal(await events.cancel("t2", id, log(), NOTICE), false);
+  assert.equal(await events.cancel("t2", { id, version: 1 }, log(), NOTICE), false);
   assert.deepEqual(rows("mailOutbox"), []);
   const logs = rows("auditLog").length;
 
-  assert.equal(await events.cancel("t1", id, log("C"), NOTICE, NOW), true);
+  assert.equal(await events.cancel("t1", { id, version: 1 }, log("C"), NOTICE, NOW), true);
   assert.deepEqual(
     rows("mailOutbox", "to", "subject", "text", "attempts", "state", "nextAttemptAt"),
     people.slice(1).map(({ email }) => [email, "中止", "中止になりました", 0, "ready", NOW.toISOString()]),
@@ -462,7 +484,7 @@ test("中止すると、申し込んでいる全員にメールが届き、申�
     ["booked", null],
   ]);
   assert.equal(rows("auditLog").length, logs + 1, "記録は、中止の 1 件だけ");
-  assert.equal(await events.cancel("t1", id, log(), NOTICE), false);
+  assert.equal(await events.cancel("t1", { id, version: 1 }, log(), NOTICE), false);
   assert.equal(rows("mailOutbox").length, 3, "2 回めは、送らない");
 });
 
@@ -593,6 +615,98 @@ test("お客さんの一覧では、イベントの申し込みも、コート�
   ]);
 });
 
+// ---------- 日時とコートを変える ----------
+
+/** イベントの、いまの内容・コートのふさがりと、記録の数 */
+const stateOf = async ({ events, id, rows }: Awaited<ReturnType<typeof setUp>>) => ({
+  event: (await events.find("t1", id)) ?? assert.fail(),
+  uses: rows("courtUse", "courtId", "startAt", "endAt", "eventId"),
+  records: rows("auditLog").length,
+});
+const SATURDAY = addDays(FRIDAY, 1);
+
+test("申し込みの無いイベントは、日時とコートを変えられる。ふさがりも移り、前と後が、操作したスタッフと一緒に、操作の記録に残る", async () => {
+  const db = await setUp();
+  const { events, id, rows } = db;
+  const { event: before } = await stateOf(db);
+  const to = { ...span(h(10), h(12), SATURDAY), courtIds: ["A", "B"] };
+  const after = { ...before, ...to, courts: ["A", "B"], name: "朝サル" };
+  assert.equal(await events.change("t1", before, after, log(contentChange(before, after)), null), "changed");
+  const moved = await stateOf(db);
+  assert.deepEqual(moved.event, { ...after, version: 2 });
+  const [startAt, endAt] = [to.startAt, to.endAt].map((at) => at.toISOString());
+  assert.deepEqual(moved.uses, [
+    ["A", startAt, endAt, id],
+    ["B", startAt, endAt, id],
+  ]);
+  assert.deepEqual(rows("auditLog", "actorType", "actorId", "tenantId", "action", "targetId", "detail").slice(1), [
+    ["staff", "s1", "t1", "event.change", id, "C 2026-12-25 19:00〜21:00 → A・B 2026-12-26 10:00〜12:00、名前"],
+  ]);
+});
+
+test("動かす先がふさがっていれば、日時もコートもほかの内容も、元のまま残る。いま自分がふさいでいる所には、重ねて動かせる", async () => {
+  const db = await setUp({ courtIds: ["B", "C"] });
+  const { bookings, events } = db;
+  await bookings.add("t1", booking({ ...span(h(20), h(22)) }), log(), noMail);
+  const before = await stateOf(db);
+  const change = (to: Partial<typeof before.event>) =>
+    events.change("t1", before.event, { ...before.event, name: "夜サル", ...to }, log("だめ"), null);
+  assert.equal(await change({ courtIds: ["A", "B"] }), "taken");
+  assert.equal(await change({ ...span(h(21), h(23)), courtIds: ["C", "A"] }), "taken");
+  assert.deepEqual(await stateOf(db), before);
+  assert.equal(await change(span(h(20), h(22))), "changed");
+});
+
+test("申し込みが 1 件でも入ったら、それを取り消した後も、日時とコートは変えられない。ほかの内容は直せる", async () => {
+  for (const status of ["booked", "canceled"]) {
+    const db = await setUp();
+    fill(db.db, db.id, 1, status);
+    const before = await stateOf(db);
+    const change = (to: Partial<typeof before.event>) =>
+      db.events.change("t1", before.event, { ...before.event, ...to }, log(), null);
+    for (const to of [span(h(18), h(21)), span(h(19), h(22)), { courtIds: ["A"] }, { name: "朝サル", courtIds: ["A"] }])
+      assert.equal(await change(to), "stale", status);
+    assert.deepEqual(await stateOf(db), before);
+    assert.equal(await change({ name: "朝サル" }), "changed", status);
+    assert.deepEqual((await stateOf(db)).uses, before.uses);
+  }
+});
+
+test("日時かコートを変えるのと申し込みが同時に来たら、先に書き込んだほうだけが通る", async () => {
+  /** 確かめ終えて、書き込む直前に、run を 1 回だけ割り込ませる */
+  const race = ({ hook }: Db, run: () => Promise<unknown>) => {
+    let ran = false;
+    hook.before = async (sql) => {
+      if (sql !== "BEGIN" || ran) return;
+      ran = true;
+      await run();
+    };
+  };
+  const setUpMove = async (to: ReturnType<typeof span> | { courtIds: string[] }) => {
+    const db = await setUp();
+    const { event: before } = await stateOf(db);
+    return { db, before, move: () => db.events.change("t1", before, { ...before, ...to }, log(), null) };
+  };
+  // はじまりだけか、おわりだけか、コートだけが変わっても、同じ
+  for (const to of [span(h(18), h(21)), span(h(19), h(22)), { courtIds: ["A"] }]) {
+    const { db, move } = await setUpMove(to);
+    race(db, async () => assert.equal(await move(), "changed"));
+    assert.equal(await enter(db, db.id, TARO, { text: "だめ" }), null, "先に動いた");
+    assert.deepEqual(
+      ["eventEntry", "customer", "mailOutbox"].flatMap((table) => db.rows(table)),
+      [],
+    );
+    assert.ok(await enter(db, db.id), "いまの日時とコートを見れば、申し込める");
+  }
+
+  const entering = await setUpMove(span(h(18), h(20)));
+  race(entering.db, async () => assert.ok(await enter(entering.db, entering.db.id)));
+  assert.equal(await entering.move(), "stale", "先に申し込みが入った");
+  const kept = await stateOf(entering.db);
+  assert.deepEqual(kept.event, { ...entering.before, entered: 1, hasEntries: true });
+  assert.deepEqual(entering.db.taken(), ["C 10:00-12:00"]);
+});
+
 // ---------- キャンセル待ち ----------
 
 const OPENED = { subject: "空き", text: "空きました" };
@@ -660,7 +774,7 @@ test("空きのあるイベント・中止したイベント・ほかの施設�
   await enter(db, id, HANAKO, { counts: { general: 2 } });
   assert.equal(await wait(db, id), false, "残り 1 人");
   await enter(db, id, JIRO);
-  await events.cancel("t1", id, log(), NOTICE);
+  await events.cancel("t1", { id, version: 1 }, log(), NOTICE);
   assert.equal(await wait(db, id), false, "中止");
   assert.deepEqual(rows("eventWait"), []);
   assert.deepEqual(
@@ -708,7 +822,7 @@ test("空いた人数は、知らせを入れるときの残りになる。空�
   assert.deepEqual(texts(), ["空いた人数：2人。残りは、2人", "空いた人数：3人。残りは、3人"]);
   fill(db.db, id, 3);
   const before = (await events.find("t1", id)) ?? assert.fail();
-  assert.equal(await events.change("t1", before, { ...before, closeHours: 0 }, log(), opened), true);
+  assert.equal(await events.change("t1", before, { ...before, closeHours: 0 }, log(), opened), "changed");
   assert.equal(texts().length, 2, "満員のまま");
 });
 
@@ -731,10 +845,13 @@ test("定員を増やしたときも、待っている全員に届く。直せ�
   const { events, id, rows } = db;
   await wait(db, id);
   const before = (await events.find("t1", id)) ?? assert.fail();
-  assert.equal(await events.change("t1", { id, version: 9 }, { ...before, capacity: 5 }, log(), OPENED), false);
-  assert.equal(await events.change("t1", before, { ...before, name: "夜サル" }, log(), null), true);
+  assert.equal(await events.change("t1", { id, version: 9 }, { ...before, capacity: 5 }, log(), OPENED), "stale");
+  assert.equal(await events.change("t1", before, { ...before, name: "夜サル" }, log(), null), "changed");
   assert.deepEqual(rows("mailOutbox"), []);
-  assert.equal(await events.change("t1", { id, version: 2 }, { ...before, capacity: 5 }, log(), OPENED, NOW), true);
+  assert.equal(
+    await events.change("t1", { id, version: 2 }, { ...before, capacity: 5 }, log(), OPENED, NOW),
+    "changed",
+  );
   assert.deepEqual(rows("mailOutbox", "to", "text", "nextAttemptAt"), [[TARO.email, "空きました", NOW.toISOString()]]);
 });
 
@@ -821,9 +938,9 @@ test("中止すると、待っている全員に、申し込んだ人とは別�
   await enter(db, other, HANAKO);
   await wait(db, other);
   await wait(db, id);
-  assert.equal(await events.cancel("t2", id, log(), NOTICE), false);
-  assert.equal(await events.cancel("t1", id, log(), NOTICE, NOW), true);
-  assert.equal(await events.cancel("t1", id, log(), NOTICE, NOW), false);
+  assert.equal(await events.cancel("t2", { id, version: 1 }, log(), NOTICE), false);
+  assert.equal(await events.cancel("t1", { id, version: 1 }, log(), NOTICE, NOW), true);
+  assert.equal(await events.cancel("t1", { id, version: 1 }, log(), NOTICE, NOW), false);
   assert.deepEqual(
     new Set(rows("mailOutbox", "to", "text").map(String)),
     new Set([String([HANAKO.email, "中止になりました"]), String([TARO.email, "待つのも終わりです"])]),

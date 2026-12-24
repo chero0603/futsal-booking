@@ -8,6 +8,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, log, STAFF } from "./booking.ts";
+import { seen } from "./events.ts";
 import { addMember, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { facts, umi } from "./reserve.ts";
@@ -37,7 +38,7 @@ async function entered(t: TestContext, over: Parameters<typeof event>[0] = {}) {
   const id = await entryStore(app.bindings.DB).add(
     "t1",
     {
-      eventId,
+      event: await seen(app, eventId),
       customer: { userId: "u1", email: TARO, name: "山田 太郎", phone: "09011112222" },
       counts: { general: 2 },
       price: 2800,

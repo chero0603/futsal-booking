@@ -23,11 +23,13 @@ type Event = Parameters<typeof checkEntry>[0];
 const GENERAL = { id: "general", name: "一般" };
 const STUDENT = { id: "student", name: "学生" };
 const KINDS = [GENERAL, STUDENT];
-/** 金曜 19 時からの個人参加。定員は 15 人、締め切りは開始の 1 時間前。一般と学生で、料金が違う */
+/** 金曜 19〜21 時の個人参加。定員は 15 人、締め切りは開始の 1 時間前。一般と学生で、料金が違う */
 const event = (over: Partial<Event> = {}): Event => ({
   type: "pickup",
   prices: { general: { visitor: 1500, member: 1300 }, student: { visitor: 1000, member: 700 } },
   startAt: at(FRIDAY, h(19)),
+  endAt: at(FRIDAY, h(21)),
+  courts: ["Aコート", "Bコート"],
   closeHours: 1,
   capacity: 15,
   entered: 0,
@@ -182,6 +184,7 @@ test("申し込めない人数には、そのわけを出す", () => {
   assert.equal(error({ general: 2 }, cup), "いま申し込めるのは、1チームまでです。人数を選び直してください。");
 });
 
+const FRIDAY_NIGHT = "2026年12月25日（金） 19:00〜21:00";
 const FEES = [
   { unit: "hour", before: 3, percent: 100 },
   { unit: "day", before: 3, percent: 50 },
@@ -193,7 +196,7 @@ test("料金と、いま取り消すときのキャンセル料を出す。開�
   assert.deepEqual(offer({ general: 2, student: 1 }), {
     price: 4000,
     cancel: { fee: 2000, percent: 50 },
-    terms: "4,000円、いま取り消すと 2,000円、3日前から 50%、開始の3時間前から 100%",
+    terms: `${FRIDAY_NIGHT}、Aコート・Bコート、4,000円、いま取り消すと 2,000円、3日前から 50%、開始の3時間前から 100%`,
   });
   assert.equal(offer({ general: 2, student: 1 }, FRIDAY).price, 3700);
   assert.equal(offer({ general: 2, student: 1 }, "2026-12-24").price, 4000, "期限が、開催日の前の日まで");
@@ -231,16 +234,18 @@ const check = (
     NOW,
   );
 
-test("見せた内容と同じなら確定でき、違えば見せ直す", () => {
-  const terms = "1,500円、いま取り消すと 0円";
+test("見せた日時・コート・料金・キャンセル料と同じなら確定でき、どれかが違えば見せ直す", () => {
+  const terms = `${FRIDAY_NIGHT}、Aコート・Bコート、1,500円、いま取り消すと 0円`;
   const cancel = { fee: 0, percent: 0 };
   assert.deepEqual(check({}, { shown: terms }), { result: "ok", price: 1500, cancel, terms });
-  assert.deepEqual(check({}, { shown: "1,000円、いま取り消すと 0円" }), {
+  assert.deepEqual(check({}, { shown: terms.replace("1,500円", "1,000円") }), {
     result: "changed",
     price: 1500,
     cancel,
     terms,
   });
+  for (const over of [{ startAt: at(FRIDAY, h(18)) }, { endAt: at(FRIDAY, h(22)) }, { courts: ["Aコート"] }])
+    assert.equal(check(over, { shown: terms }).result, "changed", "日時かコートが変わったとき");
   assert.equal(check().result, "changed", "はじめて開いたとき");
 });
 

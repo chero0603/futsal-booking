@@ -8,12 +8,13 @@ import { EVENT_TYPES, type EventType } from "./event.ts";
 import { type Counts, entryPrice, isUniform, peopleOf } from "./event-price.ts";
 import { leftOf, stateOf } from "./event-status.ts";
 import { dateOf } from "./jst.ts";
+import { periodText } from "./schedule.ts";
 
 /** 1 件で申し込める人数。大会は、1 チームずつ申し込む */
 const MAX_PEOPLE: Record<EventType, number> = { pickup: 5, tournament: 1, school: 5 };
 
 type Kind = Pick<RateKind, "id" | "name">;
-type Event = Parameters<typeof stateOf>[0] & { prices: CourtRate["prices"] };
+type Event = Parameters<typeof stateOf>[0] & { endAt: Date; courts: string[]; prices: CourtRate["prices"] };
 
 // ---------- 人数を選ぶ ----------
 
@@ -127,11 +128,12 @@ export function memberNote(
 /** 選んだ人数と、申し込む本人のメンバーの期限（court-rate.ts の isMember） */
 type Asked = { counts: Counts; memberUntil: string | null };
 
-/** 申し込むときの料金と、いま取り消すときのキャンセル料。terms は、確かめる画面で見せる内容（booking.ts の termsOf） */
-export function entryOffer({ prices, startAt }: Event, { counts, memberUntil }: Asked, fees: CancelFee[], now: Date) {
+/** 申し込むときの料金と、いま取り消すときのキャンセル料。terms は、確かめる画面で見せる内容（日時・コートと、booking.ts の termsOf） */
+export function entryOffer(event: Event, { counts, memberUntil }: Asked, fees: CancelFee[], now: Date) {
+  const { prices, startAt } = event;
   const price = entryPrice(prices, counts, isMember(memberUntil, dateOf(startAt)));
   const cancel = feeAt({ price, fees, startAt }, now);
-  return { price, cancel, terms: termsOf(price, cancel, fees) };
+  return { price, cancel, terms: `${periodText(event)}、${event.courts.join("・")}、${termsOf(price, cancel, fees)}` };
 }
 
 /**

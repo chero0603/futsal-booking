@@ -93,6 +93,7 @@ test("受ける期間より後の日のイベントも、表に並んでいれ�
     t.mock.timers.setTime(timeOf(today, h(9)).getTime());
     assert.deepEqual(await opens(SLOT), [from, title], today);
   }
+  assert.match(offerOf((await guest.get(SLOT)).text), /このイベントは、いまは表に出ていません。/);
 });
 
 test("料金の種類の注意書きは、その種類を選んだときだけ出る", async (t) => {
@@ -171,6 +172,25 @@ test("選んだ後で、施設がその種類を隠したら、窓でも、イ�
   assert.deepEqual(entries(app), []);
 });
 
+test("ほかの週に動いたイベントを、動く前の日付の URL で開くと、いまの日時と、そのページを知らせる。名前を出さないイベントのことは、知らせない", async (t) => {
+  const { app, guest, id } = await opened(t);
+  const events = eventStore(app.bindings.DB);
+  const before = (await events.find("t1", id)) ?? assert.fail();
+  const after = { ...before, ...span(h(18), h(20), "2027-01-08") };
+  assert.equal(await events.change("t1", before, after, log(), null), "changed");
+  const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
+  const moved = await guest.get(SLOT);
+  assert.match(
+    offerOf(moved.text),
+    /このイベントは、日時が 2027年1月8日（金） 18:00〜20:00 に変わりました。 このイベントのページを見る/,
+  );
+  assert.ok(moved.text.includes(`<a href="${page(id)}">このイベントのページを見る</a>`));
+  app.db.exec(`UPDATE "event" SET "showName" = 0`);
+  const hidden = offerOf((await guest.get(SLOT)).text);
+  assert.match(hidden, /このイベントは、いまは表に出ていません。/);
+  assert.doesNotMatch(hidden, /1月8日/);
+});
+
 test("締め切りの後・中止・料金の準備中のイベントには、申し込めないと知らせる", async (t) => {
   const { app, guest, id } = await opened(t);
   const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
@@ -191,7 +211,7 @@ test("締め切りの後・中止・料金の準備中のイベントには、�
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   const CLOSED = "申し込みの受付は、終わりました。";
   assert.deepEqual(await refused(), [CLOSED, CLOSED]);
-  await eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES);
+  await eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES);
   const CANCELED = "このイベントは、中止になりました。";
   assert.deepEqual(await refused(), [CANCELED, CANCELED]);
   app.db.exec(`UPDATE "event" SET "showName" = 0`);
@@ -211,7 +231,7 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
 
   const confirm = await tab.get(url);
   assert.deepEqual([screen(confirm).title, screen(confirm).heading], ["イベントの申し込み", "確かめて、確定する"]);
-  assert.match(plain(confirm.text), /2026年12月25日（金） 19:00〜21:00 うみ・エンジョイ個サル /);
+  assert.match(plain(confirm.text), /2026年12月25日（金） 19:00〜21:00 うみ・エンジョイ個サル・Bコート /);
   assert.deepEqual(screen(confirm).values, { name: "山田 太郎", phone: "09011112222" }, "チーム名は聞かない");
   assert.deepEqual(facts(confirm.text), [
     "人数: 一般 1人・学生 2人",
@@ -291,6 +311,8 @@ test("会員でない人も、メールのコードを確かめるだけで申�
   assert.equal(rows(app, "auditLog", "action", "actorType").at(-1)?.join(), "entry.create,guest");
 });
 
+const CHANGED =
+  "error: 日時・コート・料金・キャンセル料のどれかが変わりました。新しい内容を確かめて、もう一度「申し込みを確定する」を押してください。";
 test("入力の誤りは、欄のそばに出す。料金が変わったら、確定せずに新しい金額を見せる", async (t) => {
   const { app, tab, id } = await opened(t);
   const url = entryOf(id);
@@ -305,13 +327,49 @@ test("入力の誤りは、欄のそばに出す。料金が変わったら、�
   app.db.exec(`UPDATE "facility" SET "eventFees" = '[]'`);
   const changed = await tab.post(url, { ...NAMES, terms });
   assert.equal(changed.status, 400);
-  assert.deepEqual(screen(changed).notices, [
-    "error: 料金かキャンセル料が変わりました。新しい金額を確かめて、もう一度「申し込みを確定する」を押してください。",
-  ]);
+  assert.deepEqual(screen(changed).notices, [CHANGED]);
   assert.equal(facts(changed.text).at(-1), "いま取り消すと: 無料");
   assert.deepEqual(entries(app), []);
   await enter(tab, url);
   assert.equal(entries(app).length, 1);
+});
+
+test("確かめている間に、施設がイベントの日時かコートを変えたら、申し込まずに、変わった後を見せる。書き込む直前に変えたときも同じ。確かめ直せば、申し込める", async (t) => {
+  const { app, tab, id } = await opened(t);
+  const events = eventStore(app.bindings.DB);
+  const url = entryOf(id);
+  const change = async (over: Partial<Parameters<typeof events.change>[2]>) => {
+    const before = (await events.find("t1", id)) ?? assert.fail();
+    assert.equal(await events.change("t1", before, { ...before, ...over }, log(), null), "changed");
+  };
+  const NAME = "山田 花子";
+  const send = (terms: string) => tab.post(url, { ...NAMES, name: NAME, terms });
+  /** まだ申し込まずに、変わった後の日時とコートを見せて、入れた名前を残している */
+  const asksAgain = (page: Awaited<ReturnType<typeof send>>, hours: string, court: string) => {
+    assert.deepEqual([page.status, screen(page).notices, entries(app)], [400, [CHANGED], []], hours);
+    assert.match(plain(page.text), new RegExp(`2026年12月25日（金） ${hours} うみ・エンジョイ個サル・${court} `));
+    assert.equal(screen(page).values["name"], NAME);
+  };
+  const first = await tab.get(url);
+  await change(span(h(17), h(19)));
+  const second = await send(termsOf(first.text));
+  asksAgain(second, "17:00〜19:00", "Bコート");
+  beforeWrite(app, "eventEntry", () => change(span(h(20), h(22))));
+  const third = await send(termsOf(second.text));
+  asksAgain(third, "20:00〜22:00", "Bコート");
+  await change({ courtIds: ["A"] });
+  const fourth = await send(termsOf(third.text));
+  asksAgain(fourth, "20:00〜22:00", "Aコート");
+  const mails = app.mails().length;
+  assert.match((await send(termsOf(fourth.text))).location ?? "", /^\/f\/umi\/booked\//);
+  await app.settle();
+  assert.match(app.mails()[mails]?.text ?? "", /日時：2026年12月25日（金） 20:00〜22:00/);
+  assert.equal(entries(app).length, 1);
+  assert.equal(
+    rows(app, "auditLog", "detail").at(-1)?.[0],
+    "Aコート 2026-12-25 20:00〜22:00、一般 1人",
+    "記録も、確かめた日時とコートになる",
+  );
 });
 
 /** 申し込めずに、イベントのページに戻ったときの、一番上の知らせ */
@@ -342,7 +400,7 @@ test("確かめている間に空きが足りなくなったか、締め切ら�
   const CLOSED = ["確かめている間に、申し込めなくなりました。まだ申し込んでいません。"];
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   assert.deepEqual(await lostOf(tab, (await tab.post(url, { ...NAMES, terms })).location), CLOSED);
-  await eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES);
+  await eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES);
   assert.deepEqual(await lostOf(tab, (await tab.get(url)).location), CLOSED);
   await app.settle();
   assert.equal(entries(app).length, 2, "入ったのは、ほかの人の 2 件だけ");
@@ -354,7 +412,7 @@ test("書き込む直前に中止になったか、締め切られたときも�
   const { app, tab, id } = await opened(t);
   const url = entryOf(id, { general: 2 });
   const terms = termsOf((await tab.get(url)).text);
-  beforeWrite(app, "eventEntry", () => eventStore(app.bindings.DB).cancel("t1", id, log(), NOTICES));
+  beforeWrite(app, "eventEntry", () => eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES));
   const { location } = await tab.post(url, { ...NAMES, terms });
   assert.match(location ?? "", /error=closed#entry$/);
   assert.deepEqual(entries(app), []);
