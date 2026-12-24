@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
 import { recordIfChanged } from "./audit-log.ts";
+import { type Booker, OWN_ROWS } from "./customers.ts";
 import { place, withPoint } from "./facilities.ts";
 import { date, one } from "./rows.ts";
 
@@ -21,25 +22,32 @@ const sharedRow = place
   .transform(withPoint);
 
 export const shareStore = (db: D1Database) => ({
-  /** 合い言葉 key で、予約の共有を始める。もう共有しているか、取り消した予約なら、何もしない */
-  start: async (tenantId: string, id: string, key: string, actor: Actor, now = new Date()) => {
+  /**
+   * 本人が、合い言葉 key で、予約の共有を始める。もう共有しているか、取り消した予約なら、何もしない。確かめてから書くまでのあいだに、
+   * 本人の予約でなくなったか、利用を停止されたときも、始めない（共有を止めるトリガーは済んでいるので、だれも止められなくなる）
+   */
+  start: async (id: string, key: string, { userId, email }: Booker, actor: Actor, now = new Date()) => {
     await db.batch([
       db
         .prepare(
-          `UPDATE "booking" SET "shareKey" = ?
-           WHERE "tenantId" = ? AND "id" = ? AND "shareKey" IS NULL AND "status" <> 'canceled'`,
+          `UPDATE "booking" SET "shareKey" = ?4
+           WHERE "id" = ?3 AND "customerId" IN ${OWN_ROWS} AND "shareKey" IS NULL AND "status" <> 'canceled'
+             AND NOT EXISTS (SELECT 1 FROM "user" WHERE "id" = ?1 AND "banned" = 1)`,
         )
-        .bind(key, tenantId, id),
+        .bind(userId, email, id, key),
       recordIfChanged(db, "booking.share", actor, id, now),
     ]);
   },
 
-  /** 予約の共有を止める。共有していなければ、何もしない */
-  stop: async (tenantId: string, id: string, actor: Actor, now = new Date()) => {
+  /** 本人が、予約の共有を止める。共有していなければ、何もしない */
+  stop: async (id: string, { userId, email }: Booker, actor: Actor, now = new Date()) => {
     await db.batch([
       db
-        .prepare(`UPDATE "booking" SET "shareKey" = NULL WHERE "tenantId" = ? AND "id" = ? AND "shareKey" IS NOT NULL`)
-        .bind(tenantId, id),
+        .prepare(
+          `UPDATE "booking" SET "shareKey" = NULL
+           WHERE "id" = ?3 AND "customerId" IN ${OWN_ROWS} AND "shareKey" IS NOT NULL`,
+        )
+        .bind(userId, email, id),
       recordIfChanged(db, "booking.unshare", actor, id, now),
     ]);
   },

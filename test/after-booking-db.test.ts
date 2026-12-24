@@ -1,12 +1,16 @@
 // 予約した後のための、DB の読み書き（src/infra/db/shares.ts、own-bookings.ts の last、court-uses.ts の during、
-// migrations/0005_booking.sql の customer_stop_sharing）。決まりは docs/booking.md「カレンダーと共有」「前と同じ枠」
+// migrations/0005_booking.sql の customer_stop_sharing・user_stop_sharing）。決まりは docs/booking.md「カレンダーと共有」「前と同じ枠」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Actor } from "../src/domain/audit.ts";
 import { booking, event, facilityDb, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 
 type Db = ReturnType<typeof facilityDb>;
 const NOW = new Date("2026-12-23T05:30:00.000Z");
 const TARO = "taro@example.jp";
+/** 会員でない人 */
+const GUEST: Actor = { type: "guest", id: "", device: "iPhone の Safari" };
+const guestOf = (email: string) => ({ userId: null, email });
 /** スタッフが、email の人の予約を入れて、その ID を返す */
 async function enter(
   { bookings }: Db,
@@ -40,14 +44,46 @@ test("退会すると、その人の予約の共有は、どの施設のもの�
   );
 });
 
-test("確かめていないアドレスの会員が退会しても、同じアドレスのほかの行の共有は止めない", async () => {
+test("アドレスを確かめていない会員が退会しても、その人の予約の共有は止まる。同じアドレスのほかの行の共有は止めない", async () => {
   const db = facilityDb();
   db.addUser("u1", TARO);
   db.db.exec('UPDATE "user" SET "emailVerified" = 0');
-  await enter(db, span(h(10), h(11)));
-  db.db.exec(`UPDATE "booking" SET "shareKey" = 'key'`);
+  const customer = { name: "山田 太郎", phone: "09000000001", email: TARO, userId: "u1" };
+  await enter(db, { ...span(h(10), h(11)), customer });
+  await enter(db, span(h(11), h(12)));
+  assert.deepEqual(db.rows("customer", "userId", "email"), [
+    ["u1", null],
+    [null, TARO],
+  ]);
+  db.db.exec(`UPDATE "booking" SET "shareKey" = "code"`);
   db.db.exec('DELETE FROM "user"');
-  assert.deepEqual(db.rows("booking", "shareKey"), [["key"]]);
+  assert.deepEqual(
+    db.rows("booking", "shareKey").map(([key]) => key !== null),
+    [false, true],
+  );
+});
+
+test("会員の利用を停止すると、その人の予約の共有は、どの施設のものも止まる。再開しても戻らない。ほかの人の共有は、そのまま", async () => {
+  const db = facilityDb();
+  const customer = { name: "山田 太郎", phone: "09000000001", ...db.addUser("u1", TARO) };
+  db.addUser("u2", "jiro@example.jp");
+  await enter(db, { ...span(h(10), h(11)), customer });
+  // まだ会員と結んでいない、同じアドレスの行
+  await enter(db, { ...span(h(10), h(11)), courtId: "Z" }, { tenantId: "t2" });
+  await enter(db, span(h(11), h(12)), { email: "jiro@example.jp" });
+  db.db.exec(`UPDATE "booking" SET "shareKey" = "code"`);
+  const shared = () => db.rows("booking", "tenantId", "shareKey").map(([tenantId, key]) => [tenantId, key !== null]);
+  const STOPPED = [
+    ["t1", false],
+    ["t2", false],
+    ["t1", true],
+  ];
+  const suspend = (suspended: boolean) =>
+    db.members.setSuspended("u1", suspended, { type: "admin", id: "a1", device: "" }, "理由", null, NOW);
+  assert.equal(await suspend(true), true);
+  assert.deepEqual(shared(), STOPPED);
+  assert.equal(await suspend(false), true);
+  assert.deepEqual(shared(), STOPPED);
 });
 
 test("スタッフがアドレスを直すか消すと、前のアドレスの人が始めた共有は止まる。名前だけを直したときと、会員が自分でアドレスを変えたときは、続く", async () => {
@@ -55,11 +91,11 @@ test("スタッフがアドレスを直すか消すと、前のアドレスの�
   const { customers, shares } = db;
   const id = await enter(db, span(h(10), h(11)));
   const shared = async () => (await shares.find("key"))?.id;
+  /** いまのアドレスの人が共有しているところで、お客さんを直す */
   const edit = async (over: { name?: string; email?: string | null }) => {
-    await shares.start("t1", id, "key", STAFF, NOW);
-    assert.equal(await shared(), id);
     const [customerId] = db.rows("booking", "customerId")[0] ?? [];
     const before = (await customers.find("t1", String(customerId))) ?? assert.fail("お客さんが無い");
+    db.db.prepare(`UPDATE "booking" SET "shareKey" = 'key' WHERE "id" = ?`).run(id);
     assert.equal(await customers.change("t1", before, { ...before, ...over }, STAFF, NOW), true);
     return shared();
   };
@@ -68,7 +104,6 @@ test("スタッフがアドレスを直すか消すと、前のアドレスの�
   assert.equal(await edit({ email: null }), undefined);
   assert.equal(await edit({ email: TARO }), undefined);
 
-  await shares.start("t1", id, "key", STAFF, NOW);
   const other = await enter(db, span(h(12), h(13)), { email: "hanako@example.jp" });
   db.db.exec(`UPDATE "booking" SET "shareKey" = 'other' WHERE "id" = '${other}'`);
   await edit({ email: "jiro@example.jp" });
@@ -79,17 +114,18 @@ test("スタッフがアドレスを直すか消すと、前のアドレスの�
   assert.equal((await shares.find("other"))?.id, other);
 });
 
-test("共有は、ほかの施設の番号では、始めることも、止めることもできない", async () => {
+test("共有は、予約した本人でなければ、始めることも、止めることもできない", async () => {
   const db = facilityDb();
   const { shares } = db;
+  const [taro, jiro] = [guestOf(TARO), guestOf("jiro@example.jp")];
   const [id, other] = [await enter(db, span(h(10), h(11))), await enter(db, span(h(11), h(12)))];
-  await shares.start("t2", id, "key", STAFF, NOW);
+  await shares.start(id, "key", jiro, GUEST, NOW);
   assert.equal(await shares.find("key"), null);
-  await shares.start("t1", id, "key", STAFF, NOW);
-  await shares.start("t1", other, "other", STAFF, NOW);
-  await shares.stop("t2", id, STAFF, NOW);
+  await shares.start(id, "key", taro, GUEST, NOW);
+  await shares.start(other, "other", taro, GUEST, NOW);
+  await shares.stop(id, jiro, GUEST, NOW);
   assert.equal((await shares.find("key"))?.id, id);
-  await shares.stop("t1", id, STAFF, NOW);
+  await shares.stop(id, taro, GUEST, NOW);
   assert.deepEqual([await shares.find("key"), (await shares.find("other"))?.id], [null, other]);
 });
 

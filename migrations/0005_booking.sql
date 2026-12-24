@@ -69,10 +69,20 @@ end;
 
 -- 退会するか、会員でないお客さんのアドレスをスタッフが直したら、その人の予約の共有を止める（前のアドレスの人は、もう自分で
 -- 止められない）。会員が自分でアドレスを変えたときは、続ける
-create trigger "customer_stop_sharing" after update of "email" on "customer"
-when new."email" is not old."email" and new."userId" is null
+create trigger "customer_stop_sharing" after update of "userId", "email" on "customer"
+when new."userId" is null and (old."userId" is not null or new."email" is not old."email")
 begin
   update "booking" set "shareKey" = null where "tenantId" = new."tenantId" and "customerId" = new."id";
+end;
+
+-- 会員の利用を停止したときも、同じように止める（停止中は、ログインして止められない）。再開しても、戻さない
+create trigger "user_stop_sharing" after update of "banned" on "user"
+when new."banned" = 1
+begin
+  update "booking" set "shareKey" = null where "customerId" in (
+      select "id" from "customer"
+      where "userId" = new."id" or ("userId" is null and "email" = new."email" and new."emailVerified" = 1)
+    );
 end;
 
 -- やめたお知らせを消す。届いていなければ、知らせた印も消して、新しい内容で知らせ直せるようにする。送っている途中のものは、届いたかが
