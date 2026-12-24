@@ -17,6 +17,7 @@ import { signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
+import { ownBookingStore } from "./db/own-bookings.ts";
 import { userStore } from "./db/users.ts";
 import { activateMail, prepareMail, dispatch } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
@@ -278,14 +279,22 @@ function userOptions(
   return {
     deleteUser: {
       enabled: true,
-      // 退会したら、アイコンの画像も消す（画面からでも /api/auth/delete-user からでも、ここを通る）。会員はもう
-      // 消えているので、画像を消し損ねても退会は止めず、キーをログに出す（運営が手で消す）
+      // 退会は、画面からでも /api/auth/delete-user からでも、ここを通る。これからの予約があれば断り（docs/rules.md「退会」）、
+      // 退会したら、アイコンの画像も消す。会員はもう消えているので、画像を消し損ねても退会は止めず、キーをログに出す
+      // （運営が手で消す）。施設のお客さんの行から名前と連絡先を消すのは、DB のトリガー（customer_forget）
       beforeDelete: async (user) => {
+        const bookings = ownBookingStore(DB);
+        const booker = { userId: user.id, email: user.emailVerified ? user.email : null };
+        const refused = () =>
+          new APIError("CONFLICT", { code: "UPCOMING_BOOKINGS", message: "Upcoming bookings must be canceled" });
+        if ((await bookings.upcoming(booker)).length) throw refused();
         const email = await userStore(DB).notificationEmail(user.id);
-        if (!email || !mailEnabled(config)) return;
-        const mail = accountDeletedMail(config, email, formatJst(new Date()));
-        const id = await prepareMail(DB, mail);
-        pendingDeletionMails.set(user.id, id);
+        if (email && mailEnabled(config)) {
+          const mail = accountDeletedMail(config, email, formatJst(new Date()));
+          pendingDeletionMails.set(user.id, await prepareMail(DB, mail));
+        }
+        // 会員の行は、ここで消す。確かめた後に、ほかの端末かスタッフが予約を入れていたら、消さずに断る
+        if (!(await bookings.leave(booker))) throw refused();
       },
       afterDelete: async (user) => {
         const { iconKey } = deletedUser.parse(user);

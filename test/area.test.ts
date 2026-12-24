@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import {
   around,
+  cityNear,
   cityOf,
-  distance,
   estimatedPrefecture,
   inArea,
   PREFECTURES,
@@ -12,13 +12,19 @@ import {
   searchAreas,
   searchFacilities,
 } from "../src/domain/area.ts";
+import { distance } from "../src/domain/place.ts";
 import { z } from "zod";
 import { decision as test } from "./decision.ts";
 import { shaped } from "./helpers.ts";
 
 const city = (code: string) => cityOf(code) ?? assert.fail(`${code} が無い`);
-/** 名前が name、市区町村が code の施設 */
-const at = (code: string, name = code, access = "") => ({ city: code, name, access });
+/** 名前が name、市区町村が code の施設。point は、登録した位置 */
+const at = (code: string, name = code, access = "", point: { lat: number; lng: number } | null = null) => ({
+  city: code,
+  name,
+  access,
+  point,
+});
 const names = (facilities: { name: string }[]) =>
   shaped(z.array(z.object({ name: z.string() })), facilities).map((facility) => facility.name);
 /** さがした地域の、都道府県から書いた名前（比べやすいよう、地域そのものは返さない） */
@@ -27,11 +33,15 @@ function search(text: string) {
   return { exact: found.exact, labels: found.areas.map(({ label }) => label) };
 }
 const labels = (text: string) => search(text).labels;
-/** 市区町村 from から見た施設の名前 */
-function seenFrom(from: string, facilities: { city: string; name: string }[]) {
-  const list = z.array(z.unknown());
-  const { here, near, nearest } = shaped(z.object({ here: list, near: list }), around(city(from), facilities));
-  return { here: names(here), near: names(near), nearest };
+type Facility = ReturnType<typeof at>;
+/** 市区町村か場所の from から見た施設の名前 */
+function seenFrom(from: string | { lat: number; lng: number }, facilities: Facility[]) {
+  const seen = around(typeof from === "string" ? city(from) : from, facilities);
+  const { here, near, nearest } = shaped(
+    z.object({ here: z.array(z.unknown()), near: z.array(z.object({ km: z.number() })) }),
+    seen,
+  );
+  return { here: names(here), near: names(near.map(({ facility }) => facility)), nearest };
 }
 
 test("都道府県は、番号の順に 47。Cloudflare の地域コード（ISO 3166-2:JP の 01〜47）と同じ番号", () => {
@@ -167,29 +177,6 @@ test("施設は、名前か行き方に入っている文で見つかる。か�
   assert.deepEqual(searchFacilities("川町駅", facilities), []);
 });
 
-test("距離は、2 つの場所のまっすぐな長さ。100m の刻み", () => {
-  const point = (lat: number, lng: number) => ({ lat, lng });
-  /** 球面三角法の余弦定理での答え（別の求め方） */
-  const expected = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
-    const sin = (degree: number) => Math.sin((degree * Math.PI) / 180);
-    const cos = (degree: number) => Math.cos((degree * Math.PI) / 180);
-    return 6371 * Math.acos(sin(a.lat) * sin(b.lat) + cos(a.lat) * cos(b.lat) * cos(b.lng - a.lng));
-  };
-  for (const [a, b] of [
-    [point(35.681, 139.767), point(34.702, 135.495)],
-    [point(43.062, 141.354), point(26.212, 127.681)],
-    [point(35, 139), point(36, 139)],
-    [point(35, 139), point(35, 140)],
-    [point(35.673, 139.817), point(35.669, 139.478)],
-  ] as const) {
-    const km = distance(a, b);
-    assert.ok(Math.abs(km - expected(a, b)) <= 0.0501, `${km} と ${expected(a, b)}`);
-    assert.equal(km, distance(b, a));
-    assert.equal(km, Number(km.toFixed(1)));
-  }
-  assert.equal(distance(point(35, 139), point(35, 139)), 0);
-});
-
 test("地域の施設は、番号の頭で選ぶ。都道府県には、その中の市区町村の施設が入る", () => {
   const facilities = [at("13108"), at("13201"), at("12203"), at("")];
   assert.deepEqual(names(inArea("13", facilities)), ["13108", "13201"]);
@@ -226,4 +213,54 @@ test("50km までに 1 件も無ければ、いちばん近い 1 件を、距離
   assert.equal(seenFrom("14206", facilities).nearest, undefined, "その市区町村にあれば、出さない");
   assert.equal(seenFrom("13108", [...facilities, at("12203")]).nearest, undefined, "50km までにあれば、出さない");
   assert.equal(seenFrom("13108", []).nearest, undefined, "施設が 1 つも無い");
+});
+
+test("登録した位置があれば、市区町村の中心の代わりに使う", () => {
+  // 江東区の中心から見て、浦安市の中心は 8.0km、市川市の中心は 11.6km
+  const koto = city("13108");
+  const here = { lat: koto.lat + 0.01, lng: koto.lng };
+  const facilities = [at("12227", "浦安"), at("12203", "市川", "", here), at("14206", "小田原", "", here)];
+  assert.deepEqual(seenFrom("13108", facilities).near, ["市川", "小田原", "浦安"]);
+  const far = { lat: 34.7, lng: 135.5 };
+  assert.deepEqual(seenFrom("13108", [at("12203", "市川", "", far)]).near, [], "遠くに登録したものは、近くに出さない");
+  assert.deepEqual(
+    seenFrom("13108", [at("13108", "江東", "", far)]).here,
+    ["江東"],
+    "その市区町村の施設は、番号で選ぶ",
+  );
+});
+
+test("場所から見た施設は、どの市区町村のものも、距離つきで近い順に並ぶ", () => {
+  const { lat, lng } = city("13108");
+  const facilities = [at("14100"), at("13108"), at("12203", "市川", "", { lat: lat + 0.02, lng })];
+  assert.deepEqual(around({ lat, lng }, facilities), {
+    here: [],
+    near: [
+      { facility: facilities[1], km: 0 },
+      { facility: facilities[2], km: 2.2 },
+      { facility: facilities[0], km: 32.1 },
+    ],
+    nearest: undefined,
+  });
+  assert.deepEqual(seenFrom({ lat: -33.87, lng: 151.21 }, facilities).near, []);
+});
+
+test("場所のあたりの市区町村は、中心がいちばん近いもの。50km までに無ければ、分からないものとする", () => {
+  assert.equal(cityNear({ lat: 35.67, lng: 139.82 })?.label, "東京都江東区");
+  assert.equal(cityNear({ lat: 34.69, lng: 135.5 })?.label, "大阪府大阪市");
+  assert.equal(cityNear({ lat: 26.21, lng: 127.68 })?.label, "沖縄県那覇市");
+  assert.equal(cityNear({ lat: -33.87, lng: 151.21 })?.label, undefined, "国外");
+  // 東京都青ヶ島村の南は、ほかの市区町村が遠い
+  const { lat, lng } = city("13402");
+  const south = (km: number) => {
+    const at = { lat: lat - (km / 6371) * (180 / Math.PI), lng };
+    return [distance(at, { lat, lng }), cityNear(at)?.label];
+  };
+  assert.deepEqual(
+    [south(50), south(50.1)],
+    [
+      [50, "東京都青ヶ島村"],
+      [50.1, undefined],
+    ],
+  );
 });

@@ -22,8 +22,8 @@ type Day = {
   date: string;
   weekday: string;
   mark: "○" | "△" | "×" | "休";
-  /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日 */
-  lines: { courtId: string; off: boolean; cells: Cell[] }[];
+  /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日。frame は、いま選んでいる時間に重ねる枠の位置の class */
+  lines: { courtId: string; off: boolean; cells: Cell[]; frame: string | null }[];
 };
 export type Board = {
   /** 目盛りの時（例: 10〜22） */
@@ -53,22 +53,24 @@ const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<d
 <h2 class="day-name">${date}<span>（${weekday}）</span></h2>
 <div class="courts">${lines.map(
   (
-    { courtId, off, cells },
+    { courtId, off, cells, frame },
     i,
   ) => html`<div class="court g${groupOf(i)}" data-court="${courtId}"><h3 class="court-name">${courts[i]}</h3>
 <ul class="line">${
     off ? html`<li class="off">定休日</li>` : cells.map((cell) => cellView(cell, `${date}（${weekday}） ${courts[i]}`))
-  }</ul></div>`,
+  }${frame ? html`<li class="frame ${frame}" aria-hidden="true"></li>` : ""}</ul></div>`,
 )}</div></div>`;
 
-/** スマホで、5 面めから先のコートへ切り替える */
-const groupPicker = (courts: string[]) => {
+/** スマホで、5 面めから先のコートへ切り替える。はじめに出すのは、選んでいる時間の枠がある組 */
+const groupPicker = (courts: string[], days: Day[]) => {
   const starts = courts.flatMap((_, i) => (i % GROUP ? [] : [i]));
   if (starts.length < 2) return "";
+  const framed = days.flatMap(({ lines }) => lines.flatMap(({ frame }, i) => (frame ? [groupOf(i)] : [])));
+  const shown = framed[0] ?? 1;
   return html`<div class="groups" role="radiogroup" aria-label="表に出すコート">${starts.map((start) => {
     const names = courts.slice(start, start + GROUP);
-    const id = `g${groupOf(start)}`;
-    return html`<label><input type="radio" name="courts" id="${id}"${start ? "" : raw(" checked")}> ${names[0]}${
+    const group = groupOf(start);
+    return html`<label><input type="radio" name="courts" id="g${group}"${group === shown ? raw(" checked") : ""}> ${names[0]}${
       names.length > 1 ? `〜${names.at(-1)}` : ""
     }</label>`;
   })}</div>`;
@@ -84,7 +86,7 @@ export const boardView = ({ hours, courts, days }: Board) => html`<div class="bo
   (day) =>
     html`<a href="#${day.id}"><small>${day.weekday}</small><b>${day.day}<span class="unseen">日、${MARK_TEXT[day.mark]}</span></b><span aria-hidden="true">${day.mark}</span></a>`,
 )}</nav>
-${groupPicker(courts)}
+${groupPicker(courts, days)}
 <div class="court-names" aria-hidden="true"><i></i>${courts.map((name, i) => html`<b class="g${groupOf(i)}">${name}</b>`)}</div>
 </div>
 <div class="board-body">

@@ -30,10 +30,15 @@ await import("../e2e/20-facility.mjs");
 await import("../e2e/21-schedule.mjs");
 await import("../e2e/22-search.mjs");
 await import("../e2e/23-ledger.mjs");
+await import("../e2e/23-ledger-refresh.mjs");
 await import("../e2e/23-ledger-weekly.mjs");
 await import("../e2e/23-ledger-drag.mjs");
 await import("../e2e/23-today.mjs");
+await import("../e2e/24-slot-window.mjs");
+await import("../e2e/24-slot-window-late.mjs");
 await import("../e2e/24-booking.mjs");
+await import("../e2e/24-reservations.mjs");
+await import("../e2e/25-customers.mjs");
 await import("../e2e/09-leaks-and-mail.mjs");
 await import("../e2e/11-guide.mjs");
 

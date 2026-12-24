@@ -41,13 +41,15 @@ export const weekdayText = (date: string) =>
   `${"日月火水木金土".charAt(weekday(date))}${isHoliday(date) ? "・祝" : ""}`;
 /** 曜日も付けた日付（例: 12月25日（金）） */
 export const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date)}）`;
+/** 年も付けた日付（例: 2026年12月25日） */
+export const longDate = (date: string) => `${date.slice(0, 4)}年${dayText(date)}`;
 /** 予約か休業の、始まりと終わり */
 export type Period = Pick<CourtUse, "startAt" | "endAt">;
 /** 画面に出す日付（例: 2026年12月25日（金））と時刻（例: 19:00〜21:00）。終わりが次の日の 0 時なら 24:00 と書く */
 export function periodParts({ startAt, endAt }: Period) {
   const date = dateOf(startAt);
   const hours = `${clock(minutesOf(date, startAt))}〜${clock(minutesOf(date, endAt))}`;
-  return { day: `${date.slice(0, 4)}年${fullDate(date)}`, hours };
+  return { day: `${longDate(date)}（${weekdayText(date)}）`, hours };
 }
 /** 日時（例: 2026年12月25日（金） 19:00〜21:00） */
 export function periodText(period: Period) {
@@ -73,10 +75,13 @@ function takenOn<U extends CourtUse>(date: string, uses: U[]) {
 const takenIn = <U>(court: Court, taken: Day<U>["taken"]) =>
   (court.parts ?? [court.id]).flatMap((id) => taken.get(id) ?? []);
 
-const meet = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
+/** コートの使う面が、その日にふさがっている時間 */
+export const busyOn = (court: Court, date: string, uses: CourtUse[]): Span[] => takenIn(court, takenOn(date, uses));
+/** ふさがっている時間（busyOn）が、span のどこかに重なるか */
+export const meets = (busy: Span[], span: Span) => busy.some(({ start, end }) => start < span.end && span.start < end);
 /** コートの使う面が、その日の span のどこかでふさがっているか */
 export const isTaken = (court: Court, date: string, uses: CourtUse[], span: Span) =>
-  takenIn(court, takenOn(date, uses)).some((taken) => meet(taken, span));
+  meets(busyOn(court, date, uses), span);
 
 /** コートを、その日に借りられる時間。どれか 1 つの種類の料金が、続いてそろっている時間帯（種類ごとに並べる） */
 export function lentHours(rates: CourtRate[], date: string): Span[] {
@@ -108,7 +113,7 @@ function startsOn(court: Court, { date, taken }: Day, { rules, now }: Omit<Condi
       start % rules.step === 0 &&
       start >= deadline &&
       open.some((hours) => hours.start <= start && end <= hours.end) &&
-      !busy.some((span) => meet(span, { start, end }))
+      !meets(busy, { start, end })
     );
   });
 }

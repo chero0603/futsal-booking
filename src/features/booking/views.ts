@@ -1,90 +1,60 @@
 // お客さんが、ネットでコートを予約する画面（HTML）。文と金額は routes.ts が決める
-import { html, raw } from "hono/html";
+import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { bookedHead, facilityContact } from "../../http/views/booking.ts";
 import { checkField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
-/** 選択肢の組（はじまり・おわり・コート・料金の種類）。href が null なら選べない（note に、そのわけを書く） */
-export type Picks = {
-  id: string;
-  label: string;
-  options: { label: string; note?: string; href: string | null; current: boolean }[];
-};
-const pickList = ({ id, label, options }: Picks) => html`<h3 id="pick-${id}">${label}</h3>
-<ul class="picks" aria-labelledby="pick-${id}">${options.map((option) => {
-  const text = html`${option.label}${option.note ? html`<small>${option.note}</small>` : ""}`;
-  return html`<li>${
-    option.href
-      ? html`<a href="${option.href}"${option.current ? raw(' aria-current="true"') : ""}>${text}</a>`
-      : html`<span>${text}</span>`
-  }</li>`;
-})}</ul>`;
-
-/** スケジュール表の ○ から、枠を選ぶ。slot が null なら、もう空いていない */
-export const slotBody = (v: {
-  name: string;
-  /** 日付とコート */
-  title: string;
-  slot: {
-    picks: Picks[];
-    /** 選んだ種類の注意書き */
-    kindNote: string;
-    hours: string;
-    price: string;
-    /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
-    cancel: string | null;
-    next: string;
-  } | null;
-  back: string;
-}): Html => html`
-<h1>${v.name}</h1>
-<section><h2>${v.title}</h2>
-${
-  v.slot
-    ? html`${v.slot.picks.map(pickList)}
-${v.slot.kindNote ? html`<p class="hint">${v.slot.kindNote}</p>` : ""}
-<p class="total"><span>${v.slot.hours}</span> <span>${v.slot.price}</span></p>
-<a class="btn" href="${v.slot.next}">この内容で進む</a>
-<p class="hint">支払いは当日、施設で。いま予約して取り消${
-        v.slot.cancel ? `すと、キャンセル料が ${v.slot.cancel}かかります。` : "しても、キャンセル料はかかりません。"
-      }</p>`
-    : html`<p role="alert">この時間は、空いていません。表に戻って、ほかの時間を選んでください。</p>`
-}</section>
-<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>`;
-
-/** 予約の内容。place は施設とコート */
-type Booked = { day: string; hours: string; place: string; price: string; fees: string };
-const bookedHead = ({ day, hours, place }: Booked) => html`<h2>${day} <span class="keep">${hours}</span></h2>
-<p>${place}</p>`;
-const priceRows = ({ price, fees }: Booked) => html`<dt>料金</dt><dd><strong>${price}</strong></dd>
+/** 予約の内容。place は施設とコート、memberNote は、メンバーの料金のこと */
+type Booked = { day: string; hours: string; place: string; price: string; memberNote?: string; fees: string };
+const priceRows = ({
+  price,
+  memberNote,
+  fees,
+}: Booked) => html`<dt>料金</dt><dd><strong>${price}</strong>${memberNote ? html`<br><span class="sub">${memberNote}</span>` : ""}</dd>
 <dt>支払い</dt><dd>当日、施設で支払う</dd>
 <dt>キャンセル料</dt><dd>${fees}</dd>`;
+
+/**
+ * 名前と電話番号の欄。施設のメンバーなら、施設に登録してあるものを使う。スタッフがアドレスを打ち間違えて登録すると、別の人が開くので、
+ * 登録してある名前と電話番号は出さない
+ */
+const contactFields = (v: {
+  isMember: boolean;
+  values: Record<string, string>;
+  errors: FieldError[];
+  /** 施設の電話番号 */
+  phone: string;
+  tel: string;
+}) =>
+  v.isMember
+    ? html`<p>名前と電話番号は、メンバーとして施設に登録してあるものを使います。変えるときは、${facilityContact(v)}へご連絡ください。</p>`
+    : html`${lineField({ id: "name", label: "名前", value: v.values["name"] ?? "", errors: v.errors, required: true, autocomplete: "name", maxlength: 60 })}
+${lineField({ id: "phone", label: "電話番号", value: v.values["phone"] ?? "", errors: v.errors, required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}`;
 
 /**
  * 名前と連絡先を入れ、金額を確かめて確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる）。
  * チーム名が空のあいだは、CSS で、表に出すかの欄を隠す（空かどうかは、空白の placeholder が出ているかで見分ける）
  */
 export const bookBody = (
-  v: Booked & {
-    /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
-    guest: { email: string; change: string } | null;
-    action: string;
-    values: Record<string, string>;
-    errors: FieldError[];
-    notice: string | null;
-    /** いま取り消すときのキャンセル料。かからなければ null */
-    cancel: string | null;
-    terms: string;
-    back: string;
-  },
+  v: Booked &
+    Parameters<typeof contactFields>[0] & {
+      /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
+      guest: { email: string; change: string } | null;
+      action: string;
+      notice: string | null;
+      /** いま取り消すときのキャンセル料。かからなければ null */
+      cancel: string | null;
+      terms: string;
+      back: string;
+    },
 ): Html => html`
 <h1>確かめて、確定する</h1>
 ${errorSummary(v.errors)}${alert(v.notice)}
 <section>${bookedHead(v)}
 ${v.guest ? html`<p class="hint">確認のメールは、${v.guest.email} に送ります。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
 <form method="post" action="${v.action}" class="stack" novalidate>
-${lineField({ id: "name", label: "名前", value: v.values["name"] ?? "", errors: v.errors, required: true, autocomplete: "name", maxlength: 60 })}
-${lineField({ id: "phone", label: "電話番号", value: v.values["phone"] ?? "", errors: v.errors, required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}
+${contactFields(v)}
 <div class="team">
 ${lineField({ id: "teamName", label: "チーム名", hint: "なくてもかまいません。", value: v.values["teamName"] ?? "", errors: v.errors, autocomplete: "off", maxlength: 30, placeholder: " " })}
 ${checkField({ id: "showName", label: "スケジュール表に、チーム名を出す（ほかの人にも見えます）", checked: v.values["showName"] === "1" })}
@@ -116,6 +86,8 @@ export const bookedBody = (
     isGuest: boolean;
     phone: string;
     tel: string;
+    /** 予約の一覧 */
+    list: string;
     back: string;
   },
 ): Html => html`
@@ -124,6 +96,7 @@ ${alert(v.again ? "先に確定した予約です。後から入れた内容は�
 <section>${bookedHead(v)}
 <dl><dt>受付番号</dt><dd class="big">${v.code}</dd>
 ${priceRows(v)}</dl></section>
-<p>${v.mailed ? "確認のメールを送りました。" : ""}変更と取り消しは、施設（電話 <a class="keep" href="tel:${v.tel}">${v.phone}</a>）へご連絡ください。</p>
-<a class="btn" href="${v.back}">スケジュールに戻る</a>
+<p>${v.mailed ? "確認のメールを送りました。" : ""}開始の時刻まで、予約の一覧から取り消せます。日時を変えたいときは、${facilityContact(v)}へご連絡ください。</p>
+<div class="stack"><a class="btn" href="${v.list}">予約の一覧を見る</a>
+<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a></div>
 ${v.isGuest ? joinForm : ""}`;

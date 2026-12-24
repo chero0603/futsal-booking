@@ -1,9 +1,9 @@
-// 台帳の、予約を入れる欄と直す欄（/assets/ledger.js）。電話番号・日時・コート・種類・回数・料金を変えたら、同じフォームを
+// 台帳の、予約を入れる欄と直す欄（/assets/ledger.js）。お客さん・日時・コート・種類・回数・料金を変えたら、同じフォームを
 // do=draft で送り、お客さんの名前と料金と空きの入った画面を受け取って、欄と表を差し替える（保存するのは、ボタンを押したときだけ）。
 // 受け取れなければ何もしない。ボタンを押したときに、サーバーが同じことをして、確かめてもらう
 // （src/features/ledger/new.ts・edit.ts）
 {
-  const SOURCES = ["phone", "date", "start", "end", "court", "kind", "weeks", "price"];
+  const SOURCES = ["phone", "name", "email", "date", "start", "end", "court", "kind", "weeks", "price"];
   const form = document.querySelector("form[data-draft]");
   /** 欄（.field）か、隠した値（input）の、入力そのもの */
   const controlOf = (el) => (el.matches("input") ? el : el.querySelector("input, select, textarea"));

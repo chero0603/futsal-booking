@@ -1,16 +1,13 @@
-// お客さんが施設をさがす画面（src/features/search）。名前のさがし方と近い順の決まりは test/area.test.ts。決まりは docs/booking.md
+// お客さんが施設をさがす画面（src/features/search）。名前のさがし方と近い順の決まりは test/area.test.ts、日にちと空いている時刻は
+// test/open-times-screens.test.ts。決まりは docs/booking.md
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
-import { addTenant, screen, signedIn } from "./flows.ts";
+import { booking, log, noMail } from "./booking.ts";
+import { lastCode, screen, signedIn, TARO } from "./flows.ts";
+import { lend, open } from "./search.ts";
 
-/** 公開している施設を足す。id は、施設のページのアドレスにも使う */
-function open(app: App, id: string, name: string, city: string, access = "") {
-  addTenant(app, id, name);
-  app.db
-    .prepare(`UPDATE "facility" SET "slug" = ?, "city" = ?, "access" = ?, "publishedAt" = 'x' WHERE "tenantId" = ?`)
-    .run(id, city, access, id);
-}
 /** 江東区・市川市・横浜市・八王子市・広島県府中市に、施設のあるアプリ */
 function opened(t: TestContext) {
   const app = startApp(t);
@@ -206,7 +203,50 @@ test("公開していない施設と停止中の施設は、数にも一覧に�
     assert.doesNotMatch((await tab.get(path)).text, /<strong>(かくれ|とまり)/, path);
 });
 
-test("お客さんのメニューに「さがす」が出て、さがす画面と施設のページで印が付く", async (t) => {
+test("会員には、前に予約した施設が、文字の欄のすぐ下に、新しい順に 3 つまで出る。会員でない人には出さない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const GUEST = "hanako@example.jp";
+  for (const [i, [id, name]] of [
+    ["umi", "うみ"],
+    ["ichi", "いち"],
+    ["yoko", "よこ"],
+    ["hachi", "はち"],
+  ].entries()) {
+    if (!id || !name) continue;
+    open(app, id, name, "13108");
+    lend(app, id, ["A"]);
+    if (i === 0) assert.doesNotMatch((await tab.get("/")).text, /前に予約した施設/, "まだ予約が無いとき");
+    for (const email of [TARO, GUEST])
+      await bookingStore(app.bindings.DB).add(
+        id,
+        booking({
+          courtId: `${id}-A`,
+          customer: { name: "山田 太郎", phone: "09011112222", email },
+          ...(email === GUEST ? { startAt: new Date("2026-12-25T01:00Z"), endAt: new Date("2026-12-25T02:00Z") } : {}),
+        }),
+        log(),
+        noMail,
+        new Date(Date.UTC(2026, 11, 1 + i)),
+      );
+  }
+  const visited = (html: string) =>
+    /<\/form>\s*<nav class="visited" aria-labelledby="visited"><p id="visited" class="hint">前に予約した施設<\/p>(.*?)<\/nav>\s*<form method="post" action="\/near/s.exec(
+      html,
+    )?.[1] ?? "";
+  const links = (html: string) => all(visited(html), /<a href="([^"]*)"[^>]*>([^<]*)</g);
+  assert.deepEqual(links((await tab.get("/")).text), ["/f/hachi はち", "/f/yoko よこ", "/f/ichi いち"]);
+  // 選んだ日の表を開く
+  const dated = await tab.get("/?date=2026-12-13&time=night");
+  assert.equal(links(dated.text)[0], "/f/hachi?from=2026-12-13 はち");
+
+  const guest = app.browser();
+  await guest.post("/login/email", { email: GUEST });
+  await guest.post("/login/email/verify", { otp: lastCode(app) });
+  assert.match((await guest.get("/reservations")).text, /はち/, "本人は確かめてある");
+  for (const other of [guest, app.browser()]) assert.doesNotMatch((await other.get("/")).text, /前に予約した施設/);
+});
+
+test("お客さんのメニューに「さがす」と「予約の一覧」が出て、いまの画面に印が付く", async (t) => {
   const { app, tab } = await signedIn(t);
   open(app, "umi", "うみ", "13108");
   const menu = async (who: typeof tab, path: string) =>
@@ -215,9 +255,12 @@ test("お客さんのメニューに「さがす」が出て、さがす画面�
       /<a href="([^"]*)"([^>]*)>/g,
     );
   const guest = app.browser();
+  const LIST = "/reservations";
+  const current = (path: string) => `${path}  aria-current="page"`;
   for (const path of ["/", "/area/13", "/search?q=港町駅", "/f/umi", "/f/umi/guide"])
-    assert.deepEqual(await menu(guest, path), ['/  aria-current="page"', "/login"], path);
-  assert.deepEqual(await menu(guest, "/login"), ["/", '/login  aria-current="page"']);
-  assert.deepEqual(await menu(tab, "/mypage"), ["/", '/mypage  aria-current="page"']);
-  assert.deepEqual(await menu(guest, "/help/recovery"), ["/", "/login"]);
+    assert.deepEqual(await menu(guest, path), [current("/"), LIST, "/login"], path);
+  assert.deepEqual(await menu(guest, "/login"), ["/", LIST, current("/login")]);
+  assert.deepEqual(await menu(tab, "/mypage"), ["/", LIST, current("/mypage")]);
+  assert.deepEqual(await menu(tab, LIST), ["/", current(LIST), "/mypage"]);
+  assert.deepEqual(await menu(guest, "/help/recovery"), ["/", LIST, "/login"]);
 });

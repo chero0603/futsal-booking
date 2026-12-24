@@ -1,26 +1,44 @@
-// お客さんが、ネットでコートを予約する（docs/booking.md「ネットの予約」）。スケジュール表の ○ から枠を選び（slot）、名前と金額を
-// 確かめて確定し（book）、受付番号を受け取る（booked）。選んで料金を見る所までは、だれでも進める。その先は、ログインするか、
-// メールアドレスを確かめた人だけ
+// お客さんが、ネットでコートを予約する（docs/booking.md「ネットの予約」）。スケジュール表で選んだ枠（features/facility）の、名前と
+// 金額を確かめて確定し（book）、受付番号を受け取る（booked）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { Hono } from "hono";
 import { z } from "zod";
-import { type BookingDay, checkBooking, codeText, MAX_AHEAD, pressedSlot } from "../../domain/booking.ts";
+import { type BookingDay, checkBooking, codeText, MAX_AHEAD } from "../../domain/booking.ts";
 import { bookedMail } from "../../domain/booking-mail.ts";
-import { type CancelFee, feeAt, feeText, sortFees } from "../../domain/cancel-fee.ts";
-import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
+import { type CancelFee, chargeText, feeText, sortFees } from "../../domain/cancel-fee.ts";
+import { DAY_END, yen } from "../../domain/court-rate.ts";
+import { memberText } from "../../domain/customer.ts";
 import { maskEmail } from "../../domain/email.ts";
-import { duration } from "../../domain/facility.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
-import { fullDate, periodParts, placeText } from "../../domain/schedule.ts";
-import { actorOf } from "../../http/actor.ts";
+import { periodParts, placeText } from "../../domain/schedule.ts";
+import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Facility, onFacility, phoneLink, type Visitor, visitorOf, weekPath } from "../../http/facility.ts";
+import {
+  bookPath,
+  dayPath,
+  type Facility,
+  memberOf,
+  onFacility,
+  phoneLink,
+  type Slot,
+  slotQuery,
+  type Visitor,
+  visitorOf,
+  weekPath,
+} from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
-import { type Checked, checked, checkForm, customerName, customerPhone, teamName } from "../../http/forms.ts";
+import {
+  type Checked,
+  checked,
+  checkValues,
+  customerName,
+  customerPhone,
+  sentValues,
+  teamName,
+} from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
-import { dayId } from "../../http/schedule.ts";
-import { withNext } from "../../http/session.ts";
+import { RESERVATIONS, withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
-import { bookBody, bookedBody, type Picks, slotBody } from "./views.ts";
+import { bookBody, bookedBody } from "./views.ts";
 
 export const booking = new Hono<AppEnv>();
 
@@ -29,27 +47,11 @@ const CHANGED = "料金かキャンセル料が変わりました。新しい金
 
 // ---------- 枠 ----------
 
-/** 枠を表す URL の値。時刻は、0 時からの分。○ を押したときは、end と kind が無い */
-const minutes = z.coerce.number().int().min(0).max(DAY_END);
-const slotQuery = z.object({
-  court: z.string(),
-  date: z.iso.date(),
-  start: minutes,
-  end: minutes.catch(0),
-  kind: z.string().catch(""),
-});
-type SlotQuery = z.infer<typeof slotQuery>;
 /** 開いた枠。day は、その日の空き */
-type Opened = { facility: Facility; court: Facility["courts"][number]; day: BookingDay; asked: SlotQuery };
-type Slot = NonNullable<ReturnType<typeof pressedSlot>>;
+type Opened = { facility: Facility; court: Facility["courts"][number]; day: BookingDay; asked: Slot };
 
-const slotPath = ({ path }: Facility, page: "slot" | "book", v: SlotQuery) =>
-  `${path}/${page}?${new URLSearchParams({ ...v, start: String(v.start), end: String(v.end) })}`;
-const spanOf = ({ date, start, end }: SlotQuery) => ({ startAt: timeOf(date, start), endAt: timeOf(date, end) });
-const backTo = ({ facility, day }: Opened) => `${weekPath(facility, day.date)}#${dayId(day.date)}`;
+const spanOf = ({ date, start, end }: Slot) => ({ startAt: timeOf(date, start), endAt: timeOf(date, end) });
 const feesText = (fees: CancelFee[]) => sortFees(fees).map(feeText).join("、") || "かかりません";
-/** いま取り消すときのキャンセル料（例: 9,000円（50%））。かからなければ null */
-const cancelText = ({ fee, percent }: ReturnType<typeof feeAt>) => (fee ? `${yen(fee)}（${percent}%）` : null);
 
 /** URL の枠を開いて、run に進む。形の違う値と、出していないコートは 404 */
 const onSlot = (run: (c: C, o: Opened) => Response | Promise<Response>) =>
@@ -63,84 +65,12 @@ const onSlot = (run: (c: C, o: Opened) => Response | Promise<Response>) =>
     return run(c, { facility, court, asked, day: { date, courts, kinds, uses, rules: facility, now: new Date() } });
   });
 
-/** 選択肢。どれかを選ぶと、ほかの選んだものを保ったまま、枠を開き直す。はじまりを替えたら、長さを保つ */
-function picksOf({ facility, court, asked }: Opened, slot: Slot): Picks[] {
-  const { start, end, kind } = slot;
-  const to = (over: Partial<SlotQuery>) => slotPath(facility, "slot", { ...asked, start, end, kind, ...over });
-  const kinds = slot.kinds.map(({ id, name, price }) => ({
-    label: name,
-    note: price === null ? "この時間は選べません" : yen(price),
-    href: price === null ? null : to({ kind: id }),
-    current: id === kind,
-  }));
-  return [
-    {
-      id: "start",
-      label: "はじまり",
-      options: slot.starts.map((at) => ({
-        label: clock(at),
-        href: to({ start: at, end: at + end - start }),
-        current: at === start,
-      })),
-    },
-    {
-      id: "end",
-      label: "おわり",
-      options: slot.ends.map((at) => ({
-        label: clock(at),
-        note: duration(at - start),
-        href: to({ end: at }),
-        current: at === end,
-      })),
-    },
-    {
-      id: "court",
-      label: "コート",
-      options: slot.courts.map(({ id, name, free }) => ({
-        label: name,
-        note: free ? "" : "空いていません",
-        href: free ? to({ court: id }) : null,
-        current: id === court.id,
-      })),
-    },
-    ...(kinds.length > 1 ? [{ id: "kind", label: "料金の種類", options: kinds }] : []),
-  ];
-}
-
-/** 選んだ枠と、その料金 */
-function slotView(o: Opened, slot: Slot) {
-  const { facility, day, asked } = o;
-  const { start, end, kind, price } = slot;
-  const booked = { price, fees: facility.courtFees, startAt: timeOf(day.date, start) };
-  return {
-    picks: picksOf(o, slot),
-    kindNote: day.kinds.find(({ id }) => id === kind)?.note ?? "",
-    hours: `${clock(start)}〜${clock(end)}`,
-    price: yen(price),
-    cancel: cancelText(feeAt(booked, day.now)),
-    next: slotPath(facility, "book", { ...asked, start, end, kind }),
-  };
-}
-
-booking.get(
-  "/f/:slug/slot",
-  onSlot((c, o) => {
-    const { facility, court, day, asked } = o;
-    const slot = pressedSlot(day, court, asked);
-    const body = slotBody({
-      name: facility.name,
-      title: `${fullDate(day.date)} ${court.name}`,
-      back: backTo(o),
-      slot: slot && slotView(o, slot),
-    });
-    return render(c, facility.name, body);
-  }),
-);
-
 // ---------- 確かめて、確定する ----------
 
 /** 確定できるときの、料金とキャンセル料 */
 type Offer = Extract<ReturnType<typeof checkBooking>, { price: number }>;
+/** 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限 */
+type Applicant = Visitor & { member: Awaited<ReturnType<typeof memberOf>> };
 const bookForm = z.object({ name: customerName, phone: customerPhone, teamName, showName: checked });
 /** 確かめる画面から送られた値 */
 type Sent = Checked<z.infer<typeof bookForm>>;
@@ -153,7 +83,7 @@ const full = (c: C, o: Opened) =>
     messageBody({
       heading: "これ以上は、予約できません",
       text: `先の予約は、1 つの施設で ${MAX_AHEAD} 件までです。どれかが終わるか、取り消すと、また予約できます。`,
-      href: backTo(o),
+      href: dayPath(o.facility, o.asked.date),
       link: "スケジュールに戻る",
     }),
   );
@@ -176,21 +106,23 @@ async function lost(c: C, o: Opened, who: Visitor, error: "taken" | "closed" | "
 }
 
 /** 確定できるかを確かめる。できなければ、そのときの画面を返す。sent は、確定するときに送られた値（見せた金額も入っている） */
-async function offerOf(c: C, o: Opened, who: Visitor, sent?: Sent): Promise<Offer | Response> {
+async function offerOf(c: C, o: Opened, who: Applicant, sent?: Sent): Promise<Offer | Response> {
   const { facility, court, day, asked } = o;
+  const memberUntil = who.member?.memberUntil ?? null;
   const ahead = await c.var.store.ownBookings.ahead(facility.tenantId, who, day.now);
-  const check = checkBooking(day, court, asked, { fees: facility.courtFees, ahead, shown: sent?.sent["terms"] });
+  const given = { fees: facility.courtFees, ahead, shown: sent?.sent["terms"] };
+  const check = checkBooking(day, court, { ...asked, memberUntil }, given);
   return check.result === "ok" || check.result === "changed" ? check : lost(c, o, who, check.result, sent);
 }
 
 /** 本人の確認の後に、同じ枠の画面へ戻る、ログイン画面の URL */
-const loginPath = ({ facility, asked }: Opened) => withNext("/login", slotPath(facility, "book", asked));
+const loginPath = ({ facility, asked }: Opened) => withNext("/login", bookPath(facility, asked));
 
 type Filled = { values: Record<string, string>; errors?: FieldError[]; notice?: string | null };
 function bookPage(
   c: C,
   o: Opened,
-  who: Visitor,
+  { member, ...who }: Applicant,
   { price, cancel, terms }: Offer,
   { values, errors = [], notice = null }: Filled,
 ) {
@@ -198,26 +130,29 @@ function bookPage(
   const kind = facility.kinds.length > 1 ? facility.kinds.find(({ id }) => id === asked.kind)?.name : undefined;
   const body = bookBody({
     guest: who.userId === null ? { email: maskEmail(who.email), change: loginPath(o) } : null,
-    action: slotPath(facility, "book", asked),
+    isMember: member !== null,
+    ...phoneLink(facility),
+    action: bookPath(facility, asked),
     ...periodParts(spanOf(asked)),
     place: [facility.name, court.name, ...(kind ? [kind] : [])].join("・"),
     price: yen(price),
+    memberNote: member ? memberText(member.memberUntil, asked.date) : "",
     fees: feesText(facility.courtFees),
-    cancel: cancelText(cancel),
+    cancel: chargeText(cancel),
     terms,
     values,
     errors,
     notice,
-    back: backTo(o),
+    back: dayPath(facility, asked.date),
   });
   return render(c, TITLE, body, { form: true, status: errors.length || notice ? 400 : 200 });
 }
 
 /** 本人を確かめていなければ、確かめた後に、同じ枠の画面へ戻ってもらう */
-const onBook = (run: (c: C, o: Opened, who: Visitor) => Promise<Response>) =>
+const onBook = (run: (c: C, o: Opened, who: Applicant) => Promise<Response>) =>
   onSlot(async (c, o) => {
     const who = await visitorOf(c);
-    return who ? run(c, o, who) : c.redirect(loginPath(o));
+    return who ? run(c, o, { ...who, member: await memberOf(c, o.facility, who) }) : c.redirect(loginPath(o));
   });
 
 booking.get(
@@ -239,12 +174,14 @@ booking.get(
 booking.post(
   "/f/:slug/book",
   onBook(async (c, o, who) => {
-    const v = await checkForm(c, bookForm);
+    const sent = await sentValues(c);
+    // メンバーの名前と電話番号は、送られたものを使わない
+    const v = checkValues(bookForm, { ...sent, ...who.member });
     const offer = await offerOf(c, o, who, v);
     if (offer instanceof Response) return offer;
     const notice = offer.result === "changed" ? CHANGED : null;
-    if (!v.ok) return bookPage(c, o, who, offer, { values: v.sent, errors: v.errors, notice });
-    if (notice) return bookPage(c, o, who, offer, { values: v.sent, notice });
+    if (!v.ok) return bookPage(c, o, who, offer, { values: sent, errors: v.errors, notice });
+    if (notice) return bookPage(c, o, who, offer, { values: sent, notice });
     const { facility, court, asked } = o;
     const { courtFees: fees } = facility;
     const { name, phone, ...team } = v.data;
@@ -262,7 +199,7 @@ booking.post(
         memo: "",
         times: [{ ...time, detail: placeText(court.name, time) }],
       },
-      { actor: userId === null ? actorOf(c, "guest", "") : actorOf(c, "member", userId) },
+      { actor: visitorActor(c, userId) },
       ([code = ""]) => (email ? bookedMail(c.env.config, { ...place, to: email }, [{ ...time, code }], fees) : null),
     );
     // 確かめた後に、ほかの人が先に入れたか、自分の別の予約で上限に達した
@@ -280,8 +217,10 @@ booking.get(
     const who = await visitorOf(c);
     if (!who) return c.redirect(withNext("/login", c.req.path));
     const isGuest = who.userId === null;
-    const booked = await c.var.store.ownBookings.find(facility.tenantId, c.req.param("id") ?? "", who);
-    if (!booked) return c.notFound();
+    const booked = await c.var.store.ownBookings.find(c.req.param("id") ?? "", who);
+    if (booked?.tenantId !== facility.tenantId) return c.notFound();
+    // 取り消した後に、戻って開いたとき
+    if (booked.status === "canceled") return c.redirect(RESERVATIONS);
     const body = bookedBody({
       ...periodParts(booked),
       place: `${facility.name}・${booked.court}`,
@@ -292,6 +231,7 @@ booking.get(
       mailed: who.email !== null,
       isGuest,
       ...phoneLink(facility),
+      list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),
     });
     return render(c, TITLE, body, { form: isGuest });

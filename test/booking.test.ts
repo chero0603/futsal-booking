@@ -6,11 +6,15 @@ import {
   BOOKING_STATUSES,
   type BookingContent,
   type BookingDay,
+  canCancel,
   changeText,
   checkBooking,
+  checkCancel,
   codeText,
+  customerText,
   isActive,
   isOpen,
+  longestCourt,
   MAX_AHEAD,
   newCode,
   pressedSlot,
@@ -35,6 +39,11 @@ test("受付番号は、読み上げやすく 4 桁ずつに分けて出す", ()
 test("予約の状態は、受付の前・受付済み・来なかった・取り消した。直すことと取り消すことができるのは、はじめの 2 つ", () => {
   assert.deepEqual(BOOKING_STATUSES, ["booked", "arrived", "noShow", "canceled"]);
   assert.deepEqual(BOOKING_STATUSES.filter(isActive), ["booked", "arrived"]);
+});
+
+test("お客さんの名前は、敬称を付けて出す。退会して名前の無い人は、退会したと分かるように書く", () => {
+  assert.deepEqual([customerText("山田 太郎"), customerText("山田 太郎", " 様")], ["山田 太郎", "山田 太郎 様"]);
+  assert.deepEqual([customerText(""), customerText("", " 様")], ["退会したお客さん", "退会したお客さん"]);
 });
 
 test("予約を直した記録には、変わった所だけを、前と後で書く。チーム名とメモは、変えたことだけを書く", () => {
@@ -93,14 +102,20 @@ const SLOT = z
   .nullable();
 type Slot = ReturnType<typeof slotOf>;
 /** はじめのコートを、頼まれた時間で借りる */
-const pick = (start: number, end = 0, over: Partial<BookingDay> = {}, kind = "general") => {
+const pick = (
+  start: number,
+  end = 0,
+  over: Partial<BookingDay> = {},
+  kind = "general",
+  memberUntil: string | null = null,
+) => {
   const asked = day(over);
-  return shaped(SLOT, slotOf(asked, first(asked), { start, end, kind }));
+  return shaped(SLOT, slotOf(asked, first(asked), { start, end, kind, memberUntil }));
 };
 /** 表の ○ を押して、はじめのコートを選ぶ */
-const press = (start: number, over: Partial<BookingDay> = {}, end = 0) => {
+const press = (start: number, over: Partial<BookingDay> = {}, end = 0, memberUntil: string | null = null) => {
   const asked = day(over);
-  return shaped(SLOT, pressedSlot(asked, first(asked), { start, end, kind: "general" }));
+  return shaped(SLOT, pressedSlot(asked, first(asked), { start, end, kind: "general", memberUntil }));
 };
 /** 選んだ時間（例: 19:00-21:00）と、選べる時刻 */
 const span = (slot: Slot) => slot && `${clock(slot.start)}-${clock(slot.end)}`;
@@ -117,8 +132,9 @@ test("枠を選ぶと、おわりは、いちばん短い時間から、長さ�
   for (const [end, picked] of [
     [0, "15:00-17:00"],
     [h(16), "15:00-16:00"],
+    [h(15, 30), "15:00-16:00"],
     [h(18, 30), "15:00-18:30"],
-    [h(19, 30), "15:00-17:00"],
+    [h(19, 30), "15:00-19:00"],
     [h(15), "15:00-17:00"],
     [h(14), "15:00-17:00"],
   ] as const)
@@ -128,13 +144,15 @@ test("枠を選ぶと、おわりは、いちばん短い時間から、長さ�
   assert.equal(span(pick(h(15), 0, { rules: { ...NET, minMinutes: 150 } })), "15:00-17:30");
 });
 
-test("使えない時刻を頼まれたら、次に空いている時刻にする。その日に空きが無ければ、選べない", () => {
+test("使えない時刻を頼まれたら、はじまりは次に空いている時刻、おわりは頼まれた時刻の手前までにする。その日に空きが無ければ、選べない", () => {
   const uses = [use("A", h(12), h(19)), use("A", h(22), h(23))];
   const over = { uses, rules: STAFF };
   assert.equal(starts(pick(h(19), 0, over)), "10:00 10:30 11:00 11:30 19:00 19:30 20:00 20:30 21:00 21:30");
   for (const [start, end, picked] of [
     [h(19), h(22), "19:00-22:00"],
-    [h(19), h(22, 30), "19:00-21:00"],
+    [h(19), h(22, 30), "19:00-22:00"],
+    [h(18), h(20), "19:00-20:00"],
+    [h(12), h(14), "19:00-21:00"],
     [h(10, 30), 0, "10:30-12:00"],
     [h(12), 0, "19:00-21:00"],
     [h(19, 15), 0, "19:30-21:30"],
@@ -242,6 +260,30 @@ test("お客さんが頼んだ時刻が空いていなければ、ほかの時�
   assert.equal(press(h(19), { now: at("2026-10-25", 0) }), null, "61 日先");
 });
 
+test("時刻だけで選ぶと、そこからいちばん長く借りられるコートになる。同じ長さなら、1 面のコートを先に、並び順で選ぶ", () => {
+  const joined = court("AB", { parts: ["A", "B"] });
+  const from = (start: number, over: Partial<BookingDay> = {}) =>
+    longestCourt(day({ courts: [joined, court("A"), court("B")], ...over }), start)?.id;
+  assert.equal(from(h(19)), "A");
+  assert.equal(from(h(19), { courts: [court("B"), joined, court("A")] }), "B");
+  assert.equal(from(h(19), { uses: [use("A", h(21), h(23))] }), "B", "A は 2 時間まで、B は 4 時間");
+  assert.equal(from(h(19), { uses: [use("A", h(19), h(20)), use("B", h(20), h(21))] }), "B", "A からは借りられない");
+  const short = court("A", { rates: [rate(h(10), h(20))] });
+  assert.equal(from(h(19), { courts: [short, joined] }), "AB", "つなげて貸すコートのほうが長い");
+  // 長さの上限（4 時間）より先まで空いていても、長くは借りられない
+  const late = court("B", { rates: [rate(h(10), h(24))] });
+  assert.equal(from(h(19), { courts: [court("A"), late] }), "A");
+  assert.equal(from(h(20), { courts: [court("A"), late] }), "B");
+  const none: [number, Partial<BookingDay>, string][] = [
+    [h(19), { uses: [use("A", h(19), h(20)), use("B", h(19), h(20))] }, "どれもふさがっている"],
+    [h(19, 15), {}, "刻みに無い時刻"],
+    [h(22, 30), {}, "いちばん短い時間が取れない"],
+    [h(15), { date: TODAY }, "締め切りを過ぎた"],
+    [h(19), { courts: [] }, "コートが無い"],
+  ];
+  for (const [start, over, why] of none) assert.equal(from(start, over), undefined, why);
+});
+
 const FEES: CancelFee[] = [
   { unit: "day", before: 0, percent: 100 },
   { unit: "day", before: 3, percent: 50 },
@@ -257,7 +299,7 @@ const check = (
     checkBooking(
       target,
       first(target),
-      { start: h(19), end: h(21), kind: "general", ...asked },
+      { start: h(19), end: h(21), kind: "general", memberUntil: null, ...asked },
       { fees, ahead, shown },
     ),
   );
@@ -295,6 +337,33 @@ test("料金は、確定するときに計算し直す。見せた料金かキ�
   assert.equal(check({ shown, fees: [] }, { courts: [court("A", { rates: free })] }).result, "ok");
 });
 
+// pick は電話（台帳）、press と check は会員と登録なし（ネットで、選ぶときと確定するとき）が使う
+test("利用日が期限の日までなら、会員・登録なし・電話のどの予約でも、メンバーの料金になる。期限の次の日からは、ビジターの料金", () => {
+  const rates = [rate(h(10), h(23), EVERY_DAY, { general: price, student })];
+  const over = { courts: [court("A", { rates })], kinds: BOTH };
+  for (const [until, general, students] of [
+    [FRIDAY, 14000, 8000],
+    ["2026-12-24", 16000, 10000],
+  ] as const) {
+    const slot = pick(h(19), h(21), over, "student", until);
+    assert.equal(slot?.price, students, until);
+    assert.deepEqual(slot?.kinds, [
+      { id: "general", name: "一般", price: general },
+      { id: "student", name: "学生", price: students },
+    ]);
+    assert.equal(press(h(19), over, h(21), until)?.price, general, until);
+    const shown = `${general.toLocaleString("ja-JP")}円、いま取り消すと 0円`;
+    assert.deepEqual(check({ memberUntil: until, fees: [], shown }, over), {
+      result: "ok",
+      price: general,
+      cancel: { percent: 0, fee: 0 },
+      terms: shown,
+    });
+  }
+  // 見ている間に、施設がメンバーに登録した
+  assert.equal(check({ memberUntil: FRIDAY, shown: TERMS }).result, "changed");
+});
+
 test("先に予約が入ったか、受けられなくなった枠は、確定できない。そのわけも分かる", () => {
   const result = (...args: Parameters<typeof check>) => check({ shown: TERMS, ...args[0] }, args[1]).result;
   assert.equal(result(), "ok");
@@ -319,4 +388,53 @@ test("1 回の予約は 1 コートで、1 人が持てる先の予約は、1 �
   // つなげて貸すコートも 1 コートと数える。枠のほかのコートは選べるだけで、料金は選んだコートの分だけ
   const courts = [court("AB", { parts: ["A", "B"] }), court("A"), court("B")];
   assert.deepEqual(check({ shown: TERMS, ahead: 9 }, { courts }), { result: "ok", ...OFFER });
+});
+
+/** A コートの、金曜の 19〜21 時の予約。3 日前から 50%、開始の 3 時間前から 100% のキャンセル料がかかる */
+const BOOKED = {
+  court: "Aコート",
+  startAt: at(FRIDAY, h(19)),
+  endAt: at(FRIDAY, h(21)),
+  price: 16000,
+  fees: [
+    { unit: "day", before: 3, percent: 50 },
+    { unit: "hour", before: 3, percent: 100 },
+  ] satisfies CancelFee[],
+  status: "booked" as const,
+};
+
+test("本人は、開始の時刻まで取り消せる。受付済みでも同じ。来なかった予約と、取り消した予約は、取り消せない", () => {
+  const before = new Date(BOOKED.startAt.getTime() - 1);
+  for (const status of BOOKING_STATUSES) {
+    const isActive = status === "booked" || status === "arrived";
+    assert.equal(canCancel({ ...BOOKED, status }, before), isActive, status);
+    assert.equal(canCancel({ ...BOOKED, status }, BOOKED.startAt), false, status);
+  }
+});
+
+test("取り消す前に、その時点のキャンセル料を見せる。見せた後に、段か予約の内容が変わったら、確定せずに見せ直す", () => {
+  const early = at("2026-12-21", h(23, 59));
+  const free = "Aコート 2026-12-25 19:00〜21:00 0円";
+  assert.deepEqual(checkCancel(BOOKED, early), {
+    result: "changed",
+    charge: { percent: 0, fee: 0 },
+    terms: free,
+  });
+  assert.deepEqual(checkCancel(BOOKED, early, free).result, "ok");
+  const half = { charge: { percent: 50, fee: 8000 }, terms: "Aコート 2026-12-25 19:00〜21:00 8,000円" };
+  const later = at("2026-12-22", 0);
+  assert.deepEqual(checkCancel(BOOKED, later, free), { result: "changed", ...half });
+  assert.deepEqual(checkCancel(BOOKED, later, half.terms), { result: "ok", ...half });
+  // スタッフが、別の日かコートに動かした
+  assert.equal(checkCancel({ ...BOOKED, court: "Bコート" }, early, free).result, "changed");
+  const moved = { ...BOOKED, startAt: at("2026-12-26", h(19)), endAt: at("2026-12-26", h(21)) };
+  assert.equal(checkCancel(moved, early, free).result, "changed");
+});
+
+test("取り消した予約と、開始の時刻を過ぎた予約では、キャンセル料を出さない", () => {
+  const now = at(TODAY, h(10));
+  assert.deepEqual(checkCancel({ ...BOOKED, status: "canceled" }, now), { result: "done" });
+  assert.deepEqual(checkCancel({ ...BOOKED, status: "canceled" }, BOOKED.endAt), { result: "done" });
+  assert.deepEqual(checkCancel({ ...BOOKED, status: "noShow" }, now), { result: "closed" });
+  assert.deepEqual(checkCancel(BOOKED, BOOKED.startAt), { result: "closed" });
 });

@@ -14,6 +14,7 @@ import {
   MIN_LENGTHS,
   STEPS,
 } from "../../domain/facility.ts";
+import { pointText } from "../../domain/place.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkForm, sentValues } from "../../http/forms.ts";
@@ -44,8 +45,10 @@ const guidePage = (c: C, o: OpenedSettings, sent: Record<string, string>, errors
 settings.get(
   SETTINGS,
   managed((c, o) => {
-    const { slug, about, city, address, access, phone } = o.facility;
-    return guidePage(c, o, { slug: slug ?? "", about, city: cityOf(city)?.label ?? "", address, access, phone });
+    const { slug, about, city, address, access, point, phone } = o.facility;
+    const cityName = cityOf(city)?.label ?? "";
+    const place = point ? pointText(point) : "";
+    return guidePage(c, o, { slug: slug ?? "", about, city: cityName, address, access, point: place, phone });
   }),
 );
 

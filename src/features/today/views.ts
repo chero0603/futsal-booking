@@ -30,7 +30,7 @@ export const todayBody = (v: {
   next: string | null;
   back: string | null;
   bookings: Row[];
-}): Html => html`
+}): Html => html`<div data-fresh>
 <h1>${v.heading}</h1>
 ${
   v.expiring.length
@@ -42,7 +42,8 @@ ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の日</a>`
 ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の日</a>` : ""}
 ${v.back ? html`<a href="${v.back}">今日に戻る</a>` : ""}
 </nav>
-${v.bookings.length ? html`<ol class="entries visits">${v.bookings.map(row)}</ol>` : html`<p>予約はありません。</p>`}`;
+${v.bookings.length ? html`<ol class="entries visits">${v.bookings.map(row)}</ol>` : html`<p>予約はありません。</p>`}
+</div>`;
 
 /** 受付の後は、押したボタンの所に状態の文が来る。続けて 2 回押しても、「戻す」には当たらない */
 const row = (b: Row) => html`<li id="b-${b.id}"${b.state ? html` class="done"` : ""}>

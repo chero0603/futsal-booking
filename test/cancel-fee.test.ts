@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   type CancelFee,
   cancelFee,
+  chargeText,
   FEE_STARTS,
   feeAt,
   feesError,
@@ -117,4 +118,10 @@ test("予約を取り消すときの規定のキャンセル料は、取り消�
   assert.deepEqual(at("2026-12-23", 0), { percent: 0, fee: 0 });
   assert.deepEqual(at("2026-12-24", 0), { percent: 50, fee: 4999 });
   assert.deepEqual(at("2026-12-25", 16 * 60), { percent: 100, fee: 9999 });
+});
+
+test("キャンセル料は、金額と割合で書く。0 円なら、かからない", () => {
+  assert.equal(chargeText({ percent: 50, fee: 8000 }), "8,000円（50%）");
+  assert.equal(chargeText({ percent: 0, fee: 0 }), null);
+  assert.equal(chargeText({ percent: 50, fee: 0 }), null, "料金が 0 円の予約");
 });

@@ -4,7 +4,20 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { STILL, staffMail } from "./browser.mjs";
-import { addFacility, fullDate, openAs, openCourts, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import {
+  addFacility,
+  fullDate,
+  hide,
+  isFresh,
+  openAs,
+  openCourts,
+  PHONE,
+  press,
+  textOf,
+  wait,
+  watch,
+  WIDE,
+} from "./facility.mjs";
 import { B, db, log, one, resetThrottle } from "./harness.mjs";
 import { codeOf, step } from "./helpers.mjs";
 
@@ -181,25 +194,95 @@ await step("「来なかった」を押すと、規定のキャンセル料が�
   assert.deepEqual(saved(first), ["booked", null], "ほかの予約は変わらない");
 });
 
-await step("メニューから、今日・台帳・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない", async () => {
-  const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
-  await page.goto(TOP);
-  assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), ["今日", "台帳", "設定", "アカウント"]);
-  for (const [name, path, heading] of [
-    ["台帳", "/staff/t/midori/schedule", "台帳"],
-    ["設定", "/staff/t/midori/settings", "設定"],
-    ["今日", "/staff/t/midori", `今日 ${fullDate(today)}`],
-    ["アカウント", "/staff/account", "アカウント"],
-  ]) {
-    await menuOf(page).getByRole("link", { name, exact: true }).click();
-    await page.waitForURL(B + path);
-    assert.equal(await page.locator("h1").innerText(), heading);
-    assert.equal(await menuOf(page).locator('[aria-current="page"]').innerText(), name);
-  }
-  const member = (await openAs(browser, MEMBER, problems)).page;
-  await member.goto(TOP);
-  assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), ["今日", "台帳", "アカウント"]);
-});
+await step(
+  "「今日」も、1 分ごとと、ほかの画面から戻ったときに新しくなる。見ている所と、押そうとしているボタンは変わらない",
+  async () => {
+    const phone = (await openAs(browser, OWNER, problems, PHONE)).page;
+    await phone.clock.install();
+    await phone.goto(TOP);
+    const next = hours[8];
+    const button = row(phone, next).getByRole("button", { name: "受付", exact: true });
+    await button.focus();
+    /** 押そうとしているボタンの、画面の上の位置と、行 */
+    const look = () =>
+      phone.evaluate(() => {
+        const { activeElement: focused } = document;
+        return { top: focused.getBoundingClientRect().top, row: focused.closest("li")?.id };
+      });
+    const before = await look();
+    const stays = async () => {
+      const { top, row: focused } = await look();
+      assert.equal(focused, `b-${next}`);
+      assert.ok(Math.abs(top - before.top) <= 2, `${before.top} から ${top} へ動いた`);
+    };
+    await stays();
+
+    // ほかの端末で受付し、上のほうに予約も 1 件入った
+    await page.goto(TOP);
+    await tap(page, hours[7], "受付", "受付済み");
+    const late = addBooking(today, "B", 12, 13, "後から 来た人");
+    await wait(phone, 60);
+    await row(phone, late).waitFor();
+    assert.equal(await row(phone, hours[7]).getByText("受付済み").count(), 1);
+    assert.equal(await phone.locator(".visits li").count(), 14);
+    await stays();
+    assert.equal(await isFresh(phone), true);
+
+    await hide(phone, true);
+    await tap(page, hours[7], "戻す", "受付");
+    for (const name of ["courtUse", "booking"]) db.prepare(`DELETE FROM "${name}" WHERE "id" = ?`).run(late);
+    await hide(phone, false);
+    await row(phone, late).waitFor({ state: "detached" });
+    assert.equal(await row(phone, hours[7]).getByText("受付済み").count(), 0);
+    await stays();
+    assert.equal(await isFresh(phone), true);
+
+    // 一番上に知らせが増えても、押そうとしているボタンは変わらない
+    const join = db.prepare(`UPDATE "tenantMember" SET "createdAt" = ? WHERE "id" = 'midori-${MEMBER}'`);
+    join.run(timeOf(addDays(today, -80), 0).toISOString());
+    await wait(phone, 60);
+    await phone.getByText("使い続けるかの確認が要るスタッフがいます").waitFor();
+    await stays();
+    assert.equal(await isFresh(phone), true);
+    join.run(new Date().toISOString());
+    await phone.context().close();
+  },
+);
+
+await step(
+  "メニューから、今日・台帳・お客さん・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない",
+  async () => {
+    const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
+    await page.goto(TOP);
+    assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), [
+      "今日",
+      "台帳",
+      "お客さん",
+      "設定",
+      "アカウント",
+    ]);
+    for (const [name, path, heading] of [
+      ["台帳", "/staff/t/midori/schedule", "台帳"],
+      ["お客さん", "/staff/t/midori/customers", "お客さん"],
+      ["設定", "/staff/t/midori/settings", "設定"],
+      ["今日", "/staff/t/midori", `今日 ${fullDate(today)}`],
+      ["アカウント", "/staff/account", "アカウント"],
+    ]) {
+      await menuOf(page).getByRole("link", { name, exact: true }).click();
+      await page.waitForURL(B + path);
+      assert.equal(await page.locator("h1").innerText(), heading);
+      assert.equal(await menuOf(page).locator('[aria-current="page"]').innerText(), name);
+    }
+    const member = (await openAs(browser, MEMBER, problems)).page;
+    await member.goto(TOP);
+    assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), [
+      "今日",
+      "台帳",
+      "お客さん",
+      "アカウント",
+    ]);
+  },
+);
 
 await step("「今日」の画面は、長い名前・チーム名・コートの名前でも、どの幅でも、自分の列からはみ出さない", async () => {
   const long = "MinatoEkimaeIndoorFutsalPark01".repeat(2);

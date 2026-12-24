@@ -36,7 +36,8 @@ export const bookedMail = (
     `${v.facility}で、次の予約を受け付けました。\n\n` +
       bookings.map((booked) => `${summary(v.court, booked)}${toPay(booked.price)}\n`).join("") +
       `キャンセル料：${sortFees(fees).map(feeText).join("、") || "かかりません"}\n\n` +
-      `変更や取り消しと、心当たりがない場合は、${contact(v)}へご連絡ください。`,
+      `取り消すときは、${appName}を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n` +
+      `日時を変えたい場合と、心当たりがない場合は、${contact(v)}へご連絡ください。`,
   ),
 });
 
@@ -69,14 +70,19 @@ export function changedMail(
   };
 }
 
-/** 施設が予約を取り消したときの知らせ */
-export const canceledMail = ({ appName }: AppConfig, v: BookingMail, booked: Booked, fee: number): Mail => ({
+/** 予約を取り消したときの知らせ。by は、施設が取り消したか、本人が取り消したか */
+export const canceledMail = (
+  { appName }: AppConfig,
+  v: BookingMail,
+  booked: Booked,
+  { fee, by }: { fee: number; by: "facility" | "customer" },
+): Mail => ({
   to: v.to,
   subject: `【${appName}】予約を取り消しました`,
   text: body(
     appName,
-    `${v.facility}が、次の予約を取り消しました。\n\n` +
+    `${v.facility}${by === "customer" ? "の" : "が"}、次の予約を取り消しました。\n\n` +
       `${summary(v.court, booked)}キャンセル料：${fee ? `${yen(fee)}（施設でお支払いください）` : "かかりません"}\n\n` +
-      `ご不明な点は、${contact(v)}へご連絡ください。`,
+      `${by === "customer" ? "心当たりがない場合" : "ご不明な点"}は、${contact(v)}へご連絡ください。`,
   ),
 });

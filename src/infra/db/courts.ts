@@ -12,6 +12,7 @@ const rate = z.object({
 });
 const courtRow = z.object({
   id: z.string(),
+  tenantId: z.string(),
   name: z.string(),
   note: z.string(),
   hidden: flag,
@@ -19,18 +20,18 @@ const courtRow = z.object({
   rates: json.pipe(z.array(rate)),
 });
 
-/** 施設のすべてのコート（並び順）と、その料金（曜日・時間帯の順。書き込みは rates.ts） */
-export const courtsOf = (db: D1Database, tenantId: string) =>
+/** 施設（いくつでも）のすべてのコート（並び順）と、その料金（曜日・時間帯の順。書き込みは rates.ts） */
+export const courtsOf = (db: D1Database, ...tenantIds: string[]) =>
   all(
     db
       .prepare(
-        `SELECT "id", "name", "note", "hidden", "parts", (
+        `SELECT "id", "tenantId", "name", "note", "hidden", "parts", (
            SELECT json_group_array(json_object('id', r."id", 'days', json(r."days"), 'start', r."start", 'end', r."end",
              'prices', json(r."prices")) ORDER BY r."days", r."start")
            FROM "courtRate" r WHERE r."courtId" = c."id"
-         ) AS "rates" FROM "court" c WHERE "tenantId" = ? ORDER BY "position", "id"`,
+         ) AS "rates" FROM "court" c WHERE "tenantId" IN (SELECT "value" FROM json_each(?)) ORDER BY "position", "id"`,
       )
-      .bind(tenantId),
+      .bind(JSON.stringify(tenantIds)),
     courtRow,
   );
 

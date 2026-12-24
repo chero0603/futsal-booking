@@ -37,7 +37,8 @@ test("予約の確認のメール: 施設・日時・コート・料金・受付
     "みなとフットサルで、次の予約を受け付けました。\n\n" +
       "日時：2026年12月25日（金） 19:00〜21:00\nコート：Aコート\n受付番号：1234 5678\n料金：16,000円（当日、施設でお支払いください）\n\n" +
       "キャンセル料：3日前から 50%、当日から 100%\n\n" +
-      "変更や取り消しと、心当たりがない場合は、施設（電話 03-0000-0000）へご連絡ください。" +
+      "取り消すときは、テスト会員を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n" +
+      "日時を変えたい場合と、心当たりがない場合は、施設（電話 03-0000-0000）へご連絡ください。" +
       FOOTER,
   );
   const free = bookedMail(config, booking({ phone: "" }), [{ ...FRIDAY, price: 0 }], []);
@@ -45,8 +46,8 @@ test("予約の確認のメール: 施設・日時・コート・料金・受付
   assert.match(free.text, /心当たりがない場合は、施設へご連絡ください。/);
 });
 
-test("施設が取り消したときのメール: 施設が取り消したことと、かかるキャンセル料を書く", () => {
-  const mail = shaped(MAIL, canceledMail(config, booking(), FRIDAY, 8000));
+test("取り消したときのメール: 施設と本人のどちらが取り消したかと、かかるキャンセル料を書く", () => {
+  const mail = shaped(MAIL, canceledMail(config, booking(), FRIDAY, { fee: 8000, by: "facility" }));
   assert.equal(mail.subject, "【テスト会員】予約を取り消しました");
   assert.equal(
     mail.text,
@@ -56,7 +57,16 @@ test("施設が取り消したときのメール: 施設が取り消したこと
       "ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。" +
       FOOTER,
   );
-  assert.match(canceledMail(config, booking(), FRIDAY, 0).text, /\nキャンセル料：かかりません\n/);
+  const own = shaped(MAIL, canceledMail(config, booking(), FRIDAY, { fee: 0, by: "customer" }));
+  assert.equal(own.subject, "【テスト会員】予約を取り消しました");
+  assert.equal(
+    own.text,
+    "みなとフットサルの、次の予約を取り消しました。\n\n" +
+      "日時：2026年12月25日（金） 19:00〜21:00\nコート：Aコート\n受付番号：1234 5678\n" +
+      "キャンセル料：かかりません\n\n" +
+      "心当たりがない場合は、施設（電話 03-0000-0000）へご連絡ください。" +
+      FOOTER,
+  );
 });
 
 test("毎週の予約の確認は、1 通にまとめて、1 回ごとの日時・料金・受付番号を書く", () => {
@@ -132,7 +142,7 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     changed({ court: LINKED }),
     changed({ kind: LINKED }),
     changed({ teamName: LINKED }),
-    canceledMail(config, booking({ court: LINKED }), FRIDAY, 0),
+    canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
   ];
   for (const mail of mails) {
     const text = textOf(mail);

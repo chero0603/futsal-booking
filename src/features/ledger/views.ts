@@ -54,7 +54,7 @@ ${
   v.board || v.panel
     ? html`<div class="ledger${v.panel ? " picked" : ""}">
 <aside class="panel" aria-label="選んだもの">${v.panel ?? HOW_TO}</aside>
-<div class="table" data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
+<div class="table" data-fresh data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
 <nav class="week" aria-label="表の期間">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の${v.unit}</a>` : ""}
 <strong>${v.period}</strong>
@@ -110,7 +110,7 @@ const dayList = (days: Days) =>
       html`<li>${date}${refused ? html`<strong>${refused}</strong>` : html`<span>${price}</span>`}</li>`,
   )}</ul>`;
 
-/** 新しい予約か休業を入れる欄。電話番号・時間・コート・種類・回数を変えると、/assets/ledger.js が中身を差し替える */
+/** 新しい予約か休業を入れる欄。お客さん・時間・コート・種類・回数を変えると、/assets/ledger.js が中身を差し替える */
 export const newPanel = (
   v: Filled & {
     title: string;
@@ -124,8 +124,9 @@ export const newPanel = (
     weeks: Choice[];
     week: string;
     days: Days;
-    /** 電話番号からお客さんを引いた結果 */
+    /** 電話番号からお客さんを引いた結果と、確認のメールの案内 */
     found: string;
+    mailHint: string;
     /** チーム名が、お客さんの表に出るか */
     teamHint: string;
     /** 休業の欄を開いておくか */
@@ -144,7 +145,7 @@ ${lineField({ ...valueOf(v, "phone"), label: "電話番号", hint: "前に来た
 <p class="hint" id="found" data-live role="status">${v.found}</p>
 ${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: 60 })}
 ${teamField(v, v.teamHint)}
-${lineField({ ...valueOf(v, "email"), label: "メールアドレス", hint: "入れると、確認のメールが届きます。", type: "email", inputmode: "email" })}
+${lineField({ ...valueOf(v, "email"), label: "メールアドレス", hint: v.mailHint, type: "email", inputmode: "email" })}
 ${priceFields(v)}
 ${memoField(v)}
 <button type="submit" name="do" value="book" class="btn">予約を入れる</button>
@@ -231,7 +232,7 @@ const factList = (facts: Facts) =>
       html`<dt>${label}</dt><dd class="lines">${tel ? html`<a href="tel:${value}">${value}</a>` : value}</dd>`,
   )}</dl>`;
 
-/** 予約の欄 */
+/** 予約の欄。name は、お客さんの名前（敬称つき） */
 export const bookingPanel = (v: {
   name: string;
   close: string;
@@ -252,7 +253,7 @@ export const bookingPanel = (v: {
     mailed: boolean;
   };
 }): Html => html`
-${panelHead(`${v.name} 様`, v.close)}
+${panelHead(v.name, v.close)}
 ${alert(v.notice, "info")}
 ${v.closed ? html`<p><strong>${v.closed.text}</strong></p>` : ""}
 ${v.closed?.visit ? html`<p><a href="${v.closed.visit}">「今日」の画面</a>で受付の前に戻すと、直したり、取り消したりできます。</p>` : ""}

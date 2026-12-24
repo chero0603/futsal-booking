@@ -56,12 +56,14 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
     { client: undefined, path: "/area/13", label: "さがす" },
     { client: undefined, path: "/login", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
+    { client: member, path: "/reservations", label: "予約の一覧" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
     { client: entering, path: "/staff/login/code", label: "ログイン" },
     { client: staff, path: "/staff/account", label: "アカウント" },
     { client: staff, path: "/staff/passkey", label: "アカウント" },
     { client: staff, path: "/staff/t/none", label: "アカウント" },
     { client: staff, path: "/staff/t/layout", label: "今日" },
+    { client: staff, path: "/staff/t/layout/customers/new", label: "お客さん" },
     { client: staff, path: "/staff/t/layout/settings/staff", label: "設定" },
   ]) {
     const page = await pageAs(client);
@@ -96,15 +98,15 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
     },
     {
       page: await pageAs(member),
-      paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add"],
+      paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add", "/reservations"],
       most: read,
     },
     {
       page: await pageAs(staff),
-      paths: ["/staff/account", "/staff/passkey", "/staff/t/layout/settings/staff"],
+      paths: ["/staff/account", "/staff/passkey", "/staff/t/layout/settings/staff", "/staff/t/layout/customers/new"],
       most: read,
     },
-    { page: await pageAs(staff), paths: ["/staff/t/layout"], most: wide },
+    { page: await pageAs(staff), paths: ["/staff/t/layout", "/staff/t/layout/customers"], most: wide },
     { page: await pageAs(undefined), paths: ["/", "/area/13", "/area/13108", "/search?q=府中市"], most: wide },
     {
       page: admin.page,

@@ -7,6 +7,7 @@ import {
   type CourtRate,
   DAY_END,
   daysText,
+  isMember,
   MAX_TOTAL,
   offered,
   openHours,
@@ -30,14 +31,23 @@ const MONDAY = "2026-12-28";
 const HOLIDAY_MONDAY = "2027-01-11";
 /** 金曜の、一般のビジターの料金 */
 const ask = (start: number, end: number, over: Partial<Parameters<typeof quote>[1]> = {}, rates = RATES) =>
-  quote(rates, { date: FRIDAY, start, end, kind: "general", member: false, ...over });
+  quote(rates, { date: FRIDAY, start, end, kind: "general", memberUntil: null, ...over });
 
 test("料金は、15 分ごとに 1 時間の金額の 4 分の 1 を足す。時間帯をまたいでも同じ", () => {
   assert.equal(ask(h(19), h(21)), 26000);
   assert.equal(ask(h(16), h(18)), 8000 + 13000);
   assert.equal(ask(h(16, 30), h(18)), 4000 + 13000);
   assert.equal(ask(h(16, 45), h(17, 15)), 2000 + 3250);
-  assert.equal(ask(h(16), h(18), { member: true }), 7000 + 11500);
+  assert.equal(ask(h(16), h(18), { memberUntil: FRIDAY }), 7000 + 11500);
+});
+
+test("メンバーの料金になるのは、利用日が期限の日まで", () => {
+  assert.deepEqual(
+    ["2026-12-24", FRIDAY, "2026-12-26", null].map((until) => isMember(until, FRIDAY)),
+    [false, true, true, false],
+  );
+  assert.equal(ask(h(19), h(21), { memberUntil: FRIDAY }), 23000, "期限の日");
+  assert.equal(ask(h(19), h(21), { memberUntil: "2026-12-24" }), 26000, "期限の次の日");
 });
 
 test("1 円未満は、足し終えてから 1 回だけ切り捨てる", () => {

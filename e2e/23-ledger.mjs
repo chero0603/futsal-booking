@@ -1,13 +1,14 @@
 // e2e の項目: スタッフの台帳（週・日・スマホの表、予約と休業を入れる、お客さんを引く、料金を直す、チーム名の出し方、予約を直す、
-// 取り消し、同時に入れたとき、JavaScript なし）。毎週の予約は 23-ledger-weekly.mjs、マウスの操作は 23-ledger-drag.mjs。
+// 取り消し、同時に入れたとき、JavaScript なし）。1 分ごとの取り直しは 23-ledger-refresh.mjs、毎週の
+// 予約は 23-ledger-weekly.mjs、マウスの操作は 23-ledger-drag.mjs。
 // scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { fullDate, openAs as openStaff, PHONE, press, unexpected, watch, WIDE } from "./facility.mjs";
+import { filled, fullDate, openAs as openStaff, PHONE, press, unexpected, watch, WIDE } from "./facility.mjs";
 import { B, log, one } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, filled, form, free, MANAGER, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
+import { day, form, free, MANAGER, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 const GUEST = `${B}/f/kawabe`;
 const nextDay = addDays(day, 1);
@@ -136,7 +137,7 @@ await step("前に予約した人の電話番号を入れると、名前とチ�
   await page.press("#phone", "Tab");
   await page.fill("#name", "川辺 花子");
   answer();
-  await panel(page).getByText("同じ番号で、川辺 太郎 様の予約があります。").waitFor();
+  await panel(page).getByText("同じ番号で、川辺 太郎 様が登録されています。").waitFor();
   assert.deepEqual([await page.inputValue("#name"), await page.inputValue("#teamName")], ["川辺 花子", ""]);
 });
 

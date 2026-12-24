@@ -1,4 +1,5 @@
 // 台帳の画面（docs/booking.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
+import { customerText } from "../../domain/booking.ts";
 import { DAY_END } from "../../domain/court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
@@ -77,7 +78,7 @@ export async function ledgerPage(
     const span = { start: minutesOf(date, startAt), end: minutesOf(date, endAt) };
     return bookingId
       ? {
-          text: name,
+          text: customerText(name),
           note: teamName,
           href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
           current: bookingId === id,
@@ -114,6 +115,7 @@ export async function ledgerPage(
     wide: true,
     form: true,
     ledger: true,
+    schedule: true,
     status: v.status,
   });
 }

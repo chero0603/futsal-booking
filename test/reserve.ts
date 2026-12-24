@@ -10,9 +10,10 @@ import { addCourts, cells, FRIDAY, h, NOW, plain } from "./ledger.ts";
 
 /** 金曜の 19〜21 時に、A コートを借りる枠 */
 const SLOT = { court: "A", date: FRIDAY, start: "1140", end: "1260", kind: "general" };
-export const at = (page: string, over: Record<string, string> = {}) =>
-  `/f/umi/${page}?${new URLSearchParams({ ...SLOT, ...over })}`;
-export const BOOK = at("book");
+/** その枠を選んだスケジュール表（""）か、確かめて確定する画面（"/book"） */
+export const at = (page: "" | "/book", over: Record<string, string> = {}) =>
+  `/f/umi${page}?${new URLSearchParams({ ...SLOT, ...over })}`;
+export const BOOK = at("/book");
 /** 本人を確かめると、BOOK へ戻るログイン画面 */
 export const LOGIN = `/login?${new URLSearchParams({ next: BOOK })}`;
 export const TERMS = "16,000円、いま取り消すと 8,000円、3日前から 50%、開始の3時間前から 100%";
@@ -40,6 +41,9 @@ export async function book(tab: Tab, over: Record<string, string> = {}, url = BO
   assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
   return location ?? "";
 }
+/** 確かめる画面で見せた内容（確定するときに、一緒に送る） */
+export const termsOf = (html: string) =>
+  /name="terms" value="([^"]*)"/.exec(html)?.[1] ?? assert.fail("確かめる画面でない");
 /** 予約の内容の、見出しと値 */
 export const facts = (html: string) =>
   [...html.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)].map(

@@ -41,7 +41,13 @@ export type Services = {
   countFor: CountFor;
 };
 
-type Vars = Services & { emit: Emit; csp: string; session: Session | null | undefined };
+type Vars = Services & {
+  emit: Emit;
+  csp: string;
+  /** 位置情報を使う画面か（src/http/headers.ts の PERMISSIONS_LOCATION を付ける） */
+  location: boolean;
+  session: Session | null | undefined;
+};
 
 export type AppEnv = { Bindings: { config: AppConfig }; Variables: Vars };
 export type C = Context<AppEnv>;

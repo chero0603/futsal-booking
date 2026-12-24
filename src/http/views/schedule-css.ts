@@ -3,6 +3,8 @@
 // class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める。
 // スマホで日付を押すと、上に残る見出し（日付・組・コートの名前）の下で止まるように、いちばん高いときの高さ（126px、組があれば
 // 175px）を空ける。高さが決まるよう、組は 1 行（横に送る）、コートの名前は 3 行までにする
+import { oneLine } from "./search-css.ts";
+
 const each = (count: number, rule: (i: number) => string) => Array.from({ length: count }, (_, i) => rule(i)).join("");
 const POSITIONS = `${each(96, (i) => `.s${i}{--at:${i + 1}}.n${i + 1}{--len:${i + 1}}`)}
 ${each(24, (i) => `.h${i + 1}{--hours:${i + 1};--slots:${4 * (i + 1)}}`)}`;
@@ -12,6 +14,42 @@ const GROUPS = each(8, (i) => {
   return `${hidden}{display:none}`;
 });
 
+/**
+ * 枠を選ぶ所（features/facility/views.ts の slotPanel）と、それを表の上に出す窓。狭い画面では下から出し、選択肢は組ごとに 1 行に
+ * する。広い画面では、選んだ枠のそばに出す（位置 --x・--y は /assets/schedule.js が決める）。--sheet は窓の高さで、狭い画面で、
+ * 選んだ枠が窓に隠れない所まで表を送るのに使う。狭い画面では、窓の上に表を残すが、背の低い画面（横向きのスマホなど）では、窓の
+ * 見出しと合計のあいだで選べるように、窓を 320px までは高くする
+ */
+const SLOT = `
+.slot{max-width:var(--read)}
+.slot h2,.slot h3{margin:0}
+.close{display:grid;place-items:center;flex:none;width:var(--tap);height:var(--tap);margin-right:calc(var(--s3)*-1);font-size:var(--t4);text-decoration:none}
+.pick{display:grid;grid-template-columns:5em minmax(0,1fr);gap:var(--s2);margin-top:var(--s2)}
+.pick h3{font-size:var(--t2);line-height:var(--tap)}
+.pick li{flex:none}
+.slot-foot{margin-top:var(--s4);padding-bottom:var(--s2)}
+.slot-foot .total{margin-top:0}
+.slot-foot:has([inert]){opacity:.4;transition:opacity 0s .2s}
+.slot-foot+.hint{margin:0}
+.sheet{margin:0;padding:0;border:0 solid var(--ink);background:var(--paper);color:inherit;outline:none;overflow-y:auto;overscroll-behavior:contain}
+.sheet .slot{margin:0 auto;padding:0 var(--s4) var(--s4);border:0}
+.sheet :is(.panel-head,.slot-foot){position:sticky;z-index:1;top:0;bottom:0;background:var(--paper)}
+@media (max-width:1199px){${oneLine(".pick .picks")}
+.sheet{inset:auto 0 0;width:auto;max-width:none;max-height:max(100dvh - 245px,min(100dvh,320px));border-top-width:2px}
+.sheet::backdrop{background:var(--shade)}
+body:has(.sheet[open]){padding-bottom:var(--sheet)}
+.line .frame{scroll-margin:126px 0 var(--sheet)}
+.board:has(.groups) .frame{scroll-margin-top:175px}
+}
+@media (max-width:1199px) and (prefers-reduced-motion:no-preference){.sheet[open]{animation:rise .22s ease-out}}
+@keyframes rise{from{translate:0 100%}}
+@media (min-width:1200px){
+.sheet{inset:var(--y) auto auto var(--x);width:430px;max-height:calc(100dvh - 16px);border-width:2px;box-shadow:8px 8px 0 var(--shade)}
+.sheet::backdrop{background:none}
+.line .frame{scroll-margin:48px 0 var(--s4)}
+}
+`;
+
 export const SCHEDULE_CSS = `
 .unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .week{display:flex;align-items:center;gap:var(--s3);margin:var(--s4) 0 var(--s2)}
@@ -20,11 +58,12 @@ export const SCHEDULE_CSS = `
 .line li{overflow:hidden;border:1px solid var(--line);padding:var(--s1)}
 .line .free{padding:0;background:var(--paper)}
 .free a{display:grid;place-items:center;height:100%;font-size:var(--t4);line-height:1;text-decoration:none}
-.free a:hover{outline:2px solid var(--ink);outline-offset:-2px}
-.free a:focus-visible{outline:3px solid var(--ink);outline-offset:-3px}
+@media (hover:hover){.free a:hover{outline:2px solid var(--ink);outline-offset:-2px}}
+.free a:is(:focus-visible,[aria-current]){outline:3px solid var(--ink);outline-offset:-3px}
 .taken{background:var(--fill)}
 .mine{background:var(--ink);color:var(--paper);font-weight:700}
 .shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
+.line .frame{z-index:1;padding:0;border:4px solid var(--ink);pointer-events:none}
 .line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
 .hours i{font-style:normal;color:var(--sub)}
 ${POSITIONS}
@@ -81,4 +120,4 @@ ${GROUPS}
 .line li{grid-area:1/var(--at)/auto/span var(--len);border-width:0 0 0 1px;padding:0 var(--s1);line-height:40px;white-space:nowrap;text-overflow:ellipsis}
 }
 @media (min-width:641px) and (max-width:1000px){.hours span{display:none}}
-`;
+${SLOT}`;

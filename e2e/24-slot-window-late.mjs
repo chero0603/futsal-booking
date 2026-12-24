@@ -1,0 +1,224 @@
+// e2e の項目: 枠を選ぶ窓の、返事が遅いとき、選んでいる枠が埋まったとき、スクリプトが動かないときと取り直せないとき。
+// ふつうに選ぶときは 24-slot-window.mjs。scripts/e2e.mjs が順に読む
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { timeOf } from "../src/domain/jst.ts";
+import { becomes, fullDate, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
+import { db } from "./harness.mjs";
+import { step } from "./helpers.mjs";
+import {
+  cell,
+  day,
+  dismiss,
+  edgesOf,
+  framed,
+  gap,
+  hold,
+  PAGE,
+  pick,
+  press,
+  sheet,
+  today,
+  total,
+  turnTo,
+} from "./slot-window.mjs";
+
+const browser = await chromium.launch();
+const problems = [];
+const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
+
+await step("続けて選んでも、返事の順によらず、最後に選んだ枠になる。受け取るまでは、前の枠のまま進めない", async () => {
+  for (const options of [PHONE, WIDE]) {
+    const page = await open(options);
+    await page.clock.install();
+    await page.goto(PAGE);
+    // 押した返事を待つ間に、1 分ごとの取り直しの時が来ても、押した枠のそばに開く
+    await wait(page, 55);
+    await turnTo(page);
+    const opened = await hold(page);
+    const asked = [];
+    page.on("request", (request) => asked.push(request.url()));
+    await cell(page, "B", 19).click();
+    await page.locator(".free a[aria-current]").waitFor();
+    await wait(page, 6);
+    await page.waitForTimeout(100);
+    assert.equal(asked.length, 1, "待つ間は、重ねて取り直さない");
+    assert.equal(await sheet(page).count(), 0);
+    opened();
+    await total(page, "19:00〜21:00 16,000円");
+    await framed(page, ["B"], 19, 21);
+
+    const first = await hold(page);
+    await pick(page, "20:00 1時間");
+    const ends = sheet(page).getByRole("list", { name: "おわり" }).locator("[aria-current]");
+    assert.deepEqual(await Promise.all((await ends.all()).map(textOf)), ["20:00 1時間"], "押したことは、すぐ分かる");
+    const next = sheet(page).getByRole("link", { name: "この内容で進む" });
+    const { x, y, width, height } = await next.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await pick(page, "22:00 3時間");
+    await total(page, "19:00〜22:00 24,000円");
+    const answered = page.waitForResponse(/end=1200/);
+    first();
+    await answered;
+    await page.waitForTimeout(100);
+    await total(page, "19:00〜22:00 24,000円");
+    await framed(page, ["B"], 19, 22);
+    await next.click();
+    await page.waitForURL(/\/login\?next=.*end%3D1320/);
+
+    // 閉じた後に返事が来ても、窓は開かない
+    await page.goto(`${PAGE}?date=${day}&start=960`);
+    await total(page, "16:00〜18:00 16,000円");
+    const late = await hold(page);
+    await pick(page, "17:00 1時間");
+    const answer = page.waitForResponse(/end=1020/);
+    await page.keyboard.press("Escape");
+    await page.waitForURL(`${PAGE}?from=${day}`);
+    late();
+    await answer;
+    await page.waitForTimeout(100);
+    assert.deepEqual([await sheet(page).count(), await page.locator(".frame").count()], [0, 0]);
+    await page.context().close();
+  }
+});
+
+/** 枠が埋まる */
+const fill = (court, hour) =>
+  db
+    .prepare(
+      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, 'hayase', ?, ?, ?, '')`,
+    )
+    .run(
+      `hayase-${court}-${hour}`,
+      `hayase-${court}`,
+      ...[hour, hour + 2].map((time) => timeOf(day, time * 60).toISOString()),
+    );
+await step("選んでいる枠が先に埋まったら、1 分以内に、窓の中で知らせる。押したときに埋まっていても、同じ", async () => {
+  for (const { options, court, hour } of [
+    { options: PHONE, court: "A", hour: 10 },
+    { options: WIDE, court: "C", hour: 14 },
+  ]) {
+    const page = await open(options);
+    await page.clock.install();
+    await page.goto(PAGE);
+    await press(page, court, hour);
+    await page.locator(".frame").waitFor();
+    fill(court, hour);
+    await wait(page, 60);
+    const alert = sheet(page).getByRole("alert");
+    await alert.waitFor();
+    const gone = "この時間は、空いていません。表から、ほかの時間を選んでください。";
+    assert.equal(await textOf(alert), gone);
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    assert.equal(await page.locator(".frame").count(), 0);
+    assert.equal(await cell(page, court, hour).count(), 0, "表でも、ふさがっている");
+    // 閉じたときの取り直しが済んでから、次の枠を埋める
+    await Promise.all([page.waitForResponse(PAGE), sheet(page).getByRole("link", { name: "閉じる" }).click()]);
+    await sheet(page).waitFor({ state: "hidden" });
+    fill(court, hour + 4);
+    const stale = await edgesOf(cell(page, court, hour + 4));
+    await cell(page, court, hour + 4).click();
+    await alert.waitFor();
+    assert.equal(await textOf(alert), gone);
+    if (options === WIDE) assert.ok(Math.abs(gap(await edgesOf(sheet(page)), stale) - 8) <= 1, "押した所のそば");
+    await dismiss(page);
+
+    // 一部だけが埋まったら、短くして、そのことを知らせる。選び直すと、知らせは消える
+    const [start, end] = [hour + 7, hour + 9];
+    await press(page, court, start);
+    await total(page, `${start}:00〜${end}:00 16,000円`);
+    fill(court, start + 1);
+    await wait(page, 60);
+    await alert.waitFor();
+    assert.equal(await textOf(alert), `選んだ長さでは借りられないので、おわりを ${start + 1}:00 にしました。`);
+    await total(page, `${start}:00〜${start + 1}:00 8,000円`);
+    const [box, frame] = [await edgesOf(sheet(page)), await edgesOf(page.locator(".frame"))];
+    assert.ok(gap(box, frame) >= -1, `知らせの分だけ窓が高くなっても、枠は隠れない ${JSON.stringify({ box, frame })}`);
+    await pick(page, `${start + 1}:00 1時間`);
+    await alert.waitFor({ state: "detached" });
+    await dismiss(page);
+
+    // コートを選ばずに開いたとき（さがす画面の時刻から）も、知らせずに、別のコートへ変えない
+    await page.goto(`${PAGE}?date=${day}&start=${(hour + 2) * 60}`);
+    await sheet(page)
+      .getByRole("heading", { name: `${fullDate(day)} Bコート`, exact: true })
+      .waitFor();
+    fill("B", hour + 2);
+    await wait(page, 60);
+    await alert.waitFor();
+    assert.equal(await textOf(alert), gone);
+    await page.context().close();
+  }
+});
+
+await step(
+  "JavaScript を切ったとき、読み込めなかったとき、取り直せなかったときは、同じ内容が普通のページで開く",
+  async () => {
+    for (const options of [PHONE, WIDE]) {
+      const page = await open(options);
+      await page.goto(PAGE);
+      await press(page, "B", 18);
+      await pick(page, "19:00 1時間");
+      await total(page, "18:00〜19:00 8,000円");
+      const [url, content] = [page.url(), await textOf(page.locator(".slot"))];
+      await page.context().close();
+
+      const off = await open({ ...options, javaScriptEnabled: false });
+      // 読み込めないとブラウザがエラーを出すので、エラーを集めずに開く
+      const broken = await (await browser.newContext(options)).newPage();
+      await broken.route("**/assets/schedule.js", (route) => route.abort());
+      for (const plain of [off, broken]) {
+        await plain.goto(PAGE);
+        await turnTo(plain);
+        await cell(plain, "B", 18).click();
+        await plain.getByRole("link", { name: "19:00 1時間", exact: true }).click();
+        await becomes(plain.locator(".total"), "18:00〜19:00 8,000円");
+        assert.equal(await textOf(plain.locator(".slot")), content);
+        assert.equal(await plain.locator("dialog[open]").count(), 0);
+        assert.equal(await plain.locator(".frame").count(), 1);
+        assert.equal(plain.url(), url.replace(`&from=${today}`, ""));
+        // 選んだ枠の下の ○ も押せる
+        await cell(plain, "B", 18).click();
+        await becomes(plain.locator(".total"), "18:00〜20:00 16,000円");
+        await plain.getByRole("link", { name: "閉じる" }).click();
+        await plain.waitForURL(`${PAGE}?from=${today}#d-${day}`);
+        await cell(plain, "B", 18).waitFor();
+        await plain.context().close();
+      }
+
+      // 取り直せないときと、10 秒待っても返事が来ないとき
+      for (const isSilent of [false, true]) {
+        const failing = await (await browser.newContext(options)).newPage();
+        await failing.clock.install();
+        await failing.goto(PAGE);
+        if (isSilent) await hold(failing);
+        else await failing.route("**/f/hayase?*", (route) => route.abort(), { times: 1 });
+        await turnTo(failing);
+        const opened = failing.waitForEvent("load");
+        await cell(failing, "B", 18).click();
+        if (isSilent) await wait(failing, 10);
+        await opened;
+        await total(failing, "18:00〜20:00 16,000円");
+        await framed(failing, ["B"], 18, 20);
+        // 閉じるときに取り直せなくても、開き直さずに、表を使える
+        await failing.evaluate(() => {
+          window.isSamePage = true;
+        });
+        await failing.route(PAGE, (route) => route.abort(), { times: 1 });
+        await failing.keyboard.press("Escape");
+        await failing.waitForURL(PAGE);
+        await failing.waitForTimeout(100);
+        assert.equal(await failing.locator(".frame").count(), 0);
+        await press(failing, "B", 18);
+        assert.equal(await failing.evaluate(() => window.isSamePage), true);
+        await failing.context().close();
+      }
+    }
+  },
+);
+
+await step("返事が遅いときと、枠が埋まったときの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
+  assert.deepEqual(problems, []);
+});
+
+await browser.close();

@@ -1,0 +1,56 @@
+// 予約とお客さんが増えても、読む行が増えないこと（索引で引く計画になること）を確かめる。D1 は、読んだ行の数で料金が決まる
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { booking, facilityDb, h, log, noMail, span } from "./booking.ts";
+
+const TARO = { userId: "u1", email: "taro@example.jp" };
+const customer = { name: "山田 太郎", phone: "09000000001", ...TARO };
+
+/** 本人の予約が 1 つある DB と、読む間に流した文が、tables の行を keys で引いているかを確かめる関数 */
+async function opened() {
+  const { db, hook, addUser, bookings, ...stores } = facilityDb();
+  addUser(TARO.userId, TARO.email);
+  assert.ok(await bookings.add("t1", booking({ customer }), log(), noMail));
+  const check = async (name: string, read: () => Promise<unknown>, [tables, keys]: [string, string]) => {
+    const plan: string[] = [];
+    hook.before = (sql) => {
+      for (const row of db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()) plan.push(String(row["detail"]));
+    };
+    await read();
+    const found = plan.filter((step) => new RegExp(`^(SCAN|SEARCH) (${tables})\\b`).test(step));
+    assert.ok(found.length, name);
+    for (const step of found) assert.match(step, new RegExp(`^SEARCH .*\\b(${keys})=\\?`), name);
+  };
+  return { ...stores, bookings, check, id: String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]) };
+}
+
+test("本人の予約と、お客さんの予約を読むときは、ほかの人の予約を読まない", async () => {
+  const { bookings, ownBookings, customers, check, id } = await opened();
+  const slot = { courtId: "A", ...span(h(19), h(21)) };
+  const reads = {
+    find: () => ownBookings.find("x", TARO),
+    upcoming: () => ownBookings.upcoming(TARO),
+    past: () => ownBookings.past(TARO),
+    facilities: () => ownBookings.facilities(TARO),
+    twin: () => ownBookings.twin("t1", slot, TARO),
+    ahead: () => ownBookings.ahead("t1", TARO),
+    contact: () => ownBookings.contact(TARO),
+    ofCustomer: () => bookings.ofCustomer("t1", id),
+    latest: () => customers.latest("t1", customer.phone),
+    search: () => customers.search("t1", { name: "", phone: "", email: "" }),
+  };
+  // 予約は、お客さんか、予約の ID か、枠の時刻で引く
+  for (const [name, read] of Object.entries(reads)) await check(name, read, ["b|booking", "customerId|id|startAt"]);
+});
+
+test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {
+  const { customers, check, id } = await opened();
+  const reads = {
+    find: () => customers.find("t1", id),
+    latest: () => customers.latest("t1", customer.phone),
+    own: () => customers.match("t1", customer),
+    byStaff: () => customers.match("t1", { name: customer.name, phone: customer.phone, email: null }),
+    registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
+  };
+  for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
+});

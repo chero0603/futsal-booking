@@ -4,7 +4,20 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { addFacility, fullDate, openCourts, PHONE, textOf, watch, weekdayOf, WIDE } from "./facility.mjs";
+import {
+  addFacility,
+  fits,
+  fullDate,
+  hide,
+  isFresh,
+  openCourts,
+  PHONE,
+  textOf,
+  wait,
+  watch,
+  weekdayOf,
+  WIDE,
+} from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -87,14 +100,6 @@ async function swipe(page, from, to) {
   }
   await touch("touchEnd", []);
 }
-/** 画面の横にはみ出していないこと */
-const fits = async (page) => {
-  const { content, width } = await page.evaluate(() => ({
-    content: document.documentElement.scrollWidth,
-    width: innerWidth,
-  }));
-  assert.ok(content <= width, `幅 ${width} で ${content} まではみ出す`);
-};
 /** 画面を下へ送っても、locator がほかの物に隠れずに見えていること */
 async function staysOnTop(page, locator) {
   await page.evaluate(() => scrollTo(0, 500));
@@ -166,6 +171,11 @@ await step(
       await swipe(phone, from, to);
       await waitForDay(phone, date);
     }
+    await dates(phone).nth(4).tap();
+    await waitForDay(phone, week[4]);
+    assert.equal(await phone.evaluate(() => scrollY), 500, "日付を押しても、縦の位置は変わらない");
+    await phone.locator(`#d-${week[4]} h2`).and(phone.locator(":focus")).waitFor();
+    assert.equal(phone.url(), `${PAGE}#d-${week[4]}`);
   },
 );
 
@@ -179,7 +189,7 @@ await step("JavaScript を切っても、表を見て、日を移り、枠を選
   await page.getByRole("link", { name: "20:00 1時間" }).tap();
   await page.getByText("19:00〜20:00").waitFor();
   assert.equal(await textOf(page.locator(".total")), "19:00〜20:00 8,000円");
-  await page.getByRole("link", { name: "スケジュールに戻る" }).tap();
+  await page.getByRole("link", { name: "閉じる" }).tap();
   await waitForDay(page, busy);
 });
 
@@ -243,6 +253,128 @@ await step("コートが多く、名前が長くても、スマホで日付を�
   await page.getByRole("radio", { name: last }).tap();
   assert.equal(await page.locator(".court-names b:visible").innerText(), last);
 });
+
+await step("スマホで、いま出していない組のコートを選んでも、その組に切り替わって、選んだ枠が見える", async () => {
+  const page = await open(`${B}/f/hiroba`, PHONE);
+  const [first, rest] = ["Aコート〜Dコート", "Eコート〜Fコート"];
+  /** 枠が見えていて、その組が選んである */
+  const framed = async (on, group) => {
+    await on.locator(".frame:visible").waitFor();
+    assert.equal(await on.getByRole("radio", { name: group, includeHidden: true }).isChecked(), true);
+  };
+  /** 窓を閉じる。表を取り直しても、見ていた組のまま */
+  const close = async () => {
+    await page.getByRole("link", { name: "閉じる" }).tap();
+    await page.waitForURL((url) => !url.searchParams.has("start"));
+    await page.waitForTimeout(200);
+    await Promise.all([page.waitForResponse(/\/f\/hiroba(\?from=[\d-]+)?$/), hide(page, false)]);
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator(".frame").count(), 0);
+    assert.equal(await page.getByRole("radio", { name: rest }).isChecked(), true);
+  };
+  await dates(page).nth(2).tap();
+  await waitForDay(page, busy);
+  await page.getByRole("radio", { name: rest }).tap();
+  await slot(page, "F", "19時").tap();
+  await framed(page, rest);
+  await close();
+  await page.getByRole("radio", { name: first }).tap();
+  await slot(page, "B", "19時").tap();
+  await framed(page, first);
+  await page.getByRole("link", { name: "Eコート", exact: true }).tap();
+  await page.getByRole("heading", { name: `${fullDate(busy)} Eコート` }).waitFor();
+  await framed(page, rest);
+  const url = page.url();
+  await close();
+  await page.goto(url);
+  await framed(page, rest);
+  await close();
+  await page.context().close();
+  // スクリプトが動かなくても、はじめから、その組が出る
+  const plain = await open(url, { ...PHONE, javaScriptEnabled: false });
+  await framed(plain, rest);
+  await plain.context().close();
+});
+
+/** 表の、busy の日の E コートのマス */
+const cellE = (page, time) =>
+  page.getByRole("link", { name: `${fullDate(busy)} Eコート ${time}から、空き`, exact: true });
+/** 休業を入れる */
+const shut = (id, court, start, end) =>
+  db
+    .prepare(
+      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, 'hiroba', ?, ?, ?, '')`,
+    )
+    .run(id, `hiroba-${court}`, ...[start, end].map((hour) => timeOf(busy, hour * 60).toISOString()));
+await step(
+  "表を開いている間は 1 分ごとに、ほかの画面から戻ったときはすぐに、見ている所を変えずに、空きが新しくなる",
+  async () => {
+    const pages = [];
+    for (const options of [WIDE, PHONE]) {
+      const page = watch(await (await browser.newContext(options)).newPage(), problems);
+      let count = 0;
+      page.on("request", (request) => {
+        if (request.resourceType() === "fetch") count += 1;
+      });
+      await page.clock.install();
+      await page.goto(`${B}/f/hiroba`);
+      if (options === PHONE) {
+        await page.getByRole("radio", { name: "Eコート〜Fコート" }).tap();
+        await dates(page).nth(2).tap();
+        await waitForDay(page, busy);
+      }
+      await cellE(page, "18時").focus();
+      const look = () =>
+        page.evaluate(() => [scrollY, document.querySelector(".days").scrollLeft, document.activeElement.ariaLabel]);
+      const before = await look();
+
+      shut("hiroba-new", "E", 12, 14);
+      await wait(page, 50);
+      assert.equal(count, 0, "1 分たつまでは、取り直さない");
+      await wait(page, 10);
+      await cellE(page, "12時").waitFor({ state: "detached" });
+      assert.deepEqual(await look(), before, "見ている所と、フォーカス");
+      await hide(page, true);
+      db.exec(`DELETE FROM "courtUse" WHERE "id" = 'hiroba-new'`);
+      await wait(page, 300);
+      assert.equal(count, 1, "見ていない間は、取り直さない");
+      await hide(page, false);
+      await cellE(page, "12時").waitFor();
+      assert.deepEqual(await look(), before);
+      if (options === PHONE)
+        assert.equal(await page.getByRole("radio", { name: "Eコート〜Fコート" }).isChecked(), true);
+      pages.push(page);
+    }
+
+    // いろいろな所が一度に変わっても、開き直した表と同じになる
+    shut("hiroba-1", "E", 10, 12);
+    shut("hiroba-2", "D", 15, 23);
+    db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" = 'hiroba-B'`);
+    db.exec(`UPDATE "court" SET "name" = 'センターコート' WHERE "id" = 'hiroba-C'`);
+    db.exec(`UPDATE "facility" SET "openDays" = 5, "closeHours" = 24 WHERE "tenantId" = 'hiroba'`);
+    for (const page of pages) {
+      assert.equal(await isFresh(page), false);
+      await wait(page, 60);
+      await cellE(page, "10時").waitFor({ state: "detached" });
+      assert.equal(await isFresh(page), true);
+      // 取り直せなくても、いまの表のまま使え、次の 1 分で取り直す
+      const plain = await page.context().newPage();
+      await plain.clock.install();
+      await plain.goto(`${B}/f/hiroba`);
+      await plain.route("**/f/hiroba", (route) => route.abort());
+      await wait(plain, 60);
+      assert.equal(await isFresh(plain).catch(() => "通信できない"), "通信できない");
+      await cellE(plain, "18時").waitFor();
+      await plain.unroute("**/f/hiroba");
+      db.prepare(`UPDATE "court" SET "name" = ? WHERE "id" = 'hiroba-C'`).run(`コート ${pages.indexOf(page)}`);
+      await wait(plain, 60);
+      await plain
+        .locator(".court-name", { hasText: `コート ${pages.indexOf(page)}` })
+        .first()
+        .waitFor({ state: "attached" });
+    }
+  },
+);
 
 await step("スケジュール表の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
   assert.deepEqual(problems, []);

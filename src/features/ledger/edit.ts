@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { changedMail } from "../../domain/booking-mail.ts";
 import { type BookingContent, changeText, isActive, isOpen } from "../../domain/booking.ts";
 import { quote, yen } from "../../domain/court-rate.ts";
+import { memberText } from "../../domain/customer.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
@@ -73,27 +74,31 @@ async function open(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
 }
 
 /**
- * 選んだ日時・コート・種類での料金と、動かせない理由。どれも元のままなら、予約したときの料金のままにする（料金やコートの
- * 設定が変わっていても、ほかの所を直せる）。計算した料金が、前に見せたもの（quoted）から変わっていなければ、手で直した料金を残す
+ * 選んだ日時・コート・種類での料金と、動かせない理由。どれも元のままなら、予約したときの料金のままにする（料金やコートの設定か、
+ * メンバーの期限が変わっていても、ほかの所を直せる）。計算した料金が、前に見せたもの（quoted）から変わっていなければ、手で直した
+ * 料金を残す。member は、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの期限が無い人なら空）
  */
 function resolve(entry: Entry, booking: Booking, sent: Values) {
   const { date, court } = entry;
+  const { memberUntil } = booking;
   const time = readTime(sent);
   const span = spanOf(date, time);
   const isSame = isUnmoved(booking, { ...span, courtId: court.id });
   const priceOf = (kind: string) => {
     if (isSame && kind === booking.kind) return booking.price;
-    return time.start < time.end ? quote(court.rates, { date, ...time, kind, member: false }) : null;
+    return time.start < time.end ? quote(court.rates, { date, ...time, kind, memberUntil }) : null;
   };
   const prices = entry.kinds.map(({ id, name }) => ({ id, name, price: priceOf(id) }));
   const priced = prices.filter(({ price }) => price !== null);
   const { kind } = readAsked(sent);
   const picked = priced.find(({ id }) => id === kind) ?? priced[0];
   const quoted = String(picked?.price ?? "");
+  const isKept = isSame && picked?.id === booking.kind;
   return {
     time,
     span,
     prices,
+    member: memberUntil === null || isKept ? "" : memberText(memberUntil, date),
     values: {
       ...sent,
       kind: picked?.id ?? kind,
@@ -109,6 +114,7 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
   const { time, span, prices, values } = asked;
   const { errors = asked.errors, notice = null, status = 200, folded = false } = v;
   const price = readPrice(values["price"]);
+  const isManual = String(price) !== values["quoted"];
   const panel = editPanel({
     close: bookingLink(c, o, booking),
     action: linkTo(c, o, `/bookings/${booking.id}/edit`),
@@ -116,7 +122,10 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
     after:
       asked.errors.length || price === null
         ? null
-        : summary(o, booking, { ...span, courtId: court.id, kind: values.kind, price }),
+        : [
+            ...summary(o, booking, { ...span, courtId: court.id, kind: values.kind, price }),
+            ...(asked.member && !isManual ? [asked.member] : []),
+          ],
     values,
     errors,
     notice,

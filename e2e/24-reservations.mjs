@@ -1,0 +1,301 @@
+// e2e の項目: お客さんが、自分の予約の一覧を見て、取り消す（会員と、会員登録をしていない人の両方）。前に予約した施設と、予約のある
+// 会員の退会も。scripts/e2e.mjs が順に読む。取り消せる時とキャンセル料の決まりは test/booking.test.ts・cancel-fee.test.ts、画面の
+// 細かい場合分けは test/reservation-screens.test.ts
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import { B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
+import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
+
+const STAFF = "hatoba-staff@example.com";
+const FACILITIES = {
+  hatoba: "はとばフットサル",
+  todai: "とうだいコート",
+  sanbashi: "さんばし広場",
+  isozaki: "いそざき",
+};
+for (const [id, name] of Object.entries(FACILITIES)) {
+  addFacility(id, name, id === "hatoba" ? [{ email: STAFF, role: "member" }] : []);
+  openCourts(id, ["A"]);
+  db.prepare('UPDATE "facility" SET "courtFees" = ? WHERE "tenantId" = ?').run(
+    JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
+    id,
+  );
+}
+/** あさって（取り消すと 50% かかる）と、10 日後（かからない） */
+const today = dateOf(new Date());
+const [near, far] = [addDays(today, 2), addDays(today, 10)];
+const dated = (date) => `${date.slice(0, 4)}年${fullDate(date)}`;
+
+const LIST = `${B}/reservations`;
+const LOGIN = `${B}/login?next=%2Freservations`;
+/** client が、施設の date の start 時から 1 時間を予約する。予約の ID と、一覧に出る受付番号を返す */
+async function book(client, facility, date, start) {
+  const path = `/f/${facility}/book?court=${facility}-A&date=${date}&start=${start * 60}&end=${start * 60 + 60}&kind=general`;
+  const [, terms] = /name="terms" value="([^"]*)"/.exec((await client.get(path)).text);
+  const { location } = await client.post(path, { name: "波戸 花子", phone: "09044440001", teamName: "", terms });
+  const [, id] = /^\/f\/[a-z]+\/booked\/(.+)$/.exec(location);
+  const { code } = one('SELECT "code" FROM "booking" WHERE "id" = ?', id);
+  return { id, code: `${code.slice(0, 4)} ${code.slice(4)}` };
+}
+/** 予約の時間を、start から 1 時間に変える（過ぎた時間には、画面からは予約できない） */
+function moveTo({ id }, start) {
+  const at = [start, new Date(start.getTime() + 3600_000)].map((time) => time.toISOString());
+  db.prepare('UPDATE "booking" SET "startAt" = ?, "endAt" = ? WHERE "id" = ?').run(...at, id);
+  const { tenantId, courtId } = one('DELETE FROM "courtUse" WHERE "bookingId" = ? RETURNING *', id);
+  db.prepare(
+    'INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId") VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(id, tenantId, courtId, ...at, id);
+}
+const statusOf = ({ id }) => {
+  const { status, cancelFee } = one('SELECT "status", "cancelFee" FROM "booking" WHERE "id" = ?', id);
+  return [status, cancelFee];
+};
+
+const browser = await chromium.launch();
+const problems = [];
+const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
+const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
+/** 一覧の行の文 */
+const rows = async (page) => Promise.all((await page.locator(".rows > li").all()).map(textOf));
+const menuLink = (page) => page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "予約の一覧" });
+/** 一覧の行の「取り消す」を押し、キャンセル料を確かめて、確定する */
+async function cancel(page, { code }, fee) {
+  await page.locator(".rows > li", { hasText: code }).getByRole("link", { name: "取り消す" }).click();
+  await heading(page, "予約を取り消す");
+  assert.match(await textOf(page.locator("main")), new RegExp(`受付番号 ${code} 料金 8,000円 キャンセル料 ${fee}`));
+  await press(page, "取り消しを確定する");
+  await page.waitForURL(`${LIST}?done=canceled`);
+  assert.equal(await textOf(page.getByRole("status")), "予約を取り消しました。");
+}
+
+const GUEST = "hatoba-guest@example.com";
+const guest = new Client(UA.iphone);
+plantSignUp(guest, { email: GUEST });
+const guests = { far: await book(guest, "hatoba", far, 12), near: await book(guest, "hatoba", near, 19) };
+const phone = await open(PHONE);
+await step(
+  "会員でない人は、受付番号が分からなくても、予約したときのメールアドレスと確認コードで、予約の一覧を開ける",
+  async () => {
+    await phone.goto(B);
+    await menuLink(phone).tap();
+    await phone.waitForURL(LOGIN);
+    await heading(phone, "予約した方の確認");
+    await phone.getByText("予約したときのメールアドレスだけで、予約の一覧を開けます。").waitFor();
+    resetThrottle();
+    const mark = log.length;
+    await phone.fill("#email", GUEST);
+    await press(phone, "コードを送る");
+    await phone.waitForURL(`${B}/login/email/code?next=%2Freservations`);
+    await phone.fill("#otp", codeOf(await waitMail((m) => m.to === GUEST, mark)));
+    await press(phone, "確認する");
+    await phone.waitForURL(LIST);
+    await heading(phone, "予約の一覧");
+    assert.equal(userId(GUEST), undefined, "会員を作らない");
+    assert.deepEqual(await rows(phone), [
+      `${dated(near)} 19:00〜20:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.near.code} 取り消す`,
+      `${dated(far)} 12:00〜13:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.far.code} 取り消す`,
+    ]);
+    await fits(phone);
+  },
+);
+
+await step(
+  "取り消す前に、その時点のキャンセル料が出る。確定すると、枠が空き、メールが届き、「これまで」に移る",
+  async () => {
+    const slot = phone.getByRole("link", { name: `${fullDate(near)} Aコート 19時から、空き`, exact: true });
+    await phone.goto(`${B}/f/hatoba`);
+    assert.equal(await slot.count(), 0);
+    await menuLink(phone).tap();
+    await phone.waitForURL(LIST);
+    const mark = log.length;
+    await cancel(phone, guests.near, "4,000円（50%） キャンセル料は、施設でお支払いください。");
+    await fits(phone);
+    assert.deepEqual(statusOf(guests.near), ["canceled", 4000]);
+    assert.equal((await rows(phone)).length, 1);
+    await phone.getByRole("link", { name: "これまで" }).tap();
+    await phone.waitForURL(`${LIST}?view=past`);
+    assert.deepEqual(await rows(phone), [
+      `${dated(near)} 19:00〜20:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${guests.near.code} 取り消し済み（キャンセル料 4,000円）`,
+    ]);
+    const mail = await waitMail((m) => m.to === GUEST && /予約を取り消しました/.test(m.subject), mark);
+    for (const line of [
+      "はとばフットサルの、次の予約を取り消しました。",
+      `日時：${dated(near)} 19:00〜20:00`,
+      `受付番号：${guests.near.code}`,
+      "キャンセル料：4,000円（施設でお支払いください）",
+    ])
+      assert.ok(mail.body.includes(line), `${line}\n${mail.body}`);
+    await phone.goto(`${B}/f/hatoba`);
+    assert.equal(await slot.count(), 1, "枠が空く");
+  },
+);
+
+const MEMBER = "hatoba-member@example.com";
+const member = new Client(UA.windows);
+await member.signUpByEmail(MEMBER, "はと");
+/** 予約した順。どの施設の予約も、日時の近い順に並ぶことを見るため、日時の順とは変えておく */
+const mine = {
+  isozaki: await book(member, "isozaki", far, 20),
+  past: await book(member, "hatoba", far, 10),
+  hatoba: await book(member, "hatoba", near, 21),
+  sanbashi: await book(member, "sanbashi", near, 10),
+  todai: await book(member, "todai", far, 11),
+};
+const yesterday = addDays(today, -1);
+moveTo(mine.past, timeOf(yesterday, 10 * 60));
+const wide = await open(WIDE);
+await wide.context().addCookies([...member.cookies].map(([name, value]) => ({ name, value, url: B })));
+await step(
+  "会員はログインすると、どの施設の予約も、同じ一覧で近い順に見られる。終わった予約は「これまで」に出る",
+  async () => {
+    await wide.goto(`${B}/mypage`);
+    await menuLink(wide).click();
+    await wide.waitForURL(LIST);
+    assert.deepEqual(await rows(wide), [
+      `${dated(near)} 10:00〜11:00 さんばし広場・Aコート 料金 8,000円 受付番号 ${mine.sanbashi.code} 取り消す`,
+      `${dated(near)} 21:00〜22:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${mine.hatoba.code} 取り消す`,
+      `${dated(far)} 11:00〜12:00 とうだいコート・Aコート 料金 8,000円 受付番号 ${mine.todai.code} 取り消す`,
+      `${dated(far)} 20:00〜21:00 いそざき・Aコート 料金 8,000円 受付番号 ${mine.isozaki.code} 取り消す`,
+    ]);
+    await wide.getByRole("link", { name: "これまで" }).click();
+    await wide.waitForURL(`${LIST}?view=past`);
+    assert.deepEqual(await rows(wide), [
+      `${dated(yesterday)} 10:00〜11:00 はとばフットサル・Aコート 料金 8,000円 受付番号 ${mine.past.code}`,
+    ]);
+  },
+);
+
+await step("ほかの人の予約は、番号を書き換えても見えず、取り消せない", async () => {
+  const [, terms] = /name="terms" value="([^"]*)"/.exec(
+    (await member.get(`/reservations/${mine.hatoba.id}/cancel`)).text,
+  );
+  for (const [who, other] of [
+    [guest, mine.hatoba],
+    [member, guests.far],
+  ]) {
+    const path = `/reservations/${other.id}/cancel`;
+    for (const res of [
+      await who.get(path),
+      await who.post(path, { terms }),
+      await who.get(`/f/hatoba/booked/${other.id}`),
+    ]) {
+      assert.equal(res.status, 404);
+      assert.ok(!res.text.includes(other.code));
+    }
+    assert.ok(!(await who.get("/reservations")).text.includes(other.code));
+    assert.deepEqual(statusOf(other), ["booked", null]);
+  }
+});
+
+await step("会員がさがす画面を開くと、文字の欄のすぐ下に、前に予約した施設が、新しい順に 3 つまで出る", async () => {
+  await wide.goto(B);
+  const visited = wide.getByRole("navigation", { name: "前に予約した施設" });
+  assert.deepEqual(await visited.getByRole("link").allInnerTexts(), [
+    "とうだいコート",
+    "さんばし広場",
+    "はとばフットサル",
+  ]);
+  const [search, below] = [await wide.getByRole("search").boundingBox(), await visited.boundingBox()];
+  const gap = below.y - (search.y + search.height);
+  assert.ok(gap >= 0 && gap <= 16, `文字の欄との間が ${gap}px`);
+  await visited.getByRole("link", { name: "さんばし広場" }).click();
+  await wide.waitForURL(`${B}/f/sanbashi`);
+  // 会員でない人は、本人を確かめた後でも出さない
+  await phone.goto(LIST);
+  await heading(phone, "予約の一覧");
+  await phone.goto(B);
+  await heading(phone, "施設をさがす");
+  assert.equal(await phone.getByText("前に予約した施設").count(), 0);
+});
+
+await step("開始の時刻を過ぎたら取り消せず、施設の電話番号が出る", async () => {
+  await wide.goto(LIST);
+  await wide.locator(".rows > li", { hasText: mine.sanbashi.code }).getByRole("link", { name: "取り消す" }).click();
+  await heading(wide, "予約を取り消す");
+  // 確かめている間に、開始の時刻になった
+  moveTo(mine.sanbashi, new Date(Date.now() - 1000));
+  await press(wide, "取り消しを確定する");
+  await wide.getByText("開始の時刻を過ぎたので、この画面からは取り消せません。").waitFor();
+  assert.equal(await wide.getByRole("link", { name: "03-0000-0000" }).getAttribute("href"), "tel:0300000000");
+  assert.equal(await wide.getByRole("button", { name: "取り消しを確定する" }).count(), 0);
+  assert.deepEqual(statusOf(mine.sanbashi), ["booked", null]);
+  await wide.getByRole("link", { name: "予約の一覧に戻る" }).click();
+  await wide.waitForURL(LIST);
+  const row = wide.locator(".rows > li", { hasText: mine.sanbashi.code });
+  assert.equal(await row.getByRole("link", { name: "取り消す" }).count(), 0);
+});
+
+await step("会員でない人の画面は、確かめてから 1 時間で閉じる", async () => {
+  await phone.goto(LIST);
+  const { id, createdAt, expiresAt } = one(
+    'SELECT * FROM "verification" WHERE "value" = ? ORDER BY "createdAt" DESC',
+    JSON.stringify({ email: GUEST }),
+  );
+  assert.equal(Date.parse(expiresAt) - Date.parse(createdAt), 3600_000);
+  db.prepare('UPDATE "verification" SET "expiresAt" = ? WHERE "id" = ?').run(new Date().toISOString(), id);
+  await phone.reload();
+  await phone.waitForURL(LOGIN);
+  await phone.goto(`${LIST}/${guests.far.id}/cancel`);
+  await phone.waitForURL(LOGIN);
+});
+
+await step("これからの予約がある間は退会できず、先に取り消すよう案内が出る", async () => {
+  await wide.goto(`${B}/mypage`);
+  await wide.getByRole("link", { name: "退会する" }).click();
+  await heading(wide, "いまは退会できません");
+  assert.match(await textOf(wide.locator("main")), /先に、予約の一覧で取り消してください。/);
+  assert.equal((await member.post("/account/delete")).location, "/account/delete");
+  assert.ok(userId(MEMBER));
+  await wide.getByRole("link", { name: "予約の一覧を見る" }).click();
+  await wide.waitForURL(LIST);
+  await cancel(wide, mine.hatoba, "4,000円（50%） キャンセル料は、施設でお支払いください。");
+  for (const booking of [mine.todai, mine.isozaki]) await cancel(wide, booking, "かかりません 取り消しを確定する");
+  // 使っている最中の予約が、終わった
+  moveTo(mine.sanbashi, new Date(Date.now() - 3601_000));
+});
+
+await step(
+  "退会すると、施設のお客さんの行から、名前・電話番号・メールアドレス・会員の番号・メンバーの期限が消え、予約の記録だけが残る",
+  async () => {
+    const id = userId(MEMBER);
+    const rowsOf = () => q('SELECT "id" FROM "customer" WHERE "userId" = ? OR "email" = ?', id, MEMBER);
+    const customers = rowsOf().map((row) => row.id);
+    assert.equal(customers.length, 4);
+    const bookings = () =>
+      q(`SELECT * FROM "booking" WHERE "customerId" IN (${customers.map(() => "?")})`, ...customers);
+    const before = bookings();
+    assert.equal(before.length, 5);
+    for (const customer of customers)
+      db.prepare('UPDATE "customer" SET "memberUntil" = ? WHERE "id" = ?').run(today, customer);
+    await wide.goto(`${B}/account/delete`);
+    await wide.getByText("予約した施設からも、お名前・電話番号・メールアドレスを消します。").waitFor();
+    await press(wide, "退会する");
+    await wide.waitForURL(`${B}/login?done=deleted`);
+    assert.equal(userId(MEMBER), undefined);
+    assert.deepEqual(rowsOf(), []);
+    for (const customer of customers)
+      assert.deepEqual(
+        { ...one('SELECT "userId", "email", "name", "phone", "memberUntil" FROM "customer" WHERE "id" = ?', customer) },
+        { userId: null, email: null, name: "", phone: "", memberUntil: null },
+      );
+    assert.deepEqual(bookings(), before);
+
+    const { page } = await openAs(browser, STAFF, problems, WIDE);
+    await page.goto(`${B}/staff/t/hatoba/schedule?date=${yesterday}`);
+    await page.getByRole("link", { name: /退会したお客さん/ }).click();
+    await heading(page, "退会したお客さん");
+    assert.doesNotMatch(await page.content(), /波戸|0904444|hatoba-member/);
+  },
+);
+
+await step("予約の一覧と取り消しの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
+  // 開始の時刻を過ぎてから送ったときの 400 は、ブラウザがエラーとして数える
+  assert.deepEqual(
+    problems.map((problem) => problem.replace(/.*(status of \d+).*/, "$1")),
+    ["status of 400"],
+  );
+});
+
+await browser.close();

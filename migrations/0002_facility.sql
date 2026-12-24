@@ -8,6 +8,8 @@ create table "facility" (
   "about" text not null default '',
   "city" text not null default '', -- 市区町村の番号（5 桁。src/domain/area.ts）。案内を保存するまで空
   "address" text not null default '',
+  "lat" real, -- 施設の位置（緯度と経度）。登録していなければ、どちらも空（市区町村の中心を使う）
+  "lng" real,
   "access" text not null default '',
   "phone" text not null default '',
   "step" integer not null default 30 check ("step" in (15, 30, 60)), -- 始まる時刻と長さの刻み（分）
@@ -20,6 +22,7 @@ create table "facility" (
   "courtFees" text not null default '[]', -- コートの予約のキャンセル料の段（JSON。src/domain/cancel-fee.ts）
   "eventFees" text not null default '[]', -- イベントのキャンセル料の段
   "publishedAt" text, -- 公開した時刻。公開していなければ空
+  check (("lat" is null) = ("lng" is null)),
   check ("minMinutes" > 0 and "minMinutes" <= "maxMinutes" and "minMinutes" % "step" = 0 and "maxMinutes" % "step" = 0)
 );
 

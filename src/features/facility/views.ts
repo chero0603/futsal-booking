@@ -1,6 +1,7 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
-import type { Html } from "../../http/views/layout.ts";
+import { alert, type Html } from "../../http/views/layout.ts";
+import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
 
 type Head = {
@@ -19,10 +20,56 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
     html`<a href="${v.path}${path}"${path === current ? raw(' aria-current="page"') : ""}>${label}</a>`,
 )}</nav>`;
 
+/** 選択肢の組（はじまり・おわり・コート・料金の種類） */
+export type Picks = { id: string; label: string; options: PickOption[] };
+const pickGroup = ({ id, label, options }: Picks) => html`<div class="pick"><h3 id="pick-${id}">${label}</h3>
+<ul class="picks" aria-labelledby="pick-${id}">${options.map(pickItem)}</ul></div>`;
+
+/** 表の上で、枠を選ぶ所 */
+type SlotPanel = {
+  /** 日付とコート */
+  title: string;
+  /** null なら、もう空いていない */
+  offer: {
+    /** 選んだとおりにできずに、変えたこと。無ければ空 */
+    changed: string;
+    picks: Picks[];
+    /** 選んだ種類の注意書き */
+    kindNote: string;
+    hours: string;
+    price: string;
+    /** メンバーの料金のこと。知らせることが無ければ空 */
+    memberNote: string;
+    /** いま予約して取り消すときの、キャンセル料（例: 9,000円（50%））。かからなければ null */
+    cancel: string | null;
+    next: string;
+  } | null;
+  back: string;
+};
+const slotPanel = ({ title, offer, back }: SlotPanel) => html`<section class="slot">
+<div class="panel-head"><h2 id="slot-title">${title}</h2><a class="close" href="${back}" aria-label="閉じる">✕</a></div>
+${
+  offer
+    ? html`${alert(offer.changed)}${offer.picks.map(pickGroup)}
+${offer.kindNote ? html`<p class="hint">${offer.kindNote}</p>` : ""}
+<div class="slot-foot"><p class="total" role="status"><span>${offer.hours}</span> <span>${offer.price}</span></p>
+<a class="btn" href="${offer.next}">この内容で進む</a></div>
+<p class="hint">${offer.memberNote}支払いは当日、施設で。いま予約して取り消${
+        offer.cancel ? `すと、キャンセル料が ${offer.cancel}かかります。` : "しても、キャンセル料はかかりません。"
+      }</p>`
+    : html`<p role="alert">この時間は、空いていません。表から、ほかの時間を選んでください。</p>`
+}</section>`;
+
+/**
+ * 施設のページのスケジュール。枠を選ぶ所（slotPanel）は、/assets/schedule.js が、表の上の窓（dialog）に移す。スクリプトが
+ * 動かなければ、表の上に並ぶ。data-fresh は、開いている間、同じスクリプトが新しくする所
+ */
 export const scheduleBody = (
   v: Head & {
     /** 選んだ枠が取れなかったときの知らせと、その日へのリンク */
     lost: { text: string; date: string; href: string } | null;
+    /** 枠を選んでいなければ null */
+    slot: SlotPanel | null;
     /** 表に出している期間（例: 12月23日〜12月29日） */
     period: string;
     /** 前の週と次の週へのリンク。無ければ null */
@@ -36,6 +83,9 @@ export const scheduleBody = (
 ): Html => html`
 ${head(v, "")}
 ${v.lost ? html`<p class="alert error" role="alert">${v.lost.text}<a href="${v.lost.href}">${v.lost.date}</a>の、ほかの時間かコートを選んでください。</p>` : ""}
+${v.slot ? slotPanel(v.slot) : ""}
+<dialog class="sheet" aria-labelledby="slot-title"></dialog>
+<div data-fresh>
 <nav class="week" aria-label="週">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の週</a>` : ""}
 <strong>${v.period}</strong>
@@ -47,7 +97,8 @@ ${boardView(v.board)}
 }受け付けます。</p>
 <p class="hint marks">日付の下の印は、${Object.entries(MARK_TEXT)
   .map(([mark, text]) => `${mark} ${text}`)
-  .join("、")}です。</p>`;
+  .join("、")}です。</p>
+</div>`;
 
 const feeList = (title: string, fees: string[]) => html`<h3>${title}</h3>
 ${
@@ -66,14 +117,18 @@ type RateTable = {
   rates: { days: string; hours: string; prices: { kind: string; visitor: string; member: string }[] }[];
 };
 
-const rateTable = ({ courts, closed, rates }: RateTable) => html`<h3>${courts.join("・")}</h3>
+const PRICES = { visitor: "ビジター", member: "メンバー" };
+/** 料金表に出す料金 */
+type Prices = readonly (keyof typeof PRICES)[];
+
+const rateTable = ({ courts, closed, rates }: RateTable, shown: Prices) => html`<h3>${courts.join("・")}</h3>
 ${
   rates.length
-    ? html`<table class="rates"><thead><tr><th scope="col">種類</th><th scope="col">ビジター</th><th scope="col">メンバー</th></tr></thead>
+    ? html`<table class="rates"><thead><tr><th scope="col">種類</th>${shown.map((name) => html`<th scope="col">${PRICES[name]}</th>`)}</tr></thead>
 ${rates.map(
   (rate) =>
-    html`<tbody><tr><th scope="rowgroup" colspan="3">${rate.days} ${rate.hours}</th></tr>${rate.prices.map(
-      (price) => html`<tr><th scope="row">${price.kind}</th><td>${price.visitor}</td><td>${price.member}</td></tr>`,
+    html`<tbody><tr><th scope="rowgroup" colspan="${shown.length + 1}">${rate.days} ${rate.hours}</th></tr>${rate.prices.map(
+      (price) => html`<tr><th scope="row">${price.kind}</th>${shown.map((name) => html`<td>${price[name]}</td>`)}</tr>`,
     )}</tbody>`,
 )}</table>
 ${closed ? html`<p>定休日：${closed}</p>` : ""}`
@@ -84,11 +139,16 @@ export const guideBody = (
   v: Head & {
     about: string;
     address: string;
+    /** 地図のサービスで、施設の場所を開くリンク */
+    mapUrl: string;
     access: string;
     phone: string;
     tel: string;
     courts: { name: string; note: string }[];
     rateTables: RateTable[];
+    prices: Prices;
+    /** メンバーの料金のこと。知らせることが無ければ空 */
+    memberNote: string;
     /** 注意書きのある、料金の種類 */
     kindNotes: { name: string; note: string }[];
     /** キャンセル料の段の文（例: 3日前から 50%） */
@@ -101,10 +161,11 @@ ${v.about ? html`<p class="lines">${v.about}</p>` : ""}
 <div class="guide">
 <section><h2>料金</h2>
 <p>1 時間の料金です。15 分ごとに 4 分の 1 ずつ足して計算し、1 円未満は切り捨てます。</p>
-${v.rateTables.map(rateTable)}
+${v.memberNote ? html`<p>${v.memberNote}</p>` : ""}
+${v.rateTables.map((table) => rateTable(table, v.prices))}
 ${v.kindNotes.length ? html`<dl>${v.kindNotes.map((kind) => html`<dt>${kind.name}</dt><dd>${kind.note}</dd>`)}</dl>` : ""}</section>
 <section><h2>場所と連絡先</h2>
-<dl><dt>住所</dt><dd>${v.address}</dd>
+<dl><dt>住所</dt><dd>${v.address}<br><a href="${v.mapUrl}">地図で見る</a></dd>
 ${v.access ? html`<dt>行き方</dt><dd>${v.access}</dd>` : ""}
 <dt>電話番号</dt><dd><a href="tel:${v.tel}">${v.phone}</a></dd></dl></section>
 <section><h2>コート</h2>

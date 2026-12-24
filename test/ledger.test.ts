@@ -153,8 +153,8 @@ test("毎週くり返すと、日ごとに料金が決まる。ふさがって�
     rate(h(10), h(23), [1, 2, 3, 4, 5, 6, 7]),
     rate(h(10), h(23), [8], { general: { visitor: 9000, member: 1 } }),
   ];
-  const slots = (rates: Court["rates"], kind = "general") =>
-    weeklySlots(court("A", { rates }), days, { start: h(19), end: h(21), kind });
+  const slots = (rates: Court["rates"], kind = "general", memberUntil: string | null = null) =>
+    weeklySlots(court("A", { rates }), days, { start: h(19), end: h(21), kind, memberUntil });
   assert.deepEqual(slots(holiday), [
     { date: FRIDAY, taken: false, price: 16000 },
     { date: "2027-01-01", taken: false, price: 18000 },
@@ -163,6 +163,12 @@ test("毎週くり返すと、日ごとに料金が決まる。ふさがって�
   const prices = (rates: Court["rates"], kind?: string) => slots(rates, kind).map((slot) => slot.price);
   assert.deepEqual(prices([rate(h(10), h(23), [5])]), [16000, null, 16000], "祝日は休み");
   assert.deepEqual(prices(holiday, "student"), [null, null, null], "金額の無い種類");
+  // メンバーの期限を越えた日から、ビジターの料金になる
+  const both = [rate(h(10), h(23), EVERY_DAY, { general: { visitor: 8000, member: 6000 } })];
+  assert.deepEqual(
+    slots(both, "general", "2027-01-01").map((slot) => slot.price),
+    [12000, 12000, 16000],
+  );
 });
 
 test("予約を直すときは、どれかのコートが開いているあいだの刻みから、時刻を選べる。いま選んでいる時刻は、いつでも残す", () => {

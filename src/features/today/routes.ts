@@ -1,6 +1,6 @@
 // 「今日」の画面（docs/booking.md「受付」）。その日の予約を時刻の順に並べ、来た人を受け付ける
 import { Hono } from "hono";
-import { codeText } from "../../domain/booking.ts";
+import { codeText, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { fullDate, periodParts } from "../../domain/schedule.ts";
@@ -17,6 +17,7 @@ import {
   isVisible,
   onBooking,
   opened,
+  stateOf,
   visitLink,
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
@@ -37,23 +38,18 @@ const labelOf = (booking: Booking, visit: Visit) =>
 const valueOf = ({ status }: Booking, visit: Visit) => [visit, status].join();
 
 const rowOf = (o: OpenedFacility, booking: Booking, now: Date) => {
-  const { id, courtId, name, teamName, price, code, status, cancelFee } = booking;
+  const { id, courtId, name, teamName, price, code } = booking;
   const top = `/staff/t/${o.tenant.id}/bookings/${id}`;
   return {
     id,
     hours: periodParts(booking).hours,
     court: courtName(o, courtId),
-    name,
+    name: customerText(name),
     href: top,
     teamName,
     price: yen(price),
     code: codeText(code),
-    state:
-      status === "arrived"
-        ? "受付済み"
-        : status === "noShow"
-          ? `来なかった（キャンセル料 ${yen(cancelFee ?? 0)}）`
-          : null,
+    state: stateOf(booking),
     action: `${top}/visit`,
     visits: visitsOf(booking, now).map((visit) => ({ value: valueOf(booking, visit), label: labelOf(booking, visit) })),
   };
@@ -86,7 +82,7 @@ today.get(
       back: date === current ? null : dayLink(o, current),
       bookings: bookings.map((booking) => rowOf(o, booking, now)),
     });
-    return render(c, "今日", body, { frame: tenantFrame(c, o), wide: true });
+    return render(c, "今日", body, { frame: tenantFrame(c, o), wide: true, schedule: true });
   }),
 );
 

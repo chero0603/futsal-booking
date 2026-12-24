@@ -3,18 +3,20 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { type Booker, OWNED } from "./customers.ts";
+import { type Booker, OWN_ROWS } from "./customers.ts";
 import { all, changes, date, flag, one } from "./rows.ts";
 
 const DAY = 864e5;
 /** 操作の記録に残すこと。detail は、対象のコートと時間や、前と後の金額 */
 export type Log = { actor: Actor; detail: string };
 
-const useRow = z.object({ courtId: z.string(), startAt: date, endAt: date, closed: flag, teamName: z.string() });
-const publicRow = useRow.extend({ mine: flag });
+const useRow = z.object({ courtId: z.string(), startAt: date, endAt: date, closed: flag });
+const busyRow = useRow.extend({ tenantId: z.string() });
+const publicRow = useRow.extend({ teamName: z.string(), mine: flag });
 const ledgerRow = useRow.extend({
   id: z.string(),
   bookingId: z.string().nullable(),
+  teamName: z.string(),
   name: z.string(),
   note: z.string(),
 });
@@ -42,13 +44,13 @@ export async function unlessTaken(db: D1Database, statements: D1PreparedStatemen
 }
 
 /**
- * from から to までのどこかにかかる行を読む文。1 行は 24 時間までなので、始まりが from の 24 時間前より後の行だけを見る。
- * values は、columns の ? に入れる値
+ * 施設（いくつでも）の、from から to までのどこかにかかる行を読む文。1 行は 24 時間までなので、始まりが from の 24 時間前より
+ * 後の行だけを見る。values は、columns の ? に入れる値
  */
 const within = (
   db: D1Database,
   columns: string,
-  [tenantId, from, to]: [string, Date, Date],
+  [tenantIds, from, to]: [string[], Date, Date],
   values: (string | null)[] = [],
 ) =>
   db
@@ -56,9 +58,20 @@ const within = (
       `SELECT u."courtId", u."startAt", u."endAt", u."note" IS NOT NULL AS "closed", ${columns}
        FROM "court" c JOIN "courtUse" u ON u."courtId" = c."id" AND u."startAt" > ? AND u."startAt" < ?
        LEFT JOIN "booking" b ON b."id" = u."bookingId" LEFT JOIN "customer" p ON p."id" = b."customerId"
-       WHERE c."tenantId" = ? AND u."endAt" > ? ORDER BY u."startAt", c."position", c."id"`,
+       WHERE c."tenantId" IN (SELECT "value" FROM json_each(?)) AND u."endAt" > ?
+       ORDER BY u."startAt", c."position", c."id"`,
     )
-    .bind(...values, new Date(from.getTime() - DAY).toISOString(), to.toISOString(), tenantId, from.toISOString());
+    .bind(
+      ...values,
+      new Date(from.getTime() - DAY).toISOString(),
+      to.toISOString(),
+      JSON.stringify(tenantIds),
+      from.toISOString(),
+    );
+
+/** 施設（いくつでも）の、ふさがり。空きを数えるためのもので、だれの予約かは読まない */
+export const busyOf = (db: D1Database, tenantIds: string[], from: Date, to: Date) =>
+  all(within(db, `c."tenantId"`, [tenantIds, from, to]), busyRow);
 
 /** 休業の中身。courtId は 1 面のコート */
 type Content = Pick<Closure, "courtId" | "startAt" | "endAt" | "note">;
@@ -103,8 +116,8 @@ export const courtUseStore = (db: D1Database) => ({
     all(
       within(
         db,
-        `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName", coalesce(${OWNED}, 0) AS "mine"`,
-        [tenantId, from, to],
+        `CASE WHEN b."showName" THEN b."teamName" ELSE '' END AS "teamName", coalesce(b."customerId" IN ${OWN_ROWS}, 0) AS "mine"`,
+        [[tenantId], from, to],
         [booker?.userId ?? null, booker?.email ?? null],
       ),
       publicRow,
@@ -116,7 +129,7 @@ export const courtUseStore = (db: D1Database) => ({
       within(
         db,
         `u."id", u."bookingId", coalesce(p."name", '') AS "name", coalesce(b."teamName", '') AS "teamName", coalesce(u."note", '') AS "note"`,
-        [tenantId, from, to],
+        [[tenantId], from, to],
       ),
       ledgerRow,
     ),

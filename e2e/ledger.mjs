@@ -1,6 +1,5 @@
 // 台帳の e2e の部品（施設「かわべ」とスタッフを足す、台帳を開く、空きと選んだものの欄を指す、マスの文を読む）。
-// 23-ledger.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs が使う
-import assert from "node:assert/strict";
+// 23-ledger.mjs・23-ledger-refresh.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs が使う
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { addFacility, fullDate, openCourts } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
@@ -42,11 +41,6 @@ export const uses = async (page, court, date = day) => {
   const cells = page.locator(`#d-${date} .court`, { hasText: `${court}コート` }).locator("li:not(.free)");
   return (await cells.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 };
-/** 欄の値が value になるまで待つ（お客さんの名前と料金は、サーバーに聞いてから入る） */
-export async function filled(page, id, value) {
-  for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);
-  assert.equal(await page.inputValue(id), value, id);
-}
 
 /** 名前を引いて料金を見た後の、A コートの 19〜21 時の予約のフォーム */
 export const form = (name, tel) => ({

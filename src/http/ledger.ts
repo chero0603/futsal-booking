@@ -1,5 +1,7 @@
-// 台帳と「今日」の画面で、いっしょに使うもの（施設と予約を開く、コートの名前、見られる日）
+// 台帳・「今日」・お客さんの画面で、いっしょに使うもの（施設と予約を開く、コートの名前、予約の状態、見られる日）
 import { z } from "zod";
+import { isActive } from "../domain/booking.ts";
+import { yen } from "../domain/court-rate.ts";
 import { addDays, dateOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
 import type { C } from "./context.ts";
@@ -24,6 +26,12 @@ export const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Re
 
 export const courtName = (o: OpenedFacility, id: string) =>
   o.facility.courts.find((court) => court.id === id)?.name ?? "";
+
+/** 受付をしたか、取り消した予約の状態の文。キャンセル料が決まっていれば、それも書く。受付の前なら null */
+export function stateOf({ status, cancelFee }: Pick<Booking, "status" | "cancelFee">) {
+  if (isActive(status)) return status === "arrived" ? "受付済み" : null;
+  return `${status === "canceled" ? "取り消し" : "来なかった"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
+}
 
 /** 見られる日か。今日の前と後の、どちらも 1 年まで */
 export const isVisible = (date: string, today: string) =>

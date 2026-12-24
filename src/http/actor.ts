@@ -9,6 +9,10 @@ export const actorOf = (c: C, type: ActorType, id: string): Actor => ({
   device: deviceLabel(c.req.header("user-agent")),
 });
 
+/** お客さん本人。会員でない人（userId は null）は、番号の無い「登録なしのお客さん」 */
+export const visitorActor = (c: C, userId: string | null) =>
+  userId === null ? actorOf(c, "guest", "") : actorOf(c, "member", userId);
+
 /**
  * 会員本人の操作のうち、画面の処理で行うもの（Better Auth を通らないか、画面からだけ呼ぶもの）を記録する。
  * ログインと Better Auth の API で行う操作は src/infra/member-audit.ts が記録する。記録できなくても例外は出さない

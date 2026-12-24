@@ -57,10 +57,12 @@ const bookingRow = z.object({
   name: z.string(),
   phone: z.string(),
   email: z.string().nullable(),
+  /** お客さんの、メンバーの期限 */
+  memberUntil: z.string().nullable(),
 });
 
 /** 予約とお客さんを読む文の、はじめ */
-const SELECT = `SELECT b.*, p."name", p."phone", p."email" FROM "booking" b
+const SELECT = `SELECT b.*, p."name", p."phone", p."email", p."memberUntil" FROM "booking" b
   JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId"`;
 
 /** 受付番号（times の順）からメールを作る。送らないなら null */
@@ -298,6 +300,18 @@ export const bookingStore = (db: D1Database) => ({
 
   find: (tenantId: string, id: string) =>
     one(db.prepare(`${SELECT} WHERE b."tenantId" = ? AND b."id" = ?`).bind(tenantId, id), bookingRow),
+
+  /**
+   * 1 人のお客さんの、すべての予約（利用日の新しい順。取り消したものも）。+ は、並べるのに索引 booking_start を使わせないため
+   * （使うと、施設の予約をすべて読む）
+   */
+  ofCustomer: (tenantId: string, customerId: string) =>
+    all(
+      db
+        .prepare(`${SELECT} WHERE b."tenantId" = ? AND b."customerId" = ? ORDER BY +b."startAt" DESC, b."id"`)
+        .bind(tenantId, customerId),
+      bookingRow,
+    ),
 
   twin: (tenantId: string, v: Content) => twinBooking(db, tenantId, v),
 

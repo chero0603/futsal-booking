@@ -4,7 +4,7 @@ import { loginError } from "../../http/auth-response.ts";
 import type { C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
-import { nextOf, withNext } from "../../http/session.ts";
+import { nextOf, RESERVATIONS, withNext } from "../../http/session.ts";
 import { loginBody } from "./views.ts";
 
 /** 退会・登録の取り消しのあとの案内（?done=） */
@@ -15,12 +15,26 @@ const DONE_NOTICES = new Map(
   }),
 );
 
+/** 題名と、はじめの説明。next は、本人を確かめた後に戻る画面 */
+function leadOf(next: string | null) {
+  if (next === null) return { title: "ログイン・会員登録", lead: "初めての方は、そのまま会員登録になります。" };
+  return next === RESERVATIONS
+    ? {
+        title: "予約した方の確認",
+        lead: "会員でない方も、予約したときのメールアドレスだけで、予約の一覧を開けます。会員登録は要りません。",
+      }
+    : {
+        title: "予約する方の確認",
+        lead: "会員でない方も、メールアドレスだけで予約できます。会員登録は要りません。",
+      };
+}
+
 export function loginPage(c: C, errors: FieldError[] = [], address = "") {
   const { config } = c.env;
   const error = c.req.query("error");
   const email = mailEnabled(config);
   const next = nextOf(c);
-  const title = next ? "予約する方の確認" : "ログイン・会員登録";
+  const { title, lead } = leadOf(next);
   const body = loginBody({
     ...config.providers,
     email,
@@ -31,7 +45,8 @@ export function loginPage(c: C, errors: FieldError[] = [], address = "") {
     ...(error === SUSPENDED ? { suspended: { supportUrl: config.supportUrl } } : { error: loginError(error) }),
     notice: DONE_NOTICES.get(c.req.query("done") ?? "") ?? null,
     title,
-    isBooking: next !== null,
+    lead,
+    guestOk: next !== null,
     query: withNext("", next),
     next: next ?? "/mypage",
     termsUrl: config.termsUrl,

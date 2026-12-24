@@ -17,8 +17,10 @@ export type LoginView = {
   suspended?: { supportUrl: string | undefined };
   notice?: string | null;
   title: string;
-  /** 予約の途中か。会員でない人も、登録せずに進める（docs/booking.md「登録なしの予約」） */
-  isBooking: boolean;
+  /** はじめの説明 */
+  lead: string;
+  /** 会員でない人も、登録せずに進めるか（docs/booking.md「登録なしの予約」） */
+  guestOk: boolean;
   /** フォームの送り先に付ける、戻る画面（?next=…）。無ければ空 */
   query: string;
   /** ログインの後に開く画面 */
@@ -38,12 +40,12 @@ ${turnstileWidget(v.turnstileSiteKey)}
 <button type="submit" class="btn">コードを送る</button>
 <p class="hint">届いた6桁のコードを、次の画面で入力します。パスワードは使いません。</p>
 </form>
-<p class="or">${v.isBooking ? "会員の方は、次の方法でも" : "または"}</p>`;
+<p class="or">${v.guestOk ? "会員の方は、次の方法でも" : "または"}</p>`;
 
 export function loginBody(v: LoginView): Html {
   return html`
 <h1>${v.title}</h1>
-<p>${v.isBooking ? "会員でない方も、メールアドレスだけで予約できます。会員登録は要りません。" : "初めての方は、そのまま会員登録になります。"}</p>
+<p>${v.lead}</p>
 ${errorSummary(v.errors)}${alert(v.error)}${v.suspended ? suspendedAlert(v.suspended.supportUrl) : ""}${alert(v.notice, "info")}
 ${v.email ? emailForm(v) : ""}
 <div class="stack">
@@ -57,7 +59,7 @@ ${termsNote(v)}`;
 }
 
 /** 利用規約・プライバシーポリシーへの同意の案内。どちらの URL もなければ出さない */
-function termsNote({ isBooking, termsUrl, privacyUrl }: LoginView): Html | string {
+function termsNote({ guestOk, termsUrl, privacyUrl }: LoginView): Html | string {
   if (!termsUrl && !privacyUrl) return "";
-  return html`<p class="small">${isBooking ? "続けると" : "ログインすると"}、${termsUrl ? html`<a href="${termsUrl}">利用規約</a>` : ""}${termsUrl && privacyUrl ? "と" : ""}${privacyUrl ? html`<a href="${privacyUrl}">プライバシーポリシー</a>` : ""}に同意したものとみなします。</p>`;
+  return html`<p class="small">${guestOk ? "続けると" : "ログインすると"}、${termsUrl ? html`<a href="${termsUrl}">利用規約</a>` : ""}${termsUrl && privacyUrl ? "と" : ""}${privacyUrl ? html`<a href="${privacyUrl}">プライバシーポリシー</a>` : ""}に同意したものとみなします。</p>`;
 }
