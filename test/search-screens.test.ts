@@ -165,6 +165,22 @@ test("同じ名前の地域が 2 つ以上あれば、都道府県つきの候�
   assert.deepEqual(cards, ["まちなか"]);
 });
 
+test("政令指定都市の区は、区の名前だけでも、その市の画面へ移る。同じ名前の区がほかにもあれば、移らずに候補を出す", async (t) => {
+  const app = opened(t);
+  open(app, "osaka", "おおさか", "27100");
+  const tab = app.browser();
+  assert.equal((await search(tab, "住之江区")).location, "/area/27100");
+  for (const [text, tokyo, osaka] of [
+    ["中央区", "13102", "大阪府大阪市中央区"],
+    ["北区", "13117", "大阪府大阪市北区"],
+  ] as const) {
+    const page = await search(tab, text);
+    assert.deepEqual([page.status, shown(page).headings], [200, ["地域"]], text);
+    assert.match(page.text, new RegExp(`<a href="/area/${tokyo}">東京都${text}<small>0件</small></a>`));
+    assert.match(page.text, new RegExp(`<a href="/area/27100">${osaka}<small>1件</small></a>`));
+  }
+});
+
 test("1 つの地域の名前でも、ほかの地域の施設の名前か行き方に入っていれば、移らずに、地域と施設を並べて出す", async (t) => {
   const app = opened(t);
   const tab = app.browser();
