@@ -26,6 +26,15 @@ test("User-Agent を、会員が読める端末名にする", () => {
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari Line/14.19.0",
       "iPhone・LINEアプリ",
     ],
+    // このサービスのアプリ。中の画面は WebView なので、Android では Chrome とも名乗る
+    [
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0",
+      "iPhone・アプリ",
+    ],
+    [
+      "Mozilla/5.0 (Linux; Android 16; Pixel 9 Build/BP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36 FutsalApp/1.0.0",
+      "Android・アプリ",
+    ],
     [
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
       "Android・Chrome",

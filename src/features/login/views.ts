@@ -5,6 +5,8 @@ import { alert, type Html, passkeyButton, postButton } from "../../http/views/la
 import { turnstileWidget } from "../../http/views/pages.ts";
 
 export type LoginView = {
+  /** アプリの中で開いているか。アプリでは、メールアドレスだけでログインする（docs/rules.md「アプリでのログイン」） */
+  app: boolean;
   line: boolean;
   google: boolean;
   email: boolean;
@@ -39,8 +41,21 @@ ${textField(FIELDS.email, v.address, v.errors)}
 ${turnstileWidget(v.turnstileSiteKey)}
 <button type="submit" class="btn">コードを送る</button>
 <p class="hint">届いた6桁のコードを、次の画面で入力します。パスワードは使いません。</p>
-</form>
-<p class="or">${v.guestOk ? "会員の方は、次の方法でも" : "または"}</p>`;
+</form>`;
+
+const noMethod = html`<p class="alert error">ログイン方法が設定されていません（管理者向け：docs/production.md の手順で認証情報を登録してください）。</p>`;
+
+const otherMethods = (v: LoginView) => html`
+${v.email ? html`<p class="or">${v.guestOk ? "会員の方は、次の方法でも" : "または"}</p>` : ""}
+<div class="stack">
+${v.line ? postButton(`/login/line${v.query}`, "LINEでログイン", "btn btn-line") : ""}
+${v.google ? postButton(`/login/google${v.query}`, "Googleでログイン", "btn btn-google") : ""}
+${passkeyButton("login", v.next, "顔・指紋でログイン")}
+${!v.line && !v.google && !v.email ? noMethod : ""}
+</div>`;
+
+/** アプリで、ほかのログイン方法の代わりに出す案内。LINE・Google で登録した会員も、確かめたメールアドレスを持っている */
+const emailOnlyNote = html`<p>LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。</p>`;
 
 export function loginBody(v: LoginView): Html {
   return html`
@@ -48,12 +63,7 @@ export function loginBody(v: LoginView): Html {
 <p>${v.lead}</p>
 ${errorSummary(v.errors)}${alert(v.error)}${v.suspended ? suspendedAlert(v.suspended.supportUrl) : ""}${alert(v.notice, "info")}
 ${v.email ? emailForm(v) : ""}
-<div class="stack">
-${v.line ? postButton(`/login/line${v.query}`, "LINEでログイン", "btn btn-line") : ""}
-${v.google ? postButton(`/login/google${v.query}`, "Googleでログイン", "btn btn-google") : ""}
-${passkeyButton("login", v.next, "顔・指紋でログイン")}
-${!v.line && !v.google && !v.email ? html`<p class="alert error">ログイン方法が設定されていません（管理者向け：docs/production.md の手順で認証情報を登録してください）。</p>` : ""}
-</div>
+${v.app ? (v.email ? emailOnlyNote : noMethod) : otherMethods(v)}
 <p class="small"><a href="/help/recovery">メールアドレスが使えなくなった方</a></p>
 ${termsNote(v)}`;
 }

@@ -1,0 +1,314 @@
+// アプリ（User-Agent に FutsalApp/<版> が付く）の中で開いた画面（src/http/in-app.ts）。お客さんの画面には、アプリのタブと重なる共通のメニューと、
+// アプリでは使えないログイン方法を出さない（docs/rules.md「アプリでのログイン」）。ほかの働きは、ブラウザと同じ（docs/security.md）
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { startApp } from "./app.ts";
+import { fill, span } from "./booking.ts";
+import { add, page as eventPage } from "./entries.ts";
+import {
+  addAccount,
+  addMember,
+  addPasskey,
+  addStaff,
+  lastCode,
+  MINUTE,
+  OWNER,
+  screen,
+  signedIn,
+  signIn,
+  staffTab,
+  startAt,
+  type Tab,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
+import { T0 } from "./helpers.ts";
+import { h, names, plain } from "./ledger.ts";
+import { at, book, FORM, LOGIN, termsOf, umi } from "./reserve.ts";
+import { codeRoutes, customerScreens, tenantRoutes } from "./routes.ts";
+
+const APP =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0";
+const SAFARI =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+type Res = Awaited<ReturnType<Tab["get"]>>;
+
+/** アプリの中の画面にする */
+function inApp(tab: Tab) {
+  tab.headers.set("user-agent", APP);
+  return tab;
+}
+/** 同じ人（同じ Cookie）が、同じことを、ブラウザとアプリで続けて行ったところ */
+async function both(tab: Tab, act: () => Promise<Res>) {
+  tab.headers.set("user-agent", SAFARI);
+  const browser = await act();
+  inApp(tab);
+  return { browser, app: await act() };
+}
+const isPage = ({ headers, location }: Res) =>
+  location === null && (headers.get("content-type") ?? "").startsWith("text/html");
+/** 画面の上に、左上の名前か、共通のメニューがあるか */
+const hasFrame = ({ text }: Res) => /<header|class="(brand|menu)"/.test(text);
+const scripts = ({ text }: Res) => names(text, /<script src="([^"]+)"/g);
+
+/** 施設「うみ」の予約を会員 u1 が共有しているところと、お客さんの画面のすべての、開けるアドレス */
+async function everyScreen(t: TestContext) {
+  const app = umi(t);
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  const eventId = await add(app);
+  // キャンセル待ちの画面は、満員のイベントでだけ開ける
+  const full = await add(app, { capacity: 1, minimum: null, times: [{ ...span(h(15), h(17)), detail: "" }] });
+  fill(app.db, full, 1);
+  const id = (await book(member)).split("/").at(-1) ?? "";
+  addPasskey(app, id);
+  const key = "0123456789abcdef0123";
+  app.db.exec(`UPDATE "booking" SET "shareKey" = '${key}'`);
+  app.db.exec(`UPDATE "facility" SET "checkinKey" = '${key}'`);
+  // 空いている枠・人数・さがす言葉。使わない画面では、読まれない
+  const query = `${at("/book", { start: "600", end: "660" }).split("?")[1]}&n-general=1&q=うみ`;
+  const paths = await customerScreens({ slug: "umi", eventId, id, key, code: "13108", provider: "line" });
+  return { app, member, eventId, urls: [...paths, `${eventPage(full)}/wait`].map((path) => `${path}?${query}`) };
+}
+
+test("アプリで開くと、お客さんのどの画面にも、左上の名前と共通のメニューが出ない。開ける画面と移る先は、ブラウザと同じ", async (t) => {
+  const { app, member, eventId, urls } = await everyScreen(t);
+  const waiting = app.browser();
+  await waiting.post("/login/email", { email: "hanako@example.jp" });
+  await waiting.post("/near", { here: "35.67, 139.80" });
+  const guest = app.browser();
+  await signIn(app, guest, "jiro@example.jp");
+  await member.post("/email/change", { email: "saburo@example.jp" });
+  const opened = new Set<string>();
+  const openAll = async (tab: Tab) => {
+    for (const url of urls) {
+      const res = await both(tab, () => tab.get(url));
+      assert.deepEqual([res.app.status, res.app.location], [res.browser.status, res.browser.location], url);
+      if (!isPage(res.app)) continue;
+      assert.deepEqual([hasFrame(res.browser), hasFrame(res.app)], [true, false], url);
+      if (res.app.status === 200) opened.add(url);
+    }
+  };
+  // コードの入力を待っている人（現在地も送った）、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
+  for (const tab of [waiting, guest, member]) await openAll(tab);
+  t.mock.timers.tick(10 * MINUTE);
+  await openAll(member);
+  assert.deepEqual(
+    urls.filter((url) => !opened.has(url)).map((url) => url.split("?")[0]),
+    [`${eventPage(eventId)}/wait`, "/login/email", "/reauth/cancel", "/reauth/done", "/signup/verify"],
+    "開けないのは、空きのあるイベントのキャンセル待ち、ほかの画面へ移すだけのもの、LINE・Google での会員登録の途中の画面だけ",
+  );
+});
+
+test("アプリでは、無いページ・断った送信・思わぬ失敗の画面にも、左上の名前を出さない。ブラウザでは、名前だけを出す", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const app = startApp(t);
+  const tab = app.browser();
+  const check = async (status: number, act: () => Promise<Res>) => {
+    const res = await both(tab, act);
+    assert.deepEqual([res.browser.status, res.app.status], [status, status]);
+    assert.deepEqual([hasFrame(res.browser), hasFrame(res.app)], [true, false], String(status));
+    assert.doesNotMatch(res.browser.text, /class="menu"/);
+    assert.match(res.app.text, /<a class="btn" href="\/">トップへ</);
+  };
+  // staff という名前の施設も、staff で始まるほかの名前も、スタッフの画面（/staff）とは取り違えない
+  for (const path of ["/none", "/f/staff", "/staffs"]) await check(404, () => tab.get(path));
+  tab.headers.set("origin", "https://evil.example");
+  await check(403, () => tab.post("/login/email", { email: TARO }));
+  app.hook.before = () => {
+    throw new Error("D1 の障害");
+  };
+  await check(500, () => tab.get("/"));
+});
+
+test("施設のスタッフとサービス管理者の画面は、アプリと名乗っても変わらない", async (t) => {
+  const app = umi(t);
+  addStaff(app, "s1", OWNER, "t1", "owner");
+  const tab = await staffTab(app, OWNER);
+  const facility = (await tenantRoutes("t1")).flatMap(({ method, path }) => (method === "GET" ? [path] : []));
+  const rest = ["/staff", "/staff/login", "/staff/account", "/staff/none", "/admin/login", "/admin/none"];
+  for (const path of [...facility, ...rest]) {
+    const res = await both(tab, () => tab.get(path));
+    assert.deepEqual([res.app.status, res.app.location], [res.browser.status, res.browser.location], path);
+    assert.equal(res.app.text, res.browser.text, path);
+    if (isPage(res.app)) assert.ok(hasFrame(res.app), path);
+  }
+});
+
+test("アプリと名乗っても、ログインの要る画面は開けず、ほかのサイトからの送信は、どれも断る", async (t) => {
+  const app = startApp(t);
+  const tab = inApp(app.browser());
+  for (const path of ["/mypage", "/mypage/area", "/email/change", "/account/delete", "/passkeys/add", "/link/line"])
+    assert.equal((await tab.get(path)).location, "/login", path);
+  assert.equal((await tab.get("/reservations")).location, "/login?next=%2Freservations");
+  assert.equal((await tab.get("/api/me")).status, 401);
+  tab.headers.set("origin", "https://evil.example");
+  for (const { method, path } of await codeRoutes())
+    if (method === "POST") assert.equal((await tab.post(path)).status, 403, path);
+  assert.deepEqual(app.mails(), []);
+});
+
+test("アプリと名乗っても、確認コードを送る回数と間違える回数は、ブラウザと合わせて数える", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const phone = inApp(app.browser());
+  const browser = app.browser();
+  const send = (tab: Tab, email = TARO) => tab.post("/login/email", { email });
+  // 同じ送り先は、1 時間に 5 回まで
+  for (const [i, tab] of [browser, phone, browser, phone, phone].entries()) {
+    t.mock.timers.setTime(T0 + i * 5 * MINUTE);
+    assert.equal((await send(tab)).location, "/login/email/code");
+  }
+  t.mock.timers.setTime(T0 + 25 * MINUTE);
+  const refused = await send(phone);
+  assert.deepEqual([refused.status, app.mails().length], [400, 5]);
+  assert.match(screen(refused).errors["email"] ?? "", /^送信回数の上限に達しました。/);
+  // 3 回間違えると、そのコードは使えない
+  for (const [i, tab] of [phone, browser, phone, browser].entries()) {
+    const wrong = screen(await tab.post("/login/email/verify", { otp: wrongCode(app) }));
+    assert.match(wrong.errors["otp"] ?? "", i < 3 ? /^コードが違います。/ : /^3回間違えたため/);
+  }
+  assert.equal((await phone.post("/login/email/verify", { otp: lastCode(app) })).status, 400);
+  // 同じ接続元は、1 時間に 30 回まで
+  for (let i = 5; i < 30; i++) assert.equal((await send(phone, `guest${i}@example.jp`)).location, "/login/email/code");
+  assert.equal((await send(phone, "guest30@example.jp")).status, 400);
+  assert.equal(app.mails().length, 30);
+});
+
+test("アプリと名乗っても、1 つの接続元から 1 日に確定できる件数は、ブラウザと合わせて数える。断った画面にも、左上の名前と共通のメニューを出さない", async (t) => {
+  const app = umi(t);
+  addMember(app);
+  const tab = app.browser();
+  await signIn(app, tab);
+  await book(tab);
+  app.db.exec(`UPDATE "throttle" SET "count" = 30 WHERE "key" LIKE 'confirm:ip:%'`);
+  const url = at("/book", { start: "600", end: "660" });
+  const terms = termsOf((await tab.get(url)).text);
+  const refused = await both(tab, () => tab.post(url, { ...FORM, terms }));
+  assert.deepEqual([refused.browser.status, refused.app.status], [429, 429]);
+  assert.deepEqual([hasFrame(refused.browser), hasFrame(refused.app)], [true, false]);
+});
+
+test("アプリと名乗っても、Turnstile（設定したとき）での確かめは省けない。ログイン画面に、その欄が出る", async (t) => {
+  const app = startApp(t, { config: { turnstileSiteKey: "site-key" }, secrets: { turnstileSecretKey: "secret-key" } });
+  const tab = inApp(app.browser());
+  const page = await tab.get("/login");
+  assert.match(page.text, /<div class="cf-turnstile" data-sitekey="site-key"/);
+  const site = "https://challenges.cloudflare.com";
+  assert.deepEqual(scripts(page), ["/assets/field-rules.js", "/assets/form.js", `${site}/turnstile/v0/api.js`]);
+  const csp = page.headers.get("content-security-policy") ?? "";
+  assert.ok(csp.endsWith(`; script-src 'self' ${site}; frame-src ${site}; connect-src ${site}`), csp);
+  const refused = screen(await tab.post("/login/email", { email: TARO }));
+  assert.deepEqual([refused.status, refused.pageErrors], [400, ["確認が完了しませんでした。もう一度お試しください。"]]);
+  assert.deepEqual(app.mails(), []);
+});
+
+test("アプリのログイン画面には、メールアドレスの欄だけが出て、LINE・Google で登録した会員も入れることが書いてある", async (t) => {
+  const app = startApp(t);
+  const tab = inApp(app.browser());
+  for (const [path, action] of [
+    ["/login", "/login/email"],
+    [LOGIN, LOGIN.replace("/login", "/login/email")],
+  ] as const) {
+    const page = await tab.get(path);
+    assert.deepEqual(screen(page).actions, [`${action} コードを送る`]);
+    assert.doesNotMatch(plain(page.text), /LINEで|Googleで|顔・指紋|パスキー|または|次の方法/, path);
+    assert.match(plain(page.text), /LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。/);
+    // 使わないパスキーのスクリプトと、その通信は許さない
+    assert.deepEqual(scripts(page), ["/assets/field-rules.js", "/assets/form.js"]);
+    assert.match(page.headers.get("content-security-policy") ?? "", /; script-src 'self'$/);
+  }
+  // 入力に誤りがあったときも同じ
+  assert.deepEqual(screen(await tab.post("/login/email", { email: "x" })).actions, ["/login/email コードを送る"]);
+  // LINE・Google の設定をやめても、前に登録した会員がいる
+  app.bindings.config.providers = { line: false, google: false };
+  assert.match((await tab.get("/login")).text, /LINE・Google で会員登録した方も/);
+  app.bindings.config.providers = { line: true, google: true };
+  app.bindings.config.mail = { transport: "off" };
+  const none = plain((await tab.get("/login")).text);
+  assert.match(none, /ログイン方法が設定されていません/);
+  assert.doesNotMatch(none, /会員登録した方も/);
+});
+
+test("アプリの本人確認には、ほかの方法を登録した会員にも、メールの確認コードだけが出て、それで済む", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addAccount(app, "line");
+  addAccount(app, "google");
+  addPasskey(app, "p1");
+  inApp(tab);
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  assert.equal((await tab.get("/email/change")).location, "/reauth");
+  const page = await tab.get("/reauth");
+  assert.deepEqual(screen(page).actions, [`/reauth/email メール（${TARO}）にコードを送る`]);
+  assert.doesNotMatch(page.text, /LINE|Google|顔・指紋|パスキー/);
+  assert.deepEqual(scripts(page), []);
+  await tab.post("/reauth/email");
+  assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
+  assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+});
+
+/** マイページの「ログイン方法」の文 */
+const methodsOf = ({ text }: Res) =>
+  plain(/<h2>ログイン方法<\/h2>(.*?)<\/section>/s.exec(text)?.[1] ?? assert.fail("ログイン方法が無い"));
+
+test("アプリのマイページでは、ログイン方法を足すことも外すこともできず、ブラウザのマイページでできると書いてある。メールアドレスだけの会員には、ほかの方法も勧める", async (t) => {
+  const { app, tab } = await signedIn(t);
+  inApp(tab);
+  const note =
+    "ログイン方法の登録と解除は、ブラウザ（Safari や Chrome など）で http://localhost:8787/mypage を開くとできます。";
+  const alone = await tab.get("/mypage?done=registered");
+  assert.equal(
+    methodsOf(alone),
+    `${note} メールアドレスが使えなくなったときのために、顔・指紋、LINE、Google のどれかも登録しておくと、そちらでログインしてメールアドレスを変えられます。 LINE 未登録 Google 未登録`,
+  );
+  assert.deepEqual(screen(alone).notices, ["info: 会員登録が完了しました。"]);
+  addAccount(app, "line");
+  addPasskey(app, "p1", { name: "iPhone・Safari" });
+  const page = await tab.get("/mypage");
+  assert.equal(
+    methodsOf(page),
+    `${note} LINE 登録済み Google 未登録 顔・指紋（パスキー） iPhone・Safari・2026年12月11日登録`,
+  );
+  for (const res of [alone, page])
+    assert.deepEqual(
+      screen(res).links.filter((link) => /^\/(link|unlink|passkeys)\//.test(link)),
+      [],
+    );
+});
+
+test("アプリで開いた「メールアドレスが使えなくなった方」は、ブラウザでログインして変えてから、アプリに戻るように案内する。ブラウザでは、そのままログインしてもらう", async (t) => {
+  const tab = startApp(t).browser();
+  const { browser, app } = await both(tab, () => tab.get("/help/recovery"));
+  const others = "顔・指紋（パスキー）・LINE・Google";
+  const change =
+    "マイページの「お客様情報」で、メールアドレスの「変更」を押し、新しいメールアドレスを登録します（届いた6桁のコードを入力します）。";
+  const steps = ({ text }: Res) => names(text, /<li>(.*?)<\/li>/g).map(plain);
+  const lead = ({ text }: Res) => /ほかのログイン方法（.*?）を登録していれば、.*?。/.exec(plain(text))?.[0];
+  assert.equal(lead(app), `ほかのログイン方法（${others}）を登録していれば、ブラウザでログインできます。`);
+  assert.equal(lead(browser), `ほかのログイン方法（${others}）を登録していれば、そのままログインできます。`);
+  assert.deepEqual(steps(app), [
+    `ブラウザ（Safari や Chrome など）で http://localhost:8787/login を開き、登録しているログイン方法（${others}）を押してログインします。`,
+    change,
+    "アプリのログイン画面で、新しいメールアドレスを使ってログインします。",
+  ]);
+  assert.deepEqual(steps(browser), [
+    `ログイン画面で、登録しているログイン方法（${others}）を押してログインします。`,
+    change,
+  ]);
+  for (const page of [app, browser]) assert.deepEqual(screen(page).links, ["/login ログイン画面へ"]);
+});
+
+test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {
+  const { app } = await signedIn(t);
+  // 会員の最初の端末は知らせない（docs/rules.md「新しい端末の通知」）
+  await signIn(app, app.browser());
+  t.mock.timers.setTime(T0 + 5 * MINUTE);
+  const phone = inApp(app.browser());
+  await signIn(app, phone);
+  await app.settle();
+  assert.match(app.mails().at(-1)?.text ?? "", /端末：iPhone・アプリ/);
+  const page = plain((await phone.get("/mypage")).text);
+  assert.match(page, /ログイン中の端末 .*iPhone・アプリ この端末 最終利用/);
+  assert.match(page, /最近の操作 ログイン 2026年12月11日 09:05・iPhone・アプリ/);
+});

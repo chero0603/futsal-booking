@@ -53,7 +53,7 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
     .browser()
     .get("/login");
   assert.deepEqual([screen(off).actions, screen(off).values], [["/login/google Googleでログイン"], {}]);
-  assert.doesNotMatch(off.text, /利用規約|プライバシー/);
+  assert.doesNotMatch(off.text, /または|利用規約|プライバシー/);
 
   const { tab } = await signedIn(t);
   assert.equal((await tab.get("/login")).location, "/mypage");

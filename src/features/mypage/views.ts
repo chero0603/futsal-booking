@@ -42,6 +42,8 @@ export type MypageView = {
   /** お住まいの地域（例: 東京都江東区）。登録していなければ空 */
   homeArea: string;
   createdAt: string;
+  /** アプリの中では、ログイン方法を足すことも外すこともできないので、代わりに案内する、ブラウザで開くマイページ。ブラウザなら null */
+  browserUrl: string | null;
   methods: MethodRow[];
   passkeys: PasskeyRow[];
   /** ログイン方法がメールアドレスだけなら、勧めるほかの方法（「顔・指紋、LINE、Google のどれか」など）。勧めないなら null */
@@ -75,6 +77,11 @@ ${customerSection(v)}
 <section>
 <h2>ログイン方法</h2>
 ${
+  v.browserUrl
+    ? html`<p class="callout">ログイン方法の登録と解除は、ブラウザ（Safari や Chrome など）で ${v.browserUrl} を開くとできます。</p>`
+    : ""
+}
+${
   v.recommendOthers
     ? html`<p class="callout">メールアドレスが使えなくなったときのために、${v.recommendOthers}も登録しておくと、そちらでログインしてメールアドレスを変えられます。</p>`
     : ""
@@ -82,16 +89,16 @@ ${
 <ul class="rows">
 ${v.methods.map(
   (m) => html`<li><div><strong>${m.name}</strong><br><span class="sub">${m.status}</span></div>
-${m.action ? html`<a class="btn btn-small${m.action.danger ? " btn-danger-outline" : ""}" href="${m.action.href}">${m.action.label}</a>` : ""}</li>`,
+${m.action && !v.browserUrl ? html`<a class="btn btn-small${m.action.danger ? " btn-danger-outline" : ""}" href="${m.action.href}">${m.action.label}</a>` : ""}</li>`,
 )}
 ${v.passkeys.map(
   (
     p,
   ) => html`<li><div><strong>顔・指紋（パスキー）</strong><br><span class="sub">${p.name}・${p.createdAt}登録${p.singleDevice ? "・この端末だけに保存" : ""}</span></div>
-<a class="btn btn-small btn-danger-outline" href="/passkeys/${p.id}/delete">削除</a></li>`,
+${v.browserUrl ? "" : html`<a class="btn btn-small btn-danger-outline" href="/passkeys/${p.id}/delete">削除</a>`}</li>`,
 )}
 </ul>
-<a class="btn" href="/passkeys/add">顔・指紋でログインできるようにする</a>
+${v.browserUrl ? "" : html`<a class="btn" href="/passkeys/add">顔・指紋でログインできるようにする</a>`}
 </section>
 
 <section>

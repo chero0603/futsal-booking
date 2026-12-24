@@ -10,10 +10,13 @@ type MenuLink = { href: string; label: string; current: boolean };
 export type Page = {
   title: string;
   app: string;
-  /** 左上に出す名前と、押したときに開く画面（無ければサービスの名前だけを出す） */
-  home?: { name: string; href: string } | undefined;
-  /** 共通のメニュー。PC では上、スマホでは下に出る（src/http/views/css.ts） */
-  menu?: MenuLink[] | undefined;
+  /** 画面の枠（http/frame.ts）。出さないなら null */
+  frame: {
+    /** 左上に出す名前と、押したときに開く画面（無ければサービスの名前だけを出す） */
+    home?: { name: string; href: string };
+    /** 共通のメニュー。PC では上、スマホでは下に出る（src/http/views/css.ts） */
+    menu: MenuLink[];
+  } | null;
   /** 表や一覧のように、幅を広く使う画面 */
   wide?: boolean | undefined;
   body: Html;
@@ -41,8 +44,7 @@ export function pageHtml({
   cssVersion,
   title,
   app,
-  home,
-  menu = [],
+  frame,
   wide,
   body,
   passkeyScript,
@@ -73,10 +75,14 @@ ${shareScript ? raw('<script src="/assets/share.js" defer></script>') : ""}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>
-<header class="head">
-${home ? html`<a class="brand" href="${home.href}">${home.name}</a>` : html`<span class="brand">${app}</span>`}
-${menu.length ? html`<nav class="menu" aria-label="メニュー">${menu.map(menuLink)}</nav>` : ""}
-</header>
+${
+  frame
+    ? html`<header class="head">
+${frame.home ? html`<a class="brand" href="${frame.home.href}">${frame.home.name}</a>` : html`<span class="brand">${app}</span>`}
+${frame.menu.length ? html`<nav class="menu" aria-label="メニュー">${frame.menu.map(menuLink)}</nav>` : ""}
+</header>`
+    : ""
+}
 <main${wide ? raw(' class="wide"') : ""}>
 ${body}
 </main>

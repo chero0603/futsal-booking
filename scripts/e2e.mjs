@@ -51,6 +51,7 @@ await import("../e2e/28-reminder.mjs");
 await import("../e2e/28-checkin.mjs");
 await import("../e2e/29-external-staff.mjs");
 await import("../e2e/29-tenant-log.mjs");
+await import("../e2e/30-app.mjs");
 await import("../e2e/09-leaks-and-mail.mjs");
 await import("../e2e/11-guide.mjs");
 
