@@ -336,20 +336,43 @@ test("登録なしで予約した人が会員になったら、そのアドレ�
   assert.deepEqual(await now(), { ...seen, phone: "0312345678", memberUntil: UNTIL, ownsEmail: true });
 });
 
+test("登録なしで予約した後に会員になった人のアドレスは、スタッフがその人の予約を、少し違う名前で入れた後も、変えられない", async () => {
+  const db = facilityDb();
+  const GUEST = { ...TARO, email: EMAIL, userId: null };
+  assert.ok(await reserve(db, 10, GUEST));
+  db.addUser("u1", EMAIL);
+  await enter(db, 12, { ...TARO, name: "山田太郎", email: EMAIL });
+  const seen = (await db.customers.match("t1", GUEST)) ?? assert.fail();
+  assert.equal(seen.name, "山田太郎");
+  assert.equal((await db.customers.find("t1", seen.id))?.ownsEmail, true);
+  assert.equal(await db.customers.change("t1", seen, { ...seen, email: "other@example.jp" }, STAFF), false);
+  assert.equal((await db.ownBookings.upcoming({ userId: "u1", email: EMAIL }, NOW)).length, 2);
+});
+
 test("スタッフが入れただけのアドレスは、そのアドレスの会員がいても直せる（打ち間違えると、別の人に予約が見える）", async () => {
   const db = facilityDb();
   db.addUser("u1", EMAIL);
-  const id = await added(db);
+  db.addUser("u2", "hanako@example.jp");
+  const hanako = { name: "佐藤 花子", phone: "0300000000", email: "hanako@example.jp" };
+  await enter(db, 14, hanako);
+  const entered = (await db.customers.match("t1", hanako)) ?? assert.fail();
+  assert.equal(
+    await db.customers.change("t1", entered, { ...entered, email: null }, STAFF),
+    true,
+    "電話の予約で入れた",
+  );
+  const id = await added(db, { memberUntil: null });
   await enter(db, 10, { ...TARO, email: EMAIL });
   const typed = (await db.customers.find("t1", id)) ?? assert.fail();
   assert.equal(typed.ownsEmail, false);
   assert.equal(await db.customers.change("t1", typed, { ...typed, email: "taro2@example.jp" }, STAFF), true);
-  // 本人がネットで使っていたアドレスを直したら、直した先の人には、自分で入れた名前と電話番号としては出さない
+  // 本人がネットで使っていたアドレスを直したら、直した先のアドレスは、まだだれも使っていない
   assert.ok(await reserve(db, 12, { ...TARO, email: "taro2@example.jp", userId: null }));
-  assert.deepEqual(db.rows("customer", "email", "bySelf"), [["taro2@example.jp", 1]]);
+  const marks = () => db.rows("customer", "id", "email", "bySelf", "emailUsed").filter(([row]) => row === id);
+  assert.deepEqual(marks(), [[id, "taro2@example.jp", 1, 1]]);
   const used = (await db.customers.find("t1", id)) ?? assert.fail();
   assert.equal(await db.customers.change("t1", used, { ...used, email: "taro3@example.jp" }, STAFF), true);
-  assert.deepEqual(db.rows("customer", "email", "bySelf"), [["taro3@example.jp", 0]]);
+  assert.deepEqual(marks(), [[id, "taro3@example.jp", 0, 0]]);
 });
 
 test("退会すると、メンバーの期限も消える。施設の一覧に出ず、開けなくなる", async () => {

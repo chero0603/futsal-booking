@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Mail } from "../src/domain/mail.ts";
 import type { Booker } from "../src/infra/db/customers.ts";
-import { booked, booking, facilityDb, FRIDAY, h, log, noMail, span, time } from "./booking.ts";
+import { booked, booking, facilityDb, FRIDAY, h, log, noMail, span, STAFF, time } from "./booking.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001" };
 /** 2026-12-23 14:30 */
@@ -315,7 +315,26 @@ test("スタッフが入れただけの名前と電話番号は、そのアド�
     await reserve(db, HANAKO, 14, { customer: hanako, courtId: wrong.phone === TARO.phone ? "B" : "A" });
     assert.deepEqual(await contact(), hanako);
   }
+  // お客さんの画面で、施設が書き足した名前も、ほかの施設の予約の画面には出さない
+  const seen = (await db.customers.match("t1", { ...HANAKO, ...hanako })) ?? assert.fail();
+  for (const wrong of [{ name: "鈴木 花子（要注意）" }, { phone: TARO.phone }]) {
+    assert.equal(await db.customers.change("t1", seen, { ...seen, ...wrong }, STAFF), true);
+    assert.equal(await contact(), null, JSON.stringify(wrong));
+    await reserve(db, HANAKO, wrong.phone ? 16 : 17, { customer: hanako });
+    assert.deepEqual(await contact(), hanako);
+  }
+  assert.equal(await db.customers.change("t1", seen, { ...seen, memberUntil: "2027-03-31" }, STAFF), true);
+  assert.deepEqual(await contact(), hanako, "期限を付けただけなら、本人が入れたもののまま");
   assert.equal(db.rows("customer").length, 1);
+});
+
+test("メンバーを登録するときにアドレスを打ち間違えると、そのアドレスの人がネットで予約しても、登録した人の名前と電話番号は返さない", async () => {
+  const db = facilityDb();
+  await db.customers.add("t1", { ...TARO, email: HANAKO.email, memberUntil: "2027-03-31" }, STAFF);
+  // メンバーの予約なので、画面が、施設に登録してある山田さんの名前と電話番号を渡す
+  assert.equal(typeof (await reserve(db, HANAKO, 10)), "object");
+  assert.deepEqual(customers(db), [["t1", null, HANAKO.email, TARO.name, TARO.phone]]);
+  assert.equal(await db.ownBookings.contact(HANAKO), null);
 });
 
 test("電話番号から引くのは、スタッフが番号を聞いた人が先。ネットで名乗っただけの人は、ほかにいないときだけ", async () => {

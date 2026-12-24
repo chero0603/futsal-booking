@@ -7,7 +7,7 @@ import type { App } from "./app.ts";
 import { STAFF } from "./booking.ts";
 import { addMember, addTenant, lastCode, rows, screen, signIn, type Tab, TARO as EMAIL } from "./flows.ts";
 import { book, changeOf, type Form, FRIDAY, names, opened, PHONE, plain, SAME, send, TOP } from "./ledger.ts";
-import { at, book as reserve, BOOK, facts, FORM, termsOf, umi } from "./reserve.ts";
+import { at, book as reserve, BOOK, FORM, termsOf, umi } from "./reserve.ts";
 
 const SATURDAY = "2026-12-26";
 const TARO = { name: "山田 太郎", phone: PHONE, email: null, memberUntil: FRIDAY };
@@ -244,19 +244,20 @@ test("期限の切れたメンバーには、料金表も、枠を選ぶ画面�
   assert.equal(total((await tab.get(at(""))).text), "19:00〜21:00 16,000円");
 });
 
-/** 確かめる画面に出ている、名前と電話番号。欄なら「欄」 */
-const contact = ({ text }: { text: string }) =>
-  /<input id="name"/.test(text) ? "欄" : facts(text).filter((fact) => /^(名前|電話番号): /.test(fact));
+const REGISTERED =
+  /名前と電話番号は、メンバーとして施設に登録してあるものを使います。変えるときは、施設（電話 03-0000-0000 ）へご連絡ください。/;
+/** 確かめる画面で、名前と電話番号を聞かずに、施設に登録してあるものを使うと知らせている。どちらの値も出さない */
+function usesRegistered({ text }: { text: string }) {
+  assert.match(plain(text), REGISTERED);
+  assert.doesNotMatch(text, /name="(name|phone)"/);
+  for (const value of [TARO.name, TARO.phone]) assert.ok(!text.replaceAll("-", "").includes(value), value);
+}
 
 for (const who of ["guest", "member"] as const)
   test(`施設のメンバーの名前と電話番号は、施設に登録してあるもの。${who === "guest" ? "登録なしでも" : "会員のマイページと違っても"}、ネットでは変えられない`, async (t) => {
     const { app, tab } = await identified(t, who, FRIDAY);
     const page = await tab.get(BOOK);
-    assert.deepEqual(contact(page), [`名前: ${TARO.name}`, `電話番号: ${TARO.phone}`]);
-    assert.match(
-      plain(page.text),
-      /メンバーとして、施設に登録してある名前と電話番号です。変えるときは、施設（電話 03-0000-0000 ）へご連絡ください。/,
-    );
+    usesRegistered(page);
     const { location } = await tab.post(BOOK, { teamName: "", terms: termsOf(page.text) });
     assert.match(location ?? "", /^\/f\/umi\/booked\//, "名前と電話番号を送らなくても、確定できる");
     const morning = at("/book", { start: "600", end: "660" });
@@ -268,7 +269,7 @@ for (const who of ["guest", "member"] as const)
     assert.deepEqual(rows(app, "customer", "name", "phone"), [[TARO.name, TARO.phone]]);
     // 期限が切れた後も同じ
     app.db.exec(`UPDATE "customer" SET "memberUntil" = '2026-12-22'`);
-    assert.deepEqual(contact(await tab.get(at("/book", { start: "660", end: "720" }))), contact(page));
+    usesRegistered(await tab.get(at("/book", { start: "660", end: "720" })));
   });
 
 test("確かめている間にメンバーでなくなったら、確定せずに、新しい金額を見せて、名前と電話番号を聞く", async (t) => {
@@ -292,13 +293,13 @@ test("確かめている間にメンバーでなくなったら、確定せず�
   assert.deepEqual(prices(app), [16000]);
 });
 
-test("確かめている間にメンバーになったら、確定せずに、メンバーの金額と、施設に登録してある名前と電話番号を見せる", async (t) => {
+test("確かめている間にメンバーになったら、確定せずに、メンバーの金額を見せて、施設に登録してある名前と電話番号を使うと知らせる", async (t) => {
   const { app, tab } = await identified(t, "guest", null);
   const terms = termsOf((await tab.get(BOOK)).text);
   await enroll(app, { email: EMAIL });
   const res = await tab.post(BOOK, { ...FORM, terms });
   assert.equal(res.status, 400);
-  assert.deepEqual(contact(res), [`名前: ${TARO.name}`, `電話番号: ${TARO.phone}`]);
+  usesRegistered(res);
   assert.match(res.text, /<strong>14,000円<\/strong>/);
   await reserve(tab, { terms: termsOf(res.text) });
   assert.deepEqual([prices(app), rows(app, "customer", "name")], [[14000], [[TARO.name]]]);

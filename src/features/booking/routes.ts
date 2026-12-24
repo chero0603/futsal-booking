@@ -131,7 +131,7 @@ function bookPage(
   const kind = facility.kinds.length > 1 ? facility.kinds.find(({ id }) => id === asked.kind)?.name : undefined;
   const body = bookBody({
     guest: who.userId === null ? { email: maskEmail(who.email), change: loginPath(o) } : null,
-    member,
+    isMember: member !== null,
     ...phoneLink(facility),
     action: bookPath(facility, asked),
     ...periodParts(spanOf(asked)),

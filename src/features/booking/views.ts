@@ -15,18 +15,20 @@ const priceRows = ({
 <dt>支払い</dt><dd>当日、施設で支払う</dd>
 <dt>キャンセル料</dt><dd>${fees}</dd>`;
 
-/** 名前と電話番号の欄。施設のメンバー（member）なら、登録してあるものを出すだけにする */
+/**
+ * 名前と電話番号の欄。施設のメンバーなら、施設に登録してあるものを使う。スタッフがアドレスを打ち間違えて登録すると、別の人が開くので、
+ * 登録してある名前と電話番号は出さない
+ */
 const contactFields = (v: {
-  member: { name: string; phone: string } | null;
+  isMember: boolean;
   values: Record<string, string>;
   errors: FieldError[];
   /** 施設の電話番号 */
   phone: string;
   tel: string;
 }) =>
-  v.member
-    ? html`<dl><dt>名前</dt><dd>${v.member.name}</dd><dt>電話番号</dt><dd>${v.member.phone}</dd></dl>
-<p class="hint">メンバーとして、施設に登録してある名前と電話番号です。変えるときは、${facilityContact(v)}へご連絡ください。</p>`
+  v.isMember
+    ? html`<p>名前と電話番号は、メンバーとして施設に登録してあるものを使います。変えるときは、${facilityContact(v)}へご連絡ください。</p>`
     : html`${lineField({ id: "name", label: "名前", value: v.values["name"] ?? "", errors: v.errors, required: true, autocomplete: "name", maxlength: 60 })}
 ${lineField({ id: "phone", label: "電話番号", value: v.values["phone"] ?? "", errors: v.errors, required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}`;
 

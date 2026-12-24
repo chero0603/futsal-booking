@@ -115,7 +115,7 @@ test("会員登録が途中で失敗しても、登録なしで入れた予約�
   const app = umi(t, Date.now());
   const tab = app.browser();
   await identify(app, tab);
-  await book(tab, {}, at("book", { date: addDays(dateOf(new Date()), 2) }));
+  await book(tab, {}, at("/book", { date: addDays(dateOf(new Date()), 2) }));
   t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
   // LINE から、同じアドレスで会員登録をする。会員を作った後、LINE のログイン方法を付ける所で失敗する
   const line = app.browser();

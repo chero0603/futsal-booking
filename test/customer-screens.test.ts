@@ -275,7 +275,7 @@ test("会員が確かめたアドレスは、スタッフには変えられな�
 test("登録なしで予約した後に会員になった人のアドレスも、スタッフには変えられない。画面を開いた後になったときも同じ", async (t) => {
   const { app, tab } = await opened(t);
   const path = await add(tab, { email: EMAIL });
-  app.db.exec(`UPDATE "customer" SET "bySelf" = 1`);
+  app.db.exec(`UPDATE "customer" SET "emailUsed" = 1`);
   const before = { ...fieldsOf((await tab.get(path)).text), do: "save", email: "other@example.jp" };
   addMember(app);
   const stale = await tab.post(path, before);

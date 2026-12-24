@@ -51,15 +51,16 @@ export const customerKey = (tenantId: string, { email, phone, name, userId }: Cu
 /**
  * お客さんの行を直すか、無ければ作る文。会員が予約したら、その会員と結ぶ。聞いていないアドレスでは、前に聞いたものを消さない。
  * 本人がネットで入れた電話番号と名前では、施設が登録したメンバーのものを変えない。byStaff（スタッフが聞いたか）と bySelf（本人が
- * 入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。
+ * 入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。メンバーのネットの予約は、登録してあるものを使うので、
+ * bySelf を変えない。emailUsed（本人がアドレスを使ったか）は、スタッフが何を入れても、そのままにする。
  * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻）。予約の行は、
  * この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
  */
 export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now: Date, when: string) =>
   db
     .prepare(
-      `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "bySelf", "createdAt")
-       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ${EMAIL}, ?3, ?4, ?5, ?6, NOT ?6, ?7
+      `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "bySelf", "emailUsed", "createdAt")
+       SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ${EMAIL}, ?3, ?4, ?5, ?6, NOT ?6, NOT ?6, ?7
        FROM (SELECT ${SAME_CUSTOMER} AS "id") p
        WHERE ${when}
        ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"),
@@ -67,8 +68,9 @@ export const saveCustomer = (db: D1Database, tenantId: string, v: Customer, now:
          "name" = iif(?6 OR "memberUntil" IS NULL, excluded."name", "name"),
          "userId" = coalesce(excluded."userId", "userId"),
          "byStaff" = ?6 OR ("byStaff" AND ("memberUntil" IS NOT NULL OR ("phone" = excluded."phone" AND "name" = excluded."name"))),
-         "bySelf" = iif("phone" = excluded."phone" AND "name" = excluded."name", "bySelf" OR NOT ?6,
-           NOT ?6 AND ("bySelf" OR "memberUntil" IS NULL))`,
+         "bySelf" = iif(?6, "bySelf" AND "phone" = excluded."phone" AND "name" = excluded."name",
+           "bySelf" OR "memberUntil" IS NULL),
+         "emailUsed" = "emailUsed" OR NOT ?6`,
     )
     .bind(...customerKey(tenantId, v), now.toISOString());
 
@@ -104,7 +106,7 @@ const COLUMNS = ["name", "phone", "email", "memberUntil", "userId"] as const;
  * 本人の予約が、別の人のものになる）。スタッフが入れただけのアドレスは、打ち間違いを直せるように、同じアドレスの会員がいても
  * 当てはまらない
  */
-const OWNS_EMAIL = `("userId" IS NOT NULL OR ("bySelf" AND EXISTS (
+const OWNS_EMAIL = `("userId" IS NOT NULL OR ("emailUsed" AND EXISTS (
   SELECT 1 FROM "user" u WHERE u."email" = "customer"."email" AND u."emailVerified" = 1)))`;
 
 /**
@@ -125,7 +127,8 @@ async function changeCustomer(
     db
       .prepare(
         `UPDATE OR IGNORE "customer" SET "name" = ?1, "phone" = ?2, "email" = ?3, "memberUntil" = ?4, "byStaff" = 1,
-           "bySelf" = "bySelf" AND "email" IS ?3
+           "bySelf" = "bySelf" AND "name" = ?1 AND "phone" = ?2 AND "email" IS ?3,
+           "emailUsed" = "emailUsed" AND "email" IS ?3
          WHERE "tenantId" = ?5 AND "id" = ?6 AND ("email" IS ?3 OR NOT ${OWNS_EMAIL})
            AND ${COLUMNS.map((column, i) => `"${column}" IS ?${i + 7}`).join(" AND ")}`,
       )

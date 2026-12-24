@@ -201,7 +201,8 @@ await step(
     await heading(guest, "確かめて、確定する");
     const text = await textOf(guest.locator("main"));
     assert.match(text, new RegExp(`料金 7,000円 ${IN_TIME}`));
-    assert.match(text, new RegExp(`名前 ${HANAKO.name} 電話番号 ${HANAKO.phone} メンバーとして、施設に登録してある`));
+    assert.match(text, /名前と電話番号は、メンバーとして施設に登録してあるものを使います。/);
+    assert.ok(!text.includes(HANAKO.name) && !text.includes(HANAKO.phone), "登録してあるものは出さない");
     await press(guest, "予約を確定する");
     await heading(guest, "予約できました");
     assert.deepEqual(prices(), [7000, 8000, 7000]);
