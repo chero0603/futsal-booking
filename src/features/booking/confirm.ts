@@ -5,14 +5,16 @@ import { MAX_AHEAD } from "../../domain/booking.ts";
 import { type CancelFee, chargeText, feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { type Period, periodParts } from "../../domain/schedule.ts";
+import { resumeTime } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { type Facility, guestOf, memberOf, phoneLink, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
+import { clientIp } from "../../http/send-code.ts";
 import { withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
-import { bookBody } from "./views.ts";
+import { bookBody, connectionLimitText } from "./views.ts";
 
 /** 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限 */
 export type Applicant = Visitor & { member: Awaited<ReturnType<typeof memberOf>> };
@@ -87,8 +89,10 @@ export function confirmPage(
 export const bookedPath = ({ path }: Facility, id: string, isSame = true) =>
   `${path}/booked/${id}${isSame ? "" : "?again=1"}`;
 
+/** 選ぶ所へ戻るリンク */
+type Back = { href: string; link: string };
 /** 先の予約が、上限に達しているとき */
-export const limitPage = (c: C, title: string, back: { href: string; link: string }) =>
+export const limitPage = (c: C, title: string, back: Back) =>
   render(
     c,
     title,
@@ -98,3 +102,21 @@ export const limitPage = (c: C, title: string, back: { href: string; link: strin
       ...back,
     }),
   );
+
+/** 1 つの接続元から、1 日に確定できる数。アドレスをいくつも確かめて、1 人の上限を越えて枠を埋められないようにする */
+const CONFIRM_LIMIT = { windowSec: 24 * 60 * 60, max: 30 };
+
+/**
+ * 確定の 1 件を数える。上限に達していれば、数えずに、そう知らせる画面を返す。確定できるかを確かめ終えて、書き込む直前に呼ぶ
+ * （入力の誤りや、二重に送られたもので、数を使わないように）
+ */
+export async function countConfirm(c: C, facility: Facility, title: string, back: Back) {
+  const v = await c.var.store.throttle.take([{ key: `confirm:ip:${clientIp(c)}`, limit: CONFIRM_LIMIT }]);
+  if (v.ok) return null;
+  const text = connectionLimitText({
+    max: CONFIRM_LIMIT.max,
+    resume: resumeTime(v.retryAfterSec),
+    ...phoneLink(facility),
+  });
+  return render(c, title, messageBody({ heading: "いまは、予約できません", text, ...back }), { status: 429 });
+}

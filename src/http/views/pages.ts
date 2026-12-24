@@ -58,7 +58,7 @@ ${postButton(v.action, v.button, v.danger ? "btn btn-danger" : "btn")}
 </div>`;
 }
 
-export function messageBody(v: { heading: string; text: string; href: string; link: string }): Html {
+export function messageBody(v: { heading: string; text: string | Html; href: string; link: string }): Html {
   return html`
 <h1>${v.heading}</h1>
 <p>${v.text}</p>

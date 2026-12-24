@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import { addMember, answerAs, comeBack, lastCode, MINUTE, rows, screen, signIn, type Tab } from "./flows.ts";
-import { NOW, plain } from "./ledger.ts";
-import { at, BOOK, book, enter, FORM, LOGIN, taken, termsOf, umi } from "./reserve.ts";
+import { h, NOW, plain } from "./ledger.ts";
+import { at, BOOK, book, enter, FORM, LOGIN, links, taken, termsOf, umi } from "./reserve.ts";
 
 const GUEST = "hanako@example.jp";
 const NEXT = LOGIN.slice("/login".length);
@@ -219,6 +219,48 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
     rows(app, "user", "id", "email"),
     "お客さんの行は 1 つのままで、会員と結ばれる",
   );
+});
+
+test("アドレスを替えても、1 つの接続元から予約を確定できるのは、1 日 30 件まで。超えたら、いつから確定できるかと、施設の電話番号を出す", async (t) => {
+  const app = umi(t);
+  const [tab, other, member] = [app.browser(), app.browser(), app.browser()];
+  await identify(app, tab);
+  await identify(app, other, "jiro@example.jp");
+  addMember(app);
+  await signIn(app, member);
+  /** 金曜の start 時から 1 時間を、見せた金額のまま確定する */
+  const confirm = async (who: Tab, start: number, over: Record<string, string> = {}) => {
+    const url = at("/book", { start: String(h(start)), end: String(h(start + 1)) });
+    const seen = await who.get(url);
+    return who.post(url, { ...FORM, terms: seen.location ? "" : termsOf(seen.text), ...over });
+  };
+  const booked = /^\/f\/umi\/booked\/[\w-]+$/;
+  const { location: first } = await confirm(tab, 10);
+  assert.match(first ?? "", booked);
+  app.db.exec(`UPDATE "throttle" SET "count" = 29 WHERE "key" LIKE 'confirm:ip:%'`);
+
+  // 断られた確定と、二重に送られた確定は、数えない
+  for (const over of [{ name: "" }, { terms: "x" }]) assert.equal((await confirm(tab, 11, over)).status, 400);
+  assert.match((await confirm(other, 10)).location ?? "", /[?&]error=taken&/);
+  assert.equal((await confirm(tab, 10)).location, first);
+  assert.match((await confirm(other, 11)).location ?? "", booked, "30 件め");
+
+  // 31 件めは、会員でも断る。ほかの接続元からと、はじめの確定から 1 日たった後は、確定できる
+  const refused = await confirm(member, 12);
+  assert.deepEqual([refused.status, screen(refused).heading], [429, "いまは、予約できません"]);
+  assert.match(
+    plain(refused.text),
+    /同じ回線（Wi-Fi など）からの予約が、1 日の上限の 30 件に達しました。明日 14:30以降にお試しいただくか、施設（電話 03-0000-0000 ）へご連絡ください。/,
+  );
+  assert.deepEqual(links(refused), ["/f/umi?from=2026-12-23#d-2026-12-25 スケジュールに戻る"]);
+  assert.equal(rows(app, "booking").length, 2);
+  member.headers.set("cf-connecting-ip", "192.0.2.2");
+  assert.match((await confirm(member, 12)).location ?? "", booked);
+  member.headers.delete("cf-connecting-ip");
+  t.mock.timers.setTime(NOW.getTime() + 24 * 60 * MINUTE - 1);
+  assert.equal((await confirm(member, 13)).status, 429);
+  t.mock.timers.setTime(NOW.getTime() + 24 * 60 * MINUTE);
+  assert.match((await confirm(member, 13)).location ?? "", booked);
 });
 
 test("スタッフが電話で受けた予約は、同じ名前と電話番号を入れても、本人のものにならない", async (t) => {

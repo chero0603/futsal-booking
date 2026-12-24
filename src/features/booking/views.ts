@@ -86,6 +86,10 @@ export const bookBody = (
 <button type="submit" class="btn">${v.people === null ? "予約" : "申し込み"}を確定する</button>`,
   );
 
+/** 1 つの接続元からの確定が、1 日の上限（max 件）に達したわけと、次にすること。resume は、また確定できる時刻 */
+export const connectionLimitText = (v: { max: number; resume: string; phone: string; tel: string }): Html =>
+  html`同じ回線（Wi-Fi など）からの予約が、1 日の上限の ${v.max} 件に達しました。${v.resume}以降にお試しいただくか、${facilityContact(v)}へご連絡ください。`;
+
 /** 満員のイベントで、待つ。people は人数、note は、待つ前に知らせること */
 export const waitBody = (v: Form & { people: string; note: string }): Html =>
   contactPage(

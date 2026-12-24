@@ -18,6 +18,7 @@ import {
   bookedPath,
   confirmPage,
   contactForm,
+  countConfirm,
   type Filled,
   lastContact,
   limitPage,
@@ -37,6 +38,12 @@ type Offer = Extract<ReturnType<typeof checkEntry>, { price: number }>;
 /** 申し込めなかったわけと、人数を選ぶ所で出す知らせ */
 const LOST = { canceled: "closed", closed: "closed", full: "taken", short: "taken" } as const;
 
+/** 上限に達していて申し込めないときに、戻る所 */
+const backOf = ({ facility, event, counts }: Opened) => ({
+  href: eventEntryPath(facility, event, counts),
+  link: "イベントに戻る",
+});
+
 /** 申し込めるかを確かめる。申し込めなければ、そのときの画面を返す。shown は、確かめる画面で見せた金額 */
 async function offerOf(c: C, o: Opened, who: Applicant, shown?: string): Promise<Offer | Response> {
   const { facility, event, counts } = o;
@@ -45,9 +52,7 @@ async function offerOf(c: C, o: Opened, who: Applicant, shown?: string): Promise
   const asked = { counts, memberUntil: who.member?.memberUntil ?? null };
   const check = checkEntry(event, asked, { fees: facility.eventFees, ahead, shown }, now);
   if ("price" in check) return check;
-  return check.result === "limit"
-    ? limitPage(c, TITLE, { href: eventEntryPath(facility, event, counts), link: "イベントに戻る" })
-    : pickAgain(c, o, LOST[check.result]);
+  return check.result === "limit" ? limitPage(c, TITLE, backOf(o)) : pickAgain(c, o, LOST[check.result]);
 }
 
 function entryPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Filled) {
@@ -105,6 +110,8 @@ entry.post(
     const notice = offer.result === "changed" ? CHANGED : null;
     if (!v.ok) return entryPage(c, o, who, offer, { values: sent, errors: v.errors, notice });
     if (notice) return entryPage(c, o, who, offer, { values: sent, notice });
+    const over = await countConfirm(c, facility, TITLE, backOf(o));
+    if (over) return over;
     const { userId, email } = who;
     const { price } = offer;
     const fees = facility.eventFees;
