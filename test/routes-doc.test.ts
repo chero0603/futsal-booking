@@ -54,7 +54,6 @@ function openAuthRoutes(): string[] {
     baseURL: "https://member.example.jp",
     telemetry: { enabled: false },
     socialProviders: { line: { clientId: "id", clientSecret: "s" }, google: { clientId: "id", clientSecret: "s" } },
-    user: { deleteUser: { enabled: true } },
     plugins: [
       emailOTP({ sendVerificationOTP: async () => {}, changeEmail: { enabled: true } }),
       passkey(),

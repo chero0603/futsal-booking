@@ -488,8 +488,8 @@ test("これからの申し込みがあるあいだは、退会できない。�
   const cancel = `/reservations/${entry}/cancel`;
   await tab.post(cancel, { terms: termsOf((await tab.get(cancel)).text) });
   assert.equal(await heading(), "退会する");
-  app.hook.before = async (sql) => {
-    if (!sql.startsWith('DELETE FROM "user"')) return;
+  app.hook.before = async (_, batch = []) => {
+    if (!batch.some((sql) => sql.startsWith('DELETE FROM "user"'))) return;
     app.hook.before = () => {};
     await enter(tab, entryOf(id));
   };

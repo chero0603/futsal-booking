@@ -5,14 +5,19 @@ import { z } from "zod";
 const bytesOf = async (body: unknown) =>
   new Uint8Array(await new Response(z.custom<BodyInit>().parse(body)).arrayBuffer());
 
-/** メモリ上の R2。objects は置いたものの一覧（キー → 中身）。faults の put・delete を true にすると、置く・消すが失敗する */
+/**
+ * メモリ上の R2。objects は置いたものの一覧（キー → 中身）で、直接入れたものは、ずっと前に置いたことになる。faults の put・delete を
+ * true にすると、置く・消すが失敗する
+ */
 export function memoryR2() {
   const objects = new Map<string, Uint8Array<ArrayBuffer>>();
+  const uploaded = new Map<string, Date>();
   const faults = { put: false, delete: false };
   const binding = z.custom<R2Bucket>().parse({
     put: async (key: string, value: unknown) => {
       if (faults.put) throw new Error("R2 の一時的な障害");
       objects.set(key, await bytesOf(value));
+      uploaded.set(key, new Date());
       return {};
     },
     get: async (key: string) => {
@@ -20,10 +25,16 @@ export function memoryR2() {
       return data ? { body: new Response(data).body } : null;
     },
     head: async (key: string) => (objects.has(key) ? { key } : null),
-    list: async ({ prefix }: { prefix: string }) => ({
-      truncated: false,
-      objects: [...objects.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, uploaded: new Date(0) })),
-    }),
+    // 本物と同じく、キーの順に 1,000 件まで。続きは、cursor（ここでは、最後に返したキー）の後から
+    list: async ({ cursor = "" }: { cursor?: string }) => {
+      const rest = [...objects.keys()].filter((key) => key > cursor).sort();
+      const page = rest.slice(0, 1000);
+      return {
+        objects: page.map((key) => ({ key, uploaded: uploaded.get(key) ?? new Date(0) })),
+        truncated: rest.length > page.length,
+        cursor: page.at(-1),
+      };
+    },
     delete: async (key: string | string[]) => {
       if (faults.delete) throw new Error("R2 の一時的な障害");
       for (const k of Array.isArray(key) ? key : [key]) objects.delete(k);

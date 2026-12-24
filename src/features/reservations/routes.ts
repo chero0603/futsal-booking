@@ -10,7 +10,6 @@ import { openingOf } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { peopleOf } from "../../domain/event-price.ts";
 import { isAccepting, leftOf } from "../../domain/event-status.ts";
-import { sha256 } from "../../domain/hash.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -153,19 +152,16 @@ reservations.get(
 );
 
 /** 1 人が、1 つのイベントで空きを知らせられる回数。申し込みと取り消しをくり返して、待っている人に何度もメールを送れないようにする */
-const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
+const OPENED_LIMIT = { ms: 24 * 60 * 60_000, max: 3 };
 
-/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文。コートの予約か、くり返しの上限を超えていれば null */
+/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文。コートの予約か、くり返しの上限に達していれば null */
 async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   const { tenantId, eventId, facility: name, phone, slug } = booking;
-  const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
+  const { entries, events } = c.var.store;
+  const event = eventId === null ? null : await events.find(tenantId, eventId);
   if (!event) return null;
-  const notice = openedNotice(c, { name, phone, isPublic: slug !== null }, event, now);
-  // まだだれも待っていないなら、数えない（取り消すまでの間に待ち始めた人には、届く）
-  if (!notice || !event.waiting) return notice;
-  const key = `opened:${event.id}:${who.userId ?? (await sha256(who.email))}`;
-  const { ok } = await c.var.store.throttle.take([{ key, limit: OPENED_LIMIT }]);
-  return ok ? notice : null;
+  const count = await entries.cancelCount(tenantId, event.id, who, new Date(now.getTime() - OPENED_LIMIT.ms));
+  return count < OPENED_LIMIT.max ? openedNotice(c, { name, phone, isPublic: slug !== null }, event, now) : null;
 }
 
 reservations.post(

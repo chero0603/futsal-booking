@@ -609,10 +609,11 @@ async function runCron({ bindings, context, settle }: App, cron: string, schedul
 }
 
 test("入口: 毎日の掃除は、終わるまで続くよう実行環境に渡す", async (t) => {
+  t.mock.method(console, "log", () => {});
   const app = startApp(t);
   app.db.exec(`INSERT INTO "verification" VALUES ('v', 'a', '', '2020-01-01T00:00:00.000Z', 'd', 'd')`);
-  app.icons.set("drafts/old.webp", new Uint8Array());
-  app.icons.set("icons/live.webp", new Uint8Array());
+  addMember(app, { iconKey: "live" });
+  for (const key of ["drafts/old", "icons/old", "icons/live"]) app.icons.set(`${key}.webp`, new Uint8Array());
   await runCron(app, DAILY);
   assert.deepEqual([...app.icons.keys()], ["icons/live.webp"]);
   assert.deepEqual(app.db.prepare('SELECT "id" FROM "verification"').all(), []);

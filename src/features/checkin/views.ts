@@ -9,7 +9,7 @@ type Row = {
   what: string;
   isEvent: boolean;
   price: string;
-  state: "ready" | "done" | "missed";
+  state: "ready" | "done" | "missed" | "ended";
 };
 
 /** 始まりの時刻の案内 */
@@ -19,18 +19,25 @@ const startText = ({ hours, isEvent }: Row) => {
     ? html`イベントは <span class="keep">${start} からです。</span>`
     : html`コートには <span class="keep">${start} から入れます。</span>`;
 };
+/** ここでは受け付けられないわけ */
+const REFUSED = {
+  missed: "「来なかった」になっています。",
+  ended: "終わりの時刻を過ぎたので、受付できません。",
+};
+/** 状態に合う、受付のボタンか案内 */
+function checkinPart(b: Row, action: string) {
+  if (b.state === "ready")
+    return html`<form method="post" action="${action}"><input type="hidden" name="booking" value="${b.id}">
+<button type="submit" class="btn" aria-describedby="b-${b.id}">受付する</button></form>`;
+  if (b.state === "done")
+    return html`${alert("受付が済みました。", "info")}
+<p>支払いは、受付で。${startText(b)}</p>`;
+  return html`<p>${REFUSED[b.state]}受付のスタッフに声をかけてください。</p>`;
+}
 const row = (b: Row, action: string) => html`<section>
 <h2 id="b-${b.id}">きょう <span class="keep">${b.hours}</span></h2>
 <p>${b.what}　<span class="keep">${b.price}</span></p>
-${
-  b.state === "ready"
-    ? html`<form method="post" action="${action}"><input type="hidden" name="booking" value="${b.id}">
-<button type="submit" class="btn" aria-describedby="b-${b.id}">受付する</button></form>`
-    : b.state === "done"
-      ? html`${alert("受付が済みました。", "info")}
-<p>支払いは、受付で。${startText(b)}</p>`
-      : html`<p>「来なかった」になっています。受付のスタッフに声をかけてください。</p>`
-}</section>`;
+${checkinPart(b, action)}</section>`;
 
 /** guest は、会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。list は、予約の一覧 */
 export const checkinBody = (v: {

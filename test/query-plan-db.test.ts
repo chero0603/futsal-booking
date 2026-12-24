@@ -42,12 +42,14 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     contact: () => ownBookings.contact(TARO),
     ofCustomer: () => bookings.ofCustomer("t1", id),
     entriesOf: () => entries.ofCustomer("t1", id),
+    cancelCount: () => entries.cancelCount("t1", "x", TARO, new Date(0)),
     latest: () => customers.latest("t1", customer.phone),
     search: () => customers.search("t1", { name: "", phone: "", email: "" }),
   };
-  // 予約とイベントの申し込みとキャンセル待ち（表の別名は b・v・n・w）は、お客さんか、ID か、枠の時刻か、イベントで引く
+  // 予約とイベントの申し込みとキャンセル待ち（表の別名は b・v・n・w）は、お客さんか、ID か、枠の時刻か、イベントで引く。
+  // 取り消しの記録（l）は、申し込みで引く
   for (const [name, read] of Object.entries(reads))
-    await check(name, read, ["b|v|n|w|booking|eventEntry|eventWait", "customerId|id|startAt|eventId"]);
+    await check(name, read, ["b|v|n|w|l|booking|eventEntry|eventWait", "customerId|id|startAt|eventId|targetId"]);
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {

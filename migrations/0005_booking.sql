@@ -69,10 +69,20 @@ end;
 
 -- 退会するか、会員でないお客さんのアドレスをスタッフが直したら、その人の予約の共有を止める（前のアドレスの人は、もう自分で
 -- 止められない）。会員が自分でアドレスを変えたときは、続ける
-create trigger "customer_stop_sharing" after update of "email" on "customer"
-when new."email" is not old."email" and new."userId" is null
+create trigger "customer_stop_sharing" after update of "userId", "email" on "customer"
+when new."userId" is null and (old."userId" is not null or new."email" is not old."email")
 begin
   update "booking" set "shareKey" = null where "tenantId" = new."tenantId" and "customerId" = new."id";
+end;
+
+-- 会員の利用を停止したときも、同じように止める（停止中は、ログインして止められない）。再開しても、戻さない
+create trigger "user_stop_sharing" after update of "banned" on "user"
+when new."banned" = 1
+begin
+  update "booking" set "shareKey" = null where "customerId" in (
+      select "id" from "customer"
+      where "userId" = new."id" or ("userId" is null and "email" = new."email" and new."emailVerified" = 1)
+    );
 end;
 
 -- やめたお知らせを消す。届いていなければ、知らせた印も消して、新しい内容で知らせ直せるようにする。送っている途中のものは、届いたかが
@@ -86,8 +96,8 @@ begin
 end;
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
--- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に
--- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
+-- 予約の記録は、施設に残す（登録の途中で作り損ねた会員を消すときは、先に「確かめていない」に戻して、ここで消えないように
+-- する。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
   delete from "eventWait" where "customerId" in (
