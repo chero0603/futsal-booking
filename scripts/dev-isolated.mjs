@@ -24,10 +24,12 @@ const env = { ...process.env, WRANGLER_SEND_METRICS: "false" };
 mkdirSync(PERSIST, { recursive: true });
 const claim = lockFile(join(PERSIST, "dev.lock"));
 const free = claim();
+// 鍵が空いていれば、どれも動いていない。PID ファイルがあれば、落ちたもの（SIGKILL など）の残り
+if (free) rmSync(PID_FILE, { force: true });
 
 if (process.argv.includes("--stop")) {
   // 起動の途中と、終わる途中は、鍵があっても PID ファイルが無い
-  const pid = free || !existsSync(PID_FILE) ? 0 : Number(readFileSync(PID_FILE, "utf8"));
+  const pid = existsSync(PID_FILE) ? Number(readFileSync(PID_FILE, "utf8")) : 0;
   if (!pid) {
     console.log("起動していません。");
     process.exit(0);

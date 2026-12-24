@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -64,7 +64,9 @@ test("dev:isolated は、1 つの作業ツリーで 1 つだけ動き、--stop �
   killed.child.kill("SIGKILL");
   assert.equal(kill(killed.wrangler), 0);
   await killed.closed;
+  assert.ok(existsSync(pidFile), "落ちると、PID ファイルが残る");
   assert.match((await run(["--stop"])).out, /起動していません/);
+  assert.ok(!existsSync(pidFile), "使い回された番号を、後の --stop が止めないように、残りを消す");
   const next = await start();
   assert.match((await run(["--stop"])).out, /止めました/);
   await next.closed;
