@@ -221,6 +221,60 @@ await step("ボタンを押して断られた理由は、1 分たっても、直
   }
 });
 
+await step(
+  "予約を入れる途中で、施設がその料金の種類を隠しても、種類と料金は黙って変わらない。ボタンを押すと、確かめてもらう",
+  async () => {
+    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+    await open.clock.install();
+    const hideStudent = (hidden) =>
+      db
+        .prepare(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json(?)) WHERE "tenantId" = ?`)
+        .run(String(hidden), "kawabe");
+    await table(open);
+    await free(open, "B", "13時").click();
+    await open.fill("#phone", "09011110001");
+    await open.press("#phone", "Tab");
+    await filled(open, "#name", "川辺 太郎");
+    await open.selectOption("#kind", { label: "学生（10,000円）" });
+    await filled(open, "#price", "10000");
+    const chosen = () => Promise.all(["#kind", "#price"].map((id) => open.inputValue(id)));
+    hideStudent(true);
+    await open.fill("#memo", "料金に関わらない欄");
+    await open.press("#memo", "Tab");
+    const undo = await interrupt("割り込む人", 17);
+    await wait(open, 60);
+    await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor();
+    assert.deepEqual(await chosen(), ["student", "10000"]);
+    await press(open, "予約を入れる");
+    await panel(open).getByText("お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。").waitFor();
+    assert.deepEqual(await chosen(), ["general", "16000"]);
+    undo();
+    hideStudent(false);
+  },
+);
+
+await step("欄を変えたときに通信が切れていても、つながれば、1 分以内に、料金と表が、変えた後のものになる", async () => {
+  // 通信が切れるとブラウザがエラーを出すので、エラーを集めずに開く
+  const { page: open } = await openAs(browser, MEMBER, [], WIDE);
+  await open.clock.install();
+  /** 通信が切れているあいだに change をして、1 分待つ */
+  const lose = async (change) => {
+    await open.route(/\/(new|edit)(\?|$)/, (route) => route.abort(), { times: 1 });
+    await Promise.all([open.waitForEvent("requestfailed"), change()]);
+    await wait(open, 60);
+  };
+  await table(open);
+  await free(open, "B", "13時").click();
+  await lose(() => open.selectOption("#end", { label: "16:00（3時間）" }));
+  await filled(open, "#price", "24000");
+  await table(open);
+  await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
+  await panel(open).getByRole("link", { name: "予約を直す" }).click();
+  const nextWeek = addDays(day, 7);
+  await lose(() => open.fill("#date", nextWeek));
+  await open.locator(`#d-${nextWeek} [aria-current]`).first().waitFor();
+});
+
 await step("直す日付を打っている途中に 1 分たっても、表の週は動かない", async () => {
   const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
   await open.clock.install();

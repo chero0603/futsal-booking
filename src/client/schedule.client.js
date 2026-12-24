@@ -57,12 +57,13 @@
   /** いちばん新しく頼んだものの番号。返事が来たときに、これより古ければ使わない */
   let latest = 0;
   let waiting = 0;
+  /** 最後に変えた欄か、選んだ札。その画面を受け取るまで残す（通信が切れていたら、次の取り直しで受け取る） */
+  let changed = null;
 
   /**
-   * 台帳の欄の内容。打っている途中の欄は、前に受け取った値にする（途中の日付や名前では、表が別の週に、料金が別の人のものになる）。
-   * changed は、いま打ち終えた欄
+   * 台帳の欄の内容。打っている途中の欄は、前に受け取った値にする（途中の日付や名前では、表が別の週に、料金が別の人のものになる）
    */
-  function draftOf(changed) {
+  function draftOf() {
     const draft = new FormData(form);
     const at = document.activeElement;
     const isTyping = at !== changed && at.matches("form[data-draft] :is(input:not([type=checkbox]), textarea)");
@@ -81,14 +82,15 @@
   }
 
   /**
-   * 台帳の欄を、受け取った画面のとおりに直す。sent（送った内容）と違う値の欄は、打っている途中なので、値を変えない。ボタンを押して
-   * 断られた理由は、どこかの欄（changed）を変えるまで残す。時間の誤りは、ほかの人の予約でも変わるので、いつも直す
+   * 台帳の欄を、受け取った画面のとおりに直す。欄を変えていなければ、日時とコートの欄だけにする（選べるものと誤りが、ほかの人の予約で
+   * 変わる）。ほかの欄は、施設が料金を変えたときに黙って変わらないように、触れない。sent（送った内容）と違う値の欄は、打っている
+   * 途中なので、値を変えない
    */
-  function fill(page, sent, changed) {
+  function fill(page, sent) {
     const fresh = page.querySelector("form[data-draft]").elements;
     for (const control of form.elements) {
       const next = fresh[control.id];
-      if (!next || (!changed && control.matches("[aria-invalid]:not(#start)"))) continue;
+      if (!next || !(changed || control.matches("#date, #start, #end, #court"))) continue;
       const value = control.value === sent.get(control.id) ? next.value : control.value;
       patch(control.closest(".field") ?? control, next.closest(".field") ?? next);
       if (control.value !== value) control.value = value;
@@ -99,9 +101,9 @@
   }
 
   /** いまの URL の画面を取り直して、出す。台帳の欄があれば、その内容（draftOf）を送り、欄も直す */
-  async function load(changed) {
+  async function load() {
     const turn = ++latest;
-    const sent = form && draftOf(changed);
+    const sent = form && draftOf();
     waiting += 1;
     try {
       const signal = AbortSignal.timeout(PATIENCE);
@@ -112,10 +114,14 @@
       if (turn !== latest) return;
       const page = new DOMParser().parseFromString(text, "text/html");
       const name = form && renamed(page, sent);
-      if (name) return load(name);
+      if (name) {
+        changed = name;
+        return load();
+      }
       // 台帳の表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、表はそのままにする
       if (!document.querySelector(".dragging")) show(page);
-      if (form) fill(page, sent, changed);
+      if (form) fill(page, sent);
+      changed = null;
     } catch (error) {
       if (turn === latest) throw error;
     } finally {
@@ -144,7 +150,6 @@
     patch(document.querySelector("[data-fresh]"), fresh);
     if (sheet && slot) showSheet(slot);
     keepChoice();
-    isAhead = false;
   }
 
   /** 選ぶ所 slot を、窓に出す。もう開いていれば、変わった所だけを直す */
@@ -252,9 +257,6 @@
     follow(true);
   }
 
-  /** 札を選んで、その画面をまだ受け取っていないか。このときは、いまの URL のほうが、出ている画面より新しい */
-  let isAhead = false;
-
   /**
    * 札 link を選んだ後の URL。札の URL は、出ている画面をもとにしているので、返事を待つ間に続けて選んだときは、いまの URL の、その札の
    * 組（ul の data-name）の値だけを替える。はじまりを替えたら、長さを保つ（features/facility/slot.ts と同じ）。大会の料金の種類は、
@@ -264,7 +266,7 @@
     const [picked, current] = [link.href, location.href].map((href) => new URL(href));
     const [to, now] = [picked.searchParams, current.searchParams];
     const { name } = link.closest("ul").dataset;
-    if (isAhead && to.has(name)) {
+    if (changed && to.has(name)) {
       if (name === "start") now.set("end", now.get("end") - now.get("start") + Number(to.get("start")));
       now.set(name, to.get(name));
       return current;
@@ -277,7 +279,7 @@
   /** 窓かイベントのページの、札を選ぶ */
   function pick(link) {
     history.replaceState(history.state, "", pickedUrl(link));
-    isAhead = true;
+    changed = link;
     select(link);
   }
 
@@ -370,7 +372,11 @@
   }
   form?.addEventListener("change", ({ target }) => {
     // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
-    if (target.validity.valid) load(target).catch(() => {});
+    if (!target.validity.valid) return;
+    // 料金にも空きにも関わらない欄では、頼まない。施設が料金を変えていると、メモを書いただけで、料金が黙って変わる
+    if (target.matches("#teamName, #memo, #note, #notify")) return;
+    changed = target;
+    load().catch(() => {});
   });
 
   function refresh() {
