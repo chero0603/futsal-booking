@@ -159,7 +159,7 @@ test("選んだおわりか種類で借りられなければ、借りられる�
   await enter(app, 20, 22);
   const [notice, price, frame, shorter] = await read(at(""));
   assert.equal(notice, "選んだ長さでは借りられないので、おわりを 20:00 にしました。");
-  assert.deepEqual([price, frame], ["19:00〜20:00 8,000円", ["2026-12-25 A s36 n4"]]);
+  assert.deepEqual([price, frame], ["19:00〜20:00 8,000円", ["2026-12-25 A s76 n4"]]);
   assert.deepEqual((await read(linkOf(shorter, "20:00 1時間"))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
   // おわりを選ばずに開いたときは、借りられる所までを、はじめから選んでおく
   assert.deepEqual((await read(at("", { end: "0", kind: "" }))).slice(0, 2), ["", "19:00〜20:00 8,000円"]);
@@ -186,15 +186,15 @@ test("選んだおわりか種類で借りられなければ、借りられる�
 
 test("選んでいる時間は、表にも枠で出る。つなげて貸すコートなら、使う面のすべてに出る", async (t) => {
   const { app, guest } = await opened(t);
-  assert.deepEqual(frames((await guest.get(at(""))).text), ["2026-12-25 A s36 n8"]);
+  assert.deepEqual(frames((await guest.get(at(""))).text), ["2026-12-25 A s76 n8"]);
   assert.deepEqual(frames((await guest.get(at("", { court: "AB", start: "630", end: "690" }))).text), [
-    "2026-12-25 A s2 n4",
-    "2026-12-25 B s2 n4",
+    "2026-12-25 A s42 n4",
+    "2026-12-25 B s42 n4",
   ]);
   assert.deepEqual(frames((await guest.get("/f/umi")).text), [], "選んでいなければ、出さない");
   // 使う面をどちらも隠すと、つなげて貸すコートの行に出る
   app.db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" IN ('A', 'B')`);
-  assert.deepEqual(frames((await guest.get(at("", { court: "AB" }))).text), ["2026-12-25 AB s36 n8"]);
+  assert.deepEqual(frames((await guest.get(at("", { court: "AB" }))).text), ["2026-12-25 AB s76 n8"]);
 });
 
 test("枠を選んだ表は、選んだ日から始まる。見ていた表の先頭の日も送れば、その 7 日のまま", async (t) => {
@@ -220,7 +220,7 @@ test("日付と時刻だけで開くと、そこからいちばん長く借り�
   await enter(app, 21, 22);
   const page = await open(1140);
   assert.equal(slotOf(page.text)[0], "12月25日（金） Bコート");
-  assert.deepEqual([total(page.text), frames(page.text)], ["19:00〜21:00 18,000円", ["2026-12-25 B s36 n8"]]);
+  assert.deepEqual([total(page.text), frames(page.text)], ["19:00〜21:00 18,000円", ["2026-12-25 B s76 n8"]]);
   assert.equal(links(page)[0], `${at("/book", { court: "B" })} この内容で進む`);
   assert.match((await open(1155)).text, /この時間は、空いていません。/);
 });
@@ -246,7 +246,7 @@ test("名前と電話番号が入っていて、金額を確かめて確定す�
     "いま取り消すと: 8,000円（50%）",
   ]);
   assert.ok(page.text.includes(`<input type="hidden" name="terms" value="${TERMS}">`));
-  assert.doesNotMatch(page.text, /別のアドレスにする/, "会員でない人だけに出す");
+  assert.doesNotMatch(page.text, /別のアドレスにする|確認を終える/, "会員でない人だけに出す");
 
   const path = await book(tab, { teamName: " みなとFC " });
   await app.settle();
@@ -353,7 +353,7 @@ test("チーム名を表に出すかは、施設の設定が初めの値で、�
     "12時から13時まで、 はとば",
     "19時から21時まで、 あなたの予約",
   ]);
-  assert.match(mine.text, /<li class="taken mine s36 n8">/);
+  assert.match(mine.text, /<li class="taken mine s76 n8">/);
   assert.doesNotMatch(mine.text, /みなとFC|山田/);
   // ほかの会員には、本人の予約と分からない
   addMember(app, { id: "u2", email: "jiro@example.jp", phoneNumber: null });

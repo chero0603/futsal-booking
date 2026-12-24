@@ -62,6 +62,9 @@ async function waitsOf(tab: Tab) {
     names(row, /<a class="btn[^>]*href="([^"]*)"/g).map((href) => href.replaceAll("&amp;", "&")),
   ]);
 }
+/** run の間に届いた、空きの知らせの数 */
+const openedMails = async (app: App, run: () => Promise<unknown>) =>
+  (await mailsOf(app, run)).filter(({ subject }) => subject === "【テスト会員】イベントに空きが出ました").length;
 const waits = (app: App) => rows(app, "eventWait", "eventId", "counts");
 const cancelEntry = (staff: Tab, id: string, held: string) =>
   press(staff, `${EVENTS}/${id}/entries/${held}/cancel`, "取り消しを確定する");
@@ -276,12 +279,10 @@ test("空きを残して締め切った後で、施設が締め切りを延ば�
 test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで。ほかの人とほかのイベントの分は、別に数える", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
-  /** 取り消して、届いた空きの知らせの数 */
-  const opened = async (who: Tab, entered: string) => {
-    const sent = await mailsOf(app, () => cancelOwn(who, entered));
-    return sent.filter(({ to }) => to === HANAKO.email).length;
+  const again = async (who: Tab) => {
+    const entered = await enter(who, entryOf(id, { general: 2 }));
+    return openedMails(app, () => cancelOwn(who, entered));
   };
-  const again = async (who: Tab, over = {}) => opened(who, await enter(who, entryOf(id, { general: 2 }), over));
   assert.deepEqual(
     [await again(tab), await again(tab), await again(tab)],
     [0, 0, 0],
@@ -289,9 +290,11 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
   );
   const first = await enter(tab, entryOf(id, { general: 2 }));
   const hanako = await joined(app, id, HANAKO, { general: 1 });
+  await press(staff, `${EVENTS}/${id}/entries/${first.split("/").at(-1)}/cancel`, "0円で取り消す");
   assert.deepEqual(
-    [await opened(tab, first), await again(tab), await again(tab), await again(tab), await again(tab)],
+    [await again(tab), await again(tab), await again(tab), await again(tab), await again(tab)],
     [1, 1, 1, 0, 0],
+    "スタッフが取り消した分は、数えない",
   );
   // 会員でない人は、確かめたアドレスで数える
   const ada = await identify(app, ADA.email);
@@ -306,9 +309,42 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
   const other = await add(app, { times: later, capacity: 2, minimum: null });
   const entered = await enter(tab, entryOf(other, { general: 2 }));
   await hanako.post(waitOf(other), { name: HANAKO.name, phone: HANAKO.phone });
-  assert.equal(await opened(tab, entered), 1, "ほかのイベント");
+  assert.equal(await openedMails(app, () => cancelOwn(tab, entered)), 1, "ほかのイベント");
   t.mock.timers.tick(24 * 60 * 60_000);
   assert.equal(await again(tab), 1, "次の日");
+});
+
+test("待っている人が入れ替わっても、空きを知らせるのは、1 日 3 回まで", async (t) => {
+  const { app, held, id, staff, tab } = await full(t);
+  await cancelEntry(staff, id, held);
+  const enterAgain = () => enter(tab, entryOf(id, { general: 2 }));
+  const told = (entered: string) => openedMails(app, () => cancelOwn(tab, entered));
+  const first = await enterAgain();
+  const hanako = await joined(app, id, HANAKO, { general: 1 });
+  assert.deepEqual([await told(first), await told(await enterAgain()), await told(await enterAgain())], [1, 1, 1]);
+  const last = await enterAgain();
+  await hanako.post(`/reservations/waits/${id}/stop`);
+  t.mock.timers.tick(1000);
+  await joined(app, id, ADA, { general: 1 });
+  assert.equal(await told(last), 0);
+});
+
+test("同じ取り消しが二重に届いても、空きの知らせの回数には、実際に取り消した分だけを数える", async (t) => {
+  const { app, held, id, staff, tab } = await full(t);
+  await cancelEntry(staff, id, held);
+  const first = await enter(tab, entryOf(id, { general: 2 }));
+  await joined(app, id, HANAKO, { general: 1 });
+  /** 取り消しを書き込む直前に、同じ取り消しがもう 1 つ届いて、先に済む。届いた空きの知らせの数を返す */
+  const twice = async (entered: string) => {
+    app.hook.before = async (_, batch = []) => {
+      if (!batch.some((sql) => sql.startsWith('UPDATE "eventEntry"'))) return;
+      app.hook.before = () => {};
+      await cancelOwn(tab, entered);
+    };
+    return openedMails(app, () => cancelOwn(tab, entered));
+  };
+  const again = async () => twice(await enter(tab, entryOf(id, { general: 2 })));
+  assert.deepEqual([await twice(first), await again(), await again(), await again()], [1, 1, 1, 0]);
 });
 
 test("空きが出ると、一覧から申し込める。空きが足りなければ、人数を選び直す。先に申し込んだ人が入り、ほかの人は待ったまま", async (t) => {
@@ -343,11 +379,11 @@ test("待っている間に、施設が料金の種類を隠したら、選び�
   const [[, [url = ""] = []] = []] = await waitsOf(tab);
   assert.equal(url, entryOf(id, { student: 2 }));
   const { location } = await tab.get(url);
-  assert.equal(location, `${page(id)}?n-general=1&error=hidden#entry`);
+  assert.equal(location, `${page(id)}?n-student=2#entry`);
   assert.equal((await tab.post(url, NAMES)).location, location, "確かめている間に隠したとき");
   const shown = await tab.get(location ?? "");
   assert.deepEqual(screen(shown).notices, [
-    "error: 選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。",
+    "error: 選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。選び直してください。",
   ]);
   assert.equal(total(shown.text), "合計 1人 1,500円");
   assert.deepEqual(rows(app, "eventEntry", "status").flat(), ["canceled", "booked"]);

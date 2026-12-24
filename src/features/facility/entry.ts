@@ -9,6 +9,7 @@ import {
   entryKinds,
   entryOffer,
   forWaiting,
+  isKindGone,
   memberNote,
   peopleError,
 } from "../../domain/entry.ts";
@@ -27,6 +28,8 @@ import type { Offer } from "./views.ts";
 /** 申し込めない、そのわけ */
 const CLOSED = { canceled: "このイベントは、中止になりました。", closed: "申し込みの受付は、終わりました。" };
 const LIST = { href: RESERVATIONS, label: "予約の一覧を見る" };
+/** 選んだ後で、施設がその種類を隠したとき。確かめる画面からも、ここに戻って知らせる（features/booking/event.ts） */
+const KIND_GONE = "選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。選び直してください。";
 
 type Applied = { facility: Facility; event: Event; who: Visitor | null };
 /** 本人が、もう申し込んだか、満員のイベントを待っているときに、出すもの。どちらでもなければ null */
@@ -57,14 +60,17 @@ export async function entryOfferOf(
   if (state === "canceled" || state === "closed") return { text: CLOSED[state] };
   const kinds = entryKinds(event, facility.kinds);
   if (!kinds.length) return { text: "料金を準備しているので、まだ申し込めません。" };
-  const counts = countsOf(event, kinds, askedCounts(c));
+  const asked = askedCounts(c);
+  const counts = countsOf(event, kinds, asked);
   const until = await memberUntilOf(c, facility, who);
   const { price, cancel } = entryOffer(event, { counts, memberUntil: until ?? null }, facility.eventFees, now);
   const countable = isFull ? forWaiting(event) : event;
   const error = peopleError(countable, counts);
   return {
-    picks: choicesOf(countable, kinds, counts).map(({ options, ...choices }) => ({
+    changed: isKindGone(event, kinds, asked) ? KIND_GONE : "",
+    picks: choicesOf(countable, kinds, counts).map(({ id, options, ...choices }) => ({
       ...choices,
+      name: `n-${id}`,
       options: options.map((option) => ({ ...option, href: option.counts && linkTo(option.counts) })),
     })),
     kindNote: kinds.flatMap(({ id, note }) => (counts[id] && note ? [note] : [])).join(""),

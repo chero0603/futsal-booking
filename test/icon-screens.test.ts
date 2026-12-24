@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import type { App } from "./app.ts";
+import { DAILY, runCron } from "./cron.ts";
 import { imagesError } from "./icons.ts";
 import { MINUTE, rows, signedIn, type Tab, addOther } from "./flows.ts";
 import { T0 } from "./helpers.ts";
@@ -20,6 +21,8 @@ const iconPath = (app: App, id = "u1") => {
   const key = app.db.prepare('SELECT "iconKey" FROM "user" WHERE "id" = ?').get(id)?.["iconKey"];
   return typeof key === "string" ? `/icons/${key}.webp` : null;
 };
+/** 毎日の掃除 */
+const cleanup = (app: App) => runCron(app, DAILY);
 const iconError = (html: string) => /id="icon-error">(.*?)<\/p>/.exec(html)?.[1] ?? null;
 const me = async (tab: Tab) =>
   z.object({ iconUrl: z.string().nullable() }).parse(JSON.parse((await tab.get("/api/me")).text));
@@ -189,7 +192,7 @@ test("Images が使えないとき（無料枠を使い切った 9422・障害�
   assert.equal(errors.mock.callCount(), cases.length, "画像のせいでない失敗はログに出す");
 });
 
-test("R2 の画像を消せないとき、削除は会員の情報を変えずに断り、変更は保存して前の画像のキーをログに出す", async (t) => {
+test("R2 の画像を消せないとき、削除は会員の情報を変えずに断り、変更は保存する。前の画像は、毎日の掃除で消える", async (t) => {
   const { app, tab } = await signedIn(t);
   const errors = t.mock.method(console, "error", () => {});
   await upload(tab, PNG);
@@ -204,15 +207,19 @@ test("R2 の画像を消せないとき、削除は会員の情報を変えず�
   );
   assert.equal(iconPath(app), first);
   assert.equal((await app.browser().get(first ?? "")).status, 200);
+  assert.deepEqual(
+    errors.mock.calls.map((call) => /"event":"([^"]*)"/.exec(String(call.arguments[0]))?.[1]),
+    ["icon.delete_failed"],
+    "原因だけを記録する",
+  );
 
   assert.equal((await upload(tab, PNG)).location, "/mypage?done=public-profile#public-profile");
   assert.notEqual(iconPath(app), first);
-  const firstKey = ICON_PATH.exec(first ?? "")?.[1] ?? "";
-  assert.ok(
-    errors.mock.calls.some((call) => String(call.arguments[0]).includes(firstKey)),
-    "運営が消せるよう、消し損ねたキーをログに出す",
-  );
+  assert.equal(app.icons.size, 2);
   app.iconFaults.delete = false;
+  t.mock.timers.tick(121 * MINUTE);
+  await cleanup(app);
+  assert.deepEqual([...app.icons.keys()], [iconPath(app)?.slice(1)]);
   assert.equal(
     (await tab.post("/mypage/public-profile", { removeIcon: "1" })).location,
     "/mypage?done=public-profile#public-profile",
@@ -302,18 +309,56 @@ for (const action of ["変更", "退会"] as const)
     assert.equal(id(background), id(http));
   });
 
-for (const how of ["画面", "/api/auth/delete-user"] as const)
-  test(`退会すると、アイコンの画像も消える（${how}から）`, async (t) => {
-    const { app, tab } = await signedIn(t);
-    await upload(tab, PNG);
-    const path = iconPath(app);
-    assert.equal(app.icons.size, 1);
-    const res = how === "画面" ? await tab.post("/account/delete") : await tab.json("/api/auth/delete-user", {});
-    assert.ok(res.status < 400, `${res.status} ${res.text}`);
-    assert.deepEqual(rows(app, "user", "id"), []);
-    assert.equal(app.icons.size, 0);
-    assert.equal((await app.browser().get(path ?? "")).status, 404);
-  });
+test("退会すると、アイコンの画像も消える", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await upload(tab, PNG);
+  const path = iconPath(app);
+  assert.equal(app.icons.size, 1);
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "user", "id"), []);
+  assert.equal(app.icons.size, 0);
+  assert.equal((await app.browser().get(path ?? "")).status, 404);
+});
+
+test("会員の情報が消えた後は、何が失敗しても、退会したと知らせる。消し損ねた画像は、毎日の掃除で消える", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await upload(tab, PNG);
+  await app.settle();
+  const path = iconPath(app) ?? "";
+  t.mock.method(console, "error", () => {});
+  app.iconFaults.delete = true;
+  app.hook.before = () => {
+    if (!rows(app, "user", "id").length) throw new Error("D1 の一時的な障害");
+  };
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  await app.settle();
+  assert.deepEqual([...tab.cookies.keys()], [], "ログインの Cookie も消す");
+  assert.deepEqual(rows(app, "mailOutbox", "to", "state"), [["taro@example.jp", "ready"]], "完了のメールは、後で届く");
+
+  app.hook.before = () => {};
+  app.iconFaults.delete = false;
+  assert.equal((await app.browser().get(path)).status, 200);
+  t.mock.timers.tick(121 * MINUTE);
+  await cleanup(app);
+  assert.equal((await app.browser().get(path)).status, 404);
+});
+
+test("毎日の掃除は、会員が使っていない画像を、何件でもすべて消す。使っている画像と、置いて 2 時間までの画像は残す", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const at = (minute: number) => t.mock.timers.setTime(T0 + minute * MINUTE);
+  const old = Array.from({ length: 1500 }, (_, i) => `${i % 2 ? "drafts" : "icons"}/${i}.webp`);
+  for (const key of old) app.icons.set(key, new Uint8Array());
+  await upload(tab, PNG);
+  const used = iconPath(app)?.slice(1) ?? "";
+  at(1);
+  for (const key of ["drafts/new.webp", "icons/new.webp"]) await app.bindings.ICONS.put(key, "");
+  at(121);
+  await cleanup(app);
+  assert.deepEqual([...app.icons.keys()], [used, "drafts/new.webp", "icons/new.webp"]);
+  at(122);
+  await cleanup(app);
+  assert.deepEqual([...app.icons.keys()], [used]);
+});
 
 test("配信の URL の形でないキーは、R2 を見ずに 404", async (t) => {
   const { app } = await signedIn(t);

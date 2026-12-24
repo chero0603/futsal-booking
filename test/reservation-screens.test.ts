@@ -128,7 +128,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
     screen(upcoming).links,
     [hatoba, friday, january].map((id) => `${cancelPath(id)} 取り消す`).concat("/ 施設をさがす"),
   );
-  assert.doesNotMatch(upcoming.text, /別のアドレスにする/);
+  assert.doesNotMatch(upcoming.text, /別のアドレスにする|確認を終える/);
 
   const past = await tab.get("/reservations?view=past");
   assert.deepEqual(tabs(past.text), [">これから", ' aria-current="page">これまで']);
@@ -356,7 +356,7 @@ test("施設が公開をやめても、停止中でも、入っている予約�
 
 // ---------- 退会 ----------
 
-test("これからの予約があるあいだは退会できず、先に取り消すよう案内が出る。API から退会しても断る", async (t) => {
+test("これからの予約があるあいだは退会できず、先に取り消すよう案内が出る", async (t) => {
   const { app, tab } = await opened(t);
   const id = await enter(app, "2026-12-23", 14, 15);
   const page = await tab.get("/account/delete");
@@ -367,9 +367,6 @@ test("これからの予約があるあいだは退会できず、先に取り�
   );
   assert.deepEqual(screen(page).links, ["/reservations 予約の一覧を見る"]);
   assert.equal((await tab.post("/account/delete")).location, "/account/delete");
-  const refused = await tab.json("/api/auth/delete-user", {});
-  assert.equal(refused.status, 409);
-  assert.match(refused.text, /"code":"UPCOMING_BOOKINGS"/);
   await app.settle();
   assert.equal(rows(app, "user").length, 1);
   assert.equal(rows(app, "session").length, 1, "ログインの状態も残る");
@@ -385,8 +382,8 @@ test("これからの予約があるあいだは退会できず、先に取り�
 test("退会の途中で、ほかの端末やスタッフが予約を入れたら、退会を止めて、先に取り消すよう案内する", async (t) => {
   const { app, tab } = await opened(t);
   const before = rows(app, "customer", "userId", "email", "name");
-  app.hook.before = async (sql) => {
-    if (!sql.startsWith('DELETE FROM "user"')) return;
+  app.hook.before = async (_, batch = []) => {
+    if (!batch.some((sql) => sql.startsWith('DELETE FROM "user"'))) return;
     app.hook.before = () => {};
     await enter(app, FRIDAY, 19, 21);
   };
@@ -409,6 +406,8 @@ test("退会を止めるのは、本人の、これからの予約だけ。確�
   await enter(app, FRIDAY, 19, 21);
   assert.equal(screen(await tab.get("/account/delete")).heading, "退会する");
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  await app.settle();
+  assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0, "完了の知らせも送らない");
   const guest = app.browser();
   await enter(app, FRIDAY, 10, 11, { email: HANAKO });
   await identify(app, guest);

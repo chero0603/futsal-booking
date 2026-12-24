@@ -1,6 +1,7 @@
 // 会員（Better Auth の user・account テーブル）のうち、Better Auth の API では扱えない読み書き
 import { z } from "zod";
 import { fullName } from "../../domain/member.ts";
+import { all } from "./rows.ts";
 
 const notificationEmail = (db: D1Database) => async (userId: string) => {
   const parsed = z
@@ -26,6 +27,12 @@ export const userStore = (db: D1Database) => ({
       .bind(code, new Date().toISOString(), userId)
       .run();
   },
+  /** 会員が使っている、アイコンの画像のキー */
+  iconKeys: () =>
+    all(
+      db.prepare('SELECT "iconKey" FROM "user" WHERE "iconKey" IS NOT NULL'),
+      z.object({ iconKey: z.string() }).transform(({ iconKey }) => iconKey),
+    ),
   /**
    * アイコンの画像のキーを入れ替え（null なら外し）、前のキーと公開名を返す。会員がもういない（変換のあいだに
    * 退会したなど）ときは null を返す。前のキーを読むのと入れ替えを 1 つのバッチ（D1 のトランザクション）で行うので、

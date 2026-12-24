@@ -60,8 +60,8 @@ test("はじめの日に、もう空きが無くても、ほかの日に入れ�
   await send(tab, { do: "close", scope: "day" });
   assert.deepEqual(daysOf((await send(tab, { do: "draft", weeks: "3" })).text), [
     "12月25日（金） ふさがっています",
-    "1月1日（金・祝）",
-    "1月8日（金）",
+    "1月1日（金・祝） 16,000円",
+    "1月8日（金） 16,000円",
   ]);
 });
 

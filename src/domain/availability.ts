@@ -2,7 +2,7 @@
 import { addDays } from "./jst.ts";
 import { startTimes } from "./schedule.ts";
 
-type Court = Parameters<typeof startTimes>[0];
+type Courts = Parameters<typeof startTimes>[0];
 type Conditions = Parameters<typeof startTimes>[2];
 
 /** 選べる日にちの数 */
@@ -25,12 +25,9 @@ const hourOf = (at: number) => Math.floor(at / HOUR);
  * part があれば、その時間帯だけ
  */
 export function openTimes(
-  { date, courts, ...conditions }: Conditions & { date: string; courts: Court[] },
+  { date, courts, ...conditions }: Conditions & { date: string; courts: Courts },
   part?: DayPart,
 ): number[] {
-  const starts = courts
-    .flatMap((court) => startTimes(court, date, conditions))
-    .filter((at) => !part || (part === "night") === at >= NIGHT)
-    .sort((a, b) => a - b);
+  const starts = startTimes(courts, date, conditions).filter((at) => !part || (part === "night") === at >= NIGHT);
   return starts.filter((at, i) => i === 0 || hourOf(at) !== hourOf(starts[i - 1] ?? 0));
 }

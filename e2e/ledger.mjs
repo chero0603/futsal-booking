@@ -36,6 +36,11 @@ export const free = (page, court, time, date = day) =>
 /** 選んだものの欄 */
 export const panel = (page) => page.getByRole("complementary", { name: "選んだもの" });
 export const unfold = (page, name) => panel(page).locator("summary", { hasText: name }).click();
+/** link を押して、画面を読み終わるまで待つ（スクリプトが動く前に欄を変えると、取り直されない。機械が混んでいると起きる） */
+export async function follow(link) {
+  await link.click();
+  await link.page().waitForLoadState();
+}
 /** 1 日の 1 面の、空きのほかのマスの文 */
 export const uses = async (page, court, date = day) => {
   const cells = page.locator(`#d-${date} .court`, { hasText: `${court}コート` }).locator("li:not(.free)");

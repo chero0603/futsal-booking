@@ -5,40 +5,27 @@ import { z } from "zod";
 import type { AppConfig, Secrets } from "../config.ts";
 import type { Mail } from "../domain/mail.ts";
 import { MaybeSent } from "./maybe-sent.ts";
-import { SEND_TIMEOUT_MS } from "./send-timeout.ts";
 import { type Connect, sendSmtp } from "./smtp.ts";
 
 /** 送信の上限。signal で送信を打ち切り、SES の 429・5xx の送り直しは retries 回までにする */
 type Limit = { signal: AbortSignal; retries: number };
 
 /**
- * SMTP で通知メールを送るときの上限（ミリ秒）。画面は待たないが、応答しないサーバーで止まり続けないようにする
- * （SMTP は送り直さないので、SES のような送り直しの待ちは無い）
- */
-const SMTP_NOTICE_TIMEOUT_MS = 30_000;
-
-/**
- * 通知メール（新しい端末からのログイン、会員情報の変更、招待など）。画面は送信を待たないので、SES は上限をかけず、aws4fetch の既定どおり
- * 429・5xx を 10 回まで送り直す。SMTP は SMTP_NOTICE_TIMEOUT_MS で打ち切る
+ * 送信待ちのメール（src/infra/notification-outbox.ts）。画面は送信を待たないが、応答しない送り先で止まり続けないよう、30 秒で打ち切る。
+ * 送り直すのは、送信待ちの次の処理に任せる（ここでも送り直すと、1 回の実行で外に送れる回数の上限を超えうる）
  */
 export const sendMail = (config: AppConfig, secrets: Secrets, mail: Mail, connect: Connect): Promise<void> =>
-  deliver(config, secrets, mail, connect, null);
+  deliver(config, secrets, mail, connect, { signal: AbortSignal.timeout(30_000), retries: 0 });
 
 /**
- * 確認コードのメール。画面が送信の終わりを待つので（src/infra/auth.ts の sendCode）、送り先が応答しないときや、
- * 送り直しが続くときも、SEND_TIMEOUT_MS で打ち切る。aws4fetch の送り直しの前の待ち（既定の 10 回なら、最後は最大
- * 25 秒ほど）は signal で止まらないので、送り直しを 2 回まで（待ちは合わせて 0.15 秒まで）にする
+ * 確認コードのメールと、コードの代わりのお知らせ（src/http/send-code.ts の sendSignUpTakenNotice）。画面が送信の終わりを待つので、
+ * 送り先が応答しないときや、送り直しが続くときも、5 秒で打ち切る。aws4fetch の送り直しの前の待ち（既定の 10 回なら、最後は
+ * 最大 25 秒ほど）は signal で止まらないので、送り直しを 2 回まで（待ちは合わせて 0.15 秒まで）にする
  */
 export const sendCodeMail = (config: AppConfig, secrets: Secrets, mail: Mail, connect: Connect): Promise<void> =>
-  deliver(config, secrets, mail, connect, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS), retries: 2 });
+  deliver(config, secrets, mail, connect, { signal: AbortSignal.timeout(5000), retries: 2 });
 
-async function deliver(
-  config: AppConfig,
-  secrets: Secrets,
-  mail: Mail,
-  connect: Connect,
-  limit: Limit | null,
-): Promise<void> {
+async function deliver(config: AppConfig, secrets: Secrets, mail: Mail, connect: Connect, limit: Limit): Promise<void> {
   const settings = config.mail;
   switch (settings.transport) {
     case "off":
@@ -57,7 +44,7 @@ async function deliver(
           Subject: mail.subject,
           Text: mail.text,
         }),
-        signal: limit?.signal ?? null,
+        signal: limit.signal,
       });
       if (!res.ok) throw new Error(`Mailpit への送信に失敗しました（${res.status}）: ${await res.text()}`);
       return;
@@ -67,21 +54,20 @@ async function deliver(
     case "smtp": {
       // ユーザーとパスワードがそろわなければ smtp にならない（src/config.ts）。型の上では別の値なのでここでも確かめる
       if (!secrets.smtp) throw new Error("メール送信が設定されていません");
-      const signal = limit?.signal ?? AbortSignal.timeout(SMTP_NOTICE_TIMEOUT_MS);
-      return sendSmtp(config, settings, secrets.smtp, mail, connect, signal);
+      return sendSmtp(config, settings, secrets.smtp, mail, connect, limit.signal);
     }
   }
 }
 
 /**
- * Amazon SES（API v2）で送る。limit が無ければ（通知メール）、aws4fetch の既定どおり送り直す。応答を受け取れなければ、受け付けられた
- * かもしれないので、MaybeSent にする（つながらなかっただけでも、例外からは見分けられない）
+ * Amazon SES（API v2）で送る。応答を受け取れなければ、受け付けられたかもしれないので、MaybeSent にする（つながらなかっただけでも、
+ * 例外からは見分けられない）
  */
 async function sendSes(
   settings: Extract<AppConfig["mail"], { transport: "ses" }>,
   secrets: Secrets,
   mail: Mail,
-  limit: Limit | null,
+  { signal, retries }: Limit,
 ): Promise<void> {
   // 鍵がそろわなければ ses にならない（src/config.ts）。型の上では別の値なのでここでも確かめる
   if (!secrets.ses) throw new Error("メール送信が設定されていません");
@@ -89,7 +75,7 @@ async function sendSes(
     ...secrets.ses,
     region: settings.region,
     service: "ses",
-    ...(limit && { retries: limit.retries }),
+    retries,
   });
   const res = await aws
     .fetch(`https://email.${settings.region}.amazonaws.com/v2/email/outbound-emails`, {
@@ -106,7 +92,7 @@ async function sendSes(
         },
       }),
       // 送り直しのどの回にも同じ signal を渡すので、送り直しを含めた全体の上限になる
-      signal: limit?.signal ?? null,
+      signal,
     })
     .catch((e: unknown) => {
       throw new MaybeSent("SES の送信に失敗しました（応答を受け取れない）", { cause: e });

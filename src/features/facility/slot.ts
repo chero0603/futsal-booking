@@ -33,7 +33,7 @@ function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
   }));
   return [
     {
-      id: "start",
+      name: "start",
       label: "はじまり",
       options: slot.starts.map((at) => ({
         label: clock(at),
@@ -42,7 +42,7 @@ function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
       })),
     },
     {
-      id: "end",
+      name: "end",
       label: "おわり",
       options: slot.ends.map((at) => ({
         label: clock(at),
@@ -52,7 +52,7 @@ function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
       })),
     },
     {
-      id: "court",
+      name: "court",
       label: "コート",
       options: slot.courts.map(({ id, name, free }) => ({
         label: name,
@@ -61,7 +61,7 @@ function picksOf(facility: Facility, chosen: Slot, slot: Opened): Picks[] {
         current: id === court,
       })),
     },
-    ...(kinds.length > 1 ? [{ id: "kind", label: "料金の種類", options: kinds }] : []),
+    ...(kinds.length > 1 ? [{ name: "kind", label: "料金の種類", options: kinds }] : []),
   ];
 }
 

@@ -14,17 +14,15 @@ type TableCell<U extends CourtUse> = Table<U>["days"][number]["lines"][number]["
 /** 表の上に枠で出す、いま選んでいる時間。courtIds は、選んだコートと、その使う面 */
 type Frame = { date: string; courtIds: string[]; start: number; end: number };
 
-/**
- * show は、マスに出す文とリンクを決める。at は、マスのある日と面。マスと枠（frame）の位置は、15 分を 1 とする番号の class で
- * 決める（views/schedule-css.ts）
- */
+/** マスと枠の位置の class（views/schedule-css.ts） */
+const place = ({ start, end }: { start: number; end: number }) => `s${start / SLOT} n${(end - start) / SLOT}`;
+
+/** show は、マスに出す文とリンクを決める。at は、マスのある日と面 */
 export function boardOf<U extends CourtUse>(
   table: Table<U>,
   show: (cell: TableCell<U>, at: { date: string; courtId: string }) => Shown,
   frame?: Frame | null,
 ): Board {
-  const place = ({ start, end }: { start: number; end: number }) =>
-    `s${(start - table.start) / SLOT} n${(end - start) / SLOT}`;
   return {
     hours: Array.from({ length: (table.end - table.start) / 60 }, (_, i) => table.start / 60 + i),
     courts: table.courts,

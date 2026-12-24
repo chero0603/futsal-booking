@@ -1,48 +1,54 @@
-// 送信待ちのメールを送る順番（src/infra/notification-outbox.ts・db/mail-outbox.ts）。前の日のお知らせがたまっていても、ほかの
-// メールが先に出る。お知らせが 2 通にならないことは test/reminder-db.test.ts、送り直しは test/notification-outbox.test.ts。
-// 確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の sendCode）
+// 送信待ちのメールを送る順番（src/infra/notification-outbox.ts・db/mail-outbox.ts）。予約の確認や取り消しは、前の日のお知らせ・
+// 一斉のメール・断られ続けるメールがいくつたまっていても、先に出る。お知らせが 2 通にならないことは test/reminder-db.test.ts、
+// 送り直しは test/notification-outbox.test.ts。確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の sendCode）
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { enqueueIfChanged } from "../src/infra/db/mail-outbox.ts";
-import { enqueueMail, EVERY_FIVE_MINUTES, sendPendingMails } from "../src/infra/notification-outbox.ts";
-import { booked, booking, event, facilityDb, h, log, STAFF } from "./booking.ts";
+import { createLogger } from "../src/infra/log.ts";
+import { enqueueMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { booked, booking, event, facilityDb, fill, h, log, STAFF } from "./booking.ts";
 
-const SIX = timeOf("2026-12-24", h(18));
+/** 前の日の 18 時から、minute 分たったとき */
+const at = (minute: number) => new Date(timeOf("2026-12-24", h(18)).getTime() + minute * 60_000);
 const mail = (subject: string) => ({ to: "taro@example.jp", subject, text: "" });
+const quiet = createLogger("cron", () => {});
+/** 1 分ごとの処理で送るとき（docs/production.md の 15 通。test/http.test.ts が、入口から確かめる） */
+const EVERY_MINUTE = { limit: 15, reminders: true };
 
 /** 予約が 1 つあり、その後の 18 時に、お知らせが count 通たまったところ */
 async function piled(count: number) {
-  const { binding, bookings, entries, events } = facilityDb();
+  const { db, binding, bookings, entries, events } = facilityDb();
   const id =
     (await bookings.add("t1", booking(), log(), () => null, timeOf("2026-12-18", 0))) ?? assert.fail("予約が入らない");
   const touch = binding.prepare('UPDATE "booking" SET "remindedAt" = "remindedAt"');
   const expiresAt = timeOf("2026-12-25", 0);
   for (let i = 1; i <= count; i++)
-    await binding.batch([touch, enqueueIfChanged(binding, mail(`お知らせ ${i}`), SIX, { id: `b${i}`, expiresAt })]);
+    await binding.batch([touch, enqueueIfChanged(binding, mail(`お知らせ ${i}`), at(0), { id: `b${i}`, expiresAt })]);
+  /** 送ろうとした順 */
   const sent: string[] = [];
-  /** 1 通を送った直後に呼ぶ */
-  const mailer: { after: () => Promise<void> } = { after: async () => {} };
+  /** 1 通を送り先に渡した直後に呼ぶ。投げると、断られたことになる */
+  const mailer: { after: (subject: string) => Promise<void> } = { after: async () => {} };
   const send = async ({ subject }: { subject: string }) => {
     sent.push(subject.replace(/^お知らせ \d+$/, "お知らせ"));
-    await mailer.after();
+    await mailer.after(subject);
   };
-  const clock = () => new Date(SIX.getTime() + 60_000);
   return {
     id,
+    db,
     binding,
     bookings,
     entries,
     events,
     sent,
     mailer,
-    /** 5 分ごとの処理（true）か、画面の操作の後の処理 */
-    deliver: (cron: boolean) =>
-      sendPendingMails(binding, send, clock, undefined, cron ? EVERY_FIVE_MINUTES : undefined),
-    later: new Date(SIX.getTime() + 30_000),
+    /** 1 分ごとの処理（true）か、画面の操作の後の処理 */
+    deliver: (cron: boolean, minute = 1) =>
+      sendPendingMails(binding, send, () => at(minute), quiet, cron ? EVERY_MINUTE : undefined),
+    later: at(0.5),
   };
 }
-const times = (count: number) => Array.from({ length: count }, () => "お知らせ");
+const times = (count: number, subject = "お知らせ") => Array.from({ length: count }, () => subject);
 
 test("お知らせがたまっていても、後から入った予約の確認・取り消し・会員情報の変更のメールが、先に出る", async () => {
   const o = await piled(40);
@@ -51,7 +57,7 @@ test("お知らせがたまっていても、後から入った予約の確認�
   await enqueueMail(o.binding, mail("会員情報の変更"), o.later);
   await o.deliver(true);
   assert.deepEqual(o.sent.slice(0, 3).sort(), ["会員情報の変更", "取り消し", "予約の確認"].sort());
-  assert.deepEqual(o.sent.slice(3), times(17), "1 回に送るのは、合わせて 20 通まで");
+  assert.deepEqual(o.sent.slice(3), times(12), "1 回に送るのは、合わせて 15 通まで");
 });
 
 test("イベントの中止の知らせは、ほかの予約のお知らせがたまっていても、先に出る", async () => {
@@ -62,7 +68,7 @@ test("イベントの中止の知らせは、ほかの予約のお知らせが�
   await entries.add("t1", { eventId: id, customer, counts: { general: 1 }, price: 0, fees: [] }, log(), () => null);
   await events.cancel("t1", id, log(), { entered: { subject: "中止", text: "" }, waiting: null }, o.later);
   await o.deliver(true);
-  assert.deepEqual(o.sent, ["中止", ...times(19)]);
+  assert.deepEqual(o.sent, ["中止", ...times(14)]);
 });
 
 test("お知らせを送っている途中で入ったメールは、残りのお知らせより先に出る", async () => {
@@ -80,10 +86,64 @@ test("画面の操作の後の処理は、お知らせを送らない（応答�
   await o.deliver(false);
   assert.equal(o.sent.length, 10, "1 回に 10 通まで");
   await o.deliver(false);
-  assert.deepEqual(
-    o.sent,
-    Array.from({ length: 12 }, () => "予約の確認"),
-  );
+  assert.deepEqual(o.sent, times(12, "予約の確認"));
   await o.deliver(true);
   assert.deepEqual(o.sent.slice(12), times(5));
+});
+
+/** 100 人が申し込んだイベントを、中止したところ */
+async function canceled() {
+  const o = await piled(0);
+  const id =
+    (await o.events.add("t1", event({ capacity: 100 }), STAFF, timeOf("2026-12-18", 0))) ??
+    assert.fail("イベントができない");
+  for (let i = 0; i < 100; i++) fill(o.db, id, 1);
+  o.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
+  await o.events.cancel("t1", id, log(), { entered: { subject: "中止", text: "" }, waiting: null }, at(0));
+  return o;
+}
+
+test("イベントの中止の後の送信が、途中で止められても（応答の後に動けるのは 30 秒まで）、10 分以内に、100 人の全員に送り終える", async () => {
+  const o = await canceled();
+  // 8 通めを渡したところで、止められる
+  await new Promise<void>((stop) => {
+    o.mailer.after = () => (o.sent.length < 8 ? Promise.resolve() : new Promise(() => stop()));
+    void o.deliver(false, 0);
+  });
+  o.mailer.after = async () => {};
+  for (let minute = 1; minute <= 10; minute++) await o.deliver(true, minute);
+  assert.deepEqual(o.db.prepare('SELECT "to" FROM "mailOutbox"').all(), []);
+});
+
+test("申し込みの多いイベントの中止の知らせがたまっていても、後から入ったほかの施設の予約の確認が、操作の直後に、最初に出る。送り直すときも同じ", async () => {
+  const o = await canceled();
+  const byGuest = { actor: { type: "guest", id: "", device: "" }, detail: "" } as const;
+  await o.bookings.add("t2", booking({ courtId: "Z" }), byGuest, () => mail("予約の確認"), o.later);
+  o.mailer.after = async (subject) => {
+    if (subject === "予約の確認") throw new Error("つながらない");
+  };
+  await o.deliver(false);
+  assert.deepEqual(o.sent, ["予約の確認", ...times(9, "中止")]);
+  await o.deliver(false, 2);
+  assert.deepEqual(o.sent.slice(10), ["予約の確認", ...times(9, "中止")]);
+});
+
+test("断られ続けるメールがいくつ残っていても、後から入った予約の確認が、操作の直後に、最初に出る", async () => {
+  const o = await piled(0);
+  o.mailer.after = async (subject) => {
+    if (subject === "断られる") throw new Error("宛先が無い");
+  };
+  for (let i = 0; i < 30; i++) await enqueueMail(o.binding, mail("断られる"), at(0));
+  for (const minute of [1, 2, 3]) await o.deliver(true, minute);
+  const before = o.sent.length;
+  await enqueueMail(o.binding, mail("予約の確認"), at(10));
+  await o.deliver(false, 10);
+  assert.equal(o.sent[before], "予約の確認");
+});
+
+test("断られ続けるメールが、きのうまでに何通たまっていても、前の日のお知らせは、すぐに出る", async () => {
+  const o = await piled(5);
+  for (let i = 0; i < 40; i++) await enqueueMail(o.binding, mail("断られる"), timeOf("2026-12-23", h(12)));
+  await o.deliver(true);
+  assert.deepEqual(o.sent, times(5));
 });

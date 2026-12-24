@@ -1,8 +1,10 @@
 // スケジュール表の画面（お客さんの表・台帳）と「今日」の動き（/assets/schedule.js）。
 // - 1 分ごとと、ほかの画面から戻ったときに、同じ画面を取り直し、data-fresh の中の、変わった所だけを直す
-// - お客さんの表では、○ かイベントを押すと、枠か人数を選ぶ所（.slot）を、表の上の窓（dialog）に出す。選んだものは、いつも URL に
-//   入れる。窓を開くと履歴が 1 つ増えるので、「戻る」でも閉じる
-// - イベントのページでは、人数を選ぶと、同じ画面のまま、合計を出し直す
+// - 台帳で予約か休業を入れる・直す途中（form[data-draft]）なら、欄を変えたときにも取り直し、欄も直す。入れた内容を送って
+//   （do=draft。保存はしない）、お客さんの名前・料金・空きの入った画面を受け取る（src/features/ledger/new.ts・edit.ts・closures.ts）
+// - お客さんの表では、○ かイベントを押すと、枠か人数を選ぶ所（.slot）を、表の上の窓（dialog）に出す。窓を開くと履歴が 1 つ増えるので、
+//   「戻る」でも閉じる
+// - 窓かイベントのページで札を選ぶと、同じ画面のまま、選んだとおりに出し直す。選んであるものは、いつも URL に入れる
 // 画面の中身は、どれもサーバーが作る。スクリプトが動かないときや、取り直せないときは、リンクのとおりに、同じ内容が普通のページで開く
 {
   const MINUTE = 60_000;
@@ -17,6 +19,10 @@
 
   // ---------- 変わった所だけを直す ----------
 
+  /**
+   * 同じ所か。class と id は、それが何か（マスなら、空きか予約かと、その時刻）を表す。目盛りの数のように、同じ所のままで変わる値を
+   * 入れると、丸ごと作り直されて、見ている所が失われる
+   */
   const isSame = (a, b) => a.nodeName === b.nodeName && a.id === b.id && a.className === b.className;
 
   /**
@@ -46,33 +52,78 @@
 
   // ---------- 取り直す ----------
 
+  /** 台帳の、予約か休業を入れる・直す欄。ほかの画面には無い */
+  const form = document.querySelector("form[data-draft]");
   /** いちばん新しく頼んだものの番号。返事が来たときに、これより古ければ使わない */
   let latest = 0;
   let waiting = 0;
+  /** 最後に変えた欄か、選んだ札。その画面を受け取るまで残す（通信が切れていたら、次の取り直しで受け取る） */
+  let changed = null;
 
-  /** 台帳の、入れる・直す欄の内容。表に、その時間の印を付けてもらうために送る（保存はしない。ledger.client.js と同じ） */
-  function draftOf(form) {
-    const body = new URLSearchParams(new FormData(form));
-    body.set("do", "draft");
-    return body;
+  /**
+   * 台帳の欄の内容。打っている途中の欄（まだ変え終えていないか、日付としてそろっていない欄）は、前に受け取った値にする（途中の日付や
+   * 名前では、表が別の週に、料金が別の人のものになる）
+   */
+  function draftOf() {
+    const draft = new FormData(form);
+    const at = document.activeElement;
+    const isDone = at === changed && at.validity.valid;
+    if (!isDone && at.matches("form[data-draft] :is(input:not([type=checkbox]), textarea)"))
+      draft.set(at.id, at.defaultValue);
+    draft.set("do", "draft");
+    return draft;
   }
 
-  /** いまの URL の画面を取り直して、出す */
+  /**
+   * 電話番号からお客さんを引いている間に、名前を打っていたら、その欄。引いた人とは別の人かもしれないので、チーム名などを入れずに、
+   * その名前で引き直す
+   */
+  function renamed(page, sent) {
+    const [known, name] = [page.getElementById("known"), document.getElementById("name")];
+    return known && known.value !== sent.get("known") && name.value !== sent.get("name") ? name : null;
+  }
+
+  /**
+   * 台帳の欄を、受け取った画面のとおりに直す。欄を変えていなければ、日時とコートの欄だけにする（選べるものと誤りが、ほかの人の予約で
+   * 変わる）。ほかの欄は、施設が料金を変えたときに黙って変わらないように、触れない。sent（送った内容）と違う値の欄は、打っている
+   * 途中なので、値を変えない
+   */
+  function fill(page, sent) {
+    const fresh = page.querySelector("form[data-draft]").elements;
+    for (const control of form.elements) {
+      const next = fresh[control.id];
+      if (!next || !(changed || control.matches("#date, #start, #end, #court"))) continue;
+      const value = control.value === sent.get(control.id) ? next.value : control.value;
+      patch(control.closest(".field") ?? control, next.closest(".field") ?? next);
+      if (control.value !== value) control.value = value;
+      // 表で動かした後の、確かめるだけの形では、欄をたたんである（views.ts の folded）。誤りが出たら、開いて見せる
+      if (control.matches("[aria-invalid]")) control.closest("details")?.toggleAttribute("open", true);
+    }
+    for (const next of page.querySelectorAll("[data-live]")) patch(document.getElementById(next.id), next);
+  }
+
+  /** いまの URL の画面を取り直して、出す。台帳の欄があれば、その内容（draftOf）を送り、欄も直す */
   async function load() {
     const turn = ++latest;
-    const form = document.querySelector("form[data-draft]");
-    const body = form && draftOf(form);
+    const sent = form && draftOf();
     waiting += 1;
     try {
       const signal = AbortSignal.timeout(PATIENCE);
       const response = await (form
-        ? fetch(form.action, { method: "POST", body, signal })
+        ? fetch(form.action, { method: "POST", body: new URLSearchParams(sent), signal })
         : fetch(location.href, { signal }));
       const text = await response.text();
       if (turn !== latest) return;
-      // 台帳の表をつかんで動かしている（ledger-drag.client.js）か、待つ間に欄が変わった（ledger.client.js が表を直す）
-      if (document.querySelector(".dragging") || (form && String(draftOf(form)) !== String(body))) return;
-      show(new DOMParser().parseFromString(text, "text/html"));
+      const page = new DOMParser().parseFromString(text, "text/html");
+      const name = form && renamed(page, sent);
+      if (name) {
+        changed = name;
+        return load();
+      }
+      // 台帳の表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、表はそのままにする
+      if (!document.querySelector(".dragging")) show(page);
+      if (form) fill(page, sent);
+      changed = null;
     } catch (error) {
       if (turn === latest) throw error;
     } finally {
@@ -81,14 +132,15 @@
   }
 
   /**
-   * 開いたときに決まったもの（コート・おわり・種類）も、URL に入れる。入れないと、選んでいる間に一部が埋まったときに、
-   * 知らせずに、別の枠に変わってしまう
+   * はじめから選んであるもの（コート・おわり・種類か、人数）も、URL に入れる。入れないと、選んでいる間に取れなくなったときに、
+   * 知らせずに、別のものに変わってしまう。どれも、進む先の URL に入っている。おわり（end）か人数（n-〜）がもうあれば、選んだ後なので
+   * 変えない（選んだとおりにできなかったときの知らせを、選び直すまで出しておく）
    */
-  function keepChoice(slot) {
-    const chosen = slot.querySelector('[aria-labelledby="pick-end"] [aria-current]');
-    if (!chosen || new URLSearchParams(location.search).has("end")) return;
-    const url = new URL(chosen.href);
-    url.searchParams.set("from", firstDay());
+  function keepChoice() {
+    const next = document.querySelector(".slot .btn");
+    const url = new URL(location.href);
+    if (!next || [...url.searchParams.keys()].some((name) => name === "end" || name.startsWith("n-"))) return;
+    for (const [name, value] of new URL(next.href).searchParams) url.searchParams.set(name, value);
     history.replaceState(history.state, "", url);
   }
 
@@ -98,7 +150,12 @@
     // ログインが切れたときや、サーバーの調子が悪いときは、別の画面が返る
     if (!fresh) throw new Error("表の無い画面が返った");
     patch(document.querySelector("[data-fresh]"), fresh);
-    if (!sheet || !slot) return;
+    if (sheet && slot) showSheet(slot);
+    keepChoice();
+  }
+
+  /** 選ぶ所 slot を、窓に出す。もう開いていれば、変わった所だけを直す */
+  function showSheet(slot) {
     if (sheet.open) {
       const height = sheet.offsetHeight;
       patch(sheet.firstElementChild, slot);
@@ -106,7 +163,6 @@
       if (sheet.offsetHeight !== height) reveal();
       return;
     }
-    keepChoice(slot);
     sheet.showModal();
     sheet.replaceChildren(slot);
     // 横に送って選ぶスマホで、選んであるものを見せる
@@ -193,7 +249,7 @@
     });
   }
 
-  /** link を選び、その画面を受け取る。正しい印には、受け取った画面が直す */
+  /** link を選び、いまの URL の画面を受け取る。正しい印には、受け取った画面が直す */
   function select(link) {
     // 押したことが、すぐ分かるようにする
     for (const other of link.closest("ul").querySelectorAll("[aria-current]")) other.removeAttribute("aria-current");
@@ -203,14 +259,35 @@
     follow(true);
   }
 
-  /** イベントのページで、人数を選ぶ */
-  function count(link) {
-    history.replaceState(history.state, "", link.href);
+  /**
+   * 札 link を選んだ後の URL。札の URL は、出ている画面をもとにしているので、返事を待つ間に続けて選んだときは、いまの URL の、その札の
+   * 組（ul の data-name）の値だけを替える。はじまりを替えたら、長さを保つ（features/facility/slot.ts と同じ）。大会の料金の種類は、
+   * 札ごとに値の名前が違い、ほかに選ぶものも無いので、いつも札の URL にする
+   */
+  function pickedUrl(link) {
+    const [picked, current] = [link.href, location.href].map((href) => new URL(href));
+    const [to, now] = [picked.searchParams, current.searchParams];
+    const { name } = link.closest("ul").dataset;
+    if (changed && to.has(name)) {
+      if (name === "start") now.set("end", now.get("end") - now.get("start") + Number(to.get("start")));
+      now.set(name, to.get(name));
+      return current;
+    }
+    // 選んでいる間も、見ている 7 日のままにする
+    if (now.has("from")) to.set("from", now.get("from"));
+    return picked;
+  }
+
+  /** 窓かイベントのページの、札を選ぶ */
+  function pick(link) {
+    history.replaceState(history.state, "", pickedUrl(link));
+    changed = link;
     select(link);
   }
 
-  /** 表の ○ かイベントか、窓の中の選択肢を選ぶ */
-  function choose(link) {
+  /** 表の ○ かイベントを押して、窓を開く */
+  function press(link) {
+    pressed = link.getBoundingClientRect();
     const url = new URL(link.href);
     // 選んでいる間も、見ている 7 日のままにする
     url.searchParams.set("from", firstDay());
@@ -223,11 +300,6 @@
     // 閉じたときに戻る所。リンクを押してもフォーカスしないブラウザがある
     link.focus({ preventScroll: true });
     select(link);
-  }
-
-  function press(link) {
-    pressed = link.getBoundingClientRect();
-    choose(link);
   }
 
   /** 窓の外を押したか。窓の余白（選択肢の左右など）を押したときも、押したものは窓そのものになるので、位置で見分ける */
@@ -246,10 +318,8 @@
   /** スマホの日付。縦の位置を変えずに、その日へ横に送る */
   function goTo({ hash }) {
     const day = document.getElementById(hash.slice(1));
-    const name = day.querySelector("h2");
     day.parentElement.scrollLeft = day.offsetLeft;
-    name.tabIndex = -1;
-    name.focus({ preventScroll: true });
+    day.querySelector("h2").focus({ preventScroll: true });
     history.replaceState(history.state, "", hash);
   }
 
@@ -266,17 +336,17 @@
     else history.replaceState(null, "", `?from=${firstDay()}`);
   });
 
-  // 枠かイベントを選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）
-  if (sheet) show(document);
+  // 枠かイベントを選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）。
+  // イベントのページでは、選んであるものを URL に入れるだけ
+  if (document.querySelector(".slot")) show(document);
   reveal();
 
   const ACTIONS = [
     [".dates a", goTo],
-    ["#entry .picks a", count],
+    [".slot .picks a", pick],
     ...(sheet
       ? [
           [".free a, .event a", press],
-          [".picks a", choose],
           [".close", () => sheet.close()],
         ]
       : []),
@@ -295,11 +365,21 @@
     event.preventDefault();
     if (!isRepeat) action(link);
   });
-  addEventListener("popstate", () => {
-    if (!isChoosing()) sheet?.close();
-    follow(isChoosing());
+  if (sheet) {
+    addEventListener("popstate", () => {
+      if (!isChoosing()) sheet.close();
+      follow(isChoosing());
+    });
+    addEventListener("resize", place);
+  }
+  form?.addEventListener("change", ({ target }) => {
+    // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
+    if (!target.validity.valid) return;
+    // 料金にも空きにも関わらない欄では、頼まない。施設が料金を変えていると、メモを書いただけで、料金が黙って変わる
+    if (target.matches("#teamName, #memo, #note, #notify")) return;
+    changed = target;
+    load().catch(() => {});
   });
-  if (sheet) addEventListener("resize", place);
 
   function refresh() {
     if (!document.hidden && !waiting) load().catch(() => {});

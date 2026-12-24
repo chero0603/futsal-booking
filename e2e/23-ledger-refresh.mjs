@@ -1,16 +1,31 @@
-// e2e の項目: 開いたままの台帳が、1 分ごとに新しくなる。施設と予約は、23-ledger.mjs の続き。scripts/e2e.mjs が順に読む
+// e2e の項目: 開いたままの台帳が、予約を入れる・直す途中でも、1 分ごとに新しくなる。施設と予約は、23-ledger.mjs の続き。
+// scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { filled, hide, isFresh, openAs, unexpected, wait, WIDE } from "./facility.mjs";
-import { db } from "./harness.mjs";
+import { filled, hide, isFresh, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
+import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, form, free, MEMBER, OWNER, panel, table } from "./ledger.mjs";
+import { day, follow, form, free, MEMBER, OWNER, panel, table, unfold } from "./ledger.mjs";
 
 const nextDay = addDays(day, 1);
 const browser = await chromium.launch();
 const problems = [];
 const owner = await openAs(browser, OWNER, problems, WIDE);
+
+/** ほかのスタッフが、B コートの hour 時から 2 時間に、予約を入れる。返すのは、それを無かったことにする関数 */
+async function interrupt(name, hour, date = day) {
+  const { location } = await owner.client.post(`/staff/t/kawabe/schedule/new?date=${date}`, {
+    ...form(name, "09011110099"),
+    court: "kawabe-B",
+    start: String(hour * 60),
+    end: String((hour + 2) * 60),
+  });
+  const id = location.match(/bookings\/([^?]+)/)[1];
+  return () => {
+    for (const table of ["courtUse", "booking"]) db.prepare(`DELETE FROM "${table}" WHERE "id" = ?`).run(id);
+  };
+}
 
 await step(
   "台帳も、1 分ごとと、ほかの画面から戻ったときに新しくなる。入力している途中の内容と、選んだ時間の印は残る",
@@ -18,7 +33,7 @@ await step(
     const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
     await open.clock.install();
     await table(open);
-    await free(open, "B", "13時").click();
+    await follow(free(open, "B", "13時"));
     await open.selectOption("#end", { label: "16:00（3時間）" });
     await filled(open, "#price", "24000");
     await open.fill("#teamName", "書いている途中");
@@ -34,19 +49,13 @@ await step(
     assert.deepEqual([before[1], before[2].length > 0], ["name", true]);
 
     // ほかのスタッフが、17 時から予約を入れて、取り消す
-    const { location } = await owner.client.post(`/staff/t/kawabe/schedule/new?date=${day}`, {
-      ...form("割り込む人", "09011110099"),
-      court: "kawabe-B",
-      start: String(17 * 60),
-      end: String(19 * 60),
-    });
+    const undo = await interrupt("割り込む人", 17);
     const booking = open.locator(".table").getByRole("link", { name: "割り込む人" });
     await wait(open, 60);
     await booking.waitFor();
     assert.deepEqual(await look(), before);
     await hide(open, true);
-    const id = location.match(/bookings\/([^?]+)/)[1];
-    for (const name of ["courtUse", "booking"]) db.prepare(`DELETE FROM "${name}" WHERE "id" = ?`).run(id);
+    undo();
     await hide(open, false);
     await booking.waitFor({ state: "detached" });
     assert.deepEqual(await look(), before);
@@ -74,7 +83,7 @@ await step(
 
     // 直している途中も、日付・時間・メモは残る
     await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
-    await panel(open).getByRole("link", { name: "予約を直す" }).click();
+    await follow(panel(open).getByRole("link", { name: "予約を直す" }));
     await open.fill("#date", nextDay);
     await open.locator(`#d-${nextDay} [aria-current]`).first().waitFor();
     await open.fill("#memo", "打っている途中");
@@ -102,6 +111,208 @@ await step(
     assert.equal(await free(open, "B", "13時").count(), 1);
   },
 );
+
+await step(
+  "予約を入れる途中で、選んだ時間をほかの人が埋めると、選んだ時間はそのままで、ボタンを押す前に分かる",
+  async () => {
+    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+    await open.clock.install();
+    await table(open);
+    await follow(free(open, "B", "13時"));
+    await open.selectOption("#end", { label: "16:00（3時間）" });
+    await filled(open, "#price", "24000");
+    await open.fill("#name", "とちゅうの人");
+    /** 選んだ時間と、打っている途中の名前と、表の印 */
+    const look = () =>
+      open.evaluate(() => [
+        ...["start", "end", "name"].map((id) => document.getElementById(id).value),
+        ...[...document.querySelectorAll(".line [aria-current]")].map((mark) => mark.ariaLabel.match(/\d+時/)[0]),
+      ]);
+    const chosen = [String(13 * 60), String(16 * 60), "とちゅうの人"];
+    assert.deepEqual(await look(), [...chosen, "13時", "14時", "15時"]);
+
+    const undo = await interrupt("先の人", 14);
+    const error = open.locator("#start-error");
+    await wait(open, 60);
+    await error.filter({ hasText: "この時間は、ふさがっています。ほかの時間かコートを選んでください。" }).waitFor();
+    assert.deepEqual(await look(), [...chosen, "13時"]);
+    // その予約が無くなれば、知らせも消える
+    undo();
+    await wait(open, 60);
+    await error.waitFor({ state: "hidden" });
+    assert.deepEqual(await look(), [...chosen, "13時", "14時", "15時"]);
+  },
+);
+
+await step("予約を表で動かした後、確かめている間に、動かした先が埋まっても、ボタンを押す前に分かる", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  await table(open);
+  await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
+  const { pathname } = new URL(open.url());
+  // つかんで離したときに開く画面（23-ledger-drag.mjs）。時間の欄は、「ほかの所も直す」にたたんである
+  await open.goto(`${B}${pathname}/edit?date=${day}&court=kawabe-B&start=${13 * 60}&end=${15 * 60}`);
+  await panel(open).getByText("13:00〜15:00 Bコート").waitFor();
+  assert.equal(await open.locator("#start").isVisible(), false);
+  const undo = await interrupt("先の人", 14);
+  await wait(open, 60);
+  await open.locator("#start-error", { hasText: "この時間は、ふさがっています。" }).waitFor();
+  undo();
+});
+
+await step("名前を打っている途中に 1 分たっても、メンバーの料金と、手で直した料金は変わらない", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  const setUntil = (date) =>
+    db
+      .prepare(`UPDATE "customer" SET "memberUntil" = ? WHERE "tenantId" = 'kawabe' AND "name" = '川辺 太郎'`)
+      .run(date);
+  setUntil(day);
+  await table(open);
+  await follow(free(open, "B", "13時"));
+  await open.fill("#phone", "09011110001");
+  await open.press("#phone", "Tab");
+  await filled(open, "#price", "14000");
+  await open.fill("#price", "12,000");
+  await open.fill("#name", "川辺 太");
+  const undo = await interrupt("割り込む人", 17);
+  await wait(open, 60);
+  await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor();
+  assert.deepEqual([await open.inputValue("#name"), await open.inputValue("#price")], ["川辺 太", "12,000"]);
+  await panel(open).getByText("メンバーの料金です").waitFor();
+  // 打ち終えた名前が別の人なら、その人の料金になる
+  await open.press("#name", "Tab");
+  await filled(open, "#price", "16000");
+  undo();
+  setUntil(null);
+});
+
+await step("ボタンを押して断られた理由は、1 分たっても、直すまで、欄のそばに残る", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  for (const { button, id, reason, mend } of [
+    {
+      button: "休業にする",
+      id: "scope",
+      reason: "ふさがっている所があるので、休業にできません。",
+      mend: () => open.selectOption("#start", { label: "14:00" }),
+    },
+    {
+      button: "予約を入れる",
+      id: "name",
+      reason: "名前を入力してください。",
+      mend: () => open.fill("#name", "川辺 太郎").then(() => open.press("#name", "Tab")),
+    },
+  ]) {
+    const undo = await interrupt("割り込む人", 17);
+    await table(open);
+    await free(open, "B", "13時").click();
+    await unfold(open, "休業にする");
+    await open.selectOption("#scope", { label: "すべてのコートの、1 日" });
+    await press(open, button);
+    const error = open.locator(`#${id}-error`, { hasText: reason });
+    await error.waitFor();
+    undo();
+    await wait(open, 60);
+    await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor({ state: "detached" });
+    assert.equal(await error.isVisible(), true, reason);
+    await mend();
+    await error.waitFor({ state: "hidden" });
+  }
+});
+
+await step(
+  "予約を入れる途中で、施設がその料金の種類を隠しても、種類と料金は黙って変わらない。ボタンを押すと、確かめてもらう",
+  async () => {
+    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+    await open.clock.install();
+    const hideStudent = (hidden) =>
+      db
+        .prepare(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json(?)) WHERE "tenantId" = ?`)
+        .run(String(hidden), "kawabe");
+    await table(open);
+    await follow(free(open, "B", "13時"));
+    await open.fill("#phone", "09011110001");
+    await open.press("#phone", "Tab");
+    await filled(open, "#name", "川辺 太郎");
+    await open.selectOption("#kind", { label: "学生（10,000円）" });
+    await filled(open, "#price", "10000");
+    const chosen = () => Promise.all(["#kind", "#price"].map((id) => open.inputValue(id)));
+    hideStudent(true);
+    await open.fill("#memo", "料金に関わらない欄");
+    await open.press("#memo", "Tab");
+    const undo = await interrupt("割り込む人", 17);
+    await wait(open, 60);
+    await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor();
+    assert.deepEqual(await chosen(), ["student", "10000"]);
+    await press(open, "予約を入れる");
+    await panel(open).getByText("お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。").waitFor();
+    assert.deepEqual(await chosen(), ["general", "16000"]);
+    undo();
+    hideStudent(false);
+  },
+);
+
+await step("欄を変えたときに通信が切れていても、つながれば、1 分以内に、料金と表が、変えた後のものになる", async () => {
+  // 通信が切れるとブラウザがエラーを出すので、エラーを集めずに開く
+  const { page: open } = await openAs(browser, MEMBER, [], WIDE);
+  await open.clock.install();
+  /** 通信が切れているあいだに change をして、1 分待つ */
+  const lose = async (change) => {
+    await open.route(/\/(new|edit)(\?|$)/, (route) => route.abort(), { times: 1 });
+    await Promise.all([open.waitForEvent("requestfailed"), change()]);
+    await wait(open, 60);
+  };
+  await table(open);
+  await follow(free(open, "B", "13時"));
+  await lose(() => open.selectOption("#end", { label: "16:00（3時間）" }));
+  await filled(open, "#price", "24000");
+  await table(open);
+  await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
+  await follow(panel(open).getByRole("link", { name: "予約を直す" }));
+  const nextWeek = addDays(day, 7);
+  await lose(() => open.fill("#date", nextWeek));
+  await open.locator(`#d-${nextWeek} [aria-current]`).first().waitFor();
+  // 切れた後に、同じ日付を打ち直している途中なら、表の週は動かない
+  const undo = await interrupt("来週の人", 17, nextWeek);
+  await lose(() => open.fill("#date", addDays(day, 14)).then(() => open.press("#date", "Backspace")));
+  await open.locator(`#d-${nextWeek}`).getByRole("link", { name: "来週の人" }).waitFor();
+  undo();
+});
+
+await step("直す日付を打っている途中に 1 分たっても、表の週は動かない", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await open.clock.install();
+  await table(open);
+  await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
+  await follow(panel(open).getByRole("link", { name: "予約を直す" }));
+  const nextWeek = addDays(day, 7);
+  await open.fill("#date", nextWeek);
+  await open.locator(`#d-${nextWeek} [aria-current]`).first().waitFor();
+  await open.press("#date", "Backspace");
+  assert.equal(await open.inputValue("#date"), "", "日付として、まだそろっていない");
+  const undo = await interrupt("来週の人", 13, nextWeek);
+  await wait(open, 60);
+  await open.locator(`#d-${nextWeek}`).getByRole("link", { name: "来週の人" }).waitFor();
+  assert.equal(await open.inputValue("#date"), "");
+  undo();
+});
+
+await step("選んである所をもう一度押したときに、通信が切れていても、入れた内容は消えない", async () => {
+  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  await table(open);
+  await follow(free(open, "B", "13時"));
+  const answered = open.waitForResponse(/\/schedule\/new/);
+  await open.fill("#name", "とちゅうの人");
+  await open.press("#name", "Tab");
+  await (await answered).finished();
+  await open.route("**/schedule/new?*", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  await free(open, "B", "13時").click();
+  await open.waitForTimeout(500);
+  assert.equal(await open.inputValue("#name"), "とちゅうの人");
+});
 
 await step("台帳を開いたままにしても、ブラウザのエラー（CSP 違反を含む）が無い", () => {
   assert.deepEqual(unexpected(problems), []);

@@ -1,11 +1,11 @@
 // 予約を直す画面（docs/booking.md「台帳」）。選んだ日時とコートを動かさずに出し、ふさがっていれば、そばに理由を出す。
-// 日付・時間・コート・種類を変えると、/assets/ledger.js が同じフォームを送り（do=draft）、料金の入った画面を受け取る。
+// 欄を変えたときと 1 分ごとに、/assets/schedule.js が同じフォームを送り（do=draft）、料金と空きの入った画面を受け取る。
 // 表でつかんで動かすと、/assets/ledger-drag.js が、動かした先を URL に付けて開く。
 // JavaScript が動かないときは、「保存する」を押したときに同じ画面を出し、確かめてからもう一度押してもらう
 import { Hono } from "hono";
 import { changedMail } from "../../domain/booking-mail.ts";
 import { type BookingContent, changeText, isActive, isOpen } from "../../domain/booking.ts";
-import { quote, yen } from "../../domain/court-rate.ts";
+import { yen } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import type { Period } from "../../domain/schedule.ts";
@@ -15,8 +15,8 @@ import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import { type Booking, courtName, onBooking } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf, readTime } from "./change.ts";
-import { choice, kindChoice, readAsked, readEntry, spanOf, TAKEN, type Values } from "./entry.ts";
+import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf } from "./change.ts";
+import { priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { changeForm, readPrice } from "./forms.ts";
 import { kindName, ledgerPage, linkTo } from "./page.ts";
 import { editPanel } from "./views.ts";
@@ -74,9 +74,8 @@ async function open(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
 }
 
 /**
- * 選んだ日時・コート・種類での料金と、動かせない理由。どれも元のままなら、予約したときの料金のままにする（料金やコートの設定か、
- * メンバーの期限が変わっていても、ほかの所を直せる）。計算した料金が、前に見せたもの（quoted）から変わっていなければ、手で直した
- * 料金を残す。member は、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの期限が無い人なら空）
+ * 選んだ日時・コート・種類での料金と、動かせない理由。member は、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの
+ * 期限が無い人と、予約したときの料金のままなら空）
  */
 function resolve(entry: Entry, booking: Booking, sent: Values) {
   const { date, court } = entry;
@@ -84,26 +83,14 @@ function resolve(entry: Entry, booking: Booking, sent: Values) {
   const time = readTime(sent);
   const span = spanOf(date, time);
   const isSame = isUnmoved(booking, { ...span, courtId: court.id });
-  const priceOf = (kind: string) => {
-    if (isSame && kind === booking.kind) return booking.price;
-    return time.start < time.end ? quote(court.rates, { date, ...time, kind, memberUntil }) : null;
-  };
-  const prices = entry.kinds.map(({ id, name }) => ({ id, name, price: priceOf(id) }));
-  const priced = prices.filter(({ price }) => price !== null);
-  const { kind } = readAsked(sent);
-  const picked = priced.find(({ id }) => id === kind) ?? priced[0];
-  const quoted = String(picked?.price ?? "");
-  const isKept = isSame && picked?.id === booking.kind;
+  const { values, kinds } = priced(entry, sent, memberUntil, isSame ? booking : null);
+  const isKept = isSame && values.kind === booking.kind;
   return {
     time,
     span,
-    prices,
+    values,
+    kinds,
     member: memberUntil === null || isKept ? "" : memberText(memberUntil, date),
-    values: {
-      ...sent,
-      kind: picked?.id ?? kind,
-      ...(quoted === sent["quoted"] ? {} : { price: quoted, quoted }),
-    },
     errors: placeErrors(entry, sent, { time, isFree: isSame || isOpen(entry, court, time) }),
   };
 }
@@ -111,7 +98,7 @@ function resolve(entry: Entry, booking: Booking, sent: Values) {
 type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; folded?: boolean };
 function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: Asked, v: Outcome = {}) {
   const { date, court, courts } = entry;
-  const { time, span, prices, values } = asked;
+  const { time, span, values, kinds } = asked;
   const { errors = asked.errors, notice = null, status = 200, folded = false } = v;
   const price = readPrice(values["price"]);
   const isManual = String(price) !== values["quoted"];
@@ -132,10 +119,7 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
     folded: folded && !errors.length,
     dates: datesOf(booking),
     place: placeOf(entry, { time, choices: courts, isFree: (other) => isOpen(entry, other, time) }),
-    // 選んである種類は、料金が無くても選べる形のままにする（選べない形にすると、ブラウザが送らない）
-    kinds: prices.map((kind) =>
-      kind.id === values.kind && kind.price === null ? choice(kind.id, kind.name) : kindChoice(kind),
-    ),
+    kinds,
     mailed: booking.email !== null,
   });
   const picked = { id: booking.id, time: { parts: court.parts ?? [court.id], ...time } };

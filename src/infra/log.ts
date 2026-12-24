@@ -1,13 +1,15 @@
-import { type Emit, httpStatus, iconKey, isLogEvent, logOperations } from "../domain/log.ts";
+import { type Emit, httpStatus, isLogEvent, logOperations } from "../domain/log.ts";
 
 type Phase = "http" | "cron" | "background";
 type Write = (line: string) => void;
 type Logger = {
   emit: Emit;
-  publicDeleteFailed: (key: string) => void;
   background: () => Logger;
   finish: (status?: number) => void;
 };
+
+/** 503 の原因として、先に記録しているイベント（あれば、http.failed を重ねない） */
+const RECORDED = ["icon.read_failed", "icon.convert_failed", "icon.delete_failed"];
 
 function safely(action: () => void) {
   try {
@@ -29,7 +31,6 @@ export function createLogger(
   });
   function scope(current: Phase): Logger {
     const seen = new Set<string>();
-    let publicDeleteFailed = false;
     let suppressed = 0;
     function output(event: string, operation: string, fields: object) {
       if (!operationId) return;
@@ -51,31 +52,19 @@ export function createLogger(
           return;
         }
         seen.add(event);
-        if (input.event === "account.delete_failed") {
-          output(event, logOperations[event], {
-            reason: "upstream",
-            upstream_status: httpStatus(input.upstream_status),
-          });
-        } else if (input.event === "http.failed") {
-          output(event, logOperations[event], { reason: "unexpected", http_status: httpStatus(input.http_status) });
-        } else output(event, logOperations[event], { reason: "unexpected" });
+        output(event, logOperations[event], {
+          reason: "unexpected",
+          http_status: input.event === "http.failed" ? httpStatus(input.http_status) : undefined,
+        });
       });
     return {
       emit,
       background: () => scope("background"),
-      publicDeleteFailed: (key) => {
-        publicDeleteFailed = true;
-        safely(() =>
-          output("icon.delete_failed", "icon.delete", {
-            icon_key: iconKey(key),
-          }),
-        );
-      },
       finish: (code) => {
         if (
           code !== undefined &&
           code >= 500 &&
-          !(code === 503 && (publicDeleteFailed || seen.has("icon.read_failed") || seen.has("icon.convert_failed"))) &&
+          !(code === 503 && RECORDED.some((event) => seen.has(event))) &&
           !seen.has("http.failed")
         )
           emit({ event: "http.failed", http_status: code });

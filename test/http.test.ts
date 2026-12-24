@@ -4,18 +4,19 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
-import { type App, startApp } from "./app.ts";
+import { type App, startApp, worker } from "./app.ts";
+import { fill } from "./booking.ts";
+import { DAILY, MAILING, runCron } from "./cron.ts";
 import { memoryD1 } from "./d1.ts";
+import { make } from "./events.ts";
 import { addStaff, addTenant, staffTab } from "./flows.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
 import { enqueueMail } from "../src/infra/notification-outbox.ts";
 import { T0 } from "./helpers.ts";
-import { h } from "./ledger.ts";
+import { h, NOW, opened } from "./ledger.ts";
 import { enter, umi } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
-
-const { default: worker } = await import("../src/index.ts");
 
 /** Workers の入口に届く要求 */
 const incoming = (url: string) => z.custom<Parameters<typeof worker.fetch>[0]>().parse(new Request(url));
@@ -586,26 +587,16 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
 
 test("入口: 毎日の掃除は、終わるまで続くよう実行環境に渡す", async (t) => {
   t.mock.method(console, "log", () => {});
-  const { db, binding } = memoryD1();
-  db.exec(`INSERT INTO "verification" VALUES ('v', 'a', '', '2020-01-01T00:00:00.000Z', 'd', 'd')`);
   const app = startApp(t);
-  const env = {
-    DB: binding,
-    ICONS: app.bindings.ICONS,
-    IMAGES: app.bindings.IMAGES,
-    APP_NAME: "会員",
-    BASE_URL: "http://localhost:8787",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-  };
-  app.icons.set("drafts/old.webp", new Uint8Array());
-  app.icons.set("icons/live.webp", new Uint8Array());
-  worker.scheduled({ scheduledTime: 0, cron: "23 18 * * *", noRetry: () => {} }, env, app.context);
-  await app.settle();
+  app.db.exec(`INSERT INTO "verification" VALUES ('v', 'a', '', '2020-01-01T00:00:00.000Z', 'd', 'd')`);
+  addMember(app, { iconKey: "live" });
+  for (const key of ["drafts/old", "icons/old", "icons/live"]) app.icons.set(`${key}.webp`, new Uint8Array());
+  await runCron(app, DAILY);
   assert.deepEqual([...app.icons.keys()], ["icons/live.webp"]);
-  assert.deepEqual(db.prepare('SELECT "id" FROM "verification"').all(), []);
+  assert.deepEqual(app.db.prepare('SELECT "id" FROM "verification"').all(), []);
 });
 
-test("入口: 5 分ごとの処理は、送信待ち通知を再試行する", async (t) => {
+test("入口: 1 分ごとの処理は、送信待ちの通知を送る。D1 が使えなければ、ログに残す", async (t) => {
   const app = startApp(t);
   const mail = {
     to: TARO,
@@ -613,18 +604,7 @@ test("入口: 5 分ごとの処理は、送信待ち通知を再試行する", a
     text: "会員情報の変更が完了しました。",
   };
   await enqueueMail(app.bindings.DB, mail);
-  const env = {
-    DB: app.bindings.DB,
-    ICONS: app.bindings.ICONS,
-    IMAGES: app.bindings.IMAGES,
-    APP_NAME: "会員",
-    BASE_URL: "http://localhost:8787",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-    MAIL_TRANSPORT: "console",
-  };
-
-  worker.scheduled({ scheduledTime: 0, cron: "*/5 * * * *", noRetry: () => {} }, env, app.context);
-  await app.settle();
+  await runCron(app, MAILING);
   assert.deepEqual(
     app.mails().map(({ to, subject }) => [to, subject]),
     [[TARO, mail.subject]],
@@ -634,30 +614,16 @@ test("入口: 5 分ごとの処理は、送信待ち通知を再試行する", a
   app.hook.before = (sql) => {
     if (sql.includes("mailOutbox")) throw new Error("D1");
   };
-  worker.scheduled({ scheduledTime: 0, cron: "*/5 * * * *", noRetry: () => {} }, env, app.context);
-  await app.settle();
+  await runCron(app, MAILING);
   assert.match(String(errors.mock.calls[0]?.arguments[0]), /"phase":"cron".*"event":"notification\.dispatch_failed"/);
 });
 
-test("入口: 5 分ごとの処理は、決まった時刻が 18 時を過ぎると前の日のお知らせを送る。入れられなくても、ほかのメールは送る", async (t) => {
+test("入口: 1 分ごとの処理は、決まった時刻が 18 時を過ぎると前の日のお知らせを送る。入れられなくても、ほかのメールは送る", async (t) => {
   const app = umi(t);
   await enter(app, 19, 21, { customer: { name: "山田 太郎", phone: "09000000001", email: TARO } });
-  const env = {
-    DB: app.bindings.DB,
-    ICONS: app.bindings.ICONS,
-    IMAGES: app.bindings.IMAGES,
-    APP_NAME: "会員",
-    BASE_URL: "http://localhost:8787",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-    MAIL_TRANSPORT: "console",
-  };
-  const cron = async (hour: number, minute: number) => {
-    const scheduledTime = timeOf("2026-12-24", h(hour, minute)).getTime();
-    worker.scheduled({ scheduledTime, cron: "*/5 * * * *", noRetry: () => {} }, env, app.context);
-    await app.settle();
-  };
+  const cron = (hour: number, minute: number) => runCron(app, MAILING, timeOf("2026-12-24", h(hour, minute)).getTime());
   const errors = t.mock.method(console, "error", () => {});
-  await cron(17, 55);
+  await cron(17, 59);
   assert.deepEqual(app.mails(), []);
   await enqueueMail(app.bindings.DB, { to: TARO, subject: "予約の確認", text: "" });
   app.hook.before = (sql) => {
@@ -670,8 +636,8 @@ test("入口: 5 分ごとの処理は、決まった時刻が 18 時を過ぎる
   );
   assert.match(String(errors.mock.calls[0]?.arguments[0]), /"phase":"cron".*"event":"notification\.enqueue_failed"/);
   app.hook.before = () => {};
-  await cron(18, 5);
-  await cron(18, 10);
+  await cron(18, 1);
+  await cron(18, 2);
   assert.deepEqual(
     app.mails().map(({ to, subject }) => [to, subject]),
     [
@@ -679,7 +645,31 @@ test("入口: 5 分ごとの処理は、決まった時刻が 18 時を過ぎる
       [TARO, "【会員】明日の予約のお知らせ（12月25日 19:00から）"],
     ],
   );
-  assert.match(app.mails()[1]?.text ?? "", /いま（12月24日 18:05）取り消した場合/);
+  assert.match(app.mails()[1]?.text ?? "", /いま（12月24日 18:01）取り消した場合/);
+});
+
+test("入口: 100 人が申し込んだイベントを中止すると、10 分以内に、全員に知らせが届く", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await make(tab, { capacity: "100" });
+  for (let i = 0; i < 100; i++) fill(app.db, path.split("/").at(-1) ?? "", 1);
+  app.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
+  const before = app.mails().length;
+  await tab.post(`${path}/cancel`);
+  await app.settle();
+  // wrangler.jsonc の間隔（分）で動かす
+  const interval = Number(/^\*\/(\d+) /.exec(MAILING)?.[1] ?? 1);
+  const counts: number[] = [];
+  for (let minute = interval; minute <= 10; minute += interval) {
+    const now = NOW.getTime() + minute * MINUTE;
+    t.mock.timers.setTime(now);
+    const sent = app.mails().length;
+    await runCron(app, MAILING, now);
+    counts.push(app.mails().length - sent);
+  }
+  const told = app.mails().slice(before);
+  assert.ok(told.every(({ subject }) => subject === "【テスト会員】イベントが中止になりました"));
+  assert.deepEqual([told.length, new Set(told.map(({ to }) => to)).size], [100, 100]);
+  assert.equal(Math.max(...counts), 15, "1 分ごとに送るのは、15 通まで（docs/production.md）");
 });
 
 test("入力欄の定義: ラベル・決まり・自動入力・キーボードの種類・長さと、書き方の例", async () => {

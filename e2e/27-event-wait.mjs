@@ -159,7 +159,7 @@ await step("会員も、イベントのページから登録できる。登録�
   await wide.goto(`${PAGE}/events`);
   assert.match(await textOf(wide.locator(`.cards a[href="${pageOf(PICKUP)}"]`)), / 空きを待てます$/);
   await wide.locator(`.cards a[href="${pageOf(PICKUP)}"]`).click();
-  await wide.waitForURL(B + pageOf(PICKUP));
+  await wide.waitForURL(({ pathname }) => pathname === pageOf(PICKUP));
   assert.match(await textOf(wide.locator("dl").first()), / 申し込み 4 \/ 4人 キャンセル待ち 1 組 /);
   await pick(wide, "一般 1人 1,500円", "3人");
   await wide.getByText("合計 3人").waitFor();
@@ -235,7 +235,20 @@ await step("施設が定員を増やしても、メールが届く。空きに�
 });
 
 const other = new Client(UA.iphone);
-plantSignUp(other, { email: "namiki-other@example.com" });
+const OTHER = "namiki-other@example.com";
+plantSignUp(other, { email: OTHER });
+await step("申し込んだ人が、自分で取り消したときも、待っている人にメールが届く", async () => {
+  const names = { name: "並木 次郎", phone: "09066660103" };
+  assert.equal((await other.post(waitOf(PICKUP, "n-general=1"), names)).location, "/reservations?done=waiting");
+  await wide.goto(RESERVATIONS);
+  await wide.getByRole("link", { name: "取り消す" }).click();
+  const mark = log.length;
+  await press(wide, "取り消しを確定する");
+  await wide.waitForURL(`${RESERVATIONS}?done=canceled`);
+  await opened(mark, [OTHER], 1);
+  assert.equal((await other.post(`/reservations/waits/${PICKUP}/stop`)).location, "/reservations?done=stopped");
+});
+
 await step("待つのは、いつでもやめられる。申し込みの締め切りを過ぎると、終わる", async () => {
   const url = waitOf(SCHOOL, "n-general=1");
   assert.equal(

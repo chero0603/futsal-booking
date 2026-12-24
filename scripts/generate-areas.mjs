@@ -1,12 +1,13 @@
-// 地域の一覧（src/domain/areas.json。都道府県と市区町村の番号・名前・読みと、市区町村の中心の位置）を、公開データから作る。
+// 地域の一覧（src/domain/areas.json。都道府県と市区町村の番号・名前・読みと、市区町村の中心の位置、政令指定都市の区の名前と読み）を、
+// 公開データから作る。
 //   node scripts/generate-areas.mjs && npm run format
 // 市区町村が変わったときに動かす。アプリは、書き出したファイルだけを読む（動いている間に、取り寄せることはない）
 //
 // 元のデータ（CC BY 4.0）: 「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia が作成したもの
 // https://github.com/geolonia/japanese-addresses-v2
 //
-// 加工したこと: 政令指定都市は、区に分けず市で 1 つにする（位置は、区の位置の平均）。総務省の市区町村の数に入らない、
-// 北方領土の 6 村を除く。位置は、小数第 3 位（約 100m）までにする
+// 加工したこと: 政令指定都市は、区に分けず市で 1 つにする（位置は、区の位置の平均。区は、名前と読みだけを残す）。総務省の
+// 市区町村の数に入らない、北方領土の 6 村を除く。位置は、小数第 3 位（約 100m）までにする
 import { writeFileSync } from "node:fs";
 import { z } from "zod";
 
@@ -52,6 +53,7 @@ const source = z.object({
             city: z.string(),
             city_k: kana,
             ward: z.string().optional(),
+            ward_k: kana.optional(),
             point: z.tuple([z.number().min(122).max(154), z.number().min(20).max(46)]),
           }),
         ),
@@ -66,12 +68,13 @@ const mean = (values) => Math.round((values.reduce((sum, v) => sum + v, 0) / val
 
 function citiesOf(rows) {
   const cities = new Map();
-  for (const { code, city, city_k, ward, point } of rows) {
+  for (const { code, city, city_k, ward, ward_k, point } of rows) {
     const id = ward ? DESIGNATED.get(city) : codeOf(code);
     if (!id) throw new Error(`政令指定都市の番号が無い: ${city}`);
     if (isNorthern(id)) continue;
-    const found = cities.get(id) ?? { code: id, name: city, kana: city_k, points: [] };
+    const found = cities.get(id) ?? { code: id, name: city, kana: city_k, points: [], ...(ward && { wards: [] }) };
     found.points.push(point);
+    found.wards?.push({ name: ward, kana: ward_k });
     cities.set(id, found);
   }
   return [...cities.values()]

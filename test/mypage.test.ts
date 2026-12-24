@@ -1,6 +1,6 @@
 // マイページと、そこから開く操作（src/features/mypage・link・passkeys・account・api・help）
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import {
   addAccount,
   addMember,
@@ -16,7 +16,7 @@ import {
   table,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { type App, startApp } from "./app.ts";
+import { startApp } from "./app.ts";
 
 const DAY = 24 * 60 * MINUTE;
 /** マイページの定義の一覧（お客様情報） */
@@ -35,14 +35,6 @@ const lines = (html: string) =>
       .replace(/\s+/g, " ")
       .trim(),
   );
-
-/** 画面が本人確認を確かめた後、Better Auth が確かめる前に、10 分を過ぎるようにする */
-function expireAfterCheck(t: TestContext, app: App) {
-  let reads = 0;
-  app.hook.before = (sql) => {
-    if (/from "session"/i.test(sql) && ++reads === 2) t.mock.timers.setTime(T0 + 10 * MINUTE);
-  };
-}
 
 test("マイページ: 登録の済んだ会員の情報・ログイン方法・この端末を出す", async (t) => {
   const { app, tab } = await signedIn(t);
@@ -338,26 +330,25 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   );
 });
 
-test("退会できなければ、会員を残して知らせ、理由をログに出す", async (t) => {
-  const { app, tab } = await signedIn(t);
-  const errors = t.mock.method(console, "error", () => {});
-  expireAfterCheck(t, app);
-  assert.equal((await tab.post("/account/delete")).location, "/mypage?error=delete_failed");
-  assert.ok(String(errors.mock.calls.at(-1)?.arguments[0]).includes("account.delete_failed"));
-  assert.equal(rows(app, "user", "id").length, 1);
-});
-
-test("退会処理が失敗したら、削除完了の通知を送らない", async (t) => {
+test("退会の途中で失敗したら、何も変わらず、やり直せる", async (t) => {
   const { app, tab } = await signedIn(t);
   t.mock.method(console, "error", () => {});
-  app.hook.before = (sql) => {
-    if (/DELETE FROM/i.test(sql)) throw new Error("削除の障害");
-  };
-
-  assert.equal((await tab.post("/account/delete")).status, 500);
+  const kept = () => ["user", "session", "auditLog", "mailOutbox"].map((name) => rows(app, name, "id"));
+  const before = kept();
+  // 会員を消すところと、記録を残すところと、完了のメールを入れるところの、どこで失敗しても同じ
+  for (const at of ['DELETE ON "user"', 'INSERT ON "auditLog"', 'INSERT ON "mailOutbox"']) {
+    app.db.exec(`CREATE TRIGGER "broken" BEFORE ${at} BEGIN SELECT RAISE(ABORT, '障害'); END`);
+    assert.equal((await tab.post("/account/delete")).status, 500, at);
+    await app.settle();
+    assert.deepEqual(kept(), before, at);
+    app.db.exec('DROP TRIGGER "broken"');
+  }
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   await app.settle();
-  assert.equal(rows(app, "user", "id").length, 1);
-  assert.equal(app.mails().filter((mail) => mail.subject === "【テスト会員】退会が完了しました").length, 0);
+  assert.deepEqual(
+    app.mails().map(({ to, subject }) => [to, subject]),
+    [["taro@example.jp", "【テスト会員】退会が完了しました"]],
+  );
 });
 
 test("10 分を過ぎた重要な操作は、開いても送っても本人確認へ回し、理由を伝える", async (t) => {

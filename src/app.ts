@@ -41,7 +41,7 @@ import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
 import { createAuth } from "./infra/auth.ts";
 import { createStaffAuth } from "./infra/staff-auth.ts";
-import { sendMail } from "./infra/mail.ts";
+import { sendCodeMail, sendMail } from "./infra/mail.ts";
 import { notificationQueue, pendingMailSender } from "./infra/notification-outbox.ts";
 import { iconStore } from "./infra/icons.ts";
 import { securityMetrics } from "./infra/security-metrics.ts";
@@ -74,7 +74,7 @@ const servicesFor =
     cookies: sealedCookies(secrets.authSecret),
     verifyTurnstile: (token) =>
       verifyTurnstile(secrets.turnstileSecretKey, token, req.headers.get("cf-connecting-ip") ?? undefined),
-    sendMail: (mail) => sendMail(config, secrets, mail, connect),
+    sendCodeMail: (mail) => sendCodeMail(config, secrets, mail, connect),
     countFor: securityMetrics(METRICS, new URL(config.baseUrl).host, log.emit),
   });
 
@@ -97,7 +97,7 @@ app.use("*", async (c, next) => {
   c.set("icons", services.icons);
   c.set("cookies", services.cookies);
   c.set("verifyTurnstile", services.verifyTurnstile);
-  c.set("sendMail", services.sendMail);
+  c.set("sendCodeMail", services.sendCodeMail);
   c.set("countFor", services.countFor);
   c.set("csp", CSP_BASE);
   c.set("location", false);

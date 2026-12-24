@@ -292,7 +292,7 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   // ログインから 2 日たつと、開いたときにセッションを延ばす（ログインではない）。10 分を過ぎた退会は断られる
   t.mock.timers.tick(2 * DAY);
   assert.equal((await tab.get("/mypage")).status, 200);
-  assert.notEqual((await tab.json("/api/auth/delete-user", {})).status, 200);
+  assert.equal((await tab.post("/account/delete")).location, "/reauth");
   assert.deepEqual(next(), []);
 });
 

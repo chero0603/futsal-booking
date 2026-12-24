@@ -1,5 +1,6 @@
 // 地域（都道府県と市区町村）: 番号と名前から引く、施設を近い順に並べる、接続元から推定する（docs/booking.md「施設をさがす」）。
-// 一覧の areas.json は、scripts/generate-areas.mjs が公開データから作る。政令指定都市は、区に分けず市で 1 つにしてある
+// 一覧の areas.json は、scripts/generate-areas.mjs が公開データから作る。政令指定都市は、区に分けず市で 1 つにしてあり、
+// 区の名前は、名前でさがすときだけに使う
 import { z } from "zod";
 import areas from "./areas.json" with { type: "json" };
 import { normalizeKana } from "./kana.ts";
@@ -7,15 +8,24 @@ import { distance, type Point } from "./place.ts";
 
 /** 都道府県と市区町村に共通のもの。label は、都道府県から書いた名前（例: 東京都江東区） */
 type Named = { code: string; name: string; kana: string; label: string };
-/** 市区町村。code は 5 桁（JIS X 0402。先頭の 2 桁は都道府県）。lat と lng は、中心の緯度と経度 */
-export type City = Named & Point & { prefecture: { code: string; name: string } };
+/**
+ * 市区町村。code は 5 桁（JIS X 0402。先頭の 2 桁は都道府県）。lat と lng は、中心の緯度と経度。wards は、政令指定都市の区
+ * （ほかは空）
+ */
+export type City = Named & Point & { wards: Ward[]; prefecture: { code: string; name: string } };
+type Ward = { name: string; kana: string };
 /** 都道府県。code は 2 桁（JIS X 0401。Cloudflare の地域コードも同じ） */
 export type Prefecture = Named & { cities: City[] };
 
 export const PREFECTURES: Prefecture[] = areas.map(({ cities, ...prefecture }) => ({
   ...prefecture,
   label: prefecture.name,
-  cities: cities.map((city) => ({ ...city, label: prefecture.name + city.name, prefecture })),
+  cities: cities.map(({ wards = [], ...city }) => ({
+    ...city,
+    wards,
+    label: prefecture.name + city.name,
+    prefecture,
+  })),
 }));
 const CITIES = PREFECTURES.flatMap((prefecture) => prefecture.cities);
 
@@ -50,22 +60,39 @@ export function regionLabel(cf: unknown): string | null {
 
 /** 名前を比べるときの形。読みはカタカナに、全角の英数字は半角にそろえ、空白を除き、「ヶ」は「ケ」と同じにする */
 const keyOf = (text: string) => normalizeKana(text).replaceAll(" ", "").replaceAll("ヶ", "ケ").toLowerCase();
-/** 名前か読みから、終わりの「都・府・県・市・区・町・村」を除く（「北海道」は、そのまま） */
-const bare = (key: string) => key.replace(/([都府県市区町村]|ト|フ|ケン|シ|ク|チョウ|マチ|ムラ|ソン)$/, "");
+/** 名前か読みと、その終わりの「都・府・県・市・区・町・村」を除いたもの（「北海道」は、そのまま） */
+const withBare = (keys: string[]) => [
+  ...keys,
+  ...keys.map((key) => key.replace(/([都府県市区町村]|ト|フ|ケン|シ|ク|チョウ|マチ|ムラ|ソン)$/, "")),
+];
 
 /** 地域と、比べる形にした名前（keys は、どれかと同じなら当たりとするもの）。さがすたびに作ると遅いので、先に作る */
-const indexOf = <T extends Named>(list: T[]) =>
-  list.map((area) => {
-    const [name, label] = [keyOf(area.name), keyOf(area.label)];
-    return { area, name, label, keys: [name, label, area.kana, ...[name, label, area.kana].map(bare)] };
+const entryOf = <T extends Named>(area: T) => {
+  const names = [keyOf(area.name), keyOf(area.label)];
+  return { area, names, keys: withBare([...names, area.kana]) };
+};
+const cityNames = new Set(CITIES.map(({ name }) => name));
+/**
+ * 政令指定都市の区。番号は市のもので、label だけ区まで書く（例: 大阪府大阪市北区）。県や駅の名前（神奈川・天王寺）を区と
+ * 取らないように、終わりの「区」は省けない。省けるのは、東京都にも同じ名前の区があるもの（「北」だけで、東京都に決めない）
+ */
+const wardsOf = (city: City) =>
+  city.wards.map(({ name, kana }) => {
+    const keys = [keyOf(name), kana];
+    return {
+      area: { ...city, label: city.label + name },
+      names: [keyOf(name)],
+      keys: cityNames.has(name) ? withBare(keys) : keys,
+    };
   });
-const cityIndex = indexOf(CITIES);
-const index = [...indexOf<Prefecture | City>(PREFECTURES), ...cityIndex];
+const cityIndex = CITIES.flatMap((city) => [entryOf(city), ...wardsOf(city)]);
+const index = [...PREFECTURES.map((area) => entryOf<Prefecture | City>(area)), ...cityIndex];
 
 /**
  * 名前か読みが text の地域（exact は true）。終わりの「都・府・県・市・区・町・村」は無くてもよい。「東京都府中市」のように、
- * 都道府県から書いてもよい。1 つも無ければ、text が名前で始まる市区町村（「横浜市西区」なら横浜市）。「東村山駅」を東村としない
- * ように、もっと長く合う名前（終わりの字を除いた「東村山」も）があれば、当てない
+ * 都道府県から書いてもよい。政令指定都市の区なら、その市を、区まで書いた label で返す。1 つも無ければ、text が名前で始まる
+ * 市区町村（「横浜市西区」なら横浜市）。「東村山駅」を東村としないように、もっと長く合う名前（終わりの字を除いた「東村山」も）が
+ * あれば、当てない
  */
 export function searchAreas(text: string): { exact: boolean; areas: (Prefecture | City)[] } {
   const key = keyOf(text);
@@ -73,7 +100,7 @@ export function searchAreas(text: string): { exact: boolean; areas: (Prefecture 
   if (named.length > 0) return { exact: true, areas: named.map(({ area }) => area) };
   const starts = (names: string[]) => names.filter((name) => key.startsWith(name)).map((name) => name.length);
   const longest = Math.max(...cityIndex.flatMap(({ keys }) => starts(keys)));
-  const found = cityIndex.filter(({ name, label }) => starts([name, label]).includes(longest));
+  const found = cityIndex.filter(({ names }) => starts(names).includes(longest));
   return { exact: false, areas: found.map(({ area }) => area) };
 }
 

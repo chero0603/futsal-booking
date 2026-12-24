@@ -5,7 +5,6 @@ import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
-import { maskEmail } from "../../domain/email.ts";
 import { openingOf } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { peopleOf } from "../../domain/event-price.ts";
@@ -16,7 +15,7 @@ import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
-import { onVisitor, phoneLink, RESERVATIONS_LOGIN, type Visitor } from "../../http/facility.ts";
+import { guestOf, onVisitor, phoneLink, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
@@ -100,7 +99,7 @@ reservations.get(
     const bookings = await (isPast ? ownBookings.past(who, now) : ownBookings.upcoming(who, now));
     const waiting = isPast ? [] : (await waits.of(who, now)).filter((wait) => isAccepting(wait, now));
     const body = listBody({
-      guest: who.userId === null ? { email: maskEmail(who.email), change: RESERVATIONS_LOGIN } : null,
+      guest: guestOf(who, RESERVATIONS),
       notice: NOTICES.get(c.req.query("done") ?? "") ?? null,
       tabs: [
         { href: RESERVATIONS, label: "これから", current: !isPast },
@@ -155,7 +154,7 @@ reservations.get(
 /** 1 人が、1 つのイベントで空きを知らせられる回数。申し込みと取り消しをくり返して、待っている人に何度もメールを送れないようにする */
 const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
 
-/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文。コートの予約か、くり返しの上限を超えていれば null */
+/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文と、その回数の制限。コートの予約か、もう申し込めなければ null */
 async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   const { tenantId, eventId, facility: name, phone, slug } = booking;
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
@@ -164,8 +163,7 @@ async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   // まだだれも待っていないなら、数えない（取り消すまでの間に待ち始めた人には、届く）
   if (!notice || !event.waiting) return notice;
   const key = `opened:${event.id}:${who.userId ?? (await sha256(who.email))}`;
-  const { ok } = await c.var.store.throttle.take([{ key, limit: OPENED_LIMIT }]);
-  return ok ? notice : null;
+  return { ...notice, check: { key, limit: OPENED_LIMIT } };
 }
 
 reservations.post(

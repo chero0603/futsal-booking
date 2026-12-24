@@ -68,6 +68,16 @@ test("料金の無い時間が少しでも混ざると、借りられない", ()
   assert.equal(ask(h(10), h(11)), 8000);
 });
 
+test("長さの無い時間は、借りられない", () => {
+  for (const [start, end] of [
+    [h(19), h(19)],
+    [h(21), h(19)],
+    [Number.NaN, h(21)],
+    [h(19), Number.NaN],
+  ] as const)
+    assert.equal(ask(start, end), null, `${start}〜${end}`);
+});
+
 test("金額を入れていない種類は、その時間には選べない", () => {
   assert.equal(ask(h(14), h(16), { kind: "student" }), 10000);
   assert.equal(ask(h(16), h(18), { kind: "student" }), null);

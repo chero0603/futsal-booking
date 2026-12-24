@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
+import type { Mail } from "../src/domain/mail.ts";
+import { sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { type App, startApp } from "./app.ts";
-import { addTenant } from "./flows.ts";
+import { addAccount, addTenant } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
@@ -385,17 +387,19 @@ test("重要な操作の API は、ログインから 10 分を過ぎたら断�
   assert.notEqual((await codeOf(calls["/link-social"] ?? assert.fail()))?.[1], "SESSION_NOT_FRESH");
 });
 
-test("退会・連携の解除は、Better Auth も 10 分のあいだだけ受け付ける", async (t) => {
+test("連携の解除は、Better Auth も 10 分のあいだだけ受け付ける", async (t) => {
   const app = startAt(t);
   addMember(app, "1", TARO);
+  addAccount(app, "line", "1");
   const tab = app.browser();
   await signIn(app, tab);
+  const unlink = async () => (await tab.json("/api/auth/unlink-account", { accountId: "a-line" })).status;
   t.mock.timers.setTime(T0 + 10 * MINUTE + 1000);
-  assert.notEqual((await tab.json("/api/auth/delete-user", {})).status, 200);
-  assert.equal(rows(app, "user", "id").length, 1);
+  assert.equal(await unlink(), 403);
+  assert.equal(rows(app, "account", "id").length, 1);
   t.mock.timers.setTime(T0 + 9 * MINUTE);
-  assert.equal((await tab.json("/api/auth/delete-user", {})).status, 200);
-  assert.deepEqual(rows(app, "user", "id"), []);
+  assert.equal(await unlink(), 200);
+  assert.deepEqual(rows(app, "account", "id"), []);
 });
 
 test("失敗したパスキー削除では、会員情報の変更通知を送らない", async (t) => {
@@ -414,10 +418,11 @@ test("画面から呼ぶだけの API は、/api/auth では受け付けない",
   const { DISABLED_PATHS } = await import("../src/infra/disabled-paths.ts");
   const app = startApp(t);
   const tab = app.browser();
-  // 画面から呼ぶ 12 と、画面が使わないセッションを消す API 2、admin プラグイン（会員の利用停止にだけ使う）の API 15
-  assert.equal(DISABLED_PATHS.length, 29);
+  // 画面から呼ぶ 12 と、使わない退会の API 2・セッションを消す API 2、admin プラグイン（会員の利用停止にだけ使う）の API 15
+  assert.equal(DISABLED_PATHS.length, 31);
   assert.ok(DISABLED_PATHS.includes("/update-user"));
-  for (const path of ["/revoke-session", "/revoke-sessions"]) assert.ok(DISABLED_PATHS.includes(path), path);
+  for (const path of ["/delete-user", "/revoke-session", "/revoke-sessions"])
+    assert.ok(DISABLED_PATHS.includes(path), path);
   for (const path of ["/admin/ban-user", "/admin/unban-user", "/admin/impersonate-user", "/admin/remove-user"]) {
     assert.ok(DISABLED_PATHS.includes(path), path);
   }
@@ -581,7 +586,7 @@ test("認証 API はコールバックの誤りも端末記録の例外も標準
   });
 });
 
-test("新しい端末の知らせ: メールアドレスが未確認か、送れない設定なら送らない。会員ごとに 1 時間 3 通まで", async (t) => {
+test("新しい端末の知らせ: メールアドレスが未確認か、送れない設定なら送らない。会員ごとに 1 時間 3 通まで。送れなくてもログインは続き、後で送り直す", async (t) => {
   const start = (config?: Parameters<typeof startApp>[1]) => {
     const app = startApp(t, config);
     addMember(app, "1", TARO);
@@ -625,7 +630,7 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
   await loginOnce(off);
   assert.deepEqual([errors.mock.callCount(), rows(off, "throttle", "key")], [0, []]);
 
-  // 送れなくてもログインは続く
+  // 送れなくてもログインは続く。知らせは送信待ちに残り、送れるようになれば届く
   t.mock.restoreAll();
   answerAs(t, { sub: "U-1", name: "太郎" });
   const failed = t.mock.method(console, "error", () => {});
@@ -633,9 +638,16 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
     config: { mail: { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" } },
   });
   await loginOnce(broken);
-  assert.match(String(failed.mock.calls[0]?.arguments[0]), /notification\.send_failed/);
+  assert.match(String(failed.mock.calls[0]?.arguments[0]), /notification\.retry/);
   assert.match(String(failed.mock.calls[0]?.arguments[0]), /"phase":"background"/);
   assert.doesNotMatch(JSON.stringify(failed.mock.calls[0]?.arguments), /メール送信が設定されていません/);
+  const sent: Mail[] = [];
+  const send = async (mail: Mail) => void sent.push(mail);
+  await sendPendingMails(broken.bindings.DB, send, () => new Date(Date.now() + MINUTE));
+  assert.deepEqual(
+    sent.map(({ to, subject }) => [to, subject]),
+    [[TARO, "【テスト会員】新しい端末またはブラウザからログインがありました"]],
+  );
 });
 
 test("新しい端末の知らせの地域: 画面から渡されたヘッダーの値を読む。読めなければ地域を入れない", async (t) => {

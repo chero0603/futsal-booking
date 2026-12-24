@@ -288,7 +288,7 @@ await step("ふさがっている所へは動かせず、元の予約はその�
 });
 
 await step(
-  "直す欄の返事が来ても、つかんで動かしている表は替わらない。つかんだだけのときに替わったら、離す",
+  "直す欄の返事が来ても、つかんで動かしている表は変わらない。つかんだだけのときに、別の週の表になったら、離す",
   async () => {
     await page.goto(`${booked}/edit`);
     const booking = page.locator(`#d-${day} li.taken`, { hasText: "川辺 太郎" });
@@ -296,17 +296,22 @@ await step(
     const { x, y, height } = await booking.boundingBox();
     const move = (dx) => page.mouse.move(x + 20 + dx, y + height / 2, { steps: 5 });
     const ghost = page.locator(".ghost b");
-    for (const start of [18, 17]) {
+    const nextWeek = addDays(day, 7);
+    for (const { date, isMoving, isHeld } of [
+      { date: nextWeek, isMoving: true, isHeld: true },
+      { date: nextDay, isMoving: false, isHeld: true },
+      { date: nextWeek, isMoving: false, isHeld: false },
+    ]) {
       const answer = await held(page);
-      await page.selectOption("#start", String(start * 60));
+      await page.fill("#date", date);
       await move(0);
       await page.mouse.down();
-      if (start === 18) await move(60);
+      if (isMoving) await move(60);
       answer();
-      await page.locator("#change", { hasText: `${start}:00〜${start + 3}:00` }).waitFor();
-      if (start === 17) await move(60);
-      assert.equal(await ghost.count(), start === 18 ? 1 : 0);
-      if (start === 18) assert.match(await ghost.innerText(), /^\d+:\d\d〜\d+:\d\d$/);
+      await page.locator("#change", { hasText: fullDate(date) }).waitFor();
+      if (!isMoving) await move(60);
+      assert.equal(await ghost.count(), isHeld ? 1 : 0);
+      if (isHeld) assert.match(await ghost.innerText(), /^\d+:\d\d〜\d+:\d\d$/);
       await page.keyboard.press("Escape");
       await page.mouse.up();
       await ghost.waitFor({ state: "detached" });

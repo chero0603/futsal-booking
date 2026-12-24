@@ -1,14 +1,18 @@
 // 本人（会員か、登録なしで予約した人）が見る、自分の予約（docs/booking.md「ネットの予約」「予約の一覧」）。コートの予約と、
 // イベントの申し込みを、いっしょに読む。どの文も、本人のもの（OWN_ROWS）だけを読む。入れる所と取り消す所は bookings.ts・entries.ts
 import { z } from "zod";
+import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
 import { enteredText, EVENT_TYPE_IDS } from "../../domain/event.ts";
+import type { Mail } from "../../domain/mail.ts";
 import type { Period } from "../../domain/schedule.ts";
+import { recordIfChanged } from "./audit-log.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { COURTS } from "./events.ts";
 import { PUBLISHED } from "./facilities.ts";
-import { all, changed, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
+import { enqueueIfChanged } from "./mail-outbox.ts";
+import { all, changes, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
 
 const ownRow = z
   .object({
@@ -103,6 +107,24 @@ const lastRow = z.object({ courtId: z.string(), startAt: date, endAt: date, kind
 /** 前に予約した施設を出す数 */
 const RECENT = 3;
 
+/**
+ * 会員が退会する。会員の行を消すこと（ログインの記録などは外部キーで、お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に
+ * 消える）、操作の記録、完了のメールまでを、1 つのトランザクションで行う。これからの予約か申し込みがあれば、何もせず false。確かめる
+ * ことと消すことを 1 つの文で行い、間に予約が入らないようにする
+ */
+const leave =
+  (db: D1Database) =>
+  async ({ userId, email }: Booker, actor: Actor, mail: Mail | null, now = new Date()) =>
+    changes(
+      await db.batch([
+        db
+          .prepare(`DELETE FROM "user" WHERE "id" = ?1 AND NOT EXISTS (SELECT 1 ${FROM} WHERE ${UPCOMING})`)
+          .bind(userId, email, now.toISOString()),
+        recordIfChanged(db, "account.delete", actor, actor.id, now),
+        ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+      ]),
+    );
+
 export const ownBookingStore = (db: D1Database) => ({
   /** どの施設の予約でも、取り消した予約でもよい。ほかの人の予約と、無い予約は null */
   find: (id: string, { userId, email }: Booker) =>
@@ -115,17 +137,7 @@ export const ownBookingStore = (db: D1Database) => ({
       ownRow,
     ),
 
-  /**
-   * 会員が退会する。会員の行を消す（ログインの記録などは外部キーで、お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に
-   * 消える）。これからの予約か申し込みがあれば、何もせず false。確かめることと消すことを 1 つの文で行い、間に予約が入らないように
-   * する
-   */
-  leave: ({ userId, email }: Booker, now = new Date()) =>
-    changed(
-      db
-        .prepare(`DELETE FROM "user" WHERE "id" = ?1 AND NOT EXISTS (SELECT 1 ${FROM} WHERE ${UPCOMING})`)
-        .bind(userId, email, now.toISOString()),
-    ),
+  leave: leave(db),
 
   /** 終わった予約と、取り消したか、来なかった予約（新しい順） */
   past: ({ userId, email }: Booker, now = new Date()) =>

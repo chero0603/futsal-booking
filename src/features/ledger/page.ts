@@ -50,25 +50,27 @@ type Use = Awaited<ReturnType<Store["courtUses"]["ledger"]>>[number];
 /** 外部スタッフに見せる、ふさがり。お客さんの表と同じもので、お客さんの名前・表に出さないチーム名・休業の理由を、はじめから読まない */
 type GlanceUse = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
 type Event = Awaited<ReturnType<Store["events"]["between"]>>[number];
-/** イベントのマスに出すもの。台帳の欄ではなく、イベントの画面を開く */
-const eventCell = (o: OpenedFacility, event: Event) => ({
-  text: event.name,
-  note: countText(event),
-  href: eventLink(o, event.id),
-  event: true,
-});
+/**
+ * イベントのマスに出すもの。台帳の欄ではなく、イベントの画面を開く。開くのと同時にほかのスタッフが作ったイベントは、events に
+ * 入っていないことがあるので、「イベント」とだけ出す
+ */
+function eventCell(o: OpenedFacility, eventId: string, events: Event[]) {
+  const event = events.find(({ id }) => id === eventId);
+  const [text, note] = event ? [event.name, countText(event)] : ["イベント", ""];
+  return { text, note, href: eventLink(o, eventId), event: true };
+}
 /** 外部スタッフの表の、予約か休業のマスに出すもの。押しても、何も開かない */
 const glanceCell = ({ closed, teamName }: GlanceUse) => ({ text: closed ? "休業" : teamName || "予約済み" });
-/** ふさがっているマスに出すもの。picked は、選んだ予約か休業の ID */
+/** ふさがっているマスに出すもの。event は、イベントならそのマスに出すもの、picked は、選んだ予約か休業の ID */
 function takenCell(
   c: C,
   o: OpenedFacility,
   use: Use,
-  { date, event, picked }: { date: string; event: Event | undefined; picked: string | undefined },
+  { date, event, picked }: { date: string; event: ReturnType<typeof eventCell> | null; picked: string | undefined },
 ) {
   // 表の端で切れていても、ほんとうの時間を渡す
   const span = { start: minutesOf(date, use.startAt), end: minutesOf(date, use.endAt) };
-  if (event) return { ...eventCell(o, event), span };
+  if (event) return { ...event, span };
   const { bookingId } = use;
   return bookingId
     ? {
@@ -121,9 +123,9 @@ export async function ledgerPage(
       };
     }
     const { use } = cell;
-    const event = events.find((found) => found.id === use.eventId);
+    const event = use.eventId === null ? null : eventCell(o, use.eventId, events);
     if ("name" in use) return takenCell(c, o, use, { date, event, picked: id });
-    return event ? eventCell(o, event) : glanceCell(use);
+    return event ?? glanceCell(use);
   });
   const drops = Object.fromEntries(table.days.map(({ date }) => [dayId(date), dropsOn(courts, date, today)]));
   const goTo = (date: string) => (isVisible(date, today) ? linkTo(c, o, "/schedule", { date }) : null);

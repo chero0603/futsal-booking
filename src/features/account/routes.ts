@@ -1,9 +1,14 @@
 // 退会（docs/rules.md「退会」）
 import { Hono } from "hono";
+import { accountDeletedMail } from "../../domain/mail.ts";
+import { canUseEmailLogin } from "../../domain/member.ts";
 import { deviceCookieName } from "../../domain/session.ts";
+import { signUpCookieName } from "../../domain/signup.ts";
+import { formatJst } from "../../domain/ua.ts";
+import { actorOf } from "../../http/actor.ts";
 import { redirectWithCookies } from "../../http/auth-response.ts";
 import { clearCookie } from "../../http/code-cookies.ts";
-import type { AppEnv, C } from "../../http/context.ts";
+import type { AppEnv } from "../../http/context.ts";
 import { visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh, RESERVATIONS } from "../../http/session.ts";
@@ -11,14 +16,10 @@ import { confirmBody, messageBody } from "../../http/views/pages.ts";
 
 export const account = new Hono<AppEnv>();
 
-/** これからの予約があるか。あるあいだは退会できない（断るのは src/infra/auth.ts。画面では、先に案内する） */
-async function hasUpcoming(c: C) {
-  const who = await visitorOf(c);
-  return Boolean(who?.userId && (await c.var.store.ownBookings.upcoming(who)).length);
-}
-
 account.get("/account/delete", async (c) => {
-  if (await hasUpcoming(c))
+  const who = await visitorOf(c);
+  // これからの予約があるあいだは退会できないので（断るのは src/infra/db/own-bookings.ts の leave）、先に案内する
+  if (who?.userId && (await c.var.store.ownBookings.upcoming(who)).length)
     return render(
       c,
       "退会する",
@@ -51,12 +52,19 @@ account.get("/account/delete", async (c) => {
 account.post("/account/delete", async (c) => {
   const s = await requireFresh(c, "/account/delete", "退会");
   if (s instanceof Response) return s;
-  const res = await c.get("auth").api.deleteUser({ body: {}, headers: c.req.raw.headers, asResponse: true });
-  if (!res.ok) {
-    if (await hasUpcoming(c)) return c.redirect("/account/delete");
-    c.var.emit({ event: "account.delete_failed", upstream_status: res.status });
-    return c.redirect("/mypage?error=delete_failed");
-  }
-  clearCookie(c, deviceCookieName(c.env.config));
-  return redirectWithCookies(c, "/login?done=deleted", res.headers);
+  const { config } = c.env;
+  const { id, email, emailVerified, iconKey } = s.user;
+  const now = new Date();
+  const mail = canUseEmailLogin(config, s.user) ? accountDeletedMail(config, email, formatJst(now)) : null;
+  const who = { userId: id, email: emailVerified ? email : null };
+  if (!(await c.var.store.ownBookings.leave(who, actorOf(c, "member", id), mail, now)))
+    return c.redirect("/account/delete");
+  // 退会は済んだので、ここからの後片付けは、失敗しても止めない（消し損ねた画像は、src/infra/icons.ts の cleanupIcons が消す）
+  c.var.sendQueuedMails();
+  if (iconKey) await c.var.icons.remove(iconKey);
+  clearCookie(c, deviceCookieName(config));
+  // この端末で、先に登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
+  clearCookie(c, signUpCookieName(config));
+  const { headers } = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
+  return redirectWithCookies(c, "/login?done=deleted", headers);
 });

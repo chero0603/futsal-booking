@@ -1,14 +1,7 @@
-// 台帳の、予約を入れる欄と直す欄（/assets/ledger.js）。お客さん・日時・コート・種類・回数・料金を変えたら、同じフォームを
-// do=draft で送り、お客さんの名前と料金と空きの入った画面を受け取って、欄と表を差し替える（保存するのは、ボタンを押したときだけ）。
-// 受け取れなければ何もしない。ボタンを押したときに、サーバーが同じことをして、確かめてもらう
-// （src/features/ledger/new.ts・edit.ts）
+// 台帳の、予約か休業を入れる・直す欄の、ブラウザの中だけで決まる動き（/assets/ledger.js）。欄を変えたときに、お客さんの名前と
+// 料金と空きを受け取るのは /assets/schedule.js（後から読み込むので、おわりを動かした後の内容を送る）
 {
-  const SOURCES = ["phone", "name", "email", "date", "start", "end", "court", "kind", "weeks", "price"];
   const form = document.querySelector("form[data-draft]");
-  /** 欄（.field）か、隠した値（input）の、入力そのもの */
-  const controlOf = (el) => (el.matches("input") ? el : el.querySelector("input, select, textarea"));
-  const PARTS = "form[data-draft] :is(.field, input[type=hidden])";
-  let latest = 0;
 
   /**
    * はじまりを動かしたら、長さを変えずに、おわりも動かす。返事を待つ間にほかの欄を変えても長さが縮まないように、すぐ欄に
@@ -24,46 +17,8 @@
     end.value = at;
   }
 
-  /** 受け取った画面の欄に差し替える。送った後に人が変えた欄（shown と違う値の欄）は、そのままにする */
-  function apply(page, shown) {
-    for (const next of page.querySelectorAll(PARTS)) {
-      const { id } = controlOf(next);
-      const control = document.getElementById(id);
-      const part = control.closest(".field") ?? control;
-      // いまの値を HTML にも写して比べる。同じなら作り直さず、打っている途中の欄（日付やメモ）の、カーソルの位置を保つ
-      if (!control.matches("select")) control.defaultValue = control.value;
-      if (control.value !== shown.get(id) || part.isEqualNode(next)) continue;
-      const focused = document.activeElement === control;
-      part.replaceWith(next);
-      if (focused) document.getElementById(id).focus();
-    }
-    for (const next of page.querySelectorAll("[data-live]"))
-      document.getElementById(next.id).replaceChildren(...next.childNodes);
-    // 表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、そのままにする
-    if (!document.querySelector(".dragging"))
-      document.querySelector(".table").replaceWith(page.querySelector(".table"));
-  }
-
-  async function refresh(changed) {
-    // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
-    if (!changed.validity.valid) return;
-    const turn = ++latest;
-    if (changed.id === "start") moveEnd(changed);
-    const shown = new FormData(form);
-    const body = new URLSearchParams(shown);
-    body.set("do", "draft");
-    const response = await fetch(form.action, { method: "POST", body });
-    const text = await response.text();
-    // いちばん新しく送ったものだけを使う。ログインが切れていれば、ログインの画面が返る
-    if (turn !== latest || !response.ok || response.redirected) return;
-    // 待つ間に名前を打っていたら、引いた人とは別の人かもしれない。いまの名前で引き直す
-    const name = document.getElementById("name");
-    if (name && name.value !== shown.get("name")) return refresh(changed);
-    apply(new DOMParser().parseFromString(text, "text/html"), shown);
-  }
-
   form?.addEventListener("change", ({ target }) => {
-    if (SOURCES.includes(target.id)) refresh(target).catch(() => {});
+    if (target.id === "start") moveEnd(target);
   });
 
   // 休業の理由で Enter を押したら、休業のボタンを押したことにする。ブラウザは、フォームの最初のボタン（予約を入れる）を押したことに

@@ -23,15 +23,13 @@ export const onEvent = (pathOf: typeof entryPath, run: (c: C, o: Opened, who: Ap
     if (!event) return c.notFound();
     const kinds = entryKinds(event, facility.kinds);
     const asked = askedCounts(c);
+    // 頼まれた人数のまま戻すと、そこで、選び直すように知らせる（features/facility/entry.ts）
+    if (isKindGone(event, kinds, asked)) return pickAgain(c, { facility, event, counts: asked });
     const counts = countsOf(event, kinds, asked);
-    if (isKindGone(event, kinds, asked)) return pickAgain(c, { facility, event, counts }, "hidden");
     const who = await applicantOf(c, facility, pathOf(facility, event, counts));
     return who instanceof Response ? who : run(c, { facility, event, counts }, who);
   });
 
 /** 人数を選ぶ所に戻す。error は、そこで出す知らせ（features/facility/events.ts の LOST） */
-export const pickAgain = (
-  c: C,
-  { facility, event, counts }: Opened,
-  error?: "taken" | "closed" | "opened" | "hidden",
-) => c.redirect(eventEntryPath(facility, event, counts, error ? { error } : {}));
+export const pickAgain = (c: C, { facility, event, counts }: Opened, error?: "taken" | "closed" | "opened") =>
+  c.redirect(eventEntryPath(facility, event, counts, error ? { error } : {}));

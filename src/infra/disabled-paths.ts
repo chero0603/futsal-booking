@@ -14,6 +14,9 @@ export const DISABLED_PATHS = [
   "/email-otp/reset-password",
   "/update-user",
   "/change-email",
+  // 退会は、画面の処理（src/features/account）が 1 つのトランザクションで行う。Better Auth の退会は使わない
+  "/delete-user",
+  "/delete-user/callback",
   // 新規登録の完了（SERVER_ONLY でも受け付けないが、念のため閉じる）
   SIGNUP_COMPLETE_PATH,
   // 1 つ・すべてのセッションを消す API。画面は使わない（ログアウトとほかの端末のログアウトだけ）ので閉じ、会員の操作の

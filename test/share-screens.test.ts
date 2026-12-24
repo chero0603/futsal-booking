@@ -2,10 +2,13 @@
 // test/calendar-file.test.ts、合い言葉の作り方は test/share.test.ts。決まりは docs/booking.md「カレンダーと共有」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { customerStore } from "../src/infra/db/customers.ts";
+import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
+import { STAFF } from "./booking.ts";
 import { addMember, lastCode, rows, screen, signIn, type Tab } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
-import { book, umi } from "./reserve.ts";
+import { book, enter, umi } from "./reserve.ts";
 
 /** startApp の BASE_URL */
 const ORIGIN = "http://localhost:8787";
@@ -248,4 +251,39 @@ test("共有を始めて、止められるのは、予約した本人だけ。�
   await guest.post(own);
   assert.deepEqual((await share(guest, own)).actions, [`${own}/stop 共有を止める`]);
   assert.deepEqual(rows(app, "auditLog", "action", "actorType", "actorId").at(-1), ["booking.share", "guest", ""]);
+});
+
+test("共有を始める間に、スタッフがメールアドレスを直すか、管理者が利用を停止したら、共有は始まらない。名前を直しただけなら、始まる", async (t) => {
+  const customer = { name: "山田 太郎", phone: "09011112222", email: "taro@example.jp" };
+  /** スタッフが、お客さんを直す */
+  const correct = async ({ db, bindings }: App, over: { name?: string; email?: string }) => {
+    const customers = customerStore(bindings.DB);
+    const id = String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]);
+    const before = (await customers.find("t1", id)) ?? assert.fail("お客さんが無い");
+    return customers.change("t1", before, { ...before, ...over }, STAFF);
+  };
+  const suspend = ({ bindings }: App) =>
+    memberStore(bindings.DB).setSuspended("u1", true, { type: "admin", id: "a1", device: "" }, "理由", null);
+  const changes: [string, (app: App) => Promise<boolean>, boolean][] = [
+    ["名前を直した", (app) => correct(app, { name: "山田 次郎" }), true],
+    ["アドレスを直した", (app) => correct(app, { email: "jiro@example.jp" }), false],
+    ["利用を停止した", suspend, false],
+  ];
+  for (const [name, change, starts] of changes)
+    await t.test(name, async (each) => {
+      const app = umi(each);
+      addMember(app);
+      const tab = app.browser();
+      await signIn(app, tab);
+      const path = `/reservations/${await enter(app, 19, 21, { customer })}/share`;
+      assert.deepEqual((await share(tab, path)).actions, [`${path} 共有のリンクを作る`]);
+      app.hook.before = async (_, batch = []) => {
+        if (!batch.some((sql) => sql.includes('"shareKey"'))) return;
+        app.hook.before = () => {};
+        assert.equal(await change(app), true);
+      };
+      assert.equal((await tab.post(path)).location, path);
+      assert.equal(typeof keyOf(app) === "string", starts);
+      assert.equal(shareLog(app).length, Number(starts), "始めていなければ、記録もしない");
+    });
 });

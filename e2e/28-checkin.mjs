@@ -17,7 +17,7 @@ addFacility("kohan", "こはんフットサル", [
   { email: MANAGER, role: "admin" },
   { email: STAFF, role: "member" },
 ]);
-openCourts("kohan", ["A", "B", "C"]);
+openCourts("kohan", ["A", "B", "C", "D", "E"]);
 const TOP = `${B}/staff/t/kohan`;
 const QR = `${TOP}/settings/checkin`;
 
@@ -93,7 +93,8 @@ await step(
   },
 );
 
-const own = [addBooking(GUEST, today, "B", 22, 24), addBooking(GUEST, today, "A", 0, 1)];
+// 受け付けられるのは終わりの時刻までなので、今日の予約は、いつ流しても終わっていないように、24 時までにする
+const own = [addBooking(GUEST, today, "B", 22, 24), addBooking(GUEST, today, "D", 20, 24)];
 const others = [addBooking(OTHER, today, "A", 22, 24), addBooking(GUEST, addDays(today, 1), "A", 10, 11)];
 const canceled = addBooking(GUEST, today, "A", 12, 13);
 db.prepare(`UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0 WHERE "id" = ?`).run(canceled);
@@ -119,7 +120,7 @@ await step(
     await heading(phone, "受付");
     assert.equal(userId(GUEST), undefined, "会員を作らない");
     assert.deepEqual(await cards(phone), [
-      "きょう 0:00〜1:00 Aコート 8,000円 受付する",
+      "きょう 20:00〜24:00 Dコート 32,000円 受付する",
       "きょう 22:00〜24:00 Bコート 16,000円 受付する",
     ]);
     await fits(phone);
@@ -136,7 +137,7 @@ await step(
     await phone.waitForLoadState("networkidle");
     assert.equal(phone.url(), address);
     assert.deepEqual(await cards(phone), [
-      "きょう 0:00〜1:00 Aコート 8,000円 受付する",
+      "きょう 20:00〜24:00 Dコート 32,000円 受付する",
       "きょう 22:00〜24:00 Bコート 16,000円 受付が済みました。 支払いは、受付で。コートには 22:00 から入れます。",
     ]);
     await fits(phone);
@@ -181,7 +182,7 @@ await step(
     const CARD = "きょう 0:00〜24:00 エンジョイ個サル（2人） 3,000円";
     assert.deepEqual(await cards(phone), [
       `${CARD} 受付する`,
-      "きょう 0:00〜1:00 Aコート 8,000円 受付する",
+      "きょう 20:00〜24:00 Dコート 32,000円 受付する",
       "きょう 22:00〜24:00 Bコート 16,000円 受付する",
     ]);
     await fits(phone);
@@ -226,8 +227,8 @@ await step(
       assert.equal(location, path);
       assert.deepEqual(saved(id, id.startsWith("kohan-") ? "booking" : "eventEntry"), ["booked", null]);
     }
-    const mine = addBooking(MEMBER, today, "B", 12, 13);
-    assert.match((await client.get(path)).text, /12:00〜13:00/);
+    const mine = addBooking(MEMBER, today, "E", 12, 24);
+    assert.match((await client.get(path)).text, /12:00〜24:00/);
     await client.post(path, { booking: mine });
     assert.deepEqual(saved(mine), ["arrived", "customer"]);
     const { actorType, actorId } = one('SELECT * FROM "auditLog" WHERE "targetId" = ?', mine);

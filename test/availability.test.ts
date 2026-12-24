@@ -83,6 +83,23 @@ test("数え方は、スケジュール表の ○ と同じ。表に ○ のあ�
   assert.deepEqual(seen, [true, true, true, true, true, true, true, false, false, false], "空きのある場面と無い場面");
 });
 
+test("ふさがりを読むのは、コートが何面あっても、1 件につき 1 回だけ（多くの施設を並べる画面でも、計算が重くならない）", () => {
+  const readsOf = (count: number) => {
+    let reads = 0;
+    const courts = Array.from({ length: count }, (_, i) => court(`${i}`));
+    const uses = courts.map(({ id }) => ({
+      ...use(id, h(10), h(22)),
+      get startAt() {
+        reads++;
+        return at(FRIDAY, h(10));
+      },
+    }));
+    assert.equal(times({ courts, uses }), "22:00");
+    return reads;
+  };
+  assert.deepEqual([1, 4, 8].map(readsOf), [1, 4, 8]);
+});
+
 test("昼は 17 時より前、夜は 17 時からに始まる時刻だけが並ぶ", () => {
   assert.equal(times({}, "day"), "10:00 11:00 12:00 13:00 14:00 15:00 16:00");
   assert.equal(times({}, "night"), "17:00 18:00 19:00 20:00 21:00 22:00");

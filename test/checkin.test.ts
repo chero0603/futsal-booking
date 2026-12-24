@@ -9,36 +9,36 @@ type Booking = Parameters<typeof checkinOf>[0];
 const TARO = { userId: "u1", email: "taro@example.jp" };
 /** 会員登録をせずに、アドレスを確かめた人 */
 const HANAKO = { userId: null, email: "hanako@example.jp" };
-/** 会員の、金曜の 19 時からの予約 */
+/** 会員の、金曜の 19〜21 時の予約 */
 const booking = (over: Partial<Booking> = {}): Booking => ({
   status: "booked",
   startAt: at(FRIDAY, h(19)),
+  endAt: at(FRIDAY, h(21)),
   owner: TARO,
   ...over,
 });
 
-test("受付できるのは、その日の予約だけ。日は、日本時間の 0 時で変わる", () => {
+test("受付できるのは、その日（日本時間）の予約だけで、0 時から、終わりの時刻まで", () => {
   for (const [, states] of inEachTimeZone(() =>
-    [at(FRIDAY, -1), at(FRIDAY, 0), at(FRIDAY, h(22)), at(FRIDAY, h(24) - 1), at(FRIDAY, h(24))].map((now) =>
-      checkinOf(booking(), TARO, now),
-    ),
+    [-1, 0, h(20), h(21) - 1, h(21), h(24) - 1, h(24)].map((minute) => checkinOf(booking(), TARO, at(FRIDAY, minute))),
   ))
-    assert.deepEqual(states, [null, "ready", "ready", "ready", null]);
-  for (const [startAt, state] of [
-    [at(FRIDAY, -15), null],
-    [at(FRIDAY, 0), "ready"],
-    [at(FRIDAY, h(23, 45)), "ready"],
-    [at(FRIDAY, h(24)), null],
-  ] as const)
-    assert.equal(checkinOf(booking({ startAt }), TARO, at(FRIDAY, h(9))), state, startAt.toISOString());
+    assert.deepEqual(states, [null, "ready", "ready", "ready", "ended", "ended", null]);
+  for (const [start, state] of [
+    [-15, null],
+    [0, "ready"],
+    [h(23, 45), "ready"],
+    [h(24), null],
+  ] as const) {
+    const times = { startAt: at(FRIDAY, start), endAt: at(FRIDAY, start + 60) };
+    assert.equal(checkinOf(booking(times), TARO, at(FRIDAY, h(0, 30))), state, String(start));
+  }
 });
 
-test("受付済みと「来なかった」は、受け付けずに状態だけを出す。取り消した予約は出さない", () => {
-  const now = at(FRIDAY, h(19));
-  assert.deepEqual(
-    (["booked", "arrived", "noShow", "canceled"] as const).map((status) => checkinOf(booking({ status }), TARO, now)),
-    ["ready", "done", "missed", null],
-  );
+test("受付済みと「来なかった」は、終わる前も後も、受け付けずに状態だけを出す。取り消した予約は出さない", () => {
+  const states = (now: Date) =>
+    (["booked", "arrived", "noShow", "canceled"] as const).map((status) => checkinOf(booking({ status }), TARO, now));
+  assert.deepEqual(states(at(FRIDAY, h(19))), ["ready", "done", "missed", null]);
+  assert.deepEqual(states(at(FRIDAY, h(22))), ["ended", "done", "missed", null]);
 });
 
 test("出すのは、本人の予約だけ。会員と結んだ予約は、アドレスが同じでも、その会員のもの", () => {

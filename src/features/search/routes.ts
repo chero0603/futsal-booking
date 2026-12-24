@@ -24,7 +24,7 @@ import { render } from "../../http/render.ts";
 import { getSession } from "../../http/session.ts";
 import { eventsFor } from "./events.ts";
 import { cardsFor, type Facility, type Place, type When, whenOf } from "./open-times.ts";
-import { cityBody, foundBody, homeBody, type Listing, MAX_TEXT, nearBody, prefectureBody } from "./views.ts";
+import { cityBody, foundBody, homeBody, type Listing, MAX_CARDS, MAX_TEXT, nearBody, prefectureBody } from "./views.ts";
 
 export const search = new Hono<AppEnv>();
 
@@ -45,20 +45,27 @@ const plain = (facilities: Facility[]): Place[] => facilities.map((facility) => 
 /** 並べる施設の組と、その見出し（無ければ空） */
 type Group = { title: string; places: Place[] };
 /**
- * first と others の施設の札か、その施設のイベント。イベントは、日時の順の 1 つの一覧にまとめ、first の見出しを付ける。
- * 施設が 1 件も無ければ undefined。count を渡すと、はじめのその数だけにする
+ * first と others の施設の札（合わせて、はじめの MAX_CARDS 件まで）か、その施設のイベント。イベントは、日時の順の 1 つの一覧に
+ * まとめ、first の見出しを付ける。施設が 1 件も無ければ undefined。count を渡すと、はじめのその数だけにする
  */
 async function listOf(
   c: C,
   when: When,
-  { first, others, count }: { first: Group; others?: Group; count?: number },
+  { first, others = { title: "", places: [] }, count }: { first: Group; others?: Group; count?: number },
 ): Promise<Listing | undefined> {
-  const groups = [first, ...(others ? [others] : [])].filter((group) => group.places.length > 0);
-  const places = groups.flatMap((group) => group.places);
+  const places = [...first.places, ...others.places];
   if (!places.length) return undefined;
   if (when.events) return { events: { title: first.title, ...(await eventsFor(c, when, places, count)) } };
-  const card = await cardsFor(c, when, places.slice(0, count));
-  return { groups: groups.map((group) => ({ title: group.title, cards: group.places.slice(0, count).map(card) })) };
+  const listed = places.slice(0, count ?? MAX_CARDS);
+  const cards = listed.map(await cardsFor(c, when, listed));
+  const groups = [
+    { title: first.title, cards: cards.slice(0, first.places.length) },
+    { title: others.title, cards: cards.slice(first.places.length) },
+  ];
+  return {
+    groups: groups.filter((group) => group.cards.length > 0),
+    more: count === undefined && listed.length < places.length,
+  };
 }
 /** 近くに施設が無いときに出す、いちばん近い 1 件 */
 const nearestOnly = (nearest: Place): Group => ({ title: "いちばん近い施設", places: [nearest] });

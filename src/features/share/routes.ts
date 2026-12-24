@@ -78,7 +78,7 @@ const onCourt = (run: (c: C, booking: Own, who: Visitor) => Promise<Response>) =
 share.post(
   `${OWN}/share`,
   onCourt(async (c, booking, who) => {
-    await c.var.store.shares.start(booking.tenantId, booking.id, newShareKey(), visitorActor(c, who.userId));
+    await c.var.store.shares.start(booking.id, newShareKey(), who, visitorActor(c, who.userId));
     return c.redirect(sharePath(booking));
   }),
 );
@@ -86,7 +86,7 @@ share.post(
 share.post(
   `${OWN}/share/stop`,
   onCourt(async (c, booking, who) => {
-    await c.var.store.shares.stop(booking.tenantId, booking.id, visitorActor(c, who.userId));
+    await c.var.store.shares.stop(booking.id, who, visitorActor(c, who.userId));
     return c.redirect(`${sharePath(booking)}?done=stopped`);
   }),
 );
