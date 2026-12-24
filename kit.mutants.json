@@ -801,30 +801,6 @@
   },
   {
     "file": "src/features/login/routes.ts",
-    "code": "login.get(\"/\", async (c) => {",
-    "nth": "1/1",
-    "at": 11,
-    "change": "\"/\" → \"\"",
-    "reason": "Hono は空のパスを / として登録するので、同じ経路になる"
-  },
-  {
-    "file": "src/features/login/routes.ts",
-    "code": "notice: DONE_NOTICES.get(c.req.query(\"done\") ?? \"\") ?? null,",
-    "nth": "1/1",
-    "at": 49,
-    "change": "\"\" → \"Stryker was here!\"",
-    "reason": "知らせの表に空文字のキーも Stryker was here! のキーも無いので、どちらでも null になる"
-  },
-  {
-    "file": "src/features/login/routes.ts",
-    "code": "body: { provider, callbackURL: \"/mypage\", errorCallbackURL: \"/\", requestSignUp: true },",
-    "nth": "1/1",
-    "at": 61,
-    "change": "\"/\" → \"\"",
-    "reason": "Better Auth の失敗の戻り先の既定（src/infra/auth.ts の onAPIError.errorURL）も BASE_URL の / なので、空にしても同じところへ戻る"
-  },
-  {
-    "file": "src/features/login/routes.ts",
     "code": "login.route(\"/\", emailLogin);",
     "nth": "1/1",
     "at": 13,
@@ -1086,5 +1062,21 @@
     "at": 9,
     "change": "{ runs = null; } → {}",
     "reason": "読めなかったときの runs は、null でも未定義でも、次の配列の確かめで「調べられない」（2）になる"
+  },
+  {
+    "file": "src/domain/court-rate.ts",
+    "code": "const label = (day: number | undefined) => DAY_LABELS[(day ?? 0) - 1] ?? \"\";",
+    "nth": "1/1",
+    "at": 74,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "日の区分は 1〜8 だけなので、呼び名の既定値は使われない（型のために書いている）"
+  },
+  {
+    "file": "src/domain/holiday.ts",
+    "code": "if (latest?.year !== year) latest = { year, dates: holidaysOf(year) };",
+    "nth": "1/1",
+    "at": 5,
+    "change": "latest?.year !== year → true",
+    "reason": "同じ年の計算をくり返さないための覚え書き。覚えなくても、毎回計算し直すだけで、答えは同じ"
   }
 ]

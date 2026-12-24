@@ -52,7 +52,7 @@ class Monitor(unittest.TestCase):
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
         server.calls = []
         self.server = server
-        self.url = f"https://127.0.0.1:{server.server_port}/"
+        self.url = f"https://127.0.0.1:{server.server_port}/login"
         (self.dir / "url").write_text(self.url)
         self.state = self.dir / "state.json"
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -90,7 +90,7 @@ class Monitor(unittest.TestCase):
         self.assertEqual(messages, [(4, "login down: timeout"), (7, "login recovered")])
         self.assertEqual(len(self.server.calls), 144)
         for path, headers in self.server.calls:
-            self.assertEqual(path, "/")
+            self.assertEqual(path, "/login")
             for key in ["Cookie", "Authorization", "Referer"]:
                 self.assertNotIn(key, headers)
 

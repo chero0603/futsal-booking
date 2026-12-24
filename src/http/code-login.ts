@@ -1,4 +1,4 @@
-// メールのコードでのログイン（送信・入力・再送・照合）。サービス管理者と事業者スタッフの画面で使う。
+// メールのコードでのログイン（送信・入力・再送・照合）。サービス管理者と施設のスタッフの画面で使う。
 // コードを使えない人にも同じ応答（間違えた回数・有効期限を含む）を返し、コードは作るだけで送らない。
 // 使える人かどうかを、画面から知らせないため
 import { Hono } from "hono";
@@ -14,7 +14,7 @@ import { clientIp, NOTICE_OTP_TYPE } from "./send-code.ts";
 import { codeBody, type CodeState } from "./views/pages.ts";
 import { emailWait, resendNotice, sendEmailCode, sendError } from "../usecases/send-code.ts";
 
-/** コードを作って送る・照合する Better Auth の API（管理者と事業者スタッフで同じ形） */
+/** コードを作って送る・照合する Better Auth の API（管理者と施設のスタッフで同じ形） */
 type CodeApi = Pick<
   Services["adminAuth"]["api"],
   "sendVerificationOTP" | "createVerificationOTP" | "signInEmailOTP" | "checkVerificationOTP"
@@ -32,8 +32,8 @@ export type CodeLogin = {
   canUseCode: (c: C, email: string) => Promise<boolean>;
   api: (c: C) => CodeApi;
   loginPage: (c: C, errors?: FieldError[], email?: string) => Promise<Response>;
-  /** 照合に通ったあとに進む先 */
-  done: string;
+  /** 照合に通ったあとに進む先。?next が付いていれば、コードの入力の画面まで引き継ぐ（受け付けるパスは、ここで確かめる） */
+  done: (c: C) => string;
 };
 
 /** コードを送る。使えない人の分（allowed が false）は、ログインに使えない種類のコードを作るだけで送らない */
@@ -51,6 +51,7 @@ export function codeLogin(o: CodeLogin) {
   const routes = new Hono<AppEnv>();
   const cookie = `${o.role}_otp_email`;
   const throttleName = (email: string) => `${o.role}:${email}`;
+  const linkTo = (c: C, path: string) => (c.req.query("next") ? `${o.path}${path}?next=${o.done(c)}` : o.path + path);
   const sendCode = (c: C, email: string) =>
     sendEmailCode(
       c.var.store.throttle,
@@ -68,10 +69,10 @@ export function codeLogin(o: CodeLogin) {
       codeBody({
         heading: "認証コードの入力",
         destination: maskEmail(email),
-        action: `${o.path}/verify`,
-        resendAction: `${o.path}/resend`,
+        action: linkTo(c, "/verify"),
+        resendAction: linkTo(c, "/resend"),
         resendWait: await emailWait(c.var.store.throttle, throttleName(email)),
-        backHref: o.path,
+        backHref: linkTo(c, ""),
         ...state,
       }),
       { status: state.errors?.length ? 400 : 200, resend: true, form: true },
@@ -86,24 +87,24 @@ export function codeLogin(o: CodeLogin) {
     const error = sendError(await sendCode(c, email));
     if (error) return o.loginPage(c, errorOn("email", error), email);
     await setCodeCookie(c, cookie, email);
-    return c.redirect(`${o.path}/code`);
+    return c.redirect(linkTo(c, "/code"));
   });
 
   routes.get(`${o.path}/code`, async (c) => {
     const email = await cookieEmail(c, cookie);
-    return email ? codePage(c, email) : c.redirect(o.path);
+    return email ? codePage(c, email) : c.redirect(linkTo(c, ""));
   });
 
   routes.post(`${o.path}/resend`, async (c) => {
     const email = await cookieEmail(c, cookie);
-    if (!email) return c.redirect(o.path);
+    if (!email) return c.redirect(linkTo(c, ""));
     const result = await sendCode(c, email);
     return codePage(c, email, { errors: pageError(sendError(result)), notice: resendNotice(result) });
   });
 
   routes.post(`${o.path}/verify`, async (c) => {
     const email = await cookieEmail(c, cookie);
-    if (!email) return c.redirect(o.path);
+    if (!email) return c.redirect(linkTo(c, ""));
     const { otp } = await readForm(c, otpForm);
     const invalid = checkFields([FIELDS.otp], { otp });
     if (invalid.length) return codePage(c, email, { errors: invalid, otp });
@@ -114,7 +115,7 @@ export function codeLogin(o: CodeLogin) {
       return codePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
     }
     clearCookie(c, cookie);
-    return redirectWithCookies(c, o.done, res.headers);
+    return redirectWithCookies(c, o.done(c), res.headers);
   });
   return routes;
 }

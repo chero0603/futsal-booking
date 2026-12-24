@@ -8,23 +8,88 @@ import type { Html } from "./layout.ts";
 const helpLink = (help: ErrorHelp) => html`${help.text}<a href="${help.href}">${help.label}</a>`;
 
 /** 欄の決まりによって付ける入力の属性（自動入力・キーボードの種類・長さ・確認コードの見た目） */
-const inputOptions = (spec: FieldSpec) =>
+const inputOptions = (spec: Pick<FieldSpec, "autocomplete" | "inputmode" | "maxlength" | "code">) =>
   html`${spec.autocomplete ? html` autocomplete="${spec.autocomplete}"` : ""}${spec.inputmode ? html` inputmode="${spec.inputmode}"` : ""}${spec.maxlength ? html` maxlength="${spec.maxlength}"` : ""}${spec.code ? html` class="code"` : ""}`;
 
-/** 欄 1 つ。errors のうち、この欄のものを欄のそばに出す */
-export function textField(spec: FieldSpec, value: string | undefined, errors: FieldError[] = []): Html {
-  const found = errors.find((e) => e.field === spec.id);
+type FieldProps = {
+  id: string;
+  label: string;
+  hint?: string | undefined;
+  required?: boolean;
+  /** 送ったときの誤り。このうち、この欄のものを欄のそばに出す */
+  errors?: FieldError[] | undefined;
+};
+
+/** 欄の枠。control は、読み上げのための属性（state）を付けて、入力を描く */
+function fieldFrame(
+  { id, label, hint, required = false, errors = [] }: FieldProps,
+  control: (state: Html) => Html,
+): Html {
+  const found = errors.find((e) => e.field === id);
   const error = found?.message ?? null;
-  const { id } = spec;
-  const required = spec.rule !== "username";
+  const state = html`${required ? html` aria-required="true"` : ""} aria-describedby="${hint ? `${id}-hint ` : ""}${id}-error"${error ? html` aria-invalid="true"` : ""}`;
   return html`<div class="field${error ? " field-invalid" : ""}">
-<label for="${id}">${spec.label}${required ? html`<span class="req">必須</span>` : ""}</label>
-<p class="hint" id="${id}-hint">${spec.hint}</p>
+<label for="${id}">${label}${required ? html`<span class="req">必須</span>` : ""}</label>
+${hint ? html`<p class="hint" id="${id}-hint">${hint}</p>` : ""}
 <p class="field-error" id="${id}-error"${error ? "" : html` hidden`}>${error ?? ""}</p>
-<input id="${id}" name="${id}" type="${spec.type ?? "text"}"${inputOptions(spec)} data-rule="${spec.rule}" data-label="${spec.label}"${required ? html` aria-required="true"` : ""} aria-describedby="${id}-hint ${id}-error"${error ? html` aria-invalid="true"` : ""} value="${value ?? ""}">
+${control(state)}
 ${found?.help ? html`<p class="field-help">${helpLink(found.help)}</p>` : ""}
 </div>`;
 }
+
+/** 決まりのある欄 1 つ（FIELDS）。画面でも、欄を離れたときに確かめる */
+export function textField(spec: FieldSpec, value: string | undefined, errors: FieldError[] = []): Html {
+  const { id, label, hint } = spec;
+  return fieldFrame(
+    { id, label, hint, required: spec.rule !== "username", errors },
+    (state) =>
+      html`<input id="${id}" name="${id}" type="${spec.type ?? "text"}"${inputOptions(spec)} data-rule="${spec.rule}" data-label="${label}"${state} value="${value ?? ""}">`,
+  );
+}
+
+/** 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄） */
+export const lineField = (
+  v: FieldProps &
+    Pick<FieldSpec, "type" | "autocomplete" | "inputmode" | "maxlength"> & { value: string; unit?: string },
+): Html =>
+  fieldFrame(v, (state) => {
+    const input = html`<input id="${v.id}" name="${v.id}" type="${v.type ?? "text"}"${inputOptions(v)}${state} value="${v.value}">`;
+    return v.unit ? html`<div class="with-unit">${input}<span>${v.unit}</span></div>` : input;
+  });
+
+/** 改行を含む文章の欄 */
+export const areaField = (v: FieldProps & { value: string; maxlength: number }): Html =>
+  fieldFrame(
+    v,
+    (state) =>
+      html`<textarea id="${v.id}" name="${v.id}" rows="4" maxlength="${v.maxlength}"${state}>${v.value}</textarea>`,
+  );
+
+/** いくつかの欄の組。errors のうち、組（id）のものを上に出す */
+export function groupField(v: FieldProps & { content: Html | Html[] }): Html {
+  const error = v.errors?.find((e) => e.field === v.id)?.message;
+  return html`<fieldset id="${v.id}"${error ? html` class="group-invalid" aria-describedby="${v.id}-error"` : ""}><legend>${v.label}${v.required ? html`<span class="req">必須</span>` : ""}</legend>
+${v.hint ? html`<p class="hint">${v.hint}</p>` : ""}
+${error ? html`<p class="field-error" id="${v.id}-error">${error}</p>` : ""}
+${v.content}
+</fieldset>`;
+}
+
+export type Choice = { value: string; label: string };
+
+/** 1 つを選ぶ欄 */
+export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }): Html =>
+  fieldFrame(
+    v,
+    (state) =>
+      html`<select id="${v.id}" name="${v.id}"${state}>${v.choices.map(
+        (o) => html`<option value="${o.value}"${o.value === v.value ? html` selected` : ""}>${o.label}</option>`,
+      )}</select>`,
+  );
+
+/** 付けるか外すかの欄 */
+export const checkField = (v: { id: string; label: string; checked: boolean }): Html =>
+  html`<label class="check"><input type="checkbox" id="${v.id}" name="${v.id}" value="1"${v.checked ? html` checked` : ""}>${v.label}</label>`;
 
 /** 当サービスの確認コードを通したアドレスは送信欄にしない */
 export const verifiedEmailField = (email: string) =>

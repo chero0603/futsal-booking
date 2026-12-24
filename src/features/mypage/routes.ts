@@ -25,7 +25,7 @@ import { recordMemberAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
-import { getSession, requireFresh } from "../../http/session.ts";
+import { getSession, requireFresh, toLogin } from "../../http/session.ts";
 import { type MethodRow, mypageBody } from "./views.ts";
 
 export const mypage = new Hono<AppEnv>();
@@ -153,7 +153,7 @@ mypage.get("/mypage", async (c) => {
     });
   }
   const s = await getSession(c);
-  if (!s) return c.redirect("/");
+  if (!s) return toLogin(c);
   return showPage(c, s);
 });
 async function showPage(
@@ -228,12 +228,12 @@ mypage.post(
     maxSize: profileLimit,
     onError: async (c) => {
       const s = await getSession(c);
-      return s ? iconError(c, s, tooBig, 400) : c.redirect("/");
+      return s ? iconError(c, s, tooBig, 400) : toLogin(c);
     },
   }),
   async (c) => {
     const s = await getSession(c);
-    if (!s) return c.redirect("/");
+    if (!s) return toLogin(c);
     const form = publicForm.safeParse(await c.req.parseBody());
     if (!form.success) return iconError(c, s, "入力を確認してください。", 400);
     const { icon, removeIcon } = form.data;
@@ -257,7 +257,7 @@ mypage.post(
 );
 
 mypage.post("/sessions/revoke-others", async (c) => {
-  if (!(await getSession(c))) return c.redirect("/");
+  if (!(await getSession(c))) return toLogin(c);
   await c.get("auth").api.revokeOtherSessions({ headers: c.req.raw.headers });
   return c.redirect("/mypage?done=revoked");
 });
@@ -272,7 +272,7 @@ async function updateIcon(c: C, s: Session, icon: File | undefined, username: st
   const swapped = await users.swapIcon(userId, key, name).catch(() => undefined);
   if (!swapped) {
     if (key) await c.var.icons.remove(key);
-    return swapped === null ? c.redirect("/") : iconError(c, s, ICON_UNAVAILABLE, 503, username);
+    return swapped === null ? toLogin(c) : iconError(c, s, ICON_UNAVAILABLE, 503, username);
   }
   if (swapped.previous) {
     const removed = await c.var.icons.remove(swapped.previous);

@@ -111,7 +111,7 @@ await step("会員と管理者のログイン状態は、互いに使えない",
   const member = new Client(UA.iphone);
   await member.loginByEmail(OTHER);
   assert.equal((await member.get("/admin")).location, "/admin/login?next=/admin");
-  assert.equal((await callApi(main.context, "/mypage")).headers()["location"], "/");
+  assert.equal((await callApi(main.context, "/mypage")).headers()["location"], "/login");
   // 会員の Cookie を管理者の名前に付け替えても通らない
   const token = member.cookies.get("better-auth.session_token");
   assert.ok(token);

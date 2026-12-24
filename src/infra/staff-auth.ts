@@ -1,27 +1,59 @@
-// 事業者スタッフの認証（Better Auth）。会員（auth.ts）・サービス管理者（admin-auth.ts）とは、テーブル・Cookie・API の経路を分ける。
-// ログインはメールのコードかパスキー。事業者・所属・招待は organization プラグインの標準の機能を使い、
-// 事業者を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
+// 施設のスタッフの認証（Better Auth）。会員（auth.ts）・サービス管理者（admin-auth.ts）とは、テーブル・Cookie・API の経路を分ける。
+// ログインはメールのコードかパスキー。施設・所属・招待は organization プラグインの標準の機能を使い、
+// 施設を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
 import { connect } from "cloudflare:sockets";
-import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { organization } from "better-auth/plugins/organization";
 import { passkey } from "@better-auth/passkey";
-import type { Bindings } from "../config.ts";
-import { otpMail } from "../domain/mail.ts";
+import type { AppConfig, Bindings } from "../config.ts";
+import { type Mail, otpMail, staffPasskeyMail } from "../domain/mail.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
 import { TENANT_INVITE_DAYS } from "../domain/tenant.ts";
+import { deviceLabel, formatJst } from "../domain/ua.ts";
 import type { Logger } from "./log.ts";
-import { sendCodeMail } from "./mail.ts";
+import { sendCodeMail, sendMail } from "./mail.ts";
+import { notificationQueue } from "./notification-outbox.ts";
 import { staffModels, staffTables, tenantSchema } from "./schema.ts";
+
+const SESSION_SEC = 7 * 24 * 60 * 60;
+
+/** パスキーを登録したら、本人にメールで知らせる（知らないうちに足されたときに、気づけるようにする） */
+const passkeyNotice = (config: AppConfig, queueMail: (mail: Mail) => Promise<void>) =>
+  createAuthMiddleware(async (ctx) => {
+    if (ctx.path !== "/passkey/verify-registration" || isAPIError(ctx.context.returned)) return;
+    const current = await getSessionFromCtx(ctx);
+    if (!current) return;
+    const device = deviceLabel(ctx.headers?.get("user-agent"));
+    await queueMail(staffPasskeyMail(config, current.user.email, formatJst(new Date()), device));
+  });
+
+/** 同じ端末でログインし直したら（本人の確認も）、前のログインを消す。Cookie を置き換えるだけだと、使えるまま残る */
+const replaceSession = {
+  session: {
+    create: {
+      after: async (_, ctx) => {
+        const current = ctx && (await getSessionFromCtx(ctx));
+        if (current) await ctx.context.internalAdapter.deleteSession(current.session.token);
+      },
+    },
+  },
+} satisfies BetterAuthOptions["databaseHooks"];
 
 export function createStaffAuth(
   { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
   executionCtx: Pick<ExecutionContext, "waitUntil">,
   log: Logger,
 ) {
-  const appName = `${config.appName} 事業者`;
+  const appName = `${config.appName} 施設`;
   const origin = new URL(config.baseUrl).origin;
+  const queueMail = notificationQueue(
+    DB,
+    (mail) => sendMail(config, secrets, mail, connect),
+    (task) => executionCtx.waitUntil(task),
+    log,
+  );
 
   const { api, handler } = betterAuth({
     ...staffModels,
@@ -35,13 +67,16 @@ export function createStaffAuth(
     trustedOrigins: [origin],
     onAPIError: { throw: true },
     rateLimit: { enabled: true, storage: "database", window: 60, max: 60 },
-    session: { ...staffModels.session, freshAge: FRESH_AGE_SEC },
+    // 使い続けても延ばさない（辞めた人の端末に、ログインが残り続けないようにする）
+    session: { ...staffModels.session, expiresIn: SESSION_SEC, disableSessionRefresh: true, freshAge: FRESH_AGE_SEC },
     advanced: {
       cookiePrefix: "staff",
       useSecureCookies: config.secure,
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       backgroundTasks: { handler: (p: Promise<unknown>) => executionCtx.waitUntil(p) },
     },
+    hooks: { after: passkeyNotice({ ...config, appName }, queueMail) },
+    databaseHooks: replaceSession,
     plugins: [
       emailOTP({
         otpLength: 6,
@@ -72,7 +107,7 @@ export function createStaffAuth(
         // 付けると前の招待が役割を確かめずに取り消されるため（features/staff/tenant.ts で先に取り消しを求める）
 
         organizationHooks: {
-          // 停止中の事業者の招待では、参加できない
+          // 停止中の施設の招待では、参加できない
           beforeAcceptInvitation: async ({ organization: tenant }) => {
             if (tenant["disabledAt"]) throw new APIError("FORBIDDEN");
           },

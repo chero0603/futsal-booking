@@ -6,27 +6,35 @@ import { turnstileWidget } from "../../http/views/pages.ts";
 import { alert, type Html, mailHelp, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
-const homeLink = html`<p><a href="/staff">事業者の画面のトップに戻る</a></p>`;
+const homeLink = html`<p><a href="/staff">施設の画面のトップに戻る</a></p>`;
 
 export const staffLoginBody = (v: {
-  next: string;
+  heading: string;
+  /** ログイン中の人の、操作の前の本人の確認か */
+  confirming: boolean;
+  /** 確かめた後に戻る画面。無ければ、施設の画面のトップ */
+  next: string | null;
   email: string;
   errors: FieldError[];
   turnstileSiteKey: string | undefined;
 }): Html => html`
-<h1>事業者の画面にログイン</h1>
-<p>施設などを運営する事業者のスタッフ用の画面です。会員の方は<a href="/">こちら</a>からログインしてください。</p>
+<h1>${v.heading}</h1>
+<p>${
+  v.confirming
+    ? "大事な操作の前に、もう一度ログインしてください。確かめた後に、操作を続けられます。"
+    : html`施設のスタッフ用の画面です。会員の方は<a href="/login">こちら</a>からログインしてください。`
+}</p>
 ${scopedPasskey({
   api: API,
   mode: "login",
-  next: v.next,
+  next: v.next ?? "/staff",
   label: "パスキーでログインする",
   failed: "ログインできませんでした。もう一度お試しいただくか、メールアドレスでログインしてください。",
 })}
 <section><h2>メールアドレスでログイン</h2>
 <p>招待されたメールアドレスに、6桁の認証コードを送ります。</p>
 ${errorSummary(v.errors)}
-<form method="post" action="/staff/login" class="stack" novalidate>
+<form method="post" action="/staff/login${v.next ? `?next=${v.next}` : ""}" class="stack" novalidate>
 ${textField(FIELDS.email, v.email, v.errors)}
 ${turnstileWidget(v.turnstileSiteKey)}
 <button type="submit" class="btn btn-plain">コードを送る</button>
@@ -41,7 +49,7 @@ export const staffHomeBody = (v: {
   notice: string | null;
   failed: boolean;
 }): Html => html`
-<h1>事業者の画面</h1>
+<h1>施設の画面</h1>
 <p>${v.email} でログインしています。</p>
 ${alert(v.notice, v.failed ? "error" : "info")}
 ${
@@ -52,19 +60,22 @@ ${
       )}</ul></section>`
     : ""
 }
-<section><h2>所属している事業者</h2>${
+<section><h2>所属している施設</h2>${
   v.tenants.length
     ? html`<ul class="rows">${v.tenants.map((t) =>
         t.disabled
           ? html`<li><div>${t.name}<span class="tag">停止中</span></div></li>`
           : html`<li><div><a href="/staff/t/${t.id}">${t.name}</a><span class="tag">${t.role}</span></div></li>`,
       )}</ul>`
-    : html`<p>所属している事業者はありません。</p>`
+    : html`<p>所属している施設はありません。</p>`
 }</section>
+<section><h2>ログインの管理</h2>
 <div class="stack">
 <a class="btn btn-plain" href="/staff/passkey">パスキーを登録する</a>
 ${postButton("/staff/logout", "ログアウト", "btn btn-plain")}
-</div>`;
+</div>
+<p>端末をなくしたときや、同じアカウントを使っていた人が辞めたときは、ほかの端末をログアウトしてください。このアカウントに登録したパスキーも、すべて消えます。この端末は、ログインしたままです。ログインから 10 分を過ぎていれば、先に、もう一度本人の確認をします。</p>
+${postButton("/staff/sessions/revoke-others", "ほかの端末をログアウト", "btn btn-plain")}</section>`;
 
 /** スタッフ 1 人の行。roles は変えられる役割（id と呼び名）、removable は解除できるか */
 export type StaffRow = {
@@ -75,7 +86,7 @@ export type StaffRow = {
   removable: boolean;
 };
 
-/** 事業者の画面。manage は、スタッフを管理できる人（代表者・管理者）にだけ渡す */
+/** 施設の画面。manage は、スタッフを管理できる人（代表者・管理者）にだけ渡す。本人の確認が要るときは、invitable が空になる */
 export const staffTenantBody = (v: {
   id: string;
   name: string;
@@ -103,6 +114,12 @@ const roleSelect = (roles: { id: string; label: string }[], label: string) => ht
 
 const manageSection = (base: string, m: NonNullable<Parameters<typeof staffTenantBody>[0]["manage"]>) => html`
 ${errorSummary(m.errors)}
+${
+  m.invitable.length
+    ? ""
+    : html`<section><h2>本人の確認</h2><p>スタッフを招待・変更・解除するには、もう一度、本人の確認が要ります。</p>
+<a class="btn" href="/staff/login?next=${base}">本人の確認をする</a></section>`
+}
 <section><h2>スタッフ</h2><ul class="rows">${m.members.map(
   (s) => html`<li class="with-actions"><div>${s.email}<span class="tag">${s.role}</span></div>
 <div class="actions">${
@@ -119,17 +136,17 @@ ${errorSummary(m.errors)}
       )}</ul>`
     : html`<p>招待中の人はいません。</p>`
 }
-<p class="small">招待された人は、7日以内に事業者の画面（このページを開いたアドレス）にログインして参加します。招待のメールにリンクは入らないので、アドレスは本人に直接伝えてください。</p>
+${
+  m.invitable.length
+    ? html`<p class="small">招待された人は、7日以内に施設の画面（このページを開いたアドレス）にログインして参加します。招待のメールにリンクは入らないので、アドレスは本人に直接伝えてください。</p>
+<p class="small">何人かで使う共有アカウントは、施設のメールアドレスで招待し、役割を「担当者」にしてください。</p>
 <form method="post" action="${base}/invite" class="stack" novalidate>
 ${textField(FIELDS.email, m.email, m.errors)}
 ${roleSelect(m.invitable, "役割")}
 <button type="submit" class="btn">招待する</button>
-</form></section>`;
-
-export const staffTenantUnavailableBody = (): Html => html`
-<h1>この事業者の画面は使えません</h1>
-<p>所属していないか、事業者の利用が停止されています。事業者の代表者にお問い合わせください。</p>
-${homeLink}`;
+</form>`
+    : ""
+}</section>`;
 
 export const staffPasskeyBody = (deviceName: string): Html => html`
 <h1>パスキーの登録</h1>

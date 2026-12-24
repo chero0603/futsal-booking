@@ -149,7 +149,7 @@ for (const secure of [false, true]) {
     const tab = app.browser();
     answerAs(t, { sub: "U-1", name: "はなこ", email: "line@example.jp" });
     const back = await signInWith(tab, "line");
-    assert.match(back.location ?? "", /^\/\?error=SIGNUP_REQUIRED/);
+    assert.match(back.location ?? "", /^\/login\?error=SIGNUP_REQUIRED/);
     const cookie = setCookie(back, `${prefix}signup`);
     for (const attr of [/; HttpOnly/i, /; SameSite=Lax/i, /; Path=\/(;|$)/i, /; Max-Age=90000/i]) {
       assert.match(cookie, attr);
@@ -237,7 +237,7 @@ test("Google 自動連携は双方が確認済みで Gmail または Workspace �
     answerAs(t, { sub: "G-1", email, email_verified: verified, hd });
     assert.match(
       (await signInWith(app.browser(), "google")).location ?? "",
-      allow ? /^\/mypage$/ : /^\/\?error=account_not_linked/,
+      allow ? /^\/mypage$/ : /^\/login\?error=account_not_linked/,
     );
     assert.deepEqual(rows(app, "account", "providerId", "accountId", "userId"), allow ? [["google", "G-1", "1"]] : []);
     assert.equal(rows(app, "user", "id").length, 1);
@@ -538,7 +538,7 @@ test("認証 API はコールバックの誤りも端末記録の例外も標準
   const tab = app.browser();
   const invalid = await tab.get("/api/auth/callback/line?code=123456");
   assert.equal(invalid.status, 302);
-  assert.equal(invalid.location, "/?error=state_not_found");
+  assert.equal(invalid.location, "/login?error=state_not_found");
   let failed = false;
   app.hook.before = (sql) => {
     if (sql.includes('FROM "knownDevice"')) {
@@ -745,7 +745,7 @@ test("LINE・Google の途中で失敗したら、このサイトのトップへ
   t.mock.method(console, "error", () => {});
   const tab = startApp(t).browser();
   const back = await tab.get("/api/auth/callback/line?code=x");
-  assert.match(back.location ?? "", /^\/\?error=state_not_found$/);
+  assert.match(back.location ?? "", /^\/login\?error=state_not_found$/);
 });
 
 test("ほかのサイトからの要求と、ほかのサイトへの戻り先は受け付けない", async (t) => {
@@ -889,12 +889,12 @@ test("利用を停止した会員は、メールのコードでも LINE・Google
   const SUSPENDED = /利用を停止しています[^<]*<a href="mailto:support@example.jp">/;
   const tab = app.browser();
   const byCode = await signIn(app, tab);
-  assert.equal(byCode.location, "/?error=BANNED_USER");
-  assert.match((await tab.get("/?error=BANNED_USER")).text, SUSPENDED);
+  assert.equal(byCode.location, "/login?error=BANNED_USER");
+  assert.match((await tab.get("/login?error=BANNED_USER")).text, SUSPENDED);
   for (const provider of ["line", "google"] as const) {
     answerAs(t, { sub: `sub-${provider}`, name: "太郎", email: TARO, email_verified: true });
     const back = await signInWith(tab, provider);
-    assert.match(back.location ?? "", /^\/\?error=BANNED_USER/, provider);
+    assert.match(back.location ?? "", /^\/login\?error=BANNED_USER/, provider);
     assert.match((await tab.get(back.location ?? "")).text, SUSPENDED, provider);
   }
   assert.deepEqual(rows(app, "session", "userId"), [], "ログインの状態を作らない");
@@ -912,7 +912,7 @@ test("利用を停止した会員には、Google の自動のつなぎ込みで�
   answerAs(t, { sub: "google-new", name: "太郎", email: TARO, email_verified: true, hd: "example.jp" });
   const back = await signInWith(app.browser(), "google");
   await app.settle();
-  assert.match(back.location ?? "", /^\/\?error=BANNED_USER/);
+  assert.match(back.location ?? "", /^\/login\?error=BANNED_USER/);
   assert.deepEqual(rows(app, "account", "providerId"), [], "ログイン方法を足さない");
   assert.equal(app.mails().length, sent, "ログイン方法の追加を知らせない");
   assert.deepEqual(rows(app, "session", "userId"), []);

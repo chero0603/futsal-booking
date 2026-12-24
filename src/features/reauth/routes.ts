@@ -9,7 +9,7 @@ import { otpForm, readForm } from "../../http/forms.ts";
 import { loadAccounts } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { emailWait, sendLoginCode } from "../../http/send-code.ts";
-import { clearIntent, getSession, readIntent } from "../../http/session.ts";
+import { clearIntent, getSession, readIntent, toLogin } from "../../http/session.ts";
 import { checkFields, errorOn, FIELDS, pageError } from "../../http/fields.ts";
 import { codeBody, type CodeState, messageBody } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
@@ -39,7 +39,7 @@ const REAUTH_ERRORS = new Map(
 
 reauth.get("/reauth", async (c) => {
   const s = await getSession(c);
-  if (!s) return c.redirect("/");
+  if (!s) return toLogin(c);
   const intent = await readIntent(c);
   if (!intent) return c.redirect("/mypage");
   const code = c.req.query("error");
@@ -131,7 +131,7 @@ reauth.post("/reauth/email/verify", async (c) => {
 reauth.get("/reauth/done", async (c) => {
   const intent = await readIntent(c);
   const s = await getSession(c);
-  if (!s) return c.redirect("/");
+  if (!s) return toLogin(c);
   if (!intent) return c.redirect("/mypage");
   if (s.user.id !== intent.uid) {
     clearIntent(c);

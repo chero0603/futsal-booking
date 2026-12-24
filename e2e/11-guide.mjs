@@ -99,8 +99,8 @@ await step("ログインと回復案内から公開案内へ移り、認証停�
       await route.fulfill({ body: "ok" });
     });
     for (const [from, label, path] of [
-      ["/", "利用規約", "terms"],
-      ["/", "プライバシーポリシー", "privacy"],
+      ["/login", "利用規約", "terms"],
+      ["/login", "プライバシーポリシー", "privacy"],
       ["/help/recovery", "お問い合わせ", "support"],
     ]) {
       await page.goto(`${B}${from}?code=secret-marker`);

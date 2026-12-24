@@ -25,7 +25,7 @@ export async function render(
     frame?: Frame;
     /** 表や一覧のように、幅を広く使う画面 */
     wide?: boolean;
-    status?: 200 | 400 | 404 | 429 | 503 | undefined;
+    status?: 200 | 400 | 403 | 404 | 429 | 503 | undefined;
   } = {},
 ) {
   if (opts.resend || opts.form || opts.icon) c.set("csp", CSP_SCRIPT);

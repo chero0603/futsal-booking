@@ -1,4 +1,4 @@
-// 事業者とスタッフの判定（src/domain/tenant.ts）
+// 施設とスタッフの判定（src/domain/tenant.ts）
 import assert from "node:assert/strict";
 import {
   canChangeStaff,
@@ -6,6 +6,7 @@ import {
   canOpenTenant,
   invitableRoles,
   invitationState,
+  isManager,
 } from "../src/domain/tenant.ts";
 import { decision as test } from "./decision.ts";
 import { T0 } from "./helpers.ts";
@@ -22,10 +23,14 @@ test("招待は期限まで参加待ちで、期限を過ぎると切れる。�
     assert.equal(invitationState({ status, expiresAt: new Date(expiresAt) }, T0), state, `${status} ${expiresAt}`);
 });
 
-test("事業者の画面を使えるのは、所属していて、事業者が停止されていないときだけ", () => {
+test("施設の画面を使えるのは、所属していて、施設が停止されていないときだけ", () => {
   assert.equal(canOpenTenant({ disabledAt: null }), true);
   assert.equal(canOpenTenant({ disabledAt: new Date(T0) }), false);
   assert.equal(canOpenTenant(null), false);
+});
+
+test("施設の設定を変えられるのは、代表者と管理者。担当者は変えられない", () => {
+  assert.deepEqual([isManager("owner"), isManager("admin"), isManager("member")], [true, true, false]);
 });
 
 test("スタッフを扱えるのは、代表者はすべて、管理者は代表者以外。担当者は扱えない", () => {

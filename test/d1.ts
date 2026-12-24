@@ -6,8 +6,11 @@ import { z } from "zod";
 
 const migrations = new URL("../migrations/", import.meta.url);
 
-/** D1 に問い合わせる直前に呼ぶ。待つと、その問い合わせの前に、ほかの処理を割り込ませられる（D1 も問い合わせのあいだに割り込める） */
-type Before = (sql: string) => Promise<void> | void;
+/**
+ * D1 に問い合わせる直前に呼ぶ。待つと、その問い合わせの前に、ほかの処理を割り込ませられる（D1 も問い合わせのあいだに割り込める）。
+ * まとめて流すとき（batch）は、sql は "BEGIN" で、batch にその中の文が入る
+ */
+type Before = (sql: string, batch?: string[]) => Promise<void> | void;
 
 /** メモリ上の SQLite を、アプリと Better Auth が使う範囲の D1 の形にする */
 function d1(db: DatabaseSync, before: Before) {
@@ -18,6 +21,7 @@ function d1(db: DatabaseSync, before: Before) {
     return { success: true, results, meta: { changes: total() - start } };
   };
   const prepare = (sql: string, values: SQLInputValue[] = []) => ({
+    sql,
     // D1 は真偽値も受け取る
     bind: (...next: (SQLInputValue | boolean)[]) =>
       prepare(
@@ -44,7 +48,10 @@ function d1(db: DatabaseSync, before: Before) {
     exec: (sql: string) => db.exec(sql),
     /** まとめて流す。1 つのトランザクションなので、途中には割り込めない */
     batch: async (statements: ReturnType<typeof prepare>[]) => {
-      await before("BEGIN");
+      await before(
+        "BEGIN",
+        statements.map((s) => s.sql),
+      );
       db.exec("BEGIN");
       try {
         const results = statements.map((s) => s.now());
@@ -63,5 +70,5 @@ export function memoryD1() {
   const db = new DatabaseSync(":memory:");
   for (const file of readdirSync(migrations).sort()) db.exec(readFileSync(new URL(file, migrations), "utf8"));
   const hook: { before: Before } = { before: () => {} };
-  return { db, hook, binding: z.custom<D1Database>().parse(d1(db, (sql) => hook.before(sql))) };
+  return { db, hook, binding: z.custom<D1Database>().parse(d1(db, (...query) => hook.before(...query))) };
 }

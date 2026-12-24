@@ -1,9 +1,9 @@
-// e2e の項目: 事業者の中でのスタッフの管理（招待・取り消し・役割の変更・解除）と役割ごとの可否、最後の代表者、
-// ほかの事業者への書き換え、複数の事業者の切り替え、操作の記録。scripts/e2e.mjs が順に読む
+// e2e の項目: 施設の中でのスタッフの管理（招待・取り消し・役割の変更・解除）と役割ごとの可否、最後の代表者、
+// ほかの施設への書き換え、複数の施設の切り替え、操作の記録。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
-import { db, log, one, q } from "./harness.mjs";
-import { staffLogin } from "./browser.mjs";
-import { Client, UA, step, waitMail } from "./helpers.mjs";
+import { ageSessions, db, log, one, q, resetThrottle } from "./harness.mjs";
+import { staffLogin, staffMail } from "./browser.mjs";
+import { Client, codeOf, UA, step, waitMail } from "./helpers.mjs";
 
 const OWNER = "umi-owner@example.com";
 const ADMIN = "umi-admin@example.com";
@@ -11,7 +11,7 @@ const MEMBER = "umi-member@example.com";
 const NEWCOMER = "umi-new@example.com";
 const YAMA_OWNER = "yama-owner@example.com";
 
-// 事業者「うみ」（代表者・管理者・担当者）と「やま」（代表者と、うみの担当者）
+// 施設「うみ」（代表者・管理者・担当者）と「やま」（代表者と、うみの担当者）
 const iso = new Date().toISOString();
 /** 所属の ID（アドレスを含めない） */
 const memberId = (tenant, email) => `${tenant}-${email.split("@")[0]}`;
@@ -57,7 +57,7 @@ await step("代表者と管理者は、スタッフの一覧・招待・招待�
   for (const email of [OWNER, ADMIN, MEMBER]) assert.match(page, new RegExp(email));
   const mark = log.length;
   assert.equal(await act(admin, "/umi/invite", { email: NEWCOMER, role: "member" }), "invited");
-  const mail = await waitMail((m) => m.to === NEWCOMER && /事業者の担当者への招待/.test(m.subject), mark);
+  const mail = await waitMail((m) => m.to === NEWCOMER && /施設の担当者への招待/.test(m.subject), mark);
   assert.match(mail.body, /「うみ」の担当者/);
   assert.equal(await act(owner, `/umi/invitations/${pending(NEWCOMER)}/cancel`), "cancelled");
   assert.equal(pending(NEWCOMER), undefined);
@@ -79,6 +79,53 @@ await step("代表者と管理者は、スタッフの一覧・招待・招待�
   assert.equal(roleOf("umi", NEWCOMER), undefined);
   // 解除されたスタッフは、ログイン中でもすぐ使えない
   assert.equal((await newcomer.get("/staff/t/umi")).status, 404);
+});
+
+await step("招待・取り消し・役割の変更・解除は、ログインから 10 分を過ぎたら、確かめ直してから行う", async () => {
+  assert.equal(await act(owner, "/umi/invite", { email: NEWCOMER, role: "member" }), "invited");
+  const invitation = pending(NEWCOMER);
+  ageSessions(staffId(OWNER), "staffSession");
+  const login = "/staff/login?next=/staff/t/umi";
+  for (const { path, form } of [
+    { path: "/umi/invite", form: { email: "umi-late@example.com", role: "member" } },
+    { path: `/umi/invitations/${invitation}/cancel`, form: {} },
+    { path: `/umi/members/${memberId("umi", MEMBER)}/role`, form: { role: "admin" } },
+    { path: `/umi/members/${memberId("umi", MEMBER)}/remove`, form: {} },
+  ])
+    assert.equal((await owner.post(`/staff/t${path}`, form)).location, login, path);
+  assert.deepEqual([pending("umi-late@example.com"), pending(NEWCOMER)], [undefined, invitation]);
+  assert.equal(roleOf("umi", MEMBER), "member");
+  const page = (await owner.get("/staff/t/umi")).text;
+  assert.match(page, new RegExp(MEMBER), "一覧は見られる");
+  assert.doesNotMatch(page, />招待する<|>解除する<|>変更する<|>招待を取り消す</);
+  assert.match(page, new RegExp(`href="${login.replace("?", "\\?")}">本人の確認をする`));
+
+  resetThrottle();
+  const mark = log.length;
+  assert.equal((await owner.post(login, { email: OWNER })).location, "/staff/login/code?next=/staff/t/umi");
+  const otp = codeOf(await staffMail(OWNER, mark));
+  assert.equal((await owner.post("/staff/login/verify?next=/staff/t/umi", { otp })).location, "/staff/t/umi");
+  assert.equal(await act(owner, `/umi/invitations/${invitation}/cancel`), "cancelled");
+});
+
+await step("「ほかの端末をログアウト」を押すと、押した端末だけが残り、そのアカウントのパスキーも消える", async () => {
+  const phone = new Client(UA.iphone);
+  await staffLogin(phone, OWNER);
+  for (const id of [OWNER, ADMIN].map(staffId))
+    db.prepare(
+      `INSERT INTO "staffPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp")
+       VALUES (?1, 'k', ?1, ?1, 0, 'singleDevice', 0)`,
+    ).run(id);
+  assert.match((await owner.get("/staff")).text, /ほかの端末をログアウト/);
+  assert.equal((await owner.post("/staff/sessions/revoke-others")).location, "/staff?done=revoked");
+  assert.equal((await phone.get("/staff/t/umi")).location, "/staff/login?next=/staff/t/umi");
+  assert.equal((await owner.get("/staff/t/umi")).status, 200);
+  assert.equal((await admin.get("/staff/t/umi")).status, 200, "ほかのスタッフには及ばない");
+  const left = q('SELECT "userId" FROM "staffPasskey" WHERE "userId" IN (?, ?)', staffId(OWNER), staffId(ADMIN));
+  assert.deepEqual(
+    left.map((row) => row.userId),
+    [staffId(ADMIN)],
+  );
 });
 
 await step("担当者は、スタッフの招待・取り消し・役割の変更・解除ができない", async () => {
@@ -125,7 +172,7 @@ await step("最後の代表者は、解除も役割の変更もできない", as
   assert.deepEqual([roleOf("umi", OWNER), roleOf("umi", ADMIN)], ["owner", "admin"]);
 });
 
-await step("URL や ID を書き換えても、ほかの事業者の情報は見えず、変更もできない", async () => {
+await step("URL や ID を書き換えても、ほかの施設の情報は見えず、変更もできない", async () => {
   const other = await admin.get("/staff/t/yama");
   assert.equal(other.status, 404);
   assert.doesNotMatch(other.text, new RegExp(YAMA_OWNER));
@@ -141,7 +188,7 @@ await step("URL や ID を書き換えても、ほかの事業者の情報は見
   assert.equal(pending("yama-new@example.com"), invitation);
 });
 
-await step("複数の事業者に所属する人は、使う事業者を切り替えられる", async () => {
+await step("複数の施設に所属する人は、使う施設を切り替えられる", async () => {
   const home = (await member.get("/staff")).text;
   assert.match(home, /href="\/staff\/t\/umi">うみ/);
   assert.match(home, /href="\/staff\/t\/yama">やま/);

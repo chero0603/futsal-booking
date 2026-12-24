@@ -1,4 +1,4 @@
-// 事業者スタッフの画面: ログイン、招待への参加、パスキーの登録。事業者ごとの画面は tenant.ts
+// 施設のスタッフの画面: ログイン、招待への参加、パスキーの登録。施設ごとの画面は tenant.ts
 import { Hono } from "hono";
 import { TENANT_ROLES } from "../../domain/tenant.ts";
 import { deviceLabel } from "../../domain/ua.ts";
@@ -7,7 +7,7 @@ import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
-import { requireStaff, staffReturnPath } from "./session.ts";
+import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
 import { tenantPages } from "./tenant.ts";
 import { staffHomeBody, staffLoginBody, staffPasskeyBody } from "./views.ts";
 
@@ -16,17 +16,30 @@ staff.route("/", tenantPages);
 
 const DONE_NOTICES = new Map(
   Object.entries({
-    joined: "事業者に参加しました。",
+    joined: "施設に参加しました。",
     passkey: "パスキーを登録しました。次からはパスキーでログインできます。",
+    revoked: "ほかの端末をログアウトし、登録していたパスキーを消しました。",
     failed:
       "参加できませんでした。招待の期限が切れたか、取り消された可能性があります。招待した方にお問い合わせください。",
   }),
 );
 
-const loginPage = (c: C, errors: FieldError[] = [], email = "") => {
+/** ログインの画面。ログイン中の人が操作の途中で来たとき（?next が付く）は、自分のアドレスを入れて、本人の確認の画面にする */
+const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
   const { turnstileSiteKey } = c.env.config;
-  const next = staffReturnPath(c.req.query("next"));
-  return render(c, "事業者の画面にログイン", staffLoginBody({ next, email, errors, turnstileSiteKey }), {
+  const asked = c.req.query("next");
+  const next = asked ? staffReturnPath(asked) : null;
+  const current = next ? await staffSession(c) : null;
+  const heading = current ? "本人の確認" : "施設の画面にログイン";
+  const body = staffLoginBody({
+    heading,
+    confirming: Boolean(current),
+    next,
+    email: email || (current?.user.email ?? ""),
+    errors,
+    turnstileSiteKey,
+  });
+  return render(c, heading, body, {
     turnstile: Boolean(turnstileSiteKey),
     passkey: true,
     form: true,
@@ -45,7 +58,7 @@ staff.route(
     canUseCode: (c, email) => c.var.store.memberships.canUseCode(email),
     api: (c) => c.var.staffAuth.api,
     loginPage,
-    done: "/staff",
+    done: (c) => staffReturnPath(c.req.query("next")),
   }),
 );
 
@@ -61,6 +74,15 @@ staff.post("/staff/logout", async (c) => {
   return redirectWithCookies(c, "/staff/login", res.headers);
 });
 
+// パスキーも消す。共有アカウントに自分のスマホのパスキーを登録した人が、辞めた後もログインできてしまうため。
+// ログインが残っているだけの端末から、残った人を締め出せないように、本人を確かめ直した人だけができる
+staff.post("/staff/sessions/revoke-others", async (c) => {
+  const s = await requireStaff(c, { fresh: true });
+  if (s instanceof Response) return s;
+  await c.var.store.memberships.signOutOthers(s.user.id, s.session.token);
+  return c.redirect("/staff?done=revoked");
+});
+
 staff.get("/staff", async (c) => {
   const s = await requireStaff(c);
   if (s instanceof Response) return s;
@@ -73,7 +95,7 @@ staff.get("/staff", async (c) => {
     notice: DONE_NOTICES.get(done) ?? null,
     failed: done === "failed",
   });
-  return render(c, "事業者の画面", body);
+  return render(c, "施設の画面", body);
 });
 
 staff.post("/staff/invitations/:id/accept", async (c) => {

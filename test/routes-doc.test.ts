@@ -1,4 +1,4 @@
-// docs/security.md（会員）・docs/security-admin.md（サービス管理者）・docs/security-staff.md（事業者スタッフ）の「登録・認証の守り」の表が、アプリのルート（src/features の Hono の経路）と、/api/auth で開いている Better Auth の
+// docs/security.md（会員）・docs/security-admin.md（サービス管理者）・docs/security-staff.md（施設のスタッフ）・docs/security-booking.md（お客さんの予約）の「登録・認証の守り」の表が、アプリのルート（src/features の Hono の経路）と、/api/auth で開いている Better Auth の
 // API と一致するか。ルートを足したり、Better Auth の更新で API が増えたりして、表に書き忘れると落ちる
 // （表には、受け取る値・返す値・送るメール・残すログ・置く Cookie を書く）
 import assert from "node:assert/strict";
@@ -85,7 +85,7 @@ function openAuthRoutes(): string[] {
   return [...new Set(routes)].sort();
 }
 
-test("docs/security.md・docs/security-admin.md・docs/security-staff.md「登録・認証の守り」のルートの表は、アプリのルートとちょうど一致する", async () => {
+test("docs の security.md・security-admin.md・security-staff.md・security-booking.md「登録・認証の守り」のルートの表は、アプリのルートとちょうど一致する", async () => {
   const code = await codeRoutes();
   assert.ok(code.includes("POST /signup") && code.length > 40, `ルートを読めていない: ${code.join(", ")}`);
   const heading = "ルートごとの値・メール・ログ・Cookie";
@@ -93,6 +93,7 @@ test("docs/security.md・docs/security-admin.md・docs/security-staff.md「登�
     ...docRoutes(heading),
     ...docRoutes(heading, "docs/security-admin.md"),
     ...docRoutes(heading, "docs/security-staff.md"),
+    ...docRoutes(heading, "docs/security-booking.md"),
   ];
   assert.deepEqual(
     { 表に無い: code.filter((r) => !doc.includes(r)), アプリに無い: doc.filter((r) => !code.includes(r)) },

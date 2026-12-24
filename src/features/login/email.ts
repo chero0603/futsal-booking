@@ -1,44 +1,32 @@
 // メールアドレスでのログイン（確認コード）
 import { Hono } from "hono";
 import { maskEmail } from "../../domain/email.ts";
-import { mailEnabled } from "../../domain/member.ts";
+import { mailEnabled, SUSPENDED } from "../../domain/member.ts";
 import { SIGNUP_REQUIRED } from "../../domain/signup.ts";
-import { SUSPENDED } from "../../domain/member.ts";
 import { checkCode, authHeaders, otpError, redirectWithCookies } from "../../http/auth-response.ts";
 import { clearCookie, cookieEmail, setCodeCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailLoginForm, otpForm, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { emailWait, sendLoginCode } from "../../http/send-code.ts";
-import { getSession } from "../../http/session.ts";
+import { toLogin } from "../../http/session.ts";
 import { startSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "../../http/fields.ts";
-import { codeBody, type CodeState, emailEntryBody } from "../../http/views/pages.ts";
+import { codeBody, type CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
+import { loginPage } from "./page.ts";
 
 export const emailLogin = new Hono<AppEnv>();
 
 const OTP_COOKIE = "otp_email";
 
-emailLogin.get("/login/email", async (c) => {
-  if (!mailEnabled(c.env.config)) return c.redirect("/");
-  if (await getSession(c)) return c.redirect("/mypage");
-  const turnstileSiteKey = c.env.config.turnstileSiteKey;
-  const turnstile = Boolean(turnstileSiteKey);
-  return render(c, "メールアドレスでログイン", emailEntryBody({ turnstileSiteKey }), { turnstile, form: true });
-});
+// 誤りを出した画面（送り先は /login/email）を開き直したとき
+emailLogin.get("/login/email", toLogin);
 
 emailLogin.post("/login/email", async (c) => {
-  if (!mailEnabled(c.env.config)) return c.redirect("/");
+  if (!mailEnabled(c.env.config)) return toLogin(c);
   const { email, "cf-turnstile-response": token } = await readForm(c, emailLoginForm);
-  const turnstileSiteKey = c.env.config.turnstileSiteKey;
-  const turnstile = Boolean(turnstileSiteKey);
-  const again = (errors: FieldError[]) =>
-    render(c, "メールアドレスでログイン", emailEntryBody({ errors, email, turnstileSiteKey }), {
-      turnstile,
-      form: true,
-      status: 400,
-    });
+  const again = (errors: FieldError[]) => loginPage(c, errors, email);
   const invalid = checkFields([FIELDS.email], { email });
   if (invalid.length) return again(invalid);
   if (!(await c.var.verifyTurnstile(token))) {
@@ -61,7 +49,7 @@ const loginCodePage = async (c: C, email: string, state: CodeState = {}) =>
       action: "/login/email/verify",
       resendAction: "/login/email/resend",
       resendWait: await emailWait(c, email),
-      backHref: "/login/email",
+      backHref: "/login",
       ...state,
     }),
     { status: state.errors?.length ? 400 : 200, resend: true, form: true },
@@ -69,20 +57,20 @@ const loginCodePage = async (c: C, email: string, state: CodeState = {}) =>
 
 emailLogin.get("/login/email/code", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
-  if (!email) return c.redirect("/login/email");
+  if (!email) return toLogin(c);
   return loginCodePage(c, email);
 });
 
 emailLogin.post("/login/email/resend", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
-  if (!email) return c.redirect("/login/email");
+  if (!email) return toLogin(c);
   const r = await sendLoginCode(c, email, "known");
   return loginCodePage(c, email, { errors: pageError(sendError(r)), notice: resendNotice(r) });
 });
 
 emailLogin.post("/login/email/verify", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
-  if (!email) return c.redirect("/login/email");
+  if (!email) return toLogin(c);
   const { otp } = await readForm(c, otpForm);
   const invalid = checkFields([FIELDS.otp], { otp });
   if (invalid.length) return loginCodePage(c, email, { errors: invalid, otp });
@@ -102,7 +90,7 @@ emailLogin.post("/login/email/verify", async (c) => {
     // 停止中の会員は、どのログイン方法でも同じログイン画面の案内へ戻す
     if (code === SUSPENDED) {
       clearCookie(c, OTP_COOKIE);
-      return c.redirect(`/?error=${SUSPENDED}`);
+      return c.redirect(`/login?error=${SUSPENDED}`);
     }
     return loginCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
   }

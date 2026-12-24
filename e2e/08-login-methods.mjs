@@ -67,7 +67,7 @@ await step(
         const page = await context.newPage();
         resetThrottle();
         const mark = log.length;
-        await page.goto(`${B}/login/email`);
+        await page.goto(`${B}/login`);
         await page.fill("#email", email);
         await page.click("text=コードを送る");
         await page.waitForURL(`${B}/login/email/code`);
@@ -174,7 +174,7 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
 
     resetThrottle();
     let mark = log.length;
-    await page.goto(`${B}/login/email`);
+    await page.goto(`${B}/login`);
     await page.fill("#email", PK_EMAIL);
     await page.click("text=コードを送る");
     await page.waitForURL(`${B}/login/email/code`);
@@ -208,7 +208,7 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
     assert.match(await page.content(), /顔・指紋（パスキー）/);
 
     await page.click("text=ログアウト");
-    await page.waitForURL(`${B}/`);
+    await page.waitForURL(`${B}/login`);
     await page.click("text=顔・指紋でログイン");
     await page.waitForURL(`${B}/mypage`);
 
@@ -238,9 +238,9 @@ await step(
     assert.equal((await fetch(`${B}/icons/${iconKey}.webp`)).status, 200);
     const mark = log.length;
     assert.equal((await A.get("/account/delete")).status, 200);
-    assert.equal((await A.post("/account/delete")).location, "/?done=deleted");
+    assert.equal((await A.post("/account/delete")).location, "/login?done=deleted");
     assert.equal((await A.get("/api/me")).status, 401);
-    assert.match((await A.get("/?done=deleted")).text, /退会しました/);
+    assert.match((await A.get("/login?done=deleted")).text, /退会しました/);
     const notice = await waitMail((m) => m.to === NEW_EMAIL && /退会が完了しました/.test(m.subject), mark);
     assert.match(notice.body, /日時：/);
     assert.doesNotMatch(notice.body, /https?:\/\/|mailto:/);

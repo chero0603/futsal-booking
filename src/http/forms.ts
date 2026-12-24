@@ -13,7 +13,7 @@ export const otpForm = z.object({ otp: code });
 export const emailForm = z.object({ email: emailField });
 /** 操作の理由（src/features/admin/members.ts） */
 export const reasonForm = z.object({ reason: field.transform((v) => normalizeField("username", v)) });
-/** 事業者名（src/features/admin/tenants.ts） */
+/** 施設名（src/features/admin/tenants.ts） */
 export const tenantForm = z.object({ name: field.transform((v) => normalizeField("username", v)) });
 /** コードを送る前に Turnstile（ボット対策）を確かめるフォーム */
 export const emailLoginForm = emailForm.extend({ "cf-turnstile-response": field });
@@ -22,6 +22,65 @@ export const nameForm = z.object({ familyName: field, givenName: field });
 export const kanaForm = z.object({ familyNameKana: field, givenNameKana: field });
 
 export const readForm = async <T>(c: C, schema: z.ZodType<T>) => schema.parse(await c.req.parseBody());
+
+/** 送られた値を、そのまま読む（欄の数が決まっていないフォームと、入力し直してもらうとき） */
+export const sentValues = (c: C) => readForm(c, z.record(z.string(), field));
+
+/**
+ * 送られた値を schema で確かめる。誤りがあれば、欄（schema の項目名。画面の欄の id と同じ）ごとに最初の 1 つと、
+ * 入力し直してもらうための、送られたままの値を返す
+ */
+export async function checkForm<T>(
+  c: C,
+  schema: z.ZodType<T>,
+): Promise<
+  | { ok: true; data: T; sent: Record<string, string> }
+  | { ok: false; errors: FieldError[]; sent: Record<string, string> }
+> {
+  const sent = await sentValues(c);
+  const result = schema.safeParse(sent);
+  if (result.success) return { ok: true, data: result.data, sent };
+  const errors = result.error.issues.map((issue) => ({ field: String(issue.path[0]), message: issue.message }));
+  return { ok: false, errors: errors.filter((e, i) => errors.findIndex((f) => f.field === e.field) === i), sent };
+}
+
+/** 制御文字と、文字の向きを変える文字（見た目と中身が食い違うのを防ぐ） */
+const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+const limited = (label: string, max: number) =>
+  z
+    .string()
+    .max(max, `${label}は${max}文字以内で入力してください。`)
+    .refine((v) => !UNSAFE.test(v.replaceAll("\n", "")), `${label}に使えない文字が入っています。`);
+
+/** 1 行の文。省いてよい欄 */
+export const optionalLine = (label: string, max: number) =>
+  field.transform((v) => v.trim().replace(/\s+/g, " ")).pipe(limited(label, max));
+
+/** 1 行の文。必ず入れる欄 */
+export const line = (label: string, max: number) =>
+  optionalLine(label, max).pipe(z.string().min(1, `${label}を入力してください。`));
+
+/** 改行を含む文章。省いてよい欄 */
+export const paragraph = (label: string, max: number) =>
+  field.transform((v) => v.replace(/\r\n?/g, "\n").trim()).pipe(limited(label, max));
+
+/** 整数。全角の数字も受け取る */
+export const integer = (label: string, min: number, max: number) =>
+  field
+    .transform((v) => v.normalize("NFKC").trim())
+    .pipe(
+      z.string().regex(/^\d{1,9}$/, `${label}を、${min}〜${max.toLocaleString("ja-JP")} の数字で入力してください。`),
+    )
+    .transform(Number)
+    .pipe(
+      z
+        .number()
+        .min(min, `${label}は、${min} 以上にしてください。`)
+        .max(max, `${label}は、${max.toLocaleString("ja-JP")} 以下にしてください。`),
+    );
+
+/** チェックを付けたか（付けなければ、ブラウザは送らない） */
+export const checked = field.transform((v) => v === "1");
 
 /** ほかの会員が登録している電話番号（docs/rules.md「ほかの会員が登録している電話番号は受け付けない」） */
 const PHONE_TAKEN =

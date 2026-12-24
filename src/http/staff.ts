@@ -1,0 +1,77 @@
+// 施設のスタッフの画面の入口。ログイン・所属・役割を確かめ、施設ごとの枠（左上の施設名とメニュー）を作る。
+// どの画面と操作も、ここを通ってから進む
+import type { Context } from "hono";
+import { isFresh } from "../domain/session.ts";
+import { canOpenTenant, isManager, type TenantRole } from "../domain/tenant.ts";
+import type { AppEnv, C } from "./context.ts";
+import { type Frame, menuOf } from "./frame.ts";
+import { render } from "./render.ts";
+import { messageBody } from "./views/pages.ts";
+
+export const staffSession = (c: C) => c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
+type StaffSession = NonNullable<Awaited<ReturnType<typeof staffSession>>>;
+
+/** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止） */
+export const staffReturnPath = (path: string | undefined) =>
+  path && /^\/staff(\/[a-z0-9-]+)*$/.test(path) ? path : "/staff";
+
+/** ログインしたスタッフだけを通す。fresh なら、ログインから 10 分以内であることも求める */
+export async function requireStaff(
+  c: Context<AppEnv>,
+  { fresh = false, next = "/staff" } = {},
+): Promise<StaffSession | Response> {
+  const current = await staffSession(c);
+  if (!current || (fresh && !isFresh(current.session.createdAt))) return c.redirect(`/staff/login?next=${next}`);
+  return current;
+}
+
+/** 開いている施設と、ログイン中のスタッフの役割。fresh は、ログインから 10 分以内か */
+export type OpenedTenant = { userId: string; role: TenantRole; fresh: boolean; tenant: { id: string; name: string } };
+
+/**
+ * ログイン中のスタッフと、その施設での役割。所属していないか停止中の施設なら 404 の画面を、
+ * allowed に当たらない役割なら 403 の画面を返す。fresh なら、ログインから 10 分以内であることも求める
+ */
+export async function openTenant(
+  c: C,
+  { allowed = () => true, fresh = false }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean } = {},
+): Promise<OpenedTenant | Response> {
+  const id = c.req.param("id") ?? "";
+  const s = await requireStaff(c, { fresh, next: `/staff/t/${id}` });
+  if (s instanceof Response) return s;
+  const found = await c.var.store.memberships.membership(s.user.id, id);
+  if (!found || !canOpenTenant(found)) {
+    const body = messageBody({
+      heading: "この施設の画面は使えません",
+      text: "所属していないか、施設の利用が停止されています。施設の代表者にお問い合わせください。",
+      href: "/staff",
+      link: "施設の画面のトップに戻る",
+    });
+    return render(c, "この施設の画面は使えません", body, { status: 404 });
+  }
+  const opened = {
+    userId: s.user.id,
+    role: found.role,
+    fresh: isFresh(s.session.createdAt),
+    tenant: { id: found.id, name: found.name },
+  };
+  if (allowed(found.role)) return opened;
+  const body = messageBody({
+    heading: "この画面は使えません",
+    text: "代表者と管理者だけが使えます。必要なときは、代表者に役割の変更を頼んでください。",
+    href: `/staff/t/${id}`,
+    link: "施設の画面に戻る",
+  });
+  return render(c, "この画面は使えません", body, { status: 403, frame: tenantFrame(c, opened) });
+}
+
+/** 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面 */
+export function tenantFrame(c: C, { role, tenant }: OpenedTenant): Frame {
+  const top = `/staff/t/${tenant.id}`;
+  const links = [
+    { href: top, label: "スタッフ" },
+    ...(isManager(role) ? [{ href: `${top}/settings`, label: "設定" }] : []),
+    { href: "/staff", label: "切り替え" },
+  ];
+  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links) };
+}

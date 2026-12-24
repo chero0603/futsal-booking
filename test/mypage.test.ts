@@ -75,7 +75,7 @@ test("マイページ: 登録の済んだ会員の情報・ログイン方法・
   ]);
   assert.deepEqual(screen(res).actions, ["/mypage/public-profile 保存", "/logout ログアウト"]);
   assert.doesNotMatch(res.text, /新しい端末からのログイン/);
-  assert.equal((await app.browser().get("/mypage")).location, "/");
+  assert.equal((await app.browser().get("/mypage")).location, "/login");
 });
 
 test("マイページ: ほかのログイン方法があれば解除でき、勧めは出さない。止めている方法は、登録済みのときだけ出す", async (t) => {
@@ -157,7 +157,7 @@ test("マイページ: パスキー・ほかの端末・新しい端末の知ら
     "/sessions/revoke-others ほかの端末をログアウト",
     "/logout ログアウト",
   ]);
-  assert.equal((await app.browser().post("/sessions/revoke-others")).location, "/");
+  assert.equal((await app.browser().post("/sessions/revoke-others")).location, "/login");
   assert.equal(rows(app, "session", "id").length, 2);
   assert.equal((await tab.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
   assert.equal(rows(app, "session", "id").length, 1);
@@ -308,7 +308,7 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
     page.text,
     /<p>退会すると、会員情報・登録したログイン方法・ログイン中の端末の記録をすべて削除します。<\/p>,?<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/,
   );
-  assert.equal((await tab.post("/account/delete")).location, "/?done=deleted");
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   for (const table of ["user", "session", "account", "passkey"]) assert.deepEqual(rows(app, table, "id"), [], table);
   assert.deepEqual(
     [...tab.cookies.keys()].filter((k) => k === "mdev" || k.endsWith("session_token")),
@@ -420,7 +420,7 @@ test("公開プロフィールは任意で、10分後でも本人だけが変更
   t.mock.timers.setTime(T0 + 11 * MINUTE);
   const path = "/mypage/public-profile";
   const anon = app.browser();
-  assert.equal((await anon.post(path, { username: "猫" })).location, "/");
+  assert.equal((await anon.post(path, { username: "猫" })).location, "/login");
   const page = await tab.get("/mypage");
   assert.equal(page.status, 200);
   assert.doesNotMatch(page.text, /必須|aria-required="true"/);

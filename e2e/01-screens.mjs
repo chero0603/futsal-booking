@@ -4,7 +4,8 @@ import { PHONE_A, anon, step } from "./helpers.mjs";
 import { B, userId } from "./harness.mjs";
 
 await step("ログイン画面とセキュリティヘッダー", async () => {
-  const r = await anon.get("/");
+  assert.equal((await anon.get("/")).location, "/login", "施設をさがす画面ができるまでは、ログイン画面へ");
+  const r = await anon.get("/login");
   assert.equal(r.status, 200);
   assert.match(r.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.match(
@@ -14,13 +15,14 @@ await step("ログイン画面とセキュリティヘッダー", async () => {
   assert.equal(r.headers.get("x-frame-options"), "DENY");
   assert.equal(r.headers.get("referrer-policy"), "strict-origin-when-cross-origin", "URL をほかのサイトに渡さない");
   assert.equal(r.headers.get("cache-control"), "no-store");
-  for (const label of ["LINEでログイン", "Googleでログイン", "メールアドレスでログイン", "顔・指紋でログイン"]) {
+  for (const label of ["LINEでログイン", "Googleでログイン", "顔・指紋でログイン"]) {
     assert.ok(r.text.includes(label), label);
   }
+  assert.ok(r.text.indexOf('<input id="email"') < r.text.indexOf("LINEでログイン"), "メールアドレスの欄を先に出す");
   assert.doesNotMatch(r.text, /電話番号|SMS/, "電話番号でのログインは出さない");
   // エラーのコードは、文言の表が自分で持つものだけを引く（constructor などは、知らないコードと同じ表示）
   for (const code of ["constructor", "toString", "__proto__", "unknown"]) {
-    const page = await anon.get(`/?error=${code}`);
+    const page = await anon.get(`/login?error=${code}`);
     assert.match(page.text, /role="alert">ログインできませんでした。もう一度お試しください。</, code);
   }
 });
@@ -78,7 +80,7 @@ await step("電話番号でのログインと、SMS での本人確認は無い�
 
 await step("未ログインでは /api/me は 401、マイページはログイン画面へ", async () => {
   assert.equal((await anon.get("/api/me")).status, 401);
-  assert.equal((await anon.get("/mypage")).location, "/");
+  assert.equal((await anon.get("/mypage")).location, "/login");
 });
 
 await step("LINE ログインの転送先（メールアドレスの権限は求めない）", async () => {

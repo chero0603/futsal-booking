@@ -357,7 +357,7 @@ function betterAuthFor(
     // OAuth の途中で失敗したときの戻り先（errorCallbackURL がない場合）
     // better-call は APIError を応答に変換するが、その他の例外はそのまま console に出す。
     // 後者だけを handler で受け、応答の 500 は HTTP の共通処理で記録する。
-    onAPIError: { errorURL: `${config.baseUrl}/`, throw: true },
+    onAPIError: { errorURL: `${config.baseUrl}/login`, throw: true },
 
     rateLimit: {
       enabled: true,

@@ -1,4 +1,4 @@
-// 複数の機能で使う画面（メールアドレスの入力、確認コードの入力、確認、お知らせ）
+// 複数の機能で使う画面（確認コードの入力、確認、お知らせ）
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../fields.ts";
 import { errorSummary, textField } from "./fields.ts";
@@ -7,28 +7,6 @@ import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.t
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";
-
-export function emailEntryBody(v: {
-  errors?: FieldError[];
-  email?: string | undefined;
-  turnstileSiteKey?: string | undefined;
-  action?: string;
-  heading?: string;
-}): Html {
-  const login = !v.action || v.action === "/login/email";
-  return html`
-<h1>${v.heading ?? "メールアドレスでログイン"}</h1>
-<p>入力したメールアドレスに、6桁の認証コードを送ります。パスワードは使いません。</p>
-${errorSummary(v.errors ?? [])}
-<form method="post" action="${v.action ?? "/login/email"}" class="stack" novalidate>
-${textField(FIELDS.email, v.email, v.errors)}
-${turnstileWidget(v.turnstileSiteKey)}
-<button type="submit" class="btn">コードを送る</button>
-</form>
-${mailHelp()}
-${login ? html`<p class="small"><a href="/help/recovery">メールアドレスが使えなくなった方</a></p>` : ""}
-<p><a href="/">ログイン画面に戻る</a></p>`;
-}
 
 /** 確認コードの画面の状態。誤りがあるときは、送ったコード（整形したもの）を欄に戻す */
 export type CodeState = { errors?: FieldError[]; notice?: string | null; otp?: string };

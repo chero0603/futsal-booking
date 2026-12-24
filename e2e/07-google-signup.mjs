@@ -88,12 +88,12 @@ await step(
     assert.equal((await finish(first, "race.first@example.com")).location, "/mypage?done=registered");
     const before = counts();
     const r = await finish(late, "race.late@example.com");
-    assert.equal(r.location, "/?error=signup_account_registered");
+    assert.equal(r.location, "/login?error=signup_account_registered");
     assert.deepEqual(counts(), before, "会員を作らない");
     assert.equal(userId("race.late@example.com"), undefined);
     assert.equal(late.cookies.has("signup"), false, "使えない登録の途中の情報は消す");
     assert.match(
-      (await late.get("/?error=signup_account_registered")).text,
+      (await late.get("/login?error=signup_account_registered")).text,
       /このアカウントは、すでに会員登録されています/,
     );
     // 同じアカウントを 2 つの会員に付けることは、D1 の一意の索引も止める（同時に送ったとき）
@@ -136,7 +136,7 @@ await step(
     const sessions = () => q('SELECT 1 FROM "session" WHERE "userId" = ?', uid).length;
     const before = sessions();
     const r = await L.post("/signup/verify", { otp: code });
-    assert.equal(r.location, "/?error=signup_registered");
+    assert.equal(r.location, "/login?error=signup_registered");
     assert.equal(sessions(), before, "確かめたときにできたログイン状態は消す");
     assert.equal((await L.get("/api/me")).status, 401);
     assert.equal(accountOf("line", "U-line-race"), undefined, "LINE のログイン方法は付けない");
@@ -185,7 +185,7 @@ await step("Google の画像を受け取った新規登録では、アイコン�
   });
   const form = await G.get("/signup");
   assert.ok(form.text.includes("<p>Google のアイコンを使います。ほかの会員に見えます。あとで変更・削除できます。</p>"));
-  assert.equal((await G.post("/signup/cancel")).location, "/?done=signup_cancelled");
+  assert.equal((await G.post("/signup/cancel")).location, "/login?done=signup_cancelled");
 });
 
 await step("PCでJavaScriptを使わずメール登録・公開プロフィール編集・解除ができる", async () => {

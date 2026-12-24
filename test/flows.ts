@@ -115,6 +115,42 @@ export async function saveCustomer(tab: Tab, values: Record<string, string>) {
   return tab.post("/mypage/customer", { revision, ...member, ...values });
 }
 
+export const OWNER = "owner@example.jp";
+
+/** 施設を足す */
+export const addTenant = ({ db }: App, id: string, name: string) =>
+  db
+    .prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)')
+    .run(id, name, id, new Date().toISOString());
+
+/** スタッフ id を足し、施設に所属させる */
+export function addStaff({ db }: App, id: string, email: string, tenantId: string, role: string) {
+  const now = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
+  ).run(id, "", email, now, now);
+  db.prepare(
+    'INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?, ?, ?, ?, ?)',
+  ).run(`${id}-${tenantId}`, tenantId, id, role, now);
+}
+
+/** スタッフとして、メールのコードでログインしたブラウザ */
+export async function staffTab(app: App, email: string) {
+  const tab = app.browser();
+  assert.equal((await tab.post("/staff/login", { email })).location, "/staff/login/code");
+  await app.settle();
+  assert.equal((await tab.post("/staff/login/verify", { otp: lastCode(app) })).location, "/staff");
+  return tab;
+}
+
+/** 施設 t1「うみ」のスタッフ s1 が、ログインしたところ */
+export async function signedInStaff(t: TestContext, role = "owner") {
+  const app = startApp(t);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", OWNER, "t1", role);
+  return { app, tab: await staffTab(app, OWNER) };
+}
+
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 /** Better Auth のセッションの Cookie の値（HMAC-SHA256 の署名つき） */
@@ -180,9 +216,12 @@ export function screen(res: Res) {
     pageErrors: all(html, /<li>(?!<a)([^<]+)(.*?)<\/li>/g)
       .filter((m) => html.indexOf("data-error-summary") >= 0 && m.index < html.indexOf("<form"))
       .map((m) => text(m[0])),
-    errors: table(all(html, /id="([A-Za-z]+)-error">(.*?)<\/p>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")])),
+    errors: table(all(html, /id="([\w-]+)-error">(.*?)<\/p>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")])),
     values: table(
-      all(html, /<input id="([A-Za-z]+)"[^>]* value="([^"]*)"/g).map((m) => [m[1] ?? "", text(m[2] ?? "")]),
+      all(html, /<input id="([\w-]+)"(?! type="range")[^>]* value="([^"]*)"/g).map((m) => [
+        m[1] ?? "",
+        text(m[2] ?? ""),
+      ]),
     ),
     actions: all(
       html,

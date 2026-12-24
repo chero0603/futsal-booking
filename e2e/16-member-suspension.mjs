@@ -47,7 +47,7 @@ const member = await openPasskeyBrowser(browser);
 {
   resetThrottle();
   const mark = log.length;
-  await member.page.goto(`${B}/login/email`);
+  await member.page.goto(`${B}/login`);
   await member.page.fill("#email", JIRO.email);
   await member.page.click("text=コードを送る");
   await member.page.waitForURL(`${B}/login/email/code`);
@@ -102,14 +102,14 @@ await step(
     const login = await new Client(UA.iphone).post("/login/email", { email: JIRO.email });
     assert.equal(login.location, "/login/email/code", "コードを確かめる前は、停止を知らせない");
     const { client, res } = await codeLogin(JIRO.email);
-    assert.equal(res.location, "/?error=BANNED_USER");
+    assert.equal(res.location, "/login?error=BANNED_USER");
     assert.match((await client.get(res.location)).text, SUSPENDED);
     assert.equal((await client.get("/api/me")).status, 401);
 
     await member.page.goto(`${B}/mypage`);
-    await member.page.waitForURL(`${B}/`);
+    await member.page.waitForURL(`${B}/login`);
     await member.page.click("text=顔・指紋でログイン");
-    await member.page.waitForURL(`${B}/?error=BANNED_USER`);
+    await member.page.waitForURL(`${B}/login?error=BANNED_USER`);
     assert.match(await member.page.content(), SUSPENDED);
     assert.equal(sessions(), 0, "どの方法でも、ログインの状態を作らない");
     // パスキーの確かめが停止で断られた 403 のほかに、ブラウザのエラー（CSP 違反など）が無い
@@ -124,7 +124,7 @@ await step("停止中の会員のメールアドレスと電話番号では、�
   const before = one('SELECT count(*) AS "n" FROM "user"').n;
   // メールアドレス: コードを確かめると、新規登録ではなく停止中の会員のログインになる
   const { res } = await codeLogin(JIRO.email);
-  assert.equal(res.location, "/?error=BANNED_USER");
+  assert.equal(res.location, "/login?error=BANNED_USER");
   // 電話番号: 別のアドレスで登録を始めても、停止中の会員の番号は受け付けない
   const { client, res: started } = await codeLogin("jiro.another@example.com");
   assert.equal(started.location, "/signup");
@@ -143,7 +143,7 @@ await step("再開すると、元のログイン方法と会員情報のまま�
   const notice = await waitMail((m) => m.to === JIRO.email && /利用を再開しました/.test(m.subject), mark);
   assert.doesNotMatch(notice.body, /確認済み 5678/);
 
-  await member.page.goto(`${B}/`);
+  await member.page.goto(`${B}/login`);
   await member.page.click("text=顔・指紋でログイン");
   await member.page.waitForURL(`${B}/mypage`);
   const { client, res: back } = await codeLogin(JIRO.email);

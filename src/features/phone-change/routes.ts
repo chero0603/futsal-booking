@@ -7,7 +7,7 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { phoneForm, phoneTakenError, readForm } from "../../http/forms.ts";
 import { applyPhone, takenCheckLimit } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
-import { getSession, requireFresh } from "../../http/session.ts";
+import { getSession, requireFresh, toLogin } from "../../http/session.ts";
 import { checkFields, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
 import { phoneChangeBody } from "./views.ts";
 
@@ -21,7 +21,7 @@ const phoneChangeEntry = (c: C, errors: FieldError[] = [], phone?: string) =>
 /** 番号の無い会員だけを通す */
 const withoutPhone: MiddlewareHandler<AppEnv> = async (c, next) => {
   const s = await getSession(c);
-  if (!s) return c.redirect("/");
+  if (!s) return toLogin(c);
   if (onboarded(s.user)) return c.redirect("/mypage");
   return next();
 };

@@ -1,4 +1,4 @@
-// サービス管理者の画面: 事業者の作成・停止・再開と、代表者の招待・取り消し
+// サービス管理者の画面: 施設の作成・停止・再開と、代表者の招待・取り消し
 import { Hono } from "hono";
 import { z } from "zod";
 import { type InvitationState, invitationState, TENANT_ROLES } from "../../domain/tenant.ts";
@@ -17,12 +17,12 @@ export const tenants = new Hono<AppEnv>();
 const TENANTS = "/admin/tenants";
 const DONE_NOTICES = new Map(
   Object.entries({
-    created: "事業者を作成しました。代表者を招待してください。",
+    created: "施設を作成しました。代表者を招待してください。",
     invited:
-      "招待のメールを送りました。メールにリンクは入っていないので、事業者の画面のアドレスを本人に直接伝えてください。",
+      "招待のメールを送りました。メールにリンクは入っていないので、施設の画面のアドレスを本人に直接伝えてください。",
     cancelled: "招待を取り消しました。",
-    disabled: "事業者を停止しました。",
-    enabled: "事業者を再開しました。",
+    disabled: "施設を停止しました。",
+    enabled: "施設を再開しました。",
     failed: "操作できませんでした。今の状態を確かめて、もう一度お試しください。",
   }),
 );
@@ -33,18 +33,18 @@ const INVITATION_LABELS: Record<InvitationState, string> = {
   canceled: "取り消し済み",
 };
 const tenantStatus = (t: { disabledAt: Date | null }) => (t.disabledAt ? "停止中" : "利用中");
-/** どの画面・操作も、10 分以内のパスキーでの確認を求める（連絡先を見せ、事業者の利用を変えるため） */
+/** どの画面・操作も、10 分以内のパスキーでの確認を求める（連絡先を見せ、施設の利用を変えるため） */
 const guard = (c: C, next = TENANTS) => requireAdmin(c, { fresh: true, next });
 
 const tenantsPage = async (c: C, errors: FieldError[] = [], name = "") => {
   const list = (await c.var.store.tenants.list()).map((t) => ({ ...t, status: tenantStatus(t) }));
-  return render(c, "事業者", tenantsBody({ tenants: list, errors, name }), {
+  return render(c, "施設", tenantsBody({ tenants: list, errors, name }), {
     form: true,
     status: errors.length ? 400 : 200,
   });
 };
 
-const notFound = (c: C) => c.text("事業者が見つかりません。", 404);
+const notFound = (c: C) => c.text("施設が見つかりません。", 404);
 
 const tenantPage = async (c: C, id: string, errors: FieldError[] = [], email = "") => {
   const found = await c.var.store.tenants.find(id);

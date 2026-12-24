@@ -329,7 +329,7 @@ test("入力のあとに、同じメールアドレスの会員ができたと�
       app.db.prepare('UPDATE "account" SET "accountId" = ?').run("U-1");
     }
     const res = await tab.post("/signup/verify", { otp: lastCode(app) });
-    assert.equal(res.location, "/?error=signup_registered", `同じアカウント: ${sameAccount}`);
+    assert.equal(res.location, "/login?error=signup_registered", `同じアカウント: ${sameAccount}`);
     assert.deepEqual(rows(app, "session", "id"), []);
     assert.deepEqual(rows(app, "account", "id").length, sameAccount ? 1 : 0);
     assert.deepEqual([tab.cookies.has("signup"), draft(app)], [false, null]);
@@ -339,14 +339,14 @@ test("入力のあとに、同じメールアドレスの会員ができたと�
 
 test("会員を作るところで、同じメールアドレスかアカウントの登録が先に済んでいたとき: 知らせて、途中の情報を消す", async (t) => {
   for (const [take, location] of [
-    [(app: App) => addMember(app, { email: NEW }), "/?error=signup_registered"],
+    [(app: App) => addMember(app, { email: NEW }), "/login?error=signup_registered"],
     [
       (app: App) => {
         addMember(app);
         addAccount(app, "line");
         app.db.prepare('UPDATE "account" SET "accountId" = ?').run("U-1");
       },
-      "/?error=signup_account_registered",
+      "/login?error=signup_account_registered",
     ],
   ] as const) {
     t.mock.timers.reset();
@@ -385,8 +385,8 @@ test("登録の途中の情報が無いか、期限が切れているときの�
   const { app, tab, tick } = await signingUp(t, LINE);
   const guest = app.browser();
   for (const [browser, location] of [
-    [guest, "/"],
-    [tab, "/?error=signup_expired"],
+    [guest, "/login"],
+    [tab, "/login?error=signup_expired"],
   ] as const) {
     if (browser === tab) tick(60 * MINUTE);
     const cookie = tab.cookies.get("signup") ?? "";
@@ -401,20 +401,20 @@ test("登録の途中の情報が無いか、期限が切れているときの�
       assert.equal((await open()).location, location);
     }
   }
-  assert.equal((await guest.post("/signup/cancel")).location, "/");
+  assert.equal((await guest.post("/signup/cancel")).location, "/login");
 });
 
 test("登録の途中の情報が読めないときは、期限切れと同じ案内をする", async (t) => {
   const { app, tab } = await signingUp(t, LINE);
   app.db.exec(`UPDATE "verification" SET "value" = '{'`);
-  assert.equal((await tab.get("/signup")).location, "/?error=signup_expired");
+  assert.equal((await tab.get("/signup")).location, "/login?error=signup_expired");
   assert.equal(tab.cookies.has("signup"), false);
 });
 
 test("登録をやめると、途中の情報と Cookie が消える。ログイン中に新規登録の画面を開けば、マイページへ", async (t) => {
   const { app, tab } = await signingUp(t, LINE);
   assert.deepEqual(screen(await tab.get("/signup")).actions.at(-1), "/signup/cancel 登録をやめる");
-  assert.equal((await tab.post("/signup/cancel")).location, "/?done=signup_cancelled");
+  assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
   assert.deepEqual([tab.cookies.has("signup"), draft(app)], [false, null]);
   addMember(app);
   await signIn(app, tab);
