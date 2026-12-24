@@ -1,7 +1,6 @@
 // アイコンの画像。Cloudflare Images で 512×512 の WebP に作り直し（EXIF などのメタデータは WebP の出力で落ちる）、
 // 推測できない乱数のキー（base64url の 43 文字。src/domain/hash.ts の randomToken）で R2 に置く。元の画像は置かない。
 // キーは会員の ID を含まず、登録のたびに新しくする。配信の URL は /icons/<キー>.webp（src/features/icons/routes.ts）
-import type { Logger } from "./log.ts";
 import { z } from "zod";
 import {
   ICON_FETCH_TIMEOUT_MS,
@@ -11,20 +10,29 @@ import {
   iconImagesFailure,
 } from "../domain/icon.ts";
 import { randomToken } from "../domain/hash.ts";
+import { userStore } from "./db/users.ts";
+import type { Logger } from "./log.ts";
 
 const draftKey = (key: string) => `drafts/${key}.webp`;
+const objectKey = (key: string) => `icons/${key}.webp`;
 
-/** 登録の有効期間を過ぎた一時画像だけを、取り消し処理が途切れたものも含めて回収する。 */
-export async function cleanupDrafts(bucket: R2Bucket, now: Date) {
+/**
+ * 会員が使っていない画像を、すべて消す（1 日 1 回）。登録の途中でやめた人の画像と、変更や退会のときに消し損ねた画像が残るため。
+ * 置いてから 2 時間までのものは、登録の途中（1 時間まで）か、これから会員に付けるところかもしれないので、残す。このバケットに置くのは、
+ * アイコンの画像だけ
+ */
+export async function cleanupIcons(db: D1Database, bucket: R2Bucket, now: Date) {
+  const used = new Set((await userStore(db).iconKeys()).map(objectKey));
   let cursor: string | undefined;
   do {
-    const page: R2Objects = await bucket.list({ prefix: "drafts/", ...(cursor ? { cursor } : {}) });
-    const expired = page.objects.filter((o) => o.uploaded.getTime() < now.getTime() - 2 * 3600_000).map((o) => o.key);
-    if (expired.length) await bucket.delete(expired);
+    const page: R2Objects = await bucket.list(cursor ? { cursor } : {});
+    const unused = page.objects
+      .filter(({ key, uploaded }) => uploaded.getTime() < now.getTime() - 2 * 3600_000 && !used.has(key))
+      .map(({ key }) => key);
+    if (unused.length) await bucket.delete(unused);
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
 }
-const objectKey = (key: string) => `icons/${key}.webp`;
 
 /** Images の誤り（ImagesError）の番号。番号の無い誤りは undefined */
 const imagesErrorCode = z.object({ code: z.number() }).transform((e) => e.code);
@@ -62,17 +70,13 @@ export function iconStore(bucket: R2Bucket, images: ImagesBinding, log: Logger) 
       await bucket.put(draft ? draftKey(key) : objectKey(key), webp, { httpMetadata: { contentType: "image/webp" } });
       return { key };
     },
-    /**
-     * 置いた画像を消す。消せなかったら false を返し、運営が手で消せるようにキーをログに出す（docs/production.md
-     * 「不適切なアイコンを消すとき」の 2）。キーは推測できない乱数で、会員の情報は含まない
-     */
+    /** 置いた画像を消す。消せなかったら false（だれも使っていない画像なら、cleanupIcons が後で消す） */
     async remove(key: string, draft = false): Promise<boolean> {
       try {
         await bucket.delete(draft ? draftKey(key) : objectKey(key));
         return true;
       } catch {
-        if (draft) log.emit({ event: "icon.draft_delete_failed" });
-        else log.publicDeleteFailed(key);
+        log.emit({ event: "icon.delete_failed" });
         return false;
       }
     },

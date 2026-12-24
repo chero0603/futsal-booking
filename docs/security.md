@@ -36,8 +36,8 @@
 - 表の「ログ」はルート固有の項目です。「なし」でも、5xx 応答は共通の `http.failed`（原因を記録済みなら重複させない）、通知の失敗は通知処理のイベントで記録します。`/api/auth/*` の例外は better-call の標準エラー出力に渡さず、API 固有の応答と転送は維持します。
 - HTML と JSON の応答には `Cache-Control: no-store`、すべての応答にセキュリティのヘッダー（CSP・`X-Frame-Options`・`Referrer-Policy` など。`src/http/headers.ts`）を付けます
 - POST は、ほかのサイトからの送信を拒否します（`hono/csrf`。`src/app.ts`）
-- 診断ログは固定イベントの JSON（UTF-8 で 1 KiB 以内）。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。処理ごとに先着4種類を各1回、抑えた追加分を `log.summary` にまとめます。公開画像の削除失敗だけは毎回、復旧用の `icon_key` を残します（`docs/production.md`「不適切なアイコンを消すとき」）。下書きキー、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。基盤側の付加情報・自動ログは別に公開前の確認が必要です
-- 会員本人の操作は、成功したときだけ操作の記録（`auditLog`）に端末名つきで残します（表の「ログ」の「記録」）。メールアドレス・電話番号の変更は画面が、ほかは `src/infra/member-audit.ts` が書きます。書けなくても操作は止めず `audit.write_failed` を出します。IP・連絡先・お名前・User-Agent は残しません
+- 診断ログは固定イベントの JSON（UTF-8 で 1 KiB 以内）。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。処理ごとに先着4種類を各1回、抑えた追加分を `log.summary` にまとめます。画像のキー（URL が分かる）、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。基盤側の付加情報・自動ログは別に公開前の確認が必要です
+- 会員本人の操作は、成功したときだけ操作の記録（`auditLog`）に端末名つきで残します（表の「ログ」の「記録」）。メールアドレス・電話番号の変更は画面が、ほかは `src/infra/member-audit.ts` が書きます。書けなくても操作は止めず `audit.write_failed` を出します。退会だけは、会員を消すのと同じトランザクションで書きます。IP・連絡先・お名前・User-Agent は残しません
 - Cookie はすべて `HttpOnly`・`SameSite=Lax`、https では `Secure` です。画面をまたいで覚える値は暗号化し（`src/http/cookies.ts`。中身は利用者にも読めない）、そのほかは乱数です。最後に見た地域の番号（`area`）だけは、だれのものか分からない値なので、そのまま置きます
 - 接続元の IP アドレスから推定した都道府県（Cloudflare が付ける `cf.regionCode`）は、新しい端末からのログインの知らせのメールと、さがす画面（`/`）のはじめに出す地域にだけ使います。さがす画面で推定したものは、D1・Cookie・ログに残しません
 - `/login` で始まるルートは、URL の `next`（終わった後に戻る画面）も受け取ります。受け付けるのは、予約・イベントの申し込み・キャンセル待ちを確かめる画面（`/f/<名前>/book?…` など）・予約した後の画面（`/f/<名前>/booked/…`）・予約の一覧（`/reservations`）・店頭の QR で受付する画面（`/f/<名前>/in/…`）だけです（`src/http/session.ts` の `nextOf`）。`next` があれば、ログインの後も、会員でない人がメールのコードを確かめた後も、表の `/mypage` の代わりにそこへ送ります。LINE・Google から会員登録をする間は、登録の途中の情報（D1）に入れて持ちます
@@ -76,14 +76,14 @@
 | `GET` `POST` `/unlink/:provider{line\|google}` | なし | 確認の画面、`/mypage?done=unlinked` | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent` |
 | `GET` `/passkeys/add` | なし | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
-| `GET` `POST` `/account/delete` | なし | 確認の画面（これからの予約があれば、退会できないことの案内）、`/login?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 退会失敗は `account.delete_failed` と `upstream_status`（応答本文は記録しない）。記録（退会。1 年残す） | セッションを消す |
+| `GET` `POST` `/account/delete` | なし | 確認の画面（これからの予約があれば、退会できないことの案内）、`/login?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 記録（退会。1 年残す） | セッションと端末（`mdev`）を消す |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON）。未ログインは 401 | なし | なし | なし |
 | `GET` `POST` `/api/auth/*` | Better Auth の API（下の表） | Better Auth の応答 | 新しい端末の通知（ログインのとき） | 記録（下の表）。5xx は共通の診断ログ | セッション・端末・登録の途中・Better Auth の state など |
 
 ### /api/auth で開いている API
 
-表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わないセッションを 1 つ・すべて消す API は `disabledPaths` で閉じています（`src/infra/auth.ts`。e2e「画面から呼ぶ API は /api/auth から直接は呼べない」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth を更新して API が増えると、`test/routes-doc.test.ts` が表の書き忘れを止めます。「使わない」は、このアプリの画面からは呼ばないものです。
+表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わない API（退会、セッションを 1 つ・すべて消す）は `disabledPaths` で閉じています（`src/infra/auth.ts`。e2e「画面から呼ぶ API は /api/auth から直接は呼べない」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth を更新して API が増えると、`test/routes-doc.test.ts` が表の書き忘れを止めます。「使わない」は、このアプリの画面からは呼ばないものです。
 
 | API | 受け取る値 | 返す値 | 送るメール | ログ | 置く Cookie | 守り |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -107,8 +107,6 @@
 | `POST` `/api/auth/update-session` | 追加の項目 | 更新する | なし | なし | なし | 基本の項目は変えられない（使わない） |
 | `POST` `/api/auth/link-social` | provider・戻り先 | LINE・Google の認可の画面の URL | ID トークンなら会員情報変更通知 | ID トークンなら記録（追加） | state | 本人確認（10 分以内）が要る（`hooks.before`）。戻り先は同じオリジンだけ（画面は `/link/:provider` から呼ぶ） |
 | `POST` `/api/auth/unlink-account` | providerId | ログイン方法を外す | 成功後に会員情報変更通知 | 記録（LINE・Google の解除） | なし | 本人確認が要る。直接呼ぶと最後のログイン方法も外せる（下の「残る危険」）（画面は `/unlink/:provider` から呼ぶ） |
-| `POST` `/api/auth/delete-user` | なし | 本人を退会させる。これからの予約があれば断る | 成功後、削除前の確認済みアドレスへ退会完了通知 | 記録（退会） | セッションを消す | 本人確認（10 分以内）が要る（画面は `/account/delete` から呼ぶ） |
-| `GET` `/api/auth/delete-user/callback` | トークン | 断る | なし | なし（5xx は共通の診断ログ） | なし | 退会の確認メールを使わないので、トークンができない |
 | `POST` `/api/auth/sign-up/email` | メールアドレス・パスワード・表示名 | 断る | なし | なし（5xx は共通の診断ログ） | なし | パスワードを有効にしていない。会員の作成も止める（e2e「パスワードの API は使えず…」） |
 | `POST` `/api/auth/sign-in/email` | メールアドレス・パスワード | 断る | なし | なし（5xx は共通の診断ログ） | なし | パスワードを有効にしていない（e2e） |
 | `POST` `/api/auth/request-password-reset` | メールアドレス | 断る | なし | なし（5xx は共通の診断ログ） | なし | パスワードの再設定のメールを設定していない（e2e） |
@@ -135,7 +133,7 @@
 | (8) 回数制限の抜け道 | IP は Cloudflare が付ける `cf-connecting-ip` だけを使い、IPv6 は /64 をまとめて 1 つと数える（アドレスを変えてすり抜けられないように。Better Auth の制限と同じ）。送信は宛先ごと・IP ごと、ほかの会員のものかの確かめは IP ごと（1 時間に 30 回）、Better Auth の API は IP ごと | e2e「コードの再送」「ほかの会員が登録している電話番号は…」、単体 `test/throttle.test.ts`・`test/taken-check.test.ts` |
 | (9) 他サイトからの送信・オープンリダイレクト | `hono/csrf` と Better Auth の `trustedOrigins`。本人確認の戻り先は決まったパスだけで、ログインの後は、マイページか上の `next` だけ（`src/http/session.ts`）。Better Auth の API に渡す戻り先も同じオリジンだけ | e2e「他サイトからのフォーム送信は 403」「情報漏えいの確認: 戻り先にほかのサイトを渡しても、そこへは転送しない」、単体 `test/login-next.test.ts` |
 | (10) キャッシュと `Referrer-Policy` | HTML と JSON に `no-store`。`Referrer-Policy: strict-origin-when-cross-origin`。URL に個人情報を入れない | e2e「情報漏えいの確認: HTML と JSON の応答はすべて no-store…」「ログイン画面とセキュリティヘッダー」 |
-| (12) アイコンの画像 | 形式は拡張子ではなく中身で決め、JPEG・PNG・WebP・GIF だけを受け付ける（SVG は中にスクリプトを持てるので受け付けない）。10MB・縦横それぞれ 12,000 ピクセル・縦×横 1 億ピクセルまで。保存する前に必ず 512×512 の WebP に作り直し、EXIF（撮影場所など）と元の画像は残さない。配信は `image/webp` と `nosniff` で、キーは推測できない乱数（会員の ID を含まず、登録のたびに変える）。登録は同じ会員で 1 日 20 回まで（変換の費用を抑える）。変更・削除・退会で前の画像を消し（変換のあいだに退会したら、置いた画像も消す）、ブラウザーなどには使うたびに確かめ直させるので、消した画像は前の URL では見られない。Better Auth の `image` は応答から外す（`src/infra/schema.ts`） | 単体 `test/icon.test.ts`・`test/icon-screens.test.ts`、e2e「JavaScript なしでアイコンを登録すると…」「JavaScript があれば、丸い枠の中で…」「退会すると会員情報と関連データが消え…」 |
+| (12) アイコンの画像 | 形式は拡張子ではなく中身で決め、JPEG・PNG・WebP・GIF だけを受け付ける（SVG は中にスクリプトを持てるので受け付けない）。10MB・縦横それぞれ 12,000 ピクセル・縦×横 1 億ピクセルまで。保存する前に必ず 512×512 の WebP に作り直し、EXIF（撮影場所など）と元の画像は残さない。配信は `image/webp` と `nosniff` で、キーは推測できない乱数（会員の ID を含まず、登録のたびに変える）。登録は同じ会員で 1 日 20 回まで（変換の費用を抑える）。変更・削除・退会で前の画像を消し（変換のあいだに退会したら、置いた画像も消す。消し損ねても、だれも使っていない画像は、毎日の掃除で消える。`src/infra/icons.ts` の `cleanupIcons`）、ブラウザーなどには使うたびに確かめ直させるので、消した画像は前の URL では見られない。Better Auth の `image` は応答から外す（`src/infra/schema.ts`） | 単体 `test/icon.test.ts`・`test/icon-screens.test.ts`、e2e「JavaScript なしでアイコンを登録すると…」「JavaScript があれば、丸い枠の中で…」「退会すると会員情報と関連データが消え…」 |
 | (13) LINE・Google の画像の取り込み（ほかの場所への接続） | 新規登録のために認証から戻ったときに、LINE・Google の ID トークンの `picture` を取りに行く。https で、LINE は `profile.line-scdn.net`、Google は `lh3`〜`lh6.googleusercontent.com` だけ（ポートの指定・利用者名つきは受け付けない。`src/domain/icon.ts` の `iconSourceUrl`）。転送は追わず、3 秒・10MB で打ち切る（大きさを申告しない応答も読んだ分で数える）。取れた画像は自分で登録したときと同じ判定と作り直しを通し、登録中は本人の Cookie でだけ読める非公開の一時画像にする。登録完了時に別のキーで公開する。配信元 URL は保存も表示もしない。取り込めなくても登録は完了する。取り込みの失敗は URL を含めずにログに出す | 単体 `test/icon.test.ts`・`test/signup.test.ts`・`test/social-icon.test.ts` |
 | (11) 同時に送ったときの二重登録 | `user` の `email`・`phoneNumber`、`account` の（`providerId`・`accountId`）の一意の制約。完了のときに確かめ直して、どれと重なったかを知らせる | e2e「新規登録の途中: …ほかの端末で先に済んだら会員を増やさない」「登録の完了の時点で、同じ LINE・Google のアカウントの会員がすでにあれば…」 |
 
@@ -153,7 +151,7 @@
 | 新規登録のお知らせのメールは、ふだんの通知と同じ送り方（打ち切りなし、SES の 429・5xx は 10 回まで送り直す）なので、SES や SMTP が不調なときは、確認コード（5 秒で打ち切り、送り直しは 2 回まで）と応答時間がずれ、会員のアドレスか分かりうる（low） | ふだんの状態では同じ応答で、宛先ごと・IP ごとの回数制限がある | 送り先のサービスが不調なときだけのずれ。直すなら、お知らせも確認コードと同じ送り方にする |
 | `/api/auth/unlink-account` を直接呼ぶと、最後のログイン方法も外せる（low） | 本人確認（10 分以内）が要る | 本人の操作で本人が困るだけ（画面は `canRemove` で止める）。直すなら、`/unlink-account` を `disabledPaths` に入れる |
 | アイコンの URL を知る人は、ログインしていなくても画像を見られる（low） | URL は推測できない乱数で、会員の ID を含まず、登録のたびに変わる | ほかの会員に見せるための画像で、本人が選んで登録する（docs/rules.md「ユーザーネームとアイコン」） |
-| アイコンの変更・退会のときに、R2 の障害で前の画像を消し損ねると、前の URL を知る人はその画像を見られる（low） | 消し損ねたキーをログに出し、運営が手で消す（`docs/production.md`「不適切なアイコンを消すとき」の 2）。削除の画面は、画像を消せなければアイコンを外さない | 変更・退会は、会員の情報を先に変えないと、新しいアイコンや退会を止めることになる。直すなら、消し損ねたキーを D1 に残して、あとで消し直す |
+| アイコンの変更・退会のときに、R2 の障害で前の画像を消し損ねると、次の毎日の掃除までは、前の URL を知る人はその画像を見られる（low） | URL は推測できない乱数。削除の画面は、画像を消せなければアイコンを外さない | 変更・退会は、会員の情報を先に変えないと、新しいアイコンや退会を止めることになる |
 | Google・LINE が画像の配信元を変えると、新規登録でアイコンを取り込めなくなる（low） | 取り込めなくても登録は完了し、アイコンはあとで登録できる | 配信元を広く許すと、ほかの場所へ取りに行かせる余地が増える。配信元は ID トークンの `picture` から確かめて足す |
 | 確認コードをメールの件名に入れているので、ロック画面の通知などに出る（low） | コードは 5 分で無効、3 回まで | 入力しやすさのため（多くのサービスと同じ）。直すなら、件名からコードを外す |
 | 確認コードを塩なしの SHA-256 で D1 に置いている（6 桁なので、D1 の写しがあれば戻せる）（low） | コードは 5 分で無効。D1 は Cloudflare の中だけ | D1 の写しを持つ人には、ほかの情報も見える。直すなら、Better Auth の `storeOTP` を `"encrypted"` にする |

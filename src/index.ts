@@ -4,7 +4,7 @@ import { handle } from "./app.ts";
 import { loadBindings } from "./config.ts";
 import type { Env } from "./env.ts";
 import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
-import { cleanupDrafts } from "./infra/icons.ts";
+import { cleanupIcons } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
 import { sendMail } from "./infra/mail.ts";
 import { dispatch, EVERY_FIVE_MINUTES } from "./infra/notification-outbox.ts";
@@ -33,7 +33,7 @@ export default {
     const log = createLogger("cron");
     if (controller.cron === "23 18 * * *")
       ctx.waitUntil(
-        Promise.all([cleanup(env.DB), cleanupDrafts(env.ICONS, new Date())])
+        Promise.all([cleanup(env.DB), cleanupIcons(env.DB, env.ICONS, new Date())])
           .catch(() => {
             log.emit({ event: "cleanup.failed" });
             throw new Error("cleanup.failed");

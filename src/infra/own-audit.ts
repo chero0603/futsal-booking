@@ -9,7 +9,7 @@ import { auditLogStore } from "./db/audit-log.ts";
 
 /**
  * ログイン中の人が Better Auth の API で行う操作を残すフックと、それを使わずに残すときの record。actions は、API のパスと操作。
- * ログアウトと退会は済むとセッションが無くなるので、どれも始める前に本人を控え、成功したら記録する
+ * ログアウトは済むとセッションが無くなるので、どれも始める前に本人を控え、成功したら記録する
  */
 export function ownAudit(DB: D1Database, emit: Emit, actions: ReadonlyMap<string, OwnAction>) {
   const record = (action: OwnAction, userId: string, userAgent: string | null | undefined) =>

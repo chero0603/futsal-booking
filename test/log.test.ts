@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
-import { httpStatus, iconKey, isLogEvent, logOperations } from "../src/domain/log.ts";
+import { httpStatus, isLogEvent, logOperations } from "../src/domain/log.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { iconStore } from "../src/infra/icons.ts";
 import { memoryR2, fakeImages } from "./icons.ts";
@@ -49,12 +49,12 @@ test("UTF-8 で 1 KiB を超える候補は log.oversize に縮める", () => {
     (line) => lines.push(line),
     () => time,
   );
-  log.emit({ event: "account.delete_failed", upstream_status: 503 });
+  log.emit({ event: "http.failed", http_status: 503 });
   assert.equal(lines.length, 1);
   const line = lines[0] ?? "";
   assert.ok(new TextEncoder().encode(line).length <= 1024);
   assert.match(line, /"event":"log\.oversize"/);
-  assert.doesNotMatch(line, /upstream_status|account\.delete_failed/);
+  assert.doesNotMatch(line, /http_status|http\.failed/);
 });
 
 test("出力障害でも継続する", () => {
@@ -65,24 +65,20 @@ test("出力障害でも継続する", () => {
   log.finish();
 });
 
-test("未定義イベントと不正な状態を除外し、復旧キーは通常枠とは別に記録する", () => {
+test("未定義イベントと不正な状態を除外し、4 種類までを 1 回ずつ記録する。残りは数だけにする", () => {
   const lines: string[] = [];
   const log = createLogger("http", (line) => lines.push(line));
   Reflect.apply(log.emit, undefined, [{ event: "toString", secret: "秘密" }]);
-  log.emit({ event: "account.delete_failed", upstream_status: 999 });
+  log.emit({ event: "http.failed", http_status: 999 });
   log.emit({ event: "signup.finish_failed" });
   log.emit({ event: "signup.complete_failed" });
-  log.emit({ event: "icon.draft_delete_failed" });
+  log.emit({ event: "icon.delete_failed" });
+  log.emit({ event: "icon.delete_failed" });
   log.emit({ event: "icon.preview_failed" });
-  const key = "k".repeat(43);
-  log.publicDeleteFailed(key);
-  log.publicDeleteFailed(key);
-  log.publicDeleteFailed("秘密");
   log.finish(503);
-  assert.equal(lines.length, 8);
-  assert.doesNotMatch(lines.join(""), /秘密|toString|upstream_status|icon\.preview_failed|http\.failed/);
-  assert.equal(lines.filter((line) => line.includes(key)).length, 2);
-  assert.match(lines.at(-1) ?? "", /"suppressed":1/);
+  assert.equal(lines.length, 5);
+  assert.doesNotMatch(lines.join(""), /秘密|toString|http_status|icon\.preview_failed/);
+  assert.match(lines.at(-1) ?? "", /"suppressed":2/);
 });
 
 test("応答だけの5xxも一度だけ記録する", () => {
@@ -96,32 +92,27 @@ test("応答だけの5xxも一度だけ記録する", () => {
   assert.equal(lines.length, 2);
   assert.match(lines[0] ?? "", /"http_status":502/);
 });
-test("R2 で削除できない下書きのキーは形式が正しくても出さない", async () => {
+test("R2 で削除できない画像のキーは、ログに出さない（キーから画像が見られるため）", async () => {
   const r2 = memoryR2();
   r2.faults.delete = true;
-  const lines: string[] = [];
-  const icons = iconStore(
-    r2.binding,
-    fakeImages().binding,
-    createLogger("http", (line) => lines.push(line)),
-  );
-  const key = "d".repeat(43);
-  assert.equal(await icons.remove(key, true), false);
-  assert.match(lines.join(""), /icon\.draft_delete_failed/);
-  assert.ok(!lines.join("").includes(key));
+  for (const draft of [false, true]) {
+    const lines: string[] = [];
+    const icons = iconStore(
+      r2.binding,
+      fakeImages().binding,
+      createLogger("http", (line) => lines.push(line)),
+    );
+    const key = "d".repeat(43);
+    assert.equal(await icons.remove(key, draft), false);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0] ?? "", /"event":"icon\.delete_failed"/);
+    assert.ok(!lines[0]?.includes(key));
+  }
 });
 
 test("HTTP の状態コードは 100〜599 の整数だけを記録する", () => {
   assert.deepEqual([100, 503, 599].map(httpStatus), [100, 503, 599]);
   assert.deepEqual([99, 600, 500.5, Number.NaN].map(httpStatus), [undefined, undefined, undefined, undefined]);
-});
-
-test("公開画像の復旧キーは 43 文字の URL 安全な文字のときだけ残す", () => {
-  const key = "aZ09_-".repeat(7) + "x";
-  assert.equal(iconKey(key), key);
-  for (const bad of [key.slice(1), key + "x", "+".repeat(43), "a".repeat(42) + "/", "会員@example.jp"]) {
-    assert.equal(iconKey(bad), undefined);
-  }
 });
 
 test("記録するのは定めたイベントだけで、どれも処理名を持つ", () => {

@@ -586,19 +586,19 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
 
 test("入口: 毎日の掃除は、終わるまで続くよう実行環境に渡す", async (t) => {
   t.mock.method(console, "log", () => {});
-  const { db, binding } = memoryD1();
-  db.exec(`INSERT INTO "verification" VALUES ('v', 'a', '', '2020-01-01T00:00:00.000Z', 'd', 'd')`);
   const app = startApp(t);
+  const { db } = app;
+  db.exec(`INSERT INTO "verification" VALUES ('v', 'a', '', '2020-01-01T00:00:00.000Z', 'd', 'd')`);
+  addMember(app, { iconKey: "live" });
   const env = {
-    DB: binding,
+    DB: app.bindings.DB,
     ICONS: app.bindings.ICONS,
     IMAGES: app.bindings.IMAGES,
     APP_NAME: "会員",
     BASE_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "x".repeat(32),
   };
-  app.icons.set("drafts/old.webp", new Uint8Array());
-  app.icons.set("icons/live.webp", new Uint8Array());
+  for (const key of ["drafts/old", "icons/old", "icons/live"]) app.icons.set(`${key}.webp`, new Uint8Array());
   worker.scheduled({ scheduledTime: 0, cron: "23 18 * * *", noRetry: () => {} }, env, app.context);
   await app.settle();
   assert.deepEqual([...app.icons.keys()], ["icons/live.webp"]);

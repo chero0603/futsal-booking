@@ -96,8 +96,8 @@ begin
 end;
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。
--- 予約の記録は、施設に残す（退会の画面と API の、どちらで退会しても通る。登録の途中で作り損ねた会員を消すときは、先に
--- 「確かめていない」に戻して、ここで消えないようにする。src/infra/signup-completion.ts）
+-- 予約の記録は、施設に残す（登録の途中で作り損ねた会員を消すときは、先に「確かめていない」に戻して、ここで消えないように
+-- する。src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
   delete from "eventWait" where "customerId" in (
