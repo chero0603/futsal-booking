@@ -313,12 +313,12 @@ test("役割を変えた後の記録に失敗しても、担当者になった�
   assert.equal((await (await staffTab(app, "admin@example.jp")).get(TENANT)).status, 200);
 });
 
-test("役割の変更が断られるか、途中で失敗したら、止まっている担当者は、止まったまま", async (t) => {
+test("役割の変更が断られるか、途中で失敗したら、止まっている担当者は、止まったまま。外部スタッフにするときも同じ", async (t) => {
   const { app, after } = await opened(t);
   addStaff(app, "s3", "owner2@example.jp", "t1", "owner");
   const owner = await after(100);
   const sato = await staffTab(app, SATO);
-  const change = () => owner.post(`${STAFFING}/members/s2-t1/role`, { role: "admin" });
+  const change = (role: string) => owner.post(`${STAFFING}/members/s2-t1/role`, { role });
   const isStopped = async () => {
     assert.deepEqual(rows(app, "tenantMember", "role", "renewedAt")[1], ["member", null]);
     assert.equal((await sato.get(TENANT)).status, 403);
@@ -326,17 +326,23 @@ test("役割の変更が断られるか、途中で失敗したら、止まっ�
   app.hook.before = (sql) => {
     if (sql.startsWith('update "tenantMember"')) throw new Error("D1 の障害");
   };
-  assert.equal((await change()).status, 500);
+  for (const role of ["admin", "external"]) assert.equal((await change(role)).status, 500);
   app.hook.before = () => {};
   await isStopped();
   // 画面で確かめた後、Better Auth が確かめる前に、操作している人が担当者に変えられる
-  app.hook.before = (sql) => {
-    if (sql.includes('"tenantMember"."userId" = ?'))
-      app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
-  };
-  assert.equal((await change()).location, `${STAFFING}?done=refused`);
-  app.hook.before = () => {};
-  await isStopped();
+  for (const role of ["admin", "external"]) {
+    app.hook.before = (sql) => {
+      if (sql.includes('"tenantMember"."userId" = ?'))
+        app.db.exec(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = 's1-t1'`);
+    };
+    assert.equal((await change(role)).location, `${STAFFING}?done=refused`);
+    app.hook.before = () => {};
+    app.db.exec(`UPDATE "tenantMember" SET "role" = 'owner' WHERE "id" = 's1-t1'`);
+    await isStopped();
+  }
+  // 変えられたら、その日から数え直す
+  assert.equal((await change("external")).location, `${STAFFING}?done=changed`);
+  assert.match((await listed(owner)).join(), /外部スタッフ 使える期間 あと90日 /);
 });
 
 test("残りが 14 日を切った担当者がいると、代表者と管理者の「今日」に知らせが出る。担当者には出ない", async (t) => {

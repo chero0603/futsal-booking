@@ -181,9 +181,13 @@ staffing.post(
     const { api } = c.var.staffAuth;
     const headers = c.req.raw.headers;
     const { tenants, auditLog } = c.var.store;
-    // 担当者にするときは、役割より先に、使える期間を数え直す。後にすると、間で失敗したとき、前の日時のまま担当者になり、すぐ使えなく
-    // なることがある。いまは期限の無い人なので、先に数え直しておいて、役割を変えられなくても、何も変わらない
-    if (to && !isManager(to)) await tenants.restart(o.tenant.id, target.id);
+    // 期限のある役割にするときは、使える期間を数え直す。いま期限の無い人なら、役割より先に。後にすると、間で失敗したとき、前の日時の
+    // まま期限がつき、すぐ使えなくなることがある。もう期限のある人なら、役割を変えた後に。先にすると、変えられなかったときに、
+    // 止まっている人が、また使えるようになる
+    const restartIf = async (when: boolean) => {
+      if (when && to && !isManager(to)) await tenants.restart(o.tenant.id, target.id);
+    };
+    await restartIf(isManager(target.role));
     const res = to
       ? await api.updateMemberRole({
           body: { memberId: target.id, role: to, organizationId: o.tenant.id },
@@ -196,6 +200,7 @@ staffing.post(
           asResponse: true,
         });
     if (!res.ok) return done(c, o, "refused");
+    await restartIf(!isManager(target.role));
     const action = to ? "staff.change_role" : "staff.remove";
     await auditLog.record(action, staffActor(c, o), target.userId);
     return changedPage(c, o, target, to);

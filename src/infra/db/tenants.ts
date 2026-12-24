@@ -114,7 +114,7 @@ export const tenantStore = (db: D1Database) => ({
   renew: (tenantId: string, member: { id: string; userId: string }, actor: Actor, now = new Date()) =>
     change(db, restart(db, tenantId, member.id, now), recordIfChanged(db, "staff.renew", actor, member.userId, now)),
 
-  /** 担当者にするときに、その日から数え直す（役割を変えたことは、変えた後に記録する） */
+  /** 期限のある役割にするときに、その日から数え直す（役割を変えたことは、変えた後に記録する） */
   restart: async (tenantId: string, memberId: string, now = new Date()) => {
     await restart(db, tenantId, memberId, now).run();
   },
