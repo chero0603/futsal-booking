@@ -68,7 +68,7 @@
       "create": {
         "kit.config.json": {
           "project": { "owner": "", "number": 0 },
-          "securityReviewPaths": [".github/"],
+          "securityReviewPaths": [".github/", "docs/dev-process.md"],
           "docs": { "devProcess": "docs/dev-process.md" }
         },
         "AGENTS.md": "kit/github/agents.template.md"

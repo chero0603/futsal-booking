@@ -706,10 +706,10 @@ test("検査だけで書き出した先の .kit-version に github を足して 
 
     const config: unknown = JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8"));
     assert.ok(isRecord(config));
-    const paths = [...reviewPaths(JSON.stringify(config)), ".github/"];
+    const paths = [...reviewPaths(JSON.stringify(config)), ".github/", "docs/dev-process.md"];
     write(dest, "kit.config.json", `${JSON.stringify({ ...config, securityReviewPaths: paths }, null, 2)}\n`);
     gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "審査の対象に .github/ を足す");
+    gitIn(dest, "commit", "-qm", "挙がったパスを審査の対象に足す");
     const again = exportTo(dest, "--update");
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.doesNotMatch(again.stdout, /securityReviewPaths/);
@@ -1260,6 +1260,16 @@ test("このリポジトリと、書き出した先（中核のひな形と Node
       assert.deepEqual(securityReviewFiles(changed, exported), changed, `書き出した先 ${args.join(" ")}`);
     });
   }
+});
+
+test("このリポジトリと、github のプリセットで書き出した先では、審査で止める基準を書いた docs/dev-process.md を変えた PR で、セキュリティの審査も行う", () => {
+  const changed = ["docs/dev-process.md"];
+  assert.deepEqual(securityReviewFiles(changed, reviewPaths(read("kit.config.json"))), changed, "このリポジトリ");
+  withTemp((dest) => {
+    assert.equal(exportTo(dest, "--preset", "github").status, 0);
+    const exported = reviewPaths(readFileSync(join(dest, "kit.config.json"), "utf8"));
+    assert.deepEqual(securityReviewFiles(changed, exported), changed, "書き出した先");
+  });
 });
 
 test("このリポジトリと、Node のプリセットで書き出した先では、.npmrc を変えた PR で セキュリティの審査も行う", () => {
