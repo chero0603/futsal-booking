@@ -2,57 +2,19 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { feeText, sortFees } from "../../domain/cancel-fee.ts";
-import { clock, closedDays, DAY_END, daysText, rateLine, SLOT } from "../../domain/court-rate.ts";
+import { clock, closedDays, DAY_END, daysText, rateLine } from "../../domain/court-rate.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
-import { dayText, lastDay, schedule, startTimes, WEEK, weekdayText, weekOf } from "../../domain/schedule.ts";
+import { dayText, fullDate, lastDay, schedule, startTimes, WEEK, weekOf } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { render } from "../../http/render.ts";
+import { boardOf, dayId } from "../../http/schedule.ts";
 import { guideBody, scheduleBody, slotBody } from "./views.ts";
 
 export const facility = new Hono<AppEnv>();
 
 type Facility = NonNullable<Awaited<ReturnType<C["var"]["store"]["facilities"]["findPublic"]>>>;
 
-/** 読み上げる時刻（例: 19時30分） */
-const spoken = (minutes: number) => `${Math.floor(minutes / 60)}時${minutes % 60 ? `${minutes % 60}分` : ""}`;
-/** 日付（例: 12月25日（金）） */
-const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date)}）`;
-/** 表の日の見出しの id（日付を押すと、ここへ移る） */
-const dayId = (date: string) => `d-${date}`;
 const phoneLink = (phone: string) => ({ phone, tel: phone.replaceAll("-", "") });
-
-/** 表を、画面に出す形にする。位置は、15 分を 1 とする番号の class で決める（src/http/views/schedule-css.ts） */
-function boardOf(table: ReturnType<typeof schedule>, path: string) {
-  const at = (cell: { start: number; end: number }) =>
-    `s${(cell.start - table.start) / SLOT} n${(cell.end - cell.start) / SLOT}`;
-  return {
-    hours: Array.from({ length: (table.end - table.start) / 60 }, (_, i) => table.start / 60 + i),
-    courts: table.courts,
-    days: table.days.map(({ date, mark, lines }) => ({
-      id: dayId(date),
-      day: String(Number(date.slice(8))),
-      date: dayText(date),
-      weekday: weekdayText(date),
-      mark,
-      lines: lines.map(({ off, cells }) => ({
-        off,
-        cells: cells.map((cell) =>
-          cell.kind === "free"
-            ? {
-                at: at(cell),
-                time: `${spoken(cell.from)}から`,
-                href: `${path}/slot?${new URLSearchParams({ court: cell.courtId, date, start: String(cell.from) })}`,
-              }
-            : {
-                at: at(cell),
-                time: `${spoken(cell.start)}から${spoken(cell.end)}まで`,
-                closed: cell.kind === "closed",
-              },
-        ),
-      })),
-    })),
-  };
-}
 
 facility.get("/f/:slug", async (c) => {
   const found = await c.var.store.facilities.findPublic(c.req.param("slug"));
@@ -66,13 +28,18 @@ facility.get("/f/:slug", async (c) => {
   const table = schedule({ courts: found.courts, uses, rules: found, from, now });
   const linkTo = (date: string) => (date > today ? `${c.req.path}?from=${date}` : c.req.path);
   const [previous, next] = [addDays(from, -WEEK), addDays(from, WEEK)];
+  const board = boardOf(table, (cell, { date }) => {
+    if (cell.use) return { text: cell.use.closed ? "休業" : cell.use.teamName || "予約済み" };
+    const slot = new URLSearchParams({ court: cell.courtId, date, start: String(cell.from) });
+    return { text: "○", href: `${c.req.path}/slot?${slot}` };
+  });
   const body = scheduleBody({
     name: found.name,
     path: c.req.path,
     period: `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
     previous: from > today ? linkTo(previous) : null,
     next: next <= last ? linkTo(next) : null,
-    board: boardOf(table, c.req.path),
+    board,
     last: fullDate(last),
     closeHours: found.closeHours,
   });
@@ -93,6 +60,7 @@ facility.get("/f/:slug/slot", async (c) => {
   if (!found || !slot.success || !court) return c.notFound();
   const { date, start } = slot.data;
   const now = new Date();
+  const today = dateOf(now);
   const uses = await c.var.store.courtUses.between(found.tenantId, timeOf(date, 0), timeOf(date, DAY_END));
   const path = `/f/${found.slug}`;
   const body = slotBody({
@@ -100,7 +68,7 @@ facility.get("/f/:slug/slot", async (c) => {
     when: `${fullDate(date)} ${clock(start)}から`,
     court: court.name,
     free: startTimes(court, date, { uses, rules: found, now }).includes(start),
-    back: `${path}?from=${weekOf(date, dateOf(now))}#${dayId(date)}`,
+    back: `${path}?from=${weekOf(date < today ? today : date, today)}#${dayId(date)}`,
     ...phoneLink(found.phone),
   });
   return render(c, found.name, body);

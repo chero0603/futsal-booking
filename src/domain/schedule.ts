@@ -1,15 +1,15 @@
 // スケジュール表（docs/booking.md「スケジュール表」）。日とコートごとに、空き・予約済み・休業を並べ、始められる時刻を数える
-import { type CourtRate, DAY_END, openHours, SLOT } from "./court-rate.ts";
+import { clock, type CourtRate, DAY_END, openHours, SLOT } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";
 import { isHoliday } from "./holiday.ts";
 import { addDays, dateOf, minutesBetween, minutesOf, timeOf, weekday } from "./jst.ts";
 
-/** 1 枚の表に出す日数 */
+/** 1 週間の表に出す日数 */
 export const WEEK = 7;
 const HOUR = 60;
 type Span = { start: number; end: number };
-/** 1 日の、15 分ごとの時刻と、正時（24:00 まで） */
-const TIMES = Array.from({ length: 96 }, (_, i) => i * SLOT);
+/** 1 日の、15 分ごとの時刻（24:00 は入らない）と、正時（24:00 まで） */
+export const TIMES = Array.from({ length: 96 }, (_, i) => i * SLOT);
 const HOURS = Array.from({ length: 25 }, (_, i) => i * HOUR);
 /** 表のマスの、いちばん短い長さ（分）。これより短い空きは、次の 1 時間とまとめる（スマホの指で押せる大きさにする） */
 const MIN_CELL = 30;
@@ -18,43 +18,76 @@ const DEFAULT_RANGE: Span = { start: 9 * HOUR, end: 21 * HOUR };
 
 /** コート。parts は、つなげて貸すコートが使う面 */
 type Court = { id: string; name: string; parts: string[] | null; rates: CourtRate[] };
-/** ふさがっている面と時間。closed は休業 */
+/** ふさがっている面と時間。closed は休業。画面に出すものは、これに足して渡すと、マスに付いてくる */
 export type CourtUse = { courtId: string; startAt: Date; endAt: Date; closed: boolean };
 /** 予約の受け方のうち、空きを決めるもの */
 type Rules = Pick<BookingRules, "step" | "minMinutes" | "openDays" | "closeHours">;
-type Conditions = { uses: CourtUse[]; rules: Rules; now: Date };
-/** 面ごとの、その日のふさがり（0 時からの分） */
-type Taken = Map<string, (Span & Pick<CourtUse, "closed">)[]>;
-/** 1 日と、その日のふさがり（takenOn） */
-type Day = { date: string; taken: Taken };
+type Conditions<U = CourtUse> = { uses: U[]; rules: Rules; now: Date };
+/** ふさがりと、その日のどこからどこまでか（0 時からの分） */
+type Taken<U = CourtUse> = Span & { use: U };
+/** 1 日と、その日の、面ごとのふさがり（takenOn） */
+type Day<U = CourtUse> = { date: string; taken: Map<string, Taken<U>[]> };
 
 /** 予約を受ける、いちばん先の日 */
 export const lastDay = ({ openDays }: Pick<Rules, "openDays">, now: Date) => addDays(dateOf(now), openDays);
 
-/** date の入る表の、はじめの日。表は今日から 7 日ごとに区切る。過ぎた日なら今日 */
-export function weekOf(date: string, today: string) {
-  const days = Math.max(0, minutesOf(today, timeOf(date, 0)) / DAY_END);
-  return addDays(today, days - (days % WEEK));
-}
+/** date の入る表の、はじめの日。表は今日から 7 日ごとに区切る（過ぎた週も同じ） */
+export const weekOf = (date: string, today: string) =>
+  addDays(today, WEEK * Math.floor(minutesOf(today, timeOf(date, 0)) / DAY_END / WEEK));
 
 /** 画面に出す日付（例: 12月25日）と曜日（例: 金。祝日は「月・祝」） */
 export const dayText = (date: string) => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`;
 export const weekdayText = (date: string) =>
   `${"日月火水木金土".charAt(weekday(date))}${isHoliday(date) ? "・祝" : ""}`;
+/** 曜日も付けた日付（例: 12月25日（金）） */
+export const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date)}）`;
+/** 予約か休業の、始まりと終わり */
+export type Period = Pick<CourtUse, "startAt" | "endAt">;
+/** 画面に出す日付（例: 2026年12月25日（金））と時刻（例: 19:00〜21:00）。終わりが次の日の 0 時なら 24:00 と書く */
+export function periodParts({ startAt, endAt }: Period) {
+  const date = dateOf(startAt);
+  const hours = `${clock(minutesOf(date, startAt))}〜${clock(minutesOf(date, endAt))}`;
+  return { day: `${date.slice(0, 4)}年${fullDate(date)}`, hours };
+}
+/** 日時（例: 2026年12月25日（金） 19:00〜21:00） */
+export function periodText(period: Period) {
+  const { day, hours } = periodParts(period);
+  return `${day} ${hours}`;
+}
+/** 操作の記録に残す、コートと時間（例: Aコート 2026-12-25 19:00〜21:00） */
+export const placeText = (court: string, period: Period) =>
+  `${court} ${dateOf(period.startAt)} ${periodParts(period).hours}`;
 
 /** その日のふさがり。面ごとに分けておき、コートを見るたびに、全部の面を見直さない */
-function takenOn(date: string, uses: CourtUse[]) {
+function takenOn<U extends CourtUse>(date: string, uses: U[]) {
   const midnight = timeOf(date, 0);
-  const taken: Taken = new Map();
-  for (const { courtId, startAt, endAt, closed } of uses) {
-    const start = Math.max(0, minutesBetween(midnight, startAt));
-    const end = Math.min(DAY_END, minutesBetween(midnight, endAt));
-    if (start < end) taken.set(courtId, [...(taken.get(courtId) ?? []), { start, end, closed }]);
+  const taken: Day<U>["taken"] = new Map();
+  for (const use of uses) {
+    const start = Math.max(0, minutesBetween(midnight, use.startAt));
+    const end = Math.min(DAY_END, minutesBetween(midnight, use.endAt));
+    if (start < end) taken.set(use.courtId, [...(taken.get(use.courtId) ?? []), { start, end, use }]);
   }
   return taken;
 }
 /** コートが使う面のふさがり */
-const takenIn = (court: Court, taken: Taken) => (court.parts ?? [court.id]).flatMap((id) => taken.get(id) ?? []);
+const takenIn = <U>(court: Court, taken: Day<U>["taken"]) =>
+  (court.parts ?? [court.id]).flatMap((id) => taken.get(id) ?? []);
+
+const meet = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
+/** コートの使う面が、その日の span のどこかでふさがっているか */
+export const isTaken = (court: Court, date: string, uses: CourtUse[], span: Span) =>
+  takenIn(court, takenOn(date, uses)).some((taken) => meet(taken, span));
+
+/** コートを、その日に借りられる時間。どれか 1 つの種類の料金が、続いてそろっている時間帯（種類ごとに並べる） */
+export function lentHours(rates: CourtRate[], date: string): Span[] {
+  const kinds = new Set(rates.flatMap((rate) => Object.keys(rate.prices)));
+  return [...kinds].flatMap((kind) =>
+    openHours(
+      rates.filter((rate) => rate.prices[kind]),
+      date,
+    ),
+  );
+}
 
 /**
  * コートを、その日に借り始められる時刻（0 時からの分）。刻みの時刻のうち、受付の締め切りの前で、いちばん短い時間のあいだ、
@@ -68,91 +101,94 @@ function startsOn(court: Court, { date, taken }: Day, { rules, now }: Omit<Condi
   if (date > lastDay(rules, now)) return [];
   const deadline = minutesOf(date, now) + rules.closeHours * HOUR;
   const busy = takenIn(court, taken);
-  const kinds = new Set(court.rates.flatMap((rate) => Object.keys(rate.prices)));
-  const open = [...kinds].flatMap((kind) =>
-    openHours(
-      court.rates.filter((rate) => rate.prices[kind]),
-      date,
-    ),
-  );
+  const open = lentHours(court.rates, date);
   return TIMES.filter((start) => {
     const end = start + rules.minMinutes;
     return (
       start % rules.step === 0 &&
       start >= deadline &&
       open.some((hours) => hours.start <= start && end <= hours.end) &&
-      !busy.some((use) => use.start < end && start < use.end)
+      !busy.some((span) => meet(span, { start, end }))
     );
   });
 }
 
-/** 表のマス。空き（free）には、始められるいちばん早い時刻（from）と、そのとき借りるコート（courtId）が付く */
-type Cell = Span & ({ kind: "taken" | "closed" } | { kind: "free"; from: number; courtId: string });
+/** 表のマス。ふさがり（use）か、空き。空きには、始められるいちばん早い時刻（from）と、そのとき借りるコート（courtId）が付く */
+type Cell<U> = Span & ({ use: U } | { use: null; from: number; courtId: string });
 
-/** 1 面の 1 日。starts は、始められる時刻から、そのとき借りるコートを引く */
-type Line = { off: boolean; cells: Cell[]; starts: Map<number, string> };
+/** 始められる時刻から、そのとき借りるコートを引く */
+type Starts = Map<number, string>;
+/** 1 面の 1 日 */
+type Line<U> = { courtId: string; off: boolean; cells: Cell<U>[]; starts: Starts };
 
 /** range を、ふさがりと、1 時間ごとの空きに区切る。始められる時刻の無い空きは、マスにしない */
-function cellsOf(range: Span, open: Span[], taken: ReturnType<typeof takenIn>, starts: Line["starts"]): Cell[] {
-  const cells: Cell[] = [];
+function cellsOf<U>(range: Span, open: Span[], taken: Taken<U>[], starts: Starts): Cell<U>[] {
+  const cells: Cell<U>[] = [];
   const edges = [range, ...open, ...taken].flatMap((span) => [span.start, span.end]);
   let next = range.start;
   // マスは、ふさがりか営業時間の端か、正時から始まる
   for (const start of [...edges, ...HOURS].filter((at) => at < range.end).sort((a, b) => a - b)) {
     if (start !== next) continue;
-    const use = taken.find((span) => span.start <= start && start < span.end);
+    const found = taken.find((span) => span.start <= start && start < span.end);
     const hours = HOURS.filter((at) => at - start >= MIN_CELL);
-    const end = use ? Math.min(use.end, range.end) : Math.min(...hours, ...edges.filter((edge) => edge > start));
+    const end = found ? Math.min(found.end, range.end) : Math.min(...hours, ...edges.filter((edge) => edge > start));
     const from = Math.min(...[...starts.keys()].filter((time) => start <= time && time < end));
     const courtId = starts.get(from);
-    if (use) cells.push({ kind: use.closed ? "closed" : "taken", start, end });
-    else if (courtId) cells.push({ kind: "free", start, end, from, courtId });
+    if (found) cells.push({ start, end, use: found.use });
+    else if (courtId) cells.push({ start, end, use: null, from, courtId });
     next = end;
   }
   return cells;
 }
 
 /** 日付に付ける印。始められる時間帯（1 時間ごと）の数で決める */
-function markOf(lines: Line[]): "○" | "△" | "×" | "休" {
+function markOf(lines: Pick<Line<unknown>, "off" | "starts">[]): "○" | "△" | "×" | "休" {
   if (lines.every((line) => line.off)) return "休";
   const count = new Set(lines.flatMap((line) => [...line.starts.keys()].map((at) => Math.floor(at / HOUR)))).size;
   return count >= 4 ? "○" : count ? "△" : "×";
 }
 
 /**
- * from から 7 日分の表。行は、1 面のコート（使う面をどれも出していない「つなげて貸すコート」は、それ自身を行にする）。
+ * from から days 日分の表。行は、1 面のコート（使う面をどれも出していない「つなげて貸すコート」は、それ自身を行にする）。
  * つなげて貸すコートだけが借りられる時間も、使う面の行に空きとして出す。start から end までが目盛り。営業時間と、その外に残った
  * 予約（後から営業時間を短くしたときなど）が、すべて入る
  */
-export function schedule({ from, courts, uses, ...conditions }: Conditions & { from: string; courts: Court[] }) {
+export function schedule<U extends CourtUse>({
+  from,
+  days = WEEK,
+  courts,
+  uses,
+  ...conditions
+}: Conditions<U> & { from: string; days?: number; courts: Court[] }) {
   const rows = courts
     .filter((court) => !court.parts?.some((id) => courts.some((other) => other.id === id)))
     // この行の面を使うコート。同じ時刻にどれも借りられるなら、先のものを選ぶ
     .map((row) => ({ row, lent: [row, ...courts.filter((court) => court.parts?.includes(row.id))] }));
-  const days = Array.from({ length: WEEK }, (_, i) => addDays(from, i)).map((date) => ({
+  const dates = Array.from({ length: days }, (_, i) => addDays(from, i)).map((date) => ({
     date,
     taken: takenOn(date, uses),
   }));
   const openOn = (lent: Court[], date: string) => lent.flatMap((court) => openHours(court.rates, date));
-  const open = days.flatMap(({ date }) => rows.flatMap(({ lent }) => openOn(lent, date)));
-  const booked = days.flatMap(({ taken }) => rows.flatMap(({ row }) => takenIn(row, taken)));
-  const spans = [...(open.length ? open : [DEFAULT_RANGE]), ...booked.filter((use) => !use.closed)];
+  const open = dates.flatMap(({ date }) => rows.flatMap(({ lent }) => openOn(lent, date)));
+  const booked = dates.flatMap(({ taken }) => rows.flatMap(({ row }) => takenIn(row, taken)));
+  const spans = [...(open.length ? open : [DEFAULT_RANGE]), ...booked.filter(({ use }) => !use.closed)];
   const range = {
     start: Math.floor(Math.min(...spans.map((span) => span.start)) / HOUR) * HOUR,
     end: Math.ceil(Math.max(...spans.map((span) => span.end)) / HOUR) * HOUR,
   };
-  const lineOf = ({ row, lent }: (typeof rows)[number], day: Day): Line => {
+  const lineOf = ({ row, lent }: (typeof rows)[number], day: Day<U>): Line<U> => {
     const hours = openOn(lent, day.date);
     const taken = takenIn(row, day.taken);
-    const starts: Line["starts"] = new Map();
+    const starts: Starts = new Map();
     for (const court of lent)
       for (const at of startsOn(court, day, conditions)) if (!starts.has(at)) starts.set(at, court.id);
-    return { off: !hours.length && !taken.length, cells: cellsOf(range, hours, taken, starts), starts };
+    const off = !hours.length && !taken.length;
+    return { courtId: row.id, off, cells: cellsOf(range, hours, taken, starts), starts };
   };
   return {
     ...range,
     courts: rows.map(({ row }) => row.name),
-    days: days.map((day) => {
+    days: dates.map((day) => {
       const lines = rows.map((row) => lineOf(row, day));
       return { date: day.date, mark: markOf(lines), lines };
     }),

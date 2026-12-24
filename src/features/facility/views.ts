@@ -1,6 +1,7 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
+import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
 
 type Head = {
   name: string;
@@ -17,77 +18,6 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
   ([path, label]) =>
     html`<a href="${v.path}${path}"${path === current ? raw(' aria-current="page"') : ""}>${label}</a>`,
 )}</nav>`;
-
-/** 表のマス。href があれば空き。time は、読み上げる時刻（例: 19時から、19時から21時まで） */
-type Cell = { at: string; time: string } & ({ href: string } | { closed: boolean });
-type Day = {
-  id: string;
-  /** 日にち（例: 25）、日付（例: 12月25日）、曜日（例: 金） */
-  day: string;
-  date: string;
-  weekday: string;
-  mark: "○" | "△" | "×" | "休";
-  /** コートごと（courts の順）の並び。off は定休日 */
-  lines: { off: boolean; cells: Cell[] }[];
-};
-type Board = {
-  /** 目盛りの時（例: 10〜22） */
-  hours: number[];
-  courts: string[];
-  days: Day[];
-};
-
-const MARK_TEXT = { "○": "空きあり", "△": "残りわずか", "×": "予約できる時間なし", 休: "定休日" };
-/** スマホで 1 度に出すコートの数。これより多ければ、組（g1、g2 …）を切り替えて見る */
-const GROUP = 4;
-const groupOf = (index: number) => Math.floor(index / GROUP) + 1;
-
-const cellView = (cell: Cell, where: string) =>
-  "href" in cell
-    ? html`<li class="free ${cell.at}"><a href="${cell.href}" aria-label="${where} ${cell.time}、空き">○</a></li>`
-    : html`<li class="${cell.closed ? "shut" : "taken"} ${cell.at}"><span class="unseen">${cell.time}、</span>${
-        cell.closed ? "休業" : "予約済み"
-      }</li>`;
-
-const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<div class="day" id="${id}">
-<h2 class="day-name">${date}<span>（${weekday}）</span></h2>
-<div class="courts">${lines.map(
-  ({ off, cells }, i) => html`<div class="court g${groupOf(i)}"><h3 class="court-name">${courts[i]}</h3>
-<ul class="line">${
-    off ? html`<li class="off">定休日</li>` : cells.map((cell) => cellView(cell, `${date}（${weekday}） ${courts[i]}`))
-  }</ul></div>`,
-)}</div></div>`;
-
-/** スマホで、5 面めから先のコートへ切り替える */
-const groupPicker = (courts: string[]) => {
-  const starts = courts.flatMap((_, i) => (i % GROUP ? [] : [i]));
-  if (starts.length < 2) return "";
-  return html`<div class="groups" role="radiogroup" aria-label="表に出すコート">${starts.map((start) => {
-    const names = courts.slice(start, start + GROUP);
-    const id = `g${groupOf(start)}`;
-    return html`<label><input type="radio" name="courts" id="${id}"${start ? "" : raw(" checked")}> ${names[0]}${
-      names.length > 1 ? `〜${names.at(-1)}` : ""
-    }</label>`;
-  })}</div>`;
-};
-
-/**
- * スケジュール表。同じ HTML を、CSS（src/http/views/schedule-css.ts）が、スマホでは時間を縦・コートを横に、PC では時間を横・
- * 日付とコートを縦に並べる。board-head（日付とコートの名前）はスマホだけ、hours の「日付」「コート」は PC だけに出る
- */
-const boardView = ({ hours, courts, days }: Board) => html`<div class="board h${hours.length}">
-<div class="board-head">
-<nav class="dates" aria-label="日付">${days.map(
-  (day) =>
-    html`<a href="#${day.id}"><small>${day.weekday}</small><b>${day.day}<span class="unseen">日、${MARK_TEXT[day.mark]}</span></b><span aria-hidden="true">${day.mark}</span></a>`,
-)}</nav>
-${groupPicker(courts)}
-<div class="court-names" aria-hidden="true"><i></i>${courts.map((name, i) => html`<b class="g${groupOf(i)}">${name}</b>`)}</div>
-</div>
-<div class="board-body">
-<div class="hours" aria-hidden="true"><b>日付</b><b>コート</b>${hours.map((hour) => html`<i>${hour}<span>:00</span></i>`)}</div>
-<div class="days">${days.map((day) => dayView(day, courts))}</div>
-</div></div>`;
 
 export const scheduleBody = (
   v: Head & {

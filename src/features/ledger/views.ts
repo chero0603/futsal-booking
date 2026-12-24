@@ -1,0 +1,307 @@
+// スタッフの台帳の画面（HTML）。文と金額は routes.ts・new.ts・edit.ts・closures.ts が決める
+import { html, raw } from "hono/html";
+import type { FieldError } from "../../http/fields.ts";
+import {
+  areaField,
+  checkField,
+  type Choice,
+  choiceField,
+  dateField,
+  errorSummary,
+  lineField,
+} from "../../http/views/fields.ts";
+import { alert, type Html } from "../../http/views/layout.ts";
+import { type Board, boardView } from "../../http/views/schedule.ts";
+
+/** by-mouse は、表をマウスで直接さわれるときだけ出す（/assets/ledger-drag.js、views/ledger-css.ts） */
+const HOW_TO = html`<h2>使い方</h2>
+<ul>
+<li>空いている所を押すと、予約か休業を入れられます。</li>
+<li>予約か休業を押すと、内容が出ます。直すことも、やめることもできます。</li>
+<li class="by-mouse">空いている所をなぞると、その長さで入れられます。</li>
+<li class="by-mouse">予約か休業をつかんで動かすと、別の時間・コート・日に移せます。右の端を引くと、長さが変わります。変える前に、確かめる欄が出ます。</li>
+<li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>
+</ul>`;
+
+/** コートか料金がまだ無いときに、表の代わりに出す文。settings は、足す画面（使えない役割なら null） */
+const emptyBody = (settings: string | null) => html`<section>
+<p>コートと料金を足すと、ここに台帳が出ます。</p>
+${settings ? html`<a class="btn" href="${settings}">コートと料金を足す</a>` : html`<p>代表者か管理者に頼んでください。</p>`}
+</section>`;
+
+/**
+ * 台帳。選んだものの欄（panel）を先に置く。幅の広い画面では、表の右に並べる（panel が無ければ使い方を出す）。
+ * 狭い画面では、panel があれば panel だけを、無ければ表だけを出す（views/ledger-css.ts）。コートか料金が無いときも、選んだものは出す
+ */
+export const ledgerBody = (v: {
+  /** 表に出している期間（例: 12月23日〜12月29日） */
+  period: string;
+  /** 前と次へ移る単位と、リンク。移れなければ null */
+  unit: "週" | "日";
+  previous: string | null;
+  next: string | null;
+  views: { label: string; href: string; current: boolean }[];
+  board: Board | null;
+  /** 表の目盛りの始まりと終わりと、時刻の刻み（分）。drops は、つかんだものを置ける所（domain/ledger.ts の dropsOn の JSON） */
+  scale: { start: number; end: number; step: number; drops: string };
+  settings: string | null;
+  notice: string | null;
+  panel: Html | null;
+}): Html => html`
+<h1>台帳</h1>
+${alert(v.notice, "info")}
+${
+  v.board || v.panel
+    ? html`<div class="ledger${v.panel ? " picked" : ""}">
+<aside class="panel" aria-label="選んだもの">${v.panel ?? HOW_TO}</aside>
+<div class="table" data-start="${String(v.scale.start)}" data-end="${String(v.scale.end)}" data-step="${String(v.scale.step)}" data-drops="${v.scale.drops}">
+<nav class="week" aria-label="表の期間">
+${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の${v.unit}</a>` : ""}
+<strong>${v.period}</strong>
+${v.next ? html`<a class="btn btn-small" href="${v.next}">次の${v.unit}</a>` : ""}
+<span class="views">${v.views.map(
+        ({ label, href, current }) => html`<a href="${href}"${current ? raw(' aria-current="true"') : ""}>${label}</a>`,
+      )}</span>
+</nav>
+${v.board ? boardView(v.board) : emptyBody(v.settings)}
+</div>
+</div>`
+    : emptyBody(v.settings)
+}`;
+
+/** 欄の見出しと、選ぶのをやめるリンク */
+const panelHead = (title: string, close: string, label = "閉じる") =>
+  html`<div class="panel-head"><h2>${title}</h2><a class="btn btn-small" href="${close}">${label}</a></div>`;
+
+/** 予約か休業を入れる・直す欄の、値と誤り */
+type Filled = { values: Record<string, string | undefined>; errors: FieldError[] };
+/** 時間とコートの選択肢と、選んである値 */
+type Place = { starts: Choice[]; ends: Choice[]; courts: Choice[]; start: string; end: string; court: string };
+
+const hiddenField = ({ values }: Filled, id: string) =>
+  html`<input id="${id}" name="${id}" type="hidden" value="${values[id] ?? ""}">`;
+const valueOf = ({ values, errors }: Filled, id: string) => ({
+  id,
+  value: values[id] ?? "",
+  errors,
+  autocomplete: "off",
+});
+const placeFields = (v: Place, errors: FieldError[]) => html`<div class="pair">
+${choiceField({ id: "start", label: "はじまり", value: v.start, choices: v.starts, errors })}
+${choiceField({ id: "end", label: "おわり", value: v.end, choices: v.ends, errors })}
+</div>
+${choiceField({ id: "court", label: "コート", value: v.court, choices: v.courts, errors })}`;
+const priceFields = (v: Filled & { kinds: Choice[] }) => html`
+${choiceField({ id: "kind", label: "料金の種類", value: v.values["kind"] ?? "", choices: v.kinds, errors: v.errors })}
+${lineField({ ...valueOf(v, "price"), label: "料金", required: true, inputmode: "numeric", unit: "円" })}`;
+const teamField = (v: Filled, hint?: string) =>
+  lineField({ ...valueOf(v, "teamName"), label: "チーム名", hint, maxlength: 30 });
+const memoField = (v: Filled) =>
+  areaField({ ...valueOf(v, "memo"), label: "メモ", hint: "スタッフだけに見えます。", maxlength: 200 });
+
+const noteField = (v: Filled) =>
+  lineField({ ...valueOf(v, "note"), label: "理由", hint: "台帳だけに出ます。お客さんには出ません。", maxlength: 30 });
+
+/** 毎週くり返すときの、それぞれの日。refused は、入れられない理由 */
+type Days = { date: string; refused: string | null; price: string }[];
+const dayList = (days: Days) =>
+  html`<ul class="weekly">${days.map(
+    ({ date, refused, price }) =>
+      html`<li>${date}${refused ? html`<strong>${refused}</strong>` : html`<span>${price}</span>`}</li>`,
+  )}</ul>`;
+
+/** 新しい予約か休業を入れる欄。電話番号・時間・コート・種類・回数を変えると、/assets/ledger.js が中身を差し替える */
+export const newPanel = (
+  v: Filled & {
+    title: string;
+    action: string;
+    close: string;
+    notice: string | null;
+    place: Place;
+    kinds: Choice[];
+    scopes: Choice[];
+    /** 毎週くり返す回数の選択肢と、選んである回数 */
+    weeks: Choice[];
+    week: string;
+    days: Days;
+    /** 電話番号からお客さんを引いた結果 */
+    found: string;
+    /** チーム名が、お客さんの表に出るか */
+    teamHint: string;
+    /** 休業の欄を開いておくか */
+    closing: boolean;
+  },
+): Html => html`
+${panelHead(v.title, v.close)}
+${alert(v.notice, "info")}
+${errorSummary(v.errors)}
+<form method="post" action="${v.action}" class="stack" data-draft novalidate>
+${["known", "matched", "filledTeam", "quoted", "listed"].map((id) => hiddenField(v, id))}
+${placeFields(v.place, v.errors)}
+${choiceField({ id: "weeks", label: "毎週くり返す", hint: "この日から、毎週同じ時間に入れます。", value: v.week, choices: v.weeks, errors: v.errors })}
+<div id="days" data-live role="status">${v.days.length ? dayList(v.days) : ""}</div>
+${lineField({ ...valueOf(v, "phone"), label: "電話番号", hint: "前に来た人なら、名前が入ります。", required: true, type: "tel", inputmode: "tel" })}
+<p class="hint" id="found" data-live role="status">${v.found}</p>
+${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: 60 })}
+${teamField(v, v.teamHint)}
+${lineField({ ...valueOf(v, "email"), label: "メールアドレス", hint: "入れると、確認のメールが届きます。", type: "email", inputmode: "email" })}
+${priceFields(v)}
+${memoField(v)}
+<button type="submit" name="do" value="book" class="btn">予約を入れる</button>
+<details${v.closing ? raw(" open") : ""}><summary>休業にする</summary>
+<div class="stack">
+${choiceField({ id: "scope", label: "休業にする所", value: v.values["scope"] ?? "", choices: v.scopes, errors: v.errors })}
+${noteField(v)}
+<button type="submit" name="do" value="close" class="btn btn-line">休業にする</button>
+</div></details>
+</form>`;
+
+/** 直す前か後の中身。1 つずつ行を分けて出す */
+type Summary = string[];
+/**
+ * 予約か休業を直す欄。日付・時間・コート・種類を変えると、/assets/ledger.js が中身を差し替える。
+ * folded は、表で動かした後の、確かめるだけの形（前と後とボタンを先に出し、欄はたたむ）
+ */
+type Change = Filled & {
+  action: string;
+  close: string;
+  before: Summary;
+  /** 直した後。まだ決まらなければ null */
+  after: Summary | null;
+  folded: boolean;
+  /** 選べる日付 */
+  dates: { min: string; max: string };
+  place: Place;
+};
+const changePanel = (
+  v: Change & { target: "予約" | "休業"; notice?: string | null; hidden: string[]; fields: Html; note: Html | string },
+): Html => {
+  const isChanged = v.after && v.after.join() !== v.before.join();
+  const fields = html`${dateField({ ...valueOf(v, "date"), label: "日付", ...v.dates })}
+${placeFields(v.place, v.errors)}
+${v.fields}`;
+  const save = html`${v.note}<button type="submit" name="do" value="save" class="btn">保存する</button>`;
+  return html`
+${panelHead(`${v.target}を直す`, v.close, "やめる")}
+${alert(v.notice, "info")}
+${errorSummary(v.errors)}
+<div id="change" data-live role="status"><dl><dt>いまの${v.target}</dt><dd>${summaryText(v.before)}</dd>${
+    v.after && isChanged ? html`<dt>直した後</dt><dd><strong>${summaryText(v.after)}</strong></dd>` : ""
+  }</dl></div>
+<form method="post" action="${v.action}" class="stack" data-draft novalidate>
+${v.hidden.map((id) => hiddenField(v, id))}
+${
+  v.folded
+    ? html`${save}<details><summary>ほかの所も直す</summary><div class="stack">${fields}</div></details>`
+    : html`${fields}${save}`
+}
+</form>`;
+};
+const summaryText = (lines: Summary) => lines.map((line, i) => html`${i ? raw("<br>") : ""}${line}`);
+
+/** 予約を直す欄。mailed は、メールアドレスのある予約か */
+export const editPanel = (v: Change & { notice: string | null; kinds: Choice[]; mailed: boolean }): Html =>
+  changePanel({
+    ...v,
+    target: "予約",
+    hidden: ["quoted", "version"],
+    fields: html`${priceFields(v)}
+${teamField(v)}
+${memoField(v)}`,
+    note: v.mailed
+      ? html`${checkField({ id: "notify", label: "お客さんにメールで知らせる", checked: v.values["notify"] === "1" })}
+${v.folded ? "" : html`<p class="hint">メモだけを直したときは、送りません。</p>`}`
+      : "",
+  });
+
+/** 休業を直す欄。together は、同じ時間にまとめて入れた休業の数（これも入れる） */
+export const moveClosurePanel = (v: Change & { together: number }): Html =>
+  changePanel({
+    ...v,
+    target: "休業",
+    hidden: ["seen"],
+    fields: noteField(v),
+    note: v.together > 1 ? html`<p class="hint">同じ時間の、ほかの面の休業は、そのまま残ります。</p>` : "",
+  });
+
+type Facts = { label: string; value: string; tel?: boolean }[];
+const factList = (facts: Facts) =>
+  html`<dl>${facts.map(
+    ({ label, value, tel }) =>
+      html`<dt>${label}</dt><dd class="lines">${tel ? html`<a href="tel:${value}">${value}</a>` : value}</dd>`,
+  )}</dl>`;
+
+/** 予約の欄 */
+export const bookingPanel = (v: {
+  name: string;
+  close: string;
+  notice: string | null;
+  facts: Facts;
+  /** 予約を直す画面 */
+  edit: string;
+  /** お客さんの表にチーム名を出すか。チーム名が無ければ null */
+  team: { shown: string; action: string; next: { label: string; value: string } } | null;
+  /** 取り消したか、来なかった予約なら、その文。visit は、受付の前に戻せるときの、「今日」の画面へのリンク */
+  closed: { text: string; visit: string | null } | null;
+  cancel: {
+    action: string;
+    /** 規定のキャンセル料の文と、選べるキャンセル料 */
+    rule: string;
+    choices: { value: string; label: string }[];
+    error: string | null;
+    mailed: boolean;
+  };
+}): Html => html`
+${panelHead(`${v.name} 様`, v.close)}
+${alert(v.notice, "info")}
+${v.closed ? html`<p><strong>${v.closed.text}</strong></p>` : ""}
+${v.closed?.visit ? html`<p><a href="${v.closed.visit}">「今日」の画面</a>で受付の前に戻すと、直したり、取り消したりできます。</p>` : ""}
+${factList(v.facts)}
+${
+  v.closed
+    ? ""
+    : html`<div class="stack"><a class="btn" href="${v.edit}">予約を直す</a></div>${teamForm(v.team)}${cancelForm(v.cancel)}`
+}`;
+
+const teamForm = (team: Parameters<typeof bookingPanel>[0]["team"]) =>
+  team
+    ? html`<form method="post" action="${team.action}" class="stack">
+<p>お客さんのスケジュール表には「${team.shown}」と出ます。</p>
+<button type="submit" name="show" value="${team.next.value}" class="btn btn-plain">${team.next.label}</button>
+</form>`
+    : "";
+
+const cancelForm = (v: Parameters<typeof bookingPanel>[0]["cancel"]) => html`<details${v.error ? raw(" open") : ""}>
+<summary>この予約を取り消す</summary>
+${alert(v.error)}
+<form method="post" action="${v.action}" class="stack">
+<p>${v.rule}${v.mailed ? "取り消すと、お客さんにメールで知らせます。" : ""}</p>
+${v.choices.map(
+  ({ value, label }) =>
+    html`<button type="submit" name="fee" value="${value}" class="btn btn-danger">${label}</button>`,
+)}
+</form></details>`;
+
+/** 休業の欄 */
+export const closurePanel = (v: {
+  close: string;
+  notice: string | null;
+  error: string | null;
+  facts: Facts;
+  /** 休業を直す画面 */
+  edit: string;
+  action: string;
+  /** やめるボタン。まとめて入れた休業なら、1 面だけやめるものと、すべてやめるもの */
+  removals: { value: string; label: string }[];
+}): Html => html`
+${panelHead("休業", v.close)}
+${alert(v.notice, "info")}
+${alert(v.error)}
+${factList(v.facts)}
+<div class="stack"><a class="btn" href="${v.edit}">休業を直す</a></div>
+<form method="post" action="${v.action}" class="stack">
+${v.removals.map(
+  ({ value, label }) =>
+    html`<button type="submit" name="remove" value="${value}" class="btn btn-line">${label}</button>`,
+)}
+</form>`;

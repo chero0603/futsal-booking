@@ -4,7 +4,7 @@ import { isManager } from "../domain/tenant.ts";
 import type { C } from "./context.ts";
 import type { FieldError } from "./fields.ts";
 import { render } from "./render.ts";
-import { openTenant, tenantFrame } from "./staff.ts";
+import { openFacility, tenantFrame } from "./staff.ts";
 import type { Html } from "./views/layout.ts";
 import { settingsBody, type TabPath } from "./views/settings.ts";
 
@@ -22,23 +22,36 @@ const DONE_NOTICES = new Map(
     unpublished: "公開をやめました。",
     failed: "操作できませんでした。今の状態を確かめて、もう一度お試しください。",
     last: "公開しているあいだは、最後のコートを隠せません。先に、公開をやめてください。",
+    invited: "招待のメールを送りました。施設の画面のアドレスを、本人に直接伝えてください。",
+    cancelled: "招待を取り消しました。",
+    changed: "役割を変更しました。",
+    renewed: "続けて使えるようにしました。",
+    removed: "スタッフを解除しました。",
+    refused:
+      "操作できませんでした。今の状態を確かめて、もう一度お試しください。最後の代表者は、解除も役割の変更もできません。",
   }),
 );
+/** できなかったことを知らせるもの */
+const FAILURES = ["failed", "refused", "last"];
 
 /** 代表者か管理者として開いた施設と、その設定 */
-async function open(c: C) {
-  const o = await openTenant(c, { allowed: isManager });
-  if (o instanceof Response) return o;
-  const facility = await c.var.store.facilities.find(o.tenant.id);
-  return facility ? { ...o, facility, base: `/staff/t/${o.tenant.id}/settings` } : c.notFound();
+async function open(c: C, freshFor?: TabPath) {
+  const o = await openFacility(c, {
+    allowed: isManager,
+    ...(freshFor === undefined ? {} : { fresh: true, next: `/settings${freshFor}` }),
+  });
+  return o instanceof Response ? o : { ...o, base: `/staff/t/${o.tenant.id}/settings` };
 }
 export type OpenedSettings = Exclude<Awaited<ReturnType<typeof open>>, Response>;
 
-/** 代表者か管理者のときだけ、run に進む */
+/**
+ * 代表者か管理者のときだけ、run に進む。freshFor を渡すと、ログインから 10 分を過ぎていれば、先に本人を確かめて、
+ * そのタブに戻す
+ */
 export const managed =
-  (run: (c: C, o: OpenedSettings) => Response | Promise<Response>) =>
+  (run: (c: C, o: OpenedSettings) => Response | Promise<Response>, freshFor?: TabPath) =>
   async (c: C): Promise<Response> => {
-    const o = await open(c);
+    const o = await open(c, freshFor);
     return o instanceof Response ? o : run(c, o);
   };
 
@@ -57,7 +70,7 @@ export const settingsPage = (c: C, o: OpenedSettings, tab: TabPath, content: Htm
     base: o.base,
     tab,
     notice: errors.length ? null : (DONE_NOTICES.get(done) ?? null),
-    failed: done === "failed" || done === "last",
+    failed: FAILURES.includes(done),
     publicUrl: facility.publishedAt ? `${c.env.config.baseUrl}/f/${facility.slug}` : null,
     missing,
     content,

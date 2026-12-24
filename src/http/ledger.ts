@@ -1,0 +1,43 @@
+// 台帳と「今日」の画面で、いっしょに使うもの（施設と予約を開く、コートの名前、見られる日）
+import { z } from "zod";
+import { addDays, dateOf } from "../domain/jst.ts";
+import { LEDGER_DAYS } from "../domain/ledger.ts";
+import type { C } from "./context.ts";
+import { type OpenedFacility, openFacility } from "./staff.ts";
+
+/** 施設を開いて、run に進む。どの役割でも使える */
+export const opened =
+  (run: (c: C, o: OpenedFacility) => Response | Promise<Response>) =>
+  async (c: C): Promise<Response> => {
+    const o = await openFacility(c);
+    return o instanceof Response ? o : run(c, o);
+  };
+
+export type Booking = NonNullable<Awaited<ReturnType<C["var"]["store"]["bookings"]["find"]>>>;
+
+/** URL の予約を開いて、run に進む。ほかの施設の予約と、無い予約は 404 */
+export const onBooking = (run: (c: C, o: OpenedFacility, booking: Booking) => Response | Promise<Response>) =>
+  opened(async (c, o) => {
+    const booking = await c.var.store.bookings.find(o.tenant.id, c.req.param("bookingId") ?? "");
+    return booking ? run(c, o, booking) : c.notFound();
+  });
+
+export const courtName = (o: OpenedFacility, id: string) =>
+  o.facility.courts.find((court) => court.id === id)?.name ?? "";
+
+/** 見られる日か。今日の前と後の、どちらも 1 年まで */
+export const isVisible = (date: string, today: string) =>
+  addDays(today, -LEDGER_DAYS) <= date && date <= addDays(today, LEDGER_DAYS);
+/** 送られた日付。日付でないか、見られない日なら今日 */
+export function askedDate(sent: string | undefined) {
+  const today = dateOf(new Date());
+  const date = z.iso.date().catch(today).parse(sent);
+  return isVisible(date, today) ? date : today;
+}
+
+/** 「今日」の画面の、date の日へのリンク。今日には日付を付けない（開いたままの画面が、次の日にも「今日」になる） */
+export const dayLink = (o: OpenedFacility, date: string) =>
+  `/staff/t/${o.tenant.id}${date === dateOf(new Date()) ? "" : `?date=${date}`}`;
+/** 「今日」の画面の、予約の行へのリンク */
+export const visitLink = (o: OpenedFacility, { id, startAt }: Pick<Booking, "id" | "startAt">) =>
+  `${dayLink(o, dateOf(startAt))}#b-${id}`;

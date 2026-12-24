@@ -7,6 +7,7 @@ import {
   type CourtRate,
   DAY_END,
   daysText,
+  MAX_TOTAL,
   offered,
   openHours,
   overlaps,
@@ -120,6 +121,10 @@ test("出していない種類の金額は取り除き、金額が 1 つも残�
   ]);
   assert.deepEqual(offered([onlyStudent], [kind("general", "一般"), kind("student", "学生")]), [onlyStudent]);
   assert.deepEqual(offered(RATES, []), []);
+});
+
+test("1 回の予約の料金の上限は、いちばん高い料金（1 時間 100 万円）で 1 日借りたとき", () => {
+  assert.equal(MAX_TOTAL, 24_000_000);
 });
 
 test("画面に出す料金は、種類の並びの順で、金額の無い種類を除く。金額は 3 桁ごとに区切る", () => {

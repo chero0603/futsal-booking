@@ -5,9 +5,12 @@ import type { Page } from "./views/layout.ts";
 
 export type Frame = Required<Pick<Page, "home" | "menu">>;
 
-/** メニューのリンクに、いま開いている画面の印を付ける。リンクの先より下の階層の画面は、いちばん近いリンクに付ける */
-export function menuOf(c: C, links: { href: string; label: string }[]): Frame["menu"] {
-  const above = links.map((link) => link.href).filter((href) => `${c.req.path}/`.startsWith(`${href}/`));
+/** スタッフのアカウントの画面（施設の切り替え・パスキー・ログアウト） */
+export const STAFF_ACCOUNT = { href: "/staff/account", label: "アカウント" };
+
+/** メニューのリンクに、いま開いている画面（path）の印を付ける。リンクの先より下の階層の画面は、いちばん近いリンクに付ける */
+export function menuOf(c: C, links: { href: string; label: string }[], path = c.req.path): Frame["menu"] {
+  const above = links.map((link) => link.href).filter((href) => `${path}/`.startsWith(`${href}/`));
   const nearest = above.sort((a, b) => b.length - a.length)[0];
   return links.map((link) => ({ ...link, current: link.href === nearest }));
 }
@@ -24,7 +27,7 @@ export async function defaultFrame(c: C): Promise<Frame> {
   });
   if (under("/admin")) return named("/admin");
   if (under("/staff/login")) return named("/staff", { href: "/staff/login", label: "ログイン" });
-  if (under("/staff")) return named("/staff", { href: "/staff", label: "切り替え" });
+  if (under("/staff")) return { ...named("/staff"), menu: menuOf(c, [STAFF_ACCOUNT], STAFF_ACCOUNT.href) };
   const signedIn = await getSession(c);
   return named("/", signedIn ? { href: "/mypage", label: "マイページ" } : { href: "/login", label: "ログイン" });
 }

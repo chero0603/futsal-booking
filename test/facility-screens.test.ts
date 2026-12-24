@@ -6,6 +6,7 @@ import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } 
 
 const { settings } = await import("../src/features/settings/routes.ts");
 const { rates } = await import("../src/features/rates/routes.ts");
+const { staffing } = await import("../src/features/staff/staffing.ts");
 
 const TOP = "/staff/t/t1/settings";
 const GUIDE = {
@@ -428,24 +429,27 @@ test("操作のあとに、結果の知らせが出る。公開していれば�
 });
 
 /** 設定のルートを、施設 t1 の実際のパスにする。ルートを足すと、ここにも自動で入る */
-const paths = [...settings.routes, ...rates.routes].map(({ method, path }) => ({
+const paths = [...settings.routes, ...rates.routes, ...staffing.routes].map(({ method, path }) => ({
   method,
   path: path
     .replace(":id", "t1")
     .replace(":courtId", "c1")
     .replace(":rateId", "r1")
+    .replace(":invitationId", "i1")
+    .replace(":memberId", "s2-t1")
     .replace(/:operation\{(\w+).*\}/, "$1"),
 }));
 const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
   method === "GET" ? tab.get(path) : tab.post(path, { ...GUIDE, ...RULES, slug: "changed", name: "変更" });
 
 test("担当者は、設定のどの画面も開けず、保存もできない。管理者は使える", async (t) => {
-  assert.ok(paths.length >= 18, "ルートを読めている");
+  assert.ok(paths.length >= 22, "ルートを読めている");
   for (const [role, expected] of [
     ["member", 403],
     ["admin", 200],
   ] as const) {
     const { app, tab } = await signedInStaff(t, role);
+    addStaff(app, "s2", "member@example.jp", "t1", "member");
     app.db
       .prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)')
       .run("c1", "t1", "Aコート", 1);
@@ -454,7 +458,13 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
         'INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES (?, ?, ?, ?, ?, ?, ?)',
       )
       .run("r1", "t1", "c1", "[1]", 600, 720, "{}");
-    const before = [facilityOf(app), courtsOf(app), rows(app, "courtRate", "id")];
+    const state = () => [
+      facilityOf(app),
+      courtsOf(app),
+      rows(app, "courtRate", "id"),
+      rows(app, "tenantMember", "userId", "role", "renewedAt"),
+    ];
+    const before = state();
     for (const route of paths) {
       const res = await visit(tab, route);
       if (role === "member") {
@@ -463,8 +473,7 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
       } else if (route.method === "GET") assert.equal(res.status, expected, route.path);
       else assert.notEqual(res.status, 403, route.path);
     }
-    if (role === "member")
-      assert.deepEqual([facilityOf(app), courtsOf(app), rows(app, "courtRate", "id")], before, "何も変わらない");
+    if (role === "member") assert.deepEqual(state(), before, "何も変わらない");
     const menu = (await tab.get("/staff/t/t1")).text;
     assert.equal(/>設定<\/a>/.test(menu), role === "admin", "使えない人のメニューには出さない");
   }
@@ -479,7 +488,8 @@ test("ほかの施設のスタッフとログインしていない人は、設�
   for (const route of paths) {
     const label = `${route.method} ${route.path}`;
     assert.equal((await visit(other, route)).status, 404, label);
-    assert.equal((await visit(app.browser(), route)).location, "/staff/login?next=/staff/t/t1", label);
+    const { location } = await visit(app.browser(), route);
+    assert.match(location ?? "", /^\/staff\/login\?next=\/staff\/t\/t1(\/settings\/staff)?$/, label);
   }
   // 自分の施設の URL に、ほかの施設のコートの ID を入れても、そのコートには届かない
   const court = idOf(app, "Aコート");

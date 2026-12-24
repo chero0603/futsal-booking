@@ -202,6 +202,22 @@ const text = (html: string) =>
 export const table = (pairs: [string, string][]): Record<string, string | undefined> => Object.fromEntries(pairs);
 const all = (html: string, pattern: RegExp) => [...html.matchAll(pattern)];
 
+/**
+ * 画面（html）の、label のボタンを押す操作。値には、見えている内容も入っているので、後から押せば、古い画面から押したことになる。
+ * 同じ文のボタンがいくつもあるときは、送り先が target で始まるものにする
+ */
+export function button(tab: Tab, html: string, label: string, target = "") {
+  for (const [, action = "", body = ""] of all(html, /<form method="post" action="([^"]*)"[^>]*>(.*?)<\/form>/gs)) {
+    const buttons = all(body, /<button type="submit"(?: name="(\w+)" value="([^"]*)")?[^>]*>(.*?)<\/button>/g);
+    const [, name, value = ""] = buttons.find((m) => text(m[3] ?? "") === label && action.startsWith(target)) ?? [];
+    if (name) return () => tab.post(action, { [name]: text(value) });
+  }
+  return assert.fail(`「${label}」が無い`);
+}
+/** page の画面を開いて、label のボタンを押す（button） */
+export const press = async (tab: Tab, page: string, label: string, target?: string) =>
+  button(tab, (await tab.get(page)).text, label, target)();
+
 /** 画面の中身。題名・見出し・知らせ・欄の値と誤り・押せる操作（フォームの送り先とボタン、ボタンの形のリンク） */
 export function screen(res: Res) {
   const html = res.text;
@@ -227,7 +243,7 @@ export function screen(res: Res) {
       html,
       /<form method="post" action="([^"]*)"[\s\S]*?<button(?![^>]*type="button")[^>]*>(.*?)<\/button>/g,
     ).map((m) => `${m[1]} ${text(m[2] ?? "")}`),
-    links: all(html, /<a class="btn[^"]*" href="([^"]*)">(.*?)<\/a>/g).map((m) => `${m[1]} ${text(m[2] ?? "")}`),
+    links: all(html, /<a class="btn[^"]*" href="([^"]*)"[^>]*>(.*?)<\/a>/g).map((m) => `${m[1]} ${text(m[2] ?? "")}`),
     /** 再送できるまでの秒数 */
     wait: Number(/data-wait="(\d+)"/.exec(html)?.[1] ?? 0),
   };

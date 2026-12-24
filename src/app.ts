@@ -15,6 +15,7 @@ import { emailChange } from "./features/email-change/routes.ts";
 import { facility } from "./features/facility/routes.ts";
 import { help } from "./features/help/routes.ts";
 import { icons } from "./features/icons/routes.ts";
+import { ledger } from "./features/ledger/routes.ts";
 import { link } from "./features/link/routes.ts";
 import { login } from "./features/login/routes.ts";
 import { mypage } from "./features/mypage/routes.ts";
@@ -25,6 +26,7 @@ import { rates } from "./features/rates/routes.ts";
 import { settings } from "./features/settings/routes.ts";
 import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
+import { today } from "./features/today/routes.ts";
 import { assets } from "./http/assets.ts";
 import type { AppEnv, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
@@ -141,6 +143,8 @@ for (const feature of [
   staff,
   settings,
   rates,
+  ledger,
+  today,
 ]) {
   site.route("/", feature);
 }

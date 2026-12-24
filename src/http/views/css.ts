@@ -1,5 +1,7 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
 // トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す
+import { LEDGER_CSS } from "./ledger-css.ts";
+import { LIST_CSS } from "./list-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
 
 export const CSS = `:root{
@@ -57,7 +59,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .actions form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 
 label{font-weight:700}
-input[type=email],input[type=text],input[type=tel],textarea{width:100%;min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
+input[type=email],input[type=text],input[type=tel],input[type=date],textarea{width:100%;min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
 input.code{letter-spacing:.4em;font-size:var(--t-code);text-align:center}
 select{min-height:var(--tap);font-size:var(--t3);padding:var(--s2) var(--s3);margin-left:var(--s2);border:2px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit}
 .stack>select,.field>select,.fee select{margin-left:0}
@@ -143,5 +145,7 @@ input[type=checkbox]{accent-color:var(--ink)}
 .crop-result{display:flex;align-items:center;gap:var(--s3);margin:0}
 .crop-preview{width:96px;height:96px;border-radius:50%}
 ${SCHEDULE_CSS}
+${LEDGER_CSS}
+${LIST_CSS}
 @media print{.head{display:none}body{background:var(--paper)}}
 `;

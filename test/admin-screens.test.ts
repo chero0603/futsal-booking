@@ -197,6 +197,22 @@ test("操作の記録: 操作した人の種類と端末名を出し、種類と
   assert.match(detail, /href="\/admin\/log\?user=m1"/, "会員の画面から、その会員の記録へ進める");
 });
 
+test("操作の記録: 台帳の操作には、対象のコートと時間や、前と後の金額を「内容」に出す", async (t) => {
+  const { app, tab } = await signedInAdmin(t);
+  addLog(app, 1, "staff", "s1", "booking.change_price", "b1");
+  addLog(app, 2, "staff", "s1", "staff.remove", "s2");
+  app.db
+    .prepare(`UPDATE "auditLog" SET "targetType" = 'booking', "detail" = '16,000円 → 12,000円' WHERE "id" = 'ls11'`)
+    .run();
+  const { text } = await tab.get("/admin/log");
+  assert.match(text, /予約の料金を変更/);
+  assert.deepEqual(
+    [...text.matchAll(/内容: ([^<]*)</g)].map((m) => m[1]?.trim()),
+    ["16,000円 → 12,000円"],
+    "内容の無い記録には出さない",
+  );
+});
+
 test("操作の記録: 管理者でなければ開けない", async (t) => {
   const app = startApp(t);
   assert.equal((await app.browser().get("/admin/log?role=member")).location, "/admin/login?next=/admin/log");

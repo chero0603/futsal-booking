@@ -56,10 +56,11 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
     { client: member, path: "/mypage", label: "マイページ" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
     { client: entering, path: "/staff/login/code", label: "ログイン" },
-    { client: staff, path: "/staff", label: "切り替え" },
-    { client: staff, path: "/staff/passkey", label: "切り替え" },
-    { client: staff, path: "/staff/t/none", label: "切り替え" },
-    { client: staff, path: "/staff/t/layout", label: "スタッフ" },
+    { client: staff, path: "/staff/account", label: "アカウント" },
+    { client: staff, path: "/staff/passkey", label: "アカウント" },
+    { client: staff, path: "/staff/t/none", label: "アカウント" },
+    { client: staff, path: "/staff/t/layout", label: "今日" },
+    { client: staff, path: "/staff/t/layout/settings/staff", label: "設定" },
   ]) {
     const page = await pageAs(client);
     await page.goto(B + path);
@@ -96,7 +97,12 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       paths: ["/mypage", "/mypage?edit=customer", "/email/change", "/passkeys/add"],
       most: read,
     },
-    { page: await pageAs(staff), paths: ["/staff", "/staff/passkey", "/staff/t/layout"], most: read },
+    {
+      page: await pageAs(staff),
+      paths: ["/staff/account", "/staff/passkey", "/staff/t/layout/settings/staff"],
+      most: read,
+    },
+    { page: await pageAs(staff), paths: ["/staff/t/layout"], most: wide },
     {
       page: admin.page,
       paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],

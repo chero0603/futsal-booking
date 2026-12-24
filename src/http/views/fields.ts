@@ -57,6 +57,14 @@ export const lineField = (
     return v.unit ? html`<div class="with-unit">${input}<span>${v.unit}</span></div>` : input;
   });
 
+/** 日付の欄。required と min・max は、入力の途中かどうかを、画面のスクリプトが見分けるのにも使う */
+export const dateField = (v: FieldProps & { value: string; min: string; max: string }): Html =>
+  fieldFrame(
+    v,
+    (state) =>
+      html`<input id="${v.id}" name="${v.id}" type="date" required min="${v.min}" max="${v.max}"${state} value="${v.value}">`,
+  );
+
 /** 改行を含む文章の欄 */
 export const areaField = (v: FieldProps & { value: string; maxlength: number }): Html =>
   fieldFrame(
@@ -75,7 +83,7 @@ ${v.content}
 </fieldset>`;
 }
 
-export type Choice = { value: string; label: string };
+export type Choice = { value: string; label: string; disabled?: boolean };
 
 /** 1 つを選ぶ欄 */
 export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }): Html =>
@@ -83,7 +91,8 @@ export const choiceField = (v: FieldProps & { value: string; choices: Choice[] }
     v,
     (state) =>
       html`<select id="${v.id}" name="${v.id}"${state}>${v.choices.map(
-        (o) => html`<option value="${o.value}"${o.value === v.value ? html` selected` : ""}>${o.label}</option>`,
+        (o) =>
+          html`<option value="${o.value}"${o.value === v.value ? html` selected` : ""}${o.disabled ? html` disabled` : ""}>${o.label}</option>`,
       )}</select>`,
   );
 

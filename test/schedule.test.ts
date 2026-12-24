@@ -4,71 +4,44 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { clock, type CourtRate } from "../src/domain/court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../src/domain/jst.ts";
-import { type CourtUse, dayText, lastDay, schedule, startTimes, weekdayText, weekOf } from "../src/domain/schedule.ts";
+import {
+  type CourtUse,
+  dayText,
+  fullDate,
+  isTaken,
+  lastDay,
+  periodText,
+  placeText,
+  schedule,
+  startTimes,
+  weekdayText,
+  weekOf,
+} from "../src/domain/schedule.ts";
+import { court, EVERY_DAY, FRIDAY, h, price, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
-import { inEachTimeZone } from "./helpers.ts";
+import { inEachTimeZone, shaped } from "./helpers.ts";
 
 type Input = Parameters<typeof schedule>[0];
-type Court = Input["courts"][number];
 type Day = ReturnType<typeof schedule>["days"][number];
 
-const h = (hour: number, minute = 0) => hour * 60 + minute;
-const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7, 8];
-const price = { visitor: 8000, member: 7000 };
-const rate = (start: number, end: number, days = EVERY_DAY, prices: CourtRate["prices"] = { general: price }) => ({
-  days,
-  start,
-  end,
-  prices,
-});
-const court = (id: string, over: Partial<Court> = {}): Court => ({
-  id,
-  name: `${id}コート`,
-  parts: null,
-  rates: [rate(h(10), h(23))],
-  ...over,
-});
-/** 2026-12-23 は水曜で、祝日は無い週 */
-const TODAY = "2026-12-23";
-const FRIDAY = "2026-12-25";
-const use = (
-  courtId: string,
-  start: number,
-  end: number,
-  over: Partial<CourtUse> & { date?: string } = {},
-): CourtUse => ({
-  courtId,
-  startAt: timeOf(over.date ?? FRIDAY, start),
-  endAt: timeOf(over.date ?? FRIDAY, end),
-  closed: over.closed ?? false,
-});
 const RULES = { step: 30, minMinutes: 60, openDays: 60, closeHours: 1 } as const;
-/** 表の形。欠けた所があれば、マスを読む前に気づく */
 const BOARD = z.object({
   courts: z.array(z.string()),
-  days: z.array(z.object({ date: z.string(), lines: z.array(z.object({ cells: z.array(z.unknown()) })) })).length(7),
+  days: z.array(z.object({ date: z.string(), lines: z.array(z.object({ cells: z.array(z.unknown()) })) })),
 });
 /** 今日の 0 時から見た 7 日分の表 */
-function board(over: Partial<Input> = {}) {
-  const result = schedule({
-    courts: [court("A")],
-    uses: [],
-    rules: RULES,
-    from: TODAY,
-    now: timeOf(TODAY, 0),
-    ...over,
-  });
-  assert.equal(BOARD.safeParse(result).error, undefined);
-  return result;
-}
+const board = (over: Partial<Input> = {}) =>
+  shaped(
+    BOARD,
+    schedule({ courts: [court("A")], uses: [], rules: RULES, from: TODAY, now: timeOf(TODAY, 0), ...over }),
+  );
 const dayOf = ({ days }: { days: Day[] }, date = FRIDAY) =>
   days.find((day) => day.date === date) ?? assert.fail(`${date} が無い`);
-const SIGNS = { taken: "済", closed: "休業" };
 /** 1 面の 1 日のマスを、読める文にする。空きは、始められるいちばん早い時刻を付ける */
 const show = (day: Day, line = 0) =>
   (day.lines[line] ?? assert.fail(`${line} 行めが無い`)).cells.map(
     (cell) =>
-      `${clock(cell.start)}-${clock(cell.end)} ${cell.kind === "free" ? `○${clock(cell.from)}` : SIGNS[cell.kind]}`,
+      `${clock(cell.start)}-${clock(cell.end)} ${cell.use ? (cell.use.closed ? "休業" : "済") : `○${clock(cell.from)}`}`,
   );
 const BUSY = [use("A", h(10), h(13)), use("A", h(15), h(19, 30)), use("A", h(21), h(23))];
 
@@ -130,16 +103,32 @@ test("受ける期間の終わりの日までは ○ を出し、その次の日
   assert.deepEqual(days, ["23×", "24○", "25○", "26×", "27×", "28×", "29×"]);
 });
 
-test("表は、今日から 7 日ごとに区切る。過ぎた日を選ぶと、今日からの表になる", () => {
-  const first = (date: string) => weekOf(date, TODAY);
-  assert.deepEqual([first(TODAY), first("2026-12-29")], [TODAY, TODAY]);
-  assert.deepEqual([first("2026-12-30"), first("2027-01-05")], ["2026-12-30", "2026-12-30"]);
-  assert.deepEqual([first("2027-01-06"), first("2026-12-22")], ["2027-01-06", TODAY]);
+test("表は、今日から 7 日ごとに区切る。過ぎた週も同じ区切りになる", () => {
+  for (const [date, from] of [
+    [TODAY, TODAY],
+    ["2026-12-29", TODAY],
+    ["2026-12-30", "2026-12-30"],
+    ["2027-01-05", "2026-12-30"],
+    ["2027-01-06", "2027-01-06"],
+    ["2026-12-22", "2026-12-16"],
+    ["2026-12-16", "2026-12-16"],
+    ["2026-12-15", "2026-12-09"],
+  ] as const)
+    assert.equal(weekOf(date, TODAY), from, date);
 });
 
 test("日付と曜日は「12月25日」「金」のように書き、祝日には「祝」を付ける", () => {
   assert.deepEqual(["2026-12-25", "2027-01-01"].map(dayText), ["12月25日", "1月1日"]);
   assert.deepEqual(["2026-12-25", "2026-12-27", "2027-01-01"].map(weekdayText), ["金", "日", "金・祝"]);
+  assert.equal(fullDate("2027-01-01"), "1月1日（金・祝）");
+});
+
+test("日時は、年と曜日も付けて書く。次の日の 0 時に終わるなら 24:00 と書く。操作の記録には、コートと日時を残す", () => {
+  const evening = { startAt: timeOf(FRIDAY, h(19)), endAt: timeOf(FRIDAY, h(21, 30)) };
+  assert.equal(periodText(evening), "2026年12月25日（金） 19:00〜21:30");
+  assert.equal(placeText("Aコート", evening), "Aコート 2026-12-25 19:00〜21:30");
+  const night = { startAt: timeOf(FRIDAY, h(22)), endAt: timeOf(FRIDAY, h(24)) };
+  assert.equal(periodText(night), "2026年12月25日（金） 22:00〜24:00");
 });
 
 test("日付の印は、始められる時間帯が 4 つ以上で ○、1〜3 で △、無ければ ×、どのコートも定休日なら 休", () => {
@@ -234,8 +223,8 @@ test("つなげて貸すコートは、使う面の行にまとめ、使う面�
   const result = board({ courts, uses });
   assert.deepEqual(result.courts, ["Aコート", "Bコート"]);
   const first = (date: string, line: number) => {
-    const cell = dayOf(result, date).lines[line]?.cells.find(({ kind }) => kind === "free");
-    return cell?.kind === "free" ? `${cell.courtId} ${clock(cell.from)}` : "なし";
+    const cell = dayOf(result, date).lines[line]?.cells.find(({ use }) => !use);
+    return cell && !cell.use ? `${cell.courtId} ${clock(cell.from)}` : "なし";
   };
   assert.deepEqual([first(FRIDAY, 0), first(FRIDAY, 1)], ["A 10:00", "B 22:00"]);
   assert.deepEqual(
@@ -264,7 +253,7 @@ test("同じ時刻に、1 面でもつなげても借りられるなら、押し
   const courts = [court("AB", { parts: ["A", "B"] }), court("A"), court("B")];
   const { lines } = dayOf(board({ courts }));
   assert.deepEqual(
-    lines.map((line) => new Set(line.cells.map((cell) => cell.kind === "free" && cell.courtId))),
+    lines.map((line) => new Set(line.cells.map((cell) => !cell.use && cell.courtId))),
     [new Set(["A"]), new Set(["B"])],
   );
 });
@@ -287,7 +276,7 @@ test("でたらめな予約でも、マスは時刻の順に並び、重なら�
       assert.ok(end <= cell.start && cell.start < cell.end && cell.end <= table.end);
       return cell.end;
     }, table.start);
-    assert.equal(cells.filter((cell) => cell.kind === "taken").length, uses.length);
+    assert.equal(cells.filter((cell) => cell.use).length, uses.length);
   }
 });
 
@@ -297,4 +286,24 @@ test("日付と曜日は、サーバーの時刻帯によらず日本時間で�
   const courts = [court("A", { rates: [rate(h(10), h(23), [6])] })];
   const marks = inEachTimeZone(() => board({ from: dateOf(now), now, courts }).days.map((day) => day.mark));
   for (const [zone, mark] of marks) assert.deepEqual(mark, ["○", "休", "休", "休", "休", "休", "休"], zone);
+});
+
+test("ふさがりのマスには、渡したふさがりがそのまま付く。日数を渡すと、その日数だけの表になる", () => {
+  const named = { ...use("A", h(19), h(21)), name: "山田 太郎" };
+  const { days } = board({ uses: [named], from: FRIDAY, days: 1 });
+  const [day] = days;
+  assert.deepEqual([days.length, day?.date], [1, FRIDAY]);
+  assert.deepEqual([day?.lines[0]?.courtId, day?.lines[0]?.cells.find((cell) => cell.use)?.use], ["A", named]);
+});
+
+test("頼まれた時間が、使う面のふさがりと重なっているかが分かる", () => {
+  const ab = court("AB", { parts: ["A", "B"] });
+  const uses = [use("B", h(19), h(21))];
+  const taken = (start: number, end: number, c = ab) => isTaken(c, FRIDAY, uses, { start, end });
+  assert.deepEqual(
+    [taken(h(18), h(19)), taken(h(18), h(19, 15)), taken(h(20), h(22)), taken(h(21), h(22))],
+    [false, true, true, false],
+  );
+  assert.equal(taken(h(19), h(21), court("A")), false);
+  assert.equal(taken(Number.NaN, Number.NaN), false);
 });

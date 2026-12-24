@@ -4,84 +4,57 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { addFacility, fullDate, openCourts, PHONE, watch, weekdayOf, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
-import { STILL } from "./browser.mjs";
 import { step } from "./helpers.mjs";
 
 const days = Array.from({ length: 14 }, (_, i) => addDays(dateOf(new Date()), i));
 const week = days.slice(0, 7);
-const weekdayOf = (date) => new Date(date).getUTCDay();
-/** 日付（例: 12月25日）と、曜日も付けた日付（例: 12月25日（金）、1月1日（金・祝）） */
-const dayText = (date) => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`;
-const fullDate = (date) => `${dayText(date)}（${"日月火水木金土"[weekdayOf(date)]}${isHoliday(date) ? "・祝" : ""}）`;
 /** ふさがりを入れる日（あさって）と、料金を付けずに定休日にする日（祝日は「祝」の料金になるので、祝日でない日から選ぶ） */
 const busy = week[2];
 const off = [6, 5, 4, 3, 1].map((i) => week[i]).find((date) => !isHoliday(date));
 
 const now = new Date().toISOString();
 /** 公開した施設を足す。どのコートも、定休日のほかは 10〜23 時に借りられる */
-function addFacility(id, name, courts) {
-  db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(id, name, id, now);
-  db.prepare('UPDATE "facility" SET "slug" = ?, "phone" = ?, "publishedAt" = ? WHERE "tenantId" = ?').run(
-    id,
-    "03-0000-0000",
-    now,
-    id,
-  );
-  // 曜日は 1 = 月 … 7 = 日、8 = 祝
-  const open = [1, 2, 3, 4, 5, 6, 7, 8].filter((day) => day !== (weekdayOf(off) || 7));
-  for (const [position, court] of courts.entries()) {
-    db.prepare('INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?, ?, ?, ?)').run(
-      `${id}-${court}`,
-      id,
-      `${court}コート`,
-      position,
-    );
-    db.prepare(
-      'INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices") VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).run(
-      `${id}-${court}`,
-      id,
-      `${id}-${court}`,
-      JSON.stringify(open),
-      600,
-      1380,
-      JSON.stringify({ general: { visitor: 8000, member: 7000 } }),
-    );
-  }
+function addOpenFacility(id, name, courts) {
+  addFacility(id, name);
+  const days = [1, 2, 3, 4, 5, 6, 7, 8].filter((day) => day !== (weekdayOf(off) || 7));
+  openCourts(id, courts, days);
 }
-addFacility("hamabe", "はまべフットサル", ["A", "B", "C"]);
-addFacility("hiroba", "ひろばフットサル", ["A", "B", "C", "D", "E", "F"]);
-addFacility(
+addOpenFacility("hamabe", "はまべフットサル", ["A", "B", "C"]);
+addOpenFacility("hiroba", "ひろばフットサル", ["A", "B", "C", "D", "E", "F"]);
+addOpenFacility(
   "kujira",
   "くじらフットサル",
   Array.from({ length: 13 }, (_, i) => `屋内フットサル場の人工芝第${i + 1}`),
 );
 const REASON = "たなか様の貸し切り（090-0000-0000）";
-for (const { start, end, note } of [
-  { start: 10, end: 19, note: null },
+db.prepare(
+  'INSERT INTO "customer" ("id", "tenantId", "name", "phone", "email", "createdAt") VALUES (?, ?, ?, ?, ?, ?)',
+).run("hamabe-c1", "hamabe", "鈴木 花子", "09011112222", "hanako@example.com", now);
+for (const { start, end, team, show, note } of [
+  { start: 10, end: 14, team: "はまべFC", show: 1 },
+  { start: 14, end: 17, team: "ひみつの練習", show: 0 },
+  { start: 17, end: 19, team: "", show: 1 },
   { start: 21, end: 23, note: REASON },
-])
+]) {
+  const time = [start, end].map((hour) => timeOf(busy, hour * 60).toISOString());
+  const id = `hamabe-${start}`;
+  if (!note)
+    db.prepare(
+      `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees",
+         "teamName", "showName", "code", "createdAt") VALUES (?, 'hamabe', 'hamabe-B', 'hamabe-c1', ?, ?, 'general', 0, '[]', ?, ?, ?, ?)`,
+    ).run(id, ...time, team, show, `100000${start}`, now);
   db.prepare(
-    'INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(
-    `hamabe-use-${start}`,
-    "hamabe",
-    "hamabe-B",
-    timeOf(busy, start * 60).toISOString(),
-    timeOf(busy, end * 60).toISOString(),
-    note,
-  );
+    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId", "note") VALUES (?, 'hamabe', 'hamabe-B', ?, ?, ?, ?)`,
+  ).run(id, ...time, note ? null : id, note ?? null);
+}
 const PAGE = `${B}/f/hamabe`;
 
 const browser = await chromium.launch();
 const problems = [];
-const WIDE = { ...STILL, viewport: { width: 1240, height: 780 } };
-const PHONE = { ...STILL, viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true };
 async function open(url, options) {
-  const page = await (await browser.newContext(options)).newPage();
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  page.on("pageerror", (e) => problems.push(String(e)));
+  const page = watch(await (await browser.newContext(options)).newPage(), problems);
   await page.goto(url);
   return page;
 }
@@ -213,27 +186,32 @@ await step("JavaScript を切っても、表を見て、日を移り、枠を選
   await waitForDay(page, busy);
 });
 
-await step("ふさがり・休業・定休日が文でも出て、読み上げでも分かる。休業の理由は HTML に入らない", async () => {
-  for (const page of [wide, phone]) {
-    await page.goto(PAGE);
-    const court = page.locator(`#d-${busy} .court`, { hasText: "Bコート" });
-    // 読み上げの順の、マスの名前
-    const read = [...(await court.ariaSnapshot()).matchAll(/(?:listitem: |link ")(.+?)(?:":)?$/gm)].map((m) => m[1]);
-    assert.deepEqual(read, [
-      "10時から19時まで、 予約済み",
-      `${fullDate(busy)} Bコート 19時から、空き`,
-      `${fullDate(busy)} Bコート 20時から、空き`,
-      "21時から23時まで、 休業",
-    ]);
-    const stripes = await court.locator(".shut").evaluate((el) => getComputedStyle(el).backgroundImage);
-    assert.match(stripes, /^repeating-linear-gradient\(135deg/, "休業は斜線");
-    assert.deepEqual(await page.locator(`#d-${off} li`).allInnerTexts(), ["定休日", "定休日", "定休日"]);
-    assert.doesNotMatch(await page.content(), /たなか|貸し切り|090-0000/);
-  }
-  const names = await phone.locator(".dates").ariaSnapshot();
-  assert.match(names, new RegExp(` ${Number(busy.slice(8))} 日、空きあり"`));
-  assert.match(names, new RegExp(` ${Number(off.slice(8))} 日、定休日"`));
-});
+await step(
+  "ふさがり・休業・定休日が文でも出て、読み上げでも分かる。出してよいチーム名のほかは、名前も休業の理由も HTML に入らない",
+  async () => {
+    for (const page of [wide, phone]) {
+      await page.goto(PAGE);
+      const court = page.locator(`#d-${busy} .court`, { hasText: "Bコート" });
+      // 読み上げの順の、マスの名前
+      const read = [...(await court.ariaSnapshot()).matchAll(/(?:listitem: |link ")(.+?)(?:":)?$/gm)].map((m) => m[1]);
+      assert.deepEqual(read, [
+        "10時から14時まで、 はまべFC",
+        "14時から17時まで、 予約済み",
+        "17時から19時まで、 予約済み",
+        `${fullDate(busy)} Bコート 19時から、空き`,
+        `${fullDate(busy)} Bコート 20時から、空き`,
+        "21時から23時まで、 休業",
+      ]);
+      const stripes = await court.locator(".shut").evaluate((el) => getComputedStyle(el).backgroundImage);
+      assert.match(stripes, /^repeating-linear-gradient\(135deg/, "休業は斜線");
+      assert.deepEqual(await page.locator(`#d-${off} li`).allInnerTexts(), ["定休日", "定休日", "定休日"]);
+      assert.doesNotMatch(await page.content(), /たなか|貸し切り|090-0000|ひみつ|鈴木|花子|0901111|hanako/);
+    }
+    const names = await phone.locator(".dates").ariaSnapshot();
+    assert.match(names, new RegExp(` ${Number(busy.slice(8))} 日、空きあり"`));
+    assert.match(names, new RegExp(` ${Number(off.slice(8))} 日、定休日"`));
+  },
+);
 
 await step("コートが 5 面以上あると、スマホでは 4 面ずつ切り替えて見られる。PC では全部が出る", async () => {
   const page = await open(`${B}/f/hiroba`, PHONE);

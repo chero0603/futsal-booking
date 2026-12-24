@@ -3,7 +3,7 @@
 // （表には、受け取る値・返す値・送るメール・残すログ・置く Cookie を書く）
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -11,27 +11,13 @@ import { fileURLToPath } from "node:url";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins/email-otp";
-import { Hono } from "hono";
 import { z } from "zod";
-// *.client.js を文字列として読み込めるようにする
-import "./app.ts";
 import { DISABLED_PATHS } from "../src/infra/disabled-paths.ts";
 import { appTables } from "../src/infra/schema.ts";
 import { signUpCompletion } from "../src/infra/signup-completion.ts";
+import { codeRoutes } from "./routes.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-
-/** src/features の routes.ts が公開する Hono の経路を、「メソッド パス」の形で集める */
-async function codeRoutes(): Promise<string[]> {
-  const routes: string[] = [];
-  for (const name of readdirSync(join(root, "src/features"))) {
-    const feature: unknown = await import(`../src/features/${name}/routes.ts`);
-    for (const value of Object.values(z.record(z.string(), z.unknown()).parse({ ...Object(feature) }))) {
-      if (value instanceof Hono) routes.push(...value.routes.map((r) => `${r.method} ${r.path}`));
-    }
-  }
-  return [...new Set(routes)].sort();
-}
 
 /** 文書 file の節「登録・認証の守り」の表（見出し heading の下）から、1 列目の「`GET` `POST` `/path`」を「メソッド パス」の形で集める */
 function docRoutes(heading: string, file = "docs/security.md"): string[] {
@@ -86,7 +72,7 @@ function openAuthRoutes(): string[] {
 }
 
 test("docs の security.md・security-admin.md・security-staff.md・security-booking.md「登録・認証の守り」のルートの表は、アプリのルートとちょうど一致する", async () => {
-  const code = await codeRoutes();
+  const code = [...new Set((await codeRoutes()).map(({ method, path }) => `${method} ${path}`))].sort();
   assert.ok(code.includes("POST /signup") && code.length > 40, `ルートを読めていない: ${code.join(", ")}`);
   const heading = "ルートごとの値・メール・ログ・Cookie";
   const doc = [

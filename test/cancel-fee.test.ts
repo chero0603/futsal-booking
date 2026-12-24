@@ -1,7 +1,17 @@
 // キャンセル料の段の規則（src/domain/cancel-fee.ts。docs/booking.md「キャンセル料」）
 import assert from "node:assert/strict";
+import {
+  type CancelFee,
+  cancelFee,
+  FEE_STARTS,
+  feesError,
+  feeText,
+  MAX_FEES,
+  percentAt,
+  sortFees,
+} from "../src/domain/cancel-fee.ts";
+import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
-import { type CancelFee, FEE_STARTS, feesError, feeText, MAX_FEES, sortFees } from "../src/domain/cancel-fee.ts";
 
 const day = (before: number, percent: number): CancelFee => ({ unit: "day", before, percent });
 const hour = (before: number, percent: number): CancelFee => ({ unit: "hour", before, percent });
@@ -66,4 +76,36 @@ test("段の文は、当日・前日を言葉で書く", () => {
     "3日前から 50%",
     "開始の1時間前から 100%",
   ]);
+});
+
+test("取り消すときの割合は、始まっている段のうち、いちばん近いもの。日の段は日本時間の日付で、時間の段は開始の時刻から数える", () => {
+  const start = timeOf("2026-12-25", 19 * 60);
+  const at = (date: string, minutes: number, seconds = 0) => new Date(timeOf(date, minutes).getTime() + seconds * 1000);
+  const fees = [day(3, 30), day(1, 50), day(0, 80), hour(3, 100)];
+  for (const [now, percent] of [
+    [at("2026-12-01", 0), 0],
+    [at("2026-12-22", 0, -1), 0],
+    [at("2026-12-22", 0), 30],
+    [at("2026-12-24", 0, -1), 30],
+    [at("2026-12-24", 0), 50],
+    [at("2026-12-25", 0, -1), 50],
+    [at("2026-12-25", 0), 80],
+    [at("2026-12-25", 16 * 60, -1), 80],
+    [at("2026-12-25", 16 * 60), 100],
+    [at("2026-12-25", 19 * 60), 100],
+    [at("2026-12-26", 0), 100],
+  ] as const)
+    assert.equal(percentAt(fees, start, now), percent, now.toISOString());
+  assert.equal(percentAt([], start, start), 0, "段が無ければ、かからない");
+  // 前の日の夜に始まる時間の段が、当日の段より先に来る
+  assert.equal(percentAt([day(0, 50), hour(23, 100)], timeOf("2026-12-25", 22 * 60), at("2026-12-24", 23 * 60)), 100);
+  // 入れた順には左右されない
+  assert.equal(percentAt([hour(3, 100), day(3, 30)], start, start), 100);
+});
+
+test("キャンセル料は、料金に割合を掛けて、1 円未満を切り捨てる", () => {
+  assert.deepEqual(
+    [cancelFee(18000, 50), cancelFee(9999, 50), cancelFee(101, 99), cancelFee(18000, 0)],
+    [9000, 4999, 99, 0],
+  );
 });

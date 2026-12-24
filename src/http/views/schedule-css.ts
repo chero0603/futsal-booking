@@ -1,4 +1,4 @@
-// スケジュール表の見た目（src/features/facility/views.ts の boardView）。同じ HTML を、スマホでは時間を縦・コートを横に、
+// スケジュール表の見た目（schedule.ts の boardView）。同じ HTML を、スマホでは時間を縦・コートを横に、
 // PC では時間を横・日付とコートを縦に並べる。画面ごとの style は CSP で使えないので、マスの位置は、15 分を 1 とする番号の
 // class（s0〜s95 が始まり、n1〜n96 が長さ、h1〜h24 が目盛りの数）で決める。
 // スマホで日付を押すと、上に残る見出し（日付・組・コートの名前）の下で止まるように、いちばん高いときの高さ（126px、組があれば
@@ -69,7 +69,7 @@ ${GROUPS}
 .hours>*{padding:var(--s2) var(--s1)}
 .hours b{padding-left:var(--s2)}
 .hours i{border-left:1px solid var(--line)}
-.day{display:grid;grid-template-columns:84px minmax(0,1fr)}
+.day{display:grid;grid-template-columns:84px minmax(0,1fr);scroll-margin-top:220px}
 .day+.day{border-top:1px solid var(--ink)}
 .day-name{margin:0;padding:var(--s2) 0 var(--s2) var(--s2);font-size:inherit;line-height:1.5}
 .day-name span{display:block}

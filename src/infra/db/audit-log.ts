@@ -17,7 +17,8 @@ const actionLabels = new Map<string, string>(Object.entries(AUDIT_ACTIONS).map((
 
 /**
  * 直前の文が 1 行でも変えたときだけ記録する文。操作と同じトランザクション（batch）の、操作のすぐ後に置く。
- * target は対象の ID。ID を先に決められないときは、targetSql に target から ID を引く式を渡す。reason は管理者が入力した理由
+ * target は対象の ID。ID を先に決められないときは、targetSql に target から ID を引く式を渡す。reason は管理者が入力した理由、
+ * detail は対象のコートと時間や、前と後の金額
  */
 export const recordIfChanged = (
   db: D1Database,
@@ -25,12 +26,16 @@ export const recordIfChanged = (
   actor: Actor,
   target: string,
   now: Date,
-  { targetSql = "?", reason = null }: { targetSql?: string; reason?: string | null } = {},
+  {
+    targetSql = "?",
+    reason = null,
+    detail = null,
+  }: { targetSql?: string; reason?: string | null; detail?: string | null } = {},
 ) =>
   db
     .prepare(
-      `INSERT INTO "auditLog" ("id", "actorId", "actorType", "action", "targetType", "targetId", "device", "reason", "createdAt")
-       SELECT ?, ?, ?, ?, ?, ${targetSql}, ?, ?, ? WHERE changes() > 0`,
+      `INSERT INTO "auditLog" ("id", "actorId", "actorType", "action", "targetType", "targetId", "device", "reason", "detail", "createdAt")
+       SELECT ?, ?, ?, ?, ?, ${targetSql}, ?, ?, ?, ? WHERE changes() > 0`,
     )
     .bind(
       crypto.randomUUID(),
@@ -41,6 +46,7 @@ export const recordIfChanged = (
       target,
       actor.device,
       reason,
+      detail,
       now.toISOString(),
     );
 
@@ -66,6 +72,7 @@ const entryRow = z.object({
   targetId: z.string(),
   device: z.string().nullable(),
   reason: z.string().nullable(),
+  detail: z.string().nullable(),
   createdAt: z.string(),
   actor: z.string(),
 });
@@ -141,7 +148,7 @@ export const auditLogStore = (db: D1Database) => ({
     const rows = await all(
       db
         .prepare(
-          `SELECT l."action", l."actorType", l."actorId", l."targetId", l."device", l."reason", l."createdAt",
+          `SELECT l."action", l."actorType", l."actorId", l."targetId", l."device", l."reason", l."detail", l."createdAt",
              coalesce(a."email", s."email", l."actorId") AS "actor"
            FROM "auditLog" l
            LEFT JOIN "adminUser" a ON l."actorType" = 'admin' AND a."id" = l."actorId"

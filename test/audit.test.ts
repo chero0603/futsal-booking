@@ -1,4 +1,5 @@
-// 操作の記録の規則（src/domain/audit.ts）。記録と一覧の DB の読み書きは test/admin-db.test.ts で確かめる
+// 操作の記録の規則（src/domain/audit.ts）。記録と一覧の DB の読み書きは test/admin-db.test.ts、
+// 会員の操作は test/audit-member.test.ts、台帳の操作は test/audit-booking.test.ts で確かめる
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
 import {
@@ -44,7 +45,16 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["staff.invite", "スタッフを招待", "invitation"],
       ["staff.cancel_invite", "スタッフの招待を取り消し", "invitation"],
       ["staff.change_role", "スタッフの役割を変更", "staff"],
+      ["staff.renew", "スタッフの所属を続ける", "staff"],
       ["staff.remove", "スタッフを解除", "staff"],
+      ["booking.create", "予約を入れる", "booking"],
+      ["booking.change_price", "予約の料金を変更", "booking"],
+      ["booking.change", "予約を変更", "booking"],
+      ["booking.cancel", "予約を取り消し", "booking"],
+      ["booking.visit", "受付の状態を変更", "booking"],
+      ["closure.create", "休業を入れる", "tenant"],
+      ["closure.change", "休業を変更", "tenant"],
+      ["closure.remove", "休業をやめる", "tenant"],
       ["member.change_email", "会員のメールアドレスを変更", "member"],
       ["member.remove_phone", "会員の電話番号を外す", "member"],
       ["member.suspend", "会員の利用を停止", "member"],

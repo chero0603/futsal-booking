@@ -26,23 +26,23 @@ export const readForm = async <T>(c: C, schema: z.ZodType<T>) => schema.parse(aw
 /** 送られた値を、そのまま読む（欄の数が決まっていないフォームと、入力し直してもらうとき） */
 export const sentValues = (c: C) => readForm(c, z.record(z.string(), field));
 
-/**
- * 送られた値を schema で確かめる。誤りがあれば、欄（schema の項目名。画面の欄の id と同じ）ごとに最初の 1 つと、
- * 入力し直してもらうための、送られたままの値を返す
- */
-export async function checkForm<T>(
-  c: C,
-  schema: z.ZodType<T>,
-): Promise<
+type Checked<T> =
   | { ok: true; data: T; sent: Record<string, string> }
-  | { ok: false; errors: FieldError[]; sent: Record<string, string> }
-> {
-  const sent = await sentValues(c);
+  | { ok: false; errors: FieldError[]; sent: Record<string, string> };
+
+/**
+ * 値を schema で確かめる。誤りがあれば、欄（schema の項目名。画面の欄の id と同じ）ごとに最初の 1 つと、
+ * 入力し直してもらうための、もとの値を返す
+ */
+export function checkValues<T>(schema: z.ZodType<T>, sent: Record<string, string>): Checked<T> {
   const result = schema.safeParse(sent);
   if (result.success) return { ok: true, data: result.data, sent };
   const errors = result.error.issues.map((issue) => ({ field: String(issue.path[0]), message: issue.message }));
   return { ok: false, errors: errors.filter((e, i) => errors.findIndex((f) => f.field === e.field) === i), sent };
 }
+
+/** 送られた値を schema で確かめる（checkValues） */
+export const checkForm = async <T>(c: C, schema: z.ZodType<T>) => checkValues(schema, await sentValues(c));
 
 /** 制御文字と、文字の向きを変える文字（見た目と中身が食い違うのを防ぐ） */
 const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
@@ -78,6 +78,10 @@ export const integer = (label: string, min: number, max: number) =>
         .min(min, `${label}は、${min} 以上にしてください。`)
         .max(max, `${label}は、${max.toLocaleString("ja-JP")} 以下にしてください。`),
     );
+
+/** 円。「8,000」のような区切りも受け取る */
+export const yen = (label: string, max: number) =>
+  field.transform((v) => v.normalize("NFKC").replaceAll(",", "")).pipe(integer(label, 0, max));
 
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");
