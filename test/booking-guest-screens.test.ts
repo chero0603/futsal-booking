@@ -110,10 +110,11 @@ test("予約を見られるのは、同じアドレスを確かめた人だけ�
 
 test("会員登録が途中で失敗しても、登録なしで入れた予約は、本人のもののまま", async (t) => {
   t.mock.method(console, "error", () => {});
+  // 会員登録の途中の情報の期限は、データベースの時計で見るので、時計を止めたままの日付（FRIDAY）は使えない
   const app = umi(t, Date.now());
   const tab = app.browser();
   await identify(app, tab);
-  await book(tab);
+  await book(tab, {}, at("book", { date: addDays(dateOf(new Date()), 2) }));
   t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
   // LINE から、同じアドレスで会員登録をする。会員を作った後、LINE のログイン方法を付ける所で失敗する
   const line = app.browser();
@@ -127,7 +128,7 @@ test("会員登録が途中で失敗しても、登録なしで入れた予約�
   assert.equal((await line.post("/signup/verify", { otp: lastCode(app) })).status, 500);
   app.hook.before = () => {};
   assert.deepEqual([rows(app, "user"), rows(app, "customer", "email", "userId")], [[], [[GUEST, null]]]);
-  assert.deepEqual(await taken(tab), ["19時から21時まで、 あなたの予約"]);
+  assert.match((await tab.get("/f/umi")).text, /19時から21時まで、<\/span>あなたの予約/);
 });
 
 test("ログアウトすると、同じ端末で先に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
