@@ -13,15 +13,6 @@ import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } 
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changed, changes, date, fees, flag, one } from "./rows.ts";
 
-/** 予約の中身。同じものが 2 回送られたかを見分ける。price は、料金の無い日なら null */
-type Content = Period & {
-  courtId: string;
-  customer: Customer;
-  kind: string;
-  price: number | null;
-  teamName: string;
-  memo: string;
-};
 /** 1 回分の日時と料金。detail と repriced は、操作の記録に残す、コートと時間と、手で直した料金の前と後 */
 type Time = Period & { price: number; detail: string; repriced?: string | undefined };
 /** 予約。毎週の予約では、times の数だけ行ができる */
@@ -270,32 +261,6 @@ export const visitRow = async (
     ]),
   );
 
-/** 中身がすべて同じ予約（二重に送られたとき、先に入ったものを見せる）。アドレスは、聞いたときだけ比べる */
-const twinBooking = (db: D1Database, tenantId: string, { courtId, startAt, endAt, customer, ...v }: Content) =>
-  one(
-    db
-      .prepare(
-        `SELECT b."id" FROM "booking" b JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId"
-           WHERE b."tenantId" = ?1 AND b."courtId" = ?2 AND b."startAt" = ?3 AND b."endAt" = ?4 AND b."status" <> 'canceled'
-             AND b."kind" = ?5 AND b."price" = ?6 AND b."teamName" = ?7 AND b."memo" = ?8
-             AND p."phone" = ?9 AND p."name" = ?10 AND (?11 IS NULL OR p."email" = ?11)`,
-      )
-      .bind(
-        tenantId,
-        courtId,
-        startAt.toISOString(),
-        endAt.toISOString(),
-        v.kind,
-        v.price,
-        v.teamName,
-        v.memo,
-        customer.phone,
-        customer.name,
-        customer.email,
-      ),
-    z.object({ id: z.string() }),
-  );
-
 export const bookingStore = (db: D1Database) => ({
   /**
    * 予約を times の数だけ入れて、1 つめの ID を返す。お客さんの行、使う面のふさがり、操作の記録、メールまでを、1 つの
@@ -351,8 +316,6 @@ export const bookingStore = (db: D1Database) => ({
         .bind(tenantId, customerId),
       bookingRow,
     ),
-
-  twin: (tenantId: string, v: Content) => twinBooking(db, tenantId, v),
 
   /** 予約を取り消し、枠を空ける。取り消し済みか、ほかの人が先に変えていれば、何もせず false */
   cancel: async (

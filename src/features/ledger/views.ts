@@ -18,9 +18,10 @@ import { feeForm } from "../../http/views/visit.ts";
 const HOW_TO = html`<h2>使い方</h2>
 <ul>
 <li>空いている所を押すと、予約か休業を入れられます。</li>
-<li>予約・イベント・休業を押すと、内容が出ます。直すことも、やめることもできます。</li>
+<li>予約・イベント・休業を押すと、内容が出ます。直すことも、複製することも、やめることもできます。</li>
 <li class="by-mouse">空いている所をなぞると、その長さで入れられます。</li>
 <li class="by-mouse">予約か休業をつかんで動かすと、別の時間・コート・日に移せます。右の端を引くと、長さが変わります。変える前に、確かめる欄が出ます。</li>
+<li class="by-mouse">Ctrl キー（Mac は option キー）を押しながら動かすと、もとを残したまま、動かした先に複製できます（イベントも）。</li>
 <li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>
 </ul>`;
 
@@ -89,14 +90,17 @@ ${tableView(table)}
     : emptyBody(null)
 }`;
 
-/** 欄の見出しと、選ぶのをやめるリンク */
+/** 欄の見出しと、選ぶのをやめるリンク。入れる日を変えると、変わる */
 const panelHead = (title: string, close: string, label = "閉じる") =>
-  html`<div class="panel-head"><h2>${title}</h2><a class="btn btn-small" href="${close}">${label}</a></div>`;
+  html`<div class="panel-head" id="panel-head" data-live><h2>${title}</h2><a class="btn btn-small" href="${close}">${label}</a></div>`;
 
 /** 予約か休業を入れる・直す欄の、値と誤り */
 type Filled = { values: Record<string, string | undefined>; errors: FieldError[] };
-/** 時間とコートの選択肢と、選んである値 */
-type Place = { starts: Choice[]; ends: Choice[]; courts: Choice[]; start: string; end: string; court: string };
+/** 日時とコートの欄の、選べる日付と、選択肢と選んである値（日付は、送られた値のまま。values の date） */
+type PlaceFields = Filled & {
+  dates: { min: string; max: string };
+  place: { starts: Choice[]; ends: Choice[]; courts: Choice[]; start: string; end: string; court: string };
+};
 
 const hiddenField = ({ values }: Filled, id: string) =>
   html`<input id="${id}" name="${id}" type="hidden" value="${values[id] ?? ""}">`;
@@ -106,11 +110,13 @@ const valueOf = ({ values, errors }: Filled, id: string) => ({
   errors,
   autocomplete: "off",
 });
-const placeFields = (v: Place, errors: FieldError[]) => html`<div class="pair">
-${choiceField({ id: "start", label: "はじまり", value: v.start, choices: v.starts, errors })}
-${choiceField({ id: "end", label: "おわり", value: v.end, choices: v.ends, errors })}
+const placeFields = ({ dates, place, ...v }: PlaceFields) => html`
+${dateField({ ...valueOf(v, "date"), label: "日付", ...dates })}
+<div class="pair">
+${choiceField({ id: "start", label: "はじまり", value: place.start, choices: place.starts, errors: v.errors })}
+${choiceField({ id: "end", label: "おわり", value: place.end, choices: place.ends, errors: v.errors })}
 </div>
-${choiceField({ id: "court", label: "コート", value: v.court, choices: v.courts, errors })}`;
+${choiceField({ id: "court", label: "コート", value: place.court, choices: place.courts, errors: v.errors })}`;
 const priceFields = (v: Filled & { kinds: Choice[] }) => html`
 ${choiceField({ id: "kind", label: "料金の種類", value: v.values["kind"] ?? "", choices: v.kinds, errors: v.errors })}
 ${lineField({ ...valueOf(v, "price"), label: "料金", required: true, inputmode: "numeric", unit: "円" })}`;
@@ -135,12 +141,11 @@ const dayList = (days: Days) =>
  * （data-live）を直す
  */
 export const newPanel = (
-  v: Filled & {
+  v: PlaceFields & {
     title: string;
     action: string;
     close: string;
     notice: string | null;
-    place: Place;
     kinds: Choice[];
     scopes: Choice[];
     /** 毎週くり返す回数の選択肢と、選んである回数 */
@@ -161,7 +166,7 @@ ${alert(v.notice, "info")}
 ${errorSummary(v.errors)}
 <form method="post" action="${v.action}" class="stack" data-draft novalidate>
 ${["known", "matched", "filledTeam", "quoted", "listed"].map((id) => hiddenField(v, id))}
-${placeFields(v.place, v.errors)}
+${placeFields(v)}
 ${choiceField({ id: "weeks", label: "毎週くり返す", hint: "この日から、毎週同じ時間に入れます。", value: v.week, choices: v.weeks, errors: v.errors })}
 <div id="days" data-live role="status">${v.days.length ? dayList(v.days) : ""}</div>
 ${lineField({ ...valueOf(v, "phone"), label: "電話番号", hint: "前に来た人なら、名前が入ります。", required: true, type: "tel", inputmode: "tel" })}
@@ -186,24 +191,19 @@ type Summary = string[];
  * 予約か休業を直す欄。入れる欄（newPanel）と同じように、/assets/schedule.js が直す。
  * folded は、表で動かした後の、確かめるだけの形（前と後とボタンを先に出し、欄はたたむ）
  */
-type Change = Filled & {
+type Change = PlaceFields & {
   action: string;
   close: string;
   before: Summary;
   /** 直した後。まだ決まらなければ null */
   after: Summary | null;
   folded: boolean;
-  /** 選べる日付 */
-  dates: { min: string; max: string };
-  place: Place;
 };
 const changePanel = (
   v: Change & { target: "予約" | "休業"; notice?: string | null; hidden: string[]; fields: Html; note: Html | string },
 ): Html => {
   const isChanged = v.after && v.after.join() !== v.before.join();
-  const fields = html`${dateField({ ...valueOf(v, "date"), label: "日付", ...v.dates })}
-${placeFields(v.place, v.errors)}
-${v.fields}`;
+  const fields = html`${placeFields(v)}${v.fields}`;
   const save = html`${v.note}<button type="submit" name="do" value="save" class="btn">保存する</button>`;
   return html`
 ${panelHead(`${v.target}を直す`, v.close, "やめる")}
@@ -255,14 +255,17 @@ const factList = (facts: Facts) =>
       html`<dt>${label}</dt><dd class="lines">${tel ? html`<a href="tel:${value}">${value}</a>` : value}</dd>`,
   )}</dl>`;
 
+const copyLink = (href: string) => html`<a class="btn btn-line" href="${href}">複製する</a>`;
+
 /** 予約の欄。name は、お客さんの名前（敬称つき） */
 export const bookingPanel = (v: {
   name: string;
   close: string;
   notice: string | null;
   facts: Facts;
-  /** 予約を直す画面 */
+  /** 予約を直す画面と、複製する画面 */
   edit: string;
+  copy: string;
   /** お客さんの表にチーム名を出すか。チーム名が無ければ null */
   team: { shown: string; action: string; next: { label: string; value: string } } | null;
   /** 取り消したか、来なかった予約なら、その文。visit は、受付の前に戻せるときの、「今日」の画面へのリンク */
@@ -281,11 +284,8 @@ ${alert(v.notice, "info")}
 ${v.closed ? html`<p><strong>${v.closed.text}</strong></p>` : ""}
 ${v.closed?.visit ? html`<p><a href="${v.closed.visit}">「今日」の画面</a>で受付の前に戻すと、直したり、取り消したりできます。</p>` : ""}
 ${factList(v.facts)}
-${
-  v.closed
-    ? ""
-    : html`<div class="stack"><a class="btn" href="${v.edit}">予約を直す</a></div>${teamForm(v.team)}${cancelForm(v.cancel)}`
-}`;
+<div class="stack">${v.closed ? "" : html`<a class="btn" href="${v.edit}">予約を直す</a>`}${copyLink(v.copy)}</div>
+${v.closed ? "" : html`${teamForm(v.team)}${cancelForm(v.cancel)}`}`;
 
 const teamForm = (team: Parameters<typeof bookingPanel>[0]["team"]) =>
   team
@@ -306,8 +306,9 @@ export const closurePanel = (v: {
   notice: string | null;
   error: string | null;
   facts: Facts;
-  /** 休業を直す画面 */
+  /** 休業を直す画面と、複製する画面 */
   edit: string;
+  copy: string;
   action: string;
   /** やめるボタン。まとめて入れた休業なら、1 面だけやめるものと、すべてやめるもの */
   removals: { value: string; label: string }[];
@@ -316,7 +317,7 @@ ${panelHead("休業", v.close)}
 ${alert(v.notice, "info")}
 ${alert(v.error)}
 ${factList(v.facts)}
-<div class="stack"><a class="btn" href="${v.edit}">休業を直す</a></div>
+<div class="stack"><a class="btn" href="${v.edit}">休業を直す</a>${copyLink(v.copy)}</div>
 <form method="post" action="${v.action}" class="stack">
 ${v.removals.map(
   ({ value, label }) =>

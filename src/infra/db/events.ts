@@ -27,6 +27,7 @@ const eventRow = z.object({
   type: z.enum(EVENT_TYPE_IDS),
   name: z.string(),
   about: z.string(),
+  courtIds: json.pipe(z.array(z.string())),
   startAt: date,
   endAt: date,
   capacity: z.number(),
@@ -40,7 +41,7 @@ const eventRow = z.object({
   entered: z.number(),
   /** キャンセル待ちの組の数 */
   waiting: z.number(),
-  /** 使うコートの名前。中止した後は、空 */
+  /** 使うコート（courtIds）の名前 */
   courts: json.pipe(z.array(z.string())),
 });
 
@@ -60,10 +61,9 @@ export const enqueueOpenedIfChanged = toEveryone(
   `replace(?, '${LEFT}', ${LEFT_NOW})`,
 );
 
-/** イベント e の使うコートの名前（JSON。並び順）。中止した後は、空 */
-export const COURTS = `(SELECT json_group_array(c."name" ORDER BY c."position", c."id")
-  FROM "courtUse" u JOIN "court" c ON c."id" = u."courtId"
-  WHERE u."tenantId" = e."tenantId" AND u."eventId" = e."id")`;
+/** イベント e の使うコートの名前（JSON。並び順） */
+export const COURTS = `(SELECT json_group_array(c."name" ORDER BY c."position", c."id") FROM "court" c
+  WHERE c."tenantId" = e."tenantId" AND c."id" IN (SELECT "value" FROM json_each(e."courtIds")))`;
 
 const SELECT = `SELECT e.*, ${ENTERED} AS "entered", (
     SELECT count(*) FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id"
@@ -124,8 +124,8 @@ const insertEvent = (
 ) =>
   db
     .prepare(
-      `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "startAt", "endAt", "capacity", "minimum", "prices",
-         "closeHours", "showName", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum",
+         "prices", "closeHours", "showName", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -133,6 +133,7 @@ const insertEvent = (
       v.type,
       v.name,
       v.about,
+      JSON.stringify(v.courtIds),
       startAt.toISOString(),
       endAt.toISOString(),
       v.capacity,
@@ -142,6 +143,17 @@ const insertEvent = (
       Number(v.showName),
       now.toISOString(),
     );
+
+/** イベントの行のとおりに、使う面をふさぐ文 */
+const occupy = (db: D1Database, tenantId: string, eventIds: string[]) =>
+  db
+    .prepare(
+      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId")
+       SELECT lower(hex(randomblob(16))), e."tenantId", court."value", e."startAt", e."endAt", e."id"
+       FROM "event" e, json_each(e."courtIds") court
+       WHERE e."tenantId" = ? AND e."id" IN (SELECT "value" FROM json_each(?))`,
+    )
+    .bind(tenantId, JSON.stringify(eventIds));
 
 export const eventStore = (db: D1Database) => ({
   /** イベントを times の数だけ作って、1 つめの ID を返す。どれか 1 面でもふさがっていれば、1 つも作らず null */
@@ -153,14 +165,11 @@ export const eventStore = (db: D1Database) => ({
         insertEvent(db, tenantId, v, event, now),
         recordIfChanged(db, "event.create", actor, event.id, now, { detail: event.detail }),
       ]),
-      db
-        .prepare(
-          `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId")
-           SELECT lower(hex(randomblob(16))), e."tenantId", c."id", e."startAt", e."endAt", e."id"
-           FROM "event" e JOIN "court" c ON c."tenantId" = e."tenantId" AND c."id" IN (SELECT "value" FROM json_each(?))
-           WHERE e."tenantId" = ? AND e."id" IN (SELECT "value" FROM json_each(?))`,
-        )
-        .bind(JSON.stringify(v.courtIds), tenantId, JSON.stringify(events.map(({ id }) => id))),
+      occupy(
+        db,
+        tenantId,
+        events.map(({ id }) => id),
+      ),
     ]);
     return saved && first ? first.id : null;
   },

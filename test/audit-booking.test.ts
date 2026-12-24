@@ -33,7 +33,7 @@ test("予約・取り消し・休業は、対象のコートと時間、前と�
   await press(tab, `${TOP}/bookings/${first.slice(8)}`, "規定どおりで取り消す");
   await press(tab, `${TOP}/bookings/${second.slice(8)}`, "0円で取り消す");
   const one = await send(tab, { do: "close", start: String(h(21)), end: String(h(23)), note: "はとばの大会" });
-  await send(tab, { do: "close", scope: "day", note: "点検" }, `${TOP}/schedule/new?date=2026-12-26`);
+  await send(tab, { do: "close", scope: "day", date: "2026-12-26", note: "点検" });
   await press(tab, one.location ?? "", "この休業をやめる");
   const day = await tab.get(`${TOP}/schedule?date=2026-12-26`);
   const closed = /href="(\/staff\/t\/t1\/closures\/[^"#]*)#d-2026-12-26"/.exec(day.text)?.[1];

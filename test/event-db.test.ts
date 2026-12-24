@@ -21,12 +21,12 @@ const NOTICE = {
   waiting: { subject: "中止", text: "待つのも終わりです" },
 };
 
-test("作ったイベントを、内容・使うコートの名前（並び順）・申し込みの数と一緒に読める", async () => {
+test("作ったイベントを、内容・使うコートの ID と名前（並び順）・申し込みの数と一緒に読める", async () => {
   const { db, events } = facilityDb();
   db.exec(`UPDATE "court" SET "name" = '第' || "id", "position" = 0 WHERE "id" = 'C'`);
   const content = event({ courtIds: ["A", "C"] });
   const id = (await events.add("t1", content, STAFF, NOW)) ?? assert.fail();
-  const { courtIds: _, times, ...rest } = content;
+  const { times, ...rest } = content;
   assert.deepEqual(await events.find("t1", id), {
     ...rest,
     id,
@@ -112,7 +112,7 @@ test("定員は、申し込み済みの数より少なくできない。確か�
   assert.equal(await change(20, 2), true);
 });
 
-test("中止すると、コートが空き、イベントは中止した時刻と一緒に残る。2 回めは何もしない", async () => {
+test("中止すると、コートが空き、イベントは、中止した時刻と、使うはずだったコートと一緒に残る。2 回めは何もしない", async () => {
   const { bookings, events, taken, rows } = facilityDb();
   const id = (await events.add("t1", event({ courtIds: ["B", "C"] }), STAFF)) ?? assert.fail();
   await events.add("t1", event({ courtIds: ["A"] }), STAFF);
@@ -121,7 +121,7 @@ test("中止すると、コートが空き、イベントは中止した時刻�
   assert.equal(await events.cancel("t1", id, log("C"), NOTICE, NOW), true);
   assert.deepEqual(taken(), ["A 10:00-12:00"], "ほかのイベントのコートは空かない");
   const canceled = (await events.find("t1", id)) ?? assert.fail();
-  assert.deepEqual([canceled.canceledAt, canceled.courts], [NOW, []]);
+  assert.deepEqual([canceled.canceledAt, canceled.courtIds, canceled.courts], [NOW, ["B", "C"], ["B", "C"]]);
   assert.ok(await bookings.add("t1", booking({ courtId: "C" }), log(), noMail), "空いた時間に、予約が入る");
 
   assert.equal(await events.cancel("t1", id, log("だめ"), NOTICE, timeOf(FRIDAY, 0)), false);
@@ -172,6 +172,9 @@ test("決まりに合わない値は、データベースが断る", async () =>
     { times: [{ ...span(h(21), h(21)), detail: "" }] },
   ])
     await assert.rejects(add(over), /CHECK/, JSON.stringify(over));
+  await assert.rejects(add({ courtIds: ["C", "Z"] }), /FOREIGN KEY/, "ほかの施設のコート");
+  await assert.rejects(add({ courtIds: ["AB"] }), /not a single court/, "つなげて貸すコート");
+  assert.deepEqual([rows("event"), rows("courtUse"), rows("auditLog")], [[], [], []]);
   const id = (await add({})) ?? assert.fail();
   assert.throws(() => db.exec(`UPDATE "event" SET "type" = 'other'`), /CHECK/);
   assert.throws(() => fill(db, id, 0), /CHECK/);

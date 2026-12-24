@@ -1,4 +1,4 @@
-// スタッフの台帳（docs/booking.md「台帳」）。表と、予約を見る・取り消す。空きを押して入れる所は new.ts、予約を直す所は edit.ts、
+// スタッフの台帳（docs/booking.md「台帳」）。表と、予約を見る・取り消す・複製する。入れる所は new.ts、予約を直す所は edit.ts、
 // 休業は closures.ts
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";
@@ -25,7 +25,7 @@ import type { OpenedFacility } from "../../http/staff.ts";
 import { closures } from "./closures.ts";
 import { editBooking } from "./edit.ts";
 import { teamNameForm } from "./forms.ts";
-import { newEntry } from "./new.ts";
+import { copyPage, newEntry } from "./new.ts";
 import { kindName, ledgerPage, linkTo, noticeOf } from "./page.ts";
 import { bookingPanel } from "./views.ts";
 
@@ -73,6 +73,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ...(memo ? [{ label: "メモ", value: memo }] : []),
     ],
     edit: linkTo(c, o, `${path}/edit`),
+    copy: linkTo(c, o, `${path}/copy`),
     team: teamName
       ? {
           shown: showName ? teamName : "予約済み",
@@ -89,6 +90,17 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
 ledger.get(
   BOOKING,
   onBooking((c, o, booking) => bookingPage(c, o, booking)),
+);
+
+ledger.get(
+  `${BOOKING}/copy`,
+  onBooking((c, o, booking) => {
+    const { name, phone, teamName, kind, memo } = booking;
+    // もとのお客さんのまま開くように、電話番号から引いた後の値（new.ts の named）にする
+    const customer = { name, phone, teamName, email: booking.email ?? "" };
+    const found = { known: phone, matched: name, filledTeam: teamName };
+    return copyPage(c, o, booking, { ...customer, ...found, kind, memo });
+  }),
 );
 
 /** 見ていた内容のままなら取り消す。ほかの人が先に変えていたら、いまの内容を出し直す。sent は、押したボタンの値 */

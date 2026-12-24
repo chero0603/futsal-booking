@@ -6,7 +6,7 @@ import { addDays, timeOf } from "../src/domain/jst.ts";
 import { filled, fullDate, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, form, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
+import { day, form, MEMBER, mouse, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 // B コートは 12 時からで、1 時間 9,000 円。A と B は、つなげても貸す
 const prices = { general: { visitor: 9000, member: 9000 } };
@@ -25,48 +25,13 @@ const problems = [];
 const desk = await openAs(browser, MEMBER, problems, WIDE);
 const { page } = desk;
 
-/** その週の表を、7 日分がすべて見える所まで送って開く */
-const open = async (date = first) => {
-  await table(page, date);
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-};
-/** 1 日の 1 面の、hour 時の所 */
-async function spot(date, court, hour) {
-  const line = page.locator(`#d-${date} .court[data-court="kawabe-${court}"] .line`);
-  const { x, y, width, height } = await line.boundingBox();
-  const [start, end] = await page
-    .locator(".table")
-    .evaluate(({ dataset }) => [dataset.start, dataset.end].map((minutes) => minutes / 60));
-  return { x: x + ((hour - start) / (end - start)) * width, y: y + height / 2 };
-}
-/** from を押したまま、to まで動かす。離すのは page.mouse.up() */
-async function drag(from, to) {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: 5 });
-}
-/** 動かしているあいだ、置く先に出る時間 */
-const target = page.locator(".ghost b");
+const { spot, drag, target, refused, ...ledger } = mouse(page);
+const open = (date = first) => ledger.open(date);
 const dropped = async (hours) => {
   await target.filter({ hasText: new RegExp(`^${hours}$`) }).waitFor();
   await page.mouse.up();
   await page.waitForURL(/\/(edit|new)\?.*&end=/);
 };
-/** 置けない所まで動かして、離す。見た目で分かり、離しても、画面は変わらない */
-async function refused(from, to, hours) {
-  const url = page.url();
-  await drag(from, to);
-  await target.filter({ hasText: `${hours} には置けません` }).waitFor();
-  // 動かすたびに作り直すので、いまあるものを 1 回で読む
-  const look = await page.evaluate(() => {
-    const [ghost, ledger] = [".ghost", ".ledger"].map((name) => getComputedStyle(document.querySelector(name)));
-    return [ghost.borderStyle, ledger.cursor];
-  });
-  assert.deepEqual(look, ["dashed", "not-allowed"]);
-  await page.mouse.up();
-  await target.waitFor({ state: "detached" });
-  assert.equal(page.url(), url, hours);
-}
 /** 直す前と後 */
 const change = async (on = page) => (await on.locator("#change").innerText()).replace(/\s+/g, " ").trim();
 const at = (date, hours, court) => `${date.slice(0, 4)}年${fullDate(date)} ${hours} ${court}コート`;
@@ -171,8 +136,7 @@ await step("休業もつかんで動かし、右の端を引ける。1 日の休
   );
 
   // B コートは 12 時からだが、1 日の休業なら置ける
-  const day = { do: "close", court: "kawabe-A", scope: "day", note: "点検" };
-  await desk.client.post(`/staff/t/kawabe/schedule/new?date=${last}`, day);
+  await desk.client.post(NEW, { do: "close", date: last, court: "kawabe-A", scope: "day", note: "点検" });
   await open();
   await drag(await spot(last, "B", 15), await spot(spare, "B", 18));
   await dropped("0:00〜24:00");
@@ -207,7 +171,7 @@ await step("保存の直前にほかの予約が入ったら、元のままで�
   await open();
   await drag(await spot(second, "B", 17), await spot(second, "A", 20));
   await dropped("19:00〜22:00");
-  await desk.client.post(`/staff/t/kawabe/schedule/new?date=${second}`, form("先の人", "09011110004"));
+  await desk.client.post(NEW, { ...form("先の人", "09011110004"), date: second });
   await press(page, "保存する");
   await page.locator("[data-error-summary]").waitFor();
   assert.match(await page.locator("#start-error").innerText(), /^先に予約が入りました。/);
@@ -284,10 +248,7 @@ await step("つかんでいるあいだは、1 分たっても表は変わらな
 
 await step("つなげて貸すコートの予約は、つかんで動かすと、使う面がまとめて動き、日時だけが変わる", async () => {
   const joined = { court: "kawabe-AB", start: String(17 * 60), end: String(19 * 60), price: "18000", quoted: "18000" };
-  await desk.client.post(`/staff/t/kawabe/schedule/new?date=${first}`, {
-    ...form("全面の人", "09011110008"),
-    ...joined,
-  });
+  await desk.client.post(NEW, { ...form("全面の人", "09011110008"), ...joined, date: first });
   await open();
   await drag(await spot(first, "B", 17.5), await spot(second, "A", 12.6));
   assert.equal(await page.locator(".ghost").count(), 2);

@@ -13,9 +13,9 @@ import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
-import { type Booking, courtName, onBooking } from "../../http/ledger.ts";
+import { type Booking, courtName, movedTo, onBooking } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf } from "./change.ts";
+import { datesOf, dayOf, isUnmoved, placeErrors, placeLines, placeOf } from "./change.ts";
 import { priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { changeForm, readPrice } from "./forms.ts";
 import { kindName, ledgerPage, linkTo } from "./page.ts";
@@ -68,7 +68,7 @@ const contentOf = (o: OpenedFacility, v: Omit<BookingContent, "court"> & { court
 
 /** 選んだ日とコートを開く */
 async function open(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
-  const { date, dateError } = dayOf(sent["date"], booking);
+  const { date, dateError } = dayOf(sent["date"], booking.startAt);
   const entry = await readEntry(c, o, { date, court: sent["court"] }, booking);
   return entry && { ...entry, dateError };
 }
@@ -117,7 +117,7 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
     errors,
     notice,
     folded: folded && !errors.length,
-    dates: datesOf(booking),
+    dates: datesOf(booking.startAt),
     place: placeOf(entry, { time, choices: courts, isFree: (other) => isOpen(entry, other, time) }),
     kinds,
     mailed: booking.email !== null,

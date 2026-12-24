@@ -22,10 +22,9 @@ export type Entry = NonNullable<Awaited<ReturnType<typeof readEntry>>>;
 type Use = Awaited<ReturnType<typeof usesOn>>[number];
 
 /** 送られた日付。入れられない日（過ぎた日と、1 年より先）なら null。直しているものの日（own）なら、過ぎていても開ける */
-export function readDate(sent: string | undefined, own?: Date) {
+export function readDate(sent: string | undefined, own: Date) {
   const date = z.iso.date().safeParse(sent).data ?? "";
-  const isOwn = own !== undefined && date === dateOf(own);
-  return isOwn || canEnter(date, dateOf(new Date())) ? date : null;
+  return date === dateOf(own) || canEnter(date, dateOf(new Date())) ? date : null;
 }
 
 /** その日のふさがりと、入れるときの条件。isOwn は、直しているもの（それがふさいでいる時間は、空きと数える）か */
@@ -35,24 +34,20 @@ export async function readDay(c: C, o: OpenedFacility, date: string, isOwn: (use
   return { date, uses, ...staffRules(o.facility.step, date < dateOf(now) ? timeOf(date, 0) : now) };
 }
 
-/**
- * 日とコートを開く。入れられない日か、出していないコートなら null。booking を直すときは、その予約の日・コート・種類なら、
- * 過ぎていても、隠していても開ける
- */
+/** 日とコートを開く。出していないコートなら null。booking を直すときは、その予約のコートと種類なら、隠していても開ける */
 export async function readEntry(
   c: C,
   o: OpenedFacility,
-  sent: { date?: string | undefined; court?: string | undefined },
+  sent: { date: string; court?: string | undefined },
   booking?: Booking,
 ) {
-  const date = readDate(sent.date, booking?.startAt);
   const courts = o.facility.courts
     .filter((court) => !court.hidden || court.id === booking?.courtId)
     .map((court) => ({ ...court, rates: court.hidden ? [] : offered(court.rates, shownKinds(o)) }));
   const court = courts.find(({ id }) => id === sent.court);
-  if (!date || !court) return null;
+  if (!court) return null;
   return {
-    ...(await readDay(c, o, date, (use) => use.bookingId === booking?.id)),
+    ...(await readDay(c, o, sent.date, (use) => use.bookingId === booking?.id)),
     court,
     courts,
     kinds: o.facility.kinds.filter((kind) => !kind.hidden || kind.id === booking?.kind),

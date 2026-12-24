@@ -1,12 +1,13 @@
 -- イベントと、その申し込みとキャンセル待ち（docs/booking.md「イベント」）。どれも施設ごとに持ち、別の施設の行は、下の外部キーで結べない
 
--- 使うコートは、courtUse に持つ。中止すると、courtUse の行だけを消す
+-- ふさがっている面と時間は、courtUse に持つ。中止すると、courtUse の行だけを消す
 create table "event" (
   "id" text not null primary key,
   "tenantId" text not null references "tenant" ("id") on delete cascade,
   "type" text not null check ("type" in ('pickup', 'tournament', 'school')), -- 個人参加・大会・スクール
   "name" text not null,
   "about" text not null, -- 対象やレベルなどの説明。無ければ ''
+  "courtIds" text not null, -- 使う面（1 面のコート）の ID（JSON の配列）
   "startAt" text not null, -- ISO 8601（UTC）
   "endAt" text not null,
   "capacity" integer not null check ("capacity" > 0), -- 定員（大会は、チームの数）

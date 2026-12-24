@@ -6,7 +6,7 @@ import { addDays } from "../src/domain/jst.ts";
 import { filled, hide, isFresh, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, follow, form, free, MEMBER, OWNER, panel, table, unfold } from "./ledger.mjs";
+import { day, follow, form, free, MEMBER, NEW, OWNER, panel, table, unfold } from "./ledger.mjs";
 
 const nextDay = addDays(day, 1);
 const browser = await chromium.launch();
@@ -15,8 +15,9 @@ const owner = await openAs(browser, OWNER, problems, WIDE);
 
 /** ほかのスタッフが、B コートの hour 時から 2 時間に、予約を入れる。返すのは、それを無かったことにする関数 */
 async function interrupt(name, hour, date = day) {
-  const { location } = await owner.client.post(`/staff/t/kawabe/schedule/new?date=${date}`, {
+  const { location } = await owner.client.post(NEW, {
     ...form(name, "09011110099"),
+    date,
     court: "kawabe-B",
     start: String(hour * 60),
     end: String((hour + 2) * 60),
@@ -63,7 +64,7 @@ await step(
     // 取り直している間に、おわりを変えたら、変えた後の印のまま
     const answer = Promise.withResolvers();
     await open.route(
-      "**/schedule/new?*",
+      `**${NEW}`,
       async (route) => {
         await answer.promise;
         await route.continue();
@@ -306,9 +307,7 @@ await step("選んである所をもう一度押したときに、通信が切�
   await open.fill("#name", "とちゅうの人");
   await open.press("#name", "Tab");
   await (await answered).finished();
-  await open.route("**/schedule/new?*", (route) =>
-    route.request().method() === "POST" ? route.abort() : route.continue(),
-  );
+  await open.route(`**${NEW}`, (route) => route.abort());
   await free(open, "B", "13時").click();
   await open.waitForTimeout(500);
   assert.equal(await open.inputValue("#name"), "とちゅうの人");

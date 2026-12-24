@@ -6,7 +6,7 @@ import { customerStore } from "../src/infra/db/customers.ts";
 import type { App } from "./app.ts";
 import { STAFF } from "./booking.ts";
 import { addMember, addTenant, lastCode, rows, screen, signIn, type Tab, TARO as EMAIL } from "./flows.ts";
-import { book, changeOf, type Form, FRIDAY, h, names, opened, PHONE, plain, SAME, send, TOP } from "./ledger.ts";
+import { book, changeOf, type Form, FRIDAY, h, names, opened, PHONE, plain, SAME, send } from "./ledger.ts";
 import { at, book as reserve, BOOK, FORM, termsOf, umi } from "./reserve.ts";
 
 const SATURDAY = "2026-12-26";
@@ -24,7 +24,7 @@ const CHECK = "info: お客さんと料金を確かめて、もう一度「予�
 
 /** 欄を変えたときの、料金と、お客さんを引いた結果 */
 async function draft(tab: Tab, over: Form & { member?: string } = {}, date = FRIDAY) {
-  const { text, status } = await send(tab, { do: "draft", ...over }, `${TOP}/schedule/new?date=${date}`);
+  const { text, status } = await send(tab, { do: "draft", date, ...over });
   assert.equal(status, 200);
   return [screen({ text, status, location: null, headers: new Headers() }).values["price"], hint(text, "found")];
 }
@@ -90,19 +90,6 @@ test("メンバーのメールアドレスの形が誤っていても、料金�
   assert.deepEqual([first.status, first.errors, first.notices, first.values["price"]], [400, errors, [CHECK], "14000"]);
 });
 
-test("メンバーの予約を二重に送っても、入るのは 1 つだけ。毎週の予約も同じ", async (t) => {
-  const { app, tab } = await opened(t);
-  await enroll(app, { email: EMAIL, memberUntil: "2027-01-01" });
-  const member = { price: "14000", quoted: "14000" };
-  const once = await book(tab, member);
-  assert.equal(await book(tab, member), once);
-  const weekly = { ...member, start: "600", end: "720", weeks: "3", listed: "14000,14000,16000" };
-  const first = await send(tab, weekly);
-  assert.match(first.location ?? "", /done=weekly/);
-  assert.equal((await send(tab, weekly)).location, first.location);
-  assert.deepEqual(prices(app), [14000, 14000, 14000, 16000]);
-});
-
 test("毎週の予約は、期限の日までの回だけ、メンバーの料金になる", async (t) => {
   const { app, tab } = await opened(t);
   await enroll(app, { memberUntil: "2027-01-01" });
@@ -112,6 +99,15 @@ test("毎週の予約は、期限の日までの回だけ、メンバーの料�
   const { location } = await send(tab, { weeks: "3", price: "14000", quoted: "14000", listed: "14000,14000,16000" });
   assert.match(location ?? "", /done=weekly/);
   assert.deepEqual(prices(app), [14000, 14000, 16000]);
+});
+
+test("メンバーの予約を、期限の後の日に複製すると、ビジターの料金になる", async (t) => {
+  const { app, tab } = await opened(t);
+  await enroll(app);
+  const path = await book(tab, { price: "14000", quoted: "14000" });
+  const res = await tab.get(`${path}/copy`);
+  const { date, price } = screen(res).values;
+  assert.deepEqual([date, price, hint(res.text, "found")], ["2027-01-01", "16000", TOO_LATE]);
 });
 
 test("予約の日時を直すと、使う日と期限で料金を計算し直す。元のままなら、メンバーでなくなっても、予約したときの料金のまま", async (t) => {

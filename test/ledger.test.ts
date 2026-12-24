@@ -5,7 +5,16 @@ import { z } from "zod";
 import type { BookingDay } from "../src/domain/booking.ts";
 import { clock } from "../src/domain/court-rate.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { canClose, dropsOn, ledgerCourts, staffRules, timesOn, weeklySlots, weeksFrom } from "../src/domain/ledger.ts";
+import {
+  canClose,
+  copyDate,
+  dropsOn,
+  ledgerCourts,
+  staffRules,
+  timesOn,
+  weeklySlots,
+  weeksFrom,
+} from "../src/domain/ledger.ts";
 import { type CourtUse, startTimes } from "../src/domain/schedule.ts";
 import { type Court, court, EVERY_DAY, FRIDAY, h, price, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
@@ -130,6 +139,32 @@ test("1 面を休業にできるのは、その面を使うどれかのコート
     false,
     "ほかの面だけが借りられる",
   );
+});
+
+test("つなげて貸すコートを休業にできるのは、使う面がどれも空いていて、そのコートを借りられる時間か、どの面も空いている 1 日", () => {
+  const joined = court("AB", { parts: ["A", "B"], rates: [rate(h(17), h(23))] });
+  const at = (start: number, end: number, uses: CourtUse[] = []) =>
+    canClose(day({ courts: [court("A"), court("B"), joined], uses }), joined, { start, end });
+  assert.equal(at(h(19), h(21)), true);
+  assert.equal(at(h(10), h(12)), false, "1 面ずつでしか借りられない時間");
+  assert.equal(at(0, h(24)), true);
+  for (const id of ["A", "B"]) {
+    const uses = [use(id, h(20), h(21))];
+    assert.deepEqual([at(h(19), h(21), uses), at(0, h(24), uses)], [false, false], id);
+  }
+});
+
+test("複製するときは、1 週間後の同じ曜日の日を入れておく。それも過ぎていれば、今日から先の、はじめの同じ曜日の日にする", () => {
+  for (const [date, copied] of [
+    [FRIDAY, "2027-01-01"],
+    [TODAY, "2026-12-30"],
+    ["2026-12-22", "2026-12-29"],
+    ["2026-12-16", TODAY],
+    ["2026-12-15", "2026-12-29"],
+    ["2025-12-25", "2026-12-24"],
+    ["2027-12-23", "2027-12-30"],
+  ] as const)
+    assert.equal(copyDate(date, TODAY), copied, date);
 });
 
 test("毎週くり返せるのは 12 回まで。台帳から入れられる 1 年先を越えない", () => {

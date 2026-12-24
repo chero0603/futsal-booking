@@ -14,7 +14,7 @@ export type Event = NonNullable<Awaited<ReturnType<C["var"]["store"]["events"]["
 /** これからのイベントを、すべて読むときの終わりの時刻（作れるのは、台帳と同じ日まで） */
 export const lastTime = (now: Date) => timeOf(addDays(dateOf(now), LEDGER_DAYS + 1), 0);
 
-/** 種類とコート（例: 個人参加・Aコート・Bコート）。中止するとコートが空くので、種類だけになる */
+/** 種類とコート（例: 個人参加・Aコート・Bコート） */
 export const placeOf = ({ type, courts }: Event) => [EVENT_TYPES[type].label, ...courts].join("・");
 
 /** 待っている組の数の文（例: 2 組）。だれも待っていないか、もう申し込めなければ空 */
@@ -48,7 +48,7 @@ export function factsOf(event: Event, now: Date) {
   return [
     { label: "日時", value: periodText(event) },
     { label: "種類", value: label },
-    ...(event.courts.length ? [{ label: "コート", value: event.courts.join("・") }] : []),
+    { label: "コート", value: event.courts.join("・") },
     { label: "申し込み", value: countText(event) },
     ...(waiting ? [{ label: "キャンセル待ち", value: waiting }] : []),
     ...(event.minimum === null ? [] : [{ label: "最少の開催人数", value: `${event.minimum}${unit}` }]),
