@@ -69,27 +69,44 @@ function refusals(entry: Entry, sent: Values): FieldError[] {
 }
 
 /**
- * 電話番号からお客さんを引き、料金を計算し直して、欄の値にする。番号も計算した料金も、前に見せたもの（known・quoted）から
- * 変わっていなければ、手で直した値を残す。種類は、その時間に選べるものにそろえる（その日にもう空きが無ければ、選んだもの
- * のまま）。listed は、毎週の日ごとの料金
+ * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前。前に引いた番号（known）のままなら、手で直した値を残す。
+ * スタッフが先に入れた名前とチーム名は、変えない（1 つの番号を家族などで使っていると、別の人の予約になる）
+ */
+async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
+  const phone = readPhone(sent["phone"]);
+  if (!phone) return { ...sent, known: "" };
+  if (phone === sent["known"]) return { ...sent, phone };
+  const found = await c.var.store.customers.latest(o.tenant.id, phone);
+  // 前の番号で入った名前と、その人に聞いたアドレスは、別の人のもの
+  const isStale = sent["matched"] && sent["matched"] === sent["name"];
+  const forgotten = isStale ? { name: "", teamName: "", email: "" } : {};
+  const values: Values = { ...sent, ...forgotten, phone, known: phone, matched: found?.name ?? "" };
+  if (!found || (values["name"] && values["name"] !== found.name)) return values;
+  return { ...values, name: found.name, teamName: values["teamName"] || found.teamName };
+}
+
+/**
+ * お客さんを引き、料金を計算し直して、欄の値にする。計算した料金が、前に見せたもの（quoted）から変わっていなければ、手で直した
+ * 料金を残す。種類は、その時間に選べるものにそろえる（その日にもう空きが無ければ、選んだもののまま）。listed は、毎週の日ごとの
+ * 料金
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
   const slot = slotOf(entry, entry.court, readAsked(sent));
   const quoted = String(slot?.price ?? "");
   const weekly = slot && entry.weeks > 1 ? weeklySlots(entry.court, entry.days, slot) : [];
-  const values = {
-    ...sent,
+  return {
+    ...(await named(c, o, sent)),
     kind: slot?.kind ?? sent["kind"] ?? "",
     listed: weekly.map(({ price }) => price ?? "").join(),
     ...(quoted === sent["quoted"] ? {} : { price: quoted, quoted }),
   };
-  const phone = readPhone(sent["phone"]);
-  if (!phone) return { ...values, known: "" };
-  if (phone === sent["known"]) return { ...values, phone };
-  const found = await c.var.store.customers.latest(o.tenant.id, phone);
-  // 前の番号で入った名前と、その人に聞いたアドレスは、別の人のもの
-  const forgotten = sent["matched"] ? { name: "", teamName: "", email: "" } : {};
-  return { ...values, ...forgotten, ...found, phone, known: phone, matched: found ? "1" : "" };
+}
+
+/** 電話番号から引いた結果。スタッフが入れた名前が、同じ番号の人（matched）と違えば、そのことを知らせる */
+function foundText({ known, matched, name }: Values) {
+  if (!known) return "";
+  if (!matched) return "はじめてのお客さんです。";
+  return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様の予約があります。`;
 }
 
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
@@ -124,7 +141,6 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
   const { date, court, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
   const { asked, place, kinds } = choicesOf(entry, readAsked(values));
-  const { known, matched } = values;
   // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
   const isFixed = isManual(values);
   const panel = newPanel({
@@ -144,7 +160,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
       price: isFixed || day.price === null ? "" : yen(day.price),
     })),
     scopes: SCOPES,
-    found: !known ? "" : matched ? "登録済みのお客さんです。" : "はじめてのお客さんです。",
+    found: foundText(values),
     teamHint: `お客さんのスケジュール表に${o.facility.showTeam ? "出ます" : "は出ません"}。`,
     closing,
   });

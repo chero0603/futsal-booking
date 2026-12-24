@@ -158,8 +158,7 @@ staffing.post(
   changing(async (c, o) => {
     const target = targetOf(c, o);
     if (!target || daysLeft(target, new Date()) === null) return done(c, o, "refused");
-    const { tenants } = c.var.store;
-    const renewed = await tenants.renew(o.tenant.id, target, "staff.renew", actorOf(c, "staff", o.userId));
+    const renewed = await c.var.store.tenants.renew(o.tenant.id, target, actorOf(c, "staff", o.userId));
     return done(c, o, renewed ? "renewed" : "refused");
   }),
 );
@@ -173,6 +172,8 @@ staffing.post(
     if (!target || !canChange(o, target, to)) return done(c, o, "refused");
     const { api } = c.var.staffAuth;
     const headers = c.req.raw.headers;
+    // 役割より先に数え直す。後にすると、間で失敗したとき、前の期限のままの担当者になり、すぐ使えなくなることがある
+    if (to) await c.var.store.tenants.restart(o.tenant.id, target.id);
     const res = to
       ? await api.updateMemberRole({
           body: { memberId: target.id, role: to, organizationId: o.tenant.id },
@@ -185,9 +186,8 @@ staffing.post(
           asResponse: true,
         });
     if (!res.ok) return done(c, o, "refused");
-    const actor = actorOf(c, "staff", o.userId);
-    if (to) await c.var.store.tenants.renew(o.tenant.id, target, "staff.change_role", actor);
-    else await c.var.store.auditLog.record("staff.remove", actor, target.userId);
+    const action = to ? "staff.change_role" : "staff.remove";
+    await c.var.store.auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
     return done(c, o, to ? "changed" : "removed");
   }),
 );

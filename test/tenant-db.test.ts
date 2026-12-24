@@ -179,11 +179,11 @@ test("担当者は、参加した日か、最後に「続ける」を押した�
   assert.deepEqual([await state("s2", "t1", 89), await state("s2", "t1", 90)], ["open", "paused"]);
   assert.deepEqual([await state("s1", "t1", 90), await state("s3", "t1", 90)], ["open", "open"]);
 
-  assert.equal(await store.renew("t2", member, "staff.renew", S1, later(80)), false, "ほかの施設からは続けられない");
+  assert.equal(await store.renew("t2", member, S1, later(80)), false, "ほかの施設からは続けられない");
   assert.equal(await state("s2", "t1", 90), "paused");
   assert.deepEqual(logs(), [], "続けていなければ、記録しない");
 
-  assert.equal(await store.renew("t1", member, "staff.renew", S1, later(95)), true);
+  assert.equal(await store.renew("t1", member, S1, later(95)), true);
   assert.deepEqual([await state("s2", "t1", 95), await state("s2", "t1", 184)], ["open", "open"], "すぐ使える");
   assert.equal(await state("s2", "t1", 185), "paused");
   assert.equal(await state("s2", "t2", 95), "paused", "続けるのは、その施設だけ");
@@ -196,8 +196,8 @@ test("担当者は、参加した日か、最後に「続ける」を押した�
   ]);
 });
 
-test("役割を変えたときは、その日から数え直す", async () => {
-  const { db, store, memberships, join, logs } = tenants();
+test("役割を変えるときは、その日から数え直す。ほかの施設の人は変えない", async () => {
+  const { db, store, memberships, join } = tenants();
   const id = join("s2", "admin");
   db.prepare(`UPDATE "tenantMember" SET "role" = 'member' WHERE "id" = ?`).run(id);
   const state = async (days: number) => {
@@ -205,9 +205,10 @@ test("役割を変えたときは、その日から数え直す", async () => {
     return found && membershipState(found, later(days));
   };
   assert.equal(await state(100), "paused");
-  assert.equal(await store.renew("t1", { id, userId: "s2" }, "staff.change_role", S1, later(100)), true);
+  await store.restart("t2", id, later(100));
+  assert.equal(await state(100), "paused");
+  await store.restart("t1", id, later(100));
   assert.deepEqual([await state(100), await state(189), await state(190)], ["open", "open", "paused"]);
-  assert.deepEqual(logs(), ["s1 staff.change_role s2"]);
 });
 
 test("スタッフの一覧は、参加した順に、名前と最後にログインした日時も返す", async () => {

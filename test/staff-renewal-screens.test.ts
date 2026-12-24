@@ -239,6 +239,19 @@ test("役割を変えると、その日から数え直す。同じ役割のま�
   ]);
 });
 
+test("役割を変えた後の記録に失敗しても、担当者になった人は、すぐ使えなくはならない", async (t) => {
+  const { app, after } = await opened(t);
+  addStaff(app, "s3", "admin@example.jp", "t1", "admin");
+  const owner = await after(100);
+  app.hook.before = (sql) => {
+    if (sql.includes('INSERT INTO "auditLog"')) throw new Error("D1 の障害");
+  };
+  assert.equal((await owner.post(`${STAFFING}/members/s3-t1/role`, { role: "member" })).status, 500);
+  app.hook.before = () => {};
+  assert.match((await listed(owner))[2] ?? "", /担当者 使える期間 あと90日 /);
+  assert.equal((await (await staffTab(app, "admin@example.jp")).get(TENANT)).status, 200);
+});
+
 test("残りが 14 日を切った担当者がいると、代表者と管理者の「今日」に知らせが出る。担当者には出ない", async (t) => {
   const { app, after } = await opened(t);
   named(app, "s2", "佐藤 次郎");

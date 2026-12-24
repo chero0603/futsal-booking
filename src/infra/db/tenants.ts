@@ -20,6 +20,12 @@ const MEMBERSHIPS = `SELECT t."id", t."name", t."disabledAt", m."role", ${RENEWE
 const usableInvitation = (now: string) => `i."status" = 'pending' AND i."expiresAt" > ${now}
   AND EXISTS (SELECT 1 FROM "tenant" t WHERE t."id" = i."organizationId" AND t."disabledAt" IS NULL)`;
 
+/** 使い続けるかの期限を、now から数え直す文 */
+const restart = (db: D1Database, tenantId: string, memberId: string, now: Date) =>
+  db
+    .prepare(`UPDATE "tenantMember" SET "renewedAt" = ? WHERE "id" = ? AND "organizationId" = ?`)
+    .bind(now.toISOString(), memberId, tenantId);
+
 /** 変える文と記録をまとめて行い、変えたかを返す */
 const change = async (db: D1Database, operation: D1PreparedStatement, log: D1PreparedStatement) =>
   changes(await db.batch([operation, log]));
@@ -104,24 +110,14 @@ export const tenantStore = (db: D1Database) => ({
 
   members: (id: string) => members(db, id),
 
-  /**
-   * スタッフの所属を続けることを確かめ、その日から数え直す。役割を変えた後も、同じように数え直す
-   * （action は、どちらとして記録するか）
-   */
-  renew: (
-    tenantId: string,
-    member: { id: string; userId: string },
-    action: "staff.renew" | "staff.change_role",
-    actor: Actor,
-    now = new Date(),
-  ) =>
-    change(
-      db,
-      db
-        .prepare(`UPDATE "tenantMember" SET "renewedAt" = ? WHERE "id" = ? AND "organizationId" = ?`)
-        .bind(now.toISOString(), member.id, tenantId),
-      recordIfChanged(db, action, actor, member.userId, now),
-    ),
+  /** スタッフの所属を続けることを確かめ、その日から数え直す */
+  renew: (tenantId: string, member: { id: string; userId: string }, actor: Actor, now = new Date()) =>
+    change(db, restart(db, tenantId, member.id, now), recordIfChanged(db, "staff.renew", actor, member.userId, now)),
+
+  /** 役割を変えるときに、その日から数え直す（変えたことは、変えた後に記録する） */
+  restart: async (tenantId: string, memberId: string, now = new Date()) => {
+    await restart(db, tenantId, memberId, now).run();
+  },
 
   /** 施設を作る。作った施設の ID を返す */
   create: async (name: string, actor: Actor, now = new Date()) => {

@@ -166,7 +166,7 @@ test("台帳の表には、つかんで動かすのに使う、目盛りと、�
   assert.deepEqual(spans(day("2026-12-26")), ['0" data-end="1440', '0" data-end="1440']);
 });
 
-test("電話番号を入れると、前に予約した人の名前とチーム名が入る。はじめての人なら、入れた名前を残す", async (t) => {
+test("電話番号を入れると、前に予約した人の名前とチーム名が入る。先に入れた名前とチーム名は、変えずに残す", async (t) => {
   const { tab } = await opened(t);
   const customer = { name: "鈴木 花子", phone: "03-1234-5678", known: "0312345678", email: "hanako@example.jp" };
   await book(tab, { ...customer, teamName: "はとば", start: String(h(10)), end: String(h(12)) });
@@ -185,24 +185,35 @@ test("電話番号を入れると、前に予約した人の名前とチーム�
   const found = {
     filled: ["鈴木 花子", "はとば", "", "0312345678"],
     known: "0312345678",
-    matched: "1",
+    matched: "鈴木 花子",
     hint: "登録済みのお客さんです。",
   };
-  assert.deepEqual(await draft({ phone: "０３ー１２３４ー５６７８", name: "すずき" }), found);
-  const asked = await draft({ phone: "0312345678", email: "suzuki@example.jp" });
-  assert.deepEqual(asked.filled, ["鈴木 花子", "はとば", "suzuki@example.jp", "0312345678"]);
+  assert.deepEqual(await draft({ phone: "０３ー１２３４ー５６７８" }), found);
+  assert.deepEqual(await draft({ phone: "0312345678", name: "鈴木 花子" }), found);
+  const asked = await draft({ phone: "0312345678", teamName: "すずき会", email: "suzuki@example.jp" });
+  assert.deepEqual(asked.filled, ["鈴木 花子", "すずき会", "suzuki@example.jp", "0312345678"]);
+  // 同じ番号を使う別の人の名前を、先に入れてあった
+  assert.deepEqual(await draft({ phone: "0312345678", name: "鈴木 一郎" }), {
+    ...found,
+    filled: ["鈴木 一郎", "", "", "0312345678"],
+    hint: "同じ番号で、鈴木 花子 様の予約があります。",
+  });
   const unknown = { known: "09099999999", matched: "", hint: "はじめてのお客さんです。" };
   assert.deepEqual(await draft({ phone: "09099999999", name: "田中 一郎", teamName: "たなか会" }), {
     filled: ["田中 一郎", "たなか会", "", "09099999999"],
     ...unknown,
   });
   // 番号を打ち直して、はじめての人になったら、前の番号で入った名前と、その人に聞いたアドレスを残さない
-  assert.deepEqual(
-    await draft({ ...customer, teamName: "はとば", phone: "09099999999", known: "0312345678", matched: "1" }),
-    { filled: ["", "", "", "09099999999"], ...unknown },
-  );
+  const retyped = { ...customer, teamName: "はとば", phone: "09099999999", known: "0312345678", matched: "鈴木 花子" };
+  assert.deepEqual(await draft(retyped), { filled: ["", "", "", "09099999999"], ...unknown });
+  // 入れ直した名前は、番号を打ち直しても残す
+  assert.deepEqual(await draft({ ...retyped, name: "佐藤 次郎" }), {
+    filled: ["佐藤 次郎", "はとば", "hanako@example.jp", "09099999999"],
+    ...unknown,
+  });
   // 同じ番号のままなら、手で直した名前を変えない
-  assert.deepEqual((await draft({ ...customer, name: "鈴木 華子", matched: "1" })).filled[0], "鈴木 華子");
+  const renamed = await draft({ ...customer, name: "鈴木 華子", matched: "鈴木 花子" });
+  assert.deepEqual([renamed.filled[0], renamed.hint], ["鈴木 華子", "同じ番号で、鈴木 花子 様の予約があります。"]);
   // 途中の番号では引かない
   assert.deepEqual(await draft({ phone: "031234", name: "田中" }), {
     filled: ["田中", "", "", "031234"],

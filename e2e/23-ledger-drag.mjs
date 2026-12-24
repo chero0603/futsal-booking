@@ -117,6 +117,14 @@ await step(
     assert.deepEqual(await uses(page, "B", second), []);
 
     await move();
+    // 欄を直した後に、もう一度同じ所に置いても、置いた時間に戻って開く
+    await unfold(page, "ほかの所も直す");
+    await page.selectOption("#start", String(15 * 60));
+    await drag(await spot(first, "A", 19.5), await spot(second, "B", 16.6));
+    await target.filter({ hasText: /^16:00〜17:30$/ }).waitFor();
+    await Promise.all([page.waitForEvent("load"), page.mouse.up()]);
+    assert.equal(await page.inputValue("#start"), String(16 * 60));
+    assert.equal(await target.count(), 0);
     const mark = log.length;
     await press(page, "保存する");
     await page.waitForURL(/\?done=changed-mailed#/);

@@ -189,6 +189,11 @@
     url.hash = day;
     return url;
   }
+  /** 開く。いまの画面と同じ URL（# の後ろだけが違うときも）だと、ブラウザは読み直さず、置いた形のまま残るので、読み直す */
+  function visit(url) {
+    if (url.href.split("#")[0] === location.href.split("#")[0]) location.reload();
+    else location.assign(url);
+  }
   /** いまと同じ所に置いたか */
   const isSamePlace = ({ rows, start, end }) =>
     rows.every((row) =>
@@ -218,7 +223,7 @@
       // 開くまでは、置いた形のまま見せる
       if (url) held = null;
       else stop();
-      if (url) location.assign(url);
+      if (url) visit(url);
       // この後すぐに来る click（リンクを開く）だけを止める
       setTimeout(() => {
         isDragging = false;
