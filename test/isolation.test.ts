@@ -461,7 +461,7 @@ test("origin の URL から資格情報を除き、gh の Issue を Markdown に
     "ホストで行うものを試させない",
   );
   assert.ok(resumePrompt(7).includes("Issue #7") && resumePrompt(7).includes("中断したところから"));
-  assert.ok(agentPrompt(7).includes("依存の追加・更新は人の承認が要るので行わず"), "確認なしでは承認を求められない");
+  assert.ok(agentPrompt(7).includes("依存を追加・更新したら、変えたものと理由を報告に"), "人が取り込む前に読む");
 });
 
 test("Docker の接続先は、手元のソケット（unix）だけを隔離に使う（リモートの Docker には作業ツリーとログインを置かない）", () => {
@@ -1036,7 +1036,10 @@ test("fetch は、依存のファイル（dependencyFiles。名前を変えて�
     writeFileSync(join(clone, "package.json"), '{"dependencies":{"left-pad":"1.3.0"}}\n');
   await withPlace(async (p) => {
     await withTemp(async (dir) => {
-      assert.match(await fetchChange(p, dir, dependency), /依存のファイル（人の承認が要る）: package\.json/);
+      assert.match(
+        await fetchChange(p, dir, dependency),
+        /依存のファイル（入れ直すと、新しいコードが動く）: package\.json/,
+      );
     });
   });
   await withPlace(async (p) => {
@@ -1046,7 +1049,7 @@ test("fetch は、依存のファイル（dependencyFiles。名前を変えて�
     await withTemp(async (dir) => {
       assert.match(
         await fetchChange(p, dir, dependency, join(p.repo, "sub")),
-        /依存のファイル（人の承認が要る）: package\.json/,
+        /依存のファイル（入れ直すと、新しいコードが動く）: package\.json/,
       );
     });
   });
@@ -1058,7 +1061,7 @@ test("fetch は、依存のファイル（dependencyFiles。名前を変えて�
       const out = await fetchChange(p, dir, (clone) => {
         git(clone, "mv", "package-lock.json", "npm-shrinkwrap.json");
       });
-      assert.match(out, /依存のファイル（人の承認が要る）: package-lock\.json/);
+      assert.match(out, /依存のファイル（入れ直すと、新しいコードが動く）: package-lock\.json/);
     });
   });
   await withPlace(async (p) => {

@@ -48,10 +48,10 @@ npm run dev
 
 #### インストール時のスクリプトで止まったとき
 
-`package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`npm run verify` の入れ直しは `kit/npm-install.mjs` で止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、人が次を行います（2026-12-14 に決定、#160）。
+`package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`npm run verify` の入れ直しは `kit/npm-install.mjs` で止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。
 
-1. 出力の一覧（`<名前>@<版> (postinstall: …)`）を見て、そのスクリプトを動かしてよいかを判断する
-2. `package.json` の `allowScripts` に手で書く。依存のファイルの編集なので、書くのは人です（Claude Code が書こうとすると、その場で人の承認を求める）
+1. 出力の一覧（`<名前>@<版> (postinstall: …)`）を見て、そのスクリプトの中身を読み、動かしてよいかを判断する
+2. `package.json` の `allowScripts` に手で書く。AI エージェントが書くときは、読んで分かったことを PR の Decisions に書く
    - 許す: `"<名前>@<版>": true`（版ごとに許す。版が変わればまた止まる）
    - 断る: `"<名前>": false`（スクリプトを動かさずに入れる）
    - どの版でも許す: `"<名前>": true`。版が頻繁に変わり、版の変更をほかで確かめるパッケージ（今は `workerd`。`wrangler` の更新のたびに版が上がる）だけに使う。その版の変更は、Dependabot の PR の審査と、マージ前の人の承認で確かめる（#369）

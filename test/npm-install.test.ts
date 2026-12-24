@@ -22,9 +22,9 @@ const NPMRC = (() => {
   const path = fileURLToPath(new URL("../.npmrc", import.meta.url));
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 })();
-/** npm rebuild で止まったときの理由（載っていないパッケージで止まることと、人に判断を求めることを伝える） */
+/** npm rebuild で止まったときの理由（載っていないパッケージで止まることと、中身を読んで決めることを伝える） */
 const REBUILD_FAILED =
-  /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*人に判断を求めて[^\n]*依存のファイルの変更/;
+  /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*中身を読んで[^\n]*allowScripts に書いて/;
 
 /** 一時のプロジェクトの作り方 */
 type Setup = {

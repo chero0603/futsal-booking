@@ -4,7 +4,7 @@ Dependabot の PR を審査するとき、`.agents/skills/pr-merge/dependency-re
 
 - **更新の範囲**: `package-lock.json` の形（すべてのパッケージがレジストリの決まった URL と sha512 の integrity を持つこと）は、`node kit/verify.mjs` が依存を入れるとき（`kit/npm-install.mjs`）に確かめる
 - **破壊的変更**: 版を固定しているもの（`better-auth` など）と、日付で版を付けるもの（`workerd`・`@cloudflare/workers-types`）
-- **インストール時のスクリプト**（許すか断るかを人が決めて `package.json` の `allowScripts` に書く手順は、`docs/setup.md` の「インストール時のスクリプトで止まったとき」。書いていないものがあると、手元の確かめと CI は止まる）
+- **インストール時のスクリプト**（許すか断るかを決めて `package.json` の `allowScripts` に書く手順は、`docs/setup.md` の「インストール時のスクリプトで止まったとき」。書いていないものがあると、手元の確かめと CI は止まる）
   - 版で載ったパッケージ（`"<名前>@<版>"`。`esbuild` など）の版が変わるなら、`allowScripts` の版も合っているか（合わなければ止める指摘）
   - 名前で載ったパッケージ（`"workerd": true`）は、版が変わっても `allowScripts` を直さない（その版の変更は、`/pr-merge` の「Dependabot の PR」で人の承認を求める）
   - `package-lock.json` で `hasInstallScript` を持つパッケージが新しく入っていないか

@@ -10,22 +10,19 @@ import {
   type Manifest,
   missingRequires,
   parseManifest,
-  settingsFiles,
 } from "../kit/export.ts";
 
 test("kit/manifest.json の形の違いは、項目の名前と求める形で、すべて挙げる", () => {
   const parsed = parseManifest({
-    core: { files: ["kit/", ""], settings: 1 },
-    presets: { node: { files: [], create: { a: 1 }, settings: "" }, ok: { description: "よい", files: ["a"] } },
+    core: { files: ["kit/", ""] },
+    presets: { node: { files: [], create: { a: 1 } }, ok: { description: "よい", files: ["a"] } },
   });
   assert.deepEqual(parsed, {
     problems: [
       "core.files（1 つ以上のパスの配列）",
-      "core.settings（ファイルのパス）",
       "presets.node.description（文字列）",
       "presets.node.files（1 つ以上のパスの配列）",
       "presets.node.create（パスから、元のファイルのパスか JSON の中身への対応）",
-      "presets.node.settings（ファイルのパス）",
     ],
   });
   assert.deepEqual(parseManifest({ core: { files: ["a"] } }), {
@@ -145,9 +142,9 @@ test("合わせた JSON は、整形（biome の既定）と同じ形で書く�
 });
 
 const manifest: Manifest = {
-  core: { files: ["kit/", "docs/a.md"], create: { "a.json": {} }, settings: "core.json" },
+  core: { files: ["kit/", "docs/a.md"], create: { "a.json": {} } },
   presets: {
-    node: { description: "Node", files: ["biome.json"], create: {}, settings: "node.json", requires: [], with: {} },
+    node: { description: "Node", files: ["biome.json"], create: {}, requires: [], with: {} },
   },
 };
 
@@ -165,7 +162,6 @@ test("manifest に無いプリセットの名前は、何も足さない（コ�
     createdFiles(manifest, ["gone"], () => null),
     { "a.json": "{}\n" },
   );
-  assert.deepEqual(settingsFiles(manifest, ["gone", "node"]), ["core.json", "node.json"]);
 });
 
 test("Issue のテンプレートの projects は、行の頭のものだけを書き換える", () => {

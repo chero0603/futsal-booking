@@ -19,7 +19,7 @@ export type KitConfig = {
     test: string;
     secrets: string;
   };
-  /** 依存を決めるファイル（変えると依存の承認が要り、node kit/verify.mjs が入れ直す） */
+  /** 依存を決めるファイル（変えると、node kit/verify.mjs が入れ直す） */
   dependencyFiles: string[];
   /** 手元の確かめを CI と同じ Node の版で行うための、版を書いたファイル（Node を使わないプロジェクトでは書かない） */
   nodeVersionFile?: string;
