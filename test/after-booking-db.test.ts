@@ -78,12 +78,15 @@ test("会員の利用を停止すると、その人の予約の共有は、ど�
     ["t2", false],
     ["t1", true],
   ];
-  const suspend = (suspended: boolean) =>
-    db.members.setSuspended("u1", suspended, { type: "admin", id: "a1", device: "" }, "理由", null, NOW);
-  assert.equal(await suspend(true), true);
+  const suspend = (id: string, suspended: boolean) =>
+    db.members.setSuspended(id, suspended, { type: "admin", id: "a1", device: "" }, "理由", null, NOW);
+  assert.equal(await suspend("u1", true), true);
   assert.deepEqual(shared(), STOPPED);
-  assert.equal(await suspend(false), true);
+  assert.equal(await suspend("u1", false), true);
   assert.deepEqual(shared(), STOPPED);
+  db.db.exec(`UPDATE "user" SET "emailVerified" = 0 WHERE "id" = 'u2'`);
+  assert.equal(await suspend("u2", true), true);
+  assert.deepEqual(shared(), STOPPED, "確かめていないアドレスの予約は、その会員のものではない");
 });
 
 test("スタッフがアドレスを直すか消すと、前のアドレスの人が始めた共有は止まる。名前だけを直したときと、会員が自分でアドレスを変えたときは、続く", async () => {
