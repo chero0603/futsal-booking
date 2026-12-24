@@ -75,13 +75,13 @@ test("その日に知らせた予約には、もう送らない。知らせた�
 });
 
 test("予約した後の画面で「前の日の 18 時にも知らせる」と書くのは、その後の処理で、本当に届くときだけ", () => {
-  const FIVE_MINUTES = 5 * 60_000;
-  /** now に入れた、over の所だけ違う予約に、始まるまでの 5 分ごとの処理のどれかで届くか */
+  const MINUTE = 60_000;
+  /** now に入れた、over の所だけ違う予約に、始まるまでの 1 分ごとの処理のどれかで届くか */
   function arrives(now: Date, over: Partial<Target>) {
     const target = { ...booking, createdAt: now, ...over };
     const runs = Array.from(
-      { length: (target.startAt.getTime() - now.getTime()) / FIVE_MINUTES + 1 },
-      (_, i) => new Date(Math.ceil(now.getTime() / FIVE_MINUTES + i) * FIVE_MINUTES),
+      { length: (target.startAt.getTime() - now.getTime()) / MINUTE + 1 },
+      (_, i) => new Date(Math.ceil(now.getTime() / MINUTE + i) * MINUTE),
     );
     return runs.some((at) => sends(at, target));
   }

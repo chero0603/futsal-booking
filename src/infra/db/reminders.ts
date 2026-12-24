@@ -1,5 +1,5 @@
 // 前の日のお知らせ（docs/booking.md「前の日のお知らせ」）の、知らせる予約と申し込みの読み書き。すべての施設の分をまとめて扱う
-// （5 分ごとの処理だけが使い、画面からは呼ばない）。だれに送るかの決まりは src/domain/reminder.ts。送信待ちの間に、予約・申し込み・
+// （1 分ごとの処理だけが使い、画面からは呼ばない）。だれに送るかの決まりは src/domain/reminder.ts。送信待ちの間に、予約・申し込み・
 // イベントの名前・お客さんのアドレスが変わったときは、データベースのトリガーがやめる（migrations の …_recall_reminder）
 import { z } from "zod";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";

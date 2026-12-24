@@ -1,4 +1,4 @@
-// 会員・端末・回数制限の表の定義（src/infra/schema.ts）。マイグレーションを当てた本番の表と、定義から作った表が同じ形かを
+// 会員・端末・回数制限・送信待ちのメールなどの表の定義（src/infra/schema.ts）。マイグレーションを当てた本番の表と、定義から作った表が同じ形かを
 // 確かめる（定義だけを変えて、マイグレーションを足し忘れると落ちる）
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -41,7 +41,16 @@ test("マイグレーションを当てた表は、定義（src/infra/schema.ts�
   });
   await admin.runMigrations();
   const { db: migrated } = memoryD1();
-  for (const table of ["user", "knownDevice", "throttle", "auditLog", "adminUser", "adminSession", "adminPasskey"]) {
+  for (const table of [
+    "user",
+    "knownDevice",
+    "throttle",
+    "mailOutbox",
+    "auditLog",
+    "adminUser",
+    "adminSession",
+    "adminPasskey",
+  ]) {
     const expected = shape(defined, table);
     assert.ok(expected.columns.length >= 5, table);
     assert.deepEqual(shape(migrated, table), expected, table);

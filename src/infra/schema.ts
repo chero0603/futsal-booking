@@ -56,7 +56,7 @@ export const appTables = {
         lastAt: { type: "number", required: true },
       },
     },
-    // 登録・会員情報変更・退会の完了通知。送信に失敗した場合も、再試行できるよう送信済みまで保持する
+    // 送信待ちのメール（src/infra/notification-outbox.ts）。送り終えるか、送るのをやめる時（expiresAt）が過ぎるまで持つ
     mailOutbox: {
       fields: {
         to: { type: "string", required: true },
@@ -67,9 +67,11 @@ export const appTables = {
         state: { type: "string", required: true, index: true },
         nextAttemptAt: { type: "date", required: true, index: true },
         lockedUntil: { type: "date", required: false },
-        // 前の日のお知らせだけが持つ、予約か申し込みの ID と、送らなくなる時
+        // 1 なら、イベントの全員への一斉のメール
+        bulk: { type: "number", required: true, defaultValue: 0 },
+        // 前の日のお知らせなら、その予約か申し込みの ID
         remindId: { type: "string", required: false },
-        expiresAt: { type: "date", required: false },
+        expiresAt: { type: "date", required: true },
       },
     },
     // 会員・サービス管理者・施設のスタッフの操作の記録（src/domain/audit.ts）。操作した人や対象を消しても残すので、

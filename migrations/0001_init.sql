@@ -145,8 +145,9 @@ create table "mailOutbox" (
   "state" text not null, -- ready は送ってよい、prepared は操作が終わるのを待っている、recalled は前の日のお知らせをやめた（0005_booking.sql）
   "nextAttemptAt" date not null,
   "lockedUntil" date,
+  "bulk" integer not null default 0, -- 1 なら、イベントの全員への一斉のメール。1 人ずつに送るメールの後に送る
   "remindId" text, -- 前の日のお知らせなら、その予約か申し込みの ID。ほかのメールなら null
-  "expiresAt" date -- 前の日のお知らせを、送らなくなる時（予約の日の 0 時）。ほかのメールなら null
+  "expiresAt" date not null -- 送るのをやめる時。前の日のお知らせは予約の日の 0 時、ほかのメールは入れてから 24 時間
 );
 create index "mailOutbox_state_idx" on "mailOutbox" ("state");
 create index "mailOutbox_nextAttemptAt_idx" on "mailOutbox" ("nextAttemptAt");
