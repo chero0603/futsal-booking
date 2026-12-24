@@ -1,5 +1,5 @@
-// スタッフが毎日使う画面（台帳・「今日」・イベント・お客さん）で、いっしょに使うもの（施設と予約を開く、コートの名前とふさがり、
-// 予約の状態、受付、施設が取り消すときのキャンセル料、見られる日）
+// スタッフが毎日使う画面（台帳・「今日」・イベント・お客さん）で、いっしょに使うもの（施設と予約を開く、台帳の表で動かした先、
+// コートの名前とふさがり、予約の状態、受付、施設が取り消すときのキャンセル料、見られる日）
 import { z } from "zod";
 import { isActive } from "../domain/booking.ts";
 import { feeAt } from "../domain/cancel-fee.ts";
@@ -27,6 +27,10 @@ export const opened = openedFor();
  * 名前・連絡先・表に出さないチーム名と、自由に書ける欄（メモ・休業の理由）と、変える操作を、渡さない
  */
 export const viewed = openedFor({ allowed: () => true });
+
+const MOVED = z.object({ date: z.string(), start: z.string(), end: z.string(), court: z.string().exactOptional() });
+/** 表でつかんで動かした先（/assets/ledger-drag.js が URL に付ける）。コートが変わらなければ、court は無い */
+export const movedTo = (c: C) => MOVED.safeParse(c.req.query()).data;
 
 export type Booking = NonNullable<Awaited<ReturnType<C["var"]["store"]["bookings"]["find"]>>>;
 

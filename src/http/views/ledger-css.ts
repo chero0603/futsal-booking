@@ -34,7 +34,7 @@ export const LEDGER_CSS = `
 .table .line .ghost{position:relative;z-index:3;overflow:visible;border:2px solid var(--ink);background:var(--paper);pointer-events:none}
 .table .line .ghost b{position:absolute;inset:100% auto auto 0;padding:0 var(--s2);overflow:visible;background:var(--ink);color:var(--paper);line-height:2}
 .refused .line .ghost{border-style:dashed;background:var(--fill)}
-.grabbed{opacity:.4}
+.dragging:not(.copying) .grabbed{opacity:.4}
 }
 @media (min-width:641px) and (hover:hover) and (pointer:fine){
 .can-drag .by-mouse{display:list-item}
@@ -42,6 +42,7 @@ export const LEDGER_CSS = `
 .can-drag .line :is(.taken,.shut) a::after{content:"";position:absolute;inset:0 0 0 auto;width:8px;cursor:ew-resize}
 .can-drag .line :is(.taken,.shut) a:hover::after{background:var(--ink)}
 .dragging{cursor:grabbing}
+.copying{cursor:copy}
 .refused{cursor:not-allowed}
 .dragging .line a{pointer-events:none}
 }

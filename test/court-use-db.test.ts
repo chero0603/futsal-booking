@@ -329,6 +329,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
       {
         id: "",
         courtId: "A",
+        placedOn: "A",
         ...at(9),
         closed: true,
         bookingId: null,
@@ -340,6 +341,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
       {
         id: "",
         courtId: "A",
+        placedOn: "A",
         ...at(10),
         closed: false,
         bookingId: shown,
@@ -351,6 +353,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
       {
         id: "",
         courtId: "A",
+        placedOn: "A",
         ...at(11),
         closed: false,
         bookingId: hidden,
@@ -362,6 +365,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
       {
         id: "",
         courtId: "A",
+        placedOn: "A",
         ...at(12),
         closed: false,
         bookingId: none,
@@ -373,6 +377,7 @@ test("お客さんの表に渡すのは、面と時間、休業か、本人の�
       {
         id: "",
         courtId: "A",
+        placedOn: "A",
         ...at(13),
         closed: false,
         bookingId: null,

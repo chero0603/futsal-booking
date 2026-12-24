@@ -5,7 +5,7 @@ import { addDays } from "../src/domain/jst.ts";
 import { filled, fullDate, openAs, press, unexpected, WIDE } from "./facility.mjs";
 import { one } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, form, free, OWNER, panel, table, unfold, uses } from "./ledger.mjs";
+import { day, form, free, NEW, OWNER, panel, table, unfold, uses } from "./ledger.mjs";
 
 const browser = await chromium.launch();
 const problems = [];
@@ -18,8 +18,9 @@ await step(
     const weeks = [0, 7, 14].map((days) => addDays(day, days));
     const count = () =>
       one(`SELECT count(*) AS n FROM "booking" WHERE "tenantId" = 'kawabe' AND "status" = 'booked'`).n;
-    await desk.client.post(`/staff/t/kawabe/schedule/new?date=${weeks[2]}`, {
+    await desk.client.post(NEW, {
       ...form("先の人", "09011110004"),
+      date: weeks[2],
       start: String(15 * 60),
       end: String(16 * 60),
       price: "8000",

@@ -71,7 +71,7 @@ function takenCell(
   // 表の端で切れていても、ほんとうの時間を渡す
   const span = { start: minutesOf(date, use.startAt), end: minutesOf(date, use.endAt) };
   if (event) return { ...event, span };
-  const { bookingId } = use;
+  const { bookingId, placedOn: court } = use;
   return bookingId
     ? {
         text: customerText(use.name),
@@ -79,6 +79,7 @@ function takenCell(
         href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
         current: bookingId === picked,
         span,
+        court,
       }
     : {
         text: "休業",
@@ -86,6 +87,7 @@ function takenCell(
         href: linkTo(c, o, `/closures/${use.id}`, {}, date),
         current: use.id === picked,
         span,
+        court,
       };
 }
 

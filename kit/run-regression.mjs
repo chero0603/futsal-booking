@@ -1,5 +1,5 @@
-// バグ修正の PR の再現テストを、修正前のコードで流す（kit/review-input.mjs が使う。判定は kit/regression.ts）。
-// 一時の複製で、テスト以外のファイルを 既定ブランチ と分かれたところの中身にして流す
+// バグ修正の PR の再現テストを、修正後と修正前のコードで流す（kit/review-input.mjs が使う。判定は kit/regression.ts）。
+// 一時の複製で、PR のまま流した後、テスト以外のファイルを 既定ブランチ と分かれたところの中身にして、もう一度流す
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ function checkout(dir, commit, files) {
 }
 
 /**
- * 修正前のコードで再現テストを流した出力。行わないときは null。落ちるテストが無ければ、理由を投げる。
+ * 再現テストを流した出力。行わないときは null。修正後に通らないか、修正前に落ちるテストが無ければ、理由を投げる。
  * tests は kit.config.json の regressionTests、primary は既定ブランチ
  */
 export function runRegression(branch, tests, primary) {
@@ -28,19 +28,20 @@ export function runRegression(branch, tests, primary) {
   if (typeof plan === "string") throw new Error(plan);
   const base = git("merge-base", `origin/${primary}`, "HEAD").trim();
   const targets = new Set(plan.runs.flatMap((run) => run.files));
-  // 実行する既存のテストだけを変えた PR では、修正後のコードでも流し、前の失敗と後の成功の両方を審査に渡す
-  const compare =
+  // 既存のテストだけを変えた PR では、直したのがテストなので、テストも修正前の中身にする
+  const isTestFix =
     changed.every((file) => targets.has(file)) &&
     git("diff", "--name-only", "--no-renames", "--diff-filter=m", base, "HEAD") === "";
   const { before, after } = inClone(git("rev-parse", "HEAD").trim(), (dir) => {
-    const after = compare ? execute(plan.runs, "修正後", dir) : [];
-    checkout(dir, base, compare ? changed : plan.before);
+    const after = execute(plan.runs, "修正後", dir);
+    checkout(dir, base, isTestFix ? changed : plan.before);
     return { before: execute(plan.runs, "修正前", dir), after };
   });
   const text = [...before, ...after].map((r) => r.text).join("\n");
+  // 複製に依存が足りないなど、修正と関係なく落ちるものを、再現と取り違えない
+  if (after.some((r) => r.status !== 0)) throw new Error(`修正後のコードで、テストが落ちました。\n${text}`);
   const blocker = regressionBlocker(before.map((r) => r.status));
   if (blocker) throw new Error(`${blocker}。\n${text}`);
-  if (after.some((r) => r.status !== 0)) throw new Error(`修正後のテストが失敗しました。\n${text}`);
   return text;
 }
 

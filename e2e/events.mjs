@@ -7,6 +7,7 @@ const now = new Date().toISOString();
 /** 施設 facility に、times（始まりと終わりの時刻）のイベントを足して、その ID（施設の ID-name）を返す。courts は、使うコートの名前 */
 export function addEvent(facility, name, times, { courts, prices, ...over }) {
   const id = `${facility}-${name}`;
+  const courtIds = courts.map((court) => `${facility}-${court}`);
   const at = times.map((time) => time.toISOString());
   const v = {
     type: "pickup",
@@ -19,14 +20,15 @@ export function addEvent(facility, name, times, { courts, prices, ...over }) {
     ...over,
   };
   db.prepare(
-    `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "startAt", "endAt", "capacity", "minimum", "prices",
-       "closeHours", "showName", "canceledAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum",
+       "prices", "closeHours", "showName", "canceledAt", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     facility,
     v.type,
     v.title,
     v.about,
+    JSON.stringify(courtIds),
     ...at,
     v.capacity,
     v.minimum,
@@ -36,10 +38,10 @@ export function addEvent(facility, name, times, { courts, prices, ...over }) {
     v.canceledAt,
     now,
   );
-  for (const court of courts)
+  for (const courtId of courtIds)
     db.prepare(
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId") VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(`${id}-${court}`, facility, `${facility}-${court}`, ...at, id);
+    ).run(`${id}-${courtId}`, facility, courtId, ...at, id);
   return id;
 }
 

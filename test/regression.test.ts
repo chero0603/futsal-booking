@@ -88,18 +88,18 @@ catch (e) { console.error(e.message); process.exitCode = 1; }`;
 }
 
 const FIXED = "export const add = (a: number, b: number) => a + b;\n";
-test("新規テストだけ、または既存テストとの混在なら追加したテストで従来の再現判定をする", (t) => {
-  const added = { "test/new.test.ts": 'throw new Error("new failure");\n' };
-  for (const files of [added, { ...added, "test/fixture.test.ts": "export {};\n" }]) {
-    const r = check(t, files);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /new failure/);
-    assert.doesNotMatch(r.stdout, /修正後のコード|fixture failure/);
-    assert.equal(r.dirty, "");
+test("修正後のコードでも落ちるテスト（依存が足りないときも）は、再現とみなさずに止まる", (t) => {
+  const missing = 'import "a-package-the-clone-does-not-have";\n';
+  for (const text of ['throw new Error("new failure");\n', missing]) {
+    const r = check(t, { "src/add.ts": FIXED, "test/new.test.ts": text });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^修正後のコードで、テストが落ちました/);
+    assert.match(r.stderr, /new failure|a-package-the-clone-does-not-have/);
+    assert.deepEqual([r.dirty, r.add], ["", FIXED]);
   }
 });
 
-test("既存テストの変更にテスト以外の変更か削除が混ざれば、直したテストを修正前のコードで流す従来の判定をする", (t) => {
+test("既存テストの変更にテスト以外の変更か削除が混ざれば、直したテストを、修正前のコードでも流す", (t) => {
   const addTest = `import assert from "node:assert/strict";
 import { add } from "../src/add.ts";
 assert.equal(add(1, 2), 3);
@@ -107,12 +107,12 @@ assert.equal(add(1, 2), 3);
   const mixed = check(t, { "src/add.ts": FIXED, "test/fixture.test.ts": addTest });
   assert.equal(mixed.status, 0, mixed.stderr);
   assert.match(mixed.stdout, /-1 !== 3/);
-  assert.doesNotMatch(mixed.stdout, /修正後のコード|fixture failure/);
+  assert.doesNotMatch(mixed.stdout, /fixture failure/);
   assert.deepEqual([mixed.dirty, mixed.add], ["", FIXED]);
   const removed = check(t, { "test/fixture.test.ts": "export {};\n", "test/pass.test.ts": null });
   assert.equal(removed.status, 1);
   assert.match(removed.stderr, /修正前のコードでも通りました/);
-  assert.doesNotMatch(removed.stderr, /修正後のコード|fixture failure/);
+  assert.doesNotMatch(removed.stderr, /fixture failure/);
   assert.equal(removed.dirty, "");
 });
 
@@ -136,10 +136,8 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { add } from "../src/add.ts";
 console.log("流した場所: " + process.cwd());
-test("足す", () => {
-  assert.deepEqual([existsSync("src/new.ts"), existsSync("src/old.ts")], [false, true], "足した・消したファイルも修正前に戻す");
-  assert.equal(add(${a}, ${b}), ${sum});
-});
+console.log("new.ts と old.ts: " + [existsSync("src/new.ts"), existsSync("src/old.ts")]);
+test("足す", () => assert.equal(add(${a}, ${b}), ${sum}));
 `;
 
 test("修正前のコードで落ちる再現テストは、出力を返す。流すのは一時の複製で、作業ツリーは変えない", (t) => {
@@ -147,6 +145,9 @@ test("修正前のコードで落ちる再現テストは、出力を返す。�
   const r = check(t, { ...files, "test/add.test.ts": testOf(1, 2, 3) });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^\$ node --test test\/add\.test\.ts（修正前のコード。終了コード 1）/);
+  assert.match(r.stdout, /^\$ node --test test\/add\.test\.ts（修正後のコード。終了コード 0）/m);
+  const there = [...r.stdout.matchAll(/new\.ts と old\.ts: (\S+)/g)].map(([, state]) => state);
+  assert.deepEqual(there, ["false,true", "true,false"], "修正前では、足した・消したファイルも修正前に戻す");
   assert.match(r.stdout, /-1 !== 3/, "Issue の症状と比べられるよう、落ちた理由が入っている");
   assert.deepEqual([r.dirty, r.add], ["", FIXED]);
   const place = /流した場所: (.+)/.exec(r.stdout)?.[1] ?? assert.fail(r.stdout);

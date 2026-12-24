@@ -8,7 +8,7 @@ import { addDays } from "../src/domain/jst.ts";
 import { filled, fullDate, openAs as openStaff, PHONE, press, unexpected, watch, WIDE } from "./facility.mjs";
 import { B, log, one } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, form, free, MANAGER, MEMBER, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
+import { day, form, free, MANAGER, MEMBER, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 const GUEST = `${B}/f/kawabe`;
 const nextDay = addDays(day, 1);
@@ -338,10 +338,7 @@ await step("取り消すと、規定のキャンセル料か 0 円が記録さ�
   await guest.goto(GUEST);
   await free(guest, "A", "19時").waitFor();
 
-  const { location } = await desk.client.post(
-    `/staff/t/kawabe/schedule/new?date=${day}`,
-    form("川辺 花子", "09011110002"),
-  );
+  const { location } = await desk.client.post(NEW, form("川辺 花子", "09011110002"));
   await page.goto(B + location);
   assert.match(await cancel("0円で取り消す"), /キャンセル料は、0円です。/);
   assert.deepEqual(await uses(page, "A"), []);
@@ -357,10 +354,9 @@ await step(
     await page.press("#phone", "Tab");
     await panel(page).getByText("はじめてのお客さんです。").waitFor();
     await page.fill("#name", "後の人");
-    const url = `/staff/t/kawabe/schedule/new?date=${day}`;
     const results = await Promise.all([
-      owner.client.post(url, form("先の人", "09011110004")),
-      desk.client.post(url, form("同時の人", "09011110005")),
+      owner.client.post(NEW, form("先の人", "09011110004")),
+      desk.client.post(NEW, form("同時の人", "09011110005")),
     ]);
     const refused = results.filter((res) => res.status === 400);
     assert.deepEqual([refused.length, results.filter((res) => res.status === 302).length], [1, 1]);

@@ -34,8 +34,7 @@ test("毎週くり返す回数を選ぶと、それぞれの日の料金と、�
     disabled: [],
     value: "1",
   });
-  const january = `${TOP}/schedule/new?date=2027-01-08`;
-  await send(tab, { start: String(h(20)), end: String(h(22)) }, january);
+  await send(tab, { date: "2027-01-08", start: String(h(20)), end: String(h(22)) });
   const four = await send(tab, { do: "draft", weeks: "4" });
   assert.equal(select(four.text, "weeks").value, "4");
   assert.deepEqual(daysOf(four.text), [
@@ -105,11 +104,10 @@ test("手で直した料金は、どの回も同じ金額になる", async (t) =
   assert.deepEqual(starts(app), ["2026-12-25T10 12000", "2027-01-01T10 12000"]);
 });
 
-test("1 回でもふさがっているか借りられなければ、予約は 1 つも入らず、その日が出る。休業も同じ", async (t) => {
+test("1 回でもふさがっているか借りられなければ、予約は 1 つも入らず、その日が出る。休業は、ふさがっている日だけを断る", async (t) => {
   const { app, tab } = await opened(t);
-  const january = (date: string) => `${TOP}/schedule/new?date=${date}`;
-  await send(tab, { start: String(h(20)), end: String(h(22)) }, january("2027-01-15"));
-  await send(tab, { do: "close", court: "B", start: String(h(19)), end: String(h(20)) }, january("2027-01-08"));
+  await send(tab, { date: "2027-01-15", start: String(h(20)), end: String(h(22)) });
+  await send(tab, { do: "close", date: "2027-01-08", court: "B", start: String(h(19)), end: String(h(20)) });
   const [bookings, uses] = [rows(app, "booking").length, rows(app, "courtUse").length];
   const refused = async (over: Form) => {
     const res = await send(tab, over);
@@ -137,6 +135,10 @@ test("1 回でもふさがっているか借りられなければ、予約は 1 
   assert.equal(screen(holiday).errors["weeks"], `${none}1月1日（金・祝）は借りられません。`);
   // はじめの日がふさがっていれば、はじまりの欄に出る
   assert.ok(screen(await refused({ ...FOUR, start: String(h(9)) })).errors["start"]);
+  // 休業は、料金の無い日にも入る
+  const closed = await send(tab, { do: "close", weeks: "2", start: String(h(10)), end: String(h(12)) });
+  assert.match(closed.location ?? "", /\?done=weekly-closed#/);
+  assert.equal(rows(app, "courtUse").length, uses + 2);
 });
 
 test("同じ毎週の予約を二重に送ったら、入った 1 つめを見せる。1 回でも無いか、どこかが違えば、入れずに知らせる", async (t) => {
@@ -161,7 +163,7 @@ test("空きを確かめた後に、ほかの人が先の週へ入れても、1 
   const { app, tab } = await opened(t);
   /** 書き込む直前に、date へほかの予約が入る */
   const race = (date: string) => {
-    beforeWrite(app, () => send(tab, { name: "佐藤 次郎" }, `${TOP}/schedule/new?date=${date}`));
+    beforeWrite(app, () => send(tab, { date, name: "佐藤 次郎" }));
   };
   const none = "入れられない日があるので、1 つも入れていません。";
   race("2027-01-08");
@@ -228,13 +230,12 @@ test("同じ休業を二重に送ったら、入った休業を見せる。1 つ
   // 同じ時間でも、入っているのが予約なら、理由の無い休業と取り違えない
   await book(tab);
   assert.equal((await send(tab, { do: "close" })).status, 400);
-  const day = { ...close, scope: "day" };
-  const url = `${TOP}/schedule/new?date=2027-01-15`;
-  const first = await send(tab, day, url);
-  assert.equal((await send(tab, day, url)).location, first.location, "1 日");
+  const day = { ...close, scope: "day", date: "2027-01-15" };
+  const first = await send(tab, day);
+  assert.equal((await send(tab, day)).location, first.location, "1 日");
   // 2 面のうち 1 面だけやめた後なら、同じ休業ではない
   app.db.exec(`DELETE FROM "courtUse" WHERE "startAt" LIKE '2027-01-14%' AND "courtId" = 'B'`);
-  assert.equal((await send(tab, day, url)).status, 400);
+  assert.equal((await send(tab, day)).status, 400);
   // 1 つめが、確かめた後に入った
   const race = { ...close, start: String(h(21)), end: String(h(22)) };
   let entered: string | null = null;
@@ -248,13 +249,34 @@ test("同じ休業を二重に送ったら、入った休業を見せる。1 つ
 test("くり返しは 12 回まで。1 年より先の日には入れられない。数でない回数は、1 回とする", async (t) => {
   const { app, tab } = await opened(t);
   const week = async (weeks: string, date = "2026-12-25") =>
-    select((await send(tab, { do: "draft", weeks }, `${TOP}/schedule/new?date=${date}`)).text, "weeks");
+    select((await send(tab, { do: "draft", weeks, date })).text, "weeks");
   for (const weeks of ["0", "13", "-1", "1.5", "x", ""]) assert.equal((await week(weeks)).value, "1", weeks);
   assert.equal((await week("12")).value, "12");
   assert.deepEqual((await week("2", "2027-12-10")).options, ["しない", "2 回"]);
   assert.equal((await week("3", "2027-12-10")).value, "1");
   assert.deepEqual((await week("1", "2027-12-23")).options, ["しない"]);
   assert.deepEqual(rows(app, "booking"), []);
+});
+
+test("日付を変えて、くり返せる回数を超えたら、減らして入れずに、選び直してもらう。予約も休業も同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  // 1 年先まで、あと 2 回しか無い日
+  const over = { date: "2027-12-10", weeks: "3" };
+  const refused = async (sent: Form, status = 400) => {
+    const res = await send(tab, { ...over, ...sent });
+    const weeks = "台帳に入れられるのは 1 年先までなので、2 回までにしてください。";
+    const shown = [res.status, screen(res).errors["weeks"], select(res.text, "weeks").value];
+    assert.deepEqual(shown, [status, weeks, "1"], JSON.stringify(sent));
+  };
+  await refused({ do: "draft" }, 200);
+  const closures = ["one", "all", "day"].map((scope) => ({ do: "close", court: "B", scope }));
+  for (const sent of [{}, ...closures]) await refused(sent);
+  assert.deepEqual(rows(app, "courtUse"), []);
+  // はじめの日に同じものがあっても、それを、入れたものとして見せない
+  for (const sent of [{}, { do: "close", court: "B" }]) {
+    assert.match((await send(tab, { ...over, ...sent, weeks: "1" })).location ?? "", /\?done=(booked|closed)#/);
+    await refused(sent);
+  }
 });
 
 test("日ごとの料金を見る前に送られたら、入れずに見せて、もう一度押してもらう（JavaScript が動かないとき）", async (t) => {

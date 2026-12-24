@@ -1,4 +1,4 @@
-// スタッフが、イベントを見る・直す・中止する（docs/booking.md「イベント」）。外部スタッフは、見るだけ。作る所は new.ts
+// スタッフが、イベントを見る・直す・中止する（docs/booking.md「イベント」）。外部スタッフは、見るだけ。作る・複製する所は new.ts
 import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
@@ -15,7 +15,7 @@ import { eventLink, onStaffEvent, onViewedEvent, shownKinds, viewed } from "../.
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
-import { contentForm, DEADLINES, errorList } from "./forms.ts";
+import { contentForm, contentValues, DEADLINES, errorList } from "./forms.ts";
 import { newEvent } from "./new.ts";
 import { openedOf, peopleOf, roster } from "./roster.ts";
 import { editBody, eventBody, eventsBody } from "./views.ts";
@@ -72,7 +72,7 @@ const EVENT = `${PATH}/:eventId`;
 const onOpenEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
   onStaffEvent((c, o, event) => (canChange(event, new Date()) ? run(c, o, event) : c.redirect(eventLink(o, event.id))));
 
-/** イベントの内容。外部スタッフには、直すボタンと中止するボタンと、申し込んだ人と待っている人を出さない */
+/** イベントの内容。外部スタッフには、直す・複製する・中止するボタンと、申し込んだ人と待っている人を出さない */
 events.get(
   EVENT,
   onViewedEvent(async (c, o, event) => {
@@ -90,7 +90,8 @@ events.get(
       prices: priceLines(prices, shownKinds(o)),
       about,
       publicUrl: publishedAt ? `${c.env.config.baseUrl}/f/${slug}/events/${id}` : null,
-      path: inside && canChange(event, now) ? eventLink(o, id) : null,
+      path: inside ? eventLink(o, id) : null,
+      canChange: canChange(event, now),
       people: inside ? await peopleOf(c, o, event, now) : null,
       back: `/staff/t/${o.tenant.id}/events`,
     });
@@ -102,24 +103,15 @@ const STALE = "見ている間に、内容か申し込みが変わりました�
 
 type Outcome = { values?: Record<string, string>; errors?: FieldError[]; notice?: string };
 function editPage(c: C, o: OpenedFacility, event: Event, v: Outcome = {}) {
-  const { id, name, about, capacity, minimum, closeHours, showName, version } = event;
   const { errors = [], notice = null } = v;
-  const current = {
-    name,
-    about,
-    capacity: String(capacity),
-    minimum: String(minimum ?? ""),
-    closeHours: String(closeHours),
-    showName: showName ? "1" : "",
-  };
   const body = editBody({
-    action: `${eventLink(o, id)}/edit`,
-    back: eventLink(o, id),
+    action: `${eventLink(o, event.id)}/edit`,
+    back: eventLink(o, event.id),
     when: periodText(event),
     place: placeOf(event),
-    version: String(version),
+    version: String(event.version),
     notice,
-    values: v.values ?? current,
+    values: v.values ?? contentValues(event),
     errors,
     deadlines: DEADLINES,
   });

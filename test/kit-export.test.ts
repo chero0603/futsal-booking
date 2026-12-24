@@ -481,8 +481,8 @@ const write = (base: string, file: string, text: string) => {
 const kitSource = (dir: string, manifest: unknown) => {
   const src = join(dir, "src");
   mkdirSync(join(src, "kit"), { recursive: true });
-  for (const file of ["kit/export.mjs", "kit/export.ts", "kit/config.ts"])
-    copyFileSync(join(ROOT, file), join(src, file));
+  for (const file of ["export.mjs", "export.ts", "config.ts", "command.mjs", "default-branch.mjs"])
+    copyFileSync(join(ROOT, "kit", file), join(src, "kit", file));
   write(src, "kit/manifest.json", JSON.stringify(manifest));
   write(src, "kit/settings.core.json", JSON.stringify({ permissions: { allow: ["Bash(a)"] } }));
   git(src, "init", "-q");
@@ -1470,6 +1470,38 @@ test("--update は、選んだプリセット・コピー先で変えた kit.con
       assert.ok(allow.includes("Bash(b)"), "今の版の中核の規則を足す");
       assert.equal(allow.includes("Bash(gh pr view *)"), presets.length > 0, "github の規則は選んだときだけ");
     });
+});
+
+test("--update は、中核から外した言語のリマインダーを、既存の移植先の Claude と Codex の設定から消さない。新しく入れる先には配らない", () => {
+  withTemp((dir) => {
+    const core = { files: [".codex/hooks.json", ".claude/hooks/"], settings: "kit/settings.core.json", create: {} };
+    const { src, runAt } = kitSource(dir, { core, presets: {} });
+    const hook = (name: string) => ({ hooks: [{ type: "command", command: `node .claude/hooks/${name}` }] });
+    const codex = { hooks: { PostToolUse: [hook("ja-reminder.mjs")], Stop: [hook("stop-check.mjs")] } };
+    write(src, ".codex/hooks.json", JSON.stringify(codex, null, 2));
+    for (const name of ["ja-reminder.mjs", "stop-check.mjs"]) write(src, `.claude/hooks/${name}`, "\n");
+    write(src, "kit/settings.core.json", JSON.stringify(codex));
+    commit(src);
+    const dest = join(dir, "dest");
+    mkdirSync(dest);
+    git(dest, "init", "-q");
+    assert.equal(runAt(dest).status, 0);
+    assert.deepEqual(hookScripts(dest, ".codex/hooks.json"), ["ja-reminder.mjs", "stop-check.mjs"]);
+    commit(dest);
+    write(src, "kit/settings.core.json", JSON.stringify({ hooks: { Stop: [hook("stop-check.mjs")] } }));
+    commit(src);
+
+    const r = runAt(dest, "--update");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    for (const file of [".codex/hooks.json", ".claude/settings.json"])
+      assert.deepEqual(hookScripts(dest, file), ["ja-reminder.mjs", "stop-check.mjs"], `${file} の登録を残す`);
+
+    const fresh = join(dir, "fresh");
+    mkdirSync(fresh);
+    assert.equal(runAt(fresh).status, 0);
+    for (const file of [".codex/hooks.json", ".claude/settings.json"])
+      assert.deepEqual(hookScripts(fresh, file), ["stop-check.mjs"], `${file} に中核のフックだけ`);
+  });
 });
 
 test("ほかのプリセットが要るプリセット（upkeep・explain・sandbox は github）を、それなしで選ぶと、理由を出して何も書かずに止まる", () => {

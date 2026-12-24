@@ -68,8 +68,9 @@ const BOOKED = `受付 三郎 予約を入れる 予約 Aコート ${day} 19:00�
 await step(
   "代表者と管理者は、設定の「操作の記録」で、だれが・何を・対象・端末を、新しい順に見られ、対象の画面を開ける",
   async () => {
-    const booked = await desk.client.post(`${TOP}/schedule/new?date=${day}`, {
+    const booked = await desk.client.post(`${TOP}/schedule/new`, {
       do: "book",
+      date: day,
       court: "tomari-A",
       start: String(19 * 60),
       end: String(21 * 60),

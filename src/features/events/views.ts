@@ -82,7 +82,7 @@ ${choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り
 ${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(v.values["showName"]) })}
 <p class="hint">外すと、表では「予約済み」になり、一覧にも出ません。リンクを知っている人だけが開けます。</p>`;
 
-/** 新しいイベントの欄。courts は、使う面（1 面のコート）と、その欄の id */
+/** 新しいイベントの欄。courts は、使う面（1 面のコート）と、その欄の id。複製するときは、もとのイベント（from）も送る */
 export const newBody = (
   v: Filled & {
     action: string;
@@ -101,6 +101,7 @@ export const newBody = (
 <h1>イベントを作る</h1>
 ${errorSummary(v.errors)}
 <form method="post" action="${v.action}" novalidate>
+${v.values["from"] ? html`<input type="hidden" name="from" value="${v.values["from"]}">` : ""}
 <div class="guide">
 <section><h2>内容</h2><div class="stack">
 ${choiceField({ ...valueOf(v, "type"), label: "種類", choices: v.types })}
@@ -195,8 +196,8 @@ ${
 }`;
 
 /**
- * publicUrl は、お客さんのページ（施設を公開していなければ null）。見るだけの役割なら、path（このイベントの画面。直せないときも）と、
- * people は null
+ * publicUrl は、お客さんのページ（施設を公開していなければ null）。path（このイベントの画面）と people は、見るだけの役割なら
+ * null。canChange は、直すことと、中止することができるか
  */
 export const eventBody = (
   v: EventDetails & {
@@ -205,6 +206,7 @@ export const eventBody = (
     notice: string | null;
     publicUrl: string | null;
     path: string | null;
+    canChange: boolean;
     people: People | null;
     back: string;
   },
@@ -212,7 +214,11 @@ export const eventBody = (
 <h1>${v.name}</h1>
 ${alert(v.notice, "info")}
 <p class="big">${v.status}</p>
-${v.path ? html`<div class="actions"><a class="btn btn-small" href="${v.path}/edit">直す</a><a class="btn btn-small btn-danger-outline" href="${v.path}/cancel">中止する</a></div>` : ""}
+${
+  v.path
+    ? html`<div class="actions">${v.canChange ? html`<a class="btn btn-small" href="${v.path}/edit">直す</a>` : ""}<a class="btn btn-small" href="${v.path}/copy">複製する</a>${v.canChange ? html`<a class="btn btn-small btn-danger-outline" href="${v.path}/cancel">中止する</a>` : ""}</div>`
+    : ""
+}
 ${eventDetails(v)}
 <h2>お客さんのページ</h2>
 ${

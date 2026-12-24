@@ -74,7 +74,7 @@ const slot = (court, start) => ({
 });
 /** 担当者が、date に入れる（予約か休業）。入れたものの画面のパスを返す */
 async function enter(date, form) {
-  const { location } = await member.post(`${PATH}/schedule/new?date=${date}`, form);
+  const { location } = await member.post(`${PATH}/schedule/new`, { date, ...form });
   assert.match(location ?? "", /\?done=(booked|closed)/);
   return location.split("?")[0];
 }
@@ -292,8 +292,10 @@ await step(
       ...settings.map((path) => `${PATH}/settings${path}`),
       shown,
       `${shown}/edit`,
+      `${shown}/copy`,
       closure,
       `${closure}/edit`,
+      `${closure}/copy`,
       `${PATH}/schedule/new?date=${today}&court=misaki-A&start=960`,
       `${PATH}/events/new`,
       `${event}/edit`,
@@ -312,7 +314,7 @@ await step(
       [`${shown}/cancel`, { fee: await valueOn(member, shown, "fee") }],
       [`${shown}/edit`, { do: "save" }],
       [`${hidden}/team-name`, { show: "1" }],
-      [`${PATH}/schedule/new?date=${today}`, { do: "close", ...slot("A", 20), scope: "one" }],
+      [`${PATH}/schedule/new`, { do: "close", date: today, ...slot("A", 20), scope: "one" }],
       [`${closure}/remove`, { remove: await valueOn(member, closure, "remove") }],
       [`${PATH}/events/new`, { name: "勝手な大会" }],
       [`${event}/edit`, { name: "勝手な大会" }],

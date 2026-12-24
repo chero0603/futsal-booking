@@ -1,6 +1,6 @@
 // イベントの入力（docs/booking.md「イベント」）。欄の名前は、画面の欄の id と同じ
 import { z } from "zod";
-import { CLOSE_HOURS, closeText, EVENT_TYPE_IDS } from "../../domain/event.ts";
+import { CLOSE_HOURS, closeText, EVENT_TYPE_IDS, type EventContent } from "../../domain/event.ts";
 import { MAX_WEEKS } from "../../domain/ledger.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checked, field, integer, line, oneOf, optionalInteger, paragraph } from "../../http/forms.ts";
@@ -34,3 +34,12 @@ export const limitForm = z.object({
 });
 /** 作った後に直せるもの */
 export const contentForm = nameForm.extend(limitForm.shape);
+/** いまの内容を、欄の値にする（直すときと、複製するとき） */
+export const contentValues = ({ name, about, capacity, minimum, closeHours, showName }: EventContent) => ({
+  name,
+  about,
+  capacity: String(capacity),
+  minimum: String(minimum ?? ""),
+  closeHours: String(closeHours),
+  showName: showName ? "1" : "",
+});

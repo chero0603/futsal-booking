@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stop } from "./command.mjs";
 import { guardsIn, isRecord, parseKitConfig } from "./config.ts";
 import {
   addedReviewPaths,
@@ -41,10 +42,6 @@ import {
   withoutOmitted,
 } from "./export.ts";
 
-const stop = (message) => {
-  console.error(message);
-  process.exit(1);
-};
 const USAGE = `使い方:
   node kit/export.mjs <コピー先> [--preset <名前>]...         書き出す（プリセットを選ばなければ検査だけ。GitHub の流れは --preset github）
   node kit/export.mjs <コピー先> [--preset <名前>]... --diff  コピー先のファイルと今の版の違いを見る

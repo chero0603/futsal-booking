@@ -34,6 +34,7 @@ await import("../e2e/23-ledger.mjs");
 await import("../e2e/23-ledger-refresh.mjs");
 await import("../e2e/23-ledger-weekly.mjs");
 await import("../e2e/23-ledger-drag.mjs");
+await import("../e2e/23-ledger-copy.mjs");
 await import("../e2e/23-today.mjs");
 await import("../e2e/24-slot-window.mjs");
 await import("../e2e/24-slot-window-late.mjs");

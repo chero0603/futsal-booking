@@ -14,6 +14,7 @@ export const PHONE = "09000000001";
 export const TAKEN = "先に予約が入りました。ほかの時間かコートを選んでください。";
 export const BUSY = "この時間は、ふさがっています。ほかの時間かコートを選んでください。";
 export const NOT_LENT = "この時間は、このコートを借りられません。はじまりとおわりを選び直してください。";
+export const NO_DATE = "日付は、今日から 1 年先までの日を選んでください。";
 
 /** 毎日 10〜23 時に借りられる 3 つのコート（A・B と、つなげた A＋B）。学生の金額は A の 17 時までだけ */
 export function addCourts({ db }: App) {
@@ -56,10 +57,11 @@ export async function opened(t: TestContext, role = "member") {
   return { app, tab };
 }
 
-const NEW = `${TOP}/schedule/new?date=${FRIDAY}`;
+const NEW = `${TOP}/schedule/new`;
 /** 金曜の 19〜21 時に、A コートへ入れる欄。名前を引いて、料金を見た後 */
 export const FORM = {
   do: "book",
+  date: FRIDAY,
   court: "A",
   start: String(h(19)),
   end: String(h(21)),
@@ -80,10 +82,10 @@ export const FORM = {
   note: "",
 };
 export type Form = Partial<typeof FORM>;
-export const send = (tab: Tab, over: Form = {}, url = NEW) => tab.post(url, { ...FORM, ...over });
+export const send = (tab: Tab, over: Form = {}) => tab.post(NEW, { ...FORM, ...over });
 /** 予約を入れて、その画面のパスを返す */
-export async function book(tab: Tab, over: Form = {}, url = NEW) {
-  const { location } = await send(tab, over, url);
+export async function book(tab: Tab, over: Form = {}) {
+  const { location } = await send(tab, over);
   const path = /^(\/staff\/t\/t1\/bookings\/[^?#]*)\?done=booked/.exec(location ?? "")?.[1];
   return path ?? assert.fail(`予約が入らない: ${location}`);
 }
