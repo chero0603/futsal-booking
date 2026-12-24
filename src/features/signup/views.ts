@@ -1,11 +1,10 @@
-// 新規登録の画面（本人を確かめたあと、会員を作る前）。
-//   1. 入力（/signup）: ユーザーネームと、任意のアイコン。確かめたメールアドレスが無ければ（LINE・Google）メールアドレスも
-//   2. 確認コード（/signup/verify）: 入力したメールアドレスに届いたコード（メールアドレスを入力したときだけ）
+// 新規登録の入力の画面（/signup。本人を確かめたあと、会員を作る前）: ユーザーネームと、任意のアイコン。確かめたメールアドレスが
+// 無ければ（LINE・Google）メールアドレスも。続きの、確認コードの画面は src/http/pages.ts
 import { publicFields } from "../../http/views/public-profile.ts";
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField, verifiedEmailField } from "../../http/views/fields.ts";
-import { alert, type Html, mailHelp, postButton, resendButton } from "../../http/views/layout.ts";
+import { type Html, postButton } from "../../http/views/layout.ts";
 
 export type SignUpView = {
   /** 本人を確かめたメールアドレス。無ければ入力してもらう */
@@ -19,7 +18,7 @@ export type SignUpView = {
   errors?: FieldError[];
 };
 
-const cancelButton = () => html`
+export const cancelButton = html`
 <div class="stack">
 ${postButton("/signup/cancel", "登録をやめる", "btn btn-plain")}
 </div>`;
@@ -42,31 +41,5 @@ ${publicFields({ username: v.username, draft: !!v.iconVersion, removable: !!v.ic
 </section>
 <button type="submit" class="btn">${sendsCode ? "確認コードを送る" : "登録する"}</button>
 </form>
-${cancelButton()}`;
-}
-
-export type SignUpVerifyView = {
-  /** コードを送ったメールアドレス（伏せ字） */
-  email: string;
-  /** 再送できるまでの秒数 */
-  emailWait: number;
-  errors?: FieldError[];
-  notice?: string | null;
-  /** 誤りがあるときに欄へ戻す、送ったコード（整形したもの） */
-  otp?: string;
-};
-
-export function signUpVerifyBody(v: SignUpVerifyView): Html {
-  return html`
-<h1>確認コードの入力</h1>
-<p>${v.email} に6桁のコードを送りました。5分以内に入力してください。</p>
-${errorSummary(v.errors ?? [])}${alert(v.notice, "info")}
-<form method="post" action="/signup/verify" class="stack" novalidate>
-${textField(FIELDS.otp, v.otp ?? "", v.errors)}
-<button type="submit" class="btn">確認する</button>
-</form>
-${resendButton("/signup/resend", "コードを再送する", v.emailWait)}
-${mailHelp()}
-<p><a href="/signup">入力した内容を直す</a></p>
-${cancelButton()}`;
+${cancelButton}`;
 }

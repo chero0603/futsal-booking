@@ -1,18 +1,17 @@
 // メールアドレスでのログイン（確認コード）
 import { Hono } from "hono";
-import { maskEmail } from "../../domain/email.ts";
 import { mailEnabled, SUSPENDED } from "../../domain/member.ts";
 import { SIGNUP_REQUIRED } from "../../domain/signup.ts";
-import { checkCode, authHeaders, otpError, redirectWithCookies } from "../../http/auth-response.ts";
+import { checkCode, otpError, redirectWithCookies } from "../../http/auth-response.ts";
 import { clearCookie, cookieEmail, setCodeCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailLoginForm, otpForm, readForm } from "../../http/forms.ts";
-import { render } from "../../http/render.ts";
-import { emailWait, sendLoginCode } from "../../http/send-code.ts";
+import { codePage } from "../../http/pages.ts";
+import { sendLoginCode } from "../../http/send-code.ts";
 import { nextOf, toLogin, withNext } from "../../http/session.ts";
 import { startSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "../../http/fields.ts";
-import { codeBody, type CodeState } from "../../http/views/pages.ts";
+import type { CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
 import { loginPage } from "./page.ts";
 
@@ -39,21 +38,15 @@ emailLogin.post("/login/email", async (c) => {
   return c.redirect(withNext("/login/email/code", nextOf(c)));
 });
 
-const loginCodePage = async (c: C, email: string, state: CodeState = {}) =>
-  render(
-    c,
-    "認証コードの入力",
-    codeBody({
-      heading: "認証コードの入力",
-      destination: maskEmail(email),
-      action: withNext("/login/email/verify", nextOf(c)),
-      resendAction: withNext("/login/email/resend", nextOf(c)),
-      resendWait: await emailWait(c, email),
-      backHref: withNext("/login", nextOf(c)),
-      ...state,
-    }),
-    { status: state.errors?.length ? 400 : 200, resend: true, form: true },
-  );
+const loginCodePage = (c: C, email: string, state?: CodeState) => {
+  const linkTo = (path: string) => withNext(path, nextOf(c));
+  const paths = {
+    action: linkTo("/login/email/verify"),
+    resendAction: linkTo("/login/email/resend"),
+    backHref: linkTo("/login"),
+  };
+  return codePage(c, email, { heading: "認証コードの入力", ...paths }, state);
+};
 
 emailLogin.get("/login/email/code", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
@@ -79,7 +72,7 @@ emailLogin.post("/login/email/verify", async (c) => {
     res,
     err: { code },
   } = await checkCode(c, "member", () =>
-    c.get("auth").api.signInEmailOTP({ body: { email, otp }, headers: authHeaders(c), asResponse: true }),
+    c.get("auth").api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
   if (!res.ok) {
     // コードは正しく、そのアドレスの会員がいない（Better Auth が会員の作成を止めた）。会員を作らずに新規登録へ進む。

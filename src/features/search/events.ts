@@ -1,5 +1,5 @@
-// 施設をさがす画面の「イベントに参加する」の側に出す、近くのイベント（docs/booking.md「近くのイベント」。どの回を、どの順に
-// 出すかは src/domain/event-search.ts）
+// 施設をさがす画面の「イベントに参加する」の側に出す、近くのイベント（docs/booking.md「近くのイベント」。並べ方は
+// src/domain/event-search.ts、どの回を出すかは src/infra/db/events.ts の search）
 import { cityOf } from "../../domain/area.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { lastDate, nearbyEvents } from "../../domain/event-search.ts";
@@ -14,7 +14,7 @@ import type { Place, When } from "./open-times.ts";
 export async function eventsFor(c: C, when: When, places: Place[], count?: number) {
   const { date, type, now } = when;
   const ids = places.map(({ facility }) => facility.tenantId);
-  const { found, more } = nearbyEvents(await c.var.store.events.search(ids, when), places, when);
+  const { found, more } = nearbyEvents(await c.var.store.events.search(ids, when), places);
   const cards = found.slice(0, count).map(({ event, place: { facility, km } }) => {
     const place = [facility.name, cityOf(facility.city)?.name, km === undefined ? "" : distanceText(km)];
     return {

@@ -9,7 +9,6 @@ import {
   feesError,
   feeText,
   MAX_FEES,
-  percentAt,
   sortFees,
 } from "../src/domain/cancel-fee.ts";
 import { timeOf } from "../src/domain/jst.ts";
@@ -17,6 +16,8 @@ import { decision as test } from "./decision.ts";
 
 const day = (before: number, percent: number): CancelFee => ({ unit: "day", before, percent });
 const hour = (before: number, percent: number): CancelFee => ({ unit: "hour", before, percent });
+const percentAt = (fees: readonly CancelFee[], startAt: Date, now: Date) =>
+  feeAt({ price: 0, fees, startAt }, now)?.percent;
 
 test("段は 5 つまで。始まりは、90 日前から当日までか、開始の 72 時間前から 1 時間前まで", () => {
   assert.equal(MAX_FEES, 5);

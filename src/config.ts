@@ -9,7 +9,6 @@
 import { z } from "zod";
 import { baseUrlForRequest, isLocalBaseUrl } from "./dev-origin.ts";
 import { isSmtpAddress } from "./domain/email.ts";
-import type { Env } from "./env.ts";
 
 type MailSettings =
   | { transport: "off" }
@@ -66,31 +65,21 @@ export type Secrets = {
   turnstileSecretKey: string | undefined;
 };
 
-/** 入口から合成（src/app.ts の handle）に渡す値（検査済みの設定と秘密、D1、アイコンの置き場所と変換）。Hono には渡さない */
-export type Bindings = {
+/** wrangler.jsonc の割り当て。環境変数は、下の envSchema で読む */
+export type Env = {
   DB: D1Database;
   /** アイコンの画像の置き場所（R2） */
   ICONS: R2Bucket;
   /** 画像の変換（Cloudflare Images） */
   IMAGES: ImagesBinding;
   /** 確認コードの送信と照合の匿名集計（Workers Analytics Engine）。無ければ数えない */
-  METRICS: AnalyticsEngineDataset | undefined;
-  config: AppConfig;
-  secrets: Secrets;
+  METRICS?: AnalyticsEngineDataset | undefined;
 };
+/** 入口から合成（src/app.ts の handle）に渡す値（割り当てと、検査済みの設定と秘密）。Hono には渡さない */
+export type Bindings = Env & { config: AppConfig; secrets: Secrets };
 
 /** 任意の項目。空文字や文字列以外（数値・null など）は設定なしとして扱う */
-const text = z
-  .unknown()
-  .optional()
-  .transform((v) => (typeof v === "string" && v !== "" ? v : undefined));
-
-/** 決まった値のどれか。空や未知の値は "off"（その機能を使わない） */
-const choice = <T extends string>(...values: T[]) =>
-  z
-    .unknown()
-    .optional()
-    .transform((v): T | "off" => values.find((c) => c === v) ?? "off");
+const text = z.string().min(1).optional().catch(undefined);
 
 const envSchema = z.object({
   APP_NAME: z.string().min(1),
@@ -108,7 +97,8 @@ const envSchema = z.object({
   LINE_CHANNEL_SECRET: text,
   GOOGLE_CLIENT_ID: text,
   GOOGLE_CLIENT_SECRET: text,
-  MAIL_TRANSPORT: choice("ses", "smtp", "mailpit", "console"),
+  // 空や未知の値なら、メール機能を使わない
+  MAIL_TRANSPORT: z.enum(["ses", "smtp", "mailpit", "console", "off"]).catch("off"),
   MAIL_FROM: text,
   MAILPIT_URL: text,
   SES_REGION: text,
@@ -178,16 +168,12 @@ function smtpSettings(e: ParsedEnv): MailSettings {
   return OFF;
 }
 
-/** 設定が足りない・誤っているときは error を返す。値は秘密を含みうるので、error には項目名だけを入れる */
-export function loadBindings(req: Request, env: Env): { ok: true; bindings: Bindings } | { ok: false; error: string } {
-  const parsed = envSchema.safeParse(env);
-  if (!parsed.success) {
-    const keys = [...new Set(parsed.error.issues.map((i) => i.path.join(".")))].join(", ");
-    return { ok: false, error: `環境変数の設定に誤りがあります: ${keys}` };
-  }
-  const e = parsed.data;
+/** 必須の項目が無いか誤っていれば null。req は、来た要求（定期処理なら無い） */
+export function loadBindings({ DB, ICONS, IMAGES, METRICS, ...vars }: Env, req?: Request): Bindings | null {
+  const e = envSchema.safeParse(vars).data;
+  if (!e) return null;
   // ローカル開発で LAN のアドレスから開いたときは、そのアドレスを使う（src/dev-origin.ts）
-  const baseUrl = baseUrlForRequest(req, e.BASE_URL);
+  const baseUrl = req ? baseUrlForRequest(req, e.BASE_URL) : e.BASE_URL;
   const line = oauthClient(e.LINE_CHANNEL_ID, e.LINE_CHANNEL_SECRET);
   const google = oauthClient(e.GOOGLE_CLIENT_ID, e.GOOGLE_CLIENT_SECRET);
   const turnstile = e.TURNSTILE_SITE_KEY && e.TURNSTILE_SECRET_KEY ? e.TURNSTILE_SECRET_KEY : undefined;
@@ -197,11 +183,11 @@ export function loadBindings(req: Request, env: Env): { ok: true; bindings: Bind
       : undefined;
   const smtp = e.SMTP_USER && e.SMTP_PASSWORD ? { user: e.SMTP_USER, password: e.SMTP_PASSWORD } : undefined;
 
-  const bindings: Bindings = {
-    DB: env.DB,
-    ICONS: env.ICONS,
-    IMAGES: env.IMAGES,
-    METRICS: env.METRICS,
+  return {
+    DB,
+    ICONS,
+    IMAGES,
+    METRICS,
     config: {
       appName: e.APP_NAME,
       baseUrl,
@@ -215,5 +201,4 @@ export function loadBindings(req: Request, env: Env): { ok: true; bindings: Bind
     },
     secrets: { authSecret: e.BETTER_AUTH_SECRET, line, google, ses, smtp, turnstileSecretKey: turnstile },
   };
-  return { ok: true, bindings };
 }

@@ -7,7 +7,7 @@ import { yen } from "../../domain/court-rate.ts";
 import { type Period, periodParts } from "../../domain/schedule.ts";
 import { resumeTime } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
-import { type Facility, guestOf, memberOf, phoneLink, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, guestOf, memberOf, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
@@ -47,7 +47,7 @@ export const formOf = (
 ) => ({
   guest: guestOf(who, v.path),
   isMember: who.member !== null,
-  ...phoneLink(facility),
+  phone: facility.phone,
   action: v.path,
   ...periodParts(v.period),
   place: [facility.name, ...v.what].join("・"),
@@ -113,10 +113,6 @@ const CONFIRM_LIMIT = { windowSec: 24 * 60 * 60, max: 30 };
 export async function countConfirm(c: C, facility: Facility, title: string, back: Back) {
   const v = await c.var.store.throttle.take([{ key: `confirm:ip:${clientIp(c)}`, limit: CONFIRM_LIMIT }]);
   if (v.ok) return null;
-  const text = connectionLimitText({
-    max: CONFIRM_LIMIT.max,
-    resume: resumeTime(v.retryAfterSec),
-    ...phoneLink(facility),
-  });
+  const text = connectionLimitText(CONFIRM_LIMIT.max, resumeTime(v.retryAfterSec), facility.phone);
   return render(c, title, messageBody({ heading: "いまは、予約できません", text, ...back }), { status: 429 });
 }

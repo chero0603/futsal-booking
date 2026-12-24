@@ -1,7 +1,6 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
-import { errorSummary, lineField, verifiedEmailField } from "../../http/views/fields.ts";
+import { errorSummary, type Filled, lineField, valueOf, verifiedEmailField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
 /** さがす欄に入れられる長さ */
@@ -38,42 +37,36 @@ export const customersBody = (v: { base: string; text: string; lead: string; row
 <p>${v.lead}${v.text ? html` <a class="keep" href="${v.base}">さがすのをやめる</a>` : ""}</p>
 ${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}`;
 
-/** 欄の値。email は、会員が確かめたアドレスなら、直せないので null */
-type Values = { name: string; phone: string; email: string | null; memberUntil: string };
 const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を、予約の一覧で見て、取り消せます。";
 
 /** お客さんの欄。confirmed は、会員が確かめたアドレス（まだ確かめていなければ空、スタッフが変えられるなら null） */
-const contentFields = (values: Values, confirmed: string | null, errors: FieldError[]) => html`
-${lineField({ id: "name", label: "名前", required: true, maxlength: 60, value: values.name, errors })}
-${lineField({ id: "phone", label: "電話番号", required: true, type: "tel", inputmode: "tel", value: values.phone, errors })}
+const contentFields = (v: Filled, confirmed: string | null) => html`
+${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: 60 })}
+${lineField({ ...valueOf(v, "phone"), label: "電話番号", required: true, type: "tel", inputmode: "tel" })}
 ${
   confirmed === null
     ? lineField({
-        id: "email",
+        ...valueOf(v, "email"),
         label: "メールアドレス",
         hint: `${EMAIL_HINT}本人に聞いたものを入れてください。`,
         inputmode: "email",
-        value: values.email ?? "",
-        errors,
       })
     : confirmed
       ? html`${verifiedEmailField(confirmed)}<p class="hint">会員登録のアドレスです。本人だけが、マイページで変えられます。${EMAIL_HINT}</p>`
       : html`<dl class="field"><dt>メールアドレス</dt><dd>会員ですが、まだアドレスを確かめていません。</dd></dl><p class="hint">本人だけが、マイページで登録できます。</p>`
 }
 ${lineField({
-  id: "memberUntil",
+  ...valueOf(v, "memberUntil"),
   label: "メンバーの期限",
   hint: "この日に使う予約まで、メンバーの料金になります。空なら、ビジターの料金です。もう入っている予約の料金は、変わりません。",
   type: "date",
-  value: values.memberUntil,
-  errors,
 })}`;
 
-export const newBody = (v: { action: string; back: string; values: Values; errors: FieldError[] }): Html => html`
+export const newBody = (v: Filled & { action: string; back: string }): Html => html`
 <h1>お客さんを追加する</h1>
 ${errorSummary(v.errors)}
 <form method="post" action="${v.action}" class="stack">
-${contentFields(v.values, null, v.errors)}
+${contentFields(v, null)}
 <button type="submit" class="btn">追加する</button>
 <a class="btn btn-plain" href="${v.back}">やめる</a>
 </form>`;
@@ -98,21 +91,21 @@ ${b.what}　${b.price}${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`
 }</div></li>`;
 
 /** seen は、この画面を開いたときの内容。member は、メンバーかどうかと、その期限 */
-export const customerBody = (v: {
-  name: string;
-  member: string;
-  action: string;
-  back: string;
-  notice: string | null;
-  failed: boolean;
-  errors: FieldError[];
-  seen: string;
-  values: Values;
-  confirmed: string | null;
-  /** メンバーの期限があるか */
-  isMember: boolean;
-  bookings: BookingRow[];
-}): Html => html`
+export const customerBody = (
+  v: Filled & {
+    name: string;
+    member: string;
+    action: string;
+    back: string;
+    notice: string | null;
+    failed: boolean;
+    seen: string;
+    confirmed: string | null;
+    /** メンバーの期限があるか */
+    isMember: boolean;
+    bookings: BookingRow[];
+  },
+): Html => html`
 <h1>${v.name}</h1>
 <p>${v.member}</p>
 ${alert(v.notice, v.failed ? "error" : "info")}
@@ -121,7 +114,7 @@ ${errorSummary(v.errors)}
 <section><h2>連絡先とメンバーの期限</h2>
 <form method="post" action="${v.action}" class="stack">
 <input type="hidden" name="seen" value="${v.seen}">
-${contentFields(v.values, v.confirmed, v.errors)}
+${contentFields(v, v.confirmed)}
 <button type="submit" name="do" value="save" class="btn">保存する</button>
 ${v.isMember ? html`<button type="submit" name="do" value="leave" class="btn btn-danger">メンバーから外す</button>` : ""}
 </form></section>

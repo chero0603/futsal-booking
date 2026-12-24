@@ -5,7 +5,6 @@ import { z } from "zod";
 import { membershipState, TENANT_ROLES } from "../../domain/tenant.ts";
 import { deviceLabel } from "../../domain/ua.ts";
 import { recordOwnAction } from "../../http/actor.ts";
-import { redirectWithCookies } from "../../http/auth-response.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
@@ -56,32 +55,17 @@ const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
   });
 };
 
-staff.get("/staff/login", (c) => loginPage(c));
-
 // コードを使えるのは、スタッフのアカウントがある人と、使える招待がある人だけ。はじめての人は、照合に通るとアカウントができる
 staff.route(
   "/",
   codeLogin({
-    path: "/staff/login",
     role: "staff",
     canUseCode: (c, email) => c.var.store.memberships.canUseCode(email),
-    api: (c) => c.var.staffAuth.api,
+    auth: (c) => c.var.staffAuth,
     loginPage,
     done: (c) => staffReturnPath(c.req.query("next")),
   }),
 );
-
-/** 開けるのは、パスキーの登録とログインに使う API だけ。ほかの Better Auth の API は、画面の処理からだけ呼ぶ */
-staff.on(
-  ["GET", "POST"],
-  "/staff/api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}",
-  (c) => c.var.staffAuth.handler(c.req.raw),
-);
-
-staff.post("/staff/logout", async (c) => {
-  const res = await c.var.staffAuth.api.signOut({ headers: c.req.raw.headers, asResponse: true });
-  return redirectWithCookies(c, "/staff/login", res.headers);
-});
 
 // パスキーも消す。共有アカウントに自分のスマホのパスキーを登録した人が、辞めた後もログインできてしまうため。
 // ログインが残っているだけの端末から、残った人を締め出せないように、本人を確かめ直した人だけができる

@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { cleanup } from "../src/infra/db/cleanup.ts";
+import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { enqueueMail, prepareMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { enqueueMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { memoryD1 } from "./d1.ts";
 
 const MINUTE = 60_000;
@@ -80,7 +81,7 @@ test("送れない間は、間隔を 1 分から 1 時間まで延ばして送�
 
 test("操作が終わらずに残った通知は、送らずに、24 時間たったら、毎日の掃除で消す", async () => {
   const o = await queued();
-  await prepareMail(o.binding, { ...mail, subject: "退会しました" }, new Date(START));
+  await mailOutboxStore(o.binding).enqueue({ ...mail, subject: "退会しました" }, new Date(START), "prepared");
   await o.run(1);
   assert.deepEqual([o.sent, o.rows()], [[mail.subject], 1]);
   await o.clean(23);

@@ -39,7 +39,7 @@ async function invite(db: D1Database, tenantId: string, email: string, actor: Ac
     AND NOT EXISTS (SELECT 1 FROM "tenantMember" m JOIN "staffUser" u ON u."id" = m."userId"
                     WHERE m."organizationId" = ?1 AND u."email" = ?2)`;
   const expiresAt = new Date(now.getTime() + TENANT_INVITE_DAYS * 864e5).toISOString();
-  const [, invited] = await db.batch([
+  const results = await db.batch([
     db
       .prepare(
         `UPDATE "tenantInvitation" SET "status" = 'canceled'
@@ -54,7 +54,7 @@ async function invite(db: D1Database, tenantId: string, email: string, actor: Ac
       .bind(tenantId, email, crypto.randomUUID(), expiresAt, now.toISOString()),
     recordIfChanged(db, "tenant.invite", actor, tenantId, now),
   ]);
-  return (invited?.meta.changes ?? 0) > 0;
+  return changes(results, 1);
 }
 
 /** 施設のスタッフ（参加した順） */

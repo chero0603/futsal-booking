@@ -64,16 +64,14 @@ export const takeIfChanged = (db: D1Database, check: ThrottleCheck, now: Date) =
   takeStatement(db, [check], now.getTime(), "changes() > 0");
 
 export function throttleStore(db: D1Database) {
-  const read = (key: string) =>
-    one(db.prepare('SELECT "count", "windowStart", "lastAt" FROM "throttle" WHERE "key" = ?').bind(key), throttleRow);
-
-  const check = async (key: string, limit: Limit, now = Date.now()): Promise<Verdict> =>
-    judge(await read(key), limit, now);
-
   return {
     /** 次に送れるまでの秒数（今すぐ送れるなら 0）。画面の再送ボタンに出す */
     async waitSec(key: string, limit: Limit, now = Date.now()): Promise<number> {
-      const v = await check(key, limit, now);
+      const row = await one(
+        db.prepare('SELECT "count", "windowStart", "lastAt" FROM "throttle" WHERE "key" = ?').bind(key),
+        throttleRow,
+      );
+      const v = judge(row, limit, now);
       return v.ok ? 0 : v.retryAfterSec;
     },
     /**

@@ -1,6 +1,6 @@
 // Cookie に置く値の暗号化（AES-GCM）。中身は利用者にも読めず、書き換えると読めない。鍵は秘密の値から HKDF で作る。
 // name（Cookie の名前）を暗号文に結び付け、ある Cookie の値を別の Cookie に付け替えても読めないようにする
-import { fromBase64Url, toBase64Url } from "./base64url.ts";
+import { BASE64URL } from "./hash.ts";
 
 const encoder = new TextEncoder();
 const IV_BYTES = 12;
@@ -27,13 +27,13 @@ export async function seal(secret: string, name: string, value: string): Promise
   const out = new Uint8Array(IV_BYTES + encrypted.byteLength);
   out.set(iv);
   out.set(new Uint8Array(encrypted), IV_BYTES);
-  return toBase64Url(out);
+  return out.toBase64(BASE64URL);
 }
 
 /** seal した値を戻す。書き換えられた・別の名前・別の秘密・壊れた値なら null */
 export async function unseal(secret: string, name: string, sealed: string): Promise<string | null> {
   try {
-    const bytes = fromBase64Url(sealed);
+    const bytes = Uint8Array.fromBase64(sealed, BASE64URL);
     if (bytes.length <= IV_BYTES) return null;
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: bytes.slice(0, IV_BYTES), additionalData: encoder.encode(name) },

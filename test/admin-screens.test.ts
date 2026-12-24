@@ -41,7 +41,7 @@ test("ログインに使えない形のメールアドレスは招待しない",
   assert.equal(app.db.prepare('SELECT 1 FROM "adminUser" WHERE "id" <> ?').all("boss").length, 0);
 });
 
-test("コードは、送り元を変えても、同じアドレスに 1 時間 5 通まで", async (t) => {
+test("コードは、送り元を変えても、同じアドレスに 1 時間 5 通まで。同じアドレスの会員のログインとは分けて数える", async (t) => {
   const app = startApp(t);
   addAdmin(app, "boss", ADMIN);
   const replies = [];
@@ -54,6 +54,7 @@ test("コードは、送り元を変えても、同じアドレスに 1 時間 5
   await app.settle();
   assert.deepEqual(replies, [302, 302, 302, 302, 302, 400]);
   assert.equal(app.mails().length, 5);
+  assert.equal((await app.browser().post("/login/email", { email: ADMIN })).location, "/login/email/code");
 });
 
 test("パスキーを登録した管理者には、応答は同じままコードを送らず、先に届いたコードも使えない", async (t) => {
@@ -134,7 +135,7 @@ test("会員の検索と詳細: お名前や電話番号の無い会員も見つ
     ].map((m) => m.slice(1));
   const umi = ["/admin/members/m1", "うみ", "お名前なし<br>um*@example.jp　電話番号なし<br>ID: m1"];
   const yama = ["/admin/members/m2", "やま", "山田<br>ya**@example.jp　090****2222<br>ID: m2"];
-  for (const q of ["umi@example.jp", "m1"]) assert.deepEqual(await found(q), [umi], q);
+  for (const q of ["umi@example.jp", "　umi@example.jp ", "m1"]) assert.deepEqual(await found(q), [umi], q);
   for (const q of ["yama@example.jp", "m2", "090-1111-2222"]) assert.deepEqual(await found(q), [yama], q);
   for (const q of ["", "うみ", "山田", "お名前なし", "null"]) assert.deepEqual(await found(q), [], q);
 

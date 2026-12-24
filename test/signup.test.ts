@@ -7,7 +7,6 @@ import {
   SIGNUP_EMAIL_TAKEN,
   SIGNUP_METHOD,
   SIGNUP_REQUIRED,
-  SIGNUP_TTL_SEC,
   reusableAt,
   signUpCookieName,
   signUpDataSchema,
@@ -53,7 +52,6 @@ test("登録の途中を指す Cookie は、HTTPS で公開しているときは
 });
 
 test("登録の途中を指す Cookie は、途中の情報より 1 日長く持つ（期限が過ぎたことを、ログイン画面で知らせるため）", () => {
-  assert.equal(SIGNUP_TTL_SEC, 3600);
   assert.equal(SIGNUP_COOKIE_MAX_AGE_SEC, 3600 + 86400);
 });
 

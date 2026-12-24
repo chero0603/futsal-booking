@@ -240,14 +240,13 @@ const CENTER = [256, 256];
 await step(
   "JavaScript なしでアイコンを登録すると、中央を正方形に切り抜いた 512×512 の WebP にし、撮影場所などの情報（EXIF）は残さない。変えると前の URL は 404、削除すると既定のアイコン",
   async () => {
+    const upload = (icon) => A.upload("/mypage/public-profile", { username: "猫", icon });
     try {
       assert.equal(await iconPathOf(A), null);
       assert.match((await A.get("/mypage")).text, /class="icon icon-default"/);
       // 横長の画像の中央（緑）だけが残る
       const wide = await stripes(300, 100, ["#ff0000", "#00ff00", "#0000ff"]);
-      const saved = await A.upload("/mypage/public-profile", {
-        icon: { bytes: wide, name: "wide.png", type: "image/png" },
-      });
+      const saved = await upload({ bytes: wide, name: "wide.png", type: "image/png" });
       assert.equal(saved.location, "/mypage?done=public-profile#public-profile");
       const first = await iconPathOf(A);
       assert.match(first ?? "", /^\/icons\/[A-Za-z0-9_-]{43}\.webp$/);
@@ -266,7 +265,7 @@ await step(
       const SECRET = "GPS 35.681236 139.767125";
       const photo = withExif(await stripes(64, 64, ["#0000ff"], "image/jpeg"), SECRET);
       assert.ok(Buffer.from(photo).includes(SECRET));
-      await A.upload("/mypage/public-profile", { icon: { bytes: photo, name: "photo.gif", type: "image/gif" } });
+      await upload({ bytes: photo, name: "photo.gif", type: "image/gif" });
       const second = await iconPathOf(A);
       assert.notEqual(second, first);
       assert.equal((await fetchIcon(first)).status, 404, "前の画像は消える");
@@ -275,15 +274,13 @@ await step(
       assert.ok(near((await pixels(photoOut, [CENTER])).colors[0], BLUE));
 
       // 動く GIF は最初の 1 コマ（赤）にする
-      await A.upload("/mypage/public-profile", { icon: { bytes: ANIMATED_GIF, name: "anim.gif", type: "image/gif" } });
+      await upload({ bytes: ANIMATED_GIF, name: "anim.gif", type: "image/gif" });
       const third = await iconPathOf(A);
       assert.ok(near((await pixels((await fetchIcon(third)).bytes, [CENTER])).colors[0], RED));
 
       // 先頭だけが PNG の壊れた画像は、別の画像を選ぶよう案内する
       const broken = new Uint8Array([...wide.subarray(0, 40), ...new Uint8Array(200)]);
-      const unreadable = await A.upload("/mypage/public-profile", {
-        icon: { bytes: broken, name: "broken.png", type: "image/png" },
-      });
+      const unreadable = await upload({ bytes: broken, name: "broken.png", type: "image/png" });
       assert.equal(unreadable.status, 400);
       assertFieldError(
         unreadable.text,
@@ -294,9 +291,7 @@ await step(
 
       // SVG は、欄のそばに理由を出して保存しない
       const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
-      const rejected = await A.upload("/mypage/public-profile", {
-        icon: { bytes: svg, name: "a.png", type: "image/png" },
-      });
+      const rejected = await upload({ bytes: svg, name: "a.png", type: "image/png" });
       assert.equal(rejected.status, 400);
       assertFieldError(
         rejected.text,
@@ -306,7 +301,7 @@ await step(
       assert.equal(await iconPathOf(A), third);
 
       assert.equal(
-        (await A.post("/mypage/public-profile", { removeIcon: "1" })).location,
+        (await A.post("/mypage/public-profile", { username: "猫", removeIcon: "1" })).location,
         "/mypage?done=public-profile#public-profile",
       );
       assert.equal(await iconPathOf(A), null);

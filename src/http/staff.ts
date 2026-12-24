@@ -25,8 +25,14 @@ export async function requireStaff(
   return current;
 }
 
-/** 開いている施設と、ログイン中のスタッフの役割。fresh は、ログインから 10 分以内か */
-export type OpenedTenant = { userId: string; role: TenantRole; fresh: boolean; tenant: { id: string; name: string } };
+/** 開いている施設（設定とコートも）と、ログイン中のスタッフの役割。fresh は、ログインから 10 分以内か */
+export type OpenedFacility = {
+  userId: string;
+  role: TenantRole;
+  fresh: boolean;
+  tenant: { id: string; name: string };
+  facility: NonNullable<Awaited<ReturnType<C["var"]["store"]["facilities"]["find"]>>>;
+};
 
 /** 使えない画面を開いた人に、使えるのはだれか（外部スタッフには、何が使えるか）と、頼む人を知らせる文 */
 const refusedText = (role: TenantRole) =>
@@ -35,20 +41,20 @@ const refusedText = (role: TenantRole) =>
     : "外部スタッフが使えるのは、「今日」・台帳・イベントを見る画面だけです。必要なときは、代表者か管理者に頼んでください。";
 
 /**
- * ログイン中のスタッフと、その施設での役割。所属していないか停止中の施設なら 404 の画面を、
+ * ログイン中のスタッフとして、施設を開く。所属していないか停止中の施設なら 404 の画面を、
  * 使い続けるかの確認がまだの人と、allowed に当たらない役割なら 403 の画面を返す。allowed を渡さなければ、外部スタッフは通さない
  * （外部スタッフに見せる画面だけが、はっきり許す。http/ledger.ts の viewed）。
  * fresh なら、ログインから 10 分以内であることも求める。
  * next は、ログインの後に戻る画面（施設の画面からのパス）
  */
-export async function openTenant(
+export async function openFacility(
   c: C,
   {
     allowed = isInsider,
     fresh = false,
     next = "",
   }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean; next?: string } = {},
-): Promise<OpenedTenant | Response> {
+): Promise<OpenedFacility | Response> {
   const id = c.req.param("id") ?? "";
   const s = await requireStaff(c, { fresh, next: `/staff/t/${id}${next}` });
   if (s instanceof Response) return s;
@@ -73,36 +79,25 @@ export async function openTenant(
     });
     return render(c, heading, body, { status: 403 });
   }
-  const opened = {
-    userId: s.user.id,
-    role: found.role,
-    fresh: isFresh(s.session.createdAt),
-    tenant: { id: found.id, name: found.name },
-  };
-  if (allowed(found.role)) return opened;
-  const body = messageBody({
-    heading: "この画面は使えません",
-    text: refusedText(found.role),
-    href: `/staff/t/${id}`,
-    link: "施設の画面に戻る",
-  });
-  return render(c, "この画面は使えません", body, { status: 403, frame: tenantFrame(c, opened) });
+  const opened = { role: found.role, tenant: { id: found.id, name: found.name } };
+  if (!allowed(found.role)) {
+    const body = messageBody({
+      heading: "この画面は使えません",
+      text: refusedText(found.role),
+      href: `/staff/t/${id}`,
+      link: "施設の画面に戻る",
+    });
+    return render(c, "この画面は使えません", body, { status: 403, frame: tenantFrame(c, opened) });
+  }
+  const facility = await c.var.store.facilities.find(found.id);
+  return facility ? { ...opened, userId: s.user.id, fresh: isFresh(s.session.createdAt), facility } : c.notFound();
 }
-
-/** openTenant に加えて、施設の設定とコートも読む */
-export async function openFacility(c: C, options?: Parameters<typeof openTenant>[1]) {
-  const o = await openTenant(c, options);
-  if (o instanceof Response) return o;
-  const facility = await c.var.store.facilities.find(o.tenant.id);
-  return facility ? { ...o, facility } : c.notFound();
-}
-export type OpenedFacility = Exclude<Awaited<ReturnType<typeof openFacility>>, Response>;
 
 /**
  * 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面（画面ができたら足す）。path は、メニューのどれを開いている
  * ことにするか
  */
-export function tenantFrame(c: C, { role, tenant }: OpenedTenant, path?: string): Frame {
+export function tenantFrame(c: C, { role, tenant }: Pick<OpenedFacility, "role" | "tenant">, path?: string): Frame {
   const top = `/staff/t/${tenant.id}`;
   const links = [
     { href: top, label: "今日" },

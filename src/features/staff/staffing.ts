@@ -43,7 +43,8 @@ const withStaff = (run: (c: C, o: Opened) => Response | Promise<Response>) => as
   return found ? run(c, { ...o, members: found.members, invitations: found.invitations }) : c.notFound();
 };
 /** スタッフを変える操作。ログインから 10 分以内の人だけが進める */
-const changing = (run: (c: C, o: Opened) => Response | Promise<Response>) => managed(withStaff(run), TAB);
+const changing = (run: (c: C, o: Opened) => Response | Promise<Response>) =>
+  managed(withStaff(run), { fresh: true, next: `/settings${TAB}` });
 
 type Member = Opened["members"][number];
 /** この人の役割を to に変えられるか（to が null なら、解除できるか） */
@@ -100,7 +101,7 @@ staffing.get(`${SETTINGS}${TAB}`, managed(withStaff((c, o) => staffPage(c, o))))
 staffing.post(
   `${SETTINGS}${TAB}/invite`,
   changing(async (c, o) => {
-    const [{ email }, { role }] = [await readForm(c, emailForm), await readForm(c, roleForm)];
+    const { email, role } = await readForm(c, emailForm.extend(roleForm.shape));
     const invalid = checkSendableEmail(email);
     if (invalid.length) return staffPage(c, o, invalid, { email, role });
     if (!canManageStaff(o.role, role)) return done(c, o, "refused");

@@ -2,19 +2,19 @@
 // ログインはメールのコードかパスキー。施設・所属・招待は organization プラグインの標準の機能を使い、
 // 施設を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
 import { connect } from "cloudflare:sockets";
-import { betterAuth, type BetterAuthOptions } from "better-auth";
+import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { organization, type OrganizationOptions } from "better-auth/plugins/organization";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
-import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
-import { type Mail, otpMail, staffPasskeyMail } from "../domain/mail.ts";
+import { type Mail, staffPasskeyMail } from "../domain/mail.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
 import { TENANT_INVITE_DAYS } from "../domain/tenant.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
+import { CODE_RULES, commonOptions, createBetterAuth, passkeyPlugin, sendCodeQuietly } from "./auth-common.ts";
 import type { Logger } from "./log.ts";
-import { sendCodeMail, sendMail } from "./mail.ts";
+import { sendMail } from "./mail.ts";
 import { notificationQueue } from "./notification-outbox.ts";
 import { loginAudit } from "./own-audit.ts";
 import { staffModels, staffTables, tenantSchema } from "./schema.ts";
@@ -62,7 +62,6 @@ export function createStaffAuth(
   log: Logger,
 ) {
   const appName = `${config.appName} 施設`;
-  const origin = new URL(config.baseUrl).origin;
   const queueMail = notificationQueue(
     DB,
     (mail) => sendMail(config, secrets, mail, connect),
@@ -70,48 +69,18 @@ export function createStaffAuth(
     log,
   );
 
-  const { api, handler } = betterAuth({
+  return createBetterAuth({
+    ...commonOptions({ DB, config, secrets }, executionCtx, "staff"),
     ...staffModels,
-    logger: { disabled: true },
     appName,
-    baseURL: config.baseUrl,
     basePath: "/staff/api/auth",
-    secret: secrets.authSecret,
-    database: DB,
-    telemetry: { enabled: false },
-    trustedOrigins: [origin],
-    onAPIError: { throw: true },
-    rateLimit: { enabled: true, storage: "database", window: 60, max: 60 },
     // 使い続けても延ばさない（辞めた人の端末に、ログインが残り続けないようにする）
     session: { ...staffModels.session, expiresIn: SESSION_SEC, disableSessionRefresh: true, freshAge: FRESH_AGE_SEC },
-    advanced: {
-      cookiePrefix: "staff",
-      useSecureCookies: config.secure,
-      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
-      backgroundTasks: { handler: (p: Promise<unknown>) => executionCtx.waitUntil(p) },
-    },
     hooks: { after: passkeyNotice({ ...config, appName }, queueMail) },
     databaseHooks,
     plugins: [
-      emailOTP({
-        otpLength: 6,
-        expiresIn: 300,
-        allowedAttempts: 3,
-        storeOTP: "hashed",
-        // 送信は応答の後に行う。待つと、応答の速さと失敗の表示から、スタッフのアドレスかどうかが分かるため
-        async sendVerificationOTP({ email, otp, type }) {
-          const child = log.background();
-          await sendCodeMail(config, secrets, otpMail({ ...config, appName }, email, otp, type), connect)
-            .catch(() => child.emit({ event: "code.send_failed" }))
-            .finally(() => child.finish());
-        },
-      }),
-      passkey({
-        rpID: new URL(config.baseUrl).hostname,
-        rpName: appName,
-        origin,
-        authenticatorSelection: { residentKey: "required", userVerification: "required" },
-      }),
+      emailOTP({ ...CODE_RULES, sendVerificationOTP: sendCodeQuietly({ config, secrets }, appName, log) }),
+      passkeyPlugin(config, appName),
       organization({
         schema: tenantSchema,
         // 標準の役割（owner・admin・member）に足す、外部スタッフ（src/domain/tenant.ts）。担当者と同じく、だれも扱えない
@@ -128,16 +97,6 @@ export function createStaffAuth(
       loginAudit(DB, log.emit, "staff"),
     ],
   });
-  return {
-    api,
-    handler: async (request: Request) => {
-      try {
-        return await handler(request);
-      } catch {
-        return new Response(null, { status: 500, statusText: "Internal Server Error" });
-      }
-    },
-  };
 }
 
 export type StaffAuth = ReturnType<typeof createStaffAuth>;

@@ -129,7 +129,7 @@ export type OwnAction =
  * どの施設の記録か（その施設の画面に出る）。施設を対象にした操作は、サービス管理者が行ったものも、その施設の記録。
  * ほかは、スタッフが開いている施設の記録。お客さんの操作は、どの施設の記録でもない（null）
  */
-export const tenantOf = (action: AuditAction, actor: Actor, target: string) =>
+export const tenantOf = (action: AuditAction, actor: { tenantId?: string | undefined }, target: string) =>
   AUDIT_ACTIONS[action].target === "tenant" ? target : (actor.tenantId ?? null);
 
 /** 施設の画面に出す、操作した人。サービス管理者は、だれかを出さない */

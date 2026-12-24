@@ -1,85 +1,54 @@
 // 施設の設定の画面（HTML）
 import { html } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
 import {
   areaField,
   checkField,
   type Choice,
   choiceField,
   errorSummary,
+  type Filled,
   groupField,
   lineField,
+  valueOf,
 } from "../../http/views/fields.ts";
 import { type Html, locateButton, postButton } from "../../http/views/layout.ts";
 
-/** 送られたままの値か、保存してある値（欄の id から引く） */
-type Values = Record<string, string>;
-type FormProps = { base: string; values: Values; errors: FieldError[] };
+type FormProps = Filled & { base: string };
 
 const SAVE = html`<button type="submit" class="btn">保存する</button>`;
 
 /** 市区町村の欄。名前に当てはまるものが 2 つ以上あれば（cities）、その中から選んでもらう */
-const cityField = ({ values, errors }: FormProps, cities: Choice[]) =>
-  cities.length
-    ? choiceField({
-        id: "city",
-        label: "市区町村",
-        required: true,
-        value: "",
-        choices: [{ value: "", label: "選んでください" }, ...cities],
-        errors,
-      })
+const cityField = (v: Filled, cities: Choice[]) => {
+  const field = { ...valueOf(v, "city"), label: "市区町村", required: true };
+  return cities.length
+    ? choiceField({ ...field, value: "", choices: [{ value: "", label: "選んでください" }, ...cities] })
     : lineField({
-        id: "city",
-        label: "市区町村",
-        required: true,
+        ...field,
         hint: "お客さんが、近い施設をさがすのに使います。名前か読みを入れます。例：江東区、こうとうく",
         maxlength: 40,
-        value: values["city"] ?? "",
-        errors,
       });
+};
 
 /** cities は、入れた市区町村の名前に当てはまるものが 2 つ以上あるときの、選択肢 */
-export const guideContent = ({ prefix, cities, ...form }: FormProps & { prefix: string; cities: Choice[] }): Html => {
-  const { base, values, errors } = form;
-  return html`
-${errorSummary(errors)}
-<form method="post" action="${base}" class="stack" novalidate>
+export const guideContent = (v: FormProps & { prefix: string; cities: Choice[] }): Html => html`
+${errorSummary(v.errors)}
+<form method="post" action="${v.base}" class="stack" novalidate>
 ${lineField({
-  id: "slug",
+  ...valueOf(v, "slug"),
   label: "公開ページのアドレス",
   required: true,
-  hint: `${prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜30文字。例：minato-futsal。あとで変えると、前のアドレスと、印刷した受付の QR では、開けなくなります。`,
+  hint: `${v.prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜30文字。例：minato-futsal。あとで変えると、前のアドレスと、印刷した受付の QR では、開けなくなります。`,
   maxlength: 30,
-  value: values["slug"] ?? "",
-  errors,
 })}
-${areaField({ id: "about", label: "紹介文", maxlength: 500, value: values["about"] ?? "", errors })}
-${cityField(form, cities)}
+${areaField({ ...valueOf(v, "about"), label: "紹介文", maxlength: 500 })}
+${cityField(v, v.cities)}
+${lineField({ ...valueOf(v, "address"), label: "住所", required: true, hint: "例：東京都みなと区港町1-2-3", maxlength: 100 })}
+${lineField({ ...valueOf(v, "access"), label: "最寄り駅からの行き方", hint: "例：港町駅の東口から歩いて6分", maxlength: 100 })}
 ${lineField({
-  id: "address",
-  label: "住所",
-  required: true,
-  hint: "例：東京都みなと区港町1-2-3",
-  maxlength: 100,
-  value: values["address"] ?? "",
-  errors,
-})}
-${lineField({
-  id: "access",
-  label: "最寄り駅からの行き方",
-  hint: "例：港町駅の東口から歩いて6分",
-  maxlength: 100,
-  value: values["access"] ?? "",
-  errors,
-})}
-${lineField({
-  id: "point",
+  ...valueOf(v, "point"),
   label: "施設の位置（緯度と経度）",
   hint: "近い順に並べるときと、お客さんのページの「地図で見る」に使います。地図のサービスで写した「35.68124, 139.76712」の形で貼り付けます。入れなければ、市区町村の中心と住所を使います。",
   maxlength: 60,
-  value: values["point"] ?? "",
-  errors,
 })}
 ${locateButton({
   field: "point",
@@ -88,87 +57,62 @@ ${locateButton({
   otherwise: "地図で写した緯度と経度を、貼り付けてください。",
 })}
 ${lineField({
-  id: "phone",
+  ...valueOf(v, "phone"),
   label: "電話番号",
   required: true,
   hint: "公開ページに、入れたままの形で出ます。例：03-0000-0000",
   type: "tel",
   inputmode: "tel",
   maxlength: 20,
-  value: values["phone"] ?? "",
-  errors,
 })}
 ${SAVE}
 </form>`;
-};
 
-export const rulesContent = ({
-  base,
-  values,
-  errors,
-  steps,
-  minLengths,
-  maxLengths,
-  maxOpenDays,
-  maxCloseHours,
-}: FormProps & {
-  steps: Choice[];
-  minLengths: Choice[];
-  maxLengths: Choice[];
-  maxOpenDays: number;
-  maxCloseHours: number;
-}): Html => html`
-${errorSummary(errors)}
-<form method="post" action="${base}/booking" class="stack" novalidate>
+export const rulesContent = (
+  v: FormProps & {
+    steps: Choice[];
+    minLengths: Choice[];
+    maxLengths: Choice[];
+    maxOpenDays: number;
+    maxCloseHours: number;
+  },
+): Html => html`
+${errorSummary(v.errors)}
+<form method="post" action="${v.base}/booking" class="stack" novalidate>
 ${choiceField({
-  id: "step",
+  ...valueOf(v, "step"),
   label: "始まる時刻と長さの刻み",
   hint: "細かくするほど選びやすくなりますが、15分や30分の半端な空きが残ることがあります。",
-  value: values["step"] ?? "",
-  choices: steps,
-  errors,
+  choices: v.steps,
 })}
+${choiceField({ ...valueOf(v, "minMinutes"), label: "いちばん短い時間", hint: "刻みの倍数から選びます。", choices: v.minLengths })}
 ${choiceField({
-  id: "minMinutes",
-  label: "いちばん短い時間",
-  hint: "刻みの倍数から選びます。",
-  value: values["minMinutes"] ?? "",
-  choices: minLengths,
-  errors,
-})}
-${choiceField({
-  id: "maxMinutes",
+  ...valueOf(v, "maxMinutes"),
   label: "ネットでの長さの上限",
   hint: "これより長い予約は、スタッフが入れます。",
-  value: values["maxMinutes"] ?? "",
-  choices: maxLengths,
-  errors,
+  choices: v.maxLengths,
 })}
 ${lineField({
-  id: "openDays",
+  ...valueOf(v, "openDays"),
   label: "何日先まで受けるか",
-  hint: `1〜${maxOpenDays} 日`,
+  hint: `1〜${v.maxOpenDays} 日`,
   inputmode: "numeric",
   unit: "日先まで",
-  value: values["openDays"] ?? "",
-  errors,
 })}
 ${lineField({
-  id: "closeHours",
+  ...valueOf(v, "closeHours"),
   label: "いつ締め切るか",
-  hint: `0〜${maxCloseHours} 時間前。0 なら、始まる時刻まで受けます。`,
+  hint: `0〜${v.maxCloseHours} 時間前。0 なら、始まる時刻まで受けます。`,
   inputmode: "numeric",
   unit: "時間前まで",
-  value: values["closeHours"] ?? "",
-  errors,
 })}
 ${groupField({
   id: "names",
   label: "スケジュール表に出す名前（はじめの値）",
   hint: "予約とイベントの 1 件ごとに変えられ、そちらが優先です。お客さん個人の名前は、どの設定でも出ません。",
   content: [
-    checkField({ id: "showTeam", label: "チームの名前を出す", checked: values["showTeam"] === "1" }),
-    checkField({ id: "showEvent", label: "イベントの名前を出す", checked: values["showEvent"] === "1" }),
+    checkField({ id: "showTeam", label: "チームの名前を出す", checked: v.values["showTeam"] === "1" }),
+    checkField({ id: "showEvent", label: "イベントの名前を出す", checked: v.values["showEvent"] === "1" }),
   ],
 })}
 ${SAVE}
@@ -185,14 +129,8 @@ type CourtRow = {
 };
 
 /** max は、足せるコートの数。kinds は、出している料金の種類の名前 */
-export const courtsContent = ({
-  base,
-  values,
-  errors,
-  courts,
-  max,
-  kinds,
-}: FormProps & { courts: CourtRow[]; max: number; kinds: string[] }): Html => {
+export const courtsContent = (v: FormProps & { courts: CourtRow[]; max: number; kinds: string[] }): Html => {
+  const { base, courts, max, kinds } = v;
   const top = `${base}/courts`;
   const single = courts.filter((court) => !court.parts);
   const move = (court: CourtRow, i: number) =>
@@ -200,7 +138,7 @@ export const courtsContent = ({
       i > 0 ? postButton(`${top}/${court.id}/up`, "上へ", "btn btn-small") : ""
     }${i < courts.length - 1 ? postButton(`${top}/${court.id}/down`, "下へ", "btn btn-small") : ""}`;
   return html`
-${errorSummary(errors)}
+${errorSummary(v.errors)}
 <section><h2>コート</h2>${
     courts.length
       ? html`<ul class="rows">${courts.map(
@@ -226,62 +164,47 @@ ${
     ? html`<p>コートは ${max} 面まで足せます。</p>`
     : html`<section><h2>コートを足す</h2>
 <form method="post" action="${top}" class="stack" novalidate>
-${courtFields({ name: "name", note: "note" }, "例：Aコート", values, errors)}
+${courtFields(v, ["name", "note"], "例：Aコート")}
 <button type="submit" class="btn">コートを足す</button>
 </form></section>
-${single.length < 2 ? "" : joinedCourtForm(top, single, values, errors)}`
+${single.length < 2 ? "" : joinedCourtForm(v, top, single)}`
 }`;
 };
 
-const courtFields = (
-  ids: { name: string; note: string },
-  example: string,
-  values: Values,
-  errors: FieldError[],
-) => html`
+const courtFields = (v: Filled, [name, note]: [string, string], example: string) => html`
+${lineField({ ...valueOf(v, name), label: "コートの名前", required: true, hint: `20文字まで。${example}`, maxlength: 20 })}
 ${lineField({
-  id: ids.name,
-  label: "コートの名前",
-  required: true,
-  hint: `20文字まで。${example}`,
-  maxlength: 20,
-  value: values[ids.name] ?? "",
-  errors,
-})}
-${lineField({
-  id: ids.note,
+  ...valueOf(v, note),
   label: "説明",
   hint: "60文字まで。広さ・床・屋根など。例：38m×18m、人工芝、屋根あり",
   maxlength: 60,
-  value: values[ids.note] ?? "",
-  errors,
 })}`;
 
-const joinedCourtForm = (top: string, single: CourtRow[], values: Values, errors: FieldError[]) =>
+const joinedCourtForm = (v: Filled, top: string, single: CourtRow[]) =>
   html`<section><h2>つなげて貸すコートを足す</h2>
 <p>何面かをつなげて、1 つの広いコートとして貸すときに足します。どれか 1 面でもふさがっていれば、このコートは予約できません。</p>
 <form method="post" action="${top}/joined" class="stack" novalidate>
-${courtFields({ name: "joinedName", note: "joinedNote" }, "例：A＋Bコート", values, errors)}
+${courtFields(v, ["joinedName", "joinedNote"], "例：A＋Bコート")}
 ${groupField({
   id: "parts",
   label: "使う面",
   required: true,
   hint: "2 面以上を選びます。足したあとは変えられません（変えるときは、隠して足し直します）。",
-  errors,
+  errors: v.errors,
   content: single.map((court) =>
-    checkField({ id: `part-${court.id}`, label: court.name, checked: values[`part-${court.id}`] === "1" }),
+    checkField({ id: `part-${court.id}`, label: court.name, checked: v.values[`part-${court.id}`] === "1" }),
   ),
 })}
 <button type="submit" class="btn">つなげて貸すコートを足す</button>
 </form></section>`;
 
-export const courtContent = ({ base, values, errors, id }: FormProps & { id: string }): Html => html`
-${errorSummary(errors)}
+export const courtContent = (v: FormProps & { id: string }): Html => html`
+${errorSummary(v.errors)}
 <section><h2>コートを直す</h2>
-<form method="post" action="${base}/courts/${id}" class="stack" novalidate>
-${courtFields({ name: "name", note: "note" }, "例：Aコート", values, errors)}
+<form method="post" action="${v.base}/courts/${v.id}" class="stack" novalidate>
+${courtFields(v, ["name", "note"], "例：Aコート")}
 ${SAVE}
-<a class="btn btn-plain" href="${base}/courts">やめる</a>
+<a class="btn btn-plain" href="${v.base}/courts">やめる</a>
 </form></section>`;
 
 const FEE_UNITS = [
@@ -289,7 +212,7 @@ const FEE_UNITS = [
   { value: "hour", label: "時間前から" },
 ];
 
-const feeRows = (kind: string, title: string, rows: number, values: Values, errors: FieldError[]) => {
+const feeRows = ({ values, errors }: Filled, kind: string, title: string, rows: number) => {
   const errorOf = (id: string) => errors.find((e) => e.field === id)?.message;
   /** 数字の欄 1 つ。誤りの文は、段の下にまとめて出す */
   const number = (id: string, row: number, label: string) =>
@@ -316,12 +239,12 @@ ${invalid.map((field) => html`<p class="field-error" id="${field}-error">${error
 };
 
 /** rows は、設定できる段の数 */
-export const feesContent = ({ base, values, errors, rows }: FormProps & { rows: number }): Html => html`
-${errorSummary(errors)}
-<p>取り消しが遅いほど高くなるように、${rows} 段まで決められます。使わない段は、空のままにします。当日からかかる段は「0 日前から」と入れます。</p>
+export const feesContent = (v: FormProps & { rows: number }): Html => html`
+${errorSummary(v.errors)}
+<p>取り消しが遅いほど高くなるように、${v.rows} 段まで決められます。使わない段は、空のままにします。当日からかかる段は「0 日前から」と入れます。</p>
 <p>キャンセル料は、お客さんの画面とスタッフの画面に出ます。受け取りは、施設で行ってください。</p>
-<form method="post" action="${base}/cancel-fees" class="stack" novalidate>
-${feeRows("court", "コートの予約", rows, values, errors)}
-${feeRows("event", "イベント", rows, values, errors)}
+<form method="post" action="${v.base}/cancel-fees" class="stack" novalidate>
+${feeRows(v, "court", "コートの予約", v.rows)}
+${feeRows(v, "event", "イベント", v.rows)}
 ${SAVE}
 </form>`;

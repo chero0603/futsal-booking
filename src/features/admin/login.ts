@@ -2,7 +2,6 @@
 import { Hono } from "hono";
 import { adminStep, canRegisterAsAdmin } from "../../domain/admin.ts";
 import { deviceLabel } from "../../domain/ua.ts";
-import { redirectWithCookies } from "../../http/auth-response.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
@@ -25,16 +24,13 @@ const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
   });
 };
 
-adminLogin.get("/admin/login", (c) => loginPage(c));
-
 // コードで確かめたあとは、パスキーの登録へ進む。作るコードは、ログインには使えない種類にする
 adminLogin.route(
   "/",
   codeLogin({
-    path: "/admin/login",
     role: "admin",
     canUseCode: async (c, email) => canRegisterAsAdmin(await c.var.store.admins.findByEmail(email)),
-    api: (c) => c.var.adminAuth.api,
+    auth: (c) => c.var.adminAuth,
     loginPage,
     done: () => "/admin/passkey",
   }),
@@ -46,16 +42,4 @@ adminLogin.get("/admin/passkey", async (c) => {
   if (await c.var.store.admins.hasPasskey(current.user.id)) return c.redirect("/admin/login");
   const body = adminPasskeyBody(deviceLabel(c.req.header("user-agent")));
   return render(c, "パスキーの登録", body, { passkey: true });
-});
-
-/** 開けるのは、パスキーの登録とログインに使う API だけ。ほかの Better Auth の API は、画面の処理からだけ呼ぶ */
-adminLogin.on(
-  ["GET", "POST"],
-  "/admin/api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}",
-  (c) => c.var.adminAuth.handler(c.req.raw),
-);
-
-adminLogin.post("/admin/logout", async (c) => {
-  const res = await c.var.adminAuth.api.signOut({ headers: c.req.raw.headers, asResponse: true });
-  return redirectWithCookies(c, "/admin/login", res.headers);
 });

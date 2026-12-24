@@ -115,9 +115,7 @@ customers.post(
 const NEW = `${PATH}/new`;
 
 function newPage(c: C, o: OpenedFacility, sent: Record<string, string> = {}, errors: FieldError[] = []) {
-  const { name = "", phone = "", email = "", memberUntil = "" } = sent;
-  const values = { name, phone, email, memberUntil };
-  const body = newBody({ action: `${baseOf(o)}/new`, back: baseOf(o), values, errors });
+  const body = newBody({ action: `${baseOf(o)}/new`, back: baseOf(o), values: sent, errors });
   return render(c, "お客さんを追加する", body, {
     frame: tenantFrame(c, o),
     form: true,
@@ -205,7 +203,7 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outc
     failed,
     errors,
     seen: seenOf(customer),
-    values: { name, phone, email, memberUntil: memberUntil ?? "", ...sent },
+    values: { name, phone, email: email ?? "", memberUntil: memberUntil ?? "", ...sent },
     confirmed: customer.ownsEmail ? (email ?? "") : null,
     isMember: memberUntil !== null,
     bookings: [...booked.map((booking) => bookingRow(o, booking)), ...entered.map((entry) => entryRow(o, entry))].sort(

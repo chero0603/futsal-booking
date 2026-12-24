@@ -1,26 +1,19 @@
 import { z } from "zod";
 import { type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.ts";
-import { normalizeField } from "../domain/fields.ts";
+import { type FieldRule, normalizeField } from "../domain/fields.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "./fields.ts";
 
 export const field = z.string().catch("");
-/** 確認コード（全角数字を半角に、空白を除く。src/domain/fields.ts） */
-const code = field.transform((v) => normalizeField("code", v));
-/** メールアドレス（全角を半角に、前後の空白を除き、小文字に。src/domain/fields.ts） */
-const emailField = field.transform((v) => normalizeField("email", v));
-export const otpForm = z.object({ otp: code });
-export const emailForm = z.object({ email: emailField });
-/** 操作の理由（src/features/admin/members.ts） */
-export const reasonForm = z.object({ reason: field.transform((v) => normalizeField("username", v)) });
+/** 欄の種類ごとに整形した値（src/domain/fields.ts） */
+export const normalized = (rule: FieldRule) => field.transform((v) => normalizeField(rule, v));
+export const otpForm = z.object({ otp: normalized("code") });
+export const emailForm = z.object({ email: normalized("email") });
 /** 施設名（src/features/admin/tenants.ts） */
-export const tenantForm = z.object({ name: field.transform((v) => normalizeField("username", v)) });
+export const tenantForm = z.object({ name: normalized("username") });
 /** コードを送る前に Turnstile（ボット対策）を確かめるフォーム */
 export const emailLoginForm = emailForm.extend({ "cf-turnstile-response": field });
-export const phoneForm = z.object({ phone: field });
-export const nameForm = z.object({ familyName: field, givenName: field });
-export const kanaForm = z.object({ familyNameKana: field, givenNameKana: field });
 
 /** 一覧のページ（URL の page。1 から）。読めない値なら、最初のページ */
 export const pageOf = (c: C) => z.coerce.number().int().min(1).max(100_000).catch(1).parse(c.req.query("page"));
@@ -122,13 +115,12 @@ export const checked = field.transform((v) => v === "1");
 
 /** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
 export const customerName = line("名前", 60);
-export const customerPhone = field
-  .transform((v) => normalizeField("phone", v))
-  .pipe(z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"));
+export const customerPhone = normalized("phone").pipe(
+  z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"),
+);
 export const teamName = optionalLine("チーム名", 30);
 /** スタッフが入れる、お客さんのメールアドレス。聞いていなければ null */
-export const customerEmail = field
-  .transform((v) => normalizeField("email", v))
+export const customerEmail = normalized("email")
   .superRefine((v, ctx) => {
     for (const { message } of v ? checkSendableEmail(v) : []) ctx.addIssue({ code: "custom", message });
   })

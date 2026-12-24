@@ -1,12 +1,10 @@
 import { html } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
-import { FIELDS } from "../../http/fields.ts";
+import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { type Choice, choiceField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
 import { alert, type Html, mailHelp, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
-const accountLink = html`<p><a href="/staff/account">アカウントに戻る</a></p>`;
 
 export const staffLoginBody = (v: {
   heading: string;
@@ -120,7 +118,7 @@ ${postButton("/staff/sessions/revoke-others", "ほかの端末をログアウト
 };
 
 /** スタッフ 1 人の行。renew と edit は、「続ける」の送り先と「変更」の画面（操作できない人には null） */
-export type StaffRow = {
+type StaffRow = {
   id: string;
   name: string;
   email: string;
@@ -247,4 +245,4 @@ ${scopedPasskey({
   name: deviceName,
   failed: "登録できませんでした。もう一度お試しください。",
 })}
-${accountLink}`;
+<p><a href="/staff/account">アカウントに戻る</a></p>`;

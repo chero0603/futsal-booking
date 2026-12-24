@@ -7,7 +7,7 @@ import { lineUsername } from "./fields.ts";
 import { iconSourceUrl } from "./icon.ts";
 
 /** 登録の途中の情報を持つ時間（秒） */
-export const SIGNUP_TTL_SEC = 60 * 60;
+const SIGNUP_TTL_SEC = 60 * 60;
 
 /**
  * 登録の途中を指す Cookie を持つ時間（秒）。途中の情報より 1 日長くする。同じ長さにすると、期限が過ぎたときに

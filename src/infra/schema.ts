@@ -1,9 +1,10 @@
-// Better Auth が管理しないアプリ側のテーブル。
-// プラグインとして登録すると、マイグレーション生成（scripts/generate-migration.mjs）の対象になる。
+// Better Auth のテーブルの名前と、アプリで足す列。マイグレーション生成（scripts/generate-migration.mjs）の対象になる。
+// Better Auth が使わないテーブルは、migrations/ にだけ書く。
 // このファイルは Node から直接読み込むため、相対 import を書かない。
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import type { OrganizationOptions } from "better-auth/plugins/organization";
 
+/** 会員のテーブル（user）に足す列 */
 export const appTables = {
   id: "app-tables",
   schema: {
@@ -29,72 +30,6 @@ export const appTables = {
         // お住まいの地域（任意）。市区町村（5 桁）か都道府県（2 桁）の番号（src/domain/area.ts の areaOf）。見られるのは本人だけ
         homeArea: { type: "string", required: false, input: false },
       },
-    },
-    // ログインに使った端末（ブラウザ）の記録。新しい端末からのログイン通知に使う
-    knownDevice: {
-      fields: {
-        userId: {
-          type: "string",
-          required: true,
-          references: { model: "user", field: "id", onDelete: "cascade" },
-          index: true,
-        },
-        deviceIdHash: { type: "string", required: true, index: true },
-        label: { type: "string", required: true },
-        firstSeenAt: { type: "date", required: true },
-        lastSeenAt: { type: "date", required: true },
-        // 新しい端末として扱った日時（登録直後の端末は null）
-        notifiedAt: { type: "date", required: false },
-      },
-    },
-    // 送信回数などの制限（メールのコード送信、通知メール）
-    throttle: {
-      fields: {
-        key: { type: "string", required: true, unique: true },
-        count: { type: "number", required: true },
-        windowStart: { type: "number", required: true },
-        lastAt: { type: "number", required: true },
-      },
-    },
-    // 送信待ちのメール（src/infra/notification-outbox.ts）。送り終えるか、送るのをやめる時（expiresAt）が過ぎるまで持つ
-    mailOutbox: {
-      fields: {
-        to: { type: "string", required: true },
-        subject: { type: "string", required: true },
-        text: { type: "string", required: true },
-        attempts: { type: "number", required: true },
-        unsure: { type: "number", required: true, defaultValue: 0 },
-        state: { type: "string", required: true, index: true },
-        nextAttemptAt: { type: "date", required: true, index: true },
-        lockedUntil: { type: "date", required: false },
-        // 1 なら、イベントの全員への一斉のメール
-        bulk: { type: "number", required: true, defaultValue: 0 },
-        // 前の日のお知らせなら、その予約か申し込みの ID
-        remindId: { type: "string", required: false },
-        expiresAt: { type: "date", required: true },
-      },
-    },
-    // 会員・サービス管理者・施設のスタッフの操作の記録（src/domain/audit.ts）。操作した人や対象を消しても残すので、
-    // ID は参照（外部キー）にしない。連絡先・IP アドレスなどの値は入れない。actorType は操作した人の種類、
-    // targetType は対象の ID が指すもの、device は端末名（User-Agent そのものは残さない）。
-    // reason は、管理者が入力した操作の理由（会員の連絡先の修正と利用の停止・再開のとき）。
-    // detail は、対象のコートと時間や、前と後の金額（予約と休業のとき）。
-    // tenantId は、どの施設の記録か（その施設の画面に出る）。施設の操作でなければ null
-    auditLog: {
-      fields: {
-        actorId: { type: "string", required: true, index: true },
-        actorType: { type: "string", required: true },
-        action: { type: "string", required: true },
-        targetType: { type: "string", required: true },
-        targetId: { type: "string", required: true, index: true },
-        tenantId: { type: "string", required: false },
-        device: { type: "string", required: false },
-        reason: { type: "string", required: false },
-        detail: { type: "string", required: false },
-        createdAt: { type: "date", required: true, index: true },
-      },
-      // 施設ごとに、新しい順に読む
-      indexes: [{ fields: ["tenantId", "createdAt"] }],
     },
   },
 } satisfies BetterAuthPlugin;

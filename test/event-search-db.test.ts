@@ -1,8 +1,8 @@
 // さがす画面に出すイベントを、データベースからまとめて読むところ（src/infra/db/events.ts の search）。どの回を出すかの決まりは
-// test/event-search.test.ts
+// docs/booking.md「近くのイベント」。並べ方は test/event-search.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { type Asked, nearbyEvents } from "../src/domain/event-search.ts";
+import type { Asked } from "../src/domain/event-search.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import { type App, startApp } from "./app.ts";
 import { fill } from "./booking.ts";
@@ -60,7 +60,7 @@ test("並べる施設の数が増えても、どの画面でも、データベ�
   }
 });
 
-test("読むのは、頼んだ施設の、出すと決めた回だけ。決まり（src/domain/event-search.ts）と、境目までそろっている", async (t) => {
+test("読むのは、頼んだ施設の、選んだ期間と種類の、受け付けている回だけ。満員の回も、空きを待てるので読む", async (t) => {
   const app = await opened(t);
   app.db.exec('DELETE FROM "event"');
   open(app, "f2", "f2", "13108");
@@ -76,31 +76,20 @@ test("読むのは、頼んだ施設の、出すと決めた回だけ。決ま�
   await hold(app, "f1", "ちょうど締め切り", { date: "2026-12-23", start: h(17, 30), closeHours: 3 });
   await hold(app, "f1", "1 分前に締め切り", { date: "2026-12-23", start: h(17, 29), closeHours: 3 });
   await hold(app, "f1", "日をまたぐ締め切り", { date: "2026-12-25", start: h(14, 29), closeHours: 48 });
+  await hold(app, "f1", "始まるまで受け付ける", { date: "2026-12-23", start: h(15), closeHours: 0 });
+  await hold(app, "f1", "もう始まった", { date: "2026-12-23", start: h(14), closeHours: 0 });
+  await hold(app, "f1", "満員", { date: "2026-12-23", start: h(22), entered: 15 });
   const canceled = await hold(app, "f1", "中止");
   app.db.prepare(`UPDATE "event" SET "canceledAt" = 'x' WHERE "id" = ?`).run(canceled);
 
   const ids = ["f1", "f2"];
   const friday = ["0 時", "スクール", "大会", "14 日先の終わり"];
   assert.deepEqual(await read(app, ids, { date: FRIDAY }), friday);
-  assert.deepEqual(await read(app, ids), ["ちょうど締め切り", "前の日の終わり", ...friday.slice(0, 3)]);
+  const today = ["始まるまで受け付ける", "ちょうど締め切り", "満員"];
+  assert.deepEqual(await read(app, ids), [...today, "前の日の終わり", ...friday.slice(0, 3)]);
   assert.deepEqual(await read(app, ids, { type: "school" }), ["スクール"]);
   assert.deepEqual(await read(app, ["f2"], { type: "tournament" }), ["大会"]);
   assert.deepEqual(await read(app, []), []);
-
-  // 何も除かずに読んだものに、決まりだけを当てても、同じになる
-  const events = eventStore(app.bindings.DB);
-  const every = [];
-  for (const tenantId of ids)
-    for (const event of await events.between(tenantId, new Date(0), new Date("2028-01-01T00:00Z")))
-      every.push({ ...event, tenantId });
-  assert.equal(every.length, 11);
-  const places = ids.map((tenantId) => ({ facility: { tenantId } }));
-  for (const over of [{}, { date: FRIDAY }, { type: "school" }, { type: "pickup", date: FRIDAY }] as const)
-    assert.deepEqual(
-      nearbyEvents(every, places, { ...ASKED, ...over }).found.map(({ event }) => event.name),
-      await read(app, ids, over),
-      JSON.stringify(over),
-    );
 });
 
 test("読むのは、早い順に、上限の 1 つ先（101 件）まで。出さない回は、その数に入らない", async (t) => {

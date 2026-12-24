@@ -6,10 +6,10 @@ import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType } from "../../domain/event.
 import { statusText } from "../../domain/event-status.ts";
 import { mapUrl } from "../../domain/place.ts";
 import { periodText } from "../../domain/schedule.ts";
-import type { AppEnv, C } from "../../http/context.ts";
+import type { AppEnv } from "../../http/context.ts";
 import { eventEntryPath } from "../../http/entry.ts";
 import { cardOf, factsOf, lastTime, placeOf } from "../../http/events.ts";
-import { type Facility, onFacility, phoneLink } from "../../http/facility.ts";
+import { type Facility, onFacility } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { entryOfferOf } from "./entry.ts";
 import { eventBody, eventsBody } from "./views.ts";
@@ -47,16 +47,11 @@ events.get(
 );
 
 /** 確かめる間に申し込めなくなって、イベントのページに戻ったときの知らせ（URL の error。src/features/booking） */
-const LOST = {
-  taken: "先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。",
-  closed: "確かめている間に、申し込めなくなりました。まだ申し込んでいません。",
-  opened: "確かめている間に、空きが出ました。いまなら申し込めます。",
-};
-const lostQuery = z.object({ error: z.enum(["taken", "closed", "opened"]) });
-const lostOf = (c: C) => {
-  const { data } = lostQuery.safeParse(c.req.query());
-  return data ? LOST[data.error] : null;
-};
+const LOST = new Map([
+  ["taken", "先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。"],
+  ["closed", "確かめている間に、申し込めなくなりました。まだ申し込んでいません。"],
+  ["opened", "確かめている間に、空きが出ました。いまなら申し込めます。"],
+]);
 
 events.get(
   `${PATH}/:eventId`,
@@ -76,9 +71,9 @@ events.get(
       prices: priceLines(event.prices, found.kinds),
       about: event.about,
       // 申し込んだ後に、前の URL を開き直したら、「まだ申し込んでいません」とは知らせない
-      lost: "entered" in offer ? null : lostOf(c),
+      lost: "entered" in offer ? null : (LOST.get(c.req.query("error") ?? "") ?? null),
       offer,
-      ...phoneLink(found),
+      phone: found.phone,
     });
     return render(c, `${event.name}（${found.name}）`, body, { schedule: true });
   }),

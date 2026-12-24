@@ -1,13 +1,6 @@
 import { publicFields } from "../../http/views/public-profile.ts";
-import {
-  errorSummary,
-  nameFields,
-  kanaFields,
-  textField,
-  type NameValues,
-  type KanaValues,
-} from "../../http/views/fields.ts";
-import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { errorSummary, textField } from "../../http/views/fields.ts";
+import { type FieldError, FIELDS, type FieldSpec } from "../../http/fields.ts";
 import { html } from "hono/html";
 import { iconImage } from "../../http/views/icon.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
@@ -30,9 +23,8 @@ export type MypageView = {
   iconKey: string | null;
   username: string;
   edit?: { username: string; errors: FieldError[] } | undefined;
-  customer?:
-    | { revision: string; values: NameValues & KanaValues & { phone: string }; errors: FieldError[] }
-    | undefined;
+  /** お客様情報を編集しているときの、欄の値（id から引く）と誤り。revision は、画面を開いたときの内容の印 */
+  customer?: { revision: string; values: Record<string, string>; errors: FieldError[] } | undefined;
   mailEnabled: boolean;
   /** お名前・読み（セイ メイ）・電話番号は、登録していなければ空 */
   name: string;
@@ -148,6 +140,20 @@ ${publicFields({ username: v.edit?.username ?? v.username, iconKey: v.iconKey, e
 /** お客様情報のうち、登録していない項目 */
 const UNSET = "未登録";
 
+/** お客様情報の欄。姓・名と、セイ・メイは、横に並べる */
+function customerFields({ values, errors }: NonNullable<MypageView["customer"]>) {
+  const input = (spec: FieldSpec) => textField(spec, values[spec.id], errors);
+  return html`<div class="pair">
+${input(FIELDS.familyName)}
+${input(FIELDS.givenName)}
+</div>
+<div class="pair">
+${input(FIELDS.familyNameKana)}
+${input(FIELDS.givenNameKana)}
+</div>
+${input(FIELDS.phone)}`;
+}
+
 function customerSection(v: MypageView): Html {
   const edit = v.customer;
   return html`<section id="customer">
@@ -159,9 +165,7 @@ ${
 <input id="revision" type="hidden" name="revision" value="${edit.revision}">
 <p class="hint">どれも任意です。空にして保存すると、登録を消せます。</p>
 ${errorSummary(edit.errors)}
-${nameFields(edit.values, edit.errors)}
-${kanaFields(edit.values, edit.errors)}
-${textField(FIELDS.phone, edit.values.phone, edit.errors)}
+${customerFields(edit)}
 <div class="pair"><a class="btn btn-plain" href="/mypage#customer">キャンセル</a><button class="btn" type="submit">保存</button></div>
 </form>`
     : html`<dl>

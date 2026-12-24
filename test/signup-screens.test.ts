@@ -153,6 +153,8 @@ test("確認コードの画面: 誤りは欄に出し、正しいコードで会
   const res = await tab.get("/signup/verify");
   const page = screen(res);
   assert.deepEqual([page.status, page.title, page.wait], [200, "確認コードの入力", 30]);
+  assert.deepEqual(page.actions.at(-1), "/signup/cancel 登録をやめる");
+  assert.match(res.text, /<a href="\/signup">入力した内容を直す<\/a>/);
   assert.match(res.text, /<p>n[^<]*@example\.jp に6桁のコード/);
   assert.doesNotMatch(res.text, /new@example/);
   assert.match(res.text, /src="\/assets\/resend\.js"/);

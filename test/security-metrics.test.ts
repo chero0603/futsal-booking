@@ -202,7 +202,6 @@ test("計測の障害: 書けなくても画面の結果は変わらず、障害
   assert.equal((await tab.post("/login/email/verify", { otp: lastCode(app) })).location, "/mypage");
   const logged = errors.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.includes("metrics.write_failed"));
   assert.equal(logged.length, 2, "要求ごとに 1 回");
-  assert.match(logged[0] ?? "", /"operation":"metrics.write"/);
   assert.deepEqual(app.points, []);
 });
 

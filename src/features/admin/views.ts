@@ -172,13 +172,13 @@ ${
 }
 ${homeLink}`;
 
-/** 電話番号を外すフォームの理由の欄（同じ画面のメールアドレスのフォームと id を分ける） */
-const PHONE_REASON = { ...FIELDS.reason, id: "phoneReason" };
-const SUSPEND_REASON = { ...FIELDS.reason, id: "suspendReason" };
+/** 電話番号を外すフォームと、利用の停止・再開のフォームの、理由の欄（同じ画面のほかのフォームと id を分ける） */
+export const PHONE_REASON = { ...FIELDS.reason, id: "phoneReason" };
+export const SUSPEND_REASON = { ...FIELDS.reason, id: "suspendReason" };
 const SUSPENDED_TAG = html`<span class="tag">利用停止中</span>`;
 
 /** 利用の停止・再開のフォーム（今の状態の逆の操作だけを出す） */
-const suspensionSection = (base: string, suspended: boolean, reason: string, errors: FieldError[]) =>
+const suspensionSection = (base: string, suspended: boolean, reason: string | undefined, errors: FieldError[]) =>
   suspended
     ? html`<section><h2>利用を再開する</h2>
 <p class="small">確かめが済んだら再開します。会員は、元のログイン方法と会員情報のまま使えます。確認済みのアドレスに知らせます（理由はメールに入れません）。</p>
@@ -207,11 +207,9 @@ export const memberBody = (v: {
   };
   notice: string | null;
   failed: boolean;
+  /** 送ったときの値（欄の id から引く）と、その誤り */
+  values: Record<string, string>;
   errors: FieldError[];
-  email: string;
-  reason: string;
-  phoneReason: string;
-  suspendReason: string;
 }): Html => {
   const base = `/admin/members/${v.member.id}`;
   return html`
@@ -227,8 +225,8 @@ ${alert(v.notice, v.failed ? "error" : "info")}${errorSummary(v.errors)}
 <section><h2>メールアドレスを書き換える</h2>
 <p class="small">メールアドレスが使えなくなった会員から、お問い合わせを受けて本人と確かめたときに使います。書き換えると、会員のログイン中の端末はすべてログアウトし、前と新しいアドレスの両方に知らせます。</p>
 <form method="post" action="${base}/email" class="stack" novalidate>
-${textField({ ...FIELDS.email, label: "新しいメールアドレス" }, v.email, v.errors)}
-${textField(FIELDS.reason, v.reason, v.errors)}
+${textField({ ...FIELDS.email, label: "新しいメールアドレス" }, v.values["email"], v.errors)}
+${textField(FIELDS.reason, v.values["reason"], v.errors)}
 <button type="submit" class="btn">書き換える</button>
 </form></section>
 ${
@@ -236,12 +234,12 @@ ${
     ? html`<section><h2>電話番号を外す</h2>
 <p class="small">ほかの方が使っている番号だと分かったときに使います。外すと、確認済みのアドレスに知らせます。会員は、電話番号の登録が無いまま使えます。</p>
 <form method="post" action="${base}/phone/remove" class="stack" novalidate>
-${textField(PHONE_REASON, v.phoneReason, v.errors)}
+${textField(PHONE_REASON, v.values[PHONE_REASON.id], v.errors)}
 <button type="submit" class="btn btn-danger">電話番号を外す</button>
 </form></section>`
     : ""
 }
-${suspensionSection(base, v.member.suspended, v.suspendReason, v.errors)}
+${suspensionSection(base, v.member.suspended, v.values[SUSPEND_REASON.id], v.errors)}
 <p><a href="/admin/log?user=${v.member.id}">この会員の操作の記録</a></p>
 <p><a href="/admin/members">会員の検索に戻る</a></p>`;
 };

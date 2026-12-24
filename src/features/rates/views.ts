@@ -1,68 +1,52 @@
 // 料金の種類と、コートの料金の画面（HTML）
 import { html } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
 import {
   checkField,
   type Choice,
   choiceField,
   errorSummary,
+  type Filled,
   groupField,
   lineField,
   priceFields,
+  valueOf,
 } from "../../http/views/fields.ts";
 import { type Html, postButton } from "../../http/views/layout.ts";
 
-/** 送られたままの値か、保存してある値（欄の id から引く） */
-type Values = Record<string, string>;
-
-const kindField = (id: string, label: string, values: Values, errors: FieldError[], hideable: boolean) =>
+const kindField = (v: Filled, id: string, label: string, hideable: boolean) =>
   groupField({
     id: `kind-${id}`,
     label,
-    errors,
+    errors: v.errors,
     content: [
+      lineField({ ...valueOf(v, `kind-${id}-name`), label: "名前", hint: "10文字まで。例：学生", maxlength: 10 }),
       lineField({
-        id: `kind-${id}-name`,
-        label: "名前",
-        hint: "10文字まで。例：学生",
-        maxlength: 10,
-        value: values[`kind-${id}-name`] ?? "",
-        errors,
-      }),
-      lineField({
-        id: `kind-${id}-note`,
+        ...valueOf(v, `kind-${id}-note`),
         label: "注意書き",
         hint: "60文字まで。料金表と、予約するときに出ます。例：受付で学生証をお見せください",
         maxlength: 60,
-        value: values[`kind-${id}-note`] ?? "",
-        errors,
       }),
       hideable
         ? checkField({
             id: `kind-${id}-hidden`,
             label: "隠す（お客さんが選べないようにする）",
-            checked: values[`kind-${id}-hidden`] === "1",
+            checked: v.values[`kind-${id}-hidden`] === "1",
           })
         : html``,
     ],
   });
 
 /** seen は、画面を開いたときの一覧（保存するときに一緒に送る）。max は、足せる種類の数 */
-export const kindsContent = (v: {
-  base: string;
-  seen: string;
-  values: Values;
-  errors: FieldError[];
-  kinds: { id: string; name: string }[];
-  max: number;
-}): Html => html`
+export const kindsContent = (
+  v: Filled & { base: string; seen: string; kinds: { id: string; name: string }[]; max: number },
+): Html => html`
 ${errorSummary(v.errors)}
 <h2>料金の種類</h2>
 <p>「一般」「学生」のように、使う人によって料金を分けるときに足します。${v.max} つまで足せます。種類は消せません。使わなくなったら、隠してください。</p>
 <form method="post" action="${v.base}/kinds" class="stack" novalidate>
 <input id="seen" type="hidden" name="seen" value="${v.seen}">
-${v.kinds.map((kind) => kindField(kind.id, kind.name, v.values, v.errors, true))}
-${v.kinds.length < v.max ? kindField("new", "種類を足す", v.values, v.errors, false) : ""}
+${v.kinds.map((kind) => kindField(v, kind.id, kind.name, true))}
+${v.kinds.length < v.max ? kindField(v, "new", "種類を足す", false) : ""}
 <button type="submit" class="btn">保存する</button>
 <a class="btn btn-plain" href="${v.base}/courts">コートの一覧に戻る</a>
 </form>`;
@@ -75,13 +59,11 @@ type RateRow = {
   prices: { kind: string; visitor: string; member: string }[];
 };
 
-type RatesProps = {
+type RatesProps = Filled & {
   base: string;
   /** このコートの料金の画面 */
   path: string;
   court: string;
-  values: Values;
-  errors: FieldError[];
   rates: RateRow[];
   /** 料金の無い曜日（例: 月・火）。無ければ空 */
   closed: string;
@@ -122,8 +104,8 @@ ${groupField({
   )}</div>`,
 })}
 <div class="pair">
-${choiceField({ id: "start", label: "はじまり", value: v.values["start"] ?? "", choices: v.starts, errors: v.errors })}
-${choiceField({ id: "end", label: "おわり", value: v.values["end"] ?? "", choices: v.ends, errors: v.errors })}
+${choiceField({ ...valueOf(v, "start"), label: "はじまり", choices: v.starts })}
+${choiceField({ ...valueOf(v, "end"), label: "おわり", choices: v.ends })}
 </div>
 ${priceFields({ ...v, label: "の 1 時間の料金", missing: "この時間には選べません。" })}
 <button type="submit" class="btn">料金を足す</button>

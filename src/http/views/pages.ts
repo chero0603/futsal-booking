@@ -15,18 +15,18 @@ export const turnstileWidget = (siteKey: string | undefined) =>
 /** 確認コードの画面の状態。誤りがあるときは、送ったコード（整形したもの）を欄に戻す */
 export type CodeState = { errors?: FieldError[]; notice?: string | null; otp?: string };
 
-export function codeBody(
-  v: CodeState & {
-    heading: string;
-    /** 送り先（伏せ字にしたメールアドレス） */
-    destination: string;
-    action: string;
-    resendAction: string;
-    /** 再送できるまでの秒数 */
-    resendWait?: number;
-    backHref: string;
-  },
-): Html {
+/** 確認コードの画面ごとに違うもの。foot は、いちばん下に出すもの */
+export type CodeView = {
+  heading: string;
+  action: string;
+  resendAction: string;
+  backHref: string;
+  backLabel?: string;
+  foot?: Html;
+};
+
+/** destination は送り先（伏せ字にしたメールアドレス）、resendWait は再送できるまでの秒数 */
+export function codeBody(v: CodeState & CodeView & { destination: string; resendWait: number }): Html {
   return html`
 <h1>${v.heading}</h1>
 <p>${v.destination} に6桁のコードを送りました。5分以内に入力してください。</p>
@@ -35,9 +35,10 @@ ${errorSummary(v.errors ?? [])}${alert(v.notice, "info")}
 ${textField(FIELDS.otp, v.otp ?? "", v.errors)}
 <button type="submit" class="btn">確認する</button>
 </form>
-${resendButton(v.resendAction, "コードを再送する", v.resendWait ?? 0)}
+${resendButton(v.resendAction, v.resendWait)}
 ${mailHelp()}
-<p><a href="${v.backHref}">戻る</a></p>`;
+<p><a href="${v.backHref}">${v.backLabel ?? "戻る"}</a></p>
+${v.foot ?? ""}`;
 }
 
 /** back は、やめたときに戻る画面（決めなければマイページ） */

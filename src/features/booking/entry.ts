@@ -108,8 +108,7 @@ entry.post(
     const offer = await offerOf(c, o, who, sent["terms"]);
     if (offer instanceof Response) return offer;
     const notice = offer.result === "changed" ? CHANGED : null;
-    if (!v.ok) return entryPage(c, o, who, offer, { values: sent, errors: v.errors, notice });
-    if (notice) return entryPage(c, o, who, offer, { values: sent, notice });
+    if (!v.ok || notice) return entryPage(c, o, who, offer, { values: sent, errors: v.ok ? [] : v.errors, notice });
     const over = await countConfirm(c, facility, TITLE, backOf(o));
     if (over) return over;
     const { userId, email } = who;

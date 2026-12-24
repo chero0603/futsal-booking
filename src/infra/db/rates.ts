@@ -1,7 +1,7 @@
 // 料金の種類と、コートの料金の書き込み（docs/booking.md「料金と営業時間」。読むのは facilities.ts と courts.ts）。
 // どの文も tenantId で絞り、ほかの施設の行には触れない
 import type { CourtRate, RateKind } from "../../domain/court-rate.ts";
-import { changed } from "./rows.ts";
+import { changed, changes } from "./rows.ts";
 
 export const rateStore = (db: D1Database) => ({
   /** 種類の一覧を、from から to に変える。読んだ後に、ほかの人が変えていれば、何もせず false（その人が足した種類を消さない） */
@@ -44,7 +44,7 @@ export const rateStore = (db: D1Database) => ({
 
   /** コート to の料金を、コート from の料金と入れ替える。from に料金が無ければ、何もせず false（to の料金を消すだけにしない） */
   copy: async (tenantId: string, from: string, to: string) => {
-    const [, copied] = await db.batch([
+    const results = await db.batch([
       db
         .prepare(
           `DELETE FROM "courtRate" WHERE "courtId" = ?2 AND "tenantId" = ?1
@@ -60,6 +60,6 @@ export const rateStore = (db: D1Database) => ({
         )
         .bind(tenantId, to, from),
     ]);
-    return Boolean(copied?.meta.changes);
+    return changes(results, 1);
   },
 });

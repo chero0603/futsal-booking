@@ -1,6 +1,6 @@
 // パスキーとログイン中のセッション（Better Auth の passkey・session テーブル）を、マイページと本人確認のために読む
 import { z } from "zod";
-import { all, flag, one } from "./rows.ts";
+import { all, count, flag, one } from "./rows.ts";
 
 export const passkeyStore = (db: D1Database) => ({
   list: (userId: string) =>
@@ -11,13 +11,7 @@ export const passkeyStore = (db: D1Database) => ({
       z.object({ id: z.string(), name: z.string().nullable(), createdAt: z.string().nullable(), backedUp: flag }),
     ),
 
-  count: async (userId: string) =>
-    (
-      await one(
-        db.prepare('SELECT COUNT(*) AS "n" FROM "passkey" WHERE "userId" = ?').bind(userId),
-        z.object({ n: z.number() }),
-      )
-    )?.n ?? 0,
+  count: (userId: string) => count(db.prepare('SELECT count(*) AS "n" FROM "passkey" WHERE "userId" = ?').bind(userId)),
 
   /** その会員のパスキー。無ければ null */
   find: (id: string, userId: string) =>

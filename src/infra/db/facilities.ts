@@ -63,17 +63,6 @@ const rulesRow = facilityColumns.pick({
   kinds: true,
 });
 
-/** 行を施設ごとに分けて、施設の ID から引けるようにする */
-function byTenant<T extends { tenantId: string }>(rows: T[]) {
-  const groups = new Map<string, T[]>();
-  for (const row of rows) {
-    const group = groups.get(row.tenantId);
-    if (group) group.push(row);
-    else groups.set(row.tenantId, [row]);
-  }
-  return (id: string) => groups.get(id) ?? [];
-}
-
 /** お客さんに見せる施設か（公開していて、停止中でない）。f は facility、t は tenant の行 */
 export const PUBLISHED = `(f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL)`;
 
@@ -134,11 +123,12 @@ const readers = (db: D1Database) => ({
       courtsOf(db, ...tenantIds),
       busyOf(db, tenantIds, from, to),
     ]);
-    const [courtsIn, usesIn] = [byTenant(courts), byTenant(uses)];
+    const courtsIn = Map.groupBy(courts, (court) => court.tenantId);
+    const usesIn = Map.groupBy(uses, (use) => use.tenantId);
     return new Map(
       facilities.map((facility) => {
         const { tenantId: id } = facility;
-        return [id, { ...lent(facility, courtsIn(id)), uses: usesIn(id) }] as const;
+        return [id, { ...lent(facility, courtsIn.get(id) ?? []), uses: usesIn.get(id) ?? [] }] as const;
       }),
     );
   },

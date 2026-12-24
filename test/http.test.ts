@@ -180,6 +180,12 @@ test("画面は、使うスクリプトだけを読み込む", async (t) => {
     "/assets/field-rules.js",
     "/assets/form.js",
   ]);
+  assert.deepEqual(await scripts((await signedIn(t)).tab, "/mypage"), [
+    "/assets/field-rules.js",
+    "/assets/form.js",
+    "/assets/icon-rules.js",
+    "/assets/icon.js",
+  ]);
 });
 
 test("表を新しくするスクリプトは、スケジュール表の画面と「今日」だけが読み込む。CSP に足すのは、自分のサイトのスクリプトと通信だけ", async (t) => {
@@ -500,12 +506,11 @@ test("Better Auth の応答の読み取り: 形が違うか JSON でなければ
 });
 
 test("フォームの値: 無い項目や文字列でない項目は空にし、コード・メールアドレスは書き方をそろえる", async () => {
-  const { emailForm, kanaForm, nameForm, otpForm, phoneForm } = await import("../src/http/forms.ts");
+  const { emailForm, otpForm } = await import("../src/http/forms.ts");
   assert.deepEqual(otpForm.parse({ otp: " １２３ ４５６ " }), { otp: "123456" });
   assert.deepEqual(emailForm.parse({ email: " Ｔａｒｏ@Example.JP " }), { email: "taro@example.jp" });
-  assert.deepEqual(phoneForm.parse({}), { phone: "" });
-  assert.deepEqual(nameForm.parse({ familyName: 1, givenName: "太郎" }), { familyName: "", givenName: "太郎" });
-  assert.deepEqual(kanaForm.parse({ familyNameKana: "ヤマダ" }), { familyNameKana: "ヤマダ", givenNameKana: "" });
+  assert.deepEqual(otpForm.parse({}), { otp: "" });
+  assert.deepEqual(emailForm.parse({ email: 1 }), { email: "" });
 });
 
 test("ほかの会員の電話番号を知らせる誤り: お問い合わせ先があれば、心当たりが無いときの案内を添える", async () => {
@@ -580,7 +585,10 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
       "content-type": "text/plain; charset=utf-8",
     },
   );
-  const ok = await worker.fetch(incoming("http://localhost:8787/login"), { ...env, APP_NAME: "会員" }, app.context);
+  worker.scheduled({ scheduledTime: 0, cron: MAILING, noRetry: () => {} }, env, app.context);
+  assert.match(String(errors.mock.calls[1]?.arguments[0]), /"phase":"cron".*"event":"config\.invalid"/);
+  env.APP_NAME = "会員";
+  const ok = await worker.fetch(incoming("http://localhost:8787/login"), env, app.context);
   assert.equal(ok.status, 200);
   assert.match(await ok.text(), /ログイン・会員登録｜会員</);
 });

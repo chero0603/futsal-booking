@@ -1,19 +1,16 @@
 // サービス管理者の認証（Better Auth）。会員の認証（auth.ts）とは、テーブル・Cookie・API の経路を分ける。
 // ログインはパスキーだけで行い、メールのコードは、パスキーを登録するときの本人確認にだけ使う。
 // 管理の操作ができるのは、パスキーでのログインだけ（src/domain/admin.ts の adminStep）
-import { connect } from "cloudflare:sockets";
-import { betterAuth, type BetterAuthOptions } from "better-auth";
+import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
-import { passkey } from "@better-auth/passkey";
 import { z } from "zod";
 import type { Bindings } from "../config.ts";
 import { adminStep } from "../domain/admin.ts";
-import { otpMail } from "../domain/mail.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
+import { CODE_RULES, commonOptions, createBetterAuth, passkeyPlugin, sendCodeQuietly } from "./auth-common.ts";
 import { adminStore } from "./db/admins.ts";
 import type { Logger } from "./log.ts";
-import { sendCodeMail } from "./mail.ts";
 import { loginAudit } from "./own-audit.ts";
 import { adminModels, adminTables } from "./schema.ts";
 
@@ -79,68 +76,29 @@ export function createAdminAuth(
   log: Logger,
 ) {
   const appName = `${config.appName} 管理画面`;
-  const origin = new URL(config.baseUrl).origin;
-
-  const { api, handler } = betterAuth({
+  return createBetterAuth({
+    ...commonOptions({ DB, config, secrets }, executionCtx, "admin"),
     ...adminModels,
-    logger: { disabled: true },
     appName,
-    baseURL: config.baseUrl,
     basePath: "/admin/api/auth",
-    secret: secrets.authSecret,
-    database: DB,
-    telemetry: { enabled: false },
-    trustedOrigins: [origin],
-    onAPIError: { throw: true },
-    rateLimit: { enabled: true, storage: "database", window: 60, max: 60 },
     session: {
       ...adminModels.session,
       expiresIn: SESSION_SEC,
       disableSessionRefresh: true,
       freshAge: FRESH_AGE_SEC,
     },
-    advanced: {
-      cookiePrefix: "admin",
-      useSecureCookies: config.secure,
-      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
-      backgroundTasks: { handler: (p: Promise<unknown>) => executionCtx.waitUntil(p) },
-    },
     ...passkeyGuards(DB),
     plugins: [
       emailOTP({
-        otpLength: 6,
-        expiresIn: 300,
-        allowedAttempts: 3,
-        storeOTP: "hashed",
+        ...CODE_RULES,
         disableSignUp: true,
-        // 送信は応答の後に行う。待つと、応答の速さと失敗の表示から、管理者のアドレスかどうかが分かるため
-        async sendVerificationOTP({ email, otp, type }) {
-          const child = log.background();
-          await sendCodeMail(config, secrets, otpMail({ ...config, appName }, email, otp, type), connect)
-            .catch(() => child.emit({ event: "code.send_failed" }))
-            .finally(() => child.finish());
-        },
+        sendVerificationOTP: sendCodeQuietly({ config, secrets }, appName, log),
       }),
-      passkey({
-        rpID: new URL(config.baseUrl).hostname,
-        rpName: appName,
-        origin,
-        authenticatorSelection: { residentKey: "required", userVerification: "required" },
-      }),
+      passkeyPlugin(config, appName),
       adminTables,
       loginAudit(DB, log.emit, "admin"),
     ],
   });
-  return {
-    api,
-    handler: async (request: Request) => {
-      try {
-        return await handler(request);
-      } catch {
-        return new Response(null, { status: 500, statusText: "Internal Server Error" });
-      }
-    },
-  };
 }
 
 export type AdminAuth = ReturnType<typeof createAdminAuth>;

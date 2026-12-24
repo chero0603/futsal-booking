@@ -38,19 +38,18 @@ export function feesError(fees: readonly CancelFee[]): string | null {
 const startsAt = ({ unit, before }: CancelFee, startAt: Date) =>
   unit === "day" ? timeOf(addDays(dateOf(startAt), -before), 0) : new Date(startAt.getTime() - before * 36e5);
 
-/** startAt に始まる予約を now に取り消すときの割合（%）。始まっている段のうち、いちばん高いもの。まだどれも始まっていなければ 0 */
-export const percentAt = (fees: readonly CancelFee[], startAt: Date, now: Date) =>
-  Math.max(0, ...fees.filter((fee) => startsAt(fee, startAt) <= now).map((fee) => fee.percent));
-
 /** キャンセル料（円）。1 円未満は切り捨てる */
 export const cancelFee = (price: number, percent: number) => Math.floor((price * percent) / 100);
 
-/** 予約を now に取り消すときの、規定のキャンセル料（円）と、その割合（%） */
+/**
+ * startAt に始まる予約を now に取り消すときの、規定のキャンセル料（円）と、その割合（%）。割合は、始まっている段のうち、いちばん高いもの。
+ * まだどれも始まっていなければ 0
+ */
 export function feeAt(
   { price, fees, startAt }: { price: number; fees: readonly CancelFee[]; startAt: Date },
   now: Date,
 ) {
-  const percent = percentAt(fees, startAt, now);
+  const percent = Math.max(0, ...fees.filter((fee) => startsAt(fee, startAt) <= now).map((fee) => fee.percent));
   return { percent, fee: cancelFee(price, percent) };
 }
 

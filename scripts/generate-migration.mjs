@@ -20,7 +20,7 @@ const files = readdirSync(dir)
   .sort();
 for (const f of files) db.exec(readFileSync(join(dir, f), "utf8"));
 
-// スキーマに関わる設定は src/infra/auth.ts（会員）・src/infra/admin-auth.ts（サービス管理者）・src/infra/staff-auth.ts（施設のスタッフ）と揃える
+// スキーマに関わる設定は、src/infra/ の auth-common.ts（共通）・auth.ts（会員）・admin-auth.ts（サービス管理者）・staff-auth.ts（施設のスタッフ）と揃える
 const common = { database: db, telemetry: { enabled: false }, rateLimit: { storage: "database" } };
 const emailCode = emailOTP({ sendVerificationOTP: async () => {} });
 const systems = [

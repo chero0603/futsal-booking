@@ -15,7 +15,7 @@ import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
-import { guestOf, onVisitor, phoneLink, type Visitor } from "../../http/facility.ts";
+import { guestOf, onVisitor, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
@@ -140,7 +140,7 @@ function cancelPage(c: C, booking: Own, now: Date, notice: string | null = null)
     price: yen(booking.price),
     notice: isOpen ? notice : null,
     cancel: isOpen ? { action: cancelPath(booking), charge: chargeText(check.charge), terms: check.terms } : null,
-    ...phoneLink(booking),
+    phone: booking.phone,
     back: RESERVATIONS,
   });
   return render(c, "予約を取り消す", body, { status: notice ? 400 : 200 });

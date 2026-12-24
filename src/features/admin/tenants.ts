@@ -1,6 +1,5 @@
 // サービス管理者の画面: 施設の作成・停止・再開と、代表者の招待・取り消し
 import { Hono } from "hono";
-import { z } from "zod";
 import { type InvitationState, invitationState, TENANT_ROLES } from "../../domain/tenant.ts";
 import { tenantInviteMail } from "../../domain/mail.ts";
 import { formatJst } from "../../domain/ua.ts";
@@ -124,7 +123,7 @@ tenants.post(`${TENANTS}/:id/:operation{disable|enable}`, async (c) => {
   const id = c.req.param("id");
   const s = await guard(c, `${TENANTS}/${id}`);
   if (s instanceof Response) return s;
-  const disable = z.enum(["disable", "enable"]).parse(c.req.param("operation")) === "disable";
+  const disable = c.req.param("operation") === "disable";
   const changed = await c.var.store.tenants.setDisabled(id, disable, actorOf(c, "admin", s.user.id));
   return c.redirect(`${TENANTS}/${id}?done=${changed ? (disable ? "disabled" : "enabled") : "failed"}`);
 });

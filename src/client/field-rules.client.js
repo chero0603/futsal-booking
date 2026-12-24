@@ -3,49 +3,17 @@
 // 規則を変えるときは両方を直す（test/field-rules.test.ts が同じ入力の表で確かめる）
 // ほかのスクリプトと名前がぶつからないよう、ブロックの中に置く
 {
-  const NAME_MAX = 30;
-  const KANA_MAX = 30;
-  const text = (value) => (typeof value === "string" ? value : "");
-
-  const normalizeName = (value) => text(value).normalize("NFKC").trim().replace(/\s+/g, " ");
-
-  function nameError(label, value) {
-    const s = normalizeName(value);
-    if (!s) return `${label}を入力してください。`;
-    if (s.length > NAME_MAX) return `${label}は${NAME_MAX}文字以内で入力してください。`;
-    if (/[\p{Cc}<>]/u.test(s)) return `${label}に「<」「>」や制御文字は使えません。`;
-    return null;
-  }
-
-  const normalizeKana = (value) =>
-    text(value)
-      .normalize("NFKC")
-      .replace(/[ぁ-ゖゝゞ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60))
-      .trim()
-      .replace(/\s+/g, " ");
-
+  const MAX = 30;
+  const TOO_LONG = `は${MAX}文字以内で入力してください。`;
+  const FORBIDDEN = /[<>\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+  // ブラウザーの文字データがサーバーより古いと、新しい文字は未割り当て（\p{Cn}）に見え、文字の区切り方も変わる。
+  // 画面がサーバーより厳しくならないよう、未割り当て文字は見える文字に数え、文字数（30文字以内）は数えない。
+  // どちらも送信時にサーバーが決める（src/domain/fields.ts）
+  const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{M}\p{Z}\u2800\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
   const KANA = /^[ァ-ヺ・ーヽヾ]+(?: [ァ-ヺ・ーヽヾ]+)*$/;
 
-  function kanaError(label, value) {
-    const s = normalizeKana(value);
-    if (!s) return `${label}を入力してください。`;
-    if (!KANA.test(s)) return `${label}はカタカナで入力してください。`;
-    if (s.length > KANA_MAX) return `${label}は${KANA_MAX}文字以内で入力してください。`;
-    return null;
-  }
-
-  const normalizeEmail = (value) => text(value).normalize("NFKC").trim().toLowerCase();
-  const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length <= 254;
-
-  function emailError(label, value) {
-    const s = normalizeEmail(value);
-    if (!s) return `${label}を入力してください。`;
-    if (!isEmail(s)) return `${label}は、taro@example.com のような形で入力してください。`;
-    return null;
-  }
-
-  function normalizePhoneInput(value) {
-    const digits = text(value)
+  function normalizePhone(value) {
+    const digits = value
       .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
       .replace(/[\s\-‐－ー−()（）]/g, "");
     if (digits.startsWith("+81")) return `0${digits.slice(3)}`;
@@ -53,51 +21,58 @@
     return digits;
   }
 
-  function phoneError(label, value) {
-    const s = normalizePhoneInput(value);
-    if (!s) return `${label}を入力してください。`;
-    if (!/^0[789]0\d{8}$/.test(s)) return `${label}は、070・080・090 で始まる11桁の番号を入力してください。`;
-    return null;
-  }
-
-  const normalizeCode = (value) => text(value).normalize("NFKC").replace(/\s+/g, "");
-
-  function codeError(label, value) {
-    const s = normalizeCode(value);
-    if (!s) return `${label}を入力してください。`;
-    if (!/^\d{6}$/.test(s)) return `${label}は6桁の数字で入力してください。`;
-    return null;
-  }
-
-  const forbidden = /[<>\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu;
-  const normalizeUsername = (value) =>
-    text(value)
-      .replace(/\p{Zs}+/gu, " ")
-      .replace(/^ | $/g, "");
-  function usernameError(label, value) {
-    const s = normalizeUsername(value);
-    if (!s) return `${label}を入力してください。`;
-    if (s.search(forbidden) !== -1) return `${label}に「<」「>」や制御文字、文字の向きを変える文字は使えません。`;
-    // ブラウザーの文字データがサーバーより古いと、新しい文字は未割り当て（\p{Cn}）に見え、文字の区切り方も変わる。
-    // 画面がサーバーより厳しくならないよう、未割り当て文字は見える文字に数え、文字数（30文字以内）は数えない。
-    // どちらも送信時にサーバーが決める（src/domain/fields.ts）
-    if (!s.replace(/[\p{Default_Ignorable_Code_Point}\p{M}\p{Z}\u2800\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, ""))
-      return `${label}に見える文字を入力してください。`;
-    return null;
-  }
+  /** 欄の種類（data-rule）ごとの整形と、整形した値（空を除く）を受け付けないわけ（欄の名前に続ける文。受け付けるなら null） */
   const RULES = {
-    username: [normalizeUsername, usernameError],
-    name: [normalizeName, nameError],
-    kana: [normalizeKana, kanaError],
-    email: [normalizeEmail, emailError],
-    phone: [normalizePhoneInput, phoneError],
-    code: [normalizeCode, codeError],
+    username: {
+      normalize: (value) => value.replace(/\p{Zs}+/gu, " ").replace(/^ | $/g, ""),
+      problem: (s) =>
+        FORBIDDEN.test(s)
+          ? "に「<」「>」や制御文字、文字の向きを変える文字は使えません。"
+          : !s.replace(INVISIBLE, "")
+            ? "に見える文字を入力してください。"
+            : null,
+    },
+    name: {
+      normalize: (value) => value.normalize("NFKC").trim().replace(/\s+/g, " "),
+      problem: (s) =>
+        s.length > MAX ? TOO_LONG : /[\p{Cc}<>]/u.test(s) ? "に「<」「>」や制御文字は使えません。" : null,
+    },
+    kana: {
+      normalize: (value) =>
+        value
+          .normalize("NFKC")
+          .replace(/[ぁ-ゖゝゞ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+          .trim()
+          .replace(/\s+/g, " "),
+      problem: (s) => (!KANA.test(s) ? "はカタカナで入力してください。" : s.length > MAX ? TOO_LONG : null),
+    },
+    email: {
+      normalize: (value) => value.normalize("NFKC").trim().toLowerCase(),
+      problem: (s) =>
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length <= 254
+          ? null
+          : "は、taro@example.com のような形で入力してください。",
+    },
+    phone: {
+      normalize: normalizePhone,
+      problem: (s) => (/^0[789]0\d{8}$/.test(s) ? null : "は、070・080・090 で始まる11桁の番号を入力してください。"),
+    },
+    code: {
+      normalize: (value) => value.normalize("NFKC").replace(/\s+/g, ""),
+      problem: (s) => (/^\d{6}$/.test(s) ? null : "は6桁の数字で入力してください。"),
+    },
   };
 
+  /** 欄の種類ごとの整形 */
+  const normalizeField = (rule, value) => RULES[rule].normalize(value);
+
   globalThis.memberAuthFields = {
-    /** 欄の種類（data-rule）ごとの整形。知らない種類は、そのまま返す */
-    normalizeField: (rule, value) => (RULES[rule] ? RULES[rule][0](value) : text(value)),
+    normalizeField,
     /** 欄の種類ごとの誤りの文（label は欄の名前）。受け付けるなら null */
-    fieldError: (rule, label, value) => (RULES[rule] ? RULES[rule][1](label, value) : null),
+    fieldError(rule, label, value) {
+      const s = normalizeField(rule, value);
+      const problem = s ? RULES[rule].problem(s) : "を入力してください。";
+      return problem && `${label}${problem}`;
+    },
   };
 }

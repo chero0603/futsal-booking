@@ -21,7 +21,7 @@ export async function startSignUp(c: C, data: SignUpData) {
  * あとの Cookie を含む。そのときは情報と Cookie を消す）。busy は、登録を完了する処理が受け付けて、まだ済んでいない。done は、この登録が済んだ
  * （完了しても Cookie は消さず、受け付けた印を Cookie より長く残すので、別のタブに残った画面からの操作も、どの登録のものか見分けられる）
  */
-export type SignUp =
+type SignUp =
   | { kind: "none" }
   | { kind: "expired" }
   | { kind: "busy" }

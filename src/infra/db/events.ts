@@ -99,8 +99,8 @@ const searchRow = eventRow.omit({ courts: true, hasEntries: true, waiting: true 
     .transform((kinds) => kinds.filter((kind) => !kind.hidden)),
 });
 /**
- * さがす画面に出す回を、始まる順に、上限の 1 つ先まで。問い合わせは、施設の数によらず 1 回。出さない回をここでも除くのは、上限を、
- * それで使い切らないため
+ * さがす画面に出す回を、始まる順に、上限の 1 つ先まで。問い合わせは、施設の数によらず 1 回。締め切った回・中止した回・名前を
+ * 出さない回は除き、満員の回は除かない（空きを待てるように）
  */
 function search(db: D1Database, tenantIds: string[], { date: day, type, now }: Asked) {
   const { from, to } = startsIn({ date: day });
@@ -243,7 +243,7 @@ export const eventStore = (db: D1Database) => ({
   /** between のうち、お客さんの表と一覧に出すもの */
   shown: (tenantId: string, from: Date, to: Date) => within(db, tenantId, from, to, `AND e."showName"`),
 
-  /** 近くのイベント（src/domain/event-search.ts）の候補 */
+  /** 近くのイベント（src/domain/event-search.ts）に出す回 */
   search: (tenantIds: string[], asked: Asked) => search(db, tenantIds, asked),
 
   change: (tenantId: string, id: Version, v: Changed, log: Log, opened: Notice | null, now = new Date()) =>

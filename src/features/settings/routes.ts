@@ -18,7 +18,8 @@ import { pointText } from "../../domain/place.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkForm, sentValues } from "../../http/forms.ts";
-import { courtOf, finish, managed, type OpenedSettings, SETTINGS, settingsPage } from "../../http/settings.ts";
+import { shownKinds } from "../../http/ledger.ts";
+import { finish, managed, onCourt, type OpenedSettings, SETTINGS, settingsPage } from "../../http/settings.ts";
 import { citiesFor, courtForm, feeValues, guideForm, joinedCourtForm, readFees, rulesForm } from "./forms.ts";
 import { courtContent, courtsContent, feesContent, guideContent, rulesContent } from "./views.ts";
 
@@ -100,7 +101,7 @@ settings.post(
     const form = await checkForm(c, rulesForm);
     if (!form.ok) return rulesPage(c, o, form.sent, form.errors);
     const invalid = lengthError(form.data);
-    if (invalid) return rulesPage(c, o, form.sent, errorOn(invalid.field, invalid.message));
+    if (invalid) return rulesPage(c, o, form.sent, [invalid]);
     await c.var.store.facilities.saveRules(o.tenant.id, form.data);
     return finish(c, o, "/booking", "saved");
   }),
@@ -110,7 +111,7 @@ settings.post(
 
 const courtsPage = (c: C, o: OpenedSettings, values: Record<string, string> = {}, errors: FieldError[] = []) => {
   const { courts } = o.facility;
-  const visible = o.facility.kinds.filter((kind) => !kind.hidden);
+  const visible = shownKinds(o);
   const rows = courts.map(({ parts, rates, ...court }) => ({
     ...court,
     parts: parts && courts.filter((other) => parts.includes(other.id)).map((other) => other.name),
@@ -160,17 +161,12 @@ const courtPage = (c: C, o: OpenedSettings, id: string, values: Record<string, s
 
 settings.get(
   `${SETTINGS}/courts/:courtId`,
-  managed((c, o) => {
-    const court = courtOf(c, o);
-    return court ? courtPage(c, o, court.id, { name: court.name, note: court.note }) : c.notFound();
-  }),
+  onCourt((c, o, { id, name, note }) => courtPage(c, o, id, { name, note })),
 );
 
 settings.post(
   `${SETTINGS}/courts/:courtId`,
-  managed(async (c, o) => {
-    const court = courtOf(c, o);
-    if (!court) return c.notFound();
+  onCourt(async (c, o, court) => {
     const form = await checkForm(c, courtForm);
     if (!form.ok) return courtPage(c, o, court.id, form.sent, form.errors);
     const saved = await c.var.store.courts.edit(o.tenant.id, court.id, form.data);
@@ -182,10 +178,8 @@ settings.post(
 
 settings.post(
   `${SETTINGS}/courts/:courtId/:operation{up|down|hide|show}`,
-  managed(async (c, o) => {
+  onCourt(async (c, o, court) => {
     const { courts } = c.var.store;
-    const court = courtOf(c, o);
-    if (!court) return c.notFound();
     const operation = c.req.param("operation");
     if (operation === "hide" || operation === "show") {
       const done = await courts.hide(o.tenant.id, court.id, operation === "hide");

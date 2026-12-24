@@ -1,6 +1,5 @@
-// 画面から Better Auth を呼ぶときの共通の処理（ヘッダー、応答の読み取り、エラーの文言）
+// 画面から Better Auth を呼ぶときの共通の処理（応答の読み取り、エラーの文言）
 import { z } from "zod";
-import { regionLabel } from "../domain/area.ts";
 import type { ActorType } from "../domain/audit.ts";
 import { verifyOutcome } from "../domain/code-outcome.ts";
 import type { C } from "./context.ts";
@@ -12,14 +11,6 @@ import type { C } from "./context.ts";
 export function redirectWithCookies(c: C, location: string, from: Headers) {
   for (const cookie of from.getSetCookie()) c.header("set-cookie", cookie, { append: true });
   return c.redirect(location);
-}
-
-/** 画面から Better Auth を呼ぶときのヘッダー。通知メールの地域表示に使う位置情報を付ける */
-export function authHeaders(c: C) {
-  const headers = new Headers(c.req.raw.headers);
-  // ヘッダーには ASCII しか入れられないため、エンコードして渡す（src/infra/auth.ts で戻す）
-  headers.set("x-app-region", encodeURIComponent(regionLabel(c.req.raw.cf) ?? ""));
-  return headers;
 }
 
 /** 応答の JSON をスキーマで検査する。JSON でないときや形が違うときは null */

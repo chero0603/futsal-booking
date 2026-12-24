@@ -4,8 +4,8 @@ import { getCookie } from "hono/cookie";
 import { memberChangedMail, type Mail, type MemberChange } from "../domain/mail.ts";
 import { canUseEmailLogin, type LinkedAccount, type Member } from "../domain/member.ts";
 import { deviceCookieName } from "../domain/session.ts";
-import { formatJst } from "../domain/ua.ts";
-import { limitTakenCheck } from "../usecases/taken-check.ts";
+import type { Limit } from "../domain/throttle.ts";
+import { formatJst, resumeTime } from "../domain/ua.ts";
 import type { C } from "./context.ts";
 import { clientIp } from "./send-code.ts";
 
@@ -21,18 +21,26 @@ export async function currentDeviceHash(c: C): Promise<string | null> {
 }
 
 /** メールを後ろで送る。失敗しても画面の操作は続ける */
-export const sendLater = (c: C) => (mail: Mail) => c.executionCtx.waitUntil(c.var.queueMail(mail));
+export const sendLater = (c: C, mail: Mail) => c.executionCtx.waitUntil(c.var.queueMail(mail));
 
 /** 確認済みのメールアドレスへ、変更完了を知らせる */
-export function notifyMemberChange(c: C, user: Member, change: MemberChange, now = new Date()) {
-  if (!canUseEmailLogin(c.env.config, user)) return;
-  notifyMemberChangeTo(c, user.email, change, now);
+export function notifyMemberChange(c: C, user: Member, change: MemberChange) {
+  if (canUseEmailLogin(c.env.config, user)) notifyMemberChangeTo(c, user.email, change);
 }
 
 /** メールアドレスを変えたあと、新しい確認済みアドレスへ変更完了を知らせる */
-export function notifyMemberChangeTo(c: C, email: string, change: MemberChange, now = new Date()) {
-  sendLater(c)(memberChangedMail(c.env.config, email, formatJst(now), change));
+export function notifyMemberChangeTo(c: C, email: string, change: MemberChange) {
+  sendLater(c, memberChangedMail(c.env.config, email, formatJst(new Date()), change));
 }
 
-/** ほかの会員のものかを確かめる前の回数制限（src/usecases/taken-check.ts）。確かめてよければ null、上限なら画面に出す文 */
-export const takenCheckLimit = (c: C) => limitTakenCheck(c.var.store.throttle, clientIp(c));
+/** 同じ IP アドレスから、ほかの会員のものかを確かめられる回数（docs/rules.md「確認コードの再送」の上限） */
+const TAKEN_CHECK_IP_LIMIT: Limit = { windowSec: 3600, max: 30 };
+
+/**
+ * ほかの会員のものかを確かめる前の回数制限。結果を知らせると、その電話番号が会員のものだと分かるので、回数を抑える。確かめてよければ
+ * 1 回分を記録して null、上限なら画面に出す文
+ */
+export async function takenCheckLimit(c: C) {
+  const v = await c.var.store.throttle.take([{ key: `taken:ip:${clientIp(c)}`, limit: TAKEN_CHECK_IP_LIMIT }]);
+  return v.ok ? null : `確認の回数の上限に達しました。${resumeTime(v.retryAfterSec)}以降にお試しください。`;
+}

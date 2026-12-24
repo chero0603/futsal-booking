@@ -1,15 +1,17 @@
 // マイページ。お住まいの地域は area.ts
 import { areaOf } from "../../domain/area.ts";
 import { sha256 } from "../../domain/hash.ts";
-import { normalizeField } from "../../domain/fields.ts";
-import { field, nameForm, kanaForm, phoneForm, readForm, phoneTakenError } from "../../http/forms.ts";
+import { dateOf } from "../../domain/jst.ts";
+import { longDate } from "../../domain/schedule.ts";
+import { normalized, phoneTakenError, sentValues } from "../../http/forms.ts";
 import { checkFields, FIELDS, errorOn, pageError, type FieldError } from "../../http/fields.ts";
 import { bodyLimit } from "hono/body-limit";
 import { ICON_DELETE_UNAVAILABLE, ICON_UNAVAILABLE } from "../../domain/icon.ts";
-import { publicForm, publicName, profileLimit, tooBig, uploadIcon } from "../../http/public-profile.ts";
+import { publicForm, profileLimit, tooBig, uploadIcon } from "../../http/public-profile.ts";
 import type { C, Session } from "../../http/context.ts";
 import type { MypageView } from "./views.ts";
 import { Hono } from "hono";
+import { z } from "zod";
 import type { AppConfig } from "../../config.ts";
 import {
   canRemove,
@@ -84,9 +86,15 @@ function methodRows(config: AppConfig, user: Member, accounts: LinkedAccount[]):
 
 const customerEdit = "/mypage?edit=customer#customer";
 const freshCustomer = (c: C) => requireFresh(c, customerEdit, "お客様情報の変更");
-const customerForm = nameForm.extend(kanaForm.shape).extend(phoneForm.shape).extend({ revision: field });
 /** お客様情報の項目（どれも任意） */
-const CUSTOMER = ["familyName", "givenName", "familyNameKana", "givenNameKana", "phone"] as const;
+const customerForm = z.object({
+  familyName: normalized("name"),
+  givenName: normalized("name"),
+  familyNameKana: normalized("kana"),
+  givenNameKana: normalized("kana"),
+  phone: normalized("phone"),
+});
+const CUSTOMER = customerForm.keyof().options;
 
 function customerValues(user: Member) {
   return {
@@ -103,9 +111,9 @@ const revisionOf = (user: Member) => sha256(JSON.stringify([user.id, customerVal
 mypage.post("/mypage/customer", async (c) => {
   const s = await freshCustomer(c);
   if (s instanceof Response) return s;
-  const raw = await readForm(c, customerForm);
+  const sent = await sentValues(c);
   const revision = await revisionOf(s.user);
-  if (raw.revision !== revision) {
+  if (sent["revision"] !== revision) {
     return showPage(c, s, undefined, 400, {
       revision,
       values: customerValues(s.user),
@@ -114,15 +122,9 @@ mypage.post("/mypage/customer", async (c) => {
   }
   const errors = checkFields(
     CUSTOMER.map((id) => FIELDS[id]),
-    raw,
+    sent,
   );
-  const values = {
-    familyName: normalizeField("name", raw.familyName),
-    givenName: normalizeField("name", raw.givenName),
-    familyNameKana: normalizeField("kana", raw.familyNameKana),
-    givenNameKana: normalizeField("kana", raw.givenNameKana),
-    phone: normalizeField("phone", raw.phone),
-  };
+  const values = customerForm.parse(sent);
   const invalid = (errors: FieldError[]) => showPage(c, s, undefined, 400, { revision, values, errors });
   if (errors.length) return invalid(errors);
   const previous = customerValues(s.user);
@@ -132,8 +134,7 @@ mypage.post("/mypage/customer", async (c) => {
     const limited = await takenCheckLimit(c);
     if (limited) return invalid(errorOn("phone", limited));
   }
-  const now = new Date();
-  if (!(await c.var.store.users.saveCustomer(s.user.id, previous, values, now))) {
+  if (!(await c.var.store.users.saveCustomer(s.user.id, previous, values, new Date()))) {
     return invalid(
       changed && (await c.var.store.users.phoneTaken(values.phone, s.user.id))
         ? phoneTakenError(c.env.config)
@@ -142,7 +143,7 @@ mypage.post("/mypage/customer", async (c) => {
   }
   // 電話番号の変更は操作の記録に残す（お名前の変更は残さない）
   if (phoneChanged) await recordOwnAction(c, "account.change_phone", s.user.id);
-  if (changed) notifyMemberChange(c, s.user, "お客様情報", now);
+  if (changed) notifyMemberChange(c, s.user, "お客様情報");
   return c.redirect("/mypage?done=customer#customer");
 });
 
@@ -197,13 +198,13 @@ async function showPage(
       email: user.email,
       phone,
       homeArea: areaOf(user.homeArea ?? "")?.label ?? "",
-      createdAt: formatJst(new Date(user.createdAt)).replace(/\s*\d{1,2}:\d{2}$/, ""),
+      createdAt: longDate(dateOf(new Date(user.createdAt))),
       browserUrl: app ? `${c.env.config.baseUrl}/mypage` : null,
       methods,
       passkeys: passkeys.map((p) => ({
         id: p.id,
         name: p.name || "パスキー",
-        createdAt: p.createdAt ? formatJst(new Date(p.createdAt)).replace(/\s*\d{1,2}:\d{2}$/, "") : "",
+        createdAt: p.createdAt ? longDate(dateOf(new Date(p.createdAt))) : "",
         singleDevice: !p.backedUp,
       })),
       recommendOthers: recommendsOtherLogins(c.env.config, user, accounts, passkeys.length)
@@ -244,18 +245,13 @@ mypage.post(
     if (!s) return toLogin(c);
     const form = publicForm.safeParse(await c.req.parseBody());
     if (!form.success) return iconError(c, s, "入力を確認してください。", 400);
-    const { icon, removeIcon } = form.data;
-    const { username, errors } = publicName(form.data.username, s.user.username);
+    const { username, icon, removeIcon } = form.data;
+    const errors = checkFields([FIELDS.username], { username });
     if (errors.length) return showPage(c, s, { username, errors }, 400);
-    const userId = s.user.id;
-    const { users } = c.var.store;
-    if (!icon && !removeIcon) {
-      if (username !== s.user.username) {
-        await users.saveUsername(userId, username);
-        notifyMemberChange(c, s.user, "公開プロフィール");
-      }
-    } else {
-      return updateIcon(c, s, icon, form.data.username === undefined ? undefined : username);
+    if (icon || removeIcon) return updateIcon(c, s, icon, username);
+    if (username !== s.user.username) {
+      await c.var.store.users.saveUsername(s.user.id, username);
+      notifyMemberChange(c, s.user, "公開プロフィール");
     }
     return c.redirect("/mypage?done=public-profile#public-profile");
   },
@@ -267,7 +263,7 @@ mypage.post("/sessions/revoke-others", async (c) => {
   return c.redirect("/mypage?done=revoked");
 });
 
-async function updateIcon(c: C, s: Session, icon: File | undefined, username: string | undefined) {
+async function updateIcon(c: C, s: Session, icon: File | undefined, username: string) {
   const userId = s.user.id;
   const { users } = c.var.store;
   const saved = icon ? await uploadIcon(c, icon, "icon:" + userId, false) : null;
@@ -280,16 +276,11 @@ async function updateIcon(c: C, s: Session, icon: File | undefined, username: st
   }
   if (swapped.previous) {
     const removed = await c.var.icons.remove(swapped.previous);
-    if (!removed && !key) return undoRemoval(c, s, swapped.previous, swapped.previousName, username);
+    if (!removed && !key) {
+      await users.undoRemoval(userId, swapped.previous, swapped.previousName, username);
+      return iconError(c, s, ICON_DELETE_UNAVAILABLE, 503, username);
+    }
   }
-  if (publicProfileChanged(s, key, username)) notifyMemberChange(c, s.user, "公開プロフィール");
+  if (key !== s.user.iconKey || username !== s.user.username) notifyMemberChange(c, s.user, "公開プロフィール");
   return c.redirect("/mypage?done=public-profile#public-profile");
-}
-
-const publicProfileChanged = (s: Session, key: string | null, username: string | undefined) =>
-  key !== s.user.iconKey || (username !== undefined && username !== s.user.username);
-
-async function undoRemoval(c: C, s: Session, key: string, previous: string, submitted = previous) {
-  await c.var.store.users.undoRemoval(s.user.id, key, previous, submitted);
-  return iconError(c, s, ICON_DELETE_UNAVAILABLE, 503, submitted);
 }

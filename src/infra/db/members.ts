@@ -4,7 +4,7 @@ import type { Mail } from "../../domain/mail.ts";
 import type { Actor } from "../../domain/audit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
-import { all, flag, one } from "./rows.ts";
+import { all, changes, date, flag, one } from "./rows.ts";
 
 const SEARCH_LIMIT = 20;
 const member = z.object({
@@ -15,7 +15,7 @@ const member = z.object({
   phoneNumber: z.string().nullable(),
   familyName: z.string().nullable(),
   givenName: z.string().nullable(),
-  createdAt: z.string().transform((v) => new Date(v)),
+  createdAt: date,
   suspended: flag,
 });
 const COLUMNS = `"id", "username", "email", "emailVerified", "phoneNumber", "familyName", "givenName", "createdAt", coalesce("banned", 0) AS "suspended"`;
@@ -43,7 +43,7 @@ export const memberStore = (db: D1Database) => ({
    * 通知・記録・ログアウトは、前の文が行を変えたときだけ行う（どれかが失敗すれば、書き換えも行わない）
    */
   changeEmail: async (id: string, email: string, actor: Actor, reason: string, mails: Mail[], now = new Date()) => {
-    const [changed] = await db.batch([
+    const results = await db.batch([
       db
         .prepare(
           `UPDATE "user" SET "email" = ?, "emailVerified" = 1, "updatedAt" = ?
@@ -54,19 +54,19 @@ export const memberStore = (db: D1Database) => ({
       recordIfChanged(db, "member.change_email", actor, id, now, { reason }),
       db.prepare('DELETE FROM "session" WHERE "userId" = ? AND changes() > 0').bind(id),
     ]);
-    return (changed?.meta.changes ?? 0) > 0;
+    return changes(results);
   },
 
   /** 電話番号を外し、通知（あれば）を送信待ちに入れ、操作の記録を残す。番号が無ければ何もせず false を返す */
   removePhone: async (id: string, actor: Actor, reason: string, mail: Mail | null, now = new Date()) => {
-    const [changed] = await db.batch([
+    const results = await db.batch([
       db
         .prepare('UPDATE "user" SET "phoneNumber" = NULL, "updatedAt" = ? WHERE "id" = ? AND "phoneNumber" IS NOT NULL')
         .bind(now.toISOString(), id),
       ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
       recordIfChanged(db, "member.remove_phone", actor, id, now, { reason }),
     ]);
-    return (changed?.meta.changes ?? 0) > 0;
+    return changes(results);
   },
 
   /**
@@ -82,7 +82,7 @@ export const memberStore = (db: D1Database) => ({
     mail: Mail | null,
     now = new Date(),
   ) => {
-    const [changed] = await db.batch([
+    const results = await db.batch([
       db
         .prepare('UPDATE "user" SET "banned" = ?, "updatedAt" = ? WHERE "id" = ? AND coalesce("banned", 0) != ?')
         .bind(Number(suspended), now.toISOString(), id, Number(suspended)),
@@ -90,6 +90,6 @@ export const memberStore = (db: D1Database) => ({
       recordIfChanged(db, suspended ? "member.suspend" : "member.resume", actor, id, now, { reason }),
       ...(suspended ? [db.prepare('DELETE FROM "session" WHERE "userId" = ? AND changes() > 0').bind(id)] : []),
     ]);
-    return (changed?.meta.changes ?? 0) > 0;
+    return changes(results);
   },
 });

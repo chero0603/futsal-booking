@@ -1,79 +1,49 @@
-import { type Emit, httpStatus, isLogEvent, logOperations } from "../domain/log.ts";
+import type { Emit, LogEvent } from "../domain/log.ts";
 
 type Phase = "http" | "cron" | "background";
-type Write = (line: string) => void;
-type Logger = {
+export type Logger = {
   emit: Emit;
+  /** 応答の後に続く処理のログ（operation_id は同じ） */
   background: () => Logger;
-  finish: (status?: number) => void;
+  /** 応答が 5xx なら、http.failed を残す */
+  finish: (status: number) => void;
 };
 
 /** 503 の原因として、先に記録しているイベント（あれば、http.failed を重ねない） */
-const RECORDED = ["icon.read_failed", "icon.convert_failed", "icon.delete_failed"];
+const RECORDED: LogEvent["event"][] = ["icon.read_failed", "icon.convert_failed", "icon.delete_failed"];
 
-function safely(action: () => void) {
-  try {
-    action();
-  } catch {
-    // 診断の障害を業務処理へ伝えず、再帰的にも記録しない。
-  }
-}
-
-export function createLogger(
-  phase: Phase,
-  write: Write = (line) => console.error(line),
-  clock = () => new Date(),
-  id = () => crypto.randomUUID(),
-): Logger {
-  let operationId: string | undefined;
-  safely(() => {
-    operationId = id();
-  });
+/** 1 つの処理（HTTP か cron）の診断ログ。同じイベントは 1 回だけ残す */
+export function createLogger(phase: Phase, write = (line: string): void => console.error(line)): Logger {
+  const operationId = crypto.randomUUID();
   function scope(current: Phase): Logger {
-    const seen = new Set<string>();
-    let suppressed = 0;
-    function output(event: string, operation: string, fields: object) {
-      if (!operationId) return;
-      const base = {
-        schema_version: 1,
-        timestamp: clock().toISOString(),
+    const seen = new Set<LogEvent["event"]>();
+    const emit: Emit = (input) => {
+      if (seen.has(input.event)) return;
+      seen.add(input.event);
+      // 決めた項目だけを選んで写す（input にほかの項目が付いていても、出さない）
+      const line = JSON.stringify({
+        timestamp: new Date().toISOString(),
         operation_id: operationId,
         severity: "ERROR",
-      };
-      const line = JSON.stringify({ ...base, service: "futsal-booking", phase: current, event, operation, ...fields });
-      write(new TextEncoder().encode(line).length <= 1024 ? line : JSON.stringify({ ...base, event: "log.oversize" }));
-    }
-    const emit: Emit = (input) =>
-      safely(() => {
-        const { event } = input;
-        if (!isLogEvent(event)) return;
-        if (seen.has(event) || seen.size >= 4) {
-          suppressed = Math.min(65535, suppressed + 1);
-          return;
-        }
-        seen.add(event);
-        output(event, logOperations[event], {
-          reason: "unexpected",
-          http_status: input.event === "http.failed" ? httpStatus(input.http_status) : undefined,
-        });
+        service: "futsal-booking",
+        phase: current,
+        event: input.event,
+        http_status: input.event === "http.failed" ? input.http_status : undefined,
       });
+      try {
+        write(line);
+      } catch {
+        // 診断の障害を業務処理へ伝えず、再帰的にも記録しない。
+      }
+    };
     return {
       emit,
       background: () => scope("background"),
-      finish: (code) => {
-        if (
-          code !== undefined &&
-          code >= 500 &&
-          !(code === 503 && RECORDED.some((event) => seen.has(event))) &&
-          !seen.has("http.failed")
-        )
-          emit({ event: "http.failed", http_status: code });
-        if (suppressed) safely(() => output("log.summary", "unknown", { suppressed }));
-        suppressed = 0;
+      finish: (status) => {
+        const isRecorded = status === 503 && RECORDED.some((event) => seen.has(event));
+        if (status >= 500 && !isRecorded) emit({ event: "http.failed", http_status: status });
       },
     };
   }
   return scope(phase);
 }
-
-export type { Logger };

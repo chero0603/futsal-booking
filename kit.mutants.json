@@ -17,19 +17,11 @@
   },
   {
     "file": "src/domain/fields.ts",
-    "code": "const normalizeCode = (value: unknown) => text(value).normalize(\"NFKC\").replace(/\\s+/g, \"\");",
+    "code": "normalize: (value) => value.normalize(\"NFKC\").replace(/\\s+/g, \"\"),",
     "nth": "1/1",
-    "at": 81,
+    "at": 55,
     "change": "/\\s+/g → /\\s/g",
     "reason": "一致した空白をすべて空文字にするので、まとめて消しても 1 つずつ消しても同じ"
-  },
-  {
-    "file": "src/domain/member.ts",
-    "code": "return labels.length > 1 ? `${labels.join(\"、\")} のどれか` : (labels[0] ?? \"\");",
-    "nth": "1/1",
-    "at": 71,
-    "change": "\"\" → \"Stryker was here!\"",
-    "reason": "otherLoginLabels はいつも「顔・指紋」を含むので、labels[0] の既定値は使われない（型のために書いている）"
   },
   {
     "file": "src/domain/seal.ts",
@@ -38,14 +30,6 @@
     "at": 1,
     "change": "false → true",
     "reason": "作った鍵はこのファイルの関数の外に出ないので、書き出せるかは結果に表れない（書き出せない方にしておく）"
-  },
-  {
-    "file": "src/domain/base64url.ts",
-    "code": ".replace(/=+$/, \"\");",
-    "nth": "1/1",
-    "at": 10,
-    "change": "/=+$/ → /=+/",
-    "reason": "base64 の = は末尾にしか出ないので、$ が無くても同じところを消す"
   },
   {
     "file": "src/domain/seal.ts",

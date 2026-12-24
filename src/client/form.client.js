@@ -17,6 +17,8 @@
     else input.removeAttribute("aria-invalid");
     input.closest(".field")?.classList.toggle("field-invalid", Boolean(message));
   }
+  // アイコンの切り抜き（icon.client.js）でも使う
+  globalThis.memberAuthFields.show = show;
 
   for (const input of document.querySelectorAll("input[data-rule]")) {
     const { rule, label } = input.dataset;

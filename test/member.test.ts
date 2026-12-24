@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
 import {
   canRemove,
-  otherLoginLabels,
+  otherLoginsPhrase,
   recommendsOtherLogins,
   canUseEmailLogin,
   fullName,
@@ -74,9 +74,9 @@ test("ログイン方法がメールアドレスだけの会員にだけ、ほ�
 });
 
 test("メールアドレスのほかのログイン方法の名前は、設定済みのものだけを並べる（顔・指紋はいつも使える）", () => {
-  assert.deepEqual(otherLoginLabels(appConfig()), ["顔・指紋", "LINE", "Google"]);
-  assert.deepEqual(otherLoginLabels(appConfig({ providers: { line: false, google: true } })), ["顔・指紋", "Google"]);
-  assert.deepEqual(otherLoginLabels(appConfig({ providers: { line: false, google: false } })), ["顔・指紋"]);
+  assert.equal(otherLoginsPhrase(appConfig()), "顔・指紋、LINE、Google のどれか");
+  assert.equal(otherLoginsPhrase(appConfig({ providers: { line: false, google: true } })), "顔・指紋、Google のどれか");
+  assert.equal(otherLoginsPhrase(appConfig({ providers: { line: false, google: false } })), "顔・指紋");
 });
 
 test("利用停止のコードは、Better Auth の admin プラグインが停止中の会員のログインを断るときのコード", () => {

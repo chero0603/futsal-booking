@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
+import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { passkeyStore, sessionStore } from "../src/infra/db/credentials.ts";
 import { deviceStore } from "../src/infra/db/devices.ts";
@@ -109,16 +110,38 @@ test("お住まいの地域の保存と消去: その会員だけを書き換え
   assert.deepEqual(saved(), [null, "13"]);
 });
 
+test("知らせを送るアドレスは、確認済みのものだけ", async () => {
+  const { binding, db } = members();
+  const users = userStore(binding);
+  assert.deepEqual(await users.notificationEmail("u1"), "taro@example.jp");
+  db.exec(`UPDATE "user" SET "emailVerified" = 0 WHERE "id" = 'u1'`);
+  assert.deepEqual([await users.notificationEmail("u1"), await users.notificationEmail("none")], [null, null]);
+});
+
+test("操作の記録: 済んだ操作の記録は、直前の文が何も変えていなくても残る", async () => {
+  const { binding, db, rows } = members();
+  const log = auditLogStore(binding);
+  const nothing = () => db.exec('DELETE FROM "auditLog" WHERE 0');
+  nothing();
+  await log.record("staff.remove", { type: "staff", id: "s1", tenantId: "t1", device: "" }, "s2", NOW);
+  nothing();
+  await log.recordOwn("account.sign_in", "u1", "", () => assert.fail("記録できなかった"));
+  assert.deepEqual(rows("auditLog", "action", "actorType", "actorId", "targetId", "tenantId"), [
+    ["staff.remove", "staff", "s1", "s2", "t1"],
+    ["account.sign_in", "member", "u1", "u1", null],
+  ]);
+});
+
 test("端末の記録: 会員と端末の組で見分け、使うたびに最後の日時と名前を書き換える", async () => {
   const { binding, rows } = members();
   const devices = deviceStore(binding);
   assert.deepEqual([await devices.find("u1", "h1"), await devices.count("u1")], [null, 0]);
   await devices.add("u1", "h1", "Windows の Chrome", NOW, false);
   await devices.add("u1", "h2", "iPhone の Safari", NOW, true);
-  const columns = ["userId", "deviceIdHash", "label", "firstSeenAt", "lastSeenAt", "notifiedAt"];
+  const columns = ["userId", "deviceIdHash", "label", "lastSeenAt", "notifiedAt"];
   assert.deepEqual(rows("knownDevice", ...columns), [
-    ["u1", "h1", "Windows の Chrome", at(0), at(0), null],
-    ["u1", "h2", "iPhone の Safari", at(0), at(0), at(0)],
+    ["u1", "h1", "Windows の Chrome", at(0), null],
+    ["u1", "h2", "iPhone の Safari", at(0), at(0)],
   ]);
   const id = (await devices.find("u1", "h1")) ?? assert.fail("記録した端末が見つからない");
   assert.deepEqual(
@@ -127,8 +150,8 @@ test("端末の記録: 会員と端末の組で見分け、使うたびに最後
   );
   await devices.touch(id, "Windows の Edge", new Date(T0 + DAY));
   assert.deepEqual(rows("knownDevice", ...columns), [
-    ["u1", "h1", "Windows の Edge", at(0), at(DAY), null],
-    ["u1", "h2", "iPhone の Safari", at(0), at(0), at(0)],
+    ["u1", "h1", "Windows の Edge", at(DAY), null],
+    ["u1", "h2", "iPhone の Safari", at(0), at(0)],
   ]);
 });
 
@@ -193,11 +216,25 @@ test("毎日の掃除: 期限が切れた記録だけを消す", async (t) => {
   const { db, binding, rows } = d1;
   addSession(d1, "old", "u1", -1);
   addSession(d1, "now", "u1", 0);
-  const verification = db.prepare(
-    'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-  );
-  verification.run("old", "a", "", at(-1), at(0), at(0));
-  verification.run("now", "b", "", at(0), at(0), at(0));
+  // 管理者とスタッフのログインは、だれのものかを用意せずに置く
+  db.exec("PRAGMA foreign_keys = OFF");
+  const [sessions, codes] = [
+    ["session", "adminSession", "staffSession"],
+    ["verification", "adminVerification", "staffVerification"],
+  ];
+  for (const [id, expires] of [
+    ["old", at(-1)],
+    ["now", at(0)],
+  ] as const) {
+    for (const table of sessions.slice(1))
+      db.prepare(
+        `INSERT INTO "${table}" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") VALUES (?1, ?2, ?1, ?2, ?2, ?1)`,
+      ).run(id, expires);
+    for (const table of codes)
+      db.prepare(
+        `INSERT INTO "${table}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?1, ?1, '', ?2, ?2, ?2)`,
+      ).run(id, expires);
+  }
   const throttle = db.prepare(
     'INSERT INTO "throttle" ("id", "key", "count", "windowStart", "lastAt") VALUES (?, ?, 1, 0, ?)',
   );
@@ -212,7 +249,7 @@ test("毎日の掃除: 期限が切れた記録だけを消す", async (t) => {
   // どの表からいくつ消したかをログで見分けられるよう、期限の切れたセッションだけ 1 つ多くする
   addSession(d1, "older", "u2", -DAY);
   await cleanup(binding);
-  for (const table of ["session", "verification", "throttle", "rateLimit"]) {
+  for (const table of [...sessions, ...codes, "throttle", "rateLimit"]) {
     assert.deepEqual(rows(table, "id"), [["now"]], table);
   }
   assert.deepEqual(rows("knownDevice", "label"), [["now"]]);

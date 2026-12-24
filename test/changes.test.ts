@@ -274,6 +274,13 @@ test("お客様情報の変更: 変えたことをメールで知らせる。番
   assert.ok(String(errors.mock.calls[0]?.arguments[0]).includes("notification.retry"));
 });
 
+test("お客様情報の変更: アドレスが確認済みでなければ、知らせない", async (t) => {
+  const { app, tab } = await signedIn(t, { emailVerified: 0 });
+  assert.equal((await saveCustomer(tab, { phone: "090-3333-4444" })).location, SAVED);
+  await app.settle();
+  assert.deepEqual(app.mails(), []);
+});
+
 test("お客様情報の変更: ほかの会員の電話番号は、登録せずに知らせ、整えた番号を戻す", async (t) => {
   const { app, tab } = await signedIn(t, { phoneNumber: null });
   addOther(app);
@@ -297,7 +304,7 @@ test("お客様情報の変更: ほかの会員の番号かを確かめる回数
     assert.equal(screen(await saveCustomer(tab, { ...EMPTY, phone: taken })).errors["phone"], TAKEN_PHONE);
   const page = screen(await saveCustomer(tab, { ...EMPTY, phone: "090-5555-6666" }));
   assert.equal(page.status, 400);
-  assert.match(page.errors["phone"] ?? "", /^確認の回数の上限に達しました。/);
+  assert.equal(page.errors["phone"], "確認の回数の上限に達しました。10:00以降にお試しください。");
   assert.equal(page.values["phone"], "09055556666");
   app.db.exec(`UPDATE "user" SET "phoneNumber" = '09055556666' WHERE "id" = 'u1'`);
   assert.equal((await saveCustomer(tab, { ...EMPTY, phone: "09055556666", familyName: "佐藤" })).location, SAVED);
@@ -305,6 +312,12 @@ test("お客様情報の変更: ほかの会員の番号かを確かめる回数
   assert.deepEqual(checks().length, 1);
   assert.equal(checks()[0]?.[1], 30);
   assert.deepEqual(rows(app, "user", "phoneNumber")[0], [null]);
+  tab.headers.set("cf-connecting-ip", "192.0.2.2");
+  assert.equal(
+    screen(await saveCustomer(tab, { ...EMPTY, phone: taken })).errors["phone"],
+    TAKEN_PHONE,
+    "ほかの IP アドレスは、別に数える",
+  );
 });
 
 test("お客様情報の変更: 保存する直前に、ほかの画面で変わっていたら、上書きも記録も通知もしない", async (t) => {

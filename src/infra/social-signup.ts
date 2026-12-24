@@ -15,15 +15,12 @@ type Incoming = {
   oauth: { providerId: string; profile?: Record<string, unknown> | undefined };
 };
 
-export type PreviewIcon = (icons: IconStore, url: string) => Promise<string | null>;
-
 export async function startSocialSignUp(
   db: D1Database,
   config: AppConfig,
   ctx: GenericEndpointContext,
   v: Incoming,
   icons: IconStore,
-  previewIcon: PreviewIcon,
 ) {
   const provider = ctx.context.socialProviders.find((p) => p.id === v.oauth.providerId);
   if (!provider || !v.oauth.profile) return;
@@ -38,7 +35,7 @@ export async function startSocialSignUp(
   });
   if (!started) return;
   const { data, picture } = started;
-  const draftIcon = picture ? await previewIcon(icons, picture) : null;
+  const draftIcon = picture ? await icons.preview(picture) : null;
   if (draftIcon) {
     data.draftIcon = draftIcon;
     data.socialIcon = true;

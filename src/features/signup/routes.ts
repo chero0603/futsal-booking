@@ -4,11 +4,10 @@
 //   /signup/verify 入力したメールアドレスに届いたコードを入力する（メールアドレスを入力したときだけ）
 // 登録の途中の情報と Cookie は src/http/signup.ts、会員を作るのは src/infra/signup-completion.ts
 import { bodyLimit } from "hono/body-limit";
-import { profileLimit, publicForm, publicName, tooBig, uploadIcon } from "../../http/public-profile.ts";
+import { profileLimit, publicForm, tooBig, uploadIcon } from "../../http/public-profile.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { sha256 } from "../../domain/hash.ts";
-import { maskEmail } from "../../domain/email.ts";
 import { accountRegisteredMail } from "../../domain/mail.ts";
 import {
   reusableAt,
@@ -20,25 +19,19 @@ import {
   signUpMarkExpiresAt,
 } from "../../domain/signup.ts";
 import { formatJst } from "../../domain/ua.ts";
-import {
-  apiError,
-  authHeaders,
-  checkCode,
-  otpError,
-  redirectWithCookies,
-  sessionToken,
-} from "../../http/auth-response.ts";
+import { apiError, checkCode, otpError, redirectWithCookies, sessionToken } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
+import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
-import { emailWait, NOTICE_OTP_TYPE, sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
+import { NOTICE_OTP_TYPE, sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession, withNext } from "../../http/session.ts";
 import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
 import type { CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
-import { signUpBody, signUpVerifyBody } from "./views.ts";
+import { cancelButton, signUpBody } from "./views.ts";
 
 export const signup = new Hono<AppEnv>();
 
@@ -130,7 +123,7 @@ async function complete(c: C, s: Active, email: string, username: string) {
   try {
     res = await c.get("auth").api.completeSignUp({
       body: { email, username, ...(s.data.account ? { account: s.data.account } : {}) },
-      headers: authHeaders(c),
+      headers: c.req.raw.headers,
       asResponse: true,
     });
   } catch (error) {
@@ -148,9 +141,9 @@ async function complete(c: C, s: Active, email: string, username: string) {
     return failed(new Error(`新規登録を完了できませんでした（${res.status}）`));
   }
   await finish();
-  const iconFailed = await finishIcon(c, s, res);
+  const iconFailed = await finishIcon(c, s, res, username);
   // 登録の完了を、確認済みメールアドレスに知らせる
-  sendLater(c)(accountRegisteredMail(c.env.config, email, formatJst(new Date())));
+  sendLater(c, accountRegisteredMail(c.env.config, email, formatJst(new Date())));
   // 登録を終えたときに 1 回だけ、お住まいの地域を選ぶ画面をはさむ。もともと行くはずだった画面へは、そこから進む
   // （src/features/mypage/area.ts）
   const done = iconFailed ? "registered-icon-failed" : "registered";
@@ -199,8 +192,8 @@ signup.post(
     const { email } = emailForm.parse(raw);
     const profile = publicForm.safeParse(raw);
     if (!profile.success) return signUpPage(c, s.data, email, errorOn("icon", "入力を確認してください。"));
-    const { icon, removeIcon } = profile.data;
-    const { username, errors: nameErrors } = publicName(profile.data.username, s.data.username);
+    const { username, icon, removeIcon } = profile.data;
+    const nameErrors = checkFields([FIELDS.username], { username });
     // 入力の誤りは、まとめて1回で知らせる。メールアドレスがほかの会員のものかは、画面では知らせない（会員かどうかを
     // 分からないようにするため。お知らせのメールを送る）
     const errors = [...(s.data.email ? [] : checkFields([FIELDS.email], { email })), ...nameErrors];
@@ -223,14 +216,15 @@ signup.post(
   },
 );
 
-async function verifyPage(c: C, entered: SignUpEntered, state: CodeState = {}) {
-  return render(
-    c,
-    "確認コードの入力",
-    signUpVerifyBody({ email: maskEmail(entered.email), emailWait: await emailWait(c, entered.email), ...state }),
-    { status: state.errors?.length ? 400 : 200, resend: true, form: true },
-  );
-}
+const CODE_VIEW = {
+  heading: "確認コードの入力",
+  action: "/signup/verify",
+  resendAction: "/signup/resend",
+  backHref: "/signup",
+  backLabel: "入力した内容を直す",
+  foot: cancelButton,
+};
+const verifyPage = (c: C, { email }: SignUpEntered, state?: CodeState) => codePage(c, email, CODE_VIEW, state);
 
 /** コードを入力する段階の登録の途中の情報。無ければ入力の画面へ回す */
 async function enteredSignUp(c: C): Promise<(Active & { entered: SignUpEntered; username: string }) | Response> {
@@ -280,7 +274,7 @@ async function verifyCode(c: C, entered: SignUpEntered, otp: string): Promise<Ve
     res,
     err: { code },
   } = await checkCode(c, "member", () =>
-    c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: authHeaders(c), asResponse: true }),
+    c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
   if (res.ok) {
     // 確かめるあいだに同じアドレスの会員ができ、そのログインになった。ここではログインさせず、できたログイン状態は消す
@@ -318,7 +312,7 @@ signup.post("/signup/cancel", async (c) => {
 });
 
 /** 登録画面の一時画像を公開して、できた会員のアイコンにする。できなかったら true（登録は終わっているので、あとで登録してもらう） */
-async function finishIcon(c: C, s: Active, res: Response) {
+async function finishIcon(c: C, s: Active, res: Response, username: string) {
   const draft = s.data.draftIcon;
   if (!draft) return false;
   // 会員はもうできているので、応答から会員の ID を読めなくても、完了の画面へ進む
@@ -332,7 +326,7 @@ async function finishIcon(c: C, s: Active, res: Response) {
   try {
     const key = done.success ? await c.var.icons.publish(draft) : null;
     if (done.success && key) {
-      attached = !!(await c.var.store.users.swapIcon(done.data.userId, key).catch(() => null));
+      attached = !!(await c.var.store.users.swapIcon(done.data.userId, key, username).catch(() => null));
       if (!attached) await c.var.icons.remove(key);
     }
   } catch {
