@@ -62,6 +62,18 @@ await step(
     assert.ok(side.x >= board.x + board.width, "表の右");
     assert.equal(await page.inputValue("#start"), String(19 * 60));
     await filled(page, "#price", "16000");
+    // はじまりを変えた返事が来る前に、ほかの欄を変えても、長さは縮まない
+    await page.evaluate(() => {
+      for (const [id, value] of Object.entries({ start: "1200", weeks: "2" })) {
+        const select = document.getElementById(id);
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    await page.locator("#end option:checked", { hasText: "22:00（2時間）" }).waitFor({ state: "attached" });
+    await page.selectOption("#weeks", "1");
+    await page.selectOption("#start", String(19 * 60));
+    await page.locator("#end option:checked", { hasText: "21:00（2時間）" }).waitFor({ state: "attached" });
     // ネットの上限（2 時間）を超えて選べる
     await page.selectOption("#end", { label: "22:00（3時間）" });
     await filled(page, "#price", "24000");

@@ -69,20 +69,30 @@ function refusals(entry: Entry, sent: Values): FieldError[] {
 }
 
 /**
- * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前。前に引いた番号（known）のままなら、手で直した値を残す。
- * スタッフが先に入れた名前とチーム名は、変えない（1 つの番号を家族などで使っていると、別の人の予約になる）
+ * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前、filledTeam は、そこから入れたチーム名。前に引いた番号
+ * （known）のままなら、手で直した値を残す。スタッフが先に入れた名前とチーム名は、変えない（1 つの番号を家族などで使っていると、
+ * 別の人の予約になる）
  */
 async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
   const phone = readPhone(sent["phone"]);
   if (!phone) return { ...sent, known: "" };
   if (phone === sent["known"]) return { ...sent, phone };
   const found = await c.var.store.customers.latest(o.tenant.id, phone);
-  // 前の番号で入った名前と、その人に聞いたアドレスは、別の人のもの
+  // 前の番号で入った名前とチーム名、その人に聞いたアドレスは、別の人のもの。名前だけ先に直していても、チーム名は残さない
   const isStale = sent["matched"] && sent["matched"] === sent["name"];
-  const forgotten = isStale ? { name: "", teamName: "", email: "" } : {};
-  const values: Values = { ...sent, ...forgotten, phone, known: phone, matched: found?.name ?? "" };
+  const isTeamStale = isStale || (sent["filledTeam"] && sent["filledTeam"] === sent["teamName"]);
+  const values: Values = {
+    ...sent,
+    ...(isStale ? { name: "", email: "" } : {}),
+    ...(isTeamStale ? { teamName: "" } : {}),
+    phone,
+    known: phone,
+    matched: found?.name ?? "",
+    filledTeam: "",
+  };
   if (!found || (values["name"] && values["name"] !== found.name)) return values;
-  return { ...values, name: found.name, teamName: values["teamName"] || found.teamName };
+  const { name, teamName } = found;
+  return { ...values, name, teamName: values["teamName"] || teamName, filledTeam: teamName };
 }
 
 /**

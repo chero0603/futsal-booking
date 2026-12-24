@@ -10,6 +10,20 @@
   const PARTS = "form[data-draft] :is(.field, input[type=hidden])";
   let latest = 0;
 
+  /**
+   * はじまりを動かしたら、長さを変えずに、おわりも動かす。返事を待つ間にほかの欄を変えても長さが縮まないように、すぐ欄に
+   * 入れる。選択肢に無い時刻は足しておく（返事が来たら、選べるものに替わる）
+   */
+  function moveEnd(start) {
+    const end = document.getElementById("end");
+    const before = start.dataset.before ?? [...start.options].find((option) => option.defaultSelected)?.value;
+    const at = Number(end.value) + Number(start.value) - Number(before);
+    start.dataset.before = start.value;
+    if (![...end.options].some(({ value }) => Number(value) === at))
+      end.add(new Option(`${Math.floor(at / 60)}:${String(at % 60).padStart(2, "0")}`, at));
+    end.value = at;
+  }
+
   /** 受け取った画面の欄に差し替える。送った後に人が変えた欄（shown と違う値の欄）は、そのままにする */
   function apply(page, shown) {
     for (const next of page.querySelectorAll(PARTS)) {
@@ -32,14 +46,10 @@
     // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
     if (!changed.validity.valid) return;
     const turn = ++latest;
+    if (changed.id === "start") moveEnd(changed);
     const shown = new FormData(form);
     const body = new URLSearchParams(shown);
     body.set("do", "draft");
-    // はじまりを動かしたら、長さを変えずに、おわりも動かす
-    if (changed.id === "start") {
-      const before = [...changed.options].find((option) => option.defaultSelected)?.value;
-      body.set("end", Number(body.get("end")) + Number(changed.value) - Number(before));
-    }
     const response = await fetch(form.action, { method: "POST", body });
     const text = await response.text();
     // いちばん新しく送ったものだけを使う。ログインが切れていれば、ログインの画面が返る
