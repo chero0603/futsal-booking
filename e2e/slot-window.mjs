@@ -1,5 +1,5 @@
 // 枠を選ぶ窓の e2e の部品（施設「はやせ」を足す、○ を押して窓を開く、窓の中で選ぶ、窓と枠の位置を確かめる、返事を止める）。
-// 24-slot-window.mjs・24-slot-window-late.mjs が使う。27-event-entry.mjs も、窓の部品だけを使う
+// 24-slot-window.mjs・24-slot-window-late.mjs が使う。27-event-*.mjs も、窓と返事の部品だけを使う
 import assert from "node:assert/strict";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { addFacility, becomes, fullDate, openCourts } from "./facility.mjs";
@@ -78,11 +78,11 @@ export async function framed(page, courts, from, to) {
   }
 }
 
-/** 次に取り直す返事を、返した関数を呼ぶまで止める */
-export async function hold(page) {
+/** path の画面を次に取り直す返事を、返した関数を呼ぶまで止める */
+export async function hold(page, path = "/f/hayase") {
   const gate = Promise.withResolvers();
   await page.route(
-    "**/f/hayase?*",
+    `**${path}?*`,
     async (route) => {
       await gate.promise;
       await route.continue();

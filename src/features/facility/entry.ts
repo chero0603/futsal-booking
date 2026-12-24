@@ -63,8 +63,9 @@ export async function entryOfferOf(
   const countable = isFull ? forWaiting(event) : event;
   const error = peopleError(countable, counts);
   return {
-    picks: choicesOf(countable, kinds, counts).map(({ options, ...choices }) => ({
+    picks: choicesOf(countable, kinds, counts).map(({ id, options, ...choices }) => ({
       ...choices,
+      name: `n-${id}`,
       options: options.map((option) => ({ ...option, href: option.counts && linkTo(option.counts) })),
     })),
     kindNote: kinds.flatMap(({ id, note }) => (counts[id] && note ? [note] : [])).join(""),

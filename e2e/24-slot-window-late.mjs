@@ -2,7 +2,7 @@
 // ふつうに選ぶときは 24-slot-window.mjs。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { timeOf } from "../src/domain/jst.ts";
+import { addDays, timeOf } from "../src/domain/jst.ts";
 import { becomes, fullDate, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
 import { db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
@@ -82,16 +82,45 @@ await step("続けて選んでも、返事の順によらず、最後に選ん�
   }
 });
 
+await step(
+  "返事を待つ間に続けて選んでも、先に選んだものが残る。はじまりを替えると、1 つずつ選んだときと同じように、長さを保つ",
+  async () => {
+    for (const options of [PHONE, WIDE]) {
+      const page = await open(options);
+      await page.goto(PAGE);
+      for (const { names, court, from, to, price } of [
+        { names: ["22:00 3時間", "Cコート"], court: "C", from: 19, to: 22, price: "24,000円" },
+        { names: ["Cコート", "22:00 3時間", "19:30"], court: "C", from: 19.5, to: 22.5, price: "24,000円" },
+        { names: ["19:30", "22:00 3時間"], court: "B", from: 19.5, to: 22, price: "20,000円" },
+        { names: ["20:00 1時間", "21:00 2時間"], court: "B", from: 19, to: 21, price: "16,000円" },
+      ]) {
+        await press(page, "B", 19);
+        const first = await hold(page);
+        for (const name of names) await pick(page, name);
+        const [start, end] = [from, to].map((hour) => `${Math.floor(hour)}:${hour % 1 ? "30" : "00"}`);
+        await total(page, `${start}〜${end} ${price}`);
+        await framed(page, [court], from, to);
+        // 先に選んだものの返事が、後から来ても変わらない
+        await Promise.all([page.waitForResponse(`${PAGE}?*`), first()]);
+        await page.waitForTimeout(100);
+        await total(page, `${start}〜${end} ${price}`);
+        await dismiss(page);
+      }
+      await page.context().close();
+    }
+  },
+);
+
 /** 枠が埋まる */
-const fill = (court, hour) =>
+const fill = (court, hour, date = day) =>
   db
     .prepare(
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, 'hayase', ?, ?, ?, '')`,
     )
     .run(
-      `hayase-${court}-${hour}`,
+      `hayase-${court}-${date}-${hour}`,
       `hayase-${court}`,
-      ...[hour, hour + 2].map((time) => timeOf(day, time * 60).toISOString()),
+      ...[hour, hour + 2].map((time) => timeOf(date, time * 60).toISOString()),
     );
 await step("選んでいる枠が先に埋まったら、1 分以内に、窓の中で知らせる。押したときに埋まっていても、同じ", async () => {
   for (const { options, court, hour } of [
@@ -150,6 +179,38 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
     await page.context().close();
   }
 });
+
+await step(
+  "空きが無いときに開いた窓でも、空きが出て選ばれたコートと長さは、その後に埋まったら、窓の中で知らせる",
+  async () => {
+    const date = addDays(today, 4);
+    for (const { options, hour, start } of [
+      // さがす画面の時刻から開いたとき（コートは決まっていない）と、表の ○ を押したとき
+      { options: PHONE, hour: 10, start: (page) => page.goto(`${PAGE}?date=${date}&start=600`) },
+      { options: WIDE, hour: 14, start: (page) => cell(page, "A", 14, date).click() },
+    ]) {
+      const page = await open(options);
+      await page.clock.install();
+      await page.goto(PAGE);
+      for (const court of ["A", "B", "C"]) fill(court, hour, date);
+      await start(page);
+      const alert = sheet(page).getByRole("alert");
+      await becomes(alert, "この時間は、空いていません。表から、ほかの時間を選んでください。");
+      db.exec(`DELETE FROM "courtUse" WHERE "id" LIKE 'hayase-_-${date}-%'`);
+      await wait(page, 60);
+      await total(page, `${hour}:00〜${hour + 2}:00 16,000円`);
+      assert.equal(await alert.count(), 0);
+      fill("A", hour + 1, date);
+      await wait(page, 60);
+      await total(page, `${hour}:00〜${hour + 1}:00 8,000円`);
+      await sheet(page)
+        .getByRole("heading", { name: `${fullDate(date)} Aコート`, exact: true })
+        .waitFor();
+      assert.equal(await textOf(alert), `選んだ長さでは借りられないので、おわりを ${hour + 1}:00 にしました。`);
+      await page.context().close();
+    }
+  },
+);
 
 await step(
   "JavaScript を切ったとき、読み込めなかったとき、取り直せなかったときは、同じ内容が普通のページで開く",

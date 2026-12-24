@@ -58,7 +58,7 @@ test("表のイベントを押しても、イベントのページでも、同�
       /この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消すと、キャンセル料が 750円（50%）かかります。/,
     );
     // 選び直すと、もう一方の種類の人数を保ったまま、同じ画面が開き直す
-    const [, student = ""] = text.split('id="pick-student"');
+    const [, student = ""] = text.split('id="pick-n-student"');
     const two = await guest.get(linkOf(student, "2人"));
     assert.deepEqual(picks(two.text)[1], ["学生 1人 1,000円", "0人", "1人", "＊2人", "3人", "4人", "×5人"]);
     assert.equal(total(two.text), "合計 3人 3,500円");

@@ -146,7 +146,8 @@ await step(
     const url = `${B}/?show=event&date=${DAY}`;
     await phone.goto(url);
     await phone.locator("ul.cards > li", { hasText: NIGHT }).getByRole("link").click();
-    await phone.waitForURL(`${B}/f/near-koto/events/${encodeURIComponent(`near-koto-${NIGHT}`)}`);
+    const page = `/f/near-koto/events/${encodeURIComponent(`near-koto-${NIGHT}`)}`;
+    await phone.waitForURL(({ pathname }) => pathname === page);
     assert.equal(await phone.locator("h1").innerText(), NIGHT);
     assert.match(await textOf(phone.locator("main")), /^しおかぜコート ?› ?イベント .*あと 3 人で開催/);
     assert.match(await textOf(phone.locator("#entry")), /^申し込む .* 合計 1人 1,500円 この内容で進む/);

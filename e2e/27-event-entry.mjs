@@ -148,7 +148,7 @@ await step(
 await step("イベントの一覧から開くページでも、同じように選べる。何度選んでも、1 回で一覧に戻れる", async () => {
   await phone.goto(`${PAGE}/events`);
   await phone.getByRole("link", { name: "エンジョイ個サル" }).tap();
-  await phone.waitForURL(B + pageOf(PICKUP));
+  await phone.waitForURL(({ pathname }) => pathname === pageOf(PICKUP));
   await phone.evaluate(() => {
     window.isSamePage = true;
   });

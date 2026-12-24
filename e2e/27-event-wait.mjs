@@ -159,7 +159,7 @@ await step("会員も、イベントのページから登録できる。登録�
   await wide.goto(`${PAGE}/events`);
   assert.match(await textOf(wide.locator(`.cards a[href="${pageOf(PICKUP)}"]`)), / 空きを待てます$/);
   await wide.locator(`.cards a[href="${pageOf(PICKUP)}"]`).click();
-  await wide.waitForURL(B + pageOf(PICKUP));
+  await wide.waitForURL(({ pathname }) => pathname === pageOf(PICKUP));
   assert.match(await textOf(wide.locator("dl").first()), / 申し込み 4 \/ 4人 キャンセル待ち 1 組 /);
   await pick(wide, "一般 1人 1,500円", "3人");
   await wide.getByText("合計 3人").waitFor();
