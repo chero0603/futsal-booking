@@ -406,6 +406,9 @@ test("退会した会員のアドレスを、後で別の人が使っても、�
     for (const tenantId of ["t1", "t2"]) assert.equal(await ownBookings.ahead(tenantId, again, NOW), 0);
     assert.equal(await ownBookings.contact(again), null);
   }
+  // 退会した人が電話で予約し、スタッフが別の人のアドレスを入れてしまっても、その人には、名前と電話番号を出さない
+  await enter(db, 12, HANAKO.email);
+  assert.equal(await ownBookings.contact(HANAKO), null);
 });
 
 test("確かめていないアドレスの会員が退会しても、同じアドレスのほかの行は、そのままにする", async () => {

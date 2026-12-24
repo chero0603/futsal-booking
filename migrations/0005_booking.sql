@@ -44,11 +44,12 @@ create index "booking_customer" on "booking" ("tenantId", "customerId");
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、アドレスを消す。残すと、その
--- アドレスを後で使う別の人のものになり、前の予約と連絡先が見えてしまう。登録の途中で作り損ねた会員を消すときは、先に
+-- アドレスを後で使う別の人のものになり、前の予約と連絡先が見えてしまう。後からスタッフが、この行に別のアドレスを入れても、その
+-- アドレスの人が自分で入れた名前と電話番号とはみなさない（"bySelf"）。登録の途中で作り損ねた会員を消すときは、先に
 -- 「確かめていない」に戻して、ここで消えないようにする（src/infra/signup-completion.ts）
 create trigger "customer_forget" before delete on "user"
 begin
-  update "customer" set "userId" = null, "email" = null
+  update "customer" set "userId" = null, "email" = null, "bySelf" = 0
     where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
 end;
 
