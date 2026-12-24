@@ -36,7 +36,8 @@ export type Services = {
   cookies: SealedCookies;
   /** Turnstile（ボット対策）の確認。秘密鍵が無ければ常に通す */
   verifyTurnstile: (token: string) => Promise<boolean>;
-  sendMail: (mail: Mail) => Promise<void>;
+  /** 確認コードの代わりのお知らせを、確認コードと同じ上限で、その場で送る（src/http/send-code.ts） */
+  sendCodeMail: (mail: Mail) => Promise<void>;
   /** 確認コードの送信と照合の結果を、誰のコードか（会員・管理者・スタッフ）ごとに匿名で数える（src/infra/security-metrics.ts） */
   countFor: CountFor;
 };

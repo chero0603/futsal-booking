@@ -266,6 +266,27 @@ test("ほかの会員のメールアドレスを入力したとき: 画面は同
   }
 });
 
+test("ほかの会員のメールアドレスを入力したとき: 送り先が不調でも、お知らせの送り直しと打ち切りは、確認コードと同じ（応答の時間から、会員かどうかを分からせない）", async (t) => {
+  t.mock.method(console, "error", () => {});
+  /** SES が 503 を返し続けるとき、email を入力した画面の応答と、外に送った回数と、かけた時間の上限 */
+  async function attempt(email: string) {
+    t.mock.timers.reset();
+    const { app, tab } = await signingUp(t, LINE);
+    addMember(app);
+    app.bindings.config.mail = { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" };
+    app.bindings.secrets.ses = { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" };
+    const down = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 503 }));
+    const limits = t.mock.method(AbortSignal, "timeout");
+    const { status, errors } = screen(await tab.post("/signup", { ...FORM, email }));
+    down.mock.restore();
+    limits.mock.restore();
+    return { status, errors, sent: down.mock.callCount(), limits: limits.mock.calls.map((call) => call.arguments[0]) };
+  }
+  const code = await attempt(NEW);
+  assert.deepEqual([code.status, code.sent, code.limits], [400, 3, [5000]]);
+  assert.deepEqual(await attempt(TARO), code);
+});
+
 test("ほかの会員のメールアドレスを入力したとき: お知らせのために作ったコードが合っても、違うコードと同じ文を出す（会員かどうかを分からせない）", async (t) => {
   const { app, tab } = await signingUp(t, LINE);
   addMember(app);
