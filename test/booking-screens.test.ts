@@ -564,7 +564,7 @@ test("予約の完了の画面を開けるのは、予約した本人だけ", as
   await signIn(app, other, "jiro@example.jp");
   assert.equal((await other.get(path)).status, 404);
   assert.equal((await tab.get(`${path}x`)).status, 404);
-  assert.equal((await guest.get(path)).location, "/login?next=%2Freservations");
+  assert.equal((await guest.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
   addTenant(app, "t2", "やま");
   app.db.exec(`UPDATE "facility" SET "slug" = 'yama', "publishedAt" = 'x' WHERE "tenantId" = 't2'`);
   assert.equal((await tab.get(path.replace("umi", "yama"))).status, 404, "ほかの施設の URL");

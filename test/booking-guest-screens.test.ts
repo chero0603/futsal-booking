@@ -11,13 +11,13 @@ import { at, BOOK, book, enter, FORM, LOGIN, taken, termsOf, umi } from "./reser
 
 const GUEST = "hanako@example.jp";
 const NEXT = LOGIN.slice("/login".length);
-/** 予約した後の画面を、本人を確かめずに開いたとき。確かめると、予約の一覧へ移る */
-const LIST_LOGIN = "/login?next=%2Freservations";
+/** 予約した後の画面（path）を、本人を確かめずに開いたとき */
+const loginTo = (path: string) => `/login?${new URLSearchParams({ next: path })}`;
 
 /** メールのコードで、本人を確かめる。返すのは、確かめた後に移る画面 */
-async function identify(app: App, tab: Tab, email = GUEST) {
-  await tab.post(`/login/email${NEXT}`, { email });
-  return (await tab.post(`/login/email/verify${NEXT}`, { otp: lastCode(app) })).location;
+async function identify(app: App, tab: Tab, email = GUEST, next = NEXT) {
+  await tab.post(`/login/email${next}`, { email });
+  return (await tab.post(`/login/email/verify${next}`, { otp: lastCode(app) })).location;
 }
 
 test("会員でない人は、メールのコードを確かめるだけで、会員登録をせずに、選んだ枠を予約できる", async (t) => {
@@ -70,13 +70,13 @@ test("確かめてから 1 時間で切れる。切れた後は、もう一度�
   t.mock.timers.setTime(NOW.getTime() + 60 * MINUTE - 1);
   assert.deepEqual([(await tab.get(NOON)).status, (await tab.get(path)).status, await taken(tab)], [200, 200, mine]);
   t.mock.timers.setTime(NOW.getTime() + 60 * MINUTE);
-  const login = `/login?${new URLSearchParams({ next: NOON })}`;
-  assert.equal((await tab.get(NOON)).location, login);
-  assert.equal((await tab.post(NOON, FORM)).location, login);
-  assert.equal((await tab.get(path)).location, LIST_LOGIN);
+  assert.equal((await tab.get(NOON)).location, loginTo(NOON));
+  assert.equal((await tab.post(NOON, FORM)).location, loginTo(NOON));
+  const back = (await tab.get(path)).location ?? "";
+  assert.equal(back, loginTo(path));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
   assert.equal(rows(app, "booking").length, 1);
-  await identify(app, tab);
+  assert.equal(await identify(app, tab, GUEST, back.slice("/login".length)), path, "確かめると、見ていた予約へ戻る");
   assert.deepEqual([(await tab.get(path)).status, await taken(tab)], [200, mine]);
 });
 
@@ -106,7 +106,7 @@ test("予約を見られるのは、同じアドレスを確かめた人だけ�
   const { location } = await comeBack(draft, "google", (await draft.post(`/login/google${NEXT}`)).location);
   assert.equal((await draft.get(location ?? "")).location, "/signup");
   assert.equal((await draft.get(BOOK)).location, LOGIN);
-  assert.equal((await draft.get(path)).location, LIST_LOGIN);
+  assert.equal((await draft.get(path)).location, loginTo(path));
 });
 
 test("会員登録が途中で失敗しても、登録なしで入れた予約は、本人のもののまま", async (t) => {
@@ -141,7 +141,7 @@ test("ログアウトすると、同じ端末で先に登録なしで確かめ�
   await signIn(app, tab, "taro@example.jp");
   assert.equal((await tab.get(path)).status, 404, "ログイン中は、ログインした会員として見る");
   assert.equal((await tab.post("/logout")).location, "/");
-  assert.equal((await tab.get(path)).location, `/login?${new URLSearchParams({ next: "/reservations" })}`);
+  assert.equal((await tab.get(path)).location, loginTo(path));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
   assert.deepEqual(rows(app, "verification"), []);
 });

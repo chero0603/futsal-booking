@@ -19,7 +19,6 @@ import {
   memberOf,
   onFacility,
   phoneLink,
-  RESERVATIONS_LOGIN,
   type Slot,
   slotQuery,
   type Visitor,
@@ -216,7 +215,7 @@ booking.get(
   "/f/:slug/booked/:id",
   onFacility(async (c, facility) => {
     const who = await visitorOf(c);
-    if (!who) return c.redirect(RESERVATIONS_LOGIN);
+    if (!who) return c.redirect(withNext("/login", c.req.path));
     const isGuest = who.userId === null;
     const booked = await c.var.store.ownBookings.find(c.req.param("id") ?? "", who);
     if (booked?.tenantId !== facility.tenantId) return c.notFound();

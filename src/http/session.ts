@@ -21,10 +21,13 @@ export async function getSession(c: C): Promise<Session | null> {
 /** 予約の一覧の画面 */
 export const RESERVATIONS = "/reservations";
 
-/** URL の next。予約を確かめる画面と、予約の一覧のほかは受け付けない（オープンリダイレクト防止） */
+/** 予約を確かめる画面と、予約が入った後の画面 */
+const BOOKING = /^\/f\/[a-z0-9-]+\/(book\?[\w=&%-]*|booked\/[\w-]+)$/;
+
+/** URL の next。予約を確かめる画面・予約が入った後の画面・予約の一覧のほかは受け付けない（オープンリダイレクト防止） */
 export function nextOf(c: C) {
   const next = c.req.query("next");
-  return next && (next === RESERVATIONS || /^\/f\/[a-z0-9-]+\/book\?[\w=&%-]*$/.test(next)) ? next : null;
+  return next && (next === RESERVATIONS || BOOKING.test(next)) ? next : null;
 }
 
 /** path に、query と next を付けた URL */
