@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { STILL, staffMail } from "./browser.mjs";
-import { addFacility, fullDate, openAs, openCourts, PHONE, press, watch, WIDE } from "./facility.mjs";
+import { addFacility, fullDate, openAs, openCourts, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
 import { B, db, log, one, resetThrottle } from "./harness.mjs";
 import { codeOf, step } from "./helpers.mjs";
 
@@ -55,7 +55,6 @@ const middle = hours[5];
 const past = addBooking(yesterday, "A", 19, 21, "高橋 一", "きのうのチーム");
 
 const row = (page, id) => page.locator(`#b-${id}`);
-const textOf = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim();
 const saved = (id) => {
   const { status, cancelFee } = one('SELECT "status", "cancelFee" FROM "booking" WHERE "id" = ?', id);
   return [status, cancelFee];

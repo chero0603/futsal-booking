@@ -148,9 +148,11 @@ ${v.hasNext ? html`<p><a href="${pageLink(v.page + 1)}">前の記録</a></p>` : 
 ${homeLink}`;
 };
 
-/** 会員の検索。members の連絡先は伏せた形で渡す */
+/** 会員の検索。members の連絡先は伏せた形で渡す。お名前は無ければ空、電話番号は無ければ null */
 export const membersBody = (v: {
-  members: { id: string; email: string; phone: string; name: string; suspended: boolean }[] | null;
+  members:
+    | { id: string; username: string; name: string; email: string; phone: string | null; suspended: boolean }[]
+    | null;
 }): Html => html`
 <h1>会員</h1>
 <form method="post" action="/admin/members" class="stack">
@@ -165,7 +167,7 @@ ${
     : v.members.length
       ? html`<section><ul class="rows">${v.members.map(
           (m) =>
-            html`<li><div><a href="/admin/members/${m.id}">${m.name}</a>${m.suspended ? SUSPENDED_TAG : ""}<p class="small">${m.email}　${m.phone}<br>ID: ${m.id}</p></div></li>`,
+            html`<li><div><a href="/admin/members/${m.id}">${m.username}</a>${m.suspended ? SUSPENDED_TAG : ""}<p class="small">${m.name || "お名前なし"}<br>${m.email}　${m.phone ?? "電話番号なし"}<br>ID: ${m.id}</p></div></li>`,
         )}</ul></section>`
       : html`<p>見つかりませんでした。</p>`
 }
@@ -196,6 +198,7 @@ ${textField(SUSPEND_REASON, reason, errors)}
 export const memberBody = (v: {
   member: {
     id: string;
+    username: string;
     name: string;
     email: string;
     emailVerified: boolean;
@@ -213,9 +216,10 @@ export const memberBody = (v: {
 }): Html => {
   const base = `/admin/members/${v.member.id}`;
   return html`
-<h1>${v.member.name}${v.member.suspended ? SUSPENDED_TAG : ""}</h1>
+<h1>${v.member.username}${v.member.suspended ? SUSPENDED_TAG : ""}</h1>
 ${alert(v.notice, v.failed ? "error" : "info")}${errorSummary(v.errors)}
 <dl>
+<dt>お名前</dt><dd>${v.member.name || "お名前は登録されていません"}</dd>
 <dt>メールアドレス</dt><dd>${v.member.email}${v.member.emailVerified ? "" : html`<span class="tag">未確認</span>`}</dd>
 <dt>携帯電話番号</dt><dd>${v.member.phone ?? "電話番号は登録されていません"}</dd>
 <dt>登録日時</dt><dd>${v.member.createdAt}</dd>
@@ -231,7 +235,7 @@ ${textField(FIELDS.reason, v.reason, v.errors)}
 ${
   v.member.phone
     ? html`<section><h2>電話番号を外す</h2>
-<p class="small">ほかの方が使っている番号だと分かったときに使います。外すと、確認済みのアドレスに知らせ、会員は次にログインしたときに電話番号を入力します。</p>
+<p class="small">ほかの方が使っている番号だと分かったときに使います。外すと、確認済みのアドレスに知らせます。会員は、電話番号の登録が無いまま使えます。</p>
 <form method="post" action="${base}/phone/remove" class="stack" novalidate>
 ${textField(PHONE_REASON, v.phoneReason, v.errors)}
 <button type="submit" class="btn btn-danger">電話番号を外す</button>

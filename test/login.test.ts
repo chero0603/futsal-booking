@@ -84,13 +84,7 @@ test("ログイン中に、登録の操作を断られたとき: 処理が進ん
   const app = startApp(t);
   const done = app.browser();
   await signIn(app, done, "hanako@example.jp");
-  await done.post("/signup", {
-    familyName: "佐藤",
-    givenName: "花子",
-    familyNameKana: "サトウ",
-    givenNameKana: "ハナコ",
-    phone: "07020000001",
-  });
+  await done.post("/signup", { username: "はなこ" });
   const finished = await done.get("/login?error=signup_busy");
   assert.equal(screen(finished).heading, "会員登録は完了しています");
   assert.match(finished.text, /<p>登録が先に済んだため、受け付けられませんでした。<\/p>/);
@@ -118,9 +112,8 @@ test("ログアウトすると、ログイン状態と Cookie が消える", asy
   assert.equal(tab.cookies.has("better-auth.session_token"), false);
 });
 
-test("トップと、メールアドレスの送り先を開き直したときは、ログイン画面へ。メールを送れない設定なら受け付けない", async (t) => {
-  const tab = startApp(t).browser();
-  for (const path of ["/", "/login/email"]) assert.equal((await tab.get(path)).location, "/login", path);
+test("メールアドレスの送り先を開き直したときは、ログイン画面へ。メールを送れない設定なら受け付けない", async (t) => {
+  assert.equal((await startApp(t).browser().get("/login/email")).location, "/login");
   const off = startApp(t, { config: { mail: { transport: "off" } } });
   assert.equal((await off.browser().post("/login/email", { email: TARO })).location, "/login");
   assert.deepEqual(off.mails(), []);

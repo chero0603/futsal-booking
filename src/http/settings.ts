@@ -64,7 +64,7 @@ export const settingsPage = (c: C, o: OpenedSettings, tab: TabPath, content: Htm
   const { facility } = o;
   const done = c.req.query("done") ?? "";
   const missing: { path: TabPath; label: string }[] = [];
-  if (!facility.slug) missing.push({ path: "", label: "施設の案内（アドレス・住所・電話番号）" });
+  if (!facility.slug) missing.push({ path: "", label: "施設の案内（アドレス・市区町村・住所・電話番号）" });
   if (facility.courts.every((court) => court.hidden)) missing.push({ path: "/courts", label: "コート（1 面から）" });
   const body = settingsBody({
     base: o.base,

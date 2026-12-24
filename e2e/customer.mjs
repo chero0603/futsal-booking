@@ -3,13 +3,26 @@ import { chromium } from "playwright";
 import { setTimeout as sleep } from "node:timers/promises";
 import { A, NEW_EMAIL, PHONE_A2, mails, waitMail } from "./helpers.mjs";
 import { B, log } from "./harness.mjs";
+
 /** お客様情報の編集の画面を開き、保存に要る版を読む */
-export async function revision(client) {
+async function revision(client) {
   const page = await client.get("/mypage?edit=customer");
   const match = page.text.match(/name="revision" value="([a-f0-9]+)"/);
   assert.ok(match);
   return match[1];
 }
+
+/** マイページの「お客様情報」を保存する（渡さない項目は、空＝登録なし） */
+export const saveCustomer = async (client, values) =>
+  client.post("/mypage/customer", {
+    familyName: "",
+    givenName: "",
+    familyNameKana: "",
+    givenNameKana: "",
+    phone: "",
+    revision: await revision(client),
+    ...values,
+  });
 
 export async function changeCustomer() {
   const values = {
@@ -125,21 +138,6 @@ export async function cancelCustomer() {
   } finally {
     await browser.close();
   }
-}
-
-export async function rejectDuplicate(J, names, TAKEN) {
-  const before = (await J.get("/api/me")).text;
-  const rejected = await J.post("/mypage/customer", {
-    ...names,
-    revision: await revision(J),
-    familyName: "佐藤",
-    phone: PHONE_A2.input,
-  });
-  assert.equal((await J.get("/api/me")).text, before);
-  assert.equal(rejected.status, 400);
-  assert.match(rejected.text, TAKEN);
-  assert.match((await J.get("/mypage")).text, /鈴木 次郎/);
-  return rejected;
 }
 
 async function checkCustomerButtons(page) {

@@ -1,6 +1,6 @@
 // 画面で使う入力欄の定義（ラベル・決まり・ヒント・自動入力）と、送られた値の確かめ。HTML にするのは views/fields.ts
 import { z } from "zod";
-import { type FieldRule, fieldError } from "../domain/fields.ts";
+import { type FieldRule, fieldError, normalizeField } from "../domain/fields.ts";
 
 /** 誤りに添える案内のリンク（お問い合わせ先など）。text のあとに、label のリンクを続ける */
 export type ErrorHelp = { text: string; href: string; label: string };
@@ -19,6 +19,8 @@ export type FieldSpec = {
   maxlength?: number;
   /** 確認コードの欄（文字を広げて見やすくする） */
   code?: boolean;
+  /** 空のままでもよい欄 */
+  optional?: true;
 };
 
 const KANA_HINT = "ひらがなで入力しても、カタカナに直します";
@@ -39,6 +41,7 @@ export const FIELDS = {
     hint: "例：山田",
     autocomplete: "family-name",
     maxlength: 30,
+    optional: true,
   },
   givenName: {
     id: "givenName",
@@ -47,6 +50,7 @@ export const FIELDS = {
     hint: "例：太郎",
     autocomplete: "given-name",
     maxlength: 30,
+    optional: true,
   },
   familyNameKana: {
     id: "familyNameKana",
@@ -54,6 +58,7 @@ export const FIELDS = {
     rule: "kana",
     hint: `例：ヤマダ。${KANA_HINT}`,
     maxlength: 30,
+    optional: true,
   },
   givenNameKana: {
     id: "givenNameKana",
@@ -61,6 +66,7 @@ export const FIELDS = {
     rule: "kana",
     hint: `例：タロウ。${KANA_HINT}`,
     maxlength: 30,
+    optional: true,
   },
   tenantName: {
     id: "name",
@@ -94,6 +100,7 @@ export const FIELDS = {
     type: "tel",
     autocomplete: "tel-national",
     inputmode: "tel",
+    optional: true,
   },
   otp: {
     id: "otp",
@@ -113,9 +120,10 @@ export const errorOn = (field: string, message: string | null): FieldError[] => 
 /** 欄に結び付かない誤り（送信の失敗など。message が null なら誤りなし） */
 export const pageError = (message: string | null): FieldError[] => (message ? [{ field: null, message }] : []);
 
-/** 送られた値を、欄の決まりで確かめる。誤りのある欄だけを返す */
+/** 送られた値を、欄の決まりで確かめる（任意の欄は、空なら確かめない）。誤りのある欄だけを返す */
 export const checkFields = (specs: FieldSpec[], values: Record<string, string>): FieldError[] =>
   specs.flatMap((s) => {
+    if (s.optional && !normalizeField(s.rule, values[s.id])) return [];
     const message = fieldError(s.rule, s.label, values[s.id]);
     return message ? [{ field: s.id, message }] : [];
   });

@@ -1,8 +1,8 @@
 // お客さんとコートの予約の、DB の読み書き（migrations/0005_booking.sql、src/infra/db/bookings.ts・customers.ts）。
-// 同じ枠の取り合いは test/court-use-db.test.ts。決まりは docs/booking.md「予約」
+// 同じ枠の取り合いは test/court-use-db.test.ts、会員が自分で入れる予約は test/customer-db.test.ts。決まりは docs/booking.md「予約」
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
+import { booked, booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001", email: null };
 const MAIL = { ...TARO, email: "taro@example.jp" };
@@ -85,7 +85,8 @@ test("同じアドレスのお客さんは 1 行のまま。名前と電話番�
   await add(11, { ...MAIL, name: "山田 花子", phone: "09000000002" });
   // アプリを通さずに足しても、2 行めはデータベースが断る
   const copy = db.prepare(
-    `INSERT INTO "customer" SELECT 'copy', "tenantId", "email", "name", "phone", "createdAt" FROM "customer"`,
+    `INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "createdAt")
+       SELECT 'copy', "tenantId", "email", "name", "phone", "createdAt" FROM "customer"`,
   );
   assert.throws(() => copy.run(), /UNIQUE/);
   assert.deepEqual(rows("customer", "email", "name", "phone"), [["taro@example.jp", "山田 花子", "09000000002"]]);
@@ -116,7 +117,7 @@ test("アドレスを聞いていないお客さんは、電話番号と名前�
   const known = ["山田 太郎", "09000000001", "taro@example.jp"];
   assert.deepEqual((await add({ email: "taro@example.jp" }))[0], known);
   assert.equal(rows("customer").length, 3);
-  // アドレスのある行は、番号と名前が同じだけでは使わない
+  // アドレスのある行の予約は、そのアドレスの持ち主に見えるので、番号と名前だけでは使わない
   for (let i = 0; i < 2; i++) {
     const saved = await add();
     assert.deepEqual([saved.length, saved[0], saved.at(-1)], [4, known, first]);
@@ -343,8 +344,6 @@ const after = (status: "booked" | "arrived" | "noShow", cancelFee: number | null
   cancelFee,
   detail: `${status} ${cancelFee}`,
 });
-/** 操作する人が見ていた、受付の前の予約 */
-const booked = (id: string, version = 1) => ({ id, version, ...after("booked") });
 
 test("受付の操作は、見ていた状態のままのときだけ書き込み、記録を残す。ほかの施設の予約は変えない", async () => {
   const { bookings, taken, rows } = facilityDb();
@@ -356,7 +355,7 @@ test("受付の操作は、見ていた状態のままのときだけ書き込�
     { ...before, ...after("noShow", 0) },
   ];
   assert.equal(await bookings.visit("t2", before, arrived, STAFF), false);
-  assert.equal(await bookings.visit("t1", arrived, before, STAFF), false);
+  assert.equal(await bookings.visit("t1", arrived, after("booked"), STAFF), false);
   assert.equal(await bookings.visit("t1", booked(id, 2), arrived, STAFF), false, "見ていた後に、直されている");
   assert.deepEqual(rows("booking", "status", "cancelFee"), [
     ["booked", null],
@@ -365,7 +364,11 @@ test("受付の操作は、見ていた状態のままのときだけ書き込�
   assert.equal(await bookings.visit("t1", before, noShow, STAFF), true);
   // 版が進むので、直している途中の人の内容では、上書きされない
   assert.equal(await bookings.visit("t1", { ...before, version: 2 }, arrived, STAFF), false, "見ていた状態と違う");
-  assert.equal(await bookings.visit("t1", { ...free, version: 2 }, before, STAFF), false, "キャンセル料が違う");
+  assert.equal(
+    await bookings.visit("t1", { ...free, version: 2 }, after("booked"), STAFF),
+    false,
+    "キャンセル料が違う",
+  );
   assert.equal(await bookings.visit("t1", noShow, free, STAFF), false, "見ていた版と違う");
   assert.equal(await bookings.visit("t1", { ...noShow, version: 2 }, free, STAFF), true);
   assert.deepEqual(rows("booking", "status", "cancelFee", "version"), [

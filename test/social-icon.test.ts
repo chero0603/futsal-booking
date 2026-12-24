@@ -23,13 +23,7 @@ const PROFILE = {
     picture: PICTURE.google,
   },
 } as const;
-const FORM = {
-  familyName: "佐藤",
-  givenName: "花子",
-  familyNameKana: "サトウ",
-  givenNameKana: "ハナコ",
-  phone: "07020000001",
-};
+const FORM = { username: "はなこ", email: "hanako@example.jp" };
 
 /** 画像の配信元への要求（URL と、fetch に渡した転送の扱い・打ち切りの合図） */
 type ImageRequest = { url: string; redirect: RequestRedirect | undefined; signal: AbortSignal | null | undefined };
@@ -74,7 +68,7 @@ async function signUpWith(app: App, tab: Tab, provider: Provider, preview = fals
   } else {
     assert.doesNotMatch(form.text, /のアイコンを使います|src="\/signup\/icon"/);
   }
-  const values = { ...FORM, email: "hanako@example.jp", ...(version ? { iconVersion: version } : {}) };
+  const values = { ...FORM, ...(version ? { iconVersion: version } : {}) };
   assert.equal((await tab.post("/signup", values)).location, "/signup/verify");
   return tab.post("/signup/verify", { otp: lastCode(app) });
 }
@@ -179,10 +173,9 @@ for (const provider of ["line", "google"] as const) {
         await comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
         const old = [...app.icons.keys()][0];
         assert.ok(old);
-        const fields = { ...FORM, email: "hanako@example.jp" };
         const sent = remove
-          ? await tab.post("/signup", { ...fields, removeIcon: "1" })
-          : await tab.upload("/signup", { ...fields, icon: new File([PNG, "new"], "new.png") });
+          ? await tab.post("/signup", { ...FORM, removeIcon: "1" })
+          : await tab.upload("/signup", { ...FORM, icon: new File([PNG, "new"], "new.png") });
         assert.equal(sent.location, "/signup/verify");
         assert.ok(!app.icons.has(old));
         assert.doesNotMatch((await tab.get("/signup")).text, /のアイコンを使います/);

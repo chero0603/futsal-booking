@@ -69,13 +69,13 @@
 | `GET` `/staff/t/:id/closures/:useId` | 休業の ID（この施設のものだけ）、`?view`・`?done`（上と同じ） | 休業（日時・コート・理由）と、台帳 | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/closures/:useId/edit` | 休業の ID（この施設のものだけ）、表で動かしたときの URL の `date`・`start`・`end`・`court`。フォームは、日付・時間・コート・理由、開いたときの中身、押したボタン（`do`） | 休業を直す欄と、台帳。直したら休業の画面へ。誤り・ふさがっている時間・ほかの人が先に直した休業は 400。無いコートと、やめた休業は 404 | なし | 操作の記録（変わった所。理由は、変えたことだけ） | なし |
 | `POST` `/staff/t/:id/closures/:useId/remove` | 休業の ID（この施設のものだけ）、押したボタンの値（見ていた中身と、まとめてやめるなら面の数） | 台帳へ。見ている間に変わっていれば、やめずに 400 で同じ画面 | なし | 操作の記録（休業をやめる） | なし |
-| `GET` `POST` `/staff/t/:id/settings` | 施設の ID、`?done`（決まったコードだけを文に引く）。保存は、ページのアドレス・紹介文・住所・行き方・電話番号 | 施設の案内と公開の状態。保存したら同じ画面へ。誤りがあれば 400 で同じ画面（この下の設定も同じ）。代表者・管理者でなければ 403、所属していないか停止中なら 404（この下のすべてで同じ） | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings` | 施設の ID、`?done`（決まったコードだけを文に引く）。保存は、ページのアドレス・紹介文・市区町村（名前か読み。選択肢から選んだときは番号）・住所・行き方・電話番号 | 施設の案内と公開の状態。保存したら同じ画面へ。誤りがあれば 400 で同じ画面（この下の設定も同じ）。代表者・管理者でなければ 403、所属していないか停止中なら 404（この下のすべてで同じ） | なし | なし | なし |
 | `GET` `/staff/t/:id/settings/staff` | `?done`（同上） | スタッフ（名前・メールアドレス・役割・残りの日数・最後にログインした日）と参加待ちの招待 | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/staff/invite` | メールアドレス、役割 | `/staff/t/:id/settings/staff` へ。ログインから 10 分を過ぎていれば `/staff/login` へ（取り消し・続ける・役割の変更・解除も同じ） | スタッフへの招待（リンクなし） | 操作の記録（招待）。通知の失敗は共通のイベント | なし |
 | `POST` `/staff/t/:id/settings/staff/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（招待の取り消し） | なし |
 | `GET` `/staff/t/:id/settings/staff/members/:memberId` | 所属の ID（その施設のものだけ） | 役割の変更と解除の画面（名前・メールアドレス・役割）。変えられない人なら `/staff/t/:id/settings/staff` へ | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/staff/members/:memberId/renew` | 所属の ID（その施設の担当者だけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（続ける） | なし |
-| `POST` `/staff/t/:id/settings/staff/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（役割の変更・解除） | なし |
+| `POST` `/staff/t/:id/settings/staff/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id/settings/staff` へ。自分を担当者にするか解除したら `/staff/account` へ | なし | 操作の記録（役割の変更・解除） | なし |
 | `GET` `POST` `/staff/t/:id/settings/booking` | 予約の受け方（刻み・長さ・期間・締め切り・名前を出すか） | 予約の受け方 | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/courts` | コートの名前と説明 | コートの一覧。`POST` はコートを足す | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |

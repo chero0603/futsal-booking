@@ -5,9 +5,7 @@ import { memberChangedMail, type Mail, type MemberChange } from "../domain/mail.
 import { canUseEmailLogin, type LinkedAccount, type Member } from "../domain/member.ts";
 import { deviceCookieName } from "../domain/session.ts";
 import { formatJst } from "../domain/ua.ts";
-import { type PhoneResult, registerPhone } from "../usecases/register-phone.ts";
 import { limitTakenCheck } from "../usecases/taken-check.ts";
-import { recordMemberAction } from "./actor.ts";
 import type { C } from "./context.ts";
 import { clientIp } from "./send-code.ts";
 
@@ -24,18 +22,6 @@ export async function currentDeviceHash(c: C): Promise<string | null> {
 
 /** メールを後ろで送る。失敗しても画面の操作は続ける */
 export const sendLater = (c: C) => (mail: Mail) => c.executionCtx.waitUntil(c.var.queueMail(mail));
-
-/**
- * 電話番号を登録する（src/usecases/register-phone.ts）。登録したときだけ操作の記録に残し、通知のメールは後ろで送る
- */
-export async function applyPhone(c: C, user: Member, phone: string): Promise<PhoneResult> {
-  const result = await registerPhone({ users: c.var.store.users }, user, phone);
-  if (result === "saved") {
-    await recordMemberAction(c, "account.change_phone", user.id);
-    notifyMemberChange(c, user, "電話番号");
-  }
-  return result;
-}
 
 /** 確認済みのメールアドレスへ、変更完了を知らせる */
 export function notifyMemberChange(c: C, user: Member, change: MemberChange, now = new Date()) {

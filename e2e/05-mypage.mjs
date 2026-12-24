@@ -1,5 +1,5 @@
 // e2e の項目: マイページの操作（メールアドレス・お客様情報の変更、ほかの端末のログアウト、案内のページ、ユーザーネームとアイコン）。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
-import { changeCustomer, cancelCustomer, customerHistory, rejectDuplicate, revision } from "./customer.mjs";
+import { changeCustomer, cancelCustomer, customerHistory, saveCustomer } from "./customer.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -7,18 +7,15 @@ import {
   Bdev,
   Client,
   EMAIL,
-  HINT,
   NEW_EMAIL,
   OTHER,
   PHONE_A,
   PHONE_A2,
-  PHONE_ATTRS,
   SUPPORT_HELP,
   UA,
   anon,
-  assertField,
+  assertCustomerFields,
   assertFieldError,
-  assertNameFields,
   codeOf,
   mails,
   step,
@@ -94,17 +91,21 @@ await step("ほかの端末をログアウトする", async () => {
 
 await step("電話番号とお名前の入力チェック（携帯電話の番号だけ）。API からは変えられない", async () => {
   const names = { familyName: "山田", givenName: "太郎", familyNameKana: "ヤマダ", givenNameKana: "タロウ" };
-  const save = async (values) =>
-    A.post("/mypage/customer", { revision: await revision(A), ...names, phone: PHONE_A.input, ...values });
+  const save = async (values) => saveCustomer(A, { ...names, phone: PHONE_A.input, ...values });
   for (const phone of ["03-1234-5678", "090-1234-567", "+1 415 555 0100"]) {
     const r = await save({ phone });
     assert.equal(r.status, 400, phone);
     assertFieldError(r.text, "phone", "携帯電話番号は、070・080・090 で始まる11桁の番号を入力してください。");
   }
-  const bad = await save({ givenName: " ", givenNameKana: "Taro" });
+  // 誤りは、欄ごとにまとめて知らせる。入力した内容は残し、誤りの無い欄には付けない
+  const bad = await save({ givenName: "<太郎>", givenNameKana: "Taro", phone: "03-1234-5678" });
   assert.equal(bad.status, 400);
-  assertFieldError(bad.text, "givenName", "名を入力してください。");
+  assertFieldError(bad.text, "givenName", "名に「&lt;」「&gt;」や制御文字は使えません。");
   assertFieldError(bad.text, "givenNameKana", "メイはカタカナで入力してください。");
+  assertFieldError(bad.text, "phone", "携帯電話番号は、070・080・090 で始まる11桁の番号を入力してください。");
+  assert.match(bad.text, /<input id="phone"[^>]*value="0312345678"/, "電話番号はハイフンを取り除いて戻す");
+  assert.match(bad.text, /<input id="familyName"[^>]*value="山田"/);
+  assert.doesNotMatch(bad.text, /<input id="familyName"[^>]*aria-invalid/);
   for (const field of [{ familyName: "偽名" }, { familyNameKana: "ギメイ" }, { phoneNumber: "09099999999" }]) {
     await A.json("/api/auth/update-user", field);
   }
@@ -114,10 +115,8 @@ await step("電話番号とお名前の入力チェック（携帯電話の番�
 
 await step("電話番号を変える（確認コードは送らず、入力するだけ。登録のメールアドレスに知らせる）", async () => {
   const mark = log.length;
-  assert.equal((await A.get("/phone/change")).location, "/mypage", "番号のある会員は、マイページで変える");
   const form = await A.get("/mypage?edit=customer");
   assert.equal(form.status, 200);
-  assertField(form.text, "phone", HINT.phone, PHONE_ATTRS);
   assert.match(form.text, new RegExp(`id="phone"[^>]*value="${PHONE_A.stored}"`));
   assert.doesNotMatch(form.text, /SMS|コードを送る/);
   await changeCustomer();
@@ -130,51 +129,42 @@ await step("マイページの最近の操作に、ログインと電話番号�
 
 await step("ほかの会員が登録している電話番号は受け付けず、その場で知らせる（前の会員からは外さない）", async () => {
   const J = new Client(UA.windows);
-  await J.startSignUp(OTHER);
-  const TAKEN =
-    /この電話番号は、ほかの会員情報で登録されています。ご自身の別の会員情報で登録した場合は、そちらでログインしてください。/;
-  const names = { familyName: "鈴木", givenName: "次郎", familyNameKana: "スズキ", givenNameKana: "ジロウ" };
-  // 新規登録でも、電話番号の変更でも受け付けない
-  const signup = await J.post("/signup", { ...names, phone: PHONE_A2.input });
-  assert.equal(signup.status, 400);
-  assert.match(signup.text, TAKEN);
-  assert.ok(signup.text.includes(SUPPORT_HELP), "心当たりが無いときのお問い合わせ先を添える");
-  assert.equal(userId(OTHER), undefined, "誤りがあれば会員を作らない");
-  // 確かめる回数は、同じ IP アドレスから 1 時間に 30 回まで
-  db.exec(`UPDATE "throttle" SET "count" = 30 WHERE "key" LIKE 'taken:ip:%'`);
-  const limited = await J.post("/signup", { ...names, phone: "090-3333-1111" });
-  assert.equal(limited.status, 400);
-  assert.match(limited.text, /確認の回数の上限に達しました。/);
-  assert.equal(userId(OTHER), undefined);
-  db.exec(`DELETE FROM "throttle" WHERE "key" LIKE 'taken:ip:%'`);
-  // ほかの番号なら登録できる
-  await J.signUp("鈴木", "次郎", "スズキ", "ジロウ", "090-3333-1111");
-  const mark2 = log.length;
-  const change = await rejectDuplicate(J, names, TAKEN);
-  assert.ok(change.text.includes(SUPPORT_HELP), "電話番号の変更でも、お問い合わせ先を添える");
-  assert.equal(one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(OTHER)).phoneNumber, "09033331111");
-  assert.equal(
-    one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(NEW_EMAIL)).phoneNumber,
-    PHONE_A2.stored,
-    "前の会員からは外さない",
-  );
-  await sleep(500);
-  assert.deepEqual(
-    mails(mark2).filter((mail) => /会員情報を変更しました/.test(mail.subject)),
-    [],
-    "失敗した変更は、操作した本人にも前の持ち主にも知らせない",
-  );
-  // 電話番号の変更でも、確かめる回数は同じ IP アドレスから 1 時間に 30 回まで
-  db.exec(`UPDATE "throttle" SET "count" = 30 WHERE "key" LIKE 'taken:ip:%'`);
-  const changeLimited = await J.post("/mypage/customer", {
-    ...names,
-    revision: await revision(J),
-    phone: "090-3333-2222",
-  });
-  assert.equal(changeLimited.status, 400);
-  assert.match(changeLimited.text, /確認の回数の上限に達しました。/);
-  assert.equal(one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(OTHER)).phoneNumber, "09033331111");
-  db.exec(`DELETE FROM "throttle" WHERE "key" LIKE 'taken:ip:%'`);
+  await J.signUpByEmail(OTHER, "じろう");
+  const me = async () => (await J.get("/api/me")).text;
+  const phoneOf = (email) => one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(email)).phoneNumber;
+  // はじめて登録するときも、登録した番号を変えるときも受け付けない
+  for (const own of [null, "09033331111"]) {
+    if (own) {
+      const saved = log.length;
+      assert.equal((await saveCustomer(J, { phone: own })).location, "/mypage?done=customer#customer");
+      await waitMail((m) => m.to === OTHER && /会員情報を変更しました/.test(m.subject), saved);
+    }
+    const before = await me();
+    const mark = log.length;
+    const taken = await saveCustomer(J, { familyName: "鈴木", phone: PHONE_A2.input });
+    assert.equal(taken.status, 400);
+    assertFieldError(
+      taken.text,
+      "phone",
+      "この電話番号は、ほかの会員情報で登録されています。ご自身の別の会員情報で登録した場合は、そちらでログインしてください。",
+    );
+    assert.ok(taken.text.includes(SUPPORT_HELP), "心当たりが無いときのお問い合わせ先を添える");
+    // 確かめる回数は、同じ IP アドレスから 1 時間に 30 回まで
+    db.exec(`UPDATE "throttle" SET "count" = 30 WHERE "key" LIKE 'taken:ip:%'`);
+    const limited = await saveCustomer(J, { phone: "090-3333-2222" });
+    assert.equal(limited.status, 400);
+    assert.match(limited.text, /確認の回数の上限に達しました。/);
+    db.exec(`DELETE FROM "throttle" WHERE "key" LIKE 'taken:ip:%'`);
+    assert.equal(await me(), before, "ほかの項目も含めて、何も変えない");
+    assert.equal(phoneOf(OTHER), own);
+    assert.equal(phoneOf(NEW_EMAIL), PHONE_A2.stored, "前の会員からは外さない");
+    await sleep(500);
+    assert.deepEqual(
+      mails(mark).filter((mail) => /会員情報を変更しました/.test(mail.subject)),
+      [],
+      "失敗した変更は、操作した本人にも前の持ち主にも知らせない",
+    );
+  }
 });
 
 await step("本人確認の画面に SMS は出さない（メールのコードで確認する）", async () => {
@@ -193,29 +183,34 @@ await step("本人確認の画面に SMS は出さない（メールのコード
   assert.match((await A.get("/mypage?edit=customer")).text, /action="\/mypage\/customer"/);
 });
 
-await step("お客様情報の編集でセイ・メイも変えられる", async () => {
+await step("お客様情報の編集でセイ・メイも変えられる。空にして保存すると、その項目の登録が消える", async () => {
   const form = await A.get("/mypage?edit=customer");
-  assertNameFields(form.text);
+  assertCustomerFields(form.text);
   assert.match(form.text, /id="familyNameKana"[^>]*value="ヤマダ"/);
-  const done = await A.post("/mypage/customer", {
-    revision: await revision(A),
-    phone: PHONE_A2.input,
-    familyName: "山田",
-    givenName: "太郎",
-    familyNameKana: "ﾔﾏﾀﾞ",
-    givenNameKana: "たろー",
-  });
-  assert.equal(done.location, "/mypage?done=customer#customer");
-  const uid = userId(NEW_EMAIL);
-  const kana = one('SELECT "familyNameKana", "givenNameKana" FROM "user" WHERE "id" = ?', uid);
-  assert.deepEqual({ ...kana }, { familyNameKana: "ヤマダ", givenNameKana: "タロー" });
+  const saved = async (values) => {
+    assert.equal((await saveCustomer(A, values)).location, "/mypage?done=customer#customer");
+    const { familyName, givenName, familyNameKana, givenNameKana, phoneNumber } = JSON.parse(
+      (await A.get("/api/me")).text,
+    );
+    return [familyName, givenName, familyNameKana, givenNameKana, phoneNumber];
+  };
+  const names = { familyName: "山田", givenName: "太郎" };
+  assert.deepEqual(await saved(names), ["山田", "太郎", null, null, null]);
+  assert.match((await A.get("/mypage")).text, /<dt>電話番号<\/dt><dd>未登録<\/dd>/);
+  assert.deepEqual(await saved({ ...names, familyNameKana: "ﾔﾏﾀﾞ", givenNameKana: "たろー", phone: PHONE_A2.input }), [
+    "山田",
+    "太郎",
+    "ヤマダ",
+    "タロー",
+    PHONE_A2.stored,
+  ]);
 });
 
 await step("スマホのマイページでお客様情報の編集をキャンセルし、メール変更へ進む", cancelCustomer);
 
-await step("公開プロフィールで本人確認なしにユーザーネームを登録・変更・削除する", async () => {
+await step("公開プロフィールで、本人確認なしにユーザーネームを変える。必須なので、空では保存できない", async () => {
   const username = async () => JSON.parse((await A.get("/api/me")).text).username;
-  assert.equal(await username(), null);
+  assert.equal(await username(), "たろう");
   assert.match((await A.get("/mypage")).text, /action="\/mypage\/public-profile"/);
   for (const value of ["星 ⭐", "猫"]) {
     assert.equal(
@@ -225,16 +220,15 @@ await step("公開プロフィールで本人確認なしにユーザーネー�
     assert.equal(await username(), value);
     assert.ok((await A.get("/mypage")).text.includes('value="' + value + '"'));
   }
-  const bad = await A.post("/mypage/public-profile", { username: "<猫>" });
-  assert.equal(bad.status, 400);
-  assertFieldError(
-    bad.text,
-    "username",
-    "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。",
-  );
-  assert.equal(await username(), "猫");
-  assert.equal((await A.post("/mypage/public-profile", { username: "" })).status, 302);
-  assert.equal(await username(), null);
+  for (const [value, message] of [
+    ["<猫>", "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。"],
+    [" ", "ユーザーネームを入力してください。"],
+  ]) {
+    const bad = await A.post("/mypage/public-profile", { username: value });
+    assert.equal(bad.status, 400);
+    assertFieldError(bad.text, "username", message);
+    assert.equal(await username(), "猫");
+  }
 });
 /** ログイン中の本人のアイコンの URL のパス（未設定なら null） */
 const iconPathOf = async (client) => {

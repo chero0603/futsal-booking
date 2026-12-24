@@ -4,7 +4,7 @@ import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { offered } from "../../domain/court-rate.ts";
 import { type BookingRules, STEPS } from "../../domain/facility.ts";
 import { courtsOf } from "./courts.ts";
-import { changed, fees, flag, json, nullableDate, one } from "./rows.ts";
+import { all, changed, fees, flag, json, nullableDate, one } from "./rows.ts";
 
 const kind = z.object({ id: z.string(), name: z.string(), note: z.string(), hidden: z.boolean() });
 const facilityRow = z.object({
@@ -12,6 +12,7 @@ const facilityRow = z.object({
   name: z.string(),
   slug: z.string().nullable(),
   about: z.string(),
+  city: z.string(),
   address: z.string(),
   access: z.string(),
   phone: z.string(),
@@ -28,8 +29,11 @@ const facilityRow = z.object({
   publishedAt: nullableDate,
 });
 
-/** 案内（公開ページに出す） */
-type Guide = { slug: string; about: string; address: string; access: string; phone: string };
+/** 案内（公開ページに出す）。city は、市区町村の番号 */
+type Guide = { slug: string; about: string; city: string; address: string; access: string; phone: string };
+
+/** 施設をさがす画面に出すもの */
+const listed = z.object({ slug: z.string(), name: z.string(), city: z.string(), access: z.string() });
 
 export const facilityStore = (db: D1Database) => ({
   /** 施設の設定と、すべてのコート（並び順） */
@@ -62,14 +66,25 @@ export const facilityStore = (db: D1Database) => ({
     return { ...facility, kinds, courts: courts.map((court) => ({ ...court, rates: offered(court.rates, kinds) })) };
   },
 
+  /** 公開していて、停止中でない施設のすべて。市区町村の番号の順（同じなら、名前の順） */
+  listPublic: () =>
+    all(
+      db.prepare(
+        `SELECT f."slug", t."name", f."city", f."access" FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
+         WHERE f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL ORDER BY f."city", t."name", t."id"`,
+      ),
+      listed,
+    ),
+
   /** 案内を保存する。アドレスをほかの施設が使っていれば、何も変えずに false */
   saveGuide: (tenantId: string, guide: Guide) =>
     changed(
       db
         .prepare(
-          `UPDATE OR IGNORE "facility" SET "slug" = ?, "about" = ?, "address" = ?, "access" = ?, "phone" = ? WHERE "tenantId" = ?`,
+          `UPDATE OR IGNORE "facility" SET "slug" = ?, "about" = ?, "city" = ?, "address" = ?, "access" = ?, "phone" = ?
+           WHERE "tenantId" = ?`,
         )
-        .bind(guide.slug, guide.about, guide.address, guide.access, guide.phone, tenantId),
+        .bind(guide.slug, guide.about, guide.city, guide.address, guide.access, guide.phone, tenantId),
     ),
 
   saveRules: (tenantId: string, rules: BookingRules) =>

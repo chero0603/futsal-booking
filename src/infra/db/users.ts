@@ -1,5 +1,6 @@
 // 会員（Better Auth の user・account テーブル）のうち、Better Auth の API では扱えない読み書き
 import { z } from "zod";
+import { fullName } from "../../domain/member.ts";
 
 const notificationEmail = (db: D1Database) => async (userId: string) => {
   const parsed = z
@@ -12,7 +13,7 @@ const notificationEmail = (db: D1Database) => async (userId: string) => {
 
 export const userStore = (db: D1Database) => ({
   notificationEmail: notificationEmail(db),
-  saveUsername: async (userId: string, username: string | null) => {
+  saveUsername: async (userId: string, username: string) => {
     await db
       .prepare('UPDATE "user" SET "username" = ?, "updatedAt" = ? WHERE "id" = ?')
       .bind(username, new Date().toISOString(), userId)
@@ -26,8 +27,8 @@ export const userStore = (db: D1Database) => ({
   swapIcon: async (
     userId: string,
     key: string | null,
-    username?: string | null,
-  ): Promise<{ previous: string | null; previousName: string | null } | null> => {
+    username?: string,
+  ): Promise<{ previous: string | null; previousName: string } | null> => {
     const [before] = await db.batch([
       db.prepare('SELECT "iconKey","username" FROM "user" WHERE "id" = ?').bind(userId),
       username === undefined
@@ -39,25 +40,24 @@ export const userStore = (db: D1Database) => ({
             .bind(key, username, new Date().toISOString(), userId),
     ]);
     const [row] = z
-      .array(z.object({ iconKey: z.string().nullable(), username: z.string().nullable() }))
+      .array(z.object({ iconKey: z.string().nullable(), username: z.string() }))
       .parse(before?.results ?? []);
     return row ? { previous: row.iconKey, previousName: row.username } : null;
   },
   /** 削除時に画像を消せなかった場合だけ戻す。他の変更が先なら上書きしない。 */
-  undoRemoval: async (userId: string, key: string, previous: string | null, submitted: string | null) => {
+  undoRemoval: async (userId: string, key: string, previous: string, submitted: string) => {
     await db
       .prepare(
-        'UPDATE "user" SET "iconKey" = ?, "username" = ?, "updatedAt" = ? WHERE "id" = ? AND "iconKey" IS NULL AND "username" IS ?',
+        'UPDATE "user" SET "iconKey" = ?, "username" = ?, "updatedAt" = ? WHERE "id" = ? AND "iconKey" IS NULL AND "username" = ?',
       )
       .bind(key, previous, new Date().toISOString(), userId, submitted)
       .run();
   },
-  /** その電話番号を、ほかの会員が登録しているか。userId を省くと（新規登録で、まだ会員がいない）すべての会員から探す */
-  phoneTaken: async (phone: string, userId?: string) =>
+  /** その電話番号を、ほかの会員が登録しているか */
+  phoneTaken: async (phone: string, userId: string) =>
     (await db
       .prepare('SELECT 1 AS "ok" FROM "user" WHERE "phoneNumber" = ? AND "id" != ?')
-      // 会員の id は空にならないので、省いたときは誰も除かない
-      .bind(phone, userId ?? "")
+      .bind(phone, userId)
       .first()) !== null,
 
   /** そのメールアドレスを、ほかの会員が使っているか。userId を省くと（新規登録で、まだ会員がいない）すべての会員から探す */
@@ -69,22 +69,9 @@ export const userStore = (db: D1Database) => ({
       .first()) !== null,
 
   saveCustomer: saveCustomer(db),
-
-  /**
-   * 電話番号の無い会員の番号を登録する。もう番号があるか、ほかの会員が登録している番号なら、登録せず false を返す。
-   * 確かめと登録を 1 つの文で行うので、同時に送っても、先の番号を上書きせず、2 人に同じ番号も登録されない（一意の索引も止める）
-   */
-  savePhone: async (userId: string, phone: string, now: Date) => {
-    const r = await db
-      .prepare(
-        'UPDATE "user" SET "phoneNumber" = ?, "updatedAt" = ? WHERE "id" = ? AND "phoneNumber" IS NULL AND NOT EXISTS (SELECT 1 FROM "user" WHERE "phoneNumber" = ?)',
-      )
-      .bind(phone, now.toISOString(), userId, phone)
-      .run();
-    return r.meta.changes > 0;
-  },
 });
 
+/** お客様情報。登録していない項目は空の文字（DB では NULL） */
 type CustomerValues = {
   familyName: string;
   givenName: string;
@@ -92,29 +79,25 @@ type CustomerValues = {
   givenNameKana: string;
   phone: string;
 };
-/** 保存リクエスト中に別の更新が入った場合も、氏名と電話番号を上書きしない。 */
+const columnsOf = (v: CustomerValues) =>
+  [v.familyName, v.givenName, v.familyNameKana, v.givenNameKana, v.phone].map((value) => value || null);
+/**
+ * お客様情報を保存する。保存リクエスト中に別の更新が入っていれば（今の値が previous と違えば）上書きせず、
+ * ほかの会員が登録している電話番号なら登録せずに、false を返す
+ */
 const saveCustomer =
   (db: D1Database) => async (userId: string, previous: CustomerValues, values: CustomerValues, now: Date) => {
-    const { familyName, givenName, familyNameKana, givenNameKana, phone } = values;
     const result = await db
-      .prepare(`UPDATE "user" SET "familyName"=?, "givenName"=?, "name"=?, "familyNameKana"=?, "givenNameKana"=?, "phoneNumber"=?, "updatedAt"=?
-      WHERE "id"=? AND "phoneNumber"=? AND "familyName"=? AND "givenName"=? AND "familyNameKana"=? AND "givenNameKana"=?
+      .prepare(`UPDATE "user" SET "familyName"=?, "givenName"=?, "familyNameKana"=?, "givenNameKana"=?, "phoneNumber"=?, "name"=?, "updatedAt"=?
+      WHERE "id"=? AND "familyName" IS ? AND "givenName" IS ? AND "familyNameKana" IS ? AND "givenNameKana" IS ? AND "phoneNumber" IS ?
       AND NOT EXISTS (SELECT 1 FROM "user" WHERE "phoneNumber"=? AND "id"!=?)`)
       .bind(
-        familyName,
-        givenName,
-        `${familyName} ${givenName}`,
-        familyNameKana,
-        givenNameKana,
-        phone,
+        ...columnsOf(values),
+        fullName(values.familyName, values.givenName),
         now.toISOString(),
         userId,
-        previous.phone,
-        previous.familyName,
-        previous.givenName,
-        previous.familyNameKana,
-        previous.givenNameKana,
-        phone,
+        ...columnsOf(previous),
+        values.phone,
         userId,
       )
       .run();

@@ -41,7 +41,7 @@ ${found?.help ? html`<p class="field-help">${helpLink(found.help)}</p>` : ""}
 export function textField(spec: FieldSpec, value: string | undefined, errors: FieldError[] = []): Html {
   const { id, label, hint } = spec;
   return fieldFrame(
-    { id, label, hint, required: spec.rule !== "username", errors },
+    { id, label, hint, required: !spec.optional, errors },
     (state) =>
       html`<input id="${id}" name="${id}" type="${spec.type ?? "text"}"${inputOptions(spec)} data-rule="${spec.rule}" data-label="${label}"${state} value="${value ?? ""}">`,
   );
@@ -50,10 +50,14 @@ export function textField(spec: FieldSpec, value: string | undefined, errors: Fi
 /** 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄） */
 export const lineField = (
   v: FieldProps &
-    Pick<FieldSpec, "type" | "autocomplete" | "inputmode" | "maxlength"> & { value: string; unit?: string },
+    Pick<FieldSpec, "type" | "autocomplete" | "inputmode" | "maxlength"> & {
+      value: string;
+      unit?: string;
+      placeholder?: string;
+    },
 ): Html =>
   fieldFrame(v, (state) => {
-    const input = html`<input id="${v.id}" name="${v.id}" type="${v.type ?? "text"}"${inputOptions(v)}${state} value="${v.value}">`;
+    const input = html`<input id="${v.id}" name="${v.id}" type="${v.type ?? "text"}"${v.placeholder ? html` placeholder="${v.placeholder}"` : ""}${inputOptions(v)}${state} value="${v.value}">`;
     return v.unit ? html`<div class="with-unit">${input}<span>${v.unit}</span></div>` : input;
   });
 

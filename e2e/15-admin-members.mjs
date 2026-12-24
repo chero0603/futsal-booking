@@ -4,19 +4,30 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { B, db, log, one, q, resetThrottle } from "./harness.mjs";
 import { enterAdminCode, openPasskeyBrowser, registerAdminPasskey } from "./browser.mjs";
-import { Client, HINT, PHONE_ATTRS, UA, assertField, codeOf, step, waitMail } from "./helpers.mjs";
+import { saveCustomer } from "./customer.mjs";
+import { Client, UA, codeOf, step, waitMail } from "./helpers.mjs";
 
 const ADMIN = "member-admin@example.com";
-const HANAKO = { id: "hanakoMember01", email: "hanako.support@example.com", phone: "07098760001" };
-const KEN = { id: "kenMember02", email: "ken.support@example.com", phone: "07098760002" };
+const HANAKO = {
+  id: "hanakoMember01",
+  email: "hanako.support@example.com",
+  username: "はなこ",
+  name: "山田 花子",
+  phone: "07098760001",
+};
+const KEN = { id: "kenMember02", email: "ken.support@example.com", username: "けん", name: "", phone: "07098760002" };
+/** お名前も電話番号も登録していない会員 */
+const SORA = { id: "soraMember03", email: "sora.support@example.com", username: "そら", name: "", phone: null };
 const NEW_EMAIL = "hanako.support.new@example.com";
 const REASON = "問い合わせ 1234 本人確認済み";
 
 const now = new Date().toISOString();
-for (const m of [HANAKO, KEN])
+for (const m of [HANAKO, KEN, SORA]) {
+  const [familyName, givenName] = m.name ? m.name.split(" ") : [null, null];
   db.prepare(
-    'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(m.id, "山田 花子", m.email, now, now, "山田", "花子", "ヤマダ", "ハナコ", m.phone);
+    'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "username", "familyName", "givenName", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)',
+  ).run(m.id, m.name, m.email, now, now, m.username, familyName, givenName, m.phone);
+}
 db.prepare(
   'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 0, 0, ?, ?, ?)',
 ).run("member-admin", ADMIN, ADMIN, new Date(Date.now() + 3600_000).toISOString(), now, now);
@@ -57,8 +68,7 @@ await step(
       assert.match(res.text, new RegExp(`href="/admin/members/${HANAKO.id}"`), query);
       assert.doesNotMatch(res.text, new RegExp(`href="/admin/members/${KEN.id}"`), query);
       assert.doesNotMatch(res.text, /hanako\.support@example\.com|07098760001/, "一覧でも検索欄でも連絡先を出さない");
-      assert.match(res.text, /ha\*+@example\.com/);
-      assert.match(res.text, /070\*\*\*\*0001/);
+      assert.match(res.text, />はなこ<\/a><p class="small">山田 花子<br>ha\*+@example\.com　070\*\*\*\*0001<br>/);
     }
     for (const partial of ["hanako", "example.com", "0709876", HANAKO.id.slice(0, 6)]) {
       const res = await post("/admin/members", { q: partial });
@@ -66,6 +76,26 @@ await step(
     }
   },
 );
+
+await step("お名前や電話番号の無い会員も、検索と詳しい画面で見つけて確かめられる", async () => {
+  for (const query of [SORA.email, SORA.id]) {
+    const res = await post("/admin/members", { q: query });
+    assert.equal(res.status, 200, query);
+    assert.match(
+      res.text,
+      />そら<\/a><p class="small">お名前なし<br>so\*+@example\.com　電話番号なし<br>ID: soraMember03<\/p>/,
+    );
+  }
+  const page = await get(`/admin/members/${SORA.id}`);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /<h1>そら<\/h1>/);
+  assert.match(page.text, /<dd>お名前は登録されていません<\/dd>/);
+  assert.match(page.text, /<dd>電話番号は登録されていません<\/dd>/);
+  assert.match(page.text, new RegExp(`action="/admin/members/${SORA.id}/email"`), "メールアドレスは書き換えられる");
+  assert.doesNotMatch(page.text, /\/phone\/remove"/, "外す電話番号が無ければ、外すフォームを出さない");
+  // 電話番号だけを登録した会員は、電話番号で見つかる
+  assert.match((await post("/admin/members", { q: KEN.phone })).text, />けん<\/a><p class="small">お名前なし<br>/);
+});
 
 await step("メールアドレスの書き換えと電話番号の解除には、10 分以内の本人確認と理由が要る", async () => {
   const blank = await post(`/admin/members/${HANAKO.id}/email`, { email: NEW_EMAIL, reason: "" });
@@ -116,7 +146,7 @@ await step(
   },
 );
 
-await step("電話番号を外すと、確認済みのアドレスに知らせ、会員に入れ直してもらう", async () => {
+await step("電話番号を外すと、確認済みのアドレスに知らせる", async () => {
   const mark = log.length;
   const res = await post(`/admin/members/${HANAKO.id}/phone/remove`, { phoneReason: REASON });
   assert.equal(res.location, `/admin/members/${HANAKO.id}?done=phone`);
@@ -139,18 +169,14 @@ await step("会員の詳しい画面でも連絡先は伏せる。管理者の�
   assert.equal((await get("/admin/members/no-such-member")).status, 404);
 });
 
-await step(
-  "電話番号を外された会員は、マイページを開くと電話番号の登録へ進み、登録するとマイページを使える",
-  async () => {
-    assert.equal((await hanako.get("/mypage")).location, "/phone/change");
-    const form = await hanako.get("/phone/change");
-    assertField(form.text, "phone", HINT.phone, PHONE_ATTRS);
-    assert.doesNotMatch(form.text, />戻る</);
-    assert.equal((await hanako.post("/phone/change", { phone: HANAKO.phone })).location, "/mypage?done=phone");
-    assert.equal((await hanako.get("/mypage?done=phone")).status, 200);
-    assert.equal(phoneOf(HANAKO.id), HANAKO.phone);
-  },
-);
+await step("電話番号を外された会員も、マイページをそのまま使え、「お客様情報」で登録し直せる", async () => {
+  const page = await hanako.get("/mypage");
+  assert.equal(page.status, 200);
+  assert.match(page.text, /<dt>電話番号<\/dt><dd>未登録<\/dd>/);
+  const saved = await saveCustomer(hanako, { familyName: "山田", givenName: "花子", phone: HANAKO.phone });
+  assert.equal(saved.location, "/mypage?done=customer#customer");
+  assert.equal(phoneOf(HANAKO.id), HANAKO.phone);
+});
 
 await step(
   "操作の記録に、対象の会員の ID と理由・操作した人の種類・端末名が残り、会員で絞り込める。連絡先は残さない",

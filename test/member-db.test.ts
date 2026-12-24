@@ -14,10 +14,10 @@ function members() {
   const { db, binding } = memoryD1();
   const iso = NOW.toISOString();
   const addUser = db.prepare(
-    'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?)',
+    'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt", "phoneNumber") VALUES (?, \'\', ?, ?, 1, ?, ?, ?)',
   );
-  addUser.run("u1", "", "taro@example.jp", iso, iso, "09011112222");
-  addUser.run("u2", "", "jiro@example.jp", iso, iso, null);
+  addUser.run("u1", "たろう", "taro@example.jp", iso, iso, "09011112222");
+  addUser.run("u2", "じろう", "jiro@example.jp", iso, iso, null);
   const addSession = db.prepare(
     'INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") VALUES (?, ?, ?, ?, ?, ?)',
   );

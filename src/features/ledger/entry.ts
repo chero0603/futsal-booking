@@ -1,8 +1,9 @@
 // 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking.md「台帳」）。入れる所は new.ts、直す所は change.ts
 import { z } from "zod";
+import { slotOf } from "../../domain/booking.ts";
 import { DAY_END, offered, yen } from "../../domain/court-rate.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
-import { canEnter, slotOf } from "../../domain/ledger.ts";
+import { canEnter, staffRules } from "../../domain/ledger.ts";
 import { isTaken } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import type { Booking } from "../../http/ledger.ts";
@@ -30,11 +31,11 @@ export function readDate(sent: string | undefined, own?: Date) {
   return isOwn || canEnter(date, dateOf(new Date())) ? date : null;
 }
 
-/** その日のふさがりと、刻み。isOwn は、直しているもの（それがふさいでいる時間は、空きと数える）か */
+/** その日のふさがりと、入れるときの条件。isOwn は、直しているもの（それがふさいでいる時間は、空きと数える）か */
 export async function readDay(c: C, o: OpenedFacility, date: string, isOwn: (use: Use) => boolean) {
   const now = new Date();
   const uses = (await usesOn(c, o, date)).filter((use) => !isOwn(use));
-  return { date, uses, step: o.facility.step, now: date < dateOf(now) ? timeOf(date, 0) : now };
+  return { date, uses, ...staffRules(o.facility.step, date < dateOf(now) ? timeOf(date, 0) : now) };
 }
 
 /**

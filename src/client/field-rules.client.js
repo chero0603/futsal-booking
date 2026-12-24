@@ -76,6 +76,7 @@
       .replace(/^ | $/g, "");
   function usernameError(label, value) {
     const s = normalizeUsername(value);
+    if (!s) return `${label}を入力してください。`;
     if (s.search(forbidden) !== -1) return `${label}に「<」「>」や制御文字、文字の向きを変える文字は使えません。`;
     // ブラウザーの文字データがサーバーより古いと、新しい文字は未割り当て（\p{Cn}）に見え、文字の区切り方も変わる。
     // 画面がサーバーより厳しくならないよう、未割り当て文字は見える文字に数え、文字数（30文字以内）は数えない。

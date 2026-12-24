@@ -1,4 +1,5 @@
-// お客さんが見るスケジュール表の画面（src/features/facility）。空きの数え方は test/schedule.test.ts。決まりは docs/booking.md
+// お客さんが見るスケジュール表の画面（src/features/facility）。空きの数え方は test/schedule.test.ts、○ を押した先と「あなたの予約」は
+// test/booking-screens.test.ts。決まりは docs/booking.md
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
@@ -106,28 +107,6 @@ test("空き・予約済み・休業・定休日が、読み上げでも分か�
   assert.match(line, /<li class="taken s0 n36">/);
   assert.match(line, /<li class="free s36 n4"><a href="\/f\/umi\/slot\?court=B&amp;date=2026-12-25&amp;start=1140"/);
   assert.match(text, /class="board h13"/);
-});
-
-test("○ を押すと、選んだ枠が出て、同じ日の表に戻れる。埋まった枠と、受け付けていない時刻は、空いていないと出る", async (t) => {
-  const { app, guest } = opened(t);
-  const slot = (over: Record<string, string> = {}) =>
-    guest.get(`/f/umi/slot?${new URLSearchParams({ court: "B", date: FRIDAY, start: "1140", ...over })}`);
-  const free = await slot();
-  assert.equal(free.status, 200);
-  assert.match(free.text, /<h2>12月25日（金） 19:00から<\/h2>/);
-  assert.match(free.text, /Bコート/);
-  assert.match(free.text, /<a class="btn" href="tel:0300000000">03-0000-0000 に電話する<\/a>/);
-  assert.match(free.text, /href="\/f\/umi\?from=2026-12-23#d-2026-12-25">スケジュールに戻る/);
-  assert.match((await slot({ date: "2027-01-01" })).text, /href="\/f\/umi\?from=2026-12-30#d-2027-01-01"/);
-  const refused = /この時間は、空いていません/;
-  await book(app, "B", 20, 21);
-  assert.match((await slot({ start: "1155" })).text, refused, "次の予約まで 1 時間に足りない");
-  assert.doesNotMatch((await slot()).text, refused, "次の予約の手前まで");
-  for (const over of [{ start: "1200" }, { start: "540" }, { date: "2026-12-22" }, { date: "2027-03-01" }])
-    assert.match((await slot(over)).text, refused, JSON.stringify(over));
-  assert.match((await slot({ date: "2026-12-22" })).text, /href="\/f\/umi\?from=2026-12-23#/, "過ぎた日なら、今日の表");
-  for (const over of [{ court: "Z" }, { date: "2026-02-30" }, { start: "x" }, { start: "1441" }, { start: "-15" }])
-    assert.equal((await slot(over)).status, 404, JSON.stringify(over));
 });
 
 test("チーム名は、表に出すと決めた予約だけに出る。出さないものと、チーム名の無いものは「予約済み」で、名前は HTML に入らない", async (t) => {

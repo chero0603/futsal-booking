@@ -5,6 +5,8 @@ import type { Mail } from "../src/domain/mail.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
+import { memberStore } from "../src/infra/db/members.ts";
+import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
 import { memoryD1 } from "./d1.ts";
 
 export const FRIDAY = "2026-12-25";
@@ -36,6 +38,8 @@ export function booking(over: Partial<Omit<NewBooking, "times"> & Time> = {}): N
     times: [{ startAt, endAt, price, detail, repriced }],
   };
 }
+/** 操作する人が見ていた、受付の前の予約 */
+export const booked = (id: string, version = 1) => ({ id, version, status: "booked" as const, cancelFee: null });
 export const noMail = (): Mail | null => null;
 
 export function facilityDb() {
@@ -51,6 +55,14 @@ export function facilityDb() {
     ["Z", "t2", null],
   ] as const)
     add.run(id, tenantId, id, 1, parts);
+  /** 会員を足して、予約する会員として返す */
+  const addUser = (userId: string, email: string) => {
+    db.prepare(
+      `INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+       VALUES (?, '', ?, 1, ?, '', '')`,
+    ).run(userId, email, userId);
+    return { userId, email };
+  };
   /** ふさがっている面の一覧（面・始まり・終わりの時。世界時） */
   const taken = () =>
     db
@@ -66,10 +78,13 @@ export function facilityDb() {
   return {
     db,
     hook,
+    addUser,
     taken,
     rows,
     uses: courtUseStore(binding),
     bookings: bookingStore(binding),
+    ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
+    members: memberStore(binding),
   };
 }

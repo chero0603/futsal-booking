@@ -1,6 +1,9 @@
-// 予約の規則（docs/booking.md「予約」）
-import { yen } from "./court-rate.ts";
-import { type Period, placeText } from "./schedule.ts";
+// 予約の規則（docs/booking.md「予約」「ネットの予約」）
+import { type CancelFee, feeAt, feeText, sortFees } from "./cancel-fee.ts";
+import { DAY_END, quote, type RateKind, yen } from "./court-rate.ts";
+import type { BookingRules } from "./facility.ts";
+import { timeOf } from "./jst.ts";
+import { type CourtUse, isTaken, type Period, placeText, schedule, startTimes, TIMES } from "./schedule.ts";
 
 /** 予約の状態。arrived は受付済み、noShow は来なかった（visit.ts） */
 export const BOOKING_STATUSES = ["booked", "arrived", "noShow", "canceled"] as const;
@@ -28,4 +31,111 @@ export function changeText(before: BookingContent, after: BookingContent) {
     ...(before.teamName === after.teamName ? [] : ["チーム名"]),
     ...(before.memo === after.memo ? [] : ["メモ"]),
   ].join("、");
+}
+
+// ---------- 枠を選ぶ（お客さんの画面と、台帳（ledger.ts）で使う） ----------
+
+/** はじめに選んでおく長さの上限（分） */
+const USUAL_LENGTH = 120;
+
+type Court = Parameters<typeof schedule>[0]["courts"][number];
+type Span = { start: number; end: number };
+/** 選んだ時間（0 時からの分）と、料金の種類 */
+export type Asked = Span & { kind: string };
+/** 枠を選ぶ 1 日。courts は、貸しているコート（料金は、種類 kinds のものだけ）。uses は、その日のふさがり */
+export type BookingDay = {
+  date: string;
+  courts: Court[];
+  kinds: RateKind[];
+  uses: CourtUse[];
+  rules: Omit<BookingRules, "showTeam" | "showEvent">;
+  now: Date;
+};
+
+/** コートを、その時間だけ借りるときの、種類ごとの料金。長さが受け方に合わないか、途中がふさがっていれば、1 つも無い */
+function pricesOf({ date, kinds, uses, rules }: BookingDay, court: Court, { start, end }: Span) {
+  const length = end - start;
+  const fits = length % rules.step === 0 && rules.minMinutes <= length && length <= rules.maxMinutes;
+  if (!fits || isTaken(court, date, uses, { start, end })) return [];
+  return kinds.flatMap(({ id }) => {
+    const price = quote(court.rates, { date, start, end, kind: id, member: false });
+    return price === null ? [] : [{ id, price }];
+  });
+}
+
+/** コートを、start から end まで借りられるか */
+export const isOpen = (day: BookingDay, court: Court, span: Span) =>
+  startTimes(court, day.date, day).includes(span.start) && pricesOf(day, court, span).length > 0;
+
+/**
+ * コートを借りるときの、選べる時間・コート・種類と料金。asked は、頼まれた時間と種類。はじまりが使えなければ、その次に
+ * 空いている時刻にする。おわりが使えなければ、2 時間後までのいちばん遅い時刻（いちばん短い時間がそれより長ければ、
+ * いちばん早い時刻）にする。種類の料金が無ければ、ある種類にする。その日に、もう空きが無ければ null
+ */
+export function slotOf(day: BookingDay, court: Court, asked: Asked) {
+  const starts = startTimes(court, day.date, day);
+  const start = starts.find((at) => at >= asked.start) ?? starts.at(-1) ?? DAY_END;
+  const ends = [...TIMES, DAY_END].flatMap((end) => {
+    const [first, ...others] = pricesOf(day, court, { start, end });
+    return first ? [{ end, first, prices: [first, ...others] }] : [];
+  });
+  const picked =
+    ends.find(({ end }) => end === asked.end) ??
+    ends.filter(({ end }) => end <= start + USUAL_LENGTH).at(-1) ??
+    ends[0];
+  if (!picked) return null;
+  const { end, first, prices } = picked;
+  const chosen = prices.find(({ id }) => id === asked.kind) ?? first;
+  return {
+    start,
+    end,
+    starts,
+    ends: ends.map((option) => option.end),
+    /** ほかのコートも、同じ時間に借りられるか */
+    courts: day.courts.map((other) => ({ id: other.id, name: other.name, free: isOpen(day, other, { start, end }) })),
+    kinds: day.kinds.map(({ id, name }) => ({ id, name, price: prices.find((v) => v.id === id)?.price ?? null })),
+    kind: chosen.id,
+    price: chosen.price,
+  };
+}
+
+// ---------- ネットの予約 ----------
+
+/** 1 人が、1 つの施設に持てる、先の予約の数 */
+export const MAX_AHEAD = 10;
+
+/**
+ * お客さんが、表の ○ を押して選ぶときの枠（slotOf）。選べるはじまりは、頼まれた時刻の入る ○ の中だけにする。
+ * 頼まれた時刻から借りられなければ null
+ */
+export function pressedSlot(day: BookingDay, court: Court, asked: Asked) {
+  const slot = slotOf(day, court, asked);
+  if (slot?.start !== asked.start) return null;
+  const pressed = schedule({ ...day, from: day.date, days: 1 })
+    .days.flatMap(({ lines }) => lines)
+    .filter(({ courtId }) => courtId === court.id || court.parts?.includes(courtId))
+    .flatMap(({ cells }) => cells)
+    .filter(({ start, end }) => start <= asked.start && asked.start < end);
+  return { ...slot, starts: slot.starts.filter((at) => pressed.some(({ start, end }) => start <= at && at < end)) };
+}
+
+/**
+ * 選んだ枠を、いま確定できるか。料金は、ここで計算し直す。taken は先に予約が入った、closed は受付の外か、貸していない時間、
+ * full は先の予約（いま ahead 件）が上限に達している。cancel は、いま取り消すときのキャンセル料。terms は、確かめる画面で見せる
+ * 金額と段を 1 つの文にしたもの。見せたもの（shown）と違えば changed で、見せ直してから確定してもらう
+ */
+export function checkBooking(
+  day: BookingDay,
+  court: Court,
+  { kind, ...span }: Asked,
+  { fees, ahead, shown }: { fees: CancelFee[]; ahead: number; shown?: string | undefined },
+) {
+  const offer = isOpen(day, court, span) && pricesOf(day, court, span).find(({ id }) => id === kind);
+  if (!offer && isTaken(court, day.date, day.uses, span)) return { result: "taken" } as const;
+  if (!offer) return { result: "closed" } as const;
+  if (ahead >= MAX_AHEAD) return { result: "full" } as const;
+  const { price } = offer;
+  const cancel = feeAt({ price, fees, startAt: timeOf(day.date, span.start) }, day.now);
+  const terms = [yen(price), `いま取り消すと ${yen(cancel.fee)}`, ...sortFees(fees).map(feeText)].join("、");
+  return { result: terms === shown ? "ok" : "changed", price, cancel, terms } as const;
 }

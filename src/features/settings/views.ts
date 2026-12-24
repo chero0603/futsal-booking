@@ -18,7 +18,31 @@ type FormProps = { base: string; values: Values; errors: FieldError[] };
 
 const SAVE = html`<button type="submit" class="btn">保存する</button>`;
 
-export const guideContent = ({ base, values, errors, prefix }: FormProps & { prefix: string }): Html => html`
+/** 市区町村の欄。名前に当てはまるものが 2 つ以上あれば（cities）、その中から選んでもらう */
+const cityField = ({ values, errors }: FormProps, cities: Choice[]) =>
+  cities.length
+    ? choiceField({
+        id: "city",
+        label: "市区町村",
+        required: true,
+        value: "",
+        choices: [{ value: "", label: "選んでください" }, ...cities],
+        errors,
+      })
+    : lineField({
+        id: "city",
+        label: "市区町村",
+        required: true,
+        hint: "お客さんが、近い施設をさがすのに使います。名前か読みを入れます。例：江東区、こうとうく",
+        maxlength: 40,
+        value: values["city"] ?? "",
+        errors,
+      });
+
+/** cities は、入れた市区町村の名前に当てはまるものが 2 つ以上あるときの、選択肢 */
+export const guideContent = ({ prefix, cities, ...form }: FormProps & { prefix: string; cities: Choice[] }): Html => {
+  const { base, values, errors } = form;
+  return html`
 ${errorSummary(errors)}
 <form method="post" action="${base}" class="stack" novalidate>
 ${lineField({
@@ -31,6 +55,7 @@ ${lineField({
   errors,
 })}
 ${areaField({ id: "about", label: "紹介文", maxlength: 500, value: values["about"] ?? "", errors })}
+${cityField(form, cities)}
 ${lineField({
   id: "address",
   label: "住所",
@@ -61,6 +86,7 @@ ${lineField({
 })}
 ${SAVE}
 </form>`;
+};
 
 export const rulesContent = ({
   base,

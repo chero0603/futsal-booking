@@ -62,7 +62,7 @@ await step(
   async () => {
     const browser = await chromium.launch();
     try {
-      /** context でメールのコードを確かめて、新規登録の画面まで進む（フォームの送信だけを使う） */
+      /** context でメールのコードを確かめて、新規登録の画面まで進む */
       const toSignUp = async (context, email) => {
         const page = await context.newPage();
         resetThrottle();
@@ -84,7 +84,24 @@ await step(
       page.on("pageerror", (e) => problems.push(String(e)));
       const errorOf = (id) => page.locator(`#${id}-error`);
 
-      // ひらがなは、欄を離れるとカタカナに直る
+      // 必須の欄（ユーザーネーム）。何も入れずに離れても、誤りを出さない
+      await page.focus("#username");
+      await page.press("#username", "Tab");
+      assert.equal(await errorOf("username").isHidden(), true);
+      await page.fill("#username", "<うみ>");
+      assert.equal(await errorOf("username").isHidden(), true, "欄を離れるまで出さない");
+      await page.press("#username", "Tab");
+      assert.match((await errorOf("username").textContent()) ?? "", /^ユーザーネームに「<」「>」や制御文字/);
+      // 直している途中で空にしても、必須なので消さない
+      await page.fill("#username", "");
+      assert.equal(await errorOf("username").isVisible(), true);
+      await page.fill("#username", "うみ");
+      assert.equal(await errorOf("username").isHidden(), true, "直したらすぐ消す");
+      await page.click("button[type=submit]");
+      await page.waitForURL(`${B}/mypage?done=registered`);
+
+      // 任意の欄（マイページの「お客様情報」）。ひらがなは、欄を離れるとカタカナに直る
+      await page.goto(`${B}/mypage?edit=customer`);
       await page.fill("#familyNameKana", "やまだ");
       await page.press("#familyNameKana", "Tab");
       assert.equal(await page.inputValue("#familyNameKana"), "ヤマダ");
@@ -100,27 +117,27 @@ await step(
       await page.press("#givenNameKana", "Tab");
       assert.equal(await errorOf("givenNameKana").textContent(), "メイはカタカナで入力してください。");
       assert.equal(await page.getAttribute("#givenNameKana", "aria-invalid"), "true");
-      await page.fill("#givenNameKana", "たろう");
-      assert.equal(await errorOf("givenNameKana").isHidden(), true, "直したらすぐ消す");
+      await page.fill("#givenNameKana", "");
+      assert.equal(await errorOf("givenNameKana").isHidden(), true, "任意なので、空にしてもすぐ消す");
       assert.equal(await page.getAttribute("#givenNameKana", "aria-invalid"), null);
-      // 何も入れていない欄は、離れても誤りを出さない
-      await page.focus("#familyName");
-      await page.press("#familyName", "Tab");
-      assert.equal(await errorOf("familyName").isHidden(), true);
       // ここまでスクリプトが動いて、ブラウザのエラー（CSP 違反を含む）がない。この先の送信は、誤りがあるので
       // 400 で応答し、ブラウザはそれを「読み込みの失敗」として記録するため、ここで確かめる
       assert.equal(problems.join("\n"), "", "ブラウザのエラーがない");
       // 送ると（ボタンは止めない）、サーバーが確かめ、上の誤りの一覧にフォーカスを移す
-      await page.click("button[type=submit]");
+      const save = page.locator("#customer button[type=submit]");
+      await page.fill("#givenNameKana", "山");
+      await page.press("#givenNameKana", "Tab");
+      await save.click();
       await page.waitForSelector(".error-summary");
       assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("error-summary")), true);
-      assert.equal(await page.locator(".error-summary a[href='#familyName']").textContent(), "姓を入力してください。");
+      assert.equal(
+        await page.locator(".error-summary a[href='#givenNameKana']").textContent(),
+        "メイはカタカナで入力してください。",
+      );
       // サーバーだけが分かる誤り（ほかの会員の番号）は、欄を離れても値を変えるまで残る
-      await page.fill("#familyName", "山田");
-      await page.fill("#givenName", "太郎");
       await page.fill("#givenNameKana", "タロウ");
       await page.fill("#phone", PHONE_A2.stored);
-      await page.click("button[type=submit]");
+      await save.click();
       await page.waitForSelector(".error-summary a[href='#phone']");
       await page.focus("#phone");
       await page.press("#phone", "Tab");
@@ -133,12 +150,18 @@ await step(
       // JavaScript が無くても、送るとサーバーが同じ整形と検査をして、同じ文を出す
       const noJs = await browser.newContext({ locale: "ja-JP", javaScriptEnabled: false });
       const plain = await toSignUp(noJs, "ui.nojs@example.com");
-      await plain.fill("#familyName", "山田");
-      await plain.fill("#givenName", "太郎");
+      await plain.click("button[type=submit]");
+      await plain.waitForSelector(".error-summary");
+      assert.equal(await plain.locator("#username-error").textContent(), "ユーザーネームを入力してください。");
+      await plain.fill("#username", "　そら ");
+      await plain.click("button[type=submit]");
+      await plain.waitForURL(`${B}/mypage?done=registered`);
+      assert.equal(await plain.locator("#public-profile summary strong").textContent(), "そら");
+      await plain.goto(`${B}/mypage?edit=customer`);
       await plain.fill("#familyNameKana", "やまだ");
       await plain.fill("#givenNameKana", "山");
       await plain.fill("#phone", "090-1234-5678");
-      await plain.click("button[type=submit]");
+      await plain.click("#customer button[type=submit]");
       await plain.waitForSelector(".error-summary");
       assert.equal(await plain.locator("#givenNameKana-error").textContent(), "メイはカタカナで入力してください。");
       assert.equal(await plain.inputValue("#familyNameKana"), "ヤマダ", "サーバーも同じく直して戻す");
@@ -181,11 +204,7 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
     await page.fill("#otp", codeOf(await waitMail((m) => m.to === PK_EMAIL, mark)));
     await page.click("text=確認する");
     await page.waitForURL(`${B}/signup`);
-    await page.fill("#familyName", "佐藤");
-    await page.fill("#givenName", "花子");
-    await page.fill("#familyNameKana", "さとう");
-    await page.fill("#givenNameKana", "はなこ");
-    await page.fill("#phone", "090-5555-6666");
+    await page.fill("#username", "はなこ");
     await page.click("text=登録する");
     await page.waitForURL(`${B}/mypage?done=registered`);
 
@@ -208,6 +227,8 @@ await step("パスキーの登録・ログイン・本人確認・削除（Playw
     assert.match(await page.content(), /顔・指紋（パスキー）/);
 
     await page.click("text=ログアウト");
+    await page.waitForURL(`${B}/`);
+    await page.getByRole("link", { name: "ログイン", exact: true }).click();
     await page.waitForURL(`${B}/login`);
     await page.click("text=顔・指紋でログイン");
     await page.waitForURL(`${B}/mypage`);

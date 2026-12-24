@@ -43,6 +43,17 @@ export async function readSignUp(c: C): Promise<SignUp> {
   return { kind: "expired" };
 }
 
+/**
+ * 会員でない人が確かめたメールアドレス（docs/booking.md「登録なしの予約」）。登録の途中の情報を、登録をせずに予約するときにも使い、
+ * 期限も同じ。確かめた後に同じアドレスの会員ができていたら（利用の停止中でも）、ログインしてもらうので null
+ */
+export async function guestEmail(c: C) {
+  const token = getCookie(c, signUpCookieName(c.env.config));
+  const found = token ? await c.var.store.signUps.find(await sha256(token)) : null;
+  const email = found && found.expiresAt.getTime() > Date.now() ? found.data?.email : null;
+  return email && !(await c.var.store.users.emailTaken(email)) ? email : null;
+}
+
 /** 登録の途中の情報を書き換える（期限はそのまま） */
 export const saveSignUp = (c: C, tokenHash: string, data: SignUpData) =>
   c.var.store.signUps.save(tokenHash, data, new Date());

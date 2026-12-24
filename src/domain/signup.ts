@@ -5,7 +5,6 @@ import type { AppConfig } from "../config.ts";
 import { isEmail } from "./email.ts";
 import { lineUsername } from "./fields.ts";
 import { iconSourceUrl } from "./icon.ts";
-import { cleanName } from "./member.ts";
 
 /** 登録の途中の情報を持つ時間（秒） */
 export const SIGNUP_TTL_SEC = 60 * 60;
@@ -27,9 +26,8 @@ export const SIGNUP_REQUIRED = "SIGNUP_REQUIRED";
 /** 登録の完了の処理が会員を作るときの method（Better Auth の createUser に渡す source） */
 export const SIGNUP_METHOD = "signup";
 
-/** 登録の完了の時点で、同じメールアドレス・電話番号の会員がすでにいたときの誤りの code */
+/** 登録の完了の時点で、同じメールアドレスの会員がすでにいたときの誤りの code */
 export const SIGNUP_EMAIL_TAKEN = "SIGNUP_EMAIL_TAKEN";
-export const SIGNUP_PHONE_TAKEN = "SIGNUP_PHONE_TAKEN";
 /** 登録の完了の時点で、同じ LINE・Google のアカウントの会員がすでにいたときの誤りの code */
 export const SIGNUP_ACCOUNT_TAKEN = "SIGNUP_ACCOUNT_TAKEN";
 
@@ -45,14 +43,9 @@ export function signUpGate(source: { action: string; method: string }): { error:
 /** 新規登録を始められる LINE・Google */
 const signUpProvider = z.enum(["google", "line"]);
 
-/** 本人を確かめる前に入力してもらった内容（LINE など、メールアドレスをコードで確かめるとき） */
+/** コードで確かめている途中のメールアドレス（LINE・Google で始めたとき） */
 const enteredSchema = z.object({
-  familyName: z.string(),
-  givenName: z.string(),
-  familyNameKana: z.string(),
-  givenNameKana: z.string(),
   email: z.string(),
-  phoneNumber: z.string(),
   /** コードを送った時刻（ミリ秒） */
   sentAt: z.number(),
   /** コードの代わりにお知らせを送ったか（送った時点で、ほかの会員のアドレスだった） */
@@ -68,25 +61,25 @@ export const signUpDataSchema = z.object({
   draftEmail: z.string().optional(),
   /** LINE・Google のアカウント。識別子は Better Auth が確かめたトークンから取ったもので、フォームや URL からは受け取らない */
   account: z.object({ providerId: signUpProvider, accountId: z.string().min(1) }).optional(),
+  /** ユーザーネーム。入力してもらうまでは無い（LINE の名前は、初めから入れておく） */
   username: z.string().optional(),
   draftIcon: z
     .string()
     .regex(/^[A-Za-z0-9_-]{43}$/)
     .optional(),
-  /** お名前の下書き（Google のお名前） */
-  draft: z.object({ familyName: z.string(), givenName: z.string() }).optional(),
   /** 一時画像が LINE・Google からの初期画像なら true */
   socialIcon: z.literal(true).optional(),
-  /** メールアドレスのコードを送ったときの入力 */
+  /** メールアドレスのコードを送ったときの宛先 */
   entered: enteredSchema.optional(),
   /** 入力を修正中。送信履歴を残し、前の入力での登録は止める */
   editing: z.boolean().optional(),
+  /** 登録の後に戻る画面（予約の途中で、LINE・Google から始めたとき。src/http/session.ts の nextOf で確かめたもの） */
+  next: z.string().optional(),
 });
 export type SignUpData = z.infer<typeof signUpDataSchema>;
 
 /**
  * LINE・Google から戻ったときの登録の途中の情報（data）。Google のメールは下書きにだけ使い、当サービスのコードで確かめる。
- * お名前の下書きは Google の姓・名（受け付ける形のときだけ）。
  * picture は、一時画像を作るための画像の URL（取り込める配信元のときだけ。D1 には置かない）。
  * 登録の途中にできない（LINE・Google 以外、識別子が空）なら null
  */
@@ -100,15 +93,12 @@ export function socialSignUpData(v: {
   if (!providerId.success || !v.accountId) return null;
   const email = v.email.normalize("NFKC").trim().toLowerCase();
   const draftEmail = providerId.data === "google" && isEmail(email) ? email : null;
-  const familyName = providerId.data === "google" ? cleanName(v.profile["family_name"]) : null;
-  const givenName = providerId.data === "google" ? cleanName(v.profile["given_name"]) : null;
   const username = providerId.data === "line" ? lineUsername(v.profile["name"]) : undefined;
   return {
     data: {
       account: { providerId: providerId.data, accountId: v.accountId },
       ...(username ? { username } : {}),
       ...(draftEmail ? { draftEmail } : {}),
-      ...(familyName && givenName ? { draft: { familyName, givenName } } : {}),
     },
     picture: iconSourceUrl(providerId.data, v.profile["picture"]),
   };

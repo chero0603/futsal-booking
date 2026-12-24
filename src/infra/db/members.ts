@@ -9,6 +9,7 @@ import { all, flag, one } from "./rows.ts";
 const SEARCH_LIMIT = 20;
 const member = z.object({
   id: z.string(),
+  username: z.string(),
   email: z.string(),
   emailVerified: flag,
   phoneNumber: z.string().nullable(),
@@ -17,7 +18,7 @@ const member = z.object({
   createdAt: z.string().transform((v) => new Date(v)),
   suspended: flag,
 });
-const COLUMNS = `"id", "email", "emailVerified", "phoneNumber", "familyName", "givenName", "createdAt", coalesce("banned", 0) AS "suspended"`;
+const COLUMNS = `"id", "username", "email", "emailVerified", "phoneNumber", "familyName", "givenName", "createdAt", coalesce("banned", 0) AS "suspended"`;
 
 export const memberStore = (db: D1Database) => ({
   /**

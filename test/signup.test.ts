@@ -6,7 +6,6 @@ import {
   SIGNUP_COOKIE_MAX_AGE_SEC,
   SIGNUP_EMAIL_TAKEN,
   SIGNUP_METHOD,
-  SIGNUP_PHONE_TAKEN,
   SIGNUP_REQUIRED,
   SIGNUP_TTL_SEC,
   reusableAt,
@@ -58,9 +57,15 @@ test("登録の途中を指す Cookie は、途中の情報より 1 日長く持
   assert.equal(SIGNUP_COOKIE_MAX_AGE_SEC, 3600 + 86400);
 });
 
-const GOOGLE_PROFILE = { sub: "g-1", family_name: " 高橋 ", given_name: "花子", email: "hanako@gmail.com" };
+const GOOGLE_PROFILE = {
+  sub: "g-1",
+  name: "高橋 花子",
+  family_name: "高橋",
+  given_name: "花子",
+  email: "hanako@gmail.com",
+};
 
-test("Google から戻ったとき: 確かめた識別子と、メールアドレス・お名前の下書きを持つ", () => {
+test("Google から戻ったとき: 確かめた識別子と、メールアドレスの下書きを持つ。お名前は本名のことが多いので使わない", () => {
   assert.deepEqual(
     socialSignUpData({
       providerId: "google",
@@ -72,7 +77,6 @@ test("Google から戻ったとき: 確かめた識別子と、メールアド�
       data: {
         account: { providerId: "google", accountId: "g-1" },
         draftEmail: "hanako@gmail.com",
-        draft: { familyName: "高橋", givenName: "花子" },
       },
       picture: null,
     },
@@ -89,7 +93,7 @@ test("不正なアドレスや LINE のメールは下書きにも使わない",
   }
 });
 
-test("LINE から戻ったとき: 識別子とユーザーネームを持つ（仮のアドレスは使わず、表示名は下書きにしない）", () => {
+test("LINE から戻ったとき: 識別子と、ユーザーネームの初めの値を持つ（仮のアドレスは使わない）", () => {
   assert.deepEqual(
     socialSignUpData({
       providerId: "line",
@@ -124,24 +128,14 @@ test("LINE・Google の画像の URL は、取り込める配信元のときだ�
   });
 });
 
-test("受け付けない形のお名前は下書きにしない。LINE・Google 以外と、識別子が空のときは登録の途中にしない", () => {
-  const data = socialSignUpData({
-    providerId: "google",
-    accountId: "g-1",
-    email: "hanako@gmail.com",
-    profile: { family_name: "<b>", given_name: "花子" },
-  });
-  assert.deepEqual(data, {
-    data: { account: { providerId: "google", accountId: "g-1" }, draftEmail: "hanako@gmail.com" },
-    picture: null,
-  });
+test("LINE・Google 以外と、識別子が空のときは登録の途中にしない", () => {
   const base = { email: "a@example.com", profile: {} };
   assert.equal(socialSignUpData({ ...base, providerId: "github", accountId: "1" }), null);
   assert.equal(socialSignUpData({ ...base, providerId: "google", accountId: "" }), null);
 });
 
 test("止めた理由の code は、空でなく、どれも違う（画面は code で行き先を分ける）", () => {
-  const codes = [SIGNUP_REQUIRED, SIGNUP_EMAIL_TAKEN, SIGNUP_PHONE_TAKEN, SIGNUP_ACCOUNT_TAKEN, SIGNUP_METHOD];
+  const codes = [SIGNUP_REQUIRED, SIGNUP_EMAIL_TAKEN, SIGNUP_ACCOUNT_TAKEN, SIGNUP_METHOD];
   assert.ok(codes.every(Boolean), codes.join("、"));
   assert.equal(new Set(codes).size, codes.length);
 });
@@ -151,19 +145,11 @@ test("D1 に置いた登録の途中の情報は、すべての項目を読み�
     email: "taro@example.jp",
     draftEmail: "initial@example.jp",
     account: { providerId: "google", accountId: "g-123" },
-    draft: { familyName: "高橋", givenName: "花子" },
+    username: "はな",
     draftIcon: "a".repeat(43),
     socialIcon: true,
-    entered: {
-      familyName: "高橋",
-      givenName: "花子",
-      familyNameKana: "タカハシ",
-      givenNameKana: "ハナコ",
-      email: "hanako@example.jp",
-      phoneNumber: "09011112222",
-      sentAt: T0,
-      notified: false,
-    },
+    entered: { email: "hanako@example.jp", sentAt: T0, notified: false },
+    editing: true,
   };
   assert.deepEqual(signUpDataSchema.safeParse(data), { success: true, data });
   assert.deepEqual(signUpDataSchema.parse({}), {}, "どの項目も無くてよい");
@@ -171,7 +157,7 @@ test("D1 に置いた登録の途中の情報は、すべての項目を読み�
     { account: {} },
     { account: { providerId: "google", accountId: "" } },
     { account: { providerId: "github", accountId: "1" } },
-    { draft: {} },
+    { username: 1 },
     { entered: {} },
     { socialIcon: false },
     { draftIcon: "!" + "b".repeat(43) },
@@ -182,19 +168,11 @@ test("D1 に置いた登録の途中の情報は、すべての項目を読み�
   }
 });
 
-test("Google のメールアドレスは前後の空白を除く。LINE が姓・名を返しても下書きにしない", () => {
-  const base = { accountId: "1", profile: GOOGLE_PROFILE };
-  assert.deepEqual(socialSignUpData({ ...base, providerId: "google", email: " Hanako@Gmail.com " }), {
-    data: {
-      account: { providerId: "google", accountId: "1" },
-      draftEmail: "hanako@gmail.com",
-      draft: { familyName: "高橋", givenName: "花子" },
-    },
-    picture: null,
-  });
-  assert.deepEqual(socialSignUpData({ ...base, providerId: "line", email: "" }), {
-    data: { account: { providerId: "line", accountId: "1" } },
-    picture: null,
+test("Google のメールアドレスは前後の空白を除く", () => {
+  const google = { accountId: "1", profile: GOOGLE_PROFILE, providerId: "google", email: " Hanako@Gmail.com " };
+  assert.deepEqual(socialSignUpData(google)?.data, {
+    account: { providerId: "google", accountId: "1" },
+    draftEmail: "hanako@gmail.com",
   });
 });
 

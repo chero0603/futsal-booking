@@ -22,10 +22,10 @@ const TWO = "09033334444";
 function members() {
   const d1 = memoryD1();
   const add = d1.db.prepare(
-    'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
+    'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, 1, ?, ?)',
   );
-  add.run("u1", "", "taro@example.jp", at(0), at(0));
-  add.run("u2", "", "Hanako@Example.jp", at(0), at(0));
+  add.run("u1", "", "たろう", "taro@example.jp", at(0), at(0));
+  add.run("u2", "", "はなこ", "Hanako@Example.jp", at(0), at(0));
   /** 表の行（見たい列だけを、並べた順で） */
   const rows = (table: string, ...columns: string[]) =>
     d1.db
@@ -59,15 +59,12 @@ test("D1 の行は、形を確かめてから返す。1 行も無ければ null 
   assert.deepEqual([flag.parse(0), flag.parse(1)], [false, true]);
 });
 
-test("電話番号・メールアドレスが使われているか: 自分のものは除き、省いたとき（新規登録）はすべての会員から探す", async () => {
-  const { binding } = members();
+test("電話番号・メールアドレスが使われているか: 自分のものは除く。メールアドレスは、会員を省くと（新規登録）すべての会員から探す", async () => {
+  const { db, binding } = members();
   const users = userStore(binding);
-  assert.equal(await users.savePhone("u1", ONE, NOW), true);
-  assert.deepEqual(
-    [await users.phoneTaken(ONE), await users.phoneTaken(ONE, "u1"), await users.phoneTaken(ONE, "u2")],
-    [true, false, true],
-  );
-  assert.equal(await users.phoneTaken(TWO), false);
+  db.prepare('UPDATE "user" SET "phoneNumber" = ? WHERE "id" = ?').run(ONE, "u1");
+  assert.deepEqual([await users.phoneTaken(ONE, "u1"), await users.phoneTaken(ONE, "u2")], [false, true]);
+  assert.equal(await users.phoneTaken(TWO, "u1"), false);
   const email = "taro@example.jp";
   assert.deepEqual(
     [await users.emailTaken(email), await users.emailTaken(email, "u1"), await users.emailTaken(email, "u2")],
@@ -77,18 +74,26 @@ test("電話番号・メールアドレスが使われているか: 自分のも
   assert.equal(await users.emailTaken("other@example.jp"), false);
 });
 
-test("電話番号の登録: その会員だけを書き換え、ほかの会員の番号か、もう番号があれば何も変えない", async () => {
+test("お客様情報の保存: その会員だけを書き換え、空の項目は持たない。前の値が違うか、ほかの会員の番号なら、何も変えない", async () => {
   const { binding, user } = members();
   const users = userStore(binding);
   const later = new Date(T0 + 1000);
-  assert.equal(await users.savePhone("u1", ONE, later), true);
-  assert.deepEqual([user("u1")["phoneNumber"], user("u1")["updatedAt"]], [ONE, at(1000)]);
-  assert.equal(user("u2")["phoneNumber"], null);
-  assert.equal(await users.savePhone("u2", ONE, later), false);
-  assert.deepEqual([user("u2")["phoneNumber"], user("u2")["updatedAt"]], [null, at(0)]);
-  for (const phone of [ONE, TWO]) assert.equal(await users.savePhone("u1", phone, new Date(T0 + 2000)), false);
-  assert.deepEqual([user("u1")["phoneNumber"], user("u1")["updatedAt"]], [ONE, at(1000)]);
-  assert.equal(await users.savePhone("いない会員", TWO, later), false);
+  const none = { familyName: "", givenName: "", familyNameKana: "", givenNameKana: "", phone: "" };
+  const all = { familyName: "山田", givenName: "太郎", familyNameKana: "ヤマダ", givenNameKana: "タロウ", phone: ONE };
+  const state = (id: string) => {
+    const { name, familyName, givenName, familyNameKana, givenNameKana, phoneNumber, updatedAt } = user(id);
+    return [name, familyName, givenName, familyNameKana, givenNameKana, phoneNumber, updatedAt];
+  };
+  assert.equal(await users.saveCustomer("u1", none, all, later), true);
+  assert.deepEqual(state("u1"), ["山田 太郎", "山田", "太郎", "ヤマダ", "タロウ", ONE, at(1000)], "登録する");
+  const empty = ["", null, null, null, null, null, at(0)];
+  assert.deepEqual(state("u2"), empty, "ほかの会員はそのまま");
+  assert.equal(await users.saveCustomer("u2", none, { ...none, phone: ONE }, later), false, "ほかの会員の番号");
+  assert.equal(await users.saveCustomer("u2", { ...none, familyName: "佐藤" }, all, later), false, "前の値が違う");
+  assert.deepEqual(state("u2"), empty);
+  assert.equal(await users.saveCustomer("いない会員", none, { ...none, phone: TWO }, later), false);
+  assert.equal(await users.saveCustomer("u1", all, none, new Date(T0 + 2000)), true);
+  assert.deepEqual(state("u1"), ["", null, null, null, null, null, at(2000)], "空にして消す");
 });
 
 test("端末の記録: 会員と端末の組で見分け、使うたびに最後の日時と名前を書き換える", async () => {

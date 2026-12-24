@@ -21,7 +21,6 @@ import {
   startSmtpServer,
   step,
 } from "./helpers.mjs";
-import { freshPhones } from "./06-line-signup.mjs";
 
 // ここから最後までは、送信方法や送り先を変えて起動し直すので、最後に置く（送り先は戻さない）
 
@@ -37,7 +36,7 @@ async function restartUnreachable(name) {
 const ENTERED_EMAIL_FAILED = /コードを送れませんでした。メールアドレスを確かめて、もう一度お試しください。/;
 const KNOWN_FAILED = /コードを送れませんでした。時間をおいて、もう一度お試しください。/;
 const F_EMAIL = "saburo@example.com";
-const F = new Client(UA.iphone); // 電話番号まで登録した会員
+const F = new Client(UA.iphone); // 会員
 const R = new Client(UA.iphone); // メールのコードの入力画面まで進んだ人
 
 // ---------- 情報漏えいの確認（docs/security.md「登録・認証の守り」）----------
@@ -65,7 +64,6 @@ await step(
   async () => {
     // 今の会員の値に加え、途中で変わった値・退会した会員の値も見る（メールを送ったアドレス、e2e で登録した電話番号）
     const secrets = new Set([EMAIL, NEW_EMAIL, PHONE_A.stored, PHONE_A2.stored]);
-    for (let i = 0; i < freshPhones; i++) secrets.add(`0702100${String(i).padStart(4, "0")}`);
     for (const m of q('SELECT "email", "phoneNumber" FROM "user"')) {
       secrets.add(m.email.toLowerCase());
       if (m.phoneNumber) secrets.add(m.phoneNumber);
@@ -174,7 +172,7 @@ await step("情報漏えいの確認: HTML と JSON の応答はすべて no-sto
 
 await step("メールを送れなかったときは画面で知らせる（本人確認と再送では、時間をおいてもらう）", async () => {
   // 起動し直す前に、会員と、コードの入力画面まで進んだ人を作っておく（秘密は同じなので、起動し直してもログインは続く）
-  await F.signUpByEmail(F_EMAIL, "鈴木", "三郎", "スズキ", "サブロウ", "090-7777-8888");
+  await F.signUpByEmail(F_EMAIL, "さぶろう");
   resetThrottle();
   assert.equal((await R.post("/login/email", { email: "goro@example.com" })).location, "/login/email/code");
   await restartUnreachable("mail-unreachable");

@@ -4,10 +4,9 @@
 // JavaScript が動かないときは、「保存する」を押したときに同じ画面を出し、確かめてからもう一度押してもらう
 import { Hono } from "hono";
 import { changedMail } from "../../domain/booking-mail.ts";
-import { type BookingContent, changeText, isActive } from "../../domain/booking.ts";
+import { type BookingContent, changeText, isActive, isOpen } from "../../domain/booking.ts";
 import { quote, yen } from "../../domain/court-rate.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
-import { isOpen } from "../../domain/ledger.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";

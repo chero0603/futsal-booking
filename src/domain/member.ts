@@ -1,7 +1,6 @@
-// 会員の登録状態と、使えるログイン方法の規則
+// 会員の情報と、使えるログイン方法の規則
 import { z } from "zod";
 import type { AppConfig } from "../config.ts";
-import { fieldError, normalizeField } from "./fields.ts";
 
 /** 会員（Better Auth の user のうち、ここで使う項目） */
 export type Member = {
@@ -10,7 +9,7 @@ export type Member = {
   email: string;
   emailVerified: boolean;
   createdAt: Date;
-  /** ハイフンなしの 11 桁（src/domain/fields.ts の mobilePhone）。確認コードでは確かめない連絡先 */
+  /** ハイフンなしの 11 桁（src/domain/fields.ts の mobilePhone）。確認コードでは確かめない連絡先。お名前とともに、登録は任意 */
   phoneNumber?: string | null | undefined;
   familyName?: string | null | undefined;
   givenName?: string | null | undefined;
@@ -31,19 +30,13 @@ export const mailEnabled = (config: AppConfig) => config.mail.transport !== "off
 /** 登録している電話番号。無ければ null */
 export const phoneOf = (user: Member) => user.phoneNumber || null;
 
-/** 姓・名。整形して受け付ける形なら返し、受け付けなければ null（規則は src/domain/fields.ts） */
-export const cleanName = (value: unknown): string | null =>
-  fieldError("name", "", value) === null ? normalizeField("name", value) : null;
+/** 姓と名（セイとメイ）をつなげた形。片方だけの会員もいて、どちらも無ければ空 */
+export const fullName = (family: string | null | undefined, given: string | null | undefined) =>
+  [family, given].filter(Boolean).join(" ");
 
 /** メールのコードでログインできる状態か（送信が設定済みで、確認済みのアドレスがある）。通知のメールを送れるかの判定も同じ */
 export const canUseEmailLogin = (config: AppConfig, user: Pick<Member, "emailVerified">) =>
   mailEnabled(config) && user.emailVerified;
-
-/**
- * 会員登録が済んでいるか。必須の項目は会員を作る時点でそろっていて（docs/rules.md「会員登録の流れ」）、あとで無くなるのは、
- * 運営が外した電話番号だけ
- */
-export const onboarded = (user: Member) => phoneOf(user) !== null;
 
 /**
  * ほかのログイン方法（顔・指紋、LINE、Google）の登録を勧めるか。ログイン方法がメールアドレスだけの会員にだけ勧める

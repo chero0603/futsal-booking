@@ -10,8 +10,8 @@ const STAFF = "layout-staff@example.com";
 const ADMIN = "layout-admin@example.com";
 const now = new Date().toISOString();
 db.prepare(
-  'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)',
-).run("layoutMember01", "山田 三郎", MEMBER, now, now, "山田", "三郎", "ヤマダ", "サブロウ", "07098760201");
+  'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "username") VALUES (?, ?, ?, 1, ?, ?, ?)',
+).run("layoutMember01", "", MEMBER, now, now, "さぶろう");
 db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(
   "layout",
   // 途中に空白の無い、いちばん長い名前（30 文字）でも、横にはみ出さない
@@ -52,6 +52,8 @@ const sized = (page, width) => page.setViewportSize({ width, height: HEIGHT });
 
 await step("会員とスタッフの画面の共通のメニューは、PC では上、スマホでは下に出て、いまの画面が分かる", async () => {
   for (const { client, path, label } of [
+    { client: undefined, path: "/", label: "さがす" },
+    { client: undefined, path: "/area/13", label: "さがす" },
     { client: undefined, path: "/login", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
@@ -103,6 +105,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       most: read,
     },
     { page: await pageAs(staff), paths: ["/staff/t/layout"], most: wide },
+    { page: await pageAs(undefined), paths: ["/", "/area/13", "/area/13108", "/search?q=府中市"], most: wide },
     {
       page: admin.page,
       paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],

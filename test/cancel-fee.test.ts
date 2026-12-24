@@ -4,6 +4,7 @@ import {
   type CancelFee,
   cancelFee,
   FEE_STARTS,
+  feeAt,
   feesError,
   feeText,
   MAX_FEES,
@@ -108,4 +109,12 @@ test("キャンセル料は、料金に割合を掛けて、1 円未満を切り
     [cancelFee(18000, 50), cancelFee(9999, 50), cancelFee(101, 99), cancelFee(18000, 0)],
     [9000, 4999, 99, 0],
   );
+});
+
+test("予約を取り消すときの規定のキャンセル料は、取り消す時に始まっている段の割合で決まる", () => {
+  const booking = { price: 9999, fees: [day(1, 50), hour(3, 100)], startAt: timeOf("2026-12-25", 19 * 60) };
+  const at = (date: string, minutes: number) => feeAt(booking, timeOf(date, minutes));
+  assert.deepEqual(at("2026-12-23", 0), { percent: 0, fee: 0 });
+  assert.deepEqual(at("2026-12-24", 0), { percent: 50, fee: 4999 });
+  assert.deepEqual(at("2026-12-25", 16 * 60), { percent: 100, fee: 9999 });
 });

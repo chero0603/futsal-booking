@@ -23,6 +23,7 @@ export const SCHEDULE_CSS = `
 .free a:hover{outline:2px solid var(--ink);outline-offset:-2px}
 .free a:focus-visible{outline:3px solid var(--ink);outline-offset:-3px}
 .taken{background:var(--fill)}
+.mine{background:var(--ink);color:var(--paper);font-weight:700}
 .shut{background:repeating-linear-gradient(135deg,var(--fill) 0 5px,var(--paper) 5px 10px);font-weight:700}
 .line .off{--at:1;--len:var(--slots);border:0;background:var(--ground);color:var(--sub);text-align:center}
 .hours i{font-style:normal;color:var(--sub)}

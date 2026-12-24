@@ -20,7 +20,7 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   ...over,
 });
 
-/** 登録が済んだ会員（お名前・確認済みのメールアドレス・電話番号） */
+/** 任意の項目（お名前・電話番号）も登録した、確認済みのメールアドレスの会員 */
 export const member = (over: Partial<Member> = {}): Member => ({
   id: "u1",
   name: "山田 太郎",
@@ -43,10 +43,10 @@ export const T0 = Date.parse("2026-12-11T00:00:00Z");
 
 /**
  * value の形を先に確かめて、そのまま返す。変異の計測は、欠けた値を読んだときの TypeError を、テストの失敗とは数えないので、
- * 読む前に気づけるようにする
+ * 読む前に気づけるようにする。比べるのは、はじめの食い違いだけ（長い一覧のすべてを文にすると、計測が時間切れになる）
  */
 export function shaped<T>(shape: z.ZodType, value: T): T {
-  assert.equal(shape.safeParse(value).error, undefined);
+  assert.equal(shape.safeParse(value).error?.issues[0], undefined);
   return value;
 }
 

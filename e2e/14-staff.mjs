@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 import { dateOf } from "../src/domain/jst.ts";
 import { dayText } from "../src/domain/schedule.ts";
 import { staffLogin, staffMail } from "./browser.mjs";
-import { openAs, PHONE, press, unexpected, WIDE } from "./facility.mjs";
+import { openAs, PHONE, press, textOf, unexpected, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle } from "./harness.mjs";
 import { Client, codeOf, UA, step, waitMail } from "./helpers.mjs";
 
@@ -233,7 +233,6 @@ const LIST = `${B}${staffing("/umi")}`;
 const { page } = await openAs(browser, OWNER, problems, WIDE);
 /** スタッフの一覧の、1 人の行 */
 const row = (email) => page.locator(".staff li").filter({ hasText: email });
-const textOf = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim();
 const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 /** 参加してから days 日たち、まだ 1 度も続けていないことにする */
 const joinedAgo = (tenant, email, days) =>

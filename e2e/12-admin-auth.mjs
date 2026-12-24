@@ -276,36 +276,50 @@ await step("管理者が全員入れなくなったときの手順で、パス�
   await fresh.context.close();
 });
 
-await step("Turnstile を使う設定でも、パスキーでログインと本人確認ができる", async () => {
-  const file = join(PERSIST, "turnstile.env");
-  const env = readFileSync(ENV_FILE, "utf8");
-  writeFileSync(
-    file,
-    env
-      .replace(/^TURNSTILE_SITE_KEY=$/m, "TURNSTILE_SITE_KEY=dummy")
-      .replace(/^TURNSTILE_SECRET_KEY=$/m, "TURNSTILE_SECRET_KEY=dummy"),
-  );
-  // 登録は Turnstile の外部の応答が要るので、起動し直す前に済ませる
-  db.exec('DELETE FROM "adminPasskey"');
-  db.prepare('UPDATE "adminUser" SET "inviteExpiresAt" = ?').run(new Date(Date.now() + 3600_000).toISOString());
-  const { context, page, problems } = await openBrowser();
-  await enterCode(page, FIRST);
-  await registerPasskey(page);
-  await page.click("text=ログアウト");
-  await page.waitForURL(`${B}/admin/login`);
+await step(
+  "Turnstile を使う設定でも、パスキーでログインと本人確認ができる。予約の途中で送るコードにも、Turnstile がかかる",
+  async () => {
+    const file = join(PERSIST, "turnstile.env");
+    const env = readFileSync(ENV_FILE, "utf8");
+    writeFileSync(
+      file,
+      env
+        .replace(/^TURNSTILE_SITE_KEY=$/m, "TURNSTILE_SITE_KEY=dummy")
+        .replace(/^TURNSTILE_SECRET_KEY=$/m, "TURNSTILE_SECRET_KEY=dummy"),
+    );
+    // 登録は Turnstile の外部の応答が要るので、起動し直す前に済ませる
+    db.exec('DELETE FROM "adminPasskey"');
+    db.prepare('UPDATE "adminUser" SET "inviteExpiresAt" = ?').run(new Date(Date.now() + 3600_000).toISOString());
+    const { context, page, problems } = await openBrowser();
+    await enterCode(page, FIRST);
+    await registerPasskey(page);
+    await page.click("text=ログアウト");
+    await page.waitForURL(`${B}/admin/login`);
 
-  await restartDev(file);
-  await context.route("https://challenges.cloudflare.com/**", (route) =>
-    route.fulfill({ contentType: "text/javascript", body: "" }),
-  );
-  await page.goto(`${B}/admin/login`);
-  assert.equal(await page.locator(".cf-turnstile").count(), 1);
-  await page.click("text=パスキーでログインする");
-  await page.waitForURL(`${B}/admin`);
-  ageSessions();
-  await confirmAgain(page);
-  assert.deepEqual(problems, [], "CSP 違反がない");
-  await restartDev(ENV_FILE);
-});
+    await restartDev(file);
+    await context.route("https://challenges.cloudflare.com/**", (route) =>
+      route.fulfill({ contentType: "text/javascript", body: "" }),
+    );
+    await page.goto(`${B}/admin/login`);
+    assert.equal(await page.locator(".cf-turnstile").count(), 1);
+    await page.click("text=パスキーでログインする");
+    await page.waitForURL(`${B}/admin`);
+    ageSessions();
+    await confirmAgain(page);
+    assert.deepEqual(problems, [], "CSP 違反がない");
+
+    // 会員登録をせずに予約する人も、人間かどうかを確かめるまで、コードは送らない（トークンが無ければ、外部に聞かずに断る）
+    const next = `next=${encodeURIComponent("/f/minato/book?court=A")}`;
+    const visitor = new Client(UA.iphone);
+    assert.match((await visitor.get(`/login?${next}`)).text, /class="cf-turnstile"/);
+    const mark = log.length;
+    const refused = await visitor.post(`/login/email?${next}`, { email: "turnstile-guest@example.com" });
+    assert.equal(refused.status, 400);
+    assert.match(refused.text, /確認が完了しませんでした。もう一度お試しください。/);
+    await sleep(300);
+    assert.deepEqual(mails(mark), []);
+    await restartDev(ENV_FILE);
+  },
+);
 
 await browser.close();

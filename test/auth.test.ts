@@ -15,13 +15,7 @@ const DAY = 24 * 60 * MINUTE;
 const CHROME = "Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36";
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1";
 const TARO = "taro@example.jp";
-const FORM = {
-  familyName: "佐藤",
-  givenName: "花子",
-  familyNameKana: "サトウ",
-  givenNameKana: "ハナコ",
-  phone: "07020000001",
-};
+const FORM = { username: "はなこ" };
 
 type Tab = ReturnType<App["browser"]>;
 type Provider = "line" | "google";
@@ -36,11 +30,12 @@ function startAt(t: TestContext, over?: Parameters<typeof startApp>[1]) {
 const addMember = ({ db }: App, id: string, email: string, verified = 1) =>
   db
     .prepare(
-      'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .run(
       id,
       "山田 太郎",
+      "たろう",
       email,
       verified,
       at(0),
@@ -169,17 +164,28 @@ for (const secure of [false, true]) {
     assert.equal((await tab.post("/signup", { ...FORM, email: "hanako@example.jp" })).location, "/signup/verify");
     const done = await tab.post("/signup/verify", { otp: lastCode(app) });
     assert.equal(done.location, "/mypage?done=registered");
+    // お名前・読み・電話番号は聞かない（マイページで足せる）
     assert.deepEqual(
-      rows(app, "user", "email", "emailVerified", "name", "familyName", "givenName", "familyNameKana", "givenNameKana"),
-      [["hanako@example.jp", 1, "佐藤 花子", "佐藤", "花子", "サトウ", "ハナコ"]],
+      rows(
+        app,
+        "user",
+        "email",
+        "emailVerified",
+        "username",
+        "name",
+        "familyName",
+        "givenName",
+        "familyNameKana",
+        "givenNameKana",
+        "phoneNumber",
+      ),
+      [["hanako@example.jp", 1, "はなこ", "", null, null, null, null, null]],
     );
-    assert.deepEqual(rows(app, "user", "phoneNumber"), [["07020000001"]]);
     const [id] = rows(app, "user", "id").flat();
     assert.deepEqual(rows(app, "account", "providerId", "accountId", "userId"), [["line", "U-1", id]]);
     assert.deepEqual(rows(app, "session", "userId"), [[id]]);
     assert.equal(tab.cookies.has(secure ? "__Secure-better-auth.session_token" : "better-auth.session_token"), true);
 
-    assert.deepEqual(rows(app, "user", "username"), [["はなこ"]]);
     await tab.post("/mypage/public-profile", { username: "猫" });
     // 登録した LINE で、別の端末からログインできる
     const other = app.browser();
@@ -199,11 +205,11 @@ for (const profile of [
   test(`Google 新規登録は自社のコードで修正後の宛先を確かめるまで完了しない ${JSON.stringify(profile)}`, async (t) => {
     const app = startApp(t);
     const tab = app.browser();
-    answerAs(t, { sub: "G-1", given_name: "花子", family_name: "佐藤", ...profile });
+    answerAs(t, { sub: "G-1", name: "佐藤 花子", given_name: "花子", family_name: "佐藤", ...profile });
     await signInWith(tab, "google");
     const form = await tab.get("/signup");
     assert.ok(form.text.includes(`value="${profile.email}"`));
-    assert.match(form.text, /value="佐藤"/);
+    assert.doesNotMatch(form.text, /佐藤|花子/, "Google のお名前は、本名のことが多いので使わない");
     assert.doesNotMatch(form.text, /確認済み/);
     const email = "corrected@example.jp";
     assert.equal((await tab.post("/signup", { ...FORM, email })).location, "/signup/verify");
@@ -279,7 +285,7 @@ test("マイページからの追加: メールアドレスが違っていても
   assert.deepEqual(rows(app, "account", "id"), []);
 });
 
-test("新規登録の完了: ほかで先に使われたアカウント・メールアドレス・電話番号なら、会員を作らずに知らせる", async (t) => {
+test("新規登録の完了: ほかで先に使われたアカウント・メールアドレスなら、会員を作らずに知らせる", async (t) => {
   const app = startApp(t);
   addMember(app, "1", TARO);
   app.db
@@ -288,7 +294,7 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
     )
     .run("a1", "U-1", "line", "1", at(0), at(0));
   const { api } = createAuth(app.bindings, app.context, previewIcon);
-  const body = { ...FORM, email: "hanako@example.jp", phoneNumber: FORM.phone };
+  const body = { ...FORM, email: "hanako@example.jp" };
   const complete = (over: object) => api.completeSignUp({ body: { ...body, ...over } });
   const account = { providerId: "line", accountId: "U-1" } as const;
   const fails = (over: object, code: string, message: string) =>
@@ -301,7 +307,6 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
   await fails({ account }, "SIGNUP_ACCOUNT_TAKEN", "Account already registered");
   app.hook.before = () => {};
   await fails({ email: TARO }, "SIGNUP_EMAIL_TAKEN", "Email already registered");
-  await fails({ phoneNumber: "09000000001" }, "SIGNUP_PHONE_TAKEN", "Phone already registered");
   assert.equal(rows(app, "user", "id").length, 1);
 
   // 会員を作った後に、同じアカウントを先に付けられた

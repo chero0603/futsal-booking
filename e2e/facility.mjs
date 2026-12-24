@@ -81,3 +81,8 @@ export async function openAs(browser, email, problems, options = STILL) {
 }
 
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** locator の文。改行と空白は 1 つの空白にする。どこで改行するかは CSS で決まるので、画面を読み終わるのを待つ */
+export async function textOf(locator) {
+  await locator.page().waitForLoadState();
+  return (await locator.innerText()).replace(/\s+/g, " ").trim();
+}

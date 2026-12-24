@@ -26,7 +26,7 @@ export const readForm = async <T>(c: C, schema: z.ZodType<T>) => schema.parse(aw
 /** 送られた値を、そのまま読む（欄の数が決まっていないフォームと、入力し直してもらうとき） */
 export const sentValues = (c: C) => readForm(c, z.record(z.string(), field));
 
-type Checked<T> =
+export type Checked<T> =
   | { ok: true; data: T; sent: Record<string, string> }
   | { ok: false; errors: FieldError[]; sent: Record<string, string> };
 
@@ -85,6 +85,13 @@ export const yen = (label: string, max: number) =>
 
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");
+
+/** 予約で聞くこと（台帳と、ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
+export const customerName = line("名前", 60);
+export const customerPhone = field
+  .transform((v) => normalizeField("phone", v))
+  .pipe(z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"));
+export const teamName = optionalLine("チーム名", 30);
 
 /** ほかの会員が登録している電話番号（docs/rules.md「ほかの会員が登録している電話番号は受け付けない」） */
 const PHONE_TAKEN =

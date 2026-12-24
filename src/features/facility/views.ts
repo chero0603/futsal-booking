@@ -21,6 +21,8 @@ const head = (v: Head, current: (typeof TABS)[number][0]) => html`<h1>${v.name}<
 
 export const scheduleBody = (
   v: Head & {
+    /** 選んだ枠が取れなかったときの知らせと、その日へのリンク */
+    lost: { text: string; date: string; href: string } | null;
     /** 表に出している期間（例: 12月23日〜12月29日） */
     period: string;
     /** 前の週と次の週へのリンク。無ければ null */
@@ -33,6 +35,7 @@ export const scheduleBody = (
   },
 ): Html => html`
 ${head(v, "")}
+${v.lost ? html`<p class="alert error" role="alert">${v.lost.text}<a href="${v.lost.href}">${v.lost.date}</a>の、ほかの時間かコートを選んでください。</p>` : ""}
 <nav class="week" aria-label="週">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の週</a>` : ""}
 <strong>${v.period}</strong>
@@ -45,29 +48,6 @@ ${boardView(v.board)}
 <p class="hint marks">日付の下の印は、${Object.entries(MARK_TEXT)
   .map(([mark, text]) => `${mark} ${text}`)
   .join("、")}です。</p>`;
-
-/** 表で選んだ枠。ネットの予約ができるまでは、電話を案内する */
-export const slotBody = (v: {
-  name: string;
-  when: string;
-  court: string;
-  /** まだ空いているか */
-  free: boolean;
-  phone: string;
-  tel: string;
-  /** 表に戻るリンク */
-  back: string;
-}): Html => html`
-<h1>${v.name}</h1>
-<section><h2>${v.when}</h2>
-<dl><dt>コート</dt><dd>${v.court}</dd></dl>
-${
-  v.free
-    ? html`<p>空いています。ネットの予約は準備中です。電話で予約してください。</p>
-<a class="btn" href="tel:${v.tel}">${v.phone} に電話する</a>`
-    : html`<p role="alert">この時間は、空いていません。表に戻って、ほかの時間を選んでください。</p>`
-}</section>
-<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>`;
 
 const feeList = (title: string, fees: string[]) => html`<h3>${title}</h3>
 ${

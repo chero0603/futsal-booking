@@ -8,10 +8,12 @@ export const appTables = {
   id: "app-tables",
   schema: {
     // 会員のユーザーネーム・アイコン・氏名・読み（カナ）・電話番号（本人の入力）。input: false なので /api/auth/update-user からは変えられず、
-    // 画面（/signup・/mypage・/phone/change）からだけ登録・変更する
+    // 画面（/signup・/mypage）からだけ登録・変更する
     user: {
       fields: {
-        username: { type: "string", required: false, input: false },
+        // どの会員にもある（登録の完了の処理が入れる。src/infra/signup-completion.ts）。既定値は保存されない: 会員のいない
+        // アドレスのコードを確かめたときに、Better Auth が「足りない」と断る前に、登録の画面へ回すために置く
+        username: { type: "string", required: true, input: false, defaultValue: "" },
         // アイコンの画像の R2 のキー（推測できない乱数。src/infra/icons.ts）。配信の URL は /icons/<キー>.webp
         iconKey: { type: "string", required: false, input: false, unique: true },
         // Better Auth の user が必ず持つ欄。アイコンは iconKey で持ち、image は使わないので、

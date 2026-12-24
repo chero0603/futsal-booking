@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import type { AppConfig } from "../../config.ts";
 import {
   canRemove,
+  fullName,
   type LinkedAccount,
   mailEnabled,
   type Member,
@@ -39,7 +40,6 @@ const NOTICES = new Map(
     passkey: "顔・指紋でログインできるようにしました。",
     "passkey-deleted": "パスキーを削除しました。",
     email: "メールアドレスを登録しました。",
-    phone: "電話番号を登録しました。",
     customer: "お客様情報を更新しました。",
     "registered-icon-failed": "会員登録が完了しました。アイコンを保存できなかったため、もう一度選んでください。",
     registered:
@@ -76,6 +76,8 @@ function methodRows(config: AppConfig, user: Member, accounts: LinkedAccount[]):
 const customerEdit = "/mypage?edit=customer#customer";
 const freshCustomer = (c: C) => requireFresh(c, customerEdit, "お客様情報の変更");
 const customerForm = nameForm.extend(kanaForm.shape).extend(phoneForm.shape).extend({ revision: field });
+/** お客様情報の項目（どれも任意） */
+const CUSTOMER = ["familyName", "givenName", "familyNameKana", "givenNameKana", "phone"] as const;
 
 function customerValues(user: Member) {
   return {
@@ -102,7 +104,7 @@ mypage.post("/mypage/customer", async (c) => {
     });
   }
   const errors = checkFields(
-    [FIELDS.familyName, FIELDS.givenName, FIELDS.familyNameKana, FIELDS.givenNameKana, FIELDS.phone],
+    CUSTOMER.map((id) => FIELDS[id]),
     raw,
   );
   const values = {
@@ -114,21 +116,15 @@ mypage.post("/mypage/customer", async (c) => {
   };
   const invalid = (errors: FieldError[]) => showPage(c, s, undefined, 400, { revision, values, errors });
   if (errors.length) return invalid(errors);
-  const previous = phoneOf(s.user);
-  const previousValues = customerValues(s.user);
-  const phoneChanged = previous !== values.phone;
-  const changed =
-    values.familyName !== previousValues.familyName ||
-    values.givenName !== previousValues.givenName ||
-    values.familyNameKana !== previousValues.familyNameKana ||
-    values.givenNameKana !== previousValues.givenNameKana ||
-    values.phone !== previousValues.phone;
-  if (phoneChanged) {
+  const previous = customerValues(s.user);
+  const phoneChanged = previous.phone !== values.phone;
+  const changed = CUSTOMER.some((id) => values[id] !== previous[id]);
+  if (phoneChanged && values.phone) {
     const limited = await takenCheckLimit(c);
     if (limited) return invalid(errorOn("phone", limited));
   }
   const now = new Date();
-  if (!(await c.var.store.users.saveCustomer(s.user.id, customerValues(s.user), values, now))) {
+  if (!(await c.var.store.users.saveCustomer(s.user.id, previous, values, now))) {
     return invalid(
       changed && (await c.var.store.users.phoneTaken(values.phone, s.user.id))
         ? phoneTakenError(c.env.config)
@@ -181,13 +177,13 @@ async function showPage(
     c,
     "マイページ",
     mypageBody({
-      username: user.username ?? "",
+      username: user.username,
       edit,
       customer,
       mailEnabled: mailEnabled(c.env.config),
       iconKey: user.iconKey ?? null,
-      name: `${familyName} ${givenName}`,
-      kana: `${familyNameKana} ${givenNameKana}`,
+      name: fullName(familyName, givenName),
+      kana: fullName(familyNameKana, givenNameKana),
       email: user.email,
       phone,
       createdAt: formatJst(new Date(user.createdAt)).replace(/\s*\d{1,2}:\d{2}$/, ""),
@@ -220,7 +216,7 @@ async function showPage(
   );
 }
 
-const iconError = (c: C, s: Session, message: string, status: 400 | 429 | 503, username = s.user.username ?? "") =>
+const iconError = (c: C, s: Session, message: string, status: 400 | 429 | 503, username = s.user.username) =>
   showPage(c, s, { username, errors: [{ field: "icon", message }] }, status);
 mypage.post(
   "/mypage/public-profile",
@@ -242,12 +238,9 @@ mypage.post(
     const userId = s.user.id;
     const { users } = c.var.store;
     if (!icon && !removeIcon) {
-      if (form.data.username !== undefined) {
-        const nextUsername = username || null;
-        if (nextUsername !== s.user.username) {
-          await users.saveUsername(userId, nextUsername);
-          notifyMemberChange(c, s.user, "公開プロフィール");
-        }
+      if (username !== s.user.username) {
+        await users.saveUsername(userId, username);
+        notifyMemberChange(c, s.user, "公開プロフィール");
       }
     } else {
       return updateIcon(c, s, icon, form.data.username === undefined ? undefined : username);
@@ -268,24 +261,23 @@ async function updateIcon(c: C, s: Session, icon: File | undefined, username: st
   const saved = icon ? await uploadIcon(c, icon, "icon:" + userId, false) : null;
   if (saved && "message" in saved) return iconError(c, s, saved.message, saved.status, username);
   const key = saved?.key ?? null;
-  const name = username === "" ? null : username;
-  const swapped = await users.swapIcon(userId, key, name).catch(() => undefined);
+  const swapped = await users.swapIcon(userId, key, username).catch(() => undefined);
   if (!swapped) {
     if (key) await c.var.icons.remove(key);
     return swapped === null ? toLogin(c) : iconError(c, s, ICON_UNAVAILABLE, 503, username);
   }
   if (swapped.previous) {
     const removed = await c.var.icons.remove(swapped.previous);
-    if (!removed && !key) return undoRemoval(c, s, swapped.previous, swapped.previousName, name);
+    if (!removed && !key) return undoRemoval(c, s, swapped.previous, swapped.previousName, username);
   }
-  if (publicProfileChanged(s, key, name)) notifyMemberChange(c, s.user, "公開プロフィール");
+  if (publicProfileChanged(s, key, username)) notifyMemberChange(c, s.user, "公開プロフィール");
   return c.redirect("/mypage?done=public-profile#public-profile");
 }
 
-const publicProfileChanged = (s: Session, key: string | null, username: string | null | undefined) =>
+const publicProfileChanged = (s: Session, key: string | null, username: string | undefined) =>
   key !== s.user.iconKey || (username !== undefined && username !== s.user.username);
 
-async function undoRemoval(c: C, s: Session, key: string, previous: string | null, name: string | null | undefined) {
-  await c.var.store.users.undoRemoval(s.user.id, key, previous, name === undefined ? previous : name);
-  return iconError(c, s, ICON_DELETE_UNAVAILABLE, 503, name === undefined ? (previous ?? "") : (name ?? ""));
+async function undoRemoval(c: C, s: Session, key: string, previous: string, submitted = previous) {
+  await c.var.store.users.undoRemoval(s.user.id, key, previous, submitted);
+  return iconError(c, s, ICON_DELETE_UNAVAILABLE, 503, submitted);
 }

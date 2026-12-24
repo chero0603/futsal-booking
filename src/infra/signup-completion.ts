@@ -6,22 +6,17 @@ import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { z } from "zod";
-import { SIGNUP_ACCOUNT_TAKEN, SIGNUP_EMAIL_TAKEN, SIGNUP_METHOD, SIGNUP_PHONE_TAKEN } from "../domain/signup.ts";
+import { SIGNUP_ACCOUNT_TAKEN, SIGNUP_EMAIL_TAKEN, SIGNUP_METHOD } from "../domain/signup.ts";
 
 export const SIGNUP_COMPLETE_PATH = "/signup/complete";
 
 /**
- * 画面が確かめて整形した値（確かめたメールアドレス、お名前、全角カタカナの読み、ハイフンなしの電話番号）と、
- * LINE・Google で始めたときはそのアカウント（登録の途中の情報にある、Better Auth が確かめた識別子）
+ * 画面が確かめて整形した値（確かめたメールアドレスとユーザーネーム）と、LINE・Google で始めたときはそのアカウント
+ * （登録の途中の情報にある、Better Auth が確かめた識別子）
  */
 const body = z.object({
-  username: z.string().optional(),
+  username: z.string(),
   email: z.string(),
-  familyName: z.string(),
-  givenName: z.string(),
-  familyNameKana: z.string(),
-  givenNameKana: z.string(),
-  phoneNumber: z.string(),
   account: z.object({ providerId: z.enum(["google", "line"]), accountId: z.string().min(1) }).optional(),
 });
 type Body = z.infer<typeof body>;
@@ -30,46 +25,36 @@ type Account = NonNullable<Body["account"]>;
 const accountTaken = () =>
   new APIError("CONFLICT", { code: SIGNUP_ACCOUNT_TAKEN, message: "Account already registered" });
 
-/** 会員を作る。一意の制約（ほかの端末で先に登録が済んだ、同時に送ったなど）に当たったときは、どれと重なったかを返す */
+/**
+ * 会員を作る。お名前（Better Auth が必ず持つ name も）は、マイページで登録するまで空。
+ * 同じメールアドレスの会員がすでにいれば（ほかの端末で先に登録が済んだ、同時に送ったなど）、そう知らせる
+ */
 async function createMember(ctx: GenericEndpointContext, b: Body) {
   const adapter = ctx.context.internalAdapter;
   try {
     return await adapter.createUser(
-      {
-        email: b.email,
-        emailVerified: true,
-        name: `${b.familyName} ${b.givenName}`,
-        username: b.username ?? null,
-        familyName: b.familyName,
-        givenName: b.givenName,
-        familyNameKana: b.familyNameKana,
-        givenNameKana: b.givenNameKana,
-        phoneNumber: b.phoneNumber,
-      },
+      { email: b.email, emailVerified: true, name: "", username: b.username },
       { method: SIGNUP_METHOD },
     );
   } catch (error) {
     if (await adapter.findUserByEmail(b.email)) {
       throw new APIError("CONFLICT", { code: SIGNUP_EMAIL_TAKEN, message: "Email already registered" });
     }
-    const samePhone = await ctx.context.adapter.findOne({
-      model: "user",
-      where: [{ field: "phoneNumber", value: b.phoneNumber }],
-    });
-    if (samePhone) throw new APIError("CONFLICT", { code: SIGNUP_PHONE_TAKEN, message: "Phone already registered" });
     throw error;
   }
 }
 
 /**
  * 作った会員に LINE・Google のログイン方法を付ける。同時に送られて一意の索引（account_providerId_accountId_uidx）に当たったときは、
- * いま作った会員を消してから知らせる（ログイン方法の無い会員を残さない）
+ * いま作った会員を消してから知らせる（ログイン方法の無い会員を残さない）。退会とは違うので、アドレスを確かめていないことに戻して
+ * から消し、同じアドレスで登録なしに予約したお客さんの行を残す（DB のトリガー customer_forget）
  */
 async function attachAccount(ctx: GenericEndpointContext, userId: string, account: Account) {
   const adapter = ctx.context.internalAdapter;
   try {
     await adapter.createAccount({ userId, providerId: account.providerId, accountId: account.accountId });
   } catch (error) {
+    await adapter.updateUser(userId, { emailVerified: false });
     await adapter.deleteUser(userId);
     if (await adapter.findAccountByKey(account)) throw accountTaken();
     throw error;

@@ -1,5 +1,6 @@
 // 施設の設定: 案内・予約の受け方・コート・キャンセル料を決めて、公開する（docs/booking.md）。料金は src/features/rates
 import { Hono } from "hono";
+import { cityOf } from "../../domain/area.ts";
 import { MAX_FEES } from "../../domain/cancel-fee.ts";
 import { offered } from "../../domain/court-rate.ts";
 import {
@@ -17,7 +18,7 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkForm, sentValues } from "../../http/forms.ts";
 import { courtOf, finish, managed, type OpenedSettings, SETTINGS, settingsPage } from "../../http/settings.ts";
-import { courtForm, feeValues, guideForm, joinedCourtForm, readFees, rulesForm } from "./forms.ts";
+import { citiesFor, courtForm, feeValues, guideForm, joinedCourtForm, readFees, rulesForm } from "./forms.ts";
 import { courtContent, courtsContent, feesContent, guideContent, rulesContent } from "./views.ts";
 
 export const settings = new Hono<AppEnv>();
@@ -27,14 +28,24 @@ const COURT_TAKEN = "同じ名前のコートがあります。別の名前に�
 
 // ---------- 施設の案内 ----------
 
-const guidePage = (c: C, o: OpenedSettings, values: Record<string, string>, errors: FieldError[] = []) =>
-  settingsPage(c, o, "", guideContent({ base: o.base, values, errors, prefix: `${c.env.config.baseUrl}/f/` }), errors);
+const guidePage = (c: C, o: OpenedSettings, sent: Record<string, string>, errors: FieldError[] = []) => {
+  const cities = citiesFor(sent["city"] ?? "");
+  const [city, ...others] = cities;
+  const content = guideContent({
+    base: o.base,
+    values: city && !others.length ? { ...sent, city: city.label } : sent,
+    errors,
+    prefix: `${c.env.config.baseUrl}/f/`,
+    cities: others.length ? cities.map(({ code, label }) => ({ value: code, label })) : [],
+  });
+  return settingsPage(c, o, "", content, errors);
+};
 
 settings.get(
   SETTINGS,
   managed((c, o) => {
-    const { slug, about, address, access, phone } = o.facility;
-    return guidePage(c, o, { slug: slug ?? "", about, address, access, phone });
+    const { slug, about, city, address, access, phone } = o.facility;
+    return guidePage(c, o, { slug: slug ?? "", about, city: cityOf(city)?.label ?? "", address, access, phone });
   }),
 );
 

@@ -28,7 +28,7 @@ export type CodeLogin = {
    * 誰のログインか。確認コードの計測のロールにし、回数制限の記録での宛先の前と Cookie の名前にも付ける
    * （同じアドレスの会員のログインとは、分けて数える）
    */
-  role: Exclude<ActorType, "member">;
+  role: Extract<ActorType, "admin" | "staff">;
   canUseCode: (c: C, email: string) => Promise<boolean>;
   api: (c: C) => CodeApi;
   loginPage: (c: C, errors?: FieldError[], email?: string) => Promise<Response>;

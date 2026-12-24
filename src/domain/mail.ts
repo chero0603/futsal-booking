@@ -5,8 +5,7 @@ import { TENANT_INVITE_DAYS, TENANT_ROLES, type TenantRole } from "./tenant.ts";
 import { otherLoginsPhrase } from "./member.ts";
 
 export type Mail = { to: string; subject: string; text: string };
-export type MemberChange =
-  "お客様情報" | "公開プロフィール" | "メールアドレス" | "電話番号" | "ログイン方法" | "パスキー";
+export type MemberChange = "お客様情報" | "公開プロフィール" | "メールアドレス" | "ログイン方法" | "パスキー";
 
 /** どのメールの終わりにも付ける文 */
 export const FOOTER = (app: string) =>
@@ -135,7 +134,7 @@ const SUPPORT_CHANGES = {
   phone: {
     subject: "運営が電話番号の登録を外しました",
     text: "会員情報の電話番号の登録を、お問い合わせを受けて運営が外しました。",
-    next: "次にログインしたときに、お使いの携帯電話番号を入力してください。",
+    next: "お使いの携帯電話番号は、マイページの「お客様情報」で登録できます。",
   },
   // 停止の理由は、運営の記録にだけ残し、メールには入れない（docs/rules.md「会員の利用停止」）
   suspend: {

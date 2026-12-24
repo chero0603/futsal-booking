@@ -12,6 +12,7 @@ const TOP = "/staff/t/t1/settings";
 const GUIDE = {
   slug: "umi-futsal",
   about: "海のそばのコートです。\nシャワーがあります。",
+  city: "江東区",
   address: "東京都みなと区港町1-2-3",
   access: "港町駅の東口から歩いて6分",
   phone: "03-0000-0000",
@@ -180,6 +181,56 @@ test("住所と電話番号は必須で、紹介文と行き方は省ける。�
   assert.deepEqual({ about, access, phone }, { about: "", access: "", phone: "090-0000-0000" });
 });
 
+test("市区町村は必須で、名前か読みで入れる。都道府県から書いた名前で出し、番号で保存する", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const city = async () => screen(await tab.get(TOP)).values["city"];
+  assert.equal(await city(), "");
+  assert.equal(screen(await tab.post(TOP, { ...GUIDE, city: " " })).errors["city"], "市区町村を入力してください。");
+  for (const sent of ["東京都", "みなと区港町", "港町駅", "14103"]) {
+    const page = screen(await tab.post(TOP, { ...GUIDE, city: sent }));
+    assert.match(page.errors["city"] ?? "", /^市区町村が見つかりません。/, sent);
+    assert.equal(page.values["city"], sent, "入れたものを残す");
+  }
+  assert.equal(facilityOf(app)["city"], "", "誤りがあれば、保存しない");
+  for (const [sent, code, label] of [
+    ["江東", "13108", "東京都江東区"],
+    ["よこはまし", "14100", "神奈川県横浜市"],
+    ["横浜市西区", "14100", "神奈川県横浜市"],
+    ["大阪", "27100", "大阪府大阪市"],
+    ["東京都府中市", "13206", "東京都府中市"],
+  ] as const) {
+    assert.equal((await tab.post(TOP, { ...GUIDE, city: sent })).status, 302, sent);
+    assert.deepEqual([facilityOf(app)["city"], await city()], [code, label], sent);
+  }
+  const other = screen(await tab.post(TOP, { ...GUIDE, city: "こうとうく", phone: "" }));
+  assert.equal(other.values["city"], "東京都江東区", "ほかの欄の誤りで戻っても、見つけた名前で出す");
+  // 市区町村の一覧が変わって、番号が無くなったとき
+  app.db.exec(`UPDATE "facility" SET "city" = '22131'`);
+  assert.equal(await city(), "");
+});
+
+test("同じ名前の市区町村が 2 つ以上あれば、都道府県つきの選択肢から選ぶ。選ばずに送れば、名前から入れ直せる", async (t) => {
+  const { app, tab } = await signedInStaff(t);
+  const asked = await tab.post(TOP, { ...GUIDE, city: "府中市" });
+  assert.equal(screen(asked).errors["city"], "「府中市」は 2 つあります。どれかを選んでください。");
+  const options = [
+    ...(asked.text.split('<select id="city"')[1] ?? "").matchAll(/<option value="(\d*)"(?: selected)?>([^<]*)</g),
+  ];
+  assert.deepEqual(
+    options.map((m) => [m[1], m[2]]),
+    [
+      ["", "選んでください"],
+      ["13206", "東京都府中市"],
+      ["34208", "広島県府中市"],
+    ],
+  );
+  assert.equal(screen(await tab.post(TOP, { ...GUIDE, city: "" })).values["city"], "", "文字の欄に戻る");
+  const phone = screen(await tab.post(TOP, { ...GUIDE, city: "34208", phone: "" }));
+  assert.equal(phone.values["city"], "広島県府中市", "選んだものは、名前で残る");
+  assert.equal((await tab.post(TOP, { ...GUIDE, city: "34208" })).location, `${TOP}?done=saved`);
+  assert.equal(facilityOf(app)["city"], "34208");
+});
+
 test("コートは、足した順に並び、上へ・下へで入れ替わる。端のコートは、それより先へ動かない", async (t) => {
   const { app, tab } = await prepared(t);
   await tab.post(`${TOP}/courts`, { name: "Cコート", note: "" });
@@ -338,7 +389,7 @@ test("案内とコートがそろうまで公開できず、公開すると、�
   const missing = async () =>
     [...(await tab.get(TOP)).text.matchAll(/<li><a href="[^"]*">([^<]*)<\/a><\/li>/g)].map((m) => m[1]);
   const publish = async () => (await tab.post(`${TOP}/publish`)).location;
-  assert.deepEqual(await missing(), ["施設の案内（アドレス・住所・電話番号）", "コート（1 面から）"]);
+  assert.deepEqual(await missing(), ["施設の案内（アドレス・市区町村・住所・電話番号）", "コート（1 面から）"]);
   assert.equal(await publish(), `${TOP}?done=failed`);
   await tab.post(TOP, GUIDE);
   assert.deepEqual(await missing(), ["コート（1 面から）"]);

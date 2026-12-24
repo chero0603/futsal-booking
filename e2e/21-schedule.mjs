@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { addFacility, fullDate, openCourts, PHONE, watch, weekdayOf, WIDE } from "./facility.mjs";
+import { addFacility, fullDate, openCourts, PHONE, textOf, watch, weekdayOf, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -174,14 +174,11 @@ await step("JavaScript を切っても、表を見て、日を移り、枠を選
   await dates(page).nth(2).tap();
   await waitForDay(page, busy);
   await slot(page, "B", "19時").tap();
-  await page.getByRole("heading", { name: `${fullDate(busy)} 19:00から` }).waitFor();
-  const text = await page.locator("main").innerText();
-  assert.match(text, /Bコート/);
-  assert.match(text, /空いています。ネットの予約は準備中です。電話で予約してください。/);
-  assert.equal(
-    await page.getByRole("link", { name: "03-0000-0000 に電話する" }).getAttribute("href"),
-    "tel:0300000000",
-  );
+  await page.getByRole("heading", { name: `${fullDate(busy)} Bコート` }).waitFor();
+  assert.equal(await textOf(page.locator(".total")), "19:00〜21:00 16,000円");
+  await page.getByRole("link", { name: "20:00 1時間" }).tap();
+  await page.getByText("19:00〜20:00").waitFor();
+  assert.equal(await textOf(page.locator(".total")), "19:00〜20:00 8,000円");
   await page.getByRole("link", { name: "スケジュールに戻る" }).tap();
   await waitForDay(page, busy);
 });

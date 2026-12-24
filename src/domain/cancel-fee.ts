@@ -44,6 +44,15 @@ export const percentAt = (fees: readonly CancelFee[], startAt: Date, now: Date) 
 /** キャンセル料（円）。1 円未満は切り捨てる */
 export const cancelFee = (price: number, percent: number) => Math.floor((price * percent) / 100);
 
+/** 予約を now に取り消すときの、規定のキャンセル料（円）と、その割合（%） */
+export function feeAt(
+  { price, fees, startAt }: { price: number; fees: readonly CancelFee[]; startAt: Date },
+  now: Date,
+) {
+  const percent = percentAt(fees, startAt, now);
+  return { percent, fee: cancelFee(price, percent) };
+}
+
 /** 段の始まり（画面の文） */
 function startOf({ unit, before }: CancelFee) {
   if (unit === "hour") return `開始の${before}時間前から`;

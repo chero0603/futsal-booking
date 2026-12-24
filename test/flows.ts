@@ -10,7 +10,7 @@ export type Tab = ReturnType<App["browser"]>;
 export type Provider = "line" | "google";
 type Res = Awaited<ReturnType<Tab["get"]>>;
 
-/** 会員を置く。既定は登録の済んだ会員 u1 */
+/** 会員を置く。既定は、任意の項目も登録した会員 u1 */
 export function addMember({ db }: App, over: Record<string, string | number | null> = {}) {
   const row = {
     id: "u1",
@@ -19,6 +19,7 @@ export function addMember({ db }: App, over: Record<string, string | number | nu
     emailVerified: 1,
     createdAt: new Date(T0).toISOString(),
     updatedAt: new Date(T0).toISOString(),
+    username: "たろう",
     familyName: "山田",
     givenName: "太郎",
     familyNameKana: "ヤマダ",

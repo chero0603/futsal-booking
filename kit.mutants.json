@@ -25,14 +25,6 @@
   },
   {
     "file": "src/domain/member.ts",
-    "code": "fieldError(\"name\", \"\", value) === null ? normalizeField(\"name\", value) : null;",
-    "nth": "1/1",
-    "at": 20,
-    "change": "\"\" → \"Stryker was here!\"",
-    "reason": "誤りの文は null かどうかだけを見て捨てるので、欄の名前は何でもよい"
-  },
-  {
-    "file": "src/domain/member.ts",
     "code": "return labels.length > 1 ? `${labels.join(\"、\")} のどれか` : (labels[0] ?? \"\");",
     "nth": "1/1",
     "at": 71,
@@ -70,22 +62,6 @@
     "at": 5,
     "change": "bytes.length <= IV_BYTES → bytes.length < IV_BYTES",
     "reason": "ちょうど IV だけの値は、次の復号が認証タグが無くて失敗し、catch で同じ null になる"
-  },
-  {
-    "file": "src/domain/signup.ts",
-    "code": "const familyName = providerId.data === \"google\" ? cleanName(v.profile[\"family_name\"]) : null;",
-    "nth": "1/1",
-    "at": 20,
-    "change": "providerId.data === \"google\" → true",
-    "reason": "下書きは姓と名の両方がそろったときだけ作る。LINE では名が null のままなので、姓だけ読んでも結果は同じ"
-  },
-  {
-    "file": "src/domain/signup.ts",
-    "code": "const givenName = providerId.data === \"google\" ? cleanName(v.profile[\"given_name\"]) : null;",
-    "nth": "1/1",
-    "at": 19,
-    "change": "providerId.data === \"google\" → true",
-    "reason": "下書きは姓と名の両方がそろったときだけ作る。LINE では姓が null のままなので、名だけ読んでも結果は同じ"
   },
   {
     "file": "src/domain/signup.ts",
@@ -422,14 +398,6 @@
     "at": 57,
     "change": "[] → [\"Stryker was here\"]",
     "reason": "batch は渡した文と同じ数の結果を返すので、?? の右は使われない（型のため）"
-  },
-  {
-    "file": "src/infra/db/users.ts",
-    "code": ".bind(phone, userId ?? \"\")",
-    "nth": "1/1",
-    "at": 24,
-    "change": "\"\" → \"Stryker was here!\"",
-    "reason": "会員の id と一致しなければよい値で、空でもこの文字列でも、誰も除かない"
   },
   {
     "file": "src/infra/db/users.ts",
@@ -781,7 +749,7 @@
     "nth": "1/1",
     "at": 25,
     "change": "`新規登録を完了できませんでした（${res.status}）` → ``",
-    "reason": "completeSignUp（src/infra/signup-completion.ts）が応答で返す失敗は、受け付ける値を画面と同じ規則で確かめたうえで、上で分けた 3 つのコードの APIError だけ。ほかの失敗は例外で投げて catch の failed に届くので、この行には来ない"
+    "reason": "completeSignUp（src/infra/signup-completion.ts）が応答で返す失敗は、受け付ける値を画面と同じ規則で確かめたうえで、上で分けた 2 つのコードの APIError だけ。ほかの失敗は例外で投げて catch の failed に届くので、この行には来ない"
   },
   {
     "file": "src/features/email-change/routes.ts",
@@ -864,14 +832,6 @@
     "reason": "c.req.query(\"\") は全部のクエリのオブジェクトを返し、いつも真になるが、loginError（src/http/auth-response.ts）が空や無いコードに null を返すので、表示は同じ"
   },
   {
-    "file": "src/features/phone-change/routes.ts",
-    "code": "if (invalid.length || !phone) return phoneChangeEntry(c, invalid, shown);",
-    "nth": "1/1",
-    "at": 5,
-    "change": "invalid.length || !phone → invalid.length && !phone",
-    "reason": "電話番号の欄の誤り（invalid）と mobilePhone が null を返すことは同じ規則（src/domain/fields.ts の MOBILE）で決まるので、invalid.length && !phone でも同じ分岐になる"
-  },
-  {
     "file": "src/features/reauth/routes.ts",
     "code": "{ status: state.errors?.length ? 400 : 200, resend: true, form: true },",
     "nth": "1/1",
@@ -889,14 +849,6 @@
   },
   {
     "file": "src/features/signup/routes.ts",
-    "code": "...(needEmail ? [FIELDS.email] : []),",
-    "nth": "1/1",
-    "at": 34,
-    "change": "[] → [\"Stryker was here\"]",
-    "reason": "欄の決まりを持たない値は checkFields（src/http/fields.ts）の fieldError の switch のどれにも当たらず誤りを返さないので、足りている項目の欄が増えても誤りは増えない"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
     "code": "const providerLabel = (data: SignUpData) => (data.account?.providerId === \"google\" ? \"Google\" : \"LINE\");",
     "nth": "1/1",
     "at": 46,
@@ -905,107 +857,11 @@
   },
   {
     "file": "src/features/signup/routes.ts",
-    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
-    "nth": "1/1",
-    "at": 34,
-    "change": "e.field === \"phone\" → false",
-    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
-    "nth": "1/1",
-    "at": 5,
-    "change": "phone && !errors.some((e) => e.field === \"phone\") → phone || !errors.some(e => e.field === \"phone\")",
-    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
-    "nth": "1/1",
-    "at": 46,
-    "change": "\"phone\" → \"\"",
-    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "if (phone && !errors.some((e) => e.field === \"phone\")) {",
-    "nth": "1/1",
-    "at": 27,
-    "change": "(e) => e.field === \"phone\" → () => undefined",
-    "reason": "mobilePhone が null でないことは、電話番号の欄に形の誤りが無いことと同じ規則（src/domain/fields.ts の MOBILE）で決まるので、電話番号の欄の誤りを見なくても結果は同じ"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName && familyNameKana && givenNameKana && phoneNumber → true",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName && familyNameKana && givenNameKana && phoneNumber → familyName && givenName && familyNameKana && givenNameKana || phoneNumber",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName && familyNameKana && givenNameKana → true",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName && familyNameKana && givenNameKana → familyName && givenName && familyNameKana || givenNameKana",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName && familyNameKana → true",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName && familyNameKana → familyName && givenName || familyNameKana",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName → true",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
-    "code": "return familyName && givenName && familyNameKana && givenNameKana && phoneNumber",
-    "nth": "1/1",
-    "at": 8,
-    "change": "familyName && givenName → familyName || givenName",
-    "reason": "checkFields の誤りと、clean*・mobilePhone が null を返すことは、同じ欄の決まり（src/domain/fields.ts の fieldError と同じ規則）から決まるので、誤りが無ければどれも null でなく、誤りがあれば左の条件で返る"
-  },
-  {
-    "file": "src/features/signup/routes.ts",
     "code": "if (code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN) {",
     "nth": "1/1",
     "at": 5,
     "change": "code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN → true",
-    "reason": "completeSignUp が応答で返す失敗は SIGNUP_PHONE_TAKEN（上で返す）・SIGNUP_EMAIL_TAKEN・SIGNUP_ACCOUNT_TAKEN の 3 つだけ（ほかの失敗は例外で投げて catch の failed に届く）なので、この条件はいつも真"
+    "reason": "completeSignUp が応答で返す失敗は SIGNUP_EMAIL_TAKEN・SIGNUP_ACCOUNT_TAKEN の 2 つだけ（ほかの失敗は例外で投げて catch の failed に届く）なので、この条件はいつも真"
   },
   {
     "file": "src/features/signup/routes.ts",
@@ -1078,5 +934,13 @@
     "at": 5,
     "change": "latest?.year !== year → true",
     "reason": "同じ年の計算をくり返さないための覚え書き。覚えなくても、毎回計算し直すだけで、答えは同じ"
+  },
+  {
+    "file": "src/domain/area.ts",
+    "code": "const keyOf = (text: string) => normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toLowerCase();",
+    "nth": "1/1",
+    "at": 33,
+    "change": "normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toLowerCase() → normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toUpperCase()",
+    "reason": "比べる両方に同じ変換をかけるので、大文字にそろえても結果は同じ"
   }
 ]

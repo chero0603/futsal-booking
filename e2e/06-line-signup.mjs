@@ -1,9 +1,8 @@
 // e2e の項目: LINE で始めた新規登録。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
 import { ANIMATED_GIF } from "./images.mjs";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { db, log, one, q, resetThrottle, rewindThrottle, throttleKey, userId } from "./harness.mjs";
+import { log, one, q, resetThrottle, rewindThrottle, throttleKey, userId } from "./harness.mjs";
 import {
   CODE_ATTRS,
   Client,
@@ -14,33 +13,11 @@ import {
   assertFieldError,
   codeOf,
   mails,
+  plantSignUp,
   step,
   waitMail,
 } from "./helpers.mjs";
 
-export let freshPhones = 0;
-/** ほかの会員と重ならない電話番号 */
-export const freshPhone = () => `0702100${String(freshPhones++).padStart(4, "0")}`;
-
-/**
- * LINE・Google から戻ったときと同じ登録の途中の情報を D1 に置き、それを指す Cookie を client に持たせる
- * （src/infra/social-signup.ts と同じ形。識別子は Better Auth が確かめたトークンから取ったものという想定）
- */
-export function plantSignUp(client, data) {
-  const token = randomBytes(32).toString("base64url");
-  const now = Date.now();
-  db.prepare(
-    'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(
-    randomUUID(),
-    `signup:${createHash("sha256").update(token).digest("hex")}`,
-    JSON.stringify(data),
-    new Date(now + 3600_000).toISOString(),
-    new Date(now).toISOString(),
-    new Date(now).toISOString(),
-  );
-  client.cookies.set("signup", token);
-}
 export const counts = () => ["user", "account", "session"].map((t) => one(`SELECT count(*) AS "n" FROM "${t}"`).n);
 export const accountOf = (providerId, accountId) =>
   one('SELECT "userId" FROM "account" WHERE "providerId" = ? AND "accountId" = ?', providerId, accountId);
@@ -60,27 +37,27 @@ await step(
       /のアイコンを使います/,
       "LINE の画像を受け取っていなければ、アイコンの案内を出さない",
     );
-    for (const id of ["familyName", "givenName", "familyNameKana", "givenNameKana", "email", "phone"]) {
-      assert.match(form.text, new RegExp(`id="${id}"`), id);
-    }
+    // 入れるのは、メールアドレスとユーザーネームと、任意のアイコンだけ
+    assert.deepEqual(
+      [...form.text.matchAll(/<input id="([^"]+)"/g)].map((m) => m[1]),
+      ["email", "username", "icon", "icon-zoom"],
+    );
     assertField(form.text, "email", HINT.email, ['type="email"', 'autocomplete="email"']);
+    assertField(form.text, "username", HINT.username, ['autocomplete="nickname"']);
     assert.match(form.text, /確認コードを送る/);
     assert.match(form.text, /登録をやめる/);
     assert.equal((await L.get("/api/me")).status, 401);
     resetThrottle();
     const mark = log.length;
     const LINE_EMAIL = "line.user@example.com";
-    const entered = {
-      familyName: "鈴木",
-      givenName: "一郎",
-      familyNameKana: "すずき",
-      givenNameKana: "イチロウ",
-      email: LINE_EMAIL,
-      phone: "070-1234-0000",
-    };
+    const entered = { email: LINE_EMAIL, username: "こねこ" };
+    // 誤りはまとめて知らせ、会員を作らず、コードも送らない
+    const bad = await L.post("/signup", { email: "line.user", username: "" });
+    assert.equal(bad.status, 400);
+    assertFieldError(bad.text, "email", "メールアドレスは、taro@example.com のような形で入力してください。");
+    assertFieldError(bad.text, "username", "ユーザーネームを入力してください。");
     const sent = await L.upload("/signup", {
       ...entered,
-      username: "こねこ",
       icon: { bytes: ANIMATED_GIF, name: "cat.gif", type: "image/gif" },
     });
     assert.equal(sent.location, "/signup/verify");
@@ -99,7 +76,6 @@ await step(
     assert.match(back.text, /name="username"[^>]*value="こねこ"/);
     assert.equal((await L.get("/signup/icon")).status, 200);
     assert.match(back.text, /value="line\.user@example\.com"/, "前の入力を残す");
-    assert.match(back.text, /id="phone"[^>]*value="07012340000"/, "入力した電話番号を残す");
     const version = /name="iconVersion" value="([a-f0-9]{64})"/.exec(back.text)?.[1];
     assert.ok(version);
     assert.equal((await L.post("/signup", { ...entered, iconVersion: version })).location, "/signup/verify");
@@ -117,30 +93,14 @@ await step(
     assert.equal(done.location, "/mypage?done=registered");
     const notice = await waitMail((m) => m.to === LINE_EMAIL && /会員登録が完了しました/.test(m.subject), mark);
     assert.match(notice.body, /日時：/);
-    assert.doesNotMatch(notice.body, /電話番号|https?:\/\/|mailto:/);
-    await sleep(300);
-    assert.equal(mails(mark).filter((m) => /電話番号を登録しました/.test(m.subject)).length, 0);
+    assert.doesNotMatch(notice.body, /https?:\/\/|mailto:/);
     const me = JSON.parse((await L.get("/api/me")).text);
-    assert.equal(me.username, "こねこ");
     assert.ok(me.iconUrl);
     assert.deepEqual(
-      {
-        email: me.email,
-        emailVerified: me.emailVerified,
-        phone: me.phoneNumber,
-        name: `${me.familyName} ${me.givenName}`,
-        kana: `${me.familyNameKana} ${me.givenNameKana}`,
-        onboarded: me.onboarded,
-      },
-      {
-        email: LINE_EMAIL,
-        emailVerified: true,
-        phone: "07012340000",
-        name: "鈴木 一郎",
-        kana: "スズキ イチロウ",
-        onboarded: true,
-      },
+      [me.email, me.emailVerified, me.username, me.name, me.familyName, me.givenName, me.phoneNumber],
+      [LINE_EMAIL, true, "こねこ", null, null, null, null],
     );
+    assert.equal((await L.get("/mypage")).status, 200, "お名前や電話番号が無くても、マイページをそのまま使える");
     assert.equal(accountOf("line", "U-line-1").userId, userId(LINE_EMAIL), "LINE のログイン方法を付ける");
     assert.deepEqual(counts(), [before[0] + 1, before[1] + 1, before[2] + 1]);
     const marks = q('SELECT 1 FROM "verification" WHERE "identifier" LIKE ?', "signup:%");
@@ -154,13 +114,12 @@ await step(
   async () => {
     const takenEmail = NEW_EMAIL;
     const freeEmail = "line.free@example.com";
-    const names = { familyName: "山田", givenName: "花子", familyNameKana: "ヤマダ", givenNameKana: "ハナコ" };
     const before = counts();
     /** 登録の途中から、メールアドレスを入力してコードの画面まで進む */
     const enter = async (email, accountId) => {
       const P = new Client(UA.iphone);
       plantSignUp(P, { account: { providerId: "line", accountId } });
-      const sent = await P.post("/signup", { ...names, email, phone: freshPhone() });
+      const sent = await P.post("/signup", { email, username: "はなこ" });
       return { P, sent, page: await P.get("/signup/verify") };
     };
     resetThrottle();
@@ -210,7 +169,6 @@ await step(
     assert.deepEqual(counts(), before, "どちらも会員を作らない");
     // 会員本人の認証コードは、新規登録の側で間違えても使える（作るだけのコードは、ログインのコードとは別に持つ）
     assert.equal((await member.post("/login/email/verify", { otp: memberCode })).location, "/mypage");
-    assert.equal(one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(takenEmail)).phoneNumber !== null, true);
   },
 );
 

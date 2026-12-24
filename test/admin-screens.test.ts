@@ -117,14 +117,60 @@ test("Turnstile を設定していれば、確認が通らないとコードを�
   assert.equal((await tab.post("/admin/login", form)).location, "/admin/login/code");
 });
 
+test("会員の検索と詳細: お名前や電話番号の無い会員も見つけられ、ユーザーネームで見分けられる。連絡先は伏せて出す", async (t) => {
+  const { app, tab } = await signedInAdmin(t);
+  const now = new Date("2026-12-23T00:00:00Z").toISOString();
+  const add = app.db.prepare(
+    `INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "phoneNumber") VALUES (?, '', ?, ?, 1, ?, ?, ?, ?, ?)`,
+  );
+  add.run("m1", "うみ", "umi@example.jp", now, now, null, null, null);
+  add.run("m2", "やま", "yama@example.jp", now, now, "山田", null, "09011112222");
+  /** 見つかった会員（リンク先・リンクの文字と、その下の行） */
+  const found = async (q: string) =>
+    [
+      ...(await tab.post("/admin/members", { q })).text.matchAll(
+        /<li><div><a href="([^"]+)">([^<]*)<\/a><p class="small">(.*?)<\/p>/g,
+      ),
+    ].map((m) => m.slice(1));
+  const umi = ["/admin/members/m1", "うみ", "お名前なし<br>um*@example.jp　電話番号なし<br>ID: m1"];
+  const yama = ["/admin/members/m2", "やま", "山田<br>ya**@example.jp　090****2222<br>ID: m2"];
+  for (const q of ["umi@example.jp", "m1"]) assert.deepEqual(await found(q), [umi], q);
+  for (const q of ["yama@example.jp", "m2", "090-1111-2222"]) assert.deepEqual(await found(q), [yama], q);
+  for (const q of ["", "うみ", "山田", "お名前なし", "null"]) assert.deepEqual(await found(q), [], q);
+
+  const detail = async (id: string) => {
+    const { status, text } = await tab.get(`/admin/members/${id}`);
+    assert.equal(status, 200);
+    return {
+      heading: /<h1>(.*?)<\/h1>/.exec(text)?.[1],
+      title: /<title>(.*?)｜/.exec(text)?.[1],
+      rows: [...text.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map((m) => `${m[1]}: ${m[2]}`),
+      removesPhone: text.includes(`action="/admin/members/${id}/phone/remove"`),
+    };
+  };
+  assert.deepEqual(await detail("m1"), {
+    heading: "うみ",
+    title: "うみ",
+    rows: [
+      "お名前: お名前は登録されていません",
+      "メールアドレス: um*@example.jp",
+      "携帯電話番号: 電話番号は登録されていません",
+      "登録日時: 2026年12月23日 09:00",
+      "ID: m1",
+    ],
+    removesPhone: false,
+  });
+  assert.partialDeepStrictEqual(await detail("m2"), { heading: "やま", removesPhone: true });
+});
+
 test("会員の連絡先の修正は、通知を送信待ちに入れられなければ行わない（知らせの届かない書き換えを残さない）", async (t) => {
   const { app, tab } = await signedInAdmin(t);
   const now = new Date().toISOString();
   app.db
     .prepare(
-      'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "phoneNumber") VALUES (?, ?, ?, 1, ?, ?, ?)',
+      'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt", "phoneNumber") VALUES (?, ?, ?, ?, 1, ?, ?, ?)',
     )
-    .run("m1", "", "taro@example.jp", now, now, "09011112222");
+    .run("m1", "", "たろう", "taro@example.jp", now, now, "09011112222");
   // 送信待ちへの書き込みだけを失敗させる（batch の途中でも効くよう、DB のトリガーで止める）
   app.db.exec(
     `CREATE TRIGGER "fail_outbox" BEFORE INSERT ON "mailOutbox" BEGIN SELECT RAISE(ABORT, '送信待ちの保存の障害'); END`,
@@ -161,9 +207,9 @@ test("操作の記録: 操作した人の種類と端末名を出し、種類と
   const now = new Date().toISOString();
   app.db
     .prepare(
-      'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
+      'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, 1, ?, ?)',
     )
-    .run("m1", "", "taro@example.jp", now, now);
+    .run("m1", "", "たろう", "taro@example.jp", now, now);
   addLog(app, 1, "admin", "boss", "member.suspend", "m1");
   addLog(app, 2, "member", "m1", "member.change_email", "m1");
   addLog(app, 3, "staff", "s9", "staff.remove", "s8");
@@ -188,6 +234,12 @@ test("操作の記録: 操作した人の種類と端末名を出し、種類と
   const wrong = (await tab.get("/admin/log?role=root&user=")).text;
   assert.match(wrong, /スタッフを解除/, "決まった値でなければ絞り込まない");
   assert.match(wrong, /会員の利用を停止/);
+
+  // 会員登録をせずに予約した人には、番号が無い
+  addLog(app, 60, "guest", "", "booking.create", "b1");
+  const guest = (await tab.get("/admin/log?role=guest")).text;
+  assert.match(guest, /予約を入れる<p class="small">[^<]*　登録なしのお客さん 　iPhone・Safari<br>対象の ID: b1<\/p>/);
+  assert.doesNotMatch(guest, /スタッフを解除/);
 
   for (let i = 4; i < 60; i++) addLog(app, i, "member", "m1", "member.change_email", "m1");
   const first = (await tab.get("/admin/log?role=member&user=m1")).text;

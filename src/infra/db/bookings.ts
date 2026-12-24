@@ -1,6 +1,6 @@
 // コートの予約の読み書き（docs/booking.md「予約」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
-import { BOOKING_STATUSES, newCode } from "../../domain/booking.ts";
+import { BOOKING_STATUSES, MAX_AHEAD, newCode } from "../../domain/booking.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
 import type { Actor, AuditAction } from "../../domain/audit.ts";
 import type { Mail } from "../../domain/mail.ts";
@@ -8,7 +8,7 @@ import type { Period } from "../../domain/schedule.ts";
 import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, PARTS, unlessTaken } from "./court-uses.ts";
-import { type Customer, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
+import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changed, changes, date, fees, flag, one } from "./rows.ts";
 
@@ -69,7 +69,15 @@ type MailOf = (codes: string[]) => Mail | null;
 /** 受付番号がほかの予約と重なったときに、作り直す回数 */
 const RETRIES = 3;
 
-/** 予約の行を入れる文。お客さんの行を入れる文（saveCustomer）の後に置く */
+/** 直すことも取り消すこともできる予約の行（src/domain/booking.ts の isActive） */
+export const ACTIVE = `"status" IN ('booked', 'arrived')`;
+
+/** 本人がネットで入れるときは、先の予約が上限に達していないこと（saveCustomer の when） */
+const HAS_ROOM = `(?6 OR ${MAX_AHEAD} > (
+  SELECT count(*) FROM "booking" WHERE "tenantId" = ?1 AND "customerId" = p."id" AND "startAt" > ?7 AND ${ACTIVE}
+))`;
+
+/** 予約の行を入れる文。お客さんの行を書く文（saveCustomer）の後に置き、それが書き込んだときだけ入れる */
 const insertBooking = (
   db: D1Database,
   tenantId: string,
@@ -81,13 +89,10 @@ const insertBooking = (
     .prepare(
       `INSERT INTO "booking" ("tenantId", "customerId", "id", "courtId", "startAt", "endAt", "kind", "price", "fees",
          "teamName", "showName", "memo", "code", "createdAt")
-       VALUES (?1, ${SAME_CUSTOMER}, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
+       SELECT ?1, ${SAME_CUSTOMER}, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18 WHERE changes() > 0`,
     )
     .bind(
-      tenantId,
-      v.customer.email,
-      v.customer.phone,
-      v.customer.name,
+      ...customerKey(tenantId, v.customer),
       id,
       v.courtId,
       startAt.toISOString(),
@@ -101,9 +106,6 @@ const insertBooking = (
       code,
       now.toISOString(),
     );
-
-/** 直すことも取り消すこともできる予約の行（src/domain/booking.ts の isActive） */
-const ACTIVE = `"status" IN ('booked', 'arrived')`;
 
 /** 予約の行のとおりに、使う面をふさぐ文。取り消した予約ではふさがない */
 const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
@@ -129,14 +131,14 @@ async function addBookings(
   mailOf: MailOf,
   now: Date,
   left = RETRIES,
-): Promise<string | null> {
+): Promise<{ id: string } | "taken" | "full"> {
   const bookings = v.times.map((time) => ({ ...time, id: crypto.randomUUID(), code: newCode() }));
   const mail = mailOf(bookings.map(({ code }) => code));
   const log = (action: AuditAction, id: string, detail: string) =>
     recordIfChanged(db, action, actor, id, now, { detail });
   try {
     const saved = await unlessTaken(db, [
-      saveCustomer(db, tenantId, v.customer, now),
+      saveCustomer(db, tenantId, v.customer, now, HAS_ROOM),
       ...bookings.flatMap((booking) => [
         insertBooking(db, tenantId, v, booking, now),
         log("booking.create", booking.id, booking.detail),
@@ -149,7 +151,9 @@ async function addBookings(
         bookings.map(({ id }) => id),
       ),
     ]);
-    return (saved && bookings[0]?.id) ?? null;
+    if (!saved) return "taken";
+    const [first] = bookings;
+    return first && changes(saved) ? { id: first.id } : "full";
   } catch (e) {
     if (left && e instanceof Error && e.message.includes("booking.code"))
       return addBookings(db, tenantId, v, actor, mailOf, now, left - 1);
@@ -256,8 +260,22 @@ export const bookingStore = (db: D1Database) => ({
    * 予約を times の数だけ入れて、1 つめの ID を返す。お客さんの行、使う面のふさがり、操作の記録、メールまでを、1 つの
    * トランザクションで行う。どれか 1 面でもふさがっていれば、1 つも入れず null
    */
-  add: (tenantId: string, v: NewBooking, { actor }: Pick<Log, "actor">, mailOf: MailOf, now = new Date()) =>
-    addBookings(db, tenantId, v, actor, mailOf, now),
+  add: async (tenantId: string, v: NewBooking, { actor }: Pick<Log, "actor">, mailOf: MailOf, now = new Date()) => {
+    const added = await addBookings(db, tenantId, v, actor, mailOf, now);
+    return typeof added === "string" ? null : added.id;
+  },
+
+  /**
+   * 本人が、ネットで予約を入れる。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限（MAX_AHEAD）に達していれば
+   * "full" を返し、どちらも予約を入れない
+   */
+  reserve: (
+    tenantId: string,
+    v: NewBooking & { customer: Customer & Booker },
+    { actor }: Pick<Log, "actor">,
+    mailOf: MailOf,
+    now = new Date(),
+  ) => addBookings(db, tenantId, v, actor, mailOf, now),
 
   change: (tenantId: string, id: Version, v: Changed, log: Log, mail: Mail | null, now = new Date()) =>
     changeBooking(db, tenantId, id, v, log, mail, now),

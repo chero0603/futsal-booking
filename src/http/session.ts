@@ -5,7 +5,7 @@ import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 import { cookieOptions } from "./cookies.ts";
 
-/** ログイン中の会員。同じリクエストの中では1回だけ読む（登録が済んでいるかの確かめ（src/app.ts）と、画面の処理の両方で使うため） */
+/** ログイン中の会員。同じリクエストの中では1回だけ読む（画面の処理と、共通のメニュー（src/http/frame.ts）の両方で使うため） */
 export async function getSession(c: C): Promise<Session | null> {
   const cached = c.get("session");
   if (cached !== undefined) return cached;
@@ -14,8 +14,24 @@ export async function getSession(c: C): Promise<Session | null> {
   return s;
 }
 
-/** ログインしていない人を、ログイン画面へ移す */
-export const toLogin = (c: C) => c.redirect("/login");
+// ---------- 本人を確かめた後に戻る画面（next） ----------
+// 予約の途中（docs/booking.md「ネットの予約」）だけで使う。URL で引き継ぎ、LINE・Google からの会員登録では、登録の途中の情報に
+// 入れて運ぶ
+
+/** URL の next。予約を確かめる画面と、予約が入った後の画面のほかは受け付けない（オープンリダイレクト防止） */
+export function nextOf(c: C) {
+  const next = c.req.query("next");
+  return next && /^\/f\/[a-z0-9-]+\/(book\?[\w=&%-]*|booked\/[\w-]+)$/.test(next) ? next : null;
+}
+
+/** path に、query と next を付けた URL */
+export function withNext(path: string, next: string | null | undefined, query: Record<string, string> = {}) {
+  const params = new URLSearchParams({ ...query, ...(next ? { next } : {}) }).toString();
+  return params ? `${path}?${params}` : path;
+}
+
+/** 本人を確かめていない人を、ログイン画面へ移す */
+export const toLogin = (c: C) => c.redirect(withNext("/login", nextOf(c)));
 
 // ---------- 再認証（重要操作の前の本人確認） ----------
 // 続きの操作（intent）を読むのは本人確認の画面（src/features/reauth）だけだが、Cookie の形と戻り先の一覧は
@@ -38,7 +54,6 @@ const RETURN_PATHS = [
   /^\/passkeys\/add$/,
   /^\/passkeys\/[A-Za-z0-9_-]+\/delete$/,
   /^\/email\/change$/,
-  /^\/phone\/change$/,
   /^\/mypage\?edit=customer#customer$/,
   /^\/account\/delete$/,
 ];

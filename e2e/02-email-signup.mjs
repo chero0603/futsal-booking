@@ -8,11 +8,10 @@ import {
   EMAIL,
   HINT,
   PHONE_A,
-  PHONE_ATTRS,
   UA,
+  assertCustomerFields,
   assertField,
   assertFieldError,
-  assertNameFields,
   codeOf,
   fullWidth,
   logWithoutMails,
@@ -20,143 +19,168 @@ import {
   step,
   waitMail,
 } from "./helpers.mjs";
+import { saveCustomer } from "./customer.mjs";
 import { B, db, log, one, q, resetThrottle, rewindThrottle, throttleKey, userId, waitOf } from "./harness.mjs";
 
-await step("メールのコードで会員登録（端末A）。会員は入力がそろってから作り、登録直後は通知しない", async () => {
-  const entry = await A.get("/login");
-  assertField(entry.text, "email", HINT.email, ['type="email"', 'autocomplete="email"', 'inputmode="email"']);
-  const badEmail = await A.post("/login/email", { email: "taro@example" });
-  assert.equal(badEmail.status, 400);
-  assertFieldError(badEmail.text, "email", "メールアドレスは、taro@example.com のような形で入力してください。");
-  assert.match(badEmail.text, /value="taro@example"/, "入力した内容は残す");
-  const mark = log.length;
-  // 前後の空白・大文字は直してから送る
-  const sent = await A.post("/login/email", { email: ` ${EMAIL.toUpperCase()} ` });
-  assert.equal(sent.location, "/login/email/code");
-  const mail = await waitMail((m) => m.to === EMAIL, mark);
-  assert.match(mail.body, /5分/);
-  assert.doesNotMatch(mail.body, /https?:\/\//, "メールにリンクを入れない");
-  const codePage = await A.get("/login/email/code");
-  assertField(codePage.text, "otp", HINT.code, CODE_ATTRS);
-  const short = await A.post("/login/email/verify", { otp: "12345" });
-  assertFieldError(short.text, "otp", "確認コードは6桁の数字で入力してください。");
-  assert.match(short.text, /<input id="otp"[^>]*value="12345"/, "入力した内容は残す");
-  const wrong = await A.post("/login/email/verify", { otp: codeOf(mail) === "000000" ? "111111" : "000000" });
-  assert.equal(wrong.status, 400);
-  assertFieldError(wrong.text, "otp", "コードが違います。もう一度入力してください。");
-  assert.match(wrong.text, /<input id="otp"[^>]*value="(000000|111111)"/, "入力した内容は残す");
-  // 全角の数字や空白が入っていても、直してから確かめる
-  const code = codeOf(mail);
-  const counts = () => ["user", "account", "session"].map((t) => one(`SELECT count(*) AS "n" FROM "${t}"`).n);
-  const before = counts();
-  const ok = await A.post("/login/email/verify", { otp: `${fullWidth(code.slice(0, 3))} ${code.slice(3)}` });
-  // 会員はまだ作らず、新規登録の画面へ進む（転送先に入力した内容を入れない）
-  assert.equal(ok.location, "/signup");
-  assert.deepEqual(counts(), before, "user・account・session の行は増えない");
-  assert.equal(userId(EMAIL), undefined);
-  assert.equal((await A.get("/api/me")).status, 401, "登録の途中の Cookie はセッションの代わりにならない");
-  assert.equal((await A.get("/mypage")).location, "/login");
-  // 登録の途中の情報: Cookie は推測できない乱数で、D1 にはそのハッシュだけを 1 時間の期限つきで置く
-  const signupCookie = ok.headers.getSetCookie().find((c) => c.startsWith("signup="));
-  assert.ok(signupCookie, "登録の途中の Cookie");
-  // Cookie は途中の情報（1 時間）より 1 日長く持つ（期限が過ぎたあとに開いても、ログイン画面で知らせられるように）
-  for (const attr of [/HttpOnly/i, /SameSite=Lax/i, /Path=\//, /Max-Age=90000/]) assert.match(signupCookie, attr);
-  const token = A.cookies.get("signup");
-  assert.ok(Buffer.from(token, "base64url").length >= 32, "32 バイト以上の乱数");
-  const attempts = q('SELECT * FROM "verification" WHERE "identifier" LIKE ?', "signup:%");
-  assert.equal(attempts.length, 1);
-  assert.ok(!JSON.stringify(attempts).includes(token), "Cookie の値そのものは D1 に置かない");
-  const ttl = Date.parse(attempts[0].expiresAt) - Date.now();
-  assert.ok(ttl > 59 * 60_000 && ttl <= 60 * 60_000, `期限は約 1 時間後（${ttl}）`);
-  const form = await A.get("/signup");
-  assertNameFields(form.text);
-  assertField(form.text, "phone", HINT.phone, PHONE_ATTRS);
-  assert.match(
-    form.text,
-    /<script src="\/assets\/field-rules\.js" defer><\/script><script src="\/assets\/form\.js" defer>/,
-  );
-  assert.doesNotMatch(form.text, /SMS|確認コード/, "電話番号には確認コードを送らない");
-  assert.doesNotMatch(form.text, /id="email"/, "確認済みのメールアドレスは入力させない");
-  assert.match(form.text, /確認済み<\/span><\/dt><dd>taro@example\.com<\/dd>/);
-  assert.match(form.text, /登録をやめる/);
-  // 入力の誤りはまとめて知らせる
-  const bad = await A.post("/signup", {
-    familyName: "",
-    givenName: "太郎",
-    familyNameKana: "山田",
-    givenNameKana: "",
-    phone: "03-1234-5678",
-  });
-  assert.equal(bad.status, 400);
-  assertFieldError(bad.text, "familyName", "姓を入力してください。");
-  assertFieldError(bad.text, "familyNameKana", "セイはカタカナで入力してください。");
-  assertFieldError(bad.text, "givenNameKana", "メイを入力してください。");
-  assertFieldError(bad.text, "phone", "携帯電話番号は、070・080・090 で始まる11桁の番号を入力してください。");
-  assert.match(bad.text, /<input id="givenName"[^>]*value="太郎"/, "入力した内容は残す");
-  assert.match(bad.text, /<input id="phone"[^>]*value="0312345678"/, "電話番号はハイフンを取り除いて戻す");
-  assert.doesNotMatch(bad.text, /<input id="givenName"[^>]*aria-invalid/, "誤りの無い欄には付けない");
-  assert.deepEqual(counts(), before, "誤りがあれば会員を作らない");
-  // セイ・メイはひらがなで入力しても、カタカナに直して登録する
-  await A.signUp("山田", "太郎", "やまだ", "たろう", PHONE_A.input);
-  // 登録の途中の情報は消え、同じ Cookie ではもう一度完了できない
-  assert.equal(q('SELECT 1 FROM "verification" WHERE "identifier" LIKE ?', "signup:%").length, 0);
-  assert.equal(A.cookies.get("signup"), token, "済んだことの印を指す Cookie だけは、期限まで残す");
-  const replay = new Client(UA.iphone);
-  replay.cookies.set("signup", token);
-  const again = await replay.post("/signup", {
-    familyName: "山田",
-    givenName: "太郎",
-    familyNameKana: "ヤマダ",
-    givenNameKana: "タロウ",
-    phone: "090-1111-9999",
-  });
-  assert.equal(again.location, "/login?error=signup_busy");
-  const marks = q('SELECT "value" FROM "verification" WHERE "identifier" LIKE ?', "signup-claimed:%");
-  assert.deepEqual(
-    marks.map((r) => r.value),
-    [""],
-    "済んだことの印だけを残し、会員の情報は残さない",
-  );
-  assert.equal(counts()[0], before[0] + 1, "会員は 1 人だけ増える");
-  const page = await A.get("/mypage?done=registered");
-  assert.equal(page.status, 200);
-  assert.match(page.text, /会員登録が完了しました/);
-  // ログイン方法がメールアドレスだけなので、ほかのログイン方法の登録を勧める
-  assert.match(
-    page.text,
-    /メールアドレスが使えなくなったときのために、顔・指紋、LINE、Google のどれかも登録しておくと/,
-  );
-  assert.ok(page.text.includes(EMAIL));
-  assert.ok(page.text.includes("山田 太郎"));
-  assert.ok(page.text.includes("ヤマダ タロウ"), "お名前（カナ）を出す");
-  assert.ok(page.text.includes(PHONE_A.stored), "電話番号はハイフンなしの 11 桁で出す");
-  assert.doesNotMatch(page.text, /電話番号（SMS）/, "ログイン方法の一覧に電話番号を出さない");
-  assert.match(page.text, /href="\/mypage\?edit=customer#customer"/, "お客様情報から電話番号を変えられる");
-  const me = JSON.parse((await A.get("/api/me")).text);
-  assert.equal(me.username, null);
-  assert.equal(me.onboarded, true);
-  assert.equal(me.phoneNumber, PHONE_A.stored);
-  assert.equal("phoneNumberVerified" in me, false);
-  assert.equal(one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(EMAIL)).phoneNumber, PHONE_A.stored);
-  assert.equal(me.familyName, "山田");
-  assert.deepEqual([me.familyNameKana, me.givenNameKana], ["ヤマダ", "タロウ"]);
-  assert.ok(page.text.includes("iPhone・Safari"));
-  const devices = q('SELECT "notifiedAt" FROM "knownDevice" WHERE "userId" = ?', userId(EMAIL));
-  assert.equal(devices.length, 1);
-  assert.equal(devices[0].notifiedAt, null);
-  // 登録の完了を知らせ、電話番号だけの通知は送らない。SMS も送らない
-  const notice = await waitMail((m) => m.to === EMAIL && /会員登録が完了しました/.test(m.subject), mark);
-  assert.match(notice.body, /日時：/);
-  assert.doesNotMatch(notice.body, /電話番号|https?:\/\/|mailto:/);
-  await sleep(300);
-  assert.equal(mails(mark).filter((m) => /電話番号を登録しました/.test(m.subject)).length, 0);
-  await sleep(1000);
-  assert.equal(mails(mark).filter((m) => /新しい端末/.test(m.subject)).length, 0);
-  assert.doesNotMatch(log.slice(mark), /\[sms\]/);
-  // 途中の情報（メールアドレス・電話番号）を wrangler のログに出さない（確認コードなどのメールの行は除く）
-  const plain = logWithoutMails(mark).toLowerCase();
-  for (const v of [EMAIL, PHONE_A.stored, PHONE_A.input]) assert.ok(!plain.includes(v), `ログに ${v} を出さない`);
-});
+await step(
+  "メールのコードで会員登録（端末A）。必須はユーザーネームだけ。会員は入力の後に作り、登録直後は通知しない",
+  async () => {
+    const entry = await A.get("/login");
+    assertField(entry.text, "email", HINT.email, ['type="email"', 'autocomplete="email"', 'inputmode="email"']);
+    const badEmail = await A.post("/login/email", { email: "taro@example" });
+    assert.equal(badEmail.status, 400);
+    assertFieldError(badEmail.text, "email", "メールアドレスは、taro@example.com のような形で入力してください。");
+    assert.match(badEmail.text, /value="taro@example"/, "入力した内容は残す");
+    const mark = log.length;
+    // 前後の空白・大文字は直してから送る
+    const sent = await A.post("/login/email", { email: ` ${EMAIL.toUpperCase()} ` });
+    assert.equal(sent.location, "/login/email/code");
+    const mail = await waitMail((m) => m.to === EMAIL, mark);
+    assert.match(mail.body, /5分/);
+    assert.doesNotMatch(mail.body, /https?:\/\//, "メールにリンクを入れない");
+    const codePage = await A.get("/login/email/code");
+    assertField(codePage.text, "otp", HINT.code, CODE_ATTRS);
+    const short = await A.post("/login/email/verify", { otp: "12345" });
+    assertFieldError(short.text, "otp", "確認コードは6桁の数字で入力してください。");
+    assert.match(short.text, /<input id="otp"[^>]*value="12345"/, "入力した内容は残す");
+    const wrong = await A.post("/login/email/verify", { otp: codeOf(mail) === "000000" ? "111111" : "000000" });
+    assert.equal(wrong.status, 400);
+    assertFieldError(wrong.text, "otp", "コードが違います。もう一度入力してください。");
+    assert.match(wrong.text, /<input id="otp"[^>]*value="(000000|111111)"/, "入力した内容は残す");
+    // 全角の数字や空白が入っていても、直してから確かめる
+    const code = codeOf(mail);
+    const counts = () => ["user", "account", "session"].map((t) => one(`SELECT count(*) AS "n" FROM "${t}"`).n);
+    const before = counts();
+    const ok = await A.post("/login/email/verify", { otp: `${fullWidth(code.slice(0, 3))} ${code.slice(3)}` });
+    // 会員はまだ作らず、新規登録の画面へ進む（転送先に入力した内容を入れない）
+    assert.equal(ok.location, "/signup");
+    assert.deepEqual(counts(), before, "user・account・session の行は増えない");
+    assert.equal(userId(EMAIL), undefined);
+    assert.equal((await A.get("/api/me")).status, 401, "登録の途中の Cookie はセッションの代わりにならない");
+    assert.equal((await A.get("/mypage")).location, "/login");
+    // 登録の途中の情報: Cookie は推測できない乱数で、D1 にはそのハッシュだけを 1 時間の期限つきで置く
+    const signupCookie = ok.headers.getSetCookie().find((c) => c.startsWith("signup="));
+    assert.ok(signupCookie, "登録の途中の Cookie");
+    // Cookie は途中の情報（1 時間）より 1 日長く持つ（期限が過ぎたあとに開いても、ログイン画面で知らせられるように）
+    for (const attr of [/HttpOnly/i, /SameSite=Lax/i, /Path=\//, /Max-Age=90000/]) assert.match(signupCookie, attr);
+    const token = A.cookies.get("signup");
+    assert.ok(Buffer.from(token, "base64url").length >= 32, "32 バイト以上の乱数");
+    const attempts = q('SELECT * FROM "verification" WHERE "identifier" LIKE ?', "signup:%");
+    assert.equal(attempts.length, 1);
+    assert.ok(!JSON.stringify(attempts).includes(token), "Cookie の値そのものは D1 に置かない");
+    const ttl = Date.parse(attempts[0].expiresAt) - Date.now();
+    assert.ok(ttl > 59 * 60_000 && ttl <= 60 * 60_000, `期限は約 1 時間後（${ttl}）`);
+    // 入れるのはユーザーネームと、任意のアイコンだけ（お名前・読み・電話番号は聞かない）
+    const form = await A.get("/signup");
+    assertField(form.text, "username", HINT.username, ['autocomplete="nickname"']);
+    assert.deepEqual(
+      [...form.text.matchAll(/<input id="([^"]+)"/g)].map((m) => m[1]),
+      ["username", "icon", "icon-zoom"],
+    );
+    assert.match(
+      form.text,
+      /<script src="\/assets\/field-rules\.js" defer><\/script><script src="\/assets\/form\.js" defer>/,
+    );
+    assert.doesNotMatch(form.text, /確認コード/, "確認済みのメールアドレスには、もう確認コードを送らない");
+    assert.match(form.text, /確認済み<\/span><\/dt><dd>taro@example\.com<\/dd>/);
+    assert.match(form.text, /登録をやめる/);
+    // 空のままや、使えない文字があれば、会員を作らずに欄のそばで知らせる
+    for (const [username, message, kept] of [
+      [" 　", "ユーザーネームを入力してください。", ""],
+      [
+        " <たろう> ",
+        "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。",
+        "&lt;たろう&gt;",
+      ],
+    ]) {
+      const bad = await A.post("/signup", { username });
+      assert.equal(bad.status, 400);
+      assertFieldError(bad.text, "username", message);
+      assert.ok(bad.text.includes(` value="${kept}">`), "入力した内容は、前後の空白を除いて残す");
+      assert.deepEqual(counts(), before, "誤りがあれば会員を作らない");
+    }
+    await A.signUp(" たろう　");
+    // 登録の途中の情報は消え、同じ Cookie ではもう一度完了できない
+    assert.equal(q('SELECT 1 FROM "verification" WHERE "identifier" LIKE ?', "signup:%").length, 0);
+    assert.equal(A.cookies.get("signup"), token, "済んだことの印を指す Cookie だけは、期限まで残す");
+    const replay = new Client(UA.iphone);
+    replay.cookies.set("signup", token);
+    const again = await replay.post("/signup", { username: "じろう" });
+    assert.equal(again.location, "/login?error=signup_busy");
+    const marks = q('SELECT "value" FROM "verification" WHERE "identifier" LIKE ?', "signup-claimed:%");
+    assert.deepEqual(
+      marks.map((r) => r.value),
+      [""],
+      "済んだことの印だけを残し、会員の情報は残さない",
+    );
+    assert.equal(counts()[0], before[0] + 1, "会員は 1 人だけ増える");
+    const page = await A.get("/mypage?done=registered");
+    assert.equal(page.status, 200);
+    assert.match(page.text, /会員登録が完了しました/);
+    // ログイン方法がメールアドレスだけなので、ほかのログイン方法の登録を勧める
+    assert.match(
+      page.text,
+      /メールアドレスが使えなくなったときのために、顔・指紋、LINE、Google のどれかも登録しておくと/,
+    );
+    assert.ok(page.text.includes(EMAIL));
+    assert.match(page.text, /<strong>たろう<\/strong>/, "ユーザーネーム");
+    assert.doesNotMatch(page.text, /電話番号（SMS）/, "ログイン方法の一覧に電話番号を出さない");
+    assert.ok(page.text.includes("iPhone・Safari"));
+    const devices = q('SELECT "notifiedAt" FROM "knownDevice" WHERE "userId" = ?', userId(EMAIL));
+    assert.equal(devices.length, 1);
+    assert.equal(devices[0].notifiedAt, null);
+    // 登録の完了を知らせる。SMS は送らない
+    const notice = await waitMail((m) => m.to === EMAIL && /会員登録が完了しました/.test(m.subject), mark);
+    assert.match(notice.body, /日時：/);
+    assert.doesNotMatch(notice.body, /https?:\/\/|mailto:/);
+    await sleep(1300);
+    assert.equal(mails(mark).filter((m) => /新しい端末/.test(m.subject)).length, 0);
+    assert.doesNotMatch(log.slice(mark), /\[sms\]/);
+    // メールアドレスを wrangler のログに出さない（確認コードなどのメールの行は除く）
+    assert.ok(!logWithoutMails(mark).toLowerCase().includes(EMAIL), `ログに ${EMAIL} を出さない`);
+  },
+);
+
+await step(
+  "お名前や電話番号の無い会員も、マイページをそのまま使える。お名前・読み・電話番号は、マイページで足せる",
+  async () => {
+    const me = async () => JSON.parse((await A.get("/api/me")).text);
+    const customer = ({ familyName, givenName, familyNameKana, givenNameKana, phoneNumber }) => [
+      `${familyName} ${givenName}`,
+      `${familyNameKana} ${givenNameKana}`,
+      phoneNumber,
+    ];
+    assert.deepEqual(customer(await me()), ["null null", "null null", null]);
+    // 電話番号の登録などへは回さず、マイページと、そこから開く操作を、そのまま使える
+    const page = await A.get("/mypage");
+    assert.equal(page.status, 200);
+    assert.match(
+      page.text,
+      /<dt>お名前<\/dt><dd>未登録<\/dd>\n<dt>お名前（カナ）<\/dt><dd>未登録<\/dd>\n<dt>電話番号<\/dt><dd>未登録<\/dd>/,
+    );
+    for (const path of ["/link/line", "/passkeys/add", "/email/change", "/account/delete"])
+      assert.equal((await A.get(path)).status, 200, path);
+    assert.equal((await A.get("/phone/change")).status, 404, "電話番号だけを登録する画面は無い");
+    // 「お客様情報」の「編集」で足す。セイ・メイはひらがなで入れてもカタカナに、電話番号はハイフンなしに直して登録する
+    assert.match(page.text, /href="\/mypage\?edit=customer#customer"/);
+    assertCustomerFields((await A.get("/mypage?edit=customer")).text);
+    const mark = log.length;
+    const added = await saveCustomer(A, {
+      familyName: "山田",
+      givenName: "太郎",
+      familyNameKana: "やまだ",
+      givenNameKana: "たろう",
+      phone: PHONE_A.input,
+    });
+    assert.equal(added.location, "/mypage?done=customer#customer");
+    assert.deepEqual(customer(await me()), ["山田 太郎", "ヤマダ タロウ", PHONE_A.stored]);
+    const after = (await A.get("/mypage")).text;
+    for (const v of ["山田 太郎", "ヤマダ タロウ", PHONE_A.stored]) assert.ok(after.includes(`<dd>${v}</dd>`), v);
+    await waitMail((m) => m.to === EMAIL && /会員情報を変更しました/.test(m.subject), mark);
+    const plain = logWithoutMails(mark);
+    for (const v of [PHONE_A.stored, PHONE_A.input]) assert.ok(!plain.includes(v), `ログに ${v} を出さない`);
+  },
+);
 
 await step("コードの再送: 送ったばかりなら送らずに前のコードを使ってもらい、間隔は30秒・60秒…と延ばす", async () => {
   const key = throttleKey("otp:email:", EMAIL);
@@ -245,7 +269,7 @@ await step(
   async () => {
     const S = new Client(UA.iphone);
     const SIGNUP_EMAIL = "hanako.signup@example.com";
-    const names = { familyName: "佐藤", givenName: "花子", familyNameKana: "サトウ", givenNameKana: "ハナコ" };
+    const entered = { username: "はなこ" };
     const attempts = () => q('SELECT 1 FROM "verification" WHERE "identifier" LIKE ?', "signup:%").length;
     const expire = () =>
       db
@@ -253,15 +277,12 @@ await step(
         .run(new Date(Date.now() - 1000).toISOString(), "signup:%");
     // 登録の途中の情報が無ければログイン画面へ、ログイン中ならマイページへ
     assert.equal((await S.get("/signup")).location, "/login");
-    assert.equal((await S.post("/signup", { ...names, phone: "070-2000-0001" })).location, "/login");
+    assert.equal((await S.post("/signup", entered)).location, "/login");
     assert.equal((await A.get("/signup")).location, "/mypage");
     // 期限（1時間）が過ぎたら、開いても送っても、ログイン画面でもう一度始めるよう案内する
     await S.startSignUp(SIGNUP_EMAIL);
     expire();
-    assert.equal(
-      (await S.post("/signup", { ...names, phone: "070-2000-0001" })).location,
-      "/login?error=signup_expired",
-    );
+    assert.equal((await S.post("/signup", entered)).location, "/login?error=signup_expired");
     assert.equal(userId(SIGNUP_EMAIL), undefined);
     await S.startSignUp(SIGNUP_EMAIL);
     expire();
@@ -279,15 +300,16 @@ await step(
     await S.startSignUp(SIGNUP_EMAIL);
     const mark = log.length;
     const S2 = new Client(UA.windows);
-    await S2.signUpByEmail(SIGNUP_EMAIL, "佐藤", "花子", "サトウ", "ハナコ", "070-2000-0002");
-    const late = await S.post("/signup", { ...names, phone: "070-2000-0003" });
+    await S2.signUpByEmail(SIGNUP_EMAIL, "先に済んだ人");
+    const late = await S.post("/signup", entered);
     assert.equal(late.location, "/login?error=signup_registered");
-    assert.equal(q('SELECT 1 FROM "user" WHERE "email" = ?', SIGNUP_EMAIL).length, 1);
-    assert.equal(q('SELECT 1 FROM "user" WHERE "phoneNumber" = ?', "07020000003").length, 0);
+    assert.deepEqual(
+      q('SELECT "username" FROM "user" WHERE "email" = ?', SIGNUP_EMAIL).map((r) => r.username),
+      ["先に済んだ人"],
+    );
     assert.equal(attempts(), 0);
     assert.equal((await S.get("/api/me")).status, 401);
     assert.match((await S.get("/login?error=signup_registered")).text, /すでに会員登録されています/);
-    const plain = logWithoutMails(mark).toLowerCase();
-    for (const v of [SIGNUP_EMAIL, "07020000003"]) assert.ok(!plain.includes(v), `ログに ${v} を出さない`);
+    assert.ok(!logWithoutMails(mark).toLowerCase().includes(SIGNUP_EMAIL), `ログに ${SIGNUP_EMAIL} を出さない`);
   },
 );

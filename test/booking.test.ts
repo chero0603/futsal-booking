@@ -1,15 +1,26 @@
-// 予約の規則（src/domain/booking.ts。docs/booking.md「予約」）
+// 予約の規則（src/domain/booking.ts。docs/booking.md「予約」「ネットの予約」）。画面は test/booking-screens.test.ts で確かめる
 import assert from "node:assert/strict";
+import { z } from "zod";
 import {
+  type Asked,
   BOOKING_STATUSES,
   type BookingContent,
+  type BookingDay,
   changeText,
+  checkBooking,
   codeText,
   isActive,
+  isOpen,
+  MAX_AHEAD,
   newCode,
+  pressedSlot,
+  slotOf,
 } from "../src/domain/booking.ts";
-import { at, FRIDAY, h } from "./courts.ts";
+import type { CancelFee } from "../src/domain/cancel-fee.ts";
+import { clock } from "../src/domain/court-rate.ts";
+import { at, court, EVERY_DAY, FRIDAY, h, price, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
+import { shaped } from "./helpers.ts";
 
 test("受付番号は、8 桁の数字。続けて作っても、ばらばらになる", () => {
   const codes = Array.from({ length: 50 }, newCode);
@@ -51,4 +62,261 @@ test("予約を直した記録には、変わった所だけを、前と後で�
     text({ endAt: at(FRIDAY, h(22)), kind: "学生", price: 15000, teamName: "", memo: "はとば" }),
     "Aコート 2026-12-25 19:00〜21:00 → Aコート 2026-12-25 19:00〜22:00、種類 一般 → 学生、料金 16,000円 → 15,000円、チーム名、メモ",
   );
+});
+
+const KINDS = [{ id: "general", name: "一般", note: "", hidden: false }];
+const BOTH = [...KINDS, { id: "student", name: "学生", note: "", hidden: false }];
+const student = { visitor: 5000, member: 4000 };
+/** ネットの受け方の、はじめの値（docs/booking.md「予約の受け方」） */
+const NET = { step: 30, minMinutes: 60, maxMinutes: h(4), openDays: 60, closeHours: 1 } as const;
+/** 台帳から入れるときの条件（docs/booking.md「台帳」） */
+const STAFF = { step: 30, minMinutes: 30, maxMinutes: h(24), openDays: 365, closeHours: 0 } as const;
+const day = (over: Partial<BookingDay> = {}): BookingDay => ({
+  date: FRIDAY,
+  courts: [court("A")],
+  kinds: KINDS,
+  uses: [],
+  rules: NET,
+  now: at(TODAY, h(14, 40)),
+  ...over,
+});
+/** はじめのコート */
+const first = ({ courts }: BookingDay) => courts[0] ?? assert.fail("コートが無い");
+/** 選んだ枠の形（欠けた値を読む前に気づく） */
+const SLOT = z
+  .object({
+    starts: z.array(z.number()),
+    ends: z.array(z.number()),
+    courts: z.array(z.object({ free: z.boolean() })),
+    kinds: z.array(z.unknown()),
+  })
+  .nullable();
+type Slot = ReturnType<typeof slotOf>;
+/** はじめのコートを、頼まれた時間で借りる */
+const pick = (start: number, end = 0, over: Partial<BookingDay> = {}, kind = "general") => {
+  const asked = day(over);
+  return shaped(SLOT, slotOf(asked, first(asked), { start, end, kind }));
+};
+/** 表の ○ を押して、はじめのコートを選ぶ */
+const press = (start: number, over: Partial<BookingDay> = {}, end = 0) => {
+  const asked = day(over);
+  return shaped(SLOT, pressedSlot(asked, first(asked), { start, end, kind: "general" }));
+};
+/** 選んだ時間（例: 19:00-21:00）と、選べる時刻 */
+const span = (slot: Slot) => slot && `${clock(slot.start)}-${clock(slot.end)}`;
+const starts = (slot: Slot) => slot?.starts.map(clock).join(" ");
+const ends = (slot: Slot) => slot?.ends.map(clock).join(" ");
+const free = (slot: Slot) => slot?.courts.flatMap((c) => (c.free ? [c.id] : []));
+
+test("枠を選ぶと、おわりは、いちばん短い時間から、長さの上限か次のふさがりの手前まで選べる。はじめは 2 時間にする", () => {
+  assert.equal(ends(pick(h(15))), "16:00 16:30 17:00 17:30 18:00 18:30 19:00");
+  assert.equal(ends(pick(h(15), 0, { rules: STAFF }))?.slice(0, 11), "15:30 16:00");
+  assert.equal(ends(pick(h(15), 0, { rules: STAFF }))?.slice(-5), "23:00", "閉まる時刻まで");
+  assert.equal(ends(pick(h(15), 0, { uses: [use("A", h(17), h(19))] })), "16:00 16:30 17:00");
+  assert.equal(ends(pick(h(15), 0, { rules: { ...NET, step: 60 } })), "16:00 17:00 18:00 19:00");
+  for (const [end, picked] of [
+    [0, "15:00-17:00"],
+    [h(16), "15:00-16:00"],
+    [h(18, 30), "15:00-18:30"],
+    [h(19, 30), "15:00-17:00"],
+    [h(15), "15:00-17:00"],
+    [h(14), "15:00-17:00"],
+  ] as const)
+    assert.equal(span(pick(h(15), end)), picked, clock(end));
+  assert.equal(span(pick(h(15), 0, { uses: [use("A", h(16, 30), h(19))] })), "15:00-16:30", "2 時間より短い空き");
+  // いちばん短い時間が 2 時間より長ければ、その時間にする
+  assert.equal(span(pick(h(15), 0, { rules: { ...NET, minMinutes: 150 } })), "15:00-17:30");
+});
+
+test("使えない時刻を頼まれたら、次に空いている時刻にする。その日に空きが無ければ、選べない", () => {
+  const uses = [use("A", h(12), h(19)), use("A", h(22), h(23))];
+  const over = { uses, rules: STAFF };
+  assert.equal(starts(pick(h(19), 0, over)), "10:00 10:30 11:00 11:30 19:00 19:30 20:00 20:30 21:00 21:30");
+  for (const [start, end, picked] of [
+    [h(19), h(22), "19:00-22:00"],
+    [h(19), h(22, 30), "19:00-21:00"],
+    [h(10, 30), 0, "10:30-12:00"],
+    [h(12), 0, "19:00-21:00"],
+    [h(19, 15), 0, "19:30-21:30"],
+    [h(23), 0, "21:30-22:00"],
+  ] as const)
+    assert.equal(span(pick(start, end, over)), picked, `${clock(start)}-${clock(end)}`);
+  assert.equal(pick(h(10), 0, { uses: [use("A", h(0), h(24))] }), null, "1 日ふさがっている");
+});
+
+test("枠を選ぶと、同じ時間に借りられるほかのコートと、種類ごとの料金が分かる。料金の無い種類は選ばない", () => {
+  const rates = [rate(h(10), h(17), EVERY_DAY, { general: price, student }), rate(h(17), h(23))];
+  const courts = [court("A", { rates }), court("B"), court("AB", { parts: ["A", "B"] })];
+  const over = { courts, kinds: BOTH, uses: [use("B", h(16), h(17))] };
+  const noon = pick(h(12), h(14), over, "student");
+  assert.deepEqual([noon?.kind, noon?.price], ["student", 10000]);
+  assert.deepEqual(noon?.kinds, [
+    { id: "general", name: "一般", price: 16000 },
+    { id: "student", name: "学生", price: 10000 },
+  ]);
+  assert.deepEqual(
+    noon?.courts.map(({ id, name }) => [id, name]),
+    [
+      ["A", "Aコート"],
+      ["B", "Bコート"],
+      ["AB", "ABコート"],
+    ],
+  );
+  assert.deepEqual(free(noon), ["A", "B", "AB"]);
+  const late = pick(h(15), h(18), over, "student");
+  assert.deepEqual(free(late), ["A"], "途中がふさがっているコートは、借りられない");
+  assert.deepEqual([late?.kind, late?.price], ["general", 24000]);
+  assert.deepEqual(late?.kinds[1], { id: "student", name: "学生", price: null }, "途中から料金の無い種類");
+
+  // どの時間にも、1 つの種類だけで通せる所までしか選べない
+  const split = [rate(h(10), h(17), EVERY_DAY, { student }), rate(h(17), h(23))];
+  assert.equal(ends(pick(h(15), 0, { kinds: BOTH, courts: [court("A", { rates: split })] })), "16:00 16:30 17:00");
+});
+
+test("頼まれた時間に借りられるかは、刻み・長さ・ふさがり・料金のとおりに決まる。時刻は動かさない", () => {
+  const can = (start: number, end: number, over: Partial<BookingDay> = {}) => {
+    const asked = day({ uses: [use("A", h(12), h(19))], ...over });
+    return isOpen(asked, first(asked), { start, end });
+  };
+  assert.equal(can(h(19), h(21)), true);
+  assert.equal(can(h(10), h(12)), true, "すきまなく続く時間");
+  assert.equal(can(h(19), h(23)), true, "上限ちょうど");
+  for (const [start, end, why] of [
+    [h(11), h(12, 30), "途中がふさがっている"],
+    [h(18), h(20), "はじめがふさがっている"],
+    [h(19, 15), h(21), "刻みに無いはじまり"],
+    [h(19), h(20, 45), "刻みに無いおわり"],
+    [h(19), h(19, 30), "いちばん短い時間より短い"],
+    [h(22), h(24), "営業時間の外"],
+    [h(21), h(21), "長さが 0"],
+    [h(21), h(19), "おわりのほうが早い"],
+    [Number.NaN, h(21), "数でない"],
+  ] as const)
+    assert.equal(can(start, end), false, why);
+  assert.equal(can(h(10), h(14, 30), { uses: [] }), false, "上限より長い");
+  assert.equal(can(h(19), h(21), { courts: [court("A", { rates: [] })] }), false, "貸していないコート");
+});
+
+test("お客さんが表の ○ を押すと、はじまりは、その ○ の中の刻みから選べる。おわりは、いちばん短い時間から上限まで", () => {
+  const slot = press(h(19));
+  assert.equal(span(slot), "19:00-21:00");
+  assert.equal(starts(slot), "19:00 19:30");
+  assert.equal(ends(slot), "20:00 20:30 21:00 21:30 22:00 22:30 23:00");
+  // はじまりを替えても、同じ ○ の中から選び直せる
+  assert.equal(starts(press(h(19, 30))), "19:00 19:30");
+  assert.equal(span(press(h(19, 30), {}, h(20, 30))), "19:30-20:30");
+  // 次の予約があれば、その手前まで。いちばん短い時間が取れない時刻は、はじまりに出ない
+  const next = press(h(19), { uses: [use("A", h(20, 15), h(22))] });
+  assert.deepEqual([starts(next), ends(next)], ["19:00", "20:00"]);
+  // 30 分に満たない半端は、次の 1 時間とまとめた ○ になる
+  const quarter = { rules: { ...NET, step: 15 as const }, uses: [use("A", h(10), h(10, 45))] };
+  assert.equal(starts(press(h(11, 30), quarter)), "10:45 11:00 11:15 11:30 11:45");
+  assert.equal(starts(press(h(12), quarter)), "12:00 12:15 12:30 12:45", "次の ○");
+  const other = { ...quarter, courts: [court("B"), court("A")] };
+  assert.equal(starts(press(h(11, 30), other)), "11:00 11:15 11:30 11:45", "ほかのコートの ○ には、よらない");
+});
+
+test("つなげて貸すコートは、使う面の ○ から選べる。同じ時間に借りられないコートは選べない", () => {
+  const joined = court("AB", { parts: ["A", "B"] });
+  const uses = [use("B", h(21), h(23)), use("C", h(19), h(20))];
+  const slot = press(h(19), { courts: [joined, court("A"), court("B"), court("C")], uses });
+  assert.deepEqual([span(slot), starts(slot), ends(slot)], ["19:00-21:00", "19:00 19:30", "20:00 20:30 21:00"]);
+  assert.deepEqual(free(slot), ["AB", "A", "B"]);
+  assert.deepEqual(free(press(h(20), { courts: [joined, court("A"), court("C")] }, h(22))), ["AB", "A", "C"]);
+  assert.equal(starts(press(h(19), { courts: [joined] })), "19:00 19:30", "使う面を出していないとき");
+  // 使う面によって ○ の区切りが違えば（A は 10:45 から、B は 11:00 から）、どちらかの ○ に入る時刻から選べる
+  const quarter = { rules: { ...NET, step: 15 as const }, uses: [use("A", h(10), h(10, 45))] };
+  const courts = [joined, court("A"), court("B")];
+  assert.equal(starts(press(h(11, 15), { courts, ...quarter })), "10:45 11:00 11:15 11:30 11:45");
+});
+
+test("お客さんが頼んだ時刻が空いていなければ、ほかの時刻に動かさず、選べないと分かる", () => {
+  const uses = [use("A", h(12), h(19))];
+  assert.equal(press(h(12), { uses }), null, "ふさがっている");
+  assert.equal(press(h(11, 30), { uses }), null, "いちばん短い時間が取れない");
+  assert.equal(press(h(19, 15)), null, "刻みに無い時刻");
+  assert.equal(press(h(22, 30)), null, "閉まる時刻をまたぐ");
+  const today = { date: TODAY, now: at(TODAY, h(18, 1)) };
+  assert.equal(press(h(19), today), null, "開始の 1 時間前を過ぎた");
+  assert.equal(span(press(h(19, 30), today)), "19:30-21:30");
+  assert.equal(press(h(19), { now: at("2026-10-25", 0) }), null, "61 日先");
+});
+
+const FEES: CancelFee[] = [
+  { unit: "day", before: 0, percent: 100 },
+  { unit: "day", before: 3, percent: 50 },
+];
+/** はじめのコートの 19〜21 時を、確定できるか */
+const check = (
+  { ahead = 0, shown, fees = FEES, ...asked }: Partial<Asked & Parameters<typeof checkBooking>[3]> = {},
+  over: Partial<BookingDay> = {},
+) => {
+  const target = day(over);
+  return shaped(
+    z.object({ result: z.string() }),
+    checkBooking(
+      target,
+      first(target),
+      { start: h(19), end: h(21), kind: "general", ...asked },
+      { fees, ahead, shown },
+    ),
+  );
+};
+/** 利用日の 2 日前（TODAY）に見せる金額 */
+const TERMS = "16,000円、いま取り消すと 8,000円、3日前から 50%、当日から 100%";
+const OFFER = { price: 16000, cancel: { percent: 50, fee: 8000 }, terms: TERMS };
+
+test("料金は、確定するときに計算し直す。見せた料金かキャンセル料と違えば、確定せずに新しい金額を見せる", () => {
+  assert.deepEqual(check({ shown: TERMS }), { result: "ok", ...OFFER });
+  assert.deepEqual(check(), { result: "changed", ...OFFER }, "まだ見せていない");
+  const rates = [rate(h(10), h(23), EVERY_DAY, { general: { visitor: 9000, member: 1 } })];
+  assert.deepEqual(check({ shown: TERMS }, { courts: [court("A", { rates })] }), {
+    result: "changed",
+    price: 18000,
+    cancel: { percent: 50, fee: 9000 },
+    terms: "18,000円、いま取り消すと 9,000円、3日前から 50%、当日から 100%",
+  });
+  assert.deepEqual(check({ shown: TERMS, fees: [] }), {
+    result: "changed",
+    price: 16000,
+    cancel: { percent: 0, fee: 0 },
+    terms: "16,000円、いま取り消すと 0円",
+  });
+  // 見ている間に、次の段が始まった
+  assert.deepEqual(check({ shown: TERMS }, { now: at(FRIDAY, 0) }), {
+    result: "changed",
+    price: 16000,
+    cancel: { percent: 100, fee: 16000 },
+    terms: "16,000円、いま取り消すと 16,000円、3日前から 50%、当日から 100%",
+  });
+  // 0 円でも、確定できる
+  const free = [rate(h(10), h(23), EVERY_DAY, { general: { visitor: 0, member: 0 } })];
+  const shown = "0円、いま取り消すと 0円";
+  assert.equal(check({ shown, fees: [] }, { courts: [court("A", { rates: free })] }).result, "ok");
+});
+
+test("先に予約が入ったか、受けられなくなった枠は、確定できない。そのわけも分かる", () => {
+  const result = (...args: Parameters<typeof check>) => check({ shown: TERMS, ...args[0] }, args[1]).result;
+  assert.equal(result(), "ok");
+  assert.equal(result({}, { uses: [use("A", h(20), h(22))] }), "taken");
+  assert.equal(result({}, { uses: [use("B", h(19), h(21))] }), "ok", "ほかのコート");
+  assert.equal(result({}, { now: at(FRIDAY, h(18, 1)) }), "closed", "締め切りを過ぎた");
+  assert.equal(result({ end: h(19, 30) }), "closed", "いちばん短い時間より短い");
+  assert.equal(result({ start: h(18), end: h(23) }), "closed", "上限より長い");
+  assert.equal(result({ kind: "student" }, { kinds: BOTH }), "closed", "料金の無い種類");
+});
+
+test("1 回の予約は 1 コートで、1 人が持てる先の予約は、1 つの施設で 10 件まで", () => {
+  assert.equal(MAX_AHEAD, 10);
+  assert.equal(check({ shown: TERMS, ahead: 9 }).result, "ok");
+  assert.equal(check({ shown: TERMS, ahead: 10 }).result, "full");
+  assert.equal(check({ ahead: 11 }).result, "full", "確かめる画面を開いたとき");
+  assert.equal(
+    check({ ahead: 10 }, { uses: [use("A", h(20), h(22))] }).result,
+    "taken",
+    "枠が無いことを、先に知らせる",
+  );
+  // つなげて貸すコートも 1 コートと数える。枠のほかのコートは選べるだけで、料金は選んだコートの分だけ
+  const courts = [court("AB", { parts: ["A", "B"] }), court("A"), court("B")];
+  assert.deepEqual(check({ shown: TERMS, ahead: 9 }, { courts }), { result: "ok", ...OFFER });
 });

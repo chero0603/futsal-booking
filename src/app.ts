@@ -7,10 +7,10 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import type { AppConfig, Bindings } from "./config.ts";
-import { onboarded } from "./domain/member.ts";
 import { account } from "./features/account/routes.ts";
 import { admin } from "./features/admin/routes.ts";
 import { api } from "./features/api/routes.ts";
+import { booking } from "./features/booking/routes.ts";
 import { emailChange } from "./features/email-change/routes.ts";
 import { facility } from "./features/facility/routes.ts";
 import { help } from "./features/help/routes.ts";
@@ -20,9 +20,9 @@ import { link } from "./features/link/routes.ts";
 import { login } from "./features/login/routes.ts";
 import { mypage } from "./features/mypage/routes.ts";
 import { passkeys } from "./features/passkeys/routes.ts";
-import { phoneChange } from "./features/phone-change/routes.ts";
 import { reauth } from "./features/reauth/routes.ts";
 import { rates } from "./features/rates/routes.ts";
+import { search } from "./features/search/routes.ts";
 import { settings } from "./features/settings/routes.ts";
 import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
@@ -31,7 +31,6 @@ import { assets } from "./http/assets.ts";
 import type { AppEnv, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
 import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
-import { getSession } from "./http/session.ts";
 import { layout } from "./http/render.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
@@ -114,19 +113,10 @@ const sameOrigin: MiddlewareHandler<AppEnv> = (c, next) =>
   csrf({ origin: new URL(c.env.config.baseUrl).origin })(c, next);
 site.use("*", sameOrigin);
 
-// 電話番号の無い会員（運営が外した会員）は、登録するまで、マイページなどから電話番号の登録（/phone/change）へ回す。
-// 電話番号の登録・メールアドレスの変更・本人確認・ログアウト・退会は対象外
-const NEEDS_PHONE = /^\/(mypage|link\/|unlink\/|passkeys\/|sessions\/)/;
-site.use("*", async (c, next) => {
-  if (!NEEDS_PHONE.test(c.req.path)) return next();
-  const s = await getSession(c);
-  if (s && !onboarded(s.user)) return c.redirect("/phone/change");
-  return next();
-});
-
 site.route("/", assets);
 for (const feature of [
   api,
+  search,
   login,
   signup,
   mypage,
@@ -134,11 +124,11 @@ for (const feature of [
   link,
   passkeys,
   emailChange,
-  phoneChange,
   account,
   help,
   icons,
   facility,
+  booking,
   admin,
   staff,
   settings,

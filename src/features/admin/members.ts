@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { maskEmail } from "../../domain/email.ts";
 import { supportChangedMail } from "../../domain/mail.ts";
+import { fullName } from "../../domain/member.ts";
 import { mobilePhone } from "../../domain/fields.ts";
 import { maskPhone } from "../../domain/phone.ts";
 import { formatJst } from "../../domain/ua.ts";
@@ -40,9 +41,6 @@ const suspensionOperation = z.enum(["suspend", "resume"]);
 const suspendReasonForm = z.object({ suspendReason: reasonForm.shape.reason });
 /** どの画面・操作も、10 分以内のパスキーでの確認を求める（会員の連絡先を扱うため） */
 const guard = (c: C, next = MEMBERS) => requireAdmin(c, { fresh: true, next });
-const nameOf = (m: { familyName: string | null; givenName: string | null }) =>
-  [m.familyName, m.givenName].filter(Boolean).join(" ") || "（お名前なし）";
-const maskedPhone = (phone: string | null) => (phone ? maskPhone(phone) : "電話番号なし");
 const notFound = (c: C) => c.text("会員が見つかりません。", 404);
 
 members.get(MEMBERS, async (c) => {
@@ -58,9 +56,10 @@ members.post(MEMBERS, async (c) => {
   const found = q ? await c.var.store.members.search(q, mobilePhone(q)) : [];
   const list = found.map((m) => ({
     id: m.id,
-    name: nameOf(m),
+    username: m.username,
+    name: fullName(m.familyName, m.givenName),
     email: maskEmail(m.email),
-    phone: maskedPhone(m.phoneNumber),
+    phone: m.phoneNumber && maskPhone(m.phoneNumber),
     suspended: m.suspended,
   }));
   return render(c, "会員", membersBody({ members: list }), { form: true });
@@ -78,7 +77,8 @@ const memberPage = async (
   const body = memberBody({
     member: {
       id: m.id,
-      name: nameOf(m),
+      username: m.username,
+      name: fullName(m.familyName, m.givenName),
       email: maskEmail(m.email),
       emailVerified: m.emailVerified,
       phone: m.phoneNumber && maskPhone(m.phoneNumber),
@@ -93,7 +93,7 @@ const memberPage = async (
     phoneReason: form.phoneReason ?? "",
     suspendReason: form.suspendReason ?? "",
   });
-  return render(c, nameOf(m), body, { form: true, status: errors.length ? 400 : 200 });
+  return render(c, m.username, body, { form: true, status: errors.length ? 400 : 200 });
 };
 
 members.get(`${MEMBERS}/:id`, async (c) => {

@@ -49,7 +49,7 @@ test("新しい端末の通知: 日時と端末を書き、地域が分かると
 
 test("会員登録・会員情報変更・退会の完了通知には、日時と不審なときの対処を書き、個人情報を含めない", () => {
   const registered = accountRegisteredMail(config, "taro@example.jp", WHEN);
-  const changed = memberChangedMail(config, "taro@example.jp", WHEN, "電話番号");
+  const changed = memberChangedMail(config, "taro@example.jp", WHEN, "お客様情報");
   const deleted = accountDeletedMail(config, "taro@example.jp", WHEN);
 
   assert.ok(registered);
@@ -59,7 +59,7 @@ test("会員登録・会員情報変更・退会の完了通知には、日時�
   assert.equal(changed.subject, "【テスト会員】会員情報を変更しました");
   assert.equal(deleted.subject, "【テスト会員】退会が完了しました");
   assert.match(registered.text, /テスト会員の会員登録が完了しました。/);
-  assert.match(changed.text, /テスト会員の会員情報の「電話番号」を変更しました。/);
+  assert.match(changed.text, /テスト会員の会員情報の「お客様情報」を変更しました。/);
   assert.match(deleted.text, /テスト会員の退会が完了しました。/);
   for (const mail of [registered, changed, deleted]) {
     assert.equal(mail.to, "taro@example.jp");
@@ -125,7 +125,7 @@ test("どのメールにもリンクを入れず、リンク付きのメール�
     otpMail(config, "taro@example.jp", "123456", "sign-in"),
     otpMail(config, "taro@example.jp", "123456", "change-email"),
     accountRegisteredMail(config, "taro@example.jp", WHEN),
-    memberChangedMail(config, "taro@example.jp", WHEN, "電話番号"),
+    memberChangedMail(config, "taro@example.jp", WHEN, "お客様情報"),
     accountDeletedMail(config, "taro@example.jp", WHEN),
     newDeviceMail(config, "taro@example.jp", WHEN, "iPhone・Safari", "東京都"),
     signUpTakenMail(config, "taro@example.jp", "LINE"),
@@ -218,7 +218,7 @@ test("運営が連絡先を直したときの通知: 運営が変えたこと、
   assert.match(email?.text ?? "", /今後は、新しいメールアドレスでログインしてください。/);
   const phone = supportChangedMail(config, "taro@example.jp", WHEN, "phone");
   assert.equal(phone?.subject, "【テスト会員】運営が電話番号の登録を外しました");
-  assert.match(phone?.text ?? "", /次にログインしたときに、お使いの携帯電話番号を入力してください。/);
+  assert.match(phone?.text ?? "", /お使いの携帯電話番号は、マイページの「お客様情報」で登録できます。/);
   for (const m of [email, phone]) {
     assert.match(m?.text ?? "", new RegExp(`日時：${WHEN}（日本時間）`));
     assert.match(

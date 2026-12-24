@@ -4,14 +4,15 @@ import { decision as test } from "./decision.ts";
 import { fieldError, lineUsername, normalizeField } from "../src/domain/fields.ts";
 
 test("姓・名: 全角英数を半角に、前後の空白を除き、途中の空白を 1 つにまとめる", () => {
-  assert.equal(normalizeField("name", "  山田　 花子 "), "山田 花子");
+  assert.equal(normalizeField("name", "  山田　 \t花子 "), "山田 花子");
   assert.equal(normalizeField("name", "ＡＢＣ"), "ABC");
   assert.equal(normalizeField("name", "やまだ"), "やまだ");
-  assert.equal(normalizeField("name", null), "");
+  for (const value of [null, undefined, 123]) assert.equal(normalizeField("name", value), "");
   assert.equal(fieldError("name", "姓", "山".repeat(30)), null);
   assert.equal(fieldError("name", "姓", "  "), "姓を入力してください。");
   assert.equal(fieldError("name", "名", "あ".repeat(31)), "名は30文字以内で入力してください。");
-  assert.equal(fieldError("name", "名", "<b>"), "名に「<」「>」や制御文字は使えません。");
+  for (const value of ["<b>", "山>", "山\u0000田"])
+    assert.equal(fieldError("name", "名", value), "名に「<」「>」や制御文字は使えません。", value);
 });
 
 test("セイ・メイ: ひらがな・半角カナをカタカナに直してから確かめる（src/domain/kana.ts）", () => {
@@ -55,9 +56,9 @@ test("確認コード: 全角数字を半角に直し、空白を除いてから
 test("ユーザーネームは空白を整え、絵文字のまとまりを1文字で数える", () => {
   assert.equal(normalizeField("username", "　猫　 ！ "), "猫 ！");
   for (const value of ["あ", "👩‍👩‍👧‍👦".repeat(30), "猫 ☆"]) assert.equal(fieldError("username", "名前", value), null);
+  for (const value of ["", "　"])
+    assert.equal(fieldError("username", "名前", value), "名前を入力してください。", "空なら、入力を求める");
   for (const value of [
-    "",
-    "　",
     "\u200b\u200d",
     "\u3164",
     "\u0378", // 未割り当ての文字だけでは、見える名前にならない

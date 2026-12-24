@@ -4,7 +4,7 @@
 // 完了の処理は、会員を作る前に途中の情報を受け取り、先に受け付けた方だけを有効にする（#197）。
 //
 // 実装（src/features/signup/routes.ts、src/infra/signup-completion.ts）を呼ばず、仕様と処理の順番だけを写したモデルなので、
-// 実装の順番を変えたらここも直す（実物の処理に割り込ませる確かめは test/signup-race.test.ts）。同じ本人とは、メールアドレス・電話番号・LINE や Google のアカウントのどれかが同じこと
+// 実装の順番を変えたらここも直す（実物の処理に割り込ませる確かめは test/signup-race.test.ts）。同じ本人とは、メールアドレスか、LINE や Google のアカウントが同じこと
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Event, explore } from "./model.ts";
@@ -13,19 +13,19 @@ type Ended = "完了" | "取り消し" | "期限切れ";
 /** 登録の途中の情報（Cookie が指す）。email は確かめたメールアドレス、account は LINE・Google のアカウント */
 type Pending = { email: string; account: string | null; status: "途中" | "受け取り済み" | Ended };
 /** 会員。screen は作った画面。ready は、ログイン方法まで付いて使えること */
-type User = { screen: number; email: string; phone: string; account: string | null; ready: boolean };
+type User = { screen: number; email: string; account: string | null; ready: boolean };
 /** 完了の処理がどこまで進んだか。途中の情報を読んだ → 受け取った（受け付けた） → 同じアカウントの会員がいないと確かめた → 会員を作った → ログイン方法を付けた */
 type Progress = "待ち" | "読んだ" | "受け付けた" | "確かめた" | "会員を作った" | "ログイン方法を付けた";
 type State = {
   pending: Pending[];
-  /** 画面ごとの、開いている登録（pending の番号）、入力した電話番号、進み具合 */
-  screens: { cookie: number; phone: string; at: Progress }[];
+  /** 画面ごとの、開いている登録（pending の番号）と、進み具合 */
+  screens: { cookie: number; at: Progress }[];
   users: User[];
   /** 終わった登録から会員を作ったか（不変条件だけが見る） */
   late: Ended | null;
 };
 
-type Guard = "email" | "phone" | "account";
+type Guard = "email" | "account";
 /** 仕様が頼っている守り。わざと外して、不変条件が破れることを確かめる */
 type Rules = {
   /** D1 の一意の制約。account は、LINE・Google のアカウント 1 つにつき会員 1 人 */
@@ -35,22 +35,18 @@ type Rules = {
   /** 会員を作る前に、途中の情報を 1 回だけ受け取る。受け取った後は、取り消しも期限切れも、ほかの画面の完了も効かない */
   claim: boolean;
 };
-const RULES: Rules = { unique: ["email", "phone", "account"], refuseEnded: true, claim: true };
+const RULES: Rules = { unique: ["email", "account"], refuseEnded: true, claim: true };
 
 const replace = <T>(list: T[], index: number, item: T) => list.map((x, i) => (i === index ? item : x));
 const at = <T>(list: T[], index: number): T => list[index] ?? assert.fail(`${index} 番目が無い`);
 
 /** 画面 i の完了の処理の、1 段ごとの進み方。途中にほかの画面の処理が割り込める */
 function completion(i: number, rules: Rules): Event<State>[] {
-  const step = (
-    name: string,
-    from: Progress,
-    run: (s: State, p: Pending, screen: State["screens"][number]) => State,
-  ): Event<State> => ({
+  const step = (name: string, from: Progress, run: (s: State, p: Pending) => State): Event<State> => ({
     name: `画面 ${i + 1}: ${name}`,
     next: (s) => {
       const screen = at(s.screens, i);
-      return screen.at === from ? run(s, at(s.pending, screen.cookie), screen) : null;
+      return screen.at === from ? run(s, at(s.pending, screen.cookie)) : null;
     },
   });
   const move = (s: State, to: Progress): State => ({
@@ -76,14 +72,15 @@ function completion(i: number, rules: Rules): Event<State>[] {
     step("同じアカウントの会員を探す", "受け付けた", (s, p) =>
       p.account && s.users.some((u) => u.account === p.account) ? end(s) : move(s, "確かめた"),
     ),
-    step("会員を作る", "確かめた", (s, p, { phone }) => {
-      // 同じメールアドレスの会員がいれば、この登録は終える。同じ電話番号なら、直して送り直せるよう残す
+    step("会員を作る", "確かめた", (s, p) => {
+      // 同じメールアドレスの会員がいれば、この登録は終える
       if (taken(s, "email", p.email)) return end(s);
-      if (taken(s, "phone", phone)) return move(rules.claim ? mark(s, "途中") : s, "待ち");
-      const user: User = { screen: i, email: p.email, phone, account: null, ready: p.account === null };
+      const user: User = { screen: i, email: p.email, account: null, ready: p.account === null };
       const late = p.status === "途中" || p.status === "受け取り済み" ? s.late : p.status;
       return move({ ...s, users: [...s.users, user], late }, "会員を作った");
     }),
+    // 会員を作れなかった（D1 の失敗など）なら、送り直せるよう途中の情報を戻す
+    step("会員を作れずに戻す", "確かめた", (s) => move(rules.claim ? mark(s, "途中") : s, "待ち")),
     step("ログイン方法を付ける", "会員を作った", (s, p) => {
       if (!p.account) return move(s, "ログイン方法を付けた");
       // 先に同じアカウントの会員ができていれば、いま作った会員を消して、この登録を終える
@@ -111,50 +108,38 @@ const ending = (cookie: number, status: Ended): Event<State> => ({
 
 const signup = (email: string, account: string | null = null): Pending => ({ email, account, status: "途中" });
 /**
- * 始め方の組み合わせ（画面ごとに開いている登録と、入力した電話番号）。同じ本人が、2 つの画面で登録を進める。guards は、
- * 2 人目を止めている一意の制約（claim は、途中の情報を 1 回だけ受け取ることも止めている）。どの制約も、それだけが止める組み合わせがある（ほかの制約の陰に隠れて、確かめ漏れない）
+ * 始め方の組み合わせ（画面ごとに開いている登録）。同じ本人が、2 つの画面で登録を進める。guards は、2 人目を止めている一意の
+ * 制約（claim は、途中の情報を 1 回だけ受け取ることも止めている）。どの制約も、それだけが止める組み合わせがある（ほかの制約の陰に隠れて、確かめ漏れない）
  */
 const SCENARIOS: {
   name: string;
   pending: Pending[];
   cookies: number[];
-  phones: string[];
   guards: Guard[];
   claim?: true;
 }[] = [
   {
-    name: "2 つの端末で同じメール、別の電話番号",
+    name: "2 つの端末で同じメール",
     pending: [signup("a"), signup("a")],
     cookies: [0, 1],
-    phones: ["1", "2"],
     guards: ["email"],
   },
   {
-    name: "メールと LINE で、別のアドレス、同じ電話番号",
-    pending: [signup("a"), signup("b", "line")],
-    cookies: [0, 1],
-    phones: ["1", "1"],
-    guards: ["phone"],
-  },
-  {
-    name: "2 つの端末で同じ LINE、別のアドレスと電話番号",
+    name: "2 つの端末で同じ LINE、別のアドレス",
     pending: [signup("a", "line"), signup("b", "line")],
     cookies: [0, 1],
-    phones: ["1", "2"],
     guards: ["account"],
   },
   {
-    name: "LINE と Google で、同じアドレス、別の電話番号",
+    name: "LINE と Google で、同じアドレス",
     pending: [signup("a", "line"), signup("a", "google")],
     cookies: [0, 1],
-    phones: ["1", "2"],
     guards: ["email"],
   },
   {
-    name: "同じ Cookie の 2 つのタブで、別の電話番号",
+    name: "同じ Cookie の 2 つのタブ",
     pending: [signup("a", "line")],
     cookies: [0, 0],
-    phones: ["1", "2"],
     guards: ["email", "account"],
     claim: true,
   },
@@ -166,7 +151,7 @@ const check = (scenario: Scenario, events: Event<State>[], holds: (s: State) => 
   explore<State>(
     {
       pending: scenario.pending,
-      screens: scenario.cookies.map((cookie, i) => ({ cookie, phone: at(scenario.phones, i), at: "待ち" })),
+      screens: scenario.cookies.map((cookie) => ({ cookie, at: "待ち" })),
       users: [],
       late: null,
     },
