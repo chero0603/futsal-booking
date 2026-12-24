@@ -1,0 +1,170 @@
+// e2e の項目: アプリ（User-Agent に FutsalApp/<版> が付く）で開いた、お客さんの画面。共通のメニューと、使えないログイン方法が出ず、メールの
+// 確認コードだけで、会員登録・ログイン・本人確認・登録なしの予約ができる。scripts/e2e.mjs が順に読む。画面の細かい場合分けと、アプリと
+// 名乗っても守りが変わらないことは test/app-screens.test.ts
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { customerScreens } from "../test/routes.ts";
+import { addEvent } from "./events.mjs";
+import { addFacility, fits, fullDate, openCourts, PHONE, press, textOf, watch } from "./facility.mjs";
+import { ageSessions, B, db, log, one, resetThrottle, userId } from "./harness.mjs";
+import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
+
+addFacility("takibi", "たきびフットサル");
+openCourts("takibi", ["A", "B"]);
+/** 予約する日（あさって）の、19〜21 時の枠と、それを確かめて確定する画面 */
+const day = addDays(dateOf(new Date()), 2);
+const slot = (court) => `court=takibi-${court}&date=${day}&start=1140&end=1260&kind=general`;
+const BOOK = `/f/takibi/book?${slot("A")}`;
+const [NEWCOMER, LINE, GUEST] = ["newcomer", "line", "guest"].map((name) => `takibi-${name}@example.com`);
+
+const browser = await chromium.launch();
+const problems = [];
+/** アプリの中の画面 */
+const open = async () => watch(await (await browser.newContext({ ...PHONE, userAgent: UA.app })).newPage(), problems);
+/** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
+async function bare(page) {
+  assert.equal(await page.locator("header, .brand, .menu").count(), 0, page.url());
+  await fits(page);
+}
+/** 画面 path に移り、見出し title が出るのを待つ */
+async function arrive(page, path, title) {
+  await page.waitForURL(B + path);
+  await page.getByRole("heading", { name: title, exact: true }).waitFor();
+  await bare(page);
+}
+const buttons = (page) => page.getByRole("button").allInnerTexts();
+/** ボタン send を押すと email に届くコードで、本人を確かめる */
+async function identify(page, email, send = "コードを送る") {
+  resetThrottle();
+  const mark = log.length;
+  await press(page, send);
+  await page.fill("#otp", codeOf(await waitMail((m) => m.to === email && /認証コード/.test(m.subject), mark)));
+  await bare(page);
+  await press(page, "確認する");
+}
+
+await step(
+  "アプリのログイン画面には、メールアドレスの欄だけが出る。確認コードだけで会員になれて、顔・指紋でのログインは勧めない",
+  async () => {
+    const page = await open();
+    await page.goto(`${B}/mypage`);
+    await arrive(page, "/login", "ログイン・会員登録");
+    assert.deepEqual(await buttons(page), ["コードを送る"]);
+    await page.fill("#email", NEWCOMER);
+    await identify(page, NEWCOMER);
+    await arrive(page, "/signup", "会員情報の登録");
+    await page.fill("#username", "たきび");
+    await press(page, "登録する");
+    await arrive(page, "/mypage/area?done=registered", "お住まいの地域（任意）");
+    await page.getByRole("link", { name: "あとで決める" }).tap();
+    await arrive(page, "/mypage?done=registered", "マイページ");
+    assert.equal(await textOf(page.getByRole("status")), "会員登録が完了しました。");
+  },
+);
+
+/** LINE で会員登録した人の、ブラウザと、アプリ */
+const safari = new Client(UA.iphone);
+const member = await open();
+await step(
+  "LINE で会員登録した人も、アプリでは、登録したメールアドレスの確認コードでログインでき、LINE の連携は消えない",
+  async () => {
+    plantSignUp(safari, { account: { providerId: "line", accountId: "U-takibi" } });
+    resetThrottle();
+    const mark = log.length;
+    await safari.post("/signup", { email: LINE, username: "ともしび" });
+    const otp = codeOf(await waitMail((m) => m.to === LINE && /認証コード/.test(m.subject), mark));
+    assert.equal((await safari.post("/signup/verify", { otp })).location, "/mypage/area?done=registered");
+
+    await member.goto(`${B}/login`);
+    await member.getByText("LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。").waitFor();
+    await member.fill("#email", LINE);
+    await identify(member, LINE);
+    await arrive(member, "/mypage", "マイページ");
+    const linked = one(`SELECT "userId" FROM "account" WHERE "providerId" = 'line' AND "accountId" = 'U-takibi'`);
+    assert.equal(linked.userId, userId(LINE));
+    const notice = await waitMail((m) => m.to === LINE && /新しい端末/.test(m.subject), mark);
+    assert.match(notice.body, /端末：Android・アプリ/);
+  },
+);
+
+await step(
+  "アプリのマイページには、ログイン方法を足す・外すボタンが出ず、ブラウザのマイページでできると書いてある",
+  async () => {
+    const heading = member.getByRole("heading", { name: "ログイン方法", exact: true });
+    const methods = member.locator("section", { has: heading });
+    assert.equal(
+      await textOf(methods),
+      `ログイン方法 ログイン方法の登録と解除は、ブラウザ（Safari や Chrome など）で ${B}/mypage を開くとできます。 LINE 登録済み Google 未登録`,
+    );
+    assert.equal(await methods.locator("a, button").count(), 0);
+    const { text } = await safari.get("/mypage");
+    for (const path of ["/unlink/line", "/link/google", "/passkeys/add"])
+      assert.ok(text.includes(`href="${path}"`), path);
+  },
+);
+
+await step("アプリの本人確認は、LINE を登録した会員でも、メールの確認コードだけで済み、元の操作に戻る", async () => {
+  ageSessions(userId(LINE));
+  await member.getByRole("link", { name: "変更", exact: true }).tap();
+  await arrive(member, "/reauth", "本人確認");
+  const send = `メール（${LINE}）にコードを送る`;
+  assert.deepEqual(await buttons(member), [send]);
+  await identify(member, LINE, send);
+  await arrive(member, "/email/change", "メールアドレスの登録・変更");
+});
+
+const guest = await open();
+await step("アプリでも、会員登録をせずに、メールの確認コードだけで予約でき、予約の一覧に出る", async () => {
+  await guest.goto(`${B}/f/takibi`);
+  await bare(guest);
+  await guest.getByRole("link", { name: `${fullDate(day)} Aコート 19時から、空き`, exact: true }).tap();
+  await guest.getByRole("link", { name: "この内容で進む" }).tap();
+  await arrive(guest, `/login?${new URLSearchParams({ next: BOOK })}`, "予約する方の確認");
+  assert.deepEqual(await buttons(guest), ["コードを送る"]);
+  await guest.fill("#email", GUEST);
+  await identify(guest, GUEST);
+  await arrive(guest, BOOK, "確かめて、確定する");
+  await guest.fill("#name", "焚火 一郎");
+  await guest.fill("#phone", "09077770001");
+  await press(guest, "予約を確定する");
+  await guest.getByRole("heading", { name: "予約できました", exact: true }).waitFor();
+  await bare(guest);
+  assert.equal(userId(GUEST), undefined, "会員を作らない");
+  await guest.goto(`${B}/reservations`);
+  await arrive(guest, "/reservations", "予約の一覧");
+  assert.equal(await guest.locator(".rows > li").count(), 1);
+});
+
+await step("お客さんのどの画面も、アプリでは、左上の名前と共通のメニューが無く、横にはみ出さない", async () => {
+  // 予約の共有と、店頭の QR の合い言葉
+  const key = "0123456789abcdef0123";
+  const { id } = one(`UPDATE "booking" SET "shareKey" = ? WHERE "tenantId" = 'takibi' RETURNING "id"`, key);
+  db.prepare(`UPDATE "facility" SET "checkinKey" = ? WHERE "tenantId" = 'takibi'`).run(key);
+  const eventId = addEvent("takibi", "event", [timeOf(day, 600), timeOf(day, 720)], {
+    title: "個サル",
+    courts: ["B"],
+    prices: { general: { visitor: 1000, member: 800 } },
+  });
+  const screens = await customerScreens({ slug: "takibi", eventId, id, key, code: "13108", provider: "line" });
+  const opened = new Set();
+  for (const page of [guest, member]) {
+    await page.request.post(`${B}/near`, { form: { here: "35.67, 139.80" }, headers: { origin: B } });
+    for (const path of [...screens, "/none"]) {
+      const response = await page.goto(`${B}${path}?${slot("B")}&n-general=1&q=たきび`);
+      await bare(page);
+      if (response.status() === 200) opened.add(new URL(page.url()).pathname);
+    }
+  }
+  assert.ok(opened.size > 20, `開けた画面: ${[...opened].join("、")}`);
+});
+
+await step("アプリの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
+  // 開けない画面（404）は、ブラウザがエラーとして数えるので除く
+  assert.deepEqual(
+    problems.filter((problem) => !/the server responded with a status of 404/.test(problem)),
+    [],
+  );
+});
+
+await browser.close();

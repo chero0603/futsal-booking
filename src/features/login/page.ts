@@ -3,6 +3,7 @@ import { mailEnabled, SUSPENDED } from "../../domain/member.ts";
 import { loginError } from "../../http/auth-response.ts";
 import type { C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
+import { inApp } from "../../http/in-app.ts";
 import { render } from "../../http/render.ts";
 import { isCheckin, nextOf, RESERVATIONS, withNext } from "../../http/session.ts";
 import { loginBody } from "./views.ts";
@@ -38,9 +39,11 @@ export function loginPage(c: C, errors: FieldError[] = [], address = "") {
   const { config } = c.env;
   const error = c.req.query("error");
   const email = mailEnabled(config);
+  const app = inApp(c);
   const next = nextOf(c);
   const { title, lead } = leadOf(next);
   const body = loginBody({
+    app,
     ...config.providers,
     email,
     address,
@@ -58,7 +61,7 @@ export function loginPage(c: C, errors: FieldError[] = [], address = "") {
     privacyUrl: config.privacyUrl,
   });
   return render(c, title, body, {
-    passkey: true,
+    passkey: !app,
     turnstile: email && Boolean(config.turnstileSiteKey),
     form: email,
     status: errors.length ? 400 : 200,

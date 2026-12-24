@@ -1,37 +1,33 @@
-// 端末名と日時の表示
-// User-Agent を「iPhone・Safari」のような利用者が読める端末名に変換する
-export function deviceLabel(ua: string | null | undefined): string {
-  if (!ua) return "不明な端末";
-  const os = /iPhone/.test(ua)
-    ? "iPhone"
-    : /iPad/.test(ua)
-      ? "iPad"
-      : /Android/.test(ua)
-        ? "Android"
-        : /Windows/.test(ua)
-          ? "Windows"
-          : /CrOS/.test(ua)
-            ? "Chromebook"
-            : /Macintosh|Mac OS X/.test(ua)
-              ? "Mac"
-              : /Linux/.test(ua)
-                ? "Linux"
-                : "不明な端末";
-  const browser = /\bLine\//.test(ua)
-    ? "LINEアプリ"
-    : /\bEdg(A|iOS)?\//.test(ua)
-      ? "Edge"
-      : /FxiOS|Firefox\//.test(ua)
-        ? "Firefox"
-        : /SamsungBrowser/.test(ua)
-          ? "Samsung Internet"
-          : /CriOS|Chrome\//.test(ua)
-            ? "Chrome"
-            : /Safari\//.test(ua)
-              ? "Safari"
-              : "ブラウザ";
-  return `${os}・${browser}`;
-}
+// User-Agent の読み取り（アプリか、端末名）と、日時の表示
+
+/** このサービスのアプリ（iPhone・Android）が、User-Agent の最後に付ける「FutsalApp/<版>」 */
+export const APP_UA = /\bFutsalApp\//;
+
+/** User-Agent に出る語と、利用者が読める名前。先に書いたものから当てる（Android は Linux とも、アプリや Edge は Chrome とも名乗る） */
+type Names = [RegExp, string][];
+const SYSTEMS: Names = [
+  [/iPhone/, "iPhone"],
+  [/iPad/, "iPad"],
+  [/Android/, "Android"],
+  [/Windows/, "Windows"],
+  [/CrOS/, "Chromebook"],
+  [/Macintosh|Mac OS X/, "Mac"],
+  [/Linux/, "Linux"],
+];
+const BROWSERS: Names = [
+  [APP_UA, "アプリ"],
+  [/\bLine\//, "LINEアプリ"],
+  [/\bEdg(A|iOS)?\//, "Edge"],
+  [/FxiOS|Firefox\//, "Firefox"],
+  [/SamsungBrowser/, "Samsung Internet"],
+  [/CriOS|Chrome\//, "Chrome"],
+  [/Safari\//, "Safari"],
+];
+const nameIn = (names: Names, ua: string) => names.find(([word]) => word.test(ua))?.[1];
+
+/** User-Agent を「iPhone・Safari」のような、利用者が読める端末名にする */
+export const deviceLabel = (ua: string | null | undefined) =>
+  ua ? `${nameIn(SYSTEMS, ua) ?? "不明な端末"}・${nameIn(BROWSERS, ua) ?? "ブラウザ"}` : "不明な端末";
 
 export function formatJst(date: Date): string {
   return new Intl.DateTimeFormat("ja-JP", {

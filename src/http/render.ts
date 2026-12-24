@@ -44,7 +44,7 @@ export async function render(
     layout({
       title,
       app: c.env.config.appName,
-      ...(opts.frame ?? (await defaultFrame(c))),
+      frame: opts.frame ?? (await defaultFrame(c)),
       wide: opts.wide,
       body,
       passkeyScript: opts.passkey,

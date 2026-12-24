@@ -704,6 +704,14 @@
     "reason": "Cookie が無いときの null を isEmail に渡しても、正規表現が \"null\" として調べ、@ が無いので false になり、同じく null を返す"
   },
   {
+    "file": "src/http/in-app.ts",
+    "code": "APP_UA.test(req.header(\"user-agent\") ?? \"\") && !/^\\/(staff|admin)(\\/|$)/.test(req.path);",
+    "nth": "1/1",
+    "at": 41,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "User-Agent が無いときの値で、空でも Stryker was here! でも、アプリの名乗り（FutsalApp/）を含まない"
+  },
+  {
     "file": "src/http/send-code.ts",
     "code": "export const clientIp = (c: C) => limitKeyIp(c.req.header(\"cf-connecting-ip\") ?? \"unknown\");",
     "nth": "1/1",
@@ -817,9 +825,9 @@
   },
   {
     "file": "src/features/mypage/routes.ts",
-    "code": "notice: edit || customer ? null : (NOTICES.get(c.req.query(\"done\") ?? \"\") ?? null),",
+    "code": "const done = c.req.query(\"done\") ?? \"\";",
     "nth": "1/1",
-    "at": 71,
+    "at": 37,
     "change": "\"\" → \"Stryker was here!\"",
     "reason": "知らせの表に空文字のキーも Stryker was here! のキーも無いので、どちらでも null になる"
   },

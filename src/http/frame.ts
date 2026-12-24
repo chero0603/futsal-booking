@@ -1,9 +1,10 @@
 // 画面の枠: 左上の名前と、共通のメニュー（PC では上、スマホでは下に出る）。行き先の画面ができたら、ここにリンクを足す
 import type { C } from "./context.ts";
+import { inApp } from "./in-app.ts";
 import { getSession, RESERVATIONS } from "./session.ts";
 import type { Page } from "./views/layout.ts";
 
-export type Frame = Required<Pick<Page, "home" | "menu">>;
+export type Frame = NonNullable<Page["frame"]>;
 
 /** お客さんが施設をさがす画面。地域と現在地の画面・さがした結果・施設のページ（BELOW_SEARCH）は、この下にあるものとして扱う */
 const SEARCH = { href: "/", label: "さがす" };
@@ -24,9 +25,10 @@ export function menuOf(c: C, links: { href: string; label: string }[], path = c.
 
 /**
  * 枠を指定しない画面の枠。会員の画面と、施設を選ぶ前のスタッフの画面には、それぞれのメニューを出し
- * （施設ごとの画面の枠は http/staff.ts）、サービス管理者の画面は名前だけにする
+ * （施設ごとの画面の枠は http/staff.ts）、サービス管理者の画面は名前だけにする。アプリの中では、アプリのタブが代わりになるので出さない
  */
-export async function defaultFrame(c: C): Promise<Frame> {
+export async function defaultFrame(c: C): Promise<Frame | null> {
+  if (inApp(c)) return null;
   const under = (top: string) => `${c.req.path}/`.startsWith(`${top}/`);
   const named = (href: string, ...links: { href: string; label: string }[]): Frame => ({
     home: { name: c.env.config.appName, href },

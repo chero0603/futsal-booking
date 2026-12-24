@@ -1,0 +1,10 @@
+// お客さんの画面を、スマホのアプリ（iPhone・Android）の中で開いているか
+import { APP_UA } from "../domain/ua.ts";
+import type { C } from "./context.ts";
+
+/**
+ * アプリのときだけ変えるところは、どれもこれで決める。だれでもアプリと名乗れるので、見た目とログイン方法の出し分けにだけ使い、
+ * 権限の判断には使わない（docs/security.md）。施設のスタッフとサービス管理者の画面は、アプリの中では使わないので、名乗っても変えない
+ */
+export const inApp = ({ req }: Pick<C, "req">) =>
+  APP_UA.test(req.header("user-agent") ?? "") && !/^\/(staff|admin)(\/|$)/.test(req.path);

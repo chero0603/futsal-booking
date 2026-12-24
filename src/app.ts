@@ -33,9 +33,10 @@ import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
 import { today } from "./features/today/routes.ts";
 import { assets } from "./http/assets.ts";
-import type { AppEnv, Services } from "./http/context.ts";
+import type { AppEnv, C, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
 import { CSP_BASE, PERMISSIONS_LOCATION, SECRET_URL_HEADERS, SECURITY_HEADERS } from "./http/headers.ts";
+import { inApp } from "./http/in-app.ts";
 import { layout } from "./http/render.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
@@ -154,53 +155,25 @@ for (const feature of [
 }
 app.route("/", site);
 
-app.notFound((c) =>
-  c.html(
-    layout({
-      title: "ページが見つかりません",
-      app: c.env.config.appName,
-      body: messageBody({
-        heading: "ページが見つかりません",
-        text: "URLを確かめてください。",
-        href: "/",
-        link: "トップへ",
-      }),
-    }),
-    404,
-  ),
-);
+/** 画面が無いか、送信を断ったか、失敗したときの画面。D1 が使えなくても出せるよう、ログイン状態で変わるメニューは出さない */
+const failure = (c: Pick<C, "env" | "req">, title: string, text: string, heading = title) =>
+  layout({
+    title,
+    app: c.env.config.appName,
+    frame: inApp(c) ? null : { menu: [] },
+    body: messageBody({ heading, text, href: "/", link: "トップへ" }),
+  });
+
+app.notFound((c) => c.html(failure(c, "ページが見つかりません", "URLを確かめてください。"), 404));
 
 app.onError((err, c) => {
   // 他サイトからのフォーム送信（csrf）などは、その状態コードのまま返す
   if (err instanceof HTTPException) {
-    return c.html(
-      layout({
-        title: "受け付けられませんでした",
-        app: c.env.config.appName,
-        body: messageBody({
-          heading: "受け付けられませんでした",
-          text: "このページを開き直してから、もう一度お試しください。",
-          href: "/",
-          link: "トップへ",
-        }),
-      }),
-      err.status,
-    );
+    const text = "このページを開き直してから、もう一度お試しください。";
+    return c.html(failure(c, "受け付けられませんでした", text), err.status);
   }
   c.env.log.emit({ event: "http.failed", http_status: 500 });
-  return c.html(
-    layout({
-      title: "エラー",
-      app: c.env.config.appName,
-      body: messageBody({
-        heading: "エラーが発生しました",
-        text: "時間をおいて、もう一度お試しください。",
-        href: "/",
-        link: "トップへ",
-      }),
-    }),
-    500,
-  );
+  return c.html(failure(c, "エラー", "時間をおいて、もう一度お試しください。", "エラーが発生しました"), 500);
 });
 
 /** Workers の入口（src/index.ts）から呼ぶ。Hono には設定と、秘密と D1 を閉じ込めた関数を作る関数だけを渡す */

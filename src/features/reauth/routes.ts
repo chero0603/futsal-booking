@@ -6,6 +6,7 @@ import { isFresh } from "../../domain/session.ts";
 import { checkCode, authHeaders, otpError, redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { otpForm, readForm } from "../../http/forms.ts";
+import { inApp } from "../../http/in-app.ts";
 import { loadAccounts } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { emailWait, sendLoginCode } from "../../http/send-code.ts";
@@ -17,14 +18,17 @@ import { reauthBody } from "./views.ts";
 
 export const reauth = new Hono<AppEnv>();
 
+/** その会員が、いま本人確認に使える方法。アプリの中では、メールの確認コードだけ（docs/rules.md「アプリでのログイン」） */
 async function reauthMethods(c: C, s: Session) {
+  const email = canUseEmailLogin(c.env.config, s.user) ? s.user.email : null;
+  if (inApp(c)) return { passkey: false, line: false, google: false, email };
   const enabled = c.env.config.providers;
   const accounts = await loadAccounts(c);
   return {
     passkey: (await c.var.store.passkeys.count(s.user.id)) > 0,
     line: enabled.line && accounts.some((a) => a.providerId === "line"),
     google: enabled.google && accounts.some((a) => a.providerId === "google"),
-    email: canUseEmailLogin(c.env.config, s.user) ? s.user.email : null,
+    email,
   };
 }
 
@@ -43,15 +47,16 @@ reauth.get("/reauth", async (c) => {
   const intent = await readIntent(c);
   if (!intent) return c.redirect("/mypage");
   const code = c.req.query("error");
+  const methods = await reauthMethods(c, s);
   return render(
     c,
     "本人確認",
     reauthBody({
       purpose: intent.purpose,
-      ...(await reauthMethods(c, s)),
+      ...methods,
       error: code ? (REAUTH_ERRORS.get(code) ?? "本人確認ができませんでした。もう一度お試しください。") : null,
     }),
-    { passkey: true },
+    { passkey: methods.passkey },
   );
 });
 

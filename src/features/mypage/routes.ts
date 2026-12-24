@@ -25,6 +25,7 @@ import { deviceLabel, formatJst } from "../../domain/ua.ts";
 import { loginError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
+import { inApp } from "../../http/in-app.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { getSession, requireFresh, toLogin } from "../../http/session.ts";
@@ -50,6 +51,11 @@ const NOTICES = new Map(
     revoked: "ほかの端末をログアウトしました。",
   }),
 );
+/** 操作を終えた後の知らせ。アプリの中には、会員登録の後に勧める「顔・指紋でログインできるようにする」のボタンが無い */
+function noticeOf(c: C) {
+  const done = c.req.query("done") ?? "";
+  return done === "registered" && inApp(c) ? "会員登録が完了しました。" : (NOTICES.get(done) ?? null);
+}
 
 /** ログイン方法の一覧（登録済みか、押せる操作） */
 function methodRows(config: AppConfig, user: Member, accounts: LinkedAccount[]): MethodRow[] {
@@ -175,6 +181,7 @@ async function showPage(
   );
 
   const methods = methodRows(c.env.config, user, accounts);
+  const app = inApp(c);
 
   return render(
     c,
@@ -191,6 +198,7 @@ async function showPage(
       phone,
       homeArea: areaOf(user.homeArea ?? "")?.label ?? "",
       createdAt: formatJst(new Date(user.createdAt)).replace(/\s*\d{1,2}:\d{2}$/, ""),
+      browserUrl: app ? `${c.env.config.baseUrl}/mypage` : null,
       methods,
       passkeys: passkeys.map((p) => ({
         id: p.id,
@@ -213,7 +221,7 @@ async function showPage(
         when: formatJst(new Date(h.createdAt)),
         device: h.actorType === "member" ? (h.device ?? deviceLabel(null)) : "運営",
       })),
-      notice: edit || customer ? null : (NOTICES.get(c.req.query("done") ?? "") ?? null),
+      notice: edit || customer ? null : noticeOf(c),
       error: c.req.query("error") ? loginError(c.req.query("error")) : null,
     }),
     { form: true, icon: true, status },
