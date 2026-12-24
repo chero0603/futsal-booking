@@ -48,15 +48,12 @@ create table "booking" (
 create index "booking_customer" on "booking" ("customerId", "tenantId", "createdAt"); -- 下のトリガーが、施設をまたいで引く
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
 
--- 前の日のお知らせに書いたことが変わったら（取り消したときも）、送信待ちのお知らせをやめる。まだ送り始めていなければ、印も消して、
--- 新しい内容で知らせ直せるようにする（送っている途中のものは、届いたかもしれないので、印を残す）
+-- 前の日のお知らせに書いたことが変わったら（取り消したときも）、送信待ちのお知らせをやめる
 create trigger "booking_recall_reminder" after update on "booking"
 when (new."startAt", new."endAt", new."courtId", new."price", new."status")
   <> (old."startAt", old."endAt", old."courtId", old."price", old."status")
 begin
-  update "booking" set "remindedAt" = null where "id" = new."id"
-    and exists (select 1 from "mailOutbox" where "remindId" = new."id" and "lockedUntil" is null);
-  delete from "mailOutbox" where "remindId" = new."id";
+  update "mailOutbox" set "state" = 'recalled' where "remindId" = new."id";
 end;
 
 -- お客さんのメールアドレスが変わったとき（会員が変えた、スタッフが直した、退会して消えた）も、同じようにやめる。前のアドレスには
@@ -64,14 +61,20 @@ end;
 create trigger "customer_recall_reminder" after update of "email" on "customer"
 when new."email" is not old."email"
 begin
-  update "booking" set "remindedAt" = null where "tenantId" = new."tenantId" and "customerId" = new."id"
-    and exists (select 1 from "mailOutbox" where "remindId" = "booking"."id" and "lockedUntil" is null);
-  update "eventEntry" set "remindedAt" = null where "tenantId" = new."tenantId" and "customerId" = new."id"
-    and exists (select 1 from "mailOutbox" where "remindId" = "eventEntry"."id" and "lockedUntil" is null);
-  delete from "mailOutbox" where "remindId" in (
+  update "mailOutbox" set "state" = 'recalled' where "remindId" in (
     select "id" from "booking" where "tenantId" = new."tenantId" and "customerId" = new."id"
     union all select "id" from "eventEntry" where "tenantId" = new."tenantId" and "customerId" = new."id"
   );
+end;
+
+-- やめたお知らせを消す。届いていなければ、知らせた印も消して、新しい内容で知らせ直せるようにする。送っている途中のものは、届いたかが
+-- 分かってから消す（src/infra/db/mail-outbox.ts の retry が、確保を外したとき。届いたら markSent が消し、知らせ直さない）
+create trigger "mailOutbox_recall_reminder" after update on "mailOutbox"
+when new."state" = 'recalled' and new."lockedUntil" is null
+begin
+  update "booking" set "remindedAt" = null where "id" = new."remindId" and new."unsure" = 0;
+  update "eventEntry" set "remindedAt" = null where "id" = new."remindId" and new."unsure" = 0;
+  delete from "mailOutbox" where "id" = new."id";
 end;
 
 -- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、だれか分かる値を消す。

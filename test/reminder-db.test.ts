@@ -188,7 +188,7 @@ test("送れなければ、間をおいて送り直し、届くのは 1 通だ�
   assert.deepEqual([o.times(), o.queued()], [[FRIDAY_NIGHT], 0]);
 });
 
-test("送り先から返事が来ず、届いたか分からないお知らせは、送り直さない。ほかの人の分は続けて送る", async (t) => {
+test("送り先から返事が来ず、届いたか分からないお知らせは、送り直さない。残りは、続けて失わないように、次の回で送る", async (t) => {
   const o = await booked(t);
   await o.bookings.add("t1", booking({ ...span(h(10), h(11)), customer: TARO }), log(), noMail);
   let tried = 0;
@@ -196,8 +196,10 @@ test("送り先から返事が来ず、届いたか分からないお知らせ�
     tried++;
     if (tried === 1) throw new MaybeSent("返事が来ない");
   };
+  o.at(18);
+  await o.cron();
+  assert.deepEqual([tried, o.sent.length, o.queued()], [1, 0, 1]);
   for (const [hour, minute] of [
-    [18, 0],
     [18, 5],
     [18, 30],
     [23, 55],
@@ -293,6 +295,34 @@ test("送っている途中で取り消したら、送れなくても、やり�
   o.at(19);
   await o.cron();
   assert.deepEqual([o.sent, o.queued()], [[], 0]);
+});
+
+test("送っている途中で日時かアドレスが変わり、送れなかったら、新しい内容で知らせ直す。届いたか分からなければ、知らせ直さない", async (t) => {
+  type Booked = Awaited<ReturnType<typeof booked>>;
+  const edit = (o: Booked) => o.change(span(h(20), h(22)));
+  const move = (o: Booked) => o.db.prepare('UPDATE "customer" SET "email" = ?').run(NEW);
+  const down = new Error("つながらない");
+  for (const [run, error, expected] of [
+    [edit, down, [`${TARO.email} 20:00〜22:00`]],
+    [move, down, [`${NEW} 19:00〜21:00`]],
+    [edit, new MaybeSent("返事が来ない"), []],
+  ] as const) {
+    const o = await booked(t);
+    o.at(18);
+    o.mailer.before = async () => {
+      await run(o);
+      throw error;
+    };
+    await o.cron();
+    assert.equal(o.queued(), 0);
+    o.mailer.before = () => {};
+    for (const minute of [5, 10]) {
+      o.at(18, minute);
+      await o.cron();
+    }
+    assert.deepEqual(received(o.sent), expected, error.message);
+    t.mock.timers.reset();
+  }
 });
 
 test("送信待ちの間に日時を直したら、新しい日時を 1 通だけ知らせる。メモだけを直したら、そのまま送る", async (t) => {
@@ -733,6 +763,22 @@ test("申し込みのお知らせを送っている途中で、イベントの�
   o.at(19);
   await o.cron();
   assert.deepEqual([o.sent, o.queued()], [[], 0]);
+});
+
+test("申し込みのお知らせを送っている途中で、イベントの名前が変わり、送れなかったら、新しい名前で知らせ直す", async (t) => {
+  const o = await entered(t);
+  o.at(18);
+  o.mailer.before = async () => {
+    await o.change({ name: "夜の個サル" });
+    throw new Error("つながらない");
+  };
+  await o.cron();
+  o.mailer.before = () => {};
+  for (const minute of [5, 10]) {
+    o.at(18, minute);
+    await o.cron();
+  }
+  assert.deepEqual([o.got(), o.queued()], [[SOLO.replace("エンジョイ個サル", "夜の個サル")], 0]);
 });
 
 test("送信待ちの間に会員がアドレスを変えたら、変えた先のアドレスで申し込んだ分もまとめて、新しいアドレスに 1 通ずつ送る。退会したら送らない", async (t) => {

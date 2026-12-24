@@ -142,7 +142,7 @@ create table "mailOutbox" (
   "text" text not null,
   "attempts" integer not null, -- 送ろうとした回数
   "unsure" integer not null default 0, -- そのうち、届いたか分からない回数（送っている間も数え、届かなかったと分かれば戻す）
-  "state" text not null,
+  "state" text not null, -- ready は送ってよい、prepared は操作が終わるのを待っている、recalled は前の日のお知らせをやめた（0005_booking.sql）
   "nextAttemptAt" date not null,
   "lockedUntil" date,
   "remindId" text, -- 前の日のお知らせなら、その予約か申し込みの ID。ほかのメールなら null

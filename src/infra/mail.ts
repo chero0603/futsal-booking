@@ -75,7 +75,7 @@ async function deliver(
 
 /**
  * Amazon SES（API v2）で送る。limit が無ければ（通知メール）、aws4fetch の既定どおり送り直す。応答を受け取れなければ、受け付けられた
- * かもしれないので、MaybeSent にする
+ * かもしれないので、MaybeSent にする（つながらなかっただけでも、例外からは見分けられない）
  */
 async function sendSes(
   settings: Extract<AppConfig["mail"], { transport: "ses" }>,

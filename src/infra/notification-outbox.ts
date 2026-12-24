@@ -10,8 +10,10 @@ type Run = { limit: number; reminders: boolean };
 /** 画面の操作の後に送るとき。応答の後は 30 秒で打ち切られることがあるので、急がないお知らせは送らない */
 const AFTER_REQUEST: Run = { limit: 10, reminders: false };
 /**
- * 5 分ごとの処理。1 通につき D1 を 2 回呼ぶ（取る・消す）ので、20 通なら、無料のプランの上限（1 回の実行で 50 回）に収まる。
- * 18 時から 24 時までの 72 回で 1,440 通、1 時間に 240 通になる（SMTP の目安の 1 時間 1,050 通にも収まる。docs/production.md）
+ * 5 分ごとの処理。D1 を呼ぶのは、1 通につき 2 回（取る・消す）と、お知らせを入れる 2 回（読む・batch で書く）なので、20 通なら、無料の
+ * プランの上限（1 回の実行で 50 回）に収まる。batch は、中の文の数によらず 1 回と数える
+ * （https://developers.cloudflare.com/d1/platform/limits/）。18 時から 24 時までの 72 回で 1,440 通、1 時間に 240 通になる
+ * （SMTP の目安の 1 時間 1,050 通にも収まる。docs/production.md）
  */
 export const EVERY_FIVE_MINUTES: Run = { limit: 20, reminders: true };
 
@@ -74,6 +76,8 @@ const waitMinutes = ({ attempts, unsure }: { attempts: number; unsure: number },
  * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは、間隔を延ばして、決めた回数まで送り直す。
  * 送る直前に 1 通ずつ確保（リース）するので、Cron とリクエストが重なっても二重に送らず、途中で入った急ぎのメールが、
  * たまっているお知らせより先に出て、取り消された予約のお知らせは出ない。
+ * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
+ * ようにするため
  */
 export async function sendPendingMails(
   db: D1Database,
@@ -95,6 +99,7 @@ export async function sendPendingMails(
       const nextAttemptAt = new Date(now.getTime() + waitMinutes(message, isUnsure) * 60_000);
       const willRetry = await store.retry(message.id, lockedUntil, { nextAttemptAt, isUnsure });
       log.emit({ event: willRetry ? "notification.retry" : "notification.send_failed" });
+      if (isUnsure) return;
       continue;
     }
     // ここで失敗しても、送り直しには回さない（もう届いているため）。確保したまま残り、お知らせなら二度と送らない

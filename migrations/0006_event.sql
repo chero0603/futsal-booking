@@ -44,20 +44,17 @@ create table "eventEntry" (
 create index "eventEntry_event" on "eventEntry" ("tenantId", "eventId");
 create index "eventEntry_customer" on "eventEntry" ("customerId", "tenantId", "createdAt"); -- 0005_booking.sql のトリガーが、施設をまたいで引く
 
--- 申し込みを取り消したら（イベントの中止でも）、送信待ちの、前の日のお知らせをやめる。元には戻せないので、印は残してよい
+-- 申し込みを取り消したとき（イベントの中止でも）と、イベントの名前を変えたときは、送信待ちの、前の日のお知らせをやめる（0005_booking.sql
+-- の booking_recall_reminder と同じ）。お客さんのアドレスが変わったときは、customer_recall_reminder
 create trigger "eventEntry_recall_reminder" after update of "status" on "eventEntry"
 when new."status" = 'canceled'
 begin
-  delete from "mailOutbox" where "remindId" = new."id";
+  update "mailOutbox" set "state" = 'recalled' where "remindId" = new."id";
 end;
--- イベントの名前を変えたら、送信待ちのお知らせをやめて、新しい名前で知らせ直す（0005_booking.sql の booking_recall_reminder と
--- 同じ）。お客さんのアドレスが変わったときは、customer_recall_reminder
 create trigger "event_recall_reminder" after update of "name" on "event"
 when new."name" <> old."name"
 begin
-  update "eventEntry" set "remindedAt" = null where "tenantId" = new."tenantId" and "eventId" = new."id"
-    and exists (select 1 from "mailOutbox" where "remindId" = "eventEntry"."id" and "lockedUntil" is null);
-  delete from "mailOutbox" where "remindId" in (
+  update "mailOutbox" set "state" = 'recalled' where "remindId" in (
     select "id" from "eventEntry" where "tenantId" = new."tenantId" and "eventId" = new."id"
   );
 end;
