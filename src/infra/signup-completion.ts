@@ -46,13 +46,15 @@ async function createMember(ctx: GenericEndpointContext, b: Body) {
 
 /**
  * 作った会員に LINE・Google のログイン方法を付ける。同時に送られて一意の索引（account_providerId_accountId_uidx）に当たったときは、
- * いま作った会員を消してから知らせる（ログイン方法の無い会員を残さない）
+ * いま作った会員を消してから知らせる（ログイン方法の無い会員を残さない）。退会とは違うので、アドレスを確かめていないことに戻して
+ * から消し、同じアドレスで登録なしに予約したお客さんの行を残す（DB のトリガー customer_forget）
  */
 async function attachAccount(ctx: GenericEndpointContext, userId: string, account: Account) {
   const adapter = ctx.context.internalAdapter;
   try {
     await adapter.createAccount({ userId, providerId: account.providerId, accountId: account.accountId });
   } catch (error) {
+    await adapter.updateUser(userId, { emailVerified: false });
     await adapter.deleteUser(userId);
     if (await adapter.findAccountByKey(account)) throw accountTaken();
     throw error;

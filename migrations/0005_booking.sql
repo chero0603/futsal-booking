@@ -43,6 +43,15 @@ create table "booking" (
 create index "booking_customer" on "booking" ("tenantId", "customerId");
 create index "booking_start" on "booking" ("tenantId", "startAt"); -- 1 日の予約の一覧
 
+-- 会員が退会したら、その会員のお客さんの行（まだ結んでいない、確かめたアドレスが同じ行も）から、アドレスを消す。残すと、その
+-- アドレスを後で使う別の人のものになり、前の予約と連絡先が見えてしまう。登録の途中で作り損ねた会員を消すときは、先に
+-- 「確かめていない」に戻して、ここで消えないようにする（src/infra/signup-completion.ts）
+create trigger "customer_forget" before delete on "user"
+begin
+  update "customer" set "userId" = null, "email" = null
+    where "userId" = old."id" or ("userId" is null and "email" = old."email" and old."emailVerified" = 1);
+end;
+
 -- 会員がメールアドレスを変えたら、その会員のお客さんの行も変える（アドレスを変える所は、会員の画面と管理画面の 2 つある）。
 -- 前のアドレスを後で別の人が使っても、その人のものにならないように、前のアドレスで入れた行を先に会員と結ぶ。
 -- 新しいアドレスの行が別にあれば、1 行にまとめる

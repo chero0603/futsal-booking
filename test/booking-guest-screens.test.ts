@@ -108,6 +108,28 @@ test("予約を見られるのは、同じアドレスを確かめた人だけ�
   assert.equal((await draft.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
 });
 
+test("会員登録が途中で失敗しても、登録なしで入れた予約は、本人のもののまま", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const app = umi(t, Date.now());
+  const tab = app.browser();
+  await identify(app, tab);
+  await book(tab);
+  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+  // LINE から、同じアドレスで会員登録をする。会員を作った後、LINE のログイン方法を付ける所で失敗する
+  const line = app.browser();
+  answerAs(t, { sub: "line-new", name: "x" });
+  const back = await comeBack(line, "line", (await line.post("/login/line")).location);
+  await line.get(back.location ?? "");
+  await line.post("/signup", { username: "はなこ", email: GUEST });
+  app.hook.before = (sql) => {
+    if (/^insert into "account"/i.test(sql)) throw new Error("D1 の一時的な失敗");
+  };
+  assert.equal((await line.post("/signup/verify", { otp: lastCode(app) })).status, 500);
+  app.hook.before = () => {};
+  assert.deepEqual([rows(app, "user"), rows(app, "customer", "email", "userId")], [[], [[GUEST, null]]]);
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 あなたの予約"]);
+});
+
 test("ログアウトすると、同じ端末で先に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
   const app = umi(t);
   const tab = app.browser();
