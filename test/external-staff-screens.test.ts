@@ -296,7 +296,7 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
     assert.deepEqual(names(table, /<a [^>]*href="([^"]*)"/g), [paths.event], "押せるのは、イベントだけ");
     assert.doesNotMatch(
       text,
-      /\/(ledger|ledger-drag|form|field-rules)\.js|by-mouse|<li [^>]*data-start|aria-label="[^"]*空き/,
+      /\/(ledger|ledger-drag|form|field-rules)\.js|by-mouse|<li [^>]*data-(start|court|copy-only)|aria-label="[^"]*空き/,
     );
     assert.match(text, /<div data-fresh>\s*<nav class="week"/, "開いたままの表は、新しくなる");
     assert.match(text, /\/assets\/schedule\.js/);

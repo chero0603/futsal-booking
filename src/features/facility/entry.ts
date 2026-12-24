@@ -17,7 +17,7 @@ import { EVENT_TYPES } from "../../domain/event.ts";
 import { type Counts, peopleOf } from "../../domain/event-price.ts";
 import { countText, stateOf, statusText } from "../../domain/event-status.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
-import { fullDate, periodParts } from "../../domain/schedule.ts";
+import { fullDate, periodParts, periodText } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import { askedCounts, entryPath, eventPath, eventSlotPath, WAIT_NOTE, waitPath } from "../../http/entry.ts";
 import { type Event, placeOf, waitingText } from "../../http/events.ts";
@@ -88,10 +88,21 @@ const askedQuery = z.object({ event: z.string(), date: z.iso.date() });
 /** URL で選んでいるイベント。選んでいなければ undefined */
 export const askedEvent = (c: C) => askedQuery.safeParse(c.req.query()).data;
 
+/** 選んだ日の表に、イベントが無いときに出すもの。施設がほかの日に動かしていたら、いまの日時を知らせる */
+async function goneOffer(c: C, facility: Facility, asked: z.infer<typeof askedQuery>): Promise<Offer> {
+  const event = await c.var.store.events.find(facility.tenantId, asked.event);
+  return event?.showName && dateOf(event.startAt) !== asked.date
+    ? {
+        text: `このイベントは、日時が ${periodText(event)} に変わりました。`,
+        link: { href: eventPath(facility, event), label: "このイベントのページを見る" },
+      }
+    : { text: "このイベントは、いまは表に出ていません。" };
+}
+
 type Taken = Awaited<ReturnType<C["var"]["store"]["courtUses"]["between"]>>[number];
 /**
  * 表の上で選んだイベントに出すもの（panel）と、表に枠で出す時間（frame）。events は、表に出しているイベント（中止したものも入る）。
- * 無ければ（表に出すのをやめたとき）、そう知らせる
+ * 無ければ（表に出すのをやめたか、ほかの日に動かしたとき）、そう知らせる
  */
 export async function chosenEvent(
   c: C,
@@ -103,11 +114,7 @@ export async function chosenEvent(
   const event = events.find(({ id }) => id === asked.event);
   if (!event)
     return {
-      panel: {
-        title: fullDate(asked.date),
-        back,
-        offer: { text: "このイベントは、いまは表に出ていません。" },
-      },
+      panel: { title: fullDate(asked.date), back, offer: await goneOffer(c, facility, asked) },
       frame: null,
     };
   const date = dateOf(event.startAt);

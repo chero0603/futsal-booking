@@ -93,6 +93,7 @@ test("受ける期間より後の日のイベントも、表に並んでいれ�
     t.mock.timers.setTime(timeOf(today, h(9)).getTime());
     assert.deepEqual(await opens(SLOT), [from, title], today);
   }
+  assert.match(offerOf((await guest.get(SLOT)).text), /このイベントは、いまは表に出ていません。/);
 });
 
 test("料金の種類の注意書きは、その種類を選んだときだけ出る", async (t) => {
@@ -169,6 +170,25 @@ test("選んだ後で、施設がその種類を隠したら、窓でも、イ�
   for (const { location } of [await tab.get(url), await tab.post(url, { ...NAMES, terms })])
     assert.deepEqual((await read(location ?? "")).slice(0, 2), [[GONE], "合計 1人 1,500円"], location ?? "");
   assert.deepEqual(entries(app), []);
+});
+
+test("ほかの週に動いたイベントを、動く前の日付の URL で開くと、いまの日時と、そのページを知らせる。名前を出さないイベントのことは、知らせない", async (t) => {
+  const { app, guest, id } = await opened(t);
+  const events = eventStore(app.bindings.DB);
+  const before = (await events.find("t1", id)) ?? assert.fail();
+  const after = { ...before, ...span(h(18), h(20), "2027-01-08") };
+  assert.equal(await events.change("t1", before, after, log(), null), "changed");
+  const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
+  const moved = await guest.get(SLOT);
+  assert.match(
+    offerOf(moved.text),
+    /このイベントは、日時が 2027年1月8日（金） 18:00〜20:00 に変わりました。 このイベントのページを見る/,
+  );
+  assert.ok(moved.text.includes(`<a href="${page(id)}">このイベントのページを見る</a>`));
+  app.db.exec(`UPDATE "event" SET "showName" = 0`);
+  const hidden = offerOf((await guest.get(SLOT)).text);
+  assert.match(hidden, /このイベントは、いまは表に出ていません。/);
+  assert.doesNotMatch(hidden, /1月8日/);
 });
 
 test("締め切りの後・中止・料金の準備中のイベントには、申し込めないと知らせる", async (t) => {
