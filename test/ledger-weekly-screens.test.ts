@@ -204,6 +204,47 @@ test("毎週の休業を、1 面でも、すべてのコートでも入れられ
   );
 });
 
+test("同じ休業を二重に送ったら、入った休業を見せる。1 つでも無いか、どこかが違えば、入れずに知らせる", async (t) => {
+  const { app, tab } = await opened(t);
+  const close = { do: "close", start: String(h(10)), end: String(h(12)), note: "点検" };
+  const count = () => rows(app, "courtUse").length;
+  for (const over of [
+    {},
+    { court: "AB", start: String(h(13)), end: String(h(14)) },
+    { scope: "all", start: String(h(15)), end: String(h(16)), note: "" },
+    { weeks: "3", start: String(h(17)), end: String(h(18)) },
+  ]) {
+    const sent = { ...close, ...over };
+    const first = await send(tab, sent);
+    assert.match(first.location ?? "", /\?done=(weekly-)?closed#/, JSON.stringify(over));
+    const before = count();
+    assert.equal((await send(tab, sent)).location, first.location, JSON.stringify(over));
+    for (const change of [{ note: "清掃" }, { weeks: "4" }, { start: String(h(9)) }, { end: String(h(23)) }]) {
+      const refused = await send(tab, { ...sent, ...change });
+      assert.deepEqual([refused.status, count()], [400, before], JSON.stringify({ over, change }));
+      assert.match(refused.text, /<details open><summary>休業にする</);
+    }
+  }
+  // 同じ時間でも、入っているのが予約なら、理由の無い休業と取り違えない
+  await book(tab);
+  assert.equal((await send(tab, { do: "close" })).status, 400);
+  const day = { ...close, scope: "day" };
+  const url = `${TOP}/schedule/new?date=2027-01-15`;
+  const first = await send(tab, day, url);
+  assert.equal((await send(tab, day, url)).location, first.location, "1 日");
+  // 2 面のうち 1 面だけやめた後なら、同じ休業ではない
+  app.db.exec(`DELETE FROM "courtUse" WHERE "startAt" LIKE '2027-01-14%' AND "courtId" = 'B'`);
+  assert.equal((await send(tab, day, url)).status, 400);
+  // 1 つめが、確かめた後に入った
+  const race = { ...close, start: String(h(21)), end: String(h(22)) };
+  let entered: string | null = null;
+  beforeWrite(app, async () => {
+    entered = (await send(tab, race)).location;
+  });
+  assert.equal((await send(tab, race)).location, entered);
+  assert.match(entered ?? "", /\?done=closed#/);
+});
+
 test("くり返しは 12 回まで。1 年より先の日には入れられない。数でない回数は、1 回とする", async (t) => {
   const { app, tab } = await opened(t);
   const week = async (weeks: string, date = "2026-12-25") =>

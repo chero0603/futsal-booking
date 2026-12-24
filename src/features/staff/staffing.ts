@@ -164,6 +164,12 @@ staffing.post(
   }),
 );
 
+/** 役割を変えたか解除した（to が null）後に開く画面。自分を担当者にするか解除した人は、設定を開けなくなるので、アカウントの画面 */
+const changedPage = (c: C, o: Opened, target: Member, to: TenantRole | null) =>
+  target.userId === o.userId && !(to && isManager(to))
+    ? c.redirect(`/staff/account?done=${to ? "changed" : "left"}`)
+    : done(c, o, to ? "changed" : "removed");
+
 staffing.post(
   `${SETTINGS}${TAB}/members/:memberId/:operation{role|remove}`,
   changing(async (c, o) => {
@@ -191,6 +197,6 @@ staffing.post(
     if (!res.ok) return done(c, o, "refused");
     const action = to ? "staff.change_role" : "staff.remove";
     await auditLog.record(action, actorOf(c, "staff", o.userId), target.userId);
-    return done(c, o, to ? "changed" : "removed");
+    return changedPage(c, o, target, to);
   }),
 );

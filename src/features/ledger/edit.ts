@@ -52,10 +52,11 @@ function valuesOf({ startAt, endAt, courtId, kind, price, teamName, memo, versio
   };
 }
 
-/** 画面に出す、直す前と後 */
-const summary = (o: OpenedFacility, v: Period & { courtId: string; kind: string; price: number }) => [
+/** 画面に出す、直す前と後。受付済みの予約を別の日に動かすと、受付の前に戻る */
+const summary = (o: OpenedFacility, own: Booking, v: Period & { courtId: string; kind: string; price: number }) => [
   ...placeLines(o, v),
   `${kindName(o, v.kind)}、${yen(v.price)}`,
+  ...(own.status === "arrived" && dateOf(v.startAt) === dateOf(own.startAt) ? ["受付済み"] : []),
 ];
 
 /** 記録とメールに書く、予約の中身。コートと種類は、名前にする */
@@ -112,11 +113,11 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
   const panel = editPanel({
     close: bookingLink(c, o, booking),
     action: linkTo(c, o, `/bookings/${booking.id}/edit`),
-    before: summary(o, booking),
+    before: summary(o, booking, booking),
     after:
       asked.errors.length || price === null
         ? null
-        : summary(o, { ...span, courtId: court.id, kind: values.kind, price }),
+        : summary(o, booking, { ...span, courtId: court.id, kind: values.kind, price }),
     values,
     errors,
     notice,
@@ -141,22 +142,27 @@ async function current(c: C, o: OpenedFacility, booking: Booking, v: Outcome & {
   return entry ? page(c, o, booking, entry, resolve(entry, booking, values), v) : c.notFound();
 }
 
-/** 直したものを保存する。変わった所が無ければ（二重に送られたときも）、何もせずに予約を見せる */
+/** 送られた種類と料金のままか（計算し直したものに替わっていないか） */
+const isAsSent = (values: Values, sent: Values) =>
+  values["kind"] === sent["kind"] && readPrice(values["price"]) === readPrice(sent["price"]);
+/** 前に見せた種類と、計算した料金のままか */
+const isAsShown = (values: Values, sent: Values) => ["kind", "quoted"].every((id) => values[id] === sent[id]);
+
+/** 直したものを保存する。送られた値がいまの予約のとおりなら（二重に送られたときも）、何もせずに予約を見せる */
 async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sent: Values) {
   const asked = resolve(entry, booking, sent);
   const { values, span } = asked;
   const v = checkValues(changeForm, values);
   const errors = [...asked.errors, ...(v.ok ? [] : v.errors)];
   if (!v.ok || errors.length) return page(c, o, booking, entry, asked, { errors, status: 400 });
-  if (values["quoted"] !== sent["quoted"] || values.kind !== sent["kind"])
-    return page(c, o, booking, entry, asked, { notice: CHECK });
 
   const after = { ...v.data, ...span, courtId: entry.court.id, kind: values.kind };
   const [from, to] = [contentOf(o, booking), contentOf(o, after)];
   const detail = changeText(from, to);
   const stale = { errors: pageError(STALE), status: 400 } as const;
   const saved = (done: string) => c.redirect(bookingLink(c, o, { ...booking, ...after }, { done }));
-  if (!detail) return saved("changed");
+  if (!detail && isAsSent(values, sent)) return saved("changed");
+  if (!isAsShown(values, sent)) return page(c, o, booking, entry, asked, { notice: CHECK });
   if (sent["version"] !== String(booking.version)) return current(c, o, booking, stale);
 
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: to.court };

@@ -312,6 +312,39 @@ test("ほかの人が先に直していたら、上書きせずに、いまの�
   assert.equal((await edit({ ...MOVED, memo: "4 人め", version: "3" })).location, `${path}?done=changed#d-${SATURDAY}`);
 });
 
+test("料金を手で直して動かした予約を、二重に送っても、確かめ直さずに、直した予約を見せる。ほかの人が料金を変えていれば知らせる", async (t) => {
+  const { app, edit } = await booked(t);
+  const moved = { ...MOVED, price: "20,000" };
+  const first = await edit(moved);
+  assert.match(first.location ?? "", /\?done=changed#/);
+  assert.equal((await edit(moved)).location, first.location);
+  assert.deepEqual([saved(app)?.[4], saved(app)?.[7]], [20000, 2]);
+  // 2 万円の画面を開いている間に、ほかの人が 25,000 円にした
+  const open = { ...MOVED, quoted: "20000", version: "2" };
+  assert.match((await edit({ ...open, price: "25000" })).location ?? "", /\?done=changed#/);
+  const late = await edit({ ...open, price: "18000" });
+  assert.deepEqual([late.status, late.location, screen(late).values["price"]], [200, null, "25000"]);
+  assert.equal(saved(app)?.[4], 25000);
+});
+
+test("直しているあいだに受け付けられたら、受付を消さずに、いまの内容を出す。受付済みなら、別の日に動かすと戻ることも分かる", async (t) => {
+  const { app, tab, path, edit } = await booked(t);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(18, 50)).getTime());
+  assert.doesNotMatch((await tab.get(`${path}/edit`)).text, /受付済み/);
+  await press(tab, "/staff/t/t1", "受付");
+  const late = await edit({ date: SATURDAY });
+  assert.equal(late.status, 400);
+  assert.match(late.text, /ほかの人が、この予約を先に直しました。/);
+  assert.deepEqual(rows(app, "booking", "status", "startAt"), [["arrived", BEFORE[0]]]);
+  assert.match(changeOf(late.text), /^いまの予約 .* 受付済み$/);
+  const own = { version: screen(late).values["version"] ?? "" };
+  const draft = async (change: Edit) => changeOf((await edit({ do: "draft", ...own, ...change })).text);
+  assert.match(await draft({ end: String(h(22)) }), /受付済み 直した後 .* 受付済み$/);
+  assert.match(await draft({ date: SATURDAY }), /受付済み 直した後 (?!.*受付済み)/);
+  assert.match((await edit({ ...own, date: SATURDAY })).location ?? "", /\?done=changed#/);
+  assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
+});
+
 test("取り消した予約は直せず、予約の画面へ移る。直しているあいだに取り消されたときも同じ", async (t) => {
   const { app, tab, path, edit } = await booked(t);
   beforeWrite(app, () => press(tab, path, "0円で取り消す"));

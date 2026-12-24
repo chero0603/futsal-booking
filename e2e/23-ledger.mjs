@@ -16,6 +16,17 @@ const browser = await chromium.launch();
 const problems = [];
 const openAs = (email, options) => openStaff(browser, email, problems, options);
 
+/** 欄を変えたときの、次の返事を、返した関数を呼ぶまで止める */
+async function held(page) {
+  const answer = Promise.withResolvers();
+  const run = async (route) => {
+    await answer.promise;
+    await route.continue();
+  };
+  await page.route(/\/(new|edit)(\?|$)/, run, { times: 1 });
+  return answer.resolve;
+}
+
 const desk = await openAs(MEMBER, WIDE);
 const { page } = desk;
 const phone = await openAs(MEMBER, PHONE);
@@ -118,6 +129,15 @@ await step("前に予約した人の電話番号を入れると、名前とチ�
   await filled(page, "#teamName", "かわべFC");
   await panel(page).getByRole("link", { name: "閉じる" }).click();
   await panel(page).getByText("空いている所を押すと、予約か休業を入れられます。").waitFor();
+  // 引いている間に、同じ番号の別の人の名前を打ったら、チーム名は入らない
+  await free(page, "B", "19時").click();
+  const answer = await held(page);
+  await page.fill("#phone", "09011110001");
+  await page.press("#phone", "Tab");
+  await page.fill("#name", "川辺 花子");
+  answer();
+  await panel(page).getByText("同じ番号で、川辺 太郎 様の予約があります。").waitFor();
+  assert.deepEqual([await page.inputValue("#name"), await page.inputValue("#teamName")], ["川辺 花子", ""]);
 });
 
 await step("スマホで空きを押すと、入れる画面だけが出て、休業を入れられる。閉じると、同じ日の表に戻る", async () => {
@@ -265,6 +285,33 @@ await step("ふさがっている所へは動かせず、元の予約はその�
   await page.waitForURL(/\?done=changed-mailed#/);
   assert.deepEqual(await uses(page, "A"), ["19時から22時まで、 川辺 太郎 かわべジュニア"]);
 });
+
+await step(
+  "直す欄の返事が来ても、つかんで動かしている表は替わらない。つかんだだけのときに替わったら、離す",
+  async () => {
+    await page.goto(`${booked}/edit`);
+    const booking = page.locator(`#d-${day} li.taken`, { hasText: "川辺 太郎" });
+    await booking.scrollIntoViewIfNeeded();
+    const { x, y, height } = await booking.boundingBox();
+    const move = (dx) => page.mouse.move(x + 20 + dx, y + height / 2, { steps: 5 });
+    const ghost = page.locator(".ghost b");
+    for (const start of [18, 17]) {
+      const answer = await held(page);
+      await page.selectOption("#start", String(start * 60));
+      await move(0);
+      await page.mouse.down();
+      if (start === 18) await move(60);
+      answer();
+      await page.locator("#change", { hasText: `${start}:00〜${start + 3}:00` }).waitFor();
+      if (start === 17) await move(60);
+      assert.equal(await ghost.count(), start === 18 ? 1 : 0);
+      if (start === 18) assert.match(await ghost.innerText(), /^\d+:\d\d〜\d+:\d\d$/);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await ghost.waitFor({ state: "detached" });
+    }
+  },
+);
 
 await step("取り消すと、規定のキャンセル料か 0 円が記録され、枠はすぐ空く", async () => {
   const cancel = async (label) => {

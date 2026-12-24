@@ -181,9 +181,9 @@ test("受付済みの予約は、台帳から直せて、取り消せる。別�
   assert.ok(screen(page).links.includes(`${path}/edit 予約を直す`));
   const change = async (over: Partial<typeof SAME>) =>
     (await tab.post(`${path}/edit`, { ...SAME, ...over })).location ?? "";
-  assert.match(await change({ start: String(h(20)), end: String(h(22)) }), /done=changed/);
+  assert.match(await change({ start: String(h(20)), end: String(h(22)), version: "2" }), /done=changed/);
   assert.deepEqual(saved(app), [["arrived", null]], "同じ日のまま");
-  assert.match(await change({ date: "2026-12-26", version: "2" }), /done=changed/);
+  assert.match(await change({ date: "2026-12-26", version: "3" }), /done=changed/);
   assert.deepEqual(saved(app), [["booked", null]]);
   assert.doesNotMatch(plain(panelOf((await tab.get(path)).text)), /受付済み/);
   t.mock.timers.setTime(timeOf("2026-12-26", h(20)).getTime());

@@ -262,6 +262,29 @@ test("役割を変えると、その日から数え直す。同じ役割のま�
   ]);
 });
 
+test("自分を担当者にするか解除した人には、開けなくなる設定ではなく、アカウントの画面で知らせる", async (t) => {
+  const { app } = await opened(t);
+  addStaff(app, "s3", "admin@example.jp", "t1", "admin");
+  addStaff(app, "s4", "owner2@example.jp", "t1", "owner");
+  const [admin, owner] = [await staffTab(app, "admin@example.jp"), await staffTab(app, "owner2@example.jp")];
+  /** 操作した後に開く画面の、知らせと、施設の一覧に出ている役割 */
+  const after = async (tab: Tab, path: string, form = {}) => {
+    const { location } = await tab.post(`${STAFFING}/members/${path}`, form);
+    const page = await tab.get(location ?? "");
+    const roles = [...page.text.matchAll(/うみ<\/a><span class="tag">([^<]*)</g)].map((m) => m[1]);
+    return [location, page.status, ...screen(page).notices, ...roles];
+  };
+  const changed = "info: 役割を変更しました。";
+  assert.deepEqual(await after(owner, "s4-t1/role", { role: "admin" }), [`${STAFFING}?done=changed`, 200, changed]);
+  assert.deepEqual(await after(admin, "s3-t1/role", { role: "member" }), [
+    `${ACCOUNT}?done=changed`,
+    200,
+    changed,
+    "担当者",
+  ]);
+  assert.deepEqual(await after(owner, "s4-t1/remove"), [`${ACCOUNT}?done=left`, 200, "info: 施設から抜けました。"]);
+});
+
 test("役割を変えた後の記録に失敗しても、担当者になった人は、すぐ使えなくはならない", async (t) => {
   const { app, after } = await opened(t);
   addStaff(app, "s3", "admin@example.jp", "t1", "admin");

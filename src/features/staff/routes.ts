@@ -21,6 +21,8 @@ const DONE_NOTICES = new Map(
   Object.entries({
     joined: "施設に参加しました。",
     named: "名前を保存しました。",
+    changed: "役割を変更しました。",
+    left: "施設から抜けました。",
     passkey: "パスキーを登録しました。次からはパスキーでログインできます。",
     revoked: "ほかの端末をログアウトし、登録していたパスキーを消しました。",
     failed:

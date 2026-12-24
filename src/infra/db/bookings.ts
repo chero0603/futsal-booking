@@ -204,7 +204,10 @@ type Before = Pick<z.infer<typeof bookingRow>, "id" | "version" | "status" | "ca
 const UNCHANGED = `"tenantId" = ? AND "id" = ? AND "version" = ? AND "status" = ? AND "cancelFee" IS ?`;
 const unchanged = (tenantId: string, v: Before) => [tenantId, v.id, v.version, v.status, v.cancelFee];
 
-/** 受付の操作で、予約の状態を変える。ほかの人が先に変えていれば、何もせず false */
+/**
+ * 受付の操作で、予約の状態を変える。ほかの人が先に変えていれば、何もせず false。版も進めて、直している途中の人が、受付を消さない
+ * ようにする
+ */
 const visitBooking = async (
   db: D1Database,
   tenantId: string,
@@ -216,7 +219,7 @@ const visitBooking = async (
   changes(
     await db.batch([
       db
-        .prepare(`UPDATE "booking" SET "status" = ?, "cancelFee" = ? WHERE ${UNCHANGED}`)
+        .prepare(`UPDATE "booking" SET "status" = ?, "cancelFee" = ?, "version" = "version" + 1 WHERE ${UNCHANGED}`)
         .bind(status, cancelFee, ...unchanged(tenantId, before)),
       recordIfChanged(db, "booking.visit", actor, before.id, now, { detail }),
     ]),

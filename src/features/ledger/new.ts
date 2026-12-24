@@ -6,7 +6,7 @@ import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
 import { duration } from "../../domain/facility.ts";
-import { minutesOf } from "../../domain/jst.ts";
+import { minutesOf, timeOf } from "../../domain/jst.ts";
 import { isOpen, slotOf, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, placeText } from "../../domain/schedule.ts";
 import { actorOf } from "../../http/actor.ts";
@@ -269,16 +269,35 @@ function busyText(
   return `ふさがっている所があるので、休業にできません。${listed.join("、")}${rest ? `、ほか ${rest} 件` : ""}`;
 }
 
+/** 面・時間・理由が同じ休業が、もう入っていれば（二重に送られた）、その ID。どこか 1 つでも無ければ null */
+function sameClosure({ days }: Entry, courts: Entry["courts"], time: { start: number; end: number }, note: string) {
+  const surfaces = new Set(courts.flatMap((court) => court.parts ?? [court.id]));
+  const found = days.flatMap(({ date, uses }) => {
+    const [start, end] = [timeOf(date, time.start), timeOf(date, time.end)].map(Number);
+    const same = uses.filter((v) => v.closed && v.note === note && +v.startAt === start && +v.endAt === end);
+    return [...surfaces].map((id) => same.find((use) => use.courtId === id)?.id ?? null);
+  });
+  return found.includes(null) ? null : (found[0] ?? null);
+}
+
+/** 休業にする。毎週くり返すなら、すべての日を休業にする */
 async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const { date, court, days, weeks } = entry;
-  const refuse = (errors: FieldError[], at = entry) => page(c, o, at, sent, { errors, status: 400, closing: true });
+  const invalid = (errors: FieldError[], at = entry) => page(c, o, at, sent, { errors, status: 400, closing: true });
   const v = checkValues(closeForm, sent);
-  if (!v.ok) return refuse(v.errors);
+  if (!v.ok) return invalid(v.errors);
   const { scope, note } = v.data;
-  const refused = scope === "day" ? null : timeError(entry, sent);
-  if (refused) return refuse(errorOn("start", refused));
   const time = scope === "day" ? { start: 0, end: DAY_END } : readAsked(sent);
   const courts = scope === "one" ? [court] : entry.courts;
+  const show = (id: string) =>
+    c.redirect(linkTo(c, o, `/closures/${id}`, { done: weeks > 1 ? "weekly-closed" : "closed" }, date));
+  /** 入れずに知らせる。先に埋まっていても、それが同じ休業なら、その休業を見せる */
+  const refuse = (errors: FieldError[], at = entry) => {
+    const same = sameClosure(at, courts, time, note);
+    return same ? show(same) : invalid(errors, at);
+  };
+  const refused = scope === "day" ? null : timeError(entry, sent);
+  if (refused) return refuse(errorOn("start", refused));
   const place = placeText(scope === "one" ? court.name : "すべてのコート", spanOf(date, time));
   const id = await c.var.store.courtUses.close(
     o.tenant.id,
@@ -286,8 +305,7 @@ async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
     { times: days.map((day) => spanOf(day.date, time)), note },
     { actor: actorOf(c, "staff", o.userId), detail: weeks > 1 ? `${place} から毎週 ${weeks} 回` : place },
   );
-  const done = weeks > 1 ? "weekly-closed" : "closed";
-  if (id) return c.redirect(linkTo(c, o, `/closures/${id}`, { done }, date));
+  if (id) return show(id);
   const latest = await open(c, o, sent);
   if (!latest) return c.notFound();
   if (weeks > 1) {

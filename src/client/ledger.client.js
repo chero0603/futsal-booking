@@ -39,7 +39,9 @@
     }
     for (const next of page.querySelectorAll("[data-live]"))
       document.getElementById(next.id).replaceChildren(...next.childNodes);
-    document.querySelector(".table").replaceWith(page.querySelector(".table"));
+    // 表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、そのままにする
+    if (!document.querySelector(".dragging"))
+      document.querySelector(".table").replaceWith(page.querySelector(".table"));
   }
 
   async function refresh(changed) {
@@ -54,6 +56,9 @@
     const text = await response.text();
     // いちばん新しく送ったものだけを使う。ログインが切れていれば、ログインの画面が返る
     if (turn !== latest || !response.ok || response.redirected) return;
+    // 待つ間に名前を打っていたら、引いた人とは別の人かもしれない。いまの名前で引き直す
+    const name = document.getElementById("name");
+    if (name && name.value !== shown.get("name")) return refresh(changed);
     apply(new DOMParser().parseFromString(text, "text/html"), shown);
   }
 

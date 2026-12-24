@@ -363,12 +363,14 @@ test("受付の操作は、見ていた状態のままのときだけ書き込�
     ["booked", null],
   ]);
   assert.equal(await bookings.visit("t1", before, noShow, STAFF), true);
-  assert.equal(await bookings.visit("t1", before, arrived, STAFF), false, "先に「来なかった」になっている");
-  assert.equal(await bookings.visit("t1", free, before, STAFF), false, "キャンセル料が、見ていたものと違う");
-  assert.equal(await bookings.visit("t1", noShow, free, STAFF), true);
-  assert.deepEqual(rows("booking", "status", "cancelFee"), [
-    ["noShow", 0],
-    ["booked", null],
+  // 版が進むので、直している途中の人の内容では、上書きされない
+  assert.equal(await bookings.visit("t1", { ...before, version: 2 }, arrived, STAFF), false, "見ていた状態と違う");
+  assert.equal(await bookings.visit("t1", { ...free, version: 2 }, before, STAFF), false, "キャンセル料が違う");
+  assert.equal(await bookings.visit("t1", noShow, free, STAFF), false, "見ていた版と違う");
+  assert.equal(await bookings.visit("t1", { ...noShow, version: 2 }, free, STAFF), true);
+  assert.deepEqual(rows("booking", "status", "cancelFee", "version"), [
+    ["noShow", 0, 3],
+    ["booked", null, 1],
   ]);
   assert.deepEqual(taken(), ["A 10:00-12:00", "B 10:00-12:00"], "枠は、ふさがったまま");
   assert.deepEqual(rows("auditLog", "actorId", "action", "targetId", "detail").slice(2), [
@@ -381,7 +383,7 @@ test("受付済みの予約は、日本時間の同じ日に動かす間は受�
   const { bookings, taken, rows } = facilityDb();
   const id = (await bookings.add("t1", booking(span(h(8), h(9))), log(), noMail)) ?? assert.fail();
   await bookings.visit("t1", booked(id), after("arrived"), STAFF);
-  let version = 0;
+  let version = 1;
   const move = async (start: number, date?: string) => {
     version += 1;
     const v = changed({ ...span(start, start + 60, date), courtId: "A" });
@@ -399,8 +401,8 @@ test("来なかった予約は、直すことも、取り消すこともでき�
   const { bookings, taken, rows } = facilityDb();
   const id = (await bookings.add("t1", booking(), log(), noMail)) ?? assert.fail();
   await bookings.visit("t1", booked(id), after("noShow", 16000), STAFF);
-  assert.equal(await bookings.change("t1", { id, version: 1 }, changed(), log(), null), "stale");
-  assert.equal(await bookings.cancel("t1", { ...booked(id), ...after("noShow", 16000) }, 0, log(), null), false);
+  assert.equal(await bookings.change("t1", { id, version: 2 }, changed(), log(), null), "stale");
+  assert.equal(await bookings.cancel("t1", { ...booked(id, 2), ...after("noShow", 16000) }, 0, log(), null), false);
   assert.deepEqual(rows("booking", "status", "cancelFee", "courtId"), [["noShow", 16000, "A"]]);
   assert.deepEqual(taken(), ["A 10:00-12:00"]);
   assert.deepEqual(await bookings.twin("t1", SAME), { id });
