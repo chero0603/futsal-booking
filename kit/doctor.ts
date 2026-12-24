@@ -4,7 +4,7 @@
 // kit.config.json の project と commands.decisions、Project とマージの条件の確認）は、github を選んだときだけ確かめる。
 // kit.config.json の omit で移植先が外したもの（ファイル・フック・権限の規則）は必須にせず、代わりが働いているかを人が確かめる
 // ものとして挙げる
-import { isRecord, parseKitConfig } from "./config.ts";
+import { isRecord, isText, parseJson, parseKitConfig } from "./config.ts";
 import {
   addSettings,
   createdPaths,
@@ -47,17 +47,8 @@ const ROOT_PREFIX = /(?:\$\{CLAUDE_PROJECT_DIR\}|\$CLAUDE_PROJECT_DIR|\$\(git re
 /** 出してよい語（パスの文字だけでできている。URL・代入など、秘密を含みうる語を除く） */
 const PATH_CHARS = /^[\w./~-]+$/;
 
-const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isText) : []);
 const field = (v: unknown, name: string): unknown => (isRecord(v) ? v[name] : undefined);
-const parseJson = (text: string | null): unknown => {
-  if (text === null) return undefined;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
 
 /** JSON の中の "command" の文字列（フックの設定の形を問わず集める） */
 const commandsIn = (value: unknown): string[] => {

@@ -1,16 +1,6 @@
 # 管理画面の守り
 
-サービス管理者の画面と URL、守りです（索引は `README.md`、規則は `docs/rules.md`「サービス管理者」）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。
-
-## 画面と URL
-
-| URL | 内容 |
-| --- | --- |
-| `/admin/login`、`/admin/login/code`、`/admin/passkey` | サービス管理者のログイン（パスキー）と、メールのコードで確かめてからのパスキーの登録 |
-| `/admin`、`/admin/admins`、`/admin/log` | 管理画面の入口、管理者の招待・停止・パスキーのやり直し（本人確認つき）、操作の記録 |
-| `/admin/tenants`、`/admin/tenants/:id` | 施設の作成・停止・再開と、代表者の招待・取り消し（本人確認つき。`docs/rules.md`「施設とスタッフ」） |
-| `/admin/members`、`/admin/members/:id` | 会員の検索と、メールアドレスの書き換え・電話番号の解除・利用の停止と再開（本人確認つき。`docs/rules.md`「サービス管理者」の「会員の連絡先を直す」と「会員の利用停止」） |
-| `/admin/api/auth/passkey/*` | サービス管理者のパスキーの登録とログイン（Better Auth。この 4 つだけを開く） |
+サービス管理者の画面の守りです（索引は `README.md`、規則は `docs/rules.md`「サービス管理者」と「施設とスタッフ」）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。
 
 ## 登録・認証の守り
 

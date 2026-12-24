@@ -7,11 +7,11 @@ import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../kit/config.ts";
 import { cleanInstall, type Npm } from "../kit/npm.ts";
+import { env } from "./env.ts";
 
 const VERSION = "1.0.0";
 /**
@@ -25,19 +25,6 @@ const NPMRC = (() => {
 /** npm rebuild で止まったときの理由（載っていないパッケージで止まることと、人に判断を求めることを伝える） */
 const REBUILD_FAILED =
   /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*人に判断を求めて[^\n]*依存のファイルの変更/;
-/**
- * 呼び出し元の環境変数から、npm の設定（npm_config_*。npm run check などの呼び出し元の npm が渡す）を除いたもの。
- * テストの型では Workers の型が process を any にするので、unknown で受けて形を確かめる
- */
-const inheritedEnv = (() => {
-  const proc: unknown = process;
-  const source = isRecord(proc) && isRecord(proc["env"]) ? proc["env"] : {};
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (typeof value === "string" && !/^npm_config_/i.test(key)) env[key] = value;
-  }
-  return env;
-})();
 
 /** 一時のプロジェクトの作り方 */
 type Setup = {
@@ -96,10 +83,10 @@ function inProject(setup: Setup, fn: (project: Project) => void): void {
       packages: { "": root, ...Object.fromEntries(locked) },
     });
     if (setup.npmrc !== undefined) write(".npmrc", setup.npmrc);
-    // 呼び出し元の npm（npm run check など）の設定と、手元の利用者の設定（~/.npmrc と、npm の入った場所の全体の設定）を
-    // 引き継がない。file: のパッケージは、レジストリのパッケージと同じく node_modules の中に写す（リンクにしない）
-    const env = {
-      ...inheritedEnv,
+    // 呼び出し元の npm（npm run check など）が渡す設定（npm_config_*）と、手元の利用者の設定（~/.npmrc と、npm の入った場所の
+    // 全体の設定）を引き継がない。file: のパッケージは、レジストリのパッケージと同じく node_modules の中に写す（リンクにしない）
+    const npmEnv = {
+      ...Object.fromEntries(Object.entries(env).filter(([key]) => !/^npm_config_/i.test(key))),
       npm_config_userconfig: join(dir, "user.npmrc"),
       npm_config_globalconfig: join(dir, "global.npmrc"),
       npm_config_cache: join(dir, "cache"),
@@ -112,7 +99,7 @@ function inProject(setup: Setup, fn: (project: Project) => void): void {
     let output = "";
     fn({
       npm: (args) => {
-        const r = spawnSync("npm", args, { cwd: dir, env, encoding: "utf8" });
+        const r = spawnSync("npm", args, { cwd: dir, env: npmEnv, encoding: "utf8" });
         output += `${r.stdout}${r.stderr}`;
         return r;
       },

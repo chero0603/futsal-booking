@@ -38,11 +38,11 @@ export type KitConfig = {
   /** 抑止の書き方の検査（kit/check-bypass.mjs）。extensions の拡張子のファイルで、pattern（正規表現）に当たる行を止める */
   bypass: { extensions: string[]; patterns: { pattern: string; why: string }[] };
   /**
-   * ミューテーションテスト（kit/analyze-mutation.mjs が行う。書かなければ行わない）。PR が paths（/ で
-   * 終わるものはディレクトリ）にある extensions の拡張子のファイル（exclude に書いたファイルとディレクトリは除く。画面の見た目だけの
-   * ファイルなど）を変えたときだけ、command（空白で区切ったコマンド。シェルを
-   * 通さない）の後ろに、変えた行の範囲（「ファイル:始めの行-終わりの行」）を 1 つずつ引数に付けて実行し、標準出力を
-   * 生き残った変異（1 行に 1 つ、「ファイル:行:桁 変異」。無ければ何も出さない）として読む。失敗は 0 以外の終了コードで知らせる。command は作業ツリーのファイルを書き換えてよいが、終わるまでに元に戻す
+   * ミューテーションテスト（kit/analyze-mutation.mjs が行う。書かなければ行わない）。paths（/ で終わるものはディレクトリ）にある
+   * extensions の拡張子のファイル（exclude に書いたファイルとディレクトリは除く。画面の見た目だけのファイルなど）が対象。command
+   * （空白で区切ったコマンド。シェルを通さない）の後ろに、変異を当てる範囲（「ファイル:始めの行-終わりの行」）を 1 つずつ引数に付け、
+   * コミットした中身の一時の複製で実行し（ファイルを書き換えてよい）、標準出力を生き残った変異（1 行に 1 つ、「ファイル:行:桁 変異」。
+   * 無ければ何も出さない）として読む。失敗は 0 以外の終了コードで知らせる
    */
   mutation?: { paths: string[]; extensions: string[]; exclude?: string[]; command: string };
   /**
@@ -88,9 +88,9 @@ export type KitConfig = {
 
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
-const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(isText);
-const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+export const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
+export const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(isText);
+export const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
 const isRegExp = (v: unknown): v is string => {
   if (!isText(v)) return false;
   try {
@@ -100,6 +100,23 @@ const isRegExp = (v: unknown): v is string => {
     return false;
   }
 };
+/** 環境変数の名前から値（文字列）への対応 */
+const isEnv = (v: unknown): v is Record<string, string> =>
+  isRecord(v) && Object.entries(v).every(([key, value]) => /^[A-Za-z_]\w*$/.test(key) && typeof value === "string");
+
+/** JSON の文字列を読む（無いか、読めなければ undefined） */
+export const parseJson = (json: string | null): unknown => {
+  if (json === null) return undefined;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+};
+
+/** file が entries（/ で終わるものはディレクトリ）のどれかに入るか */
+export const inAny = (entries: string[], file: string) =>
+  entries.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
 
 /**
  * omit で外せない保護（/ で終わるものはディレクトリ）。Git のフック（コミット前の検査と、main への直接 push の拒否）、直接のマージ・
@@ -126,170 +143,101 @@ export const guardsIn = (omit: unknown): string[] =>
     ? omit.filter((entry): entry is string => isText(entry) && OMIT_GUARDS.some((guard) => overlaps(entry, guard)))
     : [];
 
+/** 形の確かめ。正しければ空、違えば「項目（求める形）」の一覧。type は正しいときの型の目印で、値は持たない */
+type Check<T> = { (value: unknown, path: string): string[]; type?: T };
+const is =
+  <T>(ok: (v: unknown) => v is T, kind: string): Check<T> =>
+  (v, path) =>
+    ok(v) ? [] : [`${path}（${kind}）`];
+const optional =
+  <T>(check: Check<T>): Check<T | undefined> =>
+  (v, path) =>
+    v === undefined ? [] : check(v, path);
+const object =
+  <T>(fields: { [K in keyof T]-?: Check<T[K]> }): Check<T> =>
+  (v, path) =>
+    Object.entries<Check<unknown>>(fields).flatMap(([name, check]) =>
+      check(isRecord(v) ? v[name] : undefined, path ? `${path}.${name}` : name),
+    );
+const list =
+  <T>(check: Check<T>): Check<T[]> =>
+  (v, path) =>
+    Array.isArray(v) && v.length
+      ? v.flatMap((entry, i) => check(entry, `${path}[${i}]`))
+      : [`${path}（1 つ以上の配列）`];
+
+const text = is(isText, "文字列");
+const texts = is(isTexts, "文字列の配列");
+/** kit.config.json の求める形 */
+const shape = object<KitConfig>({
+  project: optional(object({ owner: text, number: is(isNumber, "正の整数") })),
+  commands: object<KitConfig["commands"]>({
+    install: text,
+    ciInstall: optional(text),
+    decisions: optional(text),
+    fast: optional(text),
+    check: text,
+    test: text,
+    secrets: text,
+  }),
+  dependencyFiles: texts,
+  nodeVersionFile: optional(text),
+  securityReviewPaths: texts,
+  deployPaths: optional(texts),
+  docs: object<KitConfig["docs"]>({
+    rules: text,
+    devProcess: optional(text),
+    shared: texts,
+    dependencyReview: optional(text),
+  }),
+  bypass: object({
+    extensions: texts,
+    patterns: list(object({ pattern: is(isRegExp, "正規表現の文字列"), why: text })),
+  }),
+  mutation: optional(
+    object<NonNullable<KitConfig["mutation"]>>({
+      paths: texts,
+      extensions: texts,
+      exclude: optional(texts),
+      command: text,
+    }),
+  ),
+  regressionTests: optional(
+    list(
+      object<NonNullable<KitConfig["regressionTests"]>[number]>({
+        paths: texts,
+        extensions: texts,
+        support: optional(texts),
+        command: text,
+      }),
+    ),
+  ),
+  codeReview: optional(text),
+  omit: optional(is((v): v is string[] => Array.isArray(v) && v.every(isText), "文字列の配列")),
+  sandbox: optional(
+    object<NonNullable<KitConfig["sandbox"]>>({
+      packages: optional(texts),
+      allow: texts,
+      agent: object<NonNullable<KitConfig["sandbox"]>["agent"]>({
+        install: text,
+        env: optional(is(isEnv, "環境変数の名前から文字列への対応")),
+        login: texts,
+        status: texts,
+        run: texts,
+        resume: texts,
+      }),
+    }),
+  ),
+});
+
+const problemsIn = (raw: unknown): string[] => [
+  ...shape(raw, ""),
+  ...guardsIn(isRecord(raw) ? raw["omit"] : undefined).map(
+    (entry) => `omit の ${entry}（外せない保護を外します。Git のフックは .githooks/ に 1 つにまとめます）`,
+  ),
+];
+const isConfig = (raw: unknown): raw is KitConfig => problemsIn(raw).length === 0;
+
 /** kit.config.json を確かめる。形が正しければ config、違えば足りない・形の違う項目の名前（problems） */
-export function parseKitConfig(raw: unknown): { config: KitConfig } | { problems: string[] } {
-  const problems: string[] = [];
-  /** path の値が ok なら返し、違えば problems に足して undefined を返す */
-  const need = <T>(path: string, value: unknown, ok: (v: unknown) => v is T, kind: string): T | undefined => {
-    if (ok(value)) return value;
-    problems.push(`${path}（${kind}）`);
-    return undefined;
-  };
-  const root = isRecord(raw) ? raw : {};
-  const section = (name: string) => {
-    const value = root[name];
-    return isRecord(value) ? value : {};
-  };
-  const project = root["project"] === undefined ? undefined : section("project");
-  const commands = section("commands");
-  const docs = section("docs");
-  const bypass = section("bypass");
-  const command = (name: string) => need(`commands.${name}`, commands[name], isText, "文字列");
-  const isList = (v: unknown): v is unknown[] => Array.isArray(v) && v.length > 0;
-  const patterns = need("bypass.patterns", bypass["patterns"], isList, "1 つ以上の配列")?.map((p: unknown, i) => {
-    const entry = isRecord(p) ? p : {};
-    const pattern = need(`bypass.patterns[${i}].pattern`, entry["pattern"], isRegExp, "正規表現の文字列");
-    const why = need(`bypass.patterns[${i}].why`, entry["why"], isText, "文字列");
-    return pattern && why ? { pattern, why } : undefined;
-  });
-  const nodeVersionFile = root["nodeVersionFile"];
-  if (nodeVersionFile !== undefined) need("nodeVersionFile", nodeVersionFile, isText, "文字列");
-  const deployPaths = root["deployPaths"];
-  if (deployPaths !== undefined) need("deployPaths", deployPaths, isTexts, "文字列の配列");
-  const devProcess = docs["devProcess"];
-  if (devProcess !== undefined) need("docs.devProcess", devProcess, isText, "文字列");
-  const dependencyReview = docs["dependencyReview"];
-  if (dependencyReview !== undefined) need("docs.dependencyReview", dependencyReview, isText, "文字列");
-  const mutation = root["mutation"] === undefined ? undefined : section("mutation");
-  const mutationPaths = mutation && need("mutation.paths", mutation["paths"], isTexts, "文字列の配列");
-  const mutationExtensions = mutation && need("mutation.extensions", mutation["extensions"], isTexts, "文字列の配列");
-  const mutationExclude = mutation?.["exclude"];
-  if (mutationExclude !== undefined) need("mutation.exclude", mutationExclude, isTexts, "文字列の配列");
-  const mutationCommand = mutation && need("mutation.command", mutation["command"], isText, "文字列");
-  const regression = root["regressionTests"];
-  const regressionTests =
-    regression === undefined
-      ? undefined
-      : need("regressionTests", regression, isList, "1 つ以上の配列")?.map((t: unknown, i) => {
-          const entry = isRecord(t) ? t : {};
-          const support = entry["support"];
-          if (support !== undefined) need(`regressionTests[${i}].support`, support, isTexts, "文字列の配列");
-          return {
-            ...(isTexts(support) ? { support } : {}),
-            paths: need(`regressionTests[${i}].paths`, entry["paths"], isTexts, "文字列の配列"),
-            extensions: need(`regressionTests[${i}].extensions`, entry["extensions"], isTexts, "文字列の配列"),
-            command: need(`regressionTests[${i}].command`, entry["command"], isText, "文字列"),
-          };
-        });
-  const codeReview = root["codeReview"];
-  if (codeReview !== undefined) need("codeReview", codeReview, isText, "文字列");
-  const omit = root["omit"];
-  const isOmit = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
-  if (omit !== undefined) need("omit", omit, isOmit, "文字列の配列");
-  for (const entry of guardsIn(omit))
-    problems.push(`omit の ${entry}（外せない保護を外します。Git のフックは .githooks/ に 1 つにまとめます）`);
-  const sandbox = root["sandbox"] === undefined ? undefined : parseSandbox(section("sandbox"), need);
-  const config = {
-    project: project && {
-      owner: need("project.owner", project["owner"], isText, "文字列"),
-      number: need("project.number", project["number"], isNumber, "正の整数"),
-    },
-    commands: {
-      install: command("install"),
-      decisions: commands["decisions"] === undefined ? undefined : command("decisions"),
-      ciInstall: commands["ciInstall"] === undefined ? undefined : command("ciInstall"),
-      check: command("check"),
-      fast: commands["fast"] === undefined ? undefined : command("fast"),
-      test: command("test"),
-      secrets: command("secrets"),
-    },
-    dependencyFiles: need("dependencyFiles", root["dependencyFiles"], isTexts, "文字列の配列"),
-    securityReviewPaths: need("securityReviewPaths", root["securityReviewPaths"], isTexts, "文字列の配列"),
-    docs: {
-      rules: need("docs.rules", docs["rules"], isText, "文字列"),
-      shared: need("docs.shared", docs["shared"], isTexts, "文字列の配列"),
-    },
-    bypass: { extensions: need("bypass.extensions", bypass["extensions"], isTexts, "文字列の配列"), patterns },
-  };
-  if (problems.length) return { problems };
-  // problems が空なら、どの項目も確かめ済みで、undefined は残っていない
-  const checked = <T>(v: T | undefined): T => {
-    if (v === undefined) throw new Error("kit.config.json の確かめに漏れがあります");
-    return v;
-  };
-  return {
-    config: {
-      ...(config.project
-        ? { project: { owner: checked(config.project.owner), number: checked(config.project.number) } }
-        : {}),
-      commands: {
-        install: checked(config.commands.install),
-        ...(config.commands.decisions ? { decisions: config.commands.decisions } : {}),
-        ...(config.commands.ciInstall ? { ciInstall: config.commands.ciInstall } : {}),
-        check: checked(config.commands.check),
-        ...(config.commands.fast ? { fast: config.commands.fast } : {}),
-        test: checked(config.commands.test),
-        secrets: checked(config.commands.secrets),
-      },
-      dependencyFiles: checked(config.dependencyFiles),
-      ...(isText(nodeVersionFile) ? { nodeVersionFile } : {}),
-      securityReviewPaths: checked(config.securityReviewPaths),
-      ...(isTexts(deployPaths) ? { deployPaths } : {}),
-      docs: {
-        rules: checked(config.docs.rules),
-        ...(isText(devProcess) ? { devProcess } : {}),
-        shared: checked(config.docs.shared),
-        ...(isText(dependencyReview) ? { dependencyReview } : {}),
-      },
-      bypass: { extensions: checked(config.bypass.extensions), patterns: checked(config.bypass.patterns).map(checked) },
-      ...(mutation
-        ? {
-            mutation: {
-              paths: checked(mutationPaths),
-              extensions: checked(mutationExtensions),
-              ...(isTexts(mutationExclude) ? { exclude: mutationExclude } : {}),
-              command: checked(mutationCommand),
-            },
-          }
-        : {}),
-      ...(regressionTests
-        ? {
-            regressionTests: regressionTests.map((t) => ({
-              ...t,
-              paths: checked(t.paths),
-              extensions: checked(t.extensions),
-              command: checked(t.command),
-            })),
-          }
-        : {}),
-      ...(isText(codeReview) ? { codeReview } : {}),
-      ...(isOmit(omit) ? { omit } : {}),
-      ...(sandbox ? { sandbox } : {}),
-    },
-  };
-}
-
-type Need = <T>(path: string, value: unknown, ok: (v: unknown) => v is T, kind: string) => T | undefined;
-/** 環境変数の名前から値（文字列）への対応 */
-const isEnv = (v: unknown): v is Record<string, string> =>
-  isRecord(v) && Object.entries(v).every(([key, value]) => /^[A-Za-z_]\w*$/.test(key) && typeof value === "string");
-
-/** kit.config.json の sandbox。形が違う項目は need で problems に足し、そのときは undefined */
-function parseSandbox(sandbox: Record<string, unknown>, need: Need): KitConfig["sandbox"] {
-  const packages = sandbox["packages"];
-  if (packages !== undefined) need("sandbox.packages", packages, isTexts, "文字列の配列");
-  const allow = need("sandbox.allow", sandbox["allow"], isTexts, "文字列の配列");
-  const agent = isRecord(sandbox["agent"]) ? sandbox["agent"] : {};
-  const install = need("sandbox.agent.install", agent["install"], isText, "文字列");
-  const env = agent["env"];
-  if (env !== undefined) need("sandbox.agent.env", env, isEnv, "環境変数の名前から文字列への対応");
-  const [login, status, run, resume] = ["login", "status", "run", "resume"].map((name) =>
-    need(`sandbox.agent.${name}`, agent[name], isTexts, "文字列の配列"),
-  );
-  if (!allow || !install || !login || !status || !run || !resume) return undefined;
-  return {
-    ...(isTexts(packages) ? { packages } : {}),
-    allow,
-    agent: { install, ...(isEnv(env) ? { env } : {}), login, status, run, resume },
-  };
-}
+export const parseKitConfig = (raw: unknown): { config: KitConfig } | { problems: string[] } =>
+  isConfig(raw) ? { config: raw } : { problems: problemsIn(raw) };

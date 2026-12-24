@@ -1,17 +1,17 @@
 // Project の状態更新に投稿するスクリプト（kit/project.mjs --status-update）が、ファイルの中身を、kit.config.json の Project に
 // 投稿するか。振り返りの時期か（kit/project.mjs --review-due と、判定の kit/review-due.ts）が、状態更新の一覧から
-// 終了コードを決めるか。GitHub に届かないよう、node --require で先に読み込むファイルから child_process の gh の呼び出しを
-// 偽物に差し替え、呼び出しを一時的なファイルに残す（test/project-status.test.ts と同じ）
+// 終了コードを決めるか。GitHub に届かないよう、偽の gh（test/kit.ts）で動かす
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { parseKitConfig } from "../kit/config.ts";
-
 import { reviewDue } from "../kit/review-due.ts";
+import { runWithGh } from "./kit.ts";
 
 const SCRIPT = fileURLToPath(new URL("../kit/project.mjs", import.meta.url));
 const parsed = parseKitConfig(JSON.parse(readFileSync(new URL("../kit.config.json", import.meta.url), "utf8")));
@@ -19,18 +19,11 @@ if (!("config" in parsed)) throw new Error(`kit.config.json の形が違いま�
 const { project } = parsed.config;
 if (!project) throw new Error("kit.config.json に project がありません（このリポジトリは GitHub の流れを使う）");
 
-/** 偽の gh が残した呼び出し（引数の配列の配列） */
-const parseCalls = (text: string): string[][] => {
-  const calls: unknown = JSON.parse(text);
-  if (!Array.isArray(calls)) throw new Error("呼び出しの記録が配列ではありません");
-  return calls.map((args: unknown) => {
-    if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
-      throw new Error("引数が文字列の配列ではありません");
-    return args;
-  });
-};
+/** 一時の置き場所（kit.config.json は無い） */
+const dir = mkdtempSync(join(tmpdir(), "project-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
 
-/** 偽の gh が答える GitHub の状態: Project がある、owner が無い、owner に Project の番号が無い。post は投稿の失敗の文 */
+/** 偽の gh が答える GitHub の状態: Project がある、owner が無い、owner に Project の番号が無い */
 type GitHub = { projectV2: { id: string; url: string } } | { missing: "owner" | "number" };
 
 /**
@@ -40,111 +33,62 @@ type GitHub = { projectV2: { id: string; url: string } } | { missing: "owner" | 
 type Updates = { createdAt: string; body: string | null }[][] | string | { connection: unknown };
 
 /**
- * 偽の gh。Project の問い合わせには、隣の github.json の状態で、GitHub と gh と同じ形で答える（owner が無ければ終了コード 0 で
+ * 偽の gh の答え。Project の問い合わせには、state.github の状態で、GitHub と gh と同じ形で答える（owner が無ければ終了コード 0 で
  * repositoryOwner が null。番号が無ければ data と errors を出して終了コード 1）。状態更新の投稿には作った時刻で答え、
- * post.json に失敗の文があれば errors を出して終了コード 1 にする。状態更新の一覧の問い合わせには、updates.json のページで
- * 答える（文なら errors を出して終了コード 1。connection ならそのまま）。呼び出しの引数は calls.json に残す。知らない呼び出しは
- * 失敗にする
+ * state.postError があれば errors を出して終了コード 1 にする。状態更新の一覧の問い合わせには、state.updates のページで
+ * 答える（文なら errors を出して終了コード 1。connection ならそのまま）。呼び出しの引数は state.calls に残す
  */
-const FAKE_GH = `const fs = require("node:fs");
-const cp = require("node:child_process");
-const { syncBuiltinESMExports } = require("node:module");
-const path = require("node:path");
-const read = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, name), "utf8"));
-const logFile = path.join(__dirname, "calls.json");
-const ok = (data) => ({ status: 0, stdout: JSON.stringify({ data }), stderr: "" });
-const failed = (data, message) => ({
-  status: 1,
-  stdout: JSON.stringify({ data, errors: [{ type: "NOT_FOUND", message }] }),
-  stderr: "gh: " + message + "\\n",
-});
-const answer = (args) => {
-  fs.writeFileSync(logFile, JSON.stringify([...read("calls.json"), args]));
+const ANSWER = `const ok = (data) => JSON.stringify({ data });
+const fail = (data, message) => {
+  throw Object.assign(new Error("gh: " + message), { stdout: JSON.stringify({ data, errors: [{ type: "NOT_FOUND", message }] }) });
+};
+const answer = (args, { github, updates, postError, calls }) => {
+  calls.push(args);
   const query = args[0] === "api" && args[1] === "graphql" && args[2] === "-f" ? args[3] : "";
   if (query.startsWith("query=mutation") && query.includes("createProjectV2StatusUpdate")) {
-    const error = read("post.json");
-    if (error) return failed({ createProjectV2StatusUpdate: null }, error);
+    if (postError) fail({ createProjectV2StatusUpdate: null }, postError);
     return ok({ createProjectV2StatusUpdate: { statusUpdate: { createdAt: "2026-12-13T00:00:00Z" } } });
   }
   if (query.startsWith("query=query") && query.includes("statusUpdates(")) {
-    const pages = read("updates.json");
-    if (typeof pages === "string") return failed({ node: null }, pages);
-    if (!Array.isArray(pages)) return ok({ node: { statusUpdates: pages.connection } });
+    if (typeof updates === "string") fail({ node: null }, updates);
+    if (!Array.isArray(updates)) return ok({ node: { statusUpdates: updates.connection } });
     const after = args.find((a) => a.startsWith("after="));
     const index = after ? Number(after.slice("after=".length)) : 0;
-    const hasNextPage = index + 1 < pages.length;
+    const hasNextPage = index + 1 < updates.length;
     const pageInfo = { hasNextPage, endCursor: hasNextPage ? String(index + 1) : null };
-    return ok({ node: { statusUpdates: { pageInfo, nodes: pages[index] } } });
+    return ok({ node: { statusUpdates: { pageInfo, nodes: updates[index] } } });
   }
   if (query.startsWith("query=query") && query.includes("projectV2(number: $number)")) {
-    const github = read("github.json");
     if (github.missing === "owner") return ok({ repositoryOwner: null });
     const number = args[args.indexOf("-F") + 1].slice("number=".length);
     if (github.missing === "number")
-      return failed({ repositoryOwner: { projectV2: null } }, "Could not resolve to a ProjectV2 with the number " + number + ".");
+      fail({ repositoryOwner: { projectV2: null } }, "Could not resolve to a ProjectV2 with the number " + number + ".");
     return ok({ repositoryOwner: { projectV2: github.projectV2 } });
   }
   throw new Error("偽の gh が知らない呼び出し: " + args.join(" "));
-};
-const { execFileSync, spawnSync } = cp;
-cp.spawnSync = (cmd, args, options) => (cmd === "gh" ? answer(args) : spawnSync(cmd, args, options));
-cp.execFileSync = (cmd, args, options) => {
-  if (cmd !== "gh") return execFileSync(cmd, args, options);
-  const r = answer(args);
-  if (r.status !== 0) throw Object.assign(new Error(r.stderr), { status: r.status, stdout: r.stdout });
-  return r.stdout;
-};
-syncBuiltinESMExports();
-`;
+};`;
 
-/**
- * 偽の gh が答える GitHub の状態（状態更新の一覧と、投稿の失敗の文（null なら成功））で、一時的なディレクトリを受け取って
- * 引数を返す args の引数で実行する。outside なら、kit.config.json の無い一時的なディレクトリで実行する。結果と、gh の呼び出しの
- * 引数を返す
- */
+/** GitHub の状態と、状態更新の一覧と、投稿の失敗の文（null なら成功）で、スクリプトを args で実行する。calls は gh の引数 */
 const runScript = (
-  github: GitHub,
-  args: (dir: string) => string[],
-  {
-    updates = [],
-    postError = null,
-    outside = false,
-  }: { updates?: Updates; postError?: string | null; outside?: boolean } = {},
+  args: string[],
+  state: { github: GitHub; updates?: Updates; postError?: string | null },
+  cwd?: string,
 ) => {
-  const dir = mkdtempSync(join(tmpdir(), "project-"));
-  try {
-    const fake = join(dir, "fake-gh.cjs");
-    writeFileSync(fake, FAKE_GH);
-    writeFileSync(join(dir, "calls.json"), "[]");
-    writeFileSync(join(dir, "github.json"), JSON.stringify(github));
-    writeFileSync(join(dir, "post.json"), JSON.stringify(postError));
-    writeFileSync(join(dir, "updates.json"), JSON.stringify(updates));
-    const r = spawnSync("node", ["--require", fake, SCRIPT, ...args(dir)], {
-      encoding: "utf8",
-      ...(outside ? { cwd: dir } : {}),
-    });
-    const calls = parseCalls(readFileSync(join(dir, "calls.json"), "utf8"));
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const r = runWithGh(ANSWER, { ...state, calls: [] }, [SCRIPT, ...args], cwd);
+  return { ...r, ...z.object({ calls: z.array(z.array(z.string())) }).parse(r.after) };
 };
 
 /** --status-update を、渡すファイルの中身（null ならファイルを作らない）と、投稿の失敗の文（null なら成功）で実行する */
-const run = (github: GitHub, text: string | null, postError: string | null = null) =>
-  runScript(
-    github,
-    (dir) => {
-      const file = join(dir, "summary.md");
-      if (text !== null) writeFileSync(file, text);
-      return ["--status-update", file];
-    },
-    { postError },
-  );
+const run = (github: GitHub, text: string | null, postError: string | null = null) => {
+  const file = join(dir, "summary.md");
+  rmSync(file, { force: true });
+  if (text !== null) writeFileSync(file, text);
+  return runScript(["--status-update", file], { github, postError });
+};
 
 /** --review-due（args で引数を替えられる）を、状態更新の一覧で実行する */
 const runReviewDue = (github: GitHub, updates: Updates, args = ["--review-due"]) =>
-  runScript(github, () => args, { updates });
+  runScript(args, { github, updates });
 
 const PROJECT = { projectV2: { id: "PVT_test", url: "https://github.com/users/someone/projects/9" } };
 
@@ -309,7 +253,7 @@ test("--review-due は、調べられなければ（Project が無い・状態�
 });
 
 test("--review-due は、kit.config.json を読めないときと、状態更新の答えの形が違うときも 2 で終わる（「まだ」の 1 と取り違えない）", () => {
-  const noConfig = runScript(PROJECT, () => ["--review-due"], { outside: true });
+  const noConfig = runScript(["--review-due"], { github: PROJECT }, dir);
   assert.equal(noConfig.status, 2, noConfig.stderr);
   assert.match(noConfig.stderr, /kit\.config\.json を読めません/);
   assert.doesNotMatch(noConfig.stderr, /at .+\.mjs:\d+/, "スタックトレースを出さない");
@@ -326,42 +270,6 @@ test("--review-due は、kit.config.json を読めないときと、状態更新
     assert.equal(r.status, 2, `${JSON.stringify(connection)}: ${r.stderr}`);
     assert.match(r.stderr, /状態更新を読めませんでした/, JSON.stringify(connection));
   }
-});
-
-test("/issue-run の最後で、解説と振り返りのスキルのファイルを読み、振り返りは時期（--review-due が 0）のときだけ行う。/issue-loop もそれを行う", () => {
-  const skill = (name: string) =>
-    readFileSync(new URL(`../.agents/skills/${name}/SKILL.md`, import.meta.url), "utf8").split("\n");
-  // 人だけが始めるスキル（disable-model-invocation）は Claude Code の一覧に出ないので、スキルの有無ではなくファイルの有無で決める
-  const last = skill("issue-run")
-    .filter((line) => /^\d+\. /.test(line))
-    .at(-1);
-  assert.equal(
-    last,
-    "9. `.agents/skills/` に explain-changes/SKILL.md、process-review/SKILL.md があれば、この順に読んで行う",
-  );
-  assert.ok(skill("issue-loop").some((line) => line.includes("`/issue-run` の 9 を行う")));
-  // 逐次でも、各 Issue は /issue-run の 1〜8 を関門ごと行い、マージしても止まっても 3（次の番号を取る）へ戻り、止まった理由を最後に報告する
-  const step = (n: number) => skill("issue-loop").find((line) => line.startsWith(`${n}. `)) ?? "";
-  assert.ok(step(4).includes("`.agents/skills/issue-run/SKILL.md` の 1〜8 のとおり進める（関門も同じ）"), step(4));
-  assert.ok(step(4).includes("マージしたら 3 へ"), step(4));
-  assert.match(step(4), /止まったら、理由.*を記録し、.*3 へ$/);
-  assert.ok(step(5).includes("止まった Issue と理由"), step(5));
-  // 並列は任意: --parallel があり、対応する CLI のときだけ parallel.md を読み、ほかは逐次で続ける
-  assert.match(
-    step(2),
-    /^2\. `--parallel` があり、.*CLI.*なら、`parallel\.md` の手順で行う。ほかでは、.*逐次で続ける$/,
-  );
-  // 並列の手順も、--next が候補なしのときに出す文で終わりを決める（出す文と食い違うと、まとめへ進めない）
-  const parallel = readFileSync(new URL("../.agents/skills/issue-loop/parallel.md", import.meta.url), "utf8");
-  assert.ok(parallel.includes("1 が「任せられる Issue はありません。」を出し、作業中も無ければ"), parallel);
-  const review = skill("process-review");
-  const condition = review.indexOf(
-    "ほかのスキルから読んだら、`node kit/project.mjs --review-due` が 0 のときだけ行う。",
-  );
-  assert.ok(
-    condition > 0 && condition < review.findIndex((line) => line.startsWith("1. ")),
-    "手順の前に時期を確かめる",
-  );
 });
 
 test("振り返りの時期の理由には、前回から何日たったか、調べられなかったことを書く", () => {

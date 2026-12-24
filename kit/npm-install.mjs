@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
 import { cleanInstall, lockfileProblems, needsCleanInstall } from "./npm.ts";
 
@@ -15,10 +16,6 @@ import { cleanInstall, lockfileProblems, needsCleanInstall } from "./npm.ts";
 const INSTALLED = "node_modules/.verify-install.json";
 /** npm を実行し、出力をそのまま画面に出す */
 const npm = (...args) => spawnSync("npm", args, { stdio: "inherit" }).status === 0;
-const stop = (message) => {
-  console.error(`\n${message}`);
-  process.exit(1);
-};
 const config = loadConfig();
 
 const lockProblems = lockfileProblems(JSON.parse(readFileSync("package-lock.json", "utf8")));

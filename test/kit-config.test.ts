@@ -53,7 +53,7 @@ test("project と docs.devProcess は、GitHub の流れを使わないプロジ
   assert.ok("problems" in wrong);
   assert.deepEqual(
     wrong.problems.map((p) => p.split("（")[0]),
-    ["docs.devProcess", "project.owner", "project.number"],
+    ["project.owner", "project.number", "docs.devProcess"],
   );
 });
 
@@ -215,8 +215,6 @@ test("再現テスト（regressionTests）は、書くならパスと拡張子�
 test("形の違う項目は、名前と求める形で、すべて挙げる", () => {
   assert.deepEqual(parseKitConfig({ bypass: { patterns: [{}] } }), {
     problems: [
-      "bypass.patterns[0].pattern（正規表現の文字列）",
-      "bypass.patterns[0].why（文字列）",
       "commands.install（文字列）",
       "commands.check（文字列）",
       "commands.test（文字列）",
@@ -226,6 +224,8 @@ test("形の違う項目は、名前と求める形で、すべて挙げる", ()
       "docs.rules（文字列）",
       "docs.shared（文字列の配列）",
       "bypass.extensions（文字列の配列）",
+      "bypass.patterns[0].pattern（正規表現の文字列）",
+      "bypass.patterns[0].why（文字列）",
     ],
   });
   assert.ok(isRecord(real));

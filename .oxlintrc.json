@@ -1,14 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "extends": ["./kit/node/oxlintrc.base.json"],
-  "options": {
-    "typeAware": true,
-    "denyWarnings": true,
-    "reportUnusedDisableDirectives": "error"
-  },
-  "env": {
-    "es2024": true
-  },
+  "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error" },
+  "env": { "es2024": true },
   "ignorePatterns": [".wrangler/**", "node_modules/**", "migrations/**"],
   "overrides": [
     {
@@ -48,42 +42,12 @@
             }
           }
         ],
-        "max-lines": [
-          "error",
-          {
-            "max": 400,
-            "skipBlankLines": true,
-            "skipComments": true
-          }
-        ],
-        "max-lines-per-function": [
-          "error",
-          {
-            "max": 80,
-            "skipBlankLines": true,
-            "skipComments": true
-          }
-        ],
-        "complexity": [
-          "error",
-          {
-            "max": 15
-          }
-        ]
+        "max-lines-per-function": ["error", { "max": 80, "skipBlankLines": true, "skipComments": true }],
+        "complexity": ["error", { "max": 15 }]
       }
     },
-    {
-      "files": ["src/infra/db/**"],
-      "rules": {
-        "no-restricted-properties": "off"
-      }
-    },
-    {
-      "files": ["src/env.ts", "src/config.ts", "src/infra/**"],
-      "rules": {
-        "typescript/no-restricted-types": "off"
-      }
-    },
+    { "files": ["src/infra/db/**"], "rules": { "no-restricted-properties": "off" } },
+    { "files": ["src/env.ts", "src/config.ts", "src/infra/**"], "rules": { "typescript/no-restricted-types": "off" } },
     {
       "files": ["src/domain/**"],
       "rules": {
@@ -129,42 +93,6 @@
                 "message": "domain に秘密と D1 を持ち込まない（AppConfig だけ使える）"
               }
             ]
-          }
-        ],
-        "import/no-nodejs-modules": "error",
-        "no-restricted-globals": [
-          "error",
-          {
-            "name": "fetch",
-            "message": "外部との通信は infra に置く（usecases からは引数の関数で呼ぶ）"
-          },
-          {
-            "name": "caches",
-            "message": "外部との接続は infra に置く"
-          },
-          {
-            "name": "globalThis",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator の抜け道になるため。外部との接続は infra に置く）"
-          },
-          {
-            "name": "self",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator の抜け道になるため。外部との接続は infra に置く）"
-          },
-          {
-            "name": "global",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator の抜け道になるため。外部との接続は infra に置く）"
-          },
-          {
-            "name": "WebSocket",
-            "message": "外部との通信は infra に置く（usecases からは引数の関数で呼ぶ）"
-          },
-          {
-            "name": "EventSource",
-            "message": "外部との通信は infra に置く（usecases からは引数の関数で呼ぶ）"
-          },
-          {
-            "name": "navigator",
-            "message": "navigator を使わない（navigator.sendBeacon で外へ送れるため。外部との通信は infra に置き、端末の情報はリクエストの User-Agent から読む）"
           }
         ]
       }
@@ -214,42 +142,6 @@
                 "message": "usecases に秘密と D1 を持ち込まない（AppConfig だけ使える）"
               }
             ]
-          }
-        ],
-        "import/no-nodejs-modules": "error",
-        "no-restricted-globals": [
-          "error",
-          {
-            "name": "fetch",
-            "message": "外部との通信は infra に置く（usecases からは引数の関数で呼ぶ）"
-          },
-          {
-            "name": "caches",
-            "message": "外部との接続は infra に置く"
-          },
-          {
-            "name": "globalThis",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator の抜け道になるため。外部との接続は infra に置く）"
-          },
-          {
-            "name": "self",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator の抜け道になるため。外部との接続は infra に置く）"
-          },
-          {
-            "name": "global",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator の抜け道になるため。外部との接続は infra に置く）"
-          },
-          {
-            "name": "WebSocket",
-            "message": "外部との通信は infra に置く（usecases からは引数の関数で呼ぶ）"
-          },
-          {
-            "name": "EventSource",
-            "message": "外部との通信は infra に置く（usecases からは引数の関数で呼ぶ）"
-          },
-          {
-            "name": "navigator",
-            "message": "navigator を使わない（navigator.sendBeacon で外へ送れるため。外部との通信は infra に置き、端末の情報はリクエストの User-Agent から読む）"
           }
         ]
       }
@@ -330,69 +222,6 @@
               }
             ]
           }
-        ],
-        "import/no-nodejs-modules": "error",
-        "no-restricted-globals": [
-          "error",
-          {
-            "name": "fetch",
-            "message": "外部との通信は infra に置き、src/app.ts から c.var の関数として渡す"
-          },
-          {
-            "name": "caches",
-            "message": "外部との接続は infra に置き、src/app.ts から c.var の関数として渡す"
-          },
-          {
-            "name": "globalThis",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator・process の抜け道になるため。外部との接続は infra に置き、src/app.ts から c.var の関数として渡す）"
-          },
-          {
-            "name": "self",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator・process の抜け道になるため。外部との接続は infra に置き、src/app.ts から c.var の関数として渡す）"
-          },
-          {
-            "name": "global",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator・process の抜け道になるため。外部との接続は infra に置き、src/app.ts から c.var の関数として渡す）"
-          },
-          {
-            "name": "process",
-            "message": "画面の処理では process を使わない（nodejs_compat の process.env には秘密が入る。設定は c.env.config、秘密は src/app.ts が閉じ込めた c.var の関数の中にある）"
-          },
-          {
-            "name": "WebSocket",
-            "message": "外部との通信は infra に置き、src/app.ts から c.var の関数として渡す"
-          },
-          {
-            "name": "EventSource",
-            "message": "外部との通信は infra に置き、src/app.ts から c.var の関数として渡す"
-          },
-          {
-            "name": "navigator",
-            "message": "navigator を使わない（navigator.sendBeacon で外へ送れるため。外部との通信は infra に置き、端末の情報はリクエストの User-Agent から読む）"
-          }
-        ],
-        "no-restricted-properties": [
-          "error",
-          {
-            "property": "prepare",
-            "message": "SQL は src/infra/db/ にだけ書く（そこに関数を足し、画面の処理からは c.var.store を通して呼ぶ）"
-          },
-          {
-            "property": "batch",
-            "message": "SQL は src/infra/db/ にだけ書く（そこに関数を足し、画面の処理からは c.var.store を通して呼ぶ）"
-          },
-          {
-            "property": "exec",
-            "message": "SQL は src/infra/db/ にだけ書く（そこに関数を足し、画面の処理からは c.var.store を通して呼ぶ）。正規表現は .test・.match を使う"
-          },
-          {
-            "property": "secrets",
-            "message": "画面の処理では秘密を読まない（秘密は src/app.ts が、それを閉じ込めた関数にして c.var に入れる）"
-          },
-          {
-            "property": "DB",
-            "message": "D1 は c.var.store を通して使う（SQL は src/infra/db/ にだけ書く）"
-          }
         ]
       }
     },
@@ -443,41 +272,87 @@
               }
             ]
           }
-        ],
+        ]
+      }
+    },
+    {
+      "files": ["src/domain/**", "src/usecases/**"],
+      "rules": {
         "import/no-nodejs-modules": "error",
         "no-restricted-globals": [
           "error",
           {
             "name": "fetch",
-            "message": "外部との通信は infra に置き、src/app.ts から c.var の関数として渡す"
+            "message": "外部との接続は infra に置く（usecases は引数の関数で受け取る）"
           },
           {
             "name": "caches",
-            "message": "外部との接続は infra に置き、src/app.ts から c.var の関数として渡す"
-          },
-          {
-            "name": "globalThis",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator・process の抜け道になるため。外部との接続は infra に置き、src/app.ts から c.var の関数として渡す）"
-          },
-          {
-            "name": "self",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator・process の抜け道になるため。外部との接続は infra に置き、src/app.ts から c.var の関数として渡す）"
-          },
-          {
-            "name": "global",
-            "message": "globalThis・self・global を通して大域の値を使わない（fetch・caches・WebSocket・EventSource・navigator・process の抜け道になるため。外部との接続は infra に置き、src/app.ts から c.var の関数として渡す）"
-          },
-          {
-            "name": "process",
-            "message": "画面の処理では process を使わない（nodejs_compat の process.env には秘密が入る。設定は c.env.config、秘密は src/app.ts が閉じ込めた c.var の関数の中にある）"
+            "message": "外部との接続は infra に置く（usecases は引数の関数で受け取る）"
           },
           {
             "name": "WebSocket",
-            "message": "外部との通信は infra に置き、src/app.ts から c.var の関数として渡す"
+            "message": "外部との接続は infra に置く（usecases は引数の関数で受け取る）"
           },
           {
             "name": "EventSource",
-            "message": "外部との通信は infra に置き、src/app.ts から c.var の関数として渡す"
+            "message": "外部との接続は infra に置く（usecases は引数の関数で受け取る）"
+          },
+          {
+            "name": "globalThis",
+            "message": "globalThis・self・global を通して大域の値を使わない（ほかの禁止した名前の抜け道になるため）"
+          },
+          {
+            "name": "self",
+            "message": "globalThis・self・global を通して大域の値を使わない（ほかの禁止した名前の抜け道になるため）"
+          },
+          {
+            "name": "global",
+            "message": "globalThis・self・global を通して大域の値を使わない（ほかの禁止した名前の抜け道になるため）"
+          },
+          {
+            "name": "navigator",
+            "message": "navigator を使わない（navigator.sendBeacon で外へ送れるため。外部との通信は infra に置き、端末の情報はリクエストの User-Agent から読む）"
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/http/**", "src/features/**"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "外部との接続は infra に置く（src/app.ts が入れる c.var の関数で受け取る）"
+          },
+          {
+            "name": "caches",
+            "message": "外部との接続は infra に置く（src/app.ts が入れる c.var の関数で受け取る）"
+          },
+          {
+            "name": "WebSocket",
+            "message": "外部との接続は infra に置く（src/app.ts が入れる c.var の関数で受け取る）"
+          },
+          {
+            "name": "EventSource",
+            "message": "外部との接続は infra に置く（src/app.ts が入れる c.var の関数で受け取る）"
+          },
+          {
+            "name": "globalThis",
+            "message": "globalThis・self・global を通して大域の値を使わない（ほかの禁止した名前の抜け道になるため）"
+          },
+          {
+            "name": "self",
+            "message": "globalThis・self・global を通して大域の値を使わない（ほかの禁止した名前の抜け道になるため）"
+          },
+          {
+            "name": "global",
+            "message": "globalThis・self・global を通して大域の値を使わない（ほかの禁止した名前の抜け道になるため）"
+          },
+          {
+            "name": "process",
+            "message": "process を使わない（nodejs_compat の process.env には秘密が入る。設定は AppConfig で受け取り、秘密は src/app.ts が関数に閉じ込めて渡す）"
           },
           {
             "name": "navigator",
@@ -502,37 +377,15 @@
             "property": "secrets",
             "message": "画面の処理では秘密を読まない（秘密は src/app.ts が、それを閉じ込めた関数にして c.var に入れる）"
           },
-          {
-            "property": "DB",
-            "message": "D1 は c.var.store を通して使う（SQL は src/infra/db/ にだけ書く）"
-          }
+          { "property": "DB", "message": "D1 は c.var.store を通して使う（SQL は src/infra/db/ にだけ書く）" }
         ]
       }
     },
     {
-      "files": ["scripts/**", "e2e/**", "test/**"],
-      "env": {
-        "node": true
-      }
+      "files": ["src/**", "e2e/**"],
+      "rules": { "max-lines": ["error", { "max": 400, "skipBlankLines": true, "skipComments": true }] }
     },
-    {
-      "files": ["e2e/**"],
-      "rules": {
-        "max-lines": [
-          "error",
-          {
-            "max": 400,
-            "skipBlankLines": true,
-            "skipComments": true
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/client/**"],
-      "env": {
-        "browser": true
-      }
-    }
+    { "files": ["scripts/**", "e2e/**", "test/**"], "env": { "node": true } },
+    { "files": ["src/client/**"], "env": { "browser": true } }
   ]
 }

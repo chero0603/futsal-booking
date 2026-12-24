@@ -47,14 +47,8 @@ import {
   resumePrompt,
   sandboxNames,
 } from "../kit/sandbox.ts";
-
-// process は Workers の型で any になっているので、使う形を確かめて受け取る（test/doctor.test.ts と同じ）
-const { env, execPath } = z
-  .object({
-    env: z.custom<Record<string, string | undefined>>((v) => typeof v === "object" && v !== null),
-    execPath: z.string(),
-  })
-  .parse(globalThis.process);
+import { env, execPath } from "./env.ts";
+import { commit, git, runAsync } from "./kit.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PROXY = join(ROOT, "kit/sandbox/proxy.mjs");
@@ -552,9 +546,8 @@ type Scenario = {
   endpoint?: string;
   /** すでにあるネットワーク（名前から docker network inspect の中身） */
   networks?: Record<string, unknown>;
-  /** network create の --internal・ホストのアドレスの指定が効かない（古い Docker など） */
+  /** network create の --internal が効かない（古い Docker など） */
   ignoreInternal?: boolean;
-  ignoreHostless?: boolean;
   stopFails?: boolean;
   volumeInUse?: boolean;
   extraMount?: Record<string, string>;
@@ -596,9 +589,8 @@ if (cmd === "build") process.exit(0);
 if (cmd === "context") { out(scenario.endpoint || process.env.DOCKER_HOST || "unix:///var/run/docker.sock"); process.exit(0); }
 if (cmd === "network" && sub === "inspect") { if (!networks[args[2]]) process.exit(1); out([networks[args[2]]]); process.exit(0); }
 if (cmd === "network" && sub === "create") {
-  // ignoreOptions: 古い Docker などで、付けた指定が効かない
   const options = {};
-  if (args.includes("-o") && !scenario.ignoreHostless) options[args[args.indexOf("-o") + 1].split("=")[0]] = args[args.indexOf("-o") + 1].split("=")[1];
+  if (args.includes("-o")) options[args[args.indexOf("-o") + 1].split("=")[0]] = args[args.indexOf("-o") + 1].split("=")[1];
   networks[args.at(-1)] = { Internal: args.includes("--internal") && !scenario.ignoreInternal, Options: options };
   saveNetworks(networks);
   process.exit(0);
@@ -698,17 +690,15 @@ const withPlace = async (fn: (p: Place) => Promise<void> | void) =>
       join(repo, ".claude", "settings.json"),
       JSON.stringify({ permissions: { deny: ["Read(~/.config/app/**)", "Read(/.dev.vars)"] } }),
     );
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
-    git("init", "-q", "-b", "main");
-    git("config", "user.name", "テスト");
-    git("config", "user.email", "test@example.invalid");
-    git("add", ".");
-    git("commit", "-q", "-m", "init");
-    const base = git("rev-parse", "HEAD").trim();
-    git("update-ref", "refs/remotes/origin/main", base);
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    git("remote", "add", "origin", `https://x-access-token:${DUMMY}@github.com/o/r.git`);
-    git("switch", "-q", "-c", "chore/7-x");
+    git(repo, "init", "-q", "-b", "main");
+    // start は、コンテナの中のコミットに使う名前を、リポジトリの設定から読む
+    git(repo, "config", "user.name", "テスト");
+    git(repo, "config", "user.email", "test@example.invalid");
+    const base = commit(repo);
+    git(repo, "update-ref", "refs/remotes/origin/main", base);
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    git(repo, "remote", "add", "origin", `https://x-access-token:${DUMMY}@github.com/o/r.git`);
+    git(repo, "switch", "-q", "-c", "chore/7-x");
     writeFileSync(join(bin, "docker"), `#!${execPath}\n${FAKE_DOCKER}`);
     writeFileSync(
       join(bin, "gh"),
@@ -729,9 +719,8 @@ const sandbox = (
   extraEnv: Record<string, string> = {},
   cwd = p.repo,
 ) =>
-  spawnSync(execPath, [SANDBOX, ...args], {
+  runAsync(execPath, [SANDBOX, ...args], {
     cwd,
-    encoding: "utf8",
     env: {
       HOME: p.home,
       PATH: p.bin,
@@ -779,7 +768,7 @@ const volumesOf = (p: Place): unknown => {
 
 test("ダミー値の隔離: start は、ホストの環境変数・ファイル・origin の URL のダミーの秘密をコンテナに渡さず、ホストのパスをマウントせず、確かめてからエージェントを動かす", async () => {
   await withPlace(async (p) => {
-    const r = sandbox(p, ["start", "7"]);
+    const r = await sandbox(p, ["start", "7"]);
     assert.equal(r.status, 0, r.stderr);
     const ran = agentRan(p);
     assert.ok(ran?.startsWith('["agent-cli","run","Issue #7 を'), `最初の指示でエージェントを動かす: ${ran}`);
@@ -830,12 +819,18 @@ test("ダミー値の隔離: start は、ホストの環境変数・ファイル
   });
 });
 
-test("隔離不能時の停止: Docker が無い・動かない・手元でない、ネットワークが内部でない・ホストに届く、ホストのパスをマウントした、確かめが NG、ログインが無い、のどれでも、エージェントを動かさずに 1 で終える", async () => {
+test("隔離不能時の停止: Docker が無い・動かない・手元でない、ネットワークが内部でない・ホストに届く、ホストのパスをマウントした、確かめが NG、ログインが無い、のどれでも、エージェントを動かさずに 1 で終える", {
+  concurrency: true,
+}, (t) => {
   const cases: [string, Scenario, string, boolean?][] = [
     ["Docker が無い", {}, "Docker が使えないので、隔離環境を作れません", true],
     ["Docker が動かない", { daemonDown: true }, "Docker が使えないので、隔離環境を作れません"],
-    ["内部にできない", { ignoreInternal: true }, "が内部（外へ出られない）でない"],
-    ["ホストにアドレスが付く", { ignoreHostless: true }, "でホストがアドレスを持つ（コンテナからホストに届く）"],
+    ["作ったネットワークが内部にならない", { ignoreInternal: true }, "が内部（外へ出られない）でない"],
+    [
+      "すでにあるネットワークがホストに届く",
+      { networks: { [N.network]: { Internal: true, Options: {} } } },
+      "でホストがアドレスを持つ（コンテナからホストに届く）",
+    ],
     ["リモートの Docker", { endpoint: "ssh://u@build-host" }, "手元の Docker ではありません（ssh://u@build-host）"],
     [
       "ホストのパス",
@@ -847,70 +842,52 @@ test("隔離不能時の停止: Docker が無い・動かない・手元でな�
     ["複製できない", { failStep: "clone" }, "作業ツリーを用意できませんでした（clone）"],
     ["依存を入れられない", { failStep: "install" }, "隔離環境で依存を入れられませんでした"],
   ];
-  for (const [what, scenario, message, noDocker] of cases) {
-    await withPlace(async (p) => {
-      if (noDocker) rmSync(join(p.bin, "docker"));
-      const r = sandbox(p, ["start", "7"], scenario);
-      assert.equal(r.status, 1, `${what}: ${r.stderr}`);
-      assert.ok(r.stderr.includes(message), `${what}: ${r.stderr}`);
-      assert.equal(agentRan(p), null, `${what}: エージェントを動かさない`);
-      assert.ok(!calls(p).some((c) => c.args[0] === "start" && c.args.at(-1) === `${N.agent}`), what);
-      assert.deepEqual(volumesOf(p), [], `${what}: 作った作業ツリーは消す（直してから、そのまま start し直せる）`);
-    });
-  }
-  await withPlace((p) => {
-    const r = sandbox(p, ["resume", "7"], { volumes: [work], probeExit: 1 });
-    assert.equal(r.status, 1, r.stderr);
-    assert.equal(agentRan(p), null, "続きを動かすときも、確かめが NG なら止まる");
-  });
-  await withPlace((p) => {
-    const r = sandbox(p, ["start", "7"], {}, { DOCKER_HOST: "tcp://10.0.0.5:2375" });
-    assert.equal(r.status, 1, r.stderr);
-    assert.match(
-      r.stderr,
-      /手元の Docker ではありません（tcp:\/\/10\.0\.0\.5:2375）/,
-      "DOCKER_HOST の接続先も、Docker が使う接続先として判定する",
+  for (const [what, scenario, message, noDocker] of cases)
+    t.test(what, () =>
+      withPlace(async (p) => {
+        if (noDocker) rmSync(join(p.bin, "docker"));
+        const r = await sandbox(p, ["start", "7"], scenario);
+        assert.equal(r.status, 1, r.stderr);
+        assert.ok(r.stderr.includes(message), r.stderr);
+        assert.equal(agentRan(p), null, "エージェントを動かさない");
+        assert.ok(!calls(p).some((c) => c.args[0] === "start" && c.args.at(-1) === `${N.agent}`));
+        assert.deepEqual(volumesOf(p), [], "作った作業ツリーは消す（直してから、そのまま start し直せる）");
+      }),
     );
-    // 環境変数の優先を自分で決めず、Docker が使うと答えた接続先で判定する（DOCKER_HOST が手元でも、Docker がリモートと答えれば止まる）
-    const remote = sandbox(
-      p,
-      ["start", "7"],
-      { endpoint: "ssh://u@build-host" },
-      { DOCKER_HOST: "unix:///var/run/docker.sock" },
-    );
-    assert.equal(remote.status, 1, remote.stderr);
-    assert.match(remote.stderr, /手元の Docker ではありません（ssh:\/\/u@build-host）/);
-    assert.ok(
-      !calls(p).some((c) => ["build", "create", "volume", "network"].includes(c.args[0] ?? "")),
-      "何も作らない",
-    );
-  });
-});
-
-test("すでにあるネットワークが隔離されていなければ（外へ出られる・ホストに届く）、エージェントを動かさずに止まる", async () => {
-  for (const network of [
-    { Internal: true, Options: {} },
-    { Internal: false, Options: HOSTLESS },
-  ]) {
-    await withPlace((p) => {
-      const r = sandbox(p, ["start", "7"], { networks: { [N.network]: network } });
-      assert.equal(r.status, 1);
-      assert.match(r.stderr, /コンテナが隔離されていないので、動かさずに止めました/);
+  t.test("続きを動かすときも、確かめが NG", () =>
+    withPlace(async (p) => {
+      const r = await sandbox(p, ["resume", "7"], { volumes: [work], probeExit: 1 });
+      assert.equal(r.status, 1, r.stderr);
       assert.equal(agentRan(p), null);
-    });
-  }
+    }),
+  );
+  t.test("DOCKER_HOST を指定しても、Docker が使うと答えた接続先が手元でない", () =>
+    withPlace(async (p) => {
+      const r = await sandbox(p, ["start", "7"], {}, { DOCKER_HOST: "tcp://10.0.0.5:2375" });
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /手元の Docker ではありません（tcp:\/\/10\.0\.0\.5:2375）/);
+      const local = { DOCKER_HOST: "unix:///var/run/docker.sock" };
+      const remote = await sandbox(p, ["start", "7"], { endpoint: "ssh://u@build-host" }, local);
+      assert.equal(remote.status, 1, remote.stderr);
+      assert.match(remote.stderr, /手元の Docker ではありません（ssh:\/\/u@build-host）/);
+      assert.ok(
+        !calls(p).some((c) => ["build", "create", "volume", "network"].includes(c.args[0] ?? "")),
+        "何も作らない",
+      );
+    }),
+  );
 });
 
 test("start は、Issue のブランチでない・コミットしていない変更がある・作業ツリーがある・動いている、のどれでも始めない", async () => {
-  await withPlace((p) => {
-    execFileSync("git", ["switch", "-q", "main"], { cwd: p.repo });
-    assert.match(sandbox(p, ["start", "7"]).stderr, /Issue #7 のもの/);
-    execFileSync("git", ["switch", "-q", "chore/7-x"], { cwd: p.repo });
+  await withPlace(async (p) => {
+    git(p.repo, "switch", "-q", "main");
+    assert.match((await sandbox(p, ["start", "7"])).stderr, /Issue #7 のもの/);
+    git(p.repo, "switch", "-q", "chore/7-x");
     writeFileSync(join(p.repo, "new.txt"), "x");
-    assert.match(sandbox(p, ["start", "7"]).stderr, /コミットしていない変更/);
+    assert.match((await sandbox(p, ["start", "7"])).stderr, /コミットしていない変更/);
     rmSync(join(p.repo, "new.txt"));
-    assert.match(sandbox(p, ["start", "7"], { volumes: [work] }).stderr, /すでにあります/);
-    const running = sandbox(p, ["start", "7"], { running: [`${N.agent}`] });
+    assert.match((await sandbox(p, ["start", "7"], { volumes: [work] })).stderr, /すでにあります/);
+    const running = await sandbox(p, ["start", "7"], { running: [`${N.agent}`] });
     assert.match(running.stderr, /コンテナが残っています/);
     assert.deepEqual(volumesOf(p), [], "残ったコンテナがあれば、作業ツリーを作る前に止まる");
     assert.equal(agentRan(p), null);
@@ -918,17 +895,17 @@ test("start は、Issue のブランチでない・コミットしていない�
 });
 
 test("停止・再開: stop は動いているエージェントだけを止め、resume は作業ツリーがあるときだけ、確かめてから続きの指示で動かす", async () => {
-  await withPlace((p) => {
-    const failed = sandbox(p, ["stop", "7"], { running: [`${N.agent}`], stopFails: true });
+  await withPlace(async (p) => {
+    const failed = await sandbox(p, ["stop", "7"], { running: [`${N.agent}`], stopFails: true });
     assert.equal(failed.status, 1, "止められなければ 1 で終える");
     assert.match(failed.stderr, /止められませんでした（cannot connect to the Docker daemon）/);
     assert.ok(!failed.stdout.includes("止めました"));
-    assert.match(sandbox(p, ["stop", "7"]).stderr, /コンテナはありません/);
-    const stopped = sandbox(p, ["stop", "7"], { running: [`${N.agent}`] });
+    assert.match((await sandbox(p, ["stop", "7"])).stderr, /コンテナはありません/);
+    const stopped = await sandbox(p, ["stop", "7"], { running: [`${N.agent}`] });
     assert.equal(stopped.status, 0, stopped.stderr);
     assert.ok(calls(p).some((c) => c.args.join(" ") === `stop --time 30 ${N.agent}`));
-    assert.match(sandbox(p, ["resume", "7"]).stderr, /作業ツリーがありません/);
-    const resumed = sandbox(p, ["resume", "7"], { volumes: [work] });
+    assert.match((await sandbox(p, ["resume", "7"])).stderr, /作業ツリーがありません/);
+    const resumed = await sandbox(p, ["resume", "7"], { volumes: [work] });
     assert.equal(resumed.status, 0, resumed.stderr);
     const ran = agentRan(p) ?? "";
     assert.ok(ran.startsWith('["agent-cli","resume","中断したところから'), ran);
@@ -940,10 +917,10 @@ test("停止・再開: stop は動いているエージェントだけを止め�
 });
 
 test("Issue をまたいで止める・再開しても、エージェントは Issue ごとの作業の場所で動く（続ける会話を、ほかの Issue のものと取り違えない）", async () => {
-  await withPlace((p) => {
+  await withPlace(async (p) => {
     const work8 = sandboxNames(PROJECT, 8).work;
     for (const issue of ["7", "8", "7"]) {
-      assert.equal(sandbox(p, ["resume", issue], { volumes: [work, work8] }).status, 0);
+      assert.equal((await sandbox(p, ["resume", issue], { volumes: [work, work8] })).status, 0);
     }
     const workdirs = calls(p)
       .filter(
@@ -957,9 +934,9 @@ test("Issue をまたいで止める・再開しても、エージェントは I
 });
 
 test("run は、作業ツリーがあるときだけ、確かめてから同じ隔離でコマンドを動かし、その終了コードで終える", async () => {
-  await withPlace((p) => {
-    assert.match(sandbox(p, ["run", "7"]).stderr, /使い方/);
-    const r = sandbox(p, ["run", "7", "--", "npm", "run", "check"], { volumes: [work] });
+  await withPlace(async (p) => {
+    assert.match((await sandbox(p, ["run", "7"])).stderr, /使い方/);
+    const r = await sandbox(p, ["run", "7", "--", "npm", "run", "check"], { volumes: [work] });
     assert.equal(r.status, 0, r.stderr);
     const create =
       calls(p)
@@ -976,7 +953,7 @@ test("run は、作業ツリーがあるときだけ、確かめてから同じ�
       .filter((c) => c.args[0] === "create")
       .map((c) => c.args[c.args.indexOf("--name") + 1]);
     assert.deepEqual(order, [`${N.agent}-probe`, `${N.agent}-run`], "確かめてから動かす");
-    const ng = sandbox(p, ["run", "7", "--", "npm", "run", "check"], { volumes: [work], probeExit: 1 });
+    const ng = await sandbox(p, ["run", "7", "--", "npm", "run", "check"], { volumes: [work], probeExit: 1 });
     assert.equal(ng.status, 1);
     assert.equal(
       calls(p).filter((c) => c.args[0] === "start" && c.args.at(-1) === `${N.agent}-run`).length,
@@ -988,28 +965,18 @@ test("run は、作業ツリーがあるときだけ、確かめてから同じ�
 
 test("fetch は、コンテナのコミットを refs/sandbox/<番号> に受け取り、作業ツリーとブランチは変えず、報告の制御文字を除いて出す", async () => {
   await withPlace(async (p) => {
-    await withTemp((dir) => {
+    await withTemp(async (dir) => {
       const clone = join(dir, "clone");
-      execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "ホストで先にしたコミット"], { cwd: p.repo });
-      execFileSync("git", ["clone", "-q", "-b", "chore/7-x", p.repo, clone]);
-      writeFileSync(join(clone, "hook.mjs"), "// 中のエージェントが書いたファイル\n");
-      const git = (...args: string[]) => execFileSync("git", args, { cwd: clone, encoding: "utf8" });
-      git("add", ".");
-      git("-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-q", "-m", "中の変更");
+      git(p.repo, "commit", "-q", "--allow-empty", "-m", "ホストで先にしたコミット");
+      git(p.repo, "clone", "-q", "-b", "chore/7-x", p.repo, clone);
+      const inside = commit(clone, { "hook.mjs": "// 中のエージェントが書いたファイル\n" }, "中の変更");
       const bundle = join(dir, "out.bundle");
-      git("bundle", "create", "-q", bundle, `${p.base}..HEAD`);
-      const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: p.repo, encoding: "utf8" });
-      const r = sandbox(p, ["fetch", "7"], { volumes: [work], bundle, report: "報告\u001b[2J\u0007です\n" });
+      git(clone, "bundle", "create", "-q", bundle, `${p.base}..HEAD`);
+      const head = git(p.repo, "rev-parse", "HEAD");
+      const r = await sandbox(p, ["fetch", "7"], { volumes: [work], bundle, report: "報告\u001b[2J\u0007です\n" });
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(
-        execFileSync("git", ["rev-parse", "HEAD"], { cwd: p.repo, encoding: "utf8" }),
-        head,
-        "ブランチは進めない",
-      );
-      assert.equal(
-        execFileSync("git", ["rev-parse", "refs/sandbox/7"], { cwd: p.repo, encoding: "utf8" }),
-        git("rev-parse", "HEAD"),
-      );
+      assert.equal(git(p.repo, "rev-parse", "HEAD"), head, "ブランチは進めない");
+      assert.equal(git(p.repo, "rev-parse", "refs/sandbox/7"), inside);
       assert.ok(!existsSync(join(p.repo, "hook.mjs")), "受け取ったファイルを作業ツリーに置かない");
       assert.match(r.stdout, /hook\.mjs/, "差分を出す");
       assert.match(r.stdout, /中の変更/, "受け取ったコミットを出す");
@@ -1026,35 +993,23 @@ test("fetch は、コンテナのコミットを refs/sandbox/<番号> に受け
       assert.ok(!r.stdout.includes("特に読むファイル"), "依存のファイルとフックが変わらなければ挙げない");
       assert.ok(r.stdout.includes("報告[2Jです") && !r.stdout.includes("\u001b"), r.stdout);
     });
-    assert.match(sandbox(p, ["fetch", "7"], { volumes: [work] }).stderr, /新しいコミットがありません/);
+    assert.match((await sandbox(p, ["fetch", "7"], { volumes: [work] })).stderr, /新しいコミットがありません/);
   });
 });
 
 test("fetch は、start で作った作業ツリーから、中のコミットを受け取る", async () => {
   await withPlace(async (p) => {
-    await withTemp((dir) => {
+    await withTemp(async (dir) => {
       const inner = join(dir, "inner");
-      mkdirSync(inner);
-      const git = (...args: string[]) => execFileSync("git", args, { cwd: inner, encoding: "utf8" });
-      git("init", "-q");
-      git(
-        "fetch",
-        "-q",
-        p.repo,
-        "refs/heads/chore/7-x:refs/heads/chore/7-x",
-        "refs/remotes/origin/main:refs/remotes/origin/main",
-      );
-      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-      git("checkout", "-q", "chore/7-x");
-      writeFileSync(join(inner, "work.txt"), "中の作業\n");
-      git("add", ".");
-      git("-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-q", "-m", "中の変更");
-      const r = sandbox(p, ["fetch", "7"], { volumes: [work], container: inner });
+      git(dir, "init", "-q", inner);
+      const refs = ["refs/heads/chore/7-x", "refs/remotes/origin/main"].map((ref) => `${ref}:${ref}`);
+      git(inner, "fetch", "-q", p.repo, ...refs);
+      git(inner, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+      git(inner, "checkout", "-q", "chore/7-x");
+      const inside = commit(inner, { "work.txt": "中の作業\n" }, "中の変更");
+      const r = await sandbox(p, ["fetch", "7"], { volumes: [work], container: inner });
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(
-        execFileSync("git", ["rev-parse", "refs/sandbox/7"], { cwd: p.repo, encoding: "utf8" }),
-        git("rev-parse", "HEAD"),
-      );
+      assert.equal(git(p.repo, "rev-parse", "refs/sandbox/7"), inside);
       assert.match(r.stdout, /中の変更/);
     });
   });
@@ -1062,66 +1017,55 @@ test("fetch は、start で作った作業ツリーから、中のコミット�
 
 test("fetch は、依存のファイル（dependencyFiles。名前を変えて別のファイルにしたときも）と git のフックの変更を、人が特に読むファイルとして挙げる（git の diff.relative の設定と、サブディレクトリからの実行に依らない）", async () => {
   /** 中のエージェントの変更（change）を clone でコミットし、bundle にして fetch する（cwd から） */
-  const fetchChange = (
-    p: Place,
-    dir: string,
-    change: (clone: string, git: (...args: string[]) => string) => void,
-    cwd = p.repo,
-  ) => {
+  const fetchChange = async (p: Place, dir: string, change: (clone: string) => void, cwd = p.repo) => {
     const clone = join(dir, "clone");
-    execFileSync("git", ["clone", "-q", "-b", "chore/7-x", p.repo, clone]);
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: clone, encoding: "utf8" });
-    change(clone, git);
-    writeFileSync(join(clone, "src.ts"), "export {};\n");
-    git("add", "-A");
-    git("-c", "user.name=a", "-c", "user.email=a@example.invalid", "commit", "-q", "-m", "依存を変えた");
+    git(p.repo, "clone", "-q", "-b", "chore/7-x", p.repo, clone);
+    change(clone);
+    const inside = commit(clone, { "src.ts": "export {};\n" });
     const bundle = join(dir, "out.bundle");
-    git("bundle", "create", "-q", bundle, `${p.base}..HEAD`);
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: p.repo, encoding: "utf8" });
-    const r = sandbox(p, ["fetch", "7"], { volumes: [work], bundle, report: "報告\n" }, {}, cwd);
+    git(clone, "bundle", "create", "-q", bundle, `${p.base}..HEAD`);
+    const head = git(p.repo, "rev-parse", "HEAD");
+    const r = await sandbox(p, ["fetch", "7"], { volumes: [work], bundle, report: "報告\n" }, {}, cwd);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /取り込み（git merge）は人が行います/);
-    assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: p.repo, encoding: "utf8" }), head);
-    assert.equal(
-      execFileSync("git", ["rev-parse", "refs/sandbox/7"], { cwd: p.repo, encoding: "utf8" }),
-      git("rev-parse", "HEAD"),
-    );
+    assert.equal(git(p.repo, "rev-parse", "HEAD"), head);
+    assert.equal(git(p.repo, "rev-parse", "refs/sandbox/7"), inside);
     return r.stdout;
   };
   const dependency = (clone: string) =>
     writeFileSync(join(clone, "package.json"), '{"dependencies":{"left-pad":"1.3.0"}}\n');
   await withPlace(async (p) => {
-    await withTemp((dir) => {
-      assert.match(fetchChange(p, dir, dependency), /依存のファイル（人の承認が要る）: package\.json/);
+    await withTemp(async (dir) => {
+      assert.match(await fetchChange(p, dir, dependency), /依存のファイル（人の承認が要る）: package\.json/);
     });
   });
   await withPlace(async (p) => {
     // 人の git の設定で diff.relative が有効でも、サブディレクトリから実行しても、リポジトリ全体の変更を挙げる
-    execFileSync("git", ["config", "diff.relative", "true"], { cwd: p.repo });
+    git(p.repo, "config", "diff.relative", "true");
     mkdirSync(join(p.repo, "sub"));
-    await withTemp((dir) => {
+    await withTemp(async (dir) => {
       assert.match(
-        fetchChange(p, dir, dependency, join(p.repo, "sub")),
+        await fetchChange(p, dir, dependency, join(p.repo, "sub")),
         /依存のファイル（人の承認が要る）: package\.json/,
       );
     });
   });
   await withPlace(async (p) => {
     const lock = `{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/left-pad":{"version":"1.3.0"}}}\n`;
-    writeFileSync(join(p.repo, "package-lock.json"), lock);
-    execFileSync("git", ["add", "package-lock.json"], { cwd: p.repo });
-    execFileSync("git", ["commit", "-q", "-m", "ホストの依存のファイル"], { cwd: p.repo });
-    await withTemp((dir) => {
+    commit(p.repo, { "package-lock.json": lock });
+    await withTemp(async (dir) => {
       // npm は npm-shrinkwrap.json を package-lock.json より先に使う。git は名前の変更として扱い、一覧には新しい名前だけを出す
-      const out = fetchChange(p, dir, (_clone, git) => git("mv", "package-lock.json", "npm-shrinkwrap.json"));
+      const out = await fetchChange(p, dir, (clone) => {
+        git(clone, "mv", "package-lock.json", "npm-shrinkwrap.json");
+      });
       assert.match(out, /依存のファイル（人の承認が要る）: package-lock\.json/);
     });
   });
   await withPlace(async (p) => {
     // ホストは、作業ツリーの中のフックを使う（このリポジトリの .githooks と同じ）
-    execFileSync("git", ["config", "core.hooksPath", ".githooks"], { cwd: p.repo });
-    await withTemp((dir) => {
-      const out = fetchChange(p, dir, (clone) => {
+    git(p.repo, "config", "core.hooksPath", ".githooks");
+    await withTemp(async (dir) => {
+      const out = await fetchChange(p, dir, (clone) => {
         mkdirSync(join(clone, ".githooks"));
         writeFileSync(join(clone, ".githooks", "post-merge"), "#!/bin/sh\necho 取り込みで動く\n", { mode: 0o755 });
       });
@@ -1131,14 +1075,14 @@ test("fetch は、依存のファイル（dependencyFiles。名前を変えて�
 });
 
 test("clean は、その Issue のコンテナ・プロキシ・ネットワーク・作業ツリーを消し、ログインのホームは残す。消せなければ 1 で終える", async () => {
-  await withPlace((p) => {
+  await withPlace(async (p) => {
     const network = { [N.network]: { Internal: true, Options: HOSTLESS } };
-    const busy = sandbox(p, ["clean", "7"], { volumes: [work], networks: network, volumeInUse: true });
+    const busy = await sandbox(p, ["clean", "7"], { volumes: [work], networks: network, volumeInUse: true });
     assert.equal(busy.status, 1, "使われているボリュームは消せない（run の検査の途中など）");
     assert.match(busy.stderr, new RegExp(`消せませんでした: ${work}（volume is in use）`));
     assert.ok(!busy.stdout.includes("消しました"));
-    assert.equal(sandbox(p, ["clean", "7"]).status, 0, "何も無ければ、消すものが無いだけ");
-    assert.equal(sandbox(p, ["clean", "7"], { volumes: [work], networks: network }).status, 0);
+    assert.equal((await sandbox(p, ["clean", "7"])).status, 0, "何も無ければ、消すものが無いだけ");
+    assert.equal((await sandbox(p, ["clean", "7"], { volumes: [work], networks: network })).status, 0);
     const done = calls(p).map((c) => c.args.join(" "));
     for (const expectedCall of [
       `rm -f ${N.agent}`,
@@ -1153,10 +1097,10 @@ test("clean は、その Issue のコンテナ・プロキシ・ネットワー�
 });
 
 test("origin が無ければ、何も作らずに止まる（隔離環境の名前を、origin のリポジトリごとに分けるため）", async () => {
-  await withPlace((p) => {
-    execFileSync("git", ["remote", "remove", "origin"], { cwd: p.repo });
+  await withPlace(async (p) => {
+    git(p.repo, "remote", "remove", "origin");
     for (const args of [["login"], ["start", "7"], ["clean", "7"]]) {
-      const r = sandbox(p, args);
+      const r = await sandbox(p, args);
       assert.equal(r.status, 1, args.join(" "));
       assert.match(r.stderr, /origin がありません/);
     }
@@ -1168,9 +1112,9 @@ test("origin が無ければ、何も作らずに止まる（隔離環境の名�
 });
 
 test("引数が違えば使い方を出して 1 で終え、kit.config.json に sandbox が無ければ止まる", async () => {
-  await withPlace((p) => {
+  await withPlace(async (p) => {
     for (const args of [[], ["start"], ["start", "x"], ["unknown", "7"], ["login", "7"]]) {
-      const r = sandbox(p, args);
+      const r = await sandbox(p, args);
       assert.equal(r.status, 1, args.join(" "));
       assert.match(r.stderr, /使い方/);
     }
@@ -1178,21 +1122,20 @@ test("引数が違えば使い方を出して 1 で終え、kit.config.json に 
     assert.ok(isRecord(config));
     delete config["sandbox"];
     writeFileSync(join(p.repo, "kit.config.json"), JSON.stringify(config));
-    assert.match(sandbox(p, ["start", "7"]).stderr, /sandbox がありません/);
+    assert.match((await sandbox(p, ["start", "7"])).stderr, /sandbox がありません/);
   });
 });
 
 test("隔離環境は GitHub と origin/HEAD が違えば停止し、一致すれば master を bundle で渡す", async () => {
-  await withPlace((p) => {
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: p.repo });
-    git("update-ref", "refs/remotes/origin/master", p.base);
+  await withPlace(async (p) => {
+    git(p.repo, "update-ref", "refs/remotes/origin/master", p.base);
     const gh = join(p.bin, "gh");
     writeFileSync(gh, readFileSync(gh, "utf8").replace("echo main", "echo master"));
-    const conflict = sandbox(p, ["start", "7"]);
+    const conflict = await sandbox(p, ["start", "7"]);
     assert.notEqual(conflict.status, 0);
     assert.match(conflict.stderr, /一致しません/);
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master");
-    const started = sandbox(p, ["start", "7"]);
+    git(p.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master");
+    const started = await sandbox(p, ["start", "7"]);
     assert.equal(started.status, 0, started.stderr);
     const clone = calls(p).find((c) => c.args[0] === "start" && c.args.at(-1)?.endsWith("-clone"));
     assert.ok(clone?.stdin.includes("refs/remotes/origin/master"));

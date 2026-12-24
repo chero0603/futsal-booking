@@ -1,10 +1,11 @@
 // 単体テストで使う設定と会員。上書きしたい項目だけ渡す
 import assert from "node:assert/strict";
-import { z } from "zod";
+import type { z } from "zod";
 import type { AppConfig } from "../src/config.ts";
 import { judge, judgeAll, type Limit, type ThrottleRow, type Verdict } from "../src/domain/throttle.ts";
 import type { Member } from "../src/domain/member.ts";
 import type { Connect } from "../src/infra/smtp.ts";
+import { env } from "./env.ts";
 
 /** 本番に近い設定（メールは SES、LINE・Google あり） */
 export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
@@ -52,8 +53,6 @@ export function shaped<T>(shape: z.ZodType, value: T): T {
 
 /** サーバーの時刻帯を変えながら run を動かし、[時刻帯, 結果] の並びを返す */
 export function inEachTimeZone<T>(run: () => T): [string, T][] {
-  // process は Workers の型で any になっているので、使う形を書いて受け取る（test/codex-review.test.ts と同じ）
-  const { env } = z.custom<{ env: Record<string, string | undefined> }>().parse(globalThis.process);
   const before = env["TZ"];
   try {
     return ["UTC", "Asia/Tokyo", "America/Los_Angeles", "Pacific/Kiritimati"].map((zone) => {

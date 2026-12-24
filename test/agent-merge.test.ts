@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { parseKitConfig } from "../kit/config.ts";
 import { agentReviewDescription, localTestDescription } from "../kit/gate.ts";
+import { env } from "./env.ts";
+import { runAsync } from "./kit.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const head = "a".repeat(40);
@@ -19,18 +21,16 @@ test("拒否設定に前方ワイルドカードを置かない", () => {
     assert.doesNotMatch(readFileSync(join(root, path), "utf8"), /"Bash\(\*/);
 });
 
-/** フックの答え。止めたら deny（3 つの CLI が理由を出せる JSON）、通したら allow、それ以外は終了コード */
-const decide = (r: { status: number | null; stdout: string }) =>
-  r.status !== 0 ? `exit ${r.status}` : /"permissionDecision":"deny"/.test(r.stdout) ? "deny" : "allow";
-
-test("AI のフックは直接マージ・合格の手書き・本番操作を止め、共通コマンドは通す", () => {
-  const hook = (command: string, tool = "Bash") =>
-    decide(
-      spawnSync("node", [join(root, ".claude/hooks/merge-gate.mjs")], {
-        input: JSON.stringify({ tool_name: tool, tool_input: { command } }),
-        encoding: "utf8",
-      }),
-    );
+test("AI のフックは直接マージ・合格の手書き・本番操作を止め、共通コマンドは通す", { concurrency: true }, (t) => {
+  /** フックに input を渡し、止める（deny。3 つの CLI が理由を出せる JSON で答える）か、通す（allow）かを確かめる */
+  const check = (decision: "deny" | "allow", input: string) => {
+    t.test(`${decision}: ${input}`, async () => {
+      const r = await runAsync("node", [join(root, ".claude/hooks/merge-gate.mjs")], { input });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(/"permissionDecision":"deny"/.test(r.stdout) ? "deny" : "allow", decision);
+    });
+  };
+  const shell = (command: string) => JSON.stringify({ tool_name: "Bash", tool_input: { command } });
   for (const cmd of [
     "gh pr merge 9 --squash --match-head-commit " + head,
     "gh pr -R o/r merge 9",
@@ -111,23 +111,16 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "git commit -m 'ok' && git push origin main",
     "git commit -F - <<EOF\nx\nEOF\ngit commit -n",
   ])
-    assert.equal(hook(cmd), "deny", cmd);
-  assert.equal(hook("", "mcp__github__merge_pull_request"), "deny");
-  const raw = (payload: object | string) =>
-    decide(
-      spawnSync("node", [join(root, ".claude/hooks/merge-gate.mjs")], {
-        input: typeof payload === "string" ? payload : JSON.stringify(payload),
-        encoding: "utf8",
-      }),
-    );
-  assert.equal(raw({ tool_name: "TaskStop", tool_input: { task_id: "b1" } }), "allow");
-  assert.equal(raw({ tool_name: "Bash", tool_input: {} }), "deny");
-  assert.equal(raw("読めない入力"), "deny");
-  assert.equal(hook("node kit/merge.mjs 9 " + head), "allow");
-  assert.equal(hook("git status"), "allow");
-  assert.equal(hook("gh pr view 9 --json mergeable,mergeCommit"), "allow");
-  assert.equal(hook("gh pr list --search merge"), "allow");
+    check("deny", shell(cmd));
+  check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
+  check("deny", JSON.stringify({ tool_name: "Bash", tool_input: {} }));
+  check("deny", "読めない入力");
+  check("allow", JSON.stringify({ tool_name: "TaskStop", tool_input: { task_id: "b1" } }));
   for (const cmd of [
+    "node kit/merge.mjs 9 " + head,
+    "git status",
+    "gh pr view 9 --json mergeable,mergeCommit",
+    "gh pr list --search merge",
     "git commit -F - <<'END'\nwrangler dev\nwrangler d1 delete\nEND",
     "python <<'PY'\nprint('gh pr merge --no-verify')\nPY",
     'git commit -m "wrangler dev" | head -n 5',
@@ -151,13 +144,13 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "node -p 'process.env.NODE_ENV'",
     "npm run dev:isolated",
   ])
-    assert.equal(hook(cmd), "allow", cmd);
+    check("allow", shell(cmd));
 });
 
 // git・gh の呼び出しをすべて差し替え、マージまで到達した場合だけ引数を出力する。
 const mock = `
 const cp=require("node:child_process");
-const [mode, head, base, merged, local, review]=JSON.parse(require("node:fs").readFileSync(__dirname+"/args.json","utf8"));
+const [mode, head, base, merged, local, review]=JSON.parse(process.env.MOCK);
 const audit = process.argv.includes("--audit");
 const ok={status:"completed",conclusion:"success"};
 const number=9;
@@ -219,34 +212,26 @@ cp.execFileSync=(cmd,args)=>{
 require("node:module").syncBuiltinESMExports();
 `;
 
-test("フックが無くても最新の審査・検査・PR CI が揃うまでマージせず、main でも照合する", (t) => {
+test("フックが無くても最新の審査・検査・PR CI が揃うまでマージせず、main でも照合する", { concurrency: true }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "merge-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const stub = join(dir, "mock.cjs");
   writeFileSync(stub, mock);
-  const invoke = (mode: string, audit = false) => {
-    writeFileSync(
-      join(dir, "args.json"),
-      JSON.stringify([
-        mode,
-        head,
-        base,
-        merged,
-        localTestDescription(base, mode === "master" ? "master" : "main"),
-        agentReviewDescription(createHash("sha256").update("reviewed").digest("hex")),
-      ]),
-    );
-    return spawnSync(
-      "node",
-      ["--require", stub, join(root, "kit/merge.mjs"), ...(audit ? ["--audit", base, merged] : ["9", head])],
-      { cwd: dir, encoding: "utf8" },
-    );
+  const invoke = (mode: string, ...args: string[]) => {
+    const local = localTestDescription(base, mode === "master" ? "master" : "main");
+    const review = agentReviewDescription(createHash("sha256").update("reviewed").digest("hex"));
+    return runAsync("node", ["--require", stub, join(root, "kit/merge.mjs"), ...args], {
+      cwd: dir,
+      env: { ...env, MOCK: JSON.stringify([mode, head, base, merged, local, review]) },
+    });
   };
-  for (const mode of ["pass", "master", "merged", "retry-ci", "retry-decisions"]) {
-    const r = invoke(mode);
-    assert.equal(r.status, 0, mode + r.stderr);
-    assert.equal(r.stdout.trim(), `MERGE pr merge 9 --repo o/r --squash --match-head-commit ${head}`);
-  }
+  const passing = ["pass", "master", "merged", "retry-ci", "retry-decisions"];
+  for (const mode of passing)
+    t.test(`マージする: ${mode}`, async () => {
+      const r = await invoke(mode, "9", head);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), `MERGE pr merge 9 --repo o/r --squash --match-head-commit ${head}`);
+    });
   for (const mode of [
     "old-target",
     "missing-title",
@@ -271,22 +256,19 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "skip-decisions",
     "offline",
     "race",
-  ]) {
-    const r = invoke(mode);
-    assert.equal(r.status, 1, mode);
-    assert.doesNotMatch(r.stdout, /MERGE/, mode);
-  }
+  ])
+    t.test(`マージしない: ${mode}`, async () => {
+      const r = await invoke(mode, "9", head);
+      assert.equal(r.status, 1);
+      assert.doesNotMatch(r.stdout, /MERGE/);
+    });
   for (const mode of [
-    "pass",
-    "merged",
-    "retry-ci",
-    "retry-decisions",
+    ...passing,
     "old-target",
     "missing-title",
     "conflict",
     "unknown",
     "wrong-base",
-    "master",
     "direct",
     "local-test",
     // 手元で確かめたあと、マージされるまでに別の PR が main に入った
@@ -298,15 +280,12 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "skip",
     "missing-decisions",
     "skip-decisions",
-  ]) {
-    const r = invoke(mode, true);
-    assert.equal(
-      r.status,
-      ["pass", "master", "merged", "retry-ci", "retry-decisions"].includes(mode) ? 0 : 1,
-      mode + r.stderr,
-    );
-    assert.doesNotMatch(r.stdout, /MERGE/);
-  }
+  ])
+    t.test(`main の照合: ${mode}`, async () => {
+      const r = await invoke(mode, "--audit", base, merged);
+      assert.equal(r.status, passing.includes(mode) ? 0 : 1, r.stderr);
+      assert.doesNotMatch(r.stdout, /MERGE/);
+    });
 });
 
 test("PR・main の検査と両エージェントのフックを登録する", () => {

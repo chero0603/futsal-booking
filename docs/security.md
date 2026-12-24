@@ -1,29 +1,6 @@
 # 登録・認証の守り
 
-会員の画面と URL と、会員登録・認証の流れを情報漏えいの観点で調べた結果です（索引は `README.md`）。
-
-## 画面と URL
-
-| URL | 内容 |
-| --- | --- |
-| `/`、`/area/*`、`/near`、`/search` | お客さんが施設をさがす画面（`docs/security-booking.md`） |
-| `/login` | ログイン・会員登録（メールアドレスの欄と、LINE・Google・パスキーのボタン） |
-| `/login/email/code` | メールアドレスでのログインの、確認コードの入力（会員がいなければ、会員を作らずに `/signup` へ。予約の途中なら、登録もせずに予約へ） |
-| `/signup`、`/signup/verify`、`/signup/resend`、`/signup/cancel` | 新規登録（必須の情報の入力、メールアドレスの確認コードとその再送、登録をやめる）。会員は、そろって確かめられた時点で作る |
-| `/mypage/public-profile`、`/signup/icon` | 本人のユーザーネームの変更と、アイコンの設定・変更・削除 |
-| `/icons/{キー}.webp` | アイコンの画像（推測できない URL。ログインしていなくても見える） |
-| `/mypage`、`/mypage/customer` | マイページとお客様情報の編集（編集は本人確認つき） |
-| `/link/{line\|google}`、`/unlink/{line\|google}` | ログイン方法の追加・解除（本人確認つき） |
-| `/passkeys/add`、`/passkeys/{id}/delete` | パスキーの登録・削除（本人確認つき） |
-| `/email/change` | メールアドレスの登録・変更（本人確認つき） |
-| `/account/delete` | 退会（本人確認つき） |
-| `/help/recovery` | メールアドレス・電話番号が使えなくなった方への案内（ログインしていなくても開ける。ログイン画面からリンク） |
-| `/reauth` | 本人確認 |
-| `/api/me` | ログイン中の会員の情報（JSON。未ログインは 401）。ユーザーネーム・メールアドレスと、任意の項目（アイコンの URL（`iconUrl`）・氏名とその読み（セイ・メイ）・電話番号。無ければ `null`）を含む |
-| `/api/auth/*` | Better Auth（OAuth のコールバック、パスキーなど） |
-| `/admin/*` | サービス管理者の画面（`docs/security-admin.md`） |
-| `/staff/*` | 施設のスタッフの画面（`docs/security-staff.md`） |
-| `/f/*`、`/reservations/*` | お客さんが見る施設のページと、予約の一覧（`docs/security-booking.md`） |
+会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、お客さんが施設をさがして予約する画面は `docs/security-booking.md` にあります。
 
 ## 登録・認証の守り
 
@@ -79,7 +56,7 @@
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
 | `GET` `POST` `/account/delete` | なし | 確認の画面（これからの予約があれば、退会できないことの案内）、`/login?done=deleted` | 退会成功後、削除前の確認済みアドレスへ退会完了通知 | 記録（退会。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）を消す |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
-| `GET` `/api/me` | なし | ログイン中の本人の情報（JSON）。未ログインは 401 | なし | なし | なし |
+| `GET` `/api/me` | なし | ログイン中の本人の情報（JSON。ID・登録した日時・ユーザーネーム・メールアドレスと、確認済みか・アイコンの URL・氏名とその読み・電話番号。未設定の項目は `null`）。未ログインは 401 | なし | なし | なし |
 | `GET` `POST` `/api/auth/*` | Better Auth の API（下の表） | Better Auth の応答 | 新しい端末の通知（ログインのとき） | 記録（下の表）。5xx は共通の診断ログ | セッション・端末・登録の途中・Better Auth の state など |
 
 ### /api/auth で開いている API

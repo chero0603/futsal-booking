@@ -37,29 +37,17 @@
 
 | いつ | コマンド | すること |
 | --- | --- | --- |
-| 最初に1回（`package.json` が変わったときも） | `npm install` | 使うパッケージを入れる。`package.json` の `allowScripts` に載っていないパッケージがインストール時のスクリプトを持つと、どれも動かさずに止まる（人が許すか断るかを決めて書いてから入れ直す。`docs/setup.md` の「インストール時のスクリプトで止まったとき」） |
+| 最初に1回（`package.json` が変わったときも） | `npm install` | 使うパッケージを入れる（止まったら、`docs/setup.md` の「インストール時のスクリプトで止まったとき」） |
 | 開発するとき | `npm run dev` | アプリとメール受信箱（Mailpit）を起動する |
-| 開発中・コミット前 | `npm run check:fast` | 整形・lint・型・秘密情報を確認する。Stop フックでも実行する |
-| 単体テストを個別に実行するとき | `npm run test:unit -- test/mutation.test.ts` | 指定したファイルを実行する |
-| 全単体テストを実行するとき | `npm run check` | 静的検査・単体テスト・カバレッジを確認する |
-| 変更を確かめるとき | `npm test` | 整形・lint・型・単体テストと通しの確認（`docs/setup.md` の「確認」） |
+| 開発中・コミット前 | `npm run check:fast` | 整形・lint・型・秘密情報を確かめる。Stop フックでも実行する |
+| 全単体テストを実行するとき | `npm run check` | 静的検査・単体テスト・カバレッジを確かめる（内訳は `docs/setup.md` の「確認」） |
+| 変更を確かめるとき | `npm test` | `npm run check` と通しの確認 |
+| 重要な判定を変えてコミットした後 | `npm run mutation` | 変えた行に変異を当て、テストが見つけるかを確かめる。PR の `decisions` と同じ全体の検査は `node kit/run.mjs decisions`（`docs/upkeep.md`） |
 | PR をマージする前 | `npm run verify` | PR のブランチで `npm test` と secretlint を行い、合格を最新のコミットに `local-test` として記録する（`docs/dev-process.md` の「`main` を守っているものと、その限界」） |
-
-PR の `decisions` ジョブで重要な判定に変異を当てます。手元では `node scripts/measure-decisions.mjs` で同じ検査ができます。日曜 3:17（日本時間）の週次と手動の `mutation` は、同じ範囲をテストの逆順で測ります。前回の結果や変更量に関係なく、1回で重要判定の全体を確認します。周辺を含む変更行の調査には、コミット後に `npm run mutation` が使えます。範囲と限界は `docs/upkeep.md` にあります。
 
 ## main の検査が失敗したとき
 
-`main` の ci（検査の ci ジョブと、記録を照合する audit ジョブ）や週次の変異テストの失敗には、GitHub からのメールのほか、AI エージェントが `/issue-run` の最初で、Claude Code が週 1 回の定期の起動で気づいて起票します（#226）。人がすることは、その Issue の Priority を見て Todo に動かし、`/issue-run <番号>` を打つことだけです。`main` の ci が失敗している間は、AI エージェントは次の Issue に進まず、デプロイも止まります（`docs/production.md`）。PR の変異計測に失敗するとマージできません。週次の失敗は起票して追跡します。
-
-| 失敗したもの | AI エージェントが行う直し方 |
-| --- | --- |
-| ci ジョブ | 原因を直す PR をマージする。ネットワークなどの一時的な失敗なら流し直す |
-| audit ジョブ | 照合で止まったマージの差分を審査し直し、直す変更があれば PR にする。次のマージの audit が成功すれば、`main` は戻る |
-| 変異テスト | 生き残りにテストを足し、マージしたら手動実行で流し直す。時間切れ・取り消しも流し直す |
-
-## AI からのマージ
-
-AI エージェントは `node kit/merge.mjs <PR番号> <審査した40桁のSHA>` でマージします（手順は `/pr-merge` のスキル。指示は `AGENTS.md`）。Codex CLI と Copilot CLI でフックを効かせる最初の準備（信頼）は `docs/setup.md` にあります。直接マージの禁止はフックが有効な端末だけで働きます。GitHub の画面などからの操作で守れる範囲と限界は、`docs/dev-process.md` の「`main` を守っているものと、その限界」に書いています。
+`main` の ci（検査の ci ジョブと、記録を照合する audit ジョブ）の失敗には、GitHub からのメールのほか、AI エージェントが `/issue-run` の最初で、Claude Code が週 1 回の定期の起動で気づいて起票します（#226）。人がすることは、その Issue の Priority を見て Todo に動かし、`/issue-run <番号>` を打つことだけです（AI エージェントの直し方は `docs/upkeep.md` の「検査の復旧」）。`main` の ci が失敗している間は、AI エージェントは次の Issue に進まず、デプロイも止まります（`docs/production.md`）。
 
 ## ほかのプロジェクトの開発環境を整える
 
@@ -72,10 +60,10 @@ AI エージェントは `node kit/merge.mjs <PR番号> <審査した40桁のSHA
 | `docs/setup.md` | ローカルで動かす（最初の準備、秘密の値の置き場所、同じネットワークの端末から開く、パスキー）と、変更の確かめ方（`npm test`・`npm run check`）、マイグレーションの足し方 |
 | `docs/rules.md` | 業務ルールの正本（会員登録の流れ、設計書からの変更点・実装で決めたこと） |
 | `docs/booking.md` | 予約の業務ルールの正本（施設とコート、施設のさがし方、料金と営業時間、予約の受け方、スケジュール表、カレンダーと共有、前と同じ枠、イベント、名前の出し方、キャンセル料） |
-| `docs/security.md` | 画面と URL、登録・認証の守り（ルートごとの値・メール・ログ・Cookie、`/api/auth` で開いている API、観点ごとの守りとテスト、残る危険） |
-| `docs/security-admin.md` | サービス管理者の画面と URL、守り（ルートごとの値・メール・ログ・Cookie） |
-| `docs/security-staff.md` | 施設のスタッフの画面と URL、守り（ルートごとの値・メール・ログ・Cookie） |
-| `docs/security-booking.md` | お客さんが見る施設と予約の画面と URL、守り（同上） |
+| `docs/security.md` | 会員の登録・認証の守り（ルートごとの値・メール・ログ・Cookie、`/api/auth` で開いている API、観点ごとの守りとテスト、残る危険） |
+| `docs/security-admin.md` | サービス管理者の画面の守り（ルートごとの値・メール・ログ・Cookie） |
+| `docs/security-staff.md` | 施設のスタッフの画面の守り（ルートごとの値・メール・ログ・Cookie） |
+| `docs/security-booking.md` | お客さんが見る施設と予約の画面の守り（同上） |
 | `docs/production.md` | 本番環境に出す手順（人だけが行う）と運用メモ（お問い合わせを受けたときの手順） |
 | `docs/code-alerts.md` | 確認コードの送信と照合の計測（Workers Analytics Engine）と、公開前に人が作る異常の通知 |
 | `docs/login-monitor.md` | ログイン画面の外形監視（`monitor/`）の導入の判断、設定、受入試験と停止 |

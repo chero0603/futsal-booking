@@ -33,11 +33,13 @@ import {
   missingSettings,
   parseKitVersion,
   parseManifest,
+  projectOf,
   withoutOmitted,
 } from "../kit/export.ts";
 import { isRecord, parseKitConfig } from "../kit/config.ts";
 import { securityReviewFiles } from "../kit/gate.ts";
 import { reviewPlan } from "../kit/review-adapter.ts";
+import { commit, configWith, git } from "./kit.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const EXPORT = join(ROOT, "kit/export.mjs");
@@ -46,11 +48,7 @@ const json = (path: string): unknown => JSON.parse(read(path));
 
 /** このリポジトリの owner と名前（origin の URL から。gh を使わずに読む） */
 const [owner = "", repo = ""] =
-  /[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/
-    .exec(execFileSync("git", ["remote", "get-url", "origin"], { cwd: ROOT, encoding: "utf8" }).trim())
-    ?.slice(1) ?? [];
-/** 中核に混ざってはいけない語（このリポジトリの名前と owner、このアプリの道具） */
-const FORBIDDEN = [repo, owner, "wrangler", "npm "];
+  /[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/.exec(git(ROOT, "remote", "get-url", "origin"))?.slice(1) ?? [];
 
 /** dir の下のファイル（/ でつないだ相対パス） */
 const filesIn = (dir: string) =>
@@ -84,37 +82,154 @@ test("固有名を読めている（origin の URL から owner と名前を取�
   assert.ok(owner && repo, `owner=${owner} repo=${repo}`);
 });
 
-test("中核だけでも GitHub の流れを足しても、どのファイルにもこのリポジトリの名前・owner・wrangler・npm が無い", () => {
-  withTemp((dest) => {
-    const r = exportTo(dest);
-    assert.equal(r.status, 0, r.stderr);
-    assert.ok(existsSync(join(dest, "kit/run.mjs")), "kit/ を写す");
-    assert.ok(!existsSync(join(dest, "kit/codex-review.mjs")), "審査の流れを選ばなければ、Codex の審査を写さない");
-    assert.deepEqual(hits(dest, FORBIDDEN), []);
+/** プリセットの名前を、書き出しの引数にする */
+const presetArgs = (presets: readonly string[]) => presets.flatMap((name) => ["--preset", name]);
+
+/** プリセットを選んだときだけ写すファイル（代表のもの） */
+const PRESET_FILES = {
+  github: [
+    ".github/workflows/ci.yml",
+    ".github/pull_request_template.md",
+    ".github/ISSUE_TEMPLATE/task.yml",
+    ".githooks/pre-push",
+    ".agents/skills/issue-run/SKILL.md",
+    ".agents/skills/issue-loop/SKILL.md",
+    ".agents/skills/issue-loop/parallel.md",
+    ".agents/skills/issue-loop/agents/openai.yaml",
+    ".agents/skills/pr-merge/SKILL.md",
+    ".claude/agents/reviewer.md",
+    ".claude/agents/security-reviewer.md",
+    ".claude/skills",
+    "docs/dev-process.md",
+    "kit/codex-review.mjs",
+    "kit/issue-loop.ts",
+    "kit/merge.mjs",
+    "kit/verify.mjs",
+  ],
+  node: [
+    "kit/npm.ts",
+    "kit/npm-install.mjs",
+    "kit/node/mutate.mjs",
+    ".npmrc",
+    "biome.json",
+    "tsconfig.json",
+    ".oxlintrc.json",
+  ],
+  upkeep: [
+    ".agents/skills/process-review/SKILL.md",
+    "docs/upkeep.md",
+    ...["attention", "metrics", "weekly"].flatMap((name) => [`kit/${name}.mjs`, `kit/${name}.ts`]),
+    "kit/project.mjs",
+    "kit/review-due.ts",
+  ],
+  explain: [".agents/skills/explain-changes/SKILL.md", "kit/explain-publish.mjs"],
+  sandbox: [
+    "docs/sandbox.md",
+    "kit/sandbox.mjs",
+    "kit/sandbox.ts",
+    ...["Dockerfile", "proxy.mjs", "probe.mjs"].map((name) => `kit/sandbox/${name}`),
+  ],
+};
+/** 変えた PR で、セキュリティの審査も行うファイル（AI エージェントへの指示と手順、ガード） */
+const REVIEWED = {
+  core: [
+    "AGENTS.md",
+    ".agents/skills/pr-merge/SKILL.md",
+    ".agents/skills/pr-merge/agents/openai.yaml",
+    ".claude/settings.json",
+    ".codex/hooks.json",
+    ".githooks/pre-commit",
+    "kit/run.mjs",
+  ],
+  github: [".githooks/pre-push", ".github/workflows/ci.yml", "docs/dev-process.md", "kit/merge.mjs"],
+  node: [".npmrc"],
+};
+
+for (const presets of [
+  [],
+  ["github"],
+  ["node"],
+  ["node", "github"],
+  ["github", "upkeep"],
+  ["github", "explain"],
+  ["github", "sandbox"],
+  Object.keys(PRESET_FILES),
+]) {
+  const github = presets.includes("github");
+  const node = presets.includes("node");
+  const sandbox = presets.includes("sandbox");
+  test(`書き出し先（${presets.join("・") || "中核だけ"}）には、選んだプリセットのファイル・規則・ひな形だけが入り、このリポジトリの固有名が無く、文書の検査が通る`, () => {
+    withTemp((dest) => {
+      const r = exportTo(dest, ...presetArgs(presets));
+      assert.equal(r.status, 0, r.stderr);
+      const text = (file: string) => readFileSync(join(dest, file), "utf8");
+      const exists = (file: string) => lstatSync(join(dest, file), { throwIfNoEntry: false }) !== undefined;
+      for (const [name, files] of Object.entries(PRESET_FILES))
+        assert.deepEqual(files.filter(exists), presets.includes(name) ? files : [], `${name} のファイル`);
+      assert.equal(exists(".github/dependabot.yml"), node && github, "npm の依存を GitHub で更新する設定");
+
+      // Node のプリセットと隔離環境の文書は npm を使う
+      assert.deepEqual(hits(dest, [repo, owner, "wrangler", ...(node || sandbox ? [] : ["npm "])]), []);
+      // 中核は、手入れのプリセットのファイルに触れない（写すものの一覧には名前がある）
+      const upkeep = ["metrics.", "weekly", "attention.", "project.mjs", "review-due", "upkeep.md"];
+      if (!presets.length)
+        assert.deepEqual(
+          hits(dest, upkeep).filter((hit) => !hit.startsWith("kit/manifest.json:")),
+          [],
+        );
+
+      // 規則は、中核と Node のプリセットのものだけ。操作の事前許可・表示・言語・プラグインの好みは配らない
+      const settings: unknown = JSON.parse(text(".claude/settings.json"));
+      const core = json("kit/settings.core.json");
+      assert.ok(isRecord(core) && isRecord(settings));
+      assert.deepEqual(settings, node ? addSettings(core, json("kit/node/settings.json")) : core);
+      assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions"]);
+      assert.equal(field(settings["permissions"], "allow"), undefined);
+      for (const file of [".claude/settings.json", ".codex/hooks.json"])
+        assert.deepEqual(hookScripts(dest, file), ["merge-gate.mjs", "private-files.mjs", "stop-check.mjs"], file);
+
+      const reviewed = [...REVIEWED.core, ...(github ? REVIEWED.github : []), ...(node ? REVIEWED.node : [])];
+      assert.deepEqual(securityReviewFiles(reviewed, reviewPaths(text("kit.config.json"))), reviewed);
+
+      const config: unknown = JSON.parse(text("kit.config.json"));
+      assert.deepEqual(
+        {
+          project: field(config, "project"),
+          devProcess: field(field(config, "docs"), "devProcess"),
+          install: field(field(config, "commands"), "install"),
+          mutation: field(field(config, "mutation"), "command"),
+          sandbox: field(config, "sandbox"),
+        },
+        {
+          project: github ? { owner: "", number: 0 } : undefined,
+          devProcess: github ? "docs/dev-process.md" : undefined,
+          install: node ? "node kit/npm-install.mjs" : "",
+          mutation: node ? "node kit/node/mutate.mjs" : undefined,
+          sandbox: sandbox ? field(json("kit/sandbox/kit.config.template.json"), "sandbox") : undefined,
+        },
+        "kit.config.json のひな形",
+      );
+      assert.equal(/kit\.config\.json の埋める項目: .*project\.owner/.test(r.stdout), github);
+      assert.equal(text("AGENTS.md"), read(github ? "kit/github/agents.template.md" : "kit/agents.template.md"));
+      const version = `^${git(ROOT, "rev-parse", "HEAD")}(?:-dirty)?\\npresets:${presets.map((p) => ` ${p}`).join("")}\\n$`;
+      assert.match(text(".kit-version"), new RegExp(version), "写した元のコミットと、選んだプリセット");
+
+      fillConfig(dest, PYTHON);
+      write(dest, ".gitignore", ".claude/settings.local.json\n");
+      git(dest, "init", "-q");
+      for (const stage of ["書き出した直後（git がまだ何も管理していない）", "git に足した後"]) {
+        const docs = spawnSync("node", ["kit/check-docs.mjs"], { cwd: dest, encoding: "utf8" });
+        assert.equal(docs.status, 0, `${stage}: ${docs.stderr}`);
+        git(dest, "add", "-A");
+      }
+    });
   });
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "github");
-    assert.equal(r.status, 0, r.stderr);
-    assert.ok(existsSync(join(dest, "kit/verify.mjs")), "GitHub の流れの kit/ のファイルを写す");
-    assert.ok(existsSync(join(dest, ".agents/skills/issue-run/SKILL.md")), "スキルを写す");
-    for (const agent of ["reviewer", "security-reviewer"]) {
-      assert.ok(existsSync(join(dest, `.claude/agents/${agent}.md`)), `/pr-merge が呼ぶ審査役 ${agent} を写す`);
-    }
-    // 審査の案内（kit/review-adapter.ts）が出すコマンドが、書き出した先でそのまま動く（入力が無いので使い方を出して 1 で終わる）
-    const [command = "", script = ""] = (reviewPlan("codex", true)?.agent ?? "").split(" ");
-    const review = spawnSync(command, [script], { cwd: dest, encoding: "utf8" });
-    assert.equal(review.status, 1, review.stderr);
-    assert.match(review.stderr, /^使い方: node kit\/codex-review\.mjs /);
-    assert.ok(existsSync(join(dest, "docs/dev-process.md")), "開発の進め方の文書を写す");
-    assert.ok(!existsSync(join(dest, "kit/npm.ts")), "Node のプリセットのファイルは写さない");
-    assert.deepEqual(hits(dest, FORBIDDEN), []);
-  });
-});
+}
 
 test("中核のファイルには、ミューテーションテストの道具の名前が無い（対象とコマンドは kit.config.json、設定は Node のプリセット）", () => {
   const parsed = parseManifest(json("kit/manifest.json"));
   assert.ok("manifest" in parsed, JSON.stringify(parsed));
-  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
+  const tracked = git(ROOT, "ls-files", "-z").split("\0").filter(Boolean);
   const core = exportedFiles(parsed.manifest, ["github"], tracked);
   assert.ok(
     core.includes("kit/run.mjs") &&
@@ -131,15 +246,32 @@ test("中核のファイルには、ミューテーションテストの道具�
   assert.equal(r.status, 1, `中核に道具の名前がある:\n${r.stdout}${r.stderr}`);
 });
 
-test("Node のプリセットを足して書き出しても、このリポジトリの名前・owner・wrangler は無い", () => {
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "node", "--preset", "github");
-    assert.equal(r.status, 0, r.stderr);
-    for (const file of ["kit/npm.ts", "biome.json", ".github/workflows/ci.yml", "tsconfig.json", ".oxlintrc.json"]) {
-      assert.ok(existsSync(join(dest, file)), `${file} を書く`);
-    }
-    assert.deepEqual(hits(dest, [repo, owner, "wrangler"]), []);
-  });
+test("このリポジトリの .claude/settings.json は、中核と Node のプリセットの規則をすべて含み、依存の変更の承認（ask）は Node のプリセットにもある（ここにだけ足すと、書き出した先では尋ねない）", () => {
+  const core = json("kit/settings.core.json");
+  const settings = json(".claude/settings.json");
+  assert.ok(isRecord(core));
+  assert.deepEqual(missingSettings(addSettings(core, json("kit/node/settings.json")), settings), []);
+  const ask = field(field(settings, "permissions"), "ask");
+  assert.deepEqual(missingSettings({ permissions: { ask } }, json("kit/node/settings.json")), []);
+});
+
+test("このリポジトリでも、AI エージェントへの指示とガードを変えた PR は、セキュリティの審査も行う", () => {
+  const files = Object.values(REVIEWED).flat();
+  assert.deepEqual(securityReviewFiles(files, reviewPaths(read("kit.config.json"))), files);
+});
+
+test("隔離環境のひな形は、そのまま使える形で、言語ごとの取得元を許可しない（移植先で足す）", () => {
+  const config = json("kit.config.json");
+  const sandbox = field(json("kit/sandbox/kit.config.template.json"), "sandbox");
+  assert.ok(isRecord(config));
+  const parsed = parseKitConfig({ ...config, sandbox });
+  assert.ok("config" in parsed && parsed.config.sandbox, JSON.stringify(parsed));
+  assert.ok(!parsed.config.sandbox.allow.includes("registry.npmjs.org"));
+});
+
+test("/issue-loop の本体の SKILL.md には、並列の手順（parallel.md）だけで使う道具の名前が無い（ほかの名前は kit/check-docs.mjs が止める）", () => {
+  const skill = read(".agents/skills/issue-loop/SKILL.md");
+  for (const word of ["isolation", "SendMessage", "orca orchestration"]) assert.ok(!skill.includes(word), word);
 });
 
 test("Node のプリセットで書き出した直後の JSON は、プリセットの整形（biome）のとおり（コピー先の検査が整形で止まらない）", () => {
@@ -186,154 +318,6 @@ test("Node のプリセットで書き出した先では、Node の組み込み�
   });
 });
 
-test(".claude/settings.json は、kit/settings.core.json の規則をすべて含む（書き出した先のものも）", () => {
-  const core = json("kit/settings.core.json");
-  assert.ok(isRecord(core));
-  assert.deepEqual(
-    missingSettings(addSettings(core, json("kit/node/settings.json")), json(".claude/settings.json")),
-    [],
-  );
-  // 依存の変更の承認（ask）は Node のプリセットの規則。このリポジトリにだけ足すと、書き出した先では尋ねない
-  const settings = json(".claude/settings.json");
-  assert.ok(isRecord(settings) && isRecord(settings["permissions"]));
-  assert.deepEqual(
-    missingSettings({ permissions: { ask: settings["permissions"]["ask"] } }, json("kit/node/settings.json")),
-    [],
-  );
-  withTemp((dest) => {
-    exportTo(dest);
-    assert.deepEqual(missingSettings(core, JSON.parse(readFileSync(join(dest, ".claude/settings.json"), "utf8"))), []);
-  });
-});
-
-test("Node のプリセットを選ぶと、.claude/settings.json に依存の追加・更新の承認（ask）の規則も入る", () => {
-  withTemp((dest) => {
-    exportTo(dest, "--preset", "node");
-    const settings: unknown = JSON.parse(readFileSync(join(dest, ".claude/settings.json"), "utf8"));
-    assert.deepEqual(missingSettings(json("kit/settings.core.json"), settings), []);
-    assert.deepEqual(missingSettings(json("kit/node/settings.json"), settings), []);
-    for (const rule of ["Edit(/package.json)", "Edit(/package-lock.json)"]) {
-      assert.ok(!missingSettings({ permissions: { ask: [rule] } }, settings).length, `${rule} を ask に入れる`);
-    }
-  });
-});
-
-/** 手入れのプリセット（計測、振り返り、定期の起動）のファイル */
-const UPKEEP = [
-  ".agents/skills/process-review/SKILL.md",
-  "docs/upkeep.md",
-  ...["attention", "metrics", "weekly"].flatMap((name) => [`kit/${name}.mjs`, `kit/${name}.ts`]),
-  "kit/project.mjs",
-  "kit/review-due.ts",
-];
-
-test("計測・振り返り・定期の起動は、中核だけの書き出しでは写さず、中核のどのファイルも触れない", () => {
-  withTemp((dest) => {
-    assert.equal(exportTo(dest).status, 0);
-    assert.deepEqual(
-      UPKEEP.filter((file) => existsSync(join(dest, file))),
-      [],
-    );
-    const left = hits(dest, ["metrics.", "weekly", "attention.", "project.mjs", "review-due", "upkeep.md"]);
-    // 写すものの一覧（kit/manifest.json）には、プリセットのファイルの名前がある
-    assert.deepEqual(
-      left.filter((hit) => !hit.startsWith("kit/manifest.json:")),
-      [],
-    );
-  });
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "github", "--preset", "upkeep");
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(
-      UPKEEP.filter((file) => !existsSync(join(dest, file))),
-      [],
-    );
-    assert.deepEqual(hits(dest, FORBIDDEN), []);
-  });
-});
-
-test("人向けの解説のスキルと、Issue の artifact に出すスクリプトは、explain を選んだときだけ書き出す（解説は任意のため）", () => {
-  const files = [".agents/skills/explain-changes/SKILL.md", "kit/explain-publish.mjs"];
-  withTemp((dest) => {
-    assert.equal(exportTo(dest).status, 0);
-    for (const file of files) assert.ok(!existsSync(join(dest, file)), `中核だけなら ${file} を写さない`);
-  });
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "github", "--preset", "explain");
-    assert.equal(r.status, 0, r.stderr);
-    for (const file of files) assert.ok(existsSync(join(dest, file)), `選べば ${file} を写す`);
-    assert.deepEqual(hits(dest, FORBIDDEN), []);
-  });
-});
-
-test("無人実行の隔離環境（使い方と限界の文書、起動の入口、イメージとプロキシと確かめ）と kit.config.json のひな形は、sandbox を選んだときだけ書き出す（Docker が要り、任意のため）", () => {
-  const files = ["docs/sandbox.md", "kit/sandbox/Dockerfile", "kit/sandbox/proxy.mjs", "kit/sandbox/probe.mjs"];
-  const scripts = ["kit/sandbox.mjs", "kit/sandbox.ts"];
-  withTemp((dest) => {
-    assert.equal(exportTo(dest, "--preset", "github").status, 0);
-    for (const file of [...files, ...scripts])
-      assert.ok(!existsSync(join(dest, file)), `選ばなければ ${file} を写さない`);
-
-    assert.equal(field(JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8")), "sandbox"), undefined);
-  });
-  withTemp((dest) => {
-    assert.match(exportTo(dest, "--preset", "sandbox").stderr, /sandbox（github）/, "Issue の手順と gh を使う");
-  });
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "github", "--preset", "sandbox");
-    assert.equal(r.status, 0, r.stderr);
-    for (const file of [...files, ...scripts]) assert.ok(existsSync(join(dest, file)), `選べば ${file} を写す`);
-    const sandbox = field(JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8")), "sandbox");
-    const real = json("kit.config.json");
-    assert.ok(isRecord(real));
-    const parsed = parseKitConfig({ ...real, sandbox });
-    assert.ok(
-      "config" in parsed && parsed.config.sandbox,
-      `ひな形の sandbox はそのまま使える形: ${JSON.stringify(parsed)}`,
-    );
-    assert.ok(!parsed.config.sandbox.allow.includes("registry.npmjs.org"), "言語ごとの取得元は移植先で足す");
-    assert.deepEqual(hits(dest, [repo, owner, "wrangler"]), []);
-  });
-});
-
-test("/issue-loop の手順と進行条件は github を選んだときだけ写し、本体の SKILL.md には Claude Code にしか無い道具の名前が無い（並列の手順は別ファイル。書き出した先の文書の検査は、下の check-docs のテスト）", () => {
-  const files = [
-    ".agents/skills/issue-loop/SKILL.md",
-    ".agents/skills/issue-loop/parallel.md",
-    ".agents/skills/issue-loop/agents/openai.yaml",
-    "kit/issue-loop.ts",
-  ];
-  withTemp((dest) => {
-    assert.equal(exportTo(dest).status, 0);
-    assert.deepEqual(
-      files.filter((file) => existsSync(join(dest, file))),
-      [],
-      "検査だけの構成には写さない",
-    );
-  });
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "github");
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(
-      files.filter((file) => !existsSync(join(dest, file))),
-      [],
-    );
-    // kit/check-docs.mjs が止める名前と、Claude Code の作業者の道具（Agent の isolation、SendMessage）と Orca の手順
-    const skill = readFileSync(join(dest, ".agents/skills/issue-loop/SKILL.md"), "utf8");
-    for (const word of [
-      "AskUserQuestion",
-      "run_in_background",
-      "subagent_type",
-      "/code-review",
-      "isolation",
-      "SendMessage",
-      "orca orchestration",
-    ])
-      assert.ok(!skill.includes(word), word);
-    assert.match(readFileSync(join(dest, ".agents/skills/issue-loop/parallel.md"), "utf8"), /run_in_background/);
-  });
-});
-
 test("GitHub の流れを選ぶと、.agents/skills/ のスキルと、そこを指す .claude/skills のリンクができる（Claude Code は .claude/skills だけを読む）。もう一度の書き出しと --diff は、同じリンクを同じものと扱う", () => {
   withTemp((dest) => {
     const r = exportTo(dest, "--preset", "github");
@@ -362,40 +346,9 @@ const permissionsOf = (dest: string, kind: string): string[] => {
   return items.filter((r): r is string => typeof r === "string");
 };
 
-test("中核だけでも全プリセットを選んでも操作の事前許可を配らない", () => {
-  for (const names of [[], ["github", "node", "upkeep", "explain", "sandbox"]]) {
-    withTemp((dest) => {
-      const result = exportTo(dest, ...names.flatMap((name) => ["--preset", name]));
-      assert.equal(result.status, 0, result.stderr);
-      const settings: unknown = JSON.parse(readFileSync(join(dest, ".claude/settings.json"), "utf8"));
-      const permissions = field(settings, "permissions");
-      assert.ok(isRecord(permissions));
-      assert.equal(permissions["allow"], undefined);
-    });
-  }
-});
-
 /** dir の file（フックの設定）が呼ぶ .claude/hooks/ のスクリプトの名前（並べ替えて重なりを除く） */
 const hookScripts = (dir: string, file: string) =>
   [...new Set(readFileSync(join(dir, file), "utf8").match(/(?<=\.claude\/hooks\/)[\w-]+\.mjs/g) ?? [])].sort();
-
-test("中核だけでも全プリセットを選んでも、表示・言語・プラグインの好みを配らず、Claude と Codex に同じ中核のフックだけを入れる。直後の --diff は違いを出さない", () => {
-  for (const names of [[], ["github", "node", "upkeep", "explain", "sandbox"]]) {
-    withTemp((dest) => {
-      const result = exportTo(dest, ...names.flatMap((name) => ["--preset", name]));
-      assert.equal(result.status, 0, result.stderr);
-      const settings: unknown = JSON.parse(readFileSync(join(dest, ".claude/settings.json"), "utf8"));
-      assert.ok(isRecord(settings));
-      assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions"]);
-      const scripts = hookScripts(dest, ".claude/settings.json");
-      assert.deepEqual(scripts, ["merge-gate.mjs", "private-files.mjs", "stop-check.mjs"]);
-      assert.deepEqual(hookScripts(dest, ".codex/hooks.json"), scripts);
-      const diff = exportTo(dest, ...names.flatMap((name) => ["--preset", name]), "--diff");
-      assert.equal(diff.status, 0, diff.stderr);
-      assert.doesNotMatch(diff.stdout, /違う: \.codex\/hooks\.json/);
-    });
-  }
-});
 
 /** 書き出した先のフックの答え（止めたら deny、通したら allow、それ以外は終了コード） */
 const hookAt = (dest: string, script: string, input: unknown) => {
@@ -469,10 +422,9 @@ test("書き出したフックも確かめを飛ばすコミットだけを止�
   });
 });
 
-test("書き出した先でも、Codex のフックの配線（.codex/hooks.json）ができ、秘密の値のファイルの拒否はコピー先の deny の一覧で効く", () => {
+test("書き出した先でも、秘密の値のファイルの拒否は、コピー先の deny の一覧で効く", () => {
   withTemp((dest) => {
     exportTo(dest);
-    assert.deepEqual(hookScripts(dest, ".codex/hooks.json"), hookScripts(dest, ".claude/settings.json"));
     const open = (file: string) =>
       hookAt(dest, "private-files.mjs", { tool_name: "Read", tool_input: { path: join(dest, file) } });
     assert.equal(open(".env"), "deny");
@@ -525,54 +477,36 @@ const write = (base: string, file: string, text: string) => {
   writeFileSync(join(base, file), text);
 };
 
-/** dir で git を動かし、出力を返す */
-const gitIn = (dir: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
-    cwd: dir,
-    encoding: "utf8",
-  }).trim();
-
-/** dir の下に、書き出しのスクリプトと manifest を持つ元の git リポジトリ（src）を作る。版は commit で重ねる */
+/** dir の下に、書き出しのスクリプトと manifest を持つ元の git リポジトリ（src）を作る。版は src のコミットで重ねる */
 const kitSource = (dir: string, manifest: unknown) => {
   const src = join(dir, "src");
-  const git = (...args: string[]) => gitIn(src, ...args);
   mkdirSync(join(src, "kit"), { recursive: true });
   for (const file of ["kit/export.mjs", "kit/export.ts", "kit/config.ts"])
     copyFileSync(join(ROOT, file), join(src, file));
   write(src, "kit/manifest.json", JSON.stringify(manifest));
   write(src, "kit/settings.core.json", JSON.stringify({ permissions: { allow: ["Bash(a)"] } }));
-  git("init", "-q");
-  /** 今の中身を 1 つの版としてコミットし、そのコミットを返す */
-  const commit = (message: string) => {
-    git("add", "-A");
-    git("commit", "-q", "-m", message);
-    return git("rev-parse", "HEAD");
-  };
+  git(src, "init", "-q");
   /** src のスクリプトで、to へ書き出す */
   const runAt = (to: string, ...args: string[]) =>
     spawnSync("node", [join(src, "kit/export.mjs"), to, ...args], { cwd: dir, encoding: "utf8" });
-  return { src, commit, runAt };
+  return { src, runAt };
 };
 
 test("--update は、中核から選んでいないプリセットに移ったファイルを、その名前を添えて挙げる。消してプリセットを足せば、今の版で写し直す", () => {
   withTemp((dir) => {
     const core = { files: ["docs/"], settings: "kit/settings.core.json", create: {} };
-    const { src, commit, runAt } = kitSource(dir, { core, presets: {} });
+    const { src, runAt } = kitSource(dir, { core, presets: {} });
     const dest = join(dir, "dest");
     mkdirSync(dest);
-    const save = () => {
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-q", "-m", "x");
-    };
     for (const file of ["docs/a.md", "docs/moved.md"]) write(src, file, "1\n");
-    commit("1");
-    gitIn(dest, "init", "-q");
+    commit(src);
+    git(dest, "init", "-q");
     assert.equal(runAt(dest).status, 0);
-    save();
+    commit(dest);
     const extra = { description: "extra", files: ["docs/moved.md"], create: {} };
     write(src, "kit/manifest.json", JSON.stringify({ core, presets: { extra } }));
     write(src, "docs/moved.md", "2\n");
-    commit("2");
+    commit(src);
     const r = runAt(dest, "--update");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /無くなった[^\n]*presets: の行[^\n]*\n\s+docs\/moved\.md（プリセット extra に移った）\n/);
@@ -580,7 +514,7 @@ test("--update は、中核から選んでいないプリセットに移った�
     // 案内のとおりにする
     rmSync(join(dest, "docs/moved.md"));
     write(dest, ".kit-version", readFileSync(join(dest, ".kit-version"), "utf8").replace("presets:", "presets: extra"));
-    save();
+    commit(dest);
     const again = runAt(dest, "--update");
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.equal(readFileSync(join(dest, "docs/moved.md"), "utf8"), "2\n");
@@ -590,21 +524,17 @@ test("--update は、中核から選んでいないプリセットに移った�
 
 test("--update は、ディレクトリだった場所がリンクに変わった版へ上げるとき、まだディレクトリのコピー先では理由を出して止まり、消してコミットすればリンクにする（リンク越しに見えるファイルを、無くなったものとして挙げない）", () => {
   withTemp((dir) => {
-    const { src, commit, runAt } = kitSource(dir, {
+    const { src, runAt } = kitSource(dir, {
       core: { files: ["skills/"], settings: "kit/settings.core.json", create: {} },
       presets: {},
     });
     write(src, "skills/a.md", "1\n");
-    commit("1");
+    commit(src);
     const dest = join(dir, "dest");
     mkdirSync(dest);
-    gitIn(dest, "init", "-q");
+    git(dest, "init", "-q");
     assert.equal(runAt(dest).status, 0);
-    const save = () => {
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-q", "-m", "x");
-    };
-    save();
+    commit(dest);
     // 次の版で、本体を real/ に移し、skills を real を指すリンクにした
     write(
       src,
@@ -614,10 +544,10 @@ test("--update は、ディレクトリだった場所がリンクに変わっ�
         presets: {},
       }),
     );
-    gitIn(src, "mv", "skills", "real");
+    git(src, "mv", "skills", "real");
     write(src, "real/a.md", "2\n");
     symlinkSync("real", join(src, "skills"));
-    commit("2");
+    commit(src);
 
     assert.match(runAt(dest, "--diff").stdout, /違う: skills（real を指すシンボリックリンクにします/);
     const stopped = runAt(dest, "--update");
@@ -627,7 +557,7 @@ test("--update は、ディレクトリだった場所がリンクに変わっ�
 
     // 案内のとおり、ディレクトリを消してコミットする
     rmSync(join(dest, "skills"), { recursive: true });
-    save();
+    commit(dest);
     const r = runAt(dest, "--update");
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(readlinkSync(join(dest, "skills")), "real");
@@ -655,23 +585,19 @@ test("--update は、今の版のひな形で足した securityReviewPaths が�
       core: { files: ["docs/"], settings: "kit/settings.core.json", create: { "kit.config.json": "kit/tpl.json" } },
       presets: {},
     };
-    const { src, commit, runAt } = kitSource(dir, manifest);
+    const { src, runAt } = kitSource(dir, manifest);
     write(src, "docs/a.md", "1\n");
     write(src, "kit/tpl.json", JSON.stringify({ securityReviewPaths: ["a/", "x/"] }));
-    commit("1");
+    commit(src);
     const dest = join(dir, "dest");
     mkdirSync(dest);
-    gitIn(dest, "init", "-q");
+    git(dest, "init", "-q");
     assert.equal(runAt(dest).status, 0);
     // コピー先で x/ を外した
     write(dest, "kit.config.json", JSON.stringify({ securityReviewPaths: ["a/"] }));
-    const save = () => {
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-q", "-m", "x");
-    };
-    save();
+    commit(dest);
     write(src, "kit/tpl.json", JSON.stringify({ securityReviewPaths: ["a/", "x/", "b/"] }));
-    commit("2");
+    commit(src);
     const r = runAt(dest, "--update");
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stdout, /securityReviewPaths に、今の版で足した次のパスがありません[^\n]*\n\s+b\/\n/);
@@ -679,7 +605,7 @@ test("--update は、今の版のひな形で足した securityReviewPaths が�
     assert.equal(readFileSync(join(dest, "kit.config.json"), "utf8"), JSON.stringify({ securityReviewPaths: ["a/"] }));
 
     write(dest, "kit.config.json", JSON.stringify({ securityReviewPaths: ["a/", "b/"] }));
-    save();
+    commit(dest);
     const again = runAt(dest, "--update");
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.doesNotMatch(again.stdout, /securityReviewPaths/);
@@ -690,13 +616,12 @@ test("検査だけで書き出した先の .kit-version に github を足して 
   withTemp((dir) => {
     const dest = join(dir, "project");
     mkdirSync(dest);
-    gitIn(dest, "init", "-q");
+    git(dest, "init", "-q");
     assert.equal(exportTo(dest).status, 0);
     const version = readFileSync(join(dest, ".kit-version"), "utf8").split("\n");
     assert.equal(version[1], "presets:");
     write(dest, ".kit-version", [version[0], "presets: github", ...version.slice(2)].join("\n"));
-    gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "github を足す");
+    commit(dest);
     const r = exportTo(dest, "--update");
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(
@@ -708,8 +633,7 @@ test("検査だけで書き出した先の .kit-version に github を足して 
     assert.ok(isRecord(config));
     const paths = [...reviewPaths(JSON.stringify(config)), ".github/", "docs/dev-process.md"];
     write(dest, "kit.config.json", `${JSON.stringify({ ...config, securityReviewPaths: paths }, null, 2)}\n`);
-    gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "挙がったパスを審査の対象に足す");
+    commit(dest);
     const again = exportTo(dest, "--update");
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.doesNotMatch(again.stdout, /securityReviewPaths/);
@@ -725,41 +649,36 @@ const updatable = (dir: string) => {
       q: { description: "q", files: ["other/"], create: {} },
     },
   });
-  const { src, commit } = source;
+  const { src } = source;
   const dest = join(dir, "dest");
   mkdirSync(dest);
-  const git = (...args: string[]) => gitIn(dest, ...args);
-  git("init", "-q");
+  git(dest, "init", "-q");
   /** 元の files を text にした版を作る */
   const release = (text: string, files: string[]) => {
     for (const file of files) write(src, file, text);
-    return commit(text);
+    return commit(src);
   };
   const run = (...args: string[]) => source.runAt(dest, ...args);
   const text = (file: string) => readFileSync(join(dest, file), "utf8");
-  const save = () => {
-    git("add", "-A");
-    git("commit", "-q", "--allow-empty", "-m", "x");
-  };
   write(src, ".github/ISSUE_TEMPLATE/task.yml", 'name: 1\nprojects: ["me/2"]\n');
   const lines = "a\nb\nc\nd\ne\nf\ng\n";
   const head = release(lines, ["docs/a.md", "docs/b.md", "docs/gone.md", "preset/a.md", "other/a.md", ".npmrc"]);
   assert.equal(run("--update").status, 1, ".kit-version が無いコピー先では止まる");
   assert.equal(run("--preset", "p").status, 0);
   assert.equal(text(".kit-version"), `${head}\npresets: p\n`, "選んだプリセットを記録する");
-  save();
-  return { src, dest, git, release, run, text, save, lines, head };
+  commit(dest);
+  return { src, dest, release, run, text, lines, head };
 };
 
 test("--update は、手元の変更を残したまま今の版の変更を合わせ、増えたものを写し、無くなったものを挙げて、0 で終える", () => {
   withTemp((dir) => {
-    const { src, dest, release, run, text, save, lines } = updatable(dir);
+    const { src, dest, release, run, text, lines } = updatable(dir);
     // 書き出した後で Project を埋めた。Issue のテンプレートは、それだけでは手元の変更にならない
     write(dest, "kit.config.json", JSON.stringify({ project: { owner: "you", number: 5 } }));
     write(dest, "docs/b.md", lines.replace("e", "手元"));
     write(dest, ".npmrc", `${lines}_authToken=SECRET-TOKEN\n`);
     chmodSync(join(dest, "docs/a.md"), 0o600);
-    save();
+    commit(dest);
     const next = lines.replace("a", "A");
     rmSync(join(src, "docs/gone.md"));
     write(src, ".github/ISSUE_TEMPLATE/task.yml", 'name: 2\nprojects: ["me/2"]\n');
@@ -786,11 +705,11 @@ test("--update は、手元の変更を残したまま今の版の変更を合�
 
     // Project を替えれば入れ直し、コピー先で書き換えた projects（Project を 2 つ）は手元の変更として残す
     write(dest, "kit.config.json", JSON.stringify({ project: { owner: "you", number: 6 } }));
-    save();
+    commit(dest);
     assert.equal(run("--update").status, 0);
     assert.equal(text(".github/ISSUE_TEMPLATE/task.yml"), 'name: 2\nprojects: ["you/6"]\n');
     write(dest, ".github/ISSUE_TEMPLATE/task.yml", 'name: 2\nprojects: ["you/6", "you/7"]\n');
-    save();
+    commit(dest);
     assert.equal(run("--update").status, 0);
     assert.equal(text(".github/ISSUE_TEMPLATE/task.yml"), 'name: 2\nprojects: ["you/6", "you/7"]\n');
   });
@@ -798,11 +717,11 @@ test("--update は、手元の変更を残したまま今の版の変更を合�
 
 test("--update は、手元の変更とぶつかったところに印を付け、ファイルを挙げて 1 で終える。直してコミットすれば、次は 0 で終える", () => {
   withTemp((dir) => {
-    const { dest, release, run, text, save, lines } = updatable(dir);
+    const { dest, release, run, text, lines } = updatable(dir);
     write(dest, "docs/a.md", lines.replace("a", "手元"));
     // 今の版で増えるファイルと同じパスに、コピー先が自分のファイルを持つ
     write(dest, "docs/added.md", "自前\n");
-    save();
+    commit(dest);
     const head = release(lines.replace("a", "A"), ["docs/a.md", "docs/b.md", "docs/added.md"]);
     const r = run("--update");
     assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -817,7 +736,7 @@ test("--update は、手元の変更とぶつかったところに印を付け�
     assert.equal(text(".kit-version"), `${head}\npresets: p\n`);
     write(dest, "docs/a.md", lines.replace("a", "手元A"));
     write(dest, "docs/added.md", lines);
-    save();
+    commit(dest);
     const again = run("--update");
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.equal(text("docs/a.md"), lines.replace("a", "手元A"), "直したものは、そのまま残る");
@@ -826,15 +745,15 @@ test("--update は、手元の変更とぶつかったところに印を付け�
 
 test("--update は、コピー先の git で戻せないときと、書けない場所があるときは、何も変えずに止まる", () => {
   withTemp((dir) => {
-    const { dest, git, release, run, text, save, lines, head } = updatable(dir);
+    const { dest, release, run, text, lines, head } = updatable(dir);
     const next = release("2\n", ["docs/a.md", "docs/b.md", "docs/out/x.md"]);
     /** 止まって、理由 reason を出し、コピー先の before（git status）を変えない */
     const stops = (reason: RegExp, ...args: string[]) => {
-      const before = git("status", "--porcelain");
+      const before = git(dest, "status", "--porcelain");
       const r = run("--update", ...args);
       assert.equal(r.status, 1, r.stdout);
       assert.match(r.stderr, reason);
-      assert.equal(git("status", "--porcelain"), before);
+      assert.equal(git(dest, "status", "--porcelain"), before);
       assert.equal(text("docs/b.md"), lines);
     };
     stops(/使い方/, "--preset", "p");
@@ -843,12 +762,12 @@ test("--update は、コピー先の git で戻せないときと、書けない
     // 途中で止まった（a だけを書いた後の）形。git で戻せば、やり直せる
     write(dest, "docs/a.md", "2\n");
     stops(/未コミットの変更[^\n]*git restore/);
-    git("restore", ".");
+    git(dest, "restore", ".");
 
     const outside = join(dir, "outside");
     mkdirSync(outside);
     symlinkSync(outside, join(dest, "docs/out"));
-    save();
+    commit(dest);
     stops(/何も変えずに止まります/);
     assert.deepEqual(readdirSync(outside), [], "リンクの先には書かない");
     rmSync(join(dest, "docs/out"), { recursive: true });
@@ -856,12 +775,12 @@ test("--update は、コピー先の git で戻せないときと、書けない
     // git が管理していないファイルは、git で戻せない
     for (const file of [".npmrc", ".claude/settings.json"]) {
       write(dest, ".gitignore", `${file}\n`);
-      git("rm", "-q", "--cached", file);
-      save();
+      git(dest, "rm", "-q", "--cached", file);
+      commit(dest);
       stops(/何も変えずに止まります/);
       assert.ok(run("--update").stdout.includes(`戻せないファイル:\n  ${file}\n`), file);
       rmSync(join(dest, ".gitignore"));
-      save();
+      commit(dest);
     }
 
     // 書き込みを断られる場所（root では、アクセス権で断てない）
@@ -892,11 +811,11 @@ test("--update は、コピー先の git で戻せないときと、書けない
       [`${"0".repeat(40)}\npresets: p\n`, /git fetch/],
     ] as const) {
       write(dest, ".kit-version", version);
-      save();
+      commit(dest);
       stops(reason);
     }
     write(dest, ".kit-version", `${head}\npresets: p\n`);
-    save();
+    commit(dest);
     const r = run("--update");
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.equal(text("docs/out/x.md"), "2\n");
@@ -921,11 +840,12 @@ test("コピー先の .claude/settings.json がシンボリックリンクなら
     assert.deepEqual(readdirSync(shared), [], "リンクの先に書かない");
   });
   withTemp((dir) => {
-    const { dest, run, save } = updatable(dir);
+    const { dest, run } = updatable(dir);
     const shared = join(dir, "shared.json");
     const link = join(dest, ".claude/settings.json");
     rmSync(link);
     symlinkSync(shared, link);
+    commit(dest);
     for (const [text, status] of [
       ["{}", 1],
       // わざと変えた値だけなら、足すものは無い
@@ -933,7 +853,6 @@ test("コピー先の .claude/settings.json がシンボリックリンクなら
       ['{ "permissions": { "allow": ["Bash(a)"] } }', 0],
     ] as const) {
       writeFileSync(shared, text);
-      save();
       const r = run("--update");
       assert.equal(r.status, status, r.stdout + r.stderr);
       assert.equal(/手で足してください:\n\s+permissions\.allow: Bash\(a\)\n/.test(r.stdout), status === 1);
@@ -970,6 +889,17 @@ test("既存の設定には、足りない規則だけを足す（既存の値�
       PostToolUse: "形の違う値",
     },
   };
+  // 同じコマンドのフックでも、matcher が違えば足りない
+  assert.deepEqual(missingSettings(core, settings), [
+    "permissions.allow: Bash(a)",
+    "permissions.ask: Bash(d)",
+    "permissions.deny: Bash(c)",
+    "hooks.PreToolUse（Bash）: node gate.mjs",
+    'hooks.Stop: {"type":"prompt","prompt":"b"}',
+    "hooks.PostToolUse: node stop.mjs",
+    "hooks.Notification: node own.mjs",
+  ]);
+  assert.equal(missingSettings(core, null).length, 10, "設定の形でなければ、すべて足りない");
   const before = structuredClone(settings);
   const merged = addSettings(settings, core);
   assert.deepEqual(merged, {
@@ -1028,43 +958,6 @@ test("コピー先の Project の owner が GitHub の名前の形でなけれ�
   });
 });
 
-test("足りない規則（permissions・フック）を挙げる", () => {
-  const core = {
-    permissions: { deny: ["Bash(a)", "Bash(b)"], allow: ["Bash(c)"] },
-    hooks: { Stop: [{ hooks: [{ type: "command", command: "node stop.mjs" }] }] },
-  };
-  assert.deepEqual(
-    missingSettings(core, {
-      permissions: { deny: ["Bash(a)"], allow: ["Bash(c)", "Bash(d)"] },
-      hooks: { Stop: [{ matcher: "x", hooks: [{ type: "command", command: "node stop.mjs" }] }] },
-    }),
-    ["permissions.deny: Bash(b)", "hooks.Stop: node stop.mjs"],
-  );
-  assert.deepEqual(missingSettings(core, core), []);
-  assert.equal(missingSettings(core, null).length, 4, "設定の形でなければ、すべて足りない");
-});
-
-test("kit.config.json のひな形と .kit-version（写した元のコミットと、選んだプリセット）を書く", () => {
-  withTemp((dest) => {
-    const r = exportTo(dest);
-    assert.equal(r.status, 0, r.stderr);
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
-    assert.match(readFileSync(join(dest, ".kit-version"), "utf8"), new RegExp(`^${head}(?:-dirty)?\\npresets:\\n$`));
-    const config: unknown = JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8"));
-    assert.ok(isRecord(config) && "commands" in config, "ひな形を書く");
-    assert.ok(!("project" in config), "GitHub を選ばなければ Project の項目は無い");
-    assert.doesNotMatch(r.stdout, /project\.owner/);
-  });
-  withTemp((dest) => {
-    const r = exportTo(dest, "--preset", "github");
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(readFileSync(join(dest, ".kit-version"), "utf8"), /\npresets: github\n$/);
-    const config: unknown = JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8"));
-    assert.ok(isRecord(config) && "project" in config && "commands" in config, "中核のひな形に GitHub の断片を重ねる");
-    assert.match(r.stdout, /kit\.config\.json の埋める項目: .*project\.owner/);
-  });
-});
-
 test("コピー先にすでにあるファイルは、上書きせずに知らせる", () => {
   withTemp((dest) => {
     mkdirSync(join(dest, "kit"), { recursive: true });
@@ -1109,50 +1002,6 @@ test("--diff は、秘密の値を含みうるファイル（.npmrc）の違い�
     assert.match(r.stdout, /違う: \.npmrc\n\s+秘密の値[^\n]*\n\n/, "違うことと、違いを出さない理由だけを出す");
     assert.match(r.stdout, /違う: \.nvmrc[^\n]*\n@@[^\n]*\n-1\n/, "ほかのファイルの違いは出す");
   });
-});
-
-test("書き出した先（git のリポジトリ）で、AGENTS.md のひな形のまま文書の検査（kit/check-docs.mjs）が通る（中核だけでも、github・upkeep・explain を足しても）", () => {
-  for (const args of [
-    [],
-    ["--preset", "github"],
-    ["--preset", "github", "--preset", "upkeep"],
-    ["--preset", "github", "--preset", "explain"],
-    ["--preset", "github", "--preset", "sandbox"],
-  ])
-    withTemp((dest) => {
-      execFileSync("git", ["init", "-q"], { cwd: dest });
-      const r = exportTo(dest, ...args);
-      assert.equal(r.status, 0, r.stderr);
-      const config: unknown = JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8"));
-      assert.ok(isRecord(config) && isRecord(config["docs"]));
-      const github = args.includes("github");
-      writeFileSync(
-        join(dest, "kit.config.json"),
-        JSON.stringify({
-          ...config,
-          ...(github ? { project: { owner: "o", number: 1 } } : {}),
-          commands: { install: "true", check: "true", test: "true", secrets: "true" },
-          dependencyFiles: ["deps.txt"],
-          docs: { ...config["docs"], rules: "docs/rules.md" },
-          bypass: { extensions: [".txt"], patterns: [{ pattern: "skip-this", why: "例" }] },
-        }),
-      );
-      assert.equal(
-        existsSync(join(dest, "docs/dev-process.md")),
-        github,
-        "開発の進め方の文書は GitHub の流れと一緒に写す",
-      );
-      mkdirSync(join(dest, "docs"), { recursive: true });
-      writeFileSync(join(dest, "docs/rules.md"), "# 業務ルール\n");
-      writeFileSync(join(dest, ".gitignore"), ".claude/settings.local.json\n");
-      const checkDocs = () => spawnSync("node", ["kit/check-docs.mjs"], { cwd: dest, encoding: "utf8" });
-      // git がまだ何も管理していないとき（書き出した直後）と、書き出したファイルを git に足したとき
-      const fresh = checkDocs();
-      assert.equal(fresh.status, 0, fresh.stderr);
-      execFileSync("git", ["add", "-A"], { cwd: dest });
-      const added = checkDocs();
-      assert.equal(added.status, 0, added.stderr);
-    });
 });
 
 test("持ち出すファイルは、中核の一覧からプリセットに書いたものを除き、選んだプリセットのものを足す", () => {
@@ -1220,6 +1069,17 @@ test("Issue のテンプレートの projects は、コピー先の Project に�
   assert.equal(issueTemplateProject(text, { owner: "you", number: 5 }), 'name: a\nprojects: ["you/5"]\nbody:\n');
   assert.equal(issueTemplateProject(text, null), "name: a\nbody:\n");
   assert.equal(issueTemplateProject("name: a\n", null), "name: a\n");
+  // コピー先の Project は kit.config.json のもの。ひな形のままか、YAML にそのまま入れられない名前なら、分からないものとする
+  assert.deepEqual(projectOf({ project: { owner: "you-1", number: 5 } }), { owner: "you-1", number: 5 });
+  for (const project of [
+    undefined,
+    { owner: "", number: 0 },
+    { owner: "you", number: 0 },
+    { owner: "you", number: "5" },
+    { owner: 'you/5"]\nbody: ["', number: 5 },
+  ])
+    assert.equal(projectOf({ project }), null, JSON.stringify(project));
+  assert.equal(projectOf(null), null, "kit.config.json が無い");
 });
 
 test("Node のプリセットで書き出した先でも、依存を入れる手順と npm install・npm ci は allowScripts に載っていないスクリプトを動かさずに止める", () => {
@@ -1250,43 +1110,12 @@ const reviewPaths = (text: string): string[] => {
   return Array.isArray(value) ? value.filter((p) => typeof p === "string") : [];
 };
 
-test("このリポジトリと、書き出した先（中核のひな形と Node のプリセット）では、AI エージェントへの指示（AGENTS.md）と手順（.agents/skills/）を変えた PR で セキュリティの審査も行う", () => {
-  const changed = ["AGENTS.md", ".agents/skills/pr-merge/SKILL.md", ".agents/skills/pr-merge/agents/openai.yaml"];
-  assert.deepEqual(securityReviewFiles(changed, reviewPaths(read("kit.config.json"))), changed, "このリポジトリ");
-  for (const args of [[], ["--preset", "node"]]) {
-    withTemp((dest) => {
-      assert.equal(exportTo(dest, ...args).status, 0);
-      const exported = reviewPaths(readFileSync(join(dest, "kit.config.json"), "utf8"));
-      assert.deepEqual(securityReviewFiles(changed, exported), changed, `書き出した先 ${args.join(" ")}`);
-    });
-  }
-});
-
-test("このリポジトリと、github のプリセットで書き出した先では、審査で止める基準を書いた docs/dev-process.md を変えた PR で、セキュリティの審査も行う", () => {
-  const changed = ["docs/dev-process.md"];
-  assert.deepEqual(securityReviewFiles(changed, reviewPaths(read("kit.config.json"))), changed, "このリポジトリ");
-  withTemp((dest) => {
-    assert.equal(exportTo(dest, "--preset", "github").status, 0);
-    const exported = reviewPaths(readFileSync(join(dest, "kit.config.json"), "utf8"));
-    assert.deepEqual(securityReviewFiles(changed, exported), changed, "書き出した先");
-  });
-});
-
-test("このリポジトリと、Node のプリセットで書き出した先では、.npmrc を変えた PR で セキュリティの審査も行う", () => {
-  assert.deepEqual(securityReviewFiles([".npmrc"], reviewPaths(read("kit.config.json"))), [".npmrc"], "このリポジトリ");
-  withTemp((dest) => {
-    assert.equal(exportTo(dest, "--preset", "node").status, 0);
-    const exported = reviewPaths(readFileSync(join(dest, "kit.config.json"), "utf8"));
-    assert.deepEqual(securityReviewFiles([".npmrc"], exported), [".npmrc"], "書き出した先（ひな形）");
-  });
-});
-
 for (const preset of [
   ["--preset", "github"],
   ["--preset", "node", "--preset", "github"],
 ]) {
   const node = preset.includes("node");
-  test(`書き出した CI で移植先の必須検査を起動できる（${node ? "node と github" : "github"}）`, () => {
+  test(`書き出した CI の必須検査と、審査の案内が出す Codex のコマンドが、移植先で動く（${node ? "node と github" : "github"}）`, () => {
     withTemp((dest) => {
       const result = exportTo(dest, ...preset);
       assert.equal(result.status, 0, result.stderr);
@@ -1343,9 +1172,8 @@ for (const preset of [
       write(dest, "src/rule.js", "export const valid = n => n > 0;");
       write(dest, "measure.mjs", 'if (process.argv[2] !== "src/rule.js:1-1") process.exit(1);');
       prepare(false);
-      gitIn(dest, "init", "-q");
-      gitIn(dest, "add", ".");
-      gitIn(dest, "commit", "-qm", "最小の移植先");
+      git(dest, "init", "-q");
+      commit(dest);
       const run = (line: string) => spawnSync(line, { cwd: dest, shell: true, encoding: "utf8" });
       const outputs = runs.map((m) => {
         const r = run(m[2] ?? "");
@@ -1356,87 +1184,13 @@ for (const preset of [
       assert.match(outputs[3] ?? "", /計測完了/);
       prepare(true);
       assert.equal(run(runs[3]?.[2] ?? "").status, 7);
+      // 案内は kit/review-adapter.ts が出す。審査するファイルを渡さないので、使い方を出して 1 で終わる
+      const review = run((reviewPlan("codex", true)?.agent ?? "").split(" ", 2).join(" "));
+      assert.equal(review.status, 1, review.stderr);
+      assert.match(review.stderr, /^使い方: node kit\/codex-review\.mjs /);
     });
   });
 }
-
-for (const args of [[], ["--preset", "node"], ["--preset", "github"]]) {
-  const edition = args[1] ?? "中核";
-  const hooks = ".codex/hooks.json";
-  test(`${edition} の新規導入で Codex のフックと既存のガードを審査する`, () => {
-    withTemp((dest) => {
-      const result = exportTo(dest, ...args);
-      assert.equal(result.status, 0, result.stderr);
-      assert.ok(existsSync(join(dest, hooks)));
-      const paths = reviewPaths(readFileSync(join(dest, "kit.config.json"), "utf8"));
-      const guards = [hooks, ".claude/settings.json", ".githooks/pre-commit", "kit/run.mjs", "AGENTS.md"];
-      if (args.includes("github")) guards.push(".githooks/pre-push", ".github/workflows/ci.yml", "kit/merge.mjs");
-      assert.deepEqual(securityReviewFiles(guards, paths), guards);
-    });
-  });
-
-  test(`${edition} の旧版を更新すると Codex の審査指定の不足を知らせ、移植先の設定を保つ`, () => {
-    withTemp((dir) => {
-      const parsed = parseManifest(json("kit/manifest.json"));
-      assert.ok("manifest" in parsed);
-      const { manifest } = parsed;
-      const { src, commit, runAt } = kitSource(dir, manifest);
-      for (const file of ["settings.json", "gitignore.template", "oxlintrc.template.json", "kit.config.template.json"])
-        write(src, "kit/node/" + file, read("kit/node/" + file));
-      write(src, hooks, read(hooks));
-      for (const file of ["kit/agents.template.md", "kit/github/agents.template.md"]) write(src, file, read(file));
-      // 旧版のひな形（中核と、選んだプリセットのもの）は .codex/ を審査しない。ひな形は重ねるので、どちらからも外す
-      const withoutCodex = (value: unknown) => {
-        assert.ok(isRecord(value));
-        return { ...value, securityReviewPaths: reviewPaths(JSON.stringify(value)).filter((p) => p !== ".codex/") };
-      };
-      const template = "kit/node/kit.config.template.json";
-      manifest.core.create["kit.config.json"] = withoutCodex(manifest.core.create["kit.config.json"]);
-      write(src, "kit/manifest.json", JSON.stringify(manifest));
-      write(src, template, JSON.stringify(withoutCodex(json(template))));
-      commit("旧版");
-      const dest = join(dir, "dest");
-      mkdirSync(dest);
-      gitIn(dest, "init", "-q");
-      const first = runAt(dest, ...args);
-      assert.equal(first.status, 0, first.stderr);
-      const old = withoutCodex(JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8")));
-      assert.ok(!readFileSync(join(dest, "kit.config.json"), "utf8").includes(".codex/"), "旧版のひな形を書いた");
-      const custom = JSON.stringify({ ...old, securityReviewPaths: [...old.securityReviewPaths, "private/"] });
-      write(dest, "kit.config.json", custom);
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-qm", "独自の審査対象を追加");
-      write(src, "kit/manifest.json", read("kit/manifest.json"));
-      write(src, template, read(template));
-      commit("新版");
-      const result = runAt(dest, "--update");
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(result.stdout, /securityReviewPaths[^\n]*\n\s+\.codex\//);
-      assert.equal(readFileSync(join(dest, "kit.config.json"), "utf8"), custom);
-    });
-  });
-}
-
-/** GitHub の流れのファイル（github を選んだときだけ写す） */
-const GITHUB_FILES = [
-  ".github/workflows/ci.yml",
-  ".github/pull_request_template.md",
-  ".github/ISSUE_TEMPLATE/task.yml",
-  ".githooks/pre-push",
-  ".agents/skills/issue-run/SKILL.md",
-  ".agents/skills/pr-merge/SKILL.md",
-  ".claude/agents/reviewer.md",
-  ".claude/skills",
-  "kit/merge.mjs",
-  "kit/verify.mjs",
-  "docs/dev-process.md",
-];
-/** Node のプリセットのファイル */
-const NODE_FILES = ["kit/npm.ts", "kit/npm-install.mjs", "kit/node/mutate.mjs", ".npmrc", "biome.json"];
-/** node と github を両方選んだときだけ写すファイル（npm の依存を GitHub で更新する設定） */
-const NODE_WITH_GITHUB = [".github/dependabot.yml"];
-/** 選ばない任意のプリセット（upkeep・explain）のファイル */
-const OPTIONAL_FILES = ["kit/metrics.mjs", "docs/upkeep.md", ".agents/skills/explain-changes/SKILL.md"];
 
 /** 最小の例。files はテストが通る中身、broken はわざと失敗させる中身（組ごとに別々に確かめる）、command は検査のコマンド */
 type Example = {
@@ -1533,12 +1287,11 @@ for (const [example, branch] of [
     withTemp((dir) => {
       const dest = join(dir, "existing");
       mkdirSync(dest);
-      gitIn(dest, "init", "-q", "-b", branch);
+      git(dest, "init", "-q", "-b", branch);
       for (const [file, text] of Object.entries(example.files)) write(dest, file, text);
       write(dest, "AGENTS.md", "# 移植先の手順\n");
       write(dest, ".claude/settings.json", JSON.stringify({ permissions: { deny: ["Bash(private *)"] } }));
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-qm", "導入前");
+      commit(dest);
       const exported = exportTo(dest);
       assert.equal(exported.status, 0, exported.stdout + exported.stderr);
       // Git の設定を変えるのは人だけ（AI エージェントのフックは core.hooksPath を変えるコマンドを止める）。書き出しは頼むコマンドを出す
@@ -1551,26 +1304,20 @@ for (const [example, branch] of [
       fillConfig(dest, example);
       // コミット前の検査が動いた回数を、移植先の外に記録する
       const runs = join(dir, "runs.log");
-      const config: unknown = JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8"));
-      assert.ok(isRecord(config) && isRecord(config["commands"]));
       const fast = `echo fast >> "${runs}" && ${example.command}`;
-      write(
-        dest,
-        "kit.config.json",
-        `${JSON.stringify({ ...config, commands: { ...config["commands"], fast } }, null, 2)}\n`,
-      );
+      write(dest, "kit.config.json", configWith({ fast }, join(dest, "kit.config.json")));
       const count = () => (existsSync(runs) ? readFileSync(runs, "utf8").split("\n").filter(Boolean).length : 0);
       // 人が向ける（絶対パスでもよい）
-      gitIn(dest, "config", "core.hooksPath", join(dest, ".githooks"));
+      git(dest, "config", "core.hooksPath", join(dest, ".githooks"));
       for (const stage of ["導入", "再導入", "更新"]) {
         if (stage !== "導入") {
           const again = exportTo(dest, ...(stage === "更新" ? ["--update"] : []));
           assert.equal(again.status, 0, again.stdout + again.stderr);
           if (stage === "再導入")
-            assert.equal(gitIn(dest, "status", "--porcelain"), "", "同じ版の書き出しは何も変えない");
+            assert.equal(git(dest, "status", "--porcelain"), "", "同じ版の書き出しは何も変えない");
         }
-        assert.equal(gitIn(dest, "config", "core.hooksPath"), join(dest, ".githooks"));
-        assert.equal(gitIn(dest, "branch", "--show-current"), branch);
+        assert.equal(git(dest, "config", "core.hooksPath"), join(dest, ".githooks"));
+        assert.equal(git(dest, "branch", "--show-current"), branch);
         const report = spawnSync("node", ["kit/doctor.mjs"], { cwd: dest, encoding: "utf8" });
         assert.equal(report.status, 0, report.stdout + report.stderr);
         assert.equal(readFileSync(join(dest, "AGENTS.md"), "utf8"), "# 移植先の手順\n");
@@ -1579,18 +1326,12 @@ for (const [example, branch] of [
           assert.equal(readFileSync(join(dest, file), "utf8"), text);
         for (const broken of example.broken) {
           for (const [file, text] of Object.entries(broken)) write(dest, file, text);
-          gitIn(dest, "add", "-A");
-          const failed = spawnSync(
-            "git",
-            ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", stage],
-            { cwd: dest },
-          );
-          assert.notEqual(failed.status, 0, `${stage}: ${Object.keys(broken).join("、")} の失敗でコミットを止める`);
+          assert.throws(() => commit(dest), `${stage}: ${Object.keys(broken).join("、")} の失敗でコミットを止める`);
           for (const file of Object.keys(broken)) write(dest, file, example.files[file] ?? "");
         }
-        gitIn(dest, "add", "-A");
+        git(dest, "add", "-A");
         const before = count();
-        gitIn(dest, "commit", "--allow-empty", "-qm", stage);
+        git(dest, "commit", "--allow-empty", "-qm", stage);
         assert.equal(count(), before + 1, `${stage}: コミットごとに検査を 1 回だけ動かす`);
       }
     });
@@ -1604,64 +1345,31 @@ for (const [label, example, presets] of [
   ["Node＋github", NODE, ["node", "github"]],
 ] as const) {
   const github = presets.some((p) => p === "github");
-  const node = presets.some((p) => p === "node");
-  test(`${label}: 書き出し、直後の --diff に違いが無く、検査とコミット前のフックがテストの成否で通る・止まり、選んでいないプリセットのファイルが無く、--update で選んだプリセットとコピー先の設定が残る`, () => {
+  test(`${label}: 書き出した直後の --diff に違いが無く、検査とコミット前のフックがテストの成否で通る・止まり、--update で選んだプリセットとコピー先の設定が残る`, () => {
     withTemp((dir) => {
       const dest = join(dir, "project");
       mkdirSync(dest);
       for (const [file, text] of Object.entries(example.files)) write(dest, file, text);
-      gitIn(dest, "init", "-q");
-      const args = presets.flatMap((p) => ["--preset", p]);
+      git(dest, "init", "-q");
+      const args = presetArgs(presets);
       const r = exportTo(dest, ...args);
       assert.equal(r.status, 0, r.stderr);
-      const exists = (file: string) =>
-        existsSync(join(dest, file)) || lstatSync(join(dest, file), { throwIfNoEntry: false });
-      const absent = [
-        ...(github ? [] : GITHUB_FILES),
-        ...(node ? [] : NODE_FILES),
-        ...(github && node ? [] : NODE_WITH_GITHUB),
-        ...OPTIONAL_FILES,
-      ];
-      const present = [
-        ...(github ? GITHUB_FILES : []),
-        ...(node ? NODE_FILES : []),
-        ...(github && node ? NODE_WITH_GITHUB : []),
-      ];
-      assert.deepEqual(absent.filter(exists), [], "選んでいないプリセットのファイルは無い");
-      assert.deepEqual(
-        present.filter((file) => !exists(file)),
-        [],
-        "選んだプリセットのファイルはある",
-      );
-      const template = github ? "kit/github/agents.template.md" : "kit/agents.template.md";
-      assert.equal(readFileSync(join(dest, "AGENTS.md"), "utf8"), read(template), "AGENTS.md のひな形");
-
       const diff = exportTo(dest, ...args, "--diff");
       assert.equal(diff.status, 0, diff.stderr);
       assert.doesNotMatch(diff.stdout, /違う:|無い:|規則がありません/, diff.stdout);
 
       fillConfig(dest, example);
-      gitIn(dest, "config", "core.hooksPath", ".githooks");
+      git(dest, "config", "core.hooksPath", ".githooks");
       const run = (...a: string[]) => spawnSync("node", a, { cwd: dest, encoding: "utf8" });
       const fast = run("kit/run.mjs", "fast");
       assert.equal(fast.status, 0, fast.stdout + fast.stderr);
-      const commit = () =>
-        spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], {
-          cwd: dest,
-          encoding: "utf8",
-        });
-      gitIn(dest, "add", "-A");
-      const passed = commit();
-      assert.equal(passed.status, 0, passed.stdout + passed.stderr);
-      const docs = run("kit/check-docs.mjs");
-      assert.equal(docs.status, 0, docs.stdout + docs.stderr);
+      commit(dest);
 
       // テストをわざと失敗させる
       for (const broken of example.broken) {
         for (const [file, text] of Object.entries(broken)) write(dest, file, text);
         assert.notEqual(run("kit/run.mjs", "fast").status, 0, "検査のコマンドが止まる");
-        gitIn(dest, "add", "-A");
-        assert.notEqual(commit().status, 0, "コミット前のフックが止まる");
+        assert.throws(() => commit(dest), "コミット前のフックが止まる");
         for (const file of Object.keys(broken)) write(dest, file, example.files[file] ?? "");
       }
 
@@ -1677,19 +1385,10 @@ for (const [label, example, presets] of [
       }
 
       // コピー先の設定を変えてコミットし、今の版へ --update する
-      const settings: unknown = JSON.parse(readFileSync(join(dest, ".claude/settings.json"), "utf8"));
-      assert.ok(isRecord(settings) && isRecord(settings["permissions"]));
-      const deny: unknown = settings["permissions"]["deny"];
-      assert.ok(Array.isArray(deny));
       const rule = "Bash(example-deploy *)";
-      const own = {
-        ...settings,
-        permissions: { ...settings["permissions"], deny: [...deny.map(String), rule] },
-      };
-      write(dest, ".claude/settings.json", `${JSON.stringify(own, null, 2)}\n`);
+      editJson(dest, ".claude/settings.json", (own) => addSettings(own, { permissions: { deny: [rule] } }));
       const config = readFileSync(join(dest, "kit.config.json"), "utf8");
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-qm", "設定を変えた");
+      commit(dest);
       const version = readFileSync(join(dest, ".kit-version"), "utf8");
       const updated = exportTo(dest, "--update");
       assert.equal(updated.status, 0, updated.stdout + updated.stderr);
@@ -1700,35 +1399,9 @@ for (const [label, example, presets] of [
       );
       assert.equal(readFileSync(join(dest, "kit.config.json"), "utf8"), config, "コピー先の kit.config.json");
       assert.ok(permissionsOf(dest, "deny").includes(rule), "コピー先で足した規則");
-      assert.deepEqual(absent.filter(exists), [], "--update も、選んでいないプリセットのファイルを写さない");
     });
   });
 }
-
-test("Node の最小例で node と github を一緒に選ぶと、kit.config.json のひな形は両方の断片を持つ（node だけなら GitHub の項目は無い）", () => {
-  const configOf = (...args: string[]) => {
-    let config: unknown;
-    withTemp((dest) => {
-      write(dest, "package.json", '{ "name": "example", "private": true }\n');
-      const r = exportTo(dest, ...args);
-      assert.equal(r.status, 0, r.stderr);
-      config = JSON.parse(readFileSync(join(dest, "kit.config.json"), "utf8"));
-    });
-    assert.ok(isRecord(config) && isRecord(config["commands"]) && isRecord(config["docs"]));
-    return { config, commands: config["commands"], docs: config["docs"], paths: reviewPaths(JSON.stringify(config)) };
-  };
-  const node = configOf("--preset", "node");
-  assert.equal(node.commands["install"], "node kit/npm-install.mjs");
-  assert.ok(!("project" in node.config) && !("devProcess" in node.docs));
-  assert.ok(!node.paths.includes(".github/"));
-  const both = configOf("--preset", "github", "--preset", "node");
-  assert.equal(both.commands["install"], "node kit/npm-install.mjs", "node の断片");
-  assert.ok(isRecord(both.config["mutation"]), "node の断片");
-  assert.deepEqual(both.config["project"], { owner: "", number: 0 }, "github の断片");
-  assert.equal(both.docs["devProcess"], "docs/dev-process.md", "github の断片");
-  for (const path of [".github/", ".npmrc", "kit/", ".codex/"])
-    assert.ok(both.paths.includes(path), `審査の対象に ${path}`);
-});
 
 /** 中核（core/ と、kit.config.json・AGENTS.md のひな形）と、github（gh/ と、その規則・ひな形の断片）、github を要る extra の元 */
 const githubSource = () => {
@@ -1756,15 +1429,15 @@ const githubSource = () => {
 test("--update は、選んだプリセット・コピー先で変えた kit.config.json・.claude/settings.json に足した規則を残す（検査だけでも github 付きでも）", () => {
   for (const presets of [[], ["github"]])
     withTemp((dir) => {
-      const { src, commit, runAt } = kitSource(dir, githubSource());
+      const { src, runAt } = kitSource(dir, githubSource());
       write(src, "kit/gh.json", JSON.stringify({ permissions: { allow: ["Bash(gh pr view *)"] } }));
       for (const file of ["core/a.md", "core/agents.md", "gh/a.md", "gh/agents.md", "extra/a.md"])
         write(src, file, "1\n");
-      commit("1");
+      commit(src);
       const dest = join(dir, "dest");
       mkdirSync(dest);
-      gitIn(dest, "init", "-q");
-      assert.equal(runAt(dest, ...presets.flatMap((p) => ["--preset", p])).status, 0);
+      git(dest, "init", "-q");
+      assert.equal(runAt(dest, ...presetArgs(presets)).status, 0);
       const config = JSON.stringify({
         commands: { check: "python3 -m unittest" },
         securityReviewPaths: presets.length ? ["kit/", ".github/"] : ["kit/"],
@@ -1775,11 +1448,10 @@ test("--update は、選んだプリセット・コピー先で変えた kit.con
       assert.ok(isRecord(settings) && isRecord(settings["permissions"]));
       const own = { ...settings, permissions: { ...settings["permissions"], deny: ["Bash(rm -rf *)"] } };
       write(dest, ".claude/settings.json", JSON.stringify(own));
-      gitIn(dest, "add", "-A");
-      gitIn(dest, "commit", "-qm", "埋めた");
+      commit(dest);
       for (const file of ["core/a.md", "gh/a.md"]) write(src, file, "2\n");
       write(src, "kit/settings.core.json", JSON.stringify({ permissions: { allow: ["Bash(a)", "Bash(b)"] } }));
-      commit("2");
+      commit(src);
 
       const r = runAt(dest, "--update");
       assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -1800,41 +1472,8 @@ test("--update は、選んだプリセット・コピー先で変えた kit.con
     });
 });
 
-test("--update は、中核から外した言語のリマインダーを、既存の移植先の Claude と Codex の設定から消さない。新しく入れる先には配らない", () => {
-  withTemp((dir) => {
-    const core = { files: [".codex/hooks.json", ".claude/hooks/"], settings: "kit/settings.core.json", create: {} };
-    const { src, commit, runAt } = kitSource(dir, { core, presets: {} });
-    const hook = (name: string) => ({ hooks: [{ type: "command", command: `node .claude/hooks/${name}` }] });
-    const codex = { hooks: { PostToolUse: [hook("ja-reminder.mjs")], Stop: [hook("stop-check.mjs")] } };
-    write(src, ".codex/hooks.json", JSON.stringify(codex, null, 2));
-    for (const name of ["ja-reminder.mjs", "stop-check.mjs"]) write(src, `.claude/hooks/${name}`, "\n");
-    write(src, "kit/settings.core.json", JSON.stringify(codex));
-    commit("旧版");
-    const dest = join(dir, "dest");
-    mkdirSync(dest);
-    gitIn(dest, "init", "-q");
-    assert.equal(runAt(dest).status, 0);
-    assert.deepEqual(hookScripts(dest, ".codex/hooks.json"), ["ja-reminder.mjs", "stop-check.mjs"]);
-    gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "旧版を入れた");
-    write(src, "kit/settings.core.json", JSON.stringify({ hooks: { Stop: [hook("stop-check.mjs")] } }));
-    commit("新版");
-
-    const r = runAt(dest, "--update");
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    for (const file of [".codex/hooks.json", ".claude/settings.json"])
-      assert.deepEqual(hookScripts(dest, file), ["ja-reminder.mjs", "stop-check.mjs"], `${file} の登録を残す`);
-
-    const fresh = join(dir, "fresh");
-    mkdirSync(fresh);
-    assert.equal(runAt(fresh).status, 0);
-    for (const file of [".codex/hooks.json", ".claude/settings.json"])
-      assert.deepEqual(hookScripts(fresh, file), ["stop-check.mjs"], `${file} に中核のフックだけ`);
-  });
-});
-
-test("ほかのプリセットが要るプリセット（upkeep・explain は github）を、それなしで選ぶと、理由を出して何も書かずに止まる", () => {
-  for (const name of ["upkeep", "explain"])
+test("ほかのプリセットが要るプリセット（upkeep・explain・sandbox は github）を、それなしで選ぶと、理由を出して何も書かずに止まる", () => {
+  for (const name of ["upkeep", "explain", "sandbox"])
     withTemp((dest) => {
       const r = exportTo(dest, "--preset", name);
       assert.equal(r.status, 1, r.stdout);
@@ -1884,7 +1523,7 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
   withTemp((dir) => {
     const dest = join(dir, "existing");
     mkdirSync(dest);
-    gitIn(dest, "init", "-q");
+    git(dest, "init", "-q");
     for (const [file, text] of Object.entries(PYTHON.files)) write(dest, file, text);
     // 移植先が前から使う Git のフック（.hooks/）と、終了時にテストを動かす Claude Code のフック、自前の Node の版
     write(dest, ".hooks/pre-commit", "#!/bin/sh\npython3 -m unittest -q\n");
@@ -1892,21 +1531,19 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
     chmodSync(join(dest, ".hooks/pre-commit"), 0o755);
     const ownStop = { type: "command", command: "python3 -m unittest -q" };
     write(dest, ".claude/settings.json", JSON.stringify({ hooks: { Stop: [{ hooks: [ownStop] }] } }));
-    gitIn(dest, "config", "core.hooksPath", ".hooks");
-    gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "導入前");
-    const original = gitIn(dest, "rev-parse", "HEAD");
-    gitIn(dest, "switch", "-q", "-c", "kit-port");
+    git(dest, "config", "core.hooksPath", ".hooks");
+    const original = commit(dest);
+    git(dest, "switch", "-q", "-c", "kit-port");
     // 書き出しは Git のフックの場所を変えない
     const exported = exportTo(dest);
     assert.equal(exported.status, 0, exported.stdout + exported.stderr);
-    assert.equal(gitIn(dest, "config", "core.hooksPath"), ".hooks");
+    assert.equal(git(dest, "config", "core.hooksPath"), ".hooks");
     fillConfig(dest, PYTHON);
 
     // 承認した計画: Git のフックは kit の .githooks/ に 1 つにまとめ（移植先のテストは commands.fast で 1 回だけ動く）、
     // 終了時の検査（移植先の終了時のフックと同じ工程）・自前の版と重なる .nvmrc・使わない変異計測のひな形を外して記録する
     rmSync(join(dest, ".hooks"), { recursive: true });
-    gitIn(dest, "config", "core.hooksPath", ".githooks");
+    git(dest, "config", "core.hooksPath", ".githooks");
     rmSync(join(dest, ".claude/hooks/stop-check.mjs"));
     rmSync(join(dest, "kit.mutants.json"));
     const calls = (hook: unknown) => JSON.stringify(hook).includes("stop-check.mjs");
@@ -1923,10 +1560,9 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
     editJson(dest, ".codex/hooks.json", dropStop);
     const omit = [".claude/hooks/stop-check.mjs", ".nvmrc", "kit.mutants.json"];
     editJson(dest, "kit.config.json", (config) => ({ ...config, omit }));
-    gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "重複を整理");
+    commit(dest);
     const settings = readFileSync(join(dest, ".claude/settings.json"), "utf8");
-    const clean = () => assert.equal(gitIn(dest, "status", "--porcelain"), "", "移植先は変わらない");
+    const clean = () => assert.equal(git(dest, "status", "--porcelain"), "", "移植先は変わらない");
 
     const diff = exportTo(dest, "--diff");
     assert.equal(diff.status, 0, diff.stderr);
@@ -1960,7 +1596,7 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
     // kit.config.json が JSON として読めなければ（omit が分からない）、書き出し・--update・--diff は何も書かずに止まる
     const config = readFileSync(join(dest, "kit.config.json"), "utf8");
     write(dest, "kit.config.json", config.replace(/\n}\s*$/, ",\n}\n"));
-    gitIn(dest, "commit", "-qam", "壊れた設定", "--no-verify");
+    git(dest, "commit", "-qam", "壊れた設定", "--no-verify");
     for (const args of [[], ["--update"], ["--diff"]]) {
       const unreadable = exportTo(dest, ...args);
       assert.equal(unreadable.status, 1, unreadable.stdout + unreadable.stderr);
@@ -1968,24 +1604,19 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
       clean();
       assert.ok(!existsSync(join(dest, ".claude/hooks/stop-check.mjs")), "外したものを写し直さない");
     }
-    gitIn(dest, "reset", "-q", "--hard", "HEAD~1");
+    git(dest, "reset", "-q", "--hard", "HEAD~1");
 
     // 1 つにまとめた Git のフックが、テストの失敗でコミットを止める（移行前に止めていた失敗を、移行後も止める）
     for (const [file, text] of Object.entries(PYTHON.broken[0] ?? {})) write(dest, file, text);
-    gitIn(dest, "add", "-A");
-    const failed = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], {
-      cwd: dest,
-      encoding: "utf8",
-    });
-    assert.notEqual(failed.status, 0, failed.stdout + failed.stderr);
-    gitIn(dest, "reset", "-q", "--hard");
+    assert.throws(() => commit(dest));
+    git(dest, "reset", "-q", "--hard");
 
     // omit が保護（main への直接 push を止める Git のフックを含む .githooks/）を外そうとすれば、書き出しと --update は
     // 何も書かずに止まり、--diff はそれを挙げ、診断は設定不足で 1 で終える
     rmSync(join(dest, ".claude/hooks/ja-reminder.mjs"));
     editJson(dest, "kit.config.json", (config) => ({ ...config, omit: [...omit, ".githooks/"] }));
-    gitIn(dest, "add", "-A");
-    gitIn(dest, "commit", "-qm", "保護を外す", "--no-verify");
+    git(dest, "add", "-A");
+    git(dest, "commit", "-qm", "保護を外す", "--no-verify");
     for (const args of [[], ["--update"]]) {
       const refused = exportTo(dest, ...args);
       assert.equal(refused.status, 1, refused.stdout + refused.stderr);
@@ -2002,10 +1633,10 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
     assert.match(guarded.stdout, /設定不足[\s\S]*omit の \.githooks\/（外せない保護/);
 
     // 移行の取り消し: 作業ブランチから元のブランチに戻し、Git のフックの場所を戻せば、導入前のまま
-    gitIn(dest, "switch", "-q", "-");
-    gitIn(dest, "config", "core.hooksPath", ".hooks");
+    git(dest, "switch", "-q", "-");
+    git(dest, "config", "core.hooksPath", ".hooks");
     clean();
-    assert.equal(gitIn(dest, "rev-parse", "HEAD"), original);
+    assert.equal(git(dest, "rev-parse", "HEAD"), original);
     assert.ok(!existsSync(join(dest, "kit")) && !existsSync(join(dest, "kit.config.json")));
     assert.equal(readFileSync(join(dest, ".hooks/pre-commit"), "utf8"), "#!/bin/sh\npython3 -m unittest -q\n");
   });
@@ -2015,13 +1646,13 @@ test("書き出した先（.kit-version）へ、別の版から書き出そう�
   withTemp((dir) => {
     const core = { files: ["docs/"], settings: "kit/settings.core.json", create: {} };
     const extra = { description: "extra", files: ["extra/"], create: {} };
-    const { src, commit, runAt } = kitSource(dir, { core, presets: { extra } });
+    const { src, runAt } = kitSource(dir, { core, presets: { extra } });
     write(src, "docs/a.md", "1\n");
     write(src, "extra/a.md", "1\n");
-    commit("1");
+    commit(src);
     const dest = join(dir, "dest");
     mkdirSync(dest);
-    gitIn(dest, "init", "-q");
+    git(dest, "init", "-q");
     assert.equal(runAt(dest).status, 0);
     rmSync(join(dest, "docs/a.md"));
     const again = runAt(dest);
@@ -2039,7 +1670,7 @@ test("書き出した先（.kit-version）へ、別の版から書き出そう�
     const version = readFileSync(join(dest, ".kit-version"), "utf8");
     write(src, "docs/a.md", "2\n");
     write(src, "docs/b.md", "2\n");
-    commit("2");
+    commit(src);
     const r = runAt(dest);
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr, /--diff[\s\S]*--update/);
@@ -2048,35 +1679,25 @@ test("書き出した先（.kit-version）へ、別の版から書き出そう�
   });
 });
 
-test("移植の手順は PORTING.md の 1 か所にあり、移植元の README.md と AGENTS.md の両方から辿れ、固定の絶対パスと特定の CLI にしか無い道具に頼らない", () => {
-  for (const entry of ["README.md", "AGENTS.md"]) assert.match(read(entry), /`PORTING\.md`/, entry);
+test("PORTING.md は、固定の絶対パスと、特定の CLI にしか無い道具に頼らない", () => {
   const text = read("PORTING.md");
   assert.doesNotMatch(text, /\/home\/|\/Users\/|~\/|[A-Za-z]:\\/, "固定の絶対パス");
   assert.doesNotMatch(text, /\b(AskUserQuestion|run_in_background|subagent_type)\b|\/code-review\b/);
-  assert.doesNotMatch(read("docs/dev-process.md"), /node kit\/export\.mjs/, "書き出しの使い方を 2 か所に書かない");
 });
 
 test("PORTING.md の移植元の版を取り出すコマンドは、移植元を変えずに、既定ブランチにマージ済みの版（作業中のブランチと未コミットの変更を含まない）を一時の場所に取り出す", () => {
   withTemp((dir) => {
     const origin = join(dir, "origin.git");
     const src = join(dir, "移植元");
-    gitIn(dir, "init", "-q", "--bare", "-b", "master", origin);
-    gitIn(dir, "clone", "-q", origin, src);
-    write(src, "kit/a.md", "マージ済み\n");
-    gitIn(src, "add", "-A");
-    gitIn(src, "commit", "-qm", "1");
-    gitIn(src, "push", "-q", "origin", "HEAD");
-    gitIn(src, "remote", "set-head", "origin", "-a");
-    const merged = gitIn(src, "rev-parse", "HEAD");
-    gitIn(src, "switch", "-q", "-c", "work");
-    write(src, "kit/a.md", "作業中のコミット\n");
-    gitIn(src, "commit", "-qam", "2");
+    git(dir, "init", "-q", "--bare", "-b", "master", origin);
+    git(dir, "clone", "-q", origin, src);
+    const merged = commit(src, { "kit/a.md": "マージ済み\n" });
+    git(src, "push", "-q", "origin", "HEAD");
+    git(src, "remote", "set-head", "origin", "-a");
+    git(src, "switch", "-q", "-c", "work");
+    commit(src, { "kit/a.md": "作業中のコミット\n" });
     write(src, "kit/a.md", "未コミット\n");
-    const state = () => [
-      gitIn(src, "for-each-ref"),
-      gitIn(src, "status", "--porcelain"),
-      gitIn(src, "rev-parse", "HEAD"),
-    ];
+    const state = () => [git(src, "for-each-ref"), git(src, "status", "--porcelain"), git(src, "rev-parse", "HEAD")];
     const before = state();
 
     const block = /```sh\n(src=<移植元>\n[\s\S]*?)```/.exec(read("PORTING.md"))?.[1];
@@ -2087,9 +1708,9 @@ test("PORTING.md の移植元の版を取り出すコマンドは、移植元を
     const [kit = "", sha = ""] = r.stdout.trim().split("\n").slice(-2);
     try {
       assert.equal(sha, merged);
-      assert.equal(gitIn(kit, "rev-parse", "HEAD"), merged);
+      assert.equal(git(kit, "rev-parse", "HEAD"), merged);
       assert.equal(readFileSync(join(kit, "kit/a.md"), "utf8"), "マージ済み\n");
-      assert.equal(gitIn(kit, "status", "--porcelain"), "");
+      assert.equal(git(kit, "status", "--porcelain"), "");
       assert.deepEqual(state(), before, "移植元の参照・作業ツリーを変えない");
     } finally {
       if (kit) rmSync(kit, { recursive: true, force: true });

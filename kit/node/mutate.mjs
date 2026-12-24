@@ -11,6 +11,8 @@
 //   （stryker-js#6111）。その場で書き換えるときは、この処理を行わない。
 // - disableTypeChecks: false: 既定では、型の検査を止めるコメントを、すべての JS・TS のファイルの先頭に書き込む。Node は型を
 //   検査せずに読むので要らず、その場で書き換えるファイルを、変異を当てるファイルだけにする
+// - 範囲の前に --plugin <ファイル> を付けると、テストをその test runner のプラグインで流す（どの変異にも同じ流し方をするので、通った
+//   変異は数えない）。変異が 1 つも無いことと、気づいたか見逃したかのどちらでもない結果は、当て直さずに未完了とする
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { relative, sep } from "node:path";
