@@ -159,7 +159,7 @@ function choicesOf(entry: Entry, asked: ReturnType<typeof askedOf>) {
   return { asked: { ...asked, start, end, kind: slot.kind }, place, kinds: slot.kinds.map(kindChoice) };
 }
 
-type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; closing?: boolean };
+type Outcome = { errors?: FieldError[]; notice?: string | null; status?: 200 | 400; closing?: boolean };
 function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome = {}) {
   const { date, court, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
@@ -233,9 +233,10 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   };
   const refused = refusals(entry, values);
   if (refused.length) return refuse(entry, refused);
-  const isNew = ["known", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
-  if (isNew && values["known"]) return page(c, o, entry, values, { notice: CHECK });
-  if (!v.ok) return page(c, o, entry, values, { errors: v.errors, status: 400 });
+  const isNew = values["known"] && ["known", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
+  const notice = isNew ? CHECK : null;
+  if (!v.ok) return page(c, o, entry, values, { errors: v.errors, notice, status: 400 });
+  if (notice) return page(c, o, entry, values, { notice });
 
   const { price, teamName, memo, email, ...customer } = v.data;
   const to = email ?? (values["registered"] || null);

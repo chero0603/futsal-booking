@@ -6,7 +6,7 @@ import { customerStore } from "../src/infra/db/customers.ts";
 import type { App } from "./app.ts";
 import { STAFF } from "./booking.ts";
 import { addMember, addTenant, lastCode, rows, screen, signIn, type Tab, TARO as EMAIL } from "./flows.ts";
-import { book, changeOf, type Form, FRIDAY, names, opened, PHONE, plain, SAME, send, TOP } from "./ledger.ts";
+import { book, changeOf, type Form, FRIDAY, h, names, opened, PHONE, plain, SAME, send, TOP } from "./ledger.ts";
 import { at, book as reserve, BOOK, FORM, termsOf, umi } from "./reserve.ts";
 
 const SATURDAY = "2026-12-26";
@@ -18,6 +18,7 @@ const prices = (app: App) => rows(app, "booking", "price").flat();
 
 const IN_TIME = "メンバーの料金です（期限は2026年12月25日）。";
 const TOO_LATE = "メンバーの期限（2026年12月25日）より後の日なので、ビジターの料金です。";
+const CHECK = "info: お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。";
 
 // ---------- 台帳 ----------
 
@@ -55,13 +56,38 @@ test("台帳でメンバーの電話番号を入れると、期限の日まで�
   const first = await send(tab, { name: TARO.name });
   assert.deepEqual(
     [first.status, screen(first).notices],
-    [200, ["info: お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。"]],
+    [200, [CHECK]],
     "ビジターの料金を見たまま押されたら、入れずに、メンバーの料金を見せる",
   );
   await book(tab, { price: "14000", quoted: "14000" });
   await book(tab, { price: "18000", quoted: "18000", court: "B", name: "山田 花子" });
   assert.deepEqual(prices(app), [14000, 18000]);
   assert.equal(rows(app, "customer").length, 3);
+});
+
+test("メンバーのメールアドレスの形が誤っていても、料金はメンバーのままで、手で直した料金も残り、アドレスの誤りが出る", async (t) => {
+  const { app, tab } = await opened(t);
+  await enroll(app);
+  const wrong = { email: "taro@" };
+  const errors = { email: "メールアドレスは、taro@example.com のような形で入力してください。" };
+  // 計算した料金のままと、手で直した料金
+  for (const [price, start] of [
+    ["14000", 10],
+    ["12000", 12],
+  ] as const) {
+    const typed = { start: String(h(start)), end: String(h(start + 2)), price, quoted: "14000" };
+    assert.deepEqual(await draft(tab, { ...typed, ...wrong }), [price, IN_TIME]);
+    const refused = screen(await send(tab, { ...typed, ...wrong }));
+    assert.deepEqual(
+      [refused.status, refused.errors, refused.notices, refused.values["price"]],
+      [400, errors, [], price],
+    );
+    await book(tab, typed);
+  }
+  assert.deepEqual(prices(app), [14000, 12000]);
+  // メンバーの料金を見る前に押されたら、アドレスの誤りと、料金を確かめてもらう知らせを、いっしょに出す
+  const first = screen(await send(tab, wrong));
+  assert.deepEqual([first.status, first.errors, first.notices, first.values["price"]], [400, errors, [CHECK], "14000"]);
 });
 
 test("メンバーの予約を二重に送っても、入るのは 1 つだけ。毎週の予約も同じ", async (t) => {
