@@ -1,4 +1,4 @@
-// 台帳の休業を、1 面ずつ見る・直す・やめる（docs/booking.md「台帳」）。入れる所は new.ts。
+// 台帳の休業を、1 面ずつ見る・直す・やめる・複製する（docs/booking.md「台帳」）。入れる所は new.ts。
 // 直す画面の動きは、予約（edit.ts）と同じ
 import { Hono } from "hono";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
@@ -8,11 +8,12 @@ import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
-import { courtName, opened, shownKinds } from "../../http/ledger.ts";
+import { courtName, movedTo, opened, shownKinds } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { datesOf, dayOf, isUnmoved, movedTo, placeErrors, placeLines, placeOf } from "./change.ts";
+import { datesOf, dayOf, isUnmoved, placeErrors, placeLines, placeOf } from "./change.ts";
 import { readDay, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { moveForm } from "./forms.ts";
+import { copyPage } from "./new.ts";
 import { ledgerPage, linkTo, noticeOf } from "./page.ts";
 import { closurePanel, moveClosurePanel } from "./views.ts";
 
@@ -57,6 +58,7 @@ function closurePage(c: C, o: OpenedFacility, closure: Closure, error: string | 
       ...(note ? [{ label: "理由", value: note }] : []),
     ],
     edit: linkTo(c, o, `/closures/${id}/edit`),
+    copy: linkTo(c, o, `/closures/${id}/copy`),
     action: linkTo(c, o, `/closures/${id}/remove`),
     removals: removals(closure),
   });
@@ -65,6 +67,10 @@ function closurePage(c: C, o: OpenedFacility, closure: Closure, error: string | 
 closures.get(
   CLOSURE,
   onClosure((c, o, closure) => closurePage(c, o, closure)),
+);
+closures.get(
+  `${CLOSURE}/copy`,
+  onClosure((c, o, closure) => copyPage(c, o, closure, { note: closure.note }, { closing: true })),
 );
 
 /** 見ていた中身のままならやめる。ほかの人が先に変えていたら、いまの内容を出し直す。sent は、押したボタンの値 */
@@ -96,7 +102,7 @@ async function open(c: C, o: OpenedFacility, closure: Closure, sent: Values) {
   const courts = ledgerCourts(o.facility.courts, kinds, [{ ...closure, closed: true }]);
   const court = courts.find(({ id, parts }) => id === sent["court"] && !parts);
   if (!court) return null;
-  const { date, dateError } = dayOf(sent["date"], closure);
+  const { date, dateError } = dayOf(sent["date"], closure.startAt);
   return { ...(await readDay(c, o, date, (use) => use.id === closure.id)), dateError, court, courts, kinds };
 }
 
@@ -122,7 +128,7 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
     values: sent,
     errors,
     folded: folded && !errors.length,
-    dates: datesOf(closure),
+    dates: datesOf(closure.startAt),
     place: placeOf(entry, {
       time,
       choices: courts.filter(({ parts }) => !parts),

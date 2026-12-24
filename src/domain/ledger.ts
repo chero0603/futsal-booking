@@ -12,6 +12,8 @@ export const MAX_WEEKS = 12;
 
 type Court = BookingDay["courts"][number];
 type Span = { start: number; end: number };
+/** コートの使う面 */
+const partsOf = (court: Court) => court.parts ?? [court.id];
 
 /** 台帳で入れるときの条件。ネットの受け方のうち、刻みだけを使う。今日なら、過ぎた時刻にも入れられる */
 export const staffRules = (step: BookingRules["step"], now: Date): Pick<BookingDay, "rules" | "now"> => ({
@@ -43,18 +45,23 @@ export const dropsOn = (courts: (Court & { hidden: boolean })[], date: string, t
   fixed: !canEnter(date, today),
   courts: [courts.filter(({ parts }) => !parts), courts.filter(({ parts }) => parts)].flat().flatMap((court) => {
     const open = lentHours(court.rates, date).map(({ start, end }) => [start, end]);
-    return court.hidden ? [] : [{ id: court.id, on: court.parts ?? [court.id], open }];
+    return court.hidden ? [] : [{ id: court.id, on: partsOf(court), open }];
   }),
 });
 
-/** 1 面を、その時間に使えるか（空いていて、この面を使うどれかのコートを借りられる時間） */
-export const canUse = (day: BookingDay, surface: Court, span: Span) =>
+/** コートを、その時間に使えるか（空いていて、その面をすべて使う、どれかのコートを借りられる時間） */
+export const canUse = (day: BookingDay, court: Court, span: Span) =>
   day.courts.some(
-    (court) => (court.parts ?? [court.id]).includes(surface.id) && isOpen(day, { ...court, parts: [surface.id] }, span),
+    (lent) =>
+      partsOf(court).every((id) => partsOf(lent).includes(id)) && isOpen(day, { ...lent, parts: partsOf(court) }, span),
   );
-/** 1 面を、その時間に休業にできるか。使える時間のほか、空いている 1 日なら、営業時間によらず、できる */
-export const canClose = (day: BookingDay, surface: Court, span: Span) =>
-  span.start === 0 && span.end === DAY_END ? !isTaken(surface, day.date, day.uses, span) : canUse(day, surface, span);
+/** コートを、その時間に休業にできるか。使える時間のほか、空いている 1 日なら、営業時間によらず、できる */
+export const canClose = (day: BookingDay, court: Court, span: Span) =>
+  span.start === 0 && span.end === DAY_END ? !isTaken(court, day.date, day.uses, span) : canUse(day, court, span);
+
+/** 複製するときに、はじめに入れておく日。もとの日の 1 週間後か、それも過ぎていれば、今日から先の、はじめの同じ曜日の日 */
+export const copyDate = (date: string, today: string) =>
+  addDays(date, WEEK * Math.max(1, Math.ceil((Date.parse(today) - Date.parse(date)) / (WEEK * 864e5))));
 
 /** date から毎週くり返せる日（date も入る）。台帳から入れられる、いちばん先の日までにする */
 export const weeksFrom = (date: string, now: Date) =>

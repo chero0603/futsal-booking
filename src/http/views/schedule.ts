@@ -3,8 +3,8 @@ import { html, raw } from "hono/html";
 
 /**
  * マスに出すもの。text は見せる文、note はその下の小さな文。mine は、見ている人の予約（目立たせる）。event はイベント。
- * href があれば押せる（外部スタッフの台帳では、イベントのほかは押せない）。current は、いま選んでいるマス。span（0 時からの分）は、
- * 台帳のスクリプト（/assets/ledger-drag.js）が、つかんで動かすのに使う
+ * href があれば押せる（外部スタッフの台帳では、イベントのほかは押せない）。current は、いま選んでいるマス。span（0 時からの分）と
+ * court（予約と休業の、いまのコートの ID）は、台帳のスクリプト（/assets/ledger-drag.js）が、つかんで動かすのに使う
  */
 export type Shown = {
   text: string;
@@ -14,6 +14,7 @@ export type Shown = {
   href?: string;
   current?: boolean;
   span?: { start: number; end: number };
+  court?: string;
 };
 /** 表のマス。at は位置の class、time は読み上げる時刻（例: 19時から、19時から21時まで） */
 export type Cell = Shown & { at: string; kind: "free" | "taken" | "shut"; time: string };
@@ -40,13 +41,15 @@ const GROUP = 4;
 const groupOf = (index: number) => Math.floor(index / GROUP) + 1;
 
 /** where は、日付とコート。空きは文だけでは何の空きか分からないので、読み上げに付ける */
-const cellView = ({ at, kind, time, text, note, mine, event, href, current, span }: Cell, where: string) => {
+const cellView = ({ at, kind, time, text, note, mine, event, href, current, span, court }: Cell, where: string) => {
   const isFree = kind === "free";
   const label = isFree ? html` aria-label="${where} ${time}、空き"` : "";
   const content = html`${isFree && href ? "" : html`<span class="unseen">${time}、${isFree ? "空き" : ""}</span>`}${
     note === undefined ? text : html`<b>${text}</b><small>${note}</small>`
   }`;
-  const data = span ? html` data-start="${String(span.start)}" data-end="${String(span.end)}"` : "";
+  const data = html`${span ? html` data-start="${String(span.start)}" data-end="${String(span.end)}"` : ""}${
+    court ? html` data-court="${court}"` : ""
+  }`;
   return html`<li class="${event ? "event" : kind}${mine ? " mine" : ""} ${at}"${data}>${
     href ? html`<a href="${href}"${label}${current ? raw(' aria-current="true"') : ""}>${content}</a>` : content
   }</li>`;

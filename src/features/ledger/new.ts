@@ -1,4 +1,4 @@
-// 台帳の空きを押した先（docs/booking.md「台帳」）。予約か休業を入れる。毎週くり返すこともできる。
+// 台帳の空きか、予約と休業の「複製する」を押した先（docs/booking.md「台帳」）。予約か休業を入れる。毎週くり返すこともできる。
 // 欄を変えたときと 1 分ごとに、/assets/schedule.js が同じフォームを送り（do=draft）、お客さんの名前と料金と空きの入った画面を
 // 受け取る。選んだ時間は動かさずに、ふさがっていれば、そばに理由を出す。JavaScript が動かないときは、「予約を入れる」を押したときに
 // 同じ画面を出し、確かめてからもう一度押してもらう
@@ -7,18 +7,18 @@ import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { isOpen, slotOf } from "../../domain/booking.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
-import { memberText } from "../../domain/customer.ts";
-import { minutesOf, timeOf } from "../../domain/jst.ts";
-import { weeklySlots, weeksFrom } from "../../domain/ledger.ts";
-import { fullDate, isTaken, placeText } from "../../domain/schedule.ts";
+import { bareName, memberText } from "../../domain/customer.ts";
+import { dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
+import { canClose, copyDate, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
+import { fullDate, isTaken, type Period, placeText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
-import { opened, usesOn } from "../../http/ledger.ts";
+import { movedTo, opened, usesOn } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { placeOf } from "./change.ts";
-import { BUSY, choice, priced, readEntry, readTime, spanOf, TAKEN, type Values, whyNot } from "./entry.ts";
+import { datesOf, dayOf, placeErrors, placeOf } from "./change.ts";
+import { choice, priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { bookingForm, closeForm, customerForm, readPhone, readPrice } from "./forms.ts";
 import { ledgerPage, linkTo } from "./page.ts";
 import { newPanel } from "./views.ts";
@@ -27,6 +27,9 @@ export const newEntry = new Hono<AppEnv>();
 
 const PATH = "/staff/t/:id/schedule/new";
 const CHECK = "お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。";
+const NO_COURT = "もとのコートは、いま出していません。コートを選び直してください。";
+const NO_KIND = "もとの料金の種類は、この日時では使えません。種類と料金を確かめてください。";
+const SAME = "同じ内容で、もう入っています。ほかの日時かコートを選んでください。";
 /** 休業の範囲 */
 const SCOPES = [
   { value: "one", label: "このコートの、選んだ時間" },
@@ -35,22 +38,35 @@ const SCOPES = [
 ];
 /** 休業にできないときに、ふさがっている所を挙げる数 */
 const MAX_LISTED = 5;
+/** 押した空き（URL に付く）。end は、表をなぞったときだけ付く（/assets/ledger-drag.js） */
+const PRESSED = z.object({ date: z.string(), court: z.string(), start: z.string(), end: z.string().exactOptional() });
 
 /** 入れる日とコート。毎週くり返すなら、days に 2 回め以降の日も入る */
 type Entry = NonNullable<Awaited<ReturnType<typeof open>>>;
 
-/** URL の日付と、送られたコート・回数を開く */
-async function open(c: C, o: OpenedFacility, sent: Record<string, string | undefined>) {
-  const entry = await readEntry(c, o, { date: c.req.query("date"), court: sent["court"] });
+/** 選んだ日・コート・回数を開く */
+async function open(c: C, o: OpenedFacility, sent: Values) {
+  const { date, dateError } = dayOf(sent["date"]);
+  const entry = await readEntry(c, o, { date, court: sent["court"] });
   if (!entry) return null;
-  const { date, uses, now } = entry;
+  const { uses, now } = entry;
   const dates = weeksFrom(date, now);
-  const weeks = z.coerce.number().int().min(1).max(dates.length).catch(1).parse(sent["weeks"]);
+  const { length: maxWeeks } = dates;
+  const asked = z.coerce.number().int().min(1).catch(1).parse(sent["weeks"]);
+  const isOver = asked > maxWeeks;
+  const weeks = isOver ? 1 : asked;
+  const weeksError = isOver ? `台帳に入れられるのは 1 年先までなので、${maxWeeks} 回までにしてください。` : null;
   const later = await Promise.all(
     dates.slice(1, weeks).map(async (next) => ({ date: next, uses: await usesOn(c, o, next) })),
   );
-  return { ...entry, weeks, maxWeeks: dates.length, days: [{ date, uses }, ...later] };
+  return { ...entry, dateError, weeks, weeksError, maxWeeks, days: [{ date, uses }, ...later] };
 }
+
+/** 選べない日付と回数の知らせ。日付は今日、回数は 1 回として開いているので、そのまま入れない */
+const rangeErrors = ({ dateError, weeksError }: Entry) => [
+  ...errorOn("date", dateError),
+  ...errorOn("weeks", weeksError),
+];
 
 /** 欄の値（fill の後）の時間と種類と、お客さんのメンバーの期限 */
 const askedOf = (values: Values) => ({
@@ -59,10 +75,15 @@ const askedOf = (values: Values) => ({
   memberUntil: values["member"] || null,
 });
 
-/** 選んだ時間に入れられなければ、その理由 */
-function timeError(entry: Entry, sent: Values) {
+/**
+ * 選んだ日時とコートに、入れられない理由。予約と休業のどちらを入れるかは、ボタン（do）を押すまで決まらないので、それまでは、
+ * どちらも入れられないときだけ知らせる（予約を入れられる所は、休業にもできる）
+ */
+function placeRefusals(entry: Entry, sent: Values) {
   const time = readTime(sent);
-  return isOpen(entry, entry.court, time) ? null : whyNot(entry, time, sent["do"] === "draft" ? BUSY : TAKEN);
+  const isFree = sent["do"] === "book" ? isOpen : canClose;
+  const errors = placeErrors(entry, sent, { time, isFree: isFree(entry, entry.court, time) });
+  return [...errors, ...errorOn("weeks", entry.weeksError)];
 }
 
 /** 毎週くり返すときの、入れられない日の知らせ */
@@ -76,8 +97,8 @@ const refusedDays = (days: { date: string; taken: boolean }[]) =>
 
 /** 予約を入れられない所。毎週くり返すなら、どの日も確かめる */
 function refusals(entry: Entry, sent: Values): FieldError[] {
-  const error = timeError(entry, sent);
-  if (error) return errorOn("start", error);
+  const errors = placeRefusals(entry, sent);
+  if (errors.length) return errors;
   const slots = weeklySlots(entry.court, entry.days, askedOf(sent));
   const refused = slots.filter(({ taken, price }) => taken || price === null);
   return refused.length ? errorOn("weeks", refusedDays(refused)) : [];
@@ -111,11 +132,29 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
 }
 
 /**
+ * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。hideTeam は、もとが、お客さんの
+ * 表にチーム名を出さない予約か（出すように変わっても、開いたときの名前は出さないまま）。filledEmail は、もとから入れたアドレスで、
+ * 手で直していなければ、もとの人（電話番号と名前が同じ）のときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの人のものに
+ * なり、知らせも届く）
+ */
+async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
+  const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
+  if (!own) return values;
+  const isOwner = values["phone"] === own.phone && bareName(values["name"] ?? "") === bareName(own.name);
+  const email = (isOwner && own.email) || "";
+  return {
+    ...values,
+    ...(sent["email"] === sent["filledEmail"] ? { email, filledEmail: email } : {}),
+    hideTeam: values["hideTeam"] || !own.showName ? "1" : "",
+  };
+}
+
+/**
  * お客さんを引き、料金を計算し直して、欄の値にする。listed は、毎週の日ごとの料金。member と registered は、欄ではなく、その人の
  * メンバーの期限と、登録してあるアドレス（いつも引き直すので、送られた値は使わない）
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
-  const values = await named(c, o, sent);
+  const values = await copied(c, o, sent, await named(c, o, sent));
   const { data: customer } = customerForm.safeParse(values);
   const known = customer && (await c.var.store.customers.match(o.tenant.id, customer));
   const found = { ...values, member: known?.memberUntil ?? "", registered: known?.email ?? "" };
@@ -134,6 +173,9 @@ function foundText({ known, matched, name, member }: Values, date: string) {
   return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様が登録されています。`;
 }
 
+/** お客さんの表に、チーム名を出すか。施設の設定によらず、出さない予約（hideTeam）の複製なら、出さない */
+const showsTeam = (o: OpenedFacility, { hideTeam }: Values) => o.facility.showTeam && !hideTeam;
+
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
 const isManual = ({ price, quoted }: Values) => readPrice(price) !== Number(quoted);
 
@@ -142,21 +184,21 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
   const { date, court, courts, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
   const asked = askedOf(values);
-  const isFree = (other: Entry["court"]) => isOpen(entry, other, asked);
   // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
   const isFixed = isManual(values);
   const panel = newPanel({
     title: fullDate(date),
     close: linkTo(c, o, "/schedule", { date }, date),
-    action: linkTo(c, o, "/schedule/new", { date }),
+    action: linkTo(c, o, "/schedule/new"),
     values,
     errors,
     notice,
+    dates: datesOf(),
     place: placeOf(entry, {
       time: asked,
       choices: courts,
-      isFree,
-      open: isFree(court) ? slotOf(entry, court, asked) : null,
+      isFree: (other) => canClose(entry, other, asked),
+      open: isOpen(entry, court, asked) ? slotOf(entry, court, asked) : null,
     }),
     kinds: priced(entry, values, asked.memberUntil).kinds,
     weeks: Array.from({ length: entry.maxWeeks }, (_, i) => choice(String(i + 1), i ? `${i + 1} 回` : "しない")),
@@ -171,7 +213,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
     mailHint: values["registered"]
       ? `空のままなら、確認のメールは ${values["registered"]} に届きます。`
       : "入れると、確認のメールが届きます。",
-    teamHint: `お客さんのスケジュール表に${o.facility.showTeam ? "出ます" : "は出ません"}。`,
+    teamHint: `お客さんのスケジュール表に${showsTeam(o, values) ? "出ます" : "は出ません"}。`,
     closing,
   });
   const { start, end } = asked;
@@ -182,9 +224,10 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome 
  * 送られたもの（sent）とまったく同じ予約が、もう入っていれば（二重に送られた）、その ID。毎週くり返すなら、すべての日に
  * あるときの、1 つめ。どこかを直して送り直したものは、先の予約とは別のものとする
  */
-async function sameBooking(c: C, o: OpenedFacility, { court, days }: Entry, sent: Values) {
+async function sameBooking(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
+  const { court, days } = entry;
   const v = checkValues(bookingForm, sent);
-  if (!v.ok) return null;
+  if (rangeErrors(entry).length || !v.ok) return null;
   const { price: paid, teamName, memo, ...customer } = v.data;
   const asked = askedOf(sent);
   const slots = weeklySlots(court, days, asked);
@@ -210,14 +253,18 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const asked = askedOf(values);
   const show = (id: string) =>
     c.redirect(linkTo(c, o, `/bookings/${id}`, { done: weeks > 1 ? "weekly" : "booked" }, date));
-  /** 入れずに知らせる。先に埋まっていても、それが同じ予約なら、その予約を見せる */
+  /**
+   * 入れずに知らせる。先に埋まっていても、それが同じ予約なら、その予約を見せる。複製（from）なら、もとの予約か、毎週くり返した
+   * ほかの回かもしれないので、入れたものとしては見せない
+   */
   const refuse = async (at: Entry, errors: FieldError[]) => {
     const same = await sameBooking(c, o, at, { ...sent, member: values["member"] ?? "" });
-    return same ? show(same) : page(c, o, at, values, { errors, status: 400 });
+    if (same && !sent["from"]) return show(same);
+    return page(c, o, at, values, { errors: same ? errorOn("start", SAME) : errors, status: 400 });
   };
   const refused = refusals(entry, values);
   if (refused.length) return refuse(entry, refused);
-  const isNew = values["known"] && ["known", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
+  const isNew = values["known"] && ["known", "email", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
   const notice = isNew ? CHECK : null;
   if (!v.ok) return page(c, o, entry, values, { errors: v.errors, notice, status: 400 });
   if (notice) return page(c, o, entry, values, { notice });
@@ -233,7 +280,7 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   });
   const fees = o.facility.courtFees;
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: court.name };
-  const { showTeam: showName } = o.facility;
+  const showName = showsTeam(o, values);
   const id = await c.var.store.bookings.add(
     o.tenant.id,
     { courtId: court.id, customer: { ...customer, email }, kind: asked.kind, fees, teamName, showName, memo, times },
@@ -273,14 +320,14 @@ function busyText(
 }
 
 /** 面・時間・理由が同じ休業が、もう入っていれば（二重に送られた）、その ID。どこか 1 つでも無ければ null */
-function sameClosure({ days }: Entry, courts: Entry["courts"], time: { start: number; end: number }, note: string) {
+function sameClosure(entry: Entry, courts: Entry["courts"], time: { start: number; end: number }, note: string) {
   const surfaces = new Set(courts.flatMap((court) => court.parts ?? [court.id]));
-  const found = days.flatMap(({ date, uses }) => {
+  const found = entry.days.flatMap(({ date, uses }) => {
     const [start, end] = [timeOf(date, time.start), timeOf(date, time.end)].map(Number);
     const same = uses.filter((v) => v.closed && v.note === note && +v.startAt === start && +v.endAt === end);
     return [...surfaces].map((id) => same.find((use) => use.courtId === id)?.id ?? null);
   });
-  return found.includes(null) ? null : (found[0] ?? null);
+  return rangeErrors(entry).length || found.includes(null) ? null : (found[0] ?? null);
 }
 
 /** 休業にする。毎週くり返すなら、すべての日を休業にする */
@@ -295,13 +342,14 @@ async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const courts = scope === "one" ? [court] : entry.courts;
   const show = (id: string) =>
     c.redirect(linkTo(c, o, `/closures/${id}`, { done: weeks > 1 ? "weekly-closed" : "closed" }, date));
-  /** 入れずに知らせる。先に埋まっていても、それが同じ休業なら、その休業を見せる */
+  /** 入れずに知らせる。先に埋まっていても、それが同じ休業なら、その休業を見せる。複製なら、見せない（book と同じ） */
   const refuse = (errors: FieldError[], at = entry) => {
     const same = sameClosure(at, courts, time, note);
-    return same ? show(same) : invalid(errors, at);
+    if (same && !sent["from"]) return show(same);
+    return invalid(same ? errorOn("start", SAME) : errors, at);
   };
-  const refused = scope === "day" ? null : timeError(entry, sent);
-  if (refused) return refuse(errorOn("start", refused));
+  const refused = scope === "day" ? rangeErrors(entry) : placeRefusals(entry, sent);
+  if (refused.length) return refuse(refused);
   const place = placeText(scope === "one" ? court.name : "すべてのコート", spanOf(date, time));
   const id = await c.var.store.courtUses.close(
     o.tenant.id,
@@ -321,19 +369,49 @@ async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   return refuse(errors, latest);
 }
 
+/**
+ * もとの予約か休業（own）を複製する欄。日時とコートは、表でつかんで動かした先か、1 週間後の同じ時間とコートにする。ほかの欄の値が
+ * values。入れられない所でも、時間は動かさずに知らせる
+ */
+export async function copyPage(
+  c: C,
+  o: OpenedFacility,
+  own: Period & { id: string; courtId: string },
+  values: Values,
+  v: Pick<Outcome, "closing"> = {},
+) {
+  const date = dateOf(own.startAt);
+  const at = (time: Date) => String(minutesOf(date, time));
+  const kept = { start: at(own.startAt), end: at(own.endAt), court: own.courtId };
+  const to = { ...kept, date: copyDate(date, dateOf(new Date())), ...movedTo(c) };
+  const shown = o.facility.courts.filter(({ hidden }) => !hidden).map(({ id }) => id);
+  const court = shown.find((id) => id === to.court) ?? shown[0] ?? to.court;
+  const sent = { ...values, ...to, court, from: own.id };
+  const entry = await open(c, o, sent);
+  if (!entry) return c.notFound();
+  const filled = await fill(c, o, entry, sent);
+  // 休業には、種類が無い
+  const isKindGone = values["kind"] && values["kind"] !== filled["kind"];
+  const errors = [
+    ...placeRefusals(entry, sent),
+    ...errorOn("court", court === to.court ? null : NO_COURT),
+    ...errorOn("kind", isKindGone ? NO_KIND : null),
+  ];
+  return page(c, o, entry, filled, { ...v, errors });
+}
+
 newEntry.get(
   PATH,
   opened(async (c, o) => {
-    // end は、表をなぞったときだけ付く（/assets/ledger-drag.js）
-    const [court = "", start = "", end = ""] = ["court", "start", "end"].map((name) => c.req.query(name));
-    const entry = await open(c, o, { court });
+    const { data: pressed } = PRESSED.safeParse(c.req.query());
+    const entry = pressed && (await open(c, o, pressed));
     if (!entry) return c.notFound();
-    const pressed = { start, end: end || String(Number(start) + entry.rules.step) };
+    const sent = { end: String(Number(pressed.start) + entry.rules.step), ...pressed };
     // 押した空きから入れられる時間を選んでおく。先に埋まっていれば、次の空きにして知らせる（その日にもう空きが無ければ、押した所のまま）
-    const slot = slotOf(entry, entry.court, askedOf({ start, end }));
-    const time = slot ? { start: String(slot.start), end: String(slot.end) } : pressed;
-    const errors = errorOn("start", timeError(entry, pressed));
-    return page(c, o, entry, await fill(c, o, entry, { court, ...time }), { errors });
+    const slot = slotOf(entry, entry.court, askedOf(pressed));
+    const time = slot && { start: String(slot.start), end: String(slot.end) };
+    const errors = placeRefusals(entry, { ...sent, do: "book" });
+    return page(c, o, entry, await fill(c, o, entry, { ...sent, ...time }), { errors });
   }),
 );
 
@@ -345,7 +423,6 @@ newEntry.post(
     if (!entry) return c.notFound();
     if (sent["do"] === "book") return book(c, o, entry, sent);
     if (sent["do"] === "close") return close(c, o, entry, sent);
-    const errors = errorOn("start", timeError(entry, sent));
-    return page(c, o, entry, await fill(c, o, entry, sent), { errors });
+    return page(c, o, entry, await fill(c, o, entry, sent), { errors: placeRefusals(entry, sent) });
   }),
 );

@@ -1,5 +1,6 @@
-// 台帳の e2e の部品（施設「かわべ」とスタッフを足す、台帳を開く、空きと選んだものの欄を指す、マスの文を読む）。
-// 23-ledger.mjs・23-ledger-refresh.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs が使う
+// 台帳の e2e の部品（施設「かわべ」とスタッフを足す、台帳を開く、空きと選んだものの欄を指す、マスの文を読む、マウスで動かす）。
+// 23-ledger.mjs・23-ledger-refresh.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs・23-ledger-copy.mjs が使う
+import assert from "node:assert/strict";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { addFacility, fullDate, openCourts } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
@@ -47,9 +48,12 @@ export const uses = async (page, court, date = day) => {
   return (await cells.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 };
 
-/** 名前を引いて料金を見た後の、A コートの 19〜21 時の予約のフォーム */
+/** 予約か休業を入れる所 */
+export const NEW = "/staff/t/kawabe/schedule/new";
+/** 名前を引いて料金を見た後の、day の A コートの 19〜21 時の予約のフォーム */
 export const form = (name, tel) => ({
   do: "book",
+  date: day,
   court: "kawabe-A",
   start: String(19 * 60),
   end: String(21 * 60),
@@ -62,3 +66,45 @@ export const form = (name, tel) => ({
   price: "16000",
   quoted: "16000",
 });
+
+/** 台帳の表を、page のマウスで動かす */
+export function mouse(page) {
+  /** 動かしているあいだ、置く先に出る時間 */
+  const target = page.locator(".ghost b");
+  /** date の週の表を、7 日分がすべて見える所まで送って開く */
+  const open = async (date) => {
+    await table(page, date);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  };
+  /** 1 日の 1 面の、hour 時の所 */
+  const spot = async (date, court, hour) => {
+    const line = page.locator(`#d-${date} .court[data-court="kawabe-${court}"] .line`);
+    const { x, y, width, height } = await line.boundingBox();
+    const [start, end] = await page
+      .locator(".table")
+      .evaluate(({ dataset }) => [dataset.start, dataset.end].map((minutes) => minutes / 60));
+    return { x: x + ((hour - start) / (end - start)) * width, y: y + height / 2 };
+  };
+  /** from を押したまま、to まで動かす。離すのは page.mouse.up() */
+  const drag = async (from, to) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+  };
+  /** 置けない所まで動かして、離す。見た目で分かり、離しても、画面は変わらない */
+  const refused = async (from, to, hours) => {
+    const url = page.url();
+    await drag(from, to);
+    await target.filter({ hasText: `${hours} には置けません` }).waitFor();
+    // 動かすたびに作り直すので、いまあるものを 1 回で読む
+    const look = await page.evaluate(() => {
+      const [ghost, ledger] = [".ghost", ".ledger"].map((name) => getComputedStyle(document.querySelector(name)));
+      return [ghost.borderStyle, ledger.cursor];
+    });
+    assert.deepEqual(look, ["dashed", "not-allowed"]);
+    await page.mouse.up();
+    await target.waitFor({ state: "detached" });
+    assert.equal(page.url(), url, hours);
+  };
+  return { open, spot, drag, target, refused };
+}

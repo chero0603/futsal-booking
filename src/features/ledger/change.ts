@@ -1,12 +1,10 @@
 // 台帳で予約か休業を直すときに、共通で使う所（docs/booking.md「台帳」）。予約は edit.ts、休業は closures.ts。
-// 日時とコートの欄（placeOf）は、入れるとき（new.ts）にも使う
-import { z } from "zod";
+// 日時とコートの欄は、入れるとき（new.ts）にも使う
 import { clock } from "../../domain/court-rate.ts";
 import { duration } from "../../domain/facility.ts";
 import { addDays, dateOf } from "../../domain/jst.ts";
 import { LEDGER_DAYS, timesOn } from "../../domain/ledger.ts";
 import { type Period, periodParts } from "../../domain/schedule.ts";
-import type { C } from "../../http/context.ts";
 import { errorOn } from "../../http/fields.ts";
 import { courtName } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
@@ -20,14 +18,10 @@ type Own = Period & { courtId: string };
 /** 開いた日とコート */
 type Opened = Pick<Entry, "date" | "court" | "courts" | "uses" | "rules"> & { dateError: string | null };
 
-const MOVED = z.object({ date: z.string(), start: z.string(), end: z.string(), court: z.string().exactOptional() });
-/** 表でつかんで動かした先（/assets/ledger-drag.js が URL に付ける）。コートが変わらなければ、court は無い */
-export const movedTo = (c: C) => MOVED.safeParse(c.req.query()).data;
-
 /** 選んだ日。選べない日なら、いまの日を開いて知らせる */
-export function dayOf(sent: string | undefined, { startAt }: Own) {
-  const date = readDate(sent, startAt);
-  return { date: date ?? dateOf(startAt), dateError: date ? null : NO_DATE };
+export function dayOf(sent: string | undefined, own = new Date()) {
+  const date = readDate(sent, own);
+  return { date: date ?? dateOf(own), dateError: date ? null : NO_DATE };
 }
 
 /** 日時とコートが、いまのままか */
@@ -42,14 +36,14 @@ export function placeLines(o: OpenedFacility, v: Own) {
   return [day, `${hours} ${courtName(o, v.courtId)}`];
 }
 
-/** 動かせない理由 */
-export const placeErrors = (entry: Opened, sent: Values, v: { time: Span; isFree: boolean }) => [
+/** 選んだ日時とコートに、入れられないか、動かせない理由 */
+export const placeErrors = (entry: Opened, { do: button = "draft" }: Values, v: { time: Span; isFree: boolean }) => [
   ...errorOn("date", entry.dateError),
-  ...errorOn("start", v.isFree ? null : whyNot(entry, v.time, sent["do"] === "save" ? TAKEN : BUSY)),
+  ...errorOn("start", v.isFree ? null : whyNot(entry, v.time, button === "draft" ? BUSY : TAKEN)),
 ];
 
-/** 直すときに選べる日付。過ぎたものは、同じ日の中でも直せる */
-export function datesOf({ startAt }: Own) {
+/** 選べる日付。直しているもの（startAt）が過ぎた日のものなら、その日の中でも直せる */
+export function datesOf(startAt = new Date()) {
   const [today, own] = [dateOf(new Date()), dateOf(startAt)];
   return { min: own < today ? own : today, max: addDays(today, LEDGER_DAYS) };
 }

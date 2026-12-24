@@ -27,6 +27,7 @@ const eventRow = z.object({
   type: z.enum(EVENT_TYPE_IDS),
   name: z.string(),
   about: z.string(),
+  courtIds: json.pipe(z.array(z.string())),
   startAt: date,
   endAt: date,
   capacity: z.number(),
@@ -124,8 +125,8 @@ const insertEvent = (
 ) =>
   db
     .prepare(
-      `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "startAt", "endAt", "capacity", "minimum", "prices",
-         "closeHours", "showName", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum",
+         "prices", "closeHours", "showName", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -133,6 +134,7 @@ const insertEvent = (
       v.type,
       v.name,
       v.about,
+      JSON.stringify(v.courtIds),
       startAt.toISOString(),
       endAt.toISOString(),
       v.capacity,
@@ -142,6 +144,17 @@ const insertEvent = (
       Number(v.showName),
       now.toISOString(),
     );
+
+/** イベントの行のとおりに、使う面をふさぐ文 */
+const occupy = (db: D1Database, tenantId: string, eventIds: string[]) =>
+  db
+    .prepare(
+      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId")
+       SELECT lower(hex(randomblob(16))), e."tenantId", court."value", e."startAt", e."endAt", e."id"
+       FROM "event" e, json_each(e."courtIds") court
+       WHERE e."tenantId" = ? AND e."id" IN (SELECT "value" FROM json_each(?))`,
+    )
+    .bind(tenantId, JSON.stringify(eventIds));
 
 export const eventStore = (db: D1Database) => ({
   /** イベントを times の数だけ作って、1 つめの ID を返す。どれか 1 面でもふさがっていれば、1 つも作らず null */
@@ -153,14 +166,11 @@ export const eventStore = (db: D1Database) => ({
         insertEvent(db, tenantId, v, event, now),
         recordIfChanged(db, "event.create", actor, event.id, now, { detail: event.detail }),
       ]),
-      db
-        .prepare(
-          `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId")
-           SELECT lower(hex(randomblob(16))), e."tenantId", c."id", e."startAt", e."endAt", e."id"
-           FROM "event" e JOIN "court" c ON c."tenantId" = e."tenantId" AND c."id" IN (SELECT "value" FROM json_each(?))
-           WHERE e."tenantId" = ? AND e."id" IN (SELECT "value" FROM json_each(?))`,
-        )
-        .bind(JSON.stringify(v.courtIds), tenantId, JSON.stringify(events.map(({ id }) => id))),
+      occupy(
+        db,
+        tenantId,
+        events.map(({ id }) => id),
+      ),
     ]);
     return saved && first ? first.id : null;
   },

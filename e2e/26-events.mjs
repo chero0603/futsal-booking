@@ -1,10 +1,10 @@
-// e2e の項目: スタッフが、イベントを作り（毎週くり返すこともできる）、直し、中止する。お客さんの表と一覧、スタッフの「今日」と台帳に、
-// 申し込みの数から決まる状態が出る。申し込む所は 27-event-entry.mjs。scripts/e2e.mjs が順に読む。画面の細かい場合分けは
-// test/event-screens.test.ts・event-public-screens.test.ts、コートの重なりは test/court-use-db.test.ts
+// e2e の項目: スタッフが、イベントを作り（毎週くり返すこともできる）、直し、中止し、複製する。お客さんの表と一覧、スタッフの「今日」と
+// 台帳に、申し込みの数から決まる状態が出る。申し込む所は 27-event-entry.mjs。scripts/e2e.mjs が順に読む。画面の細かい場合分けは
+// test/event-*screens.test.ts、コートの重なりは test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { addEntry } from "./events.mjs";
+import { addEntry, addEvent } from "./events.mjs";
 import {
   addFacility,
   fits,
@@ -380,12 +380,46 @@ await step("中止すると、コートが空き、公開ページに「中止�
   );
 });
 
+await step(
+  "「複製する」を押すと、もとの内容と 1 週間後の同じ時間が入った、作る画面が開く。日付を変えて作れ、もとの回は変わらず、申し込みは 0 件から始まる",
+  async () => {
+    const copy = async ({ id }) => {
+      await page.goto(`${LIST}/${id}`);
+      await page.getByRole("link", { name: "複製する", exact: true }).click();
+      await heading(page, "イベントを作る");
+      return page.locator("main form").evaluate((form) => Object.fromEntries(new FormData(form)));
+    };
+    const [cup, made, free] = [eventOf("冬のカップ"), count(), addDays(next, 8)];
+    const texts = { ...CUP.texts, date: addDays(next, 7), "price-general-visitor": "24000" };
+    const place = { start: "600", end: "960", weeks: "1", "court-tsubaki-A": "1", "court-tsubaki-B": "1" };
+    const rest = { from: cup.id, type: "tournament", about: "", closeHours: "24", showName: "1" };
+    assert.deepEqual(await copy(cup), { ...texts, ...place, ...rest, "price-general-member": "24000" });
+    await page.fill("#date", next);
+    await press(page, "イベントを作る");
+    assert.match(await textOf(page.locator("#courts-error")), /^同じ内容で、もう入っています。/);
+    assert.equal(count(), made);
+    await page.fill("#date", free);
+    await press(page, "イベントを作る");
+    await page.waitForURL(/\/events\/[\w-]+\?done=created$/);
+    const shown = `日時 ${longDate(free)} 10:00〜16:00 種類 大会 コート Aコート・Bコート 申し込み 0 / 8チーム`;
+    assert.ok((await facts(page)).startsWith(shown), shown);
+    assert.deepEqual([eventOf("冬のカップ"), count()], [cup, made + 1]);
+
+    const canceled = await copy(eventOf("ナイト個サル"));
+    assert.deepEqual([canceled.date, canceled["court-tsubaki-A"]], [addDays(day, 7), "1"], "中止したイベントからも");
+    const times = [600, 720].map((at) => timeOf(addDays(day, -5), at));
+    const others = { title: "おとといの回", courts: ["B"], prices: { general: { visitor: 1000, member: 1000 } } };
+    const ended = await copy({ id: addEvent("tsubaki", "ended", times, others) });
+    assert.deepEqual([ended.date, ended["court-tsubaki-B"]], [addDays(day, 2), "1"], "終わったイベントからも");
+  },
+);
+
 await step("イベントの画面は、長い名前や説明でも、どの幅でも横にはみ出さない", async () => {
   const { id } = eventOf("冬のカップ");
   db.prepare('UPDATE "event" SET "name" = ?, "about" = ? WHERE "id" = ?').run("W".repeat(30), "M".repeat(1000), id);
   for (const width of [320, 360, 720, 1199, 1200, 1920]) {
     for (const on of [page, wide]) await on.setViewportSize({ width, height: 780 });
-    for (const path of ["", "/new", `/${id}`, `/${id}/edit`, `/${id}/cancel`]) {
+    for (const path of ["", "/new", `/${id}`, `/${id}/edit`, `/${id}/copy`, `/${id}/cancel`]) {
       await page.goto(LIST + path);
       await fits(page);
     }

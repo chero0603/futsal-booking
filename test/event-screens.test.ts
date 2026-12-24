@@ -1,5 +1,6 @@
 // スタッフの、イベントの画面（src/features/events）と、「今日」・台帳に出るイベント。いまの状態の決まりは test/event-status.test.ts、
-// DB は test/event-db.test.ts、お客さんの画面は test/event-public-screens.test.ts。決まりは docs/booking.md「イベント」
+// DB は test/event-db.test.ts、複製は test/event-copy-screens.test.ts、お客さんの画面は test/event-public-screens.test.ts。
+// 決まりは docs/booking.md「イベント」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
@@ -66,7 +67,7 @@ test("代表者・管理者・担当者のだれでも、内容・日時・コ�
     ]);
     assert.match(page.text, /<p class="lines">はじめての人も、どうぞ。\n持ち物は、室内用のシューズ<\/p>/);
     assert.ok(page.text.includes(`<a href="${app.bindings.config.baseUrl}${publicPath(path)}">`), "お客さんのページ");
-    assert.deepEqual(screen(page).links, [`${path}/edit 直す`, `${path}/cancel 中止する`]);
+    assert.deepEqual(screen(page).links, [`${path}/edit 直す`, `${path}/copy 複製する`, `${path}/cancel 中止する`]);
     assert.deepEqual(rows(app, "courtUse", "courtId", "eventId", "bookingId"), [
       ["A", path.split("/").at(-1), null],
       ["B", path.split("/").at(-1), null],
@@ -198,7 +199,7 @@ test("毎週くり返すと、同じ内容のイベントが 1 回ずつでき�
 
 test("毎週のうち 1 回でもコートに入れられなければ、1 つも作らず、入れられない日をすべて知らせる", async (t) => {
   const { app, tab } = await opened(t);
-  await book(tab, { court: "AB", price: "30000", quoted: "30000" }, `${TOP}/schedule/new?date=2027-01-08`);
+  await book(tab, { date: "2027-01-08", court: "AB", price: "30000", quoted: "30000" });
   app.db.exec(`UPDATE "courtRate" SET "days" = '[1,2,3,4,5,6,7]' WHERE "courtId" IN ('B', 'AB')`);
   const before = counts(app);
   const page = await create(tab, { weeks: "4", "court-A": "1" });
@@ -436,7 +437,7 @@ test("中止すると、コートが空き、「中止」と出る。確かめ�
   const page = await tab.get(location ?? "");
   assert.deepEqual(screen(page).notices, ["info: イベントを中止しました。コートは空きました。"]);
   assert.match(page.text, /<p class="big">中止<\/p>/);
-  assert.deepEqual(screen(page).links, [], "直すことも、もう一度中止することもできない");
+  assert.deepEqual(screen(page).links, [`${path}/copy 複製する`], "直すことも、もう一度中止することもできない");
   assert.deepEqual(
     facts(page.text).map((fact) => fact.split(":")[0]),
     ["日時", "種類", "申し込み", "最少の開催人数", "申し込みの締め切り", "スケジュール表とイベントの一覧"],
@@ -459,7 +460,7 @@ test("開いている最中のイベントは、直すことも中止もでき�
   t.mock.timers.setTime(timeOf(FRIDAY, h(20, 59)).getTime());
   assert.equal((await tab.post(`${path}/edit`, EDIT)).location, `${path}?done=saved`);
   t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());
-  assert.deepEqual(screen(await tab.get(path)).links, []);
+  assert.deepEqual(screen(await tab.get(path)).links, [`${path}/copy 複製する`]);
   for (const url of [`${path}/edit`, `${path}/cancel`]) {
     assert.equal((await tab.get(url)).location, path);
     assert.equal((await tab.post(url, { ...EDIT, name: "後から", version: "2" })).location, path);
@@ -559,7 +560,7 @@ test("ほかの施設のスタッフには、イベントの画面と操作が�
   const [[entry] = []] = rows(app, "eventEntry", "id");
   const all = () => [rows(app, "event", "name", "canceledAt"), rows(app, "eventEntry", "status"), counts(app)];
   const before = all();
-  assert.equal(events.routes.length, 11);
+  assert.equal(events.routes.length, 12);
   for (const { method, path: route } of events.routes) {
     const visit = (who: Tab, tenant: string) => {
       const url = route.replace(":id", tenant).replace(":eventId", id).replace(":entryId", String(entry));

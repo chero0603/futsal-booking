@@ -29,12 +29,14 @@ const OPEN = [
 const CLOSED = [
   "GET /staff/t/:id/log",
   "GET /staff/t/:id/bookings/:bookingId",
+  "GET /staff/t/:id/bookings/:bookingId/copy",
   "GET /staff/t/:id/bookings/:bookingId/edit",
   "POST /staff/t/:id/bookings/:bookingId/cancel",
   "POST /staff/t/:id/bookings/:bookingId/edit",
   "POST /staff/t/:id/bookings/:bookingId/team-name",
   "POST /staff/t/:id/bookings/:bookingId/visit",
   "GET /staff/t/:id/closures/:useId",
+  "GET /staff/t/:id/closures/:useId/copy",
   "GET /staff/t/:id/closures/:useId/edit",
   "POST /staff/t/:id/closures/:useId/edit",
   "POST /staff/t/:id/closures/:useId/remove",
@@ -45,6 +47,7 @@ const CLOSED = [
   "POST /staff/t/:id/customers/:customerId",
   "POST /staff/t/:id/customers/new",
   "GET /staff/t/:id/events/:eventId/cancel",
+  "GET /staff/t/:id/events/:eventId/copy",
   "GET /staff/t/:id/events/:eventId/edit",
   "GET /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "GET /staff/t/:id/events/new",
@@ -218,7 +221,7 @@ const visits = (html: string) =>
 const assertReadOnly = (html: string, label: string) =>
   assert.doesNotMatch(
     html,
-    /<form|<button|<input|#roster|\/(bookings|closures|customers|entries|settings|edit|cancel|new)\b/,
+    /<form|<button|<input|#roster|\/(bookings|closures|customers|entries|settings|edit|copy|cancel|new)\b/,
     label,
   );
 
@@ -302,7 +305,7 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
   assert.match(plain(panelOf(inside)), /^使い方 空いている所を押すと/);
 });
 
-test("イベントは、一覧と内容を見られるが、作る・直す・中止するボタンは出ない", async (t) => {
+test("イベントは、一覧と内容を見られるが、作る・直す・複製する・中止するボタンは出ない", async (t) => {
   const { app, external, tab, paths } = await filled(t);
   const hidden = await make(tab, { name: "合宿の回", date: "2026-12-26", showName: "" });
   const list = (await external.get(EVENTS)).text;
@@ -310,7 +313,8 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
   const page = await external.get(paths.event);
   assert.equal(screen(page).heading, "エンジョイ個サル");
   assert.match(plain(page.text), /申し込み 2 \/ 15人/);
-  for (const html of [list, page.text]) {
+  await tab.post(`${hidden}/cancel`);
+  for (const html of [list, page.text, (await external.get(hidden)).text]) {
     assertHidden(html, "イベント");
     assertReadOnly(html, "イベント");
     assert.doesNotMatch(html, /class="btn/);
@@ -319,6 +323,7 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
   assert.deepEqual(screen(await tab.get(EVENTS)).links, [`${EVENTS}/new イベントを作る`]);
   assert.deepEqual(screen(await tab.get(paths.event)).links, [
     `${paths.event}/edit 直す`,
+    `${paths.event}/copy 複製する`,
     `${paths.event}/cancel 中止する`,
     `${paths.event}/entries/${String(rows(app, "eventEntry", "id")[0]?.[0])}/cancel 取り消す`,
   ]);
