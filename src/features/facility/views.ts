@@ -38,7 +38,7 @@ const pickGroup = (
 export type Offer =
   | {
       /** 選んだとおりにできずに、変えたこと。無ければ空 */
-      changed?: string;
+      changed: string;
       picks: Picks[];
       /** 選んだ種類の注意書き */
       kindNote: string;

@@ -1,10 +1,10 @@
-// e2e の項目: イベントに申し込む人数を選んでいる間に、返事が遅いとき。表の窓と、イベントのページの、両方で確かめる。
-// ふつうに選んで申し込むときは 27-event-entry.mjs。scripts/e2e.mjs が順に読む
+// e2e の項目: イベントに申し込む人数を選んでいる間に、返事が遅いときと、施設が料金の種類を隠したとき。表の窓と、イベントのページの、
+// 両方で確かめる。ふつうに選んで申し込むときは 27-event-entry.mjs。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { addEvent } from "./events.mjs";
-import { addFacility, becomes, openCourts, PHONE, watch, WIDE } from "./facility.mjs";
+import { addFacility, becomes, openCourts, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 import { hold } from "./slot-window.mjs";
@@ -93,7 +93,41 @@ await step("返事を待つ間に続けて選んでも、どの種類の人数�
   }
 });
 
-await step("人数を選ぶ所で、返事が遅いときに、ブラウザのエラー（CSP 違反を含む）が無い", () => {
+await step(
+  "選んでいる間に、施設がその種類を隠したら、選び直すように知らせる。はじめから選んであるもののままでも、同じ",
+  async () => {
+    for (const path of pagesOf(PICKUP)) {
+      const page = await open(PHONE, path);
+      const alert = page.locator(".slot .alert");
+      for (const { picked, before, hidden, after } of [
+        { picked: null, before: "合計 1人 1,500円", hidden: "general", after: "合計 1人 1,000円" },
+        { picked: "2人", before: "合計 3人 3,500円", hidden: "student", after: "合計 1人 1,500円" },
+      ]) {
+        if (picked) await pick(page, STUDENT, picked);
+        await total(page, before);
+        assert.equal(await alert.count(), 0);
+        hideKind(hidden);
+        await wait(page, 60);
+        await total(page, after);
+        assert.equal(
+          await textOf(alert),
+          "選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。選び直してください。",
+          `${path} ${hidden}`,
+        );
+        // 選び直すまでは、知らせたままにする
+        await wait(page, 60);
+        assert.equal(await alert.count(), 1);
+        hideKind(null);
+        await wait(page, 60);
+        await total(page, before);
+        await pick(page, GENERAL, "1人");
+      }
+      await page.context().close();
+    }
+  },
+);
+
+await step("人数を選ぶ所で、返事が遅いときと、種類が隠れたときに、ブラウザのエラー（CSP 違反を含む）が無い", () => {
   assert.deepEqual(problems, []);
 });
 await browser.close();
