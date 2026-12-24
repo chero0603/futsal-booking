@@ -42,7 +42,7 @@ ${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}
 type Values = { name: string; phone: string; email: string | null; memberUntil: string };
 const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を、予約の一覧で見て、取り消せます。";
 
-/** お客さんの欄。confirmed は、会員が確かめたアドレス（まだ確かめていなければ空、会員と結んでいなければ null） */
+/** お客さんの欄。confirmed は、会員が確かめたアドレス（まだ確かめていなければ空、スタッフが変えられるなら null） */
 const contentFields = (values: Values, confirmed: string | null, errors: FieldError[]) => html`
 ${lineField({ id: "name", label: "名前", required: true, maxlength: 60, value: values.name, errors })}
 ${lineField({ id: "phone", label: "電話番号", required: true, type: "tel", inputmode: "tel", value: values.phone, errors })}

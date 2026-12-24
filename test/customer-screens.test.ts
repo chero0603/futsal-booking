@@ -262,13 +262,30 @@ test("会員が確かめたアドレスは、スタッフには変えられな�
   const { text } = await tab.get(path);
   assert.doesNotMatch(text, /name="email"/);
   assert.match(plain(text), new RegExp(`メールアドレス 確認済み ${EMAIL} 会員登録のアドレスです。`));
-  await save(tab, path, { email: "other@example.jp", memberUntil: UNTIL });
+  assert.equal((await save(tab, path, { email: "other@example.jp" })).status, 400);
+  await save(tab, path, { memberUntil: UNTIL });
   assert.deepEqual(saved(app), [["山田 太郎", "09012345678", EMAIL, UNTIL]]);
   // まだアドレスを確かめていない会員にも、入れられる欄は出さない
   app.db.exec(`UPDATE "customer" SET "email" = NULL`);
   const unverified = await tab.get(path);
   assert.doesNotMatch(unverified.text, /name="email"/);
   assert.match(plain(unverified.text), / メールアドレス 会員ですが、まだアドレスを確かめていません。 /);
+});
+
+test("登録なしで予約した後に会員になった人のアドレスも、スタッフには変えられない。画面を開いた後になったときも同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab, { email: EMAIL });
+  app.db.exec(`UPDATE "customer" SET "bySelf" = 1`);
+  const before = { ...fieldsOf((await tab.get(path)).text), do: "save", email: "other@example.jp" };
+  addMember(app);
+  const stale = await tab.post(path, before);
+  assert.equal(stale.status, 400);
+  for (const { text } of [stale, await tab.get(path)]) {
+    assert.doesNotMatch(text, /name="email"/);
+    assert.match(plain(text), new RegExp(`メールアドレス 確認済み ${EMAIL} 会員登録のアドレスです。`));
+  }
+  assert.equal((await save(tab, path, { email: "other@example.jp" })).status, 400);
+  assert.deepEqual(saved(app), [["山田 太郎", "09012345678", EMAIL, null]]);
 });
 
 test("見ている間に情報が変わっていたら、上書きせずに、いまの内容を出す。二重に送ったときは、保存できたものとする", async (t) => {

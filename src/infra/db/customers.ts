@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { contactChange, type CustomerContent, MAX_LISTED, memberChange } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { all, changes, one } from "./rows.ts";
+import { all, changes, flag, one } from "./rows.ts";
 
 /** ネットで予約する本人。userId は会員の番号（会員でなければ null）、email は確かめたメールアドレス（確かめていなければ null） */
 export type Booker = { userId: string | null; email: string | null };
@@ -100,7 +100,16 @@ const REGISTERED = `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
 const COLUMNS = ["name", "phone", "email", "memberUntil", "userId"] as const;
 
 /**
- * お客さんを直す。before は、直す人が見ていた行。その間に変わっていたか、同じアドレスのお客さんがほかにいれば、何もせず false
+ * アドレスを、本人だけが変えられる行か。会員と結んだ行と、登録なしで予約した後に、そのアドレスで会員になった人の行（変えると、
+ * 本人の予約が、別の人のものになる）。スタッフが入れただけのアドレスは、打ち間違いを直せるように、同じアドレスの会員がいても
+ * 当てはまらない
+ */
+const OWNS_EMAIL = `("userId" IS NOT NULL OR ("bySelf" AND EXISTS (
+  SELECT 1 FROM "user" u WHERE u."email" = "customer"."email" AND u."emailVerified" = 1)))`;
+
+/**
+ * お客さんを直す。before は、直す人が見ていた行。その間に変わっていたか、同じアドレスのお客さんがほかにいるか、本人だけが変えられる
+ * アドレスを変えようとしたら、何もせず false
  */
 async function changeCustomer(
   db: D1Database,
@@ -115,16 +124,16 @@ async function changeCustomer(
   const results = await db.batch([
     db
       .prepare(
-        `UPDATE OR IGNORE "customer" SET "name" = ?, "phone" = ?, "email" = ?, "memberUntil" = ?, "byStaff" = 1,
-           "bySelf" = "bySelf" AND "name" = ? AND "phone" = ? AND "email" IS ?
-         WHERE "tenantId" = ? AND "id" = ? AND ${COLUMNS.map((column) => `"${column}" IS ?`).join(" AND ")}`,
+        `UPDATE OR IGNORE "customer" SET "name" = ?1, "phone" = ?2, "email" = ?3, "memberUntil" = ?4, "byStaff" = 1,
+           "bySelf" = "bySelf" AND "email" IS ?3
+         WHERE "tenantId" = ?5 AND "id" = ?6 AND ("email" IS ?3 OR NOT ${OWNS_EMAIL})
+           AND ${COLUMNS.map((column, i) => `"${column}" IS ?${i + 7}`).join(" AND ")}`,
       )
       .bind(
         after.name,
         after.phone,
         after.email,
         after.memberUntil,
-        ...[after.name, after.phone, after.email],
         tenantId,
         before.id,
         ...COLUMNS.map((column) => before[column]),
@@ -168,11 +177,15 @@ export const customerStore = (db: D1Database) => ({
       customerRow,
     ),
 
-  /** 退会したお客さんと、ほかの施設のお客さんは null */
+  /** ownsEmail は、アドレスを本人だけが変えられるか。退会したお客さんと、ほかの施設のお客さんは null */
   find: (tenantId: string, id: string) =>
     one(
-      db.prepare(`SELECT * FROM "customer" WHERE "tenantId" = ? AND "id" = ? AND "name" <> ''`).bind(tenantId, id),
-      customerRow,
+      db
+        .prepare(
+          `SELECT *, ${OWNS_EMAIL} AS "ownsEmail" FROM "customer" WHERE "tenantId" = ? AND "id" = ? AND "name" <> ''`,
+        )
+        .bind(tenantId, id),
+      customerRow.extend({ ownsEmail: flag }),
     ),
 
   /**

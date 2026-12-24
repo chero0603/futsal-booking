@@ -141,7 +141,7 @@ test("ログアウトすると、同じ端末で先に登録なしで確かめ�
   await signIn(app, tab, "taro@example.jp");
   assert.equal((await tab.get(path)).status, 404, "ログイン中は、ログインした会員として見る");
   assert.equal((await tab.post("/logout")).location, "/");
-  assert.equal((await tab.get(path)).location, `/login?${new URLSearchParams({ next: path })}`);
+  assert.equal((await tab.get(path)).location, `/login?${new URLSearchParams({ next: "/reservations" })}`);
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
   assert.deepEqual(rows(app, "verification"), []);
 });

@@ -137,7 +137,7 @@ await step("前に予約した人の電話番号を入れると、名前とチ�
   await page.press("#phone", "Tab");
   await page.fill("#name", "川辺 花子");
   answer();
-  await panel(page).getByText("同じ番号で、川辺 太郎 様の予約があります。").waitFor();
+  await panel(page).getByText("同じ番号で、川辺 太郎 様が登録されています。").waitFor();
   assert.deepEqual([await page.inputValue("#name"), await page.inputValue("#teamName")], ["川辺 花子", ""]);
 });
 

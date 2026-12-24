@@ -239,7 +239,14 @@ await step(
 
     await page.setViewportSize({ width: 844, height: 340 });
     await press(page, "A", 19);
-    for (const name of ["20:00 1時間", "Cコート", "19:30"]) await pick(page, name);
+    // 受け取るまでは、前の枠の選択肢なので、1 つずつ待つ
+    await pick(page, "20:00 1時間");
+    await total(page, "19:00〜20:00 8,000円");
+    await pick(page, "Cコート");
+    await sheet(page)
+      .getByRole("heading", { name: `${fullDate(day)} Cコート` })
+      .waitFor();
+    await pick(page, "19:30");
     await total(page, "19:30〜20:30 8,000円");
     const parts = [".panel-head", ".slot-foot"].map((part) => edgesOf(sheet(page).locator(part)));
     const [head, foot] = await Promise.all(parts);

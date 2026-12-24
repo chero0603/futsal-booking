@@ -8,7 +8,7 @@ create table "customer" (
   "name" text not null, -- 退会した会員なら ''
   "phone" text not null, -- ハイフンなしの数字。退会した会員なら ''
   "byStaff" integer not null default 0 check ("byStaff" in (0, 1)), -- いまの名前と電話番号を、スタッフが聞いて入れたか
-  "bySelf" integer not null default 0 check ("bySelf" in (0, 1)), -- いまの名前と電話番号を、本人がネットで入れたか（どちらも同じものを入れれば、両方 1）
+  "bySelf" integer not null default 0 check ("bySelf" in (0, 1)), -- いまの名前と電話番号を、このアドレスの本人がネットで入れたか（施設がお客さんの画面で直しても、そのまま。どちらも同じものを入れれば、両方 1）
   "memberUntil" text, -- 施設のメンバーの期限の日（日本時間の YYYY-MM-DD）。この日の利用まで、メンバーの料金になる。メンバーでなければ null
   "createdAt" text not null,
   unique ("tenantId", "id"),

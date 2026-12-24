@@ -51,7 +51,11 @@ const isSame = (a: CustomerContent, b: CustomerContent) =>
   !contactChange(a, b) && !memberChange(a.memberUntil, b.memberUntil);
 
 /** 同じ人（found）が、もう登録されているときの誤り。その人の画面へのリンクを付ける */
-function registeredError(o: OpenedFacility, found: Customer, { email }: CustomerContent): FieldError[] {
+function registeredError(
+  o: OpenedFacility,
+  found: Pick<Customer, "id" | "name" | "email">,
+  { email }: CustomerContent,
+): FieldError[] {
   const [id, what] = found.email === email && email ? ["email", "メールアドレス"] : ["phone", "名前と電話番号"];
   const help = { text: "", href: `${baseOf(o)}/${found.id}`, label: `${found.name} 様の画面を開く` };
   return errorOn(id, `同じ${what}のお客さんが、もう登録されています。`).map((error) => ({ ...error, help }));
@@ -157,8 +161,7 @@ const onCustomer = (run: (c: C, o: OpenedFacility, customer: Customer) => Respon
   });
 
 /** 画面に出した内容。開いたままの画面から、古い値を書き戻さないように、保存するときに確かめる */
-const seenOf = ({ name, phone, email, memberUntil, userId }: Customer) =>
-  JSON.stringify([name, phone, email, memberUntil, userId !== null]);
+const seenOf = ({ name, phone, email, memberUntil }: Customer) => JSON.stringify([name, phone, email, memberUntil]);
 
 const bookingRow = (o: OpenedFacility, booking: Booking) => ({
   href: `/staff/t/${o.tenant.id}/bookings/${booking.id}`,
@@ -186,7 +189,7 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outc
     errors,
     seen: seenOf(customer),
     values: { name, phone, email, memberUntil: memberUntil ?? "", ...sent },
-    confirmed: customer.userId === null ? null : (email ?? ""),
+    confirmed: customer.ownsEmail ? (email ?? "") : null,
     isMember: memberUntil !== null,
     bookings: bookings.map((booking) => bookingRow(o, booking)),
   });
@@ -211,9 +214,9 @@ customers.post(
     const sent = await sentValues(c);
     const isLeaving = sent["do"] === "leave";
     const v = checkValues(contentForm, {
+      // 本人だけが変えられるアドレスは、欄が無いので送られない（送られても、store.change が断る）
+      ...(customer.ownsEmail ? { email: customer.email ?? "" } : {}),
       ...sent,
-      // 会員が確かめたアドレスは、本人だけが変えられる
-      ...(customer.userId === null ? {} : { email: customer.email ?? "" }),
       ...(isLeaving ? { memberUntil: "" } : {}),
     });
     const done = `${baseOf(o)}/${customer.id}?done=${isLeaving ? "left" : "saved"}`;
