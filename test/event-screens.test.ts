@@ -525,6 +525,29 @@ test("台帳の表には、イベントの名前と申し込みの数が出て�
   assert.match(plain(panelOf(text)), /予約・イベント・休業を押すと、内容が出ます。/);
 });
 
+test("台帳を開くのと同時に、ほかのスタッフが作ったイベントも、イベントとして出て、押すと開く。外部スタッフにも同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  addStaff(app, "s2", "gaibu@example.jp", "t1", "external");
+  const external = await staffTab(app, "gaibu@example.jp");
+  for (const [viewer, start] of [
+    [tab, 10],
+    [external, 13],
+  ] as const) {
+    let path = "";
+    // イベントの一覧を読んだ後、コートのふさがりを読む直前に、イベントができる
+    app.hook.before = async (sql) => {
+      if (!sql.includes('JOIN "courtUse" u')) return;
+      app.hook.before = () => {};
+      path = await make(tab, { start: String(h(start)), end: String(h(start + 2)) });
+    };
+    const { text } = await viewer.get(`${TOP}/schedule`);
+    const shown = cells(text, 1).filter((cell) => cell.startsWith(`${start}時から${start + 2}時まで`));
+    assert.deepEqual(shown, [`${start}時から${start + 2}時まで、 イベント`]);
+    assert.match(text, new RegExp(`<li class="event [^"]*"[^>]*><a href="${path}">`));
+    assert.equal(screen(await viewer.get(path)).heading, "エンジョイ個サル");
+  }
+});
+
 test("ほかの施設のスタッフには、イベントの画面と操作がすべて 404。ログインしていなければ、ログインへ移す", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab);

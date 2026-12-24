@@ -213,7 +213,7 @@
     });
     document.addEventListener("mousemove", ({ clientX: x, clientY: y, buttons }) => {
       if (!held) return;
-      // 画面の外で離したか、つかんだ表が新しいものに替わった（ledger.client.js）
+      // 画面の外で離したか、つかんだ行が無くなった（schedule.client.js が、別の週の表に直した）
       if (!buttons || !held.row.isConnected) return stop();
       Object.assign(held, { x, y });
       if (!isDragging && Math.hypot(x - held.from.x, y - held.from.y) >= THRESHOLD) begin();

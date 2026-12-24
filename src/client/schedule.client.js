@@ -1,5 +1,7 @@
 // スケジュール表の画面（お客さんの表・台帳）と「今日」の動き（/assets/schedule.js）。
 // - 1 分ごとと、ほかの画面から戻ったときに、同じ画面を取り直し、data-fresh の中の、変わった所だけを直す
+// - 台帳で予約か休業を入れる・直す途中（form[data-draft]）なら、欄を変えたときにも取り直し、欄も直す。入れた内容を送って
+//   （do=draft。保存はしない）、お客さんの名前・料金・空きの入った画面を受け取る（src/features/ledger/new.ts・edit.ts・closures.ts）
 // - お客さんの表では、○ かイベントを押すと、枠か人数を選ぶ所（.slot）を、表の上の窓（dialog）に出す。窓を開くと履歴が 1 つ増えるので、
 //   「戻る」でも閉じる
 // - 窓かイベントのページで札を選ぶと、同じ画面のまま、選んだとおりに出し直す。選んであるものは、いつも URL に入れる
@@ -50,33 +52,70 @@
 
   // ---------- 取り直す ----------
 
+  /** 台帳の、予約か休業を入れる・直す欄。ほかの画面には無い */
+  const form = document.querySelector("form[data-draft]");
   /** いちばん新しく頼んだものの番号。返事が来たときに、これより古ければ使わない */
   let latest = 0;
   let waiting = 0;
 
-  /** 台帳の、入れる・直す欄の内容。表に、その時間の印を付けてもらうために送る（保存はしない。ledger.client.js と同じ） */
-  function draftOf(form) {
-    const body = new URLSearchParams(new FormData(form));
-    body.set("do", "draft");
-    return body;
+  /**
+   * 台帳の欄の内容。打っている途中の欄は、前に受け取った値にする（途中の日付や名前では、表が別の週に、料金が別の人のものになる）。
+   * changed は、いま打ち終えた欄
+   */
+  function draftOf(changed) {
+    const draft = new FormData(form);
+    const at = document.activeElement;
+    const isTyping = at !== changed && at.matches("form[data-draft] :is(input:not([type=checkbox]), textarea)");
+    if (isTyping) draft.set(at.id, at.defaultValue);
+    draft.set("do", "draft");
+    return draft;
   }
 
-  /** いまの URL の画面を取り直して、出す */
-  async function load() {
+  /**
+   * 電話番号からお客さんを引いている間に、名前を打っていたら、その欄。引いた人とは別の人かもしれないので、チーム名などを入れずに、
+   * その名前で引き直す
+   */
+  function renamed(page, sent) {
+    const [known, name] = [page.getElementById("known"), document.getElementById("name")];
+    return known && known.value !== sent.get("known") && name.value !== sent.get("name") ? name : null;
+  }
+
+  /**
+   * 台帳の欄を、受け取った画面のとおりに直す。sent（送った内容）と違う値の欄は、打っている途中なので、値を変えない。ボタンを押して
+   * 断られた理由は、どこかの欄（changed）を変えるまで残す。時間の誤りは、ほかの人の予約でも変わるので、いつも直す
+   */
+  function fill(page, sent, changed) {
+    const fresh = page.querySelector("form[data-draft]").elements;
+    for (const control of form.elements) {
+      const next = fresh[control.id];
+      if (!next || (!changed && control.matches("[aria-invalid]:not(#start)"))) continue;
+      const value = control.value === sent.get(control.id) ? next.value : control.value;
+      patch(control.closest(".field") ?? control, next.closest(".field") ?? next);
+      if (control.value !== value) control.value = value;
+      // 表で動かした後の、確かめるだけの形では、欄をたたんである（views.ts の folded）。誤りが出たら、開いて見せる
+      if (control.matches("[aria-invalid]")) control.closest("details")?.toggleAttribute("open", true);
+    }
+    for (const next of page.querySelectorAll("[data-live]")) patch(document.getElementById(next.id), next);
+  }
+
+  /** いまの URL の画面を取り直して、出す。台帳の欄があれば、その内容（draftOf）を送り、欄も直す */
+  async function load(changed) {
     const turn = ++latest;
-    const form = document.querySelector("form[data-draft]");
-    const body = form && draftOf(form);
+    const sent = form && draftOf(changed);
     waiting += 1;
     try {
       const signal = AbortSignal.timeout(PATIENCE);
       const response = await (form
-        ? fetch(form.action, { method: "POST", body, signal })
+        ? fetch(form.action, { method: "POST", body: new URLSearchParams(sent), signal })
         : fetch(location.href, { signal }));
       const text = await response.text();
       if (turn !== latest) return;
-      // 台帳の表をつかんで動かしている（ledger-drag.client.js）か、待つ間に欄が変わった（ledger.client.js が表を直す）
-      if (document.querySelector(".dragging") || (form && String(draftOf(form)) !== String(body))) return;
-      show(new DOMParser().parseFromString(text, "text/html"));
+      const page = new DOMParser().parseFromString(text, "text/html");
+      const name = form && renamed(page, sent);
+      if (name) return load(name);
+      // 台帳の表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、表はそのままにする
+      if (!document.querySelector(".dragging")) show(page);
+      if (form) fill(page, sent, changed);
     } catch (error) {
       if (turn === latest) throw error;
     } finally {
@@ -322,11 +361,17 @@
     event.preventDefault();
     if (!isRepeat) action(link);
   });
-  addEventListener("popstate", () => {
-    if (!isChoosing()) sheet?.close();
-    follow(isChoosing());
+  if (sheet) {
+    addEventListener("popstate", () => {
+      if (!isChoosing()) sheet.close();
+      follow(isChoosing());
+    });
+    addEventListener("resize", place);
+  }
+  form?.addEventListener("change", ({ target }) => {
+    // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
+    if (target.validity.valid) load(target).catch(() => {});
   });
-  if (sheet) addEventListener("resize", place);
 
   function refresh() {
     if (!document.hidden && !waiting) load().catch(() => {});
