@@ -158,6 +158,27 @@ test("申し込みを取り消すときは、規定のキャンセル料か 0 �
   ]);
 });
 
+test("もう取り消したか、来なかった申し込みは、いまの状態に合う値を送っても、取り消し直さずに、名簿の行へ戻る", async (t) => {
+  const { app, tab, path, taro, hanako, entry } = await withEntries(t);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
+  await press(tab, path, "来なかった", entry(hanako));
+  await press(tab, `${entry(taro)}/cancel`, "規定どおりで取り消す");
+  await app.settle();
+  const state = () => [saved(app), rows(app, "auditLog").length, app.mails().length];
+  const before = state();
+  let queries = 0;
+  app.hook.before = async () => {
+    assert.ok(++queries < 100, "取り消そうとし続けている");
+  };
+  for (const [id, fee] of [
+    [taro, ",canceled,3500,0"],
+    [hanako, ",noShow,1500,0"],
+  ] as const)
+    assert.equal((await tab.post(`${entry(id)}/cancel`, { fee })).location, `${path}#e-${id}`);
+  await app.settle();
+  assert.deepEqual(state(), before);
+});
+
 test("見ている間にキャンセル料が変わったら、取り消さずに、新しい金額を出す。アドレスの無い人には、メールのことを書かない", async (t) => {
   const { app, tab, taro, entry } = await withEntries(t);
   app.db.exec(`UPDATE "customer" SET "email" = NULL`);

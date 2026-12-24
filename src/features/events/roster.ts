@@ -113,6 +113,8 @@ async function cancel(
   { event, entry }: { event: Event; entry: Entry },
   sent: string | undefined,
 ): Promise<Response> {
+  // もう取り消した申し込み（二重に送られたとき）と、来なかった申し込みは、そのまま見せる
+  if (!isActive(entry.status)) return c.redirect(rowLink(o, entry));
   const chosen = chosenFee(entry, sent);
   if (!chosen) return cancelPage(c, o, { event, entry }, FEE_CHANGED);
 
