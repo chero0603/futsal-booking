@@ -4,8 +4,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
-import { type App, startApp } from "./app.ts";
+import { type App, startApp, worker } from "./app.ts";
 import { fill } from "./booking.ts";
+import { DAILY, MAILING, runCron } from "./cron.ts";
 import { memoryD1 } from "./d1.ts";
 import { make } from "./events.ts";
 import { addStaff, addTenant, staffTab } from "./flows.ts";
@@ -17,9 +18,6 @@ import { h, NOW, opened } from "./ledger.ts";
 import { enter, umi } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
 
-const { default: worker } = await import("../src/index.ts");
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 /** Workers の入口に届く要求 */
 const incoming = (url: string) => z.custom<Parameters<typeof worker.fetch>[0]>().parse(new Request(url));
 
@@ -228,7 +226,7 @@ test("自前のスクリプトと CSS を、種類とキャッシュの期限を
   ] as const) {
     const res = await tab.get(`/assets/${name}`);
     assert.equal(res.status, 200, name);
-    assert.equal(res.text, read(`../src/client/${file}`), name);
+    assert.equal(res.text, readFileSync(new URL(`../src/client/${file}`, import.meta.url), "utf8"), name);
     assert.deepEqual(headersOf(res, ["content-type", "cache-control"]), {
       "content-type": "text/javascript; charset=utf-8",
       "cache-control": "public, max-age=3600",
@@ -587,27 +585,6 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
   assert.match(await ok.text(), /ログイン・会員登録｜会員</);
 });
 
-/** 決まった時刻の処理（wrangler.jsonc の triggers.crons）。送信待ちのメールを送るものと、1 日 1 回の掃除 */
-const [MAILING = "", DAILY = ""] = z
-  .array(z.string())
-  .parse(JSON.parse(/"crons": (\[.*?\])/.exec(read("../wrangler.jsonc"))?.[1] ?? "[]"));
-
-/** 決まった時刻の処理 cron を、scheduledTime に動かし、終わるまで待つ */
-async function runCron({ bindings, context, settle }: App, cron: string, scheduledTime = 0) {
-  const { DB, ICONS, IMAGES } = bindings;
-  const env = {
-    DB,
-    ICONS,
-    IMAGES,
-    APP_NAME: "会員",
-    BASE_URL: "http://localhost:8787",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-    MAIL_TRANSPORT: "console",
-  };
-  worker.scheduled({ scheduledTime, cron, noRetry: () => {} }, env, context);
-  await settle();
-}
-
 test("入口: 毎日の掃除は、終わるまで続くよう実行環境に渡す", async (t) => {
   t.mock.method(console, "log", () => {});
   const app = startApp(t);
@@ -681,14 +658,18 @@ test("入口: 100 人が申し込んだイベントを中止すると、10 分�
   await app.settle();
   // wrangler.jsonc の間隔（分）で動かす
   const interval = Number(/^\*\/(\d+) /.exec(MAILING)?.[1] ?? 1);
+  const counts: number[] = [];
   for (let minute = interval; minute <= 10; minute += interval) {
     const now = NOW.getTime() + minute * MINUTE;
     t.mock.timers.setTime(now);
+    const sent = app.mails().length;
     await runCron(app, MAILING, now);
+    counts.push(app.mails().length - sent);
   }
   const told = app.mails().slice(before);
   assert.ok(told.every(({ subject }) => subject === "【テスト会員】イベントが中止になりました"));
   assert.deepEqual([told.length, new Set(told.map(({ to }) => to)).size], [100, 100]);
+  assert.equal(Math.max(...counts), 15, "1 分ごとに送るのは、15 通まで（docs/production.md）");
 });
 
 test("入力欄の定義: ラベル・決まり・自動入力・キーボードの種類・長さと、書き方の例", async () => {

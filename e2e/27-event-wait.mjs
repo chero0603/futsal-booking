@@ -235,7 +235,20 @@ await step("施設が定員を増やしても、メールが届く。空きに�
 });
 
 const other = new Client(UA.iphone);
-plantSignUp(other, { email: "namiki-other@example.com" });
+const OTHER = "namiki-other@example.com";
+plantSignUp(other, { email: OTHER });
+await step("申し込んだ人が、自分で取り消したときも、待っている人にメールが届く", async () => {
+  const names = { name: "並木 次郎", phone: "09066660103" };
+  assert.equal((await other.post(waitOf(PICKUP, "n-general=1"), names)).location, "/reservations?done=waiting");
+  await wide.goto(RESERVATIONS);
+  await wide.getByRole("link", { name: "取り消す" }).click();
+  const mark = log.length;
+  await press(wide, "取り消しを確定する");
+  await wide.waitForURL(`${RESERVATIONS}?done=canceled`);
+  await opened(mark, [OTHER], 1);
+  assert.equal((await other.post(`/reservations/waits/${PICKUP}/stop`)).location, "/reservations?done=stopped");
+});
+
 await step("待つのは、いつでもやめられる。申し込みの締め切りを過ぎると、終わる", async () => {
   const url = waitOf(SCHOOL, "n-general=1");
   assert.equal(

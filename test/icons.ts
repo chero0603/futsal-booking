@@ -26,8 +26,8 @@ export function memoryR2() {
     },
     head: async (key: string) => (objects.has(key) ? { key } : null),
     // 本物と同じく、キーの順に 1,000 件まで。続きは、cursor（ここでは、最後に返したキー）の後から
-    list: async ({ cursor = "" }: { cursor?: string }) => {
-      const rest = [...objects.keys()].filter((key) => key > cursor).sort();
+    list: async ({ prefix = "", cursor = "" }: { prefix?: string; cursor?: string }) => {
+      const rest = [...objects.keys()].filter((key) => key.startsWith(prefix) && key > cursor).sort();
       const page = rest.slice(0, 1000);
       return {
         objects: page.map((key) => ({ key, uploaded: uploaded.get(key) ?? new Date(0) })),

@@ -8,7 +8,7 @@ import type { Mail } from "../src/domain/mail.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { EVERY_MINUTE, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { enqueueReminders } from "../src/infra/reminders.ts";
 import {
   booking,
@@ -28,6 +28,8 @@ import { appConfig } from "./helpers.ts";
 const [EVE, SATURDAY] = ["2026-12-24", "2026-12-26"];
 const TARO = { name: "山田 太郎", phone: "09000000001", email: "taro@example.jp" };
 const quiet = createLogger("cron", () => {});
+/** 1 分ごとの処理で送るとき（docs/production.md の 15 通。test/http.test.ts が、入口から確かめる） */
+const EVERY_MINUTE = { limit: 15, reminders: true };
 
 /** 予約の日の 1 週間前の、まだ予約の無い施設 */
 function opened(t: TestContext) {

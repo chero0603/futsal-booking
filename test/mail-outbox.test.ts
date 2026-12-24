@@ -6,13 +6,15 @@ import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { enqueueIfChanged } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
-import { enqueueMail, EVERY_MINUTE, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { enqueueMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
 import { booked, booking, event, facilityDb, fill, h, log, STAFF } from "./booking.ts";
 
 /** 前の日の 18 時から、minute 分たったとき */
 const at = (minute: number) => new Date(timeOf("2026-12-24", h(18)).getTime() + minute * 60_000);
 const mail = (subject: string) => ({ to: "taro@example.jp", subject, text: "" });
 const quiet = createLogger("cron", () => {});
+/** 1 分ごとの処理で送るとき（docs/production.md の 15 通。test/http.test.ts が、入口から確かめる） */
+const EVERY_MINUTE = { limit: 15, reminders: true };
 
 /** 予約が 1 つあり、その後の 18 時に、お知らせが count 通たまったところ */
 async function piled(count: number) {

@@ -1,4 +1,4 @@
-// 単体テストから、実物のアプリ（src/app.ts の handle）を動かす。差し替えるのは外部だけ: D1 はメモリ上の SQLite
+// 単体テストから、実物のアプリ（src/app.ts の handle と、Workers の入口の src/index.ts）を動かす。差し替えるのは外部だけ: D1 はメモリ上の SQLite
 // （test/d1.ts）、メールは送信方法 console（ターミナルに出す行を受け取る）。Workers だけにあるもの（cloudflare:sockets と、
 // *.client.js を文字列として取り込む wrangler の rules）は、Node の読み込みのフックで補う
 import { randomBytes } from "node:crypto";
@@ -29,6 +29,7 @@ registerHooks({
       : next(url, context),
 });
 const { handle } = await import("../src/app.ts");
+export const { default: worker } = await import("../src/index.ts");
 
 const ORIGIN = "http://localhost:8787";
 

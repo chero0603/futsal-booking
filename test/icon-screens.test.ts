@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { cleanupIcons } from "../src/infra/icons.ts";
 import type { App } from "./app.ts";
+import { DAILY, runCron } from "./cron.ts";
 import { imagesError } from "./icons.ts";
 import { MINUTE, rows, signedIn, type Tab, addOther } from "./flows.ts";
 import { T0 } from "./helpers.ts";
@@ -21,8 +21,8 @@ const iconPath = (app: App, id = "u1") => {
   const key = app.db.prepare('SELECT "iconKey" FROM "user" WHERE "id" = ?').get(id)?.["iconKey"];
   return typeof key === "string" ? `/icons/${key}.webp` : null;
 };
-/** 毎日の掃除（src/index.ts の scheduled） */
-const cleanup = (app: App) => cleanupIcons(app.bindings.DB, app.bindings.ICONS, new Date());
+/** 毎日の掃除 */
+const cleanup = (app: App) => runCron(app, DAILY);
 const iconError = (html: string) => /id="icon-error">(.*?)<\/p>/.exec(html)?.[1] ?? null;
 const me = async (tab: Tab) =>
   z.object({ iconUrl: z.string().nullable() }).parse(JSON.parse((await tab.get("/api/me")).text));

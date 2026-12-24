@@ -1,0 +1,29 @@
+// 単体テストから、決まった時刻の処理（src/index.ts の scheduled）を、公開の入口から動かす
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import { type App, worker } from "./app.ts";
+
+/** 動かす時刻（wrangler.jsonc の triggers.crons）。送信待ちのメールを送るものと、1 日 1 回の掃除 */
+export const [MAILING = "", DAILY = ""] = z
+  .array(z.string())
+  .parse(
+    JSON.parse(
+      /"crons": (\[.*?\])/.exec(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"))?.[1] ?? "[]",
+    ),
+  );
+
+/** 決まった時刻の処理 cron を、scheduledTime に動かし、終わるまで待つ */
+export async function runCron({ bindings, context, settle }: App, cron: string, scheduledTime = 0) {
+  const { DB, ICONS, IMAGES } = bindings;
+  const env = {
+    DB,
+    ICONS,
+    IMAGES,
+    APP_NAME: "会員",
+    BASE_URL: "http://localhost:8787",
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    MAIL_TRANSPORT: "console",
+  };
+  worker.scheduled({ scheduledTime, cron, noRetry: () => {} }, env, context);
+  await settle();
+}
