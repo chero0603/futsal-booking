@@ -130,7 +130,10 @@ const dayList = (days: Days) =>
       html`<li>${date}${refused ? html`<strong>${refused}</strong>` : html`<span>${price}</span>`}</li>`,
   )}</ul>`;
 
-/** 新しい予約か休業を入れる欄。お客さん・時間・コート・種類・回数を変えると、/assets/ledger.js が中身を差し替える */
+/**
+ * 新しい予約か休業を入れる欄。値を変えたときと 1 分ごとに、/assets/schedule.js が、欄（data-draft の中）と、欄のそばの知らせ
+ * （data-live）を直す
+ */
 export const newPanel = (
   v: Filled & {
     title: string;
@@ -180,7 +183,7 @@ ${noteField(v)}
 /** 直す前か後の中身。1 つずつ行を分けて出す */
 type Summary = string[];
 /**
- * 予約か休業を直す欄。日付・時間・コート・種類を変えると、/assets/ledger.js が中身を差し替える。
+ * 予約か休業を直す欄。入れる欄（newPanel）と同じように、/assets/schedule.js が直す。
  * folded は、表で動かした後の、確かめるだけの形（前と後とボタンを先に出し、欄はたたむ）
  */
 type Change = Filled & {
