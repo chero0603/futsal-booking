@@ -461,7 +461,10 @@ test("origin の URL から資格情報を除き、gh の Issue を Markdown に
     "ホストで行うものを試させない",
   );
   assert.ok(resumePrompt(7).includes("Issue #7") && resumePrompt(7).includes("中断したところから"));
-  assert.ok(agentPrompt(7).includes("依存を追加・更新したら、変えたものと理由を報告に"), "人が取り込む前に読む");
+  assert.ok(
+    agentPrompt(7).includes("node kit/run.mjs ciInstall で入れ、変えたものと理由を報告に"),
+    "人が取り込む前に読む",
+  );
 });
 
 test("Docker の接続先は、手元のソケット（unix）だけを隔離に使う（リモートの Docker には作業ツリーとログインを置かない）", () => {

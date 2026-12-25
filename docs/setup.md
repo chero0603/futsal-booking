@@ -66,7 +66,7 @@ npm run dev
 
 次のコマンドは、この確かめを通りません。
 
-- `npm audit fix`・`npm uninstall`・`npm dedupe`（npm 11.21.3）: 新しく入れるパッケージ（`node_modules` に足りないものを含む）のスクリプトを、載っていなくても動かします。`--package-lock-only` を付け、上の「依存を変えるとき」の 2 で入れます
+- `npm audit fix`・`npm uninstall`・`npm dedupe`・`npm prune`（npm 11.21.3）: 新しく入れるパッケージ（`node_modules` に足りないものを含む）のスクリプトを、載っていなくても動かします。`--package-lock-only` を付け、上の「依存を変えるとき」の 2 で入れます
 - `npm install -g`: 使いません（プロジェクトの `.npmrc` を読まず、PR にも残らないため）
 - `npm install-scripts approve`（`npm approve-scripts`。npm の出力が案内する）: 使いません。`node_modules` に入っているパッケージとしか照らさないので、止まって何も入らなかったパッケージには使えないためです
 - `--dangerously-allow-all-scripts`: 使いません（止める仕組みを外すため。`permissions.deny` で拒否している）

@@ -288,7 +288,9 @@ test("審査の入力: 依存のファイル（dependencyFiles）を変えた PR
   const input = (over = {}) => {
     const r = reviewInput(dir, ["9"], over);
     assert.equal(r.status, 0, r.stderr);
-    const views = r.paths.filter((path) => path.endsWith("dependency-review.md")).map((path) => relative(dir, path));
+    const views = r.paths
+      .filter((path) => path.endsWith("dependency-review.md"))
+      .map((path) => relative(realpathSync(dir), path));
     return { views, security: /^セキュリティの審査: (要る|要らない)/m.exec(r.stderr)?.[1] };
   };
   const both = [".agents/skills/pr-merge/dependency-review.md", "docs/dependency-review.md"];

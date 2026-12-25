@@ -22,12 +22,16 @@ test("拒否設定に前方ワイルドカードを置かない", () => {
 });
 
 test("AI のフックは直接マージ・合格の手書き・本番操作を止め、共通コマンドは通す", { concurrency: true }, (t) => {
-  /** フックに input を渡し、止める（deny。3 つの CLI が理由を出せる JSON で答える）か、通す（allow）かを確かめる */
-  const check = (decision: "deny" | "allow", input: string) => {
+  /**
+   * フックに input を渡し、止める（deny。3 つの CLI が理由を出せる JSON で答える）か、通す（allow）かを確かめる。reason は、
+   * 止める理由に入る文
+   */
+  const check = (decision: "deny" | "allow", input: string, reason = "") => {
     t.test(`${decision}: ${input}`, async () => {
       const r = await runAsync("node", [join(root, ".claude/hooks/merge-gate.mjs")], { input });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(/"permissionDecision":"deny"/.test(r.stdout) ? "deny" : "allow", decision);
+      assert.ok(r.stdout.includes(reason), r.stdout);
     });
   };
   const shell = (command: string) => JSON.stringify({ tool_name: "Bash", tool_input: { command } });
@@ -110,7 +114,10 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "cat <<'END'\nx\nEND\ncat .dev.vars",
     "git commit -m 'ok' && git push origin main",
     "git commit -F - <<EOF\nx\nEOF\ngit commit -n",
-    // 変数が空だと、/ やその直下を消す
+  ])
+    check("deny", shell(cmd));
+  // 変数が空だと / やその直下を消す rm は、安全な書き方を案内する
+  for (const cmd of [
     'K=/tmp/x; for v in a b; do set -- $v; rm -rf "$K/$1"; done',
     'for d in a b; do rm -f "$S/$d/node_modules"; done',
     'rm -rf "$DIR"/*',
@@ -119,7 +126,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "rm -rf $(cat list)/",
     'rmdir "$DIR/$name"',
   ])
-    check("deny", shell(cmd));
+    check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
   check("deny", JSON.stringify({ tool_name: "Bash", tool_input: {} }));
   check("deny", "読めない入力");

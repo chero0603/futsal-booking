@@ -66,14 +66,16 @@ test("変更を消さない git のコマンドと、復旧の手順で案内す
     assert.equal(isDenied(plain), false, plain);
 });
 
-test("書き出しのひな形（kit/settings.core.json）も、このリポジトリと同じ git の操作を拒否する", () => {
-  const gitDeny = (file: string) => {
+test("書き出しのひな形（kit/settings.core.json）も、このリポジトリと同じ git の操作と、許していないスクリプトまで動かす npm の指定を拒否する", () => {
+  const shared = (file: string) => {
     const json: unknown = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
     assert.ok(typeof json === "object" && json !== null && "permissions" in json);
     const { permissions } = json;
     assert.ok(typeof permissions === "object" && permissions !== null && "deny" in permissions);
     assert.ok(Array.isArray(permissions.deny));
-    return permissions.deny.map(String).filter((rule) => rule.startsWith("Bash(git "));
+    return permissions.deny.map(String).filter((rule) => /^Bash\((?:git |npm\*)/.test(rule));
   };
-  assert.deepEqual(gitDeny("kit/settings.core.json"), gitDeny(".claude/settings.json"));
+  const rules = shared("kit/settings.core.json");
+  assert.ok(rules.includes("Bash(npm*--dangerously-allow-all-scripts*)"));
+  assert.deepEqual(new Set(rules), new Set(shared(".claude/settings.json")));
 });
