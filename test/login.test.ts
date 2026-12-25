@@ -193,7 +193,7 @@ test("メールアドレスでのログイン: コードを送れなければ、
 test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 秒待つ。早ければ前のコードを使ってもらう", async (t) => {
   const app = startAt(t);
   const tab = app.browser();
-  for (const path of ["/login/email/code"]) assert.equal((await tab.get(path)).location, "/login");
+  assert.equal((await tab.get("/login/email/code")).location, "/mypage", "ログインしていなければ、ログイン画面へ戻す");
   for (const path of ["/login/email/resend", "/login/email/verify"]) {
     assert.equal((await tab.post(path)).location, "/login", path);
   }

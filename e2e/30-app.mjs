@@ -159,6 +159,23 @@ await step("開いた画面と、フォームを送ったことを、アプリ�
   assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
 });
 
+await step(
+  "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",
+  async () => {
+    const page = await open();
+    await page.goto(`${B}/f/takibi?date=${day}`);
+    await page.locator(`a[href*="date=${day}"][href*="start="]`).first().tap();
+    const next = page.getByRole("link", { name: "この内容で進む" });
+    await next.waitFor();
+    assert.match(page.url(), new RegExp(`date=${day}&start=\\d+`));
+    assert.deepEqual(told.at(-1), { type: "opened", url: page.url() });
+    await page.goBack();
+    await next.waitFor({ state: "hidden" });
+    assert.doesNotMatch(page.url(), /start=/);
+    assert.deepEqual(told.at(-1), { type: "opened", url: page.url() });
+  },
+);
+
 await step("お客さんのどの画面も、アプリでは、左上の名前と共通のメニューが無く、横にはみ出さない", async () => {
   // 予約の共有と、店頭の QR の合い言葉
   const key = "0123456789abcdef0123";

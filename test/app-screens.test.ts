@@ -119,9 +119,12 @@ test("アプリのマイページか予約の一覧でログアウトすると�
   const site = "http://localhost:8787";
   assert.deepEqual(await logout(`${site}/mypage?done=customer`), ["/", "/mypage"]);
   assert.equal((await tab.get("/mypage")).location, "/login");
+  // 保存を断られた画面は、アドレスが送り先のまま
+  for (const path of ["/mypage/customer", "/mypage/public-profile"])
+    assert.deepEqual(await logout(site + path), ["/", "/mypage"], path);
   assert.deepEqual(await logout(`${site}/reservations?view=past`), ["/", "/reservations"]);
   assert.equal((await tab.get("/reservations")).location, "/login?next=%2Freservations");
-  for (const from of [`${site}/`, `${site}/f/umi/book?court=A`, `${site}/mypage/area`, "https://evil.example/", "x"])
+  for (const from of [`${site}/`, `${site}/f/umi/book?court=A`, `${site}/mypages`, "https://evil.example/", "x"])
     assert.deepEqual(await logout(from), ["/", "/"], from);
   // 行き先は、いつもこのサイトの中
   assert.deepEqual(await logout("https://evil.example/mypage"), ["/", "/mypage"]);

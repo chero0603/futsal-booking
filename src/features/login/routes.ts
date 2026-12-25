@@ -60,12 +60,12 @@ login.post("/login/:provider{line|google}", async (c) => {
 });
 
 /**
- * ログアウトの後に開く画面。アプリでは、マイページと予約の一覧のタブに「さがす」の画面が出ないように、ボタンのあった画面のままにする
- * （ログインしていないので、ログイン画面になる）
+ * ログアウトの後に開く画面。アプリでは、マイページと予約の一覧のタブに「さがす」の画面が出ないように、そのタブのはじめの画面にする
+ * （ログインしていないので、ログイン画面になる）。入力を断った画面は、アドレスが送り先（/mypage/customer など）のまま
  */
 function afterLogout(c: C) {
   const from = inApp(c) ? URL.parse(c.req.header("referer") ?? "")?.pathname : null;
-  return ["/mypage", RESERVATIONS].find((path) => path === from) ?? "/";
+  return ["/mypage", RESERVATIONS].find((path) => path === from || from?.startsWith(`${path}/`)) ?? "/";
 }
 
 login.post("/logout", async (c) => {
