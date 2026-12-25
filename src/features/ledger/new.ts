@@ -7,7 +7,7 @@ import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { isOpen, slotOf } from "../../domain/booking.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
-import { bareName, memberText } from "../../domain/customer.ts";
+import { bareName, isSameText, memberText } from "../../domain/customer.ts";
 import { dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { canClose, copyDate, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, type Period, placeText } from "../../domain/schedule.ts";
@@ -132,32 +132,40 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
 }
 
 /**
- * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。hideTeam は、もとが、お客さんの
- * 表にチーム名を出さない予約か（出すように変わっても、開いたときの名前は出さないまま）。filledEmail は、もとから入れたアドレスで、
- * 手で直していなければ、もとの人（電話番号と名前が同じ）のときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの人のものに
- * なり、知らせも届く）
+ * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。もとがチーム名を出さない予約なら、
+ * 番号かチーム名がもとのままの間は、出さない（どちらも変えたら、別の人の予約）。もとが後から変わっても、開いたときに出さなかった名前
+ * （fromTeam）は、出さないまま。filledEmail は、もとから入れたアドレスで、手で直していなければ、もとの人（電話番号と名前が同じ）の
+ * ときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの人のものになり、知らせも届く）
  */
 async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
   const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
-  if (!own) return values;
-  const isOwner = values["phone"] === own.phone && bareName(values["name"] ?? "") === bareName(own.name);
-  const email = (isOwner && own.email) || "";
+  if (!own) return { ...values, hideTeam: "" };
+  const { teamName = "", fromTeam } = values;
+  const isSamePhone = values["phone"] === own.phone;
+  const email = (isSamePhone && bareName(values["name"] ?? "") === bareName(own.name) && own.email) || "";
+  const hidden = [...(own.showName ? [] : [own.teamName]), ...(fromTeam ? [fromTeam] : [])];
   return {
     ...values,
     ...(sent["email"] === sent["filledEmail"] ? { email, filledEmail: email } : {}),
-    hideTeam: values["hideTeam"] || !own.showName ? "1" : "",
+    hideTeam: hidden.some((name) => isSamePhone || isSameText(name, teamName)) ? "1" : "",
   };
 }
 
 /**
  * お客さんを引き、料金を計算し直して、欄の値にする。listed は、毎週の日ごとの料金。member と registered は、欄ではなく、その人の
- * メンバーの期限と、登録してあるアドレス（いつも引き直すので、送られた値は使わない）
+ * メンバーの期限と、登録してあるアドレス。hideTeam は、その人の前の予約が、お客さんの表にチーム名を出さないものなら "1"（どれも、
+ * いつも引き直すので、送られた値は使わない。欄をどの順に直しても、同じになる）
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
   const values = await copied(c, o, sent, await named(c, o, sent));
   const { data: customer } = customerForm.safeParse(values);
-  const known = customer && (await c.var.store.customers.match(o.tenant.id, customer));
-  const found = { ...values, member: known?.memberUntil ?? "", registered: known?.email ?? "" };
+  const { customers } = c.var.store;
+  const [known, isHidden] = await Promise.all([
+    customer && customers.match(o.tenant.id, customer),
+    customer && customers.hidesTeam(o.tenant.id, customer),
+  ]);
+  const hideTeam = values["hideTeam"] || (isHidden ? "1" : "");
+  const found = { ...values, hideTeam, member: known?.memberUntil ?? "", registered: known?.email ?? "" };
   const { values: filled } = priced(entry, found, known?.memberUntil ?? null);
   const weekly = entry.weeks > 1 ? weeklySlots(entry.court, entry.days, askedOf(filled)) : [];
   return { ...filled, listed: weekly.map(({ price }) => price ?? "").join() };
@@ -173,7 +181,7 @@ function foundText({ known, matched, name, member }: Values, date: string) {
   return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様が登録されています。`;
 }
 
-/** お客さんの表に、チーム名を出すか。施設の設定によらず、出さない予約（hideTeam）の複製なら、出さない */
+/** お客さんの表に、チーム名を出すか。もとの予約か、前の予約で出していなければ（hideTeam）、施設の設定によらず、出さない */
 const showsTeam = (o: OpenedFacility, { hideTeam }: Values) => o.facility.showTeam && !hideTeam;
 
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
@@ -264,7 +272,8 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   };
   const refused = refusals(entry, values);
   if (refused.length) return refuse(entry, refused);
-  const isNew = values["known"] && ["known", "email", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
+  const isNew =
+    values["known"] && ["known", "email", "hideTeam", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
   const notice = isNew ? CHECK : null;
   if (!v.ok) return page(c, o, entry, values, { errors: v.errors, notice, status: 400 });
   if (notice) return page(c, o, entry, values, { notice });

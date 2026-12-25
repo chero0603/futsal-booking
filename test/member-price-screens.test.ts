@@ -65,7 +65,7 @@ test("台帳でメンバーの電話番号を入れると、期限の日まで�
   assert.equal(rows(app, "customer").length, 3);
 });
 
-test("メンバーのメールアドレスの形が誤っていても、料金はメンバーのままで、手で直した料金も残り、アドレスの誤りが出る", async (t) => {
+test("メンバーのメールアドレスやチーム名の形が誤っていても、料金はメンバーのままで、手で直した料金も残り、誤りが出る", async (t) => {
   const { app, tab } = await opened(t);
   await enroll(app);
   const wrong = { email: "taro@" };
@@ -76,7 +76,8 @@ test("メンバーのメールアドレスの形が誤っていても、料金�
     ["12000", 12],
   ] as const) {
     const typed = { start: String(h(start)), end: String(h(start + 2)), price, quoted: "14000" };
-    assert.deepEqual(await draft(tab, { ...typed, ...wrong }), [price, IN_TIME]);
+    for (const over of [wrong, { teamName: "長い".repeat(50) }])
+      assert.deepEqual(await draft(tab, { ...typed, ...over }), [price, IN_TIME]);
     const refused = screen(await send(tab, { ...typed, ...wrong }));
     assert.deepEqual(
       [refused.status, refused.errors, refused.notices, refused.values["price"]],

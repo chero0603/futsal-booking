@@ -75,6 +75,7 @@ export const FORM = {
   known: PHONE,
   matched: "",
   filledTeam: "",
+  hideTeam: "",
   quoted: "16000",
   memo: "",
   weeks: "1",

@@ -1,7 +1,7 @@
 // 施設のお客さんの読み書き（docs/booking.md「予約」・docs/booking-staff.md「お客さんとメンバー」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import { contactChange, type CustomerContent, MAX_LISTED, memberChange } from "../../domain/customer.ts";
+import { contactChange, type CustomerContent, hidesTeam, MAX_LISTED, memberChange } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { all, changes, flag, one } from "./rows.ts";
 
@@ -153,6 +153,22 @@ async function changeCustomer(
   return changes(results);
 }
 
+/**
+ * 電話番号かアドレスが同じ人の、チーム名のある予約。新しい順（同時に入る毎週の予約は、お客さんの表に出していないものを先にするので、
+ * 1 回でも出していなければ、出していない予約になる）
+ */
+const pastTeams = (db: D1Database, tenantId: string, { phone, email }: Customer) =>
+  all(
+    db
+      .prepare(
+        `SELECT p."id" AS "customerId", p."name", b."teamName", b."showName" FROM "customer" p
+         JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id" AND b."teamName" <> ''
+         WHERE +p."tenantId" = ? AND (p."email" = ? OR p."phone" = ?) ORDER BY b."createdAt" DESC, b."showName"`,
+      )
+      .bind(tenantId, email, phone),
+    z.object({ customerId: z.string(), name: z.string(), teamName: z.string(), showName: flag }),
+  );
+
 export const customerStore = (db: D1Database) => ({
   /**
    * 電話番号が同じお客さんの名前と、その予約のチーム名。何人かいれば、いちばん新しく予約したか、登録された人。ネットで名乗った
@@ -171,6 +187,10 @@ export const customerStore = (db: D1Database) => ({
         .bind(tenantId, phone),
       z.object({ name: z.string(), teamName: z.string() }),
     ),
+
+  /** v の人の前の予約からみて、お客さんの表にチーム名を出さないか（domain/customer.ts の hidesTeam） */
+  hidesTeam: async (tenantId: string, v: Customer & { teamName: string }) =>
+    hidesTeam(await pastTeams(db, tenantId, v), v),
 
   /** v の人が予約すると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */
   match: (tenantId: string, v: Customer) =>

@@ -27,8 +27,13 @@ export const bookingForm = z.object({
 });
 /** 送られた料金。金額として読めなければ null */
 export const readPrice = (sent: string | undefined) => bookingForm.shape.price.safeParse(sent).data ?? null;
-/** お客さんを見分けるのに使うもの。形の誤ったアドレスは、聞いていないものとする（直すまでの間、メンバーの料金が変わらないように） */
-export const customerForm = bookingForm.pick({ phone: true, name: true }).extend({ email: customerEmail.catch(null) });
+/**
+ * お客さんと、その前の予約を見分けるのに使うもの。形の誤ったアドレスとチーム名は、聞いていないものとする（直すまでの間、メンバーの料金が
+ * 変わらないように）
+ */
+export const customerForm = bookingForm
+  .pick({ phone: true, name: true })
+  .extend({ email: customerEmail.catch(null), teamName: teamName.catch("") });
 /** 予約を直すときに、日時・コート・種類のほかに直せるもの */
 export const changeForm = bookingForm.pick({ price: true, teamName: true, memo: true });
 

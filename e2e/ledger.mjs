@@ -60,6 +60,7 @@ export const form = (name, tel) => ({
   phone: tel,
   known: tel,
   name,
+  hideTeam: "",
   price: "16000",
   quoted: "16000",
 });
