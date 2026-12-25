@@ -307,10 +307,10 @@ await step(
       await page.fill("#date", date);
       await move(0);
       await page.mouse.down();
-      if (isMoving) await move(60);
+      if (isMoving) await move(30);
       answer();
       await page.locator("#change", { hasText: fullDate(date) }).waitFor();
-      if (!isMoving) await move(60);
+      if (!isMoving) await move(30);
       assert.equal(await ghost.count(), isHeld ? 1 : 0);
       if (isHeld) assert.match(await ghost.innerText(), /^\d+:\d\d〜\d+:\d\d$/);
       await page.keyboard.press("Escape");
