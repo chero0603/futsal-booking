@@ -1,5 +1,6 @@
 // バグ修正の PR の再現テストを、修正後と修正前のコードで流す（kit/review-input.mjs が使う。判定は kit/regression.ts）。
-// 一時の複製で、PR のまま流した後、テスト以外のファイルを 既定ブランチ と分かれたところの中身にして、もう一度流す
+// PR のままの中身と、テスト以外のファイルを既定ブランチと分かれたところに戻した中身を、別々の一時の複製で流す（同じ複製で続けて
+// 流すと、先に流したテストが残したファイルで、後の合否が変わる）
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -32,10 +33,11 @@ export function runRegression(branch, tests, primary) {
   const isTestFix =
     changed.every((file) => targets.has(file)) &&
     git("diff", "--name-only", "--no-renames", "--diff-filter=m", base, "HEAD") === "";
-  const { before, after } = inClone(git("rev-parse", "HEAD").trim(), (dir) => {
-    const after = execute(plan.runs, "修正後", dir);
+  const head = git("rev-parse", "HEAD").trim();
+  const after = inClone(head, (dir) => execute(plan.runs, "修正後", dir));
+  const before = inClone(head, (dir) => {
     checkout(dir, base, isTestFix ? changed : plan.before);
-    return { before: execute(plan.runs, "修正前", dir), after };
+    return execute(plan.runs, "修正前", dir);
   });
   const text = [...before, ...after].map((r) => r.text).join("\n");
   // 複製に依存が足りないなど、修正と関係なく落ちるものを、再現と取り違えない
