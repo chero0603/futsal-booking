@@ -1,14 +1,15 @@
 // e2e の項目: アプリ（User-Agent に FutsalApp/<版> が付く）で開いた、お客さんの画面。共通のメニューと、使えないログイン方法が出ず、メールの
-// 確認コードだけで、会員登録・ログイン・本人確認・登録なしの予約ができる。scripts/e2e.mjs が順に読む。画面の細かい場合分けと、アプリと
-// 名乗っても守りが変わらないことは test/app-screens.test.ts
+// 確認コードだけで、会員登録・ログイン・本人確認・登録なしの予約ができ、通知を受け取るかを選べる。scripts/e2e.mjs が順に読む。画面の細かい
+// 場合分けと、アプリと名乗っても守りが変わらないことは test/app-screens.test.ts・push-device-screens.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { pushReply } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
 import { addEvent } from "./events.mjs";
 import { addFacility, fits, fullDate, openCourts, PHONE, press, textOf } from "./facility.mjs";
-import { ageSessions, B, db, log, one, resetThrottle, userId } from "./harness.mjs";
+import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
 
 addFacility("takibi", "たきびフットサル");
@@ -139,6 +140,7 @@ await step("アプリでも、会員登録をせずに、メールの確認コ�
   await press(guest, "予約を確定する");
   await guest.getByRole("heading", { name: "予約できました", exact: true }).waitFor();
   await bare(guest);
+  assert.equal(await guest.getByText("通知").count(), 0, "会員でないお客さんには、通知を勧めない");
   assert.equal(userId(GUEST), undefined, "会員を作らない");
   await guest.goto(`${B}/reservations`);
   await arrive(guest, "/reservations", "予約の一覧");
@@ -248,6 +250,50 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
   assert.ok(opened.size > 20, `開けた画面: ${[...opened].join("、")}`);
   // 開けない画面
   assert.deepEqual(unexpected(/status of 404/), []);
+});
+
+/** アプリが Expo から受け取る、このスマホの番号 */
+const TOKEN = `ExponentPushToken[${"t".repeat(22)}]`;
+/** 受け取るボタンを押すと、アプリに頼みが届く。アプリは、スマホの許可を求めて取った番号を、画面に渡す（app/src/web.tsx） */
+async function turnOnPush() {
+  told.length = 0;
+  await press(member, "変更や前の日のお知らせを、通知でも受け取る");
+  assert.deepEqual(told, [{ type: "push" }]);
+  await member.evaluate(pushReply(TOKEN));
+}
+const phones = () => q('SELECT "userId" FROM "pushDevice" JOIN "session" ON "id" = "sessionId"');
+
+await step(
+  "会員が予約した後の画面で、通知でも受け取るボタンを押すと、同じ画面に戻って、ボタンが消える。ブラウザには、ボタンが出ない",
+  async () => {
+    await member.goto(`${B}/f/takibi/book?court=takibi-A&date=${day}&start=600&end=720&kind=general`);
+    await member.fill("#name", "焚火 二郎");
+    await member.fill("#phone", "09077770002");
+    await press(member, "予約を確定する");
+    await member.getByRole("heading", { name: "予約できました", exact: true }).waitFor();
+    await bare(member);
+    const { pathname } = new URL(member.url());
+    assert.doesNotMatch((await safari.get(pathname)).text, /通知/);
+    await turnOnPush();
+    await member.getByText("このスマホの通知でも、お知らせします。").waitFor();
+    await arrive(member, pathname, "予約できました");
+    assert.equal(await member.getByRole("button", { name: "通知" }).count(), 0);
+    assert.deepEqual(
+      phones().map((phone) => phone.userId),
+      [userId(LINE)],
+    );
+  },
+);
+
+await step("アプリのマイページで、このスマホの通知をやめて、もう一度、受け取る設定にできる", async () => {
+  await member.goto(`${B}/mypage`);
+  await press(member, "通知を受け取るのをやめる");
+  await arrive(member, "/mypage#push", "マイページ");
+  await member.getByRole("button", { name: "通知でも受け取る" }).waitFor();
+  assert.equal(phones().length, 0);
+  await turnOnPush();
+  await member.getByRole("button", { name: "通知を受け取るのをやめる" }).waitFor();
+  assert.equal(phones().length, 1);
 });
 
 await step(

@@ -7,7 +7,7 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { eventEntryPath, WAIT_NOTE, waitPath } from "../../http/entry.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
-import { RESERVATIONS } from "../../http/session.ts";
+import { WAITING } from "../../http/session.ts";
 import { type Applicant, contactForm, type Filled, formOf, lastContact, statusOf } from "./confirm.ts";
 import { entered, findEvent, onEvent, type Opened, pickAgain } from "./event.ts";
 import { waitBody } from "./views.ts";
@@ -61,7 +61,7 @@ wait.post(
       { eventId: event.id, customer: { userId, email, ...v.data }, counts },
       { actor: visitorActor(c, userId), detail: countsText(event, facility.kinds, counts) },
     );
-    if (added) return c.redirect(`${RESERVATIONS}?done=waiting`);
+    if (added) return c.redirect(WAITING);
     // 確かめた後に、空きが出たか、中止になったか、自分の別の端末が先に申し込んだ
     const latest = { ...o, event: (await findEvent(c, facility)) ?? event };
     return (await refused(c, latest, who)) ?? pickAgain(c, o);

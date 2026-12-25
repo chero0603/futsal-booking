@@ -1,4 +1,4 @@
-// 画面（src/client/app.client.js）からアプリへの知らせと、頼み
+// 画面（src/client/app.client.js）からアプリへの知らせと頼み、頼みへの返事
 import { isInside } from "./links.ts";
 
 /** スマホのカレンダーに入れる予定 */
@@ -6,14 +6,13 @@ export type CalendarEvent = { title: string; place: string; note: string; startA
 
 /**
  * opened: 画面が開いた（url は、開き直すときのアドレス）。sent: 予約・取り消し・ログインなどのフォームを送った。share: スマホの共有の
- * 画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む
+ * 画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
  */
 export type Message =
   | { type: "opened"; url: string }
-  | { type: "sent" }
+  | { type: "sent" | "scan" | "push" }
   | { type: "share"; text: string }
-  | { type: "calendar"; event: CalendarEvent }
-  | { type: "scan" };
+  | { type: "calendar"; event: CalendarEvent };
 
 /** 読む前の値。中身は、まだ分からない */
 type Raw = Partial<Record<"type" | "url" | "text" | keyof CalendarEvent, unknown>>;
@@ -25,6 +24,7 @@ export function readMessage(data: string, from: string, server: string): Message
   switch (raw.type) {
     case "sent":
     case "scan":
+    case "push":
       return { type: raw.type };
     case "opened":
       if (!isText(raw.url) || !isInside(raw.url, server)) return null;
@@ -55,6 +55,9 @@ function addressToReopen(url: string, server: string) {
   if (page.pathname !== "/mypage/area") page.searchParams.delete("done");
   return page.href;
 }
+
+/** 画面に、このスマホの番号を渡す文（画面の中で動かす）。待つ間に開いた、受け取れない画面では、何もしない */
+export const pushReply = (token: string) => `globalThis.sendPushToken?.(${JSON.stringify(token)}); true;`;
 
 const isText = (value: unknown) => typeof value === "string";
 

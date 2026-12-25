@@ -7,6 +7,7 @@ import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { passkeyStore, sessionStore } from "../src/infra/db/credentials.ts";
 import { deviceStore } from "../src/infra/db/devices.ts";
+import { pushDeviceStore } from "../src/infra/db/push-devices.ts";
 import { all, flag, one } from "../src/infra/db/rows.ts";
 import { signUpStore } from "../src/infra/db/signups.ts";
 import { throttleStore } from "../src/infra/db/throttle.ts";
@@ -186,7 +187,7 @@ test("パスキー: その会員のものだけを、作った順に返す", asy
   );
 });
 
-test("ログイン中のセッション: その会員の期限内のものを、最後に使った順に返す。消すのは指した 1 つだけで、ほかの会員のものは消さない", async () => {
+test("ログイン中のセッション: その会員の期限内のものを、最後に使った順に返す。消すのは指した 1 つだけで、ほかの会員のものは消さず、通知の設定も移さない", async () => {
   const d1 = members();
   const sessions = sessionStore(d1.binding);
   addSession(d1, "s1", "u1", DAY, 1);
@@ -198,9 +199,14 @@ test("ログイン中のセッション: その会員の期限内のものを、
     { id: "s1", userAgent: "agent-s1", updatedAt: at(1) },
   ]);
   const ids = () => d1.rows("session", "id").flat();
-  await sessions.remove("other", "u1");
+  const phones = pushDeviceStore(d1.binding);
+  await phones.add("s1", "phone");
+  await phones.add("other", "phone-other");
+  await sessions.replace("other", "s2", "u1");
   assert.deepEqual(ids(), ["s1", "s2", "expired", "other"]);
-  await sessions.remove("s1", "u1");
+  assert.deepEqual(await Promise.all(["s1", "s2", "other"].map(phones.has)), [true, false, true]);
+  await sessions.replace("s1", "s2", "u1");
+  assert.equal(await phones.has("s2"), true);
   await sessions.removeByToken("token-other");
   assert.deepEqual(ids(), ["s2", "expired"]);
 });

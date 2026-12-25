@@ -1,7 +1,8 @@
 // 画面からアプリへの知らせと、頼みの読み取り
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readMessage } from "../src/bridge.ts";
+import { runInNewContext } from "node:vm";
+import { pushReply, readMessage } from "../src/bridge.ts";
 
 const SERVER = "http://192.0.2.10:8787";
 const read = (message: unknown, from = `${SERVER}/f/minato`) => readMessage(JSON.stringify(message), from, SERVER);
@@ -69,6 +70,15 @@ test("共有の頼みは、送る文を読む", () => {
     text: "12月25日 みなと\nhttps://example.com/r/1",
   });
   for (const text of [undefined, null, 1, ["a"]]) assert.equal(read({ type: "share", text }), null);
+});
+
+test("通知を受け取る頼みには、このスマホの番号を画面に渡す。渡す先の無い画面では、何もしない", () => {
+  assert.deepEqual(read({ type: "push" }), { type: "push" });
+  const got: unknown[] = [];
+  const token = 'ExponentPushToken[a"b]';
+  runInNewContext(pushReply(token), { sendPushToken: (value: unknown) => got.push(value) });
+  runInNewContext(pushReply(token), {});
+  assert.deepEqual(got, [token]);
 });
 
 const EVENT = {

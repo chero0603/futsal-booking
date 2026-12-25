@@ -19,9 +19,16 @@
   });
   // スマホの共有の画面は、アプリが開く（Android のアプリの中には、Web の共有の機能が無い）。/assets/share.js が、そのまま使う
   navigator.share = async ({ text, url }) => tell({ type: "share", text: `${text}\n${url}` });
-  // アプリへの頼み（スマホのカレンダーに入れる、店頭の QR を読む）を持つボタン
+  // アプリへの頼み（スマホのカレンダーに入れる・店頭の QR を読む・通知を受け取る）を持つボタン
   document.addEventListener("click", ({ target }) => {
     const button = target.closest("[data-app]");
     if (button) tell(JSON.parse(button.dataset.app));
   });
+  // 通知を受け取る頼みに、アプリが返してくる、このスマホの番号（src/http/views/push.ts）。待つ間に、ほかの画面へ移っていれば、使わない
+  globalThis.sendPushToken = (token) => {
+    const input = document.getElementById("push-token");
+    if (!input) return;
+    input.value = token;
+    input.form.requestSubmit();
+  };
 }

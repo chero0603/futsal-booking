@@ -13,6 +13,8 @@ await step("wrangler のログに、会員のメールアドレス・電話番�
     secrets.add(m.email.toLowerCase());
     if (m.phoneNumber) secrets.add(m.phoneNumber);
   }
+  // 30-app.mjs で登録した、スマホの番号（ログアウトで消えるので、番号の始まりの文字でさがす）
+  secrets.add("exponentpushtoken[");
   for (const m of mails(0)) {
     secrets.add(m.to.toLowerCase());
     const code = m.subject.match(/\d{6}/)?.[0];
