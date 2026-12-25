@@ -13,8 +13,6 @@ export const ICON_SIZE = 512;
 /** アイコンの登録の回数の上限（同じ会員は 1 日 20 回まで） */
 export const ICON_DAILY_LIMIT: Limit = { windowSec: 24 * 3600, max: 20 };
 
-export type IconType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
-
 const ascii = (text: string) => [...new TextEncoder().encode(text)];
 /** 形式ごとの先頭の印（WebP は RIFF のあと、8 バイト目から WEBP） */
 const JPEG = [0xff, 0xd8, 0xff];
@@ -26,20 +24,16 @@ const WEBP = ascii("WEBP");
 /** 先頭のバイトが、at の位置から sig と同じか（head が短ければ、足りない位置は undefined で一致しない） */
 const startsWith = (head: Uint8Array, sig: number[], at = 0) => sig.every((b, i) => head[at + i] === b);
 
-/** 画像の形式。拡張子や送られた種類ではなく、中身の先頭のバイトで決める。受け付けない形式なら null */
-export function iconType(head: Uint8Array): IconType | null {
-  if (startsWith(head, JPEG)) return "image/jpeg";
-  if (startsWith(head, PNG)) return "image/png";
-  if (GIF.some((sig) => startsWith(head, sig))) return "image/gif";
-  if (startsWith(head, RIFF) && startsWith(head, WEBP, 8)) return "image/webp";
-  return null;
-}
+/** 受け付ける形式の画像か。拡張子や送られた種類ではなく、中身の先頭のバイトで決める */
+const isImage = (head: Uint8Array) =>
+  [JPEG, PNG, ...GIF].some((sig) => startsWith(head, sig)) || (startsWith(head, RIFF) && startsWith(head, WEBP, 8));
 
+export const ICON_TOO_BIG = "画像が大きすぎます。10MB 以下の画像を選んでください。";
 /** 選んだ・送られた画像を断る理由（size はバイト数、head は先頭の 12 バイト以上）。受け付けるなら null */
 export function iconFileError(size: number, head: Uint8Array): string | null {
   if (size === 0) return "画像を選んでください。";
-  if (size > ICON_MAX_BYTES) return "画像が大きすぎます。10MB 以下の画像を選んでください。";
-  if (!iconType(head)) return "JPEG・PNG・WebP・GIF の画像を選んでください。SVG などほかの形式は使えません。";
+  if (size > ICON_MAX_BYTES) return ICON_TOO_BIG;
+  if (!isImage(head)) return "JPEG・PNG・WebP・GIF の画像を選んでください。SVG などほかの形式は使えません。";
   return null;
 }
 

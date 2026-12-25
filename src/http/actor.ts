@@ -12,7 +12,7 @@ export const actorOf = (c: C, type: Exclude<ActorType, "staff">, id: string): Ac
   device: deviceOf(c),
 });
 
-/** 施設の画面を開いているスタッフ（o は src/http/staff.ts の openTenant で開いた施設）。操作は、その施設の記録になる */
+/** 施設の画面を開いているスタッフ（o は src/http/staff.ts の openFacility で開いた施設）。操作は、その施設の記録になる */
 export const staffActor = (c: C, o: { userId: string; tenant: { id: string } }): Actor => ({
   type: "staff",
   id: o.userId,

@@ -164,6 +164,10 @@ test("ほかのコートの料金を写すと、いまの料金と入れ替わ�
   for (const from of ["b", "e", "none", ""])
     assert.equal((await tab.post(`${b}/copy`, { from })).location, `${b}?done=failed`, from);
   assert.deepEqual(saved(app, "b"), registered);
+  // いまの料金が無いコートへも写せる
+  const e = `${TOP}/courts/e/rates`;
+  assert.equal((await tab.post(`${e}/copy`, { from: "a" })).location, `${e}?done=copied`);
+  assert.deepEqual(saved(app, "e"), registered);
   // 確かめてから書き込むまでの一瞬に、もとの料金が消されても、同じ
   app.hook.before = (_, batch) => {
     if (batch?.[0]?.startsWith('DELETE FROM "courtRate"')) app.db.exec(`DELETE FROM "courtRate" WHERE "courtId" = 'a'`);

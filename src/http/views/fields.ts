@@ -2,14 +2,10 @@
 // 欄ごとに ラベル・「必須」・ヒント・誤りの文・入力 の順に並べ、ヒントと誤りの文は aria-describedby で欄に結ぶ。
 // 画面では /assets/form.js が欄を離れたときに同じ規則で整形して確かめる（src/domain/fields.ts、src/client/field-rules.client.js）
 import { html } from "hono/html";
-import { type ErrorHelp, type FieldError, FIELDS, type FieldSpec } from "../fields.ts";
+import { type ErrorHelp, type FieldError, type FieldSpec, PRICE } from "../fields.ts";
 import type { Html } from "./layout.ts";
 
 const helpLink = (help: ErrorHelp) => html`${help.text}<a href="${help.href}">${help.label}</a>`;
-
-/** 欄の決まりによって付ける入力の属性（自動入力・キーボードの種類・長さ・確認コードの見た目） */
-const inputOptions = (spec: Pick<FieldSpec, "autocomplete" | "inputmode" | "maxlength" | "code">) =>
-  html`${spec.autocomplete ? html` autocomplete="${spec.autocomplete}"` : ""}${spec.inputmode ? html` inputmode="${spec.inputmode}"` : ""}${spec.maxlength ? html` maxlength="${spec.maxlength}"` : ""}${spec.code ? html` class="code"` : ""}`;
 
 type FieldProps = {
   id: string;
@@ -19,6 +15,11 @@ type FieldProps = {
   /** 送ったときの誤り。このうち、この欄のものを欄のそばに出す */
   errors?: FieldError[] | undefined;
 };
+
+/** 欄の値（欄の id から引く。送られたままの値か、保存してある値）と、送ったときの誤り */
+export type Filled = { values: Record<string, string>; errors: FieldError[] };
+/** 欄 1 つの、id と値と誤り */
+export const valueOf = ({ values, errors }: Filled, id: string) => ({ id, value: values[id] ?? "", errors });
 
 /** 欄の枠。control は、読み上げのための属性（state）を付けて、入力を描く */
 function fieldFrame(
@@ -37,20 +38,13 @@ ${found?.help ? html`<p class="field-help">${helpLink(found.help)}</p>` : ""}
 </div>`;
 }
 
-/** 決まりのある欄 1 つ（FIELDS）。画面でも、欄を離れたときに確かめる */
-export function textField(spec: FieldSpec, value: string | undefined, errors: FieldError[] = []): Html {
-  const { id, label, hint } = spec;
-  return fieldFrame(
-    { id, label, hint, required: !spec.optional, errors },
-    (state) =>
-      html`<input id="${id}" name="${id}" type="${spec.type ?? "text"}"${inputOptions(spec)} data-rule="${spec.rule}" data-label="${label}"${state} value="${value ?? ""}">`,
-  );
-}
-
-/** 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄）。type の date は、省いてよい日付（必ず入れるものは dateField） */
+/**
+ * 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄）。type の date は、省いてよい日付（必ず入れるものは dateField）。
+ * rule があれば、画面でも、欄を離れたときに確かめる
+ */
 export const lineField = (
   v: FieldProps &
-    Pick<FieldSpec, "autocomplete" | "inputmode" | "maxlength"> & {
+    Partial<Pick<FieldSpec, "autocomplete" | "inputmode" | "maxlength" | "code" | "rule">> & {
       type?: FieldSpec["type"] | "date";
       value: string;
       unit?: string;
@@ -58,9 +52,21 @@ export const lineField = (
     },
 ): Html =>
   fieldFrame(v, (state) => {
-    const input = html`<input id="${v.id}" name="${v.id}" type="${v.type ?? "text"}"${v.placeholder ? html` placeholder="${v.placeholder}"` : ""}${inputOptions(v)}${state} value="${v.value}">`;
+    const options = [
+      v.placeholder && html` placeholder="${v.placeholder}"`,
+      v.autocomplete && html` autocomplete="${v.autocomplete}"`,
+      v.inputmode && html` inputmode="${v.inputmode}"`,
+      v.maxlength && html` maxlength="${v.maxlength}"`,
+      v.code && html` class="code"`,
+      v.rule && html` data-rule="${v.rule}" data-label="${v.label}"`,
+    ];
+    const input = html`<input id="${v.id}" name="${v.id}" type="${v.type ?? "text"}"${options}${state} value="${v.value}">`;
     return v.unit ? html`<div class="with-unit">${input}<span>${v.unit}</span></div>` : input;
   });
+
+/** 決まりのある欄 1 つ（FIELDS） */
+export const textField = (spec: FieldSpec, value = "", errors: FieldError[] = []) =>
+  lineField({ ...spec, required: !spec.optional, value, errors });
 
 /** 日付の欄。required と min・max は、入力の途中かどうかを、画面のスクリプトが見分けるのにも使う */
 export const dateField = (v: FieldProps & { value: string; min: string; max: string }): Html =>
@@ -106,26 +112,13 @@ export const checkField = (v: { id: string; label: string; checked: boolean }): 
   html`<label class="check"><input type="checkbox" id="${v.id}" name="${v.id}" value="1"${v.checked ? html` checked` : ""}>${v.label}</label>`;
 
 /**
- * 種類ごとの料金の欄（読むのは http/forms.ts の readPrices）。label は、種類の名前に続ける文、values は、欄の id から引く値。
- * missing は、金額を入れなかった種類がどうなるか
+ * 種類ごとの料金の欄（読むのは http/forms.ts の readPrices）。label は、種類の名前に続ける文、missing は、金額を入れなかった
+ * 種類がどうなるか
  */
-export const priceFields = (v: {
-  kinds: { id: string; name: string }[];
-  label: string;
-  missing: string;
-  values: Record<string, string>;
-  errors: FieldError[];
-}): Html => {
-  const amountField = (id: string, label: string) =>
-    lineField({
-      id,
-      label,
-      inputmode: "numeric",
-      maxlength: 9,
-      unit: "円",
-      value: v.values[id] ?? "",
-      errors: v.errors,
-    });
+export const priceFields = (
+  v: Filled & { kinds: { id: string; name: string }[]; label: string; missing: string },
+): Html => {
+  const amountField = (id: string, label: string) => lineField({ ...valueOf(v, id), ...PRICE, label });
   return html`${v.kinds.map(({ id, name }) =>
     groupField({
       id: `price-${id}`,
@@ -135,6 +128,15 @@ export const priceFields = (v: {
   )}
 <p class="hint">メンバーの欄が空なら、ビジターと同じ金額にします。どちらも入れなかった種類は、${v.missing}</p>`;
 };
+
+/** さがす欄（q）と、そのボタン */
+export const searchField = (v: {
+  label: string;
+  value: string;
+  maxlength: number;
+}) => html`<label for="q">${v.label}</label>
+<div><input type="text" id="q" name="q" value="${v.value}" maxlength="${v.maxlength}" enterkeyhint="search" autocomplete="off">
+<button type="submit" class="btn">さがす</button></div>`;
 
 /** 当サービスの確認コードを通したアドレスは送信欄にしない */
 export const verifiedEmailField = (email: string) =>
@@ -152,18 +154,3 @@ export function errorSummary(errors: FieldError[]): Html | string {
   )}</ul>
 </div>`;
 }
-
-export type NameValues = { familyName?: string; givenName?: string };
-export type KanaValues = { familyNameKana?: string; givenNameKana?: string };
-
-/** 姓・名を横に並べる */
-export const nameFields = (v: NameValues, errors: FieldError[] = []) => html`<div class="pair">
-${textField(FIELDS.familyName, v.familyName, errors)}
-${textField(FIELDS.givenName, v.givenName, errors)}
-</div>`;
-
-/** セイ・メイを横に並べる（ひらがなで入力してもカタカナに直す。src/domain/kana.ts） */
-export const kanaFields = (v: KanaValues, errors: FieldError[] = []) => html`<div class="pair">
-${textField(FIELDS.familyNameKana, v.familyNameKana, errors)}
-${textField(FIELDS.givenNameKana, v.givenNameKana, errors)}
-</div>`;

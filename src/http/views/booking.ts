@@ -7,9 +7,12 @@ export const bookedHead = ({ day, hours, place }: { day: string; hours: string; 
   html`<h2>${day} <span class="keep">${hours}</span></h2>
 <p>${place}</p>`;
 
+/** 電話をかけるリンクの行き先 */
+export const telHref = (phone: string) => `tel:${phone.replaceAll("-", "")}`;
+
 /** 施設への連絡先（例: 施設（電話 03-0000-0000））。電話番号が無ければ「施設」 */
-export const facilityContact = ({ phone, tel }: { phone: string; tel: string }) =>
-  html`施設${phone ? html`（電話 <a class="keep" href="tel:${tel}">${phone}</a>）` : ""}`;
+export const facilityContact = (phone: string) =>
+  html`施設${phone ? html`（電話 <a class="keep" href="${telHref(phone)}">${phone}</a>）` : ""}`;
 
 /** 会員でない人が、確かめた状態を終わらせるボタン（送り先は features/login）。共用の端末で、次の人に予約を見せないため */
 export const endGuest = html`${postButton("/logout", "この端末での確認を終える", "btn btn-plain")}

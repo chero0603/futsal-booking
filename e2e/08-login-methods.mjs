@@ -106,6 +106,11 @@ await step(
       await page.press("#familyNameKana", "Tab");
       assert.equal(await page.inputValue("#familyNameKana"), "ヤマダ");
       assert.equal(await errorOf("familyNameKana").isHidden(), true);
+      // 整形で文字が増えて、欄の長さを超えたら断る（㌖ → キロメートル）
+      await page.fill("#familyNameKana", "㌖".repeat(6));
+      await page.press("#familyNameKana", "Tab");
+      assert.equal(await errorOf("familyNameKana").textContent(), "セイは30文字以内で入力してください。");
+      await page.fill("#familyNameKana", "やまだ");
       // ハイフンつきの電話番号は、欄を離れるとハイフンなしになる
       await page.fill("#phone", "０９０-１２３４-５６７８");
       await page.press("#phone", "Tab");

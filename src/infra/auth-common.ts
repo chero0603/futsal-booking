@@ -1,0 +1,103 @@
+// 会員（auth.ts）・サービス管理者（admin-auth.ts）・施設のスタッフ（staff-auth.ts）の Better Auth に共通の設定と、
+// 送信待ちのメールの組み立て（mailQueues。画面の処理でも使う。src/app.ts）
+import { connect } from "cloudflare:sockets";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
+import type { EmailOTPOptions } from "better-auth/plugins/email-otp";
+import { passkey } from "@better-auth/passkey";
+import type { AppConfig, Bindings } from "../config.ts";
+import { CODE_LENGTH } from "../domain/fields.ts";
+import { type Mail, otpMail } from "../domain/mail.ts";
+import type { Logger } from "./log.ts";
+import { sendCodeMail, sendMail } from "./mail.ts";
+import { notificationQueue, pendingMailSender } from "./notification-outbox.ts";
+
+export type AuthBindings = Pick<Bindings, "DB" | "config" | "secrets">;
+
+/** cookiePrefix の既定は、Better Auth の既定と同じ */
+export const commonOptions = (
+  { DB, config, secrets }: AuthBindings,
+  executionCtx: Pick<ExecutionContext, "waitUntil">,
+  cookiePrefix = "better-auth",
+) =>
+  ({
+    logger: { disabled: true },
+    baseURL: config.baseUrl,
+    secret: secrets.authSecret,
+    database: DB,
+    telemetry: { enabled: false },
+    trustedOrigins: [config.baseUrl],
+    // better-call は APIError を応答に変換するが、その他の例外はそのまま console に出す。後者だけを createBetterAuth で受ける
+    onAPIError: { throw: true },
+    rateLimit: { enabled: true, storage: "database", window: 60, max: 60 },
+    advanced: {
+      cookiePrefix,
+      useSecureCookies: config.secure,
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+      // 送信などを待たずに応答する（会員の確認コードの送信は、画面が auth.ts の sendCode で終わりを待つ）
+      backgroundTasks: { handler: (task: Promise<unknown>) => executionCtx.waitUntil(task) },
+    },
+  }) satisfies BetterAuthOptions;
+
+/** メールを送信待ちに入れて送る関数（queueMail）と、送信待ちのメールを送る関数（sendQueuedMails）。送るのは、応答の後 */
+export function mailQueues(
+  { DB, config, secrets }: AuthBindings,
+  executionCtx: Pick<ExecutionContext, "waitUntil">,
+  log: Logger,
+) {
+  const send = (mail: Mail) => sendMail(config, secrets, mail, connect);
+  const later = (task: Promise<unknown>) => executionCtx.waitUntil(task);
+  return {
+    queueMail: notificationQueue(DB, send, later, log),
+    sendQueuedMails: pendingMailSender(DB, send, later, log),
+  };
+}
+
+/** 確認コードの決まり */
+export const CODE_RULES = {
+  otpLength: CODE_LENGTH,
+  expiresIn: 300,
+  allowedAttempts: 3,
+  storeOTP: "hashed",
+} as const;
+
+/**
+ * サービス管理者とスタッフへの、確認コードの送信。応答の後に行い、送れなくても画面には出さない。待つと、応答の速さと失敗の表示から、
+ * 登録のあるアドレスかどうかが分かるため
+ */
+export const sendCodeQuietly =
+  (
+    { config, secrets }: Pick<Bindings, "config" | "secrets">,
+    appName: string,
+    log: Logger,
+  ): EmailOTPOptions["sendVerificationOTP"] =>
+  ({ email, otp, type }) =>
+    sendCodeMail(config, secrets, otpMail({ ...config, appName }, email, otp, type), connect).catch(() =>
+      log.background().emit({ event: "code.send_failed" }),
+    );
+
+/** rpName は、端末のパスキーの一覧に出る名前 */
+export const passkeyPlugin = ({ baseUrl }: AppConfig, rpName: string) =>
+  passkey({
+    rpID: new URL(baseUrl).hostname,
+    rpName,
+    origin: baseUrl,
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
+  });
+
+/**
+ * Better Auth を作り、画面の処理に渡す部分（API とリクエストの処理）だけを返す。インスタンスは options（秘密と D1）を持つので、そのまま
+ * 渡すと console.log などで実行時に秘密が出る。思いがけない例外は、本文の無い 500 にする（記録するのは、HTTP の共通処理）
+ */
+export function createBetterAuth<Options extends BetterAuthOptions>(options: Options) {
+  const { api, handler } = betterAuth(options);
+  return {
+    api,
+    handler: async (request: Request) => {
+      try {
+        return await handler(request);
+      } catch {
+        return new Response(null, { status: 500, statusText: "Internal Server Error" });
+      }
+    },
+  };
+}

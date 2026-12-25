@@ -8,7 +8,7 @@ import type { Mail } from "../src/domain/mail.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { dispatch } from "../src/infra/notification-outbox.ts";
 import { enqueueReminders } from "../src/infra/reminders.ts";
 import {
   booking,
@@ -55,7 +55,7 @@ function opened(t: TestContext) {
     /** date の hour 時 minute 分にする */
     at: (hour: number, minute = 0, date = EVE) => t.mock.timers.setTime(timeOf(date, h(hour, minute)).getTime()),
     enqueue: () => enqueueReminders(binding, appConfig(), new Date()),
-    deliver: () => sendPendingMails(binding, send, undefined, quiet, EVERY_MINUTE),
+    deliver: () => dispatch(binding, send, quiet, EVERY_MINUTE),
     /** 1 分ごとの処理 */
     async cron() {
       await this.enqueue();
@@ -162,7 +162,8 @@ test("届いた後に、送信待ちから消せずに落ちても、もう 1 �
   o.hook.before = (sql) => {
     if (sql.startsWith("DELETE")) throw new Error("D1 の障害");
   };
-  await assert.rejects(o.cron(), /D1 の障害/);
+  await o.cron();
+  assert.deepEqual([o.times(), o.queued()], [[FRIDAY_NIGHT], 1]);
   o.hook.before = () => {};
   for (const minute of [1, 5, 15, 60, 300]) {
     o.at(18, minute);

@@ -18,7 +18,7 @@ export type Session = NonNullable<Awaited<ReturnType<Auth["api"]["getSession"]>>
 
 /** 秘密と D1 を閉じ込めた関数。src/app.ts がリクエストごとに作る */
 export type Services = {
-  /** Better Auth の API とリクエストの処理（options は src/infra/auth.ts の外に出さない） */
+  /** Better Auth の API とリクエストの処理（options は src/infra/auth-common.ts の外に出さない） */
   auth: Auth;
   /** サービス管理者の認証。会員とはテーブルも Cookie も別（src/infra/admin-auth.ts） */
   adminAuth: AdminAuth;

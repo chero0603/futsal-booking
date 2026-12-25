@@ -1,37 +1,37 @@
-// メールのコードでのログイン（送信・入力・再送・照合）。サービス管理者と施設のスタッフの画面で使う。
+// サービス管理者と施設のスタッフの、ログイン（メールのコードの送信・入力・再送・照合と、パスキーの API）とログアウト。
 // コードを使えない人にも同じ応答（間違えた回数・有効期限を含む）を返し、コードは作るだけで送らない。
-// 使える人かどうかを、画面から知らせないため
+// 使える人かどうかを、画面から知らせないため。アドレスを受け取ってコードを送る所（startCode）は、会員のログインでも使う
 import { Hono } from "hono";
 import type { ActorType } from "../domain/audit.ts";
-import { maskEmail } from "../domain/email.ts";
 import { checkCode, otpError, redirectWithCookies } from "./auth-response.ts";
 import { clearCookie, cookieEmail, setCodeCookie } from "./code-cookies.ts";
 import type { AppEnv, C, Services } from "./context.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "./fields.ts";
 import { emailLoginForm, otpForm, readForm } from "./forms.ts";
+import { codePage } from "./pages.ts";
 import { render } from "./render.ts";
-import { clientIp, NOTICE_OTP_TYPE } from "./send-code.ts";
-import { codeBody, type CodeState } from "./views/pages.ts";
-import { emailWait, resendNotice, sendEmailCode, sendError } from "../usecases/send-code.ts";
+import { NOTICE_OTP_TYPE, sendCodeTo } from "./send-code.ts";
+import type { Html } from "./views/layout.ts";
+import type { CodeRequest, CodeState } from "./views/pages.ts";
+import { resendNotice, sendError, type SendResult } from "../usecases/send-code.ts";
 
-/** コードを作って送る・照合する Better Auth の API（管理者と施設のスタッフで同じ形） */
+/** ここで使う Better Auth の API（管理者と施設のスタッフで同じ形） */
 type CodeApi = Pick<
   Services["adminAuth"]["api"],
-  "sendVerificationOTP" | "createVerificationOTP" | "signInEmailOTP" | "checkVerificationOTP"
+  "sendVerificationOTP" | "createVerificationOTP" | "signInEmailOTP" | "checkVerificationOTP" | "signOut"
 >;
 
 /** 系統ごとの違い */
-export type CodeLogin = {
-  /** ログインの画面のパス（例: /admin/login）。コードの入力は `${path}/code` */
-  path: string;
+type CodeLogin = {
   /**
-   * 誰のログインか。確認コードの計測のロールにし、回数制限の記録での宛先の前と Cookie の名前にも付ける
-   * （同じアドレスの会員のログインとは、分けて数える）
+   * 誰のログインか。パスの頭（例: /admin/login）と、確認コードの計測のロールにし、回数制限の記録での宛先の前と Cookie の
+   * 名前にも付ける（同じアドレスの会員のログインとは、分けて数える）
    */
   role: Extract<ActorType, "admin" | "staff">;
   canUseCode: (c: C, email: string) => Promise<boolean>;
-  api: (c: C) => CodeApi;
-  loginPage: (c: C, errors?: FieldError[], email?: string) => Promise<Response>;
+  auth: (c: C) => { api: CodeApi; handler: (request: Request) => Promise<Response> };
+  /** ログインの画面。turnstile は、コードを送るフォームがあるか */
+  loginPage: (c: C, request: CodeRequest) => Promise<{ title: string; body: Html; turnstile: boolean }>;
   /** 照合に通ったあとに進む先。?next が付いていれば、コードの入力の画面まで引き継ぐ（受け付けるパスは、ここで確かめる） */
   done: (c: C) => string;
 };
@@ -47,75 +47,96 @@ const verify = (c: C, api: CodeApi, email: string, otp: string, allowed: boolean
     ? api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true })
     : api.checkVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE, otp }, asResponse: true });
 
+/**
+ * 送られたアドレスと Turnstile を確かめ、send でコードを送る。送れば、アドレスを cookie に覚えて next（コードの入力の画面）へ進み、
+ * 誤りがあるか送れなければ、page（アドレスの入力の画面）を出し直す
+ */
+export async function startCode(
+  c: C,
+  v: {
+    cookie: string;
+    next: string;
+    page: (c: C, errors: FieldError[], email: string) => Response | Promise<Response>;
+    send: (email: string) => Promise<SendResult>;
+  },
+) {
+  const { email, "cf-turnstile-response": token } = await readForm(c, emailLoginForm);
+  const invalid = checkFields([FIELDS.email], { email });
+  if (invalid.length) return v.page(c, invalid, email);
+  if (!(await c.var.verifyTurnstile(token)))
+    return v.page(c, pageError("確認が完了しませんでした。もう一度お試しください。"), email);
+  const error = sendError(await v.send(email));
+  if (error) return v.page(c, errorOn("email", error), email);
+  await setCodeCookie(c, v.cookie, email);
+  return c.redirect(v.next);
+}
+
 export function codeLogin(o: CodeLogin) {
   const routes = new Hono<AppEnv>();
+  const login = `/${o.role}/login`;
   const cookie = `${o.role}_otp_email`;
-  const throttleName = (email: string) => `${o.role}:${email}`;
-  const linkTo = (c: C, path: string) => (c.req.query("next") ? `${o.path}${path}?next=${o.done(c)}` : o.path + path);
+  const linkTo = (c: C, path: string) => (c.req.query("next") ? `${login}${path}?next=${o.done(c)}` : login + path);
   const sendCode = (c: C, email: string) =>
-    sendEmailCode(
-      c.var.store.throttle,
-      throttleName(email),
-      clientIp(c),
-      async () => send(o.api(c), email, await o.canUseCode(c, email)),
-      c.var.emit,
-      "known",
-      c.var.countFor(o.role),
-    );
-  const codePage = async (c: C, email: string, state: CodeState = {}) =>
-    render(
-      c,
-      "認証コードの入力",
-      codeBody({
-        heading: "認証コードの入力",
-        destination: maskEmail(email),
-        action: linkTo(c, "/verify"),
-        resendAction: linkTo(c, "/resend"),
-        resendWait: await emailWait(c.var.store.throttle, throttleName(email)),
-        backHref: linkTo(c, ""),
-        ...state,
-      }),
-      { status: state.errors?.length ? 400 : 200, resend: true, form: true },
-    );
+    sendCodeTo(c, email, "known", async () => send(o.auth(c).api, email, await o.canUseCode(c, email)), o.role);
+  const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
+    const { turnstileSiteKey } = c.env.config;
+    const { title, body, turnstile } = await o.loginPage(c, { email, errors, turnstileSiteKey });
+    return render(c, title, body, {
+      turnstile: turnstile && Boolean(turnstileSiteKey),
+      passkey: true,
+      form: true,
+      status: errors.length ? 400 : 200,
+    });
+  };
+  const loginCodePage = (c: C, email: string, state?: CodeState) => {
+    const paths = { action: linkTo(c, "/verify"), resendAction: linkTo(c, "/resend"), backHref: linkTo(c, "") };
+    return codePage(c, email, { heading: "認証コードの入力", role: o.role, ...paths }, state);
+  };
 
-  routes.post(o.path, async (c) => {
-    const { email, "cf-turnstile-response": token } = await readForm(c, emailLoginForm);
-    const invalid = checkFields([FIELDS.email], { email });
-    if (invalid.length) return o.loginPage(c, invalid, email);
-    if (!(await c.var.verifyTurnstile(token)))
-      return o.loginPage(c, pageError("確認が完了しませんでした。もう一度お試しください。"), email);
-    const error = sendError(await sendCode(c, email));
-    if (error) return o.loginPage(c, errorOn("email", error), email);
-    await setCodeCookie(c, cookie, email);
-    return c.redirect(linkTo(c, "/code"));
-  });
+  routes.get(login, (c) => loginPage(c));
 
-  routes.get(`${o.path}/code`, async (c) => {
+  routes.post(login, (c) =>
+    startCode(c, { cookie, next: linkTo(c, "/code"), page: loginPage, send: (email) => sendCode(c, email) }),
+  );
+
+  routes.get(`${login}/code`, async (c) => {
     const email = await cookieEmail(c, cookie);
-    return email ? codePage(c, email) : c.redirect(linkTo(c, ""));
+    return email ? loginCodePage(c, email) : c.redirect(linkTo(c, ""));
   });
 
-  routes.post(`${o.path}/resend`, async (c) => {
+  routes.post(`${login}/resend`, async (c) => {
     const email = await cookieEmail(c, cookie);
     if (!email) return c.redirect(linkTo(c, ""));
     const result = await sendCode(c, email);
-    return codePage(c, email, { errors: pageError(sendError(result)), notice: resendNotice(result) });
+    return loginCodePage(c, email, { errors: pageError(sendError(result)), notice: resendNotice(result) });
   });
 
-  routes.post(`${o.path}/verify`, async (c) => {
+  routes.post(`${login}/verify`, async (c) => {
     const email = await cookieEmail(c, cookie);
     if (!email) return c.redirect(linkTo(c, ""));
     const { otp } = await readForm(c, otpForm);
     const invalid = checkFields([FIELDS.otp], { otp });
-    if (invalid.length) return codePage(c, email, { errors: invalid, otp });
+    if (invalid.length) return loginCodePage(c, email, { errors: invalid, otp });
     const allowed = await o.canUseCode(c, email);
-    const { res, err } = await checkCode(c, o.role, () => verify(c, o.api(c), email, otp, allowed));
+    const { res, err } = await checkCode(c, o.role, () => verify(c, o.auth(c).api, email, otp, allowed));
     if (!allowed || !res.ok) {
       const code = res.ok || err.code === "USER_NOT_FOUND" ? "INVALID_OTP" : err.code;
-      return codePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
+      return loginCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
     }
     clearCookie(c, cookie);
     return redirectWithCookies(c, o.done(c), res.headers);
+  });
+
+  // 開けるのは、パスキーの登録とログインに使う API だけ。ほかの Better Auth の API は、画面の処理からだけ呼ぶ
+  routes.on(
+    ["GET", "POST"],
+    `/${o.role}/api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}`,
+    (c) => o.auth(c).handler(c.req.raw),
+  );
+
+  routes.post(`/${o.role}/logout`, async (c) => {
+    const res = await o.auth(c).api.signOut({ headers: c.req.raw.headers, asResponse: true });
+    return redirectWithCookies(c, login, res.headers);
   });
   return routes;
 }

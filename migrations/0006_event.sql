@@ -17,7 +17,6 @@ create table "event" (
   "showName" integer not null check ("showName" in (0, 1)), -- お客さんの表と一覧に出すか
   "canceledAt" text, -- 中止した時刻。中止していなければ null
   "version" integer not null default 1, -- 直すたびに 1 を足す（ほかの人が先に直したことに気づくため）
-  "createdAt" text not null,
   unique ("tenantId", "id"),
   check ("startAt" < "endAt")
 );

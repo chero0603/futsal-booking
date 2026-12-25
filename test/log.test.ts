@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
-import { httpStatus, isLogEvent, logOperations } from "../src/domain/log.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { iconStore } from "../src/infra/icons.ts";
 import { memoryR2, fakeImages } from "./icons.ts";
 
-test("並行処理と子の分離、許可項目、要約", async () => {
+test("並行処理と子の分離、許可項目。同じイベントは 1 回だけ記録する", async () => {
   const lines: string[] = [];
   const write = (line: string) => {
     lines.push(line);
@@ -23,38 +22,15 @@ test("並行処理と子の分離、許可項目、要約", async () => {
       log.emit(event);
       await Promise.resolve();
       log.emit(event);
-      log.finish();
     }),
   );
-  assert.equal(lines.length, 6);
-  for (const line of lines) {
-    assert.ok(new TextEncoder().encode(line).length <= 1024);
-    assert.doesNotMatch(line, /秘密|secret/);
-  }
+  assert.equal(lines.length, 3);
+  for (const line of lines) assert.doesNotMatch(line, /秘密|secret/);
   const ids = lines.map((line) => /"operation_id":"([^"]+)"/.exec(line)?.[1]);
   assert.ok(ids[0]);
   assert.notEqual(ids[0], ids[1]);
   assert.equal(ids[0], ids[2]);
   assert.match(lines[2] ?? "", /background/);
-  assert.match(lines[3] ?? "", /log.summary/);
-});
-
-test("UTF-8 で 1 KiB を超える候補は log.oversize に縮める", () => {
-  const lines: string[] = [];
-  // 通常の固定項目では上限に届かないので、時計の出力だけを長い多バイト文字列にする。
-  const time = new Date();
-  time.toISOString = () => "時".repeat(280);
-  const log = createLogger(
-    "http",
-    (line) => lines.push(line),
-    () => time,
-  );
-  log.emit({ event: "http.failed", http_status: 503 });
-  assert.equal(lines.length, 1);
-  const line = lines[0] ?? "";
-  assert.ok(new TextEncoder().encode(line).length <= 1024);
-  assert.match(line, /"event":"log\.oversize"/);
-  assert.doesNotMatch(line, /http_status|http\.failed/);
 });
 
 test("出力障害でも継続する", () => {
@@ -62,23 +38,23 @@ test("出力障害でも継続する", () => {
     throw Error("offline");
   });
   log.emit({ event: "config.invalid" });
-  log.finish();
+  log.finish(500);
 });
 
-test("未定義イベントと不正な状態を除外し、4 種類までを 1 回ずつ記録する。残りは数だけにする", () => {
-  const lines: string[] = [];
-  const log = createLogger("http", (line) => lines.push(line));
-  Reflect.apply(log.emit, undefined, [{ event: "toString", secret: "秘密" }]);
-  log.emit({ event: "http.failed", http_status: 999 });
-  log.emit({ event: "signup.finish_failed" });
-  log.emit({ event: "signup.complete_failed" });
-  log.emit({ event: "icon.delete_failed" });
-  log.emit({ event: "icon.delete_failed" });
-  log.emit({ event: "icon.preview_failed" });
-  log.finish(503);
-  assert.equal(lines.length, 5);
-  assert.doesNotMatch(lines.join(""), /秘密|toString|http_status|icon\.preview_failed/);
-  assert.match(lines.at(-1) ?? "", /"suppressed":2/);
+test("503 の原因に、画像の失敗を記録していれば、http.failed を重ねない", () => {
+  for (const [status, events] of [
+    [503, ["icon.delete_failed"]],
+    [500, ["icon.delete_failed", "http.failed"]],
+  ] as const) {
+    const lines: string[] = [];
+    const log = createLogger("http", (line) => lines.push(line));
+    log.emit({ event: "icon.delete_failed" });
+    log.finish(status);
+    assert.deepEqual(
+      lines.map((line) => /"event":"([^"]*)"/.exec(line)?.[1]),
+      events,
+    );
+  }
 });
 
 test("応答だけの5xxも一度だけ記録する", () => {
@@ -107,22 +83,5 @@ test("R2 で削除できない画像のキーは、ログに出さない（キ�
     assert.equal(lines.length, 1);
     assert.match(lines[0] ?? "", /"event":"icon\.delete_failed"/);
     assert.ok(!lines[0]?.includes(key));
-  }
-});
-
-test("HTTP の状態コードは 100〜599 の整数だけを記録する", () => {
-  assert.deepEqual([100, 503, 599].map(httpStatus), [100, 503, 599]);
-  assert.deepEqual([99, 600, 500.5, Number.NaN].map(httpStatus), [undefined, undefined, undefined, undefined]);
-});
-
-test("記録するのは定めたイベントだけで、どれも処理名を持つ", () => {
-  assert.equal(isLogEvent("code.send_failed"), true);
-  for (const bad of ["toString", "__proto__", "hasOwnProperty", "code.send", ""]) {
-    assert.equal(isLogEvent(bad), false);
-  }
-  for (const [event, operation] of Object.entries(logOperations)) {
-    assert.match(operation, /^[a-z]+(\.[a-z_]+)?$/, event);
-    const area = event.split(".")[0] ?? "";
-    if (!["http", "config", "cleanup"].includes(area)) assert.ok(operation.startsWith(`${area}.`), event);
   }
 });

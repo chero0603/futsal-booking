@@ -2,14 +2,12 @@
 import assert from "node:assert/strict";
 import {
   type CancelFee,
-  cancelFee,
   chargeText,
   FEE_STARTS,
   feeAt,
   feesError,
   feeText,
   MAX_FEES,
-  percentAt,
   sortFees,
 } from "../src/domain/cancel-fee.ts";
 import { timeOf } from "../src/domain/jst.ts";
@@ -17,6 +15,8 @@ import { decision as test } from "./decision.ts";
 
 const day = (before: number, percent: number): CancelFee => ({ unit: "day", before, percent });
 const hour = (before: number, percent: number): CancelFee => ({ unit: "hour", before, percent });
+const percentAt = (fees: readonly CancelFee[], startAt: Date, now: Date) =>
+  feeAt({ price: 0, fees, startAt }, now)?.percent;
 
 test("段は 5 つまで。始まりは、90 日前から当日までか、開始の 72 時間前から 1 時間前まで", () => {
   assert.equal(MAX_FEES, 5);
@@ -106,10 +106,14 @@ test("取り消すときの割合は、始まっている段のうち、いち�
 });
 
 test("キャンセル料は、料金に割合を掛けて、1 円未満を切り捨てる", () => {
-  assert.deepEqual(
-    [cancelFee(18000, 50), cancelFee(9999, 50), cancelFee(101, 99), cancelFee(18000, 0)],
-    [9000, 4999, 99, 0],
-  );
+  const startAt = timeOf("2026-12-25", 19 * 60);
+  for (const [price, percent, fee] of [
+    [18000, 50, 9000],
+    [9999, 50, 4999],
+    [101, 99, 99],
+    [18000, 0, 0],
+  ] as const)
+    assert.deepEqual(feeAt({ price, fees: [day(0, percent)], startAt }, startAt), { percent, fee });
 });
 
 test("予約を取り消すときの規定のキャンセル料は、取り消す時に始まっている段の割合で決まる", () => {

@@ -88,7 +88,7 @@ npx wrangler d1 create futsal-booking
 
 1 の `database_id` とここで直した `wrangler.jsonc` は、AI エージェントに PR にしてもらい、マージして `main` の ci が成功してから 5 のデプロイに進みます（未コミットのままや `main` に無い変更では、デプロイの前の確かめが止める）。
 
-`APP_NAME`・`BASE_URL`・`BETTER_AUTH_SECRET`（手順 3）が無いか誤っていると、すべての画面がエラー（500）になり、ログに項目名が出ます（`src/config.ts`）。ほかの項目は、空や文字列以外の値なら設定なしとして扱います。
+`APP_NAME`・`BASE_URL`・`BETTER_AUTH_SECRET`（手順 3）が無いか誤っていると、すべての画面がエラー（500）になり、ログに `config.invalid` が出ます（`src/config.ts`）。ほかの項目は、空や文字列以外の値なら設定なしとして扱います。
 
 独自ドメインで公開する場合は、`wrangler.jsonc` に `"routes": [{ "pattern": "member.example.jp", "custom_domain": true }]` を足します。パスキーは `BASE_URL` のホスト名に結び付くため、公開後にドメインを変えると登録済みのパスキーが使えなくなります。
 

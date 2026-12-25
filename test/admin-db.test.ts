@@ -165,11 +165,11 @@ test("操作の記録は新しい順に 50 件ずつ返し、1 年を過ぎた�
   add.run("old", "a1", "admin.invite", "t", new Date(Date.now() - 366 * DAY).toISOString());
   await cleanup(binding);
   const log = auditLogStore(binding);
-  const first = await log.list(1);
+  const first = await log.list(1, {});
   assert.deepEqual([first.entries.length, first.hasNext], [50, true]);
   const top = first.entries[0];
   assert.deepEqual([top?.actor, top?.action, top?.targetId], ["a1@example.jp", "管理者を招待", "t0"]);
-  const second = await log.list(2);
+  const second = await log.list(2, {});
   assert.equal(second.hasNext, false);
   // 今は無い管理者・操作でも、記録した値のまま出す
   assert.deepEqual(

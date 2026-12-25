@@ -1,6 +1,6 @@
 // 来た人の受付の規則（src/domain/visit.ts。docs/booking.md「受付」）
 import assert from "node:assert/strict";
-import { noShowFee, visited, VISITS, visitsOf } from "../src/domain/visit.ts";
+import { noShowFee, visited, visitsOf } from "../src/domain/visit.ts";
 import { at, FRIDAY, h } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -49,7 +49,7 @@ test("来なかったときの規定のキャンセル料は、開始の時刻�
 
 test("受付の操作の後の、状態とキャンセル料と、記録に残す文", () => {
   assert.deepEqual(
-    VISITS.map((visit) => visited(booking(), visit)),
+    (["arrived", "noShow", "free", "booked"] as const).map((visit) => visited(booking(), visit)),
     [
       { status: "arrived", cancelFee: null, detail: "受付済み" },
       { status: "noShow", cancelFee: 9000, detail: "来なかった、キャンセル料 9,000円" },

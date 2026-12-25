@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type CourtRate, DAY_END, DAY_LABELS, type RateKind, SLOT } from "../../domain/court-rate.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { field, line, optionalLine, readPrices } from "../../http/forms.ts";
+import { MAX_NAME, MAX_NOTE } from "./views.ts";
 
 type Sent = Record<string, string>;
 
@@ -10,7 +11,7 @@ type Sent = Record<string, string>;
 const errorsOf = (prefix: string, error: z.ZodError): FieldError[] =>
   error.issues.map((issue) => ({ field: `${prefix}-${String(issue.path[0])}`, message: issue.message }));
 
-const kindForm = z.object({ name: line("種類の名前", 10), note: optionalLine("注意書き", 60) });
+const kindForm = z.object({ name: line("種類の名前", MAX_NAME), note: optionalLine("注意書き", MAX_NOTE) });
 
 /** 料金の種類を読む。いまの種類 kinds を、送られた欄で直す。新しい種類（id は new）は、何か入れたときだけ最後に足す */
 export function readKinds(kinds: RateKind[], sent: Sent): { kinds: RateKind[]; errors: FieldError[] } {

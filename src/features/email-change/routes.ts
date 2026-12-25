@@ -10,11 +10,12 @@ import { clearCookie, cookieEmail, setCodeCookie } from "../../http/code-cookies
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { notifyMemberChangeTo, sendLater } from "../../http/member.ts";
+import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
-import { emailWait, sendChangeCode } from "../../http/send-code.ts";
+import { sendChangeCode } from "../../http/send-code.ts";
 import { requireFresh } from "../../http/session.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "../../http/fields.ts";
-import { codeBody, type CodeState } from "../../http/views/pages.ts";
+import type { CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
 import { emailChangeBody } from "./views.ts";
 
@@ -28,21 +29,13 @@ const emailChangeEntry = (c: C, errors: FieldError[] = [], email?: string) =>
     form: true,
   });
 
-const emailChangeCode = async (c: C, email: string, state: CodeState = {}) =>
-  render(
-    c,
-    "確認コードの入力",
-    codeBody({
-      heading: "確認コードの入力",
-      destination: maskEmail(email),
-      action: "/email/change/verify",
-      resendAction: "/email/change/resend",
-      resendWait: await emailWait(c, email),
-      backHref: "/email/change",
-      ...state,
-    }),
-    { status: state.errors?.length ? 400 : 200, resend: true, form: true },
-  );
+const CODE_VIEW = {
+  heading: "確認コードの入力",
+  action: "/email/change/verify",
+  resendAction: "/email/change/resend",
+  backHref: "/email/change",
+};
+const emailChangeCode = (c: C, email: string, state?: CodeState) => codePage(c, email, CODE_VIEW, state);
 
 emailChange.get("/email/change", async (c) => {
   if (!mailEnabled(c.env.config)) return c.redirect("/mypage");
@@ -106,7 +99,7 @@ emailChange.post("/email/change/verify", async (c) => {
   await recordOwnAction(c, "account.change_email", s.user.id);
   // 前のアドレスに知らせる（乗っ取りで変えられたときに気づけるように）。確認済みだったときだけ
   if (canUseEmailLogin(c.env.config, s.user)) {
-    sendLater(c)(emailChangedMail(c.env.config, s.user.email, formatJst(new Date()), maskEmail(newEmail)));
+    sendLater(c, emailChangedMail(c.env.config, s.user.email, formatJst(new Date()), maskEmail(newEmail)));
   }
   notifyMemberChangeTo(c, newEmail, "メールアドレス");
   return redirectWithCookies(c, "/mypage?done=email", res.headers);

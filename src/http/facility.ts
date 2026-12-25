@@ -23,9 +23,6 @@ export const onFacility =
     return found ? run(c, { ...found, path: `/f/${slug}` }) : c.notFound();
   };
 
-/** 施設の電話番号と、電話をかけるリンクに使う数字 */
-export const phoneLink = ({ phone }: Pick<Facility, "phone">) => ({ phone, tel: phone.replaceAll("-", "") });
-
 /**
  * 本人を確かめた人。ログイン中の会員か、メールアドレスを確かめた、会員でない人（userId は null）。email は、確かめたものだけ。
  * name と phone は、マイページのもの（無ければ空と null）

@@ -1,6 +1,5 @@
 // スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts が決める
 import { html } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
 import { type EventDetails, eventDetails } from "../../http/views/event.ts";
 import {
   areaField,
@@ -9,9 +8,11 @@ import {
   choiceField,
   dateField,
   errorSummary,
+  type Filled,
   groupField,
   lineField,
   priceFields,
+  valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
@@ -19,6 +20,8 @@ import { feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
 /** 名前と説明の長さの上限 */
 export const MAX_NAME = 30;
 export const MAX_ABOUT = 1000;
+/** 定員の上限（桁の打ち間違いを止める） */
+export const MAX_COUNT = 999;
 
 type Row = {
   href: string;
@@ -61,10 +64,6 @@ export const noCourtBody = (settings: string | null): Html => html`<h1>イベン
 <p>コートと料金を足すと、イベントを作れます。</p>
 ${settings ? html`<a class="btn" href="${settings}">コートと料金を足す</a>` : html`<p>代表者か管理者に頼んでください。</p>`}`;
 
-/** 欄の値（欄の id から引く）と誤り */
-type Filled = { values: Record<string, string>; errors: FieldError[] };
-const valueOf = ({ values, errors }: Filled, id: string) => ({ id, value: values[id] ?? "", errors });
-
 /** 日時とコートの欄の選択肢。weeks は、毎週くり返す回数（作るときだけ） */
 type PlaceChoices = {
   /** 選べる日の、はじめと終わり */
@@ -94,14 +93,15 @@ const nameFields = (v: Filled) => html`
 ${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: MAX_NAME })}
 ${areaField({ ...valueOf(v, "about"), label: "説明", hint: "対象やレベル、持ち物など。お客さんに見えます。", maxlength: MAX_ABOUT })}`;
 
+/** 人数かチームの数を入れる欄 */
+const COUNT = { inputmode: "numeric", maxlength: String(MAX_COUNT).length } as const;
 const limitFields = (v: Filled & { deadlines: Choice[] }) => html`
-${lineField({ ...valueOf(v, "capacity"), label: "定員", hint: "大会は、チームの数です。", required: true, inputmode: "numeric", maxlength: 3 })}
+${lineField({ ...valueOf(v, "capacity"), ...COUNT, label: "定員", hint: "大会は、チームの数です。", required: true })}
 ${lineField({
   ...valueOf(v, "minimum"),
+  ...COUNT,
   label: "最少の開催人数",
   hint: "足りない回は、開始の 3 日前から「今日」の画面で知らせます。中止するかは、スタッフが決めます。空なら、知らせません。",
-  inputmode: "numeric",
-  maxlength: 3,
 })}
 ${choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り", choices: v.deadlines })}
 ${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(v.values["showName"]) })}

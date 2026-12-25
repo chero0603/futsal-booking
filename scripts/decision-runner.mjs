@@ -11,7 +11,7 @@ export const suites = {
       [basename(file, ".ts")],
     ]),
   ),
-  "src/domain/fields.ts": ["fields", "phone", "field-rules"],
+  "src/domain/fields.ts": ["fields", "kana", "phone", "field-rules"],
   "src/domain/member.ts": ["member", "mail"],
   "kit/gate.ts": ["verify-gate", "merge-gate"],
 };

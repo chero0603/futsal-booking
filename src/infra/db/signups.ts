@@ -1,7 +1,8 @@
 // 新規登録の途中の情報（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）。Better Auth の verification テーブルに
 // 期限つきで置き、期限の過ぎたものは毎日の掃除（cleanup.ts）が消す。識別子は Cookie の値のハッシュで、値そのものは置かない
 import { z } from "zod";
-import { type SignUpData, signUpDataSchema } from "../../domain/signup.ts";
+import { randomToken, sha256 } from "../../domain/hash.ts";
+import { type SignUpData, signUpDataSchema, signUpExpiresAt } from "../../domain/signup.ts";
 import { one } from "./rows.ts";
 
 const identifier = (tokenHash: string) => `signup:${tokenHash}`;
@@ -40,21 +41,23 @@ async function take(db: D1Database, tokenHash: string, statement: D1PreparedStat
 }
 
 export const signUpStore = (db: D1Database) => ({
-  /** 本人を確かめた情報を、登録の途中の情報として置く */
-  start: async (tokenHash: string, data: SignUpData, now: Date, expiresAt: Date) => {
+  /** 本人を確かめた情報を、登録の途中の情報として置き、それを指す Cookie の値を返す */
+  start: async (data: SignUpData, now = new Date()) => {
+    const token = randomToken();
     await db
       .prepare(
         'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
       )
       .bind(
         crypto.randomUUID(),
-        identifier(tokenHash),
+        identifier(await sha256(token)),
         JSON.stringify(data),
-        expiresAt.toISOString(),
+        signUpExpiresAt(now).toISOString(),
         now.toISOString(),
         now.toISOString(),
       )
       .run();
+    return token;
   },
 
   /**

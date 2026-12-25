@@ -6,7 +6,7 @@ export type Limit = { windowSec: number; max: number; minGapSec?: number[] };
 export type Verdict = { ok: true } | { ok: false; reason: "gap" | "max"; retryAfterSec: number };
 
 /** そのキーのこれまでの記録 */
-export type ThrottleRow = { count: number; windowStart: number; lastAt: number };
+type ThrottleRow = { count: number; windowStart: number; lastAt: number };
 
 /** その回数まで送ったあとに空ける間隔（秒） */
 function gapAfter(limit: Limit, count: number): number {
@@ -46,14 +46,14 @@ export function judgeAll(verdicts: Verdict[]): Verdict {
 
 /** IPv6 の 16 ビットのまとまり 8 つ（省略された 0 を補い、小文字・先頭の 0 なし）。IPv6 の形でなければ null */
 function ipv6Groups(ip: string): string[] | null {
-  if (!/^[0-9a-f:]+$/i.test(ip) || !ip.includes(":")) return null;
+  if (!/^[0-9a-f:]+$/i.test(ip)) return null;
   const [head = "", tail, extra] = ip.split("::");
   if (extra !== undefined) return null;
   const left = head ? head.split(":") : [];
   const right = tail ? tail.split(":") : [];
   const missing = 8 - left.length - right.length;
   if (tail === undefined ? missing !== 0 : missing < 1) return null;
-  const groups = [...left, ...Array<string>(tail === undefined ? 0 : missing).fill("0"), ...right];
+  const groups = [...left, ...Array<string>(missing).fill("0"), ...right];
   if (groups.some((g) => g.length === 0 || g.length > 4)) return null;
   return groups.map((g) => Number.parseInt(g, 16).toString(16));
 }

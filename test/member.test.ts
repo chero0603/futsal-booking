@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
 import {
   canRemove,
-  otherLoginLabels,
+  otherLoginsPhrase,
   recommendsOtherLogins,
   canUseEmailLogin,
   fullName,
@@ -36,8 +36,8 @@ test("メールのコードでログインできるのは、確認済みのア�
 });
 
 test("最後のログイン方法は外せない", () => {
-  const line: LinkedAccount = { id: "a1", providerId: "line", accountId: "L1" };
-  const google: LinkedAccount = { id: "a2", providerId: "google", accountId: "G1" };
+  const line: LinkedAccount = { id: "a1", providerId: "line" };
+  const google: LinkedAccount = { id: "a2", providerId: "google" };
   const lineOnly = member({ emailVerified: false });
 
   assert.equal(canRemove(appConfig(), lineOnly, [line], "line"), false, "LINE だけの会員は LINE を外せない");
@@ -56,7 +56,7 @@ test("最後のログイン方法は外せない", () => {
 });
 
 test("ログイン方法がメールアドレスだけの会員にだけ、ほかのログイン方法の登録を勧める", () => {
-  const line: LinkedAccount = { id: "a1", providerId: "line", accountId: "L1" };
+  const line: LinkedAccount = { id: "a1", providerId: "line" };
   assert.equal(recommendsOtherLogins(appConfig(), member(), [], 0), true, "メールアドレスだけ");
   assert.equal(recommendsOtherLogins(appConfig(), member(), [line], 0), false, "LINE もある");
   assert.equal(recommendsOtherLogins(appConfig(), member(), [], 1), false, "パスキーもある");
@@ -74,9 +74,9 @@ test("ログイン方法がメールアドレスだけの会員にだけ、ほ�
 });
 
 test("メールアドレスのほかのログイン方法の名前は、設定済みのものだけを並べる（顔・指紋はいつも使える）", () => {
-  assert.deepEqual(otherLoginLabels(appConfig()), ["顔・指紋", "LINE", "Google"]);
-  assert.deepEqual(otherLoginLabels(appConfig({ providers: { line: false, google: true } })), ["顔・指紋", "Google"]);
-  assert.deepEqual(otherLoginLabels(appConfig({ providers: { line: false, google: false } })), ["顔・指紋"]);
+  assert.equal(otherLoginsPhrase(appConfig()), "顔・指紋、LINE、Google のどれか");
+  assert.equal(otherLoginsPhrase(appConfig({ providers: { line: false, google: true } })), "顔・指紋、Google のどれか");
+  assert.equal(otherLoginsPhrase(appConfig({ providers: { line: false, google: false } })), "顔・指紋");
 });
 
 test("利用停止のコードは、Better Auth の admin プラグインが停止中の会員のログインを断るときのコード", () => {

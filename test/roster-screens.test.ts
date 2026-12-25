@@ -120,8 +120,9 @@ test("お客さんが QR で受け付けた申し込みは、名簿とお客さ�
   const { app, tab, path, taro, hanako, entry } = await withEntries(t);
   t.mock.timers.setTime(timeOf(FRIDAY, h(18, 30)).getTime());
   const checkins = checkinStore(app.bindings.DB);
-  const [seen] = await checkins.today("t1", TARO);
-  assert.ok(await checkins.arrive("t1", seen ?? assert.fail(), { type: "guest", id: "", device: "" }));
+  const now = new Date();
+  const [seen] = await checkins.today("t1", TARO, now);
+  assert.ok(await checkins.arrive("t1", seen ?? assert.fail(), { type: "guest", id: "", device: "" }, now));
   await press(tab, path, "受付", entry(hanako));
   /** 名簿の、受付の状態とボタン */
   const states = async () =>

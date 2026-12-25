@@ -4,10 +4,8 @@ import { CLOSE_HOURS, closeText, EVENT_TYPE_IDS, type EventContent } from "../..
 import { MAX_WEEKS } from "../../domain/ledger.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checked, field, integer, line, oneOf, optionalInteger, paragraph } from "../../http/forms.ts";
-import { MAX_ABOUT, MAX_NAME } from "./views.ts";
+import { MAX_ABOUT, MAX_COUNT, MAX_NAME } from "./views.ts";
 
-/** 定員の上限（桁の打ち間違いを止める） */
-const MAX_COUNT = 999;
 /** 毎週くり返す回数。1 は、くり返さない */
 export const WEEKS = Array.from({ length: MAX_WEEKS }, (_, i) => i + 1);
 /** 締め切りの選択肢 */

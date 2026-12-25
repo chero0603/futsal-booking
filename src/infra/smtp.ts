@@ -50,11 +50,7 @@ function rejected(stage: string, reply: Reply): Error {
   return failure(`${stage} ${reply.code}${enhanced ? ` ${enhanced}` : ""}`);
 }
 
-const base64 = (text: string) => {
-  let binary = "";
-  for (const byte of encoder.encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
+const base64 = (text: string) => encoder.encode(text).toBase64();
 
 /**
  * 見出しに入れる日本語（RFC 2047 の B 方式、UTF-8）。1 語は 75 文字まで（42 バイトを base64 にすると 56 文字）、

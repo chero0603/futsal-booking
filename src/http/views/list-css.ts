@@ -12,7 +12,6 @@ export const LIST_CSS = `
 .visits .done{background:var(--ground)}
 :is(.visits,.people,.events) .full a{display:inline-block;padding:var(--s2) 0;font-weight:700}
 .visits .do:has(button+button) strong{flex-basis:100%}
-.visits [value=arrived]{background:var(--ink);color:var(--paper)}
 .log li{display:flex;flex-wrap:wrap}
 .log .full{flex-basis:100%}
 .log a{padding:var(--s2) 0;font-weight:700}

@@ -2,39 +2,30 @@
 import { Hono } from "hono";
 import { adminStep, canRegisterAsAdmin } from "../../domain/admin.ts";
 import { deviceLabel } from "../../domain/ua.ts";
-import { redirectWithCookies } from "../../http/auth-response.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
+import type { CodeRequest } from "../../http/views/pages.ts";
 import { adminReturnPath, adminSession } from "./session.ts";
 import { adminLoginBody, adminPasskeyBody } from "./views.ts";
 
 export const adminLogin = new Hono<AppEnv>();
 
-const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
-  const { turnstileSiteKey } = c.env.config;
+const loginPage = async (c: C, request: CodeRequest) => {
   // ログイン中なら、重要な操作の前の本人確認として出す
   const confirming = adminStep(await adminSession(c)) === "ready";
   const next = adminReturnPath(c.req.query("next"));
-  return render(c, "管理画面にログイン", adminLoginBody({ confirming, next, email, errors, turnstileSiteKey }), {
-    turnstile: Boolean(turnstileSiteKey) && !confirming,
-    passkey: true,
-    form: true,
-    status: errors.length ? 400 : 200,
-  });
+  const body = adminLoginBody({ ...request, confirming, next });
+  return { title: "管理画面にログイン", body, turnstile: !confirming };
 };
-
-adminLogin.get("/admin/login", (c) => loginPage(c));
 
 // コードで確かめたあとは、パスキーの登録へ進む。作るコードは、ログインには使えない種類にする
 adminLogin.route(
   "/",
   codeLogin({
-    path: "/admin/login",
     role: "admin",
     canUseCode: async (c, email) => canRegisterAsAdmin(await c.var.store.admins.findByEmail(email)),
-    api: (c) => c.var.adminAuth.api,
+    auth: (c) => c.var.adminAuth,
     loginPage,
     done: () => "/admin/passkey",
   }),
@@ -46,16 +37,4 @@ adminLogin.get("/admin/passkey", async (c) => {
   if (await c.var.store.admins.hasPasskey(current.user.id)) return c.redirect("/admin/login");
   const body = adminPasskeyBody(deviceLabel(c.req.header("user-agent")));
   return render(c, "パスキーの登録", body, { passkey: true });
-});
-
-/** 開けるのは、パスキーの登録とログインに使う API だけ。ほかの Better Auth の API は、画面の処理からだけ呼ぶ */
-adminLogin.on(
-  ["GET", "POST"],
-  "/admin/api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}",
-  (c) => c.var.adminAuth.handler(c.req.raw),
-);
-
-adminLogin.post("/admin/logout", async (c) => {
-  const res = await c.var.adminAuth.api.signOut({ headers: c.req.raw.headers, asResponse: true });
-  return redirectWithCookies(c, "/admin/login", res.headers);
 });

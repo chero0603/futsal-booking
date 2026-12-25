@@ -16,8 +16,8 @@ import {
   searchFacilities,
 } from "../../domain/area.ts";
 import { readRoughPoint } from "../../domain/place.ts";
+import { cookieOptions } from "../../domain/session.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { cookieOptions } from "../../http/cookies.ts";
 import { visitorOf } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";

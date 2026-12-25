@@ -20,21 +20,9 @@ export type Page = {
   /** 表や一覧のように、幅を広く使う画面 */
   wide?: boolean | undefined;
   body: Html;
-  passkeyScript?: boolean | undefined;
+  /** 読み込むスクリプト（/assets/<名前>.js。http/render.ts が選ぶ） */
+  scripts?: string[];
   turnstile?: boolean | undefined;
-  resendScript?: boolean | undefined;
-  /** 入力欄の検査（/assets/form.js） */
-  formScript?: boolean | undefined;
-  /** アイコンの切り抜き（/assets/icon.js） */
-  iconScript?: boolean | undefined;
-  /** 台帳の、予約を入れる・直す欄（/assets/ledger.js）と、表をマウスでさわる操作（/assets/ledger-drag.js） */
-  ledgerScript?: boolean | undefined;
-  /** 現在地を使うボタン（/assets/location.js） */
-  locationScript?: boolean | undefined;
-  /** 表を新しくする動きと、枠を選ぶ窓（/assets/schedule.js） */
-  scheduleScript?: boolean | undefined;
-  /** 予約の共有のボタン（/assets/share.js） */
-  shareScript?: boolean | undefined;
 };
 
 const menuLink = ({ href, label, current }: MenuLink) =>
@@ -47,15 +35,8 @@ export function pageHtml({
   frame,
   wide,
   body,
-  passkeyScript,
+  scripts = [],
   turnstile,
-  resendScript,
-  formScript,
-  iconScript,
-  ledgerScript,
-  locationScript,
-  scheduleScript,
-  shareScript,
 }: Page & { cssVersion: string }): Html {
   return html`<!doctype html>
 <html lang="ja">
@@ -64,14 +45,7 @@ export function pageHtml({
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}｜${app}</title>
 <link rel="stylesheet" href="/assets/app.css?v=${cssVersion}">
-${passkeyScript ? raw('<script src="/assets/passkey.js" defer></script>') : ""}
-${resendScript ? raw('<script src="/assets/resend.js" defer></script>') : ""}
-${formScript ? raw('<script src="/assets/field-rules.js" defer></script><script src="/assets/form.js" defer></script>') : ""}
-${iconScript ? raw('<script src="/assets/icon-rules.js" defer></script><script src="/assets/icon.js" defer></script>') : ""}
-${ledgerScript ? raw('<script src="/assets/ledger.js" defer></script><script src="/assets/ledger-drag.js" defer></script>') : ""}
-${locationScript ? raw('<script src="/assets/location.js" defer></script>') : ""}
-${scheduleScript ? raw('<script src="/assets/schedule.js" defer></script>') : ""}
-${shareScript ? raw('<script src="/assets/share.js" defer></script>') : ""}
+${scripts.map((name) => html`<script src="/assets/${name}.js" defer></script>`)}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>
@@ -108,9 +82,9 @@ ${hasNext ? html`<p><a href="${link(page + 1)}">前の記録</a></p>` : ""}`;
  * コードの再送ボタン。wait 秒たつまでは押せないようにし、残り時間を出す（/assets/resend.js）。
  * JavaScript が動かないときは押せるままにし、早すぎればサーバーが「前のコードが使える」と案内する
  */
-export const resendButton = (action: string, label: string, wait: number) => html`
+export const resendButton = (action: string, wait: number) => html`
 <form method="post" action="${action}">
-<button type="submit" class="btn btn-plain"${wait > 0 ? html` data-wait="${wait}"` : ""}>${label}</button>
+<button type="submit" class="btn btn-plain"${wait > 0 ? html` data-wait="${wait}"` : ""}>コードを再送する</button>
 </form>`;
 
 export const passkeyButton = (mode: "login" | "reauth", next: string, label: string) => html`

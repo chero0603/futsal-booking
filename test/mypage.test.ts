@@ -138,10 +138,10 @@ test("マイページ: パスキー・ほかの端末・新しい端末の知ら
   const { app, tab } = await signedIn(t);
   addPasskey(app, "p1", { name: "会社のPC", backedUp: 0 });
   addPasskey(app, "p2", { name: null, createdAt: null });
-  const add = app.db.prepare('INSERT INTO "knownDevice" VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const add = app.db.prepare('INSERT INTO "knownDevice" VALUES (?, ?, ?, ?, ?, ?)');
   const iso = (ms: number) => new Date(T0 + ms).toISOString();
-  add.run("d1", "u1", "h1", "Windows・Chrome", iso(-DAY), iso(-DAY), iso(-7 * DAY + 1));
-  add.run("d2", "u1", "h2", "古い端末", iso(-DAY), iso(-DAY), iso(-7 * DAY));
+  add.run("d1", "u1", "h1", "Windows・Chrome", iso(-DAY), iso(-7 * DAY + 1));
+  add.run("d2", "u1", "h2", "古い端末", iso(-DAY), iso(-7 * DAY));
   app.db
     .prepare(
       'INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId", "userAgent") VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -184,7 +184,7 @@ test("マイページ: この端末の記録は、新しい端末として出さ
   const other = app.browser();
   await signIn(app, other);
   await app.settle();
-  app.db.prepare('UPDATE "knownDevice" SET "notifiedAt" = "firstSeenAt"').run();
+  app.db.prepare('UPDATE "knownDevice" SET "notifiedAt" = "lastSeenAt"').run();
   assert.doesNotMatch((await other.get("/mypage")).text, /新しい端末からのログイン/);
   assert.match((await tab.get("/mypage")).text, /新しい端末からのログイン/);
 });
@@ -448,6 +448,8 @@ test("公開プロフィールは、10分後でも本人だけが変更できる
     assert.ok((await tab.get("/mypage")).text.includes('value="' + name + '"'));
     assert.partialDeepStrictEqual(JSON.parse((await tab.get("/api/me")).text), { username: name });
   }
+  const missing = screen(await tab.post(path));
+  assert.deepEqual([missing.status, missing.errors], [400, { username: "ユーザーネームを入力してください。" }]);
   for (const [username, message] of [
     ["<猫>", "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。"],
     ["　", "ユーザーネームを入力してください。"],
@@ -455,7 +457,6 @@ test("公開プロフィールは、10分後でも本人だけが変更できる
     const bad = screen(await tab.post(path, { username }));
     assert.deepEqual([bad.status, bad.errors], [400, { username: message }]);
   }
-  assert.equal((await tab.post(path)).status, 302, "送られて来なければ、今の名前のままにする");
   assert.deepEqual(rows(app, "user", "username"), [["星 ☆"]]);
 });
 

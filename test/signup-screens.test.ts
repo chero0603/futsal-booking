@@ -110,11 +110,13 @@ for (const [method, data] of [
   });
 }
 
-test("入力の画面: Google のメールアドレスを下書きとして入れ、入力を送った後は、送った値を出す", async (t) => {
+test("入力の画面: Google のメールアドレスを下書きとして入れ、入力を送った後は、送った値を出す。ユーザーネームが無ければ断る", async (t) => {
   const { tab } = await signingUp(t, GOOGLE);
   assert.deepEqual(screen(await tab.get("/signup")).values, { email: "hana@gmail.com", username: "" });
   await toCode(tab);
   assert.deepEqual(screen(await tab.get("/signup")).values, { ...SHOWN, email: NEW });
+  const missing = screen(await tab.post("/signup", { email: NEW }));
+  assert.deepEqual([missing.status, missing.errors], [400, { username: "ユーザーネームを入力してください。" }]);
 });
 
 test("入力の誤りは、まとめて 1 回で知らせ、整えた値を戻す", async (t) => {
@@ -153,6 +155,8 @@ test("確認コードの画面: 誤りは欄に出し、正しいコードで会
   const res = await tab.get("/signup/verify");
   const page = screen(res);
   assert.deepEqual([page.status, page.title, page.wait], [200, "確認コードの入力", 30]);
+  assert.deepEqual(page.actions.at(-1), "/signup/cancel 登録をやめる");
+  assert.match(res.text, /<a href="\/signup">入力した内容を直す<\/a>/);
   assert.match(res.text, /<p>n[^<]*@example\.jp に6桁のコード/);
   assert.doesNotMatch(res.text, /new@example/);
   assert.match(res.text, /src="\/assets\/resend\.js"/);
@@ -509,6 +513,21 @@ test("Google の画像は、ほかの欄に誤りがあっても差し替わり�
   assert.equal(app.icons.size, 1);
   assert.match([...app.icons.keys()].join(), /^icons\//);
 });
+
+for (const [what, change, expected] of [
+  ["名前", `"username" = '後の名前'`, { username: "後の名前", isOther: false, icons: 1 }],
+  ["画像", `"iconKey" = 'other'`, { username: "はなこ", isOther: true, icons: 0 }],
+] as const) {
+  test(`登録の完了で画像を付ける前に、ほかの端末で${what}を変えていたら、それを残す`, async (t) => {
+    const { app, tab } = await signingUp(t, { email: NEW });
+    app.hook.before = async (sql, batch = [sql]) => {
+      if (batch.some((text) => text.includes('SET "iconKey"'))) app.db.exec(`UPDATE "user" SET ${change}`);
+    };
+    await tab.upload("/signup", { ...FORM, icon: photo });
+    const [[username, iconKey] = []] = rows(app, "user", "username", "iconKey");
+    assert.deepEqual({ username, isOther: iconKey === "other", icons: app.icons.size }, expected);
+  });
+}
 
 test("公開画像の関連付けでD1が失敗したときは一時画像も公開画像も消す", async (t) => {
   const { app, tab } = await signingUp(t, { email: NEW });

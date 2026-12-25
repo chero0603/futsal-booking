@@ -20,27 +20,26 @@ import { all } from "./rows.ts";
 const PAGE_SIZE = 50;
 const actionLabels = new Map<string, string>(Object.entries(AUDIT_ACTIONS).map(([action, v]) => [action, v.label]));
 
+/** reason は管理者が入力した理由、detail は対象のコートと時間や、前と後の金額 */
+type Extra = { targetSql?: string; reason?: string | null; detail?: string | null };
+
 /**
- * 直前の文が 1 行でも変えたときだけ記録する文。操作と同じトランザクション（batch）の、操作のすぐ後に置く。
- * target は対象の ID。ID を先に決められないときは、targetSql に target から ID を引く式を渡す。reason は管理者が入力した理由、
- * detail は対象のコートと時間や、前と後の金額
+ * 記録を書く文。when は、書く条件（SQL の WHERE 句。いつも書くなら空）。target は対象の ID。ID を先に決められないときは、
+ * targetSql に target から ID を引く式を渡す
  */
-export const recordIfChanged = (
+const insert = (
   db: D1Database,
+  when: string,
   action: AuditAction,
-  actor: Actor,
+  actor: { type: ActorType; id: string; device: string; tenantId?: string | undefined },
   target: string,
   now: Date,
-  {
-    targetSql = "?",
-    reason = null,
-    detail = null,
-  }: { targetSql?: string; reason?: string | null; detail?: string | null } = {},
+  { targetSql = "?", reason = null, detail = null }: Extra = {},
 ) =>
   db
     .prepare(
       `INSERT INTO "auditLog" ("id", "actorId", "actorType", "action", "targetType", "targetId", "tenantId", "device", "reason", "detail", "createdAt")
-       SELECT ?, ?, ?, ?, ?, ${targetSql}, ?, ?, ?, ?, ? WHERE changes() > 0`,
+       SELECT ?, ?, ?, ?, ?, ${targetSql}, ?, ?, ?, ?, ? ${when}`,
     )
     .bind(
       crypto.randomUUID(),
@@ -55,6 +54,16 @@ export const recordIfChanged = (
       detail,
       now.toISOString(),
     );
+
+/** 直前の文が 1 行でも変えたときだけ記録する文。操作と同じトランザクション（batch）の、操作のすぐ後に置く */
+export const recordIfChanged = (
+  db: D1Database,
+  action: AuditAction,
+  actor: Actor,
+  target: string,
+  now: Date,
+  extra?: Extra,
+) => insert(db, "WHERE changes() > 0", action, actor, target, now, extra);
 
 /** 絞り込みの条件（SQL の WHERE 句と、その値） */
 function where({ role, user }: AuditFilter) {
@@ -71,18 +80,6 @@ function where({ role, user }: AuditFilter) {
   return { sql: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", values };
 }
 
-const entryRow = z.object({
-  action: z.string().transform((v) => actionLabels.get(v) ?? v),
-  actorType: z.enum(ACTOR_TYPE_IDS),
-  actorId: z.string(),
-  targetId: z.string(),
-  device: z.string().nullable(),
-  reason: z.string().nullable(),
-  detail: z.string().nullable(),
-  createdAt: z.string(),
-  actor: z.string(),
-});
-
 const historyRow = z.object({
   action: z.string().transform((v) => actionLabels.get(v) ?? v),
   actorType: z.enum(ACTOR_TYPE_IDS),
@@ -90,58 +87,35 @@ const historyRow = z.object({
   createdAt: z.string(),
 });
 
-const tenantRow = z.object({
-  action: z.string().transform((v) => actionLabels.get(v) ?? v),
-  actorType: z.enum(ACTOR_TYPE_IDS),
+const entryRow = historyRow.extend({
+  actorId: z.string(),
+  targetId: z.string(),
+  reason: z.string().nullable(),
+  detail: z.string().nullable(),
+  actor: z.string(),
+});
+
+const tenantRow = historyRow.extend({
   actor: z.string().nullable(),
   targetType: z.custom<TargetType>((v) => typeof v === "string" && isTargetType(v)),
   targetId: z.string(),
   target: z.string().nullable(),
   role: z.enum(TENANT_ROLE_IDS).nullable(),
-  device: z.string().nullable(),
   detail: z.string().nullable(),
-  createdAt: z.string(),
 });
 
 /** 1 件多く読んだ行を、1 ページ分と、続きがあるかに分ける */
 const paged = <T>(rows: T[]) => ({ entries: rows.slice(0, PAGE_SIZE), hasNext: rows.length > PAGE_SIZE });
 const pageRange = (page: number) => [PAGE_SIZE + 1, (page - 1) * PAGE_SIZE];
 
-/** 操作が済んだあとに、その記録だけを書く */
-const record = async (
-  db: D1Database,
-  action: AuditAction,
-  actor: { type: ActorType; id: string; device: string },
-  target: string,
-  tenantId: string | null,
-  now = new Date(),
-) => {
-  await db
-    .prepare(
-      `INSERT INTO "auditLog" ("id", "actorId", "actorType", "action", "targetType", "targetId", "tenantId", "device", "createdAt")
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      crypto.randomUUID(),
-      actor.id,
-      actor.type,
-      action,
-      AUDIT_ACTIONS[action].target,
-      target,
-      tenantId,
-      actor.device,
-      now.toISOString(),
-    )
-    .run();
-};
-
 export const auditLogStore = (db: D1Database) => ({
   /**
    * 操作を記録する。Better Auth が行う操作（施設のスタッフの管理）は同じトランザクションにできないので、
    * 操作が済んだあとに呼ぶ
    */
-  record: (action: AuditAction, actor: Actor, target: string, now?: Date) =>
-    record(db, action, actor, target, tenantOf(action, actor, target), now),
+  record: async (action: AuditAction, actor: Actor, target: string, now = new Date()) => {
+    await insert(db, "", action, actor, target, now).run();
+  },
 
   /**
    * 自分のログインと設定の操作を、本人を対象にして記録する（どの施設の記録でもない）。device は端末名。操作は済んでいるので、
@@ -149,7 +123,7 @@ export const auditLogStore = (db: D1Database) => ({
    */
   recordOwn: async (action: OwnAction, id: string, device: string, emit: Emit) => {
     try {
-      await record(db, action, { type: AUDIT_ACTIONS[action].target, id, device }, id, null);
+      await insert(db, "", action, { type: AUDIT_ACTIONS[action].target, id, device }, id, new Date()).run();
     } catch {
       emit({ event: "audit.write_failed" });
     }
@@ -176,7 +150,7 @@ export const auditLogStore = (db: D1Database) => ({
    * 新しい順に 1 ページ分返す。page は 1 から。actor は、管理者・スタッフならメールアドレス、会員なら ID
    * （会員の連絡先は一覧に出さない）
    */
-  list: async (page: number, filter: AuditFilter = {}) => {
+  list: async (page: number, filter: AuditFilter) => {
     const condition = where(filter);
     const rows = await all(
       db

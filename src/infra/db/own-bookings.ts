@@ -12,7 +12,7 @@ import { type Booker, OWN_ROWS } from "./customers.ts";
 import { COURTS } from "./events.ts";
 import { PUBLISHED } from "./facilities.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
-import { all, changes, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
+import { all, changes, count, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
 
 const ownRow = z
   .object({
@@ -114,7 +114,7 @@ const RECENT = 3;
  */
 const leave =
   (db: D1Database) =>
-  async ({ userId, email }: Booker, actor: Actor, mail: Mail | null, now = new Date()) =>
+  async ({ userId, email }: Booker, actor: Actor, mail: Mail | null, now: Date) =>
     changes(
       await db.batch([
         db
@@ -140,7 +140,7 @@ export const ownBookingStore = (db: D1Database) => ({
   leave: leave(db),
 
   /** 終わった予約と、取り消したか、来なかった予約（新しい順） */
-  past: ({ userId, email }: Booker, now = new Date()) =>
+  past: ({ userId, email }: Booker, now: Date) =>
     all(
       db
         .prepare(`${SELECT} WHERE NOT ${UPCOMING} ORDER BY b."startAt" DESC, b."id"`)
@@ -197,15 +197,12 @@ export const ownBookingStore = (db: D1Database) => ({
    * 1 つの施設に持っている、先の予約の数（スタッフが入れたものも数える）。+ は、索引 booking_start を使わせないため（使うと、施設の
    * 先の予約をすべて読む）
    */
-  ahead: async (tenantId: string, { userId, email }: Booker, now = new Date()) => {
-    const row = await one(
+  ahead: (tenantId: string, { userId, email }: Booker, now: Date) =>
+    count(
       db
-        .prepare(`SELECT count(*) AS "count" ${FROM} WHERE b."tenantId" = ? AND +b."startAt" > ? AND b.${ACTIVE}`)
+        .prepare(`SELECT count(*) AS "n" ${FROM} WHERE b."tenantId" = ? AND +b."startAt" > ? AND b.${ACTIVE}`)
         .bind(userId, email, tenantId, now.toISOString()),
-      z.object({ count: z.number() }),
-    );
-    return row?.count ?? 0;
-  },
+    ),
 
   /**
    * いちばん新しい予約かキャンセル待ちの、名前と電話番号（どの施設のものでもよい）。本人がネットで入れたものだけを返し、無ければ

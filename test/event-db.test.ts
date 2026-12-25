@@ -280,7 +280,6 @@ test("申し込むと、お客さん・人数・料金・キャンセル料の�
     id: entry,
     eventId: id,
     counts: { general: 1, student: 2 },
-    people: 3,
     price: 1500,
     fees: [{ unit: "day", before: 1, percent: 50 }],
     status: "booked",
@@ -884,7 +883,6 @@ test("本人の待ちは、近い順に、施設とイベントの内容と一�
   db.db.exec(`UPDATE "facility" SET "slug" = "tenantId", "publishedAt" = 'x'`);
   const mine = await waits.of(taro, NOW);
   assert.deepEqual(mine[0], {
-    tenantId: "t1",
     eventId: early,
     counts: { general: 1 },
     name: "朝サル",

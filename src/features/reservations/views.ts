@@ -86,7 +86,6 @@ export const cancelBody = (v: {
   /** charge は、いま取り消すときのキャンセル料（かからなければ null）、terms は、ここで見せた内容。取り消せなければ null */
   cancel: { action: string; charge: string | null; terms: string } | null;
   phone: string;
-  tel: string;
   back: string;
 }): Html => html`
 <h1>予約を取り消す</h1>
@@ -100,6 +99,6 @@ ${
     ? html`${v.cancel.charge ? html`<p>キャンセル料は、施設でお支払いください。</p>` : ""}
 <form method="post" action="${v.cancel.action}"><input type="hidden" name="terms" value="${v.cancel.terms}">
 <button type="submit" class="btn btn-danger">取り消しを確定する</button></form>`
-    : html`<p>開始の時刻を過ぎたので、この画面からは取り消せません。${facilityContact(v)}へご連絡ください。</p>`
+    : html`<p>開始の時刻を過ぎたので、この画面からは取り消せません。${facilityContact(v.phone)}へご連絡ください。</p>`
 }</section>
 <a class="btn btn-plain" href="${v.back}">${v.cancel ? "やめる" : "予約の一覧に戻る"}</a>`;

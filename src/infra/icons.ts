@@ -7,7 +7,9 @@ import {
   ICON_MAX_BYTES,
   ICON_SIZE,
   type IconFailure,
+  iconFileError,
   iconImagesFailure,
+  iconPixelsError,
 } from "../domain/icon.ts";
 import { randomToken } from "../domain/hash.ts";
 import { userStore } from "./db/users.ts";
@@ -38,8 +40,27 @@ export async function cleanupIcons(db: D1Database, bucket: R2Bucket, now: Date) 
 const imagesErrorCode = z.object({ code: z.number() }).transform((e) => e.code);
 const failureOf = (e: unknown): IconFailure => iconImagesFailure(imagesErrorCode.safeParse(e).data);
 
+/** LINE・Google の画像。転送は追わず、10MB を超えるか 3 秒を過ぎたら打ち切る。画像が無ければ null */
+async function download(url: string): Promise<Blob | null> {
+  const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(ICON_FETCH_TIMEOUT_MS) });
+  if (res.status !== 200 || !res.body || Number(res.headers.get("content-length")) > ICON_MAX_BYTES) {
+    await res.body?.cancel();
+    return null;
+  }
+  // 大きさを申告しない応答も、読んだ分を数えて、上限を超えたら打ち切る
+  let size = 0;
+  const limited = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength;
+      if (size > ICON_MAX_BYTES) controller.error(new Error("画像が 10MB を超えました"));
+      else controller.enqueue(chunk);
+    },
+  });
+  return new Response(res.body.pipeThrough(limited)).blob();
+}
+
 export function iconStore(bucket: R2Bucket, images: ImagesBinding, log: Logger) {
-  return {
+  const store = {
     /** 画像の縦横 */
     async size(file: Blob): Promise<{ width: number; height: number } | IconFailure> {
       try {
@@ -53,7 +74,7 @@ export function iconStore(bucket: R2Bucket, images: ImagesBinding, log: Logger) 
       }
     },
     /** 中央を正方形に切り抜いて 512×512 の WebP に作り直し、置いたキーを返す。動く GIF は最初の 1 コマにする */
-    async save(file: Blob, draft = false): Promise<{ key: string } | IconFailure> {
+    async save(file: Blob, draft: boolean): Promise<{ key: string } | IconFailure> {
       let webp: ArrayBuffer;
       try {
         const result = await images
@@ -81,29 +102,21 @@ export function iconStore(bucket: R2Bucket, images: ImagesBinding, log: Logger) 
       }
     },
     /**
-     * 新規登録で取り込む LINE・Google の画像（url は src/domain/icon.ts の iconSourceUrl で確かめたもの）。転送は追わず、
-     * 10MB を超えるか 3 秒を過ぎたら打ち切る。取れなければ null（URL は会員を指しうるので、ログには出さない）
+     * 新規登録で、LINE・Google の画像（url は src/domain/icon.ts の iconSourceUrl で確かめたもの）を、本人だけが見られる一時画像にして、
+     * そのキーを返す。大きさ・形式の扱いは、自分で登録したとき（src/http/public-profile.ts）と同じ。取れない・画像でない・変換できない
+     * ときと、思いがけない失敗（R2 の障害など）では null（画像なしで登録を続ける）
      */
-    async download(url: string): Promise<Blob | null> {
+    async preview(url: string): Promise<string | null> {
       try {
-        const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(ICON_FETCH_TIMEOUT_MS) });
-        if (res.status !== 200 || !res.body || Number(res.headers.get("content-length")) > ICON_MAX_BYTES) {
-          await res.body?.cancel();
-          return null;
-        }
-        // 大きさを申告しない応答も、読んだ分を数えて、上限を超えたら打ち切る
-        let size = 0;
-        const limited = new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, controller) {
-            size += chunk.byteLength;
-            if (size > ICON_MAX_BYTES) controller.error(new Error("画像が 10MB を超えました"));
-            else controller.enqueue(chunk);
-          },
-        });
-        return await new Response(res.body.pipeThrough(limited)).blob();
+        // 誤りの文に、会員を指しうる URL が入ることがあるため、失敗したことだけを記録する
+        const file = await download(url).catch(() => log.emit({ event: "icon.download_failed" }));
+        if (!file || iconFileError(file.size, new Uint8Array(await file.arrayBuffer()))) return null;
+        const size = await store.size(file);
+        if (typeof size === "string" || iconPixelsError(size.width, size.height)) return null;
+        const saved = await store.save(file, true);
+        return typeof saved === "string" ? null : saved.key;
       } catch {
-        // 例外名にも URL が入ることがあるため、失敗した操作だけを記録する。
-        log.emit({ event: "icon.download_failed" });
+        log.emit({ event: "icon.preview_failed" });
         return null;
       }
     },
@@ -120,6 +133,7 @@ export function iconStore(bucket: R2Bucket, images: ImagesBinding, log: Logger) 
     /** 置いた画像の中身。無ければ null */
     get: async (key: string) => (await bucket.get(objectKey(key)))?.body ?? null,
   };
+  return store;
 }
 
 export type IconStore = ReturnType<typeof iconStore>;

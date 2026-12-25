@@ -19,7 +19,7 @@ export type Shown = {
   copyOnly?: boolean;
 };
 /** 表のマス。at は位置の class、time は読み上げる時刻（例: 19時から、19時から21時まで） */
-export type Cell = Shown & { at: string; kind: "free" | "taken" | "shut"; time: string };
+type Cell = Shown & { at: string; kind: "free" | "taken" | "shut"; time: string };
 type Day = {
   id: string;
   /** 日にち（例: 25）、日付（例: 12月25日）、曜日（例: 金） */

@@ -17,7 +17,6 @@ import {
   iconImagesFailure,
   iconPixelsError,
   iconSourceUrl,
-  iconType,
 } from "../src/domain/icon.ts";
 
 /** 数のバイトと ASCII の文字列をつなげた中身 */
@@ -52,12 +51,8 @@ const HEAD_CASES = [
 ];
 
 test("形式は先頭のバイトで決め、JPEG・PNG・WebP・GIF だけを受け付ける", () => {
-  assert.equal(iconType(JPEG), "image/jpeg");
-  assert.equal(iconType(PNG), "image/png");
-  assert.equal(iconType(GIF87), "image/gif");
-  assert.equal(iconType(GIF89), "image/gif");
-  assert.equal(iconType(WEBP), "image/webp");
-  for (const head of HEAD_CASES.slice(5)) assert.equal(iconType(head), null, String(head));
+  for (const head of HEAD_CASES.slice(0, 5)) assert.equal(iconFileError(100, head), null, String(head));
+  for (const head of HEAD_CASES.slice(5)) assert.ok(iconFileError(100, head), String(head));
 });
 
 test("10MB を超える画像・画像でないもの・SVG・空のファイルは、次にどうすればよいかを添えて断る", () => {

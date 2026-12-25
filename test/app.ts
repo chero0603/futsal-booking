@@ -7,6 +7,7 @@ import { registerHooks } from "node:module";
 import type { TestContext } from "node:test";
 import { z } from "zod";
 import type { AppConfig, Bindings, Secrets } from "../src/config.ts";
+import { createLogger } from "../src/infra/log.ts";
 import { memoryD1 } from "./d1.ts";
 import { type FakeImages, fakeImages, memoryR2 } from "./icons.ts";
 import { appConfig } from "./helpers.ts";
@@ -103,7 +104,7 @@ export function startApp(
     },
     /** ブラウザ。origin は開いたアドレス（既定は BASE_URL） */
     browser: (origin = new URL(bindings.config.baseUrl).origin) =>
-      browser(origin, (req) => handle(req, bindings, context)),
+      browser(origin, (req) => handle(req, bindings, context, createLogger("http"))),
   };
 }
 

@@ -6,16 +6,16 @@ import { z } from "zod";
 import { maskEmail } from "../../domain/email.ts";
 import { supportChangedMail } from "../../domain/mail.ts";
 import { fullName } from "../../domain/member.ts";
-import { mobilePhone } from "../../domain/fields.ts";
+import { mobilePhone, normalizeField } from "../../domain/fields.ts";
 import { maskPhone } from "../../domain/phone.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkFields, checkSendableEmail, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
-import { emailForm, readForm, reasonForm } from "../../http/forms.ts";
-import { render } from "../../http/render.ts";
+import { emailForm, field, normalized, readForm, sentValues } from "../../http/forms.ts";
+import { doneNotice, render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { requireAdmin } from "./session.ts";
-import { memberBody, membersBody } from "./views.ts";
+import { MAX_SEARCH, memberBody, membersBody, PHONE_REASON, SUSPEND_REASON } from "./views.ts";
 
 export const members = new Hono<AppEnv>();
 
@@ -30,18 +30,9 @@ const DONE_NOTICES = new Map(
   }),
 );
 const TAKEN = "このメールアドレスは、ほかの会員が使っています。別のメールアドレスを入力してください。";
-const searchForm = z.object({
-  q: z
-    .string()
-    .catch("")
-    .transform((v) => v.trim().slice(0, 254)),
-});
-const phoneReasonForm = z.object({ phoneReason: reasonForm.shape.reason });
-const suspensionOperation = z.enum(["suspend", "resume"]);
-const suspendReasonForm = z.object({ suspendReason: reasonForm.shape.reason });
+const searchForm = z.object({ q: field.transform((v) => v.trim().slice(0, MAX_SEARCH)) });
 /** どの画面・操作も、10 分以内のパスキーでの確認を求める（会員の連絡先を扱うため） */
 const guard = (c: C, next = MEMBERS) => requireAdmin(c, { fresh: true, next });
-const notFound = (c: C) => c.text("会員が見つかりません。", 404);
 
 members.get(MEMBERS, async (c) => {
   const s = await guard(c);
@@ -65,15 +56,9 @@ members.post(MEMBERS, async (c) => {
   return render(c, "会員", membersBody({ members: list }), { form: true });
 });
 
-const memberPage = async (
-  c: C,
-  id: string,
-  form: { errors?: FieldError[]; email?: string; reason?: string; phoneReason?: string; suspendReason?: string } = {},
-) => {
+const memberPage = async (c: C, id: string, values: Record<string, string> = {}, errors: FieldError[] = []) => {
   const m = await c.var.store.members.find(id);
-  if (!m) return notFound(c);
-  const done = c.req.query("done") ?? "";
-  const errors = form.errors ?? [];
+  if (!m) return c.text("会員が見つかりません。", 404);
   const body = memberBody({
     member: {
       id: m.id,
@@ -85,13 +70,9 @@ const memberPage = async (
       createdAt: formatJst(m.createdAt),
       suspended: m.suspended,
     },
-    notice: DONE_NOTICES.get(done) ?? null,
-    failed: done === "failed",
+    ...doneNotice(c, DONE_NOTICES),
+    values,
     errors,
-    email: form.email ?? "",
-    reason: form.reason ?? "",
-    phoneReason: form.phoneReason ?? "",
-    suspendReason: form.suspendReason ?? "",
   });
   return render(c, m.username, body, { form: true, status: errors.length ? 400 : 200 });
 };
@@ -106,11 +87,11 @@ members.post(`${MEMBERS}/:id/email`, async (c) => {
   const id = c.req.param("id");
   const s = await guard(c, `${MEMBERS}/${id}`);
   if (s instanceof Response) return s;
-  const [{ email }, { reason }] = [await readForm(c, emailForm), await readForm(c, reasonForm)];
+  const { email, reason } = await readForm(c, emailForm.extend({ reason: normalized(FIELDS.reason.rule) }));
   const invalid = [...checkSendableEmail(email), ...checkFields([FIELDS.reason], { reason })];
-  if (invalid.length) return memberPage(c, id, { errors: invalid, email, reason });
+  if (invalid.length) return memberPage(c, id, { email, reason }, invalid);
   if (await c.var.store.users.emailTaken(email, id))
-    return memberPage(c, id, { errors: errorOn("email", TAKEN), email, reason });
+    return memberPage(c, id, { email, reason }, errorOn("email", TAKEN));
   // 前のアドレスは、確認済みのものだけに知らせる（未確認のアドレスには送らない）。
   // 通知は書き換えと同じトランザクションで送信待ちに入れる（知らせの届かない書き換えを残さない）
   const previous = await c.var.store.users.notificationEmail(id);
@@ -124,42 +105,31 @@ members.post(`${MEMBERS}/:id/email`, async (c) => {
   return c.redirect(`${MEMBERS}/${id}?done=email`);
 });
 
-members.post(`${MEMBERS}/:id/phone/remove`, async (c) => {
-  const id = c.req.param("id");
+/**
+ * 理由を書いて行う操作。phone は電話番号を外す、suspend・resume は利用の停止・再開（docs/rules.md「会員の利用停止」）。
+ * 理由は操作の記録にだけ残し、会員への通知には入れない
+ */
+const withReason = (operation: "phone" | "suspend" | "resume") => async (c: C) => {
+  const id = c.req.param("id") ?? "";
   const s = await guard(c, `${MEMBERS}/${id}`);
   if (s instanceof Response) return s;
-  const { phoneReason } = await readForm(c, phoneReasonForm);
-  const invalid = checkFields([{ ...FIELDS.reason, id: "phoneReason" }], { phoneReason });
-  if (invalid.length) return memberPage(c, id, { errors: invalid, phoneReason });
-  const to = await c.var.store.users.notificationEmail(id);
-  const mail = to ? supportChangedMail(c.env.config, to, formatJst(new Date()), "phone") : null;
-  if (!(await c.var.store.members.removePhone(id, actorOf(c, "admin", s.user.id), phoneReason, mail)))
-    return c.redirect(`${MEMBERS}/${id}?done=failed`);
-  c.var.sendQueuedMails();
-  return c.redirect(`${MEMBERS}/${id}?done=phone`);
-});
-
-// 利用の停止・再開（docs/rules.md「会員の利用停止」）。理由は操作の記録にだけ残し、会員への通知には入れない
-members.post(`${MEMBERS}/:id/:operation{suspend|resume}`, async (c) => {
-  const id = c.req.param("id");
-  const operation = suspensionOperation.parse(c.req.param("operation"));
-  const s = await guard(c, `${MEMBERS}/${id}`);
-  if (s instanceof Response) return s;
-  const { suspendReason } = await readForm(c, suspendReasonForm);
-  const invalid = checkFields([{ ...FIELDS.reason, id: "suspendReason" }], { suspendReason });
-  if (invalid.length) return memberPage(c, id, { errors: invalid, suspendReason });
+  const spec = operation === "phone" ? PHONE_REASON : SUSPEND_REASON;
+  const reason = normalizeField(spec.rule, (await sentValues(c))[spec.id]);
+  const values = { [spec.id]: reason };
+  const invalid = checkFields([spec], values);
+  if (invalid.length) return memberPage(c, id, values, invalid);
   const to = await c.var.store.users.notificationEmail(id);
   const mail = to ? supportChangedMail(c.env.config, to, formatJst(new Date()), operation) : null;
-  if (
-    !(await c.var.store.members.setSuspended(
-      id,
-      operation === "suspend",
-      actorOf(c, "admin", s.user.id),
-      suspendReason,
-      mail,
-    ))
-  )
-    return c.redirect(`${MEMBERS}/${id}?done=failed`);
+  const actor = actorOf(c, "admin", s.user.id);
+  const store = c.var.store.members;
+  const isDone =
+    operation === "phone"
+      ? await store.removePhone(id, actor, reason, mail)
+      : await store.setSuspended(id, operation === "suspend", actor, reason, mail);
+  if (!isDone) return c.redirect(`${MEMBERS}/${id}?done=failed`);
   c.var.sendQueuedMails();
   return c.redirect(`${MEMBERS}/${id}?done=${operation}`);
-});
+};
+members.post(`${MEMBERS}/:id/phone/remove`, withReason("phone"));
+members.post(`${MEMBERS}/:id/suspend`, withReason("suspend"));
+members.post(`${MEMBERS}/:id/resume`, withReason("resume"));

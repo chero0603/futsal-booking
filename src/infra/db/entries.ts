@@ -33,7 +33,6 @@ const entryRow = z.object({
   id: z.string(),
   eventId: z.string(),
   counts,
-  people: z.number(),
   price: z.number(),
   fees,
   code: z.string(),

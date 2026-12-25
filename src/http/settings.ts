@@ -4,7 +4,7 @@ import { isManager } from "../domain/tenant.ts";
 import type { C } from "./context.ts";
 import type { FieldError } from "./fields.ts";
 import { render } from "./render.ts";
-import { openFacility, tenantFrame } from "./staff.ts";
+import { type OpenedFacility, openFacility, tenantFrame } from "./staff.ts";
 import type { Html } from "./views/layout.ts";
 import { settingsBody, type TabPath } from "./views/settings.ts";
 
@@ -35,30 +35,24 @@ const DONE_NOTICES = new Map(
 /** できなかったことを知らせるもの */
 const FAILURES = ["failed", "refused", "last"];
 
-/** 代表者か管理者として開いた施設と、その設定 */
-async function open(c: C, freshFor?: TabPath) {
-  const o = await openFacility(c, {
-    allowed: isManager,
-    ...(freshFor === undefined ? {} : { fresh: true, next: `/settings${freshFor}` }),
-  });
-  return o instanceof Response ? o : { ...o, base: `/staff/t/${o.tenant.id}/settings` };
-}
-export type OpenedSettings = Exclude<Awaited<ReturnType<typeof open>>, Response>;
+/** 代表者か管理者として開いた施設。base は、設定の画面のパス */
+export type OpenedSettings = OpenedFacility & { base: string };
 
-/**
- * 代表者か管理者のときだけ、run に進む。freshFor を渡すと、ログインから 10 分を過ぎていれば、先に本人を確かめて、
- * そのタブに戻す
- */
+/** 代表者か管理者のときだけ、run に進む。options の fresh と next は、openFacility と同じ */
 export const managed =
-  (run: (c: C, o: OpenedSettings) => Response | Promise<Response>, freshFor?: TabPath) =>
+  (run: (c: C, o: OpenedSettings) => Response | Promise<Response>, options?: { fresh: true; next: string }) =>
   async (c: C): Promise<Response> => {
-    const o = await open(c, freshFor);
-    return o instanceof Response ? o : run(c, o);
+    const o = await openFacility(c, { ...options, allowed: isManager });
+    return o instanceof Response ? o : run(c, { ...o, base: `/staff/t/${o.tenant.id}/settings` });
   };
 
-/** URL の courtId のコート。ほかの施設のコートと、無いコートは undefined */
-export const courtOf = (c: C, o: OpenedSettings) =>
-  o.facility.courts.find((court) => court.id === c.req.param("courtId"));
+export type Court = OpenedFacility["facility"]["courts"][number];
+/** URL のコートを開いて、run に進む。ほかの施設のコートと、無いコートは 404 */
+export const onCourt = (run: (c: C, o: OpenedSettings, court: Court) => Response | Promise<Response>) =>
+  managed((c, o) => {
+    const court = o.facility.courts.find(({ id }) => id === c.req.param("courtId"));
+    return court ? run(c, o, court) : c.notFound();
+  });
 
 /** 設定の画面。tab は、選ばれているように見せるタブ */
 export const settingsPage = (c: C, o: OpenedSettings, tab: TabPath, content: Html, errors: FieldError[]) => {

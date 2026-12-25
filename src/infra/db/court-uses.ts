@@ -108,7 +108,6 @@ async function moveClosure(
   { id, ...from }: Content & { id: string },
   to: Content,
   { actor, detail }: Log,
-  now: Date,
 ) {
   const values = (v: Content) => [id, tenantId, v.courtId, v.startAt.toISOString(), v.endAt.toISOString(), v.note];
   const saved = await unlessTaken(db, [
@@ -124,7 +123,7 @@ async function moveClosure(
          SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
       )
       .bind(...values(to)),
-    recordIfChanged(db, "closure.change", actor, tenantId, now, { detail }),
+    recordIfChanged(db, "closure.change", actor, tenantId, new Date(), { detail }),
   ]);
   if (!saved) return "taken";
   return changes(saved) ? "changed" : "stale";
@@ -172,7 +171,6 @@ export const courtUseStore = (db: D1Database) => ({
     courtIds: string[],
     { times, note }: { times: Period[]; note: string },
     { actor, detail }: Log,
-    now = new Date(),
   ) => {
     const saved = await unlessTaken(db, [
       db
@@ -184,7 +182,7 @@ export const courtUseStore = (db: D1Database) => ({
            RETURNING "id", "startAt"`,
         )
         .bind(tenantId, JSON.stringify(courtIds), JSON.stringify(times), note),
-      recordIfChanged(db, "closure.create", actor, tenantId, now, { detail }),
+      recordIfChanged(db, "closure.create", actor, tenantId, new Date(), { detail }),
     ]);
     const closed = z.array(z.object({ id: z.string(), startAt: z.string() })).parse(saved?.[0]?.results ?? []);
     return closed.sort((a, b) => a.startAt.localeCompare(b.startAt))[0]?.id ?? null;
@@ -204,8 +202,8 @@ export const courtUseStore = (db: D1Database) => ({
       closureRow,
     ),
 
-  move: (tenantId: string, from: Content & { id: string }, to: Content, log: Log, now = new Date()) =>
-    moveClosure(db, tenantId, from, to, log, now),
+  move: (tenantId: string, from: Content & { id: string }, to: Content, log: Log) =>
+    moveClosure(db, tenantId, from, to, log),
 
   /**
    * 休業をやめる。together は、同じ時間と理由の休業をまとめてやめるときの、面の数（この面だけなら 0）。ほかの人が先に変えて
@@ -216,7 +214,6 @@ export const courtUseStore = (db: D1Database) => ({
     { id, courtId, startAt, endAt, note }: Content & { id: string },
     together: number,
     { actor, detail }: Log,
-    now = new Date(),
   ) =>
     changes(
       await db.batch([
@@ -228,7 +225,7 @@ export const courtUseStore = (db: D1Database) => ({
                ))`,
           )
           .bind(tenantId, startAt.toISOString(), endAt.toISOString(), note, together, id, courtId),
-        recordIfChanged(db, "closure.remove", actor, tenantId, now, { detail }),
+        recordIfChanged(db, "closure.remove", actor, tenantId, new Date(), { detail }),
       ]),
     ),
 });

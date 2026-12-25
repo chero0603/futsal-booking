@@ -114,7 +114,7 @@ export const priceLines = (prices: CourtRate["prices"], kinds: Pick<RateKind, "i
   });
 
 /** 画面に出す料金 1 つ */
-export type RateLine = { days: string; hours: string; prices: ReturnType<typeof priceLines> };
+type RateLine = { days: string; hours: string; prices: ReturnType<typeof priceLines> };
 
 /** 料金を、画面に出す文にする */
 export const rateLine = (rate: CourtRate, kinds: RateKind[]): RateLine => ({

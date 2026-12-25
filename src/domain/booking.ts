@@ -109,7 +109,6 @@ export function slotOf(day: BookingDay, court: Court, asked: Asked) {
   const { end, first, prices } = picked;
   const chosen = prices.find(({ id }) => id === asked.kind) ?? first;
   return {
-    memberUntil: asked.memberUntil,
     start,
     end,
     starts,

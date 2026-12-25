@@ -1,5 +1,6 @@
 // 確認コードの送信（src/usecases/send-code.ts）を画面から呼ぶ。
 // 送信は c.var.auth.sendCode を通し、送れなかったときに例外が usecases に届くようにする（src/infra/auth.ts）
+import type { ActorType } from "../domain/audit.ts";
 import { signUpTakenMail } from "../domain/mail.ts";
 import { limitKeyIp } from "../domain/throttle.ts";
 import { emailWait as emailWaitOf, type Destination, sendEmailCode } from "../usecases/send-code.ts";
@@ -8,36 +9,33 @@ import type { C } from "./context.ts";
 /** 回数制限に使う、リクエストの送り元の IP アドレス（Cloudflare が付ける。IPv6 は /64 にまとめる） */
 export const clientIp = (c: C) => limitKeyIp(c.req.header("cf-connecting-ip") ?? "unknown");
 
-/** ログイン・本人確認のコードをメールで送る。to は送り先の種類（src/usecases/send-code.ts の Destination） */
+/** 回数制限の記録での宛先。管理者とスタッフは、同じアドレスの会員のログインとは分けて数える */
+const limitName = (email: string, role: ActorType) => (role === "member" ? email : `${role}:${email}`);
+
+/** 回数の制限の中で、send で送り、結果を数える。to は送り先の種類（src/usecases/send-code.ts の Destination）、role はだれのコードか */
+export const sendCodeTo = (
+  c: C,
+  email: string,
+  to: Destination,
+  send: () => Promise<unknown>,
+  role: ActorType = "member",
+) =>
+  sendEmailCode(c.var.store.throttle, limitName(email, role), clientIp(c), send, c.var.emit, to, c.var.countFor(role));
+
+/** ログイン・本人確認のコードをメールで送る。登録の有無にかかわらず同じ応答になる（未登録なら、コードを確かめたあと新規登録へ進む） */
 export const sendLoginCode = (c: C, email: string, to: Destination) =>
-  sendEmailCode(
-    c.var.store.throttle,
-    email,
-    clientIp(c),
-    // 登録の有無にかかわらず同じ応答になる（未登録なら、コードを確かめたあと新規登録へ進む）
-    () =>
-      c.var.auth.sendCode(() =>
-        c.var.auth.api.sendVerificationOTP({ body: { email, type: "sign-in" }, headers: c.req.raw.headers }),
-      ),
-    c.var.emit,
-    to,
-    c.var.countFor("member"),
+  sendCodeTo(c, email, to, () =>
+    c.var.auth.sendCode(() =>
+      c.var.auth.api.sendVerificationOTP({ body: { email, type: "sign-in" }, headers: c.req.raw.headers }),
+    ),
   );
 
-/** メールアドレスの登録・変更のコードを、新しいアドレスに送る。to は送り先の種類（再送なら known） */
+/** メールアドレスの登録・変更のコードを、新しいアドレスに送る。ほかの会員が使っているアドレスでも同じ応答（コードは送られない） */
 export const sendChangeCode = (c: C, newEmail: string, to: Destination) =>
-  sendEmailCode(
-    c.var.store.throttle,
-    newEmail,
-    clientIp(c),
-    // ほかの会員が使っているアドレスでも同じ応答（コードは送られない）
-    () =>
-      c.var.auth.sendCode(() =>
-        c.var.auth.api.requestEmailChangeEmailOTP({ body: { newEmail }, headers: c.req.raw.headers }),
-      ),
-    c.var.emit,
-    to,
-    c.var.countFor("member"),
+  sendCodeTo(c, newEmail, to, () =>
+    c.var.auth.sendCode(() =>
+      c.var.auth.api.requestEmailChangeEmailOTP({ body: { newEmail }, headers: c.req.raw.headers }),
+    ),
   );
 
 /** 送らないコードの種類（sendSignUpTakenNotice で作り、新規登録の確かめの画面で確かめる） */
@@ -50,18 +48,11 @@ export const NOTICE_OTP_TYPE = "email-verification";
  * （このアプリでは使っていない email-verification）にし、本人の認証コードを上書きしない。provider は登録を始めた方法
  */
 export const sendSignUpTakenNotice = (c: C, email: string, provider: "LINE" | "Google", to: Destination) =>
-  sendEmailCode(
-    c.var.store.throttle,
-    email,
-    clientIp(c),
-    async () => {
-      await c.var.auth.api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
-      await c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
-    },
-    c.var.emit,
-    to,
-    c.var.countFor("member"),
-  );
+  sendCodeTo(c, email, to, async () => {
+    await c.var.auth.api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
+    await c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
+  });
 
 /** そのメールアドレスに次のコードを送れるまでの秒数（再送ボタンに出す） */
-export const emailWait = (c: C, email: string) => emailWaitOf(c.var.store.throttle, email);
+export const emailWait = (c: C, email: string, role: ActorType) =>
+  emailWaitOf(c.var.store.throttle, limitName(email, role));

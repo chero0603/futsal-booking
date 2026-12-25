@@ -1,18 +1,18 @@
 // 重要操作の前の本人確認（docs/rules.md「10分ルール」）。入口の requireFresh と続きの操作の保存は src/http/session.ts
 import { Hono } from "hono";
-import { maskEmail } from "../../domain/email.ts";
 import { canUseEmailLogin, providerSchema } from "../../domain/member.ts";
 import { isFresh } from "../../domain/session.ts";
-import { checkCode, authHeaders, otpError, redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
+import { otpError, redirectUrl, redirectWithCookies, signInWithCode } from "../../http/auth-response.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { otpForm, readForm } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
 import { loadAccounts } from "../../http/member.ts";
+import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
-import { emailWait, sendLoginCode } from "../../http/send-code.ts";
+import { sendLoginCode } from "../../http/send-code.ts";
 import { clearIntent, getSession, readIntent, toLogin } from "../../http/session.ts";
 import { checkFields, errorOn, FIELDS, pageError } from "../../http/fields.ts";
-import { codeBody, type CodeState, messageBody } from "../../http/views/pages.ts";
+import { type CodeState, messageBody } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
 import { reauthBody } from "./views.ts";
 
@@ -87,21 +87,14 @@ reauth.post("/reauth/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
-const reauthCodePage = async (c: C, email: string, state: CodeState = {}) =>
-  render(
-    c,
-    "本人確認",
-    codeBody({
-      heading: "本人確認コードの入力",
-      destination: maskEmail(email),
-      action: "/reauth/email/verify",
-      resendAction: "/reauth/email",
-      resendWait: await emailWait(c, email),
-      backHref: "/reauth",
-      ...state,
-    }),
-    { status: state.errors?.length ? 400 : 200, resend: true, form: true },
-  );
+const CODE_VIEW = {
+  title: "本人確認",
+  heading: "本人確認コードの入力",
+  action: "/reauth/email/verify",
+  resendAction: "/reauth/email",
+  backHref: "/reauth",
+};
+const reauthCodePage = (c: C, email: string, state: CodeState) => codePage(c, email, CODE_VIEW, state);
 
 reauth.post("/reauth/email", async (c) => {
   const s = await getSession(c);
@@ -126,9 +119,7 @@ reauth.post("/reauth/email/verify", async (c) => {
   const {
     res,
     err: { code },
-  } = await checkCode(c, "member", () =>
-    c.get("auth").api.signInEmailOTP({ body: { email, otp }, headers: authHeaders(c), asResponse: true }),
-  );
+  } = await signInWithCode(c, email, otp);
   if (!res.ok) return reauthCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
   return redirectWithCookies(c, "/reauth/done", res.headers);
 });

@@ -8,8 +8,7 @@ import { type Period, periodText } from "./schedule.ts";
  * 共有のリンクの合い言葉を作る。推測できない 128 ビットの乱数で、16 進の 32 文字にする（Cloudflare の記録が、URL の中の
  * 秘密と見なして伏せる形。docs/security-booking.md）
  */
-export const newShareKey = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
+export const newShareKey = () => crypto.getRandomValues(new Uint8Array(16)).toHex();
 
 /**
  * 予約した人が、共有についてできること。ready は始められる、shared は共有していて、止められる、canceled は取り消したが、

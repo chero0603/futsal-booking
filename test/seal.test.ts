@@ -31,7 +31,7 @@ test("書き換えた値・別の名前の Cookie・別の秘密・壊れた値�
 });
 
 test("どの長さの値も、Cookie にそのまま置ける文字だけになり、元に戻せる", async ({ mock }) => {
-  // 先頭が +/ になるバイト列で、base64url の両方の置換を必ず通す。
+  // ふつうの base64 なら先頭が +/ になるバイト列で、- と _ に変わることを必ず通す。
   let sequence = 0;
   mock.method(crypto, "getRandomValues", (bytes: Uint8Array) => bytes.fill(255).fill(251, 0, 1).fill(sequence++, -1));
   for (const value of ["", "a", "ab", "abc"]) {

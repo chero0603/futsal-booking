@@ -1,6 +1,7 @@
 // お客さんが施設をさがす画面（HTML）
 import { html, raw } from "hono/html";
 import { type EventCard, eventCards } from "../../http/views/event.ts";
+import { searchField } from "../../http/views/fields.ts";
 import { alert, type Html, locateButton } from "../../http/views/layout.ts";
 import { HOME_AREA_NOTE } from "../../http/views/pages.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
@@ -111,9 +112,7 @@ const crumb = ({ home }: WhenView, parents: { href: string; name: string }[], cu
 
 const searchForm = ({ values }: WhenView, text: string) => html`<form class="find" action="/search" role="search">
 ${Object.entries(values).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-<label for="q">市区町村・駅・施設の名前</label>
-<div><input type="text" id="q" name="q" value="${text}" maxlength="${MAX_TEXT}" enterkeyhint="search" autocomplete="off">
-<button type="submit" class="btn">さがす</button></div>
+${searchField({ label: "市区町村・駅・施設の名前", value: text, maxlength: MAX_TEXT })}
 </form>`;
 
 /** 現在地からさがすボタン。スクリプトが動くときだけ出る */

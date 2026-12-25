@@ -1,6 +1,6 @@
 // お客さんが見る、施設のページ（HTML）
 import { html, raw } from "hono/html";
-import { facilityContact } from "../../http/views/booking.ts";
+import { facilityContact, telHref } from "../../http/views/booking.ts";
 import { type EventCard, eventCards, type EventDetails, eventDetails } from "../../http/views/event.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
@@ -174,7 +174,6 @@ export const eventBody = (
     lost: string | null;
     offer: Offer;
     phone: string;
-    tel: string;
   },
 ): Html => html`
 <nav class="crumb" aria-label="いまの場所"><a href="${v.facility.path}">${v.facility.name}</a><span aria-hidden="true">›</span><a href="${v.facility.path}/events">イベント</a></nav>
@@ -187,7 +186,7 @@ ${eventDetails(v)}
 <section class="slot" id="entry"><h2>申し込む</h2>
 ${offerView(v.offer, "count")}</section>
 </div>
-<p>質問は、${facilityContact(v)}へ。</p>`;
+<p>質問は、${facilityContact(v.phone)}へ。</p>`;
 
 const feeList = (title: string, fees: string[]) => html`<h3>${title}</h3>
 ${
@@ -228,7 +227,6 @@ export const guideBody = (
   v: Where & {
     about: string;
     phone: string;
-    tel: string;
     courts: { name: string; note: string }[];
     rateTables: RateTable[];
     prices: Prices;
@@ -251,7 +249,7 @@ ${v.rateTables.map((table) => rateTable(table, v.prices))}
 ${v.kindNotes.length ? html`<dl>${v.kindNotes.map((kind) => html`<dt>${kind.name}</dt><dd>${kind.note}</dd>`)}</dl>` : ""}</section>
 <section><h2>場所と連絡先</h2>
 <dl>${whereRows("住所", v.address, v)}
-<dt>電話番号</dt><dd><a href="tel:${v.tel}">${v.phone}</a></dd></dl></section>
+<dt>電話番号</dt><dd><a href="${telHref(v.phone)}">${v.phone}</a></dd></dl></section>
 <section><h2>コート</h2>
 <ul class="rows">${v.courts.map(
   (court) =>

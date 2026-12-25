@@ -11,11 +11,11 @@ import { dayText, fullDate, lastDay, schedule, WEEK } from "../../domain/schedul
 import type { AppEnv, C } from "../../http/context.ts";
 import { eventSlotPath } from "../../http/entry.ts";
 import type { Event } from "../../http/events.ts";
-import { type Facility, memberUntilOf, onFacility, phoneLink, slotPath, visitorOf } from "../../http/facility.ts";
+import { type Facility, memberUntilOf, onFacility, slotPath, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
 import { againOf } from "./again.ts";
-import { askedEvent, chosenEvent } from "./entry.ts";
+import { askedEvent, chosenEvent, type Taken } from "./entry.ts";
 import { events } from "./events.ts";
 import { askedSlot, chosenSlot } from "./slot.ts";
 import { guideBody, scheduleBody } from "./views.ts";
@@ -31,15 +31,13 @@ function lostOf(c: C) {
   return lost ? { text: LOST[lost.error], date: fullDate(lost.date), href: `#${dayId(lost.date)}` } : null;
 }
 
-type Store = C["var"]["store"];
-type Use = Awaited<ReturnType<Store["courtUses"]["between"]>>[number];
 /**
  * ふさがっているマスに出すもの。events は、名前を出すイベント（出さないものは「予約済み」になる）で、chosen は、いま選んでいる
  * イベントの ID。自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする
  */
 function takenCell(
   found: Facility,
-  { closed, mine, teamName, eventId }: Use,
+  { closed, mine, teamName, eventId }: Taken,
   { events, chosen, now }: { events: Event[]; chosen: string | undefined; now: Date },
 ) {
   const event = events.find(({ id }) => id === eventId);
@@ -148,7 +146,6 @@ facility.get(
     const { courtFees, eventFees, ...guide } = found;
     const body = guideBody({
       ...guide,
-      ...phoneLink(found),
       mapUrl: mapUrl(found),
       rateTables: rateTables(found),
       ...(await pricesFor(c, found)),

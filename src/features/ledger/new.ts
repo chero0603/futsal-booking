@@ -180,7 +180,7 @@ const showsTeam = (o: OpenedFacility, { hideTeam }: Values) => o.facility.showTe
 const isManual = ({ price, quoted }: Values) => readPrice(price) !== Number(quoted);
 
 type Outcome = { errors?: FieldError[]; notice?: string | null; status?: 200 | 400; closing?: boolean };
-function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome = {}) {
+function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome) {
   const { date, court, courts, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
   const asked = askedOf(values);

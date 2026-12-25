@@ -354,7 +354,6 @@ test("記録に失敗しても会員の操作の結果は変えず、診断ロ�
   assert.equal((await tab.post("/logout")).location, "/");
   assert.equal((await tab.get("/mypage")).location, "/login", "ログアウトできている");
   assert.equal(auditFailures(errors.mock.calls).length, 3, "ログアウト");
-  assert.match(auditFailures(errors.mock.calls)[0] ?? "", /"operation":"audit.write"/);
   assert.deepEqual(rows(app, "auditLog", "id"), []);
 });
 

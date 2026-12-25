@@ -3,32 +3,36 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { loadBindings } from "../src/config.ts";
-import type { Env } from "../src/env.ts";
 
 const unused = () => {
   throw new Error("loadBindings は D1 を使わない");
 };
 const DB: D1Database = { prepare: unused, batch: unused, exec: unused, withSession: unused, dump: unused };
-// R2 と Images も受け取って渡すだけ（何も呼ばない）
+// R2 と Images と Analytics Engine も受け取って渡すだけ（何も呼ばない）
 const ICONS = z.custom<R2Bucket>().parse({});
 const IMAGES = z.custom<ImagesBinding>().parse({});
+const METRICS = z.custom<AnalyticsEngineDataset>().parse({});
 
 const PROD = "https://member.example.jp";
-const REQUIRED: Env = {
+const REQUIRED = {
   DB,
   ICONS,
   IMAGES,
+  METRICS,
   APP_NAME: "テスト会員",
   BASE_URL: PROD,
   BETTER_AUTH_SECRET: "auth-secret-value",
 };
 
-/** 必須の項目に env を足して読む。url はリクエストの URL（既定は BASE_URL） */
-function load(env: Partial<Env>, url = `${env.BASE_URL ?? PROD}/`) {
-  const r = loadBindings(new Request(url), { ...REQUIRED, ...env });
-  if (!r.ok) throw new Error(r.error);
-  return r.bindings;
+/** 必須の項目に env を足して読む。url はリクエストの URL（既定は、リクエストの無い定期処理と同じ） */
+function load(env: Record<string, unknown>, url?: string) {
+  const bindings = loadBindings({ ...REQUIRED, ...env }, url ? new Request(url) : undefined);
+  assert.ok(bindings);
+  return bindings;
 }
+
+/** 必須の項目に env を足すと、設定の誤りになる */
+const invalid = (env: Record<string, unknown>) => loadBindings({ ...REQUIRED, ...env }) === null;
 
 const SES = {
   MAIL_TRANSPORT: "ses",
@@ -247,30 +251,11 @@ test("お問い合わせ先（SUPPORT_URL）は https: か mailto: の形だけ�
   }
 });
 
-test("必須の項目が無いか誤っているときは、項目名だけを知らせ、値は含めない", () => {
-  const secrets = {
-    LINE_CHANNEL_SECRET: "leak-line-secret",
-    GOOGLE_CLIENT_SECRET: "leak-google-secret",
-    SES_SECRET_ACCESS_KEY: "leak-ses-secret",
-    SMTP_PASSWORD: "leak-smtp-secret",
-    TURNSTILE_SECRET_KEY: "leak-turnstile-secret",
-  };
-  const cases: { env: Partial<Env>; keys: string[] }[] = [
-    {
-      env: { APP_NAME: "", BASE_URL: "", BETTER_AUTH_SECRET: "" },
-      keys: ["APP_NAME", "BASE_URL", "BETTER_AUTH_SECRET"],
-    },
-    { env: { BASE_URL: "ftp://leak-base-url.example.jp", BETTER_AUTH_SECRET: "leak-auth-secret" }, keys: ["BASE_URL"] },
-    { env: { BASE_URL: "leak base url", BETTER_AUTH_SECRET: "leak-auth-secret" }, keys: ["BASE_URL"] },
-    { env: { APP_NAME: "", BETTER_AUTH_SECRET: "leak-auth-secret" }, keys: ["APP_NAME"] },
-  ];
-  for (const { env, keys } of cases) {
-    const r = loadBindings(new Request(`${PROD}/`), { ...REQUIRED, ...secrets, ...env });
-    assert.equal(r.ok, false);
-    const error = r.ok ? "" : r.error;
-    assert.equal(error, `環境変数の設定に誤りがあります: ${keys.join(", ")}`);
-    assert.doesNotMatch(error, /leak|secret-value/);
+test("必須の項目が無いか誤っていれば、設定の誤りにする", () => {
+  for (const key of ["APP_NAME", "BASE_URL", "BETTER_AUTH_SECRET"]) {
+    for (const value of ["", undefined, 1]) assert.ok(invalid({ [key]: value }), `${key}: ${value}`);
   }
+  for (const BASE_URL of ["ftp://member.example.jp", "member example jp"]) assert.ok(invalid({ BASE_URL }), BASE_URL);
 });
 
 test("BASE_URL は Origin にそろえる（スキーム・ホストの大文字と末尾の / は直す）。Secure の判定も、そろえた値で行う", () => {
@@ -295,8 +280,7 @@ test("BASE_URL にパス・クエリ・ハッシュが付いていれば、設�
     "https://member.example.jp/?from=x",
     "https://member.example.jp/#top",
   ]) {
-    const r = loadBindings(new Request(`${PROD}/`), { ...REQUIRED, BASE_URL });
-    assert.equal(r.ok ? "" : r.error, "環境変数の設定に誤りがあります: BASE_URL", BASE_URL);
+    assert.ok(invalid({ BASE_URL }), BASE_URL);
   }
 });
 
@@ -321,17 +305,9 @@ test("Mailpit は、URL の末尾の / を除く。URL と送信元を省けば�
 });
 
 test("任意の項目の値が文字列でなければ、設定なしとして扱う", () => {
-  const broken: Env = { ...REQUIRED };
-  Reflect.set(broken, "TERMS_URL", 1);
-  Reflect.set(broken, "MAIL_TRANSPORT", 1);
-  const r = loadBindings(new Request(`${PROD}/`), broken);
-  assert.ok(r.ok);
-  assert.deepEqual([r.bindings.config.termsUrl, r.bindings.config.mail], [undefined, { transport: "off" }]);
-  const mailpit: Env = { ...REQUIRED, MAIL_TRANSPORT: "mailpit" };
-  Reflect.set(mailpit, "MAIL_FROM", 1);
-  const m = loadBindings(new Request(`${PROD}/`), mailpit);
-  assert.ok(m.ok);
-  assert.deepEqual(m.bindings.config.mail, {
+  const { config } = load({ TERMS_URL: 1, MAIL_TRANSPORT: 1 });
+  assert.deepEqual([config.termsUrl, config.mail], [undefined, { transport: "off" }]);
+  assert.deepEqual(load({ MAIL_TRANSPORT: "mailpit", MAIL_FROM: 1 }).config.mail, {
     transport: "mailpit",
     url: "http://localhost:8025",
     from: "no-reply@localhost",
@@ -363,14 +339,13 @@ test("URL の項目は、値の全体の形を見る", () => {
 test("BASE_URL は http か https だけ。http の本番のアドレスなら Secure にしない", () => {
   // 末尾の / があっても（http・https でないスキームは、/ が無いとパスが空になる）
   for (const BASE_URL of ["httpss://example.jp", "xhttp://example.jp", "httpss://example.jp/", "xhttp://example.jp/"]) {
-    const r = loadBindings(new Request(`${PROD}/`), { ...REQUIRED, BASE_URL });
-    assert.equal(r.ok ? "" : r.error, "環境変数の設定に誤りがあります: BASE_URL", BASE_URL);
+    assert.ok(invalid({ BASE_URL }), BASE_URL);
   }
   assert.equal(load({ BASE_URL: "http://member.example.jp" }).config.secure, false);
 });
 
 test("SMTP のホスト名とポートの形の境目", () => {
-  const transport = (over: Partial<Env>) => load({ ...SMTP, ...over }).config.mail.transport;
+  const transport = (over: Record<string, string>) => load({ ...SMTP, ...over }).config.mail.transport;
   const label = "a".repeat(63);
   for (const SMTP_HOST of [label, `${label}.jp`, `a.${label}`, "a-b.c-d", "a"]) {
     assert.equal(transport({ SMTP_HOST }), "smtp", SMTP_HOST);

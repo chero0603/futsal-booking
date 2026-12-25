@@ -2,11 +2,11 @@
 // 一斉のメール・断られ続けるメールがいくつたまっていても、先に出る。お知らせが 2 通にならないことは test/reminder-db.test.ts、
 // 送り直しは test/notification-outbox.test.ts。確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の sendCode）
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { enqueueIfChanged } from "../src/infra/db/mail-outbox.ts";
+import { enqueueIfChanged, mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
-import { enqueueMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { dispatch } from "../src/infra/notification-outbox.ts";
 import { booked, booking, event, facilityDb, fill, h, log, STAFF } from "./booking.ts";
 
 /** 前の日の 18 時から、minute 分たったとき */
@@ -16,6 +16,7 @@ const quiet = createLogger("cron", () => {});
 /** 1 分ごとの処理で送るとき（docs/production.md の 15 通。test/http.test.ts が、入口から確かめる） */
 const EVERY_MINUTE = { limit: 15, reminders: true };
 
+mock.timers.enable({ apis: ["Date"], now: at(0) });
 /** 予約が 1 つあり、その後の 18 時に、お知らせが count 通たまったところ */
 async function piled(count: number) {
   const { db, binding, bookings, entries, events } = facilityDb();
@@ -40,11 +41,14 @@ async function piled(count: number) {
     bookings,
     entries,
     events,
+    outbox: mailOutboxStore(binding),
     sent,
     mailer,
     /** 1 分ごとの処理（true）か、画面の操作の後の処理 */
-    deliver: (cron: boolean, minute = 1) =>
-      sendPendingMails(binding, send, () => at(minute), quiet, cron ? EVERY_MINUTE : undefined),
+    deliver: (cron: boolean, minute = 1) => {
+      mock.timers.setTime(at(minute).getTime());
+      return dispatch(binding, send, quiet, cron ? EVERY_MINUTE : undefined);
+    },
     later: at(0.5),
   };
 }
@@ -54,7 +58,7 @@ test("お知らせがたまっていても、後から入った予約の確認�
   const o = await piled(40);
   await o.bookings.add("t1", booking({ courtId: "B" }), log(), () => mail("予約の確認"), o.later);
   await o.bookings.cancel("t1", booked(o.id), 0, log(), mail("取り消し"), o.later);
-  await enqueueMail(o.binding, mail("会員情報の変更"), o.later);
+  await o.outbox.enqueue(mail("会員情報の変更"), o.later);
   await o.deliver(true);
   assert.deepEqual(o.sent.slice(0, 3).sort(), ["会員情報の変更", "取り消し", "予約の確認"].sort());
   assert.deepEqual(o.sent.slice(3), times(12), "1 回に送るのは、合わせて 15 通まで");
@@ -81,7 +85,7 @@ test("イベントの中止の知らせは、ほかの予約のお知らせが�
 test("お知らせを送っている途中で入ったメールは、残りのお知らせより先に出る", async () => {
   const o = await piled(5);
   o.mailer.after = async () => {
-    if (o.sent.length === 2) await enqueueMail(o.binding, mail("予約の確認"), o.later);
+    if (o.sent.length === 2) await o.outbox.enqueue(mail("予約の確認"), o.later);
   };
   await o.deliver(true);
   assert.deepEqual(o.sent, [...times(2), "予約の確認", ...times(3)]);
@@ -89,7 +93,7 @@ test("お知らせを送っている途中で入ったメールは、残りの�
 
 test("画面の操作の後の処理は、お知らせを送らない（応答の後は、途中で打ち切られることがあるため）", async () => {
   const o = await piled(5);
-  for (let i = 0; i < 12; i++) await enqueueMail(o.binding, mail("予約の確認"), o.later);
+  for (let i = 0; i < 12; i++) await o.outbox.enqueue(mail("予約の確認"), o.later);
   await o.deliver(false);
   assert.equal(o.sent.length, 10, "1 回に 10 通まで");
   await o.deliver(false);
@@ -146,17 +150,17 @@ test("断られ続けるメールがいくつ残っていても、後から入�
   o.mailer.after = async (subject) => {
     if (subject === "断られる") throw new Error("宛先が無い");
   };
-  for (let i = 0; i < 30; i++) await enqueueMail(o.binding, mail("断られる"), at(0));
+  for (let i = 0; i < 30; i++) await o.outbox.enqueue(mail("断られる"), at(0));
   for (const minute of [1, 2, 3]) await o.deliver(true, minute);
   const before = o.sent.length;
-  await enqueueMail(o.binding, mail("予約の確認"), at(10));
+  await o.outbox.enqueue(mail("予約の確認"), at(10));
   await o.deliver(false, 10);
   assert.equal(o.sent[before], "予約の確認");
 });
 
 test("断られ続けるメールが、きのうまでに何通たまっていても、前の日のお知らせは、すぐに出る", async () => {
   const o = await piled(5);
-  for (let i = 0; i < 40; i++) await enqueueMail(o.binding, mail("断られる"), timeOf("2026-12-23", h(12)));
+  for (let i = 0; i < 40; i++) await o.outbox.enqueue(mail("断られる"), timeOf("2026-12-23", h(12)));
   await o.deliver(true);
   assert.deepEqual(o.sent, times(5));
 });

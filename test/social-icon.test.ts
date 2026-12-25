@@ -104,7 +104,7 @@ for (const provider of ["line", "google"] as const) {
   });
 }
 
-/** 取り込めないときの配信元の応答（どれも新規登録は終わり、アイコンは未設定） */
+/** 取り込めないときの配信元の応答（どれも新規登録は終わり、アイコンは未設定）。つながらないときだけ、ログに出す */
 const failures: [string, (r: ImageRequest) => Promise<Response> | Response][] = [
   ["画像が無い（404。中身が画像でも使わない）", () => new Response(PNG, { status: 404 })],
   [
@@ -116,6 +116,7 @@ const failures: [string, (r: ImageRequest) => Promise<Response> | Response][] = 
   ["転送（追わない）", () => new Response(null, { status: 302, headers: { location: "https://example.net/a.png" } })],
   ["10MB を超えると申告", () => new Response(PNG, { headers: { "content-length": String(10 * 1024 * 1024 + 1) } })],
   ["画像でない（SVG）", () => new Response('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+  ["空の応答", () => new Response(new Uint8Array())],
 ];
 
 for (const provider of ["line", "google"] as const) {
@@ -131,6 +132,8 @@ for (const provider of ["line", "google"] as const) {
         .flatMap((c) => c.arguments)
         .map((a) => (a instanceof Error ? `${a.message} ${String(a.cause)}` : String(a)));
       assert.ok(!logged.some((line) => /googleusercontent|line-scdn/.test(line)), logged.join("\n"));
+      assert.equal(logged.length, name.startsWith("つながらない") ? 1 : 0, "障害でなければ、ログに出さない");
+      if (logged[0]) assert.match(logged[0], /"event":"icon\.download_failed"/);
       assert.deepEqual(
         images.map((r) => r.url),
         [PICTURE[provider]],
@@ -142,13 +145,29 @@ for (const provider of ["line", "google"] as const) {
     });
   }
 }
-test("縦横が大きすぎる画像は、変換せずに取り込まない（新規登録は終わり、アイコンは未設定）", async (t) => {
-  const app = startApp(t, { images: { info: () => ({ width: 12001, height: 100 }) } });
-  const tab = app.browser();
-  answerWith(t, PROFILE.google, png);
-  assert.equal((await signUpWith(app, tab, "google")).location, "/mypage/area?done=registered");
-  assert.deepEqual([iconOf(app), app.icons.size, app.conversions.length], [[[null, null]], 0, 0]);
-});
+for (const [name, info] of [
+  ["大きすぎる", () => ({ width: 12001, height: 100 })],
+  [
+    "読めない（壊れた画像）",
+    () => {
+      throw imagesError(9412);
+    },
+  ],
+  [
+    "読めない（Images が使えない）",
+    () => {
+      throw imagesError(9422);
+    },
+  ],
+] as const) {
+  test(`縦横が${name}ときは、変換せずに取り込まない（新規登録は終わり、アイコンは未設定）`, async (t) => {
+    const app = startApp(t, { images: { info } });
+    const tab = app.browser();
+    answerWith(t, PROFILE.google, png);
+    assert.equal((await signUpWith(app, tab, "google")).location, "/mypage/area?done=registered");
+    assert.deepEqual([iconOf(app), app.icons.size, app.conversions.length], [[[null, null]], 0, 0]);
+  });
+}
 
 test("R2 に置けないときも、新規登録は終わり、アイコンは未設定", async (t) => {
   const app = startApp(t);
@@ -159,7 +178,7 @@ test("R2 に置けないときも、新規登録は終わり、アイコンは�
   assert.equal((await signUpWith(app, tab, "line")).location, "/mypage/area?done=registered");
   assert.deepEqual([iconOf(app), app.icons.size], [[[null, null]], 0]);
   assert.equal((await tab.get("/mypage")).status, 200, "ログインできている");
-  assert.ok(errors.mock.calls.length > 0, "運営が気付けるようにログに出す");
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /"event":"icon\.preview_failed"/);
 });
 
 for (const provider of ["line", "google"] as const) {

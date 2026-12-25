@@ -1,7 +1,6 @@
 // アプリの合成。外部との接続（D1・R2・Images・秘密・送信）は、ここで秘密を閉じ込めた関数にして c.var に入れる。
 // 秘密の値と D1 そのものは Hono に渡さない（handle）。features には設定（AppConfig）と c.var だけを見せる（src/http/context.ts）
-import { createLogger, type Logger } from "./infra/log.ts";
-import { previewIcon } from "./usecases/preview-icon.ts";
+import type { Logger } from "./infra/log.ts";
 import { connect } from "cloudflare:sockets";
 import { Hono, type MiddlewareHandler } from "hono";
 import { csrf } from "hono/csrf";
@@ -41,9 +40,9 @@ import { layout } from "./http/render.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
 import { createAuth } from "./infra/auth.ts";
+import { mailQueues } from "./infra/auth-common.ts";
 import { createStaffAuth } from "./infra/staff-auth.ts";
-import { sendCodeMail, sendMail } from "./infra/mail.ts";
-import { notificationQueue, pendingMailSender } from "./infra/notification-outbox.ts";
+import { sendCodeMail } from "./infra/mail.ts";
 import { iconStore } from "./infra/icons.ts";
 import { securityMetrics } from "./infra/security-metrics.ts";
 import { createStore } from "./infra/store.ts";
@@ -54,30 +53,21 @@ type CreateServices = (req: Request, executionCtx: Pick<ExecutionContext, "waitU
 /** 秘密と D1 を閉じ込めた関数（Services）を、リクエストごとに作る関数を返す */
 const servicesFor =
   ({ DB, ICONS, IMAGES, METRICS, config, secrets }: Bindings, log: Logger): CreateServices =>
-  (req, executionCtx) => ({
-    auth: createAuth({ DB, ICONS, IMAGES, config, secrets }, executionCtx, previewIcon, log),
-    adminAuth: createAdminAuth({ DB, config, secrets }, executionCtx, log),
-    staffAuth: createStaffAuth({ DB, config, secrets }, executionCtx, log),
-    store: createStore(DB),
-    queueMail: notificationQueue(
-      DB,
-      (mail) => sendMail(config, secrets, mail, connect),
-      (task) => executionCtx.waitUntil(task),
-      log,
-    ),
-    sendQueuedMails: pendingMailSender(
-      DB,
-      (mail) => sendMail(config, secrets, mail, connect),
-      (task) => executionCtx.waitUntil(task),
-      log,
-    ),
-    icons: iconStore(ICONS, IMAGES, log),
-    cookies: sealedCookies(secrets.authSecret),
-    verifyTurnstile: (token) =>
-      verifyTurnstile(secrets.turnstileSecretKey, token, req.headers.get("cf-connecting-ip") ?? undefined),
-    sendCodeMail: (mail) => sendCodeMail(config, secrets, mail, connect),
-    countFor: securityMetrics(METRICS, new URL(config.baseUrl).host, log.emit),
-  });
+  (req, executionCtx) => {
+    return {
+      auth: createAuth({ DB, ICONS, IMAGES, config, secrets }, executionCtx, log, req.cf),
+      adminAuth: createAdminAuth({ DB, config, secrets }, executionCtx, log),
+      staffAuth: createStaffAuth({ DB, config, secrets }, executionCtx, log),
+      store: createStore(DB),
+      ...mailQueues({ DB, config, secrets }, executionCtx, log),
+      icons: iconStore(ICONS, IMAGES, log),
+      cookies: sealedCookies(secrets.authSecret),
+      verifyTurnstile: (token) =>
+        verifyTurnstile(secrets.turnstileSecretKey, token, req.headers.get("cf-connecting-ip") ?? undefined),
+      sendCodeMail: (mail) => sendCodeMail(config, secrets, mail, connect),
+      countFor: securityMetrics(METRICS, new URL(config.baseUrl).host, log.emit),
+    };
+  };
 
 /** Hono が受け取る値。秘密の値と D1 そのものは含めず、それを閉じ込めた関数を作る関数だけを渡す */
 type AppBindings = { config: AppConfig; log: Logger; createServices: CreateServices };
@@ -119,8 +109,7 @@ app.use("*", async (c, next) => {
 const site = new Hono<AppEnv>();
 
 // 他サイトからのフォーム送信を拒否（403）。受け付けるのは BASE_URL（ローカル開発では LAN のアドレス）の Origin だけ
-const sameOrigin: MiddlewareHandler<AppEnv> = (c, next) =>
-  csrf({ origin: new URL(c.env.config.baseUrl).origin })(c, next);
+const sameOrigin: MiddlewareHandler<AppEnv> = (c, next) => csrf({ origin: c.env.config.baseUrl })(c, next);
 site.use("*", sameOrigin);
 
 site.route("/", assets);
@@ -177,12 +166,7 @@ app.onError((err, c) => {
 });
 
 /** Workers の入口（src/index.ts）から呼ぶ。Hono には設定と、秘密と D1 を閉じ込めた関数を作る関数だけを渡す */
-export const handle = async (
-  req: Request,
-  bindings: Bindings,
-  executionCtx: ExecutionContext,
-  log = createLogger("http"),
-) => {
+export const handle = async (req: Request, bindings: Bindings, executionCtx: ExecutionContext, log: Logger) => {
   const response = await app.fetch(
     req,
     { log, config: bindings.config, createServices: servicesFor(bindings, log) },

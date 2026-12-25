@@ -81,7 +81,7 @@ export const checkinStore = (db: D1Database) => ({
     ]),
 
   /** 本人が施設に持っている、now の日（日本時間）に始まる予約と申し込み */
-  today: (tenantId: string, { userId, email }: Booker, now = new Date()) => {
+  today: (tenantId: string, { userId, email }: Booker, now: Date) => {
     const day = dateOf(now);
     return all(
       db.prepare(TODAY).bind(userId, email, tenantId, timeOf(day, 0).toISOString(), timeOf(day, DAY_END).toISOString()),
@@ -97,7 +97,7 @@ export const checkinStore = (db: D1Database) => ({
     tenantId: string,
     { table, id, status, startAt }: Pick<Row, "table" | "id" | "status" | "startAt">,
     actor: Actor,
-    now = new Date(),
+    now: Date,
   ) =>
     changes(
       await db.batch([

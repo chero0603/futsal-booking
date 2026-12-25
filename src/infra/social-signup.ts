@@ -4,8 +4,8 @@
 // （errorCallbackURL の ?error=SIGNUP_REQUIRED）に載る。続きは新規登録の画面（src/features/signup）
 import type { GenericEndpointContext } from "better-auth";
 import type { AppConfig } from "../config.ts";
-import { randomToken, sha256 } from "../domain/hash.ts";
-import { SIGNUP_COOKIE_MAX_AGE_SEC, signUpCookieName, signUpExpiresAt, socialSignUpData } from "../domain/signup.ts";
+import { cookieOptions } from "../domain/session.ts";
+import { SIGNUP_COOKIE_MAX_AGE_SEC, signUpCookieName, socialSignUpData } from "../domain/signup.ts";
 import type { IconStore } from "./icons.ts";
 import { signUpStore } from "./db/signups.ts";
 
@@ -15,15 +15,12 @@ type Incoming = {
   oauth: { providerId: string; profile?: Record<string, unknown> | undefined };
 };
 
-export type PreviewIcon = (icons: IconStore, url: string) => Promise<string | null>;
-
 export async function startSocialSignUp(
   db: D1Database,
   config: AppConfig,
   ctx: GenericEndpointContext,
   v: Incoming,
   icons: IconStore,
-  previewIcon: PreviewIcon,
 ) {
   const provider = ctx.context.socialProviders.find((p) => p.id === v.oauth.providerId);
   if (!provider || !v.oauth.profile) return;
@@ -38,19 +35,11 @@ export async function startSocialSignUp(
   });
   if (!started) return;
   const { data, picture } = started;
-  const draftIcon = picture ? await previewIcon(icons, picture) : null;
+  const draftIcon = picture ? await icons.preview(picture) : null;
   if (draftIcon) {
     data.draftIcon = draftIcon;
     data.socialIcon = true;
   }
-  const token = randomToken();
-  const now = new Date();
-  await signUpStore(db).start(await sha256(token), data, now, signUpExpiresAt(now));
-  ctx.setCookie(signUpCookieName(config), token, {
-    httpOnly: true,
-    secure: config.secure,
-    sameSite: "lax",
-    path: "/",
-    maxAge: SIGNUP_COOKIE_MAX_AGE_SEC,
-  });
+  const token = await signUpStore(db).start(data);
+  ctx.setCookie(signUpCookieName(config), token, cookieOptions(config, SIGNUP_COOKIE_MAX_AGE_SEC));
 }

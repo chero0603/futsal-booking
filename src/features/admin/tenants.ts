@@ -1,13 +1,12 @@
 // サービス管理者の画面: 施設の作成・停止・再開と、代表者の招待・取り消し
 import { Hono } from "hono";
-import { z } from "zod";
 import { type InvitationState, invitationState, TENANT_ROLES } from "../../domain/tenant.ts";
 import { tenantInviteMail } from "../../domain/mail.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkFields, checkSendableEmail, type FieldError, FIELDS } from "../../http/fields.ts";
 import { emailForm, readForm, tenantForm } from "../../http/forms.ts";
-import { render } from "../../http/render.ts";
+import { doneNotice, render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { requireAdmin } from "./session.ts";
 import { tenantBody, tenantsBody } from "./views.ts";
@@ -49,7 +48,6 @@ const notFound = (c: C) => c.text("施設が見つかりません。", 404);
 const tenantPage = async (c: C, id: string, errors: FieldError[] = [], email = "") => {
   const found = await c.var.store.tenants.find(id);
   if (!found) return notFound(c);
-  const done = c.req.query("done") ?? "";
   const body = tenantBody({
     tenant: { ...found, status: tenantStatus(found), disabled: found.disabledAt !== null },
     members: found.members.map((m) => ({ email: m.email, role: TENANT_ROLES[m.role] })),
@@ -65,8 +63,7 @@ const tenantPage = async (c: C, id: string, errors: FieldError[] = [], email = "
     }),
     errors,
     email,
-    notice: DONE_NOTICES.get(done) ?? null,
-    failed: done === "failed",
+    ...doneNotice(c, DONE_NOTICES),
     staffLoginUrl: `${c.env.config.baseUrl}/staff/login`,
   });
   return render(c, found.name, body, { form: true, status: errors.length ? 400 : 200 });
@@ -124,7 +121,7 @@ tenants.post(`${TENANTS}/:id/:operation{disable|enable}`, async (c) => {
   const id = c.req.param("id");
   const s = await guard(c, `${TENANTS}/${id}`);
   if (s instanceof Response) return s;
-  const disable = z.enum(["disable", "enable"]).parse(c.req.param("operation")) === "disable";
+  const disable = c.req.param("operation") === "disable";
   const changed = await c.var.store.tenants.setDisabled(id, disable, actorOf(c, "admin", s.user.id));
   return c.redirect(`${TENANTS}/${id}?done=${changed ? (disable ? "disabled" : "enabled") : "failed"}`);
 });

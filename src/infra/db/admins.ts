@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ADMIN_INVITE_DAYS } from "../../domain/admin.ts";
 import type { Actor } from "../../domain/audit.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { all, flag, nullableDate, one } from "./rows.ts";
+import { all, changed, changes, flag, nullableDate, one } from "./rows.ts";
 
 const idRow = z.object({ id: z.string() });
 const adminRow = z.object({
@@ -24,7 +24,7 @@ const removeWhere = (db: D1Database, table: "adminSession" | "adminPasskey", whe
 
 /** 招待する。停止中の人に、停止と重なった登録のパスキーが残っていれば、登録からやり直せるように先に消す */
 async function invite(db: D1Database, email: string, actor: Actor, now: Date) {
-  const [, invited] = await db.batch([
+  const results = await db.batch([
     removeWhere(db, "adminPasskey", '"email" = ? AND "disabledAt" IS NOT NULL', email),
     db
       .prepare(
@@ -40,7 +40,7 @@ async function invite(db: D1Database, email: string, actor: Actor, now: Date) {
       targetSql: '(SELECT "id" FROM "adminUser" WHERE "email" = ?)',
     }),
   ]);
-  return (invited?.meta.changes ?? 0) > 0;
+  return changes(results, 1);
 }
 
 /**
@@ -48,7 +48,7 @@ async function invite(db: D1Database, email: string, actor: Actor, now: Date) {
  */
 async function cancelInvite(db: D1Database, id: string, actor: Actor, now: Date) {
   const log = recordIfChanged(db, "admin.cancel_invite", actor, id, now);
-  const [disabled, , deleted] = await db.batch([
+  const results = await db.batch([
     db
       .prepare(
         `UPDATE "adminUser" SET "disabledAt" = ?1, "updatedAt" = ?1
@@ -60,7 +60,7 @@ async function cancelInvite(db: D1Database, id: string, actor: Actor, now: Date)
     log,
     removeWhere(db, "adminSession", '"id" = ? AND "disabledAt" IS NOT NULL', id),
   ]);
-  return [disabled, deleted].some((r) => (r?.meta.changes ?? 0) > 0);
+  return changes(results) || changes(results, 2);
 }
 
 /** 管理者のパスキーの読み書き */
@@ -83,21 +83,20 @@ const passkeyStore = (db: D1Database) => ({
     )?.id ?? null,
 
   /** 登録に使ったログインがもう無ければ、登録したパスキーを消す。消したら true */
-  dropPasskeyUnlessSignedIn: async (passkeyId: string, sessionToken: string) =>
-    (
-      await db
+  dropPasskeyUnlessSignedIn: (passkeyId: string, sessionToken: string) =>
+    changed(
+      db
         .prepare(
           'DELETE FROM "adminPasskey" WHERE "id" = ? AND NOT EXISTS (SELECT 1 FROM "adminSession" WHERE "token" = ?)',
         )
-        .bind(passkeyId, sessionToken)
-        .run()
-    ).meta.changes > 0,
+        .bind(passkeyId, sessionToken),
+    ),
 });
 
 export const adminStore = (db: D1Database) => {
   /** 操作と記録をまとめて行い、操作できたかを返す。after は、操作できたかによらず行う後始末 */
-  const change = async (operation: D1PreparedStatement, log: D1PreparedStatement, after: D1PreparedStatement[] = []) =>
-    ((await db.batch([operation, log, ...after]))[0]?.meta.changes ?? 0) > 0;
+  const change = async (operation: D1PreparedStatement, log: D1PreparedStatement, after: D1PreparedStatement[]) =>
+    changes(await db.batch([operation, log, ...after]));
 
   return {
     ...passkeyStore(db),

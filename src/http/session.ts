@@ -1,9 +1,8 @@
 // ログイン中の会員と、重要操作の前の本人確認（docs/rules.md「10分ルール」）
 import { z } from "zod";
-import { FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
+import { cookieOptions, FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
-import { cookieOptions } from "./cookies.ts";
 
 /** ログイン中の会員。同じリクエストの中では1回だけ読む（画面の処理と、共通のメニュー（src/http/frame.ts）の両方で使うため） */
 export async function getSession(c: C): Promise<Session | null> {

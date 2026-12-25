@@ -26,7 +26,6 @@ h2{font-size:var(--t4);margin:0 0 var(--s3);overflow-wrap:anywhere}
 h3{font-size:var(--t3);margin:var(--s4) 0 var(--s2)}
 section{background:var(--paper);border:1px solid var(--line);border-radius:var(--round);padding:var(--s4);margin:var(--s5) 0}
 a{color:inherit}
-form{margin:0}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 [hidden]{display:none!important}
 
@@ -91,7 +90,7 @@ fieldset{display:flex;flex-direction:column;gap:var(--s3);margin:0;padding:var(-
 fieldset .hint,fieldset .field-error{margin:0}
 legend{padding:0 var(--s1);font-weight:700}
 .pair{display:flex;gap:var(--s3)}
-.pair>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--s2)}
+.pair>div{flex:1;gap:var(--s2)}
 .pair .field input{margin-top:auto}
 .field{display:flex;flex-direction:column;gap:var(--s1);min-width:0}
 .field .hint,.field .field-error{margin:0}

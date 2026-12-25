@@ -16,7 +16,6 @@ import {
   dayPath,
   type Facility,
   onFacility,
-  phoneLink,
   type Slot,
   slotQuery,
   type Visitor,
@@ -35,6 +34,7 @@ import {
   contactForm,
   countConfirm,
   feesText,
+  type Filled,
   lastContact,
   limitPage,
 } from "./confirm.ts";
@@ -56,16 +56,19 @@ type Opened = { facility: Facility; court: Facility["courts"][number]; day: Book
 
 const spanOf = ({ date, start, end }: Slot) => ({ startAt: timeOf(date, start), endAt: timeOf(date, end) });
 
-/** URL の枠を開いて、run に進む。形の違う値と、出していないコートは 404 */
-const onSlot = (run: (c: C, o: Opened) => Response | Promise<Response>) =>
+/** URL の枠を開き、本人を確かめて、run に進む。形の違う値と、出していないコートは 404 */
+const onBook = (run: (c: C, o: Opened, who: Applicant) => Promise<Response>) =>
   onFacility(async (c, facility) => {
     const { data: asked } = slotQuery.safeParse(c.req.query());
     const court = facility.courts.find(({ id }) => id === asked?.court);
     if (!asked || !court) return c.notFound();
+    const who = await applicantOf(c, facility, bookPath(facility, asked));
+    if (who instanceof Response) return who;
     const { date } = asked;
     const uses = await c.var.store.courtUses.between(facility.tenantId, timeOf(date, 0), timeOf(date, DAY_END), null);
     const { courts, kinds } = facility;
-    return run(c, { facility, court, asked, day: { date, courts, kinds, uses, rules: facility, now: new Date() } });
+    const day = { date, courts, kinds, uses, rules: facility, now: new Date() };
+    return run(c, { facility, court, asked, day }, who);
   });
 
 // ---------- 確かめて、確定する ----------
@@ -108,7 +111,7 @@ async function offerOf(c: C, o: Opened, who: Applicant, sent?: Sent): Promise<Of
   return check.result === "ok" || check.result === "changed" ? check : lost(c, o, who, check.result, sent);
 }
 
-function bookPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Parameters<typeof confirmPage>[4]) {
+function bookPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Filled) {
   const { facility, court, asked } = o;
   const kind = facility.kinds.length > 1 ? facility.kinds.find(({ id }) => id === asked.kind)?.name : undefined;
   const page = {
@@ -124,12 +127,6 @@ function bookPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Paramet
   };
   return confirmPage(c, facility, who, page, filled);
 }
-
-const onBook = (run: (c: C, o: Opened, who: Applicant) => Promise<Response>) =>
-  onSlot(async (c, o) => {
-    const who = await applicantOf(c, o.facility, bookPath(o.facility, o.asked));
-    return who instanceof Response ? who : run(c, o, who);
-  });
 
 booking.get(
   "/f/:slug/book",
@@ -151,8 +148,7 @@ booking.post(
     const offer = await offerOf(c, o, who, v);
     if (offer instanceof Response) return offer;
     const notice = offer.result === "changed" ? CHANGED : null;
-    if (!v.ok) return bookPage(c, o, who, offer, { values: sent, errors: v.errors, notice });
-    if (notice) return bookPage(c, o, who, offer, { values: sent, notice });
+    if (!v.ok || notice) return bookPage(c, o, who, offer, { values: sent, errors: v.ok ? [] : v.errors, notice });
     const { facility, court, asked } = o;
     const over = await countConfirm(c, facility, TITLE, backOf(o));
     if (over) return over;
@@ -206,7 +202,7 @@ booking.get(
       reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
       after: afterBooking(booked, new Date()),
-      ...phoneLink(facility),
+      phone: facility.phone,
       list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),
     });

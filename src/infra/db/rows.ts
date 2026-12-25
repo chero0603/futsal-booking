@@ -13,11 +13,14 @@ export async function all<T>(stmt: D1PreparedStatement, schema: z.ZodType<T>): P
   return z.array(schema).parse(results);
 }
 
-/** 書き込みが、1 行でも変えたか */
-export const changed = async (stmt: D1PreparedStatement) => ((await stmt.run()).meta.changes ?? 0) > 0;
+/** 数えた数（SELECT count(*) AS "n" …） */
+export const count = async (stmt: D1PreparedStatement) => z.object({ n: z.number() }).parse(await stmt.first()).n;
 
-/** まとめて行った書き込み（batch）の最初の文が、1 行でも変えたか */
-export const changes = (results: D1Result[]) => (results[0]?.meta.changes ?? 0) > 0;
+/** まとめて行った書き込み（batch）の、index 番目（0 から）の文が、1 行でも変えたか */
+export const changes = (results: D1Result[], index = 0) => (results[index]?.meta.changes ?? 0) > 0;
+
+/** 書き込みが、1 行でも変えたか */
+export const changed = async (stmt: D1PreparedStatement) => changes([await stmt.run()]);
 
 /** JSON の文字列で持つ値（中身は、続けてスキーマで確かめる） */
 export const json = z.string().transform((v): unknown => JSON.parse(v));

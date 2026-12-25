@@ -99,7 +99,8 @@ async function goneOffer(c: C, facility: Facility, asked: z.infer<typeof askedQu
     : { text: "このイベントは、いまは表に出ていません。" };
 }
 
-type Taken = Awaited<ReturnType<C["var"]["store"]["courtUses"]["between"]>>[number];
+/** ふさがっている枠（予約・イベント・休業） */
+export type Taken = Awaited<ReturnType<C["var"]["store"]["courtUses"]["between"]>>[number];
 /**
  * 表の上で選んだイベントに出すもの（panel）と、表に枠で出す時間（frame）。events は、表に出しているイベント（中止したものも入る）。
  * 無ければ（表に出すのをやめたか、ほかの日に動かしたとき）、そう知らせる

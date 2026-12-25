@@ -75,7 +75,9 @@ test("スタッフ: メールのコードとパスキーでのログイン・パ
   assert.deepEqual(next(), [`staff s1 staff.sign_in ${DEVICE}`]);
   assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
   assert.deepEqual(next(), [`staff s1 staff.sign_out_others ${DEVICE}`]);
+  assert.ok(tab.cookies.has("staff.session_token"));
   assert.equal((await tab.post("/staff/logout")).location, "/staff/login");
+  assert.ok(!tab.cookies.has("staff.session_token"), "Cookie も消す");
   assert.deepEqual(next(), [`staff s1 staff.sign_out ${DEVICE}`]);
 });
 
@@ -90,7 +92,9 @@ test("サービス管理者: パスキーの登録・パスキーでのログイ
   assert.deepEqual(next(), [`admin boss admin.add_passkey ${DEVICE}`]);
   assert.equal(await passkeyLogin(tab, "admin", key), 200);
   assert.deepEqual(next(), [`admin boss admin.sign_in ${DEVICE}`]);
+  assert.ok(tab.cookies.has("admin.session_token"));
   assert.equal((await tab.post("/admin/logout")).location, "/admin/login");
+  assert.ok(!tab.cookies.has("admin.session_token"), "Cookie も消す");
   assert.deepEqual(next(), [`admin boss admin.sign_out ${DEVICE}`]);
 });
 

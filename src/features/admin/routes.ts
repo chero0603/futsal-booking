@@ -8,13 +8,13 @@ import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkSendableEmail, errorOn, type FieldError } from "../../http/fields.ts";
 import { emailForm, pageOf, readForm } from "../../http/forms.ts";
-import { render } from "../../http/render.ts";
+import { doneNotice, render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { adminLogin } from "./login.ts";
 import { members } from "./members.ts";
 import { requireAdmin } from "./session.ts";
 import { tenants } from "./tenants.ts";
-import { type AdminRow, adminHomeBody, adminsBody, auditLogBody } from "./views.ts";
+import { type AdminRow, adminHomeBody, adminsBody, auditLogBody, MAX_ID } from "./views.ts";
 
 export const admin = new Hono<AppEnv>();
 
@@ -51,7 +51,6 @@ const STATUSES: Record<AdminStatus, { label: string; operations: AdminRow["opera
 };
 
 const adminsPage = async (c: C, selfId: string, errors: FieldError[] = [], email = "") => {
-  const done = c.req.query("done") ?? "";
   const body = adminsBody({
     admins: (await c.var.store.admins.list()).map((a) => {
       const { label, operations } = STATUSES[adminStatus(a)];
@@ -60,8 +59,7 @@ const adminsPage = async (c: C, selfId: string, errors: FieldError[] = [], email
     }),
     errors,
     email,
-    notice: DONE_NOTICES.get(done) ?? null,
-    failed: done === "failed",
+    ...doneNotice(c, DONE_NOTICES),
   });
   return render(c, "管理者", body, { form: true, status: errors.length ? 400 : 200 });
 };
@@ -104,7 +102,7 @@ admin.get("/admin/log", async (c) => {
   // 決まった値でなければ、その条件では絞り込まない
   const filter = {
     role: z.enum(ACTOR_TYPE_IDS).optional().catch(undefined).parse(c.req.query("role")),
-    user: z.string().trim().min(1).max(100).optional().catch(undefined).parse(c.req.query("user")),
+    user: z.string().trim().min(1).max(MAX_ID).optional().catch(undefined).parse(c.req.query("user")),
   };
   const { entries, hasNext } = await c.var.store.auditLog.list(page, filter);
   const shown = entries.map((e) => ({

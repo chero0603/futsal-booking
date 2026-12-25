@@ -17,7 +17,16 @@ import {
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { sentValues } from "../../http/forms.ts";
-import { courtOf, finish, managed, type OpenedSettings, SETTINGS, settingsPage } from "../../http/settings.ts";
+import { shownKinds } from "../../http/ledger.ts";
+import {
+  type Court,
+  finish,
+  managed,
+  onCourt,
+  type OpenedSettings,
+  SETTINGS,
+  settingsPage,
+} from "../../http/settings.ts";
 import { readKinds, readRate } from "./forms.ts";
 import { kindsContent, ratesContent } from "./views.ts";
 
@@ -25,7 +34,6 @@ export const rates = new Hono<AppEnv>();
 
 const KINDS = `${SETTINGS}/kinds`;
 const RATES = `${SETTINGS}/courts/:courtId/rates`;
-type Court = OpenedSettings["facility"]["courts"][number];
 type Values = Record<string, string>;
 
 // ---------- 料金の種類 ----------
@@ -68,12 +76,6 @@ rates.post(
 
 // ---------- コートの料金 ----------
 
-/** URL のコートを開いて、run に進む */
-const onCourt = (run: (c: C, o: OpenedSettings, court: Court) => Response | Promise<Response>) =>
-  managed((c, o) => {
-    const court = courtOf(c, o);
-    return court ? run(c, o, court) : c.notFound();
-  });
 const pathOf = (court: Court) => `/courts/${court.id}/rates`;
 
 const times = (from: number, to: number) =>
@@ -86,7 +88,7 @@ const EMPTY = { start: String(9 * 60), end: String(23 * 60) };
 
 const ratesPage = (c: C, o: OpenedSettings, court: Court, values: Values = EMPTY, errors: FieldError[] = []) => {
   const { kinds, courts } = o.facility;
-  const visible = kinds.filter((kind) => !kind.hidden);
+  const visible = shownKinds(o);
   const labeled = kinds.map((kind) => (kind.hidden ? { ...kind, name: `${kind.name}（隠しています）` } : kind));
   const closed = closedDays(offered(court.rates, visible));
   const content = ratesContent({
@@ -129,10 +131,7 @@ rates.post(
   RATES,
   onCourt(async (c, o, court) => {
     const sent = await sentValues(c);
-    const { rate, errors } = readRate(
-      o.facility.kinds.filter((kind) => !kind.hidden),
-      sent,
-    );
+    const { rate, errors } = readRate(shownKinds(o), sent);
     const found = errors.length ? errors : overlapErrors(court, rate);
     if (found.length) return ratesPage(c, o, court, sent, found);
     const added = await c.var.store.rates.add(o.tenant.id, court.id, rate);

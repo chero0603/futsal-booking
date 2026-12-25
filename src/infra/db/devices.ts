@@ -1,6 +1,6 @@
 // ログインに使った端末（knownDevice テーブル）。新しい端末からのログインの判定と通知に使う
 import { z } from "zod";
-import { all, one } from "./rows.ts";
+import { all, count, one } from "./rows.ts";
 
 export const deviceStore = (db: D1Database) => ({
   /** その会員がこの端末で以前ログインしたことがあれば、その記録の id */
@@ -21,29 +21,16 @@ export const deviceStore = (db: D1Database) => ({
       .run();
   },
 
-  count: async (userId: string) =>
-    (
-      await one(
-        db.prepare('SELECT COUNT(*) AS "n" FROM "knownDevice" WHERE "userId" = ?').bind(userId),
-        z.object({ n: z.number() }),
-      )
-    )?.n ?? 0,
+  count: (userId: string) =>
+    count(db.prepare('SELECT count(*) AS "n" FROM "knownDevice" WHERE "userId" = ?').bind(userId)),
 
   /** notified なら、新しい端末として扱った（通知した）記録にする */
   add: async (userId: string, deviceIdHash: string, label: string, now: Date, notified: boolean) => {
     await db
       .prepare(
-        'INSERT INTO "knownDevice" ("id", "userId", "deviceIdHash", "label", "firstSeenAt", "lastSeenAt", "notifiedAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO "knownDevice" ("id", "userId", "deviceIdHash", "label", "lastSeenAt", "notifiedAt") VALUES (?, ?, ?, ?, ?, ?)',
       )
-      .bind(
-        crypto.randomUUID(),
-        userId,
-        deviceIdHash,
-        label,
-        now.toISOString(),
-        now.toISOString(),
-        notified ? now.toISOString() : null,
-      )
+      .bind(crypto.randomUUID(), userId, deviceIdHash, label, now.toISOString(), notified ? now.toISOString() : null)
       .run();
   },
 

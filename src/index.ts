@@ -1,8 +1,7 @@
 // Workers の入口。環境変数はここで 1 回だけ検査し、アプリの合成（src/app.ts の handle）には検査済みの設定と秘密だけを渡す（src/config.ts）
 import { createLogger } from "./infra/log.ts";
 import { handle } from "./app.ts";
-import { loadBindings } from "./config.ts";
-import type { Env } from "./env.ts";
+import { type Env, loadBindings } from "./config.ts";
 import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
 import { cleanupIcons } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
@@ -14,10 +13,9 @@ import { connect } from "cloudflare:sockets";
 export default {
   fetch: (req, env, ctx) => {
     const log = createLogger("http");
-    const loaded = loadBindings(req, env);
-    if (loaded.ok) return handle(req, loaded.bindings, ctx, log);
+    const bindings = loadBindings(env, req);
+    if (bindings) return handle(req, bindings, ctx, log);
     log.emit({ event: "config.invalid" });
-    log.finish();
     // 設定を読めないので HSTS は付けない（BASE_URL が https かどうか分からないため）
     return new Response("エラーが発生しました。時間をおいて、もう一度お試しください。", {
       status: 500,
@@ -33,21 +31,15 @@ export default {
     const log = createLogger("cron");
     if (controller.cron === "23 18 * * *")
       ctx.waitUntil(
-        Promise.all([cleanup(env.DB), cleanupIcons(env.DB, env.ICONS, new Date())])
-          .catch(() => {
-            log.emit({ event: "cleanup.failed" });
-            throw new Error("cleanup.failed");
-          })
-          .finally(() => log.finish()),
+        Promise.all([cleanup(env.DB), cleanupIcons(env.DB, env.ICONS, new Date())]).catch(() => {
+          log.emit({ event: "cleanup.failed" });
+          throw new Error("cleanup.failed");
+        }),
       );
     if (controller.cron === "* * * * *") {
-      const loaded = loadBindings(new Request("https://scheduled.futsal-booking.invalid"), env);
-      if (!loaded.ok) {
-        log.emit({ event: "config.invalid" });
-        log.finish();
-        return;
-      }
-      const { config, secrets } = loaded.bindings;
+      const bindings = loadBindings(env);
+      if (!bindings) return log.emit({ event: "config.invalid" });
+      const { config, secrets } = bindings;
       // お知らせを入れられなくても、ほかのメールは送る
       ctx.waitUntil(
         enqueueReminders(env.DB, config, new Date(controller.scheduledTime))

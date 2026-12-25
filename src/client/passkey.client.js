@@ -1,104 +1,92 @@
-// パスキー（WebAuthn）の登録とログイン。/assets/passkey.js として配信する。
-// パスキーはブラウザの JavaScript API でしか使えないため、この1ファイルだけ読み込みを許可している。
-(() => {
-  "use strict";
-  const supported = typeof window.PublicKeyCredential === "function" && !!navigator.credentials;
-
-  const b64urlToBuf = (s) => {
-    const pad = "=".repeat((4 - (s.length % 4)) % 4);
-    const bin = atob((s + pad).replace(/-/g, "+").replace(/_/g, "/"));
-    return Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer;
-  };
-  const bufToB64url = (buf) => {
-    let bin = "";
-    for (const b of new Uint8Array(buf)) bin += String.fromCharCode(b);
-    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  };
-
+// パスキー（WebAuthn）の登録とログイン。/assets/passkey.js として配信する
+{
+  const supported = typeof globalThis.PublicKeyCredential === "function" && !!navigator.credentials;
   // サービス管理者・施設のスタッフの画面は、会員と別の API を使う（data-api）
-  const base = document.querySelector("[data-passkey][data-api]")?.dataset.api || "/api/auth";
+  const base = document.querySelector("[data-passkey][data-api]")?.dataset.api ?? "/api/auth";
 
+  /** Better Auth の API を呼ぶ。body があれば送る。失敗したら、状態コード（status）とエラーのコード（code）を付けて投げる */
   async function api(path, body) {
-    const res = await fetch(base + path, {
-      method: body ? "POST" : "GET",
-      credentials: "same-origin",
-      headers: body ? { "content-type": "application/json" } : {},
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const res = await fetch(
+      base + path,
+      body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+    );
     const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const err = new Error((data && (data.code || data.message)) || String(res.status));
-      err.status = res.status;
-      err.code = data && data.code;
-      throw err;
-    }
+    if (!res.ok) throw Object.assign(new Error(), { status: res.status, code: data?.code });
     return data;
   }
 
+  // API とは base64url の文字で、ブラウザの認証器とはバイト列でやり取りする
+  const toBuffer = (text) =>
+    Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0)).buffer;
+  const toText = (buffer) =>
+    btoa(String.fromCharCode(...new Uint8Array(buffer)))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
+  const withBuffers = (credentials = []) => credentials.map((c) => ({ ...c, id: toBuffer(c.id) }));
+
+  /**
+   * 認証器の返事を、送る形にする。response は、登録とログインで違う項目。標準の toJSON には任せない（パスワード管理の
+   * 拡張機能が作った返事では、「Illegal invocation」で失敗するものがあるため）
+   */
+  const toJson = (cred, response) => ({
+    id: cred.id,
+    rawId: toText(cred.rawId),
+    type: cred.type,
+    authenticatorAttachment: cred.authenticatorAttachment ?? undefined,
+    clientExtensionResults: cred.getClientExtensionResults(),
+    response: { clientDataJSON: toText(cred.response.clientDataJSON), ...response },
+  });
+
   async function register(name) {
     const opts = await api("/passkey/generate-register-options?name=" + encodeURIComponent(name));
-    const publicKey = {
-      ...opts,
-      challenge: b64urlToBuf(opts.challenge),
-      user: { ...opts.user, id: b64urlToBuf(opts.user.id) },
-      excludeCredentials: (opts.excludeCredentials || []).map((c) => ({ ...c, id: b64urlToBuf(c.id) })),
-    };
-    const cred = await navigator.credentials.create({ publicKey });
-    const r = cred.response;
-    const response = {
-      id: cred.id,
-      rawId: bufToB64url(cred.rawId),
-      type: cred.type,
-      authenticatorAttachment: cred.authenticatorAttachment || undefined,
-      clientExtensionResults: cred.getClientExtensionResults(),
-      response: {
-        clientDataJSON: bufToB64url(r.clientDataJSON),
-        attestationObject: bufToB64url(r.attestationObject),
-        transports: typeof r.getTransports === "function" ? r.getTransports() : [],
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        ...opts,
+        challenge: toBuffer(opts.challenge),
+        user: { ...opts.user, id: toBuffer(opts.user.id) },
+        excludeCredentials: withBuffers(opts.excludeCredentials),
       },
-    };
+    });
+    const response = toJson(cred, {
+      attestationObject: toText(cred.response.attestationObject),
+      transports: cred.response.getTransports?.(),
+    });
     await api("/passkey/verify-registration", { response, name });
   }
 
   async function authenticate() {
     const opts = await api("/passkey/generate-authenticate-options");
-    const publicKey = {
-      ...opts,
-      challenge: b64urlToBuf(opts.challenge),
-      allowCredentials: (opts.allowCredentials || []).map((c) => ({ ...c, id: b64urlToBuf(c.id) })),
-    };
-    const cred = await navigator.credentials.get({ publicKey });
-    const r = cred.response;
-    const response = {
-      id: cred.id,
-      rawId: bufToB64url(cred.rawId),
-      type: cred.type,
-      authenticatorAttachment: cred.authenticatorAttachment || undefined,
-      clientExtensionResults: cred.getClientExtensionResults(),
-      response: {
-        clientDataJSON: bufToB64url(r.clientDataJSON),
-        authenticatorData: bufToB64url(r.authenticatorData),
-        signature: bufToB64url(r.signature),
-        userHandle: r.userHandle ? bufToB64url(r.userHandle) : undefined,
+    const cred = await navigator.credentials.get({
+      publicKey: {
+        ...opts,
+        challenge: toBuffer(opts.challenge),
+        allowCredentials: withBuffers(opts.allowCredentials),
       },
-    };
+    });
+    const { authenticatorData, signature, userHandle } = cred.response;
+    const response = toJson(cred, {
+      authenticatorData: toText(authenticatorData),
+      signature: toText(signature),
+      userHandle: userHandle ? toText(userHandle) : undefined,
+    });
     await api("/passkey/verify-authentication", { response });
   }
 
-  function message(err, mode, failed) {
-    if (err && err.name === "NotAllowedError") return "キャンセルされました。もう一度お試しください。";
-    if (err && err.name === "InvalidStateError") return "この端末には、すでにパスキーが保存されています。";
-    if (err && err.status === 429) return "操作が多すぎます。しばらく待ってからお試しください。";
+  function message({ name, status, code }, mode, failed) {
+    if (name === "NotAllowedError") return "キャンセルされました。もう一度お試しください。";
+    if (name === "InvalidStateError") return "この端末には、すでにパスキーが保存されています。";
+    if (status === 429) return "操作が多すぎます。しばらく待ってからお試しください。";
     // サービス管理者の画面は、ログイン方法が会員と違うので、画面が案内を渡す（data-failed）
     if (failed) return failed;
-    if (err && err.code === "SESSION_NOT_FRESH")
+    if (code === "SESSION_NOT_FRESH")
       return "時間がたったため、もう一度本人確認が必要です。マイページからやり直してください。";
     if (mode === "register") return "保存できませんでした。もう一度お試しください。";
     return "このパスキーではログインできませんでした。ほかの方法でログインしてください。";
   }
 
   for (const box of document.querySelectorAll("[data-passkey]")) {
-    const mode = box.dataset.passkey;
+    const { passkey: mode, name, next, failed } = box.dataset;
     const button = box.querySelector("button");
     const status = box.querySelector(".passkey-status");
     if (!supported) {
@@ -112,13 +100,13 @@
       button.disabled = true;
       status.hidden = true;
       try {
-        if (mode === "register") await register(box.dataset.name || "パスキー");
+        if (mode === "register") await register(name);
         else await authenticate();
-        location.assign(box.dataset.next || "/mypage");
+        location.assign(next);
       } catch (err) {
         // 利用を停止した会員は、ほかのログイン方法と同じ案内（ログイン画面）へ
-        if (err && err.code === "BANNED_USER") return location.assign("/login?error=BANNED_USER");
-        status.textContent = message(err, mode, box.dataset.failed);
+        if (err.code === "BANNED_USER") return location.assign("/login?error=BANNED_USER");
+        status.textContent = message(err, mode, failed);
         status.hidden = false;
         button.disabled = false;
       }
@@ -126,4 +114,4 @@
     // 失敗は run の中で画面に出すので、ここでは待たない
     button.addEventListener("click", () => void run());
   }
-})();
+}

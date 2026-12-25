@@ -1,4 +1,5 @@
--- D1 の構造（Better Auth と、src/infra/schema.ts のテーブル）。設定を変えたら npm run migration:generate で差分のファイルを足す
+-- D1 の構造。Better Auth のテーブルは、設定や src/infra/schema.ts を変えたら npm run migration:generate で差分のファイルを足す。
+-- ほかのテーブルは、このフォルダにだけ書く
 
 -- ---------- 会員（src/infra/auth.ts） ----------
 
@@ -87,15 +88,14 @@ create table "passkey" (
 create index "passkey_userId_idx" on "passkey" ("userId");
 create index "passkey_credentialID_idx" on "passkey" ("credentialID");
 
--- 会員がログインに使った端末
+-- 会員がログインに使った端末（ブラウザ）。新しい端末からのログインの知らせに使う
 create table "knownDevice" (
   "id" text not null primary key,
   "userId" text not null references "user" ("id") on delete cascade,
   "deviceIdHash" text not null,
   "label" text not null,
-  "firstSeenAt" date not null,
   "lastSeenAt" date not null,
-  "notifiedAt" date
+  "notifiedAt" date -- 新しい端末として扱った日時。登録した直後の端末は null
 );
 create index "knownDevice_userId_idx" on "knownDevice" ("userId");
 create index "knownDevice_deviceIdHash_idx" on "knownDevice" ("deviceIdHash");
@@ -119,8 +119,7 @@ END;
 
 -- 回数制限（アプリ側）
 create table "throttle" (
-  "id" text not null primary key,
-  "key" text not null unique,
+  "key" text not null primary key,
   "count" integer not null,
   "windowStart" integer not null,
   "lastAt" integer not null
@@ -134,7 +133,7 @@ create table "rateLimit" (
   "lastRequest" bigint not null
 );
 
--- 送信待ちの通知
+-- 送信待ちのメール（src/infra/notification-outbox.ts）。送り終えるか、送るのをやめる時（expiresAt）が過ぎるまで持つ
 create table "mailOutbox" (
   "id" text not null primary key,
   "to" text not null,
@@ -152,18 +151,19 @@ create table "mailOutbox" (
 create index "mailOutbox_state_idx" on "mailOutbox" ("state");
 create index "mailOutbox_nextAttemptAt_idx" on "mailOutbox" ("nextAttemptAt");
 
--- 操作の記録（src/domain/audit.ts）
+-- 会員・サービス管理者・施設のスタッフの操作の記録（src/domain/audit.ts）。操作した人や対象を消しても残すので、ID は参照（外部キー）に
+-- しない。連絡先・IP アドレスなどの値は入れない
 create table "auditLog" (
   "id" text not null primary key,
   "actorId" text not null,
   "action" text not null,
   "targetId" text not null,
   "createdAt" date not null,
-  "reason" text,
-  "actorType" text not null,
-  "targetType" text not null,
-  "device" text,
-  "detail" text,
+  "reason" text, -- 管理者が入力した操作の理由（会員の連絡先の修正と、利用の停止・再開のとき）
+  "actorType" text not null, -- 操作した人の種類
+  "targetType" text not null, -- 対象の ID が指すもの
+  "device" text, -- 端末名。User-Agent そのものは残さない
+  "detail" text, -- 対象のコートと時間や、前と後の金額（予約と休業のとき）
   "tenantId" text -- どの施設の記録か。施設の操作でなければ null
 );
 create index "auditLog_createdAt_idx" on "auditLog" ("createdAt");

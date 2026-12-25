@@ -14,11 +14,12 @@ export const [MAILING = "", DAILY = ""] = z
 
 /** 決まった時刻の処理 cron を、scheduledTime に動かし、終わるまで待つ */
 export async function runCron({ bindings, context, settle }: App, cron: string, scheduledTime = 0) {
-  const { DB, ICONS, IMAGES } = bindings;
+  const { DB, ICONS, IMAGES, METRICS } = bindings;
   const env = {
     DB,
     ICONS,
     IMAGES,
+    METRICS,
     APP_NAME: "会員",
     BASE_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "x".repeat(32),

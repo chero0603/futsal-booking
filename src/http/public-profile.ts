@@ -10,13 +10,12 @@ import {
 } from "../domain/icon.ts";
 import { z } from "zod";
 import type { C } from "./context.ts";
-import { checkFields, FIELDS } from "./fields.ts";
-import { normalizeField } from "../domain/fields.ts";
+import { FIELDS } from "./fields.ts";
+import { normalized } from "./forms.ts";
 export const profileLimit = ICON_MAX_BYTES + 64 * 1024;
-export const tooBig = "画像が大きすぎます。10MB 以下の画像を選んでください。";
 export const publicForm = z
   .object({
-    username: z.string().optional(),
+    username: normalized(FIELDS.username.rule),
     removeIcon: z.literal("1").optional(),
     icon: z
       .union([z.instanceof(File), z.literal("")])
@@ -24,11 +23,6 @@ export const publicForm = z
       .transform((f) => (f && (f.name || f.size) ? f : undefined)),
   })
   .transform((v) => ({ ...v, icon: v.removeIcon ? undefined : v.icon }));
-/** 送られたユーザーネーム（送られていなければ、今のもの）を整えて確かめる */
-export function publicName(raw: string | undefined, current: string | undefined) {
-  const username = normalizeField("username", raw ?? current);
-  return { username, errors: checkFields([FIELDS.username], { username }) };
-}
 const failed = (message: string, status: 400 | 429 | 503 = 400) => ({ message, status });
 const imagesFailed = (failure: IconFailure) =>
   failure === "broken" ? failed(ICON_BROKEN) : failed(ICON_UNAVAILABLE, 503);
