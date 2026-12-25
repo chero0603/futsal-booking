@@ -60,14 +60,30 @@ test("メールのコードでログインすると、選んだ枠へ戻る。�
     assert.ok(page.text.includes(back));
   }
   assert.equal((await tab.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) })).location, BOOK);
-  // 送り先を忘れたブラウザでは、ログイン画面からやり直す。利用を停止された会員は、ログイン画面で知る。どちらも、枠は忘れない
+  // 送り先を忘れたブラウザでは、選んだ枠へ戻す（本人をまだ確かめていなければ、枠の画面がログイン画面へ移す）。利用を停止された会員は、
+  // ログイン画面で知る。どちらも、枠は忘れない
   const fresh = app.browser();
-  assert.equal((await fresh.get(code)).location, `/login?${NEXT}`);
+  assert.equal((await fresh.get(code)).location, BOOK);
   app.db.exec('UPDATE "user" SET "banned" = 1');
   app.db.exec('DELETE FROM "throttle"');
   await fresh.post(`/login/email?${NEXT}`, { email: TARO });
   const refused = await fresh.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) });
   assert.equal(refused.location, `/login?error=BANNED_USER&${NEXT}`);
+});
+
+test("コードを入れる画面を、ほかのタブで本人を確かめた後に開き直すと、次の画面へ進む。会員でない人でも同じ", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  const next = new URLSearchParams({ next: "/reservations" });
+  for (const email of [TARO, "guest@example.jp"]) {
+    const tab = app.browser();
+    await tab.post(`/login/email?${next}`, { email });
+    const code = `/login/email/code?${next}`;
+    assert.equal((await tab.get(code)).status, 200, "まだなら、コードを入れる画面のまま");
+    await tab.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) });
+    assert.equal((await tab.get(code)).location, "/reservations", email);
+    assert.equal((await tab.get("/reservations")).status, 200, email);
+  }
 });
 
 test("LINE・Google でログインすると、選んだ枠へ戻る。相手の画面でやめても、始められなくても、忘れない", async (t) => {

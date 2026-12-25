@@ -1,0 +1,85 @@
+# アプリ（iPhone・Android）
+
+お客さんの画面を、スマホのアプリで使えるようにしたものです。今は、手元の実機で動かす PoC です（ストアには出していません。名前と ID は仮のもの）。
+
+## 作り
+
+画面・文言・予約の決まりは、Web（`src/`）だけにあります。アプリ（`app/`）は、つなぎ先のサーバーの画面を 3 つのタブに映し、スマホ側の動き（タブ、戻る、通信できないときの画面、ほかのアプリで開くもの）だけを受け持ちます。Expo（React Native）と `react-native-webview` で作っています。
+
+| 直すもの | 直す所 | アプリに出すには |
+| --- | --- | --- |
+| 画面・文言・予約の決まり | `src/`。アプリの中だけ変えるときは、`inApp(c)`（`src/http/in-app.ts`） | サーバーに出すだけ |
+| タブ、戻る、外で開くもの | `app/src/` | 開発用のアプリでは、PC の `npx expo start` から自動で入れ替わる |
+| 名前、ID、許可の文、ネイティブの部品 | `app/app.config.ts`、`app/package.json` | 作り直して、入れ直す |
+
+- **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版>` を付けます。画面の出し分けにだけ使い、権限の判断には使いません（`docs/security.md`）
+- **画面からアプリへの知らせ**: `src/client/app.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです
+- **依存**: `app/` は、直下とは別の `package.json` を持ちます。直下の依存は増えません。検査は、直下の `npm run check` に入っています
+
+## つなぎ先
+
+`app/.env.local`（git に入らない）に書きます。変えたら、`npx expo start` を起動し直します。
+
+| 名前 | 値 |
+| --- | --- |
+| `EXPO_PUBLIC_SERVER_URL` | サーバーのアドレス。無ければ `http://localhost:8787`。http は、開発用のアプリだけで使える |
+| `EAS_BUILD_PROJECT_ID` | Expo のプロジェクトの ID（Android のアプリを作る人だけ） |
+
+## Android で動かす（USB でつなぐ）
+
+PC（Mac か WSL2）に `adb` が要ります。WSL2 では、Windows に [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) を入れ、下の `adb` を `adb.exe` に読み替えます。
+
+1. アプリを、Expo のクラウドで作ります（最初と、ネイティブの部品を変えたとき。[Expo](https://expo.dev/signup) の無料のアカウントが要る）。`app/` のファイルだけが、Expo に送られます
+
+   ```bash
+   cd app
+   npm ci
+   npm run eas -- login
+   npm run eas -- init
+   npm run eas -- build --platform android --profile development
+   ```
+
+   `init` は、プロジェクトの ID を出してから「設定に書けない」という誤りで終わります（ID をリポジトリに残さないため）。その ID を `app/.env.local` に `EAS_BUILD_PROJECT_ID=<ID>` と書いてから、`build` に進みます。
+
+2. スマホの「開発者向けオプション」で USB デバッグをオンにし、つないで入れます
+
+   ```bash
+   adb install <できた APK>     # WSL2: adb.exe install "$(wslpath -w <できた APK>)"
+   adb reverse tcp:8081 tcp:8081
+   adb reverse tcp:8787 tcp:8787
+   ```
+
+   `adb reverse` は、スマホの `localhost` を PC につなぐものです。ケーブルを抜くと消えるので、つなぎ直したらもう一度行います。
+
+3. リポジトリの直下で、サーバーを起動します（`npm run dev`。ダミーの設定で試すなら `PORT=8787 npm run dev:isolated`）
+4. 別の端末で `cd app && npx expo start --localhost` を起動し、スマホのアプリを開いて、`http://localhost:8081` を入れます（2 回目からは一覧に出る）
+
+## iPhone で動かす（Mac でつなぐ）
+
+Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足します（無料のものでよい）。iPhone（iOS 16.4 以上）は、USB でつないで信頼し、「設定 → プライバシーとセキュリティ → デベロッパモード」をオンにします。
+
+1. リポジトリの直下で `npm run dev` を起動し、出てきた「iPhone 等」のアドレスを `app/.env.local` に `EXPO_PUBLIC_SERVER_URL=http://<Mac の名前>.local:8787` と書きます。iPhone と Mac は、同じ Wi-Fi につなぎます
+2. アプリを作って入れます（最初と、ネイティブの部品を変えたとき）
+
+   ```bash
+   cd app
+   npm ci
+   npx expo run:ios --device
+   ```
+
+   署名の証明書が無いと言われたら、`npx expo prebuild --platform ios` の後、`app/ios/app.xcworkspace` を Xcode で開き、「Signing & Capabilities」の Team で自分の Personal Team を選んで、もう一度行います。
+
+3. iPhone の「設定 → 一般 → VPN とデバイス管理」で、自分の Apple ID を信頼してから開きます
+4. 次からは、`cd app && npx expo start`（`--localhost` は付けない）でつながります
+
+無料の Apple ID で入れたアプリは、7 日で開けなくなります。2 をもう一度行います。
+
+## うまくいかないとき
+
+| 起きること | 直し方 |
+| --- | --- |
+| Android で「通信できません」と出る、開発サーバーにつながらない | `adb reverse` の 2 行をもう一度行う。`npx expo start` に `--localhost` を付ける |
+| フォームを送ると断られる | つなぎ先と、サーバーのアドレスをそろえる。`localhost` の代わりに `127.0.0.1` と書くか、スマホ側と PC 側でポートを変えると、他サイトからの送信とみなして断る |
+| Android で、許可したのに現在地が使えない、許可の窓が出ない | 「おおよその位置情報」では使えない（WebView の決まり）。スマホの設定で「正確な位置情報」をオンにする |
+| iPhone で現在地が使えない | https でないと使えない。手元の http では試せない |
+| iPhone で、ID を登録できないと言われる | `app/app.config.ts` の `bundleIdentifier` を、ほかと重ならないものに変える |

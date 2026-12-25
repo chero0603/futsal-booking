@@ -50,7 +50,7 @@ test("CI の検査と秘密の値の検査は、kit.config.json の commands.che
   assert.equal(scriptOf(ciCommand("Check code and tests", "check")), "check");
   assert.equal(scriptOf(ciCommand("Check secrets", "secrets")), "check:secrets");
   // CI は依存を lockfile のとおりに入れ直す（手元の commands.install は、要るときだけ npm ci する）
-  assert.equal(ciCommand("Install dependencies", "ciInstall"), "npm ci");
+  assert.equal(ciCommand("Install dependencies", "ciInstall"), "npm ci && npm ci --prefix app");
   assert.deepEqual(
     ciSteps.map((s) => s.name),
     ["Install dependencies", "Check code and tests", "Check secrets"],

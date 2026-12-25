@@ -1,0 +1,16 @@
+// つなぎ先のサーバー（docs/app.md「つなぎ先」）
+
+/** 設定が無いときのつなぎ先。Android は、USB でつないだ PC のサーバーに、このアドレスで届く（adb reverse） */
+const DEFAULT = "http://localhost:8787";
+
+/** 設定（EXPO_PUBLIC_SERVER_URL）を読む。暗号化しない http は、開発用のアプリ（isDev）だけで使える */
+export function readServer(value: string | undefined, isDev: boolean): string {
+  const text = value || DEFAULT;
+  const { origin, protocol, href } = URL.canParse(text) ? new URL(text) : { origin: "", protocol: "", href: "" };
+  const isAllowed = protocol === "https:" || (isDev && protocol === "http:");
+  if (!isAllowed || href !== `${origin}/`)
+    throw new Error(
+      `EXPO_PUBLIC_SERVER_URL を、つなぎ先のアドレスだけ（例: https://example.com）にしてください。http は、開発用のアプリだけで使えます。`,
+    );
+  return origin;
+}
