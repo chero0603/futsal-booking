@@ -178,6 +178,22 @@ await step(
   },
 );
 
+await step(
+  "予約の一覧の「店頭の QR で受付」を押すと、QR を読む頼みが、アプリに届く。会員にも、会員でない人にも出て、ブラウザでは出ない",
+  async () => {
+    const SCAN = "店頭の QR で受付";
+    for (const page of [guest, member]) {
+      await page.goto(`${B}/reservations`);
+      await arrive(page, "/reservations", "予約の一覧");
+      told.length = 0;
+      await press(page, SCAN);
+      assert.deepEqual(told, [{ type: "scan" }]);
+    }
+    const { status, text } = await safari.get("/reservations");
+    assert.deepEqual([status, text.includes(SCAN)], [200, false]);
+  },
+);
+
 await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
   const page = await open();
   await page.goto(`${B}/login`);

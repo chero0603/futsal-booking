@@ -12,7 +12,6 @@ const config: ExpoConfig = {
     infoPlist: {
       // 共有の画面や、予定を足す画面など、iPhone が出す画面の言葉
       CFBundleDevelopmentRegion: "ja",
-      NSCameraUsageDescription: "アイコンにする写真を撮るために使います。",
       NSLocalNetworkUsageDescription: "開発用のパソコンにつなぐために使います。",
       NSLocationWhenInUseUsageDescription: "現在地の近くの施設をさがすために使います。",
     },
@@ -30,6 +29,14 @@ const config: ExpoConfig = {
     // 画面の一覧（開発用）を、アプリに入れない
     ["expo-router", { sitemap: false }],
     ["expo-calendar", { calendarPermission: "予約の日時を、カレンダーに足します。", remindersPermission: false }],
+    [
+      "expo-camera",
+      {
+        cameraPermission: "店頭の QR を読んで受付をするときと、アイコンにする写真を撮るときに使います。",
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      },
+    ],
   ],
   // Expo のプロジェクトの ID（docs/app.md）。Expo のビルドのサーバーは、同じ名前の環境変数を自分で入れる
   extra: { eas: { projectId: process.env.EAS_BUILD_PROJECT_ID } },

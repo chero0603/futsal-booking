@@ -376,6 +376,25 @@ test("アプリの「カレンダーに追加」では、ファイルの代わ�
   }
 });
 
+test("アプリの予約の一覧には、会員にも、会員でない人にも、店頭の QR を読むボタンが出る。ブラウザでは出ない。予約できた後の案内も、それに合わせる", async (t) => {
+  const app = umi(t);
+  addMember(app);
+  const [member, guest] = [app.browser(), app.browser()];
+  await signIn(app, member);
+  await signIn(app, guest, "jiro@example.jp");
+  const scan = `<button type="button" class="btn" data-app='{"type":"scan"}'>店頭の QR で受付</button>`;
+  for (const tab of [member, guest])
+    for (const path of ["/reservations", "/reservations?view=past"]) {
+      const { browser, app: inside } = await both(tab, () => tab.get(path));
+      assert.deepEqual([browser.status, inside.status], [200, 200]);
+      assert.deepEqual([browser.text.includes("店頭の QR"), inside.text.includes(scan)], [false, true], path);
+    }
+  const booked = await book(member);
+  const { browser, app: inside } = await both(member, () => member.get(booked));
+  assert.match(browser.text, /<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。<\/p>/);
+  assert.match(inside.text, /QR があれば、予約の一覧の「店頭の QR で受付」で読んで受付できます。<\/p>/);
+});
+
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {
   const { app } = await signedIn(t);
   // 会員の最初の端末は知らせない（docs/rules.md「新しい端末の通知」）
