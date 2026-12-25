@@ -351,10 +351,9 @@ test("操作の記録の書き込みが失敗しても、作った招待のメ�
   await tab.post(`${STAFFING}/invite`, { email: NEWCOMER, role: "member" }).catch(() => undefined);
   await app.settle();
   assert.equal(app.db.prepare('SELECT 1 FROM "tenantInvitation" WHERE "email" = ?').all(NEWCOMER).length, 1);
-  assert.ok(
-    app.mails().some((m) => m.to === NEWCOMER && /施設の担当者への招待/.test(m.subject)),
-    "招待のメールが送られている",
-  );
+  const mail = app.mails().find(({ to }) => to === NEWCOMER);
+  assert.equal(mail?.subject, "【テスト会員】施設の担当者への招待");
+  assert.match(mail.text, /「うみ」の担当者に招待されました。/);
 });
 
 test("スタッフの操作は、スタッフの操作として、対象の種類と端末名つきで記録する", async (t) => {

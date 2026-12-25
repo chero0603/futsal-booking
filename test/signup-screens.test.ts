@@ -87,7 +87,8 @@ for (const [method, data] of [
 ] as const) {
   test(`${method} での登録で必ず入れるのは、確かめたメールアドレスとユーザーネームだけ。お名前・読み・電話番号が無いまま、マイページを使える`, async (t) => {
     const { app, tab } = await signingUp(t, data);
-    const { text } = await tab.get("/signup");
+    const page = await tab.get("/signup");
+    const { text } = page;
     const email = "email" in data ? [] : ["email"];
     const names = (pattern: RegExp) => [...text.matchAll(pattern)].map((m) => m[1]);
     assert.deepEqual(names(/<input [^>]*?name="([^"]+)"/g), [...email, "username", "icon"], "聞く項目");
@@ -99,6 +100,8 @@ for (const [method, data] of [
         ? /入力したメールアドレスに、確認コードを送ります。<\/p>/
         : /ユーザーネームを入力してください。<\/p>/,
     );
+    const next = email.length ? "確認コードを送る" : "登録する";
+    assert.deepEqual(screen(page).actions, [`/signup ${next}`, "/signup/cancel 登録をやめる"]);
     const form = email.length ? { ...FORM, email: NEW } : FORM;
     let done = await tab.post("/signup", form);
     if (email.length) done = await tab.post("/signup/verify", { otp: lastCode(app) });

@@ -168,16 +168,26 @@ test("メールアドレスでのログイン: Turnstile を通らなければ�
   assert.deepEqual([sent.length, app.mails().length], [2, count]);
 });
 
-test("メールアドレスでのログイン: コードを送れなければ、入力したアドレスを確かめてもらい、ログに出す", async (t) => {
+test("メールアドレスでのログイン: コードを送れなければ、入力したアドレスを確かめてもらい、ログに出す。再送なら、時間をおいてもらう", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
-  const app = startApp(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
-  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 500 }));
+  const app = startAt(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status }));
+  const waiting = app.browser();
+  assert.equal((await waiting.post("/login/email", { email: "jiro@example.jp" })).location, "/login/email/code");
+  status = 500;
   const page = screen(await app.browser().post("/login/email", { email: TARO }));
   assert.deepEqual(
     [page.status, page.errors, page.values],
     [400, { email: "コードを送れませんでした。メールアドレスを確かめて、もう一度お試しください。" }, { email: TARO }],
   );
   assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes("code.send_failed")));
+  t.mock.timers.setTime(T0 + 31_000);
+  const again = screen(await waiting.post("/login/email/resend"));
+  assert.deepEqual(
+    [again.status, again.pageErrors],
+    [400, ["コードを送れませんでした。時間をおいて、もう一度お試しください。"]],
+  );
 });
 
 test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 秒待つ。早ければ前のコードを使ってもらう", async (t) => {

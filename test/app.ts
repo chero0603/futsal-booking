@@ -61,18 +61,24 @@ function assertSafe({ headers }: Response, secure: boolean, personal: string[]) 
 /** 送信方法 console が出すメール */
 const MAIL = /^\[mail\] to=(.*)\n\[mail\] subject=(.*)\n([\s\S]*)$/;
 
-/** ターミナルに出すもの（1 回ごと）を控える。メールの出る log のほかは、そのまま出す（テストが先に差し替えていれば、それに渡す） */
-function terminal(t: TestContext) {
-  const printed: string[] = [];
-  for (const method of ["log", "info", "warn", "error", "debug"] as const) {
-    const print = console[method];
-    t.mock.method(console, method, (...args: unknown[]) => {
-      printed.push(format(...args));
-      if (method !== "log") print(...args);
-    });
-  }
-  return printed;
-}
+/** 動いているアプリごとの、ターミナルに出したもの（1 回ごと） */
+const terminals = new Set<string[]>();
+const { log } = console;
+/**
+ * ターミナルに出すものを、terminals に控える。console を 1 回だけ包むので、テストが console.error などを差し替えても、差し替えたものを
+ * 呼んでから控える。アプリが動いている間は、メールの出る log を、画面には出さない
+ */
+globalThis.console = new Proxy(console, {
+  get: (target, name): unknown => {
+    const method = (["log", "info", "warn", "error", "debug"] as const).find((known) => known === name);
+    if (!method) return Reflect.get(target, name);
+    const print = target[method];
+    return (...args: unknown[]) => {
+      if (print !== log || !terminals.size) print(...args);
+      for (const printed of terminals) printed.push(format(...args));
+    };
+  },
+});
 
 export type App = ReturnType<typeof startApp>;
 
@@ -87,7 +93,8 @@ export function startApp(
   const { db, hook, binding } = memoryD1();
   const r2 = memoryR2();
   const images = fakeImages(over.images);
-  const printed = terminal(t);
+  const printed: string[] = [];
+  terminals.add(printed);
   const points: AnalyticsEngineDataPoint[] = [];
   const metricFaults = { write: false };
   const bindings: Bindings = {
@@ -116,15 +123,20 @@ export function startApp(
       const m = MAIL.exec(text);
       return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
     });
-  /** 会員の連絡先と、送ったメールの宛先・確認コード */
-  const personal = () =>
-    [
+  const known = new Set<string>();
+  /** 会員の連絡先と、送ったメールの宛先・確認コード。変える前と消す前の値も残るように、集めた分に足していく */
+  const personal = () => {
+    const now = [
       ...rowsOf({ db }, "user", "email", "phoneNumber").flat(),
       ...mails().flatMap(({ to, subject }) => [to, /\d{6}/.exec(subject)?.[0]]),
-    ].flatMap((v) => (v ? [String(v).toLowerCase()] : []));
+    ];
+    for (const value of now) if (value) known.add(String(value).toLowerCase());
+    return [...known];
+  };
   t.after(() => {
-    const log = printed.filter((text) => !MAIL.test(text)).join("\n");
-    assert.deepEqual(shownIn(log, personal()), [], "ログに出ている");
+    terminals.delete(printed);
+    const lines = printed.filter((text) => !MAIL.test(text)).join("\n");
+    assert.deepEqual(shownIn(lines, personal()), [], "ログに出ている");
   });
   const background: Promise<unknown>[] = [];
   const context = z.custom<ExecutionContext>().parse({
@@ -155,6 +167,7 @@ export function startApp(
     /** ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe で確かめる */
     browser: (origin = new URL(bindings.config.baseUrl).origin) =>
       browser(origin, async (req) => {
+        personal();
         const res = await handle(req, bindings, context, createLogger("http"));
         assertSafe(res, bindings.config.secure, personal());
         return res;

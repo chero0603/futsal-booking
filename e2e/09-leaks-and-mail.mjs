@@ -7,7 +7,7 @@ import { ENV_FILE, PERSIST, log, q, resetThrottle, restartDev } from "./harness.
 import { Client, UA, codeOf, logWithoutMails, mails, startSmtpServer, step } from "./helpers.mjs";
 
 await step("wrangler のログに、会員のメールアドレス・電話番号・確認コードが出ない", async () => {
-  // 今の会員の値に加え、途中で変わった値・退会した会員の値も見る（メールを送ったアドレス）
+  // 今の会員の値と、メールを送ったアドレス（変える前と、退会した会員のものも）を見る。変える前の電話番号は、単体テスト（test/app.ts）が見る
   const secrets = new Set();
   for (const m of q('SELECT "email", "phoneNumber" FROM "user"')) {
     secrets.add(m.email.toLowerCase());

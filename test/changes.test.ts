@@ -286,11 +286,20 @@ test("お客様情報の変更: アドレスが確認済みでなければ、知
   assert.deepEqual(app.mails(), []);
 });
 
-test("お客様情報の変更: ほかの会員の電話番号は、登録せずに知らせ、整えた番号を戻す", async (t) => {
-  const { app, tab } = await signedIn(t, { phoneNumber: null });
+test("お客様情報の変更: ほかの会員の電話番号は、登録せずに、お問い合わせ先と一緒に知らせ、整えた番号を戻す", async (t) => {
+  const { app, tab } = await signedIn(
+    t,
+    { phoneNumber: null },
+    { config: { supportUrl: "mailto:support@example.jp" } },
+  );
   addOther(app);
-  const page = screen(await saveCustomer(tab, { ...FORM, phone: "090-3333-4444" }));
+  const res = await saveCustomer(tab, { ...FORM, phone: "090-3333-4444" });
+  const page = screen(res);
   assert.deepEqual([page.status, page.errors], [400, { phone: TAKEN_PHONE }]);
+  assert.match(
+    res.text,
+    /<p class="field-help">心当たりが無い場合（番号を新しく契約したときなど）は、<a href="mailto:support@example\.jp">お問い合わせください<\/a><\/p>/,
+  );
   assert.partialDeepStrictEqual(page.values, { ...SHOWN, phone: "09033334444" });
   assert.deepEqual(rows(app, "user", "familyName", "phoneNumber"), [
     ["山田", null],

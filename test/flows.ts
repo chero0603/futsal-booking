@@ -288,9 +288,21 @@ export function button(tab: Tab, html: string, label: string, target = "") {
 export const press = async (tab: Tab, page: string, label: string, target?: string) =>
   button(tab, (await tab.get(page)).text, label, target)();
 
-/** 画面の中身。題名・見出し・知らせ・欄の値と誤り・押せる操作（フォームの送り先とボタン、ボタンの形のリンク） */
+/** ブラウザ標準の検査が働く欄。日付の欄は除く（書きかけの日付は、ブラウザが止めないと、空のまま送られる） */
+const CHECKED_BY_BROWSER = /<input [^>]*(?:type="(?:email|url|number)"| (?:required|pattern|min|max|minlength)\b)/;
+
+/**
+ * 画面の中身。題名・見出し・知らせ・欄の値と誤り・押せる操作（フォームの送り先とボタン、ボタンの形のリンク）。どの画面でも、欄の誤りは、
+ * 上の一覧（欄へのリンク）と欄のそばの両方に同じ文で出て、ブラウザ標準の検査は使わない（docs/rules.md）
+ */
 export function screen(res: Res) {
   const html = res.text;
+  const errors = table(all(html, /id="([\w-]+)-error">(.*?)<\/p>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")]));
+  const [summary = ""] = /data-error-summary>.*?<\/ul>/s.exec(html) ?? [];
+  const listed = table(all(summary, /<a href="#([\w-]+)">(.*?)<\/a>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")]));
+  assert.deepEqual(listed, errors, "上の一覧と、欄のそばの誤り");
+  for (const [form = ""] of all(html, /<form(?![^>]* novalidate)[^>]*>.*?<\/form>/gs))
+    assert.doesNotMatch(form, CHECKED_BY_BROWSER, "ブラウザ標準の検査は使わない");
   return {
     status: res.status,
     title: text(/<title>(.*)｜テスト会員<\/title>/.exec(html)?.[1] ?? ""),
@@ -302,7 +314,7 @@ export function screen(res: Res) {
     pageErrors: all(html, /<li>(?!<a)([^<]+)(.*?)<\/li>/g)
       .filter((m) => html.indexOf("data-error-summary") >= 0 && m.index < html.indexOf("<form"))
       .map((m) => text(m[0])),
-    errors: table(all(html, /id="([\w-]+)-error">(.*?)<\/p>/g).map((m) => [m[1] ?? "", text(m[2] ?? "")])),
+    errors,
     values: table(
       all(html, /<input id="([\w-]+)"(?! type="range")[^>]* value="([^"]*)"/g).map((m) => [
         m[1] ?? "",

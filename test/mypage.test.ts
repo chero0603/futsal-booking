@@ -323,6 +323,8 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   const { app, tab } = await signedIn(t);
   addAccount(app, "line");
   addPasskey(app, "p1");
+  const seen = new Date(T0).toISOString();
+  app.db.prepare('INSERT INTO "knownDevice" VALUES (?, ?, ?, ?, ?, ?)').run("d1", "u1", "hash", "iPhone", seen, seen);
   tab.cookies.set("mdev", "device");
   const page = await tab.get("/account/delete");
   assert.deepEqual([screen(page).title, screen(page).heading], ["退会する", "退会する"]);
@@ -333,7 +335,8 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
     /<p>退会すると、会員情報・登録したログイン方法・ログイン中の端末の記録をすべて削除します。<\/p>,?<p>予約した施設からも、[^<]*<\/p>,?<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/,
   );
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
-  for (const table of ["user", "session", "account", "passkey"]) assert.deepEqual(rows(app, table, "id"), [], table);
+  for (const table of ["user", "session", "account", "passkey", "knownDevice"])
+    assert.deepEqual(rows(app, table, "id"), [], table);
   assert.deepEqual(
     [...tab.cookies.keys()].filter((k) => k === "mdev" || k.endsWith("session_token")),
     [],

@@ -387,7 +387,9 @@ for (const role of ["owner", "admin"])
     assert.match(page, /担当者と外部スタッフは、参加した日か、[^<]*90 日で止まります。/);
 
     assert.equal(await act("/invite", { email: EXTERNAL, role: "external" }), "invited");
-    assert.equal(app.mails().at(-1)?.subject, "【テスト会員】施設の外部スタッフへの招待");
+    const mail = app.mails().at(-1);
+    assert.equal(mail?.subject, "【テスト会員】施設の外部スタッフへの招待");
+    assert.match(mail.text, /「うみ」の外部スタッフに招待されました。/);
     const [first] = rows(app, "tenantInvitation", "id", "role");
     assert.deepEqual(first?.[1], "external");
     assert.match((await tab.get(STAFFING)).text, /gaibu@example\.jp<span class="tag">外部スタッフ<\/span>/);
