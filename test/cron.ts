@@ -12,18 +12,19 @@ export const [MAILING = "", DAILY = ""] = z
     ),
   );
 
-/** 決まった時刻の処理 cron を、scheduledTime に動かし、終わるまで待つ */
+/** 決まった時刻の処理 cron を、アプリと同じ設定で、scheduledTime に動かし、終わるまで待つ */
 export async function runCron({ bindings, context, settle }: App, cron: string, scheduledTime = 0) {
-  const { DB, ICONS, IMAGES, METRICS } = bindings;
+  const { DB, ICONS, IMAGES, METRICS, config } = bindings;
   const env = {
     DB,
     ICONS,
     IMAGES,
     METRICS,
-    APP_NAME: "会員",
-    BASE_URL: "http://localhost:8787",
+    APP_NAME: config.appName,
+    BASE_URL: config.baseUrl,
     BETTER_AUTH_SECRET: "x".repeat(32),
-    MAIL_TRANSPORT: "console",
+    MAIL_TRANSPORT: config.mail.transport,
+    PUSH_TRANSPORT: config.push,
   };
   worker.scheduled({ scheduledTime, cron, noRetry: () => {} }, env, context);
   await settle();

@@ -15,6 +15,7 @@
 - **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版>` を付けます。画面の出し分けにだけ使い、権限の判断には使いません（`docs/security.md`）
 - **画面からアプリへの知らせと頼み**: `src/client/app.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです。スマホの機能を使うボタンには、頼みの中身を `data-app` に書きます
 - **依存**: `app/` は、直下とは別の `package.json` を持ちます。直下の依存は増えません。検査は、直下の `npm run check` に入っています
+- **通知**: いつ、だれに、何を送るかは、サーバーが決めます（`src/infra/notification-outbox.ts`、`src/domain/push.ts`）。アプリは、スマホの許可を求めて、送り先の番号を画面に渡し（`app/src/push.ts`）、通知を押したときに、その画面をタブに開きます（`app/src/app/_layout.tsx`。アプリを閉じていたときは `app/src/app/+native-intent.ts`。開ける画面は `app/src/links.ts` の `linkOf`）
 
 ## つなぎ先
 
@@ -68,6 +69,8 @@ Google の Firebase と Expo に、人が 1 回だけ設定します。しなく
 2. Firebase の「プロジェクトの設定」の「サービス アカウント」で、秘密鍵（JSON）を作り、リポジトリの外に保存します。`npm run eas -- credentials` で、Android、Google Service Account、「Manage your Google Service Account Key for Push Notifications (FCM V1)」、「Set up a Google Service Account Key for Push Notifications (FCM V1)」の順に選び、「Path to Google Service Account file」に、そのファイルの場所を入れます。登録したら、手元のファイルは消します
 3. 「Android で動かす」の 1 の `build` をもう一度行って、入れ直します
 
+手元のサーバーから送るには、秘密の値のファイル（`docs/setup.md`「秘密の値の置き場所」）に `PUSH_TRANSPORT=expo` と書いて、`npm run dev` を起動し直します。アプリのマイページで受け取る設定にしてから、ブラウザで施設のスタッフとしてログインし、その会員の予約を直すと届きます。見本の値の `console` と、`npm run dev:isolated` では、送らずに、ターミナルに `[push]` の行だけが出ます。
+
 iPhone のアプリには、通知のボタンを出しません。無料の Apple ID で入れたアプリは、通知を受け取れないためです。Apple の開発者登録をしたら、`app/app.config.ts` の `enableRemoteNotifications: false` を消し、`src/http/in-app.ts` の `canPush` に iPhone を足して、入れ直します。
 
 ## iPhone で動かす（Mac でつなぐ）
@@ -99,6 +102,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 | 店頭の QR を読むと「受付の QR ではありません」と出る | 手元のサーバーでは、スタッフの画面を開いたアドレスが QR に入る。「受付の QR」を、アプリのつなぎ先と同じアドレスで開く |
 | マイページや予約でエラーになり、サーバーのターミナルに `no such table` か `no such column`・`has no column named` と出る | 手元のデータベースが、前の版で作ったもの。サーバーを止め、リポジトリの直下の `.wrangler/state`（`npm run dev:isolated` なら `.wrangler/isolated`）を消して、起動し直す（手元のデータは消える） |
 | Android で「通知を受け取れるようにできませんでした」と出る | 通信できないか、「Android で通知を受け取る」の設定が入っていない |
+| Android に、通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った。どちらも出なければ、「Android で通知を受け取る」の 2 の鍵と、スマホの設定の、このアプリの通知を確かめる |
 | Android で、アイコンの画像を選ぶときに「カメラ」が出ない | カメラを許可する前は、画像の一覧からだけ選べる（WebView の決まり）。「店頭の QR で受付」でカメラを許可すると出る |
 | Android で、許可したのに現在地が使えない、許可の窓が出ない | 「おおよその位置情報」では使えない（WebView の決まり）。スマホの設定で「正確な位置情報」をオンにする |
 | iPhone の iOS 16 で「このスマホのカレンダー」が開かない | iOS 17 から使える。「Google カレンダー」を選ぶ |

@@ -11,8 +11,10 @@ export const suites = {
       [basename(file, ".ts")],
     ]),
   ),
+  "src/domain/booking-mail.ts": ["booking-mail", "push-text"],
   "src/domain/fields.ts": ["fields", "kana", "phone", "field-rules"],
   "src/domain/member.ts": ["member", "mail"],
+  "src/domain/push.ts": ["push-text"],
   "kit/gate.ts": ["verify-gate", "merge-gate"],
 };
 

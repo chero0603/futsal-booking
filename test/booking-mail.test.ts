@@ -1,4 +1,5 @@
-// 予約のメールの文（src/domain/booking-mail.ts）。リンクを入れない決まりは、ほかのメールと同じ（test/mail.test.ts）
+// 予約のメールの文（src/domain/booking-mail.ts）。リンクを入れない決まりは、ほかのメールと同じ（test/mail.test.ts）。いっしょに送る通知の
+// 内容は test/push-text.test.ts
 import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BookingContent } from "../src/domain/booking.ts";
@@ -7,6 +8,7 @@ import {
   canceledMail,
   changedMail,
   eventCanceledMail,
+  type Notice,
   openedMail,
   remindMail,
 } from "../src/domain/booking-mail.ts";
@@ -31,7 +33,12 @@ const booking = (over: Partial<typeof FACILITY & { court: string }> = {}) => ({
   ...over,
 });
 /** イベントの申し込み */
-const ENTRY = { to: "taro@example.jp", ...FACILITY, event: "エンジョイ個サル（2人）" };
+const ENTRY = {
+  to: "taro@example.jp",
+  ...FACILITY,
+  event: "エンジョイ個サル",
+  entered: "エンジョイ個サル（2人）",
+};
 
 test("予約の確認のメール: 施設・日時・コート・料金・受付番号・キャンセル料と、変えたいときの連絡先を書く", () => {
   const fees = [
@@ -97,12 +104,15 @@ test("イベントの申し込みの確認と取り消しのメール: コート
   );
 });
 
-/** 全員に同じ文で送るメール */
-const NOTICE = MAIL.omit({ to: true });
-const EVENT = { ...FACILITY, event: "エンジョイ個サル" };
+/** 全員に同じ文で送るメールの、件名と本文 */
+function written(notice: Notice) {
+  const { subject, text } = shaped(MAIL.omit({ to: true }), notice);
+  return { subject, text };
+}
+const EVENT = { ...FACILITY, event: "エンジョイ個サル", path: "/f/minato/events/e1" };
 
 test("イベントを中止したときのメール: 中止したイベントと、申し込みかキャンセル待ちが、費用なしで終わったことを書く", () => {
-  const mail = (to: "entered" | "waiting") => shaped(NOTICE, eventCanceledMail(config, EVENT, FRIDAY, to));
+  const mail = (to: "entered" | "waiting") => written(eventCanceledMail(config, EVENT, FRIDAY, to));
   const text = (ended: string) =>
     "みなとフットサルが、次のイベントを中止しました。\n\n" +
     `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n${ended}\n` +
@@ -120,7 +130,7 @@ test("イベントを中止したときのメール: 中止したイベントと
 
 test("空きが出たときのメール: イベントと、空いた人数を書く所（数は、送信待ちに入れるときに決まる）、先着順であることを書く", () => {
   const mail = (type: Parameters<typeof openedMail>[2]["type"]) =>
-    shaped(NOTICE, openedMail(config, EVENT, { ...FRIDAY, type }));
+    written(openedMail(config, EVENT, { ...FRIDAY, type }));
   const text = (left: string) =>
     "みなとフットサルの、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n" +
     `日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n空いた人数：${left}\n\n` +
@@ -219,7 +229,7 @@ test("前の日のお知らせのメール: 施設・日時・コート・受付
 });
 
 test("前の日のお知らせのメール: イベントの申し込みなら、コートの代わりに、イベントの名前と人数を書く", () => {
-  const cup = { ...ENTRY, event: "冬のカップ（1チーム）", access: "" };
+  const cup = { ...ENTRY, event: "冬のカップ", entered: "冬のカップ（1チーム）", access: "" };
   const booked = { ...FRIDAY, price: 24000, fees: [] };
   const { subject, text } = shaped(MAIL, remindMail(config, cup, booked, timeOf("2026-12-24", 18 * 60)));
   assert.equal(subject, "【テスト会員】明日の予約のお知らせ（12月25日 19:00から）");
@@ -243,10 +253,10 @@ test("施設やお客さんがリンクを書いていても、どのメール�
   const plain: BookingContent = { ...FRIDAY, court: "", kind: "", price: 0, teamName: "", memo: "" };
   const changed = (over: Partial<BookingContent>) =>
     changedMail(config, booking(), "12345678", plain, { ...plain, ...over }) ?? { text: "送らない" };
-  const event = { ...FACILITY, event: LINKED };
+  const event = { ...EVENT, event: LINKED };
   const mails = [
     bookedMail(config, booking({ court: LINKED }), [{ ...FRIDAY, price: 0 }], []),
-    bookedMail(config, { ...ENTRY, event: LINKED }, [{ ...FRIDAY, price: 0 }], []),
+    bookedMail(config, { ...ENTRY, entered: LINKED }, [{ ...FRIDAY, price: 0 }], []),
     changed({ court: LINKED }),
     changed({ kind: LINKED }),
     changed({ teamName: LINKED }),
@@ -255,7 +265,7 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     eventCanceledMail(config, event, FRIDAY, "waiting"),
     openedMail(config, event, { ...FRIDAY, type: "pickup" }),
     reminder({ access: LINKED }),
-    remindMail(config, { ...ENTRY, event: LINKED, access: "" }, { ...FRIDAY, price: 0, fees: [] }, FRIDAY.startAt),
+    remindMail(config, { ...ENTRY, entered: LINKED, access: "" }, { ...FRIDAY, price: 0, fees: [] }, FRIDAY.startAt),
   ];
   for (const mail of mails) {
     const text = textOf(mail);

@@ -8,6 +8,7 @@ import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
 import { memoryD1 } from "./d1.ts";
+import { mailOnly } from "./helpers.ts";
 
 const MINUTE = 60_000;
 const START = Date.parse("2026-12-17T00:00:00.000Z");
@@ -32,7 +33,7 @@ async function queued() {
     events,
     run: (at: number, send: () => Promise<void> = async () => deliver(mail)) => {
       mock.timers.setTime(START + at * MINUTE);
-      return dispatch(binding, send, createLogger("cron", write));
+      return dispatch(binding, mailOnly(send), createLogger("cron", write));
     },
     rows: () => db.prepare('SELECT * FROM "mailOutbox"').all().length,
     /** 毎日の掃除を、入れてから hour 時間の後に動かす */

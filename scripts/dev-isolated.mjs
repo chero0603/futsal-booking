@@ -5,7 +5,7 @@
 //   --env-file で渡す。scripts/isolated-env.mjs）
 // - 別ポート（OS が選ぶ空いているポート。URL は起動時に出す）・別の保存先（.wrangler/isolated）を使うので、
 //   npm run dev のデータに触れない
-// - メールは送らず、確認コードはこのターミナルに出る
+// - メールとスマホの通知は送らず、中身（確認コードなど）はこのターミナルに出る
 // - このマシンからだけ開ける（127.0.0.1）
 // LINE・Google はダミー値なので、ボタンは出るがログインはできない。
 import { spawn, spawnSync } from "node:child_process";

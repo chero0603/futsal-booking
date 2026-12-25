@@ -21,27 +21,23 @@ export function freePort() {
 }
 
 /**
- * dir に isolated.env を作り、そのパスを返す。
- * keep が true で、すでにあれば作り直さない（起動のたびにログインが切れないようにする）。ポートが変わることがあるので、
- * BASE_URL だけは今の値にする
+ * dir に isolated.env を作り、そのパスを返す。keep が true で、すでにあれば、その BETTER_AUTH_SECRET を使い続ける（起動のたびに
+ * ログインが切れないようにする）。ほかの値は、いつも今のものにする
  */
 export function writeIsolatedEnv(dir, baseUrl, { keep = false } = {}) {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "isolated.env");
-  if (keep && existsSync(file)) {
-    const text = readFileSync(file, "utf8");
-    const next = text.replace(/^BASE_URL=.*$/m, `BASE_URL=${baseUrl}`);
-    if (next !== text) writeFileSync(file, next);
-    return file;
-  }
+  const before = keep && existsSync(file) ? readFileSync(file, "utf8") : "";
+  const secret = /^BETTER_AUTH_SECRET=(.+)$/m.exec(before)?.[1] ?? randomBytes(32).toString("base64");
   writeFileSync(
     file,
     [
       `BASE_URL=${baseUrl}`,
-      `BETTER_AUTH_SECRET=${randomBytes(32).toString("base64")}`,
-      // メールは送らず、ターミナルに出す
+      `BETTER_AUTH_SECRET=${secret}`,
+      // メールとスマホの通知は送らず、ターミナルに出す
       "MAIL_TRANSPORT=console",
       "MAIL_FROM=no-reply@example.jp",
+      "PUSH_TRANSPORT=console",
       // 転送先URLの確認だけに使うダミー値
       "LINE_CHANNEL_ID=1234567890",
       "LINE_CHANNEL_SECRET=isolated-dummy",

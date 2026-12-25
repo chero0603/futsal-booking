@@ -8,6 +8,7 @@ import { enqueueIfChanged, mailOutboxStore } from "../src/infra/db/mail-outbox.t
 import { createLogger } from "../src/infra/log.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
 import { booked, booking, event, facilityDb, fill, h, log, STAFF } from "./booking.ts";
+import { mailOnly } from "./helpers.ts";
 
 /** 前の日の 18 時から、minute 分たったとき */
 const at = (minute: number) => new Date(timeOf("2026-12-24", h(18)).getTime() + minute * 60_000);
@@ -47,7 +48,7 @@ async function piled(count: number) {
     /** 1 分ごとの処理（true）か、画面の操作の後の処理 */
     deliver: (cron: boolean, minute = 1) => {
       mock.timers.setTime(at(minute).getTime());
-      return dispatch(binding, send, quiet, cron ? EVERY_MINUTE : undefined);
+      return dispatch(binding, mailOnly(send), quiet, cron ? EVERY_MINUTE : undefined);
     },
     later: at(0.5),
   };
