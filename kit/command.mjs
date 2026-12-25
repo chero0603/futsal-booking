@@ -63,13 +63,16 @@ export function reviewTarget(number, primary) {
   return pr;
 }
 
-/** sha に付いた合格の記録（context は agent-review）。無いか、読めなければ undefined */
+/** sha に付いた合格の記録（context は agent-review）。無ければ undefined。読めなければ、無いとみなさずに止まる */
 export function commitStatus(repo, sha, context) {
   const r = capture("gh", "api", `repos/${repo}/commits/${sha}/status`);
   try {
-    return JSON.parse(r.ok ? r.out : "{}").statuses?.find((s) => s.context === context);
-  } catch {
-    return undefined;
+    if (!r.ok) throw new Error(r.err);
+    return JSON.parse(r.out).statuses.find((s) => s.context === context);
+  } catch (e) {
+    stop(
+      `${sha.slice(0, 7)} の ${context} の記録を読めませんでした（${e.message}）。gh のログインとネットワークを確かめて、もう一度実行してください。`,
+    );
   }
 }
 

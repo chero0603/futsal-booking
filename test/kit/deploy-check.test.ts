@@ -32,6 +32,7 @@ cp.spawnSync=(cmd,args)=>{
     console.log("デプロイ要否を照合");
     return out("",mode==="unknown"?1:0);
   }
+  if(cmd==="gh" && args[0]==="pr" && mode==="pr-error") return out("",1);
   if(cmd==="gh" && args[0]==="pr" && args[2]==="9") return out(JSON.stringify({
     state:"MERGED",baseRefName:target,headRefOid:"${other}",mergeCommit:{oid:mode==="wrong"?"${other}":"${head}"}
   }));
@@ -96,6 +97,7 @@ test("デプロイの前に、手元が最新の main と同じで、その main
     assert.doesNotMatch(result.stdout, /デプロイ要否を照合/);
   }
   assert.equal(run("pass", "--after-merge", "9", head).status, 1);
+  assert.match(run("pr-error", ...after).stderr, /GitHub を読めませんでした（失敗）/, "PR の照合の失敗と取り違えない");
   assert.equal(run("unknown", ...after).status, 1);
   assert.equal(run("running", ...after).status, 1);
   assert.equal(run("absent", ...after).status, 1);
