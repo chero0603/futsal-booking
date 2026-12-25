@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { readMessage } from "./bridge.ts";
+import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
 import { readServer } from "./server.ts";
 
@@ -79,15 +80,19 @@ export function Web({ path }: { path: string }) {
     return () => back.remove();
   }, [isFocused, canGoBack]);
 
-  const receive = ({ nativeEvent }: WebViewMessageEvent) => {
-    const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
-    if (message?.type === "sent") isSending.current = true;
-    if (message?.type !== "opened") return;
-    page.current = message.url;
+  const opened = (url: string) => {
+    page.current = url;
     if (!isSending.current) return;
     isSending.current = false;
     changes += 1;
     seenChanges.current = changes;
+  };
+  const receive = ({ nativeEvent }: WebViewMessageEvent) => {
+    const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
+    if (message?.type === "opened") opened(message.url);
+    if (message?.type === "sent") isSending.current = true;
+    if (message?.type === "share") void share(message.text);
+    if (message?.type === "calendar") void addToCalendar(message.event);
   };
 
   if (shown.isOffline)

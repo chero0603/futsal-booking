@@ -120,7 +120,7 @@ share.get(
       open:
         status === "canceled"
           ? null
-          : { access, map: mapUrl(booking), calendar: calendarOf(courtEvent(booking), `${path}/calendar.ics`) },
+          : { access, map: mapUrl(booking), calendar: calendarOf(c, courtEvent(booking), `${path}/calendar.ics`) },
     });
     return render(c, "フットサルの予定", body);
   }),

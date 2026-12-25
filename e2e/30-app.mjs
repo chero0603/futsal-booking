@@ -145,6 +145,39 @@ await step("アプリでも、会員登録をせずに、メールの確認コ�
   assert.equal(await guest.locator(".rows > li").count(), 1);
 });
 
+await step(
+  "予約した後の画面から、スマホのカレンダーと共有の画面に、アプリを通して渡せる。リンクを受け取った人も同じ",
+  async () => {
+    const WHEN = `${day.slice(0, 4)}年${fullDate(day)} 19:00〜21:00`;
+    const event = {
+      type: "calendar",
+      title: "フットサル たきびフットサル・Aコート",
+      place: "たきびフットサル",
+      note: "コート：Aコート",
+      startAt: timeOf(day, 1140).toISOString(),
+      endAt: timeOf(day, 1260).toISOString(),
+    };
+    const asked = () => told.filter(({ type }) => type === "calendar" || type === "share");
+    const addToCalendar = async (page) => {
+      await page.locator("summary", { hasText: "カレンダー" }).tap();
+      assert.equal(await page.getByRole("link", { name: "カレンダーのファイル" }).count(), 0);
+      await fits(page);
+      await press(page, "このスマホのカレンダー");
+    };
+    told.length = 0;
+    await addToCalendar(guest);
+    await press(guest, "チームに共有");
+    const link = await guest.locator(".share-link").innerText();
+    await press(guest, "共有する");
+    assert.deepEqual(asked(), [event, { type: "share", text: `${WHEN} たきびフットサル・Aコート\n${link}` }]);
+    const friend = await open();
+    await friend.goto(link);
+    told.length = 0;
+    await addToCalendar(friend);
+    assert.deepEqual(asked(), [event]);
+  },
+);
+
 await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
   const page = await open();
   await page.goto(`${B}/login`);
