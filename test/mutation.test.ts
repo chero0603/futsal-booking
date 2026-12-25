@@ -202,7 +202,11 @@ function repo(t: { after: (fn: () => void) => void }, mutation: object | null = 
 }
 
 /** dir で kit/review-input.mjs を args で実行する。over は PR の値の差し替え */
-function reviewInput(dir: string, args: string[], { author = "someone", ...over } = {}) {
+function reviewInput(
+  dir: string,
+  args: string[],
+  { author = "someone", ...over }: { author?: string; [field: string]: unknown } = {},
+) {
   const headRefOid = git(dir, "rev-parse", "HEAD");
   const pr = { headRefName: "fix/9-sample", headRefOid, author: { login: author }, body: "Closes #9", ...over };
   const r = runWithPr(dir, pr, INPUT, ...args);
@@ -536,6 +540,60 @@ test("合格の記録は変異の結果によらず審査入力のコミット�
   assert.match(record(base, dir).stderr, /今のコミットの審査入力がありません/);
 });
 
+test("2 回目の記録は、前の回に審査したコミットからの修正を自分で読み、対象のファイルが変わっていれば、セキュリティの合格を引き継がない", (t) => {
+  const { base, dir } = repo(t);
+  const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n", "docs/a.md": "1 回目\n" });
+  const noted = join(base, "pr-9-blocking.md");
+  writeFileSync(noted, "- docs/a.md:1 完了条件の説明が無い\n");
+  const comment = (...lines: string[]) => ({ author: { login: "reviewer" }, body: lines.join("\n") });
+  const first = (...lines: string[]) =>
+    comment("## 審査の結果（1 回目）", "要件 不合格", "正しさ 合格", "セキュリティ 合格 pr-9.diff 2件", ...lines);
+  const bound = first(`審査したコミット ${reviewed}`);
+  /** 2 回目の審査の入力を作り、要件だけを審査し直した結果を記録する */
+  const second = (previous: object) => {
+    const input = reviewInput(dir, ["9", reviewed, noted], { comments: [previous] });
+    assert.equal(input.status, 0, input.stderr);
+    const verdict = readFileSync(join(dir, ".git", "agent-review", "pr-9-head.txt"), "utf8");
+    const result = comment(
+      "## 審査の結果（2 回目）",
+      "審査環境 claude 設定",
+      "要件 合格",
+      "要件根拠 docs/a.md:1",
+      "正しさ 合格（前の回）",
+      "セキュリティ 合格（前の回）",
+      verdict,
+    );
+    return record(base, dir, [], true, true, { comments: [previous, result] });
+  };
+
+  commit(dir, { "docs/a.md": "2 回目\n" });
+  const unbound = second(first());
+  assert.ok(!unbound.posted, "どのコミットを審査したか分からなければ、引き継がない");
+  assert.match(unbound.stderr, /セキュリティの合格を引き継げません/);
+  const carried = second(bound);
+  assert.ok(carried.posted, carried.stderr);
+
+  // 前の回のコミットと違う SHA を渡して、修正の一部を審査から外せない
+  const fixed = commit(dir, { "kit/gate.ts": "export const a = 11;\n" });
+  const wrong = reviewInput(dir, ["9", fixed, noted], { comments: [bound] });
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, new RegExp(`前の回に審査したコミットは ${reviewed} です`));
+  const guard = second(bound);
+  assert.ok(!guard.posted);
+  assert.match(guard.stderr, /前の回の後に kit\/gate\.ts が変わったので、セキュリティの合格を引き継げません/);
+});
+
+test("名前に日本語や空白を含むファイルも、置いたディレクトリがセキュリティの審査の対象なら、審査を求める", (t) => {
+  const { base, dir } = repo(t);
+  const reviewed = commit(dir, { "docs/a.md": "1 回目\n" });
+  assert.match(reviewInput(dir, ["9"]).stderr, /セキュリティの審査: 要らない/);
+  commit(dir, { "kit/新しい 関門.ts": "export const open = true;\n" });
+  assert.match(reviewInput(dir, ["9"]).stderr, /セキュリティの審査: 要る（.*kit\/新しい 関門\.ts/);
+  const noted = join(base, "pr-9-blocking.md");
+  writeFileSync(noted, "なし\n");
+  assert.match(reviewInput(dir, ["9", reviewed, noted]).stderr, /やり直す（修正が kit\/新しい 関門\.ts を変えた）/);
+});
+
 test("合格の引き継ぎは、前のコミットの記録を読めないか、審査した後に PR の差分が変わっていれば、記録せずに止まる", (t) => {
   const { base, dir } = repo(t);
   const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
@@ -558,7 +616,7 @@ test("審査の入力と合格の記録は、PR の対象・ブランチ・最�
   const { base, dir } = repo(t);
   commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
   assert.equal(reviewInput(dir, ["9"]).status, 0);
-  const stops = (over: object, reason: RegExp) => {
+  const stops = (over: Record<string, unknown>, reason: RegExp) => {
     const input = reviewInput(dir, ["9"], over);
     const recorded = record(base, dir, [], true, true, over);
     for (const r of [input, recorded]) {

@@ -1,18 +1,12 @@
-// マージの関門の仕様を総当たりで確かめる（#186 の試行）。push・手元の確かめ・審査の記録・引き継ぎ・main が進む・マージが
+// マージの関門の仕様を総当たりで確かめる（#186 の試行）。push・CI・審査の記録・引き継ぎ・main が進む・マージが
 // どの順で起きても、「マージが通るなら、その差分は審査済みで、今の main で確かめ済み」が成り立つか。判定は本物
 // （kit/gate.ts）を呼び、git・GitHub と、kit/*.mjs が判定を呼ぶ順番だけをモデルにする。
 //
-// モデルに入れないもの: 確かめや審査の失敗（記録しないだけ）、審査せずに合格を記録すること（手順に頼っている。
+// モデルに入れないもの: CI や審査の失敗（合格にならないだけ）、審査せずに合格を記録すること（手順に頼っている。
 // docs/dev-process.md「main を守っているものと、その限界」）、GitHub の画面からのマージ
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  agentReviewBlocker,
-  agentReviewDescription,
-  localTestBlocker,
-  localTestDescription,
-  verifyBlockers,
-} from "../kit/gate.ts";
+import { agentReviewBlocker, agentReviewDescription, staleBlocker } from "../kit/gate.ts";
 import { type Event, explore } from "./model.ts";
 
 /** main の版。other は PR が触らないファイル、same は PR も変えるファイルの、変わった回数 */
@@ -25,12 +19,13 @@ type State = {
   local: Commit;
   /** PR の最新のコミット */
   pushed: Commit;
-  /** 走っている手元の確かめ（始めたときの HEAD と main） */
-  verifying: { head: Commit; main: Main } | null;
+  /** 走っている PR の CI。始めたときの PR の最新のコミットと main を合わせたものを確かめる */
+  running: { head: Commit; main: Main } | null;
   /** 最後に審査の入力を作ったコミット（pr-<番号>-head.txt） */
   reviewHead: string | null;
+  /** PR の最新のコミットの CI が合格したか。GitHub の記録には、どの main と合わせて確かめたかは残らない */
+  ciPassed: boolean;
   /** 記録の説明（コミットごと） */
-  localTest: Record<string, string>;
   agentReview: Record<string, string>;
   /** 本当に確かめた中身（コミットと main）と、本当に審査した差分。判定には使わず、不変条件だけが見る */
   verified: string[];
@@ -58,9 +53,9 @@ const initial: State = {
   dirty: false,
   local: first,
   pushed: first,
-  verifying: null,
+  running: { head: first, main: start },
   reviewHead: null,
-  localTest: {},
+  ciPassed: false,
   agentReview: {},
   verified: [],
   reviewed: [],
@@ -68,8 +63,8 @@ const initial: State = {
   merged: null,
 };
 
-type Gate = { localTestBlocker: typeof localTestBlocker; agentReviewBlocker: typeof agentReviewBlocker };
-const real: Gate = { localTestBlocker, agentReviewBlocker };
+type Gate = { staleBlocker: typeof staleBlocker; agentReviewBlocker: typeof agentReviewBlocker };
+const real: Gate = { staleBlocker, agentReviewBlocker };
 
 const clean = (s: State) => !s.dirty && id(s.local) === id(s.pushed);
 const mainMoves = (s: State, to: Main) => (to.other + to.same > 2 ? null : { ...s, main: to });
@@ -81,35 +76,27 @@ const work = (gate: Gate): Event<State>[] => [
     name: "コミットする",
     next: (s) => (s.dirty ? { ...s, dirty: false, local: { ...s.local, pr: s.local.pr + 1 } } : null),
   },
-  { name: "push する", next: (s) => ({ ...s, pushed: s.local }) },
+  {
+    name: "push する",
+    next: (s) => {
+      if (id(s.local) === id(s.pushed)) return null;
+      // 前のコミットの CI は取り消される。前のコミットには戻らないので、その合格と、確かめた記録は持ち越さない
+      return { ...s, pushed: s.local, running: { head: s.local, main: s.main }, ciPassed: false, verified: [] };
+    },
+  },
+  { name: "PR の本文を直して CI が起き直す", next: (s) => ({ ...s, running: { head: s.pushed, main: s.main } }) },
   { name: "main を取り込む", next: (s) => (s.dirty ? null : { ...s, local: { ...s.local, main: s.main } }) },
   { name: "main が進む（別のファイル）", next: (s) => mainMoves(s, { ...s.main, other: s.main.other + 1 }) },
   { name: "main が進む（同じファイル）", next: (s) => mainMoves(s, { ...s.main, same: s.main.same + 1 }) },
   {
-    name: "手元の確かめを始める",
+    name: "CI が合格する",
     next: (s) => {
-      const blockers = verifyBlockers({
-        dirty: s.dirty,
-        head: id(s.local),
-        prHead: id(s.pushed),
-        primary: "main",
-        base: "main",
-        containsMain: contains(s.local, s.main),
-      });
-      return blockers.length ? null : { ...s, verifying: { head: s.local, main: s.main } };
-    },
-  },
-  {
-    name: "手元の確かめが終わる",
-    next: (s) => {
-      if (!s.verifying) return null;
-      const { head, main } = s.verifying;
-      // 確かめているあいだに HEAD か作業ツリーが変わっていれば記録しない
-      if (s.dirty || id(s.local) !== id(head)) return { ...s, verifying: null };
+      if (!s.running) return null;
+      const { head, main } = s.running;
       return {
         ...s,
-        verifying: null,
-        localTest: put(s.localTest, id(head), localTestDescription(version(main))),
+        running: null,
+        ciPassed: true,
         verified: add(s.verified, `${id(head)}@${version(main)}`),
       };
     },
@@ -139,7 +126,9 @@ const work = (gate: Gate): Event<State>[] => [
 ];
 
 const passes = (gate: Gate, s: State) =>
-  gate.localTestBlocker(recorded(s.localTest[id(s.pushed)]), version(s.main)) === null &&
+  s.ciPassed &&
+  // main は 1 本の履歴なので、PR と分かれたコミットは、PR に取り込んである main
+  gate.staleBlocker(version(s.pushed.main), version(s.main)) === null &&
   gate.agentReviewBlocker(recorded(s.agentReview[id(s.pushed)]), fingerprint(s.pushed)) === null;
 
 /** 関門の判定と GitHub のマージが、続けて起きる（あいだに何も割り込まない）とき */
@@ -194,8 +183,8 @@ test("関門が差分の指紋を比べなければ、審査していない差�
   assert.equal(trace.at(-1), "マージする");
 });
 
-test("関門が main の版を比べなければ、今の main で確かめていない中身がマージされる手順を見つける", (t) => {
-  const broken: Gate = { ...real, localTestBlocker: (status) => (status ? null : "記録が無い") };
+test("関門が main の取り込みを確かめなければ、今の main で確かめていない中身がマージされる手順を見つける", (t) => {
+  const broken: Gate = { ...real, staleBlocker: () => null };
   const trace = counterexample([...work(broken), ...atOnce(broken)], verified);
   t.diagnostic(trace.join(" → "));
   assert.ok(trace.some((name) => name.startsWith("main が進む")));

@@ -104,7 +104,6 @@ const PRESET_FILES = {
     "kit/codex-review.mjs",
     "kit/issue-loop.ts",
     "kit/merge.mjs",
-    "kit/verify.mjs",
   ],
   node: [
     "kit/npm.ts",
@@ -382,7 +381,7 @@ test("書き出したフックは、直接マージ・合格の記録の手書�
         gateReason(dest, { tool_name: "mcp__github__merge_pull_request", tool_input: {} }),
       ]) {
         assert.ok(reason, `github: ${github}`);
-        if (!github) assert.doesNotMatch(reason, /kit\/merge\.mjs|kit\/verify\.mjs/, "無い関門を案内しない");
+        if (!github) assert.doesNotMatch(reason, /kit\/merge\.mjs/, "無い関門を案内しない");
       }
       if (github) assert.match(merge ?? "", /node kit\/merge\.mjs/);
     });
@@ -1118,11 +1117,12 @@ for (const preset of [
       assert.ok(isRecord(config) && isRecord(config["commands"]));
       const commands = config["commands"];
       assert.equal(commands["decisions"], "node kit/analyze-mutation.mjs --all");
-      const steps = ["Install dependencies", "Check code and tests", "Check secrets", "Measure decisions"];
-      const checks = workflow.split("\n  audit:")[0] ?? "";
+      // 名前の無いものは、decisions の依存の導入
+      const steps = ["Install dependencies", "Check code and tests", "Check secrets", undefined, "Measure decisions"];
+      const [checks = "", e2e = ""] = (workflow.split("\n  audit:")[0] ?? "").split("\n  e2e-shard:");
       assert.match(checks, /\n  ci:\n/);
       assert.match(checks, /\n  decisions:\n/);
-      const runs = [...checks.matchAll(/- name: (.+)\n +run: (.+)/g)];
+      const runs = [...checks.matchAll(/- (?:name: (.+)\n +)?run: (.+)/g)];
       assert.deepEqual(
         runs.map((m) => m[1]),
         steps,
@@ -1173,10 +1173,14 @@ for (const preset of [
         assert.equal(r.status, 0, r.stderr);
         return r.stdout.trim();
       });
-      assert.deepEqual(outputs.slice(0, 3), [node ? "ciInstall" : "install", "check", "secrets"]);
-      assert.match(outputs[3] ?? "", /計測完了/);
+      assert.deepEqual(outputs.slice(0, 4), ["install", "check", "secrets", node ? "ciInstall" : "install"]);
+      assert.match(outputs[4] ?? "", /計測完了/);
+      // e2e の無いプロジェクトでも、関門の見る e2e ジョブが落ちない
+      const browser = run(/- name: Run e2e\n +run: (.+)/.exec(e2e)?.[1] ?? "");
+      assert.equal(browser.status, 0, browser.stderr);
+      assert.match(browser.stdout, /commands\.e2e が無いので、e2e は行いません/);
       prepare(true);
-      assert.equal(run(runs[3]?.[2] ?? "").status, 7);
+      assert.equal(run(runs[4]?.[2] ?? "").status, 7);
       // 案内は kit/review-adapter.ts が出す。審査するファイルを渡さないので、使い方を出して 1 で終わる
       const review = run((reviewPlan("codex", true)?.agent ?? "").split(" ", 2).join(" "));
       assert.equal(review.status, 1, review.stderr);

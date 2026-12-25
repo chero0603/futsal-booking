@@ -101,8 +101,9 @@ export function runWithGh(answer: string, state: object, args: string[], cwd?: s
   }
 }
 
-/** gh pr view に PR を、gh issue view に決まった本文と、PR の issueComments（gh の --json comments の形）を答える */
+/** gh pr view に PR を、gh issue view に決まった本文と、PR の issueComments（gh の --json comments の形）を、gh api user に reviewer を答える */
 const PR_ANSWER = `const answer = (args, pr) => {
+  if (args[0] === "api" && args[1] === "user") return "reviewer";
   if (args[0] === "pr") return JSON.stringify(pr);
   if (args[0] === "issue") return args.includes("--json") ? JSON.stringify({ comments: pr.issueComments ?? [] }) : "Issue の本文";
   throw new Error("偽の gh が知らない呼び出し: " + args.join(" "));

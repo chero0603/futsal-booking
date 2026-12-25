@@ -1,67 +1,15 @@
-// 手元の確かめ（kit/verify.mjs）と、マージの関門（kit/merge.mjs）と、審査の合格の記録
-// （kit/review-record.mjs）が使う判定。マージの前の確かめ（e2e を含む）は手元で行い、合格を最新のコミットに local-test
-// として記録する。関門はその記録と、確かめたときの main が今の main と同じことと、審査した差分の指紋を見る
-// （マージで入る中身と、確かめた中身を同じにするため）。CI は PR と main で、e2e を除く検査を行う（docs/dev-process.md）
-
-export type VerifyState = {
-  /** 未コミットの変更があるか */
-  dirty: boolean;
-  head: string;
-  /** このブランチの PR の最新のコミット。PR が無ければ null */
-  prHead: string | null;
-  /** HEAD に最新の origin/main が入っているか */
-  containsMain: boolean;
-  primary: string;
-  base: string | null;
-};
-
-/** 手元の確かめ（node kit/verify.mjs）を始められない理由と、次にすること。始められるなら空 */
-export function verifyBlockers(s: VerifyState): string[] {
-  const blockers: string[] = [];
-  if (s.dirty) blockers.push("未コミットの変更があります。コミットして push してから実行してください");
-  if (s.prHead === null) blockers.push("このブランチの PR がありません。push して PR を作ってから実行してください");
-  else if (s.prHead !== s.head) {
-    blockers.push(
-      "HEAD が PR の最新のコミットと違います。push するか、gh pr checkout で最新にしてから実行してください",
-    );
-  }
-  if (s.base !== s.primary) blockers.push("PR の対象が既定ブランチと違います。");
-  if (!s.containsMain) {
-    blockers.push(
-      `最新の origin/${s.primary} が入っていません。${s.primary} を取り込んで push してから実行してください`,
-    );
-  }
-  return blockers;
-}
+// マージの関門（kit/merge.mjs）と、審査の合格の記録（kit/review-record.mjs）が使う判定。マージの前の確かめ（e2e を含む）は
+// PR の CI が行う。関門は、CI の合格と、PR に今の main が入っていることと、審査した差分の指紋を見る
+// （マージで入る中身と、確かめた中身を同じにするため。docs/dev-process.md）
 
 /**
- * Node のメジャー版が、版を書いたファイル（kit.config.json の nodeVersionFile。text はその中身）と違えば、止める理由と切り替え方を
- * 返す。同じなら null。local-test を CI（同じファイルの版）と同じ版での合格にするため。検査（commands.check）には入れない（Claude Code には直せないので、
- * Stop フックが止まり続けないように）
+ * PR の最新のコミットに、今の main が入っていなければ、止める理由と次にすることを返す。入っていれば null。mergeBase は、
+ * その 2 つが分かれたコミット。入っていれば、CI が確かめた中身（PR と main を合わせたもの）は、マージで入る中身と同じになる
  */
-export function nodeVersionBlocker(file: string, text: string, version: string): string | null {
-  const wanted = text.trim().match(/^v?(\d+)/)?.[1];
-  if (!wanted) return `${file} から Node の版を読めません（「${text.trim()}」）。メジャー版の数字で始めてください`;
-  if (version.split(".")[0] === wanted) return null;
-  return `Node ${version} で動いています。このリポジトリは Node ${wanted}（${file}。CI と同じ版）で確かめます。Node ${wanted} に切り替えて（nvm なら nvm use ${wanted}）から、もう一度実行してください`;
-}
-
-/** local-test の記録の説明。確かめたときの main の SHA を入れ、関門が今の main と比べる */
-export const localTestDescription = (mainSha: string, branch = "main") => `手元の確かめが合格（${branch} ${mainSha}）`;
-
-/** マージの関門で、最新のコミットの local-test の記録を見て、止める理由を返す。通すなら null */
-export function localTestBlocker(
-  status: { state: string; description: string } | undefined,
-  mainSha: string,
-  branch = "main",
-): string | null {
-  if (!status) return "local-test の記録がありません。node kit/verify.mjs を実行してください";
-  if (status.state !== "success") return "local-test が合格していません。node kit/verify.mjs の失敗を直してください";
-  if (status.description !== localTestDescription(mainSha, branch)) {
-    return `local-test を確かめた後に ${branch} が進んでいます。${branch} を取り込んで push し、node kit/verify.mjs をやり直してください`;
-  }
-  return null;
-}
+export const staleBlocker = (mergeBase: string, mainSha: string, branch = "main"): string | null =>
+  mergeBase === mainSha
+    ? null
+    : `PR に最新の ${branch} が入っていません。${branch} を取り込んで push し、CI の合格を待ってください`;
 
 /**
  * agent-review の記録の説明。審査した PR の差分の指紋（kit/review-fingerprint.mjs）を入れ、関門が今の差分の指紋と
@@ -72,7 +20,7 @@ export const agentReviewDescription = (fingerprint: string) => `審査の止め�
 /**
  * agent-review の記録を見て、止める理由を返す。通すなら null。マージの関門と、合格を新しいコミットに引き継ぐとき
  * （kit/review-record.mjs --carry）に使う。審査したのは PR の差分なので、main を取り込んでも PR の差分（指紋）が
- * 同じなら通す。取り込んだ後の中身は node kit/verify.mjs（local-test）が確かめる
+ * 同じなら通す。取り込んだ後の中身は CI が確かめる
  */
 export function agentReviewBlocker(
   status: { state: string; description: string } | undefined,
@@ -90,8 +38,8 @@ export function agentReviewBlocker(
 
 /**
  * gh api（と api.github.com を呼ぶコマンド）のうち、止めるものの理由を返す。通すなら null。
- * マージは kit/merge.mjs だけで行い、合格の記録（statuses）は node kit/verify.mjs と
- * kit/review-record.mjs の子プロセスだけが書く（このフックを通らない）
+ * マージは kit/merge.mjs だけで行い、合格の記録（statuses）は kit/review-record.mjs の子プロセスだけが書く
+ * （このフックを通らない）
  */
 export function ghApiBlocker(command: string): string | null {
   // 引用符やバックスラッシュで語を分けた書き方（g"h" api、stat\uses など）も同じものとして判定する
@@ -101,7 +49,7 @@ export function ghApiBlocker(command: string): string | null {
     return "API からのマージや、GraphQL の更新・ファイル入力はできません。必要なら人に頼んでください。";
   }
   if (/\bstatuses\b/.test(plain)) {
-    return "合格の記録（statuses）は、node kit/verify.mjs（local-test）と node kit/review-record.mjs（agent-review）だけが書きます。";
+    return "合格の記録（statuses）は、node kit/review-record.mjs（agent-review）だけが書きます。";
   }
   return null;
 }
@@ -190,12 +138,17 @@ type Job = Result & { steps: (Result & { name: string })[] };
 export const succeeded = <T extends Result>(item: T | undefined): item is T =>
   item?.status === "completed" && item.conclusion === "success";
 
-/** PR のマージ前と main の監査で同じジョブ・工程を照合する。 */
-export function ciPassed(ci: Job | undefined, extra: Job | undefined, event?: "push"): boolean {
-  const passed = (job: Job | undefined, names: string[]) =>
-    succeeded(job) && names.every((name) => job.steps.some((step) => step.name === name && succeeded(step)));
-  return (
-    passed(ci, ["Install dependencies", "Check code and tests", "Check secrets"]) &&
-    passed(extra, [event === "push" ? "Verify merge evidence" : "Measure decisions"])
-  );
-}
+/** 合格に要るジョブと工程。main では、PR で済ませた e2e と変異の計測の代わりに、マージの記録を照合する */
+const CHECKS = { ci: ["Install dependencies", "Check code and tests", "Check secrets"] };
+const REQUIRED: Record<"pull_request" | "push", Record<string, string[]>> = {
+  pull_request: { ...CHECKS, decisions: ["Measure decisions"], e2e: ["All e2e shards passed"] },
+  push: { ...CHECKS, audit: ["Verify merge evidence"] },
+};
+export const requiredJobs = (event: "pull_request" | "push") => Object.keys(REQUIRED[event]);
+
+/** PR のマージ前と main の監査で同じジョブ・工程を照合する。jobs は、ジョブの名前から最後の実行の結果を引くもの */
+export const ciPassed = (jobs: ReadonlyMap<string, Job>, event: "pull_request" | "push"): boolean =>
+  Object.entries(REQUIRED[event]).every(([name, steps]) => {
+    const job = jobs.get(name);
+    return succeeded(job) && steps.every((step) => job.steps.some((s) => s.name === step && succeeded(s)));
+  });

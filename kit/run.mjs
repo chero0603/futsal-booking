@@ -9,6 +9,11 @@ const names = process.argv
   .slice(2)
   .map((name) => (name === "ciInstall" && !commands.ciInstall ? "install" : name))
   .flatMap((name) => (name === "fast" && !commands.fast ? ["check", "secrets"] : [name]));
+// e2e の無いプロジェクトでも、CI の e2e のジョブ（.github/workflows/ci.yml）は同じ形で動く
+if (names.length === 1 && names[0] === "e2e" && !commands.e2e) {
+  console.log("kit.config.json に commands.e2e が無いので、e2e は行いません。");
+  process.exit(0);
+}
 const unknown = names.filter((name) => !Object.hasOwn(commands, name));
 if (!names.length || unknown.length) {
   console.error(`使い方: node kit/run.mjs <${Object.keys(commands).join("|")}>...`);

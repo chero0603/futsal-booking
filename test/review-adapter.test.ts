@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reviewPlan, reviewProblem } from "../kit/review-adapter.ts";
+import { reviewedCommit, reviewedLine, reviewPlan, reviewProblem, roundOf } from "../kit/review-adapter.ts";
 
 test("3 CLI の独立した読み取り専用の起動方法と正しさの代替を区別する", () => {
   const claude = reviewPlan("claude", true);
@@ -26,6 +26,8 @@ const current = {
   codexAvailable: true,
   changed: ["kit/check.ts", "test/check.test.ts"],
   lineExists: (_file: string, line: number) => line <= 2,
+  previous: "",
+  securityChanged: [],
 };
 const verdict = `判定 ${current.head} 要件合格 正しさ合格 セキュリティ合格 ${current.fingerprint}`;
 const approval = `## 審査の結果（1 回目）
@@ -106,4 +108,76 @@ test("判定と説明を分離し、以前からの問題の直後でも独立�
     const withNote = approval.replace("審査環境", "## 確認内容\n- test/check.test.ts:2 " + note + "\n審査環境");
     assert.equal(reviewProblem(withNote, current), null);
   }
+});
+
+/** 1 回目は、正しさだけが不合格 */
+const first = `## 審査の結果（1 回目）
+- kit/check.ts:1 止める指摘
+要件 合格
+要件根拠 test/check.test.ts:2
+正しさ 不合格
+セキュリティ 合格 pr-9.diff 2件
+セキュリティ根拠 kit/check.ts:2`;
+const second = `## 審査の結果（2 回目）
+審査環境 codex 設定
+要件 合格（前の回）
+正しさ 合格
+正しさ根拠 kit/check.ts:1
+セキュリティ 合格（前の回）
+${verdict}`;
+
+test("2 回目は、前の回に合格した役の合格を引き継ぎ、不合格だった役だけの審査で記録できる", () => {
+  assert.equal(reviewProblem(second, { ...current, previous: first }), null);
+  assert.equal(reviewProblem(second.replaceAll("\n", "\r\n"), { ...current, previous: first }), null);
+  const all = approval.replace("（1 回目）", "（2 回目）");
+  assert.equal(reviewProblem(all, { ...current, previous: first }), null, "全部の役をやり直してもよい");
+});
+
+test("前の回に合格していない役、1 回目の審査、前の回のコメントが無いときは、合格を引き継がない", () => {
+  const cases: [string, string, RegExp][] = [
+    [second, first.replace("要件 合格", "要件 不合格"), /要件の合格がありません/],
+    [
+      second,
+      first.replace("セキュリティ 合格 pr-9.diff", "セキュリティ 合格 pr-8.diff"),
+      /セキュリティの合格がありません/,
+    ],
+    [second.replace(/正しさ 合格\n.*/, "正しさ 合格（前の回）"), first, /正しさの合格がありません/],
+    [second, first.replace("要件 合格\n", "要件 合格（仮）\n"), /要件の合格がありません/],
+    [second, "", /要件の合格がありません/],
+    [second.replace("（2 回目）", "（1 回目）"), first, /要件の合格がありません/],
+  ];
+  for (const [body, previous, reason] of cases)
+    assert.match(reviewProblem(body, { ...current, previous }) ?? "", reason, `${body}\n--\n${previous}`);
+});
+
+test("前の回の後にセキュリティの審査の対象のファイルが変わっていれば、合格を引き継がず、審査をやり直す", () => {
+  const again = { ...current, securityChanged: ["kit/check.ts"], previous: first };
+  assert.match(reviewProblem(second, again) ?? "", /kit\/check\.ts が変わったので、セキュリティの合格を引き継げません/);
+  const fresh = second.replace(
+    "セキュリティ 合格（前の回）",
+    "セキュリティ 合格 pr-9.diff 2件\nセキュリティ根拠 kit/check.ts:2",
+  );
+  assert.equal(reviewProblem(fresh, again), null);
+});
+
+test("修正をどの役も審査していなければ、前の回に全部の役が合格していても記録しない", () => {
+  const carried = second.replace(/正しさ 合格\n.*/, "正しさ 合格（前の回）");
+  const passed = first.replace("正しさ 不合格", "正しさ 合格");
+  assert.match(reviewProblem(carried, { ...current, previous: passed }) ?? "", /どの役も審査していません/);
+});
+
+test("審査の結果のコメントから、何回目かと、審査したコミットを読む（合格なら判定行、不合格なら専用の行）", () => {
+  assert.deepEqual([roundOf(first), roundOf(second), roundOf("## 審査の結果（12 回目）")], [1, 2, 12]);
+  for (const other of [
+    "",
+    "## 審査の結果",
+    "メモ\n## 審査の結果（2 回目）",
+    "## 審査の結果（0 回目）",
+    "## 審査の結果（2 回目）: 合格",
+  ])
+    assert.equal(roundOf(other), 0, other);
+  assert.equal(reviewedCommit(second), current.head);
+  assert.equal(reviewedCommit(`${first}\r\n${reviewedLine("c".repeat(40))}\r\n`), "c".repeat(40));
+  for (const body of ["", first, "審査したコミット abc1234", `- 審査したコミット ${"c".repeat(40)}`])
+    assert.equal(reviewedCommit(body), null, body);
 });

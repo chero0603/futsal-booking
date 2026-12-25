@@ -55,7 +55,7 @@ export function reviewTarget(number, primary) {
   return pr;
 }
 
-/** sha に付いた合格の記録（context は local-test か agent-review）。無いか、読めなければ undefined */
+/** sha に付いた合格の記録（context は agent-review）。無いか、読めなければ undefined */
 export function commitStatus(repo, sha, context) {
   const r = capture("gh", "api", `repos/${repo}/commits/${sha}/status`);
   try {

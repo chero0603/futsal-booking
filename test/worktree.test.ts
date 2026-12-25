@@ -319,6 +319,62 @@ test("審査の入力: worktree の 2 回目は、作業ツリーの外（scratc
   assert.equal(readFileSync(blocking, "utf8"), "## 止める指摘\n\n- fix.txt:1 完了条件 1 のテストが無い\n", "写さない");
 });
 
+test("審査の入力: 2 回目は、修正がセキュリティの審査の対象のファイルを変えたときだけ、セキュリティの審査のやり直しを求める", (t) => {
+  const { base, origin, worktree, cleanup } = repoWithWorktree();
+  t.after(cleanup);
+  git(worktree, "switch", "-q", "-c", "chore/9-sample");
+  const config = readFileSync(join(worktree, "kit.config.json"), "utf8");
+  const reviewed = commit(worktree, { "kit.config.json": `${config}\n`, "a.txt": "1 回目に審査した変更\n" });
+  const noted = join(mkdtempSync(join(base, "scratch-")), "pr-9-blocking.md");
+  writeFileSync(noted, "なし\n");
+  const second = (headRefOid: string) => {
+    const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9" };
+    const r = runWithPr(worktree, pr, INPUT, "9", reviewed, noted);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stderr;
+  };
+  const other = second(commit(worktree, { "a.txt": "指摘を直した変更\n" }));
+  assert.match(other, /前の回に合格していれば、要らない/);
+
+  // 取り込んだだけの main の変更は、この PR の修正ではない（PR も変えたファイルなら、混ざった結果を見る）
+  const github = mkdtempSync(join(base, "github-"));
+  git(base, "clone", "-q", origin, github);
+  commit(github, { "package.json": "{}\n" });
+  publish(github, "main");
+  git(worktree, "fetch", "-q", "origin");
+  git(worktree, "merge", "-q", "--no-edit", "origin/main");
+  assert.match(second(git(worktree, "rev-parse", "HEAD")), /前の回に合格していれば、要らない/);
+
+  const guard = second(commit(worktree, { "kit.config.json": `${config}\n\n` }));
+  assert.match(guard, /前の回に合格していても、やり直す（修正が kit\.config\.json を変えた）/);
+});
+
+test("審査の入力: 自分の審査が 2 回済んだ PR では、3 回目を始めずに人の判断を求める。人が決めたとき（--continue）だけ続ける", (t) => {
+  const { worktree, cleanup } = repoWithWorktree();
+  t.after(cleanup);
+  git(worktree, "switch", "-q", "-c", "chore/9-sample");
+  const headRefOid = commit(worktree, { "a.txt": "変更\n" });
+  const comment = (login: string, round: number) => ({
+    author: { login },
+    body: `## 審査の結果（${round} 回目）\n不合格`,
+  });
+  const input = (comments: object[], ...args: string[]) => {
+    const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
+    return runWithPr(worktree, pr, INPUT, "9", ...args);
+  };
+  const twice = [comment("reviewer", 1), comment("reviewer", 2)];
+  const stopped = input(twice);
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /2 回審査しました。3 回目は始めません[^]*人の判断[^]*--continue/);
+  assert.equal(stopped.stdout, "", "審査役に渡すパスを出さない");
+  assert.equal(input(twice, "--continue").status, 0);
+  for (const comments of [[], [comment("reviewer", 1)], [comment("reviewer", 1), comment("other", 2)]]) {
+    const r = input(comments);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, new RegExp(`^審査したコミット ${headRefOid}$`, "m"), "不合格のコメントに付ける行を出す");
+  }
+});
+
 test("審査の入力: worktree の PR の差分を、元の作業ツリーが main のままでも書き出す。PR の差分が空なら、審査する中身が無いので渡さずに止まる", (t) => {
   const { main, worktree, cleanup } = repoWithWorktree();
   t.after(cleanup);

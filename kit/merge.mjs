@@ -1,7 +1,15 @@
 // AI と人の共通入口。合格を確認した SHA だけをマージする。--audit は 既定ブランチ への push 後の読み取り専用検査。
 import { defaultBranch, githubBranch } from "./default-branch.mjs";
 import { execFileSync } from "node:child_process";
-import { agentReviewBlocker, ciPassed, closesBlocker, decisionsBlocker, localTestBlocker, succeeded } from "./gate.ts";
+import {
+  agentReviewBlocker,
+  ciPassed,
+  closesBlocker,
+  decisionsBlocker,
+  requiredJobs,
+  staleBlocker,
+  succeeded,
+} from "./gate.ts";
 import { repoName } from "./load-config.mjs";
 import { diffFingerprint } from "./review-fingerprint.mjs";
 
@@ -16,8 +24,9 @@ function evidence(repo, number, head, branch, base, tree, primary) {
   const api = (path) => JSON.parse(run("gh", "api", `repos/${repo}/${path}`));
   const { statuses } = api(`commits/${head}/status`);
   const status = (name) => statuses.find((s) => s.context === name);
-  const local = localTestBlocker(status("local-test"), base, primary);
-  check(!local, local);
+  // PR のコミットは squash で main の履歴に残らず、main の照合（--audit）の手元には無いので、GitHub に聞く
+  const stale = staleBlocker(api(`compare/${base}...${head}`).merge_base_commit.sha, base, primary);
+  check(!stale, stale);
   const review = agentReviewBlocker(status("agent-review"), diffFingerprint(base, tree));
   check(!review, review);
 
@@ -46,12 +55,9 @@ function evidence(repo, number, head, branch, base, tree, primary) {
     for (const job of jobs) {
       if (!results.has(job.name)) results.set(job.name, job);
     }
-    if (results.has("ci") && results.has("decisions")) break;
+    if (requiredJobs("pull_request").every((name) => results.has(name))) break;
   }
-  check(
-    ciPassed(results.get("ci"), results.get("decisions")),
-    "CI の必須検査または PR の変異計測が未実行か失敗しています。",
-  );
+  check(ciPassed(results, "pull_request"), "CI の必須検査・e2e・変異計測のどれかが、未実行か失敗しています。");
 }
 
 function merge(number, head) {
@@ -94,7 +100,6 @@ function merge(number, head) {
   check(!reason, reason);
   git("fetch", "-q", "origin", primary);
   const base = git("rev-parse", `origin/${primary}`);
-  git("merge-base", "--is-ancestor", base, head);
   evidence(repo, pr.number, head, pr.headRefName, base, head, primary);
   check(
     defaultBranch() === primary && git("ls-remote", "origin", `refs/heads/${primary}`).split(/\s/)[0] === base,

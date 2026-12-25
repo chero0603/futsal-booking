@@ -7,6 +7,7 @@
     "fast": "npm run -s check:fast",
     "check": "npm run -s check",
     "test": "npm test",
+    "e2e": "node --no-warnings scripts/e2e.mjs",
     "secrets": "npm run -s check:secrets"
   },
   "dependencyFiles": ["package.json", "package-lock.json", "app/package.json", "app/package-lock.json"],

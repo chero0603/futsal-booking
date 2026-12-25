@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { capture, git } from "./command.mjs";
-import { ciPassed, succeeded } from "./gate.ts";
+import { ciPassed, requiredJobs, succeeded } from "./gate.ts";
 import { repoName } from "./load-config.mjs";
 
 const [mode, number, reviewed, ...extra] = process.argv.slice(2);
@@ -92,16 +92,12 @@ if (latest.status !== "completed") {
   );
 }
 const { jobs, total_count } = api(`actions/runs/${latest.id}/attempts/${latest.run_attempt}/jobs`);
-const failed = ["ci", "audit"].filter((name) => !jobs.some((job) => job.name === name && succeeded(job)));
+const failed = requiredJobs("push").filter((name) => !jobs.some((job) => job.name === name && succeeded(job)));
 if (
   !succeeded(latest) ||
   failed.length ||
   (total_count !== undefined && total_count !== jobs.length) ||
-  !ciPassed(
-    jobs.find((job) => job.name === "ci"),
-    jobs.find((job) => job.name === "audit"),
-    "push",
-  )
+  !ciPassed(new Map(jobs.map((job) => [job.name, job])), "push")
 ) {
   stop(
     `${head.slice(0, 7)} の ${primary} の ci が成功していません（${failed.join("・") || (succeeded(latest) ? "必須工程が未確認" : latest.conclusion)}）。`,

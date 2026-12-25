@@ -56,11 +56,11 @@
         "kit/review-adapter.ts",
         "kit/review-fingerprint.d.mts",
         "kit/review-fingerprint.mjs",
+        "kit/review-security.mjs",
         "kit/review-input.mjs",
         "kit/review-record.mjs",
         "kit/run-regression.mjs",
-        "kit/start-branch.mjs",
-        "kit/verify.mjs"
+        "kit/start-branch.mjs"
       ],
       "create": {
         "kit.config.json": {

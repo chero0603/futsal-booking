@@ -1,5 +1,5 @@
 #!/bin/sh
-# $remote_ref へは直接 push しない（PR を作り、手元の確かめ（node kit/verify.mjs）とエージェントレビューを通してからマージする）
+# $remote_ref へは直接 push しない（PR を作り、CI とエージェントレビューを通してからマージする）
 while read -r local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ]; then
     echo "$remote_ref へは直接 push できません。ブランチを作り、PR を出してください。" >&2
