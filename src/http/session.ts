@@ -19,6 +19,8 @@ export async function getSession(c: C): Promise<Session | null> {
 
 /** 予約の一覧の画面 */
 export const RESERVATIONS = "/reservations";
+/** キャンセル待ちに登録した後の、予約の一覧 */
+export const WAITING = `${RESERVATIONS}?done=waiting`;
 
 /** コートの予約と、イベントの申し込みと、キャンセル待ちを、確かめる画面と、予約か申し込みが入った後の画面 */
 const BOOKING = /^\/f\/[a-z0-9-]+\/((book|events\/[\w-]+\/(entry|wait))\?[\w=&%-]*|booked\/[\w-]+)$/;
@@ -28,7 +30,7 @@ export const isCheckin = (path: string) => /^\/f\/[a-z0-9-]+\/in\/[0-9a-f]+$/.te
 /** URL の next。予約を確かめる画面・予約が入った後の画面・予約の一覧・店頭の QR で受付する画面のほかは受け付けない（オープンリダイレクト防止） */
 export function nextOf(c: C) {
   const next = c.req.query("next");
-  return next && (next === RESERVATIONS || BOOKING.test(next) || isCheckin(next)) ? next : null;
+  return next && ([RESERVATIONS, WAITING].includes(next) || BOOKING.test(next) || isCheckin(next)) ? next : null;
 }
 
 /** path に、query と next を付けた URL */

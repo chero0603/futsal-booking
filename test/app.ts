@@ -37,9 +37,9 @@ export const { default: worker } = await import("../src/index.ts");
 /** startApp の BASE_URL */
 export const ORIGIN = "http://localhost:8787";
 
-/** text に出ている personal（連絡先と確認コード） */
+/** text に出ている personal（連絡先と確認コード、スマホの番号）。アドレスの形（taro%40example.jp）にしたものも探す */
 function shownIn(text: string, personal: string[]) {
-  const all = text.toLowerCase();
+  const all = text.replace(/(?:%[\da-f]{2})+/gi, (code) => decodeURIComponent(code)).toLowerCase();
   // コードは、乱数の一部と取り違えないように、語の境目で探す
   return personal.filter((v) => (/^\d{6}$/.test(v) ? new RegExp(`\\b${v}\\b`).test(all) : all.includes(v)));
 }
@@ -47,15 +47,14 @@ function shownIn(text: string, personal: string[]) {
 /**
  * どの応答でも守ること（docs/security.md「登録・認証の守り」）: 画面・JSON・カレンダーのファイルは、ブラウザに残さない。Cookie は、画面の
  * JavaScript から読めず、ほかのサイトからの送信に付かない。https なら Secure を付ける。転送先とほかのヘッダーに、personal（連絡先と
- * 確認コード）を出さない
+ * 確認コード、スマホの番号）を出さない
  */
 function assertSafe({ headers }: Response, secure: boolean, personal: string[]) {
   if (/text\/(html|calendar)|application\/json/.test(headers.get("content-type") ?? ""))
     assert.match(headers.get("cache-control") ?? "", /no-store/);
   const attributes = [/; HttpOnly/i, /; SameSite=(Lax|Strict)/i, ...(secure ? [/; Secure/i] : [])];
   for (const cookie of headers.getSetCookie()) for (const attribute of attributes) assert.match(cookie, attribute);
-  const text = decodeURIComponent([...headers].flat().join("\n"));
-  assert.deepEqual(shownIn(text, personal), [], "応答のヘッダーに出ている");
+  assert.deepEqual(shownIn([...headers].flat().join("\n"), personal), [], "応答のヘッダーに出ている");
 }
 
 /** 送信方法 console が出すメール */
@@ -84,7 +83,7 @@ export type App = ReturnType<typeof startApp>;
 
 /**
  * アプリを動かす。会員・セッションなどは db で、置いたアイコンは icons で直接見る。設定と秘密、画像の変換の振る舞いは、
- * 変えたい項目だけ渡す。テストの終わりに、ログ（メールのほかの行）に会員の連絡先と確認コードが出ていないことを確かめる
+ * 変えたい項目だけ渡す。テストの終わりに、ログ（メールのほかの行）に連絡先と確認コード、スマホの番号が出ていないことを確かめる
  */
 export function startApp(
   t: TestContext,
@@ -124,10 +123,12 @@ export function startApp(
       return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
     });
   const known = new Set<string>();
-  /** 会員の連絡先と、送ったメールの宛先・確認コード。変える前と消す前の値も残るように、集めた分に足していく */
+  /** 会員と施設のお客さんの連絡先、メールの宛先と確認コード、通知を受け取るスマホの番号。変える前と消す前の値も残るように足していく */
   const personal = () => {
     const now = [
       ...rowsOf({ db }, "user", "email", "phoneNumber").flat(),
+      ...rowsOf({ db }, "customer", "email", "phone").flat(),
+      ...rowsOf({ db }, "pushDevice", "token").flat(),
       ...mails().flatMap(({ to, subject }) => [to, /\d{6}/.exec(subject)?.[0]]),
     ];
     for (const value of now) if (value) known.add(String(value).toLowerCase());
@@ -158,6 +159,8 @@ export function startApp(
     metricFaults,
     bindings,
     context,
+    /** ターミナルに出した行（メールとログ。新しいものが後ろ） */
+    printed,
     /** 送ったメール（新しいものが後ろ） */
     mails,
     /** 応答の後に続く処理（通知メールの送信など）が終わるまで待つ */

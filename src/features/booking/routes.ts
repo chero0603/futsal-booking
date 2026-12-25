@@ -25,6 +25,7 @@ import {
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
 import { afterBooking } from "../../http/own-booking.ts";
+import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
 import {
@@ -204,6 +205,7 @@ booking.get(
       isGuest,
       after: afterBooking(c, booked, new Date()),
       canScan: inApp(c),
+      push: await pushOf(c, c.req.path),
       phone: facility.phone,
       list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),

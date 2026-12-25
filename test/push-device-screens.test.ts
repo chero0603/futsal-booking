@@ -1,0 +1,200 @@
+// アプリの画面で、予約のお知らせを、このスマホの通知でも受け取るかを選ぶ（src/features/push・src/http/push.ts）。決まりは docs/booking.md
+// 「スマホの通知」。スマホが送る相手として残る間は test/push-device-db.test.ts、アプリが番号を渡すところは e2e/30-app.mjs
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { fill, span } from "./booking.ts";
+import { add, enter, entryOf, NAMES, opened, waitOf } from "./entries.ts";
+import { rows, screen, signedIn, signIn, type Tab } from "./flows.ts";
+import { h, plain } from "./ledger.ts";
+import { book } from "./reserve.ts";
+
+const TOKEN = `ExponentPushToken[${"a".repeat(22)}]`;
+const CHROME =
+  "Mozilla/5.0 (Linux; Android 16; Pixel 9 Build/BP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36";
+const ANDROID = `${CHROME} FutsalApp/1.0.0`;
+const IPHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0";
+const WAITING = "/reservations?done=waiting";
+const ON = "このスマホの通知でも、お知らせします。";
+type Res = Awaited<ReturnType<Tab["get"]>>;
+
+const inAndroid = (tab: Tab) => {
+  tab.headers.set("user-agent", ANDROID);
+  return tab;
+};
+/** 受け取る設定にするボタン（送り先・アプリへの頼み・文）。無ければ null */
+function askOf({ text }: Res) {
+  const [, action = "", ask = "", label] =
+    /<form method="post" action="(\/push[^"]*)">\s*<input type="hidden" id="push-token" name="token">\s*<button type="button" [^>]*data-app="([^"]*)">(.*?)<\/button>/.exec(
+      text,
+    ) ?? [];
+  return label === undefined ? null : [action, ask.replaceAll("&quot;", '"'), label];
+}
+const LABEL = "変更や前の日のお知らせを、通知でも受け取る";
+const asks = (next?: string) => [`/push${next ? `?${new URLSearchParams({ next })}` : ""}`, '{"type":"push"}', LABEL];
+
+/** 予約・イベントの申し込み・キャンセル待ちを終えた画面 */
+async function finished(t: TestContext) {
+  const found = await opened(t);
+  const { app, tab, id } = found;
+  const full = await add(app, { capacity: 1, minimum: null, times: [{ ...span(h(15), h(17)), detail: "" }] });
+  fill(app.db, full, 1);
+  const wait = async (who: Tab) => {
+    const { location } = await who.post(waitOf(full), NAMES);
+    assert.equal(location, WAITING);
+    return WAITING;
+  };
+  return { ...found, wait, screens: [await book(tab), await enter(tab, entryOf(id)), await wait(tab)] };
+}
+
+test("アプリで、予約・イベントの申し込み・キャンセル待ちを終えた会員に、通知でも受け取るボタンが出る。受け取る設定にすると、同じ画面に戻り、ボタンは消える", async (t) => {
+  const { tab, screens } = await finished(t);
+  inAndroid(tab);
+  for (const path of screens) {
+    const page = await tab.get(path);
+    assert.deepEqual(askOf(page), asks(path), path);
+    assert.ok(!page.text.includes(ON), path);
+    assert.equal((await tab.post(asks(path)[0] ?? "", { token: TOKEN })).location, path);
+    // 受け取る設定は、このスマホで 1 つ。どの画面でも、ボタンの代わりに、届くことが出る
+    for (const each of screens) {
+      const after = await tab.get(each);
+      assert.equal(askOf(after), null, each);
+      assert.match(plain(after.text), new RegExp(ON), each);
+    }
+    await tab.post("/push/off");
+  }
+  // キャンセル待ちを終えたときのほかは、予約の一覧には出さない
+  for (const path of ["/reservations", "/reservations?done=canceled"])
+    assert.doesNotMatch((await tab.get(path)).text, /通知/, path);
+});
+
+test("ブラウザと、iPhone のアプリと、登録なしのお客さんには、通知のことが何も出ない", async (t) => {
+  const { app, tab, screens, wait } = await finished(t);
+  for (const ua of [CHROME, IPHONE]) {
+    tab.headers.set("user-agent", ua);
+    // 受け取る設定のスマホでも同じ
+    for (const change of [() => tab.post("/push/off"), () => tab.post("/push", { token: TOKEN })]) {
+      await change();
+      for (const path of [...screens, "/mypage"]) assert.doesNotMatch((await tab.get(path)).text, /通知/, path);
+    }
+  }
+  const guest = inAndroid(app.browser());
+  await signIn(app, guest, "jiro@example.jp");
+  const booked = await book(guest, {}, "/f/umi/book?court=A&date=2026-12-26&start=1140&end=1260&kind=general");
+  for (const path of [booked, await wait(guest)]) assert.doesNotMatch((await guest.get(path)).text, /通知/, path);
+});
+
+/** マイページの「このスマホの通知」 */
+const sectionOf = ({ text }: Res) =>
+  plain(/<section id="push">(.*?)<\/section>/s.exec(text)?.[1] ?? assert.fail("このスマホの通知が無い"));
+
+test("アプリのマイページで、このスマホの通知を、受け取る設定にし、やめられる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  inAndroid(tab);
+  const off = await tab.get("/mypage");
+  assert.deepEqual(askOf(off), asks());
+  assert.match(sectionOf(off), /^このスマホの通知 .*メールに加えて、通知でも受け取れます。/);
+  assert.equal((await tab.post("/push", { token: TOKEN })).location, "/mypage#push");
+  const on = await tab.get("/mypage");
+  assert.equal(askOf(on), null);
+  assert.match(sectionOf(on), /^このスマホの通知 .*通知でも受け取っています。.* 通知を受け取るのをやめる$/);
+  assert.ok(screen(on).actions.includes("/push/off 通知を受け取るのをやめる"));
+  assert.equal((await tab.post("/push/off")).location, "/mypage#push");
+  assert.deepEqual(askOf(await tab.get("/mypage")), asks());
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+});
+
+test("入力の誤りを出したマイページ（アプリに頼めない画面）には、通知の設定を出さない", async (t) => {
+  const { tab } = await signedIn(t);
+  inAndroid(tab);
+  const page = await tab.post("/mypage/public-profile", { username: "" });
+  assert.equal(page.status, 400);
+  assert.doesNotMatch(page.text, /id="push"/);
+});
+
+test("受け取る設定にできるのは、ログインしている本人だけ。ログインしていなければ、ログインしてから、同じ画面に戻る", async (t) => {
+  const { app, screens } = await finished(t);
+  const guest = inAndroid(app.browser());
+  await signIn(app, guest, "jiro@example.jp");
+  for (const tab of [inAndroid(app.browser()), guest]) {
+    for (const path of ["/push", "/push/off"])
+      assert.equal((await tab.post(path, { token: TOKEN })).location, "/login");
+    for (const next of screens) {
+      const query = new URLSearchParams({ next });
+      assert.equal((await tab.post(`/push?${query}`, { token: TOKEN })).location, `/login?${query}`);
+    }
+  }
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+});
+
+test("戻る先は、このサービスの画面だけ。ほかのサイトを渡しても、マイページに戻る", async (t) => {
+  const { tab } = await signedIn(t);
+  for (const next of ["https://evil.example/", "//evil.example/", "/reservations?done=waiting&x=1", "/staff"])
+    assert.equal(
+      (await tab.post(`/push?${new URLSearchParams({ next })}`, { token: TOKEN })).location,
+      "/mypage#push",
+      next,
+    );
+});
+
+test("形の違う番号は断る。送られた値は、断った画面にも出さない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  for (const token of [
+    "",
+    "a".repeat(22),
+    "ExponentPushToken",
+    "ExponentPushToken[]",
+    "ExponentPushToken[aa aa]",
+    "ExponentPushToken[aa][aa]",
+    `ExponentPushToken[${"a".repeat(101)}]`,
+    `x${TOKEN}`,
+    `${TOKEN}\n`,
+  ]) {
+    const refused = await tab.post("/push", { token });
+    assert.equal(refused.status, 400, token);
+    assert.doesNotMatch(refused.text, /PushToken|aaaa/, token);
+  }
+  assert.equal((await tab.post("/push")).status, 400);
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  // Expo が使う名前は 2 つ
+  await tab.post("/push", { token: "ExpoPushToken[a-B_9]" });
+  assert.deepEqual(rows(app, "pushDevice", "token"), [["ExpoPushToken[a-B_9]"]]);
+});
+
+test("ほかのサイトからの送信では、受け取る設定にも、やめることにもならない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const evil = async (path: string) => {
+    tab.headers.set("origin", "https://evil.example");
+    assert.equal((await tab.post(path, { token: TOKEN })).status, 403, path);
+    tab.headers.delete("origin");
+  };
+  await evil("/push");
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  await tab.post("/push", { token: TOKEN });
+  await evil("/push/off");
+  assert.deepEqual(rows(app, "pushDevice", "token"), [[TOKEN]]);
+});
+
+test("スマホの番号を、画面・応答のヘッダー・ログ・操作の記録に出さない", async (t) => {
+  const { app, tab, screens } = await finished(t);
+  inAndroid(tab);
+  const shown = async (res: Promise<Res>) => {
+    const { text, headers } = await res;
+    assert.ok(!`${text}${JSON.stringify([...headers])}`.includes("PushToken"));
+  };
+  await shown(tab.post("/push", { token: TOKEN }));
+  await shown(tab.post("/push", { token: `${TOKEN}x` }));
+  for (const path of [...screens, "/reservations", "/mypage", "/api/me"]) await shown(tab.get(path));
+  await shown(tab.post("/push/off"));
+  await shown(tab.post("/push", { token: TOKEN }));
+  await app.settle();
+  assert.ok(app.printed.length > 0);
+  assert.ok(!app.printed.join("\n").includes("PushToken"));
+  const tables = rows(app, "sqlite_master", "type", "name").flatMap(([type, name]) =>
+    type === "table" ? [String(name)] : [],
+  );
+  const holders = tables.filter((name) =>
+    JSON.stringify(app.db.prepare(`SELECT * FROM "${name}"`).all()).includes(TOKEN),
+  );
+  assert.deepEqual(holders, ["pushDevice"]);
+});

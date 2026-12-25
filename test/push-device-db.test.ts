@@ -1,0 +1,136 @@
+// アプリで通知を受け取る設定にしたスマホ（src/infra/db/push-devices.ts）が、送る相手として残る間。ログインに結ぶので、ログインが終わると、
+// いっしょに外れる（docs/booking.md「スマホの通知」）。設定する画面は test/push-device-screens.test.ts
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { cleanup } from "../src/infra/db/cleanup.ts";
+import { memberStore } from "../src/infra/db/members.ts";
+import type { App } from "./app.ts";
+import { addOther, lastCode, MINUTE, rows, signedIn, signIn, type Tab } from "./flows.ts";
+import { T0 } from "./helpers.ts";
+
+const DAY = 24 * 60 * MINUTE;
+const PHONE = `ExponentPushToken[${"a".repeat(22)}]`;
+const TABLET = `ExponentPushToken[${"b".repeat(22)}]`;
+
+const turnOn = async (tab: Tab, token: string) =>
+  assert.equal((await tab.post("/push", { token })).location, "/mypage#push");
+/** 送る相手のスマホと、その会員 */
+const devices = ({ db }: App) =>
+  db
+    .prepare(
+      'SELECT d."token", s."userId" FROM "pushDevice" d LEFT JOIN "session" s ON s."id" = d."sessionId" ORDER BY d."token"',
+    )
+    .all()
+    .map((row) => [row["token"], row["userId"]]);
+
+/** 会員 u1 が、スマホとタブレットで受け取っているところ */
+async function receiving(t: TestContext) {
+  const { app, tab } = await signedIn(t);
+  await turnOn(tab, PHONE);
+  const tablet = app.browser();
+  await signIn(app, tablet);
+  await turnOn(tablet, TABLET);
+  assert.deepEqual(devices(app), [
+    [PHONE, "u1"],
+    [TABLET, "u1"],
+  ]);
+  return { app, tab, tablet };
+}
+
+test("もう一度受け取る設定にしても、1 台は 1 つのまま。番号が変わったら、新しい番号だけが残る", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await turnOn(tab, PHONE);
+  await turnOn(tab, PHONE);
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+  await turnOn(tab, TABLET);
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("受け取るのをやめるか、ログアウトすると、そのスマホだけが外れる", async (t) => {
+  const { app, tab, tablet } = await receiving(t);
+  assert.equal((await tablet.post("/push/off")).location, "/mypage#push");
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+  await turnOn(tablet, TABLET);
+  await tab.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("ほかの端末をログアウトすると、押したスマホだけが残る", async (t) => {
+  const { app, tab } = await receiving(t);
+  await tab.post("/sessions/revoke-others");
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+});
+
+test("退会するか、利用を停止されると、その会員のスマホは、どれも外れる。ほかの会員のスマホは残る", async (t) => {
+  const OTHER = `ExponentPushToken[${"c".repeat(22)}]`;
+  const stop = ({ bindings }: App) =>
+    memberStore(bindings.DB).setSuspended("u1", true, { type: "admin", id: "a1", device: "" }, "理由", null);
+  const leave = async (_: App, tab: Tab) =>
+    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  for (const end of [stop, leave]) {
+    await t.test(end.name, async (s) => {
+      const { app, tab } = await receiving(s);
+      addOther(app);
+      const jiro = app.browser();
+      await signIn(app, jiro, "jiro@example.jp");
+      await turnOn(jiro, OTHER);
+      await end(app, tab);
+      assert.deepEqual(devices(app), [[OTHER, "u2"]]);
+    });
+  }
+});
+
+test("ログインの期限が切れたスマホは、毎日の掃除で外れる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await turnOn(tab, PHONE);
+  t.mock.timers.setTime(T0 + 59 * DAY);
+  await cleanup(app.bindings.DB);
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+  t.mock.timers.setTime(T0 + 61 * DAY);
+  await cleanup(app.bindings.DB);
+  assert.deepEqual(devices(app), []);
+});
+
+test("同じスマホで、別の会員が受け取る設定にすると、前の会員のお知らせは、そのスマホに送らない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await turnOn(tab, PHONE);
+  addOther(app);
+  const jiro = app.browser();
+  await signIn(app, jiro, "jiro@example.jp");
+  await turnOn(jiro, PHONE);
+  assert.deepEqual(devices(app), [[PHONE, "u2"]]);
+  // 前の会員のログインが後から終わっても、いまの会員の設定は残る
+  await tab.post("/logout");
+  assert.deepEqual(devices(app), [[PHONE, "u2"]]);
+});
+
+test("本人確認をして、ログインの行が替わっても、受け取る設定は続く。その後にログアウトすると外れる", async (t) => {
+  const { app, tab } = await receiving(t);
+  const sessions = () => rows(app, "session", "id").flat();
+  const before = sessions();
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  assert.equal((await tab.get("/email/change")).location, "/reauth");
+  await tab.post("/reauth/email");
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+  assert.deepEqual(
+    sessions().map((id) => before.includes(id)),
+    [true, false],
+    "タブレットのログインはそのままで、スマホのログインは新しくなる",
+  );
+  assert.deepEqual(devices(app), [
+    [PHONE, "u1"],
+    [TABLET, "u1"],
+  ]);
+  await tab.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("受け取る設定にする間に、ほかの端末からログアウトされていたら、送る相手に残さない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  app.hook.before = (sql) => {
+    if (sql.includes('INTO "pushDevice"')) app.db.exec('DELETE FROM "session"');
+  };
+  await turnOn(tab, PHONE);
+  assert.deepEqual(devices(app), []);
+});

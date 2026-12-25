@@ -24,6 +24,8 @@ const config: ExpoConfig = {
     permissions: ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
     // 予定を足す画面を開くだけなら、要らない（書かないと、expo-calendar が足す）
     blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"],
+    // 通知を受け取るための、Firebase の設定（docs/app.md）。無くても、通知のほかは動く
+    googleServicesFile: process.env.GOOGLE_SERVICES_JSON,
   },
   plugins: [
     // 画面の一覧（開発用）を、アプリに入れない
@@ -35,6 +37,16 @@ const config: ExpoConfig = {
         cameraPermission: "店頭の QR を読んで受付をするときと、アイコンにする写真を撮るときに使います。",
         microphonePermission: false,
         recordAudioAndroid: false,
+      },
+    ],
+    [
+      "expo-notifications",
+      {
+        icon: "./assets/notification.png",
+        color: "#111111",
+        defaultChannel: "default",
+        // iPhone の通知は、Apple の開発者登録が要る。無料の Apple ID では、付けると、アプリを入れられない
+        enableRemoteNotifications: false,
       },
     ],
   ],

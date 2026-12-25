@@ -54,6 +54,22 @@ PC（Mac か WSL2）に `adb` が要ります。WSL2 では、Windows に [SDK P
 3. リポジトリの直下で、サーバーを起動します（`npm run dev`。ダミーの設定で試すなら `PORT=8787 npm run dev:isolated`）
 4. 別の端末で `cd app && npx expo start --localhost` を起動し、スマホのアプリを開いて、`http://localhost:8081` を入れます（2 回目からは一覧に出る）
 
+## Android で通知を受け取る
+
+Google の Firebase と Expo に、人が 1 回だけ設定します。しなくても、通知のほかは動きます（通知のボタンを押すと「通知を受け取れるようにできませんでした」と出る）。
+
+1. [Firebase](https://console.firebase.google.com/) でプロジェクトを作り、Android アプリ `com.example.futsalbooking.poc` を足して、受け取ったファイルを `app/google-services.json` に置き（git に入らない）、Expo に預けます
+
+   ```bash
+   cd app
+   npm run eas -- env:set development --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json --visibility secret
+   ```
+
+2. Firebase の「プロジェクトの設定」の「サービス アカウント」で、秘密鍵（JSON）を作り、リポジトリの外に保存します。`npm run eas -- credentials` で、Android、Google Service Account、「Manage your Google Service Account Key for Push Notifications (FCM V1)」、「Set up a Google Service Account Key for Push Notifications (FCM V1)」の順に選び、「Path to Google Service Account file」に、そのファイルの場所を入れます。登録したら、手元のファイルは消します
+3. 「Android で動かす」の 1 の `build` をもう一度行って、入れ直します
+
+iPhone のアプリには、通知のボタンを出しません。無料の Apple ID で入れたアプリは、通知を受け取れないためです。Apple の開発者登録をしたら、`app/app.config.ts` の `enableRemoteNotifications: false` を消し、`src/http/in-app.ts` の `canPush` に iPhone を足して、入れ直します。
+
 ## iPhone で動かす（Mac でつなぐ）
 
 Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足します（無料のものでよい）。iPhone（iOS 16.4 以上）は、USB でつないで信頼し、「設定 → プライバシーとセキュリティ → デベロッパモード」をオンにします。
@@ -81,6 +97,8 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 | Android で「通信できません」と出る、開発サーバーにつながらない | `adb reverse` の 2 行をもう一度行う。`npx expo start` に `--localhost` を付ける |
 | フォームを送ると断られる | つなぎ先と、サーバーのアドレスをそろえる。`localhost` の代わりに `127.0.0.1` と書くか、スマホ側と PC 側でポートを変えると、他サイトからの送信とみなして断る |
 | 店頭の QR を読むと「受付の QR ではありません」と出る | 手元のサーバーでは、スタッフの画面を開いたアドレスが QR に入る。「受付の QR」を、アプリのつなぎ先と同じアドレスで開く |
+| マイページや予約でエラーになり、サーバーのターミナルに `no such table` か `no such column`・`has no column named` と出る | 手元のデータベースが、前の版で作ったもの。サーバーを止め、リポジトリの直下の `.wrangler/state`（`npm run dev:isolated` なら `.wrangler/isolated`）を消して、起動し直す（手元のデータは消える） |
+| Android で「通知を受け取れるようにできませんでした」と出る | 通信できないか、「Android で通知を受け取る」の設定が入っていない |
 | Android で、アイコンの画像を選ぶときに「カメラ」が出ない | カメラを許可する前は、画像の一覧からだけ選べる（WebView の決まり）。「店頭の QR で受付」でカメラを許可すると出る |
 | Android で、許可したのに現在地が使えない、許可の窓が出ない | 「おおよその位置情報」では使えない（WebView の決まり）。スマホの設定で「正確な位置情報」をオンにする |
 | iPhone の iOS 16 で「このスマホのカレンダー」が開かない | iOS 17 から使える。「Google カレンダー」を選ぶ |

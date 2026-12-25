@@ -9,3 +9,6 @@ import type { C } from "./context.ts";
  */
 export const inApp = ({ req }: Pick<C, "req">) =>
   APP_UA.test(req.header("user-agent") ?? "") && !/^\/(staff|admin)(\/|$)/.test(req.path);
+
+/** スマホの通知を受け取れるアプリか。iPhone のアプリも受け取れるのは、Apple の開発者登録をしてから（docs/app.md） */
+export const canPush = (c: Pick<C, "req">) => inApp(c) && /Android/.test(c.req.header("user-agent") ?? "");
