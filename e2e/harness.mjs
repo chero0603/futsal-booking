@@ -155,7 +155,8 @@ const dbFile = (() => {
   const name = readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
   return join(dir, name);
 })();
-export const db = new DatabaseSync(dbFile);
+// wrangler dev が書いているあいだは待つ（待たないと database is locked で落ちる）
+export const db = new DatabaseSync(dbFile, { timeout: 5000 });
 export const q = (sql, ...args) => db.prepare(sql).all(...args);
 export const one = (sql, ...args) => db.prepare(sql).get(...args);
 export const userId = (email) => one('SELECT "id" FROM "user" WHERE "email" = ?', email)?.id;
@@ -166,8 +167,5 @@ export const ageSessions = (uid, table = "session") =>
     .run(new Date(Date.now() - 3600_000).toISOString(), uid);
 /** コード送信の回数制限（再送の間隔・回数の上限）をテストのために消す */
 export const resetThrottle = () => db.exec('DELETE FROM "throttle"');
-/** 送り先の回数制限の記録を、sec 秒前に送ったことにする（待ち時間を早送りする） */
+/** 送り先の回数制限の記録の key */
 export const throttleKey = (prefix, value) => `${prefix}${createHash("sha256").update(value).digest("hex")}`;
-export const rewindThrottle = (key, sec) =>
-  db.prepare('UPDATE "throttle" SET "lastAt" = "lastAt" - ? WHERE "key" = ?').run(sec * 1000, key);
-export const waitOf = (html) => Number(html.match(/data-wait="(\d+)"/)?.[1] ?? 0);

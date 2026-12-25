@@ -2,6 +2,8 @@
 // Node の crypto で作る（Better Auth が実際に署名を確かめる）。e2e では Chrome の仮想の認証器を使う（e2e/browser.mjs）
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { z } from "zod";
+import { ORIGIN } from "./app.ts";
+import type { Tab } from "./flows.ts";
 
 type Cbor = number | string | Uint8Array | Map<Cbor, Cbor>;
 
@@ -52,8 +54,25 @@ const challengeOf = z.object({ challenge: z.string() });
 /** UP（触れた）・UV（本人を確かめた）・AT（鍵を含む） */
 const FLAGS = { UP: 0x01, UV: 0x04, AT: 0x40 };
 
-/** 1 つのパスキーを持つ認証器。origin はアプリの BASE_URL のオリジン */
-export function authenticator(origin: string) {
+export type Key = ReturnType<typeof authenticator>;
+/** パスキーを使う人の API の場所（会員は ""） */
+type Side = "" | "/staff" | "/admin";
+
+/** パスキーを登録したときの、応答の状態 */
+export async function registerPasskey(tab: Tab, key: Key, side: Side = "") {
+  const api = `${side}/api/auth/passkey`;
+  const options: unknown = JSON.parse((await tab.get(`${api}/generate-register-options`)).text);
+  return (await tab.json(`${api}/verify-registration`, { response: key.register(options) })).status;
+}
+/** パスキーでログインしたときの、応答の状態 */
+export async function passkeySignIn(tab: Tab, key: Key, side: Side = "") {
+  const api = `${side}/api/auth/passkey`;
+  const options: unknown = JSON.parse((await tab.get(`${api}/generate-authenticate-options`)).text);
+  return (await tab.json(`${api}/verify-authentication`, { response: key.authenticate(options) })).status;
+}
+
+/** 1 つのパスキーを持つ認証器。origin は、開いている画面のオリジン */
+export function authenticator(origin = ORIGIN) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = z.object({ x: z.string(), y: z.string() }).parse(publicKey.export({ format: "jwk" }));
   const credentialId = crypto.getRandomValues(new Uint8Array(16));

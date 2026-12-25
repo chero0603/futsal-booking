@@ -5,8 +5,20 @@ import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, fill, span, STAFF } from "./booking.ts";
-import { addTenant } from "./flows.ts";
+import { addTenant, type Tab } from "./flows.ts";
 import { FRIDAY } from "./ledger.ts";
+
+export const SEARCHED = `/search?${new URLSearchParams({ q: "港町駅" })}`;
+/** 施設とイベントの札が出る、すべての画面。都道府県・市区町村と「近く」は、一度見てある端末で開く */
+export const SCREENS = ["/", "/area/13", "/area/13108", "/near", SEARCHED];
+export const withQuery = (path: string, query: string) =>
+  query ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path;
+/** 画面の本文（共通のメニューの後） */
+export async function mainOf(tab: Tab, url: string) {
+  const { status, text } = await tab.get(url);
+  assert.equal(status, 200, url);
+  return (text.split("<main")[1] ?? "").replaceAll("&amp;", "&");
+}
 
 /** 公開している施設を足す。id は、施設のページのアドレスにも使う */
 export function open(app: App, id: string, name: string, city: string, access = "") {

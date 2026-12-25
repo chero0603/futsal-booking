@@ -1,5 +1,5 @@
 // イベントと、その申し込みと、キャンセル待ちの読み書き（migrations/0006_event.sql と、src/infra/db/events.ts・entries.ts・
-// waits.ts）。決まりは docs/booking.md「イベント」「イベントの申し込み」「キャンセル待ち」。予約・休業と重ならないことは
+// waits.ts）。決まりは docs/booking.md「イベントの申し込み」「キャンセル待ち」・docs/booking-staff.md「イベント」。予約・休業と重ならないことは
 // test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { LEFT } from "../src/domain/booking-mail.ts";
 import { contentChange } from "../src/domain/event.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 
 const NOW = timeOf("2026-12-23", h(12));
 /** 金曜から count 回、毎週同じ時間 */
@@ -327,12 +328,7 @@ test("同時に申し込んでも、定員を超えない。先に書き込ん�
 
   // 残りを確かめた後、書き込む直前に、ほかの人が入る
   const late = await setUp({ capacity: 1, minimum: null });
-  let raced = false;
-  late.hook.before = async (sql) => {
-    if (sql !== "BEGIN" || raced) return;
-    raced = true;
-    assert.ok(await enter(late, late.id, HANAKO));
-  };
+  beforeBatch(late, "", async () => assert.ok(await enter(late, late.id, HANAKO)));
   assert.equal(await enter(late, late.id, TARO), null);
   assert.deepEqual(
     (await late.entries.ofEvent("t1", late.id)).map(({ email }) => email),
@@ -672,15 +668,6 @@ test("申し込みが 1 件でも入ったら、それを取り消した後も�
 });
 
 test("日時かコートを変えるのと申し込みが同時に来たら、先に書き込んだほうだけが通る", async () => {
-  /** 確かめ終えて、書き込む直前に、run を 1 回だけ割り込ませる */
-  const race = ({ hook }: Db, run: () => Promise<unknown>) => {
-    let ran = false;
-    hook.before = async (sql) => {
-      if (sql !== "BEGIN" || ran) return;
-      ran = true;
-      await run();
-    };
-  };
   const setUpMove = async (to: ReturnType<typeof span> | { courtIds: string[] }) => {
     const db = await setUp();
     const { event: before } = await stateOf(db);
@@ -689,7 +676,7 @@ test("日時かコートを変えるのと申し込みが同時に来たら、�
   // はじまりだけか、おわりだけか、コートだけが変わっても、同じ
   for (const to of [span(h(18), h(21)), span(h(19), h(22)), { courtIds: ["A"] }]) {
     const { db, move } = await setUpMove(to);
-    race(db, async () => assert.equal(await move(), "changed"));
+    beforeBatch(db, "", async () => assert.equal(await move(), "changed"));
     assert.equal(await enter(db, db.id, TARO, { text: "だめ" }), null, "先に動いた");
     assert.deepEqual(
       ["eventEntry", "customer", "mailOutbox"].flatMap((table) => db.rows(table)),
@@ -699,7 +686,7 @@ test("日時かコートを変えるのと申し込みが同時に来たら、�
   }
 
   const entering = await setUpMove(span(h(18), h(20)));
-  race(entering.db, async () => assert.ok(await enter(entering.db, entering.db.id)));
+  beforeBatch(entering.db, "", async () => assert.ok(await enter(entering.db, entering.db.id)));
   assert.equal(await entering.move(), "stale", "先に申し込みが入った");
   const kept = await stateOf(entering.db);
   assert.deepEqual(kept.event, { ...entering.before, entered: 1, hasEntries: true });

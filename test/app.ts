@@ -1,14 +1,16 @@
 // 単体テストから、実物のアプリ（src/app.ts の handle と、Workers の入口の src/index.ts）を動かす。差し替えるのは外部だけ: D1 はメモリ上の SQLite
 // （test/d1.ts）、メールは送信方法 console（ターミナルに出す行を受け取る）。Workers だけにあるもの（cloudflare:sockets と、
 // *.client.js を文字列として取り込む wrangler の rules）は、Node の読み込みのフックで補う
+import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import type { TestContext } from "node:test";
+import { format } from "node:util";
 import { z } from "zod";
 import type { AppConfig, Bindings, Secrets } from "../src/config.ts";
 import { createLogger } from "../src/infra/log.ts";
-import { memoryD1 } from "./d1.ts";
+import { memoryD1, rowsOf } from "./d1.ts";
 import { type FakeImages, fakeImages, memoryR2 } from "./icons.ts";
 import { appConfig } from "./helpers.ts";
 
@@ -32,13 +34,51 @@ registerHooks({
 const { handle } = await import("../src/app.ts");
 export const { default: worker } = await import("../src/index.ts");
 
-const ORIGIN = "http://localhost:8787";
+/** startApp の BASE_URL */
+export const ORIGIN = "http://localhost:8787";
+
+/** text に出ている personal（連絡先と確認コード） */
+function shownIn(text: string, personal: string[]) {
+  const all = text.toLowerCase();
+  // コードは、乱数の一部と取り違えないように、語の境目で探す
+  return personal.filter((v) => (/^\d{6}$/.test(v) ? new RegExp(`\\b${v}\\b`).test(all) : all.includes(v)));
+}
+
+/**
+ * どの応答でも守ること（docs/security.md「登録・認証の守り」）: 画面・JSON・カレンダーのファイルは、ブラウザに残さない。Cookie は、画面の
+ * JavaScript から読めず、ほかのサイトからの送信に付かない。https なら Secure を付ける。転送先とほかのヘッダーに、personal（連絡先と
+ * 確認コード）を出さない
+ */
+function assertSafe({ headers }: Response, secure: boolean, personal: string[]) {
+  if (/text\/(html|calendar)|application\/json/.test(headers.get("content-type") ?? ""))
+    assert.match(headers.get("cache-control") ?? "", /no-store/);
+  const attributes = [/; HttpOnly/i, /; SameSite=(Lax|Strict)/i, ...(secure ? [/; Secure/i] : [])];
+  for (const cookie of headers.getSetCookie()) for (const attribute of attributes) assert.match(cookie, attribute);
+  const text = decodeURIComponent([...headers].flat().join("\n"));
+  assert.deepEqual(shownIn(text, personal), [], "応答のヘッダーに出ている");
+}
+
+/** 送信方法 console が出すメール */
+const MAIL = /^\[mail\] to=(.*)\n\[mail\] subject=(.*)\n([\s\S]*)$/;
+
+/** ターミナルに出すもの（1 回ごと）を控える。メールの出る log のほかは、そのまま出す（テストが先に差し替えていれば、それに渡す） */
+function terminal(t: TestContext) {
+  const printed: string[] = [];
+  for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+    const print = console[method];
+    t.mock.method(console, method, (...args: unknown[]) => {
+      printed.push(format(...args));
+      if (method !== "log") print(...args);
+    });
+  }
+  return printed;
+}
 
 export type App = ReturnType<typeof startApp>;
 
 /**
  * アプリを動かす。会員・セッションなどは db で、置いたアイコンは icons で直接見る。設定と秘密、画像の変換の振る舞いは、
- * 変えたい項目だけ渡す
+ * 変えたい項目だけ渡す。テストの終わりに、ログ（メールのほかの行）に会員の連絡先と確認コードが出ていないことを確かめる
  */
 export function startApp(
   t: TestContext,
@@ -47,8 +87,7 @@ export function startApp(
   const { db, hook, binding } = memoryD1();
   const r2 = memoryR2();
   const images = fakeImages(over.images);
-  const printed: string[] = [];
-  t.mock.method(console, "log", (line: unknown) => printed.push(String(line)));
+  const printed = terminal(t);
   const points: AnalyticsEngineDataPoint[] = [];
   const metricFaults = { write: false };
   const bindings: Bindings = {
@@ -72,6 +111,21 @@ export function startApp(
       ...over.secrets,
     },
   };
+  const mails = () =>
+    printed.flatMap((text) => {
+      const m = MAIL.exec(text);
+      return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
+    });
+  /** 会員の連絡先と、送ったメールの宛先・確認コード */
+  const personal = () =>
+    [
+      ...rowsOf({ db }, "user", "email", "phoneNumber").flat(),
+      ...mails().flatMap(({ to, subject }) => [to, /\d{6}/.exec(subject)?.[0]]),
+    ].flatMap((v) => (v ? [String(v).toLowerCase()] : []));
+  t.after(() => {
+    const log = printed.filter((text) => !MAIL.test(text)).join("\n");
+    assert.deepEqual(shownIn(log, personal()), [], "ログに出ている");
+  });
   const background: Promise<unknown>[] = [];
   const context = z.custom<ExecutionContext>().parse({
     waitUntil: (p: Promise<unknown>) => background.push(p),
@@ -93,23 +147,23 @@ export function startApp(
     bindings,
     context,
     /** 送ったメール（新しいものが後ろ） */
-    mails: () =>
-      printed.flatMap((text) => {
-        const m = /^\[mail\] to=(.*)\n\[mail\] subject=(.*)\n([\s\S]*)$/.exec(text);
-        return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
-      }),
+    mails,
     /** 応答の後に続く処理（通知メールの送信など）が終わるまで待つ */
     settle: async () => {
       await Promise.all(background.splice(0));
     },
-    /** ブラウザ。origin は開いたアドレス（既定は BASE_URL） */
+    /** ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe で確かめる */
     browser: (origin = new URL(bindings.config.baseUrl).origin) =>
-      browser(origin, (req) => handle(req, bindings, context, createLogger("http"))),
+      browser(origin, async (req) => {
+        const res = await handle(req, bindings, context, createLogger("http"));
+        assertSafe(res, bindings.config.secure, personal());
+        return res;
+      }),
   };
 }
 
 /** Cookie を持つブラウザ（タブは同じ Cookie を使う）。headers に足したヘッダーと、Cloudflare の位置情報 cf を、要求のたびに付ける */
-function browser(origin: string, send: (req: Request) => Response | Promise<Response>) {
+function browser(origin: string, send: (req: Request) => Promise<Response>) {
   const cookies = new Map<string, string>();
   const headers = new Map<string, string>();
   const from: { cf: unknown } = { cf: undefined };

@@ -302,7 +302,11 @@ test("退会すると、お住まいの地域も消える", async (t) => {
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user"), []);
   for (const { name } of app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all())
-    assert.doesNotMatch(JSON.stringify(app.db.prepare(`SELECT * FROM "${String(name)}"`).all()), /47207/, String(name));
+    assert.doesNotMatch(
+      JSON.stringify(app.db.prepare(`SELECT * FROM "${String(name)}"`).all()),
+      /\b47207\b/,
+      String(name),
+    );
 });
 
 test("施設のスタッフの画面には、予約した会員のお住まいの地域を出さない", async (t) => {
@@ -315,7 +319,7 @@ test("施設のスタッフの画面には、予約した会員のお住まい�
   let withMember = 0;
   for (const path of [...pages, booking, `${TOP}/customers/${String(customer)}`]) {
     const { text } = await tab.get(path);
-    assert.doesNotMatch(text, /47207|石垣市|沖縄県|お住まい/, path);
+    assert.doesNotMatch(text, /\b47207\b|石垣市|沖縄県|お住まい/, path);
     withMember += Number(text.includes("山田 太郎"));
   }
   assert.ok(withMember >= 4, `会員の出る画面を見ていない: ${withMember}`);

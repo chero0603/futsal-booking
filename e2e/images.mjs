@@ -1,7 +1,7 @@
 // e2e で使うアイコンの画像を作り、配信された画像を読む。描くのと読むのは Playwright の Chromium の canvas で行う
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { STILL } from "./browser.mjs";
+import { openPage } from "./browser.mjs";
 import { B } from "./harness.mjs";
 
 let browser;
@@ -112,15 +112,10 @@ export async function fetchIcon(path) {
 }
 
 export async function openEditor(browser, image, iconPathOf, A) {
-  const context = await browser.newContext({
-    ...STILL,
-    viewport: { width: 375, height: 812 },
-    hasTouch: true,
-  });
-  await context.addCookies([...A.cookies].map(([name, value]) => ({ name, value, url: B })));
+  const page = await openPage(browser, { viewport: { width: 375, height: 812 }, hasTouch: true }, A);
 
   // 画像を読み込んでいるあいだに「登録する」を押しても、仕上がりを見ないまま送らない
-  const slow = await context.newPage();
+  const slow = await page.context().newPage();
   await slow.addInitScript(() => {
     globalThis.createImageBitmap = () => new Promise(() => {});
   });
@@ -134,7 +129,7 @@ export async function openEditor(browser, image, iconPathOf, A) {
   await slow.close();
 
   // 先に読み込むスクリプトが読めなくても、JavaScript が無いときと同じく、選んだ画像をそのまま送れる
-  const partial = await context.newPage();
+  const partial = await page.context().newPage();
   await partial.route(/\/assets\/form\.js/, (route) => route.abort());
   await partial.goto(`${B}/mypage`);
   await partial.click("#public-profile summary");
@@ -143,10 +138,6 @@ export async function openEditor(browser, image, iconPathOf, A) {
   await Promise.all([partial.waitForRequest("**/mypage/public-profile"), partial.click("button:has-text('保存')")]);
   await partial.close();
 
-  const page = await context.newPage();
-  const problems = [];
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  page.on("pageerror", (e) => problems.push(String(e)));
   await page.goto(`${B}/mypage`);
   await page.setViewportSize({ width: 375, height: 800 });
   await page.click("#public-profile summary");
@@ -157,5 +148,5 @@ export async function openEditor(browser, image, iconPathOf, A) {
   await page.click("#public-profile a");
   await page.click("#public-profile summary");
   assert.equal(await page.inputValue("#username"), username);
-  return { page, problems, context };
+  return page;
 }

@@ -1,4 +1,4 @@
-// イベントの種類と、内容の決まり（docs/booking.md「イベント」）。申し込みの数から決まる、いまの状態は event-status.ts
+// イベントの種類と、内容の決まり（docs/booking-staff.md「イベント」）。申し込みの数から決まる、いまの状態は event-status.ts
 import type { BookingDay } from "./booking.ts";
 import { clock, type CourtRate, DAY_END, type RateKind, yen } from "./court-rate.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "./jst.ts";

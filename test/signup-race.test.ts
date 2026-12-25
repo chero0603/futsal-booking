@@ -5,15 +5,14 @@ import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
+import { signIn } from "./flows.ts";
 
 const EMAIL = "hanako@example.jp";
 const FORM = { username: "はなこ" };
 
 /** メールのコードで本人を確かめ、新規登録の画面まで進む */
 async function startSignUp(app: App, tab: ReturnType<App["browser"]>, email: string) {
-  await tab.post("/login/email", { email });
-  const otp = /\d{6}/.exec(app.mails().at(-1)?.subject ?? "")?.[0] ?? assert.fail("コードが届かない");
-  assert.equal((await tab.post("/login/email/verify", { otp })).location, "/signup");
+  assert.equal((await signIn(app, tab, email)).location, "/signup");
 }
 
 /** 新規登録の画面まで進んだブラウザ */

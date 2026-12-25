@@ -4,19 +4,19 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import {
   addFacility,
   becomes,
   filled,
   fits,
   fullDate,
+  heading,
   openAs,
   openCourts,
   PHONE,
   press,
   textOf,
-  unexpected,
-  watch,
   WIDE,
 } from "./facility.mjs";
 import { B, db, log, one, q, resetThrottle } from "./harness.mjs";
@@ -54,8 +54,6 @@ const records = ({ id }) =>
 const prices = () => q(`SELECT "price" FROM "booking" WHERE "tenantId" = 'nagisa' ORDER BY rowid`).map((v) => v.price);
 
 const browser = await chromium.launch();
-const problems = [];
-const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 /** お客さんの一覧の行の文 */
 const rows = async (page) => Promise.all((await page.locator(".people > li").all()).map(textOf));
 async function search(page, text) {
@@ -66,7 +64,7 @@ async function search(page, text) {
 }
 
 const staff = {};
-for (const role of Object.keys(ROLES)) staff[role] = await openAs(browser, staffOf(role), problems, WIDE);
+for (const role of Object.keys(ROLES)) staff[role] = await openAs(browser, staffOf(role), WIDE);
 await step("代表者・管理者・担当者が、お客さんを追加し、名前・電話番号・メールアドレスで探し、直せる", async () => {
   for (const [i, [role, name]] of Object.entries(ROLES).entries()) {
     const { page } = staff[role];
@@ -146,6 +144,7 @@ await step(
     ]) {
       await page.goto(`${B}${TOP}/schedule?date=${date}`);
       await free(page, date, 10).click();
+      await page.waitForLoadState();
       await page.selectOption("#end", { label: "11:00（1時間）" });
       await page.fill("#phone", "090-5555-0001");
       await page.press("#phone", "Tab");
@@ -182,7 +181,7 @@ async function pick(on, date, hour) {
 }
 const total = (on, expected) => becomes(on.locator(".total"), expected);
 const slot = (on) => textOf(on.locator(".slot"));
-const guest = watch(await (await browser.newContext(PHONE)).newPage(), problems);
+const guest = await openPage(browser, PHONE);
 await step(
   "窓口で登録したメンバーは、同じメールアドレスを確かめると、会員登録をしなくても、メンバーの料金で予約できる",
   async () => {
@@ -230,9 +229,8 @@ await step("本人を確かめた後の画面には、その人の料金だけ�
   // 会員でも、施設のメンバーでなければ、ビジターの料金だけ
   const visitor = new Client(UA.iphone);
   await visitor.signUpByEmail("nagisa-visitor@example.com", "なぎ");
-  const other = watch(await (await browser.newContext(PHONE)).newPage(), problems);
-  assert.deepEqual(await columns(other), ["種類", "ビジター", "メンバー"]);
-  await other.context().addCookies([...visitor.cookies].map(([name, value]) => ({ name, value, url: B })));
+  assert.deepEqual(await columns(await openPage(browser, PHONE)), ["種類", "ビジター", "メンバー"]);
+  const other = await openPage(browser, PHONE, visitor);
   assert.deepEqual(await columns(other), ["種類", "ビジター"]);
   await pick(other, last, 20);
   await total(other, "20:00〜21:00 8,000円");
@@ -258,7 +256,7 @@ await step("会員がログインして予約しても、期限の日までメ�
 });
 
 await step("ほかの施設のお客さんは、見えず、変えられない", async () => {
-  const { client } = await openAs(browser, NEIGHBOR, problems);
+  const { client } = await openAs(browser, NEIGHBOR);
   const before = customerOf(HANAKO.name);
   const sent = { do: "save", name: "書き換え", phone: "0300000000", email: "", memberUntil: "" };
   for (const path of [LIST, `${LIST}/new`, `${LIST}/${before.id}`, `/staff/t/hotori/customers/${before.id}`]) {
@@ -291,9 +289,5 @@ await step("お客さんの画面は、長い名前やメモでも、どの幅�
       await fits(page);
     }
   }
-});
-
-await step("お客さんの画面と、メンバーの料金の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 await browser.close();

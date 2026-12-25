@@ -73,6 +73,11 @@ test("アイコンは10分後でも本人だけが登録・変更・削除でき
   assert.equal((await anon.get(second)).status, 404);
   assert.equal(app.icons.size, 0);
   assert.equal((await me(tab)).iconUrl, null);
+
+  // 変えたときだけ、変えたことを知らせる
+  await removeIcon(tab);
+  await app.settle();
+  assert.equal(app.mails().filter(({ text }) => text.includes("「公開プロフィール」")).length, 3);
 });
 
 test("削除は自分のアイコンだけに反映する", async (t) => {

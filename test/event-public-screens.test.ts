@@ -1,5 +1,5 @@
 // お客さんが見る、イベントの画面（src/features/facility の events.ts と、スケジュール表のマス）。スタッフの画面は
-// test/event-screens.test.ts。決まりは docs/booking.md「イベント」「名前の出し方」
+// test/event-screens.test.ts。決まりは docs/booking.md「名前の出し方」・docs/booking-staff.md「イベント」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";

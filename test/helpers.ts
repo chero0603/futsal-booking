@@ -1,7 +1,7 @@
 // 単体テストで使う設定と会員。上書きしたい項目だけ渡す
 import assert from "node:assert/strict";
 import type { z } from "zod";
-import type { AppConfig } from "../src/config.ts";
+import type { AppConfig, Secrets } from "../src/config.ts";
 import { judge, judgeAll, type Limit, type Verdict } from "../src/domain/throttle.ts";
 import type { Member } from "../src/domain/member.ts";
 import type { Connect } from "../src/infra/smtp.ts";
@@ -18,6 +18,17 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   mail: { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" },
   turnstileSiteKey: undefined,
   providers: { line: true, google: true },
+  ...over,
+});
+
+/** メールの送信に渡す秘密（既定は SES の鍵だけ） */
+export const appSecrets = (over: Partial<Secrets> = {}): Secrets => ({
+  authSecret: "x".repeat(32),
+  line: undefined,
+  google: undefined,
+  ses: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+  smtp: undefined,
+  turnstileSecretKey: undefined,
   ...over,
 });
 

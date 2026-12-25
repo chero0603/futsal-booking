@@ -4,16 +4,12 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { addDays } from "../src/domain/jst.ts";
 import { startApp } from "./app.ts";
-import { screen, signedIn, type Tab } from "./flows.ts";
+import { screen, signedIn } from "./flows.ts";
 import { FRIDAY, h, names, NOW, plain } from "./ledger.ts";
-import { hold, open } from "./search.ts";
+import { hold, mainOf, open, SCREENS, SEARCHED, withQuery } from "./search.ts";
 
 const HERE = { here: "35.67, 139.80" };
-const SEARCHED = `/search?${new URLSearchParams({ q: "港町駅" })}`;
-/** 札の出る、すべての画面 */
-const SCREENS = ["/", "/area/13", "/area/13108", "/near", SEARCHED];
 const EVENTS = "show=event";
-const withQuery = (path: string, query: string) => (query ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path);
 
 /** 2026-12-23（水）の 14:30 の、江東区の「うみ」と市川市の「いち」。tab は、江東区を見て、現在地も調べた端末 */
 async function opened(t: TestContext) {
@@ -25,12 +21,6 @@ async function opened(t: TestContext) {
   await tab.get("/area/13108");
   assert.equal((await tab.post("/near", HERE)).location, "/near");
   return { app, tab };
-}
-/** 画面の本文（共通のメニューの後） */
-async function mainOf(tab: Tab, url: string) {
-  const { status, text } = await tab.get(url);
-  assert.equal(status, 200, url);
-  return (text.split("<main")[1] ?? "").replaceAll("&amp;", "&");
 }
 const listOf = (html: string) => /<ul class="cards">(.*?)<\/ul>\s*(?=<|$)/s.exec(html)?.[1] ?? "";
 /** 札を、上から順に、見えている文にする */

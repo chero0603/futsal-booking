@@ -1,5 +1,5 @@
 // 店頭の QR での受付の DB（src/infra/db/checkins.ts、migrations/0002_facility.sql・0005_booking.sql・0006_event.sql）。決まりは
-// docs/booking.md「店頭の QR での受付」
+// docs/booking-staff.md「店頭の QR での受付」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";

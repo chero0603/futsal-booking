@@ -1,4 +1,4 @@
-// お客さんとメンバーの規則（docs/booking.md「お客さんとメンバー」）
+// お客さんとメンバーの規則（docs/booking-staff.md「お客さんとメンバー」）
 import assert from "node:assert/strict";
 import { contactChange, memberChange, memberLabel, memberText, searchKeys } from "../src/domain/customer.ts";
 import { decision as test } from "./decision.ts";

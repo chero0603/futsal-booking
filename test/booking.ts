@@ -12,7 +12,7 @@ import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
 import { shareStore } from "../src/infra/db/shares.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
-import { memoryD1 } from "./d1.ts";
+import { memoryD1, rowsOf } from "./d1.ts";
 
 export const FRIDAY = "2026-12-25";
 export const h = (hour: number, minute = 0) => hour * 60 + minute;
@@ -108,12 +108,7 @@ export function facilityDb() {
       .prepare('SELECT "courtId", "startAt", "endAt" FROM "courtUse" ORDER BY "courtId", "startAt"')
       .all()
       .map((r) => `${String(r["courtId"])} ${String(r["startAt"]).slice(11, 16)}-${String(r["endAt"]).slice(11, 16)}`);
-  /** 表の中身（列の値だけ） */
-  const rows = (table: string, ...columns: string[]) =>
-    db
-      .prepare(`SELECT * FROM "${table}" ORDER BY rowid`)
-      .all()
-      .map((r) => columns.map((column) => r[column]));
+  const rows = (table: string, ...columns: string[]) => rowsOf({ db }, table, ...columns);
   return {
     db,
     binding,

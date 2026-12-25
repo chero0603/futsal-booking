@@ -4,20 +4,9 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
-import {
-  addFacility,
-  fits,
-  fullDate,
-  openAs,
-  openCourts,
-  PHONE,
-  press,
-  textOf,
-  unexpected,
-  watch,
-  WIDE,
-} from "./facility.mjs";
+import { addFacility, fits, fullDate, heading, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, one, q } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -67,13 +56,12 @@ const WEEKLY = {
 };
 
 /** 名前のイベント。毎週のものは、いちばん早い回 */
-const eventOf = (name) => one('SELECT * FROM "event" WHERE "name" = ? ORDER BY "startAt" LIMIT 1', name);
+const eventOf = (name) =>
+  one(`SELECT * FROM "event" WHERE "tenantId" = 'tsubaki' AND "name" = ? ORDER BY "startAt" LIMIT 1`, name);
 const enter = (name, people) => addEntry(eventOf(name).id, people);
 const count = () => q(`SELECT 1 FROM "event" WHERE "tenantId" = 'tsubaki'`).length;
 
 const browser = await chromium.launch();
-const problems = [];
-const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 const textsOf = async (locator) => Promise.all((await locator.all()).map(textOf));
 /** スタッフの一覧の行と、お客さんの一覧の札の文 */
 const rows = (page) => textsOf(page.locator(".events > li"));
@@ -101,7 +89,7 @@ async function create(page, form) {
 }
 
 const staff = {};
-for (const role of ["owner", "admin", "member"]) staff[role] = await openAs(browser, staffOf(role), problems, WIDE);
+for (const role of ["owner", "admin", "member"]) staff[role] = await openAs(browser, staffOf(role), WIDE);
 const { page } = staff.member;
 await step(
   "代表者・管理者・担当者が、種類・内容・日時・コート・定員・料金・締め切りを入れて、イベントを作れる",
@@ -171,8 +159,8 @@ await step(
   },
 );
 
-const wide = watch(await (await browser.newContext(WIDE)).newPage(), problems);
-const phone = watch(await (await browser.newContext(PHONE)).newPage(), problems);
+const wide = await openPage(browser, WIDE);
+const phone = await openPage(browser, PHONE);
 await step(
   "スケジュール表には、イベントの名前と、申し込みの数から決まる状態が出る。大会は、チームで数える",
   async () => {
@@ -428,9 +416,5 @@ await step("イベントの画面は、長い名前や説明でも、どの幅�
       await fits(wide);
     }
   }
-});
-
-await step("イベントの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 await browser.close();

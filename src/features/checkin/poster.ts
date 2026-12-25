@@ -1,4 +1,4 @@
-// 施設の設定の「受付の QR」: 入口や受付に貼る紙と、QR の作り直し（docs/booking.md「店頭の QR での受付」）
+// 施設の設定の「受付の QR」: 入口や受付に貼る紙と、QR の作り直し（docs/booking-staff.md「店頭の QR での受付」）
 import { Hono } from "hono";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";

@@ -106,7 +106,7 @@
   const isOwnRow = (row) => rowsOf(row).indexOf(row) === held.parts[0];
   /**
    * 置く先で借りるコート（休業とイベントなら、使う面）の ID。置けなければ undefined。開いた画面で保存できるかと、同じ決まりにする
-   * （docs/booking.md「台帳」「イベント」）
+   * （docs/booking-staff.md「台帳」「イベント」）
    */
   function courtAt({ rows, start, end }) {
     const [row] = rows;

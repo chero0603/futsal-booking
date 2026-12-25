@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import { openPage } from "./browser.mjs";
+import { addFacility, fits, fullDate, heading, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
@@ -54,9 +55,6 @@ const statusOf = ({ id }) => {
 };
 
 const browser = await chromium.launch();
-const problems = [];
-const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
-const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 /** 一覧の行の文 */
 const rows = async (page) => Promise.all((await page.locator(".rows > li").all()).map(textOf));
 const menuLink = (page) => page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "予約の一覧" });
@@ -76,7 +74,7 @@ const GUEST = "hatoba-guest@example.com";
 const guest = new Client(UA.iphone);
 plantSignUp(guest, { email: GUEST });
 const guests = { far: await book(guest, "hatoba", far, 12), near: await book(guest, "hatoba", near, 19) };
-const phone = await open(PHONE);
+const phone = await openPage(browser, PHONE);
 await step(
   "会員でない人は、受付番号が分からなくても、予約したときのメールアドレスと確認コードで、予約の一覧を開ける",
   async () => {
@@ -147,8 +145,7 @@ const mine = {
 };
 const yesterday = addDays(today, -1);
 moveTo(mine.past, timeOf(yesterday, 10 * 60));
-const wide = await open(WIDE);
-await wide.context().addCookies([...member.cookies].map(([name, value]) => ({ name, value, url: B })));
+const wide = await openPage(browser, WIDE, member);
 await step(
   "会員はログインすると、どの施設の予約も、同じ一覧で近い順に見られる。終わった予約は「これまで」に出る",
   async () => {
@@ -284,20 +281,12 @@ await step(
       );
     assert.deepEqual(bookings(), before);
 
-    const { page } = await openAs(browser, STAFF, problems, WIDE);
+    const { page } = await openAs(browser, STAFF, WIDE);
     await page.goto(`${B}/staff/t/hatoba/schedule?date=${yesterday}`);
     await page.getByRole("link", { name: /退会したお客さん/ }).click();
     await heading(page, "退会したお客さん");
     assert.doesNotMatch(await page.content(), /波戸|0904444|hatoba-member/);
   },
 );
-
-await step("予約の一覧と取り消しの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  // 開始の時刻を過ぎてから送ったときの 400 は、ブラウザがエラーとして数える
-  assert.deepEqual(
-    problems.map((problem) => problem.replace(/.*(status of \d+).*/, "$1")),
-    ["status of 400"],
-  );
-});
 
 await browser.close();

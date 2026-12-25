@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { addStaff, addTenant, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import { addStaff, addTenant, isChecked, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
 
 const { settings } = await import("../src/features/settings/routes.ts");
 const { rates } = await import("../src/features/rates/routes.ts");
@@ -25,10 +25,6 @@ const RULES = { step: "30", minMinutes: "60", maxMinutes: "240", openDays: "60",
 /** 選ばれている値と、付いているチェック */
 const selected = (html: string, id: string) =>
   /<option value="([^"]*)" selected>/.exec(html.split(`<select id="${id}"`)[1]?.split("</select>")[0] ?? "")?.[1];
-const isChecked = (html: string, id: string) =>
-  / checked>/.test(
-    new RegExp(`<input type="checkbox" id="${id}"[^>]*>`).exec(html)?.[0] ?? assert.fail(`${id} が無い`),
-  );
 
 const courtsOf = (app: App) =>
   app.db

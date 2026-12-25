@@ -5,13 +5,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type App, startApp } from "./app.ts";
 import {
+  addAdmin,
   addMember,
   addOther,
+  addStaff,
+  addTenant,
+  ADMIN,
   answerAs,
-  comeBack,
   lastCode,
   MINUTE,
+  OWNER,
   signedIn,
+  signInWith,
   startAt,
   TARO,
   wrongCode,
@@ -138,14 +143,14 @@ test("照合: LINE の新規登録で確かめるコードも数える。ほか�
   addMember(app);
   const tab = app.browser();
   answerAs(t, { sub: "U-1", name: "はなこ" });
-  await comeBack(tab, "line", (await tab.post("/login/line")).location);
+  await signInWith(tab, "line");
   await tab.post("/signup", { username: "はなこ", email: TARO });
   await tab.post("/signup/verify", { otp: "123456" });
   assert.deepEqual(counted(app), ["code.send sent", "code.verify mismatch"]);
 
   const next = app.browser();
   answerAs(t, { sub: "U-2", name: "じろう" });
-  await comeBack(next, "line", (await next.post("/login/line")).location);
+  await signInWith(next, "line");
   await next.post("/signup", { username: "じろう", email: "jiro@example.jp" });
   assert.equal((await next.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage/area?done=registered");
   assert.deepEqual(counted(app), ["code.send sent", "code.verify success"]);
@@ -153,21 +158,12 @@ test("照合: LINE の新規登録で確かめるコードも数える。ほか�
 
 test("ロール: 管理者とスタッフのログインのコードは、会員と分けて数える。宛先と ID は書かない", async (t) => {
   const app = startAt(t);
-  const now = new Date().toISOString();
-  const later = new Date(Date.now() + 60 * MINUTE).toISOString();
-  app.db
-    .prepare(
-      'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
-    )
-    .run("boss", "boss@example.jp", "boss@example.jp", later, now, now);
-  app.db
-    .prepare(
-      'INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
-    )
-    .run("s1", "", "owner@example.jp", now, now);
+  addAdmin(app);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", OWNER, "t1", "owner");
   for (const [role, path, email, done] of [
-    ["admin", "/admin/login", "boss@example.jp", "/admin/passkey"],
-    ["staff", "/staff/login", "owner@example.jp", "/staff"],
+    ["admin", "/admin/login", ADMIN, "/admin/passkey"],
+    ["staff", "/staff/login", OWNER, "/staff"],
   ] as const) {
     const tab = app.browser();
     await tab.post(path, { email });

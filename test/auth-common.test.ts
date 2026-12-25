@@ -2,7 +2,22 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { startApp } from "./app.ts";
-import { addStaff, addTenant, lastCode, OWNER } from "./flows.ts";
+import {
+  addAdmin,
+  addMember,
+  addStaff,
+  addTenant,
+  adminTab,
+  inviteStaff,
+  lastCode,
+  OWNER,
+  rows,
+  screen,
+  signIn,
+  staffTab,
+  wrongCode,
+} from "./flows.ts";
+import { T0 } from "./helpers.ts";
 
 const WHO = ["admin", "staff"] as const;
 
@@ -11,12 +26,7 @@ function start(t: TestContext) {
   const app = startApp(t);
   addTenant(app, "t1", "うみ");
   addStaff(app, "s1", OWNER, "t1", "owner");
-  const now = new Date().toISOString();
-  app.db
-    .prepare(
-      'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
-    )
-    .run("boss", OWNER, OWNER, new Date(Date.now() + 60_000).toISOString(), now, now);
+  addAdmin(app, "boss", OWNER);
   const events = t.mock.method(console, "error", () => {});
   return { app, events: () => events.mock.calls.map((c) => /"event":"([^"]*)"/.exec(String(c.arguments[0]))?.[1]) };
 }
@@ -31,6 +41,89 @@ test("サービス管理者とスタッフのログインは、名前の違う C
     const sessions = [...tab.cookies.keys()].filter((name) => name.endsWith("session_token"));
     assert.deepEqual(sessions, [`${who}.session_token`]);
   }
+});
+
+test("会員・スタッフ・サービス管理者のログインは、互いに使えない。Cookie の名前を付け替えても通らない", async (t) => {
+  const app = startApp(t);
+  // 3 人とも同じ ID と同じアドレスにして、テーブルを取り違えれば通ってしまうようにする
+  addMember(app, { id: "one", email: OWNER });
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "one", OWNER, "t1", "owner");
+  const member = app.browser();
+  assert.equal((await signIn(app, member, OWNER)).location, "/mypage");
+  const account = "/staff/account";
+  const logins = [
+    { tab: member, cookie: "better-auth.session_token", page: "/mypage", login: "/login" },
+    {
+      tab: await staffTab(app, OWNER),
+      cookie: "staff.session_token",
+      page: account,
+      login: `/staff/login?next=${account}`,
+    },
+    {
+      tab: await adminTab(app, "one", OWNER),
+      cookie: "admin.session_token",
+      page: "/admin",
+      login: "/admin/login?next=/admin",
+    },
+  ];
+  for (const from of logins)
+    for (const to of logins) {
+      const label = `${from.cookie} で ${to.page}`;
+      const renamed = app.browser();
+      renamed.cookies.set(to.cookie, from.tab.cookies.get(from.cookie) ?? assert.fail(label));
+      if (from === to) assert.equal((await renamed.get(to.page)).status, 200, label);
+      else for (const tab of [from.tab, renamed]) assert.equal((await tab.get(to.page)).location, to.login, label);
+    }
+});
+
+test("サービス管理者とスタッフの認証の API は、パスキーの登録とログインのほかは、ログイン中でも開かない", async (t) => {
+  const { app } = start(t);
+  const tabs = { staff: await staffTab(app, OWNER), admin: await adminTab(app, "a2", "second@example.jp") };
+  for (const who of WHO) {
+    const api = `/${who}/api/auth`;
+    assert.equal((await tabs[who].get(`${api}/passkey/generate-authenticate-options`)).status, 200);
+    for (const path of ["/get-session", "/list-sessions", "/passkey/list-user-passkeys"])
+      assert.equal((await tabs[who].get(api + path)).status, 404, api + path);
+    for (const path of ["/email-otp/send-verification-otp", "/update-user", "/passkey/delete-passkey"])
+      assert.equal((await tabs[who].json(api + path, {})).status, 404, api + path);
+  }
+});
+
+test("登録も招待もない人にも、コードを間違えたときに同じ画面を同じ回数で返し、メールは送らない", async (t) => {
+  // 再送できるまでの秒数も比べるので、時計を止める
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app } = start(t);
+  const [invited, stranger] = ["new@example.jp", "stranger@example.jp"];
+  addAdmin(app, "new", invited);
+  inviteStaff(app, "i1", "t1", invited);
+  for (const who of WHO) {
+    const sent = app.mails().length;
+    /** コードの入力の画面と、間違ったコードを続けて送ったときの画面 */
+    const shown = async (email: string) => {
+      const tab = app.browser();
+      assert.equal((await tab.post(`/${who}/login`, { email })).location, `/${who}/login/code`);
+      await app.settle();
+      const otp = app.mails().at(-1)?.to === email ? wrongCode(app) : "000000";
+      const pages = [screen(await tab.get(`/${who}/login/code`))];
+      for (let i = 0; i < 4; i++) pages.push(screen(await tab.post(`/${who}/login/verify`, { otp })));
+      // 入れたコードは、比べない
+      return pages.map((page) => ({ ...page, values: {} }));
+    };
+    const known = await shown(OWNER);
+    assert.match(known[1]?.errors["otp"] ?? "", /コードが違います/);
+    assert.match(known[4]?.errors["otp"] ?? "", /3回間違えた/);
+    for (const email of [invited, stranger]) assert.deepEqual(await shown(email), known, `${who} ${email}`);
+    assert.deepEqual(
+      app
+        .mails()
+        .slice(sent)
+        .map(({ to }) => to),
+      [OWNER, invited],
+      who,
+    );
+  }
+  assert.deepEqual(rows(app, "staffUser", "email"), [[OWNER]], "スタッフのアカウントも作らない");
 });
 
 test("サービス管理者とスタッフには、コードを送れなくても画面では知らせず（登録のある人と分かるため）、ログに出す", async (t) => {

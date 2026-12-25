@@ -1,5 +1,6 @@
 // お客さんが、店頭の QR で受付する画面と、施設の設定の「受付の QR」（src/features/checkin）。その日・状態・本人の判定は
-// test/checkin.test.ts、DB は test/checkin-db.test.ts、QR の絵は test/checkin-qr.test.ts。決まりは docs/booking.md「店頭の QR での受付」
+// test/checkin.test.ts、DB は test/checkin-db.test.ts、QR の絵は test/checkin-qr.test.ts。決まりは
+// docs/booking-staff.md「店頭の QR での受付」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
@@ -8,6 +9,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { booking, event, log, noMail, span, STAFF } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import { seen } from "./events.ts";
 import {
   addMember,
@@ -25,17 +27,15 @@ import {
   TARO,
 } from "./flows.ts";
 import { FRIDAY, h, names, plain, TOP } from "./ledger.ts";
-import { enter, umi } from "./reserve.ts";
+import { checkinKey, enter, umi } from "./reserve.ts";
 
 const HANAKO = "hanako@example.jp";
 const QR = `${TOP}/settings/checkin`;
 const GONE = "この QR は、もう使えません";
 /** イベントを中止したときの知らせ */
 const NOTICES = { entered: { subject: "", text: "" }, waiting: null };
-const keyOf = ({ db }: App) =>
-  String(db.prepare(`SELECT "checkinKey" FROM "facility" WHERE "tenantId" = 't1'`).get()?.["checkinKey"]);
 /** いまの QR で開く画面 */
-const pathOf = (app: App) => `/f/umi/in/${keyOf(app)}`;
+const pathOf = (app: App) => `/f/umi/in/${checkinKey(app)}`;
 const loginOf = (path: string) => `/login?${new URLSearchParams({ next: path })}`;
 const state = (app: App) => rows(app, "booking", "status", "arrivedBy");
 const entryState = (app: App) => rows(app, "eventEntry", "status", "arrivedBy");
@@ -76,11 +76,10 @@ async function apply(app: App, start: number, end: number, v: ApplyOver = {}) {
 }
 type ApplyOver = Parameters<typeof event>[0] & { email?: string; people?: number };
 /** 会員でない人が、QR を読んで、メールのコードで本人を確かめる */
-async function identify(app: App, tab: Tab, email = HANAKO) {
+async function identify(app: App, tab: Tab) {
   const query = loginOf(pathOf(app)).slice("/login".length);
   assert.equal((await tab.get(pathOf(app))).location, `/login${query}`);
-  assert.equal((await tab.post(`/login/email${query}`, { email })).location, `/login/email/code${query}`);
-  assert.equal((await tab.post(`/login/email/verify${query}`, { otp: lastCode(app) })).location, pathOf(app));
+  assert.equal((await signIn(app, tab, HANAKO, query)).location, pathOf(app));
 }
 const checkIn = (app: App, tab: Tab, booking: string) => tab.post(pathOf(app), { booking });
 /** 施設の設定を使えるスタッフのブラウザ */
@@ -176,7 +175,7 @@ test("「受付する」を押すと、受付が済み、支払いは受付で�
     ["booked", null],
   ]);
   assert.deepEqual(checkins(app), [["guest", "", "booking.check_in", first]]);
-  assert.ok(!JSON.stringify(rows(app, "auditLog", "reason", "detail", "targetId")).includes(keyOf(app)));
+  assert.ok(!JSON.stringify(rows(app, "auditLog", "reason", "detail", "targetId")).includes(checkinKey(app)));
   assert.match((await tab.get("/reservations")).text, /受付済み/);
 });
 
@@ -219,14 +218,8 @@ test("スタッフが先に受け付けたか、取り消した後に押して�
   await identify(app, tab);
   /** 読んだ後、書き込む直前に、sql を割り込ませて、受付を押す */
   const raced = async (sql: string) => {
-    let ran = false;
-    app.hook.before = async (_, batch = []) => {
-      if (ran || !batch.some((text) => text.startsWith('UPDATE "booking" SET "status"'))) return;
-      ran = true;
-      app.db.exec(sql);
-    };
+    beforeBatch(app, 'UPDATE "booking" SET "status"', () => app.db.exec(sql));
     await checkIn(app, tab, id);
-    assert.ok(ran);
     return [...state(app).flat(), ...list((await tab.get(pathOf(app))).text)];
   };
   const DONE =
@@ -333,14 +326,8 @@ test("申し込みも、スタッフが先に受け付けたか、取り消し�
   const before = { id, status: "booked", cancelFee: null } as const;
   /** 読んだ後、書き込む直前に、run を割り込ませて、受付を押す */
   const raced = async (run: () => Promise<unknown>) => {
-    let ran = false;
-    app.hook.before = async (_, batch = []) => {
-      if (ran || !batch.some((sql) => sql.startsWith('UPDATE "eventEntry"'))) return;
-      ran = true;
-      assert.equal(await run(), true);
-    };
+    beforeBatch(app, 'UPDATE "eventEntry"', async () => assert.equal(await run(), true));
     await checkIn(app, tab, id);
-    assert.ok(ran);
     const seen = [...entryState(app).flat(), ...list((await tab.get(pathOf(app))).text)];
     app.db.exec(`UPDATE "eventEntry" SET "status" = 'booked', "cancelFee" = NULL, "arrivedBy" = NULL`);
     return seen;
@@ -429,15 +416,15 @@ test("設定の「受付の QR」に、施設の名前の入った、貼る紙�
   const closed = await tab.get(QR);
   assert.match(closed.text, /<p>施設を公開すると、お客さんが自分で受付するための QR を、ここで印刷できます。<\/p>/);
   assert.doesNotMatch(closed.text, /class="poster"|QR を作り直す/);
-  assert.ok(!closed.text.includes(keyOf(app)));
+  assert.ok(!closed.text.includes(checkinKey(app)));
 });
 
 test("合い言葉は、だれでも見られる施設のページと、担当者の画面には出ない", async (t) => {
   const app = onFriday(t);
   const guest = app.browser();
   for (const path of ["/", "/f/umi", "/f/umi/guide", "/f/umi/in/x"])
-    assert.ok(!(await guest.get(path)).text.includes(keyOf(app)), path);
+    assert.ok(!(await guest.get(path)).text.includes(checkinKey(app)), path);
   const member = await manager(app, "member");
   for (const path of [TOP, `${TOP}/schedule`, QR, `${QR}/renew`])
-    assert.ok(!(await member.get(path)).text.includes(keyOf(app)), path);
+    assert.ok(!(await member.get(path)).text.includes(checkinKey(app)), path);
 });

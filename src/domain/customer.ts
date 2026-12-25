@@ -1,4 +1,4 @@
-// 施設のお客さんと、メンバーの規則（docs/booking.md「お客さんとメンバー」）。どちらの料金になるかは court-rate.ts の isMember
+// 施設のお客さんと、メンバーの規則（docs/booking-staff.md「お客さんとメンバー」）。どちらの料金になるかは court-rate.ts の isMember
 import { isMember } from "./court-rate.ts";
 import { normalizeField } from "./fields.ts";
 import { longDate } from "./schedule.ts";

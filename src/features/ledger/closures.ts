@@ -1,4 +1,4 @@
-// 台帳の休業を、1 面ずつ見る・直す・やめる・複製する（docs/booking.md「台帳」）。入れる所は new.ts。
+// 台帳の休業を、1 面ずつ見る・直す・やめる・複製する（docs/booking-staff.md「台帳」）。入れる所は new.ts。
 // 直す画面の動きは、予約（edit.ts）と同じ
 import { Hono } from "hono";
 import { dateOf, minutesOf } from "../../domain/jst.ts";

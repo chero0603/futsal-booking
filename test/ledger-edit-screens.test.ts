@@ -1,5 +1,5 @@
 // 台帳で、予約を直す画面（src/features/ledger/edit.ts）。DB は test/booking-db.test.ts、JavaScript の動きは e2e/23-ledger.mjs。
-// 決まりは docs/booking.md「台帳」
+// 決まりは docs/booking-staff.md「台帳」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";

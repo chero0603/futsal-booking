@@ -1,6 +1,6 @@
 // スタッフが見る、イベントの名簿（src/features/events/roster.ts）と、「今日」・お客さんの画面に出る申し込み。受付の操作の決まりは
 // test/visit.test.ts、DB は test/event-db.test.ts、お客さんの画面は test/entry-screens.test.ts。決まりは docs/booking.md
-// 「イベントの申し込み」「受付」
+// 「イベントの申し込み」・docs/booking-staff.md「受付」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";

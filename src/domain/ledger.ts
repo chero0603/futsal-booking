@@ -1,4 +1,4 @@
-// スタッフの台帳の規則（docs/booking.md「台帳」）。表は、お客さんのスケジュール表と同じもの（schedule.ts）
+// スタッフの台帳の規則（docs/booking-staff.md「台帳」）。表は、お客さんのスケジュール表と同じもの（schedule.ts）
 import { type Asked, type BookingDay, isOpen } from "./booking.ts";
 import { DAY_END, offered, openHours, quote, type RateKind } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";

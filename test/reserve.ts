@@ -27,6 +27,14 @@ export function umi(t: TestContext, now: number | Date = NOW) {
   addCourts(app);
   return app;
 }
+export const ACCESS = "港町駅から歩いて6分";
+/** 施設の、住所・行き方・位置を決める。MAP は、その位置の地図 */
+export const locate = ({ db }: App) =>
+  db.exec(`UPDATE "facility" SET "address" = '港町1-2-3', "access" = '${ACCESS}', "lat" = 35.67301, "lng" = 139.81702`);
+export const MAP = "https://www.google.com/maps/search/?api=1&amp;query=35.67301%2C%20139.81702";
+/** 店頭の、いまの QR の合い言葉 */
+export const checkinKey = ({ db }: App) =>
+  String(db.prepare(`SELECT "checkinKey" FROM "facility" WHERE "tenantId" = 't1'`).get()?.["checkinKey"]);
 /** スタッフが、金曜の start 時から end 時まで予約を入れる */
 export const enter = ({ bindings }: App, start: number, end: number, over: Parameters<typeof booking>[0] = {}) =>
   bookingStore(bindings.DB).add(
@@ -44,6 +52,11 @@ export async function book(tab: Tab, over: Record<string, string> = {}, url = BO
 /** 確かめる画面で見せた内容（確定するときに、一緒に送る） */
 export const termsOf = (html: string) =>
   /name="terms" value="([^"]*)"/.exec(html)?.[1] ?? assert.fail("確かめる画面でない");
+/** 画面の本文 */
+export const mainOf = (html: string) => /<main[^>]*>(.*?)<\/main>/s.exec(html)?.[1] ?? assert.fail("画面が無い");
+/** 「カレンダーに追加」で選べるもの */
+export const menu = (html: string) =>
+  names(/<details class="calendar".*?<\/details>/s.exec(html)?.[0] ?? "", /<a href="([^"]*)"/g);
 /** 予約の内容の、見出しと値 */
 export const facts = (html: string) =>
   [...html.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)].map(

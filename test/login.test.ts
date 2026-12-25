@@ -7,6 +7,7 @@ import {
   addMember,
   addOther,
   addPasskey,
+  addTenant,
   answerAs,
   comeBack,
   lastCode,
@@ -47,6 +48,7 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
     res.text,
     /href="https:\/\/example\.jp\/terms">利用規約.*href="https:\/\/example\.jp\/privacy">プライバシー/,
   );
+  assert.match(res.text, /<a href="\/help\/recovery">メールアドレスが使えなくなった方<\/a>/);
   assert.deepEqual(screen(res).notices, []);
 
   const off = await startApp(t, { config: { providers: { line: false, google: true }, mail: { transport: "off" } } })
@@ -157,10 +159,17 @@ test("メールアドレスでのログイン: Turnstile を通らなければ�
   );
   assert.deepEqual(sent, ["bad", "good"]);
   assert.match((await tab.get("/login")).text, /data-sitekey="site-key"/);
+  // 予約の途中の、会員登録をしない人にも同じ。トークンが無ければ、外部に聞かずに断る
+  const next = `?next=${encodeURIComponent("/f/umi/book?court=A")}`;
+  const count = app.mails().length;
+  assert.match((await tab.get(`/login${next}`)).text, /data-sitekey="site-key"/);
+  const refused = screen(await tab.post(`/login/email${next}`, { email: "guest@example.jp" }));
+  assert.deepEqual([refused.status, refused.pageErrors], [400, page.pageErrors]);
+  assert.deepEqual([sent.length, app.mails().length], [2, count]);
 });
 
-test("メールアドレスでのログイン: コードを送れなければ、入力したアドレスを確かめてもらう", async (t) => {
-  t.mock.method(console, "error", () => {});
+test("メールアドレスでのログイン: コードを送れなければ、入力したアドレスを確かめてもらい、ログに出す", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
   const app = startApp(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
   t.mock.method(globalThis, "fetch", async () => new Response("", { status: 500 }));
   const page = screen(await app.browser().post("/login/email", { email: TARO }));
@@ -168,6 +177,7 @@ test("メールアドレスでのログイン: コードを送れなければ、
     [page.status, page.errors, page.values],
     [400, { email: "コードを送れませんでした。メールアドレスを確かめて、もう一度お試しください。" }, { email: TARO }],
   );
+  assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes("code.send_failed")));
 });
 
 test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 秒待つ。早ければ前のコードを使ってもらう", async (t) => {
@@ -235,12 +245,85 @@ test("認証コードの送信の上限: 同じ送り先は 1 時間に 5 回ま
   assert.equal(app.mails().length, 5);
 });
 
-test("会員のいないアドレスのコードが合えば、会員を作らずに新規登録へ進む", async (t) => {
+test("同時に送っても、送信の上限をすり抜けない: 同じ IP アドレスからは 1 時間に 30 通まで、同じ宛先には 1 通だけ", async (t) => {
+  const app = startAt(t);
+  // D1 と同じく、問い合わせのたびに、ほかの要求が割り込める
+  app.hook.before = () => new Promise((resolve) => setImmediate(resolve));
+  const send = (emails: string[]) => Promise.all(emails.map((email) => app.browser().post("/login/email", { email })));
+  const counted = (kind: string) =>
+    rows(app, "throttle", "key", "count").flatMap(([key, n]) => (String(key).startsWith(kind) ? [n] : []));
+  const sent = await send(Array.from({ length: 40 }, (_, i) => `race${i}@example.jp`));
+  const limited = sent.filter((res) => screen(res).errors["email"]?.startsWith("送信回数の上限に達しました。"));
+  assert.deepEqual([limited.length, app.mails().length], [10, 30]);
+  assert.deepEqual(counted("otp:email:"), Array(30).fill(1), "止めた 10 件は、宛先ごとの記録にも数えない");
+  // 最初に送ってから 1 時間たてば、数え直す
+  t.mock.timers.setTime(T0 + 60 * MINUTE);
+  const same = await send(Array.from({ length: 10 }, () => TARO));
+  assert.deepEqual(
+    same.map((res) => res.location),
+    Array(10).fill("/login/email/code"),
+    "送ったばかりなら、前のコードを使ってもらう",
+  );
+  assert.deepEqual([app.mails().length, counted("otp:ip:")], [31, [1]]);
+});
+
+test("コードを確かめるまでの応答は、会員・利用を停止した会員・施設のメンバー・どれでもないアドレスで同じ（会員か、停止中かを分からせない）", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  addOther(app, { banned: 1 });
+  addTenant(app, "t1", "うみ");
+  app.db.exec(
+    `INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "memberUntil", "createdAt")
+     VALUES ('c1', 't1', 'regular@example.jp', '常連', '09000000001', '2099-12-31', 'd')`,
+  );
+  const known = [TARO, "jiro@example.jp", "regular@example.jp"];
+  for (const next of ["", "?next=%2Freservations"]) {
+    const seen = async (email: string) => {
+      const tab = app.browser();
+      const steps = [
+        await tab.post(`/login/email${next}`, { email }),
+        await tab.get(`/login/email/code${next}`),
+        await tab.post(`/login/email/verify${next}`, { otp: wrongCode(app) }),
+        await tab.post(`/login/email/resend${next}`),
+      ];
+      return steps.map(({ status, location, headers, text }) => ({
+        status,
+        location,
+        headers: [...headers.keys()],
+        text: text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
+      }));
+    };
+    const stranger = await seen("nobody@example.jp");
+    assert.deepEqual(
+      stranger.map(({ status }) => status),
+      [302, 200, 400, 200],
+    );
+    for (const email of known) assert.deepEqual(await seen(email), stranger, email + next);
+  }
+  assert.deepEqual(
+    app.mails().map(({ to }) => to),
+    ["nobody@example.jp", ...known],
+    "コードも、同じように送る",
+  );
+});
+
+test("会員のいないアドレスのコードが合えば、会員を作らずに新規登録へ進む。途中の情報は 1 時間で、Cookie の値は D1 に置かない", async (t) => {
   const app = startAt(t);
   const tab = app.browser();
-  assert.equal((await signIn(app, tab, "new@example.jp")).location, "/signup");
+  const res = await signIn(app, tab, "new@example.jp");
+  assert.equal(res.location, "/signup");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.deepEqual([tab.cookies.has("otp_email"), tab.cookies.has("signup")], [false, true]);
+  assert.match(
+    res.headers.getSetCookie().find((c) => c.startsWith("signup=")) ?? "",
+    /^signup=[\w-]{43}; Max-Age=90000; Path=\/; HttpOnly; SameSite=Lax$/,
+    "32 バイトの乱数",
+  );
+  assert.deepEqual(rows(app, "verification", "value", "expiresAt"), [
+    ['{"email":"new@example.jp"}', new Date(T0 + 60 * MINUTE).toISOString()],
+  ]);
+  assert.doesNotMatch(String(rows(app, "verification", "identifier")), new RegExp(tab.cookies.get("signup") ?? ""));
+  assert.deepEqual([(await tab.get("/api/me")).status, (await tab.get("/mypage")).location], [401, "/login"]);
 });
 
 // ---------- 本人確認 ----------

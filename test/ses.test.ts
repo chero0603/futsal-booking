@@ -1,19 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import type { Secrets } from "../src/config.ts";
 import { sendMail } from "../src/infra/mail.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { appConfig, unusedConnect } from "./helpers.ts";
+import { appConfig, appSecrets, unusedConnect } from "./helpers.ts";
 
 const config = appConfig();
-const secrets: Secrets = {
-  authSecret: "x".repeat(32),
-  line: undefined,
-  google: undefined,
-  ses: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
-  smtp: undefined,
-  turnstileSecretKey: undefined,
-};
+const secrets = appSecrets();
 const mail = { to: "taro@example.jp", subject: "件名", text: "本文" };
 // サンドボックスで未確認の宛先に送ったときの SES の文（https://docs.aws.amazon.com/ses/latest/dg/troubleshoot-error-messages.html）。
 // 確かめられなかった identity として宛先が入りうる

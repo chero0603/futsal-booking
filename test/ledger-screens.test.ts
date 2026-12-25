@@ -1,5 +1,5 @@
 // スタッフの台帳の画面（src/features/ledger）。空きの数え方は test/schedule.test.ts、DB は test/booking-db.test.ts。
-// 決まりは docs/booking.md「台帳」
+// 決まりは docs/booking-staff.md「台帳」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";

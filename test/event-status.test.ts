@@ -1,4 +1,4 @@
-// イベントの、いまの状態（src/domain/event-status.ts）。決まりは docs/booking.md「イベント」
+// イベントの、いまの状態（src/domain/event-status.ts）。決まりは docs/booking-staff.md「イベント」
 import assert from "node:assert/strict";
 import {
   canChange,

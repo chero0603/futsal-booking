@@ -1,4 +1,4 @@
-// イベントの、いまの状態（docs/booking.md「イベント」）。申し込みの数・締め切り・中止したかと、いまの時刻から決まる
+// イベントの、いまの状態（docs/booking-staff.md「イベント」）。申し込みの数・締め切り・中止したかと、いまの時刻から決まる
 import { deadlineOf, EVENT_TYPES, type EventType } from "./event.ts";
 import { addDays, dateOf } from "./jst.ts";
 

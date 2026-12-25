@@ -1,4 +1,4 @@
-// サービス管理者が扱う会員の D1 の読み書き（src/infra/db/members.ts）。画面からの流れは e2e/15-admin-members.mjs
+// サービス管理者が扱う会員の D1 の読み書き（src/infra/db/members.ts）。画面からの流れは test/admin-member-screens.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";

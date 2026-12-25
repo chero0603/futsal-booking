@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { qrOf } from "../src/features/checkin/qr.ts";
-import { umi } from "./reserve.ts";
+import { checkinKey, umi } from "./reserve.ts";
 import { addStaff, OWNER, staffTab } from "./flows.ts";
 import { cellsOf, readQr } from "./qr.ts";
 
@@ -47,13 +47,11 @@ test("設定の「受付の QR」の紙の QR は、いまの合い言葉の、�
     assert.ok(address.startsWith(`${baseUrl}/`), address);
     return address.slice(baseUrl.length);
   };
-  const keyOf = () =>
-    String(app.db.prepare(`SELECT "checkinKey" FROM "facility" WHERE "tenantId" = 't1'`).get()?.["checkinKey"]);
   const first = await scan();
-  assert.equal(first, `/f/umi/in/${keyOf()}`);
+  assert.equal(first, `/f/umi/in/${checkinKey(app)}`);
   await tab.post("/staff/t/t1/settings/checkin/renew");
   const renewed = await scan();
-  assert.equal(renewed, `/f/umi/in/${keyOf()}`);
+  assert.equal(renewed, `/f/umi/in/${checkinKey(app)}`);
   assert.notEqual(renewed, first);
   assert.equal((await app.browser().get(first)).status, 404);
   assert.match((await app.browser().get(renewed)).location ?? "", /^\/login\?next=/);

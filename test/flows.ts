@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
+import { rowsOf } from "./d1.ts";
 import { T0 } from "./helpers.ts";
 
 export const MINUTE = 60_000;
@@ -65,15 +66,24 @@ export const addPasskey = ({ db }: App, id: string, over: Record<string, string 
   ).run(...Object.values(row));
 };
 
+export const IPHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+/** iPhone の Safari のブラウザ */
+export function iphone(app: App) {
+  const tab = app.browser();
+  tab.headers.set("user-agent", IPHONE);
+  return tab;
+}
+
 /** 届いた最後のメールの確認コード */
 export const lastCode = (app: App) =>
-  /コード (\d{6})/.exec(app.mails().at(-1)?.subject ?? "")?.[1] ?? assert.fail("コードが届かない");
+  /コード (\d+)/.exec(app.mails().at(-1)?.subject ?? "")?.[1] ?? assert.fail("コードが届かない");
 export const wrongCode = (app: App) => (lastCode(app) === "000000" ? "111111" : "000000");
 
-/** メールのコードでログインする（会員がいなければ、新規登録の画面へ進む） */
-export async function signIn(app: App, tab: Tab, email = TARO) {
-  await tab.post("/login/email", { email });
-  return tab.post("/login/email/verify", { otp: lastCode(app) });
+/** メールのコードでログインする（会員がいなければ、新規登録の画面へ進む）。戻り先があれば、next に「?next=…」を渡す */
+export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
+  await tab.post(`/login/email${next}`, { email });
+  return tab.post(`/login/email/verify${next}`, { otp: lastCode(app) });
 }
 
 /** 時計を T0 で止めて、アプリを動かす */
@@ -152,6 +162,56 @@ export async function signedInStaff(t: TestContext, role = "owner") {
   return { app, tab: await staffTab(app, OWNER) };
 }
 
+/** スタッフ id の名前を決める */
+export const named = ({ db }: App, id: string, name: string) =>
+  db.prepare('UPDATE "staffUser" SET "name" = ? WHERE "id" = ?').run(name, id);
+
+/** スタッフ s1 が、担当者として招待する */
+export const inviteStaff = ({ db }: App, id: string, tenantId: string, email: string) =>
+  db
+    .prepare(
+      `INSERT INTO "tenantInvitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId")
+       VALUES (?, ?, ?, 'member', 'pending', '2999-01-01T00:00:00.000Z', ?, 's1')`,
+    )
+    .run(id, tenantId, email, new Date().toISOString());
+
+export const ADMIN = "boss@example.jp";
+
+/** パスキーの登録を待っている（招待された）サービス管理者を置く */
+export function addAdmin({ db }: App, id = "boss", email = ADMIN) {
+  const now = new Date().toISOString();
+  const later = new Date(Date.now() + 60 * MINUTE).toISOString();
+  db.prepare(
+    'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
+  ).run(id, email, email, later, now, now);
+}
+
+/** 管理者 id のパスキーを置く */
+export const addAdminPasskey = ({ db }: App, id = "boss") =>
+  db
+    .prepare(
+      'INSERT INTO "adminPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp") VALUES (?, ?, ?, ?, 0, ?, 1)',
+    )
+    .run(`passkey-${id}`, "k", id, `credential-${id}`, "multiDevice");
+
+/** 管理者 id を置き、メールのコードで入ったあと、パスキーでログインしたことにしたブラウザ */
+export async function adminTab(app: App, id = "boss", email = ADMIN) {
+  addAdmin(app, id, email);
+  const tab = app.browser();
+  assert.equal((await tab.post("/admin/login", { email })).location, "/admin/login/code");
+  await app.settle();
+  assert.equal((await tab.post("/admin/login/verify", { otp: lastCode(app) })).location, "/admin/passkey");
+  addAdminPasskey(app, id);
+  app.db.prepare('UPDATE "adminSession" SET "passkeyId" = ? WHERE "userId" = ?').run(`passkey-${id}`, id);
+  return tab;
+}
+
+/** 管理者 boss が、ログインしたところ */
+export async function signedInAdmin(t: TestContext) {
+  const app = startApp(t);
+  return { app, tab: await adminTab(app) };
+}
+
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 /** Better Auth のセッションの Cookie の値（HMAC-SHA256 の署名つき） */
@@ -186,11 +246,11 @@ export async function comeBack(tab: Tab, provider: Provider, location: string | 
   return tab.get(`/api/auth/callback/${provider}?code=code&state=${state}`);
 }
 
-export const rows = ({ db }: App, table: string, ...columns: string[]) =>
-  db
-    .prepare(`SELECT * FROM "${table}"`)
-    .all()
-    .map((r) => columns.map((c) => r[c]));
+/** ログイン画面のボタンから、LINE・Google でログインする */
+export const signInWith = async (tab: Tab, provider: Provider) =>
+  comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
+
+export const rows = (app: App, table: string, ...columns: string[]) => rowsOf(app, table, ...columns);
 
 /** 施設の記録になる操作だけの、操作の記録（スタッフのログインなど、どの施設のものでもない記録は除く） */
 export const operations = (app: App, ...columns: string[]) =>
@@ -203,6 +263,11 @@ const text = (html: string) =>
     .replaceAll("&#39;", "'")
     .replaceAll("&quot;", '"')
     .trim();
+/** チェックを入れる欄 id に、チェックが付いているか */
+export const isChecked = (html: string, id: string) =>
+  / checked>/.test(
+    new RegExp(`<input type="checkbox" id="${id}"[^>]*>`).exec(html)?.[0] ?? assert.fail(`${id} が無い`),
+  );
 /** 組の並びを、名前から文字を引く表にする */
 export const table = (pairs: [string, string][]): Record<string, string | undefined> => Object.fromEntries(pairs);
 const all = (html: string, pattern: RegExp) => [...html.matchAll(pattern)];

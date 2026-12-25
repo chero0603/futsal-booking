@@ -1,6 +1,6 @@
 # 業務ルール
 
-会員登録・ログインの業務ルールの正本です。変えるのは、Issue にそう書かれているときだけです（索引は `README.md`。予約のルールは `docs/booking.md`）。
+会員登録・ログインの業務ルールの正本です。変えるのは、Issue にそう書かれているときだけです（索引は `README.md`。予約のルールは `docs/booking.md` と `docs/booking-staff.md`）。
 
 ## 会員登録の流れ
 

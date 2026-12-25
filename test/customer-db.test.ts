@@ -5,6 +5,7 @@ import { test } from "node:test";
 import type { Mail } from "../src/domain/mail.ts";
 import type { Booker } from "../src/infra/db/customers.ts";
 import { booked, booking, facilityDb, FRIDAY, h, log, noMail, span, STAFF, time } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001" };
 /** 2026-12-23 14:30 */
@@ -227,23 +228,14 @@ test("1 人が持てる先の予約は、1 つの施設で 10 件まで。越え
 
 test("予約が重なって送られても、上限を越えず、枠の取り合いにも負けたと分かる。記録には、会員の操作として残る", async () => {
   const db = facilityDb();
-  const { hook, rows } = db;
+  const { rows } = db;
   const taro = db.addUser("u1", "taro@example.jp");
-  /** 書き込む直前に、1 回だけ run を挟む */
-  const before = (run: () => Promise<unknown>) => {
-    let done = false;
-    hook.before = async (sql) => {
-      if (sql !== "BEGIN" || done) return;
-      done = true;
-      await run();
-    };
-  };
   for (let i = 0; i < 9; i++) await reserve(db, taro, 10 + i);
-  before(() => reserve(db, taro, 19));
+  beforeBatch(db, "", () => reserve(db, taro, 19));
   assert.equal(await reserve(db, taro, 20), "full");
   assert.equal(rows("booking").length, 10);
 
-  before(() => enter(db, 21, null));
+  beforeBatch(db, "", () => enter(db, 21, null));
   assert.equal(await reserve(db, db.addUser("u2", "jiro@example.jp"), 21), "taken");
   assert.equal(rows("booking").length, 11);
   const [first] = rows("booking", "id");

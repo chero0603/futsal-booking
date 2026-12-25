@@ -4,25 +4,20 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { customerStore } from "../src/infra/db/customers.ts";
 import { memberStore } from "../src/infra/db/members.ts";
-import type { App } from "./app.ts";
+import { type App, ORIGIN } from "./app.ts";
 import { STAFF } from "./booking.ts";
-import { addMember, lastCode, rows, screen, signIn, type Tab } from "./flows.ts";
-import { FRIDAY, h, names, plain } from "./ledger.ts";
-import { book, enter, umi } from "./reserve.ts";
+import { beforeBatch } from "./d1.ts";
+import { addMember, rows, screen, signIn, type Tab } from "./flows.ts";
+import { FRIDAY, h, plain } from "./ledger.ts";
+import { ACCESS, book, enter, locate, mainOf, MAP, menu, umi } from "./reserve.ts";
 
-/** startApp の BASE_URL */
-const ORIGIN = "http://localhost:8787";
 const TEAM = "みなとFC";
-const ACCESS = "港町駅から歩いて6分";
-const MAP = "https://www.google.com/maps/search/?api=1&amp;query=35.67301%2C%20139.81702";
 const GONE = "このリンクは、もう使えません";
 
 /** 住所・行き方・位置を決めた施設に、会員が金曜の 19〜21 時を予約したところ */
 async function booked(t: TestContext) {
   const app = umi(t);
-  app.db.exec(
-    `UPDATE "facility" SET "address" = '港町1-2-3', "access" = '${ACCESS}', "lat" = 35.67301, "lng" = 139.81702`,
-  );
+  locate(app);
   addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
@@ -42,9 +37,6 @@ async function start(app: App, tab: Tab, path: string) {
   return `/r/${String(keyOf(app))}`;
 }
 const cancel = ({ db }: App) => db.exec(`UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0`);
-const mainOf = (html: string) => /<main[^>]*>(.*?)<\/main>/s.exec(html)?.[1] ?? assert.fail("画面が無い");
-const menu = (html: string) =>
-  names(/<details class="calendar".*?<\/details>/s.exec(html)?.[0] ?? "", /<a href="([^"]*)"/g);
 const share = (tab: Tab, path: string) => tab.get(path).then(screen);
 
 test("予約の完了の画面と一覧から、Google カレンダーか、カレンダーのファイルを選べる。取り消すと、選べない", async (t) => {
@@ -238,9 +230,7 @@ test("共有を始めて、止められるのは、予約した本人だけ。�
   for (const url of [path, file]) assert.equal((await guest.get(url)).location, LOGIN, url);
   for (const url of [path, `${path}/stop`]) assert.equal((await guest.post(url)).location, LOGIN, url);
 
-  const next = "?next=%2Freservations";
-  await guest.post(`/login/email${next}`, { email: "hanako@example.jp" });
-  await guest.post(`/login/email/verify${next}`, { otp: lastCode(app) });
+  await signIn(app, guest, "hanako@example.jp", "?next=%2Freservations");
   for (const url of [path, file]) assert.equal((await guest.get(url)).status, 404, url);
   for (const url of [path, `${path}/stop`]) assert.equal((await guest.post(url)).status, 404, url);
   assert.equal(keyOf(app), null);
@@ -277,11 +267,7 @@ test("共有を始める間に、スタッフがメールアドレスを直す�
       await signIn(app, tab);
       const path = `/reservations/${await enter(app, 19, 21, { customer })}/share`;
       assert.deepEqual((await share(tab, path)).actions, [`${path} 共有のリンクを作る`]);
-      app.hook.before = async (_, batch = []) => {
-        if (!batch.some((sql) => sql.includes('"shareKey"'))) return;
-        app.hook.before = () => {};
-        assert.equal(await change(app), true);
-      };
+      beforeBatch(app, '"shareKey"', async () => assert.equal(await change(app), true));
       assert.equal((await tab.post(path)).location, path);
       assert.equal(typeof keyOf(app) === "string", starts);
       assert.equal(shareLog(app).length, Number(starts), "始めていなければ、記録もしない");

@@ -1,7 +1,7 @@
-// 仮想のパスキーを持つブラウザと、サービス管理者の登録・施設のスタッフのログインの手順。e2e の 12（管理者）・13（施設）・14（スタッフ）が使う
+// ブラウザの画面を開く（だれかのログイン状態で、仮想のパスキーを持って）部品と、サービス管理者の登録・施設のスタッフのログインの手順
 import assert from "node:assert/strict";
-import { B, log, resetThrottle } from "./harness.mjs";
-import { codeOf, waitMail } from "./helpers.mjs";
+import { B, db, log, resetThrottle } from "./harness.mjs";
+import { codeOf, waitMail, watch } from "./helpers.mjs";
 
 /**
  * ブラウザのエラーが無いことを確かめるときの開き方。画面の切り替えの動きの途中で次の画面へ移ると、消えていく画面の中で
@@ -9,13 +9,17 @@ import { codeOf, waitMail } from "./helpers.mjs";
  */
 export const STILL = { locale: "ja-JP", reducedMotion: "reduce" };
 
-/** 仮想のパスキーを持つブラウザ。problems に、ブラウザのエラー（CSP 違反を含む）がたまる */
-export async function openPasskeyBrowser(browser) {
-  const context = await browser.newContext(STILL);
-  const page = await context.newPage();
-  const problems = [];
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  page.on("pageerror", (e) => problems.push(String(e)));
+/** 新しいブラウザの画面。options は、STILL に足す設定。client（helpers.mjs の Client）を渡せば、その人のログイン状態で開く */
+export async function openPage(browser, options, client) {
+  const context = await browser.newContext({ ...STILL, ...options });
+  if (client) await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
+  return watch(await context.newPage());
+}
+
+/** 仮想のパスキーを持つブラウザ */
+export async function openPasskeyBrowser(browser, client) {
+  const page = await openPage(browser, {}, client);
+  const context = page.context();
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -28,7 +32,7 @@ export async function openPasskeyBrowser(browser) {
       automaticPresenceSimulation: true,
     },
   });
-  return { context, page, problems };
+  return { context, page };
 }
 
 const adminMail = (email, mark) => waitMail((m) => m.to === email && /管理画面】認証コード/.test(m.subject), mark);
@@ -52,6 +56,18 @@ export async function registerAdminPasskey(page) {
   await page.waitForURL(`${B}/admin/login`);
   await page.click("text=パスキーでログインする");
   await page.waitForURL(`${B}/admin`);
+}
+
+/** 招待されたサービス管理者が、パスキーを登録して、ログインしているブラウザ */
+export async function openAdmin(browser, email) {
+  const now = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 0, 0, ?, ?, ?)',
+  ).run(email, email, email, new Date(Date.now() + 3600_000).toISOString(), now, now);
+  const admin = await openPasskeyBrowser(browser);
+  await enterAdminCode(admin.page, email);
+  await registerAdminPasskey(admin.page);
+  return admin;
 }
 
 /** 会員登録を終えた直後の、お住まいの地域の画面を「あとで決める」で抜けて、マイページへ進む */

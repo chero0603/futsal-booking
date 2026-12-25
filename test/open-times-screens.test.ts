@@ -3,16 +3,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { startApp } from "./app.ts";
-import type { Tab } from "./flows.ts";
 import { FRIDAY, h, names, NOW, plain } from "./ledger.ts";
-import { close, lend, open } from "./search.ts";
+import { close, lend, mainOf, open, SCREENS, SEARCHED, withQuery } from "./search.ts";
 
 const HERE = { here: "35.67, 139.80" };
 const CHOSEN = `date=${FRIDAY}&time=night`;
-/** 施設の札が出る、すべての画面。2 か所めからは、opened で先に開けるようにしてある */
-const SEARCHED = `/search?${new URLSearchParams({ q: "港町駅" })}`;
-const SCREENS = ["/", "/area/13", "/area/13108", "/near", SEARCHED];
-const withQuery = (path: string, query: string) => (query ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path);
 
 /**
  * 2026-12-23（水）の 14:30 のアプリ。江東区の「うみ」（2 面）と、金曜の夜は空きの無い市川市の「いち」（1 面）。どちらも、毎日
@@ -30,12 +25,6 @@ async function opened(t: TestContext) {
   await tab.get("/area/13108");
   assert.equal((await tab.post("/near", HERE)).location, "/near");
   return { app, tab };
-}
-/** 画面の本文（共通のメニューの後） */
-async function mainOf(tab: Tab, url: string) {
-  const { status, text } = await tab.get(url);
-  assert.equal(status, 200, url);
-  return (text.split("<main")[1] ?? "").replaceAll("&amp;", "&");
 }
 /** 日にちと時間帯の札（その上の「コートを借りる」「イベントに参加する」は、event-search-screens.test.ts）。current は、選んでいる札の文 */
 function picker(html: string) {

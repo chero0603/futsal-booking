@@ -7,8 +7,9 @@ import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill, log, span } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page } from "./entries.ts";
-import { addOther, addTenant, lastCode, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
+import { addOther, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { cells, FRIDAY, h, names, plain } from "./ledger.ts";
 import {
   at,
@@ -301,8 +302,7 @@ test("会員でない人も、メールのコードを確かめるだけで申�
   const { app, guest, id } = await opened(t);
   const url = entryOf(id);
   const next = `?${new URLSearchParams({ next: url })}`;
-  await guest.post(`/login/email${next}`, { email: "hanako@example.jp" });
-  assert.equal((await guest.post(`/login/email/verify${next}`, { otp: lastCode(app) })).location, url);
+  assert.equal((await signIn(app, guest, "hanako@example.jp", next)).location, url);
   const confirm = await guest.get(url);
   assert.match(plain(confirm.text), /確認のメールは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
   const done = await guest.get(await enter(guest, url, { name: "鈴木 花子" }));
@@ -590,11 +590,7 @@ test("これからの申し込みがあるあいだは、退会できない。�
   const cancel = `/reservations/${entry}/cancel`;
   await tab.post(cancel, { terms: termsOf((await tab.get(cancel)).text) });
   assert.equal(await heading(), "退会する");
-  app.hook.before = async (_, batch = []) => {
-    if (!batch.some((sql) => sql.startsWith('DELETE FROM "user"'))) return;
-    app.hook.before = () => {};
-    await enter(tab, entryOf(id));
-  };
+  beforeBatch(app, 'DELETE FROM "user"', () => enter(tab, entryOf(id)));
   assert.equal((await tab.post("/account/delete")).location, "/account/delete");
   assert.equal(await heading(), "いまは退会できません");
 });

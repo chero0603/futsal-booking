@@ -5,17 +5,17 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { filled, fullDate, openAs as openStaff, PHONE, press, unexpected, watch, WIDE } from "./facility.mjs";
+import { openPage } from "./browser.mjs";
+import { filled, fullDate, openAs as openStaff, PHONE, press, WIDE } from "./facility.mjs";
 import { B, log, one } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, form, free, MANAGER, MEMBER, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
+import { day, follow, form, free, MANAGER, MEMBER, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 const GUEST = `${B}/f/kawabe`;
 const nextDay = addDays(day, 1);
 
 const browser = await chromium.launch();
-const problems = [];
-const openAs = (email, options) => openStaff(browser, email, problems, options);
+const openAs = (email, options) => openStaff(browser, email, options);
 
 /** 欄を変えたときの、次の返事を、返した関数を呼ぶまで止める */
 async function held(page) {
@@ -44,7 +44,7 @@ await step(
       assert.equal(await staff.page.locator(".day-name").count(), 7);
       assert.equal(await staff.page.locator(".court:visible").count(), 7 * 2);
     }
-    const view = (name) => page.locator(".views").getByRole("link", { name, exact: true }).click();
+    const view = (name) => follow(page.locator(".views").getByRole("link", { name, exact: true }));
     await table(page);
     await view("日");
     assert.equal(await page.locator(".day").count(), 1);
@@ -69,7 +69,7 @@ await step(
   "PC で空きを押すと、表の右の欄で、長さを選んで予約を入れられる。料金は自動で決まり、手で直せる。確認のメールが届く",
   async () => {
     await table(page);
-    await free(page, "A", "19時").click();
+    await follow(free(page, "A", "19時"));
     const [side, board] = await Promise.all([panel(page).boundingBox(), page.locator(".table").boundingBox()]);
     assert.ok(side.x >= board.x + board.width, "表の右");
     assert.equal(await page.inputValue("#start"), String(19 * 60));
@@ -122,7 +122,7 @@ await step(
 );
 
 await step("前に予約した人の電話番号を入れると、名前とチーム名が入る", async () => {
-  await free(page, "B", "19時").click();
+  await follow(free(page, "B", "19時"));
   await page.fill("#phone", "09011110001");
   await page.press("#phone", "Tab");
   await panel(page).getByText("登録済みのお客さんです。").waitFor();
@@ -131,7 +131,7 @@ await step("前に予約した人の電話番号を入れると、名前とチ�
   await panel(page).getByRole("link", { name: "閉じる" }).click();
   await panel(page).getByText("空いている所を押すと、予約か休業を入れられます。").waitFor();
   // 引いている間に、同じ番号の別の人の名前を打ったら、チーム名は入らない
-  await free(page, "B", "19時").click();
+  await follow(free(page, "B", "19時"));
   const answer = await held(page);
   await page.fill("#phone", "09011110001");
   await page.press("#phone", "Tab");
@@ -144,6 +144,7 @@ await step("前に予約した人の電話番号を入れると、名前とチ�
 await step("スマホで空きを押すと、入れる画面だけが出て、休業を入れられる。閉じると、同じ日の表に戻る", async () => {
   await free(phone.page, "B", "10時").tap();
   await panel(phone.page).waitFor();
+  await phone.page.waitForLoadState();
   assert.equal(await phone.page.locator(".board").isVisible(), false);
   await phone.page.selectOption("#end", { label: "11:30（1時間30分）" });
   await unfold(phone.page, "休業にする");
@@ -186,7 +187,7 @@ await step("ボタンを続けて 2 回押しても、1 回だけ送られ、断
   const network = await page.context().newCDPSession(page);
   const slow = { offline: false, latency: 400, downloadThroughput: -1, uploadThroughput: -1 };
   await network.send("Network.emulateNetworkConditions", slow);
-  await free(page, "A", "10時", nextDay).click();
+  await follow(free(page, "A", "10時", nextDay));
   await unfold(page, "休業にする");
   await page.fill("#note", "ライン引き");
   await twice("休業にする");
@@ -199,7 +200,7 @@ await step("ボタンを続けて 2 回押しても、1 回だけ送られ、断
   await network.detach();
 });
 
-const guest = watch(await (await browser.newContext(WIDE)).newPage(), problems);
+const guest = await openPage(browser, WIDE);
 await step(
   "チーム名を、お客さんの表に出すかを 1 件ごとに選べる。名前と、出さないチーム名は HTML に入らない",
   async () => {
@@ -226,7 +227,7 @@ await step(
     const codeOf = async () => (await panel(page).innerText()).match(/受付番号\s+(\d{4} \d{4})/)?.[1];
     const code = await codeOf();
     assert.ok(code);
-    await panel(page).getByRole("link", { name: "予約を直す" }).click();
+    await follow(panel(page).getByRole("link", { name: "予約を直す" }));
     await panel(page).getByRole("heading", { name: "予約を直す" }).waitFor();
     await page.fill("#memo", "ビブスを貸す");
     const typing = await page.locator("#date").elementHandle();
@@ -260,7 +261,7 @@ await step(
 );
 
 await step("ふさがっている所へは動かせず、元の予約はそのまま残る。選んだ所がふさがっていると、すぐ分かる", async () => {
-  await panel(page).getByRole("link", { name: "予約を直す" }).click();
+  await follow(panel(page).getByRole("link", { name: "予約を直す" }));
   await page.fill("#date", day);
   // B コートの 10 時から 11 時半は休業
   const error = page.locator("#start-error");
@@ -272,7 +273,7 @@ await step("ふさがっている所へは動かせず、元の予約はその�
   await page.goto(booked);
   assert.ok((await panel(page).innerText()).includes(`${fullDate(nextDay)} 10:00〜13:00`));
   // 空いている元の所へ戻す
-  await panel(page).getByRole("link", { name: "予約を直す" }).click();
+  await follow(panel(page).getByRole("link", { name: "予約を直す" }));
   await page.fill("#date", day);
   await error.filter({ hasText: "ふさがっています" }).waitFor();
   await page.selectOption("#court", { label: "Aコート" });
@@ -349,7 +350,7 @@ await step(
   async () => {
     // 空きを見てから入れるまでのあいだに、先に入れられた
     await table(page);
-    await free(page, "A", "19時").click();
+    await follow(free(page, "A", "19時"));
     await page.fill("#phone", "09011110003");
     await page.press("#phone", "Tab");
     await panel(page).getByText("はじめてのお客さんです。").waitFor();
@@ -392,10 +393,6 @@ await step("JavaScript を切っても、お客さんと料金を確かめてか
   await panel(plain).getByRole("link", { name: "閉じる" }).tap();
   await free(plain, "A", "10時").waitFor();
   assert.deepEqual((await uses(plain, "B")).at(-1), "19時から21時まで、 川辺 太郎 かわべジュニア");
-});
-
-await step("台帳の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 
 await browser.close();

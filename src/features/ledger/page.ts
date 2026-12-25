@@ -1,4 +1,4 @@
-// 台帳の画面（docs/booking.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
+// 台帳の画面（docs/booking-staff.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
 import { customerText } from "../../domain/booking.ts";
 import { DAY_END } from "../../domain/court-rate.ts";
 import { canMove, countText } from "../../domain/event-status.ts";

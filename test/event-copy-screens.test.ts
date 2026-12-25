@@ -1,5 +1,5 @@
 // イベントを複製する画面（src/features/events/new.ts）。作る画面の欄と誤りは test/event-screens.test.ts、ブラウザでの流れは
-// e2e/26-events.mjs。決まりは docs/booking.md「イベント」
+// e2e/26-events.mjs。決まりは docs/booking-staff.md「イベント」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";

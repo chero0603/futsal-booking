@@ -1,8 +1,8 @@
-// 施設の画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文）。14・20〜25 が使う
+// 施設とお客さんの画面の e2e の部品（施設・スタッフ・コートを足す、スタッフで開く、画面の幅と日付の文、画面が変わるのを待つ）
 import assert from "node:assert/strict";
 import { isHoliday } from "../src/domain/holiday.ts";
-import { B, db } from "./harness.mjs";
-import { STILL, staffLogin } from "./browser.mjs";
+import { db } from "./harness.mjs";
+import { openPage, STILL, staffLogin } from "./browser.mjs";
 import { Client, UA } from "./helpers.mjs";
 
 export const WIDE = { ...STILL, viewport: { width: 1240, height: 780 } };
@@ -61,31 +61,22 @@ export function openCourts(id, courts, days = [1, 2, 3, 4, 5, 6, 7, 8]) {
   }
 }
 
-/** page で開いた画面の、ブラウザのエラー（CSP 違反を含む）を problems にためる */
-export function watch(page, problems) {
-  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-  page.on("pageerror", (e) => problems.push(String(e)));
-  return page;
-}
-
-/** ブラウザのエラー。断られた操作（400）は、ブラウザがエラーとして数えるので除く */
-export const unexpected = (problems) =>
-  problems.filter((problem) => !/the server responded with a status of 400/.test(problem));
+/** 料金の種類「一般」と「学生」（facility の kinds に入れる） */
+export const KINDS = [
+  { id: "general", name: "一般", note: "", hidden: false },
+  { id: "student", name: "学生", note: "", hidden: false },
+];
 
 /** メールのコードでログインしたスタッフの、ブラウザの画面 */
-export async function openAs(browser, email, problems, options = STILL) {
+export async function openAs(browser, email, options) {
   const client = new Client(UA.windows);
   await staffLogin(client, email);
-  const context = await browser.newContext(options);
-  await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
-  return { client, page: watch(await context.newPage(), problems) };
+  return { client, page: await openPage(browser, options, client) };
 }
 
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
-/** client が開いた画面 path の、ボタン name の値（受付や取り消しは、見ていた状態を送る） */
-export const valueOn = async (client, path, name) =>
-  new RegExp(` name="${name}" value="([^"]*)"`).exec((await client.get(path)).text)?.[1] ??
-  assert.fail(`${path} に、${name} のボタンが無い`);
+/** 見出しが出るまで待つ */
+export const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 /** 欄の値が value になるまで待つ（台帳の、お客さんの名前と料金は、サーバーに聞いてから入る） */
 export async function filled(page, id, value) {
   for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);
@@ -109,8 +100,11 @@ export async function becomes(locator, expected) {
   assert.equal(await textOf(locator), expected);
 }
 
-/** 開いたまま、時間がたったことにする（開く前に page.clock.install() を呼んでおく。実際の時間も、その間に進む） */
-export const wait = (page, seconds) => page.clock.runFor(seconds * 1000);
+/**
+ * 開いたまま、時間がたったことにする（開く前に page.clock.install() を呼んでおく。実際の時間も、その間に進む）。何分進めても、取り直しは、
+ * 進め終わったときに 1 回だけ始まる（runFor では、始まった後も時間が進み、機械が混んでいると、返事を待つ 10 秒が過ぎて打ち切られる）
+ */
+export const wait = (page, seconds) => page.clock.fastForward(seconds * 1000);
 /** ほかの画面に移る（true）か、戻る（false）。画面を出さないブラウザは、いつも見えていることになるので、そう見せかける */
 export const hide = (page, hidden) =>
   page.evaluate((value) => {

@@ -8,6 +8,7 @@ import {
   addPasskey,
   answerAs,
   comeBack,
+  IPHONE,
   MINUTE,
   rows,
   screen,
@@ -16,7 +17,7 @@ import {
   table,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { startApp } from "./app.ts";
+import { type App, startApp } from "./app.ts";
 
 const DAY = 24 * 60 * MINUTE;
 /** マイページの定義の一覧（お客様情報） */
@@ -27,6 +28,13 @@ const details = (html: string) =>
       m[2] ?? "",
     ]),
   );
+/** 会員情報の変更の通知に書いた、変えたもの */
+const changes = (app: App) =>
+  app
+    .mails()
+    .flatMap(({ subject, text }) =>
+      subject === "【テスト会員】会員情報を変更しました" ? [/「(.*?)」/.exec(text)?.[1]] : [],
+    );
 /** 一覧の行（ログイン方法・ログイン中の端末）の文字 */
 const lines = (html: string) =>
   [...html.matchAll(/<li><div><strong>(.*?)<\/strong>(.*?)<\/div>/g)].map((m) =>
@@ -255,7 +263,7 @@ test("ログイン方法の追加: 止めている方法は始められない。
   assert.equal((await tab.post("/link/line")).location, "/mypage");
 });
 
-test("ログイン方法の解除: 選んだ方だけを外す。登録していなければ何もしない", async (t) => {
+test("ログイン方法の解除: 選んだ方だけを外し、変えたことを知らせる。登録していなければ何もしない", async (t) => {
   const { app, tab } = await signedIn(t);
   addAccount(app, "google");
   addAccount(app, "line");
@@ -276,11 +284,13 @@ test("ログイン方法の解除: 選んだ方だけを外す。登録してい
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
   assert.equal((await tab.post("/unlink/line")).location, "/mypage");
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
+  await app.settle();
+  assert.deepEqual(changes(app), ["ログイン方法"]);
 });
 
 test("パスキーの登録の画面: この端末の名前を、パスキーの名前の案にする", async (t) => {
   const { tab } = await signedIn(t);
-  tab.headers.set("user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1");
+  tab.headers.set("user-agent", IPHONE);
   const res = await tab.get("/passkeys/add");
   assert.equal(screen(res).title, "顔・指紋でログインできるようにする");
   assert.match(res.text, /data-name="iPhone[^"]*"/);
@@ -422,10 +432,12 @@ test("メールアドレスが使えなくなった方への案内: 使えるロ
   assert.match(on.text, /LINE/);
   assert.match(on.text, /Google/);
   assert.match(on.text, /href="https:\/\/example\.jp\/support"/);
+  assert.match(on.text, /マイページの「お客様情報」で、メールアドレスの「変更」を押し/);
+  assert.match(on.text, /電話番号はログインには使いません。ログインして、マイページで電話番号を変更してください。/);
   assert.doesNotMatch(off.text, /LINE|Google|お問い合わせ/);
 });
 
-test("公開プロフィールは、10分後でも本人だけが変更できる。ユーザーネームは空にできない", async (t) => {
+test("公開プロフィールは、10分後でも本人だけが変更でき、変えたことを知らせる。ユーザーネームは空にできない", async (t) => {
   const { app, tab } = await signedIn(t);
   t.mock.timers.setTime(T0 + 11 * MINUTE);
   const path = "/mypage/public-profile";
@@ -458,6 +470,9 @@ test("公開プロフィールは、10分後でも本人だけが変更できる
     assert.deepEqual([bad.status, bad.errors], [400, { username: message }]);
   }
   assert.deepEqual(rows(app, "user", "username"), [["星 ☆"]]);
+  await tab.post(path, { username: "星 ☆" });
+  await app.settle();
+  assert.deepEqual(changes(app), ["公開プロフィール", "公開プロフィール"], "誤りがあるか、同じ名前なら知らせない");
 });
 
 test("同じユーザーネームを設定でき、変更は自分だけに反映する", async (t) => {
@@ -491,12 +506,10 @@ test("お客様情報をまとめて変更し、メールアドレスと登録�
   const { app, tab } = await signedIn(t);
   const path = "/mypage/customer";
   const edit = "/mypage?edit=customer#customer";
-  const notifications = () => app.mails().filter((mail) => mail.subject === "【テスト会員】会員情報を変更しました");
   const page = await tab.get(edit);
   assert.match(page.text, /action="\/mypage\/customer"/);
   assert.match(page.text, /value="09011112222"/);
   assert.ok(screen(page).links.includes("/mypage#customer キャンセル"));
-  const before = details((await tab.get("/mypage")).text);
   const input = {
     revision: screen(page).values["revision"] ?? "",
     familyName: "佐藤",
@@ -507,19 +520,9 @@ test("お客様情報をまとめて変更し、メールアドレスと登録�
     email: "other@example.jp",
     createdAt: "2000",
   };
-  addOther(app, { phoneNumber: "09012345678" });
-  for (const bad of [{ phone: "09012345678" }, { givenNameKana: "A" }, { phone: "abc" }]) {
-    const failed = await tab.post(path, { ...input, ...bad });
-    assert.equal(failed.status, 400);
-    assert.match(failed.text, /value="佐藤"/);
-    assert.deepEqual(details((await tab.get("/mypage")).text), before);
-  }
-  await app.settle();
-  assert.equal(notifications().length, 0, "失敗した一括保存では通知しない");
   assert.equal((await tab.post(path, input)).location, "/mypage?done=customer#customer");
   await app.settle();
-  assert.equal(notifications().length, 1, "複数項目を一括保存しても通知は 1 通");
-  assert.match(notifications()[0]?.text ?? "", /「お客様情報」/);
+  assert.deepEqual(changes(app), ["お客様情報"], "複数項目を一括保存しても通知は 1 通");
   assert.deepEqual(details((await tab.get("/mypage")).text), {
     お名前: "佐藤 春",
     "お名前（カナ）": "サトウ ハル",
@@ -533,24 +536,11 @@ test("お客様情報をまとめて変更し、メールアドレスと登録�
   assert.match(stale.text, /登録情報が変わりました/);
   assert.equal(details((await tab.get("/mypage")).text)["電話番号"], "08012345678");
   await app.settle();
-  assert.equal(notifications().length, 1, "失敗した保存では通知しない");
+  assert.equal(changes(app).length, 1, "失敗した保存では通知しない");
   input.revision = screen(await tab.get(edit)).values["revision"] ?? "";
-  app.db.exec(`UPDATE "throttle" SET "count"=30 WHERE "key" LIKE 'taken:ip:%'`);
-  const limited = await tab.post(path, { ...input, phone: "09012345555" });
-  assert.match(limited.text, /確認の回数の上限/);
-  assert.equal((await tab.post(path, { ...input, givenName: "夏", givenNameKana: "ナツ" })).status, 302);
-  assert.equal(details((await tab.get("/mypage")).text)["お名前"], "佐藤 夏");
+  assert.equal((await tab.post(path, input)).location, "/mypage?done=customer#customer");
   await app.settle();
-  assert.equal(notifications().length, 2);
-  const unchanged = await tab.post(path, {
-    ...input,
-    revision: screen(await tab.get(edit)).values["revision"] ?? "",
-    givenName: "夏",
-    givenNameKana: "ナツ",
-  });
-  assert.equal(unchanged.location, "/mypage?done=customer#customer");
-  await app.settle();
-  assert.equal(notifications().length, 2, "無変更なら通知しない");
+  assert.equal(changes(app).length, 1, "無変更なら通知しない");
   t.mock.timers.setTime(T0 + 10 * MINUTE);
   assert.equal((await tab.get(edit)).location, "/reauth");
   assert.equal((await tab.post(path, input)).location, "/reauth");

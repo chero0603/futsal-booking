@@ -1,4 +1,4 @@
-// スタッフが、イベントを見る・直す・中止する（docs/booking.md「イベント」）。外部スタッフは、見るだけ。作る・複製する所は new.ts
+// スタッフが、イベントを見る・直す・中止する（docs/booking-staff.md「イベント」）。外部スタッフは、見るだけ。作る・複製する所は new.ts
 import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";

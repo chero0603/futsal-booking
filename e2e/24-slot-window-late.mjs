@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { becomes, fullDate, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
+import { openPage } from "./browser.mjs";
+import { becomes, fullDate, PHONE, textOf, wait, WIDE } from "./facility.mjs";
 import { db } from "./harness.mjs";
-import { step } from "./helpers.mjs";
+import { step, unexpected } from "./helpers.mjs";
 import {
   cell,
   day,
@@ -25,8 +26,7 @@ import {
 } from "./slot-window.mjs";
 
 const browser = await chromium.launch();
-const problems = [];
-const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
+const open = (options) => openPage(browser, options);
 
 await step("続けて選んでも、返事の順によらず、最後に選んだ枠になる。受け取るまでは、前の枠のまま進めない", async () => {
   for (const options of [PHONE, WIDE]) {
@@ -228,8 +228,7 @@ await step(
       await page.context().close();
 
       const off = await open({ ...options, javaScriptEnabled: false });
-      // 読み込めないとブラウザがエラーを出すので、エラーを集めずに開く
-      const broken = await (await browser.newContext(options)).newPage();
+      const broken = await open(options);
       await broken.route("**/assets/schedule.js", (route) => route.abort());
       for (const plain of [off, broken]) {
         await plain.goto(PAGE);
@@ -252,7 +251,7 @@ await step(
 
       // 取り直せないときと、10 秒待っても返事が来ないとき
       for (const isSilent of [false, true]) {
-        const failing = await (await browser.newContext(options)).newPage();
+        const failing = await open(options);
         await failing.clock.install();
         await failing.goto(PAGE);
         if (isSilent) await hold(failing);
@@ -278,11 +277,9 @@ await step(
         await failing.context().close();
       }
     }
+    // 切った通信を、ブラウザはエラーとして数える
+    assert.deepEqual(unexpected(/net::ERR_FAILED/), []);
   },
 );
-
-await step("返事が遅いときと、枠が埋まったときの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(problems, []);
-});
 
 await browser.close();

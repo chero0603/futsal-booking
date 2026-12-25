@@ -1,4 +1,4 @@
-// 「今日」の画面（docs/booking.md「受付」）。その日の予約とイベントを時刻の順に並べ、来た人を受け付ける。外部スタッフは、見るだけ
+// 「今日」の画面（docs/booking-staff.md「受付」）。その日の予約とイベントを時刻の順に並べ、来た人を受け付ける。外部スタッフは、見るだけ
 import { Hono } from "hono";
 import { codeText, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";

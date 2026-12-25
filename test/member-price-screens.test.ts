@@ -1,5 +1,5 @@
 // 施設のメンバーの料金が、台帳とネットの予約の画面に出て、その料金で入るか。期限の決まりは test/court-rate.test.ts・booking.test.ts、
-// お客さんの見分け方は test/customer-member-db.test.ts。決まりは docs/booking.md「お客さんとメンバー」
+// お客さんの見分け方は test/customer-member-db.test.ts。決まりは docs/booking-staff.md「お客さんとメンバー」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { customerStore } from "../src/infra/db/customers.ts";

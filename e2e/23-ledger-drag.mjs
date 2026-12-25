@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { addEntry, addEvent } from "./events.mjs";
-import { filled, fullDate, openAs, press, textOf, unexpected, wait, WIDE } from "./facility.mjs";
+import { filled, fullDate, openAs, press, textOf, wait, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, form, MEMBER, mouse, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
+import { day, follow, form, MEMBER, mouse, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
 
 // B コートは 12 時からで、1 時間 9,000 円。A と B は、つなげても貸す
 const prices = { general: { visitor: 9000, member: 9000 } };
@@ -22,8 +22,7 @@ db.prepare(
 /** 同じ週の、まだ何も入っていない 4 日 */
 const [spare, first, second, last] = [1, 2, 3, 4].map((days) => addDays(day, days));
 const browser = await chromium.launch();
-const problems = [];
-const desk = await openAs(browser, MEMBER, problems, WIDE);
+const desk = await openAs(browser, MEMBER, WIDE);
 const { page } = desk;
 
 const { spot, drag, target, refused, ...ledger } = mouse(page);
@@ -373,7 +372,7 @@ await step(
     const edit = async (on) => {
       await table(on, first);
       await on.locator(`#d-${first}`).getByRole("link", { name: "整備" }).click();
-      await panel(on).getByRole("link", { name: "休業を直す" }).click();
+      await follow(panel(on).getByRole("link", { name: "休業を直す" }));
     };
     await edit(page);
     await page.selectOption("#start", String(13 * 60));
@@ -382,7 +381,7 @@ await step(
     await page.locator("#change", { hasText: "Aコート" }).waitFor();
     assert.match(await change(), new RegExp(`直した後 ${at(first, "13:00〜16:00", "A")}$`));
 
-    const { page: plain } = await openAs(browser, OWNER, problems, { ...WIDE, javaScriptEnabled: false });
+    const { page: plain } = await openAs(browser, OWNER, { ...WIDE, javaScriptEnabled: false });
     await table(plain, first);
     assert.equal(await panel(plain).getByText("つかんで動かすと").isVisible(), false, "使えない操作は案内しない");
     await edit(plain);
@@ -409,7 +408,7 @@ await step(
 );
 
 await step("タッチでは、つかむ操作を使わず、いつもどおり画面が動き、押すと開く", async () => {
-  const { page: tablet } = await openAs(browser, MEMBER, problems, { ...WIDE, isMobile: true, hasTouch: true });
+  const { page: tablet } = await openAs(browser, MEMBER, { ...WIDE, isMobile: true, hasTouch: true });
   await table(tablet, first);
   assert.equal(await panel(tablet).getByText("つかんで動かすと").isVisible(), false);
   const booking = tablet.locator(`#d-${second}`).getByRole("link", { name: "動かす人" });
@@ -425,10 +424,6 @@ await step("タッチでは、つかむ操作を使わず、いつもどおり�
   assert.match(tablet.url(), /\/schedule\?date=/);
   await booking.tap();
   await tablet.waitForURL(/\/bookings\/[^/?]+#/);
-});
-
-await step("台帳をマウスでさわる画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 
 await browser.close();

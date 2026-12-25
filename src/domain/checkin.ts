@@ -1,4 +1,4 @@
-// 店頭の QR での受付の規則（docs/booking.md「店頭の QR での受付」）。スタッフが受け付けるときの規則は visit.ts
+// 店頭の QR での受付の規則（docs/booking-staff.md「店頭の QR での受付」）。スタッフが受け付けるときの規則は visit.ts
 import type { BookingStatus } from "./booking.ts";
 import { dateOf } from "./jst.ts";
 import type { Period } from "./schedule.ts";

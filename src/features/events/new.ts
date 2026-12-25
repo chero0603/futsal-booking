@@ -1,4 +1,4 @@
-// イベントを作る・複製する（docs/booking.md「イベント」）。毎週くり返すこともできる。複製は、もとの内容を入れた作る欄を開くだけで、
+// イベントを作る・複製する（docs/booking-staff.md「イベント」）。毎週くり返すこともできる。複製は、もとの内容を入れた作る欄を開くだけで、
 // 作る経路は同じ。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
 import { countError, EVENT_TYPE_IDS, EVENT_TYPES } from "../../domain/event.ts";

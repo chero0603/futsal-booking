@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { booked, booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001", email: null };
 const MAIL = { ...TARO, email: "taro@example.jp" };
@@ -151,7 +152,8 @@ test("電話番号から、その番号のいちばん新しい予約の、名�
 });
 
 test("受付番号がほかの予約と重なったら、作り直す。同じアドレスの行が同時にできても、1 行にまとまる", async (t) => {
-  const { bookings, rows, hook } = facilityDb();
+  const db = facilityDb();
+  const { bookings, rows } = db;
   const bytes = [1, 1, 2].map((n) => new Uint8Array(8).fill(n));
   t.mock.method(crypto, "getRandomValues", () => bytes.shift() ?? assert.fail("作りすぎ"));
   await bookings.add("t1", booking(span(h(9), h(10))), log(), noMail);
@@ -160,13 +162,10 @@ test("受付番号がほかの予約と重なったら、作り直す。同じ�
   t.mock.restoreAll();
 
   // お客さんの行を探した後、書き込む直前に、同じアドレスの予約が入る
-  let raced = false;
-  hook.before = async (sql) => {
-    if (sql !== "BEGIN" || raced) return;
-    raced = true;
-    await bookings.add("t1", booking({ ...span(h(11), h(12)), customer: MAIL }), log(), noMail);
-  };
-  assert.ok(await bookings.add("t1", booking({ ...span(h(12), h(13)), customer: MAIL }), log(), noMail));
+  const add = (hour: number) =>
+    bookings.add("t1", booking({ ...span(h(hour), h(hour + 1)), customer: MAIL }), log(), noMail);
+  beforeBatch(db, "", () => add(11));
+  assert.ok(await add(12));
   assert.equal(rows("customer", "email").filter(([email]) => email === MAIL.email).length, 1);
   assert.equal(rows("booking").length, 4);
 });

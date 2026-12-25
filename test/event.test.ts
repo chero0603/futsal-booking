@@ -1,4 +1,4 @@
-// イベントの内容の決まり（src/domain/event.ts）。決まりは docs/booking.md「イベント」。いまの状態は test/event-status.test.ts
+// イベントの内容の決まり（src/domain/event.ts）。決まりは docs/booking-staff.md「イベント」。いまの状態は test/event-status.test.ts
 import assert from "node:assert/strict";
 import {
   CLOSE_HOURS,

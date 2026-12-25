@@ -20,9 +20,11 @@ test("メールアドレスの変更: 新しいアドレスに届いたコード
     [200, "メールアドレスの登録・変更", "メールアドレスの登録・変更", ["/email/change コードを送る"]],
   );
   assert.match(entry.text, /src="\/assets\/form\.js"/);
+  assert.doesNotMatch(entry.text, /help\/recovery/);
   const sent = await tab.post("/email/change", { email: ` ${NEW.toUpperCase()} ` });
   assert.equal(sent.location, "/email/change/code");
   assert.equal(app.mails().at(-1)?.to, NEW);
+  assert.deepEqual(rows(app, "user", "email"), [[TARO]], "コードを確かめるまでは変えない");
 
   const res = await tab.get("/email/change/code");
   const page = screen(res);
@@ -105,8 +107,8 @@ test("メールアドレスの変更: コードの誤り・再送・送信の上
   assert.equal(app.mails().length, 5);
 });
 
-test("メールアドレスの変更: コードを送れなければ、入力したアドレスを確かめてもらう", async (t) => {
-  t.mock.method(console, "error", () => {});
+test("メールアドレスの変更: コードを送れなければ、入力したアドレスを確かめてもらい、ログに出す", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
   const { app, tab } = await signedIn(t);
   app.bindings.config.mail = { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" };
   t.mock.method(globalThis, "fetch", async () => new Response("", { status: 500 }));
@@ -115,6 +117,7 @@ test("メールアドレスの変更: コードを送れなければ、入力し
     [page.status, page.errors, page.values],
     [400, { email: "コードを送れませんでした。メールアドレスを確かめて、もう一度お試しください。" }, { email: NEW }],
   );
+  assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes("code.send_failed")));
 });
 
 test("メールアドレスの変更: 前のアドレスへの知らせを送れなくても変更は済ませ、失敗をログに出す", async (t) => {
@@ -224,6 +227,8 @@ test("お客様情報の変更: お名前・カナ・電話番号のどれかが
     assert.partialDeepStrictEqual(page.values, { ...SHOWN, [field]: shown });
   }
   assert.deepEqual(rows(app, "user", "familyName", "phoneNumber"), [["山田", "09011112222"]]);
+  await app.settle();
+  assert.deepEqual(app.mails(), [], "保存していないので、知らせない");
   assert.equal((await saveCustomer(tab, FORM)).location, SAVED);
   assert.deepEqual(rows(app, "user", ...COLUMNS), [["佐藤 花子", "佐藤", "花子", "サトウ", "ハナコ", "08055556666"]]);
 });

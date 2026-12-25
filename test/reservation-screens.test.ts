@@ -6,11 +6,11 @@ import { timeOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import type { App } from "./app.ts";
 import { booked, booking, log, noMail } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import {
   addMember,
   addStaff,
   addTenant,
-  lastCode,
   MINUTE,
   OWNER,
   rows,
@@ -36,11 +36,7 @@ async function opened(t: TestContext, member: Record<string, string | number | n
   return { app, tab };
 }
 /** 会員でない人が、メールのコードで本人を確かめる */
-async function identify(app: App, tab: Tab, email = HANAKO) {
-  const next = LOGIN.slice("/login".length);
-  assert.equal((await tab.post(`/login/email${next}`, { email })).location, `/login/email/code${next}`);
-  return (await tab.post(`/login/email/verify${next}`, { otp: lastCode(app) })).location;
-}
+const identify = async (app: App, tab: Tab) => (await signIn(app, tab, HANAKO, LOGIN.slice("/login".length))).location;
 /** email の人の予約を、date の start 時から end 時まで入れて、その ID を返す */
 async function enter(
   { bindings }: App,
@@ -382,11 +378,7 @@ test("これからの予約があるあいだは退会できず、先に取り�
 test("退会の途中で、ほかの端末やスタッフが予約を入れたら、退会を止めて、先に取り消すよう案内する", async (t) => {
   const { app, tab } = await opened(t);
   const before = rows(app, "customer", "userId", "email", "name");
-  app.hook.before = async (_, batch = []) => {
-    if (!batch.some((sql) => sql.startsWith('DELETE FROM "user"'))) return;
-    app.hook.before = () => {};
-    await enter(app, FRIDAY, 19, 21);
-  };
+  beforeBatch(app, 'DELETE FROM "user"', () => enter(app, FRIDAY, 19, 21));
   assert.equal((await tab.post("/account/delete")).location, "/account/delete");
   await app.settle();
   assert.equal(rows(app, "booking").length, 1, "退会の途中で入った予約");

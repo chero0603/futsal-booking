@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, STAFF } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import { addMember, signIn, type Tab } from "./flows.ts";
 import { plain } from "./ledger.ts";
 import { termsOf, umi } from "./reserve.ts";
@@ -46,14 +47,8 @@ export async function enter(tab: Tab, url: string, over: Record<string, string> 
   return location ?? "";
 }
 /** table（申し込みか、キャンセル待ち）への書き込みの直前に、run を 1 回だけ割り込ませる */
-export function beforeWrite({ hook }: App, table: "eventEntry" | "eventWait", run: () => Promise<unknown>) {
-  let ran = false;
-  hook.before = async (_, batch = []) => {
-    if (ran || !batch.some((sql) => sql.includes(`INTO "${table}"`))) return;
-    ran = true;
-    await run();
-  };
-}
+export const beforeWrite = (app: App, table: "eventEntry" | "eventWait", run: () => Promise<unknown>) =>
+  beforeBatch(app, `INTO "${table}"`, run);
 /** 選ぶ所か、イベントのページの、申し込む欄の文 */
 export const offerOf = (html: string) =>
   plain(/<section class="slot"[^>]*>(.*?)<\/section>/s.exec(html)?.[1] ?? assert.fail("申し込む欄が無い"));

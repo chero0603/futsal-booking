@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { addAccount, addMember, comeBack, idToken, lastCode, type Provider, rows, signIn, type Tab } from "./flows.ts";
+import {
+  addAccount,
+  addMember,
+  comeBack,
+  idToken,
+  lastCode,
+  type Provider,
+  rows,
+  signIn,
+  signInWith,
+  type Tab,
+} from "./flows.ts";
 import { imagesError } from "./icons.ts";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
@@ -49,7 +60,7 @@ const png = () => new Response(PNG, { headers: { "content-type": "image/png" } }
 
 /** LINE・Google で始めて、新規登録を終える（メールのコードで確かめる） */
 async function signUpWith(app: App, tab: Tab, provider: Provider, preview = false) {
-  await comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
+  await signInWith(tab, provider);
   const form = await tab.get("/signup");
   const version = /name="iconVersion" value="([a-f0-9]{64})"/.exec(form.text)?.[1];
   if (preview) {
@@ -189,7 +200,7 @@ for (const provider of ["line", "google"] as const) {
         const app = startApp(t);
         const tab = app.browser();
         const images = answerWith(t, PROFILE[provider], png);
-        await comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
+        await signInWith(tab, provider);
         const old = [...app.icons.keys()][0];
         assert.ok(old);
         const sent = remove
@@ -291,7 +302,7 @@ for (const provider of ["line", "google"] as const) {
     const app = startApp(t);
     const tab = app.browser();
     const images = answerWith(t, PROFILE[provider], png);
-    await comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
+    await signInWith(tab, provider);
     assert.ok((await tab.get("/signup")).text.includes(NOTICE[provider]));
     assert.equal(app.icons.size, 1);
     assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
@@ -306,7 +317,7 @@ for (const provider of ["line", "google"] as const) {
     // u1 は登録済みの ${provider} でログインする
     const images = answerWith(t, { ...PROFILE[provider], sub: `${provider}-1` }, png);
     const tab = app.browser();
-    assert.equal((await comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location)).location, "/mypage");
+    assert.equal((await signInWith(tab, provider)).location, "/mypage");
     // u2 はメールのコードでログインし、マイページから ${provider} を足す
     const other = app.browser();
     await signIn(app, other, "jiro@example.jp");

@@ -2,14 +2,13 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { filled, fullDate, openAs, press, unexpected, WIDE } from "./facility.mjs";
+import { filled, fullDate, openAs, press, WIDE } from "./facility.mjs";
 import { one } from "./harness.mjs";
 import { step } from "./helpers.mjs";
-import { day, form, free, NEW, OWNER, panel, table, unfold, uses } from "./ledger.mjs";
+import { day, follow, form, free, NEW, OWNER, panel, table, unfold, uses } from "./ledger.mjs";
 
 const browser = await chromium.launch();
-const problems = [];
-const desk = await openAs(browser, OWNER, problems, WIDE);
+const desk = await openAs(browser, OWNER, WIDE);
 const { page } = desk;
 
 await step(
@@ -28,7 +27,7 @@ await step(
     });
     const before = count();
     await table(page);
-    await free(page, "A", "14時").click();
+    await follow(free(page, "A", "14時"));
     await page.selectOption("#weeks", { label: "3 回" });
     const last = page.locator("#days li").nth(2);
     await last.filter({ hasText: `${fullDate(weeks[2])}ふさがっています` }).waitFor();
@@ -38,6 +37,7 @@ await step(
     await page.fill("#name", "毎週の人");
     await press(page, "予約を入れる");
     await page.locator("[data-error-summary]").waitFor();
+    await page.waitForLoadState();
     assert.equal(
       await page.locator("#weeks-error").innerText(),
       `入れられない日があるので、1 つも入れていません。${fullDate(weeks[2])}はふさがっています。`,
@@ -60,7 +60,7 @@ await step(
       await panel(page).getByRole("heading", { name: "毎週の人 様" }).waitFor();
     };
     await open(weeks[2]);
-    await panel(page).getByRole("link", { name: "予約を直す" }).click();
+    await follow(panel(page).getByRole("link", { name: "予約を直す" }));
     await page.selectOption("#end", { label: "15:00（3時間）" });
     await filled(page, "#price", "24000");
     await press(page, "保存する");
@@ -84,7 +84,7 @@ await step("毎週の休業をまとめて入れられる。1 回でもふさが
   const next = addDays(day, 7);
   const close = async (time) => {
     await table(page);
-    await free(page, "A", time).click();
+    await follow(free(page, "A", time));
     await page.selectOption("#weeks", { label: "3 回" });
     await unfold(page, "休業にする");
     await page.fill("#note", "スクール");
@@ -102,10 +102,6 @@ await step("毎週の休業をまとめて入れられる。1 回でもふさが
   await page.waitForURL(/\?done=weekly-closed#/);
   await table(page, next);
   assert.deepEqual(await uses(page, "A", next), ["17時から19時まで、 休業 スクール"]);
-});
-
-await step("毎週の予約の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 
 await browser.close();

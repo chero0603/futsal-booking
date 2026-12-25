@@ -7,7 +7,7 @@ import { dateOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
 import { booking, log, noMail } from "./booking.ts";
-import { lastCode, screen, signedIn, TARO } from "./flows.ts";
+import { screen, signedIn, signIn, TARO } from "./flows.ts";
 import { lend, open } from "./search.ts";
 
 /** 江東区・市川市・横浜市・八王子市・広島県府中市に、施設のあるアプリ */
@@ -291,8 +291,7 @@ test("会員には、前に予約した施設が、文字の欄のすぐ下に�
   assert.equal(links(dated.text)[0], "/f/hachi?from=2026-12-13 はち");
 
   const guest = app.browser();
-  await guest.post("/login/email", { email: GUEST });
-  await guest.post("/login/email/verify", { otp: lastCode(app) });
+  await signIn(app, guest, GUEST);
   assert.match((await guest.get("/reservations")).text, /はち/, "本人は確かめてある");
   for (const other of [guest, app.browser()]) assert.doesNotMatch((await other.get("/")).text, /前に予約した施設/);
 });

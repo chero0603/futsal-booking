@@ -1,4 +1,4 @@
-// 店頭の QR での受付（docs/booking.md「店頭の QR での受付」）。お客さんが、紙の QR を読んで開く画面。紙を出す設定の画面は poster.ts
+// 店頭の QR での受付（docs/booking-staff.md「店頭の QR での受付」）。お客さんが、紙の QR を読んで開く画面。紙を出す設定の画面は poster.ts
 import { Hono } from "hono";
 import { z } from "zod";
 import { checkinOf } from "../../domain/checkin.ts";

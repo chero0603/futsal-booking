@@ -86,7 +86,7 @@ const BOTH = [...KINDS, { id: "student", name: "学生", note: "", hidden: false
 const student = { visitor: 5000, member: 4000 };
 /** ネットの受け方の、はじめの値（docs/booking.md「予約の受け方」） */
 const NET = { step: 30, minMinutes: 60, maxMinutes: h(4), openDays: 60, closeHours: 1 } as const;
-/** 台帳から入れるときの条件（docs/booking.md「台帳」） */
+/** 台帳から入れるときの条件（docs/booking-staff.md「台帳」） */
 const STAFF = { step: 30, minMinutes: 30, maxMinutes: h(24), openDays: 365, closeHours: 0 } as const;
 const day = (over: Partial<BookingDay> = {}): BookingDay => ({
   date: FRIDAY,

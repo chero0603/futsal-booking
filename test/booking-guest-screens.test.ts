@@ -5,7 +5,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { addMember, answerAs, comeBack, lastCode, MINUTE, rows, screen, signIn, type Tab } from "./flows.ts";
+import {
+  addMember,
+  answerAs,
+  comeBack,
+  lastCode,
+  MINUTE,
+  rows,
+  screen,
+  signIn,
+  signInWith,
+  type Tab,
+} from "./flows.ts";
 import { h, NOW, plain } from "./ledger.ts";
 import { at, BOOK, book, enter, FORM, LOGIN, links, taken, termsOf, umi } from "./reserve.ts";
 
@@ -18,10 +29,8 @@ const loginTo = (path: string) => `/login?${new URLSearchParams({ next: path })}
 const END = "/logout この端末での確認を終える";
 
 /** メールのコードで、本人を確かめる。返すのは、確かめた後に移る画面 */
-async function identify(app: App, tab: Tab, email = GUEST, next = NEXT) {
-  await tab.post(`/login/email${next}`, { email });
-  return (await tab.post(`/login/email/verify${next}`, { otp: lastCode(app) })).location;
-}
+const identify = async (app: App, tab: Tab, email = GUEST, next = NEXT) =>
+  (await signIn(app, tab, email, next)).location;
 
 test("会員でない人は、メールのコードを確かめるだけで、会員登録をせずに、選んだ枠を予約できる", async (t) => {
   const app = umi(t);
@@ -123,7 +132,7 @@ test("会員登録が途中で失敗しても、登録なしで入れた予約�
   // LINE から、同じアドレスで会員登録をする。会員を作った後、LINE のログイン方法を付ける所で失敗する
   const line = app.browser();
   answerAs(t, { sub: "line-new", name: "x" });
-  const back = await comeBack(line, "line", (await line.post("/login/line")).location);
+  const back = await signInWith(line, "line");
   await line.get(back.location ?? "");
   await line.post("/signup", { username: "はなこ", email: GUEST });
   app.hook.before = (sql) => {

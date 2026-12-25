@@ -1,4 +1,4 @@
-// 来た人の受付の規則（docs/booking.md「受付」）
+// 来た人の受付の規則（docs/booking-staff.md「受付」）
 import type { BookingStatus } from "./booking.ts";
 import { type CancelFee, feeAt } from "./cancel-fee.ts";
 import { yen } from "./court-rate.ts";
