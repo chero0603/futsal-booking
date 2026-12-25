@@ -66,6 +66,7 @@ test("このリポジトリでは、AI エージェントへの指示とガー�
     "kit/merge.mjs",
     "kit/npm-install.mjs",
     "kit/node/mutate.mjs",
+    ".nvmrc",
     ".npmrc",
     ".oxlintrc.json",
     "biome.json",
