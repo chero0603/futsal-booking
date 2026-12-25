@@ -1,6 +1,15 @@
 // お客さんとメンバーの規則（docs/booking-staff.md「お客さんとメンバー」）
 import assert from "node:assert/strict";
-import { contactChange, memberChange, memberLabel, memberText, searchKeys } from "../src/domain/customer.ts";
+import {
+  contactChange,
+  hidesTeam,
+  isSameText,
+  memberChange,
+  memberLabel,
+  memberText,
+  type PastTeam,
+  searchKeys,
+} from "../src/domain/customer.ts";
 import { decision as test } from "./decision.ts";
 
 test("メンバーかどうかは、期限の日までなら「メンバー」、過ぎたら「期限切れ」、期限が無ければ「ビジター」と出す", () => {
@@ -45,4 +54,41 @@ test("メンバーの期限を変えた記録には、前と後の期限を書�
   assert.equal(memberChange("2027-03-31", null), "2027年3月31日 → なし");
   assert.equal(memberChange("2027-03-31", "2027-03-31"), "");
   assert.equal(memberChange(null, null), "");
+});
+
+test("名前とチーム名は、空白と、全角と半角・大文字と小文字だけが違えば、同じとする", () => {
+  for (const other of ["みなとFC", "みなと FC", "みなと　ＦＣ", "みなとfc"])
+    assert.equal(isSameText("みなとFC", other), true, other);
+  for (const other of ["みなと", "ミナトFC", ""]) assert.equal(isSameText("みなとFC", other), false, other);
+});
+
+test("チーム名を出さないかは、近い人の、同じチーム名（無ければ、いちばん新しい）の予約で決まる", () => {
+  const taro = (teamName: string, showName: boolean): PastTeam => ({
+    customerId: "1",
+    name: "山田 太郎",
+    teamName,
+    showName,
+  });
+  const hanako = (teamName: string, showName: boolean): PastTeam => ({
+    ...taro(teamName, showName),
+    customerId: "2",
+    name: "山田 花子",
+  });
+  const jiro = { name: "佐藤 次郎", teamName: "うみかぜ" };
+  // 前の予約（新しい順）、入れる人の名前とチーム名、出さないか
+  const rows: [PastTeam[], { name: string; teamName: string }, boolean][] = [
+    [[], jiro, false],
+    [[taro("みなと", false)], jiro, true],
+    [[taro("みなと", true)], jiro, false],
+    [[taro("はとば", true), taro("みなと", false)], jiro, false],
+    [[taro("はとば", true), taro("みなと", false)], { ...jiro, teamName: "みなと" }, true],
+    [[taro("はとば", false), taro("みなと", true)], { ...jiro, teamName: "みなと" }, false],
+    [[taro("みなと", true), taro("みなと", false)], { ...jiro, teamName: "みなと" }, false],
+    // 何人かいれば、名前かチーム名が同じ人だけを見る。どちらも違えば、1 人でも出していなければ、出さない
+    [[taro("みなと", false), hanako("はとば", true)], { name: "山田花子", teamName: "うみかぜ" }, false],
+    [[taro("みなと", false), hanako("はとば", true)], { ...jiro, teamName: "はとば" }, false],
+    [[taro("みなと", false), hanako("はとば", true)], { name: "山田 花子", teamName: "みなと" }, true],
+    [[hanako("はとば", true), taro("みなと", false)], jiro, true],
+  ];
+  for (const [past, v, expected] of rows) assert.equal(hidesTeam(past, v), expected, JSON.stringify([past, v]));
 });
