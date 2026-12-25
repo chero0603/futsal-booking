@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Notice } from "../../domain/booking-mail.ts";
 import type { Mail } from "../../domain/mail.ts";
-import { one } from "./rows.ts";
+import { date, json, one } from "./rows.ts";
 
 const rowSchema = z.object({
   id: z.string(),
@@ -10,11 +10,18 @@ const rowSchema = z.object({
   text: z.string(),
   /** この回も入れた、送ろうとした回数 */
   attempts: z.number(),
+  expiresAt: date,
+  /** 通知でも知らせる内容（知らせないメールなら null）と、宛先の会員が、受け取る設定にしているスマホの番号 */
+  push: json.pipe(z.object({ title: z.string(), body: z.string(), path: z.string() })).nullable(),
+  devices: json.pipe(z.array(z.string())),
 });
+/** 送るために確保した 1 通 */
+export type ClaimedMail = z.infer<typeof rowSchema>;
 
 /** 入れてから、送るのをやめるまで。断られ続ける宛先のメールが、いつまでも残って、送り直され続けないようにする */
 const KEEP_MS = 24 * 60 * 60_000;
 const expiryOf = (now: Date) => new Date(now.getTime() + KEEP_MS).toISOString();
+const pushJson = ({ push }: Notice) => (push ? JSON.stringify(push) : null);
 
 /** 前の日のお知らせ。id は、知らせる予約か申し込み。expiresAt を過ぎたら送らない */
 type Reminder = { id: string; expiresAt: Date };
@@ -26,14 +33,15 @@ type Reminder = { id: string; expiresAt: Date };
 export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date, reminder?: Reminder) =>
   db
     .prepare(
-      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt", "remindId", "expiresAt")
-       SELECT ?, ?, ?, ?, 0, 'ready', ?, ?, ? WHERE changes() > 0`,
+      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "remindId", "expiresAt")
+       SELECT ?, ?, ?, ?, ?, 0, 'ready', ?, ?, ? WHERE changes() > 0`,
     )
     .bind(
       crypto.randomUUID(),
       mail.to,
       mail.subject,
       mail.text,
+      pushJson(mail),
       now.toISOString(),
       reminder?.id ?? null,
       reminder?.expiresAt.toISOString() ?? expiryOf(now),
@@ -45,15 +53,15 @@ export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date, reminder
  */
 export const toEveryone =
   (table: "eventEntry" | "eventWait", condition: string, body = "?") =>
-  (db: D1Database, tenantId: string, eventId: string, { subject, text }: Notice, now: Date) =>
+  (db: D1Database, tenantId: string, eventId: string, notice: Notice, now: Date) =>
     db
       .prepare(
-        `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "attempts", "state", "nextAttemptAt", "bulk", "expiresAt")
-         SELECT lower(hex(randomblob(16))), p."email", ?, ${body}, 0, 'ready', ?, 1, ?
+        `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "bulk", "expiresAt")
+         SELECT lower(hex(randomblob(16))), p."email", ?, ${body}, ?, 0, 'ready', ?, 1, ?
          FROM "${table}" v JOIN "customer" p ON p."tenantId" = v."tenantId" AND p."id" = v."customerId"
          WHERE v."tenantId" = ? AND v."eventId" = ? AND p."email" IS NOT NULL AND ${condition}`,
       )
-      .bind(subject, text, now.toISOString(), expiryOf(now), tenantId, eventId);
+      .bind(notice.subject, notice.text, pushJson(notice), now.toISOString(), expiryOf(now), tenantId, eventId);
 /** 申し込みか待ちの行のイベントを、中止しているか */
 export const IS_CANCELED = `EXISTS (SELECT 1 FROM "event" WHERE "event"."id" = "eventId" AND "canceledAt" IS NOT NULL)`;
 /** 中止したイベントに申し込んでいる全員に送る文 */
@@ -84,7 +92,7 @@ export const mailOutboxStore = (db: D1Database) => ({
    * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、一斉のメール、前の日のお知らせ（reminders が true の
    * ときだけ）の順に取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールがたまっていても、新しいメールを
    * 待たせないように）。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら取り直す。届いたか
-   * 分からないので、お知らせなら取り直さない
+   * 分からないので、お知らせなら取り直さない。devices は、宛先を確かめたアドレスに持つ会員の、期限の切れていないログインのスマホ
    */
   claimNext: (now: Date, lockedUntil: Date, reminders: boolean) =>
     one(
@@ -97,7 +105,11 @@ export const mailOutboxStore = (db: D1Database) => ({
               AND "expiresAt" > ?2 AND ("remindId" IS NULL OR ("unsure" = 0 AND ?3))
             ORDER BY "remindId" IS NOT NULL, "bulk", "attempts", "nextAttemptAt", "id" LIMIT 1
           )
-          RETURNING "id", "to", "subject", "text", "attempts"`,
+          RETURNING "id", "to", "subject", "text", "push", "attempts", "expiresAt", (
+            SELECT json_group_array(d."token") FROM "user" u
+            JOIN "session" s ON s."userId" = u."id" JOIN "pushDevice" d ON d."sessionId" = s."id"
+            WHERE u."email" = "mailOutbox"."to" AND u."emailVerified" = 1 AND s."expiresAt" > ?2
+          ) AS "devices"`,
         )
         .bind(lockedUntil.toISOString(), now.toISOString(), Number(reminders)),
       rowSchema,

@@ -9,6 +9,7 @@ export type LogEvent =
         | "notification.dispatch_failed"
         | "notification.enqueue_failed"
         | "notification.send_failed"
+        | "notification.push_failed"
         | "code.send_failed"
         | "metrics.write_failed"
         | "audit.write_failed"

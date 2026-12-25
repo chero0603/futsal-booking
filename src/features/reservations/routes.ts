@@ -164,7 +164,7 @@ async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   const { tenantId, eventId, facility: name, phone, slug } = booking;
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
-  const notice = openedNotice(c, { name, phone, isPublic: slug !== null }, event, now);
+  const notice = openedNotice(c, { name, phone, slug }, event, now);
   // まだだれも待っていないなら、数えない（取り消すまでの間に待ち始めた人には、届く）
   if (!notice || !event.waiting) return notice;
   const key = `opened:${event.id}:${who.userId ?? (await sha256(who.email))}`;
@@ -180,8 +180,8 @@ reservations.post(
     const check = checkCancel(booking, now, terms);
     if (check.result !== "ok") return cancelPage(c, booking, now, FEE_CHANGED);
     const { fee } = check.charge;
-    const { tenantId, eventId, facility, phone, what } = booking;
-    const place = { facility, phone, ...(eventId === null ? { court: what } : { event: what }) };
+    const { tenantId, eventId, event, facility, phone, what } = booking;
+    const place = { facility, phone, ...(event ? { event: event.name, entered: what } : { court: what }) };
     const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "customer" }) : null;
     const log = { actor: visitorActor(c, userId), detail: `キャンセル料 ${yen(fee)}` };
     const { bookings, entries } = c.var.store;

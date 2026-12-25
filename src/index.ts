@@ -5,10 +5,9 @@ import { type Env, loadBindings } from "./config.ts";
 import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
 import { cleanupIcons } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
-import { sendMail } from "./infra/mail.ts";
 import { dispatch, EVERY_MINUTE } from "./infra/notification-outbox.ts";
 import { enqueueReminders } from "./infra/reminders.ts";
-import { connect } from "cloudflare:sockets";
+import { senderOf } from "./infra/sender.ts";
 
 export default {
   fetch: (req, env, ctx) => {
@@ -44,7 +43,7 @@ export default {
       ctx.waitUntil(
         enqueueReminders(env.DB, config, new Date(controller.scheduledTime))
           .catch(() => log.emit({ event: "notification.enqueue_failed" }))
-          .then(() => dispatch(env.DB, (mail) => sendMail(config, secrets, mail, connect), log, EVERY_MINUTE)),
+          .then(() => dispatch(env.DB, senderOf(config, secrets), log, EVERY_MINUTE)),
       );
     }
   },

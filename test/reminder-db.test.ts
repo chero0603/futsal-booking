@@ -24,7 +24,7 @@ import {
   STAFF,
 } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
-import { appConfig } from "./helpers.ts";
+import { appConfig, mailOnly } from "./helpers.ts";
 
 const [EVE, SATURDAY] = ["2026-12-24", "2026-12-26"];
 const TARO = { name: "山田 太郎", phone: "09000000001", email: "taro@example.jp" };
@@ -56,7 +56,7 @@ function opened(t: TestContext) {
     /** date の hour 時 minute 分にする */
     at: (hour: number, minute = 0, date = EVE) => t.mock.timers.setTime(timeOf(date, h(hour, minute)).getTime()),
     enqueue: () => enqueueReminders(binding, appConfig(), new Date()),
-    deliver: () => dispatch(binding, send, quiet, EVERY_MINUTE),
+    deliver: () => dispatch(binding, mailOnly(send), quiet, EVERY_MINUTE),
     /** 1 分ごとの処理 */
     async cron() {
       await this.enqueue();

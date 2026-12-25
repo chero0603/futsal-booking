@@ -1,5 +1,9 @@
+import { clearLastNotificationResponse, useLastNotificationResponse } from "expo-notifications";
+import { useRouter } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
+import { useEffect } from "react";
 import { Appearance, type ColorValue, Image, type ImageSourcePropType, StatusBar } from "react-native";
+import { linkOf } from "../links.ts";
 
 // 画面は明るい色だけで作ってあるので、スマホがダークモードでも合わせる
 Appearance.setColorScheme("light");
@@ -12,6 +16,18 @@ const tab = (title: string, icon: ImageSourcePropType) => ({
 });
 
 export default function Layout() {
+  const router = useRouter();
+  const pressed = useLastNotificationResponse();
+
+  // 動いている間に通知を押したら、その画面を開く。閉じていたときは、+native-intent.ts が、はじめからその画面にする
+  useEffect(() => {
+    if (!pressed) return;
+    const link = linkOf(pressed.notification.request.content.data?.url);
+    // 同じ画面の通知を続けて押しても開き直すよう、押した時刻も渡す（web.tsx）
+    if (link) router.dismissTo({ pathname: link.tab, params: { page: link.page, at: Date.now() } });
+    clearLastNotificationResponse();
+  }, [pressed, router]);
+
   return (
     <>
       <StatusBar barStyle="dark-content" />

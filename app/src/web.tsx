@@ -1,8 +1,8 @@
 // つなぎ先の画面を映すタブ。画面と予約の決まりはサーバーだけが持ち、ここには、スマホ側の動きだけを置く
 import Constants from "expo-constants";
-import { useIsFocused, useNavigation } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -33,15 +33,21 @@ let changes = 0;
 const openOutside = (url: string) =>
   Linking.openURL(url).catch(() => Alert.alert("開けませんでした", "このスマホに、開けるアプリがありません。"));
 
+/** path は、タブのはじめの画面。通知を押して開いたときは、page の画面から始める（app/_layout.tsx・app/+native-intent.ts） */
 export function Web({ path }: { path: string }) {
-  const home = SERVER + path;
+  const { page = path, at } = useLocalSearchParams<{ page?: string; at?: string }>();
+  /** フォームを送って、次の画面を待っている。通知を押して画面を作り直しても、忘れない */
+  const isSending = useRef(false);
+  return <Pages key={at} home={SERVER + path} first={SERVER + page} isSending={isSending} />;
+}
+
+function Pages({ home, first, isSending }: { home: string; first: string; isSending: RefObject<boolean> }) {
   const view = useRef<WebView<object>>(null);
   /** 開き直すときのアドレス（最後に開いた画面か、いま開こうとしている画面） */
-  const page = useRef(home);
-  const isSending = useRef(false);
+  const page = useRef(first);
   const seenChanges = useRef(changes);
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
-  const [shown, setShown] = useState({ id: 0, url: home, isOffline: false });
+  const [shown, setShown] = useState({ id: 0, url: first, isOffline: false });
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const isFocused = useIsFocused();
@@ -62,6 +68,11 @@ export function Web({ path }: { path: string }) {
       }),
     [navigation, home],
   );
+
+  // 通知を押して、ほかのタブに移ったら、QR を読む画面を閉じる
+  useEffect(() => {
+    if (!isFocused) setIsScanning(false);
+  }, [isFocused]);
 
   useEffect(() => {
     if (!isFocused || seenChanges.current === changes) return;

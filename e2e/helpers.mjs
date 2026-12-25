@@ -8,7 +8,8 @@ import { B, db, log, resetThrottle } from "./harness.mjs";
 // ---------- メール（ログ）----------
 
 /** ログに出たメール 1 通（MAIL_TRANSPORT=console） */
-const MAIL_BLOCK = /\[mail\] to=(\S+)\n\[mail\] subject=([^\n]*)\n([\s\S]*?)(?=\n\[mail\]|\n\[wrangler|\n\S*\[\d|$)/g;
+const MAIL_BLOCK =
+  /\[mail\] to=(\S+)\n\[mail\] subject=([^\n]*)\n([\s\S]*?)(?=\n\[mail\]|\n\[push\]|\n\[wrangler|\n\S*\[\d|$)/g;
 export function mails(since = 0) {
   const out = [];
   for (const m of log.slice(since).matchAll(MAIL_BLOCK)) out.push({ to: m[1], subject: m[2], body: m[3] });

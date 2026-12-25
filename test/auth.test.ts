@@ -26,7 +26,7 @@ import {
   startAt,
   TARO,
 } from "./flows.ts";
-import { T0 } from "./helpers.ts";
+import { mailOnly, T0 } from "./helpers.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 
@@ -372,7 +372,11 @@ test("失敗したパスキー削除では、会員情報の変更通知を送�
   assert.equal(app.mails().filter((mail) => mail.subject === "【テスト会員】会員情報を変更しました").length, 0);
   // 1 分ごとの処理でも送らない
   const sent: Mail[] = [];
-  await dispatch(app.bindings.DB, async (mail) => void sent.push(mail), createLogger("cron"));
+  await dispatch(
+    app.bindings.DB,
+    mailOnly(async (mail) => void sent.push(mail)),
+    createLogger("cron"),
+  );
   assert.deepEqual([sent, rows(app, "mailOutbox", "state", "attempts")], [[], [["prepared", 0]]]);
 });
 
@@ -622,9 +626,9 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
   assert.match(String(failed.mock.calls[0]?.arguments[0]), /"phase":"background"/);
   assert.doesNotMatch(JSON.stringify(failed.mock.calls[0]?.arguments), /メール送信が設定されていません/);
   const sent: Mail[] = [];
-  const send = async (mail: Mail) => void sent.push(mail);
+  const sender = mailOnly(async (mail) => void sent.push(mail));
   t.mock.timers.tick(MINUTE);
-  await dispatch(broken.bindings.DB, send, createLogger("cron"));
+  await dispatch(broken.bindings.DB, sender, createLogger("cron"));
   assert.deepEqual(
     sent.map(({ to, subject }) => [to, subject]),
     [[TARO, "【テスト会員】新しい端末またはブラウザからログインがありました"]],
