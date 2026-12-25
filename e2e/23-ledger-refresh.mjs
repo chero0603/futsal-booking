@@ -1,12 +1,12 @@
-// e2e の項目: 開いたままの台帳が、予約を入れる・直す途中でも、1 分ごとに新しくなる。施設と予約は、23-ledger.mjs の続き。
-// scripts/e2e.mjs が順に読む
+// e2e の項目: 開いたままの台帳が、予約を入れる・直す途中でも、1 分ごとに新しくなる。同じ所を選び直しても、入れた内容が残る。
+// 施設と予約は、23-ledger.mjs の続き。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
 import { becomes, filled, hide, isFresh, openAs, press, textOf, wait, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step, unexpected } from "./helpers.mjs";
-import { day, follow, form, free, MEMBER, NEW, OWNER, panel, table, unfold } from "./ledger.mjs";
+import { day, follow, form, free, MEMBER, mouse, NEW, OWNER, panel, table, unfold } from "./ledger.mjs";
 
 const nextDay = addDays(day, 1);
 const browser = await chromium.launch();
@@ -346,5 +346,58 @@ await step("選んである所をもう一度押したときに、通信が切�
   await open.waitForTimeout(500);
   assert.equal(await open.inputValue("#name"), "とちゅうの人");
 });
+
+await step(
+  "開いている欄と同じ所を、もう一度なぞっても、もう一度そこへ置いても、入れた内容は消えない。違う所なら、そこで開き直す",
+  async () => {
+    const { page } = await openAs(browser, MEMBER, WIDE);
+    const { open, spot, drag, target } = mouse(page);
+    const date = addDays(day, 2);
+    const undo = await interrupt("動かす人", 19, nextDay);
+    /** メモを書いてから、B コートの start 時の所から、date の end 時の所まで動かして離す。その後のメモ */
+    const again = async (start, end, { from = date, key } = {}) => {
+      await page.waitForLoadState();
+      await page.fill("#memo", "とちゅう");
+      if (key) await page.keyboard.down(key);
+      await drag(await spot(from, "B", start), await spot(date, "B", end));
+      await target.waitFor();
+      await page.mouse.up();
+      await target.waitFor({ state: "detached" });
+      if (key) await page.keyboard.up(key);
+      return page.inputValue("#memo");
+    };
+    /** 名前が無いまま押して、断られる */
+    const refuse = async () => {
+      await page.fill("#name", "");
+      await press(page, "予約を入れる");
+      await page.locator("[data-error-summary]").waitFor();
+    };
+
+    // 空きを押して、14〜16 時を選んだ欄
+    await open(date);
+    await follow(free(page, "B", "14時", date));
+    await page.selectOption("#end", String(16 * 60));
+    await filled(page, "#price", "16000");
+    assert.equal(await again(14.2, 15.7), "とちゅう");
+    await refuse();
+    assert.equal(await again(15.7, 14.2), "とちゅう", "断られた後に、後ろから前へなぞる");
+    // 予約を、そこへ動かした欄と、複製した欄
+    const moved = { from: nextDay };
+    assert.equal(await again(20, 15, moved), "", "同じ所でも、直す欄に替わる");
+    await unfold(page, "ほかの所も直す");
+    assert.equal(await again(20, 15, moved), "とちゅう");
+    const copied = { ...moved, key: "Control" };
+    assert.equal(await again(20, 15, copied), "", "同じ所でも、複製する欄に替わる");
+    await refuse();
+    assert.equal(await again(20, 15, copied), "とちゅう");
+    assert.equal(await again(14.2, 15.7), "とちゅう", "複製した先をなぞる");
+    assert.equal(await again(14.2, 16.7), "", "違う所をなぞる");
+    assert.equal(await page.inputValue("#end"), String(17 * 60));
+    // 1 日の表でも同じ
+    await page.goto(`${B}${NEW}?view=day&date=${date}&court=kawabe-B&start=${14 * 60}&end=${16 * 60}`);
+    assert.equal(await again(14.2, 15.7), "とちゅう");
+    undo();
+  },
+);
 
 await browser.close();
