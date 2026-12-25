@@ -22,9 +22,9 @@ const NPMRC = (() => {
   const path = fileURLToPath(new URL("../.npmrc", import.meta.url));
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 })();
-/** npm rebuild で止まったときの理由（載っていないパッケージで止まることと、人に判断を求めることを伝える） */
+/** npm rebuild で止まったときの理由（載っていないパッケージで止まることと、中身を読んで決めることを伝える） */
 const REBUILD_FAILED =
-  /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*人に判断を求めて[^\n]*依存のファイルの変更/;
+  /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*中身を読んで[^\n]*allowScripts に書いて[^\n]*Dependabot の PR では[^\n]*人に判断を/;
 
 /** 一時のプロジェクトの作り方 */
 type Setup = {
@@ -210,6 +210,13 @@ test("このリポジトリの .npmrc のもとでも、npm install・npm ci は
     assert.equal(p.npm(["install", "file:packages/allowed", "file:packages/denied"]).status, 0, p.output());
     assert.ok(p.ran("allowed"), `足した、許したパッケージのスクリプトが動かない\n${p.output()}`);
     assert.ok(!p.ran("denied"), "足した、断ったパッケージのスクリプトは動かさない");
+  });
+});
+
+test("このリポジトリの .npmrc のもとでは、npm は公開から 7 日たっていない版を選ばない", () => {
+  inProject({ packages: [], dependencies: [], allowScripts: {}, npmrc: NPMRC }, (p) => {
+    assert.equal(p.npm(["config", "get", "min-release-age"]).stdout.trim(), "7");
+    assert.doesNotMatch(p.output(), /Unknown project config/, "npm が知らない設定は、書いても効かない");
   });
 });
 

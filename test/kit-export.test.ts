@@ -178,13 +178,12 @@ for (const presets of [
           [],
         );
 
-      // 規則は、中核と Node のプリセットのものだけ。操作の事前許可・表示・言語・プラグインの好みは配らない
+      // 規則は、拒否（deny）とフックだけ。操作の事前許可・確認（allow・ask）と、表示・言語・プラグインの好みは配らない
       const settings: unknown = JSON.parse(text(".claude/settings.json"));
-      const core = json("kit/settings.core.json");
-      assert.ok(isRecord(core) && isRecord(settings));
-      assert.deepEqual(settings, node ? addSettings(core, json("kit/node/settings.json")) : core);
+      assert.deepEqual(settings, json("kit/settings.core.json"));
+      assert.ok(isRecord(settings) && isRecord(settings["permissions"]));
       assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions"]);
-      assert.equal(field(settings["permissions"], "allow"), undefined);
+      assert.deepEqual(Object.keys(settings["permissions"]), ["deny"]);
       for (const file of [".claude/settings.json", ".codex/hooks.json"])
         assert.deepEqual(hookScripts(dest, file), ["merge-gate.mjs", "private-files.mjs", "stop-check.mjs"], file);
 
@@ -246,13 +245,8 @@ test("中核のファイルには、ミューテーションテストの道具�
   assert.equal(r.status, 1, `中核に道具の名前がある:\n${r.stdout}${r.stderr}`);
 });
 
-test("このリポジトリの .claude/settings.json は、中核と Node のプリセットの規則をすべて含み、依存の変更の承認（ask）は Node のプリセットにもある（ここにだけ足すと、書き出した先では尋ねない）", () => {
-  const core = json("kit/settings.core.json");
-  const settings = json(".claude/settings.json");
-  assert.ok(isRecord(core));
-  assert.deepEqual(missingSettings(addSettings(core, json("kit/node/settings.json")), settings), []);
-  const ask = field(field(settings, "permissions"), "ask");
-  assert.deepEqual(missingSettings({ permissions: { ask } }, json("kit/node/settings.json")), []);
+test("このリポジトリの .claude/settings.json は、書き出す規則（kit/settings.core.json）をすべて含む", () => {
+  assert.deepEqual(missingSettings(json("kit/settings.core.json"), json(".claude/settings.json")), []);
 });
 
 test("このリポジトリでも、AI エージェントへの指示とガードを変えた PR は、セキュリティの審査も行う", () => {
@@ -494,7 +488,7 @@ const kitSource = (dir: string, manifest: unknown) => {
 
 test("--update は、中核から選んでいないプリセットに移ったファイルを、その名前を添えて挙げる。消してプリセットを足せば、今の版で写し直す", () => {
   withTemp((dir) => {
-    const core = { files: ["docs/"], settings: "kit/settings.core.json", create: {} };
+    const core = { files: ["docs/"], create: {} };
     const { src, runAt } = kitSource(dir, { core, presets: {} });
     const dest = join(dir, "dest");
     mkdirSync(dest);
@@ -525,7 +519,7 @@ test("--update は、中核から選んでいないプリセットに移った�
 test("--update は、ディレクトリだった場所がリンクに変わった版へ上げるとき、まだディレクトリのコピー先では理由を出して止まり、消してコミットすればリンクにする（リンク越しに見えるファイルを、無くなったものとして挙げない）", () => {
   withTemp((dir) => {
     const { src, runAt } = kitSource(dir, {
-      core: { files: ["skills/"], settings: "kit/settings.core.json", create: {} },
+      core: { files: ["skills/"], create: {} },
       presets: {},
     });
     write(src, "skills/a.md", "1\n");
@@ -540,7 +534,7 @@ test("--update は、ディレクトリだった場所がリンクに変わっ�
       src,
       "kit/manifest.json",
       JSON.stringify({
-        core: { files: ["real/", "skills"], settings: "kit/settings.core.json", create: {} },
+        core: { files: ["real/", "skills"], create: {} },
         presets: {},
       }),
     );
@@ -582,7 +576,7 @@ test("前の版から今の版のひな形で足した securityReviewPaths の�
 test("--update は、今の版のひな形で足した securityReviewPaths がコピー先の kit.config.json に無ければ、挙げて 1 で終える（コピー先のファイルは書き換えない）", () => {
   withTemp((dir) => {
     const manifest = {
-      core: { files: ["docs/"], settings: "kit/settings.core.json", create: { "kit.config.json": "kit/tpl.json" } },
+      core: { files: ["docs/"], create: { "kit.config.json": "kit/tpl.json" } },
       presets: {},
     };
     const { src, runAt } = kitSource(dir, manifest);
@@ -643,7 +637,7 @@ test("検査だけで書き出した先の .kit-version に github を足して 
 /** 中核が docs/ と Issue のテンプレート、プリセット p が preset/・.npmrc、q が other/ の元と、p で書き出してコミットしたコピー先 */
 const updatable = (dir: string) => {
   const source = kitSource(dir, {
-    core: { files: ["docs/", ".github/ISSUE_TEMPLATE/"], settings: "kit/settings.core.json", create: {} },
+    core: { files: ["docs/", ".github/ISSUE_TEMPLATE/"], create: {} },
     presets: {
       p: { description: "p", files: ["preset/", ".npmrc"], create: {} },
       q: { description: "q", files: ["other/"], create: {} },
@@ -1040,7 +1034,6 @@ test("このリポジトリの kit/manifest.json は、形が正しく、書い�
     for (const source of Object.values(part.create)) {
       if (typeof source === "string") assert.ok(existsSync(join(ROOT, source)), `${source} がある`);
     }
-    if (part.settings) assert.ok(existsSync(join(ROOT, part.settings)), `${part.settings} がある`);
   }
 });
 
@@ -1407,7 +1400,6 @@ for (const [label, example, presets] of [
 const githubSource = () => {
   const core = {
     files: ["core/"],
-    settings: "kit/settings.core.json",
     create: {
       "kit.config.json": { commands: { check: "" }, securityReviewPaths: ["kit/"] },
       "AGENTS.md": "core/agents.md",
@@ -1416,7 +1408,6 @@ const githubSource = () => {
   const github = {
     description: "GitHub",
     files: ["gh/"],
-    settings: "kit/gh.json",
     create: {
       "kit.config.json": { project: { owner: "", number: 0 }, securityReviewPaths: [".github/"] },
       "AGENTS.md": "gh/agents.md",
@@ -1430,7 +1421,6 @@ test("--update は、選んだプリセット・コピー先で変えた kit.con
   for (const presets of [[], ["github"]])
     withTemp((dir) => {
       const { src, runAt } = kitSource(dir, githubSource());
-      write(src, "kit/gh.json", JSON.stringify({ permissions: { allow: ["Bash(gh pr view *)"] } }));
       for (const file of ["core/a.md", "core/agents.md", "gh/a.md", "gh/agents.md", "extra/a.md"])
         write(src, file, "1\n");
       commit(src);
@@ -1465,16 +1455,14 @@ test("--update は、選んだプリセット・コピー先で変えた kit.con
         existsSync(join(dest, "gh/a.md")) && readFileSync(join(dest, "gh/a.md"), "utf8"),
         presets.length ? "2\n" : false,
       );
-      const allow = permissionsOf(dest, "allow");
       assert.deepEqual(permissionsOf(dest, "deny"), ["Bash(rm -rf *)"], "足した規則を残す");
-      assert.ok(allow.includes("Bash(b)"), "今の版の中核の規則を足す");
-      assert.equal(allow.includes("Bash(gh pr view *)"), presets.length > 0, "github の規則は選んだときだけ");
+      assert.ok(permissionsOf(dest, "allow").includes("Bash(b)"), "今の版の規則を足す");
     });
 });
 
 test("--update は、中核から外した言語のリマインダーを、既存の移植先の Claude と Codex の設定から消さない。新しく入れる先には配らない", () => {
   withTemp((dir) => {
-    const core = { files: [".codex/hooks.json", ".claude/hooks/"], settings: "kit/settings.core.json", create: {} };
+    const core = { files: [".codex/hooks.json", ".claude/hooks/"], create: {} };
     const { src, runAt } = kitSource(dir, { core, presets: {} });
     const hook = (name: string) => ({ hooks: [{ type: "command", command: `node .claude/hooks/${name}` }] });
     const codex = { hooks: { PostToolUse: [hook("ja-reminder.mjs")], Stop: [hook("stop-check.mjs")] } };
@@ -1676,7 +1664,7 @@ test("移植先が kit.config.json の omit に記録して外したもの（重
 
 test("書き出した先（.kit-version）へ、別の版から書き出そうとすると、何も書かずに止まり、--diff と --update を案内する。同じ版なら、記録したプリセットで足りないものだけを写し、違うプリセットなら止まる。--diff は付けたプリセットで比べる", () => {
   withTemp((dir) => {
-    const core = { files: ["docs/"], settings: "kit/settings.core.json", create: {} };
+    const core = { files: ["docs/"], create: {} };
     const extra = { description: "extra", files: ["extra/"], create: {} };
     const { src, runAt } = kitSource(dir, { core, presets: { extra } });
     write(src, "docs/a.md", "1\n");

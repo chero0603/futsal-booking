@@ -4,11 +4,8 @@ import { inAny, isNumber, isRecord, isText, isTexts, parseJson } from "./config.
 
 /** 書き出すときに、コピー先に無ければ作るファイル（コピー先のパス → 元のファイルのパスか、JSON の中身） */
 type Create = Record<string, string | Record<string, unknown> | unknown[]>;
-/**
- * 中核か、1 つのプリセット。files はリポジトリの直下からのパス（/ で終わるものはディレクトリ）。settings は、コピー先の
- * .claude/settings.json に入れる権限とフックの規則のファイル（中核とプリセットのものを足し合わせる）
- */
-type Part = { files: string[]; create: Create; settings?: string };
+/** 中核か、1 つのプリセット。files はリポジトリの直下からのパス（/ で終わるものはディレクトリ） */
+type Part = { files: string[]; create: Create };
 /**
  * プリセット。requires は、一緒に選ぶ必要のあるプリセットの名前。with は、ほかのプリセットの名前から、そのプリセットも選んだ
  * ときだけ写すファイル（node と github の両方で要る .github/dependabot.yml など）
@@ -16,6 +13,9 @@ type Part = { files: string[]; create: Create; settings?: string };
 type Preset = Part & { description: string; requires: string[]; with: Record<string, string[]> };
 /** kit/manifest.json の中身 */
 export type Manifest = { core: Part; presets: Record<string, Preset> };
+
+/** コピー先の .claude/settings.json に入れる、権限とフックの規則のファイル */
+export const CORE_SETTINGS = "kit/settings.core.json";
 
 const isCreate = (v: unknown): v is Create =>
   isRecord(v) && Object.values(v).every((s) => isText(s) || isRecord(s) || Array.isArray(s));
@@ -27,15 +27,9 @@ export function parseManifest(raw: unknown): { manifest: Manifest } | { problems
     const entry = isRecord(value) ? value : {};
     const files = entry["files"];
     const create = entry["create"] ?? {};
-    const settings = entry["settings"];
     if (!isTexts(files)) problems.push(`${path}.files（1 つ以上のパスの配列）`);
     if (!isCreate(create)) problems.push(`${path}.create（パスから、元のファイルのパスか JSON の中身への対応）`);
-    if (settings !== undefined && !isText(settings)) problems.push(`${path}.settings（ファイルのパス）`);
-    return {
-      files: isTexts(files) ? files : [],
-      create: isCreate(create) ? create : {},
-      ...(isText(settings) ? { settings } : {}),
-    };
+    return { files: isTexts(files) ? files : [], create: isCreate(create) ? create : {} };
   };
   const root = isRecord(raw) ? raw : {};
   const core = part("core", root["core"]);
@@ -250,10 +244,6 @@ export function addedReviewPaths(before: unknown, after: unknown, dest: unknown)
   return reviewPathsOf(after).filter((path) => !known.has(path));
 }
 
-/** 権限とフックの規則のファイル（中核と、選んだプリセットのもの。足し合わせる順） */
-export const settingsFiles = (manifest: Manifest, presets: string[]): string[] =>
-  [manifest.core.settings, ...presets.map((name) => manifest.presets[name]?.settings)].filter(isText);
-
 /** 中身（JSON の文字列）が呼ぶ .claude/hooks/ のスクリプトのパス */
 const hookScriptsIn = (text: string) => text.match(/\.claude\/hooks\/[\w-]+\.mjs/g) ?? [];
 
@@ -290,8 +280,8 @@ const filterHooks = (hooks: Record<string, unknown>, keep: (scripts: string[]) =
   );
 
 /**
- * settings（中核と選んだプリセットの規則）から、omit で外したスクリプト（.claude/hooks/ の）を呼ぶフックを除いた規則。権限の規則は
- * 保護なので、omit では外さない
+ * settings（CORE_SETTINGS の規則）から、omit で外したスクリプト（.claude/hooks/ の）を呼ぶフックを除いた規則。権限の規則は保護なので、
+ * omit では外さない
  */
 export function withoutOmitted(settings: unknown, omit: string[]): Record<string, unknown> {
   const root = isRecord(settings) ? settings : {};
@@ -301,7 +291,7 @@ export function withoutOmitted(settings: unknown, omit: string[]): Record<string
 }
 
 /**
- * 書き出す .codex/hooks.json（text は元のもの）。settings（中核と選んだプリセットの規則）のフックが呼ばない .claude/hooks/ の
+ * 書き出す .codex/hooks.json（text は元のもの）。settings（CORE_SETTINGS の規則）のフックが呼ばない .claude/hooks/ の
  * スクリプトを呼ぶフックを除く（元のリポジトリだけの言語のリマインダーなどを配らない）。除くものが無いか、JSON として読めなければ
  * text のまま
  */
@@ -357,9 +347,9 @@ const matcherOf = (group: Record<string, unknown>) => {
   return isText(matcher) ? matcher : "";
 };
 /**
- * settings（コピー先の .claude/settings.json。無ければ空）に、core（中核と選んだプリセットの規則）のうち足りないものだけを
- * 足したもの。既存の規則と値は残す: permissions は種類ごとの一覧の後ろに、フックは
- * 同じイベントと matcher のまとまりの後ろに（無ければまとまりごと）足す。既存の欄や一覧が形の違う値（オブジェクトや一覧で
+ * settings（コピー先の .claude/settings.json。無ければ空）に、core（CORE_SETTINGS の規則）のうち足りないものだけを足したもの。
+ * 既存の規則と値は残す: permissions は種類ごとの一覧の後ろに、フックは同じイベントと matcher のまとまりの後ろに
+ * （無ければまとまりごと）足す。既存の欄や一覧が形の違う値（オブジェクトや一覧で
  * ない）なら、そこには足さない（足りない規則として残る）
  */
 export function addSettings(settings: Record<string, unknown>, core: unknown): Record<string, unknown> {

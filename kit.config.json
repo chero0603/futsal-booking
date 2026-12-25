@@ -24,8 +24,6 @@
     "kit/",
     "kit.config.json",
     "docs/dev-process.md",
-    "package.json",
-    "package-lock.json",
     ".npmrc",
     "tsconfig.json",
     "test/tsconfig.json",

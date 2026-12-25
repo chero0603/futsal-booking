@@ -124,8 +124,8 @@ export function cleanInstall(npm: Npm): string | null {
   if (!npm.run(["rebuild", "--strict-allow-scripts"])) {
     return (
       "npm rebuild（インストール時のスクリプト）が失敗しました。package.json の allowScripts に載っていないパッケージが" +
-      "スクリプトを持つと、どのスクリプトも動かさずに止まります（出力の一覧）。許すか断るかは人に判断を求めてください" +
-      "（allowScripts の編集は依存のファイルの変更）。ほかの失敗なら、出力を確かめてください。"
+      "スクリプトを持つと、どのスクリプトも動かさずに止まります（出力の一覧）。スクリプトの中身を読んで、許すか断るかを" +
+      "allowScripts に書いてください（Dependabot の PR では書かずに、人に判断を求める）。ほかの失敗なら、出力を確かめてください。"
     );
   }
   return null;

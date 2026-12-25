@@ -1,11 +1,12 @@
 // Claude Code・Codex・Copilot の PreToolUse。合否の検査はフックに依存しない kit/merge.mjs で行う。
-// シェルのコマンドは、permissions の deny の Bash で止め、ask の Bash（依存の変更）は人に尋ねる（判定は agent-policy.mjs）。
+// シェルのコマンドは、permissions.deny の Bash で止める（判定は agent-policy.mjs）。
 // 直接マージ・合格の記録の手書き・main・master への push・強制 push・フックの迂回・秘密の値のファイルは、どの構成でも止める
 // （kit/merge.mjs が消えても関門が外れないように）。構成で変えるのは理由の文だけで、GitHub の流れ（kit/merge.mjs。
 // 書き出した先では github のプリセット）が無いリポジトリでは、無い kit/merge.mjs を案内せず、人が行うと伝える。
 import { existsSync } from "node:fs";
+import { posix } from "node:path";
 import { deny as block, readInput } from "./agent-io.mjs";
-import { askHuman, denyRules, rulesOf, shellDecision } from "./agent-policy.mjs";
+import { denyRules, isDenied, rulesOf } from "./agent-policy.mjs";
 import { inspectShell, isShell } from "./shell-commands.mjs";
 import { ghApiBlocker } from "../../kit/gate.ts";
 process.on("uncaughtException", (e) => block(`関門を実行できません（${e.message}）。`));
@@ -69,6 +70,35 @@ function omitPatterns(words) {
   if (!explicit && pattern < words.length) words[pattern] = "";
 }
 
+/** 変数とコマンドの置き換えが、どれも空のときの text。${…} は、中が defaults に合えば既定になる（入れ子は、内側から見る） */
+function whenEmpty(text, defaults) {
+  const next = text.replace(/\$\{([^{}]*)\}/g, (_, body) => defaults.exec(body)?.[1] ?? "");
+  return next === text ? text.replace(/\$(?:[a-z_]\w*|[\d@*])?/gi, "") : whenEmpty(next, defaults);
+}
+/** {a,b} の並べ書きを、1 つずつのパスにする */
+function alternatives(path) {
+  const [braces, list] = /\{([^{}]*,[^{}]*)\}/.exec(path) ?? [];
+  return braces ? list.split(",").flatMap((one) => alternatives(path.replace(braces, () => one))) : [path];
+}
+/** / や ~/ か、その直下か */
+const isTopLevel = (path) => /^\/(?:~\/)?[^/]*\/?$/.test(posix.normalize(path.replace(/^~/, "/~")));
+/**
+ * rm・rmdir の対象が、変数が空のときに / や ~/ か、その直下になるなら止める。Claude Code は、こう書いた rm を、許す設定があっても
+ * 人に確認して待つので、その前に書き直させる。すべての書き方は追わない（見逃しても、その確認が出るだけ）
+ */
+function checkRemoval(path) {
+  // 空なら止まる ${名前:?} は、空にならない
+  const guarded = path.replace(/\$\{\w+:\?[^{}]*\}/g, "?");
+  // 変数の値が空のときと、変数が無いとき（${名前-既定} は、無いときだけ既定になる）
+  for (const defaults of [/^\w+:[-=](.*)$/s, /^\w+:?[-=](.*)$/s]) {
+    const emptied = whenEmpty(guarded, defaults);
+    if (emptied !== guarded && alternatives(emptied).some(isTopLevel))
+      block(
+        `消す対象の「${path}」は、変数が空だと / やその直下を消します。空なら止まる \${名前:?} の形か、実際のパスで書き直してください。`,
+      );
+  }
+}
+
 function check(words, files) {
   files.forEach(checkPath);
   // 環境変数、制御語、実行を委ねるコマンドの後から判定する。
@@ -78,7 +108,17 @@ function check(words, files) {
       continue;
     }
     words[0] = words[0].split("/").at(-1);
-    if (!/^(?:if|then|else|elif|while|until|do|!|\{|env|command|exec|sudo|time|npx|xargs)$/.test(words[0])) break;
+    // 包むコマンド（npx など）は、下で外す前に、自身のオプションも規則に当てる
+    if (isDenied(words.join(" "))) block("拒否設定に該当するコマンドです。");
+    if (
+      !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|xargs)$/.test(
+        words[0],
+      )
+    )
+      break;
+    // オプションの値（nice の -n 10、xargs の -I {} など）は読み分けず、後ろの、ここで見るコマンドを探す（表示するだけの echo も）
+    const inner = words.findIndex((w) => /^(?:.*\/)?(?:echo|printf|rm|rmdir|git|gh|np[mx])$/.test(w) || isShell(w));
+    if (inner > 0) check(words.slice(inner), []);
     words.shift();
     while (words[0]?.startsWith("-")) words.shift();
   }
@@ -101,6 +141,8 @@ function check(words, files) {
       words[flag + 1] = "";
     }
   }
+  if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
+  if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。
   if ((cmd === "git" && words.includes("commit")) || (cmd === "gh" && ["issue", "pr"].includes(words[1]))) {
@@ -131,12 +173,7 @@ function check(words, files) {
     if (pushed.some((w) => /(?:^|:)(?:refs\/heads\/)?(?:main|master)$/.test(w)))
       block(githubFlow ? "main・master への直接 push やフックの迂回はできません。" : humanOnly);
   }
-  const decision = shellDecision(plain);
-  if (decision === "deny") block("拒否設定に該当するコマンドです。");
-  if (decision === "ask") needsApproval = true;
+  if (isDenied(plain)) block("拒否設定に該当するコマンドです。");
   return isShell(cmd);
 }
-/** 要承認の規則に当たる単純コマンドがあったか（拒否を先に確かめるため、全体を見てから尋ねる） */
-let needsApproval = false;
 inspectShell(command, check);
-if (needsApproval) askHuman();

@@ -174,7 +174,7 @@ export function decisionsBlocker(branch: string, body: string): string | null {
 }
 
 /**
- * 変えたファイル（changed）のうち、セキュリティの審査も行うパス（kit.config.json の securityReviewPaths。/ で終わるものは
+ * 変えたファイル（changed）のうち、セキュリティの審査も行うパス（kit.config.json の securityReviewPaths と dependencyFiles。/ で終わるものは
  * ディレクトリ）に当たるもの。1 つでもあれば /pr-merge がセキュリティの審査を行う。kit.config.json（この一覧そのもの）は、
  * 一覧に書いてなくても当たる（一覧からパスを消す変更を見逃さないように）
  */

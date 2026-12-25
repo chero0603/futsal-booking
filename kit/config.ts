@@ -19,7 +19,7 @@ export type KitConfig = {
     test: string;
     secrets: string;
   };
-  /** 依存を決めるファイル（変えると依存の承認が要り、node kit/verify.mjs が入れ直す） */
+  /** 依存を決めるファイル（変えると、node kit/verify.mjs が入れ直す） */
   dependencyFiles: string[];
   /** 手元の確かめを CI と同じ Node の版で行うための、版を書いたファイル（Node を使わないプロジェクトでは書かない） */
   nodeVersionFile?: string;
@@ -32,7 +32,7 @@ export type KitConfig = {
   deployPaths?: string[];
   /**
    * 業務ルールの正本、開発の進め方（GitHub の流れを使うとき）、人と Claude Code の両方が読む文書（1 ファイルの上限をかける。
-   * ディレクトリも可）と、依存の更新の PR を審査するときの、このリポジトリに固有の観点（あれば。Dependabot の PR の審査役に渡す）
+   * ディレクトリも可）と、依存を変えた PR を審査するときの、このリポジトリに固有の観点（あれば）
    */
   docs: { rules: string; devProcess?: string; shared: string[]; dependencyReview?: string };
   /** 抑止の書き方の検査（kit/check-bypass.mjs）。extensions の拡張子のファイルで、pattern（正規表現）に当たる行を止める */

@@ -6,7 +6,7 @@
 // ものとして挙げる
 import { isRecord, isText, parseJson, parseKitConfig } from "./config.ts";
 import {
-  addSettings,
+  CORE_SETTINGS,
   createdPaths,
   isOmitted,
   missingSettings,
@@ -14,7 +14,6 @@ import {
   parseKitVersion,
   parseManifest,
   presetEntries,
-  settingsFiles,
   withoutOmitted,
   type Manifest,
 } from "./export.ts";
@@ -83,14 +82,9 @@ const checkFiles = (probe: Probe, manifest: Manifest, presets: string[], omit: s
   }
 };
 
-/** .claude/settings.json に、中核と選んだプリセットの規則（omit で外したものを除く）があるか */
-const checkSettings = (probe: Probe, manifest: Manifest, presets: string[], omit: string[], f: Findings) => {
-  const required = withoutOmitted(
-    settingsFiles(manifest, presets)
-      .map((file) => parseJson(probe.read(file)))
-      .reduce<Record<string, unknown>>(addSettings, {}),
-    omit,
-  );
+/** .claude/settings.json に、CORE_SETTINGS の規則（omit で外したものを除く）があるか */
+const checkSettings = (probe: Probe, omit: string[], f: Findings) => {
+  const required = withoutOmitted(parseJson(probe.read(CORE_SETTINGS)), omit);
   const settings = parseJson(probe.read(".claude/settings.json"));
   if (!isRecord(settings)) {
     f.missing.push(".claude/settings.json が無いか、JSON のオブジェクトとして読めません");
@@ -184,7 +178,7 @@ export function diagnose(probe: Probe): Findings {
   if ("problems" in parsed) f.missing.push(`kit/manifest.json が無いか、形が違います: ${parsed.problems.join("、")}`);
   else if (presets !== null) {
     checkFiles(probe, parsed.manifest, presets, omit, f);
-    checkSettings(probe, parsed.manifest, presets, omit, f);
+    checkSettings(probe, omit, f);
   }
   const raw = checkConfig(probe, github, f);
   if (raw !== undefined) checkConfigPaths(probe, raw, f);

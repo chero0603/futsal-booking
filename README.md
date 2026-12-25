@@ -72,7 +72,7 @@
 | `PORTING.md` | ほかのプロジェクトの開発環境を、このリポジトリをもとに整える手順（前提、移植元の版、調査、計画と承認、導入と重なりの整理、更新）と、書き出しの仕組み（`kit/export.mjs`、`kit/manifest.json`）。書き出さない |
 | `docs/upkeep.md` | 開発の仕組みの手入れ（計測と振り返り、週 1 回の定期の起動）。ほかのプロジェクトへは、選んだときだけ写す |
 | `docs/sandbox.md` | 無人実行の隔離環境（Docker のコンテナで AI エージェントに確認なしで Issue を進めさせる。渡すもの、使い方、限界）。ほかのプロジェクトへは、選んだときだけ写す |
-| `docs/dependency-review.md` | 依存の更新の PR を審査するときの、このリポジトリに固有の観点 |
+| `docs/dependency-review.md` | 依存を変えた PR を審査するときの、このリポジトリに固有の観点 |
 | `AGENTS.md`、`.agents/`、`.claude/`、`.codex/` | AI エージェントへの指示（`AGENTS.md`、`.claude/rules/`）、権限とフック（`.claude/settings.json`、`.claude/hooks/`。Codex からフックを呼ぶ設定は `.codex/hooks.json`）、作業手順のスキル（`.agents/skills/`。`.claude/skills` はそこを指すリンク）、審査役（`.claude/agents/`） |
 
 ## ファイル構成
