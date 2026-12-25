@@ -46,7 +46,7 @@ test("依存を入れるとき、許していないスクリプトまで動か�
     "npm --prefix app ci --dangerously-allow-all-scripts",
   ])
     assert.equal(isDenied(plain), true, plain);
-  for (const plain of ["npm install --package-lock-only --min-release-age=7 zod", "npm uninstall zod"])
+  for (const plain of ["npm install --package-lock-only zod", "npm uninstall zod"])
     assert.equal(isDenied(plain), false, plain);
 });
 

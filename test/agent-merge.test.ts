@@ -125,6 +125,8 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "rm -rf ~/$name",
     "rm -rf $(cat list)/",
     'rmdir "$DIR/$name"',
+    'rm -rf "$DIR/./build" "$DIR/x/y"',
+    'rm -rf "${BUILD_DIR:-${TMPDIR}}/build"',
   ])
     check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
@@ -160,6 +162,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "npm run dev:isolated",
     'rm -rf "${K:?}/$1" "${S:?}/${d:?}/node_modules" "${DIR:?}"/*',
     'rm -rf node_modules /tmp/x/$d "$dir"',
+    'rm -rf "${TMPDIR:-/tmp}/build" "/${NAME:?}" "${A:-${B:?}}/x"',
   ])
     check("allow", shell(cmd));
 });

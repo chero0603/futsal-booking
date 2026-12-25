@@ -50,7 +50,7 @@ npm run dev
 
 人の承認は要りません（2026-12-25 に決定、#71）。変えたことと理由を、PR の説明に書きます。
 
-1. `npm install --package-lock-only --min-release-age=7 <パッケージ>`（消すときは `npm uninstall --package-lock-only <パッケージ>`、脆弱性を直すときは `npm audit fix --package-lock-only`）で、`package.json` と `package-lock.json` だけを変える。公開から 7 日たっていない版は選ばない（Dependabot の PR と同じ）
+1. `npm install --package-lock-only <パッケージ>`（消すときは `npm uninstall --package-lock-only <パッケージ>`）で、`package.json` と `package-lock.json` だけを変える。公開から 7 日たっていない版は選ばれない（`.npmrc` の `min-release-age`）。脆弱性を直すときは待たない（`npm audit fix --package-lock-only --min-release-age=0`）。どちらも Dependabot の PR と同じ
 2. `node kit/npm-install.mjs` で入れる。レジストリの URL・integrity・署名を確かめてから、許したスクリプトだけを動かす
 
 #### インストール時のスクリプトで止まったとき

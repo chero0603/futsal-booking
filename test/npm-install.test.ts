@@ -213,6 +213,13 @@ test("このリポジトリの .npmrc のもとでも、npm install・npm ci は
   });
 });
 
+test("このリポジトリの .npmrc のもとでは、npm は公開から 7 日たっていない版を選ばない", () => {
+  inProject({ packages: [], dependencies: [], allowScripts: {}, npmrc: NPMRC }, (p) => {
+    assert.equal(p.npm(["config", "get", "min-release-age"]).stdout.trim(), "7");
+    assert.doesNotMatch(p.output(), /Unknown project config/, "npm が知らない設定は、書いても効かない");
+  });
+});
+
 /**
  * 偽の npm。`npm --version` には version を返し（読めなければ null）、先頭の語が failing の手順だけ失敗する。
  * 動かした手順（引数をつないだもの）を calls に残す

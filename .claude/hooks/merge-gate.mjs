@@ -4,6 +4,7 @@
 // （kit/merge.mjs が消えても関門が外れないように）。構成で変えるのは理由の文だけで、GitHub の流れ（kit/merge.mjs。
 // 書き出した先では github のプリセット）が無いリポジトリでは、無い kit/merge.mjs を案内せず、人が行うと伝える。
 import { existsSync } from "node:fs";
+import { posix } from "node:path";
 import { deny as block, readInput } from "./agent-io.mjs";
 import { denyRules, isDenied, rulesOf } from "./agent-policy.mjs";
 import { inspectShell, isShell } from "./shell-commands.mjs";
@@ -69,15 +70,20 @@ function omitPatterns(words) {
   if (!explicit && pattern < words.length) words[pattern] = "";
 }
 
-/** 変数とコマンドの置き換え。空なら止まる ${名前:?} は除く */
-const MAYBE_EMPTY = /\$(?!\{[^}:]+:\?)(?:\{[^}]*\}|\w+|[@*])?/g;
+/** 変数とコマンドの置き換えが、どれも空のときの text。${名前:-既定} は既定になる（入れ子は、内側から見る） */
+function whenEmpty(text) {
+  const next = text.replace(/\$\{([^{}]*)\}/g, (_, body) => /^\w+:?[-=](.*)$/s.exec(body)?.[1] ?? "");
+  return next === text ? text.replace(/\$(?:\w+|[@*])?/g, "") : whenEmpty(next);
+}
 /**
  * rm・rmdir の対象が、変数が空のときに / や ~/ か、その直下になるなら止める。Claude Code は、こう書いた rm を、許す設定があっても
  * 人に確認して待つので、その前に書き直させる
  */
 function checkRemoval(path) {
-  const emptied = path.replace(MAYBE_EMPTY, "");
-  if (emptied !== path && /^~?\/+[^/]*\/*$/.test(emptied))
+  // 空なら止まる ${名前:?} は、空にならない
+  const guarded = path.replace(/\$\{\w+:\?[^{}]*\}/g, "?");
+  const emptied = whenEmpty(guarded);
+  if (emptied !== guarded && /^~?\/[^/]*\/?$/.test(posix.normalize(emptied)))
     block(
       `消す対象の「${path}」は、変数が空だと / やその直下を消します。空なら止まる \${名前:?} の形か、実際のパスで書き直してください。`,
     );
