@@ -59,7 +59,7 @@ test("接続元から都道府県を推定できれば、はじめに出し、�
     /<p class="hint">いまの接続元から推定した都道府県です。<a class="keep" href="#prefectures">地域を変える<\/a><\/p>/,
   );
   assert.match(page.text, /<section id="prefectures">/);
-  assert.deepEqual(screen(page).links, ["/area/13 東京都の 2件をすべて見る"]);
+  assert.deepEqual(screen(page).links, ["/area/13 東京都の施設を、もっと見る"]);
   assert.deepEqual([page.headers.getSetCookie(), [...tab.cookies]], [[], []]);
   tab.from.cf = { country: "JP", regionCode: "31" };
   const none = await tab.get("/");
@@ -147,6 +147,7 @@ test("30 件より多ければ、はじめの 30 件と、ほかの施設のさ�
   add("13107", 13, 13);
   const DAY = `date=${searchDates(dateOf(new Date()))[1]}`;
   assert.deepEqual(await seen(`/area/13?${DAY}`), { headings: [], count: 30, last: "13108の37", home: `/?${DAY}` });
+  assert.deepEqual(screen(await tab.get("/")).links, ["/area/13 東京都の施設を、もっと見る"], "すべてとは書かない");
   assert.deepEqual(await seen("/area/13108"), { headings: near, count: 30, last: "13107の12", home: "/" });
   assert.deepEqual(await seen("/search?q=の"), { headings: ["施設 31件"], count: 30, last: "13108の37", home: "/" });
   await tab.post("/near", { here: "35.67, 139.80" });
