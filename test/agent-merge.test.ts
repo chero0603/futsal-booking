@@ -18,10 +18,13 @@ test("拒否設定に前方ワイルドカードを置かない", () => {
   assert.doesNotMatch(readFileSync(join(root, ".claude/settings.json"), "utf8"), /"Bash\(\*/);
 });
 
+/** フックが読めない入力 */
+const UNREADABLE = "読めない入力";
+
 test("AI のフックは直接マージ・合格の手書き・本番操作を止め、共通コマンドは通す", { concurrency: true }, (t) => {
   /**
    * フックに input を渡し、止める（deny。3 つの CLI が理由を出せる JSON で答える）か、通す（allow）かを確かめる。reason は、
-   * 止める理由に入る文
+   * 止める理由に入る文。フック自身の失敗（関門を実行できません）で止まったものは、判定で止めたと数えない
    */
   const check = (decision: "deny" | "allow", input: string, reason = "") => {
     t.test(`${decision}: ${input}`, async () => {
@@ -29,9 +32,25 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
       assert.equal(r.status, 0, r.stderr);
       assert.equal(/"permissionDecision":"deny"/.test(r.stdout) ? "deny" : "allow", decision);
       assert.ok(r.stdout.includes(reason), r.stdout);
+      if (input !== UNREADABLE) assert.doesNotMatch(r.stdout, /関門を実行できません/);
     });
   };
   const shell = (command: string) => JSON.stringify({ tool_name: "Bash", tool_input: { command } });
+  // 理由から、次にすることが分かるように
+  const push = "main・master への直接 push やフックの迂回はできません。";
+  for (const [cmd, reason] of [
+    ["gh pr merge 9", "node kit/merge.mjs <PR 番号> <審査した SHA>"],
+    ["gh api -X PUT repos/o/r/pulls/9/merge", "API からのマージ"],
+    ["gh api repos/o/r/statuses/" + head, "合格の記録"],
+    ["git push origin main", push],
+    ["git push origin HEAD:refs/heads/master", push],
+    ["git push origin +x", push],
+    ["git commit -q -n", push],
+    // permissions.deny の規則が先に当たる
+    ["git push --force origin x", "拒否設定に該当するコマンドです。"],
+    ["git commit --no-verify -m x", "拒否設定に該当するコマンドです。"],
+  ] as const)
+    check("deny", shell(cmd), reason);
   for (const cmd of [
     "gh pr merge 9 --squash --match-head-commit " + head,
     "gh pr -R o/r merge 9",
@@ -40,10 +59,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "gh api repos/o/r/statuses/" + head,
     "git push origin HEAD:main",
     "git push origin HEAD:master",
-    "git push origin HEAD:refs/heads/master",
-    "git push --force origin x",
     "git commit --no-verify",
-    "git commit --no-verify -m x",
     "git commit -q -F - --no-verify",
     "git commit -q -n -F -",
     "npm run deploy",
@@ -105,7 +121,6 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "echo x < .env",
     "echo $(cat .dev.vars)",
     "git commit -n -m x",
-    "git commit -q -n",
     "git push --force",
     "git push origin --force-with-lease",
     "git push -f",
@@ -147,7 +162,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
   check("deny", JSON.stringify({ tool_name: "Bash", tool_input: {} }));
-  check("deny", "読めない入力");
+  check("deny", UNREADABLE, "関門を実行できません");
   check("allow", JSON.stringify({ tool_name: "TaskStop", tool_input: { task_id: "b1" } }));
   for (const cmd of [
     "node kit/merge.mjs 9 " + head,

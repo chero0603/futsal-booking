@@ -1,5 +1,5 @@
-// kit.config.json の commands に書いたコマンドを、名前の順に実行する（git のフックが使う。言語やパッケージマネージャーに
-// 依らないように、フックにはコマンドを直接書かない）。どれかが失敗したら、その終了コードで止まる。
+// kit.config.json の commands に書いたコマンドを、名前の順に実行する（git のフックと CI が使う。コマンドを 1 か所に
+// 書くため、フックと CI には直接書かない）。どれかが失敗したら、その終了コードで止まる。
 // 使い方: node kit/run.mjs <commands の名前>...   例: node kit/run.mjs check secrets
 import { spawnSync } from "node:child_process";
 import { loadConfig } from "./load-config.mjs";

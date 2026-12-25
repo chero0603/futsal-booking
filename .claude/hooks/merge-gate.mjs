@@ -152,7 +152,7 @@ function check(words, files) {
   const plain = words.join(" ");
   if (cmd === "gh" && /\bpr(?:\s+-[^\s]*(?:\s+[^-\s][^\s]*)?)*\s+merge\b/.test(plain)) block(guide);
   const reason = ghApiBlocker(plain);
-  if (reason) block(githubFlow ? reason : humanOnly);
+  if (reason) block(reason);
   if (cmd === "git") {
     const push = words.indexOf("push");
     const pushed = push >= 0 ? words.slice(push + 1) : [];
@@ -163,7 +163,7 @@ function check(words, files) {
     )
       block("main・master への直接 push やフックの迂回はできません。");
     if (pushed.some((w) => /(?:^|:)(?:refs\/heads\/)?(?:main|master)$/.test(w)))
-      block(githubFlow ? "main・master への直接 push やフックの迂回はできません。" : humanOnly);
+      block("main・master への直接 push やフックの迂回はできません。");
   }
   if (isDenied(plain)) block("拒否設定に該当するコマンドです。");
   return isShell(cmd);

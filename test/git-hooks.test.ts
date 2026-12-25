@@ -1,11 +1,12 @@
 // Git のフック（.githooks/）と、フックと CI が検査のコマンドを動かす kit/run.mjs。一時的なリポジトリで、本物のフックを動かす
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isRecord } from "../kit/config.ts";
 import { env } from "./env.ts";
 import { commit, configWith, git } from "./kit.ts";
 
@@ -18,7 +19,7 @@ const withRepository = (
   const dir = mkdtempSync(join(tmpdir(), "git-hooks-"));
   try {
     for (const name of ["kit", ".githooks"]) cpSync(join(ROOT, name), join(dir, name), { recursive: true });
-    const names = ["fast", "check", "secrets"];
+    const names = ["install", "ciInstall", "fast", "check", "secrets"];
     const commands = Object.fromEntries(names.map((name) => [name, `node probe.mjs ${name}`]));
     writeFileSync(join(dir, "kit.config.json"), configWith(commands));
     writeFileSync(
@@ -73,5 +74,19 @@ test("kit/run.mjs は、渡した名前の順にコマンドを動かし、失�
     assert.deepEqual(run("check", "secrets"), { status: 7, ran: ["check"] });
     assert.deepEqual(run("secrets", "unknown"), { status: 1, ran: [] });
     assert.deepEqual(run(), { status: 1, ran: [] });
+  });
+});
+
+test("kit/run.mjs は、ciInstall を書いていなければ install を、fast を書いていなければ check と secrets を動かす", () => {
+  withRepository((dir, run) => {
+    assert.deepEqual(run("ciInstall"), { status: 0, ran: ["ciInstall"] });
+    assert.deepEqual(run("fast"), { status: 0, ran: ["fast"] });
+    const file = join(dir, "kit.config.json");
+    const config: unknown = JSON.parse(readFileSync(file, "utf8"));
+    assert.ok(isRecord(config) && isRecord(config["commands"]));
+    const { ciInstall: _, fast: __, ...commands } = config["commands"];
+    writeFileSync(file, JSON.stringify({ ...config, commands }));
+    assert.deepEqual(run("ciInstall"), { status: 0, ran: ["install"] });
+    assert.deepEqual(run("fast"), { status: 0, ran: ["check", "secrets"] });
   });
 });
