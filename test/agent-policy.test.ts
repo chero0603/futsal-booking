@@ -1,5 +1,6 @@
-// 取り消せない git・gh の操作を、.claude/settings.json の permissions.deny で拒否するか（.claude/hooks/agent-policy.mjs の isDenied。
-// Claude Code は同じ規則を自分で当て、Copilot・Codex はフックがこの判定で止める。#404）
+// 取り消せない git・gh の操作（#404）と、依存を入れるときの守りを外す指定を、.claude/settings.json の permissions.deny で
+// 拒否するか（.claude/hooks/agent-policy.mjs の isDenied。Claude Code は同じ規則を自分で当て、Copilot・Codex はフックがこの判定で
+// 止める）
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -37,6 +38,16 @@ test("リポジトリを消す・公開の範囲などの設定を変える gh �
   ])
     assert.equal(isDenied(plain), true, plain);
   for (const plain of ["gh repo view", "gh repo view --json visibility"]) assert.equal(isDenied(plain), false, plain);
+});
+
+test("依存を入れるとき、許していないスクリプトまで動かす npm の指定は拒否し、ふつうの入れ方は通す", () => {
+  for (const plain of [
+    "npm install zod --dangerously-allow-all-scripts",
+    "npm --prefix app ci --dangerously-allow-all-scripts",
+  ])
+    assert.equal(isDenied(plain), true, plain);
+  for (const plain of ["npm install --package-lock-only --min-release-age=7 zod", "npm uninstall zod"])
+    assert.equal(isDenied(plain), false, plain);
 });
 
 test("変更を消さない git のコマンドと、復旧の手順で案内する git restore は拒否しない", () => {

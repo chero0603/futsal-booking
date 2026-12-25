@@ -125,7 +125,7 @@ export function cleanInstall(npm: Npm): string | null {
     return (
       "npm rebuild（インストール時のスクリプト）が失敗しました。package.json の allowScripts に載っていないパッケージが" +
       "スクリプトを持つと、どのスクリプトも動かさずに止まります（出力の一覧）。スクリプトの中身を読んで、許すか断るかを" +
-      "allowScripts に書いてください。ほかの失敗なら、出力を確かめてください。"
+      "allowScripts に書いてください（Dependabot の PR では書かずに、人に判断を求める）。ほかの失敗なら、出力を確かめてください。"
     );
   }
   return null;

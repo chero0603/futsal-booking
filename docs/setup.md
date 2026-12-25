@@ -46,6 +46,13 @@ npm run dev
 - アプリ：http://localhost:8787
 - 届いたメール（認証コード・新しい端末の通知など）：http://localhost:8025
 
+#### 依存を変えるとき
+
+人の承認は要りません（2026-12-25 に決定、#71）。変えたことと理由を、PR の説明に書きます。
+
+1. `npm install --package-lock-only --min-release-age=7 <パッケージ>`（消すときは `npm uninstall --package-lock-only <パッケージ>`、脆弱性を直すときは `npm audit fix --package-lock-only`）で、`package.json` と `package-lock.json` だけを変える。公開から 7 日たっていない版は選ばない（Dependabot の PR と同じ）
+2. `node kit/npm-install.mjs` で入れる。レジストリの URL・integrity・署名を確かめてから、許したスクリプトだけを動かす
+
 #### インストール時のスクリプトで止まったとき
 
 `package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`npm run verify` の入れ直しは `kit/npm-install.mjs` で止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。
@@ -54,14 +61,15 @@ npm run dev
 2. `package.json` の `allowScripts` に手で書く。AI エージェントが書くときは、読んで分かったことを PR の Decisions に書く
    - 許す: `"<名前>@<版>": true`（版ごとに許す。版が変わればまた止まる）
    - 断る: `"<名前>": false`（スクリプトを動かさずに入れる）
-   - どの版でも許す: `"<名前>": true`。版が頻繁に変わり、版の変更をほかで確かめるパッケージ（今は `workerd`。`wrangler` の更新のたびに版が上がる）だけに使う。その版の変更は、Dependabot の PR の審査と、マージ前の人の承認で確かめる（#369）
-3. 止まったコマンド（`npm install <パッケージ>` など）を、もう一度実行する
+   - どの版でも許す: `"<名前>": true`。版が頻繁に変わり、版の変更をほかで確かめるパッケージ（今は `workerd`。`wrangler` の更新のたびに版が上がる）だけに使う。その版の変更は、PR の審査で確かめる（Dependabot の PR では、マージ前の人の承認も。#369）
+3. 止まったコマンドを、もう一度実行する
 
 次のコマンドは、この確かめを通りません。
 
-- `npm uninstall`・`npm dedupe`（npm 11.21.3）: `node_modules` に足りないパッケージがあると、それを入れて、載っていないパッケージのスクリプトも動かします。先に `npm install` が通ることを確かめてから使います
+- `npm audit fix`・`npm uninstall`・`npm dedupe`（npm 11.21.3）: 新しく入れるパッケージ（`node_modules` に足りないものを含む）のスクリプトを、載っていなくても動かします。`--package-lock-only` を付け、上の「依存を変えるとき」の 2 で入れます
+- `npm install -g`: 使いません（プロジェクトの `.npmrc` を読まず、PR にも残らないため）
 - `npm install-scripts approve`（`npm approve-scripts`。npm の出力が案内する）: 使いません。`node_modules` に入っているパッケージとしか照らさないので、止まって何も入らなかったパッケージには使えないためです
-- `--dangerously-allow-all-scripts`: 使いません（止める仕組みを外すため）
+- `--dangerously-allow-all-scripts`: 使いません（止める仕組みを外すため。`permissions.deny` で拒否している）
 
 #### 秘密の値の置き場所
 

@@ -110,6 +110,14 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "cat <<'END'\nx\nEND\ncat .dev.vars",
     "git commit -m 'ok' && git push origin main",
     "git commit -F - <<EOF\nx\nEOF\ngit commit -n",
+    // 変数が空だと、/ やその直下を消す
+    'K=/tmp/x; for v in a b; do set -- $v; rm -rf "$K/$1"; done',
+    'for d in a b; do rm -f "$S/$d/node_modules"; done',
+    'rm -rf "$DIR"/*',
+    "sudo rm -r -- ${DIR}/",
+    "rm -rf ~/$name",
+    "rm -rf $(cat list)/",
+    'rmdir "$DIR/$name"',
   ])
     check("deny", shell(cmd));
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
@@ -143,6 +151,8 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "grep bash <<< 'wrangler deploy'",
     "node -p 'process.env.NODE_ENV'",
     "npm run dev:isolated",
+    'rm -rf "${K:?}/$1" "${S:?}/${d:?}/node_modules" "${DIR:?}"/*',
+    'rm -rf node_modules /tmp/x/$d "$dir"',
   ])
     check("allow", shell(cmd));
 });

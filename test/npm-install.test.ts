@@ -24,7 +24,7 @@ const NPMRC = (() => {
 })();
 /** npm rebuild で止まったときの理由（載っていないパッケージで止まることと、中身を読んで決めることを伝える） */
 const REBUILD_FAILED =
-  /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*中身を読んで[^\n]*allowScripts に書いて/;
+  /npm rebuild[^\n]*失敗しました。package\.json の allowScripts に載っていないパッケージが[^\n]*動かさずに止まります[^\n]*中身を読んで[^\n]*allowScripts に書いて[^\n]*Dependabot の PR では[^\n]*人に判断を/;
 
 /** 一時のプロジェクトの作り方 */
 type Setup = {

@@ -5,6 +5,8 @@
 //    確かめるため、スクリプトを止めて npm ci し、npm audit signatures の後に、package.json の allowScripts で許した
 //    パッケージのスクリプトだけを npm rebuild で動かす。載っていない（許すとも断るとも書いていない）パッケージがスクリプトを
 //    持てば、どれも動かさずに止まる。npm がこの決まり（--strict-allow-scripts）を守る版でなければ、入れずに止まる
+// npm audit fix・npm uninstall・npm dedupe は、載っていないパッケージのスクリプトも動かす（npm 11.21.3）。--package-lock-only を
+// 付けて依存のファイルだけを変え、このコマンドで入れる。npm install -g は、プロジェクトの .npmrc を読まないので使わない
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

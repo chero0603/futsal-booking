@@ -8,14 +8,7 @@
   },
   "dependencyFiles": ["package.json", "package-lock.json"],
   "nodeVersionFile": ".nvmrc",
-  "securityReviewPaths": [
-    "package.json",
-    "package-lock.json",
-    ".npmrc",
-    "tsconfig.json",
-    ".oxlintrc.json",
-    "biome.json"
-  ],
+  "securityReviewPaths": [".npmrc", "tsconfig.json", ".oxlintrc.json", "biome.json"],
   "mutation": {
     "paths": ["src/"],
     "extensions": [".ts"],

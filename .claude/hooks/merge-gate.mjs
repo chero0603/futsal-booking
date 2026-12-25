@@ -69,6 +69,20 @@ function omitPatterns(words) {
   if (!explicit && pattern < words.length) words[pattern] = "";
 }
 
+/** 変数とコマンドの置き換え。空なら止まる ${名前:?} は除く */
+const MAYBE_EMPTY = /\$(?!\{[^}:]+:\?)(?:\{[^}]*\}|\w+|[@*])?/g;
+/**
+ * rm・rmdir の対象が、変数が空のときに / や ~/ か、その直下になるなら止める。Claude Code は、こう書いた rm を、許す設定があっても
+ * 人に確認して待つので、その前に書き直させる
+ */
+function checkRemoval(path) {
+  const emptied = path.replace(MAYBE_EMPTY, "");
+  if (emptied !== path && /^~?\/+[^/]*\/*$/.test(emptied))
+    block(
+      `消す対象の「${path}」は、変数が空だと / やその直下を消します。空なら止まる \${名前:?} の形か、実際のパスで書き直してください。`,
+    );
+}
+
 function check(words, files) {
   files.forEach(checkPath);
   // 環境変数、制御語、実行を委ねるコマンドの後から判定する。
@@ -101,6 +115,7 @@ function check(words, files) {
       words[flag + 1] = "";
     }
   }
+  if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。
   if ((cmd === "git" && words.includes("commit")) || (cmd === "gh" && ["issue", "pr"].includes(words[1]))) {
