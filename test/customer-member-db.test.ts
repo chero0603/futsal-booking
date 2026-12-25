@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CustomerContent } from "../src/domain/customer.ts";
 import type { Booker, Customer } from "../src/infra/db/customers.ts";
-import { booked, booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { booked, booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
 
 const NOW = new Date("2026-12-23T05:30:00.000Z");
 const UNTIL = "2027-03-31";
@@ -32,10 +32,16 @@ const enter = (
     new Date(NOW.getTime() + at * 60_000),
   );
 /** at 分後に、お客さんがネットで、start 時から 1 時間の予約を入れる */
-const reserve = ({ bookings }: Db, start: number, customer: Customer & Booker, at = 0) =>
+const reserve = (
+  { bookings }: Db,
+  start: number,
+  customer: Customer & Booker,
+  at = 0,
+  over: Partial<Parameters<typeof booking>[0]> = {},
+) =>
   bookings.reserve(
     "t1",
-    { ...booking(span(h(start), h(start + 1))), customer },
+    { ...booking({ ...span(h(start), h(start + 1)), ...over }), customer },
     { actor: { type: "guest", id: "", device: "" } },
     noMail,
     new Date(NOW.getTime() + at * 60_000),
@@ -153,6 +159,75 @@ test("電話番号から名前を引くときは、スタッフが登録した�
   const hanako = (await db.customers.registered("t1", { ...MEMBER, ...web("hanako") })) ?? assert.fail();
   assert.equal(await db.customers.change("t1", hanako, { ...hanako, name: "山田 花子" }, STAFF), true);
   assert.equal(await latest(), "山田 花子");
+});
+
+test("前の予約がチーム名を出さないものかは、同じ人の、チーム名のある、いちばん新しい予約で分かる", async () => {
+  const db = facilityDb();
+  const hides = (teamName = "みなと", over: Partial<Customer> = {}, tenantId = "t1") =>
+    db.customers.hidesTeam(tenantId, { ...TARO, email: null, teamName, ...over });
+  assert.equal(await hides(), false, "予約が無い");
+  let start = 9;
+  for (const [teamName, showName, minato, hatoba] of [
+    ["みなと", false, true, true],
+    // チーム名の無い予約は、出すものになっていても、見ない
+    ["", true, true, true],
+    // 同じチーム名の予約があれば、それだけを見る
+    ["はとば", true, true, false],
+    ["みな と", true, false, false],
+    ["はとば", false, false, true],
+  ] as const) {
+    await enter(db, start, { ...TARO, email: EMAIL }, { teamName, showName }, start++);
+    assert.deepEqual([await hides(), await hides("はとば")], [minato, hatoba], `${teamName} ${showName}`);
+  }
+  assert.equal(await hides("うみかぜ"), true, "はじめてのチーム名なら、いちばん新しい予約のとおり");
+  // 全角と半角、大文字と小文字だけが違うものは、同じチーム名とする
+  await enter(db, start, { ...TARO, email: EMAIL }, { teamName: "はとばFC", showName: true }, start++);
+  await enter(db, start, { ...TARO, email: EMAIL }, { teamName: "はとばＦＣ", showName: false }, start++);
+  await enter(db, start, { ...TARO, email: EMAIL }, { teamName: "みなと", showName: true }, start++);
+  assert.deepEqual([await hides("はとばFC"), await hides("はとば fc"), await hides()], [true, true, false]);
+  const moved = { phone: "09099999999", name: "山田" };
+  assert.equal(await hides("はとば", moved), false, "ほかの番号");
+  assert.equal(await hides("はとばFC", { ...moved, email: EMAIL }), true, "番号が変わっても、アドレスが同じ");
+  assert.equal(await hides("はとば", {}, "t2"), false, "ほかの施設");
+});
+
+test("毎週の予約は、1 回でもチーム名を出していなければ、出さない予約とする", async () => {
+  const db = facilityDb();
+  const customer = { ...TARO, email: null };
+  const times = ["2026-12-25", "2027-01-01", "2027-01-08"].map((date) => time(span(h(9), h(10), date)));
+  await db.bookings.add("t1", { ...booking({ customer, teamName: "みなと" }), times }, log(), noMail, NOW);
+  const hides = () => db.customers.hidesTeam("t1", { ...customer, teamName: "みなと" });
+  assert.equal(await hides(), false);
+  for (const [id] of db.rows("booking", "id")) {
+    await db.bookings.showName("t1", String(id), false);
+    assert.equal(await hides(), true);
+    await db.bookings.showName("t1", String(id), true);
+  }
+});
+
+test("1 つの番号を何人かで使っていれば、名前かチーム名（どちらも、空白の違いは見ない）が同じ人の予約で決まる。それでも何人かいて、1 人でも出していなければ、出さない", async () => {
+  const db = facilityDb();
+  const web = (name: string, teamName: string, showName: boolean, at: number) =>
+    reserve(db, 9 + at, { name, phone: TARO.phone, email: `${at}@example.jp`, userId: null }, at, {
+      teamName,
+      showName,
+    });
+  const hides = (name: string, teamName: string) =>
+    db.customers.hidesTeam("t1", { name, teamName, phone: TARO.phone, email: null });
+  await web("山田 太郎", "みなと", false, 1);
+  await web("山田 花子", "はとば", true, 2);
+  for (const [name, teamName, expected] of [
+    ["山田 太郎", "", true],
+    ["山田　太郎", "うみかぜ", true],
+    ["山田 花子", "", false],
+    ["山田花子", "うみかぜ", false],
+    ["山田 次郎", "み なと", true],
+    ["山田 次郎", "は とば", false],
+    // 名前は花子さん、チーム名は太郎さんのもの
+    ["山田 花子", "みなと", true],
+    ["山田 次郎", "うみかぜ", true],
+  ] as const)
+    assert.equal(await hides(name, teamName), expected, `${name} ${teamName}`);
 });
 
 test("お客さんは、名前・電話番号・メールアドレスの一部で探せる。予約の数と、いちばん新しい予約のチーム名とメモも分かる", async () => {

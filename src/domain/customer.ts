@@ -12,6 +12,29 @@ export const MAX_LISTED = 50;
 /** 空白を除いた名前。同じ名前かは、これで比べる（infra/db/customers.ts の SAME_CONTACT と同じ決まり） */
 export const bareName = (name: string) => name.replace(/\s/g, "");
 
+/** 名前かチーム名が同じか。空白と、全角と半角・大文字と小文字の違いは見ない（書いた人によって違うため） */
+export function isSameText(a: string, b: string) {
+  const [left, right] = [a, b].map((text) => bareName(text.normalize("NFKC")).toLowerCase());
+  return left === right;
+}
+
+/** チーム名のある、前の予約。customerId と name は、お客さんの行のもの */
+export type PastTeam = { customerId: string; name: string; teamName: string; showName: boolean };
+
+/**
+ * 前の予約（新しい順）からみて、v の予約でも、お客さんの表にチーム名を出さないか。前の予約は、人（お客さんの行）ごとに、いちばん新しい
+ * もの（v と同じチーム名のものがあれば、その中で）。何人かいれば、名前かチーム名が v と同じ人（いなければ、全員）のうち、1 人でも
+ * 出していなければ、出さない
+ */
+export function hidesTeam(past: PastTeam[], v: { name: string; teamName: string }) {
+  const isSameTeam = ({ teamName }: PastTeam) => isSameText(teamName, v.teamName);
+  const latest = [...Map.groupBy(past, ({ customerId }) => customerId).values()].flatMap(
+    (own) => own.find(isSameTeam) ?? own.slice(0, 1),
+  );
+  const near = latest.filter((one) => isSameText(one.name, v.name) || isSameTeam(one));
+  return (near.length ? near : latest).some(({ showName }) => !showName);
+}
+
 /** お客さんをさがす文字を、名前（空白を除く）・電話番号・メールアドレスと比べる形にする。phone は、番号でなければ null */
 export function searchKeys(text: string) {
   const phone = normalizeField("phone", text);
