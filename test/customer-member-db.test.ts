@@ -180,9 +180,14 @@ test("前の予約がチーム名を出さないものかは、同じ人の、�
     assert.deepEqual([await hides(), await hides("はとば")], [minato, hatoba], `${teamName} ${showName}`);
   }
   assert.equal(await hides("うみかぜ"), true, "はじめてのチーム名なら、いちばん新しい予約のとおり");
+  // 全角と半角、大文字と小文字だけが違うものは、同じチーム名とする
+  await enter(db, start, { ...TARO, email: EMAIL }, { teamName: "はとばFC", showName: true }, start++);
+  await enter(db, start, { ...TARO, email: EMAIL }, { teamName: "はとばＦＣ", showName: false }, start++);
+  await enter(db, start, { ...TARO, email: EMAIL }, { teamName: "みなと", showName: true }, start++);
+  assert.deepEqual([await hides("はとばFC"), await hides("はとば fc"), await hides()], [true, true, false]);
   const moved = { phone: "09099999999", name: "山田" };
   assert.equal(await hides("はとば", moved), false, "ほかの番号");
-  assert.equal(await hides("はとば", { ...moved, email: EMAIL }), true, "番号が変わっても、アドレスが同じ");
+  assert.equal(await hides("はとばFC", { ...moved, email: EMAIL }), true, "番号が変わっても、アドレスが同じ");
   assert.equal(await hides("はとば", {}, "t2"), false, "ほかの施設");
 });
 

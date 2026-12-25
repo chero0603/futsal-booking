@@ -281,7 +281,21 @@ test("チーム名を出さない予約の複製は、番号かチーム名が�
     app.db.exec(`UPDATE "booking" SET "teamName" = '${to}', "showName" = ${showName} WHERE "teamName" = '${from}'`);
   change(GUEST.teamName, "うみかぜ", 1);
   assert.equal(teamHint(await submit(tab, page, { do: "draft" })), "は出ません");
-  change("うみかぜ", GUEST.teamName, 0);
+  // 出さないまま、チーム名だけが変わり、複製は別の人の番号に直して、開いたときの名前を入れ直しても同じ
+  change("うみかぜ", "うみかぜ", 0);
+  const renamed = await submit(tab, await submit(tab, page, { do: "draft", ...jiro }), { do: "draft", ...same });
+  assert.equal(teamHint(renamed), "は出ません");
+  assert.equal(teamHint(await submit(tab, renamed, { do: "draft", teamName: "やまだ会" })), "出ます");
+  change("うみかぜ", GUEST.teamName, 1);
+  // 開いたときは出していた予約を、出さないように変えても同じ
+  const before = await submit(tab, await copy(tab, path), { do: "draft", ...jiro });
+  assert.equal(teamHint(await submit(tab, before, { do: "draft", ...same })), "出ます");
+  change(GUEST.teamName, GUEST.teamName, 0);
+  assert.equal(teamHint(await submit(tab, before, { do: "draft", ...same })), "は出ません");
+  // 番号がもとのままなら、その人の新しい予約で、別のチーム名を出していても、もとに合わせる
+  const later = { start: String(h(13)), end: String(h(15)), teamName: "うみかぜ", hideTeam: "1" };
+  await press(tab, await book(tab, { ...GUEST, ...later }), "チーム名を出す");
+  await expect(path, [[[{ teamName: "やまだ会" }], "山田 太郎・やまだ会・は出ません"]]);
   // 退会した人の予約は、だれのものか分からない。同じチーム名を入れ直せば、出さない
   app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "phone" = '${PHONE}'`);
   await expect(path, [

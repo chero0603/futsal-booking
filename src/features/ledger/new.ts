@@ -7,7 +7,7 @@ import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { isOpen, slotOf } from "../../domain/booking.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
-import { bareName, memberText } from "../../domain/customer.ts";
+import { bareName, isSameText, memberText } from "../../domain/customer.ts";
 import { dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { canClose, copyDate, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, type Period, placeText } from "../../domain/schedule.ts";
@@ -132,22 +132,22 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
 }
 
 /**
- * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。hideTeam は、もとが、お客さんの
- * 表にチーム名を出さない予約なら "from"（出すように変わっても、開いたときの名前は出さないまま）。電話番号もチーム名も変えたら、別の人の
- * 予約なので、もとには合わせない。filledEmail は、もとから入れたアドレスで、手で直していなければ、もとの人（電話番号と名前が同じ）の
+ * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。もとがチーム名を出さない予約なら、
+ * 番号かチーム名がもとのままの間は、出さない（どちらも変えたら、別の人の予約）。もとが後から変わっても、開いたときに出さなかった名前
+ * （fromTeam）は、出さないまま。filledEmail は、もとから入れたアドレスで、手で直していなければ、もとの人（電話番号と名前が同じ）の
  * ときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの人のものになり、知らせも届く）
  */
 async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
   const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
   if (!own) return { ...values, hideTeam: "" };
-  const isSame = (id: "name" | "teamName") => bareName(values[id] ?? "") === bareName(own[id]);
+  const { teamName = "", fromTeam } = values;
   const isSamePhone = values["phone"] === own.phone;
-  const email = (isSamePhone && isSame("name") && own.email) || "";
-  const isHidden = sent["hideTeam"] === "from" || !own.showName;
+  const email = (isSamePhone && bareName(values["name"] ?? "") === bareName(own.name) && own.email) || "";
+  const hidden = [...(own.showName ? [] : [own.teamName]), ...(fromTeam ? [fromTeam] : [])];
   return {
     ...values,
     ...(sent["email"] === sent["filledEmail"] ? { email, filledEmail: email } : {}),
-    hideTeam: isHidden && (isSamePhone || isSame("teamName")) ? "from" : "",
+    hideTeam: hidden.some((name) => isSamePhone || isSameText(name, teamName)) ? "1" : "",
   };
 }
 
