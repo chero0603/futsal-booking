@@ -1,4 +1,4 @@
-// マージの関門（kit/merge.mjs）が、手元の確かめ（local-test）とエージェントレビュー（agent-review）の記録と、
+// マージの関門（kit/merge.mjs）が、CI の結果と、PR に今の main が入っているかと、エージェントレビュー（agent-review）の記録と、
 // gh api のコマンドを見て止めるかの判定（kit/gate.ts）
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
@@ -9,33 +9,16 @@ import {
   ciPassed,
   decisionsBlocker,
   ghApiBlocker,
-  localTestBlocker,
-  localTestDescription,
+  requiredJobs,
+  staleBlocker,
 } from "../kit/gate.ts";
 
 const MAIN = "c".repeat(40);
-const passed = { state: "success", description: localTestDescription(MAIN) };
 
-test("最新のコミットの local-test が合格で、確かめたときの main が今の main と同じなら通す", () => {
-  assert.equal(localTestBlocker(passed, MAIN), null);
-});
-
-test("local-test の記録が無い・合格でない・確かめた後に main が進んでいるときは止め、次にすることを返す", () => {
-  assert.match(localTestBlocker(undefined, MAIN) ?? "", /local-test の記録がありません。node kit\/verify\.mjs/);
-  for (const state of ["failure", "error", "pending"]) {
-    assert.match(localTestBlocker({ ...passed, state }, MAIN) ?? "", /合格していません/, state);
-  }
-  assert.match(localTestBlocker(passed, "d".repeat(40)) ?? "", /main が進んでいます。main を取り込んで/);
-  assert.match(
-    localTestBlocker({ state: "success", description: "" }, MAIN) ?? "",
-    /main が進んでいます/,
-    "説明が無い",
-  );
-});
-
-test("記録の説明には、確かめたときの main の SHA を入れ、GitHub の上限（140 文字）に収める", () => {
-  assert.match(localTestDescription(MAIN), new RegExp(MAIN));
-  assert.ok(localTestDescription(MAIN).length <= 140, localTestDescription(MAIN));
+test("PR に今の main が入っていれば通し、入っていなければ止めて、次にすることを返す", () => {
+  assert.equal(staleBlocker(MAIN, MAIN), null);
+  assert.match(staleBlocker("d".repeat(40), MAIN) ?? "", /最新の main が入っていません。main を取り込んで push/);
+  assert.match(staleBlocker("d".repeat(40), MAIN, "master") ?? "", /最新の master が入っていません。master を/);
 });
 
 /** 差分の指紋（kit/review-fingerprint.mjs が返す SHA-256 の 16 進） */
@@ -70,7 +53,7 @@ const SHA = "a".repeat(40);
 test("Claude Code が gh api で合格の記録（statuses）を書き込むコマンドは、どの形でも止める", () => {
   for (const command of [
     `gh api repos/o/r/statuses/${SHA} -f state=success -f context=agent-review`,
-    `gh api repos/o/r/statuses/${SHA} -f state=success -f context=local-test`,
+    `gh api repos/o/r/statuses/${SHA} -f state=success -f context=agent-review`,
     `gh api repos/o/r/statuses/${SHA}/../../git/refs -f sha=x`,
     `g"h" api repos/o/r/stat\\uses/${SHA} -f state=success`,
     `curl -X POST https://api.github.com/repos/o/r/statuses/${SHA}`,
@@ -243,40 +226,38 @@ test("gh api の判定: 空白が続いても同じものとして止め、gh ap
   }
 });
 
-test("PR の必須ジョブと工程はすべて完了・成功した場合だけ通す", () => {
+test("PR でも main でも、必須のジョブと工程がすべて完了・成功した場合だけ通す", () => {
   const ok = { status: "completed", conclusion: "success" };
-  const ci = {
-    ...ok,
-    steps: ["Install dependencies", "Check code and tests", "Check secrets"].map((name) => ({ name, ...ok })),
+  const check = ["Install dependencies", "Check code and tests", "Check secrets"];
+  const wanted = {
+    pull_request: { ci: check, decisions: ["Measure decisions"], e2e: ["All e2e shards passed"] },
+    push: { ci: check, audit: ["Verify merge evidence"] },
   };
-  const decisions = { ...ok, steps: [{ name: "Measure decisions", ...ok }] };
-  const audit = { ...ok, steps: [{ name: "Verify merge evidence", ...ok }] };
-  assert.ok(ciPassed(ci, audit, "push"));
-  assert.ok(!ciPassed(ci, decisions, "push"));
-  assert.ok(!ciPassed(ci, audit));
-  assert.ok(!ciPassed(undefined, audit, "push"));
-  assert.ok(!ciPassed(ci, undefined, "push"));
-  assert.ok(ciPassed(ci, decisions));
-  assert.ok(!ciPassed(undefined, decisions));
-  assert.ok(!ciPassed(ci, undefined));
-  for (const change of [{ status: "in_progress" }, { conclusion: "skipped" }, { conclusion: "failure" }]) {
-    assert.ok(!ciPassed(ci, { ...audit, ...change }, "push"));
-    assert.ok(!ciPassed(ci, { ...audit, steps: audit.steps.map((s) => ({ ...s, ...change })) }, "push"));
-    assert.ok(!ciPassed({ ...ci, ...change }, audit, "push"));
-    assert.ok(!ciPassed({ ...ci, ...change }, decisions));
-    assert.ok(!ciPassed(ci, { ...decisions, ...change }));
-    assert.ok(!ciPassed(ci, { ...decisions, steps: decisions.steps.map((s) => ({ ...s, ...change })) }));
+  for (const event of ["pull_request", "push"] as const) {
+    const jobs = new Map(
+      Object.entries(wanted[event]).map(([name, steps]) => [
+        name,
+        { ...ok, steps: steps.map((step) => ({ name: step, ...ok })) },
+      ]),
+    );
+    assert.deepEqual(new Set(requiredJobs(event)), new Set(jobs.keys()), event);
+    assert.ok(ciPassed(jobs, event), event);
+    assert.ok(ciPassed(new Map([...jobs, ["e2e-shard (1/4)", { ...ok, steps: [] }]]), event), "ほかのジョブは見ない");
+    for (const [name, job] of jobs) {
+      const without = new Map(jobs);
+      without.delete(name);
+      assert.ok(!ciPassed(without, event), `${event}: ${name} が無い`);
+      for (const change of [{ status: "in_progress" }, { conclusion: "skipped" }, { conclusion: "failure" }]) {
+        assert.ok(!ciPassed(new Map([...jobs, [name, { ...job, ...change }]]), event), `${event}: ${name}`);
+        for (const step of job.steps) {
+          const steps = job.steps.map((s) => (s === step ? { ...s, ...change } : s));
+          assert.ok(!ciPassed(new Map([...jobs, [name, { ...job, steps }]]), event), `${event}: ${step.name}`);
+        }
+      }
+      for (const step of job.steps) {
+        const steps = job.steps.filter((s) => s !== step);
+        assert.ok(!ciPassed(new Map([...jobs, [name, { ...job, steps }]]), event), `${event}: ${step.name} が無い`);
+      }
+    }
   }
-  for (const step of ci.steps) assert.ok(!ciPassed({ ...ci, steps: ci.steps.filter((s) => s !== step) }, decisions));
-  assert.ok(!ciPassed(ci, { ...decisions, steps: ci.steps }));
-});
-
-test("同じ SHA でも別の既定ブランチの検査結果を流用しない", () => {
-  const master = { ...passed, description: localTestDescription(MAIN, "master") };
-  assert.match(passed.description, /main /);
-  assert.match(master.description, /master /);
-  assert.equal(localTestBlocker(master, MAIN, "master"), null);
-  assert.ok(localTestBlocker(passed, MAIN, "master"));
-  assert.ok(localTestBlocker(master, MAIN));
-  assert.ok(localTestBlocker(master, "d".repeat(40), "master"));
 });

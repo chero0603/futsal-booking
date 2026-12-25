@@ -2,7 +2,14 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "kit/*.mjs", "kit/node/*.mjs", "test/**/*.test.ts", ".claude/hooks/*.mjs"],
+      "entry": [
+        "scripts/*.mjs",
+        "e2e/[0-9]*.mjs",
+        "kit/*.mjs",
+        "kit/node/*.mjs",
+        "test/**/*.test.ts",
+        ".claude/hooks/*.mjs"
+      ],
       "project": [
         "src/**/*.{ts,js}",
         "scripts/**/*.mjs",

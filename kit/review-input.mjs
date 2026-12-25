@@ -4,6 +4,8 @@
 // 使い方: node kit/review-input.mjs <PR 番号>                                  … 1 回目: PR の差分と要件
 //         node kit/review-input.mjs <PR 番号> <前の SHA> <前の回に止めた指摘のファイル>
 //                                                           … 2 回目: 前に審査した SHA からの差分と、前の回に止めた指摘
+// 2 回目は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたら、合格していてもやり直す。
+// 3 回目からは始めずに止まる（直しては見つける、を繰り返さないため）。人が続けると決めたときだけ、最後に --continue を付ける
 // 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
 // PR の本文。依存のファイル（kit.config.json の dependencyFiles）を変えた PR と Dependabot の PR には、依存の観点（と、
 // docs.dependencyReview に書いた、このリポジトリに固有の観点）も渡す。
@@ -15,12 +17,20 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { fetchDefault, reviewTarget, stop } from "./command.mjs";
-import { parseKitConfig } from "./config.ts";
-import { securityReviewFiles } from "./gate.ts";
+import { capture, fetchDefault, reviewTarget, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
-import { reviewPlan, reviewVerdict } from "./review-adapter.ts";
+import {
+  MAX_ROUNDS,
+  passedCommit,
+  reviewedCommit,
+  reviewedLine,
+  reviewPlan,
+  reviewsBefore,
+  reviewVerdict,
+  roundOf,
+} from "./review-adapter.ts";
 import { diffFingerprint } from "./review-fingerprint.mjs";
+import { changedFiles, reviewConfigs, reviewScope, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
 import { runRegression } from "./run-regression.mjs";
 
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -28,8 +38,11 @@ const run = (command, args) => execFileSync(command, args, { encoding: "utf8", m
 /** 要件として読む Issue のコメントの書き手（GitHub の author association。リポジトリに書き込める人。#368） */
 const REQUIREMENT_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-const USAGE = "使い方: node kit/review-input.mjs <PR 番号> [<前に審査した SHA> <前の回に止めた指摘のファイル>]";
-const [number, since, noted, ...rest] = process.argv.slice(2);
+const USAGE =
+  "使い方: node kit/review-input.mjs <PR 番号> [<前に審査した SHA> <前の回に止めた指摘のファイル>] [--continue]";
+const args = process.argv.slice(2);
+const continued = args.at(-1) === "--continue";
+const [number, since, noted, ...rest] = continued ? args.slice(0, -1) : args;
 if (!/^\d+$/.test(number ?? "") || (since !== undefined && !/^[0-9a-f]{7,40}$/.test(since)) || rest.length) stop(USAGE);
 if (since !== undefined && noted === undefined) {
   stop(
@@ -52,6 +65,29 @@ if (noted !== undefined) {
 const primary = fetchDefault();
 const pr = reviewTarget(number, primary);
 const head = pr.headRefOid;
+const reviews = (pr.comments ?? []).filter((c) => roundOf(c.body));
+/** 前の回に審査したコミット */
+let before = null;
+/** セキュリティの審査に最後に合格したコミット。無ければ null */
+let secured = null;
+if (reviews.length) {
+  const me = capture("gh", "api", "user", "--jq", ".login");
+  if (!me.ok || !me.out) stop(`審査の回数を確かめられませんでした（${me.err}）。`);
+  const mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
+  const rounds = Math.max(0, ...mine.map(roundOf));
+  before = reviewedCommit(mine.at(-1) ?? "");
+  secured = passedCommit("セキュリティ", number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
+  if (rounds >= MAX_ROUNDS && !continued)
+    stop(
+      `この PR は ${rounds} 回審査しました。${rounds + 1} 回目は始めません。残った指摘と、直す・分ける・見送るの案を PR にコメントして、人の判断を待ってください（ほかの Issue は進めてよい）。人が審査を続けると決めたときだけ、最後に --continue を付けてください。`,
+    );
+}
+// 違うコミットからの差分を渡すと、修正の一部を誰も見ないまま合格になる
+if (since && !before)
+  stop(
+    "前の回の審査の結果のコメントに、審査したコミットの行がありません。前の回の node kit/review-input.mjs が示した行を、コメントの末尾に足してください。",
+  );
+if (since && !before.startsWith(since)) stop(`前の回に審査したコミットは ${before} です（${since} ではありません）。`);
 const config = loadConfig();
 // 差分は 既定ブランチ と分かれたところから。既定ブランチ を手元に取り込んだときは、今の 既定ブランチ との差分になる（gh pr diff と同じ範囲）
 const diff = run("git", ["diff", `origin/${primary}...HEAD`]);
@@ -103,26 +139,8 @@ else {
     : "";
   write(`issue-${issue}.md`, `${body}\n## コメント\n\n${note}${text.join("")}`);
 }
-// PR の全体（既定ブランチ と分かれたところから）で変えたファイル。名前の変更は、消したファイルと足したファイルの両方として
-// 数える（ガードのファイルをほかの場所へ移す変更を見逃さない）
-const changed = run("git", ["diff", "--name-only", "--no-renames", `origin/${primary}...HEAD`])
-  .split("\n")
-  .filter(Boolean);
-// 審査する PR の kit.config.json だけでなく 既定ブランチのものも合わせる（PR が一覧からパスを消して外れないように）
-const mainConfig = (() => {
-  try {
-    // 既定ブランチ にまだ kit.config.json が無いとき（入れる PR）は、git の誤りの文を出さずに空の一覧にする
-    const text = execFileSync("git", ["show", `origin/${primary}:kit.config.json`], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const parsed = parseKitConfig(JSON.parse(text));
-    return "config" in parsed ? [parsed.config] : [];
-  } catch {
-    return [];
-  }
-})();
-const configs = [config, ...mainConfig];
+const changed = changedFiles(`origin/${primary}...HEAD`);
+const configs = reviewConfigs(primary);
 const dependencyFiles = configs.flatMap((c) => c.dependencyFiles);
 if (dependabot || changed.some((file) => dependencyFiles.includes(file))) {
   paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
@@ -131,12 +149,20 @@ if (dependabot || changed.some((file) => dependencyFiles.includes(file))) {
 }
 // 審査役が返した、読んだ差分のファイルの数と比べる（/pr-merge）。数え方を同じにするため、書き出した差分の見出しを数える
 const files = diff.match(/^diff --git /gm)?.length ?? 0;
-const sensitive = securityReviewFiles(changed, [...configs.flatMap((c) => c.securityReviewPaths), ...dependencyFiles]);
+const sensitive = sensitiveFiles(primary, configs);
 console.error(
   sensitive.length
     ? `セキュリティの審査: 要る（差分は ${files} ファイル。${sensitive.slice(0, 3).join("、")}${sensitive.length > 3 ? ` ほか ${sensitive.length - 3} 件` : ""}）`
     : "セキュリティの審査: 要らない",
 );
+if (since && sensitive.length) {
+  const again = secured ? sensitiveSince(sensitive, secured) : sensitive;
+  console.error(
+    again.length
+      ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更: ${again.slice(0, 3).join("、")}）`
+      : "セキュリティの合格の引き継ぎ: できるので、やり直さない（合格した回の後に、対象のファイルは変わっていない）",
+  );
+}
 const fingerprint = diffFingerprint(`origin/${primary}`, head);
 if (!fingerprint) stop("審査する差分の指紋を作れません。");
 const verdict = reviewVerdict({ head, fingerprint, security: sensitive.length > 0 });
@@ -147,4 +173,5 @@ for (const cli of ["claude", "copilot", "codex"]) {
 }
 writeFileSync(join(dir, `pr-${number}-head.txt`), verdict);
 console.error(`全審査に合格した場合だけ、審査結果コメントの末尾に次の行を付けてください。\n${verdict}`);
+console.error(`止める指摘があるときは、代わりに次の行を付けてください。\n${reviewedLine(head)}`);
 console.log(paths.join("\n"));

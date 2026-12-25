@@ -1,37 +1,9 @@
-// npm run verify（kit/verify.mjs）を始めてよいかの判定（kit/gate.ts）と、npm の依存の判定（kit/npm.ts）と、
-// セキュリティの審査が要るかの判定（kit/gate.ts。kit/review-input.mjs が使う）
+// npm の依存の判定（kit/npm.ts）と、セキュリティの審査が要るかの判定（kit/gate.ts。kit/review-input.mjs が使う）
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
 import { readFileSync } from "node:fs";
-import { nodeVersionBlocker, securityReviewFiles, type VerifyState, verifyBlockers } from "../kit/gate.ts";
+import { securityReviewFiles } from "../kit/gate.ts";
 import { lockfileProblems, needsCleanInstall } from "../kit/npm.ts";
-
-const SHA = "a".repeat(40);
-const READY: VerifyState = { primary: "main", base: "main", dirty: false, head: SHA, prHead: SHA, containsMain: true };
-
-test("未コミットの変更が無く、push 済みで PR の最新のコミットと同じで、最新の main が入っていれば始められる", () => {
-  assert.deepEqual(verifyBlockers(READY), []);
-});
-
-test("始められないときは、それぞれの理由と次にすることを返す", () => {
-  const cases: [Partial<VerifyState>, RegExp][] = [
-    [{ dirty: true }, /未コミットの変更があります。コミットして/],
-    [{ prHead: null }, /PR がありません。push して PR を作って/],
-    [{ prHead: "b".repeat(40) }, /PR の最新のコミットと違います。push する/],
-    [{ containsMain: false }, /最新の origin\/main が入っていません。.*取り込んで push/],
-  ];
-  for (const [over, expected] of cases) {
-    const blockers = verifyBlockers({ ...READY, ...over });
-    assert.ok(Array.isArray(blockers));
-    assert.equal(blockers.length, 1, JSON.stringify(over));
-    assert.match(blockers[0] ?? "", expected);
-  }
-  assert.equal(
-    verifyBlockers({ ...READY, dirty: true, head: SHA, prHead: null, containsMain: false }).length,
-    3,
-    "まとめて知らせる",
-  );
-});
 
 test("npm ci（lockfile のとおりの入れ直し）は、入れてある依存が、前に入れたときのものと違うときに行う", () => {
   const current = {
@@ -65,36 +37,6 @@ test("変えたファイルが securityReviewPaths（/ で終わるものはデ�
   assert.deepEqual(securityReviewFiles(["README.md", "docs/rules.md", "srcx/a.ts", "wrangler.jsonc.bak"], paths), []);
   // kit.config.json（この一覧そのもの）を変えた PR は、一覧に書いてなくても見る（一覧からパスを消す変更を見逃さない）
   assert.deepEqual(securityReviewFiles(["kit.config.json"], []), ["kit.config.json"]);
-});
-
-test("Node のメジャー版が版のファイルと同じなら始められる（26・v26・26.1.0 のどの形でも読む）", () => {
-  for (const text of ["26\n", "v26", "26.1.0", " 26 \n"]) {
-    assert.equal(nodeVersionBlocker(".nvmrc", text, "26.15.0"), null, JSON.stringify(text));
-  }
-});
-
-test("Node のメジャー版が版のファイルと違うときは、今の版・要る版・ファイルの名前・切り替え方を、ファイルとその中身から作る", () => {
-  for (const [file, text, wanted] of [
-    [".nvmrc", "26\n", "26"],
-    [".node-version", "v22.18.0", "22"],
-  ] as const) {
-    const blocker = nodeVersionBlocker(file, text, "24.22.0") ?? "";
-    assert.match(blocker, /^Node 24\.22\.0 で/, "今の版");
-    assert.ok(blocker.includes(`Node ${wanted}（${file}。`), `要る版とファイル: ${blocker}`);
-    assert.ok(blocker.includes(`nvm use ${wanted}`), `切り替え方: ${blocker}`);
-  }
-  assert.notEqual(
-    nodeVersionBlocker(".nvmrc", "v26", "27.0.0"),
-    null,
-    "新しすぎる版でも止める（CI と同じ版で確かめるため）",
-  );
-});
-
-test("版のファイルから版を読めないときは、始めずに、ファイルの名前と中身を入れた理由を返す", () => {
-  for (const text of ["lts/*\n", "", "node-26"]) {
-    const blocker = nodeVersionBlocker(".node-version", text, "26.15.0") ?? "";
-    assert.ok(blocker.startsWith(`.node-version から Node の版を読めません（「${text.trim()}」）`), blocker);
-  }
 });
 
 const R = "https://registry.npmjs.org";
@@ -199,15 +141,4 @@ test("lockfile の問題には、あるべき URL と今の値を出す。決ま
   const query = { ...ok, resolved: `${R}/a?x/-/a?x-5.0.1.tgz` };
   assert.equal(problems(query, "node_modules/a?x").length, 1, "名前の後ろに URL の区切り");
   assert.deepEqual(problems(null), ["node_modules/hono: 形が違います"]);
-});
-
-test("PR の対象が既定と一致しなければ検査を開始しない", () => {
-  for (const [primary, other] of [
-    ["main", "master"],
-    ["master", "main"],
-  ] as const) {
-    assert.deepEqual(verifyBlockers({ ...READY, primary, base: primary }), []);
-    assert.match(verifyBlockers({ ...READY, primary, base: other }).join(""), /既定ブランチ/);
-    assert.match(verifyBlockers({ ...READY, primary, base: null }).join(""), /既定ブランチ/);
-  }
 });

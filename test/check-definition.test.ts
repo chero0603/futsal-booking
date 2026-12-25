@@ -1,5 +1,5 @@
-// 検査の定義が 1 つであること: 手元の確かめ（kit/verify.mjs が kit.config.json の commands で動かす）と、PR・main の CI
-// （.github/workflows/ci.yml）が、同じ package.json の scripts を呼ぶ。e2e は手元の確かめだけで行う
+// 検査の定義が 1 つであること: 手元の通しの確かめ（npm test）と、PR・main の CI（.github/workflows/ci.yml が
+// kit.config.json の commands で動かす）が、同じ package.json の scripts と e2e を呼ぶ
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -49,12 +49,12 @@ test("CI の検査と秘密の値の検査は、kit.config.json の commands.che
   // CI は commands を通すので、本体の commands が呼ぶ scripts を、設定から求めずに書いた名前と比べる
   assert.equal(scriptOf(ciCommand("Check code and tests", "check")), "check");
   assert.equal(scriptOf(ciCommand("Check secrets", "secrets")), "check:secrets");
-  // CI は依存を lockfile のとおりに入れ直す（手元の commands.install は、要るときだけ npm ci する）
-  assert.equal(ciCommand("Install dependencies", "ciInstall"), "npm ci && npm ci --prefix app");
+  // lockfile の形・署名・スクリプトの許可を確かめて入れる（ただの npm ci に戻すと、マージの前に確かめる所が無くなる）
+  assert.equal(ciCommand("Install dependencies", "install"), "node kit/npm-install.mjs");
   assert.deepEqual(
     ciSteps.map((s) => s.name),
     ["Install dependencies", "Check code and tests", "Check secrets"],
-    "CI の検査はこの 3 つだけ（増やすときは、手元の確かめにも同じものがあるかをこのテストで確かめる）",
+    "CI の検査はこの 3 つだけ（増やすときは、kit/gate.ts の CHECKS と、手元の npm test にも同じものがあるかを確かめる）",
   );
 });
 
@@ -66,16 +66,28 @@ test("手元の確かめの通しの確かめ（commands.test）は、CI と同�
   assert.deepEqual(e2e, ["node --no-warnings scripts/e2e.mjs"], "そのあとは e2e だけ");
 });
 
-test("e2e は手元の確かめだけで行い、CI の検査と軽量検査には入れない", () => {
-  const e2e = /e2e/;
-  for (const name of [checkScript, secretsScript, "check:static", "check:fast"]) {
-    assert.doesNotMatch(text(scripts[name ?? ""], `scripts.${name}`), e2e, `scripts.${name}`);
-  }
-  for (const { name, run } of ciSteps) {
-    assert.doesNotMatch(run, e2e, name);
-    assert.notEqual(scriptOf(run), "test", `${name} は e2e を含む npm test を呼ばない`);
-  }
-  assert.doesNotMatch(read(".github/workflows/ci.yml"), /npm test|scripts\/e2e/);
+test("PR の CI は e2e を分けて全部流し、1 つでも合格でなければ、関門の見る e2e ジョブを落とす。軽量検査には入れない", () => {
+  for (const name of [checkScript, secretsScript, "check:static", "check:fast"])
+    assert.doesNotMatch(text(scripts[name ?? ""], `scripts.${name}`), /e2e/, `scripts.${name}`);
+  assert.equal(text(commands["e2e"], "commands.e2e"), text(scripts["test"], "scripts.test").split(" && ")[1]);
+
+  const jobs = read(".github/workflows/ci.yml").split(/\n {2}(?=[\w-]+:\n)/);
+  const job = (name: string) => jobs.find((text) => text.startsWith(`${name}:`)) ?? assert.fail(`${name} が無い`);
+  const shard = job("e2e-shard");
+  const shards = /shard: \[(.+)\]/.exec(shard)?.[1]?.split(", ") ?? [];
+  assert.ok(shards.length > 0);
+  assert.deepEqual(
+    shards,
+    shards.map((_, i) => `"${i + 1}/${shards.length}"`),
+    "組の番号に抜けがあると、流さない項目が出る",
+  );
+  assert.match(shard, /run: node kit\/run\.mjs e2e\n\s+env:\n\s+E2E_SHARD: \$\{\{ matrix\.shard \}\}/);
+  const all = job("e2e");
+  assert.match(all, /if: always\(\) && \(.*github\.event_name == 'pull_request'/, "組が落ちても、飛ばさずに落とす");
+  assert.match(all, /needs: e2e-shard\n/);
+  assert.match(all, /name: All e2e shards passed\n\s+run: test "\$RESULT" = success\n/);
+  assert.match(all, /RESULT: \$\{\{ needs\.e2e-shard\.result \}\}/);
+  for (const text of [shard, all]) assert.doesNotMatch(text, /continue-on-error/);
 });
 
 test("PR の decisions は、commands.decisions の変異の計測を、上限 2 分で毎回流す", () => {

@@ -1,4 +1,4 @@
-// npm の依存を入れる（kit.config.json の commands.install。kit/verify.mjs が確かめの前に呼ぶ）。判定は kit/npm.ts。
+// npm の依存を入れる（kit.config.json の commands.install。作業ツリーの準備と CI が呼ぶ）。判定は kit/npm.ts。
 // 依存のファイル（kit.config.json の dependencyFiles）のある所ごとに行う（直下と、別の package.json を持つディレクトリ）。
 // 1. package-lock.json のすべてのパッケージが、レジストリの決まった URL と sha512 の integrity を持つことを確かめる
 // 2. 依存のファイルか、npm が node_modules/ に書く一覧が、前に入れたときのもの（SHA-256 を node_modules/ に控える）と違えば

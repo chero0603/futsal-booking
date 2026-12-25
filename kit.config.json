@@ -7,6 +7,7 @@
     "fast": "npm run -s check:fast",
     "check": "npm run -s check",
     "test": "npm test",
+    "e2e": "node --no-warnings scripts/e2e.mjs",
     "secrets": "npm run -s check:secrets"
   },
   "dependencyFiles": ["package.json", "package-lock.json", "app/package.json", "app/package-lock.json"],
@@ -46,7 +47,18 @@
     {
       "paths": ["e2e/"],
       "extensions": [".mjs"],
-      "support": ["e2e/harness.mjs", "e2e/helpers.mjs", "scripts/e2e.mjs"],
+      "support": [
+        "e2e/browser.mjs",
+        "e2e/events.mjs",
+        "e2e/facility.mjs",
+        "e2e/harness.mjs",
+        "e2e/helpers.mjs",
+        "e2e/images.mjs",
+        "e2e/ledger.mjs",
+        "e2e/slot-window.mjs",
+        "scripts/e2e-files.ts",
+        "scripts/e2e.mjs"
+      ],
       "command": "node --no-warnings scripts/e2e.mjs"
     }
   ],

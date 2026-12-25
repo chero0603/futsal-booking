@@ -24,7 +24,7 @@ git に入らないものを、PC ごとに用意します。
 | Playwright の Chromium | `npm test` が最初に自動で入れる | Mac と同じ。起動しないときは、OS のライブラリを入れる（下の「確認」） |
 | Codex（無くてもよい） | 使わない（`/pr-merge` の正しさの審査は、`docs/dev-process.md` の「審査の動かし方」の代わりで行う） | `/pr-merge` の正しさの審査を Codex（既定モデル）で行うときだけ。bwrap（apt の `bubblewrap`）と、実体が `~/.codex` の下に入る形で Codex を入れ、`CODEX_HOME` を付けずに `codex login` で ChatGPT のアカウントにログインする（API キーは使わない）。Codex は bwrap の中で動かし、作業ツリー（読み取りだけ）など決めた場所だけを見せる（`kit/codex-review.mjs`。#125・#156）。`~/.codex` から見せるのは Codex の実体とログインだけで、Codex 自身の sandbox は、読み取りだけで `~/.codex/auth.json` を読めなくした permission profile（Codex の beta の機能）にする（Codex の本体だけがログインを読める。profile はコマンドの引数で決め、作業ツリーの `.codex` などほかの設定は読ませない）。二重の守りとして、外の人が書いた文を読む審査（Dependabot の PR と、owner・member・collaborator 以外が書いた文のある Issue）は Codex で行わない。どれかが無いか、上限に当たったときは、同じ表の代わりで行う。Codex で作業するときは、審査役もこのスクリプトで動かす（`--agent`。#293） |
 
-Node のコマンドは `src` の `.ts` を直接読みます（単体テスト、`npm run dev`、マイグレーションの生成）。`.nvmrc` の版を使ってください。22.18 未満（23 系は 23.6 未満）の Node では `.ts` を読めず、動きません。`npm run verify` は、Node のメジャー版が `.nvmrc` と違うと、始めずに止まります（マージの前の確かめを、CI と同じ版で行うため）。
+Node のコマンドは `src` の `.ts` を直接読みます（単体テスト、`npm run dev`、マイグレーションの生成）。`.nvmrc` の版を使ってください。22.18 未満（23 系は 23.6 未満）の Node では `.ts` を読めず、動きません。マージの前の確かめは、CI が `.nvmrc` の版で行います。
 
 ```bash
 npm install
@@ -58,7 +58,7 @@ npm run dev
 
 #### インストール時のスクリプトで止まったとき
 
-`package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`npm run verify` の入れ直しは `kit/npm-install.mjs` で止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。
+`package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`node kit/npm-install.mjs`（作業ツリーの準備と CI の ci ジョブ）は、それ自身の確かめで止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。
 
 1. 出力の一覧（`<名前>@<版> (postinstall: …)`）を見て、そのスクリプトの中身を読み、動かしてよいかを判断する
 2. `package.json` の `allowScripts` に手で書く。AI エージェントが書くときは、読んで分かったことを PR の Decisions に書く
@@ -144,6 +144,8 @@ npm test
 
 最初に `npm run check`（下の表）を行い、そのあと別ポート（OS が選ぶ空いているポート）と別の保存先（`.wrangler/e2e`）で `wrangler dev` を起動し、`e2e/` の項目を順に確かめます。ふだんの `npm run dev` のデータには触れないので、起動したままでも実行できます。実際の秘密の値（`~/.config/futsal-booking/dev.vars`）は使わず、ダミーの設定で動かします。
 
+項目のファイルを名指しすると、それだけを流します（`node scripts/e2e.mjs 24-booking.mjs`）。PR では、CI が全部を 4 台に分けて同時に流し（`.github/workflows/ci.yml` の `e2e-shard`）、合否を `e2e` ジョブにまとめます。
+
 `npm run check` は次の順に確かめ、1 つでも失敗したら止まります。CI でも同じものが動きます。コミット前と Stop フックでは `npm run check:fast` で 1〜3 と秘密情報の検査を行います。
 
 | 順 | 確かめること | ツール・設定 |
@@ -160,7 +162,7 @@ npm test
 
 パスキーの確認に使う Chromium（Playwright）は、最初の1回だけ自動でダウンロードします（約300MB。保存先は `~/.cache/ms-playwright` で、ほかのプロジェクトと共有されます）。Linux で Chromium が起動しないときは、OS のライブラリが足りていません。エラーに表示されるコマンド（`sudo npx playwright install-deps chromium`）を一度だけ実行してください。
 
-確認する項目は、`e2e/` のファイルの `step` の見出しです（`grep -A1 "await step(" e2e/*.mjs` で一覧できます）。`scripts/e2e.mjs` は、準備と共通の部品（`e2e/harness.mjs`・`e2e/helpers.mjs`）を読み込んでから、項目のファイルを、そこに書いた順に読みます（番号の順ではありません）。
+確認する項目は、`e2e/` のファイルの `step` の見出しです（`grep -A1 "await step(" e2e/*.mjs` で一覧できます）。`scripts/e2e.mjs` は、準備と共通の部品（`e2e/harness.mjs`・`e2e/helpers.mjs`）を読み込んでから、項目のファイルを番号の順に読みます。前のファイルの続きを確かめるファイルと、最後に流すファイルは `scripts/e2e-files.ts` に書きます。
 
 ### GitHub で `main` を守る設定（リポジトリごとに 1 回）
 
@@ -173,7 +175,7 @@ gh api -X POST repos/chero0603/futsal-booking/rulesets --input .github/rulesets/
 gh api -X PUT repos/chero0603/futsal-booking/rulesets/<ID> --input .github/rulesets/main.json
 ```
 
-`integration_id` の 15368 は GitHub Actions です。`ci` と `decisions` は、Actions が出した結果だけを認めます。
+`integration_id` の 15368 は GitHub Actions です。`ci`・`decisions`・`e2e` は、Actions が出した結果だけを認めます。
 
 公開しているあいだは、secret scanning と push protection も有効にします。
 

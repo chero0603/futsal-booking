@@ -8,20 +8,23 @@ export type KitConfig = {
   /** Issue を管理する GitHub の Project（owner はユーザーか organization）。GitHub の流れ（github のプリセット）を使わなければ書かない */
   project?: { owner: string; number: number };
   /**
-   * 依存を入れる・検査（Stop フック）・通しの確かめ（node kit/verify.mjs）・秘密の値の検査（どれもシェルで実行する）
+   * 依存を入れる・検査（Stop フック）・通しの確かめ（手元で全部を流すとき）・秘密の値の検査（どれもシェルで実行する）。
+   * e2e は、CI が PR ごとに流すもの（ブラウザを使うなど、検査より重い確かめ。無ければ書かない）。CI は 4 台で同時に、環境変数
+   * E2E_SHARD（「1/4」の形）を変えて実行する。分けられなければ、「1/4」のときだけ全部を流す
    */
   commands: {
     install: string;
     ciInstall?: string;
     decisions?: string;
+    e2e?: string;
     fast?: string;
     check: string;
     test: string;
     secrets: string;
   };
-  /** 依存を決めるファイル（変えると、node kit/verify.mjs が入れ直す） */
+  /** 依存を決めるファイル（変えると、commands.install が入れ直す） */
   dependencyFiles: string[];
-  /** 手元の確かめを CI と同じ Node の版で行うための、版を書いたファイル（Node を使わないプロジェクトでは書かない） */
+  /** 隔離環境（kit/sandbox.mjs）を CI と同じ Node の版で作るための、版を書いたファイル（Node を使わないプロジェクトでは書かない） */
   nodeVersionFile?: string;
   /** 変えた PR でセキュリティの審査も行うパス（/ で終わるものはディレクトリ） */
   securityReviewPaths: string[];
@@ -175,6 +178,7 @@ const shape = object<KitConfig>({
     install: text,
     ciInstall: optional(text),
     decisions: optional(text),
+    e2e: optional(text),
     fast: optional(text),
     check: text,
     test: text,

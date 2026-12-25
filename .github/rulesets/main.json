@@ -25,7 +25,7 @@
         "required_status_checks": [
           { "context": "ci", "integration_id": 15368 },
           { "context": "decisions", "integration_id": 15368 },
-          { "context": "local-test" },
+          { "context": "e2e", "integration_id": 15368 },
           { "context": "agent-review" }
         ]
       }

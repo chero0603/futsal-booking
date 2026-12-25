@@ -217,6 +217,8 @@ await step("いまの所で離すと、何も起きない。手が少しぶれ�
   await target.waitFor({ state: "detached" });
   assert.equal(page.url(), url);
   const opened = () => page.waitForURL(/\/bookings\/[^/?]+#/);
+  // 離した直後の click を止めるのが終わるまで待つ（人の手より速く押すと、Enter まで止まる）
+  await page.evaluate(() => new Promise((done) => setTimeout(done)));
   await page.locator(`#d-${second}`).getByRole("link", { name: "動かす人" }).press("Enter");
   await opened();
   await open();

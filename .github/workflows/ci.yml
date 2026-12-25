@@ -39,8 +39,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      # 関門が見る ci ジョブでは、lockfile の形・署名・スクリプトの許可も確かめて入れる（kit/npm-install.mjs）。ほかは ciInstall
       - name: Install dependencies
-        run: node kit/run.mjs ciInstall
+        run: node kit/run.mjs install
       # 整形・lint・型・迂回・文書・未使用・単体テスト
       - name: Check code and tests
         run: node kit/run.mjs check
@@ -61,6 +62,47 @@ jobs:
       - name: Measure decisions
         run: node kit/run.mjs decisions
         timeout-minutes: 2
+  # e2e（kit.config.json の commands.e2e）を、4 台に分けて同時に流す。合否は下の e2e にまとめる
+  e2e-shard:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+      - name: Install dependencies
+        run: node kit/run.mjs ciInstall
+      # 日本語のフォントが無いと、文字の幅が変わり、部品の位置を見る項目が落ちる
+      - name: Install Japanese fonts
+        # 配布元が応答せずに止まることがあるので、1 分で打ち切ってやり直す
+        run: |
+          for _ in 1 2 3; do
+            sudo timeout 60 sh -c 'apt-get update -qq && apt-get install -y -qq fonts-ipafont-gothic' && exit 0
+          done
+          exit 1
+      - name: Run e2e
+        run: node kit/run.mjs e2e
+        env:
+          E2E_SHARD: ${{ matrix.shard }}
+  # 関門（kit/merge.mjs）と ruleset が見る e2e の合否。分け方を変えても、名前を変えずに済む
+  e2e:
+    if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch))
+    needs: e2e-shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All e2e shards passed
+        run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.e2e-shard.result }}
   audit:
     if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest

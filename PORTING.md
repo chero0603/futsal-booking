@@ -167,9 +167,11 @@ node kit/export.mjs <コピー先> [--preset github] --diff          # 違いを
 
 ### CI と審査（`github`）
 
-- CI は、Node 版を選んでも同じです。依存は `commands.ciInstall`（省略時は `commands.install`）、検査は `commands.check` と `commands.secrets`、PR の変異計測は `commands.decisions` で実行します。`commands.decisions` が無ければ、CI は失敗します
+- CI は、Node 版を選んでも同じです。依存は `commands.install`、検査は `commands.check` と `commands.secrets`、PR の変異計測は `commands.decisions` で実行します。`commands.decisions` が無ければ、CI は失敗します
+- 関門が見る `ci` ジョブの依存は、確かめの多い `commands.install` で入れます。`commands.ciInstall` は、ほかのジョブと隔離環境で使います
+- ブラウザを使うなどの重い確かめは `commands.e2e` に書きます。PR ごとに 4 台で同時に、環境変数 `E2E_SHARD`（`1/4`〜`4/4`）を変えて実行します。無ければ、e2e のジョブは何もせずに合格します
 - 新規のひな形では、`node kit/analyze-mutation.mjs --all` で `mutation` の対象を測ります。更新先の既存の設定には自動で追加されないので、同じコマンドか、移植先の判定用の変異計測を `commands.decisions` に書きます
-- すでに CI がある場合も、`ci` と `decisions` のジョブ名と必須工程名を合わせます
+- すでに CI がある場合も、`ci`・`decisions`・`e2e` のジョブ名と必須工程名を合わせます
 - Codex での審査（`kit/codex-review.mjs`）も写します。動くのは、Codex と bwrap がそろう Linux だけです。Codex CLI で作業するときの審査役は、これで動きます。ほかの CLI でも正しさの審査を Codex で行うなら、`kit.config.json` の `codeReview` に `node kit/codex-review.mjs` と書きます（書かなければ、CLI ごとの代わりで審査する。`docs/dev-process.md` の「審査の動かし方」）
 
 ### コピー先で、人が行うこと

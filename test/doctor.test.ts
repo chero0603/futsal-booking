@@ -155,7 +155,7 @@ test("導入を済ませた状態では必須の不足が無く 0 で終え、�
     assert.equal(r.sections["設定不足"], undefined, r.output);
     assert.equal(r.sections["参照切れ"], undefined, r.output);
     assert.ok(has(r.sections["実機確認待ち"], "Item added to project"), r.output);
-    assert.ok(has(r.sections["実機確認待ち"], "ci", "decisions"), r.output);
+    assert.ok(has(r.sections["実機確認待ち"], "ci", "decisions", "e2e"), r.output);
     assert.ok(has(r.sections["実機確認待ち"], "Codex"), r.output);
   });
 });

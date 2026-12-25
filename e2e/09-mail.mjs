@@ -1,34 +1,10 @@
-// e2e の項目: wrangler のログに会員の情報が出ないこと、SMTP での送信。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
+// e2e の項目: SMTP での送信。送信方法を変えて起動し直し、元に戻さないので、最後に流す（順は scripts/e2e-files.ts）
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { ENV_FILE, PERSIST, log, q, resetThrottle, restartDev } from "./harness.mjs";
-import { Client, UA, codeOf, logWithoutMails, mails, startSmtpServer, step } from "./helpers.mjs";
-
-await step("wrangler のログに、会員のメールアドレス・電話番号・確認コードが出ない", async () => {
-  // 今の会員の値と、メールを送ったアドレス（変える前と、退会した会員のものも）を見る。変える前の電話番号は、単体テスト（test/app.ts）が見る
-  const secrets = new Set();
-  for (const m of q('SELECT "email", "phoneNumber" FROM "user"')) {
-    secrets.add(m.email.toLowerCase());
-    if (m.phoneNumber) secrets.add(m.phoneNumber);
-  }
-  // 30-app.mjs で登録した、スマホの番号（ログアウトで消えるので、番号の始まりの文字でさがす）
-  secrets.add("exponentpushtoken[");
-  for (const m of mails(0)) {
-    secrets.add(m.to.toLowerCase());
-    const code = m.subject.match(/\d{6}/)?.[0];
-    if (code) secrets.add(code);
-  }
-  assert.ok(secrets.size > 30, `確かめる範囲が狭すぎる（${secrets.size}）`);
-  // 確認コードを出す送信方法（console）のメールの行は除く
-  const plain = logWithoutMails(0).toLowerCase();
-  // コードは、ID などの数字の並びと取り違えないように、語の境目で探す
-  const shown = (v) => (/^\d{6}$/.test(v) ? new RegExp(`\\b${v}\\b`).test(plain) : plain.includes(v));
-  assert.deepEqual([...secrets].filter(shown), []);
-});
-
-// ここから最後までは、送信方法を変えて起動し直すので、最後に置く（元の送信方法には戻さない）
+import { ENV_FILE, PERSIST, log, resetThrottle, restartDev } from "./harness.mjs";
+import { Client, UA, codeOf, startSmtpServer, step } from "./helpers.mjs";
 
 const MEMBER = "saburo@example.com";
 

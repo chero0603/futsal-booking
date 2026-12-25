@@ -285,7 +285,11 @@ test("審査の入力: worktree の 2 回目は、作業ツリーの外（scratc
   git(worktree, "switch", "-q", "-c", "chore/9-sample");
   const reviewed = commit(worktree, { "first.txt": "1 回目に審査した変更\n" });
   const head = commit(worktree, { "fix.txt": "指摘を直した変更\n" });
-  const pr = { headRefName: "chore/9-sample", headRefOid: head, author: { login: "someone" }, body: "Closes #9" };
+  const comments = [
+    { author: { login: "reviewer" }, body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}` },
+  ];
+  const author = { login: "someone" };
+  const pr = { headRefName: "chore/9-sample", headRefOid: head, author, body: "Closes #9", comments };
   const gitDir = realpathSync(git(worktree, "rev-parse", "--absolute-git-dir"));
   assert.ok(relative(realpathSync(worktree), gitDir).startsWith(".."), "worktree の git の管理場所は作業ツリーの外");
   // 作業者が Write で書ける、作業ツリーの外の一時の場所（Claude Code の scratchpad の代わり）
@@ -317,6 +321,73 @@ test("審査の入力: worktree の 2 回目は、作業ツリーの外（scratc
   assert.equal(named.status, 1, "名前が pr-<番号>-blocking.md でないファイルは受け付けない");
   assert.match(named.stderr, /pr-9-blocking\.md/);
   assert.equal(readFileSync(blocking, "utf8"), "## 止める指摘\n\n- fix.txt:1 完了条件 1 のテストが無い\n", "写さない");
+});
+
+test("審査の入力: 2 回目からは、合格した回の後にセキュリティの審査の対象のファイルが変わったときと、合格した回が無いときに、セキュリティの審査のやり直しを求める", (t) => {
+  const { base, origin, worktree, cleanup } = repoWithWorktree();
+  t.after(cleanup);
+  git(worktree, "switch", "-q", "-c", "chore/9-sample");
+  const config = readFileSync(join(worktree, "kit.config.json"), "utf8");
+  const reviewed = commit(worktree, { "kit.config.json": `${config}\n`, "a.txt": "1 回目に審査した変更\n" });
+  const noted = join(mkdtempSync(join(base, "scratch-")), "pr-9-blocking.md");
+  writeFileSync(noted, "なし\n");
+  const comment = (round: number, ...lines: string[]) => ({
+    author: { login: "reviewer" },
+    body: [`## 審査の結果（${round} 回目）`, "要件 不合格", ...lines].join("\n"),
+  });
+  const at = `審査したコミット ${reviewed}`;
+  const passed = comment(1, "セキュリティ 合格 pr-9.diff 2件", "セキュリティ根拠 a.txt:1", at);
+  const second = (headRefOid: string, comments = [passed]) => {
+    const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
+    const r = runWithPr(worktree, pr, INPUT, "9", reviewed, noted);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stderr;
+  };
+  const other = second(commit(worktree, { "a.txt": "指摘を直した変更\n" }));
+  assert.match(other, /セキュリティの合格の引き継ぎ: できるので、やり直さない/);
+  for (const line of ["セキュリティ 不合格", "セキュリティ 合格 pr-9.diff 1件\nセキュリティ根拠 a.txt:1"])
+    assert.match(
+      second(git(worktree, "rev-parse", "HEAD"), [comment(1, line, at)]),
+      /できないので、やり直す（.*kit\.config\.json）/,
+    );
+
+  // 取り込んだだけの main の変更は、この PR の修正ではない（PR も変えたファイルなら、混ざった結果を見る）
+  const github = mkdtempSync(join(base, "github-"));
+  git(base, "clone", "-q", origin, github);
+  commit(github, { "package.json": "{}\n" });
+  publish(github, "main");
+  git(worktree, "fetch", "-q", "origin");
+  git(worktree, "merge", "-q", "--no-edit", "origin/main");
+  assert.match(second(git(worktree, "rev-parse", "HEAD")), /できるので、やり直さない/);
+
+  const guard = second(commit(worktree, { "kit.config.json": `${config}\n\n` }));
+  assert.match(guard, /できないので、やり直す（合格した審査が見ていない変更: kit\.config\.json）/);
+});
+
+test("審査の入力: 自分の審査が 2 回済んだ PR では、3 回目を始めずに人の判断を求める。人が決めたとき（--continue）だけ続ける", (t) => {
+  const { worktree, cleanup } = repoWithWorktree();
+  t.after(cleanup);
+  git(worktree, "switch", "-q", "-c", "chore/9-sample");
+  const headRefOid = commit(worktree, { "a.txt": "変更\n" });
+  const comment = (login: string, round: number) => ({
+    author: { login },
+    body: `## 審査の結果（${round} 回目）\n不合格`,
+  });
+  const input = (comments: object[], ...args: string[]) => {
+    const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
+    return runWithPr(worktree, pr, INPUT, "9", ...args);
+  };
+  const twice = [comment("reviewer", 1), comment("reviewer", 2)];
+  const stopped = input(twice);
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /2 回審査しました。3 回目は始めません[^]*人の判断[^]*--continue/);
+  assert.equal(stopped.stdout, "", "審査役に渡すパスを出さない");
+  assert.equal(input(twice, "--continue").status, 0);
+  for (const comments of [[], [comment("reviewer", 1)], [comment("reviewer", 1), comment("other", 2)]]) {
+    const r = input(comments);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, new RegExp(`^審査したコミット ${headRefOid}$`, "m"), "不合格のコメントに付ける行を出す");
+  }
 });
 
 test("審査の入力: worktree の PR の差分を、元の作業ツリーが main のままでも書き出す。PR の差分が空なら、審査する中身が無いので渡さずに止まる", (t) => {

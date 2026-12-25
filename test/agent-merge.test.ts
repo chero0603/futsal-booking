@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { parseKitConfig } from "../kit/config.ts";
-import { agentReviewDescription, localTestDescription } from "../kit/gate.ts";
+import { agentReviewDescription } from "../kit/gate.ts";
 import { env } from "./env.ts";
 import { runAsync } from "./kit.ts";
 
@@ -190,7 +188,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
 // git・gh の呼び出しをすべて差し替え、マージまで到達した場合だけ引数を出力する。
 const mock = `
 const cp=require("node:child_process");
-const [mode, head, base, merged, local, review]=JSON.parse(process.env.MOCK);
+const [mode, head, base, merged, review]=JSON.parse(process.env.MOCK);
 const audit = process.argv.includes("--audit");
 const ok={status:"completed",conclusion:"success"};
 const number=9;
@@ -216,7 +214,7 @@ cp.execFileSync=(cmd,args)=>{
     if(args[0]==="rev-list") return merged;
     if(args[0]==="show") return base;
     if(args[0]==="ls-remote") return mode==="race"?head:base;
-    if(args[0]==="fetch" || args[0]==="merge-base") return "";
+    if(args[0]==="fetch") return "";
   }
   if(cmd==="gh"){
     if(args[0]==="pr" && args[1]==="view") return encode(pr);
@@ -224,10 +222,10 @@ cp.execFileSync=(cmd,args)=>{
     if(args[0]==="api"){
       const url=args[1];
       if(url.endsWith("/pulls")) return encode(mode==="direct"?[]:[pr]);
-      if(url.endsWith("/status")) return encode({statuses:[
-        {context:"local-test",state:mode==="pending"?"pending":"success",description:mode==="moved"?local.replace(base,head):local},
-        {context:"agent-review",state:"success",description:review}
-      ].filter(s=>s.context!==mode)});
+      if(url.endsWith("/status")) return encode({statuses:mode==="agent-review"?[]:[
+        {context:"agent-review",state:mode==="pending"?"pending":"success",description:review}]});
+      // moved は、PR が分かれた後に main が進んだとき
+      if(url==="repos/o/r/compare/"+base+"..."+head) return encode({merge_base_commit:{sha:mode==="moved"?"d".repeat(40):base}});
       if(url.includes("/workflows/ci.yml/runs?")){
         if(mode==="offline") throw Error("offline");
         if(!url.includes("branch=chore%2F1-task&")) throw Error("PR のブランチで絞っていない: "+url);
@@ -239,10 +237,10 @@ cp.execFileSync=(cmd,args)=>{
       }
       if(url.endsWith("/42/attempts/2/jobs") || url.endsWith("/42/attempts/1/jobs")){
         const old=url.endsWith("/1/jobs");
-        const jobs=[{name:"ci",...ok,
-        steps:["Install dependencies","Check code and tests","Check secrets"].map(name=>({...ok,name,conclusion:mode==="skip"&&!old?"skipped":"success"}))},
-        ...(mode==="missing-decisions"?[]:[{name:"decisions",...ok,steps:[{...ok,name:"Measure decisions",conclusion:mode==="skip-decisions"&&!old?"skipped":"success"}]}])];
-        if(mode==="retry-ci" || mode==="retry-decisions")return encode({jobs:jobs.filter(j=>old !== (mode==="retry-"+j.name))});
+        const steps={ci:["Install dependencies","Check code and tests","Check secrets"],decisions:["Measure decisions"],e2e:["All e2e shards passed"]};
+        const jobs=Object.entries(steps).filter(([name])=>mode!=="missing-"+name).map(([job,names])=>({name:job,...ok,
+          steps:names.map(name=>({...ok,name,conclusion:mode==="skip-"+job&&!old?"skipped":"success"}))}));
+        if(mode.startsWith("retry-"))return encode({jobs:jobs.filter(j=>old !== (mode==="retry-"+j.name))});
         return encode({jobs});
       }
     }
@@ -258,14 +256,13 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
   const stub = join(dir, "mock.cjs");
   writeFileSync(stub, mock);
   const invoke = (mode: string, ...args: string[]) => {
-    const local = localTestDescription(base, mode === "master" ? "master" : "main");
     const review = agentReviewDescription(createHash("sha256").update("reviewed").digest("hex"));
     return runAsync("node", ["--require", stub, join(root, "kit/merge.mjs"), ...args], {
       cwd: dir,
-      env: { ...env, MOCK: JSON.stringify([mode, head, base, merged, local, review]) },
+      env: { ...env, MOCK: JSON.stringify([mode, head, base, merged, review]) },
     });
   };
-  const passing = ["pass", "master", "merged", "retry-ci", "retry-decisions"];
+  const passing = ["pass", "master", "merged", "retry-ci", "retry-decisions", "retry-e2e"];
   for (const mode of passing)
     t.test(`マージする: ${mode}`, async () => {
       const r = await invoke(mode, "9", head);
@@ -281,7 +278,6 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "dirty",
     "body",
     "changed",
-    "local-test",
     "agent-review",
     "pending",
     "moved",
@@ -291,9 +287,12 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "old",
     "dispatch",
     "other",
-    "skip",
+    "missing-ci",
+    "skip-ci",
     "missing-decisions",
     "skip-decisions",
+    "missing-e2e",
+    "skip-e2e",
     "offline",
     "race",
   ])
@@ -310,16 +309,18 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "unknown",
     "wrong-base",
     "direct",
-    "local-test",
-    // 手元で確かめたあと、マージされるまでに別の PR が main に入った
+    // CI が合格したあと、マージされるまでに別の PR が main に入った
     "moved",
     "diff",
     "old",
     "dispatch",
     "other",
-    "skip",
+    "missing-ci",
+    "skip-ci",
     "missing-decisions",
     "skip-decisions",
+    "missing-e2e",
+    "skip-e2e",
   ])
     t.test(`main の照合: ${mode}`, async () => {
       const r = await invoke(mode, "--audit", base, merged);
@@ -351,110 +352,11 @@ test("PR・main の検査と両エージェントのフックを登録する", (
   ])
     assert.ok(ci.includes(condition));
   assert.match(ci, /node kit\/merge\.mjs --audit/);
-  for (const cmd of ["node kit/run.mjs ciInstall", "node kit/run.mjs check", "node kit/run.mjs secrets"])
+  for (const cmd of [
+    "node kit/run.mjs ciInstall",
+    "node kit/run.mjs check",
+    "node kit/run.mjs secrets",
+    "node kit/run.mjs e2e",
+  ])
     assert.ok(ci.includes(`run: ${cmd}\n`));
-});
-
-// kit/verify.mjs の git・gh と、kit.config.json の commands の実行を差し替える。失敗させる段（fail）と、HEAD の
-// local-test の記録（recorded。read-error なら gh が失敗し、broken なら JSON でない）は args.json で渡す。
-// 書いた記録の状態と、実行したコマンドを順に出力する
-const verifyStub = `
-const cp = require("node:child_process");
-const result = (stdout="",status=0)=>({stdout,status,stderr:""});
-const { fail, recorded } = JSON.parse(require("node:fs").readFileSync(__dirname + "/args.json", "utf8"));
-cp.spawnSync = (command,args)=>{
-  const target="main";
-  if (command==="git" && args[0]==="ls-remote" && args[1]==="--symref") return {status:0,stdout:"ref: refs/heads/"+target+"\\tHEAD\\n"};
-  if (command==="git" && args[0]==="symbolic-ref") return {status:0,stdout:"refs/remotes/origin/"+target};
-  if (command==="git" && args[0]==="remote") return {status:0,stdout:"https://github.com/o/r.git"};
-  if (command==="gh" && args.includes("defaultBranchRef")) return {status:0,stdout:target};
-
-  if(command==="git"){
-    if(args[0]==="rev-parse") return result(args[1]==="HEAD"?"${head}":"${base}");
-    if(["status","fetch","merge-base"].includes(args[0])) return result();
-  }
-  if(command==="gh"){
-    if(args[0]==="repo") return result("o/r");
-    if(args[0]==="pr") return result(JSON.stringify({number:9,baseRefName:fail==="wrong-base"?"master":"main",headRefOid:"${head}"}));
-    if(args[0]==="api" && args[1]==="repos/o/r/commits/${head}/status" && args.length===2){
-      if(recorded==="read-error") return result("",1);
-      if(recorded==="broken") return result("<html>");
-      return result(JSON.stringify({statuses:recorded==="none"?[]:[{context:"agent-review",state:"success",description:"x"},JSON.parse(recorded)]}));
-    }
-    if(args[1]==="repos/o/r/statuses/${head}" && args.includes("context=local-test")){
-      const state=args.find(a=>a.startsWith("state=")).slice(6);
-      console.log(state);
-      return result("",state===fail?1:0);
-    }
-  }
-  if(args.shell) {
-    console.log(command);
-    return result("",command===fail?1:0);
-  }
-  throw Error(command);
-};
-require("node:module").syncBuiltinESMExports();
-`;
-
-function setupVerify(t: { after: (fn: () => void) => void }) {
-  const dir = mkdtempSync(join(tmpdir(), "verify-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const stub = join(dir, "verify.cjs");
-  writeFileSync(stub, verifyStub);
-  // 動かすのは kit.config.json の commands のとおり（CI と同じ scripts を呼ぶことは test/check-definition.test.ts）
-  const parsed = parseKitConfig(JSON.parse(readFileSync(join(root, "kit.config.json"), "utf8")));
-  assert.ok("config" in parsed);
-  const { install, test: all, secrets } = parsed.config.commands;
-  const run = ({ fail = "", recorded = "none" }: { fail?: string; recorded?: string }, args: string[] = []) => {
-    writeFileSync(join(dir, "args.json"), JSON.stringify({ fail, recorded }));
-    const r = spawnSync("node", ["--require", stub, join(root, "kit/verify.mjs"), ...args], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    return { ...r, lines: r.stdout.trim().split(/\r?\n/).filter(Boolean) };
-  };
-  return { run, steps: ["pending", install, all, secrets, "success"] };
-}
-
-test("verify は依存導入前に前回の合格を pending に戻し、全検査の成功後だけ success にする", (t) => {
-  const { run, steps } = setupVerify(t);
-  for (const fail of steps.slice(0, -1).concat("")) {
-    const r = run({ fail });
-    assert.equal(r.status, fail ? 1 : 0, r.stderr);
-    assert.deepEqual(r.lines.slice(0, steps.length), fail ? steps.slice(0, steps.indexOf(fail) + 1) : steps);
-  }
-});
-
-test("verify は HEAD が同じ main の上で合格済みなら省き、そうでなければ・--force なら全部を行う", (t) => {
-  const { run, steps } = setupVerify(t);
-  const status = (state: string, main = base) =>
-    JSON.stringify({
-      context: "local-test",
-      state,
-      description: localTestDescription(main),
-    });
-
-  assert.equal(run({ fail: "wrong-base" }).status, 1);
-  const skipped = run({ recorded: status("success") });
-  assert.equal(skipped.status, 0, skipped.stderr);
-  assert.ok(!steps.some((s) => skipped.lines.includes(s)), skipped.stdout);
-  assert.match(skipped.stdout, /合格済み[^]*--force/);
-
-  for (const recorded of [
-    "none",
-    "read-error",
-    "broken",
-    status("failure"),
-    status("pending"),
-    status("error"),
-    status("success", merged),
-  ]) {
-    const r = run({ recorded });
-    assert.equal(r.status, 0, recorded + r.stderr);
-    assert.deepEqual(r.lines.slice(0, steps.length), steps, recorded);
-  }
-
-  const forced = run({ recorded: status("success") }, ["--force"]);
-  assert.equal(forced.status, 0, forced.stderr);
-  assert.deepEqual(forced.lines.slice(0, steps.length), steps);
 });
