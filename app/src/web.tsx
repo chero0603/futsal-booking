@@ -10,16 +10,15 @@ import {
   KeyboardAvoidingView,
   Linking,
   Platform,
-  Pressable,
   StyleSheet,
-  Text,
-  View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { readMessage } from "./bridge.ts";
+import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
+import { Button, Screen } from "./screen.tsx";
 import { readServer } from "./server.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
@@ -43,6 +42,7 @@ export function Web({ path }: { path: string }) {
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
   const [shown, setShown] = useState({ id: 0, url: home, isOffline: false });
   const [canGoBack, setCanGoBack] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
   const isFocused = useIsFocused();
   const navigation = useNavigation<BottomTabNavigationProp<Record<string, undefined>>>();
   const { top } = useSafeAreaInsets();
@@ -93,17 +93,21 @@ export function Web({ path }: { path: string }) {
     if (message?.type === "sent") isSending.current = true;
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
+    if (message?.type === "scan") setIsScanning(true);
+  };
+  const openCheckin = (url: string) => {
+    setIsScanning(false);
+    // 通信できなかったら、「もう一度読み込む」で受付の画面を開く
+    page.current = url;
+    // 「戻る」で予約の一覧に戻れるように、履歴を残して移る
+    view.current?.injectJavaScript(`location.assign(${JSON.stringify(url)}); true;`);
   };
 
   if (shown.isOffline)
     return (
-      <View style={styles.offline}>
-        <Text style={styles.title}>通信できません</Text>
-        <Text style={styles.text}>電波の届く所で、もう一度読み込んでください。</Text>
-        <Pressable style={styles.button} role="button" onPress={() => reopen()}>
-          <Text style={styles.label}>もう一度読み込む</Text>
-        </Pressable>
-      </View>
+      <Screen title="通信できません" text="電波の届く所で、もう一度読み込んでください。">
+        <Button label="もう一度読み込む" onPress={() => reopen()} />
+      </Screen>
     );
   return (
     // キーボードの分だけ縮める（iPhone の WebView は、自分でよける）
@@ -152,6 +156,7 @@ export function Web({ path }: { path: string }) {
         // この版の WebView は、指定しないと、iPhone で指を離した所で止まる
         decelerationRate={0.998}
       />
+      {isScanning && <CheckinScanner server={SERVER} onRead={openCheckin} onClose={() => setIsScanning(false)} />}
     </KeyboardAvoidingView>
   );
 }
@@ -159,9 +164,4 @@ export function Web({ path }: { path: string }) {
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: "#f4f4f4" },
   loading: { ...StyleSheet.absoluteFill, backgroundColor: "#f4f4f4" },
-  offline: { flex: 1, justifyContent: "center", gap: 16, padding: 24, backgroundColor: "#f4f4f4" },
-  title: { fontSize: 24, fontWeight: "700", color: "#111" },
-  text: { fontSize: 16, lineHeight: 27, color: "#111" },
-  button: { minHeight: 48, justifyContent: "center", alignItems: "center", backgroundColor: "#111" },
-  label: { fontSize: 16, fontWeight: "700", color: "#fff" },
 });

@@ -121,6 +121,8 @@ export const bookedBody = (
     reminds: boolean;
     isGuest: boolean;
     after: AfterBooking;
+    /** 受付の QR を、アプリの予約の一覧から読めるか */
+    canScan: boolean;
     phone: string;
     /** 予約の一覧 */
     list: string;
@@ -134,7 +136,7 @@ ${alert(v.again ? "先に確定した予約です。後から入れた内容は�
 ${priceRows(v)}</dl></section>
 ${afterButtons(v.after)}
 <p>${v.mailed ? "確認のメールを送りました。" : ""}${v.reminds ? "前の日の 18 時にも、メールで知らせます。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v.phone)}へご連絡ください。</p>
-<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。</p>
+<p>当日、店頭に受付の QR があれば、${v.canScan ? "予約の一覧の「店頭の QR で受付」で" : "スマホで"}読んで受付できます。</p>
 <div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧を見る</a>
 <a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest : ""}</div>
 ${v.isGuest ? joinForm : ""}`;

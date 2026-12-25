@@ -19,7 +19,7 @@
   });
   // スマホの共有の画面は、アプリが開く（Android のアプリの中には、Web の共有の機能が無い）。/assets/share.js が、そのまま使う
   navigator.share = async ({ text, url }) => tell({ type: "share", text: `${text}\n${url}` });
-  // アプリへの頼み（スマホのカレンダーに入れる）を持つボタン
+  // アプリへの頼み（スマホのカレンダーに入れる、店頭の QR を読む）を持つボタン
   document.addEventListener("click", ({ target }) => {
     const button = target.closest("[data-app]");
     if (button) tell(JSON.parse(button.dataset.app));

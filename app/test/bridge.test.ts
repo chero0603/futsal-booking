@@ -46,7 +46,7 @@ test("ログイン画面を開き直すときは、その次に進む画面を�
 
 test("ほかのサイトの画面と、画面の中のほかのサイトの枠からの知らせは、読まない", () => {
   for (const from of ["https://example.com/", "https://challenges.cloudflare.com", "about:blank", ""])
-    assert.equal(read({ type: "sent" }, from), null, from);
+    for (const type of ["sent", "scan"]) assert.equal(read({ type }, from), null, `${type} ${from}`);
 });
 
 test("開いた画面として受け取るのは、つなぎ先の、お客さんの画面だけ", () => {
@@ -57,6 +57,10 @@ test("開いた画面として受け取るのは、つなぎ先の、お客さ�
 test("決まった形でないものは、読まない", () => {
   for (const data of ["", "sent", "null", "1", "[]", '{"type":"other"}', "{"])
     assert.equal(readMessage(data, SERVER, SERVER), null, data);
+});
+
+test("店頭の QR を読む頼みを読む。ほかの値は、受け取らない", () => {
+  assert.deepEqual(read({ type: "scan", url: `${SERVER}/f/minato` }), { type: "scan" });
 });
 
 test("共有の頼みは、送る文を読む", () => {

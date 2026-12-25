@@ -17,6 +17,7 @@ import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
 import { guestOf, onVisitor, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
+import { inApp } from "../../http/in-app.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
@@ -102,6 +103,7 @@ reservations.get(
     const body = listBody({
       guest: guestOf(who, RESERVATIONS),
       notice: NOTICES.get(c.req.query("done") ?? "") ?? null,
+      canScan: inApp(c),
       tabs: [
         { href: RESERVATIONS, label: "これから", current: !isPast },
         { href: PAST, label: "これまで", current: isPast },

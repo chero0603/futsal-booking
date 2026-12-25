@@ -23,6 +23,7 @@ import {
   weekPath,
 } from "../../http/facility.ts";
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
+import { inApp } from "../../http/in-app.ts";
 import { afterBooking } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
@@ -202,6 +203,7 @@ booking.get(
       reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
       after: afterBooking(c, booked, new Date()),
+      canScan: inApp(c),
       phone: facility.phone,
       list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),
