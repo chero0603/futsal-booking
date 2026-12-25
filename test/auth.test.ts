@@ -21,6 +21,7 @@ import {
   MINUTE,
   type Provider,
   rows,
+  signedIn,
   signIn,
   signInWith,
   startAt,
@@ -728,6 +729,16 @@ test("ほかのサイトからの要求と、ほかのサイトへの戻り先�
     assert.equal(await start({ [name]: evil }), 403, name);
   const reset = await open().get(`/api/auth/reset-password/token?${new URLSearchParams({ callbackURL: evil })}`);
   assert.deepEqual([reset.status, reset.location], [403, null]);
+
+  // ログイン中の会員の Cookie が付いた、画面の JavaScript と同じ JSON
+  const { app, tab } = await signedIn(t);
+  addPasskey(app, "p1");
+  const remove = () => tab.json("/api/auth/passkey/delete-passkey", { id: "p1" });
+  tab.headers.set("origin", new URL(evil).origin);
+  assert.equal((await remove()).status, 403);
+  assert.deepEqual(rows(app, "passkey", "id"), [["p1"]]);
+  tab.headers.delete("origin");
+  assert.equal((await remove()).status, 200, "このサイトからなら受け付ける");
 });
 
 test("パスキーの登録: このサイトの名前とドメインで、端末に残る・本人を確かめるパスキーを求める", async (t) => {

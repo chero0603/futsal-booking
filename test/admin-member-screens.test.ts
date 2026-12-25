@@ -105,6 +105,15 @@ test("メールアドレスを書き換えると、会員の端末はすべて�
   assert.deepEqual(logs(app), [logOf("member.change_email")]);
 });
 
+test("書き換える前のアドレスが、確かめていないものなら、そこには知らせない。そのアドレスでは、この会員としてログインできない", async (t) => {
+  const { app, devices, operate } = await opened(t);
+  app.db.exec(`UPDATE "user" SET "emailVerified" = 0 WHERE "id" = 'u1'`);
+  const [, ...mails] = await operate("/email", { email: NEW_EMAIL, reason: REASON });
+  assert.deepEqual(mails, [`${NEW_EMAIL} 【テスト会員】運営がメールアドレスを変更しました`]);
+  assert.equal((await signIn(app, devices[0], TARO)).location, "/signup");
+  assert.equal((await signIn(app, devices[1], NEW_EMAIL)).location, "/mypage");
+});
+
 test("電話番号を外すと、会員に知らせる。会員はマイページをそのまま使え、同じ番号を登録し直せる", async (t) => {
   const { app, devices, operate } = await opened(t);
   assert.deepEqual(await operate("/phone/remove", { phoneReason: REASON }), [

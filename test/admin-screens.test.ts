@@ -168,6 +168,31 @@ test("管理者・施設・会員の画面と操作は、パスキーで確か�
   assert.notDeepEqual(state(), before);
 });
 
+test("管理者のログインは、使い続けていても、ログインから 12 時間で切れる", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { tab } = await signedInAdmin(t);
+  const HOUR = 60 * MINUTE;
+  for (let hour = 1; hour < 12; hour++) {
+    t.mock.timers.setTime(T0 + hour * HOUR);
+    assert.equal((await tab.get("/admin")).status, 200, `${hour} 時間後`);
+  }
+  t.mock.timers.setTime(T0 + 12 * HOUR - MINUTE);
+  assert.equal((await tab.get("/admin")).status, 200);
+  t.mock.timers.setTime(T0 + 12 * HOUR + 1000);
+  assert.equal((await tab.get("/admin")).location, "/admin/login?next=/admin");
+});
+
+test("ログインの後に戻る先は、管理者の画面の中だけ", async (t) => {
+  const tab = startApp(t).browser();
+  const nextOf = async (next: string) =>
+    /data-passkey="login" data-next="([^"]*)"/.exec(
+      (await tab.get(`/admin/login?${new URLSearchParams({ next })}`)).text,
+    )?.[1];
+  assert.equal(await nextOf("/admin/members/u1"), "/admin/members/u1");
+  for (const next of ["https://example.com/admin", "//example.com/admin", "/mypage", "/admin/../mypage"])
+    assert.equal(await nextOf(next), "/admin", next);
+});
+
 test("ログインに使えない形のメールアドレスは招待しない", async (t) => {
   const { app, tab } = await signedInAdmin(t);
   const res = await tab.post("/admin/admins/invite", { email: "taro..1@example.jp" });

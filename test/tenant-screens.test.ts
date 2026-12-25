@@ -8,6 +8,7 @@ import {
   addTenant,
   adminTab,
   inviteStaff,
+  MINUTE,
   named,
   OWNER,
   rows,
@@ -17,11 +18,13 @@ import {
   staffTab,
   type Tab,
 } from "./flows.ts";
+import { T0 } from "./helpers.ts";
 import { names, plain } from "./ledger.ts";
 
 const TENANTS = "/admin/tenants";
 const ACCOUNT = "/staff/account";
 const NEWCOMER = "new@example.jp";
+const DAY = 24 * 60 * MINUTE;
 const FAILED =
   "error: 参加できませんでした。招待の期限が切れたか、取り消された可能性があります。招待した方にお問い合わせください。";
 
@@ -117,6 +120,23 @@ test("招待は、別のアドレスの人には使えず、期限切れ・取�
   change(`"status" = 'pending'`);
   assert.deepEqual(await accept(newcomer), ["info: 施設に参加しました。", "owner", "admin"]);
   assert.deepEqual(await accept(newcomer), [FAILED, "owner", "admin"], "参加した後");
+});
+
+test("スタッフが送った招待は、7 日を過ぎると使えない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app, tab } = await signedInStaff(t);
+  await tab.post("/staff/t/t1/settings/staff/invite", { email: NEWCOMER, role: "member" });
+  const [[invitation] = []] = rows(app, "tenantInvitation", "id");
+  t.mock.timers.setTime(T0 + 7 * DAY - MINUTE);
+  const newcomer = await staffTab(app, NEWCOMER);
+  /** 招待から time の後に、参加したときの知らせ */
+  const accept = async (time: number) => {
+    t.mock.timers.setTime(T0 + time);
+    const { location } = await newcomer.post(`/staff/invitations/${String(invitation)}/accept`, { name: "佐藤" });
+    return screen(await newcomer.get(location ?? "")).notices;
+  };
+  assert.deepEqual(await accept(7 * DAY + 1000), [FAILED]);
+  assert.deepEqual(await accept(7 * DAY - MINUTE), ["info: 施設に参加しました。"]);
 });
 
 test("停止した施設は、ログイン中のスタッフもすぐ開けず、招待しても参加できない。ほかの施設は使え、再開すれば元に戻る", async (t) => {
