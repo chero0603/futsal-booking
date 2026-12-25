@@ -5,11 +5,13 @@ import {
   courtEvent,
   entryEvent,
   googleCalendarUrl,
+  phoneEvent,
 } from "../domain/calendar-file.ts";
 import { canTell, shareState } from "../domain/share.ts";
 import type { C } from "./context.ts";
 import { eventPath } from "./entry.ts";
 import { onVisitor, type Visitor } from "./facility.ts";
+import { inApp } from "./in-app.ts";
 import { RESERVATIONS } from "./session.ts";
 import type { AfterBooking } from "./views/after.ts";
 
@@ -30,7 +32,10 @@ export function calendarEventOf(own: Own) {
     : courtEvent({ ...own, court: own.what });
 }
 /** 「カレンダーに追加」で選ぶもの。file は、カレンダーのファイル（calendarResponse）の URL */
-export const calendarOf = (event: CalendarEvent, file: string) => ({ google: googleCalendarUrl(event), file });
+export const calendarOf = (c: C, event: CalendarEvent, file: string) => ({
+  google: googleCalendarUrl(event),
+  own: inApp(c) ? { event: phoneEvent(event) } : { file },
+});
 /** カレンダーのファイル */
 export const calendarResponse = (c: C, event: CalendarEvent) =>
   c.body(calendarFile(event, new Date()), 200, { "content-type": "text/calendar; charset=utf-8" });
@@ -47,10 +52,10 @@ function shareOf(own: Own, now: Date): AfterBooking["share"] {
   return shareState(own) === "none" ? null : { path, to: "team" };
 }
 /** 予約した後にできること。取り消した予約では、カレンダーには入れられず、チームへの共有は、続いていれば止められる */
-export function afterBooking(own: Own, now: Date): AfterBooking {
+export function afterBooking(c: C, own: Own, now: Date): AfterBooking {
   const event = calendarEventOf(own);
   return {
     share: shareOf(own, now),
-    calendar: event && calendarOf(event, `${RESERVATIONS}/${own.id}/calendar.ics`),
+    calendar: event && calendarOf(c, event, `${RESERVATIONS}/${own.id}/calendar.ics`),
   };
 }

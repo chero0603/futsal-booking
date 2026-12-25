@@ -8,6 +8,7 @@ import {
   courtEvent,
   entryEvent,
   googleCalendarUrl,
+  phoneEvent,
 } from "../src/domain/calendar-file.ts";
 import { at, FRIDAY, h, TODAY } from "./courts.ts";
 import { decision as test } from "./decision.ts";
@@ -137,6 +138,16 @@ test("1 行は 75 バイトまで。長い行は折り、続きは空白 1 つ�
     for (const line of folded.slice(0, -1)) assert.ok(bytes(line) + bytes(char) > 75, "詰められるだけ詰める");
     assert.equal(valueOf(file({ title }), "SUMMARY"), title);
   }
+});
+
+test("アプリがスマホのカレンダーに入れるのは、題名・日時・場所・説明だけ。予約の番号も渡さない", () => {
+  assert.deepEqual(phoneEvent(EVENT), {
+    title: "フットサル うみ・Aコート",
+    place: "うみ 港町1-2-3",
+    note: "コート：Aコート",
+    startAt: at(FRIDAY, h(19)),
+    endAt: at(FRIDAY, h(21)),
+  });
 });
 
 test("Google カレンダーのリンクには、題名・日時・場所・説明だけが入る。予約の番号も入れない", () => {

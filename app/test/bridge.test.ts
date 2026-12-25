@@ -1,4 +1,4 @@
-// 画面からアプリへの知らせの読み取り
+// 画面からアプリへの知らせと、頼みの読み取り
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readMessage } from "../src/bridge.ts";
@@ -57,4 +57,46 @@ test("開いた画面として受け取るのは、つなぎ先の、お客さ�
 test("決まった形でないものは、読まない", () => {
   for (const data of ["", "sent", "null", "1", "[]", '{"type":"other"}', "{"])
     assert.equal(readMessage(data, SERVER, SERVER), null, data);
+});
+
+test("共有の頼みは、送る文を読む", () => {
+  assert.deepEqual(read({ type: "share", text: "12月25日 みなと\nhttps://example.com/r/1" }), {
+    type: "share",
+    text: "12月25日 みなと\nhttps://example.com/r/1",
+  });
+  for (const text of [undefined, null, 1, ["a"]]) assert.equal(read({ type: "share", text }), null);
+});
+
+const EVENT = {
+  type: "calendar",
+  title: "フットサル みなと・Aコート",
+  place: "みなと 港町1-2-3",
+  note: "コート：Aコート",
+  startAt: "2026-12-25T10:00:00.000Z",
+  endAt: "2026-12-25T12:00:00.000Z",
+};
+
+test("カレンダーの頼みは、題名・場所・説明・日時を読む。ほかの値は、受け取らない", () => {
+  assert.deepEqual(read({ ...EVENT, name: "山田 太郎" }), {
+    type: "calendar",
+    event: {
+      title: EVENT.title,
+      place: EVENT.place,
+      note: EVENT.note,
+      startAt: new Date(EVENT.startAt),
+      endAt: new Date(EVENT.endAt),
+    },
+  });
+});
+
+test("カレンダーの頼みは、値が足りないか、日時として読めないか、終わりが始まりより後でなければ、読まない", () => {
+  for (const over of [
+    { title: undefined },
+    { place: 1 },
+    { note: null },
+    { startAt: "あした" },
+    { endAt: undefined },
+    { endAt: EVENT.startAt },
+  ])
+    assert.equal(read({ ...EVENT, ...over }), null, JSON.stringify(over));
 });

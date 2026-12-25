@@ -39,7 +39,7 @@ function stateOf({ status, cancelFee }: Own) {
   return `${status === "canceled" ? "取り消し済み" : "来店なし"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
 }
 
-const rowOf = (booking: Own, now: Date) => ({
+const rowOf = (c: C, booking: Own, now: Date) => ({
   id: booking.id,
   ...periodParts(booking),
   facility: booking.facility,
@@ -48,7 +48,7 @@ const rowOf = (booking: Own, now: Date) => ({
   price: yen(booking.price),
   code: codeText(booking.code),
   state: stateOf(booking),
-  after: afterBooking(booking, now),
+  after: afterBooking(c, booking, now),
   cancel: canCancel(booking, now) ? cancelPath(booking) : null,
 });
 
@@ -107,7 +107,7 @@ reservations.get(
         { href: PAST, label: "これまで", current: isPast },
       ],
       waits: waiting.map(waitOf),
-      rows: bookings.map((booking) => rowOf(booking, now)),
+      rows: bookings.map((booking) => rowOf(c, booking, now)),
       none: isPast ? "終わった予約と、取り消した予約はありません。" : "これからの予約はありません。",
     });
     return render(c, "予約の一覧", body);

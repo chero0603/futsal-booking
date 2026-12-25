@@ -342,6 +342,40 @@ test("アプリで開いた「メールアドレスが使えなくなった方�
   for (const page of [app, browser]) assert.deepEqual(screen(page).links, ["/login ログイン画面へ"]);
 });
 
+test("アプリの「カレンダーに追加」では、ファイルの代わりに、このスマホのカレンダーを選べる。登録なしの予約と、共有のリンクでも同じ", async (t) => {
+  const app = umi(t);
+  const guest = app.browser();
+  await signIn(app, guest, "jiro@example.jp");
+  const done = await book(guest);
+  app.db.exec(`UPDATE "booking" SET "shareKey" = '0123456789abcdef0123'`);
+  const choices = ({ text }: Res) => {
+    const menu = /<details class="calendar".*?<\/details>/s.exec(text)?.[0] ?? assert.fail("カレンダーの選択肢が無い");
+    const asks = names(menu, /data-app="([^"]*)"/g).map((ask): unknown => JSON.parse(ask.replaceAll("&quot;", '"')));
+    return [...names(menu, /<li>(.*?)<\/li>/gs).map(plain), ...asks];
+  };
+  for (const [tab, path] of [
+    [guest, done],
+    [guest, "/reservations"],
+    [app.browser(), "/r/0123456789abcdef0123"],
+  ] as const) {
+    const res = await both(tab, () => tab.get(path));
+    assert.deepEqual(choices(res.browser), [
+      "Google カレンダー",
+      "カレンダーのファイル（.ics） iPhone や Outlook など",
+    ]);
+    // 名前・連絡先・料金・受付番号と、予約の番号は、渡さない
+    const event = {
+      type: "calendar",
+      title: "フットサル うみ・Aコート",
+      place: "うみ",
+      note: "コート：Aコート",
+      startAt: "2026-12-25T10:00:00.000Z",
+      endAt: "2026-12-25T12:00:00.000Z",
+    };
+    assert.deepEqual(choices(res.app), ["Google カレンダー", "このスマホのカレンダー", event], path);
+  }
+});
+
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {
   const { app } = await signedIn(t);
   // 会員の最初の端末は知らせない（docs/rules.md「新しい端末の通知」）
