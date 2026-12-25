@@ -30,6 +30,16 @@ export function fetchDefault() {
   return primary;
 }
 
+/** 未コミットの変更があるか。確かめられなければ、変更なしとみなさずに止まる */
+export function hasChanges() {
+  const status = git("status", "--porcelain");
+  if (!status.ok)
+    stop(
+      `未コミットの変更があるかを確かめられませんでした（${status.err}）。git status が通るようにしてから、もう一度実行してください。`,
+    );
+  return status.out !== "";
+}
+
 /** worktree の中か（.git がファイルで、git dir と共通の git dir が違う） */
 export const inWorktree = () =>
   git("rev-parse", "--absolute-git-dir").out !== git("rev-parse", "--path-format=absolute", "--git-common-dir").out;
@@ -49,9 +59,7 @@ export function reviewTarget(number, primary) {
     stop(
       `手元（${branch} ${head.slice(0, 7)}）が PR の最新のコミット（${pr.headRefName} ${pr.headRefOid.slice(0, 7)}）ではありません。push するか、gh pr checkout で最新にしてから実行してください。`,
     );
-  const status = git("status", "--porcelain");
-  if (!status.ok) stop(`未コミットの変更があるかを確かめられませんでした（${status.err}）。`);
-  if (status.out) stop("未コミットの変更があります。コミットして push してから実行してください。");
+  if (hasChanges()) stop("未コミットの変更があります。コミットして push してから実行してください。");
   return pr;
 }
 

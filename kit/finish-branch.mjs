@@ -4,7 +4,7 @@
 // - worktree の中では origin/<既定> に切り離して合わせ（既定ブランチ はほかの作業ツリーが使っているので触れない）、
 // マージしたブランチを手元から消す（手元の先頭が PR の先頭と同じときだけ。違えば、マージに入っていないコミットがあるので残す）
 import { defaultBranch } from "./default-branch.mjs";
-import { capture, git, inWorktree, stop } from "./command.mjs";
+import { capture, git, hasChanges, inWorktree, stop } from "./command.mjs";
 
 const number = process.argv[2] ?? "";
 if (!/^\d+$/.test(number)) stop("使い方: node kit/finish-branch.mjs <PR 番号>");
@@ -14,7 +14,7 @@ const pr = JSON.parse(view.out);
 const primary = defaultBranch();
 if (pr.baseRefName !== primary || pr.headRefName === primary) stop("PR の対象と既定ブランチが一致しません。");
 if (pr.state !== "MERGED") stop(`PR #${number} はまだマージされていません（${pr.state}）。`);
-if (git("status", "--porcelain").out) stop("未コミットの変更があります。片付けてから実行してください。");
+if (hasChanges()) stop("未コミットの変更があります。片付けてから実行してください。");
 if (!git("fetch", "-q", "--prune", "origin").ok) stop("origin を取得できませんでした。");
 
 if (inWorktree()) {

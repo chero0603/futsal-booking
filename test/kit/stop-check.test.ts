@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { env } from "../env.ts";
-import { commit, configWith, git } from "./kit.ts";
+import { breakStatus, commit, configWith, git } from "./kit.ts";
 
 const HOOK = fileURLToPath(new URL("../../.claude/hooks/stop-check.mjs", import.meta.url));
 
@@ -21,10 +21,10 @@ function repo(check: string | null): string {
   return dir;
 }
 
-/** dir を CLAUDE_PROJECT_DIR にして、フックに Stop の入力を渡して実行する */
-const stop = (dir: string) =>
+/** dir を CLAUDE_PROJECT_DIR にして、フックに Stop の入力を渡して実行する（again は、止められて作業を続けた後の Stop） */
+const stop = (dir: string, again = false) =>
   spawnSync("node", [HOOK], {
-    input: JSON.stringify({ session_id: `test-${dir.slice(-6)}`, stop_hook_active: false }),
+    input: JSON.stringify({ session_id: `test-${dir.slice(-6)}`, stop_hook_active: again }),
     encoding: "utf8",
     env: { ...env, CLAUDE_PROJECT_DIR: dir },
   });
@@ -75,4 +75,19 @@ test("変更が残っていなければ、設定を読まずに止めない", (t
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   commit(dir);
   assert.equal(kept(stop(dir)), null);
+});
+
+test("変更が残っているかを確かめられない（git status が失敗する）ときは、変更なしとみなさずに検査を動かす。通れば止めず、失敗しても止めるのは 3 回まで", (t) => {
+  const passing = repo('node -e "process.exit(0)"');
+  const failing = repo('node -e "process.exit(1)"');
+  t.after(() => [passing, failing].forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+  for (const dir of [passing, failing]) {
+    commit(dir);
+    breakStatus(dir);
+  }
+  assert.equal(kept(stop(passing)), null);
+  for (const again of [false, true, true]) assert.match(kept(stop(failing, again)) ?? "", /が失敗しています/);
+  const last = stop(failing, true);
+  assert.equal(kept(last), null);
+  assert.match(last.stdout, /3 回続けて失敗したまま終わりました/);
 });
