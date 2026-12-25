@@ -165,8 +165,8 @@ async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);
-  // まだだれも待っていないなら、数えない（取り消すまでの間に待ち始めた人には、届く）
-  if (!notice || !event.waiting) return notice;
+  if (!notice) return null;
+  // まだだれも待っていなくても数える（書き込むまでの間に待ち始めた人にも、届くため）
   const key = `opened:${event.id}:${who.userId ?? (await sha256(who.email))}`;
   return { ...notice, check: { key, limit: OPENED_LIMIT } };
 }

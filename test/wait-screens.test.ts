@@ -275,25 +275,21 @@ test("空きを残して締め切った後で、施設が締め切りを延ば�
   assert.deepEqual(await mailsOf(app, () => extend("0")), []);
 });
 
-test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで。ほかの人とほかのイベントの分は、別に数える", async (t) => {
+test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで（だれも待っていなかった分も数える）。ほかの人とほかのイベントの分は、別に数える", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
   const again = async (who: Tab) => {
     const entered = await enter(who, entryOf(id, { general: 2 }));
     return openedMails(app, () => cancelOwn(who, entered));
   };
-  assert.deepEqual(
-    [await again(tab), await again(tab), await again(tab)],
-    [0, 0, 0],
-    "だれも待っていないなら、数えない",
-  );
+  assert.equal(await again(tab), 0, "だれも待っていない");
   const first = await enter(tab, entryOf(id, { general: 2 }));
   const hanako = await joined(app, id, HANAKO, { general: 1 });
   await press(staff, `${EVENTS}/${id}/entries/${first.split("/").at(-1)}/cancel`, "0円で取り消す");
   assert.deepEqual(
-    [await again(tab), await again(tab), await again(tab), await again(tab), await again(tab)],
-    [1, 1, 1, 0, 0],
-    "スタッフが取り消した分は、数えない",
+    [await again(tab), await again(tab), await again(tab), await again(tab)],
+    [1, 1, 0, 0],
+    "だれも待っていなかった分は数え、スタッフが取り消した分は数えない",
   );
   // 会員でない人は、確かめたアドレスで数える
   const ada = await identify(app, ADA.email);
@@ -326,6 +322,23 @@ test("待っている人が入れ替わっても、空きを知らせるのは�
   t.mock.timers.tick(1000);
   await joined(app, id, ADA, { general: 1 });
   assert.equal(await told(last), 0);
+});
+
+test("だれも待っていないときに取り消し、書き込む直前に、ほかの人が待ち始めても、空きを知らせるのは 1 日 3 回まで", async (t) => {
+  const { app, held, id, staff, tab } = await full(t);
+  await cancelEntry(staff, id, held);
+  const hanako = await identify(app, HANAKO.email);
+  const again = async () => {
+    const entered = await enter(tab, entryOf(id, { general: 2 }));
+    beforeBatch(app, 'UPDATE "eventEntry"', async () => {
+      const { location } = await hanako.post(waitOf(id), { name: HANAKO.name, phone: HANAKO.phone });
+      assert.equal(location, DONE);
+    });
+    const told = await openedMails(app, () => cancelOwn(tab, entered));
+    await hanako.post(`/reservations/waits/${id}/stop`);
+    return told;
+  };
+  assert.deepEqual([await again(), await again(), await again(), await again()], [1, 1, 1, 0]);
 });
 
 test("同じ取り消しが二重に届いても、空きの知らせの回数には、実際に取り消した分だけを数える", async (t) => {
