@@ -227,14 +227,6 @@ const missingCases: { name: string; breakIt: (s: Setup) => void; words: string[]
     words: [".claude/settings.json", "Bash(git push --force*)"],
   },
   {
-    name: "選んだプリセットの規則が無い",
-    breakIt: ({ dest }) =>
-      editJson(join(dest, ".claude/settings.json"), (s) => {
-        delete record(s["permissions"])["ask"];
-      }),
-    words: [".claude/settings.json", "Edit(/package.json)"],
-  },
-  {
     name: "git のフックが有効でない",
     breakIt: ({ dest }) => spawnSync("git", ["config", "--unset", "core.hooksPath"], { cwd: dest }),
     words: ["core.hooksPath", ".githooks"],

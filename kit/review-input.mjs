@@ -1,11 +1,12 @@
 // 審査役（.claude/agents/reviewer.md）に渡すファイルを書き出し、そのパスを 1 行ずつ出す（/pr-merge が使う）。
 // セキュリティの審査（.claude/agents/security-reviewer.md。同じ差分のパスを渡す）が要るか（PR が kit.config.json の
-// securityReviewPaths を変えたか）は、標準エラー出力に出す。PR の差分が空なら、何も渡さずに止まる。
+// securityReviewPaths か dependencyFiles を変えたか）は、標準エラー出力に出す。PR の差分が空なら、何も渡さずに止まる。
 // 使い方: node kit/review-input.mjs <PR 番号>                                  … 1 回目: PR の差分と要件
 //         node kit/review-input.mjs <PR 番号> <前の SHA> <前の回に止めた指摘のファイル>
 //                                                           … 2 回目: 前に審査した SHA からの差分と、前の回に止めた指摘
-// 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、PR の本文と依存の更新の観点（と、kit.config.json の
-// docs.dependencyReview に書いた、このリポジトリに固有の観点）。
+// 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
+// PR の本文。依存のファイル（kit.config.json の dependencyFiles）を変えた PR と Dependabot の PR には、依存の観点（と、
+// docs.dependencyReview に書いた、このリポジトリに固有の観点）も渡す。
 // 前の回に止めた指摘は、/pr-merge が作業ツリーの外の一時の場所に書いたものを、ほかの入力と同じ出力先（git の管理場所の
 // agent-review/）に写す（worktree の作業者には、git の管理場所が作業ツリーの外で書けないため）。受け付けるのは名前が
 // pr-<番号>-blocking.md のファイルだけ（Read を拒否したファイルを、このコマンドで写させない）。
@@ -84,12 +85,9 @@ if (since) {
 write(`pr-${number}.diff`, diff);
 if (regression !== null) write(`pr-${number}-regression.txt`, regression);
 
-if (pr.author.login === "app/dependabot") {
-  write(`pr-${number}-body.md`, pr.body);
-  paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
-  const own = config.docs.dependencyReview;
-  if (own) paths.push(resolve(own));
-} else {
+const dependabot = pr.author.login === "app/dependabot";
+if (dependabot) write(`pr-${number}-body.md`, pr.body);
+else {
   const issue = /\bCloses #(\d+)/i.exec(pr.body)?.[1];
   if (!issue) stop("PR の本文に Closes #<Issue 番号> がありません。");
   const body = run("gh", ["issue", "view", issue]);
@@ -105,13 +103,13 @@ if (pr.author.login === "app/dependabot") {
     : "";
   write(`issue-${issue}.md`, `${body}\n## コメント\n\n${note}${text.join("")}`);
 }
-// セキュリティの審査が要るか。PR の全体（既定ブランチ と分かれたところから）で変えたファイルで決める。名前の変更は、消したファイルと
-// 足したファイルの両方として数える（ガードのファイルをほかの場所へ移す変更を見逃さない）
+// PR の全体（既定ブランチ と分かれたところから）で変えたファイル。名前の変更は、消したファイルと足したファイルの両方として
+// 数える（ガードのファイルをほかの場所へ移す変更を見逃さない）
 const changed = run("git", ["diff", "--name-only", "--no-renames", `origin/${primary}...HEAD`])
   .split("\n")
   .filter(Boolean);
-// 一覧は、審査する PR の kit.config.json だけでなく 既定ブランチのものも合わせる（PR が一覧からパスを消して外れないように）
-const mainPaths = (() => {
+// 審査する PR の kit.config.json だけでなく 既定ブランチのものも合わせる（PR が一覧からパスを消して外れないように）
+const mainConfig = (() => {
   try {
     // 既定ブランチ にまだ kit.config.json が無いとき（入れる PR）は、git の誤りの文を出さずに空の一覧にする
     const text = execFileSync("git", ["show", `origin/${primary}:kit.config.json`], {
@@ -119,14 +117,21 @@ const mainPaths = (() => {
       stdio: ["ignore", "pipe", "ignore"],
     });
     const parsed = parseKitConfig(JSON.parse(text));
-    return "config" in parsed ? parsed.config.securityReviewPaths : [];
+    return "config" in parsed ? [parsed.config] : [];
   } catch {
     return [];
   }
 })();
+const configs = [config, ...mainConfig];
+const dependencyFiles = configs.flatMap((c) => c.dependencyFiles);
+if (dependabot || changed.some((file) => dependencyFiles.includes(file))) {
+  paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
+  const own = config.docs.dependencyReview;
+  if (own) paths.push(resolve(own));
+}
 // 審査役が返した、読んだ差分のファイルの数と比べる（/pr-merge）。数え方を同じにするため、書き出した差分の見出しを数える
 const files = diff.match(/^diff --git /gm)?.length ?? 0;
-const sensitive = securityReviewFiles(changed, [...new Set([...mainPaths, ...config.securityReviewPaths])]);
+const sensitive = securityReviewFiles(changed, [...configs.flatMap((c) => c.securityReviewPaths), ...dependencyFiles]);
 console.error(
   sensitive.length
     ? `セキュリティの審査: 要る（差分は ${files} ファイル。${sensitive.slice(0, 3).join("、")}${sensitive.length > 3 ? ` ほか ${sensitive.length - 3} 件` : ""}）`

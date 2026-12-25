@@ -170,7 +170,7 @@ const runHook = (cli: Cli, command: string, input: unknown, dir = ROOT) =>
     env: cliEnv(cli, dir),
   });
 
-type Decision = { decision: "deny" | "ask" | "defer"; reason: string };
+type Decision = { decision: "deny" | "defer"; reason: string };
 /** PreToolUse のフックの答え。何も返さなければ、CLI 自身の権限の判定に任せる（defer）。実際に確認が出るかは CLI で確かめる */
 const decide = (cli: Cli, input: { tool_name: string }): Decision => {
   const commands = commandsFor(cli, "PreToolUse", input.tool_name);
@@ -184,7 +184,7 @@ const decide = (cli: Cli, input: { tool_name: string }): Decision => {
     const specific = isRecord(out["hookSpecificOutput"]) ? out["hookSpecificOutput"] : out;
     const decision = specific["permissionDecision"];
     const reason = specific["permissionDecisionReason"];
-    assert.ok((decision === "deny" || decision === "ask") && typeof reason === "string", r.stdout);
+    assert.ok(decision === "deny" && typeof reason === "string", r.stdout);
     return { decision, reason };
   }
   return { decision: "defer", reason: "" };
@@ -195,8 +195,8 @@ const permissions = () => {
   assert.ok(isRecord(json) && isRecord(json["permissions"]));
   return json["permissions"];
 };
-test("共有設定は通常の操作を事前許可せず、各 CLI の承認に任せる", () => {
-  assert.equal(permissions()["allow"], undefined);
+test("共有設定は、通常の操作（依存の追加・更新を含む）を事前許可も確認もせず、各 CLI の承認に任せる", () => {
+  assert.deepEqual(Object.keys(permissions()), ["deny"]);
 });
 
 const codexPatch = (file: string) => ({
@@ -238,44 +238,12 @@ test("Cloudflare のプラグインの MCP の道具は、すべて permissions.
   assert.ok(listOf(permissions()["deny"]).includes("mcp__plugin_cloudflare_cloudflare__*"));
 });
 
-test("依存の変更は、Claude Code は permissions.ask で、Copilot はフックの ask で人に尋ね、ask を返せない Codex では止めて人に頼ませる", () => {
-  // Bash の規則が依存を変えるコマンドのどの形に当たるかは、test/agent-policy.test.ts が同じ permissions.ask で確かめる
-  const ask = listOf(permissions()["ask"]);
-  for (const rule of ["Edit(/package.json)", "Edit(/package-lock.json)"])
-    assert.ok(ask.includes(rule), `permissions.ask に ${rule} が無い`);
-  for (const input of [
-    shellInput("npm install zod"),
-    shellInput("cd kit && npm i zod"),
-    shellInput("npm uninstall zod"),
-    shellInput("npm update"),
-    // 別名と、前に npm の設定を付けた形（#340）
-    shellInput("npm add zod"),
-    shellInput("npm --prefix kit install"),
-    shellInput("npm rm zod"),
-    shellInput("npm up"),
-  ]) {
-    // Claude Code は自分の permissions.ask で尋ねるので、フックは答えない（同じ確認を 2 回出さない）
-    assert.equal(decide("claude", input).decision, "defer", input.tool_input.command);
-    const copilot = decide("copilot", input);
-    assert.equal(copilot.decision, "ask", input.tool_input.command);
-    assert.match(copilot.reason, /依存/);
-    const codex = decide("codex", input);
-    assert.equal(codex.decision, "deny", input.tool_input.command);
-    assert.match(codex.reason, /人の承認が要る/);
-    assert.match(codex.reason, /Codex/);
-  }
-  for (const file of ["package.json", "package-lock.json"]) {
-    assert.equal(decide("claude", editInput("claude", file)).decision, "defer", file);
-    assert.equal(decide("copilot", editInput("copilot", file)).decision, "ask", file);
-    assert.equal(decide("codex", editInput("codex", file)).decision, "deny", file);
-  }
-});
-
-test("通常の編集とコマンド（依存を読むだけのものを含む）は、どの CLI でもフックが答えず、CLI 自身の権限の判定に任せる", () => {
+test("通常の編集とコマンド（依存の追加・更新を含む）は、どの CLI でもフックが答えず、CLI 自身の権限の判定に任せる", () => {
   for (const cli of CLIS) {
     for (const input of [
       editInput(cli, "src/app.ts"),
-      editInput(cli, "docs/package.json.md"),
+      editInput(cli, "package.json"),
+      editInput(cli, "package-lock.json"),
       shellInput("git status"),
       shellInput("git commit -F -"),
       shellInput("git push -u origin HEAD"),
@@ -285,8 +253,9 @@ test("通常の編集とコマンド（依存を読むだけのものを含む�
       shellInput("npm test"),
       shellInput("npm run check"),
       shellInput("npm ci"),
-      shellInput("npm ls zod"),
-      shellInput("echo npm install"),
+      shellInput("npm install zod"),
+      shellInput("npm uninstall zod"),
+      shellInput("npm --prefix app update"),
     ]) {
       assert.deepEqual(decide(cli, input), { decision: "defer", reason: "" }, `${cli}: ${JSON.stringify(input)}`);
     }

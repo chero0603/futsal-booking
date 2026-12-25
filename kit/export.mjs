@@ -25,6 +25,7 @@ import { guardsIn, isRecord, parseKitConfig } from "./config.ts";
 import {
   addedReviewPaths,
   addSettings,
+  CORE_SETTINGS,
   createdFiles,
   exportedCodexHooks,
   exportedFiles,
@@ -38,7 +39,6 @@ import {
   parseKitVersion,
   parseManifest,
   projectOf,
-  settingsFiles,
   withoutOmitted,
 } from "./export.ts";
 
@@ -190,7 +190,7 @@ const throughLink = (file) => [...links.keys()].some((link) => file.startsWith(`
 const destProject = projectOf(destConfig());
 const isIssueTemplate = (file) => /^\.github\/ISSUE_TEMPLATE\/.*\.ya?ml$/.test(file);
 /**
- * 元の中身 data の file を、Project が project のコピー先へ書き出すときの中身。.codex/hooks.json は、中核と選んだプリセットの
+ * 元の中身 data の file を、Project が project のコピー先へ書き出すときの中身。.codex/hooks.json は、CORE_SETTINGS の
  * 規則にあるフックだけにする（--update の前の版も同じにして、移植先に前からある登録を手元のものとして残す）
  */
 const exported = (file, data, project = destProject) => {
@@ -208,13 +208,8 @@ const readSource = (file) => {
 };
 /** file を今の版で書き出すときの中身 */
 const content = (file) => exported(file, readFileSync(join(root, file)));
-/** 中核と選んだプリセットの、権限とフックの規則（omit で外したものを除く） */
-const settings = withoutOmitted(
-  settingsFiles(manifest, presets)
-    .map((file) => JSON.parse(readFileSync(join(root, file), "utf8")))
-    .reduce(addSettings, {}),
-  omit,
-);
+/** コピー先に要る、権限とフックの規則（omit で外したものを除く） */
+const settings = withoutOmitted(JSON.parse(readFileSync(join(root, CORE_SETTINGS), "utf8")), omit);
 const asJson = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 /** コピー先の .claude/settings.json（リンクは先をたどる。無いか、JSON のオブジェクトとして読めなければ null） */
 const destSettings = () => {
@@ -268,11 +263,11 @@ if (mode === "diff") {
       process.stdout.write(r.stdout.slice(Math.max(r.stdout.indexOf("\n@@") + 1, 0)));
     }
   }
-  // .claude/settings.json はコピー先のものなので、中身ではなく、中核（と選んだプリセット）の規則が足りているかを比べる
+  // .claude/settings.json はコピー先のものなので、中身ではなく、規則が足りているかを比べる
   if (!found(".claude/settings.json")) console.log("無い: .claude/settings.json");
   else
     report(
-      `\n.claude/settings.json に、${settingsFiles(manifest, presets).join("・")} の次の規則がありません:`,
+      `\n.claude/settings.json に、${CORE_SETTINGS} の次の規則がありません:`,
       missingSettings(settings, destSettings()),
     );
   report("\nkit.config.json の omit で外したもの（写さず、比べません）:", omit);
@@ -450,7 +445,7 @@ if (mode === "update") {
 if (before === null)
   console.log(".claude/settings.json を JSON のオブジェクトとして読めないので、規則を足していません。");
 else if (settingsWritable)
-  report(".claude/settings.json に、中核（と選んだプリセット）の規則のうち、足りなかった次のものを足しました:", added);
+  report(`.claude/settings.json に、${CORE_SETTINGS} の規則のうち、足りなかった次のものを足しました:`, added);
 else
   report(".claude/settings.json はシンボリックリンクなどで書けません。足りない次の規則を、手で足してください:", added);
 report(".claude/settings.json に、既存の値と違うので変えなかった規則:", conflicting);

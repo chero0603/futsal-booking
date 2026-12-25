@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isRecord, parseKitConfig } from "../kit/config.ts";
@@ -281,6 +281,28 @@ test("審査の入力: 対象のファイルを変えていない PR・Dependabo
   commit(none.dir, { "kit/gate.ts": "export const a = 10;\n" });
   const r = reviewInput(none.dir, ["9"]);
   assert.equal(r.status, 0, r.stderr);
+});
+
+test("審査の入力: 依存のファイル（dependencyFiles）を変えた PR には、Dependabot でなくても、依存の観点を渡し、セキュリティの審査も求める", (t) => {
+  const { dir } = repo(t);
+  const input = (over = {}) => {
+    const r = reviewInput(dir, ["9"], over);
+    assert.equal(r.status, 0, r.stderr);
+    const views = r.paths
+      .filter((path) => path.endsWith("dependency-review.md"))
+      .map((path) => relative(realpathSync(dir), path));
+    return { views, security: /^セキュリティの審査: (要る|要らない)/m.exec(r.stderr)?.[1] };
+  };
+  const both = [".agents/skills/pr-merge/dependency-review.md", "docs/dependency-review.md"];
+  commit(dir, { "docs/a.md": "文書だけを直した\n" });
+  assert.deepEqual(input(), { views: [], security: "要らない" });
+  assert.deepEqual(input({ author: "app/dependabot" }), { views: both, security: "要らない" });
+  commit(dir, { "package-lock.json": "{}\n" });
+  assert.deepEqual(input(), { views: both, security: "要る" });
+  const config: unknown = JSON.parse(readFileSync(join(dir, "kit.config.json"), "utf8"));
+  assert.ok(isRecord(config));
+  commit(dir, { "kit.config.json": JSON.stringify({ ...config, dependencyFiles: ["package.json"] }) });
+  assert.deepEqual(input().views, both, "同じ PR で一覧から外しても、既定ブランチの一覧で見る");
 });
 
 test("再審査は前回からの差分だけを渡す", (t) => {

@@ -1,7 +1,6 @@
 {
   "core": {
     "files": ["kit/", ".claude/hooks/", ".codex/hooks.json", ".githooks/", ".nvmrc"],
-    "settings": "kit/settings.core.json",
     "create": {
       "kit.config.json": {
         "commands": {
@@ -76,7 +75,6 @@
       "description": "Node.js と TypeScript（依存の入れ方、整形・lint・型の設定、Dependabot、ミューテーションテスト）",
       "files": ["kit/node/", "kit/npm.ts", "kit/npm-install.mjs", ".npmrc", "biome.json"],
       "with": { "github": [".github/dependabot.yml"] },
-      "settings": "kit/node/settings.json",
       "create": {
         "kit.config.json": "kit/node/kit.config.template.json",
         ".gitignore": "kit/node/gitignore.template",

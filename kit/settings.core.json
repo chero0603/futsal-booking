@@ -4,6 +4,7 @@
       "Read(/.env)",
       "Read(/.env.*)",
       "Read(/.envrc)",
+      "Bash(np*--dangerously-allow-all-scripts*)",
       "Bash(git commit -n*)",
       "Bash(git commit --no-verify*)",
       "Bash(git push --force*)",

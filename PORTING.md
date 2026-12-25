@@ -138,7 +138,7 @@ node kit/export.mjs <コピー先> [--preset github] --diff          # 違いを
 - ひな形（`kit.config.json`・`AGENTS.md` など）は、コピー先に無いときだけ、中核、選んだプリセット（`kit/manifest.json` に書いた順）の順に重ねて書きます
   - JSON は、オブジェクトを項目ごとに合わせ、文字列の配列（`securityReviewPaths` など。それぞれが対象を足す一覧）は合わせて重なりを除き、ほかの値は後のもので置き換えます
   - JSON でないものは、ファイルごと後のもので置き換えます（`AGENTS.md` は、中核の `kit/agents.template.md` が検査のコマンドと規則の置き場所だけ、`github` の `kit/github/agents.template.md` が作業の流れも書いたもの）
-- `.claude/settings.json` には、`kit/settings.core.json` と選んだプリセットの規則（ask・deny・フック）のうち、足りないものだけを足し、既存の規則と値は残します。Node のプリセットは、依存の追加・更新を `permissions.ask` に入れます。表示・言語・プラグインの好みと、事前の許可（allow）は配りません
+- `.claude/settings.json` には、`kit/settings.core.json` の規則（deny・フック）のうち、足りないものだけを足し、既存の規則と値は残します。表示・言語・プラグインの好みと、事前の許可（allow）・確認（ask）は配りません
 - `.codex/hooks.json` も、規則にあるフックだけを書きます（既存の登録は残す）
 - Issue のテンプレートの `projects` は、コピー先の `kit.config.json` の Project にします（まだひな形なら、その行を消す）
 - `.kit-version` に、写した元のコミットと選んだプリセットを書きます
@@ -154,6 +154,7 @@ node kit/export.mjs <コピー先> [--preset github] --diff          # 違いを
 ### `--update`
 
 - `.kit-version` に記録した版・コピー先・今の版を、ファイルごとに git の 3 方向マージ（`git merge-file`）で合わせ、`.claude/settings.json` に足りない規則を足して、`.kit-version` を今のコミットにします。元のリポジトリに、記録したコミットが要ります
+- 移植先の `permissions.ask` は残りますが、Codex と Copilot のフックは見ません（2026-12-25 から。#71）。どの CLI でも止めたい操作は deny に書きます
 - 手元の変更は残り、ぶつかったところには `<<<<<<<` の印が付くので、出た一覧のファイルを直します（1 で終える）
 - 今の版で無くなったファイルと、選んでいないプリセットに移ったファイルは、消さずに一覧を出します（古いまま残るので、一覧の案内のとおり消すか、そのプリセットを足す）
 - 結果を確かめるのも、途中で止まったときに戻すのも、コピー先の git で行います。そのため、コピー先に未コミットの変更があるときと、書けない場所（リンクの先など）や git が管理していないファイルがあるときは、何も変えずに止まります（2026-12-14 に決定、#166）
@@ -178,8 +179,7 @@ node kit/export.mjs <コピー先> [--preset github] --diff          # 違いを
 - `github` を選んだときは、GitHub の Project を作ります
   - Status（Backlog・Todo・In progress・In review・Done）と Priority（`docs/dev-process.md` の「Issue の優先度」）の欄を用意する
   - Project の Settings の Workflows で、組み込みのワークフロー「Item added to project」（Status を Backlog に）と「Item closed」（Status を Done に）を有効にする（gh で作った Project では無効のままで、API では有効にできない）
-- プリセットの設定が使う道具を入れるのは、依存の追加なので、人の承認が要ります。Node のプリセットでは、飛ばしたテストで検査が落ちるように、単体テストの reporter に kit/node/no-skip.mjs を付けます（付け方は、そのファイルの先頭）
-- プリセットを使わないときは、依存を入れるコマンドと依存のファイルの編集を、`.claude/settings.json` の `permissions.ask` に足します
+- プリセットの設定が使う道具を、移植先の依存に入れます。Node のプリセットでは、飛ばしたテストで検査が落ちるように、単体テストの reporter に kit/node/no-skip.mjs を付けます（付け方は、そのファイルの先頭）
 - Git の `core.hooksPath` は、`.githooks` を指す相対・絶対パスを使えます
 
 ### 導入・更新の後の診断

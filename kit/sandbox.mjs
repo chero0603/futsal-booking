@@ -430,8 +430,8 @@ if (action === "run") {
 
 // fetch: コンテナのコミット（origin/<既定> から先）を bundle にして受け取り、refs/sandbox/<番号> に置く。作業ツリーは変えない
 // （中のエージェントが書いたフック・エージェントのフック・スクリプトを、人が読む前にホストの権限で動かさないため）。取り込みは
-// 人が差分を読んでから行う（2026-12-20 に人が決定、#310）。依存のファイル（依存の追加・更新は人の承認が要るが、中のエージェントは
-// 確認なしで動くので承認を求められない）と git のフック（取り込みや push の時点で動く）の変更は、特に読むファイルとして挙げる
+// 人が差分を読んでから行う（2026-12-20 に人が決定、#310）。依存のファイル（入れ直すと、新しいコードが動く）と git のフック
+// （取り込みや push の時点で動く）の変更は、特に読むファイルとして挙げる
 ensureNetwork(false);
 const exported = await contained(
   `${names.agent}-fetch`,
@@ -474,7 +474,7 @@ const dependencies = dependencyChanges(changed, config.dependencyFiles);
 const hookDir = git("rev-parse", "--path-format=absolute", "--git-path", "hooks").stdout.trim();
 const hooks = hookChanges(changed, relative(root, hookDir));
 const notes = [
-  ...(dependencies.length ? [`- 依存のファイル（人の承認が要る）: ${dependencies.join("、")}`] : []),
+  ...(dependencies.length ? [`- 依存のファイル（入れ直すと、新しいコードが動く）: ${dependencies.join("、")}`] : []),
   ...(hooks.length ? [`- git のフック（取り込みや push の時点で動く）: ${hooks.join("、")}`] : []),
 ];
 console.log(
