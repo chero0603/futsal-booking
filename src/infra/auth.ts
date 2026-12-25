@@ -11,11 +11,12 @@ import { randomToken, sha256 } from "../domain/hash.ts";
 import { memberChangedMail, newDeviceMail, otpMail, type Mail } from "../domain/mail.ts";
 import { canUseEmailLogin, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
 import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
-import { signUpGate } from "../domain/signup.ts";
+import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import { CODE_RULES, commonOptions, createBetterAuth, mailQueues, passkeyPlugin } from "./auth-common.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
+import { signUpStore } from "./db/signups.ts";
 import { userStore } from "./db/users.ts";
 import { type Notices, preparedNotices } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
@@ -88,7 +89,7 @@ function socialProviders(secrets: Bindings["secrets"]) {
   } satisfies BetterAuthOptions["socialProviders"];
 }
 
-/** 認証の前後の処理: 重要な操作の前の確認（10分ルール）、通知、端末の記録 */
+/** 認証の前後の処理: 重要な操作の前の確認（10分ルール）と通知。ログインしたときは、同じ端末の前の人の確認を切り、端末を記録する */
 function authHooks(
   { DB, config }: Pick<Bindings, "DB" | "config">,
   queueMail: (mail: Mail) => Promise<void>,
@@ -118,6 +119,12 @@ function authHooks(
       // 新しくログインしたときだけ（セッションの延長では何もしない）
       if (!created || Date.now() - new Date(created.session.createdAt).getTime() > 60_000) return;
       const { user } = created;
+
+      // 共用の端末で、前の人が確かめた状態（登録の途中の情報）を切る。受け付けた登録の印は残す（登録の完了でのログインも、ここを通る）
+      const signUpCookie = signUpCookieName(config);
+      const signUp = ctx.getCookie(signUpCookie);
+      if (signUp && (await signUpStore(DB).cancel(await sha256(signUp))) !== "busy")
+        ctx.setCookie(signUpCookie, "", cookieOptions(config, 0));
 
       const cookieName = deviceCookieName(config);
       let deviceId = ctx.getCookie(cookieName);

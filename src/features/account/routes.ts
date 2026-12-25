@@ -63,7 +63,7 @@ account.post("/account/delete", async (c) => {
   c.var.sendQueuedMails();
   if (iconKey) await c.var.icons.remove(iconKey);
   clearCookie(c, deviceCookieName(config));
-  // この端末で、先に登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
+  // ログイン中に、この端末で登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
   clearCookie(c, signUpCookieName(config));
   const { headers } = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
   return redirectWithCookies(c, "/login?done=deleted", headers);

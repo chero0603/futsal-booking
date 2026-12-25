@@ -128,7 +128,7 @@ export const signUpStore = (db: D1Database) => ({
     await db.prepare('DELETE FROM "verification" WHERE "identifier" = ?').bind(claimed(tokenHash)).run();
   },
 
-  /** 途中の情報を消す（取り消し・期限切れ）。登録を完了する処理が先に受け取っていれば、消さずに busy */
+  /** 途中の情報を消す（取り消し・期限切れ・同じ端末でのログイン）。登録を完了する処理が先に受け取っていれば、消さずに busy */
   cancel: (tokenHash: string) =>
     take(db, tokenHash, db.prepare('DELETE FROM "verification" WHERE "identifier" = ?').bind(identifier(tokenHash))),
 });

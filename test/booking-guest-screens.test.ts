@@ -2,10 +2,11 @@
 // 会員の予約は test/booking-screens.test.ts、お客さんの行との結び付きは test/customer-db.test.ts。
 // 決まりは docs/booking.md「登録なしの予約」
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import {
+  addAccount,
   addMember,
   answerAs,
   comeBack,
@@ -16,9 +17,11 @@ import {
   signIn,
   signInWith,
   type Tab,
+  TARO,
 } from "./flows.ts";
 import { h, NOW, plain } from "./ledger.ts";
 import { at, BOOK, book, enter, FORM, LOGIN, links, taken, termsOf, umi } from "./reserve.ts";
+import { authenticator, type Key, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const GUEST = "hanako@example.jp";
 const NEXT = LOGIN.slice("/login".length);
@@ -165,31 +168,70 @@ test("予約の画面と予約の一覧から、この端末での確認を終�
   assert.match((await tab.get("/reservations")).text, /これからの予約はありません。/);
 });
 
-test("ログアウトすると、同じ端末で先に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
-  const app = umi(t);
-  const tab = app.browser();
-  await identify(app, tab);
-  const path = await book(tab);
-  addMember(app, { email: "taro@example.jp" });
-  await signIn(app, tab, "taro@example.jp");
-  assert.equal((await tab.get(path)).status, 404, "ログイン中は、ログインした会員として見る");
-  assert.equal((await tab.post("/logout")).location, "/");
-  assert.equal((await tab.get(path)).location, loginTo(path));
-  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
-  assert.deepEqual(rows(app, "verification"), []);
-});
-
-test("退会しても、同じ端末で先に登録なしで確かめた人の画面には戻らない（共用の端末）", async (t) => {
+/** 登録なしの人（予約は path）が使った端末で、会員 u1 がログインし、そのまま、残っていたログイン画面で、登録なしの人がもう一度確かめたところ */
+async function identifiedAgain(t: TestContext) {
   const app = umi(t);
   const tab = app.browser();
   await identify(app, tab);
   const path = await book(tab);
   addMember(app);
   await signIn(app, tab);
+  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await identify(app, tab);
+  assert.equal((await tab.get(path)).status, 404, "ログイン中は、ログインした会員として見る");
+  return { app, tab, path };
+}
+
+test("ログアウトすると、ログイン中に登録なしで確かめた人の状態も消える（共用の端末）", async (t) => {
+  const { app, tab, path } = await identifiedAgain(t);
+  assert.equal((await tab.post("/logout")).location, "/");
+  assert.equal((await tab.get(path)).location, loginTo(path));
+  assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+  assert.deepEqual(rows(app, "verification"), []);
+});
+
+test("退会しても、ログイン中に登録なしで確かめた人の画面には戻らない（共用の端末）", async (t) => {
+  const { tab, path } = await identifiedAgain(t);
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   assert.equal((await tab.get(path)).location, loginTo(path));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
 });
+
+/** 会員 u1 の、ログインの方法 */
+const WAYS: Record<string, (app: App, tab: Tab, t: TestContext, key: Key) => Promise<unknown>> = {
+  メールのコード: (app, tab) => signIn(app, tab),
+  パスキー: (_app, tab, _t, key) => passkeySignIn(tab, key),
+  LINE: (_app, tab, t) => {
+    answerAs(t, { sub: "line-1", name: "太郎" });
+    return signInWith(tab, "line");
+  },
+  Google: (_app, tab, t) => {
+    answerAs(t, { sub: "google-1", name: "太郎", email: TARO, email_verified: true });
+    return signInWith(tab, "google");
+  },
+};
+for (const [way, login] of Object.entries(WAYS)) {
+  test(`会員がログインすると（${way}）、同じ端末で先に登録なしで確かめた人の状態は切れる。そのログインがほかの端末から切られても、前の人の画面には戻らない（共用の端末）`, async (t) => {
+    const app = umi(t);
+    addMember(app);
+    for (const provider of ["line", "google"]) addAccount(app, provider);
+    const phone = app.browser();
+    await signIn(app, phone);
+    const key = authenticator();
+    assert.equal(await registerPasskey(phone, key), 200);
+    t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+
+    const tab = app.browser();
+    await identify(app, tab);
+    const path = await book(tab);
+    await login(app, tab, t, key);
+    assert.equal((await tab.get("/mypage")).status, 200);
+    assert.equal((await phone.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
+    for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
+    assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
+    assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
+  });
+}
 
 test("確かめた後に同じアドレスの会員ができたら、ログインしてもらう。利用を停止された会員は、登録なしでも予約できない", async (t) => {
   const app = umi(t);
