@@ -462,6 +462,11 @@ test("電話番号から引いた後に、番号・名前・チーム名を続�
       [taro, emptied, hanako],
     ],
     "・・出ます": [[taro, unknown]],
+    // 番号を消すか打ち間違えて、同じ番号を入れ直しても、名前とチーム名を打ち直した後のまま
+    "佐藤 次郎・やまだ会・は出ません": [
+      [taro, other, emptied, taro],
+      [taro, other, { phone: "090000000" }, taro],
+    ],
     // 先に入れてあった名前なら、別の人の予約とする
     "佐藤 次郎・やまだ会・出ます": [
       [taro, other, unknown],
@@ -981,7 +986,7 @@ test("チーム名を表に出すかは、はじめは施設の設定で、1 件
   assert.equal(await seen(), "予約済み");
   await press(tab, hidden, "0円で取り消す");
   // チーム名の無い予約には、選ぶ所が出ない
-  assert.doesNotMatch(panelOf((await tab.get(await book(tab, { hideTeam: "1" }))).text), /チーム名を/);
+  assert.doesNotMatch(panelOf((await tab.get(await book(tab, { hideTeam: "09000000001" }))).text), /チーム名を/);
 });
 
 test("コートと料金が無い施設では、足す所を案内する。隠したコートは、予約が残っているときだけ行に出る", async (t) => {

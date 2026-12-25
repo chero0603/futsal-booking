@@ -106,8 +106,8 @@ function refusals(entry: Entry, sent: Values): FieldError[] {
 
 /**
  * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前、filledTeam は、そこから入れたチーム名、hideTeam は、もとの
- * 予約が、お客さんの表にチーム名を出さないものか。前に引いた番号（known）のままなら、手で直した値を残す。スタッフが先に入れた、
- * 別の名前（空白の違いは見ない）とチーム名は、変えない（1 つの番号を家族などで使っていると、別の人の予約になる）
+ * 予約が、お客さんの表にチーム名を出さないものなら、その番号。前に引いた番号（known）のままなら、手で直した値を残す。スタッフが
+ * 先に入れた、別の名前（空白の違いは見ない）とチーム名は、変えない（1 つの番号を家族などで使っていると、別の人の予約になる）
  */
 async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
   const phone = readPhone(sent["phone"]);
@@ -129,7 +129,7 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
   };
   if (!found || (values["name"] && bareName(values["name"]) !== bareName(found.name))) return values;
   const { name, teamName, showName } = found;
-  const hideTeam = showName ? "" : "1";
+  const hideTeam = showName ? "" : phone;
   return { ...values, name, teamName: values["teamName"] || teamName, filledTeam: teamName, hideTeam };
 }
 
@@ -148,25 +148,29 @@ async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Pr
   return {
     ...values,
     ...(sent["email"] === sent["filledEmail"] ? { email, filledEmail: email } : {}),
-    ...(isSamePhone && !own.showName ? { hideTeam: "1" } : {}),
+    // 退会した人の予約には、番号が無い
+    ...(isSamePhone && !own.showName ? { hideTeam: own.phone || "1" } : {}),
   };
 }
 
 /**
  * お客さんを引き、料金を計算し直して、欄の値にする。listed は、毎週の日ごとの料金。member と registered は、欄ではなく、その人の
  * メンバーの期限と、登録してあるアドレス（いつも引き直すので、送られた値は使わない）。hideTeam は、その人のいちばん新しい予約も見て
- * 決め、一度付いたら、番号を変えるまで残す（名前だけを直すと、もとの人のチーム名が欄に残る）
+ * 決め、一度付いたら、別の番号に変えるまで残す（名前だけを直すと、もとの人のチーム名が欄に残る。番号を消して、同じものを入れ直した
+ * ときも同じ）
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
   const values = await copied(c, o, sent, await named(c, o, sent));
   const { data: customer } = customerForm.safeParse(values);
   const { customers } = c.var.store;
+  const { known: phone = "", name = "" } = values;
   const [known, isHidden] = await Promise.all([
     customer && customers.match(o.tenant.id, customer),
-    values["known"] && customers.hidesTeam(o.tenant.id, values["known"], values["name"] ?? ""),
+    phone && (sent["hideTeam"] === phone || customers.hidesTeam(o.tenant.id, phone, name)),
   ]);
   const member = known?.memberUntil ?? null;
-  const found = { ...values, member: member ?? "", registered: known?.email ?? "", ...(isHidden && { hideTeam: "1" }) };
+  const hidden = isHidden ? { hideTeam: phone } : {};
+  const found = { ...values, ...hidden, member: member ?? "", registered: known?.email ?? "" };
   const { values: filled } = priced(entry, found, member);
   const weekly = entry.weeks > 1 ? weeklySlots(entry.court, entry.days, askedOf(filled)) : [];
   return { ...filled, listed: weekly.map(({ price }) => price ?? "").join() };

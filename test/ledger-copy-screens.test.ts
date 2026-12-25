@@ -391,12 +391,14 @@ test("休業の「複製する」を押すと、1 週間後の同じ時間・コ
   ]);
 });
 
-test("退会したお客さんの予約を複製すると、名前と連絡先は空のまま開き、入れるまで予約できない", async (t) => {
+test("退会したお客さんの予約を複製すると、名前と連絡先は空のまま開き、入れるまで予約できない。チーム名は、もとの予約で出していなければ、出さない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab, GUEST);
+  await press(tab, path, "チーム名を出さない");
   app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL`);
   const res = await copy(tab, path);
   assert.deepEqual(customerOf(res), { ...COPIED, name: "", phone: "", email: "", found: "" });
+  assert.equal(teamHint(res), "は出ません");
   const refused = await submit(tab, res, { do: "book" });
   assert.deepEqual([refused.status, Object.keys(screen(refused).errors)], [400, ["phone", "name"]]);
   assert.equal(rows(app, "booking").length, 1);
