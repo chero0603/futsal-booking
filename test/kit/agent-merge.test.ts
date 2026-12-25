@@ -137,6 +137,13 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "sudo -u deploy git push --force",
     "cat list | xargs -n 1 npx wrangler deploy",
     "trap 'git push --force' EXIT",
+    "nice -n 10 wrangler deploy",
+    "nice -n 10 bash <<'EOF'\nwrangler deploy\nEOF",
+    "sudo -u deploy sh <<'EOF'\nwrangler deploy\nEOF",
+    "if env -u FOO bash <<'EOF'; then echo ok; fi\nwrangler deploy\nEOF",
+    "xargs -I {} timeout 60 bash <<'EOF'\nwrangler deploy\nEOF",
+    "cat <<'EOF' | nice -n 10 bash\nwrangler deploy\nEOF",
+    "sudo -u deploy bash <<< 'wrangler deploy'",
   ])
     check("deny", shell(cmd));
   // 変数が空だと / やその直下を消す rm は、安全な書き方を案内する
@@ -158,6 +165,9 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "xargs -a list -I {} sh -c 'rm -rf \"$DIR/{}\"'",
     "trap -- 'rm -rf \"$DIR/cache\"' EXIT",
     'eval "rm -rf $DIR/x"',
+    'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
+    // 並べ書きを重ねると、パスは掛け算で増える（30 個で 10 億）。見きれないので止める
+    `rm -rf "$DIR"/a/b${"{c,d}".repeat(30)}`,
   ])
     check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
@@ -202,6 +212,17 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'for d in a b; do echo rm -rf "$DIR/$d"; done',
     "nice -n 10 npm run check",
     'for v in a b; do echo "npm run dev"; git commit -m "git push --force"; done',
+    // 包んだ検索の、検索語と対象は、コマンドではない
+    'if grep -q rm "$DIR/x"; then echo ok; fi',
+    'while ! LC_ALL=C grep -q rm "$DIR/x"; do sleep 1; done',
+    'if timeout 5 rg -t ts rm "$DIR/x"; then echo ok; fi',
+    'nice -n 10 timeout 600 grep -rn rm "$DIR/x"',
+    'ls | xargs -n 1 -I {} grep -l rm "$DIR/{}"',
+    'sudo -u deploy /usr/bin/grep rm "$DIR/x"',
+    "nice -n 10 grep -rn '.env' docs",
+    "nice -n 10 grep bash <<'EOF'\nwrangler deploy\nEOF",
+    "sudo -u deploy grep bash <<'EOF'\nwrangler deploy\nEOF",
+    `rm -rf "$DIR"/a/b${"{c,d}".repeat(9)}`,
   ])
     check("allow", shell(cmd));
 });
