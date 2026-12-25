@@ -18,6 +18,8 @@ const ownRow = z
   .object({
     id: z.string(),
     tenantId: z.string(),
+    /** 本人の、お客さんの行 */
+    customerId: z.string(),
     /** イベントの申し込みなら、そのイベントの ID と、内容と、申し込んだ人数。コートの予約なら null */
     eventId: z.string().nullable(),
     event: json
@@ -76,7 +78,7 @@ const enteredRow = z.object({ id: z.string(), counts, name: z.string(), phone: z
 const COLUMNS = ["id", "tenantId", "price", "fees", "code", "status", "cancelFee", "createdAt", "remindedAt"];
 /** 予約か申し込みの表 table の、本人の行を、列をそろえて読む文 */
 const mine = (table: string, columns: string, join: string) =>
-  `SELECT ${COLUMNS.map((column) => `v."${column}"`).join(", ")}, p."name", p."phone" AS "contact", p."email", p."bySelf", ${columns}
+  `SELECT ${COLUMNS.map((column) => `v."${column}"`).join(", ")}, p."id" AS "customerId", p."name", p."phone" AS "contact", p."email", p."bySelf", ${columns}
    FROM "customer" p JOIN "${table}" v ON v."tenantId" = p."tenantId" AND v."customerId" = p."id" ${join}
    WHERE p."id" IN ${OWN_ROWS}`;
 /** 本人の予約 b と、その施設。?1 に会員の番号、?2 にアドレスを渡す */

@@ -51,11 +51,11 @@ const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: nu
     );
 
 /**
- * 直前の文が行を変えたときだけ、制限内なら 1 回分を足す文。操作と同じトランザクション（batch）の、操作の後に置く。制限にかかれば
- * 何も変えないので、すぐ後の「IfChanged」の文も動かない
+ * 直前の文が行を変えたときだけ、どれも制限内なら 1 回分を足す文（takeSql）。操作と同じトランザクション（batch）の、操作の後に置く。
+ * 制限にかかれば何も変えないので、すぐ後の「IfChanged」の文も動かない
  */
-export const takeIfChanged = (db: D1Database, check: ThrottleCheck, now: Date) =>
-  takeStatement(db, [check], now.getTime(), "changes() > 0");
+export const takeIfChanged = (db: D1Database, checks: readonly ThrottleCheck[], now: Date) =>
+  takeStatement(db, checks, now.getTime(), "changes() > 0");
 
 export function throttleStore(db: D1Database) {
   return {

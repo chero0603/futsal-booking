@@ -10,7 +10,20 @@ import { fill, log, span } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
 import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page, waitOf } from "./entries.ts";
 import { EVENTS } from "./events.ts";
-import { addStaff, addTenant, press, rows, screen, signIn, staffTab, type Tab, TARO } from "./flows.ts";
+import {
+  addOther,
+  addStaff,
+  addTenant,
+  lastCode,
+  MINUTE,
+  press,
+  rows,
+  screen,
+  signIn,
+  staffTab,
+  type Tab,
+  TARO,
+} from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { at, book, facts, linkOf, links, picks, termsOf, total } from "./reserve.ts";
 
@@ -291,14 +304,16 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
     [1, 1, 0, 0],
     "だれも待っていなかった分は数え、スタッフが取り消した分は数えない",
   );
-  // 会員でない人は、確かめたアドレスで数える
   const ada = await identify(app, ADA.email);
   assert.deepEqual([await again(ada), await again(ada), await again(ada), await again(ada)], [1, 1, 1, 0]);
+  addOther(app, { email: ADA.email });
+  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+  assert.equal(await again(await identify(app, ADA.email)), 0, "会員になった後");
   assert.equal(await again(await identify(app, "bob@example.jp")), 1);
   const keys = rows(app, "throttle", "key").flat().map(String);
   assert.deepEqual(
-    [keys.filter((key) => key.includes("@")), keys.filter((key) => key.includes("opened:")).length],
-    [[], 3],
+    [keys.filter((key) => key.includes("@")), keys.some((key) => key.startsWith("opened:"))],
+    [[], true],
   );
   const later = [{ ...span(h(21), h(22)), detail: "" }];
   const other = await add(app, { times: later, capacity: 2, minimum: null });
@@ -323,6 +338,52 @@ test("待っている人が入れ替わっても、空きを知らせるのは�
   await joined(app, id, ADA, { general: 1 });
   assert.equal(await told(last), 0);
 });
+
+/** メールのコードを確かめて、アドレスを変える */
+async function changeEmail(app: App, tab: Tab, email: string) {
+  await tab.post("/email/change", { email });
+  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  return tab;
+}
+/** 会員でない人（ADA）の、本人の見分け方が変わる操作。どれも、その後に申し込むブラウザを返す。taro は、前からの会員 */
+const TURNS = {
+  会員になる: (app: App) => {
+    addOther(app, { email: ADA.email });
+    return identify(app, ADA.email);
+  },
+  アドレスを変える: (app: App, tab: Tab) => changeEmail(app, tab, "new@example.jp"),
+  退会する: async (app: App, tab: Tab) => {
+    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    return identify(app, ADA.email);
+  },
+  "ほかの会員が、このアドレスに変える": (app: App, _tab: Tab, taro: Tab) => changeEmail(app, taro, ADA.email),
+};
+const PATHS: (keyof typeof TURNS)[][] = [
+  ["会員になる", "アドレスを変える"],
+  ["会員になる", "退会する", "会員になる"],
+  ["ほかの会員が、このアドレスに変える"],
+];
+for (const path of PATHS) {
+  test(`登録なしで空きを知らせた人が、「${path.join("」「")}」と進む間に、くり返し知らせても、合わせて 1 日 3 回まで`, async (t) => {
+    const { app, held, id, staff, tab: taro } = await full(t);
+    await book(taro);
+    await joined(app, id, HANAKO, { general: 1 });
+    await cancelEntry(staff, id, held);
+    let tab = await identify(app, ADA.email);
+    const again = async () => {
+      const entered = await enter(tab, entryOf(id, { general: 2 }));
+      return openedMails(app, () => cancelOwn(tab, entered));
+    };
+    const told = [await again()];
+    for (const turn of path) {
+      t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+      tab = await TURNS[turn](app, tab, taro);
+      told.push(await again());
+    }
+    while (told.length < 5) told.push(await again());
+    assert.deepEqual(told, [1, 1, 1, 0, 0]);
+  });
+}
 
 test("だれも待っていないときに取り消し、書き込む直前に、ほかの人が待ち始めても、空きを知らせるのは 1 日 3 回まで", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
