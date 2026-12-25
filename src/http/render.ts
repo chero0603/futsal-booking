@@ -1,6 +1,7 @@
 import type { C } from "./context.ts";
 import { defaultFrame, type Frame } from "./frame.ts";
 import { CSP_FETCH, CSP_PASSKEY_TURNSTILE, CSP_SCRIPT, CSP_TURNSTILE } from "./headers.ts";
+import { inApp } from "./in-app.ts";
 import { pageHtml, type Page } from "./views/layout.ts";
 import { CSS } from "./views/css.ts";
 import { sha256 } from "../domain/hash.ts";
@@ -16,6 +17,8 @@ export function doneNotice(c: C, notices: Map<string, string>) {
 
 /** 画面で使うスクリプト（/assets/<files>.js）。並べた順に読み込む。fetches は、自分のサイトの API や画面を読むか */
 const SCRIPTS = [
+  // アプリへの知らせ。使うかは、画面によらず render が決める
+  { use: "app", files: ["app"], fetches: false },
   { use: "passkey", files: ["passkey"], fetches: true },
   // コードの再送ボタン
   { use: "resend", files: ["resend"], fetches: false },
@@ -47,7 +50,9 @@ export async function render(
     status?: 200 | 400 | 403 | 404 | 429 | 503 | undefined;
   } = {},
 ) {
-  const used = SCRIPTS.filter(({ use }) => opts[use]);
+  // アプリは、知らせてきた画面を、アドレスだけで開き直すことがある（送った後の画面は、送り直さないと開けない）
+  const uses = { ...opts, app: inApp(c) && c.req.method === "GET" };
+  const used = SCRIPTS.filter(({ use }) => uses[use]);
   if (used.length) c.set("csp", used.some(({ fetches }) => fetches) ? CSP_FETCH : CSP_SCRIPT);
   if (opts.location) c.set("location", true);
   if (opts.turnstile) c.set("csp", opts.passkey ? CSP_PASSKEY_TURNSTILE : CSP_TURNSTILE);

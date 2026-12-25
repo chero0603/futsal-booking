@@ -11,7 +11,7 @@ argument-hint: <PR 番号>
 
 <既定> は `node kit/default-branch.mjs` の出力。失敗時は停止。
 
-1. `gh pr view <PR> --json headRefOid,isDraft,author,body` を読む。下書きなら止まる。作成者が `app/dependabot` なら、下の「Dependabot の PR」も読む
+1. `gh pr view <PR> --json headRefOid,isDraft,author,body` を読む。下書きなら止まる。作成者が Dependabot なら、下の「Dependabot の PR」も読む
 2. `gh pr checkout <PR>` で PR のブランチを最新にする。審査するのは今の `headRefOid`（以下 SHA）
 
 ## 2. 審査

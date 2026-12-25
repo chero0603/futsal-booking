@@ -1,55 +1,66 @@
 // npm の依存を入れる（kit.config.json の commands.install。kit/verify.mjs が確かめの前に呼ぶ）。判定は kit/npm.ts。
+// 依存のファイル（kit.config.json の dependencyFiles）のある所ごとに行う（直下と、別の package.json を持つディレクトリ）。
 // 1. package-lock.json のすべてのパッケージが、レジストリの決まった URL と sha512 の integrity を持つことを確かめる
-// 2. 入れてある依存が今の依存のファイル（kit.config.json の dependencyFiles）のものと違うとき（前に入れたときの SHA-256 を
-//    node_modules/ に控えて比べる）と、npm ls --all が失敗したときに入れ直す。パッケージのコードを動かす前に署名を
-//    確かめるため、スクリプトを止めて npm ci し、npm audit signatures の後に、package.json の allowScripts で許した
-//    パッケージのスクリプトだけを npm rebuild で動かす。載っていない（許すとも断るとも書いていない）パッケージがスクリプトを
-//    持てば、どれも動かさずに止まる。npm がこの決まり（--strict-allow-scripts）を守る版でなければ、入れずに止まる
+// 2. 依存のファイルか、npm が node_modules/ に書く一覧が、前に入れたときのもの（SHA-256 を node_modules/ に控える）と違えば
+//    入れ直す。パッケージのコードを動かす前に署名を確かめるため、スクリプトを止めて npm ci し、
+//    npm audit signatures の後に、package.json の allowScripts で許したパッケージのスクリプトだけを npm rebuild で動かす。
+//    載っていない（許すとも断るとも書いていない）パッケージがスクリプトを持てば、どれも動かさずに止まる。npm がこの決まり
+//    （--strict-allow-scripts）を守る版でなければ、入れずに止まる
 // npm audit fix・npm uninstall・npm dedupe・npm prune は、載っていないパッケージのスクリプトも動かす（npm 11.21.3）。
 // --package-lock-only を付けて依存のファイルだけを変え、このコマンドで入れる。--dangerously-allow-all-scripts（この確かめを外す指定）と
 // npm install -g（プロジェクトの .npmrc を読まない）は使わない
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
 import { cleanInstall, lockfileProblems, needsCleanInstall } from "./npm.ts";
 
-/** 前に入れたときの依存のファイルの SHA-256 の控え（npm ci で node_modules を作り直すと消える） */
-const INSTALLED = "node_modules/.verify-install.json";
-/** npm を実行し、出力をそのまま画面に出す */
-const npm = (...args) => spawnSync("npm", args, { stdio: "inherit" }).status === 0;
 const config = loadConfig();
-
-const lockProblems = lockfileProblems(JSON.parse(readFileSync("package-lock.json", "utf8")));
-if (lockProblems.length) {
-  stop(
-    `package-lock.json に、レジストリの決まった形でないパッケージがあります。入れずに止めます（人に判断を求める）。\n${lockProblems.map((p) => `- ${p}`).join("\n")}`,
-  );
-}
-
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-const current = Object.fromEntries(config.dependencyFiles.map((f) => [f, sha256(f)]));
 /** 控えを読む。無いか、形が違えば null（入れ直す） */
-const readInstalled = () => {
+const readInstalled = (file) => {
   try {
-    const v = JSON.parse(readFileSync(INSTALLED, "utf8"));
+    const v = JSON.parse(readFileSync(file, "utf8"));
     const ok = v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string");
     return ok ? v : null;
   } catch {
     return null;
   }
 };
-// npm 自身の検査。node_modules が package.json・package-lock.json と合わない（足りない・余分・版が違う）と失敗する
-const treeOk = spawnSync("npm", ["ls", "--all"], { stdio: "ignore" }).status === 0;
-if (!needsCleanInstall({ current, installed: existsSync(INSTALLED) ? readInstalled() : null, treeOk })) process.exit(0);
 
-console.log("入れてある依存が依存のファイルと合わない（か、まだ控えが無い）ので、npm ci で入れ直します。");
-/** npm を実行し、標準出力を返す（失敗したら null。エラーの出力はそのまま画面に出す） */
-const read = (args) => {
-  const r = spawnSync("npm", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-  return r.status === 0 ? r.stdout : null;
-};
-const problem = cleanInstall({ run: (args) => npm(...args), read });
-if (problem) stop(problem);
-writeFileSync(INSTALLED, `${JSON.stringify(current)}\n`);
+/** dir（リポジトリの直下からのパス）の依存を入れる */
+function install(dir) {
+  const lockfile = join(dir, "package-lock.json");
+  const lockProblems = lockfileProblems(JSON.parse(readFileSync(lockfile, "utf8")));
+  if (lockProblems.length) {
+    stop(
+      `${lockfile} に、レジストリの決まった形でないパッケージがあります。入れずに止めます（人に判断を求める）。\n${lockProblems.map((p) => `- ${p}`).join("\n")}`,
+    );
+  }
+
+  /** 前に入れたときの SHA-256 の控え（npm ci で node_modules を作り直すと消える） */
+  const record = join(dir, "node_modules/.verify-install.json");
+  // 依存のファイルと、npm が入れたものの一覧（npm install --no-save などで node_modules だけが変わっても、書き直される）
+  const files = [
+    ...config.dependencyFiles.filter((file) => dirname(file) === dir),
+    join(dir, "node_modules/.package-lock.json"),
+  ];
+  const hashes = () => Object.fromEntries(files.map((file) => [basename(file), existsSync(file) ? sha256(file) : ""]));
+  if (!needsCleanInstall(hashes(), existsSync(record) ? readInstalled(record) : null)) return;
+
+  console.log(`${lockfile}: 入れてある依存と合わない（か、まだ控えが無い）ので、npm ci で入れ直します。`);
+  const problem = cleanInstall({
+    // 出力をそのまま画面に出す
+    run: (args) => spawnSync("npm", args, { cwd: dir, stdio: "inherit" }).status === 0,
+    // 標準出力を返す（失敗したら null。エラーの出力はそのまま画面に出す）
+    read: (args) => {
+      const r = spawnSync("npm", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+      return r.status === 0 ? r.stdout : null;
+    },
+  });
+  if (problem) stop(problem);
+  writeFileSync(record, `${JSON.stringify(hashes())}\n`);
+}
+for (const dir of new Set(config.dependencyFiles.map(dirname))) install(dir);

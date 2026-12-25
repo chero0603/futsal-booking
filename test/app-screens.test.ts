@@ -50,6 +50,8 @@ const isPage = ({ headers, location }: Res) =>
 /** 画面の上に、左上の名前か、共通のメニューがあるか */
 const hasFrame = ({ text }: Res) => /<header|class="(brand|menu)"/.test(text);
 const scripts = ({ text }: Res) => names(text, /<script src="([^"]+)"/g);
+/** アプリへの知らせのスクリプト */
+const TELL = "/assets/app.js";
 
 /** 施設「うみ」の予約を会員 u1 が共有しているところと、お客さんの画面のすべての、開けるアドレス */
 async function everyScreen(t: TestContext) {
@@ -87,7 +89,12 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
       assert.deepEqual([res.app.status, res.app.location], [res.browser.status, res.browser.location], url);
       if (!isPage(res.app)) continue;
       assert.deepEqual([hasFrame(res.browser), hasFrame(res.app)], [true, false], url);
-      if (res.app.status === 200) opened.add(url);
+      if (res.app.status !== 200) continue;
+      opened.add(url);
+      // 開いた画面をアプリに知らせるスクリプト（src/client/app.client.js）だけが、増える
+      assert.deepEqual(scripts(res.app).slice(0, 1), [TELL], url);
+      assert.ok(!scripts(res.browser).includes(TELL), url);
+      assert.match(res.app.headers.get("content-security-policy") ?? "", /; script-src 'self'/, url);
     }
   };
   // コードの入力を待っている人（現在地も送った）、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
@@ -99,6 +106,13 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
     [`${eventPage(eventId)}/wait`, "/login/email", "/reauth/cancel", "/reauth/done", "/signup/verify"],
     "開けないのは、空きのあるイベントのキャンセル待ち、ほかの画面へ移すだけのもの、LINE・Google での会員登録の途中の画面だけ",
   );
+});
+
+test("フォームを送った後の画面は、アプリに知らせない（アドレスだけでは、開き直せないため）", async (t) => {
+  const tab = inApp(startApp(t).browser());
+  const page = await tab.post("/login/email", { email: "x" });
+  assert.equal(page.status, 400);
+  assert.ok(!scripts(page).includes(TELL));
 });
 
 test("アプリでは、無いページ・断った送信・思わぬ失敗の画面にも、左上の名前を出さない。ブラウザでは、名前だけを出す", async (t) => {
@@ -196,7 +210,12 @@ test("アプリと名乗っても、Turnstile（設定したとき）での確�
   const page = await tab.get("/login");
   assert.match(page.text, /<div class="cf-turnstile" data-sitekey="site-key"/);
   const site = "https://challenges.cloudflare.com";
-  assert.deepEqual(scripts(page), ["/assets/field-rules.js", "/assets/form.js", `${site}/turnstile/v0/api.js`]);
+  assert.deepEqual(scripts(page), [
+    "/assets/app.js",
+    "/assets/field-rules.js",
+    "/assets/form.js",
+    `${site}/turnstile/v0/api.js`,
+  ]);
   const csp = page.headers.get("content-security-policy") ?? "";
   assert.ok(csp.endsWith(`; script-src 'self' ${site}; frame-src ${site}; connect-src ${site}`), csp);
   const refused = screen(await tab.post("/login/email", { email: TARO }));
@@ -216,7 +235,7 @@ test("アプリのログイン画面には、メールアドレスの欄だけ�
     assert.doesNotMatch(plain(page.text), /LINEで|Googleで|顔・指紋|パスキー|または|次の方法/, path);
     assert.match(plain(page.text), /LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。/);
     // 使わないパスキーのスクリプトと、その通信は許さない
-    assert.deepEqual(scripts(page), ["/assets/field-rules.js", "/assets/form.js"]);
+    assert.deepEqual(scripts(page), ["/assets/app.js", "/assets/field-rules.js", "/assets/form.js"]);
     assert.match(page.headers.get("content-security-policy") ?? "", /; script-src 'self'$/);
   }
   // 入力に誤りがあったときも同じ
@@ -242,7 +261,7 @@ test("アプリの本人確認には、ほかの方法を登録した会員に�
   const page = await tab.get("/reauth");
   assert.deepEqual(screen(page).actions, [`/reauth/email メール（${TARO}）にコードを送る`]);
   assert.doesNotMatch(page.text, /LINE|Google|顔・指紋|パスキー/);
-  assert.deepEqual(scripts(page), []);
+  assert.deepEqual(scripts(page), ["/assets/app.js"]);
   await tab.post("/reauth/email");
   assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
   assert.equal((await tab.get("/reauth/done")).location, "/email/change");

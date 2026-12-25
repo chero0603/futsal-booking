@@ -1,0 +1,164 @@
+// つなぎ先の画面を映すタブ。画面と予約の決まりはサーバーだけが持ち、ここには、スマホ側の動きだけを置く
+import Constants from "expo-constants";
+import { useIsFocused, useNavigation } from "expo-router";
+import type { BottomTabNavigationProp } from "expo-router/js-tabs";
+import { useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { readMessage } from "./bridge.ts";
+import { isInside } from "./links.ts";
+import { readServer } from "./server.ts";
+
+const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
+/** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
+const APP_NAME = `FutsalApp/${Constants.expoConfig?.version}`;
+
+/** どれかのタブで、予約・取り消し・ログインなどを終えた回数。ほかのタブは、次に開いたときに読み直す */
+let changes = 0;
+
+/** ブラウザか、地図・電話・メールなどのアプリで開く */
+const openOutside = (url: string) =>
+  Linking.openURL(url).catch(() => Alert.alert("開けませんでした", "このスマホに、開けるアプリがありません。"));
+
+export function Web({ path }: { path: string }) {
+  const home = SERVER + path;
+  const view = useRef<WebView<object>>(null);
+  /** 最後に開けた画面 */
+  const page = useRef(home);
+  const isSending = useRef(false);
+  const seenChanges = useRef(changes);
+  /** 映しているもの。id を変えると、WebView を作り直して url を開く */
+  const [shown, setShown] = useState({ id: 0, url: home, isOffline: false });
+  const [canGoBack, setCanGoBack] = useState(false);
+  const isFocused = useIsFocused();
+  const navigation = useNavigation<BottomTabNavigationProp<Record<string, undefined>>>();
+  const { top } = useSafeAreaInsets();
+
+  const reopen = (url = page.current) => {
+    setCanGoBack(false);
+    setShown(({ id }) => ({ id: id + 1, url, isOffline: false }));
+  };
+
+  // 選んでいるタブをもう一度押したら、はじめの画面に戻る
+  useEffect(
+    () =>
+      navigation.addListener("tabPress", () => {
+        if (navigation.isFocused()) reopen(home);
+      }),
+    [navigation, home],
+  );
+
+  useEffect(() => {
+    if (!isFocused || seenChanges.current === changes) return;
+    seenChanges.current = changes;
+    // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
+    const [url] = page.current.split("#");
+    view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
+  }, [isFocused]);
+
+  // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「さがす」のタブに戻るか、アプリを閉じる（expo-router の動き）
+  useEffect(() => {
+    if (!isFocused || !canGoBack) return;
+    const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      view.current?.goBack();
+      return true;
+    });
+    return () => back.remove();
+  }, [isFocused, canGoBack]);
+
+  const receive = ({ nativeEvent }: WebViewMessageEvent) => {
+    const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
+    if (message?.type === "sent") isSending.current = true;
+    if (message?.type !== "opened") return;
+    page.current = message.url;
+    if (!isSending.current) return;
+    isSending.current = false;
+    changes += 1;
+    seenChanges.current = changes;
+  };
+
+  if (shown.isOffline)
+    return (
+      <View style={styles.offline}>
+        <Text style={styles.title}>通信できません</Text>
+        <Text style={styles.text}>電波の届く所で、もう一度読み込んでください。</Text>
+        <Pressable style={styles.button} role="button" onPress={() => reopen()}>
+          <Text style={styles.label}>もう一度読み込む</Text>
+        </Pressable>
+      </View>
+    );
+  return (
+    // キーボードの分だけ縮める（iPhone の WebView は、自分でよける）
+    <KeyboardAvoidingView
+      style={[styles.fill, { paddingTop: top }]}
+      behavior="padding"
+      enabled={Platform.OS === "android"}
+    >
+      <WebView<object>
+        key={shown.id}
+        ref={view}
+        source={{ uri: shown.url }}
+        applicationNameForUserAgent={APP_NAME}
+        originWhitelist={["*"]}
+        onShouldStartLoadWithRequest={({ url, isTopFrame, navigationType }) => {
+          // iPhone で、フォームを送った結果の画面へ戻ろうとしたとき。開くと、同じものをもう一度送ってしまう
+          if (navigationType === "formresubmit") return false;
+          // 画面の中の枠（Turnstile の確認）は、iPhone だけがここに届く
+          if (isTopFrame === false || isInside(url, SERVER)) return true;
+          // 断る返事を先に届ける。Android の WebView は、0.25 秒待って返事が無ければ、自分で開いてしまう
+          setTimeout(() => void openOutside(url), 0);
+          return false;
+        }}
+        onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
+        onMessage={receive}
+        onError={(event) => {
+          const { description, url } = event.nativeEvent;
+          // Android で、もう残っていない画面（フォームを送った結果）へ戻ろうとしたときと、断る返事が間に合わず、WebView が電話などを
+          // 開こうとしたとき。1 つ前の画面へ戻る
+          if (description === "net::ERR_CACHE_MISS" || !isInside(url, SERVER)) {
+            event.preventDefault();
+            view.current?.goBack();
+            return;
+          }
+          setCanGoBack(false);
+          setShown((now) => ({ ...now, isOffline: true }));
+        }}
+        // スマホがメモリを空けるために、裏の画面を止めたとき
+        onRenderProcessGone={() => reopen()}
+        onContentProcessDidTerminate={() => reopen()}
+        startInLoadingState
+        renderLoading={() => <ActivityIndicator style={styles.loading} color="#111" />}
+        setSupportMultipleWindows={false}
+        geolocationEnabled
+        allowsBackForwardNavigationGestures
+        allowsLinkPreview={false}
+        overScrollMode="never"
+        setBuiltInZoomControls={false}
+        // この版の WebView は、指定しないと、iPhone で指を離した所で止まる
+        decelerationRate={0.998}
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, backgroundColor: "#f4f4f4" },
+  loading: { ...StyleSheet.absoluteFill, backgroundColor: "#f4f4f4" },
+  offline: { flex: 1, justifyContent: "center", gap: 16, padding: 24, backgroundColor: "#f4f4f4" },
+  title: { fontSize: 24, fontWeight: "700", color: "#111" },
+  text: { fontSize: 16, lineHeight: 27, color: "#111" },
+  button: { minHeight: 48, justifyContent: "center", alignItems: "center", backgroundColor: "#111" },
+  label: { fontSize: 16, fontWeight: "700", color: "#fff" },
+});

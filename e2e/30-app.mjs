@@ -20,8 +20,17 @@ const BOOK = `/f/takibi/book?${slot("A")}`;
 const [NEWCOMER, LINE, GUEST] = ["newcomer", "line", "guest"].map((name) => `takibi-${name}@example.com`);
 
 const browser = await chromium.launch();
+/** 画面からアプリへの知らせ */
+const told = [];
 /** アプリの中の画面 */
-const open = () => openPage(browser, { ...PHONE, userAgent: UA.app });
+async function open() {
+  const page = await openPage(browser, { ...PHONE, userAgent: UA.app });
+  await page.exposeFunction("tellApp", (message) => told.push(JSON.parse(message)));
+  await page.addInitScript(() => {
+    globalThis.ReactNativeWebView = { postMessage: globalThis.tellApp };
+  });
+  return page;
+}
 /** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
 async function bare(page) {
   assert.equal(await page.locator("header, .brand, .menu").count(), 0, page.url());
@@ -134,6 +143,20 @@ await step("アプリでも、会員登録をせずに、メールの確認コ�
   await guest.goto(`${B}/reservations`);
   await arrive(guest, "/reservations", "予約の一覧");
   assert.equal(await guest.locator(".rows > li").count(), 1);
+});
+
+await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
+  const page = await open();
+  await page.goto(`${B}/login`);
+  await arrive(page, "/login", "ログイン・会員登録");
+  told.length = 0;
+  await page.fill("#email", "takibi");
+  await page.locator("#email").blur();
+  await press(page, "コードを送る");
+  await page.locator("[data-error-summary]").waitFor();
+  await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
+  await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
+  assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
 });
 
 await step("お客さんのどの画面も、アプリでは、左上の名前と共通のメニューが無く、横にはみ出さない", async () => {
