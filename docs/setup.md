@@ -175,7 +175,7 @@ gh api -X POST repos/chero0603/futsal-booking/rulesets --input .github/rulesets/
 gh api -X PUT repos/chero0603/futsal-booking/rulesets/<ID> --input .github/rulesets/main.json
 ```
 
-`integration_id` の 15368 は GitHub Actions です。`ci` と `decisions` は、Actions が出した結果だけを認めます。
+`integration_id` の 15368 は GitHub Actions です。`ci`・`decisions`・`e2e` は、Actions が出した結果だけを認めます。
 
 公開しているあいだは、secret scanning と push protection も有効にします。
 

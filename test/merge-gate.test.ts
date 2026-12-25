@@ -240,7 +240,7 @@ test("PR でも main でも、必須のジョブと工程がすべて完了・�
         { ...ok, steps: steps.map((step) => ({ name: step, ...ok })) },
       ]),
     );
-    assert.deepEqual(requiredJobs(event).sort(), [...jobs.keys()].sort(), event);
+    assert.deepEqual(new Set(requiredJobs(event)), new Set(jobs.keys()), event);
     assert.ok(ciPassed(jobs, event), event);
     assert.ok(ciPassed(new Map([...jobs, ["e2e-shard (1/4)", { ...ok, steps: [] }]]), event), "ほかのジョブは見ない");
     for (const [name, job] of jobs) {

@@ -2,7 +2,7 @@
 // 流す処理（kit/run-regression.mjs。一時的な git リポジトリで、本物の node --test を動かす）
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -30,11 +30,13 @@ test("確かめ方: 変えたテストを置き場所ごとのコマンドに渡
   );
 });
 
-test("確かめ方: このリポジトリの設定では、足した e2e の項目と、それを読み込む scripts/e2e.mjs を PR のまま残す。e2e の補助のファイルだけの変更は、テストの変更と数えない", () => {
+test("確かめ方: このリポジトリの設定では、足した e2e の項目と、それを選んで読み込む scripts/ のファイルを PR のまま残す。e2e の補助のファイル（番号の無いもの）は、項目として流さず、それだけの変更は、テストの変更と数えない", () => {
   const parsed = parseKitConfig(JSON.parse(readFileSync(new URL("../kit.config.json", import.meta.url), "utf8")));
   assert.ok("config" in parsed);
   const tests = parsed.config.regressionTests;
-  const support = ["scripts/e2e.mjs", "e2e/harness.mjs", "e2e/helpers.mjs"];
+  const shared = readdirSync(new URL("../e2e/", import.meta.url)).filter((name) => !/^\d/.test(name));
+  assert.ok(shared.includes("harness.mjs"));
+  const support = ["scripts/e2e.mjs", "scripts/e2e-files.ts", ...shared.map((name) => `e2e/${name}`)];
   assert.deepEqual(regressionPlan("fix/9-a", tests, ["src/a.ts", "e2e/10-a.mjs", ...support], all), {
     runs: [{ command: "node --no-warnings scripts/e2e.mjs", files: ["e2e/10-a.mjs"] }],
     before: ["src/a.ts"],

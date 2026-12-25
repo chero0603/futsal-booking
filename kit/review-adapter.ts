@@ -33,6 +33,23 @@ export const MAX_ROUNDS = 2;
 export const roundOf = (body: string): number =>
   Number(/^## 審査の結果（([1-9]\d*) 回目）\r?(?:\n|$)/.exec(body)?.[1] ?? 0);
 
+/** 自分の審査の結果のコメント（古い順）から、round 回目より前の回のものを、新しい回から順に返す。無い回は空 */
+export const reviewsBefore = (bodies: string[], round: number): string[] =>
+  Array.from(
+    { length: Math.max(0, round - 1) },
+    (_, i) => bodies.filter((body) => roundOf(body) === round - 1 - i).at(-1) ?? "",
+  );
+/** 役が実際に審査して合格した回のコメント。previous（reviewsBefore）を、合格の引き継ぎが続く間だけさかのぼる。無ければ null */
+export function passedReview(role: string, number: string, previous: string[]): string | null {
+  for (const body of previous) {
+    const lines = body.split(/\r?\n/);
+    if (lines.some((line) => line === `${role} 合格` || line.startsWith(`${role} 合格 pr-${number}.diff `)))
+      return body;
+    if (!lines.includes(`${role} 合格（前の回）`)) return null;
+  }
+  return null;
+}
+
 type Review = Target & {
   number: string;
   files: number;
@@ -40,10 +57,10 @@ type Review = Target & {
   lineExists: (file: string, line: number) => boolean;
   configured: boolean;
   codexAvailable: boolean;
-  /** 前の回の審査の結果のコメント（1 回目なら空） */
-  previous: string;
-  /** 前の回に審査したコミットの後に変わった、セキュリティの審査の対象のファイル。コミットが分からなければ、対象の全部 */
-  securityChanged: string[];
+  /** 前の回までの審査の結果のコメント（reviewsBefore） */
+  previous: string[];
+  /** そのコミットの後に変わった、セキュリティの審査の対象のファイル。コミットが分からなければ（null）、対象の全部 */
+  securityChanged: (since: string | null) => string[];
 };
 
 /** 自分の最新の審査コメントを照合する。根拠の内容そのものは独立した審査役が判断する。 */
@@ -68,17 +85,16 @@ export function reviewProblem(body: string, current: Review): string | null {
     return "独立審査の起動方法または代替手段を確認できません";
   const roles = ["要件", "正しさ"];
   if (current.security) roles.push("セキュリティ");
-  const before = round > 1 ? current.previous.split(/\r?\n/) : [];
   let reviewed = 0;
   for (const role of roles) {
     const scope = role === "セキュリティ" ? ` pr-${current.number}.diff ${current.files}件` : "";
     const result = reports.shift();
     // 2 回目からは、前の回に合格した役の審査をやり直さず、その合格を引き継げる
     if (result === `${role} 合格（前の回）`) {
-      if (role === "セキュリティ" && current.securityChanged.length)
-        return `前の回の後に ${current.securityChanged[0]} が変わったので、セキュリティの合格を引き継げません`;
-      if (!before.some((line) => line === `${role} 合格` || line.startsWith(`${role} 合格 pr-${current.number}.diff `)))
-        return `前の回のコメントに、${role}の合格がありません`;
+      const passed = passedReview(role, current.number, current.previous);
+      if (passed === null) return `前の回のコメントに、${role}の合格がありません`;
+      const [changed] = role === "セキュリティ" ? current.securityChanged(reviewedCommit(passed)) : [];
+      if (changed) return `合格した回の後に ${changed} が変わったので、セキュリティの合格を引き継げません`;
       continue;
     }
     reviewed++;

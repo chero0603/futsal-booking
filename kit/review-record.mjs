@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { capture, commitStatus, fetchDefault, git, recordStatus, reviewTarget, stop } from "./command.mjs";
 import { agentReviewBlocker, agentReviewDescription } from "./gate.ts";
-import { reviewedCommit, reviewProblem, reviewVerdict, roundOf } from "./review-adapter.ts";
+import { reviewProblem, reviewsBefore, reviewVerdict, roundOf } from "./review-adapter.ts";
 import { sensitiveFiles, sensitiveSince } from "./review-security.mjs";
 import { loadConfig, repoName } from "./load-config.mjs";
 import { diffFingerprint } from "./review-fingerprint.mjs";
@@ -55,8 +55,6 @@ if (flag === "--carry") {
   for (let i = 0; i + 1 < fields.length; i += 2) {
     revisions.set(fields[i + 1], fields[i] === "D" ? base.out : head);
   }
-  const previous = reviews.findLast((c) => roundOf(c.body) === roundOf(latest.body) - 1)?.body ?? "";
-  const before = reviewedCommit(previous);
   const problem = reviewProblem(latest.body, {
     ...target,
     number,
@@ -67,8 +65,11 @@ if (flag === "--carry") {
       const source = git("cat-file", "blob", `${revisions.get(path)}:${path}`);
       return source.ok && Boolean(source.out.split("\n")[line - 1]?.trim());
     },
-    previous,
-    securityChanged: before ? sensitiveSince(sensitive, before) : sensitive,
+    previous: reviewsBefore(
+      reviews.map((c) => c.body),
+      roundOf(latest.body),
+    ),
+    securityChanged: (since) => (since ? sensitiveSince(sensitive, since) : sensitive),
     configured: Boolean(loadConfig().codeReview),
     codexAvailable: process.platform === "linux",
   });

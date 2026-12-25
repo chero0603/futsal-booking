@@ -580,7 +580,7 @@ test("2 回目の記録は、前の回に審査したコミットからの修正
   assert.match(wrong.stderr, new RegExp(`前の回に審査したコミットは ${reviewed} です`));
   const guard = second(bound);
   assert.ok(!guard.posted);
-  assert.match(guard.stderr, /前の回の後に kit\/gate\.ts が変わったので、セキュリティの合格を引き継げません/);
+  assert.match(guard.stderr, /合格した回の後に kit\/gate\.ts が変わったので、セキュリティの合格を引き継げません/);
 });
 
 test("名前に日本語や空白を含むファイルも、置いたディレクトリがセキュリティの審査の対象なら、審査を求める", (t) => {
@@ -591,7 +591,10 @@ test("名前に日本語や空白を含むファイルも、置いたディレ�
   assert.match(reviewInput(dir, ["9"]).stderr, /セキュリティの審査: 要る（.*kit\/新しい 関門\.ts/);
   const noted = join(base, "pr-9-blocking.md");
   writeFileSync(noted, "なし\n");
-  assert.match(reviewInput(dir, ["9", reviewed, noted]).stderr, /やり直す（修正が kit\/新しい 関門\.ts を変えた）/);
+  assert.match(
+    reviewInput(dir, ["9", reviewed, noted]).stderr,
+    /やり直す（合格した審査が見ていない変更: kit\/新しい 関門\.ts）/,
+  );
 });
 
 test("合格の引き継ぎは、前のコミットの記録を読めないか、審査した後に PR の差分が変わっていれば、記録せずに止まる", (t) => {

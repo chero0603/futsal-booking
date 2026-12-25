@@ -319,7 +319,7 @@ test("審査の入力: worktree の 2 回目は、作業ツリーの外（scratc
   assert.equal(readFileSync(blocking, "utf8"), "## 止める指摘\n\n- fix.txt:1 完了条件 1 のテストが無い\n", "写さない");
 });
 
-test("審査の入力: 2 回目は、修正がセキュリティの審査の対象のファイルを変えたときだけ、セキュリティの審査のやり直しを求める", (t) => {
+test("審査の入力: 2 回目からは、合格した回の後にセキュリティの審査の対象のファイルが変わったときと、合格した回が無いときに、セキュリティの審査のやり直しを求める", (t) => {
   const { base, origin, worktree, cleanup } = repoWithWorktree();
   t.after(cleanup);
   git(worktree, "switch", "-q", "-c", "chore/9-sample");
@@ -327,14 +327,22 @@ test("審査の入力: 2 回目は、修正がセキュリティの審査の対�
   const reviewed = commit(worktree, { "kit.config.json": `${config}\n`, "a.txt": "1 回目に審査した変更\n" });
   const noted = join(mkdtempSync(join(base, "scratch-")), "pr-9-blocking.md");
   writeFileSync(noted, "なし\n");
-  const second = (headRefOid: string) => {
-    const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9" };
+  const comment = (round: number, ...lines: string[]) => ({
+    author: { login: "reviewer" },
+    body: [`## 審査の結果（${round} 回目）`, "要件 不合格", ...lines].join("\n"),
+  });
+  const passed = comment(1, "セキュリティ 合格 pr-9.diff 2件", `審査したコミット ${reviewed}`);
+  const second = (headRefOid: string, comments = [passed]) => {
+    const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
     const r = runWithPr(worktree, pr, INPUT, "9", reviewed, noted);
     assert.equal(r.status, 0, r.stderr);
     return r.stderr;
   };
   const other = second(commit(worktree, { "a.txt": "指摘を直した変更\n" }));
-  assert.match(other, /前の回に合格していれば、要らない/);
+  assert.match(other, /セキュリティの合格の引き継ぎ: できるので、やり直さない/);
+  const failed = comment(1, "セキュリティ 不合格", `審査したコミット ${reviewed}`);
+  for (const comments of [[failed], []])
+    assert.match(second(git(worktree, "rev-parse", "HEAD"), comments), /できないので、やり直す（.*kit\.config\.json）/);
 
   // 取り込んだだけの main の変更は、この PR の修正ではない（PR も変えたファイルなら、混ざった結果を見る）
   const github = mkdtempSync(join(base, "github-"));
@@ -343,10 +351,10 @@ test("審査の入力: 2 回目は、修正がセキュリティの審査の対�
   publish(github, "main");
   git(worktree, "fetch", "-q", "origin");
   git(worktree, "merge", "-q", "--no-edit", "origin/main");
-  assert.match(second(git(worktree, "rev-parse", "HEAD")), /前の回に合格していれば、要らない/);
+  assert.match(second(git(worktree, "rev-parse", "HEAD")), /できるので、やり直さない/);
 
   const guard = second(commit(worktree, { "kit.config.json": `${config}\n\n` }));
-  assert.match(guard, /前の回に合格していても、やり直す（修正が kit\.config\.json を変えた）/);
+  assert.match(guard, /できないので、やり直す（合格した審査が見ていない変更: kit\.config\.json）/);
 });
 
 test("審査の入力: 自分の審査が 2 回済んだ PR では、3 回目を始めずに人の判断を求める。人が決めたとき（--continue）だけ続ける", (t) => {

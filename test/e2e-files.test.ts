@@ -66,11 +66,25 @@ test("ファイルを名指しすると、それだけを、決まった順に�
     "05-mypage.mjs",
     "24-booking.mjs",
   ]);
-  assert.deepEqual(selectFiles(all, ["11-guide.mjs", "09-leaks.mjs", "24-booking.mjs"], undefined), [
-    "24-booking.mjs",
-    "09-leaks.mjs",
-    "11-guide.mjs",
-  ]);
+  assert.deepEqual(selectFiles(all, ["11-guide.mjs", "24-booking.mjs"], undefined), ["24-booking.mjs", "11-guide.mjs"]);
+});
+
+test("情報もれの確かめを名指しすると、全部を流す（それまでに流した項目のログを見るので、それだけでは確かめられない）", () => {
+  assert.deepEqual(selectFiles(all, ["e2e/09-leaks.mjs"], undefined), selectFiles(all, [], undefined));
+});
+
+test("分けて流しても、組の中の順は、全部を流すときと同じ", () => {
+  const order = selectFiles(all, [], undefined);
+  for (const total of [2, 3, 4, 7]) {
+    for (let i = 1; i <= total; i++) {
+      const files = selectFiles(all, [], `${i}/${total}`);
+      assert.deepEqual(
+        files,
+        order.filter((name) => files.includes(name)),
+        `${i}/${total}`,
+      );
+    }
+  }
 });
 
 test("無いファイルや、項目でないファイル、読めない組の番号は、流さずに誤りにする（0 件で合格にしない）", () => {

@@ -19,7 +19,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { capture, fetchDefault, reviewTarget, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
-import { MAX_ROUNDS, reviewedCommit, reviewedLine, reviewPlan, reviewVerdict, roundOf } from "./review-adapter.ts";
+import {
+  MAX_ROUNDS,
+  passedReview,
+  reviewedCommit,
+  reviewedLine,
+  reviewPlan,
+  reviewsBefore,
+  reviewVerdict,
+  roundOf,
+} from "./review-adapter.ts";
 import { diffFingerprint } from "./review-fingerprint.mjs";
 import { changedFiles, reviewConfigs, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
 import { runRegression } from "./run-regression.mjs";
@@ -57,6 +66,8 @@ const primary = fetchDefault();
 const pr = reviewTarget(number, primary);
 const head = pr.headRefOid;
 const reviews = (pr.comments ?? []).filter((c) => roundOf(c.body));
+/** セキュリティの審査に最後に合格したコミット。無ければ null */
+let secured = null;
 if (reviews.length) {
   const me = capture("gh", "api", "user", "--jq", ".login");
   if (!me.ok || !me.out) stop(`審査の回数を確かめられませんでした（${me.err}）。`);
@@ -66,6 +77,7 @@ if (reviews.length) {
   const before = reviewedCommit(mine.at(-1) ?? "");
   if (since && before && !before.startsWith(since))
     stop(`前の回に審査したコミットは ${before} です（${since} ではありません）。`);
+  secured = reviewedCommit(passedReview("セキュリティ", number, reviewsBefore(mine, rounds + 1)) ?? "");
   if (rounds >= MAX_ROUNDS && !continued)
     stop(
       `この PR は ${rounds} 回審査しました。${rounds + 1} 回目は始めません。残った指摘と、直す・分ける・見送るの案を PR にコメントして、人の判断を待ってください（ほかの Issue は進めてよい）。人が審査を続けると決めたときだけ、最後に --continue を付けてください。`,
@@ -139,11 +151,11 @@ console.error(
     : "セキュリティの審査: 要らない",
 );
 if (since && sensitive.length) {
-  const again = sensitiveSince(sensitive, since);
+  const again = secured ? sensitiveSince(sensitive, secured) : sensitive;
   console.error(
     again.length
-      ? `2 回目のセキュリティの審査: 前の回に合格していても、やり直す（修正が ${again.slice(0, 3).join("、")} を変えた）`
-      : "2 回目のセキュリティの審査: 前の回に合格していれば、要らない（修正が対象のファイルを変えていない）",
+      ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更: ${again.slice(0, 3).join("、")}）`
+      : "セキュリティの合格の引き継ぎ: できるので、やり直さない（合格した回の後に、対象のファイルは変わっていない）",
   );
 }
 const fingerprint = diffFingerprint(`origin/${primary}`, head);
