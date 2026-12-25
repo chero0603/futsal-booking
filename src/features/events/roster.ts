@@ -68,8 +68,8 @@ export const peopleOf = async (c: C, o: OpenedFacility, event: Event, now: Date)
 
 /** この施設のイベントが空くことを、待っている全員に知らせる文 */
 export const openedOf = (c: C, { tenant, facility }: OpenedFacility, event: Event, now: Date) => {
-  const isPublic = facility.publishedAt !== null;
-  return openedNotice(c, { name: tenant.name, phone: facility.phone, isPublic }, event, now);
+  const slug = facility.publishedAt && facility.slug;
+  return openedNotice(c, { name: tenant.name, phone: facility.phone, slug }, event, now);
 };
 
 /** URL の申し込みを開いて、run に進む。ほかの施設やイベントの申し込みと、無い申し込みは 404 */
@@ -129,8 +129,8 @@ async function cancel(
   if (!chosen) return cancelPage(c, o, { event, entry }, FEE_CHANGED);
 
   const { fee, detail } = chosen;
-  const what = `${event.name}（${countsText(event, o.facility.kinds, entry.counts)}）`;
-  const place = { facility: o.tenant.name, phone: o.facility.phone, event: what };
+  const what = { event: event.name, entered: `${event.name}（${countsText(event, o.facility.kinds, entry.counts)}）` };
+  const place = { facility: o.tenant.name, phone: o.facility.phone, ...what };
   const mail = entry.email
     ? canceledMail(c.env.config, { ...place, to: entry.email }, entry, { fee, by: "facility" })
     : null;

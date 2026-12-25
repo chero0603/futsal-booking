@@ -4,6 +4,7 @@ import type { z } from "zod";
 import type { AppConfig, Secrets } from "../src/config.ts";
 import { judge, judgeAll, type Limit, type Verdict } from "../src/domain/throttle.ts";
 import type { Member } from "../src/domain/member.ts";
+import type { Sender } from "../src/infra/notification-outbox.ts";
 import type { Connect } from "../src/infra/smtp.ts";
 import { env } from "./env.ts";
 
@@ -16,6 +17,7 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   privacyUrl: undefined,
   supportUrl: undefined,
   mail: { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" },
+  push: "off",
   turnstileSiteKey: undefined,
   providers: { line: true, google: true },
   ...over,
@@ -47,6 +49,12 @@ export const member = (over: Partial<Member> = {}): Member => ({
 
 /** SMTP 以外の送信方法のテストで、メール送信に渡すソケットの関数（使われたら失敗させる） */
 export const unusedConnect: Connect = () => assert.fail("SMTP 以外の送信方法ではソケットを開かない");
+
+/** 送信待ちのメールを mail で送り、スマホの通知は送らない（通知は test/push-db.test.ts） */
+export const mailOnly = (mail: Sender["mail"]): Sender => ({
+  mail,
+  push: async () => ({ gone: [], isRefused: false }),
+});
 
 /** 2026-12-11 09:00（日本時間） */
 export const T0 = Date.parse("2026-12-11T00:00:00Z");

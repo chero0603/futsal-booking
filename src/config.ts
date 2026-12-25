@@ -45,6 +45,8 @@ export type AppConfig = {
   /** お問い合わせ先（https: のページか mailto:）。無ければ、お問い合わせの案内を出さない */
   supportUrl: string | undefined;
   mail: MailSettings;
+  /** スマホの通知の送り方。expo は Expo に頼み、console は送らずにログに出すだけ（MailSettings の console と同じときだけ） */
+  push: "off" | "expo" | "console";
   /** Turnstile のサイトキー（秘密鍵もあるときだけ。無ければ Turnstile を使わない） */
   turnstileSiteKey: string | undefined;
   /** 設定済みのログイン方法 */
@@ -108,6 +110,8 @@ const envSchema = z.object({
   SMTP_PORT: text,
   SMTP_USER: text,
   SMTP_PASSWORD: text,
+  // 空や未知の値なら、スマホの通知を使わない
+  PUSH_TRANSPORT: z.enum(["expo", "console", "off"]).catch("off"),
   TURNSTILE_SITE_KEY: text,
   TURNSTILE_SECRET_KEY: text,
   TERMS_URL: text,
@@ -196,6 +200,7 @@ export function loadBindings({ DB, ICONS, IMAGES, METRICS, ...vars }: Env, req?:
       privacyUrl: webUrl(e.PRIVACY_URL),
       supportUrl: supportUrl(e.SUPPORT_URL),
       mail: mailSettings(e),
+      push: e.PUSH_TRANSPORT === "console" && !isLocalBaseUrl(e.BASE_URL) ? "off" : e.PUSH_TRANSPORT,
       turnstileSiteKey: turnstile ? e.TURNSTILE_SITE_KEY : undefined,
       providers: { line: Boolean(line), google: Boolean(google) },
     },

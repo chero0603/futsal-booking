@@ -33,7 +33,7 @@ const targetRow = z
   })
   .transform(({ name, type, people, ...row }) => ({
     ...row,
-    what: type && people ? { event: enteredText({ name, type, people }) } : { court: name },
+    what: type && people ? { event: name, entered: enteredText({ name, type, people }) } : { court: name },
   }));
 type Target = z.infer<typeof targetRow>;
 

@@ -145,6 +145,7 @@ create table "mailOutbox" (
   "to" text not null,
   "subject" text not null,
   "text" text not null,
+  "push" text, -- いっしょに、会員のスマホの通知でも知らせる内容（JSON。src/domain/push.ts）。知らせないメールなら null
   "attempts" integer not null, -- 送ろうとした回数
   "unsure" integer not null default 0, -- 1 なら、届いたか分からない（送っている間も 1 にし、届かなかったと分かれば 0 に戻す）
   "state" text not null, -- ready は送ってよい、prepared は操作が終わるのを待っている、recalled は前の日のお知らせをやめた（0005_booking.sql）

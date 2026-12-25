@@ -31,8 +31,10 @@ test("Worker が受け取る環境変数は、すべて見本（dev.vars.example
   );
 });
 
-test("本番の初期設定は SMTP の 465 番で送る", () => {
+test("本番の初期設定は、メールを SMTP の 465 番で送り、スマホの通知は送らない", () => {
   const settings = read("../wrangler.jsonc");
   assert.match(settings, /^\s*"MAIL_TRANSPORT":\s*"smtp"/m);
   assert.match(settings, /^\s*"SMTP_PORT":\s*"465"/m);
+  // 手元の設定（dev.vars）に PUSH_TRANSPORT の行が無いときも、この値になる
+  assert.match(settings, /^\s*"PUSH_TRANSPORT":\s*""/m);
 });

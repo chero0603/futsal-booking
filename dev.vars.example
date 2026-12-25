@@ -31,6 +31,10 @@ SES_SECRET_ACCESS_KEY=
 # SMTP_USER=
 # SMTP_PASSWORD=
 
+# スマホの通知
+#   console = 送らずにターミナルへ出す / expo = 実機に送る（docs/app.md「Android で通知を受け取る」）/ 空 = 送らない
+PUSH_TRANSPORT=console
+
 # Cloudflare Turnstile（両方空ならボット確認を省く）
 TURNSTILE_SITE_KEY=
 TURNSTILE_SECRET_KEY=

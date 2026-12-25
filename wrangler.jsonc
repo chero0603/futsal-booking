@@ -7,7 +7,8 @@
   "observability": { "enabled": true },
   // ブラウザ用スクリプト（*.client.js）は文字列として取り込み、Worker から配信する
   "rules": [{ "type": "Text", "globs": ["**/*.client.js"], "fallthrough": false }],
-  // 1分ごとに送信待ちのメールを送り（18時からは前の日のお知らせも。docs/booking.md）、期限切れの記録を毎日3:23 JSTに消す（cron は UTC）
+  // 1分ごとに送信待ちのメールとスマホの通知を送り（18時からは前の日のお知らせも。docs/booking.md）、期限切れの記録を毎日3:23 JSTに
+  // 消す（cron は UTC）
   "triggers": { "crons": ["* * * * *", "23 18 * * *"] },
   "d1_databases": [
     {
@@ -36,6 +37,8 @@
     // 契約先の SMTP ホスト名を指定する（ユーザーとパスワードは秘密として登録する。docs/production.md「本番環境に出す」）
     "SMTP_HOST": "",
     "SMTP_PORT": "465",
+    // スマホの通知。空なら送らない。アプリを公開したら expo にする（docs/production.md「本番環境に出す」）
+    "PUSH_TRANSPORT": "",
     "TURNSTILE_SITE_KEY": "",
     // ログイン画面からリンクする利用規約・プライバシーポリシー
     "TERMS_URL": "",
