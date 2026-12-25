@@ -72,8 +72,8 @@ export type Env = {
   ICONS: R2Bucket;
   /** 画像の変換（Cloudflare Images） */
   IMAGES: ImagesBinding;
-  /** 確認コードの送信と照合の匿名集計（Workers Analytics Engine）。無ければ数えない */
-  METRICS?: AnalyticsEngineDataset | undefined;
+  /** 確認コードの送信と照合の匿名集計（Workers Analytics Engine） */
+  METRICS: AnalyticsEngineDataset;
 };
 /** 入口から合成（src/app.ts の handle）に渡す値（割り当てと、検査済みの設定と秘密）。Hono には渡さない */
 export type Bindings = Env & { config: AppConfig; secrets: Secrets };

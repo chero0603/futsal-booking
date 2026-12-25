@@ -8,15 +8,17 @@ const unused = () => {
   throw new Error("loadBindings は D1 を使わない");
 };
 const DB: D1Database = { prepare: unused, batch: unused, exec: unused, withSession: unused, dump: unused };
-// R2 と Images も受け取って渡すだけ（何も呼ばない）
+// R2 と Images と Analytics Engine も受け取って渡すだけ（何も呼ばない）
 const ICONS = z.custom<R2Bucket>().parse({});
 const IMAGES = z.custom<ImagesBinding>().parse({});
+const METRICS = z.custom<AnalyticsEngineDataset>().parse({});
 
 const PROD = "https://member.example.jp";
 const REQUIRED = {
   DB,
   ICONS,
   IMAGES,
+  METRICS,
   APP_NAME: "テスト会員",
   BASE_URL: PROD,
   BETTER_AUTH_SECRET: "auth-secret-value",

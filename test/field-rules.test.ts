@@ -5,14 +5,14 @@ import { readFileSync } from "node:fs";
 import { decision as test } from "./decision.ts";
 import { runInNewContext } from "node:vm";
 import { z } from "zod";
-import { type FieldRule, fieldError, normalizeField } from "../src/domain/fields.ts";
+import { type FieldRule, fieldError, MAX_LENGTH, normalizeField } from "../src/domain/fields.ts";
 
 const source = readFileSync(new URL("../src/client/field-rules.client.js", import.meta.url), "utf8");
 const sandbox: Record<string, unknown> = {};
 runInNewContext(source, sandbox);
 const clientSchema = z.object({
   normalizeField: z.custom<(rule: FieldRule, value: string) => string>((v) => typeof v === "function"),
-  fieldError: z.custom<(rule: FieldRule, label: string, value: string) => string | null>(
+  fieldError: z.custom<(rule: FieldRule, label: string, value: string, max: number) => string | null>(
     (v) => typeof v === "function",
   ),
 });
@@ -44,7 +44,16 @@ const INPUTS: Record<FieldRule, [label: string, values: string[]]> = {
   ],
   email: [
     "メールアドレス",
-    ["", " Taro@Example.COM ", "ｔａｒｏ＠ｅｘａｍｐｌｅ．ｃｏｍ", "taro@example", "a b@example.com", "@example.com"],
+    [
+      "",
+      " Taro@Example.COM ",
+      "ｔａｒｏ＠ｅｘａｍｐｌｅ．ｃｏｍ",
+      "taro@example",
+      "a b@example.com",
+      "@example.com",
+      `${"a".repeat(242)}@example.com`,
+      `${"a".repeat(243)}@example.com`,
+    ],
   ],
   phone: [
     "携帯電話番号",
@@ -70,7 +79,8 @@ test("画面とサーバーで、整形と誤りの文が同じになる", () =>
     const [label, values] = INPUTS[rule];
     for (const value of values) {
       assert.equal(client.normalizeField(rule, value), normalizeField(rule, value), `${rule}: ${value} の整形`);
-      assert.equal(client.fieldError(rule, label, value), fieldError(rule, label, value), `${rule}: ${value} の検査`);
+      const message = client.fieldError(rule, label, value, MAX_LENGTH);
+      assert.equal(message, fieldError(rule, label, value), `${rule}: ${value} の検査`);
     }
   }
 });
@@ -80,8 +90,8 @@ test("Intl.Segmenter がないブラウザーでも既存の入力補助と名�
   runInNewContext(source, old);
   const rules = clientSchema.parse(old["memberAuthFields"]);
   assert.equal(rules.normalizeField("phone", "０９０-１２３４-５６７８"), "09012345678");
-  assert.ok(rules.fieldError("email", "メール", "a"));
-  assert.ok(rules.fieldError("username", "名前", "<猫>"));
+  assert.ok(rules.fieldError("email", "メール", "a", MAX_LENGTH));
+  assert.ok(rules.fieldError("username", "名前", "<猫>", MAX_LENGTH));
 });
 
 // 文字データが古いブラウザーには、新しく追加された文字（例: Unicode 15 の「𛄲」U+1B132）が未割り当てに見え、
@@ -89,7 +99,7 @@ test("Intl.Segmenter がないブラウザーでも既存の入力補助と名�
 // 新しい文字と同じ扱いになる。画面がサーバーより厳しくならないよう、これらは送信時にサーバーが決める（Issue #208 の補足）
 test("ブラウザーが知らない文字だけの名前と文字数は、画面では拒否せず送信時にサーバーが決める", () => {
   for (const value of ["\u0378", "😀".repeat(31), "猫".repeat(30) + "\u0378", "क्ष".repeat(31)]) {
-    assert.equal(client.fieldError("username", "名前", value), null, value);
+    assert.equal(client.fieldError("username", "名前", value, MAX_LENGTH), null, value);
     assert.ok(fieldError("username", "名前", value), value);
   }
 });

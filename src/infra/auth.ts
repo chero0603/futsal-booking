@@ -1,5 +1,5 @@
 // 認証設定（Better Auth）。リクエストごとに作る。
-import { createLogger } from "./log.ts";
+import type { Logger } from "./log.ts";
 import { connect } from "cloudflare:sockets";
 import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx, isAPIError } from "better-auth/api";
@@ -10,18 +10,18 @@ import { regionLabel } from "../domain/area.ts";
 import { randomToken, sha256 } from "../domain/hash.ts";
 import { memberChangedMail, newDeviceMail, otpMail, type Mail } from "../domain/mail.ts";
 import { canUseEmailLogin, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
-import { deviceCookieName, FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
+import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
 import { signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
-import { CODE_RULES, commonOptions, createBetterAuth, passkeyPlugin } from "./auth-common.ts";
+import { CODE_RULES, commonOptions, createBetterAuth, mailQueues, passkeyPlugin } from "./auth-common.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
 import { userStore } from "./db/users.ts";
-import { type Notices, notificationQueue, pendingMailSender, preparedNotices } from "./notification-outbox.ts";
+import { type Notices, preparedNotices } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
 import { DISABLED_PATHS } from "./disabled-paths.ts";
 import { iconStore } from "./icons.ts";
-import { sendCodeMail, sendMail } from "./mail.ts";
+import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
 import { appTables } from "./schema.ts";
 import { signUpCompletion } from "./signup-completion.ts";
@@ -122,13 +122,7 @@ function authHooks(
       const cookieName = deviceCookieName(config);
       let deviceId = ctx.getCookie(cookieName);
       if (!deviceId || !/^[A-Za-z0-9_-]{32,64}$/.test(deviceId)) deviceId = randomToken();
-      ctx.setCookie(cookieName, deviceId, {
-        httpOnly: true,
-        secure: config.secure,
-        sameSite: "lax",
-        path: "/",
-        maxAge: 400 * DAY,
-      });
+      ctx.setCookie(cookieName, deviceId, cookieOptions(config, 400 * DAY));
 
       const hash = await sha256(deviceId);
       const label = deviceLabel(ctx.headers?.get("user-agent"));
@@ -190,13 +184,11 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
 export function createAuth(
   { DB, ICONS, IMAGES, config, secrets }: Omit<Bindings, "METRICS">,
   executionCtx: Pick<ExecutionContext, "waitUntil">,
-  log = createLogger("http"),
+  log: Logger,
   cf?: unknown,
 ) {
-  const send = (mail: Mail) => sendMail(config, secrets, mail, connect);
-  const waitUntil = (task: Promise<unknown>) => executionCtx.waitUntil(task);
-  const queueMail = notificationQueue(DB, send, waitUntil, log);
-  const notices = preparedNotices(DB, pendingMailSender(DB, send, waitUntil, log));
+  const { queueMail, sendQueuedMails } = mailQueues({ DB, config, secrets }, executionCtx, log);
+  const notices = preparedNotices(DB, sendQueuedMails);
   const sending: Promise<void>[] = [];
 
   const auth = createBetterAuth({

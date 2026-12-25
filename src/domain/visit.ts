@@ -5,7 +5,7 @@ import { yen } from "./court-rate.ts";
 import { dateOf } from "./jst.ts";
 
 /** 受付の操作。free は、キャンセル料を 0 円にして「来なかった」にする。booked は、受付の前に戻す */
-export const VISITS = ["arrived", "noShow", "free", "booked"] as const;
+const VISITS = ["arrived", "noShow", "free", "booked"] as const;
 export type Visit = (typeof VISITS)[number];
 
 type Booking = {

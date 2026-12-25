@@ -2,7 +2,7 @@
 // 欄ごとに ラベル・「必須」・ヒント・誤りの文・入力 の順に並べ、ヒントと誤りの文は aria-describedby で欄に結ぶ。
 // 画面では /assets/form.js が欄を離れたときに同じ規則で整形して確かめる（src/domain/fields.ts、src/client/field-rules.client.js）
 import { html } from "hono/html";
-import type { ErrorHelp, FieldError, FieldSpec } from "../fields.ts";
+import { type ErrorHelp, type FieldError, type FieldSpec, PRICE } from "../fields.ts";
 import type { Html } from "./layout.ts";
 
 const helpLink = (help: ErrorHelp) => html`${help.text}<a href="${help.href}">${help.label}</a>`;
@@ -118,8 +118,7 @@ export const checkField = (v: { id: string; label: string; checked: boolean }): 
 export const priceFields = (
   v: Filled & { kinds: { id: string; name: string }[]; label: string; missing: string },
 ): Html => {
-  const amountField = (id: string, label: string) =>
-    lineField({ ...valueOf(v, id), label, inputmode: "numeric", maxlength: 9, unit: "円" });
+  const amountField = (id: string, label: string) => lineField({ ...valueOf(v, id), ...PRICE, label });
   return html`${v.kinds.map(({ id, name }) =>
     groupField({
       id: `price-${id}`,
@@ -129,6 +128,15 @@ export const priceFields = (
   )}
 <p class="hint">メンバーの欄が空なら、ビジターと同じ金額にします。どちらも入れなかった種類は、${v.missing}</p>`;
 };
+
+/** さがす欄（q）と、そのボタン */
+export const searchField = (v: {
+  label: string;
+  value: string;
+  maxlength: number;
+}) => html`<label for="q">${v.label}</label>
+<div><input type="text" id="q" name="q" value="${v.value}" maxlength="${v.maxlength}" enterkeyhint="search" autocomplete="off">
+<button type="submit" class="btn">さがす</button></div>`;
 
 /** 当サービスの確認コードを通したアドレスは送信欄にしない */
 export const verifiedEmailField = (email: string) =>

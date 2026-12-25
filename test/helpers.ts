@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import type { z } from "zod";
 import type { AppConfig } from "../src/config.ts";
-import { judge, judgeAll, type Limit, type ThrottleRow, type Verdict } from "../src/domain/throttle.ts";
+import { judge, judgeAll, type Limit, type Verdict } from "../src/domain/throttle.ts";
 import type { Member } from "../src/domain/member.ts";
 import type { Connect } from "../src/infra/smtp.ts";
 import { env } from "./env.ts";
@@ -24,10 +24,8 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
 /** 任意の項目（お名前・電話番号）も登録した、確認済みのメールアドレスの会員 */
 export const member = (over: Partial<Member> = {}): Member => ({
   id: "u1",
-  name: "山田 太郎",
   email: "taro@example.jp",
   emailVerified: true,
-  createdAt: new Date("2026-01-01T00:00:00Z"),
   phoneNumber: "09011112222",
   familyName: "山田",
   givenName: "太郎",
@@ -70,7 +68,7 @@ export function inEachTimeZone<T>(run: () => T): [string, T][] {
  * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（最初に送ってから窓の長さがたっていれば数え直す）
  */
 export function memoryThrottle() {
-  const rows = new Map<string, ThrottleRow>();
+  const rows = new Map<string, Parameters<typeof judge>[0]>();
   const check = (key: string, limit: Limit) => judge(rows.get(key) ?? null, limit, Date.now());
   return {
     async take(checks: readonly { key: string; limit: Limit }[]): Promise<Verdict> {

@@ -184,7 +184,7 @@ ${v.mailEnabled ? html`<a class="btn btn-small" href="/email/change">変更</a>`
 </section>`;
 }
 
-export type AreaView = {
+type AreaView = {
   error: string | undefined;
   notice: string | null;
   /** いまの地域（例: 東京都江東区）。登録していなければ undefined */

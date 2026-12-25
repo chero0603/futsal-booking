@@ -2,17 +2,16 @@
 // 確かめた情報を 1 時間だけ D1 に置き、それを指す Cookie を渡す。Cookie の値は推測できない乱数で、D1 にはそのハッシュだけを置く。
 // 始めるのはメールのコードでのログイン（src/features/login/email.ts）と、LINE・Google のコールバック（src/infra/social-signup.ts）。
 // 続きは新規登録の画面（src/features/signup）
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { randomToken, sha256 } from "../domain/hash.ts";
-import { SIGNUP_COOKIE_MAX_AGE_SEC, type SignUpData, signUpCookieName, signUpExpiresAt } from "../domain/signup.ts";
+import { getCookie, setCookie } from "hono/cookie";
+import { sha256 } from "../domain/hash.ts";
+import { cookieOptions } from "../domain/session.ts";
+import { SIGNUP_COOKIE_MAX_AGE_SEC, type SignUpData, signUpCookieName } from "../domain/signup.ts";
+import { clearCookie } from "./code-cookies.ts";
 import type { C } from "./context.ts";
-import { cookieOptions } from "./cookies.ts";
 
 /** 登録の途中の情報を作り、それを指す Cookie を渡す */
 export async function startSignUp(c: C, data: SignUpData) {
-  const token = randomToken();
-  const now = new Date();
-  await c.var.store.signUps.start(await sha256(token), data, now, signUpExpiresAt(now));
+  const token = await c.var.store.signUps.start(data);
   setCookie(c, signUpCookieName(c.env.config), token, cookieOptions(c.env.config, SIGNUP_COOKIE_MAX_AGE_SEC));
 }
 
@@ -58,7 +57,7 @@ export async function guestEmail(c: C) {
 export const saveSignUp = (c: C, tokenHash: string, data: SignUpData) =>
   c.var.store.signUps.save(tokenHash, data, new Date());
 
-const forgetCookie = (c: C) => deleteCookie(c, signUpCookieName(c.env.config), cookieOptions(c.env.config));
+const forgetCookie = (c: C) => clearCookie(c, signUpCookieName(c.env.config));
 
 /** 登録の途中の情報と Cookie を消す（取り消し）。登録を完了する処理が先に受け付けていれば、どちらも残して false */
 export async function cancelSignUp(c: C, tokenHash: string, draftIcon?: string): Promise<boolean> {

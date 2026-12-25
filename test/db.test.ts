@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
+import { sha256 } from "../src/domain/hash.ts";
 import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { passkeyStore, sessionStore } from "../src/infra/db/credentials.ts";
@@ -235,11 +236,9 @@ test("毎日の掃除: 期限が切れた記録だけを消す", async (t) => {
         `INSERT INTO "${table}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?1, ?1, '', ?2, ?2, ?2)`,
       ).run(id, expires);
   }
-  const throttle = db.prepare(
-    'INSERT INTO "throttle" ("id", "key", "count", "windowStart", "lastAt") VALUES (?, ?, 1, 0, ?)',
-  );
-  throttle.run("old", "a", T0 - 2 * DAY - 1);
-  throttle.run("now", "b", T0 - 2 * DAY);
+  const throttle = db.prepare('INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt") VALUES (?, 1, 0, ?)');
+  throttle.run("old", T0 - 2 * DAY - 1);
+  throttle.run("now", T0 - 2 * DAY);
   const rate = db.prepare('INSERT INTO "rateLimit" ("id", "key", "count", "lastRequest") VALUES (?, ?, 1, ?)');
   rate.run("old", "a", T0 - DAY - 1);
   rate.run("now", "b", T0 - DAY);
@@ -249,9 +248,10 @@ test("毎日の掃除: 期限が切れた記録だけを消す", async (t) => {
   // どの表からいくつ消したかをログで見分けられるよう、期限の切れたセッションだけ 1 つ多くする
   addSession(d1, "older", "u2", -DAY);
   await cleanup(binding);
-  for (const table of [...sessions, ...codes, "throttle", "rateLimit"]) {
+  for (const table of [...sessions, ...codes, "rateLimit"]) {
     assert.deepEqual(rows(table, "id"), [["now"]], table);
   }
+  assert.deepEqual(rows("throttle", "key"), [["now"]]);
   assert.deepEqual(rows("knownDevice", "label"), [["now"]]);
   assert.equal(rows("user", "id").length, 2);
   assert.equal(log.mock.callCount(), 0);
@@ -349,34 +349,37 @@ test("回数制限: 加算されず、判定でも理由が分からなければ
 });
 
 const DATA = { email: "taro@example.jp" };
+const HOUR = 60 * 60 * 1000;
+/** 登録の途中を now に始め、置いた情報を引くハッシュを返す */
+const started = async (signUps: ReturnType<typeof signUpStore>, now: Date) => sha256(await signUps.start(DATA, now));
 
 test("新規登録の途中の情報: 置いた中身を読み、書き換えても期限は変わらない。ハッシュが違えば見つからない", async () => {
   const { binding, rows } = members();
   const signUps = signUpStore(binding);
-  const expiresAt = new Date(T0 + DAY);
-  await signUps.start("h1", DATA, NOW, expiresAt);
+  const expiresAt = new Date(T0 + HOUR);
+  const h1 = await started(signUps, NOW);
   const columns = ["identifier", "expiresAt", "createdAt", "updatedAt"];
-  assert.deepEqual(rows("verification", ...columns), [["signup:h1", at(DAY), at(0), at(0)]]);
-  assert.deepEqual(await signUps.find("h1"), { claimed: false, done: false, data: DATA, expiresAt });
+  assert.deepEqual(rows("verification", ...columns), [[`signup:${h1}`, at(HOUR), at(0), at(0)]]);
+  assert.deepEqual(await signUps.find(h1), { claimed: false, done: false, data: DATA, expiresAt });
   assert.equal(await signUps.find("h2"), null);
-  await signUps.start("h2", DATA, NOW, expiresAt);
+  const h2 = await started(signUps, NOW);
   const changed = { email: "jiro@example.jp" };
-  await signUps.save("h1", changed, new Date(T0 + 1000));
-  assert.deepEqual((await signUps.find("h1"))?.data, changed);
-  assert.deepEqual((await signUps.find("h2"))?.data, DATA);
+  await signUps.save(h1, changed, new Date(T0 + 1000));
+  assert.deepEqual((await signUps.find(h1))?.data, changed);
+  assert.deepEqual((await signUps.find(h2))?.data, DATA);
   assert.deepEqual(rows("verification", ...columns), [
-    ["signup:h1", at(DAY), at(0), at(1000)],
-    ["signup:h2", at(DAY), at(0), at(0)],
+    [`signup:${h1}`, at(HOUR), at(0), at(1000)],
+    [`signup:${h2}`, at(HOUR), at(0), at(0)],
   ]);
 });
 
 test("新規登録の途中の情報: 壊れた中身は null にする", async () => {
   const { binding, db } = members();
   const signUps = signUpStore(binding);
-  await signUps.start("h1", DATA, NOW, new Date(T0 + DAY));
+  const h1 = await started(signUps, NOW);
   for (const value of ["{", '{"email":1}']) {
     db.prepare('UPDATE "verification" SET "value" = ?').run(value);
-    assert.equal((await signUps.find("h1"))?.data, null, value);
+    assert.equal((await signUps.find(h1))?.data, null, value);
   }
 });
 
@@ -385,39 +388,37 @@ test("新規登録を受け取る: 期限内の 1 回だけ。受け取ると中
   const signUps = signUpStore(binding);
   // 期限は D1 の時計で比べるので、今を基準にする
   const start = new Date();
-  const expiresAt = new Date(start.getTime() + DAY);
-  const mark = new Date(start.getTime() + 2 * DAY);
-  await signUps.start("h1", DATA, start, expiresAt);
-  await signUps.start("h2", DATA, start, expiresAt);
-  await signUps.start("old", DATA, start, new Date(start.getTime() - 1000));
-  assert.equal(await signUps.claim("old", mark), "gone");
+  const expiresAt = new Date(start.getTime() + HOUR);
+  const mark = new Date(start.getTime() + DAY);
+  const [h1, h2] = [await started(signUps, start), await started(signUps, start)];
+  const old = await started(signUps, new Date(start.getTime() - HOUR - 1000));
+  assert.equal(await signUps.claim(old, mark), "gone");
   assert.equal(await signUps.claim("無い", mark), "gone");
-  assert.equal(await signUps.claim("h1", mark), "done");
-  assert.deepEqual(await signUps.find("h1"), { claimed: true, done: false, data: null, expiresAt: mark });
-  assert.deepEqual([await signUps.claim("h1", mark), await signUps.cancel("h1")], ["busy", "busy"]);
-  assert.equal((await signUps.find("h2"))?.claimed, false);
+  assert.equal(await signUps.claim(h1, mark), "done");
+  assert.deepEqual(await signUps.find(h1), { claimed: true, done: false, data: null, expiresAt: mark });
+  assert.deepEqual([await signUps.claim(h1, mark), await signUps.cancel(h1)], ["busy", "busy"]);
+  assert.equal((await signUps.find(h2))?.claimed, false);
 
   const changed = { email: "jiro@example.jp" };
-  await signUps.release("h1", changed, new Date(T0), expiresAt);
-  assert.deepEqual(await signUps.find("h1"), { claimed: false, done: false, data: changed, expiresAt });
-  assert.equal(rows("verification", "identifier", "updatedAt").find(([i]) => i === "signup:h1")?.[1], at(0));
-  assert.deepEqual([await signUps.cancel("h1"), await signUps.cancel("h1")], ["done", "gone"]);
-  assert.equal(await signUps.find("h1"), null);
-  assert.notEqual(await signUps.find("h2"), null);
+  await signUps.release(h1, changed, new Date(T0), expiresAt);
+  assert.deepEqual(await signUps.find(h1), { claimed: false, done: false, data: changed, expiresAt });
+  assert.equal(rows("verification", "identifier", "updatedAt").find(([i]) => i === `signup:${h1}`)?.[1], at(0));
+  assert.deepEqual([await signUps.cancel(h1), await signUps.cancel(h1)], ["done", "gone"]);
+  assert.equal(await signUps.find(h1), null);
+  assert.notEqual(await signUps.find(h2), null);
 });
 
 test("新規登録を受け取った印: 済んだら done にし、続けられなければ印だけを消す", async () => {
   const { binding, rows } = members();
   const signUps = signUpStore(binding);
-  const later = new Date(Date.now() + DAY);
-  for (const hash of ["h1", "h2"]) {
-    await signUps.start(hash, DATA, NOW, later);
-    assert.equal(await signUps.claim(hash, later), "done");
-  }
-  await signUps.finish("h1");
-  assert.deepEqual(await signUps.find("h1"), { claimed: true, done: true, data: null, expiresAt: later });
-  assert.equal((await signUps.find("h2"))?.done, false);
-  assert.equal(await signUps.cancel("h1"), "busy");
-  await signUps.discard("h2");
-  assert.deepEqual(rows("verification", "identifier"), [["signup-claimed:h1"]]);
+  const start = new Date();
+  const later = new Date(start.getTime() + DAY);
+  const [h1, h2] = [await started(signUps, start), await started(signUps, start)];
+  for (const hash of [h1, h2]) assert.equal(await signUps.claim(hash, later), "done");
+  await signUps.finish(h1);
+  assert.deepEqual(await signUps.find(h1), { claimed: true, done: true, data: null, expiresAt: later });
+  assert.equal((await signUps.find(h2))?.done, false);
+  assert.equal(await signUps.cancel(h1), "busy");
+  await signUps.discard(h2);
+  assert.deepEqual(rows("verification", "identifier"), [[`signup-claimed:${h1}`]]);
 });

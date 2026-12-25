@@ -17,6 +17,7 @@ import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
 import { guestOf, onVisitor, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
+import { FEE_CHANGED } from "../../http/ledger.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS } from "../../http/session.ts";
@@ -126,7 +127,6 @@ reservations.post(
 
 const CANCEL = `${RESERVATIONS}/:id/cancel`;
 const CANCELED = `${RESERVATIONS}?done=canceled`;
-const CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
 
 /** いまのキャンセル料を見せる。取り消し済みなら（二重に送られたとき、戻って開いたとき）、一覧へ移す */
 function cancelPage(c: C, booking: Own, now: Date, notice: string | null = null) {
@@ -173,7 +173,7 @@ reservations.post(
     const now = new Date();
     const { terms } = await sentValues(c);
     const check = checkCancel(booking, now, terms);
-    if (check.result !== "ok") return cancelPage(c, booking, now, CHANGED);
+    if (check.result !== "ok") return cancelPage(c, booking, now, FEE_CHANGED);
     const { fee } = check.charge;
     const { tenantId, eventId, facility, phone, what } = booking;
     const place = { facility, phone, ...(eventId === null ? { court: what } : { event: what }) };

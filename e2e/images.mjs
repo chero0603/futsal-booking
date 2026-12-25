@@ -133,6 +133,16 @@ export async function openEditor(browser, image, iconPathOf, A) {
   assert.equal(await iconPathOf(A), null);
   await slow.close();
 
+  // 先に読み込むスクリプトが読めなくても、JavaScript が無いときと同じく、選んだ画像をそのまま送れる
+  const partial = await context.newPage();
+  await partial.route(/\/assets\/form\.js/, (route) => route.abort());
+  await partial.goto(`${B}/mypage`);
+  await partial.click("#public-profile summary");
+  await partial.setInputFiles("#icon", { name: "stripes.png", mimeType: "image/png", buffer: Buffer.from(image) });
+  await partial.route("**/mypage/public-profile", (route) => route.abort());
+  await Promise.all([partial.waitForRequest("**/mypage/public-profile"), partial.click("button:has-text('保存')")]);
+  await partial.close();
+
   const page = await context.newPage();
   const problems = [];
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
@@ -143,6 +153,7 @@ export async function openEditor(browser, image, iconPathOf, A) {
   assert.ok(await page.locator("#public-profile button[type=submit]").isDisabled());
   const username = await page.inputValue("#username");
   await page.fill("#username", "取消");
+  assert.equal(await page.locator("#public-profile .counter").textContent(), "2 / 30");
   await page.click("#public-profile a");
   await page.click("#public-profile summary");
   assert.equal(await page.inputValue("#username"), username);

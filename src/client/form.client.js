@@ -18,7 +18,7 @@
     input.closest(".field")?.classList.toggle("field-invalid", Boolean(message));
   }
   // アイコンの切り抜き（icon.client.js）でも使う
-  globalThis.memberAuthFields.show = show;
+  globalThis.memberAuthForm = { show };
 
   for (const input of document.querySelectorAll("input[data-rule]")) {
     const { rule, label } = input.dataset;
@@ -28,7 +28,11 @@
     const servedMessage = document.getElementById(`${input.id}-error`)?.textContent ?? null;
     /** 今の値の誤り。任意の欄は、空なら誤りなし。サーバーが誤りとした値のままなら、その文 */
     const errorOf = (value) =>
-      optional && value === "" ? null : value === served ? servedMessage : fieldError(rule, label, value);
+      optional && value === ""
+        ? null
+        : value === served
+          ? servedMessage
+          : fieldError(rule, label, value, input.maxLength);
     input.addEventListener("blur", () => {
       if (input.value === "") return;
       const normalized = normalizeField(rule, input.value);

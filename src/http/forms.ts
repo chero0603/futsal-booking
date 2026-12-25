@@ -3,15 +3,15 @@ import { type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.t
 import { type FieldRule, normalizeField } from "../domain/fields.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
-import { checkSendableEmail, errorOn, type FieldError } from "./fields.ts";
+import { checkSendableEmail, CUSTOMER_NAME, errorOn, type FieldError, FIELDS, TEAM_NAME } from "./fields.ts";
 
 export const field = z.string().catch("");
 /** 欄の種類ごとに整形した値（src/domain/fields.ts） */
 export const normalized = (rule: FieldRule) => field.transform((v) => normalizeField(rule, v));
-export const otpForm = z.object({ otp: normalized("code") });
-export const emailForm = z.object({ email: normalized("email") });
+export const otpForm = z.object({ otp: normalized(FIELDS.otp.rule) });
+export const emailForm = z.object({ email: normalized(FIELDS.email.rule) });
 /** 施設名（src/features/admin/tenants.ts） */
-export const tenantForm = z.object({ name: normalized("username") });
+export const tenantForm = z.object({ name: normalized(FIELDS.tenantName.rule) });
 /** コードを送る前に Turnstile（ボット対策）を確かめるフォーム */
 export const emailLoginForm = emailForm.extend({ "cf-turnstile-response": field });
 
@@ -113,12 +113,12 @@ export function readPrices(kinds: Pick<RateKind, "id" | "name">[], sent: Record<
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");
 
+/** 固定電話も受け付ける電話番号の、誤りの文 */
+export const PHONE_ERROR = "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。";
 /** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
-export const customerName = line("名前", 60);
-export const customerPhone = normalized("phone").pipe(
-  z.string().regex(/^0\d{9,10}$/, "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"),
-);
-export const teamName = optionalLine("チーム名", 30);
+export const customerName = line(CUSTOMER_NAME.label, CUSTOMER_NAME.maxlength);
+export const customerPhone = normalized("phone").pipe(z.string().regex(/^0\d{9,10}$/, PHONE_ERROR));
+export const teamName = optionalLine(TEAM_NAME.label, TEAM_NAME.maxlength);
 /** スタッフが入れる、お客さんのメールアドレス。聞いていなければ null */
 export const customerEmail = normalized("email")
   .superRefine((v, ctx) => {

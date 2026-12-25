@@ -1,21 +1,20 @@
 import { html } from "hono/html";
-import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
 import { type Choice, choiceField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
-import { turnstileWidget } from "../../http/views/pages.ts";
-import { alert, type Html, mailHelp, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
+import { type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
+import { alert, type Html, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
 
-export const staffLoginBody = (v: {
-  heading: string;
-  /** ログイン中の人の、操作の前の本人の確認か */
-  confirming: boolean;
-  /** 確かめた後に戻る画面。無ければ、入口（/staff） */
-  next: string | null;
-  email: string;
-  errors: FieldError[];
-  turnstileSiteKey: string | undefined;
-}): Html => html`
+export const staffLoginBody = (
+  v: CodeRequest & {
+    heading: string;
+    /** ログイン中の人の、操作の前の本人の確認か */
+    confirming: boolean;
+    /** 確かめた後に戻る画面。無ければ、入口（/staff） */
+    next: string | null;
+  },
+): Html => html`
 <h1>${v.heading}</h1>
 <p>${
   v.confirming
@@ -30,18 +29,14 @@ ${scopedPasskey({
   failed: "ログインできませんでした。もう一度お試しいただくか、メールアドレスでログインしてください。",
 })}
 <section><h2>メールアドレスでログイン</h2>
-<p>招待されたメールアドレスに、6桁の認証コードを送ります。</p>
-${errorSummary(v.errors)}
-<form method="post" action="/staff/login${v.next ? `?next=${v.next}` : ""}" class="stack" novalidate>
-${textField(FIELDS.email, v.email, v.errors)}
-${turnstileWidget(v.turnstileSiteKey)}
-<button type="submit" class="btn btn-plain">コードを送る</button>
-</form>
-${mailHelp()}</section>`;
+<p>招待されたメールアドレスに、${CODE_LENGTH}桁の認証コードを送ります。</p>
+${codeRequestForm(`/staff/login${v.next ? `?next=${v.next}` : ""}`, v)}</section>`;
 
 type AccountName = { value: string; saved: boolean; errors: FieldError[] };
 type AccountTenant = { id: string; name: string; role: string; state: "open" | "disabled" | "paused" };
 
+/** アカウントの名前の長さの上限 */
+export const MAX_NAME = 30;
 /** アカウントの名前の欄 */
 const nameField = ({ value, errors }: AccountName) =>
   lineField({
@@ -52,7 +47,7 @@ const nameField = ({ value, errors }: AccountName) =>
     errors,
     required: true,
     autocomplete: "name",
-    maxlength: 30,
+    maxlength: MAX_NAME,
   });
 
 const SAVE_NAME = html`<button type="submit" formaction="/staff/name" class="btn btn-plain">名前を保存する</button>`;

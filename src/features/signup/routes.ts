@@ -4,13 +4,14 @@
 //   /signup/verify 入力したメールアドレスに届いたコードを入力する（メールアドレスを入力したときだけ）
 // 登録の途中の情報と Cookie は src/http/signup.ts、会員を作るのは src/infra/signup-completion.ts
 import { bodyLimit } from "hono/body-limit";
-import { profileLimit, publicForm, tooBig, uploadIcon } from "../../http/public-profile.ts";
+import { profileLimit, publicForm, uploadIcon } from "../../http/public-profile.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { sha256 } from "../../domain/hash.ts";
+import { ICON_TOO_BIG } from "../../domain/icon.ts";
 import { accountRegisteredMail } from "../../domain/mail.ts";
 import {
-  reusableAt,
+  isReusable,
   SIGNUP_ACCOUNT_TAKEN,
   SIGNUP_EMAIL_TAKEN,
   SIGNUP_REQUIRED,
@@ -19,7 +20,14 @@ import {
   signUpMarkExpiresAt,
 } from "../../domain/signup.ts";
 import { formatJst } from "../../domain/ua.ts";
-import { apiError, checkCode, otpError, redirectWithCookies, sessionToken } from "../../http/auth-response.ts";
+import {
+  apiError,
+  checkCode,
+  otpError,
+  redirectWithCookies,
+  sessionToken,
+  signInWithCode,
+} from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
@@ -141,7 +149,7 @@ async function complete(c: C, s: Active, email: string, username: string) {
     return failed(new Error(`新規登録を完了できませんでした（${res.status}）`));
   }
   await finish();
-  const iconFailed = await finishIcon(c, s, res, username);
+  const iconFailed = await finishIcon(c, s, res);
   // 登録の完了を、確認済みメールアドレスに知らせる
   sendLater(c, accountRegisteredMail(c.env.config, email, formatJst(new Date())));
   // 登録を終えたときに 1 回だけ、お住まいの地域を選ぶ画面をはさむ。もともと行くはずだった画面へは、そこから進む
@@ -182,7 +190,7 @@ signup.post(
     maxSize: profileLimit,
     onError: async (c) => {
       const s = await activeSignUp(c);
-      return s instanceof Response ? s : signUpPage(c, s.data, initialEmail(s.data), errorOn("icon", tooBig));
+      return s instanceof Response ? s : signUpPage(c, s.data, initialEmail(s.data), errorOn("icon", ICON_TOO_BIG));
     },
   }),
   async (c) => {
@@ -205,7 +213,7 @@ signup.post(
     // メールアドレスをコードで確かめる（LINE・Google）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
     // 送り直さない
     let entered = s.data.entered;
-    if (entered?.email !== email || reusableAt(entered.sentAt) === undefined) {
+    if (entered?.email !== email || !isReusable(entered.sentAt)) {
       const { result, notified } = await sendCode(c, s, email, "entered");
       const error = sendError(result);
       if (error) return signUpPage(c, s.data, email, errorOn("email", error));
@@ -273,9 +281,7 @@ async function verifyCode(c: C, entered: SignUpEntered, otp: string): Promise<Ve
   const {
     res,
     err: { code },
-  } = await checkCode(c, "member", () =>
-    c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
-  );
+  } = await signInWithCode(c, email, otp);
   if (res.ok) {
     // 確かめるあいだに同じアドレスの会員ができ、そのログインになった。ここではログインさせず、できたログイン状態は消す
     const token = await sessionToken(res);
@@ -312,7 +318,7 @@ signup.post("/signup/cancel", async (c) => {
 });
 
 /** 登録画面の一時画像を公開して、できた会員のアイコンにする。できなかったら true（登録は終わっているので、あとで登録してもらう） */
-async function finishIcon(c: C, s: Active, res: Response, username: string) {
+async function finishIcon(c: C, s: Active, res: Response) {
   const draft = s.data.draftIcon;
   if (!draft) return false;
   // 会員はもうできているので、応答から会員の ID を読めなくても、完了の画面へ進む
@@ -326,7 +332,7 @@ async function finishIcon(c: C, s: Active, res: Response, username: string) {
   try {
     const key = done.success ? await c.var.icons.publish(draft) : null;
     if (done.success && key) {
-      attached = !!(await c.var.store.users.swapIcon(done.data.userId, key, username).catch(() => null));
+      attached = await c.var.store.users.addIcon(done.data.userId, key).catch(() => false);
       if (!attached) await c.var.icons.remove(key);
     }
   } catch {

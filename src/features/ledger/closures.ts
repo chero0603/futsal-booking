@@ -140,7 +140,7 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
 }
 
 /** いまの休業か、表で動かした先（moved）を入れた画面 */
-async function current(c: C, o: OpenedFacility, closure: Closure, v: Outcome & { moved?: Values } = {}) {
+async function current(c: C, o: OpenedFacility, closure: Closure, v: Outcome & { moved?: Values }) {
   const { startAt, endAt, courtId, note } = closure;
   const date = dateOf(startAt);
   const [start = "", end = ""] = [startAt, endAt].map((at) => String(minutesOf(date, at)));

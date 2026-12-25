@@ -1,6 +1,6 @@
 // お客さんが、ネットでコートを予約し、イベントに申し込むか、待つ画面（HTML）。文と金額は、呼ぶ側が決める
 import { html } from "hono/html";
-import { FIELDS } from "../../http/fields.ts";
+import { CUSTOMER_NAME, CUSTOMER_PHONE, FIELDS, TEAM_NAME } from "../../http/fields.ts";
 import { afterButtons, type AfterBooking } from "../../http/views/after.ts";
 import { bookedHead, endGuest, facilityContact } from "../../http/views/booking.ts";
 import { checkField, errorSummary, type Filled, lineField, textField, valueOf } from "../../http/views/fields.ts";
@@ -29,12 +29,12 @@ const contactFields = (
 ) =>
   v.isMember
     ? html`<p>名前と電話番号は、メンバーとして施設に登録してあるものを使います。変えるときは、${facilityContact(v.phone)}へご連絡ください。</p>`
-    : html`${lineField({ ...valueOf(v, "name"), label: "名前", required: true, autocomplete: "name", maxlength: 60 })}
-${lineField({ ...valueOf(v, "phone"), label: "電話番号", required: true, type: "tel", inputmode: "tel", autocomplete: "tel-national" })}`;
+    : html`${lineField({ ...valueOf(v, "name"), ...CUSTOMER_NAME, autocomplete: "name" })}
+${lineField({ ...valueOf(v, "phone"), ...CUSTOMER_PHONE, autocomplete: "tel-national" })}`;
 
 /** チーム名の欄。空のあいだは、CSS で、表に出すかの欄を隠す（空かどうかは、空白の placeholder が出ているかで見分ける） */
 const teamFields = (v: Filled) => html`<div class="team">
-${lineField({ ...valueOf(v, "teamName"), label: "チーム名", hint: "なくてもかまいません。", autocomplete: "off", maxlength: 30, placeholder: " " })}
+${lineField({ ...valueOf(v, "teamName"), ...TEAM_NAME, hint: "なくてもかまいません。", autocomplete: "off", placeholder: " " })}
 ${checkField({ id: "showName", label: "スケジュール表に、チーム名を出す（ほかの人にも見えます）", checked: v.values["showName"] === "1" })}
 <p class="hint">外すと「予約済み」と出ます。あなたの名前は、どちらでも出ません。</p>
 </div>`;

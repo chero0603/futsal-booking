@@ -36,8 +36,8 @@ test("メールのコードでログインできるのは、確認済みのア�
 });
 
 test("最後のログイン方法は外せない", () => {
-  const line: LinkedAccount = { id: "a1", providerId: "line", accountId: "L1" };
-  const google: LinkedAccount = { id: "a2", providerId: "google", accountId: "G1" };
+  const line: LinkedAccount = { id: "a1", providerId: "line" };
+  const google: LinkedAccount = { id: "a2", providerId: "google" };
   const lineOnly = member({ emailVerified: false });
 
   assert.equal(canRemove(appConfig(), lineOnly, [line], "line"), false, "LINE だけの会員は LINE を外せない");
@@ -56,7 +56,7 @@ test("最後のログイン方法は外せない", () => {
 });
 
 test("ログイン方法がメールアドレスだけの会員にだけ、ほかのログイン方法の登録を勧める", () => {
-  const line: LinkedAccount = { id: "a1", providerId: "line", accountId: "L1" };
+  const line: LinkedAccount = { id: "a1", providerId: "line" };
   assert.equal(recommendsOtherLogins(appConfig(), member(), [], 0), true, "メールアドレスだけ");
   assert.equal(recommendsOtherLogins(appConfig(), member(), [line], 0), false, "LINE もある");
   assert.equal(recommendsOtherLogins(appConfig(), member(), [], 1), false, "パスキーもある");

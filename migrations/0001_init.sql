@@ -119,8 +119,7 @@ END;
 
 -- 回数制限（アプリ側）
 create table "throttle" (
-  "id" text not null primary key,
-  "key" text not null unique,
+  "key" text not null primary key,
   "count" integer not null,
   "windowStart" integer not null,
   "lastAt" integer not null

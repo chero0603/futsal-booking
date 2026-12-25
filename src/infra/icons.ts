@@ -74,7 +74,7 @@ export function iconStore(bucket: R2Bucket, images: ImagesBinding, log: Logger) 
       }
     },
     /** 中央を正方形に切り抜いて 512×512 の WebP に作り直し、置いたキーを返す。動く GIF は最初の 1 コマにする */
-    async save(file: Blob, draft = false): Promise<{ key: string } | IconFailure> {
+    async save(file: Blob, draft: boolean): Promise<{ key: string } | IconFailure> {
       let webp: ArrayBuffer;
       try {
         const result = await images

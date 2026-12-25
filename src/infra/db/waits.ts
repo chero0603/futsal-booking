@@ -20,7 +20,6 @@ const CAN_WAIT = `EXISTS (
 type NewWait = { eventId: string; customer: Customer & Booker; counts: Counts };
 
 const ownRow = z.object({
-  tenantId: z.string(),
   eventId: z.string(),
   counts,
   /** イベントの名前・種類・日時と、いま申し込めるか（src/domain/event-status.ts）を決めるもの */
@@ -63,9 +62,8 @@ export const waitStore = (db: D1Database) => ({
     all(
       db
         .prepare(
-          `SELECT w."tenantId", w."eventId", w."counts", e."name", e."type", e."startAt", e."endAt", e."closeHours",
-             e."capacity", e."canceledAt", ${ENTERED} AS "entered", t."name" AS "facility",
-             iif(${PUBLISHED}, f."slug", NULL) AS "slug"
+          `SELECT w."eventId", w."counts", e."name", e."type", e."startAt", e."endAt", e."closeHours", e."capacity",
+             e."canceledAt", ${ENTERED} AS "entered", t."name" AS "facility", iif(${PUBLISHED}, f."slug", NULL) AS "slug"
            FROM "customer" p JOIN "eventWait" w ON w."tenantId" = p."tenantId" AND w."customerId" = p."id"
              JOIN "event" e ON e."tenantId" = w."tenantId" AND e."id" = w."eventId"
              JOIN "tenant" t ON t."id" = w."tenantId" JOIN "facility" f ON f."tenantId" = w."tenantId"
@@ -89,7 +87,7 @@ export const waitStore = (db: D1Database) => ({
     ),
 
   /** 本人が、待つのをやめる。待っていなければ、何もせず false */
-  stop: async (eventId: string, { userId, email }: Booker, actor: Actor, now = new Date()) =>
+  stop: async (eventId: string, { userId, email }: Booker, actor: Actor) =>
     changes(
       await db.batch([
         db
@@ -98,7 +96,7 @@ export const waitStore = (db: D1Database) => ({
              WHERE "eventId" = ?3 AND "customerId" IN ${OWN_ROWS}`,
           )
           .bind(userId, email, eventId),
-        recordIfChanged(db, "event.stop_waiting", actor, eventId, now),
+        recordIfChanged(db, "event.stop_waiting", actor, eventId, new Date()),
       ]),
     ),
 });

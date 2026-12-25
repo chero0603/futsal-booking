@@ -1,4 +1,4 @@
-import { createLogger, type Logger } from "./log.ts";
+import type { Logger } from "./log.ts";
 import type { Mail } from "../domain/mail.ts";
 import { mailOutboxStore } from "./db/mail-outbox.ts";
 import { MaybeSent } from "./maybe-sent.ts";
@@ -17,9 +17,6 @@ const AFTER_REQUEST: Run = { limit: 10, reminders: false };
  */
 export const EVERY_MINUTE: Run = { limit: 15, reminders: true };
 
-/** メールを送信待ちとして永続化する */
-export const enqueueMail = (db: D1Database, mail: Mail, now = new Date()) => mailOutboxStore(db).enqueue(mail, now);
-
 type BackgroundTask = (task: Promise<unknown>) => void;
 
 /** メールを送信待ちに保存し、すぐ送れる分をバックグラウンドで処理する */
@@ -32,7 +29,7 @@ export function notificationQueue(
   return async (mail: Mail) => {
     const child = log.background();
     try {
-      await enqueueMail(db, mail);
+      await mailOutboxStore(db).enqueue(mail, new Date());
     } catch {
       child.emit({ event: "notification.enqueue_failed" });
       return;
@@ -68,9 +65,9 @@ export function preparedNotices(db: D1Database, sendQueuedMails: () => void) {
 export type Notices = ReturnType<typeof preparedNotices>;
 
 /** 送信待ちのメールを送る。失敗は記録するだけで、呼んだ側には伝えない */
-export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<void>, log: Logger, run?: Run) {
+export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<void>, log: Logger, run = AFTER_REQUEST) {
   try {
-    await sendPendingMails(db, send, () => new Date(), log, run);
+    await sendPendingMails(db, send, log, run);
   } catch {
     log.emit({ event: "notification.dispatch_failed" });
   }
@@ -83,16 +80,15 @@ export async function dispatch(db: D1Database, send: (mail: Mail) => Promise<voi
  * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
  * ようにするため
  */
-export async function sendPendingMails(
+async function sendPendingMails(
   db: D1Database,
   send: (mail: Mail) => Promise<void>,
-  clock = () => new Date(),
-  log = createLogger("cron"),
-  { limit, reminders }: Run = AFTER_REQUEST,
+  log: Logger,
+  { limit, reminders }: Run,
 ) {
   const store = mailOutboxStore(db);
   for (let count = 0; count < limit; count++) {
-    const now = clock();
+    const now = new Date();
     const lockedUntil = new Date(now.getTime() + LEASE_MS);
     const message = await store.claimNext(now, lockedUntil, reminders);
     if (!message) return;

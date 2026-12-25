@@ -6,8 +6,8 @@ import { longDate } from "../../domain/schedule.ts";
 import { normalized, phoneTakenError, sentValues } from "../../http/forms.ts";
 import { checkFields, FIELDS, errorOn, pageError, type FieldError } from "../../http/fields.ts";
 import { bodyLimit } from "hono/body-limit";
-import { ICON_DELETE_UNAVAILABLE, ICON_UNAVAILABLE } from "../../domain/icon.ts";
-import { publicForm, profileLimit, tooBig, uploadIcon } from "../../http/public-profile.ts";
+import { ICON_DELETE_UNAVAILABLE, ICON_TOO_BIG, ICON_UNAVAILABLE } from "../../domain/icon.ts";
+import { publicForm, profileLimit, uploadIcon } from "../../http/public-profile.ts";
 import type { C, Session } from "../../http/context.ts";
 import type { MypageView } from "./views.ts";
 import { Hono } from "hono";
@@ -88,11 +88,11 @@ const customerEdit = "/mypage?edit=customer#customer";
 const freshCustomer = (c: C) => requireFresh(c, customerEdit, "お客様情報の変更");
 /** お客様情報の項目（どれも任意） */
 const customerForm = z.object({
-  familyName: normalized("name"),
-  givenName: normalized("name"),
-  familyNameKana: normalized("kana"),
-  givenNameKana: normalized("kana"),
-  phone: normalized("phone"),
+  familyName: normalized(FIELDS.familyName.rule),
+  givenName: normalized(FIELDS.givenName.rule),
+  familyNameKana: normalized(FIELDS.familyNameKana.rule),
+  givenNameKana: normalized(FIELDS.givenNameKana.rule),
+  phone: normalized(FIELDS.phone.rule),
 });
 const CUSTOMER = customerForm.keyof().options;
 
@@ -237,7 +237,7 @@ mypage.post(
     maxSize: profileLimit,
     onError: async (c) => {
       const s = await getSession(c);
-      return s ? iconError(c, s, tooBig, 400) : toLogin(c);
+      return s ? iconError(c, s, ICON_TOO_BIG, 400) : toLogin(c);
     },
   }),
   async (c) => {

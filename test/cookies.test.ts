@@ -4,24 +4,8 @@ import { test } from "node:test";
 import { Hono } from "hono";
 import { clearCookie, setCodeCookie } from "../src/http/code-cookies.ts";
 import type { AppEnv } from "../src/http/context.ts";
-import { cookieOptions, sealedCookies } from "../src/http/cookies.ts";
+import { sealedCookies } from "../src/http/cookies.ts";
 import { appConfig } from "./helpers.ts";
-
-test("アプリが置く Cookie は HttpOnly・SameSite=Lax・Path=/ で、https では Secure を付ける", () => {
-  assert.deepEqual(cookieOptions(appConfig({ secure: true }), 600), {
-    httpOnly: true,
-    secure: true,
-    sameSite: "Lax",
-    path: "/",
-    maxAge: 600,
-  });
-  assert.deepEqual(cookieOptions(appConfig({ secure: false })), {
-    httpOnly: true,
-    secure: false,
-    sameSite: "Lax",
-    path: "/",
-  });
-});
 
 test("確認コードの Cookie は、https では Secure を付けて置き、消すときも同じ属性を付ける（中身は読めない）", async () => {
   const app = new Hono<AppEnv>()

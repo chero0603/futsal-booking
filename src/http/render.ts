@@ -8,6 +8,12 @@ import { sha256 } from "../domain/hash.ts";
 /** 以前の CSS がキャッシュに残っていても、HTML と同じ版を読み込む。 */
 export const layout = async (page: Page) => pageHtml({ ...page, cssVersion: await sha256(CSS) });
 
+/** 前の操作の結果（転送先に付けた ?done=）の知らせ。文の無い値なら出さない。failed は、できなかったか */
+export function doneNotice(c: C, notices: Map<string, string>) {
+  const done = c.req.query("done") ?? "";
+  return { notice: notices.get(done) ?? null, failed: done === "failed" };
+}
+
 /** 画面で使うスクリプト（/assets/<files>.js）。並べた順に読み込む。fetches は、自分のサイトの API や画面を読むか */
 const SCRIPTS = [
   { use: "passkey", files: ["passkey"], fetches: true },

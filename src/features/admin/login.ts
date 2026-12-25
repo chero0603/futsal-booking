@@ -4,24 +4,19 @@ import { adminStep, canRegisterAsAdmin } from "../../domain/admin.ts";
 import { deviceLabel } from "../../domain/ua.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import type { FieldError } from "../../http/fields.ts";
 import { render } from "../../http/render.ts";
+import type { CodeRequest } from "../../http/views/pages.ts";
 import { adminReturnPath, adminSession } from "./session.ts";
 import { adminLoginBody, adminPasskeyBody } from "./views.ts";
 
 export const adminLogin = new Hono<AppEnv>();
 
-const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
-  const { turnstileSiteKey } = c.env.config;
+const loginPage = async (c: C, request: CodeRequest) => {
   // ログイン中なら、重要な操作の前の本人確認として出す
   const confirming = adminStep(await adminSession(c)) === "ready";
   const next = adminReturnPath(c.req.query("next"));
-  return render(c, "管理画面にログイン", adminLoginBody({ confirming, next, email, errors, turnstileSiteKey }), {
-    turnstile: Boolean(turnstileSiteKey) && !confirming,
-    passkey: true,
-    form: true,
-    status: errors.length ? 400 : 200,
-  });
+  const body = adminLoginBody({ ...request, confirming, next });
+  return { title: "管理画面にログイン", body, turnstile: !confirming };
 };
 
 // コードで確かめたあとは、パスキーの登録へ進む。作るコードは、ログインには使えない種類にする

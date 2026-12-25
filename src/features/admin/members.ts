@@ -12,10 +12,10 @@ import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkFields, checkSendableEmail, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
 import { emailForm, field, normalized, readForm, sentValues } from "../../http/forms.ts";
-import { render } from "../../http/render.ts";
+import { doneNotice, render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { requireAdmin } from "./session.ts";
-import { memberBody, membersBody, PHONE_REASON, SUSPEND_REASON } from "./views.ts";
+import { MAX_SEARCH, memberBody, membersBody, PHONE_REASON, SUSPEND_REASON } from "./views.ts";
 
 export const members = new Hono<AppEnv>();
 
@@ -30,10 +30,9 @@ const DONE_NOTICES = new Map(
   }),
 );
 const TAKEN = "このメールアドレスは、ほかの会員が使っています。別のメールアドレスを入力してください。";
-const searchForm = z.object({ q: field.transform((v) => v.trim().slice(0, 254)) });
+const searchForm = z.object({ q: field.transform((v) => v.trim().slice(0, MAX_SEARCH)) });
 /** どの画面・操作も、10 分以内のパスキーでの確認を求める（会員の連絡先を扱うため） */
 const guard = (c: C, next = MEMBERS) => requireAdmin(c, { fresh: true, next });
-const notFound = (c: C) => c.text("会員が見つかりません。", 404);
 
 members.get(MEMBERS, async (c) => {
   const s = await guard(c);
@@ -59,8 +58,7 @@ members.post(MEMBERS, async (c) => {
 
 const memberPage = async (c: C, id: string, values: Record<string, string> = {}, errors: FieldError[] = []) => {
   const m = await c.var.store.members.find(id);
-  if (!m) return notFound(c);
-  const done = c.req.query("done") ?? "";
+  if (!m) return c.text("会員が見つかりません。", 404);
   const body = memberBody({
     member: {
       id: m.id,
@@ -72,8 +70,7 @@ const memberPage = async (c: C, id: string, values: Record<string, string> = {},
       createdAt: formatJst(m.createdAt),
       suspended: m.suspended,
     },
-    notice: DONE_NOTICES.get(done) ?? null,
-    failed: done === "failed",
+    ...doneNotice(c, DONE_NOTICES),
     values,
     errors,
   });

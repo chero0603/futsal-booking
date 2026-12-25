@@ -7,15 +7,14 @@ import { otherLoginsPhrase } from "./member.ts";
 export type Mail = { to: string; subject: string; text: string };
 export type MemberChange = "お客様情報" | "公開プロフィール" | "メールアドレス" | "ログイン方法" | "パスキー";
 
-/** どのメールの終わりにも付ける文 */
-export const FOOTER = (app: string) =>
-  `\n\n――\n${app}\n${app}からのメールにリンクは入っていません。リンク付きのメールは開かずに削除してください。`;
-
 /** 件名の頭にサービス名を、本文の終わりに決まった文を付ける */
-const compose = ({ appName }: AppConfig, to: string, subject: string, text: string): Mail => ({
-  to,
+export const framed = ({ appName }: AppConfig, subject: string, text: string) => ({
   subject: `【${appName}】${subject}`,
-  text: text + FOOTER(appName),
+  text: `${text}\n\n――\n${appName}\n${appName}からのメールにリンクは入っていません。リンク付きのメールは開かずに削除してください。`,
+});
+const compose = (config: AppConfig, to: string, subject: string, text: string): Mail => ({
+  to,
+  ...framed(config, subject, text),
 });
 
 /** 操作の知らせ。next は、その後の案内（決めなければ、本人の操作だったときのもの）、doubt は、心当たりがないときの案内 */

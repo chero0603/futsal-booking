@@ -95,7 +95,7 @@ const passkeyStore = (db: D1Database) => ({
 
 export const adminStore = (db: D1Database) => {
   /** 操作と記録をまとめて行い、操作できたかを返す。after は、操作できたかによらず行う後始末 */
-  const change = async (operation: D1PreparedStatement, log: D1PreparedStatement, after: D1PreparedStatement[] = []) =>
+  const change = async (operation: D1PreparedStatement, log: D1PreparedStatement, after: D1PreparedStatement[]) =>
     changes(await db.batch([operation, log, ...after]));
 
   return {

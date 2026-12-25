@@ -3,8 +3,7 @@
 // 規則を変えるときは両方を直す（test/field-rules.test.ts が同じ入力の表で確かめる）
 // ほかのスクリプトと名前がぶつからないよう、ブロックの中に置く
 {
-  const MAX = 30;
-  const TOO_LONG = `は${MAX}文字以内で入力してください。`;
+  const tooLong = (max) => `は${max}文字以内で入力してください。`;
   const FORBIDDEN = /[<>\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
   // ブラウザーの文字データがサーバーより古いと、新しい文字は未割り当て（\p{Cn}）に見え、文字の区切り方も変わる。
   // 画面がサーバーより厳しくならないよう、未割り当て文字は見える文字に数え、文字数（30文字以内）は数えない。
@@ -21,7 +20,10 @@
     return digits;
   }
 
-  /** 欄の種類（data-rule）ごとの整形と、整形した値（空を除く）を受け付けないわけ（欄の名前に続ける文。受け付けるなら null） */
+  /**
+   * 欄の種類（data-rule）ごとの整形と、整形した値（空を除く）を受け付けないわけ（欄の名前に続ける文。受け付けるなら null）。
+   * max は、名前とカナの欄の長さの上限
+   */
   const RULES = {
     username: {
       normalize: (value) => value.replace(/\p{Zs}+/gu, " ").replace(/^ | $/g, ""),
@@ -34,8 +36,8 @@
     },
     name: {
       normalize: (value) => value.normalize("NFKC").trim().replace(/\s+/g, " "),
-      problem: (s) =>
-        s.length > MAX ? TOO_LONG : /[\p{Cc}<>]/u.test(s) ? "に「<」「>」や制御文字は使えません。" : null,
+      problem: (s, max) =>
+        s.length > max ? tooLong(max) : /[\p{Cc}<>]/u.test(s) ? "に「<」「>」や制御文字は使えません。" : null,
     },
     kana: {
       normalize: (value) =>
@@ -44,7 +46,7 @@
           .replace(/[ぁ-ゖゝゞ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60))
           .trim()
           .replace(/\s+/g, " "),
-      problem: (s) => (!KANA.test(s) ? "はカタカナで入力してください。" : s.length > MAX ? TOO_LONG : null),
+      problem: (s, max) => (!KANA.test(s) ? "はカタカナで入力してください。" : s.length > max ? tooLong(max) : null),
     },
     email: {
       normalize: (value) => value.normalize("NFKC").trim().toLowerCase(),
@@ -68,10 +70,10 @@
 
   globalThis.memberAuthFields = {
     normalizeField,
-    /** 欄の種類ごとの誤りの文（label は欄の名前）。受け付けるなら null */
-    fieldError(rule, label, value) {
+    /** 欄の種類ごとの誤りの文（label は欄の名前、max は欄の maxlength）。受け付けるなら null */
+    fieldError(rule, label, value, max) {
       const s = normalizeField(rule, value);
-      const problem = s ? RULES[rule].problem(s) : "を入力してください。";
+      const problem = s ? RULES[rule].problem(s, max) : "を入力してください。";
       return problem && `${label}${problem}`;
     },
   };

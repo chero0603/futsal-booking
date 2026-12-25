@@ -6,8 +6,9 @@
 // 画面の作りは src/http/views/public-profile.ts（data-icon-form・data-cropper）
 // ほかのスクリプトと名前がぶつからないよう、ブロックの中に置く
 {
-  const rules = globalThis.memberAuthIcon;
-  const { show } = globalThis.memberAuthFields;
+  // 先に読み込むスクリプトを読めていなければ、ここで止まる。JavaScript が無いときと同じく、選んだ画像をそのまま送れる
+  const { iconFileError, iconPixelsError, broken } = globalThis.memberAuthIcon;
+  const { show } = globalThis.memberAuthForm;
   const form = document.querySelector("[data-icon-form]");
   const input = form.querySelector("input[type=file]");
   const cropper = form.querySelector("[data-cropper]");
@@ -89,10 +90,10 @@
 
   /** 画像を読み込む。受け付けないなら、そのわけ（problem） */
   const load = async (file) => {
-    const refused = rules.iconFileError(file.size, new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+    const refused = iconFileError(file.size, new Uint8Array(await file.slice(0, 16).arrayBuffer()));
     if (refused) return { problem: refused };
     const image = await createImageBitmap(file);
-    return { image, problem: rules.iconPixelsError(image.width, image.height) };
+    return { image, problem: iconPixelsError(image.width, image.height) };
   };
 
   /** 選んだ画像を確かめ、切り抜きの枠に出す。待つ間に選び直したら、何もしない */
@@ -103,7 +104,7 @@
     drag = null;
     cropper.hidden = true;
     if (!file) return show(input, null);
-    const { image, problem } = await load(file).catch(() => ({ problem: rules.broken }));
+    const { image, problem } = await load(file).catch(() => ({ problem: broken }));
     if (state !== chosen) return;
     show(input, problem);
     if (problem) return;
@@ -119,7 +120,7 @@
     clear.hidden = !input.files.length;
     if (segmenter) {
       count.hidden = false;
-      count.textContent = `${[...segmenter.segment(nameInput.value)].length} / 30`;
+      count.textContent = `${[...segmenter.segment(nameInput.value)].length} / ${count.dataset.count}`;
     }
     if (form.hasAttribute("data-current"))
       save.disabled = nameInput.value === form.dataset.current && !input.files.length && !remove?.checked;

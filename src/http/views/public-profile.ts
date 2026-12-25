@@ -1,5 +1,5 @@
 import { html } from "hono/html";
-import { FIELDS, type FieldError } from "../fields.ts";
+import { FIELDS, type FieldError, MAX_LENGTH } from "../fields.ts";
 import { textField } from "./fields.ts";
 import { iconImage } from "./icon.ts";
 import type { Html } from "./layout.ts";
@@ -14,7 +14,7 @@ export function publicFields(v: {
   const error = v.errors.find((e) => e.field === "icon")?.message;
   return html`
 ${textField(FIELDS.username, v.username, v.errors)}
-<span class="hint counter" data-count hidden></span>
+<span class="hint counter" data-count="${MAX_LENGTH}" hidden></span>
 <div class="photo">
 <label for="icon">${v.draft ? html`<img class="icon" src="/signup/icon" alt="選んだ画像" width="80" height="80">` : iconImage(v.iconKey, 80)}</label>
 <div class="field${error ? " field-invalid" : ""}">

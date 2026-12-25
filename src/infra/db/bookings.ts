@@ -184,8 +184,8 @@ async function changeBooking(
   v: Changed,
   { actor, detail }: Log,
   mail: Mail | null,
-  now: Date,
 ) {
+  const now = new Date();
   const saved = await unlessTaken(db, [
     db
       .prepare(
@@ -318,8 +318,8 @@ export const bookingStore = (db: D1Database) => ({
     now = new Date(),
   ) => withNewCode(() => addBookings(db, tenantId, v, actor, mailOf, now)),
 
-  change: (tenantId: string, id: Version, v: Changed, log: Log, mail: Mail | null, now = new Date()) =>
-    changeBooking(db, tenantId, id, v, log, mail, now),
+  change: (tenantId: string, id: Version, v: Changed, log: Log, mail: Mail | null) =>
+    changeBooking(db, tenantId, id, v, log, mail),
 
   visit: (tenantId: string, before: Before, after: Visited, actor: Actor, now = new Date()) =>
     visitRow(db, "booking", tenantId, before, after, actor, now),

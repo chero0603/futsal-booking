@@ -125,17 +125,11 @@ function search(db: D1Database, tenantIds: string[], { date: day, type, now }: A
   );
 }
 
-const insertEvent = (
-  db: D1Database,
-  tenantId: string,
-  v: NewEvent,
-  { id, startAt, endAt }: Period & { id: string },
-  now: Date,
-) =>
+const insertEvent = (db: D1Database, tenantId: string, v: NewEvent, { id, startAt, endAt }: Period & { id: string }) =>
   db
     .prepare(
       `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum",
-         "prices", "closeHours", "showName", "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         "prices", "closeHours", "showName") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -151,7 +145,6 @@ const insertEvent = (
       JSON.stringify(v.prices),
       v.closeHours,
       Number(v.showName),
-      now.toISOString(),
     );
 
 /** イベントの行のとおりに、使う面をふさぐ文。中止したイベントではふさがない */
@@ -222,7 +215,7 @@ export const eventStore = (db: D1Database) => ({
     const [first] = events;
     const saved = await unlessTaken(db, [
       ...events.flatMap((event) => [
-        insertEvent(db, tenantId, v, event, now),
+        insertEvent(db, tenantId, v, event),
         recordIfChanged(db, "event.create", actor, event.id, now, { detail: event.detail }),
       ]),
       occupy(

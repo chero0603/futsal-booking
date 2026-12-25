@@ -44,6 +44,12 @@ export async function checkCode(c: C, role: ActorType, call: () => Promise<Respo
   return { res, err };
 }
 
+/** 会員のコードを確かめ、通ればログインさせる（checkCode） */
+export const signInWithCode = (c: C, email: string, otp: string) =>
+  checkCode(c, "member", () =>
+    c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
+  );
+
 /** Better Auth がログインで作ったセッションのトークン（応答の JSON）。無ければ null */
 const tokenBody = z.object({ token: z.string().min(1) });
 export const sessionToken = async (res: Response) => (await readJson(res.clone(), tokenBody))?.token ?? null;

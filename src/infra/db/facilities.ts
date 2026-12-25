@@ -184,14 +184,14 @@ const writers = (db: D1Database) => ({
     ),
 
   /** 公開する（もう公開していれば、そのまま）。案内を保存していないか、出すコートが無ければ、何もせず false */
-  publish: (tenantId: string, now = new Date()) =>
+  publish: (tenantId: string) =>
     changed(
       db
         .prepare(
           `UPDATE "facility" SET "publishedAt" = coalesce("publishedAt", ?2) WHERE "tenantId" = ?1 AND "slug" IS NOT NULL
              AND EXISTS (SELECT 1 FROM "court" WHERE "tenantId" = ?1 AND "hidden" = 0)`,
         )
-        .bind(tenantId, now.toISOString()),
+        .bind(tenantId, new Date().toISOString()),
     ),
 
   unpublish: (tenantId: string) =>

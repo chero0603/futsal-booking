@@ -6,17 +6,18 @@ import { cleanup } from "../src/infra/db/cleanup.ts";
 import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { enqueueMail, sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { dispatch } from "../src/infra/notification-outbox.ts";
 import { memoryD1 } from "./d1.ts";
 
 const MINUTE = 60_000;
 const START = Date.parse("2026-12-17T00:00:00.000Z");
 const mail = { to: "taro@example.jp", subject: "会員情報を変更しました", text: "電話番号を変更しました。" };
 
+mock.timers.enable({ apis: ["Date"], now: START });
 /** メールが 1 通、送信待ちに入ったところ。at は、そこからの分 */
 async function queued() {
   const { db, binding } = memoryD1();
-  await enqueueMail(binding, mail, new Date(START));
+  await mailOutboxStore(binding).enqueue(mail, new Date(START));
   const sent: string[] = [];
   const events: string[] = [];
   const write = (line: string) => events.push(/"event":"([^"]*)"/.exec(line)?.[1] ?? line);
@@ -29,14 +30,15 @@ async function queued() {
     sent,
     /** 残した診断ログ */
     events,
-    run: (at: number, send: () => Promise<void> = async () => deliver(mail)) =>
-      sendPendingMails(binding, send, () => new Date(START + at * MINUTE), createLogger("cron", write)),
+    run: (at: number, send: () => Promise<void> = async () => deliver(mail)) => {
+      mock.timers.setTime(START + at * MINUTE);
+      return dispatch(binding, send, createLogger("cron", write));
+    },
     rows: () => db.prepare('SELECT * FROM "mailOutbox"').all().length,
     /** 毎日の掃除を、入れてから hour 時間の後に動かす */
-    clean: async (hour: number) => {
-      mock.timers.enable({ apis: ["Date"], now: START + hour * 60 * MINUTE });
-      await cleanup(binding);
-      mock.timers.reset();
+    clean: (hour: number) => {
+      mock.timers.setTime(START + hour * 60 * MINUTE);
+      return cleanup(binding);
     },
   };
 }

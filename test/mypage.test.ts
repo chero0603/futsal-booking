@@ -448,6 +448,8 @@ test("公開プロフィールは、10分後でも本人だけが変更できる
     assert.ok((await tab.get("/mypage")).text.includes('value="' + name + '"'));
     assert.partialDeepStrictEqual(JSON.parse((await tab.get("/api/me")).text), { username: name });
   }
+  const missing = screen(await tab.post(path));
+  assert.deepEqual([missing.status, missing.errors], [400, { username: "ユーザーネームを入力してください。" }]);
   for (const [username, message] of [
     ["<猫>", "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。"],
     ["　", "ユーザーネームを入力してください。"],

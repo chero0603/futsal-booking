@@ -1,6 +1,14 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
-import { errorSummary, type Filled, lineField, valueOf, verifiedEmailField } from "../../http/views/fields.ts";
+import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
+import {
+  errorSummary,
+  type Filled,
+  lineField,
+  searchField,
+  valueOf,
+  verifiedEmailField,
+} from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 
 /** さがす欄に入れられる長さ */
@@ -29,9 +37,7 @@ const row = (v: Row) => html`<li>
 export const customersBody = (v: { base: string; text: string; lead: string; rows: Row[] }): Html => html`
 <h1>お客さん</h1>
 <form method="post" action="${v.base}" class="find" role="search">
-<label for="q">名前・電話番号・メールアドレス</label>
-<div><input type="text" id="q" name="q" value="${v.text}" maxlength="${MAX_TEXT}" enterkeyhint="search" autocomplete="off">
-<button type="submit" class="btn">さがす</button></div>
+${searchField({ label: "名前・電話番号・メールアドレス", value: v.text, maxlength: MAX_TEXT })}
 </form>
 <div class="actions"><a class="btn btn-small" href="${v.base}/new">お客さんを追加する</a></div>
 <p>${v.lead}${v.text ? html` <a class="keep" href="${v.base}">さがすのをやめる</a>` : ""}</p>
@@ -41,15 +47,14 @@ const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を
 
 /** お客さんの欄。confirmed は、会員が確かめたアドレス（まだ確かめていなければ空、スタッフが変えられるなら null） */
 const contentFields = (v: Filled, confirmed: string | null) => html`
-${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: 60 })}
-${lineField({ ...valueOf(v, "phone"), label: "電話番号", required: true, type: "tel", inputmode: "tel" })}
+${lineField({ ...valueOf(v, "name"), ...CUSTOMER_NAME })}
+${lineField({ ...valueOf(v, "phone"), ...CUSTOMER_PHONE })}
 ${
   confirmed === null
     ? lineField({
         ...valueOf(v, "email"),
-        label: "メールアドレス",
+        ...CUSTOMER_EMAIL,
         hint: `${EMAIL_HINT}本人に聞いたものを入れてください。`,
-        inputmode: "email",
       })
     : confirmed
       ? html`${verifiedEmailField(confirmed)}<p class="hint">会員登録のアドレスです。本人だけが、マイページで変えられます。${EMAIL_HINT}</p>`

@@ -34,7 +34,6 @@ export async function seal(secret: string, name: string, value: string): Promise
 export async function unseal(secret: string, name: string, sealed: string): Promise<string | null> {
   try {
     const bytes = Uint8Array.fromBase64(sealed, BASE64URL);
-    if (bytes.length <= IV_BYTES) return null;
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: bytes.slice(0, IV_BYTES), additionalData: encoder.encode(name) },
       await keyOf(secret),

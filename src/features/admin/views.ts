@@ -1,8 +1,8 @@
 import { html } from "hono/html";
-import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField } from "../../http/views/fields.ts";
-import { turnstileWidget } from "../../http/views/pages.ts";
-import { alert, type Html, mailHelp, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
+import { type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
+import { alert, type Html, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 /** パスキーのボタン。会員とは別の API を使い、失敗したときの案内も管理画面のものにする */
 const adminPasskey = (v: { mode: "login" | "register"; next: string; label: string; name?: string; failed: string }) =>
@@ -13,13 +13,7 @@ const LOGIN_FAILED =
   "ログインできませんでした。もう一度お試しください。パスキーを失くしたときは、ほかの管理者に「パスキーをやり直す」を頼んでください。";
 
 /** confirming は、ログイン中の人の本人確認 */
-export function adminLoginBody(v: {
-  confirming: boolean;
-  next: string;
-  email: string;
-  errors: FieldError[];
-  turnstileSiteKey: string | undefined;
-}): Html {
+export function adminLoginBody(v: CodeRequest & { confirming: boolean; next: string }): Html {
   const passkey = (label: string) => adminPasskey({ mode: "login", next: v.next, label, failed: LOGIN_FAILED });
   if (v.confirming)
     return html`
@@ -31,14 +25,8 @@ ${homeLink}`;
 <h1>管理画面にログイン</h1>
 ${passkey("パスキーでログインする")}
 <section><h2>はじめて使う方・パスキーをやり直す方</h2>
-<p>パスキーを登録するため、招待されたメールアドレスに6桁の認証コードを送ります。登録済みの方には届きません。</p>
-${errorSummary(v.errors)}
-<form method="post" action="/admin/login" class="stack" novalidate>
-${textField(FIELDS.email, v.email, v.errors)}
-${turnstileWidget(v.turnstileSiteKey)}
-<button type="submit" class="btn btn-plain">コードを送る</button>
-</form>
-${mailHelp()}</section>`;
+<p>パスキーを登録するため、招待されたメールアドレスに${CODE_LENGTH}桁の認証コードを送ります。登録済みの方には届きません。</p>
+${codeRequestForm("/admin/login", v)}</section>`;
 }
 
 export const adminPasskeyBody = (deviceName: string): Html => html`
@@ -91,6 +79,8 @@ ${textField(FIELDS.email, v.email, v.errors)}
 </form></section>
 ${homeLink}`;
 
+/** 操作の記録を絞り込む ID の長さの上限 */
+export const MAX_ID = 100;
 /**
  * 操作の記録。actor は操作した人の種類の呼び名と表示名で、memberId があれば（会員なら）連絡先を出さず、ID で会員の画面へ進める。
  * roles は種類の選択肢、filter は絞り込みの条件（ページを送っても保つ）
@@ -130,7 +120,7 @@ ${v.roles.map((r) => html`<option value="${r.id}"${v.filter.role === r.id ? html
 </select>
 <label for="user">人の ID</label>
 <p class="hint">操作した人か、操作の対象の ID と完全に一致する記録を出します。</p>
-<input id="user" name="user" type="text" autocomplete="off" maxlength="100" value="${v.filter.user ?? ""}">
+<input id="user" name="user" type="text" autocomplete="off" maxlength="${MAX_ID}" value="${v.filter.user ?? ""}">
 <button type="submit" class="btn">絞り込む</button>
 </form>
 <section>${
@@ -147,6 +137,8 @@ ${pager(v.page, v.hasNext, pageLink)}
 ${homeLink}`;
 };
 
+/** 会員をさがす値の長さの上限 */
+export const MAX_SEARCH = 254;
 /** 会員の検索。members の連絡先は伏せた形で渡す。お名前は無ければ空、電話番号は無ければ null */
 export const membersBody = (v: {
   members:
@@ -157,7 +149,7 @@ export const membersBody = (v: {
 <form method="post" action="/admin/members" class="stack">
 <label for="q">メールアドレス・携帯電話番号・会員の ID</label>
 <p class="hint">どれかと完全に一致する会員を探します（一部だけでは探せません）。</p>
-<input id="q" name="q" type="text" autocomplete="off" maxlength="254">
+<input id="q" name="q" type="text" autocomplete="off" maxlength="${MAX_SEARCH}">
 <button type="submit" class="btn">探す</button>
 </form>
 ${

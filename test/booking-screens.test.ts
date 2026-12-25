@@ -225,11 +225,16 @@ test("日付と時刻だけで開くと、そこからいちばん長く借り�
   assert.match((await open(1155)).text, /この時間は、空いていません。/);
 });
 
-test("ログインしていなければ、選んだ枠を持って、ログイン画面へ進む。確定するときに切れていても同じ", async (t) => {
+test("ログインしていなければ、選んだ枠を持って、空きを読まずに、ログイン画面へ進む。確定するときに切れていても同じ", async (t) => {
   const { app, tab, guest } = await opened(t);
+  let read = 0;
+  app.hook.before = (sql) => void (read += Number(sql.includes('"courtUse"')));
   assert.equal((await guest.get(BOOK)).location, LOGIN);
   assert.equal((await guest.post(BOOK, FORM)).location, LOGIN);
+  assert.equal(read, 0);
   assert.equal((await tab.get(LOGIN)).location, BOOK, "ログインした後");
+  assert.equal((await tab.get(BOOK)).status, 200);
+  assert.ok(read, "ログインした後は、空きを読む");
   assert.deepEqual(rows(app, "booking"), []);
 });
 

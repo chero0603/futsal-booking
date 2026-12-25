@@ -5,7 +5,8 @@ import { test, type TestContext } from "node:test";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
 import type { Mail } from "../src/domain/mail.ts";
-import { sendPendingMails } from "../src/infra/notification-outbox.ts";
+import { createLogger } from "../src/infra/log.ts";
+import { dispatch } from "../src/infra/notification-outbox.ts";
 import { type App, startApp } from "./app.ts";
 import { addAccount, addPasskey, addTenant } from "./flows.ts";
 import { T0 } from "./helpers.ts";
@@ -295,7 +296,7 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
       'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
     )
     .run("a1", "U-1", "line", "1", at(0), at(0));
-  const { api } = createAuth(app.bindings, app.context);
+  const { api } = createAuth(app.bindings, app.context, createLogger("http"));
   const body = { ...FORM, email: "hanako@example.jp" };
   const complete = (over: object) => api.completeSignUp({ body: { ...body, ...over } });
   const account = { providerId: "line", accountId: "U-1" } as const;
@@ -339,7 +340,6 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
   const created = await complete({});
   // 作った会員の ID を返す（LINE・Google の画像を、その会員のアイコンに取り込むため）
   assert.deepEqual(created, {
-    ok: true,
     userId: rows(app, "user", "id")
       .flat()
       .find((id) => !existing.includes(id)),
@@ -353,7 +353,7 @@ test("重要な操作の API は、ログインから 10 分を過ぎたら断�
   addMember(app, "1", TARO);
   const tab = app.browser();
   await signIn(app, tab);
-  const { api } = createAuth(app.bindings, app.context);
+  const { api } = createAuth(app.bindings, app.context, createLogger("http"));
   const headers = () => new Headers({ cookie: [...tab.cookies].map(([k, v]) => `${k}=${v}`).join("; ") });
   const calls: Record<string, () => Promise<unknown>> = {
     "/link-social": () => api.linkSocialAccount({ body: { provider: "line", callbackURL: "/" }, headers: headers() }),
@@ -412,8 +412,9 @@ test("失敗したパスキー削除では、会員情報の変更通知を送�
   await app.settle();
   assert.equal(app.mails().filter((mail) => mail.subject === "【テスト会員】会員情報を変更しました").length, 0);
   // 1 分ごとの処理でも送らない
-  await sendPendingMails(app.bindings.DB, async (mail) => assert.fail(mail.subject));
-  assert.deepEqual(rows(app, "mailOutbox", "state", "attempts"), [["prepared", 0]]);
+  const sent: Mail[] = [];
+  await dispatch(app.bindings.DB, async (mail) => void sent.push(mail), createLogger("cron"));
+  assert.deepEqual([sent, rows(app, "mailOutbox", "state", "attempts")], [[], [["prepared", 0]]]);
 });
 
 test("変更の知らせを D1 に残せなければ、パスキーもログイン方法も変えない（本人が気づけない変更をしない）", async (t) => {
@@ -524,7 +525,7 @@ test("端末の記録: ログインから 60 秒までの要求だけを、ロ�
   ] as const) {
     t.mock.timers.setTime(T0 + ms);
     // HTTP からは閉じたため、既存セッションを再発行するサーバー API でフックを通す
-    const { api } = createAuth(app.bindings, app.context);
+    const { api } = createAuth(app.bindings, app.context, createLogger("http"));
     const headers = new Headers({ cookie: [...tab.cookies].map(([k, v]) => k + "=" + v).join("; ") });
     await api.updateUser({ headers, body: { name: "太郎" } });
     assert.deepEqual(rows(app, "knownDevice", "lastSeenAt"), [[at(seen)]], String(ms));
@@ -654,7 +655,8 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
   assert.doesNotMatch(JSON.stringify(failed.mock.calls[0]?.arguments), /メール送信が設定されていません/);
   const sent: Mail[] = [];
   const send = async (mail: Mail) => void sent.push(mail);
-  await sendPendingMails(broken.bindings.DB, send, () => new Date(Date.now() + MINUTE));
+  t.mock.timers.tick(MINUTE);
+  await dispatch(broken.bindings.DB, send, createLogger("cron"));
   assert.deepEqual(
     sent.map(({ to, subject }) => [to, subject]),
     [[TARO, "【テスト会員】新しい端末またはブラウザからログインがありました"]],
@@ -712,7 +714,7 @@ test("確認コードを送る関数は、送信の終わりを待ち、送れ�
   const app = startApp(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
   const sent: string[] = [];
   const respond = (res: () => Promise<Response>) => t.mock.method(globalThis, "fetch", res);
-  const auth = createAuth(app.bindings, app.context);
+  const auth = createAuth(app.bindings, app.context, createLogger("http"));
   const send = () => auth.api.sendVerificationOTP({ body: { email: TARO, type: "sign-in" } });
   respond(async () => {
     await new Promise((resolve) => setImmediate(resolve));
@@ -841,7 +843,7 @@ test("確認コードと通知のメールは、応答の後も送り終わる�
     arrived.push(z.object({ Subject: z.string() }).parse(JSON.parse(init.body)).Subject);
     return new Response("{}");
   });
-  const { api } = createAuth(app.bindings, app.context);
+  const { api } = createAuth(app.bindings, app.context, createLogger("http"));
   await api.sendVerificationOTP({ body: { email: TARO, type: "sign-in" } });
   assert.deepEqual(arrived, []);
   await app.settle();

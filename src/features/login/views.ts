@@ -1,10 +1,10 @@
 import { html } from "hono/html";
-import { type FieldError, FIELDS } from "../../http/fields.ts";
+import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField } from "../../http/views/fields.ts";
 import { alert, type Html, passkeyButton, postButton } from "../../http/views/layout.ts";
 import { turnstileWidget } from "../../http/views/pages.ts";
 
-export type LoginView = {
+type LoginView = {
   /** アプリの中で開いているか。アプリでは、メールアドレスだけでログインする（docs/rules.md「アプリでのログイン」） */
   app: boolean;
   line: boolean;
@@ -40,7 +40,7 @@ const emailForm = (v: LoginView) => html`
 ${textField(FIELDS.email, v.address, v.errors)}
 ${turnstileWidget(v.turnstileSiteKey)}
 <button type="submit" class="btn">コードを送る</button>
-<p class="hint">届いた6桁のコードを、次の画面で入力します。パスワードは使いません。</p>
+<p class="hint">届いた${CODE_LENGTH}桁のコードを、次の画面で入力します。パスワードは使いません。</p>
 </form>`;
 
 const noMethod = html`<p class="alert error">ログイン方法が設定されていません（管理者向け：docs/production.md の手順で認証情報を登録してください）。</p>`;

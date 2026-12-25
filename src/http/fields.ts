@@ -1,6 +1,7 @@
 // 画面で使う入力欄の定義（ラベル・決まり・ヒント・自動入力）と、送られた値の確かめ。HTML にするのは views/fields.ts
 import { z } from "zod";
-import { type FieldRule, fieldError, normalizeField } from "../domain/fields.ts";
+import { MAX_PRICE } from "../domain/court-rate.ts";
+import { CODE_LENGTH, type FieldRule, fieldError, MAX_LENGTH, normalizeField } from "../domain/fields.ts";
 
 /** 誤りに添える案内のリンク（お問い合わせ先など）。text のあとに、label のリンクを続ける */
 export type ErrorHelp = { text: string; href: string; label: string };
@@ -31,7 +32,7 @@ export const FIELDS = {
     id: "username",
     label: "ユーザーネーム",
     rule: "username",
-    hint: "1〜30文字。日本語、記号、絵文字が使えます。",
+    hint: `1〜${MAX_LENGTH}文字。日本語、記号、絵文字が使えます。`,
     autocomplete: "nickname",
   },
   familyName: {
@@ -40,7 +41,7 @@ export const FIELDS = {
     rule: "name",
     hint: "例：山田",
     autocomplete: "family-name",
-    maxlength: 30,
+    maxlength: MAX_LENGTH,
     optional: true,
   },
   givenName: {
@@ -49,7 +50,7 @@ export const FIELDS = {
     rule: "name",
     hint: "例：太郎",
     autocomplete: "given-name",
-    maxlength: 30,
+    maxlength: MAX_LENGTH,
     optional: true,
   },
   familyNameKana: {
@@ -57,7 +58,7 @@ export const FIELDS = {
     label: "セイ",
     rule: "kana",
     hint: `例：ヤマダ。${KANA_HINT}`,
-    maxlength: 30,
+    maxlength: MAX_LENGTH,
     optional: true,
   },
   givenNameKana: {
@@ -65,23 +66,23 @@ export const FIELDS = {
     label: "メイ",
     rule: "kana",
     hint: `例：タロウ。${KANA_HINT}`,
-    maxlength: 30,
+    maxlength: MAX_LENGTH,
     optional: true,
   },
   tenantName: {
     id: "name",
     label: "施設名",
     rule: "username",
-    hint: "1〜30文字。例：みなとフットサルパーク",
+    hint: `1〜${MAX_LENGTH}文字。例：みなとフットサルパーク`,
     autocomplete: "organization",
-    maxlength: 30,
+    maxlength: MAX_LENGTH,
   },
   reason: {
     id: "reason",
     label: "理由",
     rule: "username",
-    hint: "1〜30文字。例：問い合わせ番号 1234、本人確認済み。お名前・連絡先などの個人情報は書かないでください（操作の記録に残ります）。",
-    maxlength: 30,
+    hint: `1〜${MAX_LENGTH}文字。例：問い合わせ番号 1234、本人確認済み。お名前・連絡先などの個人情報は書かないでください（操作の記録に残ります）。`,
+    maxlength: MAX_LENGTH,
   },
   email: {
     id: "email",
@@ -106,13 +107,29 @@ export const FIELDS = {
     id: "otp",
     label: "確認コード",
     rule: "code",
-    hint: "メールに届いた6桁の数字",
+    hint: `メールに届いた${CODE_LENGTH}桁の数字`,
     autocomplete: "one-time-code",
     inputmode: "numeric",
     maxlength: 12,
     code: true,
   },
 } satisfies Record<string, FieldSpec>;
+
+/** 画面の組み立てで、文字数の表示と案内の文に使う */
+export { CODE_LENGTH, MAX_LENGTH };
+
+/** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う）の決まり。確かめるのは forms.ts */
+export const CUSTOMER_NAME = { label: "名前", required: true, maxlength: 60 };
+export const CUSTOMER_PHONE = { label: "電話番号", required: true, type: "tel", inputmode: "tel" } as const;
+export const CUSTOMER_EMAIL = { label: "メールアドレス", inputmode: "email" } as const;
+export const TEAM_NAME = { label: "チーム名", maxlength: 30 };
+
+/** 料金の欄。「1,000,000」のように区切っても入る */
+export const PRICE = {
+  inputmode: "numeric",
+  maxlength: MAX_PRICE.toLocaleString("ja-JP").length,
+  unit: "円",
+} as const;
 
 /** 欄に結び付く誤り（message が null なら誤りなし） */
 export const errorOn = (field: string, message: string | null): FieldError[] => (message ? [{ field, message }] : []);

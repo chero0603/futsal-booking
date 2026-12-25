@@ -1,6 +1,6 @@
 // 複数の機能で使う画面（確認コードの入力、確認、お知らせ）
 import { html } from "hono/html";
-import { type FieldError, FIELDS } from "../fields.ts";
+import { CODE_LENGTH, type FieldError, FIELDS } from "../fields.ts";
 import { errorSummary, textField } from "./fields.ts";
 import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.ts";
 
@@ -11,6 +11,17 @@ export const HOME_AREA_NOTE =
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";
+
+/** コードを送るフォームの、入れてあるアドレスと誤りと、Turnstile のサイトキー */
+export type CodeRequest = { email: string; errors: FieldError[]; turnstileSiteKey: string | undefined };
+/** サービス管理者と施設のスタッフの、メールアドレスを入れて、コードを送るフォーム */
+export const codeRequestForm = (action: string, v: CodeRequest) => html`${errorSummary(v.errors)}
+<form method="post" action="${action}" class="stack" novalidate>
+${textField(FIELDS.email, v.email, v.errors)}
+${turnstileWidget(v.turnstileSiteKey)}
+<button type="submit" class="btn btn-plain">コードを送る</button>
+</form>
+${mailHelp()}`;
 
 /** 確認コードの画面の状態。誤りがあるときは、送ったコード（整形したもの）を欄に戻す */
 export type CodeState = { errors?: FieldError[]; notice?: string | null; otp?: string };
@@ -29,7 +40,7 @@ export type CodeView = {
 export function codeBody(v: CodeState & CodeView & { destination: string; resendWait: number }): Html {
   return html`
 <h1>${v.heading}</h1>
-<p>${v.destination} に6桁のコードを送りました。5分以内に入力してください。</p>
+<p>${v.destination} に${CODE_LENGTH}桁のコードを送りました。5分以内に入力してください。</p>
 ${errorSummary(v.errors ?? [])}${alert(v.notice, "info")}
 <form method="post" action="${v.action}" class="stack" novalidate>
 ${textField(FIELDS.otp, v.otp ?? "", v.errors)}

@@ -3,8 +3,9 @@
 import { isEmail } from "./email.ts";
 import { KANA, normalizeKana } from "./kana.ts";
 
-const MAX = 30;
-const TOO_LONG = `は${MAX}文字以内で入力してください。`;
+/** 名前と理由の欄の、長さの上限 */
+export const MAX_LENGTH = 30;
+const TOO_LONG = `は${MAX_LENGTH}文字以内で入力してください。`;
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 const forbidden = /[<>\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu;
@@ -19,7 +20,7 @@ function usernameProblem(s: string) {
   if (!hasVisibleCharacter(s)) return "に見える文字を入力してください。";
   let count = 0;
   for (const _ of graphemes.segment(s)) {
-    if (++count > MAX) return TOO_LONG;
+    if (++count > MAX_LENGTH) return TOO_LONG;
   }
   return null;
 }
@@ -29,7 +30,7 @@ export function lineUsername(value: unknown) {
   let result = "";
   let count = 0;
   for (const part of graphemes.segment(s)) {
-    if (++count > MAX) break;
+    if (++count > MAX_LENGTH) break;
     result += part.segment;
   }
   return hasVisibleCharacter(result) ? normalizeUsername(result) : undefined;
@@ -47,6 +48,9 @@ function normalizePhone(value: string) {
 
 /** 受け付ける携帯電話番号（070・080・090 で始まる 11 桁） */
 const MOBILE = /^0[789]0\d{8}$/;
+/** 確認コードの桁数 */
+export const CODE_LENGTH = 6;
+const CODE = new RegExp(`^\\d{${CODE_LENGTH}}$`);
 
 /** 欄の種類ごとの整形と、整形した値（空を除く）を受け付けないわけ（欄の名前に続ける文。受け付けるなら null） */
 const RULES = {
@@ -55,12 +59,13 @@ const RULES = {
   /** 姓・名: 全角英数を半角に（NFKC）、前後の空白を除き、途中の空白を 1 つにまとめる */
   name: {
     normalize: (value) => value.normalize("NFKC").trim().replace(/\s+/g, " "),
-    problem: (s) => (s.length > MAX ? TOO_LONG : /[\p{Cc}<>]/u.test(s) ? "に「<」「>」や制御文字は使えません。" : null),
+    problem: (s) =>
+      s.length > MAX_LENGTH ? TOO_LONG : /[\p{Cc}<>]/u.test(s) ? "に「<」「>」や制御文字は使えません。" : null,
   },
   /** セイ・メイ */
   kana: {
     normalize: normalizeKana,
-    problem: (s) => (!KANA.test(s) ? "はカタカナで入力してください。" : s.length > MAX ? TOO_LONG : null),
+    problem: (s) => (!KANA.test(s) ? "はカタカナで入力してください。" : s.length > MAX_LENGTH ? TOO_LONG : null),
   },
   /** メールアドレス: 全角を半角に（NFKC）、前後の空白を除き、大文字を小文字に */
   email: {
@@ -75,7 +80,7 @@ const RULES = {
   /** 確認コード: 全角数字を半角に（NFKC）、空白を除く */
   code: {
     normalize: (value) => value.normalize("NFKC").replace(/\s+/g, ""),
-    problem: (s) => (/^\d{6}$/.test(s) ? null : "は6桁の数字で入力してください。"),
+    problem: (s) => (CODE.test(s) ? null : `は${CODE_LENGTH}桁の数字で入力してください。`),
   },
 } satisfies Record<string, { normalize: (value: string) => string; problem: (s: string) => string | null }>;
 export type FieldRule = keyof typeof RULES;

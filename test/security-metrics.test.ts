@@ -205,15 +205,6 @@ test("計測の障害: 書けなくても画面の結果は変わらず、障害
   assert.deepEqual(app.points, []);
 });
 
-test("計測の設定が無い環境（Analytics Engine の割り当てなし）でも、送信と照合は動く", async (t) => {
-  const app = startAt(t);
-  addMember(app);
-  app.bindings.METRICS = undefined;
-  const tab = app.browser();
-  await tab.post("/login/email", { email: TARO });
-  assert.equal((await tab.post("/login/email/verify", { otp: lastCode(app) })).location, "/mypage");
-});
-
 test("二重記録: 同じ要求で同じ処理を 2 回数えても 1 点だけ。処理が違えば別に数える", async () => {
   const { securityMetrics } = await import("../src/infra/security-metrics.ts");
   const points: AnalyticsEngineDataPoint[] = [];

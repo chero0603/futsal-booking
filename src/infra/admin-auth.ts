@@ -5,10 +5,16 @@ import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { z } from "zod";
-import type { Bindings } from "../config.ts";
 import { adminStep } from "../domain/admin.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
-import { CODE_RULES, commonOptions, createBetterAuth, passkeyPlugin, sendCodeQuietly } from "./auth-common.ts";
+import {
+  type AuthBindings,
+  CODE_RULES,
+  commonOptions,
+  createBetterAuth,
+  passkeyPlugin,
+  sendCodeQuietly,
+} from "./auth-common.ts";
 import { adminStore } from "./db/admins.ts";
 import type { Logger } from "./log.ts";
 import { loginAudit } from "./own-audit.ts";
@@ -71,7 +77,7 @@ const passkeyGuards = (DB: D1Database) =>
   }) satisfies Pick<BetterAuthOptions, "hooks" | "databaseHooks">;
 
 export function createAdminAuth(
-  { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
+  { DB, config, secrets }: AuthBindings,
   executionCtx: Pick<ExecutionContext, "waitUntil">,
   log: Logger,
 ) {

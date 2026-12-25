@@ -1,14 +1,17 @@
-// 会員（auth.ts）・サービス管理者（admin-auth.ts）・施設のスタッフ（staff-auth.ts）の Better Auth に共通の設定
+// 会員（auth.ts）・サービス管理者（admin-auth.ts）・施設のスタッフ（staff-auth.ts）の Better Auth に共通の設定と、
+// 送信待ちのメールの組み立て（mailQueues。画面の処理でも使う。src/app.ts）
 import { connect } from "cloudflare:sockets";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import type { EmailOTPOptions } from "better-auth/plugins/email-otp";
 import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
-import { otpMail } from "../domain/mail.ts";
+import { CODE_LENGTH } from "../domain/fields.ts";
+import { type Mail, otpMail } from "../domain/mail.ts";
 import type { Logger } from "./log.ts";
-import { sendCodeMail } from "./mail.ts";
+import { sendCodeMail, sendMail } from "./mail.ts";
+import { notificationQueue, pendingMailSender } from "./notification-outbox.ts";
 
-type AuthBindings = Pick<Bindings, "DB" | "config" | "secrets">;
+export type AuthBindings = Pick<Bindings, "DB" | "config" | "secrets">;
 
 /** cookiePrefix の既定は、Better Auth の既定と同じ */
 export const commonOptions = (
@@ -35,8 +38,27 @@ export const commonOptions = (
     },
   }) satisfies BetterAuthOptions;
 
+/** メールを送信待ちに入れて送る関数（queueMail）と、送信待ちのメールを送る関数（sendQueuedMails）。送るのは、応答の後 */
+export function mailQueues(
+  { DB, config, secrets }: AuthBindings,
+  executionCtx: Pick<ExecutionContext, "waitUntil">,
+  log: Logger,
+) {
+  const send = (mail: Mail) => sendMail(config, secrets, mail, connect);
+  const later = (task: Promise<unknown>) => executionCtx.waitUntil(task);
+  return {
+    queueMail: notificationQueue(DB, send, later, log),
+    sendQueuedMails: pendingMailSender(DB, send, later, log),
+  };
+}
+
 /** 確認コードの決まり */
-export const CODE_RULES = { otpLength: 6, expiresIn: 300, allowedAttempts: 3, storeOTP: "hashed" } as const;
+export const CODE_RULES = {
+  otpLength: CODE_LENGTH,
+  expiresIn: 300,
+  allowedAttempts: 3,
+  storeOTP: "hashed",
+} as const;
 
 /**
  * サービス管理者とスタッフへの、確認コードの送信。応答の後に行い、送れなくても画面には出さない。待つと、応答の速さと失敗の表示から、

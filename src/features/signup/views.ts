@@ -6,7 +6,7 @@ import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField, verifiedEmailField } from "../../http/views/fields.ts";
 import { type Html, postButton } from "../../http/views/layout.ts";
 
-export type SignUpView = {
+type SignUpView = {
   /** 本人を確かめたメールアドレス。無ければ入力してもらう */
   verifiedEmail: string | null;
   /** 入力してもらうメールアドレスの、初めの値 */

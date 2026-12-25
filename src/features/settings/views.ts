@@ -13,6 +13,17 @@ import {
 } from "../../http/views/fields.ts";
 import { type Html, locateButton, postButton } from "../../http/views/layout.ts";
 
+/** 施設の案内の欄の、長さの上限 */
+export const MAX_SLUG = 30;
+export const MAX_ABOUT = 500;
+export const MAX_CITY = 40;
+export const MAX_ADDRESS = 100;
+export const MAX_ACCESS = 100;
+export const MAX_POINT = 60;
+/** コートの名前と説明の、長さの上限 */
+export const MAX_COURT_NAME = 20;
+export const MAX_COURT_NOTE = 60;
+
 type FormProps = Filled & { base: string };
 
 const SAVE = html`<button type="submit" class="btn">保存する</button>`;
@@ -25,7 +36,7 @@ const cityField = (v: Filled, cities: Choice[]) => {
     : lineField({
         ...field,
         hint: "お客さんが、近い施設をさがすのに使います。名前か読みを入れます。例：江東区、こうとうく",
-        maxlength: 40,
+        maxlength: MAX_CITY,
       });
 };
 
@@ -37,18 +48,18 @@ ${lineField({
   ...valueOf(v, "slug"),
   label: "公開ページのアドレス",
   required: true,
-  hint: `${v.prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜30文字。例：minato-futsal。あとで変えると、前のアドレスと、印刷した受付の QR では、開けなくなります。`,
-  maxlength: 30,
+  hint: `${v.prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜${MAX_SLUG}文字。例：minato-futsal。あとで変えると、前のアドレスと、印刷した受付の QR では、開けなくなります。`,
+  maxlength: MAX_SLUG,
 })}
-${areaField({ ...valueOf(v, "about"), label: "紹介文", maxlength: 500 })}
+${areaField({ ...valueOf(v, "about"), label: "紹介文", maxlength: MAX_ABOUT })}
 ${cityField(v, v.cities)}
-${lineField({ ...valueOf(v, "address"), label: "住所", required: true, hint: "例：東京都みなと区港町1-2-3", maxlength: 100 })}
-${lineField({ ...valueOf(v, "access"), label: "最寄り駅からの行き方", hint: "例：港町駅の東口から歩いて6分", maxlength: 100 })}
+${lineField({ ...valueOf(v, "address"), label: "住所", required: true, hint: "例：東京都みなと区港町1-2-3", maxlength: MAX_ADDRESS })}
+${lineField({ ...valueOf(v, "access"), label: "最寄り駅からの行き方", hint: "例：港町駅の東口から歩いて6分", maxlength: MAX_ACCESS })}
 ${lineField({
   ...valueOf(v, "point"),
   label: "施設の位置（緯度と経度）",
   hint: "近い順に並べるときと、お客さんのページの「地図で見る」に使います。地図のサービスで写した「35.68124, 139.76712」の形で貼り付けます。入れなければ、市区町村の中心と住所を使います。",
-  maxlength: 60,
+  maxlength: MAX_POINT,
 })}
 ${locateButton({
   field: "point",
@@ -172,12 +183,12 @@ ${single.length < 2 ? "" : joinedCourtForm(v, top, single)}`
 };
 
 const courtFields = (v: Filled, [name, note]: [string, string], example: string) => html`
-${lineField({ ...valueOf(v, name), label: "コートの名前", required: true, hint: `20文字まで。${example}`, maxlength: 20 })}
+${lineField({ ...valueOf(v, name), label: "コートの名前", required: true, hint: `${MAX_COURT_NAME}文字まで。${example}`, maxlength: MAX_COURT_NAME })}
 ${lineField({
   ...valueOf(v, note),
   label: "説明",
-  hint: "60文字まで。広さ・床・屋根など。例：38m×18m、人工芝、屋根あり",
-  maxlength: 60,
+  hint: `${MAX_COURT_NOTE}文字まで。広さ・床・屋根など。例：38m×18m、人工芝、屋根あり`,
+  maxlength: MAX_COURT_NOTE,
 })}`;
 
 const joinedCourtForm = (v: Filled, top: string, single: CourtRow[]) =>

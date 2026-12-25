@@ -1,8 +1,9 @@
 // 案内のページ（メールアドレス・電話番号が使えなくなった方。docs/rules.md「設計書からの変更点」）
 import { html } from "hono/html";
+import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
 
-export type RecoveryView = {
+type RecoveryView = {
   /** 使えるログイン方法（設定済みのもの） */
   line: boolean;
   google: boolean;
@@ -21,7 +22,7 @@ export function recoveryBody(v: RecoveryView): Html {
 <h2>ほかのログイン方法を登録している方</h2>
 <ol>
 <li>${v.browserUrl ? `ブラウザ（Safari や Chrome など）で ${v.browserUrl} を開き` : "ログイン画面で"}、登録しているログイン方法（${others}）を押してログインします。</li>
-<li>マイページの「お客様情報」で、メールアドレスの「変更」を押し、新しいメールアドレスを登録します（届いた6桁のコードを入力します）。</li>
+<li>マイページの「お客様情報」で、メールアドレスの「変更」を押し、新しいメールアドレスを登録します（届いた${CODE_LENGTH}桁のコードを入力します）。</li>
 ${v.browserUrl ? html`<li>アプリのログイン画面で、新しいメールアドレスを使ってログインします。</li>` : ""}
 </ol>
 <p><a class="btn" href="/login">ログイン画面へ</a></p>

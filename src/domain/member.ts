@@ -5,10 +5,8 @@ import type { AppConfig } from "../config.ts";
 /** 会員（Better Auth の user のうち、ここで使う項目） */
 export type Member = {
   id: string;
-  name: string;
   email: string;
   emailVerified: boolean;
-  createdAt: Date;
   /** ハイフンなしの 11 桁（src/domain/fields.ts の mobilePhone）。確認コードでは確かめない連絡先。お名前とともに、登録は任意 */
   phoneNumber?: string | null | undefined;
   familyName?: string | null | undefined;
@@ -22,7 +20,7 @@ export type Member = {
 export const providerSchema = z.enum(["line", "google"]);
 
 /** ログイン方法（Better Auth の listUserAccounts の 1 行） */
-export type LinkedAccount = { id: string; providerId: string; accountId: string };
+export type LinkedAccount = { id: string; providerId: string };
 
 /** メールのコードでのログインを、この環境で使えるか（送信方法が設定済みか） */
 export const mailEnabled = (config: AppConfig) => config.mail.transport !== "off";

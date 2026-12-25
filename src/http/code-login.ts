@@ -1,6 +1,6 @@
 // サービス管理者と施設のスタッフの、ログイン（メールのコードの送信・入力・再送・照合と、パスキーの API）とログアウト。
 // コードを使えない人にも同じ応答（間違えた回数・有効期限を含む）を返し、コードは作るだけで送らない。
-// 使える人かどうかを、画面から知らせないため
+// 使える人かどうかを、画面から知らせないため。アドレスを受け取ってコードを送る所（startCode）は、会員のログインでも使う
 import { Hono } from "hono";
 import type { ActorType } from "../domain/audit.ts";
 import { checkCode, otpError, redirectWithCookies } from "./auth-response.ts";
@@ -9,9 +9,11 @@ import type { AppEnv, C, Services } from "./context.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "./fields.ts";
 import { emailLoginForm, otpForm, readForm } from "./forms.ts";
 import { codePage } from "./pages.ts";
+import { render } from "./render.ts";
 import { NOTICE_OTP_TYPE, sendCodeTo } from "./send-code.ts";
-import type { CodeState } from "./views/pages.ts";
-import { resendNotice, sendError } from "../usecases/send-code.ts";
+import type { Html } from "./views/layout.ts";
+import type { CodeRequest, CodeState } from "./views/pages.ts";
+import { resendNotice, sendError, type SendResult } from "../usecases/send-code.ts";
 
 /** ここで使う Better Auth の API（管理者と施設のスタッフで同じ形） */
 type CodeApi = Pick<
@@ -28,7 +30,8 @@ type CodeLogin = {
   role: Extract<ActorType, "admin" | "staff">;
   canUseCode: (c: C, email: string) => Promise<boolean>;
   auth: (c: C) => { api: CodeApi; handler: (request: Request) => Promise<Response> };
-  loginPage: (c: C, errors?: FieldError[], email?: string) => Promise<Response>;
+  /** ログインの画面。turnstile は、コードを送るフォームがあるか */
+  loginPage: (c: C, request: CodeRequest) => Promise<{ title: string; body: Html; turnstile: boolean }>;
   /** 照合に通ったあとに進む先。?next が付いていれば、コードの入力の画面まで引き継ぐ（受け付けるパスは、ここで確かめる） */
   done: (c: C) => string;
 };
@@ -44,6 +47,30 @@ const verify = (c: C, api: CodeApi, email: string, otp: string, allowed: boolean
     ? api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true })
     : api.checkVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE, otp }, asResponse: true });
 
+/**
+ * 送られたアドレスと Turnstile を確かめ、send でコードを送る。送れば、アドレスを cookie に覚えて next（コードの入力の画面）へ進み、
+ * 誤りがあるか送れなければ、page（アドレスの入力の画面）を出し直す
+ */
+export async function startCode(
+  c: C,
+  v: {
+    cookie: string;
+    next: string;
+    page: (c: C, errors: FieldError[], email: string) => Response | Promise<Response>;
+    send: (email: string) => Promise<SendResult>;
+  },
+) {
+  const { email, "cf-turnstile-response": token } = await readForm(c, emailLoginForm);
+  const invalid = checkFields([FIELDS.email], { email });
+  if (invalid.length) return v.page(c, invalid, email);
+  if (!(await c.var.verifyTurnstile(token)))
+    return v.page(c, pageError("確認が完了しませんでした。もう一度お試しください。"), email);
+  const error = sendError(await v.send(email));
+  if (error) return v.page(c, errorOn("email", error), email);
+  await setCodeCookie(c, v.cookie, email);
+  return c.redirect(v.next);
+}
+
 export function codeLogin(o: CodeLogin) {
   const routes = new Hono<AppEnv>();
   const login = `/${o.role}/login`;
@@ -51,24 +78,26 @@ export function codeLogin(o: CodeLogin) {
   const linkTo = (c: C, path: string) => (c.req.query("next") ? `${login}${path}?next=${o.done(c)}` : login + path);
   const sendCode = (c: C, email: string) =>
     sendCodeTo(c, email, "known", async () => send(o.auth(c).api, email, await o.canUseCode(c, email)), o.role);
+  const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
+    const { turnstileSiteKey } = c.env.config;
+    const { title, body, turnstile } = await o.loginPage(c, { email, errors, turnstileSiteKey });
+    return render(c, title, body, {
+      turnstile: turnstile && Boolean(turnstileSiteKey),
+      passkey: true,
+      form: true,
+      status: errors.length ? 400 : 200,
+    });
+  };
   const loginCodePage = (c: C, email: string, state?: CodeState) => {
     const paths = { action: linkTo(c, "/verify"), resendAction: linkTo(c, "/resend"), backHref: linkTo(c, "") };
     return codePage(c, email, { heading: "認証コードの入力", role: o.role, ...paths }, state);
   };
 
-  routes.get(login, (c) => o.loginPage(c));
+  routes.get(login, (c) => loginPage(c));
 
-  routes.post(login, async (c) => {
-    const { email, "cf-turnstile-response": token } = await readForm(c, emailLoginForm);
-    const invalid = checkFields([FIELDS.email], { email });
-    if (invalid.length) return o.loginPage(c, invalid, email);
-    if (!(await c.var.verifyTurnstile(token)))
-      return o.loginPage(c, pageError("確認が完了しませんでした。もう一度お試しください。"), email);
-    const error = sendError(await sendCode(c, email));
-    if (error) return o.loginPage(c, errorOn("email", error), email);
-    await setCodeCookie(c, cookie, email);
-    return c.redirect(linkTo(c, "/code"));
-  });
+  routes.post(login, (c) =>
+    startCode(c, { cookie, next: linkTo(c, "/code"), page: loginPage, send: (email) => sendCode(c, email) }),
+  );
 
   routes.get(`${login}/code`, async (c) => {
     const email = await cookieEmail(c, cookie);

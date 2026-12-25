@@ -109,9 +109,8 @@ export function socialSignUpData(v: {
  */
 const CODE_REUSE_MS = 4 * 60_000;
 
-/** まだ使えるコードを送った時刻。使えなければ undefined */
-export const reusableAt = (at: number | undefined, now = Date.now()) =>
-  at !== undefined && now - at <= CODE_REUSE_MS ? at : undefined;
+/** sentAt に送ったコードを、送り直さずに使ってもらうか */
+export const isReusable = (sentAt: number, now = Date.now()) => now - sentAt <= CODE_REUSE_MS;
 
 /** 登録の途中の情報の期限 */
 export const signUpExpiresAt = (now: Date) => new Date(now.getTime() + SIGNUP_TTL_SEC * 1000);

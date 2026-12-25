@@ -13,18 +13,27 @@ import {
 } from "../../http/views/fields.ts";
 import { type Html, postButton } from "../../http/views/layout.ts";
 
+/** 種類の名前と注意書きの長さの上限 */
+export const MAX_NAME = 10;
+export const MAX_NOTE = 60;
+
 const kindField = (v: Filled, id: string, label: string, hideable: boolean) =>
   groupField({
     id: `kind-${id}`,
     label,
     errors: v.errors,
     content: [
-      lineField({ ...valueOf(v, `kind-${id}-name`), label: "名前", hint: "10文字まで。例：学生", maxlength: 10 }),
+      lineField({
+        ...valueOf(v, `kind-${id}-name`),
+        label: "名前",
+        hint: `${MAX_NAME}文字まで。例：学生`,
+        maxlength: MAX_NAME,
+      }),
       lineField({
         ...valueOf(v, `kind-${id}-note`),
         label: "注意書き",
-        hint: "60文字まで。料金表と、予約するときに出ます。例：受付で学生証をお見せください",
-        maxlength: 60,
+        hint: `${MAX_NOTE}文字まで。料金表と、予約するときに出ます。例：受付で学生証をお見せください`,
+        maxlength: MAX_NOTE,
       }),
       hideable
         ? checkField({

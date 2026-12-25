@@ -1,21 +1,26 @@
 // 施設のスタッフの認証（Better Auth）。会員（auth.ts）・サービス管理者（admin-auth.ts）とは、テーブル・Cookie・API の経路を分ける。
 // ログインはメールのコードかパスキー。施設・所属・招待は organization プラグインの標準の機能を使い、
 // 施設を作るのと代表者を招待するのは、サービス管理者だけ（src/infra/db/tenants.ts）
-import { connect } from "cloudflare:sockets";
 import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { organization, type OrganizationOptions } from "better-auth/plugins/organization";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
-import type { AppConfig, Bindings } from "../config.ts";
+import type { AppConfig } from "../config.ts";
 import { type Mail, staffPasskeyMail } from "../domain/mail.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
 import { TENANT_INVITE_DAYS } from "../domain/tenant.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
-import { CODE_RULES, commonOptions, createBetterAuth, passkeyPlugin, sendCodeQuietly } from "./auth-common.ts";
+import {
+  type AuthBindings,
+  CODE_RULES,
+  commonOptions,
+  createBetterAuth,
+  mailQueues,
+  passkeyPlugin,
+  sendCodeQuietly,
+} from "./auth-common.ts";
 import type { Logger } from "./log.ts";
-import { sendMail } from "./mail.ts";
-import { notificationQueue } from "./notification-outbox.ts";
 import { loginAudit } from "./own-audit.ts";
 import { staffModels, staffTables, tenantSchema } from "./schema.ts";
 
@@ -57,17 +62,12 @@ const organizationHooks: OrganizationOptions["organizationHooks"] = {
 };
 
 export function createStaffAuth(
-  { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
+  { DB, config, secrets }: AuthBindings,
   executionCtx: Pick<ExecutionContext, "waitUntil">,
   log: Logger,
 ) {
   const appName = `${config.appName} 施設`;
-  const queueMail = notificationQueue(
-    DB,
-    (mail) => sendMail(config, secrets, mail, connect),
-    (task) => executionCtx.waitUntil(task),
-    log,
-  );
+  const { queueMail } = mailQueues({ DB, config, secrets }, executionCtx, log);
 
   return createBetterAuth({
     ...commonOptions({ DB, config, secrets }, executionCtx, "staff"),

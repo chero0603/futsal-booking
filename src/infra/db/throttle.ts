@@ -16,25 +16,25 @@ const gapsMs = (limit: Limit): number[] => (limit.minGapSec ?? []).map((sec) => 
  * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（1 つでも制限にかかれば、どれにも足さない）。
  * 判定と加算を 1 つの SQL で行うので、同時に来たリクエストが同じ回数を読んで、そろって通ることがない。
  * 判定は src/domain/throttle.ts の judge と同じ規則（窓が切れていれば数え直す、回数の上限、送った回数で延びる間隔）。
- * ?1 は今の時刻（ミリ秒）。制限ごとに id・key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける。
+ * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける。
  * when は、ほかの条件
  */
 function takeSql(n: number, when: string): string {
   const values = Array.from({ length: n }, (_, i) => {
-    const p = 2 + i * 5;
-    return `(?${p}, ?${p + 1}, ?${p + 2}, ?${p + 3}, ?${p + 4})`;
+    const p = 2 + i * 4;
+    return `(?${p}, ?${p + 1}, ?${p + 2}, ?${p + 3})`;
   }).join(", ");
   // その回数まで送ったあとに空ける間隔。配列の最後より後は最後の値（src/domain/throttle.ts の gapAfter）
   const gap = `CASE json_array_length("req"."gapsMs") WHEN 0 THEN 0 ELSE json_extract("req"."gapsMs", '$[' || (min(max("t"."count", 1), json_array_length("req"."gapsMs")) - 1) || ']') END`;
   const windowMs = `(SELECT "windowMs" FROM "req" WHERE "req"."key" = excluded."key")`;
-  return `WITH "req" ("id", "key", "windowMs", "max", "gapsMs") AS (VALUES ${values}),
+  return `WITH "req" ("key", "windowMs", "max", "gapsMs") AS (VALUES ${values}),
 "blocked" AS (
   SELECT 1 FROM "req" JOIN "throttle" AS "t" ON "t"."key" = "req"."key"
   WHERE ?1 - "t"."windowStart" < "req"."windowMs"
     AND ("t"."count" >= "req"."max" OR (${gap} > 0 AND ?1 - "t"."lastAt" < ${gap}))
 )
-INSERT INTO "throttle" ("id", "key", "count", "windowStart", "lastAt")
-SELECT "id", "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked") AND ${when}
+INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
+SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked") AND ${when}
 ON CONFLICT ("key") DO UPDATE SET
   "count" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN 1 ELSE "count" + 1 END,
   "windowStart" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN ?1 ELSE "windowStart" END,
@@ -47,13 +47,7 @@ const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: nu
     .prepare(takeSql(checks.length, when))
     .bind(
       now,
-      ...checks.flatMap((c) => [
-        crypto.randomUUID(),
-        c.key,
-        c.limit.windowSec * 1000,
-        c.limit.max,
-        JSON.stringify(gapsMs(c.limit)),
-      ]),
+      ...checks.flatMap((c) => [c.key, c.limit.windowSec * 1000, c.limit.max, JSON.stringify(gapsMs(c.limit))]),
     );
 
 /**

@@ -1,6 +1,6 @@
 // スタッフの台帳の画面（HTML）。文と金額は routes.ts・new.ts・edit.ts・closures.ts が決める
 import { html, raw } from "hono/html";
-import type { FieldError } from "../../http/fields.ts";
+import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE, TEAM_NAME } from "../../http/fields.ts";
 import {
   areaField,
   checkField,
@@ -8,11 +8,17 @@ import {
   choiceField,
   dateField,
   errorSummary,
+  type Filled,
   lineField,
+  valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Board, boardView } from "../../http/views/schedule.ts";
 import { feeForm } from "../../http/views/visit.ts";
+
+/** メモと、休業の理由の長さの上限 */
+export const MAX_MEMO = 200;
+export const MAX_NOTE = 30;
 
 /** by-mouse は、表をマウスで直接さわれるときだけ出す（/assets/ledger-drag.js、views/ledger-css.ts） */
 const HOW_TO = html`<h2>使い方</h2>
@@ -95,8 +101,6 @@ ${tableView(table)}
 const panelHead = (title: string, close: string, label = "閉じる") =>
   html`<div class="panel-head" id="panel-head" data-live><h2>${title}</h2><a class="btn btn-small" href="${close}">${label}</a></div>`;
 
-/** 予約か休業を入れる・直す欄の、値と誤り */
-type Filled = { values: Record<string, string | undefined>; errors: FieldError[] };
 /** 日時とコートの欄の、選べる日付と、選択肢と選んである値（日付は、送られた値のまま。values の date） */
 type PlaceFields = Filled & {
   dates: { min: string; max: string };
@@ -105,12 +109,8 @@ type PlaceFields = Filled & {
 
 const hiddenField = ({ values }: Filled, id: string) =>
   html`<input id="${id}" name="${id}" type="hidden" value="${values[id] ?? ""}">`;
-const valueOf = ({ values, errors }: Filled, id: string) => ({
-  id,
-  value: values[id] ?? "",
-  errors,
-  autocomplete: "off",
-});
+/** 1 行の欄の、id と値と誤り。ほかのお客さんのときに入れた値を、ブラウザに出させない */
+const lineOf = (v: Filled, id: string) => ({ ...valueOf(v, id), autocomplete: "off" });
 const placeFields = ({ dates, place, ...v }: PlaceFields) => html`
 ${dateField({ ...valueOf(v, "date"), label: "日付", ...dates })}
 <div class="pair">
@@ -120,14 +120,18 @@ ${choiceField({ id: "end", label: "おわり", value: place.end, choices: place.
 ${choiceField({ id: "court", label: "コート", value: place.court, choices: place.courts, errors: v.errors })}`;
 const priceFields = (v: Filled & { kinds: Choice[] }) => html`
 ${choiceField({ id: "kind", label: "料金の種類", value: v.values["kind"] ?? "", choices: v.kinds, errors: v.errors })}
-${lineField({ ...valueOf(v, "price"), label: "料金", required: true, inputmode: "numeric", unit: "円" })}`;
-const teamField = (v: Filled, hint?: string) =>
-  lineField({ ...valueOf(v, "teamName"), label: "チーム名", hint, maxlength: 30 });
+${lineField({ ...lineOf(v, "price"), label: "料金", required: true, inputmode: "numeric", unit: "円" })}`;
+const teamField = (v: Filled, hint?: string) => lineField({ ...lineOf(v, "teamName"), ...TEAM_NAME, hint });
 const memoField = (v: Filled) =>
-  areaField({ ...valueOf(v, "memo"), label: "メモ", hint: "スタッフだけに見えます。", maxlength: 200 });
+  areaField({ ...valueOf(v, "memo"), label: "メモ", hint: "スタッフだけに見えます。", maxlength: MAX_MEMO });
 
 const noteField = (v: Filled) =>
-  lineField({ ...valueOf(v, "note"), label: "理由", hint: "台帳だけに出ます。お客さんには出ません。", maxlength: 30 });
+  lineField({
+    ...lineOf(v, "note"),
+    label: "理由",
+    hint: "台帳だけに出ます。お客さんには出ません。",
+    maxlength: MAX_NOTE,
+  });
 
 /** 毎週くり返すときの、それぞれの日。refused は、入れられない理由 */
 type Days = { date: string; refused: string | null; price: string }[];
@@ -170,11 +174,11 @@ ${["from", "known", "matched", "filledTeam", "filledEmail", "hideTeam", "quoted"
 ${placeFields(v)}
 ${choiceField({ id: "weeks", label: "毎週くり返す", hint: "この日から、毎週同じ時間に入れます。", value: v.week, choices: v.weeks, errors: v.errors })}
 <div id="days" data-live role="status">${v.days.length ? dayList(v.days) : ""}</div>
-${lineField({ ...valueOf(v, "phone"), label: "電話番号", hint: "前に来た人なら、名前が入ります。", required: true, type: "tel", inputmode: "tel" })}
+${lineField({ ...lineOf(v, "phone"), ...CUSTOMER_PHONE, hint: "前に来た人なら、名前が入ります。" })}
 <p class="hint" id="found" data-live role="status">${v.found}</p>
-${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: 60 })}
+${lineField({ ...lineOf(v, "name"), ...CUSTOMER_NAME })}
 ${teamField(v, v.teamHint)}
-${lineField({ ...valueOf(v, "email"), label: "メールアドレス", hint: v.mailHint, type: "email", inputmode: "email" })}
+${lineField({ ...lineOf(v, "email"), ...CUSTOMER_EMAIL, hint: v.mailHint, type: "email" })}
 ${priceFields(v)}
 ${memoField(v)}
 <button type="submit" name="do" value="book" class="btn">予約を入れる</button>

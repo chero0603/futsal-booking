@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { canUseEmailLogin, providerSchema } from "../../domain/member.ts";
 import { isFresh } from "../../domain/session.ts";
-import { checkCode, otpError, redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
+import { otpError, redirectUrl, redirectWithCookies, signInWithCode } from "../../http/auth-response.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { otpForm, readForm } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
@@ -119,9 +119,7 @@ reauth.post("/reauth/email/verify", async (c) => {
   const {
     res,
     err: { code },
-  } = await checkCode(c, "member", () =>
-    c.get("auth").api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
-  );
+  } = await signInWithCode(c, email, otp);
   if (!res.ok) return reauthCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
   return redirectWithCookies(c, "/reauth/done", res.headers);
 });

@@ -89,7 +89,7 @@
               },
               {
                 "regex": "^(\\.\\.?/)*config\\.ts$",
-                "importNames": ["Bindings", "Secrets", "loadBindings"],
+                "importNames": ["Bindings", "Env", "Secrets", "loadBindings"],
                 "message": "domain に秘密と D1 を持ち込まない（AppConfig だけ使える）"
               }
             ]
@@ -138,7 +138,7 @@
               },
               {
                 "regex": "^(\\.\\.?/)*config\\.ts$",
-                "importNames": ["Bindings", "Secrets", "loadBindings"],
+                "importNames": ["Bindings", "Env", "Secrets", "loadBindings"],
                 "message": "usecases に秘密と D1 を持ち込まない（AppConfig だけ使える）"
               }
             ]
@@ -217,7 +217,7 @@
               },
               {
                 "regex": "^(\\.\\.?/)*config\\.ts$",
-                "importNames": ["Bindings", "Secrets", "loadBindings"],
+                "importNames": ["Bindings", "Env", "Secrets", "loadBindings"],
                 "message": "http に秘密と D1 を持ち込まない（AppConfig だけ使える）"
               }
             ]
@@ -267,7 +267,7 @@
               },
               {
                 "regex": "^(\\.\\.?/)*config\\.ts$",
-                "importNames": ["Bindings", "Secrets", "loadBindings"],
+                "importNames": ["Bindings", "Env", "Secrets", "loadBindings"],
                 "message": "features に秘密と D1 を持ち込まない（AppConfig だけ使える）"
               }
             ]

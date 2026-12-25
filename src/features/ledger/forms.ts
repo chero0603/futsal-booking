@@ -11,6 +11,7 @@ import {
   teamName,
   yen,
 } from "../../http/forms.ts";
+import { MAX_MEMO, MAX_NOTE } from "./views.ts";
 
 /** 送られた電話番号を、数字だけにそろえたもの。形が違えば null */
 export const readPhone = (sent: string | undefined) => customerPhone.safeParse(sent).data ?? null;
@@ -22,7 +23,7 @@ export const bookingForm = z.object({
   teamName,
   email: customerEmail,
   price: yen("料金", MAX_TOTAL),
-  memo: paragraph("メモ", 200),
+  memo: paragraph("メモ", MAX_MEMO),
 });
 /** 送られた料金。金額として読めなければ null */
 export const readPrice = (sent: string | undefined) => bookingForm.shape.price.safeParse(sent).data ?? null;
@@ -32,7 +33,7 @@ export const customerForm = bookingForm.pick({ phone: true, name: true }).extend
 export const changeForm = bookingForm.pick({ price: true, teamName: true, memo: true });
 
 /** 休業を直すときに、日時とコートのほかに直せるもの（台帳に出す理由） */
-export const moveForm = z.object({ note: optionalLine("理由", 30) });
+export const moveForm = z.object({ note: optionalLine("理由", MAX_NOTE) });
 /** 休業の範囲と理由 */
 export const closeForm = moveForm.extend({ scope: z.enum(["one", "all", "day"]).catch("one") });
 

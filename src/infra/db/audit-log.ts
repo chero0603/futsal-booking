@@ -150,7 +150,7 @@ export const auditLogStore = (db: D1Database) => ({
    * 新しい順に 1 ページ分返す。page は 1 から。actor は、管理者・スタッフならメールアドレス、会員なら ID
    * （会員の連絡先は一覧に出さない）
    */
-  list: async (page: number, filter: AuditFilter = {}) => {
+  list: async (page: number, filter: AuditFilter) => {
     const condition = where(filter);
     const rows = await all(
       db

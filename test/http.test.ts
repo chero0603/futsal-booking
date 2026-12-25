@@ -12,7 +12,7 @@ import { make } from "./events.ts";
 import { addStaff, addTenant, press, staffTab } from "./flows.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
-import { enqueueMail } from "../src/infra/notification-outbox.ts";
+import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { T0 } from "./helpers.ts";
 import { h, NOW, opened } from "./ledger.ts";
 import { enter, umi } from "./reserve.ts";
@@ -565,6 +565,7 @@ test("入口: 環境変数が足りなければ、設定エラーだけをログ
     DB: binding,
     ICONS: app.bindings.ICONS,
     IMAGES: app.bindings.IMAGES,
+    METRICS: app.bindings.METRICS,
     APP_NAME: "",
     BASE_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "x".repeat(32),
@@ -611,7 +612,7 @@ test("入口: 1 分ごとの処理は、送信待ちの通知を送る。D1 が�
     subject: "【テスト会員】会員情報を変更しました",
     text: "会員情報の変更が完了しました。",
   };
-  await enqueueMail(app.bindings.DB, mail);
+  await mailOutboxStore(app.bindings.DB).enqueue(mail, new Date());
   await runCron(app, MAILING);
   assert.deepEqual(
     app.mails().map(({ to, subject }) => [to, subject]),
@@ -633,7 +634,7 @@ test("入口: 1 分ごとの処理は、決まった時刻が 18 時を過ぎる
   const errors = t.mock.method(console, "error", () => {});
   await cron(17, 59);
   assert.deepEqual(app.mails(), []);
-  await enqueueMail(app.bindings.DB, { to: TARO, subject: "予約の確認", text: "" });
+  await mailOutboxStore(app.bindings.DB).enqueue({ to: TARO, subject: "予約の確認", text: "" }, new Date());
   app.hook.before = (sql) => {
     if (sql === "BEGIN") throw new Error("D1");
   };
