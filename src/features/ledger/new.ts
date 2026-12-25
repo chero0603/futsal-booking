@@ -172,6 +172,29 @@ async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promis
 }
 
 /**
+ * 欄の値（fill）。複製で入れた種類（filledKind）は、選び直すまで、いつも、もとの種類（fromKind）から決める（日時を変えて、もとの種類を
+ * 使えるようになれば、もとに戻る）。filledCourt は、もとのコートの代わりに入れたコート。fromKind と filledCourt は、選び直したら空にする
+ */
+async function fillForm(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
+  const { court = "", filledCourt, kind, fromKind, filledKind } = sent;
+  // どの種類も選べない時間では、ブラウザが種類を送らない
+  const isKept = fromKind && (!kind || kind === filledKind);
+  const values = await fill(c, o, entry, isKept ? { ...sent, kind: fromKind } : sent);
+  return {
+    ...values,
+    filledCourt: court === filledCourt ? court : "",
+    fromKind: isKept ? fromKind : "",
+    filledKind: values["kind"] ?? "",
+  };
+}
+
+/** 複製で、もとのコートか種類の代わりを入れてある間、選び直してもらう知らせ */
+const swapErrors = ({ filledCourt, fromKind, kind }: Values) => [
+  ...errorOn("court", filledCourt ? NO_COURT : null),
+  ...errorOn("kind", fromKind && fromKind !== kind ? NO_KIND : null),
+];
+
+/**
  * 電話番号から引いた結果。メンバーなら、date の料金のことも。スタッフが入れた名前が、同じ番号の人（matched）と違えば、そのことを知らせる
  */
 function foundText({ known, matched, name, member }: Values, date: string) {
@@ -199,7 +222,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome)
     close: linkTo(c, o, "/schedule", { date }, date),
     action: linkTo(c, o, "/schedule/new"),
     values,
-    errors,
+    errors: [...errors, ...swapErrors(values)],
     notice,
     dates: datesOf(),
     place: placeOf(entry, {
@@ -256,7 +279,7 @@ async function sameBooking(c: C, o: OpenedFacility, entry: Entry, sent: Values) 
 /** 予約を入れる。毎週くり返すなら、すべての日に入れる */
 async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const { date, court, days, weeks } = entry;
-  const values = await fill(c, o, entry, sent);
+  const values = await fillForm(c, o, entry, sent);
   const v = checkValues(bookingForm, values);
   const asked = askedOf(values);
   const show = (id: string) =>
@@ -343,7 +366,7 @@ function sameClosure(entry: Entry, courts: Entry["courts"], time: { start: numbe
 async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const { date, court, days, weeks } = entry;
   const invalid = async (errors: FieldError[], at = entry) =>
-    page(c, o, at, await fill(c, o, at, sent), { errors, status: 400, closing: true });
+    page(c, o, at, await fillForm(c, o, at, sent), { errors, status: 400, closing: true });
   const v = checkValues(closeForm, sent);
   if (!v.ok) return invalid(v.errors);
   const { scope, note } = v.data;
@@ -395,18 +418,13 @@ export async function copyPage(
   const to = { ...kept, date: copyDate(date, dateOf(new Date())), ...movedTo(c) };
   const shown = o.facility.courts.filter(({ hidden }) => !hidden).map(({ id }) => id);
   const court = shown.find((id) => id === to.court) ?? shown[0] ?? to.court;
-  const sent = { ...values, ...to, court, from: own.id };
+  // 休業には、種類が無い
+  const { kind = "" } = values;
+  const filled = { filledCourt: court === to.court ? "" : court, fromKind: kind, filledKind: kind };
+  const sent = { ...values, ...to, court, from: own.id, ...filled };
   const entry = await open(c, o, sent);
   if (!entry) return c.notFound();
-  const filled = await fill(c, o, entry, sent);
-  // 休業には、種類が無い
-  const isKindGone = values["kind"] && values["kind"] !== filled["kind"];
-  const errors = [
-    ...placeRefusals(entry, sent),
-    ...errorOn("court", court === to.court ? null : NO_COURT),
-    ...errorOn("kind", isKindGone ? NO_KIND : null),
-  ];
-  return page(c, o, entry, filled, { ...v, errors });
+  return page(c, o, entry, await fillForm(c, o, entry, sent), { ...v, errors: placeRefusals(entry, sent) });
 }
 
 newEntry.get(
@@ -420,7 +438,7 @@ newEntry.get(
     const slot = slotOf(entry, entry.court, askedOf(pressed));
     const time = slot && { start: String(slot.start), end: String(slot.end) };
     const errors = placeRefusals(entry, { ...sent, do: "book" });
-    return page(c, o, entry, await fill(c, o, entry, { ...sent, ...time }), { errors });
+    return page(c, o, entry, await fillForm(c, o, entry, { ...sent, ...time }), { errors });
   }),
 );
 
@@ -432,6 +450,6 @@ newEntry.post(
     if (!entry) return c.notFound();
     if (sent["do"] === "book") return book(c, o, entry, sent);
     if (sent["do"] === "close") return close(c, o, entry, sent);
-    return page(c, o, entry, await fill(c, o, entry, sent), { errors: placeRefusals(entry, sent) });
+    return page(c, o, entry, await fillForm(c, o, entry, sent), { errors: placeRefusals(entry, sent) });
   }),
 );
