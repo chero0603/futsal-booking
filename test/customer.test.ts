@@ -60,6 +60,7 @@ test("名前とチーム名は、空白と、全角と半角・大文字と小�
   for (const other of ["みなとFC", "みなと FC", "みなと　ＦＣ", "みなとfc"])
     assert.equal(isSameText("みなとFC", other), true, other);
   for (const other of ["みなと", "ミナトFC", ""]) assert.equal(isSameText("みなとFC", other), false, other);
+  assert.equal(isSameText("Straße", "Strasse"), false, "つづりが違う");
 });
 
 test("チーム名を出さないかは、近い人の、同じチーム名（無ければ、いちばん新しい）の予約で決まる", () => {
