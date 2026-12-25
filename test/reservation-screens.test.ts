@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
+import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
 import { booked, booking, log, noMail } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
@@ -390,6 +391,35 @@ test("退会の途中で、ほかの端末やスタッフが予約を入れた�
   );
   assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0);
   assert.equal(screen(await tab.get("/account/delete")).heading, "いまは退会できません");
+});
+
+test("退会の途中で、運営が利用を停止したら、退会を止める。会員は停止中のまま残り、同じアドレスでは登録し直せない", async (t) => {
+  const { app, tab } = await opened(t);
+  await enter(app, "2026-12-22", 19, 21);
+  const suspend = (suspended: boolean) =>
+    memberStore(app.bindings.DB).setSuspended("u1", suspended, { type: "admin", id: "a1", device: "" }, "理由", null);
+  /** 退会の記録と、完了の知らせがあるか */
+  const told = async () => {
+    await app.settle();
+    const actions = rows(app, "auditLog", "action").flat();
+    return [actions.includes("account.delete"), app.mails().some(({ subject }) => /退会/.test(subject))];
+  };
+  beforeBatch(app, 'DELETE FROM "user"', () => suspend(true));
+  const { location } = await tab.post("/account/delete");
+  assert.deepEqual(rows(app, "user", "id", "email", "banned"), [["u1", TARO, 1]]);
+  assert.deepEqual(rows(app, "customer", "email", "name"), [[TARO, "山田 太郎"]]);
+  assert.deepEqual(await told(), [false, false]);
+  // 停止中の人が退会を押したときと同じく、ログイン画面へ進む
+  assert.deepEqual([location, (await tab.get("/account/delete")).location], ["/account/delete", "/login"]);
+  assert.equal((await tab.post("/account/delete")).location, "/login");
+  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+  assert.equal((await signIn(app, tab)).location, "/login?error=BANNED_USER");
+  // 再開すれば退会でき、退会が先なら、停止はできない
+  assert.equal(await suspend(false), true);
+  t.mock.timers.tick(2 * MINUTE);
+  await signIn(app, tab);
+  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.deepEqual([rows(app, "user"), await told(), await suspend(true)], [[], [true, true], false]);
 });
 
 test("退会を止めるのは、本人の、これからの予約だけ。確かめていないアドレスの予約では止めず、会員でない人はログイン画面へ進む", async (t) => {
