@@ -173,6 +173,19 @@ await step("スタッフの一覧は、PC では 1 人 1 行で、項目が枠�
   assert.deepEqual(isRow, [true, true]);
 });
 
+await step("申し込みの無いイベントの画面では、「名簿」の見出しも、ほかの見出しと左端がそろう", async () => {
+  const page = await pageAs(staff);
+  await page.goto(`${B}/staff/t/layout/events/${EVENT}`);
+  await page.getByText("申し込みは、まだありません。").waitFor();
+  for (const width of [360, 1240]) {
+    await sized(page, width);
+    const headings = page.locator("main :is(h1,h2)");
+    assert.deepEqual(await headings.allInnerTexts(), ["冬のカップ", "お客さんのページ", "名簿"]);
+    const lefts = await headings.evaluateAll((all) => all.map((heading) => heading.getBoundingClientRect().left));
+    assert.equal(new Set(lefts).size, 1, `幅 ${width}: ${lefts}`);
+  }
+});
+
 await step("画面を移るときはなめらかに切り替わり、動きを減らす設定の人には動かさない", async () => {
   for (const [reducedMotion, expected] of [
     ["no-preference", true],
