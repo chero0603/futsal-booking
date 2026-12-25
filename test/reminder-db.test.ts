@@ -23,6 +23,7 @@ import {
   span,
   STAFF,
 } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import { appConfig } from "./helpers.ts";
 
 const [EVE, SATURDAY] = ["2026-12-24", "2026-12-26"];
@@ -117,11 +118,10 @@ test("処理が重なっても、同じ予約に 1 通だけ届く", async (t) =
   o.at(18);
   // 1 つめの処理が予約を読んだ後、印を付ける直前に、2 つめの処理が最後まで進む
   let raced = false;
-  o.hook.before = async (sql) => {
-    if (sql !== "BEGIN" || raced) return;
+  beforeBatch(o, "", async () => {
     raced = true;
     await o.cron();
-  };
+  });
   await o.cron();
   assert.ok(raced);
   assert.deepEqual([o.times(), o.queued()], [[FRIDAY_NIGHT], 0]);
@@ -271,15 +271,11 @@ test("予約を読んでから印を付けるまでの間に、取り消すか�
   const o = await booked(t);
   const second = await o.bookings.add("t1", booking({ courtId: "B", customer: TARO }), log(), noMail);
   o.at(18);
-  let raced = false;
-  o.hook.before = async (sql) => {
-    if (sql !== "BEGIN" || raced) return;
-    raced = true;
+  beforeBatch(o, "", async () => {
     await o.change(span(h(20), h(22)));
     await o.bookings.cancel("t1", seenBooking(second ?? ""), 0, log(), null);
-  };
+  });
   await o.cron();
-  assert.ok(raced);
   assert.deepEqual(o.sent, []);
   o.at(18, 5);
   await o.cron();
@@ -726,14 +722,9 @@ test("申し込みを読んでから印を付けるまでの間に、取り消�
   for (const [name, run, expected] of races) {
     const o = await entered(t);
     o.at(18);
-    let ran = false;
-    o.hook.before = async (sql) => {
-      if (sql !== "BEGIN" || ran) return;
-      ran = true;
-      await run(o);
-    };
+    beforeBatch(o, "", () => run(o));
     await o.enqueue();
-    assert.deepEqual([ran, o.queued()], [true, 0], name);
+    assert.equal(o.queued(), 0, name);
     o.at(18, 5);
     await o.cron();
     await o.cron();

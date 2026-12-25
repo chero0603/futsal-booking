@@ -1,5 +1,5 @@
 // スタッフが登録するお客さんと、施設のメンバー（src/infra/db/customers.ts、migrations/0005_booking.sql）。
-// 決まりは docs/booking.md「お客さんとメンバー」
+// 決まりは docs/booking-staff.md「お客さんとメンバー」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CustomerContent } from "../src/domain/customer.ts";

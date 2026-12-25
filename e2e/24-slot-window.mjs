@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { fits, fullDate, PHONE, textOf, watch, WIDE } from "./facility.mjs";
+import { openPage } from "./browser.mjs";
+import { fits, fullDate, PHONE, textOf, WIDE } from "./facility.mjs";
 import { B } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 import {
@@ -24,10 +25,8 @@ import {
 } from "./slot-window.mjs";
 
 const browser = await chromium.launch();
-const problems = [];
-const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
-const phone = await open(PHONE);
-const wide = await open(WIDE);
+const phone = await openPage(browser, PHONE);
+const wide = await openPage(browser, WIDE);
 /** 横に送って選ぶものは、選んであるものが見える所まで送ってある */
 async function showsChosen(page) {
   for (const list of await sheet(page).locator(".picks").all()) {
@@ -224,8 +223,7 @@ await step("PC では、窓を開いたまま表のほかの ○ を押すと、
 await step(
   "タブレットでは、窓の余白を押しても閉じず、窓の外を押すと閉じる。横向きのスマホでも、窓の中で選べる",
   async () => {
-    // 窓が動いている途中の位置を読まないように、動きを止める
-    const page = await open({ viewport: { width: 768, height: 1024 }, reducedMotion: "reduce" });
+    const page = await openPage(browser, { viewport: { width: 768, height: 1024 } });
     await page.goto(PAGE);
     await press(page, "A", 19);
     const { left, top, right } = await edgesOf(sheet(page));
@@ -284,10 +282,6 @@ await step("窓で選ぶのは枠だけで、本人の確認からは普通の�
     await page.goBack();
     await page.waitForURL(BEFORE);
   }
-});
-
-await step("枠を選ぶ窓で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(problems, []);
 });
 
 await browser.close();

@@ -1,4 +1,4 @@
-// 施設のお客さんの読み書き（docs/booking.md「予約」「お客さんとメンバー」）。どの文も tenantId で絞り、ほかの施設の行には触れない
+// 施設のお客さんの読み書き（docs/booking.md「予約」・docs/booking-staff.md「お客さんとメンバー」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { contactChange, type CustomerContent, MAX_LISTED, memberChange } from "../../domain/customer.ts";

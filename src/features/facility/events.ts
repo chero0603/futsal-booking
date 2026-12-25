@@ -1,4 +1,4 @@
-// お客さんが見る、施設のイベントの一覧と、1 件ずつのページ（docs/booking.md「イベント」）。ログインは要らない
+// お客さんが見る、施設のイベントの一覧と、1 件ずつのページ（docs/booking-staff.md「イベント」）。ログインは要らない
 import { Hono } from "hono";
 import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";

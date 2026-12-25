@@ -1,4 +1,4 @@
-// 台帳で予約か休業を直すときに、共通で使う所（docs/booking.md「台帳」）。予約は edit.ts、休業は closures.ts。
+// 台帳で予約か休業を直すときに、共通で使う所（docs/booking-staff.md「台帳」）。予約は edit.ts、休業は closures.ts。
 // 日時とコートの欄は、入れるとき（new.ts）にも使う
 import { clock } from "../../domain/court-rate.ts";
 import { duration } from "../../domain/facility.ts";

@@ -1,4 +1,4 @@
-// イベントの e2e の部品（イベントと、その申し込みを、画面を通さずに足し、入った申し込みを読む）。26・27 が使う
+// イベントの e2e の部品（イベントと、その申し込みを、画面を通さずに足し、入った申し込みを読む）
 import { randomUUID } from "node:crypto";
 import { db, one, q } from "./harness.mjs";
 

@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
+import { openPage } from "./browser.mjs";
 import { addEvent } from "./events.mjs";
-import { addFacility, fits, fullDate, openCourts, PHONE, press, textOf, watch } from "./facility.mjs";
+import { addFacility, fits, fullDate, openCourts, PHONE, press, textOf } from "./facility.mjs";
 import { ageSessions, B, db, log, one, resetThrottle, userId } from "./harness.mjs";
-import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
+import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
 
 addFacility("takibi", "たきびフットサル");
 openCourts("takibi", ["A", "B"]);
@@ -19,9 +20,8 @@ const BOOK = `/f/takibi/book?${slot("A")}`;
 const [NEWCOMER, LINE, GUEST] = ["newcomer", "line", "guest"].map((name) => `takibi-${name}@example.com`);
 
 const browser = await chromium.launch();
-const problems = [];
 /** アプリの中の画面 */
-const open = async () => watch(await (await browser.newContext({ ...PHONE, userAgent: UA.app })).newPage(), problems);
+const open = () => openPage(browser, { ...PHONE, userAgent: UA.app });
 /** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
 async function bare(page) {
   assert.equal(await page.locator("header, .brand, .menu").count(), 0, page.url());
@@ -157,14 +157,8 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
     }
   }
   assert.ok(opened.size > 20, `開けた画面: ${[...opened].join("、")}`);
-});
-
-await step("アプリの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  // 開けない画面（404）は、ブラウザがエラーとして数えるので除く
-  assert.deepEqual(
-    problems.filter((problem) => !/the server responded with a status of 404/.test(problem)),
-    [],
-  );
+  // 開けない画面
+  assert.deepEqual(unexpected(/status of 404/), []);
 });
 
 await browser.close();

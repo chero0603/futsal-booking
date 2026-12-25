@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
-import { addFacility, fits, fullDate, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import { addFacility, fits, fullDate, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -50,9 +51,7 @@ hold("near-hidden", "公開していない施設の回", 2, 15);
 hold("near-stopped", "停止中の施設の回", 2, 16);
 
 const browser = await chromium.launch();
-const problems = [];
 const HERE = { geolocation: { latitude: 35.664321, longitude: 139.814321 }, permissions: ["geolocation"] };
-const openOn = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
 const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
 const titles = (page) => page.locator("ul.cards strong").allInnerTexts();
 const cards = (page) => textsOf(page.locator("ul.cards > li"));
@@ -65,7 +64,7 @@ function dayText(date) {
   return `${day === "1" ? `${month}/1` : day} ${weekday}`;
 }
 
-const phone = await openOn({ ...PHONE, ...HERE });
+const phone = await openPage(browser, { ...PHONE, ...HERE });
 await step(
   "さがす・地域・現在地の画面で、「コートを借りる」と「イベントに参加する」を切り替えられる。イベントでは、時間帯の代わりに種類を選ぶ",
   async () => {
@@ -132,7 +131,7 @@ await step(
       `${FULL} 満員 ${time(3, "19:00〜21:00")} まつばらコート・市川市 1 人 1,500円 空きを待てます`,
       `${CUP} あと 2 チームで開催 ${time(16, "9:00〜11:00")} しおかぜコート・江東区 1 チーム 24,000円`,
     ];
-    for (const page of [phone, await openOn(WIDE)]) {
+    for (const page of [phone, await openPage(browser, WIDE)]) {
       await page.goto(`${B}/area/13108?show=event&date=${DAY}`);
       assert.deepEqual(await cards(page), expected);
       await fits(page);
@@ -169,7 +168,7 @@ await step("選んだものは、「もっと見る」・文字の検索・現�
   // 現在地の画面では、距離も出る
   assert.match((await cards(phone))[0], / しおかぜコート・江東区・約 1\.6km /);
 
-  const plain = await openOn({ ...PHONE, javaScriptEnabled: false });
+  const plain = await openPage(browser, { ...PHONE, javaScriptEnabled: false });
   await plain.goto(`${B}/${query}`);
   await plain.getByLabel("市区町村・駅・施設の名前").fill("浜風駅");
   await press(plain, "さがす");
@@ -179,6 +178,5 @@ await step("選んだものは、「もっと見る」・文字の検索・現�
   await pick(plain, "すべて");
   await plain.waitForURL((url) => !url.searchParams.has("type"));
   assert.deepEqual(await titles(plain), [SCHOOL, NIGHT, FULL, CUP]);
-  assert.deepEqual(problems, []);
 });
 await browser.close();

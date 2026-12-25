@@ -8,6 +8,7 @@ import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
 import { booking, log, noMail } from "./booking.ts";
 import { addTenant } from "./flows.ts";
+import { names } from "./ledger.ts";
 
 const NOW = timeOf("2026-12-23", 14 * 60 + 30);
 const FRIDAY = "2026-12-25";
@@ -43,7 +44,6 @@ const book = (
   end: number,
   over: Parameters<typeof booking>[0] = {},
 ) => bookingStore(bindings.DB).add("t1", booking({ ...onFriday(start, end), courtId, ...over }), log(), noMail);
-const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");
 const daysOf = (html: string) => names(html, /<h2 class="day-name"[^>]*>([^<]*)</g);
 /** 週を移るリンク（行き先と名前） */
 const weeks = (html: string) => names(html, /<a class="btn btn-small" (href="[^"]*">[^<]*)</g);

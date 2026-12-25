@@ -4,12 +4,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";
 import { auditLogStore } from "../src/infra/db/audit-log.ts";
-import { cleanup } from "../src/infra/db/cleanup.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
 import type { App } from "./app.ts";
 import { create, idOf, make, seen } from "./events.ts";
-import { addMember, addStaff, addTenant, MINUTE, press, rows, screen, signIn, staffTab, type Tab } from "./flows.ts";
+import {
+  addMember,
+  addStaff,
+  addTenant,
+  MINUTE,
+  named,
+  press,
+  rows,
+  screen,
+  signIn,
+  staffTab,
+  type Tab,
+} from "./flows.ts";
 import { book, h, opened, plain, send, TOP } from "./ledger.ts";
 import { book as reserve } from "./reserve.ts";
 
@@ -19,7 +30,6 @@ const DEVICE = "Mac・Chrome";
 const MAC =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const BOSS: Actor = { type: "admin", id: "boss-id", device: DEVICE };
-const DAY = 24 * 60 * MINUTE;
 
 /** 記録の行（新しい順）。文と、対象の画面へのリンク */
 const shown = (html: string) =>
@@ -30,8 +40,6 @@ const shown = (html: string) =>
     }),
   );
 const texts = async (tab: Tab, path = LOG) => shown((await tab.get(path)).text).map(({ text }) => text);
-const named = ({ db }: App, id: string, name: string) =>
-  db.prepare('UPDATE "staffUser" SET "name" = ? WHERE "id" = ?').run(name, id);
 
 /** 記録を直接置く（i 分前） */
 function addLog({ db }: App, i: number, over: Record<string, string | null> = {}) {
@@ -249,7 +257,7 @@ test("サービス管理者がその施設に行った操作は、「運営」�
       (action) => `運営 / ${action} / 施設 / 端末 ${DEVICE}`,
     ),
   );
-  assert.doesNotMatch(text, /boss|管理 太郎|1234|daihyo/);
+  assert.doesNotMatch(text, /boss|管理 太郎|\b1234\b|daihyo/);
 
   // 新しく作った施設の記録には、作ったところから残る。サービス管理者の番号がスタッフと同じでも、そのスタッフの名前は読まない
   named(app, "s1", "山田 花子");
@@ -310,19 +318,13 @@ test("50 件ずつ出し、前と新しい記録へ進める。同じ時刻の�
     assert.deepEqual(targets((await tab.get(`${LOG}?page=${wrong}`)).text), targets(first), wrong);
 });
 
-test("記録は、施設を消しても残り、1 年を過ぎたら毎日の掃除で消える", async (t) => {
+test("記録は、施設を消しても残る", async (t) => {
   const { app } = await opened(t, "owner");
   app.db.exec('DELETE FROM "auditLog"');
   addTenant(app, "t2", "やま");
   addLog(app, 0, { tenantId: "t2" });
   app.db.exec(`DELETE FROM "tenant" WHERE "id" = 't2'`);
-  const start = Date.now();
-  t.mock.timers.setTime(start + 364 * DAY);
-  await cleanup(app.bindings.DB);
   assert.deepEqual(rows(app, "auditLog", "id"), [["l0"]]);
-  t.mock.timers.setTime(start + 366 * DAY);
-  await cleanup(app.bindings.DB);
-  assert.deepEqual(rows(app, "auditLog", "id"), []);
 });
 
 test("施設ごとの記録は、索引を使って新しい順に読む（並べ替えのために、全部を読まない）", async (t) => {

@@ -12,7 +12,7 @@ PR の `decisions` は通常の ci と並行し、計測は最長2分です。�
 
 | 変異を当てない境界 | 別に確かめること |
 | --- | --- |
-| 認証経路・Cookie | `auth.test.ts`・`http.test.ts`・`cookies.test.ts` と e2e で拒否、再認証、端末間の状態を確認 |
+| 認証経路・Cookie | `auth.test.ts`・`login.test.ts`・`http.test.ts`・`cookies.test.ts` で拒否、再認証、端末間の状態を確認 |
 | D1・登録完了 | `db.test.ts`・`signup-race.test.ts` で保存結果、競合、重複登録の拒否を確認 |
 | 外部送信・画面 | `smtp.test.ts`・`ses.test.ts`、入力欄のサーバーと画面の比較、e2e で確認 |
 | Git・CI 操作 | `agent-merge.test.ts`・`deploy-check.test.ts` で検査の欠落や失敗時の停止を確認 |

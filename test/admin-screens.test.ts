@@ -1,37 +1,172 @@
-// サービス管理者の画面（src/features/admin）のうち、ブラウザのパスキーが要らない部分。パスキーまで含む流れは e2e/12-admin-auth.mjs
+// サービス管理者の画面（src/features/admin）: 管理者の招待・停止・パスキーのやり直し、本人の確認、会員の検索、操作の記録。
+// 施設は test/tenant-screens.test.ts、会員の連絡先の修正と利用の停止は test/admin-member-screens.test.ts、
+// ブラウザでのパスキーの登録とログインは e2e/12-admin-auth.mjs
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { lastCode } from "./flows.ts";
+import {
+  addAdmin,
+  addAdminPasskey,
+  addMember,
+  addStaff,
+  addTenant,
+  ADMIN,
+  adminTab,
+  inviteStaff,
+  lastCode,
+  MINUTE,
+  rows,
+  screen,
+  signedInAdmin,
+  type Tab,
+} from "./flows.ts";
+import { T0 } from "./helpers.ts";
+import { names, plain } from "./ledger.ts";
+import { codeRoutes } from "./routes.ts";
+import { authenticator, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
-const ADMIN = "boss@example.jp";
+const ADMINS = "/admin/admins";
+const SECOND = "second@example.jp";
+const THIRD = "third@example.jp";
 
-/** パスキーの登録を待っている管理者を置く */
-function addAdmin({ db }: App, id: string, email: string, registerBy = Date.now() + 60_000) {
-  const now = new Date().toISOString();
-  db.prepare(
-    'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
-  ).run(id, email, email, new Date(registerBy).toISOString(), now, now);
-}
-
-function addPasskey({ db }: App, userId: string) {
-  db.prepare(
-    'INSERT INTO "adminPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp") VALUES (?, ?, ?, ?, 0, ?, 1)',
-  ).run(`passkey-${userId}`, "k", userId, `credential-${userId}`, "multiDevice");
-}
-
-/** メールのコードで入ったあと、パスキーでログインしたことにする */
-async function signedInAdmin(t: TestContext) {
-  const app = startApp(t);
-  addAdmin(app, "boss", ADMIN);
-  const tab = app.browser();
-  assert.equal((await tab.post("/admin/login", { email: ADMIN })).location, "/admin/login/code");
+/** 招待された管理者 boss が、メールのコードで入り、パスキー key を登録して、パスキーでログインする */
+async function enter(app: App, tab: Tab, code: Record<string, string> = {}) {
+  await tab.post("/admin/login", { email: ADMIN, ...code });
   await app.settle();
   assert.equal((await tab.post("/admin/login/verify", { otp: lastCode(app) })).location, "/admin/passkey");
-  addPasskey(app, "boss");
-  app.db.exec('UPDATE "adminSession" SET "passkeyId" = \'passkey-boss\'');
-  return { app, tab };
+  const key = authenticator();
+  assert.equal(await registerPasskey(tab, key, "/admin"), 200);
+  assert.equal(await passkeySignIn(tab, key, "/admin"), 200);
+  return key;
 }
+
+test("管理者の一覧に、状態と、いまできる操作だけが出る。招待・取り消し・停止・パスキーのやり直しの結果を知らせる", async (t) => {
+  const { app, tab } = await signedInAdmin(t);
+  const [second, third] = [await adminTab(app, "a2", SECOND), await adminTab(app, "a3", THIRD)];
+  const list = async () =>
+    names((await tab.get(ADMINS)).text, /<li class="with-actions">(.*?)<\/li>/gs).map((row) => plain(row));
+  /** 操作の後に開く画面の知らせ */
+  const after = async (path: string, form = {}) =>
+    screen(await tab.get((await tab.post(`${ADMINS}/${path}`, form)).location ?? assert.fail(path))).notices;
+  const me = `${ADMIN} 有効 ID: boss 停止する`;
+  const others = [
+    `${SECOND} 有効 ID: a2 停止する パスキーをやり直す`,
+    `${THIRD} 有効 ID: a3 停止する パスキーをやり直す`,
+  ];
+  assert.deepEqual(await list(), [me, ...others], "自分のパスキーは、自分ではやり直せない");
+
+  const email = "fourth@example.jp";
+  assert.deepEqual(await after("invite", { email }), [
+    "info: 招待のメールを送りました。管理画面のアドレスは、本人に直接伝えてください。",
+  ]);
+  const mail = app.mails().at(-1);
+  assert.deepEqual([mail?.to, mail?.subject], [email, "【テスト会員】管理者への招待"]);
+  const id = String(app.db.prepare('SELECT "id" FROM "adminUser" WHERE "email" = ?').get(email)?.["id"]);
+  assert.deepEqual((await list()).slice(3), [`${email} 登録待ち ID: ${id} 招待を取り消す`]);
+  app.db.prepare('UPDATE "adminUser" SET "inviteExpiresAt" = ? WHERE "id" = ?').run(new Date(0).toISOString(), id);
+  assert.deepEqual((await list()).slice(3), [`${email} 登録の期限切れ ID: ${id} 招待を取り消す`]);
+  assert.deepEqual(await after(`${id}/cancel`), ["info: 招待を取り消しました。"]);
+  assert.deepEqual(await list(), [me, ...others]);
+
+  assert.deepEqual(await after("a2/reset-passkey"), ["info: パスキーを消しました。7日以内に、本人が登録し直します。"]);
+  assert.deepEqual(await after("a3/disable"), ["info: 管理者を停止しました。"]);
+  assert.deepEqual(await list(), [me, `${SECOND} 登録待ち ID: a2 招待を取り消す`, `${THIRD} 停止中 ID: a3`]);
+  for (const gone of [second, third])
+    assert.equal((await gone.get("/admin")).location, "/admin/login?next=/admin", "ログイン中でも、すぐ使えない");
+  assert.deepEqual(await after("boss/disable"), [
+    "error: 操作できませんでした。今の状態を確かめて、もう一度お試しください。最後の管理者は停止できません。",
+  ]);
+  assert.equal((await tab.get("/admin")).status, 200);
+  const again = screen(await tab.post(`${ADMINS}/invite`, { email: ADMIN }));
+  assert.deepEqual([again.status, again.errors["email"]], [400, "このメールアドレスは、すでに管理者です。"]);
+
+  assert.deepEqual(rows(app, "auditLog", "actorType", "actorId", "action", "targetType", "targetId"), [
+    ["admin", "boss", "admin.invite", "admin", id],
+    ["admin", "boss", "admin.cancel_invite", "admin", id],
+    ["admin", "boss", "admin.reset_passkey", "admin", "a2"],
+    ["admin", "boss", "admin.disable", "admin", "a3"],
+  ]);
+  // 取り消された人と停止した人には、応答は同じまま、コードを送らない。やり直す人には届く
+  app.db.exec('DELETE FROM "throttle"');
+  const sent = app.mails().length;
+  for (const to of [email, THIRD, SECOND])
+    assert.equal((await app.browser().post("/admin/login", { email: to })).location, "/admin/login/code");
+  await app.settle();
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(sent)
+      .map(({ to }) => to),
+    [SECOND],
+  );
+});
+
+test("管理者・施設・会員の画面と操作は、パスキーで確かめてから 10 分を過ぎたら、確かめ直すまで進めない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const app = startApp(t);
+  addAdmin(app);
+  const tab = app.browser();
+  const key = await enter(app, tab);
+  await adminTab(app, "a2", SECOND);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", "owner@example.jp", "t1", "owner");
+  inviteStaff(app, "i1", "t1", "new@example.jp");
+  addMember(app);
+  // 入口と操作の記録、ログインのほかの、すべてのルート（ルートを足すと、ここにも自動で入る）
+  const routes = (await codeRoutes())
+    .filter(({ path }) => path.startsWith("/admin/") && !/^\/admin\/(log|login|logout|passkey|api)\b/.test(path))
+    .map(({ method, path }) => ({
+      method,
+      path: path
+        .replace("admins/:id", "admins/a2")
+        .replace("tenants/:id", "tenants/t1")
+        .replace("members/:id", "members/u1")
+        .replace(":invitationId", "i1"),
+    }))
+    // 1 つのルートで受ける操作は、1 つずつに分ける
+    .flatMap(({ method, path }) =>
+      (/\{(.*)\}/.exec(path)?.[1] ?? "").split("|").map((one) => ({ method, path: path.replace(/:\w+\{.*\}/, one) })),
+    );
+  assert.ok(routes.length >= 18, "ルートを読めている");
+  const form = {
+    email: "changed@example.jp",
+    name: "やま",
+    q: "u1",
+    reason: "確認済み",
+    phoneReason: "確認済み",
+    suspendReason: "確認済み",
+  };
+  const visit = ({ method, path }: (typeof routes)[number]) =>
+    method === "GET" ? tab.get(path) : tab.post(path, form);
+  const state = () =>
+    ["adminUser", "adminPasskey", "tenant", "tenantInvitation", "user", "auditLog", "mailOutbox"].map((name) =>
+      app.db.prepare(`SELECT * FROM "${name}"`).all(),
+    );
+  const before = state();
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  for (const route of routes) {
+    const back = /^\/admin\/(admins|\w+(\/\w+)?)/.exec(route.path)?.[0];
+    const { location, text } = await visit(route);
+    assert.deepEqual([location, text], [`/admin/login?next=${back}`, ""], `${route.method} ${route.path}`);
+  }
+  assert.deepEqual(state(), before);
+  assert.equal((await tab.get("/admin/log")).status, 200);
+  assert.deepEqual(screen(await tab.get("/admin")).links, [
+    "/admin/members 会員",
+    "/admin/tenants 施設",
+    `${ADMINS} 管理者`,
+    "/admin/log 操作の記録",
+  ]);
+
+  // 確かめ直す画面は、パスキーだけで確かめて、元の画面に戻る
+  const confirm = await tab.get(`/admin/login?next=${ADMINS}`);
+  assert.deepEqual([screen(confirm).heading, screen(confirm).actions], ["パスキーで確認", []]);
+  assert.match(confirm.text, new RegExp(`data-passkey="login" data-next="${ADMINS}"`));
+  assert.equal(await passkeySignIn(tab, key, "/admin"), 200);
+  for (const route of routes)
+    assert.doesNotMatch((await visit(route)).location ?? "", /login/, `${route.method} ${route.path}`);
+  assert.notDeepEqual(state(), before);
+});
 
 test("ログインに使えない形のメールアドレスは招待しない", async (t) => {
   const { app, tab } = await signedInAdmin(t);
@@ -43,7 +178,7 @@ test("ログインに使えない形のメールアドレスは招待しない",
 
 test("コードは、送り元を変えても、同じアドレスに 1 時間 5 通まで。同じアドレスの会員のログインとは分けて数える", async (t) => {
   const app = startApp(t);
-  addAdmin(app, "boss", ADMIN);
+  addAdmin(app);
   const replies = [];
   for (let i = 0; i < 6; i++) {
     const tab = app.browser();
@@ -59,12 +194,12 @@ test("コードは、送り元を変えても、同じアドレスに 1 時間 5
 
 test("パスキーを登録した管理者には、応答は同じままコードを送らず、先に届いたコードも使えない", async (t) => {
   const app = startApp(t);
-  addAdmin(app, "boss", ADMIN);
+  addAdmin(app);
   const tab = app.browser();
   await tab.post("/admin/login", { email: ADMIN });
   await app.settle();
   const otp = lastCode(app);
-  addPasskey(app, "boss");
+  addAdminPasskey(app);
   assert.equal((await tab.post("/admin/login/verify", { otp })).status, 400);
   app.db.exec('DELETE FROM "throttle"');
   assert.equal((await tab.post("/admin/login", { email: ADMIN })).location, "/admin/login/code");
@@ -75,7 +210,7 @@ test("パスキーを登録した管理者には、応答は同じままコー�
 
 test("メールを確かめた人でも、登録の期限を過ぎたら、応答は同じままコードを送らず、届いていたコードも使えない", async (t) => {
   const app = startApp(t);
-  addAdmin(app, "boss", ADMIN);
+  addAdmin(app);
   const tab = app.browser();
   await tab.post("/admin/login", { email: ADMIN });
   await app.settle();
@@ -89,7 +224,7 @@ test("メールを確かめた人でも、登録の期限を過ぎたら、応�
 
 test("コードだけで入った人は、パスキーが登録されたら、登録の画面にも API にも進めない", async (t) => {
   const app = startApp(t);
-  addAdmin(app, "boss", ADMIN);
+  addAdmin(app);
   const tab = app.browser();
   await tab.post("/admin/login", { email: ADMIN });
   await app.settle();
@@ -98,14 +233,14 @@ test("コードだけで入った人は、パスキーが登録されたら、�
   assert.equal((await tab.get("/admin/passkey")).status, 200);
   const register = { response: {}, createSession: true };
   assert.equal((await tab.json("/admin/api/auth/passkey/verify-registration", register)).status, 403);
-  addPasskey(app, "boss");
+  addAdminPasskey(app);
   assert.equal((await tab.get("/admin/passkey")).location, "/admin/login");
   assert.equal((await tab.get("/admin/api/auth/passkey/generate-register-options")).status, 403);
 });
 
 test("Turnstile を設定していれば、確認が通らないとコードを送らない", async (t) => {
   const app = startApp(t, { config: { turnstileSiteKey: "site" }, secrets: { turnstileSecretKey: "secret" } });
-  addAdmin(app, "boss", ADMIN);
+  addAdmin(app);
   const answer = { success: false };
   t.mock.method(globalThis, "fetch", async () => Response.json(answer));
   const tab = app.browser();
@@ -115,7 +250,12 @@ test("Turnstile を設定していれば、確認が通らないとコードを�
   await app.settle();
   assert.equal(app.mails().length, 0);
   answer.success = true;
-  assert.equal((await tab.post("/admin/login", form)).location, "/admin/login/code");
+  // パスキーでのログインと、10 分を過ぎた後の確かめ直しには、Turnstile は要らない
+  const asked = t.mock.method(globalThis, "fetch", async () => Response.json(answer));
+  await enter(app, tab, form);
+  assert.equal(asked.mock.callCount(), 1, "コードを送るときだけ");
+  assert.equal((await tab.get("/admin")).status, 200);
+  assert.doesNotMatch((await tab.get(`/admin/login?next=${ADMINS}`)).text, /turnstile/);
 });
 
 test("会員の検索と詳細: お名前や電話番号の無い会員も見つけられ、ユーザーネームで見分けられる。連絡先は伏せて出す", async (t) => {
@@ -126,13 +266,16 @@ test("会員の検索と詳細: お名前や電話番号の無い会員も見つ
   );
   add.run("m1", "うみ", "umi@example.jp", now, now, null, null, null);
   add.run("m2", "やま", "yama@example.jp", now, now, "山田", null, "09011112222");
+  /** 画面のどこにも（検索の欄にも）、伏せない連絡先を出さない */
+  const assertMasked = (text: string) => assert.doesNotMatch(text, /umi@|yama@|090-?1111/);
   /** 見つかった会員（リンク先・リンクの文字と、その下の行） */
-  const found = async (q: string) =>
-    [
-      ...(await tab.post("/admin/members", { q })).text.matchAll(
-        /<li><div><a href="([^"]+)">([^<]*)<\/a><p class="small">(.*?)<\/p>/g,
-      ),
-    ].map((m) => m.slice(1));
+  const found = async (q: string) => {
+    const { text } = await tab.post("/admin/members", { q });
+    assertMasked(text);
+    return [...text.matchAll(/<li><div><a href="([^"]+)">([^<]*)<\/a><p class="small">(.*?)<\/p>/g)].map((m) =>
+      m.slice(1),
+    );
+  };
   const umi = ["/admin/members/m1", "うみ", "お名前なし<br>um*@example.jp　電話番号なし<br>ID: m1"];
   const yama = ["/admin/members/m2", "やま", "山田<br>ya**@example.jp　090****2222<br>ID: m2"];
   for (const q of ["umi@example.jp", "　umi@example.jp ", "m1"]) assert.deepEqual(await found(q), [umi], q);
@@ -142,6 +285,7 @@ test("会員の検索と詳細: お名前や電話番号の無い会員も見つ
   const detail = async (id: string) => {
     const { status, text } = await tab.get(`/admin/members/${id}`);
     assert.equal(status, 200);
+    assertMasked(text);
     return {
       heading: /<h1>(.*?)<\/h1>/.exec(text)?.[1],
       title: /<title>(.*?)｜/.exec(text)?.[1],
@@ -165,31 +309,8 @@ test("会員の検索と詳細: お名前や電話番号の無い会員も見つ
   app.db.exec(`UPDATE "user" SET "homeArea" = '47207'`);
   for (const { text } of [await tab.get("/admin/members/m2"), await tab.post("/admin/members", { q: "m2" })]) {
     assert.match(text, /やま/);
-    assert.doesNotMatch(text, /47207|石垣市|沖縄県|お住まい/, "お住まいの地域は、管理者にも見せない");
+    assert.doesNotMatch(text, /\b47207\b|石垣市|沖縄県|お住まい/, "お住まいの地域は、管理者にも見せない");
   }
-});
-
-test("会員の連絡先の修正は、通知を送信待ちに入れられなければ行わない（知らせの届かない書き換えを残さない）", async (t) => {
-  const { app, tab } = await signedInAdmin(t);
-  const now = new Date().toISOString();
-  app.db
-    .prepare(
-      'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt", "phoneNumber") VALUES (?, ?, ?, ?, 1, ?, ?, ?)',
-    )
-    .run("m1", "", "たろう", "taro@example.jp", now, now, "09011112222");
-  // 送信待ちへの書き込みだけを失敗させる（batch の途中でも効くよう、DB のトリガーで止める）
-  app.db.exec(
-    `CREATE TRIGGER "fail_outbox" BEFORE INSERT ON "mailOutbox" BEGIN SELECT RAISE(ABORT, '送信待ちの保存の障害'); END`,
-  );
-  const reason = { reason: "問い合わせ 1", phoneReason: "問い合わせ 2" };
-  for (const path of ["/admin/members/m1/email", "/admin/members/m1/phone/remove"])
-    assert.notEqual(
-      (await tab.post(path, { email: "taro.new@example.jp", ...reason })).location?.includes("done=email"),
-      true,
-    );
-  const row = app.db.prepare('SELECT "email", "phoneNumber" FROM "user" WHERE "id" = ?').get("m1");
-  assert.deepEqual({ ...row }, { email: "taro@example.jp", phoneNumber: "09011112222" });
-  assert.equal(app.db.prepare('SELECT 1 FROM "auditLog"').all().length, 0, "行わなかった操作は記録しない");
 });
 
 /** 操作の記録を直接置く（i 分前の記録） */

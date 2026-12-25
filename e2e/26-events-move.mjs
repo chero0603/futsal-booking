@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { addEntry, addEvent } from "./events.mjs";
-import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, unexpected } from "./facility.mjs";
+import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf } from "./facility.mjs";
 import { B, db, one } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -22,8 +22,7 @@ const PAGE = `${B}/staff/t/suzuran/events/${PICKUP}`;
 const longDate = (date) => `${date.slice(0, 4)}年${fullDate(date)}`;
 
 const browser = await chromium.launch();
-const problems = [];
-const { page } = await openAs(browser, STAFF, problems, PHONE);
+const { page } = await openAs(browser, STAFF, PHONE);
 const openEdit = async () => {
   await page.goto(PAGE);
   await page.getByRole("link", { name: "直す", exact: true }).click();
@@ -85,9 +84,5 @@ await step("申し込みが入ったら、日時とコートの欄が出ない�
   await press(page, "保存する");
   await page.waitForURL(`${PAGE}?done=saved`);
   await page.getByRole("heading", { name: "ナイト個サル", exact: true }).waitFor();
-});
-
-await step("日時とコートを変える画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 await browser.close();

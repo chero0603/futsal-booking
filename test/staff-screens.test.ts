@@ -1,11 +1,14 @@
-// 施設のスタッフの画面（src/features/staff）のうち、時刻を進めたり、DB の障害を起こしたりして確かめる部分。
-// 役割ごとの可否や施設をまたぐ操作は e2e/14-staff.mjs
+// 施設のスタッフの画面（src/features/staff）: 入口、スタッフの管理、本人の確認、ほかの端末のログアウト、パスキー。
+// 担当者とほかの施設の人が設定を開けないことは test/facility-screens.test.ts、招待への参加と施設の停止は test/tenant-screens.test.ts、
+// 名前と 90 日ごとの確認は test/staff-renewal-screens.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startApp } from "./app.ts";
+import { type App, startApp } from "./app.ts";
 import {
   addStaff,
   addTenant,
+  inviteStaff,
+  IPHONE,
   lastCode,
   MINUTE,
   operations,
@@ -15,14 +18,11 @@ import {
   signedInStaff,
   staffTab,
   type Tab,
-  wrongCode,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { authenticator } from "./webauthn.ts";
+import { authenticator, type Key, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const NEWCOMER = "new@example.jp";
-const IPHONE =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
 
 test("ログイン画面の「会員の方はこちら」は、会員のログイン画面を開く", async (t) => {
   const tab = startApp(t).browser();
@@ -69,13 +69,14 @@ test("ログインすると、所属が 1 つなら「今日」の画面が、2 
     [["うみ", "担当者"], "/staff/t/t1"],
     [["やま", "管理者"], "/staff/t/t2"],
   ]);
+  // 開いた施設の名前が左上に出て、メニューから、施設を選ぶ画面に戻れる
+  const { text } = await tab.get("/staff/t/t2");
+  assert.match(text, /<a class="brand" href="\/staff\/t\/t2">やま</);
+  assert.match(text, /href="\/staff\/account">アカウント</);
   // 所属が 1 つでも、招待が届いているときと、その施設が停止中のときは、選ぶ画面で知らせる
   app.db.exec(`DELETE FROM "tenantMember" WHERE "organizationId" = 't2'`);
   assert.equal(await entrance(), "/staff/t/t1");
-  const invited = app.db.prepare(
-    `INSERT INTO "tenantInvitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId") VALUES ('i1', 't2', ?, 'member', 'pending', '2999-01-01T00:00:00.000Z', '', 's1')`,
-  );
-  invited.run(OWNER);
+  inviteStaff(app, "i1", "t2", OWNER);
   assert.equal(await entrance(), "/staff/account");
   assert.match((await tab.get("/staff/account")).text, /formaction="\/staff\/invitations\/i1\/accept"/);
   app.db.exec(`DELETE FROM "tenantInvitation"; UPDATE "tenant" SET "disabledAt" = '2026-01-01T00:00:00Z'`);
@@ -161,9 +162,65 @@ test("スタッフの招待・取り消し・続ける・役割の変更・解�
     );
 });
 
-test("スタッフの管理の結果は、設定の「スタッフ」の上に知らせる。できなかったときは、誤りとして出す", async (t) => {
+/** どの操作も断り、スタッフと招待を何も変えない */
+async function assertRefused(app: App, tab: Tab, operations: [path: string, form?: Record<string, string>][]) {
+  const state = () => [
+    rows(app, "tenantMember", "userId", "role", "renewedAt"),
+    rows(app, "tenantInvitation", "email", "role", "status"),
+  ];
+  const before = state();
+  for (const [path, form] of operations)
+    assert.equal((await tab.post(STAFFING + path, form)).location, `${STAFFING}?done=refused`, path);
+  assert.deepEqual(state(), before);
+}
+
+test("管理者は、代表者を変えられず、だれかを代表者にすることも、代表者の招待を取り消すこともできない", async (t) => {
+  const { app, tab } = await signedInStaff(t, "admin");
+  addStaff(app, "s2", "boss@example.jp", "t1", "owner");
+  addStaff(app, "s3", "member@example.jp", "t1", "member");
+  inviteStaff(app, "i1", "t1", NEWCOMER);
+  app.db.exec(`UPDATE "tenantInvitation" SET "role" = 'owner'`);
+  assert.doesNotMatch((await tab.get(STAFFING)).text, /<option value="owner"/);
+  await assertRefused(app, tab, [
+    ["/members/s2-t1/role", { role: "admin" }],
+    ["/members/s2-t1/remove"],
+    ["/members/s3-t1/role", { role: "owner" }],
+    ["/invite", { email: "x@example.jp", role: "owner" }],
+    ["/invitations/i1/cancel"],
+  ]);
+  // 担当者として招待し直して、前の招待を取り消すこともできない
+  const again = screen(await tab.post(`${STAFFING}/invite`, { email: NEWCOMER, role: "member" }));
+  assert.deepEqual(
+    [again.status, again.errors["email"], rows(app, "tenantInvitation", "role", "status")],
+    [
+      400,
+      "この人はすでに招待中です。招待し直すときは、先に招待を取り消してから、もう一度招待してください。",
+      [["owner", "pending"]],
+    ],
+  );
+});
+
+test("ほかの施設の人と招待は、一覧に出ず、自分の施設の URL に ID を入れても変えられない。最後の代表者は、解除も役割の変更もできない", async (t) => {
   const { app, tab } = await signedInStaff(t);
+  addTenant(app, "t2", "やま");
+  addStaff(app, "s2", "member@example.jp", "t2", "member");
+  inviteStaff(app, "i2", "t2", NEWCOMER);
+  assert.deepEqual((await tab.get(STAFFING)).text.match(/\w+@example\.jp/g), [OWNER]);
+  await assertRefused(app, tab, [
+    ["/members/s2-t2/role", { role: "admin" }],
+    ["/members/s2-t2/renew"],
+    ["/members/s2-t2/remove"],
+    ["/invitations/i2/cancel"],
+    ["/members/s1-t1/role", { role: "admin" }],
+    ["/members/s1-t1/remove"],
+  ]);
+});
+
+test("管理者も、スタッフの招待・続ける・役割の変更・解除ができる。結果は設定の「スタッフ」の上に知らせ、できなければ誤りとして出す", async (t) => {
+  const { app, tab } = await signedInStaff(t, "admin");
   addStaff(app, "s2", "member@example.jp", "t1", "member");
+  addStaff(app, "s3", "boss@example.jp", "t1", "owner");
+  const member = await staffTab(app, "member@example.jp");
   /** 操作の後に開く画面の知らせ */
   const after = async (path: string, form: Record<string, string> = {}) => {
     const { location } = await tab.post(`${STAFFING}${path}`, form);
@@ -176,8 +233,10 @@ test("スタッフの管理の結果は、設定の「スタッフ」の上に�
   assert.deepEqual(await after(`/invitations/${invitation}/cancel`), ["info: 招待を取り消しました。"]);
   assert.deepEqual(await after("/members/s2-t1/renew"), ["info: 続けて使えるようにしました。"]);
   assert.deepEqual(await after("/members/s2-t1/role", { role: "admin" }), ["info: 役割を変更しました。"]);
+  assert.equal((await member.get(TENANT)).status, 200);
   assert.deepEqual(await after("/members/s2-t1/remove"), ["info: スタッフを解除しました。"]);
-  assert.deepEqual(await after("/members/s1-t1/remove"), [
+  assert.equal((await member.get(TENANT)).status, 404, "ログイン中でも、すぐ開けない");
+  assert.deepEqual(await after("/members/s3-t1/remove"), [
     "error: 操作できませんでした。今の状態を確かめて、もう一度お試しください。最後の代表者は、解除も役割の変更もできません。",
   ]);
 });
@@ -200,37 +259,24 @@ test("ログインの後に戻る先は、施設の画面の中だけ。ログ�
   }
 });
 
-const PASSKEY_API = "/staff/api/auth/passkey";
-type Key = ReturnType<typeof authenticator>;
-/** パスキーを登録したときの、応答の状態 */
-async function registerPasskey(tab: Tab, key: Key) {
-  const options: unknown = JSON.parse((await tab.get(`${PASSKEY_API}/generate-register-options`)).text);
-  return (await tab.json(`${PASSKEY_API}/verify-registration`, { response: key.register(options) })).status;
-}
-/** パスキーでログインしたときの、応答の状態 */
-async function passkeySignIn(tab: Tab, key: Key) {
-  const options: unknown = JSON.parse((await tab.get(`${PASSKEY_API}/generate-authenticate-options`)).text);
-  return (await tab.json(`${PASSKEY_API}/verify-authentication`, { response: key.authenticate(options) })).status;
-}
-
 test("「ほかの端末をログアウト」を押すと、押した端末だけが残り、登録していたパスキーではログインできなくなる", async (t) => {
   const { app, tab } = await signedInStaff(t);
   addStaff(app, "s2", "member@example.jp", "t1", "member");
   const colleague = await staffTab(app, "member@example.jp");
   app.db.exec('DELETE FROM "throttle"');
   const phone = await staffTab(app, OWNER);
-  const [mine, theirs] = [authenticator(app.bindings.config.baseUrl), authenticator(app.bindings.config.baseUrl)];
-  assert.equal(await registerPasskey(phone, mine), 200);
-  assert.equal(await registerPasskey(colleague, theirs), 200);
-  assert.equal(await passkeySignIn(app.browser(), mine), 200);
+  const [mine, theirs] = [authenticator(), authenticator()];
+  assert.equal(await registerPasskey(phone, mine, "/staff"), 200);
+  assert.equal(await registerPasskey(colleague, theirs, "/staff"), 200);
+  assert.equal(await passkeySignIn(app.browser(), mine, "/staff"), 200);
   const page = await tab.get("/staff/account");
   assert.ok(screen(page).actions.includes("/staff/sessions/revoke-others ほかの端末をログアウト"));
   const { location } = await tab.post("/staff/sessions/revoke-others");
   assert.deepEqual(screen(await tab.get(location ?? "")).notices, [
     "info: ほかの端末をログアウトし、登録していたパスキーを消しました。",
   ]);
-  assert.equal(await passkeySignIn(app.browser(), mine), 401);
-  assert.equal(await passkeySignIn(app.browser(), theirs), 200, "ほかのスタッフのパスキーには及ばない");
+  assert.equal(await passkeySignIn(app.browser(), mine, "/staff"), 401);
+  assert.equal(await passkeySignIn(app.browser(), theirs, "/staff"), 200, "ほかのスタッフのパスキーには及ばない");
   assert.equal((await phone.get(TENANT)).location, LOGIN);
   assert.equal((await tab.get(TENANT)).status, 200);
   assert.equal((await colleague.get(TENANT)).status, 200, "ほかのスタッフには及ばない");
@@ -242,24 +288,24 @@ test("ログインから 10 分を過ぎた端末（辞めた人が、ログイ�
   const { app, tab } = await signedInStaff(t);
   app.db.exec('DELETE FROM "throttle"');
   const shop = await staffTab(app, OWNER);
-  const key = authenticator(app.bindings.config.baseUrl);
-  assert.equal(await registerPasskey(shop, key), 200);
+  const key = authenticator();
+  assert.equal(await registerPasskey(shop, key, "/staff"), 200);
   t.mock.timers.setTime(T0 + 11 * MINUTE);
   assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/login?next=/staff/account");
   assert.equal((await shop.get(TENANT)).status, 200);
   // 残った人が確かめ直して押せば、その端末が切れる
-  assert.equal(await passkeySignIn(shop, key), 200);
+  assert.equal(await passkeySignIn(shop, key, "/staff"), 200);
   assert.equal((await shop.post("/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
   assert.equal((await tab.get(TENANT)).location, LOGIN);
 });
 
 test("同じ端末でログインし直すと（コードでも、パスキーでも）、前のログインは使えなくなる", async (t) => {
   const { app, tab } = await signedInStaff(t);
-  const key = authenticator(app.bindings.config.baseUrl);
-  assert.equal(await registerPasskey(tab, key), 200);
+  const key = authenticator();
+  assert.equal(await registerPasskey(tab, key, "/staff"), 200);
   const tokens = () => rows(app, "staffSession", "token").flat();
   const [first] = tokens();
-  assert.equal(await passkeySignIn(tab, key), 200);
+  assert.equal(await passkeySignIn(tab, key, "/staff"), 200);
   const [second, ...others] = tokens();
   assert.deepEqual([second === first, others], [false, []]);
   app.db.exec('DELETE FROM "throttle"');
@@ -275,14 +321,14 @@ test("パスキーを登録すると、日時と端末を書いた知らせが�
   const { app, tab } = await signedInStaff(t);
   tab.headers.set("user-agent", IPHONE);
   const register = async (key: Key) => {
-    const status = await registerPasskey(tab, key);
+    const status = await registerPasskey(tab, key, "/staff");
     await app.settle();
     return status;
   };
   const notices = () => app.mails().filter((mail) => /パスキー/.test(mail.subject));
   assert.notEqual(await register(authenticator("https://example.com")), 200);
   assert.deepEqual(notices(), []);
-  assert.equal(await register(authenticator(app.bindings.config.baseUrl)), 200);
+  assert.equal(await register(authenticator()), 200);
   const [notice, ...rest] = notices();
   assert.deepEqual([notice?.to, rest.length], [OWNER, 0]);
   assert.match(notice?.subject ?? "", /施設】パスキーを登録しました$/);
@@ -305,38 +351,9 @@ test("操作の記録の書き込みが失敗しても、作った招待のメ�
   await tab.post(`${STAFFING}/invite`, { email: NEWCOMER, role: "member" }).catch(() => undefined);
   await app.settle();
   assert.equal(app.db.prepare('SELECT 1 FROM "tenantInvitation" WHERE "email" = ?').all(NEWCOMER).length, 1);
-  assert.ok(
-    app.mails().some((m) => m.to === NEWCOMER && /施設の担当者への招待/.test(m.subject)),
-    "招待のメールが送られている",
-  );
-});
-
-test("スタッフでも招待でもない人にも、コードを間違えたときに同じ誤りを同じ回数で返し、メールは送らない", async (t) => {
-  const { app } = await signedInStaff(t);
-  /** 間違ったコードを続けて送ったときの、状態コードと誤りの文 */
-  const wrongs = async (email: string) => {
-    const tab = app.browser();
-    assert.equal((await tab.post("/staff/login", { email })).location, "/staff/login/code");
-    await app.settle();
-    const otp = app.mails().at(-1)?.to === email ? wrongCode(app) : "000000";
-    const shown: [number, ReturnType<typeof screen>["errors"]][] = [];
-    for (let i = 0; i < 4; i++) {
-      const page = screen(await tab.post("/staff/login/verify", { otp }));
-      shown.push([page.status, page.errors]);
-    }
-    return shown;
-  };
-  // OWNER にはログインのコードを送ったばかりなので、招待中の人で比べる
-  app.db
-    .prepare(
-      'INSERT INTO "tenantInvitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId") VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    .run("i1", "t1", NEWCOMER, "member", "pending", "2999-01-01T00:00:00.000Z", new Date().toISOString(), "s1");
-  const known = await wrongs(NEWCOMER);
-  assert.match(known[0]?.[1]["otp"] ?? "", /コードが違います/);
-  assert.match(known[3]?.[1]["otp"] ?? "", /3回間違えた/);
-  assert.deepEqual(await wrongs("stranger@example.jp"), known);
-  assert.ok(!app.mails().some((m) => m.to === "stranger@example.jp"));
+  const mail = app.mails().find(({ to }) => to === NEWCOMER);
+  assert.equal(mail?.subject, "【テスト会員】施設の担当者への招待");
+  assert.match(mail.text, /「うみ」の担当者に招待されました。/);
 });
 
 test("スタッフの操作は、スタッフの操作として、対象の種類と端末名つきで記録する", async (t) => {

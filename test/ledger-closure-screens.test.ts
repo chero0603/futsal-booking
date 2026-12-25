@@ -1,5 +1,5 @@
 // 台帳で、休業を直す画面（src/features/ledger/closures.ts）。DB は test/court-use-db.test.ts、マウスの操作は e2e/23-ledger-drag.mjs。
-// 決まりは docs/booking.md「台帳」
+// 決まりは docs/booking-staff.md「台帳」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";

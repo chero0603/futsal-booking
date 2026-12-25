@@ -1,4 +1,4 @@
-// イベントの読み書き（docs/booking.md「イベント」）。どの文も tenantId で絞り、ほかの施設の行には触れない
+// イベントの読み書き（docs/booking-staff.md「イベント」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { LEFT, type Notice } from "../../domain/booking-mail.ts";

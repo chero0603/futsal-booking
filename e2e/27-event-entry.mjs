@@ -5,18 +5,19 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import { addEntry, addEvent, codeText, entriesOf, statusOf } from "./events.mjs";
 import {
   addFacility,
   becomes,
   fits,
   fullDate,
+  heading,
+  KINDS,
   openCourts,
   PHONE,
   press,
   textOf,
-  unexpected,
-  watch,
   WIDE,
 } from "./facility.mjs";
 import { B, db, log, resetThrottle, userId } from "./harness.mjs";
@@ -26,12 +27,6 @@ import { cell, dismiss, edgesOf, gap, sheet, total, turnTo } from "./slot-window
 const NAME = "つどいフットサル";
 addFacility("tsudoi", NAME);
 openCourts("tsudoi", ["A", "B"]);
-const KINDS = Object.entries({ general: "一般", student: "学生" }).map(([id, name]) => ({
-  id,
-  name,
-  note: "",
-  hidden: false,
-}));
 db.prepare(`UPDATE "facility" SET "kinds" = ?, "eventFees" = ? WHERE "tenantId" = 'tsudoi'`).run(
   JSON.stringify(KINDS),
   JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
@@ -70,11 +65,8 @@ const pageOf = (id) => `/f/tsudoi/events/${id}`;
 const entryOf = (id, query) => `${pageOf(id)}/entry?${query}`;
 
 const browser = await chromium.launch();
-const problems = [];
-const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
-const phone = await open(PHONE);
-const wide = await open(WIDE);
-const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
+const phone = await openPage(browser, PHONE);
+const wide = await openPage(browser, WIDE);
 const main = (page) => textOf(page.locator("main"));
 const rowsOf = async (page, list) => Promise.all((await page.locator(`${list} > li`).all()).map(textOf));
 /** 表の、その日のイベント */
@@ -280,20 +272,20 @@ db.prepare(
   `INSERT INTO "customer" ("id", "tenantId", "email", "name", "phone", "memberUntil", "createdAt") VALUES ('tsudoi-member', 'tsudoi', ?, '集井 次郎', '09066660002', ?, '')`,
 ).run(MEMBER, day);
 await step("会員も申し込める。施設のメンバーなら、本人の 1 人分だけがメンバーの料金になる", async () => {
-  await wide.context().addCookies([...member.cookies].map(([name, value]) => ({ name, value, url: B })));
-  await wide.goto(PAGE);
-  await openEvent(wide, "エンジョイ個サル");
-  await total(wide, "合計 1人 1,300円");
-  await pick(wide, GENERAL, "3人");
-  await total(wide, "合計 3人 4,300円");
+  const own = await openPage(browser, WIDE, member);
+  await own.goto(PAGE);
+  await openEvent(own, "エンジョイ個サル");
+  await total(own, "合計 1人 1,300円");
+  await pick(own, GENERAL, "3人");
+  await total(own, "合計 3人 4,300円");
   const NOTE = /メンバーの料金です（期限は.*）。安くなるのは、本人の 1 人分だけです。/;
-  assert.match(await textOf(sheet(wide)), NOTE);
-  await sheet(wide).getByRole("link", { name: "この内容で進む" }).click();
-  await heading(wide, "確かめて、確定する");
-  assert.match(await main(wide), /施設に登録してあるものを使います。.* 人数 一般 3人 料金 4,300円 メンバーの料金です/);
-  assert.match(await main(wide), NOTE);
-  await press(wide, "申し込みを確定する");
-  await heading(wide, "予約できました");
+  assert.match(await textOf(sheet(own)), NOTE);
+  await sheet(own).getByRole("link", { name: "この内容で進む" }).click();
+  await heading(own, "確かめて、確定する");
+  assert.match(await main(own), /施設に登録してあるものを使います。.* 人数 一般 3人 料金 4,300円 メンバーの料金です/);
+  assert.match(await main(own), NOTE);
+  await press(own, "申し込みを確定する");
+  await heading(own, "予約できました");
   const entry = entriesOf(PICKUP).at(-1);
   assert.deepEqual([entry.email, entry.people, entry.price], [MEMBER, 3, 4300]);
 });
@@ -396,8 +388,4 @@ await step(
     }
   },
 );
-
-await step("イベントの申し込みの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
-});
 await browser.close();

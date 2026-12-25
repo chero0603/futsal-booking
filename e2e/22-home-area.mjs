@@ -3,13 +3,12 @@
 // 施設の数を数える 22-search.mjs の後に流す。画面の細かい場合分けは test/home-area-screens.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { enterAdminCode, openPasskeyBrowser, registerAdminPasskey } from "./browser.mjs";
-import { addFacility, fits, openAs, openCourts, PHONE, press, textOf, unexpected, watch, WIDE } from "./facility.mjs";
+import { openAdmin, openPage } from "./browser.mjs";
+import { addFacility, fits, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
 const OWNER = "home-owner@example.com";
-const ADMIN = "home-admin@example.com";
 const MEMBER = "home-member@example.com";
 const NAME = "ほしの";
 addFacility("home-koto", "うんがコート", [{ email: OWNER, role: "owner" }]);
@@ -26,13 +25,6 @@ const NOTE = "近くの施設を先に出すためだけに使います。施設
 const AREA = `${B}/mypage/area`;
 const saved = (email = MEMBER) => one('SELECT "homeArea" FROM "user" WHERE "email" = ?', email).homeArea;
 const browser = await chromium.launch();
-const problems = [];
-/** client のログイン状態で開いた、ブラウザの画面 */
-async function pageOf(client, options = PHONE) {
-  const context = await browser.newContext(options);
-  await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
-  return watch(await context.newPage(), problems);
-}
 const heading = (page) => page.locator("h1").innerText();
 /** さがす画面の、はじめに出す地域のところ（見出し・理由・前に見た地域） */
 async function first(page) {
@@ -61,7 +53,7 @@ const pick = (page, name) => page.getByRole("link", { name, exact: true }).click
 async function join(email, username, options = PHONE) {
   const client = new Client(UA.iphone);
   await client.startSignUp(email);
-  const page = await pageOf(client, options);
+  const page = await openPage(browser, options, client);
   await page.goto(`${B}/signup`);
   await page.fill("#username", username);
   await press(page, "登録する");
@@ -137,7 +129,7 @@ await step("マイページで、市区町村までの地域を登録し、都�
 await step("JavaScript を切っても、パソコンの幅でも、登録・変更・消去できる", async () => {
   const client = new Client(UA.windows);
   await client.loginByEmail(MEMBER);
-  const plain = await pageOf(client, { ...WIDE, javaScriptEnabled: false });
+  const plain = await openPage(browser, { ...WIDE, javaScriptEnabled: false }, client);
   await openArea(plain, "未登録", "登録");
   await pick(plain, "千葉県");
   await press(plain, "市川市");
@@ -179,7 +171,7 @@ await step(
 await step("現在地からさがした画面でも、1 回押すと登録できる。会員でない人には、ボタンを出さない", async () => {
   db.prepare('UPDATE "user" SET "homeArea" = NULL WHERE "email" = ?').run(MEMBER);
   const place = { geolocation: { latitude: 35.6645, longitude: 139.8142 }, permissions: ["geolocation"] };
-  const guest = watch(await (await browser.newContext({ ...PHONE, ...place })).newPage(), problems);
+  const guest = await openPage(browser, { ...PHONE, ...place });
   await page.context().setGeolocation(place.geolocation);
   await page.context().grantPermissions(place.permissions);
   for (const near of [guest, page]) {
@@ -208,13 +200,8 @@ await step("施設のスタッフと、サービス管理者の画面には、�
   db.prepare(
     `INSERT INTO "customer" ("id", "tenantId", "userId", "email", "name", "phone", "createdAt") VALUES ('home-customer', 'home-koto', ?, ?, '星野 光', '09066660001', ?)`,
   ).run(id, MEMBER, new Date().toISOString());
-  const { page: staff } = await openAs(browser, OWNER, problems, WIDE);
-  const admin = await openPasskeyBrowser(browser);
-  db.prepare(
-    'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 0, 0, ?, ?, ?)',
-  ).run(ADMIN, ADMIN, ADMIN, ...[3600_000, 0, 0].map((ms) => new Date(Date.now() + ms).toISOString()));
-  await enterAdminCode(admin.page, ADMIN);
-  await registerAdminPasskey(admin.page);
+  const { page: staff } = await openAs(browser, OWNER, WIDE);
+  const admin = await openAdmin(browser, "home-admin@example.com");
 
   const TOP = "/staff/t/home-koto";
   for (const [screen, path, shows] of [
@@ -227,15 +214,14 @@ await step("施設のスタッフと、サービス管理者の画面には、�
     await screen.goto(B + path);
     const html = await screen.content();
     assert.ok(html.includes(shows), path);
-    assert.doesNotMatch(html, /47207|石垣市|沖縄県|お住まい/, path);
+    assert.doesNotMatch(html, /\b47207\b|石垣市|沖縄県|お住まい/, path);
   }
   await admin.page.goto(`${B}/admin/members`);
   await admin.page.fill("input[name=q]", MEMBER);
   await admin.page.locator("main form button").first().click();
   await admin.page.getByRole("link", { name: NAME }).waitFor();
-  assert.doesNotMatch(await admin.page.content(), /47207|石垣市|沖縄県|お住まい/);
-  assert.deepEqual(admin.problems, []);
-  assert.doesNotMatch(JSON.stringify(q('SELECT * FROM "auditLog"')), /47207|13108|homeArea/, "操作の記録");
+  assert.doesNotMatch(await admin.page.content(), /\b47207\b|石垣市|沖縄県|お住まい/);
+  assert.doesNotMatch(JSON.stringify(q('SELECT * FROM "auditLog"')), /\b(47207|13108)\b|homeArea/, "操作の記録");
   await staff.context().close();
   await admin.context.close();
 });
@@ -245,11 +231,7 @@ await step("退会すると、お住まいの地域も消える", async () => {
   await press(page, "退会する");
   await page.waitForURL(`${B}/login?done=deleted`);
   for (const { name } of q("SELECT name FROM sqlite_master WHERE type = 'table'"))
-    assert.doesNotMatch(JSON.stringify(q(`SELECT * FROM "${name}"`)), /47207/, name);
+    assert.doesNotMatch(JSON.stringify(q(`SELECT * FROM "${name}"`)), /\b47207\b/, name);
   assert.equal(one('SELECT 1 FROM "user" WHERE "email" = ?', MEMBER), undefined);
-});
-
-await step("ここまでの画面で、ブラウザのエラー（CSP 違反を含む）が無い", async () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 await browser.close();

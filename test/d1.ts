@@ -65,6 +65,22 @@ function d1(db: DatabaseSync, before: Before) {
   };
 }
 
+/** まとめて流す文に match を含むものがある、次の書き込みの直前に、run を 1 回だけ割り込ませる（"" なら、どの書き込みでも） */
+export function beforeBatch({ hook }: { hook: { before: Before } }, match: string, run: () => unknown) {
+  hook.before = async (_, batch = []) => {
+    if (!batch.some((sql) => sql.includes(match))) return;
+    hook.before = () => {};
+    await run();
+  };
+}
+
+/** 表の行（見たい列だけを、並べた順で） */
+export const rowsOf = ({ db }: { db: DatabaseSync }, table: string, ...columns: string[]) =>
+  db
+    .prepare(`SELECT * FROM "${table}"`)
+    .all()
+    .map((r) => columns.map((c) => r[c]));
+
 /** 空の DB を作る。db で中身を直接見て、hook.before で問い合わせの前に割り込む。アプリには binding を渡す */
 export function memoryD1() {
   const db = new DatabaseSync(":memory:");

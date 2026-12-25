@@ -1,5 +1,5 @@
 // 外部スタッフ（施設の外の人）の画面。開けるのは「今日」・台帳・イベントを見る画面だけで、お客さんの名前と連絡先は、どこにも出ない。
-// 役割の決まりは test/tenant.test.ts、決まりは docs/rules.md「施設とスタッフ」。画面の流れは e2e/29-external-staff.mjs
+// 役割の決まりは test/tenant.test.ts、決まりは docs/rules.md「施設とスタッフ」。横にはみ出さないことは e2e/17-layout.mjs
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { codeText } from "../src/domain/booking.ts";
@@ -387,7 +387,9 @@ for (const role of ["owner", "admin"])
     assert.match(page, /担当者と外部スタッフは、参加した日か、[^<]*90 日で止まります。/);
 
     assert.equal(await act("/invite", { email: EXTERNAL, role: "external" }), "invited");
-    assert.equal(app.mails().at(-1)?.subject, "【テスト会員】施設の外部スタッフへの招待");
+    const mail = app.mails().at(-1);
+    assert.equal(mail?.subject, "【テスト会員】施設の外部スタッフへの招待");
+    assert.match(mail.text, /「うみ」の外部スタッフに招待されました。/);
     const [first] = rows(app, "tenantInvitation", "id", "role");
     assert.deepEqual(first?.[1], "external");
     assert.match((await tab.get(STAFFING)).text, /gaibu@example\.jp<span class="tag">外部スタッフ<\/span>/);

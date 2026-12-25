@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import {
   addFacility,
   fits,
@@ -14,7 +15,6 @@ import {
   PHONE,
   textOf,
   wait,
-  watch,
   weekdayOf,
   WIDE,
 } from "./facility.mjs";
@@ -65,9 +65,8 @@ for (const { start, end, team, show, note } of [
 const PAGE = `${B}/f/hamabe`;
 
 const browser = await chromium.launch();
-const problems = [];
 async function open(url, options) {
-  const page = watch(await (await browser.newContext(options)).newPage(), problems);
+  const page = await openPage(browser, options);
   await page.goto(url);
   return page;
 }
@@ -266,8 +265,9 @@ await step("スマホで、いま出していない組のコートを選んで�
   const close = async () => {
     await page.getByRole("link", { name: "閉じる" }).tap();
     await page.waitForURL((url) => !url.searchParams.has("start"));
-    await page.waitForTimeout(200);
-    await Promise.all([page.waitForResponse(/\/f\/hiroba(\?from=[\d-]+)?$/), hide(page, false)]);
+    // 閉じたときの取り直しを受け取り終わるまでは、戻っても重ねて取り直さないので、受け取るまで繰り返す
+    const answered = page.waitForResponse(/\/f\/hiroba(\?from=[\d-]+)?$/).then(() => true);
+    while (!(await Promise.race([answered, page.waitForTimeout(100)]))) await hide(page, false);
     await page.waitForTimeout(100);
     assert.equal(await page.locator(".frame").count(), 0);
     assert.equal(await page.getByRole("radio", { name: rest }).isChecked(), true);
@@ -308,7 +308,7 @@ const shut = (id, court, start, end) =>
     .run(id, `hiroba-${court}`, ...[start, end].map((hour) => timeOf(busy, hour * 60).toISOString()));
 /** hiroba を開き、スマホでは E コートの組と busy の日を出す。時間は、wait で進める */
 async function openHiroba(options) {
-  const page = watch(await (await browser.newContext(options)).newPage(), problems);
+  const page = await openPage(browser, options);
   await page.clock.install();
   await page.goto(`${B}/f/hiroba`);
   if (options === PHONE) {
@@ -414,9 +414,5 @@ await step(
     }
   },
 );
-
-await step("スケジュール表の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(problems, []);
-});
 
 await browser.close();

@@ -1,4 +1,4 @@
-// 店頭の QR での受付（docs/booking.md「店頭の QR での受付」）の読み書き: 施設ごとの合い言葉と、本人の、その日の予約と
+// 店頭の QR での受付（docs/booking-staff.md「店頭の QR での受付」）の読み書き: 施設ごとの合い言葉と、本人の、その日の予約と
 // イベントの申し込み
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";

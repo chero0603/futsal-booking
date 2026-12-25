@@ -1,4 +1,4 @@
-// 台帳に出すコートと、台帳から入れられる日・時間（src/domain/ledger.ts。docs/booking.md「台帳」）。
+// 台帳に出すコートと、台帳から入れられる日・時間（src/domain/ledger.ts。docs/booking-staff.md「台帳」）。
 // 空きの選び方は test/booking.test.ts、画面は test/ledger-screens.test.ts で確かめる
 import assert from "node:assert/strict";
 import { z } from "zod";

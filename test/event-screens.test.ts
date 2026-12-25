@@ -1,12 +1,24 @@
 // スタッフの、イベントの画面（src/features/events）と、「今日」・台帳に出るイベント。いまの状態の決まりは test/event-status.test.ts、
 // DB は test/event-db.test.ts、複製は test/event-copy-screens.test.ts、お客さんの画面は test/event-public-screens.test.ts。
-// 決まりは docs/booking.md「イベント」
+// 決まりは docs/booking-staff.md「イベント」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
+import { beforeBatch } from "./d1.ts";
 import { create, enter, EVENTS, make, publicPath } from "./events.ts";
-import { addStaff, addTenant, button, press, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import {
+  addStaff,
+  addTenant,
+  button,
+  isChecked,
+  press,
+  rows,
+  screen,
+  signedInStaff,
+  staffTab,
+  type Tab,
+} from "./flows.ts";
 import {
   addCourts,
   beforeWrite,
@@ -28,10 +40,6 @@ import { facts } from "./reserve.ts";
 const { events } = await import("../src/features/events/routes.ts");
 
 const NEW = `${EVENTS}/new`;
-const isChecked = (html: string, id: string) =>
-  / checked>/.test(
-    new RegExp(`<input type="checkbox" id="${id}"[^>]*>`).exec(html)?.[0] ?? assert.fail(`${id} が無い`),
-  );
 /** イベントの一覧の行を、上から順に、見えている文にする */
 const list = (html: string) =>
   names(/<ol class="entries events">(.*?)<\/ol>/s.exec(html)?.[1] ?? "", /<li>(.*?)<\/li>/gs).map(plain);
@@ -400,14 +408,9 @@ test("見ている間に、ほかの人が直したか、申し込みが入っ�
   const twice = await tab.post(`${path}/edit`, { ...EDIT, name: "先に直した名前" });
   assert.equal(twice.location, `${path}?done=saved`);
 
-  let raced = false;
-  app.hook.before = async (_, batch = []) => {
-    if (raced || !batch.some((sql) => sql.startsWith('UPDATE "event"'))) return;
-    raced = true;
-    enter(app, path, 13);
-  };
+  beforeBatch(app, 'UPDATE "event"', () => enter(app, path, 13));
   const late = await tab.post(`${path}/edit`, { ...EDIT, version: "2" });
-  assert.deepEqual([raced, late.status, screen(late).notices], [true, 400, [STALE]]);
+  assert.deepEqual([late.status, screen(late).notices], [400, [STALE]]);
   assert.deepEqual(rows(app, "event", "name", "version"), [["先に直した名前", 2]]);
   assert.equal(audit(app).length, 2);
 });
@@ -465,12 +468,7 @@ test("中止を確かめている間に、ほかの人がイベントを動か�
   await move("2026-12-26");
   const second = await cancel();
   asksAgain(second, "2026年12月26日（土）");
-  let isMoved = false;
-  app.hook.before = async (_, batch = []) => {
-    if (isMoved || !batch.some((sql) => sql.includes('SET "canceledAt"'))) return;
-    isMoved = true;
-    await move("2026-12-27");
-  };
+  beforeBatch(app, 'SET "canceledAt"', () => move("2026-12-27"));
   const third = await button(tab, second.text, "中止する")();
   asksAgain(third, "2026年12月27日（日）");
   assert.equal((await button(tab, third.text, "中止する")()).location, `${path}?done=canceled`);

@@ -1,4 +1,4 @@
-// 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking.md「台帳」）。入れる所は new.ts、直す所は change.ts
+// 台帳で予約か休業を入れる・直すときの、日とコートの空き（docs/booking-staff.md「台帳」）。入れる所は new.ts、直す所は change.ts
 import { z } from "zod";
 import { DAY_END, offered, quote, yen } from "../../domain/court-rate.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";

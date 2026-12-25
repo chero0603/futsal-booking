@@ -2,23 +2,16 @@
 // 決まった応答を返す偽の SMTP サーバーに差し替える
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
-import type { AppConfig, Secrets } from "../src/config.ts";
+import type { AppConfig } from "../src/config.ts";
 import { newDeviceMail, otpMail } from "../src/domain/mail.ts";
 import { sendCodeMail, sendMail } from "../src/infra/mail.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { type Connect, sendSmtp } from "../src/infra/smtp.ts";
-import { appConfig } from "./helpers.ts";
+import { appConfig, appSecrets } from "./helpers.ts";
 
 const PASSWORD = "smtp-secret-value";
 const USER = "no-reply@example.jp";
-const secrets: Secrets = {
-  authSecret: "x".repeat(32),
-  line: undefined,
-  google: undefined,
-  ses: undefined,
-  smtp: { user: USER, password: PASSWORD },
-  turnstileSecretKey: undefined,
-};
+const secrets = appSecrets({ ses: undefined, smtp: { user: USER, password: PASSWORD } });
 const smtpConfig = (port: number, security: "tls" | "starttls"): AppConfig =>
   appConfig({
     mail: { transport: "smtp", host: "sv1234.example-server.jp", port, security, from: "no-reply@example.jp" },

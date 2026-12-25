@@ -1,8 +1,9 @@
 // お客さんの画面（src/features/customers）。見分け方と DB は test/customer-member-db.test.ts、料金の決まりは test/booking.test.ts。
-// 決まりは docs/booking.md「お客さんとメンバー」
+// 決まりは docs/booking-staff.md「お客さんとメンバー」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type App } from "./app.ts";
+import { beforeBatch } from "./d1.ts";
 import { addMember, addStaff, addTenant, press, rows, screen, staffTab, TARO as EMAIL, type Tab } from "./flows.ts";
 import { book, names, opened, plain, TOP } from "./ledger.ts";
 import { codeRoutes } from "./routes.ts";
@@ -318,14 +319,8 @@ test("確かめてから書き込むまでの間に変わったときも、上�
     const { app, tab } = await opened(t);
     const path = await add(tab);
     const sent = { ...fieldsOf((await tab.get(path)).text), do: "save", name: "山田 次郎" };
-    let ran = false;
-    app.hook.before = async (_, batch = []) => {
-      if (ran || !batch.some((text) => text.startsWith("UPDATE OR IGNORE"))) return;
-      ran = true;
-      app.db.exec(sql);
-    };
-    const res = await tab.post(path, sent);
-    assert.deepEqual([ran, res.status], [true, status]);
+    beforeBatch(app, "UPDATE OR IGNORE", () => app.db.exec(sql));
+    assert.equal((await tab.post(path, sent)).status, status);
     assert.deepEqual(audit(app), ["customer.create / staff / s1 / t1"]);
     assert.notEqual(saved(app)[0]?.[0], "山田 次郎");
     t.mock.timers.reset();

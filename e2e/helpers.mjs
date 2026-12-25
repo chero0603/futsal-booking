@@ -1,4 +1,4 @@
-// e2e の共通の部品（メールの読み取り、仮の SMTP サーバー、HTTP の部品、入力欄の確かめ、step、項目で使い回す端末とアドレス）
+// e2e の共通の部品（メールの読み取り、仮の SMTP サーバー、HTTP の部品、ブラウザのエラー、step、項目で使い回す端末とアドレス）
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "node:net";
@@ -133,9 +133,6 @@ export const UA = {
   app: "Mozilla/5.0 (Linux; Android 16; Pixel 9 Build/BP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36 FutsalApp/1.0.0",
 };
 
-/** Client が受けたすべての応答（状態コード・転送先・ヘッダー。本文は持たない）。情報漏えいの確認で使う */
-export const RESPONSES = [];
-
 export class Client {
   cookies = new Map();
   constructor(ua) {
@@ -165,13 +162,6 @@ export class Client {
     }
     if (multipart) body = multipart; // content-type（境界の文字列つき）は fetch が付ける
     const res = await fetch(B + path, { method, headers, body, redirect: "manual" });
-    RESPONSES.push({
-      method,
-      path,
-      status: res.status,
-      headers: [...res.headers],
-      setCookie: res.headers.getSetCookie(),
-    });
     this.store(res);
     const loc = res.headers.get("location");
     const location = loc && (loc.startsWith(B) ? loc.slice(B.length) : loc);
@@ -245,61 +235,18 @@ export function plantSignUp(client, data) {
   client.cookies.set("signup", token);
 }
 
-// ---------- 入力欄（src/http/views/fields.ts）----------
+// ---------- ブラウザのエラー ----------
 
-/** 欄 id に、送ったときの誤りが出ているか（欄のそばの文・aria-invalid・上の一覧のリンク） */
-export function assertFieldError(html, id, message) {
-  assert.match(html, /class="error-summary"[^>]*data-error-summary/, "上に誤りの一覧を出す");
-  assert.ok(html.includes(`<li><a href="#${id}">${message}</a></li>`), `一覧に ${id} へのリンク: ${message}`);
-  assert.ok(html.includes(`<p class="field-error" id="${id}-error">${message}</p>`), `欄のそばの文: ${message}`);
-  assert.match(html, new RegExp(`<input id="${id}"[^>]*aria-invalid="true"`), `${id} の aria-invalid`);
+/** watch で見ている画面に出た、ブラウザのエラー（CSP 違反を含む） */
+const problems = [];
+/** page に出るエラーを集める。step が、項目の終わりに毎回、無いことを確かめる */
+export function watch(page) {
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(String(e)));
+  return page;
 }
-
-/** 欄のヒント（Issue #91 の表） */
-export const HINT = {
-  username: "1〜30文字。日本語、記号、絵文字が使えます。",
-  familyName: "例：山田",
-  givenName: "例：太郎",
-  familyNameKana: "例：ヤマダ。ひらがなで入力しても、カタカナに直します",
-  givenNameKana: "例：タロウ。ひらがなで入力しても、カタカナに直します",
-  email: "例：taro@example.com",
-  phone: "例：09012345678（ハイフンなしの11桁。入れても取り除きます）",
-  code: "メールに届いた6桁の数字",
-};
-export const CODE_ATTRS = ['autocomplete="one-time-code"', 'inputmode="numeric"'];
-
-/** お客様情報の編集の欄（姓・名・セイ・メイ・携帯電話番号）。どれも任意 */
-export function assertCustomerFields(html) {
-  assertField(html, "familyName", HINT.familyName, ['autocomplete="family-name"'], false);
-  assertField(html, "givenName", HINT.givenName, ['autocomplete="given-name"'], false);
-  assertField(html, "familyNameKana", HINT.familyNameKana, [], false);
-  assertField(html, "givenNameKana", HINT.givenNameKana, [], false);
-  assertField(html, "phone", HINT.phone, ['type="tel"', 'autocomplete="tel-national"', 'inputmode="tel"'], false);
-}
-
-/** 欄 id の作り（必須か任意か・ヒント・aria-describedby・自動入力）と、その欄のフォームがブラウザ標準の検査を使わないこと */
-export function assertField(html, id, hint, attrs = [], required = true) {
-  const form = html.match(new RegExp(`<form [^>]*>(?:(?!</form>)[\\s\\S])*?<input id="${id}"`))?.[0] ?? "";
-  assert.match(form, /^<form [^>]*novalidate>/, `${id} のフォームはブラウザ標準の検査を使わない`);
-  assert.match(
-    html,
-    new RegExp(`<label for="${id}">[^<]*${required ? '<span class="req">必須</span>' : ""}</label>`),
-    `${id} のラベルと、${required ? "必須" : "任意（必須の印なし）"}`,
-  );
-  assert.ok(html.includes(`<p class="hint" id="${id}-hint">${hint}</p>`), `${id} のヒント: ${hint}`);
-  const input = html.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] ?? "";
-  assert.ok(input.includes(`aria-describedby="${id}-hint ${id}-error"`), `${id} の aria-describedby`);
-  assert.equal(input.includes('aria-required="true"'), required, `${id} の aria-required`);
-  assert.ok(!/\srequired[\s>]/.test(input), `${id} に required を付けない`);
-  for (const attr of attrs) assert.ok(input.includes(attr), `${id} の ${attr}`);
-}
-
-/** 電話番号がほかの会員のものだと知らせる案内に添える、お問い合わせ先（scripts/isolated-env.mjs の SUPPORT_URL） */
-export const SUPPORT_HELP =
-  '<p class="field-help">心当たりが無い場合（番号を新しく契約したときなど）は、<a href="mailto:support@example.jp">お問い合わせください</a></p>';
-
-/** 全角の数字にする（確認コードを全角で入力したときを確かめる） */
-export const fullWidth = (s) => s.replace(/[0-9]/g, (d) => String.fromCharCode(d.charCodeAt(0) + 0xfee0));
+/** 集めたエラーのうち、allowed（項目の中で、わざと起こしたもの）に当たらないもの。集めたものは空にする */
+export const unexpected = (allowed) => problems.splice(0).filter((problem) => !allowed.test(problem));
 
 // ---------- 確認の実行 ----------
 
@@ -307,6 +254,8 @@ export let passed = 0;
 export async function step(name, fn) {
   try {
     await fn();
+    // 入力の誤りなどで断られた操作（400）も、ブラウザはエラーとして数える
+    assert.deepEqual(unexpected(/status of 400/), [], "ブラウザのエラー（CSP 違反を含む）が無い");
     passed++;
     console.log(`✔ ${name}`);
   } catch (e) {
@@ -317,11 +266,5 @@ export async function step(name, fn) {
 }
 
 export const EMAIL = "taro@example.com";
-export const NEW_EMAIL = "taro.new@example.com";
 export const OTHER = "jiro@example.com";
-// 電話番号はハイフンなしの 11 桁で保存する（stored）
-export const PHONE_A = { input: "090-1111-2222", stored: "09011112222" };
-export const PHONE_A2 = { input: "０８０ ３３３３ ４４４４", stored: "08033334444" }; // 全角・空白入りでも受け付ける
 export const A = new Client(UA.iphone); // 端末A（iPhone）
-export const Bdev = new Client(UA.windows); // 端末B（Windows）
-export const anon = new Client(UA.iphone);

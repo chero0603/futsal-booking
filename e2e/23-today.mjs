@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { STILL, staffMail } from "./browser.mjs";
+import { openPage, staffMail } from "./browser.mjs";
 import {
   addFacility,
   fullDate,
@@ -15,7 +15,6 @@ import {
   press,
   textOf,
   wait,
-  watch,
   WIDE,
 } from "./facility.mjs";
 import { B, db, log, one, resetThrottle } from "./harness.mjs";
@@ -72,21 +71,21 @@ const saved = (id) => {
   const { status, cancelFee } = one('SELECT "status", "cancelFee" FROM "booking" WHERE "id" = ?', id);
   return [status, cancelFee];
 };
-/** 行のボタンを押し、その行の状態の文かボタンが expected になるまで待つ */
+/** 行のボタンを押し、その行の状態の文かボタンが expected になって、画面を読み終わるまで待つ */
 async function tap(page, id, name, expected) {
   await row(page, id).getByRole("button", { name, exact: true }).click();
   const shown = row(page, id)
     .locator("form *")
     .filter({ hasText: new RegExp(`^${expected}$`) });
   await shown.waitFor();
+  await page.waitForLoadState();
 }
 
 const browser = await chromium.launch();
-const problems = [];
 
 /** ブラウザで、メールのコードでログインする */
 async function signIn(email) {
-  const page = watch(await (await browser.newContext(STILL)).newPage(), problems);
+  const page = await openPage(browser);
   resetThrottle();
   const mark = log.length;
   await page.goto(`${B}/staff/login`);
@@ -116,7 +115,7 @@ await step("ログインすると、所属する施設が 1 つなら「今日�
   await both.getByText("予約はありません。").waitFor();
 });
 
-const { page } = await openAs(browser, OWNER, problems, WIDE);
+const { page } = await openAs(browser, OWNER, WIDE);
 
 await step(
   "今日の予約が、時刻の順に、コート・名前・チーム名・料金・受付番号と一緒に出る。前の日と次の日も見られる",
@@ -145,7 +144,7 @@ await step(
 );
 
 await step("「受付」を 1 回押すと「受付済み」になり、同じ所で元に戻せる。続けて 2 回押しても、戻らない", async () => {
-  const phone = (await openAs(browser, MEMBER, problems, PHONE)).page;
+  const phone = (await openAs(browser, MEMBER, PHONE)).page;
   await phone.goto(TOP);
   const button = (name) => row(phone, middle).getByRole("button", { name, exact: true });
   /** 送らないと見えない行でも、押した後は、その行が画面の中ほどに見えている */
@@ -197,7 +196,7 @@ await step("「来なかった」を押すと、規定のキャンセル料が�
 await step(
   "「今日」も、1 分ごとと、ほかの画面から戻ったときに新しくなる。見ている所と、押そうとしているボタンは変わらない",
   async () => {
-    const phone = (await openAs(browser, OWNER, problems, PHONE)).page;
+    const phone = (await openAs(browser, OWNER, PHONE)).page;
     await phone.clock.install();
     await phone.goto(TOP);
     const next = hours[8];
@@ -275,7 +274,7 @@ await step(
       assert.equal(await page.locator("h1").innerText(), heading);
       assert.equal(await menuOf(page).locator('[aria-current="page"]').innerText(), name);
     }
-    const member = (await openAs(browser, MEMBER, problems)).page;
+    const member = (await openAs(browser, MEMBER)).page;
     await member.goto(TOP);
     assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), [
       "今日",
@@ -311,5 +310,4 @@ await step("「今日」の画面は、長い名前・チーム名・コート�
   }
 });
 
-assert.deepEqual(problems, [], "ブラウザのエラー（CSP 違反を含む）がない");
 await browser.close();

@@ -3,15 +3,14 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { filled, hide, isFresh, openAs, press, unexpected, wait, WIDE } from "./facility.mjs";
+import { filled, hide, isFresh, openAs, press, wait, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
-import { step } from "./helpers.mjs";
+import { step, unexpected } from "./helpers.mjs";
 import { day, follow, form, free, MEMBER, NEW, OWNER, panel, table, unfold } from "./ledger.mjs";
 
 const nextDay = addDays(day, 1);
 const browser = await chromium.launch();
-const problems = [];
-const owner = await openAs(browser, OWNER, problems, WIDE);
+const owner = await openAs(browser, OWNER, WIDE);
 
 /** ほかのスタッフが、B コートの hour 時から 2 時間に、予約を入れる。返すのは、それを無かったことにする関数 */
 async function interrupt(name, hour, date = day) {
@@ -31,7 +30,7 @@ async function interrupt(name, hour, date = day) {
 await step(
   "台帳も、1 分ごとと、ほかの画面から戻ったときに新しくなる。入力している途中の内容と、選んだ時間の印は残る",
   async () => {
-    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+    const { page: open } = await openAs(browser, MEMBER, WIDE);
     await open.clock.install();
     await table(open);
     await follow(free(open, "B", "13時"));
@@ -98,7 +97,7 @@ await step(
     await rename("Bコート（奥）", "visible");
     assert.deepEqual(await look(), editing);
     await panel(open).getByRole("link", { name: "やめる" }).click();
-    await panel(open).getByRole("link", { name: "閉じる" }).click();
+    await follow(panel(open).getByRole("link", { name: "閉じる" }));
     await panel(open).getByText("空いている所を押すと、予約か休業を入れられます。").waitFor();
     await rename("Bコート", "detached");
     assert.equal(await isFresh(open), true);
@@ -116,7 +115,7 @@ await step(
 await step(
   "予約を入れる途中で、選んだ時間をほかの人が埋めると、選んだ時間はそのままで、ボタンを押す前に分かる",
   async () => {
-    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+    const { page: open } = await openAs(browser, MEMBER, WIDE);
     await open.clock.install();
     await table(open);
     await follow(free(open, "B", "13時"));
@@ -146,7 +145,7 @@ await step(
 );
 
 await step("予約を表で動かした後、確かめている間に、動かした先が埋まっても、ボタンを押す前に分かる", async () => {
-  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
   await open.clock.install();
   await table(open);
   await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
@@ -162,7 +161,7 @@ await step("予約を表で動かした後、確かめている間に、動か�
 });
 
 await step("名前を打っている途中に 1 分たっても、メンバーの料金と、手で直した料金は変わらない", async () => {
-  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
   await open.clock.install();
   const setUntil = (date) =>
     db
@@ -175,7 +174,10 @@ await step("名前を打っている途中に 1 分たっても、メンバー�
   await open.press("#phone", "Tab");
   await filled(open, "#price", "14000");
   await open.fill("#price", "12,000");
+  // 料金を変えた返事を待っている間は、1 分たっても、重ねて取り直さない
+  const answered = open.waitForResponse(/\/schedule\/new/);
   await open.fill("#name", "川辺 太");
+  await (await answered).finished();
   const undo = await interrupt("割り込む人", 17);
   await wait(open, 60);
   await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor();
@@ -189,7 +191,7 @@ await step("名前を打っている途中に 1 分たっても、メンバー�
 });
 
 await step("ボタンを押して断られた理由は、1 分たっても、直すまで、欄のそばに残る", async () => {
-  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
   await open.clock.install();
   for (const { button, id, reason, mend } of [
     {
@@ -213,6 +215,7 @@ await step("ボタンを押して断られた理由は、1 分たっても、直
     await press(open, button);
     const error = open.locator(`#${id}-error`, { hasText: reason });
     await error.waitFor();
+    await open.waitForLoadState();
     undo();
     await wait(open, 60);
     await open.locator(".table").getByRole("link", { name: "割り込む人" }).waitFor({ state: "detached" });
@@ -225,7 +228,7 @@ await step("ボタンを押して断られた理由は、1 分たっても、直
 await step(
   "予約を入れる途中で、施設がその料金の種類を隠しても、種類と料金は黙って変わらない。ボタンを押すと、確かめてもらう",
   async () => {
-    const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+    const { page: open } = await openAs(browser, MEMBER, WIDE);
     await open.clock.install();
     const hideStudent = (hidden) =>
       db
@@ -255,8 +258,7 @@ await step(
 );
 
 await step("欄を変えたときに通信が切れていても、つながれば、1 分以内に、料金と表が、変えた後のものになる", async () => {
-  // 通信が切れるとブラウザがエラーを出すので、エラーを集めずに開く
-  const { page: open } = await openAs(browser, MEMBER, [], WIDE);
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
   await open.clock.install();
   /** 通信が切れているあいだに change をして、1 分待つ */
   const lose = async (change) => {
@@ -279,10 +281,12 @@ await step("欄を変えたときに通信が切れていても、つながれ�
   await lose(() => open.fill("#date", addDays(day, 14)).then(() => open.press("#date", "Backspace")));
   await open.locator(`#d-${nextWeek}`).getByRole("link", { name: "来週の人" }).waitFor();
   undo();
+  // 切った通信を、ブラウザはエラーとして数える
+  assert.deepEqual(unexpected(/net::ERR_FAILED/), []);
 });
 
 await step("直す日付を打っている途中に 1 分たっても、表の週は動かない", async () => {
-  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
   await open.clock.install();
   await table(open);
   await open.locator(".table").getByRole("link", { name: /の人$/ }).first().click();
@@ -300,7 +304,7 @@ await step("直す日付を打っている途中に 1 分たっても、表の�
 });
 
 await step("選んである所をもう一度押したときに、通信が切れていても、入れた内容は消えない", async () => {
-  const { page: open } = await openAs(browser, MEMBER, problems, WIDE);
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
   await table(open);
   await follow(free(open, "B", "13時"));
   const answered = open.waitForResponse(/\/schedule\/new/);
@@ -311,10 +315,6 @@ await step("選んである所をもう一度押したときに、通信が切�
   await free(open, "B", "13時").click();
   await open.waitForTimeout(500);
   assert.equal(await open.inputValue("#name"), "とちゅうの人");
-});
-
-await step("台帳を開いたままにしても、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 
 await browser.close();

@@ -4,12 +4,25 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
-import { type App, startApp, worker } from "./app.ts";
+import { startApp, worker } from "./app.ts";
 import { fill } from "./booking.ts";
 import { DAILY, MAILING, runCron } from "./cron.ts";
 import { memoryD1 } from "./d1.ts";
 import { make } from "./events.ts";
-import { addStaff, addTenant, press, staffTab } from "./flows.ts";
+import {
+  addMember,
+  addStaff,
+  addTenant,
+  lastCode,
+  MINUTE,
+  press,
+  signedIn,
+  signIn,
+  staffTab,
+  type Tab,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import type { FieldSpec } from "../src/http/fields.ts";
 import { mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
@@ -21,8 +34,6 @@ import { codeRoutes } from "./routes.ts";
 /** Workers の入口に届く要求 */
 const incoming = (url: string) => z.custom<Parameters<typeof worker.fetch>[0]>().parse(new Request(url));
 
-const MINUTE = 60_000;
-const TARO = "taro@example.jp";
 const BASE =
   "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self' https://access.line.me https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'";
 const SECURITY = {
@@ -34,48 +45,6 @@ const SECURITY = {
 };
 /** 位置情報を使える画面の Permissions-Policy */
 const WITH_LOCATION = "camera=(), microphone=(), geolocation=(self), payment=()";
-
-type Tab = ReturnType<App["browser"]>;
-
-const addMember = ({ db }: App, over: Record<string, string | number | null> = {}) => {
-  const row = {
-    id: "u1",
-    name: "山田 太郎",
-    email: TARO,
-    emailVerified: 1,
-    createdAt: new Date(T0).toISOString(),
-    updatedAt: new Date(T0).toISOString(),
-    username: "たろう",
-    familyName: "山田",
-    givenName: "太郎",
-    familyNameKana: "ヤマダ",
-    givenNameKana: "タロウ",
-    phoneNumber: "09011112222",
-    ...over,
-  };
-  const names = Object.keys(row);
-  db.prepare(
-    `INSERT INTO "user" (${names.map((n) => `"${n}"`).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
-  ).run(...Object.values(row));
-};
-
-const lastCode = (app: App) =>
-  /コード (\d{6})/.exec(app.mails().at(-1)?.subject ?? "")?.[1] ?? assert.fail("コードが届かない");
-
-async function signIn(app: App, tab: Tab, email = TARO) {
-  await tab.post("/login/email", { email });
-  return tab.post("/login/email/verify", { otp: lastCode(app) });
-}
-
-/** 会員 u1 がログインしたところ。時計は T0 で止める */
-async function signedIn(t: TestContext, over: Record<string, string | number | null> = {}) {
-  t.mock.timers.enable({ apis: ["Date"], now: T0 });
-  const app = startApp(t);
-  addMember(app, over);
-  const tab = app.browser();
-  await signIn(app, tab);
-  return { app, tab };
-}
 
 const headersOf = (res: { headers: Headers }, names: string[]) =>
   Object.fromEntries(names.map((n) => [n, res.headers.get(n)]));
@@ -405,16 +374,6 @@ test("続きの操作の Cookie: 期限を過ぎたもの・戻り先が一覧�
   assert.equal((await tab.get("/reauth")).location, "/mypage");
 });
 
-test("新しい端末の知らせには、画面から受け取った要求の地域を入れる", async (t) => {
-  const { app } = await signedIn(t);
-  const other = app.browser();
-  other.from.cf = { country: "JP", regionCode: "27" };
-  t.mock.timers.setTime(T0 + 2 * MINUTE);
-  await signIn(app, other);
-  await app.settle();
-  assert.match(app.mails().at(-1)?.text ?? "", /地域：大阪府付近/);
-});
-
 test("ログインの画面に戻ったときの誤りの文", async (t) => {
   const tab = startApp(t).browser();
   const shown = async (code: string) =>
@@ -441,7 +400,7 @@ test("ログインの画面に戻ったときの誤りの文", async (t) => {
   }
 });
 
-test("確認コードの誤りの文は、間違い・3 回間違えた・期限切れで分ける", async (t) => {
+test("確認コードは、3 回間違えるか 5 分たつと使えない。誤りの文は、間違い・3 回間違えた・期限切れで分ける", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
   const app = startApp(t);
   addMember(app);
@@ -451,14 +410,15 @@ test("確認コードの誤りの文は、間違い・3 回間違えた・期限
     return [res.status, /id="otp-error">([^<]*)</.exec(res.text)?.[1]];
   };
   await tab.post("/login/email", { email: TARO });
-  const wrong = lastCode(app) === "000000" ? "111111" : "000000";
+  const wrong = wrongCode(app);
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(await shown(wrong), [400, "コードが違います。もう一度入力してください。"]);
   }
-  assert.deepEqual(await shown(wrong), [
-    400,
-    "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
-  ]);
+  assert.deepEqual(
+    await shown(lastCode(app)),
+    [400, "3回間違えたため、このコードは使えなくなりました。コードを再送してください。"],
+    "正しいコードでも",
+  );
   t.mock.timers.setTime(T0 + 10 * MINUTE);
   await tab.post("/login/email", { email: TARO });
   t.mock.timers.setTime(T0 + 15 * MINUTE + 1);
@@ -530,15 +490,6 @@ test("ほかの会員の電話番号を知らせる誤り: お問い合わせ先
       },
     },
   ]);
-});
-
-test("メールを送れなければ、確認コードの画面へ進まずに知らせ、ログに出す", async (t) => {
-  const errors = t.mock.method(console, "error", () => {});
-  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 500 }));
-  const app = startApp(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
-  const res = await app.browser().post("/login/email", { email: TARO });
-  assert.equal(res.status, 400);
-  assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes("code.send_failed")));
 });
 
 test("回数制限は、Cloudflare が付けた送り元の IP アドレスごとに数える。無ければ、まとめて 1 つに数える", async (t) => {
@@ -733,6 +684,42 @@ test("入力欄の定義: ラベル・決まり・自動入力・キーボード
   );
 });
 
+test("入力欄の作り: ブラウザ標準の検査は使わず、書き方の例と誤りの文を欄に結び付ける。誤りは、上の一覧からも欄へ飛べる", async (t) => {
+  const { tab } = await signedIn(t);
+  const guest = startApp(t).browser();
+  const field = ({ text }: Awaited<ReturnType<Tab["get"]>>, id: string) => ({
+    novalidate: new RegExp(`<form [^>]* novalidate>(?:(?!</form>).)*<input id="${id}"`, "s").test(text),
+    label: new RegExp(`<label for="${id}">(.*?)</label>`).exec(text)?.[1],
+    hint: new RegExp(`<p class="hint" id="${id}-hint">(.*?)</p>`).exec(text)?.[1],
+    error: new RegExp(`<p class="field-error" id="${id}-error"( hidden|)>(.*?)</p>`).exec(text)?.slice(1),
+    input: new RegExp(`<input id="${id}" name="${id}"([^>]*)>`).exec(text)?.[1],
+    summary: new RegExp(`data-error-summary>.*<li><a href="#${id}">(.*?)</a></li>`, "s").exec(text)?.[1],
+  });
+  const attributes =
+    ' type="email" autocomplete="email" inputmode="email" data-rule="email" data-label="メールアドレス"';
+  const email = {
+    novalidate: true,
+    label: 'メールアドレス<span class="req">必須</span>',
+    hint: "例：taro@example.com",
+    error: [" hidden", ""],
+    input: `${attributes} aria-required="true" aria-describedby="email-hint email-error" value=""`,
+    summary: undefined,
+  };
+  assert.deepEqual(field(await guest.get("/login"), "email"), email);
+  const message = "メールアドレスは、taro@example.com のような形で入力してください。";
+  assert.deepEqual(field(await guest.post("/login/email", { email: "taro" }), "email"), {
+    ...email,
+    error: ["", message],
+    input: email.input.replace(' value=""', ' aria-invalid="true" value="taro"'),
+    summary: message,
+  });
+  // 任意の欄には、必須の印を付けない
+  const phone = field(await tab.get("/mypage?edit=customer"), "phone");
+  assert.deepEqual([phone.novalidate, phone.label], [true, "携帯電話番号"]);
+  assert.match(phone.input ?? "", / aria-describedby="phone-hint phone-error" value="09011112222"$/);
+  assert.doesNotMatch(phone.input ?? "", /required/);
+});
+
 test("入力の確かめ: 誤りのある欄だけを、欄の順に返す。任意の欄は、空なら確かめない。欄に結び付かない誤りもある", async () => {
   const { checkFields, errorOn, FIELDS, pageError } = await import("../src/http/fields.ts");
   const specs = [FIELDS.familyName, FIELDS.givenName, FIELDS.phone, FIELDS.username, FIELDS.email];
@@ -772,38 +759,10 @@ test("Turnstile には、Cloudflare が付けた送り元の IP アドレスを�
   );
 });
 
-test("新しい端末の知らせ: 要求に地域が無ければ、地域を入れない", async (t) => {
-  const { app } = await signedIn(t);
-  t.mock.timers.setTime(T0 + 2 * MINUTE);
-  await signIn(app, app.browser());
-  await app.settle();
-  const text = app.mails().at(-1)?.text ?? "";
-  assert.match(text, /端末：/);
-  assert.doesNotMatch(text, /地域/);
-});
-
-test("確認コードの画面の再送ボタンは、次に送れるまで（最初は 30 秒）押せない", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: T0 });
-  const tab = startApp(t).browser();
-  await tab.post("/login/email", { email: TARO });
-  assert.match((await tab.get("/login/email/code")).text, /data-wait="30">コードを再送する</);
-});
-
 test("続きの操作の Cookie は、本人確認へ回してから 10 分まで使える", async (t) => {
   const { tab } = await askedAgain(t, "/email/change");
   t.mock.timers.setTime(T0 + 20 * MINUTE);
   assert.equal((await tab.get("/reauth")).status, 200);
   t.mock.timers.setTime(T0 + 20 * MINUTE + 1);
   assert.equal((await tab.get("/reauth")).location, "/mypage");
-});
-
-test("メールアドレスの変更: コードを送れなければ、画面で知らせ、ログに出す", async (t) => {
-  const { tab } = await signedIn(t);
-  const errors = t.mock.method(console, "error", () => {});
-  t.mock.method(console, "log", () => {
-    throw new Error("送信の障害");
-  });
-  const res = await tab.post("/email/change", { email: "new@example.jp" });
-  assert.equal(res.status, 400);
-  assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes("code.send_failed")));
 });

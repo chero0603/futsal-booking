@@ -7,7 +7,7 @@
 ## 確かめるコマンド
 
 - 開発中は `npm run check:fast`、全単体テストとカバレッジは `npm run check`
-- `npm test`: `npm run check` と e2e（約 1 分）。e2e の項目は `e2e/` の `step`
+- `npm test`: `npm run check` と e2e（約 4 分半）。e2e の項目は `e2e/` の `step`
 - `npm run verify` は PR で `npm test` と secretlint を実行し local-test を記録する
 - 単体: `node --test test/phone.test.ts`。整形を直す: `npm run format`
 - 画面: `npm run dev:isolated`（URL は出力に出る。ダミーの設定で、確認コードは出力の `[mail]` の行に出る）。画面写真は Playwright で確認。止める: `npm run dev:isolated -- --stop`
@@ -26,7 +26,7 @@
 - `*.client.js` は wrangler の `rules` で文字列として取り込まれ、Worker から配信される
 - `src/infra/schema.ts` は `scripts/generate-migration.mjs` から Node で直接読まれる
 - 相対 import には `.ts` を付ける（Node から `src` を直接読むため）
-- 業務ルールの正本は `docs/rules.md` と `docs/booking.md`（予約）。変えるのは、Issue にそう書かれているときだけ
+- 業務ルールの正本は `docs/rules.md`・`docs/booking.md`（予約）・`docs/booking-staff.md`（スタッフの画面）。変えるのは、Issue にそう書かれているときだけ
 
 ## 作業の流れ
 

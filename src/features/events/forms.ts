@@ -1,4 +1,4 @@
-// イベントの入力（docs/booking.md「イベント」）。欄の名前は、画面の欄の id と同じ
+// イベントの入力（docs/booking-staff.md「イベント」）。欄の名前は、画面の欄の id と同じ
 import { z } from "zod";
 import { CLOSE_HOURS, closeText, EVENT_TYPE_IDS, type EventContent } from "../../domain/event.ts";
 import { MAX_WEEKS } from "../../domain/ledger.ts";

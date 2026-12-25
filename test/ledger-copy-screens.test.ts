@@ -1,5 +1,5 @@
 // 台帳で、予約と休業を複製する画面（src/features/ledger）。はじめに入れておく日は test/ledger.test.ts、マウスの操作は
-// e2e/23-ledger-copy.mjs。決まりは docs/booking.md「台帳」
+// e2e/23-ledger-copy.mjs。決まりは docs/booking-staff.md「台帳」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";

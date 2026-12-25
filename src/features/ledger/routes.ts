@@ -1,4 +1,4 @@
-// スタッフの台帳（docs/booking.md「台帳」）。表と、予約を見る・取り消す・複製する。入れる所は new.ts、予約を直す所は edit.ts、
+// スタッフの台帳（docs/booking-staff.md「台帳」）。表と、予約を見る・取り消す・複製する。入れる所は new.ts、予約を直す所は edit.ts、
 // 休業は closures.ts
 import { Hono } from "hono";
 import { canceledMail } from "../../domain/booking-mail.ts";

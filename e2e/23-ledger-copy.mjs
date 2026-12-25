@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import { addEntry, addEvent, codeText } from "./events.mjs";
-import { filled, fullDate, openAs, PHONE, press, unexpected, watch, weekdayOf, WIDE } from "./facility.mjs";
+import { filled, fullDate, openAs, PHONE, press, weekdayOf, WIDE } from "./facility.mjs";
 import { B, db, log, q } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, form, MEMBER, mouse, NEW, panel, table, TOP, uses } from "./ledger.mjs";
+import { day, follow, form, MEMBER, mouse, NEW, panel, table, TOP, uses } from "./ledger.mjs";
 
 /** 同じ週の、まだ何も入っていない 4 日 */
 const [first, second, third, last] = [20, 21, 22, 23].map((days) => addDays(day, days));
@@ -31,8 +32,7 @@ db.prepare(
 ).run(JSON.stringify([typeOf(other)]), pricesOf(6000));
 
 const browser = await chromium.launch();
-const problems = [];
-const desk = await openAs(browser, MEMBER, problems, WIDE);
+const desk = await openAs(browser, MEMBER, WIDE);
 const { page } = desk;
 const { open, spot, drag, target, refused } = mouse(page);
 
@@ -74,7 +74,7 @@ await step(
     const link = page.locator(`#d-${first}`).getByRole("link", { name: "複製FC" });
     await table(page, first);
     await link.click();
-    await copyLink().click();
+    await follow(copyLink());
     await opened(next);
     assert.deepEqual(await place(), [next, String(19 * 60), String(21 * 60), "kawabe-A"]);
     const values = ["#name", "#phone", "#teamName", "#email", "#kind", "#memo", "#price"];
@@ -377,12 +377,11 @@ await step(
           },
           { sides, spans },
         );
-    const guest = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
     // スマホの表は、時間が縦に並ぶ
     for (const [on, url, sides] of [
       [page, `${TOP}/schedule?date=${date}`, ["left", "right"]],
-      [await guest(WIDE), `${B}/f/kawabe?from=${date}`, ["left", "right"]],
-      [await guest(PHONE), `${B}/f/kawabe?from=${date}`, ["top", "bottom"]],
+      [await openPage(browser, WIDE), `${B}/f/kawabe?from=${date}`, ["left", "right"]],
+      [await openPage(browser, PHONE), `${B}/f/kawabe?from=${date}`, ["top", "bottom"]],
     ]) {
       await on.goto(url);
       const found = await gaps(on, sides);
@@ -396,8 +395,7 @@ await step(
   },
 );
 
-await step("複製する画面で、ブラウザのエラー（CSP 違反を含む）が無く、新しいタブも開かない", () => {
-  assert.deepEqual(unexpected(problems), []);
+await step("複製しても、新しいタブは開かない", () => {
   assert.equal(page.context().pages().length, 1);
 });
 

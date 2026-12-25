@@ -3,13 +3,15 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { cleanup } from "../src/infra/db/cleanup.ts";
 import { type App, startApp } from "./app.ts";
 import {
   addAccount,
   addMember,
+  adminTab,
   answerAs,
   comeBack,
+  IPHONE,
+  iphone,
   lastCode,
   MINUTE,
   type Provider,
@@ -17,30 +19,20 @@ import {
   saveCustomer,
   signedIn,
   signIn,
+  signInWith,
   startAt,
   type Tab,
   TARO,
   wrongCode,
 } from "./flows.ts";
-import { T0 } from "./helpers.ts";
-import { authenticator } from "./webauthn.ts";
+import { authenticator, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
-const ORIGIN = "http://localhost:8787";
-const IPHONE =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const DEVICE = "iPhone・Safari";
 const DAY = 24 * 60 * MINUTE;
 const PROFILES = {
   line: { sub: "line-1", name: "太郎" },
   google: { sub: "google-1", email: TARO, email_verified: true },
 } as const;
-
-/** iPhone の Safari のブラウザ */
-function iphone(app: App) {
-  const tab = app.browser();
-  tab.headers.set("user-agent", IPHONE);
-  return tab;
-}
 
 /**
  * 前に読んだあとに増えた記録を「操作 操作した人 端末」で返す。どれも会員本人の操作で、対象は本人（操作した人と同じ ID）
@@ -68,19 +60,9 @@ async function member(t: TestContext) {
   return { app, tab };
 }
 
-async function registerPasskey(tab: Tab, key: ReturnType<typeof authenticator>) {
-  const options: unknown = JSON.parse((await tab.get("/api/auth/passkey/generate-register-options")).text);
-  return tab.json("/api/auth/passkey/verify-registration", { response: key.register(options) });
-}
-
-async function passkeyLogin(tab: Tab, key: ReturnType<typeof authenticator>) {
-  const options: unknown = JSON.parse((await tab.get("/api/auth/passkey/generate-authenticate-options")).text);
-  return tab.json("/api/auth/passkey/verify-authentication", { response: key.authenticate(options) });
-}
-
 async function providerLogin(t: TestContext, tab: Tab, provider: Provider) {
   answerAs(t, PROFILES[provider]);
-  return comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
+  return signInWith(tab, provider);
 }
 
 /**
@@ -146,7 +128,7 @@ test("ログイン: 新規登録の完了でも、作った会員の操作とし
   // LINE で始めた登録: 完了の処理がログイン方法も作るが、会員を作ったので追加ではなく、ログインの 1 行だけ
   answerAs(t, { sub: "line-new", name: "次郎" });
   const viaLine = iphone(app);
-  await comeBack(viaLine, "line", (await viaLine.post("/login/line")).location);
+  await signInWith(viaLine, "line");
   const jiro = { username: "じろう", email: "jiro@example.jp" };
   assert.equal((await viaLine.post("/signup", jiro)).location, "/signup/verify");
   assert.equal((await viaLine.post("/signup/verify", { otp: lastCode(app) })).location, "/mypage/area?done=registered");
@@ -160,12 +142,12 @@ test("ログイン: LINE・Google・パスキーでも残る", async (t) => {
   const { app, tab } = await member(t);
   addAccount(app, "line");
   addAccount(app, "google");
-  const key = authenticator(ORIGIN);
-  assert.equal((await registerPasskey(tab, key)).status, 200);
+  const key = authenticator();
+  assert.equal(await registerPasskey(tab, key), 200);
   const next = recorder(app);
   for (const provider of ["line", "google"] as const)
     assert.equal((await providerLogin(t, iphone(app), provider)).location, "/mypage", provider);
-  assert.equal((await passkeyLogin(iphone(app), key)).status, 200);
+  assert.equal(await passkeySignIn(iphone(app), key), 200);
   assert.deepEqual(next(), Array<string>(3).fill(`account.sign_in u1 ${DEVICE}`));
 });
 
@@ -183,7 +165,7 @@ test("設定の変更: メールアドレス・電話番号・パスキー・LIN
   assert.equal(await customer({ phone: "", givenName: "次郎" }), "/mypage?done=customer#customer");
   assert.deepEqual(next(), [`account.change_phone u1 ${DEVICE}`, `account.change_phone u1 ${DEVICE}`]);
 
-  assert.equal((await registerPasskey(tab, authenticator(ORIGIN))).status, 200);
+  assert.equal(await registerPasskey(tab, authenticator()), 200);
   const [passkey] = rows(app, "passkey", "id")[0] ?? assert.fail("パスキーを登録した");
   assert.equal((await tab.post(`/passkeys/${String(passkey)}/delete`)).location, "/mypage?done=passkey-deleted");
   assert.deepEqual(next(), [`account.add_passkey u1 ${DEVICE}`, `account.remove_passkey u1 ${DEVICE}`]);
@@ -284,7 +266,7 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   app.db.prepare('UPDATE "user" SET "banned" = 1 WHERE "id" = ?').run("u1");
   await providerLogin(t, iphone(app), "line");
   answerAs(t, { ...PROFILES.google, hd: "example.jp" });
-  const refused = await comeBack(anon, "google", (await anon.post("/login/google")).location);
+  const refused = await signInWith(anon, "google");
   assert.match(refused.location ?? "", /error=BANNED_USER/);
   assert.deepEqual(rows(app, "account", "providerId"), [["line"]], "Google をつながない");
   app.db.prepare('UPDATE "user" SET "banned" = 0 WHERE "id" = ?').run("u1");
@@ -296,46 +278,18 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   assert.deepEqual(next(), []);
 });
 
-test("退会: 1 行残り、会員が消えたあとも /admin/log?user=<ID> で見られる。1 年を過ぎたら毎日の掃除で消える", async (t) => {
+test("退会: 1 行残り、会員が消えたあとも /admin/log?user=<ID> で見られる", async (t) => {
   const { app, tab } = await member(t);
   const next = recorder(app);
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.deepEqual(next(), [`account.delete u1 ${DEVICE}`]);
 
-  const admin = await signedInAdmin(app);
+  const admin = await adminTab(app);
   const log = await admin.get("/admin/log?user=u1");
   assert.equal(log.status, 200);
   assert.match(log.text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " "), new RegExp(`退会 \\S+ \\S+ 会員 u1 ${DEVICE}`));
-
-  t.mock.timers.setTime(T0 + 364 * DAY);
-  await cleanup(app.bindings.DB);
-  assert.equal(rows(app, "auditLog", "id").length, 1, "1 年たつまでは残る");
-  t.mock.timers.setTime(T0 + 366 * DAY);
-  await cleanup(app.bindings.DB);
-  assert.deepEqual(rows(app, "auditLog", "id"), []);
 });
-
-/** メールのコードで入ったあと、パスキーでログインしたことにした管理者 */
-async function signedInAdmin(app: App) {
-  const now = new Date().toISOString();
-  app.db
-    .prepare(
-      'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
-    )
-    .run("boss", "boss@example.jp", "boss@example.jp", new Date(Date.now() + 60 * MINUTE).toISOString(), now, now);
-  const tab = app.browser();
-  await tab.post("/admin/login", { email: "boss@example.jp" });
-  await app.settle();
-  assert.equal((await tab.post("/admin/login/verify", { otp: lastCode(app) })).location, "/admin/passkey");
-  app.db
-    .prepare(
-      'INSERT INTO "adminPasskey" ("id", "publicKey", "userId", "credentialID", "counter", "deviceType", "backedUp") VALUES (?, ?, ?, ?, 0, ?, 1)',
-    )
-    .run("passkey-boss", "k", "boss", "credential-boss", "multiDevice");
-  app.db.exec('UPDATE "adminSession" SET "passkeyId" = \'passkey-boss\'');
-  return tab;
-}
 
 test("記録に失敗しても会員の操作の結果は変えず、診断ログに audit.write_failed を要求ごとに 1 回出す", async (t) => {
   const errors = t.mock.method(console, "error", () => {});

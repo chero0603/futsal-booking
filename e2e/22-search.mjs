@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, watch, WIDE } from "./facility.mjs";
+import { openPage } from "./browser.mjs";
+import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, log, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
@@ -38,9 +39,7 @@ db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'search-h
 db.prepare('UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = ?').run(now, "search-stopped");
 
 const browser = await chromium.launch();
-const problems = [];
-const openOn = async (size) => watch(await (await browser.newContext(size)).newPage(), problems);
-const page = await openOn(PHONE);
+const page = await openPage(browser, PHONE);
 /** DB のすべての行 */
 const kept = () =>
   JSON.stringify(
@@ -182,10 +181,10 @@ const SPOT = { latitude: 35.664321, longitude: 139.814321 };
 const ROUGH = "35.66, 139.81";
 /** ブラウザが位置を聞いた回数と、聞き方。answer は、位置の代わりに返す誤り（無ければ、本物を動かす） */
 async function openAt(options, answer) {
-  const context = await browser.newContext({ ...PHONE, ...options });
+  const page = await openPage(browser, { ...PHONE, ...options });
   const asked = [];
-  await context.exposeFunction("recordAsk", (how) => asked.push(how));
-  await context.addInitScript((failure) => {
+  await page.exposeFunction("recordAsk", (how) => asked.push(how));
+  await page.addInitScript((failure) => {
     const { geolocation } = navigator;
     const ask = geolocation.getCurrentPosition.bind(geolocation);
     geolocation.getCurrentPosition = (done, failed, how) => {
@@ -194,7 +193,7 @@ async function openAt(options, answer) {
       else ask(done, failed, how);
     };
   }, answer);
-  return { asked, context, page: watch(await context.newPage(), problems) };
+  return { asked, context: page.context(), page };
 }
 
 await step(
@@ -267,32 +266,30 @@ await step(
     );
     await late.context.close();
 
-    const old = await browser.newContext(PHONE);
+    const old = await openPage(browser, PHONE);
     await old.addInitScript(() => Object.defineProperty(Navigator.prototype, "geolocation", { get: () => undefined }));
-    const oldPage = watch(await old.newPage(), problems);
-    await oldPage.goto(B);
-    await press(oldPage, "現在地からさがす");
-    assert.match(await textOf(oldPage.locator(".locate")), /この端末では、現在地を使えません。地域か、/);
-    await oldPage.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
-    await oldPage.waitForURL(`${B}/area/13`);
-    await old.close();
+    await old.goto(B);
+    await press(old, "現在地からさがす");
+    assert.match(await textOf(old.locator(".locate")), /この端末では、現在地を使えません。地域か、/);
+    await old.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
+    await old.waitForURL(`${B}/area/13`);
+    await old.context().close();
   },
 );
 
 await step("JavaScript を切ると、現在地のボタンは出ず、地域からさがせる", async () => {
-  const off = await browser.newContext({ ...PHONE, javaScriptEnabled: false });
-  const plain = await off.newPage();
+  const plain = await openPage(browser, { ...PHONE, javaScriptEnabled: false });
   await plain.goto(B);
   assert.equal(await plain.getByRole("button", { name: "現在地からさがす" }).count(), 0);
   await plain.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
   await plain.waitForURL(`${B}/area/13`);
   await plain.goto(`${B}/near`);
   assert.equal(plain.url(), `${B}/`, "現在地が無ければ、さがす画面へ");
-  await off.close();
+  await plain.context().close();
 });
 
 await step("代表者と管理者は、「いまいる場所を使う」か緯度と経度の貼り付けで、施設の位置を登録できる", async () => {
-  const { page: owner } = await openAs(browser, OWNER, problems, { ...PHONE, geolocation: SPOT });
+  const { page: owner } = await openAs(browser, OWNER, { ...PHONE, geolocation: SPOT });
   const settings = `${B}/staff/t/search-koto/settings`;
   const place = () => ({ ...one('SELECT "lat", "lng" FROM "facility" WHERE "tenantId" = ?', "search-koto") });
   db.exec(`UPDATE "facility" SET "address" = '港町1-2-3', "phone" = '03-0000-0000' WHERE "tenantId" = 'search-koto'`);
@@ -311,7 +308,7 @@ await step("代表者と管理者は、「いまいる場所を使う」か緯�
     /query=35\.66432%2C%20139\.81432$/,
   );
 
-  const { page: manager } = await openAs(browser, MANAGER, problems);
+  const { page: manager } = await openAs(browser, MANAGER);
   await manager.goto(settings);
   assert.equal(await manager.inputValue("#point"), "35.66432, 139.81432");
   await manager.fill("#point", "35.70000° N, 139.90000° E");
@@ -395,7 +392,7 @@ await step(
   "時刻を押すと、施設の表が、その日とその時刻を選んだところで開き、いちばん長く借りられるコートが選ばれる。戻っても、日にちと時間帯は残る",
   async () => {
     for (const size of [PHONE, WIDE]) {
-      const guest = await openOn(size);
+      const guest = await openPage(browser, size);
       const url = `${B}/area/13108?date=${day}&time=night`;
       await guest.goto(url);
       const card = guest.locator("ul.cards > li", { hasText: "りんかいコート" });
@@ -427,8 +424,8 @@ await step(
   },
 );
 
-await step("PC の幅では、施設が横に並ぶ。ブラウザのエラーは出ない", async () => {
-  const pc = await openOn(WIDE);
+await step("PC の幅では、施設が横に並ぶ", async () => {
+  const pc = await openPage(browser, WIDE);
   await pc.goto(`${B}/area/13108`);
   const tops = await pc
     .locator("ul.cards")
@@ -436,6 +433,5 @@ await step("PC の幅では、施設が横に並ぶ。ブラウザのエラー�
     .locator("> li")
     .evaluateAll((list) => list.map((li) => li.getBoundingClientRect().top));
   assert.equal(new Set(tops.slice(0, 3)).size, 1, "1 行に 3 件");
-  assert.deepEqual(problems, []);
 });
 await browser.close();

@@ -3,15 +3,15 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import { addEvent } from "./events.mjs";
-import { addFacility, becomes, openCourts, PHONE, textOf, wait, watch, WIDE } from "./facility.mjs";
+import { addFacility, becomes, KINDS, openCourts, PHONE, textOf, wait, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 import { hold, receives } from "./slot-window.mjs";
 
 addFacility("kodama", "こだまフットサル");
 openCourts("kodama", ["A"]);
-const KINDS = Object.entries({ general: "一般", student: "学生" }).map(([id, name]) => ({ id, name, note: "" }));
 /** hidden の種類だけを隠す */
 const hideKind = (hidden) =>
   db
@@ -33,9 +33,8 @@ const CUP = addEvent("kodama", "cup", at(10, 16), {
 const pagesOf = (id) => [`/f/kodama?event=${id}&date=${day}`, `/f/kodama/events/${id}`];
 
 const browser = await chromium.launch();
-const problems = [];
 const open = async (options, path) => {
-  const page = watch(await (await browser.newContext(options)).newPage(), problems);
+  const page = await openPage(browser, options);
   await page.clock.install();
   await page.goto(B + path);
   return page;
@@ -127,8 +126,4 @@ await step(
     }
   },
 );
-
-await step("人数を選ぶ所で、返事が遅いときと、種類が隠れたときに、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(problems, []);
-});
 await browser.close();

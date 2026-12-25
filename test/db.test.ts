@@ -11,7 +11,7 @@ import { all, flag, one } from "../src/infra/db/rows.ts";
 import { signUpStore } from "../src/infra/db/signups.ts";
 import { throttleStore } from "../src/infra/db/throttle.ts";
 import { userStore } from "../src/infra/db/users.ts";
-import { memoryD1 } from "./d1.ts";
+import { memoryD1, rowsOf } from "./d1.ts";
 import { T0 } from "./helpers.ts";
 
 const NOW = new Date(T0);
@@ -28,12 +28,7 @@ function members() {
   );
   add.run("u1", "", "たろう", "taro@example.jp", at(0), at(0));
   add.run("u2", "", "はなこ", "Hanako@Example.jp", at(0), at(0));
-  /** 表の行（見たい列だけを、並べた順で） */
-  const rows = (table: string, ...columns: string[]) =>
-    d1.db
-      .prepare(`SELECT * FROM "${table}"`)
-      .all()
-      .map((r) => columns.map((c) => r[c]));
+  const rows = (table: string, ...columns: string[]) => rowsOf(d1, table, ...columns);
   const user = (id: string) => ({ ...d1.db.prepare('SELECT * FROM "user" WHERE "id" = ?').get(id) });
   return { ...d1, rows, user };
 }

@@ -1,5 +1,5 @@
 // 台帳で、予約と休業を毎週まとめて入れる（src/features/ledger/new.ts）。DB は test/court-use-db.test.ts。
-// 決まりは docs/booking.md「台帳」
+// 決まりは docs/booking-staff.md「台帳」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "./app.ts";

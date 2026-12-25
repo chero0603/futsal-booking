@@ -1,23 +1,16 @@
 // メールの送信の時間の上限（docs/production.md「運用メモ」）。送り先（fetch）と時刻（AbortSignal.timeout）を差し替える
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import type { AppConfig, Secrets } from "../src/config.ts";
+import type { AppConfig } from "../src/config.ts";
 import { sendCodeMail, sendMail } from "../src/infra/mail.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
-import { appConfig, unusedConnect } from "./helpers.ts";
+import { appConfig, appSecrets, unusedConnect } from "./helpers.ts";
 
 /** 送信にかける時間の上限（docs/production.md「運用メモ」）。確認コードは 5 秒、通知は 30 秒 */
 const CODE_LIMIT_MS = 5000;
 const NOTICE_LIMIT_MS = 30_000;
 
-const secrets: Secrets = {
-  authSecret: "x".repeat(32),
-  line: undefined,
-  google: undefined,
-  ses: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
-  smtp: undefined,
-  turnstileSecretKey: undefined,
-};
+const secrets = appSecrets();
 const mail = { to: "taro@example.jp", subject: "件名", text: "本文" };
 const mailpit = appConfig({ mail: { transport: "mailpit", url: "http://localhost:8025", from: "no-reply@localhost" } });
 

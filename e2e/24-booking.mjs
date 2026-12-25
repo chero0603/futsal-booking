@@ -4,19 +4,8 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { openPasskeyBrowser } from "./browser.mjs";
-import {
-  addFacility,
-  becomes,
-  fullDate,
-  openCourts,
-  PHONE,
-  press,
-  textOf,
-  unexpected,
-  watch,
-  WIDE,
-} from "./facility.mjs";
+import { openPage, openPasskeyBrowser } from "./browser.mjs";
+import { addFacility, becomes, fullDate, heading, KINDS, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, log, one, q, resetThrottle, throttleKey, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
@@ -24,7 +13,6 @@ const NAME = "いりえフットサル";
 addFacility("irie", NAME);
 openCourts("irie", ["A", "B", "C"]);
 // 学生の料金と、3 日前からのキャンセル料を足す
-const KINDS = ["一般", "学生"].map((name, i) => ({ id: ["general", "student"][i], name, note: "", hidden: false }));
 db.prepare(`UPDATE "facility" SET "kinds" = ?, "courtFees" = ? WHERE "tenantId" = 'irie'`).run(
   JSON.stringify(KINDS),
   JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
@@ -45,9 +33,6 @@ const path = (court, start, end, kind = "general") =>
 const nextOf = (page) => `next=${encodeURIComponent(page)}`;
 
 const browser = await chromium.launch();
-const problems = [];
-const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
-const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 /** 表の、その日の court のコートで、ふさがっているマス */
 const taken = async (page, court) => {
   const cells = await page
@@ -62,7 +47,7 @@ async function pressSlot(page, court, hour) {
   await page.getByRole("link", { name: `${fullDate(day)} ${court}コート ${hour}時から、空き`, exact: true }).click();
   await heading(page, `${fullDate(day)} ${court}コート`);
 }
-const phone = await open(PHONE);
+const phone = await openPage(browser, PHONE);
 await step(
   "表の ○ を押すと、はじまり・おわり・コート・料金の種類を選べ、料金と、いま取り消すときのキャンセル料が出る。空いていないコートは選べない",
   async () => {
@@ -144,7 +129,7 @@ await step(
   },
 );
 
-const wide = await open(WIDE);
+const wide = await openPage(browser, WIDE);
 await step("本人の表には「あなたの予約」と出て、ほかの人には、出すと決めたチーム名だけが出る", async () => {
   await phone.getByRole("link", { name: "スケジュールに戻る" }).tap();
   await phone.waitForURL((url) => url.pathname === "/f/irie");
@@ -309,8 +294,7 @@ await step(
 );
 
 await step("会員は、メール・LINE・Google・顔や指紋のどれでログインしても、選んだ枠に戻る", async () => {
-  const { context, page, problems: errors } = await openPasskeyBrowser(browser);
-  await context.addCookies([...member.cookies].map(([name, value]) => ({ name, value, url: B })));
+  const { context, page } = await openPasskeyBrowser(browser, member);
   await page.goto(`${B}/passkeys/add`);
   await press(page, "この端末に保存する");
   await page.waitForURL(`${B}/mypage?done=passkey`);
@@ -334,7 +318,6 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
   await press(page, "確認する");
   await page.waitForURL(B + BOOK);
   await context.close();
-  assert.deepEqual(errors, []);
 
   // LINE・Google の画面はここでは開けないので、相手に送り出すときに、戻り先として枠を覚えることと、はじめての人が
   // 会員登録を経て枠に戻ることを確かめる（相手から戻る所は test/login-next.test.ts）
@@ -360,10 +343,6 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     assert.equal((await visitor.post(area, { area: "13108" })).location, BOOK);
     assert.match((await visitor.get(BOOK)).text, /確かめて、確定する/);
   }
-});
-
-await step("予約の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 
 await browser.close();

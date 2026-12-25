@@ -7,9 +7,10 @@ import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill, log, span } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page, waitOf } from "./entries.ts";
 import { EVENTS } from "./events.ts";
-import { addStaff, addTenant, lastCode, press, rows, screen, staffTab, type Tab, TARO } from "./flows.ts";
+import { addStaff, addTenant, press, rows, screen, signIn, staffTab, type Tab, TARO } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { at, book, facts, linkOf, links, picks, termsOf, total } from "./reserve.ts";
 
@@ -32,8 +33,7 @@ async function full(t: TestContext, over: Over = {}, first = 2) {
 /** 会員でない人が、メールのコードで本人を確かめる */
 async function identify(app: App, email: string) {
   const tab = app.browser();
-  await tab.post("/login/email?next=%2Freservations", { email });
-  await tab.post("/login/email/verify?next=%2Freservations", { otp: lastCode(app) });
+  await signIn(app, tab, email, "?next=%2Freservations");
   return tab;
 }
 /** 会員でない人が、本人を確かめて、counts の人数で待つ */
@@ -184,8 +184,7 @@ test("会員でない人も、メールのコードを確かめるだけで待�
   const { app, guest, id, tab } = await full(t);
   const url = waitOf(id);
   const next = `?${new URLSearchParams({ next: url })}`;
-  await guest.post(`/login/email${next}`, { email: HANAKO.email });
-  assert.equal((await guest.post(`/login/email/verify${next}`, { otp: lastCode(app) })).location, url);
+  assert.equal((await signIn(app, guest, HANAKO.email, next)).location, url);
   assert.match(plain((await guest.get(url)).text), /空きの知らせは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
   const wrong = await guest.post(url, { name: "", phone: "12345" });
   assert.equal(wrong.status, 400);
@@ -336,12 +335,14 @@ test("同じ取り消しが二重に届いても、空きの知らせの回数�
   await joined(app, id, HANAKO, { general: 1 });
   /** 取り消しを書き込む直前に、同じ取り消しがもう 1 つ届いて、先に済む。届いた空きの知らせの数を返す */
   const twice = async (entered: string) => {
-    app.hook.before = async (_, batch = []) => {
-      if (!batch.some((sql) => sql.startsWith('UPDATE "eventEntry"'))) return;
-      app.hook.before = () => {};
+    let raced = false;
+    beforeBatch(app, 'UPDATE "eventEntry"', async () => {
+      raced = true;
       await cancelOwn(tab, entered);
-    };
-    return openedMails(app, () => cancelOwn(tab, entered));
+    });
+    const told = await openedMails(app, () => cancelOwn(tab, entered));
+    assert.ok(raced);
+    return told;
   };
   const again = async () => twice(await enter(tab, entryOf(id, { general: 2 })));
   assert.deepEqual([await twice(first), await again(), await again(), await again()], [1, 1, 1, 0]);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
+import { beforeBatch } from "./d1.ts";
 import { signedInStaff, type Tab } from "./flows.ts";
 
 export const h = (hour: number, minute = 0) => hour * 60 + minute;
@@ -106,14 +107,7 @@ export const SAME = {
   version: "1",
 };
 /** 空きを確かめた後、台帳に書き込む直前に、run を 1 回だけ割り込ませる */
-export function beforeWrite({ hook }: App, run: () => Promise<unknown>) {
-  let ran = false;
-  hook.before = async (_, batch = []) => {
-    if (ran || !batch.some((sql) => sql.includes('"courtUse"'))) return;
-    ran = true;
-    await run();
-  };
-}
+export const beforeWrite = (app: App, run: () => Promise<unknown>) => beforeBatch(app, '"courtUse"', run);
 
 /** pattern の 1 つめの組に当たるものを、すべて取り出す */
 export const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");

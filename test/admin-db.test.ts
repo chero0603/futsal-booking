@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { adminStatus } from "../src/domain/admin.ts";
-import { AUDIT_ACTIONS, type Actor } from "../src/domain/audit.ts";
+import type { Actor } from "../src/domain/audit.ts";
 import { adminStore } from "../src/infra/db/admins.ts";
 import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { cleanup } from "../src/infra/db/cleanup.ts";
-import { memoryD1 } from "./d1.ts";
+import { beforeBatch, memoryD1 } from "./d1.ts";
 import { T0 } from "./helpers.ts";
 
 const NOW = new Date(T0);
@@ -14,71 +14,6 @@ const DAY = 24 * 60 * 60 * 1000;
 const MINUTE = 60_000;
 const A1: Actor = { type: "admin", id: "a1", device: "Mac・Chrome" };
 const A2: Actor = { ...A1, id: "a2" };
-
-/** 操作ごとの対象の種類（#378 の完了条件。招待の取り消しなど、対象の ID が招待のものは invitation） */
-const TARGETS: Record<string, string> = {
-  "admin.invite": "admin",
-  "admin.cancel_invite": "admin",
-  "admin.disable": "admin",
-  "admin.reset_passkey": "admin",
-  "tenant.create": "tenant",
-  "tenant.invite": "tenant",
-  "tenant.cancel_invite": "tenant",
-  "tenant.disable": "tenant",
-  "tenant.enable": "tenant",
-  "tenant.renew_checkin": "tenant",
-  "staff.invite": "invitation",
-  "staff.cancel_invite": "invitation",
-  "staff.change_role": "staff",
-  "staff.renew": "staff",
-  "staff.remove": "staff",
-  "booking.create": "booking",
-  "booking.change_price": "booking",
-  "booking.change": "booking",
-  "booking.cancel": "booking",
-  "booking.visit": "booking",
-  "booking.check_in": "booking",
-  "booking.share": "booking",
-  "booking.unshare": "booking",
-  "event.create": "event",
-  "event.change": "event",
-  "event.cancel": "event",
-  "event.wait": "event",
-  "event.stop_waiting": "event",
-  "entry.create": "entry",
-  "entry.cancel": "entry",
-  "entry.visit": "entry",
-  "entry.check_in": "entry",
-  "customer.create": "customer",
-  "customer.change": "customer",
-  "customer.change_member": "customer",
-  "closure.create": "tenant",
-  "closure.change": "tenant",
-  "closure.remove": "tenant",
-  "member.change_email": "member",
-  "member.remove_phone": "member",
-  "member.suspend": "member",
-  "member.resume": "member",
-  "account.sign_in": "member",
-  "account.sign_out": "member",
-  "account.sign_out_others": "member",
-  "account.change_email": "member",
-  "account.change_phone": "member",
-  "account.add_passkey": "member",
-  "account.remove_passkey": "member",
-  "account.link_line": "member",
-  "account.link_google": "member",
-  "account.unlink_line": "member",
-  "account.unlink_google": "member",
-  "account.delete": "member",
-  "staff.sign_in": "staff",
-  "staff.sign_out": "staff",
-  "staff.sign_out_others": "staff",
-  "staff.add_passkey": "staff",
-  "admin.sign_in": "admin",
-  "admin.sign_out": "admin",
-  "admin.add_passkey": "admin",
-};
 
 /** 参加済みの管理者 a1・a2（それぞれログイン中で、パスキーがある）がいる DB */
 function admins() {
@@ -208,11 +143,9 @@ test("2 人の管理者が同時に互いのパスキーをやり直しても、
   const { store, hook, ids, logs } = admins();
   let other: boolean | undefined;
   // 1 回目が書き込む直前に、相手からのやり直しを終わらせる
-  hook.before = async (sql) => {
-    if (sql !== "BEGIN") return;
-    hook.before = () => {};
+  beforeBatch({ hook }, "", async () => {
     other = await store.resetPasskey("a1", A2, NOW);
-  };
+  });
   assert.deepEqual([await store.resetPasskey("a2", A1, NOW), other], [false, true]);
   assert.deepEqual([ids("adminSession"), ids("adminPasskey")], [["a2"], ["a2"]]);
   assert.deepEqual(logs(), ["a2 admin.reset_passkey a1"]);
@@ -278,11 +211,9 @@ test("同じ人の招待が同時に 2 回届いても、どちらも受け付�
   const { store, hook, logs } = admins();
   let other: boolean | undefined;
   // 1 回目が書き込む直前に、2 回目の招待を終わらせる
-  hook.before = async (sql) => {
-    if (sql !== "BEGIN") return;
-    hook.before = () => {};
+  beforeBatch({ hook }, "", async () => {
     other = await store.invite("new@example.jp", A2, NOW);
-  };
+  });
   assert.deepEqual([await store.invite("new@example.jp", A1, NOW), other], [true, true]);
   const id = (await store.findByEmail("new@example.jp"))?.id;
   assert.deepEqual(logs(), [`a2 admin.invite ${id}`, `a1 admin.invite ${id}`]);
@@ -337,20 +268,4 @@ test("一覧: 操作した人の種類と、人（操作した人か対象の ID
     ["member"],
   );
   assert.deepEqual(await ids({ user: "u" }), [], "一部だけでは一致しない");
-});
-
-test("記録: どの操作も、決まった対象の種類と、渡した操作した人の種類で残す", async () => {
-  const { db, binding } = admins();
-  const log = auditLogStore(binding);
-  assert.deepEqual(Object.keys(AUDIT_ACTIONS).sort(), Object.keys(TARGETS).sort(), "記録する操作が仕様の表と同じ");
-  const actions = Object.keys(TARGETS).filter((a): a is keyof typeof AUDIT_ACTIONS => Object.hasOwn(AUDIT_ACTIONS, a));
-  for (const [i, action] of actions.entries())
-    await log.record(action, i % 2 ? { ...A1, type: "staff", tenantId: "t1" } : A1, `t${i}`, NOW);
-  assert.deepEqual(
-    db
-      .prepare('SELECT "action", "actorType", "targetType" FROM "auditLog" ORDER BY rowid')
-      .all()
-      .map((r) => [r["action"], r["actorType"], r["targetType"]]),
-    actions.map((action, i) => [action, i % 2 ? "staff" : "admin", TARGETS[action]]),
-  );
 });

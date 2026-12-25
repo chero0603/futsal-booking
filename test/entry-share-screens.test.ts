@@ -6,26 +6,20 @@ import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
-import type { App } from "./app.ts";
+import { type App, ORIGIN } from "./app.ts";
 import { event, log, STAFF } from "./booking.ts";
 import { seen } from "./events.ts";
 import { addMember, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
-import { facts, umi } from "./reserve.ts";
+import { ACCESS, facts, locate, mainOf, MAP, menu, umi } from "./reserve.ts";
 
-/** startApp の BASE_URL */
-const ORIGIN = "http://localhost:8787";
-const ACCESS = "港町駅から歩いて6分";
-const MAP = "https://www.google.com/maps/search/?api=1&amp;query=35.67301%2C%20139.81702";
 const WHEN = "2026年12月25日（金） 19:00〜21:00";
 const REFUSED = "いまは、友だちに教えられません。申し込みを取り消したか、イベントの受付が終わっています。";
 
 /** 金曜 19〜21 時に、A と B のコートを使うイベント（締め切りは 3 時間前）に、会員が 2 人で申し込んだところ */
 async function entered(t: TestContext, over: Parameters<typeof event>[0] = {}) {
   const app = umi(t);
-  app.db.exec(
-    `UPDATE "facility" SET "address" = '港町1-2-3', "access" = '${ACCESS}', "lat" = 35.67301, "lng" = 139.81702`,
-  );
+  locate(app);
   addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
@@ -59,10 +53,6 @@ async function entered(t: TestContext, over: Parameters<typeof event>[0] = {}) {
     page: `/f/umi/events/${eventId}`,
   };
 }
-const mainOf = (html: string) => /<main[^>]*>(.*?)<\/main>/s.exec(html)?.[1] ?? assert.fail("画面が無い");
-/** 「カレンダーに追加」で選べるもの */
-const menu = (html: string) =>
-  names(/<details class="calendar".*?<\/details>/s.exec(html)?.[0] ?? "", /<a href="([^"]*)"/g);
 /** 完了の画面と、予約の一覧の、「友だちに教える」のボタン */
 const buttons = async (tab: Tab, id: string) => {
   const found = [];

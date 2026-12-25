@@ -1,4 +1,4 @@
-// イベントの日時とコートの欄と、その確かめ（docs/booking.md「イベント」）。作る画面（new.ts）と直す画面（routes.ts）で、同じものを使う
+// イベントの日時とコートの欄と、その確かめ（docs/booking-staff.md「イベント」）。作る画面（new.ts）と直す画面（routes.ts）で、同じものを使う
 import { clock } from "../../domain/court-rate.ts";
 import { timeError, timesOpen, unavailable } from "../../domain/event.ts";
 import { addDays, dateOf, minutesOf } from "../../domain/jst.ts";

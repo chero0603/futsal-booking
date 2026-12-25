@@ -1,28 +1,9 @@
-// e2e の項目: マイページの操作（メールアドレス・お客様情報の変更、ほかの端末のログアウト、案内のページ、ユーザーネームとアイコン）。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
-import { changeCustomer, cancelCustomer, customerHistory, saveCustomer } from "./customer.mjs";
+// e2e の項目: マイページのお客様情報の並びと取り消し、公開プロフィール（本物の Cloudflare Images での変換、切り抜き、JavaScript なし）。scripts/e2e.mjs が順に読む（準備と共通の部品は harness.mjs・helpers.mjs）
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
-import {
-  A,
-  Bdev,
-  Client,
-  EMAIL,
-  NEW_EMAIL,
-  OTHER,
-  PHONE_A,
-  PHONE_A2,
-  SUPPORT_HELP,
-  UA,
-  anon,
-  assertCustomerFields,
-  assertFieldError,
-  codeOf,
-  mails,
-  step,
-  waitMail,
-} from "./helpers.mjs";
 import { chromium } from "playwright";
-import { B, ageSessions, db, log, one, resetThrottle, userId } from "./harness.mjs";
+import { openPage, skipArea } from "./browser.mjs";
+import { A, Client, EMAIL, UA, step } from "./helpers.mjs";
+import { B, resetThrottle, userId } from "./harness.mjs";
 import {
   openEditor,
   ANIMATED_GIF,
@@ -37,199 +18,52 @@ import {
   withExif,
 } from "./images.mjs";
 
-await step("メールアドレスを変更する（新しいアドレスにコードを送る）", async () => {
-  resetThrottle();
-  const badEmail = await A.post("/email/change", { email: "new address@example.com" });
-  assert.equal(badEmail.status, 400);
-  assertFieldError(badEmail.text, "email", "メールアドレスは、taro@example.com のような形で入力してください。");
-  const mark = log.length;
-  const sent = await A.post("/email/change", { email: NEW_EMAIL });
-  assert.equal(sent.location, "/email/change/code");
-  const mail = await waitMail((m) => m.to === NEW_EMAIL, mark);
-  assertFieldError(
-    (await A.post("/email/change/verify", { otp: "abc" })).text,
-    "otp",
-    "確認コードは6桁の数字で入力してください。",
-  );
-  const done = await A.post("/email/change/verify", { otp: codeOf(mail) });
-  assert.equal(done.location, "/mypage?done=email");
-  const me = JSON.parse((await A.get("/api/me")).text);
-  assert.equal(me.email, NEW_EMAIL);
-  assert.equal(me.emailVerified, true);
-  // 前のアドレスに知らせる（リンクなし。新しいアドレスは伏せる）
-  const notice = await waitMail((m) => m.to === EMAIL && /メールアドレスを変更しました/.test(m.subject), mark);
-  assert.match(notice.body, /日時：/);
-  assert.match(notice.body, /新しいメールアドレス：ta\*+@example\.com/);
-  assert.ok(!notice.body.includes(NEW_EMAIL), "新しいアドレスは伏せる");
-  assert.match(notice.body, /ログイン画面の「メールアドレスが使えなくなった方」/);
-  assert.match(notice.body, /お問い合わせください/);
-  assert.doesNotMatch(notice.body, /https?:\/\/|mailto:/);
-});
+await A.signUpByEmail(EMAIL, "たろう");
 
-await step(
-  "ログイン画面に「メールアドレスが使えなくなった方」を出し、案内のページでほかのログイン方法とお問い合わせ先を案内する",
-  async () => {
-    const LINK = '<a href="/help/recovery">メールアドレスが使えなくなった方</a>';
-    assert.ok((await anon.get("/login")).text.includes(LINK), "ログイン画面");
-    assert.ok(!(await A.get("/email/change")).text.includes(LINK), "メールアドレスの変更の画面には出さない");
-    const page = await anon.get("/help/recovery");
-    assert.equal(page.status, 200);
-    assert.match(page.text, /<h1>メールアドレスが使えなくなった方<\/h1>/);
-    assert.match(page.text, /顔・指紋（パスキー）・LINE・Google/);
-    assert.match(page.text, /マイページの「お客様情報」で、メールアドレスの「変更」を押し/);
-    assert.match(page.text, /<a href="mailto:support@example\.jp">お問い合わせ<\/a>ください/);
-    assert.match(page.text, /電話番号はログインには使いません。ログインして、マイページで電話番号を変更してください。/);
-  },
-);
-
-await step("ほかの端末をログアウトする", async () => {
-  assert.equal((await Bdev.get("/api/me")).status, 200);
-  assert.equal((await A.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
-  assert.equal((await Bdev.get("/api/me")).status, 401);
-  assert.equal((await A.get("/api/me")).status, 200);
-});
-
-await step("電話番号とお名前の入力チェック（携帯電話の番号だけ）。API からは変えられない", async () => {
-  const names = { familyName: "山田", givenName: "太郎", familyNameKana: "ヤマダ", givenNameKana: "タロウ" };
-  const save = async (values) => saveCustomer(A, { ...names, phone: PHONE_A.input, ...values });
-  for (const phone of ["03-1234-5678", "090-1234-567", "+1 415 555 0100"]) {
-    const r = await save({ phone });
-    assert.equal(r.status, 400, phone);
-    assertFieldError(r.text, "phone", "携帯電話番号は、070・080・090 で始まる11桁の番号を入力してください。");
-  }
-  // 誤りは、欄ごとにまとめて知らせる。入力した内容は残し、誤りの無い欄には付けない
-  const bad = await save({ givenName: "<太郎>", givenNameKana: "Taro", phone: "03-1234-5678" });
-  assert.equal(bad.status, 400);
-  assertFieldError(bad.text, "givenName", "名に「&lt;」「&gt;」や制御文字は使えません。");
-  assertFieldError(bad.text, "givenNameKana", "メイはカタカナで入力してください。");
-  assertFieldError(bad.text, "phone", "携帯電話番号は、070・080・090 で始まる11桁の番号を入力してください。");
-  assert.match(bad.text, /<input id="phone"[^>]*value="0312345678"/, "電話番号はハイフンを取り除いて戻す");
-  assert.match(bad.text, /<input id="familyName"[^>]*value="山田"/);
-  assert.doesNotMatch(bad.text, /<input id="familyName"[^>]*aria-invalid/);
-  for (const field of [{ familyName: "偽名" }, { familyNameKana: "ギメイ" }, { phoneNumber: "09099999999" }]) {
-    await A.json("/api/auth/update-user", field);
-  }
-  const u = one('SELECT "familyName", "familyNameKana", "phoneNumber" FROM "user" WHERE "id" = ?', userId(NEW_EMAIL));
-  assert.deepEqual({ ...u }, { familyName: "山田", familyNameKana: "ヤマダ", phoneNumber: PHONE_A.stored });
-});
-
-await step("電話番号を変える（確認コードは送らず、入力するだけ。登録のメールアドレスに知らせる）", async () => {
-  const mark = log.length;
-  const form = await A.get("/mypage?edit=customer");
-  assert.equal(form.status, 200);
-  assert.match(form.text, new RegExp(`id="phone"[^>]*value="${PHONE_A.stored}"`));
-  assert.doesNotMatch(form.text, /SMS|コードを送る/);
-  await changeCustomer();
-  assert.equal(one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(NEW_EMAIL)).phoneNumber, PHONE_A2.stored);
-  assert.ok((await A.get("/mypage")).text.includes(PHONE_A2.stored));
-  assert.doesNotMatch(log.slice(mark), /\[sms\]/);
-});
-
-await step("マイページの最近の操作に、ログインと電話番号の変更が端末名つきで出る", customerHistory);
-
-await step("ほかの会員が登録している電話番号は受け付けず、その場で知らせる（前の会員からは外さない）", async () => {
-  const J = new Client(UA.windows);
-  await J.signUpByEmail(OTHER, "じろう");
-  const me = async () => (await J.get("/api/me")).text;
-  const phoneOf = (email) => one('SELECT "phoneNumber" FROM "user" WHERE "id" = ?', userId(email)).phoneNumber;
-  // はじめて登録するときも、登録した番号を変えるときも受け付けない
-  for (const own of [null, "09033331111"]) {
-    if (own) {
-      const saved = log.length;
-      assert.equal((await saveCustomer(J, { phone: own })).location, "/mypage?done=customer#customer");
-      await waitMail((m) => m.to === OTHER && /会員情報を変更しました/.test(m.subject), saved);
-    }
-    const before = await me();
-    const mark = log.length;
-    const taken = await saveCustomer(J, { familyName: "鈴木", phone: PHONE_A2.input });
-    assert.equal(taken.status, 400);
-    assertFieldError(
-      taken.text,
-      "phone",
-      "この電話番号は、ほかの会員情報で登録されています。ご自身の別の会員情報で登録した場合は、そちらでログインしてください。",
-    );
-    assert.ok(taken.text.includes(SUPPORT_HELP), "心当たりが無いときのお問い合わせ先を添える");
-    // 確かめる回数は、同じ IP アドレスから 1 時間に 30 回まで
-    db.exec(`UPDATE "throttle" SET "count" = 30 WHERE "key" LIKE 'taken:ip:%'`);
-    const limited = await saveCustomer(J, { phone: "090-3333-2222" });
-    assert.equal(limited.status, 400);
-    assert.match(limited.text, /確認の回数の上限に達しました。/);
-    db.exec(`DELETE FROM "throttle" WHERE "key" LIKE 'taken:ip:%'`);
-    assert.equal(await me(), before, "ほかの項目も含めて、何も変えない");
-    assert.equal(phoneOf(OTHER), own);
-    assert.equal(phoneOf(NEW_EMAIL), PHONE_A2.stored, "前の会員からは外さない");
-    await sleep(500);
-    assert.deepEqual(
-      mails(mark).filter((mail) => /会員情報を変更しました/.test(mail.subject)),
-      [],
-      "失敗した変更は、操作した本人にも前の持ち主にも知らせない",
-    );
-  }
-});
-
-await step("本人確認の画面に SMS は出さない（メールのコードで確認する）", async () => {
-  ageSessions(userId(NEW_EMAIL));
-  assert.equal((await A.get("/mypage?edit=customer")).location, "/reauth");
-  const page = await A.get("/reauth");
-  assert.doesNotMatch(page.text, /SMS/);
-  assert.equal((await A.post("/reauth/phone")).status, 404);
-  resetThrottle();
-  const mark = log.length;
-  assert.equal((await A.post("/reauth/email")).status, 200);
-  const mail = await waitMail((m) => m.to === NEW_EMAIL && /認証コード/.test(m.subject), mark);
-  const done = await A.post("/reauth/email/verify", { otp: codeOf(mail) });
-  assert.equal(done.location, "/reauth/done");
-  assert.equal((await A.get("/reauth/done")).location, "/mypage?edit=customer#customer");
-  assert.match((await A.get("/mypage?edit=customer")).text, /action="\/mypage\/customer"/);
-});
-
-await step("お客様情報の編集でセイ・メイも変えられる。空にして保存すると、その項目の登録が消える", async () => {
-  const form = await A.get("/mypage?edit=customer");
-  assertCustomerFields(form.text);
-  assert.match(form.text, /id="familyNameKana"[^>]*value="ヤマダ"/);
-  const saved = async (values) => {
-    assert.equal((await saveCustomer(A, values)).location, "/mypage?done=customer#customer");
-    const { familyName, givenName, familyNameKana, givenNameKana, phoneNumber } = JSON.parse(
-      (await A.get("/api/me")).text,
-    );
-    return [familyName, givenName, familyNameKana, givenNameKana, phoneNumber];
+async function checkCustomerButtons(page) {
+  const box = async (selector) => {
+    const rect = await page.locator(selector).first().boundingBox();
+    assert.ok(rect, selector);
+    return rect;
   };
-  const names = { familyName: "山田", givenName: "太郎" };
-  assert.deepEqual(await saved(names), ["山田", "太郎", null, null, null]);
-  assert.match((await A.get("/mypage")).text, /<dt>電話番号<\/dt><dd>未登録<\/dd>/);
-  assert.deepEqual(await saved({ ...names, familyNameKana: "ﾔﾏﾀﾞ", givenNameKana: "たろー", phone: PHONE_A2.input }), [
-    "山田",
-    "太郎",
-    "ヤマダ",
-    "タロー",
-    PHONE_A2.stored,
-  ]);
+  const profile = await box("#public-profile summary .btn-small");
+  const login = await box(".rows li .btn-small");
+  const title = await box("#customer h2");
+  const edit = await box("#customer .btn-small");
+  const email = await box("#customer dt .btn-small");
+  for (const button of [edit, email]) {
+    assert.equal(button.width, profile.width);
+    assert.equal(button.x + button.width, profile.x + profile.width);
+    assert.equal(button.x + button.width, login.x + login.width);
+  }
+  assert.ok(edit.x >= title.x + title.width);
+  assert.ok(Math.abs(edit.y + edit.height / 2 - title.y - title.height / 2) < 1);
+}
+
+await step("スマホのマイページでお客様情報の編集をキャンセルし、メール変更へ進む", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await openPage(browser, { viewport: { width: 375, height: 812 } }, A);
+    await page.goto(B + "/mypage");
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      await checkCustomerButtons(page);
+    }
+    const section = page.locator("#customer");
+    await section.getByText("編集").click();
+    const current = await page.inputValue("#familyName");
+    await page.fill("#familyName", "取消");
+    await section.getByText("キャンセル").click();
+    await section.getByText("編集").click();
+    assert.equal(await page.inputValue("#familyName"), current);
+    await section.getByText("キャンセル").click();
+    await section.getByText("変更").click();
+    assert.equal(new URL(page.url()).pathname, "/email/change");
+  } finally {
+    await browser.close();
+  }
 });
 
-await step("スマホのマイページでお客様情報の編集をキャンセルし、メール変更へ進む", cancelCustomer);
-
-await step("公開プロフィールで、本人確認なしにユーザーネームを変える。必須なので、空では保存できない", async () => {
-  const username = async () => JSON.parse((await A.get("/api/me")).text).username;
-  assert.equal(await username(), "たろう");
-  assert.match((await A.get("/mypage")).text, /action="\/mypage\/public-profile"/);
-  for (const value of ["星 ⭐", "猫"]) {
-    assert.equal(
-      (await A.post("/mypage/public-profile", { username: value })).location,
-      "/mypage?done=public-profile#public-profile",
-    );
-    assert.equal(await username(), value);
-    assert.ok((await A.get("/mypage")).text.includes('value="' + value + '"'));
-  }
-  for (const [value, message] of [
-    ["<猫>", "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。"],
-    [" ", "ユーザーネームを入力してください。"],
-  ]) {
-    const bad = await A.post("/mypage/public-profile", { username: value });
-    assert.equal(bad.status, 400);
-    assertFieldError(bad.text, "username", message);
-    assert.equal(await username(), "猫");
-  }
-});
 /** ログイン中の本人のアイコンの URL のパス（未設定なら null） */
 const iconPathOf = async (client) => {
   const url = JSON.parse((await client.get("/api/me")).text).iconUrl;
@@ -250,7 +84,7 @@ await step(
       assert.equal(saved.location, "/mypage?done=public-profile#public-profile");
       const first = await iconPathOf(A);
       assert.match(first ?? "", /^\/icons\/[A-Za-z0-9_-]{43}\.webp$/);
-      assert.ok(!first.includes(userId(NEW_EMAIL)), "URL に会員の ID を入れない");
+      assert.ok(!first.includes(userId(EMAIL)), "URL に会員の ID を入れない");
       assert.ok((await A.get("/mypage")).text.includes(`<img class="icon" src="${first}"`));
       const served = await fetchIcon(first);
       assert.deepEqual([served.status, served.type, served.nosniff], [200, "image/webp", "nosniff"]);
@@ -282,22 +116,7 @@ await step(
       const broken = new Uint8Array([...wide.subarray(0, 40), ...new Uint8Array(200)]);
       const unreadable = await upload({ bytes: broken, name: "broken.png", type: "image/png" });
       assert.equal(unreadable.status, 400);
-      assertFieldError(
-        unreadable.text,
-        "icon",
-        "画像を読み込めませんでした。壊れていないか確かめるか、別の画像を選んでください。",
-      );
-      assert.equal(await iconPathOf(A), third);
-
-      // SVG は、欄のそばに理由を出して保存しない
-      const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
-      const rejected = await upload({ bytes: svg, name: "a.png", type: "image/png" });
-      assert.equal(rejected.status, 400);
-      assertFieldError(
-        rejected.text,
-        "icon",
-        "JPEG・PNG・WebP・GIF の画像を選んでください。SVG などほかの形式は使えません。",
-      );
+      assert.match(unreadable.text, /id="icon-error">画像を読み込めませんでした。/);
       assert.equal(await iconPathOf(A), third);
 
       assert.equal(
@@ -320,7 +139,7 @@ await step(
     try {
       const image = await stripes(400, 200, ["#ff0000", "#0000ff"]);
 
-      const { page, problems, context } = await openEditor(browser, image, iconPathOf, A);
+      const page = await openEditor(browser, image, iconPathOf, A);
       const cropper = page.locator("[data-cropper]");
       assert.equal(await cropper.isVisible(), false, "画像を選ぶまでは出さない");
 
@@ -349,7 +168,7 @@ await step(
       await area.scrollIntoViewIfNeeded();
       const box = await area.boundingBox();
       const middle = box.y + box.height / 2;
-      const cdp = await context.newCDPSession(page);
+      const cdp = await page.context().newCDPSession(page);
       const touch = (type, x) =>
         cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: middle }] });
       await touch("touchStart", box.x + 2);
@@ -418,10 +237,39 @@ await step(
         JSON.stringify(out.colors),
       );
       assert.ok(await page.locator(`summary img.icon[src="${await iconPathOf(A)}"]`).isVisible());
-      assert.deepEqual(problems, [], "ブラウザのエラー（CSP 違反を含む）がない");
     } finally {
       await browser.close();
       await closeImages();
     }
   },
 );
+
+await step("PCでJavaScriptを使わずメール登録・公開プロフィール編集・解除ができる", async () => {
+  resetThrottle();
+  const client = new Client(UA.windows);
+  await client.startSignUp("public.profile@example.com");
+  const browser = await chromium.launch();
+  try {
+    const options = { javaScriptEnabled: false, userAgent: UA.windows, viewport: { width: 1280, height: 900 } };
+    const page = await openPage(browser, options, client);
+    await page.goto(B + "/signup");
+    await page.fill("#username", "花");
+    const photo = { name: "flower.gif", mimeType: "image/gif", buffer: Buffer.from(ANIMATED_GIF) };
+    await page.setInputFiles("#icon", photo);
+    await page.click("form[action='/signup'] button[type=submit]");
+    await skipArea(page);
+    const profile = page.locator("#public-profile");
+    assert.equal(await profile.locator("summary strong").textContent(), "花");
+    assert.ok(await profile.locator("summary img").isVisible());
+    await profile.locator("summary").press("Enter");
+    await page.fill("#username", "春");
+    await page.setInputFiles("#icon", photo);
+    await page.check("[name=removeIcon]");
+    await profile.locator("button[type=submit]").click();
+    await page.waitForURL(B + "/mypage?done=public-profile#public-profile");
+    assert.equal(await profile.locator("summary strong").textContent(), "春");
+    assert.ok(await profile.locator("summary .icon-default").isVisible());
+  } finally {
+    await browser.close();
+  }
+});

@@ -4,18 +4,19 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
+import { openPage } from "./browser.mjs";
 import { addEntry, addEvent, entriesOf } from "./events.mjs";
 import {
   addFacility,
   fits,
   fullDate,
+  heading,
+  KINDS,
   openAs,
   openCourts,
   PHONE,
   press,
   textOf,
-  unexpected,
-  watch,
   WIDE,
 } from "./facility.mjs";
 import { B, db, log, q, resetThrottle } from "./harness.mjs";
@@ -26,12 +27,6 @@ const NAME = "なみきフットサル";
 const STAFF = "namiki-staff@example.com";
 addFacility("namiki", NAME, [{ email: STAFF, role: "member" }]);
 openCourts("namiki", ["A", "B"]);
-const KINDS = Object.entries({ general: "一般", student: "学生" }).map(([id, name]) => ({
-  id,
-  name,
-  note: "",
-  hidden: false,
-}));
 db.prepare(`UPDATE "facility" SET "kinds" = ?, "eventFees" = ? WHERE "tenantId" = 'namiki'`).run(
   JSON.stringify(KINDS),
   JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
@@ -68,14 +63,10 @@ const member = new Client(UA.windows);
 await member.signUpByEmail(MEMBER, "なみき");
 
 const browser = await chromium.launch();
-const problems = [];
-const open = async (options) => watch(await (await browser.newContext(options)).newPage(), problems);
-const phone = await open(PHONE);
-const wide = await open(WIDE);
-await wide.context().addCookies([...member.cookies].map(([name, value]) => ({ name, value, url: B })));
-const { page: staff } = await openAs(browser, STAFF, problems, WIDE);
+const phone = await openPage(browser, PHONE);
+const wide = await openPage(browser, WIDE, member);
+const { page: staff } = await openAs(browser, STAFF, WIDE);
 
-const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 const main = (page) => textOf(page.locator("main"));
 const pick = (page, kind, count) =>
   page.getByRole("list", { name: kind }).getByRole("link", { name: count, exact: true }).click();
@@ -293,9 +284,5 @@ await step("キャンセル待ちの画面は、長い名前でも、どの幅�
       await fits(staff);
     }
   }
-});
-
-await step("キャンセル待ちの画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 await browser.close();

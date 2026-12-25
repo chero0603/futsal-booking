@@ -1,97 +1,40 @@
 // 認証の設定（src/infra/auth.ts）と、LINE・Google からの新規登録（src/infra/social-signup.ts・signup-completion.ts）。
 // 実物のアプリ（test/app.ts）を動かし、LINE・Google の応答だけを差し替える
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
 import type { Mail } from "../src/domain/mail.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
-import { type App, startApp } from "./app.ts";
-import { addAccount, addPasskey, addTenant } from "./flows.ts";
+import { type App, ORIGIN, startApp } from "./app.ts";
+import {
+  addAccount,
+  addMember,
+  addOther,
+  addPasskey,
+  addTenant,
+  answerAs,
+  comeBack,
+  iphone,
+  lastCode,
+  MINUTE,
+  type Provider,
+  rows,
+  signIn,
+  signInWith,
+  startAt,
+  TARO,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 
-const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const CHROME = "Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36";
-const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1";
-const TARO = "taro@example.jp";
 const FORM = { username: "はなこ" };
 
-type Tab = ReturnType<App["browser"]>;
-type Provider = "line" | "google";
-
-/** 時計を T0 で止めて、アプリを動かす */
-function startAt(t: TestContext, over?: Parameters<typeof startApp>[1]) {
-  t.mock.timers.enable({ apis: ["Date"], now: T0 });
-  return startApp(t, over);
-}
-
-/** 登録が済んだ会員を置く */
-const addMember = ({ db }: App, id: string, email: string, verified = 1) =>
-  db
-    .prepare(
-      'INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    .run(
-      id,
-      "山田 太郎",
-      "たろう",
-      email,
-      verified,
-      at(0),
-      at(0),
-      "山田",
-      "太郎",
-      "ヤマダ",
-      "タロウ",
-      `090${id.padStart(8, "0")}`,
-    );
 const at = (ms: number) => new Date(T0 + ms).toISOString();
-
-const lastCode = (app: App) =>
-  /\d+/.exec(app.mails().at(-1)?.subject.split("コード ")[1] ?? "")?.[0] ?? assert.fail("コードが届かない");
-
-/** メールのコードでログインする */
-async function signIn(app: App, tab: Tab, email = TARO) {
-  await tab.post("/login/email", { email });
-  return tab.post("/login/email/verify", { otp: lastCode(app) });
-}
-
-const base64url = (v: object) =>
-  btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(v))))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
-
-/** LINE・Google が、この人だと返すようにする */
-const answerAs = (t: TestContext, profile: object) =>
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      access_token: "access-token-value",
-      token_type: "Bearer",
-      expires_in: 3600,
-      id_token: `${base64url({ alg: "none" })}.${base64url(profile)}.x`,
-    }),
-  );
-
-/** LINE・Google の画面へ送られたあと、同意して戻る */
-async function comeBack(tab: Tab, provider: Provider, location: string | null) {
-  const state = new URL(location ?? assert.fail("LINE・Google の画面へ送られない")).searchParams.get("state");
-  return tab.get(`/api/auth/callback/${provider}?code=code&state=${state}`);
-}
-
-/** ログイン画面のボタンから、LINE・Google でログインする */
-const signInWith = async (tab: Tab, provider: Provider) =>
-  comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
-
-const rows = ({ db }: App, table: string, ...columns: string[]) =>
-  db
-    .prepare(`SELECT * FROM "${table}"`)
-    .all()
-    .map((r) => columns.map((c) => r[c]));
 
 const setCookie = (res: { headers: Headers }, name: string) =>
   res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`)) ?? assert.fail(`${name} の Cookie を置いていない`);
@@ -101,12 +44,19 @@ test("LINE・Google の画面へ送るとき、LINE にはメールアドレス�
   const params = async (provider: Provider) => {
     const url = new URL((await tab.post(`/login/${provider}`)).location ?? "");
     const p = url.searchParams;
-    return [url.host, p.get("client_id"), p.get("scope"), p.get("prompt")];
+    return [url.origin, p.get("client_id"), p.get("redirect_uri"), p.get("scope"), p.get("prompt")];
   };
-  assert.deepEqual(await params("line"), ["access.line.me", "line-id", "openid profile", null]);
+  assert.deepEqual(await params("line"), [
+    "https://access.line.me",
+    "line-id",
+    `${ORIGIN}/api/auth/callback/line`,
+    "openid profile",
+    null,
+  ]);
   assert.deepEqual(await params("google"), [
-    "accounts.google.com",
+    "https://accounts.google.com",
     "google-id",
+    `${ORIGIN}/api/auth/callback/google`,
     "email profile openid",
     "select_account",
   ]);
@@ -215,13 +165,16 @@ for (const profile of [
     assert.doesNotMatch(form.text, /佐藤|花子/, "Google のお名前は、本名のことが多いので使わない");
     assert.doesNotMatch(form.text, /確認済み/);
     const email = "corrected@example.jp";
-    assert.equal((await tab.post("/signup", { ...FORM, email })).location, "/signup/verify");
+    // フォームに足した識別子は使わない
+    const forged = { providerId: "line", accountId: "attacker" };
+    assert.equal((await tab.post("/signup", { ...FORM, ...forged, email })).location, "/signup/verify");
     assert.equal(app.mails()[0]?.to, email);
     const otp = lastCode(app);
     assert.equal((await tab.post("/signup/verify", { otp: otp === "111111" ? "222222" : "111111" })).status, 400);
     for (const table of ["user", "account", "session"]) assert.deepEqual(rows(app, table, "id"), []);
     assert.equal((await tab.post("/signup/verify", { otp })).location, "/mypage/area?done=registered");
     assert.deepEqual(rows(app, "user", "email", "emailVerified"), [[email, 1]]);
+    assert.deepEqual(rows(app, "account", "providerId", "accountId"), [["google", "G-1"]]);
     assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
     const [token] = rows(app, "account", "accessToken").flat();
     assert.match(String(token), /^[0-9a-f]{40,}$/);
@@ -242,20 +195,30 @@ test("Google 自動連携は双方が確認済みで Gmail または Workspace �
     [TARO, true, "example.jp", 0, false],
   ] as const) {
     const app = startApp(t);
-    addMember(app, "1", email, local);
+    addMember(app, { email, emailVerified: local });
     answerAs(t, { sub: "G-1", email, email_verified: verified, hd });
     assert.match(
       (await signInWith(app.browser(), "google")).location ?? "",
       allow ? /^\/mypage$/ : /^\/login\?error=account_not_linked/,
     );
-    assert.deepEqual(rows(app, "account", "providerId", "accountId", "userId"), allow ? [["google", "G-1", "1"]] : []);
+    assert.deepEqual(rows(app, "account", "providerId", "accountId", "userId"), allow ? [["google", "G-1", "u1"]] : []);
     assert.equal(rows(app, "user", "id").length, 1);
   }
 });
 
+test("LINE・Google の同じアカウントは、2 人の会員に付けられない（同時に送っても、D1 の一意の索引が止める）", (t) => {
+  const app = startApp(t);
+  addMember(app);
+  addOther(app);
+  addAccount(app, "line");
+  const copy = `INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
+    SELECT 'copy', "accountId", "providerId", 'u2', "createdAt", "updatedAt" FROM "account"`;
+  assert.throws(() => app.db.exec(copy), /UNIQUE constraint failed: account\.providerId, account\.accountId/);
+});
+
 test("マイページからの追加: メールアドレスが違っていても追加でき、最後の 1 つも外せる（残るログイン方法は画面が確かめる）", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
   await tab.post("/mypage/public-profile", { username: "犬" });
@@ -280,8 +243,8 @@ test("マイページからの追加: メールアドレスが違っていても
     assert.deepEqual(rows(app, "user", "username"), [["犬"]]);
   }
   assert.deepEqual(rows(app, "account", "providerId", "accountId", "userId"), [
-    ["line", "U-1", "1"],
-    ["google", "G-1", "1"],
+    ["line", "U-1", "u1"],
+    ["google", "G-1", "u1"],
   ]);
   assert.deepEqual(rows(app, "user", "email"), [[TARO]]);
   for (const provider of ["line", "google"]) await tab.post(`/unlink/${provider}`);
@@ -290,16 +253,12 @@ test("マイページからの追加: メールアドレスが違っていても
 
 test("新規登録の完了: ほかで先に使われたアカウント・メールアドレスなら、会員を作らずに知らせる", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", TARO);
-  app.db
-    .prepare(
-      'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-    )
-    .run("a1", "U-1", "line", "1", at(0), at(0));
+  addMember(app);
+  addAccount(app, "line");
   const { api } = createAuth(app.bindings, app.context, createLogger("http"));
   const body = { ...FORM, email: "hanako@example.jp" };
   const complete = (over: object) => api.completeSignUp({ body: { ...body, ...over } });
-  const account = { providerId: "line", accountId: "U-1" } as const;
+  const account = { providerId: "line", accountId: "line-1" } as const;
   const fails = (over: object, code: string, message: string) =>
     assert.rejects(complete(over), (e: unknown) => {
       assert.ok(e instanceof APIError);
@@ -350,7 +309,7 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
 
 test("重要な操作の API は、ログインから 10 分を過ぎたら断る（画面を通さずに呼んでも）", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
   const { api } = createAuth(app.bindings, app.context, createLogger("http"));
@@ -379,7 +338,7 @@ test("重要な操作の API は、ログインから 10 分を過ぎたら断�
   }
   // 対象でない API は、10 分を過ぎても使える
   const session = z.object({ user: z.object({ id: z.string() }) });
-  assert.equal(session.parse(await api.getSession({ headers: headers() })).user.id, "1");
+  assert.equal(session.parse(await api.getSession({ headers: headers() })).user.id, "u1");
   assert.equal((await tab.get("/api/auth/list-accounts")).status, 200);
   // ログインしていなければ、Better Auth が断る
   tab.cookies.clear();
@@ -388,8 +347,8 @@ test("重要な操作の API は、ログインから 10 分を過ぎたら断�
 
 test("連携の解除は、Better Auth も 10 分のあいだだけ受け付ける", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
-  addAccount(app, "line", "1");
+  addMember(app);
+  addAccount(app, "line");
   const tab = app.browser();
   await signIn(app, tab);
   const unlink = async () => (await tab.json("/api/auth/unlink-account", { accountId: "a-line" })).status;
@@ -403,7 +362,7 @@ test("連携の解除は、Better Auth も 10 分のあいだだけ受け付け�
 
 test("失敗したパスキー削除では、会員情報の変更通知を送らない", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
 
@@ -419,9 +378,9 @@ test("失敗したパスキー削除では、会員情報の変更通知を送�
 
 test("変更の知らせを D1 に残せなければ、パスキーもログイン方法も変えない（本人が気づけない変更をしない）", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
-  addAccount(app, "line", "1");
-  addPasskey(app, "p1", { userId: "1" });
+  addMember(app);
+  addAccount(app, "line");
+  addPasskey(app, "p1");
   const tab = app.browser();
   await signIn(app, tab);
   app.hook.before = (sql) => {
@@ -455,9 +414,27 @@ test("画面から呼ぶだけの API は、/api/auth では受け付けない",
   assert.deepEqual(app.mails(), []);
 });
 
+test("パスワードの API は使えず、会員もログイン状態もメールも増えない（パスワードは使わない）", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const app = startApp(t);
+  addMember(app);
+  const tab = app.browser();
+  const password = "password-1234";
+  for (const [path, body] of [
+    ["/sign-up/email", { email: "new@example.jp", password, name: "p" }],
+    ["/sign-in/email", { email: TARO, password }],
+    ["/request-password-reset", { email: TARO, redirectTo: "/" }],
+    ["/send-verification-email", { email: TARO }],
+  ] as const) {
+    assert.ok((await tab.json(`/api/auth${path}`, body)).status >= 400, path);
+  }
+  await app.settle();
+  assert.deepEqual([rows(app, "user", "id"), rows(app, "session", "id"), app.mails()], [[["u1"]], [], []]);
+});
+
 test("ログイン状態は 60 日で、使っていれば 1 日ごとに延びる。延びただけでは、端末の記録を変えない", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
   const expires = () => rows(app, "session", "expiresAt").flat();
@@ -473,7 +450,7 @@ test("ログイン状態は 60 日で、使っていれば 1 日ごとに延び�
 
 test("端末の記録: 最初の端末は知らせず、別の端末からのログインは、地域と端末の名前を入れて 1 度だけ知らせる", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const pc = app.browser();
   pc.headers.set("user-agent", CHROME);
   const first = await signIn(app, pc);
@@ -485,10 +462,9 @@ test("端末の記録: 最初の端末は知らせず、別の端末からのロ
   }
   assert.doesNotMatch(cookie, /; Secure/i);
   const columns = ["userId", "label", "lastSeenAt", "notifiedAt"];
-  assert.deepEqual(rows(app, "knownDevice", ...columns), [["1", "Windows・Chrome", at(0), null]]);
+  assert.deepEqual(rows(app, "knownDevice", ...columns), [["u1", "Windows・Chrome", at(0), null]]);
 
-  const phone = app.browser();
-  phone.headers.set("user-agent", IPHONE);
+  const phone = iphone(app);
   phone.from.cf = { country: "JP", regionCode: "13" };
   t.mock.timers.setTime(T0 + 2 * MINUTE);
   await signIn(app, phone);
@@ -500,7 +476,7 @@ test("端末の記録: 最初の端末は知らせず、別の端末からのロ
     notices()[0]?.text ?? "",
     /日時：2026年12月11日 09:02（日本時間）\n端末：iPhone・Safari\n地域：東京都付近/,
   );
-  assert.deepEqual(rows(app, "knownDevice", ...columns)[1], ["1", "iPhone・Safari", at(120_000), at(120_000)]);
+  assert.deepEqual(rows(app, "knownDevice", ...columns)[1], ["u1", "iPhone・Safari", at(120_000), at(120_000)]);
 
   // 知っている端末なら、最後に使った日時と名前だけを書き換える
   t.mock.timers.setTime(T0 + 5 * MINUTE);
@@ -509,14 +485,14 @@ test("端末の記録: 最初の端末は知らせず、別の端末からのロ
   await app.settle();
   assert.equal(notices().length, 1);
   assert.deepEqual(rows(app, "knownDevice", ...columns), [
-    ["1", "Windows・Chrome", at(0), null],
-    ["1", "Windows・Chrome", at(300_000), at(120_000)],
+    ["u1", "Windows・Chrome", at(0), null],
+    ["u1", "Windows・Chrome", at(300_000), at(120_000)],
   ]);
 });
 
 test("端末の記録: ログインから 60 秒までの要求だけを、ログインの続きとして扱う（今のログイン状態を渡す API でも）", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
   for (const [ms, seen] of [
@@ -534,7 +510,7 @@ test("端末の記録: ログインから 60 秒までの要求だけを、ロ�
 
 test("端末の Cookie: 形の正しくない値は使わず、作り直す。https では Secure を付け、__Host- で始める", async (t) => {
   const app = startAt(t, { config: { secure: true, baseUrl: "https://member.example.jp" } });
-  addMember(app, "1", TARO);
+  addMember(app);
   const good = "a".repeat(32);
   let minutes = 0;
   for (const [value, kept] of [
@@ -556,13 +532,9 @@ test("端末の Cookie: 形の正しくない値は使わず、作り直す。ht
 
 test("認証 API はコールバックの誤りも端末記録の例外も標準ログに漏らさない", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
-  app.db
-    .prepare(
-      'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-    )
-    .run("a1", "U-1", "line", "1", at(0), at(0));
-  answerAs(t, { sub: "U-1", name: "太郎" });
+  addMember(app);
+  addAccount(app, "line");
+  answerAs(t, { sub: "line-1", name: "太郎" });
   const errors = t.mock.method(console, "error", () => {});
   const warnings = t.mock.method(console, "warn", () => {});
   const logs = t.mock.method(console, "log", () => {});
@@ -601,22 +573,18 @@ test("認証 API はコールバックの誤りも端末記録の例外も標準
 test("新しい端末の知らせ: メールアドレスが未確認か、送れない設定なら送らない。会員ごとに 1 時間 3 通まで。送れなくてもログインは続き、後で送り直す", async (t) => {
   const start = (config?: Parameters<typeof startApp>[1]) => {
     const app = startApp(t, config);
-    addMember(app, "1", TARO);
+    addMember(app);
     // 最初の端末は済んでいることにする
     app.db
       .prepare(
         'INSERT INTO "knownDevice" ("id", "userId", "deviceIdHash", "label", "lastSeenAt") VALUES (?, ?, ?, ?, ?)',
       )
-      .run("d1", "1", "x", "", at(0));
-    app.db
-      .prepare(
-        'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .run("a1", "U-1", "line", "1", at(0), at(0));
+      .run("d1", "u1", "x", "", at(0));
+    addAccount(app, "line");
     return app;
   };
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
-  answerAs(t, { sub: "U-1", name: "太郎" });
+  answerAs(t, { sub: "line-1", name: "太郎" });
   const loginOnce = async (app: App) => {
     const before = rows(app, "knownDevice", "id").length;
     assert.equal((await signInWith(app.browser(), "line")).location, "/mypage");
@@ -628,7 +596,7 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
     await loginOnce(app);
     assert.equal(app.mails().length, expected);
   }
-  assert.equal(rows(app, "throttle", "key", "count").find(([k]) => k === "notify:1")?.[1], 3);
+  assert.equal(rows(app, "throttle", "key", "count").find(([k]) => k === "notify:u1")?.[1], 3);
   t.mock.timers.setTime(T0 + 60 * MINUTE);
   await loginOnce(app);
   assert.equal(app.mails().length, 4);
@@ -644,7 +612,7 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
 
   // 送れなくてもログインは続く。知らせは送信待ちに残り、送れるようになれば届く
   t.mock.restoreAll();
-  answerAs(t, { sub: "U-1", name: "太郎" });
+  answerAs(t, { sub: "line-1", name: "太郎" });
   const failed = t.mock.method(console, "error", () => {});
   const broken = start({
     config: { mail: { transport: "ses", region: "ap-northeast-1", from: "no-reply@example.jp" } },
@@ -665,8 +633,8 @@ test("新しい端末の知らせ: メールアドレスが未確認か、送れ
 
 test("新しい端末の知らせの地域: LINE から戻ったログインでも Cloudflare の位置情報から書き、外から送られたヘッダーは信じない", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", TARO);
-  addAccount(app, "line", "1");
+  addMember(app);
+  addAccount(app, "line");
   answerAs(t, { sub: "line-1", name: "太郎" });
   await signInWith(app.browser(), "line");
   const forged = app.browser();
@@ -682,9 +650,9 @@ test("新しい端末の知らせの地域: LINE から戻ったログインで�
   );
 });
 
-test("確認コード: 6 桁で、ハッシュだけを置き、5 分で切れ、3 回間違えると使えなくなる", async (t) => {
+test("確認コード: 6 桁で、ハッシュだけを 5 分の期限で置き、2 回までの間違いなら使える", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   const verify = async (otp: string) => (await tab.post("/login/email/verify", { otp })).location;
   const wrong = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
@@ -696,17 +664,6 @@ test("確認コード: 6 桁で、ハッシュだけを置き、5 分で切れ�
   assert.equal(rows(app, "verification", "value").flat().join().includes(first), false);
   for (let i = 0; i < 2; i++) assert.notEqual(await verify(wrong(first)), "/mypage");
   assert.equal(await verify(first), "/mypage");
-
-  t.mock.timers.setTime(T0 + 10 * MINUTE);
-  await tab.post("/login/email", { email: TARO });
-  const second = lastCode(app);
-  for (let i = 0; i < 3; i++) assert.notEqual(await verify(wrong(second)), "/mypage");
-  assert.notEqual(await verify(second), "/mypage");
-
-  t.mock.timers.setTime(T0 + 20 * MINUTE);
-  await tab.post("/login/email", { email: TARO });
-  t.mock.timers.setTime(T0 + 25 * MINUTE + 1);
-  assert.notEqual(await verify(lastCode(app)), "/mypage");
 });
 
 test("確認コードを送る関数は、送信の終わりを待ち、送れなければ例外にする。前に控えた送信の失敗は引きずらない", async (t) => {
@@ -755,25 +712,23 @@ test("認証の API の回数制限: 同じ IP アドレスから 1 分に 60 �
   assert.equal(await status(), 200);
 });
 
-test("LINE・Google の途中で失敗したら、このサイトのトップへ戻す", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const tab = startApp(t).browser();
-  const back = await tab.get("/api/auth/callback/line?code=x");
-  assert.match(back.location ?? "", /^\/login\?error=state_not_found$/);
-});
-
 test("ほかのサイトからの要求と、ほかのサイトへの戻り先は受け付けない", async (t) => {
   t.mock.method(console, "error", () => {});
-  const tab = startApp(t).browser();
-  const callbackURL = "https://evil.example/";
-  const res = await tab.json("/api/auth/sign-in/social", { provider: "line", callbackURL });
-  assert.equal(res.status, 403);
-  assert.equal((await tab.json("/api/auth/sign-in/social", { provider: "line", callbackURL: "/mypage" })).status, 200);
+  const evil = "https://evil.example/";
+  // Better Auth の回数制限（ログインは続けて 3 回まで）にかからないよう、1 回ずつ別のアプリで送る
+  const open = () => startApp(t).browser();
+  const start = async (urls: object) =>
+    (await open().json("/api/auth/sign-in/social", { provider: "line", callbackURL: "/mypage", ...urls })).status;
+  assert.equal(await start({}), 200);
+  for (const name of ["callbackURL", "errorCallbackURL", "newUserCallbackURL"])
+    assert.equal(await start({ [name]: evil }), 403, name);
+  const reset = await open().get(`/api/auth/reset-password/token?${new URLSearchParams({ callbackURL: evil })}`);
+  assert.deepEqual([reset.status, reset.location], [403, null]);
 });
 
 test("パスキーの登録: このサイトの名前とドメインで、端末に残る・本人を確かめるパスキーを求める", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
   const selection = z.object({ residentKey: z.string(), userVerification: z.string() });
@@ -791,13 +746,9 @@ test("新規登録の完了は、/api/auth で受け付けない印（SERVER_ONL
 
 test("LINE でログインしても、LINE に渡す仮のメールアドレスを確認済みにしない", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", "line-u-1@noemail.invalid", 0);
-  app.db
-    .prepare(
-      'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-    )
-    .run("a1", "u-1", "line", "1", at(0), at(0));
-  answerAs(t, { sub: "u-1", name: "太郎" });
+  addMember(app, { email: "line-line-1@noemail.invalid", emailVerified: 0 });
+  addAccount(app, "line");
+  answerAs(t, { sub: "line-1", name: "太郎" });
   await signInWith(app.browser(), "line");
   assert.equal(rows(app, "session", "userId").length, 1);
   assert.deepEqual(rows(app, "user", "emailVerified"), [[0]]);
@@ -805,7 +756,7 @@ test("LINE でログインしても、LINE に渡す仮のメールアドレス�
 
 test("お名前・読み・電話番号は、/api/auth/update-user では変えられない", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
   const before = rows(app, "user", "familyName", "givenName", "familyNameKana", "givenNameKana", "phoneNumber");
@@ -818,24 +769,12 @@ test("お名前・読み・電話番号は、/api/auth/update-user では変え�
   );
 });
 
-test("メールアドレスの変更: 新しいアドレスに届いたコードで変える", async (t) => {
-  const app = startApp(t);
-  addMember(app, "1", TARO);
-  const tab = app.browser();
-  await signIn(app, tab);
-  await tab.post("/email/change", { email: "new@example.jp" });
-  assert.equal(app.mails().at(-1)?.to, "new@example.jp");
-  assert.deepEqual(rows(app, "user", "email"), [[TARO]]);
-  await tab.post("/email/change/verify", { otp: lastCode(app) });
-  assert.deepEqual(rows(app, "user", "email", "emailVerified"), [["new@example.jp", 1]]);
-});
-
 test("確認コードと通知のメールは、応答の後も送り終わるまで続くよう、実行環境に渡す", async (t) => {
   const app = startApp(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
-  addMember(app, "1", TARO);
+  addMember(app);
   app.db
     .prepare('INSERT INTO "knownDevice" ("id", "userId", "deviceIdHash", "label", "lastSeenAt") VALUES (?, ?, ?, ?, ?)')
-    .run("d1", "1", "x", "", at(0));
+    .run("d1", "u1", "x", "", at(0));
   const arrived: string[] = [];
   t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -855,25 +794,9 @@ test("確認コードと通知のメールは、応答の後も送り終わる�
   assert.match(arrived[1] ?? "", /新しい端末/);
 });
 
-test("LINE の新規登録で、ほかの会員のメールアドレスを入れたら、コードの代わりにお知らせを送り、画面はコードを送ったときと同じにする", async (t) => {
-  const app = startApp(t);
-  addMember(app, "1", TARO);
-  const tab = app.browser();
-  answerAs(t, { sub: "U-1", name: "はなこ" });
-  await signInWith(tab, "line");
-  assert.equal((await tab.post("/signup", { ...FORM, email: TARO })).location, "/signup/verify");
-  const mail = app.mails().at(-1);
-  assert.deepEqual([mail?.to, mail?.subject], [TARO, "【テスト会員】会員登録についてのお知らせ"]);
-  assert.match(mail?.text ?? "", /マイページで LINE を追加してください/);
-  const res = await tab.post("/signup/verify", { otp: "123456" });
-  assert.equal(res.status, 400);
-  assert.match(res.text, /コードが違います。もう一度入力してください。/);
-  assert.deepEqual(rows(app, "user", "id"), [["1"]]);
-});
-
 test("新規登録のお知らせを送れなければ、画面で知らせ、ログに出す", async (t) => {
   const app = startApp(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   answerAs(t, { sub: "U-1", name: "はなこ" });
   await signInWith(tab, "line");
@@ -888,37 +811,27 @@ test("新規登録のお知らせを送れなければ、画面で知らせ、�
 
 test("利用を停止した会員は、メールのコードでも LINE・Google でも、本人を確かめた後にログインできず、停止とお問い合わせ先を知る", async (t) => {
   const app = startAt(t, { config: { supportUrl: "mailto:support@example.jp" } });
-  addMember(app, "1", TARO);
-  const now = new Date(T0).toISOString();
-  for (const providerId of ["line", "google"]) {
-    app.db
-      .prepare(
-        'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .run(providerId, `sub-${providerId}`, providerId, "1", now, now);
-  }
-  app.db.prepare('UPDATE "user" SET "banned" = 1 WHERE "id" = ?').run("1");
+  addMember(app);
+  for (const provider of ["line", "google"]) addAccount(app, provider);
+  app.db.exec('UPDATE "user" SET "banned" = 1');
   const SUSPENDED = /利用を停止しています[^<]*<a href="mailto:support@example.jp">/;
   const tab = app.browser();
   const byCode = await signIn(app, tab);
   assert.equal(byCode.location, "/login?error=BANNED_USER");
   assert.match((await tab.get("/login?error=BANNED_USER")).text, SUSPENDED);
   for (const provider of ["line", "google"] as const) {
-    answerAs(t, { sub: `sub-${provider}`, name: "太郎", email: TARO, email_verified: true });
+    answerAs(t, { sub: `${provider}-1`, name: "太郎", email: TARO, email_verified: true });
     const back = await signInWith(tab, provider);
     assert.match(back.location ?? "", /^\/login\?error=BANNED_USER/, provider);
     assert.match((await tab.get(back.location ?? "")).text, SUSPENDED, provider);
   }
   assert.deepEqual(rows(app, "session", "userId"), [], "ログインの状態を作らない");
-  // 本人を確かめる前（コードを送るまで）は、停止を知らせない
-  const before = await app.browser().post("/login/email", { email: TARO });
-  assert.doesNotMatch(before.text ?? "", /停止/);
 });
 
 test("利用を停止した会員には、Google の自動のつなぎ込みでもログイン方法を足さず、追加の通知も送らない", async (t) => {
   const app = startAt(t, { config: { supportUrl: "mailto:support@example.jp" } });
-  addMember(app, "1", TARO);
-  app.db.prepare('UPDATE "user" SET "banned" = 1 WHERE "id" = ?').run("1");
+  addMember(app);
+  app.db.exec('UPDATE "user" SET "banned" = 1');
   const sent = app.mails().length;
   // 会員の確認済みのアドレスと同じ、Workspace の確認済みのアドレス（自動でつなぐ条件を満たす）
   answerAs(t, { sub: "google-new", name: "太郎", email: TARO, email_verified: true, hd: "example.jp" });
@@ -932,12 +845,12 @@ test("利用を停止した会員には、Google の自動のつなぎ込みで�
 
 test("ログインの途中で利用を停止されても、ログインの状態を残さない", async (t) => {
   const app = startAt(t);
-  addMember(app, "1", TARO);
+  addMember(app);
   const tab = app.browser();
   await tab.post("/login/email", { email: TARO });
   // 停止の判定を読んだ後、ログインの状態を書く直前に、管理者が停止する
   app.hook.before = (sql) => {
-    if (/^insert into "session"/i.test(sql)) app.db.prepare('UPDATE "user" SET "banned" = 1 WHERE "id" = ?').run("1");
+    if (/^insert into "session"/i.test(sql)) app.db.exec('UPDATE "user" SET "banned" = 1');
   };
   t.mock.method(console, "error", () => {});
   await tab.post("/login/email/verify", { otp: lastCode(app) });

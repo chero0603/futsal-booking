@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addFacility, openAs as openStaff, press } from "./facility.mjs";
 import { B, db, one } from "./harness.mjs";
-import { Client, step, UA } from "./helpers.mjs";
+import { Client, step, UA, unexpected } from "./helpers.mjs";
 
 const now = new Date().toISOString();
 const OWNER = "facility-owner@example.com";
@@ -22,8 +22,7 @@ const GUIDE = `${PUBLIC}/guide`;
 const facility = () => one('SELECT * FROM "facility" WHERE "tenantId" = ?', "minato");
 
 const browser = await chromium.launch();
-const problems = [];
-const openAs = (email) => openStaff(browser, email, problems);
+const openAs = (email) => openStaff(browser, email);
 const owner = await openAs(OWNER);
 const { page } = owner;
 
@@ -34,6 +33,7 @@ await step("代表者と管理者は、公開ページのアドレスと案内�
   await page.fill("#slug", "Minato_Futsal");
   await page.fill("#address", "東京都みなと区港町1-2-3");
   await press(page, "保存する");
+  await page.waitForLoadState();
   // 誤りは、上の一覧と欄のそばに出る。直した欄だけを入れ直せばよい
   assert.equal(await page.locator("[data-error-summary]").evaluate((el) => el === document.activeElement), true);
   assert.match(await page.locator("#slug-error").innerText(), /英小文字・数字・ハイフン/);
@@ -386,14 +386,8 @@ await step("設定の画面と施設のページは、長い名前や文でも�
       assert.ok(content <= width, `${path} は幅 ${width} で ${content} まではみ出す`);
     }
   }
-});
-
-await step("設定の画面と施設のページで、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  // 入力の誤り（400）と、開けない画面（404）は、ブラウザがエラーとして数えるので除く
-  assert.deepEqual(
-    problems.filter((p) => !/the server responded with a status of 40[04]/.test(p)),
-    [],
-  );
+  // ほかの施設の設定
+  assert.deepEqual(unexpected(/status of 404/), []);
 });
 
 await browser.close();

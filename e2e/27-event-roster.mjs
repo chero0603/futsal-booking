@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { addEntry, addEvent, codeText, entriesOf, statusOf } from "./events.mjs";
-import { addFacility, fits, fullDate, openAs, openCourts, press, textOf, unexpected, WIDE } from "./facility.mjs";
+import { addFacility, fits, fullDate, heading, KINDS, openAs, openCourts, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, log } from "./harness.mjs";
 import { Client, mails, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
@@ -13,12 +13,6 @@ const NAME = "いかだフットサル";
 const STAFF = "ikada-staff@example.com";
 addFacility("ikada", NAME, [{ email: STAFF, role: "member" }]);
 openCourts("ikada", ["A", "B"]);
-const KINDS = Object.entries({ general: "一般", student: "学生" }).map(([id, name]) => ({
-  id,
-  name,
-  note: "",
-  hidden: false,
-}));
 db.prepare(`UPDATE "facility" SET "kinds" = ?, "eventFees" = ? WHERE "tenantId" = 'ikada'`).run(
   JSON.stringify(KINDS),
   JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
@@ -55,9 +49,7 @@ await enter(people.jiro.client, "n-student=1", "筏 次郎", "09077770003");
 const TOP = `${B}/staff/t/ikada`;
 const LIST = `${TOP}/events`;
 const browser = await chromium.launch();
-const problems = [];
-const { page } = await openAs(browser, STAFF, problems, WIDE);
-const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
+const { page } = await openAs(browser, STAFF, WIDE);
 const rows = async (list) => Promise.all((await page.locator(`${list} > li`).all()).map(textOf));
 const row = ({ id }) => page.locator(`#e-${id}`);
 
@@ -109,7 +101,7 @@ await step(
     ]);
     const cancel = async (entry, name, button) => {
       await row(entry).getByRole("link", { name: "取り消す" }).click();
-      await heading(`${name} 様の申し込みを取り消す`);
+      await heading(page, `${name} 様の申し込みを取り消す`);
       await press(page, button);
       await page.waitForURL(`${LIST}/${PICKUP}?done=entry-canceled#e-${entry.id}`);
     };
@@ -165,9 +157,5 @@ await step("名簿の画面は、長い名前でも、どの幅でも横には�
       await fits(page);
     }
   }
-});
-
-await step("名簿の画面で、ブラウザのエラー（CSP 違反を含む）が無い", () => {
-  assert.deepEqual(unexpected(problems), []);
 });
 await browser.close();

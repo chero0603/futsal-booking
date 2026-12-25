@@ -1,4 +1,4 @@
-// 店頭の QR での受付の規則（src/domain/checkin.ts。docs/booking.md「店頭の QR での受付」）
+// 店頭の QR での受付の規則（src/domain/checkin.ts。docs/booking-staff.md「店頭の QR での受付」）
 import assert from "node:assert/strict";
 import { checkinOf } from "../src/domain/checkin.ts";
 import { at, FRIDAY, h } from "./courts.ts";

@@ -1,4 +1,4 @@
-// 来た人の受付の規則（src/domain/visit.ts。docs/booking.md「受付」）
+// 来た人の受付の規則（src/domain/visit.ts。docs/booking-staff.md「受付」）
 import assert from "node:assert/strict";
 import { noShowFee, visited, visitsOf } from "../src/domain/visit.ts";
 import { at, FRIDAY, h } from "./courts.ts";

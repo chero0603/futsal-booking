@@ -1,4 +1,4 @@
-// 国民の祝日の計算（src/domain/holiday.ts。docs/booking.md「営業時間と定休日」）
+// 国民の祝日の計算（src/domain/holiday.ts。docs/booking.md「料金と営業時間」）
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
 import { isHoliday } from "../src/domain/holiday.ts";

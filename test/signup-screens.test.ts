@@ -76,6 +76,7 @@ test("入力の画面: メールアドレスを確かめてあれば、それを
   await app.settle();
   const notice = app.mails().at(-1);
   assert.deepEqual([notice?.to, notice?.subject], [NEW, "【テスト会員】会員登録が完了しました"]);
+  assert.deepEqual([app.mails().length, rows(app, "knownDevice", "notifiedAt")], [2, [[null]]], "この端末は知らせない");
   assert.doesNotMatch(notice?.text ?? "", /はなこ|https?:\/\/|mailto:/);
 });
 
@@ -86,7 +87,8 @@ for (const [method, data] of [
 ] as const) {
   test(`${method} での登録で必ず入れるのは、確かめたメールアドレスとユーザーネームだけ。お名前・読み・電話番号が無いまま、マイページを使える`, async (t) => {
     const { app, tab } = await signingUp(t, data);
-    const { text } = await tab.get("/signup");
+    const page = await tab.get("/signup");
+    const { text } = page;
     const email = "email" in data ? [] : ["email"];
     const names = (pattern: RegExp) => [...text.matchAll(pattern)].map((m) => m[1]);
     assert.deepEqual(names(/<input [^>]*?name="([^"]+)"/g), [...email, "username", "icon"], "聞く項目");
@@ -98,6 +100,8 @@ for (const [method, data] of [
         ? /入力したメールアドレスに、確認コードを送ります。<\/p>/
         : /ユーザーネームを入力してください。<\/p>/,
     );
+    const next = email.length ? "確認コードを送る" : "登録する";
+    assert.deepEqual(screen(page).actions, [`/signup ${next}`, "/signup/cancel 登録をやめる"]);
     const form = email.length ? { ...FORM, email: NEW } : FORM;
     let done = await tab.post("/signup", form);
     if (email.length) done = await tab.post("/signup/verify", { otp: lastCode(app) });
@@ -268,6 +272,33 @@ test("ほかの会員のメールアドレスを入力したとき: 画面は同
     assert.equal(rows(app, "user", "id").length, 1);
     assert.equal(rows(app, "session", "id").length, 0);
   }
+});
+
+test("ほかの会員のメールアドレスを入力したとき: コードを間違えても送り直しても、会員のいないアドレスと同じ画面。持ち主のログインのコードは、そのまま使える", async (t) => {
+  const seen = [];
+  for (const email of [TARO, NEW]) {
+    t.mock.timers.reset();
+    const { app, tab, tick } = await signingUp(t, LINE);
+    addMember(app);
+    const owner = app.browser();
+    await owner.post("/login/email", { email: TARO });
+    const code = lastCode(app);
+    tick(MINUTE);
+    const steps = [await tab.post("/signup", { ...FORM, email }), await tab.get("/signup/verify")];
+    for (let i = 0; i < 4; i++) steps.push(await tab.post("/signup/verify", { otp: "000000" }));
+    tick(3 * MINUTE);
+    steps.push(await tab.post("/signup/resend"));
+    // 伏せたアドレスと、再送できるまでの秒数は、見比べない（持ち主が先に送ってもらっているので、秒数は長くなる）
+    seen.push(
+      steps.map(({ status, location, text }) => [
+        status,
+        location,
+        text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replace(/data-wait="\d+"/, ""),
+      ]),
+    );
+    assert.equal((await owner.post("/login/email/verify", { otp: code })).location, "/mypage", email);
+  }
+  assert.deepEqual(seen[0], seen[1]);
 });
 
 test("ほかの会員のメールアドレスを入力したとき: 送り先が不調でも、お知らせの送り直しと打ち切りは、確認コードと同じ（応答の時間から、会員かどうかを分からせない）", async (t) => {

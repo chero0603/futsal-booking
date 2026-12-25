@@ -1,9 +1,10 @@
 // 「今日」の画面（src/features/today）と、受付した後の台帳の予約の画面。できる操作の決まりは test/visit.test.ts、
-// DB は test/booking-db.test.ts。決まりは docs/booking.md「受付」
+// DB は test/booking-db.test.ts。決まりは docs/booking-staff.md「受付」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
+import { beforeBatch } from "./d1.ts";
 import { addStaff, addTenant, button, press, rows, screen, staffTab, type Tab } from "./flows.ts";
 import { book, type Form, FRIDAY, h, names, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
 
@@ -174,14 +175,8 @@ test("開いたままの画面から押しても、ほかの人が先に変え�
 
 test("ほかの人が先に受け付けていたら、後から押した「来なかった」では上書きしない", async (t) => {
   const { app, tab, path } = await onFriday(t, h(19, 30), {});
-  let raced = false;
-  app.hook.before = async (_, batch = []) => {
-    if (raced || !batch.some((sql) => sql.startsWith('UPDATE "booking" SET "status"'))) return;
-    raced = true;
-    await visit(tab, path, "受付");
-  };
+  beforeBatch(app, 'UPDATE "booking" SET "status"', () => visit(tab, path, "受付"));
   await visit(tab, path, "来なかった");
-  assert.ok(raced);
   assert.deepEqual(saved(app), [["arrived", null]]);
   const visits = rows(app, "auditLog", "action", "detail").filter(([action]) => action === "booking.visit");
   assert.deepEqual(visits, [["booking.visit", "受付済み"]]);

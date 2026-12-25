@@ -6,7 +6,9 @@ import type { App } from "./app.ts";
 import {
   addStaff,
   addTenant,
+  inviteStaff,
   MINUTE,
+  named,
   operations,
   OWNER,
   rows,
@@ -37,15 +39,6 @@ async function opened(t: TestContext) {
   };
   return { app, tab, after };
 }
-const named = (app: App, id: string, name: string) =>
-  app.db.prepare('UPDATE "staffUser" SET "name" = ? WHERE "id" = ?').run(name, id);
-const invite = (app: App, id: string, tenantId: string, email: string) =>
-  app.db
-    .prepare(
-      `INSERT INTO "tenantInvitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId")
-       VALUES (?, ?, ?, 'member', 'pending', '2999-01-01T00:00:00.000Z', ?, 's1')`,
-    )
-    .run(id, tenantId, email, new Date().toISOString());
 
 /** スタッフの一覧を、1 人 1 行の文にする。ボタンも、並んだ順に入る */
 const listed = async (tab: Tab) => {
@@ -64,7 +57,7 @@ const nameOf = (app: App, email: string) =>
 test("招待された人は、参加するときに自分の名前を入れる。入れるまでは参加できない", async (t) => {
   const { app } = await opened(t);
   addTenant(app, "t2", "やま");
-  invite(app, "i1", "t1", NEWCOMER);
+  inviteStaff(app, "i1", "t1", NEWCOMER);
   const tab = await staffTab(app, NEWCOMER);
   const before = joined(app);
   const page = await tab.get(ACCOUNT);
@@ -89,7 +82,7 @@ test("招待された人は、参加するときに自分の名前を入れる�
   assert.equal(joined(app).length, before.length + 1);
 
   // 名前を入れた人は、次の招待には、そのまま参加できる
-  invite(app, "i2", "t2", NEWCOMER);
+  inviteStaff(app, "i2", "t2", NEWCOMER);
   const next = await tab.get(ACCOUNT);
   assert.equal(next.text.match(/<input id="name"/g)?.length, 1);
   assert.match(next.text, /名前を保存する/);
@@ -100,7 +93,7 @@ test("招待された人は、参加するときに自分の名前を入れる�
 test("招待が 2 つ以上届いている人が、名前の欄で Enter を押しても、名前を保存するだけで、どの施設にも参加しない", async (t) => {
   const { app } = await opened(t);
   addTenant(app, "t2", "やま");
-  invite(app, "i1", "t1", NEWCOMER);
+  inviteStaff(app, "i1", "t1", NEWCOMER);
   const tab = await staffTab(app, NEWCOMER);
   /** 名前の欄のあるフォームの、ボタンの送り先。Enter は、最初のボタンを押したことになる */
   const targets = async () => {
@@ -109,7 +102,7 @@ test("招待が 2 つ以上届いている人が、名前の欄で Enter を押�
     return [...form.matchAll(/<button type="submit" formaction="([^"]*)"/g)].map((m) => m[1]);
   };
   assert.deepEqual(await targets(), ["/staff/invitations/i1/accept"]);
-  invite(app, "i2", "t2", NEWCOMER);
+  inviteStaff(app, "i2", "t2", NEWCOMER);
   assert.deepEqual(await targets(), ["/staff/name", "/staff/invitations/i1/accept", "/staff/invitations/i2/accept"]);
   const before = joined(app);
   assert.equal((await tab.post("/staff/name", { name: "高橋 一" })).location, `${ACCOUNT}?done=named`);
@@ -357,8 +350,11 @@ test("残りが 14 日を切った担当者がいると、代表者と管理者�
   assert.deepEqual(await notice(await staffTab(app, "admin@example.jp")), expected);
   assert.equal(await notice(await staffTab(app, SATO)), undefined, "担当者には、ほかの人の状態を出さない");
   addStaff(app, "s5", "new2@example.jp", "t1", "member");
-  assert.deepEqual(await notice(await after(90)), [
+  const owner = await after(90);
+  assert.deepEqual(await notice(owner), [
     "使い続けるかの確認が要るスタッフがいます：佐藤 次郎（止まっています）。",
     STAFFING,
   ]);
+  await owner.post(`${STAFFING}/members/s2-t1/renew`);
+  assert.equal(await notice(owner), undefined, "続けると消える");
 });

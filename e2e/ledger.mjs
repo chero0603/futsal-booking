@@ -2,7 +2,7 @@
 // 23-ledger.mjs・23-ledger-refresh.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs・23-ledger-copy.mjs が使う
 import assert from "node:assert/strict";
 import { addDays, dateOf } from "../src/domain/jst.ts";
-import { addFacility, fullDate, openCourts } from "./facility.mjs";
+import { addFacility, fullDate, KINDS, openCourts } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 
 export const OWNER = "ledger-owner@example.com";
@@ -17,10 +17,7 @@ openCourts("kawabe", ["A", "B"]);
 // ネットで借りられるのは 2 時間まで。キャンセル料は、3 日前から 50%。学生の料金は、B コートだけ
 db.prepare('UPDATE "facility" SET "maxMinutes" = 120, "courtFees" = ?, "kinds" = ? WHERE "tenantId" = ?').run(
   JSON.stringify([{ unit: "day", before: 3, percent: 50 }]),
-  JSON.stringify([
-    { id: "general", name: "一般", note: "", hidden: false },
-    { id: "student", name: "学生", note: "", hidden: false },
-  ]),
+  JSON.stringify(KINDS),
   "kawabe",
 );
 db.prepare(`UPDATE "courtRate" SET "prices" = json_set("prices", '$.student', json(?)) WHERE "id" = 'kawabe-B'`).run(

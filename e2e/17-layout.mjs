@@ -1,52 +1,57 @@
-// e2e の項目: 画面の枠（共通のメニューの位置、読む画面と広い画面の幅、横のはみ出し、画面の切り替えの動き）。scripts/e2e.mjs が順に読む
+// e2e の項目: 画面の枠（共通のメニューの位置、読む画面と広い画面の幅、横のはみ出し、スタッフの一覧の並び、画面の切り替えの動き）。
+// scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { B, db } from "./harness.mjs";
-import { enterAdminCode, openPasskeyBrowser, registerAdminPasskey, staffLogin } from "./browser.mjs";
-import { Client, UA, step } from "./helpers.mjs";
+import { openAdmin, openPage, STILL, staffLogin } from "./browser.mjs";
+import { addEvent } from "./events.mjs";
+import { addFacility, openCourts } from "./facility.mjs";
+import { Client, UA, step, unexpected } from "./helpers.mjs";
 
 const MEMBER = "layout-member@example.com";
 const STAFF = "layout-staff@example.com";
-const ADMIN = "layout-admin@example.com";
+const HELPER = "layout-helper@example.com";
 const now = new Date().toISOString();
 db.prepare(
   'INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "username") VALUES (?, ?, ?, 1, ?, ?, ?)',
 ).run("layoutMember01", "", MEMBER, now, now, "さぶろう");
-db.prepare('INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?, ?, ?, ?)').run(
+// 途中に空白の無い、いちばん長い名前（30 文字）でも、横にはみ出さない
+addFacility("layout", "MinatoEkimaeIndoorFutsalPark01", [
+  { email: STAFF, role: "owner" },
+  { email: HELPER, role: "external" },
+]);
+openCourts("layout", ["A", "B"]);
+/** イベントの日。人数が足りないので、「今日」にも知らせが出る */
+const day = addDays(dateOf(new Date()), 2);
+const EVENT = addEvent(
   "layout",
-  // 途中に空白の無い、いちばん長い名前（30 文字）でも、横にはみ出さない
-  "MinatoEkimaeIndoorFutsalPark01",
-  "layout",
-  now,
+  "cup",
+  [19, 21].map((hour) => timeOf(day, hour * 60)),
+  {
+    title: "冬のカップ",
+    type: "tournament",
+    courts: ["B"],
+    minimum: 6,
+    prices: { general: { visitor: 24000, member: 24000 } },
+  },
 );
-db.prepare(
-  'INSERT INTO "staffUser" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?, ?, ?, 1, ?, ?)',
-).run("layout-staff", "", STAFF, now, now);
-db.prepare(
-  'INSERT INTO "tenantMember" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?, ?, ?, ?, ?)',
-).run("layout-owner", "layout", "layout-staff", "owner", now);
-db.prepare(
-  'INSERT INTO "adminUser" ("id", "name", "email", "emailVerified", "joinedBefore", "inviteExpiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, 0, 0, ?, ?, ?)',
-).run("layout-admin", ADMIN, ADMIN, new Date(Date.now() + 3600_000).toISOString(), now, now);
 
 const member = new Client(UA.iphone);
 await member.loginByEmail(MEMBER);
 const staff = new Client(UA.windows);
 await staffLogin(staff, STAFF);
+await staff.post("/staff/t/layout/settings/staff/invite", { email: "layout-newcomer@example.com", role: "member" });
+const helper = new Client(UA.windows);
+await staffLogin(helper, HELPER);
 // コードの入力を待っているところ（スタッフでないアドレスでも、同じ画面になる）
 const entering = new Client(UA.windows);
 await entering.post("/staff/login", { email: "layout-nobody@example.com" });
 const browser = await chromium.launch();
-const admin = await openPasskeyBrowser(browser);
-await enterAdminCode(admin.page, ADMIN);
-await registerAdminPasskey(admin.page);
+const admin = await openAdmin(browser, "layout-admin@example.com");
 
-/** client のログイン状態で画面を開くブラウザ */
-async function pageAs(client, options = {}) {
-  const context = await browser.newContext({ locale: "ja-JP", ...options });
-  if (client) await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
-  return context.newPage();
-}
+/** client のログイン状態で開いた画面 */
+const pageAs = (client) => openPage(browser, {}, client);
 const HEIGHT = 780;
 const sized = (page, width) => page.setViewportSize({ width, height: HEIGHT });
 
@@ -86,6 +91,8 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
     assert.ok(last.y + last.height <= (await menu.boundingBox()).y + 1, `${path}: 内容がメニューに隠れない`);
     await page.context().close();
   }
+  // 無い施設の画面
+  assert.deepEqual(unexpected(/status of 404/), []);
 });
 
 await step("読む画面は 560px、広い画面は 1,560px までで、どの幅でも横にはみ出さない", async () => {
@@ -114,6 +121,12 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       most: read,
     },
     { page: await pageAs(staff), paths: ["/staff/t/layout", "/staff/t/layout/customers"], most: wide },
+    {
+      page: await pageAs(helper),
+      paths: ["", "/schedule", `/schedule?date=${day}&view=day`, "/events"].map((path) => `/staff/t/layout${path}`),
+      most: wide,
+    },
+    { page: await pageAs(helper), paths: [`/staff/t/layout/events/${EVENT}`], most: read },
     { page: await pageAs(undefined), paths: ["/", "/area/13", "/area/13108", "/search?q=府中市"], most: wide },
     {
       page: admin.page,
@@ -135,6 +148,29 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
         assert.equal(main, Math.min(width, most), `${path} の幅 ${width}`);
       }
     }
+  // 無い画面
+  assert.deepEqual(unexpected(/status of 404/), []);
+});
+
+await step("スタッフの一覧は、PC では 1 人 1 行で、項目が枠の中に重ならずに並ぶ", async () => {
+  for (const [name, email] of [
+    ["山田 花子", STAFF],
+    ["鈴木 健", HELPER],
+  ])
+    db.prepare('UPDATE "staffUser" SET "name" = ? WHERE "email" = ?').run(name, email);
+  const page = await pageAs(staff);
+  await sized(page, 1240);
+  await page.goto(`${B}/staff/t/layout/settings/staff`);
+  const isRow = await page.locator(".staff li").evaluateAll((rows) =>
+    rows.map((li) => {
+      const frame = li.getBoundingClientRect();
+      const boxes = [...li.children].filter((e) => e.textContent.trim()).map((e) => e.getBoundingClientRect());
+      const isAligned = new Set(boxes.map((box) => Math.round((box.top + box.bottom) / 2))).size === 1;
+      const isApart = boxes.every((box, i) => box.right <= (boxes[i + 1]?.left ?? frame.right));
+      return isAligned && isApart && boxes[0].width > 120 && frame.height < 90;
+    }),
+  );
+  assert.deepEqual(isRow, [true, true]);
 });
 
 await step("画面を移るときはなめらかに切り替わり、動きを減らす設定の人には動かさない", async () => {
@@ -142,7 +178,8 @@ await step("画面を移るときはなめらかに切り替わり、動きを�
     ["no-preference", true],
     ["reduce", false],
   ]) {
-    const page = await pageAs(undefined, { reducedMotion });
+    // 動きの途中で閉じるとブラウザがエラーを出すので（STILL の説明）、openPage で見張らずに開く
+    const page = await (await browser.newContext({ ...STILL, reducedMotion })).newPage();
     await page.addInitScript(() => {
       addEventListener("pagereveal", (event) => (window.moved = Boolean(event.viewTransition)));
     });
