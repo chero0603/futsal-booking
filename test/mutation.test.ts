@@ -152,8 +152,8 @@ const ANALYZE = fileURLToPath(new URL("../kit/analyze-mutation.mjs", import.meta
 const analyze = (dir: string, mode: string, ...args: string[]) =>
   spawnSync("node", [ANALYZE, ...args], { cwd: dir, encoding: "utf8", env: { ...env, FAKE_MODE: mode } });
 
-// origin のモードは、テストが origin の URL から固有名を読む（test/kit-export.test.ts）ことを真似て、計測するコピーの origin が
-// 元のリポジトリの origin（origin.git）でなければ、最初のテスト実行が落ちたものとして失敗する
+// origin のモードは、計測するコピーの origin が元のリポジトリの origin（origin.git）でなければ、最初のテスト実行が落ちたものとして
+// 失敗する
 const FAKE_MUTATION = `import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 console.error(JSON.stringify(process.argv.slice(2)));
