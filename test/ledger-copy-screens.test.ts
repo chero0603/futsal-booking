@@ -247,26 +247,48 @@ test("チーム名を出す予約を複製しても、その人が、後から�
   ]);
 });
 
-test("複製する欄で、電話番号を別の人のものに変えると、チーム名を表に出すかは、その人の予約のとおりになる", async (t) => {
-  const { tab } = await opened(t);
-  const [taro, hanako] = [{ phone: PHONE }, { phone: "0312345678" }];
-  const hidden = await book(tab, GUEST);
-  await press(tab, hidden, "チーム名を出さない");
+test("チーム名を出さない予約の複製は、番号かチーム名がもとのままなら、出さない。どちらも変えたら、その人の前の予約のとおりになる", async (t) => {
+  const { app, tab } = await opened(t);
+  const [taro, hanako, unknown] = [{ phone: PHONE }, { phone: "0312345678" }, { phone: "09099999999" }];
+  const path = await book(tab, GUEST);
+  await press(tab, path, "チーム名を出さない");
   const time = { start: String(h(10)), end: String(h(12)) };
   const shown = await book(tab, { ...hanako, ...time, known: hanako.phone, name: "鈴木 花子", teamName: "はとば" });
-  for (const [path, steps, expected] of [
-    [hidden, [hanako], ["鈴木 花子", "はとば", "出ます"]],
-    [hidden, [{ phone: "" }, hanako], ["鈴木 花子", "はとば", "出ます"]],
-    [hidden, [hanako, taro], ["山田 太郎", GUEST.teamName, "は出ません"]],
-    [hidden, [{ name: "山田 花子" }], ["山田 花子", GUEST.teamName, "は出ません"]],
-    [shown, [taro], ["山田 太郎", GUEST.teamName, "は出ません"]],
-    [shown, [taro, hanako], ["鈴木 花子", "はとば", "出ます"]],
-  ] as const) {
-    let page = await copy(tab, path);
-    for (const step of steps) page = await submit(tab, page, { do: "draft", ...step });
-    const { name, teamName } = customerOf(page);
-    assert.deepEqual([name, teamName, teamHint(page)], expected, JSON.stringify([path === hidden, steps]));
-  }
+  const jiro = { ...unknown, name: "佐藤 次郎" };
+  const same = { teamName: GUEST.teamName };
+  const expect = async (from: string, flows: (readonly [Form[], string])[]) => {
+    for (const [steps, expected] of flows) {
+      let page = await copy(tab, from);
+      for (const step of steps) page = await submit(tab, page, { do: "draft", ...step });
+      const { name, teamName } = customerOf(page);
+      assert.equal(`${name}・${teamName}・${teamHint(page)}`, expected, JSON.stringify(steps));
+    }
+  };
+  await expect(path, [
+    [[{ name: "山田 花子", teamName: "やまだ会" }], "山田 花子・やまだ会・は出ません"],
+    [[hanako], "鈴木 花子・はとば・出ます"],
+    [[hanako, taro], `山田 太郎・${GUEST.teamName}・は出ません`],
+    [[jiro, same], `佐藤 次郎・${GUEST.teamName}・は出ません`],
+    [[jiro, { teamName: "やまだ会" }], "佐藤 次郎・やまだ会・出ます"],
+  ]);
+  await expect(shown, [
+    [[taro], `山田 太郎・${GUEST.teamName}・は出ません`],
+    [[taro, hanako], "鈴木 花子・はとば・出ます"],
+  ]);
+  // 欄を開いた後に、もとの予約が、別のチーム名で出すように変わっても、開いたときの名前は出さない
+  const page = await copy(tab, path);
+  const change = (from: string, to: string, showName: 0 | 1) =>
+    app.db.exec(`UPDATE "booking" SET "teamName" = '${to}', "showName" = ${showName} WHERE "teamName" = '${from}'`);
+  change(GUEST.teamName, "うみかぜ", 1);
+  assert.equal(teamHint(await submit(tab, page, { do: "draft" })), "は出ません");
+  change("うみかぜ", GUEST.teamName, 0);
+  // 退会した人の予約は、だれのものか分からない。同じチーム名を入れ直せば、出さない
+  app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "phone" = '${PHONE}'`);
+  await expect(path, [
+    [[], `・${GUEST.teamName}・は出ません`],
+    [[taro, { name: "山田 太郎", ...same }], `山田 太郎・${GUEST.teamName}・は出ません`],
+    [[taro, { name: "山田 太郎", teamName: "やまだ会" }], "山田 太郎・やまだ会・出ます"],
+  ]);
 });
 
 test("複製する欄で、お客さんを別の人に変えると、もとの人のチーム名とアドレスは、名前と電話番号のどちらを先に直しても残らない。入れ直したものは残る", async (t) => {
@@ -391,14 +413,12 @@ test("休業の「複製する」を押すと、1 週間後の同じ時間・コ
   ]);
 });
 
-test("退会したお客さんの予約を複製すると、名前と連絡先は空のまま開き、入れるまで予約できない。チーム名は、もとの予約で出していなければ、出さない", async (t) => {
+test("退会したお客さんの予約を複製すると、名前と連絡先は空のまま開き、入れるまで予約できない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab, GUEST);
-  await press(tab, path, "チーム名を出さない");
   app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL`);
   const res = await copy(tab, path);
   assert.deepEqual(customerOf(res), { ...COPIED, name: "", phone: "", email: "", found: "" });
-  assert.equal(teamHint(res), "は出ません");
   const refused = await submit(tab, res, { do: "book" });
   assert.deepEqual([refused.status, Object.keys(screen(refused).errors)], [400, ["phone", "name"]]);
   assert.equal(rows(app, "booking").length, 1);

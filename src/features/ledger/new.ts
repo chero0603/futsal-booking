@@ -105,9 +105,9 @@ function refusals(entry: Entry, sent: Values): FieldError[] {
 }
 
 /**
- * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前、filledTeam は、そこから入れたチーム名、hideTeam は、もとの
- * 予約が、お客さんの表にチーム名を出さないものなら、その番号。前に引いた番号（known）のままなら、手で直した値を残す。スタッフが
- * 先に入れた、別の名前（空白の違いは見ない）とチーム名は、変えない（1 つの番号を家族などで使っていると、別の人の予約になる）
+ * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前、filledTeam は、そこから入れたチーム名。前に引いた番号
+ * （known）のままなら、手で直した値を残す。スタッフが先に入れた名前とチーム名は、変えない（1 つの番号を家族などで使っていると、
+ * 別の人の予約になる）
  */
 async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
   const phone = readPhone(sent["phone"]);
@@ -125,53 +125,48 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
     known: phone,
     matched: found?.name ?? "",
     filledTeam: "",
-    hideTeam: "",
   };
-  if (!found || (values["name"] && bareName(values["name"]) !== bareName(found.name))) return values;
-  const { name, teamName, showName } = found;
-  const hideTeam = showName ? "" : phone;
-  return { ...values, name, teamName: values["teamName"] || teamName, filledTeam: teamName, hideTeam };
+  if (!found || (values["name"] && values["name"] !== found.name)) return values;
+  const { name, teamName } = found;
+  return { ...values, name, teamName: values["teamName"] || teamName, filledTeam: teamName };
 }
 
 /**
- * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。hideTeam は、電話番号が
- * もとのままのときだけ合わせる（もとが、出すように変わっても、開いたときの名前は出さないまま）。filledEmail は、もとから入れた
- * アドレスで、手で直していなければ、もとの人（電話番号と名前が同じ）のときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの
- * 人のものになり、知らせも届く）
+ * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。hideTeam は、もとが、お客さんの
+ * 表にチーム名を出さない予約なら "from"（出すように変わっても、開いたときの名前は出さないまま）。電話番号もチーム名も変えたら、別の人の
+ * 予約なので、もとには合わせない。filledEmail は、もとから入れたアドレスで、手で直していなければ、もとの人（電話番号と名前が同じ）の
+ * ときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの人のものになり、知らせも届く）
  */
 async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
   const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
-  if (!own) return values;
+  if (!own) return { ...values, hideTeam: "" };
+  const isSame = (id: "name" | "teamName") => bareName(values[id] ?? "") === bareName(own[id]);
   const isSamePhone = values["phone"] === own.phone;
-  const isOwner = isSamePhone && bareName(values["name"] ?? "") === bareName(own.name);
-  const email = (isOwner && own.email) || "";
+  const email = (isSamePhone && isSame("name") && own.email) || "";
+  const isHidden = sent["hideTeam"] === "from" || !own.showName;
   return {
     ...values,
     ...(sent["email"] === sent["filledEmail"] ? { email, filledEmail: email } : {}),
-    // 退会した人の予約には、番号が無い
-    ...(isSamePhone && !own.showName ? { hideTeam: own.phone || "1" } : {}),
+    hideTeam: isHidden && (isSamePhone || isSame("teamName")) ? "from" : "",
   };
 }
 
 /**
  * お客さんを引き、料金を計算し直して、欄の値にする。listed は、毎週の日ごとの料金。member と registered は、欄ではなく、その人の
- * メンバーの期限と、登録してあるアドレス（いつも引き直すので、送られた値は使わない）。hideTeam は、その人のいちばん新しい予約も見て
- * 決め、一度付いたら、別の番号に変えるまで残す（名前だけを直すと、もとの人のチーム名が欄に残る。番号を消して、同じものを入れ直した
- * ときも同じ）
+ * メンバーの期限と、登録してあるアドレス。hideTeam は、その人の前の予約が、お客さんの表にチーム名を出さないものなら "1"（どれも、
+ * いつも引き直すので、送られた値は使わない。欄をどの順に直しても、同じになる）
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
   const values = await copied(c, o, sent, await named(c, o, sent));
   const { data: customer } = customerForm.safeParse(values);
   const { customers } = c.var.store;
-  const { known: phone = "", name = "" } = values;
   const [known, isHidden] = await Promise.all([
     customer && customers.match(o.tenant.id, customer),
-    phone && (sent["hideTeam"] === phone || customers.hidesTeam(o.tenant.id, phone, name)),
+    customer && customers.hidesTeam(o.tenant.id, customer),
   ]);
-  const member = known?.memberUntil ?? null;
-  const hidden = isHidden ? { hideTeam: phone } : {};
-  const found = { ...values, ...hidden, member: member ?? "", registered: known?.email ?? "" };
-  const { values: filled } = priced(entry, found, member);
+  const hideTeam = values["hideTeam"] || (isHidden ? "1" : "");
+  const found = { ...values, hideTeam, member: known?.memberUntil ?? "", registered: known?.email ?? "" };
+  const { values: filled } = priced(entry, found, known?.memberUntil ?? null);
   const weekly = entry.weeks > 1 ? weeklySlots(entry.court, entry.days, askedOf(filled)) : [];
   return { ...filled, listed: weekly.map(({ price }) => price ?? "").join() };
 }
@@ -186,7 +181,7 @@ function foundText({ known, matched, name, member }: Values, date: string) {
   return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様が登録されています。`;
 }
 
-/** お客さんの表に、チーム名を出すか。電話番号の人か、複製した予約が、出さないものなら（hideTeam）、施設の設定によらず、出さない */
+/** お客さんの表に、チーム名を出すか。もとの予約か、前の予約で出していなければ（hideTeam）、施設の設定によらず、出さない */
 const showsTeam = (o: OpenedFacility, { hideTeam }: Values) => o.facility.showTeam && !hideTeam;
 
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */

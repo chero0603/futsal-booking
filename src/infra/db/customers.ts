@@ -154,43 +154,46 @@ async function changeCustomer(
 }
 
 /**
- * 電話番号と名前（空白を除く）が同じ人の、いちばん新しい予約が、お客さんの表にチーム名を出さないものか。電話で予約した人が、ネットの
- * 予約で出さないと決めると、別の行に入るので、同じ番号と名前の行をすべて見る。同時に入った毎週の予約は、1 回でも出さなければ、出さない
+ * 電話番号かアドレスが v と同じ人の、前の予約が、お客さんの表にチーム名を出さないものか。前の予約は、人（お客さんの行）ごとに、チーム名の
+ * あるもののうち、いちばん新しいもの（v と同じチーム名のものがあれば、その中で。同時に入る毎週の予約は、1 回でも出さなければ、それ）。
+ * 何人かいれば、名前かチーム名が v と同じ人（いなければ、全員）のうち、1 人でも出していなければ、出さない
  */
-async function hidesTeam(db: D1Database, tenantId: string, phone: string, name: string) {
-  const last = await one(
+async function hidesTeam(db: D1Database, tenantId: string, v: Customer & { teamName: string }) {
+  const before = await one(
     db
       .prepare(
-        `SELECT "showName" FROM "booking" WHERE "customerId" IN (
-           SELECT "id" FROM "customer" WHERE "tenantId" = ? AND "phone" = ? AND replace("name", ' ', '') = ?
-         ) ORDER BY "createdAt" DESC, "showName" LIMIT 1`,
+        `SELECT b."showName" FROM "customer" p JOIN "booking" b ON b."id" = (
+           SELECT "id" FROM "booking" WHERE "customerId" = p."id" AND "tenantId" = p."tenantId" AND "teamName" <> ''
+           ORDER BY replace("teamName", ' ', '') = ?5 DESC, "createdAt" DESC, "showName" LIMIT 1)
+         WHERE +p."tenantId" = ?1 AND (p."email" = ?2 OR p."phone" = ?3)
+         ORDER BY (replace(p."name", ' ', '') = ?4 OR replace(b."teamName", ' ', '') = ?5) DESC, b."showName" LIMIT 1`,
       )
-      .bind(tenantId, phone, bareName(name)),
+      .bind(tenantId, v.email, v.phone, bareName(v.name), bareName(v.teamName)),
     z.object({ showName: flag }),
   );
-  return last?.showName === false;
+  return before?.showName === false;
 }
 
 export const customerStore = (db: D1Database) => ({
   /**
-   * 電話番号が同じお客さんの名前と、その予約のチーム名と、それを表に出すか。何人かいれば、いちばん新しく予約したか、登録された人。
-   * ネットで名乗っただけの番号は打ち間違いかもしれないので、スタッフが聞いた人を先にする。毎週の予約は同時に入るので、チーム名を
-   * 出さない回があれば、それを引く。アドレスは返さない（台帳にそのまま入ると、予約がアドレスの持ち主のものになる）
+   * 電話番号が同じお客さんの名前と、その予約のチーム名。何人かいれば、いちばん新しく予約したか、登録された人。ネットで名乗った
+   * だけの番号は打ち間違いかもしれないので、スタッフが聞いた人を先にする。アドレスは返さない（台帳にそのまま入ると、予約が
+   * アドレスの持ち主のものになる）
    */
   latest: (tenantId: string, phone: string) =>
     one(
       db
         .prepare(
-          `SELECT p."name", coalesce(b."teamName", '') AS "teamName", coalesce(b."showName", 1) AS "showName"
-           FROM "customer" p LEFT JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
+          `SELECT p."name", coalesce(b."teamName", '') AS "teamName" FROM "customer" p
+           LEFT JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
            WHERE p."tenantId" = ? AND p."phone" = ?
-           ORDER BY p."byStaff" DESC, coalesce(b."createdAt", p."createdAt") DESC, p."id", b."showName", b."id" LIMIT 1`,
+           ORDER BY p."byStaff" DESC, coalesce(b."createdAt", p."createdAt") DESC, p."id", b."id" LIMIT 1`,
         )
         .bind(tenantId, phone),
-      z.object({ name: z.string(), teamName: z.string(), showName: flag }),
+      z.object({ name: z.string(), teamName: z.string() }),
     ),
 
-  hidesTeam: (tenantId: string, phone: string, name: string) => hidesTeam(db, tenantId, phone, name),
+  hidesTeam: (tenantId: string, v: Customer & { teamName: string }) => hidesTeam(db, tenantId, v),
 
   /** v の人が予約すると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */
   match: (tenantId: string, v: Customer) =>
