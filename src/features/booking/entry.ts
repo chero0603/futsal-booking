@@ -115,7 +115,8 @@ entry.post(
     const { price } = offer;
     const fees = facility.eventFees;
     const people = countsText(event, facility.kinds, counts);
-    const place = { facility: facility.name, phone: facility.phone, event: `${event.name}（${people}）` };
+    const what = { event: event.name, entered: `${event.name}（${people}）` };
+    const place = { facility: facility.name, phone: facility.phone, ...what };
     const id = await c.var.store.entries.add(
       facility.tenantId,
       { event, customer: { userId, email, ...v.data }, counts, price, fees },

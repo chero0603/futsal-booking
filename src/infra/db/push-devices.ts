@@ -17,4 +17,12 @@ export const pushDeviceStore = (db: D1Database) => ({
   remove: async (sessionId: string) => {
     await db.prepare('DELETE FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).run();
   },
+
+  /** もう届かないスマホを、だれの設定からも外す */
+  forget: async (tokens: string[]) => {
+    await db
+      .prepare('DELETE FROM "pushDevice" WHERE "token" IN (SELECT "value" FROM json_each(?))')
+      .bind(JSON.stringify(tokens))
+      .run();
+  },
 });

@@ -6,10 +6,11 @@ import type { EmailOTPOptions } from "better-auth/plugins/email-otp";
 import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
 import { CODE_LENGTH } from "../domain/fields.ts";
-import { type Mail, otpMail } from "../domain/mail.ts";
+import { otpMail } from "../domain/mail.ts";
 import type { Logger } from "./log.ts";
-import { sendCodeMail, sendMail } from "./mail.ts";
+import { sendCodeMail } from "./mail.ts";
 import { notificationQueue, pendingMailSender } from "./notification-outbox.ts";
+import { senderOf } from "./sender.ts";
 
 export type AuthBindings = Pick<Bindings, "DB" | "config" | "secrets">;
 
@@ -44,11 +45,11 @@ export function mailQueues(
   executionCtx: Pick<ExecutionContext, "waitUntil">,
   log: Logger,
 ) {
-  const send = (mail: Mail) => sendMail(config, secrets, mail, connect);
+  const sender = senderOf(config, secrets);
   const later = (task: Promise<unknown>) => executionCtx.waitUntil(task);
   return {
-    queueMail: notificationQueue(DB, send, later, log),
-    sendQueuedMails: pendingMailSender(DB, send, later, log),
+    queueMail: notificationQueue(DB, sender, later, log),
+    sendQueuedMails: pendingMailSender(DB, sender, later, log),
   };
 }
 

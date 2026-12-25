@@ -1,18 +1,21 @@
 // e2e の項目: アプリ（User-Agent に FutsalApp/<版> が付く）で開いた、お客さんの画面。共通のメニューと、使えないログイン方法が出ず、メールの
 // 確認コードだけで、会員登録・ログイン・本人確認・登録なしの予約ができ、通知を受け取るかを選べる。scripts/e2e.mjs が順に読む。画面の細かい
-// 場合分けと、アプリと名乗っても守りが変わらないことは test/app-screens.test.ts・push-device-screens.test.ts
+// 場合分けと、アプリと名乗っても守りが変わらないことは test/app-screens.test.ts・push-device-screens.test.ts、どのお知らせを通知するかは
+// test/push-db.test.ts
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
 import { pushReply } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
 import { addEvent } from "./events.mjs";
-import { addFacility, fits, fullDate, openCourts, PHONE, press, textOf } from "./facility.mjs";
+import { addFacility, filled, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
 
-addFacility("takibi", "たきびフットサル");
+const STAFF = "takibi-staff@example.com";
+addFacility("takibi", "たきびフットサル", [{ email: STAFF, role: "member" }]);
 openCourts("takibi", ["A", "B"]);
 /** 予約する日（あさって）の、19〜21 時の枠と、それを確かめて確定する画面 */
 const day = addDays(dateOf(new Date()), 2);
@@ -295,6 +298,36 @@ await step("アプリのマイページで、このスマホの通知をやめ�
   await member.getByRole("button", { name: "通知を受け取るのをやめる" }).waitFor();
   assert.equal(phones().length, 1);
 });
+
+/** 会員のスマホへの通知。e2e では、外に送る代わりに、ログに 1 行ずつ出る（PUSH_TRANSPORT=console）。遅れて出る分も待つ */
+async function pushesSince(mark) {
+  await sleep(500);
+  return [...log.slice(mark).matchAll(/^\[push\] (.*)$/gm)].map(([, message]) => JSON.parse(message));
+}
+
+await step(
+  "施設が予約を直すと、会員のスマホにも、1 回だけ通知する。本人が取り消したときは、メールだけで知らせる",
+  async () => {
+    const { id } = one(`SELECT "id" FROM "booking" WHERE "tenantId" = 'takibi' ORDER BY "createdAt" DESC LIMIT 1`);
+    const mailed = (subject, mark) => waitMail((m) => m.to === LINE && m.subject.endsWith(subject), mark);
+    const { page: desk } = await openAs(browser, STAFF, WIDE);
+    await desk.goto(`${B}/staff/t/takibi/bookings/${id}/edit`);
+    await desk.selectOption("#start", String(13 * 60));
+    await filled(desk, "#end", String(15 * 60));
+    let mark = log.length;
+    await press(desk, "保存する");
+    await mailed("】予約の内容が変わりました", mark);
+    const body = `たきびフットサル・Aコート\n${day.slice(0, 4)}年${fullDate(day)} 13:00〜15:00`;
+    assert.deepEqual(await pushesSince(mark), [{ title: "予約の内容が変わりました", body, path: "/reservations" }]);
+
+    mark = log.length;
+    await member.goto(`${B}/reservations/${id}/cancel`);
+    await press(member, "取り消しを確定する");
+    await arrive(member, "/reservations?done=canceled", "予約の一覧");
+    await mailed("】予約を取り消しました", mark);
+    assert.deepEqual(await pushesSince(mark), []);
+  },
+);
 
 await step(
   "アプリのマイページでログアウトすると、そのタブにログイン画面が出る。予約の一覧で、この端末での確認を終えても同じ",

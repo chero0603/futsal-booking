@@ -42,7 +42,7 @@ const SES = {
   SES_SECRET_ACCESS_KEY: "ses-secret-value",
 };
 
-test("必須の項目だけなら、送信方法・LINE・Google・Turnstile を使わずに動く", () => {
+test("必須の項目だけなら、送信方法・スマホの通知・LINE・Google・Turnstile を使わずに動く", () => {
   const b = load({});
   assert.equal(b.DB, DB);
   assert.deepEqual(b.config, {
@@ -53,6 +53,7 @@ test("必須の項目だけなら、送信方法・LINE・Google・Turnstile を
     privacyUrl: undefined,
     supportUrl: undefined,
     mail: { transport: "off" },
+    push: "off",
     turnstileSiteKey: undefined,
     providers: { line: false, google: false },
   });
@@ -98,6 +99,15 @@ test("BASE_URL が localhost のときだけ、LAN のアドレスで来たリ�
   const prod = load(consoleEnv, "http://192.168.1.10:8787/login");
   assert.equal(prod.config.baseUrl, PROD, "本番の BASE_URL は、リクエストの宛先で変わらない");
   assert.equal(prod.config.mail.transport, "off");
+});
+
+test("スマホの通知を外に送るのは、PUSH_TRANSPORT が expo のときだけ。console（ログに出すだけ）は、BASE_URL が localhost のときだけ使う", () => {
+  const push = (PUSH_TRANSPORT: string, BASE_URL: string) => load({ PUSH_TRANSPORT, BASE_URL }).config.push;
+  const LOCAL = "http://localhost:8787";
+  assert.deepEqual([push("expo", PROD), push("expo", LOCAL)], ["expo", "expo"]);
+  assert.equal(push("console", LOCAL), "console");
+  for (const BASE_URL of [PROD, "http://192.168.1.10:8787"]) assert.equal(push("console", BASE_URL), "off", BASE_URL);
+  for (const unknown of ["", "fcm"]) assert.equal(push(unknown, PROD), "off", unknown);
 });
 
 test("SES は、送信元・リージョン・鍵の 2 つがそろったときだけ使う", () => {

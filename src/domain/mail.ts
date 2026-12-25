@@ -1,10 +1,12 @@
 // メールの文面（送信は src/infra/mail.ts）
 import type { AppConfig } from "../config.ts";
 import { ADMIN_INVITE_DAYS } from "./admin.ts";
+import type { PushMessage } from "./push.ts";
 import { TENANT_INVITE_DAYS, TENANT_ROLES, type TenantRole } from "./tenant.ts";
 import { otherLoginsPhrase } from "./member.ts";
 
-export type Mail = { to: string; subject: string; text: string };
+/** push は、宛先の会員のスマホに、通知でも知らせる内容（付けるのは、予約のメールの一部だけ。booking-mail.ts） */
+export type Mail = { to: string; subject: string; text: string; push?: PushMessage };
 export type MemberChange = "お客様情報" | "公開プロフィール" | "メールアドレス" | "ログイン方法" | "パスキー";
 
 /** 件名の頭にサービス名を、本文の終わりに決まった文を付ける */
