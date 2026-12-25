@@ -441,7 +441,7 @@ test("確認コードの Cookie: 10 分で切れ、メールアドレスの形�
   assert.equal((await tab.get("/login/email/code")).status, 200);
   for (const value of [await seal(app.bindings.secrets.authSecret, "otp_email", "not-an-email"), "x", ""]) {
     tab.cookies.set("otp_email", value);
-    assert.equal((await tab.get("/login/email/code")).location, "/login", value);
+    assert.equal((await tab.get("/login/email/code")).location, "/mypage", value);
   }
 });
 

@@ -8,4 +8,5 @@
   - 版で載ったパッケージ（`"<名前>@<版>"`。`esbuild` など）の版が変わるなら、`allowScripts` の版も合っているか（合わなければ止める指摘）
   - 名前で載ったパッケージ（`"workerd": true`）は、版が変わっても `allowScripts` を直さない（Dependabot の PR では、`/pr-merge` の手順で人の承認を求める）
   - `package-lock.json` で `hasInstallScript` を持つパッケージが新しく入っていないか
+- **アプリ（`app/`）**: Dependabot の対象ではない。Expo の SDK が決める版の組み合わせがあるので、`app/` で `npx expo install --fix` を使って、まとめて上げる
 - **実行環境**: `@types/node` のメジャー版が `.nvmrc` と同じか（違えば止める指摘）。`wrangler`・`workerd` と `wrangler.jsonc` の `compatibility_date`・`compatibility_flags` が合うか

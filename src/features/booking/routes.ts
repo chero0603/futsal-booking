@@ -201,7 +201,7 @@ booking.get(
       mailed: who.email !== null,
       reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
-      after: afterBooking(booked, new Date()),
+      after: afterBooking(c, booked, new Date()),
       phone: facility.phone,
       list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),

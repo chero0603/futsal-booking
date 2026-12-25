@@ -50,6 +50,8 @@ const isPage = ({ headers, location }: Res) =>
 /** 画面の上に、左上の名前か、共通のメニューがあるか */
 const hasFrame = ({ text }: Res) => /<header|class="(brand|menu)"/.test(text);
 const scripts = ({ text }: Res) => names(text, /<script src="([^"]+)"/g);
+/** アプリへの知らせのスクリプト */
+const TELL = "/assets/app.js";
 
 /** 施設「うみ」の予約を会員 u1 が共有しているところと、お客さんの画面のすべての、開けるアドレス */
 async function everyScreen(t: TestContext) {
@@ -87,7 +89,12 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
       assert.deepEqual([res.app.status, res.app.location], [res.browser.status, res.browser.location], url);
       if (!isPage(res.app)) continue;
       assert.deepEqual([hasFrame(res.browser), hasFrame(res.app)], [true, false], url);
-      if (res.app.status === 200) opened.add(url);
+      if (res.app.status !== 200) continue;
+      opened.add(url);
+      // 開いた画面をアプリに知らせるスクリプト（src/client/app.client.js）だけが、増える
+      assert.deepEqual(scripts(res.app).slice(0, 1), [TELL], url);
+      assert.ok(!scripts(res.browser).includes(TELL), url);
+      assert.match(res.app.headers.get("content-security-policy") ?? "", /; script-src 'self'/, url);
     }
   };
   // コードの入力を待っている人（現在地も送った）、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
@@ -99,6 +106,37 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
     [`${eventPage(eventId)}/wait`, "/login/email", "/reauth/cancel", "/reauth/done", "/signup/verify"],
     "開けないのは、空きのあるイベントのキャンセル待ち、ほかの画面へ移すだけのもの、LINE・Google での会員登録の途中の画面だけ",
   );
+});
+
+test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、施設をさがす画面へ移る", async (t) => {
+  const { tab } = await signedIn(t);
+  /** ボタンのある画面 from からログアウトした先（ブラウザ、アプリ） */
+  const logout = async (from: string) => {
+    tab.headers.set("referer", from);
+    const { browser, app } = await both(tab, () => tab.post("/logout"));
+    return [browser.location, app.location];
+  };
+  const site = "http://localhost:8787";
+  assert.deepEqual(await logout(`${site}/mypage?done=customer`), ["/", "/mypage"]);
+  assert.equal((await tab.get("/mypage")).location, "/login");
+  // 保存を断られた画面は、アドレスが送り先のまま
+  for (const path of ["/mypage/customer", "/mypage/public-profile"])
+    assert.deepEqual(await logout(site + path), ["/", "/mypage"], path);
+  assert.deepEqual(await logout(`${site}/reservations?view=past`), ["/", "/reservations"]);
+  assert.equal((await tab.get("/reservations")).location, "/login?next=%2Freservations");
+  for (const from of [`${site}/`, `${site}/f/umi/book?court=A`, `${site}/mypages`, "https://evil.example/", "x"])
+    assert.deepEqual(await logout(from), ["/", "/"], from);
+  // 行き先は、いつもこのサイトの中
+  assert.deepEqual(await logout("https://evil.example/mypage"), ["/", "/mypage"]);
+  tab.headers.delete("referer");
+  assert.equal((await tab.post("/logout")).location, "/");
+});
+
+test("フォームを送った後の画面は、アプリに知らせない（アドレスだけでは、開き直せないため）", async (t) => {
+  const tab = inApp(startApp(t).browser());
+  const page = await tab.post("/login/email", { email: "x" });
+  assert.equal(page.status, 400);
+  assert.ok(!scripts(page).includes(TELL));
 });
 
 test("アプリでは、無いページ・断った送信・思わぬ失敗の画面にも、左上の名前を出さない。ブラウザでは、名前だけを出す", async (t) => {
@@ -196,7 +234,12 @@ test("アプリと名乗っても、Turnstile（設定したとき）での確�
   const page = await tab.get("/login");
   assert.match(page.text, /<div class="cf-turnstile" data-sitekey="site-key"/);
   const site = "https://challenges.cloudflare.com";
-  assert.deepEqual(scripts(page), ["/assets/field-rules.js", "/assets/form.js", `${site}/turnstile/v0/api.js`]);
+  assert.deepEqual(scripts(page), [
+    "/assets/app.js",
+    "/assets/field-rules.js",
+    "/assets/form.js",
+    `${site}/turnstile/v0/api.js`,
+  ]);
   const csp = page.headers.get("content-security-policy") ?? "";
   assert.ok(csp.endsWith(`; script-src 'self' ${site}; frame-src ${site}; connect-src ${site}`), csp);
   const refused = screen(await tab.post("/login/email", { email: TARO }));
@@ -216,7 +259,7 @@ test("アプリのログイン画面には、メールアドレスの欄だけ�
     assert.doesNotMatch(plain(page.text), /LINEで|Googleで|顔・指紋|パスキー|または|次の方法/, path);
     assert.match(plain(page.text), /LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。/);
     // 使わないパスキーのスクリプトと、その通信は許さない
-    assert.deepEqual(scripts(page), ["/assets/field-rules.js", "/assets/form.js"]);
+    assert.deepEqual(scripts(page), ["/assets/app.js", "/assets/field-rules.js", "/assets/form.js"]);
     assert.match(page.headers.get("content-security-policy") ?? "", /; script-src 'self'$/);
   }
   // 入力に誤りがあったときも同じ
@@ -242,7 +285,7 @@ test("アプリの本人確認には、ほかの方法を登録した会員に�
   const page = await tab.get("/reauth");
   assert.deepEqual(screen(page).actions, [`/reauth/email メール（${TARO}）にコードを送る`]);
   assert.doesNotMatch(page.text, /LINE|Google|顔・指紋|パスキー/);
-  assert.deepEqual(scripts(page), []);
+  assert.deepEqual(scripts(page), ["/assets/app.js"]);
   await tab.post("/reauth/email");
   assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
   assert.equal((await tab.get("/reauth/done")).location, "/email/change");
@@ -297,6 +340,40 @@ test("アプリで開いた「メールアドレスが使えなくなった方�
     change,
   ]);
   for (const page of [app, browser]) assert.deepEqual(screen(page).links, ["/login ログイン画面へ"]);
+});
+
+test("アプリの「カレンダーに追加」では、ファイルの代わりに、このスマホのカレンダーを選べる。登録なしの予約と、共有のリンクでも同じ", async (t) => {
+  const app = umi(t);
+  const guest = app.browser();
+  await signIn(app, guest, "jiro@example.jp");
+  const done = await book(guest);
+  app.db.exec(`UPDATE "booking" SET "shareKey" = '0123456789abcdef0123'`);
+  const choices = ({ text }: Res) => {
+    const menu = /<details class="calendar".*?<\/details>/s.exec(text)?.[0] ?? assert.fail("カレンダーの選択肢が無い");
+    const asks = names(menu, /data-app="([^"]*)"/g).map((ask): unknown => JSON.parse(ask.replaceAll("&quot;", '"')));
+    return [...names(menu, /<li>(.*?)<\/li>/gs).map(plain), ...asks];
+  };
+  for (const [tab, path] of [
+    [guest, done],
+    [guest, "/reservations"],
+    [app.browser(), "/r/0123456789abcdef0123"],
+  ] as const) {
+    const res = await both(tab, () => tab.get(path));
+    assert.deepEqual(choices(res.browser), [
+      "Google カレンダー",
+      "カレンダーのファイル（.ics） iPhone や Outlook など",
+    ]);
+    // 名前・連絡先・料金・受付番号と、予約の番号は、渡さない
+    const event = {
+      type: "calendar",
+      title: "フットサル うみ・Aコート",
+      place: "うみ",
+      note: "コート：Aコート",
+      startAt: "2026-12-25T10:00:00.000Z",
+      endAt: "2026-12-25T12:00:00.000Z",
+    };
+    assert.deepEqual(choices(res.app), ["Google カレンダー", "このスマホのカレンダー", event], path);
+  }
 });
 
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {

@@ -66,6 +66,15 @@ export const calendarFile = ({ id, title, place, note, startAt, endAt }: Calenda
     .map((line) => `${folded(line)}\r\n`)
     .join("");
 
+/** アプリが、スマホのカレンダーに入れる予定（受け取るのは app/src/bridge.ts） */
+export const phoneEvent = ({ title, place, note, startAt, endAt }: CalendarEvent) => ({
+  title,
+  place,
+  note,
+  startAt,
+  endAt,
+});
+
 /** Google カレンダーの、予定を登録する画面のリンク */
 export const googleCalendarUrl = ({ title, place, note, startAt, endAt }: CalendarEvent) =>
   `https://calendar.google.com/calendar/render?${new URLSearchParams({

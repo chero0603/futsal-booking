@@ -1,0 +1,9 @@
+# Expo が作るもの（android/ と ios/ は、npx expo prebuild で作り直せる）
+/.expo/
+/android/
+/ios/
+expo-env.d.ts
+
+# つなぎ先（自分の PC のアドレスなど）と、人が用意する設定（docs/app.md）
+/.env*
+/google-services.json

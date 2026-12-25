@@ -46,7 +46,8 @@ const loginCodePage = (c: C, email: string, state?: CodeState) => {
 
 emailLogin.get("/login/email/code", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
-  if (!email) return toLogin(c);
+  // ほかのタブで本人を確かめ終わっていれば、次の画面をそのまま使える。まだなら、その画面が、ログイン画面へ戻す
+  if (!email) return c.redirect(nextOf(c) ?? "/mypage");
   return loginCodePage(c, email);
 });
 

@@ -1,6 +1,6 @@
 name: cross-platform
 
-# Mac でも開発の仕組み（npm ci・npm run check）が動くかを、週 1 回と手動のときだけ確かめる（#120）。
+# Mac でも開発の仕組み（依存の導入・npm run check）が動くかを、週 1 回と手動のときだけ確かめる（#120）。
 # GitHub Actions は、非公開のリポジトリでは macOS を 10 倍で数えるので、既定ブランチ への push では動かさない（#85）。
 # ci とは別のワークフローにする（/issue-run は ci の 既定ブランチの最新の結果で着手を止めるので、ここが落ちても着手は止めない）
 on:
@@ -35,5 +35,5 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
+      - run: node kit/run.mjs ciInstall
       - run: npm run check

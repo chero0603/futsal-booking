@@ -55,20 +55,18 @@ export function lockfileProblems(lock: unknown): string[] {
   });
 }
 
-/** 依存のファイル（kit.config.json の dependencyFiles）ごとの SHA-256 */
+/** 依存のファイル（kit.config.json の dependencyFiles）と、npm が入れたものの一覧の、SHA-256 */
 export type InstallHashes = Record<string, string>;
 
 /**
- * npm ci が要るか。入れてある依存（前に入れたときの依存のファイルの SHA-256。kit/npm-install.mjs が node_modules/ に
- * 控える）が今のものと違うとき、控えが無いとき、npm 自身の検査（npm ls --all）が失敗したときに入れ直す。
- * ブランチの差分では、main から取り込んだ依存の更新や、ほかのブランチで入れた node_modules が残っていることが分からない。
- * package.json だけを変えて lockfile を更新し忘れたときは、npm ci が「合っていない」で止めるので、マージの前に分かる
+ * npm ci が要るか。前に入れたときの控え（kit/npm-install.mjs が node_modules/ に置く）が、今のものと違うときと、無いときに
+ * 入れ直す。ブランチの差分では、main から取り込んだ依存の更新や、ほかのブランチで入れた node_modules が残っていることが
+ * 分からない。package.json だけを変えて lockfile を更新し忘れたときは、npm ci が「合っていない」で止めるので、マージの前に分かる
  */
-export function needsCleanInstall(s: { current: InstallHashes; installed: InstallHashes | null; treeOk: boolean }) {
-  if (!s.treeOk || s.installed === null) return true;
-  const installed = s.installed;
-  const files = new Set([...Object.keys(s.current), ...Object.keys(installed)]);
-  return [...files].some((f) => s.current[f] !== installed[f]);
+export function needsCleanInstall(current: InstallHashes, installed: InstallHashes | null) {
+  if (installed === null) return true;
+  const files = new Set([...Object.keys(current), ...Object.keys(installed)]);
+  return [...files].some((f) => current[f] !== installed[f]);
 }
 
 /** npm の動かし方（kit/npm-install.mjs は本物の npm を動かす） */

@@ -13,7 +13,8 @@ export const AFTER_CSS = `
 .after .calendar:last-child ul{left:auto;right:0}
 .calendar li{display:block;padding:0;border:0}
 .calendar li+li{border-top:1px solid var(--line)}
-.calendar a{display:grid;align-content:center;min-height:var(--tap);padding:var(--s2) var(--s4);font-size:var(--t2);line-height:1.4;text-decoration:none}
+.calendar li>*{display:grid;align-content:center;min-height:var(--tap);padding:var(--s2) var(--s4);font-size:var(--t2);line-height:1.4;text-decoration:none}
+.calendar button{border:0;background:none;color:inherit;font-family:inherit;cursor:pointer}
 .calendar small{font-size:var(--t1);color:var(--sub)}
 .share-link{padding:var(--s3);border:1px solid var(--edge);border-radius:var(--round);background:var(--ground);overflow-wrap:anywhere}
 .again{display:flex;align-items:center;gap:var(--s3);max-width:var(--read);margin:var(--s4) 0;padding:var(--s2) var(--s2) var(--s2) var(--s3);border:2px solid var(--ink);border-radius:var(--round);background:var(--paper);font-size:var(--t2);line-height:1.5}

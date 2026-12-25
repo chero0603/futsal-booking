@@ -20,8 +20,17 @@ const BOOK = `/f/takibi/book?${slot("A")}`;
 const [NEWCOMER, LINE, GUEST] = ["newcomer", "line", "guest"].map((name) => `takibi-${name}@example.com`);
 
 const browser = await chromium.launch();
+/** 画面からアプリへの知らせ */
+const told = [];
 /** アプリの中の画面 */
-const open = () => openPage(browser, { ...PHONE, userAgent: UA.app });
+async function open() {
+  const page = await openPage(browser, { ...PHONE, userAgent: UA.app });
+  await page.exposeFunction("tellApp", (message) => told.push(JSON.parse(message)));
+  await page.addInitScript(() => {
+    globalThis.ReactNativeWebView = { postMessage: globalThis.tellApp };
+  });
+  return page;
+}
 /** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
 async function bare(page) {
   assert.equal(await page.locator("header, .brand, .menu").count(), 0, page.url());
@@ -136,6 +145,70 @@ await step("アプリでも、会員登録をせずに、メールの確認コ�
   assert.equal(await guest.locator(".rows > li").count(), 1);
 });
 
+await step(
+  "予約した後の画面から、スマホのカレンダーと共有の画面に、アプリを通して渡せる。リンクを受け取った人も同じ",
+  async () => {
+    const WHEN = `${day.slice(0, 4)}年${fullDate(day)} 19:00〜21:00`;
+    const event = {
+      type: "calendar",
+      title: "フットサル たきびフットサル・Aコート",
+      place: "たきびフットサル",
+      note: "コート：Aコート",
+      startAt: timeOf(day, 1140).toISOString(),
+      endAt: timeOf(day, 1260).toISOString(),
+    };
+    const asked = () => told.filter(({ type }) => type === "calendar" || type === "share");
+    const addToCalendar = async (page) => {
+      await page.locator("summary", { hasText: "カレンダー" }).tap();
+      assert.equal(await page.getByRole("link", { name: "カレンダーのファイル" }).count(), 0);
+      await fits(page);
+      await press(page, "このスマホのカレンダー");
+    };
+    told.length = 0;
+    await addToCalendar(guest);
+    await press(guest, "チームに共有");
+    const link = await guest.locator(".share-link").innerText();
+    await press(guest, "共有する");
+    assert.deepEqual(asked(), [event, { type: "share", text: `${WHEN} たきびフットサル・Aコート\n${link}` }]);
+    const friend = await open();
+    await friend.goto(link);
+    told.length = 0;
+    await addToCalendar(friend);
+    assert.deepEqual(asked(), [event]);
+  },
+);
+
+await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
+  const page = await open();
+  await page.goto(`${B}/login`);
+  await arrive(page, "/login", "ログイン・会員登録");
+  told.length = 0;
+  await page.fill("#email", "takibi");
+  await page.locator("#email").blur();
+  await press(page, "コードを送る");
+  await page.locator("[data-error-summary]").waitFor();
+  await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
+  await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
+  assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
+});
+
+await step(
+  "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",
+  async () => {
+    const page = await open();
+    await page.goto(`${B}/f/takibi?date=${day}`);
+    await page.locator(`a[href*="date=${day}"][href*="start="]`).first().tap();
+    const next = page.getByRole("link", { name: "この内容で進む" });
+    await next.waitFor();
+    assert.match(page.url(), new RegExp(`date=${day}&start=\\d+`));
+    assert.deepEqual(told.at(-1), { type: "opened", url: page.url() });
+    await page.goBack();
+    await next.waitFor({ state: "hidden" });
+    assert.doesNotMatch(page.url(), /start=/);
+    assert.deepEqual(told.at(-1), { type: "opened", url: page.url() });
+  },
+);
+
 await step("お客さんのどの画面も、アプリでは、左上の名前と共通のメニューが無く、横にはみ出さない", async () => {
   // 予約の共有と、店頭の QR の合い言葉
   const key = "0123456789abcdef0123";
@@ -160,5 +233,17 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
   // 開けない画面
   assert.deepEqual(unexpected(/status of 404/), []);
 });
+
+await step(
+  "アプリのマイページでログアウトすると、そのタブにログイン画面が出る。予約の一覧で、この端末での確認を終えても同じ",
+  async () => {
+    await member.goto(`${B}/mypage`);
+    await press(member, "ログアウト");
+    await arrive(member, "/login", "ログイン・会員登録");
+    await guest.goto(`${B}/reservations`);
+    await press(guest, "この端末での確認を終える");
+    await arrive(guest, "/login?next=%2Freservations", "予約した方の確認");
+  },
+);
 
 await browser.close();

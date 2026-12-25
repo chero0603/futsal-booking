@@ -1,7 +1,7 @@
 {
   "project": { "owner": "chero0603", "number": 5 },
   "commands": {
-    "ciInstall": "npm ci",
+    "ciInstall": "npm ci && npm ci --prefix app",
     "decisions": "node kit/analyze-mutation.mjs --all",
     "install": "node kit/npm-install.mjs",
     "fast": "npm run -s check:fast",
@@ -9,10 +9,11 @@
     "test": "npm test",
     "secrets": "npm run -s check:secrets"
   },
-  "dependencyFiles": ["package.json", "package-lock.json"],
+  "dependencyFiles": ["package.json", "package-lock.json", "app/package.json", "app/package-lock.json"],
   "nodeVersionFile": ".nvmrc",
   "securityReviewPaths": [
     "src/",
+    "app/",
     "migrations/",
     "wrangler.jsonc",
     "AGENTS.md",
@@ -41,7 +42,7 @@
     "command": "node kit/node/mutate.mjs --plugin ./scripts/decision-runner.mjs"
   },
   "regressionTests": [
-    { "paths": ["test/"], "extensions": [".test.ts"], "command": "node --test" },
+    { "paths": ["test/", "app/test/"], "extensions": [".test.ts"], "command": "node --test" },
     {
       "paths": ["e2e/"],
       "extensions": [".mjs"],
@@ -69,7 +70,7 @@
     "shared": ["README.md", "PORTING.md", "docs"]
   },
   "bypass": {
-    "extensions": [".ts", ".js", ".mjs", ".cjs"],
+    "extensions": [".ts", ".tsx", ".js", ".mjs", ".cjs"],
     "patterns": [
       { "pattern": "\\b(?:oxlint|eslint)-(?:disable|enable)\\b", "why": "lint の抑止コメント" },
       { "pattern": "\\bbiome-ignore\\b", "why": "整形の抑止コメント" },

@@ -2,16 +2,20 @@
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
 
-/** 「カレンダーに追加」で選ぶもの */
-type Calendar = { google: string; file: string };
+/** 「カレンダーに追加」で選ぶもの。file は、カレンダーのファイルの URL。アプリの中では、代わりに、スマホのカレンダーに入れる予定 */
+type Calendar = { google: string; own: { file: string } | { event: object } };
 /** 共有の画面。team はコートの予約、friends はイベント */
 type Share = { path: string; to: "team" | "friends" };
 /** どちらも、できなければ null */
 export type AfterBooking = { share: Share | null; calendar: Calendar | null };
 
-const choices = ({ google, file }: Calendar) => html`<ul>
+const choices = ({ google, own }: Calendar) => html`<ul>
 <li><a href="${google}">Google カレンダー</a></li>
-<li><a href="${file}">カレンダーのファイル（.ics）<small>iPhone や Outlook など</small></a></li>
+<li>${
+  "file" in own
+    ? html`<a href="${own.file}">カレンダーのファイル（.ics）<small>iPhone や Outlook など</small></a>`
+    : html`<button type="button" data-app="${JSON.stringify({ type: "calendar", ...own.event })}">このスマホのカレンダー</button>`
+}</li>
 </ul>`;
 
 /** 「カレンダーに追加」。押すと、どのカレンダーに入れるかを選べる */
