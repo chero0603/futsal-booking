@@ -6,13 +6,14 @@ export type CalendarEvent = { title: string; place: string; note: string; startA
 
 /**
  * opened: 画面が開いた（url は、開き直すときのアドレス）。sent: 予約・取り消し・ログインなどのフォームを送った。share: スマホの共有の
- * 画面を開く。calendar: スマホのカレンダーに入れる
+ * 画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む
  */
 export type Message =
   | { type: "opened"; url: string }
   | { type: "sent" }
   | { type: "share"; text: string }
-  | { type: "calendar"; event: CalendarEvent };
+  | { type: "calendar"; event: CalendarEvent }
+  | { type: "scan" };
 
 /** 読む前の値。中身は、まだ分からない */
 type Raw = Partial<Record<"type" | "url" | "text" | keyof CalendarEvent, unknown>>;
@@ -23,6 +24,7 @@ export function readMessage(data: string, from: string, server: string): Message
   const raw = parse(data);
   switch (raw.type) {
     case "sent":
+    case "scan":
       return { type: raw.type };
     case "opened":
       if (!isText(raw.url) || !isInside(raw.url, server)) return null;

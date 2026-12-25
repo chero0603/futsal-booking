@@ -59,6 +59,8 @@ ${w.facility}・${w.page ? html`<a href="${w.page}">${w.what}</a>` : w.what}<br>
 export const listBody = (v: {
   guest: { email: string; change: string } | null;
   notice: string | null;
+  /** 店頭の QR を読むボタンを出すか（アプリの中だけ。押すと、アプリがカメラを開く） */
+  canScan: boolean;
   tabs: { href: string; label: string; current: boolean }[];
   waits: Wait[];
   rows: Row[];
@@ -68,6 +70,7 @@ export const listBody = (v: {
 <h1>予約の一覧</h1>
 ${v.guest ? html`<p class="hint">${v.guest.email} の予約です。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
 ${alert(v.notice, "info")}
+${v.canScan ? html`<div class="stack"><button type="button" class="btn" data-app='{"type":"scan"}'>店頭の QR で受付</button></div>` : ""}
 <nav class="tabs" aria-label="いつの予約か">${v.tabs.map(
   (tab) => html`<a href="${tab.href}"${tab.current ? html` aria-current="page"` : ""}>${tab.label}</a>`,
 )}</nav>
