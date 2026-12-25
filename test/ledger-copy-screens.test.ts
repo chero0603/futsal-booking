@@ -60,6 +60,8 @@ const customerOf = (res: Res) => {
 };
 const headOf = (res: Res) => /<h2>([^<]*)<\/h2>/.exec(panelOf(res.text))?.[1];
 const isClosing = (res: Res) => res.text.includes("<details open><summary>休業にする</summary>");
+/** チーム名の欄の説明が、お客さんの表に出すと言っているか */
+const teamHint = (res: Res) => /お客さんのスケジュール表に(出ます|は出ません)。/.exec(res.text)?.[1];
 
 /** 金曜の 10〜12 時（over で変える）を休業にして、その画面のパスを返す */
 async function close(tab: Tab, over: Form = {}) {
@@ -209,11 +211,10 @@ test("お客さんの表にチーム名を出さない予約を複製しても�
   /** path を date に複製したときの、チーム名の欄の説明と、お客さんの表に出るもの */
   const shown = async (date: string) => {
     const draft = await submit(tab, await copy(tab, path, [date, 19, 21]), { do: "draft" });
-    const hint = /スケジュール表に(出ます|は出ません)。/.exec(draft.text)?.[1];
     await submit(tab, draft, { do: "book" });
     const { text } = await app.browser().get("/f/umi?view=week");
     const [, day = ""] = new RegExp(`id="d-${date}"(.*?)(?:id="d-|</main>)`, "s").exec(text) ?? [];
-    return [hint, names(day, /class="taken [^"]*"><span class="unseen">[^<]*<\/span>([^<]*)</g)];
+    return [teamHint(draft), names(day, /class="taken [^"]*"><span class="unseen">[^<]*<\/span>([^<]*)</g)];
   };
   assert.deepEqual(await shown("2026-12-26"), ["出ます", [GUEST.teamName]]);
   await tab.post(`${path}/team-name`, { show: "" });
@@ -221,6 +222,28 @@ test("お客さんの表にチーム名を出さない予約を複製しても�
   await tab.post(`${path}/team-name`, { show: "1" });
   app.db.exec('UPDATE "facility" SET "showTeam" = 0');
   assert.deepEqual(await shown("2026-12-28"), ["は出ません", ["予約済み"]]);
+});
+
+test("複製する欄で、電話番号を別の人のものに変えると、チーム名を表に出すかは、その人の予約のとおりになる", async (t) => {
+  const { tab } = await opened(t);
+  const [taro, hanako] = [{ phone: PHONE }, { phone: "0312345678" }];
+  const hidden = await book(tab, GUEST);
+  await press(tab, hidden, "チーム名を出さない");
+  const time = { start: String(h(10)), end: String(h(12)) };
+  const shown = await book(tab, { ...hanako, ...time, known: hanako.phone, name: "鈴木 花子", teamName: "はとば" });
+  for (const [path, steps, expected] of [
+    [hidden, [hanako], ["鈴木 花子", "はとば", "出ます"]],
+    [hidden, [{ phone: "" }, hanako], ["鈴木 花子", "はとば", "出ます"]],
+    [hidden, [hanako, taro], ["山田 太郎", GUEST.teamName, "は出ません"]],
+    [hidden, [{ name: "山田 花子" }], ["山田 花子", GUEST.teamName, "は出ません"]],
+    [shown, [taro], ["山田 太郎", GUEST.teamName, "は出ません"]],
+    [shown, [taro, hanako], ["鈴木 花子", "はとば", "出ます"]],
+  ] as const) {
+    let page = await copy(tab, path);
+    for (const step of steps) page = await submit(tab, page, { do: "draft", ...step });
+    const { name, teamName } = customerOf(page);
+    assert.deepEqual([name, teamName, teamHint(page)], expected, JSON.stringify([path === hidden, steps]));
+  }
 });
 
 test("複製する欄で、お客さんを別の人に変えると、もとの人のチーム名とアドレスは、名前と電話番号のどちらを先に直しても残らない。入れ直したものは残る", async (t) => {
@@ -281,7 +304,9 @@ test("複製する欄を開いた後に、もとのお客さんのアドレス�
 
   const checked = await submit(tab, res, { do: "book" });
   assert.deepEqual([checked.status, customerOf(checked)], [200, { ...COPIED, email }], "確かめてもらう");
-  assert.match(panelOf(checked.text), /お客さんのスケジュール表には出ません。/);
+  assert.equal(teamHint(checked), "は出ません");
+  const renamed = await submit(tab, res, { do: "draft", name: "山田 花子" });
+  assert.deepEqual([customerOf(renamed).teamName, teamHint(renamed)], [GUEST.teamName, "は出ません"]);
   await submit(tab, checked, { do: "book" });
   await app.settle();
   assert.equal(app.mails().at(-1)?.to, email);

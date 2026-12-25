@@ -133,20 +133,25 @@ test("アドレスを聞いていないお客さんは、電話番号と名前�
   );
 });
 
-test("電話番号から、その番号のいちばん新しい予約の、名前とチーム名を引ける。アドレスは返さない", async () => {
+test("電話番号から、その番号のいちばん新しい予約の、名前とチーム名と、それを表に出すかを引ける。アドレスは返さない", async () => {
   const { bookings, customers } = facilityDb();
   const at = (start: number, minute: number) => ({
     v: span(h(start), h(start + 1)),
     now: new Date(Date.UTC(2026, 11, 23, 0, minute)),
   });
-  const add = async (when: ReturnType<typeof at>, customer: typeof MAIL | typeof TARO, teamName: string) =>
-    bookings.add("t1", booking({ ...when.v, customer, teamName }), log(), noMail, when.now);
+  const add = async (
+    when: ReturnType<typeof at>,
+    customer: typeof MAIL | typeof TARO,
+    teamName: string,
+    showName = true,
+  ) => bookings.add("t1", booking({ ...when.v, customer, teamName, showName }), log(), noMail, when.now);
   assert.equal(await customers.latest("t1", TARO.phone), null);
   await add(at(15, 1), MAIL, "みなと");
-  await add(at(10, 2), { ...TARO, name: "山田 花子" }, "はとば");
-  assert.deepEqual(await customers.latest("t1", TARO.phone), { name: "山田 花子", teamName: "はとば" });
+  const hidden = { name: "山田 花子", teamName: "はとば", showName: false };
+  await add(at(10, 2), { ...TARO, name: hidden.name }, hidden.teamName, false);
+  assert.deepEqual(await customers.latest("t1", TARO.phone), hidden);
   await add(at(12, 3), MAIL, "");
-  assert.deepEqual(await customers.latest("t1", TARO.phone), { name: "山田 太郎", teamName: "" });
+  assert.deepEqual(await customers.latest("t1", TARO.phone), { name: "山田 太郎", teamName: "", showName: true });
   assert.equal(await customers.latest("t2", TARO.phone), null, "ほかの施設のお客さん");
   assert.equal(await customers.latest("t1", "0900000000"), null);
 });

@@ -155,21 +155,26 @@ async function changeCustomer(
 
 export const customerStore = (db: D1Database) => ({
   /**
-   * 電話番号が同じお客さんの名前と、その予約のチーム名。何人かいれば、いちばん新しく予約したか、登録された人。ネットで名乗った
-   * だけの番号は打ち間違いかもしれないので、スタッフが聞いた人を先にする。アドレスは返さない（台帳にそのまま入ると、予約が
-   * アドレスの持ち主のものになる）
+   * 電話番号が同じお客さんの名前と、その予約のチーム名と、それを表に出すか。何人かいれば、いちばん新しく予約したか、登録された人。
+   * ネットで名乗っただけの番号は打ち間違いかもしれないので、スタッフが聞いた人を先にする。毎週の予約は同時に入るので、チーム名を
+   * 出さない回があれば、それを引く。同じ名前（空白によらない）の人の、いちばん新しい予約が出さないものなら、出さない（電話で
+   * 予約した人が、後からネットで出さないと決めると、別の行に入る）。アドレスは返さない（台帳にそのまま入ると、予約がアドレスの
+   * 持ち主のものになる）
    */
   latest: (tenantId: string, phone: string) =>
     one(
       db
         .prepare(
-          `SELECT p."name", coalesce(b."teamName", '') AS "teamName" FROM "customer" p
-           LEFT JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
+          `SELECT p."name", coalesce(b."teamName", '') AS "teamName",
+             coalesce(b."showName", 1) AND coalesce(first_value(b."showName") OVER (
+               PARTITION BY replace(p."name", ' ', '') ORDER BY b."createdAt" DESC, b."showName"
+             ), 1) AS "showName"
+           FROM "customer" p LEFT JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
            WHERE p."tenantId" = ? AND p."phone" = ?
-           ORDER BY p."byStaff" DESC, coalesce(b."createdAt", p."createdAt") DESC, p."id", b."id" LIMIT 1`,
+           ORDER BY p."byStaff" DESC, coalesce(b."createdAt", p."createdAt") DESC, p."id", b."showName", b."id" LIMIT 1`,
         )
         .bind(tenantId, phone),
-      z.object({ name: z.string(), teamName: z.string() }),
+      z.object({ name: z.string(), teamName: z.string(), showName: flag }),
     ),
 
   /** v の人が予約すると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */

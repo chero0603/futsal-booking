@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CustomerContent } from "../src/domain/customer.ts";
 import type { Booker, Customer } from "../src/infra/db/customers.ts";
-import { booked, booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { booked, booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
 
 const NOW = new Date("2026-12-23T05:30:00.000Z");
 const UNTIL = "2027-03-31";
@@ -32,10 +32,10 @@ const enter = (
     new Date(NOW.getTime() + at * 60_000),
   );
 /** at 分後に、お客さんがネットで、start 時から 1 時間の予約を入れる */
-const reserve = ({ bookings }: Db, start: number, customer: Customer & Booker, at = 0) =>
+const reserve = ({ bookings }: Db, start: number, customer: Customer & Booker, at = 0, showName = true) =>
   bookings.reserve(
     "t1",
-    { ...booking(span(h(start), h(start + 1))), customer },
+    { ...booking({ ...span(h(start), h(start + 1)), showName }), customer },
     { actor: { type: "guest", id: "", device: "" } },
     noMail,
     new Date(NOW.getTime() + at * 60_000),
@@ -126,13 +126,13 @@ test("電話番号から名前を引くと、予約がまだ無い、登録し�
   const latest = () => db.customers.latest("t1", TARO.phone);
   assert.equal(await latest(), null);
   await added(db);
-  assert.deepEqual(await latest(), { name: TARO.name, teamName: "" });
+  assert.deepEqual(await latest(), { name: TARO.name, teamName: "", showName: true });
   await enter(db, 10, { ...TARO, name: "山田 花子", email: null }, { teamName: "はとば" }, 1);
-  assert.deepEqual(await latest(), { name: "山田 花子", teamName: "はとば" });
+  assert.deepEqual(await latest(), { name: "山田 花子", teamName: "はとば", showName: true });
   await added(db, { name: "山田 次郎", email: "jiro@example.jp" }, 2);
-  assert.deepEqual(await latest(), { name: "山田 次郎", teamName: "" });
+  assert.deepEqual(await latest(), { name: "山田 次郎", teamName: "", showName: true });
   await enter(db, 11, MEMBER, { teamName: "みなと" }, 3);
-  assert.deepEqual(await latest(), { name: TARO.name, teamName: "みなと" });
+  assert.deepEqual(await latest(), { name: TARO.name, teamName: "みなと", showName: true });
   assert.equal(await db.customers.latest("t2", TARO.phone), null, "ほかの施設");
 });
 
@@ -153,6 +153,37 @@ test("電話番号から名前を引くときは、スタッフが登録した�
   const hanako = (await db.customers.registered("t1", { ...MEMBER, ...web("hanako") })) ?? assert.fail();
   assert.equal(await db.customers.change("t1", hanako, { ...hanako, name: "山田 花子" }, STAFF), true);
   assert.equal(await latest(), "山田 花子");
+});
+
+test("電話番号から引くチーム名は、もとの予約か、同じ番号で同じ名前の人のいちばん新しい予約が出さないものなら、出さない", async () => {
+  const db = facilityDb();
+  // 電話で聞いた人が先なので、もとの予約は、いつも、この毎週の予約
+  const source = { name: TARO.name, teamName: "みなと", showName: true };
+  const weekly = booking({ customer: { ...TARO, email: null }, teamName: source.teamName });
+  const times = ["2026-12-25", "2027-01-01", "2027-01-08"].map((date) => time(span(h(9), h(10), date)));
+  await db.bookings.add("t1", { ...weekly, times }, log(), noMail, NOW);
+  const ids = db.rows("booking", "id").flat().map(String);
+  const latest = () => db.customers.latest("t1", TARO.phone);
+  assert.deepEqual(await latest(), source);
+  let start = 9;
+  for (const [at, name, showName, expected] of [
+    [1, "山田 花子", false, true],
+    [2, "山田太郎", false, false],
+    [3, "山田 花子", true, false],
+    [4, "山田 太郎", true, true],
+    // 同時に入った予約は、1 つでも出さなければ、出さない
+    [4, "山田 太郎", false, false],
+    [5, "山田 太郎", true, true],
+  ] as const) {
+    const email = name === "山田 花子" ? "hanako@example.jp" : EMAIL;
+    await reserve(db, ++start, { name, phone: TARO.phone, email, userId: null }, at, showName);
+    assert.deepEqual(await latest(), { ...source, showName: expected }, `${at} 分後の ${name}`);
+  }
+  for (const id of ids) {
+    await db.bookings.showName("t1", id, false);
+    assert.deepEqual(await latest(), { ...source, showName: false }, "もとの予約のうち、1 回だけ出さない");
+    await db.bookings.showName("t1", id, true);
+  }
 });
 
 test("お客さんは、名前・電話番号・メールアドレスの一部で探せる。予約の数と、いちばん新しい予約のチーム名とメモも分かる", async () => {
