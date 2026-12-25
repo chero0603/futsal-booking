@@ -1,7 +1,7 @@
 // 検査の定義が 1 つであること: 手元の通しの確かめ（npm test）と、PR・main の CI（.github/workflows/ci.yml が
 // kit.config.json の commands で動かす）が、同じ package.json の scripts と e2e を呼ぶ
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
@@ -95,4 +95,18 @@ test("PR の decisions は、commands.decisions の変異の計測を、上限 2
   assert.match(ci, /if: github.event_name == 'pull_request'/);
   assert.match(ci, /name: Measure decisions\s+run: node kit\/run\.mjs decisions\s+timeout-minutes: 2/);
   assert.equal(commands["decisions"], "node kit/analyze-mutation.mjs --all");
+});
+
+test("定期（schedule）でも手動でも、既定ブランチをシェルの環境変数として渡す", () => {
+  // schedule の github.event には repository が無い。schedule は既定ブランチで動くので、そのときは ref_name を使う
+  for (const name of readdirSync(new URL("../.github/workflows/", import.meta.url))) {
+    const workflow = read(`.github/workflows/${name}`);
+    if (!/^\s+schedule:/m.test(workflow)) continue;
+    for (const line of workflow.split("\n").filter((l) => l.includes("github.event.repository.default_branch")))
+      assert.ok(line.includes("github.event.repository.default_branch || github.ref_name"), `${name}: ${line.trim()}`);
+  }
+  assert.match(
+    read(".github/workflows/cross-platform.yml"),
+    /Set origin HEAD\s+shell: bash\s+env:\s+PRIMARY: \$\{\{ github\.event\.repository\.default_branch \|\| github\.ref_name \}\}\s+run: git remote set-head origin "\$PRIMARY"/,
+  );
 });

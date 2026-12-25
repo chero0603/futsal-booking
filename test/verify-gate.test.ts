@@ -1,7 +1,8 @@
 // npm の依存の判定（kit/npm.ts）と、セキュリティの審査が要るかの判定（kit/gate.ts。kit/review-input.mjs が使う）
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { parseKitConfig } from "../kit/config.ts";
 import { securityReviewFiles } from "../kit/gate.ts";
 import { lockfileProblems, needsCleanInstall } from "../kit/npm.ts";
 
@@ -37,6 +38,43 @@ test("変えたファイルが securityReviewPaths（/ で終わるものはデ�
   assert.deepEqual(securityReviewFiles(["README.md", "docs/rules.md", "srcx/a.ts", "wrangler.jsonc.bak"], paths), []);
   // kit.config.json（この一覧そのもの）を変えた PR は、一覧に書いてなくても見る（一覧からパスを消す変更を見逃さない）
   assert.deepEqual(securityReviewFiles(["kit.config.json"], []), ["kit.config.json"]);
+});
+
+test("このリポジトリでは、AI エージェントへの指示とガードを変えた PR は、セキュリティの審査も行う", () => {
+  const root = new URL("../", import.meta.url);
+  const parsed = parseKitConfig(JSON.parse(readFileSync(new URL("kit.config.json", root), "utf8")));
+  assert.ok("config" in parsed, JSON.stringify(parsed));
+  const guards = [
+    "AGENTS.md",
+    ".agents/skills/issue-run/SKILL.md",
+    ".agents/skills/issue-loop/parallel.md",
+    ".agents/skills/pr-merge/SKILL.md",
+    ".claude/agents/reviewer.md",
+    ".claude/agents/security-reviewer.md",
+    ".claude/hooks/merge-gate.mjs",
+    ".claude/hooks/private-files.mjs",
+    ".claude/rules/src.md",
+    ".claude/settings.json",
+    ".codex/hooks.json",
+    ".githooks/pre-commit",
+    ".githooks/pre-push",
+    ".github/rulesets/main.json",
+    ".github/workflows/ci.yml",
+    ".github/pull_request_template.md",
+    "docs/dev-process.md",
+    "kit/codex-review.mjs",
+    "kit/merge.mjs",
+    "kit/npm-install.mjs",
+    "kit/node/mutate.mjs",
+    ".npmrc",
+    ".oxlintrc.json",
+    "biome.json",
+    "knip.json",
+    "tsconfig.json",
+    ".gitignore",
+  ];
+  for (const file of guards) assert.ok(existsSync(new URL(file, root)), `${file} が無い（名前を変えたら、ここも直す）`);
+  assert.deepEqual(securityReviewFiles(guards, parsed.config.securityReviewPaths), guards);
 });
 
 const R = "https://registry.npmjs.org";

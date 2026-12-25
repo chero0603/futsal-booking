@@ -460,7 +460,7 @@ test("先頭の / はいくつあっても取る。名前の途中の : と ! �
   ]);
 });
 
-test("両方ある移植先でも origin の既定が master ならそこから開始し、判定不能・矛盾なら停止する", (t) => {
+test("main と master の両方があっても origin の既定が master ならそこから開始し、判定不能・矛盾なら停止する", (t) => {
   const { base, origin, main, worktree, cleanup } = repoWithWorktree();
   t.after(cleanup);
   publish(main, "HEAD:refs/heads/master");
@@ -483,7 +483,7 @@ test("両方ある移植先でも origin の既定が master ならそこから�
   assert.equal(input.status, 0, input.stderr);
 });
 
-test("master だけの移植先は作業開始から後始末まで master を使う", (t) => {
+test("master だけのリポジトリは作業開始から後始末まで master を使う", (t) => {
   const { base, origin, main, worktree, cleanup } = repoWithWorktree();
   t.after(cleanup);
   publish(main, "HEAD:refs/heads/master");

@@ -2,6 +2,7 @@
 // 作業者で、逐次（1 本ずつ）と並列（3 本まで）の両方を最後まで回し、承認済み（着手できる）の Issue だけを、着手できる順に、一度ずつ
 // 任せるかを確かめる。着手できるかの判定は kit/project-status.mjs --ready と同じ kit/project.ts を使う
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { nextAssignments } from "../kit/issue-loop.ts";
 import { projectIssues, readyIssues } from "../kit/project.ts";
@@ -97,4 +98,9 @@ test("作業中のものと一度任せたものは除き、空きの本数だ�
   assert.deepEqual(nextAssignments([4, 2, 9, 7], { running: [4, 2, 9], assigned: [] }, 3), []);
   assert.deepEqual(nextAssignments([4, 2, 9, 7], { running: [4], assigned: [] }, 3), [2, 9]);
   assert.deepEqual(nextAssignments([4, 4, 2], { running: [], assigned: [] }, 3), [4, 2]);
+});
+
+test("/issue-loop の本体の SKILL.md には、並列の手順（parallel.md）だけで使う道具の名前が無い（ほかの名前は kit/check-docs.mjs が止める）", () => {
+  const skill = readFileSync(new URL("../.agents/skills/issue-loop/SKILL.md", import.meta.url), "utf8");
+  for (const word of ["isolation", "SendMessage", "orca orchestration"]) assert.ok(!skill.includes(word), word);
 });

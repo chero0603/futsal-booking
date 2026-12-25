@@ -1,4 +1,4 @@
-// Node のプリセットの、飛ばしたテストの検査（node:test の reporter）。飛ばした（skip）・やり残しにした（todo）テストが 1 つでも
+// 飛ばしたテストの検査（node:test の reporter）。飛ばした（skip）・やり残しにした（todo）テストが 1 つでも
 // あれば、ファイルと行を出して失敗させる。ソースの文字列ではなく実行結果で見るので、書き方に依らない。
 // 検査（kit.config.json の commands.check）の node --test に、ふだんの reporter と並べて付ける:
 //   --test-reporter=dot --test-reporter-destination=stdout

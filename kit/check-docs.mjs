@@ -28,7 +28,7 @@ const SHARED_FILE_LIMIT = 20000;
 
 // パスとして確かめる語: git が管理しているファイルの直下のディレクトリで始まるものと、ディレクトリの付かないファイル名
 // （手元にだけあるディレクトリ（ビルドの出力など）は数えない。手元と CI で結果が変わらないように）。
-// git がまだ何も管理していない（書き出した直後のリポジトリなど）ときは、ディレクトリで始まる語を確かめない
+// git がまだ何も管理していないときは、ディレクトリで始まる語を確かめない
 const TOP_DIRS = [
   ...new Set(
     execFileSync("git", ["ls-files"], { encoding: "utf8" })
@@ -125,7 +125,7 @@ const frontmatter = (file) => {
   const head = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
   return Object.fromEntries(head.split("\n").map((l) => /^([\w-]+):\s*(.*)$/.exec(l)?.slice(1) ?? []));
 };
-// スキルとエージェントのディレクトリは、選んだプリセットによっては無い（検査だけの書き出し先など）
+// スキルとエージェントのディレクトリが無いリポジトリでも動く（テストが作る一時的なものなど）
 const entries = (dir) => (existsSync(dir) ? readdirSync(dir) : []);
 const named = [
   ...entries(".agents/skills").map((d) => [join(".agents/skills", d, "SKILL.md"), d]),

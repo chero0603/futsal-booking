@@ -1,4 +1,4 @@
-// Node のプリセットの、ミューテーションテスト（kit/node/mutate.mjs）の判定。テストのファイルごとに通った変異の数え方、変異ごとの
+// ミューテーションテスト（kit/node/mutate.mjs）の判定。テストのファイルごとに通った変異の数え方、変異ごとの
 // テストの流し方、時間切れの当て直し。Stryker とテストの実行は、mutate.mjs と kit/node/stryker-runner.mjs が行う
 
 /**

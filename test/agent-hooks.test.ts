@@ -266,7 +266,7 @@ test("シェルから秘密の値のファイルを読むコマンドは止め�
     assert.equal(shell(command), null, command);
 });
 
-test("名前の途中までの拒否の規則（.env.* だけの移植先など）は、シェルから読むときも続きが何でも止める（#404）", (t) => {
+test("名前の途中までの拒否の規則（.env.* だけのときなど）は、シェルから読むときも続きが何でも止める（#404）", (t) => {
   const project = mkdtempSync(join(tmpdir(), "merge-gate-rules-"));
   t.after(() => rmSync(project, { recursive: true, force: true }));
   mkdirSync(join(project, ".claude/hooks"), { recursive: true });

@@ -15,8 +15,7 @@ const base = "b".repeat(40);
 const merged = "c".repeat(40);
 
 test("拒否設定に前方ワイルドカードを置かない", () => {
-  for (const path of [".claude/settings.json", "kit/settings.core.json"])
-    assert.doesNotMatch(readFileSync(join(root, path), "utf8"), /"Bash\(\*/);
+  assert.doesNotMatch(readFileSync(join(root, ".claude/settings.json"), "utf8"), /"Bash\(\*/);
 });
 
 test("AI のフックは直接マージ・合格の手書き・本番操作を止め、共通コマンドは通す", { concurrency: true }, (t) => {
@@ -41,7 +40,12 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "gh api repos/o/r/statuses/" + head,
     "git push origin HEAD:main",
     "git push origin HEAD:master",
+    "git push origin HEAD:refs/heads/master",
+    "git push --force origin x",
     "git commit --no-verify",
+    "git commit --no-verify -m x",
+    "git commit -q -F - --no-verify",
+    "git commit -q -n -F -",
     "npm run deploy",
     "npm run dev",
     "npm run dev -- x",
@@ -148,6 +152,8 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
   for (const cmd of [
     "node kit/merge.mjs 9 " + head,
     "git status",
+    "git commit -q -F -",
+    "git commit -m '説明 --no-verify' | head -n 5",
     "gh pr view 9 --json mergeable,mergeCommit",
     "gh pr list --search merge",
     "git commit -F - <<'END'\nwrangler dev\nwrangler d1 delete\nEND",
