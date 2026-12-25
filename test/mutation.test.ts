@@ -315,7 +315,10 @@ test("再審査は前回からの差分だけを渡す", (t) => {
   commit(dir, { "kit/gate.ts": "export const a = 10;\nexport const b = 2;\nexport const c = 30;\n" });
   const noted = join(base, "pr-9-blocking.md");
   writeFileSync(noted, "## 止める指摘\n\n- kit/gate.ts:1 生き残った変異\n");
-  const r = reviewInput(dir, ["9", reviewed, noted]);
+  const comments = [
+    { author: { login: "reviewer" }, body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}` },
+  ];
+  const r = reviewInput(dir, ["9", reviewed, noted], { comments });
   assert.equal(r.status, 0, r.stderr);
   assert.match(readFileSync(join(dir, ".git", "agent-review", "pr-9-delta.diff"), "utf8"), /c = 30/);
 });
@@ -547,7 +550,15 @@ test("2 回目の記録は、前の回に審査したコミットからの修正
   writeFileSync(noted, "- docs/a.md:1 完了条件の説明が無い\n");
   const comment = (...lines: string[]) => ({ author: { login: "reviewer" }, body: lines.join("\n") });
   const first = (...lines: string[]) =>
-    comment("## 審査の結果（1 回目）", "要件 不合格", "正しさ 合格", "セキュリティ 合格 pr-9.diff 2件", ...lines);
+    comment(
+      "## 審査の結果（1 回目）",
+      "要件 不合格",
+      "正しさ 合格",
+      "正しさ根拠 kit/gate.ts:1",
+      "セキュリティ 合格 pr-9.diff 2件",
+      "セキュリティ根拠 kit/gate.ts:1",
+      ...lines,
+    );
   const bound = first(`審査したコミット ${reviewed}`);
   /** 2 回目の審査の入力を作り、要件だけを審査し直した結果を記録する */
   const second = (previous: object) => {
@@ -567,9 +578,9 @@ test("2 回目の記録は、前の回に審査したコミットからの修正
   };
 
   commit(dir, { "docs/a.md": "2 回目\n" });
-  const unbound = second(first());
-  assert.ok(!unbound.posted, "どのコミットを審査したか分からなければ、引き継がない");
-  assert.match(unbound.stderr, /セキュリティの合格を引き継げません/);
+  const unbound = reviewInput(dir, ["9", reviewed, noted], { comments: [first()] });
+  assert.equal(unbound.status, 1, "どのコミットを審査したか分からなければ、2 回目を始めない");
+  assert.match(unbound.stderr, /審査したコミットの行がありません/);
   const carried = second(bound);
   assert.ok(carried.posted, carried.stderr);
 
@@ -591,8 +602,14 @@ test("名前に日本語や空白を含むファイルも、置いたディレ�
   assert.match(reviewInput(dir, ["9"]).stderr, /セキュリティの審査: 要る（.*kit\/新しい 関門\.ts/);
   const noted = join(base, "pr-9-blocking.md");
   writeFileSync(noted, "なし\n");
+  const comments = [
+    {
+      author: { login: "reviewer" },
+      body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}`,
+    },
+  ];
   assert.match(
-    reviewInput(dir, ["9", reviewed, noted]).stderr,
+    reviewInput(dir, ["9", reviewed, noted], { comments }).stderr,
     /やり直す（合格した審査が見ていない変更: kit\/新しい 関門\.ts）/,
   );
 });

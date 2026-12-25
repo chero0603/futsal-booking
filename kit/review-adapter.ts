@@ -39,28 +39,52 @@ export const reviewsBefore = (bodies: string[], round: number): string[] =>
     { length: Math.max(0, round - 1) },
     (_, i) => bodies.filter((body) => roundOf(body) === round - 1 - i).at(-1) ?? "",
   );
-/** 役が実際に審査して合格した回のコメント。previous（reviewsBefore）を、合格の引き継ぎが続く間だけさかのぼる。無ければ null */
-export function passedReview(role: string, number: string, previous: string[]): string | null {
+/** あるコミットの、審査の対象の差分（PR の全体）。files は差分の見出しの数、changed は変更ファイル */
+type Scope = { files: number; changed: string[]; lineExists: (file: string, line: number) => boolean };
+
+/** 役の判定の行と、その次の根拠の行を、審査した差分と照合する。正しければ null */
+function roleProblem(role: string, number: string, [result, evidence = ""]: string[], scope: Scope): string | null {
+  const target = role === "セキュリティ" ? ` pr-${number}.diff ${scope.files}件` : "";
+  if (result !== `${role} 合格${target}`) return `${role}の合格または対象を確認できません`;
+  const prefix = `${role}根拠 `;
+  const match = evidence.startsWith(prefix) ? /^(.+):([1-9]\d*)$/.exec(evidence.slice(prefix.length)) : null;
+  if (!match?.[1] || !scope.changed.includes(match[1]) || !scope.lineExists(match[1], Number(match[2])))
+    return `${role}の根拠に変更ファイル:行が必要です`;
+  return null;
+}
+
+/**
+ * 役が実際に審査して合格したコミット。previous（reviewsBefore）を、合格の引き継ぎが続く間だけさかのぼり、合格の行を、その回の
+ * コミットの差分と照合する（不合格だった回のコメントは、記録のときの照合を通っていない）。確かめられなければ null
+ */
+export function passedCommit(
+  role: string,
+  number: string,
+  previous: string[],
+  scopeAt: (commit: string) => Scope | null,
+): string | null {
   for (const body of previous) {
-    const lines = body.split(/\r?\n/);
-    if (lines.some((line) => line === `${role} 合格` || line.startsWith(`${role} 合格 pr-${number}.diff `)))
-      return body;
-    if (!lines.includes(`${role} 合格（前の回）`)) return null;
+    const lines = body.trimEnd().split(/\r?\n/);
+    const [at = -1, ...others] = lines.flatMap((line, i) => (line.startsWith(`${role} `) ? [i] : []));
+    if (at < 0 || others.length) return null;
+    if (lines[at] === `${role} 合格（前の回）`) continue;
+    const commit = reviewedCommit(body);
+    const scope = commit && scopeAt(commit);
+    return scope && !roleProblem(role, number, lines.slice(at, at + 2), scope) ? commit : null;
   }
   return null;
 }
 
 type Review = Target & {
   number: string;
-  files: number;
-  changed: string[];
-  lineExists: (file: string, line: number) => boolean;
   configured: boolean;
   codexAvailable: boolean;
   /** 前の回までの審査の結果のコメント（reviewsBefore） */
   previous: string[];
-  /** そのコミットの後に変わった、セキュリティの審査の対象のファイル。コミットが分からなければ（null）、対象の全部 */
-  securityChanged: (since: string | null) => string[];
+  /** コミットの、審査の対象の差分。読めなければ null */
+  scopeAt: (commit: string) => Scope | null;
+  /** そのコミットの後に変わった、セキュリティの審査の対象のファイル */
+  securityChanged: (since: string) => string[];
 };
 
 /** 自分の最新の審査コメントを照合する。根拠の内容そのものは独立した審査役が判断する。 */
@@ -85,25 +109,22 @@ export function reviewProblem(body: string, current: Review): string | null {
     return "独立審査の起動方法または代替手段を確認できません";
   const roles = ["要件", "正しさ"];
   if (current.security) roles.push("セキュリティ");
+  const scope = current.scopeAt(current.head);
+  if (!scope) return "審査対象を読めません";
   let reviewed = 0;
   for (const role of roles) {
-    const scope = role === "セキュリティ" ? ` pr-${current.number}.diff ${current.files}件` : "";
-    const result = reports.shift();
     // 2 回目からは、前の回に合格した役の審査をやり直さず、その合格を引き継げる
-    if (result === `${role} 合格（前の回）`) {
-      const passed = passedReview(role, current.number, current.previous);
-      if (passed === null) return `前の回のコメントに、${role}の合格がありません`;
-      const [changed] = role === "セキュリティ" ? current.securityChanged(reviewedCommit(passed)) : [];
+    if (reports[0] === `${role} 合格（前の回）`) {
+      reports.shift();
+      const commit = passedCommit(role, current.number, current.previous, current.scopeAt);
+      if (commit === null) return `前の回のコメントで、${role}の合格・対象・根拠を確認できません`;
+      const [changed] = role === "セキュリティ" ? current.securityChanged(commit) : [];
       if (changed) return `合格した回の後に ${changed} が変わったので、セキュリティの合格を引き継げません`;
       continue;
     }
     reviewed++;
-    if (result !== `${role} 合格${scope}`) return `${role}の合格または対象を確認できません`;
-    const evidence = reports.shift() ?? "";
-    const prefix = `${role}根拠 `;
-    const match = evidence.startsWith(prefix) ? /^(.+):([1-9]\d*)$/.exec(evidence.slice(prefix.length)) : null;
-    if (!match?.[1] || !current.changed.includes(match[1]) || !current.lineExists(match[1], Number(match[2])))
-      return `${role}の根拠に変更ファイル:行が必要です`;
+    const problem = roleProblem(role, current.number, reports.splice(0, 2), scope);
+    if (problem) return problem;
   }
   if (!reviewed) return "前の回からの修正を、どの役も審査していません";
   return reports.length ? "余分な審査結果があります" : null;

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { capture, commitStatus, fetchDefault, git, recordStatus, reviewTarget, stop } from "./command.mjs";
 import { agentReviewBlocker, agentReviewDescription } from "./gate.ts";
 import { reviewProblem, reviewsBefore, reviewVerdict, roundOf } from "./review-adapter.ts";
-import { sensitiveFiles, sensitiveSince } from "./review-security.mjs";
+import { reviewScope, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
 import { loadConfig, repoName } from "./load-config.mjs";
 import { diffFingerprint } from "./review-fingerprint.mjs";
 
@@ -45,31 +45,15 @@ if (flag === "--carry") {
     stop(
       "今のコミットの審査結果コメントを確認できません。合格した場合だけ、審査入力で示した判定行を末尾に付けてください。",
     );
-  const changes = git("diff", "--name-status", "-z", "--no-renames", `origin/${primary}...${head}`);
-  const diff = git("diff", `origin/${primary}...${head}`);
-  if (!changes.ok || !diff.ok) stop("審査対象を読めません。");
-  const base = git("merge-base", `origin/${primary}`, head);
-  if (!base.ok) stop("差分の分岐点を読めません。");
-  const revisions = new Map();
-  const fields = changes.out.split("\0");
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    revisions.set(fields[i + 1], fields[i] === "D" ? base.out : head);
-  }
   const problem = reviewProblem(latest.body, {
     ...target,
     number,
-    files: diff.out.match(/^diff --git /gm)?.length ?? 0,
-    changed: [...revisions.keys()],
-    lineExists: (path, line) => {
-      // 削除したファイルの根拠だけは分岐点を参照する。作業ツリーのリンク先は読まない。
-      const source = git("cat-file", "blob", `${revisions.get(path)}:${path}`);
-      return source.ok && Boolean(source.out.split("\n")[line - 1]?.trim());
-    },
     previous: reviewsBefore(
       reviews.map((c) => c.body),
       roundOf(latest.body),
     ),
-    securityChanged: (since) => (since ? sensitiveSince(sensitive, since) : sensitive),
+    scopeAt: (commit) => reviewScope(primary, commit),
+    securityChanged: (since) => sensitiveSince(sensitive, since),
     configured: Boolean(loadConfig().codeReview),
     codexAvailable: process.platform === "linux",
   });

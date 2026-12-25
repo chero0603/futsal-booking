@@ -21,7 +21,7 @@ import { capture, fetchDefault, reviewTarget, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
 import {
   MAX_ROUNDS,
-  passedReview,
+  passedCommit,
   reviewedCommit,
   reviewedLine,
   reviewPlan,
@@ -30,7 +30,7 @@ import {
   roundOf,
 } from "./review-adapter.ts";
 import { diffFingerprint } from "./review-fingerprint.mjs";
-import { changedFiles, reviewConfigs, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
+import { changedFiles, reviewConfigs, reviewScope, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
 import { runRegression } from "./run-regression.mjs";
 
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -66,6 +66,8 @@ const primary = fetchDefault();
 const pr = reviewTarget(number, primary);
 const head = pr.headRefOid;
 const reviews = (pr.comments ?? []).filter((c) => roundOf(c.body));
+/** 前の回に審査したコミット */
+let before = null;
 /** セキュリティの審査に最後に合格したコミット。無ければ null */
 let secured = null;
 if (reviews.length) {
@@ -73,16 +75,19 @@ if (reviews.length) {
   if (!me.ok || !me.out) stop(`審査の回数を確かめられませんでした（${me.err}）。`);
   const mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
   const rounds = Math.max(0, ...mine.map(roundOf));
-  // 違うコミットからの差分を渡すと、修正の一部を誰も見ないまま合格になる
-  const before = reviewedCommit(mine.at(-1) ?? "");
-  if (since && before && !before.startsWith(since))
-    stop(`前の回に審査したコミットは ${before} です（${since} ではありません）。`);
-  secured = reviewedCommit(passedReview("セキュリティ", number, reviewsBefore(mine, rounds + 1)) ?? "");
+  before = reviewedCommit(mine.at(-1) ?? "");
+  secured = passedCommit("セキュリティ", number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
   if (rounds >= MAX_ROUNDS && !continued)
     stop(
       `この PR は ${rounds} 回審査しました。${rounds + 1} 回目は始めません。残った指摘と、直す・分ける・見送るの案を PR にコメントして、人の判断を待ってください（ほかの Issue は進めてよい）。人が審査を続けると決めたときだけ、最後に --continue を付けてください。`,
     );
 }
+// 違うコミットからの差分を渡すと、修正の一部を誰も見ないまま合格になる
+if (since && !before)
+  stop(
+    "前の回の審査の結果のコメントに、審査したコミットの行がありません。前の回の node kit/review-input.mjs が示した行を、コメントの末尾に足してください。",
+  );
+if (since && !before.startsWith(since)) stop(`前の回に審査したコミットは ${before} です（${since} ではありません）。`);
 const config = loadConfig();
 // 差分は 既定ブランチ と分かれたところから。既定ブランチ を手元に取り込んだときは、今の 既定ブランチ との差分になる（gh pr diff と同じ範囲）
 const diff = run("git", ["diff", `origin/${primary}...HEAD`]);

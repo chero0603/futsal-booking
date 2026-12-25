@@ -1,4 +1,5 @@
-// セキュリティの審査が要る、PR の変更ファイル（kit/review-input.mjs が審査を求め、kit/review-record.mjs が引き継ぎを断る）
+// 審査の対象の差分と、そのうちセキュリティの審査が要るファイル（kit/review-input.mjs が審査を求め、kit/review-record.mjs が
+// 記録と引き継ぎを照合する）
 import { git, stop } from "./command.mjs";
 import { parseKitConfig } from "./config.ts";
 import { securityReviewFiles } from "./gate.ts";
@@ -10,6 +11,29 @@ export function changedFiles(range) {
   const r = git("diff", "--name-only", "-z", "--no-renames", range);
   if (!r.ok) stop(`差分を読めません（${range}）。`);
   return r.out.split("\0").filter(Boolean);
+}
+
+/** commit の、審査の対象の差分（既定ブランチと分かれたところから）を、審査の根拠と照合する形で返す。読めなければ null */
+export function reviewScope(primary, commit) {
+  const range = `origin/${primary}...${commit}`;
+  const changes = git("diff", "--name-status", "-z", "--no-renames", range);
+  const diff = git("diff", range);
+  const base = git("merge-base", `origin/${primary}`, commit);
+  if (!changes.ok || !diff.ok || !base.ok) return null;
+  const revisions = new Map();
+  const fields = changes.out.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    revisions.set(fields[i + 1], fields[i] === "D" ? base.out : commit);
+  }
+  return {
+    files: diff.out.match(/^diff --git /gm)?.length ?? 0,
+    changed: [...revisions.keys()],
+    lineExists: (path, line) => {
+      // 削除したファイルの根拠だけは分岐点を参照する。作業ツリーのリンク先は読まない。
+      const source = git("cat-file", "blob", `${revisions.get(path)}:${path}`);
+      return source.ok && Boolean(source.out.split("\n")[line - 1]?.trim());
+    },
+  };
 }
 
 /** 審査する PR の kit.config.json と、既定ブランチのもの（PR が一覧からパスを消して外れないように、両方を合わせる） */

@@ -285,7 +285,11 @@ test("審査の入力: worktree の 2 回目は、作業ツリーの外（scratc
   git(worktree, "switch", "-q", "-c", "chore/9-sample");
   const reviewed = commit(worktree, { "first.txt": "1 回目に審査した変更\n" });
   const head = commit(worktree, { "fix.txt": "指摘を直した変更\n" });
-  const pr = { headRefName: "chore/9-sample", headRefOid: head, author: { login: "someone" }, body: "Closes #9" };
+  const comments = [
+    { author: { login: "reviewer" }, body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}` },
+  ];
+  const author = { login: "someone" };
+  const pr = { headRefName: "chore/9-sample", headRefOid: head, author, body: "Closes #9", comments };
   const gitDir = realpathSync(git(worktree, "rev-parse", "--absolute-git-dir"));
   assert.ok(relative(realpathSync(worktree), gitDir).startsWith(".."), "worktree の git の管理場所は作業ツリーの外");
   // 作業者が Write で書ける、作業ツリーの外の一時の場所（Claude Code の scratchpad の代わり）
@@ -331,7 +335,8 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
     author: { login: "reviewer" },
     body: [`## 審査の結果（${round} 回目）`, "要件 不合格", ...lines].join("\n"),
   });
-  const passed = comment(1, "セキュリティ 合格 pr-9.diff 2件", `審査したコミット ${reviewed}`);
+  const at = `審査したコミット ${reviewed}`;
+  const passed = comment(1, "セキュリティ 合格 pr-9.diff 2件", "セキュリティ根拠 a.txt:1", at);
   const second = (headRefOid: string, comments = [passed]) => {
     const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
     const r = runWithPr(worktree, pr, INPUT, "9", reviewed, noted);
@@ -340,9 +345,11 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
   };
   const other = second(commit(worktree, { "a.txt": "指摘を直した変更\n" }));
   assert.match(other, /セキュリティの合格の引き継ぎ: できるので、やり直さない/);
-  const failed = comment(1, "セキュリティ 不合格", `審査したコミット ${reviewed}`);
-  for (const comments of [[failed], []])
-    assert.match(second(git(worktree, "rev-parse", "HEAD"), comments), /できないので、やり直す（.*kit\.config\.json）/);
+  for (const line of ["セキュリティ 不合格", "セキュリティ 合格 pr-9.diff 1件\nセキュリティ根拠 a.txt:1"])
+    assert.match(
+      second(git(worktree, "rev-parse", "HEAD"), [comment(1, line, at)]),
+      /できないので、やり直す（.*kit\.config\.json）/,
+    );
 
   // 取り込んだだけの main の変更は、この PR の修正ではない（PR も変えたファイルなら、混ざった結果を見る）
   const github = mkdtempSync(join(base, "github-"));
