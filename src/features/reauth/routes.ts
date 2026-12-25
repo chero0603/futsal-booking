@@ -145,7 +145,7 @@ reauth.get("/reauth/done", async (c) => {
   if (!isFresh(s.session.createdAt)) return c.redirect("/reauth?error=stale");
   // 本人確認の前のセッションを消し、端末一覧に同じ端末が2つ並ばないようにする
   if (intent.sid !== s.session.id) {
-    await c.var.store.sessions.remove(intent.sid, s.user.id);
+    await c.var.store.sessions.replace(intent.sid, s.session.id, s.user.id);
   }
   clearIntent(c);
   return c.redirect(intent.ret);

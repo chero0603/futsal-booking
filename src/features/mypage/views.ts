@@ -6,6 +6,7 @@ import { iconImage } from "../../http/views/icon.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
 import { HOME_AREA_NOTE } from "../../http/views/pages.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
+import { type Push, pushButton } from "../../http/views/push.ts";
 
 export type MethodRow = {
   name: string;
@@ -34,6 +35,7 @@ export type MypageView = {
   /** お住まいの地域（例: 東京都江東区）。登録していなければ空 */
   homeArea: string;
   createdAt: string;
+  push: Push;
   /** アプリの中では、ログイン方法を足すことも外すこともできないので、代わりに案内する、ブラウザで開くマイページ。ブラウザなら null */
   browserUrl: string | null;
   methods: MethodRow[];
@@ -65,6 +67,7 @@ ${postButton("/sessions/revoke-others", "ほかの端末をログアウト", "bt
 
 ${profileSection(v)}
 ${customerSection(v)}
+${v.push ? pushSection(v.push) : ""}
 
 <section>
 <h2>ログイン方法</h2>
@@ -183,6 +186,18 @@ ${v.mailEnabled ? html`<a class="btn btn-small" href="/email/change">変更</a>`
 <dt>登録日</dt><dd>${v.createdAt}</dd></dl>
 </section>`;
 }
+
+/** 予約のお知らせを、このスマホの通知でも受け取るか */
+const pushSection = ({ isOn, action }: NonNullable<Push>) => html`<section id="push">
+<h2>このスマホの通知</h2>
+${
+  isOn
+    ? html`<p>予約の変更や前の日のお知らせを、通知でも受け取っています。ログアウトすると、届かなくなります。</p>
+${postButton("/push/off", "通知を受け取るのをやめる", "btn btn-plain")}`
+    : html`<p>施設による予約の変更や取り消し、前の日のお知らせ、キャンセル待ちの空きを、メールに加えて、通知でも受け取れます。</p>
+${pushButton(action)}`
+}
+</section>`;
 
 type AreaView = {
   error: string | undefined;

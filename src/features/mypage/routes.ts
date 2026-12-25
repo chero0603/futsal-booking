@@ -29,6 +29,7 @@ import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { inApp } from "../../http/in-app.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
+import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { getSession, requireFresh, toLogin } from "../../http/session.ts";
 import { homeArea } from "./area.ts";
@@ -199,6 +200,7 @@ async function showPage(
       phone,
       homeArea: areaOf(user.homeArea ?? "")?.label ?? "",
       createdAt: longDate(dateOf(new Date(user.createdAt))),
+      push: await pushOf(c),
       browserUrl: app ? `${c.env.config.baseUrl}/mypage` : null,
       methods,
       passkeys: passkeys.map((p) => ({

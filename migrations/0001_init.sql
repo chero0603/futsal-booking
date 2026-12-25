@@ -41,6 +41,12 @@ create table "session" (
 );
 create index "session_userId_idx" on "session" ("userId");
 
+-- 予約のお知らせを、アプリの通知でも受け取るスマホ（docs/booking.md「スマホの通知」）。ログインの行が消えると、いっしょに消える
+create table "pushDevice" (
+  "sessionId" text not null primary key references "session" ("id") on delete cascade,
+  "token" text not null unique -- 送り先の番号（Expo が決める）。1 台で受け取るのは、最後に設定した会員だけ
+);
+
 -- 会員のログイン方法（LINE・Google）。同じアカウントは 1 つの会員だけが使える（一意の索引）。新規登録の完了を同時に送っても
 -- 会員が 2 人にならないようにする（src/infra/signup-completion.ts）
 create table "account" (

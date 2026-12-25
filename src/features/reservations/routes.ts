@@ -20,8 +20,9 @@ import { sentValues } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
+import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
-import { RESERVATIONS } from "../../http/session.ts";
+import { RESERVATIONS, WAITING } from "../../http/session.ts";
 import { cancelBody, listBody } from "./views.ts";
 
 export const reservations = new Hono<AppEnv>();
@@ -98,11 +99,13 @@ reservations.get(
     const now = new Date();
     const { ownBookings, waits } = c.var.store;
     const isPast = c.req.query("view") === "past";
+    const done = c.req.query("done") ?? "";
     const bookings = await (isPast ? ownBookings.past(who, now) : ownBookings.upcoming(who, now));
     const waiting = isPast ? [] : (await waits.of(who, now)).filter((wait) => isAccepting(wait, now));
     const body = listBody({
       guest: guestOf(who, RESERVATIONS),
-      notice: NOTICES.get(c.req.query("done") ?? "") ?? null,
+      notice: NOTICES.get(done) ?? null,
+      push: done === "waiting" ? await pushOf(c, WAITING) : null,
       canScan: inApp(c),
       tabs: [
         { href: RESERVATIONS, label: "これから", current: !isPast },

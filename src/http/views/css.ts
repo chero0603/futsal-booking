@@ -66,6 +66,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .btn-line,.btn-google,.btn-plain,.btn-small,.btn-danger{background:var(--paper);color:var(--ink)}
 .btn-danger,.btn-danger-outline{border-width:4px}
 .btn-small{width:auto;font-size:var(--t2);flex:none}
+.btn[data-app]{text-wrap:balance;word-break:auto-phrase}
 .btn-main{background:var(--ink);color:var(--paper)}
 .btn:disabled{background:var(--fill);color:var(--sub);border-color:var(--line);cursor:default}
 .or{margin:0;text-align:center;color:var(--sub)}
@@ -153,7 +154,7 @@ details[open] .profile-row{display:none}
 #customer dt.customer-row{margin-bottom:0}
 .customer-row h2,#customer>dl:last-child dd:last-child{margin:0}
 #customer .editor{margin-bottom:var(--s5)}
-#customer,#public-profile{scroll-margin-top:var(--s6)}
+#customer,#public-profile,#push{scroll-margin-top:var(--s6)}
 .editor .counter{align-self:flex-end;margin-top:calc(var(--s3)*-1)}
 .editor .pair .btn{padding:var(--s2) var(--s1)}
 .photo input[type=file]{max-width:100%}

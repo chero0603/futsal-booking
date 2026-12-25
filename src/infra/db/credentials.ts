@@ -33,8 +33,13 @@ export const sessionStore = (db: D1Database) => ({
       z.object({ id: z.string(), userAgent: z.string().nullable(), updatedAt: z.string() }),
     ),
 
-  remove: async (id: string, userId: string) => {
-    await db.prepare('DELETE FROM "session" WHERE "id" = ? AND "userId" = ?').bind(id, userId).run();
+  /** 同じ端末の、前のセッション（from）を消して、新しいもの（to）だけにする。通知を受け取る設定は引き継ぐ */
+  replace: async (from: string, to: string, userId: string) => {
+    const previous = '(SELECT "id" FROM "session" WHERE "id" = ? AND "userId" = ?)';
+    await db.batch([
+      db.prepare(`UPDATE "pushDevice" SET "sessionId" = ? WHERE "sessionId" = ${previous}`).bind(to, from, userId),
+      db.prepare(`DELETE FROM "session" WHERE "id" = ${previous}`).bind(from, userId),
+    ]);
   },
 
   /** トークンで指したセッションを消す（作ったが、画面には渡さないログイン状態） */

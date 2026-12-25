@@ -22,6 +22,7 @@ import { link } from "./features/link/routes.ts";
 import { login } from "./features/login/routes.ts";
 import { mypage } from "./features/mypage/routes.ts";
 import { passkeys } from "./features/passkeys/routes.ts";
+import { push } from "./features/push/routes.ts";
 import { reauth } from "./features/reauth/routes.ts";
 import { rates } from "./features/rates/routes.ts";
 import { reservations } from "./features/reservations/routes.ts";
@@ -119,6 +120,7 @@ for (const feature of [
   login,
   signup,
   mypage,
+  push,
   reauth,
   link,
   passkeys,

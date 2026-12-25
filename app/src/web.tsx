@@ -14,10 +14,11 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { readMessage } from "./bridge.ts";
+import { pushReply, readMessage } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
+import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { readServer } from "./server.ts";
 
@@ -87,6 +88,14 @@ export function Web({ path }: { path: string }) {
     changes += 1;
     seenChanges.current = changes;
   };
+  const turnOnPush = async () => {
+    const asked = page.current;
+    const token = await askPushToken();
+    if (!token) return;
+    if (page.current === asked) view.current?.injectJavaScript(pushReply(token));
+    // 番号が届くまでに、ほかの画面へ移った
+    else Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。");
+  };
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message.url);
@@ -94,6 +103,7 @@ export function Web({ path }: { path: string }) {
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
+    if (message?.type === "push") void turnOnPush();
   };
   const openCheckin = (url: string) => {
     setIsScanning(false);
