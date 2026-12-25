@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { OWNER, press, rows, screen, staffTab, type Tab } from "./flows.ts";
+import { addMember, MINUTE, OWNER, press, rows, screen, signIn, staffTab, type Tab } from "./flows.ts";
 import {
   book,
   BUSY,
@@ -21,6 +21,7 @@ import {
   send,
   TOP,
 } from "./ledger.ts";
+import { at as slot, book as reserve, taken, termsOf } from "./reserve.ts";
 
 const SATURDAY = "2026-12-26";
 /** 金曜（12 月 25 日）の 1 週間後 */
@@ -222,6 +223,28 @@ test("お客さんの表にチーム名を出さない予約を複製しても�
   await tab.post(`${path}/team-name`, { show: "1" });
   app.db.exec('UPDATE "facility" SET "showTeam" = 0');
   assert.deepEqual(await shown("2026-12-28"), ["は出ません", ["予約済み"]]);
+});
+
+test("チーム名を出す予約を複製しても、その人が、後からネットの予約で出さないと決めていれば、出さない", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const guest = app.browser();
+  await signIn(app, guest);
+  const phone = "09011112222";
+  const path = await book(tab, { ...GUEST, email: "", phone, known: phone });
+  t.mock.timers.tick(MINUTE);
+  const online = { start: String(h(13)), end: String(h(15)) };
+  const terms = termsOf((await guest.get(slot("/book", online))).text);
+  await reserve(guest, { name: "山田太郎", teamName: GUEST.teamName, showName: "", terms }, slot("/book", online));
+  const page = await copy(tab, path, [FRIDAY, 16, 18]);
+  assert.equal(teamHint(page), "は出ません");
+  assert.equal(teamHint(await submit(tab, page, { do: "draft", name: "山田 太朗" })), "は出ません", "名前を打ち直す");
+  await submit(tab, page, { do: "book" });
+  assert.deepEqual(await taken(app.browser()), [
+    "13時から15時まで、 予約済み",
+    "16時から18時まで、 予約済み",
+    `19時から21時まで、 ${GUEST.teamName}`,
+  ]);
 });
 
 test("複製する欄で、電話番号を別の人のものに変えると、チーム名を表に出すかは、その人の予約のとおりになる", async (t) => {

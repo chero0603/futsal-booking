@@ -1,7 +1,7 @@
 // 施設のお客さんの読み書き（docs/booking.md「予約」・docs/booking-staff.md「お客さんとメンバー」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import { contactChange, type CustomerContent, MAX_LISTED, memberChange } from "../../domain/customer.ts";
+import { bareName, contactChange, type CustomerContent, MAX_LISTED, memberChange } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { all, changes, flag, one } from "./rows.ts";
 
@@ -153,22 +153,35 @@ async function changeCustomer(
   return changes(results);
 }
 
+/**
+ * 電話番号と名前（空白を除く）が同じ人の、いちばん新しい予約が、お客さんの表にチーム名を出さないものか。電話で予約した人が、ネットの
+ * 予約で出さないと決めると、別の行に入るので、同じ番号と名前の行をすべて見る。同時に入った毎週の予約は、1 回でも出さなければ、出さない
+ */
+async function hidesTeam(db: D1Database, tenantId: string, phone: string, name: string) {
+  const last = await one(
+    db
+      .prepare(
+        `SELECT "showName" FROM "booking" WHERE "customerId" IN (
+           SELECT "id" FROM "customer" WHERE "tenantId" = ? AND "phone" = ? AND replace("name", ' ', '') = ?
+         ) ORDER BY "createdAt" DESC, "showName" LIMIT 1`,
+      )
+      .bind(tenantId, phone, bareName(name)),
+    z.object({ showName: flag }),
+  );
+  return last?.showName === false;
+}
+
 export const customerStore = (db: D1Database) => ({
   /**
    * 電話番号が同じお客さんの名前と、その予約のチーム名と、それを表に出すか。何人かいれば、いちばん新しく予約したか、登録された人。
    * ネットで名乗っただけの番号は打ち間違いかもしれないので、スタッフが聞いた人を先にする。毎週の予約は同時に入るので、チーム名を
-   * 出さない回があれば、それを引く。同じ名前（空白によらない）の人の、いちばん新しい予約が出さないものなら、出さない（電話で
-   * 予約した人が、後からネットで出さないと決めると、別の行に入る）。アドレスは返さない（台帳にそのまま入ると、予約がアドレスの
-   * 持ち主のものになる）
+   * 出さない回があれば、それを引く。アドレスは返さない（台帳にそのまま入ると、予約がアドレスの持ち主のものになる）
    */
   latest: (tenantId: string, phone: string) =>
     one(
       db
         .prepare(
-          `SELECT p."name", coalesce(b."teamName", '') AS "teamName",
-             coalesce(b."showName", 1) AND coalesce(first_value(b."showName") OVER (
-               PARTITION BY replace(p."name", ' ', '') ORDER BY b."createdAt" DESC, b."showName"
-             ), 1) AS "showName"
+          `SELECT p."name", coalesce(b."teamName", '') AS "teamName", coalesce(b."showName", 1) AS "showName"
            FROM "customer" p LEFT JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
            WHERE p."tenantId" = ? AND p."phone" = ?
            ORDER BY p."byStaff" DESC, coalesce(b."createdAt", p."createdAt") DESC, p."id", b."showName", b."id" LIMIT 1`,
@@ -176,6 +189,8 @@ export const customerStore = (db: D1Database) => ({
         .bind(tenantId, phone),
       z.object({ name: z.string(), teamName: z.string(), showName: flag }),
     ),
+
+  hidesTeam: (tenantId: string, phone: string, name: string) => hidesTeam(db, tenantId, phone, name),
 
   /** v の人が予約すると、その予約が入る行（saveCustomer と同じ決まり）。まだ無ければ null */
   match: (tenantId: string, v: Customer) =>

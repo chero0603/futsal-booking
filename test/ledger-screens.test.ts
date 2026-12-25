@@ -320,6 +320,9 @@ for (const [who, enter, before] of [
     await signIn(app, guest);
     t.mock.timers.tick(MINUTE);
     await reserve(guest, { name: "山田太郎", teamName: SECRET, showName: "" });
+    const found = await send(tab, { ...from(13), do: "draft", phone: GUEST, name: "", known: "" });
+    const renamed = await send(tab, { ...from(13), ...screen(found).values, name: "山田 太朗", do: "draft" });
+    assert.equal(teamHint(renamed.text), "は出ません", "引いた名前を打ち直しても、もとの人のチーム名は欄に残っている");
     const hints: (string | undefined)[] = [];
     // 2 回めは、チーム名を消して入れる。チーム名の無いその予約から引く 3 回めも、出さない
     for (const [start, teamName] of [
@@ -339,6 +342,82 @@ for (const [who, enter, before] of [
       ],
     );
   });
+
+test("もとの予約でチーム名を出していなければ、その人が、後のネットの予約で別のチーム名を出していても、次の電話の予約では出さない", async (t) => {
+  const { app, tab } = await opened(t);
+  await press(
+    tab,
+    await book(tab, { ...from(10), phone: GUEST, known: GUEST, teamName: SECRET }),
+    "チーム名を出さない",
+  );
+  addMember(app);
+  const guest = app.browser();
+  await signIn(app, guest);
+  t.mock.timers.tick(MINUTE);
+  await reserve(guest, { teamName: "はとば" });
+  assert.equal(await phoned(tab, GUEST, 13), "は出ません");
+  assert.deepEqual(await taken(app.browser()), [
+    "10時から12時まで、 予約済み",
+    "13時から15時まで、 予約済み",
+    "19時から21時まで、 はとば",
+  ]);
+});
+
+test("退会した人の、チーム名を出さない予約が残っていても、まだ番号を入れていない欄では、施設の設定のとおりにする", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const guest = app.browser();
+  await signIn(app, guest);
+  await reserve(guest, { teamName: SECRET, showName: "" });
+  app.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  assert.deepEqual(rows(app, "customer", "name", "phone"), [["", ""]]);
+  const empty = await send(tab, { ...from(10), do: "draft", phone: "", name: "", known: "" });
+  assert.equal(teamHint(empty.text), "出ます");
+});
+
+test("電話番号から引いて保存するまでの間に、お客さんがネットでチーム名を出さないと決めたら、確かめてもらい、お客さんの表に出さない", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const guest = app.browser();
+  await signIn(app, guest);
+  await book(tab, { ...from(10), phone: GUEST, known: GUEST, teamName: SECRET });
+  const found = await send(tab, { ...from(13), do: "draft", phone: GUEST, name: "", known: "" });
+  assert.equal(teamHint(found.text), "出ます");
+  t.mock.timers.tick(MINUTE);
+  await reserve(guest, { teamName: SECRET, showName: "" });
+  const checked = await send(tab, { ...screen(found).values, ...from(13) });
+  const again = "info: お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。";
+  assert.deepEqual([checked.status, screen(checked).notices, teamHint(checked.text)], [200, [again], "は出ません"]);
+  await book(tab, { ...screen(checked).values, ...from(13) });
+  assert.deepEqual(await taken(app.browser()), [
+    `10時から12時まで、 ${SECRET}`,
+    "13時から15時まで、 予約済み",
+    "19時から21時まで、 予約済み",
+  ]);
+});
+
+test("1 つの番号を何人かで使っていても、チーム名を表に出すかは、名前が同じ人のいちばん新しい予約のとおりになる", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const guest = app.browser();
+  await signIn(app, guest);
+  await reserve(guest, { teamName: SECRET, showName: "" });
+  await book(tab, { ...from(10), phone: GUEST, known: GUEST, name: "山田 花子", teamName: "はとば" });
+
+  const lookup = { do: "draft", phone: GUEST, known: "", name: "" };
+  const found = await send(tab, { ...from(13), ...lookup });
+  assert.deepEqual([screen(found).values["name"], teamHint(found.text)], ["山田 花子", "出ます"]);
+  const taro = { name: "山田太郎", teamName: SECRET };
+  const renamed = await send(tab, { ...from(13), ...screen(found).values, ...taro, do: "draft" });
+  assert.equal(teamHint(renamed.text), "は出ません", "引いた名前を、出さない人の名前に直す");
+  assert.equal(teamHint((await send(tab, { ...from(13), ...lookup, ...taro })).text), "は出ません", "先に名前を入れる");
+  await book(tab, { ...screen(renamed).values, ...from(13) });
+  assert.deepEqual(await taken(app.browser()), [
+    "10時から12時まで、 はとば",
+    "13時から15時まで、 予約済み",
+    "19時から21時まで、 予約済み",
+  ]);
+});
 
 test("電話番号から引いた後に、番号・名前・チーム名を続けて直しても、チーム名を表に出すかは、いまの番号の人の予約のとおりになる", async (t) => {
   const { app, tab } = await opened(t);
@@ -374,6 +453,9 @@ test("電話番号から引いた後に、番号・名前・チーム名を続�
     "山田 太郎・やまだ会・は出ません": [
       [taro, team, {}],
       [team, taro],
+      // 打ち間違えた名前を、「同じ番号で、山田 太郎 様が登録されています」を見て直す
+      [{ name: "山田 太朗" }, taro, { ...team, name: "山田 太郎" }],
+      [other, taro, { name: "山田 太郎" }],
     ],
     "鈴木 花子・はとば・出ます": [
       [taro, hanako],
@@ -388,8 +470,13 @@ test("電話番号から引いた後に、番号・名前・チーム名を続�
   };
   for (const [expected, all] of Object.entries(flows))
     for (const steps of all) assert.equal(await typed(steps), expected, JSON.stringify(steps));
-  app.db.exec('UPDATE "facility" SET "showTeam" = 0');
+  const facility = (showTeam: 0 | 1) => app.db.exec(`UPDATE "facility" SET "showTeam" = ${showTeam}`);
+  facility(0);
   assert.equal(await typed([hanako]), "鈴木 花子・はとば・は出ません", "施設の設定");
+  // 施設の設定で出していない間に入れた予約も、出さない予約とする
+  await book(tab, { ...hanako, ...from(13), known: hanako.phone, name: "鈴木 花子", teamName: "はとば" });
+  facility(1);
+  assert.equal(await typed([hanako]), "鈴木 花子・はとば・は出ません", "出すように変えた後");
 });
 
 test("料金は、時間・コート・種類を変えると計算し直す。手で直した金額は、ほかの欄を変えても残る", async (t) => {
@@ -894,7 +981,7 @@ test("チーム名を表に出すかは、はじめは施設の設定で、1 件
   assert.equal(await seen(), "予約済み");
   await press(tab, hidden, "0円で取り消す");
   // チーム名の無い予約には、選ぶ所が出ない
-  assert.doesNotMatch(panelOf((await tab.get(await book(tab))).text), /チーム名を/);
+  assert.doesNotMatch(panelOf((await tab.get(await book(tab, { hideTeam: "1" }))).text), /チーム名を/);
 });
 
 test("コートと料金が無い施設では、足す所を案内する。隠したコートは、予約が残っているときだけ行に出る", async (t) => {

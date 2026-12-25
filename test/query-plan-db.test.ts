@@ -43,6 +43,7 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     ofCustomer: () => bookings.ofCustomer("t1", id),
     entriesOf: () => entries.ofCustomer("t1", id),
     latest: () => customers.latest("t1", customer.phone),
+    hidesTeam: () => customers.hidesTeam("t1", customer.phone, customer.name),
     search: () => customers.search("t1", { name: "", phone: "", email: "" }),
   };
   // 予約とイベントの申し込みとキャンセル待ち（表の別名は b・v・n・w）は、お客さんか、ID か、枠の時刻か、イベントで引く
@@ -55,6 +56,7 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
   const reads = {
     find: () => customers.find("t1", id),
     latest: () => customers.latest("t1", customer.phone),
+    hidesTeam: () => customers.hidesTeam("t1", customer.phone, customer.name),
     own: () => customers.match("t1", customer),
     byStaff: () => customers.match("t1", { name: customer.name, phone: customer.phone, email: null }),
     registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
