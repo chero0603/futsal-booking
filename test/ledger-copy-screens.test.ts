@@ -293,6 +293,7 @@ test("チーム名を出さない予約の複製は、番号かチーム名が�
   change(GUEST.teamName, GUEST.teamName, 0);
   assert.equal(teamHint(await submit(tab, before, { do: "draft", ...same })), "は出ません");
   // 番号がもとのままなら、その人の新しい予約で、別のチーム名を出していても、もとに合わせる
+  t.mock.timers.tick(MINUTE);
   const later = { start: String(h(13)), end: String(h(15)), teamName: "うみかぜ", hideTeam: "1" };
   await press(tab, await book(tab, { ...GUEST, ...later }), "チーム名を出す");
   await expect(path, [[[{ teamName: "やまだ会" }], "山田 太郎・やまだ会・は出ません"]]);
