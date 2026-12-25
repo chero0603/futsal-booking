@@ -8,11 +8,12 @@
 // - メールとスマホの通知は送らず、中身（確認コードなど）はこのターミナルに出る
 // - このマシンからだけ開ける（127.0.0.1）
 // LINE・Google はダミー値なので、ボタンは出るがログインはできない。
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lockFile } from "../kit/lock.mjs";
 import { freePort, writeIsolatedEnv } from "./isolated-env.mjs";
+import { startWrangler } from "./wrangler-dev.mjs";
 
 // PORT が無ければ、OS が選ぶ空いているポート（2 つの作業ツリーで同時に動かしても取り合わない。URL は起動時に出す）
 const PORT = process.env.PORT ? Number(process.env.PORT) : await freePort();
@@ -63,11 +64,8 @@ if (migrate.status !== 0) {
 
 console.log(`\n  http://localhost:${PORT}（ダミーの設定。確認コードはこのターミナルに出ます）\n`);
 
-const dev = spawn(
-  "npx",
+const dev = startWrangler(
   [
-    "wrangler",
-    "dev",
     "--port",
     String(PORT),
     "--ip",
@@ -78,14 +76,6 @@ const dev = spawn(
     envFile,
     "--show-interactive-dev-session=false",
   ],
-  // 子プロセス（wrangler・workerd）ごと止められるよう、別のプロセスグループで起動する（e2e/harness.mjs と同じ）
-  { env, stdio: ["ignore", "inherit", "inherit"], detached: true },
+  { env, stdio: ["ignore", "inherit", "inherit"] },
 );
-const stopDev = () => {
-  if (dev.exitCode !== null) return;
-  try {
-    process.kill(-dev.pid, "SIGTERM");
-  } catch {}
-};
-process.on("exit", stopDev);
 dev.on("exit", (code, signal) => process.exit(code ?? (signal ? 0 : 1)));
