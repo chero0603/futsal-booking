@@ -220,6 +220,13 @@ test("このリポジトリの .npmrc のもとでは、npm は公開から 7 �
   });
 });
 
+test("アプリ（app/）の .npmrc にも、直下の .npmrc の設定がすべてある（npm は、app/ では直下のものを読まない）", () => {
+  const settings = (text: string) => text.split("\n").filter((line) => line && !line.startsWith("#"));
+  const app = settings(readFileSync(fileURLToPath(new URL("../app/.npmrc", import.meta.url)), "utf8"));
+  assert.ok(settings(NPMRC).length > 0);
+  for (const setting of settings(NPMRC)) assert.ok(app.includes(setting), setting);
+});
+
 /**
  * 偽の npm。`npm --version` には version を返し（読めなければ null）、先頭の語が failing の手順だけ失敗する。
  * 動かした手順（引数をつないだもの）を calls に残す

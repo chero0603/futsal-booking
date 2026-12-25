@@ -184,4 +184,16 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
   assert.deepEqual(unexpected(/status of 404/), []);
 });
 
+await step(
+  "アプリのマイページでログアウトすると、そのタブにログイン画面が出る。予約の一覧で、この端末での確認を終えても同じ",
+  async () => {
+    await member.goto(`${B}/mypage`);
+    await press(member, "ログアウト");
+    await arrive(member, "/login", "ログイン・会員登録");
+    await guest.goto(`${B}/reservations`);
+    await press(guest, "この端末での確認を終える");
+    await arrive(guest, "/login?next=%2Freservations", "予約した方の確認");
+  },
+);
+
 await browser.close();

@@ -12,7 +12,7 @@
 | タブ、戻る、外で開くもの | `app/src/` | 開発用のアプリでは、PC の `npx expo start` から自動で入れ替わる |
 | 名前、ID、許可の文、ネイティブの部品 | `app/app.config.ts`、`app/package.json` | 作り直して、入れ直す |
 
-- **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版>` を付けます。見た目を変えるためだけに使い、権限の判断には使いません（`docs/security.md`）
+- **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版>` を付けます。画面の出し分けにだけ使い、権限の判断には使いません（`docs/security.md`）
 - **画面からアプリへの知らせ**: `src/client/app.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです
 - **依存**: `app/` は、直下とは別の `package.json` を持ちます。直下の依存は増えません。検査は、直下の `npm run check` に入っています
 

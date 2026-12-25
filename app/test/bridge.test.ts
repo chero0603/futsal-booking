@@ -27,6 +27,23 @@ test("開き直すアドレスから、前の操作の知らせ（?done=）を�
     assert.deepEqual(read({ type: "opened", url: SERVER + shown }), { type: "opened", url: SERVER + reopened }, shown);
 });
 
+test("ログイン画面を開き直すときは、その次に進む画面を開く（ほかのタブで本人を確かめていれば、そのまま使える）。コードを入れる画面は、そのまま開く", () => {
+  const code = "/login/email/code?next=%2Freservations";
+  for (const [shown, reopened] of [
+    ["/login?next=%2Freservations", "/reservations"],
+    ["/login?next=%2Ff%2Fminato%2Fbook%3Fcourt%3DA%26start%3D600", "/f/minato/book?court=A&start=600"],
+    ["/login", "/mypage"],
+    ["/login?done=deleted", "/mypage"],
+    [code, code],
+    // つなぎ先の、お客さんの画面のほかへは進まない
+    ...["https%3A%2F%2Fexample.com%2F", "%40example.com%2F", "%2Fstaff"].map((next) => {
+      const login = `/login?next=${next}`;
+      return [login, login];
+    }),
+  ])
+    assert.deepEqual(read({ type: "opened", url: SERVER + shown }), { type: "opened", url: SERVER + reopened }, shown);
+});
+
 test("ほかのサイトの画面と、画面の中のほかのサイトの枠からの知らせは、読まない", () => {
   for (const from of ["https://example.com/", "https://challenges.cloudflare.com", "about:blank", ""])
     assert.equal(read({ type: "sent" }, from), null, from);

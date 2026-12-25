@@ -9,3 +9,14 @@ export function isInside(url: string, server: string): boolean {
   const { origin, pathname } = new URL(url);
   return origin === server && !FOR_STAFF.test(pathname);
 }
+
+/**
+ * 開けなかったとき（WebView の onError）に、1 つ前の画面へ戻るか。どちらも Android で起きる
+ *
+ * - もう残っていない画面（フォームを送った結果）へ戻ろうとした
+ * - ほかのアプリで開くもの（電話など）を断る返事が間に合わず、WebView が開こうとした
+ *
+ * ほかは、つなぎ先に届かなかったとき。iPhone では、はじめの画面が開けないと、url が空で届く
+ */
+export const shouldGoBack = ({ description, url }: { description: string; url: string }, server: string) =>
+  description === "net::ERR_CACHE_MISS" || (url !== "" && !isInside(url, server));

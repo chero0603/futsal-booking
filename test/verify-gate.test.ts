@@ -119,11 +119,9 @@ const lock = (over: Record<string, unknown> = {}) => ({
 
 test("package-lock.json のすべてのパッケージが、レジストリの名前と版で決まる URL と sha512 の integrity を持てば通る", () => {
   assert.deepEqual(lockfileProblems(lock()), []);
-  assert.deepEqual(
-    lockfileProblems(JSON.parse(readFileSync("package-lock.json", "utf8"))),
-    [],
-    "このリポジトリの今の lockfile",
-  );
+  // このリポジトリの今の lockfile（サーバーとアプリ）
+  for (const path of ["package-lock.json", "app/package-lock.json"])
+    assert.deepEqual(lockfileProblems(JSON.parse(readFileSync(path, "utf8"))), [], path);
 });
 
 test("レジストリの決まった形でないパッケージがあれば、そのパッケージを挙げて止める", () => {

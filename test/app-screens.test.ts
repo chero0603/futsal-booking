@@ -108,6 +108,27 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   );
 });
 
+test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、施設をさがす画面へ移る", async (t) => {
+  const { tab } = await signedIn(t);
+  /** ボタンのある画面 from からログアウトした先（ブラウザ、アプリ） */
+  const logout = async (from: string) => {
+    tab.headers.set("referer", from);
+    const { browser, app } = await both(tab, () => tab.post("/logout"));
+    return [browser.location, app.location];
+  };
+  const site = "http://localhost:8787";
+  assert.deepEqual(await logout(`${site}/mypage?done=customer`), ["/", "/mypage"]);
+  assert.equal((await tab.get("/mypage")).location, "/login");
+  assert.deepEqual(await logout(`${site}/reservations?view=past`), ["/", "/reservations"]);
+  assert.equal((await tab.get("/reservations")).location, "/login?next=%2Freservations");
+  for (const from of [`${site}/`, `${site}/f/umi/book?court=A`, `${site}/mypage/area`, "https://evil.example/", "x"])
+    assert.deepEqual(await logout(from), ["/", "/"], from);
+  // 行き先は、いつもこのサイトの中
+  assert.deepEqual(await logout("https://evil.example/mypage"), ["/", "/mypage"]);
+  tab.headers.delete("referer");
+  assert.equal((await tab.post("/logout")).location, "/");
+});
+
 test("フォームを送った後の画面は、アプリに知らせない（アドレスだけでは、開き直せないため）", async (t) => {
   const tab = inApp(startApp(t).browser());
   const page = await tab.post("/login/email", { email: "x" });

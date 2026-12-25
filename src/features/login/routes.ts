@@ -3,9 +3,10 @@ import { Hono } from "hono";
 import { providerSchema } from "../../domain/member.ts";
 import { SIGNUP_REQUIRED } from "../../domain/signup.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
-import type { AppEnv } from "../../http/context.ts";
+import type { AppEnv, C } from "../../http/context.ts";
+import { inApp } from "../../http/in-app.ts";
 import { render } from "../../http/render.ts";
-import { getSession, nextOf, toLogin, withNext } from "../../http/session.ts";
+import { getSession, nextOf, RESERVATIONS, toLogin, withNext } from "../../http/session.ts";
 import { cancelSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { messageBody } from "../../http/views/pages.ts";
 import { emailLogin } from "./email.ts";
@@ -58,12 +59,21 @@ login.post("/login/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
+/**
+ * ログアウトの後に開く画面。アプリでは、マイページと予約の一覧のタブに「さがす」の画面が出ないように、ボタンのあった画面のままにする
+ * （ログインしていないので、ログイン画面になる）
+ */
+function afterLogout(c: C) {
+  const from = inApp(c) ? URL.parse(c.req.header("referer") ?? "")?.pathname : null;
+  return ["/mypage", RESERVATIONS].find((path) => path === from) ?? "/";
+}
+
 login.post("/logout", async (c) => {
   const res = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
   // この端末で、ログインの前に登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
   const s = await readSignUp(c);
   if (s.kind === "active") await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
-  return redirectWithCookies(c, "/", res.headers);
+  return redirectWithCookies(c, afterLogout(c), res.headers);
 });
 
 login.route("/", emailLogin);

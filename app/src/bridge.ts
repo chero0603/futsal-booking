@@ -9,16 +9,23 @@ export function readMessage(data: string, from: string, server: string): Message
   if (!isInside(from, server)) return null;
   const { type, url } = parse(data);
   if (type === "sent") return { type };
-  if (type === "opened" && typeof url === "string" && isInside(url, server)) return { type, url: withoutNotice(url) };
+  if (type === "opened" && typeof url === "string" && isInside(url, server))
+    return { type, url: addressToReopen(url, server) };
   return null;
 }
 
 /**
- * 開き直したときに、前の操作の知らせ（?done=）を、もう一度出さない。会員登録の直後の地域の画面だけは、done で、次に進む画面が決まるので、
- * 残す
+ * 開き直すときのアドレス
+ *
+ * - ログイン画面は、その次に進む画面（サーバーの src/features/login と同じ）にする。ほかのタブで本人を確かめていれば、そのまま使え、
+ *   まだなら、サーバーがログイン画面へ戻す
+ * - ほかは、前の操作の知らせ（?done=）を、もう一度出さないように外す。会員登録の直後の地域の画面だけは、done で、次に進む画面が
+ *   決まるので、残す
  */
-function withoutNotice(url: string) {
+function addressToReopen(url: string, server: string) {
   const page = new URL(url);
+  const next = server + (page.searchParams.get("next") ?? "/mypage");
+  if (page.pathname === "/login" && isInside(next, server)) return next;
   if (page.pathname !== "/mypage/area") page.searchParams.delete("done");
   return page.href;
 }

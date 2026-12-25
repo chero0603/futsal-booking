@@ -18,7 +18,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { readMessage } from "./bridge.ts";
-import { isInside } from "./links.ts";
+import { isInside, shouldGoBack } from "./links.ts";
 import { readServer } from "./server.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
@@ -35,7 +35,7 @@ const openOutside = (url: string) =>
 export function Web({ path }: { path: string }) {
   const home = SERVER + path;
   const view = useRef<WebView<object>>(null);
-  /** 最後に開けた画面 */
+  /** 開き直すときのアドレス（最後に開いた画面か、いま開こうとしている画面） */
   const page = useRef(home);
   const isSending = useRef(false);
   const seenChanges = useRef(changes);
@@ -47,6 +47,7 @@ export function Web({ path }: { path: string }) {
   const { top } = useSafeAreaInsets();
 
   const reopen = (url = page.current) => {
+    page.current = url;
     setCanGoBack(false);
     setShown(({ id }) => ({ id: id + 1, url, isOffline: false }));
   };
@@ -124,10 +125,7 @@ export function Web({ path }: { path: string }) {
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
         onMessage={receive}
         onError={(event) => {
-          const { description, url } = event.nativeEvent;
-          // Android で、もう残っていない画面（フォームを送った結果）へ戻ろうとしたときと、断る返事が間に合わず、WebView が電話などを
-          // 開こうとしたとき。1 つ前の画面へ戻る
-          if (description === "net::ERR_CACHE_MISS" || !isInside(url, SERVER)) {
+          if (shouldGoBack(event.nativeEvent, SERVER)) {
             event.preventDefault();
             view.current?.goBack();
             return;

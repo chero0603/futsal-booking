@@ -1,7 +1,7 @@
 // アプリの中で開く画面と、ほかのアプリで開くものの見分け（docs/app.md）
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isInside } from "../src/links.ts";
+import { isInside, shouldGoBack } from "../src/links.ts";
 
 const SERVER = "http://192.0.2.10:8787";
 const inside = (url: string) => isInside(url, SERVER);
@@ -48,4 +48,15 @@ test("つなぎ先に似ているだけのアドレスは、アプリの中で�
     "こわれたアドレス",
   ])
     assert.equal(inside(url), false, url);
+});
+
+test("開けなかったとき、1 つ前の画面へ戻るのは、もう残っていない画面か、ほかのアプリで開くものを開こうとしたときだけ。つなぎ先に届かなければ、戻らずに知らせる", () => {
+  for (const [description, url, expected] of [
+    ["net::ERR_CACHE_MISS", `${SERVER}/f/minato/book`, true],
+    ["net::ERR_UNKNOWN_URL_SCHEME", "tel:0300000000", true],
+    ["net::ERR_CONNECTION_REFUSED", `${SERVER}/mypage`, false],
+    // iPhone では、はじめの画面が開けないと、アドレスが空で届く
+    ["Could not connect to the server.", "", false],
+  ] as const)
+    assert.equal(shouldGoBack({ description, url }, SERVER), expected, `${description} ${url}`);
 });
