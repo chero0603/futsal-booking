@@ -71,6 +71,8 @@
     if (!isDone && at.matches("form[data-draft] :is(input:not([type=checkbox]), textarea)"))
       draft.set(at.id, at.defaultValue);
     draft.set("do", "draft");
+    // 欄を変えていなければ、種類と料金の欄は直さない（fill）ので、欄のそばの知らせも、欄のとおりにしてもらう
+    if (!changed) draft.set("refresh", "1");
     return draft;
   }
 

@@ -415,17 +415,14 @@ test("もとのコートか料金の種類の代わりが選んである間は�
   app.db.exec(`UPDATE "court" SET "hidden" = "id" = 'A';
     UPDATE "courtRate" SET "prices" = json_set("prices", '$.club', json('{"visitor":6000,"member":6000}'));
     UPDATE "facility" SET "kinds" = json_insert("kinds", '$[#]', json('{"id":"club","name":"部活","note":"","hidden":false}'))`);
-  /** changes を順に直して、そのたびに、画面と、1 分後の画面が expected になること */
+  /** changes を順に直して、そのたびに、画面と、もう一度送った画面と、1 分後の画面が expected になること */
   const steps = async (opening: Res, expected: unknown[], ...changes: Form[]) => {
     let page = opening;
     for (const change of changes) {
       page = await submit(tab, page, { do: "draft", ...change });
-      assert.deepEqual(chosenOf(page), expected, JSON.stringify(change));
-      assert.deepEqual(
-        chosenOf(await submit(tab, page, { do: "draft" })),
-        expected,
-        `1 分後 ${JSON.stringify(change)}`,
-      );
+      const pages = [page];
+      for (const again of [{}, { refresh: "1" }]) pages.push(await submit(tab, page, { do: "draft", ...again }));
+      for (const shown of pages) assert.deepEqual(chosenOf(shown), expected, JSON.stringify(change));
     }
     return page;
   };

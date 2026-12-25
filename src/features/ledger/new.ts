@@ -210,13 +210,28 @@ const showsTeam = (o: OpenedFacility, { hideTeam }: Values) => o.facility.showTe
 /** 料金を、手で直したか。「16,000」のように書き方だけが違うものは、直したことにしない */
 const isManual = ({ price, quoted }: Values) => readPrice(price) !== Number(quoted);
 
+/**
+ * 毎週くり返すときの、それぞれの日の料金と、入れられない理由。料金は、欄（listed）のとおりに出す。手で直した料金なら、どの日も同じ
+ * 金額になるので、出さない
+ */
+function weeklyDays({ court, days, weeks }: Entry, values: Values) {
+  const time = readTime(values);
+  const listed = (values["listed"] ?? "").split(",");
+  return (weeks > 1 ? days : []).map(({ date, uses }, i) => {
+    const price = readPrice(listed[i]);
+    return {
+      date: fullDate(date),
+      refused: isTaken(court, date, uses, time) ? "ふさがっています" : price === null ? "借りられません" : null,
+      price: isManual(values) || price === null ? "" : yen(price),
+    };
+  });
+}
+
 type Outcome = { errors?: FieldError[]; notice?: string | null; status?: 200 | 400; closing?: boolean };
 function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome) {
   const { date, court, courts, weeks } = entry;
   const { errors = [], notice = null, status = 200, closing = false } = v;
   const asked = askedOf(values);
-  // 手で直した料金なら、どの日も同じ金額になるので、日ごとの金額は出さない
-  const isFixed = isManual(values);
   const panel = newPanel({
     title: fullDate(date),
     close: linkTo(c, o, "/schedule", { date }, date),
@@ -234,11 +249,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome)
     kinds: priced(entry, values, asked.memberUntil).kinds,
     weeks: Array.from({ length: entry.maxWeeks }, (_, i) => choice(String(i + 1), i ? `${i + 1} 回` : "しない")),
     week: String(weeks),
-    days: (weeks > 1 ? weeklySlots(court, entry.days, asked) : []).map((day) => ({
-      date: fullDate(day.date),
-      refused: day.taken ? "ふさがっています" : day.price === null ? "借りられません" : null,
-      price: isFixed || day.price === null ? "" : yen(day.price),
-    })),
+    days: weeklyDays(entry, values),
     scopes: SCOPES,
     found: foundText(values, date),
     mailHint: values["registered"]
@@ -450,6 +461,8 @@ newEntry.post(
     if (!entry) return c.notFound();
     if (sent["do"] === "book") return book(c, o, entry, sent);
     if (sent["do"] === "close") return close(c, o, entry, sent);
-    return page(c, o, entry, await fillForm(c, o, entry, sent), { errors: placeRefusals(entry, sent) });
+    // 1 分ごとの取り直しでは、お客さんと料金の欄は画面のまま残る（schedule.client.js の fill）。引き直さずに、欄のとおりに出す
+    const values = sent["refresh"] ? sent : await fillForm(c, o, entry, sent);
+    return page(c, o, entry, values, { errors: placeRefusals(entry, sent) });
   }),
 );

@@ -124,6 +124,27 @@ test("メンバーの予約を、期限の後の日に複製すると、ビジ�
   assert.deepEqual([date, price, hint(res.text, "found")], ["2027-01-01", "16000", TOO_LATE]);
 });
 
+test("予約を入れている途中に、ほかのスタッフがメンバーの期限を変えても、1 分ごとの取り直しでは、料金の欄と、どちらの料金かの知らせは、どちらも変わらない。欄を変えると、どちらも変わる", async (t) => {
+  const { app, tab } = await opened(t);
+  const customers = customerStore(app.bindings.DB);
+  const id = await enroll(app, { memberUntil: null });
+  /** 期限を変える前と後に、開いたまま 1 分たった画面と、その後に欄を変えた画面 */
+  const around = async (memberUntil: string | null) => {
+    const { values } = screen(await send(tab, { do: "draft", name: TARO.name, matched: TARO.name }));
+    const later = () => draft(tab, { ...values, refresh: "1" });
+    const before = await later();
+    const own = (await customers.find("t1", id ?? "")) ?? assert.fail();
+    await customers.change("t1", own, { ...own, memberUntil }, STAFF);
+    return [before, await later(), await draft(tab, { ...values })];
+  };
+  const [visitor, member] = [
+    ["16000", "登録済みのお客さんです。"],
+    ["14000", IN_TIME],
+  ];
+  assert.deepEqual(await around(FRIDAY), [visitor, visitor, member]);
+  assert.deepEqual(await around(null), [member, member, visitor]);
+});
+
 test("予約の日時を直すと、使う日と期限で料金を計算し直す。元のままなら、メンバーでなくなっても、予約したときの料金のまま", async (t) => {
   const { app, tab } = await opened(t);
   const id = await enroll(app);

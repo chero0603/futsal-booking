@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
-import { filled, hide, isFresh, openAs, press, wait, WIDE } from "./facility.mjs";
+import { becomes, filled, hide, isFresh, openAs, press, textOf, wait, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step, unexpected } from "./helpers.mjs";
 import { day, follow, form, free, MEMBER, NEW, OWNER, panel, table, unfold } from "./ledger.mjs";
@@ -26,6 +26,11 @@ async function interrupt(name, hour, date = day) {
     for (const table of ["courtUse", "booking"]) db.prepare(`DELETE FROM "${table}" WHERE "id" = ?`).run(id);
   };
 }
+/** 施設が、学生の料金を隠すか、また出す */
+const hideStudent = (hidden) =>
+  db
+    .prepare(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json(?)) WHERE "tenantId" = ?`)
+    .run(String(hidden), "kawabe");
 
 await step(
   "台帳も、1 分ごとと、ほかの画面から戻ったときに新しくなる。入力している途中の内容と、選んだ時間の印は残る",
@@ -230,10 +235,6 @@ await step(
   async () => {
     const { page: open } = await openAs(browser, MEMBER, WIDE);
     await open.clock.install();
-    const hideStudent = (hidden) =>
-      db
-        .prepare(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json(?)) WHERE "tenantId" = ?`)
-        .run(String(hidden), "kawabe");
     await table(open);
     await follow(free(open, "B", "13時"));
     await open.fill("#phone", "09011110001");
@@ -254,6 +255,35 @@ await step(
     assert.deepEqual(await chosen(), ["general", "16000"]);
     undo();
     hideStudent(false);
+  },
+);
+
+await step(
+  "予約を直す途中で、施設がその料金の種類を隠すと、「直した後」を残したまま、選び直すことも一緒に知らせる。また出せば、知らせは消える",
+  async () => {
+    const { page: open } = await openAs(browser, MEMBER, WIDE);
+    await open.clock.install();
+    const undo = await interrupt("直す人", 17);
+    await table(open);
+    await open.locator(".table").getByRole("link", { name: "直す人" }).click();
+    await follow(panel(open).getByRole("link", { name: "予約を直す" }));
+    await open.selectOption("#kind", { label: "学生（10,000円）" });
+    await filled(open, "#price", "10000");
+    const change = open.locator("#change");
+    const chosen = await textOf(change);
+    assert.match(chosen, /直した後 .* 学生、10,000円$/);
+    const again =
+      "いまは、この種類と料金では保存できません。種類を選び直すか、「保存する」を押して、いまの料金を確かめてください。";
+    for (const [hidden, text] of [
+      [true, `${chosen} ${again}`],
+      [false, chosen],
+    ]) {
+      hideStudent(hidden);
+      await wait(open, 60);
+      await becomes(change, text);
+      assert.deepEqual([await open.inputValue("#kind"), await open.inputValue("#price")], ["student", "10000"]);
+    }
+    undo();
   },
 );
 

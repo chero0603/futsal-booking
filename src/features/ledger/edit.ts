@@ -25,6 +25,8 @@ export const editBooking = new Hono<AppEnv>();
 
 const PATH = "/staff/t/:id/bookings/:bookingId/edit";
 const CHECK = "料金と、チーム名が表に出るかを確かめて、もう一度「保存する」を押してください。";
+const OUTDATED =
+  "いまは、この種類と料金では保存できません。種類を選び直すか、「保存する」を押して、いまの料金を確かめてください。";
 const STALE = "ほかの人が、この予約を先に直しました。いまの内容を出したので、もう一度直してください。";
 
 type Entry = NonNullable<Awaited<ReturnType<typeof open>>>;
@@ -85,7 +87,8 @@ async function hidesTeam(c: C, o: OpenedFacility, booking: Booking, sent: Values
 
 /**
  * 選んだ日時・コート・種類での料金と、動かせない理由。values の hideTeam は、チーム名を出さないなら "1"（送られた値は使わず、いつも
- * 決め直す）。member は、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの期限が無い人と、予約したときの料金のままなら空）
+ * 決め直す）。remark は、「直した後」の料金に添える文で、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの期限が無い
+ * 人と、予約したときの料金のままか、手で直したなら空）
  */
 async function resolve(c: C, o: OpenedFacility, entry: Entry, booking: Booking, sent: Values) {
   const { date, court } = entry;
@@ -95,12 +98,13 @@ async function resolve(c: C, o: OpenedFacility, entry: Entry, booking: Booking, 
   const isSame = isUnmoved(booking, { ...span, courtId: court.id });
   const { values, kinds } = priced(entry, sent, memberUntil, isSame ? booking : null);
   const isKept = isSame && values.kind === booking.kind;
+  const isManual = String(readPrice(values["price"])) !== values["quoted"];
   return {
     time,
     span,
     values: { ...values, hideTeam: (await hidesTeam(c, o, booking, sent)) ? "1" : "" },
     kinds,
-    member: memberUntil === null || isKept ? "" : memberText(memberUntil, date),
+    remark: memberUntil === null || isKept || isManual ? "" : memberText(memberUntil, date),
     errors: placeErrors(entry, sent, { time, isFree: isSame || isOpen(entry, court, time) }),
   };
 }
@@ -108,10 +112,9 @@ async function resolve(c: C, o: OpenedFacility, entry: Entry, booking: Booking, 
 type Outcome = { errors?: FieldError[]; notice?: string; status?: 200 | 400; folded?: boolean };
 function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: Asked, v: Outcome = {}) {
   const { date, court, courts } = entry;
-  const { time, span, values, kinds } = asked;
+  const { time, span, values, kinds, remark } = asked;
   const { errors = asked.errors, notice = null, status = 200, folded = false } = v;
   const price = readPrice(values["price"]);
-  const isManual = String(price) !== values["quoted"];
   const panel = editPanel({
     close: bookingLink(c, o, booking),
     action: linkTo(c, o, `/bookings/${booking.id}/edit`),
@@ -121,7 +124,7 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
         ? null
         : [
             ...summary(o, booking, { ...span, courtId: court.id, kind: values.kind, price }),
-            ...(asked.member && !isManual ? [asked.member] : []),
+            ...(remark ? [remark] : []),
           ],
     values,
     errors,
@@ -148,9 +151,11 @@ async function current(c: C, o: OpenedFacility, booking: Booking, v: Outcome & {
 /** 送られた種類と料金のままか（計算し直したものに替わっていないか） */
 const isAsSent = (values: Values, sent: Values) =>
   values["kind"] === sent["kind"] && readPrice(values["price"]) === readPrice(sent["price"]);
-/** 前に見せた種類と、計算した料金と、チーム名を出すかのままか */
+/** 前に見せた種類と、計算した料金のままか */
+const isSamePrice = (values: Values, sent: Values) => ["kind", "quoted"].every((id) => values[id] === sent[id]);
+/** 前に見せた種類と料金と、チーム名を出すかのままか */
 const isAsShown = (values: Values, sent: Values) =>
-  ["kind", "quoted", "hideTeam"].every((id) => values[id] === sent[id]);
+  isSamePrice(values, sent) && values["hideTeam"] === sent["hideTeam"];
 
 /** 保存する showName。チーム名を変えないなら、出す・出さないを変えない（書き込む直前に、ほかの人が変えたときも、そのまま残す） */
 const canShowTeam = (booking: Booking, teamName: string, { hideTeam }: Values) =>
@@ -210,6 +215,12 @@ editBooking.post(
     const entry = await open(c, o, booking, sent);
     if (!entry) return c.notFound();
     if (sent["do"] === "save") return save(c, o, booking, entry, sent);
-    return page(c, o, booking, entry, await resolve(c, o, entry, booking, sent));
+    const asked = await resolve(c, o, entry, booking, sent);
+    if (!sent["refresh"]) return page(c, o, booking, entry, asked);
+    // 1 分ごとの取り直しでは、欄は画面のまま残る（schedule.client.js の fill）。「直した後」も、欄のとおりに残し、もうその種類と料金で
+    // 保存できなければ、そのことを添える
+    const values = { ...sent, kind: sent["kind"] ?? "", hideTeam: sent["hideTeam"] ?? "" };
+    const remark = isSamePrice(asked.values, sent) ? asked.remark : OUTDATED;
+    return page(c, o, booking, entry, { ...asked, values, remark });
   }),
 );

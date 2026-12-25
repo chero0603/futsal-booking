@@ -54,6 +54,32 @@ test("毎週くり返す回数を選ぶと、それぞれの日の料金と、�
   assert.deepEqual(daysOf((await send(tab, { do: "draft", weeks: "2" })).text)[1], "1月1日（金・祝） 借りられません");
 });
 
+test("施設が種類を隠すか料金を変えても、日ごとの料金は、種類と料金の欄と同じように、1 分ごとの取り直しでは変わらない。空きは新しくなる", async (t) => {
+  const { app, tab } = await opened(t);
+  const student = { start: String(h(14)), end: String(h(16)), kind: "student", price: "10000", quoted: "10000" };
+  const chosen = { do: "draft", ...student, weeks: "3", listed: "10000,10000,10000" };
+  const days = ["12月25日（金）", "1月1日（金・祝）", "1月8日（金）"];
+  /** 開いたまま 1 分たった画面 */
+  const later = async (over: Form = {}) => daysOf((await send(tab, { ...chosen, refresh: "1", ...over })).text);
+  const same = days.map((day) => `${day} 10,000円`);
+  assert.deepEqual(await later(), same);
+  app.db.exec(
+    `UPDATE "courtRate" SET "prices" = json_set("prices", '$.student.visitor', 6000) WHERE "courtId" = 'A' AND "start" = 600`,
+  );
+  assert.deepEqual(await later(), same);
+  assert.deepEqual(await later({ price: "9,000" }), days, "手で直した料金なら、日ごとの金額は出さないまま");
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  assert.deepEqual(await later(), same);
+  await book(tab, { date: "2027-01-08", start: student.start, end: student.end });
+  assert.deepEqual(await later(), same.with(2, `${days[2]} ふさがっています`));
+  // 欄を変えると、いま使える種類の料金になる
+  const changed = await send(tab, { ...chosen, weeks: "2" });
+  assert.deepEqual(
+    daysOf(changed.text),
+    days.slice(0, 2).map((day) => `${day} 16,000円`),
+  );
+});
+
 test("はじめの日に、もう空きが無くても、ほかの日に入れられるかが分かる", async (t) => {
   const { tab } = await opened(t);
   await send(tab, { do: "close", scope: "day" });

@@ -83,7 +83,8 @@ export const FORM = {
   scope: "one",
   note: "",
 };
-export type Form = Partial<typeof FORM>;
+/** refresh は、開いたまま 1 分たったときの取り直しの印 */
+export type Form = Partial<typeof FORM & { refresh: string }>;
 export const send = (tab: Tab, over: Form = {}) => tab.post(NEW, { ...FORM, ...over });
 /** 予約を入れて、その画面のパスを返す */
 export async function book(tab: Tab, over: Form = {}) {
