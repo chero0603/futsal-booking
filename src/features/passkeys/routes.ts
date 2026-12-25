@@ -42,6 +42,7 @@ passkeys.post("/passkeys/:id{[A-Za-z0-9_-]+}/delete", async (c) => {
   const id = c.req.param("id");
   const s = await requireFresh(c, `/passkeys/${id}/delete`, "パスキーの削除");
   if (s instanceof Response) return s;
-  await c.get("auth").api.deletePasskey({ body: { id }, headers: c.req.raw.headers });
-  return c.redirect("/mypage?done=passkey-deleted");
+  const res = await c.get("auth").api.deletePasskey({ body: { id }, headers: c.req.raw.headers, asResponse: true });
+  // もう消したものと、ほかの人のものは、Better Auth が断る
+  return c.redirect(res.ok ? "/mypage?done=passkey-deleted" : "/mypage");
 });
