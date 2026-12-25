@@ -299,6 +299,10 @@ test("審査の入力: 依存のファイル（dependencyFiles）を変えた PR
   assert.deepEqual(input({ author: "app/dependabot" }), { views: both, security: "要らない" });
   commit(dir, { "package-lock.json": "{}\n" });
   assert.deepEqual(input(), { views: both, security: "要る" });
+  const config: unknown = JSON.parse(readFileSync(join(dir, "kit.config.json"), "utf8"));
+  assert.ok(isRecord(config));
+  commit(dir, { "kit.config.json": JSON.stringify({ ...config, dependencyFiles: ["package.json"] }) });
+  assert.deepEqual(input().views, both, "同じ PR で一覧から外しても、既定ブランチの一覧で見る");
 });
 
 test("再審査は前回からの差分だけを渡す", (t) => {

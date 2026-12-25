@@ -108,15 +108,8 @@ else {
 const changed = run("git", ["diff", "--name-only", "--no-renames", `origin/${primary}...HEAD`])
   .split("\n")
   .filter(Boolean);
-if (dependabot || changed.some((file) => config.dependencyFiles.includes(file))) {
-  paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
-  const own = config.docs.dependencyReview;
-  if (own) paths.push(resolve(own));
-}
-/** セキュリティの審査も行うパス */
-const guarded = (config) => [...config.securityReviewPaths, ...config.dependencyFiles];
 // 審査する PR の kit.config.json だけでなく 既定ブランチのものも合わせる（PR が一覧からパスを消して外れないように）
-const mainPaths = (() => {
+const mainConfig = (() => {
   try {
     // 既定ブランチ にまだ kit.config.json が無いとき（入れる PR）は、git の誤りの文を出さずに空の一覧にする
     const text = execFileSync("git", ["show", `origin/${primary}:kit.config.json`], {
@@ -124,14 +117,21 @@ const mainPaths = (() => {
       stdio: ["ignore", "pipe", "ignore"],
     });
     const parsed = parseKitConfig(JSON.parse(text));
-    return "config" in parsed ? guarded(parsed.config) : [];
+    return "config" in parsed ? [parsed.config] : [];
   } catch {
     return [];
   }
 })();
+const configs = [config, ...mainConfig];
+const dependencyFiles = configs.flatMap((c) => c.dependencyFiles);
+if (dependabot || changed.some((file) => dependencyFiles.includes(file))) {
+  paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
+  const own = config.docs.dependencyReview;
+  if (own) paths.push(resolve(own));
+}
 // 審査役が返した、読んだ差分のファイルの数と比べる（/pr-merge）。数え方を同じにするため、書き出した差分の見出しを数える
 const files = diff.match(/^diff --git /gm)?.length ?? 0;
-const sensitive = securityReviewFiles(changed, [...mainPaths, ...guarded(config)]);
+const sensitive = securityReviewFiles(changed, [...configs.flatMap((c) => c.securityReviewPaths), ...dependencyFiles]);
 console.error(
   sensitive.length
     ? `セキュリティの審査: 要る（差分は ${files} ファイル。${sensitive.slice(0, 3).join("、")}${sensitive.length > 3 ? ` ほか ${sensitive.length - 3} 件` : ""}）`

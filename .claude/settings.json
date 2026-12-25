@@ -17,7 +17,7 @@
       "Bash(node scripts/dev.mjs*)",
       "Bash(wrangler dev*)",
       "Bash(npm run deploy*)",
-      "Bash(npm*--dangerously-allow-all-scripts*)",
+      "Bash(np*--dangerously-allow-all-scripts*)",
       "Bash(wrangler deploy*)",
       "Bash(wrangler secret*)",
       "Bash(wrangler login*)",

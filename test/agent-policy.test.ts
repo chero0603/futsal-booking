@@ -44,6 +44,7 @@ test("依存を入れるとき、許していないスクリプトまで動か�
   for (const plain of [
     "npm install zod --dangerously-allow-all-scripts",
     "npm --prefix app ci --dangerously-allow-all-scripts",
+    "npx --dangerously-allow-all-scripts cowsay",
   ])
     assert.equal(isDenied(plain), true, plain);
   for (const plain of ["npm install --package-lock-only zod", "npm uninstall zod"])
@@ -73,9 +74,9 @@ test("書き出しのひな形（kit/settings.core.json）も、このリポジ�
     const { permissions } = json;
     assert.ok(typeof permissions === "object" && permissions !== null && "deny" in permissions);
     assert.ok(Array.isArray(permissions.deny));
-    return permissions.deny.map(String).filter((rule) => /^Bash\((?:git |npm\*)/.test(rule));
+    return permissions.deny.map(String).filter((rule) => /^Bash\((?:git |np\*)/.test(rule));
   };
   const rules = shared("kit/settings.core.json");
-  assert.ok(rules.includes("Bash(npm*--dangerously-allow-all-scripts*)"));
+  assert.ok(rules.includes("Bash(np*--dangerously-allow-all-scripts*)"));
   assert.deepEqual(new Set(rules), new Set(shared(".claude/settings.json")));
 });

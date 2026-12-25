@@ -70,23 +70,33 @@ function omitPatterns(words) {
   if (!explicit && pattern < words.length) words[pattern] = "";
 }
 
-/** 変数とコマンドの置き換えが、どれも空のときの text。${名前:-既定} は既定になる（入れ子は、内側から見る） */
-function whenEmpty(text) {
-  const next = text.replace(/\$\{([^{}]*)\}/g, (_, body) => /^\w+:?[-=](.*)$/s.exec(body)?.[1] ?? "");
-  return next === text ? text.replace(/\$(?:\w+|[@*])?/g, "") : whenEmpty(next);
+/** 変数とコマンドの置き換えが、どれも空のときの text。${…} は、中が defaults に合えば既定になる（入れ子は、内側から見る） */
+function whenEmpty(text, defaults) {
+  const next = text.replace(/\$\{([^{}]*)\}/g, (_, body) => defaults.exec(body)?.[1] ?? "");
+  return next === text ? text.replace(/\$(?:[a-z_]\w*|[\d@*])?/gi, "") : whenEmpty(next, defaults);
 }
+/** {a,b} の並べ書きを、1 つずつのパスにする */
+function alternatives(path) {
+  const [braces, list] = /\{([^{}]*,[^{}]*)\}/.exec(path) ?? [];
+  return braces ? list.split(",").flatMap((one) => alternatives(path.replace(braces, () => one))) : [path];
+}
+/** / や ~/ か、その直下か */
+const isTopLevel = (path) => /^\/(?:~\/)?[^/]*\/?$/.test(posix.normalize(path.replace(/^~/, "/~")));
 /**
  * rm・rmdir の対象が、変数が空のときに / や ~/ か、その直下になるなら止める。Claude Code は、こう書いた rm を、許す設定があっても
- * 人に確認して待つので、その前に書き直させる
+ * 人に確認して待つので、その前に書き直させる。すべての書き方は追わない（見逃しても、その確認が出るだけ）
  */
 function checkRemoval(path) {
   // 空なら止まる ${名前:?} は、空にならない
   const guarded = path.replace(/\$\{\w+:\?[^{}]*\}/g, "?");
-  const emptied = whenEmpty(guarded);
-  if (emptied !== guarded && /^~?\/[^/]*\/?$/.test(posix.normalize(emptied)))
-    block(
-      `消す対象の「${path}」は、変数が空だと / やその直下を消します。空なら止まる \${名前:?} の形か、実際のパスで書き直してください。`,
-    );
+  // 変数の値が空のときと、変数が無いとき（${名前-既定} は、無いときだけ既定になる）
+  for (const defaults of [/^\w+:[-=](.*)$/s, /^\w+:?[-=](.*)$/s]) {
+    const emptied = whenEmpty(guarded, defaults);
+    if (emptied !== guarded && alternatives(emptied).some(isTopLevel))
+      block(
+        `消す対象の「${path}」は、変数が空だと / やその直下を消します。空なら止まる \${名前:?} の形か、実際のパスで書き直してください。`,
+      );
+  }
 }
 
 function check(words, files) {
@@ -98,7 +108,17 @@ function check(words, files) {
       continue;
     }
     words[0] = words[0].split("/").at(-1);
-    if (!/^(?:if|then|else|elif|while|until|do|!|\{|env|command|exec|sudo|time|npx|xargs)$/.test(words[0])) break;
+    // 包むコマンド（npx など）は、下で外す前に、自身のオプションも規則に当てる
+    if (isDenied(words.join(" "))) block("拒否設定に該当するコマンドです。");
+    if (
+      !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|xargs)$/.test(
+        words[0],
+      )
+    )
+      break;
+    // オプションの値（nice の -n 10、xargs の -I {} など）は読み分けず、後ろの、ここで見るコマンドを探す（表示するだけの echo も）
+    const inner = words.findIndex((w) => /^(?:.*\/)?(?:echo|printf|rm|rmdir|git|gh|np[mx])$/.test(w) || isShell(w));
+    if (inner > 0) check(words.slice(inner), []);
     words.shift();
     while (words[0]?.startsWith("-")) words.shift();
   }
@@ -121,6 +141,7 @@ function check(words, files) {
       words[flag + 1] = "";
     }
   }
+  if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
   if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。

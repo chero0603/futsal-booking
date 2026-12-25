@@ -114,6 +114,12 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "cat <<'END'\nx\nEND\ncat .dev.vars",
     "git commit -m 'ok' && git push origin main",
     "git commit -F - <<EOF\nx\nEOF\ngit commit -n",
+    "npm exec --dangerously-allow-all-scripts -- cowsay",
+    "npx --dangerously-allow-all-scripts cowsay",
+    "nice -n 10 npm install --dangerously-allow-all-scripts zod",
+    "sudo -u deploy git push --force",
+    "cat list | xargs -n 1 npx wrangler deploy",
+    "trap 'git push --force' EXIT",
   ])
     check("deny", shell(cmd));
   // 変数が空だと / やその直下を消す rm は、安全な書き方を案内する
@@ -127,6 +133,14 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'rmdir "$DIR/$name"',
     'rm -rf "$DIR/./build" "$DIR/x/y"',
     'rm -rf "${BUILD_DIR:-${TMPDIR}}/build"',
+    'rm -rf "${DIR-/tmp/x}/build"',
+    'rm -rf "${DIR-/tmp}"',
+    'rm -rf "$DIR"/{node_modules,.wrangler/state}',
+    'nice -n 10 rm -rf "$DIR/x"',
+    'cat list | xargs -n 1 -I {} rm -rf "$DIR/{}"',
+    "xargs -a list -I {} sh -c 'rm -rf \"$DIR/{}\"'",
+    "trap -- 'rm -rf \"$DIR/cache\"' EXIT",
+    'eval "rm -rf $DIR/x"',
   ])
     check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
@@ -163,6 +177,12 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'rm -rf "${K:?}/$1" "${S:?}/${d:?}/node_modules" "${DIR:?}"/*',
     'rm -rf node_modules /tmp/x/$d "$dir"',
     'rm -rf "${TMPDIR:-/tmp}/build" "/${NAME:?}" "${A:-${B:?}}/x"',
+    "trap 'rm -rf \"${DIR:?}/cache\"' EXIT",
+    'rm -rf "${DIR:?}"/{node_modules,.wrangler/state}',
+    'rm -rf "$DIR"/{a/cache,b/cache}',
+    'for d in a b; do echo rm -rf "$DIR/$d"; done',
+    "nice -n 10 npm run check",
+    'for v in a b; do echo "npm run dev"; git commit -m "git push --force"; done',
   ])
     check("allow", shell(cmd));
 });
