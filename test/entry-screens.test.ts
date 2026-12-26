@@ -181,7 +181,7 @@ test("締め切りの後・中止・料金の準備中のイベントには、�
   app.db.exec(`UPDATE "facility" SET "kinds" = replace("kinds", '"hidden":true', '"hidden":false')`);
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   assert.equal(await refused(), "申し込みの受付は、終わりました。");
-  await eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES);
+  await eventStore(app.bindings.DB).cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICES);
   assert.equal(await refused(), "このイベントは、中止になりました。");
 });
 
@@ -301,7 +301,7 @@ test("会員でない人も、メールのコードを確かめるだけで申�
   assert.match(plain(confirm.text), /確認のメールは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
   const done = await guest.get(await enter(guest, url, { name: "鈴木 花子" }));
   assert.match(plain(done.text), /次から、もっと早く/);
-  // コートの画面と違い、確かめた状態を終えたら、アプリでも「参加する」に戻る
+  // コートの画面と違い、確かめた状態を終えたら、どのタブかを名乗らない前のアプリでも「参加する」に戻る
   for (const { text } of [confirm, done])
     assert.match(text, /<form [^>]*action="\/logout"[^>]*>\s*<button[^>]*>この端末での確認を終える/);
   assert.deepEqual(rows(app, "customer", "userId", "email", "name"), [[null, "hanako@example.jp", "鈴木 花子"]]);
@@ -401,7 +401,7 @@ test("確かめている間に空きが足りなくなったら、まだ申し�
   const CLOSED = ["確かめている間に、申し込めなくなりました。まだ申し込んでいません。"];
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   assert.deepEqual(await lostOf(tab, (await tab.post(url, { ...NAMES, terms })).location), CLOSED);
-  await eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES);
+  await eventStore(app.bindings.DB).cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICES);
   assert.deepEqual(await lostOf(tab, (await tab.get(url)).location), CLOSED);
   await app.settle();
   assert.equal(entries(app).length, 2, "入ったのは、ほかの人の 2 件だけ");
@@ -413,7 +413,9 @@ test("書き込む直前に中止になったか、締め切られたときも�
   const { app, tab, id } = await opened(t);
   const url = entryOf(id, { general: 2 });
   const terms = termsOf((await tab.get(url)).text);
-  beforeWrite(app, "eventEntry", () => eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES));
+  beforeWrite(app, "eventEntry", () =>
+    eventStore(app.bindings.DB).cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICES),
+  );
   const { location } = await tab.post(url, { ...NAMES, terms });
   assert.equal(location, `${page(id)}?error=closed`);
   assert.deepEqual(entries(app), []);

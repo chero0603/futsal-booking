@@ -300,7 +300,7 @@ test("きょうのイベントの申し込みも、コートの予約といっ�
     await apply(app, 12, 13),
   ];
   const canceled = others.at(-1)?.eventId ?? "";
-  await eventStore(app.bindings.DB).cancel("t1", { id: canceled, version: 1 }, log(), NOTICES);
+  await eventStore(app.bindings.DB).cancel("t1", { id: canceled, version: 1, decidedAt: null }, log(), NOTICES);
   const tab = app.browser();
   await identify(app, tab);
   const page = await tab.get(pathOf(app));
@@ -367,11 +367,10 @@ test("申し込みも、スタッフが先に受け付けたか、取り消し�
     null,
     NONE,
   ]);
-  assert.deepEqual(await raced(() => events.cancel("t1", { id: eventId, version: 1 }, log(), NOTICES)), [
-    "canceled",
-    null,
-    NONE,
-  ]);
+  assert.deepEqual(
+    await raced(() => events.cancel("t1", { id: eventId, version: 1, decidedAt: null }, log(), NOTICES)),
+    ["canceled", null, NONE],
+  );
   assert.deepEqual(checkins(app), []);
 });
 

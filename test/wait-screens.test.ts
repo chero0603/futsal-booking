@@ -746,7 +746,9 @@ test("確かめている間に空きが出たか、締め切られたか、中�
   assert.equal(await backOf(tab, (await tab.get(url)).location), OPENED);
   assert.match(barOf((await tab.get(page(id))).text), /^参加する /);
   fill(app.db, id, 2);
-  beforeWrite(app, "eventWait", () => eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES));
+  beforeWrite(app, "eventWait", () =>
+    eventStore(app.bindings.DB).cancel("t1", { id, version: 1, decidedAt: new Date() }, log(), NOTICES),
+  );
   assert.equal(await backOf(tab, (await tab.post(url, NAMES)).location), CLOSED);
   assert.equal(await backOf(tab, (await tab.get(url)).location), CLOSED);
   assert.deepEqual(waits(app), []);
