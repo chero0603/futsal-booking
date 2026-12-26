@@ -69,6 +69,11 @@ const cancel = ({ db }: App) => db.exec(`UPDATE "eventEntry" SET "status" = 'can
 test("申し込んだ後の画面に、カレンダー・地図・友だちに教えると、「当日すること」が、アイコンと文字で順に出る", async (t) => {
   const { app, tab, id, share } = await entered(t);
   const { text } = await tab.get(`/f/umi/booked/${id}`);
+  assert.match(
+    text,
+    /<a href="\/reservations" aria-current="page">/,
+    "下のメニューは「予約」。申し込んだものは、そこで見られる",
+  );
   const [, tiles = ""] = /<div class="after tiles">(.*?)<\/div>/s.exec(text) ?? [];
   const labels = [...tiles.matchAll(/<(summary|a) class="tile"([^>]*)>(<svg class="sign".*?<\/svg>)(.*?)</g)];
   assert.deepEqual(

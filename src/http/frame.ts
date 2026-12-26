@@ -18,13 +18,14 @@ const BOOKED: MenuItem = { href: RESERVATIONS, label: "予約", icon: "booked" }
 const MYPAGE: MenuItem = { href: "/mypage", label: "マイページ", icon: "me" };
 const LOGIN: MenuItem = { href: "/login", label: "ログイン", icon: "me" };
 
-/** お客さんのどの画面を、メニューのどれの中とするか。施設のページは、イベントなら「参加する」、ほかは「コート」 */
+/** お客さんのどの画面を、メニューのどれの中とするか。施設のページは、イベントなら「参加する」、予約した後なら「予約」、ほかは「コート」 */
 function menuPath(c: C) {
   const { path } = c.req;
   if (path === "/days") return JOIN.href;
   if (path === "/place") return c.req.query("from") === "court" ? COURT.href : JOIN.href;
   const [, top, , page] = path.split("/");
   if (top !== "f") return path;
+  if (page === "booked") return BOOKED.href;
   return page === "events" ? JOIN.href : COURT.href;
 }
 
