@@ -233,6 +233,22 @@ for (const [way, login] of Object.entries(WAYS)) {
   });
 }
 
+test("前の人の会員登録を受け付けている間にログインしても、その登録が失敗して入力し直せるように戻ったときに、前の人の画面には戻らない（共用の端末）", async (t) => {
+  const app = umi(t);
+  addMember(app);
+  const tab = app.browser();
+  await identify(app, tab);
+  const path = await book(tab);
+  const rename = (from: string, to: string) =>
+    app.db.exec(`UPDATE "verification" SET "identifier" = replace("identifier", '${from}:', '${to}:')`);
+  rename("signup", "signup-claimed");
+  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await signIn(app, tab);
+  rename("signup-claimed", "signup");
+  app.db.exec('DELETE FROM "session"'); // ログインが、ほかの端末から切られる
+  for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
+});
+
 test("確かめた後に同じアドレスの会員ができたら、ログインしてもらう。利用を停止された会員は、登録なしでも予約できない", async (t) => {
   const app = umi(t);
   const tab = app.browser();

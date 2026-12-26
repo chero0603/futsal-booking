@@ -160,15 +160,15 @@ reservations.get(
 const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
 
 /** イベントの申し込みを取り消して空くことを、待っている人に知らせる文と、その回数の制限。コートの予約か、もう申し込めなければ null */
-async function openedOf(c: C, booking: Own, { email }: Visitor, now: Date) {
+async function openedOf(c: C, booking: Own, { userId, email }: Visitor, now: Date) {
   const { tenantId, eventId, facility: name, phone, slug } = booking;
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);
   if (!notice) return null;
-  // 同じ人の分を足せるように、お客さんの行とアドレスの両方で数える（会員がアドレスを変えると行だけが、退会して戻るとアドレスだけが、
-  // 前と同じになる）
-  const keys = [booking.customerId, ...(email ? [await sha256(email)] : [])];
+  // 同じ人の分を足せるように、お客さんの行・会員の ID・アドレスのどれでも数える（会員がアドレスを変えると行と ID だけが、退会して
+  // 戻るとアドレスだけが、前と同じになる）
+  const keys = [booking.customerId, userId, email && (await sha256(email))].filter((key) => key !== null);
   return { ...notice, checks: keys.map((key) => ({ key: `opened:${event.id}:${key}`, limit: OPENED_LIMIT })) };
 }
 

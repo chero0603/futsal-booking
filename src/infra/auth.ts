@@ -25,7 +25,7 @@ import { iconStore } from "./icons.ts";
 import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
 import { appTables } from "./schema.ts";
-import { signUpCompletion } from "./signup-completion.ts";
+import { SIGNUP_COMPLETE_PATH, signUpCompletion } from "./signup-completion.ts";
 import { startSocialSignUp } from "./social-signup.ts";
 
 const DAY = 24 * 60 * 60;
@@ -120,11 +120,14 @@ function authHooks(
       if (!created || Date.now() - new Date(created.session.createdAt).getTime() > 60_000) return;
       const { user } = created;
 
-      // 共用の端末で、前の人が確かめた状態（登録の途中の情報）を切る。受け付けた登録の印は残す（登録の完了でのログインも、ここを通る）
+      // 共用の端末で、前の人が確かめた状態（登録の途中の情報）を切る。その人の登録を受け付けている間でも、失敗すれば途中の情報が戻るので、
+      // Cookie はいつも消す。登録の完了でのログインは、本人のものなので残す（二重に送ったときに、受け付けたと答える）
       const signUpCookie = signUpCookieName(config);
       const signUp = ctx.getCookie(signUpCookie);
-      if (signUp && (await signUpStore(DB).cancel(await sha256(signUp))) !== "busy")
+      if (signUp && ctx.path !== SIGNUP_COMPLETE_PATH) {
+        await signUpStore(DB).cancel(await sha256(signUp));
         ctx.setCookie(signUpCookie, "", cookieOptions(config, 0));
+      }
 
       const cookieName = deviceCookieName(config);
       let deviceId = ctx.getCookie(cookieName);

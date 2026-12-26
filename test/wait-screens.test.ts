@@ -389,6 +389,21 @@ for (const path of PATHS) {
   });
 }
 
+test("会員の ID で数えた記録（前の版が付けたもの）も、同じ 3 回に足す", async (t) => {
+  const { app, held, id, staff, tab } = await full(t);
+  await cancelEntry(staff, id, held);
+  app.db
+    .prepare('INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt") VALUES (?, 2, ?, ?)')
+    .run(`opened:${id}:u1`, Date.now(), Date.now());
+  const again = async () => {
+    const entered = await enter(tab, entryOf(id, { general: 2 }));
+    return openedMails(app, () => cancelOwn(tab, entered));
+  };
+  const first = await enter(tab, entryOf(id, { general: 2 }));
+  await joined(app, id, HANAKO, { general: 1 });
+  assert.deepEqual([await openedMails(app, () => cancelOwn(tab, first)), await again()], [1, 0]);
+});
+
 test("だれも待っていないときに取り消し、書き込む直前に、ほかの人が待ち始めても、空きを知らせるのは 1 日 3 回まで", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
