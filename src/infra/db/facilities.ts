@@ -67,7 +67,7 @@ const rulesRow = facilityColumns.pick({
 });
 
 /** お客さんに見せる施設か（公開していて、停止中でない）。f は facility、t は tenant の行 */
-const PUBLISHED = `(f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL)`;
+export const PUBLISHED = `(f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL)`;
 /** email（開いた人の、確かめたアドレスを表す SQL の式）の人に見せる施設か。審査用の施設は、審査用の人だけに見せる */
 export const publicTo = (email: string) => `(${PUBLISHED} AND ${shownTo('f."review"', email)})`;
 

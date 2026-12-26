@@ -475,10 +475,15 @@ test("審査用のログイン: 使う間は、どのアドレスでも、応答
   async function held(send: () => Promise<{ location: string | null }>, sent: number) {
     let done = false;
     const response = send().finally(() => (done = true));
-    for (let i = 0; i < 200; i++) await idle();
-    assert.deepEqual([done, waiting.length, app.mails().length], [false, 1, sent]);
+    // 送り終えるまでの長さは機械によるので、回数では数えない（待たずに答えたか、10 秒たっても送らなければ、下で落ちる）
+    const limit = performance.now() + 10_000;
+    while (!done && !(waiting.length && app.mails().length === sent) && performance.now() < limit) await idle();
+    for (let i = 0; i < 50; i++) await idle();
+    assert.deepEqual([done, waiting.length], [false, 1]);
     waiting.shift()?.();
-    return (await response).location;
+    const { location } = await response;
+    assert.equal(app.mails().length, sent);
+    return location;
   }
   const login = (email: string) => () => app.browser().post("/login/email", { email });
   assert.equal(await held(login("nobody@example.jp"), 1), "/login/email/code");

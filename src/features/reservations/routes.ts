@@ -189,7 +189,7 @@ const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
 
 /** イベントの申し込みを取り消して空くことを、待っている人に知らせる文と、その回数の制限。コートの予約か、もう申し込めなければ null */
 async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
-  const { tenantId, eventId, facility: name, phone, slug } = booking;
+  const { tenantId, eventId, facility: name, phone, publicSlug: slug } = booking;
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);

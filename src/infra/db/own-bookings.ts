@@ -10,7 +10,7 @@ import { recordIfChanged } from "./audit-log.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { COURTS, ENTERED } from "./events.ts";
-import { place, publicTo, withPoint } from "./facilities.ts";
+import { place, PUBLISHED, publicTo, withPoint } from "./facilities.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, count, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
 
@@ -60,6 +60,8 @@ const ownRow = place
     access: z.string(),
     /** 施設のページの名前。公開していないか、本人に見せない施設（publicTo）なら null */
     slug: z.string().nullable(),
+    /** 施設のページの名前。公開していなければ null。ほかの人への知らせに使うので、本人に見せるかにはよらない */
+    publicSlug: z.string().nullable(),
   })
   // イベントなら、人数も付ける（例: エンジョイ個サル（2人））。event に残すのは、ほかの人にも見せてよいものだけ
   .transform(({ event, what, ...found }) => {
@@ -102,7 +104,7 @@ const FROM = `FROM (
     )}
   ) b JOIN "tenant" t ON t."id" = b."tenantId" JOIN "facility" f ON f."tenantId" = b."tenantId"`;
 const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", f."address", f."access", f."lat", f."lng",
-  iif(${publicTo("?2")}, f."slug", NULL) AS "slug" ${FROM}`;
+  iif(${publicTo("?2")}, f."slug", NULL) AS "slug", iif(${PUBLISHED}, f."slug", NULL) AS "publicSlug" ${FROM}`;
 /** これからの予約か。使っている最中のものも入る。値は、いまの時刻 */
 const UPCOMING = `(b."endAt" > ? AND b.${ACTIVE})`;
 

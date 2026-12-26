@@ -167,6 +167,7 @@ test("自分の予約は、会員の行か、まだだれとも結んでいな�
         access: "",
         point: null,
         slug: null,
+        publicSlug: null,
         eventId: null,
         event: null,
         what: "A",
