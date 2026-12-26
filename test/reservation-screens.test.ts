@@ -327,7 +327,7 @@ test("確定する直前に、スタッフが日時を直したら、前の金�
   const { app, tab } = await opened(t);
   const id = await enter(app, FRIDAY, 19, 21);
   const moved = { startAt: timeOf(FRIDAY, h(10)), endAt: timeOf(FRIDAY, h(11)), courtId: "B", kind: "general" };
-  const change = { ...moved, price: 8000, teamName: "", memo: "" };
+  const change = { ...moved, price: 8000, teamName: "", showName: true, memo: "" };
   beforeWrite(app, () => bookingStore(app.bindings.DB).change("t1", { id, version: 1 }, change, log(), null));
   assert.equal((await confirm(tab, id)).location, cancelPath(id));
   assert.deepEqual(rows(app, "booking", "status", "cancelFee", "price"), [["booked", null, 8000]]);

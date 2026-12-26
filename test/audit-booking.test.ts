@@ -58,7 +58,8 @@ test("予約を直すと、前と後のコート・日時・種類・料金が�
   const { app, tab } = await opened(t);
   const path = await book(tab, { teamName: "はとば", memo: "鈴木様の紹介" });
   const same = { date: FRIDAY, start: String(h(19)), end: String(h(21)), court: "A", kind: "general" };
-  const edit = (change: Record<string, string>) => tab.post(`${path}/edit`, { do: "save", ...same, ...change });
+  const edit = (change: Record<string, string>) =>
+    tab.post(`${path}/edit`, { do: "save", hideTeam: "", ...same, ...change });
   const moved = { date: "2026-12-26", start: String(h(10)), end: String(h(12)), kind: "student" };
   await edit({ ...moved, price: "9000", quoted: "10000", teamName: "みなとFC", memo: "佐藤様へ交代", version: "1" });
   await edit({ ...moved, price: "9000", quoted: "9000", teamName: "みなとFC", memo: "", version: "2" });

@@ -19,16 +19,16 @@ import { datesOf, dayOf, isUnmoved, placeErrors, placeLines, placeOf } from "./c
 import { priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { changeForm, readPrice } from "./forms.ts";
 import { kindName, ledgerPage, linkTo } from "./page.ts";
-import { editPanel } from "./views.ts";
+import { editPanel, teamHint } from "./views.ts";
 
 export const editBooking = new Hono<AppEnv>();
 
 const PATH = "/staff/t/:id/bookings/:bookingId/edit";
-const CHECK = "料金を確かめて、もう一度「保存する」を押してください。";
+const CHECK = "料金と、チーム名が表に出るかを確かめて、もう一度「保存する」を押してください。";
 const STALE = "ほかの人が、この予約を先に直しました。いまの内容を出したので、もう一度直してください。";
 
 type Entry = NonNullable<Awaited<ReturnType<typeof open>>>;
-type Asked = ReturnType<typeof resolve>;
+type Asked = Awaited<ReturnType<typeof resolve>>;
 
 /** 予約の画面へのリンク */
 const bookingLink = (c: C, o: OpenedFacility, { id, startAt }: Booking, query: Record<string, string> = {}) =>
@@ -74,10 +74,20 @@ async function open(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
 }
 
 /**
- * 選んだ日時・コート・種類での料金と、動かせない理由。member は、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの
- * 期限が無い人と、予約したときの料金のままなら空）
+ * 直した後に、お客さんの表にチーム名を出さないか。出している予約でも、チーム名を変えたら、その人の前の予約からみて決める（入れるときと
+ * 同じ）。出していない予約は、変えても、出さないまま。チーム名が空か、誤りがある間は、変えていないものとする
  */
-function resolve(entry: Entry, booking: Booking, sent: Values) {
+async function hidesTeam(c: C, o: OpenedFacility, booking: Booking, sent: Values) {
+  const { data: teamName } = changeForm.shape.teamName.safeParse(sent["teamName"]);
+  if (!booking.showName || !teamName || teamName === booking.teamName) return !booking.showName;
+  return c.var.store.customers.hidesTeam(o.tenant.id, { ...booking, teamName });
+}
+
+/**
+ * 選んだ日時・コート・種類での料金と、動かせない理由。values の hideTeam は、チーム名を出さないなら "1"（送られた値は使わず、いつも
+ * 決め直す）。member は、計算し直した料金が、メンバーとビジターのどちらのものか（メンバーの期限が無い人と、予約したときの料金のままなら空）
+ */
+async function resolve(c: C, o: OpenedFacility, entry: Entry, booking: Booking, sent: Values) {
   const { date, court } = entry;
   const { memberUntil } = booking;
   const time = readTime(sent);
@@ -88,7 +98,7 @@ function resolve(entry: Entry, booking: Booking, sent: Values) {
   return {
     time,
     span,
-    values,
+    values: { ...values, hideTeam: (await hidesTeam(c, o, booking, sent)) ? "1" : "" },
     kinds,
     member: memberUntil === null || isKept ? "" : memberText(memberUntil, date),
     errors: placeErrors(entry, sent, { time, isFree: isSame || isOpen(entry, court, time) }),
@@ -120,6 +130,7 @@ function page(c: C, o: OpenedFacility, booking: Booking, entry: Entry, asked: As
     dates: datesOf(booking.startAt),
     place: placeOf(entry, { time, choices: courts, isFree: (other) => isOpen(entry, other, time) }),
     kinds,
+    teamHint: teamHint(!values.hideTeam),
     mailed: booking.email !== null,
   });
   const picked = { id: booking.id, time: { parts: court.parts ?? [court.id], ...time } };
@@ -131,24 +142,30 @@ async function current(c: C, o: OpenedFacility, booking: Booking, v: Outcome & {
   if (!isActive(booking.status)) return c.redirect(bookingLink(c, o, booking));
   const values = { ...valuesOf(booking), ...v.moved };
   const entry = await open(c, o, booking, values);
-  return entry ? page(c, o, booking, entry, resolve(entry, booking, values), v) : c.notFound();
+  return entry ? page(c, o, booking, entry, await resolve(c, o, entry, booking, values), v) : c.notFound();
 }
 
 /** 送られた種類と料金のままか（計算し直したものに替わっていないか） */
 const isAsSent = (values: Values, sent: Values) =>
   values["kind"] === sent["kind"] && readPrice(values["price"]) === readPrice(sent["price"]);
-/** 前に見せた種類と、計算した料金のままか */
-const isAsShown = (values: Values, sent: Values) => ["kind", "quoted"].every((id) => values[id] === sent[id]);
+/** 前に見せた種類と、計算した料金と、チーム名を出すかのままか */
+const isAsShown = (values: Values, sent: Values) =>
+  ["kind", "quoted", "hideTeam"].every((id) => values[id] === sent[id]);
+
+/** 保存する showName。チーム名を変えないなら、出す・出さないを変えない（書き込む直前に、ほかの人が変えたときも、そのまま残す） */
+const canShowTeam = (booking: Booking, teamName: string, { hideTeam }: Values) =>
+  teamName === booking.teamName || !hideTeam;
 
 /** 直したものを保存する。送られた値がいまの予約のとおりなら（二重に送られたときも）、何もせずに予約を見せる */
 async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sent: Values) {
-  const asked = resolve(entry, booking, sent);
+  const asked = await resolve(c, o, entry, booking, sent);
   const { values, span } = asked;
   const v = checkValues(changeForm, values);
   const errors = [...asked.errors, ...(v.ok ? [] : v.errors)];
   if (!v.ok || errors.length) return page(c, o, booking, entry, asked, { errors, status: 400 });
 
-  const after = { ...v.data, ...span, courtId: entry.court.id, kind: values.kind };
+  const showName = canShowTeam(booking, v.data.teamName, values);
+  const after = { ...v.data, ...span, courtId: entry.court.id, kind: values.kind, showName };
   const [from, to] = [contentOf(o, booking), contentOf(o, after)];
   const detail = changeText(from, to);
   const stale = { errors: pageError(STALE), status: 400 } as const;
@@ -173,7 +190,8 @@ async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sen
   if (result === "stale") return current(c, o, latest, stale);
   const again = await open(c, o, latest, sent);
   if (!again) return c.notFound();
-  return page(c, o, latest, again, resolve(again, latest, sent), { errors: errorOn("start", TAKEN), status: 400 });
+  const refused = await resolve(c, o, again, latest, sent);
+  return page(c, o, latest, again, refused, { errors: errorOn("start", TAKEN), status: 400 });
 }
 
 editBooking.get(
@@ -192,6 +210,6 @@ editBooking.post(
     const entry = await open(c, o, booking, sent);
     if (!entry) return c.notFound();
     if (sent["do"] === "save") return save(c, o, booking, entry, sent);
-    return page(c, o, booking, entry, resolve(entry, booking, sent));
+    return page(c, o, booking, entry, await resolve(c, o, entry, booking, sent));
   }),
 );

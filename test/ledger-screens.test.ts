@@ -40,6 +40,7 @@ import {
   select,
   send,
   TAKEN,
+  teamHint,
   TOP,
 } from "./ledger.ts";
 import { book as reserve, taken } from "./reserve.ts";
@@ -261,8 +262,6 @@ test("電話番号を入れると、前に予約した人の名前とチーム�
   });
 });
 
-/** チーム名の欄の説明が、お客さんの表に出すと言っているか */
-const teamHint = (html: string) => /お客さんのスケジュール表に(出ます|は出ません)。/.exec(html)?.[1];
 /** start 時から 2 時間 */
 const from = (start: number) => ({ start: String(h(start)), end: String(h(start + 2)) });
 /** 電話番号だけを入れて引いた欄を、そのまま（over があれば、それに直して）保存する。返すのは、引いたときの teamHint */

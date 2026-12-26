@@ -37,8 +37,8 @@ type NewBooking = {
 };
 /** 直す予約と、直す人が見ていた版 */
 type Version = { id: string; version: number };
-/** 直した後の予約 */
-type Changed = Period & { courtId: string; kind: string; price: number; teamName: string; memo: string };
+/** 直した後の予約。showName が false なら、チーム名を表に出さない予約にする。true なら、出す・出さないを変えない */
+type Changed = Period & Pick<NewBooking, "courtId" | "kind" | "teamName" | "showName" | "memo"> & { price: number };
 
 const bookingRow = z.object({
   id: z.string(),
@@ -190,7 +190,7 @@ async function changeBooking(
     db
       .prepare(
         `UPDATE "booking" SET "courtId" = ?1, "startAt" = ?2, "endAt" = ?3, "kind" = ?4, "price" = ?5, "teamName" = ?6,
-           "memo" = ?7, "version" = "version" + 1,
+           "memo" = ?7, "showName" = "showName" AND ?11, "version" = "version" + 1,
            "status" = CASE WHEN date("startAt", '+9 hours') = date(?2, '+9 hours') THEN "status" ELSE 'booked' END,
            "arrivedBy" = CASE WHEN date("startAt", '+9 hours') = date(?2, '+9 hours') THEN "arrivedBy" END
            WHERE "tenantId" = ?8 AND "id" = ?9 AND "version" = ?10 AND ${ACTIVE}`,
@@ -206,6 +206,7 @@ async function changeBooking(
         tenantId,
         id,
         version,
+        Number(v.showName),
       ),
     recordIfChanged(db, "booking.change", actor, id, now, { detail }),
     ...(mail ? [enqueueIfChanged(db, mail, now)] : []),

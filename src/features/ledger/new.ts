@@ -21,7 +21,7 @@ import { datesOf, dayOf, placeErrors, placeOf } from "./change.ts";
 import { choice, priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { bookingForm, closeForm, customerForm, readPhone, readPrice } from "./forms.ts";
 import { ledgerPage, linkTo } from "./page.ts";
-import { newPanel } from "./views.ts";
+import { newPanel, teamHint } from "./views.ts";
 
 export const newEntry = new Hono<AppEnv>();
 
@@ -221,7 +221,7 @@ function page(c: C, o: OpenedFacility, entry: Entry, values: Values, v: Outcome)
     mailHint: values["registered"]
       ? `空のままなら、確認のメールは ${values["registered"]} に届きます。`
       : "入れると、確認のメールが届きます。",
-    teamHint: `お客さんのスケジュール表に${showsTeam(o, values) ? "出ます" : "は出ません"}。`,
+    teamHint: teamHint(showsTeam(o, values)),
     closing,
   });
   const { start, end } = asked;

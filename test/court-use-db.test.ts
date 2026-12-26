@@ -400,7 +400,7 @@ test("ふさがっている所へは予約を動かせず、元の予約と、�
     bookings.change(
       "t1",
       { id, version: 1 },
-      { ...span(start, end), courtId, kind: "general", price: 1, teamName: "", memo: "" },
+      { ...span(start, end), courtId, kind: "general", price: 1, teamName: "", showName: true, memo: "" },
       log(),
       { to: "taro@example.jp", subject: "変更", text: "" },
     );
