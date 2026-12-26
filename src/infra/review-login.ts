@@ -5,11 +5,12 @@ import { createAuthMiddleware, isAPIError } from "better-auth/api";
 import { z } from "zod";
 import type { Secrets } from "../config.ts";
 import type { Actor } from "../domain/audit.ts";
+import { isReviewCode } from "../domain/fields.ts";
 import { SIGNUP_REQUIRED } from "../domain/signup.ts";
 import { deviceLabel } from "../domain/ua.ts";
 import { confirmReviewer } from "./db/reviewers.ts";
 
-const signInBody = z.object({ email: z.string().toLowerCase() });
+const signInBody = z.object({ email: z.string().toLowerCase(), otp: z.string() });
 
 /** review が無ければ、何もしない */
 export function reviewLogin(DB: D1Database, review: Secrets["review"]) {
@@ -17,10 +18,13 @@ export function reviewLogin(DB: D1Database, review: Secrets["review"]) {
   const codeFor = ({ email, type }: { email: string; type: string }) =>
     review && type === "sign-in" && email === review.email ? review.code : undefined;
 
-  /** 審査用のコードで確かめたことを残す。残せなければ、例外でログインも止める（ふつうの会員として予約できてしまうため） */
+  /**
+   * 審査用のコードで確かめたことを残す。残せなければ、例外でログインも止める（ふつうの会員として予約できてしまうため）。設定のアドレスとは
+   * 比べず、通ったコードの長さで見分ける。設定を替える前に送ったコードも、期限までは通るため（メールで届くコードは 6 桁）
+   */
   const confirmed = createAuthMiddleware(async (ctx) => {
-    const { email } = signInBody.parse(ctx.body);
-    if (email !== review?.email) return;
+    const { email, otp } = signInBody.parse(ctx.body);
+    if (!isReviewCode(otp)) return;
     const { returned, newSession } = ctx.context;
     // 会員のいないアドレスなら、コードは正しくても、会員を作る前で止まる（src/domain/signup.ts）
     const isNew = isAPIError(returned) && returned.body?.code === SIGNUP_REQUIRED;

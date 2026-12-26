@@ -232,6 +232,17 @@ test("審査用のログインを使うと、会員登録の前・ログイン�
   assert.equal(reviewed(app).length, 3);
 });
 
+test("審査用のログイン: アドレスを替える前に送ったコードで確かめた人も、審査用の人として残す", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  const tab = iphone(app);
+  await tab.post("/login/email", { email: REVIEW.email });
+  app.bindings.secrets.review = { email: "next-review@example.jp", code: "98765432109876543210" };
+  assert.equal((await tab.post("/login/email/verify", { otp: REVIEW.code })).location, "/signup");
+  assert.equal(reviewed(app).length, 1);
+  assert.deepEqual(rows(app, "reviewer", "email"), [[REVIEW.email]]);
+});
+
 test("審査用のログイン: 使ったことを残せなければ、ログインさせない（審査用の人と見分けられず、ふつうの施設を予約できてしまうため）", async (t) => {
   t.mock.method(console, "error", () => {});
   skipWaits(t);
