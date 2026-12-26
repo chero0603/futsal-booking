@@ -4,10 +4,13 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
+import { entryStore } from "../src/infra/db/entries.ts";
+import { eventStore } from "../src/infra/db/events.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
-import { booked, booking, log, noMail } from "./booking.ts";
+import { booked, booking, event, fill, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
+import { seen } from "./events.ts";
 import {
   addMember,
   addStaff,
@@ -22,7 +25,7 @@ import {
   TARO,
 } from "./flows.ts";
 import { beforeWrite, cells, FRIDAY, h, names, NOW, plain, TOP } from "./ledger.ts";
-import { book, facts, taken, termsOf, umi } from "./reserve.ts";
+import { book, facts, locate, MAP, taken, termsOf, umi } from "./reserve.ts";
 
 const LOGIN = "/login?next=%2Freservations";
 const DONE = "/reservations?done=canceled";
@@ -68,23 +71,43 @@ const codeOf = ({ db }: App, id: string) => {
   const code = String(db.prepare('SELECT "code" FROM "booking" WHERE "id" = ?').get(id)?.["code"]);
   return `${code.slice(0, 4)} ${code.slice(4)}`;
 };
-/** 一覧の行の文。「カレンダー」で開くものは除く（test/share-screens.test.ts で確かめる） */
-const list = (html: string) => {
-  const rows = html.replaceAll(/<\/summary>.*?<\/details>/gs, "");
-  return names(/<ul class="rows">(.*?)<\/ul>/s.exec(rows)?.[1] ?? "", /<li[^>]*>(.*?)<\/li>/gs).map(plain);
+/** 予約の札の HTML。「カレンダー」で開くものは除く（test/share-screens.test.ts で確かめる） */
+const tickets = (html: string) => {
+  const rows = html.replaceAll(/<\/summary>.*?<\/details>/gs, "</summary>");
+  return names(/<ul class="tickets">(.*?)<\/ul>/s.exec(rows)?.[1] ?? "", /<li>(.*?)<\/li>/gs);
 };
-const AFTER = "共有 カレンダー";
+/** 予約の札の文 */
+const list = (html: string) => tickets(html).map(plain);
 const tabs = (html: string) =>
   names(/<nav class="tabs"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1] ?? "", /<a href="[^"]*"([^<]*)<\/a>/g);
+/** 金曜の 19〜21 時の、B コートのイベント（定員 15 人・最少 8 人）に、会員 u1 が 2 人で申し込む */
+async function join(app: App, over: Parameters<typeof event>[0] = {}) {
+  const { DB } = app.bindings;
+  const eventId = (await eventStore(DB).add("t1", event({ courtIds: ["B"], ...over }), STAFF)) ?? assert.fail();
+  const id = await entryStore(DB).add(
+    "t1",
+    {
+      event: await seen(app, eventId),
+      customer: { userId: null, email: TARO, name: "山田 太郎", phone: "09011112222" },
+      counts: { general: 2 },
+      price: 3000,
+      fees: [],
+    },
+    log(),
+    () => null,
+  );
+  return { eventId, id: id ?? assert.fail("申し込みが入らない") };
+}
 /** 取り消しを確定する。terms は、画面で見せた内容 */
 async function confirm(tab: Tab, id: string) {
   const page = await tab.get(cancelPath(id));
-  assert.deepEqual(screen(page).actions, [`${cancelPath(id)} 取り消しを確定する`]);
+  assert.deepEqual(screen(page).actions, [`${cancelPath(id)} 取り消す`]);
   return tab.post(cancelPath(id), { terms: termsOf(page.text) });
 }
 
-test("これからの予約が、どの施設のものも近い順に、施設・日時・コート・料金・受付番号と一緒に出る。終わった予約と取り消した予約は、別に見られる", async (t) => {
+test("これからの予約が、どの施設のものも近い順に、日時・施設・コート・料金・受付番号と一緒に出る。終わった予約と取り消した予約は、別に見られる", async (t) => {
   const { app, tab } = await opened(t);
+  locate(app);
   addTenant(app, "t2", "はとば");
   app.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('Z', 't2', 'Zコート', 1)`);
   const none = await tab.get("/reservations");
@@ -96,7 +119,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
 
   const friday = await enter(app, FRIDAY, 19, 21);
   const january = await enter(app, "2027-01-01", 10, 11, { courtId: "AB", price: 0 });
-  // 公開していない施設の予約は、施設のページへのリンクを出さない
+  // 公開していない施設の予約は、施設のページへのリンクを出さない。住所も決めていないので、地図も出さない
   const hatoba = await enter(app, "2026-12-24", 9, 10, { tenantId: "t2", courtId: "Z", price: 5000 });
   const now = await enter(app, "2026-12-23", 14, 15);
   const ended = await enter(app, "2026-12-22", 14, 15);
@@ -111,31 +134,116 @@ test("これからの予約が、どの施設のものも近い順に、施設�
   const upcoming = await tab.get("/reservations");
   assert.deepEqual(tabs(upcoming.text), [' aria-current="page">これから', ">これまで"]);
   assert.deepEqual(list(upcoming.text), [
-    `2026年12月23日（水） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, now)} 受付済み ${AFTER}`,
-    `2026年12月24日（木） 9:00〜10:00 はとば・Zコート 料金 5,000円 受付番号 ${codeOf(app, hatoba)} ${AFTER} 取り消す`,
-    `2026年12月25日（金） 19:00〜21:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, friday)} ${AFTER} 取り消す`,
-    `2027年1月1日（金・祝） 10:00〜11:00 うみ ・A＋B 料金 0円 受付番号 ${codeOf(app, january)} ${AFTER} 取り消す`,
+    `今日 14:00〜15:00 うみ Aコート 16,000円 受付番号 ${codeOf(app, now)} 受付済み 共有 地図 カレンダー`,
+    `12月24日（木） 9:00〜10:00 はとば Zコート 5,000円 受付番号 ${codeOf(app, hatoba)} 共有 カレンダー 取り消す`,
+    `12月25日（金） 19:00〜21:00 うみ Aコート 16,000円 受付番号 ${codeOf(app, friday)} 共有 地図 カレンダー 取り消す`,
+    `1月1日（金・祝） 10:00〜11:00 うみ A＋B 0円 受付番号 ${codeOf(app, january)} 共有 地図 カレンダー 取り消す`,
   ]);
   assert.deepEqual(
     names(upcoming.text, /<a href="(\/f\/[^"]*)"/g),
     ["/f/umi", "/f/umi", "/f/umi"],
     "施設のページへのリンク",
   );
-  assert.deepEqual(
-    screen(upcoming).links,
-    [hatoba, friday, january].map((id) => `${cancelPath(id)} 取り消す`).concat("/ 施設をさがす"),
-  );
+  assert.deepEqual(names(upcoming.text, /<a class="tile" href="([^"]*)"/g), [
+    MAP,
+    cancelPath(hatoba),
+    MAP,
+    cancelPath(friday),
+    MAP,
+    cancelPath(january),
+  ]);
+  assert.deepEqual(screen(upcoming).links, ["/ 施設をさがす"]);
   assert.doesNotMatch(upcoming.text, /別のアドレスにする|確認を終える/);
 
   const past = await tab.get("/reservations?view=past");
   assert.deepEqual(tabs(past.text), [">これから", ' aria-current="page">これまで']);
   assert.deepEqual(list(past.text), [
-    `2026年12月25日（金） 12:00〜13:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, canceled)} 取り消し済み（キャンセル料 8,000円）`,
-    `2026年12月22日（火） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, ended)} ${AFTER}`,
-    `2026年12月21日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, missed)} 来店なし（キャンセル料 0円） ${AFTER}`,
-    `2025年12月22日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, older)} ${AFTER}`,
+    `2026年12月25日（金） 12:00〜13:00 うみ Aコート 16,000円 受付番号 ${codeOf(app, canceled)} 取り消し済み（キャンセル料 8,000円）`,
+    `2026年12月22日（火） 14:00〜15:00 うみ Aコート 16,000円 受付番号 ${codeOf(app, ended)} 共有 カレンダー`,
+    `2026年12月21日（月） 14:00〜15:00 うみ Aコート 16,000円 受付番号 ${codeOf(app, missed)} 来店なし（キャンセル料 0円） 共有 カレンダー`,
+    `2025年12月22日（月） 14:00〜15:00 うみ Aコート 16,000円 受付番号 ${codeOf(app, older)} 共有 カレンダー`,
   ]);
-  assert.deepEqual(screen(past).links, ["/ 施設をさがす"], "取り消すボタンは出さない");
+  assert.doesNotMatch(past.text, /class="tile" href/, "受付・地図・取り消すは出さない");
+});
+
+test("「受付」は、当日の 0 時から終わるまで、施設に QR があるときだけ出る。「取り消す」は、開始の時刻まで出る", async (t) => {
+  const { app, tab } = await opened(t);
+  await enter(app, FRIDAY, 19, 21);
+  const { eventId } = await join(app);
+  /** 札ごとに出ているボタン。イベントが先 */
+  const tiles = async () =>
+    tickets((await tab.get("/reservations")).text)
+      .map((ticket) => names(ticket, /class="tile"[^>]*>(.*?)<\/(?:a|summary|button)>/gs).map(plain))
+      .toSorted((a, b) => a.length - b.length);
+  const at = (date: string, minutes: number) => t.mock.timers.setTime(timeOf(date, minutes).getTime());
+  const DAY = ["受付", "カレンダー", "取り消す"];
+  at("2026-12-24", h(23, 59));
+  assert.deepEqual(await tiles(), Array(2).fill(["カレンダー", "取り消す"]));
+  at(FRIDAY, 0);
+  assert.deepEqual(await tiles(), Array(2).fill(DAY));
+  at(FRIDAY, h(18, 59));
+  assert.deepEqual(await tiles(), Array(2).fill(DAY));
+  // 公開をやめると、QR は使えない
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  assert.deepEqual(await tiles(), Array(2).fill(["カレンダー", "取り消す"]));
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = 'x'`);
+  at(FRIDAY, h(19));
+  assert.deepEqual(await tiles(), Array(2).fill(["受付", "カレンダー"]));
+  // 受付が済んだものからは、消える
+  app.db.prepare(`UPDATE "eventEntry" SET "status" = 'arrived' WHERE "eventId" = ?`).run(eventId);
+  assert.deepEqual(await tiles(), [["カレンダー"], ["受付", "カレンダー"]]);
+  at(FRIDAY, h(21));
+  assert.deepEqual(await tiles(), []);
+});
+
+test("イベントの札には、始まるまで、「開催決定」か「あと 3 人で開催」が出る。コートの予約には出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  await enter(app, FRIDAY, 19, 21);
+  const { eventId } = await join(app);
+  /** 札ごとの状態の文。コートの予約が先 */
+  const states = async () =>
+    tickets((await tab.get("/reservations")).text)
+      .toSorted((a, b) => Number(a.includes("個サル")) - Number(b.includes("個サル")))
+      .map((ticket) => plain(names(ticket, /<p class="state">(.*?)<\/p>/gs).join()));
+  assert.deepEqual(await states(), ["", "あと 6 人で開催"]);
+  fill(app.db, eventId, 3);
+  fill(app.db, eventId, 9, "canceled");
+  assert.deepEqual(await states(), ["", "あと 3 人で開催"]);
+  fill(app.db, eventId, 3);
+  assert.deepEqual(await states(), ["", "開催決定"]);
+  // 一度決まったら、人数が減っても、決まったまま
+  app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "price" = 0`);
+  assert.deepEqual(await states(), ["", "開催決定"]);
+  app.db.exec(`UPDATE "event" SET "decidedAt" = NULL`);
+  assert.deepEqual(await states(), ["", "あと 6 人で開催"]);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime() - 1);
+  assert.deepEqual(await states(), ["", "あと 6 人で開催"]);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
+  assert.deepEqual(await states(), ["", ""]);
+});
+
+test("「これまで」のイベントから、同じ施設のこれからのイベントを開ける。コートの予約と、公開をやめた施設では出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  await enter(app, FRIDAY, 19, 21);
+  await join(app);
+  const { id } = await join(app, {
+    name: "冬のカップ",
+    type: "tournament",
+    times: [{ ...span(h(10), h(12)), detail: "" }],
+  });
+  app.db.prepare(`UPDATE "eventEntry" SET "status" = 'canceled', "cancelFee" = 0 WHERE "id" = ?`).run(id);
+  const next = async () =>
+    names(
+      (await tab.get("/reservations?view=past")).text,
+      /<a class="tile" href="([^"]*)"[^>]*>(?:<svg.*?<\/svg>)?これからのイベント<\/a>/gs,
+    );
+  assert.deepEqual(await next(), ["/f/umi/events"], "取り消したイベントから");
+  assert.doesNotMatch((await tab.get("/reservations")).text, /これからのイベント/);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());
+  assert.deepEqual(await next(), ["/f/umi/events", "/f/umi/events"]);
+  assert.equal(screen(await tab.get("/f/umi/events")).title, "イベント（うみ）", "開ける");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  assert.deepEqual(await next(), []);
 });
 
 test("会員でない人は、メールのコードを確かめると、同じ画面を開いて取り消せる。1 時間で閉じる", async (t) => {
@@ -179,7 +287,10 @@ test("取り消す前に、その時点のキャンセル料が出る。確定�
   const booked = await book(tab);
   const id = booked.split("/").at(-1) ?? "";
   const page = await tab.get(cancelPath(id));
-  assert.deepEqual([page.status, screen(page).title, screen(page).heading], [200, "予約を取り消す", "予約を取り消す"]);
+  assert.deepEqual(
+    [page.status, screen(page).title, screen(page).heading],
+    [200, "予約を取り消す", "取り消しますか？"],
+  );
   assert.match(plain(page.text), /12月25日（金） 19:00〜21:00 うみ・Aコート/);
   assert.deepEqual(facts(page.text), [
     `受付番号: ${codeOf(app, id)}`,
@@ -187,7 +298,7 @@ test("取り消す前に、その時点のキャンセル料が出る。確定�
     "キャンセル料: 8,000円（50%）",
   ]);
   assert.match(page.text, /<p>キャンセル料は、施設でお支払いください。<\/p>/);
-  assert.deepEqual(screen(page).links, ["/reservations やめる"]);
+  assert.deepEqual(screen(page).links, ["/reservations 取り消さない"]);
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]], "開いただけでは、取り消さない");
   await app.settle();
   const mails = app.mails().length;
@@ -269,7 +380,7 @@ test("開始の時刻を過ぎたら、画面からは取り消せず、施設�
   const terms = termsOf(text);
   t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
   const page = await tab.get(cancelPath(id));
-  assert.deepEqual([page.status, screen(page).actions], [200, []]);
+  assert.deepEqual([page.status, screen(page).heading, screen(page).actions], [200, "予約を取り消す", []]);
   assert.match(
     page.text,
     /<p>開始の時刻を過ぎたので、この画面からは取り消せません。施設（電話 <a class="keep" href="tel:0300000000">03-0000-0000<\/a>）へご連絡ください。<\/p>/,
@@ -281,7 +392,7 @@ test("開始の時刻を過ぎたら、画面からは取り消せず、施設�
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
   assert.match(
     list((await tab.get("/reservations")).text)[0] ?? "",
-    /受付番号 \d{4} \d{4} 共有 カレンダー$/,
+    /受付番号 \d{4} \d{4} 共有 受付 カレンダー$/,
     "取り消すボタンは無い",
   );
   // 電話番号を決めていない施設

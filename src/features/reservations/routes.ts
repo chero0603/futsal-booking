@@ -1,22 +1,24 @@
 // お客さんが、自分の予約を見て、取り消す（docs/booking.md「予約の一覧」）。イベントのキャンセル待ちも、ここで見て、申し込むか、やめる
 // （「キャンセル待ち」）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { Hono } from "hono";
-import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking.ts";
+import { canCancel, checkCancel, codeText } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { openingOf } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { peopleOf } from "../../domain/event-price.ts";
-import { isAccepting, leftOf } from "../../domain/event-status.ts";
-import { periodParts } from "../../domain/schedule.ts";
+import { isAccepting, isDecided, leftOf, shortText } from "../../domain/event-status.ts";
+import { dateOf } from "../../domain/jst.ts";
+import { mapUrl } from "../../domain/place.ts";
+import { fullDate, periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
+import { checkinOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
 import { guestOf, onVisitor, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
-import { inApp } from "../../http/in-app.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
 import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { pushOf } from "../../http/push.ts";
@@ -34,24 +36,51 @@ const PAST = `${RESERVATIONS}?view=past`;
 const WAITS = `${RESERVATIONS}/waits`;
 const cancelPath = ({ id }: Own) => `${RESERVATIONS}/${id}/cancel`;
 
-/** 予約の状態の文。取り消したか、来なかった予約なら、決まったキャンセル料も書く。知らせることが無ければ null */
-function stateOf({ status, cancelFee }: Own) {
-  if (isActive(status)) return status === "arrived" ? "受付済み" : null;
-  return `${status === "canceled" ? "取り消し済み" : "来店なし"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
+/**
+ * 札に出す、予約の状態。取り消したか、来なかった予約なら、決まったキャンセル料も書く。イベントなら、始まるまで、開催が決まったか、
+ * あと何人かを出す。知らせることが無ければ null
+ */
+function stateOf({ status, cancelFee, event, startAt }: Own, now: Date) {
+  if (status === "arrived") return { icon: "check", text: "受付済み" } as const;
+  const fee = `（キャンセル料 ${yen(cancelFee ?? 0)}）`;
+  if (status === "canceled") return { icon: "close", text: `取り消し済み${fee}` } as const;
+  if (status === "noShow") return { icon: "close", text: `来店なし${fee}` } as const;
+  if (!event || startAt <= now) return null;
+  return isDecided(event)
+    ? ({ icon: "check", text: "開催決定" } as const)
+    : ({ icon: "people", text: shortText(event) } as const);
 }
 
-const rowOf = (c: C, booking: Own, now: Date) => ({
-  id: booking.id,
-  ...periodParts(booking),
-  facility: booking.facility,
-  page: booking.slug && `/f/${booking.slug}`,
-  what: booking.what,
-  price: yen(booking.price),
-  code: codeText(booking.code),
-  state: stateOf(booking),
-  after: afterBooking(c, booking, now),
-  cancel: canCancel(booking, now) ? cancelPath(booking) : null,
-});
+/** 札の日付。これからの予約は短く書いて、今日のものを見分けやすくし、これまでの予約には、年も付ける */
+function dayOf(booking: Own, now: Date, isPast: boolean) {
+  const date = dateOf(booking.startAt);
+  if (isPast) return periodParts(booking).day;
+  return date === dateOf(now) ? "今日" : fullDate(date);
+}
+
+const EVENT_ICONS = { pickup: "ball", tournament: "tournament", school: "school" } as const;
+
+function rowOf(c: C, booking: Own, now: Date, isPast: boolean) {
+  const { event, slug } = booking;
+  const page = slug && `/f/${slug}`;
+  return {
+    id: booking.id,
+    icon: event ? EVENT_ICONS[event.type] : "court",
+    day: dayOf(booking, now, isPast),
+    hours: periodParts(booking).hours,
+    facility: booking.facility,
+    page,
+    what: booking.what,
+    price: yen(booking.price),
+    code: codeText(booking.code),
+    state: stateOf(booking, now),
+    ...afterBooking(c, booking, now),
+    checkin: checkinOf(c, booking, now),
+    map: booking.address && !isPast ? mapUrl(booking) : null,
+    cancel: canCancel(booking, now) ? cancelPath(booking) : null,
+    events: isPast && event && page ? `${page}/events` : null,
+  } as const;
+}
 
 /** 待っているイベント。空きがあれば、申し込む画面へ進める。空きが人数に足りなければ、人数を選び直せる画面を開く */
 function waitOf(wait: Wait) {
@@ -105,13 +134,12 @@ reservations.get(
       guest: guestOf(who, RESERVATIONS),
       notice: NOTICES.get(done) ?? null,
       push: done === "waiting" ? await pushOf(c, WAITING) : null,
-      canScan: inApp(c),
       tabs: [
         { href: RESERVATIONS, label: "これから", current: !isPast },
         { href: PAST, label: "これまで", current: isPast },
       ],
       waits: waiting.map(waitOf),
-      rows: bookings.map((booking) => rowOf(c, booking, now)),
+      rows: bookings.map((booking) => rowOf(c, booking, now, isPast)),
       none: isPast ? "終わった予約と、取り消した予約はありません。" : "これからの予約はありません。",
     });
     return render(c, "予約の一覧", body);

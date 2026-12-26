@@ -17,6 +17,7 @@ import {
 } from "../../domain/area.ts";
 import { readRoughPoint } from "../../domain/place.ts";
 import { cookieOptions } from "../../domain/session.ts";
+import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { visitorOf } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
@@ -133,6 +134,7 @@ search.get("/", async (c) => {
   const first = firstArea(c, home);
   const saved = home && c.req.query("done") === "home-area";
   const body = homeBody({
+    arrival: await arrivalOf(c),
     when: when.view,
     notice: saved ? `お住まいの地域を「${home.label}」にしました。` : null,
     visited: await visitedOf(c, when),

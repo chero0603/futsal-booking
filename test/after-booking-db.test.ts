@@ -198,7 +198,7 @@ test("前の予約は、いちばん新しいものがイベントの申し込�
   assert.deepEqual(await db.ownBookings.last("t1", taro), { courtId: "B", kind: "general", ...court });
 });
 
-test("イベントの申し込みは、イベントの名前・使うコート（並び順）・締め切りと一緒に、件数によらず 1 回の問い合わせで読む", async () => {
+test("イベントの申し込みは、イベントの名前・使うコート（並び順）・締め切り・開催が決まったかと一緒に、件数によらず 1 回の問い合わせで読む", async () => {
   const db = facilityDb();
   const taro = db.addUser("u1", TARO);
   db.db.exec(`UPDATE "court" SET "position" = 0 WHERE "id" = 'C'`);
@@ -216,11 +216,12 @@ test("イベントの申し込みは、イベントの名前・使うコート�
   };
   const found = await db.ownBookings.upcoming(taro, NOW);
   assert.equal(queries, 1);
+  const PICKUP = { type: "pickup", capacity: 15, minimum: 8, decidedAt: null };
   assert.deepEqual(
     found.map(({ event: own }) => own),
     [
-      { id: first.eventId, name: "朝サル", courts: ["C", "A"], closeHours: 24 },
-      { id: second.eventId, name: "エンジョイ個サル", courts: ["B"], closeHours: 1 },
+      { ...PICKUP, id: first.eventId, name: "朝サル", courts: ["C", "A"], closeHours: 24, entered: 2 },
+      { ...PICKUP, id: second.eventId, name: "エンジョイ個サル", courts: ["B"], closeHours: 1, entered: 2 },
       null,
     ],
   );

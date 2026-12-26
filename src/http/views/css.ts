@@ -3,6 +3,7 @@
 import { AFTER_CSS } from "./after-css.ts";
 import { LEDGER_CSS } from "./ledger-css.ts";
 import { LIST_CSS } from "./list-css.ts";
+import { RESERVATION_CSS } from "./reservation-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
 import { SEARCH_CSS } from "./search-css.ts";
 import { SIGN_CSS } from "./sign-css.ts";
@@ -177,6 +178,7 @@ ${LIST_CSS}
 ${SEARCH_CSS}
 ${SIGN_CSS}
 ${AFTER_CSS}
+${RESERVATION_CSS}
 @media print{
 .head{display:none}
 body{background:var(--paper)}

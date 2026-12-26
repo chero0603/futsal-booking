@@ -9,13 +9,13 @@ import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { ACTIVE } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
-import { COURTS } from "./events.ts";
-import { PUBLISHED } from "./facilities.ts";
+import { COURTS, ENTERED } from "./events.ts";
+import { place, PUBLISHED, withPoint } from "./facilities.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, count, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
 
-const ownRow = z
-  .object({
+const ownRow = place
+  .extend({
     id: z.string(),
     tenantId: z.string(),
     /** イベントの申し込みなら、そのイベントの ID と、内容と、申し込んだ人数。コートの予約なら null */
@@ -29,6 +29,11 @@ const ownRow = z
           people: z.number(),
           courts: z.array(z.string()),
           closeHours: z.number(),
+          capacity: z.number(),
+          minimum: z.number().nullable(),
+          decidedAt: nullableDate,
+          /** 申し込みのある人数（大会は、チームの数） */
+          entered: z.number(),
         }),
       )
       .nullable(),
@@ -48,7 +53,7 @@ const ownRow = z
     version: z.number(),
     /** 共有のリンクの合い言葉。共有していなければ null */
     shareKey: z.string().nullable(),
-    /** 施設の名前・電話番号・住所・行き方 */
+    /** 施設の名前・電話番号・住所・行き方（位置は place） */
     facility: z.string(),
     phone: z.string(),
     address: z.string(),
@@ -57,10 +62,11 @@ const ownRow = z
     slug: z.string().nullable(),
   })
   // イベントなら、人数も付ける（例: エンジョイ個サル（2人））。event に残すのは、ほかの人にも見せてよいものだけ
-  .transform(({ event, what, ...row }) => {
+  .transform(({ event, what, ...found }) => {
+    const row = withPoint(found);
     if (!event) return { ...row, event, what };
-    const { type, people, ...shown } = event;
-    return { ...row, event: shown, what: enteredText({ name: what, type, people }) };
+    const { people, ...shown } = event;
+    return { ...row, event: shown, what: enteredText({ name: what, type: event.type, people }) };
   });
 /** 予約の ID と、確かめる画面で入れた内容 */
 const twinRow = z.object({
@@ -90,11 +96,12 @@ const FROM = `FROM (
     ${mine(
       "eventEntry",
       `e."startAt", e."endAt", 1, NULL, NULL, NULL, v."eventId", json_object('id', e."id", 'name', e."name", 'type', e."type",
-         'people', v."people", 'courts', json(${COURTS}), 'closeHours', e."closeHours"), e."name"`,
+         'people', v."people", 'courts', json(${COURTS}), 'closeHours', e."closeHours", 'capacity', e."capacity",
+         'minimum', e."minimum", 'decidedAt', e."decidedAt", 'entered', ${ENTERED}), e."name"`,
       `JOIN "event" e ON e."id" = v."eventId"`,
     )}
   ) b JOIN "tenant" t ON t."id" = b."tenantId" JOIN "facility" f ON f."tenantId" = b."tenantId"`;
-const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", f."address", f."access",
+const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", f."address", f."access", f."lat", f."lng",
   iif(${PUBLISHED}, f."slug", NULL) AS "slug" ${FROM}`;
 /** これからの予約か。使っている最中のものも入る。値は、いまの時刻 */
 const UPCOMING = `(b."endAt" > ? AND b.${ACTIVE})`;
