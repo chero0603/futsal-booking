@@ -6,7 +6,19 @@ import { test, type TestContext } from "node:test";
 import type { SignUpData } from "../src/domain/signup.ts";
 import { sha256 } from "../src/domain/hash.ts";
 import { type App, startApp } from "./app.ts";
-import { addAccount, addMember, lastCode, MINUTE, rows, screen, signIn, type Tab, TARO, wrongCode } from "./flows.ts";
+import {
+  addAccount,
+  addMember,
+  IPHONE,
+  lastCode,
+  MINUTE,
+  rows,
+  screen,
+  signIn,
+  type Tab,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
 
 const NEW = "new@example.jp";
 const FORM = { username: " はなこ　" };
@@ -449,7 +461,7 @@ test("会員を作れずに失敗したら、エラーにして、理由をロ�
   assert.deepEqual([rows(app, "user", "id"), draft(app)], [[], { email: NEW, ...SHOWN }]);
 });
 
-const ICON_NOTICE = "ほかの会員に見えます。あとで変更・削除できます。";
+const ICON_NOTICE = "あとで変更・削除できます。";
 /** LINE・Google の画像から作った一時画像がある */
 const SOCIAL_ICON = { draftIcon: "a".repeat(43), socialIcon: true } as const;
 const iconCases: [string, SignUpData, string | null][] = [
@@ -468,6 +480,20 @@ for (const [name, data, notice] of iconCases) {
     else assert.doesNotMatch(form.text, /のアイコンを使います/);
   });
 }
+
+test("公開プロフィールの説明は、いま出る所のマイページだけを書く。アプリでもブラウザでも同じ", async (t) => {
+  const { tab } = await signingUp(t, { ...LINE, ...SOCIAL_ICON });
+  for (const agent of [IPHONE, `${IPHONE} FutsalApp/1.0.0`]) {
+    tab.headers.set("user-agent", agent);
+    const { text } = await tab.get("/signup");
+    assert.match(
+      text,
+      /<p class="hint">マイページに出る名前とアイコンです。本名でなくてもかまいません。アイコンは任意です。どちらも、あとから変更できます。<\/p>/,
+      agent,
+    );
+    assert.doesNotMatch(text, /ほかの会員/, agent);
+  }
+});
 
 for (const username of [undefined, "ねこ"]) {
   test("LINE の名前を編集可能な初期値にする " + String(username), async (t) => {

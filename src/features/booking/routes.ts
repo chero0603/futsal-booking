@@ -128,6 +128,7 @@ function bookPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Filled)
     fees: feesText(facility.courtFees),
     cancel: chargeText(offer.cancel),
     terms: offer.terms,
+    app: inApp(c),
     back: dayPath(facility, asked.date),
   });
   return render(c, TITLE, body, { form: true, status: statusOf(c) });
@@ -148,8 +149,9 @@ booking.post(
   "/f/:slug/book",
   onBook(async (c, o, who) => {
     const sent = await sentValues(c);
-    // メンバーの名前と電話番号は、送られたものを使わない
-    const v = checkValues(bookForm, { ...sent, ...who.member });
+    // メンバーの名前と電話番号は、送られたものを使わない。アプリからの予約は、何が送られても、チーム名を表に出さない
+    // （docs/booking.md「名前の出し方」）
+    const v = checkValues(bookForm, { ...sent, ...who.member, ...(inApp(c) && { showName: "" }) });
     const offer = await offerOf(c, o, who, v);
     if (offer instanceof Response) return offer;
     const notice = offer.result === "changed" ? CHANGED : null;
