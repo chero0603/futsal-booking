@@ -98,14 +98,15 @@ async function deliver(db: D1Database, send: Sender["mail"], { message, now, loc
 
 /**
  * 通知でも知らせるメールなら、初めて送るときに 1 回だけ、宛先の会員のスマホに送り、もう届かないスマホを返す。失敗しても、送り直さない。
- * スマホは、順番が来てから読む。待つ間にログアウトして、別の会員が使い始めたスマホには送らない
+ * 期限とスマホは、順番が来てから見る。待つ間に日付が変わったお知らせと、ログアウトして別の会員が使い始めたスマホには送らない
  */
-async function notify(db: D1Database, send: Sender["push"], { message, now }: Claimed, log: Logger) {
+async function notify(db: D1Database, send: Sender["push"], { message }: Claimed, log: Logger) {
   const { push, to, attempts, expiresAt } = message;
-  if (!push || attempts > 1) return [];
+  const ttl = Math.floor((expiresAt.getTime() - Date.now()) / 1000);
+  if (!push || attempts > 1 || ttl <= 0) return [];
   const devices = await pushDeviceStore(db).of(to);
   if (!devices.length) return [];
-  const { gone, isRefused } = await send(push, devices, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
+  const { gone, isRefused } = await send(push, devices, ttl);
   if (isRefused) log.emit({ event: "notification.push_failed" });
   return gone;
 }

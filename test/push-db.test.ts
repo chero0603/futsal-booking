@@ -354,6 +354,31 @@ test("Expo が返事をしなくても、どの人へのメールも待たずに
   assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
 });
 
+test("前の通知の返事を待つ間に日付が変わったら、前の日のお知らせの通知は、もう送らない", async (t) => {
+  const { app, tab, out } = await receiving(t);
+  await book(tab);
+  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
+  const phone = app.browser();
+  await signIn(app, phone, "b@example.jp");
+  await phone.post("/push", { token: OTHER });
+  await add(app, 10, 11, { customer: { name: "鈴木 花子", phone: "09000001000", email: "b@example.jp" } });
+  await app.settle();
+  t.mock.timers.setTime(timeOf("2026-12-24", h(24)).getTime() - 2000);
+  const answered = Promise.withResolvers<void>();
+  out.expo = async (messages) => {
+    await answered.promise;
+    return answer()(messages, null);
+  };
+  const before = app.mails().length;
+  const sending = everyMinute(app);
+  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.mails().length - before, 2, "メールは、日付が変わる前に送っている");
+  t.mock.timers.setTime(timeOf("2026-12-25", h(0)).getTime() + 1000);
+  answered.resolve();
+  await sending;
+  assert.equal(new Set(out.sent.map(({ to }) => to === OTHER)).size, 1, "通知は、先の 1 人だけ");
+});
+
 test("ある会員の通知が、まとめて断られても、ほかの会員の通知は送る", async (t) => {
   const { app, tab, staff, id, out } = await receiving(t);
   await enter(tab, entryOf(id));
