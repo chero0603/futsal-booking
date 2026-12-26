@@ -2,7 +2,7 @@
 import { openedMail } from "../domain/booking-mail.ts";
 import { deadlineText, EVENT_TYPES, leastPrice } from "../domain/event.ts";
 import { signsOf } from "../domain/event-signs.ts";
-import { countText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
+import { countText, headsText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
 import { periodText } from "../domain/schedule.ts";
@@ -21,6 +21,13 @@ export const placeOf = ({ type, courts }: Event) => [EVENT_TYPES[type].label, ..
 /** 待っている組の数の文（例: 2 組）。だれも待っていないか、もう申し込めなければ空 */
 export const waitingText = (event: Event, now: Date) =>
   event.waiting && isAccepting(event, now) ? `${event.waiting} 組` : "";
+
+/** 申し込んだ人数の絵（src/http/views/heads.ts） */
+export const headsOf = (event: Parameters<typeof headsText>[0]) => ({
+  count: event.entered,
+  capacity: event.capacity,
+  label: headsText(event),
+});
 
 /** お客さんに出す一覧の札（src/http/views/event.ts）のうち、施設のページでも、さがす画面でも同じもの */
 export function cardOf(
