@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { pushReply, readMessage } from "./bridge.ts";
+import { addressToRefresh, oneAtATime, pushReply, readMessage } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
@@ -46,8 +46,6 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   const view = useRef<WebView<object>>(null);
   /** 開き直すときのアドレス（最後に開いた画面か、いま開こうとしている画面） */
   const page = useRef(first);
-  /** 通知を受け取れるように、スマホに頼んでいる。待つ間に、もう一度押されても、1 回にする */
-  const isAsking = useRef(false);
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
   const [shown, setShown] = useState({ id: 0, url: first });
   const [isStale, setIsStale] = useState(false);
@@ -91,7 +89,7 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     if (!isFocused || !isStale || isSending.current) return;
     setIsStale(false);
     // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
-    const [url] = page.current.split("#");
+    const [url] = addressToRefresh(page.current, SERVER).split("#");
     view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
   }, [isFocused, isStale, isSending]);
 
@@ -111,17 +109,17 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     isSending.current = false;
     for (const mark of tabs) mark(mark !== setIsStale);
   };
-  const turnOnPush = async () => {
-    if (isAsking.current) return;
-    isAsking.current = true;
-    const asked = page.current;
-    const token = await askPushToken();
-    isAsking.current = false;
-    if (!token) return;
-    if (page.current === asked) view.current?.injectJavaScript(pushReply(token));
-    // 番号が届くまでに、ほかの画面へ移った
-    else Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。");
-  };
+  const [turnOnPush] = useState(() =>
+    oneAtATime(async () => {
+      const asked = page.current;
+      const token = await askPushToken();
+      if (!token) return;
+      if (page.current === asked) view.current?.injectJavaScript(pushReply(token));
+      // 番号が届くまでに、ほかの画面へ移った
+      else
+        Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。");
+    }),
+  );
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message.url);

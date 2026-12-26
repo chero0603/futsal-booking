@@ -28,7 +28,7 @@ export function readMessage(data: string, from: string, server: string): Message
       return { type: raw.type };
     case "opened":
       if (!isText(raw.url) || !isInside(raw.url, server)) return null;
-      return { type: raw.type, url: addressToReopen(raw.url, server) };
+      return { type: raw.type, url: addressToReopen(raw.url) };
     case "share":
       return isText(raw.text) ? { type: raw.type, text: raw.text } : null;
     case "calendar": {
@@ -41,19 +41,35 @@ export function readMessage(data: string, from: string, server: string): Message
 }
 
 /**
- * 開き直すときのアドレス
- *
- * - ログイン画面は、その次に進む画面（サーバーの src/features/login と同じ）にする。ほかのタブで本人を確かめていれば、そのまま使え、
- *   まだなら、サーバーがログイン画面へ戻す
- * - ほかは、前の操作の知らせ（?done=）を、もう一度出さないように外す。会員登録の直後の地域の画面だけは、done で、次に進む画面が
- *   決まるので、残す
+ * 開き直すときのアドレス。前の操作の知らせ（?done=）を、もう一度出さないように外す。会員登録の直後の地域の画面だけは、done で、次に
+ * 進む画面が決まるので、残す
  */
-function addressToReopen(url: string, server: string) {
+function addressToReopen(url: string) {
   const page = new URL(url);
-  const next = server + (page.searchParams.get("next") ?? "/mypage");
-  if (page.pathname === "/login" && isInside(next, server)) return next;
   if (page.pathname !== "/mypage/area") page.searchParams.delete("done");
   return page.href;
+}
+
+/**
+ * ほかのタブで予約やログインなどを終えた後に、読み直すアドレス。ログイン画面は、その次に進む画面（サーバーの src/features/login と
+ * 同じ）にする。ほかのタブで本人を確かめていれば、そのまま使え、まだなら、サーバーがログイン画面へ戻す
+ */
+export function addressToRefresh(url: string, server: string) {
+  const { pathname, searchParams } = new URL(url);
+  const next = server + (searchParams.get("next") ?? "/mypage");
+  return pathname === "/login" && isInside(next, server) ? next : url;
+}
+
+/** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
+export function oneAtATime(answer: () => Promise<void>) {
+  let isAnswering = false;
+  return async () => {
+    if (isAnswering) return;
+    isAnswering = true;
+    await answer().finally(() => {
+      isAnswering = false;
+    });
+  };
 }
 
 /** 画面に、このスマホの番号を渡す文（画面の中で動かす）。待つ間に開いた、受け取れない画面では、何もしない */
