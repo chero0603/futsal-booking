@@ -65,6 +65,36 @@ test("はじめて来て場所が分からなければ、どの画面の代わ�
   assert.doesNotMatch(html, /<input type="text"|<small>施設 \d/, "文字の欄と一覧は、次の画面");
 });
 
+test("Cookie を止めた人には、場所を選んでも進めないわけが、選び方の画面に出る。場所が分かる人には出さない", async (t) => {
+  const tab = opened(t).browser();
+  const NOTE = /選んだ後に、またこの画面が出るときは、ブラウザの設定で、Cookie を使えるようにしてください。/;
+  assert.equal((await tab.post("/place", { area: "13" })).location, "/");
+  tab.cookies.clear();
+  assert.equal((await tab.get("/")).location, "/place", "選んだ場所を覚えていない");
+  assert.match(plain(await mainOf(tab, "/place")), NOTE);
+  await choose(tab, { area: "13" });
+  assert.doesNotMatch(plain(await mainOf(tab, "/place")), NOTE);
+});
+
+test("検索サイトは、場所を選ばなくても、公開している施設のページに届く。公開していない施設と停止中の施設は渡さない", async (t) => {
+  const app = opened(t);
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'ichi'`);
+  app.db.exec(`UPDATE "tenant" SET "disabledAt" = 'x' WHERE "id" = 'yoko'`);
+  const tab = app.browser();
+  const robots = await tab.get("/robots.txt");
+  assert.match(robots.headers.get("content-type") ?? "", /^text\/plain/);
+  const [, map = ""] = /^Sitemap: http:\/\/localhost:8787(\/.*)$/m.exec(robots.text) ?? [];
+  assert.doesNotMatch(robots.text, /^Disallow: *\S/m);
+  const { text, headers } = await tab.get(map);
+  assert.match(headers.get("content-type") ?? "", /^application\/xml/);
+  const pages = names(text, /<loc>http:\/\/localhost:8787(.*?)<\/loc>/g);
+  assert.deepEqual(
+    pages,
+    ["umi", "hachi", "fuchu"].flatMap((id) => [`/f/${id}`, `/f/${id}/events`]),
+  );
+  for (const page of pages) assert.equal((await tab.get(page)).status, 200, page);
+});
+
 test("前にさがした場所が 1 つ出て、押すと戻れる。いまの場所と同じものと、使えなくなったものは出ない", async (t) => {
   const app = opened(t);
   const tab = app.browser();
@@ -85,7 +115,7 @@ test("前にさがした場所が 1 つ出て、押すと戻れる。いまの�
   await choose(tab, { area: "14" });
   assert.deepEqual(await before(), ["past f:umi うみ 前にさがした場所"], "施設も出る");
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'umi'`);
-  assert.deepEqual(await before(), []);
+  assert.deepEqual(await before(), ["past 13 東京都 前にさがした場所"], "公開をやめたら、その前のもの");
   tab.cookies.set("area", "14.99.<script>.13108");
   assert.deepEqual(await before(), ["past 13108 江東区 前にさがした場所"]);
 });

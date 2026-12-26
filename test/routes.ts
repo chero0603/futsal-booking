@@ -31,8 +31,10 @@ export const tenantRoutes = async (id: string) =>
         .replaceAll(/:\w+/g, "none"),
     }));
 
-/** お客さんの画面のすべて（JSON・画像・カレンダーのファイルを返すものは除く）。アドレスに入る値は values から入れ、無ければ、無い ID にする */
+/** お客さんの画面のすべて（JSON・画像・カレンダーのファイルと、検索サイトに渡すものは除く）。アドレスに入る値は values から入れ、無ければ、無い ID にする */
 export const customerScreens = async (values: Record<string, string>) =>
   (await codeRoutes())
-    .filter(({ method, path }) => method === "GET" && !/^\/(staff|admin|api|icons)(\/|$)|\.ics$|\/icon$/.test(path))
+    .filter(
+      ({ method, path }) => method === "GET" && !/^\/(staff|admin|api|icons)(\/|$)|\.(ics|txt|xml)$|\/icon$/.test(path),
+    )
     .map(({ path }) => path.replaceAll(/:(\w+)(\{[^}]*\})?/g, (_, name: string) => values[name] ?? "none"));

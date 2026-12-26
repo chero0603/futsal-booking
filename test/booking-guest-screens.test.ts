@@ -28,8 +28,9 @@ const NEXT = LOGIN.slice("/login".length);
 /** 予約した後の画面（path）を、本人を確かめずに開いたとき */
 const loginTo = (path: string) => `/login?${new URLSearchParams({ next: path })}`;
 
-/** 確かめた状態を終わらせるボタン */
+/** 確かめた状態を終わらせるボタン。from は、コートを借りる画面に出すもの */
 const END = "/logout この端末での確認を終える";
+const END_COURT = "/logout?from=court この端末での確認を終える";
 
 /** メールのコードで、本人を確かめる。返すのは、確かめた後に移る画面 */
 const identify = async (app: App, tab: Tab, email = GUEST, next = NEXT) =>
@@ -153,8 +154,12 @@ test("予約の画面と予約の一覧から、この端末での確認を終�
   const NOON = at("/book", { start: "720", end: "780" });
   await identify(app, tab);
   const path = await book(tab);
-  for (const page of [NOON, path, "/reservations"])
-    assert.ok(screen(await tab.get(page)).actions.includes(END), `${page} に、終わらせるボタンが無い`);
+  for (const [page, end] of [
+    [NOON, END_COURT],
+    [path, END_COURT],
+    ["/reservations", END],
+  ] as const)
+    assert.ok(screen(await tab.get(page)).actions.includes(end), `${page} に、終わらせるボタンが無い`);
 
   assert.equal((await tab.post("/logout")).location, "/");
   assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
@@ -277,7 +282,7 @@ test("予約した後の画面から、ユーザーネームを入れるだけ�
   await identify(app, tab);
   const path = await confirm(evening);
   const share = `/reservations/${path.split("/").at(-1)}/share チームに共有`;
-  assert.deepEqual(screen(await tab.get(path)).actions, [share, END, "/signup 会員になる"]);
+  assert.deepEqual(screen(await tab.get(path)).actions, [share, END_COURT, "/signup 会員になる"]);
   const wrong = await tab.post("/signup", { username: "" });
   assert.deepEqual([wrong.status, screen(wrong).title], [400, "会員情報の登録"], "誤りは、会員登録の画面で直す");
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");

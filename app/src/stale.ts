@@ -13,6 +13,8 @@ export type Tab = {
   isEditing: boolean;
   /** 送って、結果の画面を待っている */
   isWaiting: boolean;
+  /** 欄に打った回数と、ほかの画面へ進もうとした回数の合計 */
+  uses: number;
 };
 const tabs = new Map<Tab, () => void>();
 
@@ -52,4 +54,21 @@ export function shouldRefresh(tab: Tab, { isOpening, isSending }: { isOpening: b
   if (tab.startedAt < tab.leftAt) return true;
   if (tab.startedAt >= tab.changedAt || tab.isWaiting) return false;
   return isOpening || !(tab.isEditing || isSending);
+}
+
+/**
+ * 読み直すかを、サーバーに届くか（isReachable）を確かめてから決める。圏外では、「通信できません」で隠さずに、前の画面を残し、次に開いた
+ * ときに、また試す。待つ間に打つか、ほかの画面へ進んだら、それが消えるので、次に開いたときにする。本人でなくなったら、その人の内容を
+ * 残さないように、届かなくても読み直す
+ */
+export async function isReadyToRefresh(
+  tab: Tab,
+  isOpening: boolean,
+  { isSending, isReachable }: { isSending: () => boolean; isReachable: () => Promise<boolean> },
+) {
+  const isOld = () => shouldRefresh(tab, { isOpening, isSending: isSending() });
+  if (!isOld()) return false;
+  if (tab.startedAt < tab.leftAt) return true;
+  const { uses } = tab;
+  return (await isReachable()) && tab.uses === uses && isOld();
 }

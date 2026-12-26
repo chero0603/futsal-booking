@@ -49,10 +49,10 @@ type Form = Parameters<typeof contactFields>[0] &
     notice: string | null;
     back: string;
   };
-/** mail は、送るメールの呼び名、back は、戻る先の呼び名、content は、連絡先の下に出すもの */
+/** mail は、送るメールの呼び名、isCourt は、コートの予約か（イベントなら、イベントの画面に戻す）、content は、連絡先の下に出すもの */
 const contactPage = (
   v: Form,
-  { heading, mail, back }: { heading: string; mail: string; back: string },
+  { heading, mail, isCourt }: { heading: string; mail: string; isCourt: boolean },
   content: Html,
 ): Html => html`
 <h1>${heading}</h1>
@@ -63,7 +63,7 @@ ${v.guest ? html`<p class="hint">${mail}は、${v.guest.email} に送ります�
 ${contactFields(v)}
 ${content}
 </form></section>
-<div class="stack"><a class="btn btn-plain" href="${v.back}">${back}に戻る</a>${v.guest ? endGuest : ""}</div>`;
+<div class="stack"><a class="btn btn-plain" href="${v.back}">${isCourt ? "スケジュール" : "イベント"}に戻る</a>${v.guest ? endGuest(isCourt ? "court" : undefined) : ""}</div>`;
 
 /** 金額を確かめて、確定する。terms は、ここで見せた金額（確定するときに、変わっていないかを確かめる） */
 export const bookBody = (
@@ -78,7 +78,7 @@ export const bookBody = (
 ): Html =>
   contactPage(
     v,
-    { heading: "確かめて、確定する", mail: "確認のメール", back: v.people === null ? "スケジュール" : "イベント" },
+    { heading: "確かめて、確定する", mail: "確認のメール", isCourt: v.people === null },
     html`${v.people === null ? teamFields(v) : ""}
 <dl>${v.people === null ? "" : html`<dt>人数</dt><dd>${v.people}</dd>`}${priceRows(v)}
 <dt>いま取り消すと</dt><dd>${v.cancel ?? "無料"}</dd></dl>
@@ -94,7 +94,7 @@ export const connectionLimitText = (max: number, resume: string, phone: string):
 export const waitBody = (v: Form & { people: string; note: string }): Html =>
   contactPage(
     v,
-    { heading: "キャンセル待ちに登録する", mail: "空きの知らせ", back: "イベント" },
+    { heading: "キャンセル待ちに登録する", mail: "空きの知らせ", isCourt: false },
     html`<dl><dt>人数</dt><dd>${v.people}</dd></dl>
 <p>${v.note}</p>
 <button type="submit" class="btn">登録する</button>`,
@@ -121,6 +121,8 @@ export const bookedBody = (
     /** 前の日のお知らせも届くか */
     reminds: boolean;
     isGuest: boolean;
+    /** コートの予約か（イベントの申し込みでなく） */
+    isCourt: boolean;
     after: AfterBooking;
     /** 受付の QR を、アプリの予約の一覧から読めるか */
     canScan: boolean;
@@ -141,5 +143,5 @@ ${afterButtons(v.after)}
 ${pushOffer(v.push)}
 <p>当日、店頭に受付の QR があれば、${v.canScan ? "予約の一覧の「受付」で" : "スマホで"}読んで受付できます。</p>
 <div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧を見る</a>
-<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest : ""}</div>
+<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest(v.isCourt ? "court" : undefined) : ""}</div>
 ${v.isGuest ? joinForm : ""}`;
