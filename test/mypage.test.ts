@@ -512,6 +512,16 @@ test("公開プロフィールは、10分後でも本人だけが変更でき、
   assert.deepEqual(changes(app), ["公開プロフィール", "公開プロフィール"], "誤りがあるか、同じ名前なら知らせない");
 });
 
+test("公開プロフィールの説明は、いま出る所のマイページだけを書く。アプリでもブラウザでも同じ", async (t) => {
+  const { tab } = await signedIn(t);
+  for (const agent of [IPHONE, `${IPHONE} FutsalApp/1.0.0`]) {
+    tab.headers.set("user-agent", agent);
+    const { text } = await tab.get("/mypage");
+    assert.match(text, /<p class="hint">マイページに出る名前とアイコンです。<\/p>/, agent);
+    assert.doesNotMatch(text, /ほかの会員/, agent);
+  }
+});
+
 test("同じユーザーネームを設定でき、変更は自分だけに反映する", async (t) => {
   const { app, tab } = await signedIn(t);
   addOther(app, { username: "猫" });

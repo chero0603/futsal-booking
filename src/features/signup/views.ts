@@ -35,8 +35,8 @@ ${v.iconVersion ? html`<input type="hidden" name="iconVersion" value="${v.iconVe
 ${v.verifiedEmail ? verifiedEmailField(v.verifiedEmail) : textField(FIELDS.email, v.email, errors)}
 <section class="stack editor">
 <h2>公開プロフィール</h2>
-<p class="hint">ほかの会員に表示されます。本名でなくてもかまいません。アイコンは任意です。どちらも、あとから変更できます。</p>
-${v.iconFrom ? html`<p>${v.iconFrom} のアイコンを使います。ほかの会員に見えます。あとで変更・削除できます。</p>` : ""}
+<p class="hint">マイページに出る名前とアイコンです。本名でなくてもかまいません。アイコンは任意です。どちらも、あとから変更できます。</p>
+${v.iconFrom ? html`<p>${v.iconFrom} のアイコンを使います。あとで変更・削除できます。</p>` : ""}
 ${publicFields({ username: v.username, draft: !!v.iconVersion, removable: !!v.iconFrom, errors })}
 </section>
 <button type="submit" class="btn">${sendsCode ? "確認コードを送る" : "登録する"}</button>
