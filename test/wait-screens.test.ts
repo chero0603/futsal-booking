@@ -427,6 +427,31 @@ test("登録なしで空きを知らせたアドレスに、会員が変えた�
   assert.equal(await again(await identify(app, TARO)), 0);
 });
 
+const MEANWHILE = {
+  "本人が、ほかの端末で": (app: App, other: Tab) => changeEmail(app, other, "new@example.jp"),
+  運営が: async (app: App) => {
+    const change = { email: "new@example.jp", reason: "本人からの依頼" };
+    assert.equal(
+      (await (await adminTab(app)).post("/admin/members/u1/email", change)).location,
+      "/admin/members/u1?done=email",
+    );
+  },
+};
+for (const [who, change] of Object.entries(MEANWHILE))
+  test(`退会する瞬間に、${who}アドレスを変えても、変えた後のアドレスで、登録なしで続けると、合わせて 1 日 3 回まで`, async (t) => {
+    const { app, again, tab } = await repeating(t);
+    assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
+    t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+    const other = await identify(app, TARO);
+    beforeBatch(app, 'DELETE FROM "user"', async () => {
+      await change(app, other);
+      await app.settle();
+    });
+    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    t.mock.timers.tick(2 * MINUTE);
+    assert.equal(await again(await identify(app, "new@example.jp")), 0);
+  });
+
 test("アドレスを変えてから 2 日近くたって 3 回知らせ、翌日に、変える前のアドレスで登録なしで続けても、24 時間に 3 回まで", async (t) => {
   const { app, again, tab } = await repeating(t);
   await changeEmail(app, tab, "new@example.jp");
@@ -460,6 +485,29 @@ test("空きを知らせた回を引き継げなければ、アドレスを変�
       .sort(),
     ["new@example.jp", TARO],
   );
+});
+
+test("アドレスを変えた後に、変えた後のアドレスを残せなくても、変更は済み、前のアドレスにも知らせる", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const { app, tab } = await repeating(t);
+  const sent = app.mails().length;
+  app.hook.before = (sql) => {
+    const isChanged = rows(app, "user", "email").flat().includes("new@example.jp");
+    if (isChanged && sql.includes("'same:'")) throw new Error("D1 の一時的な失敗");
+  };
+  await changeEmail(app, tab, "new@example.jp");
+  await app.settle();
+  assert.deepEqual(
+    new Set(
+      app
+        .mails()
+        .slice(sent)
+        .map(({ to }) => to),
+    ),
+    new Set(["new@example.jp", TARO]),
+  );
+  const logged = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.equal(logged.filter((line) => line.includes('"event":"turns.link_failed"')).length, 1);
 });
 
 test("登録なしの分と、別のアドレスの会員の分がつながったときは、合わせて 24 時間に 3 回まで", async (t) => {

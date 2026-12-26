@@ -12,6 +12,7 @@ import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkFields, checkSendableEmail, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
 import { emailForm, field, normalized, readForm, sentValues } from "../../http/forms.ts";
+import { linkLater } from "../../http/member.ts";
 import { doneNotice, render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { requireAdmin } from "./session.ts";
@@ -103,6 +104,7 @@ members.post(`${MEMBERS}/:id/email`, async (c) => {
   if (!(await c.var.store.members.changeEmail(id, email, actorOf(c, "admin", s.user.id), reason, mails)))
     return c.redirect(`${MEMBERS}/${id}?done=failed`);
   c.var.sendQueuedMails();
+  linkLater(c, id, email);
   return c.redirect(`${MEMBERS}/${id}?done=email`);
 });
 

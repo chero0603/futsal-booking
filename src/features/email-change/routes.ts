@@ -9,7 +9,7 @@ import { checkCode, otpError, redirectWithCookies } from "../../http/auth-respon
 import { clearCookie, cookieEmail, setCodeCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
-import { notifyMemberChangeTo, sendLater } from "../../http/member.ts";
+import { linkLater, notifyMemberChangeTo, sendLater } from "../../http/member.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendChangeCode } from "../../http/send-code.ts";
@@ -103,5 +103,6 @@ emailChange.post("/email/change/verify", async (c) => {
     sendLater(c, emailChangedMail(c.env.config, s.user.email, formatJst(new Date()), maskEmail(newEmail)));
   }
   notifyMemberChangeTo(c, newEmail, "メールアドレス");
+  linkLater(c, s.user.id, newEmail);
   return redirectWithCookies(c, "/mypage?done=email", res.headers);
 });
