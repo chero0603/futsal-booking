@@ -7,10 +7,10 @@ import { isHoliday } from "../src/domain/holiday.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
 import { addEntry, addEvent, codeText } from "./events.mjs";
-import { filled, fullDate, openAs, PHONE, press, weekdayOf, WIDE } from "./facility.mjs";
+import { becomes, filled, fullDate, openAs, PHONE, press, weekdayOf, WIDE } from "./facility.mjs";
 import { B, db, log, q } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
-import { day, follow, form, MEMBER, mouse, NEW, panel, table, TOP, uses } from "./ledger.mjs";
+import { day, follow, form, free, MEMBER, mouse, NEW, panel, table, TOP, uses } from "./ledger.mjs";
 
 /** 同じ週の、まだ何も入っていない 4 日 */
 const [first, second, third, last] = [20, 21, 22, 23].map((days) => addDays(day, days));
@@ -110,6 +110,42 @@ await step(
     assert.deepEqual(await uses(page, "A", first), ["19時から21時まで、 複製の人 複製FC"]);
   },
 );
+
+await step("チーム名だけを打ち直しても、表に出るかの説明が変わる。料金などの、ほかの欄は変わらない", async () => {
+  const [date, phone] = [addDays(next, 1), "09011110014"];
+  const guest = { ...form("二つのチームの人", phone), date };
+  // 出さない「みなと」の後に、出す「はとば」を入れる（はじめは、前の予約と同じで、出さない）
+  const show = (id, team) => desk.client.post(`/staff/t/kawabe/bookings/${id}/team-name`, { show: team });
+  const morning = { start: String(10 * 60), end: String(12 * 60) };
+  await show(await enter({ ...guest, ...morning, teamName: "みなと" }), "");
+  const noon = { start: String(12 * 60), end: String(14 * 60), hideTeam: "1" };
+  await show(await enter({ ...guest, ...noon, teamName: "はとば" }), "はとば");
+  await table(page, date);
+  await follow(free(page, "A", "19時", date));
+  await page.fill("#phone", phone);
+  await page.press("#phone", "Tab");
+  await filled(page, "#teamName", "はとば");
+  const hint = page.locator("#teamName-hint");
+  await becomes(hint, "お客さんのスケジュール表に出ます。");
+  const price = await page.inputValue("#price");
+  // 欄を開いた後に施設が料金を変えても、チーム名を打ち直しただけでは、料金は変えない
+  const rates = q(`SELECT "id", "prices" FROM "courtRate" WHERE "tenantId" = 'kawabe'`);
+  db.exec(`UPDATE "courtRate" SET "prices" = replace("prices", '8000', '9000') WHERE "tenantId" = 'kawabe'`);
+  await page.fill("#teamName", "みなと");
+  await page.press("#teamName", "Tab");
+  await becomes(hint, "お客さんのスケジュール表には出ません。");
+  assert.deepEqual([await page.inputValue("#teamName"), await page.inputValue("#price")], ["みなと", price]);
+  for (const { id, prices } of rates) db.prepare('UPDATE "courtRate" SET "prices" = ? WHERE "id" = ?').run(prices, id);
+  // 説明を見ているので、1 回押せば入る
+  await press(page, "予約を入れる");
+  await page.waitForURL(/\?done=booked#/);
+  assert.deepEqual(
+    q(`SELECT "teamName", "showName" FROM "booking" WHERE "tenantId" = 'kawabe' ORDER BY rowid DESC LIMIT 1`).map(
+      (row) => ({ ...row }),
+    ),
+    [{ teamName: "みなと", showName: 0 }],
+  );
+});
 
 await step("休業の「複製する」で、時間・コート・理由を入れた欄が開き、別の休業として入る", async () => {
   const closing = { do: "close", scope: "one", start: String(13 * 60), end: String(15 * 60) };

@@ -193,7 +193,7 @@ test("メールアドレスでのログイン: コードを送れなければ、
 test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 秒待つ。早ければ前のコードを使ってもらう", async (t) => {
   const app = startAt(t);
   const tab = app.browser();
-  assert.equal((await tab.get("/login/email/code")).location, "/mypage", "ログインしていなければ、ログイン画面へ戻す");
+  assert.equal((await tab.get("/login/email/code")).location, "/login", "コードを送っていなければ、ログイン画面へ");
   for (const path of ["/login/email/resend", "/login/email/verify"]) {
     assert.equal((await tab.post(path)).location, "/login", path);
   }
@@ -232,7 +232,11 @@ test("認証コードの誤り: 形の誤りと違うコードは欄に出し、
   const wrong = screen(await tab.post("/login/email/verify", { otp: wrongCode(app) }));
   assert.deepEqual([wrong.status, wrong.errors, wrong.values], [400, { otp: WRONG }, { otp: wrongCode(app) }]);
   assert.equal((await tab.post("/login/email/verify", { otp: lastCode(app) })).location, "/mypage");
-  assert.equal(tab.cookies.has("otp_email"), false);
+  assert.equal(
+    (await tab.post("/login/email/verify", { otp: lastCode(app) })).location,
+    "/login",
+    "コードはもう使えない",
+  );
   assert.equal(tab.cookies.has("better-auth.session_token"), true);
 });
 
@@ -323,7 +327,8 @@ test("会員のいないアドレスのコードが合えば、会員を作ら�
   const res = await signIn(app, tab, "new@example.jp");
   assert.equal(res.location, "/signup");
   assert.deepEqual(rows(app, "user", "id"), []);
-  assert.deepEqual([tab.cookies.has("otp_email"), tab.cookies.has("signup")], [false, true]);
+  assert.equal((await tab.post("/login/email/resend")).location, "/login", "アドレスは、もう覚えていない");
+  assert.equal(tab.cookies.has("signup"), true);
   assert.match(
     res.headers.getSetCookie().find((c) => c.startsWith("signup=")) ?? "",
     /^signup=[\w-]{43}; Max-Age=90000; Path=\/; HttpOnly; SameSite=Lax$/,

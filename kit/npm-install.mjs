@@ -2,7 +2,7 @@
 // 依存のファイル（kit.config.json の dependencyFiles）のある所ごとに行う（直下と、別の package.json を持つディレクトリ）。
 // 1. package-lock.json のすべてのパッケージが、レジストリの決まった URL と sha512 の integrity を持つことを確かめる
 // 2. 依存のファイルか、npm が node_modules/ に書く一覧が、前に入れたときのもの（SHA-256 を node_modules/ に控える）と違えば
-//    入れ直す。パッケージのコードを動かす前に署名を確かめるため、スクリプトを止めて npm ci し、
+//    入れ直す（その一覧に載っているパッケージのフォルダが、欠けているときも）。パッケージのコードを動かす前に署名を確かめるため、スクリプトを止めて npm ci し、
 //    npm audit signatures の後に、package.json の allowScripts で許したパッケージのスクリプトだけを npm rebuild で動かす。
 //    載っていない（許すとも断るとも書いていない）パッケージがスクリプトを持てば、どれも動かさずに止まる。npm がこの決まり
 //    （--strict-allow-scripts）を守る版でなければ、入れずに止まる
@@ -42,15 +42,17 @@ function install(dir) {
 
   /** 前に入れたときの SHA-256 の控え（npm ci で node_modules を作り直すと消える） */
   const record = join(dir, "node_modules/.verify-install.json");
+  /** npm が、入れたものを書いた一覧 */
+  const list = join(dir, "node_modules/.package-lock.json");
   // 依存のファイルと、npm が入れたものの一覧（npm install --no-save などで node_modules だけが変わっても、書き直される）
-  const files = [
-    ...config.dependencyFiles.filter((file) => dirname(file) === dir),
-    join(dir, "node_modules/.package-lock.json"),
-  ];
+  const files = [...config.dependencyFiles.filter((file) => dirname(file) === dir), list];
   const hashes = () => Object.fromEntries(files.map((file) => [basename(file), existsSync(file) ? sha256(file) : ""]));
-  if (!needsCleanInstall(hashes(), existsSync(record) ? readInstalled(record) : null)) return;
+  /** 一覧に載っているパッケージのフォルダが、そろっているか（手で消したものがあっても、一覧は変わらない） */
+  const isComplete = () =>
+    Object.keys(JSON.parse(readFileSync(list, "utf8")).packages).every((path) => existsSync(join(dir, path)));
+  if (!needsCleanInstall(hashes(), existsSync(record) ? readInstalled(record) : null) && isComplete()) return;
 
-  console.log(`${lockfile}: 入れてある依存と合わない（か、まだ控えが無い）ので、npm ci で入れ直します。`);
+  console.log(`${lockfile}: 入れてある依存と合わない（か、欠けているか、まだ控えが無い）ので、npm ci で入れ直します。`);
   const problem = cleanInstall({
     // 出力をそのまま画面に出す
     run: (args) => spawnSync("npm", args, { cwd: dir, stdio: "inherit" }).status === 0,

@@ -303,26 +303,40 @@ test("通知を送れなくても、メールは届く。通知は、送り直�
     });
 });
 
-test("Expo が返事をしなくても、メールは待たずに送り終える。通知は、5 秒で打ち切る", { timeout: 10_000 }, async (t) => {
+test("Expo が返事をしなくても、どの人へのメールも待たずに送り終える。通知は、5 秒で打ち切る", {
+  timeout: 10_000,
+}, async (t) => {
   const o = await receiving(t);
-  const { app, tab, out } = o;
-  const booked = await book(tab);
+  const { app, tab, staff, id, out } = o;
+  await enter(tab, entryOf(id));
+  addOther(app);
+  const jiro = app.browser();
+  await signIn(app, jiro, "jiro@example.jp");
+  await jiro.post("/push", { token: OTHER });
+  await enter(jiro, entryOf(id));
+  await app.settle();
   const errors = t.mock.method(console, "error", () => {});
   const limit = new AbortController();
   t.mock.method(AbortSignal, "timeout", (ms: number) => (ms === 5000 ? limit.signal : new AbortController().signal));
-  const asked = Promise.withResolvers<void>();
-  out.expo = (_, signal) => {
-    asked.resolve();
-    return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
-  };
-  const moving = move(o, booked, 10);
-  await asked.promise;
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(subjects(o).at(-1), "予約の内容が変わりました");
+  out.expo = (_, signal) =>
+    new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+  const before = app.mails().length;
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  const sending = app.settle();
+  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(before)
+      .map(({ to }) => to)
+      .toSorted(),
+    ["jiro@example.jp", TARO],
+  );
   assert.deepEqual([rows(app, "mailOutbox", "id"), errors.mock.callCount()], [[], 0]);
+  assert.deepEqual(out.sent.map(({ to }) => to).toSorted(), [PHONE, TABLET, OTHER]);
   limit.abort(new DOMException("", "TimeoutError"));
-  await moving;
-  assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
+  await sending;
+  assert.deepEqual(eventsOf(errors), ["notification.push_failed"], "同じ誤りは、1 回だけ残す");
 });
 
 test("メールを送り直しても、通知は 2 回届かない", async (t) => {

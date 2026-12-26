@@ -90,9 +90,19 @@ async function identify(book) {
 await step("会員でない人は、メールアドレスと確認コードだけで、会員登録をせずに、選んだ枠のまま続けられる", async () => {
   await phone.getByRole("link", { name: "この内容で進む" }).tap();
   await phone.getByText("会員でない方も、メールアドレスだけで予約できます。会員登録は要りません。").waitFor();
-  await identify(path("A", 19.5, 22, "student"));
+  const book = path("A", 19.5, 22, "student");
+  await identify(book);
   assert.match(await textOf(phone.locator("main")), /19:30〜22:00 いりえフットサル・Aコート・学生/);
   assert.equal(userId(GUEST), undefined, "会員を作らない");
+
+  // 確かめた直後の「戻る」は、1 回で、前の画面（アドレスを入れる所）に戻る
+  await phone.goBack();
+  await phone.waitForURL(`${B}/login?${nextOf(book)}`);
+  await heading(phone, "予約する方の確認");
+  // コードを入れる画面を、ほかのタブに残していて読み直したときは、選んだ枠へ進む
+  await phone.goto(`${B}/login/email/code?${nextOf(book)}`);
+  await phone.waitForURL(B + book);
+  await heading(phone, "確かめて、確定する");
 });
 
 await step(

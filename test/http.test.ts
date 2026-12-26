@@ -189,6 +189,7 @@ test("CSS の内容に応じて読み込み先を変え、旧版のキャッシ�
 test("自前のスクリプトと CSS を、種類とキャッシュの期限を付けて配信する", async (t) => {
   const tab = startApp(t).browser();
   for (const [name, file] of [
+    ["confirmed.js", "confirmed.client.js"],
     ["resend.js", "resend.client.js"],
     ["form.js", "form.client.js"],
     ["field-rules.js", "field-rules.client.js"],
@@ -441,7 +442,7 @@ test("確認コードの Cookie: 10 分で切れ、メールアドレスの形�
   assert.equal((await tab.get("/login/email/code")).status, 200);
   for (const value of [await seal(app.bindings.secrets.authSecret, "otp_email", "not-an-email"), "x", ""]) {
     tab.cookies.set("otp_email", value);
-    assert.equal((await tab.get("/login/email/code")).location, "/mypage", value);
+    assert.equal((await tab.get("/login/email/code")).location, "/login", value);
   }
 });
 
