@@ -78,7 +78,7 @@ ${v.canScan ? html`<div class="stack"><button type="button" class="btn" data-app
 )}</nav>
 ${v.waits.length ? html`<section><h2>キャンセル待ち</h2><ul class="rows">${v.waits.map(waitRow)}</ul></section>` : ""}
 <section>${v.waits.length ? html`<h2>予約</h2>` : ""}${v.rows.length ? html`<ul class="rows">${v.rows.map(row)}</ul>` : html`<p>${v.none}</p>`}</section>
-<div class="stack"><a class="btn btn-plain" href="/">施設をさがす</a>${v.guest ? endGuest : ""}</div>`;
+<div class="stack"><a class="btn btn-plain" href="/court">施設をさがす</a>${v.guest ? endGuest : ""}</div>`;
 
 /** 取り消す前に、キャンセル料を確かめる。もう取り消せなければ、施設の連絡先を出す */
 export const cancelBody = (v: {

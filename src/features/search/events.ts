@@ -1,7 +1,7 @@
 // ホーム（参加する）に出す、近くのイベント（docs/booking.md「近くのイベント」。並べ方は src/domain/event-search.ts、どの回を出すかは
 // src/infra/db/events.ts の search）
 import { cityOf } from "../../domain/area.ts";
-import { LEVELS } from "../../domain/event-signs.ts";
+import { LEVELS, signsOf } from "../../domain/event-signs.ts";
 import { type Asked, countOn, nearbyEvents, pickDay } from "../../domain/event-search.ts";
 import { isDecided, stateOf, statusText } from "../../domain/event-status.ts";
 import { dateOf } from "../../domain/jst.ts";
@@ -37,6 +37,7 @@ function cardOf(event: Event, place: Place, now: Date): JoinCard {
     title: isPickup ? facility.name : event.name,
     place: `${isPickup ? "" : `${facility.name}・`}${accessOf(place)}`,
     level: event.level && { id: event.level, label: LEVELS[event.level] },
+    signs: signsOf({ ...event, level: null }),
     heads: headsOf(event),
     status: statusOf(event, now),
     price: priceText(event, event.kinds),

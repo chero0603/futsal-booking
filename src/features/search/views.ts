@@ -5,7 +5,7 @@ import { type Heads, heads } from "../../http/views/heads.ts";
 import { icon, type IconName } from "../../http/views/icons.ts";
 import { alert, type Html, locateButton } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
-import { type Sign, signIcon } from "../../http/views/signs.ts";
+import { type Sign, signIcon, signList } from "../../http/views/signs.ts";
 
 /** 文字の欄に入れられる長さ */
 export const MAX_TEXT = 50;
@@ -36,6 +36,7 @@ export type JoinCard = {
   title: string;
   place: string;
   level: Sign | null;
+  signs: Sign[];
   heads: Heads;
   status: { icon: IconName; text: string };
   price: string;
@@ -46,7 +47,7 @@ const joinCard = (card: JoinCard) => html`<li><a href="${card.href}">
 }</span>
 <b>${card.title}</b>
 <span class="with-sign sub">${icon("pin")}${card.place}</span>
-${heads(card.heads)}
+${signList(card.signs)}${heads(card.heads)}
 <span class="ends"><span class="with-sign">${icon(card.status.icon)}${card.status.text}</span><b>${card.price}</b></span>
 </a></li>`;
 

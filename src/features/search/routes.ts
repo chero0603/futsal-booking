@@ -49,7 +49,7 @@ function dayPicks({ first }: Chosen, { days, day }: Awaited<ReturnType<typeof pi
   };
 }
 
-/** 選んだ種類の回。個人参加は開いた 1 日分と日にちの枠、スクールと大会は選べる日にちのすべて */
+/** 選んだ種類の回。個人参加は開いた 1 日分と日にちの枠、スクールと大会は 14 日先まで */
 async function listOf(c: C, chosen: Chosen, places: Parameters<typeof eventsFor>[1]) {
   const { type, now, first, last } = chosen;
   if (type !== FIRST_TYPE)

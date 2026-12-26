@@ -26,7 +26,10 @@ for (const box of document.querySelectorAll("[data-locate]")) {
       ({ coords }) => {
         field.value = `${coords.latitude.toFixed(digits)}, ${coords.longitude.toFixed(digits)}`;
         end("");
-        if (send) field.form.requestSubmit(); // アプリが、送ったことに気づけるように（app.client.js）
+        if (!send) return;
+        // submit では、アプリが送ったことに気づけない（app.client.js）。requestSubmit の無い古いブラウザでは、submit で送る
+        if (field.form.requestSubmit) field.form.requestSubmit();
+        else field.form.submit();
       },
       (error) =>
         end(

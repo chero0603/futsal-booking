@@ -1,25 +1,31 @@
 // ホームとコートの画面で選んだもの（イベントの種類と日にち）。どれも URL に入れ、場所を選ぶ画面へ移っても引き継ぐ
 import { searchDates } from "../../domain/availability.ts";
 import { EVENT_TYPE_IDS, type EventType } from "../../domain/event.ts";
-import { dateOf } from "../../domain/jst.ts";
+import { addDays, dateOf } from "../../domain/jst.ts";
 import { weekdayText } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 
 /** ホームで、はじめに選んである種類 */
 export const FIRST_TYPE = "pickup";
+/** スクールと大会を、何日先まで出すか */
+const AHEAD = 14;
 type Chosen = { type: EventType; date: string | undefined };
 
-/** 選んだ種類と日にち。選べない値は、選んでいないものとして扱う。dates は選べる日にちで、first と last は、その両端 */
+/**
+ * 選んだ種類と日にち。選べない値は、選んでいないものとして扱う。dates は選べる日にち、first と last は、回をさがす範囲の両端
+ * （個人参加は選べる日にちの両端、スクールと大会は 14 日先まで）
+ */
 export function chosenOf(c: C) {
   const now = new Date();
   const first = dateOf(now);
   const dates = searchDates(first);
+  const type = EVENT_TYPE_IDS.find((id) => id === c.req.query("type")) ?? FIRST_TYPE;
   return {
     now,
     dates,
     first,
-    last: dates.at(-1) ?? first,
-    type: EVENT_TYPE_IDS.find((type) => type === c.req.query("type")) ?? FIRST_TYPE,
+    last: addDays(first, type === FIRST_TYPE ? dates.length - 1 : AHEAD),
+    type,
     date: dates.find((date) => date === c.req.query("date")),
   };
 }

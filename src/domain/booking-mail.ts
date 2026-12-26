@@ -22,7 +22,7 @@ const summary = (what: What, booked: Booked) =>
 const toPay = (price: number) => `料金：${yen(price)}（当日、施設でお支払いください）\n`;
 const contact = ({ phone }: Pick<Facility, "phone">) => (phone ? `施設（電話 ${phone}）` : "施設");
 const howToCancel = ({ appName }: AppConfig, v: BookingMail) =>
-  `取り消すときは、${appName}を開いて、「予約の一覧」を選んでください。開始の時刻まで取り消せます。\n` +
+  `取り消すときは、${appName}を開いて、「予約」を選んでください。開始の時刻まで取り消せます。\n` +
   `${"event" in v ? "人数" : "日時"}を変えたい場合と、心当たりがない場合は、${contact(v)}へご連絡ください。`;
 
 /**
@@ -170,7 +170,7 @@ export const openedMail = (config: AppConfig, v: EventMail & { path: string }, e
     "イベントに空きが出ました",
     `${v.facility}の、次のイベントに空きが出ました。キャンセル待ちに登録している全員に、送っています。\n\n` +
       `${eventLines(v, event)}空いた人数：${LEFT}${EVENT_TYPES[event.type].unit}\n\n` +
-      `申し込みは、先着順です。申し込むときと、待つのをやめるときは、${config.appName}を開いて、「予約の一覧」を選んでください。\n` +
+      `申し込みは、先着順です。申し込むときと、待つのをやめるときは、${config.appName}を開いて、「予約」を選んでください。\n` +
       `ご不明な点は、${contact(v)}へご連絡ください。`,
     v,
     event,

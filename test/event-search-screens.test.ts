@@ -102,17 +102,17 @@ test("個人参加は、選んだ日の回だけを、時刻の順に出す。�
     assert.deepEqual((await on(`?date=${date}`)).cards, friday.cards, date);
 });
 
-test("スクールと大会は、日にちを選ばずに、今日から 14 日分を、施設をまたいで日時の順に出す", async (t) => {
+test("スクールと大会は、日にちを選ばずに、今日から 14 日先までを、施設をまたいで日時の順に出す", async (t) => {
   const { app, tab } = await opened(t);
   await hold(app, "umi", "個サル");
-  await hold(app, "umi", "最後の日のスクール", { type: "school", date: "2027-01-05", start: h(22) });
-  await hold(app, "umi", "15 日めのスクール", { type: "school", date: "2027-01-06", start: 0 });
+  await hold(app, "umi", "14 日先のスクール", { type: "school", date: "2027-01-06", start: h(22) });
+  await hold(app, "umi", "15 日先のスクール", { type: "school", date: "2027-01-07", start: 0 });
   await hold(app, "ichi", "朝のスクール", { type: "school", start: h(9) });
   await hold(app, "umi", "冬のカップ", { type: "tournament", date: "2026-12-26", start: h(9) });
   const school = shown(await mainOf(tab, "/?type=school"));
   assert.deepEqual(
-    school.cards.map((card) => card.split(" ").slice(0, 3).join(" ")),
-    ["12月25日（金） 9:00〜11:00 朝のスクール", "1月5日（火） 22:00〜24:00 最後の日のスクール"],
+    school.cards.map((card) => card.split(" うみ")[0]?.split(" いち")[0]),
+    ["12月25日（金） 9:00〜11:00 朝のスクール", "1月6日（水） 22:00〜24:00 14 日先のスクール"],
   );
   assert.deepEqual([school.days, school.next], [[], null]);
   assert.deepEqual(
@@ -172,7 +172,7 @@ test("札に、時刻・施設・行き方・レベル・人数の絵・いま�
   await hold(app, "ichi", "決まった回", { start: h(15), minimum: null, prices: {} });
   const { cards, links } = shown(await mainOf(tab, "/"));
   assert.deepEqual(cards, [
-    "9:00〜11:00 はじめて歓迎 うみ 港町駅から歩いて6分 あと 3 人で開催 1 人 1,000円から",
+    "9:00〜11:00 はじめて歓迎 うみ 港町駅から歩いて6分 1人でもOK あと 3 人で開催 1 人 1,000円から",
     "11:00〜13:00 経験者向け うみ 港町駅から歩いて6分 開催決定・残り 4 人 1 人 1,500円",
     "13:00〜15:00 うみ 港町駅から歩いて6分 満員・空きを待てます 1 人 1,500円",
     "15:00〜17:00 いち 千葉県市川市 開催決定・残り 15 人",
@@ -188,6 +188,26 @@ test("札に、時刻・施設・行き方・レベル・人数の絵・いま�
   // 現在地からなら、距離も出す
   await choose(tab, PLACES[2] ?? {});
   assert.match(shown(await mainOf(tab, "/")).cards[3] ?? "", /^15:00〜17:00 いち 千葉県市川市・約 1\dkm /);
+});
+
+test("札に、付けた印が、アイコンと文字で出る。印もレベルも決めていない回には出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  const signs = { level: "first", alone: true, ball: true, bib: true, shoes: true } as const;
+  for (const type of ["pickup", "school", "tournament"] as const) {
+    await hold(app, "umi", "だれでもの回", { type, ...signs });
+    await hold(app, "umi", "決めない回", { type, start: h(21) });
+    const html = await mainOf(tab, `/?type=${type}`);
+    const list = '<p class="signs">';
+    assert.deepEqual(
+      html
+        .split(list)
+        .slice(1)
+        .map((rest) => names(rest.split("</p>")[0] ?? "", /<span><svg class="sign".*?<\/svg>([^<]*)<\/span>/g)),
+      [["1人でもOK", "ボールあり", "ビブスあり", "くつを借りられる"]],
+      type,
+    );
+    assert.equal(names(html, /(はじめて歓迎)/g).length, 1, "レベルは、時刻の横に 1 回だけ");
+  }
 });
 
 /** 人数の絵。label は読み上げる文、on と off は、塗った分と塗らない分の形 */
@@ -221,7 +241,7 @@ test("申し込んだ人数を、人の形の絵で出す。定員が 16 以上�
   assert.ok(Math.abs(width(bar.on) / width(bar.off) - 4 / 16) < 0.01, `${width(bar.on)} / ${width(bar.off)}`);
 });
 
-test("14 日分に 1 件も無ければ、そのことと、場所を変えるボタンを出す。日にちの枠は出さない", async (t) => {
+test("14 日分（スクールと大会は 14 日先まで）に 1 件も無ければ、そのことと、場所を変えるボタンを出す。日にちの枠は出さない", async (t) => {
   const { app, tab } = await opened(t);
   await hold(app, "umi", "先の個サル", { date: "2027-01-06" });
   const none = await mainOf(tab, "/");
@@ -229,7 +249,7 @@ test("14 日分に 1 件も無ければ、そのことと、場所を変える�
   assert.match(none, /<a class="btn btn-line" href="\/place">.*?場所を変える<\/a>/);
   assert.deepEqual([shown(none).cards, shown(none).days, shown(none).next], [[], [], null]);
   const school = await mainOf(tab, "/?type=school");
-  assert.match(school, /までのスクールは、近くにありません。/);
+  assert.match(school, /<p>12月23日（水）から1月6日（水）までのスクールは、近くにありません。<\/p>/);
   assert.match(school, /<a class="btn btn-line" href="\/place\?type=school">/, "選んだ種類を残して、場所を変える");
   // 施設の無い都道府県でも同じ
   await choose(tab, { area: "31" });

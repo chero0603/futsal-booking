@@ -91,7 +91,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
   assert.deepEqual([screen(none).title, screen(none).heading, list(none.text)], ["予約の一覧", "予約の一覧", []]);
   assert.deepEqual(screen(none).notices, []);
   assert.match(none.text, /<p>これからの予約はありません。<\/p>/);
-  assert.deepEqual(screen(none).links, ["/ 施設をさがす"]);
+  assert.deepEqual(screen(none).links, ["/court 施設をさがす"]);
   assert.match((await tab.get("/reservations?view=past")).text, /<p>終わった予約と、取り消した予約はありません。<\/p>/);
 
   const friday = await enter(app, FRIDAY, 19, 21);
@@ -123,7 +123,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
   );
   assert.deepEqual(
     screen(upcoming).links,
-    [hatoba, friday, january].map((id) => `${cancelPath(id)} 取り消す`).concat("/ 施設をさがす"),
+    [hatoba, friday, january].map((id) => `${cancelPath(id)} 取り消す`).concat("/court 施設をさがす"),
   );
   assert.doesNotMatch(upcoming.text, /別のアドレスにする|確認を終える/);
 
@@ -135,7 +135,7 @@ test("これからの予約が、どの施設のものも近い順に、施設�
     `2026年12月21日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, missed)} 来店なし（キャンセル料 0円） ${AFTER}`,
     `2025年12月22日（月） 14:00〜15:00 うみ ・Aコート 料金 16,000円 受付番号 ${codeOf(app, older)} ${AFTER}`,
   ]);
-  assert.deepEqual(screen(past).links, ["/ 施設をさがす"], "取り消すボタンは出さない");
+  assert.deepEqual(screen(past).links, ["/court 施設をさがす"], "取り消すボタンは出さない");
 });
 
 test("会員でない人は、メールのコードを確かめると、同じ画面を開いて取り消せる。1 時間で閉じる", async (t) => {
