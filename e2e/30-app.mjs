@@ -103,14 +103,11 @@ await step(
 );
 
 await step(
-  "アプリのマイページには、ログイン方法を足す・外すボタンが出ず、ブラウザのマイページでできると書いてある",
+  "アプリのマイページには、ログイン方法を足す・外すボタンも、ブラウザで行う案内も出ず、いまの一覧だけが出る",
   async () => {
     const heading = member.getByRole("heading", { name: "ログイン方法", exact: true });
     const methods = member.locator("section", { has: heading });
-    assert.equal(
-      await textOf(methods),
-      `ログイン方法 ログイン方法の登録と解除は、ブラウザ（Safari や Chrome など）で ${B}/mypage を開くとできます。 LINE 登録済み Google 未登録`,
-    );
+    assert.equal(await textOf(methods), "ログイン方法 LINE 登録済み Google 未登録");
     assert.equal(await methods.locator("a, button").count(), 0);
     const { text } = await safari.get("/mypage");
     for (const path of ["/unlink/line", "/link/google", "/passkeys/add"])

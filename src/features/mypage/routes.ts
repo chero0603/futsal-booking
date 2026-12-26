@@ -201,7 +201,7 @@ async function showPage(
       homeArea: areaOf(user.homeArea ?? "")?.label ?? "",
       createdAt: longDate(dateOf(new Date(user.createdAt))),
       push: await pushOf(c),
-      browserUrl: app ? `${c.env.config.baseUrl}/mypage` : null,
+      app,
       methods,
       passkeys: passkeys.map((p) => ({
         id: p.id,
@@ -209,9 +209,10 @@ async function showPage(
         createdAt: p.createdAt ? longDate(dateOf(new Date(p.createdAt))) : "",
         singleDevice: !p.backedUp,
       })),
-      recommendOthers: recommendsOtherLogins(c.env.config, user, accounts, passkeys.length)
-        ? otherLoginsPhrase(c.env.config)
-        : null,
+      recommendOthers:
+        !app && recommendsOtherLogins(c.env.config, user, accounts, passkeys.length)
+          ? otherLoginsPhrase(c.env.config)
+          : null,
       sessions: sessions.map((r) => ({
         label: deviceLabel(r.userAgent),
         lastUsed: formatJst(new Date(r.updatedAt)),

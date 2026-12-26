@@ -12,6 +12,7 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { eventPath } from "../../http/entry.ts";
 import type { Event } from "../../http/events.ts";
 import { type Facility, memberUntilOf, onFacility, slotPath, visitorOf } from "../../http/facility.ts";
+import { inApp } from "../../http/in-app.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
 import { againOf } from "./again.ts";
@@ -34,17 +35,18 @@ function lostOf(c: C) {
 type Taken = Awaited<ReturnType<C["var"]["store"]["courtUses"]["between"]>>[number];
 /**
  * ふさがっているマスに出すもの。events は、名前を出すイベント（出さないものは「予約済み」になる）で、押すと、そのページが開く。
- * 自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする
+ * 自分の予約は、チーム名を出すかによらず、自分のものと分かるようにする。アプリ（app）では、ほかの人のチーム名を出さない
+ * （docs/booking.md「名前の出し方」）
  */
 function takenCell(
   found: Facility,
   { closed, mine, teamName, eventId }: Taken,
-  { events, now }: { events: Event[]; now: Date },
+  { events, now, app }: { events: Event[]; now: Date; app: boolean },
 ) {
   const event = events.find(({ id }) => id === eventId);
   if (event) return { text: event.name, note: statusText(event, now), href: eventPath(found, event), event: true };
   if (closed) return { text: "休業" };
-  return { text: mine ? "あなたの予約" : teamName || "予約済み", mine };
+  return { text: mine ? "あなたの予約" : (!app && teamName) || "予約済み", mine };
 }
 
 /**
@@ -83,7 +85,7 @@ facility.get(
       table,
       (cell, { date }) =>
         cell.use
-          ? takenCell(found, cell.use, { events: shown, now })
+          ? takenCell(found, cell.use, { events: shown, now, app: inApp(c) })
           : { text: "○", href: slotPath(found, { court: cell.courtId, date, start: cell.from }) },
       chosen?.frame,
     );

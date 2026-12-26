@@ -36,11 +36,18 @@ const contactFields = (
     : html`${lineField({ ...valueOf(v, "name"), ...CUSTOMER_NAME, autocomplete: "name" })}
 ${lineField({ ...valueOf(v, "phone"), ...CUSTOMER_PHONE, autocomplete: "tel-national" })}`;
 
-/** チーム名の欄。空のあいだは、CSS で、表に出すかの欄を隠す（空かどうかは、空白の placeholder が出ているかで見分ける） */
-const teamFields = (v: Filled) => html`<div class="team">
+/**
+ * チーム名の欄。空のあいだは、CSS で、表に出すかの欄を隠す（空かどうかは、空白の placeholder が出ているかで見分ける）。アプリ（app）では
+ * いつも出さないので、表に出すかを聞かない
+ */
+const teamFields = (v: Filled & { app: boolean }) => html`<div class="team">
 ${lineField({ ...valueOf(v, "teamName"), ...TEAM_NAME, hint: "なくてもかまいません。", autocomplete: "off", placeholder: " " })}
-${checkField({ id: "showName", label: "スケジュール表に、チーム名を出す（ほかの人にも見えます）", checked: v.values["showName"] === "1" })}
-<p class="hint">外すと「予約済み」と出ます。あなたの名前は、どちらでも出ません。</p>
+${
+  v.app
+    ? ""
+    : html`${checkField({ id: "showName", label: "スケジュール表に、チーム名を出す（ほかの人にも見えます）", checked: v.values["showName"] === "1" })}
+<p class="hint">外すと「予約済み」と出ます。あなたの名前は、どちらでも出ません。</p>`
+}
 </div>`;
 
 /** 名前と電話番号を確かめて、送る画面に、いつも出すもの */
@@ -64,6 +71,8 @@ export const bookBody = (
       /** いま取り消すときのキャンセル料。かからなければ null */
       cancel: string | null;
       terms: string;
+      /** アプリの中で開いているか */
+      app: boolean;
     },
 ): Html => html`
 <h1>確かめて、確定する</h1>
