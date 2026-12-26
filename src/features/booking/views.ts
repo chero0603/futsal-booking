@@ -151,7 +151,7 @@ ${errorSummary(v.errors)}<div id="notice" data-live>${alert(v.notice)}</div>
 <dl class="facts" id="facts" data-live>${factRows([whenFact(v.when), placeFact(v.facility, v.courts), ...v.people.map(peopleFact)])}</dl></section>
 <div id="note" data-live>${note}</div>
 ${contactPart(v)}
-${mailNote(v, mail)}
+<div id="mail" data-live>${mailNote(v, mail)}</div>
 ${rest}
 </form>
 ${v.guest ? endGuest : ""}

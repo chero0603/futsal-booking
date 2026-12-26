@@ -140,12 +140,12 @@ const joinBar = (v: Join) =>
   );
 
 type EventPrice = { kind: string; visitor: string; member: string };
-/** 種類が 1 つなら、金額だけを出す。メンバーの金額は、違うときだけ添える */
+/** kind は、種類を分けないなら空。メンバーの金額は、違うときだけ添える */
 const eventPrices = (unit: string, prices: EventPrice[]) =>
   prices.length
     ? html`${prices.map(
         ({ kind, visitor, member }) =>
-          html`<strong>${prices.length > 1 ? `${kind} ` : ""}${visitor}</strong>${member === visitor ? "" : `（メンバー ${member}）`}<br>`,
+          html`<strong>${kind && `${kind} `}${visitor}</strong>${member === visitor ? "" : `（メンバー ${member}）`}<br>`,
       )}<span class="sub">${unit}分。当日、施設で払います</span>`
     : "準備しています";
 

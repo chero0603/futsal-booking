@@ -41,26 +41,38 @@ const bar = page.locator(".bar");
 const change = (name) => page.getByRole("link", { name, exact: true }).click();
 const sum = (price) => `当日、施設で払う ${price} 申し込む`;
 
-await step("返事を待つ間は、前の人数のまま申し込めず、続けて押しても 1 回だけ変わる。大会の種類も同じ", async () => {
-  await page.goto(B + entryOf(PICKUP, "n-general=1"));
-  const reply = await hold(page, `${pageOf(PICKUP)}/entry`);
-  const more = page.getByRole("link", { name: "一般を2人にする", exact: true });
-  const { x, y } = await more.boundingBox();
-  await more.click();
-  await page.mouse.click(x + 5, y + 5);
-  assert.equal(await page.locator("#send").evaluate((el) => el.inert), true);
-  assert.equal(await textOf(bar), sum("1,500円"));
-  reply();
-  await becomes(bar, sum("3,000円"));
-  assert.equal(await page.locator("#send").evaluate((el) => el.inert), false);
+await step(
+  "返事を待つ間は、キーボードの Enter でも申し込めず、続けて押しても 1 回だけ変わる。大会の種類も同じ",
+  async () => {
+    await page.goto(B + entryOf(PICKUP, "n-general=1"));
+    const reply = await hold(page, `${pageOf(PICKUP)}/entry`);
+    const more = page.getByRole("link", { name: "一般を2人にする", exact: true });
+    const { x, y } = await more.boundingBox();
+    await more.click();
+    await page.mouse.click(x + 5, y + 5);
+    assert.equal(await page.locator("#send").evaluate((el) => el.inert), true);
+    assert.equal(await textOf(bar), sum("1,500円"));
+    await page.fill("#name", "児玉 花子");
+    await page.fill("#phone", "090-6666-0201");
+    await page.press("#phone", "Enter");
+    await page.waitForTimeout(300);
+    assert.equal(entriesOf(PICKUP).length, 0, "前の人数のまま申し込まない");
+    reply();
+    await becomes(bar, sum("3,000円"));
+    assert.equal(await page.locator("#send").evaluate((el) => el.inert), false);
+    assert.equal(await page.inputValue("#phone"), "090-6666-0201", "打ったものは残る");
+    // アドレスを変えて、確かめ直しても、選んだ人数に戻る
+    const other = await page.getByRole("link", { name: "別のアドレスにする" }).getAttribute("href");
+    assert.equal(new URL(other, B).searchParams.get("next"), entryOf(PICKUP, "n-general=2"));
 
-  await page.goto(B + entryOf(CUP, "n-general=1"));
-  await change("学生 1,000円");
-  await becomes(bar, sum("1,000円"));
-  assert.equal(await textOf(page.locator(".picks a:focus")), "学生 1,000円");
-  await change("一般 1,500円");
-  await becomes(bar, sum("1,500円"));
-});
+    await page.goto(B + entryOf(CUP, "n-general=1"));
+    await change("学生 1,000円");
+    await becomes(bar, sum("1,000円"));
+    assert.equal(await textOf(page.locator(".picks a:focus")), "学生 1,000円");
+    await change("一般 1,500円");
+    await becomes(bar, sum("1,500円"));
+  },
+);
 
 await step("返事が取れなければ、押した人数の画面を開き直す", async () => {
   await page.goto(B + entryOf(PICKUP, "n-general=1"));

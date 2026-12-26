@@ -7,10 +7,16 @@
   const form = document.getElementById("entry");
   const parts = [...document.querySelectorAll("[data-live]")];
 
-  /** 受け取るまでは、変わる所を押せなくする（前の人数のまま申し込まないように） */
-  function wait(isWaiting) {
-    for (const part of parts) part.inert = isWaiting;
+  let isWaiting = false;
+
+  /** 受け取るまでは、変わる所を押せなくし、欄で Enter を押しても送らない（前の人数のまま申し込まないように） */
+  function wait(on) {
+    isWaiting = on;
+    for (const part of parts) part.inert = on;
   }
+  form?.addEventListener("submit", (event) => {
+    if (isWaiting) event.preventDefault();
+  });
 
   /** link の人数の画面を取って、出す。申し込めなくなったときなど、別の画面が返ったら、それを開く */
   async function change(link) {

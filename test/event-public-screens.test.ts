@@ -139,8 +139,18 @@ test("イベントのページには、日時・場所・料金・状態と人�
 
   // どの種類も同じ料金なら、金額は 1 つだけ。開催が決まると、文とアイコンが変わる
   const same = await make(tab, { start: String(h(10)), end: String(h(12)), "price-general-member": "" });
-  const price = async () => facts((await guest.get(publicPath(same))).text).find((fact) => fact.startsWith("料金"));
-  assert.equal(await price(), "料金: 1,500円 1 人分。当日、施設で払います");
+  const price = async (event: string) =>
+    facts((await guest.get(publicPath(event))).text).find((fact) => fact.startsWith("料金"));
+  assert.equal(await price(same), "料金: 1,500円 1 人分。当日、施設で払います");
+  // 学生だけの回なら、だれの料金か分かるようにする
+  const students = await make(tab, {
+    start: String(h(13)),
+    end: String(h(14)),
+    "price-general-visitor": "",
+    "price-general-member": "",
+    "price-student-visitor": "1000",
+  });
+  assert.equal(await price(students), "料金: 学生 1,000円 1 人分。当日、施設で払います");
   const state = async () => {
     const html = (await guest.get(publicPath(same))).text;
     return (

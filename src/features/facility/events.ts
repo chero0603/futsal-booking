@@ -2,8 +2,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";
-import { entryKinds } from "../../domain/entry.ts";
 import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType } from "../../domain/event.ts";
+import { isUniform } from "../../domain/event-price.ts";
 import { signsOf } from "../../domain/event-signs.ts";
 import { countText, isDecided, stateOf, statusText } from "../../domain/event-status.ts";
 import { mapUrl } from "../../domain/place.ts";
@@ -63,6 +63,16 @@ function markOf(event: Event, now: Date) {
   return state === "open" && isDecided(event) ? "check" : "people";
 }
 
+/**
+ * 料金の行。どの種類も同じ料金なら 1 行にし、種類の名前は付けない。はじめの種類に料金が無ければ（学生だけの回など）、だれの料金か
+ * 分かるように、名前を付ける
+ */
+function pricesOf({ prices }: Event, kinds: Parameters<typeof priceLines>[1]) {
+  const [first] = kinds;
+  const isOne = first && prices[first.id] && isUniform(prices);
+  return priceLines(prices, isOne ? [{ id: first.id, name: "" }] : kinds);
+}
+
 events.get(
   `${PATH}/:eventId`,
   onFacility(async (c, found) => {
@@ -77,7 +87,7 @@ events.get(
       name: event.name,
       when: periodParts(event),
       unit: `1 ${EVENT_TYPES[event.type].unit}`,
-      prices: priceLines(event.prices, entryKinds(event, found.kinds)),
+      prices: pricesOf(event, found.kinds),
       state: { icon: markOf(event, now), text: statusText(event, now), count: countText(event), heads: headsOf(event) },
       signs: signsOf(event),
       about: event.about,
