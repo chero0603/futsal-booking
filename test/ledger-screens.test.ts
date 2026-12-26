@@ -980,8 +980,9 @@ test("チーム名を出すボタンを押すまでに、ほかの人がチー�
   const opening = async (label: string) => button(tab, (await tab.get(path)).text, label);
   const show = await opening("チーム名を出す");
   rename("ひみつFC");
-  const refused = await show();
-  assert.equal(refused.status, 400);
+  // 台帳は、いまの URL を 1 分ごとに取り直すので、開き直せる URL へ移す
+  const refused = await tab.get((await show()).location ?? "");
+  assert.equal(refused.status, 200);
   assert.match(
     panelOf(refused.text),
     /ほかの人が、チーム名を先に直しました。いまの内容を確かめて、もう一度押してください。/,
@@ -998,7 +999,7 @@ test("チーム名を出すボタンを押すまでに、ほかの人がチー�
   assert.deepEqual(shown(), [["べつのFC", 0]]);
   const old = await opening("チーム名を出す");
   rename("");
-  const gone = await old();
+  const gone = await tab.get((await old()).location ?? "");
   assert.match(panelOf(gone.text), /ほかの人が、チーム名を先に直しました。/);
   assert.doesNotMatch(panelOf(gone.text), /チーム名を出/);
 });

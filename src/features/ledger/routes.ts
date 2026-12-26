@@ -53,18 +53,14 @@ function closedOf(o: OpenedFacility, booking: Booking) {
   };
 }
 
-const TEAM_CHANGED = "ほかの人が、チーム名を先に直しました。いまの内容を確かめて、もう一度押してください。";
-
-type Refused = { notice?: string; error?: string };
-/** 予約の画面。断ったときは、わけを、上（notice）か、取り消す所（error）に出す */
-function bookingPage(c: C, o: OpenedFacility, booking: Booking, refused: Refused | null = null) {
+function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
   const { id, startAt, name, phone, teamName, showName, email, price, memo, status } = booking;
   const date = dateOf(startAt);
   const path = `/bookings/${id}`;
   const panel = bookingPanel({
     name: customerText(name, " 様"),
     close: linkTo(c, o, "/schedule", { date }, date),
-    notice: refused?.notice ?? noticeOf(c),
+    notice: noticeOf(c),
     facts: [
       { label: "日時", value: periodText(booking) },
       { label: "コート", value: courtName(o, booking.courtId) },
@@ -86,14 +82,9 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, refused: Refused
         }
       : null,
     closed: closedOf(o, booking),
-    cancel: {
-      action: linkTo(c, o, `${path}/cancel`),
-      ...cancelFees(booking),
-      error: refused?.error ?? null,
-      mailed: email !== null,
-    },
+    cancel: { action: linkTo(c, o, `${path}/cancel`), ...cancelFees(booking), error, mailed: email !== null },
   });
-  return ledgerPage(c, o, { date, panel, picked: { id }, status: refused ? 400 : 200 });
+  return ledgerPage(c, o, { date, panel, picked: { id }, status: error ? 400 : 200 });
 }
 
 ledger.get(
@@ -118,7 +109,7 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
   // もう取り消した予約（二重に送られたとき）と、来なかった予約は、そのまま見せる
   if (!isActive(booking.status)) return show();
   const chosen = chosenFee(booking, sent);
-  if (!chosen) return bookingPage(c, o, booking, { error: FEE_CHANGED });
+  if (!chosen) return bookingPage(c, o, booking, FEE_CHANGED);
 
   const { fee, detail } = chosen;
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
@@ -141,10 +132,7 @@ ledger.post(
   `${BOOKING}/team-name`,
   onBooking(async (c, o, { id, startAt }) => {
     const { show } = await readForm(c, teamNameForm);
-    const { bookings } = c.var.store;
-    if (await bookings.showName(o.tenant.id, id, show))
-      return c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
-    const latest = await bookings.find(o.tenant.id, id);
-    return latest ? bookingPage(c, o, latest, { notice: TEAM_CHANGED }) : c.notFound();
+    const isDone = await c.var.store.bookings.showName(o.tenant.id, id, show);
+    return c.redirect(linkTo(c, o, `/bookings/${id}`, isDone ? {} : { done: "team-changed" }, dateOf(startAt)));
   }),
 );
