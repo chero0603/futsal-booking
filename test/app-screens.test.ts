@@ -2,7 +2,6 @@
 // アプリでは使えないログイン方法を出さない（docs/rules.md「アプリでのログイン」）。ほかの働きは、ブラウザと同じ（docs/security.md）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { appName } from "../app/src/server.ts";
 import { startApp } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, page as eventPage } from "./entries.ts";
@@ -33,8 +32,8 @@ const APP =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0";
 const SAFARI =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-/** はじめの画面が home のタブ。APP は、どのタブかを名乗らない前のアプリ */
-const appTab = (home: string) => APP.replace("FutsalApp/1.0.0", appName("1.0.0", home));
+/** はじめの画面が home のタブ（app/src/server.ts の appName）。APP は、どのタブかを名乗らない前のアプリ */
+const appTab = (home: string) => `${APP} (${home})`;
 type Res = Awaited<ReturnType<Tab["get"]>>;
 
 /** アプリの中の画面にする */
