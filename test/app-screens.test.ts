@@ -26,6 +26,7 @@ import { T0 } from "./helpers.ts";
 import { h, names, plain } from "./ledger.ts";
 import { at, book, FORM, LOGIN, termsOf, umi } from "./reserve.ts";
 import { codeRoutes, customerScreens, tenantRoutes } from "./routes.ts";
+import { choose } from "./search.ts";
 
 const APP =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0";
@@ -68,9 +69,9 @@ async function everyScreen(t: TestContext) {
   const key = "0123456789abcdef0123";
   app.db.exec(`UPDATE "booking" SET "shareKey" = '${key}'`);
   app.db.exec(`UPDATE "facility" SET "checkinKey" = '${key}'`);
-  // 空いている枠・人数・さがす言葉。使わない画面では、読まれない
+  // 空いている枠・人数・場所をさがす文字。使わない画面では、読まれない
   const query = `${at("/book", { start: "600", end: "660" }).split("?")[1]}&n-general=1&q=うみ`;
-  const paths = await customerScreens({ slug: "umi", eventId, id, key, code: "13108", provider: "line" });
+  const paths = await customerScreens({ slug: "umi", eventId, id, key, provider: "line" });
   return { app, member, eventId, urls: [...paths, `${eventPage(full)}/wait`].map((path) => `${path}?${query}`) };
 }
 
@@ -78,9 +79,9 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   const { app, member, eventId, urls } = await everyScreen(t);
   const waiting = app.browser();
   await waiting.post("/login/email", { email: "hanako@example.jp" });
-  await waiting.post("/near", { here: "35.67, 139.80" });
   const guest = app.browser();
   await signIn(app, guest, "jiro@example.jp");
+  for (const tab of [waiting, guest, member]) await choose(tab, { area: "13" });
   await member.post("/email/change", { email: "saburo@example.jp" });
   const opened = new Set<string>();
   const openAll = async (tab: Tab) => {
@@ -97,7 +98,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
       assert.match(res.app.headers.get("content-security-policy") ?? "", /; script-src 'self'/, url);
     }
   };
-  // コードの入力を待っている人（現在地も送った）、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
+  // コードの入力を待っている人、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
   for (const tab of [waiting, guest, member]) await openAll(tab);
   t.mock.timers.tick(10 * MINUTE);
   await openAll(member);
@@ -108,7 +109,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   );
 });
 
-test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、施設をさがす画面へ移る", async (t) => {
+test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、ホームへ移る", async (t) => {
   const { tab } = await signedIn(t);
   /** ボタンのある画面 from からログアウトした先（ブラウザ、アプリ） */
   const logout = async (from: string) => {
@@ -376,23 +377,15 @@ test("アプリの「カレンダーに追加」では、ファイルの代わ�
   }
 });
 
-test("アプリの予約の一覧には、会員にも、会員でない人にも、店頭の QR を読むボタンが出る。ブラウザでは出ない。予約できた後の案内も、それに合わせる", async (t) => {
+test("予約できた後の、当日の受付の案内は、アプリでは予約の一覧の「受付」、ブラウザではスマホで読むことを書く", async (t) => {
   const app = umi(t);
   addMember(app);
-  const [member, guest] = [app.browser(), app.browser()];
+  const member = app.browser();
   await signIn(app, member);
-  await signIn(app, guest, "jiro@example.jp");
-  const scan = `<button type="button" class="btn" data-app='{"type":"scan"}'>店頭の QR で受付</button>`;
-  for (const tab of [member, guest])
-    for (const path of ["/reservations", "/reservations?view=past"]) {
-      const { browser, app: inside } = await both(tab, () => tab.get(path));
-      assert.deepEqual([browser.status, inside.status], [200, 200]);
-      assert.deepEqual([browser.text.includes("店頭の QR"), inside.text.includes(scan)], [false, true], path);
-    }
   const booked = await book(member);
   const { browser, app: inside } = await both(member, () => member.get(booked));
   assert.match(browser.text, /<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。<\/p>/);
-  assert.match(inside.text, /QR があれば、予約の一覧の「店頭の QR で受付」で読んで受付できます。<\/p>/);
+  assert.match(inside.text, /QR があれば、予約の一覧の「受付」で読んで受付できます。<\/p>/);
 });
 
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {

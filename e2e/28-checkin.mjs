@@ -6,7 +6,7 @@ import { dateOf, timeOf } from "../src/domain/jst.ts";
 import { cellsOf, readQr } from "../test/qr.ts";
 import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
-import { addFacility, fits, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
+import { addFacility, fits, heading, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, one } from "./harness.mjs";
 import { Client, plantSignUp, step, UA } from "./helpers.mjs";
 
@@ -46,15 +46,36 @@ await step("設定の「受付の QR」で、施設の名前と QR の入った�
   assert.equal((await page.pdf({ format: "A4" })).toString("latin1").match(/\/Type \/Page\b/g).length, 1);
 });
 
-await step("お客さんが、スマホで QR を読むと、きょうの自分の申し込みが出て、「受付する」で受付が済む", async () => {
-  // いつ流しても受け付けられるように、今日の 0 時から 24 時までの回にする
+/** いつ流しても受け付けられるように、今日の 0 時から 24 時までの回にする */
+const guest = new Client(UA.iphone);
+plantSignUp(guest, { email: GUEST });
+const phone = await openPage(browser, PHONE, guest);
+const GUIDE = "受付の QR を、スマホのカメラで読んでください";
+const arrival = phone.getByRole("link", { name: "着いたら、ここで受付" });
+let id = "";
+await step("当日の予約があると、ホームの一番上と、予約の一覧から、QR の読み方の案内を開ける", async () => {
+  await phone.goto(B);
+  await heading(phone, "イベントに参加する");
+  assert.equal(await arrival.count(), 0, "予約が無い");
   const times = [0, 24 * 60].map((minutes) => timeOf(dateOf(new Date()), minutes));
   const prices = { general: { visitor: 1500, member: 1300 } };
-  const id = addEntry(addEvent("kohan", "now", times, { title: "エンジョイ個サル", courts: ["A"], prices }), 2);
+  id = addEntry(addEvent("kohan", "now", times, { title: "エンジョイ個サル", courts: ["A"], prices }), 2);
   db.prepare(`UPDATE "customer" SET "email" = ? WHERE "tenantId" = 'kohan'`).run(GUEST);
-  const guest = new Client(UA.iphone);
-  plantSignUp(guest, { email: GUEST });
-  const phone = await openPage(browser, PHONE, guest);
+  await phone.goto(B);
+  assert.match(await textOf(arrival), /^今日 0:00〜24:00 こはんフットサル 着いたら、ここで受付$/);
+  const [notice, title] = [await arrival.boundingBox(), await phone.locator("h1").boundingBox()];
+  assert.ok(notice.y + notice.height <= title.y, "見出しより上");
+  await fits(phone);
+  await arrival.tap();
+  await heading(phone, GUIDE);
+  await fits(phone);
+  await phone.getByRole("link", { name: "予約の一覧" }).last().tap();
+  await phone.waitForURL(`${B}/reservations`);
+  await phone.locator(".tickets").getByRole("link", { name: "受付" }).tap();
+  await heading(phone, GUIDE);
+});
+
+await step("お客さんが、スマホで QR を読むと、きょうの自分の申し込みが出て、「受付する」で受付が済む", async () => {
   await phone.goto(address);
   await phone.getByText("エンジョイ個サル（2人）").waitFor();
   await fits(phone);
@@ -63,6 +84,13 @@ await step("お客さんが、スマホで QR を読むと、きょうの自分�
   await fits(phone);
   const { status, arrivedBy } = one('SELECT "status", "arrivedBy" FROM "eventEntry" WHERE "id" = ?', id);
   assert.deepEqual([status, arrivedBy], ["arrived", "customer"]);
+  // 受付が済むと、入口は消える
+  await phone.goto(B);
+  await heading(phone, "イベントに参加する");
+  assert.equal(await arrival.count(), 0);
+  await phone.goto(`${B}/reservations`);
+  await phone.locator(".tickets").getByText("受付済み").waitFor();
+  assert.equal(await phone.locator(".tickets").getByRole("link", { name: "受付" }).count(), 0);
 });
 
 await browser.close();

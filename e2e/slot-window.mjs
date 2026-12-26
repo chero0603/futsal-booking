@@ -10,7 +10,7 @@ openCourts("hayase", ["A", "B", "C", "A＋B"]);
 db.prepare(`UPDATE "court" SET "parts" = ? WHERE "id" = 'hayase-A＋B'`).run(JSON.stringify(["hayase-A", "hayase-B"]));
 export const PAGE = `${B}/f/hayase`;
 /** 表を開く前にいた画面 */
-export const BEFORE = `${B}/area/13`;
+export const BEFORE = `${B}/court`;
 export const today = dateOf(new Date());
 /** 枠を選ぶ日。先頭（今日）ではない日にして、選んでも表の 7 日が変わらないことも見る */
 export const day = addDays(today, 3);

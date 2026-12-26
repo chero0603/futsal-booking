@@ -1,6 +1,6 @@
 // 現在地を使うボタン（/assets/location.js。作りは src/http/views/layout.ts の locateButton）。
 // 画面を開いただけでは何もせず、押したときだけ、ブラウザが位置の許可を聞く。
-// 施設をさがす画面（data-send）では、約 1km の粗さ（小数第 2 位）に丸めてから送り、丸める前の位置はどこにも送らない。
+// 場所を選ぶ画面（data-send）では、約 1km の粗さ（小数第 2 位）に丸めてから送り、丸める前の位置はどこにも送らない。
 // 施設の設定では、位置の欄に入れるだけで、送るのは「保存する」を押したとき
 for (const box of document.querySelectorAll("[data-locate]")) {
   const field = document.getElementById(box.dataset.locate);
@@ -26,7 +26,10 @@ for (const box of document.querySelectorAll("[data-locate]")) {
       ({ coords }) => {
         field.value = `${coords.latitude.toFixed(digits)}, ${coords.longitude.toFixed(digits)}`;
         end("");
-        if (send) field.form.submit();
+        if (!send) return;
+        // submit では、アプリが送ったことに気づけない（app.client.js）。requestSubmit の無い古いブラウザでは、submit で送る
+        if (field.form.requestSubmit) field.form.requestSubmit();
+        else field.form.submit();
       },
       (error) =>
         end(

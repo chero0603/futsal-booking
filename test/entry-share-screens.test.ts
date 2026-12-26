@@ -58,7 +58,8 @@ const buttons = async (tab: Tab, id: string) => {
   const found = [];
   for (const url of [`/f/umi/booked/${id}`, "/reservations", "/reservations?view=past"]) {
     const { status, text } = await tab.get(url);
-    if (status === 200) found.push(...names(text, /(<a class="btn[^>]*\/share"[^>]*>.*?<\/a>)/g));
+    if (status === 200)
+      found.push(...names(text.replaceAll(/<svg.*?<\/svg>/gs, ""), /(<a class="[^>]*\/share"[^>]*>.*?<\/a>)/g));
   }
   return found;
 };
@@ -108,7 +109,7 @@ test("「友だちに教える」を開くと、イベントのページのリ�
   const { app, tab, id, share, page } = await entered(t);
   assert.deepEqual(await buttons(tab, id), [
     `<a class="btn" href="${share}">友だちに教える</a>`,
-    `<a class="btn btn-small" href="${share}" aria-label="友だちに教える" aria-describedby="b-${id}">共有</a>`,
+    `<a class="ticket-share" href="${share}" aria-label="友だちに教える" aria-describedby="b-${id}">共有</a>`,
   ]);
   const logs = rows(app, "auditLog").length;
   const opened = await tab.get(share);

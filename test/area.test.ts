@@ -1,4 +1,4 @@
-// 地域の一覧と、名前でのさがし方、近い順、接続元からの推定（src/domain/area.ts。docs/booking.md「施設をさがす」）
+// 地域の一覧と、名前でのさがし方、近い順、接続元からの推定（src/domain/area.ts。docs/booking.md「場所を選ぶ」）
 import assert from "node:assert/strict";
 import {
   areaOf,
@@ -28,16 +28,11 @@ const at = (code: string, name = code, access = "", point: { lat: number; lng: n
 });
 const names = (facilities: { name: string }[]) =>
   shaped(z.array(z.object({ name: z.string() })), facilities).map((facility) => facility.name);
-const found = (text: string) =>
-  shaped(z.object({ areas: z.array(z.object({ code: z.string(), label: z.string() })) }), searchAreas(text));
+const found = (text: string) => shaped(z.array(z.object({ code: z.string(), label: z.string() })), searchAreas(text));
 /** さがした地域の、都道府県から書いた名前（比べやすいよう、地域そのものは返さない） */
-function search(text: string) {
-  const { exact, areas } = found(text);
-  return { exact, labels: areas.map(({ label }) => label) };
-}
-const labels = (text: string) => search(text).labels;
+const labels = (text: string) => found(text).map(({ label }) => label);
 /** さがした地域の、番号と名前。選ぶと、その番号の地域になる */
-const choices = (text: string) => found(text).areas.map(({ code, label }) => `${code} ${label}`);
+const choices = (text: string) => found(text).map(({ code, label }) => `${code} ${label}`);
 type Facility = ReturnType<typeof at>;
 /** 市区町村か場所の from から見た施設の名前 */
 function seenFrom(from: string | { lat: number; lng: number }, facilities: Facility[]) {
@@ -151,7 +146,7 @@ test("都道府県と市区町村は、名前か読みで見つかる。終わ�
     [["東京都府中", "東京都府中市"], "東京都府中市"],
     [["東村山", "東京都東村山"], "東京都東村山市"],
   ] as const)
-    for (const text of texts) assert.deepEqual(search(text), { exact: true, labels: [label] }, text);
+    for (const text of texts) assert.deepEqual(labels(text), [label], text);
 });
 
 test("同じ名前が 2 つ以上あれば、すべて出す。都道府県から書けば、1 つに決まる", () => {
@@ -163,8 +158,7 @@ test("同じ名前が 2 つ以上あれば、すべて出す。都道府県か�
 });
 
 test("名前の途中までや、終わりの字を余分に除いた名前では、当てない", () => {
-  for (const text of ["江", "東京都江", "四日", "よっか", "海道", "北海"])
-    assert.deepEqual(search(text), { exact: false, labels: [] }, text);
+  for (const text of ["江", "東京都江", "四日", "よっか", "海道", "北海"]) assert.deepEqual(labels(text), [], text);
 });
 
 test("名前で始まるだけなら、その市区町村を候補にする（政令指定都市の区・住所）", () => {
@@ -173,7 +167,7 @@ test("名前で始まるだけなら、その市区町村を候補にする（�
     ["東京都江東区港町1-2-3", "東京都江東区"],
     ["さいたま市大宮区", "埼玉県さいたま市"],
   ] as const)
-    assert.deepEqual(search(text), { exact: false, labels: [label] }, text);
+    assert.deepEqual(labels(text), [label], text);
   assert.deepEqual(labels("新宿駅"), []);
   // 「東村」（沖縄県）で始まるが、「東村山」のほうが長く合う
   assert.deepEqual(labels("東村山駅"), []);
@@ -209,7 +203,6 @@ test("政令指定都市の区は、区の名前か読みだけでも見つか�
     ["住之江区港町1-2-3", "27100 大阪府大阪市住之江区"],
   ] as const)
     assert.deepEqual(choices(text), [choice], text);
-  assert.deepEqual([found("住之江区").exact, found("住之江区港町1-2-3").exact], [true, false]);
 });
 
 test("都道府県か市から書いた区は、1 つに決まる", () => {

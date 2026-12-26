@@ -1,4 +1,5 @@
-// お客さんが、店頭の QR で受付する画面と、施設の設定の「受付の QR」（src/features/checkin）。その日・状態・本人の判定は
+// お客さんが、店頭の QR で受付する画面と、そこへの入口（ホームの知らせ、予約の一覧の「受付」、QR の読み方の案内。src/http/checkin.ts）と、
+// 施設の設定の「受付の QR」（src/features/checkin）。その日・状態・本人の判定は
 // test/checkin.test.ts、DB は test/checkin-db.test.ts、QR の絵は test/checkin-qr.test.ts。決まりは
 // docs/booking-staff.md「店頭の QR での受付」
 import assert from "node:assert/strict";
@@ -27,7 +28,7 @@ import {
   TARO,
 } from "./flows.ts";
 import { FRIDAY, h, names, plain, TOP } from "./ledger.ts";
-import { checkinKey, enter, umi } from "./reserve.ts";
+import { checkinKey, enter, mainOf, umi } from "./reserve.ts";
 
 const HANAKO = "hanako@example.jp";
 const QR = `${TOP}/settings/checkin`;
@@ -82,6 +83,25 @@ async function identify(app: App, tab: Tab) {
   assert.equal((await signIn(app, tab, HANAKO, query)).location, pathOf(app));
 }
 const checkIn = (app: App, tab: Tab, booking: string) => tab.post(pathOf(app), { booking });
+/** スマホのカメラで、店頭の QR を読む案内の画面 */
+const GUIDE = "/reservations/checkin";
+/** アプリの User-Agent */
+const APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 FutsalApp/1.0.0";
+/** ホームの画面。場所が分からないと開けないので、東京都からつないだことにする */
+async function homeOf(tab: Tab) {
+  tab.from.cf = { country: "JP", regionCode: "13" };
+  const { status, text } = await tab.get("/");
+  assert.equal(status, 200);
+  return text;
+}
+/** ホームの、いちばん上にある受付の知らせの文。無ければ null */
+const arrival = async (tab: Tab) => arrivalIn(await homeOf(tab));
+function arrivalIn(html: string) {
+  const main = mainOf(html);
+  const [, shown] = /^\s*<(?:a|button)[^>]* class="arrival"[^>]*>(.*?)<\/(?:a|button)>/s.exec(main) ?? [];
+  if (shown === undefined) assert.doesNotMatch(main, /class="arrival"|着いたら/);
+  return shown === undefined ? null : plain(shown);
+}
 /** 施設の設定を使えるスタッフのブラウザ */
 async function manager(app: App, role = "owner") {
   addStaff(app, "s1", OWNER, "t1", role);
@@ -312,7 +332,7 @@ test("きょうのイベントの申し込みも、コートの予約といっ�
   assert.deepEqual(checkins(app), [["guest", "", "entry.check_in", pickup.id]]);
   assert.match(
     plain((await tab.get("/reservations")).text),
-    /エンジョイ個サル（2人） 料金 3,000円 受付番号 [\d ]+ 受付済み/,
+    /エンジョイ個サル（2人） 3,000円 受付番号 [\d ]+ 受付済み/,
   );
 });
 
@@ -422,9 +442,95 @@ test("設定の「受付の QR」に、施設の名前の入った、貼る紙�
 test("合い言葉は、だれでも見られる施設のページと、担当者の画面には出ない", async (t) => {
   const app = onFriday(t);
   const guest = app.browser();
-  for (const path of ["/", "/f/umi", "/f/umi/guide", "/f/umi/in/x"])
+  assert.ok(!(await homeOf(guest)).includes(checkinKey(app)));
+  for (const path of ["/f/umi", "/f/umi/guide", "/f/umi/in/x"])
     assert.ok(!(await guest.get(path)).text.includes(checkinKey(app)), path);
   const member = await manager(app, "member");
   for (const path of [TOP, `${TOP}/schedule`, QR, `${QR}/renew`])
     assert.ok(!(await member.get(path)).text.includes(checkinKey(app)), path);
+});
+
+// ---------- 受付への入口 ----------
+
+test("当日の予約があると、ホームの一番上に「着いたら、ここで受付」が出る。0 時から、受付が済むか、終わるまで", async (t) => {
+  const app = onFriday(t, 0);
+  const court = await book(app, 19, 21);
+  const entry = await apply(app, 22, 23);
+  const tab = app.browser();
+  await identify(app, tab);
+  const at = (minutes: number) => t.mock.timers.setTime(timeOf(FRIDAY, minutes).getTime());
+  const [COURT, EVENT] = ["19:00〜21:00", "22:00〜23:00"].map((hours) => `今日 ${hours} うみ 着いたら、ここで受付`);
+  at(-1);
+  assert.equal(await arrival(tab), null, "前の日");
+  at(0);
+  assert.equal(await arrival(tab), COURT, "いちばん近いもの");
+  // 受付が済むと、次の予約になる
+  await checkIn(app, tab, court);
+  assert.equal(await arrival(tab), EVENT);
+  app.db.exec(`UPDATE "booking" SET "status" = 'booked', "arrivedBy" = NULL`);
+  // 始まった後でも、終わるまでは受け付けられる
+  at(h(20, 59));
+  await identify(app, tab);
+  assert.equal(await arrival(tab), COURT);
+  at(h(21));
+  assert.equal(await arrival(tab), EVENT);
+  await checkIn(app, tab, entry.id);
+  assert.equal(await arrival(tab), null);
+});
+
+test("ホームの受付の知らせは、本人にだけ、自分の予約のことだけを出す。施設に QR が無ければ出さない", async (t) => {
+  const app = onFriday(t);
+  await book(app, 19, 21, TARO);
+  addMember(app);
+  const [member, guest] = [app.browser(), app.browser()];
+  await signIn(app, member);
+  await identify(app, guest);
+  const SHOWN = "今日 19:00〜21:00 うみ 着いたら、ここで受付";
+  assert.equal(await arrival(member), SHOWN, "会員");
+  assert.equal(arrivalIn((await member.get("/place")).text), null, "場所が分かれば、ホームにだけ出す");
+  assert.equal(await arrival(guest), null, "ほかの人の予約");
+  assert.equal(await arrival(app.browser()), null, "本人を確かめていない人");
+  // 場所が分からなければ、ホームの代わりに出る、場所を選ぶ画面の一番上に出す
+  for (const [tab, shown] of [
+    [member, SHOWN],
+    [guest, null],
+  ] as const) {
+    tab.from.cf = {};
+    assert.equal((await tab.get("/")).location, "/place");
+    assert.equal(arrivalIn((await tab.get("/place")).text), shown);
+  }
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  assert.equal(await arrival(member), null);
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = 'x'; UPDATE "tenant" SET "disabledAt" = 'x'`);
+  assert.equal(await arrival(member), null);
+  app.db.exec(`UPDATE "tenant" SET "disabledAt" = NULL; UPDATE "booking" SET "status" = 'noShow', "cancelFee" = 0`);
+  assert.equal(await arrival(member), null, "「来なかった」にした予約");
+});
+
+test("「受付」を押すと、ブラウザでは、スマホのカメラで店頭の QR を読む案内が開き、アプリでは、QR を読む画面が開く。ホームの知らせも同じ", async (t) => {
+  const app = onFriday(t);
+  await book(app, 19, 21);
+  const tab = app.browser();
+  await identify(app, tab);
+  /** ホームの知らせと、予約の一覧の「受付」のタグ */
+  const entries = async () => {
+    const pages = [await homeOf(tab), (await tab.get("/reservations")).text];
+    return pages.flatMap((html) => names(html, /<((?:a|button) [^>]*)>(?:(?!<\/(?:a|button)>).)*受付<\//gs));
+  };
+  const linked = await entries();
+  assert.equal(linked.length, 2);
+  for (const tag of linked) assert.match(tag, new RegExp(`^a .*href="${GUIDE}"`));
+  tab.headers.set("user-agent", APP);
+  const asked = await entries();
+  assert.equal(asked.length, 2);
+  for (const tag of asked) assert.match(tag, /^button type="button" .*data-app='\{"type":"scan"\}'/);
+
+  // 案内には、だれの予約も出さないので、本人を確かめていなくても開ける
+  const guide = await app.browser().get(GUIDE);
+  assert.deepEqual([guide.status, screen(guide).title], [200, "受付"]);
+  assert.equal(
+    plain(mainOf(guide.text)),
+    "受付の QR を、 スマホのカメラで 読んでください 施設の入口や受付に貼ってあります。 読んで開いた画面で「受付する」を押すと、受付が済みます。 読めないときは、受付のスタッフに声をかけてください。 予約の一覧",
+  );
+  assert.deepEqual(screen(guide).links, ["/reservations 予約の一覧"]);
 });

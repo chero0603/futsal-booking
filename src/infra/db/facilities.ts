@@ -49,7 +49,7 @@ function lent<F extends { kinds: z.output<typeof kind>[] }>(facility: F, courts:
 /** 案内（公開ページに出す）。city は、市区町村の番号。point は、施設の位置 */
 type Guide = Record<"slug" | "about" | "city" | "address" | "access" | "phone", string> & { point: Point | null };
 
-/** 施設をさがす画面に出すもの */
+/** 近くの施設を並べる画面（ホームとコート）に出すもの */
 const listed = place
   .extend({ tenantId: z.string(), slug: z.string(), name: z.string(), city: z.string(), access: z.string() })
   .transform(withPoint);

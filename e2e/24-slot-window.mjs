@@ -271,9 +271,9 @@ await step("窓で選ぶのは枠だけで、本人の確認からは普通の�
     await page.waitForURL(PAGE);
     await cell(page, "C", 16).waitFor();
 
-    // さがす画面の時刻などから、枠を選んで開いたとき。閉じると、選んだ日からの表になる
+    // 枠を選んだところから開いたとき（ログインから戻ったときなど）。閉じると、選んだ日からの表になる
     await page.goto(BEFORE);
-    await page.goto(`${PAGE}?date=${day}&start=960&end=1200`);
+    await page.goto(`${PAGE}?court=hayase-A&date=${day}&start=960&end=1200`);
     await total(page, "16:00〜20:00 32,000円");
     await showsChosen(page);
     await page.keyboard.press("Escape");

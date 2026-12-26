@@ -9,7 +9,7 @@ import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
-import { addEvent } from "./events.mjs";
+import { addEntry, addEvent } from "./events.mjs";
 import { addFacility, filled, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
@@ -148,7 +148,7 @@ await step("アプリでも、会員登録をせずに、メールの確認コ�
   assert.equal(userId(GUEST), undefined, "会員を作らない");
   await guest.goto(`${B}/reservations`);
   await arrive(guest, "/reservations", "予約の一覧");
-  assert.equal(await guest.locator(".rows > li").count(), 1);
+  assert.equal(await guest.locator(".tickets > li").count(), 1);
 });
 
 await step(
@@ -185,18 +185,33 @@ await step(
 );
 
 await step(
-  "予約の一覧の「店頭の QR で受付」を押すと、QR を読む頼みが、アプリに届く。会員にも、会員でない人にも出て、ブラウザでは出ない",
+  "当日の予約があると、ホームの「着いたら、ここで受付」と、予約の一覧の「受付」から、QR を読む頼みが、アプリに届く。ブラウザでは、案内を開く",
   async () => {
-    const SCAN = "店頭の QR で受付";
-    for (const page of [guest, member]) {
-      await page.goto(`${B}/reservations`);
-      await arrive(page, "/reservations", "予約の一覧");
-      told.length = 0;
-      await press(page, SCAN);
-      assert.deepEqual(told, [{ type: "scan" }]);
-    }
+    // いつ流しても受け付けられるように、今日の 0 時から 24 時までの回にする
+    const times = [0, 24 * 60].map((minutes) => timeOf(dateOf(new Date()), minutes));
+    addFacility("hinoko", "ひのこコート");
+    openCourts("hinoko", ["A"]);
+    const TODAY = addEvent("hinoko", "today", times, { title: "きょうの個サル", courts: ["A"], prices: {} });
+    for (const email of [GUEST, LINE])
+      db.prepare('UPDATE "customer" SET "email" = ? WHERE "id" = ?').run(email, addEntry(TODAY, 1));
+    for (const page of [guest, member])
+      for (const [path, title, name] of [
+        ["/", "イベントに参加する", "着いたら、ここで受付"],
+        ["/reservations", "予約の一覧", "受付"],
+      ]) {
+        await page.goto(B + path);
+        await arrive(page, path, title);
+        told.length = 0;
+        const button = page.getByRole("button", { name });
+        assert.equal(await button.count(), 1, `${path} の ${name}`);
+        await button.tap();
+        assert.deepEqual(told, [{ type: "scan" }]);
+      }
     const { status, text } = await safari.get("/reservations");
-    assert.deepEqual([status, text.includes(SCAN)], [200, false]);
+    assert.deepEqual(
+      [status, text.includes("data-app"), text.includes('href="/reservations/checkin"')],
+      [200, false, true],
+    );
   },
 );
 
@@ -275,16 +290,18 @@ await step(
   },
 );
 
-await step("「現在地からさがす」は、ほかのタブの内容を変えないので、送ったとは知らせない", async () => {
-  await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
-  await guest.context().grantPermissions(["geolocation"]);
-  await guest.goto(B);
-  told.length = 0;
-  await press(guest, "現在地からさがす");
-  await guest.waitForURL(`${B}/near`);
-  await sleep(500); // 知らせが届くのを待つ
-  assert.equal(isSent(), false);
-});
+await step(
+  "「いまいる場所にする」を押すと、送ったと知らせる（コートのタブも、選んだ場所で開き直すように）",
+  async () => {
+    await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
+    await guest.context().grantPermissions(["geolocation"]);
+    await guest.goto(`${B}/place`);
+    told.length = 0;
+    await press(guest, "いまいる場所にする");
+    await guest.waitForURL(`${B}/`);
+    assert.equal(isSent(), true);
+  },
+);
 
 await step(
   "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",
@@ -313,10 +330,9 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
     courts: ["B"],
     prices: { general: { visitor: 1000, member: 800 } },
   });
-  const screens = await customerScreens({ slug: "takibi", eventId, id, key, code: "13108", provider: "line" });
+  const screens = await customerScreens({ slug: "takibi", eventId, id, key, provider: "line" });
   const opened = new Set();
   for (const page of [guest, member]) {
-    await page.request.post(`${B}/near`, { form: { here: "35.67, 139.80" }, headers: { origin: B } });
     for (const path of [...screens, "/none"]) {
       const response = await page.goto(`${B}${path}?${slot("B")}&n-general=1&q=たきび`);
       await bare(page);
@@ -395,7 +411,7 @@ await step(
 
     mark = log.length;
     await member.goto(`${B}/reservations/${id}/cancel`);
-    await press(member, "取り消しを確定する");
+    await press(member, "取り消す");
     await arrive(member, "/reservations?done=canceled", "予約の一覧");
     await mailed("】予約を取り消しました", mark);
     assert.deepEqual(await pushesSince(mark), []);

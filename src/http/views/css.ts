@@ -3,6 +3,7 @@
 import { AFTER_CSS } from "./after-css.ts";
 import { LEDGER_CSS } from "./ledger-css.ts";
 import { LIST_CSS } from "./list-css.ts";
+import { RESERVATION_CSS } from "./reservation-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
 import { SEARCH_CSS } from "./search-css.ts";
 import { SIGN_CSS } from "./sign-css.ts";
@@ -33,11 +34,12 @@ a{color:inherit}
 .head{display:flex;align-items:center;gap:var(--s5);min-height:var(--bar);padding:0 var(--s4);background:var(--paper);border-bottom:1px solid var(--ink)}
 .brand{font-weight:700;text-decoration:none;overflow-wrap:anywhere}
 .menu{display:flex;align-self:stretch;view-transition-name:menu}
-.menu a{display:flex;align-items:center;justify-content:center;padding:0 var(--s4);border:solid transparent;border-width:4px 0;text-decoration:none}
+.menu a{display:flex;align-items:center;justify-content:center;gap:var(--s2);padding:0 var(--s4);border:solid transparent;border-width:4px 0;text-decoration:none}
 .menu a[aria-current]{font-weight:700;border-bottom-color:var(--ink)}
 @media (max-width:640px){
 .menu{position:fixed;inset:auto 0 0;z-index:5;min-height:var(--bar);background:var(--paper);border-top:1px solid var(--ink)}
 .menu a{flex:1;padding:0 var(--s1);font-size:var(--t1);white-space:nowrap}
+.menu a:has(.sign){flex-direction:column;gap:0;line-height:1.3}
 .menu a[aria-current]{border-bottom-color:transparent;border-top-color:var(--ink)}
 body:has(.menu){padding-bottom:var(--bar)}
 }
@@ -177,6 +179,7 @@ ${LIST_CSS}
 ${SEARCH_CSS}
 ${SIGN_CSS}
 ${AFTER_CSS}
+${RESERVATION_CSS}
 @media print{
 .head{display:none}
 body{background:var(--paper)}

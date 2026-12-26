@@ -109,7 +109,8 @@ test("一覧の札とイベントのページに、レベルと印が、アイ�
   ] as const) {
     const { text } = await guest.get(url);
     assert.deepEqual(signs(text), expected, url);
-    assert.equal(names(text, /(<svg class="sign" [^>]*aria-hidden="true">)/g).length, expected.flat().length, url);
+    const icons = names(text.split("<main")[1] ?? "", /(<svg class="sign" [^>]*aria-hidden="true">)/g);
+    assert.equal(icons.length, expected.flat().length, url);
   }
 });
 

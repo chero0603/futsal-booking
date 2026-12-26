@@ -163,6 +163,7 @@ test("自分の予約は、会員の行か、まだだれとも結んでいな�
         phone: "",
         address: "",
         access: "",
+        point: null,
         slug: null,
         eventId: null,
         event: null,

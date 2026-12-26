@@ -213,18 +213,6 @@ test("枠を選んだ表は、選んだ日から始まる。見ていた表の�
   assert.equal(await first({ from: "2026-12-19" }), "2026-12-23");
 });
 
-test("日付と時刻だけで開くと、そこからいちばん長く借りられるコートを選んでおく", async (t) => {
-  const { app, guest } = await opened(t);
-  const open = (start: number) => guest.get(`/f/umi?date=${FRIDAY}&start=${start}`);
-  assert.equal(slotOf((await open(1140)).text)[0], "12月25日（金） Aコート");
-  await enter(app, 21, 22);
-  const page = await open(1140);
-  assert.equal(slotOf(page.text)[0], "12月25日（金） Bコート");
-  assert.deepEqual([total(page.text), frames(page.text)], ["19:00〜21:00 18,000円", ["2026-12-25 B s76 n8"]]);
-  assert.equal(links(page)[0], `${at("/book", { court: "B" })} この内容で進む`);
-  assert.match((await open(1155)).text, /この時間は、空いていません。/);
-});
-
 test("ログインしていなければ、選んだ枠を持って、空きを読まずに、ログイン画面へ進む。確定するときに切れていても同じ", async (t) => {
   const { app, tab, guest } = await opened(t);
   let read = 0;
