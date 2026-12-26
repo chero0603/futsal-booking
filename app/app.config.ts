@@ -1,5 +1,6 @@
-import type { ExpoConfig } from "expo/config";
-import { type ConfigPlugin, withMainActivity } from "expo/config-plugins";
+import type { ConfigContext, ExpoConfig } from "expo/config";
+import { type ConfigPlugin, withInfoPlist, withMainActivity } from "expo/config-plugins";
+import { DRAFT, type Identity, readStore } from "./store.ts";
 
 const CREATE = "    super.onCreate(null)\n";
 const FORGET = `    if (savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
@@ -22,24 +23,37 @@ const forgetPressed: ConfigPlugin = (app) =>
     return mod;
   });
 
-// 名前と ID は仮のもの（ストアに出すときに決める）
-const config: ExpoConfig = {
-  name: "フットサル予約",
+/** 開発用のパソコンをさがすための設定を消す。文を書かないだけでは、expo-dev-client が英語の文を入れる */
+const noLocalNetwork: ConfigPlugin = (app) =>
+  withInfoPlist(app, (mod) => {
+    delete mod.modResults.NSLocalNetworkUsageDescription;
+    delete mod.modResults.NSBonjourServices;
+    return mod;
+  });
+
+const configOf = ({ name, id, icon }: Identity, isStore: boolean): ExpoConfig => ({
+  name,
   slug: "futsal-booking",
   version: "1.0.0",
   scheme: "futsalbooking",
   orientation: "portrait",
+  icon,
   ios: {
-    bundleIdentifier: "com.example.futsalbooking.poc",
+    bundleIdentifier: id,
+    // 使う暗号は、iPhone に入っている https だけ（申請のたびに聞かれる、輸出の規制の質問への答え）
+    config: { usesNonExemptEncryption: false },
     infoPlist: {
       // 共有の画面や、予定を足す画面など、iPhone が出す画面の言葉
       CFBundleDevelopmentRegion: "ja",
-      NSLocalNetworkUsageDescription: "開発用のパソコンにつなぐために使います。",
       NSLocationWhenInUseUsageDescription: "現在地の近くの施設をさがすために使います。",
+      // 開発用のパソコンには、暗号化しない http で、同じ Wi-Fi の中でつなぐ
+      ...(isStore
+        ? { NSAppTransportSecurity: { NSAllowsArbitraryLoads: false } }
+        : { NSLocalNetworkUsageDescription: "開発用のパソコンにつなぐために使います。" }),
     },
   },
   android: {
-    package: "com.example.futsalbooking.poc",
+    package: id,
     // ログインの Cookie を、スマホのバックアップに入れない
     allowBackup: false,
     // 現在地から施設をさがす画面で使う
@@ -52,7 +66,8 @@ const config: ExpoConfig = {
   plugins: [
     // 画面の一覧（開発用）を、アプリに入れない
     ["expo-router", { sitemap: false }],
-    ["expo-calendar", { calendarPermission: "予約の日時を、カレンダーに足します。", remindersPermission: false }],
+    // 予定を足す画面を開くだけなら、許可は要らないので、文を入れない（書かないと、英語の文が入る）。Apple に文を求められたら足す（docs/app.md）
+    ["expo-calendar", { calendarPermission: false, remindersPermission: false }],
     [
       "expo-camera",
       {
@@ -68,12 +83,18 @@ const config: ExpoConfig = {
         color: "#111111",
         defaultChannel: "default",
         // iPhone の通知は、Apple の開発者登録が要る。無料の Apple ID では、付けると、アプリを入れられない
-        enableRemoteNotifications: false,
+        enableRemoteNotifications: isStore,
       },
     ],
   ],
   // Expo のプロジェクトの ID（docs/app.md）。Expo のビルドのサーバーは、同じ名前の環境変数を自分で入れる
-  extra: { eas: { projectId: process.env.EAS_BUILD_PROJECT_ID } },
-};
+  // iosPush は、iPhone で通知を受け取れるか（src/push.ts）
+  extra: { iosPush: isStore, eas: { projectId: process.env.EAS_BUILD_PROJECT_ID } },
+});
 
-export default forgetPressed(config);
+// APP_VARIANT は、eas.json の production が入れる。無ければ開発用
+export default ({ projectRoot }: ConfigContext) => {
+  const isStore = process.env.APP_VARIANT === "production";
+  const config = forgetPressed(configOf(isStore ? readStore(process.env, projectRoot) : DRAFT, isStore));
+  return isStore ? noLocalNetwork(config) : config;
+};

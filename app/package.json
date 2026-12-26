@@ -4,7 +4,8 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
-    "eas": "set -a; [ -f .env.local ] && . ./.env.local; EAS_NO_VCS=1 EAS_PROJECT_ROOT=\"$PWD\" npx --ignore-scripts eas-cli@28.5.0"
+    "eas": "set -a; [ -f .env.local ] && . ./.env.local; EAS_NO_VCS=1 EAS_PROJECT_ROOT=\"$PWD\" npx --ignore-scripts eas-cli@28.5.0",
+    "store": "node --no-warnings check-store.ts && npm run -s eas -- build --profile production"
   },
   "dependencies": {
     "expo": "~58.1.5",

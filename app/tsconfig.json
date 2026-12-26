@@ -10,7 +10,7 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
-    "types": ["expo/types"]
+    "types": ["expo/types", "node"]
   },
-  "include": ["src", "app.config.ts"]
+  "include": ["src", "*.ts"]
 }
