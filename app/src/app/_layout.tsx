@@ -4,7 +4,6 @@ import { Tabs } from "expo-router/js-tabs";
 import { useEffect } from "react";
 import { Appearance, type ColorValue, Image, type ImageSourcePropType, Platform, StatusBar } from "react-native";
 import { linkOf } from "../links.ts";
-import { detachesHiddenTabs } from "../tabs.ts";
 
 // 画面は明るい色だけで作ってあるので、スマホがダークモードでも合わせる
 Appearance.setColorScheme("light");
@@ -32,9 +31,12 @@ export default function Layout() {
   return (
     <>
       <StatusBar barStyle="dark-content" />
-      {/* はじめに書いたタブ（参加する）は、Android の「戻る」で、ほかのタブから戻る先になる（expo-router の決まり） */}
+      {/* 裏のタブを、iPhone では画面から外し、Android では外さない（外さなければ、display: none で隠れる）。どちらも、裏のタブの中身を残すため。
+          iPhone の React Native は、display: none にすると、中の WebView を捨てる（戻ったときに、はじめの画面から開き直してしまう）。
+          Android では、外すと、裏で開き終わった画面の知らせ（web.tsx の receive）が、開き直すまで届かない。
+          はじめに書いたタブ（参加する）は、Android の「戻る」で、ほかのタブから戻る先になる（expo-router の決まり） */}
       <Tabs
-        detachInactiveScreens={detachesHiddenTabs(Platform.OS)}
+        detachInactiveScreens={Platform.OS === "ios"}
         screenOptions={{ headerShown: false, tabBarActiveTintColor: "#111", tabBarInactiveTintColor: "#767676" }}
       >
         <Tabs.Screen name="index" options={tab("参加する", require("../../assets/join.png"))} />
