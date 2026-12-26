@@ -427,6 +427,13 @@ test("登録なしで空きを知らせたアドレスに、会員が変えた�
   assert.equal(await again(await identify(app, TARO)), 0);
 });
 
+/** 会員のアドレスが email に変わった後は、同じ人のものとして残す書き込みを、失敗させる */
+const failLink = (app: App, email: string) => {
+  app.hook.before = (sql) => {
+    if (sql.includes("'same:'") && rows(app, "user", "email").flat().includes(email))
+      throw new Error("D1 の一時的な失敗");
+  };
+};
 const MEANWHILE = {
   "本人が、ほかの端末で": (app: App, other: Tab) => changeEmail(app, other, "new@example.jp"),
   運営が: async (app: App) => {
@@ -438,19 +445,57 @@ const MEANWHILE = {
   },
 };
 for (const [who, change] of Object.entries(MEANWHILE))
-  test(`退会する瞬間に、${who}アドレスを変えても、変えた後のアドレスで、登録なしで続けると、合わせて 1 日 3 回まで`, async (t) => {
+  test(`退会する瞬間に、${who}アドレスを変えると、退会を止める。変えた後のアドレスを残せていなくても、退会し直して、登録なしで続けると、合わせて 1 日 3 回まで`, async (t) => {
+    t.mock.method(console, "error", () => {});
     const { app, again, tab } = await repeating(t);
     assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
     t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
     const other = await identify(app, TARO);
     beforeBatch(app, 'DELETE FROM "user"', async () => {
+      failLink(app, "new@example.jp");
       await change(app, other);
       await app.settle();
+      app.hook.before = () => {};
     });
-    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    assert.equal((await tab.post("/account/delete")).location, "/account/delete");
+    assert.deepEqual(rows(app, "user", "email"), [["new@example.jp"]]);
+    t.mock.timers.tick(2 * MINUTE);
+    const member = await identify(app, "new@example.jp");
+    assert.equal((await member.post("/account/delete")).location, "/login?done=deleted");
     t.mock.timers.tick(2 * MINUTE);
     assert.equal(await again(await identify(app, "new@example.jp")), 0);
   });
+
+test("アドレスを変える瞬間に、運営が別のアドレスに変えても、運営が変えたアドレスで、登録なしで続けると、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await tab.post("/email/change", { email: "last@example.jp" });
+  const otp = lastCode(app);
+  app.hook.before = async (sql) => {
+    if (!/^update "user" set "email"/i.test(sql)) return;
+    app.hook.before = () => {};
+    await MEANWHILE.運営が(app);
+  };
+  await tab.post("/email/change/verify", { otp });
+  await app.settle();
+  assert.deepEqual(rows(app, "user", "email"), [["last@example.jp"]]);
+  t.mock.timers.tick(2 * MINUTE);
+  assert.equal(await again(await identify(app, "new@example.jp")), 0);
+});
+
+test("運営がアドレスを変える瞬間に、本人が別のアドレスに変えても、本人が変えたアドレスで、登録なしで続けると、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  const admin = await adminTab(app);
+  beforeBatch(app, 'UPDATE "user" SET "email"', () => changeEmail(app, tab, "new@example.jp"));
+  await admin.post("/admin/members/u1/email", { email: "last@example.jp", reason: "本人からの依頼" });
+  await app.settle();
+  assert.deepEqual(rows(app, "user", "email"), [["last@example.jp"]]);
+  t.mock.timers.tick(2 * MINUTE);
+  assert.equal(await again(await identify(app, "new@example.jp")), 0);
+});
 
 test("アドレスを変えてから 2 日近くたって 3 回知らせ、翌日に、変える前のアドレスで登録なしで続けても、24 時間に 3 回まで", async (t) => {
   const { app, again, tab } = await repeating(t);
@@ -491,10 +536,7 @@ test("アドレスを変えた後に、変えた後のアドレスを残せな�
   const errors = t.mock.method(console, "error", () => {});
   const { app, tab } = await repeating(t);
   const sent = app.mails().length;
-  app.hook.before = (sql) => {
-    const isChanged = rows(app, "user", "email").flat().includes("new@example.jp");
-    if (isChanged && sql.includes("'same:'")) throw new Error("D1 の一時的な失敗");
-  };
+  failLink(app, "new@example.jp");
   await changeEmail(app, tab, "new@example.jp");
   await app.settle();
   assert.deepEqual(
