@@ -57,7 +57,7 @@ const statusOf = ({ id }) => {
 const browser = await chromium.launch();
 /** 一覧の行の文 */
 const rows = async (page) => Promise.all((await page.locator(".rows > li").all()).map(textOf));
-const menuLink = (page) => page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "予約の一覧" });
+const menuLink = (page) => page.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "予約" });
 /** 一覧の、取り消していない予約のボタン（28-after-booking.mjs が押す） */
 const AFTER = "共有 カレンダー";
 /** 一覧の行の「取り消す」を押し、キャンセル料を確かめて、確定する */
@@ -188,24 +188,24 @@ await step("ほかの人の予約は、番号を書き換えても見えず、�
   }
 });
 
-await step("会員がさがす画面を開くと、文字の欄のすぐ下に、前に予約した施設が、新しい順に 3 つまで出る", async () => {
-  await wide.goto(B);
+await step("会員がコートの画面を開くと、日にちのすぐ下に、前に予約した施設が、新しい順に 3 つまで出る", async () => {
+  await wide.goto(`${B}/court`);
   const visited = wide.getByRole("navigation", { name: "前に予約した施設" });
   assert.deepEqual(await visited.getByRole("link").allInnerTexts(), [
     "とうだいコート",
     "さんばし広場",
     "はとばフットサル",
   ]);
-  const [search, below] = [await wide.getByRole("search").boundingBox(), await visited.boundingBox()];
-  const gap = below.y - (search.y + search.height);
-  assert.ok(gap >= 0 && gap <= 16, `文字の欄との間が ${gap}px`);
+  const [days, below] = [await wide.locator(".day-picks").boundingBox(), await visited.boundingBox()];
+  const gap = below.y - (days.y + days.height);
+  assert.ok(gap >= 0 && gap <= 24, `日にちとの間が ${gap}px`);
   await visited.getByRole("link", { name: "さんばし広場" }).click();
   await wide.waitForURL(`${B}/f/sanbashi`);
   // 会員でない人は、本人を確かめた後でも出さない
   await phone.goto(LIST);
   await heading(phone, "予約の一覧");
-  await phone.goto(B);
-  await heading(phone, "施設をさがす");
+  await phone.goto(`${B}/court`);
+  await heading(phone, "いつ借りますか？");
   assert.equal(await phone.getByText("前に予約した施設").count(), 0);
 });
 

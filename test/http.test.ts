@@ -30,6 +30,7 @@ import { T0 } from "./helpers.ts";
 import { h, NOW, opened } from "./ledger.ts";
 import { enter, umi } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
+import { choose, HERE } from "./search.ts";
 
 /** Workers の入口に届く要求 */
 const incoming = (url: string) => z.custom<Parameters<typeof worker.fetch>[0]>().parse(new Request(url));
@@ -84,18 +85,17 @@ async function everyScreen(t: TestContext) {
       path
         .replace("/t/:id", "/t/t1")
         .replace(":slug", "umi")
-        .replace(":code", "13108")
         .replaceAll(/:\w+\{(\w+)[^}]*\}/g, "$1")
         .replaceAll(/:\w+/g, "none"),
     );
   return { tabs: [app.browser(), member, await staffTab(app, "owner@example.jp")], paths };
 }
 
-test("位置情報を使えるのは、さがす画面と、施設の設定の案内だけ。ほかのどのルートでも使えない", async (t) => {
+test("位置情報を使えるのは、場所を選ぶ画面と、施設の設定の案内だけ。ほかのどのルートでも使えない", async (t) => {
   const { tabs, paths } = await everyScreen(t);
   const allowed: string[] = [];
   for (const tab of tabs) {
-    assert.equal((await tab.post("/near", { here: "35.67, 139.80" })).location, "/near", "現在地の画面も開けるように");
+    await choose(tab, { here: HERE }); // ホームとコートの画面も開けるように
     for (const path of [...paths, "/none", "/api/auth/get-session"]) {
       const res = await tab.get(path);
       const policy = res.headers.get("permissions-policy");
@@ -103,7 +103,7 @@ test("位置情報を使えるのは、さがす画面と、施設の設定の�
       else assert.equal(policy, SECURITY["permissions-policy"], path);
     }
   }
-  assert.deepEqual(allowed, ["/", "/", "/", "/staff/t/t1/settings"], "お客さん・会員・スタッフ");
+  assert.deepEqual(allowed, ["/place", "/place", "/place", "/staff/t/t1/settings"], "お客さん・会員・スタッフ");
 });
 
 test("CSP は、その画面で使うスクリプトだけを許す", async (t) => {
@@ -112,7 +112,7 @@ test("CSP は、その画面で使うスクリプトだけを許す", async (t) 
   const csp = async (tab: Tab, path: string) => (await tab.get(path)).headers.get("content-security-policy");
   assert.equal(await csp(plain, "/help/recovery"), BASE);
   assert.equal(await csp(plain, "/none"), BASE);
-  assert.equal(await csp(plain, "/"), `${BASE}; script-src 'self'`);
+  assert.equal(await csp(plain, "/place"), `${BASE}; script-src 'self'`);
   // ログインの画面は、パスキーの API（自分のサイト）と Turnstile の両方を使う
   assert.equal(await csp(plain, "/login"), `${BASE}; script-src 'self'; connect-src 'self'`);
   assert.equal(
@@ -135,7 +135,7 @@ test("画面は、使うスクリプトだけを読み込む", async (t) => {
   const scripts = async (tab: Tab, path: string) =>
     [...(await tab.get(path)).text.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(await scripts(plain, "/help/recovery"), []);
-  assert.deepEqual(await scripts(plain, "/"), ["/assets/location.js"]);
+  assert.deepEqual(await scripts(plain, "/place"), ["/assets/location.js"]);
   assert.deepEqual(await scripts(plain, "/login"), ["/assets/passkey.js", "/assets/field-rules.js", "/assets/form.js"]);
   assert.deepEqual(await scripts(turnstile, "/login"), [
     "/assets/passkey.js",

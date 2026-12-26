@@ -1,5 +1,5 @@
-// 施設をさがす画面の見た目: いまの場所、文字の欄、日にちと時間帯、施設の一覧（広い画面では、横に並べる）。
-// 日にちは 7 つずつ並べ、同じ列を同じ曜日にする
+// ホーム（参加する）・日にちを選ぶ・コートを借りる・場所を選ぶ画面の見た目。札は、広い画面では横に並べる。日にちは 7 つずつ並べ、
+// 14 日分なら、同じ列を同じ曜日にする
 
 /** 札（css.ts の .picks）を 1 行に並べ、横に送って見る。右の端を薄くして、続きがあると分かるようにする */
 export const oneLine = (picks: string) => `
@@ -12,21 +12,36 @@ export const SEARCH_CSS = `
 .find{max-width:var(--read);margin-bottom:var(--s5)}
 .find div{display:flex;gap:var(--s2);margin-top:var(--s1)}
 .find .btn{flex:none;width:auto}
-.find:has(+.visited){margin-bottom:var(--s2)}
-.visited{margin-bottom:var(--s5)}
-.visited .hint{margin:0 0 var(--s1)}
+.find:has(+form){margin-bottom:var(--s4)}
+.visited{margin-top:var(--s5)}
+.place,.back{margin:calc(var(--s3)*-1) 0 var(--s2)}
+.back+h1+.place{margin-top:0}
+:is(.place,.back) a{display:inline-flex;align-items:center;gap:var(--s2);min-height:var(--tap);text-decoration:none}
+.place a{font-size:var(--t4)}
+.btn .sign{margin-right:var(--s2)}
+.with-sign{display:flex;align-items:center;gap:var(--s1);min-width:0}
+.kinds,.day-picks,.parts{display:grid;gap:var(--s1);margin:0 0 var(--s3);padding:0;list-style:none}
+.kinds,.day-picks{max-width:var(--read)}
+.kinds{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s2);margin-bottom:var(--s2)}
+.day-picks{grid-template-columns:repeat(7,minmax(0,1fr))}
+.parts{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);margin:var(--s3) 0 0}
+:is(.kinds,.day-picks,.parts) li>*{display:grid;place-content:center;justify-items:center;height:100%;min-height:56px;border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);font-size:var(--t2);line-height:1.3;text-decoration:none}
+:is(.day-picks,.parts) li>span{border-style:dashed;background:var(--ground);color:var(--sub)}
+:is(.kinds,.day-picks) [aria-current]{border-color:var(--ink);background:var(--ink);color:var(--paper)}
+.kinds li>a{font-weight:700}
+.day-picks li>*{white-space:nowrap}
+.day-picks b{font-size:var(--t4)}
+.day-picks small{font-size:var(--t1)}
+.parts li>*{grid-auto-flow:column;gap:var(--s1);align-items:center}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--s3);margin:var(--s3) 0;padding:0;list-style:none}
 .cards>li{min-width:0;padding:var(--s3) var(--s4);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);overflow-wrap:anywhere}
 .cards>li>a{display:block;text-decoration:none}
+.cards>li>a>b{display:block}
 .cards strong{text-decoration:underline}
-.cards+h2{margin-top:var(--s5)}
 .cards p{margin:0;font-size:var(--t2)}
-.cards .picks,.cards .none{margin-top:var(--s2)}
-:is(.cards,.when) .picks a{min-width:64px;padding:var(--s1) var(--s2)}
-.cards .none{color:var(--sub)}
-.when{display:grid;gap:var(--s2);max-width:var(--read);margin:var(--s5) 0 var(--s4);scroll-margin-top:var(--s4)}
-.when .tabs+ul{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s1)}
-.when .tabs+ul a{min-width:0;padding:var(--s1) 0}
-@media (max-width:640px){${oneLine(".cards .picks")}
-}
+.cards~p{max-width:var(--read)}
+.ends{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 var(--s3)}
+.ends strong{font-size:var(--t4);text-decoration:none}
+.ends .with-sign{font-size:var(--t2);font-weight:700}
+.cards .heads{margin:var(--s2) 0}
 `;

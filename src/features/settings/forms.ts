@@ -40,7 +40,7 @@ const phone = field
 /** 市区町村の名前か読みに当てはまるもの。2 つ以上あるときに画面が出す選択肢は、番号で送られる */
 export function citiesFor(text: string) {
   const city = cityOf(text);
-  return city ? [city] : searchAreas(text).areas.filter((area) => "prefecture" in area);
+  return city ? [city] : searchAreas(text).filter((area) => "prefecture" in area);
 }
 
 /** 市区町村。1 つに決まれば、番号にする */

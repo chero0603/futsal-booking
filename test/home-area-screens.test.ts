@@ -1,12 +1,12 @@
-// お住まいの地域（docs/rules.md「お住まいの地域」）: マイページでの登録・変更・消去（src/features/mypage/area.ts）、さがす画面に先に出す
-// ところと「お住まいの地域にする」（src/features/search）、会員登録の直後の 1 回（src/features/signup）、見せない相手
+// お住まいの地域（docs/rules.md「お住まいの地域」）: マイページでの登録・変更・消去（src/features/mypage/area.ts）、ホームとコートの画面で
+// 先に使うところ（src/features/search/where.ts）、会員登録の直後の 1 回（src/features/signup）、見せない相手
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import { addMember, addOther, rows, screen, signedIn, signIn, type Tab, TARO } from "./flows.ts";
 import { book, names, opened, plain, TOP } from "./ledger.ts";
 import { tenantRoutes } from "./routes.ts";
-import { open } from "./search.ts";
+import { choose, HERE, mainOf, open } from "./search.ts";
 
 const PATH = "/mypage/area";
 const NOTE = "近くの施設を先に出すためだけに使います。施設やほかの会員には見せません。マイページで、いつでも消せます。";
@@ -34,8 +34,8 @@ function shown(res: Res) {
     links: links.map((link) => link.replaceAll("&amp;", "&")),
   };
 }
-/** さがす画面の、はじめに出す地域のところ */
-const first = (res: Res) => plain(res.text.split('<section id="prefectures">')[0]?.split("<section>")[1] ?? "");
+/** 場所を選ぶ画面に出ている、いまの場所と、何から決めたか */
+const now = async (tab: Tab) => /<p>いまの場所は、(.*?)<\/p>/.exec(await mainOf(tab, "/place"))?.[1];
 /** 江東区・市川市・横浜市に施設のあるアプリに、会員 u1 がログインしたところ */
 async function searching(t: TestContext, homeArea: string | null = null) {
   const { app, tab } = await signedIn(t, { homeArea });
@@ -114,6 +114,7 @@ test("市区町村か、都道府県だけを、登録・変更・消去でき�
   ]);
   const cleared = shown(await tab.get(`${PATH}?done=cleared`));
   assert.deepEqual([cleared.notices, cleared.current], [["info: お住まいの地域を消しました。"], NONE]);
+  await choose(tab, { area: "13" });
   assert.deepEqual(screen(await tab.get("/?done=home-area")).notices, [], "登録が無ければ、知らせは出さない");
   await app.settle();
   assert.deepEqual([rows(app, "auditLog"), app.mails()], [[], []]);
@@ -150,97 +151,50 @@ test("ログインしていなければ、開けず、登録も消去もでき�
   assert.deepEqual(areaOf(app), [["u1", "13108"]]);
 });
 
-test("さがす画面には、お住まいの地域が、前に見た地域と接続元より先に出る。前に見た地域は、その下に近道として出る", async (t) => {
+test("いまの場所は、選んだ場所・お住まいの地域・接続元からの推定の順に決める。何から決めたかを、場所を選ぶ画面に出す", async (t) => {
   const { app, tab } = await searching(t, "13108");
   tab.from.cf = { country: "JP", regionCode: "14" };
-  assert.match(
-    first(await tab.get("/")),
-    /^江東区の近く お住まいの地域から出しています。 地域を変える うみ .* 近い順に、もっと見る$/,
-  );
-  await tab.get("/area/12203");
-  const page = await tab.get("/");
-  assert.match(first(page), /^江東区の近く お住まいの地域から.* 近い順に、もっと見る 前に見た地域: 千葉県市川市$/);
-  assert.match(page.text, /<p>前に見た地域: <a href="\/area\/12203">千葉県市川市<\/a><\/p>/);
-  assert.deepEqual(screen(page).notices, [], "登録した直後でなければ、知らせは出さない");
-  assert.match(
-    (await tab.get("/?date=2026-12-13&time=night")).text,
-    /href="\/area\/12203\?date=2026-12-13&amp;time=night"/,
-  );
-  await tab.get("/area/13108");
-  assert.doesNotMatch((await tab.get("/")).text, /前に見た地域/, "お住まいと同じなら、近道は要らない");
+  assert.equal(await now(tab), "江東区の近くです。お住まいの地域です。");
+  assert.match(await mainOf(tab, "/"), /<p class="place">.*?<b>江東区の近く<\/b>/s);
+  assert.deepEqual(screen(await tab.get("/")).notices, [], "登録した直後でなければ、知らせは出さない");
+  await choose(tab, { area: "12203" });
+  assert.equal(await now(tab), "市川市の近くです。前に選んだ場所です。");
+  await choose(tab, { here: HERE });
+  assert.equal(await now(tab), "いまいる場所の近くです。江東区のあたりです。");
 
+  tab.cookies.delete("here");
+  assert.equal(await now(tab), "市川市の近くです。前に選んだ場所です。", "現在地が切れたら、その前に選んだ場所");
+  tab.cookies.delete("area");
   app.db.exec(`UPDATE "user" SET "homeArea" = '13'`);
-  assert.match(
-    first(await tab.get("/")),
-    /^東京都の施設 お住まいの地域から出しています。.* 前に見た地域: 東京都江東区$/,
-  );
+  assert.equal(await now(tab), "東京都です。お住まいの地域です。");
   for (const none of [null, "99999"]) {
     app.db.prepare('UPDATE "user" SET "homeArea" = ?').run(none);
-    assert.match(
-      first(await tab.get("/")),
-      /^江東区の近く 前に見た地域です。 地域を変える .*もっと見る$/,
-      String(none),
-    );
+    assert.equal(await now(tab), "神奈川県です。いまの接続元から推定した都道府県です。", String(none));
   }
-  tab.cookies.delete("area");
-  assert.match(first(await tab.get("/")), /^神奈川県の施設 いまの接続元から推定した都道府県です。/);
 
   app.db.exec(`UPDATE "user" SET "homeArea" = '13108'`);
   const anon = app.browser();
-  anon.from.cf = { country: "JP", regionCode: "14" };
-  assert.match(first(await anon.get("/")), /^神奈川県の施設/, "会員でない人");
-  assert.deepEqual(screen(await anon.get("/?done=home-area")).notices, []);
-});
-
-/** 「お住まいの地域にする」のあたり。ボタンの送り先・送る番号・文と、登録しているという知らせ */
-const homeButton = ({ text }: Res) => ({
-  button:
-    /<form method="post" action="(\/mypage\/area[^"]*)"[^>]*>\s*<button [^>]*name="area" value="(\d+)">(.*?)<\/button>\s*<p class="hint">(.*?)<\/p>/s
-      .exec(text)
-      ?.slice(1)
-      .map((v) => v.replaceAll("&amp;", "&")),
-  registered: text.includes('<p class="hint">お住まいの地域に登録しています。</p>'),
-});
-
-test("市区町村の画面と、現在地からさがした画面で、1 回押すと登録できる。選んでいた日にちと時間帯は引き継ぐ", async (t) => {
-  const { app, tab } = await searching(t);
-  const when = "date=2026-12-13&time=night";
-  const none = { button: undefined, registered: false };
-  await tab.post("/near", { here: "35.67, 139.80" });
-  for (const path of ["/area/13108", "/near"]) {
-    const button = (query: string) => [`${PATH}${query}`, "13108", "江東区を、お住まいの地域にする", NOTE];
-    app.db.exec(`UPDATE "user" SET "homeArea" = NULL`);
-    assert.deepEqual(homeButton(await tab.get(path)), { button: button(""), registered: false }, path);
-    assert.deepEqual(homeButton(await tab.get(`${path}?${when}`)).button, button(`?${when}`), path);
-    const saved = await tab.post(`${PATH}?${when}`, { area: "13108" });
-    assert.equal(saved.location, `/?done=home-area&${when}`);
-    const top = await tab.get(saved.location ?? "");
-    assert.match(first(top), /^江東区の近く お住まいの地域から/);
-    assert.match(top.text, /<a href="\/\?date=2026-12-13#when">/, "ほかの日を選ぶと、知らせは残らない");
-    assert.deepEqual(homeButton(await tab.get(path)), { ...none, registered: true }, path);
-    for (const other of ["13", "12203"]) {
-      app.db.prepare('UPDATE "user" SET "homeArea" = ?').run(other);
-      assert.deepEqual(homeButton(await tab.get(path)), { button: button(""), registered: false }, other);
-    }
-  }
-  assert.deepEqual(homeButton(await tab.get("/area/13")), none, "都道府県の画面");
-  await tab.post("/near", { here: "-33.87, 151.21" });
-  assert.deepEqual(homeButton(await tab.get("/near")), none, "市区町村の分からない所");
-});
-
-test("会員でない人には、「お住まいの地域にする」を出さない。メールアドレスを確かめただけの人にも出さない", async (t) => {
-  const { app } = await searching(t, "13108");
-  const anon = app.browser();
   const guest = app.browser();
   await signIn(app, guest, "guest@example.jp");
-  for (const tab of [anon, guest]) {
-    await tab.post("/near", { here: "35.67, 139.80" });
-    for (const path of ["/area/13108", "/near"]) {
-      const page = await tab.get(path);
-      assert.equal(page.status, 200);
-      assert.doesNotMatch(page.text, /お住まい/, path);
-    }
+  for (const other of [anon, guest]) {
+    other.from.cf = { country: "JP", regionCode: "14" };
+    assert.equal(await now(other), "神奈川県です。いまの接続元から推定した都道府県です。", "会員でない人");
+    assert.doesNotMatch((await other.get("/")).text, /お住まい/);
+    assert.deepEqual(screen(await other.get("/?done=home-area")).notices, []);
   }
+});
+
+test("お住まいの地域を登録すると、前に選んだ場所を忘れて、その地域の近くから始まる。消しても、選んだ場所は変わらない", async (t) => {
+  const { tab } = await searching(t);
+  await choose(tab, { area: "12203" });
+  await choose(tab, { here: HERE });
+  assert.equal((await tab.post(PATH, { area: "x" })).status, 400);
+  assert.equal(await now(tab), "いまいる場所の近くです。江東区のあたりです。", "登録できなければ、そのまま");
+  assert.equal((await tab.post(PATH, { area: "14100" })).location, "/?done=home-area");
+  assert.equal(await now(tab), "横浜市の近くです。お住まいの地域です。");
+  await choose(tab, { area: "12203" });
+  await tab.post(`${PATH}/delete`);
+  assert.equal(await now(tab), "市川市の近くです。前に選んだ場所です。");
 });
 
 /** 新しい会員が、メールアドレスで会員登録を終えたところ。戻り値の後ろは、移った先 */

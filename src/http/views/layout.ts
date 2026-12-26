@@ -1,11 +1,12 @@
 // 画面の HTML の共通部分。html`` は埋め込む値を自動でエスケープする。
 import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
+import { icon, type IconName } from "./icons.ts";
 
 export type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-/** メニューの 1 つ。current は、いま開いている画面か */
-type MenuLink = { href: string; label: string; current: boolean };
+/** メニューの 1 つ。icon は、お客さんの画面だけに付ける。current は、いま開いている画面か */
+type MenuLink = { href: string; label: string; icon?: IconName; current: boolean };
 
 export type Page = {
   title: string;
@@ -25,8 +26,8 @@ export type Page = {
   turnstile?: boolean | undefined;
 };
 
-const menuLink = ({ href, label, current }: MenuLink) =>
-  html`<a href="${href}"${current ? raw(' aria-current="page"') : ""}>${label}</a>`;
+const menuLink = ({ href, label, icon: name, current }: MenuLink) =>
+  html`<a href="${href}"${current ? raw(' aria-current="page"') : ""}>${name ? icon(name) : ""}${label}</a>`;
 
 export function pageHtml({
   cssVersion,

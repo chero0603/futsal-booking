@@ -68,7 +68,7 @@ await step("続けて選んでも、返事の順によらず、最後に選ん�
     await page.waitForURL(/\/login\?next=.*end%3D1320/);
 
     // 閉じた後に返事が来ても、窓は開かない
-    await page.goto(`${PAGE}?date=${day}&start=960`);
+    await page.goto(`${PAGE}?court=hayase-A&date=${day}&start=960`);
     await total(page, "16:00〜18:00 16,000円");
     const late = await hold(page);
     await pick(page, "17:00 1時間");
@@ -170,8 +170,8 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
     await alert.waitFor({ state: "detached" });
     await dismiss(page);
 
-    // コートを選ばずに開いたとき（さがす画面の時刻から）も、知らせずに、別のコートへ変えない
-    await page.goto(`${PAGE}?date=${day}&start=${(hour + 2) * 60}`);
+    // 枠を選んだところから開いたとき（ログインから戻ったときなど）も同じ
+    await page.goto(`${PAGE}?court=hayase-B&date=${day}&start=${(hour + 2) * 60}`);
     await sheet(page)
       .getByRole("heading", { name: `${fullDate(day)} Bコート`, exact: true })
       .waitFor();
@@ -183,37 +183,34 @@ await step("選んでいる枠が先に埋まったら、1 分以内に、窓の
   }
 });
 
-await step(
-  "空きが無いときに開いた窓でも、空きが出て選ばれたコートと長さは、その後に埋まったら、窓の中で知らせる",
-  async () => {
-    const date = addDays(today, 4);
-    for (const { options, hour, start } of [
-      // さがす画面の時刻から開いたとき（コートは決まっていない）と、表の ○ を押したとき
-      { options: PHONE, hour: 10, start: (page) => page.goto(`${PAGE}?date=${date}&start=600`) },
-      { options: WIDE, hour: 14, start: (page) => cell(page, "A", 14, date).click() },
-    ]) {
-      const page = await open(options);
-      await page.clock.install();
-      await page.goto(PAGE);
-      for (const court of ["A", "B", "C"]) fill(court, hour, date);
-      await start(page);
-      const alert = sheet(page).getByRole("alert");
-      await becomes(alert, "この時間は、空いていません。表から、ほかの時間を選んでください。");
-      db.exec(`DELETE FROM "courtUse" WHERE "id" LIKE 'hayase-_-${date}-%'`);
-      await wait(page, 60);
-      await total(page, `${hour}:00〜${hour + 2}:00 16,000円`);
-      assert.equal(await alert.count(), 0);
-      fill("A", hour + 1, date);
-      await wait(page, 60);
-      await total(page, `${hour}:00〜${hour + 1}:00 8,000円`);
-      await sheet(page)
-        .getByRole("heading", { name: `${fullDate(date)} Aコート`, exact: true })
-        .waitFor();
-      assert.equal(await textOf(alert), `選んだ長さでは借りられないので、おわりを ${hour + 1}:00 にしました。`);
-      await page.context().close();
-    }
-  },
-);
+await step("空きが無いときに開いた窓でも、空きが出て決まった長さは、その後に埋まったら、窓の中で知らせる", async () => {
+  const date = addDays(today, 4);
+  for (const { options, hour, start } of [
+    // 枠を選んだところから開いたとき（ログインから戻ったときなど）と、表の ○ を押したとき
+    { options: PHONE, hour: 10, start: (page) => page.goto(`${PAGE}?court=hayase-A&date=${date}&start=600`) },
+    { options: WIDE, hour: 14, start: (page) => cell(page, "A", 14, date).click() },
+  ]) {
+    const page = await open(options);
+    await page.clock.install();
+    await page.goto(PAGE);
+    for (const court of ["A", "B", "C"]) fill(court, hour, date);
+    await start(page);
+    const alert = sheet(page).getByRole("alert");
+    await becomes(alert, "この時間は、空いていません。表から、ほかの時間を選んでください。");
+    db.exec(`DELETE FROM "courtUse" WHERE "id" LIKE 'hayase-_-${date}-%'`);
+    await wait(page, 60);
+    await total(page, `${hour}:00〜${hour + 2}:00 16,000円`);
+    assert.equal(await alert.count(), 0);
+    fill("A", hour + 1, date);
+    await wait(page, 60);
+    await total(page, `${hour}:00〜${hour + 1}:00 8,000円`);
+    await sheet(page)
+      .getByRole("heading", { name: `${fullDate(date)} Aコート`, exact: true })
+      .waitFor();
+    assert.equal(await textOf(alert), `選んだ長さでは借りられないので、おわりを ${hour + 1}:00 にしました。`);
+    await page.context().close();
+  }
+});
 
 await step(
   "JavaScript を切ったとき、読み込めなかったとき、取り直せなかったときは、同じ内容が普通のページで開く",

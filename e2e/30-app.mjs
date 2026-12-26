@@ -275,16 +275,18 @@ await step(
   },
 );
 
-await step("「現在地からさがす」は、ほかのタブの内容を変えないので、送ったとは知らせない", async () => {
-  await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
-  await guest.context().grantPermissions(["geolocation"]);
-  await guest.goto(B);
-  told.length = 0;
-  await press(guest, "現在地からさがす");
-  await guest.waitForURL(`${B}/near`);
-  await sleep(500); // 知らせが届くのを待つ
-  assert.equal(isSent(), false);
-});
+await step(
+  "「いまいる場所にする」を押すと、送ったと知らせる（コートのタブも、選んだ場所で開き直すように）",
+  async () => {
+    await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
+    await guest.context().grantPermissions(["geolocation"]);
+    await guest.goto(`${B}/place`);
+    told.length = 0;
+    await press(guest, "いまいる場所にする");
+    await guest.waitForURL(`${B}/`);
+    assert.equal(isSent(), true);
+  },
+);
 
 await step(
   "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",
@@ -313,10 +315,9 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
     courts: ["B"],
     prices: { general: { visitor: 1000, member: 800 } },
   });
-  const screens = await customerScreens({ slug: "takibi", eventId, id, key, code: "13108", provider: "line" });
+  const screens = await customerScreens({ slug: "takibi", eventId, id, key, provider: "line" });
   const opened = new Set();
   for (const page of [guest, member]) {
-    await page.request.post(`${B}/near`, { form: { here: "35.67, 139.80" }, headers: { origin: B } });
     for (const path of [...screens, "/none"]) {
       const response = await page.goto(`${B}${path}?${slot("B")}&n-general=1&q=たきび`);
       await bare(page);

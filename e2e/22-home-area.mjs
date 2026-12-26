@@ -1,10 +1,10 @@
-// e2e の項目: お住まいの地域（会員登録の直後の 1 回の案内、マイページでの登録・変更・消去、地域の画面と現在地の画面のボタン、
-// さがす画面に先に出るところ、施設と管理者の画面に出ないこと、退会）。scripts/e2e.mjs が順に読む。接続元は東京都（harness.mjs）。
+// e2e の項目: お住まいの地域（会員登録の直後の 1 回の案内、マイページでの登録・変更・消去、ホームがその地域の近くから始まるところ、
+// 施設と管理者の画面に出ないこと、退会）。scripts/e2e.mjs が順に読む。接続元は東京都（harness.mjs）。
 // 施設の数を数える 22-search.mjs の後に流す。画面の細かい場合分けは test/home-area-screens.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { openAdmin, openPage } from "./browser.mjs";
-import { addFacility, fits, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
+import { addFacility, fits, openAs, openCourts, PHONE, press, pressPlace, textOf, WIDE } from "./facility.mjs";
 import { B, db, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
@@ -26,16 +26,10 @@ const AREA = `${B}/mypage/area`;
 const saved = (email = MEMBER) => one('SELECT "homeArea" FROM "user" WHERE "email" = ?', email).homeArea;
 const browser = await chromium.launch();
 const heading = (page) => page.locator("h1").innerText();
-/** さがす画面の、はじめに出す地域のところ（見出し・理由・前に見た地域） */
-async function first(page) {
+/** ホームに出ている、いまの場所 */
+async function placeOf(page) {
   await page.goto(B);
-  const area = page.locator("section", { has: page.getByRole("link", { name: "地域を変える" }) });
-  const seen = area.getByText("前に見た地域:");
-  return {
-    title: await area.locator("h2").innerText(),
-    reason: (await textOf(area.locator("p").first())).replace(/ ?地域を変える$/, ""),
-    seen: (await seen.count()) ? await textOf(seen) : null,
-  };
+  return page.locator(".place b").innerText();
 }
 /** マイページの「お住まいの地域」の値を確かめて、登録の画面を開く */
 async function openArea(page, value, link) {
@@ -75,8 +69,8 @@ await step(
     assert.equal(saved(), null);
     // 登録していない会員にも、施設と予約の画面がそのまま出る。案内は、もう出ない
     for (const [path, name] of [
-      ["/", "施設をさがす"],
-      ["/area/13108", "江東区の施設"],
+      ["/", "東京都"],
+      ["/court", "いつ借りますか？"],
       ["/f/home-koto", "うんがコート"],
       ["/reservations", "予約の一覧"],
       ["/mypage", NAME],
@@ -142,55 +136,27 @@ await step("JavaScript を切っても、パソコンの幅でも、登録・変
   await plain.context().close();
 });
 
-await step(
-  "市区町村の画面で 1 回押すと、登録できる。さがす画面に「江東区の近く」が最初に出て、前に見た地域は、その下に近道として出る",
-  async () => {
-    await page.goto(`${B}/area/13108`);
-    assert.deepEqual(await first(page), { title: "江東区の近く", reason: "前に見た地域です。", seen: null });
-    await page.goto(`${B}/area/13108`);
-    await page.getByText(NOTE).waitFor();
-    await fits(page);
-    await press(page, "江東区を、お住まいの地域にする");
-    await page.getByText("お住まいの地域を「東京都江東区」にしました。").waitFor();
-    assert.equal(saved(), "13108");
-    await page.goto(`${B}/area/13108`);
-    await page.getByText("お住まいの地域に登録しています。").waitFor();
-    assert.equal(await page.getByRole("button", { name: "お住まいの地域にする" }).count(), 0);
-
-    await page.goto(`${B}/area/12203`);
-    const home = { title: "江東区の近く", reason: "お住まいの地域から出しています。" };
-    assert.deepEqual(await first(page), { ...home, seen: "前に見た地域: 千葉県市川市" });
-    await fits(page);
-    const cards = await page.locator("ul.cards").first().locator("strong").allInnerTexts();
-    assert.ok(cards.includes("うんがコート"), cards.join("、"));
-    await pick(page, "千葉県市川市");
-    await page.waitForURL(`${B}/area/12203`);
-  },
-);
-
-await step("現在地からさがした画面でも、1 回押すと登録できる。会員でない人には、ボタンを出さない", async () => {
-  db.prepare('UPDATE "user" SET "homeArea" = NULL WHERE "email" = ?').run(MEMBER);
-  const place = { geolocation: { latitude: 35.6645, longitude: 139.8142 }, permissions: ["geolocation"] };
-  const guest = await openPage(browser, { ...PHONE, ...place });
-  await page.context().setGeolocation(place.geolocation);
-  await page.context().grantPermissions(place.permissions);
-  for (const near of [guest, page]) {
-    await near.goto(B);
-    await press(near, "現在地からさがす");
-    await near.waitForURL(`${B}/near`);
-    assert.equal(await heading(near), "現在地の近く（江東区のあたり）");
-    await fits(near);
-  }
-  for (const path of ["/near", "/area/13108"]) {
+await step("登録すると、ホームが、その地域の近くから始まる。ほかの場所を選んでも、登録は変わらない", async () => {
+  assert.equal(await placeOf(page), "東京都");
+  await openArea(page, "未登録", "登録");
+  await pick(page, "東京都");
+  await press(page, "江東区");
+  await page.waitForURL(`${B}/?done=home-area`);
+  assert.equal(await placeOf(page), "江東区の近く");
+  await page.locator(".place a").click();
+  assert.match(await textOf(page.locator("main")), /いまの場所は、江東区の近くです。お住まいの地域です。/);
+  await page.getByRole("link", { name: "千葉県" }).click();
+  await pressPlace(page, "市川市");
+  await page.waitForURL(`${B}/`);
+  assert.equal(await placeOf(page), "市川市の近く");
+  assert.equal(saved(), "13108");
+  // 会員でない人には、出さない
+  const guest = await openPage(browser, PHONE);
+  for (const path of ["/", "/place"]) {
     await guest.goto(B + path);
     assert.doesNotMatch(await guest.content(), /お住まい/, path);
   }
   await guest.context().close();
-  await press(page, "江東区を、お住まいの地域にする");
-  await page.getByText("お住まいの地域を「東京都江東区」にしました。").waitFor();
-  assert.equal(saved(), "13108");
-  await page.goto(`${B}/near`);
-  await page.getByText("お住まいの地域に登録しています。").waitFor();
 });
 
 await step("施設のスタッフと、サービス管理者の画面には、お住まいの地域が出ない（HTML にも入らない）", async () => {
