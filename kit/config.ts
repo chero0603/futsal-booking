@@ -1,22 +1,21 @@
 // kit.config.json の形。このリポジトリに固有の値（Project、コマンド、依存のファイル、セキュリティの審査が要るパス、
 // 本番に出るファイル、文書、抑止の書き方、ミューテーションテスト、正しさの審査）を 1 か所に集め、kit/ のスクリプトとフックは
-// ここからだけ読む。
-// ほかのプロジェクトへ持ち出すときは、このファイルの値を替える（読み込みは kit/load-config.mjs）
+// ここからだけ読む（読み込みは kit/load-config.mjs）
 
 /** kit.config.json の中身 */
 export type KitConfig = {
-  /** Issue を管理する GitHub の Project（owner はユーザーか organization）。GitHub の流れ（github のプリセット）を使わなければ書かない */
+  /** Issue を管理する GitHub の Project（owner はユーザーか organization）。使わなければ書かない */
   project?: { owner: string; number: number };
   /**
    * 依存を入れる・検査（Stop フック）・通しの確かめ（手元で全部を流すとき）・秘密の値の検査（どれもシェルで実行する）。
-   * e2e は、CI が PR ごとに流すもの（ブラウザを使うなど、検査より重い確かめ。無ければ書かない）。CI は 4 台で同時に、環境変数
-   * E2E_SHARD（「1/4」の形）を変えて実行する。分けられなければ、「1/4」のときだけ全部を流す
+   * e2e は、CI が PR ごとに流すもの（ブラウザを使うなど、検査より重い確かめ）。CI は 4 台で同時に、環境変数 E2E_SHARD（「1/4」の
+   * 形）を変えて実行する
    */
   commands: {
     install: string;
     ciInstall?: string;
     decisions?: string;
-    e2e?: string;
+    e2e: string;
     fast?: string;
     check: string;
     test: string;
@@ -24,8 +23,6 @@ export type KitConfig = {
   };
   /** 依存を決めるファイル（変えると、commands.install が入れ直す） */
   dependencyFiles: string[];
-  /** 隔離環境（kit/sandbox.mjs）を CI と同じ Node の版で作るための、版を書いたファイル（Node を使わないプロジェクトでは書かない） */
-  nodeVersionFile?: string;
   /** 変えた PR でセキュリティの審査も行うパス（/ で終わるものはディレクトリ） */
   securityReviewPaths: string[];
   /**
@@ -62,38 +59,13 @@ export type KitConfig = {
    * 無くても進められる形で使う）
    */
   codeReview?: string;
-  /**
-   * 移植先が、承認した計画で kit から外したファイルのパス（/ で終わるものはディレクトリ。.claude/hooks/ のスクリプトなら、それを
-   * 呼ぶフックも外れる）。書き出し・--update で写さず、診断で必須にしない（kit/export.ts の isOmitted・withoutOmitted）。保護
-   * （OMIT_GUARDS）は外せない
-   */
-  omit?: string[];
-  /**
-   * 無人実行の隔離環境（kit/sandbox.mjs。書かなければ使えない）。packages はイメージに足す OS のパッケージ（検査に要るもの）、
-   * allow はコンテナから外へ通す「ホスト[:port]」（エージェントの API とログイン、パッケージの取得元。ほかは断る）。agent は中で
-   * 動かすエージェントの CLI で、install はイメージに入れるシェルのコマンド（版を固定する）、env は渡す環境変数、login・status・
-   * run・resume は、ログイン・ログイン済みか（0 で済み）・最初の指示を後ろに付けて動かす・続きの指示を付けて動かすコマンド
-   * （シェルを通さない配列）
-   */
-  sandbox?: {
-    packages?: string[];
-    allow: string[];
-    agent: {
-      install: string;
-      env?: Record<string, string>;
-      login: string[];
-      status: string[];
-      run: string[];
-      resume: string[];
-    };
-  };
 };
 
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-export const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
-export const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(isText);
-export const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(isText);
+const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
 const isRegExp = (v: unknown): v is string => {
   if (!isText(v)) return false;
   try {
@@ -103,48 +75,9 @@ const isRegExp = (v: unknown): v is string => {
     return false;
   }
 };
-/** 環境変数の名前から値（文字列）への対応 */
-const isEnv = (v: unknown): v is Record<string, string> =>
-  isRecord(v) && Object.entries(v).every(([key, value]) => /^[A-Za-z_]\w*$/.test(key) && typeof value === "string");
-
-/** JSON の文字列を読む（無いか、読めなければ undefined） */
-export const parseJson = (json: string | null): unknown => {
-  if (json === null) return undefined;
-  try {
-    return JSON.parse(json);
-  } catch {
-    return undefined;
-  }
-};
-
 /** file が entries（/ で終わるものはディレクトリ）のどれかに入るか */
 export const inAny = (entries: string[], file: string) =>
   entries.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry));
-
-/**
- * omit で外せない保護（/ で終わるものはディレクトリ）。Git のフック（コミット前の検査と、main への直接 push の拒否）、直接のマージ・
- * 秘密の値のファイル・確かめの迂回を止めるフックとそれが読むもの、Codex への配線、kit の道具。外すと止める層が気づかれずに消える
- */
-const OMIT_GUARDS = [
-  ".githooks/",
-  "kit/",
-  ".codex/hooks.json",
-  ".claude/hooks/agent-io.mjs",
-  ".claude/hooks/agent-policy.mjs",
-  ".claude/hooks/merge-gate.mjs",
-  ".claude/hooks/private-files.mjs",
-  ".claude/hooks/shell-commands.mjs",
-];
-
-/** a と b のどちらかが、もう一方を含むか（/ で終わるものはディレクトリ） */
-const overlaps = (a: string, b: string) =>
-  a === b || (a.endsWith("/") && b.startsWith(a)) || (b.endsWith("/") && a.startsWith(b));
-
-/** omit（kit.config.json の。形が違えば空として扱う）のうち、保護（OMIT_GUARDS）を外すもの */
-export const guardsIn = (omit: unknown): string[] =>
-  Array.isArray(omit)
-    ? omit.filter((entry): entry is string => isText(entry) && OMIT_GUARDS.some((guard) => overlaps(entry, guard)))
-    : [];
 
 /** 形の確かめ。正しければ空、違えば「項目（求める形）」の一覧。type は正しいときの型の目印で、値は持たない */
 type Check<T> = { (value: unknown, path: string): string[]; type?: T };
@@ -178,14 +111,13 @@ const shape = object<KitConfig>({
     install: text,
     ciInstall: optional(text),
     decisions: optional(text),
-    e2e: optional(text),
+    e2e: text,
     fast: optional(text),
     check: text,
     test: text,
     secrets: text,
   }),
   dependencyFiles: texts,
-  nodeVersionFile: optional(text),
   securityReviewPaths: texts,
   deployPaths: optional(texts),
   docs: object<KitConfig["docs"]>({
@@ -217,31 +149,10 @@ const shape = object<KitConfig>({
     ),
   ),
   codeReview: optional(text),
-  omit: optional(is((v): v is string[] => Array.isArray(v) && v.every(isText), "文字列の配列")),
-  sandbox: optional(
-    object<NonNullable<KitConfig["sandbox"]>>({
-      packages: optional(texts),
-      allow: texts,
-      agent: object<NonNullable<KitConfig["sandbox"]>["agent"]>({
-        install: text,
-        env: optional(is(isEnv, "環境変数の名前から文字列への対応")),
-        login: texts,
-        status: texts,
-        run: texts,
-        resume: texts,
-      }),
-    }),
-  ),
 });
 
-const problemsIn = (raw: unknown): string[] => [
-  ...shape(raw, ""),
-  ...guardsIn(isRecord(raw) ? raw["omit"] : undefined).map(
-    (entry) => `omit の ${entry}（外せない保護を外します。Git のフックは .githooks/ に 1 つにまとめます）`,
-  ),
-];
-const isConfig = (raw: unknown): raw is KitConfig => problemsIn(raw).length === 0;
+const isConfig = (raw: unknown): raw is KitConfig => shape(raw, "").length === 0;
 
 /** kit.config.json を確かめる。形が正しければ config、違えば足りない・形の違う項目の名前（problems） */
 export const parseKitConfig = (raw: unknown): { config: KitConfig } | { problems: string[] } =>
-  isConfig(raw) ? { config: raw } : { problems: problemsIn(raw) };
+  isConfig(raw) ? { config: raw } : { problems: shape(raw, "") };

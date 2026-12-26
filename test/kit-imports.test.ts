@@ -1,5 +1,5 @@
-// kit/（言語を問わない開発の仕組み）は、Node の標準のモジュールと kit/ の中のファイルだけを読み込む。
-// ほかのプロジェクトへ kit/ をそのまま写して動かせるように（npm の依存もアプリのコードも読まない）
+// kit/（開発の仕組み）は、Node の標準のモジュールと kit/ の中のファイルだけを読み込む。
+// 依存を入れる前にも動くように（作業ツリーの準備、依存の導入、main の照合。npm の依存もアプリのコードも読まない）
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";

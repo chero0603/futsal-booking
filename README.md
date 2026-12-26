@@ -47,11 +47,7 @@
 
 ## main の検査が失敗したとき
 
-`main` の ci（検査の ci ジョブと、記録を照合する audit ジョブ）の失敗には、GitHub からのメールのほか、AI エージェントが `/issue-run` の最初で、Claude Code が週 1 回の定期の起動で気づいて起票します（#226）。人がすることは、その Issue の Priority を見て Todo に動かし、`/issue-run <番号>` を打つことだけです（AI エージェントの直し方は `docs/upkeep.md` の「検査の復旧」）。`main` の ci が失敗している間は、AI エージェントは次の Issue に進まず、デプロイも止まります（`docs/production.md`）。
-
-## ほかのプロジェクトの開発環境を整える
-
-このリポジトリの開発環境をもとに、ほかのプロジェクトの開発環境を整える（初回の導入・再実行・版の更新と、移植先にもともとある AI 開発環境との重なりの整理）ときは、直下の `PORTING.md` の手順に従います。移植先で動く AI エージェントも、ここから辿ります。依頼の言い方によらず、最初は調べて計画を出し、人の承認まで移植先を変えません。
+`main` の ci（検査の ci ジョブと、記録を照合する audit ジョブ）の失敗には、GitHub からのメールのほか、AI エージェントが `/issue-run` の最初で気づいて起票します（#226）。人がすることは、その Issue の Priority を見て Todo に動かし、`/issue-run <番号>` を打つことだけです（AI エージェントの直し方は `docs/upkeep.md` の「検査の復旧」）。`main` の ci が失敗している間は、AI エージェントは次の Issue に進まず、デプロイも止まります（`docs/production.md`）。
 
 ## 文書
 
@@ -70,10 +66,8 @@
 | `docs/code-alerts.md` | 確認コードの送信と照合の計測（Workers Analytics Engine）と、公開前に人が作る異常の通知 |
 | `docs/login-monitor.md` | ログイン画面の外形監視（`monitor/`）の導入の判断、設定、受入試験と停止 |
 | `docs/public-guide.md` | 認証から独立した公開案内（`guide/`）の原稿の確認と反映 |
-| `docs/dev-process.md` | 開発の進め方（人と AI エージェントの分担、`main` と秘密の値の守りとその限界、ガードの目的、Issue の優先度）。ほかのプロジェクトへも写す |
-| `PORTING.md` | ほかのプロジェクトの開発環境を、このリポジトリをもとに整える手順（前提、移植元の版、調査、計画と承認、導入と重なりの整理、更新）と、書き出しの仕組み（`kit/export.mjs`、`kit/manifest.json`）。書き出さない |
-| `docs/upkeep.md` | 開発の仕組みの手入れ（計測と振り返り、週 1 回の定期の起動）。ほかのプロジェクトへは、選んだときだけ写す |
-| `docs/sandbox.md` | 無人実行の隔離環境（Docker のコンテナで AI エージェントに確認なしで Issue を進めさせる。渡すもの、使い方、限界）。ほかのプロジェクトへは、選んだときだけ写す |
+| `docs/dev-process.md` | 開発の進め方（人と AI エージェントの分担、`main` と秘密の値の守りとその限界、ガードの目的、Issue の優先度） |
+| `docs/upkeep.md` | 開発の仕組みの手入れ（変異の計測、`main` の検査の復旧、振り返り） |
 | `docs/dependency-review.md` | 依存を変えた PR を審査するときの、このリポジトリに固有の観点 |
 | `AGENTS.md`、`.agents/`、`.claude/`、`.codex/` | AI エージェントへの指示（`AGENTS.md`、`.claude/rules/`）、権限とフック（`.claude/settings.json`、`.claude/hooks/`。Codex からフックを呼ぶ設定は `.codex/hooks.json`）、作業手順のスキル（`.agents/skills/`。`.claude/skills` はそこを指すリンク）、審査役（`.claude/agents/`） |
 
@@ -93,7 +87,7 @@
 | `app/` | スマホのアプリ（Expo）。画面は `src/` のものを映す。依存は別の `package.json` で持つ |
 | `migrations/` | D1 のマイグレーション |
 | `scripts/` | このアプリの開発の道具（`npm run dev`・`dev:isolated`・e2e の起動・マイグレーションと市区町村の一覧の生成） |
-| `kit/`、`kit.config.json` | 言語を問わない開発の仕組み（審査の入力と合格の記録、Codex での審査、マージの関門の判定、Project の操作、文書と抑止の検査、週 1 回の定期の起動、ほかのプロジェクトへの書き出し（`kit/manifest.json`）。Node.js と TypeScript 向けの設定の基本は `kit/node/`）と、このリポジトリに固有の値（Project、コマンド、依存のファイル、セキュリティの審査が要るパス、文書）。`kit/` は Node の標準のモジュールだけで動く |
+| `kit/`、`kit.config.json` | 開発の仕組み（審査の入力と合格の記録、Codex での審査、マージの関門の判定、Project の操作、文書と抑止の検査。Node.js と TypeScript 向けの設定の基本は `kit/node/`）と、このリポジトリに固有の値（Project、コマンド、依存のファイル、セキュリティの審査が要るパス、文書）。`kit/` は Node の標準のモジュールだけで動く |
 | `guide/`、`monitor/` | 公開案内の見本と設定（`docs/public-guide.md`）、ログイン画面の外形監視（`docs/login-monitor.md`） |
 | `test/` | 単体テスト（`node --test`） |
 | `e2e/` | 通しの確認（`npm test`）の項目と、その準備・部品（読む順と、CI での分け方は `scripts/e2e-files.ts`） |

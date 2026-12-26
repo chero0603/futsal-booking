@@ -33,7 +33,6 @@ test("足りない項目と形の違う項目を、名前で挙げる", () => {
     );
   }
   assert.ok(!parsed.problems.some((p) => p.startsWith("project.owner（")), "正しい項目は挙げない");
-  assert.ok(!parsed.problems.some((p) => p.startsWith("nodeVersionFile（")), "書かなくてよい項目は挙げない");
   assert.ok(!parsed.problems.some((p) => p.startsWith("docs.dependencyReview（")), "書かなくてよい項目は挙げない");
   assert.ok(!parsed.problems.some((p) => p.startsWith("deployPaths（")), "書かなくてよい項目は挙げない");
   assert.ok(!parsed.problems.some((p) => p.startsWith("mutation")), "書かなくてよい項目は挙げない");
@@ -125,42 +124,6 @@ test("正しさの審査のコマンド（codeReview）は、書くなら文字�
   assert.ok("config" in parsed && !("codeReview" in parsed.config), JSON.stringify(parsed));
 });
 
-test("無人実行の隔離環境（sandbox）は、書くなら許可リストとエージェントのコマンドが要り、形が違えば項目の名前で挙げる。書かなければ config に無い", () => {
-  assert.ok(isRecord(real) && isRecord(real["sandbox"]));
-  const sandbox = real["sandbox"];
-  const agent = isRecord(sandbox["agent"]) ? sandbox["agent"] : {};
-  const right = parseKitConfig(real);
-  assert.ok("config" in right && right.config.sandbox, JSON.stringify(right));
-  assert.deepEqual(right.config.sandbox, sandbox, "このリポジトリの値をそのまま読む");
-  const { packages: _p, ...minimal } = sandbox;
-  const { env: _e, ...minimalAgent } = agent;
-  const least = parseKitConfig({ ...real, sandbox: { ...minimal, agent: minimalAgent } });
-  assert.ok("config" in least && least.config.sandbox, JSON.stringify(least));
-  assert.ok(!("packages" in least.config.sandbox) && !("env" in least.config.sandbox.agent), "書かなくてよい項目");
-  const cases: [string, unknown][] = [
-    ["sandbox.allow（文字列の配列）", { ...sandbox, allow: [] }],
-    ["sandbox.allow（文字列の配列）", { ...sandbox, allow: "github.com" }],
-    ["sandbox.packages（文字列の配列）", { ...sandbox, packages: "python3" }],
-    ["sandbox.agent.install（文字列）", { ...sandbox, agent: { ...agent, install: "" } }],
-    ["sandbox.agent.env（環境変数の名前から文字列への対応）", { ...sandbox, agent: { ...agent, env: { A: 1 } } }],
-    ["sandbox.agent.env（環境変数の名前から文字列への対応）", { ...sandbox, agent: { ...agent, env: { "A-B": "1" } } }],
-    ["sandbox.agent.login（文字列の配列）", { ...sandbox, agent: { ...agent, login: "claude auth login" } }],
-    ["sandbox.agent.status（文字列の配列）", { ...sandbox, agent: { ...agent, status: [] } }],
-    ["sandbox.agent.run（文字列の配列）", { ...sandbox, agent: { ...agent, run: [""] } }],
-    ["sandbox.agent.resume（文字列の配列）", { ...sandbox, agent: { ...agent, resume: undefined } }],
-    ["sandbox.agent.install（文字列）", { ...sandbox, agent: "claude" }],
-    ["sandbox.allow（文字列の配列）", "docker"],
-  ];
-  for (const [problem, wrong] of cases) {
-    const parsed = parseKitConfig({ ...real, sandbox: wrong });
-    assert.ok("problems" in parsed && parsed.problems.includes(problem), `${problem}: ${JSON.stringify(parsed)}`);
-  }
-  const none: Record<string, unknown> = { ...real };
-  delete none["sandbox"];
-  const parsed = parseKitConfig(none);
-  assert.ok("config" in parsed && !("sandbox" in parsed.config), JSON.stringify(parsed));
-});
-
 test("抑止の書き方は、正規表現として読めないと止める", () => {
   assert.ok(typeof real === "object" && real !== null);
   const parsed = parseKitConfig({
@@ -216,6 +179,7 @@ test("形の違う項目は、名前と求める形で、すべて挙げる", ()
   assert.deepEqual(parseKitConfig({ bypass: { patterns: [{}] } }), {
     problems: [
       "commands.install（文字列）",
+      "commands.e2e（文字列）",
       "commands.check（文字列）",
       "commands.test（文字列）",
       "commands.secrets（文字列）",
@@ -233,7 +197,6 @@ test("形の違う項目は、名前と求める形で、すべて挙げる", ()
   const cases: [string, Record<string, unknown>][] = [
     ["project.number（正の整数）", { project: { owner: "o", number: 0 } }],
     ["project.number（正の整数）", { project: { owner: "o", number: 1.5 } }],
-    ["nodeVersionFile（文字列）", { nodeVersionFile: 26 }],
     ["deployPaths（文字列の配列）", { deployPaths: ["src/", 1] }],
     ["docs.dependencyReview（文字列）", { docs: { rules: "r", devProcess: "d", shared: ["s"], dependencyReview: 1 } }],
     ["bypass.patterns（1 つ以上の配列）", { bypass: { extensions: [".ts"] } }],
@@ -242,53 +205,5 @@ test("形の違う項目は、名前と求める形で、すべて挙げる", ()
   ];
   for (const [problem, over] of cases) {
     assert.deepEqual(parseKitConfig({ ...real, ...over }), { problems: [problem] });
-  }
-});
-
-test("Node の版を書いたファイル（nodeVersionFile）は、書けば config に入る", () => {
-  assert.ok(isRecord(real));
-  const parsed = parseKitConfig({ ...real, nodeVersionFile: ".node-version" });
-  assert.ok("config" in parsed && parsed.config.nodeVersionFile === ".node-version", JSON.stringify(parsed));
-});
-
-test("移植先が kit から外したもの（omit）は、書くなら文字列の配列（空も可）。書かなければ config に無い", () => {
-  assert.ok(isRecord(real));
-  const omit = [".claude/hooks/stop-check.mjs", ".nvmrc", "kit.mutants.json", ".github/workflows/ci.yml"];
-  const parsed = parseKitConfig({ ...real, omit });
-  assert.ok("config" in parsed, JSON.stringify(parsed));
-  assert.deepEqual(parsed.config.omit, omit);
-  const empty = parseKitConfig({ ...real, omit: [] });
-  assert.ok("config" in empty, JSON.stringify(empty));
-  const none = parseKitConfig(real);
-  assert.ok("config" in none && !("omit" in none.config));
-  for (const wrong of [".githooks/", [1], [""]]) {
-    const r = parseKitConfig({ ...real, omit: wrong });
-    assert.ok("problems" in r && r.problems.some((p) => p.startsWith("omit（")), JSON.stringify(wrong));
-  }
-});
-
-test("omit で、Git のフック・直接のマージと秘密の値のファイルを止めるフック・Codex への配線・kit の道具（と、それを含むディレクトリ）は外せない", () => {
-  assert.ok(isRecord(real));
-  for (const guard of [
-    ".githooks/",
-    ".githooks/pre-push",
-    ".githooks/pre-commit",
-    ".claude/",
-    ".claude/hooks/",
-    ".claude/hooks/merge-gate.mjs",
-    ".claude/hooks/private-files.mjs",
-    ".claude/hooks/agent-io.mjs",
-    ".claude/hooks/agent-policy.mjs",
-    ".claude/hooks/shell-commands.mjs",
-    ".codex/hooks.json",
-    "kit/",
-    "kit/run.mjs",
-  ]) {
-    const r = parseKitConfig({ ...real, omit: [".nvmrc", guard] });
-    assert.ok("problems" in r, guard);
-    assert.deepEqual(
-      r.problems.filter((p) => p.startsWith("omit")),
-      [`omit の ${guard}（外せない保護を外します。Git のフックは .githooks/ に 1 つにまとめます）`],
-    );
   }
 });

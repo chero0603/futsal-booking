@@ -2,7 +2,6 @@
 // 拒否するか（.claude/hooks/agent-policy.mjs の isDenied。Claude Code は同じ規則を自分で当て、Copilot・Codex はフックがこの判定で
 // 止める）
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { isDenied } from "../.claude/hooks/agent-policy.mjs";
 
@@ -27,6 +26,18 @@ const LOSES_WORK = [
 
 test("未コミットの変更か stash を消す git のコマンドは拒否する", () => {
   for (const plain of LOSES_WORK) assert.equal(isDenied(plain), true, plain);
+});
+
+test("確かめを飛ばすコミットと強制 push は、フック（merge-gate.mjs）とは別に、permissions.deny でも拒否する", () => {
+  for (const plain of [
+    "git commit -n -m x",
+    "git commit --no-verify -m x",
+    "git push --force origin x",
+    "git push --force-with-lease",
+    "git push -f origin x",
+  ])
+    assert.equal(isDenied(plain), true, plain);
+  for (const plain of ["git commit -m x", "git push -u origin HEAD"]) assert.equal(isDenied(plain), false, plain);
 });
 
 test("リポジトリを消す・公開の範囲などの設定を変える gh のコマンドは拒否し、読むだけのものは通す", () => {
@@ -65,18 +76,4 @@ test("変更を消さない git のコマンドと、復旧の手順で案内す
     "git checkout .github-sync",
   ])
     assert.equal(isDenied(plain), false, plain);
-});
-
-test("書き出しのひな形（kit/settings.core.json）も、このリポジトリと同じ git の操作と、許していないスクリプトまで動かす npm の指定を拒否する", () => {
-  const shared = (file: string) => {
-    const json: unknown = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"));
-    assert.ok(typeof json === "object" && json !== null && "permissions" in json);
-    const { permissions } = json;
-    assert.ok(typeof permissions === "object" && permissions !== null && "deny" in permissions);
-    assert.ok(Array.isArray(permissions.deny));
-    return permissions.deny.map(String).filter((rule) => /^Bash\((?:git |np\*)/.test(rule));
-  };
-  const rules = shared("kit/settings.core.json");
-  assert.ok(rules.includes("Bash(np*--dangerously-allow-all-scripts*)"));
-  assert.deepEqual(new Set(rules), new Set(shared(".claude/settings.json")));
 });

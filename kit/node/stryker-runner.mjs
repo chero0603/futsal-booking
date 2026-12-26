@@ -1,4 +1,4 @@
-// Node のプリセットの、ミューテーションテスト（kit/node/mutate.mjs）で、Stryker がテストを流すのに使う部品（test runner の
+// ミューテーションテスト（kit/node/mutate.mjs）で、Stryker がテストを流すのに使う部品（test runner の
 // プラグイン。名前は kit-node）。テストのファイルを 1 つのテストとし、1 つずつ別のプロセスで流す（判定は kit/node/mutate.ts）
 // - 最初の実行（dryRun）: すべてのテストを、CPU の数の半分ずつ並べて流し、それぞれが通った変異を数える（kit/node/mutant-hits.mjs を、
 //   テストのプロセスとその子プロセスに読み込ませる）。Stryker は、変異ごとに、それを通ったテストだけを選んで mutantRun に渡す

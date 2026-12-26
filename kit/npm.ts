@@ -1,5 +1,4 @@
 // npm の依存の判定（kit/npm-install.mjs が使う）。package-lock.json の形と、入れ直しが要るか。
-// npm を使わないプロジェクトでは、kit.config.json の commands.install をそのプロジェクトのコマンドに替え、このファイルは使わない
 import { isRecord } from "./config.ts";
 
 /** 依存を入れるレジストリ（npm の既定。.npmrc で変えていない） */

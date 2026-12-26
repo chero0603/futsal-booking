@@ -12,8 +12,8 @@ export function inClone(commit, work) {
   try {
     git("clone", "--quiet", "--no-hardlinks", "--no-checkout", process.cwd(), dir);
     git("-C", dir, "checkout", "--quiet", "--detach", commit);
-    // clone した origin は元の作業ツリーのパス（worktree なら .claude/worktrees/<名前>）になる。テストは origin の URL から
-    // リポジトリの固有名を読むので、元のリポジトリの origin に戻す
+    // clone した origin は元の作業ツリーのパス（worktree なら .claude/worktrees/<名前>）になる。複製で動かす
+    // コマンドから見える origin が変わらないように、元のリポジトリの origin に戻す
     if (git("remote").split("\n").includes("origin"))
       git("-C", dir, "remote", "set-url", "origin", git("remote", "get-url", "origin"));
     const modules = join(process.cwd(), "node_modules");

@@ -1,4 +1,4 @@
-// Node のプリセットの、ミューテーションテスト（Stryker）。kit.config.json の mutation.command に書き、kit/analyze-mutation.mjs が
+// ミューテーションテスト（Stryker）。kit.config.json の mutation.command に書き、kit/analyze-mutation.mjs が
 // 変えた行の範囲（「ファイル:始めの行-終わりの行」）を引数に付けて実行する。生き残った変異を標準出力に 1 行に 1 つ出す。
 // - テストは kit/node/stryker-runner.mjs（Stryker の test runner のプラグイン）で流す。最初にすべてのテストを 1 回ずつ流して、
 //   テストのファイルごとに通った変異を数え、変異ごとに、それを通ったテストだけを流す（通らないテストは、その変異に気づけない）。

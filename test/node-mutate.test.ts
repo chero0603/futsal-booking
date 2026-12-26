@@ -1,4 +1,4 @@
-// Node のプリセットのミューテーションテスト（kit/node/mutate.mjs）の、テストの流し方（kit/node/stryker-runner.mjs と、判定の
+// ミューテーションテスト（kit/node/mutate.mjs）の、テストの流し方（kit/node/stryker-runner.mjs と、判定の
 // kit/node/mutate.ts）と、時間切れの当て直し。流し方は、作りもののリポジトリで、本物の Stryker を動かしても確かめる
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
