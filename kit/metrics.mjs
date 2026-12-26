@@ -13,9 +13,9 @@ const DAY = 24 * 60 * 60 * 1000;
 // 既定ブランチの CI のワークフロー（/issue-run が着手の前に確かめるものと同じ）
 const primary = defaultBranch();
 const CI_WORKFLOW = "ci";
-// その中の、検査を行うジョブ（.github/workflows/ci.yml）と、通常の検査の所要時間の目標（#220）。工程ごとの時間は直近の成功の
+// その中の、検査と単体テストを行うジョブ（.github/workflows/ci.yml）と、通常の検査の所要時間の目標（#220）。工程ごとの時間は直近の成功の
 // 実行から数える（1 回ごとに gh を呼ぶので、数を限る）
-const CI_JOB = "ci";
+const CI_JOBS = ["check", "app-test"];
 const CHECK_TARGET = 2 * 60 * 1000;
 const STEP_RUNS = 10;
 
@@ -106,7 +106,7 @@ console.log(
     `- PR の作成からマージまでの時間（中央値）: ${duration(toMerge)}`,
     `- 2 回目の審査に入った PR: ${reviewedTwice} / ${merged.length}（${percent(ratio(reviewedTwice, merged.length))}）`,
     `- ${primary} の CI（${CI_WORKFLOW}）の失敗: ${failures} / ${runs.length} 回`,
-    ...ciStepLines(stepRuns, CI_JOB, CHECK_TARGET),
+    ...CI_JOBS.flatMap((job) => ciStepLines(stepRuns, job, CHECK_TARGET)),
     `- 開いている Dependabot の PR の最も古いもの: ${oldest ? `${Math.floor((now - Date.parse(oldest.createdAt)) / DAY)} 日（#${oldest.number}）` : "なし"}`,
     `- AI エージェント向けの文書: ${number(sum(agents))} 字（${agents.length} ファイル）`,
     `- 人と Claude Code の両方が読む文書（${config.docs.shared.join("・")}）: ${number(sum(shared))} 字（${shared.length} ファイル）`,

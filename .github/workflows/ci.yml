@@ -18,7 +18,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
+  # 静的な検査、kit/ の単体テスト、秘密の値の検査。アプリの単体テストは下の app-test で同時に流し、合否は ci にまとめる
+  check:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch) ||
@@ -39,14 +40,49 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      # 関門が見る ci ジョブでは、lockfile の形・署名・スクリプトの許可も確かめて入れる（kit/npm-install.mjs）。ほかは ciInstall
+      # このジョブでは、lockfile の形・署名・スクリプトの許可も確かめて入れる（kit/npm-install.mjs）。ほかは ciInstall
       - name: Install dependencies
         run: node kit/run.mjs install
-      # 整形・lint・型・迂回・文書・未使用・単体テスト
-      - name: Check code and tests
-        run: node kit/run.mjs check
+      # 整形・lint・型・迂回・文書・未使用・kit/ の単体テスト
+      - name: Check code and kit tests
+        run: npm run -s check:code
       - name: Check secrets
         run: node kit/run.mjs secrets
+  # アプリの単体テストと、カバレッジの下限
+  app-test:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch) ||
+      (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+      - name: Install dependencies
+        run: node kit/run.mjs ciInstall
+      - name: Run app tests
+        run: npm run -s test:app
+  # 関門（kit/merge.mjs）と ruleset が見る、検査と単体テストの合否。分け方を変えても、名前を変えずに済む
+  ci:
+    if: >-
+      always() && (
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch) ||
+      (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch))
+    needs: [check, app-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All checks passed
+        run: test "$CHECK" = success && test "$APP_TEST" = success
+        env:
+          CHECK: ${{ needs.check.result }}
+          APP_TEST: ${{ needs.app-test.result }}
   decisions:
     if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
     runs-on: ubuntu-latest

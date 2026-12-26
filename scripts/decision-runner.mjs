@@ -15,7 +15,7 @@ export const suites = {
   "src/domain/fields.ts": ["fields", "kana", "phone", "field-rules"],
   "src/domain/member.ts": ["member", "mail"],
   "src/domain/push.ts": ["push-text"],
-  "kit/gate.ts": ["verify-gate", "merge-gate"],
+  "kit/gate.ts": ["kit/verify-gate", "kit/merge-gate"],
 };
 
 class DecisionRunner {

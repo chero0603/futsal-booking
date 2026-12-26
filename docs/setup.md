@@ -58,7 +58,7 @@ npm run dev
 
 #### インストール時のスクリプトで止まったとき
 
-`package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`node kit/npm-install.mjs`（作業ツリーの準備と CI の ci ジョブ）は、それ自身の確かめで止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。
+`package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`node kit/npm-install.mjs`（作業ツリーの準備と CI の check ジョブ）は、それ自身の確かめで止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。
 
 1. 出力の一覧（`<名前>@<版> (postinstall: …)`）を見て、そのスクリプトの中身を読み、動かしてよいかを判断する
 2. `package.json` の `allowScripts` に手で書く。AI エージェントが書くときは、読んで分かったことを PR の Decisions に書く
@@ -146,7 +146,7 @@ npm test
 
 項目のファイルを名指しすると、それだけを流します（`node scripts/e2e.mjs 24-booking.mjs`）。PR では、CI が全部を 4 台に分けて同時に流し（`.github/workflows/ci.yml` の `e2e-shard`）、合否を `e2e` ジョブにまとめます。
 
-`npm run check` は次の順に確かめ、1 つでも失敗したら止まります。CI でも同じものが動きます。コミット前と Stop フックでは `npm run check:fast` で 1〜3 と秘密情報の検査を行います。
+`npm run check` は次の順に確かめ、1 つでも失敗したら止まります。CI でも同じものが、1〜7 と 8 の 2 台に分かれて同時に動きます。コミット前と Stop フックでは `npm run check:fast` で 1〜3 と秘密情報の検査を行います。
 
 | 順 | 確かめること | ツール・設定 |
 | --- | --- | --- |
@@ -156,7 +156,8 @@ npm test
 | 4 | チェックの迂回（lint・型検査の抑止コメント） | `kit/check-bypass.mjs` |
 | 5 | AI エージェント向けの文書（文字数の上限、実在しないパス、スキルとエージェントの frontmatter） | `kit/check-docs.mjs` |
 | 6 | 使われていないファイル・export・依存 | knip（`knip.json`） |
-| 7 | 単体テストと、`src/domain`・`src/usecases` のカバレッジ（行・分岐・関数のどれかが下限を下回ると失敗。テストが読み込まないファイルも数える）。飛ばした（skip・todo）テストがあっても失敗 | `node --test`（`test/**/*.test.ts`。下限は `package.json` の `check`）、`kit/node/no-skip.mjs` |
+| 7 | 開発の仕組みの単体テスト。飛ばした（skip・todo）テストがあっても失敗 | `npm run test:kit`（`test/kit/`）、`kit/node/no-skip.mjs` |
+| 8 | アプリの単体テストと、`src/domain`・`src/usecases` のカバレッジ（行・分岐・関数のどれかが下限を下回ると失敗。テストが読み込まないファイルも数える）。飛ばしたテストがあっても失敗 | `npm run test:app`（`test/` の直下と `app/test/`。下限は `package.json`）、`kit/node/no-skip.mjs` |
 
 単体テストを 1 つだけ動かすときは `node --test test/phone.test.ts` のようにファイルを指定します。
 
