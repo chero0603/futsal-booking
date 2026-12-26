@@ -10,6 +10,7 @@ import {
   addTenant,
   answerAs,
   comeBack,
+  IPHONE,
   lastCode,
   MINUTE,
   rows,
@@ -60,6 +61,30 @@ test("ログイン画面: 設定したログイン方法だけを出す。ログ
   const { tab } = await signedIn(t);
   assert.equal((await tab.get("/login")).location, "/mypage");
   assert.equal((await tab.get("/login?error=unknown")).location, "/mypage");
+});
+
+test("ログイン画面の、利用規約・プライバシーポリシー・お問い合わせ: 設定したものだけを、アプリでも同じに出す", async (t) => {
+  const policy = { termsUrl: "https://example.jp/terms", privacyUrl: "https://example.jp/privacy" };
+  const support = { supportUrl: "mailto:support@example.jp" };
+  const policyLinks = ["https://example.jp/terms 利用規約", "https://example.jp/privacy プライバシーポリシー"];
+  const supportLink = "mailto:support@example.jp お問い合わせ";
+  for (const [config, expected] of [
+    [{ ...policy, ...support }, [...policyLinks, supportLink]],
+    [support, [supportLink]],
+    [policy, policyLinks],
+    [{}, []],
+  ] as const)
+    for (const agent of [IPHONE, `${IPHONE} FutsalApp/1.0.0`]) {
+      const tab = startApp(t, { config }).browser();
+      tab.headers.set("user-agent", agent);
+      const { text } = await tab.get("/login");
+      const links = [...text.matchAll(/<a href="([^"]*)">(利用規約|プライバシーポリシー|お問い合わせ)<\/a>/g)];
+      assert.deepEqual(
+        links.map(([, url, label]) => `${url} ${label}`),
+        expected,
+        `${agent} ${JSON.stringify(config)}`,
+      );
+    }
 });
 
 test("ログイン画面の知らせ: 退会・登録の取り消しのあと", async (t) => {

@@ -29,6 +29,8 @@ type LoginView = {
   next: string;
   termsUrl?: string | undefined;
   privacyUrl?: string | undefined;
+  /** お問い合わせ先。無ければ、リンクを出さない */
+  supportUrl?: string | undefined;
 };
 
 const suspendedAlert = (supportUrl: string | undefined) =>
@@ -65,7 +67,8 @@ ${errorSummary(v.errors)}${alert(v.error)}${v.suspended ? suspendedAlert(v.suspe
 ${v.email ? emailForm(v) : ""}
 ${v.app ? (v.email ? emailOnlyNote : noMethod) : otherMethods(v)}
 <p class="small"><a href="/help/recovery">メールアドレスが使えなくなった方</a></p>
-${termsNote(v)}`;
+${termsNote(v)}
+${v.supportUrl ? html`<p class="small"><a href="${v.supportUrl}">お問い合わせ</a></p>` : ""}`;
 }
 
 /** 利用規約・プライバシーポリシーへの同意の案内。どちらの URL もなければ出さない */

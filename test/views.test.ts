@@ -65,6 +65,7 @@ test("お客さんのメニューは、参加する・コート・予約・マ�
       ["/f/umi", items[1]],
       ["/f/umi/guide", items[1]],
       ["/help/recovery", undefined],
+      ["/help/delete-account", undefined],
     ] as const)
       assert.deepEqual(await menu(who, path), marked([...items, last], current), path);
   assert.deepEqual(await menu(guest, "/login"), marked([...items, "ログイン /login"], "ログイン /login"));

@@ -4,7 +4,7 @@ import { type FieldError, FIELDS, type FieldSpec } from "../../http/fields.ts";
 import { html } from "hono/html";
 import { iconImage } from "../../http/views/icon.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
-import { HOME_AREA_NOTE } from "../../http/views/pages.ts";
+import { ABOUT_DELETION, HOME_AREA_NOTE } from "../../http/views/pages.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Push, pushButton } from "../../http/views/push.ts";
 
@@ -46,6 +46,10 @@ export type MypageView = {
   newDevices: NewDeviceRow[];
   /** 最近の操作（新しい順） */
   history: HistoryRow[];
+  /** 利用規約・プライバシーポリシー・お問い合わせ先。設定が無ければ、リンクを出さない */
+  termsUrl: string | undefined;
+  privacyUrl: string | undefined;
+  supportUrl: string | undefined;
   notice?: string | null;
   error?: string | null;
 };
@@ -116,8 +120,16 @@ ${v.history.map((h) => html`<li><div><strong>${h.action}</strong><br><span class
 <div class="stack">
 ${postButton("/logout", "ログアウト", "btn btn-plain")}
 </div>
+${siteLink("利用規約", v.termsUrl)}
+${siteLink("プライバシーポリシー", v.privacyUrl)}
+${siteLink("お問い合わせ", v.supportUrl)}
+${ABOUT_DELETION}
 <p class="small"><a href="/account/delete">退会する</a></p>`;
 }
+
+/** 画面の下の、公開の案内へのリンク */
+const siteLink = (label: string, url: string | undefined) =>
+  url ? html`<p class="small"><a href="${url}">${label}</a></p>` : "";
 
 function profileSection(v: MypageView): Html {
   return html`<section id="public-profile">

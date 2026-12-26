@@ -16,6 +16,7 @@ import {
   screen,
   signedIn,
   signIn,
+  startAt,
   table,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
@@ -48,6 +49,9 @@ const lines = (html: string) =>
       .replace(/\s+/g, " ")
       .trim(),
   );
+/** 画面の下に並ぶ、小さいリンク */
+const smallLinks = (html: string) =>
+  [...html.matchAll(/<p class="small"><a href="([^"]*)">([^<]*)<\/a><\/p>/g)].map((m) => `${m[1]} ${m[2]}`);
 
 test("マイページ: 登録の済んだ会員の情報・ログイン方法・この端末を出す", async (t) => {
   const { app, tab } = await signedIn(t);
@@ -84,6 +88,40 @@ test("マイページ: 登録の済んだ会員の情報・ログイン方法・
   assert.deepEqual(screen(res).actions, ["/mypage/public-profile 保存", "/logout ログアウト"]);
   assert.doesNotMatch(res.text, /新しい端末からのログイン/);
   assert.equal((await app.browser().get("/mypage")).location, "/login");
+});
+
+test("マイページの下に、利用規約・プライバシーポリシー・お問い合わせと、退会の案内のリンクが並ぶ。設定が空のものは出さない。アプリでも同じ", async (t) => {
+  const { app, tab } = await signedIn(
+    t,
+    {},
+    {
+      config: {
+        termsUrl: "https://example.jp/terms",
+        privacyUrl: "https://example.jp/privacy",
+        supportUrl: "mailto:support@example.jp",
+      },
+    },
+  );
+  const deletion = ["/help/delete-account 退会について", "/account/delete 退会する"];
+  const shown = async (agent: string) => {
+    tab.headers.set("user-agent", agent);
+    return smallLinks((await tab.get("/mypage")).text);
+  };
+  for (const agent of [IPHONE, `${IPHONE} FutsalApp/1.0.0`])
+    assert.deepEqual(
+      await shown(agent),
+      [
+        "https://example.jp/terms 利用規約",
+        "https://example.jp/privacy プライバシーポリシー",
+        "mailto:support@example.jp お問い合わせ",
+        ...deletion,
+      ],
+      agent,
+    );
+  Object.assign(app.bindings.config, { termsUrl: undefined, supportUrl: undefined });
+  assert.deepEqual(await shown(IPHONE), ["https://example.jp/privacy プライバシーポリシー", ...deletion]);
+  Object.assign(app.bindings.config, { privacyUrl: undefined });
+  assert.deepEqual(await shown(IPHONE), deletion);
 });
 
 test("マイページ: お名前・カナ・電話番号の無い会員には「未登録」と出し、「編集」から足せるようにする", async (t) => {
@@ -369,6 +407,7 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   assert.deepEqual([screen(page).title, screen(page).heading], ["退会する", "退会する"]);
   assert.deepEqual(screen(page).actions, ["/account/delete 退会する"]);
   assert.match(page.text, /class="btn btn-danger"/);
+  assert.deepEqual(smallLinks(page.text), ["/help/delete-account 退会について"]);
   assert.match(
     page.text,
     /<p>退会すると、会員情報・登録したログイン方法・ログイン中の端末の記録をすべて削除します。<\/p>,?<p>予約した施設からも、[^<]*<\/p>,?<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/,
@@ -643,6 +682,68 @@ test("メールアドレスが使えなくなった方への案内: 使えるロ
   assert.match(on.text, /マイページの「お客様情報」で、メールアドレスの「変更」を押し/);
   assert.match(on.text, /電話番号はログインには使いません。ログインして、マイページで電話番号を変更してください。/);
   assert.doesNotMatch(off.text, /LINE|Google|お問い合わせ/);
+});
+
+test("退会の案内: ログインしていなくても開け、サービスの名前・手順・消えるもの・残るものと残す期間が書いてあり、退会の画面へ進める", async (t) => {
+  const page = await startApp(t).browser().get("/help/delete-account");
+  assert.deepEqual([page.status, screen(page).title, screen(page).heading], [200, "退会について", "退会について"]);
+  assert.deepEqual(screen(page).links, ["/account/delete 退会の画面へ"]);
+  const [, deleted = "", kept = "", ...rest] = plain(page.text).split(
+    / (?:消えるもの|残るものと、残す期間|ログインできない方) /,
+  );
+  assert.equal(rest.length, 1, "見出し");
+  for (const part of [
+    /テスト会員の会員は、マイページから退会できます。アプリが無くても、ブラウザだけで/,
+    /マイページのいちばん下の「退会する」/,
+    /本人確認/,
+    /「すべて取り消して退会する」/,
+  ])
+    assert.match(plain(page.text), part);
+  // docs/rules.md「退会」の「消すもの」
+  for (const part of [
+    /メールアドレス・ユーザーネーム・お名前とその読み・電話番号・お住まいの地域・アイコン/,
+    /ログイン方法、ログイン中の端末の記録/,
+    /予約した施設にある、お名前・電話番号・メールアドレス/,
+  ])
+    assert.match(deleted, part);
+  // 同じく「残すもの」
+  for (const part of [
+    /予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・受付番号など。取り消したものも）: [^:]*期限を決めずに/,
+    /チーム名と、施設のスタッフが書いたメモは、書かれたまま残ります/,
+    /操作の記録（[^）]*）: 365日/,
+    /控え: 長くて1か月/,
+  ])
+    assert.match(kept, part);
+});
+
+test("退会の案内: ログインできない方は、メールアドレスが使えなくなった方の案内へ進める。お問い合わせ先の設定があれば、自分で消せないものを消す頼みを、そこで受ける", async (t) => {
+  const open = async (supportUrl: string | undefined) =>
+    (await startApp(t, { config: { supportUrl } }).browser().get("/help/delete-account")).text;
+  const on = await open("mailto:support@example.jp");
+  assert.match(on, /<a href="\/help\/recovery">メールアドレスが使えなくなった方<\/a>/);
+  assert.deepEqual(
+    names(on, /<p>([^<]*は、<a href="mailto:support@example\.jp">お問い合わせ<\/a>[^<]*)<\/p>/g).map(plain),
+    [
+      "会員のものと分からないお名前と連絡先を消してほしい方は、 お問い合わせ ください。ご本人と確かめられたら、運営が消します。",
+      "ほかの理由でログインできず、会員の情報を消してほしい方は、 お問い合わせ ください。ご本人と確かめられたら、運営が消します。",
+    ],
+  );
+  const off = await open(undefined);
+  assert.match(off, /<a href="\/help\/recovery">メールアドレスが使えなくなった方<\/a>/);
+  assert.doesNotMatch(off, /お問い合わせ/);
+});
+
+test("退会の案内から、ブラウザだけで退会を終えられる。ログインしていなければ、ログインして、マイページから進む", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = app.browser();
+  assert.deepEqual(screen(await tab.get("/help/delete-account")).links, ["/account/delete 退会の画面へ"]);
+  assert.equal((await tab.get(LEAVE)).location, "/login");
+  assert.equal((await signIn(app, tab)).location, "/mypage");
+  assert.equal(smallLinks((await tab.get("/mypage")).text).at(-1), "/account/delete 退会する");
+  assert.equal(screen(await tab.get(LEAVE)).heading, "退会する");
+  assert.equal((await tab.post(LEAVE)).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "user", "id"), []);
 });
 
 test("公開プロフィールは、10分後でも本人だけが変更でき、変えたことを知らせる。ユーザーネームは空にできない", async (t) => {

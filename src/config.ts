@@ -39,7 +39,7 @@ export type AppConfig = {
   baseUrl: string;
   /** HTTPS で公開しているか（Cookie の Secure・HSTS） */
   secure: boolean;
-  /** ログイン画面に出す利用規約・プライバシーポリシーの URL（https:// か http:// のときだけ） */
+  /** マイページとログイン画面に出す利用規約・プライバシーポリシーの URL（https:// か http:// のときだけ） */
   termsUrl: string | undefined;
   privacyUrl: string | undefined;
   /** お問い合わせ先（https: のページか mailto:）。無ければ、お問い合わせの案内を出さない */

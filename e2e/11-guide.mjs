@@ -83,8 +83,8 @@ await step("ログインと回復案内から公開案内へ移り、認証停�
   writeFileSync(
     file,
     readFileSync(ENV_FILE, "utf8").replace(
-      /^SUPPORT_URL=.*$/m,
-      `TERMS_URL=${links.TERMS_URL}\nPRIVACY_URL=${links.PRIVACY_URL}\nSUPPORT_URL=${links.SUPPORT_URL}`,
+      /^(TERMS_URL|PRIVACY_URL|SUPPORT_URL)=.*$/gm,
+      (_, name) => `${name}=${links[name]}`,
     ),
   );
   await restartDev(file);

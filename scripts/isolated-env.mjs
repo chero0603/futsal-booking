@@ -45,7 +45,9 @@ export function writeIsolatedEnv(dir, baseUrl, { keep = false } = {}) {
       "GOOGLE_CLIENT_SECRET=isolated-dummy",
       "TURNSTILE_SITE_KEY=",
       "TURNSTILE_SECRET_KEY=",
-      // お問い合わせ先の案内を出すためのダミー値（送られない）
+      // 利用規約・プライバシーポリシー・お問い合わせ先のリンクを出すためのダミー値（開いても、送っても届かない）
+      "TERMS_URL=https://example.jp/terms",
+      "PRIVACY_URL=https://example.jp/privacy",
       "SUPPORT_URL=mailto:support@example.jp",
     ].join("\n") + "\n",
   );

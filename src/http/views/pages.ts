@@ -8,6 +8,9 @@ import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.t
 export const HOME_AREA_NOTE =
   "近くの施設を先に出すためだけに使います。施設やほかの会員には見せません。マイページで、いつでも消せます。";
 
+/** 退会の案内のページ（src/features/help）へのリンク。マイページと、退会の画面に出す */
+export const ABOUT_DELETION = html`<p class="small"><a href="/help/delete-account">退会について</a></p>`;
+
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";
