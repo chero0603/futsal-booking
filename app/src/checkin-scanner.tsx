@@ -72,4 +72,4 @@ export function CheckinScanner({ server, onRead, onClose }: Props) {
   );
 }
 
-const styles = StyleSheet.create({ camera: { flex: 1, backgroundColor: "#111" } });
+const styles = StyleSheet.create({ camera: { flex: 1, minHeight: 240, backgroundColor: "#111" } });

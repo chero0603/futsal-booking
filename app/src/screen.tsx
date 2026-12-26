@@ -1,19 +1,24 @@
 // アプリだけで出す画面（通信できないとき、店頭の QR を読むとき）の、文とボタン。ほかの画面は、つなぎ先のものを映す
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /** title は今の状態、text は次にすること */
 export function Screen({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   const { top, bottom } = useSafeAreaInsets();
   return (
-    <View style={[styles.screen, { paddingTop: top + GAP, paddingBottom: bottom + GAP }]}>
+    // スマホの文字を大きくしていて、画面に入りきらないときは、スクロールしてボタンを押せる
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={[styles.content, { paddingTop: top + GAP, paddingBottom: bottom + GAP }]}
+      alwaysBounceVertical={false}
+    >
       <Text style={styles.title} accessibilityLiveRegion="polite">
         {title}
       </Text>
       <Text style={styles.text}>{text}</Text>
       {children}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -26,7 +31,8 @@ export const Button = (v: { label: string; isPlain?: boolean; onPress: () => voi
 
 const GAP = 24;
 const styles = StyleSheet.create({
-  screen: { flex: 1, justifyContent: "center", gap: 16, paddingHorizontal: GAP, backgroundColor: "#f4f4f4" },
+  screen: { flex: 1, backgroundColor: "#f4f4f4" },
+  content: { flexGrow: 1, justifyContent: "center", gap: 16, paddingHorizontal: GAP },
   title: { fontSize: 24, fontWeight: "700", color: "#111" },
   text: { fontSize: 16, lineHeight: 27, color: "#111" },
   button: {

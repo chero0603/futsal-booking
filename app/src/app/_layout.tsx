@@ -31,7 +31,11 @@ export default function Layout() {
   return (
     <>
       <StatusBar barStyle="dark-content" />
-      <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: "#111", tabBarInactiveTintColor: "#767676" }}>
+      {/* 裏のタブも画面につないでおく。外すと、Android では、裏で開き終わった画面の知らせ（web.tsx の receive）が、開き直すまで届かない */}
+      <Tabs
+        detachInactiveScreens={false}
+        screenOptions={{ headerShown: false, tabBarActiveTintColor: "#111", tabBarInactiveTintColor: "#767676" }}
+      >
         <Tabs.Screen name="index" options={tab("さがす", require("../../assets/search.png"))} />
         <Tabs.Screen name="reservations" options={tab("予約", require("../../assets/reservations.png"))} />
         <Tabs.Screen name="mypage" options={tab("マイページ", require("../../assets/mypage.png"))} />

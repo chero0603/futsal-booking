@@ -11,23 +11,22 @@ import {
   Linking,
   Platform,
   StyleSheet,
+  View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { pushReply, readMessage } from "./bridge.ts";
+import { addressToRefresh, oneAtATime, pushReply, readMessage } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { readServer } from "./server.ts";
+import { changed, shouldRefresh, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 /** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
 const APP_NAME = `FutsalApp/${Constants.expoConfig?.version}`;
-
-/** どれかのタブで、予約・取り消し・ログインなどを終えた回数。ほかのタブは、次に開いたときに読み直す */
-let changes = 0;
 
 /** ブラウザか、地図・電話・メールなどのアプリで開く */
 const openOutside = (url: string) =>
@@ -45,9 +44,12 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   const view = useRef<WebView<object>>(null);
   /** 開き直すときのアドレス（最後に開いた画面か、いま開こうとしている画面） */
   const page = useRef(first);
-  const seenChanges = useRef(changes);
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
-  const [shown, setShown] = useState({ id: 0, url: first, isOffline: false });
+  const [shown, setShown] = useState({ id: 0, url: first });
+  const [isStale, setIsStale] = useState(false);
+  /** 送った後、次の画面が開き終わるまで。入力の誤りなどで、同じ画面が出たときも終わる（isSending は、出し直して済むまで続く） */
+  const isWaiting = useRef(false);
+  const [isOffline, setIsOffline] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const isFocused = useIsFocused();
@@ -57,8 +59,11 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   const reopen = (url = page.current) => {
     page.current = url;
     setCanGoBack(false);
-    setShown(({ id }) => ({ id: id + 1, url, isOffline: false }));
+    setShown(({ id }) => ({ id: id + 1, url }));
   };
+  // Android は、読み直せば、「戻る」で戻る履歴が残る。iPhone で読み直すと、開けなかった画面ではなく、その前の画面が開く。
+  // フォームを送れなかったときは、同じものを送り直さないよう、送る前の画面を開く
+  const retry = () => (Platform.OS === "android" && !isSending.current ? view.current?.reload() : reopen());
 
   // 選んでいるタブをもう一度押したら、はじめの画面に戻る
   useEffect(
@@ -74,13 +79,15 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     if (!isFocused) setIsScanning(false);
   }, [isFocused]);
 
+  useEffect(() => watchChanges(setIsStale), []);
+
   useEffect(() => {
-    if (!isFocused || seenChanges.current === changes) return;
-    seenChanges.current = changes;
+    if (!shouldRefresh({ isFocused, isStale, isWaiting: isWaiting.current })) return;
+    setIsStale(false);
     // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
-    const [url] = page.current.split("#");
+    const [url] = addressToRefresh(page.current, SERVER).split("#");
     view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
-  }, [isFocused]);
+  }, [isFocused, isStale]);
 
   // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「さがす」のタブに戻るか、アプリを閉じる（expo-router の動き）
   useEffect(() => {
@@ -96,21 +103,26 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     page.current = url;
     if (!isSending.current) return;
     isSending.current = false;
-    changes += 1;
-    seenChanges.current = changes;
+    changed(setIsStale);
   };
-  const turnOnPush = async () => {
-    const asked = page.current;
-    const token = await askPushToken();
-    if (!token) return;
-    if (page.current === asked) view.current?.injectJavaScript(pushReply(token));
-    // 番号が届くまでに、ほかの画面へ移った
-    else Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。");
-  };
+  const [turnOnPush] = useState(() =>
+    oneAtATime(async () => {
+      const asked = page.current;
+      const token = await askPushToken();
+      if (!token) return;
+      if (page.current === asked) view.current?.injectJavaScript(pushReply(token));
+      // 番号が届くまでに、ほかの画面へ移った
+      else
+        Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。");
+    }),
+  );
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message.url);
-    if (message?.type === "sent") isSending.current = true;
+    if (message?.type === "sent") {
+      isSending.current = true;
+      isWaiting.current = true;
+    }
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
@@ -124,12 +136,6 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     view.current?.injectJavaScript(`location.assign(${JSON.stringify(url)}); true;`);
   };
 
-  if (shown.isOffline)
-    return (
-      <Screen title="通信できません" text="電波の届く所で、もう一度読み込んでください。">
-        <Button label="もう一度読み込む" onPress={() => reopen()} />
-      </Screen>
-    );
   return (
     // キーボードの分だけ縮める（iPhone の WebView は、自分でよける）
     <KeyboardAvoidingView
@@ -154,15 +160,30 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
         }}
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
         onMessage={receive}
+        onLoad={() => setIsOffline(false)}
+        onLoadEnd={() => {
+          isWaiting.current = false;
+        }}
         onError={(event) => {
           if (shouldGoBack(event.nativeEvent, SERVER)) {
             event.preventDefault();
             view.current?.goBack();
             return;
           }
-          setCanGoBack(false);
-          setShown((now) => ({ ...now, isOffline: true }));
+          setIsOffline(true);
+          // 読み直しが終わる前に、店頭の QR を読む画面を開いていた
+          setIsScanning(false);
         }}
+        // 通信できない画面の後ろに残るもの（Android では、英語の誤りの画面）は、読み上げない
+        importantForAccessibility={isOffline ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={isOffline}
+        renderError={() => (
+          <View style={StyleSheet.absoluteFill}>
+            <Screen title="通信できません" text="電波の届く所で、もう一度読み込んでください。">
+              <Button label="もう一度読み込む" onPress={retry} />
+            </Screen>
+          </View>
+        )}
         // スマホがメモリを空けるために、裏の画面を止めたとき
         onRenderProcessGone={() => reopen()}
         onContentProcessDidTerminate={() => reopen()}
