@@ -18,8 +18,9 @@ const WAITING = "/reservations?done=waiting";
 const ON = "このスマホの通知でも、お知らせします。";
 type Res = Awaited<ReturnType<Tab["get"]>>;
 
-const inAndroid = (tab: Tab) => {
-  tab.headers.set("user-agent", ANDROID);
+const APPS = [ANDROID, IPHONE];
+const inApp = (tab: Tab, app = ANDROID) => {
+  tab.headers.set("user-agent", app);
   return tab;
 };
 /** 受け取る設定にするボタン（送り先・アプリへの頼み・文）。無ければ null */
@@ -49,39 +50,38 @@ async function finished(t: TestContext) {
 
 test("アプリで、予約・イベントの申し込み・キャンセル待ちを終えた会員に、通知でも受け取るボタンが出る。受け取る設定にすると、同じ画面に戻り、ボタンは消える", async (t) => {
   const { tab, screens } = await finished(t);
-  inAndroid(tab);
-  for (const path of screens) {
-    const page = await tab.get(path);
-    assert.deepEqual(askOf(page), asks(path), path);
-    assert.ok(!page.text.includes(ON), path);
-    assert.equal((await tab.post(asks(path)[0] ?? "", { token: TOKEN })).location, path);
-    // 受け取る設定は、このスマホで 1 つ。どの画面でも、ボタンの代わりに、届くことが出る
-    for (const each of screens) {
-      const after = await tab.get(each);
-      assert.equal(askOf(after), null, each);
-      assert.match(plain(after.text), new RegExp(ON), each);
+  for (const app of APPS)
+    for (const path of screens) {
+      const page = await inApp(tab, app).get(path);
+      assert.deepEqual(askOf(page), asks(path), path);
+      assert.ok(!page.text.includes(ON), path);
+      assert.equal((await tab.post(asks(path)[0] ?? "", { token: TOKEN })).location, path);
+      // 受け取る設定は、このスマホで 1 つ。どの画面でも、ボタンの代わりに、届くことが出る
+      for (const each of screens) {
+        const after = await tab.get(each);
+        assert.equal(askOf(after), null, each);
+        assert.match(plain(after.text), new RegExp(ON), each);
+      }
+      await tab.post("/push/off");
     }
-    await tab.post("/push/off");
-  }
   // キャンセル待ちを終えたときのほかは、予約の一覧には出さない
   for (const path of ["/reservations", "/reservations?done=canceled"])
     assert.doesNotMatch((await tab.get(path)).text, /通知/, path);
 });
 
-test("ブラウザと、iPhone のアプリと、登録なしのお客さんには、通知のことが何も出ない", async (t) => {
+test("ブラウザと、登録なしのお客さんには、通知のことが何も出ない", async (t) => {
   const { app, tab, screens, wait } = await finished(t);
-  for (const ua of [CHROME, IPHONE]) {
-    tab.headers.set("user-agent", ua);
-    // 受け取る設定のスマホでも同じ
-    for (const change of [() => tab.post("/push/off"), () => tab.post("/push", { token: TOKEN })]) {
-      await change();
-      for (const path of [...screens, "/mypage"]) assert.doesNotMatch((await tab.get(path)).text, /通知/, path);
-    }
+  tab.headers.set("user-agent", CHROME);
+  // 受け取る設定のスマホでも同じ
+  for (const change of [() => tab.post("/push/off"), () => tab.post("/push", { token: TOKEN })]) {
+    await change();
+    for (const path of [...screens, "/mypage"]) assert.doesNotMatch((await tab.get(path)).text, /通知/, path);
   }
-  const guest = inAndroid(app.browser());
+  const guest = inApp(app.browser());
   await signIn(app, guest, "jiro@example.jp");
   const booked = await book(guest, {}, "/f/umi/book?court=A&date=2026-12-26&start=1140&end=1260&kind=general");
-  for (const path of [booked, await wait(guest)]) assert.doesNotMatch((await guest.get(path)).text, /通知/, path);
+  for (const path of [booked, await wait(guest)])
+    for (const ua of APPS) assert.doesNotMatch((await inApp(guest, ua).get(path)).text, /通知/, path);
 });
 
 /** マイページの「このスマホの通知」 */
@@ -90,23 +90,24 @@ const sectionOf = ({ text }: Res) =>
 
 test("アプリのマイページで、このスマホの通知を、受け取る設定にし、やめられる", async (t) => {
   const { app, tab } = await signedIn(t);
-  inAndroid(tab);
-  const off = await tab.get("/mypage");
-  assert.deepEqual(askOf(off), asks());
-  assert.match(sectionOf(off), /^このスマホの通知 .*メールに加えて、通知でも受け取れます。/);
-  assert.equal((await tab.post("/push", { token: TOKEN })).location, "/mypage#push");
-  const on = await tab.get("/mypage");
-  assert.equal(askOf(on), null);
-  assert.match(sectionOf(on), /^このスマホの通知 .*通知でも受け取っています。.* 通知を受け取るのをやめる$/);
-  assert.ok(screen(on).actions.includes("/push/off 通知を受け取るのをやめる"));
-  assert.equal((await tab.post("/push/off")).location, "/mypage#push");
-  assert.deepEqual(askOf(await tab.get("/mypage")), asks());
-  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  for (const ua of APPS) {
+    const off = await inApp(tab, ua).get("/mypage");
+    assert.deepEqual(askOf(off), asks());
+    assert.match(sectionOf(off), /^このスマホの通知 .*メールに加えて、通知でも受け取れます。/);
+    assert.equal((await tab.post("/push", { token: TOKEN })).location, "/mypage#push");
+    const on = await tab.get("/mypage");
+    assert.equal(askOf(on), null);
+    assert.match(sectionOf(on), /^このスマホの通知 .*通知でも受け取っています。.* 通知を受け取るのをやめる$/);
+    assert.ok(screen(on).actions.includes("/push/off 通知を受け取るのをやめる"));
+    assert.equal((await tab.post("/push/off")).location, "/mypage#push");
+    assert.deepEqual(askOf(await tab.get("/mypage")), asks());
+    assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  }
 });
 
 test("入力の誤りを出したマイページ（アプリに頼めない画面）には、通知の設定を出さない", async (t) => {
   const { tab } = await signedIn(t);
-  inAndroid(tab);
+  inApp(tab);
   const page = await tab.post("/mypage/public-profile", { username: "" });
   assert.equal(page.status, 400);
   assert.doesNotMatch(page.text, /id="push"/);
@@ -114,9 +115,9 @@ test("入力の誤りを出したマイページ（アプリに頼めない画�
 
 test("受け取る設定にできるのは、ログインしている本人だけ。ログインしていなければ、ログインしてから、同じ画面に戻る", async (t) => {
   const { app, screens } = await finished(t);
-  const guest = inAndroid(app.browser());
+  const guest = inApp(app.browser());
   await signIn(app, guest, "jiro@example.jp");
-  for (const tab of [inAndroid(app.browser()), guest]) {
+  for (const tab of [inApp(app.browser()), guest]) {
     for (const path of ["/push", "/push/off"])
       assert.equal((await tab.post(path, { token: TOKEN })).location, "/login");
     for (const next of screens) {
@@ -177,7 +178,7 @@ test("ほかのサイトからの送信では、受け取る設定にも、や�
 
 test("スマホの番号を、画面・応答のヘッダー・ログ・操作の記録に出さない", async (t) => {
   const { app, tab, screens } = await finished(t);
-  inAndroid(tab);
+  inApp(tab);
   const shown = async (res: Promise<Res>) => {
     const { text, headers } = await res;
     assert.ok(!`${text}${JSON.stringify([...headers])}`.includes("PushToken"));
