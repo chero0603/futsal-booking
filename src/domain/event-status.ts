@@ -19,6 +19,8 @@ export const isDecided = (event: Counted & Pick<Event, "decidedAt">) => event.de
 
 /** スタッフに見せる、申し込みの数（例: 5 / 15人） */
 export const countText = ({ type, entered, capacity }: Counted) => `${entered} / ${capacity}${EVENT_TYPES[type].unit}`;
+/** 申し込みの数を、絵（src/http/views/heads.ts）の読み上げで伝える文（例: 15 人中 12 人） */
+export const headsText = (event: Counted) => `${amount(event, event.capacity)}中 ${amount(event, event.entered)}`;
 /** 最少の開催人数に足りないときの文（例: あと 3 人で開催） */
 export const shortText = (event: Counted) => `あと ${amount(event, missing(event))}で開催`;
 
