@@ -23,8 +23,9 @@ import {
   waitOf,
 } from "./entries.ts";
 import { addOther, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
-import { cells, FRIDAY, h, names, plain } from "./ledger.ts";
-import { at, book, facts, links, mainOf, termsOf } from "./reserve.ts";
+import { cells, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
+import { at, book, facts, links, mainOf, termsOf, umi } from "./reserve.ts";
+import { forReview, REVIEW, REVIEW_ON, skipWaits, visitors, VISITORS } from "./review.ts";
 
 const SAME = { general: { visitor: 1500, member: 1300 } };
 /** 中止の知らせ。中身は、ここでは見ない */
@@ -666,3 +667,55 @@ test("申し込みの締め切りを過ぎていれば、退会で空いても�
   await signIn(app, tab);
   assert.deepEqual(await told(leave), []);
 });
+
+// ---------- ストアの審査用のログイン（docs/rules.md） ----------
+
+for (const [who, isMember] of VISITORS)
+  test(`審査用のログイン（${who}）: 申し込みとキャンセル待ちができるのは、審査用の施設だけ。画面で確かめた後に変わっていても、書き込む所で断る`, async (t) => {
+    skipWaits(t);
+    const app = umi(t, NOW, REVIEW_ON);
+    const [open, full] = [await add(app), await add(app, { courtIds: ["A"], capacity: 1, minimum: null })];
+    fill(app.db, full, 1);
+    const { reviewer, other } = await visitors(app, isMember);
+    const terms = termsOf((await other.get(entryOf(open))).text);
+    const [entry, wait] = [entryOf(open), waitOf(full)];
+    /** 書き込んだもの。fill の 1 件は除く */
+    const written = () => [rows(app, "eventEntry").length - 1, rows(app, "eventWait").length];
+    const refusedFor = async (tab: Tab, status: number) => {
+      for (const url of [entry, wait]) {
+        assert.equal((await tab.get(url)).status, status, url);
+        assert.equal((await tab.post(url, { ...NAMES, terms })).status, status, url);
+      }
+      assert.deepEqual(written(), [0, 0]);
+    };
+    /** 画面で確かめた後、書き込む直前に、施設の種類が変わったとき */
+    const refusedAtWrite = async (tab: Tab, review: boolean) => {
+      for (const [table, url] of [
+        ["eventEntry", entry],
+        ["eventWait", wait],
+      ] as const) {
+        forReview(app, "t1", !review);
+        beforeWrite(app, table, async () => void forReview(app, "t1", review));
+        const { location } = await tab.post(url, { ...NAMES, terms });
+        assert.doesNotMatch(location ?? "", /booked|reservations/, url);
+      }
+      assert.deepEqual(written(), [0, 0]);
+      assert.equal(rows(app, "customer").length, 1, "断った人の名前と電話番号も残さない");
+    };
+    assert.equal((await reviewer.get(page(open))).status, 200, "見ることはできる");
+    await refusedFor(reviewer, 403);
+    await refusedAtWrite(other, true);
+    await refusedFor(other, 404);
+    assert.equal((await other.get(page(open))).status, 404);
+    await refusedAtWrite(reviewer, false);
+
+    forReview(app);
+    await enter(reviewer, entry);
+    assert.match((await reviewer.post(wait, NAMES)).location ?? "", /^\/reservations\?/);
+    assert.deepEqual(written(), [1, 1]);
+    forReview(app, "t1", false);
+    await enter(other, entry);
+    assert.match((await other.post(wait, NAMES)).location ?? "", /^\/reservations\?/);
+    assert.deepEqual(written(), [2, 2]);
+    assert.deepEqual(rows(app, "customer", "email").slice(1), [[REVIEW.email], [TARO]]);
+  });

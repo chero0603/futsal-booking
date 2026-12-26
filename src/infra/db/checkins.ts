@@ -7,7 +7,8 @@ import { DAY_END } from "../../domain/court-rate.ts";
 import { enteredText, EVENT_TYPE_IDS } from "../../domain/event.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { type Booker, OWN_ROWS } from "./customers.ts";
+import { type Booker, emailOf, OWN_ROWS } from "./customers.ts";
+import { bookableBy, reviewOf } from "./reviewers.ts";
 import { all, changes, date, one } from "./rows.ts";
 
 /**
@@ -91,11 +92,11 @@ export const checkinStore = (db: D1Database) => ({
 
   /**
    * 本人が受け付ける。渡すのは、本人が受け付けられると確かめたもの。その後に、スタッフが先に受け付けたか、取り消したか（イベントの
-   * 中止も）、別の日時に動かしていれば、何もせず false
+   * 中止も）、別の日時に動かしているか、本人が書き込めない施設（bookableBy）なら、何もせず false
    */
   arrive: async (
     tenantId: string,
-    { table, id, status, startAt }: Pick<Row, "table" | "id" | "status" | "startAt">,
+    { table, id, status, startAt, owner }: Pick<Row, "table" | "id" | "status" | "startAt" | "owner">,
     actor: Actor,
     now: Date,
   ) =>
@@ -104,9 +105,10 @@ export const checkinStore = (db: D1Database) => ({
         db
           .prepare(
             `UPDATE "${table}" SET "status" = 'arrived', "arrivedBy" = 'customer'${TABLES[table].step}
-               WHERE "tenantId" = ? AND "id" = ? AND "status" = ? AND ${TABLES[table].startAt} = ?`,
+               WHERE "tenantId" = ?1 AND "id" = ?2 AND "status" = ?3 AND ${TABLES[table].startAt} = ?4
+                 AND ${bookableBy(reviewOf("?1"), emailOf("?5", "?6"))}`,
           )
-          .bind(tenantId, id, status, startAt.toISOString()),
+          .bind(tenantId, id, status, startAt.toISOString(), owner.userId, owner.email),
         recordIfChanged(db, TABLES[table].action, actor, id, now),
       ]),
     ),

@@ -261,7 +261,7 @@ test("サービス管理者がその施設に行った操作は、「運営」�
 
   // 新しく作った施設の記録には、作ったところから残る。サービス管理者の番号がスタッフと同じでも、そのスタッフの名前は読まない
   named(app, "s1", "山田 花子");
-  const id = await store.create("やま", { ...BOSS, id: "s1" });
+  const id = await store.create({ name: "やま", review: false }, { ...BOSS, id: "s1" });
   assert.deepEqual(
     (await auditLogStore(app.bindings.DB).ofTenant(id, 1)).entries.map((e) => [e.action, e.actor, e.targetId]),
     [["施設を作成", null, id]],

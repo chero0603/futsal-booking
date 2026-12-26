@@ -20,6 +20,7 @@ import {
   type Tab,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
+import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 import { authenticator, type Key, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const NEWCOMER = "new@example.jp";
@@ -382,4 +383,20 @@ test("スタッフの操作は、スタッフの操作として、対象の種�
   assert.deepEqual(operations(app, "actorId", "actorType", "action", "targetType", "targetId", "tenantId", "device"), [
     ["s1", "staff", "staff.invite", "invitation", invitation?.["id"], "t1", "iPhone・Safari"],
   ]);
+});
+
+test("ストアの審査用のログインは、スタッフのログインには使えない。同じアドレスのスタッフには、いつもどおりメールでコードが届く", async (t) => {
+  const waits = skipWaits(t);
+  const app = startApp(t, REVIEW_ON);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", REVIEW.email, "t1", "owner");
+  const tab = app.browser();
+  await tab.post("/staff/login", { email: REVIEW.email });
+  await app.settle();
+  const long = screen(await tab.post("/staff/login/verify", { otp: REVIEW.code }));
+  assert.deepEqual([long.status, long.errors], [400, { otp: "確認コードは6桁の数字で入力してください。" }]);
+  assert.deepEqual(rows(app, "staffSession", "id"), []);
+  assert.deepEqual(waits, [], "待ち時間も変えない");
+  assert.equal((await tab.post("/staff/login/verify", { otp: lastCode(app) })).location, "/staff");
+  assert.deepEqual(rows(app, "reviewer", "email"), []);
 });

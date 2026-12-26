@@ -22,6 +22,7 @@ import {
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { names, plain } from "./ledger.ts";
+import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 import { codeRoutes } from "./routes.ts";
 import { authenticator, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
@@ -415,6 +416,21 @@ test("操作の記録: 台帳の操作には、対象のコートと時間や、
     ["16,000円 → 12,000円"],
     "内容の無い記録には出さない",
   );
+});
+
+test("ストアの審査用のログインは、管理者のログインには使えない。同じアドレスの管理者には、いつもどおりメールでコードが届く", async (t) => {
+  const waits = skipWaits(t);
+  const app = startApp(t, REVIEW_ON);
+  addAdmin(app, "boss", REVIEW.email);
+  const tab = app.browser();
+  await tab.post("/admin/login", { email: REVIEW.email });
+  await app.settle();
+  const long = screen(await tab.post("/admin/login/verify", { otp: REVIEW.code }));
+  assert.deepEqual([long.status, long.errors], [400, { otp: "確認コードは6桁の数字で入力してください。" }]);
+  assert.deepEqual(rows(app, "adminSession", "id"), []);
+  assert.deepEqual(waits, [], "待ち時間も変えない");
+  assert.equal((await tab.post("/admin/login/verify", { otp: lastCode(app) })).location, "/admin/passkey");
+  assert.deepEqual(rows(app, "reviewer", "email"), []);
 });
 
 test("操作の記録: 管理者でなければ開けない", async (t) => {

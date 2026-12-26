@@ -6,6 +6,7 @@ import { type BookingRules, STEPS } from "../../domain/facility.ts";
 import type { Point } from "../../domain/place.ts";
 import { busyOf } from "./court-uses.ts";
 import { courtsOf } from "./courts.ts";
+import { bookableBy, shownTo } from "./reviewers.ts";
 import { all, changed, fees, flag, json, nullableDate, one } from "./rows.ts";
 
 /** 施設の位置の列。登録していなければ、どちらも null */
@@ -38,6 +39,8 @@ const facilityColumns = place.extend({
   publishedAt: nullableDate,
 });
 const facilityRow = facilityColumns.transform(withPoint);
+/** bookable は、開いた人が、ネットで予約・申し込み・キャンセル待ち・受付をできるか（審査用の人が、ふつうの施設を開いたときは false） */
+const publicRow = facilityColumns.extend({ bookable: flag }).transform(withPoint);
 
 /** お客さんに貸しているもの。隠したコートと料金の種類を除く */
 function lent<F extends { kinds: z.output<typeof kind>[] }>(facility: F, courts: Awaited<ReturnType<typeof courtsOf>>) {
@@ -65,6 +68,8 @@ const rulesRow = facilityColumns.pick({
 
 /** お客さんに見せる施設か（公開していて、停止中でない）。f は facility、t は tenant の行 */
 export const PUBLISHED = `(f."publishedAt" IS NOT NULL AND t."disabledAt" IS NULL)`;
+/** email（開いた人の、確かめたアドレスを表す SQL の式）の人に見せる施設か。審査用の施設は、審査用の人だけに見せる */
+export const publicTo = (email: string) => `(${PUBLISHED} AND ${shownTo('f."review"', email)})`;
 
 const readers = (db: D1Database) => ({
   /** 施設の設定と、すべてのコート（並び順） */
@@ -80,28 +85,34 @@ const readers = (db: D1Database) => ({
     return facility && { ...facility, courts: await courtsOf(db, tenantId) };
   },
 
-  /** 公開ページに出す施設。公開していない施設と、停止中の施設は null。隠したコートと料金の種類は含めない */
-  findPublic: async (slug: string) => {
+  /**
+   * email（開いた人の、確かめたアドレス。無ければ null）の人の公開ページに出す施設。公開していない施設・停止中の施設と、審査用の人で
+   * ない人が開いた、審査用の施設は null。隠したコートと料金の種類は含めない
+   */
+  findPublic: async (slug: string, email: string | null) => {
     const facility = await one(
       db
         .prepare(
-          `SELECT f.*, t."name" FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
-           WHERE f."slug" = ? AND ${PUBLISHED}`,
+          `SELECT f.*, t."name", ${bookableBy('f."review"', "?2")} AS "bookable"
+           FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
+           WHERE f."slug" = ?1 AND ${publicTo("?2")}`,
         )
-        .bind(slug),
-      facilityRow,
+        .bind(slug, email),
+      publicRow,
     );
     return facility && lent(facility, await courtsOf(db, facility.tenantId));
   },
 
-  /** 公開していて、停止中でない施設のすべて。市区町村の番号の順（同じなら、名前の順） */
-  listPublic: () =>
+  /** email の人に見せる、公開していて、停止中でない施設のすべて（findPublic と同じ）。市区町村の番号の順（同じなら、名前の順） */
+  listPublic: (email: string | null) =>
     all(
-      db.prepare(
-        `SELECT f."tenantId", f."slug", t."name", f."city", f."access", f."lat", f."lng"
-         FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
-         WHERE ${PUBLISHED} ORDER BY f."city", t."name", t."id"`,
-      ),
+      db
+        .prepare(
+          `SELECT f."tenantId", f."slug", t."name", f."city", f."access", f."lat", f."lng"
+           FROM "facility" f JOIN "tenant" t ON t."id" = f."tenantId"
+           WHERE ${publicTo("?")} ORDER BY f."city", t."name", t."id"`,
+        )
+        .bind(email),
       listed,
     ),
 

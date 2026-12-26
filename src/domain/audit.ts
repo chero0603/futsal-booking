@@ -97,6 +97,7 @@ export const AUDIT_ACTIONS = {
   "member.resume": { label: "会員の利用を再開", target: "member" },
   // 会員本人の操作（対象は本人）。成功したときだけ残し、失敗したログインは残さない（匿名の計測だけ）
   "account.sign_in": { label: "ログイン", target: "member" },
+  "account.review_sign_in": { label: "審査用のコードで確認", target: "member" },
   "account.sign_out": { label: "ログアウト", target: "member" },
   "account.sign_out_others": { label: "ほかの端末をログアウト", target: "member" },
   "account.change_email": { label: "メールアドレスを変更", target: "member" },

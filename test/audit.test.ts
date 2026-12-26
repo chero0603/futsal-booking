@@ -84,6 +84,7 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["member.suspend", "会員の利用を停止", "member"],
       ["member.resume", "会員の利用を再開", "member"],
       ["account.sign_in", "ログイン", "member"],
+      ["account.review_sign_in", "審査用のコードで確認", "member"],
       ["account.sign_out", "ログアウト", "member"],
       ["account.sign_out_others", "ほかの端末をログアウト", "member"],
       ["account.change_email", "メールアドレスを変更", "member"],

@@ -9,7 +9,7 @@ import type { Log } from "./court-uses.ts";
 import { type Booker, type Customer, customerKey, OWN_ROWS, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { NOT_ENTERED } from "./entries.ts";
 import { ENTERED } from "./events.ts";
-import { PUBLISHED } from "./facilities.ts";
+import { publicTo } from "./facilities.ts";
 import { all, changes, counts, date, nullableDate } from "./rows.ts";
 
 /** 待てるか（saveCustomer の when）。満員で、まだ申し込んでいないこと */
@@ -31,7 +31,7 @@ const ownRow = z.object({
   capacity: z.number(),
   canceledAt: nullableDate,
   entered: z.number(),
-  /** 施設の名前と、施設のページの名前（公開していなければ null） */
+  /** 施設の名前と、施設のページの名前（公開していないか、本人に見せない施設なら null） */
   facility: z.string(),
   slug: z.string().nullable(),
 });
@@ -63,7 +63,7 @@ export const waitStore = (db: D1Database) => ({
       db
         .prepare(
           `SELECT w."eventId", w."counts", e."name", e."type", e."startAt", e."endAt", e."closeHours", e."capacity",
-             e."canceledAt", ${ENTERED} AS "entered", t."name" AS "facility", iif(${PUBLISHED}, f."slug", NULL) AS "slug"
+             e."canceledAt", ${ENTERED} AS "entered", t."name" AS "facility", iif(${publicTo("?2")}, f."slug", NULL) AS "slug"
            FROM "customer" p JOIN "eventWait" w ON w."tenantId" = p."tenantId" AND w."customerId" = p."id"
              JOIN "event" e ON e."tenantId" = w."tenantId" AND e."id" = w."eventId"
              JOIN "tenant" t ON t."id" = w."tenantId" JOIN "facility" f ON f."tenantId" = w."tenantId"

@@ -48,7 +48,7 @@ function tenants() {
 
 test("作成: 施設を作り、記録する", async () => {
   const { db, store, logs } = tenants();
-  const id = await store.create("みどり", A1, NOW);
+  const id = await store.create({ name: "みどり", review: false }, A1, NOW);
   assert.deepEqual(
     (await store.list()).map((t) => t.name),
     ["みどり", "さくら"],
@@ -125,7 +125,7 @@ test("コードを使えるのは、スタッフのアカウントがある人�
 
 test("スタッフの所属先と参加できる招待。ほかの施設の所属は返さない", async () => {
   const { store, memberships } = tenants();
-  const t2 = await store.create("みどり", A1, NOW);
+  const t2 = await store.create({ name: "みどり", review: false }, A1, NOW);
   await store.invite(t2, "s1@example.jp", A1, NOW);
   const mine = await memberships.forStaff("s1", "s1@example.jp", NOW);
   assert.deepEqual(

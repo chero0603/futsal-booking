@@ -94,6 +94,94 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 
 無料の Apple ID で入れたアプリは、7 日で開けなくなります。2 をもう一度行います。
 
+## ストアの審査に出すとき
+
+審査の担当者は、当サービスのメールを受け取れないので、審査用のログインと、審査用の施設を使います（決まりは `docs/rules.md`「ストアの審査用のログイン」、用意のしかたと、公開した後も使える状態を保つことは `docs/store-review.md`）。隠した機能と見なされないように、審査用の施設が審査用の人にだけ見えることも、審査メモに書きます。
+
+| 入れるもの | App Store Connect | Google Play Console |
+| --- | --- | --- |
+| 審査用のアドレスとコード | 「App Review に関する情報」の、サインインのユーザー名とパスワード | 「アプリのアクセス権」の、ユーザー名とパスワード |
+| 下の審査メモ | 同じ画面の「メモ」 | 同じ画面の、そのほかの手順。欄に入りきらなければ、1〜3 と、QR の画像のリンクを先に書く |
+| 受付の QR の画像 | 同じ画面の「添付ファイル」 | 画像を付ける欄が無ければ、画像を開けるリンクを書く |
+
+下の `<…>` を埋めます。アドレスとコードは、ストアの画面にだけ入れ、このファイルには書きません。画面の言葉を変えたら、ひな形も直します。ストア用のアプリに、書いた機能が入っていることも、出す前に確かめます。
+
+**日本語**
+
+```text
+このアプリは、フットサルのコートを予約し、個人参加などのイベントに申し込むためのものです。
+
+1. ログイン
+メールで届く確認コードの代わりに、下のアドレスとコードを使ってください。コードのメールは送られません。
+- 「マイページ」タブを開き、「メールアドレス」に <審査用のアドレス> を入れて、「コードを送る」を押す
+- 次の画面の「確認コード」に、<審査用のコード> を入れて、「確認する」を押す（画面には6桁と出ますが、このアドレスでは、このコードを入れてください）
+- はじめての方には、会員登録の画面が出ます。ユーザーネームを入れて「登録する」を押し、地域を聞く画面では「あとで決める」を押す
+- コードを送れるのは、1時間に5回までです。コードは、送ってから5分のあいだ、3回まで試せます
+
+2. 予約
+審査用の施設「<施設の名前>」を使ってください。見本の施設なので、審査用のアドレスでログインした方にだけ見えます。先に 1 を済ませてください。ほかの施設も見られますが、実際に営業しているため、審査用のアドレスでは予約できません。
+- 「コート」タブを開き、「名前を入れる」を押して、「<施設の名前>」をさがして選ぶ（日にちが先に出たら、画面の上の場所の名前を押す）
+- 今日の日にちを押し、「<施設の名前>」の昼か夜を押して、表の「○」を押す。時間とコートを選んで「この内容で進む」を押す
+- 名前と電話番号（090 で始まる 11 桁の、どの番号でも可）を入れて、「予約を確定する」を押す
+- 支払いは、当日に施設で行います。アプリの中では支払いません
+- イベントは、施設のページの「イベント」から申し込めます
+
+3. 受付（店頭の QR をカメラで読む）
+- 今日の予約があると、「予約」タブに「受付」が出ます。押すと、カメラが開きます（許可してください）
+- 添付の QR の画像を、別の画面に出して読み取り、「受付する」を押す
+- 予約の終わりの時刻を過ぎると、受付はできません。先の時刻の予約で試してください
+
+4. スマホの機能
+- カメラ: 店頭の QR を読んで受付をする
+- カレンダー: 予約の後の「カレンダーに追加」から、スマホの予定に入れる
+- 共有: 予約の「チームに共有」と、イベントの「友だちに教える」から、スマホの共有の画面で送る。イベントのリンクは、審査用の施設では、ログインした端末でだけ開けます
+- 通知: 予約の変更や、前の日のお知らせを受け取る（マイページで設定）
+- 現在地: 近くの施設をさがす（場所を選ぶ画面の「いまいる場所」を押したときだけ）
+
+5. そのほか
+- 画面の内容（空き・料金・予約）は、当サービスのサーバーから出しています。タブ・カメラ・カレンダー・共有・通知・通信できないときの画面は、アプリが出しています
+- 施設のスタッフが使う画面は、アプリにはありません。パソコンやスマホのブラウザで使うもので、施設にだけ案内しています
+- 会員の情報は、マイページの「退会する」で消せます。これからの予約があるときは、「すべて取り消して退会する」が出て、まとめて取り消せます。同じアドレスとコードで、何度でも登録し直せます
+```
+
+**英語**
+
+```text
+This app lets people book futsal courts and join pickup games, classes and tournaments in Japan. The app is in Japanese only; the labels you need are quoted below.
+
+1. Sign in
+Please use the address and code below instead of a code sent by email. No code email is sent for this address.
+- Open the "マイページ" (My Page) tab, enter <review address> in "メールアドレス", and tap "コードを送る" (Send code).
+- On the next screen, enter <review code> in "確認コード" and tap "確認する" (Confirm). The screen mentions a 6-digit code, but please enter this longer code for this address.
+- The first time, a sign-up screen appears. Enter any user name and tap "登録する" (Register). When asked for your area, tap "あとで決める" (Decide later).
+- A code can be requested up to 5 times per hour. It works for 5 minutes and can be tried 3 times.
+
+2. Book a court
+Please use the sample facility "<facility name>". It is shown only to people signed in with the review address, so please finish step 1 first. You can also view other facilities, but they are real businesses, so the review address cannot book them.
+- Open the "コート" (Courts) tab, tap "名前を入れる" (Enter a name), then search for and choose "<facility name>". If dates appear first, tap the place name at the top of the screen.
+- Tap today's date, then "昼" (daytime) or "夜" (evening) under "<facility name>", and tap a "○" in the timetable. Choose the time and court, then tap "この内容で進む" (Continue).
+- Enter a name and phone number (any 11-digit number starting with 090) and tap "予約を確定する" (Confirm booking).
+- Payment is made at the facility on the day. There is no payment in the app.
+- To join an event, choose one under "イベント" (Events) on the facility page.
+
+3. Check in (scan the QR code at the front desk with the camera)
+- When you have a booking for today, "受付" (Check in) appears in the "予約" (Bookings) tab. Tap it and allow camera access.
+- Show the attached QR code image on another screen, scan it, and tap "受付する" (Check in).
+- Check-in is not possible after the booking's end time, so please book a later time today (Japan time).
+
+4. Device features
+- Camera: scans the QR code at the front desk to check in.
+- Calendar: "カレンダーに追加" (Add to calendar) after booking adds it to the device calendar.
+- Sharing: "チームに共有" (Share with team) for a booking and "友だちに教える" (Tell a friend) for an event open the share sheet. For the sample facility, an event link opens only on a device signed in with the review address.
+- Notifications: changes to bookings and reminders the day before (set in My Page).
+- Location: finds nearby facilities, only when you tap "いまいる場所" (Current location).
+
+5. Other notes
+- Screen contents (availability, prices, bookings) come from our server. The tabs, camera, calendar, sharing, notifications and offline screen are provided by the app itself.
+- The screens for facility staff are not in this app. Staff use them in a web browser, and we give the address only to facilities.
+- To delete the account, use "退会する" (Delete account) in My Page. If you have upcoming bookings, the button reads "すべて取り消して退会する" and cancels them all at once. You can register again with the same address and code at any time.
+```
+
 ## うまくいかないとき
 
 | 起きること | 直し方 |

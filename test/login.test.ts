@@ -1,7 +1,9 @@
 // ログイン画面・メールアドレスでのログイン・ログアウト（src/features/login）と、本人確認（src/features/reauth）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { bookingStore } from "../src/infra/db/bookings.ts";
 import { startApp } from "./app.ts";
+import { booking, log, noMail } from "./booking.ts";
 import {
   addAccount,
   addMember,
@@ -16,11 +18,15 @@ import {
   screen,
   signedIn,
   signIn,
+  signInWith,
   startAt,
   TARO,
   wrongCode,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
+import { addCourts } from "./ledger.ts";
+import { termsOf } from "./reserve.ts";
+import { forReview, REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
 
 const BAD_EMAIL = "メールアドレスは、taro@example.com のような形で入力してください。";
 const WRONG = "コードが違います。もう一度入力してください。";
@@ -339,6 +345,206 @@ test("会員のいないアドレスのコードが合えば、会員を作ら�
   ]);
   assert.doesNotMatch(String(rows(app, "verification", "identifier")), new RegExp(tab.cookies.get("signup") ?? ""));
   assert.deepEqual([(await tab.get("/api/me")).status, (await tab.get("/mypage")).location], [401, "/login"]);
+});
+
+// ---------- ストアの審査用のログイン（docs/rules.md） ----------
+
+/** 会員登録が済むと開く画面 */
+const REGISTERED = "/mypage/area?done=registered";
+/** 審査用のログインを使うアプリを、now に動かす。会員登録の期限は DB の時計でも比べるので、登録するテストは、今の時刻で動かす */
+function reviewing(t: TestContext) {
+  skipWaits(t);
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  return { app: startApp(t, REVIEW_ON), now };
+}
+/** 審査用の人が会員登録を終えて、ログインしているところ */
+async function reviewer(t: TestContext) {
+  const { app, now } = reviewing(t);
+  const tab = app.browser();
+  assert.equal((await signInAsReviewer(tab)).location, "/signup");
+  assert.equal((await tab.post("/signup", { username: "審査" })).location, REGISTERED);
+  return { app, tab, now };
+}
+
+test("審査用のログイン: メールを送らずに、決めたコードで、会員登録・ログイン・本人確認ができる", async (t) => {
+  const { app, tab, now } = await reviewer(t);
+  assert.deepEqual(rows(app, "user", "email", "username"), [[REVIEW.email, "審査"]]);
+  t.mock.timers.setTime(now + 10 * MINUTE);
+  assert.equal((await tab.get("/account/delete")).location, "/reauth");
+  assert.equal(screen(await tab.post("/reauth/email")).heading, "本人確認コードの入力");
+  assert.equal((await tab.post("/reauth/email/verify", { otp: REVIEW.code })).location, "/reauth/done");
+  assert.equal((await tab.get("/reauth/done")).location, "/account/delete");
+  t.mock.timers.setTime(now + 20 * MINUTE);
+  // 全角や、空白で区切った形で入れてもよい
+  const other = app.browser();
+  await other.post("/login/email", { email: ` ${REVIEW.email.toUpperCase()} ` });
+  const typed = "０１２３４ 56789 01234 56789";
+  assert.equal((await other.post("/login/email/verify", { otp: typed })).location, "/mypage");
+  await app.settle();
+  const codes = app.mails().filter(({ subject }) => /コード/.test(subject));
+  assert.deepEqual(codes, [], "確認コードのメールは送らない");
+});
+
+test("審査用のログイン: 予約を残して退会した後も、同じアドレスとコードで、会員登録からやり直せる", async (t) => {
+  const { app, tab, now } = await reviewer(t);
+  addTenant(app, "t1", "うみ");
+  addCourts(app);
+  forReview(app);
+  const [startAt, endAt] = [new Date(now + 24 * 60 * MINUTE), new Date(now + 25 * 60 * MINUTE)];
+  const customer = { name: "審査", phone: "09000000001", email: REVIEW.email };
+  await bookingStore(app.bindings.DB).add("t1", booking({ startAt, endAt, customer }), log(), noMail);
+  const { text } = await tab.get("/account/delete");
+  assert.match(text, /うみ・Aコート/);
+  assert.equal((await tab.post("/account/delete", { terms: termsOf(text) })).location, "/login?done=deleted");
+  assert.deepEqual([rows(app, "user", "id"), rows(app, "booking", "status")], [[], [["canceled"]]]);
+  t.mock.timers.setTime(now + MINUTE);
+  assert.equal((await signInAsReviewer(tab)).location, "/signup");
+  assert.equal((await tab.post("/signup", { username: "審査 2" })).location, REGISTERED);
+  assert.deepEqual(rows(app, "user", "email", "username"), [[REVIEW.email, "審査 2"]]);
+  assert.doesNotMatch((await tab.get("/reservations?view=past")).text, /うみ/, "前の予約は出ない");
+  assert.equal((await tab.get("/f/umi")).status, 200, "審査用の人のまま");
+});
+
+test("審査用のログイン: LINE から始めた会員登録でも、審査用のアドレスなら、決めたコードで確かめる", async (t) => {
+  const { app } = reviewing(t);
+  const tab = app.browser();
+  answerAs(t, { sub: "line-1", name: "審査" });
+  await signInWith(tab, "line");
+  assert.equal((await tab.post("/signup", { username: "審査", email: REVIEW.email })).location, "/signup/verify");
+  assert.equal((await tab.post("/signup/verify", { otp: REVIEW.code })).location, REGISTERED);
+  assert.deepEqual(rows(app, "user", "email"), [[REVIEW.email]]);
+  assert.deepEqual(rows(app, "reviewer", "email"), [[REVIEW.email]]);
+});
+
+test("審査用のログイン: ほかのアドレスでは、審査用のコードは通らない。コードを確かめるまでの応答は、審査用のアドレスでも同じ", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  addMember(app);
+  const seen = async (email: string) => {
+    t.mock.timers.setTime(T0);
+    const tab = app.browser();
+    const steps = [
+      await tab.post("/login/email", { email }),
+      await tab.get("/login/email/code"),
+      await tab.post("/login/email/resend"),
+      await tab.post("/login/email/verify", { otp: "12345" }),
+      await tab.post("/login/email/verify", { otp: "012345678901234" }),
+      // 審査用のアドレスには 6 桁のコード、ほかのアドレスには審査用のコード。どちらも、違うコードと同じ
+      await tab.post("/login/email/verify", { otp: email === REVIEW.email ? "000000" : REVIEW.code }),
+      await tab.post("/login/email/verify", { otp: `${REVIEW.code}0` }),
+      await tab.post("/login/email/verify", { otp: "99999999999999999999" }),
+      await tab.post("/login/email/verify", { otp: "99999999999999999999" }),
+    ];
+    t.mock.timers.setTime(T0 + MINUTE);
+    steps.push(await tab.post("/login/email/resend"));
+    t.mock.timers.setTime(T0 + 7 * MINUTE);
+    steps.push(await tab.post("/login/email/verify", { otp: "99999999999999999999" }));
+    return steps.map(({ status, location, headers, text }) => ({
+      status,
+      location,
+      headers: [...headers.keys()],
+      errors: screen({ status, location, headers, text }).errors["otp"],
+      text: text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replace(/ value="\d*"/, ""),
+    }));
+  };
+  const stranger = await seen("nobody@example.jp");
+  const FORMAT = "確認コードは6桁の数字で入力してください。";
+  assert.deepEqual(
+    stranger.map(({ errors }) => errors),
+    [
+      undefined,
+      undefined,
+      undefined,
+      FORMAT,
+      FORMAT,
+      WRONG,
+      WRONG,
+      WRONG,
+      "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
+      undefined,
+      "コードの有効期限（5分）が切れました。コードを再送してください。",
+    ],
+  );
+  assert.deepEqual(await seen(TARO), stranger);
+  assert.deepEqual(await seen(REVIEW.email), stranger);
+  assert.deepEqual(rows(app, "session", "id"), []);
+  assert.deepEqual(rows(app, "reviewer", "email"), []);
+  assert.ok(!app.mails().some(({ to }) => to === REVIEW.email));
+});
+
+test("審査用のログイン: 使う間は、どのアドレスでも、応答までに同じだけ待つ（待ち時間から、審査用のアドレスを分からせない）", async (t) => {
+  const waiting: (() => void)[] = [];
+  t.mock.method(globalThis, "setTimeout", (run: () => void, ms: number) => {
+    assert.equal(ms, 1500);
+    waiting.push(run);
+  });
+  const app = startAt(t, REVIEW_ON);
+  addMember(app);
+  answerAs(t, { sub: "line-1", name: "花" });
+  const tab = app.browser();
+  await signInWith(tab, "line");
+  const idle = () => new Promise((resolve) => setImmediate(resolve));
+  /** 送り終えても（sent は、そこまでに届いたメールの数）、待つ時間が過ぎるまでは答えないこと */
+  async function held(send: () => Promise<{ location: string | null }>, sent: number) {
+    let done = false;
+    const response = send().finally(() => (done = true));
+    // 送り終えるまでの長さは機械によるので、回数では数えない（待たずに答えたか、10 秒たっても送らなければ、下で落ちる）
+    const limit = performance.now() + 10_000;
+    while (!done && !(waiting.length && app.mails().length === sent) && performance.now() < limit) await idle();
+    for (let i = 0; i < 50; i++) await idle();
+    assert.deepEqual([done, waiting.length], [false, 1]);
+    waiting.shift()?.();
+    const { location } = await response;
+    assert.equal(app.mails().length, sent);
+    return location;
+  }
+  const login = (email: string) => () => app.browser().post("/login/email", { email });
+  assert.equal(await held(login("nobody@example.jp"), 1), "/login/email/code");
+  assert.equal(await held(login(REVIEW.email), 1), "/login/email/code");
+  // LINE・Google から始めた会員登録で、コードの代わりにお知らせを送るときも同じ（会員のいるアドレスを分からせない）
+  assert.equal(await held(() => tab.post("/signup", { username: "花", email: TARO }), 2), "/signup/verify");
+  assert.deepEqual(waiting, []);
+});
+
+test("審査用のログイン: 送る回数の上限と Turnstile は、ほかのアドレスと同じにかかる", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, {
+    config: { ...REVIEW_ON.config, turnstileSiteKey: "site-key" },
+    secrets: { ...REVIEW_ON.secrets, turnstileSecretKey: "turnstile-secret" },
+  });
+  let passed = false;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ success: passed }));
+  const tab = app.browser();
+  const send = () => tab.post("/login/email", { email: REVIEW.email, "cf-turnstile-response": "token" });
+  assert.deepEqual(screen(await send()).pageErrors, ["確認が完了しませんでした。もう一度お試しください。"]);
+  passed = true;
+  assert.equal((await send()).location, "/login/email/code");
+  assert.deepEqual(screen(await tab.post("/login/email/resend")).notices, [`info: ${RECENT}`]);
+  for (let i = 1; i < 5; i++) {
+    t.mock.timers.setTime(T0 + i * 3 * MINUTE);
+    await tab.post("/login/email/resend");
+  }
+  t.mock.timers.setTime(T0 + 20 * MINUTE);
+  assert.match(screen(await send()).errors["email"] ?? "", /^送信回数の上限に達しました。/);
+});
+
+test("審査用のログインを使わなければ、長いコードは受け付けず、欄も待ち時間も、今までと変わらない", async (t) => {
+  const waits = skipWaits(t);
+  const app = startAt(t);
+  const tab = app.browser();
+  await tab.post("/login/email", { email: REVIEW.email });
+  assert.deepEqual(waits, []);
+  assert.deepEqual(
+    app.mails().map(({ to }) => to),
+    [REVIEW.email],
+  );
+  const field = (html: string) => /<input id="otp"[^>]*>/.exec(html)?.[0] ?? "";
+  assert.match(field((await tab.get("/login/email/code")).text), / maxlength="12" .* data-rule="code" /);
+  const long = screen(await tab.post("/login/email/verify", { otp: REVIEW.code }));
+  assert.deepEqual([long.status, long.errors], [400, { otp: "確認コードは6桁の数字で入力してください。" }]);
+  assert.equal((await tab.post("/login/email/verify", { otp: lastCode(app) })).location, "/signup");
+  assert.deepEqual(rows(app, "reviewer", "email"), []);
 });
 
 // ---------- 本人確認 ----------

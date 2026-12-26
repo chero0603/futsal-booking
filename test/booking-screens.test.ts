@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import { addMember, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
-import { beforeWrite, FRIDAY, h, names, plain } from "./ledger.ts";
+import { beforeWrite, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 import {
   at,
   BOOK,
@@ -26,6 +26,7 @@ import {
   total,
   umi,
 } from "./reserve.ts";
+import { forReview, REVIEW, REVIEW_ON, skipWaits, visitors, VISITORS } from "./review.ts";
 
 const FULL = "先の予約は、1 つの施設で 10 件までです。どれかが終わるか、取り消すと、また予約できます。";
 
@@ -567,3 +568,55 @@ test("予約の完了の画面を開けるのは、予約した本人だけ", as
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
   for (const url of [path, BOOK, at("")]) assert.equal((await tab.get(url)).status, 404, "公開をやめた施設");
 });
+
+// ---------- ストアの審査用のログイン（docs/rules.md） ----------
+
+const REVIEW_ONLY = "この施設は使えません";
+for (const [who, isMember] of VISITORS) {
+  test(`審査用のログイン（${who}）: 予約できるのは、審査用の施設だけ。ふつうの施設は見られても、確定できない`, async (t) => {
+    skipWaits(t);
+    const app = umi(t, NOW, REVIEW_ON);
+    const { reviewer, other } = await visitors(app, isMember);
+    assert.equal((await reviewer.get(at(""))).status, 200, "見ることはできる");
+    for (const page of [await reviewer.get(BOOK), await reviewer.post(BOOK, FORM)]) {
+      assert.deepEqual([page.status, screen(page).heading], [403, REVIEW_ONLY]);
+      assert.match(page.text, /審査用のログインで予約と受付ができるのは、審査用の施設だけです。/);
+    }
+    assert.deepEqual([rows(app, "booking"), rows(app, "customer")], [[], []]);
+    const path = await book(other);
+    assert.equal((await other.get(path)).status, 200, "ほかの人は、いつもどおり");
+
+    forReview(app);
+    for (const page of [await other.get(at("")), await other.get(BOOK), await other.post(BOOK, FORM)])
+      assert.equal(page.status, 404, "ほかの人には見せない");
+    const noon = at("/book", { start: "720", end: "840" });
+    const mine = await book(reviewer, {}, noon);
+    assert.equal(screen(await reviewer.get(mine)).heading, "予約できました");
+    assert.equal((await other.get(mine)).status, 404);
+    assert.match(plain((await reviewer.get("/reservations")).text), /12:00〜14:00/);
+    assert.deepEqual(rows(app, "customer", "email", "userId"), [
+      [TARO, isMember ? "u1" : null],
+      [REVIEW.email, isMember ? "r1" : null],
+    ]);
+  });
+
+  test(`審査用のログイン（${who}）: 画面で確かめた後に変わっていても、書き込む所で断る。値を消した後に残ったログインでも、ふつうの施設は予約できない`, async (t) => {
+    skipWaits(t);
+    const app = umi(t, NOW, REVIEW_ON);
+    const { reviewer, other } = await visitors(app, isMember);
+    const refused = async (tab: Tab) => {
+      const { location } = await tab.post(BOOK, FORM);
+      assert.doesNotMatch(location ?? "", /booked/);
+      assert.deepEqual([rows(app, "booking"), rows(app, "customer"), rows(app, "courtUse")], [[], [], []]);
+    };
+    beforeWrite(app, async () => void forReview(app));
+    await refused(other);
+    beforeWrite(app, async () => void forReview(app, "t1", false));
+    await refused(reviewer);
+    // 設定の値を消すと、審査用のコードは使えなくなるが、残ったログインは、審査用の人のまま
+    app.bindings.config.reviewLogin = false;
+    app.bindings.secrets.review = undefined;
+    assert.equal((await reviewer.post(BOOK, FORM)).status, 403);
+    await book(other);
+  });
+}

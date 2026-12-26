@@ -6,20 +6,28 @@ import { dateOf } from "../domain/jst.ts";
 import { phoneOf } from "../domain/member.ts";
 import { weekOf } from "../domain/schedule.ts";
 import type { C } from "./context.ts";
+import { render } from "./render.ts";
 import { dayId } from "./schedule.ts";
 import { getSession, RESERVATIONS, withNext } from "./session.ts";
 import { guestEmail } from "./signup.ts";
+import { messageBody } from "./views/pages.ts";
 
 type Found = NonNullable<Awaited<ReturnType<C["var"]["store"]["facilities"]["findPublic"]>>>;
 /** 公開している施設。path は、施設のページのパス */
 export type Facility = Found & { path: string };
 
-/** URL の施設を開いて、run に進む。公開していない施設・停止中の施設・無い名前は、どれも同じ 404 */
+/** 開いた人の、確かめたアドレス。確かめていなければ null */
+const verifiedEmail = async (c: C) => (await visitorOf(c))?.email ?? null;
+
+/** お客さんの画面で、開いた人に見せる施設のすべて */
+export const publicFacilities = async (c: C) => c.var.store.facilities.listPublic(await verifiedEmail(c));
+
+/** URL の施設を開いて、run に進む。公開していない施設・停止中の施設・見せない施設（審査用）・無い名前は、どれも同じ 404 */
 export const onFacility =
   (run: (c: C, facility: Facility) => Response | Promise<Response>) =>
   async (c: C): Promise<Response> => {
     const slug = c.req.param("slug") ?? "";
-    const found = await c.var.store.facilities.findPublic(slug);
+    const found = await c.var.store.facilities.findPublic(slug, await verifiedEmail(c));
     return found ? run(c, { ...found, path: `/f/${slug}` }) : c.notFound();
   };
 
@@ -64,6 +72,13 @@ export const onVisitor =
     const who = await visitorOf(c);
     return who ? run(c, who) : c.redirect(withNext("/login", RESERVATIONS));
   };
+
+/** 審査用の人が、ふつうの施設で予約か受付をしようとしたときの画面（docs/rules.md「ストアの審査用のログイン」） */
+export const reviewOnlyPage = (c: C) => {
+  const heading = "この施設は使えません";
+  const text = "ストアの審査用のログインで予約と受付ができるのは、審査用の施設だけです。";
+  return render(c, heading, messageBody({ heading, text, href: "/", link: "トップへ" }), { status: 403 });
+};
 
 /** スケジュール表で、date の入る週を開く URL。過ぎた日なら、今日の週にする */
 export function weekPath({ path }: Facility, date: string, query: Record<string, string> = {}) {
