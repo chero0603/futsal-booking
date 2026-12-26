@@ -139,10 +139,10 @@ test("PR の CI は e2e を分けて全部流し、1 つでも合格でなけれ
   for (const text of [shard, all]) assert.doesNotMatch(text, /continue-on-error/);
 });
 
-test("PR の decisions は、commands.decisions の変異の計測を、上限 2 分で毎回流す", () => {
+test("PR の decisions は、commands.decisions の変異の計測を、上限 4 分（ふだんの 2 倍）で毎回流す", () => {
   const ci = read(".github/workflows/ci.yml").split("\n  decisions:")[1]?.split("\n  audit:")[0] ?? "";
   assert.match(ci, /if: github.event_name == 'pull_request'/);
-  assert.match(ci, /name: Measure decisions\s+run: node kit\/run\.mjs decisions\s+timeout-minutes: 2/);
+  assert.match(ci, /name: Measure decisions\s+run: node kit\/run\.mjs decisions\s+#.+\s+timeout-minutes: 4\n/);
   assert.equal(commands["decisions"], "node kit/analyze-mutation.mjs --all");
 });
 

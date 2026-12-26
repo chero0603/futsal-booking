@@ -433,25 +433,36 @@ test("記録: 配列でない・項目が欠けている・形が違う・理由
   assert.throws(() => parseAllowed(["x"]), /1 件目/);
 });
 
-/** 偽の gh（kit/review-record.mjs 用）。PR は隣の pr.json、記録した合格は隣の posted.txt に書く（無ければ、記録を読めない） */
+/**
+ * 偽の gh（kit/review-record.mjs 用）。PR は隣の pr.json、記録した合格は隣の posted.txt に書く（無ければ、記録は無い）。
+ * 隣の broken.txt に書いたもの（status・html は記録、user は自分の名前、file は手元の kit/gate.ts）は読めない
+ */
 const FAKE_RECORD_GH = `const cp = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { syncBuiltinESMExports } = require("node:module");
 const real = cp.spawnSync;
+const beside = (name) => {
+  const file = path.join(__dirname, name);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+};
+const broken = beside("broken.txt");
+const unread = { status: 1, stdout: "", stderr: "読み取り失敗" };
 cp.spawnSync = (command, args, options) => {
-  if (command === "git" && args[0] === "cat-file" && fs.existsSync(path.join(__dirname, "unreadable")) &&
+  if (command === "git" && args[0] === "cat-file" && broken === "file" &&
       args[2] === real("git", ["rev-parse", "HEAD"], options).stdout.trim() + ":kit/gate.ts")
-    return { status: 1, stdout: "", stderr: "読み取り失敗" };
+    return unread;
   if (command !== "gh") return real(command, args, options);
   const ok = (stdout) => ({ status: 0, stdout, stderr: "" });
-  if (args[0] === "pr") return ok(fs.readFileSync(path.join(__dirname, "pr.json"), "utf8"));
+  if (args[0] === "pr") return ok(beside("pr.json"));
   if (args[0] === "repo") return ok("o/r");
-  if (args[1] === "user") return ok("reviewer");
+  if (args[1] === "user") return broken === "user" ? unread : ok("reviewer");
   if (args[1].includes("/commits/")) {
-    if (!fs.existsSync(path.join(__dirname, "posted.txt"))) return { status: 1, stdout: "", stderr: "Not Found" };
-    const description = fs.readFileSync(path.join(__dirname, "posted.txt"), "utf8");
-    return ok(JSON.stringify({ statuses: [{ context: "agent-review", state: "success", description }] }));
+    if (broken === "status") return unread;
+    if (broken === "html") return ok("<html>");
+    const description = beside("posted.txt");
+    const statuses = description === null ? [] : [{ context: "agent-review", state: "success", description }];
+    return ok(JSON.stringify({ statuses }));
   }
   fs.writeFileSync(path.join(__dirname, "posted.txt"), args.at(-1).replace("description=", ""));
   return ok("");
@@ -504,7 +515,7 @@ test("合格の記録は削除時だけ分岐点を参照し、変更後の読�
   const { base, dir } = repo(t);
   commit(dir, { "kit/gate.ts": "export const value = 1;\n" });
   assert.equal(reviewInput(dir, ["9"]).status, 0);
-  writeFileSync(join(base, "unreadable"), "");
+  writeFileSync(join(base, "broken.txt"), "file");
   assert.equal(record(base, dir).posted, false);
   git(dir, "rm", "kit/gate.ts");
   git(dir, "commit", "-qm", "削除");
@@ -614,13 +625,13 @@ test("名前に日本語や空白を含むファイルも、置いたディレ�
   );
 });
 
-test("合格の引き継ぎは、前のコミットの記録を読めないか、審査した後に PR の差分が変わっていれば、記録せずに止まる", (t) => {
+test("合格の引き継ぎは、前のコミットの記録が無いか、審査した後に PR の差分が変わっていれば、記録せずに止まる", (t) => {
   const { base, dir } = repo(t);
   const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
-  const unread = record(base, dir, ["--carry", reviewed]);
-  assert.equal(unread.status, 1);
-  assert.match(unread.stderr, /引き継げません: agent-review の記録がありません/);
-  assert.ok(!unread.posted);
+  const absent = record(base, dir, ["--carry", reviewed]);
+  assert.equal(absent.status, 1);
+  assert.match(absent.stderr, /引き継げません: agent-review の記録がありません/);
+  assert.ok(!absent.posted);
 
   assert.equal(reviewInput(dir, ["9"]).status, 0);
   assert.ok(record(base, dir).posted);
@@ -630,6 +641,26 @@ test("合格の引き継ぎは、前のコミットの記録を読めないか�
   assert.equal(changed.status, 1);
   assert.match(changed.stderr, /引き継げません: 審査した後に PR の差分が変わっています/);
   assert.equal(readFileSync(join(base, "posted.txt"), "utf8"), before);
+});
+
+test("合格の記録と引き継ぎは、前の記録か自分の名前を GitHub から読めなければ、記録が無い・審査の結果の誤りとみなさずに、読めなかったことを知らせて止まる", (t) => {
+  const { base, dir } = repo(t);
+  const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+  assert.equal(reviewInput(dir, ["9"]).status, 0);
+  const carry = ["--carry", reviewed];
+  const status = `${reviewed.slice(0, 7)} の agent-review の記録`;
+  for (const [broken, args, what] of [
+    ["status", carry, `${status}を読めませんでした（読み取り失敗）`],
+    ["html", carry, `${status}を読めませんでした（`],
+    ["user", [], "自分の GitHub のユーザー名を読めませんでした（読み取り失敗）"],
+  ] as const) {
+    writeFileSync(join(base, "broken.txt"), broken);
+    const r = record(base, dir, [...args]);
+    assert.equal(r.status, 1, broken);
+    assert.ok(r.stderr.startsWith(what), r.stderr);
+    assert.match(r.stderr, /^.+もう一度実行してください。\n$/, "次にすることまで、1 行で出す");
+    assert.ok(!r.posted);
+  }
 });
 
 test("審査の入力と合格の記録は、PR の対象・ブランチ・最新のコミットが手元と違うか、未コミットの変更があれば、何も出さず、記録せずに止まる", (t) => {

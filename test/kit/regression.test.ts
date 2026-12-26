@@ -163,10 +163,34 @@ test("修正前のコードで落ちる再現テストは、出力を返す。�
   assert.deepEqual(there, ["false,true", "true,false"], "修正前では、足した・消したファイルも修正前に戻す");
   assert.match(r.stdout, /-1 !== 3/, "Issue の症状と比べられるよう、落ちた理由が入っている");
   assert.deepEqual([r.dirty, r.add], ["", FIXED]);
-  const [place = "", ...others] = [...r.stdout.matchAll(/流した場所: (.+)/g)].map(([, found]) => found);
-  assert.deepEqual(others, [place], "修正前と修正後を、同じ複製で流す");
-  assert.notEqual(place, realpathSync(r.dir));
-  assert.ok(!existsSync(place), "終わったら複製を消す");
+  const places = [...r.stdout.matchAll(/流した場所: (.+)/g)].map(([, place = ""]) => place);
+  assert.equal(places.length, 2);
+  assert.equal(new Set([...places, realpathSync(r.dir)]).size, 3, "修正前と修正後を、それぞれの複製で流す");
+  assert.ok(!places.some((place) => existsSync(place)), "終わったら複製を消す");
+});
+
+test("修正後のコードで流したテストが残したファイルで、修正前のコードの合否は変わらない", (t) => {
+  // 残ったファイルのために、修正前で落ちるテスト（再現ではない）と、修正前でも通るテスト（本当は再現する）
+  const falls = check(t, {
+    "src/add.ts": FIXED,
+    "test/leave.test.ts": `import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+assert.ok(!existsSync("left.txt"), "前の回が残したファイルがある");
+writeFileSync("left.txt", "");
+`,
+  });
+  const passes = check(t, {
+    "src/add.ts": FIXED,
+    "test/reuse.test.ts": `import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { add } from "../src/add.ts";
+if (!existsSync("sum.txt")) writeFileSync("sum.txt", String(add(1, 2)));
+assert.equal(readFileSync("sum.txt", "utf8"), "3");
+`,
+  });
+  assert.deepEqual([falls.status, passes.status], [1, 0], falls.stdout + passes.stderr);
+  assert.match(falls.stderr, /^足した・変えたテストが、修正前のコードでも通りました/);
+  assert.match(passes.stdout, /'-1' !== '3'/);
 });
 
 test("テストの変更が無いか、修正前のコードでも通るテストだけなら、理由を出して止まる", (t) => {

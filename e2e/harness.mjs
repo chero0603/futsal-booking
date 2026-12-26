@@ -1,11 +1,12 @@
 // e2e の準備と起動（保存先と設定、マイグレーション、Chromium、wrangler dev の起動と止め方、ローカル D1 の読み書き）。読み込むと準備をして wrangler dev を起動する
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { freePort, writeIsolatedEnv } from "../scripts/isolated-env.mjs";
+import { startWrangler, stopWrangler } from "../scripts/wrangler-dev.mjs";
 
 // E2E_PORT が無ければ、OS が選ぶ空いているポート（2 つの作業ツリーで同時に動かしても取り合わない）
 const PORT = process.env.E2E_PORT ? Number(process.env.E2E_PORT) : await freePort();
@@ -58,11 +59,8 @@ export let log = "";
 let dev;
 /** envFile の設定で wrangler dev を起動する（出力は log に足す） */
 function launchDev(envFile, config) {
-  dev = spawn(
-    "npx",
+  dev = startWrangler(
     [
-      "wrangler",
-      "dev",
       ...(config ? ["--config", config] : []),
       "--port",
       String(PORT),
@@ -74,8 +72,7 @@ function launchDev(envFile, config) {
       envFile,
       "--show-interactive-dev-session=false",
     ],
-    // 子プロセス（wrangler・workerd）ごと止められるよう、別のプロセスグループで起動する
-    { env: wranglerEnv, detached: true },
+    { env: wranglerEnv, stdio: ["ignore", "pipe", "pipe"] },
   );
   dev.stdout.on("data", (d) => {
     log += d;
@@ -120,12 +117,7 @@ async function startDev(envFile, config) {
     process.exit(1);
   }
 }
-export const stopDev = () => {
-  if (dev.exitCode !== null) return;
-  try {
-    process.kill(-dev.pid, "SIGTERM");
-  } catch {}
-};
+export const stopDev = () => stopWrangler(dev);
 /**
  * 止めてから envFile の設定で起動し直す（保存先とポートは同じ）。前のプロセスが終わり、ポートが接続を断るように
  * なるまで待ってから起動する（応答が遅いだけのときは、まだ止まっていないとみなす）
@@ -145,8 +137,10 @@ export async function restartDev(envFile, config) {
   }
   await startDev(envFile, config);
 }
-process.on("exit", stopDev);
+// Playwright は、ブラウザが開いている間、SIGTERM と SIGHUP を受け取ってブラウザを閉じるだけで、e2e は続くので、ここで終える
 process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
+process.on("SIGHUP", () => process.exit(129));
 
 await startDev(ENV_FILE);
 

@@ -4,13 +4,13 @@
 //   無く、GitHub に同じ名前のブランチが無く、追跡先が無いか origin/<既定>）なら、その名前を <ブランチ> に変えて origin/<既定> に
 //   合わせる（使わないブランチを残さない）。コミットがあれば変えずに止まる。ほかのブランチは残して、新しく作る
 // どちらでも追跡先は付けない（push は git push -u origin <ブランチ> で行い、追跡先はそのとき付く）
-import { fetchDefault, git, inWorktree, stop } from "./command.mjs";
+import { fetchDefault, git, hasChanges, inWorktree, stop } from "./command.mjs";
 
 const branch = process.argv[2] ?? "";
 if (!/^[\w./-]+$/.test(branch) || !git("check-ref-format", "--branch", branch).ok) {
   stop("使い方: node kit/start-branch.mjs <ブランチ>");
 }
-if (git("status", "--porcelain").out) stop("未コミットの変更があります。片付けてから実行してください。");
+if (hasChanges()) stop("未コミットの変更があります。片付けてから実行してください。");
 if (branch === "main" || branch === "master") stop("作業ブランチを指定してください。");
 const primary = fetchDefault();
 

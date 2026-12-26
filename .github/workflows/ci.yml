@@ -86,7 +86,7 @@ jobs:
   decisions:
     if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -97,7 +97,8 @@ jobs:
       - run: node kit/run.mjs ciInstall
       - name: Measure decisions
         run: node kit/run.mjs decisions
-        timeout-minutes: 2
+        # ふだんは 62〜114 秒。遅い機械に当たっても落ちないように、その 2 倍を取る
+        timeout-minutes: 4
   # e2e（kit.config.json の commands.e2e）を、4 台に分けて同時に流す。合否は下の e2e にまとめる
   e2e-shard:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch)

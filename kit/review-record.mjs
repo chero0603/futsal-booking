@@ -39,9 +39,13 @@ if (flag === "--carry") {
   const target = { head, fingerprint, security: sensitive.length > 0 };
   if (verdict !== reviewVerdict(target)) stop("審査後に差分が変わりました。審査入力からやり直してください。");
   const me = capture("gh", "api", "user", "--jq", ".login");
+  if (!me.ok || !me.out)
+    stop(
+      `自分の GitHub のユーザー名を読めませんでした（${me.err}）。gh のログインとネットワークを確かめて、もう一度実行してください。`,
+    );
   const reviews = (comments ?? []).filter((c) => c.author?.login === me.out && roundOf(c.body));
   const latest = reviews.at(-1);
-  if (!me.ok || !me.out || latest?.body.trimEnd().split("\n").at(-1) !== verdict)
+  if (latest?.body.trimEnd().split("\n").at(-1) !== verdict)
     stop(
       "今のコミットの審査結果コメントを確認できません。合格した場合だけ、審査入力で示した判定行を末尾に付けてください。",
     );

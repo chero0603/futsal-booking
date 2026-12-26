@@ -32,6 +32,9 @@ export const git = (dir: string, ...args: string[]) =>
     stdio: ["ignore", "pipe", "pipe"],
   }).trimEnd();
 
+/** dir の git status だけを失敗させる（読めない設定を置く。ほかの git のコマンドは動く） */
+export const breakStatus = (dir: string) => git(dir, "config", "status.showUntrackedFiles", "broken");
+
 /** dir に files を書き（null なら消す）、すべての変更をコミットして、その SHA を返す */
 export function commit(dir: string, files: Record<string, string | null> = {}, message = "変更") {
   for (const [name, text] of Object.entries(files)) {
