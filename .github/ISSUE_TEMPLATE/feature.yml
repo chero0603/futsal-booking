@@ -23,7 +23,7 @@ body:
     id: rules
     attributes:
       label: 業務ルールへの影響
-      description: docs/rules.md「設計書からの変更点・実装で決めたこと」のどれを変えるか。変えないなら「なし」
+      description: 業務ルールの正本（AGENTS.md が挙げる文書）のどこを、どう変えるか。変えないなら「なし」
     validations:
       required: true
   - type: textarea
