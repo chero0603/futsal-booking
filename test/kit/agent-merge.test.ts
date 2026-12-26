@@ -138,6 +138,13 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "cat list | xargs -n 1 npx wrangler deploy",
     "trap 'git push --force' EXIT",
     "nice -n 10 wrangler deploy",
+    "nice --adjustment 10 npm run deploy",
+    "sudo -Eu deploy --chdir /srv git push --force",
+    "xargs -0 --max-args 1 git push --force",
+    "function ship { git push --force; }",
+    "npx -c 'wrangler deploy'",
+    "env -S 'git push --force'",
+    "find . -name x -execdir git push --force \\;",
     "nice -n 10 bash <<'EOF'\nwrangler deploy\nEOF",
     "sudo -u deploy sh <<'EOF'\nwrangler deploy\nEOF",
     "if env -u FOO bash <<'EOF'; then echo ok; fi\nwrangler deploy\nEOF",
@@ -166,6 +173,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "trap -- 'rm -rf \"$DIR/cache\"' EXIT",
     'eval "rm -rf $DIR/x"',
     'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
+    'find . -name x -exec echo {} \\; -exec rm -rf "$DIR/x" {} +',
     // 並べ書きを重ねると、パスは掛け算で増える（30 個で 10 億）。見きれないので止める
     `rm -rf "$DIR"/a/b${"{c,d}".repeat(30)}`,
   ])
