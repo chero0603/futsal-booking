@@ -7,8 +7,10 @@ import { pushReply, readMessage } from "../src/bridge.ts";
 const SERVER = "http://192.0.2.10:8787";
 const read = (message: unknown, from = `${SERVER}/f/minato`) => readMessage(JSON.stringify(message), from, SERVER);
 
-test("つなぎ先の画面からの、開いた・送ったの知らせを読む", () => {
+test("つなぎ先の画面からの、開いた・打っている・送ったの知らせを読む", () => {
   assert.deepEqual(read({ type: "sent" }), { type: "sent" });
+  for (const isEditing of [true, false])
+    assert.deepEqual(read({ type: "editing", isEditing }), { type: "editing", isEditing });
   assert.deepEqual(read({ type: "opened", url: `${SERVER}/reservations` }), {
     type: "opened",
     url: `${SERVER}/reservations`,
@@ -47,7 +49,7 @@ test("開いた画面として受け取るのは、つなぎ先の、お客さ�
 });
 
 test("決まった形でないものは、読まない", () => {
-  for (const data of ["", "sent", "null", "1", "[]", '{"type":"other"}', "{"])
+  for (const data of ["", "sent", "null", "1", "[]", '{"type":"other"}', '{"type":"editing"}', "{"])
     assert.equal(readMessage(data, SERVER, SERVER), null, data);
 });
 

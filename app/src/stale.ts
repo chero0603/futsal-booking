@@ -13,6 +13,9 @@ export function changed(mark: Mark) {
   for (const one of tabs) one(one !== mark);
 }
 
-/** いま読み直すか。見ているタブだけを読み直し、ほかと、送った結果を待っているタブ（読み直すと、結果が見えなくなる）は、次に開いたときにする */
-export const shouldRefresh = (tab: { isFocused: boolean; isStale: boolean; isWaiting: boolean }) =>
-  tab.isFocused && tab.isStale && !tab.isWaiting;
+/**
+ * いま読み直すか。見ているタブだけを読み直す。ほかと、送った結果を待っているタブ（読み直すと、結果が見えなくなる）と、欄に打っている
+ * タブ（打った内容が消える）は、次に開いたときにする
+ */
+export const shouldRefresh = (tab: { isFocused: boolean; isStale: boolean; isWaiting: boolean; isEditing: boolean }) =>
+  tab.isFocused && tab.isStale && !tab.isWaiting && !tab.isEditing;

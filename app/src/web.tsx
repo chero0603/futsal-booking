@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { addressToRefresh, oneAtATime, pushReply, readMessage } from "./bridge.ts";
+import { addressToRefresh, oneAtATime, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
@@ -49,6 +49,8 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   const [isStale, setIsStale] = useState(false);
   /** 送った後、次の画面が開き終わるまで。入力の誤りなどで、同じ画面が出たときも終わる（isSending は、出し直して済むまで続く） */
   const isWaiting = useRef(false);
+  /** 欄に打ち始めてから、次の画面が開くまで */
+  const isEditing = useRef(false);
   const [isOffline, setIsOffline] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -82,7 +84,9 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   useEffect(() => watchChanges(setIsStale), []);
 
   useEffect(() => {
-    if (!shouldRefresh({ isFocused, isStale, isWaiting: isWaiting.current })) return;
+    // 見ていない間は、打ちかけていても、次に開いたときに読み直す（ログアウトした人の内容などを残さない）
+    if (!isFocused && isStale) isEditing.current = false;
+    if (!shouldRefresh({ isFocused, isStale, isWaiting: isWaiting.current, isEditing: isEditing.current })) return;
     setIsStale(false);
     // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
     const [url] = addressToRefresh(page.current, SERVER).split("#");
@@ -119,6 +123,7 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message.url);
+    if (message?.type === "editing") isEditing.current = message.isEditing;
     if (message?.type === "sent") {
       isSending.current = true;
       isWaiting.current = true;
@@ -159,6 +164,7 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
           return false;
         }}
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
+        injectedJavaScriptBeforeContentLoaded={TELL_EDITING}
         onMessage={receive}
         onLoad={() => setIsOffline(false)}
         onLoadEnd={() => {

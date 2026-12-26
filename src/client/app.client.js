@@ -13,8 +13,16 @@
       opened();
     };
   }
-  // 予約・取り消し・ログインなど。アプリは、ほかのタブを、次に開いたときに読み直す
+  // 予約・取り消し・ログインなど。アプリは、ほかのタブを、次に開いたときに読み直す。押しても送られないこと（断られた画像のまま、続けて
+  // 2 回）と、スクリプトが後から送ること（icon.client.js の form.submit()）があるので、押したフォームの、送る中身が作られたときに知らせる。
+  // 押さずに送る「現在地からさがす」（location.client.js）は、ほかのタブの内容を変えないので、知らせない
+  let pressed = null;
   document.addEventListener("submit", ({ target }) => {
+    pressed = target;
+  });
+  document.addEventListener("formdata", ({ target }) => {
+    if (target !== pressed) return;
+    pressed = null; // 1 回送る間に、2 回起きることがある（Chromium）
     if (target.method === "post") tell({ type: "sent" });
   });
   // スマホの共有の画面は、アプリが開く（Android のアプリの中には、Web の共有の機能が無い）。/assets/share.js が、そのまま使う
