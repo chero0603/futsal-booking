@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
+import { enter, make } from "./events.ts";
 import { addStaff, addTenant, button, press, rows, screen, staffTab, type Tab } from "./flows.ts";
 import { book, type Form, FRIDAY, h, names, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
 
@@ -56,6 +57,22 @@ test("「今日」には、その日の予約が、時刻の順に、コート�
     `19:00〜21:00 Bコート 鈴木 花子 18,000円 受付番号 ${codes[0]} 受付`,
   ]);
   assert.match(await html(), new RegExp(`<a href="${paths[1]}" id="n-`), "名前から、予約の画面を開ける");
+});
+
+test("人数が足りないことを知らせるのは、開催が決まっていない回だけ。一度決まれば、取り消しで減っても出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await make(tab);
+  const alerts = async () => names((await tab.get(TOP)).text, /<p class="alert">(.*?)<\/p>/g).map(plain);
+  enter(app, path, 7);
+  assert.deepEqual(await alerts(), [
+    "2026年12月25日（金） 19:00〜21:00 エンジョイ個サル は、 あと 1 人で開催（申し込み 7 / 15人）",
+  ]);
+  enter(app, path, 1);
+  assert.deepEqual(await alerts(), []);
+  app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "people" = 7`);
+  assert.deepEqual(await alerts(), []);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(9)).getTime());
+  assert.match(plain((await tab.get(TOP)).text), /エンジョイ個サル 1 \/ 15人 開催決定・残り 14 人/);
 });
 
 test("前の日と次の日も見られる。今日の前と後の 1 年まで。日付でない値では、今日を出す", async (t) => {

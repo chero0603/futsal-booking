@@ -30,7 +30,7 @@ test("スケジュール表には、イベントの名前と、申し込みの�
   const cell = async () => cells((await guest.get("/f/umi")).text, 1).filter((text) => text.includes("個サル"));
   for (const [people, status] of [
     [5, "あと 3 人で開催"],
-    [6, "残り 4 人"],
+    [6, "開催決定・残り 4 人"],
     [4, "満員"],
   ] as const) {
     enter(app, path, people);
@@ -74,7 +74,7 @@ test("イベントの一覧には、これからのイベントが日付の順�
   const [morning, friday, weekend] = [
     "朝の回 中止 2026年12月24日（木） 10:00〜12:00 個人参加 1 人 1,500円",
     "エンジョイ個サル あと 8 人で開催 2026年12月25日（金） 19:00〜21:00 個人参加・Bコート 1 人 1,000円から",
-    "冬のカップ 残り 7 チーム 2026年12月26日（土） 19:00〜21:00 大会・Bコート 1 チーム 24,000円",
+    "冬のカップ 開催決定・残り 7 チーム 2026年12月26日（土） 19:00〜21:00 大会・Bコート 1 チーム 24,000円",
   ];
   assert.deepEqual(cards(page.text), [morning, friday, weekend]);
   assert.ok(page.text.includes(`<li><a href="${publicPath(cup)}"><strong>冬のカップ</strong>`));

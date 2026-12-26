@@ -160,6 +160,30 @@ test("毎週まとめて作ると、どの回にも、同じレベルと印が�
   );
 });
 
+test("作る画面と直す画面の、最少の開催人数の欄に、「開催決定」の決まりを書く", async (t) => {
+  const { tab } = await opened(t);
+  const path = await make(tab);
+  for (const url of [NEW, `${path}/edit`]) {
+    const hint = /<p class="hint" id="minimum-hint">(.*?)<\/p>/s.exec((await tab.get(url)).text)?.[1] ?? "";
+    assert.match(hint, /この人数に届くと「開催決定」と出し、後で減っても変えません。/, url);
+    assert.match(hint, /空なら、はじめから「開催決定」と出します。/, url);
+  }
+  const none = await make(tab, { name: "最少なし", minimum: "", start: String(h(10)), end: String(h(12)) });
+  assert.match((await tab.get(none)).text, /<p class="big">開催決定・残り 15 人<\/p>/);
+});
+
+test("開催が決まった回も中止できる。確かめる画面に、「開催決定」と出していることを書く", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await make(tab);
+  const confirm = async () => plain((await tab.get(`${path}/cancel`)).text);
+  enter(app, path, 7);
+  assert.doesNotMatch(await confirm(), /開催決定/);
+  enter(app, path, 1);
+  assert.match(await confirm(), /開催決定と出している回です。/);
+  await press(tab, `${path}/cancel`, "中止する");
+  assert.match((await tab.get(path)).text, /<p class="big">中止<\/p>/);
+});
+
 test("入れ忘れと誤りは、すべてを一度に、画面の順に知らせる。入れたものは残り、イベントはできない", async (t) => {
   const { app, tab } = await opened(t);
   const empty = await create(tab, {
@@ -374,7 +398,7 @@ test("一覧には、これからのイベントが、1 年先まで時刻の順
   await press(tab, `${paths[2]}/cancel`, "中止する");
   assert.deepEqual(await listed(tab), [
     "2026年12月24日（木） 10:00〜12:00 朝の回 個人参加 0 / 15人（最少 8） 中止",
-    "2026年12月25日（金） 10:00〜16:00 冬のカップ 大会・Aコート・Bコート 1 / 8チーム 残り 7 チーム",
+    "2026年12月25日（金） 10:00〜16:00 冬のカップ 大会・Aコート・Bコート 1 / 8チーム 開催決定・残り 7 チーム",
     "2026年12月25日（金） 19:00〜21:00 夜の回 表に出さない 個人参加・Bコート 15 / 15人（最少 8） 満員",
     "2027年12月23日（木） 21:00〜23:00 1 年先の回 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催",
   ]);

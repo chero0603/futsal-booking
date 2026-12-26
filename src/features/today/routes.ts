@@ -70,7 +70,7 @@ const glanceOf = (o: OpenedFacility, booking: Booking) => ({
   state: { booked: null, arrived: arrivedText(booking), noShow: "来なかった", canceled: null }[booking.status],
 });
 
-/** もうすぐ始まるのに、最少の開催人数に足りないイベント。どの日を見ていても、知らせる */
+/** もうすぐ始まるのに、最少の開催人数に足りず、開催が決まっていないイベント。どの日を見ていても、知らせる */
 async function shortEvents(c: C, o: OpenedFacility, now: Date) {
   const until = timeOf(addDays(dateOf(now), NOTICE_DAYS + 1), 0);
   const events = await c.var.store.events.between(o.tenant.id, now, until);

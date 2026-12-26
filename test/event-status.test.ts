@@ -5,6 +5,7 @@ import {
   canMove,
   countText,
   isAccepting,
+  isDecided,
   isShort,
   leftOf,
   shortText,
@@ -23,29 +24,41 @@ const event = (over: Partial<Event> = {}): Event => ({
   capacity: 15,
   minimum: 8,
   entered: 0,
+  decidedAt: null,
   canceledAt: null,
   ...over,
 });
 const status = (over: Partial<Event>, now = at(TODAY, h(12))) => statusText(event(over), now);
 
-test("最少の開催人数に足りなければ、あと何人で開催かを出す。足りたら残りの人数を、定員に達したら満員を出す", () => {
+test("最少の開催人数に足りなければ、あと何人で開催かを出す。届いたら開催決定と残りの人数を、定員に達したら満員を出す", () => {
   assert.equal(status({ entered: 0 }), "あと 8 人で開催");
   assert.equal(status({ entered: 7 }), "あと 1 人で開催");
-  assert.equal(status({ entered: 8 }), "残り 7 人");
-  assert.equal(status({ entered: 14 }), "残り 1 人");
+  assert.equal(status({ entered: 8 }), "開催決定・残り 7 人");
+  assert.equal(status({ entered: 14 }), "開催決定・残り 1 人");
   assert.equal(status({ entered: 15 }), "満員");
   assert.equal(status({ entered: 8, minimum: 8, capacity: 8 }), "満員", "最少と定員が同じ");
 });
 
-test("最少の開催人数を決めていなければ、はじめから残りの人数を出す", () => {
-  assert.equal(status({ minimum: null, entered: 0 }), "残り 15 人");
-  assert.equal(status({ minimum: null, entered: 1 }), "残り 14 人");
+test("最少の開催人数を決めていなければ、はじめから開催決定と出す", () => {
+  assert.equal(status({ minimum: null, entered: 0 }), "開催決定・残り 15 人");
+  assert.equal(status({ minimum: null, entered: 1 }), "開催決定・残り 14 人");
+  assert.equal(isDecided(event({ minimum: null })), true);
+});
+
+test("一度決まったら、人数が最少の開催人数より減っても、開催決定のまま。締め切りの後と中止は、いつもどおりに出す", () => {
+  const decidedAt = at(TODAY, 0);
+  assert.equal(status({ decidedAt, entered: 7 }), "開催決定・残り 8 人");
+  assert.equal(status({ decidedAt, entered: 0 }), "開催決定・残り 15 人");
+  assert.equal(status({ decidedAt, entered: 7 }, at(FRIDAY, h(18, 1))), "受付終了");
+  assert.equal(status({ decidedAt, entered: 7, canceledAt: at(TODAY, 1) }), "中止");
+  assert.equal(isDecided(event({ decidedAt, entered: 7 })), true);
+  assert.equal(isDecided(event({ entered: 7 })), false);
 });
 
 test("大会はチームで数える。スクールは人で数える", () => {
   const cup = { type: "tournament", capacity: 8, minimum: 4 } as const;
   assert.equal(status({ ...cup, entered: 2 }), "あと 2 チームで開催");
-  assert.equal(status({ ...cup, entered: 6 }), "残り 2 チーム");
+  assert.equal(status({ ...cup, entered: 6 }), "開催決定・残り 2 チーム");
   assert.equal(countText(event({ ...cup, entered: 6 })), "6 / 8チーム");
   assert.equal(status({ type: "school", entered: 3 }), "あと 5 人で開催");
   assert.equal(countText(event({ entered: 5 })), "5 / 15人");
@@ -111,10 +124,11 @@ test("人数が足りないことは、開始の 3 日前の 0 時から、始�
   assert.equal(shortText(event({ entered: 7 })), "あと 1 人で開催");
 });
 
-test("足りているイベント・最少を決めていないイベント・中止したイベントは、知らせない", () => {
+test("足りているイベント・開催が決まったイベント・最少を決めていないイベント・中止したイベントは、知らせない", () => {
   const short = (over: Partial<Event>) => isShort(event(over), at(TODAY, 0));
   assert.equal(short({ entered: 7 }), true);
   assert.equal(short({ entered: 8 }), false);
+  assert.equal(short({ entered: 7, decidedAt: at(TODAY, 0) }), false);
   assert.equal(short({ entered: 0, minimum: null }), false);
   assert.equal(short({ entered: 7, canceledAt: at(TODAY, 0) }), false);
 });
