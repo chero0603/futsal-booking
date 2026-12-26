@@ -252,7 +252,7 @@ await step(
     db.exec(`UPDATE "facility" SET "city" = CASE "tenantId" WHEN 'tsudoi' THEN '13101' ELSE '' END`);
     const next = { title: "明日の回", courts: ["B"], prices: PRICES };
     const NEXT = addEvent("tsudoi", "next", at(19, 21, addDays(day, -1)), next);
-    await page.goto(`${B}/place?pref=13`);
+    await page.goto(`${B}/place/list?pref=13`);
     await page.getByRole("button", { name: "千代田区" }).tap();
     await page.waitForURL(`${B}/`);
     taps = 1;
