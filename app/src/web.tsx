@@ -22,7 +22,7 @@ import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
-import { readServer } from "./server.ts";
+import { isReachable, readServer } from "./server.ts";
 import { type Change, changed, resumed, shouldRefresh, type Tab, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
@@ -79,23 +79,28 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   }, [isFocused]);
 
   const refresh = useCallback(
-    (isOpening: boolean) => {
-      if (!shouldRefresh(tab.current, { isOpening, isSending: sending.current !== null })) return;
+    async (isOpening: boolean) => {
+      const isOld = () => shouldRefresh(tab.current, { isOpening, isSending: sending.current !== null });
+      if (!isOld()) return;
+      // 圏外では、「通信できません」で隠さずに、前の画面を残し、次に開いたときに、また試す。本人でなくなったら、その人の内容を残さない
+      // ように、届かなくても読み直す
+      const isLeft = tab.current.startedAt < tab.current.leftAt;
+      if (!isLeft && !((await isReachable(SERVER)) && navigation.isFocused() && isOld())) return;
       // 届くまでに、もう一度開いても、読み直すのは 1 回
       Object.assign(tab.current, { changedAt: 0, leftAt: 0 });
       // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
       const [url] = addressToRefresh(page.current, SERVER).split("#");
       view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
     },
-    [sending],
+    [sending, navigation],
   );
   useEffect(() => {
-    if (isFocused) refresh(true);
+    if (isFocused) void refresh(true);
   }, [isFocused, refresh]);
   useEffect(
     () =>
       watchChanges(tab.current, () => {
-        if (navigation.isFocused()) refresh(false);
+        if (navigation.isFocused()) void refresh(false);
       }),
     [navigation, refresh],
   );
@@ -104,7 +109,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     const listening = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
       resumed(tab.current, Date.now());
-      if (navigation.isFocused()) refresh(false);
+      if (navigation.isFocused()) void refresh(false);
     });
     return () => listening.remove();
   }, [navigation, refresh]);

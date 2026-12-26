@@ -61,10 +61,13 @@ login.post("/login/:provider{line|google}", async (c) => {
 
 /**
  * ログアウトの後に開く画面。アプリでは、マイページと予約の一覧のタブに「参加する」の画面が出ないように、そのタブのはじめの画面にする
- * （ログインしていないので、ログイン画面になる）。入力を断った画面は、アドレスが送り先（/mypage/customer など）のまま
+ * （ログインしていないので、ログイン画面になる）。入力を断った画面は、アドレスが送り先（/mypage/customer など）のまま。
+ * コートを借りる画面のボタン（src/http/views/booking.ts の endGuest）からは、「コート」のタブのはじめの画面にする
  */
 function afterLogout(c: C) {
-  const from = inApp(c) ? URL.parse(c.req.header("referer") ?? "")?.pathname : null;
+  if (!inApp(c)) return "/";
+  if (c.req.query("from") === "court") return "/court";
+  const from = URL.parse(c.req.header("referer") ?? "")?.pathname;
   return ["/mypage", RESERVATIONS].find((path) => path === from || from?.startsWith(`${path}/`)) ?? "/";
 }
 

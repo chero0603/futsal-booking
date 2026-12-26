@@ -14,3 +14,10 @@ export function readServer(value: string | undefined, isDev: boolean): string {
     );
   return origin;
 }
+
+/** サーバーに、いま届くか。返事の中身は見ない（誤りの返事でも、届いている）。スマホに残してある返事は使わない */
+export const isReachable = (server: string) =>
+  fetch(`${server}/assets/app.js`, { method: "HEAD", cache: "no-store" }).then(
+    () => true,
+    () => false,
+  );

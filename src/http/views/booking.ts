@@ -14,6 +14,13 @@ export const telHref = (phone: string) => `tel:${phone.replaceAll("-", "")}`;
 export const facilityContact = (phone: string) =>
   html`施設${phone ? html`（電話 <a class="keep" href="${telHref(phone)}">${phone}</a>）` : ""}`;
 
-/** 会員でない人が、確かめた状態を終わらせるボタン（送り先は features/login）。共用の端末で、次の人に予約を見せないため */
-export const endGuest = html`${postButton("/logout", "この端末での確認を終える", "btn btn-plain")}
+/**
+ * 会員でない人が、確かめた状態を終わらせるボタン（送り先は features/login）。共用の端末で、次の人に予約を見せないため。コートを借りる
+ * 画面に出すなら、from を付ける（アプリの「コート」のタブで押したときに、そのタブのはじめの画面に戻す）
+ */
+export const endGuest = (from?: "court") => html`${postButton(
+  `/logout${from ? `?from=${from}` : ""}`,
+  "この端末での確認を終える",
+  "btn btn-plain",
+)}
 <p class="hint">ほかの人も使う端末では、使い終わったら押してください。次の人に、あなたの名前や予約が見えなくなります。</p>`;

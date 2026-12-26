@@ -309,6 +309,9 @@ test("会員でない人も、メールのコードを確かめるだけで申�
   assert.match(plain(confirm.text), /確認のメールは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
   const done = await guest.get(await enter(guest, url, { name: "鈴木 花子" }));
   assert.match(plain(done.text), /次から、もっと早く/);
+  // コートの画面と違い、確かめた状態を終えたら、アプリでも「参加する」に戻る
+  for (const page of [confirm, done])
+    assert.ok(screen(page).actions.includes("/logout この端末での確認を終える"), screen(page).actions.join());
   assert.deepEqual(rows(app, "customer", "userId", "email", "name"), [[null, "hanako@example.jp", "鈴木 花子"]]);
   assert.equal(rows(app, "auditLog", "action", "actorType").at(-1)?.join(), "entry.create,guest");
 });

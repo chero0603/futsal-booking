@@ -1,7 +1,9 @@
 // つなぎ先の設定の読み取り（docs/app.md「つなぎ先」）
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import { readServer } from "../src/server.ts";
+import { isReachable, readServer } from "../src/server.ts";
 
 test("つなぎ先は、設定に書いたアドレスになる。終わりの / は、あってもなくてもよい", () => {
   assert.equal(readServer("https://booking.example.com", false), "https://booking.example.com");
@@ -32,4 +34,23 @@ test("アドレスでないものと、パスや利用者の名前の付いた�
     "https://user@booking.example.com",
   ])
     assert.throws(() => readServer(value, true), /EXPO_PUBLIC_SERVER_URL/, value);
+});
+
+test("サーバーに届くかは、返事があったかで決める。誤りの返事でも、届いている", async () => {
+  const asked: string[] = [];
+  const server = createServer((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.writeHead(asked.length === 1 ? 200 : 500).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const url = `http://127.0.0.1:${address.port}`;
+  assert.deepEqual([await isReachable(url), await isReachable(url)], [true, true]);
+  assert.deepEqual(asked, ["HEAD /assets/app.js", "HEAD /assets/app.js"]);
+  server.closeAllConnections();
+  server.close();
+  await once(server, "close");
+  assert.equal(await isReachable(url), false);
 });
