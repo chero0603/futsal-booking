@@ -5,7 +5,7 @@ import { type Period, periodText } from "./schedule.ts";
 export type PushMessage = { title: string; body: string; path: string };
 
 /**
- * title は、何のお知らせか。name は、コートかイベントの名前。通知は、外の会社（Expo と Google）を通り、ロックした画面にも出るので、
+ * title は、何のお知らせか。name は、コートかイベントの名前。通知は、外の会社（Expo と、Google か Apple）を通り、ロックした画面にも出るので、
  * お客さんの名前や、人数・料金・受付番号などは入れない
  */
 export const pushMessage = (

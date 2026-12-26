@@ -360,6 +360,13 @@ test("アプリのマイページでは、ログイン方法を足すことも�
     );
 });
 
+test("マイページの「このスマホの通知」は、アプリにだけ出る。ブラウザには、通知のことが何も出ない", async (t) => {
+  const { tab } = await signedIn(t);
+  const { browser, app } = await both(tab, () => tab.get("/mypage"));
+  assert.match(plain(app.text), /このスマホの通知/);
+  assert.doesNotMatch(browser.text, /通知/);
+});
+
 test("アプリで開いた「メールアドレスが使えなくなった方」は、ブラウザでログインして変えてから、アプリに戻るように案内する。ブラウザでは、そのままログインしてもらう", async (t) => {
   const tab = startApp(t).browser();
   const { browser, app } = await both(tab, () => tab.get("/help/recovery"));

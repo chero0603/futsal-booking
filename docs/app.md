@@ -1,6 +1,6 @@
 # アプリ（iPhone・Android）
 
-お客さんの画面を、スマホのアプリで使えるようにしたものです。今は、手元の実機で動かす PoC です（ストアには出していません。名前と ID は仮のもの）。
+お客さんの画面を、スマホのアプリで使えるようにしたものです。ストアには、まだ出していません。手元の実機で動かす開発用のアプリの名前と ID は、仮のものです。
 
 ## 作り
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 画面・文言・予約の決まり | `src/`。アプリの中だけ変えるときは、`inApp(c)`（`src/http/in-app.ts`） | サーバーに出すだけ |
 | タブ、戻る、外で開くもの、カレンダーと共有、QR を読むカメラ | `app/src/` | 開発用のアプリでは、PC の `npx expo start` から自動で入れ替わる |
-| 名前、ID、許可の文、ネイティブの部品 | `app/app.config.ts`、`app/package.json` | 作り直して、入れ直す |
+| 名前、ID、許可の文、ネイティブの部品 | 名前と ID は、開発用が `app/store.ts`、ストア用が `app/eas.json`。ほかは `app/app.config.ts`、`app/package.json` | 作り直して、入れ直す |
 
 - **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版> (<タブのはじめの画面のパス>)` を付けます（`app/src/server.ts` の `appName`）。権限の判断には使いません（使う所は `docs/security.md`）
 - **画面からアプリへの知らせと頼み**: `src/client/app.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです。スマホの機能を使うボタンには、頼みの中身を `data-app` に書きます
@@ -25,7 +25,7 @@
 | 名前 | 値 |
 | --- | --- |
 | `EXPO_PUBLIC_SERVER_URL` | サーバーのアドレス。無ければ `http://localhost:8787`。http は、開発用のアプリだけで使える |
-| `EAS_BUILD_PROJECT_ID` | Expo のプロジェクトの ID（Android のアプリを作る人だけ） |
+| `EAS_BUILD_PROJECT_ID` | Expo のプロジェクトの ID（Expo のクラウドで、Android のアプリかストア用のアプリを作る人だけ） |
 
 ## Android で動かす（USB でつなぐ）
 
@@ -72,7 +72,7 @@ Google の Firebase と Expo に、人が 1 回だけ設定します。しなく
 
 手元のサーバーから送るには、秘密の値のファイル（`docs/setup.md`「秘密の値の置き場所」）に `PUSH_TRANSPORT=expo` と書いて、`npm run dev` を起動し直します。アプリのマイページで受け取る設定にしてから、ブラウザで施設のスタッフとしてログインし、その会員の予約を直すと届きます。見本の値の `console` と、`npm run dev:isolated` では、送らずに、ターミナルに `[push]` の行だけが出ます。
 
-iPhone のアプリには、通知のボタンを出しません。無料の Apple ID で入れたアプリは、通知を受け取れないためです。Apple の開発者登録をしたら、`app/app.config.ts` の `enableRemoteNotifications: false` を消し、`src/http/in-app.ts` の `canPush` に iPhone を足して、入れ直します。
+iPhone で通知を受け取れるのは、ストア用のアプリ（下の「ストア用のアプリを作る」）だけです。無料の Apple ID では、通知の入ったアプリを入れられないためです。開発用のアプリで通知のボタンを押すと、「このアプリでは、通知を受け取れません」と出ます。
 
 ## iPhone で動かす（Mac でつなぐ）
 
@@ -93,6 +93,50 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 4. 次からは、`cd app && npx expo start`（`--localhost` は付けない）でつながります
 
 無料の Apple ID で入れたアプリは、7 日で開けなくなります。2 をもう一度行います。
+
+## ストア用のアプリを作る
+
+ストア用は、名前と ID の違う、別のアプリです。iPhone の通知が入り、開発用のパソコンにつなぐための許可は入りません（`app/app.config.ts`）。
+
+1. 次のものを置いて、git に入れます。どれも、アプリを持つ人に見える値です
+
+   | 用意するもの | 置く所 |
+   | --- | --- |
+   | アプリの正式な名前 | `app/eas.json` の `production` の `env` に、`STORE_APP_NAME` |
+   | 正式な ID（iPhone と Android で同じ。公開した後は変えられない。持っているドメインを逆に並べ、英字で始まる英数字だけを「.」でつなぐ。`-` は Android で、`_` は iPhone で使えない） | 同じ所に、`STORE_APP_ID` |
+   | 本番のサーバーの https のアドレス | 同じ所に、`EXPO_PUBLIC_SERVER_URL` |
+   | アイコン（1024x1024 の PNG。角丸と透過は付けない） | `app/` の `assets/icon.png` |
+
+2. Expo のプロジェクトの ID を「つなぎ先」のとおりに書き、`cd app && npm run eas -- login` で Expo にログインします
+3. 通知の鍵を Expo に預けます。`npm run eas -- credentials` で、`production` を選びます
+   - iPhone（Apple Developer Program の登録が要る）: 「Push Notifications: Manage your Apple Push Notifications Key」、「Set up your project to use Push Notifications」の順に選びます
+   - Android: 「Android で通知を受け取る」の 1 と 2 を、正式な ID のアプリで行います。1 の `development` は `production` に読み替えます
+4. Android だけは、先に Google Play Console でアプリを作り、ストアに上げるための鍵を、`npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で預けます。鍵のファイルは、リポジトリの外に保存し、登録したら消します
+5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`）。空のままだと、アプリでは受け取る設定にできるのに、通知は届きません
+6. 作って、上げます。iPhone は TestFlight に、Android は内部テストに上がります（お客さんには、まだ出ない）
+
+   ```bash
+   npm run store -- --platform ios --auto-submit
+   npm run store -- --platform android --auto-submit
+   ```
+
+- 1 のものが足りないか、仮の値（`com.example` で始まる ID、開発用と同じ名前）か、片方の OS で使えない ID だと、作る前に止まり、用意するものが出ます。`npm run eas -- build --profile production` でも止まりますが、eas-cli は理由を出しません
+- 上げるだけの `npm run eas -- submit` は使いません。`app/eas.json` の `env` を読まず、開発用の ID で上げようとするためです
+- 申請のたびに上げる番号（`buildNumber`・`versionCode`）は、Expo が持ち、作るたびに 1 つ上がります。お客さんに見える版は、`app/app.config.ts` の `version` を手で上げます
+- 上げた後に、Apple から `ITMS-90683` のメール（許可の文が無い）が届いたら、名指しされた文を `app/app.config.ts` に足して、作り直します。アプリが使わなくても、部品が許可を求める API を含むと、文を求められることがあるためです（[Apple の文書](https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources)）。カレンダー・リマインダー・マイクの文は、アプリが許可を求めないので入れていません（`calendarPermission`・`remindersPermission`・`microphonePermission` の `false`）
+- 設定を変えたら、できるアプリの中身を、`app/` の写しで確かめます（`app/` で作ると、次に入れる開発用のアプリまで、ストア用の中身になる）
+
+   ```bash
+   # app/ で。D は写し。アイコンの画像がまだ無ければ、仮のものを置く
+   D=$(mktemp -d) && cp -R app.config.ts store.ts package.json src assets "$D" && ln -s "$PWD/node_modules" "$D/node_modules" && cd "$D"
+   [ -f assets/icon.png ] || cp assets/notification.png assets/icon.png
+   APP_VARIANT=production STORE_APP_NAME=みほん STORE_APP_ID=jp.co.example.futsal EXPO_PUBLIC_SERVER_URL=https://example.com npx expo prebuild --no-install
+   plutil -p ios/*/Info.plist | grep -E 'UsageDescription|Bonjour|NonExempt'
+   plutil -extract NSAppTransportSecurity xml1 -o - ios/*/Info.plist
+   grep -rn usesCleartextTraffic android/app/src/main
+   ```
+
+   出るのは、カメラと位置情報の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定です。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
 
 ## ストアの審査に出すとき
 
@@ -190,10 +234,10 @@ Please use the sample facility "<facility name>". It is shown only to people sig
 | フォームを送ると断られる | つなぎ先と、サーバーのアドレスをそろえる。`localhost` の代わりに `127.0.0.1` と書くか、スマホ側と PC 側でポートを変えると、他サイトからの送信とみなして断る |
 | 店頭の QR を読むと「受付の QR ではありません」と出る | 手元のサーバーでは、スタッフの画面を開いたアドレスが QR に入る。「受付の QR」を、アプリのつなぎ先と同じアドレスで開く |
 | マイページや予約でエラーになり、サーバーのターミナルに `no such table` か `no such column`・`has no column named` と出る | 手元のデータベースが、前の版で作ったもの。サーバーを止め、リポジトリの直下の `.wrangler/state`（`npm run dev:isolated` なら `.wrangler/isolated`）を消して、起動し直す（手元のデータは消える） |
-| Android で「通知を受け取れるようにできませんでした」と出る | 通信できないか、「Android で通知を受け取る」の設定が入っていない |
-| Android に、通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った。どちらも出なければ、「Android で通知を受け取る」の 2 の鍵と、スマホの設定の、このアプリの通知を確かめる |
+| 「通知を受け取れるようにできませんでした」と出る | 通信できないか、Android なら「Android で通知を受け取る」の設定が入っていない。iPhone は、会社や学校の Wi-Fi が通知の通信を止めていることもあるので、携帯の回線でも試す。何度押しても出るなら、アプリを終了し、開き直してから押す（返事の来ない頼みは、アプリを終了するまで使い回される） |
+| 通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った。どちらも出なければ、`PUSH_TRANSPORT` が空でないか、通知の鍵（Android は「Android で通知を受け取る」の 2、iPhone は「ストア用のアプリを作る」の 3）、スマホの設定の、このアプリの通知を確かめる |
 | Android で、アイコンの画像を選ぶときに「カメラ」が出ない | カメラを許可する前は、画像の一覧からだけ選べる（WebView の決まり）。店頭の QR を読む画面（ホームか予約の一覧の「受付」）で、カメラを許可すると出る |
 | Android で、許可したのに現在地が使えない、許可の窓が出ない | 「おおよその位置情報」では使えない（WebView の決まり）。スマホの設定で「正確な位置情報」をオンにする |
 | iPhone の iOS 16 で「このスマホのカレンダー」が開かない | iOS 17 から使える。「Google カレンダー」を選ぶ |
 | iPhone で現在地が使えない | https でないと使えない。手元の http では試せない |
-| iPhone で、ID を登録できないと言われる | `app/app.config.ts` の `bundleIdentifier` を、ほかと重ならないものに変える |
+| iPhone で、開発用のアプリの ID を登録できないと言われる | `app/store.ts` の `DRAFT` の `id` を、ほかと重ならないものに変える |
