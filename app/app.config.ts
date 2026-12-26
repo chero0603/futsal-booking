@@ -1,4 +1,26 @@
 import type { ExpoConfig } from "expo/config";
+import { type ConfigPlugin, withMainActivity } from "expo/config-plugins";
+
+const CREATE = "    super.onCreate(null)\n";
+const FORGET = `    if (savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+      intent.replaceExtras(null as Bundle?)
+    }
+`;
+/**
+ * Android は、アプリを裏で止めても、起動したときの情報（押した通知）を残し、開き直したときに、もう一度渡す。前に押した通知の画面から
+ * 始まらないように、開き直したときは消す
+ */
+const forgetPressed: ConfigPlugin = (app) =>
+  withMainActivity(app, (mod) => {
+    const { contents } = mod.modResults;
+    if (contents.includes(FORGET)) return mod;
+    if (!contents.includes(CREATE))
+      throw new Error("MainActivity.kt の形が変わったので、forgetPressed を直してください");
+    mod.modResults.contents = contents
+      .replace("import android.os.Build\n", "import android.content.Intent\nimport android.os.Build\n")
+      .replace(CREATE, FORGET + CREATE);
+    return mod;
+  });
 
 // 名前と ID は仮のもの（ストアに出すときに決める）
 const config: ExpoConfig = {
@@ -54,4 +76,4 @@ const config: ExpoConfig = {
   extra: { eas: { projectId: process.env.EAS_BUILD_PROJECT_ID } },
 };
 
-export default config;
+export default forgetPressed(config);
