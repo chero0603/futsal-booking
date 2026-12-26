@@ -195,8 +195,8 @@ test("チーム名を表に出すかを、1 件ごとに変えられる。ほか
   const { bookings, rows } = facilityDb();
   const id = (await bookings.add("t1", booking({ teamName: "みなと" }), log(), noMail)) ?? assert.fail();
   await bookings.add("t1", booking({ courtId: "B", teamName: "はとば" }), log(), noMail);
-  assert.equal(await bookings.showName("t2", id, false), false);
-  assert.equal(await bookings.showName("t1", id, false), true);
+  assert.equal(await bookings.showName("t2", id, ""), false);
+  assert.equal(await bookings.showName("t1", id, ""), true);
   assert.deepEqual(rows("booking", "teamName", "showName"), [
     ["みなと", 0],
     ["はとば", 1],

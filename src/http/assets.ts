@@ -1,6 +1,7 @@
 // 配信するファイル（CSS と、自前のブラウザ用 JavaScript）
 import { Hono } from "hono";
 import appScript from "../client/app.client.js";
+import confirmedScript from "../client/confirmed.client.js";
 import fieldRulesScript from "../client/field-rules.client.js";
 import formScript from "../client/form.client.js";
 import iconRulesScript from "../client/icon-rules.client.js";
@@ -21,6 +22,7 @@ const JS = "text/javascript; charset=utf-8";
 for (const [path, type, source] of [
   ["/assets/app.css", "text/css; charset=utf-8", CSS],
   ["/assets/app.js", JS, appScript],
+  ["/assets/confirmed.js", JS, confirmedScript],
   ["/assets/resend.js", JS, resendScript],
   ["/assets/form.js", JS, formScript],
   ["/assets/field-rules.js", JS, fieldRulesScript],

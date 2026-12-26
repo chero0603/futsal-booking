@@ -220,7 +220,7 @@ test("お客さんの表にチーム名を出さない予約を複製しても�
   assert.deepEqual(await shown("2026-12-26"), ["出ます", [GUEST.teamName]]);
   await tab.post(`${path}/team-name`, { show: "" });
   assert.deepEqual(await shown("2026-12-27"), ["は出ません", ["予約済み"]]);
-  await tab.post(`${path}/team-name`, { show: "1" });
+  await press(tab, path, "チーム名を出す");
   app.db.exec('UPDATE "facility" SET "showTeam" = 0');
   assert.deepEqual(await shown("2026-12-28"), ["は出ません", ["予約済み"]]);
 });
@@ -373,7 +373,7 @@ test("複製する欄を開いた後に、もとのお客さんのアドレス�
   assert.deepEqual(rows(app, "booking", "showName").flat(), [0, 0]);
 
   // 開いたときに出さなかった名前は、その後で、別の名前にして出すように変えても、出さない
-  await tab.post(`${path}/team-name`, { show: "1" });
+  await press(tab, path, "チーム名を出す");
   await submit(tab, checked, { do: "book", date: SATURDAY });
   assert.deepEqual(rows(app, "booking", "showName").flat(), [1, 0, 0]);
 

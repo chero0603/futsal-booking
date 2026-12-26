@@ -199,9 +199,9 @@ test("毎週の予約は、1 回でもチーム名を出していなければ、
   const hides = () => db.customers.hidesTeam("t1", { ...customer, teamName: "みなと" });
   assert.equal(await hides(), false);
   for (const [id] of db.rows("booking", "id")) {
-    await db.bookings.showName("t1", String(id), false);
+    await db.bookings.showName("t1", String(id), "");
     assert.equal(await hides(), true);
-    await db.bookings.showName("t1", String(id), true);
+    await db.bookings.showName("t1", String(id), "みなと");
   }
 });
 

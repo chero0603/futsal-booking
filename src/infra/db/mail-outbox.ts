@@ -11,9 +11,8 @@ const rowSchema = z.object({
   /** この回も入れた、送ろうとした回数 */
   attempts: z.number(),
   expiresAt: date,
-  /** 通知でも知らせる内容（知らせないメールなら null）と、宛先の会員が、受け取る設定にしているスマホの番号 */
+  /** 通知でも知らせる内容（知らせないメールなら null） */
   push: json.pipe(z.object({ title: z.string(), body: z.string(), path: z.string() })).nullable(),
-  devices: json.pipe(z.array(z.string())),
 });
 /** 送るために確保した 1 通 */
 export type ClaimedMail = z.infer<typeof rowSchema>;
@@ -92,7 +91,7 @@ export const mailOutboxStore = (db: D1Database) => ({
    * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、一斉のメール、前の日のお知らせ（reminders が true の
    * ときだけ）の順に取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールがたまっていても、新しいメールを
    * 待たせないように）。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら取り直す。届いたか
-   * 分からないので、お知らせなら取り直さない。devices は、宛先を確かめたアドレスに持つ会員の、期限の切れていないログインのスマホ
+   * 分からないので、お知らせなら取り直さない
    */
   claimNext: (now: Date, lockedUntil: Date, reminders: boolean) =>
     one(
@@ -105,11 +104,7 @@ export const mailOutboxStore = (db: D1Database) => ({
               AND "expiresAt" > ?2 AND ("remindId" IS NULL OR ("unsure" = 0 AND ?3))
             ORDER BY "remindId" IS NOT NULL, "bulk", "attempts", "nextAttemptAt", "id" LIMIT 1
           )
-          RETURNING "id", "to", "subject", "text", "push", "attempts", "expiresAt", (
-            SELECT json_group_array(d."token") FROM "user" u
-            JOIN "session" s ON s."userId" = u."id" JOIN "pushDevice" d ON d."sessionId" = s."id"
-            WHERE u."email" = "mailOutbox"."to" AND u."emailVerified" = 1 AND s."expiresAt" > ?2
-          ) AS "devices"`,
+          RETURNING "id", "to", "subject", "text", "push", "attempts", "expiresAt"`,
         )
         .bind(lockedUntil.toISOString(), now.toISOString(), Number(reminders)),
       rowSchema,

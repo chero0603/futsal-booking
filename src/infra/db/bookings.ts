@@ -373,11 +373,13 @@ export const bookingStore = (db: D1Database) => ({
       ]),
     ),
 
-  /** お客さんのスケジュール表に、チーム名を出すか */
-  showName: (tenantId: string, id: string, show: boolean) =>
+  /** お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false */
+  showName: (tenantId: string, id: string, teamName: string) =>
     changed(
       db
-        .prepare(`UPDATE "booking" SET "showName" = ? WHERE "tenantId" = ? AND "id" = ?`)
-        .bind(Number(show), tenantId, id),
+        .prepare(
+          `UPDATE "booking" SET "showName" = ?1 <> '' WHERE "tenantId" = ?2 AND "id" = ?3 AND ?1 IN ('', "teamName")`,
+        )
+        .bind(teamName, tenantId, id),
     ),
 });

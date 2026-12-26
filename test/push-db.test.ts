@@ -27,7 +27,8 @@ import {
 import { h, SAME, TOP } from "./ledger.ts";
 import { book, enter as add, termsOf } from "./reserve.ts";
 
-const [PHONE = "", TABLET = "", OTHER = ""] = ["a", "b", "c"].map((c) => `ExponentPushToken[${c.repeat(22)}]`);
+const pushToken = (name: string) => `ExponentPushToken[${name.repeat(22)}]`;
+const [PHONE, TABLET, OTHER] = [pushToken("x"), pushToken("y"), pushToken("z")];
 const EXPO = "https://exp.host/--/api/v2/push/send";
 const MAILPIT = "http://localhost:8025/api/v1/send";
 /** Expo に送る通知。ほかの項目が付いていたら落とす */
@@ -303,26 +304,128 @@ test("通知を送れなくても、メールは届く。通知は、送り直�
     });
 });
 
-test("Expo が返事をしなくても、メールは待たずに送り終える。通知は、5 秒で打ち切る", { timeout: 10_000 }, async (t) => {
+test("Expo が返事をしなくても、どの人へのメールも待たずに送り終える。通知は、5 秒で打ち切る", {
+  timeout: 10_000,
+}, async (t) => {
   const o = await receiving(t);
-  const { app, tab, out } = o;
-  const booked = await book(tab);
+  const { app, tab, staff, id, out } = o;
+  await enter(tab, entryOf(id));
+  // 会員は 7 人。外への接続は、返事を待つものが 6 本あると、次が待たされる
+  const others = ["b", "c", "d", "e", "f", "g"].map((name) => ({
+    email: `${name}@example.jp`,
+    token: pushToken(name),
+  }));
+  for (const [i, { email, token }] of others.entries()) {
+    addMember(app, { id: `m${i}`, email, phoneNumber: null });
+    const other = app.browser();
+    await signIn(app, other, email);
+    await other.post("/push", { token });
+    await enter(other, entryOf(id));
+  }
+  await app.settle();
   const errors = t.mock.method(console, "error", () => {});
   const limit = new AbortController();
   t.mock.method(AbortSignal, "timeout", (ms: number) => (ms === 5000 ? limit.signal : new AbortController().signal));
-  const asked = Promise.withResolvers<void>();
-  out.expo = (_, signal) => {
-    asked.resolve();
-    return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+  let waiting = 0;
+  out.expo = async (_, signal) => {
+    waiting++;
+    if (signal && !signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    waiting--;
+    throw signal?.reason;
   };
-  const moving = move(o, booked, 10);
-  await asked.promise;
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(subjects(o).at(-1), "予約の内容が変わりました");
+  const before = app.mails().length;
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  const sending = app.settle();
+  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(before)
+      .map(({ to }) => to)
+      .toSorted(),
+    [...others.map(({ email }) => email), TARO].toSorted(),
+  );
   assert.deepEqual([rows(app, "mailOutbox", "id"), errors.mock.callCount()], [[], 0]);
+  assert.equal(waiting, 1, "返事を待つ通知は、1 本だけにする。ためると、メールの接続まで待たされる");
+  const asked = out.sent.length;
   limit.abort(new DOMException("", "TimeoutError"));
-  await moving;
+  await sending;
+  assert.equal(out.sent.length, asked, "答えない Expo に、続けて送らない");
   assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
+});
+
+test("前の通知の返事を待つ間に日付が変わったら、前の日のお知らせの通知は、もう送らない", async (t) => {
+  const { app, tab, out } = await receiving(t);
+  await book(tab);
+  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
+  const phone = app.browser();
+  await signIn(app, phone, "b@example.jp");
+  await phone.post("/push", { token: OTHER });
+  await add(app, 10, 11, { customer: { name: "鈴木 花子", phone: "09000001000", email: "b@example.jp" } });
+  await app.settle();
+  t.mock.timers.setTime(timeOf("2026-12-24", h(24)).getTime() - 2000);
+  const answered = Promise.withResolvers<void>();
+  out.expo = async (messages) => {
+    await answered.promise;
+    return answer()(messages, null);
+  };
+  const before = app.mails().length;
+  const sending = everyMinute(app);
+  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.mails().length - before, 2, "メールは、日付が変わる前に送っている");
+  t.mock.timers.setTime(timeOf("2026-12-25", h(0)).getTime() + 1000);
+  answered.resolve();
+  await sending;
+  assert.equal(new Set(out.sent.map(({ to }) => to === OTHER)).size, 1, "通知は、先の 1 人だけ");
+});
+
+test("ある会員の通知が、まとめて断られても、ほかの会員の通知は送る", async (t) => {
+  const { app, tab, staff, id, out } = await receiving(t);
+  await enter(tab, entryOf(id));
+  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
+  const phone = app.browser();
+  await signIn(app, phone, "b@example.jp");
+  await phone.post("/push", { token: OTHER });
+  await enter(phone, entryOf(id));
+  await app.settle();
+  const errors = t.mock.method(console, "error", () => {});
+  // ほかのアプリの番号が混じっているときなどの、Expo の返事
+  out.expo = async () => Response.json({ errors: [{ code: "PUSH_TOO_MANY_EXPERIENCE_IDS" }] }, { status: 400 });
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  await app.settle();
+  assert.deepEqual(out.sent.map(({ to }) => to).toSorted(), [PHONE, TABLET, OTHER].toSorted());
+  assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
+});
+
+test("前の通知の返事を待つ間に、同じスマホを別の会員が使い始めたら、前の会員の通知は届かない", async (t) => {
+  const { app, tab, staff, id, out } = await receiving(t);
+  await enter(tab, entryOf(id));
+  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
+  const phone = app.browser();
+  await signIn(app, phone, "b@example.jp");
+  await phone.post("/push", { token: OTHER });
+  await enter(phone, entryOf(id));
+  await app.settle();
+  const answered = Promise.withResolvers<void>();
+  out.expo = async (messages) => {
+    await answered.promise;
+    return answer()(messages, null);
+  };
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  const sending = app.settle();
+  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  const isSent = (token: string) => out.sent.some(({ to }) => to === token);
+  // どちらの会員が先かは、決まっていない。順番を待っている会員のスマホを、別の会員が使い始める
+  const [used, token] = isSent(OTHER) ? [tab, PHONE] : [phone, OTHER];
+  assert.deepEqual([isSent(PHONE), isSent(OTHER)], [token === OTHER, token === PHONE]);
+  await used.post("/logout");
+  addMember(app, { id: "m2", email: "c@example.jp", phoneNumber: null });
+  t.mock.timers.tick(MINUTE);
+  await signIn(app, used, "c@example.jp");
+  await used.post("/push", { token });
+  answered.resolve();
+  await sending;
+  assert.equal(isSent(token), false);
 });
 
 test("メールを送り直しても、通知は 2 回届かない", async (t) => {

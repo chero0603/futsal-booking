@@ -19,6 +19,8 @@ export function doneNotice(c: C, notices: Map<string, string>) {
 const SCRIPTS = [
   // アプリへの知らせ。使うかは、画面によらず render が決める
   { use: "app", files: ["app"], fetches: false },
+  // 本人を確かめ終わった後の、コードを入れる画面
+  { use: "confirmed", files: ["confirmed"], fetches: false },
   { use: "passkey", files: ["passkey"], fetches: true },
   // コードの再送ボタン
   { use: "resend", files: ["resend"], fetches: false },

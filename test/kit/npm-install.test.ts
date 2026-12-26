@@ -6,12 +6,12 @@ import assert from "node:assert/strict";
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../../kit/config.ts";
 import { cleanInstall, type Npm } from "../../kit/npm.ts";
-import { env } from "../env.ts";
+import { env, execPath } from "../env.ts";
 
 const VERSION = "1.0.0";
 /**
@@ -278,4 +278,51 @@ test("npm が 11.16.0 より古いか版を読めなければ、何も入れず�
   // どの npm で止まったかを、止める理由に出す
   assert.match(cleanInstall(fakeNpm("10.8.2\n").npm) ?? "", /この npm（10\.8\.2）は/);
   assert.match(cleanInstall(fakeNpm(null).npm) ?? "", /この npm（版を読めません）は/);
+});
+
+test("node_modules からパッケージのフォルダだけが消えていれば、入れ直す。欠けていなければ、入れ直さない", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-npm-install-"));
+  try {
+    const paths = ["node_modules/a", "node_modules/a/node_modules/b", "node_modules/@scope/c"];
+    const integrity = `sha512-${"a".repeat(86)}==`;
+    const locked = paths.map((path): [string, object] => {
+      const name = path.split("node_modules/").at(-1);
+      const file = `${name?.split("/").at(-1)}-${VERSION}.tgz`;
+      return [path, { version: VERSION, resolved: `https://registry.npmjs.org/${name}/-/${file}`, integrity }];
+    });
+    const packages = Object.fromEntries(locked);
+    writeFileSync(join(dir, "package.json"), "{}");
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: { "": {}, ...packages } }));
+    const config: unknown = JSON.parse(readFileSync(new URL("../../kit.config.json", import.meta.url), "utf8"));
+    assert.ok(isRecord(config));
+    const dependencyFiles = ["package.json", "package-lock.json"];
+    writeFileSync(join(dir, "kit.config.json"), JSON.stringify({ ...config, dependencyFiles }));
+    // 偽の npm。npm ci のときだけ、本物と同じ所にフォルダと一覧を置く
+    const list = JSON.stringify({ packages });
+    const fake = `#!/bin/sh
+echo "$1" >> calls
+case "$1" in
+--version) echo 11.21.3 ;;
+ci) mkdir -p ${paths.join(" ")} && echo '${list}' > node_modules/.package-lock.json ;;
+esac
+`;
+    writeFileSync(join(dir, "npm"), fake, { mode: 0o755 });
+    const script = fileURLToPath(new URL("../../kit/npm-install.mjs", import.meta.url));
+    /** 動かして、npm ci で入れ直したかを返す */
+    const reinstalled = () => {
+      writeFileSync(join(dir, "calls"), "");
+      const PATH = `${dir}${delimiter}${env["PATH"] ?? ""}`;
+      const r = spawnSync(execPath, [script], { cwd: dir, env: { ...env, PATH }, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return readFileSync(join(dir, "calls"), "utf8").split("\n").includes("ci");
+    };
+    assert.deepEqual([reinstalled(), reinstalled()], [true, false]);
+    for (const path of paths) {
+      rmSync(join(dir, path), { recursive: true });
+      assert.deepEqual([reinstalled(), reinstalled()], [true, false], path);
+      assert.ok(existsSync(join(dir, path)));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
