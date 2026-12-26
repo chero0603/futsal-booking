@@ -266,12 +266,12 @@ export const eventStore = (db: D1Database) => ({
 
   /**
    * 中止して、コートを空ける。申し込んでいる全員と、待っている全員（もう締め切ったなら、null にして知らせない）に知らせ、申し込みを、
-   * キャンセル料 0 円で取り消し、キャンセル待ちを終わらせる。version は、中止する人が見ていた版。ほかの人が先に直したか中止していれば、
-   * 何もせず false
+   * キャンセル料 0 円で取り消し、キャンセル待ちを終わらせる。version と decidedAt は、中止する人が見ていた版と、開催が決まった時刻。
+   * ほかの人が先に直したか中止していれば、何もせず false。決まっていないと見ていて、もう決まったときも同じ
    */
   cancel: async (
     tenantId: string,
-    { id, version }: Version,
+    { id, version, decidedAt }: Version & { decidedAt: Date | null },
     { actor, detail }: Log,
     notices: { entered: Notice; waiting: Notice | null },
     now = new Date(),
@@ -281,9 +281,9 @@ export const eventStore = (db: D1Database) => ({
         db
           .prepare(
             `UPDATE "event" SET "canceledAt" = ?
-             WHERE "tenantId" = ? AND "id" = ? AND "version" = ? AND "canceledAt" IS NULL`,
+             WHERE "tenantId" = ? AND "id" = ? AND "version" = ? AND "canceledAt" IS NULL AND (? OR "decidedAt" IS NULL)`,
           )
-          .bind(now.toISOString(), tenantId, id, version),
+          .bind(now.toISOString(), tenantId, id, version, Number(decidedAt !== null)),
         recordIfChanged(db, "event.cancel", actor, id, now, { detail }),
         ...(notices.waiting ? [enqueueToWaitingIfChanged(db, tenantId, id, notices.waiting, now)] : []),
         enqueueToEntered(db, tenantId, id, notices.entered, now),

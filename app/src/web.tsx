@@ -22,12 +22,10 @@ import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
-import { isReachable, readServer } from "./server.ts";
+import { appName, isReachable, readServer } from "./server.ts";
 import { type Change, changed, isReadyToRefresh, resumed, type Tab, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
-/** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
-const APP_NAME = `FutsalApp/${Constants.expoConfig?.version}`;
 
 /** ブラウザか、地図・電話・メールなどのアプリで開く */
 const openOutside = (url: string) =>
@@ -38,7 +36,7 @@ export function Web({ path }: { path: string }) {
   const { page = path, at } = useLocalSearchParams<{ page?: string; at?: string }>();
   /** 送って、まだ済んでいないもの（at は、送った時刻）。入力の誤りは、直して済むまで続く。通知を押して画面を作り直しても、忘れない */
   const sending = useRef<Change>(null);
-  return <Pages key={at} home={SERVER + path} first={SERVER + page} sending={sending} />;
+  return <Pages key={at} home={path} first={SERVER + page} sending={sending} />;
 }
 
 function Pages({ home, first, sending }: { home: string; first: string; sending: RefObject<Change | null> }) {
@@ -68,7 +66,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   useEffect(
     () =>
       navigation.addListener("tabPress", () => {
-        if (navigation.isFocused()) reopen(home);
+        if (navigation.isFocused()) reopen(SERVER + home);
       }),
     [navigation, home],
   );
@@ -179,7 +177,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         key={shown.id}
         ref={view}
         source={{ uri: shown.url }}
-        applicationNameForUserAgent={APP_NAME}
+        applicationNameForUserAgent={appName(Constants.expoConfig?.version, home)}
         originWhitelist={["*"]}
         onShouldStartLoadWithRequest={({ url, isTopFrame, navigationType }) => {
           // iPhone で、フォームを送った結果の画面へ戻ろうとしたとき。開くと、同じものをもう一度送ってしまう

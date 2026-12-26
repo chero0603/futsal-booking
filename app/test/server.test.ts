@@ -1,9 +1,9 @@
-// つなぎ先の設定の読み取り（docs/app.md「つなぎ先」）
+// つなぎ先の設定の読み取り（docs/app.md「つなぎ先」）と、サーバーに名乗る名前
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { isReachable, readServer } from "../src/server.ts";
+import { appName, isReachable, readServer } from "../src/server.ts";
 
 test("つなぎ先は、設定に書いたアドレスになる。終わりの / は、あってもなくてもよい", () => {
   assert.equal(readServer("https://booking.example.com", false), "https://booking.example.com");
@@ -34,6 +34,11 @@ test("アドレスでないものと、パスや利用者の名前の付いた�
     "https://user@booking.example.com",
   ])
     assert.throws(() => readServer(value, true), /EXPO_PUBLIC_SERVER_URL/, value);
+});
+
+test("User-Agent の最後に、アプリの版と、タブのはじめの画面を付ける（サーバーは、この形で読む。test/app-screens.test.ts）", () => {
+  assert.equal(appName("1.0.0", "/"), "FutsalApp/1.0.0 (/)");
+  assert.equal(appName("1.2.3", "/court"), "FutsalApp/1.2.3 (/court)");
 });
 
 test("サーバーに届くかは、返事があったかで決める。誤りの返事でも、届いている", async () => {

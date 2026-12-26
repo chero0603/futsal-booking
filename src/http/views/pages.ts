@@ -59,7 +59,7 @@ export function confirmBody(v: {
   lines: string[];
   action: string;
   button: string;
-  version?: number;
+  version?: string;
   danger?: boolean;
   back?: string;
 }): Html {
