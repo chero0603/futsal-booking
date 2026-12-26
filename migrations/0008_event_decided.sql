@@ -25,3 +25,5 @@ begin
     where "tenantId" = new."tenantId" and "eventId" = new."eventId" and "status" <> 'canceled'
   );
 end;
+-- 前からあるイベントにも、同じ決まりで入れる（上の event_decide_on_minimum を動かす）
+update "event" set "minimum" = "minimum";

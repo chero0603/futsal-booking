@@ -2,12 +2,13 @@
 // waits.ts）。決まりは docs/booking.md「イベントの申し込み」「キャンセル待ち」・docs/booking-staff.md「イベント」。予約・休業と重ならないことは
 // test/court-use-db.test.ts
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { LEFT } from "../src/domain/booking-mail.ts";
 import { contentChange } from "../src/domain/event.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
-import { beforeBatch } from "./d1.ts";
+import { beforeBatch, migrate, rowsOf } from "./d1.ts";
 
 const NOW = timeOf("2026-12-23", h(12));
 /** 金曜から count 回、毎週同じ時間 */
@@ -159,6 +160,37 @@ test("最少の開催人数を決めずに作ったイベントは、はじめ�
   const before = (await events.find("t1", id)) ?? assert.fail();
   assert.equal(await events.change("t1", before, { ...before, minimum: 8 }, log(), null), "changed");
   assert.equal(await decided(facility, id), true);
+});
+
+test("開催決定の列を足す前からあるイベントも、最少の開催人数を決めていないか、もう届いていれば、決まったものにする", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, { to: "0008" });
+  db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('t1', 't1', 't1', '')`);
+  const add = db.prepare(
+    `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum", "prices",
+       "closeHours", "showName")
+     VALUES (?, 't1', 'pickup', '', '', '[]', '2026-12-25T10:00:00.000Z', '2026-12-25T12:00:00.000Z', 15, ?, '{}', 1, 1)`,
+  );
+  for (const [id, minimum, people] of [
+    ["届いた回", 8, 8],
+    ["足りない回", 8, 7],
+    ["申し込みの無い回", 8, 0],
+    ["最少なしの回", null, 0],
+  ] as const) {
+    add.run(id, minimum);
+    if (people) fill(db, id, people);
+    fill(db, id, 5, "canceled");
+  }
+  migrate(db, { from: "0008" });
+  assert.deepEqual(
+    rowsOf({ db }, "event", "id", "decidedAt").map(([id, decidedAt]) => [id, decidedAt !== null]),
+    [
+      ["届いた回", true],
+      ["足りない回", false],
+      ["申し込みの無い回", false],
+      ["最少なしの回", true],
+    ],
+  );
 });
 
 test("レベルと印には、決まった値しか入らない", async () => {

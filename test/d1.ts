@@ -81,10 +81,16 @@ export const rowsOf = ({ db }: { db: DatabaseSync }, table: string, ...columns: 
     .all()
     .map((r) => columns.map((c) => r[c]));
 
+/** db に、migrations/ の from から to の前まで（番号。決めなければ、すべて）を順に当てる */
+export function migrate(db: DatabaseSync, { from = "", to = "~" }: { from?: string; to?: string } = {}) {
+  for (const file of readdirSync(migrations).sort())
+    if (from <= file && file < to) db.exec(readFileSync(new URL(file, migrations), "utf8"));
+}
+
 /** 空の DB を作る。db で中身を直接見て、hook.before で問い合わせの前に割り込む。アプリには binding を渡す */
 export function memoryD1() {
   const db = new DatabaseSync(":memory:");
-  for (const file of readdirSync(migrations).sort()) db.exec(readFileSync(new URL(file, migrations), "utf8"));
+  migrate(db);
   const hook: { before: Before } = { before: () => {} };
   return { db, hook, binding: z.custom<D1Database>().parse(d1(db, (...query) => hook.before(...query))) };
 }
