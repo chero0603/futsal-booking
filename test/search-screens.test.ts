@@ -2,10 +2,10 @@
 // 現在地は test/location-screens.test.ts、お住まいの地域は test/home-area-screens.test.ts。決まりは docs/booking.md「場所を選ぶ」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { startApp } from "./app.ts";
+import { type App, startApp } from "./app.ts";
 import { screen, type Tab } from "./flows.ts";
 import { names, plain } from "./ledger.ts";
-import { choose, HERE, mainOf, open } from "./search.ts";
+import { choose, HERE, mainOf, open, waysOf } from "./search.ts";
 
 /** 江東区・市川市・横浜市・八王子市・広島県府中市に、施設のあるアプリ */
 function opened(t: TestContext) {
@@ -17,15 +17,18 @@ function opened(t: TestContext) {
   open(app, "fuchu", "ふちゅう", "34208");
   return app;
 }
-/** 押すと決まる地域のボタン（番号・名前・小さな文） */
+const locate = (app: App, id: string, lat: number, lng: number) =>
+  app.db.prepare(`UPDATE "facility" SET "lat" = ?, "lng" = ? WHERE "tenantId" = ?`).run(lat, lng, id);
+/** 都道府県と市区町村の一覧で、押すと決まるボタン（番号・名前・小さな文） */
 const buttons = (html: string) =>
   [...html.matchAll(/<button type="submit"[^>]* name="area" value="([^"]*)">([^<]*)(?:<small>([^<]*)<\/small>)?/g)].map(
     ([, code, name, note]) => [code, name, note].filter(Boolean).join(" "),
   );
 const prefectures = (html: string) =>
-  [...html.matchAll(/<a href="\/place\?([^"]*)">([^<]*)<small>施設 (\d+)件<\/small>/g)].map((m) =>
+  [...html.matchAll(/<a href="\/place\/list\?([^"]*)">([^<]*)<small>施設 (\d+)件<\/small>/g)].map((m) =>
     m.slice(1).join(" "),
   );
+const headingOf = (html: string) => names(html, /<h1>(.*?)<\/h1>/g)[0];
 /** コートの画面に出ている、いまの場所と施設の名前。場所が分からなければ null */
 async function seen(tab: Tab) {
   if ((await tab.get("/court")).location) return null;
@@ -33,13 +36,64 @@ async function seen(tab: Tab) {
   return [names(html, /<p class="place">.*?<b>(.*?)<\/b>/gs)[0], ...names(html, /<strong>(.*?)<\/strong>/g)].join(" ");
 }
 
-test("場所を選ぶ画面には、現在地のボタン・文字の欄・施設の数のついた都道府県が出る。施設の無い都道府県は、たたんでおく", async (t) => {
+/** いつも出る 2 つの選び方。query は、引き継ぐ値 */
+const OTHERS = (query = "") => [
+  `search /place/name${query} 名前を入れる 駅・市区町村・施設の名前`,
+  `list /place/list${query} 都道府県から選ぶ 一覧から順に選びます`,
+];
+
+test("はじめて来て場所が分からなければ、どの画面の代わりにも、場所の選び方だけの画面が出る", async (t) => {
   const tab = opened(t).browser();
+  for (const [path, to] of [
+    ["/", "/place"],
+    ["/days", "/place"],
+    ["/court", "/place?from=court"],
+  ] as const)
+    assert.equal((await tab.get(path)).location, to, path);
   const page = await tab.get("/place");
+  assert.deepEqual(
+    [page.status, screen(page).title, screen(page).heading],
+    [200, "場所を選ぶ", "どこでさがしますか？"],
+  );
   const html = await mainOf(tab, "/place");
-  assert.deepEqual([page.status, screen(page).title, screen(page).heading], [200, "場所を選ぶ", "場所を選ぶ"]);
-  assert.match(html, /<form method="post" action="\/place">\s*<input type="hidden" id="here" name="here">/);
-  assert.match(html, /<form class="find" action="\/place" role="search">/);
+  assert.deepEqual(
+    waysOf(html),
+    OTHERS(),
+    "「いまいる場所」は、スクリプトが動いてから出る（test/location-screens.test.ts）",
+  );
+  assert.doesNotMatch(html, /いまの場所は|戻る/, "場所が分からなければ、戻る所も無い");
+  assert.doesNotMatch(html, /<input type="text"|<small>施設 \d/, "文字の欄と一覧は、次の画面");
+});
+
+test("前にさがした場所が 1 つ出て、押すと戻れる。いまの場所と同じものと、使えなくなったものは出ない", async (t) => {
+  const app = opened(t);
+  const tab = app.browser();
+  const before = async () => waysOf(await mainOf(tab, "/place")).slice(0, -2);
+  await choose(tab, { area: "14" });
+  assert.deepEqual(await before(), [], "いまの場所しか、さがしていない");
+  await choose(tab, { area: "13" });
+  await choose(tab, { area: "13108" });
+  assert.deepEqual(await before(), ["past 13 東京都 前にさがした場所"], "その前のものは出ない");
+  await choose(tab, { area: "13" });
+  assert.deepEqual(await before(), ["past 13108 江東区 前にさがした場所"]);
+  await choose(tab, { area: "13" });
+  assert.deepEqual(await before(), ["past 13108 江東区 前にさがした場所"], "同じ場所を続けて選んでも、忘れない");
+  await choose(tab, { here: HERE });
+  assert.deepEqual(await before(), ["past 13 東京都 前にさがした場所"], "現在地の前の場所");
+
+  await choose(tab, { area: "f:umi" });
+  await choose(tab, { area: "14" });
+  assert.deepEqual(await before(), ["past f:umi うみ 前にさがした場所"], "施設も出る");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'umi'`);
+  assert.deepEqual(await before(), []);
+  tab.cookies.set("area", "14.99.<script>.13108");
+  assert.deepEqual(await before(), ["past 13108 江東区 前にさがした場所"]);
+});
+
+test("都道府県から選ぶ画面には、施設の数のついた都道府県が出る。施設の無い都道府県は、たたんでおく", async (t) => {
+  const tab = opened(t).browser();
+  const html = await mainOf(tab, "/place/list");
+  assert.equal(headingOf(html), "どの都道府県ですか？");
   const all = prefectures(html);
   assert.deepEqual(
     all.filter((area) => !area.endsWith(" 0")),
@@ -48,22 +102,23 @@ test("場所を選ぶ画面には、現在地のボタン・文字の欄・施�
   assert.equal(all.length, 47);
   assert.match(html, /<details class="help"><summary>まだ施設の無い都道府県<\/summary>/);
   assert.match(html, /「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia/);
-  assert.doesNotMatch(html, /いまの場所は|戻る/, "場所が分からなければ、戻る所も無い");
+  assert.match(html, /<p class="back"><a href="\/place">/);
 });
 
 test("都道府県を押すと、市区町村が並ぶ。市区町村か、都道府県のぜんぶを押すと決まり、ホームに戻る", async (t) => {
   const tab = opened(t).browser();
-  const html = await mainOf(tab, "/place?pref=13");
+  const html = await mainOf(tab, "/place/list?pref=13");
+  assert.equal(headingOf(html), "東京都のどこですか？");
   const cities = buttons(html);
   assert.deepEqual(
     cities.filter((city) => !city.endsWith(" 施設 0件")),
     ["13 東京都のぜんぶ", "13108 江東区 施設 1件", "13201 八王子市 施設 1件"],
   );
   assert.equal(cities.length, 1 + 62, "東京都の市区町村は 62");
-  assert.match(html, /<a href="\/place">ほかの都道府県を選ぶ<\/a>/);
-  assert.match(await mainOf(tab, "/place?pref=31"), /<details class="help" open><summary>まだ施設の無い市区町村/);
+  assert.match(html, /<p class="back"><a href="\/place\/list">/, "ほかの都道府県を選び直せる");
+  assert.match(await mainOf(tab, "/place/list?pref=31"), /<details class="help" open><summary>まだ施設の無い市区町村/);
   for (const pref of ["48", "13108", "", "constructor"])
-    assert.equal(prefectures(await mainOf(tab, `/place?pref=${pref}`)).length, 47, pref);
+    assert.equal(prefectures(await mainOf(tab, `/place/list?pref=${pref}`)).length, 47, pref);
 
   const res = await tab.post("/place", { area: "13108" });
   assert.equal(res.location, "/");
@@ -77,26 +132,65 @@ test("都道府県を押すと、市区町村が並ぶ。市区町村か、都�
   assert.match(await mainOf(tab, "/place"), /<p>いまの場所は、東京都です。前に選んだ場所です。<\/p>/);
 });
 
-const search = (tab: Tab, text: string, more = "") => mainOf(tab, `/place?${new URLSearchParams({ q: text })}${more}`);
+const search = (tab: Tab, text: string) => mainOf(tab, `/place/name?${new URLSearchParams({ q: text })}`);
+const found = async (tab: Tab, text: string) => waysOf(await search(tab, text));
 
-test("名前では、当てはまる市区町村・都道府県と、名前か行き方に当てはまる施設が、候補に出る", async (t) => {
+test("名前では、当てはまる市区町村・都道府県と、名前か行き方に当てはまる施設が、アイコンつきの候補に出る", async (t) => {
   const app = opened(t);
   open(app, "eki", "まちなか", "12203", "府中駅前からバス");
   const tab = app.browser();
-  assert.deepEqual(buttons(await search(tab, "府中")), [
-    "13206 東京都府中市 施設 0件",
-    "34208 広島県府中市 施設 1件",
-    "34302 広島県府中町 施設 0件",
-    "12203 まちなか 府中駅前からバス",
+  const empty = await mainOf(tab, "/place/name");
+  assert.equal(headingOf(empty), "名前を入れてください");
+  assert.match(empty, /<form class="find" action="\/place\/name" role="search">/);
+  assert.match(empty, /<label for="q">駅・市区町村・施設の名前<\/label>/);
+  assert.match(empty, /<p class="back"><a href="\/place">/);
+  assert.doesNotMatch(empty, /近いものを選んでください/);
+
+  assert.match(await search(tab, "府中"), /<p>近いものを選んでください。<\/p>/);
+  assert.deepEqual(await found(tab, "府中"), [
+    "pin 13206 府中市 東京都・施設 0件",
+    "pin 34208 府中市 広島県・施設 1件",
+    "pin 34302 府中町 広島県・施設 0件",
+    "court f:eki まちなか 施設・府中駅前からバス",
   ]);
   for (const text of ["江東区", "こうとう", " 江東区 "])
-    assert.deepEqual(buttons(await search(tab, text)), ["13108 東京都江東区 施設 1件"], text);
-  assert.deepEqual(buttons(await search(tab, "港町駅")), ["13108 うみ 港町駅から歩いて6分"]);
-  assert.deepEqual(buttons(await search(tab, "いち")), ["12203 いち 千葉県市川市"], "行き方が無ければ、市区町村");
-  assert.deepEqual(buttons(await search(tab, "住之江区")), ["27100 大阪府大阪市住之江区 施設 0件"]);
-  for (const text of ["", "　"]) assert.deepEqual(buttons(await search(tab, text)), [], text);
-  assert.equal((await tab.get("/place?q=a&q=b")).status, 200);
+    assert.deepEqual(await found(tab, text), ["pin 13108 江東区 東京都・施設 1件"], text);
+  assert.deepEqual(await found(tab, "東京"), ["pin 13 東京都 施設 2件"]);
+  assert.deepEqual(await found(tab, "港町駅"), ["court f:umi うみ 施設・港町駅から歩いて6分"]);
+  assert.deepEqual(await found(tab, "いち"), ["court f:ichi いち 施設・千葉県市川市"], "行き方が無ければ、市区町村");
+  assert.deepEqual(await found(tab, "住之江区"), ["pin 27100 大阪市住之江区 大阪府・施設 0件"]);
+  for (const text of ["", "　"]) assert.deepEqual(await found(tab, text), [], text);
+  assert.equal((await tab.get("/place/name?q=a&q=b")).status, 200);
 });
+
+test("候補の施設を選ぶと、その施設を先頭に、その施設の位置から近い順になる。位置を登録していなければ、市区町村の中心から", async (t) => {
+  const app = opened(t);
+  open(app, "misaki", "かもめ", "13108");
+  locate(app, "misaki", 35.62, 139.78);
+  open(app, "shina", "しながわ", "13109");
+  open(app, "asa", "あさ", "13201");
+  const tab = app.browser();
+  assert.deepEqual(await found(tab, "かもめ"), ["court f:misaki かもめ 施設・東京都江東区"]);
+  await choose(tab, { area: "f:misaki" });
+  assert.equal(await seen(tab), "かもめの近く かもめ しながわ うみ いち よこ あさ はち");
+  assert.match(await mainOf(tab, "/place"), /<p>いまの場所は、かもめの近くです。前に選んだ場所です。<\/p>/);
+  assert.doesNotMatch(await mainOf(tab, `/court?date=${today()}`), /km/, "距離は、現在地からだけ");
+  await choose(tab, { area: "13108" });
+  assert.equal(
+    await seen(tab),
+    "江東区の近く うみ かもめ しながわ いち よこ あさ はち",
+    "市区町村なら、その中の施設から",
+  );
+  await choose(tab, { area: "f:hachi" });
+  assert.match((await seen(tab)) ?? "", /^はちの近く はち あさ /, "同じ市のほかの施設より先に出す");
+  // 江東区の中心から、中央区は約 4km、江東区の南の端のかもめは約 7km
+  open(app, "chuo", "ちゅうおう", "13102");
+  await choose(tab, { area: "f:umi" });
+  assert.match((await seen(tab)) ?? "", /^うみの近く うみ ちゅうおう かもめ /, "同じ市区町村でも、近い順");
+});
+
+/** きょうの日付（日本時間） */
+const today = () => new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10);
 
 test("見つからなければ、次にすることを出す。入れた文は、欄に残すだけで、HTML としては扱わない", async (t) => {
   const tab = opened(t).browser();
@@ -105,16 +199,16 @@ test("見つからなければ、次にすることを出す。入れた文は�
     plain(none),
     /は、見つかりませんでした。市区町村か駅の名前で、もう一度さがすか、都道府県から選んでください。/,
   );
-  assert.equal(prefectures(none).length, 47);
+  assert.match(none, /<a class="btn btn-line" href="\/place\/list">都道府県から選ぶ<\/a>/);
   assert.ok(none.includes('value="&lt;b&gt;&quot;無い駅&quot;"'));
   assert.ok(!none.includes('<b>"') && !none.includes("<b>&quot;"));
   assert.ok((await search(tab, "あ".repeat(60))).includes(`value="${"あ".repeat(50)}"`), "50 文字まで");
   const many = opened(t);
   for (let i = 1; i <= 31; i++) open(many, `m${i}`, `駅前${i}`, "13108");
-  assert.equal(buttons(await search(many.browser(), "駅前")).length, 30, "施設は 30 件まで");
+  assert.equal((await found(many.browser(), "駅前")).length, 30, "施設は 30 件まで");
 });
 
-test("選んでいた種類と日にちを残したまま、開いた元の画面（ホームかコート）に戻る", async (t) => {
+test("選んでいた種類と日にちを、どの選び方でも残したまま、開いた元の画面（ホームかコート）に戻る", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-23T05:30Z") });
   const app = opened(t);
   const tab = app.browser();
@@ -129,26 +223,53 @@ test("選んでいた種類と日にちを残したまま、開いた元の画�
     ["from=https://evil.example/&type=x&date=2026-12-22", "/"],
   ] as const) {
     const kept = back === "/" ? "" : query;
-    const path = `/place${kept && `?${kept}`}`;
-    const html = await mainOf(tab, `/place?${query}`);
-    assert.equal(names(html, /<p class="back"><a href="([^"]*)">/g)[0], back, query);
-    assert.deepEqual([...new Set(names(html, /<form method="post" action="([^"]*)"/g))], [path], query);
-    const sent = [...html.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)">/g)];
+    const withKept = (path: string) => `${path}${kept && `?${kept}`}`;
+    const backOf = (html: string) => names(html, /<p class="back"><a href="([^"]*)">/g)[0];
+    const actions = (html: string) => [...new Set(names(html, /<form method="post" action="([^"]*)"/g))];
+
+    const top = await mainOf(tab, `/place?${query}`);
+    assert.deepEqual([backOf(top), actions(top)], [back, [withKept("/place")]], query);
+    assert.deepEqual(waysOf(top), OTHERS(kept && `?${kept}`), query);
+
+    const named = await mainOf(tab, `/place/name?${query}&q=江東区`);
+    assert.deepEqual([backOf(named), actions(named)], [withKept("/place"), [withKept("/place")]], query);
+    const sent = [...named.matchAll(/<input type="hidden" name="(\w+)" value="([^"]*)">/g)];
     assert.equal(sent.map((m) => `${m[1]}=${m[2]}`).join("&"), kept, "文字の欄と一緒に送る値");
+
+    const list = await mainOf(tab, `/place/list?${query}`);
+    assert.equal(backOf(list), withKept("/place"), query);
     assert.ok(
-      prefectures(html).every((area) => area.startsWith(`${kept && `${kept}&`}pref=`)),
+      prefectures(list).every((area) => area.startsWith(`${kept && `${kept}&`}pref=`)),
       query,
     );
-    assert.deepEqual(names(await mainOf(tab, `/place?${query}&pref=13`), /<a href="([^"]*)">ほかの都道府県/g), [path]);
-    for (const place of [{ area: "13108" }, { here: HERE }])
+    const cities = await mainOf(tab, `/place/list?${query}&pref=13`);
+    assert.deepEqual([backOf(cities), actions(cities)], [withKept("/place/list"), [withKept("/place")]], query);
+
+    for (const place of [{ area: "13" }, { here: HERE }, { area: "13" }])
       assert.equal((await tab.post(`/place?${query}`, place)).location, back, query);
   }
 });
 
-test("無い番号の地域は選べない。何も変えずに、選び直してもらう", async (t) => {
-  const tab = opened(t).browser();
+test("無い番号の地域と、公開していない施設は選べない。何も変えずに、選び直してもらう", async (t) => {
+  const app = opened(t);
+  open(app, "hidden", "かくれ", "13108");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'hidden'`);
+  const tab = app.browser();
   await choose(tab, { area: "14" });
-  for (const area of ["48", "1", "13999", "14103", "131083", "東京都", ""]) {
+  for (const area of [
+    "48",
+    "1",
+    "13999",
+    "14103",
+    "131083",
+    "東京都",
+    "umi",
+    "f:",
+    "f:hidden",
+    "f:none",
+    "13.14",
+    "",
+  ]) {
     const page = await tab.post("/place", { area });
     assert.deepEqual([page.status, page.headers.getSetCookie()], [400, []], area);
     assert.deepEqual(screen(page).notices, ["error: 場所を選べませんでした。もう一度選んでください。"], area);
@@ -162,21 +283,28 @@ test("選んでいなければ、接続元から推定した都道府県にす�
   const tab = app.browser();
   tab.from.cf = { country: "JP", regionCode: "13" };
   assert.equal(await seen(tab), "東京都 うみ はち");
-  assert.match(await mainOf(tab, "/place"), /<p>いまの場所は、東京都です。いまの接続元から推定した都道府県です。<\/p>/);
+  const place = await mainOf(tab, "/place");
+  assert.match(place, /<p>いまの場所は、東京都です。いまの接続元から推定した都道府県です。<\/p>/);
+  assert.deepEqual(waysOf(place), OTHERS(), "推定した所は、前にさがした場所にしない");
   const page = await tab.get("/");
   assert.deepEqual([page.status, page.headers.getSetCookie(), [...tab.cookies]], [200, [], []]);
   tab.from.cf = { country: "US", regionCode: "CA" };
   assert.equal(await seen(tab), null, "国外なら分からない");
 });
 
-test("選んだ場所は、接続元より先に使う。知らない番号の Cookie は使わない。近くに施設が無ければ、いちばん近い 1 件", async (t) => {
-  const tab = opened(t).browser();
+test("選んだ場所は、接続元より先に使う。使えない場所は飛ばす。近くに施設が無ければ、いちばん近い 1 件", async (t) => {
+  const app = opened(t);
+  const tab = app.browser();
   tab.from.cf = { country: "JP", regionCode: "34" };
   await choose(tab, { area: "13108" });
   assert.equal(await seen(tab), "江東区の近く うみ いち よこ はち");
   await choose(tab, { area: "47207" });
   assert.equal(await seen(tab), "石垣市の近く ふちゅう");
-  for (const broken of ["99", "00000", "<script>", ""]) {
+  await choose(tab, { area: "f:yoko" });
+  assert.match((await seen(tab)) ?? "", /^よこの近く よこ /);
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'yoko'`);
+  assert.equal(await seen(tab), "石垣市の近く ふちゅう", "公開をやめた施設なら、その前に選んだ場所");
+  for (const broken of ["99", "00000", "<script>", "f:yoko", ""]) {
     tab.cookies.set("area", broken);
     assert.equal(await seen(tab), "広島県 ふちゅう", broken);
   }
@@ -189,10 +317,10 @@ test("公開していない施設と停止中の施設は、数にも、名前�
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'hidden'`);
   app.db.exec(`UPDATE "tenant" SET "disabledAt" = 'x' WHERE "id" = 'stopped'`);
   const tab = app.browser();
-  assert.ok(prefectures(await mainOf(tab, "/place")).includes("pref=13 東京都 2"));
-  assert.ok(buttons(await mainOf(tab, "/place?pref=13")).includes("13108 江東区 施設 1件"));
-  assert.deepEqual(buttons(await search(tab, "港町駅")), ["13108 うみ 港町駅から歩いて6分"]);
-  assert.deepEqual(buttons(await search(tab, "かくれ")), []);
+  assert.ok(prefectures(await mainOf(tab, "/place/list")).includes("pref=13 東京都 2"));
+  assert.ok(buttons(await mainOf(tab, "/place/list?pref=13")).includes("13108 江東区 施設 1件"));
+  assert.deepEqual(await found(tab, "港町駅"), ["court f:umi うみ 施設・港町駅から歩いて6分"]);
+  assert.deepEqual(await found(tab, "かくれ"), []);
 });
 
 test("前の URL（地域・現在地・文字でさがす画面）は、残していない", async (t) => {

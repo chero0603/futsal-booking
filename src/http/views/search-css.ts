@@ -12,7 +12,15 @@ export const SEARCH_CSS = `
 .find{max-width:var(--read);margin-bottom:var(--s5)}
 .find div{display:flex;gap:var(--s2);margin-top:var(--s1)}
 .find .btn{flex:none;width:auto}
-.find:has(+form){margin-bottom:var(--s4)}
+.ways{display:grid;gap:var(--s2);max-width:var(--read);margin:0 0 var(--s4);padding:0;list-style:none}
+.locate:has(>.way){margin-bottom:var(--s2)}
+.way{display:flex;align-items:center;gap:var(--s3);width:100%;min-height:72px;padding:var(--s3) var(--s4);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit;font-size:var(--t3);line-height:1.4;text-align:left;text-decoration:none;cursor:pointer}
+.locate>.way{border:2px solid var(--ink)}
+.way:disabled{background:var(--fill);color:var(--sub);cursor:default}
+.way>.sign{width:28px;height:28px}
+.way>span{min-width:0;overflow-wrap:anywhere}
+.way :is(b,small){display:block}
+.way small{font-size:var(--t2);color:var(--sub)}
 .visited{margin-top:var(--s5)}
 .place,.back{margin:calc(var(--s3)*-1) 0 var(--s2)}
 .back+h1+.place{margin-top:0}

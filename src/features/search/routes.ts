@@ -13,7 +13,7 @@ import { court } from "./court.ts";
 import { eventsFor, pickupDays } from "./events.ts";
 import { place } from "./place.ts";
 import { daysBody, homeBody } from "./views.ts";
-import { placesNear, whereOf } from "./where.ts";
+import { knownPlaces, placesNear } from "./where.ts";
 
 export const search = new Hono<AppEnv>();
 search.route("/", court);
@@ -75,9 +75,10 @@ async function savedNotice(c: C) {
 search.get("/", async (c) => {
   const chosen = chosenOf(c);
   const { type, date, first, last } = chosen;
-  const where = await whereOf(c);
+  const facilities = await c.var.store.facilities.listPublic();
+  const { now: where } = await knownPlaces(c, facilities);
   if (!where) return c.redirect(placePath(chosen));
-  const places = placesNear(where, await c.var.store.facilities.listPublic());
+  const places = placesNear(where, facilities);
   const body = homeBody({
     arrival: await arrivalOf(c),
     notice: await savedNotice(c),
@@ -96,9 +97,10 @@ search.get("/", async (c) => {
 
 search.get("/days", async (c) => {
   const chosen = chosenOf(c);
-  const where = await whereOf(c);
+  const facilities = await c.var.store.facilities.listPublic();
+  const { now: where } = await knownPlaces(c, facilities);
   if (!where) return c.redirect(placePath(chosen));
-  const { days } = await pickupDays(c, placesNear(where, await c.var.store.facilities.listPublic()), chosen);
+  const { days } = await pickupDays(c, placesNear(where, facilities), chosen);
   const body = daysBody({
     heading: "いつ参加しますか？",
     note: `${where.name}の、個人参加の回の数です。`,

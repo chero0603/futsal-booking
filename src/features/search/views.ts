@@ -158,12 +158,84 @@ ${
 
 // ---------- 場所を選ぶ ----------
 
+/** 場所の選び方か、候補の 1 つ。押すと、決まる（value を送る）か、次の画面へ進む（href） */
+export type Way = { icon: IconName; label: string; note: string } & ({ value: string } | { href: string });
+const wayText = (way: { icon: IconName; label: string; note: string }) =>
+  html`${icon(way.icon)}<span><b>${way.label}</b> <small>${way.note}</small></span>`;
+const wayList = (ways: Way[]) =>
+  html`<ul class="ways">${ways.map(
+    (way) =>
+      html`<li>${
+        "href" in way
+          ? html`<a class="way" href="${way.href}">${wayText(way)}</a>`
+          : html`<button type="submit" class="way" name="area" value="${way.value}">${wayText(way)}</button>`
+      }</li>`,
+  )}</ul>`;
+
+/** 場所を選ぶ、はじめの画面 */
+export const placeBody = (v: {
+  /** 当日の受付の知らせ。無ければ null */
+  arrival: Arrival | null;
+  error: string | undefined;
+  /** いまの場所と、何から決めたか。分からなければ null */
+  now: { name: string; reason: string } | null;
+  /** 元の画面 */
+  back: string;
+  /** 選んだ場所の送り先 */
+  action: string;
+  ways: Way[];
+}): Html => html`${arrivalNotice(v.arrival)}${v.now ? backLink(v.back) : ""}
+<h1>どこでさがしますか？</h1>
+${alert(v.error)}
+${v.now ? html`<p>いまの場所は、${v.now.name}です。${v.now.reason}</p>` : ""}
+<form method="post" action="${v.action}">
+<input type="hidden" id="here" name="here">
+${locateButton({
+  field: "here",
+  button: html`<button type="button" class="way">${wayText({
+    icon: "pin",
+    label: "いまいる場所",
+    note: "約 1km の粗さで使い、30 分で消えます",
+  })}</button>`,
+  otherwise: "下の、ほかの選び方から選んでください。",
+  send: true,
+})}
+${wayList(v.ways)}
+</form>`;
+
+/** 市区町村のデータの出どころ。市区町村の名前を出す画面に付ける */
+const SOURCE = html`<p class="hint">市区町村の一覧と位置は、「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia が作った<a href="https://github.com/geolonia/japanese-addresses-v2">データ</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）を加工したものです。</p>`;
+
+/** 名前を入れて、候補から選ぶ画面 */
+export const placeNameBody = (v: {
+  back: string;
+  action: string;
+  /** 文字の欄と一緒に送る値 */
+  values: Record<string, string>;
+  text: string;
+  found: Way[];
+  /** 都道府県から選ぶ画面 */
+  list: string;
+}): Html => html`${backLink(v.back)}
+<h1>名前を入れてください</h1>
+<form class="find" action="/place/name" role="search">
+${Object.entries(v.values).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
+${searchField({ label: "駅・市区町村・施設の名前", value: v.text, maxlength: MAX_TEXT })}
+</form>
+${
+  v.found.length
+    ? html`<p>近いものを選んでください。</p><form method="post" action="${v.action}">${wayList(v.found)}</form>${SOURCE}`
+    : ""
+}
+${
+  v.text && !v.found.length
+    ? html`<p role="status">「${v.text}」は、見つかりませんでした。市区町村か駅の名前で、もう一度さがすか、都道府県から選んでください。</p>
+<p><a class="btn btn-line" href="${v.list}">都道府県から選ぶ</a></p>`
+    : ""
+}`;
+
 /** 地域と、そこにある施設の数 */
 type Area = { code: string; name: string; count: number };
-type AreaLink = Area & { href: string };
-/** 押すと、その地域に決まるボタン（送るのは、まわりのフォーム） */
-const areaButton = ({ code, name, note }: { code: string; name: string; note: string }) =>
-  html`<li><button type="submit" name="area" value="${code}">${name}<small>${note}</small></button></li>`;
 const countText = ({ count }: Area) => `施設 ${count}件`;
 
 /** 施設のある地域を先に出し、無い地域は、たたんでおく（そこから近い施設は、選べば見られる） */
@@ -177,67 +249,23 @@ function areaList<A extends Area>(kind: string, areas: A[], item: (area: A) => H
   }`;
 }
 
-type PlaceView = {
-  /** 当日の受付の知らせ。無ければ null */
-  arrival: Arrival | null;
-  error: string | undefined;
-  /** いまの場所と、何から決めたか。分からなければ null */
-  now: { name: string; reason: string } | null;
-  /** 元の画面 */
+/** 都道府県を選ぶ画面 */
+export const prefecturesBody = (v: { back: string; prefectures: (Area & { href: string })[] }): Html =>
+  html`${backLink(v.back)}
+<h1>どの都道府県ですか？</h1>
+${areaList("都道府県", v.prefectures, (area) => pickItem({ href: area.href, label: area.name, note: countText(area) }))}
+${SOURCE}`;
+
+/** 選んだ都道府県の中から、市区町村を選ぶ画面。都道府県のぜんぶも選べる */
+export const citiesBody = (v: {
   back: string;
-  /** 選んだ場所の送り先と、文字の欄と一緒に送る値 */
   action: string;
-  values: Record<string, string>;
-  /** 文字でさがした結果。さがしていなければ null */
-  found: { text: string; areas: Area[]; facilities: { code: string; name: string; note: string }[] } | null;
-  /** 選んだ都道府県。まだなら undefined */
-  prefecture: { code: string; name: string; cities: Area[] } | undefined;
-  prefectures: AreaLink[];
-};
-
-const foundList = ({ action, found }: Pick<PlaceView, "action" | "found">) => {
-  if (!found) return "";
-  const { areas, facilities, text } = found;
-  if (!areas.length && !facilities.length)
-    return html`<p role="status">「${text}」は、見つかりませんでした。市区町村か駅の名前で、もう一度さがすか、都道府県から選んでください。</p>`;
-  return html`<form method="post" action="${action}"><ul class="picks">${areas.map((area) =>
-    areaButton({ ...area, note: countText(area) }),
-  )}${facilities.map(areaButton)}</ul></form>`;
-};
-
-const byName = (v: PlaceView) => html`<section><h2>名前でさがす</h2>
-<form class="find" action="/place" role="search">
-${Object.entries(v.values).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
-${searchField({ label: "市区町村・駅・施設の名前", value: v.found?.text ?? "", maxlength: MAX_TEXT })}
-</form>
-${foundList(v)}</section>`;
-
-const byPrefecture = ({ prefecture, prefectures, action }: PlaceView) =>
-  prefecture
-    ? html`<section><h2>${prefecture.name}</h2>
-<form method="post" action="${action}">
-<p><button type="submit" class="btn btn-line" name="area" value="${prefecture.code}">${prefecture.name}のぜんぶ</button></p>
-${areaList("市区町村", prefecture.cities, (area) => areaButton({ ...area, note: countText(area) }))}
-</form>
-<p><a href="${action}">ほかの都道府県を選ぶ</a></p></section>`
-    : html`<section><h2>都道府県から選ぶ</h2>${areaList("都道府県", prefectures, (area) =>
-        pickItem({ href: area.href, label: area.name, note: countText(area) }),
-      )}</section>`;
-
-export const placeBody = (v: PlaceView): Html => html`${arrivalNotice(v.arrival)}${v.now ? backLink(v.back) : ""}
-<h1>場所を選ぶ</h1>
-${alert(v.error)}
-${v.now ? html`<p>いまの場所は、${v.now.name}です。${v.now.reason}</p>` : ""}
+  prefecture: { code: string; name: string };
+  cities: Area[];
+}): Html => html`${backLink(v.back)}
+<h1>${v.prefecture.name}のどこですか？</h1>
 <form method="post" action="${v.action}">
-<input type="hidden" id="here" name="here">
-${locateButton({
-  field: "here",
-  label: "いまいる場所にする",
-  hint: "位置は約 1km の粗さに丸めて使い、30 分で消えます。",
-  otherwise: "市区町村・駅・施設の名前か、都道府県から選んでください。",
-  send: true,
-})}
+<p><button type="submit" class="btn btn-line" name="area" value="${v.prefecture.code}">${v.prefecture.name}のぜんぶ</button></p>
+${areaList("市区町村", v.cities, (area) => html`<li><button type="submit" name="area" value="${area.code}">${area.name}<small>${countText(area)}</small></button></li>`)}
 </form>
-${byName(v)}
-${byPrefecture(v)}
-<p class="hint">市区町村の一覧と位置は、「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia が作った<a href="https://github.com/geolonia/japanese-addresses-v2">データ</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）を加工したものです。</p>`;
+${SOURCE}`;

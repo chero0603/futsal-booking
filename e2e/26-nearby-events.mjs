@@ -60,8 +60,8 @@ const day = (page, date) => page.locator(`.day-picks a[href="/?date=${date}"]`);
 /** 江東区を選んで、ホームを開く */
 async function openHome(options) {
   const page = await openPage(browser, options);
-  await page.goto(`${B}/place?q=${encodeURIComponent("江東区")}`);
-  await pressPlace(page, "東京都江東区");
+  await page.goto(`${B}/place/name?q=${encodeURIComponent("江東区")}`);
+  await pressPlace(page, "江東区");
   await page.waitForURL(`${B}/`);
   return page;
 }
@@ -179,11 +179,12 @@ await step("札を押すと、その回のページが開く。戻っても、�
     await fits(page);
     // 場所を変えても、日にちは残る
     await page.locator(".place a").click();
-    await page.getByLabel("市区町村・駅・施設の名前").fill("浜風駅");
+    await page.getByRole("link", { name: "名前を入れる" }).click();
+    await page.getByLabel("駅・市区町村・施設の名前").fill("浜風駅");
     await press(page, "さがす");
     await pressPlace(page, "まつばらコート");
     await page.waitForURL(on(3));
-    assert.equal(await page.locator(".place b").innerText(), "市川市の近く");
+    assert.equal(await page.locator(".place b").innerText(), "まつばらコートの近く");
   }
 });
 
