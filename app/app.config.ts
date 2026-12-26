@@ -66,9 +66,8 @@ const configOf = ({ name, id, icon }: Identity, isStore: boolean): ExpoConfig =>
   plugins: [
     // 画面の一覧（開発用）を、アプリに入れない
     ["expo-router", { sitemap: false }],
-    // 予定を足す画面を開くだけなので、許可は求めない。それでも、部品が許可を求める API を含むので、文が無いと、ストアに上げるときに
-    // 断られうる（https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources）
-    ["expo-calendar", { calendarPermission: "予約の日時を、カレンダーに足します。", remindersPermission: false }],
+    // 予定を足す画面を開くだけなら、許可は要らないので、文を入れない（書かないと、英語の文が入る）。Apple に文を求められたら足す（docs/app.md）
+    ["expo-calendar", { calendarPermission: false, remindersPermission: false }],
     [
       "expo-camera",
       {

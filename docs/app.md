@@ -111,7 +111,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 3. 通知の鍵を Expo に預けます。`npm run eas -- credentials` で、`production` を選びます
    - iPhone（Apple Developer Program の登録が要る）: 「Push Notifications: Manage your Apple Push Notifications Key」、「Set up your project to use Push Notifications」の順に選びます
    - Android: 「Android で通知を受け取る」の 1 と 2 を、正式な ID のアプリで行います。1 の `development` は `production` に読み替えます
-4. Android だけは、先に Google Play Console でアプリを作り、ストアに上げるための鍵を、`npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で預けます
+4. Android だけは、先に Google Play Console でアプリを作り、ストアに上げるための鍵を、`npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で預けます。鍵のファイルは、リポジトリの外に保存し、登録したら消します
 5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`）。空のままだと、アプリでは受け取る設定にできるのに、通知は届きません
 6. 作って、上げます。iPhone は TestFlight に、Android は内部テストに上がります（お客さんには、まだ出ない）
 
@@ -123,6 +123,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 - 1 のものが足りないか、仮の値（`com.example` で始まる ID、開発用と同じ名前）か、片方の OS で使えない ID だと、作る前に止まり、用意するものが出ます。`npm run eas -- build --profile production` でも止まりますが、eas-cli は理由を出しません
 - 上げるだけの `npm run eas -- submit` は使いません。`app/eas.json` の `env` を読まず、開発用の ID で上げようとするためです
 - 申請のたびに上げる番号（`buildNumber`・`versionCode`）は、Expo が持ち、作るたびに 1 つ上がります。お客さんに見える版は、`app/app.config.ts` の `version` を手で上げます
+- 上げた後に、Apple から `ITMS-90683` のメール（許可の文が無い）が届いたら、名指しされた文を `app/app.config.ts` に足して、作り直します。アプリが使わなくても、部品が許可を求める API を含むと、文を求められることがあるためです（[Apple の文書](https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources)）。カレンダー・リマインダー・マイクの文は、アプリが許可を求めないので入れていません（`calendarPermission`・`remindersPermission`・`microphonePermission` の `false`）
 - 設定を変えたら、できるアプリの中身を、`app/` の写しで確かめます（`app/` で作ると、次に入れる開発用のアプリまで、ストア用の中身になる）
 
    ```bash
@@ -135,7 +136,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
    grep -rn usesCleartextTraffic android/app/src/main
    ```
 
-   出るのは、カメラ・位置情報・カレンダー（2 つ）の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定です。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
+   出るのは、カメラと位置情報の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定です。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
 
 ## ストアの審査に出すとき
 

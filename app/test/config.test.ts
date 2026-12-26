@@ -55,9 +55,6 @@ function expoConfig(root: string, env: Record<string, string>) {
   return { status, stderr, at, reasons };
 }
 
-/** 部品が API を含むので、許可を求めなくても要る文（app.config.ts） */
-const CALENDARS = ["NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription"];
-
 test("開発用のアプリの名前・ID・つなぎ先の許可は、今までどおり。iPhone の通知は、無料の Apple ID で入れられるように切ってある", (t) => {
   const { at, reasons } = expoConfig(copyApp(t, { hasIcon: false }), {});
   assert.deepEqual(["name", "ios.bundleIdentifier", "android.package"].map(at), [
@@ -71,8 +68,8 @@ test("開発用のアプリの名前・ID・つなぎ先の許可は、今まで
   // NSAllowsLocalNetworking になる）ので、ストア用の設定（false）が混ざっていないことを見る
   assert.deepEqual(at("ios.infoPlist.NSBonjourServices"), ["_expo._tcp"]);
   assert.equal(at("ios.infoPlist.NSAppTransportSecurity.NSAllowsArbitraryLoads"), true);
+  // カレンダーの文は、予定を足す画面を開くだけなので、要らない（app.config.ts）
   assert.deepEqual(reasons(), [
-    ...CALENDARS,
     "NSCameraUsageDescription",
     "NSLocalNetworkUsageDescription",
     "NSLocationWhenInUseUsageDescription",
@@ -89,7 +86,7 @@ test("ストア用のアプリには、用意した名前・ID・アイコンと
   ]);
   assert.deepEqual(Object.keys(at("ios.entitlements") ?? {}), ["aps-environment"]);
   assert.equal(at("extra.iosPush"), true);
-  assert.deepEqual(reasons(), [...CALENDARS, "NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription"]);
+  assert.deepEqual(reasons(), ["NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription"]);
   assert.equal(at("ios.infoPlist.NSBonjourServices"), undefined);
   assert.deepEqual(at("ios.infoPlist.NSAppTransportSecurity"), { NSAllowsArbitraryLoads: false });
   // 使う暗号は https だけ（輸出の規制の質問への答え）
