@@ -165,6 +165,12 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "sudo stdbuf -oL npm run deploy",
     "nice -n 10 timeout 60 setsid /opt/bin/wrangler deploy",
     "if flock -n lock git push --force; then echo ok; fi",
+    // 値をつないだオプションが、コマンドの名前で終わる
+    "env --chdir=/srv/git npm run deploy",
+    "env --chdir=/srv/git --unset=/x/bash bash <<'EOF'\nwrangler deploy\nEOF",
+    "sudo su --shell=/bin/bash -c 'cd app && npm run dev'",
+    // 包んだコマンドに、シェルの文を渡す
+    "timeout 60 npx -c 'wrangler deploy'",
     "npx --prefix app bash <<'EOF'\nwrangler deploy\nEOF",
     // 知らないオプションが続いても、すぐ答える
     `nice ${"--x y ".repeat(60)}git push --force`,
@@ -198,6 +204,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'sudo ionice -c3 rm -rf "$DIR/x"',
     'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
     'find . -name x -exec echo {} \\; -exec rm -rf "$DIR/x" {} +',
+    'find . -exec echo {} + -exec rm -rf "$DIR/x" \\;',
     // 並べ書きを重ねると、パスは掛け算で増える（18 個で 26 万）。見きれないので止める
     `rm -rf "$DIR"/a/b${"{c,d}".repeat(18)}`,
   ])
@@ -244,6 +251,9 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'for d in a b; do echo rm -rf "$DIR/$d"; done',
     "nice -n 10 npm run check",
     'find . -exec rm {} \\; -exec echo "$DIR/x" \\;',
+    'find . -type f -exec rm {} + -exec echo "$DIR/x" \\;',
+    // 包んだテストの、テストの名前に当てる文は、コマンドではない
+    "timeout 120 node --test --test-name-pattern 'wrangler dev を起動するのは' test/dev-isolated.test.ts",
     'for v in a b; do echo "npm run dev"; git commit -m "git push --force"; done',
     // 包んだ検索の、検索語と対象は、コマンドではない
     'if grep -q rm "$DIR/x"; then echo ok; fi',
