@@ -36,11 +36,11 @@ export type MypageView = {
   homeArea: string;
   createdAt: string;
   push: Push;
-  /** アプリの中では、ログイン方法を足すことも外すこともできないので、代わりに案内する、ブラウザで開くマイページ。ブラウザなら null */
-  browserUrl: string | null;
+  /** アプリの中で開いているか。アプリでは、ログイン方法を足すことも外すこともできない（docs/rules.md「アプリでのログイン」） */
+  app: boolean;
   methods: MethodRow[];
   passkeys: PasskeyRow[];
-  /** ログイン方法がメールアドレスだけなら、勧めるほかの方法（「顔・指紋、LINE、Google のどれか」など）。勧めないなら null */
+  /** ログイン方法がメールアドレスだけなら、勧めるほかの方法（「顔・指紋、LINE、Google のどれか」など）。勧めないか、アプリなら null */
   recommendOthers: string | null;
   sessions: SessionRow[];
   newDevices: NewDeviceRow[];
@@ -72,11 +72,6 @@ ${v.push ? pushSection(v.push) : ""}
 <section>
 <h2>ログイン方法</h2>
 ${
-  v.browserUrl
-    ? html`<p class="callout">ログイン方法の登録と解除は、ブラウザ（Safari や Chrome など）で ${v.browserUrl} を開くとできます。</p>`
-    : ""
-}
-${
   v.recommendOthers
     ? html`<p class="callout">メールアドレスが使えなくなったときのために、${v.recommendOthers}も登録しておくと、そちらでログインしてメールアドレスを変えられます。</p>`
     : ""
@@ -84,16 +79,16 @@ ${
 <ul class="rows">
 ${v.methods.map(
   (m) => html`<li><div><strong>${m.name}</strong><br><span class="sub">${m.status}</span></div>
-${m.action && !v.browserUrl ? html`<a class="btn btn-small${m.action.danger ? " btn-danger-outline" : ""}" href="${m.action.href}">${m.action.label}</a>` : ""}</li>`,
+${m.action && !v.app ? html`<a class="btn btn-small${m.action.danger ? " btn-danger-outline" : ""}" href="${m.action.href}">${m.action.label}</a>` : ""}</li>`,
 )}
 ${v.passkeys.map(
   (
     p,
   ) => html`<li><div><strong>顔・指紋（パスキー）</strong><br><span class="sub">${p.name}・${p.createdAt}登録${p.singleDevice ? "・この端末だけに保存" : ""}</span></div>
-${v.browserUrl ? "" : html`<a class="btn btn-small btn-danger-outline" href="/passkeys/${p.id}/delete">削除</a>`}</li>`,
+${v.app ? "" : html`<a class="btn btn-small btn-danger-outline" href="/passkeys/${p.id}/delete">削除</a>`}</li>`,
 )}
 </ul>
-${v.browserUrl ? "" : html`<a class="btn" href="/passkeys/add">顔・指紋でログインできるようにする</a>`}
+${v.app ? "" : html`<a class="btn" href="/passkeys/add">顔・指紋でログインできるようにする</a>`}
 </section>
 
 <section>
@@ -130,7 +125,7 @@ function profileSection(v: MypageView): Html {
 <details${v.edit ? html` open` : ""}>
 <summary class="profile-row">${iconImage(v.iconKey, 64)}<strong>${v.username}</strong><span class="btn btn-small">編集</span></summary>
 <form method="post" action="/mypage/public-profile" class="stack editor" enctype="multipart/form-data" novalidate data-icon-form data-current="${v.username}">
-<p class="hint">ほかの会員に表示されます。</p>
+<p class="hint">マイページに出る名前とアイコンです。</p>
 ${errorSummary(v.edit?.errors ?? [])}
 ${publicFields({ username: v.edit?.username ?? v.username, iconKey: v.iconKey, errors: v.edit?.errors ?? [] })}
 <div class="pair"><a class="btn btn-plain" href="/mypage?cancel=1#public-profile">キャンセル</a><button class="btn" type="submit">保存</button></div>

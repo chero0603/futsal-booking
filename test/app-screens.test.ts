@@ -1,5 +1,6 @@
 // アプリ（User-Agent に FutsalApp/<版> が付く）の中で開いた画面（src/http/in-app.ts）。お客さんの画面には、アプリのタブと重なる共通のメニューと、
-// アプリでは使えないログイン方法を出さない（docs/rules.md「アプリでのログイン」）。ほかの働きは、ブラウザと同じ（docs/security.md）
+// アプリでは使えないログイン方法（docs/rules.md「アプリでのログイン」）、ほかの人のチーム名（docs/booking.md「名前の出し方」）を出さない。
+// ほかの働きは、ブラウザと同じ（docs/security.md）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { startApp } from "./app.ts";
@@ -10,9 +11,11 @@ import {
   addMember,
   addPasskey,
   addStaff,
+  isChecked,
   lastCode,
   MINUTE,
   OWNER,
+  rows,
   screen,
   signedIn,
   signIn,
@@ -23,8 +26,8 @@ import {
   wrongCode,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { h, names, plain } from "./ledger.ts";
-import { at, BOOK, book, FORM, LOGIN, termsOf, umi } from "./reserve.ts";
+import { cells, h, names, plain } from "./ledger.ts";
+import { at, BOOK, book, FORM, LOGIN, taken, termsOf, umi } from "./reserve.ts";
 import { codeRoutes, customerScreens, tenantRoutes } from "./routes.ts";
 import { choose } from "./search.ts";
 
@@ -340,24 +343,16 @@ test("アプリの本人確認には、ほかの方法を登録した会員に�
 const methodsOf = ({ text }: Res) =>
   plain(/<h2>ログイン方法<\/h2>(.*?)<\/section>/s.exec(text)?.[1] ?? assert.fail("ログイン方法が無い"));
 
-test("アプリのマイページでは、ログイン方法を足すことも外すこともできず、ブラウザのマイページでできると書いてある。メールアドレスだけの会員には、ほかの方法も勧める", async (t) => {
+test("アプリのマイページでは、ログイン方法を足すことも外すこともできず、いまの一覧だけが出る。ブラウザで行う案内と、ほかの方法の勧めは出ない", async (t) => {
   const { app, tab } = await signedIn(t);
   inApp(tab);
-  const note =
-    "ログイン方法の登録と解除は、ブラウザ（Safari や Chrome など）で http://localhost:8787/mypage を開くとできます。";
   const alone = await tab.get("/mypage?done=registered");
-  assert.equal(
-    methodsOf(alone),
-    `${note} メールアドレスが使えなくなったときのために、顔・指紋、LINE、Google のどれかも登録しておくと、そちらでログインしてメールアドレスを変えられます。 LINE 未登録 Google 未登録`,
-  );
+  assert.equal(methodsOf(alone), "LINE 未登録 Google 未登録");
   assert.deepEqual(screen(alone).notices, ["info: 会員登録が完了しました。"]);
   addAccount(app, "line");
   addPasskey(app, "p1", { name: "iPhone・Safari" });
   const page = await tab.get("/mypage");
-  assert.equal(
-    methodsOf(page),
-    `${note} LINE 登録済み Google 未登録 顔・指紋（パスキー） iPhone・Safari・2026年12月11日登録`,
-  );
+  assert.equal(methodsOf(page), "LINE 登録済み Google 未登録 顔・指紋（パスキー） iPhone・Safari・2026年12月11日登録");
   for (const res of [alone, page])
     assert.deepEqual(
       screen(res).links.filter((link) => /^\/(link|unlink|passkeys)\//.test(link)),
@@ -430,6 +425,54 @@ test("予約できた後の、当日の受付の案内は、アプリでは予�
   const { browser, app: inside } = await both(member, () => member.get(booked));
   assert.match(browser.text, /<p>当日、店頭に受付の QR があれば、スマホで読んで受付できます。<\/p>/);
   assert.match(inside.text, /QR があれば、予約の一覧の「受付」で読んで受付できます。<\/p>/);
+});
+
+test("アプリのスケジュール表では、ほかの人のチーム名を「予約済み」と出す。自分の予約は「あなたの予約」、イベントは名前のまま出る", async (t) => {
+  const app = umi(t);
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  // ブラウザで、表に出すと決めた予約（A コート）と、イベント（B コート）
+  await book(member, { teamName: "みなとFC" });
+  await add(app);
+  const guest = app.browser();
+  const others = await both(guest, () => guest.get("/f/umi"));
+  const own = await both(member, () => member.get("/f/umi"));
+  /** 表の、A コートと B コートの、ふさがっているマス */
+  const board = ({ text }: Res) => [0, 1].map((line) => cells(text, line).filter((cell) => !cell.includes("○")));
+  const event = ["19時から21時まで、 エンジョイ個サル あと 8 人で開催"];
+  assert.deepEqual(board(others.browser), [["19時から21時まで、 みなとFC"], event]);
+  assert.deepEqual(board(others.app), [["19時から21時まで、 予約済み"], event]);
+  assert.doesNotMatch(others.app.text, /みなとFC/);
+  for (const page of [own.browser, own.app])
+    assert.deepEqual(board(page), [["19時から21時まで、 あなたの予約"], event]);
+});
+
+test("アプリの予約の画面には、チーム名を表に出すかの欄が無い。施設の設定が「出す」でも、「出す」と送られても、出さない予約になる。チーム名は、施設のスタッフには見える", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await signIn(app, tab, "jiro@example.jp");
+  const opened = await both(tab, () => tab.get(BOOK));
+  assert.equal(isChecked(opened.browser.text, "showName"), true, "施設の設定は「出す」");
+  const wrong = await tab.post(BOOK, { ...FORM, name: "", teamName: "みなとFC" });
+  assert.deepEqual([opened.app.status, wrong.status], [200, 400]);
+  for (const { text } of [opened.app, wrong])
+    assert.doesNotMatch(text, /showName|スケジュール表に、チーム名を出す|外すと/);
+  assert.deepEqual(
+    [opened.app, wrong].map((page) => screen(page).values["teamName"]),
+    ["", "みなとFC"],
+  );
+  // FORM は、アプリを名乗って作り変えたものと同じく、「出す」も送る
+  const booked = await book(tab, { teamName: "みなとFC" });
+  assert.deepEqual(rows(app, "booking", "teamName", "showName"), [["みなとFC", 0]]);
+  assert.deepEqual(await taken(app.browser()), ["19時から21時まで、 予約済み"], "ブラウザの表にも出ない");
+  // 同じものが二重に送られても、「後から入れた内容は、反映していません」とは出ない
+  assert.equal(await book(tab, { teamName: "みなとFC" }), booked);
+  addStaff(app, "s1", OWNER, "t1", "owner");
+  const staff = await staffTab(app, OWNER);
+  const panel = plain((await staff.get(`/staff/t/t1/bookings/${booked.split("/").at(-1)}`)).text);
+  assert.match(panel, /チーム名 みなとFC/);
+  assert.match(panel, /お客さんのスケジュール表には「予約済み」と出ます。/);
 });
 
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {
