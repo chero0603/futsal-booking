@@ -49,47 +49,6 @@ const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: nu
       ...checks.flatMap((c) => [c.key, c.limit.windowSec * 1000, c.limit.max, JSON.stringify(gapsMs(c.limit))]),
     );
 
-/** 1 人の見分け方（ids。その時々で、一部だけが前と同じになる）と、合わせて数える回数の上限 */
-export type PersonLimit = { ids: string[]; limit: { windowSec: number; max: number } };
-
-/**
- * 1 人の 1 回ごとの記録。どの見分け方にも「id:回の番号」の行で残すので、見分け方が 1 つずつ入れ替わっても数え直しにならず、前の
- * 見分け方に戻っても、同じ回を二重に数えない。?1 は ids、?2 は今の時刻、?3 は窓の長さ（ミリ秒）
- */
-const OWN = `WITH "person" ("id") AS (SELECT "value" FROM json_each(?1)),
-"own" ("turn", "at") AS (
-  SELECT DISTINCT substr("t"."key", length("person"."id") + 2), "t"."lastAt" FROM "person"
-  JOIN "throttle" AS "t" ON "t"."key" > "person"."id" || ':' AND "t"."key" < "person"."id" || ';'
-  WHERE ?2 - "t"."lastAt" < ?3
-)
-INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")`;
-
-/** これまでの回を、いまのどの見分け方にも残す文。上限に達していて数えないときも、後で見分け方が替わったときのために行う */
-export const shareTurns = (db: D1Database, { ids, limit }: PersonLimit, now: Date) =>
-  db
-    .prepare(
-      `${OWN} SELECT "person"."id" || ':' || "turn", 1, "at", "at" FROM "person", "own" WHERE true ON CONFLICT DO NOTHING`,
-    )
-    .bind(JSON.stringify(ids), now.getTime(), limit.windowSec * 1000);
-
-/**
- * 直前の文が行を変え、when（? には values を渡す）も満たすときだけ、上限の内なら 1 回と数える文。操作と同じトランザクション（batch）の、
- * 操作の後に置く。数えなければ何も変えないので、すぐ後の「IfChanged」の文も動かない
- */
-export const takeTurnIfChanged = (
-  db: D1Database,
-  { ids, limit }: PersonLimit,
-  now: Date,
-  when: string,
-  values: string[],
-) =>
-  db
-    .prepare(
-      `${OWN} SELECT "id" || ':' || ?4, 1, ?2, ?2 FROM "person"
-      WHERE (SELECT count(*) FROM "own") < ?5 AND changes() > 0 AND ${when}`,
-    )
-    .bind(JSON.stringify(ids), now.getTime(), limit.windowSec * 1000, crypto.randomUUID(), limit.max, ...values);
-
 export function throttleStore(db: D1Database) {
   return {
     /** 次に送れるまでの秒数（今すぐ送れるなら 0）。画面の再送ボタンに出す */

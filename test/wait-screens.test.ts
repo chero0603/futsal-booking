@@ -14,6 +14,7 @@ import {
   addOther,
   addStaff,
   addTenant,
+  adminTab,
   lastCode,
   MINUTE,
   press,
@@ -343,6 +344,18 @@ test("待っている人が入れ替わっても、空きを知らせるのは�
   assert.equal(await told(last), 0);
 });
 
+/** 会員 HANAKO が待っている所で、who が申し込んで取り消す（again。届いた空きの知らせの数を返す） */
+async function repeating(t: TestContext) {
+  const found = await full(t);
+  const { app, held, id, staff } = found;
+  await joined(app, id, HANAKO, { general: 1 });
+  await cancelEntry(staff, id, held);
+  const again = async (who: Tab) => {
+    const entered = await enter(who, entryOf(id, { general: 2 }));
+    return openedMails(app, () => cancelOwn(who, entered));
+  };
+  return { ...found, again };
+}
 /** メールのコードを確かめて、アドレスを変える */
 async function changeEmail(app: App, tab: Tab, email: string) {
   await tab.post("/email/change", { email });
@@ -369,58 +382,41 @@ const PATHS: (keyof typeof TURNS)[][] = [
 ];
 for (const path of PATHS) {
   test(`登録なしで空きを知らせた人が、「${path.join("」「")}」と進む間に、くり返し知らせても、合わせて 1 日 3 回まで`, async (t) => {
-    const { app, held, id, staff, tab: taro } = await full(t);
+    const { app, again, tab: taro } = await repeating(t);
     await book(taro);
-    await joined(app, id, HANAKO, { general: 1 });
-    await cancelEntry(staff, id, held);
     let tab = await identify(app, ADA.email);
-    const again = async () => {
-      const entered = await enter(tab, entryOf(id, { general: 2 }));
-      return openedMails(app, () => cancelOwn(tab, entered));
-    };
-    const told = [await again()];
+    const told = [await again(tab)];
     for (const turn of path) {
       t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
       tab = await TURNS[turn](app, tab, taro);
-      told.push(await again());
+      told.push(await again(tab));
     }
-    while (told.length < 5) told.push(await again());
+    while (told.length < 5) told.push(await again(tab));
     assert.deepEqual(told, [1, 1, 1, 0, 0]);
   });
 }
 
 for (const [before, after] of [
   [2, 1],
-  [3, 1],
+  [2, 0],
+  [3, 0],
 ] as const)
   test(`会員が、${before} 回知らせてからアドレスを変え、もう ${after} 回取り消して退会し、変えた後のアドレスで登録なしで続けても、合わせて 1 日 3 回まで`, async (t) => {
-    const { app, held, id, staff, tab } = await full(t);
-    await joined(app, id, HANAKO, { general: 1 });
-    await cancelEntry(staff, id, held);
+    const { app, again, tab } = await repeating(t);
     const told: number[] = [];
-    const again = async (who: Tab, times: number) => {
-      for (let n = 0; n < times; n++) {
-        const entered = await enter(who, entryOf(id, { general: 2 }));
-        told.push(await openedMails(app, () => cancelOwn(who, entered)));
-      }
-    };
-    await again(tab, before);
+    for (let n = 0; n < before; n++) told.push(await again(tab));
     t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
-    await again(await changeEmail(app, tab, "new@example.jp"), after);
+    await changeEmail(app, tab, "new@example.jp");
+    for (let n = 0; n < after; n++) told.push(await again(tab));
     assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
     t.mock.timers.tick(2 * MINUTE);
-    await again(await identify(app, "new@example.jp"), 2);
-    assert.deepEqual(told, [1, 1, 1, 0, 0, 0].slice(0, before + after + 2));
+    const guest = await identify(app, "new@example.jp");
+    told.push(await again(guest), await again(guest));
+    assert.deepEqual(told, [1, 1, 1, 0, 0].slice(0, told.length));
   });
 
 test("登録なしの分と、別のアドレスの会員の分がつながったときは、合わせて 24 時間に 3 回まで", async (t) => {
-  const { app, held, id, staff } = await full(t);
-  await joined(app, id, HANAKO, { general: 1 });
-  await cancelEntry(staff, id, held);
-  const again = async (who: Tab) => {
-    const entered = await enter(who, entryOf(id, { general: 2 }));
-    return openedMails(app, () => cancelOwn(who, entered));
-  };
+  const { app, again } = await repeating(t);
   assert.equal(await again(await identify(app, "new@example.jp")), 1);
   t.mock.timers.tick(23 * 60 * MINUTE);
   const member = await identify(app, TARO);
@@ -431,16 +427,35 @@ test("登録なしの分と、別のアドレスの会員の分がつながっ�
   assert.deepEqual([await again(member), await again(member)], [1, 0], "登録なしの 1 回だけが、24 時間たった");
 });
 
+test("登録なしで空きを知らせてから会員になり、運営がアドレスを変えても、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again } = await repeating(t);
+  assert.equal(await again(await identify(app, ADA.email)), 1);
+  addOther(app, { email: ADA.email });
+  await (await adminTab(app)).post("/admin/members/u2/email", { email: "last@example.jp", reason: "本人からの依頼" });
+  const member = await identify(app, "last@example.jp");
+  assert.deepEqual([await again(member), await again(member), await again(member)], [1, 1, 0]);
+});
+
+test("アドレスを確かめていない会員が、空きを知らせてからアドレスを確かめ、退会して、登録なしで続けても、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  app.db.exec('UPDATE "user" SET "emailVerified" = 0');
+  assert.deepEqual([await again(tab), await again(tab)], [1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  const member = await identify(app, TARO);
+  assert.deepEqual(rows(app, "user", "emailVerified"), [[1]]);
+  assert.equal((await member.post("/account/delete")).location, "/login?done=deleted");
+  t.mock.timers.tick(2 * MINUTE);
+  const guest = await identify(app, TARO);
+  assert.deepEqual([await again(guest), await again(guest)], [1, 0]);
+});
+
 test("アドレスを変えて、元に戻しても、同じ回を二重に数えない", async (t) => {
-  const { app, held, id, staff, tab } = await full(t);
-  await joined(app, id, HANAKO, { general: 1 });
-  await cancelEntry(staff, id, held);
+  const { app, again, tab } = await repeating(t);
   const told: number[] = [];
   for (const email of [null, "new@example.jp", TARO, null]) {
     t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
     if (email) await changeEmail(app, tab, email);
-    const entered = await enter(tab, entryOf(id, { general: 2 }));
-    told.push(await openedMails(app, () => cancelOwn(tab, entered)));
+    told.push(await again(tab));
   }
   assert.deepEqual(told, [1, 1, 1, 0]);
 });

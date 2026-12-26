@@ -96,6 +96,7 @@ emailChange.post("/email/change/verify", async (c) => {
     return emailChangeCode(c, newEmail, { errors: errorOn("otp", message), otp });
   }
   clearCookie(c, CHANGE_COOKIE);
+  await c.var.store.openedTurns.link(s.user.id, [s.user.emailVerified ? s.user.email : null, newEmail]);
   await recordOwnAction(c, "account.change_email", s.user.id);
   // 前のアドレスに知らせる（乗っ取りで変えられたときに気づけるように）。確認済みだったときだけ
   if (canUseEmailLogin(c.env.config, s.user)) {

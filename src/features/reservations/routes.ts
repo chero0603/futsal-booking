@@ -166,10 +166,8 @@ async function openedOf(c: C, booking: Own, { userId, email }: Visitor, now: Dat
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);
   if (!notice) return null;
-  // お客さんの行・会員の ID・アドレスのどれでも、同じ人と見分ける（会員がアドレスを変えると行と ID だけが、退会して戻ると
-  // アドレスだけが、前と同じになる）
-  const ids = [booking.customerId, userId, email && (await sha256(email))].filter((id) => id !== null);
-  return { ...notice, by: { ids: ids.map((id) => `opened:${event.id}:${id}`), limit: OPENED_LIMIT } };
+  const ids = [userId, email && (await sha256(email.toLowerCase()))].filter((id) => id !== null);
+  return { ...notice, by: { ids, ...OPENED_LIMIT } };
 }
 
 reservations.post(

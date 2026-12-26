@@ -101,6 +101,7 @@ members.post(`${MEMBERS}/:id/email`, async (c) => {
   );
   if (!(await c.var.store.members.changeEmail(id, email, actorOf(c, "admin", s.user.id), reason, mails)))
     return c.redirect(`${MEMBERS}/${id}?done=failed`);
+  await c.var.store.openedTurns.link(id, [previous, email]);
   c.var.sendQueuedMails();
   return c.redirect(`${MEMBERS}/${id}?done=email`);
 });

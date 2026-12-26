@@ -18,7 +18,7 @@ import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } 
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
-import { type PersonLimit, shareTurns, takeTurnIfChanged } from "./throttle.ts";
+import { takeTurnIfChanged, type TurnLimit } from "./opened-turns.ts";
 
 type NewEntry = {
   /** 申し込むイベントと、確かめたときの日時とコート */
@@ -159,19 +159,18 @@ export const entryStore = (db: D1Database) => ({
     fee: number,
     { actor, detail }: Log,
     mail: Mail | null,
-    opened: (Notice & { by?: PersonLimit }) | null,
+    opened: (Notice & { by?: TurnLimit }) | null,
     now = new Date(),
-  ) => {
-    // 取り消せなくても、回数は増えない
-    if (opened?.by) await shareTurns(db, opened.by, now).run();
-    return changes(
+  ) =>
+    changes(
       await db.batch([
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened?.by ? [takeTurnIfChanged(db, opened.by, now, HAS_WAITS, [tenantId, before.eventId])] : []),
+        ...(opened?.by
+          ? [takeTurnIfChanged(db, before.eventId, opened.by, now, HAS_WAITS, [tenantId, before.eventId])]
+          : []),
         ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
       ]),
-    );
-  },
+    ),
 });
