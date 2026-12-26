@@ -123,7 +123,7 @@ reauth.post("/reauth/email/verify", async (c) => {
     err: { code },
   } = await signInWithCode(c, email, otp);
   if (!res.ok) return reauthCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
-  await keepIntent(c, intent);
+  await keepIntent(c, intent, s);
   return redirectWithCookies(c, "/reauth/done", res.headers);
 });
 

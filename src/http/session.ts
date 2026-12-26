@@ -96,10 +96,11 @@ const saveIntent = (c: C, intent: Omit<Intent, "exp">, maxAge: number) =>
   );
 
 /**
- * コードが通り、新しいログインに替わるとき、続きの操作を覚え直す。通信が切れて、次に開くのが何日後でも前のログインを
- * 終わらせられるように（endPrevious）、Cookie はログインが続くあいだ残す
+ * コードが通り、いまのログイン（s）が新しいものに替わるとき、続きの操作を覚え直す。通信が切れて、次に開くのが何日後でも、いまの
+ * ログインを終わらせられるように（endPrevious）、Cookie はログインが続くあいだ残す
  */
-export const keepIntent = (c: C, intent: Intent) => saveIntent(c, intent, LOGIN_AGE_SEC);
+export const keepIntent = (c: C, intent: Intent, s: Session) =>
+  saveIntent(c, { ...intent, sid: s.session.id }, LOGIN_AGE_SEC);
 
 /**
  * 本人確認で新しいログインに替わっていたら、前のログインを終わらせる（端末の一覧に、同じ端末を 2 つ並べない。通知を受け取る設定は

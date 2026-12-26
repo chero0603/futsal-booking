@@ -131,6 +131,20 @@ test("本人確認のコードが通った直後に通信が切れても、そ�
     });
 });
 
+test("本人確認のコードが通った直後に通信が切れ、本人確認をやり直しても、その後にログアウトすると、そのスマホは外れる", async (t) => {
+  const { app, tab } = await receiving(t);
+  await askCode(t, tab);
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  t.mock.timers.setTime(T0 + 12 * MINUTE);
+  assert.equal((await tab.get("/reauth")).status, 200);
+  await tab.post("/reauth/email");
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+  assert.equal(rows(app, "session", "id").length, 2, "スマホとタブレットのログインが 1 つずつ");
+  await tab.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
 test("本人確認の 10 分の期限の直前にコードを送っても、続きの画面へ進める。その後にログアウトすると、そのスマホは外れる", async (t) => {
   const { app, tab } = await receiving(t);
   await askCode(t, tab);
