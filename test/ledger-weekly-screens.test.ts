@@ -89,7 +89,7 @@ test("毎週の予約を入れると、日ごとの料金で、回数分の予�
   const [first, second] = rows(app, "booking", "id").flat().map(String);
   assert.equal(path.split("/").at(-1), first);
   const place = { date: "2027-01-02", start: String(h(10)), end: String(h(12)), court: "B", kind: "general" };
-  const kept = { teamName: "", memo: "毎週", version: "1" };
+  const kept = { teamName: "", hideTeam: "", memo: "毎週", version: "1" };
   const change = { do: "save", ...place, price: "18000", quoted: "18000", ...kept };
   await tab.post(`${TOP}/bookings/${second}/edit`, change);
   await press(tab, path, "0円で取り消す");

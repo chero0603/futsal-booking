@@ -253,6 +253,7 @@ const changed = (over: Partial<Parameters<ReturnType<typeof facilityDb>["booking
   kind: "student",
   price: 30000,
   teamName: "はとば",
+  showName: true,
   memo: "ゴールを足す",
   ...over,
 });

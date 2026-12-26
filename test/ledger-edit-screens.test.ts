@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { press, rows, screen, type Tab } from "./flows.ts";
+import { addMember, MINUTE, press, rows, screen, signIn, type Tab } from "./flows.ts";
 import {
   beforeWrite,
   book,
@@ -24,9 +24,12 @@ import {
   select,
   send,
   TAKEN,
+  teamHint,
 } from "./ledger.ts";
+import { book as reserve, taken } from "./reserve.ts";
 
 const SATURDAY = "2026-12-26";
+const CHECK = "料金と、チーム名が表に出るかを確かめて、もう一度「保存する」を押してください。";
 
 type Edit = Partial<
   Record<
@@ -38,6 +41,7 @@ type Edit = Partial<
     | "kind"
     | "price"
     | "teamName"
+    | "hideTeam"
     | "memo"
     | "notify"
     | "quoted"
@@ -105,6 +109,106 @@ test("予約の画面から、日付・時間・コート・種類・料金・�
   assert.match(facts, /料金 9,000円（学生） 受付番号 \d{4} \d{4} メモ ゴールを足す 2 台$/);
   // 元の時間は空き、動かした先がふさがる
   assert.deepEqual(rows(app, "courtUse", "courtId", "startAt"), [["A", `${SATURDAY}T01:00:00.000Z`]]);
+});
+
+const SECRET = "秘密のチーム";
+/** 会員が、ネットの予約（金曜の 19〜21 時）でチーム名を出さないと決めた後に、同じ人の別の予約（10〜12 時）が、台帳にあるところ */
+async function hiddenTeam(t: TestContext, over: Form = {}) {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const guest = app.browser();
+  await signIn(app, guest);
+  await reserve(guest, { teamName: SECRET, showName: "" });
+  t.mock.timers.tick(MINUTE);
+  const noon = { start: String(h(10)), end: String(h(12)) };
+  const contact = { phone: "09011112222", known: "09011112222" };
+  const path = await book(tab, { ...noon, ...contact, teamName: "はとば", hideTeam: "1", ...over });
+  await press(tab, path, "チーム名を出す");
+  const edit = (change: Edit = {}) => tab.post(`${path}/edit`, { ...SAME, ...noon, teamName: "はとば", ...change });
+  return { app, tab, path, edit };
+}
+const ONLINE = "19時から21時まで、 予約済み";
+
+for (const [what, shown, clear] of [
+  ["チーム名を出している", "はとば", false],
+  ["チーム名の無い", "予約済み", true],
+] as const)
+  test(`お客さんが出さないと決めたチーム名は、${what}予約を直して入れても、お客さんの表に出ない`, async (t) => {
+    const { app, edit } = await hiddenTeam(t);
+    if (clear) await edit({ teamName: "" });
+    assert.deepEqual(await taken(app.browser()), [`10時から12時まで、 ${shown}`, ONLINE]);
+    const change = { teamName: SECRET, version: clear ? "2" : "1" };
+    // 確かめてもらう画面が出たら、もう一度押す
+    const res = await edit(change);
+    if (!res.location) await edit({ ...change, hideTeam: screen(res).values["hideTeam"] ?? "" });
+    assert.equal(rows(app, "booking", "teamName").at(-1)?.[0], SECRET);
+    assert.deepEqual(await taken(app.browser()), ["10時から12時まで、 予約済み", ONLINE]);
+  });
+
+test("直す欄でも、チーム名がお客さんの表に出るかを、保存する前に確かめてもらう。空白などの書き方の違いは見ない", async (t) => {
+  const { app, tab, path, edit } = await hiddenTeam(t);
+  assert.equal(teamHint((await tab.get(`${path}/edit`)).text), "出ます");
+  const change = { teamName: "秘密の チーム" };
+  assert.equal(teamHint((await edit({ ...change, do: "draft" })).text), "は出ません");
+  const checked = await edit(change);
+  assert.deepEqual(
+    [checked.status, screen(checked).notices, teamHint(checked.text)],
+    [200, [`info: ${CHECK}`], "は出ません"],
+  );
+  assert.deepEqual(await taken(app.browser()), ["10時から12時まで、 はとば", ONLINE], "まだ変わらない");
+  const { hideTeam = "" } = screen(checked).values;
+  assert.match((await edit({ ...change, hideTeam })).location ?? "", /\?done=changed#/);
+  assert.deepEqual(rows(app, "booking", "teamName", "showName").at(-1), ["秘密の チーム", 0]);
+});
+
+test("チーム名を変えなければ、出す・出さないは、前の予約によらず、変わらない。変えても、出していない予約は出さず、出していた予約は出したまま", async (t) => {
+  const { app, tab, path, edit } = await hiddenTeam(t, { teamName: SECRET });
+  const own = { teamName: SECRET };
+  // 前の予約で出していないチーム名でも、スタッフが「出す」にした予約は、ほかの所を直しても、出したまま
+  for (const [i, change] of [{ memo: "カギ" }, { memo: "カギ", teamName: ` ${SECRET} `, price: "9000" }].entries()) {
+    const version = String(i + 1);
+    assert.match((await edit({ ...own, ...change, version })).location ?? "", /\?done=changed#/);
+    assert.deepEqual(await taken(app.browser()), [`10時から12時まで、 ${SECRET}`, ONLINE]);
+  }
+  // 誤りのあるチーム名では、変えていないものとする
+  const long = await edit({ teamName: "あ".repeat(31), version: "3" });
+  assert.deepEqual([long.status, teamHint(long.text)], [400, "出ます"]);
+
+  await press(tab, path, "チーム名を出さない");
+  const now = { quoted: "9000", price: "9000", memo: "カギ", version: "3" };
+  assert.equal(teamHint((await tab.get(`${path}/edit`)).text), "は出ません");
+  assert.equal(teamHint((await edit({ ...now, do: "draft", teamName: "みなとFC" })).text), "は出ません");
+  await edit({ ...now, teamName: "みなとFC", hideTeam: "1" });
+  assert.deepEqual(rows(app, "booking", "teamName", "showName").at(-1), ["みなとFC", 0]);
+
+  // 前の予約で出しているチーム名なら、変えても出したまま
+  const jiro = { name: "佐藤 次郎", phone: "09000000002", known: "09000000002", court: "B", price: "18000" };
+  const shown = await book(tab, { ...jiro, quoted: "18000", teamName: "やまだ会" });
+  await tab.post(`${shown}/edit`, { ...SAME, court: "B", price: "18000", quoted: "18000", teamName: "やまだ会 A" });
+  assert.deepEqual(rows(app, "booking", "teamName", "showName").at(-1), ["やまだ会 A", 1]);
+
+  // 出していない予約は、前の予約で出しているチーム名に変えても、出さない
+  const noon = { court: "B", start: String(h(10)), end: String(h(12)), price: "18000", quoted: "18000" };
+  const hidden = await book(tab, { ...jiro, ...noon, teamName: "かもめ会" });
+  await press(tab, hidden, "チーム名を出さない");
+  const change = { ...SAME, ...noon, teamName: "やまだ会 A", hideTeam: "1" };
+  assert.equal(teamHint((await tab.post(`${hidden}/edit`, { ...change, do: "draft" })).text), "は出ません");
+  await tab.post(`${hidden}/edit`, change);
+  assert.deepEqual(rows(app, "booking", "teamName", "showName").at(-1), ["やまだ会 A", 0]);
+});
+
+test("直しているあいだに、ほかの人がチーム名を出さないようにしたら、保存しても、出さないまま", async (t) => {
+  const { app, tab, path, edit } = await booked(t, { teamName: "はとば" });
+  // 保存を押した後、書き込む直前
+  beforeWrite(app, () => press(tab, path, "チーム名を出さない"));
+  assert.match((await edit({ teamName: "はとば", memo: "カギ" })).location ?? "", /\?done=changed#/);
+  assert.deepEqual(rows(app, "booking", "memo", "showName"), [["カギ", 0]]);
+
+  await press(tab, path, "チーム名を出す");
+  const open = screen(await tab.get(`${path}/edit`)).values;
+  await press(tab, path, "チーム名を出さない");
+  const late = await edit({ teamName: "みなとFC", memo: "カギ", version: open["version"] ?? "" });
+  assert.deepEqual([late.status, screen(late).notices, teamHint(late.text)], [200, [`info: ${CHECK}`], "は出ません"]);
 });
 
 test("日時・コート・種類を変えると、料金を計算し直して、前と後を見せる。保存するまでは変わらない", async (t) => {
@@ -380,7 +484,7 @@ test("日付は、今日から 1 年先まで。過ぎた予約は、同じ日�
 
 test("料金を見る前に送られたら、保存せずに見せて、もう一度押してもらう（JavaScript が動かないとき）。誤りのある欄は、入れた値を残す", async (t) => {
   const { app, edit } = await booked(t);
-  const again = "info: 料金を確かめて、もう一度「保存する」を押してください。";
+  const again = `info: ${CHECK}`;
   const res = await edit({ court: "B" });
   assert.deepEqual([res.status, screen(res).notices, screen(res).values["price"]], [200, [again], "18000"]);
   assert.deepEqual(screen(await edit({ kind: "x" })).notices, [again]);

@@ -247,6 +247,7 @@ test("QR で受け付けた予約を、同じ日の中で動かしても、受�
       kind: "general",
       price: 0,
       teamName: "",
+      showName: true,
       memo: "",
     };
     assert.equal(await bookings.change("t1", { id, version }, v, log(), null), result);

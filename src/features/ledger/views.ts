@@ -121,7 +121,10 @@ ${choiceField({ id: "court", label: "コート", value: place.court, choices: pl
 const priceFields = (v: Filled & { kinds: Choice[] }) => html`
 ${choiceField({ id: "kind", label: "料金の種類", value: v.values["kind"] ?? "", choices: v.kinds, errors: v.errors })}
 ${lineField({ ...lineOf(v, "price"), label: "料金", required: true, inputmode: "numeric", unit: "円" })}`;
-const teamField = (v: Filled, hint?: string) => lineField({ ...lineOf(v, "teamName"), ...TEAM_NAME, hint });
+/** チーム名が、お客さんの表に出るかの説明 */
+export const teamHint = (isShown: boolean) => `お客さんのスケジュール表に${isShown ? "出ます" : "は出ません"}。`;
+const teamField = (v: Filled & { teamHint: string }) =>
+  lineField({ ...lineOf(v, "teamName"), ...TEAM_NAME, hint: v.teamHint });
 const memoField = (v: Filled) =>
   areaField({ ...valueOf(v, "memo"), label: "メモ", hint: "スタッフだけに見えます。", maxlength: MAX_MEMO });
 
@@ -160,7 +163,6 @@ export const newPanel = (
     /** 電話番号からお客さんを引いた結果と、確認のメールの案内 */
     found: string;
     mailHint: string;
-    /** チーム名が、お客さんの表に出るか */
     teamHint: string;
     /** 休業の欄を開いておくか */
     closing: boolean;
@@ -177,7 +179,7 @@ ${choiceField({ id: "weeks", label: "毎週くり返す", hint: "この日から
 ${lineField({ ...lineOf(v, "phone"), ...CUSTOMER_PHONE, hint: "前に来た人なら、名前が入ります。" })}
 <p class="hint" id="found" data-live role="status">${v.found}</p>
 ${lineField({ ...lineOf(v, "name"), ...CUSTOMER_NAME })}
-${teamField(v, v.teamHint)}
+${teamField(v)}
 ${lineField({ ...lineOf(v, "email"), ...CUSTOMER_EMAIL, hint: v.mailHint, type: "email" })}
 ${priceFields(v)}
 ${memoField(v)}
@@ -229,11 +231,13 @@ ${
 const summaryText = (lines: Summary) => lines.map((line, i) => html`${i ? raw("<br>") : ""}${line}`);
 
 /** 予約を直す欄。mailed は、メールアドレスのある予約か */
-export const editPanel = (v: Change & { notice: string | null; kinds: Choice[]; mailed: boolean }): Html =>
+export const editPanel = (
+  v: Change & { notice: string | null; kinds: Choice[]; teamHint: string; mailed: boolean },
+): Html =>
   changePanel({
     ...v,
     target: "予約",
-    hidden: ["quoted", "version"],
+    hidden: ["quoted", "hideTeam", "version"],
     fields: html`${priceFields(v)}
 ${teamField(v)}
 ${memoField(v)}`,

@@ -385,7 +385,7 @@ await step("JavaScript を切っても、お客さんと料金を確かめてか
   await panel(plain).getByRole("link", { name: "予約を直す" }).tap();
   await plain.selectOption("#end", { label: "21:00（2時間）" });
   await press(plain, "保存する");
-  await plain.getByText("料金を確かめて、もう一度「保存する」を押してください。").waitFor();
+  await plain.getByText("料金と、チーム名が表に出るかを確かめて、もう一度「保存する」を押してください。").waitFor();
   assert.equal(await plain.inputValue("#price"), "16000");
   await press(plain, "保存する");
   // 電話番号からは、アドレスを引かない（この予約では聞いていない）ので、メールは送らない

@@ -82,7 +82,16 @@ async function booked(t: TestContext) {
       bookings.change(
         "t1",
         { id, version },
-        { ...span(h(19), h(21)), courtId: "A", kind: "general", price: 16000, teamName: "", memo: "", ...over },
+        {
+          ...span(h(19), h(21)),
+          courtId: "A",
+          kind: "general",
+          price: 16000,
+          teamName: "",
+          showName: true,
+          memo: "",
+          ...over,
+        },
         log(),
         null,
       ),

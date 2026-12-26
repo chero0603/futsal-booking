@@ -103,10 +103,13 @@ export const SAME = {
   price: "16000",
   quoted: "16000",
   teamName: "",
+  hideTeam: "",
   memo: "",
   notify: "1",
   version: "1",
 };
+/** チーム名の欄の説明が、お客さんの表に出すと言っているか */
+export const teamHint = (html: string) => /お客さんのスケジュール表に(出ます|は出ません)。/.exec(html)?.[1];
 /** 空きを確かめた後、台帳に書き込む直前に、run を 1 回だけ割り込ませる */
 export const beforeWrite = (app: App, run: () => Promise<unknown>) => beforeBatch(app, '"courtUse"', run);
 
