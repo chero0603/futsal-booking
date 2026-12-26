@@ -2,7 +2,9 @@
 // どの方法でも戻れて、ほかの画面へは送らないことを確かめる。予約の画面は test/booking-screens.test.ts、一覧は
 // test/reservation-screens.test.ts、受付は test/checkin-screens.test.ts
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
 import { type App, startApp } from "./app.ts";
 import {
   addAccount,
@@ -13,6 +15,7 @@ import {
   rows,
   screen,
   signedIn,
+  signIn,
   type Tab,
   TARO,
   wrongCode,
@@ -60,10 +63,9 @@ test("メールのコードでログインすると、選んだ枠へ戻る。�
     assert.ok(page.text.includes(back));
   }
   assert.equal((await tab.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) })).location, BOOK);
-  // 送り先を忘れたブラウザでは、選んだ枠へ戻す（本人をまだ確かめていなければ、枠の画面がログイン画面へ移す）。利用を停止された会員は、
-  // ログイン画面で知る。どちらも、枠は忘れない
+  // 送り先を忘れたブラウザと、利用を停止された会員は、ログイン画面へ戻す。どちらも、枠は忘れない
   const fresh = app.browser();
-  assert.equal((await fresh.get(code)).location, BOOK);
+  assert.equal((await fresh.get(code)).location, `/login?${NEXT}`);
   app.db.exec('UPDATE "user" SET "banned" = 1');
   app.db.exec('DELETE FROM "throttle"');
   await fresh.post(`/login/email?${NEXT}`, { email: TARO });
@@ -81,9 +83,47 @@ test("コードを入れる画面を、ほかのタブで本人を確かめた�
     const code = `/login/email/code?${next}`;
     assert.equal((await tab.get(code)).status, 200, "まだなら、コードを入れる画面のまま");
     await tab.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) });
-    assert.equal((await tab.get(code)).location, "/reservations", email);
+    // 次の画面へ移すのは、スクリプト（src/client/confirmed.client.js。「戻る」で開いたときは、前の画面へ戻す。e2e の 24-booking.mjs）
+    const page = await tab.get(code);
+    assert.deepEqual([page.status, screen(page).heading], [200, "確認は済んでいます"], email);
+    assert.ok(page.text.includes('<a class="btn" href="/reservations">次へ進む</a>'), email);
+    assert.ok(page.text.includes('<script src="/assets/confirmed.js'), email);
     assert.equal((await tab.get("/reservations")).status, 200, email);
   }
+});
+
+test("本人を確かめた直後に「戻る」を押すと、1 回で、アドレスを入れる画面まで戻る。もう一度、選んだ枠の画面には進まない", async (t) => {
+  const app = startApp(t);
+  const tab = app.browser();
+  await signIn(app, tab, "guest@example.jp", `?${NEXT}`);
+  // 「戻る」で、コードを入れる画面が、もう一度開かれる（ブラウザは、サーバーから読み直す）
+  const page = await tab.get(`/login/email/code?${NEXT}`);
+  assert.equal(page.location, null, "選んだ枠の画面へ進ませない");
+  const link = /<a class="btn" href="([^"]+)">次へ進む/.exec(page.text)?.[1]?.replaceAll("&amp;", "&");
+  /** ブラウザでの、その画面のスクリプトの動き。type は、画面の開き方 */
+  const moves = (type: string) => {
+    const done: string[] = [];
+    runInNewContext(readFileSync(new URL("../src/client/confirmed.client.js", import.meta.url), "utf8"), {
+      performance: { getEntriesByType: () => [{ type }] },
+      history: { back: () => done.push("前の画面") },
+      location: { replace: (to: string) => done.push(to) },
+      document: { querySelector: () => ({ href: link }) },
+    });
+    return done;
+  };
+  assert.deepEqual([moves("back_forward"), moves("navigate"), moves("reload")], [["前の画面"], [BOOK], [BOOK]]);
+});
+
+test("本人を確かめた後に、別のアドレスにコードを送り、入れないまま 10 分を過ぎたら、ログイン画面からやり直す。前のアドレスのままは進まない", async (t) => {
+  const app = startApp(t);
+  const tab = app.browser();
+  await signIn(app, tab, "first@example.jp", `?${NEXT}`);
+  await tab.post(`/login/email?${NEXT}`, { email: "second@example.jp" });
+  const code = `/login/email/code?${NEXT}`;
+  assert.match((await tab.get(code)).text, /se\*+@example\.jp/);
+  // 10 分で、ブラウザが Cookie を消す（期限は test/http.test.ts）
+  tab.cookies.delete("otp_email");
+  assert.equal((await tab.get(code)).location, `/login?${NEXT}`);
 });
 
 test("LINE・Google でログインすると、選んだ枠へ戻る。相手の画面でやめても、始められなくても、忘れない", async (t) => {

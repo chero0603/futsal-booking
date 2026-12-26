@@ -959,7 +959,7 @@ test("チーム名を表に出すかは、はじめは施設の設定で、1 件
   assert.equal((await tab.post(`${path}/team-name`, { show: "" })).location, `${path}#d-${FRIDAY}`);
   assert.equal(await seen(), "予約済み");
   assert.match(panelOf((await tab.get(path)).text), /お客さんのスケジュール表には「予約済み」と出ます。/);
-  await tab.post(`${path}/team-name`, { show: "1" });
+  await press(tab, path, "チーム名を出す");
   assert.equal(await seen(), "みなとFC");
   await press(tab, path, "0円で取り消す");
 
@@ -969,6 +969,39 @@ test("チーム名を表に出すかは、はじめは施設の設定で、1 件
   await press(tab, hidden, "0円で取り消す");
   // チーム名の無い予約には、選ぶ所が出ない
   assert.doesNotMatch(panelOf((await tab.get(await book(tab, { hideTeam: "1" }))).text), /チーム名を/);
+});
+
+test("チーム名を出すボタンを押すまでに、ほかの人がチーム名を直していたら、出さずに、いまのチーム名を見せて確かめてもらう", async (t) => {
+  const { app, tab } = await opened(t);
+  const shown = () => rows(app, "booking", "teamName", "showName");
+  const path = await book(tab, { teamName: "みなとFC" });
+  await press(tab, path, "チーム名を出さない");
+  const rename = (name: string) => app.db.prepare('UPDATE "booking" SET "teamName" = ?').run(name);
+  const opening = async (label: string) => button(tab, (await tab.get(path)).text, label);
+  const show = await opening("チーム名を出す");
+  rename("ひみつFC");
+  // 台帳は、いまの URL を 1 分ごとに取り直すので、開き直せる URL へ移す
+  const refused = await tab.get((await show()).location ?? "");
+  assert.equal(refused.status, 200);
+  assert.match(
+    panelOf(refused.text),
+    /ほかの人が、チーム名を先に直しました。いまの内容を確かめて、もう一度押してください。/,
+  );
+  assert.match(panelOf(refused.text), /ひみつFC/);
+  assert.deepEqual(shown(), [["ひみつFC", 0]]);
+  await button(tab, refused.text, "チーム名を出す")();
+  assert.deepEqual(shown(), [["ひみつFC", 1]]);
+
+  // 出さないようにするのは、どの名前でも、すぐ行う。名前が無くなっていれば、選ぶ所は出ない
+  const hide = await opening("チーム名を出さない");
+  rename("べつのFC");
+  await hide();
+  assert.deepEqual(shown(), [["べつのFC", 0]]);
+  const old = await opening("チーム名を出す");
+  rename("");
+  const gone = await tab.get((await old()).location ?? "");
+  assert.match(panelOf(gone.text), /ほかの人が、チーム名を先に直しました。/);
+  assert.doesNotMatch(panelOf(gone.text), /チーム名を出/);
 });
 
 test("コートと料金が無い施設では、足す所を案内する。隠したコートは、予約が残っているときだけ行に出る", async (t) => {

@@ -5,6 +5,7 @@ import { test, type TestContext } from "node:test";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
+import { beforeBatch } from "./d1.ts";
 import { addOther, lastCode, MINUTE, rows, signedIn, signIn, type Tab } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
@@ -194,6 +195,21 @@ test("本人確認をして、ログインの行が替わっても、受け取�
     [TABLET, "u1"],
   ]);
   await tab.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("本人確認を終える瞬間に、ほかの端末からログアウトされていたら、エラーにせず、ログイン画面に戻す", async (t) => {
+  const { app, tab } = await receiving(t);
+  const before = JSON.stringify(rows(app, "session", "id").flat());
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  await tab.get("/email/change");
+  await tab.post("/reauth/email");
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  // Better Auth は、ほかの端末のログインを 1 つずつ消す。新しいログインが、本人確認の前のものより先に消えたところ
+  const revoke = app.db.prepare('DELETE FROM "session" WHERE "id" NOT IN (SELECT "value" FROM json_each(?))');
+  beforeBatch(app, "pushDevice", () => revoke.run(before));
+  assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+  assert.equal((await tab.get("/email/change")).location, "/login");
   assert.deepEqual(devices(app), [[TABLET, "u1"]]);
 });
 

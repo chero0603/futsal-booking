@@ -2,10 +2,10 @@
 import { z } from "zod";
 import { MAX_TOTAL } from "../../domain/court-rate.ts";
 import {
-  checked,
   customerEmail,
   customerName,
   customerPhone,
+  field,
   optionalLine,
   paragraph,
   teamName,
@@ -42,4 +42,5 @@ export const moveForm = z.object({ note: optionalLine("理由", MAX_NOTE) });
 /** 休業の範囲と理由 */
 export const closeForm = moveForm.extend({ scope: z.enum(["one", "all", "day"]).catch("one") });
 
-export const teamNameForm = z.object({ show: checked });
+/** show は、お客さんの表に出すチーム名（押した人が見ていたもの）。出さないなら空 */
+export const teamNameForm = z.object({ show: field });

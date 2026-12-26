@@ -78,7 +78,7 @@ function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | 
       ? {
           shown: showName ? teamName : "予約済み",
           action: linkTo(c, o, `${path}/team-name`),
-          next: showName ? { label: "チーム名を出さない", value: "" } : { label: "チーム名を出す", value: "1" },
+          next: showName ? { label: "チーム名を出さない", value: "" } : { label: "チーム名を出す", value: teamName },
         }
       : null,
     closed: closedOf(o, booking),
@@ -132,7 +132,7 @@ ledger.post(
   `${BOOKING}/team-name`,
   onBooking(async (c, o, { id, startAt }) => {
     const { show } = await readForm(c, teamNameForm);
-    await c.var.store.bookings.showName(o.tenant.id, id, show);
-    return c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
+    const isDone = await c.var.store.bookings.showName(o.tenant.id, id, show);
+    return c.redirect(linkTo(c, o, `/bookings/${id}`, isDone ? {} : { done: "team-changed" }, dateOf(startAt)));
   }),
 );

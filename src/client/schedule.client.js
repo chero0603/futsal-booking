@@ -86,15 +86,17 @@
   }
 
   /**
-   * 台帳の欄を、受け取った画面のとおりに直す。欄を変えていなければ、日時とコートの欄だけにする（選べるものと誤りが、ほかの人の予約で
-   * 変わる）。ほかの欄は、施設が料金を変えたときに黙って変わらないように、触れない。sent（送った内容）と違う値の欄は、打っている
-   * 途中なので、値を変えない
+   * 台帳の欄を、受け取った画面のとおりに直す。欄を変えていなければ、日時とコートの欄（選べるものと誤りが、ほかの人の予約で変わる）
+   * だけにする。チーム名を変えただけなら、その欄（表に出るかの説明が変わる）も直す。ほかの欄は、施設が料金を変えたときに黙って
+   * 変わらないように、触れない。sent（送った内容）と違う値の欄は、打っている途中なので、値を変えない
    */
   function fill(page, sent) {
     const fresh = page.querySelector("form[data-draft]").elements;
+    const place = "#date, #start, #end, #court";
+    const linked = !changed ? place : changed.matches("#teamName") ? `${place}, #teamName, #hideTeam` : "*";
     for (const control of form.elements) {
       const next = fresh[control.id];
-      if (!next || !(changed || control.matches("#date, #start, #end, #court"))) continue;
+      if (!next || !control.matches(linked)) continue;
       const value = control.value === sent.get(control.id) ? next.value : control.value;
       patch(control.closest(".field") ?? control, next.closest(".field") ?? next);
       if (control.value !== value) control.value = value;
@@ -377,9 +379,10 @@
   form?.addEventListener("change", ({ target }) => {
     // 日付は、年を 1 桁打つたびに変わる。選べる日になるまで待つ
     if (!target.validity.valid) return;
-    // 料金にも空きにも関わらない欄では、頼まない。施設が料金を変えていると、メモを書いただけで、料金が黙って変わる
-    if (target.matches("#teamName, #memo, #note, #notify")) return;
-    changed = target;
+    // ほかの欄に関わらない欄では、頼まない
+    if (target.matches("#memo, #note, #notify")) return;
+    // ほかの欄を変えて、まだ受け取っていなければ、そのまま残す（チーム名だけにすると、料金などが、変える前のものになる）
+    if (!changed || !target.matches("#teamName")) changed = target;
     load().catch(() => {});
   });
 

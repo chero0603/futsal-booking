@@ -33,11 +33,19 @@ export const sessionStore = (db: D1Database) => ({
       z.object({ id: z.string(), userAgent: z.string().nullable(), updatedAt: z.string() }),
     ),
 
-  /** 同じ端末の、前のセッション（from）を消して、新しいもの（to）だけにする。通知を受け取る設定は引き継ぐ */
+  /**
+   * 同じ端末の、前のセッション（from）を消して、新しいもの（to）だけにする。通知を受け取る設定は引き継ぐ。新しいものが、ほかの端末からの
+   * ログアウトで先に消えていれば、引き継がずに消す
+   */
   replace: async (from: string, to: string, userId: string) => {
     const previous = '(SELECT "id" FROM "session" WHERE "id" = ? AND "userId" = ?)';
     await db.batch([
-      db.prepare(`UPDATE "pushDevice" SET "sessionId" = ? WHERE "sessionId" = ${previous}`).bind(to, from, userId),
+      db
+        .prepare(
+          `UPDATE "pushDevice" SET "sessionId" = ?
+           WHERE "sessionId" = ${previous} AND EXISTS (SELECT 1 FROM "session" WHERE "id" = ?)`,
+        )
+        .bind(to, from, userId, to),
       db.prepare(`DELETE FROM "session" WHERE "id" = ${previous}`).bind(from, userId),
     ]);
   },

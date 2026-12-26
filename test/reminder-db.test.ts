@@ -506,7 +506,7 @@ test("何百件あっても、その日のうちに 1 通ずつ届く。1 回の
   }
   const codes = o.sent.map(({ text }) => /^受付番号：(.*)$/m.exec(text)?.[1]);
   assert.deepEqual([codes.length, new Set(codes).size, o.queued()], [700, 700, 0]);
-  assert.equal(Math.max(...calls), 32, "読む 1 回と、入れる 1 回（まとめて流す）と、1 通につき 2 回");
+  assert.equal(Math.max(...calls), 47, "読む 1 回と、入れる 1 回（まとめて流す）と、1 通につき 3 回");
 });
 
 test("1 回に読むのは、知らせる予約だけ。知らせない予約が先にいくつ並んでいても、その回で知らせる", async (t) => {
