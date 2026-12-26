@@ -37,7 +37,7 @@ type NewBooking = {
 };
 /** 直す予約と、直す人が見ていた版 */
 type Version = { id: string; version: number };
-/** 直した後の予約。showName は、直した後もチーム名を表に出してよいか（出していない予約は、出さないまま） */
+/** 直した後の予約。showName が false なら、チーム名を表に出さない予約にする。true なら、出す・出さないを変えない */
 type Changed = Period & Pick<NewBooking, "courtId" | "kind" | "teamName" | "showName" | "memo"> & { price: number };
 
 const bookingRow = z.object({

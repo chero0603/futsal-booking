@@ -152,6 +152,10 @@ const isAsSent = (values: Values, sent: Values) =>
 const isAsShown = (values: Values, sent: Values) =>
   ["kind", "quoted", "hideTeam"].every((id) => values[id] === sent[id]);
 
+/** 保存する showName。チーム名を変えないなら、出す・出さないを変えない（書き込む直前に、ほかの人が変えたときも、そのまま残す） */
+const canShowTeam = (booking: Booking, teamName: string, { hideTeam }: Values) =>
+  teamName === booking.teamName || !hideTeam;
+
 /** 直したものを保存する。送られた値がいまの予約のとおりなら（二重に送られたときも）、何もせずに予約を見せる */
 async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sent: Values) {
   const asked = await resolve(c, o, entry, booking, sent);
@@ -160,7 +164,8 @@ async function save(c: C, o: OpenedFacility, booking: Booking, entry: Entry, sen
   const errors = [...asked.errors, ...(v.ok ? [] : v.errors)];
   if (!v.ok || errors.length) return page(c, o, booking, entry, asked, { errors, status: 400 });
 
-  const after = { ...v.data, ...span, courtId: entry.court.id, kind: values.kind, showName: !values.hideTeam };
+  const showName = canShowTeam(booking, v.data.teamName, values);
+  const after = { ...v.data, ...span, courtId: entry.court.id, kind: values.kind, showName };
   const [from, to] = [contentOf(o, booking), contentOf(o, after)];
   const detail = changeText(from, to);
   const stale = { errors: pageError(STALE), status: 400 } as const;

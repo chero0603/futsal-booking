@@ -197,17 +197,27 @@ test("チーム名を変えなければ、出す・出さないは、前の予�
   assert.deepEqual(rows(app, "booking", "teamName", "showName").at(-1), ["やまだ会 A", 0]);
 });
 
-test("直しているあいだに、ほかの人がチーム名を出さないようにしたら、保存しても、出さないまま", async (t) => {
+test("直しているあいだに、ほかの人がチーム名を出すか出さないかを変えたら、チーム名を変えない保存では、変えたとおりに残る", async (t) => {
   const { app, tab, path, edit } = await booked(t, { teamName: "はとば" });
   // 保存を押した後、書き込む直前
   beforeWrite(app, () => press(tab, path, "チーム名を出さない"));
   assert.match((await edit({ teamName: "はとば", memo: "カギ" })).location ?? "", /\?done=changed#/);
   assert.deepEqual(rows(app, "booking", "memo", "showName"), [["カギ", 0]]);
+  beforeWrite(app, () => press(tab, path, "チーム名を出す"));
+  const memo = { teamName: "はとば", hideTeam: "1", memo: "カギを渡す", version: "2" };
+  assert.match((await edit(memo)).location ?? "", /\?done=changed#/);
+  assert.deepEqual(rows(app, "booking", "memo", "showName"), [["カギを渡す", 1]]);
+
+  // チーム名も変えるなら、見せたとおりに、出さない
+  await press(tab, path, "チーム名を出さない");
+  beforeWrite(app, () => press(tab, path, "チーム名を出す"));
+  await edit({ ...memo, teamName: "みなとFC", version: "3" });
+  assert.deepEqual(rows(app, "booking", "teamName", "showName"), [["みなとFC", 0]]);
 
   await press(tab, path, "チーム名を出す");
   const open = screen(await tab.get(`${path}/edit`)).values;
   await press(tab, path, "チーム名を出さない");
-  const late = await edit({ teamName: "みなとFC", memo: "カギ", version: open["version"] ?? "" });
+  const late = await edit({ teamName: "はとば", memo: "カギ", version: open["version"] ?? "" });
   assert.deepEqual([late.status, screen(late).notices, teamHint(late.text)], [200, [`info: ${CHECK}`], "は出ません"]);
 });
 
