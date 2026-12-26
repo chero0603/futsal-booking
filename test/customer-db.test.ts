@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Mail } from "../src/domain/mail.ts";
 import type { Booker } from "../src/infra/db/customers.ts";
+import { confirmReviewer } from "../src/infra/db/reviewers.ts";
 import { booked, booking, facilityDb, FRIDAY, h, log, noMail, span, STAFF, time } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
+import { forReview, REVIEW } from "./review.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001" };
 /** 2026-12-23 14:30 */
@@ -558,4 +560,25 @@ test("確かめていないアドレスの会員が退会しても、同じア�
     ["t1", null, null, "", ""],
     ["t1", null, "taro@example.jp", TARO.name, TARO.phone],
   ]);
+});
+
+test("審査用の人（審査用のコードで確かめたアドレスの人）が予約できるのは、審査用の施設だけ。会員は、書き込むときのアドレスで見分ける", async () => {
+  const db = facilityDb();
+  forReview(db, "t2");
+  const taro = db.addUser("u1", "taro@example.jp");
+  const yama = { tenantId: "t2", courtId: "Z" };
+  await confirmReviewer(db.binding, REVIEW.email, bookerLog(null).actor, NOW);
+  const reviewer = { userId: null, email: REVIEW.email };
+  const saved = async (result: ReturnType<typeof reserve>) => typeof (await result) === "object";
+  assert.equal(await saved(reserve(db, reviewer, 10)), false);
+  for (const who of [taro, HANAKO]) assert.equal(await saved(reserve(db, who, 10, yama)), false);
+  assert.deepEqual([customers(db), db.taken()], [[], []], "断った人の名前も残さない");
+  assert.ok(await saved(reserve(db, reviewer, 10, yama)));
+  assert.ok(await saved(reserve(db, taro, 10)));
+  // 送ったときは taro のアドレスでも、書き込むときに審査用のアドレスなら、審査用の人
+  db.db.prepare('UPDATE "user" SET "email" = ?').run(REVIEW.email);
+  assert.equal(await saved(reserve(db, taro, 11)), false);
+  assert.ok(await saved(reserve(db, taro, 11, yama)));
+  // スタッフは、だれの予約でも入れられる
+  assert.ok(await enter(db, 12, REVIEW.email));
 });

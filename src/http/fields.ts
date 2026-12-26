@@ -1,5 +1,6 @@
 // 画面で使う入力欄の定義（ラベル・決まり・ヒント・自動入力）と、送られた値の確かめ。HTML にするのは views/fields.ts
 import { z } from "zod";
+import type { AppConfig } from "../config.ts";
 import { MAX_PRICE } from "../domain/court-rate.ts";
 import { CODE_LENGTH, type FieldRule, fieldError, MAX_LENGTH, normalizeField } from "../domain/fields.ts";
 
@@ -23,6 +24,16 @@ export type FieldSpec = {
   /** 空のままでもよい欄 */
   optional?: true;
 };
+
+const OTP = {
+  id: "otp",
+  label: "確認コード",
+  rule: "code",
+  hint: `メールに届いた${CODE_LENGTH}桁の数字`,
+  autocomplete: "one-time-code",
+  inputmode: "numeric",
+  code: true,
+} satisfies FieldSpec;
 
 const KANA_HINT = "ひらがなで入力しても、カタカナに直します";
 
@@ -103,17 +114,15 @@ export const FIELDS = {
     inputmode: "tel",
     optional: true,
   },
-  otp: {
-    id: "otp",
-    label: "確認コード",
-    rule: "code",
-    hint: `メールに届いた${CODE_LENGTH}桁の数字`,
-    autocomplete: "one-time-code",
-    inputmode: "numeric",
-    maxlength: 12,
-    code: true,
-  },
+  otp: { ...OTP, maxlength: 12 },
 } satisfies Record<string, FieldSpec>;
+
+/**
+ * 会員のログイン・登録・本人確認で、コードを入れる欄。ストアの審査用のログインを使う間は、審査用の長いコードも入る（どのアドレスでも
+ * 同じ欄にして、審査用のアドレスを見分けられないようにする）
+ */
+export const signInOtp = ({ reviewLogin }: Pick<AppConfig, "reviewLogin">): FieldSpec =>
+  reviewLogin ? { ...OTP, rule: "codeOrReview" } : FIELDS.otp;
 
 /** 画面の組み立てで、文字数の表示と案内の文に使う */
 export { CODE_LENGTH, MAX_LENGTH };

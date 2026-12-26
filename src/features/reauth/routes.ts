@@ -11,7 +11,7 @@ import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode } from "../../http/send-code.ts";
 import { clearIntent, getSession, keepIntent, readIntent, toLogin } from "../../http/session.ts";
-import { checkFields, errorOn, FIELDS, pageError } from "../../http/fields.ts";
+import { checkFields, errorOn, pageError, signInOtp } from "../../http/fields.ts";
 import { type CodeState, messageBody } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
 import { reauthBody } from "./views.ts";
@@ -95,7 +95,8 @@ const CODE_VIEW = {
   resendAction: "/reauth/email",
   backHref: "/reauth",
 };
-const reauthCodePage = (c: C, email: string, state: CodeState) => codePage(c, email, CODE_VIEW, state);
+const reauthCodePage = (c: C, email: string, state: CodeState) =>
+  codePage(c, email, { ...CODE_VIEW, field: signInOtp(c.env.config) }, state);
 
 reauth.post("/reauth/email", async (c) => {
   const s = await getSession(c);
@@ -116,7 +117,7 @@ reauth.post("/reauth/email/verify", async (c) => {
   const email = (await reauthMethods(c, s)).email;
   if (!email) return c.redirect("/reauth");
   const { otp } = await readForm(c, otpForm);
-  const invalid = checkFields([FIELDS.otp], { otp });
+  const invalid = checkFields([signInOtp(c.env.config)], { otp });
   if (invalid.length) return reauthCodePage(c, email, { errors: invalid, otp });
   const {
     res,

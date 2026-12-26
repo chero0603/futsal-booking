@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { contactChange, type CustomerContent, hidesTeam, MAX_LISTED, memberChange } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
+import { bookableBy, reviewOf } from "./reviewers.ts";
 import { all, changes, flag, one } from "./rows.ts";
 
 /** ネットで予約する本人。userId は会員の番号（会員でなければ null）、email は確かめたメールアドレス（確かめていなければ null） */
@@ -20,10 +21,13 @@ export const OWN_ROWS = `(SELECT "id" FROM "customer" WHERE "userId" = ?1 OR ("u
 const SAME_CONTACT = `("phone" = ?3 AND replace("name", ' ', '') = replace(?4, ' ', ''))`;
 
 /**
- * 予約する人のアドレス。会員なら、渡された値（予約を送ったときに読んだもの）ではなく、書き込むときに確かめてあるものを使う。その間に
+ * 本人のアドレス。会員なら、渡された値（予約を送ったときに読んだもの）ではなく、書き込むときに確かめてあるものを使う。その間に
  * アドレスを変えていると、前のアドレスの行ができて、後でそのアドレスを使う人の予約が、この会員のものになるため
  */
-const EMAIL = `iif(?5 IS NULL, ?2, (SELECT "email" FROM "user" WHERE "id" = ?5 AND "emailVerified" = 1))`;
+export const emailOf = (userId: string, email: string) =>
+  `iif(${userId} IS NULL, ${email}, (SELECT "email" FROM "user" WHERE "id" = ${userId} AND "emailVerified" = 1))`;
+/** 予約する人のアドレス。値は customerKey の順に渡す */
+const EMAIL = emailOf("?5", "?2");
 
 /**
  * 同じお客さんの行の ID を引く式。値は customerKey の順に渡す。同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、
@@ -53,8 +57,9 @@ export const customerKey = (tenantId: string, { email, phone, name, userId }: Cu
  * 本人がネットで入れた電話番号と名前では、施設が登録したメンバーのものを変えない。byStaff（スタッフが聞いたか）と bySelf（本人が
  * 入れたか）は、もう一方が同じ電話番号と名前を入れたときは、そのままにする。メンバーのネットの予約は、登録してあるものを使うので、
  * bySelf を変えない。emailUsed（本人がアドレスを使ったか）は、スタッフが何を入れても、そのままにする。
- * when は、書き込む条件（p がそのお客さんで、行がまだ無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻、?8 からが
- * values）。予約や申し込みの行は、この文が書き込んだときだけ入れる（断った人の名前や電話番号を残さないため）
+ * 本人が入れられるのは、その施設に書き込める人（bookableBy）だけ。when は、そのほかの書き込む条件（p がそのお客さんで、行がまだ
+ * 無ければ ID は null。値は ?1〜?6 が customerKey、?7 がいまの時刻、?8 からが values）。予約や申し込みの行は、この文が書き込んだ
+ * ときだけ入れる（断った人の名前や電話番号を残さないため）
  */
 export const saveCustomer = (
   db: D1Database,
@@ -68,7 +73,8 @@ export const saveCustomer = (
     .prepare(
       `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "userId", "byStaff", "bySelf", "emailUsed", "createdAt")
        SELECT coalesce(p."id", lower(hex(randomblob(16)))), ?1, ${EMAIL}, ?3, ?4, ?5, ?6, NOT ?6, NOT ?6, ?7
-       FROM (SELECT ?1 AS "tenantId", ${SAME_CUSTOMER} AS "id") p WHERE ${when}
+       FROM (SELECT ?1 AS "tenantId", ${SAME_CUSTOMER} AS "id") p
+       WHERE (?6 OR ${bookableBy(reviewOf("?1"), EMAIL)}) AND (${when})
        ON CONFLICT ("id") DO UPDATE SET "email" = coalesce(excluded."email", "email"),
          "phone" = iif(?6 OR "memberUntil" IS NULL, excluded."phone", "phone"),
          "name" = iif(?6 OR "memberUntil" IS NULL, excluded."name", "name"),

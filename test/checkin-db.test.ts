@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";
+import { confirmReviewer } from "../src/infra/db/reviewers.ts";
 import { booking, event, facilityDb, fill, h, log, noMail, span, STAFF, time } from "./booking.ts";
+import { forReview, REVIEW } from "./review.ts";
 
 const DAY = "2026-12-23";
 /** 2026-12-23 14:30 */
@@ -281,4 +283,25 @@ test("申し込みを受け付けた人も、スタッフかお客さんだけ",
   set("staff");
   set("customer");
   assert.throws(() => set("x"), /CHECK/);
+});
+
+test("審査用の人が受け付けられるのは、審査用の施設だけ。ほかの人は、ほかの施設だけ。予約でもイベントでも同じ", async () => {
+  const db = facilityDb();
+  const { binding, checkins } = db;
+  const reviewer = { userId: null, email: REVIEW.email };
+  // 審査用のコードを使う前に、スタッフがそのアドレスで入れたもの
+  await enter(db, 19, { email: REVIEW.email });
+  await apply(db, 19, { email: REVIEW.email });
+  await enter(db, 20);
+  await apply(db, 20);
+  await confirmReviewer(binding, REVIEW.email, GUEST, NOW);
+  const arriveAll = async (who: typeof reviewer) =>
+    Promise.all((await checkins.today("t1", who, NOW)).map((seen) => checkins.arrive("t1", seen, GUEST, NOW)));
+  assert.deepEqual(await arriveAll(reviewer), [false, false]);
+  forReview(db);
+  assert.deepEqual(await arriveAll(HANAKO), [false, false]);
+  assert.deepEqual([...state(db), ...entryState(db)].flat().filter(Boolean), Array(4).fill("booked"));
+  assert.deepEqual(await arriveAll(reviewer), [true, true]);
+  forReview(db, "t1", false);
+  assert.deepEqual(await arriveAll(HANAKO), [true, true]);
 });

@@ -20,6 +20,7 @@ export const appConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
   push: "off",
   turnstileSiteKey: undefined,
   providers: { line: true, google: true },
+  reviewLogin: false,
   ...over,
 });
 
@@ -31,6 +32,7 @@ export const appSecrets = (over: Partial<Secrets> = {}): Secrets => ({
   ses: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
   smtp: undefined,
   turnstileSecretKey: undefined,
+  review: undefined,
   ...over,
 });
 

@@ -22,11 +22,22 @@ export const sendCodeTo = (
 ) =>
   sendEmailCode(c.var.store.throttle, limitName(email, role), clientIp(c), send, c.var.emit, to, c.var.countFor(role));
 
+/** 審査用のログインを使う間、会員のコードを送る画面が、応答までに少なくとも待つ時間（ミリ秒）。送信がふつうに終わるより長くする */
+const MIN_WAIT_MS = 1500;
+/**
+ * ストアの審査用のログイン（docs/rules.md）を使う間は、応答までの時間をそろえる。審査用のアドレスにはメールを送らないので、待ち時間の短さから
+ * 見分けられないようにするため
+ */
+const evenly = (c: C, send: () => Promise<unknown>) =>
+  c.env.config.reviewLogin ? Promise.all([send(), new Promise((resolve) => setTimeout(resolve, MIN_WAIT_MS))]) : send();
+
 /** ログイン・本人確認のコードをメールで送る。登録の有無にかかわらず同じ応答になる（未登録なら、コードを確かめたあと新規登録へ進む） */
 export const sendLoginCode = (c: C, email: string, to: Destination) =>
   sendCodeTo(c, email, to, () =>
-    c.var.auth.sendCode(() =>
-      c.var.auth.api.sendVerificationOTP({ body: { email, type: "sign-in" }, headers: c.req.raw.headers }),
+    evenly(c, () =>
+      c.var.auth.sendCode(() =>
+        c.var.auth.api.sendVerificationOTP({ body: { email, type: "sign-in" }, headers: c.req.raw.headers }),
+      ),
     ),
   );
 
@@ -48,10 +59,12 @@ export const NOTICE_OTP_TYPE = "email-verification";
  * （このアプリでは使っていない email-verification）にし、本人の認証コードを上書きしない。provider は登録を始めた方法
  */
 export const sendSignUpTakenNotice = (c: C, email: string, provider: "LINE" | "Google", to: Destination) =>
-  sendCodeTo(c, email, to, async () => {
-    await c.var.auth.api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
-    await c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
-  });
+  sendCodeTo(c, email, to, () =>
+    evenly(c, async () => {
+      await c.var.auth.api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
+      await c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
+    }),
+  );
 
 /** そのメールアドレスに次のコードを送れるまでの秒数（再送ボタンに出す） */
 export const emailWait = (c: C, email: string, role: ActorType) =>

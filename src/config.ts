@@ -8,7 +8,8 @@
 // 任意の項目は、空文字や文字列以外なら「設定なし」とする。送信方法・ログイン方法・Turnstile は、必要な値がそろったときだけ使う。
 import { z } from "zod";
 import { baseUrlForRequest, isLocalBaseUrl } from "./dev-origin.ts";
-import { isSmtpAddress } from "./domain/email.ts";
+import { isEmail, isSmtpAddress } from "./domain/email.ts";
+import { isReviewCode, normalizeField } from "./domain/fields.ts";
 
 type MailSettings =
   | { transport: "off" }
@@ -51,6 +52,8 @@ export type AppConfig = {
   turnstileSiteKey: string | undefined;
   /** 設定済みのログイン方法 */
   providers: { line: boolean; google: boolean };
+  /** ストアの審査用のログインを使うか（アドレスとコードは Secrets.review） */
+  reviewLogin: boolean;
 };
 
 type OAuthClient = { clientId: string; clientSecret: string };
@@ -65,6 +68,8 @@ export type Secrets = {
   /** メールの送信方法が smtp のときのユーザーとパスワード */
   smtp: { user: string; password: string } | undefined;
   turnstileSecretKey: string | undefined;
+  /** ストアの審査用のログイン（docs/rules.md）の、アドレスとコード。画面の欄と同じ形に直してある */
+  review: { email: string; code: string } | undefined;
 };
 
 /** wrangler.jsonc の割り当て。環境変数は、下の envSchema で読む */
@@ -117,6 +122,8 @@ const envSchema = z.object({
   TERMS_URL: text,
   PRIVACY_URL: text,
   SUPPORT_URL: text,
+  REVIEW_LOGIN_EMAIL: text,
+  REVIEW_LOGIN_CODE: text,
 });
 type ParsedEnv = z.infer<typeof envSchema>;
 
@@ -124,6 +131,13 @@ const OFF = { transport: "off" } as const;
 
 const oauthClient = (clientId: string | undefined, clientSecret: string | undefined) =>
   clientId && clientSecret ? { clientId, clientSecret } : undefined;
+
+/** 審査用のログイン。アドレスの形が違うか、コードが短ければ使わない */
+function reviewLogin(e: ParsedEnv): Secrets["review"] {
+  const email = normalizeField("email", e.REVIEW_LOGIN_EMAIL);
+  const code = normalizeField("code", e.REVIEW_LOGIN_CODE);
+  return isEmail(email) && isReviewCode(code) ? { email, code } : undefined;
+}
 
 const webUrl = (s: string | undefined) => (s && /^https?:\/\//.test(s) ? s : undefined);
 
@@ -186,6 +200,7 @@ export function loadBindings({ DB, ICONS, IMAGES, METRICS, ...vars }: Env, req?:
       ? { accessKeyId: e.SES_ACCESS_KEY_ID, secretAccessKey: e.SES_SECRET_ACCESS_KEY }
       : undefined;
   const smtp = e.SMTP_USER && e.SMTP_PASSWORD ? { user: e.SMTP_USER, password: e.SMTP_PASSWORD } : undefined;
+  const review = reviewLogin(e);
 
   return {
     DB,
@@ -203,7 +218,8 @@ export function loadBindings({ DB, ICONS, IMAGES, METRICS, ...vars }: Env, req?:
       push: e.PUSH_TRANSPORT === "console" && !isLocalBaseUrl(e.BASE_URL) ? "off" : e.PUSH_TRANSPORT,
       turnstileSiteKey: turnstile ? e.TURNSTILE_SITE_KEY : undefined,
       providers: { line: Boolean(line), google: Boolean(google) },
+      reviewLogin: Boolean(review),
     },
-    secrets: { authSecret: e.BETTER_AUTH_SECRET, line, google, ses, smtp, turnstileSecretKey: turnstile },
+    secrets: { authSecret: e.BETTER_AUTH_SECRET, line, google, ses, smtp, turnstileSecretKey: turnstile, review },
   };
 }

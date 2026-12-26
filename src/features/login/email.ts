@@ -13,7 +13,7 @@ import { render } from "../../http/render.ts";
 import { sendLoginCode } from "../../http/send-code.ts";
 import { nextOf, toLogin, withNext } from "../../http/session.ts";
 import { startSignUp } from "../../http/signup.ts";
-import { checkFields, errorOn, FIELDS, pageError } from "../../http/fields.ts";
+import { checkFields, errorOn, pageError, signInOtp } from "../../http/fields.ts";
 import { type CodeState, messageBody } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
 import { loginPage } from "./page.ts";
@@ -46,7 +46,7 @@ const loginCodePage = (c: C, email: string, state?: CodeState) => {
     resendAction: linkTo("/login/email/resend"),
     backHref: linkTo("/login"),
   };
-  return codePage(c, email, { heading: "認証コードの入力", ...paths }, state);
+  return codePage(c, email, { heading: "認証コードの入力", field: signInOtp(c.env.config), ...paths }, state);
 };
 
 emailLogin.get("/login/email/code", async (c) => {
@@ -71,7 +71,7 @@ emailLogin.post("/login/email/verify", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
   if (!email) return toLogin(c);
   const { otp } = await readForm(c, otpForm);
-  const invalid = checkFields([FIELDS.otp], { otp });
+  const invalid = checkFields([signInOtp(c.env.config)], { otp });
   if (invalid.length) return loginCodePage(c, email, { errors: invalid, otp });
   const next = nextOf(c);
   const {

@@ -34,9 +34,9 @@
 | `GET` `/admin/admins` | `?done`（決まったコードだけを文に引く） | 管理者の一覧（メールアドレス・状態・ID）。本人確認つき | なし | なし | なし |
 | `POST` `/admin/admins/invite` | メールアドレス | `/admin/admins` へ | 招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/admins/:id/:operation{cancel\|disable\|reset-passkey}` | 対象の ID | `/admin/admins` へ | なし | なし | なし |
-| `GET` `/admin/tenants` | なし | 施設の一覧（名前・状態）と作成の画面。本人確認つき | なし | なし | なし |
-| `POST` `/admin/tenants` | 施設名 | `/admin/tenants/:id` へ | なし | なし | なし |
-| `GET` `/admin/tenants/:id` | `?done`（決まったコードだけを文に引く） | 施設の状態、スタッフ（メールアドレス・役割）、招待（メールアドレス・役割・状態・期限。スタッフが送った招待も含む）。本人確認つき | なし | なし | なし |
+| `GET` `/admin/tenants` | なし | 施設の一覧（名前・状態・ストアの審査用か）と作成の画面。本人確認つき | なし | なし | なし |
+| `POST` `/admin/tenants` | 施設名、ストアの審査用の施設にするか | `/admin/tenants/:id` へ | なし | なし | なし |
+| `GET` `/admin/tenants/:id` | `?done`（決まったコードだけを文に引く） | 施設の状態、ストアの審査用か、スタッフ（メールアドレス・役割）、招待（メールアドレス・役割・状態・期限。スタッフが送った招待も含む）。本人確認つき | なし | なし | なし |
 | `POST` `/admin/tenants/:id/invite` | メールアドレス | `/admin/tenants/:id` へ（停止中と所属済みは断る） | 代表者への招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/tenants/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/admin/tenants/:id` へ | なし | なし | なし |
 | `POST` `/admin/tenants/:id/:operation{disable\|enable}` | なし | `/admin/tenants/:id` へ | なし | なし | なし |

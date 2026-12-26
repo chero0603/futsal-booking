@@ -29,6 +29,7 @@ import {
 } from "./flows.ts";
 import { FRIDAY, h, names, plain, TOP } from "./ledger.ts";
 import { checkinKey, enter, mainOf, umi } from "./reserve.ts";
+import { forReview, REVIEW, REVIEW_ON, skipWaits, visitors, VISITORS } from "./review.ts";
 
 const HANAKO = "hanako@example.jp";
 const QR = `${TOP}/settings/checkin`;
@@ -534,3 +535,27 @@ test("「受付」を押すと、ブラウザでは、スマホのカメラで�
   );
   assert.deepEqual(screen(guide).links, ["/reservations 予約の一覧"]);
 });
+
+for (const [who, isMember] of VISITORS)
+  test(`審査用のログイン（${who}）: QR で受付できるのは、審査用の施設だけ（docs/rules.md「ストアの審査用のログイン」）`, async (t) => {
+    skipWaits(t);
+    const app = umi(t, timeOf(FRIDAY, h(18, 30)), REVIEW_ON);
+    const mine = await book(app, 19, 21, REVIEW.email);
+    const theirs = await book(app, 21, 22, TARO);
+    const { reviewer, other } = await visitors(app, isMember);
+    const refused = async (tab: Tab, status: number, id: string) => {
+      assert.equal((await tab.get(pathOf(app))).status, status);
+      assert.equal((await checkIn(app, tab, id)).status, status);
+    };
+    await refused(reviewer, 403, mine);
+    forReview(app);
+    await refused(other, 404, theirs);
+    assert.deepEqual(checkins(app), []);
+    assert.equal((await checkIn(app, reviewer, mine)).location, pathOf(app));
+    forReview(app, "t1", false);
+    assert.equal((await checkIn(app, other, theirs)).location, pathOf(app));
+    assert.deepEqual(state(app), [
+      ["arrived", "customer"],
+      ["arrived", "customer"],
+    ]);
+  });

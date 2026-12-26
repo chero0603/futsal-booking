@@ -78,6 +78,36 @@ test("管理者は施設を作り、代表者を招待し、招待を取り消�
   ]);
 });
 
+test("管理者は、ストアの審査用の施設を作れる。審査用であることは、一覧と施設の画面と記録で分かり、後からは変えられない", async (t) => {
+  const { app, tab } = await signedInAdmin(t);
+  const wrong = await tab.post(TENANTS, { name: "", review: "1" });
+  assert.equal(wrong.status, 400);
+  assert.match(
+    wrong.text,
+    /id="review" name="review" value="1" checked>ストアの審査用の施設にする/,
+    "選んだまま直せる",
+  );
+  const made = async (form: Record<string, string>) => {
+    const { location } = await tab.post(TENANTS, form);
+    return /^\/admin\/tenants\/([\w-]+)\?done=created$/.exec(location ?? "")?.[1] ?? assert.fail("作れない");
+  };
+  const [normal, review] = [await made({ name: "さくら" }), await made({ name: "みほん", review: "1" })];
+  const list = (await tab.get(TENANTS)).text;
+  assert.match(list, />さくら<\/a><span class="tag">利用中<\/span><\/div>/);
+  assert.match(list, />みほん<\/a><span class="tag">利用中<\/span><span class="tag">審査用<\/span><\/div>/);
+  const heading = async (id: string) =>
+    plain(/<h1>(.*?)<\/h1>/.exec((await tab.get(`${TENANTS}/${id}`)).text)?.[1] ?? "");
+  assert.deepEqual([await heading(normal), await heading(review)], ["さくら 利用中", "みほん 利用中 審査用"]);
+  assert.doesNotMatch((await tab.get(`${TENANTS}/${normal}`)).text, /審査用/, "後から変える所は無い");
+  assert.deepEqual(
+    rows(app, "auditLog", "action", "targetId", "detail").filter(([action]) => action === "tenant.create"),
+    [
+      ["tenant.create", normal, null],
+      ["tenant.create", review, "ストアの審査用"],
+    ],
+  );
+});
+
 test("管理画面の施設に、スタッフと招待が、役割と状態を付けて並ぶ。取り消せるのは、参加待ちの招待だけ", async (t) => {
   const { app, tab } = await signedInAdmin(t);
   addTenant(app, "t1", "うみ");

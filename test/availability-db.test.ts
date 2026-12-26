@@ -62,7 +62,7 @@ test("空きを数えるのに使うものは、施設のページと同じ。�
   );
   const store = facilityStore(app.bindings.DB);
   const opening = (await store.openings(["f1"], ...DAY)).get("f1");
-  const page = await store.findPublic("f1");
+  const page = await store.findPublic("f1", null);
   assert.deepEqual(
     opening?.courts.map(({ id, rates }) => [id, rates.length]),
     [

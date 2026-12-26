@@ -1,10 +1,13 @@
 // スタッフとサービス管理者の、ログイン・ログアウト・パスキーの登録の記録（docs/rules.md「サービス管理者」「施設とスタッフ」の
-// 「操作の記録を残す。」）。成功したときだけ残し、サービス管理者の画面だけに出る。記録できなくても、操作の結果は変えない
+// 「操作の記録を残す。」）。成功したときだけ残し、サービス管理者の画面だけに出る。記録できなくても、操作の結果は変えない。
+// 会員の、ストアの審査用のログインの記録は、下にある
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import {
   addAdmin,
+  addMember,
+  addOther,
   addStaff,
   addTenant,
   ADMIN,
@@ -13,11 +16,13 @@ import {
   MINUTE,
   OWNER,
   rows,
+  signIn,
   startAt,
   type Tab,
   wrongCode,
 } from "./flows.ts";
 import { plain } from "./ledger.ts";
+import { REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
 import { authenticator, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const DEVICE = "iPhone・Safari";
@@ -190,4 +195,53 @@ test("ログインの記録に、メールアドレス・IP アドレス・User-
   const written = JSON.stringify(app.db.prepare('SELECT * FROM "auditLog"').all());
   assert.equal(rows(app, "auditLog", "id").length, 2);
   assert.doesNotMatch(written, /@|192\.0\.2|Mozilla|Version\/18/);
+});
+
+/** 審査用のコードで確かめた記録。だれが・だれを・どの端末で */
+const reviewed = (app: App) =>
+  rows(app, "auditLog", "action", "actorType", "actorId", "targetType", "targetId", "device", "reason", "detail")
+    .filter(([action]) => action === "account.review_sign_in")
+    .map((row) => row.slice(1));
+
+test("審査用のログインを使うと、会員登録の前・ログイン・本人確認のどれも、使うたびに残る。アドレスとコードは残さない", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  const newcomer = ["guest", "", "member", "", DEVICE, null, null];
+  assert.equal((await signInAsReviewer(iphone(app))).location, "/signup");
+  assert.deepEqual(reviewed(app), [newcomer]);
+
+  addMember(app, { id: "r1", email: REVIEW.email });
+  const member = ["member", "r1", "member", "r1", DEVICE, null, null];
+  t.mock.timers.tick(MINUTE);
+  const tab = iphone(app);
+  assert.equal((await signInAsReviewer(tab)).location, "/mypage");
+  assert.deepEqual(reviewed(app), [newcomer, member]);
+  t.mock.timers.tick(10 * MINUTE);
+  assert.equal((await tab.get("/account/delete")).location, "/reauth");
+  await tab.post("/reauth/email");
+  assert.equal((await tab.post("/reauth/email/verify", { otp: "99999999999999999999" })).status, 400);
+  assert.deepEqual(reviewed(app), [newcomer, member], "違うコードでは残さない");
+  assert.equal((await tab.post("/reauth/email/verify", { otp: REVIEW.code })).location, "/reauth/done");
+  assert.deepEqual(reviewed(app), [newcomer, member, member]);
+
+  const written = JSON.stringify(app.db.prepare('SELECT * FROM "auditLog"').all());
+  assert.ok(!written.includes(REVIEW.email) && !written.includes(REVIEW.code));
+  // ほかの会員のログインは、審査用としては残さない
+  addOther(app);
+  assert.equal((await signIn(app, iphone(app), "jiro@example.jp")).location, "/mypage");
+  assert.equal(reviewed(app).length, 3);
+});
+
+test("審査用のログイン: 使ったことを残せなければ、ログインさせない（審査用の人と見分けられず、ふつうの施設を予約できてしまうため）", async (t) => {
+  t.mock.method(console, "error", () => {});
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  addMember(app, { id: "r1", email: REVIEW.email });
+  app.hook.before = (_, batch) => {
+    if (batch?.some((sql) => sql.includes('"reviewer"'))) throw new Error("D1 の障害");
+  };
+  const tab = app.browser();
+  assert.equal((await signInAsReviewer(tab)).status, 500);
+  assert.equal((await tab.get("/mypage")).location, "/login");
+  assert.deepEqual([reviewed(app), rows(app, "reviewer", "email")], [[], []]);
 });

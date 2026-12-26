@@ -36,7 +36,7 @@ import { render } from "../../http/render.ts";
 import { NOTICE_OTP_TYPE, sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession, withNext } from "../../http/session.ts";
 import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
-import { checkFields, errorOn, type FieldError, FIELDS } from "../../http/fields.ts";
+import { checkFields, errorOn, type FieldError, FIELDS, signInOtp } from "../../http/fields.ts";
 import type { CodeState } from "../../http/views/pages.ts";
 import { resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
 import { cancelButton, signUpBody } from "./views.ts";
@@ -232,7 +232,8 @@ const CODE_VIEW = {
   backLabel: "入力した内容を直す",
   foot: cancelButton,
 };
-const verifyPage = (c: C, { email }: SignUpEntered, state?: CodeState) => codePage(c, email, CODE_VIEW, state);
+const verifyPage = (c: C, { email }: SignUpEntered, state?: CodeState) =>
+  codePage(c, email, { ...CODE_VIEW, field: signInOtp(c.env.config) }, state);
 
 /** コードを入力する段階の登録の途中の情報。無ければ入力の画面へ回す */
 async function enteredSignUp(c: C): Promise<(Active & { entered: SignUpEntered; username: string }) | Response> {
@@ -295,7 +296,7 @@ signup.post("/signup/verify", async (c) => {
   const s = await enteredSignUp(c);
   if (s instanceof Response) return s;
   const { otp } = await readForm(c, otpForm);
-  const invalid = checkFields([FIELDS.otp], { otp });
+  const invalid = checkFields([signInOtp(c.env.config)], { otp });
   if (invalid.length) return verifyPage(c, s.entered, { errors: invalid, otp });
   const verdict = await verifyCode(c, s.entered, otp);
   if (verdict.kind === "error") return verifyPage(c, s.entered, { errors: errorOn("otp", verdict.message), otp });

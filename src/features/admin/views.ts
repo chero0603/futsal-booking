@@ -1,6 +1,6 @@
 import { html } from "hono/html";
 import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
-import { errorSummary, textField } from "../../http/views/fields.ts";
+import { checkField, errorSummary, textField } from "../../http/views/fields.ts";
 import { type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
 import { alert, type Html, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
@@ -236,18 +236,23 @@ ${suspensionSection(base, v.member.suspended, v.values[SUSPEND_REASON.id], v.err
 <p><a href="/admin/members">会員の検索に戻る</a></p>`;
 };
 
+/** 施設の名前の横に付ける印 */
+const tenantTags = (t: { status: string; review: boolean }) =>
+  html`<span class="tag">${t.status}</span>${t.review ? html`<span class="tag">審査用</span>` : ""}`;
+
+/** 施設の一覧と、作成のフォーム。name と review は、フォームの値 */
 export const tenantsBody = (v: {
-  tenants: { id: string; name: string; status: string }[];
+  tenants: { id: string; name: string; status: string; review: boolean }[];
   errors: FieldError[];
   name: string;
+  review: boolean;
 }): Html => html`
 <h1>施設</h1>
 ${errorSummary(v.errors)}
 <section>${
   v.tenants.length
     ? html`<ul class="rows">${v.tenants.map(
-        (t) =>
-          html`<li><div><a href="/admin/tenants/${t.id}">${t.name}</a><span class="tag">${t.status}</span></div></li>`,
+        (t) => html`<li><div><a href="/admin/tenants/${t.id}">${t.name}</a>${tenantTags(t)}</div></li>`,
       )}</ul>`
     : html`<p>施設はまだありません。</p>`
 }</section>
@@ -255,13 +260,15 @@ ${errorSummary(v.errors)}
 <p class="small">作成したあと、施設の画面で代表者を招待します。</p>
 <form method="post" action="/admin/tenants" class="stack" novalidate>
 ${textField(FIELDS.tenantName, v.name, v.errors)}
+${checkField({ id: "review", label: "ストアの審査用の施設にする", checked: v.review })}
+<p class="hint">審査用のログインの人だけに見え、その人だけが予約できます。作った後で、変えることはできません。</p>
 <button type="submit" class="btn">作成する</button>
 </form></section>
 ${homeLink}`;
 
 /** 施設 1 件の画面。invitations の cancellable は、取り消せる（参加待ち）か */
 export const tenantBody = (v: {
-  tenant: { id: string; name: string; status: string; disabled: boolean };
+  tenant: { id: string; name: string; status: string; review: boolean; disabled: boolean };
   members: { email: string; role: string }[];
   invitations: { id: string; email: string; role: string; status: string; expires: string; cancellable: boolean }[];
   errors: FieldError[];
@@ -273,7 +280,7 @@ export const tenantBody = (v: {
 }): Html => {
   const base = `/admin/tenants/${v.tenant.id}`;
   return html`
-<h1>${v.tenant.name}<span class="tag">${v.tenant.status}</span></h1>
+<h1>${v.tenant.name}${tenantTags(v.tenant)}</h1>
 <p class="small">ID: ${v.tenant.id}</p>
 ${alert(v.notice, v.failed ? "error" : "info")}${errorSummary(v.errors)}
 <section><h2>スタッフ</h2>${

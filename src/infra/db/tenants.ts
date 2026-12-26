@@ -8,6 +8,10 @@ import { all, changes, date, flag, nullableDate, one } from "./rows.ts";
 
 const role = z.enum(TENANT_ROLE_IDS);
 const tenantRow = z.object({ id: z.string(), name: z.string(), disabledAt: nullableDate });
+/** サービス管理者が見る施設。review は、ストアの審査用の施設か */
+const adminRow = tenantRow.extend({ review: flag });
+const ADMIN_TENANTS = `SELECT t."id", t."name", t."disabledAt", f."review"
+  FROM "tenant" t JOIN "facility" f ON f."tenantId" = t."id"`;
 const membershipRow = tenantRow.extend({ role, renewedAt: date });
 
 /** 所属を続けることを確かめた日時。まだ確かめていなければ、参加した日時（m は tenantMember） */
@@ -80,15 +84,11 @@ const members = (db: D1Database, tenantId: string) =>
 
 export const tenantStore = (db: D1Database) => ({
   /** 施設の一覧（新しい順） */
-  list: () =>
-    all(db.prepare(`SELECT "id", "name", "disabledAt" FROM "tenant" ORDER BY "createdAt" DESC, "id"`), tenantRow),
+  list: () => all(db.prepare(`${ADMIN_TENANTS} ORDER BY t."createdAt" DESC, t."id"`), adminRow),
 
   /** 施設と、そのスタッフ・招待（管理画面と、施設の画面のスタッフの管理で見る） */
   find: async (id: string) => {
-    const tenant = await one(
-      db.prepare(`SELECT "id", "name", "disabledAt" FROM "tenant" WHERE "id" = ?`).bind(id),
-      tenantRow,
-    );
+    const tenant = await one(db.prepare(`${ADMIN_TENANTS} WHERE t."id" = ?`).bind(id), adminRow);
     if (!tenant) return null;
     const invitations = await all(
       db
@@ -119,15 +119,20 @@ export const tenantStore = (db: D1Database) => ({
     await restart(db, tenantId, memberId, now).run();
   },
 
-  /** 施設を作る。作った施設の ID を返す */
-  create: async (name: string, actor: Actor, now = new Date()) => {
+  /**
+   * 施設を作る。作った施設の ID を返す。review は、ストアの審査用の施設にするか（docs/rules.md「ストアの審査用のログイン」。お客さんの
+   * いる施設を隠したり、見本をお客さんに見せたりしないように、後からは変えない）
+   */
+  create: async ({ name, review }: { name: string; review: boolean }, actor: Actor, now = new Date()) => {
     const id = crypto.randomUUID();
     await db.batch([
       // slug は organization プラグインが必須とする一意の値。画面では使わない
       db
         .prepare(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES (?1, ?2, ?1, ?3)`)
         .bind(id, name, now.toISOString()),
-      recordIfChanged(db, "tenant.create", actor, id, now),
+      // 設定の行は、施設を作ると、トリガー tenant_add_facility が作る
+      db.prepare(`UPDATE "facility" SET "review" = ? WHERE "tenantId" = ?`).bind(Number(review), id),
+      recordIfChanged(db, "tenant.create", actor, id, now, { detail: review ? "ストアの審査用" : null }),
     ]);
     return id;
   },

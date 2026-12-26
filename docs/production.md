@@ -300,6 +300,10 @@ npx wrangler d1 execute DB --remote --command "INSERT INTO adminUser (id, name, 
 npx wrangler d1 execute DB --remote --command "UPDATE adminUser SET inviteExpiresAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days'), joinedBefore = 1 WHERE email = '<メールアドレス>'; DELETE FROM adminPasskey WHERE userId = (SELECT id FROM adminUser WHERE email = '<メールアドレス>'); DELETE FROM adminSession WHERE userId = (SELECT id FROM adminUser WHERE email = '<メールアドレス>')"
 ```
 
+### ストアの審査用のログイン
+
+審査に出す前に、`REVIEW_LOGIN_EMAIL` と `REVIEW_LOGIN_CODE`（16 文字以上）を `npx wrangler secret put` で登録し、審査用の施設を作ります。替えるときは登録し直し、消すときは `npx wrangler secret delete` を使います。Google Play は更新のたびに審査で使うので、公開中も使える状態を保ちます。値の決め方・施設の作り方・すぐに止める方法は[ストアの審査の用意](store-review.md)にあります。
+
 ### 不適切なアイコンを消すとき
 
 管理機能ができるまでは、人が本番の R2 と D1 を直します（本番に届くコマンドは人が実行する）。配信の画像は、見るたびに確かめ直させているので、消せばすぐに見られなくなります。

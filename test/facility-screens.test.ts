@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
+import { add } from "./entries.ts";
 import { addStaff, addTenant, isChecked, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import { NOW } from "./ledger.ts";
+import { BOOK, book, checkinKey, umi } from "./reserve.ts";
+import { forReview, REVIEW_ON, signInAsReviewer, skipWaits, visitors } from "./review.ts";
+import { codeRoutes } from "./routes.ts";
 
 const { settings } = await import("../src/features/settings/routes.ts");
 const { rates } = await import("../src/features/rates/routes.ts");
@@ -595,4 +600,37 @@ test("施設を作ると設定の行も 1 つでき、施設を消すと、設�
     ["facility", "court", "courtRate"].map((name) => rows(app, name, "tenantId")),
     [[], [], []],
   );
+});
+
+test("審査用の施設は、審査用の人にだけ見える。ほかの人には、どのページも、無い施設と同じ 404（docs/rules.md「ストアの審査用のログイン」）", async (t) => {
+  skipWaits(t);
+  const app = umi(t, NOW, REVIEW_ON);
+  forReview(app);
+  const eventId = await add(app);
+  const { reviewer, other } = await visitors(app, true);
+  const id = (await book(reviewer)).split("/").at(-1) ?? "";
+  // 施設のページのすべて（ルートを足すと、ここにも自動で入る）
+  const values: Record<string, string> = { slug: "umi", eventId, id, key: checkinKey(app) };
+  const pages = (await codeRoutes())
+    .filter(({ path }) => path.startsWith("/f/:slug"))
+    .map(({ method, path }) => ({ method, path: path.replaceAll(/:(\w+)/g, (_, name: string) => values[name] ?? "") }));
+  assert.ok(pages.length >= 13, "ルートを読めている");
+  const guest = app.browser();
+  for (const tab of [other, guest]) {
+    const missing = await tab.get("/f/none");
+    for (const { method, path } of pages) {
+      const { status, text } = method === "GET" ? await tab.get(path) : await tab.post(path);
+      assert.deepEqual([status, text], [404, missing.text], `${method} ${path}`);
+    }
+  }
+  for (const { path } of pages.filter(({ method }) => method === "GET"))
+    assert.notEqual((await reviewer.get(path === "/f/umi/book" ? BOOK : path)).status, 404, path);
+
+  // ログアウトすると、審査用のコードで確かめ直すまで見えない
+  await reviewer.post("/logout");
+  assert.equal((await reviewer.get("/f/umi")).status, 404);
+  assert.equal((await reviewer.get(BOOK)).status, 404);
+  t.mock.timers.setTime(NOW.getTime() + 60_000);
+  assert.equal((await signInAsReviewer(reviewer)).location, "/mypage");
+  assert.equal((await reviewer.get("/f/umi")).status, 200);
 });

@@ -1,6 +1,6 @@
 // 複数の機能で使う画面（確認コードの入力、確認、お知らせ）
 import { html } from "hono/html";
-import { CODE_LENGTH, type FieldError, FIELDS } from "../fields.ts";
+import { CODE_LENGTH, type FieldError, type FieldSpec, FIELDS } from "../fields.ts";
 import { errorSummary, textField } from "./fields.ts";
 import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.ts";
 
@@ -26,9 +26,10 @@ ${mailHelp()}`;
 /** 確認コードの画面の状態。誤りがあるときは、送ったコード（整形したもの）を欄に戻す */
 export type CodeState = { errors?: FieldError[]; notice?: string | null; otp?: string };
 
-/** 確認コードの画面ごとに違うもの。foot は、いちばん下に出すもの */
+/** 確認コードの画面ごとに違うもの。field はコードの欄（省けば FIELDS.otp）、foot は、いちばん下に出すもの */
 export type CodeView = {
   heading: string;
+  field?: FieldSpec;
   action: string;
   resendAction: string;
   backHref: string;
@@ -43,7 +44,7 @@ export function codeBody(v: CodeState & CodeView & { destination: string; resend
 <p>${v.destination} に${CODE_LENGTH}桁のコードを送りました。5分以内に入力してください。</p>
 ${errorSummary(v.errors ?? [])}${alert(v.notice, "info")}
 <form method="post" action="${v.action}" class="stack" novalidate>
-${textField(FIELDS.otp, v.otp ?? "", v.errors)}
+${textField(v.field ?? FIELDS.otp, v.otp ?? "", v.errors)}
 <button type="submit" class="btn">確認する</button>
 </form>
 ${resendButton(v.resendAction, v.resendWait)}
