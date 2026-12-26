@@ -15,9 +15,17 @@ export function readServer(value: string | undefined, isDev: boolean): string {
   return origin;
 }
 
+/** 返事を待つ長さ。電波があっても返事の来ない所で、待ち続けないように */
+const WAIT_MS = 5000;
+
 /** サーバーに、いま届くか。返事の中身は見ない（誤りの返事でも、届いている）。スマホに残してある返事は使わない */
-export const isReachable = (server: string) =>
-  fetch(`${server}/assets/app.js`, { method: "HEAD", cache: "no-store" }).then(
-    () => true,
-    () => false,
-  );
+export function isReachable(server: string) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), WAIT_MS);
+  return fetch(`${server}/assets/app.js`, { method: "HEAD", cache: "no-store", signal: abort.signal })
+    .then(
+      () => true,
+      () => false,
+    )
+    .finally(() => clearTimeout(timer));
+}

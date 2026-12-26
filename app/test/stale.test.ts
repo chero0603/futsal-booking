@@ -1,7 +1,7 @@
 // ほかのタブで予約やログインなどを終えた後と、日付が変わってからアプリに戻ったときの、画面の読み直し
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
-import { changed, resumed, shouldRefresh, watchChanges } from "../src/stale.ts";
+import { afterEach, mock, test } from "node:test";
+import { changed, isReadyToRefresh, resumed, shouldRefresh, watchChanges } from "../src/stale.ts";
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -9,7 +9,7 @@ afterEach(() => {
 });
 /** 開いてあるタブ。画面は時刻 0 に求めた */
 function openTab() {
-  const tab = { startedAt: 0, changedAt: 0, leftAt: 0, isEditing: false, isWaiting: false };
+  const tab = { startedAt: 0, changedAt: 0, leftAt: 0, isEditing: false, isWaiting: false, uses: 0 };
   const heard: number[] = [];
   const close = watchChanges(tab, () => heard.push(tab.changedAt));
   closers.push(close);
@@ -143,4 +143,59 @@ test("同じ日のうちにアプリに戻っても、ほかのタブで終わ�
   const starting = openTab().tab;
   resumed(starting, inJapan(25, "12:00:00"));
   assert.equal(shouldRefresh(starting, seen), false);
+});
+
+/** 読み直すかを決めている途中。answer で、サーバーに届いたかを渡すと決まる。asked は、確かめた回数 */
+function asking(tab: ReturnType<typeof openTab>["tab"], isOpening = true) {
+  let reached: ((is: boolean) => void) | undefined;
+  const reachable = new Promise<boolean>((resolve) => {
+    reached = resolve;
+  });
+  const isReachable = mock.fn(() => reachable);
+  const isReady = isReadyToRefresh(tab, isOpening, { isSending: () => false, isReachable });
+  const answer = (is: boolean) => {
+    reached?.(is);
+    return isReady;
+  };
+  return { answer, asked: () => isReachable.mock.callCount() };
+}
+
+test("古い画面は、サーバーに届くときだけ読み直す。届かなければ残し、次に開いたときに、また確かめる", async () => {
+  const { tab } = openTab();
+  const fresh = asking(tab);
+  assert.deepEqual([await fresh.answer(true), fresh.asked()], [false, 0], "古くなければ、確かめない");
+  changed(openTab().tab, booked(5));
+  assert.equal(await asking(tab).answer(false), false);
+  assert.equal(await asking(tab).answer(true), true);
+  assert.equal(await asking(tab, false).answer(true), true, "見ている間に終わったとき");
+});
+
+test("届くかを待つ間に、打ち始めたか、ほかの画面へ進んだら、読み直さない。次に開いたときに読み直す", async () => {
+  for (const isOpening of [true, false])
+    for (const isEditing of [true, false]) {
+      const { tab } = openTab();
+      changed(openTab().tab, booked(5));
+      const waiting = asking(tab, isOpening);
+      tab.isEditing = isEditing;
+      tab.uses++;
+      assert.equal(await waiting.answer(true), false, `開いたとき ${isOpening}、打った ${isEditing}`);
+      assert.equal(await asking(tab).answer(true), true);
+    }
+});
+
+test("届くかを待つ間に、送ったか、新しい画面が出たら、読み直さない", async () => {
+  for (const change of [{ isWaiting: true }, { startedAt: 6 }]) {
+    const { tab } = openTab();
+    changed(openTab().tab, booked(5));
+    const waiting = asking(tab);
+    Object.assign(tab, change);
+    assert.equal(await waiting.answer(true), false, JSON.stringify(change));
+  }
+});
+
+test("本人でなくなったら、サーバーに届くかを確かめずに読み直す", async () => {
+  const { tab } = openTab();
+  changed(openTab().tab, loggedOut(5));
+  const leaving = asking(tab, false);
+  assert.deepEqual([await leaving.answer(false), leaving.asked()], [true, 0]);
 });

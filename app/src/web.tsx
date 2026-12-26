@@ -23,7 +23,7 @@ import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { isReachable, readServer } from "./server.ts";
-import { type Change, changed, resumed, shouldRefresh, type Tab, watchChanges } from "./stale.ts";
+import { type Change, changed, isReadyToRefresh, resumed, type Tab, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 /** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
@@ -47,7 +47,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   const page = useRef(first);
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
   const [shown, setShown] = useState({ id: 0, url: first });
-  const tab = useRef<Tab>({ startedAt: 0, changedAt: 0, leftAt: 0, isEditing: false, isWaiting: false });
+  const tab = useRef<Tab>({ startedAt: 0, changedAt: 0, leftAt: 0, isEditing: false, isWaiting: false, uses: 0 });
   const [isOffline, setIsOffline] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -80,12 +80,11 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
 
   const refresh = useCallback(
     async (isOpening: boolean) => {
-      const isOld = () => shouldRefresh(tab.current, { isOpening, isSending: sending.current !== null });
-      if (!isOld()) return;
-      // 圏外では、「通信できません」で隠さずに、前の画面を残し、次に開いたときに、また試す。本人でなくなったら、その人の内容を残さない
-      // ように、届かなくても読み直す
-      const isLeft = tab.current.startedAt < tab.current.leftAt;
-      if (!isLeft && !((await isReachable(SERVER)) && navigation.isFocused() && isOld())) return;
+      const isReady = await isReadyToRefresh(tab.current, isOpening, {
+        isSending: () => sending.current !== null,
+        isReachable: () => isReachable(SERVER),
+      });
+      if (!isReady || !navigation.isFocused()) return;
       // 届くまでに、もう一度開いても、読み直すのは 1 回
       Object.assign(tab.current, { changedAt: 0, leftAt: 0 });
       // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
@@ -118,6 +117,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   useEffect(() => {
     if (!isFocused || !canGoBack) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      tab.current.uses++;
       view.current?.goBack();
       return true;
     });
@@ -149,6 +149,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     if (message?.type === "editing") {
       const { startedAt, isEditing } = message;
       Object.assign(tab.current, { startedAt, isEditing });
+      if (isEditing) tab.current.uses++;
     }
     if (message?.type === "sent") {
       sending.current = { at: Date.now(), isLeaving: message.isLeaving };
@@ -184,7 +185,11 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           // iPhone で、フォームを送った結果の画面へ戻ろうとしたとき。開くと、同じものをもう一度送ってしまう
           if (navigationType === "formresubmit") return false;
           // 画面の中の枠（Turnstile の確認）は、iPhone だけがここに届く
-          if (isTopFrame === false || isInside(url, SERVER)) return true;
+          if (isTopFrame === false) return true;
+          if (isInside(url, SERVER)) {
+            tab.current.uses++;
+            return true;
+          }
           // 断る返事を先に届ける。Android の WebView は、0.25 秒待って返事が無ければ、自分で開いてしまう
           setTimeout(() => void openOutside(url), 0);
           return false;

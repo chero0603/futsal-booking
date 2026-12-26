@@ -54,3 +54,28 @@ test("サーバーに届くかは、返事があったかで決める。誤り�
   await once(server, "close");
   assert.equal(await isReachable(url), false);
 });
+
+test("サーバーから 5 秒返事が無ければ、届かないものとして、待つのをやめる", { timeout: 10_000 }, async (t) => {
+  // 返事をしないサーバー
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answer: boolean | null = null;
+  const asking = isReachable(`http://127.0.0.1:${address.port}`).then((is) => {
+    answer = is;
+  });
+  await once(server, "request");
+  t.mock.timers.tick(4999);
+  await new Promise(setImmediate);
+  assert.equal(answer, null, "まだ待つ");
+  t.mock.timers.tick(1);
+  await asking;
+  assert.equal(answer, false);
+});
