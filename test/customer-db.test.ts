@@ -149,9 +149,9 @@ test("自分の予約は、会員の行か、まだだれとも結んでいな�
   assert.deepEqual(await mine(jiro), [false, false, true]);
   assert.deepEqual(await mine(null), [false, false, false], "ログインしていない人");
   const { id, ...shown } = (await ownBookings.find(reserved.id, taro)) ?? assert.fail();
-  const [[code, customerId] = []] = db
-    .rows("booking", "code", "customerId", "startAt")
-    .filter(([, , at]) => at === span(h(11), 0).startAt.toISOString());
+  const [[code] = []] = db
+    .rows("booking", "code", "startAt")
+    .filter(([, at]) => at === span(h(11), 0).startAt.toISOString());
   assert.deepEqual(
     [id, shown],
     [
@@ -159,7 +159,6 @@ test("自分の予約は、会員の行か、まだだれとも結んでいな�
       {
         ...span(h(11), h(12)),
         tenantId: "t1",
-        customerId,
         facility: "t1",
         phone: "",
         address: "",
