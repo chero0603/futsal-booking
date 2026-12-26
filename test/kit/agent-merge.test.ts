@@ -171,6 +171,11 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "sudo su --shell=/bin/bash -c 'cd app && npm run dev'",
     // 包んだコマンドに、シェルの文を渡す
     "timeout 60 npx -c 'wrangler deploy'",
+    // テストの名前に当てる文は、node に渡したものだけ
+    "env -u --test-name-pattern wrangler deploy",
+    "env -u --test-name-pattern node scripts/dev.mjs",
+    // 読み分けが増えすぎたら、すぐ止める
+    `env ${"--a=/x/npx ".repeat(40)}npm run check`,
     "npx --prefix app bash <<'EOF'\nwrangler deploy\nEOF",
     // 知らないオプションが続いても、すぐ答える
     `nice ${"--x y ".repeat(60)}git push --force`,
@@ -205,6 +210,9 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
     'find . -name x -exec echo {} \\; -exec rm -rf "$DIR/x" {} +',
     'find . -exec echo {} + -exec rm -rf "$DIR/x" \\;',
+    // -ok は、{} + で終わらない
+    'find . -type d -ok rm -rf -- {} + -exec echo "$DIR/cache" \\;',
+    'find . -okdir rm {} + "$DIR/x" \\;',
     // 並べ書きを重ねると、パスは掛け算で増える（18 個で 26 万）。見きれないので止める
     `rm -rf "$DIR"/a/b${"{c,d}".repeat(18)}`,
   ])

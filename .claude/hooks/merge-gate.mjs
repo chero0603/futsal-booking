@@ -107,6 +107,9 @@ const isRead = (word) =>
 
 /** 次の語が、テストの名前に当てる文になるオプション（node --test） */
 const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
+/** 値をつないだオプションの読み分けを、何回までするか（並べると、掛け算で増える） */
+const MAX_READINGS = 100;
+let readings = 0;
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -131,13 +134,15 @@ function check(words, files) {
     // 当たらないことを確かめる
     const next = words.findIndex(isRead);
     const skipped = words.slice(0, next < 0 ? words.length : next);
-    const isCommand = (word, i) =>
-      !TEST_NAME.test(skipped[i - 1]) && isDenied([nameOf(word), ...words.slice(i + 1)].join(" "));
-    if (skipped.some(isCommand)) block("拒否設定に該当するコマンドです。");
+    const node = skipped.findIndex((word) => nameOf(word) === "node");
+    const isTestName = (i) => node >= 0 && node < i - 1 && TEST_NAME.test(skipped[i - 1]);
+    if (skipped.some((word, i) => !isTestName(i) && isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
+      block("拒否設定に該当するコマンドです。");
     if (next < 0) break;
     words.splice(0, next).forEach(checkPath);
     // 値をつないだオプション（--chdir=/srv/git など）が、コマンドに見えた。その先にあるコマンドも見る
     if (words[0].startsWith("-")) {
+      if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
       const [option, ...rest] = words;
       return [
         [nameOf(option), ...rest],
@@ -158,12 +163,13 @@ function check(words, files) {
     }
   }
   if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
-  // find の -exec の先（; か、{} の次の + まで）。本文を読むシェルなら、find に渡した本文も見る
+  // find の -exec の先（; まで。-ok のほかは、{} の次の + でも終わる）。本文を読むシェルなら、find に渡した本文も見る
   const inFind = cmd === "find" ? words.flatMap((w, i) => (/^-(?:exec|ok)(?:dir)?$/.test(w) ? [i + 1] : [])) : [];
-  const isEnd = (w, i) => w === ";" || (w === "+" && words[i - 1] === "{}");
-  const shellInFind = inFind
-    .map((from) => check(words.slice(from, words.findIndex((w, i) => i >= from && isEnd(w, i)) + 1 || undefined), []))
-    .some(Boolean);
+  const endOf = (from) => {
+    const canPlus = words[from - 1].startsWith("-exec");
+    return words.findIndex((w, i) => i >= from && (w === ";" || (canPlus && w === "+" && words[i - 1] === "{}")));
+  };
+  const shellInFind = inFind.map((i) => check(words.slice(i, endOf(i) + 1 || undefined), [])).some(Boolean);
   if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。
