@@ -117,10 +117,11 @@ const WRAPPERS = new Map([
   ["xargs", { values: "E I L P a d n s arg-file delimiter max-args max-chars max-procs" }],
 ]);
 
-/** 包むコマンドのオプションを 1 つ外し、その値も見る */
+/** 包むコマンドのオプションを 1 つ外し、その値も見る。次の語が値かどうか分からなければ false を返す */
 function takeOption(words, { values = "", scripts = "" }) {
   const option = words.shift();
   checkPath(option);
+  if (option === "--") return true;
   const names = `${values} ${scripts}`.split(" ").filter(Boolean);
   const letters = names.filter((name) => name.length === 1).join("");
   // 短いオプションは、値を受け取る文字の後ろが値になる（-n10、-Iid）。後ろに無ければ、次の語
@@ -128,16 +129,21 @@ function takeOption(words, { values = "", scripts = "" }) {
     ? /^--([^=]+)(?:=(.*))?$/s
     : new RegExp(`^-[^${letters}]*([${letters}])(.+)?$`, "s");
   const [, name, attached] = parts.exec(option) ?? [];
-  if (!name) return;
-  if (!names.includes(name)) {
-    // ここに無い長いオプションは、次の語が値かもしれないので、その先も見る
-    if (attached === undefined) check(words.slice(1), []);
-    return;
-  }
+  if (!names.includes(name)) return attached !== undefined;
   const value = attached ?? words.shift() ?? "";
   checkPath(value);
-  if (scripts.split(" ").includes(name)) inspectShell(value, check);
+  if (scripts.split(" ").includes(name)) inspectShell([value, ...words.splice(0)].join(" "), check);
+  return true;
 }
+/** この関門が中身を見るコマンドか */
+const isKnown = (word) => {
+  const name = word.split("/").at(-1);
+  return (
+    WRAPPERS.has(name) ||
+    isShell(name) ||
+    /^(?:echo|printf|rm|rmdir|find|trap|eval|git|gh|node|npm|pnpm|yarn|wrangler2?|cf|[ef]?grep|rg)$/.test(name)
+  );
+};
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -157,13 +163,17 @@ function check(words, files) {
     const options = WRAPPERS.get(words[0]);
     if (!options) break;
     const wrapper = words.shift();
-    while (words[0]?.startsWith("-")) takeOption(words, options);
+    let sure = true;
+    while (words[0]?.startsWith("-")) sure = takeOption(words, options) && sure;
     // コマンドの前の、秒数と関数の名前
     if (wrapper === "timeout" || wrapper === "function") words.shift();
+    // 一覧に無いオプションは、次の語が値かもしれないので、見るコマンドの所まで進める
+    if (!sure) words.splice(0, Math.max(0, words.findIndex(isKnown))).forEach(checkPath);
   }
   if (!words.length) return;
   const cmd = words[0];
-  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["npx", ...words.slice(2)], []);
+  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd))
+    return check([cmd === "npm" ? "npx" : "exec", ...words.slice(2)], []);
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {
