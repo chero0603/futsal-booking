@@ -70,19 +70,21 @@ export const takeIfChanged = (
 ) => takeStatement(db, checks, now.getTime(), `changes() > 0 AND ${when}`, values);
 
 /**
- * 1 人をいくつもの見分け方で数えるとき（checks。制限はどれも同じ）、どの記録も、いちばん多い回数と、いちばん新しい数え始めにそろえる
- * 文。見分け方が 1 つずつ入れ替わっていっても、数え直しにならない。制限にかかって足さなかったときも行う
+ * 1 人をいくつもの見分け方で数えるとき（checks。制限はどれも同じ）、どの記録も、合わせた回数と、いちばん新しい数え始めにそろえる文。
+ * 数える文の前に置く。見分け方が 1 つずつ入れ替わっていっても、数え直しにならない。中身がすべて同じ記録は、前にそろえたものなので、
+ * 1 つと数える
  */
-export const alignChecks = (db: D1Database, checks: readonly ThrottleCheck[], now: Date) =>
+export const mergeChecks = (db: D1Database, checks: readonly ThrottleCheck[], now: Date) =>
   db
     .prepare(
-      `WITH "req" AS (SELECT "value" ->> 'key' AS "key", ("value" ->> '$.limit.windowSec') * 1000 AS "windowMs" FROM json_each(?1))
+      `WITH "req" AS (SELECT "value" ->> 'key' AS "key", ("value" ->> '$.limit.windowSec') * 1000 AS "windowMs" FROM json_each(?1)),
+      "own" AS (
+        SELECT DISTINCT "count", "windowStart", "lastAt" FROM "throttle" JOIN "req" USING ("key")
+        WHERE ?2 - "windowStart" < "windowMs"
+      )
       INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
-      SELECT "req"."key", "last"."count", "last"."windowStart", "last"."lastAt" FROM "req", (
-        SELECT max("count") AS "count", max("windowStart") AS "windowStart", max("lastAt") AS "lastAt"
-        FROM "throttle" JOIN "req" USING ("key") WHERE ?2 - "windowStart" < "windowMs"
-      ) AS "last"
-      WHERE "last"."count" > 0
+      SELECT "key", (SELECT sum("count") FROM "own"), (SELECT max("windowStart") FROM "own"), (SELECT max("lastAt") FROM "own")
+      FROM "req" WHERE EXISTS (SELECT 1 FROM "own")
       ON CONFLICT ("key") DO UPDATE SET
         "count" = excluded."count", "windowStart" = excluded."windowStart", "lastAt" = excluded."lastAt"`,
     )

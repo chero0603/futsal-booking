@@ -3,6 +3,7 @@
 // 決まりは test/entry.test.ts、DB は test/event-db.test.ts。決まりは docs/booking.md「キャンセル待ち」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { sha256 } from "../src/domain/hash.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
@@ -413,7 +414,7 @@ for (const [before, after] of [
     assert.deepEqual(told, [1, 1, 1, 0, 0, 0].slice(0, before + after + 2));
   });
 
-test("別々に数えていた記録がつながったときは、新しい方の数え始めから 24 時間で数え直す", async (t) => {
+test("登録なしの分と、別のアドレスの会員の分がつながったときは、合わせて 1 日 3 回まで。新しい方の数え始めから 24 時間で、数え直す", async (t) => {
   const { app, held, id, staff } = await full(t);
   await joined(app, id, HANAKO, { general: 1 });
   await cancelEntry(staff, id, held);
@@ -421,32 +422,32 @@ test("別々に数えていた記録がつながったときは、新しい方�
     const entered = await enter(who, entryOf(id, { general: 2 }));
     return openedMails(app, () => cancelOwn(who, entered));
   };
-  const HOUR = 60 * MINUTE;
   assert.equal(await again(await identify(app, "new@example.jp")), 1);
-  t.mock.timers.tick(23 * HOUR);
+  t.mock.timers.tick(23 * 60 * MINUTE);
   const member = await identify(app, TARO);
   assert.deepEqual([await again(member), await again(member)], [1, 1]);
   await changeEmail(app, member, "new@example.jp");
-  assert.equal(await again(member), 1);
-  t.mock.timers.tick(2 * HOUR);
   assert.equal(await again(member), 0);
-  t.mock.timers.tick(22 * HOUR);
+  t.mock.timers.tick(2 * 60 * MINUTE);
+  assert.equal(await again(member), 0, "登録なしの分だけが、24 時間たった");
+  t.mock.timers.tick(22 * 60 * MINUTE);
   assert.equal(await again(member), 1);
 });
 
-test("会員の ID で数えた記録（前の版が付けたもの）も、同じ 3 回に足す", async (t) => {
+test("前の版が、登録なしの分をアドレスで、会員の分を会員の ID で、別々に数えた記録も、合わせて 3 回までにする", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
-  app.db
-    .prepare('INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt") VALUES (?, 2, ?, ?)')
-    .run(`opened:${id}:u1`, Date.now(), Date.now());
-  const again = async () => {
-    const entered = await enter(tab, entryOf(id, { general: 2 }));
-    return openedMails(app, () => cancelOwn(tab, entered));
-  };
+  const counted = app.db.prepare(
+    'INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt") VALUES (?, 1, ?, ?)',
+  );
+  const [guest, member] = [Date.now() - 2 * MINUTE, Date.now() - MINUTE];
+  counted.run(`opened:${id}:${await sha256(TARO)}`, guest, guest);
+  counted.run(`opened:${id}:u1`, member, member);
   const first = await enter(tab, entryOf(id, { general: 2 }));
   await joined(app, id, HANAKO, { general: 1 });
-  assert.deepEqual([await openedMails(app, () => cancelOwn(tab, first)), await again()], [1, 0]);
+  assert.equal(await openedMails(app, () => cancelOwn(tab, first)), 1);
+  const second = await enter(tab, entryOf(id, { general: 2 }));
+  assert.equal(await openedMails(app, () => cancelOwn(tab, second)), 0);
 });
 
 test("だれも待っていないときに取り消し、書き込む直前に、ほかの人が待ち始めても、空きを知らせるのは 1 日 3 回まで", async (t) => {

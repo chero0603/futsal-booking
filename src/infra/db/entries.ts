@@ -18,7 +18,7 @@ import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } 
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
-import { alignChecks, takeIfChanged, type ThrottleCheck } from "./throttle.ts";
+import { mergeChecks, takeIfChanged, type ThrottleCheck } from "./throttle.ts";
 
 type NewEntry = {
   /** 申し込むイベントと、確かめたときの日時とコート */
@@ -161,15 +161,17 @@ export const entryStore = (db: D1Database) => ({
     mail: Mail | null,
     opened: (Notice & { checks?: ThrottleCheck[] }) | null,
     now = new Date(),
-  ) =>
-    changes(
+  ) => {
+    // 取り消せなくても、記録がそろうだけで、回数は増えない
+    if (opened?.checks) await mergeChecks(db, opened.checks, now).run();
+    return changes(
       await db.batch([
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
         ...(opened?.checks ? [takeIfChanged(db, opened.checks, now, HAS_WAITS, [tenantId, before.eventId])] : []),
         ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
-        ...(opened?.checks ? [alignChecks(db, opened.checks, now)] : []),
       ]),
-    ),
+    );
+  },
 });
