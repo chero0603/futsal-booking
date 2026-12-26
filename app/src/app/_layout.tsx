@@ -31,12 +31,14 @@ export default function Layout() {
   return (
     <>
       <StatusBar barStyle="dark-content" />
-      {/* 裏のタブも画面につないでおく。外すと、Android では、裏で開き終わった画面の知らせ（web.tsx の receive）が、開き直すまで届かない */}
+      {/* 裏のタブも画面につないでおく。外すと、Android では、裏で開き終わった画面の知らせ（web.tsx の receive）が、開き直すまで届かない。
+          はじめに書いたタブ（参加する）は、Android の「戻る」で、ほかのタブから戻る先になる（expo-router の決まり） */}
       <Tabs
         detachInactiveScreens={false}
         screenOptions={{ headerShown: false, tabBarActiveTintColor: "#111", tabBarInactiveTintColor: "#767676" }}
       >
-        <Tabs.Screen name="index" options={tab("さがす", require("../../assets/search.png"))} />
+        <Tabs.Screen name="index" options={tab("参加する", require("../../assets/join.png"))} />
+        <Tabs.Screen name="court" options={tab("コート", require("../../assets/court.png"))} />
         <Tabs.Screen name="reservations" options={tab("予約", require("../../assets/reservations.png"))} />
         <Tabs.Screen name="mypage" options={tab("マイページ", require("../../assets/mypage.png"))} />
       </Tabs>

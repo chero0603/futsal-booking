@@ -23,7 +23,7 @@ const loggedOut = (at: number) => ({ at, isLeaving: true });
 
 test("送った後、次の画面が出る前にほかのタブへ移っても、終わったときに、移った先のタブを読み直す。残りは、次に開いたときに読み直す", () => {
   const [search, reservations, mypage] = [openTab(), openTab(), openTab()];
-  // 「さがす」で送り、「予約」に移った。まだ終わっていない
+  // 「参加する」で送り、「予約」に移った。まだ終わっていない
   assert.equal(shouldRefresh(reservations.tab, opened), false);
   changed(search.tab, booked(5));
   assert.deepEqual([search.heard, reservations.heard], [[], [5]]);
