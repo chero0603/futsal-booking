@@ -6,7 +6,7 @@ import { type App, startApp } from "./app.ts";
 import { addMember, addOther, rows, screen, signedIn, signIn, type Tab, TARO } from "./flows.ts";
 import { book, names, opened, plain, TOP } from "./ledger.ts";
 import { tenantRoutes } from "./routes.ts";
-import { choose, HERE, mainOf, open } from "./search.ts";
+import { choose, HERE, mainOf, open, waysOf } from "./search.ts";
 
 const PATH = "/mypage/area";
 const NOTE = "近くの施設を先に出すためだけに使います。施設やほかの会員には見せません。マイページで、いつでも消せます。";
@@ -182,6 +182,24 @@ test("いまの場所は、選んだ場所・お住まいの地域・接続元�
     assert.doesNotMatch((await other.get("/")).text, /お住まい/);
     assert.deepEqual(screen(await other.get("/?done=home-area")).notices, []);
   }
+});
+
+test("お住まいの地域を登録した会員には、場所の選び方に、その地域も出る。押すと、その近くになる", async (t) => {
+  const { app, tab } = await searching(t, "13108");
+  const shortcuts = async (who: Tab) => waysOf(await mainOf(who, "/place")).slice(0, -2);
+  const HOME = "home 13108 江東区 お住まいの地域";
+  assert.deepEqual(await shortcuts(tab), [HOME]);
+  await choose(tab, { area: "12203" });
+  assert.deepEqual(await shortcuts(tab), [HOME], "いまの場所は、前にさがした場所にしない");
+  await choose(tab, { area: "13" });
+  assert.deepEqual(await shortcuts(tab), [HOME, "past 12203 市川市 前にさがした場所"]);
+  await choose(tab, { area: "13108" });
+  assert.equal(await now(tab), "江東区の近くです。前に選んだ場所です。");
+  await choose(tab, { area: "13" });
+  assert.deepEqual(await shortcuts(tab), [HOME], "同じ地域を、2 回は出さない");
+  await tab.post(`${PATH}/delete`);
+  assert.deepEqual(await shortcuts(tab), ["past 13108 江東区 前にさがした場所"]);
+  assert.deepEqual(await shortcuts(app.browser()), [], "ほかの人には出ない");
 });
 
 test("お住まいの地域を登録すると、前に選んだ場所を忘れて、その地域の近くから始まる。消しても、選んだ場所は変わらない", async (t) => {

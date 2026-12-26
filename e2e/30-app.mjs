@@ -290,18 +290,15 @@ await step(
   },
 );
 
-await step(
-  "「いまいる場所にする」を押すと、送ったと知らせる（コートのタブも、選んだ場所で開き直すように）",
-  async () => {
-    await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
-    await guest.context().grantPermissions(["geolocation"]);
-    await guest.goto(`${B}/place`);
-    told.length = 0;
-    await press(guest, "いまいる場所にする");
-    await guest.waitForURL(`${B}/`);
-    assert.equal(isSent(), true);
-  },
-);
+await step("「いまいる場所」を押すと、送ったと知らせる（コートのタブも、選んだ場所で開き直すように）", async () => {
+  await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
+  await guest.context().grantPermissions(["geolocation"]);
+  await guest.goto(`${B}/place`);
+  told.length = 0;
+  await guest.getByRole("button", { name: "いまいる場所" }).click();
+  await guest.waitForURL(`${B}/`);
+  assert.equal(isSent(), true);
+});
 
 await step(
   "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",

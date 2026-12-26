@@ -35,12 +35,15 @@ async function seen(tab: Tab) {
   ];
 }
 
-test("場所を選ぶ画面に、「いまいる場所にする」ボタンがある。スクリプトが動くまでは、出さない", async (t) => {
+test("場所を選ぶ画面のいちばん上に、「いまいる場所」のボタンがある。スクリプトが動くまでは、出さない", async (t) => {
   const { text } = await opened(t).browser().get("/place");
-  assert.match(
-    text,
-    /<form method="post" action="\/place">\s*<input type="hidden" id="here" name="here">\s*<div class="locate" data-locate="here" data-otherwise="[^"]+" data-send hidden>\s*<button type="button" class="btn btn-line">いまいる場所にする<\/button>/,
-  );
+  const [, attrs, body = ""] =
+    /<form method="post" action="\/place">\s*<input type="hidden" id="here" name="here">\s*<div class="locate" ([^>]*)>(.*?)<\/div>\s*<ul class="ways">/s.exec(
+      text,
+    ) ?? [];
+  assert.equal(attrs, 'data-locate="here" data-otherwise="下の、ほかの選び方から選んでください。" data-send hidden');
+  assert.match(body, /<button type="button" class="way"><svg /);
+  assert.equal(plain(body), "いまいる場所 約 1km の粗さで使い、30 分で消えます");
 });
 
 test("現在地を受け取ると、近い順に、距離と一緒に出す。登録していない施設は、市区町村の中心から測る", async (t) => {

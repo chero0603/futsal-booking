@@ -2,11 +2,12 @@
 // availability-db.test.ts・event-search-db.test.ts など）
 import assert from "node:assert/strict";
 import { timeOf } from "../src/domain/jst.ts";
+import { icon } from "../src/http/views/icons.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, fill, span, STAFF } from "./booking.ts";
 import { addTenant, type Tab } from "./flows.ts";
-import { FRIDAY } from "./ledger.ts";
+import { FRIDAY, plain } from "./ledger.ts";
 
 /** 江東区のあたりの現在地（ブラウザが、約 1km の粗さに丸めたもの） */
 export const HERE = "35.67, 139.80";
@@ -22,6 +23,24 @@ export async function mainOf(tab: Tab, url: string) {
   assert.equal(status, 200, url);
   return (text.split("<main")[1] ?? "").replaceAll("&amp;", "&");
 }
+
+/** アイコンの線から、名前を引く（見た目が決まっているので、線で見分ける） */
+const ICONS = await Promise.all(
+  (["home", "past", "search", "list", "pin", "court"] as const).map(async (name) => ({
+    name,
+    svg: `${await icon(name)}`,
+  })),
+);
+/** 場所の選び方と候補（アイコン・送る値か行き先・名前・小さな文） */
+export const waysOf = (html: string) =>
+  [
+    ...html.matchAll(
+      /<li><(?:button type="submit" class="way" name="area" value|a class="way" href)="([^"]*)">(.*?)<\/li>/gs,
+    ),
+  ].map(([, to, body = ""]) => {
+    const name = ICONS.find(({ svg }) => body.startsWith(svg))?.name;
+    return `${name} ${to} ${plain(body)}`;
+  });
 
 /** 公開している施設を足す。id は、施設のページのアドレスにも使う */
 export function open(app: App, id: string, name: string, city: string, access = "") {

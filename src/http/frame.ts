@@ -22,8 +22,8 @@ const LOGIN: MenuItem = { href: "/login", label: "ログイン", icon: "me" };
 function menuPath(c: C) {
   const { path } = c.req;
   if (path === "/days") return JOIN.href;
-  if (path === "/place") return c.req.query("from") === "court" ? COURT.href : JOIN.href;
   const [, top, , page] = path.split("/");
+  if (top === "place") return c.req.query("from") === "court" ? COURT.href : JOIN.href;
   if (top !== "f") return path;
   return page === "events" ? JOIN.href : COURT.href;
 }

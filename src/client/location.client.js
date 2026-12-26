@@ -6,13 +6,15 @@ for (const box of document.querySelectorAll("[data-locate]")) {
   const field = document.getElementById(box.dataset.locate);
   const button = box.querySelector("button");
   const alert = box.querySelector("[role=alert]");
-  const label = button.textContent;
+  // アイコンのあるボタンでは、名前の所だけを書き換える
+  const name = button.querySelector("b") ?? button;
+  const label = name.textContent;
   const send = "send" in box.dataset;
   const digits = send ? 2 : 5;
   /** ボタンを元に戻す。reason があれば、続けてできることと一緒に出す */
   const end = (reason) => {
     button.disabled = false;
-    button.textContent = label;
+    name.textContent = label;
     alert.textContent = reason ? reason + box.dataset.otherwise : "";
     alert.hidden = !reason;
   };
@@ -21,7 +23,7 @@ for (const box of document.querySelectorAll("[data-locate]")) {
     if (!navigator.geolocation) return end("この端末では、現在地を使えません。");
     alert.hidden = true;
     button.disabled = true;
-    button.textContent = "調べています…";
+    name.textContent = "調べています…";
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         field.value = `${coords.latitude.toFixed(digits)}, ${coords.longitude.toFixed(digits)}`;

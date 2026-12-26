@@ -60,8 +60,8 @@ const day = (page, date) => page.locator(`.day-picks a[href="/?date=${date}"]`);
 /** 江東区を選んで、ホームを開く */
 async function openHome(options) {
   const page = await openPage(browser, options);
-  await page.goto(`${B}/place?q=${encodeURIComponent("江東区")}`);
-  await pressPlace(page, "東京都江東区");
+  await page.goto(`${B}/place/name?q=${encodeURIComponent("江東区")}`);
+  await pressPlace(page, "江東区");
   await page.waitForURL(`${B}/`);
   return page;
 }
