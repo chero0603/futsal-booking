@@ -57,6 +57,8 @@ test("もともと 2 つまでしか無い昼か夜は、1 つも減っていな
   assert.equal(parts({ ...short, uses: [use("A", h(21), h(22))] }), "open few", "17 時から");
   assert.equal(parts({ ...short, uses: [use("A", h(10), h(12))] }), "open open", "夜は減っていない");
   assert.equal(parts({ ...short, uses: [use("A", h(20), h(22))] }), "open none");
+  const dayAhead = { ...RULES, step: 60, minMinutes: 240, closeHours: 24 } as const;
+  assert.equal(parts({ ...short, rules: dayAhead }), "open open", "受付が 24 時間前までの施設でも、前もって見れば同じ");
   // 今日は、受付を過ぎた時刻の分も、減ったものとして数える（16:40 の 1 時間前まで受けるので、18 時からだけ）
   assert.equal(parts({ ...short, date: TODAY, now: at(TODAY, h(16, 40)) }), "none few");
 });
