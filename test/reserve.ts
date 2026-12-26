@@ -57,15 +57,15 @@ export const mainOf = (html: string) => /<main[^>]*>(.*?)<\/main>/s.exec(html)?.
 /** 「カレンダーに追加」で選べるもの */
 export const menu = (html: string) =>
   names(/<details class="calendar".*?<\/details>/s.exec(html)?.[0] ?? "", /<a href="([^"]*)"/g);
-/** 予約の内容の、見出しと値 */
+/** 予約とイベントの内容の、見出し（アイコンで出すものは、読み上げる文）と値 */
 export const facts = (html: string) =>
   [...html.matchAll(/<dt>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)].map(
-    ([, label, value = ""]) => `${label}: ${plain(value)}`,
+    ([, label = "", value = ""]) => `${plain(label)}: ${plain(value)}`,
   );
 /** スケジュール表の、ふさがっているマスの文 */
 export const taken = async (tab: Tab) => cells((await tab.get("/f/umi")).text).filter((cell) => !cell.includes("○"));
 
-// ---------- 選ぶ所（表の上の窓と、イベントのページ） ----------
+// ---------- 枠を選ぶ所（表の上の窓） ----------
 
 /** 選択肢の組。選んであるものには ＊、選べないものには × を付ける */
 export const picks = (html: string) =>

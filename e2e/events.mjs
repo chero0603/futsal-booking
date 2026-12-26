@@ -1,5 +1,6 @@
-// イベントの e2e の部品（イベントと、その申し込みを、画面を通さずに足し、入った申し込みを読む）
+// イベントの e2e の部品（イベントと、その申し込みを、画面を通さずに足し、入った申し込みと、お客さんのイベントのページを読む）
 import { randomUUID } from "node:crypto";
+import { textOf } from "./facility.mjs";
 import { db, one, q } from "./harness.mjs";
 
 const now = new Date().toISOString();
@@ -67,6 +68,12 @@ export const entriesOf = (eventId) =>
      WHERE n."eventId" = ? ORDER BY n.rowid`,
     eventId,
   );
+/** お客さんのイベントのページの、アイコンつきの行のうち、label（読み上げる見出し）のものの文 */
+export async function factOf(page, label) {
+  const rows = await page.locator(".facts > div").all();
+  const texts = await Promise.all(rows.map(textOf));
+  return texts.find((text) => text.startsWith(`${label} `))?.slice(label.length + 1);
+}
 /** 画面に出る受付番号 */
 export const codeText = ({ code }) => `${code.slice(0, 4)} ${code.slice(4)}`;
 export const statusOf = ({ id }) => {

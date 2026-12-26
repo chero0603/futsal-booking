@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import appScript from "../client/app.client.js";
 import confirmedScript from "../client/confirmed.client.js";
+import entryScript from "../client/entry.client.js";
 import fieldRulesScript from "../client/field-rules.client.js";
 import formScript from "../client/form.client.js";
 import iconRulesScript from "../client/icon-rules.client.js";
@@ -24,6 +25,7 @@ for (const [path, type, source] of [
   ["/assets/app.js", JS, appScript],
   ["/assets/confirmed.js", JS, confirmedScript],
   ["/assets/resend.js", JS, resendScript],
+  ["/assets/entry.js", JS, entryScript],
   ["/assets/form.js", JS, formScript],
   ["/assets/field-rules.js", JS, fieldRulesScript],
   ["/assets/icon.js", JS, iconScript],

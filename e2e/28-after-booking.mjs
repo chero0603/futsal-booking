@@ -1,10 +1,12 @@
-// e2e の項目: 予約した後にすることのうち、ブラウザでしか分からないもの（端末の共有とコピー、JavaScript を切ったとき、スマホの幅）と、
+// e2e の項目: 予約した後にすることのうち、ブラウザでしか分からないもの（端末の共有とコピー、JavaScript を切ったとき、スマホの幅と、
+// アイコンのボタンの並び）と、
 // 共有のリンクの合い言葉がサーバーのログに残らないこと。scripts/e2e.mjs が順に読む。画面の中身は test/share-screens.test.ts・
 // entry-share-screens.test.ts・again-screens.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { addDays, dateOf } from "../src/domain/jst.ts";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
+import { addEvent } from "./events.mjs";
 import { addFacility, fits, fullDate, heading, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, log, one } from "./harness.mjs";
 import { Client, plantSignUp, step, UA } from "./helpers.mjs";
@@ -124,6 +126,44 @@ await step(
     await phone.goto(`${B}/f/minamo`);
     await phone.locator(".again").getByRole("link", { name: "予約へ" }).waitFor();
     await fits(phone);
+  },
+);
+
+await step(
+  "イベントに申し込んだ後は、カレンダー・地図・友だちに教えるのボタンと、「当日すること」が、アイコンと文字で 1 行ずつに並ぶ",
+  async () => {
+    const id = addEvent("minamo", "after", [timeOf(day, 600), timeOf(day, 720)], {
+      title: "エンジョイ個サル",
+      courts: ["A"],
+      prices: { general: { visitor: 1500, member: 1500 } },
+    });
+    await phone.goto(`${B}/f/minamo/events/${id}/entry?n-general=1`);
+    await press(phone, "申し込む");
+    await heading(phone, "申し込みました");
+    /** 並んだものの文と、上の端の位置（同じ行なら 1 つ）。どれにも、見えるアイコンが付く */
+    const row = async (selector) => {
+      const items = phone.locator(selector);
+      const boxes = await Promise.all((await items.all()).map((item) => item.boundingBox()));
+      for (const item of await items.all()) assert.ok(await item.locator(".sign").isVisible());
+      const texts = await Promise.all((await items.all()).map(textOf));
+      return [texts, new Set(boxes.map(({ y }) => Math.round(y))).size, boxes.every(({ height }) => height >= 48)];
+    };
+    for (const width of [320, 360, 1240]) {
+      await phone.setViewportSize({ width, height: 780 });
+      assert.deepEqual(await row(".tile"), [["カレンダー", "地図", "友だちに教える"], width === 320 ? 2 : 1, true]);
+      assert.deepEqual((await row(".todo li")).slice(0, 2), [["1. 施設に行く", "2. 受付", "3. お金を払う"], 1]);
+      await fits(phone);
+    }
+    await phone.setViewportSize(PHONE.viewport);
+    await menuOf(phone).tap();
+    await phone.getByRole("link", { name: "Google カレンダー" }).waitFor();
+    assert.match(
+      await phone.getByRole("link", { name: "地図", exact: true }).getAttribute("href"),
+      /^https:\/\/www\.google\.com\/maps\//,
+    );
+    await phone.getByRole("link", { name: "友だちに教える" }).tap();
+    await heading(phone, "友だちに教える");
+    assert.equal(await phone.locator(".share-link").innerText(), `${B}/f/minamo/events/${id}`);
   },
 );
 

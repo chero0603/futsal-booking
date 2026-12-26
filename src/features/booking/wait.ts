@@ -1,40 +1,34 @@
-// 満員のイベントで、キャンセル待ちに登録する（docs/booking.md「キャンセル待ち」）。選んだ人数（features/facility）の、名前と電話番号を
-// 聞いて登録する。空きが出てから申し込む所は entry.ts、待っているものを見て、やめる所は features/reservations
+// 満員のイベントで、キャンセル待ちに登録する（docs/booking.md「キャンセル待ち」）。1 つの画面で、人数を選び、名前と電話番号を確かめて
+// 登録する。空きが出てから申し込む所は entry.ts、待っているものを見て、やめる所は features/reservations
 import { Hono } from "hono";
-import { checkWait, countsText } from "../../domain/entry.ts";
+import { checkWait, countsText, forWaiting } from "../../domain/entry.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { eventEntryPath, WAIT_NOTE, waitPath } from "../../http/entry.ts";
+import { waitPath } from "../../http/entry.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { WAITING } from "../../http/session.ts";
-import { type Applicant, contactForm, type Filled, formOf, lastContact, statusOf } from "./confirm.ts";
-import { entered, findEvent, onEvent, type Opened, pickAgain } from "./event.ts";
+import { type Applicant, contactForm, type Filled, lastContact, statusOf } from "./confirm.ts";
+import { askOf, entered, findEvent, onEvent, type Opened, toEvent, totalPeople } from "./event.ts";
 import { waitBody } from "./views.ts";
 
 export const wait = new Hono<AppEnv>();
 
 const PATH = "/f/:slug/events/:eventId/wait";
 
-/** 待てないときに、人数を選ぶ所で出す知らせ。選べない人数なら、そのわけは、選ぶ所がいつも出している */
-const REFUSED = { open: "opened", canceled: "closed", closed: "closed", short: undefined } as const;
-/** 待てなければ、人数を選ぶ所に戻す（申し込み済みなら、そこで、そう知らせる）。待てれば null */
+/** 待てないわけと、イベントのページで出す知らせ */
+const REFUSED = { open: "opened", canceled: "closed", closed: "closed" } as const;
+/** 待てなければ、イベントのページに戻す（申し込み済みなら、そこで、そう知らせる）。人数は、同じ画面で選び直せるので、null */
 async function refused(c: C, o: Opened, who: Applicant) {
-  if (await entered(c, o, who)) return pickAgain(c, o);
+  if (await entered(c, o, who)) return toEvent(c, o);
   const check = checkWait(o.event, o.counts, new Date());
-  return check === "ok" ? null : pickAgain(c, o, REFUSED[check]);
+  return check === "ok" || check === "short" ? null : toEvent(c, o, REFUSED[check]);
 }
 
-function waitPage(c: C, { facility, event, counts }: Opened, who: Applicant, filled: Filled) {
-  const page = {
-    path: waitPath(facility, event, counts),
-    period: event,
-    what: [event.name],
-    back: eventEntryPath(facility, event, counts),
-  };
-  const people = countsText(event, facility.kinds, counts);
-  const body = waitBody({ ...formOf(facility, who, page, filled), people, note: WAIT_NOTE });
-  return render(c, "キャンセル待ち", body, { form: true, status: statusOf(filled) });
+function waitPage(c: C, o: Opened, who: Applicant, filled: Filled) {
+  const ask = askOf(o, who, { event: forWaiting(o.event), pathOf: waitPath, showPrice: false }, filled);
+  const body = waitBody({ ...ask, total: totalPeople(o) });
+  return render(c, "キャンセル待ち", body, { form: true, entry: true, status: statusOf(c) });
 }
 
 wait.get(
@@ -54,7 +48,8 @@ wait.post(
     const v = checkValues(contactForm, { ...sent, ...who.member });
     const back = await refused(c, o, who);
     if (back) return back;
-    if (!v.ok) return waitPage(c, o, who, { values: sent, errors: v.errors });
+    const isShort = checkWait(event, counts, new Date()) === "short";
+    if (!v.ok || o.isGone || isShort) return waitPage(c, o, who, { values: sent, errors: v.ok ? [] : v.errors });
     const { userId, email } = who;
     const added = await c.var.store.waits.add(
       facility.tenantId,
@@ -64,6 +59,6 @@ wait.post(
     if (added) return c.redirect(WAITING);
     // 確かめた後に、空きが出たか、中止になったか、自分の別の端末が先に申し込んだ
     const latest = { ...o, event: (await findEvent(c, facility)) ?? event };
-    return (await refused(c, latest, who)) ?? pickAgain(c, o);
+    return (await refused(c, latest, who)) ?? toEvent(c, o);
   }),
 );

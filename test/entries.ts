@@ -6,7 +6,7 @@ import type { App } from "./app.ts";
 import { event, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
 import { addMember, signIn, type Tab } from "./flows.ts";
-import { plain } from "./ledger.ts";
+import { names, plain } from "./ledger.ts";
 import { termsOf, umi } from "./reserve.ts";
 
 export const PRICES = { general: { visitor: 1500, member: 1300 }, student: { visitor: 1000, member: 700 } };
@@ -34,12 +34,12 @@ const confirmOf =
   (name: string) =>
   (id: string, counts: Counts = { general: 1 }) =>
     `${page(id)}/${name}?${new URLSearchParams(Object.entries(counts).map(([kind, count]) => [`n-${kind}`, String(count)]))}`;
-/** 人数を選んで、確かめる画面の URL */
+/** counts の人数で、申し込む画面の URL */
 export const entryOf = confirmOf("entry");
-/** 人数を選んで、キャンセル待ちに登録する画面の URL */
+/** counts の人数で、キャンセル待ちに登録する画面の URL */
 export const waitOf = confirmOf("wait");
 export const NAMES = { name: "山田 太郎", phone: "090-1111-2222" };
-/** 確かめる画面を開いて、そのまま確定し、完了の画面のパスを返す */
+/** 申し込む画面を開いて、そのまま申し込み、申し込んだ後の画面のパスを返す */
 export async function enter(tab: Tab, url: string, over: Record<string, string> = {}) {
   const terms = termsOf((await tab.get(url)).text);
   const { location } = await tab.post(url, { ...NAMES, terms, ...over });
@@ -49,6 +49,23 @@ export async function enter(tab: Tab, url: string, over: Record<string, string> 
 /** table（申し込みか、キャンセル待ち）への書き込みの直前に、run を 1 回だけ割り込ませる */
 export const beforeWrite = (app: App, table: "eventEntry" | "eventWait", run: () => Promise<unknown>) =>
   beforeBatch(app, `INTO "${table}"`, run);
-/** 選ぶ所か、イベントのページの、申し込む欄の文 */
-export const offerOf = (html: string) =>
-  plain(/<section class="slot"[^>]*>(.*?)<\/section>/s.exec(html)?.[1] ?? assert.fail("申し込む欄が無い"));
+/** 画面の下にいつも見える帯（進むボタンか、進めないわけ）の文 */
+export const barOf = (html: string) =>
+  plain(/<div class="bar">(.*)<\/main>/s.exec(html)?.[1] ?? assert.fail("下の帯が無い"));
+
+// ---------- 人数の「−」「＋」（申し込む画面と、待つ画面） ----------
+
+/** 料金の種類ごとの、いまの人数と、「−」「＋」の読み上げ。押せないものには × を付ける */
+export const people = (html: string) =>
+  [...html.matchAll(/<dd><div>((?:(?!<\/div>).)*)<\/div><div class="steps">(.*?)<\/div>/g)].map(
+    ([, count = "", steps = ""]) => [
+      names(count, /<strong>(.*?)<\/strong>/g).join(),
+      ...[...steps.matchAll(/<(a|span) [^>]*aria-label="([^"]*)"/g)].map(
+        ([, tag, label = ""]) => (tag === "a" ? "" : "×") + label,
+      ),
+    ],
+  );
+/** 読み上げが label の「−」「＋」を押した先 */
+export const stepTo = (html: string, label: string) =>
+  new RegExp(`<a [^>]*href="([^"]*)" aria-label="${label}"`).exec(html)?.[1]?.replaceAll("&amp;", "&") ??
+  assert.fail(`${label} を押せない`);

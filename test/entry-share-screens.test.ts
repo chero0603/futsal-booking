@@ -1,5 +1,5 @@
-// イベントに申し込んだ後の「カレンダーに追加」と「友だちに教える」（src/features/share・src/http/own-booking.ts）と、友だちが開く
-// イベントのページの場所（src/features/facility）。コートの予約の分は test/share-screens.test.ts。決まりは docs/booking.md
+// イベントに申し込んだ後の画面（src/features/booking の「当日すること」と、カレンダー・地図・友だちに教える）と、「友だちに教える」の画面
+// （src/features/share）、友だちが開くイベントのページ（src/features/facility）。コートの予約の分は test/share-screens.test.ts。決まりは docs/booking.md
 // 「カレンダーと共有」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
@@ -8,6 +8,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import { type App, ORIGIN } from "./app.ts";
 import { event, log, STAFF } from "./booking.ts";
+import { barOf } from "./entries.ts";
 import { seen } from "./events.ts";
 import { addMember, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
@@ -53,16 +54,45 @@ async function entered(t: TestContext, over: Parameters<typeof event>[0] = {}) {
     page: `/f/umi/events/${eventId}`,
   };
 }
-/** 完了の画面と、予約の一覧の、「友だちに教える」のボタン */
+/** 申し込んだ後の画面と、予約の一覧の、「友だちに教える」のボタン（絵は除く） */
 const buttons = async (tab: Tab, id: string) => {
   const found = [];
   for (const url of [`/f/umi/booked/${id}`, "/reservations", "/reservations?view=past"]) {
     const { status, text } = await tab.get(url);
-    if (status === 200) found.push(...names(text, /(<a class="btn[^>]*\/share"[^>]*>.*?<\/a>)/g));
+    if (status === 200)
+      found.push(
+        ...names(text, /(<a class="btn[^>]*\/share"[^>]*>.*?<\/a>)/g).map((link) => link.replace(/<svg.*?<\/svg>/, "")),
+      );
   }
   return found;
 };
 const cancel = ({ db }: App) => db.exec(`UPDATE "eventEntry" SET "status" = 'canceled', "cancelFee" = 0`);
+
+test("申し込んだ後の画面に、カレンダー・地図・友だちに教えると、「当日すること」が、アイコンと文字で順に出る", async (t) => {
+  const { app, tab, id, share } = await entered(t);
+  const { text } = await tab.get(`/f/umi/booked/${id}`);
+  const [, tiles = ""] = /<div class="after tiles">(.*?)<\/div>/s.exec(text) ?? [];
+  const labels = [
+    ...tiles.matchAll(/<(summary|a) class="btn btn-plain tile"([^>]*)>(<svg class="sign".*?<\/svg>)(.*?)</g),
+  ];
+  assert.deepEqual(
+    labels.map(([, , , , label]) => label),
+    ["カレンダー", "地図", "友だちに教える"],
+  );
+  assert.equal(new Set(labels.map(([, , , svg]) => svg)).size, 3, "絵は、どれも違う");
+  assert.match(labels[0]?.[2] ?? "", /aria-label="カレンダーに追加"/);
+  assert.ok(labels[1]?.[2]?.includes(` href="${MAP}"`), "施設の地図");
+  assert.ok(labels[2]?.[2]?.includes(` href="${share}"`));
+  const [, steps = ""] = /<h2>当日すること<\/h2>\s*<ol class="todo">(.*?)<\/ol>/s.exec(text) ?? [];
+  assert.deepEqual(names(steps, /<li><svg class="sign".*?<\/svg>(.*?)<\/li>/g), [
+    "1. 施設に行く",
+    "2. 受付",
+    "3. お金を払う",
+  ]);
+  // 終わったイベントは、もう友だちに教えられない
+  app.db.exec(`UPDATE "event" SET "closeHours" = 72`);
+  assert.doesNotMatch((await tab.get(`/f/umi/booked/${id}`)).text, /友だちに教える/);
+});
 
 test("申し込みの完了の画面と一覧から、イベントをカレンダーに入れられる。人数・名前・連絡先・料金・受付番号は入らない", async (t) => {
   const { app, tab, id, file } = await entered(t);
@@ -107,7 +137,7 @@ test("申し込みの完了の画面と一覧から、イベントをカレン�
 test("「友だちに教える」を開くと、イベントのページのリンクが文字で出る。作るものも、止めるものも、記録も無い", async (t) => {
   const { app, tab, id, share, page } = await entered(t);
   assert.deepEqual(await buttons(tab, id), [
-    `<a class="btn" href="${share}">友だちに教える</a>`,
+    `<a class="btn btn-plain tile" href="${share}">友だちに教える</a>`,
     `<a class="btn btn-small" href="${share}" aria-label="友だちに教える" aria-describedby="b-${id}">共有</a>`,
   ]);
   const logs = rows(app, "auditLog").length;
@@ -133,9 +163,10 @@ test("友だちは、ログインしなくてもリンクを開けて、申し�
   const { app, page } = await entered(t);
   const { status, text } = await app.browser().get(page);
   assert.equal(status, 200);
-  assert.match(text, /<a class="btn" href="[^"]*\/entry\?n-general=1">この内容で進む<\/a>/);
-  assert.deepEqual(facts(text).slice(-2), ["場所: うみ 港町1-2-3 地図で見る", `行き方: ${ACCESS}`]);
-  assert.ok(text.includes(`<a href="${MAP}">地図で見る</a>`));
+  assert.match(text, /<a class="btn" href="[^"]*\/entry\?n-general=1">/);
+  assert.match(barOf(text), /^参加する /);
+  assert.equal(facts(text)[1], `場所: うみ 港町1-2-3 ${ACCESS} 地図`);
+  assert.ok(text.includes(` href="${MAP}"`));
   const [[code = ""] = []] = rows(app, "eventEntry", "code");
   const number = `${String(code).slice(0, 4)} ${String(code).slice(4)}`;
   for (const secret of ["山田", "太郎", "0901111", "090-1111", TARO, "2,800", String(code), number])
@@ -144,7 +175,7 @@ test("友だちは、ログインしなくてもリンクを開けて、申し�
   // 行き方も位置も決めていない施設
   app.db.exec(`UPDATE "facility" SET "access" = '', "lat" = NULL, "lng" = NULL`);
   const plainPage = (await app.browser().get(page)).text;
-  assert.doesNotMatch(plainPage, /行き方/);
+  assert.equal(facts(plainPage)[1], "場所: うみ 港町1-2-3 地図");
   assert.ok(plainPage.includes("query=%E6%B8%AF%E7%94%BA1-2-3"), "位置が無ければ、住所の地図");
 });
 

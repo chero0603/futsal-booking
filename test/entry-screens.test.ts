@@ -1,5 +1,5 @@
-// お客さんが、イベントに申し込む画面（人数を選ぶ所は src/features/facility/entry.ts、確かめて確定する所は
-// src/features/booking/entry.ts）。人数と料金の決まりは test/entry.test.ts・event-price.test.ts、DB は test/event-db.test.ts、
+// お客さんが、イベントに申し込む画面（src/features/booking/entry.ts。人数を選び、名前と金額を確かめて、申し込む）。イベントのページは
+// test/event-public-screens.test.ts、人数と料金の決まりは test/entry.test.ts・event-price.test.ts、DB は test/event-db.test.ts、
 // スタッフの名簿は test/roster-screens.test.ts、満員のときは test/wait-screens.test.ts。決まりは docs/booking.md「イベントの申し込み」
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,126 +8,103 @@ import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill, log, span } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
-import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page } from "./entries.ts";
+import { add, barOf, beforeWrite, enter, entryOf, NAMES, opened, type Over, page, people, stepTo } from "./entries.ts";
 import { addOther, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
 import { cells, FRIDAY, h, names, plain } from "./ledger.ts";
-import {
-  at,
-  book,
-  enter as enterCourt,
-  facts,
-  frames,
-  linkOf,
-  links,
-  picks,
-  slotOf,
-  termsOf,
-  total,
-} from "./reserve.ts";
+import { at, book, facts, links, mainOf, termsOf } from "./reserve.ts";
 
 const SAME = { general: { visitor: 1500, member: 1300 } };
 /** 中止の知らせ。中身は、ここでは見ない */
 const NOTICES = { entered: { subject: "", text: "" }, waiting: null };
 const entries = (app: App) => rows(app, "eventEntry", "counts", "people", "price", "status");
 
-test("表のイベントを押しても、イベントのページでも、同じように人数を選べて、料金といま取り消すときのキャンセル料が出る。ログインは要らない", async (t) => {
-  const { app, guest, id } = await opened(t);
+test("申し込む画面で、人数を「−」「＋」で選ぶ。はじめは 1 人。種類で金額が違えば、種類ごとに選び、合計と、いま取り消すときのキャンセル料が出る", async (t) => {
+  const { app, guest, tab, id } = await opened(t);
   fill(app.db, id, 5);
-  await enterCourt(app, 10, 12);
-  const [, slot = ""] = /<li class="event [^"]*"><a href="([^"]*)"/.exec((await guest.get("/f/umi")).text) ?? [];
-  const board = await guest.get(slot.replaceAll("&amp;", "&"));
-  assert.deepEqual(slotOf(board.text), ["エンジョイ個サル", "/f/umi?from=2026-12-23#d-2026-12-25"]);
-  assert.deepEqual(frames(board.text), ["2026-12-25 B s76 n8"], "表にも、選んだイベントだけが枠で出る");
-  assert.equal(names(board.text, /<div class="day" id="d-([\d-]+)">/g)[0], FRIDAY, "その日が、はじめに見える");
-  assert.match(board.text, /<li class="event [^"]*"><a href="[^"]*" aria-current="true">/);
-  assert.match(
-    offerOf(board.text),
-    /2026年12月25日（金） 19:00〜21:00 個人参加・Bコート あと 3 人で開催 （申し込み 5 \/ 15人） はじめての人も、どうぞ 締め切りと料金表を見る/,
+  // イベントのページの「参加する」は、1 人で開く
+  assert.deepEqual(links(await guest.get(page(id))), [`${entryOf(id)} 参加する`]);
+  const first = await tab.get(entryOf(id));
+  assert.deepEqual(people(first.text), [
+    ["一般 1人", "一般を0人にする", "一般を2人にする"],
+    ["学生 0人", "×これより減らせません", "学生を1人にする"],
+  ]);
+  assert.deepEqual(
+    facts(first.text).filter((fact) => fact.startsWith("人数")),
+    ["人数: 一般 1人 1人 1,500円", "人数: 学生 0人 1人 1,000円"],
   );
-  assert.ok(board.text.includes(`<a href="${page(id)}">締め切りと料金表を見る</a>`));
-  const own = await guest.get(page(id));
-  assert.deepEqual(frames(own.text), []);
+  assert.equal(barOf(first.text), "当日、施設で払う 1,500円 申し込む");
+  assert.match(plain(first.text), /いま取り消すと、キャンセル料が 750円（50%）かかります。/);
 
-  for (const { text } of [board, own]) {
-    assert.deepEqual(picks(text), [
-      ["一般 1人 1,500円", "0人", "＊1人", "2人", "3人", "4人", "5人"],
-      ["学生 1人 1,000円", "＊0人", "1人", "2人", "3人", "4人", "×5人"],
-    ]);
-    assert.equal(total(text), "合計 1人 1,500円");
-    assert.match(
-      offerOf(text),
-      /この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消すと、キャンセル料が 750円（50%）かかります。/,
-    );
-    // 選び直すと、もう一方の種類の人数を保ったまま、同じ画面が開き直す
-    const [, student = ""] = text.split('id="pick-n-student"');
-    const two = await guest.get(linkOf(student, "2人"));
-    assert.deepEqual(picks(two.text)[1], ["学生 1人 1,000円", "0人", "1人", "＊2人", "3人", "4人", "×5人"]);
-    assert.equal(total(two.text), "合計 3人 3,500円");
-    assert.equal(slotOf(text === board.text ? two.text : board.text)[0], "エンジョイ個サル", "窓のまま");
-    assert.ok(links(two).includes(`${entryOf(id, { general: 1, student: 2 })} この内容で進む`));
-    const none = await guest.get(linkOf(text, "0人"));
-    assert.match(offerOf(none.text), /合計 0人 0円 人数を選んでください。/);
-    assert.ok(!links(none).some((link) => link.includes("この内容で進む")));
-  }
-  // イベントのページでは、選んだ所から見せる
-  assert.match(linkOf(own.text, "2人"), /#entry$/);
-  assert.doesNotMatch(linkOf(board.text, "2人"), /#/);
-});
+  // スクリプトが、画面を開き直さずに人数を変える。CSP に足すのは、自分のサイトのスクリプトと通信だけ
+  assert.match(first.text, /<script src="\/assets\/entry\.js" defer><\/script>/);
+  assert.match(first.headers.get("content-security-policy") ?? "", /; script-src 'self'; connect-src 'self'$/);
 
-test("受ける期間より後の日のイベントも、表に並んでいれば、そのリンクから開ける", async (t) => {
-  const { app, guest, id } = await opened(t);
-  /** 開いた表の、先頭の日と、窓の見出し */
-  const opens = async (path: string) => {
-    const { text } = await guest.get(path);
-    return [names(text, /<div class="day" id="d-([\d-]+)">/g)[0], slotOf(text)[0]];
-  };
-  const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
-  const [found, lost] = ["エンジョイ個サル", "12月25日（金）"];
-  app.db.exec(`UPDATE "facility" SET "openDays" = 1`);
-  for (const [today, from, title] of [
-    ["2026-12-24", FRIDAY, found],
-    ["2026-12-23", "2026-12-24", found],
-    ["2026-12-18", "2026-12-19", found],
-    // 表の終わりの週にも並ばない日なら、今日からの表で、出ていないと知らせる
-    ["2026-12-17", "2026-12-17", lost],
-  ] as const) {
-    t.mock.timers.setTime(timeOf(today, h(9)).getTime());
-    assert.deepEqual(await opens(SLOT), [from, title], today);
-  }
-  assert.match(offerOf((await guest.get(SLOT)).text), /このイベントは、いまは表に出ていません。/);
+  // 選び直すと、もう一方の種類の人数を保ったまま、同じ画面が開き直す
+  const one = await tab.get(stepTo(first.text, "学生を1人にする"));
+  const two = await tab.get(stepTo(one.text, "学生を2人にする"));
+  assert.deepEqual(people(two.text)[1], ["学生 2人", "学生を1人にする", "学生を3人にする"]);
+  assert.equal(barOf(two.text), "当日、施設で払う 3,500円 申し込む");
+  assert.match(plain(two.text), /いま取り消すと、キャンセル料が 1,750円（50%）かかります。/);
+  assert.ok(two.text.includes(`action="${entryOf(id, { general: 1, student: 2 }).replace("&", "&amp;")}"`), "送り先");
+  // 種類を合わせて 5 人まで
+  const most = await tab.get(entryOf(id, { general: 1, student: 4 }));
+  assert.deepEqual(people(most.text), [
+    ["一般 1人", "一般を0人にする", "×これより増やせません"],
+    ["学生 4人", "学生を3人にする", "×これより増やせません"],
+  ]);
+  // 1 人もいなければ、申し込めない
+  const none = await tab.get(stepTo(first.text, "一般を0人にする"));
+  assert.equal(barOf(none.text), "当日、施設で払う 0円 人数を選んでください。");
+  assert.deepEqual(screen(none).actions, []);
 });
 
 test("料金の種類の注意書きは、その種類を選んだときだけ出る", async (t) => {
-  const { app, guest, id } = await opened(t);
+  const { app, tab, id } = await opened(t);
   app.db.exec(
     `UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].note', '学生証をお見せください。') WHERE "tenantId" = 't1'`,
   );
-  assert.doesNotMatch((await guest.get(page(id))).text, /学生証/);
-  assert.match(offerOf((await guest.get(`${page(id)}?n-student=2`)).text), /学生証をお見せください。 合計 2人 2,000円/);
+  assert.doesNotMatch((await tab.get(entryOf(id))).text, /学生証/);
+  assert.match((await tab.get(entryOf(id, { student: 2 }))).text, /学生証をお見せください。/);
 });
 
 test("どの種類も同じ料金なら、人数だけを選ぶ。大会は 1 チームずつなので、人数を選ばない。残りより多くは選べない", async (t) => {
-  const { app, guest, id } = await opened(t, { prices: SAME });
+  const { app, tab, id } = await opened(t, { prices: SAME });
   fill(app.db, id, 13);
-  const few = await guest.get(page(id));
-  assert.deepEqual(picks(few.text), [["人数 1人 1,500円", "＊1人", "2人", "×3人", "×4人", "×5人"]]);
-  const over = await guest.get(`${page(id)}?n-general=3`);
-  assert.match(offerOf(over.text), /合計 3人 4,500円 いま申し込めるのは、2人までです。人数を選び直してください。/);
+  const few = await tab.get(entryOf(id));
+  assert.deepEqual(people(few.text), [["1人", "×これより減らせません", "2人にする"]]);
+  assert.deepEqual(people((await tab.get(stepTo(few.text, "2人にする"))).text), [
+    ["2人", "1人にする", "×これより増やせません"],
+  ]);
+  // 開いた後に残りが減ったときや、多すぎる人数の URL では、申し込めないと知らせる。「−」を 1 回押せば、申し込める人数になる
+  for (const count of [3, 5, 9]) {
+    const over = await tab.get(entryOf(id, { general: count }));
+    assert.match(barOf(over.text), / いま申し込めるのは、2人までです。人数を選び直してください。$/);
+    assert.deepEqual([over.status, screen(over).actions], [200, []]);
+    assert.deepEqual(people(over.text), [[`${count}人`, "2人にする", "×これより増やせません"]]);
+  }
   // 形の違う値は、選んでいないのと同じ
-  for (const query of ["n-general=x", "n-general=-1", "n-general=1.5", "n-other=2"])
-    assert.equal(total((await guest.get(`${page(id)}?${query}`)).text), "合計 1人 1,500円", query);
+  for (const query of ["n-general=x", "n-general=-1", "n-general=1.5", "n-other=2", ""])
+    assert.deepEqual(people((await tab.get(`${page(id)}/entry?${query}`)).text)[0]?.[0], "1人", query);
 
   const cup: Over = { type: "tournament", name: "冬のカップ", capacity: 8, minimum: null, courtIds: ["A"] };
-  const single = await guest.get(
-    page(await add(app, { ...cup, prices: { general: { visitor: 24000, member: 24000 } } })),
+  const single = await tab.get(
+    entryOf(await add(app, { ...cup, prices: { general: { visitor: 24000, member: 24000 } } })),
   );
-  assert.deepEqual([picks(single.text), total(single.text)], [[], "合計 1チーム 24,000円"]);
-  const kinds = await guest.get(page(await add(app, { ...cup, times: [{ ...span(h(10), h(12)), detail: "" }] })));
-  assert.deepEqual(picks(kinds.text), [["料金の種類", "＊一般 1,500円", "学生 1,000円"]]);
-  assert.equal(total((await guest.get(linkOf(kinds.text, "学生 1,000円"))).text), "合計 1チーム 1,000円");
+  assert.deepEqual(people(single.text), []);
+  assert.ok(facts(single.text).includes("人数: 1チーム"));
+  assert.equal(barOf(single.text), "当日、施設で払う 24,000円 申し込む");
+  const other = await add(app, { ...cup, times: [{ ...span(h(10), h(12)), detail: "" }] });
+  const kinds = await tab.get(entryOf(other));
+  assert.ok(facts(kinds.text).includes("人数: 1チーム 一般 1,500円 学生 1,000円"));
+  const STUDENT = entryOf(other, { student: 1 });
+  assert.ok(kinds.text.includes(`<a href="${entryOf(other)}" aria-current="true">一般`));
+  assert.ok(kinds.text.includes(`<a href="${STUDENT}">学生`));
+  assert.equal(barOf((await tab.get(STUDENT)).text), "当日、施設で払う 1,000円 申し込む");
 });
 
-test("どの種類も同じ料金なら、選んだ後で種類が隠されても、同じ人数のまま申し込める。どれも隠されたら、選び直してもらう", async (t) => {
+/** 選んだ後で、施設がその種類を隠したときの知らせ */
+const GONE = "選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。選び直してください。";
+test("どの種類も同じ料金なら、選んだ後で種類が隠されても、同じ人数のまま申し込める。どれも隠されたら、まだ申し込めないと知らせる", async (t) => {
   const price = { visitor: 1500, member: 1300 };
   const { app, tab, id } = await opened(t, { prices: { general: price, student: price } });
   const setHidden = (kind: number, hidden: boolean) =>
@@ -136,9 +113,13 @@ test("どの種類も同じ料金なら、選んだ後で種類が隠されて�
   const terms = termsOf((await tab.get(url)).text);
   setHidden(0, true);
   setHidden(1, true);
-  assert.equal((await tab.post(url, { ...NAMES, terms })).location, `${page(id)}?n-general=2#entry`);
+  for (const { location } of [await tab.get(url), await tab.post(url, { ...NAMES, terms })]) {
+    assert.equal(location, page(id));
+    assert.equal(barOf((await tab.get(page(id))).text), "料金を準備しているので、まだ申し込めません。");
+  }
   setHidden(1, false);
-  assert.equal(total((await tab.get(`${page(id)}?n-general=2`)).text), "合計 2人 3,000円");
+  const shown = await tab.get(url);
+  assert.deepEqual([people(shown.text)[0]?.[0], screen(shown).notices], ["2人", []]);
   const { location } = await tab.post(url, { ...NAMES, terms });
   assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
   assert.deepEqual(entries(app), [['{"student":2}', 2, 3000, "booked"]]);
@@ -147,82 +128,50 @@ test("どの種類も同じ料金なら、選んだ後で種類が隠されて�
   assert.equal((await tab.post(url, { ...NAMES, terms })).location, location);
 });
 
-test("選んだ後で、施設がその種類を隠したら、窓でも、イベントのページでも、確かめる画面からでも、選び直すように知らせる", async (t) => {
+test("選んだ後で、施設がその種類を隠したら、申し込まずに、選び直すように知らせる。選び直すと、知らせは消える", async (t) => {
   const { app, guest, tab, id } = await opened(t);
-  const url = entryOf(id, { general: 1, student: 2 });
-  const terms = termsOf((await tab.get(url)).text);
+  const both = entryOf(id, { general: 2, student: 1 });
+  const terms = termsOf((await tab.get(entryOf(id))).text);
   app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
-  /** 人数を選ぶ所の、知らせと合計 */
-  const read = async (path: string) => {
-    const { text } = await guest.get(path);
-    const [, offer = ""] = /<section class="slot"[^>]*>(.*?)<\/section>/s.exec(text) ?? [];
-    return [names(offer, /<p class="alert error" role="alert">(.*?)<\/p>/g), total(text), text] as const;
-  };
-  const GONE = "選んでいた料金の種類では、申し込めなくなりました。まだ申し込んでいません。選び直してください。";
-  for (const path of [`/f/umi?event=${id}&date=${FRIDAY}`, `${page(id)}?`]) {
-    const [notice, sum, text] = await read(`${path}&n-general=2&n-student=1`);
-    assert.deepEqual([notice, sum], [[GONE], "合計 2人 3,000円"], path);
-    assert.deepEqual((await read(`${path}&n-student=2`)).slice(0, 2), [[GONE], "合計 1人 1,500円"], path);
-    // 選び直すと、知らせは消える。隠れた種類を選んでいなければ、はじめから知らせない
-    assert.deepEqual((await read(linkOf(text, "2人"))).slice(0, 2), [[], "合計 2人 3,000円"], path);
-    for (const query of ["n-general=1", "n-general=1&n-student=0", ""])
-      assert.deepEqual((await read(`${path}&${query}`)).slice(0, 2), [[], "合計 1人 1,500円"], path + query);
-  }
-  for (const { location } of [await tab.get(url), await tab.post(url, { ...NAMES, terms })])
-    assert.deepEqual((await read(location ?? "")).slice(0, 2), [[GONE], "合計 1人 1,500円"], location ?? "");
+  /** 知らせと、選んである人数 */
+  const read = ({ text }: Awaited<ReturnType<Tab["get"]>>) => [
+    names(text, /<p class="alert error" role="alert">(.*?)<\/p>/g),
+    people(text).map(([count]) => count),
+  ];
+  const shown = await tab.get(both);
+  assert.deepEqual([shown.status, ...read(shown)], [200, [GONE], ["一般 2人"]]);
+  assert.deepEqual(read(await tab.get(entryOf(id, { student: 2 }))), [[GONE], ["一般 1人"]]);
+  assert.deepEqual(read(await tab.get(stepTo(shown.text, "一般を3人にする"))), [[], ["一般 3人"]]);
+  // 隠れた種類を選んでいなければ、はじめから知らせない
+  for (const counts of [{ general: 1 }, { general: 1, student: 0 }])
+    assert.deepEqual(read(await tab.get(entryOf(id, counts))), [[], ["一般 1人"]]);
+  // 確かめている間に隠れたら、残った種類の料金が、見せたものと同じでも、確かめ直してもらう。入れた名前は残す
+  const sent = await tab.post(entryOf(id, { general: 1, student: 2 }), { ...NAMES, name: "山田 花子", terms });
+  assert.deepEqual([sent.status, ...read(sent)], [400, [GONE], ["一般 1人"]]);
+  assert.equal(screen(sent).values["name"], "山田 花子");
   assert.deepEqual(entries(app), []);
-});
-
-test("ほかの週に動いたイベントを、動く前の日付の URL で開くと、いまの日時と、そのページを知らせる。名前を出さないイベントのことは、知らせない", async (t) => {
-  const { app, guest, id } = await opened(t);
-  const events = eventStore(app.bindings.DB);
-  const before = (await events.find("t1", id)) ?? assert.fail();
-  const after = { ...before, ...span(h(18), h(20), "2027-01-08") };
-  assert.equal(await events.change("t1", before, after, log(), null), "changed");
-  const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
-  const moved = await guest.get(SLOT);
-  assert.match(
-    offerOf(moved.text),
-    /このイベントは、日時が 2027年1月8日（金） 18:00〜20:00 に変わりました。 このイベントのページを見る/,
-  );
-  assert.ok(moved.text.includes(`<a href="${page(id)}">このイベントのページを見る</a>`));
-  app.db.exec(`UPDATE "event" SET "showName" = 0`);
-  const hidden = offerOf((await guest.get(SLOT)).text);
-  assert.match(hidden, /このイベントは、いまは表に出ていません。/);
-  assert.doesNotMatch(hidden, /1月8日/);
+  // 本人を確かめる前に開いたときは、確かめた後に知らせる
+  assert.equal((await guest.get(both)).location, `/login?${new URLSearchParams({ next: both })}`);
 });
 
 test("締め切りの後・中止・料金の準備中のイベントには、申し込めないと知らせる", async (t) => {
   const { app, guest, id } = await opened(t);
-  const SLOT = `/f/umi?event=${id}&date=${FRIDAY}`;
-  /** 申し込む欄の文。どちらの画面にも、進むボタンは無い */
+  /** 下の帯の文。進むボタンは無い */
   const refused = async () => {
-    const both = [];
-    for (const url of [page(id), SLOT]) {
-      const shown = await guest.get(url);
-      assert.ok(!links(shown).some((link) => link.includes("この内容で進む")), url);
-      both.push(/<p role="alert">(.*?)<\/p>/.exec(shown.text)?.[1]);
-    }
-    return both;
+    const shown = await guest.get(page(id));
+    assert.deepEqual(links(shown), []);
+    return barOf(shown.text);
   };
   app.db.exec(`UPDATE "facility" SET "kinds" = replace("kinds", '"hidden":false', '"hidden":true')`);
-  const PREPARING = "料金を準備しているので、まだ申し込めません。";
-  assert.deepEqual(await refused(), [PREPARING, PREPARING]);
+  assert.equal(await refused(), "料金を準備しているので、まだ申し込めません。");
   app.db.exec(`UPDATE "facility" SET "kinds" = replace("kinds", '"hidden":true', '"hidden":false')`);
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
-  const CLOSED = "申し込みの受付は、終わりました。";
-  assert.deepEqual(await refused(), [CLOSED, CLOSED]);
+  assert.equal(await refused(), "申し込みの受付は、終わりました。");
   await eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES);
-  const CANCELED = "このイベントは、中止になりました。";
-  assert.deepEqual(await refused(), [CANCELED, CANCELED]);
-  app.db.exec(`UPDATE "event" SET "showName" = 0`);
-  assert.deepEqual(await refused(), [CANCELED, "このイベントは、いまは表に出ていません。"]);
-  // 形の違う値なら、何も選んでいない表を出す
-  for (const query of [`event=${id}`, `event=${id}&date=x`])
-    assert.doesNotMatch((await guest.get(`/f/umi?${query}`)).text, /class="slot"/, query);
+  assert.equal(await refused(), "このイベントは、中止になりました。");
 });
 
-test("本人を確かめ、名前と金額を確かめて確定すると、受付番号が出て、確認のメールが届き、予約の一覧に並ぶ", async (t) => {
+test("本人を確かめ、1 つの画面で日時・施設・人数・名前・合計・取り消しの決まりを確かめて申し込むと、受付番号が出て、確認のメールが届き、予約の一覧に並ぶ", async (t) => {
   const { app, guest, tab, id } = await opened(t);
   const url = entryOf(id, { general: 1, student: 2 });
   const login = `/login?${new URLSearchParams({ next: url })}`;
@@ -231,19 +180,22 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
   assert.equal((await tab.get(login)).location, url, "ログインした後");
 
   const confirm = await tab.get(url);
-  assert.deepEqual([screen(confirm).title, screen(confirm).heading], ["イベントの申し込み", "確かめて、確定する"]);
-  assert.match(plain(confirm.text), /2026年12月25日（金） 19:00〜21:00 うみ・エンジョイ個サル・Bコート /);
+  assert.deepEqual([screen(confirm).title, screen(confirm).heading], ["イベントの申し込み", "これで申し込みますか？"]);
   assert.deepEqual(screen(confirm).values, { name: "山田 太郎", phone: "09011112222" }, "チーム名は聞かない");
+  assert.match(confirm.text, /<h2>エンジョイ個サル<\/h2>/);
   assert.deepEqual(facts(confirm.text), [
-    "人数: 一般 1人・学生 2人",
-    "料金: 3,500円",
-    "支払い: 当日、施設で支払う",
-    "キャンセル料: 3日前から 50%",
-    "いま取り消すと: 1,750円（50%）",
+    "日時: 2026年12月25日（金） 19:00〜21:00",
+    "場所: うみ Bコート",
+    "人数: 一般 1人 1人 1,500円",
+    "人数: 学生 2人 1人 1,000円",
   ]);
-  assert.deepEqual(screen(confirm).actions, [`${url.replace("&", "&amp;")} 申し込みを確定する`]);
-  const BACK = `${page(id)}?n-general=1&n-student=2#entry`;
-  assert.deepEqual(links(confirm), [`${BACK} イベントに戻る`]);
+  assert.match(
+    plain(confirm.text),
+    /始まる時刻まで取り消せます。いま取り消すと、キャンセル料が 1,750円（50%）かかります。 キャンセル料：3日前から 50% /,
+  );
+  assert.equal(barOf(confirm.text), "当日、施設で払う 3,500円 申し込む");
+  assert.deepEqual(screen(confirm).actions, [`${url.replace("&", "&amp;")} 申し込む`]);
+  assert.match(confirm.text, new RegExp(`<a href="${page(id)}"><svg [^>]*>.*?</svg>イベントに戻る</a>`));
   assert.deepEqual(entries(app), [], "開いただけでは、申し込まない");
 
   const path = await enter(tab, url);
@@ -255,7 +207,7 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
   const [[code] = []] = rows(app, "eventEntry", "code");
   const number = `${String(code).slice(0, 4)} ${String(code).slice(4)}`;
   const done = await tab.get(path);
-  assert.equal(screen(done).heading, "予約できました");
+  assert.deepEqual([screen(done).title, screen(done).heading], ["申し込みました", "申し込みました"]);
   assert.match(plain(done.text), /2026年12月25日（金） 19:00〜21:00 うみ・エンジョイ個サル（3人） /);
   assert.deepEqual(facts(done.text).slice(0, 2), [`受付番号: ${number}`, "料金: 3,500円"]);
   assert.match(
@@ -282,12 +234,38 @@ test("本人を確かめ、名前と金額を確かめて確定すると、受�
   // 「カレンダー」で開くものは除く（test/entry-share-screens.test.ts）
   const list = plain((await tab.get("/reservations")).text.replaceAll(/<\/summary>.*?<\/details>/gs, ""));
   assert.ok(list.includes(`うみ ・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${number} 共有 カレンダー 取り消す`));
-  // 申し込んだ後は、どの画面でも、申し込み済みと分かる
-  for (const shown of [page(id), `/f/umi?event=${id}&date=${FRIDAY}`]) {
-    const { text } = await tab.get(shown);
-    assert.match(offerOf(text), /このイベントには、申し込み済みです。 予約の一覧を見る/);
-    assert.ok(text.includes('<a href="/reservations">予約の一覧を見る</a>'));
-  }
+  // 申し込んだ後は、イベントのページで、申し込み済みと分かる
+  const after = await tab.get(page(id));
+  assert.equal(barOf(after.text), "このイベントには、申し込み済みです。 予約の一覧を見る");
+  assert.deepEqual(links(after), ["/reservations 予約の一覧を見る"]);
+});
+
+test("前に入れた名前と電話番号があれば、たたんで見せて、打たずに申し込める。電話番号は、伏せて出す。無いか、直す所があれば、欄を開く", async (t) => {
+  const { app, guest, tab, id } = await opened(t);
+  /** 名前と電話番号をたたんだ所の文と、開いているか。たたんでいなければ null */
+  const folded = (html: string) => {
+    const [, open, summary = ""] = /<details class="who"( open)?>\s*<summary>(.*?)<\/summary>/s.exec(html) ?? [];
+    return summary ? [plain(summary), Boolean(open)] : null;
+  };
+  const url = entryOf(id);
+  const ready = await tab.get(url);
+  assert.deepEqual(folded(ready.text), ["山田 太郎 090****2222 変える", false]);
+  // 欄は中にあるので、閉じたままでも、変えても送れる
+  const terms = termsOf(ready.text);
+  const wrong = await tab.post(url, { name: "", phone: "090-1111-2222", terms });
+  assert.deepEqual([wrong.status, folded(wrong.text)], [400, null], "直す所があれば、欄をそのまま出す");
+  assert.deepEqual(screen(wrong).errors, { name: "名前を入力してください。" });
+  const { name = "", phone = "" } = screen(ready).values;
+  await enter(tab, url, { name, phone });
+  assert.deepEqual(rows(app, "customer", "name", "phone"), [["山田 太郎", "09011112222"]]);
+
+  // はじめての人には、空の欄を出す
+  await signIn(app, guest, "hanako@example.jp", `?${new URLSearchParams({ next: url })}`);
+  const first = await guest.get(url);
+  assert.deepEqual([folded(first.text), screen(first).values], [null, { name: "", phone: "" }]);
+  await enter(guest, url, { name: "鈴木 花子", phone: "080-1111-3333" });
+  const other = await add(app, { times: [{ ...span(h(10), h(12)), detail: "" }] });
+  assert.deepEqual(folded((await guest.get(entryOf(other))).text), ["鈴木 花子 080****3333 変える", false]);
 });
 
 test("前の日の 18 時を過ぎて申し込んだら、前の日のお知らせのことは書かない", async (t) => {
@@ -312,7 +290,7 @@ test("会員でない人も、メールのコードを確かめるだけで申�
 });
 
 const CHANGED =
-  "error: 日時・コート・料金・キャンセル料のどれかが変わりました。新しい内容を確かめて、もう一度「申し込みを確定する」を押してください。";
+  "error: 日時・コート・料金・キャンセル料のどれかが変わりました。新しい内容を確かめて、もう一度「申し込む」を押してください。";
 test("入力の誤りは、欄のそばに出す。料金が変わったら、確定せずに新しい金額を見せる", async (t) => {
   const { app, tab, id } = await opened(t);
   const url = entryOf(id);
@@ -323,12 +301,15 @@ test("入力の誤りは、欄のそばに出す。料金が変わったら、�
     name: "名前を入力してください。",
     phone: "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。",
   });
-  assert.equal(facts(wrong.text)[0], "人数: 一般 1人");
+  assert.equal(people(wrong.text)[0]?.[0], "一般 1人");
   app.db.exec(`UPDATE "facility" SET "eventFees" = '[]'`);
   const changed = await tab.post(url, { ...NAMES, terms });
   assert.equal(changed.status, 400);
   assert.deepEqual(screen(changed).notices, [CHANGED]);
-  assert.equal(facts(changed.text).at(-1), "いま取り消すと: 無料");
+  assert.match(
+    plain(changed.text),
+    /始まる時刻まで取り消せます。いま取り消しても、キャンセル料はかかりません。 キャンセル料：かかりません /,
+  );
   assert.deepEqual(entries(app), []);
   await enter(tab, url);
   assert.equal(entries(app).length, 1);
@@ -347,7 +328,7 @@ test("確かめている間に、施設がイベントの日時かコートを�
   /** まだ申し込まずに、変わった後の日時とコートを見せて、入れた名前を残している */
   const asksAgain = (page: Awaited<ReturnType<typeof send>>, hours: string, court: string) => {
     assert.deepEqual([page.status, screen(page).notices, entries(app)], [400, [CHANGED], []], hours);
-    assert.match(plain(page.text), new RegExp(`2026年12月25日（金） ${hours} うみ・エンジョイ個サル・${court} `));
+    assert.deepEqual(facts(page.text).slice(0, 2), [`日時: 2026年12月25日（金） ${hours}`, `場所: うみ ${court}`]);
     assert.equal(screen(page).values["name"], NAME);
   };
   const first = await tab.get(url);
@@ -374,29 +355,30 @@ test("確かめている間に、施設がイベントの日時かコートを�
 
 /** 申し込めずに、イベントのページに戻ったときの、一番上の知らせ */
 async function lostOf(tab: Tab, location: string | null) {
-  assert.match(location ?? "", /^\/f\/umi\/events\/[\w-]+\?n-general=2&error=\w+#entry$/);
+  assert.match(location ?? "", /^\/f\/umi\/events\/[\w-]+\?error=\w+$/);
   const { text } = await tab.get(location ?? "");
   return names(text, /<p class="alert error" role="alert">(.*?)<\/p>/g);
 }
 
-test("確かめている間に空きが足りなくなったか、締め切られたか、中止になったら、まだ申し込んでいないと知らせて、選び直せる", async (t) => {
+test("確かめている間に空きが足りなくなったら、まだ申し込んでいないと知らせて、同じ画面で選び直せる。満員・締め切り・中止なら、イベントのページで知らせる", async (t) => {
   const { app, tab, id } = await opened(t);
   await app.settle();
   const mails = app.mails().length;
   const url = entryOf(id, { general: 2 });
   const terms = termsOf((await tab.get(url)).text);
   const TAKEN = ["先に申し込みが入って、空きが足りなくなりました。まだ申し込んでいません。"];
-  // 書き込む直前に、ほかの人が先に申し込んだ
+  // 書き込む直前に、ほかの人が先に申し込んだときも、送る前に埋まっていたときも同じ
   beforeWrite(app, "eventEntry", async () => fill(app.db, id, 14));
-  const refused = await tab.post(url, { ...NAMES, terms });
-  assert.deepEqual(await lostOf(tab, refused.location), TAKEN);
-  const again = await tab.get(refused.location ?? "");
-  assert.match(offerOf(again.text), /いま申し込めるのは、1人までです。人数を選び直してください。/);
-  // 送る前に埋まっていたときと、画面を開いたときも同じ
-  assert.deepEqual(await lostOf(tab, (await tab.post(url, { ...NAMES, terms })).location), TAKEN);
-  assert.deepEqual(await lostOf(tab, (await tab.get(url)).location), TAKEN);
+  for (let i = 0; i < 2; i++) {
+    const refused = await tab.post(url, { ...NAMES, name: "山田 花子", terms });
+    assert.deepEqual([refused.status, screen(refused).notices], [400, TAKEN.map((text) => `error: ${text}`)]);
+    assert.match(barOf(refused.text), /いま申し込めるのは、1人までです。人数を選び直してください。$/);
+    assert.equal(stepTo(refused.text, "一般を1人にする"), entryOf(id, { general: 1 }));
+    assert.equal(screen(refused).values["name"], "山田 花子");
+  }
   fill(app.db, id, 1);
-  assert.deepEqual(await lostOf(tab, (await tab.get(url)).location), TAKEN, "満員");
+  assert.deepEqual(await lostOf(tab, (await tab.post(url, { ...NAMES, terms })).location), TAKEN, "満員");
+  assert.deepEqual(await lostOf(tab, (await tab.get(url)).location), TAKEN);
   const CLOSED = ["確かめている間に、申し込めなくなりました。まだ申し込んでいません。"];
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
   assert.deepEqual(await lostOf(tab, (await tab.post(url, { ...NAMES, terms })).location), CLOSED);
@@ -414,7 +396,7 @@ test("書き込む直前に中止になったか、締め切られたときも�
   const terms = termsOf((await tab.get(url)).text);
   beforeWrite(app, "eventEntry", () => eventStore(app.bindings.DB).cancel("t1", { id, version: 1 }, log(), NOTICES));
   const { location } = await tab.post(url, { ...NAMES, terms });
-  assert.match(location ?? "", /error=closed#entry$/);
+  assert.equal(location, `${page(id)}?error=closed`);
   assert.deepEqual(entries(app), []);
 });
 
@@ -459,16 +441,18 @@ test("申し込んだ後に、申し込めなかったときの URL を開き直
   const { app, tab, id } = await opened(t);
   const url = entryOf(id, { student: 1 });
   await enter(tab, url);
-  /** 知らせと、申し込む所に出たもの */
+  /** 知らせと、下の帯の文 */
   const shown = async (path: string) => {
     const { text } = await tab.get(path);
-    return [names(text, /<p class="alert error" role="alert">(.*?)<\/p>/g), offerOf(text)];
+    return [names(text, /<p class="alert error" role="alert">(.*?)<\/p>/g), barOf(text)];
   };
-  const DONE = [[], "申し込む このイベントには、申し込み済みです。 予約の一覧を見る"];
+  const DONE = [[], "このイベントには、申し込み済みです。 予約の一覧を見る"];
   for (const error of ["taken", "closed", "opened"])
-    assert.deepEqual(await shown(`${page(id)}?n-student=1&error=${error}`), DONE, error);
+    assert.deepEqual(await shown(`${page(id)}?error=${error}`), DONE, error);
   app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
-  assert.deepEqual(await shown((await tab.post(url, { ...NAMES, terms: "x" })).location ?? ""), DONE);
+  assert.deepEqual(await shown(page(id)), DONE);
+  assert.match((await tab.post(url, { ...NAMES, terms: "x" })).location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
+  assert.equal(screen(await tab.get(url)).heading, "このイベントには、申し込み済みです");
 });
 
 test("先の予約がコートと合わせて 10 件になったら、申し込めないと知らせる", async (t) => {
@@ -482,7 +466,7 @@ test("先の予約がコートと合わせて 10 件になったら、申し込�
   for (const shown of [await tab.get(url), await tab.post(url, NAMES)]) {
     assert.equal(screen(shown).heading, "これ以上は、予約できません");
     assert.match(shown.text, /先の予約は、1 つの施設で 10 件までです。/);
-    assert.deepEqual(links(shown), [`${page(id)}?n-general=1#entry イベントに戻る`]);
+    assert.deepEqual(links(shown), [`${page(id)} イベントに戻る`]);
   }
   assert.deepEqual(entries(app), []);
 });
@@ -498,7 +482,7 @@ test("1 つの接続元から 1 日に確定できる 30 件には、コート�
   await book(tab);
   const refused = await other.post(url, { ...NAMES, terms: termsOf((await other.get(url)).text) });
   assert.deepEqual([refused.status, screen(refused).heading], [429, "いまは、予約できません"]);
-  assert.deepEqual(links(refused), [`${page(id)}?n-general=1#entry イベントに戻る`]);
+  assert.deepEqual(links(refused), [`${page(id)} イベントに戻る`]);
   assert.equal(entries(app).length, 1);
   assert.equal((await tab.post(url, NAMES)).location, path, "二重に送られたら、上限の後でも、申し込んだものを見せる");
   other.headers.set("cf-connecting-ip", "192.0.2.2");
@@ -510,16 +494,14 @@ test("施設のメンバーは、本人の 1 人分だけが、いちばん安�
   app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "userId", "email", "phone", "name", "memberUntil", "createdAt")
     VALUES ('c1', 't1', 'u1', '${TARO}', '09000000001', '山田 登録', '2027-03-31', '')`);
   const url = entryOf(id, { general: 2, student: 1 });
-  const shown = await tab.get(`${page(id)}?n-general=2&n-student=1`);
-  assert.equal(total(shown.text), "合計 3人 3,700円");
-  const NOTE = "メンバーの料金です（期限は2027年3月31日）。安くなるのは、本人の 1 人分だけです。";
-  assert.ok(offerOf(shown.text).includes(`${NOTE}支払いは`));
   const confirm = await tab.get(url);
-  assert.equal(
-    facts(confirm.text).find((fact) => fact.startsWith("料金")),
-    `料金: 3,700円 ${NOTE}`,
-  );
+  assert.equal(barOf(confirm.text), "当日、施設で払う 3,700円 申し込む");
+  const NOTE = "メンバーの料金です（期限は2027年3月31日）。安くなるのは、本人の 1 人分だけです。";
+  assert.ok(plain(confirm.text).includes(NOTE));
+  assert.match(plain(confirm.text), /名前と電話番号は、メンバーとして施設に登録してあるものを使います。/);
+  assert.doesNotMatch(mainOf(confirm.text), /山田 登録|0001/, "登録してある名前と電話番号は出さない");
   assert.deepEqual(screen(confirm).values, {}, "名前と電話番号の欄は無い");
+  assert.doesNotMatch(confirm.text, /class="who"/, "本人が会員として登録した名前を使うようには見せない");
   await enter(tab, url, { name: "別の名前", phone: "" });
   assert.deepEqual(entries(app), [['{"general":2,"student":1}', 3, 3700, "booked"]]);
   assert.deepEqual(rows(app, "customer", "name"), [["山田 登録"]]);

@@ -149,7 +149,7 @@ await step(
     await phone.waitForURL(({ pathname }) => pathname === page);
     assert.equal(await phone.locator("h1").innerText(), NIGHT);
     assert.match(await textOf(phone.locator("main")), /^しおかぜコート ?› ?イベント .*あと 3 人で開催/);
-    assert.match(await textOf(phone.locator("#entry")), /^申し込む .* 合計 1人 1,500円 この内容で進む/);
+    assert.match(await textOf(phone.locator(".bar")), /^参加する /);
     await phone.goBack();
     await phone.waitForURL(url);
     assert.deepEqual(await chosen(phone), ["イベントに参加する", dayText(DAY), "すべて"]);

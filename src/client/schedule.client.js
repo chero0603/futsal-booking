@@ -2,9 +2,8 @@
 // - 1 分ごとと、ほかの画面から戻ったときに、同じ画面を取り直し、data-fresh の中の、変わった所だけを直す
 // - 台帳で予約か休業を入れる・直す途中（form[data-draft]）なら、欄を変えたときにも取り直し、欄も直す。入れた内容を送って
 //   （do=draft。保存はしない）、お客さんの名前・料金・空きの入った画面を受け取る（src/features/ledger/new.ts・edit.ts・closures.ts）
-// - お客さんの表では、○ かイベントを押すと、枠か人数を選ぶ所（.slot）を、表の上の窓（dialog）に出す。窓を開くと履歴が 1 つ増えるので、
-//   「戻る」でも閉じる
-// - 窓かイベントのページで札を選ぶと、同じ画面のまま、選んだとおりに出し直す。選んであるものは、いつも URL に入れる
+// - お客さんの表では、○ を押すと、枠を選ぶ所（.slot）を、表の上の窓（dialog）に出す。窓を開くと履歴が 1 つ増えるので、「戻る」でも閉じる
+// - 窓で札を選ぶと、同じ画面のまま、選んだとおりに出し直す。選んであるものは、いつも URL に入れる
 // 画面の中身は、どれもサーバーが作る。スクリプトが動かないときや、取り直せないときは、リンクのとおりに、同じ内容が普通のページで開く
 {
   const MINUTE = 60_000;
@@ -12,7 +11,7 @@
   const PATIENCE = 10_000;
   /** 窓と、選んだ枠や画面の端とのあいだ（px） */
   const GAP = 8;
-  /** 枠か人数を選ぶ窓。お客さんの表にだけある */
+  /** 枠を選ぶ窓。お客さんの表にだけある */
   const sheet = document.querySelector("dialog");
   /** 窓を、選んだ枠のそばに出す幅（schedule-css.ts）。これより狭ければ、下から出す */
   const wide = matchMedia("(min-width:1200px)");
@@ -150,14 +149,14 @@
   }
 
   /**
-   * はじめから選んであるもの（コート・おわり・種類か、人数）も、URL に入れる。入れないと、選んでいる間に取れなくなったときに、
-   * 知らせずに、別のものに変わってしまう。どれも、進む先の URL に入っている。おわり（end）か人数（n-〜）がもうあれば、選んだ後なので
-   * 変えない（選んだとおりにできなかったときの知らせを、選び直すまで出しておく）
+   * はじめから選んであるもの（コート・おわり・種類）も、URL に入れる。入れないと、選んでいる間に取れなくなったときに、知らせずに、
+   * 別のものに変わってしまう。どれも、進む先の URL に入っている。おわり（end）がもうあれば、選んだ後なので変えない（選んだとおりに
+   * できなかったときの知らせを、選び直すまで出しておく）
    */
   function keepChoice() {
     const next = document.querySelector(".slot .btn");
     const url = new URL(location.href);
-    if (!next || [...url.searchParams.keys()].some((name) => name === "end" || name.startsWith("n-"))) return;
+    if (!next || url.searchParams.has("end")) return;
     for (const [name, value] of new URL(next.href).searchParams) url.searchParams.set(name, value);
     history.replaceState(history.state, "", url);
   }
@@ -193,10 +192,10 @@
 
   // ---------- 枠を選ぶ窓 ----------
 
-  /** 押した ○ かイベントの位置。押してから、窓を開くまで */
+  /** 押した ○ の位置。押してから、窓を開くまで */
   let pressed = null;
-  /** 枠（start）かイベント（event）を選んでいるか */
-  const isChoosing = () => ["start", "event"].some((name) => new URLSearchParams(location.search).has(name));
+  /** 枠を選んでいるか */
+  const isChoosing = () => new URLSearchParams(location.search).has("start");
   /** 見ている表の、先頭の日 */
   const firstDay = () => document.querySelector(".day").id.slice(2);
   /** 表に出ている枠。つなげて貸すコートでは、使う面ごとにある */
@@ -279,14 +278,13 @@
 
   /**
    * 札 link を選んだ後の URL。札の URL は、出ている画面をもとにしているので、返事を待つ間に続けて選んだときは、いまの URL の、その札の
-   * 組（ul の data-name）の値だけを替える。はじまりを替えたら、長さを保つ（features/facility/slot.ts と同じ）。大会の料金の種類は、
-   * 札ごとに値の名前が違い、ほかに選ぶものも無いので、いつも札の URL にする
+   * 組（ul の data-name）の値だけを替える。はじまりを替えたら、長さを保つ（features/facility/slot.ts と同じ）
    */
   function pickedUrl(link) {
     const [picked, current] = [link.href, location.href].map((href) => new URL(href));
     const [to, now] = [picked.searchParams, current.searchParams];
     const { name } = link.closest("ul").dataset;
-    if (changed && to.has(name)) {
+    if (changed) {
       if (name === "start") now.set("end", now.get("end") - now.get("start") + Number(to.get("start")));
       now.set(name, to.get(name));
       return current;
@@ -296,14 +294,14 @@
     return picked;
   }
 
-  /** 窓かイベントのページの、札を選ぶ */
+  /** 窓の札を選ぶ */
   function pick(link) {
     history.replaceState(history.state, "", pickedUrl(link));
     changed = link;
     select(link);
   }
 
-  /** 表の ○ かイベントを押して、窓を開く */
+  /** 表の ○ を押して、窓を開く */
   function press(link) {
     pressed = link.getBoundingClientRect();
     const url = new URL(link.href);
@@ -326,10 +324,10 @@
     return target === sheet && (clientX < left || clientX >= right || clientY < top || clientY >= bottom);
   }
 
-  /** 窓の外を押したら、閉じる。広い画面で、そこに ○ かイベントがあれば、それで開き直す */
+  /** 窓の外を押したら、閉じる。広い画面で、そこに ○ があれば、それで開き直す */
   function pressOutside({ clientX, clientY }) {
     sheet.close();
-    const link = wide.matches && document.elementFromPoint(clientX, clientY)?.closest(".free a, .event a");
+    const link = wide.matches && document.elementFromPoint(clientX, clientY)?.closest(".free a");
     if (link) press(link);
   }
 
@@ -354,8 +352,7 @@
     else history.replaceState(null, "", `?from=${firstDay()}`);
   });
 
-  // 枠かイベントを選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）。
-  // イベントのページでは、選んであるものを URL に入れるだけ
+  // 枠を選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）
   if (document.querySelector(".slot")) show(document);
   reveal();
 
@@ -364,7 +361,7 @@
     [".slot .picks a", pick],
     ...(sheet
       ? [
-          [".free a, .event a", press],
+          [".free a", press],
           [".close", () => sheet.close()],
         ]
       : []),

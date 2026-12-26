@@ -4,9 +4,11 @@ import { Hono } from "hono";
 import type { z } from "zod";
 import { type BookingDay, checkBooking, codeText } from "../../domain/booking.ts";
 import { bookedMail } from "../../domain/booking-mail.ts";
+import { chargeText } from "../../domain/cancel-fee.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { memberText } from "../../domain/customer.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
+import { mapUrl } from "../../domain/place.ts";
 import { willRemind } from "../../domain/reminder.ts";
 import { periodParts, placeText } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
@@ -32,16 +34,17 @@ import {
   type Applicant,
   applicantOf,
   bookedPath,
-  confirmPage,
   contactForm,
+  contactOf,
   countConfirm,
   feesText,
   type Filled,
   lastContact,
   limitPage,
+  statusOf,
 } from "./confirm.ts";
 import { entry } from "./entry.ts";
-import { bookedBody } from "./views.ts";
+import { bookBody, bookedBody } from "./views.ts";
 import { wait } from "./wait.ts";
 
 export const booking = new Hono<AppEnv>();
@@ -116,18 +119,18 @@ async function offerOf(c: C, o: Opened, who: Applicant, sent?: Sent): Promise<Of
 function bookPage(c: C, o: Opened, who: Applicant, offer: Offer, filled: Filled) {
   const { facility, court, asked } = o;
   const kind = facility.kinds.length > 1 ? facility.kinds.find(({ id }) => id === asked.kind)?.name : undefined;
-  const page = {
-    title: TITLE,
-    path: bookPath(facility, asked),
-    period: spanOf(asked),
-    what: [court.name, ...(kind ? [kind] : [])],
-    people: null,
+  const body = bookBody({
+    ...contactOf(facility, who, bookPath(facility, asked), filled),
+    ...periodParts(spanOf(asked)),
+    place: [facility.name, court.name, ...(kind ? [kind] : [])].join("・"),
+    price: yen(offer.price),
     memberNote: who.member ? memberText(who.member.memberUntil, asked.date) : "",
-    fees: facility.courtFees,
+    fees: feesText(facility.courtFees),
+    cancel: chargeText(offer.cancel),
+    terms: offer.terms,
     back: dayPath(facility, asked.date),
-    ...offer,
-  };
-  return confirmPage(c, facility, who, page, filled);
+  });
+  return render(c, TITLE, body, { form: true, status: statusOf(c) });
 }
 
 booking.get(
@@ -192,24 +195,29 @@ booking.get(
     if (booked?.tenantId !== facility.tenantId) return c.notFound();
     // 取り消した後に、戻って開いたとき
     if (booked.status === "canceled") return c.redirect(RESERVATIONS);
+    const isEvent = booked.eventId !== null;
+    const again = c.req.query("again") === "1";
+    const title = isEvent ? "申し込みました" : "予約できました";
     const body = bookedBody({
+      heading: again ? "予約済みです" : title,
       ...periodParts(booked),
       place: `${facility.name}・${booked.what}`,
       price: yen(booked.price),
       fees: feesText(booked.fees),
       code: codeText(booked.code),
-      again: c.req.query("again") === "1",
-      fixed: booked.eventId === null ? "日時" : "人数",
+      again,
+      fixed: isEvent ? "人数" : "日時",
       mailed: who.email !== null,
       reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
       after: afterBooking(c, booked, new Date()),
+      map: mapUrl(facility),
       canScan: inApp(c),
       push: await pushOf(c, c.req.path),
       phone: facility.phone,
       list: RESERVATIONS,
       back: weekPath(facility, dateOf(booked.startAt)),
     });
-    return render(c, "予約できました", body, { form: isGuest });
+    return render(c, title, body, { form: isGuest });
   }),
 );

@@ -3,10 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { create, enter, make, publicPath, signs } from "./events.ts";
+import { barOf } from "./entries.ts";
+import { create, enter, idOf, make, publicPath, signs } from "./events.ts";
 import { addStaff, addTenant, press, screen, staffTab } from "./flows.ts";
 import { cells, FRIDAY, h, names, opened, plain } from "./ledger.ts";
-import { facts, taken } from "./reserve.ts";
+import { ACCESS, facts, links, locate, mainOf, MAP, taken } from "./reserve.ts";
 
 const LIST = "/f/umi/events";
 /** 札を、上から順に、見えている文にする */
@@ -22,7 +23,7 @@ const CUP = {
   "price-general-member": "",
 };
 
-test("スケジュール表には、イベントの名前と、申し込みの数から決まる状態が出る。押すと、表の上で申し込める", async (t) => {
+test("スケジュール表には、イベントの名前と、申し込みの数から決まる状態が出る。押すと、イベントのページが開く", async (t) => {
   const { app, tab } = await opened(t);
   const guest = app.browser();
   assert.doesNotMatch((await guest.get("/f/umi")).text, /イベントは、名前を押すと/);
@@ -37,8 +38,7 @@ test("スケジュール表には、イベントの名前と、申し込みの�
     assert.deepEqual(await cell(), [`19時から21時まで、 エンジョイ個サル ${status}`]);
   }
   const { text } = await guest.get("/f/umi");
-  const slot = `/f/umi\\?event=${path.split("/").at(-1)}&amp;date=2026-12-25`;
-  assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${slot}"><span class="unseen">`));
+  assert.match(text, new RegExp(`<li class="event [^"]*"><a href="${publicPath(path)}"><span class="unseen">`));
   assert.match(text, /イベントは、名前を押すと、申し込めます。/);
 
   await press(tab, `${path}/cancel`, "中止する");
@@ -109,45 +109,82 @@ test("一覧の札とイベントのページに、レベルと印が、アイ�
   ] as const) {
     const { text } = await guest.get(url);
     assert.deepEqual(signs(text), expected, url);
-    assert.equal(names(text, /(<svg class="sign" [^>]*aria-hidden="true">)/g).length, expected.flat().length, url);
+    const icons = names(text, /<p class="signs">(.*?)<\/p>/gs).join("");
+    assert.equal(names(icons, /(<svg class="sign" [^>]*aria-hidden="true">)/g).length, expected.flat().length, url);
   }
 });
 
-test("イベントのページには、内容・申し込みの数・締め切り・料金と、施設の電話番号が出る。中止と受付終了も分かる", async (t) => {
+test("イベントのページには、日時・場所・料金・状態と人数の絵・印の順に、アイコンつきで出る。「参加する」は、下の帯に出る", async (t) => {
+  const { app, tab } = await opened(t);
+  locate(app);
+  const guest = app.browser();
+  const path = await make(tab, { ball: "1", "price-student-visitor": "1000" });
+  enter(app, path, 5);
+  const { text } = await guest.get(publicPath(path));
+  const [, card = "", rest = ""] = /<dl class="facts">(.*?)<\/dl>(.*)/s.exec(mainOf(text)) ?? [];
+  assert.deepEqual(facts(card), [
+    "日時: 2026年12月25日（金） 19:00〜21:00",
+    `場所: うみ 港町1-2-3 ${ACCESS} 地図`,
+    "料金: 一般 1,500円 （メンバー 1,300円） 学生 1,000円 1 人分。当日、施設で払います",
+    "いまの状態: あと 3 人で開催 5 / 15人",
+  ]);
+  assert.equal(names(card, /<dt>(<svg class="sign")/g).length, 4, "どの行にも、アイコンが付く");
+  assert.match(card, /<svg class="heads" [^>]*role="img" aria-label="15 人中 5 人">/);
+  assert.ok(card.includes(`href="${MAP}"`), "地図");
+  assert.match(plain(rest), /^ボールあり はじめての人も、どうぞ。/);
+  assert.deepEqual(links(await guest.get(publicPath(path))), [
+    `/f/umi/events/${idOf(path)}/entry?n-general=1 参加する`,
+  ]);
+  assert.equal(barOf(text), "参加する 次の画面で、確かめてから申し込みます。");
+
+  // どの種類も同じ料金なら、金額は 1 つだけ。開催が決まると、文とアイコンが変わる
+  const same = await make(tab, { start: String(h(10)), end: String(h(12)), "price-general-member": "" });
+  const price = async () => facts((await guest.get(publicPath(same))).text).find((fact) => fact.startsWith("料金"));
+  assert.equal(await price(), "料金: 1,500円 1 人分。当日、施設で払います");
+  const state = async () => {
+    const html = (await guest.get(publicPath(same))).text;
+    return (
+      /<dt>(<svg.*?<\/svg>)<span class="unseen">いまの状態<\/span><\/dt><dd>(.*?)<\/dd>/.exec(html)?.slice(1) ?? []
+    );
+  };
+  const [waiting, before = ""] = await state();
+  enter(app, same, 8);
+  const [decided, after = ""] = await state();
+  assert.deepEqual([before, after].map(plain), ["あと 8 人で開催 0 / 15人", "開催決定・残り 7 人 8 / 15人"]);
+  assert.notEqual(waiting, decided);
+  enter(app, same, 7);
+  const [full, last = ""] = await state();
+  assert.deepEqual([plain(last), full], ["満員 15 / 15人", waiting], "申し込めないのに、チェックは付けない");
+});
+
+test("イベントのページには、説明・締め切りなどの内容と、施設の電話番号も出る。中止と受付終了も分かる", async (t) => {
   const { app, tab } = await opened(t);
   const guest = app.browser();
   const path = await make(tab, { name: "<b>個サル</b>", about: "はじめての人も、どうぞ。\n<script>1</script>" });
   enter(app, path, 5);
   const open = () => guest.get(publicPath(path));
+  /** いまの状態 */
+  const status = async () => facts((await open()).text).find((fact) => fact.startsWith("いまの状態"));
   const page = await open();
   assert.equal(screen(page).title, "&lt;b&gt;個サル&lt;/b&gt;（うみ）");
   assert.match(page.text, /<h1>&lt;b&gt;個サル&lt;\/b&gt;<\/h1>/);
   assert.match(page.text, /<p class="lines">はじめての人も、どうぞ。\n&lt;script&gt;1&lt;\/script&gt;<\/p>/);
-  assert.match(page.text, /<p class="big">あと 3 人で開催<\/p>/);
-  assert.deepEqual(facts(page.text), [
-    "日時: 2026年12月25日（金） 19:00〜21:00",
+  assert.deepEqual(facts(page.text).slice(4), [
     "種類: 個人参加",
     "コート: Bコート",
-    "申し込み: 5 / 15人",
     "最少の開催人数: 8人",
     "申し込みの締め切り: 12月25日（金） 16:00まで",
-    "場所: うみ 地図で見る",
-  ]);
-  assert.deepEqual(names(page.text, /<tr>(.*?)<\/tr>/g).map(plain), [
-    "1 人の料金 ビジター メンバー",
-    "一般 1,500円 1,300円",
   ]);
   assert.match(plain(page.text), /質問は、施設（電話 03-0000-0000 ）へ。/);
   assert.match(page.text, new RegExp(`<a href="/f/umi">うみ</a><span aria-hidden="true">›</span><a href="${LIST}">`));
 
   app.db.exec(`UPDATE "facility" SET "kinds" = replace("kinds", '"hidden":false', '"hidden":true')`);
-  assert.match((await open()).text, /<p>料金を準備しています。<\/p>/, "隠した種類の料金は出さない");
+  assert.ok(facts((await open()).text).includes("料金: 準備しています"), "隠した種類の料金は出さない");
   t.mock.timers.setTime(timeOf(FRIDAY, h(16, 1)).getTime());
-  assert.match((await open()).text, /<p class="big">受付終了<\/p>/);
+  assert.equal(await status(), "いまの状態: 受付終了 5 / 15人");
   await press(tab, `${path}/cancel`, "中止する");
-  const canceled = await open();
-  assert.match(canceled.text, /<p class="big">中止<\/p>/);
-  assert.doesNotMatch(canceled.text, /Bコート/);
+  assert.match((await status()) ?? "", /^いまの状態: 中止 /);
+  assert.doesNotMatch((await open()).text, /Bコート/);
 });
 
 test("ほかの施設のイベント・無いイベント・公開していない施設と停止中の施設のイベントは、同じ 404 になる", async (t) => {

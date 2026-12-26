@@ -191,6 +191,7 @@ test("自前のスクリプトと CSS を、種類とキャッシュの期限を
   for (const [name, file] of [
     ["confirmed.js", "confirmed.client.js"],
     ["resend.js", "resend.client.js"],
+    ["entry.js", "entry.client.js"],
     ["form.js", "form.client.js"],
     ["field-rules.js", "field-rules.client.js"],
     ["passkey.js", "passkey.client.js"],

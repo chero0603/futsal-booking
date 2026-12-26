@@ -12,7 +12,7 @@ import { isAccepting, leftOf } from "../../domain/event-status.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { entryPath, eventEntryPath, eventPath } from "../../http/entry.ts";
+import { entryPath, eventPath } from "../../http/entry.ts";
 import { openedNotice } from "../../http/events.ts";
 import { guestOf, onVisitor, type Visitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
@@ -64,7 +64,7 @@ function waitOf(wait: Wait) {
     none: { opening: "空きが出たら、メールで知らせます。", entry: null },
     some: {
       opening: `いま空いているのは、${leftOf(wait)}${unit}です。`,
-      entry: { href: eventEntryPath(facility, event, counts), label: "人数を変えて申し込む" },
+      entry: { href: entryPath(facility, event, counts), label: "人数を変えて申し込む" },
     },
     all: {
       opening: "空きが出ました。申し込みは先着順です。",
@@ -87,7 +87,7 @@ const NOTICES = new Map([
   ["canceled", "予約を取り消しました。"],
   [
     "waiting",
-    "キャンセル待ちに登録しました。空きが出たら、メールで知らせます。待っている間は、料金もキャンセル料もかかりません。",
+    "キャンセル待ちに登録しました。まだ申し込みではありません。空きが出たら、メールで知らせます。待っている間は、料金もキャンセル料もかかりません。",
   ],
   ["stopped", "キャンセル待ちをやめました。"],
 ]);
