@@ -16,11 +16,11 @@ const day = (over: Partial<Day> = {}): Day => ({
   now: at(TODAY, h(14, 40)),
   ...over,
 });
-/** 昼と夜の空き（例: open few） */
-function parts(over: Partial<Day> = {}) {
-  const { day: daytime, night } = openParts(day(over));
-  return `${daytime} ${night}`;
-}
+/** 昼と夜の空き（例: open few）。変異の計測で、何も返さなくなったときも、比べて落ちるように、分けずに読む */
+const parts = (over: Partial<Day> = {}) => {
+  const found: Partial<ReturnType<typeof openParts>> | undefined = openParts(day(over));
+  return `${found?.day} ${found?.night}`;
+};
 /** 10〜23 時のうち、start から end までだけ空いているようにする、ふさがり */
 const only = (start: number, end: number) => [use("A", h(10), start), use("A", end, h(23))];
 
