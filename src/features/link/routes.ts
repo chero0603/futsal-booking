@@ -72,6 +72,11 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   const accounts = await loadAccounts(c);
   const target = accounts.find((a) => a.providerId === provider);
   if (!target || !canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
-  await c.get("auth").api.unlinkAccount({ body: { accountId: target.id }, headers: c.req.raw.headers });
-  return c.redirect("/mypage?done=unlinked");
+  // 続けて 2 回押すと、上で確かめた後に、先の要求が外していることがある
+  const res = await c.get("auth").api.unlinkAccount({
+    body: { accountId: target.id },
+    headers: c.req.raw.headers,
+    asResponse: true,
+  });
+  return c.redirect(res.ok ? "/mypage?done=unlinked" : "/mypage");
 });

@@ -3,6 +3,7 @@
 // class（s0〜s95 が 0 時から数えた始まり、n1〜n96 が長さ）と、表の data-from（目盛りの始まりの時）・data-hours（目盛りの数）で決める。
 // スマホで日付を押すと、上に残る見出し（日付・組・コートの名前）の下で止まるように、いちばん高いときの高さ（126px、組があれば
 // 175px）を空ける。高さが決まるよう、組は 1 行（横に送る）、コートの名前は 3 行までにする
+// PC の日付の列（136px）は、いちばん長い「10月11日（月・祝）」が 1 行に入る幅。上の時刻は、「10:00」が入らない幅のマスでは「10」とだけ出す
 import { oneLine } from "./search-css.ts";
 
 const each = (count: number, rule: (i: number) => string) => Array.from({ length: count }, (_, i) => rule(i)).join("");
@@ -61,7 +62,8 @@ export const SCHEDULE_CSS = `
 .unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .week{display:flex;align-items:center;gap:var(--s3);margin:var(--s4) 0 var(--s2)}
 .board{margin-bottom:var(--s3);background:var(--paper);font-size:var(--t1);line-height:1.3}
-.line{display:grid;margin:0;padding:0;list-style:none}
+.courts,.line{display:grid}
+.line{margin:0;padding:0;list-style:none}
 .line li{overflow:hidden;border:1px solid var(--line);padding:var(--s1)}
 .line .free{padding:0;background:var(--paper)}
 .free a{display:grid;place-items:center;height:100%;font-size:var(--t4);line-height:1;text-decoration:none}
@@ -102,7 +104,7 @@ ${GROUPS}
 .day{flex:0 0 100%;min-width:0;padding-right:var(--s1);scroll-snap-align:start;scroll-snap-stop:always;scroll-margin-top:126px}
 .board:has(.groups) .day{scroll-margin-top:175px}
 .day-name{height:32px;margin:0;font-size:var(--t2);line-height:32px}
-.courts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1)}
+.courts{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s1)}
 .court-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .line{grid-auto-rows:13px;min-height:calc(var(--hours)*52px);background:repeating-linear-gradient(var(--line) 0 1px,var(--ground) 1px 52px)}
 .line li{grid-area:calc(var(--at) - var(--from) + 1)/1/span var(--len)/auto}
@@ -117,14 +119,13 @@ ${GROUPS}
 @media (min-width:641px){
 .board{border:1px solid var(--ink)}
 .board-head,.marks{display:none}
-.hours{position:sticky;top:0;z-index:4;display:grid;grid-template-columns:84px 88px repeat(var(--hours),minmax(0,1fr));background:var(--paper);border-bottom:1px solid var(--ink)}
+.hours{position:sticky;top:0;z-index:4;display:grid;grid-template-columns:136px 88px repeat(var(--hours),minmax(0,1fr));background:var(--paper);border-bottom:1px solid var(--ink)}
 .hours>*{padding:var(--s2) var(--s1)}
 .hours b{padding-left:var(--s2)}
-.hours i{border-left:1px solid var(--line)}
-.day{display:grid;grid-template-columns:84px minmax(0,1fr);scroll-margin-top:220px}
+.hours i{border-left:1px solid var(--line);container-type:inline-size}
+.day{display:grid;grid-template-columns:136px minmax(0,1fr);scroll-margin-top:220px}
 .day+.day{border-top:1px solid var(--ink)}
 .day-name{margin:0;padding:var(--s2) 0 var(--s2) var(--s2);font-size:inherit;line-height:1.5}
-.day-name span{display:block}
 .court{display:grid;grid-template-columns:88px minmax(0,1fr)}
 .court+.court{border-top:1px solid var(--line)}
 .court-name{display:grid;align-items:center;margin:0;padding:0 var(--s1) 0 var(--s2);border-left:1px solid var(--line);font-size:inherit;font-weight:400;overflow-wrap:anywhere}
@@ -133,5 +134,5 @@ ${GROUPS}
 .line .mine{line-height:32px}
 .event a{padding:0 var(--s1);align-content:center;line-height:1.3}
 }
-@media (min-width:641px) and (max-width:1000px){.hours span{display:none}}
+@container (max-width:2.6em){.hours span{display:none}}
 ${SLOT}`;

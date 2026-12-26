@@ -33,6 +33,15 @@ export function notifyMemberChangeTo(c: C, email: string, change: MemberChange) 
   sendLater(c, memberChangedMail(c.env.config, email, formatJst(new Date()), change));
 }
 
+/**
+ * アドレスを変えた後に、変えた後のアドレスも、同じ人のものとして残す（続けて変える操作や退会と重なると、離れる前に残せないため）。変更は
+ * 済んでいるので、残せなくても止めない
+ */
+export const linkLater = (c: C, userId: string, email: string) =>
+  c.executionCtx.waitUntil(
+    c.var.store.openedTurns.link(userId, email).catch(() => c.var.emit({ event: "turns.link_failed" })),
+  );
+
 /** 同じ IP アドレスから、ほかの会員のものかを確かめられる回数（docs/rules.md「確認コードの再送」の上限） */
 const TAKEN_CHECK_IP_LIMIT: Limit = { windowSec: 3600, max: 30 };
 

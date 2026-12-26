@@ -16,10 +16,9 @@ const gapsMs = (limit: Limit): number[] => (limit.minGapSec ?? []).map((sec) => 
  * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（1 つでも制限にかかれば、どれにも足さない）。
  * 判定と加算を 1 つの SQL で行うので、同時に来たリクエストが同じ回数を読んで、そろって通ることがない。
  * 判定は src/domain/throttle.ts の judge と同じ規則（窓が切れていれば数え直す、回数の上限、送った回数で延びる間隔）。
- * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける。
- * when は、ほかの条件
+ * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける
  */
-function takeSql(n: number, when: string): string {
+function takeSql(n: number): string {
   const values = Array.from({ length: n }, (_, i) => {
     const p = 2 + i * 4;
     return `(?${p}, ?${p + 1}, ?${p + 2}, ?${p + 3})`;
@@ -34,7 +33,7 @@ function takeSql(n: number, when: string): string {
     AND ("t"."count" >= "req"."max" OR (${gap} > 0 AND ?1 - "t"."lastAt" < ${gap}))
 )
 INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
-SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked") AND ${when}
+SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked")
 ON CONFLICT ("key") DO UPDATE SET
   "count" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN 1 ELSE "count" + 1 END,
   "windowStart" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN ?1 ELSE "windowStart" END,
@@ -42,20 +41,13 @@ ON CONFLICT ("key") DO UPDATE SET
 RETURNING "key"`;
 }
 
-const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: number, when = "true") =>
+const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: number) =>
   db
-    .prepare(takeSql(checks.length, when))
+    .prepare(takeSql(checks.length))
     .bind(
       now,
       ...checks.flatMap((c) => [c.key, c.limit.windowSec * 1000, c.limit.max, JSON.stringify(gapsMs(c.limit))]),
     );
-
-/**
- * 直前の文が行を変えたときだけ、制限内なら 1 回分を足す文。操作と同じトランザクション（batch）の、操作の後に置く。制限にかかれば
- * 何も変えないので、すぐ後の「IfChanged」の文も動かない
- */
-export const takeIfChanged = (db: D1Database, check: ThrottleCheck, now: Date) =>
-  takeStatement(db, [check], now.getTime(), "changes() > 0");
 
 export function throttleStore(db: D1Database) {
   return {

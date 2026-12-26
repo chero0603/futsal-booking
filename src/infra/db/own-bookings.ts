@@ -109,8 +109,9 @@ const RECENT = 3;
 
 /**
  * 会員が退会する。会員の行を消すこと（ログインの記録などは外部キーで、お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に
- * 消える）、操作の記録、完了のメールまでを、1 つのトランザクションで行う。これからの予約か申し込みがあれば、何もせず false。確かめる
- * ことと消すことを 1 つの文で行い、間に予約が入らないようにする
+ * 消える）、操作の記録、完了のメールまでを、1 つのトランザクションで行う。これからの予約か申し込みがあるか、利用を停止されているか、
+ * 確かめたアドレスが email から変わっていれば、何もせず false。確かめることと消すことを 1 つの文で行い、間に予約が入ることも、停止の記録が
+ * 付いた会員が消えることも、残していないアドレス（opened-turns.ts の link）が離れることもないようにする
  */
 const leave =
   (db: D1Database) =>
@@ -118,7 +119,11 @@ const leave =
     changes(
       await db.batch([
         db
-          .prepare(`DELETE FROM "user" WHERE "id" = ?1 AND NOT EXISTS (SELECT 1 ${FROM} WHERE ${UPCOMING})`)
+          .prepare(
+            `DELETE FROM "user" WHERE "id" = ?1 AND coalesce("banned", 0) = 0
+               AND CASE WHEN "emailVerified" = 1 THEN "email" END IS ?2
+               AND NOT EXISTS (SELECT 1 ${FROM} WHERE ${UPCOMING})`,
+          )
           .bind(userId, email, now.toISOString()),
         recordIfChanged(db, "account.delete", actor, actor.id, now),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),

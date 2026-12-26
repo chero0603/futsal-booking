@@ -9,7 +9,6 @@ import { openingOf } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { peopleOf } from "../../domain/event-price.ts";
 import { isAccepting, leftOf } from "../../domain/event-status.ts";
-import { sha256 } from "../../domain/hash.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -165,10 +164,8 @@ async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);
-  // まだだれも待っていないなら、数えない（取り消すまでの間に待ち始めた人には、届く）
-  if (!notice || !event.waiting) return notice;
-  const key = `opened:${event.id}:${who.userId ?? (await sha256(who.email))}`;
-  return { ...notice, check: { key, limit: OPENED_LIMIT } };
+  if (!notice) return null;
+  return { ...notice, by: { ids: await c.var.store.openedTurns.idsOf(who), ...OPENED_LIMIT } };
 }
 
 reservations.post(

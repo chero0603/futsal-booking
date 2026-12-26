@@ -335,6 +335,23 @@ test("パスキーを登録すると、日時と端末を書いた知らせが�
   assert.match(notice?.text ?? "", /日時：.*（日本時間）\n端末：iPhone・Safari\n/);
 });
 
+test("パスキーは、ログインから 10 分以内だけ登録できる。過ぎたら、画面は本人の確認に移り、途中まで進めた登録も受け付けない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app, tab } = await signedInStaff(t);
+  const api = "/staff/api/auth/passkey";
+  const start = () => tab.get(`${api}/generate-register-options`);
+  t.mock.timers.setTime(T0 + 10 * MINUTE - 1);
+  assert.equal((await tab.get("/staff/passkey")).status, 200);
+  assert.equal(await registerPasskey(tab, authenticator(), "/staff"), 200);
+  const options: unknown = JSON.parse((await start()).text);
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  assert.equal((await tab.get("/staff/passkey")).location, "/staff/login?next=/staff/passkey");
+  assert.equal((await start()).status, 403);
+  const response = authenticator().register(options);
+  assert.equal((await tab.json(`${api}/verify-registration`, { response })).status, 403);
+  assert.equal(rows(app, "staffPasskey", "id").length, 1);
+});
+
 test("招待の画面に、共有アカウントは施設のメールアドレスで作り、「担当者」にする案内が出る", async (t) => {
   const { tab } = await signedInStaff(t);
   assert.match(

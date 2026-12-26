@@ -7,10 +7,25 @@ import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill, log, span } from "./booking.ts";
+import { DAILY, runCron } from "./cron.ts";
 import { beforeBatch } from "./d1.ts";
 import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page, waitOf } from "./entries.ts";
 import { EVENTS } from "./events.ts";
-import { addStaff, addTenant, press, rows, screen, signIn, staffTab, type Tab, TARO } from "./flows.ts";
+import {
+  addOther,
+  addStaff,
+  addTenant,
+  adminTab,
+  lastCode,
+  MINUTE,
+  press,
+  rows,
+  screen,
+  signIn,
+  staffTab,
+  type Tab,
+  TARO,
+} from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { at, book, facts, linkOf, links, picks, termsOf, total } from "./reserve.ts";
 
@@ -295,14 +310,16 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
     [1, 1, 1, 0, 0],
     "スタッフが取り消した分は、数えない",
   );
-  // 会員でない人は、確かめたアドレスで数える
   const ada = await identify(app, ADA.email);
   assert.deepEqual([await again(ada), await again(ada), await again(ada), await again(ada)], [1, 1, 1, 0]);
+  addOther(app, { email: ADA.email });
+  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
+  assert.equal(await again(await identify(app, ADA.email)), 0, "会員になった後");
   assert.equal(await again(await identify(app, "bob@example.jp")), 1);
   const keys = rows(app, "throttle", "key").flat().map(String);
   assert.deepEqual(
-    [keys.filter((key) => key.includes("@")), keys.filter((key) => key.includes("opened:")).length],
-    [[], 3],
+    [keys.filter((key) => key.includes("@")), keys.some((key) => key.startsWith("opened:"))],
+    [[], true],
   );
   const later = [{ ...span(h(21), h(22)), detail: "" }];
   const other = await add(app, { times: later, capacity: 2, minimum: null });
@@ -326,6 +343,275 @@ test("待っている人が入れ替わっても、空きを知らせるのは�
   t.mock.timers.tick(1000);
   await joined(app, id, ADA, { general: 1 });
   assert.equal(await told(last), 0);
+});
+
+/** 会員 HANAKO が待っている所で、who が申し込んで取り消す（again。届いた空きの知らせの数を返す） */
+async function repeating(t: TestContext) {
+  const found = await full(t);
+  const { app, held, id, staff } = found;
+  await joined(app, id, HANAKO, { general: 1 });
+  await cancelEntry(staff, id, held);
+  const again = async (who: Tab) => {
+    const entered = await enter(who, entryOf(id, { general: 2 }));
+    return openedMails(app, () => cancelOwn(who, entered));
+  };
+  return { ...found, again };
+}
+/** メールのコードを確かめて、アドレスを変える */
+async function changeEmail(app: App, tab: Tab, email: string) {
+  await tab.post("/email/change", { email });
+  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  return tab;
+}
+/** 会員でない人（ADA）の、本人の見分け方が変わる操作。どれも、その後に申し込むブラウザを返す。taro は、前からの会員 */
+const TURNS = {
+  会員になる: (app: App) => {
+    addOther(app, { email: ADA.email });
+    return identify(app, ADA.email);
+  },
+  アドレスを変える: (app: App, tab: Tab) => changeEmail(app, tab, "new@example.jp"),
+  退会する: async (app: App, tab: Tab) => {
+    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    return identify(app, ADA.email);
+  },
+  "ほかの会員が、このアドレスに変える": (app: App, _tab: Tab, taro: Tab) => changeEmail(app, taro, ADA.email),
+};
+const PATHS: (keyof typeof TURNS)[][] = [
+  ["会員になる", "アドレスを変える"],
+  ["会員になる", "退会する", "会員になる"],
+  ["ほかの会員が、このアドレスに変える"],
+];
+for (const path of PATHS) {
+  test(`登録なしで空きを知らせた人が、「${path.join("」「")}」と進む間に、くり返し知らせても、合わせて 1 日 3 回まで`, async (t) => {
+    const { app, again, tab: taro } = await repeating(t);
+    await book(taro);
+    let tab = await identify(app, ADA.email);
+    const told = [await again(tab)];
+    for (const turn of path) {
+      t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+      tab = await TURNS[turn](app, tab, taro);
+      told.push(await again(tab));
+    }
+    while (told.length < 5) told.push(await again(tab));
+    assert.deepEqual(told, [1, 1, 1, 0, 0]);
+  });
+}
+
+for (const [before, after, back] of [
+  [2, 1, "new@example.jp"],
+  [2, 0, "new@example.jp"],
+  [3, 0, "new@example.jp"],
+  [2, 1, TARO],
+  [0, 3, TARO],
+] as const)
+  test(`会員が、${before} 回知らせてからアドレスを変え、もう ${after} 回取り消して退会し、${back === TARO ? "変える前" : "変えた後"}のアドレスで登録なしで続けても、合わせて 1 日 3 回まで`, async (t) => {
+    const { app, again, tab } = await repeating(t);
+    const told: number[] = [];
+    for (let n = 0; n < before; n++) told.push(await again(tab));
+    t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+    await changeEmail(app, tab, "new@example.jp");
+    for (let n = 0; n < after; n++) told.push(await again(tab));
+    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    t.mock.timers.tick(2 * MINUTE);
+    const guest = await identify(app, back);
+    told.push(await again(guest), await again(guest));
+    assert.deepEqual(told, [1, 1, 1, 0, 0].slice(0, told.length));
+  });
+
+test("登録なしで空きを知らせたアドレスに、会員が変えた後、変える前のアドレスで登録なしで続けても、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  assert.equal(await again(await identify(app, "new@example.jp")), 1);
+  assert.deepEqual([await again(tab), await again(tab)], [1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await changeEmail(app, tab, "new@example.jp");
+  assert.equal(await again(await identify(app, TARO)), 0);
+});
+
+/** 会員のアドレスが email に変わった後は、同じ人のものとして残す書き込みを、失敗させる */
+const failLink = (app: App, email: string) => {
+  app.hook.before = (sql) => {
+    if (sql.includes("'same:'") && rows(app, "user", "email").flat().includes(email))
+      throw new Error("D1 の一時的な失敗");
+  };
+};
+const MEANWHILE = {
+  "本人が、ほかの端末で": (app: App, other: Tab) => changeEmail(app, other, "new@example.jp"),
+  運営が: async (app: App) => {
+    const change = { email: "new@example.jp", reason: "本人からの依頼" };
+    assert.equal(
+      (await (await adminTab(app)).post("/admin/members/u1/email", change)).location,
+      "/admin/members/u1?done=email",
+    );
+  },
+};
+for (const [who, change] of Object.entries(MEANWHILE))
+  test(`退会する瞬間に、${who}アドレスを変えると、退会を止める。変えた後のアドレスを残せていなくても、退会し直して、登録なしで続けると、合わせて 1 日 3 回まで`, async (t) => {
+    t.mock.method(console, "error", () => {});
+    const { app, again, tab } = await repeating(t);
+    assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
+    t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+    const other = await identify(app, TARO);
+    beforeBatch(app, 'DELETE FROM "user"', async () => {
+      failLink(app, "new@example.jp");
+      await change(app, other);
+      await app.settle();
+      app.hook.before = () => {};
+    });
+    assert.equal((await tab.post("/account/delete")).location, "/account/delete");
+    assert.deepEqual(rows(app, "user", "email"), [["new@example.jp"]]);
+    t.mock.timers.tick(2 * MINUTE);
+    const member = await identify(app, "new@example.jp");
+    assert.equal((await member.post("/account/delete")).location, "/login?done=deleted");
+    t.mock.timers.tick(2 * MINUTE);
+    assert.equal(await again(await identify(app, "new@example.jp")), 0);
+  });
+
+test("アドレスを変える瞬間に、運営が別のアドレスに変えても、運営が変えたアドレスで、登録なしで続けると、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await tab.post("/email/change", { email: "last@example.jp" });
+  const otp = lastCode(app);
+  app.hook.before = async (sql) => {
+    if (!/^update "user" set "email"/i.test(sql)) return;
+    app.hook.before = () => {};
+    await MEANWHILE.運営が(app);
+  };
+  await tab.post("/email/change/verify", { otp });
+  await app.settle();
+  assert.deepEqual(rows(app, "user", "email"), [["last@example.jp"]]);
+  t.mock.timers.tick(2 * MINUTE);
+  assert.equal(await again(await identify(app, "new@example.jp")), 0);
+});
+
+test("運営がアドレスを変える瞬間に、本人が別のアドレスに変えても、本人が変えたアドレスで、登録なしで続けると、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  const admin = await adminTab(app);
+  beforeBatch(app, 'UPDATE "user" SET "email"', () => changeEmail(app, tab, "new@example.jp"));
+  await admin.post("/admin/members/u1/email", { email: "last@example.jp", reason: "本人からの依頼" });
+  await app.settle();
+  assert.deepEqual(rows(app, "user", "email"), [["last@example.jp"]]);
+  t.mock.timers.tick(2 * MINUTE);
+  assert.equal(await again(await identify(app, "new@example.jp")), 0);
+});
+
+test("アドレスを変えてから 2 日近くたって 3 回知らせ、翌日に、変える前のアドレスで登録なしで続けても、24 時間に 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  await changeEmail(app, tab, "new@example.jp");
+  t.mock.timers.tick(47 * 60 * MINUTE);
+  const member = await identify(app, "new@example.jp");
+  assert.deepEqual([await again(member), await again(member), await again(member)], [1, 1, 1]);
+  t.mock.timers.tick(2 * 60 * MINUTE);
+  await runCron(app, DAILY);
+  assert.equal(await again(await identify(app, TARO)), 0);
+});
+
+test("空きを知らせた回を引き継げなければ、アドレスを変えない。もう一度押せば変わり、前のアドレスにも知らせる", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { app, tab } = await repeating(t);
+  await tab.post("/email/change", { email: "new@example.jp" });
+  const otp = lastCode(app);
+  app.hook.before = (sql) => {
+    if (/^insert into "throttle"[^]*'same:'/i.test(sql)) throw new Error("D1 の一時的な失敗");
+  };
+  assert.equal((await tab.post("/email/change/verify", { otp })).status, 500);
+  app.hook.before = () => {};
+  assert.deepEqual(rows(app, "user", "email"), [[TARO]]);
+  const sent = app.mails().length;
+  assert.equal((await tab.post("/email/change/verify", { otp })).location, "/mypage?done=email");
+  await app.settle();
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(sent)
+      .map(({ to }) => to)
+      .sort(),
+    ["new@example.jp", TARO],
+  );
+});
+
+test("アドレスを変えた後に、変えた後のアドレスを残せなくても、変更は済み、前のアドレスにも知らせる", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const { app, tab } = await repeating(t);
+  const sent = app.mails().length;
+  failLink(app, "new@example.jp");
+  await changeEmail(app, tab, "new@example.jp");
+  await app.settle();
+  assert.deepEqual(
+    new Set(
+      app
+        .mails()
+        .slice(sent)
+        .map(({ to }) => to),
+    ),
+    new Set(["new@example.jp", TARO]),
+  );
+  const logged = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.equal(logged.filter((line) => line.includes('"event":"turns.link_failed"')).length, 1);
+});
+
+test("登録なしの分と、別のアドレスの会員の分がつながったときは、合わせて 24 時間に 3 回まで", async (t) => {
+  const { app, again } = await repeating(t);
+  assert.equal(await again(await identify(app, "new@example.jp")), 1);
+  t.mock.timers.tick(23 * 60 * MINUTE);
+  const member = await identify(app, TARO);
+  assert.deepEqual([await again(member), await again(member)], [1, 1]);
+  await changeEmail(app, member, "new@example.jp");
+  assert.equal(await again(member), 0);
+  t.mock.timers.tick(2 * 60 * MINUTE);
+  assert.deepEqual([await again(member), await again(member)], [1, 0], "登録なしの 1 回だけが、24 時間たった");
+});
+
+test("登録なしで空きを知らせてから会員になり、運営がアドレスを変えても、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again } = await repeating(t);
+  assert.equal(await again(await identify(app, ADA.email)), 1);
+  addOther(app, { email: ADA.email });
+  await (await adminTab(app)).post("/admin/members/u2/email", { email: "last@example.jp", reason: "本人からの依頼" });
+  const member = await identify(app, "last@example.jp");
+  assert.deepEqual([await again(member), await again(member), await again(member)], [1, 1, 0]);
+});
+
+test("アドレスを確かめていない会員が、空きを知らせてからアドレスを確かめ、退会して、登録なしで続けても、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  app.db.exec('UPDATE "user" SET "emailVerified" = 0');
+  assert.deepEqual([await again(tab), await again(tab)], [1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  const member = await identify(app, TARO);
+  assert.deepEqual(rows(app, "user", "emailVerified"), [[1]]);
+  assert.equal((await member.post("/account/delete")).location, "/login?done=deleted");
+  t.mock.timers.tick(2 * MINUTE);
+  const guest = await identify(app, TARO);
+  assert.deepEqual([await again(guest), await again(guest)], [1, 0]);
+});
+
+test("アドレスを変えて、元に戻しても、同じ回を二重に数えない", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  const told: number[] = [];
+  for (const email of [null, "new@example.jp", TARO, null]) {
+    t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+    if (email) await changeEmail(app, tab, email);
+    told.push(await again(tab));
+  }
+  assert.deepEqual(told, [1, 1, 1, 0]);
+});
+
+test("だれも待っていないときに取り消し、書き込む直前に、ほかの人が待ち始めても、空きを知らせるのは 1 日 3 回まで", async (t) => {
+  const { app, held, id, staff, tab } = await full(t);
+  await cancelEntry(staff, id, held);
+  const hanako = await identify(app, HANAKO.email);
+  const again = async () => {
+    const entered = await enter(tab, entryOf(id, { general: 2 }));
+    beforeBatch(app, 'UPDATE "eventEntry"', async () => {
+      const { location } = await hanako.post(waitOf(id), { name: HANAKO.name, phone: HANAKO.phone });
+      assert.equal(location, DONE);
+    });
+    const told = await openedMails(app, () => cancelOwn(tab, entered));
+    await hanako.post(`/reservations/waits/${id}/stop`);
+    return told;
+  };
+  assert.deepEqual([await again(), await again(), await again(), await again()], [1, 1, 1, 0]);
 });
 
 test("同じ取り消しが二重に届いても、空きの知らせの回数には、実際に取り消した分だけを数える", async (t) => {

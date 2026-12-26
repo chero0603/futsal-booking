@@ -216,6 +216,18 @@
     url.hash = day;
     return url;
   }
+  /**
+   * url で開く欄が、もう開いていて、日時とコートも同じか。開き直すと、入れた内容が消える。複製する欄は、もとの ID（from）で見分ける。
+   * url にコートが無ければ、いまのコートのまま動かしている
+   */
+  function isOpened({ pathname, searchParams }) {
+    const form = document.querySelector("form[data-draft]");
+    if (!form) return false;
+    const { action, elements } = form;
+    const isSame = pathname === new URL(action).pathname || pathname.endsWith(`/${elements.from?.value}/copy`);
+    const place = { court: held.court, ...Object.fromEntries(searchParams) };
+    return isSame && ["date", "start", "end", "court"].every((id) => elements[id].value === place[id]);
+  }
   /** 開く。いまの画面と同じ URL（# の後ろだけが違うときも）だと、ブラウザは読み直さず、置いた形のまま残るので、読み直す */
   function visit(url) {
     if (url.href.split("#")[0] === location.href.split("#")[0]) location.reload();
@@ -252,10 +264,11 @@
     document.addEventListener("mouseup", () => {
       const target = isDragging && held && targetOf(held);
       const url = target && canPlace(target) && !isSamePlace(target) ? urlOf(target) : null;
-      // 開くまでは、置いた形のまま見せる
-      if (url) held = null;
-      else stop();
-      if (url) visit(url);
+      if (url && !isOpened(url)) {
+        // 開くまでは、置いた形のまま見せる
+        held = null;
+        visit(url);
+      } else stop();
       // この後すぐに来る click（リンクを開く）だけを止める
       setTimeout(() => {
         isDragging = false;

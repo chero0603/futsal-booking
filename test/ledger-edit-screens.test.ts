@@ -34,6 +34,7 @@ const CHECK = "料金と、チーム名が表に出るかを確かめて、も�
 type Edit = Partial<
   Record<
     | "do"
+    | "refresh"
     | "date"
     | "start"
     | "end"
@@ -149,7 +150,8 @@ test("直す欄でも、チーム名がお客さんの表に出るかを、保�
   const { app, tab, path, edit } = await hiddenTeam(t);
   assert.equal(teamHint((await tab.get(`${path}/edit`)).text), "出ます");
   const change = { teamName: "秘密の チーム" };
-  assert.equal(teamHint((await edit({ ...change, do: "draft" })).text), "は出ません");
+  for (const refresh of ["", "teamName"])
+    assert.equal(teamHint((await edit({ ...change, do: "draft", refresh })).text), "は出ません");
   const checked = await edit(change);
   assert.deepEqual(
     [checked.status, screen(checked).notices, teamHint(checked.text)],
@@ -256,6 +258,64 @@ test("日時・コート・種類を変えると、料金を計算し直して�
   for (const change of [{ start: String(h(22)), end: String(h(24)) }, { price: "" }])
     assert.equal(await shown(change), before);
   assert.deepEqual(saved(app), [...BEFORE.slice(0, 4), 12000, "", "", 1]);
+});
+
+test("直している途中で、選んだ種類か料金が使えなくなると、1 分ごとの取り直しで、「直した後」を残したまま、選び直すことも一緒に知らせる。選び直すか、また使えるようになれば、一緒に消える", async (t) => {
+  const noon = { start: String(h(12)), end: String(h(14)) };
+  const { app, tab, edit } = await booked(t, noon);
+  const hideStudent = (hidden: boolean) =>
+    app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('${hidden}'))`);
+  const before = "いまの予約 2026年12月25日（金） 12:00〜14:00 Aコート 一般、16,000円";
+  const [friday, saturday] = ["12月25日（金）", "12月26日（土）"].map(
+    (day) => `直した後 2026年${day} 12:00〜14:00 Aコート`,
+  );
+  const again =
+    "いまは、この種類と料金では保存できません。種類を選び直すか、「保存する」を押して、いまの料金を確かめてください。";
+  const shown = async (change: Edit) => {
+    const res = await edit({ do: "draft", ...noon, ...change });
+    assert.deepEqual([res.status, screen(res).errors], [200, {}]);
+    return changeOf(res.text);
+  };
+  /** 開いたまま 1 分たった画面。種類と料金の欄は、画面のまま残る */
+  const later = (change: Edit) => shown({ refresh: "1", ...change });
+  const student = { kind: "student", price: "10000", quoted: "10000" };
+  assert.equal(await later(student), `${before} ${friday} 学生、10,000円`);
+
+  hideStudent(true);
+  for (const [change, after] of [
+    [student, `${friday} 学生、10,000円`],
+    [{ ...student, date: SATURDAY }, `${saturday} 学生、10,000円`],
+    [{ ...student, date: SATURDAY, price: "9,000" }, `${saturday} 学生、9,000円`],
+  ] as const)
+    for (const minutes of [1, 2]) assert.equal(await later(change), `${before} ${after} ${again}`, `${minutes} 分後`);
+  // チーム名だけを変えたときも、種類と料金の欄は、画面のまま残る
+  assert.equal(
+    await shown({ refresh: "teamName", ...student, teamName: "みなと" }),
+    `${before} ${friday} 学生、10,000円 ${again}`,
+  );
+  // 「保存する」を押すか、欄を変えると、欄も、いま使える種類と料金になる
+  const pressed = await edit({ ...noon, ...student, date: SATURDAY });
+  assert.deepEqual(screen(pressed).notices, [`info: ${CHECK}`]);
+  const general = { kind: "general", price: "16000", quoted: "16000" };
+  assert.deepEqual([select(pressed.text, "kind").value, screen(pressed).values["price"]], ["general", "16000"]);
+  for (const text of [
+    changeOf(pressed.text),
+    await shown({ ...student, date: SATURDAY }),
+    await later({ ...general, date: SATURDAY }),
+  ])
+    assert.equal(text, `${before} ${saturday} 一般、16,000円`);
+  assert.equal(await later(general), before);
+  hideStudent(false);
+  assert.equal(await later(student), `${before} ${friday} 学生、10,000円`);
+
+  // 種類はそのままで、料金の設定が変わったとき。日時とコートと種類が元のままなら、予約したときの料金で保存できる
+  app.db.exec(`UPDATE "courtRate" SET "prices" = json_set("prices", '$.general.visitor', 9000)`);
+  assert.equal(await later({ ...general, date: SATURDAY }), `${before} ${saturday} 一般、16,000円 ${again}`);
+  assert.equal(await later(general), before);
+  // 動かす先が埋まれば、「直した後」も案内も出さない
+  await book(tab, { ...noon, date: SATURDAY, price: "18000", quoted: "18000", name: "鈴木 花子" });
+  const taken = await edit({ do: "draft", refresh: "1", ...noon, ...general, date: SATURDAY });
+  assert.deepEqual([changeOf(taken.text), screen(taken).errors], [before, { start: BUSY }]);
 });
 
 test("表でつかんで動かした先（URL の日時とコート）で開くと、前と後と、知らせるかだけを先に出して確かめる", async (t) => {

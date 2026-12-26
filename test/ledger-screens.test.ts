@@ -372,6 +372,8 @@ test("電話番号から引いて保存するまでの間に、お客さんが�
   assert.equal(teamHint(found.text), "出ます");
   t.mock.timers.tick(MINUTE);
   await reserve(guest, { teamName: SECRET, showName: "" });
+  const typed = { ...screen(found).values, ...from(13), do: "draft", refresh: "teamName" };
+  assert.equal(teamHint((await send(tab, typed)).text), "は出ません", "チーム名だけを変えたとき");
   const checked = await send(tab, { ...screen(found).values, ...from(13) });
   const again = "info: お客さんと料金を確かめて、もう一度「予約を入れる」を押してください。";
   assert.deepEqual([checked.status, screen(checked).notices, teamHint(checked.text)], [200, [again], "は出ません"]);

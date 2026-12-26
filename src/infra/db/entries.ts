@@ -18,7 +18,7 @@ import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } 
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
-import { takeIfChanged, type ThrottleCheck } from "./throttle.ts";
+import { takeTurnIfChanged, type TurnLimit } from "./opened-turns.ts";
 
 type NewEntry = {
   /** 申し込むイベントと、確かめたときの日時とコート */
@@ -95,6 +95,9 @@ const insertEntry = (
       now.toISOString(),
     );
 
+/** イベントに、待っている人がいるか */
+const HAS_WAITS = `EXISTS (SELECT 1 FROM "eventWait" WHERE "tenantId" = ? AND "eventId" = ?)`;
+
 export const entryStore = (db: D1Database) => ({
   /**
    * 本人が申し込んで、その ID を返す。お客さんの行、操作の記録、メールまでを、1 つのトランザクションで行う。入れられなければ
@@ -147,7 +150,8 @@ export const entryStore = (db: D1Database) => ({
 
   /**
    * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
-   * 知らせる文（もう申し込めないイベントなら null）。check を付けると、取り消せたときだけ 1 回と数え、制限にかかれば知らせない
+   * 知らせる文（もう申し込めないイベントなら null）。by（取り消した本人）を付けると、取り消せて、
+   * 待っている人がいるときだけ、その人の 1 回と数え、上限に達していれば知らせない
    */
   cancel: async (
     tenantId: string,
@@ -155,7 +159,7 @@ export const entryStore = (db: D1Database) => ({
     fee: number,
     { actor, detail }: Log,
     mail: Mail | null,
-    opened: (Notice & { check?: ThrottleCheck }) | null,
+    opened: (Notice & { by?: TurnLimit }) | null,
     now = new Date(),
   ) =>
     changes(
@@ -163,7 +167,9 @@ export const entryStore = (db: D1Database) => ({
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened?.check ? [takeIfChanged(db, opened.check, now)] : []),
+        ...(opened?.by
+          ? [takeTurnIfChanged(db, before.eventId, opened.by, now, HAS_WAITS, [tenantId, before.eventId])]
+          : []),
         ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
       ]),
     ),

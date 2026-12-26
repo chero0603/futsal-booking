@@ -43,6 +43,16 @@ test("サービス管理者とスタッフのログインは、名前の違う C
   }
 });
 
+test("https では、パスキーのチャレンジの Cookie にも Secure を付ける", async (t) => {
+  const app = startApp(t, { config: { secure: true, baseUrl: "https://member.example.jp" } });
+  for (const side of ["", "/staff", "/admin"]) {
+    const { headers } = await app.browser().get(`${side}/api/auth/passkey/generate-authenticate-options`);
+    const [challenge = "", ...others] = headers.getSetCookie();
+    assert.match(challenge, /^[^=]*passkey=.*; Secure/, side);
+    assert.deepEqual(others, [], side);
+  }
+});
+
 test("会員・スタッフ・サービス管理者のログインは、互いに使えない。Cookie の名前を付け替えても通らない", async (t) => {
   const app = startApp(t);
   // 3 人とも同じ ID と同じアドレスにして、テーブルを取り違えれば通ってしまうようにする

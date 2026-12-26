@@ -9,7 +9,7 @@ import { checkCode, otpError, redirectWithCookies } from "../../http/auth-respon
 import { clearCookie, cookieEmail, setCodeCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
-import { notifyMemberChangeTo, sendLater } from "../../http/member.ts";
+import { linkLater, notifyMemberChangeTo, sendLater } from "../../http/member.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendChangeCode } from "../../http/send-code.ts";
@@ -85,6 +85,7 @@ emailChange.post("/email/change/verify", async (c) => {
   const { otp } = await readForm(c, otpForm);
   const invalid = checkFields([FIELDS.otp], { otp });
   if (invalid.length) return emailChangeCode(c, newEmail, { errors: invalid, otp });
+  await c.var.store.openedTurns.link(s.user.id, s.user.emailVerified ? s.user.email : null);
   const { res, err } = await checkCode(c, "member", () =>
     c.get("auth").api.changeEmailEmailOTP({ body: { newEmail, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
@@ -102,5 +103,6 @@ emailChange.post("/email/change/verify", async (c) => {
     sendLater(c, emailChangedMail(c.env.config, s.user.email, formatJst(new Date()), maskEmail(newEmail)));
   }
   notifyMemberChangeTo(c, newEmail, "メールアドレス");
+  linkLater(c, s.user.id, newEmail);
   return redirectWithCookies(c, "/mypage?done=email", res.headers);
 });

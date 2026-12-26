@@ -399,6 +399,100 @@ test("もとの料金の種類が、入れる日時で使えなければ、ほ�
   assert.deepEqual(kindOf(await copy(tab, path, [SATURDAY, 14, 16])), ["general", "16000", { kind }]);
 });
 
+const STUDENT = { start: String(h(14)), end: String(h(16)), kind: "student", quoted: "10000", price: "10000" };
+/** 選び直してもらう知らせ */
+const [NO_COURT, NO_KIND] = [
+  { court: "もとのコートは、いま出していません。コートを選び直してください。" },
+  { kind: "もとの料金の種類は、この日時では使えません。種類と料金を確かめてください。" },
+];
+/** 欄に入っているコートと種類と、知らせ */
+const chosenOf = (res: Res) => [formOf(res)["court"], formOf(res)["kind"], screen(res).errors];
+
+test("もとのコートか料金の種類の代わりが選んである間は、1 分たっても、ほかの欄を直しても、断られても、選び直してもらう知らせが残る。選び直したら消える", async (t) => {
+  const { app, tab } = await opened(t);
+  const paths = [await book(tab, { ...GUEST, ...STUDENT }), await close(tab, { note: "点検" })] as const;
+  // もとのコート（学生の料金があるのは、ここだけ）を隠し、どのコートでも選べる種類を足す
+  app.db.exec(`UPDATE "court" SET "hidden" = "id" = 'A';
+    UPDATE "courtRate" SET "prices" = json_set("prices", '$.club', json('{"visitor":6000,"member":6000}'));
+    UPDATE "facility" SET "kinds" = json_insert("kinds", '$[#]', json('{"id":"club","name":"部活","note":"","hidden":false}'))`);
+  /** changes を順に直して、そのたびに、画面と、もう一度送った画面と、1 分後の画面が expected になること */
+  const steps = async (opening: Res, expected: unknown[], ...changes: Form[]) => {
+    let page = opening;
+    for (const change of changes) {
+      page = await submit(tab, page, { do: "draft", ...change });
+      const pages = [page];
+      for (const again of [{}, { refresh: "1" }]) pages.push(await submit(tab, page, { do: "draft", ...again }));
+      for (const shown of pages) assert.deepEqual(chosenOf(shown), expected, JSON.stringify(change));
+    }
+    return page;
+  };
+  const both = ["B", "general", { ...NO_COURT, ...NO_KIND }];
+  const time = { start: String(h(13)), end: String(h(15)) };
+  const others = [{ memo: "カギ" }, { phone: "09000000002" }, time, { weeks: "2" }];
+  const page = await steps(await copy(tab, paths[0]), both, {}, ...others);
+  const refused = await submit(tab, page, { do: "book", name: "" });
+  assert.deepEqual(screen(refused).errors, { name: "名前を入力してください。", ...NO_COURT, ...NO_KIND });
+  await steps(refused, both, {});
+
+  const [court, kind] = [{ court: "AB" }, { kind: "club" }];
+  await steps(await steps(page, ["AB", "general", NO_KIND], court), ["AB", "club", {}], kind);
+  await steps(await steps(page, ["B", "club", NO_COURT], kind), ["AB", "club", {}], court);
+  // 別のものにした後で、代わりだったものを選んでもよい
+  const other = await steps(page, ["AB", "club", {}], { ...court, ...kind });
+  await steps(await steps(other, ["B", "club", {}], { court: "B" }), ["B", "general", {}], { kind: "general" });
+
+  const closing = await steps(await copy(tab, paths[1]), ["B", "general", NO_COURT], {}, { note: "清掃" }, ...others);
+  const long = await submit(tab, closing, { do: "close", note: "あ".repeat(31) });
+  assert.deepEqual(screen(long).errors, { note: "理由は30文字以内で入力してください。", ...NO_COURT });
+  await steps(closing, ["AB", "general", {}], court);
+});
+
+test("複製する欄の種類は、選び直すまで、日時を変えるたびに、もとの種類から決め直す。もとの種類を使える日時なら、もとに戻る", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, { ...GUEST, ...STUDENT });
+  const { start, end } = STUDENT;
+  // 学生の料金があるのは、17 時まで
+  const evening = { start: String(h(18)), end: String(h(20)) };
+  const kindOf = (res: Res) => [formOf(res)["kind"], formOf(res)["price"], screen(res).errors];
+  const draft = (res: Res, over: Form = {}) => submit(tab, res, { do: "draft", ...over });
+  const [own, instead] = [
+    ["student", "10000", {}],
+    ["general", "16000", NO_KIND],
+  ];
+  for (const [from, to] of [
+    [14, 16],
+    [18, 20],
+  ] as const) {
+    let page = await copy(tab, path, [SATURDAY, from, to]);
+    for (const time of [evening, evening, { start, end }, { start, end }, evening]) {
+      page = await draft(page, time);
+      assert.deepEqual(kindOf(page), time === evening ? instead : own, `${from} 時に開いて ${time.start}`);
+    }
+    // 画面が変わるのを待たずに押しても、入れる前に、もとの種類に戻ったことを見せる
+    page = await submit(tab, page, { do: "book", start, end });
+    assert.deepEqual([page.status, ...kindOf(page)], [200, ...own]);
+  }
+  // どの種類の料金も無い時間に開いた後でも同じ
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  const night = await copy(tab, path, [SATURDAY, 22, 24]);
+  assert.deepEqual(screen(night).errors, { start: NOT_LENT });
+  assert.deepEqual(kindOf(await draft(night, evening)), instead);
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('false'))`);
+
+  // 選び直した後は、もとの種類に戻さない
+  let chosen = await copy(tab, path, [SATURDAY, 14, 16]);
+  for (const over of [{ kind: "general" }, evening, { start, end }, {}]) {
+    chosen = await draft(chosen, over);
+    assert.deepEqual(kindOf(chosen), ["general", "16000", {}], JSON.stringify(over));
+  }
+  // 代わりの種類のままでも、入れられる
+  await submit(tab, await copy(tab, path, [SATURDAY, 18, 20]), { do: "book" });
+  assert.deepEqual(rows(app, "booking", "kind", "price"), [
+    ["student", 10000],
+    ["general", 16000],
+  ]);
+});
+
 test("休業の「複製する」を押すと、1 週間後の同じ時間・コート・理由が入り、「休業にする」の開いた欄が出る。1 日の休業も、1 面のまま複製できる", async (t) => {
   const { app, tab } = await opened(t);
   const uses = () => rows(app, "courtUse", "courtId", "startAt", "endAt", "note").map((use) => use.join(" "));

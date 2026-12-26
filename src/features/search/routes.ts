@@ -101,15 +101,12 @@ const FIRST = 3;
 async function preview(c: C, when: When, area: Prefecture | City, facilities: Facility[]) {
   const show = (places: Place[]) => listOf(c, when, { first: { title: "", places }, count: FIRST });
   const href = when.link(areaPath(area));
-  const hasEvents = (list: Listing | undefined) => list && "events" in list && list.events.cards.length > 0;
+  const isFound = (list: Listing | undefined) => list && ("groups" in list || list.events.cards.length > 0);
   if ("cities" in area) {
-    const found = inArea(area.code, facilities);
-    const list = await show(plain(found));
-    const all = when.events
-      ? hasEvents(list) && `${area.name}のイベントを、もっと見る`
-      : found.length > 0 && `${area.name}の ${found.length}件をすべて見る`;
     const title = `${area.name}の${when.events ? "イベント" : "施設"}`;
-    return { title, list, more: { href, label: all || `${area.name}の市区町村を選ぶ` } };
+    const list = await show(plain(inArea(area.code, facilities)));
+    const label = isFound(list) ? `${title}を、もっと見る` : `${area.name}の市区町村を選ぶ`;
+    return { title, list, more: { href, label } };
   }
   const { here, near, nearest } = around(area, facilities);
   const list = await show(nearest ? [nearest] : plain([...here, ...near.map((v) => v.facility)]));
@@ -117,7 +114,7 @@ async function preview(c: C, when: When, area: Prefecture | City, facilities: Fa
   return {
     title: nearbyTitle(area),
     list,
-    more: hasEvents(list) ? { href, label: "近くのイベントを、もっと見る" } : undefined,
+    more: isFound(list) ? { href, label: "近くのイベントを、もっと見る" } : undefined,
   };
 }
 

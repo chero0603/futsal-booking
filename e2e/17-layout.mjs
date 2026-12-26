@@ -1,12 +1,12 @@
-// e2e の項目: 画面の枠（共通のメニューの位置、読む画面と広い画面の幅、横のはみ出し、スタッフの一覧の並び、画面の切り替えの動き）。
-// scripts/e2e.mjs が順に読む
+// e2e の項目: 画面の枠（共通のメニューの位置、読む画面と広い画面の幅、横のはみ出し、スタッフの一覧と見出しと台帳の日付の並び、
+// 画面の切り替えの動き）。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { B, db } from "./harness.mjs";
 import { openAdmin, openPage, STILL, staffLogin } from "./browser.mjs";
 import { addEvent } from "./events.mjs";
-import { addFacility, openCourts } from "./facility.mjs";
+import { addFacility, fullDate, openCourts } from "./facility.mjs";
 import { Client, UA, step, unexpected } from "./helpers.mjs";
 
 const MEMBER = "layout-member@example.com";
@@ -171,6 +171,56 @@ await step("スタッフの一覧は、PC では 1 人 1 行で、項目が枠�
     }),
   );
   assert.deepEqual(isRow, [true, true]);
+});
+
+await step("申し込みの無いイベントの画面では、「名簿」の見出しも、ほかの見出しと左端がそろう", async () => {
+  const page = await pageAs(staff);
+  await page.goto(`${B}/staff/t/layout/events/${EVENT}`);
+  await page.getByText("申し込みは、まだありません。").waitFor();
+  for (const width of [360, 1240]) {
+    await sized(page, width);
+    const headings = page.locator("main :is(h1,h2)");
+    assert.deepEqual(await headings.allInnerTexts(), ["冬のカップ", "お客さんのページ", "名簿"]);
+    const lefts = await headings.evaluateAll((all) => all.map((heading) => heading.getBoundingClientRect().left));
+    assert.equal(new Set(lefts).size, 1, `幅 ${width}: ${lefts}`);
+  }
+});
+
+await step("コートが 1 面だけの台帳でも、PC では日付が 1 行に収まり、マスの縦線が行の下まで届く", async () => {
+  const email = "layout-single@example.com";
+  addFacility("single", "ひとつフットサル", [{ email, role: "member" }]);
+  openCourts("single", ["A"]);
+  const single = new Client(UA.windows);
+  await staffLogin(single, email);
+  const page = await pageAs(single);
+  // いちばん長い日付（11月23日（火・祝）など）のある週
+  const today = dateOf(new Date());
+  const holiday = [0, 1].map((n) => `${Number(today.slice(0, 4)) + n}-11-23`).find((date) => date >= today);
+  await page.goto(`${B}/staff/t/single/schedule?date=${holiday}`);
+  assert.equal(await page.locator(`#d-${holiday} .day-name`).textContent(), fullDate(holiday));
+  /** 日ごとの、行の高さ・縦線の長さと、縦線の、上の時刻の目盛りからのずれ */
+  const rows = () =>
+    page.locator(".board").evaluate((board) => {
+      const left = (e) => e.getBoundingClientRect().left;
+      const hour = left(board.querySelector(".hours i"));
+      return [...board.querySelectorAll(".day")].map((day) => {
+        const line = day.querySelector(".line");
+        return [day.clientHeight, line.clientHeight, left(line) - hour];
+      });
+    });
+  for (const width of [720, 1024, 1240]) {
+    await sized(page, width);
+    assert.deepEqual(await rows(), Array(7).fill([40, 40, 0]), `幅 ${width}`);
+    const isOver = await page
+      .locator(".day-name, .hours i")
+      .evaluateAll((all) => all.some((e) => e.scrollWidth > e.clientWidth));
+    assert.equal(isOver, false, `幅 ${width}: 日付か時刻が、となりの列に重なる`);
+  }
+  await page.evaluate(() => document.documentElement.style.setProperty("--t1", "20px"));
+  for (const [day, line] of await rows()) {
+    assert.ok(day > 40, "文字を大きくして、日付を折り返す");
+    assert.equal(line, day);
+  }
 });
 
 await step("画面を移るときはなめらかに切り替わり、動きを減らす設定の人には動かさない", async () => {

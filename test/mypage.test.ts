@@ -316,7 +316,41 @@ test("パスキーの削除: 自分のパスキーだけを、確かめてから
   assert.equal((await tab.get("/passkeys/a.b/delete")).status, 404);
   assert.equal((await tab.post("/passkeys/a.b/delete")).status, 404);
   assert.equal((await tab.post("/passkeys/p_1-A/delete")).location, "/mypage?done=passkey-deleted");
+  for (const id of ["p_1-A", "p3"]) assert.equal((await tab.post(`/passkeys/${id}/delete`)).location, "/mypage", id);
   assert.deepEqual(rows(app, "passkey", "id"), [["p2"], ["p3"]]);
+  await app.settle();
+  assert.deepEqual(changes(app), ["パスキー"], "消したときだけ知らせる");
+  t.mock.method(console, "error", () => {});
+  app.hook.before = (sql) => {
+    if (sql.startsWith('delete from "passkey"')) throw new Error("D1 の障害");
+  };
+  assert.equal((await tab.post("/passkeys/p2/delete")).status, 500, "消せなかったことは隠さない");
+});
+
+test("パスキーの削除とログイン方法の解除: 続けて 2 回押して、要求が重なっても、どちらもマイページに戻る", async (t) => {
+  const { app, tab } = await signedIn(t);
+  for (const { path, add, done } of [
+    { path: "/passkeys/p1/delete", add: () => addPasskey(app, "p1"), done: "/mypage?done=passkey-deleted" },
+    { path: "/unlink/line", add: () => addAccount(app, "line"), done: "/mypage?done=unlinked" },
+  ]) {
+    /** 先の要求の、at 番めの問い合わせの直前に、後の要求を終わりまで動かす。問い合わせがそれより少なければ、後の要求は無い */
+    const pressTwice = async (at: number) => {
+      add();
+      const places: (string | null)[] = [];
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ === at) places.push((await tab.post(path)).location);
+      };
+      places.push((await tab.post(path)).location);
+      return places;
+    };
+    let at = 0;
+    for (let places = await pressTwice(at); places.length === 2; places = await pressTwice(++at)) {
+      assert.ok(places.includes(done), `${path} ${at}`);
+      for (const place of places) assert.match(String(place), /^\/mypage(\?done=|$)/, `${path} ${at}`);
+    }
+    assert.ok(at > 5, `${path} ${at}: 途中に割り込んでいない`);
+  }
 });
 
 test("退会: 会員の情報をすべて消し、ログインと端末の Cookie も消す", async (t) => {
