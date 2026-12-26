@@ -150,7 +150,7 @@ await step(
     };
     for (const width of [320, 360, 1240]) {
       await phone.setViewportSize({ width, height: 780 });
-      assert.deepEqual(await row(".tile"), [["カレンダー", "地図", "友だちに教える"], width === 320 ? 2 : 1, true]);
+      assert.deepEqual(await row(".tile"), [["カレンダー", "地図", "友だちに教える"], 1, true]);
       assert.deepEqual((await row(".todo li")).slice(0, 2), [["1. 施設に行く", "2. 受付", "3. お金を払う"], 1]);
       await fits(phone);
     }

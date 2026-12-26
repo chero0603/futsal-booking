@@ -60,9 +60,7 @@ const buttons = async (tab: Tab, id: string) => {
   for (const url of [`/f/umi/booked/${id}`, "/reservations", "/reservations?view=past"]) {
     const { status, text } = await tab.get(url);
     if (status === 200)
-      found.push(
-        ...names(text, /(<a class="btn[^>]*\/share"[^>]*>.*?<\/a>)/g).map((link) => link.replace(/<svg.*?<\/svg>/, "")),
-      );
+      found.push(...names(text.replaceAll(/<svg.*?<\/svg>/gs, ""), /(<a class="[^>]*\/share"[^>]*>.*?<\/a>)/g));
   }
   return found;
 };
@@ -72,9 +70,7 @@ test("申し込んだ後の画面に、カレンダー・地図・友だちに�
   const { app, tab, id, share } = await entered(t);
   const { text } = await tab.get(`/f/umi/booked/${id}`);
   const [, tiles = ""] = /<div class="after tiles">(.*?)<\/div>/s.exec(text) ?? [];
-  const labels = [
-    ...tiles.matchAll(/<(summary|a) class="btn btn-plain tile"([^>]*)>(<svg class="sign".*?<\/svg>)(.*?)</g),
-  ];
+  const labels = [...tiles.matchAll(/<(summary|a) class="tile"([^>]*)>(<svg class="sign".*?<\/svg>)(.*?)</g)];
   assert.deepEqual(
     labels.map(([, , , , label]) => label),
     ["カレンダー", "地図", "友だちに教える"],
@@ -137,8 +133,8 @@ test("申し込みの完了の画面と一覧から、イベントをカレン�
 test("「友だちに教える」を開くと、イベントのページのリンクが文字で出る。作るものも、止めるものも、記録も無い", async (t) => {
   const { app, tab, id, share, page } = await entered(t);
   assert.deepEqual(await buttons(tab, id), [
-    `<a class="btn btn-plain tile" href="${share}">友だちに教える</a>`,
-    `<a class="btn btn-small" href="${share}" aria-label="友だちに教える" aria-describedby="b-${id}">共有</a>`,
+    `<a class="tile" href="${share}">友だちに教える</a>`,
+    `<a class="ticket-share" href="${share}" aria-label="友だちに教える" aria-describedby="b-${id}">共有</a>`,
   ]);
   const logs = rows(app, "auditLog").length;
   const opened = await tab.get(share);

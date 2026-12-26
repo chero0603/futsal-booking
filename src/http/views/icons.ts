@@ -6,8 +6,12 @@ import type { Html } from "./layout.ts";
 const PATHS = {
   // メニュー
   ball: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 8l3.8 2.8-1.5 4.4h-4.6L8.2 10.8zM12 3v5M20.5 9.5l-4.7 1.3M17.3 19.3l-3-4.1M6.7 19.3l3-4.1M3.5 9.5l4.7 1.3",
+  court: "M2.5 5h19v14h-19zM12 5v14M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5zM2.5 9h3v6h-3M21.5 9h-3v6h3",
   booked: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4",
   me: "M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 21c0-4.5 3-7 8-7s8 2.5 8 7",
+  // イベントの種類（個人参加は ball）
+  school: "M12 5l10 5-10 5L2 10zM6 12.5V17c3 2.5 9 2.5 12 0v-4.5",
+  tournament: "M8 4h8v6a4 4 0 0 1-8 0zM8 6H4.5c0 3 1.5 4.5 3.5 4.5M16 6h3.5c0 3-1.5 4.5-3.5 4.5M12 14v5M8 20h8",
   // イベントのレベル（first は若葉の形、middle と expert は棒グラフ）と印（1 人でもOK は me、ボールは ball）
   first: "M4 3l8 7 8-7v11l-8 7.5-8-7.5zM12 10v11.5",
   middle: "M3 15h4v6H3zM10 9.5h4V21h-4zM17 21h4",
@@ -29,6 +33,7 @@ const PATHS = {
   qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.5v2.5H14zM20 14v2.5M17.5 20H20v-1M14 20h.5",
   close: "M6 6l12 12M18 6L6 18",
   left: "M15 5l-7 7 7 7",
+  right: "M9 5l7 7-7 7",
   minus: "M5 12h14",
   plus: "M5 12h14M12 5v14",
 };

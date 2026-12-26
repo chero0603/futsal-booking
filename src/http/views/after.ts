@@ -35,33 +35,19 @@ const shareButton = (
     ? html`<form method="post" action="${path}"><button type="submit" class="${style}"${attrs}>${text}</button></form>`
     : html`<a class="${style}" href="${path}"${attrs}>${text}</a>`;
 
-/** アイコンを上に置いたボタン */
-const TILE = "btn btn-plain tile";
-/** 予約か申し込みが入った後の画面の、アイコンのボタン。map は、施設の地図 */
-export const afterButtons = ({ share, calendar }: AfterBooking, map: string) => html`<div class="after tiles">
-${
-  calendar
-    ? html`<details class="calendar"><summary class="${TILE}" aria-label="カレンダーに追加">${icon("calendar")}カレンダー</summary>
-${choices(calendar)}</details>`
-    : ""
-}
-<a class="${TILE}" href="${map}">${icon("map")}地図</a>
-${share ? shareButton(share, { style: TILE, text: html`${icon("share")}${SHARE[share.to]}` }) : ""}
-</div>`;
+/** 予約の一覧の札の、「共有」と「カレンダー」。about は、どの予約かを書いた所の id */
+export const shareTile = (share: Share, about: string) =>
+  shareButton(share, {
+    style: "ticket-share",
+    text: html`${icon("share")}共有`,
+    attrs: html` aria-label="${SHARE[share.to]}" aria-describedby="${about}"`,
+  });
+/** 1 つを開くと、ほかの札のものは閉じる。about は、1 件だけの画面なら、要らない */
+export const calendarTile = (calendar: Calendar, about = "") =>
+  html`<details class="calendar" name="calendar"><summary class="tile" aria-label="カレンダーに追加"${about ? html` aria-describedby="${about}"` : ""}>${icon("calendar")}カレンダー</summary>
+${choices(calendar)}</details>`;
 
-/** 予約の一覧の、1 件ごとの小さなボタン。about は、どの予約かを書いた所の id。1 つを開くと、ほかの 1 件のものは閉じる */
-export const afterActions = ({ share, calendar }: AfterBooking, about: string) =>
-  html`${
-    share
-      ? shareButton(share, {
-          style: "btn btn-small",
-          text: "共有",
-          attrs: html` aria-label="${SHARE[share.to]}" aria-describedby="${about}"`,
-        })
-      : ""
-  }${
-    calendar
-      ? html`<details class="calendar" name="calendar"><summary class="btn btn-small" aria-label="カレンダーに追加" aria-describedby="${about}">カレンダー</summary>
-${choices(calendar)}</details>`
-      : ""
-  }`;
+/** 予約か申し込みが入った後の画面の、アイコンのボタン。見た目は、予約の一覧の札と同じ（reservation-css.ts）。map は、施設の地図 */
+export const afterButtons = ({ share, calendar }: AfterBooking, map: string) => html`<div class="after tiles">
+${calendar ? calendarTile(calendar) : ""}<a class="tile" href="${map}">${icon("map")}地図</a>
+${share ? shareButton(share, { style: "tile", text: html`${icon("share")}${SHARE[share.to]}` }) : ""}</div>`;

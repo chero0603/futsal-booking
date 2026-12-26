@@ -329,18 +329,18 @@ await step(
   async () => {
     const [entry] = entriesOf(PICKUP);
     await phone.goto(`${B}/reservations`);
-    assert.deepEqual(await rowsOf(phone, ".rows"), [
-      `${dated} 10:00〜16:00 ${NAME}・冬のカップ（1チーム） 料金 24,000円 受付番号 ${codeText(entriesOf(CUP)[0])} 共有 カレンダー 取り消す`,
-      `${dated} 19:00〜21:00 ${NAME}・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${codeText(entry)} 共有 カレンダー 取り消す`,
+    assert.deepEqual(await rowsOf(phone, ".tickets"), [
+      `${fullDate(day)} 10:00〜16:00 ${NAME} 冬のカップ（1チーム） 24,000円 受付番号 ${codeText(entriesOf(CUP)[0])} 開催決定 共有 カレンダー 取り消す`,
+      `${fullDate(day)} 19:00〜21:00 ${NAME} エンジョイ個サル（3人） 3,500円 受付番号 ${codeText(entry)} あと 2 人で開催 共有 カレンダー 取り消す`,
     ]);
     await phone
-      .locator(".rows > li", { hasText: codeText(entry) })
+      .locator(".tickets > li", { hasText: codeText(entry) })
       .getByRole("link", { name: "取り消す" })
       .tap();
-    await heading(phone, "予約を取り消す");
+    await heading(phone, "取り消しますか？");
     assert.match(await main(phone), /エンジョイ個サル（3人） 受付番号 .* キャンセル料 1,750円（50%）/);
     const mark = log.length;
-    await press(phone, "取り消しを確定する");
+    await press(phone, "取り消す");
     await phone.waitForURL(`${B}/reservations?done=canceled`);
     assert.deepEqual(statusOf(entry), ["canceled", 1750]);
     const mail = await waitMail((m) => m.to === GUEST && /予約を取り消しました/.test(m.subject), mark);
@@ -380,10 +380,10 @@ await step("最少の開催人数に届くと「開催決定」と出て、取�
   const [entry] = entriesOf(CALL);
   await phone.goto(`${B}/reservations`);
   await phone
-    .locator(".rows > li", { hasText: codeText(entry) })
+    .locator(".tickets > li", { hasText: codeText(entry) })
     .getByRole("link", { name: "取り消す" })
     .tap();
-  await press(phone, "取り消しを確定する");
+  await press(phone, "取り消す");
   await phone.waitForURL(`${B}/reservations?done=canceled`);
   assert.equal(await status(), "開催決定・残り 15 人 0 / 15人");
 });

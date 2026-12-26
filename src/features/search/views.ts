@@ -1,5 +1,6 @@
 // お客さんが施設をさがす画面（HTML）
 import { html, raw } from "hono/html";
+import { type Arrival, arrivalNotice } from "../../http/views/checkin.ts";
 import { type EventCard, eventCards } from "../../http/views/event.ts";
 import { searchField } from "../../http/views/fields.ts";
 import { alert, type Html, locateButton } from "../../http/views/layout.ts";
@@ -152,6 +153,7 @@ const visitedList = (visited: PickOption[]) =>
 const NO_FACILITY = html`<p>まだ施設がありません。</p>`;
 
 export const homeBody = (v: {
+  arrival: Arrival | null;
   when: WhenView;
   /** お住まいの地域を登録した直後の知らせ */
   notice: string | null;
@@ -171,7 +173,7 @@ export const homeBody = (v: {
       }
     | undefined;
   prefectures: AreaLink[];
-}): Html => html`<h1>施設をさがす</h1>
+}): Html => html`${arrivalNotice(v.arrival)}<h1>施設をさがす</h1>
 ${alert(v.notice, "info")}
 ${searchForm(v.when, "")}
 ${visitedList(v.visited)}

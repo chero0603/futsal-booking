@@ -26,12 +26,16 @@ const STATES: Record<BookingStatus, CheckinState | null> = {
   canceled: null,
 };
 
-/** 本人 who が、now に受付の画面で見る、予約の状態。ほかの人の予約と、その日（日本時間）に始まらない予約は出さない（null） */
-export function checkinOf(
-  { status, startAt, endAt, owner }: Period & { status: BookingStatus; owner: Person },
-  who: Person,
-  now: Date,
-): CheckinState | null {
-  if (!isOwn(owner, who) || dateOf(startAt) !== dateOf(now)) return null;
+type Booking = Period & { status: BookingStatus };
+/** now の、予約の状態。その日（日本時間）に始まらない予約は null */
+function stateOf({ status, startAt, endAt }: Booking, now: Date): CheckinState | null {
+  if (dateOf(startAt) !== dateOf(now)) return null;
   return status === "booked" && endAt <= now ? "ended" : STATES[status];
 }
+
+/** 本人 who が、now に受付の画面で見る、予約の状態。ほかの人の予約と、その日に始まらない予約は出さない（null） */
+export const checkinOf = ({ owner, ...booking }: Booking & { owner: Person }, who: Person, now: Date) =>
+  isOwn(owner, who) ? stateOf(booking, now) : null;
+
+/** 本人の予約を、now に受け付けられるか。受付への入口（ホームの知らせと、予約の一覧の「受付」）を出すかを決める */
+export const canCheckIn = (booking: Booking, now: Date) => stateOf(booking, now) === "ready";

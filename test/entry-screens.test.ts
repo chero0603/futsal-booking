@@ -233,7 +233,9 @@ test("本人を確かめ、1 つの画面で日時・施設・人数・名前・
   ]);
   // 「カレンダー」で開くものは除く（test/entry-share-screens.test.ts）
   const list = plain((await tab.get("/reservations")).text.replaceAll(/<\/summary>.*?<\/details>/gs, ""));
-  assert.ok(list.includes(`うみ ・エンジョイ個サル（3人） 料金 3,500円 受付番号 ${number} 共有 カレンダー 取り消す`));
+  assert.ok(
+    list.includes(`うみ エンジョイ個サル（3人） 3,500円 受付番号 ${number} あと 5 人で開催 共有 カレンダー 取り消す`),
+  );
   // 申し込んだ後は、イベントのページで、申し込み済みと分かる
   const after = await tab.get(page(id));
   assert.equal(barOf(after.text), "このイベントには、申し込み済みです。 予約の一覧を見る");
