@@ -59,13 +59,19 @@ login.post("/login/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
+/** アプリのタブの、はじめの画面 */
+const TAB_HOMES = ["/", "/court", RESERVATIONS, "/mypage"];
 /**
- * ログアウトの後に開く画面。アプリでは、マイページと予約の一覧のタブに「参加する」の画面が出ないように、そのタブのはじめの画面にする
- * （ログインしていないので、ログイン画面になる）。入力を断った画面は、アドレスが送り先（/mypage/customer など）のまま。
- * コートを借りる画面のボタン（src/http/views/booking.ts の endGuest）からは、「コート」のタブのはじめの画面にする
+ * ログアウトの後に開く画面。アプリでは、ほかのタブの画面が出ないように、開いているタブのはじめの画面にする（マイページと予約の一覧は、
+ * ログインしていないので、ログイン画面になる）。どのタブかは、User-Agent に付いている（app/src/server.ts の appName）。
+ * 付けない前のアプリでは、ボタンのある画面で決める。マイページと予約の一覧からは、その画面（入力を断った画面は、アドレスが送り先
+ * （/mypage/customer など）のまま）、コートを借りる画面のボタン（src/http/views/booking.ts の endGuest）からは、「コート」のタブの画面
  */
 function afterLogout(c: C) {
   if (!inApp(c)) return "/";
+  const agent = c.req.header("user-agent") ?? "";
+  const home = TAB_HOMES.find((path) => agent.endsWith(` (${path})`));
+  if (home) return home;
   if (c.req.query("from") === "court") return "/court";
   const from = URL.parse(c.req.header("referer") ?? "")?.pathname;
   return ["/mypage", RESERVATIONS].find((path) => path === from || from?.startsWith(`${path}/`)) ?? "/";

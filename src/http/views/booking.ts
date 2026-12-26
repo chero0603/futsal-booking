@@ -16,7 +16,7 @@ export const facilityContact = (phone: string) =>
 
 /**
  * 会員でない人が、確かめた状態を終わらせるボタン（送り先は features/login）。共用の端末で、次の人に予約を見せないため。コートを借りる
- * 画面に出すなら、from を付ける（アプリの「コート」のタブで押したときに、そのタブのはじめの画面に戻す）
+ * 画面に出すなら、from を付ける（どのタブかを名乗らない前のアプリで、「コート」のタブのはじめの画面に戻す）
  */
 export const endGuest = (from?: "court") => html`${postButton(
   `/logout${from ? `?from=${from}` : ""}`,

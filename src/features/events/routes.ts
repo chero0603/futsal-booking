@@ -190,7 +190,10 @@ events.post(
   }),
 );
 
-const CHANGED = "見ている間に、内容か日時が変わりました。確かめて、もう一度「中止する」を押してください。";
+const CHANGED =
+  "見ている間に、内容か日時が変わったか、開催が決まりました。確かめて、もう一度「中止する」を押してください。";
+/** 中止を確かめる画面で見せたもの。申し込みが入って開催が決まっても、版は変わらないので、決まったかも入れる */
+const shownOf = (event: Event) => `${event.version}${isDecided(event) ? "-decided" : ""}`;
 function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null = null) {
   const path = eventLink(o, event.id);
   const body = confirmBody({
@@ -205,7 +208,7 @@ function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null
     ],
     action: `${path}/cancel`,
     button: "中止する",
-    version: event.version,
+    version: shownOf(event),
     danger: true,
     back: path,
   });
@@ -216,11 +219,14 @@ events.get(
   onOpenEvent((c, o, event) => cancelPage(c, o, event)),
 );
 
-/** 見ていた版のままなら中止する。ほかの人が先に直していたら（日時かコートも変えられる）、いまの内容を確かめ直してもらう */
+/**
+ * 見せたもののままなら中止する。ほかの人が先に直したか（日時かコートも変えられる）、「開催決定」と見せないうちに開催が決まったら、いまの
+ * 内容を確かめ直してもらう
+ */
 events.post(
   `${EVENT}/cancel`,
   onOpenEvent(async (c, o, event) => {
-    if ((await sentValues(c))["version"] !== String(event.version)) return cancelPage(c, o, event, CHANGED);
+    if ((await sentValues(c))["version"] !== shownOf(event)) return cancelPage(c, o, event, CHANGED);
     const { events: store } = c.var.store;
     const log = { actor: staffActor(c, o), detail: placeText(event.courts.join("・"), event) };
     const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
@@ -229,7 +235,7 @@ events.post(
     const notices = { entered: noticeTo("entered"), waiting: isAccepting(event, now) ? noticeTo("waiting") : null };
     if (await store.cancel(o.tenant.id, event, log, notices, now)) c.var.sendQueuedMails();
     else {
-      // 読んでから書き込むまでに、ほかの人が直したか、中止した
+      // 読んでから書き込むまでに、ほかの人が直したか、開催が決まったか、中止した
       const latest = await store.find(o.tenant.id, event.id);
       if (latest && !latest.canceledAt) return cancelPage(c, o, latest, CHANGED);
     }

@@ -2,9 +2,10 @@
 // アプリでは使えないログイン方法を出さない（docs/rules.md「アプリでのログイン」）。ほかの働きは、ブラウザと同じ（docs/security.md）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { appName } from "../app/src/server.ts";
 import { startApp } from "./app.ts";
 import { fill, span } from "./booking.ts";
-import { add, page as eventPage } from "./entries.ts";
+import { add, enter, entryOf, page as eventPage } from "./entries.ts";
 import {
   addAccount,
   addMember,
@@ -24,7 +25,7 @@ import {
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { h, names, plain } from "./ledger.ts";
-import { at, book, FORM, LOGIN, termsOf, umi } from "./reserve.ts";
+import { at, BOOK, book, FORM, LOGIN, termsOf, umi } from "./reserve.ts";
 import { codeRoutes, customerScreens, tenantRoutes } from "./routes.ts";
 import { choose } from "./search.ts";
 
@@ -32,6 +33,8 @@ const APP =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0";
 const SAFARI =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+/** はじめの画面が home のタブ。APP は、どのタブかを名乗らない前のアプリ */
+const appTab = (home: string) => APP.replace("FutsalApp/1.0.0", appName("1.0.0", home));
 type Res = Awaited<ReturnType<Tab["get"]>>;
 
 /** アプリの中の画面にする */
@@ -109,7 +112,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   );
 });
 
-test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。コートの予約の画面からは、コートのタブのはじめの画面に、ほかの画面とブラウザでは、ホームへ移る", async (t) => {
+test("どのタブかを名乗らない前のアプリでは、マイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。コートの予約の画面からは、コートのタブのはじめの画面に、ほかの画面とブラウザでは、ホームへ移る", async (t) => {
   const { tab } = await signedIn(t);
   /** ボタンのある画面 from からログアウトした先（ブラウザ、アプリ） */
   const logout = async (from: string, action = "/logout") => {
@@ -133,6 +136,46 @@ test("アプリのマイページか予約の一覧でログアウトすると�
   assert.deepEqual(await logout("https://evil.example/mypage"), ["/", "/mypage"]);
   tab.headers.delete("referer");
   assert.equal((await tab.post("/logout")).location, "/");
+});
+
+test("アプリで、会員でない人が「この端末での確認を終える」を押すと、コートの予約でもイベントの申し込みでも、開いているタブのはじめの画面に戻る。ログアウトも同じ", async (t) => {
+  const app = umi(t);
+  const id = await add(app);
+  /** はじめの画面が home のタブで、本人を確かめて、進めた画面 */
+  const go = async (home: string, email: string, next: string, run: (tab: Tab) => Promise<string>) => {
+    const tab = app.browser();
+    tab.headers.set("user-agent", appTab(home));
+    await signIn(app, tab, email, `?${new URLSearchParams({ next })}`);
+    const path = await run(tab);
+    const [end = ""] = screen(await tab.get(path)).actions.filter((action) =>
+      action.endsWith(" この端末での確認を終える"),
+    );
+    tab.headers.set("referer", `http://localhost:8787${path}`);
+    return (await tab.post(end.split(" ")[0] ?? "")).location;
+  };
+  const entry = entryOf(id);
+  const ended = {
+    "参加するのタブで、コートを予約": await go("/", "a@example.jp", BOOK, (tab) => book(tab)),
+    "コートのタブで、イベントに申し込み": await go("/court", "b@example.jp", entry, (tab) => enter(tab, entry)),
+  };
+  assert.deepEqual(ended, { "参加するのタブで、コートを予約": "/", "コートのタブで、イベントに申し込み": "/court" });
+  const NOON = at("/book", { start: "720", end: "780" });
+  for (const [i, home] of ["/", "/court", "/reservations", "/mypage"].entries())
+    for (const [j, url] of [NOON, "/reservations"].entries())
+      assert.equal(await go(home, `guest${i}${j}@example.jp`, url, async () => url), home, `${home} のタブの ${url}`);
+
+  // 会員のログアウトも同じ。行き先は、4 つのタブのはじめの画面だけ
+  const tab = app.browser();
+  const logout = async (agent: string) => {
+    tab.headers.set("user-agent", agent);
+    tab.headers.set("referer", "http://localhost:8787/mypage");
+    return (await tab.post("/logout")).location;
+  };
+  assert.equal(await logout(appTab("/")), "/");
+  assert.equal(await logout(appTab("/reservations")), "/reservations");
+  for (const other of ["https://evil.example/", "//evil.example", "/staff", "/courts", ""])
+    assert.equal(await logout(appTab(other)), "/mypage", `知らないタブ（${other}）は、名乗らないのと同じ`);
+  assert.equal(await logout(`${SAFARI} (/court)`), "/", "ブラウザ");
 });
 
 test("フォームを送った後の画面は、アプリに知らせない（アドレスだけでは、開き直せないため）", async (t) => {

@@ -543,7 +543,8 @@ test("中止を確かめている間に、ほかの人がイベントを動か�
     assert.equal((await tab.post(`${path}/edit`, moved)).location, `${path}?done=saved`);
   };
   const asksAgain = (page: Awaited<ReturnType<typeof tab.post>>, day: string) => {
-    const CHANGED = "見ている間に、内容か日時が変わりました。確かめて、もう一度「中止する」を押してください。";
+    const CHANGED =
+      "見ている間に、内容か日時が変わったか、開催が決まりました。確かめて、もう一度「中止する」を押してください。";
     assert.deepEqual([page.status, screen(page).notices], [400, [`error: ${CHANGED}`]]);
     assert.match(plain(page.text), new RegExp(`${day} 10:00〜12:00 個人参加・Aコート `));
     assert.deepEqual(rows(app, "event", "canceledAt"), [[null]]);
@@ -557,6 +558,34 @@ test("中止を確かめている間に、ほかの人がイベントを動か�
   asksAgain(third, "2026年12月27日（日）");
   assert.equal((await button(tab, third.text, "中止する")()).location, `${path}?done=canceled`);
   assert.equal(audit(app).at(-1), "event.cancel / s1 / Aコート 2026-12-27 10:00〜12:00");
+});
+
+test("中止を確かめている間に、申し込みが最少の開催人数に届いたら、中止せずに、「開催決定」と出している回だと、確かめ直してもらう。書き込む直前でも同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  /** 申し込みが before 人のときに中止の画面を開き、送る前か、書き込む直前（isLate）に、もう 1 人が申し込んだところ */
+  const canceling = async (before: number, isLate: boolean) => {
+    const path = await make(tab, { "court-A": "1" });
+    if (before) enter(app, path, before);
+    const cancel = button(tab, (await tab.get(`${path}/cancel`)).text, "中止する");
+    const enterOne = () => enter(app, path, 1);
+    if (isLate) beforeBatch(app, 'SET "canceledAt"', enterOne);
+    else enterOne();
+    return { path, page: await cancel() };
+  };
+  const DECIDED =
+    "見ている間に、内容か日時が変わったか、開催が決まりました。確かめて、もう一度「中止する」を押してください。";
+  for (const isLate of [false, true]) {
+    const { path, page } = await canceling(7, isLate);
+    assert.deepEqual([page.status, screen(page).notices], [400, [`error: ${DECIDED}`]], isLate ? "直前" : "前");
+    assert.match(plain(page.text), /開催決定と出している回です。/);
+    assert.match((await tab.get(path)).text, /<p class="big">開催決定・残り 7 人<\/p>/);
+    assert.equal((await button(tab, page.text, "中止する")()).location, `${path}?done=canceled`);
+    // まだ届かないか、「開催決定」と見せた後の申し込みなら、そのまま中止する
+    for (const before of [6, 8]) {
+      const other = await canceling(before, isLate);
+      assert.equal(other.page.location, `${other.path}?done=canceled`, `${before} 人から`);
+    }
+  }
 });
 
 test("開いている最中のイベントは、直すことも中止もできる。終わったイベントは、見るだけになる", async (t) => {
