@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
-import { pushReply } from "../app/src/bridge.ts";
+import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
@@ -211,10 +211,48 @@ await step("開いた画面と、フォームを送ったことを、アプリ�
   await page.locator("[data-error-summary]").waitFor();
   await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
   await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
-  assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
+  const startedAt = await page.evaluate(() => performance.timing.requestStart);
+  assert.deepEqual(told, [
+    { type: "sent", isLeaving: false },
+    { type: "opened", url: `${B}/help/recovery`, startedAt },
+  ]);
 });
 
-const isSent = () => told.some(({ type }) => type === "sent");
+/** 欄に打っているかの、いちばん新しい知らせ。届くのを待つ */
+async function isEditing() {
+  await sleep(500);
+  return told.findLast(({ type }) => type === "editing")?.isEditing;
+}
+await step("次の画面から「戻る」で戻り、打った内容が欄に戻ったら、打っていると、アプリに知らせる", async () => {
+  const page = await open();
+  await page.addInitScript(TELL_EDITING);
+  await page.goto(`${B}/login`);
+  assert.equal(await isEditing(), false);
+  await page.fill("#email", "takibi");
+  await page.locator("#email").blur();
+  assert.equal(await isEditing(), true);
+  await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
+  await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
+  assert.equal(await isEditing(), false);
+  await page.goBack();
+  await arrive(page, "/login", "ログイン・会員登録");
+  assert.equal(await page.inputValue("#email"), "takibi");
+  assert.equal(await isEditing(), true);
+});
+
+await step("スケジュール表に出すコートの組を切り替えても、欄に打っているとは知らせない", async () => {
+  addFacility("yagura", "やぐらフットサル");
+  openCourts("yagura", ["A", "B", "C", "D", "E"]);
+  const page = await open();
+  await page.addInitScript(TELL_EDITING);
+  await page.goto(`${B}/f/yagura`);
+  await page.getByText("Eコート", { exact: true }).first().tap();
+  assert.equal(await page.locator("#g2").isChecked(), true);
+  assert.equal(await isEditing(), false);
+});
+
+const isSending = ({ type }) => type === "sent";
+const isSent = () => told.some(isSending);
 await step(
   "断られたアイコンの画像のまま保存を押しても、送ったとは知らせない。画像を直して保存したら、知らせる",
   async () => {
@@ -257,11 +295,11 @@ await step(
     const next = page.getByRole("link", { name: "この内容で進む" });
     await next.waitFor();
     assert.match(page.url(), new RegExp(`date=${day}&start=\\d+`));
-    assert.deepEqual(told.at(-1), { type: "opened", url: page.url() });
+    assert.partialDeepStrictEqual(told.at(-1), { type: "opened", url: page.url() });
     await page.goBack();
     await next.waitFor({ state: "hidden" });
     assert.doesNotMatch(page.url(), /start=/);
-    assert.deepEqual(told.at(-1), { type: "opened", url: page.url() });
+    assert.partialDeepStrictEqual(told.at(-1), { type: "opened", url: page.url() });
   },
 );
 
@@ -367,12 +405,18 @@ await step(
 await step(
   "アプリのマイページでログアウトすると、そのタブにログイン画面が出る。予約の一覧で、この端末での確認を終えても同じ",
   async () => {
+    // アプリは、打ちかけのあるほかのタブも、すぐに読み直す（前の人の内容を残さない）
+    const leaving = [{ type: "sent", isLeaving: true }];
     await member.goto(`${B}/mypage`);
+    told.length = 0;
     await press(member, "ログアウト");
     await arrive(member, "/login", "ログイン・会員登録");
+    assert.deepEqual(told.filter(isSending), leaving);
     await guest.goto(`${B}/reservations`);
+    told.length = 0;
     await press(guest, "この端末での確認を終える");
     await arrive(guest, "/login?next=%2Freservations", "予約した方の確認");
+    assert.deepEqual(told.filter(isSending), leaving);
   },
 );
 

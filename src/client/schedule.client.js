@@ -104,6 +104,20 @@
       if (control.matches("[aria-invalid]")) control.closest("details")?.toggleAttribute("open", true);
     }
     for (const next of page.querySelectorAll("[data-live]")) patch(document.getElementById(next.id), next);
+    listErrors();
+  }
+
+  /**
+   * 複製で、コートと種類を選び直してもらう案内は、取り直すたびに確かめる（new.ts の swapErrors）ので、欄のそばから消えたら、上の誤りの
+   * 一覧からも消す。ほかの誤りは、ボタンを押すまで直ったか分からないので、残す
+   */
+  function listErrors() {
+    const summary = document.querySelector("[data-error-summary]");
+    for (const id of ["court", "kind"]) {
+      if (document.getElementById(`${id}-error`)?.textContent) continue;
+      summary?.querySelector(`a[href="#${id}"]`)?.closest("li").remove();
+    }
+    if (!summary?.querySelector("li")) summary?.remove();
   }
 
   /** いまの URL の画面を取り直して、出す。台帳の欄があれば、その内容（draftOf）を送り、欄も直す */

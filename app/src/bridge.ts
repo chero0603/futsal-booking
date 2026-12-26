@@ -5,34 +5,42 @@ import { isInside } from "./links.ts";
 export type CalendarEvent = { title: string; place: string; note: string; startAt: Date; endAt: Date };
 
 /**
- * opened: 画面が開いた（url は、開き直すときのアドレス）。editing: 欄に打っているか（TELL_EDITING）。sent: 予約・取り消し・ログ
- * インなどのフォームを送った。share: スマホの共有の画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。
- * push: 通知を受け取れるようにする（返事は pushReply）
+ * opened: 画面が開いた（url は、開き直すときのアドレス）。editing: 欄に打っているか（TELL_EDITING）。どちらの startedAt も、その画面を
+ * サーバーに求めた時刻で、送った後に転送されたら、転送先を求めた時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り
+ * 消し・ログインなどのフォームを送った（isLeaving は、ログアウト）。share: スマホの共有の画面を開く。calendar: スマホのカレンダーに
+ * 入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
  */
 export type Message =
-  | { type: "opened"; url: string }
-  | { type: "editing"; isEditing: boolean }
-  | { type: "sent" | "scan" | "push" }
+  | { type: "opened"; url: string; startedAt: number }
+  | { type: "editing"; isEditing: boolean; startedAt: number }
+  | { type: "sent"; isLeaving: boolean }
+  | { type: "scan" | "push" }
   | { type: "share"; text: string }
   | { type: "calendar"; event: CalendarEvent };
 
 /** 読む前の値。中身は、まだ分からない */
-type Raw = Partial<Record<"type" | "url" | "isEditing" | "text" | keyof CalendarEvent, unknown>>;
+type Raw = Partial<
+  Record<"type" | "url" | "isEditing" | "startedAt" | "isLeaving" | "text" | keyof CalendarEvent, unknown>
+>;
 
 /** つなぎ先の画面からの、決まった形のものだけを読む。from は、送ってきた画面のアドレス（Android では、オリジンだけ） */
 export function readMessage(data: string, from: string, server: string): Message | null {
   if (!isInside(from, server)) return null;
   const raw = parse(data);
+  // app.client.js は 1 時間キャッシュされるので、isLeaving と startedAt の無い、前のものから届くことがある
   switch (raw.type) {
     case "sent":
+      return { type: raw.type, isLeaving: raw.isLeaving === true };
     case "scan":
     case "push":
       return { type: raw.type };
     case "opened":
       if (!isText(raw.url) || !isInside(raw.url, server)) return null;
-      return { type: raw.type, url: addressToReopen(raw.url) };
-    case "editing":
-      return typeof raw.isEditing === "boolean" ? { type: raw.type, isEditing: raw.isEditing } : null;
+      return { type: raw.type, url: addressToReopen(raw.url), startedAt: Number(raw.startedAt) || 0 };
+    case "editing": {
+      const { type, isEditing, startedAt } = raw;
+      return typeof isEditing === "boolean" && typeof startedAt === "number" ? { type, isEditing, startedAt } : null;
+    }
     case "share":
       return isText(raw.text) ? { type: raw.type, text: raw.text } : null;
     case "calendar": {
@@ -59,10 +67,12 @@ function addressToReopen(url: string) {
  * 同じ）にする。ほかのタブで本人を確かめていれば、そのまま使え、まだなら、サーバーがログイン画面へ戻す
  */
 export function addressToRefresh(url: string, server: string) {
-  const { pathname, searchParams } = new URL(url);
-  const next = server + (searchParams.get("next") ?? "/mypage");
-  return pathname === "/login" && isInside(next, server) ? next : url;
+  const next = server + (new URL(url).searchParams.get("next") ?? "/mypage");
+  return isLogin(url) && isInside(next, server) ? next : url;
 }
+
+/** ログイン画面か。退会や登録の取り消しなどを終えて、ここに着いたら、もう本人ではない */
+export const isLogin = (url: string) => new URL(url).pathname === "/login";
 
 /** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
 export function oneAtATime(answer: () => Promise<void>) {
@@ -77,13 +87,30 @@ export function oneAtATime(answer: () => Promise<void>) {
 }
 
 /**
- * 欄に打っているかを知らせる文（画面の中で動かす）。画面が開いたときに false、打つたびに true を送る。アプリが、どの画面にも入れる（入力の
- * 誤りの画面には、app.client.js が無い）。WebView の onLoadStart は、画面の中の # のリンクでも起きる（Android）ので、使わない
+ * 欄に打っているかを知らせる文（画面の中で動かす）。画面が開いたときと、打つたびに送る。送るフォームの無いもの（スケジュール表に出す
+ * コートの組）は数えない。「戻る」で戻ると、前の画面がそのまま出るか（iPhone）、打った内容がブラウザの手で欄に戻る（Android）ことがあり、
+ * どちらも打ったとは知らされないので、欄がはじめの値と違うかも見る。Android では、画面が開き終わった後に動くこともある。
+ * アプリが、どの画面にも入れる（入力の誤りの画面には、app.client.js が無い）。WebView の onLoadStart は、画面の中の # のリンクでも
+ * 起きる（Android）ので、使わない
  */
 export const TELL_EDITING = `{
-  const tell = (isEditing) => ReactNativeWebView.postMessage(JSON.stringify({ type: "editing", isEditing }));
-  tell(false);
-  addEventListener("input", () => tell(true));
+  const startedAt = performance.timing.requestStart;
+  let isEditing = false;
+  const isFilled = ({ options, value, defaultValue, checked, defaultChecked }) => {
+    const first = options && ([...options].find((option) => option.defaultSelected) ?? options[0]);
+    return value !== (first?.value ?? defaultValue) || checked !== defaultChecked;
+  };
+  const tell = () => {
+    isEditing ||= [...document.querySelectorAll("form :is(input, select, textarea)")].some(isFilled);
+    ReactNativeWebView.postMessage(JSON.stringify({ type: "editing", isEditing, startedAt }));
+  };
+  tell();
+  addEventListener("pageshow", tell);
+  addEventListener("input", ({ target }) => {
+    if (!target.form) return;
+    isEditing = true;
+    tell();
+  });
 } true;`;
 
 /** 画面に、このスマホの番号を渡す文（画面の中で動かす）。待つ間に開いた、受け取れない画面では、何もしない */

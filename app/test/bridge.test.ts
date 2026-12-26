@@ -7,16 +7,24 @@ import { pushReply, readMessage } from "../src/bridge.ts";
 const SERVER = "http://192.0.2.10:8787";
 const read = (message: unknown, from = `${SERVER}/f/minato`) => readMessage(JSON.stringify(message), from, SERVER);
 
+const open = (path: string) => read({ type: "opened", url: SERVER + path, startedAt: 1 });
+
 test("つなぎ先の画面からの、開いた・打っている・送ったの知らせを読む", () => {
-  assert.deepEqual(read({ type: "sent" }), { type: "sent" });
-  for (const isEditing of [true, false])
-    assert.deepEqual(read({ type: "editing", isEditing }), { type: "editing", isEditing });
-  assert.deepEqual(read({ type: "opened", url: `${SERVER}/reservations` }), {
-    type: "opened",
-    url: `${SERVER}/reservations`,
-  });
+  for (const is of [true, false]) {
+    assert.deepEqual(read({ type: "sent", isLeaving: is }), { type: "sent", isLeaving: is });
+    const editing = { type: "editing", isEditing: is, startedAt: 1.5 };
+    assert.deepEqual(read(editing), editing);
+  }
+  const opened = { type: "opened", url: `${SERVER}/reservations`, startedAt: 1.5 };
+  assert.deepEqual(read(opened), opened);
   // Android では、送ってきた画面のアドレスが、オリジンだけで届く
-  assert.deepEqual(read({ type: "sent" }, SERVER), { type: "sent" });
+  assert.deepEqual(read({ type: "scan" }, SERVER), { type: "scan" });
+});
+
+test("キャッシュに残った前の app.client.js からの、時刻などの無い知らせも読む", () => {
+  assert.deepEqual(read({ type: "sent" }), { type: "sent", isLeaving: false });
+  const url = `${SERVER}/reservations`;
+  assert.deepEqual(read({ type: "opened", url }), { type: "opened", url, startedAt: 0 });
 });
 
 test("開き直すアドレスから、前の操作の知らせ（?done=）を外す。会員登録の直後の地域の画面では、次に進む画面が決まるので、残す", () => {
@@ -26,31 +34,37 @@ test("開き直すアドレスから、前の操作の知らせ（?done=）を�
     ["/mypage?done=customer#customer", "/mypage#customer"],
     ["/?done=home-area&date=2026-12-26&show=event", "/?date=2026-12-26&show=event"],
     [joined, joined],
-  ])
-    assert.deepEqual(read({ type: "opened", url: SERVER + shown }), { type: "opened", url: SERVER + reopened }, shown);
+  ] as const)
+    assert.deepEqual(open(shown), { type: "opened", url: SERVER + reopened, startedAt: 1 }, shown);
 });
 
 test("通信が切れた後にログイン画面を開き直すと、ログイン画面が出る（「別のアドレスにする」の後に、前のアドレスの一覧へ進まない）", () => {
   for (const [shown, reopened] of [
     ["/login?next=%2Freservations", "/login?next=%2Freservations"],
     ["/login?done=deleted", "/login"],
-  ])
-    assert.deepEqual(read({ type: "opened", url: SERVER + shown }), { type: "opened", url: SERVER + reopened }, shown);
+  ] as const)
+    assert.deepEqual(open(shown), { type: "opened", url: SERVER + reopened, startedAt: 1 }, shown);
 });
 
 test("ほかのサイトの画面と、画面の中のほかのサイトの枠からの知らせは、読まない", () => {
   for (const from of ["https://example.com/", "https://challenges.cloudflare.com", "about:blank", ""])
-    for (const type of ["sent", "scan"]) assert.equal(read({ type }, from), null, `${type} ${from}`);
+    for (const type of ["sent", "scan"]) assert.equal(read({ type, isLeaving: false }, from), null, `${type} ${from}`);
 });
 
 test("開いた画面として受け取るのは、つなぎ先の、お客さんの画面だけ", () => {
   for (const url of ["https://example.com/", `${SERVER}/staff`, "/reservations", 1, undefined])
-    assert.equal(read({ type: "opened", url }), null, String(url));
+    assert.equal(read({ type: "opened", url, startedAt: 1 }), null, String(url));
 });
 
 test("決まった形でないものは、読まない", () => {
-  for (const data of ["", "sent", "null", "1", "[]", '{"type":"other"}', '{"type":"editing"}', "{"])
+  for (const data of ["", "sent", "null", "1", "[]", "{", '{"type":"other"}'])
     assert.equal(readMessage(data, SERVER, SERVER), null, data);
+  for (const part of [
+    { type: "editing", isEditing: true },
+    { type: "editing", startedAt: 1 },
+    { type: "editing", isEditing: true, startedAt: "1" },
+  ])
+    assert.equal(read(part), null, JSON.stringify(part));
 });
 
 test("店頭の QR を読む頼みを読む。ほかの値は、受け取らない", () => {
