@@ -22,13 +22,11 @@ import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { readServer } from "./server.ts";
+import { changed, shouldRefresh, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 /** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
 const APP_NAME = `FutsalApp/${Constants.expoConfig?.version}`;
-
-/** 開いてあるタブの、内容が古くなった印（isStale）の付け外し。どれかのタブで、予約・取り消し・ログインなどを終えたら、ほかのタブに付ける */
-const tabs = new Set<(isStale: boolean) => void>();
 
 /** ブラウザか、地図・電話・メールなどのアプリで開く */
 const openOutside = (url: string) =>
@@ -49,6 +47,8 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
   const [shown, setShown] = useState({ id: 0, url: first });
   const [isStale, setIsStale] = useState(false);
+  /** 送った後、次の画面が開き終わるまで。入力の誤りなどで、同じ画面が出たときも終わる（isSending は、出し直して済むまで続く） */
+  const isWaiting = useRef(false);
   const [isOffline, setIsOffline] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -79,19 +79,15 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     if (!isFocused) setIsScanning(false);
   }, [isFocused]);
 
-  useEffect(() => {
-    tabs.add(setIsStale);
-    return () => void tabs.delete(setIsStale);
-  }, []);
+  useEffect(() => watchChanges(setIsStale), []);
 
-  // 古くなったタブは、開いているか、次に開いたときに読み直す。送った結果を待っている間は、結果が見えなくなるので、読み直さない
   useEffect(() => {
-    if (!isFocused || !isStale || isSending.current) return;
+    if (!shouldRefresh({ isFocused, isStale, isWaiting: isWaiting.current })) return;
     setIsStale(false);
     // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
     const [url] = addressToRefresh(page.current, SERVER).split("#");
     view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
-  }, [isFocused, isStale, isSending]);
+  }, [isFocused, isStale]);
 
   // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「さがす」のタブに戻るか、アプリを閉じる（expo-router の動き）
   useEffect(() => {
@@ -107,7 +103,7 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     page.current = url;
     if (!isSending.current) return;
     isSending.current = false;
-    for (const mark of tabs) mark(mark !== setIsStale);
+    changed(setIsStale);
   };
   const [turnOnPush] = useState(() =>
     oneAtATime(async () => {
@@ -123,7 +119,10 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message.url);
-    if (message?.type === "sent") isSending.current = true;
+    if (message?.type === "sent") {
+      isSending.current = true;
+      isWaiting.current = true;
+    }
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
@@ -162,6 +161,9 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
         onMessage={receive}
         onLoad={() => setIsOffline(false)}
+        onLoadEnd={() => {
+          isWaiting.current = false;
+        }}
         onError={(event) => {
           if (shouldGoBack(event.nativeEvent, SERVER)) {
             event.preventDefault();

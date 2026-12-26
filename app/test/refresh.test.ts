@@ -1,4 +1,4 @@
-// ほかのタブで予約やログインなどを終えた後の読み直しと、続けて届いた頼みの扱い
+// ほかのタブで何かを終えた後に読み直すアドレスと、続けて届いた頼みの扱い
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addressToRefresh, oneAtATime } from "../src/bridge.ts";
