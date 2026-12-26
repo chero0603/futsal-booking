@@ -17,6 +17,9 @@ const CUP = {
   type: "tournament",
   name: "冬のカップ",
   about: "経験者向け。\n1 チーム 8 人まで",
+  level: "expert",
+  ball: "1",
+  shoes: "1",
   start: String(h(10)),
   end: String(h(16)),
   "court-A": "1",
@@ -33,8 +36,10 @@ const CUP = {
 const copy = (tab: Tab, path: string, query = "") => tab.get(`${path}/copy${query}`);
 /** やめるリンクの先 */
 const back = (html: string) => names(html, /<a class="btn btn-plain" href="([^"]*)">やめる<\/a>/g);
-const contents = (app: App) =>
-  rows(app, "event", "type", "name", "about", "capacity", "minimum", "prices", "closeHours", "showName", "courtIds");
+const CONTENT = `type name about level alone ball bib shoes capacity minimum prices closeHours showName courtIds`.split(
+  " ",
+);
+const contents = (app: App) => rows(app, "event", ...CONTENT);
 
 test("「複製する」を押すと、もとの内容のすべてと、1 週間後の同じ時間が入った、作る画面が開く。保存するまでは何も入らず、保存すると、申し込み 0 件の別のイベントになる", async (t) => {
   const { app, tab } = await opened(t);
@@ -66,6 +71,7 @@ test("「複製する」を押すと、もとの内容のすべてと、1 週間
     "申し込み: 0 / 8チーム",
   ]);
   const [original, copied] = contents(app);
+  assert.deepEqual(original?.slice(3, 8), ["expert", 0, 1, 0, 1], "レベルと印");
   assert.deepEqual(copied, original);
   assert.deepEqual(rows(app, "event", "id", "startAt", "endAt", "version", "canceledAt").slice(0, 1), before);
   assert.deepEqual(rows(app, "eventEntry", "eventId", "people", "status"), [[idOf(path), 7, "booked"]]);
@@ -80,6 +86,7 @@ test("決めていない所は、空のまま複製する。表に出すかは�
     type: "pickup",
     name: "エンジョイ個サル",
     about: "",
+    level: "",
     date: "2027-01-01",
     start: String(h(19)),
     end: String(h(21)),

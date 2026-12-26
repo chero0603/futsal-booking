@@ -26,7 +26,7 @@ const NOTICE = {
 test("作ったイベントを、内容・使うコートの ID と名前（並び順）・申し込みの数と一緒に読める", async () => {
   const { db, events } = facilityDb();
   db.exec(`UPDATE "court" SET "name" = '第' || "id", "position" = 0 WHERE "id" = 'C'`);
-  const content = event({ courtIds: ["A", "C"] });
+  const content = event({ courtIds: ["A", "C"], level: "first", alone: true, bib: true });
   const id = (await events.add("t1", content, STAFF, NOW)) ?? assert.fail();
   const { times, ...rest } = content;
   assert.deepEqual(await events.find("t1", id), {
@@ -89,7 +89,8 @@ test("内容を直せる。種類・料金は変わらない。ほかの人が�
   const { events, rows } = facilityDb();
   const id = (await events.add("t1", event(), STAFF)) ?? assert.fail();
   const before = (await events.find("t1", id)) ?? assert.fail();
-  const changed = { name: "朝サル", about: "", capacity: 12, minimum: null, closeHours: 24, showName: false };
+  const signs = { level: "expert", ball: true, shoes: true } as const;
+  const changed = { name: "朝サル", about: "", ...signs, capacity: 12, minimum: null, closeHours: 24, showName: false };
   const to = { ...before, ...changed };
   assert.equal(await events.change("t2", before, to, log(), null), "stale", "ほかの施設");
   assert.equal(await events.change("t1", before, to, log("名前、定員"), null), "changed");
@@ -101,6 +102,14 @@ test("内容を直せる。種類・料金は変わらない。ほかの人が�
   );
   assert.equal((await events.find("t1", id))?.name, "朝サル");
   assert.deepEqual(rows("auditLog", "action", "targetId", "detail").slice(1), [["event.change", id, "名前、定員"]]);
+});
+
+test("レベルと印には、決まった値しか入らない", async () => {
+  const { db, events } = facilityDb();
+  await events.add("t1", event({ level: "middle" }), STAFF);
+  for (const set of [`"level" = 'pro'`, `"level" = ''`, `"alone" = 2`, `"ball" = 2`, `"bib" = 2`, `"shoes" = 2`])
+    assert.throws(() => db.exec(`UPDATE "event" SET ${set}`), /CHECK constraint failed/, set);
+  db.exec(`UPDATE "event" SET "level" = NULL, "ball" = 1`);
 });
 
 test("定員は、申し込み済みの数より少なくできない。確かめた後に申し込みが入っても、データベースで断る", async () => {

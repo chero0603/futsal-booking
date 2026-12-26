@@ -4,6 +4,7 @@ import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
 import { contentChange, countError, EVENT_TYPES, type EventContent } from "../../domain/event.ts";
 import { canChange, canMove, countText, isAccepting, statusText } from "../../domain/event-status.ts";
+import { signsOf } from "../../domain/event-signs.ts";
 import { timeOf } from "../../domain/jst.ts";
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
 import { isInsider } from "../../domain/tenant.ts";
@@ -16,7 +17,7 @@ import { eventLink, movedTo, onStaffEvent, onViewedEvent, shownKinds, viewed } f
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
-import { contentForm, contentValues, DEADLINES, errorList, type Values } from "./forms.ts";
+import { CHOICES, contentForm, contentValues, errorList, type Values } from "./forms.ts";
 import { newEvent } from "./new.ts";
 import { type Placed, placeChoices, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf, peopleOf, roster } from "./roster.ts";
@@ -87,6 +88,7 @@ events.get(
       name,
       status: statusText(event, now),
       notice: noticeOf(c),
+      signs: signsOf(event),
       facts: [...factsOf(event, now), { label: "スケジュール表とイベントの一覧", value: shown }],
       unit: `1 ${EVENT_TYPES[type].unit}`,
       prices: priceLines(prices, shownKinds(o)),
@@ -116,7 +118,7 @@ function editPage(c: C, o: OpenedFacility, event: Event, v: Outcome) {
     notice: v.notice ?? null,
     values: v.values ?? { ...contentValues(event), ...placeValues(event) },
     errors: v.errors ?? [],
-    deadlines: DEADLINES,
+    ...CHOICES,
   });
   return render(c, "イベントを直す", body, { frame: tenantFrame(c, o), form: true, status: v.status ?? 400 });
 }

@@ -1,6 +1,7 @@
 // イベントを出す画面（お客さんの施設のページとさがす画面、スタッフのイベントの画面と「今日」）で、いっしょに使うもの
 import { openedMail } from "../domain/booking-mail.ts";
 import { deadlineText, EVENT_TYPES, leastPrice } from "../domain/event.ts";
+import { signsOf } from "../domain/event-signs.ts";
 import { countText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
@@ -32,6 +33,7 @@ export function cardOf(
     href: eventPath(facility, event),
     name: event.name,
     status: statusText(event, now),
+    signs: signsOf(event),
     price: [
       price && `1 ${EVENT_TYPES[event.type].unit} ${price}`,
       stateOf(event, now) === "full" ? "空きを待てます" : "",

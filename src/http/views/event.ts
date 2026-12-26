@@ -1,15 +1,23 @@
 // イベントの HTML。内容は、お客さんの施設のページとスタッフのイベントの画面で、札は、施設のページとさがす画面で、いっしょに使う
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
+import { type Sign, signList } from "./signs.ts";
 
 export type EventDetails = {
+  signs: Sign[];
   facts: { label: string; value: string }[];
   /** 料金の単位（1 人・1 チーム） */
   unit: string;
   prices: { kind: string; visitor: string; member: string }[];
   about: string;
 };
-export const eventDetails = ({ facts, unit, prices, about }: EventDetails): Html => html`<dl>${facts.map(
+export const eventDetails = ({
+  signs,
+  facts,
+  unit,
+  prices,
+  about,
+}: EventDetails): Html => html`${signList(signs)}<dl>${facts.map(
   ({ label, value }) => html`<dt>${label}</dt><dd>${value}</dd>`,
 )}</dl>
 ${prices.length ? priceTable(unit, prices) : html`<p>料金を準備しています。</p>`}
@@ -27,11 +35,19 @@ const priceTable = (
  * イベントの札。status は、いまの状態（例: あと 3 人で開催）。place は、施設のページでは種類とコート、さがす画面では施設と
  * 市区町村、price は料金（例: 1 人 1,000円から）
  */
-export type EventCard = { href: string; name: string; status: string; period: string; place: string; price: string };
+export type EventCard = {
+  href: string;
+  name: string;
+  status: string;
+  signs: Sign[];
+  period: string;
+  place: string;
+  price: string;
+};
 const eventCard = (
   card: EventCard,
 ) => html`<li><a href="${card.href}"><strong>${card.name}</strong> <span class="tag">${card.status}</span>
-<p>${card.period}</p>
+${signList(card.signs)}<p>${card.period}</p>
 <p>${card.place}</p>${card.price ? html`<p>${card.price}</p>` : ""}</a></li>`;
 /** イベントの札の一覧。none は、1 つも無いときの文 */
 export const eventCards = ({ cards, none }: { cards: EventCard[]; none: string }): Html =>

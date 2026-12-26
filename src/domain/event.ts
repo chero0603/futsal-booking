@@ -1,6 +1,7 @@
 // イベントの種類と、内容の決まり（docs/booking-staff.md「イベント」）。申し込みの数から決まる、いまの状態は event-status.ts
 import type { BookingDay } from "./booking.ts";
 import { clock, type CourtRate, DAY_END, type RateKind, yen } from "./court-rate.ts";
+import { type EventSigns, MARK_IDS, MARKS } from "./event-signs.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "./jst.ts";
 import { canUse, LEDGER_DAYS, weeksFrom } from "./ledger.ts";
 import { fullDate, isTaken, type Period, placeText, TIMES } from "./schedule.ts";
@@ -43,7 +44,7 @@ export function leastPrice(prices: CourtRate["prices"], kinds: Pick<RateKind, "i
 }
 
 /** 作った後に、いつでも直せる内容。minimum は、最少の開催人数（決めなければ null） */
-export type EventContent = {
+export type EventContent = EventSigns & {
   name: string;
   about: string;
   capacity: number;
@@ -80,14 +81,16 @@ export function countError(
   return null;
 }
 
-const LABELS = [
+const LABELS: readonly (readonly [keyof EventContent, string])[] = [
   ["name", "名前"],
   ["about", "説明"],
+  ["level", "レベル"],
+  ...MARK_IDS.map((id) => [id, `「${MARKS[id]}」の印`] as const),
   ["capacity", "定員"],
   ["minimum", "最少の開催人数"],
   ["closeHours", "締め切り"],
   ["showName", "表に出すか"],
-] as const satisfies readonly (readonly [keyof EventContent, string])[];
+];
 /** 内容と、日時と、使う面の名前 */
 type Placed = EventContent & Period & { courts: string[] };
 /** 操作の記録に残す、直した所。コートと日時は、前と後。ほかは、直した所の名前だけ。同じなら空 */

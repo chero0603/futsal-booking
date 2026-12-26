@@ -118,6 +118,11 @@ test("直した記録には、日時とコートは前と後を、ほかは、�
     courts: ["Aコート"],
     name: "個サル",
     about: "",
+    level: null,
+    alone: false,
+    ball: false,
+    bib: false,
+    shoes: false,
     capacity: 15,
     minimum: 8,
     closeHours: 1,
@@ -127,6 +132,11 @@ test("直した記録には、日時とコートは前と後を、ほかは、�
   assert.equal(change({}), "");
   assert.equal(change({ name: "朝サル" }), "名前");
   assert.equal(change({ about: "初心者向け" }), "説明");
+  assert.equal(change({ level: "first" }), "レベル");
+  assert.equal(change({ alone: true }), "「1人でもOK」の印");
+  assert.equal(change({ ball: true }), "「ボールあり」の印");
+  assert.equal(change({ bib: true }), "「ビブスあり」の印");
+  assert.equal(change({ shoes: true }), "「くつを借りられる」の印");
   assert.equal(change({ capacity: 12 }), "定員");
   assert.equal(change({ minimum: null }), "最少の開催人数");
   assert.equal(change({ closeHours: 0 }), "締め切り");

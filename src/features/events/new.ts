@@ -14,7 +14,7 @@ import { checkValues, readPrices, sentValues } from "../../http/forms.ts";
 import { eventLink, movedTo, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
-import { contentValues, DEADLINES, errorList, isGone, limitForm, typeForm, type Values, WEEKS } from "./forms.ts";
+import { CHOICES, contentValues, errorList, isGone, limitForm, typeForm, type Values, WEEKS } from "./forms.ts";
 import { placeChoices, placeValues, readPlace, refusalsOf } from "./place.ts";
 import { newBody, noCourtBody } from "./views.ts";
 
@@ -37,7 +37,7 @@ function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] =
         errors,
         types: EVENT_TYPE_IDS.map((id) => ({ value: id, label: EVENT_TYPES[id].label })),
         weeks: WEEKS.map((count) => ({ value: String(count), label: count > 1 ? `${count} 回` : "しない" })),
-        deadlines: DEADLINES,
+        ...CHOICES,
         kinds: shownKinds(o),
       })
     : noCourtBody(settings);
@@ -68,8 +68,7 @@ function readNew(o: OpenedFacility, sent: Values, now: Date) {
 type New = Extract<ReturnType<typeof readNew>, { ok: true }>;
 
 /** 比べるための、作るときに決めるもの（日時とコートのほか）のすべて */
-const contentOf = ({ type, name, about, capacity, minimum, closeHours, showName, prices }: New["event"]) =>
-  JSON.stringify([type, name, about, capacity, minimum, closeHours, showName, prices]);
+const contentOf = (event: New["event"]) => JSON.stringify([event.type, contentValues(event), event.prices]);
 type Times = Parameters<C["var"]["store"]["events"]["add"]>[1]["times"];
 /**
  * 中身がすべて同じイベントが、もうすべての日にあれば（二重に送られた）、その 1 つめ。どこかを直して送り直したものは、先のイベントとは
@@ -96,6 +95,7 @@ newEvent.get(
   opened((c, o) =>
     newPage(c, o, {
       type: "pickup",
+      level: "",
       start: String(19 * 60),
       end: String(21 * 60),
       weeks: "1",

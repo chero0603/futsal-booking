@@ -4,7 +4,7 @@ import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill } from "./booking.ts";
 import type { Tab } from "./flows.ts";
-import { FRIDAY, h, names, TOP } from "./ledger.ts";
+import { FRIDAY, h, names, plain, TOP } from "./ledger.ts";
 
 export const EVENTS = `${TOP}/events`;
 /** 金曜の 19〜21 時に、B コートで開く個人参加（定員 15 人・最少 8 人・3 時間前まで）を作る欄 */
@@ -12,6 +12,7 @@ const FORM: Record<string, string> = {
   type: "pickup",
   name: "エンジョイ個サル",
   about: "はじめての人も、どうぞ。\n持ち物は、室内用のシューズ",
+  level: "",
   date: FRIDAY,
   start: String(h(19)),
   end: String(h(21)),
@@ -50,7 +51,7 @@ export function filled(html: string, action = `${EVENTS}/new`) {
     new RegExp(`<form method="post" action="${action}"[^>]*>(.*?)</form>`, "s").exec(html) ?? [];
   const sent: Record<string, string> = {};
   for (const tag of names(form, /<input ([^>]*)>/g))
-    if (attribute(tag, "type") !== "checkbox" || tag.endsWith(" checked"))
+    if (!["checkbox", "radio"].includes(attribute(tag, "type")) || tag.endsWith(" checked"))
       sent[attribute(tag, "name")] = attribute(tag, "value");
   for (const [, tag = "", value = ""] of form.matchAll(/<textarea ([^>]*)>([^<]*)</g))
     sent[attribute(tag, "name")] = value;
@@ -58,6 +59,9 @@ export function filled(html: string, action = `${EVENTS}/new`) {
     sent[id] = /value="([^"]*)" selected/.exec(options)?.[1] ?? attribute(options, "value");
   return sent;
 }
+/** レベルと印（class="signs" の中の 1 つずつ）の文。上から順に、出ている所ごとに分ける */
+export const signs = (html: string) =>
+  names(html, /<p class="signs">(.*?)<\/p>/gs).map((shown) => names(shown, /<span>(.*?)<\/span>/gs).map(plain));
 /** 日時とコートの欄 */
 export function place(html: string, action?: string) {
   const { date, start, end, ...rest } = filled(html, action);
