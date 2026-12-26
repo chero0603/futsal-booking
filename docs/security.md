@@ -25,7 +25,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `GET` `/login` | `?error`・`?done`（決まったコードだけを文に引く） | ログイン画面。ログイン中は `/mypage`（`?error=signup_busy` なら、登録が済んだか処理中かの案内の画面）、`?error=SIGNUP_REQUIRED` は `/signup` へ | なし | なし | なし |
 | `POST` `/login/:provider{line\|google}` | なし | LINE・Google の認可の画面へ | なし | なし | Better Auth の state（OAuth の照合） |
-| `POST` `/logout` | なし（アプリでは `Referer` のパス） | `/` へ。アプリのマイページと予約の一覧からは、その画面へ（ログイン画面になる） | なし | 記録（ログアウト） | セッションと `signup` を消す |
+| `POST` `/logout` | なし（アプリでは、`court` かどうかだけを見る `from` と、`Referer` のパス） | `/` へ。アプリのマイページと予約の一覧からは、その画面へ（ログイン画面になる）。アプリの、コートを借りる画面からは `/court` へ | なし | 記録（ログアウト） | セッションと `signup` を消す |
 | `GET` `POST` `/login/email` | メールアドレス、Turnstile のトークン | コードの画面へ（会員の有無で変わらない）。誤りがあればログイン画面。`GET` は `/login` へ | 認証コード（会員の有無を問わず。回数制限） | なし | `otp_email`（暗号化・10 分） |
 | `GET` `/login/email/code` | なし | コードの画面（宛先は伏せる）。確かめ終わっていれば、次の画面（無ければ `/mypage`）へのリンク。どちらでもなければ `/login` へ | なし | なし | なし |
 | `POST` `/login/email/resend` | なし | コードの画面と再送の案内 | 認証コード | なし | なし |

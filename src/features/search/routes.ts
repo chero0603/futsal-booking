@@ -12,12 +12,14 @@ import { chosenOf, dayLabel, daysPath, FIRST_TYPE, homePath, placePath } from ".
 import { court } from "./court.ts";
 import { eventsFor, pickupDays } from "./events.ts";
 import { place } from "./place.ts";
+import { sitemap } from "./sitemap.ts";
 import { daysBody, homeBody } from "./views.ts";
 import { knownPlaces, placesNear } from "./where.ts";
 
 export const search = new Hono<AppEnv>();
 search.route("/", court);
 search.route("/", place);
+search.route("/", sitemap);
 
 /** 種類の並びと、アイコン */
 const TYPES = [

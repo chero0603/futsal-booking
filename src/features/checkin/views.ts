@@ -58,7 +58,7 @@ ${
     : html`<section><p>きょうの予約はありません。</p>
 <p>電話や窓口で予約した方は、受付のスタッフに声をかけてください。</p></section>`
 }
-<div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧</a>${v.guest ? endGuest : ""}</div>`;
+<div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧</a>${v.guest ? endGuest() : ""}</div>`;
 
 /** スマホのカメラで、店頭の QR を読む案内。list は、予約の一覧 */
 export const guideBody = (list: string): Html => html`

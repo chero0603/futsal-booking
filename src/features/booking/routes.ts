@@ -210,6 +210,7 @@ booking.get(
       mailed: who.email !== null,
       reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
+      isCourt: booked.eventId === null,
       after: afterBooking(c, booked, new Date()),
       map: mapUrl(facility),
       canScan: inApp(c),

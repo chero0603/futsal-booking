@@ -47,6 +47,22 @@ test("始められる時間帯（1 時間ごと）が、3 つ以上なら空き�
   assert.equal(parts({ uses, courts: [court("A"), court("B")] }), "none few", "何面空いていても、1 つと数える");
 });
 
+test("もともと 2 つまでしか無い昼か夜は、1 つも減っていなければ空きあり、減っていれば残りわずか", () => {
+  // 22 時まで・4 時間から・1 時間刻み。夜に始められるのは、17 時と 18 時だけ
+  const short: Partial<Day> = {
+    courts: [court("A", { rates: [rate(h(10), h(22))] })],
+    rules: { ...RULES, step: 60, minMinutes: 240 },
+  };
+  assert.equal(parts(short), "open open");
+  assert.equal(parts({ ...short, uses: [use("A", h(21), h(22))] }), "open few", "17 時から");
+  assert.equal(parts({ ...short, uses: [use("A", h(10), h(12))] }), "open open", "夜は減っていない");
+  assert.equal(parts({ ...short, uses: [use("A", h(20), h(22))] }), "open none");
+  const dayAhead = { ...RULES, step: 60, minMinutes: 240, closeHours: 24 } as const;
+  assert.equal(parts({ ...short, rules: dayAhead }), "open open", "受付が 24 時間前までの施設でも、前もって見れば同じ");
+  // 今日は、受付を過ぎた時刻の分も、減ったものとして数える（16:40 の 1 時間前まで受けるので、18 時からだけ）
+  assert.equal(parts({ ...short, date: TODAY, now: at(TODAY, h(16, 40)) }), "none few");
+});
+
 test("昼は 17 時より前、夜は 17 時からに始まる時刻で数える", () => {
   assert.equal(parts({ uses: only(h(14), h(20)) }), "open open", "14・15・16 時からと、17・18・19 時から");
   assert.equal(parts({ uses: only(h(16), h(17)) }), "few none");

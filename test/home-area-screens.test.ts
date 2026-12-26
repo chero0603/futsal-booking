@@ -196,7 +196,11 @@ test("お住まいの地域を登録した会員には、場所の選び方に�
   await choose(tab, { area: "13108" });
   assert.equal(await now(tab), "江東区の近くです。前に選んだ場所です。");
   await choose(tab, { area: "13" });
-  assert.deepEqual(await shortcuts(tab), [HOME], "同じ地域を、2 回は出さない");
+  assert.deepEqual(
+    await shortcuts(tab),
+    [HOME, "past 12203 市川市 前にさがした場所"],
+    "お住まいの地域は 2 回出さず、その前にさがした場所を出す",
+  );
   await tab.post(`${PATH}/delete`);
   assert.deepEqual(await shortcuts(tab), ["past 13108 江東区 前にさがした場所"]);
   assert.deepEqual(await shortcuts(app.browser()), [], "ほかの人には出ない");

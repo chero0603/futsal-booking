@@ -78,7 +78,7 @@ ${teamFields(v)}
 <input type="hidden" name="terms" value="${v.terms}">
 <button type="submit" class="btn">予約を確定する</button>
 </form></section>
-<div class="stack"><a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.guest ? endGuest : ""}</div>`;
+<div class="stack"><a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.guest ? endGuest("court") : ""}</div>`;
 
 /** 1 つの接続元からの確定が、1 日の上限（max 件）に達したわけと、次にすること。resume は、また確定できる時刻、phone は施設の電話番号 */
 export const connectionLimitText = (max: number, resume: string, phone: string): Html =>
@@ -154,7 +154,7 @@ ${contactPart(v)}
 <div id="mail" data-live>${mailNote(v, mail)}</div>
 ${rest}
 </form>
-${v.guest ? endGuest : ""}
+${v.guest ? endGuest() : ""}
 ${bar(html`<p class="total" id="total" role="status" data-live><span>${total.label}</span> <strong>${total.value}</strong></p>
 <div id="send" data-live>${
   v.refusal
@@ -230,6 +230,8 @@ export const bookedBody = (
     /** 前の日のお知らせも届くか */
     reminds: boolean;
     isGuest: boolean;
+    /** コートの予約か（イベントの申し込みでなく） */
+    isCourt: boolean;
     after: AfterBooking;
     /** 施設の地図 */
     map: string;
@@ -254,5 +256,5 @@ ${afterButtons(v.after, v.map)}
 <p>${v.mailed ? "確認のメールを送りました。" : ""}${v.reminds ? "前の日の 18 時にも、メールで知らせます。" : ""}開始の時刻まで、予約の一覧から取り消せます。${v.fixed}を変えたいときは、${facilityContact(v.phone)}へご連絡ください。</p>
 ${pushOffer(v.push)}
 <div class="stack"><a class="btn btn-plain" href="${v.list}">${icon("booked")}予約の一覧を見る</a>
-<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest : ""}</div>
+<a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest(v.isCourt ? "court" : undefined) : ""}</div>
 ${v.isGuest ? joinForm : ""}`;

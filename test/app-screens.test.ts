@@ -109,12 +109,12 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   );
 });
 
-test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、ホームへ移る", async (t) => {
+test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。コートの予約の画面からは、コートのタブのはじめの画面に、ほかの画面とブラウザでは、ホームへ移る", async (t) => {
   const { tab } = await signedIn(t);
   /** ボタンのある画面 from からログアウトした先（ブラウザ、アプリ） */
-  const logout = async (from: string) => {
+  const logout = async (from: string, action = "/logout") => {
     tab.headers.set("referer", from);
-    const { browser, app } = await both(tab, () => tab.post("/logout"));
+    const { browser, app } = await both(tab, () => tab.post(action));
     return [browser.location, app.location];
   };
   const site = "http://localhost:8787";
@@ -127,6 +127,8 @@ test("アプリのマイページか予約の一覧でログアウトすると�
   assert.equal((await tab.get("/reservations")).location, "/login?next=%2Freservations");
   for (const from of [`${site}/`, `${site}/f/umi/book?court=A`, `${site}/mypages`, "https://evil.example/", "x"])
     assert.deepEqual(await logout(from), ["/", "/"], from);
+  assert.deepEqual(await logout(`${site}/f/umi/book?court=A`, "/logout?from=court"), ["/", "/court"]);
+  assert.deepEqual(await logout(`${site}/`, "/logout?from=https://evil.example/"), ["/", "/"]);
   // 行き先は、いつもこのサイトの中
   assert.deepEqual(await logout("https://evil.example/mypage"), ["/", "/mypage"]);
   tab.headers.delete("referer");
