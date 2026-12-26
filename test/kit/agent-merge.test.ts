@@ -157,6 +157,8 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "npx --prefix app git push origin main",
     "env -S git push origin main",
     // 間に、知らないコマンドが入る
+    "timeout 30 curl -X PUT https://api.github.com/repos/o/r/pulls/9/merge",
+    "sudo curl -d state=success https://api.github.com/repos/o/r/statuses/abc",
     "nohup setsid npm run dev > dev.log 2>&1 &",
     "nohup setsid bash -c 'npm run dev' &",
     "npx cross-env NODE_ENV=production npm run deploy",

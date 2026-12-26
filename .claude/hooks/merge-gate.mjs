@@ -129,8 +129,8 @@ function check(words, files) {
     const skipped = words.slice(0, next < 0 ? words.length : next);
     if (skipped.some((word, i) => isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
       block("拒否設定に該当するコマンドです。");
-    skipped.forEach(checkPath);
-    words.splice(0, skipped.length);
+    if (next < 0) break;
+    words.splice(0, next).forEach(checkPath);
   }
   if (!words.length) return;
   const cmd = words[0];
