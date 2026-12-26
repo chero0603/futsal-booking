@@ -13,6 +13,7 @@ import { addEvent } from "./events.mjs";
 import { addFacility, filled, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
+import { stripes } from "./images.mjs";
 
 const STAFF = "takibi-staff@example.com";
 addFacility("takibi", "たきびフットサル", [{ email: STAFF, role: "member" }]);
@@ -211,6 +212,40 @@ await step("開いた画面と、フォームを送ったことを、アプリ�
   await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
   await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
   assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
+});
+
+const isSent = () => told.some(({ type }) => type === "sent");
+await step(
+  "断られたアイコンの画像のまま保存を押しても、送ったとは知らせない。画像を直して保存したら、知らせる",
+  async () => {
+    const choose = (name, mimeType, data) =>
+      member.setInputFiles("#icon", { name, mimeType, buffer: Buffer.from(data) });
+    const save = () => member.locator("[data-icon-form] button[type=submit]").tap();
+    await member.goto(`${B}/mypage`);
+    await member.locator("#public-profile summary").tap();
+    told.length = 0;
+    await choose("a.svg", "image/svg+xml", "<svg/>");
+    await member.locator("#icon-error").waitFor();
+    await save();
+    await sleep(1000); // 知らせが届くのを待つ。続けて 2 回押したとも、見られないようにする
+    assert.equal(isSent(), false);
+    await choose("a.png", "image/png", await stripes(200, 200, ["#ff0000"]));
+    await member.locator("[data-cropper]").waitFor();
+    await save();
+    await member.waitForURL(`${B}/mypage?done=*`);
+    assert.equal(isSent(), true);
+  },
+);
+
+await step("「現在地からさがす」は、ほかのタブの内容を変えないので、送ったとは知らせない", async () => {
+  await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
+  await guest.context().grantPermissions(["geolocation"]);
+  await guest.goto(B);
+  told.length = 0;
+  await press(guest, "現在地からさがす");
+  await guest.waitForURL(`${B}/near`);
+  await sleep(500); // 知らせが届くのを待つ
+  assert.equal(isSent(), false);
 });
 
 await step(
