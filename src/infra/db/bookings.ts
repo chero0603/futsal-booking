@@ -271,6 +271,23 @@ export const visitRow = async (
     ]),
   );
 
+/** 予約を取り消し、枠を空ける文。取り消し済みか、ほかの人が先に変えていれば、何もしない。when は、取り消せる条件 */
+export const cancelBooking = (
+  db: D1Database,
+  tenantId: string,
+  before: Before,
+  fee: number,
+  { actor, detail }: Log,
+  mail: Mail | null,
+  now: Date,
+  when = ACTIVE,
+) => [
+  updateUnchanged(db, "booking", tenantId, before, { status: "canceled", cancelFee: fee }, when),
+  recordIfChanged(db, "booking.cancel", actor, before.id, now, { detail }),
+  ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+  ...reoccupy(db, tenantId, before.id),
+];
+
 /** 中身がすべて同じ予約（二重に送られたとき、先に入ったものを見せる）。アドレスは、聞いたときだけ比べる */
 const twinBooking = (db: D1Database, tenantId: string, { courtId, startAt, endAt, customer, ...v }: Content) =>
   one(
@@ -356,22 +373,8 @@ export const bookingStore = (db: D1Database) => ({
   twin: (tenantId: string, v: Content) => twinBooking(db, tenantId, v),
 
   /** 予約を取り消し、枠を空ける。取り消し済みか、ほかの人が先に変えていれば、何もせず false */
-  cancel: async (
-    tenantId: string,
-    before: Before,
-    fee: number,
-    { actor, detail }: Log,
-    mail: Mail | null,
-    now = new Date(),
-  ) =>
-    changes(
-      await db.batch([
-        updateUnchanged(db, "booking", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
-        recordIfChanged(db, "booking.cancel", actor, before.id, now, { detail }),
-        ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...reoccupy(db, tenantId, before.id),
-      ]),
-    ),
+  cancel: async (tenantId: string, before: Before, fee: number, log: Log, mail: Mail | null, now = new Date()) =>
+    changes(await db.batch(cancelBooking(db, tenantId, before, fee, log, mail, now))),
 
   /** お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false */
   showName: (tenantId: string, id: string, teamName: string) =>

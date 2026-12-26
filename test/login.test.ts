@@ -1,7 +1,9 @@
 // ログイン画面・メールアドレスでのログイン・ログアウト（src/features/login）と、本人確認（src/features/reauth）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { bookingStore } from "../src/infra/db/bookings.ts";
 import { startApp } from "./app.ts";
+import { booking, log, noMail } from "./booking.ts";
 import {
   addAccount,
   addMember,
@@ -22,7 +24,9 @@ import {
   wrongCode,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
+import { addCourts } from "./ledger.ts";
+import { termsOf } from "./reserve.ts";
+import { forReview, REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
 
 const BAD_EMAIL = "メールアドレスは、taro@example.com のような形で入力してください。";
 const WRONG = "コードが違います。もう一度入力してください。";
@@ -382,14 +386,24 @@ test("審査用のログイン: メールを送らずに、決めたコードで
   assert.deepEqual(codes, [], "確認コードのメールは送らない");
 });
 
-test("審査用のログイン: 退会した後も、同じアドレスとコードで、会員登録からやり直せる", async (t) => {
+test("審査用のログイン: 予約を残して退会した後も、同じアドレスとコードで、会員登録からやり直せる", async (t) => {
   const { app, tab, now } = await reviewer(t);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
-  assert.deepEqual(rows(app, "user", "id"), []);
+  addTenant(app, "t1", "うみ");
+  addCourts(app);
+  forReview(app);
+  const [startAt, endAt] = [new Date(now + 24 * 60 * MINUTE), new Date(now + 25 * 60 * MINUTE)];
+  const customer = { name: "審査", phone: "09000000001", email: REVIEW.email };
+  await bookingStore(app.bindings.DB).add("t1", booking({ startAt, endAt, customer }), log(), noMail);
+  const { text } = await tab.get("/account/delete");
+  assert.match(text, /うみ・Aコート/);
+  assert.equal((await tab.post("/account/delete", { terms: termsOf(text) })).location, "/login?done=deleted");
+  assert.deepEqual([rows(app, "user", "id"), rows(app, "booking", "status")], [[], [["canceled"]]]);
   t.mock.timers.setTime(now + MINUTE);
   assert.equal((await signInAsReviewer(tab)).location, "/signup");
   assert.equal((await tab.post("/signup", { username: "審査 2" })).location, REGISTERED);
   assert.deepEqual(rows(app, "user", "email", "username"), [[REVIEW.email, "審査 2"]]);
+  assert.doesNotMatch((await tab.get("/reservations?view=past")).text, /うみ/, "前の予約は出ない");
+  assert.equal((await tab.get("/f/umi")).status, 200, "審査用の人のまま");
 });
 
 test("審査用のログイン: LINE から始めた会員登録でも、審査用のアドレスなら、決めたコードで確かめる", async (t) => {

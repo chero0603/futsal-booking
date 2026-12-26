@@ -141,7 +141,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 5. そのほか
 - 画面の内容（空き・料金・予約）は、当サービスのサーバーから出しています。タブ・カメラ・カレンダー・共有・通知・通信できないときの画面は、アプリが出しています
 - 施設のスタッフが使う画面は、アプリにはありません。パソコンやスマホのブラウザで使うもので、施設にだけ案内しています
-- 会員の情報は、マイページの「退会する」で消せます。これからの予約があるときは、画面の案内のとおりに、取り消してください。同じアドレスとコードで、何度でも登録し直せます
+- 会員の情報は、マイページの「退会する」で消せます。これからの予約があるときは、「すべて取り消して退会する」が出て、まとめて取り消せます。同じアドレスとコードで、何度でも登録し直せます
 ```
 
 **英語**
@@ -179,7 +179,7 @@ Please use the sample facility "<facility name>". It is shown only to people sig
 5. Other notes
 - Screen contents (availability, prices, bookings) come from our server. The tabs, camera, calendar, sharing, notifications and offline screen are provided by the app itself.
 - The screens for facility staff are not in this app. Staff use them in a web browser, and we give the address only to facilities.
-- To delete the account, use "退会する" (Delete account) in My Page. If you have upcoming bookings, please cancel them as the screen explains. You can register again with the same address and code at any time.
+- To delete the account, use "退会する" (Delete account) in My Page. If you have upcoming bookings, the button reads "すべて取り消して退会する" and cancels them all at once. You can register again with the same address and code at any time.
 ```
 
 ## うまくいかないとき

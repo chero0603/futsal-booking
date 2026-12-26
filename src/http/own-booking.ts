@@ -1,4 +1,4 @@
-// 本人の予約の画面（features/booking・features/reservations・features/share）で、いっしょに使うもの
+// 本人の予約の画面（features/booking・features/reservations・features/share）と退会（features/account）で、いっしょに使うもの
 import {
   type CalendarEvent,
   calendarFile,
@@ -7,9 +7,12 @@ import {
   googleCalendarUrl,
   phoneEvent,
 } from "../domain/calendar-file.ts";
+import { canceledMail } from "../domain/booking-mail.ts";
+import { yen } from "../domain/court-rate.ts";
 import { canTell, shareState } from "../domain/share.ts";
 import type { C } from "./context.ts";
 import { eventPath } from "./entry.ts";
+import { openedNotice } from "./events.ts";
 import { onVisitor, type Visitor } from "./facility.ts";
 import { inApp } from "./in-app.ts";
 import { RESERVATIONS } from "./session.ts";
@@ -57,5 +60,34 @@ export function afterBooking(c: C, own: Own, now: Date): AfterBooking {
   return {
     share: shareOf(own, now),
     calendar: event && calendarOf(c, event, `${RESERVATIONS}/${own.id}/calendar.ics`),
+  };
+}
+
+// ---------- 本人の取り消し（1 件ずつの取り消しと、退会での、まとめての取り消し） ----------
+
+/** 1 人が、1 つのイベントで空きを知らせられる回数。申し込みと取り消しをくり返して、待っている人に何度もメールを送れないようにする */
+const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
+
+type Booker = Pick<Visitor, "userId" | "email">;
+/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文と、その回数の制限。コートの予約か、もう申し込めなければ null */
+async function openedOf(c: C, booking: Own, who: Booker, now: Date) {
+  const { tenantId, eventId, facility: name, phone, publicSlug: slug } = booking;
+  const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
+  if (!event) return null;
+  const notice = openedNotice(c, { name, phone, slug }, event, now);
+  if (!notice) return null;
+  return { ...notice, by: { ids: await c.var.store.openedTurns.idsOf(who), ...OPENED_LIMIT } };
+}
+
+/** 本人が、fee 円で取り消すときに残すもの: 操作の記録の文、本人へのメール（確かめたアドレスが無ければ null）、空きの知らせ */
+export async function cancelOf(c: C, booking: Own, who: Booker, fee: number, now: Date) {
+  const { event, facility, phone, what } = booking;
+  const place = { facility, phone, ...(event ? { event: event.name, entered: what } : { court: what }) };
+  const { email: to } = who;
+  return {
+    fee,
+    detail: `キャンセル料 ${yen(fee)}`,
+    mail: to ? canceledMail(c.env.config, { ...place, to }, booking, { fee, by: "customer" }) : null,
+    opened: await openedOf(c, booking, who, now),
   };
 }

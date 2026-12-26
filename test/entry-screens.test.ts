@@ -585,17 +585,87 @@ test("申し込んだイベントも、スケジュール表では、名前と�
   assert.deepEqual(taken, ["19時から21時まで、 エンジョイ個サル あと 6 人で開催"]);
 });
 
-test("これからの申し込みがあるあいだは、退会できない。取り消せば、退会できる。途中でまた申し込んだら、止める", async (t) => {
+const LEAVE = "/account/delete";
+/** 退会の画面に並ぶ、取り消す予約と申し込み */
+const leaving = (html: string) => names(html, /<li>(.*?)<\/li>/gs).map(plain);
+
+test("これからの申し込みがある会員は、退会の画面でキャンセル料を確かめて、まとめて取り消して退会できる。途中でまた申し込んだら、止める", async (t) => {
   const { app, tab, id } = await opened(t);
-  const entry = (await enter(tab, entryOf(id))).split("/").at(-1);
-  const heading = async () => screen(await tab.get("/account/delete")).heading;
-  assert.equal(await heading(), "いまは退会できません");
-  const cancel = `/reservations/${entry}/cancel`;
-  await tab.post(cancel, { terms: termsOf((await tab.get(cancel)).text) });
-  assert.equal(await heading(), "退会する");
-  beforeBatch(app, 'DELETE FROM "user"', () => enter(tab, entryOf(id)));
-  assert.equal((await tab.post("/account/delete")).location, "/account/delete");
-  assert.equal(await heading(), "いまは退会できません");
+  const other = await add(app, { times: [{ ...span(h(10), h(12)), detail: "" }], courtIds: ["A"] });
+  await enter(tab, entryOf(id, { general: 2 }));
+  const page = await tab.get(LEAVE);
+  const row = "2026年12月25日（金） 19:00〜21:00 うみ・エンジョイ個サル（2人） キャンセル料：1,500円（50%）";
+  assert.deepEqual(leaving(page.text), [row]);
+  assert.deepEqual(screen(page).actions, [`${LEAVE} すべて取り消して退会する`]);
+  beforeBatch(app, 'DELETE FROM "user"', () => enter(tab, entryOf(other)));
+  assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, LEAVE);
+  assert.deepEqual(rows(app, "eventEntry", "status"), [["booked"], ["booked"]], "1 件も取り消さない");
+  const again = await tab.get(LEAVE);
+  assert.deepEqual(leaving(again.text), [
+    "2026年12月25日（金） 10:00〜12:00 うみ・エンジョイ個サル（1人） キャンセル料：750円（50%）",
+    row,
+  ]);
+  assert.match(plain(again.text), /キャンセル料の合計 2,250円/);
+  assert.equal((await tab.post(LEAVE, { terms: termsOf(again.text) })).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "eventEntry", "status", "cancelFee"), [
+    ["canceled", 1500],
+    ["canceled", 750],
+  ]);
+  assert.deepEqual(rows(app, "user"), []);
+});
+
+/** 会員 u1 が申し込んで満員の、2 人までのイベントを、ほかの会員 u2 が待っているところ。leave は、退会して、届いた空きの知らせの宛先を返す */
+async function awaited(t: Parameters<typeof opened>[0]) {
+  const { app, tab, id } = await opened(t, { capacity: 2, minimum: null });
+  await enter(tab, entryOf(id, { general: 2 }));
+  addOther(app);
+  const jiro = app.browser();
+  await signIn(app, jiro, "jiro@example.jp");
+  assert.equal((await jiro.post(waitOf(id), NAMES)).location, "/reservations?done=waiting");
+  const told = async (run: () => Promise<unknown>) => {
+    await app.settle();
+    const before = app.mails().length;
+    await run();
+    await app.settle();
+    const opening = app.mails().slice(before);
+    return opening.flatMap(({ to, subject, text }) => (/空きが出ました/.test(subject) ? [{ to, text }] : []));
+  };
+  const leave = async () => {
+    const { location } = await tab.post(LEAVE, { terms: termsOf((await tab.get(LEAVE)).text) });
+    assert.equal(location, "/login?done=deleted");
+  };
+  return { app, tab, id, told, leave };
+}
+
+test("退会で取り消した申し込みの空きは、待っている人に知らせる", async (t) => {
+  const { told, leave } = await awaited(t);
+  const mails = await told(leave);
+  assert.deepEqual(
+    mails.map(({ to }) => to),
+    ["jiro@example.jp"],
+  );
+  assert.match(mails[0]?.text ?? "", /空いた人数：2人/);
+});
+
+test("同じ人が、同じ日に 3 回知らせていれば、退会で空いても、待っている人には知らせない", async (t) => {
+  const { app, tab, id, told, leave } = await awaited(t);
+  const cancelLast = async () => {
+    const path = `/reservations/${String(rows(app, "eventEntry", "id").at(-1)?.[0])}/cancel`;
+    await tab.post(path, { terms: termsOf((await tab.get(path)).text) });
+  };
+  const counts: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    counts.push((await told(cancelLast)).length);
+    await enter(tab, entryOf(id, { general: 2 }));
+  }
+  assert.deepEqual([...counts, (await told(leave)).length], [1, 1, 1, 0]);
+});
+
+test("申し込みの締め切りを過ぎていれば、退会で空いても、待っている人には知らせない", async (t) => {
+  const { app, tab, told, leave } = await awaited(t);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(18)).getTime());
+  await signIn(app, tab);
+  assert.deepEqual(await told(leave), []);
 });
 
 // ---------- ストアの審査用のログイン（docs/rules.md） ----------
