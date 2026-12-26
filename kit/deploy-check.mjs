@@ -47,18 +47,17 @@ try {
 } catch (e) {
   stop(e.message, "gh のログインを確かめてください。");
 }
-/** gh の答え（JSON）。読めなければ止まる */
-const read = (...args) => {
-  const r = capture("gh", ...args);
+const api = (path) => {
+  const r = capture("gh", "api", `repos/${repo}/${path}`);
   if (!r.ok) stop(`GitHub を読めませんでした（${r.err}）。`, "gh のログインとネットワークを確かめてください。");
   return JSON.parse(r.out);
 };
-const api = (path) => read("api", `repos/${repo}/${path}`);
 if (mode !== undefined) {
   if (!after || !/^[1-9]\d*$/.test(number ?? "") || !/^[a-f0-9]{40}$/.test(reviewed ?? "") || extra.length)
     stop("引数が違います。", "マージ後は --after-merge <PR> <審査した SHA> を指定してください。");
   const fields = "state,baseRefName,headRefOid,mergeCommit";
-  const pr = read("pr", "view", number, "--repo", repo, "--json", fields);
+  const result = capture("gh", "pr", "view", number, "--repo", repo, "--json", fields);
+  const pr = result.ok && JSON.parse(result.out);
   if (pr.state !== "MERGED" || pr.baseRefName !== primary || pr.headRefOid !== reviewed || pr.mergeCommit?.oid !== head)
     stop(
       `審査した PR のマージコミットと最新の ${primary} を照合できません。`,

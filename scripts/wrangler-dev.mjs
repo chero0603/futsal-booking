@@ -1,4 +1,4 @@
-// wrangler dev の起動と止め方。npm run dev・npm run dev:isolated と e2e（e2e/harness.mjs）が使う
+// wrangler dev の起動と止め方。npm run dev:isolated と e2e（e2e/harness.mjs）が使う
 import { spawn } from "node:child_process";
 
 /**

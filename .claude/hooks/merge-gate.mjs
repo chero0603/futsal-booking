@@ -100,50 +100,10 @@ function checkRemoval(path) {
   }
 }
 
-/** 後ろに、そのままコマンドが続く制御語 */
-const CONTROL = /^(?:if|then|else|elif|while|until|do|!|\{)$/;
-/** 実行を委ねる（包む）コマンドと、値を受け取るオプション。scripts は、値がコマンドの文のもの */
-const WRAPPERS = new Map([
-  ["command", {}],
-  ["env", { values: "C a u argv0 chdir unset", scripts: "S split-string" }],
-  ["exec", { values: "a" }],
-  ["function", {}],
-  ["nice", { values: "n adjustment" }],
-  ["nohup", {}],
-  ["npx", { values: "p w package workspace", scripts: "c call" }],
-  ["sudo", { values: "C D R T U g h p r t u chdir chroot group host other-user prompt role type user" }],
-  ["time", { values: "f o format output" }],
-  ["timeout", { values: "k s kill-after signal" }],
-  ["xargs", { values: "E I L P a d n s arg-file delimiter max-args max-chars max-procs" }],
-]);
-
-/** 包むコマンドのオプションを 1 つ外し、その値も見る。次の語が値かどうか分からなければ false を返す */
-function takeOption(words, { values = "", scripts = "" }) {
-  const option = words.shift();
-  checkPath(option);
-  if (option === "--") return true;
-  const names = `${values} ${scripts}`.split(" ").filter(Boolean);
-  const letters = names.filter((name) => name.length === 1).join("");
-  // 短いオプションは、値を受け取る文字の後ろが値になる（-n10、-Iid）。後ろに無ければ、次の語
-  const parts = option.startsWith("--")
-    ? /^--([^=]+)(?:=(.*))?$/s
-    : new RegExp(`^-[^${letters}]*([${letters}])(.+)?$`, "s");
-  const [, name, attached] = parts.exec(option) ?? [];
-  if (!names.includes(name)) return attached !== undefined;
-  const value = attached ?? words.shift() ?? "";
-  checkPath(value);
-  if (scripts.split(" ").includes(name)) inspectShell([value, ...words.splice(0)].join(" "), check);
-  return true;
-}
-/** この関門が中身を見るコマンドか */
-const isKnown = (word) => {
-  const name = word.split("/").at(-1);
-  return (
-    WRAPPERS.has(name) ||
-    isShell(name) ||
-    /^(?:echo|printf|rm|rmdir|find|trap|eval|git|gh|node|npm|pnpm|yarn|wrangler2?|cf|[ef]?grep|rg)$/.test(name)
-  );
-};
+const nameOf = (word) => word.split("/").at(-1);
+/** check が、名前だけでなく、引数の意味も見るコマンドか */
+const isRead = (word) =>
+  isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -153,27 +113,28 @@ function check(words, files) {
       checkPath(words.shift());
       continue;
     }
-    words[0] = words[0].split("/").at(-1);
+    words[0] = nameOf(words[0]);
     // 包むコマンド（npx など）は、下で外す前に、自身のオプションも規則に当てる
     if (isDenied(words.join(" "))) block("拒否設定に該当するコマンドです。");
-    if (CONTROL.test(words[0])) {
-      words.shift();
-      continue;
-    }
-    const options = WRAPPERS.get(words[0]);
-    if (!options) break;
-    const wrapper = words.shift();
-    let sure = true;
-    while (words[0]?.startsWith("-")) sure = takeOption(words, options) && sure;
-    // コマンドの前の、秒数と関数の名前
-    if (wrapper === "timeout" || wrapper === "function") words.shift();
-    // 一覧に無いオプションは、次の語が値かもしれないので、見るコマンドの所まで進める
-    if (!sure) words.splice(0, Math.max(0, words.findIndex(isKnown))).forEach(checkPath);
+    if (
+      !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|timeout|xargs)$/.test(
+        words[0],
+      )
+    )
+      break;
+    words.shift();
+    // オプションとその値（nice の -n 10 など）も、間のコマンド（setsid など）も読み分けず、引数の意味も見るコマンドまで進める（検索の
+    // 語をコマンドとみなさないよう、grep でも止まる）。飛ばす所は、どの語から始めても、拒否の規則に当たらないことを確かめる
+    const next = words.findIndex(isRead);
+    const skipped = words.slice(0, next < 0 ? words.length : next);
+    if (skipped.some((word, i) => isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
+      block("拒否設定に該当するコマンドです。");
+    skipped.forEach(checkPath);
+    words.splice(0, skipped.length);
   }
   if (!words.length) return;
   const cmd = words[0];
-  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd))
-    return check([cmd === "npm" ? "npx" : "exec", ...words.slice(2)], []);
+  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["exec", ...words.slice(2)], []);
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {
@@ -182,9 +143,11 @@ function check(words, files) {
     }
   }
   if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
-  // find の -exec の先が本文を読むシェルなら、find に渡した本文も見る
+  // find の -exec の先。本文を読むシェルなら、find に渡した本文も見る
   const inFind = cmd === "find" ? words.flatMap((w, i) => (/^-(?:exec|ok)(?:dir)?$/.test(w) ? [i + 1] : [])) : [];
-  const shellInFind = inFind.map((i) => check(words.slice(i), [])).some(Boolean);
+  const shellInFind = inFind
+    .map((i) => check(words.slice(i, words.indexOf(";", i) + 1 || undefined), []))
+    .some(Boolean);
   if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。

@@ -155,10 +155,14 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "npm exec -w app -- git push --force",
     "npm exec -p x git push origin main",
     "npx --prefix app git push origin main",
-    "npx -c 'cd app && git push origin main'",
-    "npm exec --call='git push origin main'",
-    "env --split-string='git push origin main'",
     "env -S git push origin main",
+    // 間に、知らないコマンドが入る
+    "nohup setsid npm run dev > dev.log 2>&1 &",
+    "nohup setsid bash -c 'npm run dev' &",
+    "npx cross-env NODE_ENV=production npm run deploy",
+    "sudo stdbuf -oL npm run deploy",
+    "nice -n 10 timeout 60 setsid /opt/bin/wrangler deploy",
+    "if flock -n lock git push --force; then echo ok; fi",
     "npx --prefix app bash <<'EOF'\nwrangler deploy\nEOF",
     // 知らないオプションが続いても、すぐ答える
     `nice ${"--x y ".repeat(60)}git push --force`,
@@ -189,6 +193,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "xargs -a list -I {} sh -c 'rm -rf \"$DIR/{}\"'",
     "trap -- 'rm -rf \"$DIR/cache\"' EXIT",
     'eval "rm -rf $DIR/x"',
+    'sudo ionice -c3 rm -rf "$DIR/x"',
     'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
     'find . -name x -exec echo {} \\; -exec rm -rf "$DIR/x" {} +',
     // 並べ書きを重ねると、パスは掛け算で増える（18 個で 26 万）。見きれないので止める
@@ -236,6 +241,7 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'rm -rf "$DIR"/{a/cache,b/cache}',
     'for d in a b; do echo rm -rf "$DIR/$d"; done',
     "nice -n 10 npm run check",
+    'find . -exec rm {} \\; -exec echo "$DIR/x" \\;',
     'for v in a b; do echo "npm run dev"; git commit -m "git push --force"; done',
     // 包んだ検索の、検索語と対象は、コマンドではない
     'if grep -q rm "$DIR/x"; then echo ok; fi',

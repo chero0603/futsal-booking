@@ -74,12 +74,12 @@ for (const [name, starter] of Object.entries(STARTERS))
       assert.ok(await ended(dev.wrangler), "残っている");
     });
 
-test("wrangler dev を起動するのは、止め方を持つ scripts/wrangler-dev.mjs だけ（npm run dev も使う）", () => {
+test("wrangler dev を起動するのは、npm run dev のほかは、止め方を持つ scripts/wrangler-dev.mjs だけ", () => {
   const files = ["scripts", "e2e"].flatMap((dir) => readdirSync(pathOf(dir)).map((name) => `${dir}/${name}`));
   const starts = /"wrangler",\s*"dev"|npx wrangler dev/;
   assert.deepEqual(
     files.filter((file) => starts.test(readFileSync(pathOf(file), "utf8"))),
-    ["scripts/wrangler-dev.mjs"],
+    ["scripts/dev.mjs", "scripts/wrangler-dev.mjs"],
   );
 });
 

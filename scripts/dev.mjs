@@ -9,14 +9,13 @@
 // 5. wrangler dev を全インターフェース（0.0.0.0）で、秘密の値を --env-file で渡して起動する
 //
 // --no-docker を付けると Mailpit を起動しない。それ以外の引数は wrangler dev にそのまま渡す。
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir, hostname, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { consoleTransportNotice } from "../src/dev-origin.ts";
 import { changedByExpand, envFileIgnored, secretLeftovers } from "../src/dev-vars.ts";
-import { startWrangler, stopWrangler } from "./wrangler-dev.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 // 実際の秘密の値は、リポジトリ（Claude Code の作業ディレクトリ）の外に置く（docs/setup.md「ローカルで動かす」）
@@ -172,11 +171,10 @@ console.log(
 
 // --env-file を渡すと、wrangler dev はリポジトリの直下の .dev.vars を読まない。
 // --env-file は値をいくつも受け取るので、渡された引数（位置引数を含む）が値に混ざらないよう最後に置く。
-const dev = startWrangler(["--ip", "0.0.0.0", "--port", String(PORT), ...wranglerArgs, "--env-file", VARS], {
-  env: process.env,
-  stdio: ["inherit", "inherit", "inherit"],
-});
-// Ctrl+C などで止められたら、wrangler を止めて、終わるのを待つ
-process.on("SIGINT", () => stopWrangler(dev));
-process.on("SIGTERM", () => stopWrangler(dev));
+const devArgs = ["wrangler", "dev", "--ip", "0.0.0.0", "--port", String(PORT), ...wranglerArgs, "--env-file", VARS];
+const dev = spawn("npx", devArgs, { stdio: "inherit" });
+// Ctrl+C は同じプロセスグループの wrangler にも届くので、ここでは終わるのを待つだけにする。
+// SIGTERM（kill など）は wrangler に届かないため転送する
+process.on("SIGINT", () => {});
+process.on("SIGTERM", () => dev.kill("SIGTERM"));
 dev.on("exit", (code, signal) => process.exit(code ?? (signal ? 0 : 1)));
