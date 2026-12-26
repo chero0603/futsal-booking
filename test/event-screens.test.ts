@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { create, enter, EVENTS, make, publicPath } from "./events.ts";
+import { create, enter, EVENTS, filled, make, publicPath, signs } from "./events.ts";
 import {
   addStaff,
   addTenant,
@@ -103,6 +103,61 @@ test("作る欄には、1 面のコートと、開いている時刻、隠して
   const changed = (await tab.get(NEW)).text;
   assert.equal(isChecked(changed, "showName"), false);
   assert.deepEqual(names(changed, /<legend>([^<]*の料金)</g), ["一般の料金"]);
+});
+
+/** 欄に選んであるレベルと印 */
+const chosen = (html: string, action?: string) => {
+  const { level, alone, ball, bib, shoes } = filled(html, action);
+  return [level, alone, ball, bib, shoes];
+};
+
+test("レベルを 1 つと、印をいくつでも選べて、アイコンと文字で出る。はじめは「決めない」と、印なし", async (t) => {
+  const { app, tab } = await opened(t);
+  const { text } = await tab.get(NEW);
+  assert.deepEqual(chosen(text), ["", undefined, undefined, undefined, undefined]);
+  const picks = names(
+    text,
+    /<label>(<input type="(?:radio|checkbox)" id="(?:level-|alone|ball|bib|shoes).*?)<\/label>/gs,
+  );
+  assert.deepEqual(picks.map(plain), [
+    "はじめて歓迎",
+    "ふつう",
+    "経験者向け",
+    "決めない",
+    "1人でもOK",
+    "ボールあり",
+    "ビブスあり",
+    "くつを借りられる",
+  ]);
+  for (const pick of picks) assert.match(pick, /<svg [^>]*aria-hidden="true"/, pick);
+
+  const none = await make(tab, { name: "決めない回", start: String(h(10)), end: String(h(12)) });
+  assert.deepEqual(signs((await tab.get(none)).text), []);
+  const path = await make(tab, { level: "first", alone: "1", shoes: "1" });
+  assert.deepEqual(signs((await tab.get(path)).text), [["はじめて歓迎", "1人でもOK", "くつを借りられる"]]);
+
+  // 直す画面では、いまのものが選んであり、変えたことが記録に残る
+  const edit = `${path}/edit`;
+  const form = filled((await tab.get(edit)).text, edit);
+  assert.deepEqual([form["level"], form["alone"], form["ball"], form["shoes"]], ["first", "1", undefined, "1"]);
+  const { alone: _, ...rest } = form;
+  assert.equal((await tab.post(edit, { ...rest, level: "expert", ball: "1" })).location, `${path}?done=saved`);
+  assert.deepEqual(signs((await tab.get(path)).text), [["経験者向け", "ボールあり", "くつを借りられる"]]);
+  assert.equal(audit(app).at(-1), "event.change / s1 / レベル、「1人でもOK」の印、「ボールあり」の印");
+
+  const wrong = await create(tab, { level: "pro", ball: "1", name: "だめな回" });
+  assert.deepEqual([wrong.status, screen(wrong).errors], [400, { level: "一覧から選んでください。" }]);
+  assert.equal(isChecked(wrong.text, "ball"), true, "選んだ印は残る");
+  assert.equal(rows(app, "event").length, 2);
+});
+
+test("毎週まとめて作ると、どの回にも、同じレベルと印が付く", async (t) => {
+  const { app, tab } = await opened(t);
+  await create(tab, { weeks: "3", level: "middle", bib: "1" });
+  assert.deepEqual(
+    rows(app, "event", "level", "alone", "ball", "bib", "shoes"),
+    Array.from({ length: 3 }, () => ["middle", 0, 0, 1, 0]),
+  );
 });
 
 test("入れ忘れと誤りは、すべてを一度に、画面の順に知らせる。入れたものは残り、イベントはできない", async (t) => {
@@ -269,6 +324,11 @@ test("続けて 2 回送られても、イベントは 1 つ。どこかを直�
     { start: String(h(20)) },
     { end: String(h(20)) },
     { about: "" },
+    { level: "first" },
+    { alone: "1" },
+    { ball: "1" },
+    { bib: "1" },
+    { shoes: "1" },
     { capacity: "14" },
     { minimum: "" },
     { closeHours: "1" },

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
-import { create, enter, make, publicPath } from "./events.ts";
+import { create, enter, make, publicPath, signs } from "./events.ts";
 import { addStaff, addTenant, press, screen, staffTab } from "./flows.ts";
 import { cells, FRIDAY, h, names, opened, plain } from "./ledger.ts";
 import { facts, taken } from "./reserve.ts";
@@ -94,6 +94,23 @@ test("イベントの一覧には、これからのイベントが日付の順�
   assert.equal((await filter("?type=party")).cards.length, 3, "知らない種類なら、すべて");
   t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());
   assert.deepEqual(cards((await guest.get(LIST)).text), [weekend]);
+});
+
+test("一覧の札とイベントのページに、レベルと印が、アイコンと文字で出る。決めていないものは出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  const guest = app.browser();
+  const path = await make(tab, { level: "first", alone: "1", ball: "1" });
+  const plainPath = await make(tab, { ...CUP });
+  const shown = ["はじめて歓迎", "1人でもOK", "ボールあり"];
+  for (const [url, expected] of [
+    [LIST, [shown]],
+    [publicPath(path), [shown]],
+    [publicPath(plainPath), []],
+  ] as const) {
+    const { text } = await guest.get(url);
+    assert.deepEqual(signs(text), expected, url);
+    assert.equal(names(text, /(<svg class="sign" [^>]*aria-hidden="true">)/g).length, expected.flat().length, url);
+  }
 });
 
 test("イベントのページには、内容・申し込みの数・締め切り・料金と、施設の電話番号が出る。中止と受付終了も分かる", async (t) => {

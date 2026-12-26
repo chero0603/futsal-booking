@@ -4,6 +4,7 @@ import type { Actor } from "../../domain/audit.ts";
 import { LEFT, type Notice } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, type EventContent, type EventType } from "../../domain/event.ts";
+import { type EventSigns, LEVEL_IDS } from "../../domain/event-signs.ts";
 import { type Asked, LIMIT, startsIn } from "../../domain/event-search.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
@@ -31,6 +32,11 @@ const eventRow = z.object({
   type: z.enum(EVENT_TYPE_IDS),
   name: z.string(),
   about: z.string(),
+  level: z.enum(LEVEL_IDS).nullable(),
+  alone: flag,
+  ball: flag,
+  bib: flag,
+  shoes: flag,
   courtIds: json.pipe(z.array(z.string())),
   startAt: date,
   endAt: date,
@@ -125,11 +131,15 @@ function search(db: D1Database, tenantIds: string[], { date: day, type, now }: A
   );
 }
 
+/** 列（level・alone・ball・bib・shoes）の順の値 */
+const signValues = (v: EventSigns) => [v.level, ...[v.alone, v.ball, v.bib, v.shoes].map(Number)];
+
 const insertEvent = (db: D1Database, tenantId: string, v: NewEvent, { id, startAt, endAt }: Period & { id: string }) =>
   db
     .prepare(
       `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum",
-         "prices", "closeHours", "showName") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         "prices", "closeHours", "showName", "level", "alone", "ball", "bib", "shoes")
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -145,6 +155,7 @@ const insertEvent = (db: D1Database, tenantId: string, v: NewEvent, { id, startA
       JSON.stringify(v.prices),
       v.closeHours,
       Number(v.showName),
+      ...signValues(v),
     );
 
 /** イベントの行のとおりに、使う面をふさぐ文。中止したイベントではふさがない */
@@ -182,7 +193,8 @@ async function changeEvent(
     db
       .prepare(
         `UPDATE "event" AS e SET "name" = ?1, "about" = ?2, "capacity" = ?3, "minimum" = ?4, "closeHours" = ?5,
-           "showName" = ?6, "startAt" = ?7, "endAt" = ?8, "courtIds" = ?9, "version" = "version" + 1
+           "showName" = ?6, "startAt" = ?7, "endAt" = ?8, "courtIds" = ?9, "level" = ?13, "alone" = ?14,
+           "ball" = ?15, "bib" = ?16, "shoes" = ?17, "version" = "version" + 1
          WHERE "tenantId" = ?10 AND "id" = ?11 AND "version" = ?12 AND "canceledAt" IS NULL AND ?3 >= ${ENTERED}
            AND (("startAt", "endAt", "courtIds") = (?7, ?8, ?9) OR NOT ${HAS_ENTRIES})`,
       )
@@ -199,6 +211,7 @@ async function changeEvent(
         tenantId,
         id,
         version,
+        ...signValues(v),
       ),
     recordIfChanged(db, "event.change", actor, id, now, { detail }),
     ...(opened ? [enqueueOpenedIfChanged(db, tenantId, id, opened, now)] : []),

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { addDays } from "../src/domain/jst.ts";
 import { startApp } from "./app.ts";
+import { signs } from "./events.ts";
 import { screen, signedIn } from "./flows.ts";
 import { FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 import { hold, mainOf, open, SCREENS, SEARCHED, withQuery } from "./search.ts";
@@ -184,6 +185,22 @@ test("札に、名前・日時・施設・市区町村・いちばん安い料�
   assert.deepEqual(cards(await mainOf(tab, `/area/13?${EVENTS}`)), [short, open_, full]);
   // 現在地の画面では、施設と同じように、距離も付ける
   assert.match(cards(await mainOf(tab, `/near?${EVENTS}`))[3] ?? "", /いち・市川市・約 1\dkm 空きを待てます$/);
+});
+
+test("札に、付けたレベルと印が、アイコンと文字で出る。どちらも決めていない回には出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  await hold(app, "umi", "だれでもの回", { level: "first", alone: true, ball: true, bib: true, shoes: true });
+  await hold(app, "umi", "決めない回", { date: "2026-12-26" });
+  await hold(app, "umi", "うまい人の回", { date: "2026-12-27", level: "expert" });
+  for (const path of SCREENS) {
+    const html = await mainOf(tab, withQuery(path, EVENTS));
+    assert.deepEqual(
+      signs(html),
+      [["はじめて歓迎", "1人でもOK", "ボールあり", "ビブスあり", "くつを借りられる"], ["経験者向け"]],
+      path,
+    );
+    assert.equal(names(html, /(<svg class="sign" )/g).length, 6, path);
+  }
 });
 
 test("締め切った回・中止した回・名前を出さない回と、公開していない施設・停止中の施設の回は、どの画面にも出ない", async (t) => {

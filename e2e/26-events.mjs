@@ -37,11 +37,13 @@ const PICKUP = {
     "price-general-visitor": "1500",
     "price-general-member": "1300",
   },
+  signs: ["はじめて歓迎", "1人でもOK", "ボールあり"],
   courts: ["A"],
 };
 const CUP = {
   choices: { type: "大会", start: "10:00", end: "16:00", closeHours: "1日前の同じ時刻まで" },
   texts: { name: "冬のカップ", date: next, capacity: "8", minimum: "6", "price-general-visitor": "24,000" },
+  signs: ["経験者向け", "ビブスあり"],
   courts: ["A", "B"],
 };
 const SCHOOL = {
@@ -70,11 +72,15 @@ const cards = (page) => textsOf(page.locator(".cards > li"));
 const cells = (page, name) => textsOf(page.locator(".line .event", { hasText: name }));
 const facts = (page) => textOf(page.locator("dl").first());
 
+/** 出ているレベルと印の文 */
+const signsOf = (page) => textsOf(page.locator(".signs"));
+
 /** 「イベントを作る」の欄を埋める */
-async function fill(page, { choices, texts, courts }) {
+async function fill(page, { choices, texts, courts, signs = [] }) {
   for (const [id, label] of Object.entries(choices)) await page.selectOption(`#${id}`, { label });
   for (const [id, value] of Object.entries(texts)) await page.fill(`#${id}`, value);
   for (const court of courts) await page.getByLabel(`${court}コート`).check();
+  for (const sign of signs) await page.getByLabel(sign).check();
 }
 async function openNew(page) {
   await page.goto(LIST);
@@ -123,6 +129,7 @@ await step(
       assert.equal(await textOf(on.getByRole("status")), "イベントを作りました。");
       assert.equal(await facts(on), details, role);
       assert.equal(await textOf(on.locator(".rates")), prices, role);
+      assert.deepEqual(await signsOf(on), form.signs ? [form.signs.join(" ")] : [], role);
     }
     assert.equal(await page.locator(".lines").count(), 0, "説明は、入れなくてもよい");
   },
@@ -205,9 +212,9 @@ await step("表のイベントを押すと、その内容が出て、PC でも�
 
 await step("施設のページの「イベント」に、これからのイベントが日付の順に出て、種類で絞り込める", async () => {
   const [pickup, weekly, cup, school] = [
-    `エンジョイ個サル 満員 ${longDate(day)} 19:00〜21:00 個人参加・Aコート 1 人 1,500円 空きを待てます`,
+    `エンジョイ個サル 満員 はじめて歓迎 1人でもOK ボールあり ${longDate(day)} 19:00〜21:00 個人参加・Aコート 1 人 1,500円 空きを待てます`,
     `毎週の個サル あと 8 人で開催 ${longDate(day)} 19:00〜21:00 個人参加・Bコート 1 人 1,500円`,
-    `冬のカップ 残り 1 チーム ${longDate(next)} 10:00〜16:00 大会・Aコート・Bコート 1 チーム 24,000円`,
+    `冬のカップ 残り 1 チーム 経験者向け ビブスあり ${longDate(next)} 10:00〜16:00 大会・Aコート・Bコート 1 チーム 24,000円`,
     `キッズスクール 残り 12 人 ${longDate(addDays(day, 2))} 16:00〜17:00 スクール・Bコート 1 人 1,800円`,
   ];
   await phone.goto(PAGE);
@@ -302,7 +309,7 @@ await step("台帳にも、申し込みの数と一緒に出る。押すとイ�
 });
 
 await step(
-  "名前・説明・締め切り・定員・最少の開催人数を直せる。定員は、申し込み済みの数より少なくできない",
+  "名前・レベルと印・説明・締め切り・定員・最少の開催人数を直せる。定員は、申し込み済みの数より少なくできない",
   async () => {
     await page.getByRole("link", { name: "直す", exact: true }).click();
     await heading(page, "イベントを直す");
@@ -314,6 +321,10 @@ await step(
     }))
       await page.fill(`#${id}`, value);
     await page.selectOption("#closeHours", { label: "1日前の同じ時刻まで" });
+    assert.equal(await page.getByLabel("はじめて歓迎").isChecked(), true, "いまのレベルが、選んである");
+    await page.getByLabel("経験者向け").check();
+    await page.getByLabel("1人でもOK").uncheck();
+    await page.getByLabel("くつを借りられる").check();
     await press(page, "保存する");
     assert.equal(await textOf(page.locator("#capacity-error")), "定員は、申し込み済みの数（15人）以上にしてください。");
     await page.fill("#capacity", "18");
@@ -322,7 +333,7 @@ await step(
     await wide.goto(`${PAGE}/events/${eventOf("ナイト個サル").id}`);
     assert.equal(
       await textOf(wide.locator("main")),
-      `つばきフットサル › イベント ナイト個サル 残り 3 人 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 場所 つばきフットサル 地図で見る 申し込む 人数 1人 1,500円 1人 2人 3人 4人 5人 合計 1人 1,500円 この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消しても、キャンセル料はかかりません。 質問は、施設（電話 03-0000-0000）へ。`,
+      `つばきフットサル › イベント ナイト個サル 残り 3 人 経験者向け ボールあり くつを借りられる 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 場所 つばきフットサル 地図で見る 申し込む 人数 1人 1,500円 1人 2人 3人 4人 5人 合計 1人 1,500円 この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消しても、キャンセル料はかかりません。 質問は、施設（電話 03-0000-0000）へ。`,
     );
   },
 );
@@ -362,7 +373,7 @@ await step("中止すると、コートが空き、公開ページに「中止�
     records.map((row) => Object.values(row).join(" ")),
     [
       `event.create ${staffOf("owner")} Aコート ${day} 19:00〜21:00`,
-      `event.change ${staffOf("member")} 名前、説明、定員、最少の開催人数、締め切り`,
+      `event.change ${staffOf("member")} 名前、説明、レベル、「1人でもOK」の印、「くつを借りられる」の印、定員、最少の開催人数、締め切り`,
       `event.cancel ${staffOf("member")} Aコート ${day} 19:00〜21:00`,
     ],
   );
@@ -381,7 +392,8 @@ await step(
     const texts = { ...CUP.texts, date: addDays(next, 7), "price-general-visitor": "24000" };
     const place = { start: "600", end: "960", weeks: "1", "court-tsubaki-A": "1", "court-tsubaki-B": "1" };
     const rest = { from: cup.id, type: "tournament", about: "", closeHours: "24", showName: "1" };
-    assert.deepEqual(await copy(cup), { ...texts, ...place, ...rest, "price-general-member": "24000" });
+    const signs = { level: "expert", bib: "1" };
+    assert.deepEqual(await copy(cup), { ...texts, ...signs, ...place, ...rest, "price-general-member": "24000" });
     await page.fill("#date", next);
     await press(page, "イベントを作る");
     assert.match(await textOf(page.locator("#courts-error")), /^同じ内容で、もう入っています。/);

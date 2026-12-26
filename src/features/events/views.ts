@@ -15,6 +15,7 @@ import {
   valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
+import { type Sign, signIcon } from "../../http/views/signs.ts";
 import { feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
 
 /** 名前と説明の長さの上限 */
@@ -89,13 +90,47 @@ ${groupField({
   content: html`<div class="choices">${v.courts.map(({ id, name }) => checkField({ id, label: name, checked: Boolean(v.values[id]) }))}</div>`,
 })}`;
 
-const nameFields = (v: Filled) => html`
+/** 作るときも、直すときも選べるもの（forms.ts の CHOICES） */
+type ContentChoices = { levels: (Sign & { value: string })[]; marks: Sign[]; deadlines: Choice[] };
+
+/** レベルか印の札 1 つ。押して選ぶ */
+const signPick = (
+  type: "radio" | "checkbox",
+  v: { id: string; name: string; value: string; checked: boolean; sign: Sign },
+) =>
+  html`<label><input type="${type}" id="${v.id}" name="${v.name}" value="${v.value}"${v.checked ? html` checked` : ""}>${signIcon(v.sign.id)}${v.sign.label}</label>`;
+/** レベル（1 つ）と、印（いくつでも） */
+const signFields = ({ values, errors, levels, marks }: Filled & ContentChoices) => html`
+${groupField({
+  id: "level",
+  label: "レベル",
+  errors,
+  content: html`<div class="sign-picks">${levels.map((sign) =>
+    signPick("radio", {
+      id: `level-${sign.id}`,
+      name: "level",
+      value: sign.value,
+      checked: values["level"] === sign.value,
+      sign,
+    }),
+  )}</div>`,
+})}
+${groupField({
+  id: "marks",
+  label: "印",
+  hint: "あてはまるものを、いくつでも選べます。お客さんの一覧に、アイコンと一緒に出ます。",
+  content: html`<div class="sign-picks">${marks.map((sign) =>
+    signPick("checkbox", { id: sign.id, name: sign.id, value: "1", checked: Boolean(values[sign.id]), sign }),
+  )}</div>`,
+})}`;
+const nameFields = (v: Filled & ContentChoices) => html`
 ${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: MAX_NAME })}
-${areaField({ ...valueOf(v, "about"), label: "説明", hint: "対象やレベル、持ち物など。お客さんに見えます。", maxlength: MAX_ABOUT })}`;
+${signFields(v)}
+${areaField({ ...valueOf(v, "about"), label: "説明", hint: "対象や持ち物など。お客さんに見えます。", maxlength: MAX_ABOUT })}`;
 
 /** 人数かチームの数を入れる欄 */
 const COUNT = { inputmode: "numeric", maxlength: String(MAX_COUNT).length } as const;
-const limitFields = (v: Filled & { deadlines: Choice[] }) => html`
+const limitFields = (v: Filled & ContentChoices) => html`
 ${lineField({ ...valueOf(v, "capacity"), ...COUNT, label: "定員", hint: "大会は、チームの数です。", required: true })}
 ${lineField({
   ...valueOf(v, "minimum"),
@@ -110,11 +145,11 @@ ${checkField({ id: "showName", label: "スケジュール表とイベントの�
 /** 新しいイベントの欄。複製するときは、もとのイベント（from）も送る */
 export const newBody = (
   v: Filled &
-    PlaceChoices & {
+    PlaceChoices &
+    ContentChoices & {
       action: string;
       back: string;
       types: Choice[];
-      deadlines: Choice[];
       kinds: { id: string; name: string }[];
     },
 ): Html => html`
@@ -146,17 +181,17 @@ ${priceFields({ ...v, label: "の料金", missing: "申し込めません。" })
 
 /** choices は、日時とコートの欄の選択肢（もう変えられなければ null）。version は、直す人が見ている版 */
 export const editBody = (
-  v: Filled & {
-    action: string;
-    back: string;
-    /** いまの日時と、種類・コート */
-    when: string;
-    place: string;
-    choices: PlaceChoices | null;
-    version: string;
-    notice: string | null;
-    deadlines: Choice[];
-  },
+  v: Filled &
+    ContentChoices & {
+      action: string;
+      back: string;
+      /** いまの日時と、種類・コート */
+      when: string;
+      place: string;
+      choices: PlaceChoices | null;
+      version: string;
+      notice: string | null;
+    },
 ): Html => html`
 <h1>イベントを直す</h1>
 ${alert(v.notice)}

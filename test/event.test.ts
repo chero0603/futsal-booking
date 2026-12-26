@@ -13,6 +13,7 @@ import {
   timesOpen,
   unavailable,
 } from "../src/domain/event.ts";
+import { type EventSigns, signsOf } from "../src/domain/event-signs.ts";
 import { at, type Court, court, FRIDAY, h, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -71,6 +72,22 @@ test("申し込んだイベントは、名前と人数で書く。大会は、�
   );
 });
 
+test("レベルと印は、レベル・印の決まった順に並べる。決めていないレベルと、付けていない印は出さない", () => {
+  const none: EventSigns = { level: null, alone: false, ball: false, bib: false, shoes: false };
+  const labels = (over: Partial<EventSigns>) => signsOf({ ...none, ...over }).map(({ label }) => label);
+  assert.deepEqual(labels({}), []);
+  assert.deepEqual(labels({ level: "first" }), ["はじめて歓迎"]);
+  assert.deepEqual(labels({ level: "middle" }), ["ふつう"]);
+  assert.deepEqual(labels({ level: "expert", shoes: true, bib: true, ball: true, alone: true }), [
+    "経験者向け",
+    "1人でもOK",
+    "ボールあり",
+    "ビブスあり",
+    "くつを借りられる",
+  ]);
+  assert.deepEqual(labels({ bib: true }), ["ビブスあり"]);
+});
+
 test("日時は、これから 1 年先まで。おわりは、はじまりより後。毎週くり返すときは、最後の回も 1 年先まで", () => {
   const now = at(TODAY, h(14, 30));
   const check = (over: Partial<Parameters<typeof timeError>[0]>) =>
@@ -118,6 +135,11 @@ test("直した記録には、日時とコートは前と後を、ほかは、�
     courts: ["Aコート"],
     name: "個サル",
     about: "",
+    level: null,
+    alone: false,
+    ball: false,
+    bib: false,
+    shoes: false,
     capacity: 15,
     minimum: 8,
     closeHours: 1,
@@ -127,6 +149,11 @@ test("直した記録には、日時とコートは前と後を、ほかは、�
   assert.equal(change({}), "");
   assert.equal(change({ name: "朝サル" }), "名前");
   assert.equal(change({ about: "初心者向け" }), "説明");
+  assert.equal(change({ level: "first" }), "レベル");
+  assert.equal(change({ alone: true }), "「1人でもOK」の印");
+  assert.equal(change({ ball: true }), "「ボールあり」の印");
+  assert.equal(change({ bib: true }), "「ビブスあり」の印");
+  assert.equal(change({ shoes: true }), "「くつを借りられる」の印");
   assert.equal(change({ capacity: 12 }), "定員");
   assert.equal(change({ minimum: null }), "最少の開催人数");
   assert.equal(change({ closeHours: 0 }), "締め切り");

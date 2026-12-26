@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType } from "../../domain/event.ts";
+import { signsOf } from "../../domain/event-signs.ts";
 import { statusText } from "../../domain/event-status.ts";
 import { mapUrl } from "../../domain/place.ts";
 import { periodText } from "../../domain/schedule.ts";
@@ -66,6 +67,7 @@ events.get(
       facility: { ...found, mapUrl: mapUrl(found) },
       name: event.name,
       status: statusText(event, now),
+      signs: signsOf(event),
       facts: factsOf(event, now),
       unit: `1 ${EVENT_TYPES[event.type].unit}`,
       prices: priceLines(event.prices, found.kinds),
