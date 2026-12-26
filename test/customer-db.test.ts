@@ -2,9 +2,10 @@
 // 決まりは docs/booking.md「予約」「ネットの予約」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { addDays } from "../src/domain/jst.ts";
 import type { Mail } from "../src/domain/mail.ts";
 import type { Booker } from "../src/infra/db/customers.ts";
-import { booked, booking, facilityDb, FRIDAY, h, log, noMail, span, STAFF, time } from "./booking.ts";
+import { booked, booking, entered, event, facilityDb, FRIDAY, h, log, noMail, span, STAFF, time } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001" };
@@ -558,4 +559,200 @@ test("確かめていないアドレスの会員が退会しても、同じア�
     ["t1", null, null, "", ""],
     ["t1", null, "taro@example.jp", TARO.name, TARO.phone],
   ]);
+});
+
+// ---------- 予約が残っている会員の退会（docs/rules.md「退会」） ----------
+
+type Seen = Awaited<ReturnType<Db["ownBookings"]["upcoming"]>>;
+/**
+ * 会員が、残っている予約を見て、まとめて取り消して退会する。始まる前の予約は、1 件 500 円で取り消す。meanwhile は、見てから確定するまでに
+ * 起きること
+ */
+async function leave({ ownBookings }: Db, who: Booker, meanwhile: (seen: Seen) => unknown = () => {}) {
+  const seen = await ownBookings.upcoming(who, NOW);
+  const cancels = seen
+    .filter(({ startAt }) => NOW < startAt)
+    .map((own) => {
+      const mail = { to: "taro@example.jp", subject: `取り消し ${own.code}`, text: "" };
+      return { booking: own, fee: 500, detail: "キャンセル料 500円", mail, opened: null };
+    });
+  await meanwhile(seen);
+  const mail = { to: "taro@example.jp", subject: "退会", text: "" };
+  return ownBookings.leave(who, seen, cancels, bookerLog(who.userId).actor, mail, NOW);
+}
+/** 金曜の 19〜21 時の、C コートのイベントに、who が 2 人で申し込む */
+async function join({ events, entries }: Db, who: Booker) {
+  const eventId = (await events.add("t1", event(), STAFF)) ?? assert.fail();
+  const found = (await events.find("t1", eventId)) ?? assert.fail();
+  const counts = { general: 2 };
+  const v = { event: { ...found, courtIds: ["C"] }, customer: { ...TARO, ...who }, counts, price: 3000, fees: [] };
+  const id = await entries.add("t1", v, { ...bookerLog(who.userId), detail: "" }, noMail, NOW);
+  return { eventId, id: id ?? assert.fail("申し込みが入らない") };
+}
+const dayBefore = "2026-12-23";
+/** 会員 u1 と、残っている予約: 使っている最中のコート、始まる前のコート 2 件（t2 は、スタッフが同じアドレスで入れたもの）とイベント */
+async function remaining() {
+  const db = facilityDb();
+  const taro = db.addUser("u1", "taro@example.jp");
+  const idOf = (added: Awaited<ReturnType<typeof reserve>>) =>
+    typeof added === "object" ? added.id : assert.fail(added);
+  const using = idOf(await reserve(db, taro, 14, { date: dayBefore, now: new Date("2026-12-22T00:00:00.000Z") }));
+  const court = idOf(await reserve(db, taro, 10));
+  const inT2 = booking({ courtId: "Z", customer: { ...TARO, email: "taro@example.jp" } });
+  const byStaff = (await db.bookings.add("t2", inT2, log(), noMail, NOW)) ?? assert.fail();
+  const entry = await join(db, taro);
+  return { db, taro, using, court, byStaff, entry };
+}
+const TABLES = ["user", "customer", "booking", "eventEntry", "courtUse", "auditLog", "mailOutbox"];
+/** 退会で変わる表の、すべての行。ふさがりは、同じものに作り直すことがあるので、ID を除く */
+const contents = ({ db }: Db) =>
+  TABLES.map((table) =>
+    db
+      .prepare(`SELECT * FROM "${table}"`)
+      .all()
+      .map((row) => JSON.stringify(table === "courtUse" ? { ...row, id: "" } : row))
+      .sort(),
+  );
+
+test("退会すると、始まる前の予約と申し込みは、スタッフが同じアドレスで入れたものも取り消しになり、キャンセル料と一緒に残る。使っている最中の予約は、取り消さずに残し、名前と連絡先だけを消す", async () => {
+  const { db, taro, using, court, byStaff, entry } = await remaining();
+  assert.equal(await leave(db, taro), true);
+  assert.deepEqual(db.rows("user"), []);
+  const facts = async (tenantId: string, id: string) => {
+    const found = (await db.bookings.find(tenantId, id)) ?? assert.fail();
+    return [found.status, found.cancelFee, found.name, found.phone, found.email];
+  };
+  assert.deepEqual(await facts("t1", using), ["booked", null, "", "", null], "使っている最中");
+  assert.deepEqual(await facts("t1", court), ["canceled", 500, "", "", null]);
+  assert.deepEqual(await facts("t2", byStaff), ["canceled", 500, "", "", null], "スタッフが入れた予約");
+  assert.deepEqual(
+    (await db.entries.ofEvent("t1", entry.eventId)).map((v) => [v.id, v.status, v.cancelFee, v.name, v.phone, v.email]),
+    [[entry.id, "canceled", 500, "", "", null]],
+    "イベントの名簿",
+  );
+  assert.equal((await db.events.find("t1", entry.eventId))?.entered, 0, "定員が空く");
+  assert.deepEqual(
+    db.rows("courtUse", "bookingId", "eventId"),
+    [
+      [using, null],
+      [null, entry.eventId],
+    ],
+    "空くのは、取り消した枠だけ",
+  );
+  const logs = db.rows("auditLog", "action", "targetId", "actorType", "actorId", "tenantId", "detail").slice(-4);
+  assert.deepEqual(
+    new Set(logs.map((row) => row.join())),
+    new Set([
+      "account.delete,u1,member,u1,,",
+      ...[court, byStaff].map((id) => `booking.cancel,${id},member,u1,,キャンセル料 500円`),
+      `entry.cancel,${entry.id},member,u1,,キャンセル料 500円`,
+    ]),
+  );
+  const codes = [...db.rows("booking", "status", "code"), ...db.rows("eventEntry", "status", "code")];
+  const canceled = codes.filter(([status]) => status === "canceled").map(([, code]) => `取り消し ${String(code)}`);
+  assert.deepEqual(
+    new Set(db.rows("mailOutbox", "to", "subject").map((row) => row.join())),
+    new Set([...canceled, "退会"].map((subject) => `taro@example.jp,${subject}`)),
+  );
+});
+
+test("毎週の予約が 1 年分いくつもあっても、1 回の書き込みで、すべて取り消して退会できる", async () => {
+  const db = facilityDb();
+  const taro = db.addUser("u1", "taro@example.jp");
+  const customer = { ...TARO, email: "taro@example.jp" };
+  const starts = [10, 12, 14, 16];
+  for (const start of starts) {
+    const times = Array.from({ length: 52 }, (_, i) =>
+      time({ ...span(h(start), h(start + 2), addDays(FRIDAY, 7 * i)), price: 16000 }),
+    );
+    assert.ok(await db.bookings.add("t1", { ...booking({ courtId: "AB", customer }), times }, log(), noMail, NOW));
+  }
+  const all = starts.length * 52;
+  assert.equal(db.rows("courtUse").length, all * 2);
+  let calls = 0;
+  const done = await leave(db, taro, () => {
+    db.hook.before = () => {
+      calls++;
+    };
+  });
+  assert.deepEqual([done, calls], [true, 1], "途中に、ほかの書き込みが入らない");
+  assert.deepEqual(
+    [...new Set(db.rows("booking", "status", "cancelFee").map((row) => row.join()))],
+    ["canceled,500"],
+    "取り消し残しが無い",
+  );
+  assert.deepEqual(db.rows("courtUse"), []);
+  assert.equal(db.rows("auditLog", "action").filter(([action]) => action === "booking.cancel").length, all);
+  assert.equal(db.rows("mailOutbox").length, all + 1);
+});
+
+test("見た後に、残っている予約がどう変わっても、退会せず、1 件も取り消さない。見直せば、退会できる", async () => {
+  const later = {
+    ...span(h(20), h(21)),
+    courtId: "A",
+    kind: "general",
+    price: 100,
+    teamName: "",
+    showName: true,
+    memo: "",
+  };
+  const changes: Record<string, (found: Awaited<ReturnType<typeof remaining>>) => Promise<unknown>> = {
+    "ほかの端末で、予約が増えた": ({ db, taro }) => reserve(db, taro, 12),
+    "スタッフが、同じアドレスで予約を入れた": ({ db }) => enter(db, 12, "taro@example.jp"),
+    "スタッフが、使っている最中の予約を入れた": ({ db }) => {
+      const now = booking({ ...span(h(14), h(15), dayBefore), courtId: "B" });
+      return db.bookings.add("t1", { ...now, customer: { ...TARO, email: "taro@example.jp" } }, log(), noMail, NOW);
+    },
+    "スタッフが、予約の日時と料金を直した": ({ db, court }) =>
+      db.bookings.change("t1", { id: court, version: 1 }, later, log(), null),
+    "スタッフが、予約の料金だけを直した": ({ db, court }) =>
+      db.bookings.change("t1", { id: court, version: 1 }, { ...later, ...span(h(10), h(11)) }, log(), null),
+    "スタッフが、予約を取り消した": ({ db, court }) => db.bookings.cancel("t1", booked(court), 0, log(), null, NOW),
+    "スタッフが、使っている最中の予約を受け付けた": ({ db, using }) =>
+      db.bookings.visit("t1", booked(using), { status: "arrived", cancelFee: null, detail: "" }, STAFF, NOW),
+    "スタッフが、申し込みを取り消した": ({ db, entry }) =>
+      db.entries.cancel("t1", { ...entered(entry.id), eventId: entry.eventId }, 0, log(), null, null, NOW),
+    "スタッフが、申し込みを受け付けた": ({ db, entry }) =>
+      db.entries.visit("t1", entered(entry.id), { status: "arrived", cancelFee: null, detail: "" }, STAFF, NOW),
+    "施設が、イベントを中止した": ({ db, entry }) => {
+      const notices = { entered: { subject: "中止", text: "" }, waiting: null };
+      return db.events.cancel("t1", { id: entry.eventId, version: 1, decidedAt: null }, log(), notices, NOW);
+    },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const found = await remaining();
+    const { db, taro } = found;
+    let before: string[][] = [];
+    const done = await leave(db, taro, async () => {
+      assert.ok(await change(found).then((result) => result !== false && result !== null), name);
+      before = contents(db);
+    });
+    assert.deepEqual([done, contents(db)], [false, before], name);
+    assert.equal(await leave(db, taro), true, name);
+    const left = [...db.rows("booking", "status", "startAt"), ...db.rows("eventEntry", "status")];
+    assert.ok(
+      left.every(([status, startAt]) => status === "canceled" || (startAt && String(startAt) < NOW.toISOString())),
+      name,
+    );
+  }
+});
+
+test("退会の途中のどこで失敗しても、会員も予約も、何も変わらない", async () => {
+  const { db, taro } = await remaining();
+  const before = contents(db);
+  for (const at of [
+    'DELETE ON "user"',
+    'UPDATE ON "customer"',
+    'UPDATE ON "booking"',
+    'UPDATE ON "eventEntry"',
+    'DELETE ON "courtUse"',
+    `INSERT ON "auditLog" WHEN new."action" = 'entry.cancel'`,
+    `INSERT ON "mailOutbox" WHEN new."subject" = '退会'`,
+  ]) {
+    db.db.exec(`CREATE TRIGGER "broken" BEFORE ${at} BEGIN SELECT RAISE(ABORT, '障害'); END`);
+    await assert.rejects(leave(db, taro), /障害/, at);
+    db.db.exec('DROP TRIGGER "broken"');
+    assert.deepEqual(contents(db), before, at);
+  }
+  assert.equal(await leave(db, taro), true);
 });
