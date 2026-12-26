@@ -10,6 +10,7 @@ import {
   changeText,
   checkBooking,
   checkCancel,
+  checkLeave,
   codeText,
   customerText,
   isActive,
@@ -420,4 +421,38 @@ test("取り消した予約と、開始の時刻を過ぎた予約では、キ�
   assert.deepEqual(checkCancel({ ...BOOKED, status: "canceled" }, BOOKED.endAt), { result: "done" });
   assert.deepEqual(checkCancel({ ...BOOKED, status: "noShow" }, now), { result: "closed" });
   assert.deepEqual(checkCancel(BOOKED, BOOKED.startAt), { result: "closed" });
+});
+
+test("退会するときは、始まる前の予約だけを取り消し、キャンセル料を合計する。使っている最中のものは、取り消さない", () => {
+  const now = at(FRIDAY, h(12));
+  const own = (id: string, start: number, over: Partial<typeof BOOKED> = {}) => ({
+    ...BOOKED,
+    id,
+    startAt: at(FRIDAY, start),
+    endAt: at(FRIDAY, h(23)),
+    ...over,
+  });
+  const first = own("first", h(12, 1), { price: 1001 });
+  const second = { ...own("second", h(20)), status: "arrived" as const };
+  const using = own("using", h(12));
+  const { canceling, using: kept, total, terms } = checkLeave([using, first, second], now);
+  assert.deepEqual(
+    canceling.map(({ booking, charge }) => [booking.id, charge]),
+    [
+      ["first", { percent: 100, fee: 1001 }],
+      ["second", { percent: 50, fee: 8000 }],
+    ],
+  );
+  assert.deepEqual([kept, total], [[using], 9001]);
+  // 見せたものと同じなら、確定できる
+  assert.equal(checkLeave([using, first, second], now, terms).ok, true);
+  const seconds = [using, first, { ...second, id: "other" }];
+  for (const [why, bookings, at] of [
+    ["増えた", [using, first, second, own("third", h(21))], now],
+    ["別の予約になった", seconds, now],
+    ["使っている最中の予約が終わった", [first, second], now],
+    ["始まった", [using, first, second], first.startAt],
+  ] as const)
+    assert.equal(checkLeave([...bookings], at, terms).ok, false, why);
+  assert.equal(checkLeave([], now, "").ok, true, "予約が無ければ、確かめるものも無い");
 });

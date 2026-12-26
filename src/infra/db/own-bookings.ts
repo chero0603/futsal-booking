@@ -1,5 +1,6 @@
 // 本人（会員か、登録なしで予約した人）が見る、自分の予約（docs/booking.md「ネットの予約」「予約の一覧」）。コートの予約と、
-// イベントの申し込みを、いっしょに読む。どの文も、本人のもの（OWN_ROWS）だけを読む。入れる所と取り消す所は bookings.ts・entries.ts
+// イベントの申し込みを、いっしょに読む。どの文も、本人のもの（OWN_ROWS）だけを読む。入れる所と取り消す所は bookings.ts・entries.ts で、
+// 退会だけは、まとめて取り消すので、ここで行う
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
@@ -7,8 +8,9 @@ import { enteredText, EVENT_TYPE_IDS } from "../../domain/event.ts";
 import type { Mail } from "../../domain/mail.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { ACTIVE } from "./bookings.ts";
+import { ACTIVE, cancelBooking } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
+import { cancelEntry, type Opened } from "./entries.ts";
 import { COURTS, ENTERED } from "./events.ts";
 import { place, PUBLISHED, withPoint } from "./facilities.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
@@ -114,26 +116,51 @@ const lastRow = z.object({ courtId: z.string(), startAt: date, endAt: date, kind
 /** 前に予約した施設を出す数 */
 const RECENT = 3;
 
+type Own = z.infer<typeof ownRow>;
+/** 残っている予約の、見たときから変わっていないかを比べる所。取り消す文（updateUnchanged）が確かめるものを、すべて入れる */
+const MARKS = ["id", "status", "cancelFee", "version", "startAt", "endAt"] as const;
+/** 残っている予約の MARKS（JSON。upcoming と同じ順）。値は、会員の番号・アドレス・いまの時刻の順に渡す */
+const REMAINING = `(SELECT json_group_array(json_array(${MARKS.map((mark) => `b."${mark}"`).join()}) ORDER BY b."startAt", b."id")
+  ${FROM} WHERE ${UPCOMING})`;
+/** 退会で取り消す 1 件。中身は、1 件ずつ取り消すとき（cancelBooking・cancelEntry）と同じ */
+type Canceling = { booking: Own; fee: number; detail: string; mail: Mail | null; opened: Opened | null };
+/** 取り消せる予約で、お客さんが退会していること。会員を消すと、トリガー customer_forget が、お客さんの名前を空にする */
+const LEFT = `${ACTIVE} AND EXISTS (SELECT 1 FROM "customer" p WHERE p."id" = "customerId" AND p."name" = '')`;
+
 /**
- * 会員が退会する。会員の行を消すこと（ログインの記録などは外部キーで、お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に
- * 消える）、操作の記録、完了のメールまでを、1 つのトランザクションで行う。これからの予約か申し込みがあるか、利用を停止されているか、
- * 確かめたアドレスが email から変わっていれば、何もせず false。確かめることと消すことを 1 つの文で行い、間に予約が入ることも、停止の記録が
- * 付いた会員が消えることも、残していないアドレス（opened-turns.ts の link）が離れることもないようにする
+ * 会員が、残っている予約をまとめて取り消して退会する（docs/rules.md「退会」）。会員の行を消すこと（ログインの記録などは外部キーで、
+ * お客さんの行の名前と連絡先はトリガー customer_forget で、一緒に消える）、予約の取り消し（cancels）、それぞれの操作の記録とメール、
+ * 空きの知らせまでを、1 つのトランザクションで行う。残っている予約が、会員に見せたもの（seen。使っている最中のものも）から増えるか
+ * 減るか変わっているか、利用を停止されているか、確かめたアドレスが email から変わっていれば、何もせず false。確かめることと消すことを
+ * 1 つの文で行い、間に予約が入ることも、停止の記録が付いた会員が消えることも、残していないアドレス（opened-turns.ts の link）が離れる
+ * こともないようにする。取り消しは、会員を消せたときだけ行う（LEFT）。1 回の batch の文の数に、D1 の上限は無い（時間が、合わせて
+ * 30 秒まで。https://developers.cloudflare.com/d1/platform/limits/）ので、予約が何件あってもまとめて流す
  */
 const leave =
   (db: D1Database) =>
-  async ({ userId, email }: Booker, actor: Actor, mail: Mail | null, now: Date) =>
+  async ({ userId, email }: Booker, seen: Own[], cancels: Canceling[], actor: Actor, mail: Mail | null, now: Date) =>
     changes(
       await db.batch([
         db
           .prepare(
             `DELETE FROM "user" WHERE "id" = ?1 AND coalesce("banned", 0) = 0
                AND CASE WHEN "emailVerified" = 1 THEN "email" END IS ?2
-               AND NOT EXISTS (SELECT 1 ${FROM} WHERE ${UPCOMING})`,
+               AND ${REMAINING} = ?`,
           )
-          .bind(userId, email, now.toISOString()),
+          .bind(
+            userId,
+            email,
+            now.toISOString(),
+            JSON.stringify(seen.map((booking) => MARKS.map((mark) => booking[mark]))),
+          ),
         recordIfChanged(db, "account.delete", actor, actor.id, now),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+        ...cancels.flatMap(({ booking: { tenantId, eventId, ...own }, fee, detail, mail: canceled, opened }) => {
+          const log = { actor, detail };
+          return eventId === null
+            ? cancelBooking(db, tenantId, own, fee, log, canceled, now, LEFT)
+            : cancelEntry(db, tenantId, { ...own, eventId }, fee, log, canceled, opened, now, LEFT);
+        }),
       ]),
     );
 

@@ -254,37 +254,57 @@ await step("会員でない人の画面は、確かめてから 1 時間で閉�
   await phone.waitForURL(LOGIN);
 });
 
-await step("これからの予約がある間は退会できず、先に取り消すよう案内が出る", async () => {
-  await wide.goto(`${B}/mypage`);
-  await wide.getByRole("link", { name: "退会する" }).click();
-  await heading(wide, "いまは退会できません");
-  assert.match(await textOf(wide.locator("main")), /先に、予約の一覧で取り消してください。/);
-  assert.equal((await member.post("/account/delete")).location, "/account/delete");
-  assert.ok(userId(MEMBER));
-  await wide.getByRole("link", { name: "予約の一覧を見る" }).click();
-  await wide.waitForURL(LIST);
-  await cancel(wide, mine.hatoba, "4,000円（50%） キャンセル料は、施設でお支払いください。 ");
-  for (const booking of [mine.todai, mine.isozaki]) await cancel(wide, booking, "かかりません ");
-  // 使っている最中の予約が、終わった
-  moveTo(mine.sanbashi, new Date(Date.now() - 3601_000));
-});
+/** 退会の画面の、見出しごとに並ぶ予約 */
+const leaving = async () =>
+  Object.fromEntries(
+    await Promise.all(
+      (await wide.locator("section").all()).map(async (section) => [
+        await textOf(section.locator("h2")),
+        await Promise.all((await section.getByRole("listitem").all()).map(textOf)),
+      ]),
+    ),
+  );
+const inHatoba = `${dated(near)} 21:00〜22:00 はとばフットサル・Aコート キャンセル料：4,000円（50%）`;
+const inTodai = `${dated(far)} 11:00〜12:00 とうだいコート・Aコート キャンセル料：かかりません`;
+const inIsozaki = `${dated(far)} 20:00〜21:00 いそざき・Aコート キャンセル料：かかりません`;
+let last;
+await step(
+  "予約が残っている会員が退会の画面を開くと、1 件ごとの施設・日時・キャンセル料と、その合計が出る。見ている間に予約が増えたら、退会せずに見せ直す",
+  async () => {
+    await wide.goto(`${B}/mypage`);
+    await wide.getByRole("link", { name: "退会する" }).click();
+    await heading(wide, "退会する");
+    const { 取り消す予約: listed, 使っている最中の予約: using } = await leaving();
+    assert.deepEqual(listed, [inHatoba, inTodai, inIsozaki]);
+    assert.equal(using.length, 1);
+    assert.match(using[0], /さんばし広場・Aコート$/);
+    assert.match(
+      await textOf(wide.locator("main")),
+      /キャンセル料の合計 4,000円 キャンセル料は、施設でお支払いください。/,
+    );
+    await fits(wide);
+    last = await book(member, "hatoba", near, 22);
+    await press(wide, "すべて取り消して退会する");
+    await wide.getByText("予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。").waitFor();
+    assert.equal((await leaving()).取り消す予約.length, 4);
+    assert.match(await textOf(wide.locator("main")), /キャンセル料の合計 8,000円/);
+    assert.ok(userId(MEMBER));
+    for (const booking of [mine.hatoba, mine.todai, mine.isozaki, last])
+      assert.deepEqual(statusOf(booking), ["booked", null]);
+  },
+);
 
 await step(
-  "退会すると、施設のお客さんの行から、名前・電話番号・メールアドレス・会員の番号・メンバーの期限が消え、予約の記録だけが残る",
+  "「すべて取り消して退会する」を 1 回押すと、枠が空き、取り消しと退会のメールが届く。施設のお客さんの行から、名前・電話番号・メールアドレス・会員の番号・メンバーの期限が消え、予約の記録だけが残る",
   async () => {
     const id = userId(MEMBER);
     const rowsOf = () => q('SELECT "id" FROM "customer" WHERE "userId" = ? OR "email" = ?', id, MEMBER);
     const customers = rowsOf().map((row) => row.id);
     assert.equal(customers.length, 4);
-    const bookings = () =>
-      q(`SELECT * FROM "booking" WHERE "customerId" IN (${customers.map(() => "?")})`, ...customers);
-    const before = bookings();
-    assert.equal(before.length, 5);
     for (const customer of customers)
       db.prepare('UPDATE "customer" SET "memberUntil" = ? WHERE "id" = ?').run(today, customer);
-    await wide.goto(`${B}/account/delete`);
-    await wide.getByText("予約した施設からも、お名前・電話番号・メールアドレスを消します。").waitFor();
-    await press(wide, "退会する");
+    const mark = log.length;
+    await press(wide, "すべて取り消して退会する");
     await wide.waitForURL(`${B}/login?done=deleted`);
     assert.equal(userId(MEMBER), undefined);
     assert.deepEqual(rowsOf(), []);
@@ -293,13 +313,28 @@ await step(
         { ...one('SELECT "userId", "email", "name", "phone", "memberUntil" FROM "customer" WHERE "id" = ?', customer) },
         { userId: null, email: null, name: "", phone: "", memberUntil: null },
       );
-    assert.deepEqual(bookings(), before);
+    for (const [booking, fee] of [
+      [mine.hatoba, 4000],
+      [last, 4000],
+      [mine.todai, 0],
+      [mine.isozaki, 0],
+    ]) {
+      assert.deepEqual(statusOf(booking), ["canceled", fee]);
+      assert.deepEqual(q('SELECT "id" FROM "courtUse" WHERE "bookingId" = ?', booking.id), [], "枠が空く");
+      await waitMail((m) => m.to === MEMBER && m.body.includes(`受付番号：${booking.code}`), mark);
+    }
+    await waitMail((m) => m.to === MEMBER && /退会が完了しました/.test(m.subject), mark);
+    // 使っている最中の予約と、終わった予約は、そのまま残る
+    for (const booking of [mine.sanbashi, mine.past]) assert.deepEqual(statusOf(booking), ["booked", null]);
 
     const { page } = await openAs(browser, STAFF, WIDE);
     await page.goto(`${B}/staff/t/hatoba/schedule?date=${yesterday}`);
     await page.getByRole("link", { name: /退会したお客さん/ }).click();
     await heading(page, "退会したお客さん");
     assert.doesNotMatch(await page.content(), /波戸|0904444|hatoba-member/);
+    await page.goto(`${B}/staff/t/hatoba/bookings/${mine.hatoba.id}`);
+    await heading(page, "退会したお客さん");
+    assert.match(await textOf(page.locator("main")), /取り消した予約です。キャンセル料は、4,000円です。/);
   },
 );
 

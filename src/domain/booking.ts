@@ -187,3 +187,29 @@ export function checkCancel(
   const terms = `${placeText(booking.what, booking)} ${yen(charge.fee)}`;
   return { result: terms === shown ? "ok" : "changed", charge, terms } as const;
 }
+
+/**
+ * 会員が、now に退会するとき（docs/rules.md「退会」）。残っている予約（bookings）のうち、始まる前のものは取り消し（canceling。
+ * charge は規定のキャンセル料、total はその合計）、使っている最中のもの（using）は取り消さない。terms は、確かめる画面で見せた内容で、
+ * 見せたもの（shown）と違えば ok が false になり、見せ直してから確定してもらう
+ */
+export function checkLeave<T extends { id: string } & Parameters<typeof checkCancel>[0]>(
+  bookings: T[],
+  now: Date,
+  shown?: string,
+) {
+  const checked = bookings.map((booking) => ({ booking, check: checkCancel(booking, now) }));
+  const canceling = checked.flatMap(({ booking, check }) =>
+    "charge" in check ? [{ booking, charge: check.charge }] : [],
+  );
+  const terms = checked
+    .map(({ booking, check }) => `${booking.id} ${"terms" in check ? check.terms : "取り消さない"}`)
+    .join("、");
+  return {
+    ok: terms === shown,
+    canceling,
+    using: checked.flatMap(({ booking, check }) => ("charge" in check ? [] : [booking])),
+    total: canceling.reduce((sum, { charge }) => sum + charge.fee, 0),
+    terms,
+  };
+}

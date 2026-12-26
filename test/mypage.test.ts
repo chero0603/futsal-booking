@@ -1,6 +1,8 @@
 // マイページと、そこから開く操作（src/features/mypage・link・passkeys・account・api・help）
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { timeOf } from "../src/domain/jst.ts";
+import { bookingStore } from "../src/infra/db/bookings.ts";
 import {
   addAccount,
   addMember,
@@ -18,6 +20,9 @@ import {
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { type App, startApp } from "./app.ts";
+import { log } from "./booking.ts";
+import { FRIDAY, h, names, plain } from "./ledger.ts";
+import { enter, termsOf, umi } from "./reserve.ts";
 
 const DAY = 24 * 60 * MINUTE;
 /** マイページの定義の一覧（お客様情報） */
@@ -396,6 +401,167 @@ test("退会の途中で失敗したら、何も変わらず、やり直せる",
     app.mails().map(({ to, subject }) => [to, subject]),
     [["taro@example.jp", "【テスト会員】退会が完了しました"]],
   );
+});
+
+// ---------- 予約が残っている会員の退会（docs/rules.md「退会」。画面に出すものは test/reservation-screens.test.ts も） ----------
+
+const LEAVE = "/account/delete";
+/** 水曜の 14:30 に、施設「うみ」に予約できる会員 u1 がログインしたところ。reserve は、会員のアドレスで、金曜の予約を入れる */
+async function booker(t: TestContext) {
+  const app = umi(t);
+  addMember(app);
+  const tab = app.browser();
+  await signIn(app, tab);
+  const customer = { name: "山田 太郎", phone: "09011112222", email: "taro@example.jp" };
+  const fees = [{ unit: "day" as const, before: 3, percent: 50 }];
+  const reserve = async (start: number, end: number, over: Parameters<typeof enter>[3] = {}) =>
+    (await enter(app, start, end, { fees, customer, ...over })) ?? assert.fail("予約が入らない");
+  /** 時計を進めて、ログインし直す（退会の前の本人確認を、もう一度しなくてよいように） */
+  const moveTo = async (now: Date) => {
+    t.mock.timers.setTime(now.getTime());
+    await signIn(app, tab);
+  };
+  /** 画面で見せた内容のまま、確定する */
+  const confirm = async () => tab.post(LEAVE, { terms: termsOf((await tab.get(LEAVE)).text) });
+  return { app, tab, reserve, moveTo, confirm };
+}
+
+test("退会の画面を見せた後に、キャンセル料か予約が変わるか、予約が増えるか始まったら、退会せずに、新しい内容を見せ直す", async (t) => {
+  const { app, tab, reserve, moveTo, confirm } = await booker(t);
+  const id = await reserve(19, 21);
+  /** 見せた内容（terms）のまま確定しても、何も変えずに、いまの予約（shown）とキャンセル料の合計を見せ直す */
+  const refuse = async (why: string, terms: string, shown: string[], total: string) => {
+    const kept = () => ["user", "session", "booking", "auditLog"].map((name) => rows(app, name, "id", "status"));
+    const before = kept();
+    const page = await tab.post(LEAVE, { terms });
+    assert.deepEqual(
+      [page.status, screen(page).heading, screen(page).notices],
+      [400, "退会する", ["error: 予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。"]],
+      why,
+    );
+    assert.deepEqual(names(page.text, /<li>(.*?)<\/li>/gs).map(plain), shown, why);
+    assert.equal(
+      plain(/<p class="total">(.*?)<\/p>/.exec(page.text)?.[1] ?? ""),
+      total && `キャンセル料の合計 ${total}`,
+      why,
+    );
+    assert.deepEqual(kept(), before, why);
+    return termsOf(page.text);
+  };
+  const first = "2026年12月25日（金） 19:00〜21:00 うみ・Aコート キャンセル料：8,000円（50%）";
+  let terms = await refuse("内容を送らない（作り替えたフォーム）", "", [first], "8,000円");
+
+  await reserve(10, 11, { courtId: "B", price: 2000 });
+  const morning = "2026年12月25日（金） 10:00〜11:00 うみ・Bコート";
+  terms = await refuse("予約が増えた", terms, [`${morning} キャンセル料：1,000円（50%）`, first], "9,000円");
+
+  const to = {
+    startAt: timeOf("2026-12-28", h(19)),
+    endAt: timeOf("2026-12-28", h(20)),
+    courtId: "A",
+    kind: "general",
+  };
+  const change = { ...to, price: 8000, teamName: "", showName: true, memo: "" };
+  await bookingStore(app.bindings.DB).change("t1", { id, version: 1 }, change, log(), null);
+  const moved = "2026年12月28日（月） 19:00〜20:00 うみ・Aコート";
+  const free = [`${morning} キャンセル料：1,000円（50%）`, `${moved} キャンセル料：かかりません`];
+  terms = await refuse("スタッフが日時と料金を直した", terms, free, "1,000円");
+
+  await moveTo(timeOf("2026-12-24", h(23, 57)));
+  assert.equal(termsOf((await tab.get(LEAVE)).text), terms, "まだ変わらない");
+  t.mock.timers.setTime(timeOf(FRIDAY, 0).getTime());
+  const half = `${moved} キャンセル料：4,000円（50%）`;
+  terms = await refuse("次の段が始まった", terms, [`${morning} キャンセル料：1,000円（50%）`, half], "5,000円");
+
+  await moveTo(timeOf(FRIDAY, h(9, 55)));
+  assert.equal(termsOf((await tab.get(LEAVE)).text), terms, "まだ変わらない");
+  t.mock.timers.setTime(timeOf(FRIDAY, h(10)).getTime());
+  await refuse("始まったので、取り消さない予約になった", terms, [half, morning], "4,000円");
+
+  assert.equal((await confirm()).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [
+    ["canceled", 4000],
+    ["booked", null],
+  ]);
+});
+
+test("まとめて取り消す途中で失敗したら、会員も予約も何も変わらず、メールも送らず、やり直せる", async (t) => {
+  const { app, tab, reserve, confirm } = await booker(t);
+  await reserve(10, 12);
+  await reserve(19, 21);
+  await app.settle();
+  t.mock.method(console, "error", () => {});
+  const kept = () => [
+    ...["user", "session", "booking", "auditLog", "mailOutbox"].map((name) => rows(app, name, "id", "status", "name")),
+    rows(app, "customer", "name", "email"),
+    rows(app, "courtUse", "bookingId"),
+    app.mails(),
+  ];
+  const before = kept();
+  // 会員を消すところと、2 件めを取り消すところと、その記録とメール、枠を空けるところの、どこで失敗しても同じ
+  for (const at of [
+    'DELETE ON "user"',
+    `UPDATE ON "booking" WHEN (SELECT count(*) FROM "booking" WHERE "status" = 'canceled') = 1`,
+    `INSERT ON "auditLog" WHEN new."action" = 'booking.cancel'`,
+    `INSERT ON "mailOutbox" WHEN new."subject" LIKE '%取り消しました'`,
+    'DELETE ON "courtUse"',
+  ]) {
+    app.db.exec(`CREATE TRIGGER "broken" BEFORE ${at} BEGIN SELECT RAISE(ABORT, '障害'); END`);
+    assert.equal((await confirm()).status, 500, at);
+    await app.settle();
+    assert.deepEqual(kept(), before, at);
+    app.db.exec('DROP TRIGGER "broken"');
+  }
+  assert.equal((await confirm()).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [
+    ["canceled", 8000],
+    ["canceled", 8000],
+  ]);
+  assert.deepEqual(rows(app, "courtUse"), []);
+  assert.equal((await tab.get("/mypage")).location, "/login", "ログインも終わる");
+});
+
+test("取り消したことは、退会の前の確かめたアドレスに、予約の一覧で取り消したときと同じ文のメールで届く。退会の完了のメールも届く", async (t) => {
+  const { app, tab, reserve, confirm } = await booker(t);
+  const sent = async (run: () => Promise<unknown>) => {
+    await app.settle();
+    const before = app.mails().length;
+    await run();
+    await app.settle();
+    return app.mails().slice(before);
+  };
+  const byHand = await reserve(19, 21);
+  const path = `/reservations/${byHand}/cancel`;
+  const [single] = await sent(async () => tab.post(path, { terms: termsOf((await tab.get(path)).text) }));
+  // 同じ枠を取り直して、退会で取り消す
+  const [first, second] = [await reserve(19, 21), await reserve(10, 11, { price: 2000 })];
+  const mails = await sent(confirm);
+  assert.deepEqual(new Set(mails.map(({ to }) => to)), new Set(["taro@example.jp"]));
+  assert.deepEqual(mails.map(({ subject }) => subject).sort(), [
+    "【テスト会員】予約を取り消しました",
+    "【テスト会員】予約を取り消しました",
+    "【テスト会員】退会が完了しました",
+  ]);
+  const codeOf = (id: string) =>
+    String(rows(app, "booking", "id", "code").find(([found]) => found === id)?.[1]).replace(/^(\d{4})/, "$1 ");
+  const textOf = (id: string) => mails.find(({ text }) => text.includes(codeOf(id)))?.text;
+  assert.equal(textOf(first)?.replace(codeOf(first), codeOf(byHand)), single?.text);
+  assert.match(
+    textOf(second) ?? "",
+    /日時：2026年12月25日（金） 10:00〜11:00\n.*\n.*\nキャンセル料：1,000円（施設でお支払いください）\n/,
+  );
+});
+
+test("アドレスを確かめていない会員も、自分で入れた予約を取り消して退会できる。メールは送らない", async (t) => {
+  const { app, reserve, confirm } = await booker(t);
+  await reserve(19, 21);
+  app.db.exec(`UPDATE "customer" SET "userId" = 'u1'`);
+  app.db.exec('UPDATE "user" SET "emailVerified" = 0');
+  await app.settle();
+  const before = app.mails().length;
+  assert.equal((await confirm()).location, "/login?done=deleted");
+  await app.settle();
+  assert.deepEqual([rows(app, "booking", "status", "cancelFee"), app.mails().length], [[["canceled", 8000]], before]);
 });
 
 test("10 分を過ぎた重要な操作は、開いても送っても本人確認へ回し、理由を伝える", async (t) => {
