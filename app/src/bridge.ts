@@ -5,12 +5,13 @@ import { isInside } from "./links.ts";
 export type CalendarEvent = { title: string; place: string; note: string; startAt: Date; endAt: Date };
 
 /**
- * opened: 画面が開いた（url は、開き直すときのアドレス）。sent: 予約・取り消し・ログインなどのフォームを送った。share: スマホの共有の
- * 画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
+ * opened: 画面が開いた（url は、開き直すときのアドレス）。editing: 欄に打っている（TELL_EDITING）。sent: 予約・取り消し・ログイン
+ * などのフォームを送った。share: スマホの共有の画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。
+ * push: 通知を受け取れるようにする（返事は pushReply）
  */
 export type Message =
   | { type: "opened"; url: string }
-  | { type: "sent" | "scan" | "push" }
+  | { type: "editing" | "sent" | "scan" | "push" }
   | { type: "share"; text: string }
   | { type: "calendar"; event: CalendarEvent };
 
@@ -22,6 +23,7 @@ export function readMessage(data: string, from: string, server: string): Message
   if (!isInside(from, server)) return null;
   const raw = parse(data);
   switch (raw.type) {
+    case "editing":
     case "sent":
     case "scan":
     case "push":
@@ -71,6 +73,9 @@ export function oneAtATime(answer: () => Promise<void>) {
     });
   };
 }
+
+/** 欄に打っていることを知らせる文（画面の中で動かす）。入力の誤りの画面には app.client.js が無いので、アプリが、どの画面にも入れる */
+export const TELL_EDITING = `addEventListener("input", () => ReactNativeWebView.postMessage('{"type":"editing"}')); true;`;
 
 /** 画面に、このスマホの番号を渡す文（画面の中で動かす）。待つ間に開いた、受け取れない画面では、何もしない */
 export const pushReply = (token: string) => `globalThis.sendPushToken?.(${JSON.stringify(token)}); true;`;

@@ -13,8 +13,9 @@
       opened();
     };
   }
-  // 予約・取り消し・ログインなど。アプリは、ほかのタブを、次に開いたときに読み直す
-  document.addEventListener("submit", ({ target }) => {
+  // 予約・取り消し・ログインなど。アプリは、ほかのタブを、次に開いたときに読み直す。submit と違い、formdata は、送るのを取り消すと
+  // 起きず、スクリプトが form.submit() で送ったとき（icon.client.js）にも起きる。1 回送ると 2 回起きることがある（Chromium）
+  document.addEventListener("formdata", ({ target }) => {
     if (target.method === "post") tell({ type: "sent" });
   });
   // スマホの共有の画面は、アプリが開く（Android のアプリの中には、Web の共有の機能が無い）。/assets/share.js が、そのまま使う

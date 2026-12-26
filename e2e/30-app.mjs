@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
-import { pushReply } from "../app/src/bridge.ts";
+import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
@@ -13,6 +13,7 @@ import { addEvent } from "./events.mjs";
 import { addFacility, filled, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
+import { stripes } from "./images.mjs";
 
 const STAFF = "takibi-staff@example.com";
 addFacility("takibi", "たきびフットサル", [{ email: STAFF, role: "member" }]);
@@ -33,6 +34,7 @@ async function open() {
   await page.addInitScript(() => {
     globalThis.ReactNativeWebView = { postMessage: globalThis.tellApp };
   });
+  await page.addInitScript(TELL_EDITING);
   return page;
 }
 /** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
@@ -199,19 +201,52 @@ await step(
   },
 );
 
-await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
-  const page = await open();
-  await page.goto(`${B}/login`);
-  await arrive(page, "/login", "ログイン・会員登録");
-  told.length = 0;
-  await page.fill("#email", "takibi");
-  await page.locator("#email").blur();
-  await press(page, "コードを送る");
-  await page.locator("[data-error-summary]").waitFor();
-  await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
-  await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
-  assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
-});
+await step(
+  "開いた画面・打っていること・フォームを送ったことを、アプリに知らせる。送った後に開いた画面は、知らせない",
+  async () => {
+    const page = await open();
+    await page.goto(`${B}/login`);
+    await arrive(page, "/login", "ログイン・会員登録");
+    told.length = 0;
+    await page.fill("#email", "takibi");
+    await page.locator("#email").blur();
+    await press(page, "コードを送る");
+    await page.locator("[data-error-summary]").waitFor();
+    await page.fill("#email", "takibi@");
+    await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
+    await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
+    // 続けて同じ知らせが届くことがある
+    const types = told.map(({ type }) => type).filter((type, i, all) => type !== all[i - 1]);
+    assert.deepEqual(types, ["editing", "sent", "editing", "opened"]);
+    assert.equal(told.at(-1).url, `${B}/help/recovery`);
+  },
+);
+
+await step(
+  "断られたアイコンの画像のまま保存を押しても、送ったとは知らせない。画像を直して保存したら、知らせる",
+  async () => {
+    const image = await stripes(200, 200, ["#ff0000"]);
+    const isSent = () => told.some(({ type }) => type === "sent");
+    await member.goto(`${B}/mypage`);
+    await member.locator("#public-profile summary").tap();
+    told.length = 0;
+    await member.setInputFiles("#icon", { name: "a.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
+    await member.locator("#icon-error").waitFor();
+    const save = member.locator("[data-icon-form] button[type=submit]");
+    await save.tap();
+    assert.equal(isSent(), false);
+    await member.setInputFiles("#icon", {
+      name: "a.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(image),
+    });
+    await member.locator("[data-cropper]").waitFor();
+    await sleep(1000); // 続けて 2 回押したとは見られないように
+    await save.tap();
+    await member.waitForURL(`${B}/mypage?done=*`);
+    assert.equal(isSent(), true);
+  },
+);
 
 await step(
   "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",
