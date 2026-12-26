@@ -418,6 +418,15 @@ for (const [before, after, back] of [
     assert.deepEqual(told, [1, 1, 1, 0, 0].slice(0, told.length));
   });
 
+test("登録なしで空きを知らせたアドレスに、会員が変えた後、変える前のアドレスで登録なしで続けても、合わせて 1 日 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  assert.equal(await again(await identify(app, "new@example.jp")), 1);
+  assert.deepEqual([await again(tab), await again(tab)], [1, 1]);
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await changeEmail(app, tab, "new@example.jp");
+  assert.equal(await again(await identify(app, TARO)), 0);
+});
+
 test("アドレスを変えてから 2 日近くたって 3 回知らせ、翌日に、変える前のアドレスで登録なしで続けても、24 時間に 3 回まで", async (t) => {
   const { app, again, tab } = await repeating(t);
   await changeEmail(app, tab, "new@example.jp");

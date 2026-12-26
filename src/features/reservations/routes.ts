@@ -9,7 +9,6 @@ import { openingOf } from "../../domain/entry.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { peopleOf } from "../../domain/event-price.ts";
 import { isAccepting, leftOf } from "../../domain/event-status.ts";
-import { sha256 } from "../../domain/hash.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -160,14 +159,13 @@ reservations.get(
 const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
 
 /** イベントの申し込みを取り消して空くことを、待っている人に知らせる文と、その回数の制限。コートの予約か、もう申し込めなければ null */
-async function openedOf(c: C, booking: Own, { userId, email }: Visitor, now: Date) {
+async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
   const { tenantId, eventId, facility: name, phone, slug } = booking;
   const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);
   if (!notice) return null;
-  const ids = [userId, email && (await sha256(email.toLowerCase()))].filter((id) => id !== null);
-  return { ...notice, by: { ids, ...OPENED_LIMIT } };
+  return { ...notice, by: { ids: await c.var.store.openedTurns.idsOf(who), ...OPENED_LIMIT } };
 }
 
 reservations.post(
