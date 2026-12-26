@@ -2,7 +2,7 @@
 import Constants from "expo-constants";
 import { useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -15,14 +15,14 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { addressToRefresh, oneAtATime, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
+import { addressToRefresh, isLogin, oneAtATime, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { readServer } from "./server.ts";
-import { changed, shouldRefresh, watchChanges } from "./stale.ts";
+import { type Change, changed, shouldRefresh, type Tab, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 /** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
@@ -35,22 +35,18 @@ const openOutside = (url: string) =>
 /** path は、タブのはじめの画面。通知を押して開いたときは、page の画面から始める（app/_layout.tsx・app/+native-intent.ts） */
 export function Web({ path }: { path: string }) {
   const { page = path, at } = useLocalSearchParams<{ page?: string; at?: string }>();
-  /** フォームを送って、次の画面を待っている。通知を押して画面を作り直しても、忘れない */
-  const isSending = useRef(false);
-  return <Pages key={at} home={SERVER + path} first={SERVER + page} isSending={isSending} />;
+  /** 送って、まだ済んでいないもの（at は、送った時刻）。入力の誤りは、直して済むまで続く。通知を押して画面を作り直しても、忘れない */
+  const sending = useRef<Change>(null);
+  return <Pages key={at} home={SERVER + path} first={SERVER + page} sending={sending} />;
 }
 
-function Pages({ home, first, isSending }: { home: string; first: string; isSending: RefObject<boolean> }) {
+function Pages({ home, first, sending }: { home: string; first: string; sending: RefObject<Change | null> }) {
   const view = useRef<WebView<object>>(null);
   /** 開き直すときのアドレス（最後に開いた画面か、いま開こうとしている画面） */
   const page = useRef(first);
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
   const [shown, setShown] = useState({ id: 0, url: first });
-  const [isStale, setIsStale] = useState(false);
-  /** 送った後、次の画面が開き終わるまで。入力の誤りなどで、同じ画面が出たときも終わる（isSending は、出し直して済むまで続く） */
-  const isWaiting = useRef(false);
-  /** 欄に打ち始めてから、次の画面が開くまで */
-  const isEditing = useRef(false);
+  const tab = useRef<Tab>({ startedAt: 0, changedAt: 0, leftAt: 0, isEditing: false, isWaiting: false });
   const [isOffline, setIsOffline] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -65,7 +61,7 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   };
   // Android は、読み直せば、「戻る」で戻る履歴が残る。iPhone で読み直すと、開けなかった画面ではなく、その前の画面が開く。
   // フォームを送れなかったときは、同じものを送り直さないよう、送る前の画面を開く
-  const retry = () => (Platform.OS === "android" && !isSending.current ? view.current?.reload() : reopen());
+  const retry = () => (Platform.OS === "android" && !sending.current ? view.current?.reload() : reopen());
 
   // 選んでいるタブをもう一度押したら、はじめの画面に戻る
   useEffect(
@@ -81,17 +77,27 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     if (!isFocused) setIsScanning(false);
   }, [isFocused]);
 
-  useEffect(() => watchChanges(setIsStale), []);
-
+  const refresh = useCallback(
+    (isOpening: boolean) => {
+      if (!shouldRefresh(tab.current, { isOpening, isSending: sending.current !== null })) return;
+      // 届くまでに、もう一度開いても、読み直すのは 1 回
+      Object.assign(tab.current, { changedAt: 0, leftAt: 0 });
+      // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
+      const [url] = addressToRefresh(page.current, SERVER).split("#");
+      view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
+    },
+    [sending],
+  );
   useEffect(() => {
-    // 見ていない間は、打ちかけていても、次に開いたときに読み直す（ログアウトした人の内容などを残さない）
-    if (!isFocused && isStale) isEditing.current = false;
-    if (!shouldRefresh({ isFocused, isStale, isWaiting: isWaiting.current, isEditing: isEditing.current })) return;
-    setIsStale(false);
-    // 戻る履歴を残して読み直す。# の付いたアドレスのままでは、読み直されない
-    const [url] = addressToRefresh(page.current, SERVER).split("#");
-    view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
-  }, [isFocused, isStale]);
+    if (isFocused) refresh(true);
+  }, [isFocused, refresh]);
+  useEffect(
+    () =>
+      watchChanges(tab.current, () => {
+        if (navigation.isFocused()) refresh(false);
+      }),
+    [navigation, refresh],
+  );
 
   // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「さがす」のタブに戻るか、アプリを閉じる（expo-router の動き）
   useEffect(() => {
@@ -103,11 +109,13 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
     return () => back.remove();
   }, [isFocused, canGoBack]);
 
-  const opened = (url: string) => {
+  const opened = (url: string, startedAt: number) => {
     page.current = url;
-    if (!isSending.current) return;
-    isSending.current = false;
-    changed(setIsStale);
+    if (!sending.current) return;
+    const { at, isLeaving } = sending.current;
+    sending.current = null;
+    // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
+    changed(tab.current, { at: Math.max(at, startedAt), isLeaving: isLeaving || isLogin(url) });
   };
   const [turnOnPush] = useState(() =>
     oneAtATime(async () => {
@@ -122,11 +130,14 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
   );
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
-    if (message?.type === "opened") opened(message.url);
-    if (message?.type === "editing") isEditing.current = message.isEditing;
+    if (message?.type === "opened") opened(message.url, message.startedAt);
+    if (message?.type === "editing") {
+      const { startedAt, isEditing } = message;
+      Object.assign(tab.current, { startedAt, isEditing });
+    }
     if (message?.type === "sent") {
-      isSending.current = true;
-      isWaiting.current = true;
+      sending.current = { at: Date.now(), isLeaving: message.isLeaving };
+      tab.current.isWaiting = true;
     }
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
@@ -168,7 +179,8 @@ function Pages({ home, first, isSending }: { home: string; first: string; isSend
         onMessage={receive}
         onLoad={() => setIsOffline(false)}
         onLoadEnd={() => {
-          isWaiting.current = false;
+          // 送った結果が出た。入力の誤りの画面で直す内容が、それまでにほかのタブで終わったもののために、消えないようにする
+          if (tab.current.isWaiting) Object.assign(tab.current, { isWaiting: false, changedAt: 0 });
         }}
         onError={(event) => {
           if (shouldGoBack(event.nativeEvent, SERVER)) {

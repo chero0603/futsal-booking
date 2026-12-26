@@ -1,7 +1,7 @@
 // ほかのタブで何かを終えた後に読み直すアドレスと、続けて届いた頼みの扱い
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressToRefresh, oneAtATime } from "../src/bridge.ts";
+import { addressToRefresh, isLogin, oneAtATime } from "../src/bridge.ts";
 
 const SERVER = "http://192.0.2.10:8787";
 
@@ -20,6 +20,18 @@ test("ほかのタブで本人を確かめた後は、ログイン画面の代�
     }),
   ])
     assert.equal(addressToRefresh(SERVER + shown, SERVER), SERVER + refreshed, shown);
+});
+
+test("送った後に、ログイン画面に着いたかを見分ける（退会・登録の取り消し・ログインが切れていたとき）", () => {
+  for (const [opened, is] of [
+    ["/login?done=deleted", true],
+    ["/login?done=signup_cancelled&next=%2Freservations", true],
+    ["/login/email/code?next=%2Freservations", false],
+    // 退会を断られたとき
+    ["/account/delete", false],
+    ["/reauth", false],
+  ] as const)
+    assert.equal(isLogin(SERVER + opened), is, opened);
 });
 
 test("スマホの番号を待つ間に、通知のボタンをもう一度押しても、頼むのは 1 回。終わるか、失敗した後は、また頼める", async () => {
