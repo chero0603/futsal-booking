@@ -282,6 +282,14 @@ await step(
       await wait(open, 60);
       await becomes(change, text);
       assert.deepEqual([await open.inputValue("#kind"), await open.inputValue("#price")], ["student", "10000"]);
+      if (!hidden) continue;
+      // チーム名を変えても、種類と料金の欄は画面のまま残るので、知らせも残る
+      const answered = open.waitForResponse(/\/edit/);
+      await open.fill("#teamName", "みなと");
+      await open.press("#teamName", "Tab");
+      await (await answered).finished();
+      await open.waitForTimeout(100);
+      assert.equal(await textOf(change), text);
     }
     undo();
   },

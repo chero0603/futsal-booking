@@ -57,7 +57,7 @@ account.post("/account/delete", async (c) => {
   const now = new Date();
   const mail = canUseEmailLogin(config, s.user) ? accountDeletedMail(config, email, formatJst(now)) : null;
   const who = { userId: id, email: emailVerified ? email : null };
-  await c.var.store.openedTurns.link(id, [who.email]);
+  await c.var.store.openedTurns.link(id, who.email);
   if (!(await c.var.store.ownBookings.leave(who, actorOf(c, "member", id), mail, now)))
     return c.redirect("/account/delete");
   // 退会は済んだので、ここからの後片付けは、失敗しても止めない（消し損ねた画像は、src/infra/icons.ts の cleanupIcons が消す）

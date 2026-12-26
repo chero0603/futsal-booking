@@ -67,6 +67,7 @@ test("施設が種類を隠すか料金を変えても、日ごとの料金は�
     `UPDATE "courtRate" SET "prices" = json_set("prices", '$.student.visitor', 6000) WHERE "courtId" = 'A' AND "start" = 600`,
   );
   assert.deepEqual(await later(), same);
+  assert.deepEqual(await later({ refresh: "teamName", teamName: "みなと" }), same, "チーム名だけを変えたとき");
   assert.deepEqual(await later({ price: "9,000" }), days, "手で直した料金なら、日ごとの金額は出さないまま");
   app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
   assert.deepEqual(await later(), same);

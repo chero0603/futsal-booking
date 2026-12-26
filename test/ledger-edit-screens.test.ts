@@ -150,7 +150,8 @@ test("直す欄でも、チーム名がお客さんの表に出るかを、保�
   const { app, tab, path, edit } = await hiddenTeam(t);
   assert.equal(teamHint((await tab.get(`${path}/edit`)).text), "出ます");
   const change = { teamName: "秘密の チーム" };
-  assert.equal(teamHint((await edit({ ...change, do: "draft" })).text), "は出ません");
+  for (const refresh of ["", "teamName"])
+    assert.equal(teamHint((await edit({ ...change, do: "draft", refresh })).text), "は出ません");
   const checked = await edit(change);
   assert.deepEqual(
     [checked.status, screen(checked).notices, teamHint(checked.text)],
@@ -287,6 +288,11 @@ test("直している途中で、選んだ種類か料金が使えなくなる�
     [{ ...student, date: SATURDAY, price: "9,000" }, `${saturday} 学生、9,000円`],
   ] as const)
     for (const minutes of [1, 2]) assert.equal(await later(change), `${before} ${after} ${again}`, `${minutes} 分後`);
+  // チーム名だけを変えたときも、種類と料金の欄は、画面のまま残る
+  assert.equal(
+    await shown({ refresh: "teamName", ...student, teamName: "みなと" }),
+    `${before} ${friday} 学生、10,000円 ${again}`,
+  );
   // 「保存する」を押すか、欄を変えると、欄も、いま使える種類と料金になる
   const pressed = await edit({ ...noon, ...student, date: SATURDAY });
   assert.deepEqual(screen(pressed).notices, [`info: ${CHECK}`]);

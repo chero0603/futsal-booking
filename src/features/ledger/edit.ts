@@ -216,10 +216,11 @@ editBooking.post(
     if (!entry) return c.notFound();
     if (sent["do"] === "save") return save(c, o, booking, entry, sent);
     const asked = await resolve(c, o, entry, booking, sent);
-    if (!sent["refresh"]) return page(c, o, booking, entry, asked);
-    // 1 分ごとの取り直しでは、欄は画面のまま残る（schedule.client.js の fill）。「直した後」も、欄のとおりに残し、もうその種類と料金で
-    // 保存できなければ、そのことを添える
-    const values = { ...sent, kind: sent["kind"] ?? "", hideTeam: sent["hideTeam"] ?? "" };
+    const { kind = "", refresh, hideTeam = "" } = sent;
+    if (!refresh) return page(c, o, booking, entry, asked);
+    // 1 分ごとの取り直しと、チーム名だけを変えたとき（teamName）は、種類と料金の欄が画面のまま残る（schedule.client.js の fill）。
+    // 「直した後」も、欄のとおりに残し、もうその種類と料金で保存できなければ、そのことを添える
+    const values = { ...sent, kind, hideTeam: refresh === "teamName" ? asked.values.hideTeam : hideTeam };
     const remark = isSamePrice(asked.values, sent) ? asked.remark : OUTDATED;
     return page(c, o, booking, entry, { ...asked, values, remark });
   }),

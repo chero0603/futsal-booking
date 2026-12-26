@@ -461,8 +461,11 @@ newEntry.post(
     if (!entry) return c.notFound();
     if (sent["do"] === "book") return book(c, o, entry, sent);
     if (sent["do"] === "close") return close(c, o, entry, sent);
-    // 1 分ごとの取り直しでは、お客さんと料金の欄は画面のまま残る（schedule.client.js の fill）。引き直さずに、欄のとおりに出す
-    const values = sent["refresh"] ? sent : await fillForm(c, o, entry, sent);
+    // 1 分ごとの取り直しと、チーム名だけを変えたとき（teamName）は、お客さんと料金の欄が画面のまま残る（schedule.client.js の fill）。
+    // 引き直さずに、欄のとおりに出す。チーム名を変えたら、表に出るかの説明だけは決め直す
+    const { refresh } = sent;
+    const filled = refresh === "1" ? sent : await fillForm(c, o, entry, sent);
+    const values = refresh ? { ...sent, hideTeam: filled["hideTeam"] ?? "" } : filled;
     return page(c, o, entry, values, { errors: placeRefusals(entry, sent) });
   }),
 );

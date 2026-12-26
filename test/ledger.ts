@@ -83,7 +83,7 @@ export const FORM = {
   scope: "one",
   note: "",
 };
-/** refresh は、開いたまま 1 分たったときの取り直しの印 */
+/** refresh は、開いたまま 1 分たったとき（1）か、チーム名だけを変えたとき（teamName）の取り直しの印 */
 export type Form = Partial<typeof FORM & { refresh: string }>;
 export const send = (tab: Tab, over: Form = {}) => tab.post(NEW, { ...FORM, ...over });
 /** 予約を入れて、その画面のパスを返す */

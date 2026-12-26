@@ -7,6 +7,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { fill, log, span } from "./booking.ts";
+import { DAILY, runCron } from "./cron.ts";
 import { beforeBatch } from "./d1.ts";
 import { add, beforeWrite, enter, entryOf, NAMES, offerOf, opened, type Over, page, waitOf } from "./entries.ts";
 import { EVENTS } from "./events.ts";
@@ -396,12 +397,14 @@ for (const path of PATHS) {
   });
 }
 
-for (const [before, after] of [
-  [2, 1],
-  [2, 0],
-  [3, 0],
+for (const [before, after, back] of [
+  [2, 1, "new@example.jp"],
+  [2, 0, "new@example.jp"],
+  [3, 0, "new@example.jp"],
+  [2, 1, TARO],
+  [0, 3, TARO],
 ] as const)
-  test(`会員が、${before} 回知らせてからアドレスを変え、もう ${after} 回取り消して退会し、変えた後のアドレスで登録なしで続けても、合わせて 1 日 3 回まで`, async (t) => {
+  test(`会員が、${before} 回知らせてからアドレスを変え、もう ${after} 回取り消して退会し、${back === TARO ? "変える前" : "変えた後"}のアドレスで登録なしで続けても、合わせて 1 日 3 回まで`, async (t) => {
     const { app, again, tab } = await repeating(t);
     const told: number[] = [];
     for (let n = 0; n < before; n++) told.push(await again(tab));
@@ -410,10 +413,45 @@ for (const [before, after] of [
     for (let n = 0; n < after; n++) told.push(await again(tab));
     assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
     t.mock.timers.tick(2 * MINUTE);
-    const guest = await identify(app, "new@example.jp");
+    const guest = await identify(app, back);
     told.push(await again(guest), await again(guest));
     assert.deepEqual(told, [1, 1, 1, 0, 0].slice(0, told.length));
   });
+
+test("アドレスを変えてから 2 日近くたって 3 回知らせ、翌日に、変える前のアドレスで登録なしで続けても、24 時間に 3 回まで", async (t) => {
+  const { app, again, tab } = await repeating(t);
+  await changeEmail(app, tab, "new@example.jp");
+  t.mock.timers.tick(47 * 60 * MINUTE);
+  const member = await identify(app, "new@example.jp");
+  assert.deepEqual([await again(member), await again(member), await again(member)], [1, 1, 1]);
+  t.mock.timers.tick(2 * 60 * MINUTE);
+  await runCron(app, DAILY);
+  assert.equal(await again(await identify(app, TARO)), 0);
+});
+
+test("空きを知らせた回を引き継げなければ、アドレスを変えない。もう一度押せば変わり、前のアドレスにも知らせる", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { app, tab } = await repeating(t);
+  await tab.post("/email/change", { email: "new@example.jp" });
+  const otp = lastCode(app);
+  app.hook.before = (sql) => {
+    if (/^insert into "throttle"[^]*'same:'/i.test(sql)) throw new Error("D1 の一時的な失敗");
+  };
+  assert.equal((await tab.post("/email/change/verify", { otp })).status, 500);
+  app.hook.before = () => {};
+  assert.deepEqual(rows(app, "user", "email"), [[TARO]]);
+  const sent = app.mails().length;
+  assert.equal((await tab.post("/email/change/verify", { otp })).location, "/mypage?done=email");
+  await app.settle();
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(sent)
+      .map(({ to }) => to)
+      .sort(),
+    ["new@example.jp", TARO],
+  );
+});
 
 test("登録なしの分と、別のアドレスの会員の分がつながったときは、合わせて 24 時間に 3 回まで", async (t) => {
   const { app, again } = await repeating(t);

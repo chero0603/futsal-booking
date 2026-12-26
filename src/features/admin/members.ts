@@ -99,9 +99,9 @@ members.post(`${MEMBERS}/:id/email`, async (c) => {
   const mails = [...new Set([previous, email])].flatMap((to) =>
     to ? [supportChangedMail(c.env.config, to, when, "email")] : [],
   );
+  await c.var.store.openedTurns.link(id, previous);
   if (!(await c.var.store.members.changeEmail(id, email, actorOf(c, "admin", s.user.id), reason, mails)))
     return c.redirect(`${MEMBERS}/${id}?done=failed`);
-  await c.var.store.openedTurns.link(id, [previous, email]);
   c.var.sendQueuedMails();
   return c.redirect(`${MEMBERS}/${id}?done=email`);
 });
