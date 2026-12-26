@@ -2,8 +2,9 @@
 // 依存のファイル（kit.config.json の dependencyFiles）のある所ごとに行う（直下と、別の package.json を持つディレクトリ）。
 // 1. package-lock.json のすべてのパッケージが、レジストリの決まった URL と sha512 の integrity を持つことを確かめる
 // 2. 依存のファイルか、npm が node_modules/ に書く一覧が、前に入れたときのもの（SHA-256 を node_modules/ に控える）と違えば
-//    入れ直す（その一覧に載っているパッケージのフォルダが、欠けているときも）。パッケージのコードを動かす前に署名を確かめるため、スクリプトを止めて npm ci し、
-//    npm audit signatures の後に、package.json の allowScripts で許したパッケージのスクリプトだけを npm rebuild で動かす。
+//    入れ直す（その一覧に載っているパッケージのフォルダが、欠けているときも）。パッケージのコードを動かす前に署名を確かめる
+//    ため、スクリプトを止めて npm ci し、npm audit signatures の後に、package.json の allowScripts で許したパッケージの
+//    スクリプトだけを npm rebuild で動かす。
 //    載っていない（許すとも断るとも書いていない）パッケージがスクリプトを持てば、どれも動かさずに止まる。npm がこの決まり
 //    （--strict-allow-scripts）を守る版でなければ、入れずに止まる
 // npm audit fix・npm uninstall・npm dedupe・npm prune は、載っていないパッケージのスクリプトも動かす（npm 11.21.3）。
