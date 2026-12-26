@@ -502,49 +502,83 @@ test("施設が公開をやめても、停止中でも、入っている予約�
 
 // ---------- 退会 ----------
 
-test("これからの予約があるあいだは退会できず、先に取り消すよう案内が出る", async (t) => {
+const LEAVE = "/account/delete";
+/** 退会の画面の、見出しごとに並ぶ予約 */
+const leaving = (html: string) =>
+  [...html.matchAll(/<section><h2>(.*?)<\/h2>(.*?)<\/section>/gs)].map(([, heading = "", body = ""]) => [
+    heading,
+    ...names(body, /<li>(.*?)<\/li>/gs).map(plain),
+  ]);
+
+test("予約が残っている会員が退会の画面を開くと、1 件ごとの施設・日時・キャンセル料と、その合計が出て、1 回押すと、すべて取り消して退会する", async (t) => {
   const { app, tab } = await opened(t);
-  const id = await enter(app, "2026-12-23", 14, 15);
-  const page = await tab.get("/account/delete");
-  assert.deepEqual([page.status, screen(page).heading, screen(page).actions], [200, "いまは退会できません", []]);
-  assert.match(
-    page.text,
-    /<p>これからの予約があります。先に、予約の一覧で取り消してください。取り消さない予約は、終わってから退会できます。<\/p>/,
-  );
-  assert.deepEqual(screen(page).links, ["/reservations 予約の一覧を見る"]);
-  assert.equal((await tab.post("/account/delete")).location, "/account/delete");
-  await app.settle();
-  assert.equal(rows(app, "user").length, 1);
-  assert.equal(rows(app, "session").length, 1, "ログインの状態も残る");
-  assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0);
-  // 使っている最中の予約が終われば、退会できる
-  t.mock.timers.setTime(timeOf("2026-12-23", h(15)).getTime());
-  await signIn(app, tab);
-  assert.equal(screen(await tab.get("/account/delete")).heading, "退会する");
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
-  assert.deepEqual(rows(app, "booking", "id", "status"), [[id, "booked"]]);
+  addTenant(app, "t2", "はとば");
+  app.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('Z', 't2', 'Zコート', 1)`);
+  await enter(app, FRIDAY, 19, 21);
+  await enter(app, "2027-01-01", 10, 11, { tenantId: "t2", courtId: "Z", price: 5000 });
+  await join(app, { times: [{ ...span(h(13), h(15)), detail: "" }] });
+  await enter(app, FRIDAY, 10, 11, { email: HANAKO });
+  const page = await tab.get(LEAVE);
+  assert.deepEqual([page.status, screen(page).heading, screen(page).notices], [200, "退会する", []]);
+  assert.deepEqual(leaving(page.text), [
+    [
+      "取り消す予約",
+      "2026年12月25日（金） 13:00〜15:00 うみ・エンジョイ個サル（2人） キャンセル料：かかりません",
+      "2026年12月25日（金） 19:00〜21:00 うみ・Aコート キャンセル料：8,000円（50%）",
+      "2027年1月1日（金・祝） 10:00〜11:00 はとば・Zコート キャンセル料：かかりません",
+    ],
+  ]);
+  assert.match(plain(page.text), /キャンセル料の合計 8,000円 キャンセル料は、施設でお支払いください。/);
+  assert.match(page.text, /<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/);
+  assert.deepEqual(screen(page).actions, [`${LEAVE} すべて取り消して退会する`]);
+  assert.match(page.text, /class="btn btn-danger"/);
+  assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "user"), []);
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [
+    ["canceled", 8000],
+    ["canceled", 0],
+    ["booked", null],
+  ]);
+  assert.deepEqual(rows(app, "eventEntry", "status", "cancelFee"), [["canceled", 0]]);
 });
 
-test("退会の途中で、ほかの端末やスタッフが予約を入れたら、退会を止めて、先に取り消すよう案内する", async (t) => {
+test("使っている最中の予約は、取り消さないことと、記録が残って名前と連絡先が消えることを画面に出して、取り消さずに退会する", async (t) => {
   const { app, tab } = await opened(t);
+  addStaff(app, "s1", OWNER, "t1", "member");
+  const id = await enter(app, "2026-12-23", 14, 15);
+  const page = await tab.get(LEAVE);
+  assert.deepEqual(leaving(page.text), [["使っている最中の予約", "2026年12月23日（水） 14:00〜15:00 うみ・Aコート"]]);
+  assert.match(page.text, /<p>この予約は、取り消しません。施設には記録が残り、お名前と連絡先は消します。<\/p>/);
+  assert.doesNotMatch(plain(page.text), /キャンセル料/);
+  assert.deepEqual(screen(page).actions, [`${LEAVE} 退会する`], "取り消す予約は無い");
+  assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "booking", "id", "status", "cancelFee"), [[id, "booked", null]]);
+  assert.deepEqual(rows(app, "customer", "name", "phone", "email"), [["", "", null]]);
+  const staff = await staffTab(app, OWNER);
+  assert.match(plain((await staff.get(TOP)).text), /14:00〜15:00 Aコート 退会したお客さん/);
+});
+
+test("退会の途中で、ほかの端末やスタッフが予約を入れたら、1 件も取り消さずに退会を止めて、増えた予約も見せる", async (t) => {
+  const { app, tab } = await opened(t);
+  await enter(app, FRIDAY, 10, 11);
   const before = rows(app, "customer", "userId", "email", "name");
+  const terms = termsOf((await tab.get(LEAVE)).text);
   beforeBatch(app, 'DELETE FROM "user"', () => enter(app, FRIDAY, 19, 21));
-  assert.equal((await tab.post("/account/delete")).location, "/account/delete");
+  assert.equal((await tab.post(LEAVE, { terms })).location, LEAVE);
   await app.settle();
-  assert.equal(rows(app, "booking").length, 1, "退会の途中で入った予約");
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [
+    ["booked", null],
+    ["booked", null],
+  ]);
   assert.deepEqual([rows(app, "user").length, rows(app, "session").length], [1, 1]);
-  assert.notDeepEqual(rows(app, "customer", "userId", "email", "name"), before);
-  assert.ok(
-    rows(app, "customer", "name").every(([name]) => name !== ""),
-    "お客さんの名前も残る",
-  );
-  assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0);
-  assert.equal(screen(await tab.get("/account/delete")).heading, "いまは退会できません");
+  assert.deepEqual(rows(app, "customer", "userId", "email", "name"), before, "お客さんの名前も残る");
+  assert.equal(app.mails().filter(({ subject }) => /退会|取り消し/.test(subject)).length, 0);
+  assert.equal(leaving((await tab.get(LEAVE)).text)[0]?.length, 3, "見出しと、2 件");
 });
 
 test("退会の途中で、運営が利用を停止したら、退会を止める。会員は停止中のまま残り、同じアドレスでは登録し直せない", async (t) => {
   const { app, tab } = await opened(t);
-  await enter(app, "2026-12-22", 19, 21);
+  await enter(app, FRIDAY, 19, 21);
   const suspend = (suspended: boolean) =>
     memberStore(app.bindings.DB).setSuspended("u1", suspended, { type: "admin", id: "a1", device: "" }, "理由", null);
   /** 退会の記録と、完了の知らせがあるか */
@@ -553,10 +587,12 @@ test("退会の途中で、運営が利用を停止したら、退会を止め�
     const actions = rows(app, "auditLog", "action").flat();
     return [actions.includes("account.delete"), app.mails().some(({ subject }) => /退会/.test(subject))];
   };
+  const leave = async () => tab.post(LEAVE, { terms: termsOf((await tab.get(LEAVE)).text) });
   beforeBatch(app, 'DELETE FROM "user"', () => suspend(true));
-  const { location } = await tab.post("/account/delete");
+  const { location } = await leave();
   assert.deepEqual(rows(app, "user", "id", "email", "banned"), [["u1", TARO, 1]]);
   assert.deepEqual(rows(app, "customer", "email", "name"), [[TARO, "山田 太郎"]]);
+  assert.deepEqual(rows(app, "booking", "status"), [["booked"]], "予約も取り消さない");
   assert.deepEqual(await told(), [false, false]);
   // 停止中の人が退会を押したときと同じく、ログイン画面へ進む
   assert.deepEqual([location, (await tab.get("/account/delete")).location], ["/account/delete", "/login"]);
@@ -567,16 +603,17 @@ test("退会の途中で、運営が利用を停止したら、退会を止め�
   assert.equal(await suspend(false), true);
   t.mock.timers.tick(2 * MINUTE);
   await signIn(app, tab);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await leave()).location, "/login?done=deleted");
   assert.deepEqual([rows(app, "user"), await told(), await suspend(true)], [[], [true, true], false]);
 });
 
-test("退会を止めるのは、本人の、これからの予約だけ。確かめていないアドレスの予約では止めず、会員でない人はログイン画面へ進む", async (t) => {
+test("退会で取り消すのは、本人の予約だけ。確かめていないアドレスの予約は、見せず、取り消さない。会員でない人はログイン画面へ進む", async (t) => {
   const { app, tab } = await opened(t);
   app.db.exec('UPDATE "user" SET "emailVerified" = 0');
   await enter(app, FRIDAY, 19, 21);
-  assert.equal(screen(await tab.get("/account/delete")).heading, "退会する");
+  assert.deepEqual(screen(await tab.get("/account/delete")).actions, ["/account/delete 退会する"]);
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
   await app.settle();
   assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0, "完了の知らせも送らない");
   const guest = app.browser();

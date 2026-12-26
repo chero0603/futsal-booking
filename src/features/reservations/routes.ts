@@ -2,7 +2,6 @@
 // （「キャンセル待ち」）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { Hono } from "hono";
 import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking.ts";
-import { canceledMail } from "../../domain/booking-mail.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { openingOf } from "../../domain/entry.ts";
@@ -16,11 +15,10 @@ import { visitorActor } from "../../http/actor.ts";
 import { checkinOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { entryPath, eventPath } from "../../http/entry.ts";
-import { openedNotice } from "../../http/events.ts";
-import { guestOf, onVisitor, type Visitor } from "../../http/facility.ts";
+import { guestOf, onVisitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
-import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
+import { afterBooking, cancelOf, onOwn, type Own } from "../../http/own-booking.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, WAITING } from "../../http/session.ts";
@@ -184,36 +182,20 @@ reservations.get(
   onOwn((c, booking) => cancelPage(c, booking, new Date())),
 );
 
-/** 1 人が、1 つのイベントで空きを知らせられる回数。申し込みと取り消しをくり返して、待っている人に何度もメールを送れないようにする */
-const OPENED_LIMIT = { windowSec: 24 * 60 * 60, max: 3 };
-
-/** イベントの申し込みを取り消して空くことを、待っている人に知らせる文と、その回数の制限。コートの予約か、もう申し込めなければ null */
-async function openedOf(c: C, booking: Own, who: Visitor, now: Date) {
-  const { tenantId, eventId, facility: name, phone, slug } = booking;
-  const event = eventId === null ? null : await c.var.store.events.find(tenantId, eventId);
-  if (!event) return null;
-  const notice = openedNotice(c, { name, phone, slug }, event, now);
-  if (!notice) return null;
-  return { ...notice, by: { ids: await c.var.store.openedTurns.idsOf(who), ...OPENED_LIMIT } };
-}
-
 reservations.post(
   CANCEL,
   onOwn(async (c, booking, who) => {
-    const { userId, email } = who;
     const now = new Date();
     const { terms } = await sentValues(c);
     const check = checkCancel(booking, now, terms);
     if (check.result !== "ok") return cancelPage(c, booking, now, FEE_CHANGED);
-    const { fee } = check.charge;
-    const { tenantId, eventId, event, facility, phone, what } = booking;
-    const place = { facility, phone, ...(event ? { event: event.name, entered: what } : { court: what }) };
-    const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "customer" }) : null;
-    const log = { actor: visitorActor(c, userId), detail: `キャンセル料 ${yen(fee)}` };
+    const { tenantId, eventId } = booking;
+    const { fee, detail, mail, opened } = await cancelOf(c, booking, who, check.charge.fee, now);
+    const log = { actor: visitorActor(c, who.userId), detail };
     const { bookings, entries } = c.var.store;
     const canceled = await (eventId === null
       ? bookings.cancel(tenantId, booking, fee, log, mail, now)
-      : entries.cancel(tenantId, { ...booking, eventId }, fee, log, mail, await openedOf(c, booking, who, now), now));
+      : entries.cancel(tenantId, { ...booking, eventId }, fee, log, mail, opened, now));
     c.var.sendQueuedMails();
     // 確かめた後に、ほかの端末かスタッフが先に取り消すか直していたら、いまの状態を見せる
     return c.redirect(canceled ? CANCELED : cancelPath(booking));

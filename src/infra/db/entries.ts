@@ -98,6 +98,31 @@ const insertEntry = (
 /** イベントに、待っている人がいるか */
 const HAS_WAITS = `EXISTS (SELECT 1 FROM "eventWait" WHERE "tenantId" = ? AND "eventId" = ?)`;
 
+/** 空きが出たことを、待っている全員に知らせる文。by は、取り消した本人（スタッフが取り消したときは無い） */
+export type Opened = Notice & { by?: TurnLimit };
+/**
+ * 申し込みを取り消す文。取り消し済みか、ほかの人が先に変えていれば、何もしない。opened は、空きの知らせ（もう申し込めないイベントなら
+ * null）。by を付けると、取り消せて、待っている人がいるときだけ、その人の 1 回と数え、上限に達していれば知らせない。when は、取り消せる
+ * 条件
+ */
+export const cancelEntry = (
+  db: D1Database,
+  tenantId: string,
+  before: Before & { eventId: string },
+  fee: number,
+  { actor, detail }: Log,
+  mail: Mail | null,
+  opened: Opened | null,
+  now: Date,
+  when = ACTIVE,
+) => [
+  updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, when),
+  recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
+  ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+  ...(opened?.by ? [takeTurnIfChanged(db, before.eventId, opened.by, now, HAS_WAITS, [tenantId, before.eventId])] : []),
+  ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
+];
+
 export const entryStore = (db: D1Database) => ({
   /**
    * 本人が申し込んで、その ID を返す。お客さんの行、操作の記録、メールまでを、1 つのトランザクションで行う。入れられなければ
@@ -148,29 +173,14 @@ export const entryStore = (db: D1Database) => ({
   visit: (tenantId: string, before: Before, after: Visited, actor: Actor, now = new Date()) =>
     visitRow(db, "eventEntry", tenantId, before, after, actor, now),
 
-  /**
-   * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
-   * 知らせる文（もう申し込めないイベントなら null）。by（取り消した本人）を付けると、取り消せて、
-   * 待っている人がいるときだけ、その人の 1 回と数え、上限に達していれば知らせない
-   */
+  /** 申し込みを取り消す（cancelEntry）。取り消し済みか、ほかの人が先に変えていれば、何もせず false */
   cancel: async (
     tenantId: string,
     before: Before & { eventId: string },
     fee: number,
-    { actor, detail }: Log,
+    log: Log,
     mail: Mail | null,
-    opened: (Notice & { by?: TurnLimit }) | null,
+    opened: Opened | null,
     now = new Date(),
-  ) =>
-    changes(
-      await db.batch([
-        updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
-        recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
-        ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened?.by
-          ? [takeTurnIfChanged(db, before.eventId, opened.by, now, HAS_WAITS, [tenantId, before.eventId])]
-          : []),
-        ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
-      ]),
-    ),
+  ) => changes(await db.batch(cancelEntry(db, tenantId, before, fee, log, mail, opened, now))),
 });
