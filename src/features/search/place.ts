@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { areaOf, inArea, PREFECTURES, prefectureOf, searchAreas, searchFacilities } from "../../domain/area.ts";
 import { readRoughPoint } from "../../domain/place.ts";
+import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { chooseArea, chooseHere } from "../../http/place.ts";
@@ -30,6 +31,8 @@ async function placePage(c: C, error?: string) {
   const { chosen, back } = openedFrom(c);
   const { now, home, before } = await knownPlaces(c, await c.var.store.facilities.listPublic());
   const body = placeBody({
+    // 場所が分からなければ、ホームの代わりに出る画面なので、受付の入口もここに出す
+    arrival: now ? null : await arrivalOf(c),
     error,
     now,
     back,

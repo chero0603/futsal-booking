@@ -174,6 +174,8 @@ const wayList = (ways: Way[]) =>
 
 /** 場所を選ぶ、はじめの画面 */
 export const placeBody = (v: {
+  /** 当日の受付の知らせ。無ければ null */
+  arrival: Arrival | null;
   error: string | undefined;
   /** いまの場所と、何から決めたか。分からなければ null */
   now: { name: string; reason: string } | null;
@@ -182,7 +184,7 @@ export const placeBody = (v: {
   /** 選んだ場所の送り先 */
   action: string;
   ways: Way[];
-}): Html => html`${v.now ? backLink(v.back) : ""}
+}): Html => html`${arrivalNotice(v.arrival)}${v.now ? backLink(v.back) : ""}
 <h1>どこでさがしますか？</h1>
 ${alert(v.error)}
 ${v.now ? html`<p>いまの場所は、${v.now.name}です。${v.now.reason}</p>` : ""}

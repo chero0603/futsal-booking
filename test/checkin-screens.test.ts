@@ -95,8 +95,9 @@ async function homeOf(tab: Tab) {
   return text;
 }
 /** ホームの、いちばん上にある受付の知らせの文。無ければ null */
-async function arrival(tab: Tab) {
-  const main = mainOf(await homeOf(tab));
+const arrival = async (tab: Tab) => arrivalIn(await homeOf(tab));
+function arrivalIn(html: string) {
+  const main = mainOf(html);
   const [, shown] = /^\s*<(?:a|button)[^>]* class="arrival"[^>]*>(.*?)<\/(?:a|button)>/s.exec(main) ?? [];
   if (shown === undefined) assert.doesNotMatch(main, /class="arrival"|着いたら/);
   return shown === undefined ? null : plain(shown);
@@ -486,8 +487,18 @@ test("ホームの受付の知らせは、本人にだけ、自分の予約の�
   await identify(app, guest);
   const SHOWN = "今日 19:00〜21:00 うみ 着いたら、ここで受付";
   assert.equal(await arrival(member), SHOWN, "会員");
+  assert.equal(arrivalIn((await member.get("/place")).text), null, "場所が分かれば、ホームにだけ出す");
   assert.equal(await arrival(guest), null, "ほかの人の予約");
   assert.equal(await arrival(app.browser()), null, "本人を確かめていない人");
+  // 場所が分からなければ、ホームの代わりに出る、場所を選ぶ画面の一番上に出す
+  for (const [tab, shown] of [
+    [member, SHOWN],
+    [guest, null],
+  ] as const) {
+    tab.from.cf = {};
+    assert.equal((await tab.get("/")).location, "/place");
+    assert.equal(arrivalIn((await tab.get("/place")).text), shown);
+  }
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
   assert.equal(await arrival(member), null);
   app.db.exec(`UPDATE "facility" SET "publishedAt" = 'x'; UPDATE "tenant" SET "disabledAt" = 'x'`);
