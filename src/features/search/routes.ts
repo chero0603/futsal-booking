@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { areaOf } from "../../domain/area.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
 import { fullDate } from "../../domain/schedule.ts";
+import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { render } from "../../http/render.ts";
 import { getSession } from "../../http/session.ts";
@@ -78,6 +79,7 @@ search.get("/", async (c) => {
   if (!where) return c.redirect(placePath(chosen));
   const places = placesNear(where, await c.var.store.facilities.listPublic());
   const body = homeBody({
+    arrival: await arrivalOf(c),
     notice: await savedNotice(c),
     place: { name: where.name, href: placePath(chosen) },
     types: TYPES.map((v) => ({

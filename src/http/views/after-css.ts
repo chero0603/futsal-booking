@@ -3,8 +3,6 @@
 export const AFTER_CSS = `
 .after{position:relative;display:grid;grid-template-columns:repeat(auto-fit,minmax(152px,1fr));gap:var(--s2);margin:var(--s5) 0}
 .after .btn{padding:var(--s2) var(--s1)}
-.rows .calendar .btn{padding:var(--s2)}
-.rows .actions{position:relative;align-items:center}
 .calendar summary{list-style:none}
 .calendar summary::-webkit-details-marker{display:none}
 .calendar summary::after{content:"▾";margin-left:var(--s1)}

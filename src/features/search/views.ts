@@ -1,5 +1,6 @@
 // お客さんのホーム（参加する）・日にちを選ぶ画面・コートを借りる画面・場所を選ぶ画面（HTML）
 import { html, raw } from "hono/html";
+import { type Arrival, arrivalNotice } from "../../http/views/checkin.ts";
 import { searchField } from "../../http/views/fields.ts";
 import { type Heads, heads } from "../../http/views/heads.ts";
 import { icon, type IconName } from "../../http/views/icons.ts";
@@ -52,6 +53,8 @@ ${signList(card.signs)}${heads(card.heads)}
 </a></li>`;
 
 type HomeView = {
+  /** 当日の、受付の知らせ */
+  arrival: Arrival | null;
   /** お住まいの地域を登録した直後の知らせ */
   notice: string | null;
   place: PlaceLink;
@@ -74,7 +77,9 @@ const dayStrip = ({ near, others: { href, chosen } }: NonNullable<HomeView["days
       : html`<b>ほか</b><small>の日</small>`
   }</a></li></ul>`;
 
-export const homeBody = (v: HomeView): Html => html`<h1 class="unseen">イベントに参加する</h1>
+export const homeBody = (
+  v: HomeView,
+): Html => html`${arrivalNotice(v.arrival)}<h1 class="unseen">イベントに参加する</h1>
 ${alert(v.notice, "info")}
 ${placeLink(v.place)}
 <ul class="kinds" aria-label="種類">${v.types.map(

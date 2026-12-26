@@ -1,6 +1,7 @@
 // 店頭の QR での受付の画面（HTML）: お客さんの受付と、設定の「受付の QR」
 import { html } from "hono/html";
 import { endGuest } from "../../http/views/booking.ts";
+import { icon } from "../../http/views/icons.ts";
 import { alert, type Html, postButton } from "../../http/views/layout.ts";
 
 /** what は、コートか、イベントの名前と人数 */
@@ -58,6 +59,14 @@ ${
 <p>電話や窓口で予約した方は、受付のスタッフに声をかけてください。</p></section>`
 }
 <div class="stack"><a class="btn btn-plain" href="${v.list}">予約の一覧</a>${v.guest ? endGuest : ""}</div>`;
+
+/** スマホのカメラで、店頭の QR を読む案内。list は、予約の一覧 */
+export const guideBody = (list: string): Html => html`
+<h1>受付の QR を、<span class="keep">スマホのカメラで</span><span class="keep">読んでください</span></h1>
+<section class="qr-guide">${icon("qr")}
+<p>施設の入口や受付に貼ってあります。<br>読んで開いた画面で「受付する」を押すと、受付が済みます。</p></section>
+<p>読めないときは、受付のスタッフに声をかけてください。</p>
+<a class="btn btn-plain" href="${list}">予約の一覧</a>`;
 
 /** 作り直す前の QR で開いたときの案内。page は、施設のページ */
 export const goneBody = (page: string): Html => html`

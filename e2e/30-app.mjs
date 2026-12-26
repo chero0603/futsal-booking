@@ -9,7 +9,7 @@ import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
-import { addEvent } from "./events.mjs";
+import { addEntry, addEvent } from "./events.mjs";
 import { addFacility, filled, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, unexpected, waitMail } from "./helpers.mjs";
@@ -148,7 +148,7 @@ await step("アプリでも、会員登録をせずに、メールの確認コ�
   assert.equal(userId(GUEST), undefined, "会員を作らない");
   await guest.goto(`${B}/reservations`);
   await arrive(guest, "/reservations", "予約の一覧");
-  assert.equal(await guest.locator(".rows > li").count(), 1);
+  assert.equal(await guest.locator(".tickets > li").count(), 1);
 });
 
 await step(
@@ -185,18 +185,33 @@ await step(
 );
 
 await step(
-  "予約の一覧の「店頭の QR で受付」を押すと、QR を読む頼みが、アプリに届く。会員にも、会員でない人にも出て、ブラウザでは出ない",
+  "当日の予約があると、ホームの「着いたら、ここで受付」と、予約の一覧の「受付」から、QR を読む頼みが、アプリに届く。ブラウザでは、案内を開く",
   async () => {
-    const SCAN = "店頭の QR で受付";
-    for (const page of [guest, member]) {
-      await page.goto(`${B}/reservations`);
-      await arrive(page, "/reservations", "予約の一覧");
-      told.length = 0;
-      await press(page, SCAN);
-      assert.deepEqual(told, [{ type: "scan" }]);
-    }
+    // いつ流しても受け付けられるように、今日の 0 時から 24 時までの回にする
+    const times = [0, 24 * 60].map((minutes) => timeOf(dateOf(new Date()), minutes));
+    addFacility("hinoko", "ひのこコート");
+    openCourts("hinoko", ["A"]);
+    const TODAY = addEvent("hinoko", "today", times, { title: "きょうの個サル", courts: ["A"], prices: {} });
+    for (const email of [GUEST, LINE])
+      db.prepare('UPDATE "customer" SET "email" = ? WHERE "id" = ?').run(email, addEntry(TODAY, 1));
+    for (const page of [guest, member])
+      for (const [path, title, name] of [
+        ["/", "イベントに参加する", "着いたら、ここで受付"],
+        ["/reservations", "予約の一覧", "受付"],
+      ]) {
+        await page.goto(B + path);
+        await arrive(page, path, title);
+        told.length = 0;
+        const button = page.getByRole("button", { name });
+        assert.equal(await button.count(), 1, `${path} の ${name}`);
+        await button.tap();
+        assert.deepEqual(told, [{ type: "scan" }]);
+      }
     const { status, text } = await safari.get("/reservations");
-    assert.deepEqual([status, text.includes(SCAN)], [200, false]);
+    assert.deepEqual(
+      [status, text.includes("data-app"), text.includes('href="/reservations/checkin"')],
+      [200, false, true],
+    );
   },
 );
 
@@ -396,7 +411,7 @@ await step(
 
     mark = log.length;
     await member.goto(`${B}/reservations/${id}/cancel`);
-    await press(member, "取り消しを確定する");
+    await press(member, "取り消す");
     await arrive(member, "/reservations?done=canceled", "予約の一覧");
     await mailed("】予約を取り消しました", mark);
     assert.deepEqual(await pushesSince(mark), []);

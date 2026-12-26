@@ -5,16 +5,20 @@ import { checkinOf } from "../../domain/checkin.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
+import { CHECKIN_GUIDE } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Facility, guestOf, onFacility, type Visitor, visitorOf } from "../../http/facility.ts";
 import { readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
 import { poster } from "./poster.ts";
-import { checkinBody, goneBody } from "./views.ts";
+import { checkinBody, goneBody, guideBody } from "./views.ts";
 
 export const checkin = new Hono<AppEnv>();
 checkin.route("/", poster);
+
+/** ブラウザで「受付」を押したとき。だれの予約も出さないので、本人は確かめない */
+checkin.get(CHECKIN_GUIDE, (c) => render(c, "受付", guideBody(RESERVATIONS)));
 
 const CHECKIN = "/f/:slug/in/:key";
 

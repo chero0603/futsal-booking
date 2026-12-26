@@ -1,4 +1,4 @@
-// ほかのタブで、予約・取り消し・ログインなどを終えた後の読み直し
+// 出ている画面の読み直し。ほかのタブで、予約・取り消し・ログインなどを終えた後と、日付が変わってからアプリに戻ったとき
 /** at は、その時刻より前にサーバーに求めた画面が、古くなるもの。isLeaving は、本人でなくなったか（ログアウトなど） */
 export type Change = { at: number; isLeaving: boolean };
 
@@ -6,7 +6,7 @@ export type Change = { at: number; isLeaving: boolean };
 export type Tab = {
   /** 出ている画面を、サーバーに求めた時刻 */
   startedAt: number;
-  /** ほかのタブで何かを終えた時刻と、本人でなくなった時刻。それより前に求めた画面は、内容が古い */
+  /** ほかのタブで何かを終えたか、日付が変わった時刻と、本人でなくなった時刻。それより前に求めた画面は、内容が古い */
   changedAt: number;
   leftAt: number;
   /** 欄に打っている */
@@ -30,6 +30,17 @@ export function changed(own: Tab, { at, isLeaving }: Change) {
     if (isLeaving) tab.leftAt = Math.max(tab.leftAt, at);
     hear();
   }
+}
+
+const HOUR = 3_600_000;
+/** now の日の、日本時間の 0 時（スマホの時刻帯は使わない） */
+const midnight = (now: number) => now - ((now + 9 * HOUR) % (24 * HOUR));
+/**
+ * アプリに戻った。前の日に求めた画面は、受付の入口や「今日」の予約が古いので、日付が変わった時刻を入れる。画面がまだ出ていなければ、
+ * はじめの読み込みの途中なので、何もしない
+ */
+export function resumed(tab: Tab, now: number) {
+  if (tab.startedAt > 0) tab.changedAt = Math.max(tab.changedAt, midnight(now));
 }
 
 /**
