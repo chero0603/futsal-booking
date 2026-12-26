@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addOther, lastCode, MINUTE, rows, saveCustomer, screen, signedIn, TARO, wrongCode } from "./flows.ts";
 import { T0 } from "./helpers.ts";
+import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 
 const NEW = "new@example.jp";
 const TAKEN_PHONE =
@@ -154,6 +155,18 @@ test("メールアドレスの変更: ほかの会員のアドレスには変え
     ["u1", TARO],
     ["u2", NEW],
   ]);
+});
+
+test("メールアドレスの変更: ストアの審査用のコードは使えない。審査用のアドレスにも、メールでコードが届く", async (t) => {
+  const waits = skipWaits(t);
+  const { app, tab } = await signedIn(t, {}, REVIEW_ON);
+  assert.equal((await tab.post("/email/change", { email: REVIEW.email })).location, "/email/change/code");
+  const long = screen(await tab.post("/email/change/verify", { otp: REVIEW.code }));
+  assert.deepEqual([long.status, long.errors], [400, { otp: "確認コードは6桁の数字で入力してください。" }]);
+  assert.deepEqual([rows(app, "user", "email"), waits], [[[TARO]], []]);
+  assert.equal(app.mails().at(-1)?.to, REVIEW.email);
+  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  assert.deepEqual(rows(app, "reviewer", "email"), []);
 });
 
 test("メールアドレスの変更: 送り先が分からなければ入力へ、送れない設定ならマイページへ戻す", async (t) => {

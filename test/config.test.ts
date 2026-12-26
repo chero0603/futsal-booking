@@ -56,6 +56,7 @@ test("必須の項目だけなら、送信方法・スマホの通知・LINE・G
     push: "off",
     turnstileSiteKey: undefined,
     providers: { line: false, google: false },
+    reviewLogin: false,
   });
   assert.deepEqual(b.secrets, {
     authSecret: "auth-secret-value",
@@ -64,6 +65,7 @@ test("必須の項目だけなら、送信方法・スマホの通知・LINE・G
     ses: undefined,
     smtp: undefined,
     turnstileSecretKey: undefined,
+    review: undefined,
   });
 });
 
@@ -237,6 +239,35 @@ test("Turnstile は、サイトキーと秘密鍵の両方がそろったとき�
     const b = load(env);
     assert.equal(b.config.turnstileSiteKey, undefined, Object.keys(env).join());
     assert.equal(b.secrets.turnstileSecretKey, undefined, Object.keys(env).join());
+  }
+});
+
+test("ストアの審査用のログインは、アドレスと、16 文字以上のコードの両方があるときだけ使う。どちらも秘密の側にだけ置く", () => {
+  const REVIEW = { REVIEW_LOGIN_EMAIL: "store-review@example.jp", REVIEW_LOGIN_CODE: "0123456789012345" };
+  const b = load(REVIEW);
+  assert.equal(b.config.reviewLogin, true);
+  assert.deepEqual(b.secrets.review, { email: "store-review@example.jp", code: "0123456789012345" });
+  assert.doesNotMatch(JSON.stringify(b.config), /store-review|0123456789012345/);
+  // 画面の欄で受け取るときと、同じ形に直す
+  const typed = load({
+    REVIEW_LOGIN_EMAIL: " Store-Review@Example.JP ",
+    REVIEW_LOGIN_CODE: "０１２３ 4567 8901 2345\n",
+  });
+  assert.deepEqual(typed.secrets.review, b.secrets.review);
+
+  const off: Record<string, unknown>[] = [
+    { REVIEW_LOGIN_EMAIL: "" },
+    { REVIEW_LOGIN_EMAIL: undefined },
+    { REVIEW_LOGIN_EMAIL: "store-review" },
+    { REVIEW_LOGIN_CODE: "" },
+    { REVIEW_LOGIN_CODE: undefined },
+    { REVIEW_LOGIN_CODE: 1234567890123456 },
+    { REVIEW_LOGIN_CODE: "012345678901234" },
+    { REVIEW_LOGIN_CODE: "012345678901234 " },
+  ];
+  for (const over of off) {
+    const { config, secrets } = load({ ...REVIEW, ...over });
+    assert.deepEqual([config.reviewLogin, secrets.review], [false, undefined], JSON.stringify(over));
   }
 });
 

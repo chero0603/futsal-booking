@@ -5,7 +5,8 @@ import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import { screen, type Tab } from "./flows.ts";
 import { names, plain } from "./ledger.ts";
-import { choose, HERE, mainOf, open, waysOf } from "./search.ts";
+import { forReview, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
+import { choose, HERE, hold, mainOf, open, waysOf } from "./search.ts";
 
 /** 江東区・市川市・横浜市・八王子市・広島県府中市に、施設のあるアプリ */
 function opened(t: TestContext) {
@@ -358,4 +359,45 @@ test("前の URL（地域・現在地・文字でさがす画面）は、残し�
   await choose(tab, { area: "13108" });
   for (const path of ["/area/13", "/area/13108", "/near", "/search?q=江東区"])
     assert.equal((await tab.get(path)).status, 404, path);
+});
+
+test("審査用の施設は、審査用の人のさがす画面にだけ出る。ほかの人には、数・候補・選んだ場所・sitemap のどこにも出ない（docs/rules.md「ストアの審査用のログイン」）", async (t) => {
+  skipWaits(t);
+  const app = startApp(t, REVIEW_ON);
+  open(app, "umi", "うみ", "13108");
+  open(app, "mihon", "みほん", "13108", "見本駅の前");
+  forReview(app, "mihon");
+  const date = new Date(Date.now() + 9 * 36e5 + 24 * 36e5).toISOString().slice(0, 10);
+  await hold(app, "umi", "うみの個サル", { date });
+  await hold(app, "mihon", "みほんの個サル", { date });
+  const [reviewer, guest] = [app.browser(), app.browser()];
+  assert.equal((await signInAsReviewer(reviewer)).location, "/signup");
+  /** さがす画面に出ているもの: コートの施設、参加するイベント、都道府県と市区町村の施設の数、名前の候補 */
+  const shown = async (tab: Tab) => {
+    await choose(tab, { area: "13108" });
+    const home = [await mainOf(tab, "/"), await mainOf(tab, "/days"), await mainOf(tab, `/?date=${date}`)].join("");
+    return [
+      await seen(tab),
+      ["うみ", "みほん"].filter((name) => home.includes(name)),
+      prefectures(await mainOf(tab, "/place/list")).find((area) => area.startsWith("pref=13 ")),
+      buttons(await mainOf(tab, "/place/list?pref=13")).find((city) => city.startsWith("13108 ")),
+      (await found(tab, "みほん")).length + (await found(tab, "見本駅")).length,
+    ];
+  };
+  assert.deepEqual(await shown(reviewer), [
+    "江東区の近く うみ みほん",
+    ["うみ", "みほん"],
+    "pref=13 東京都 2",
+    "13108 江東区 施設 2件",
+    2,
+  ]);
+  const others = ["江東区の近く うみ", ["うみ"], "pref=13 東京都 1", "13108 江東区 施設 1件", 0];
+  assert.deepEqual(await shown(guest), others);
+  // 施設の名前を知っていて、場所に選ぼうとしても、選べない。審査用の人が選んだ端末でも、確認を終えれば、選んでいないのと同じ
+  await choose(reviewer, { area: "f:mihon" });
+  assert.match(await mainOf(reviewer, "/place"), /いまの場所は、みほんの近くです/);
+  assert.notEqual((await guest.post("/place", { area: "f:mihon" })).location, "/");
+  guest.cookies.set("area", reviewer.cookies.get("area") ?? assert.fail("場所を覚えていない"));
+  assert.doesNotMatch(await mainOf(guest, "/place"), /みほん/);
+  for (const tab of [guest, reviewer]) assert.doesNotMatch((await tab.get("/sitemap.xml")).text, /mihon/);
 });

@@ -114,6 +114,7 @@ export function startApp(
       ses: undefined,
       smtp: undefined,
       turnstileSecretKey: undefined,
+      review: undefined,
       ...over.secrets,
     },
   };
@@ -123,13 +124,17 @@ export function startApp(
       return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
     });
   const known = new Set<string>();
-  /** 会員と施設のお客さんの連絡先、メールの宛先と確認コード、通知を受け取るスマホの番号。変える前と消す前の値も残るように足していく */
+  /**
+   * 会員と施設のお客さんの連絡先、メールの宛先と確認コード、通知を受け取るスマホの番号、ストアの審査用のアドレスとコード。変える前と
+   * 消す前の値も残るように足していく
+   */
   const personal = () => {
     const now = [
       ...rowsOf({ db }, "user", "email", "phoneNumber").flat(),
       ...rowsOf({ db }, "customer", "email", "phone").flat(),
       ...rowsOf({ db }, "pushDevice", "token").flat(),
       ...mails().flatMap(({ to, subject }) => [to, /\d{6}/.exec(subject)?.[0]]),
+      ...Object.values(bindings.secrets.review ?? {}),
     ];
     for (const value of now) if (value) known.add(String(value).toLowerCase());
     return [...known];

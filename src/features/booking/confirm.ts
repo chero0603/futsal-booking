@@ -5,7 +5,7 @@ import { MAX_AHEAD } from "../../domain/booking.ts";
 import { type CancelFee, feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { resumeTime } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
-import { type Facility, guestOf, memberOf, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, guestOf, memberOf, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
@@ -16,8 +16,9 @@ import { connectionLimitText } from "./views.ts";
 
 /** 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限 */
 export type Applicant = Visitor & { member: Awaited<ReturnType<typeof memberOf>> };
-/** 本人を確かめていなければ、確かめた後に、この画面（path）へ戻ってもらう */
+/** 本人を確かめていなければ、確かめた後に、この画面（path）へ戻ってもらう。この施設で予約できない人には、そう知らせる */
 export async function applicantOf(c: C, facility: Facility, path: string): Promise<Applicant | Response> {
+  if (!facility.bookable) return reviewOnlyPage(c);
   const who = await visitorOf(c);
   return who ? { ...who, member: await memberOf(c, facility, who) } : c.redirect(withNext("/login", path));
 }

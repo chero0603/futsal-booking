@@ -12,7 +12,7 @@ import { ACTIVE, cancelBooking } from "./bookings.ts";
 import { type Booker, OWN_ROWS } from "./customers.ts";
 import { cancelEntry, type Opened } from "./entries.ts";
 import { COURTS, ENTERED } from "./events.ts";
-import { place, PUBLISHED, withPoint } from "./facilities.ts";
+import { place, PUBLISHED, publicTo, withPoint } from "./facilities.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, count, counts, date, fees, flag, json, nullableDate, one } from "./rows.ts";
 
@@ -60,8 +60,10 @@ const ownRow = place
     phone: z.string(),
     address: z.string(),
     access: z.string(),
-    /** 施設のページの名前。公開していなければ null */
+    /** 施設のページの名前。公開していないか、本人に見せない施設（publicTo）なら null */
     slug: z.string().nullable(),
+    /** 施設のページの名前。公開していなければ null。ほかの人への知らせに使うので、本人に見せるかにはよらない */
+    publicSlug: z.string().nullable(),
   })
   // イベントなら、人数も付ける（例: エンジョイ個サル（2人））。event に残すのは、ほかの人にも見せてよいものだけ
   .transform(({ event, what, ...found }) => {
@@ -104,7 +106,7 @@ const FROM = `FROM (
     )}
   ) b JOIN "tenant" t ON t."id" = b."tenantId" JOIN "facility" f ON f."tenantId" = b."tenantId"`;
 const SELECT = `SELECT b.*, t."name" AS "facility", f."phone", f."address", f."access", f."lat", f."lng",
-  iif(${PUBLISHED}, f."slug", NULL) AS "slug" ${FROM}`;
+  iif(${publicTo("?2")}, f."slug", NULL) AS "slug", iif(${PUBLISHED}, f."slug", NULL) AS "publicSlug" ${FROM}`;
 /** これからの予約か。使っている最中のものも入る。値は、いまの時刻 */
 const UPCOMING = `(b."endAt" > ? AND b.${ACTIVE})`;
 
@@ -187,12 +189,12 @@ export const ownBookingStore = (db: D1Database) => ({
       ownRow,
     ),
 
-  /** 前に予約した、公開中の施設。新しく予約した順に、RECENT 件まで */
+  /** 前に予約した、公開中の施設（本人に見せるものだけ）。新しく予約した順に、RECENT 件まで */
   facilities: ({ userId, email }: Booker) =>
     all(
       db
         .prepare(
-          `SELECT t."name", f."slug" ${FROM} WHERE ${PUBLISHED}
+          `SELECT t."name", f."slug" ${FROM} WHERE ${publicTo("?2")}
              GROUP BY b."tenantId" ORDER BY max(b."createdAt") DESC, b."tenantId" LIMIT ${RECENT}`,
         )
         .bind(userId, email),

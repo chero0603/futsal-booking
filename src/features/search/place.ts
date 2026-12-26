@@ -6,6 +6,7 @@ import { areaOf, inArea, PREFECTURES, prefectureOf, searchAreas, searchFacilitie
 import { readRoughPoint } from "../../domain/place.ts";
 import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
+import { publicFacilities } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { chooseArea, chooseHere } from "../../http/place.ts";
 import { render } from "../../http/render.ts";
@@ -29,7 +30,7 @@ const wayTo = ({ value, name }: Spot, icon: Way["icon"], note: string): Way => (
 
 async function placePage(c: C, error?: string) {
   const { chosen, back } = openedFrom(c);
-  const { now, home, before } = await knownPlaces(c, await c.var.store.facilities.listPublic());
+  const { now, home, before } = await knownPlaces(c, await publicFacilities(c));
   const body = placeBody({
     // 場所が分からなければ、ホームの代わりに出る画面なので、受付の入口もここに出す
     arrival: now ? null : await arrivalOf(c),
@@ -56,7 +57,7 @@ place.get("/place", (c) => placePage(c));
 
 place.post("/place", async (c) => {
   const { area, here } = await readForm(c, placeForm);
-  const facilities = await c.var.store.facilities.listPublic();
+  const facilities = await publicFacilities(c);
   const spot = spotOf(area, facilities);
   if (spot) {
     const before = await chosenSpots(c, facilities);
@@ -102,7 +103,7 @@ place.get("/place/name", async (c) => {
     action: placePath(chosen),
     values: placeValues(chosen),
     text,
-    found: text ? foundBy(text, await c.var.store.facilities.listPublic()) : [],
+    found: text ? foundBy(text, await publicFacilities(c)) : [],
     list: placePath(chosen, "list"),
   });
   return render(c, "場所を名前でさがす", body);
@@ -110,7 +111,7 @@ place.get("/place/name", async (c) => {
 
 place.get("/place/list", async (c) => {
   const { chosen } = openedFrom(c);
-  const facilities = await c.var.store.facilities.listPublic();
+  const facilities = await publicFacilities(c);
   const prefecture = prefectureOf(c.req.query("pref"));
   if (!prefecture) {
     const prefectures = counted(PREFECTURES, facilities).map((area) => ({

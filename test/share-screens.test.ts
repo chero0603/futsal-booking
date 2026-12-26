@@ -8,8 +8,9 @@ import { type App, ORIGIN } from "./app.ts";
 import { STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
 import { addMember, rows, screen, signIn, type Tab } from "./flows.ts";
-import { FRIDAY, h, plain } from "./ledger.ts";
+import { FRIDAY, h, NOW, plain } from "./ledger.ts";
 import { ACCESS, book, enter, locate, mainOf, MAP, menu, umi } from "./reserve.ts";
+import { forReview, REVIEW_ON, skipWaits, visitors } from "./review.ts";
 
 const TEAM = "みなとFC";
 const GONE = "このリンクは、もう使えません";
@@ -272,4 +273,17 @@ test("共有を始める間に、スタッフがメールアドレスを直す�
       assert.equal(typeof keyOf(app) === "string", starts);
       assert.equal(shareLog(app).length, Number(starts), "始めていなければ、記録もしない");
     });
+});
+
+test("審査用の人が共有したリンクは、ほかの施設と同じに、受け取った人が開ける。審査用の施設のページへは、進めない", async (t) => {
+  skipWaits(t);
+  const app = umi(t, NOW, REVIEW_ON);
+  forReview(app);
+  const { reviewer, other } = await visitors(app, false);
+  const id = (await book(reviewer)).split("/").at(-1) ?? "";
+  const link = await start(app, reviewer, `/reservations/${id}/share`);
+  const page = await other.get(link);
+  assert.equal(page.status, 200);
+  assert.match(plain(mainOf(page.text)), /うみ・Aコート/);
+  assert.doesNotMatch(page.text, /\/f\/umi/);
 });

@@ -7,7 +7,7 @@ import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import { CHECKIN_GUIDE } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Facility, guestOf, onFacility, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, guestOf, onFacility, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
 import { readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, withNext } from "../../http/session.ts";
@@ -26,6 +26,7 @@ type Opened = { facility: Facility; who: Visitor; path: string };
 /** いま使える QR で開いていて、本人を確かめていれば、run に進む。前の QR は 404。確かめていなければ、確かめた後にここへ戻す */
 const onCheckin = (run: (c: C, o: Opened) => Promise<Response>) =>
   onFacility(async (c, facility) => {
+    if (!facility.bookable) return reviewOnlyPage(c);
     const key = await c.var.store.checkins.key(facility.tenantId);
     if (key === null || c.req.param("key") !== key) {
       return render(c, "この QR は、もう使えません", goneBody(facility.path), { status: 404 });

@@ -51,6 +51,12 @@ const MOBILE = /^0[789]0\d{8}$/;
 /** 確認コードの桁数 */
 export const CODE_LENGTH = 6;
 const CODE = new RegExp(`^\\d{${CODE_LENGTH}}$`);
+/** ストアの審査用のコード（docs/rules.md「ストアの審査用のログイン」）として使える長さか */
+export const isReviewCode = (code: string) => code.length >= 16;
+
+/** 全角数字を半角に（NFKC）、空白を除く */
+const normalizeCode = (value: string) => value.normalize("NFKC").replace(/\s+/g, "");
+const CODE_PROBLEM = `は${CODE_LENGTH}桁の数字で入力してください。`;
 
 /** 欄の種類ごとの整形と、整形した値（空を除く）を受け付けないわけ（欄の名前に続ける文。受け付けるなら null） */
 const RULES = {
@@ -77,11 +83,10 @@ const RULES = {
     normalize: normalizePhone,
     problem: (s) => (MOBILE.test(s) ? null : "は、070・080・090 で始まる11桁の番号を入力してください。"),
   },
-  /** 確認コード: 全角数字を半角に（NFKC）、空白を除く */
-  code: {
-    normalize: (value) => value.normalize("NFKC").replace(/\s+/g, ""),
-    problem: (s) => (CODE.test(s) ? null : `は${CODE_LENGTH}桁の数字で入力してください。`),
-  },
+  /** 確認コード */
+  code: { normalize: normalizeCode, problem: (s) => (CODE.test(s) ? null : CODE_PROBLEM) },
+  /** 確認コードか、ストアの審査用のコード。どちらでもなければ、確認コードと同じ文 */
+  codeOrReview: { normalize: normalizeCode, problem: (s) => (CODE.test(s) || isReviewCode(s) ? null : CODE_PROBLEM) },
 } satisfies Record<string, { normalize: (value: string) => string; problem: (s: string) => string | null }>;
 export type FieldRule = keyof typeof RULES;
 

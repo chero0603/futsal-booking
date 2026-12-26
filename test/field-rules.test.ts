@@ -69,10 +69,23 @@ const INPUTS: Record<FieldRule, [label: string, values: string[]]> = {
       "abc",
     ],
   ],
-  code: ["確認コード", ["", "123456", "１２３ ４５６", "12345", "1234567", "12a456"]],
+  code: ["確認コード", ["", "123456", "１２３ ４５６", "12345", "1234567", "12a456", "1234567890123456"]],
+  codeOrReview: [
+    "確認コード",
+    [
+      "",
+      "123456",
+      "１２３ ４５６",
+      "12345",
+      "1234567",
+      "123456789012345",
+      "1234567890123456",
+      "ａｂｃ４ 5678 9012 3456",
+    ],
+  ],
 };
 
-const RULES: FieldRule[] = ["username", "name", "kana", "email", "phone", "code"];
+const RULES: FieldRule[] = ["username", "name", "kana", "email", "phone", "code", "codeOrReview"];
 
 test("画面とサーバーで、整形と誤りの文が同じになる", () => {
   for (const rule of RULES) {

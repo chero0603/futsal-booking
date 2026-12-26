@@ -24,6 +24,7 @@ import { DISABLED_PATHS } from "./disabled-paths.ts";
 import { iconStore } from "./icons.ts";
 import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
+import { reviewLogin } from "./review-login.ts";
 import { appTables } from "./schema.ts";
 import { SIGNUP_COMPLETE_PATH, signUpCompletion } from "./signup-completion.ts";
 import { startSocialSignUp } from "./social-signup.ts";
@@ -200,6 +201,7 @@ export function createAuth(
   const { queueMail, sendQueuedMails } = mailQueues({ DB, config, secrets }, executionCtx, log);
   const notices = preparedNotices(DB, sendQueuedMails);
   const sending: Promise<void>[] = [];
+  const review = reviewLogin(DB, secrets.review);
 
   const auth = createBetterAuth({
     ...commonOptions({ DB, config, secrets }, executionCtx),
@@ -252,7 +254,9 @@ export function createAuth(
       emailOTP({
         ...CODE_RULES,
         changeEmail: { enabled: true },
+        generateOTP: review.codeFor,
         async sendVerificationOTP({ email, otp, type }) {
+          if (review.codeFor({ email, type })) return;
           const sent = sendCodeMail(config, secrets, otpMail(config, email, otp, type), connect);
           sending.push(sent);
           await sent;
@@ -265,6 +269,7 @@ export function createAuth(
       admin(),
       signUpCompletion,
       memberAudit(DB, log.emit),
+      review.plugin,
     ],
   });
   return {

@@ -17,9 +17,9 @@
   },
   {
     "file": "src/domain/fields.ts",
-    "code": "normalize: (value) => value.normalize(\"NFKC\").replace(/\\s+/g, \"\"),",
+    "code": "const normalizeCode = (value: string) => value.normalize(\"NFKC\").replace(/\\s+/g, \"\");",
     "nth": "1/1",
-    "at": 55,
+    "at": 74,
     "change": "/\\s+/g → /\\s/g",
     "reason": "一致した空白をすべて空文字にするので、まとめて消しても 1 つずつ消しても同じ"
   },
