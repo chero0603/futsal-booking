@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
-import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
+import { pushReply } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
@@ -34,7 +34,6 @@ async function open() {
   await page.addInitScript(() => {
     globalThis.ReactNativeWebView = { postMessage: globalThis.tellApp };
   });
-  await page.addInitScript(TELL_EDITING);
   return page;
 }
 /** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
@@ -201,52 +200,53 @@ await step(
   },
 );
 
-await step(
-  "開いた画面・打っていること・フォームを送ったことを、アプリに知らせる。送った後に開いた画面は、知らせない",
-  async () => {
-    const page = await open();
-    await page.goto(`${B}/login`);
-    await arrive(page, "/login", "ログイン・会員登録");
-    told.length = 0;
-    await page.fill("#email", "takibi");
-    await page.locator("#email").blur();
-    await press(page, "コードを送る");
-    await page.locator("[data-error-summary]").waitFor();
-    await page.fill("#email", "takibi@");
-    await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
-    await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
-    // 続けて同じ知らせが届くことがある
-    const types = told.map(({ type }) => type).filter((type, i, all) => type !== all[i - 1]);
-    assert.deepEqual(types, ["editing", "sent", "editing", "opened"]);
-    assert.equal(told.at(-1).url, `${B}/help/recovery`);
-  },
-);
+await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
+  const page = await open();
+  await page.goto(`${B}/login`);
+  await arrive(page, "/login", "ログイン・会員登録");
+  told.length = 0;
+  await page.fill("#email", "takibi");
+  await page.locator("#email").blur();
+  await press(page, "コードを送る");
+  await page.locator("[data-error-summary]").waitFor();
+  await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
+  await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
+  assert.deepEqual(told, [{ type: "sent" }, { type: "opened", url: `${B}/help/recovery` }]);
+});
 
+const isSent = () => told.some(({ type }) => type === "sent");
 await step(
   "断られたアイコンの画像のまま保存を押しても、送ったとは知らせない。画像を直して保存したら、知らせる",
   async () => {
-    const image = await stripes(200, 200, ["#ff0000"]);
-    const isSent = () => told.some(({ type }) => type === "sent");
+    const choose = (name, mimeType, data) =>
+      member.setInputFiles("#icon", { name, mimeType, buffer: Buffer.from(data) });
+    const save = () => member.locator("[data-icon-form] button[type=submit]").tap();
     await member.goto(`${B}/mypage`);
     await member.locator("#public-profile summary").tap();
     told.length = 0;
-    await member.setInputFiles("#icon", { name: "a.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
+    await choose("a.svg", "image/svg+xml", "<svg/>");
     await member.locator("#icon-error").waitFor();
-    const save = member.locator("[data-icon-form] button[type=submit]");
-    await save.tap();
+    await save();
+    await sleep(1000); // 知らせが届くのを待つ。続けて 2 回押したとも、見られないようにする
     assert.equal(isSent(), false);
-    await member.setInputFiles("#icon", {
-      name: "a.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(image),
-    });
+    await choose("a.png", "image/png", await stripes(200, 200, ["#ff0000"]));
     await member.locator("[data-cropper]").waitFor();
-    await sleep(1000); // 続けて 2 回押したとは見られないように
-    await save.tap();
+    await save();
     await member.waitForURL(`${B}/mypage?done=*`);
     assert.equal(isSent(), true);
   },
 );
+
+await step("「現在地からさがす」は、ほかのタブの内容を変えないので、送ったとは知らせない", async () => {
+  await guest.context().setGeolocation({ latitude: 35.66, longitude: 139.81 });
+  await guest.context().grantPermissions(["geolocation"]);
+  await guest.goto(B);
+  told.length = 0;
+  await press(guest, "現在地からさがす");
+  await guest.waitForURL(`${B}/near`);
+  await sleep(500); // 知らせが届くのを待つ
+  assert.equal(isSent(), false);
+});
 
 await step(
   "枠を選ぶ窓を開いても閉じても、画面を読み直さずに変わったアドレスを、アプリに知らせる（通信が切れて開き直すとき、選んだ枠を残すため）",
