@@ -23,9 +23,13 @@ export type Spot = {
   /** 選んだ施設。地域なら無い */
   facility?: Facility;
 };
-/** 施設の場所。登録した位置か、無ければ市区町村の中心。どちらも分からなければ undefined */
+/**
+ * 施設の場所。登録した位置か、無ければ市区町村の中心。どちらも分からなければ undefined。中心は点だけにする（市区町村のままでは、その中の
+ * 施設が、近さによらず先に並ぶ）
+ */
 export function spotAt(facility: Facility): Spot | undefined {
-  const from = facility.point ?? cityOf(facility.city);
+  const city = cityOf(facility.city);
+  const from = facility.point ?? (city && { lat: city.lat, lng: city.lng });
   return from && { value: `f:${facility.slug}`, name: facility.name, from, facility };
 }
 /** value の場所。無い番号と、公開していない施設なら undefined */

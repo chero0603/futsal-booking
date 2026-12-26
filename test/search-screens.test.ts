@@ -183,6 +183,10 @@ test("候補の施設を選ぶと、その施設を先頭に、その施設の�
   );
   await choose(tab, { area: "f:hachi" });
   assert.match((await seen(tab)) ?? "", /^はちの近く はち あさ /, "同じ市のほかの施設より先に出す");
+  // 江東区の中心から、中央区は約 4km、江東区の南の端のかもめは約 7km
+  open(app, "chuo", "ちゅうおう", "13102");
+  await choose(tab, { area: "f:umi" });
+  assert.match((await seen(tab)) ?? "", /^うみの近く うみ ちゅうおう かもめ /, "同じ市区町村でも、近い順");
 });
 
 /** きょうの日付（日本時間） */
