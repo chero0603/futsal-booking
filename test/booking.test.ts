@@ -435,24 +435,31 @@ test("退会するときは、始まる前の予約だけを取り消し、キ�
   const first = own("first", h(12, 1), { price: 1001 });
   const second = { ...own("second", h(20)), status: "arrived" as const };
   const using = own("using", h(12));
-  const { canceling, using: kept, total, terms } = checkLeave([using, first, second], now);
-  assert.deepEqual(
-    canceling.map(({ booking, charge }) => [booking.id, charge]),
-    [
-      ["first", { percent: 100, fee: 1001 }],
-      ["second", { percent: 50, fee: 8000 }],
+  const terms = [
+    "using Aコート 2026-12-25 12:00〜23:00 取り消さない",
+    "first Aコート 2026-12-25 12:01〜23:00 1,001円",
+    "second Aコート 2026-12-25 20:00〜23:00 8,000円",
+  ].join("、");
+  const shown = {
+    canceling: [
+      { booking: first, charge: { percent: 100, fee: 1001 } },
+      { booking: second, charge: { percent: 50, fee: 8000 } },
     ],
-  );
-  assert.deepEqual([kept, total], [[using], 9001]);
-  // 見せたものと同じなら、確定できる
-  assert.equal(checkLeave([using, first, second], now, terms).ok, true);
-  const seconds = [using, first, { ...second, id: "other" }];
-  for (const [why, bookings, at] of [
+    using: [using],
+    total: 9001,
+    terms,
+  };
+  assert.deepEqual(checkLeave([using, first, second], now), { ...shown, ok: false }, "まだ見せていない");
+  assert.deepEqual(checkLeave([using, first, second], now, terms), { ...shown, ok: true }, "見せたものと同じ");
+  for (const [why, bookings, when] of [
     ["増えた", [using, first, second, own("third", h(21))], now],
-    ["別の予約になった", seconds, now],
+    ["別の予約になった", [using, first, { ...second, id: "other" }], now],
     ["使っている最中の予約が終わった", [first, second], now],
+    ["使っている最中の予約が延びた", [{ ...using, endAt: at(FRIDAY, h(24)) }, first, second], now],
+    ["使っている最中の予約のコートが変わった", [{ ...using, what: "Bコート" }, first, second], now],
     ["始まった", [using, first, second], first.startAt],
   ] as const)
-    assert.equal(checkLeave([...bookings], at, terms).ok, false, why);
-  assert.equal(checkLeave([], now, "").ok, true, "予約が無ければ、確かめるものも無い");
+    assert.equal(checkLeave([...bookings], when, terms).ok, false, why);
+  const nothing = { ok: true, canceling: [], using: [], total: 0, terms: "" };
+  assert.deepEqual(checkLeave([], now, ""), nothing, "予約が無ければ、確かめるものも無い");
 });

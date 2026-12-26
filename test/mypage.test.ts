@@ -451,7 +451,7 @@ test("退会の画面を見せた後に、キャンセル料か予約が変わ�
   const first = "2026年12月25日（金） 19:00〜21:00 うみ・Aコート キャンセル料：8,000円（50%）";
   let terms = await refuse("内容を送らない（作り替えたフォーム）", "", [first], "8,000円");
 
-  await reserve(10, 11, { courtId: "B", price: 2000 });
+  const early = await reserve(10, 11, { courtId: "B", price: 2000 });
   const morning = "2026年12月25日（金） 10:00〜11:00 うみ・Bコート";
   terms = await refuse("予約が増えた", terms, [`${morning} キャンセル料：1,000円（50%）`, first], "9,000円");
 
@@ -476,7 +476,12 @@ test("退会の画面を見せた後に、キャンセル料か予約が変わ�
   await moveTo(timeOf(FRIDAY, h(9, 55)));
   assert.equal(termsOf((await tab.get(LEAVE)).text), terms, "まだ変わらない");
   t.mock.timers.setTime(timeOf(FRIDAY, h(10)).getTime());
-  await refuse("始まったので、取り消さない予約になった", terms, [half, morning], "4,000円");
+  terms = await refuse("始まったので、取り消さない予約になった", terms, [half, morning], "4,000円");
+
+  const longer = { ...change, startAt: timeOf(FRIDAY, h(10)), endAt: timeOf(FRIDAY, h(12)), courtId: "A" };
+  await bookingStore(app.bindings.DB).change("t1", { id: early, version: 1 }, longer, log(), null);
+  const using = "2026年12月25日（金） 10:00〜12:00 うみ・Aコート";
+  await refuse("スタッフが、使っている最中の予約を延ばして、コートを移した", terms, [half, using], "4,000円");
 
   assert.equal((await confirm()).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [

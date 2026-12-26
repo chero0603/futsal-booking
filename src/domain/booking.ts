@@ -203,7 +203,9 @@ export function checkLeave<T extends { id: string } & Parameters<typeof checkCan
     "charge" in check ? [{ booking, charge: check.charge }] : [],
   );
   const terms = checked
-    .map(({ booking, check }) => `${booking.id} ${"terms" in check ? check.terms : "取り消さない"}`)
+    .map(({ booking, check }) =>
+      [booking.id, "terms" in check ? check.terms : `${placeText(booking.what, booking)} 取り消さない`].join(" "),
+    )
     .join("、");
   return {
     ok: terms === shown,
