@@ -716,7 +716,7 @@ test("見た後に、残っている予約がどう変わっても、退会せ�
       db.entries.visit("t1", entered(entry.id), { status: "arrived", cancelFee: null, detail: "" }, STAFF, NOW),
     "施設が、イベントを中止した": ({ db, entry }) => {
       const notices = { entered: { subject: "中止", text: "" }, waiting: null };
-      return db.events.cancel("t1", { id: entry.eventId, version: 1 }, log(), notices, NOW);
+      return db.events.cancel("t1", { id: entry.eventId, version: 1, decidedAt: null }, log(), notices, NOW);
     },
   };
   for (const [name, change] of Object.entries(changes)) {
