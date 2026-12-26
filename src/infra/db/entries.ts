@@ -18,7 +18,7 @@ import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } 
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
-import { mergeChecks, takeIfChanged, type ThrottleCheck } from "./throttle.ts";
+import { type PersonLimit, shareTurns, takeTurnIfChanged } from "./throttle.ts";
 
 type NewEntry = {
   /** 申し込むイベントと、確かめたときの日時とコート */
@@ -150,8 +150,8 @@ export const entryStore = (db: D1Database) => ({
 
   /**
    * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
-   * 知らせる文（もう申し込めないイベントなら null）。checks を付けると、取り消せて、待っている人がいるときだけ
-   * 1 回と数え、どれかの制限にかかれば知らせない
+   * 知らせる文（もう申し込めないイベントなら null）。by（取り消した本人）を付けると、取り消せて、
+   * 待っている人がいるときだけ、その人の 1 回と数え、上限に達していれば知らせない
    */
   cancel: async (
     tenantId: string,
@@ -159,17 +159,17 @@ export const entryStore = (db: D1Database) => ({
     fee: number,
     { actor, detail }: Log,
     mail: Mail | null,
-    opened: (Notice & { checks?: ThrottleCheck[] }) | null,
+    opened: (Notice & { by?: PersonLimit }) | null,
     now = new Date(),
   ) => {
-    // 取り消せなくても、記録がそろうだけで、回数は増えない
-    if (opened?.checks) await mergeChecks(db, opened.checks, now).run();
+    // 取り消せなくても、回数は増えない
+    if (opened?.by) await shareTurns(db, opened.by, now).run();
     return changes(
       await db.batch([
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened?.checks ? [takeIfChanged(db, opened.checks, now, HAS_WAITS, [tenantId, before.eventId])] : []),
+        ...(opened?.by ? [takeTurnIfChanged(db, opened.by, now, HAS_WAITS, [tenantId, before.eventId])] : []),
         ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
       ]),
     );

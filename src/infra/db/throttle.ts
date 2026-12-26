@@ -16,10 +16,9 @@ const gapsMs = (limit: Limit): number[] => (limit.minGapSec ?? []).map((sec) => 
  * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（1 つでも制限にかかれば、どれにも足さない）。
  * 判定と加算を 1 つの SQL で行うので、同時に来たリクエストが同じ回数を読んで、そろって通ることがない。
  * 判定は src/domain/throttle.ts の judge と同じ規則（窓が切れていれば数え直す、回数の上限、送った回数で延びる間隔）。
- * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける。
- * when は、ほかの条件
+ * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける
  */
-function takeSql(n: number, when: string): string {
+function takeSql(n: number): string {
   const values = Array.from({ length: n }, (_, i) => {
     const p = 2 + i * 4;
     return `(?${p}, ?${p + 1}, ?${p + 2}, ?${p + 3})`;
@@ -34,7 +33,7 @@ function takeSql(n: number, when: string): string {
     AND ("t"."count" >= "req"."max" OR (${gap} > 0 AND ?1 - "t"."lastAt" < ${gap}))
 )
 INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
-SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked") AND ${when}
+SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked")
 ON CONFLICT ("key") DO UPDATE SET
   "count" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN 1 ELSE "count" + 1 END,
   "windowStart" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN ?1 ELSE "windowStart" END,
@@ -42,53 +41,54 @@ ON CONFLICT ("key") DO UPDATE SET
 RETURNING "key"`;
 }
 
-const takeStatement = (
-  db: D1Database,
-  checks: readonly ThrottleCheck[],
-  now: number,
-  when = "true",
-  values: string[] = [],
-) =>
+const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: number) =>
   db
-    .prepare(takeSql(checks.length, when))
+    .prepare(takeSql(checks.length))
     .bind(
       now,
       ...checks.flatMap((c) => [c.key, c.limit.windowSec * 1000, c.limit.max, JSON.stringify(gapsMs(c.limit))]),
-      ...values,
     );
 
+/** 1 人の見分け方（ids。その時々で、一部だけが前と同じになる）と、合わせて数える回数の上限 */
+export type PersonLimit = { ids: string[]; limit: { windowSec: number; max: number } };
+
 /**
- * 直前の文が行を変え、when（? には values を渡す）も満たすときだけ、どれも制限内なら 1 回分を足す文（takeSql）。操作と同じ
- * トランザクション（batch）の、操作の後に置く。足さなければ何も変えないので、すぐ後の「IfChanged」の文も動かない
+ * 1 人の 1 回ごとの記録。どの見分け方にも「id:回の番号」の行で残すので、見分け方が 1 つずつ入れ替わっても数え直しにならず、前の
+ * 見分け方に戻っても、同じ回を二重に数えない。?1 は ids、?2 は今の時刻、?3 は窓の長さ（ミリ秒）
  */
-export const takeIfChanged = (
+const OWN = `WITH "person" ("id") AS (SELECT "value" FROM json_each(?1)),
+"own" ("turn", "at") AS (
+  SELECT DISTINCT substr("t"."key", length("person"."id") + 2), "t"."lastAt" FROM "person"
+  JOIN "throttle" AS "t" ON "t"."key" > "person"."id" || ':' AND "t"."key" < "person"."id" || ';'
+  WHERE ?2 - "t"."lastAt" < ?3
+)
+INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")`;
+
+/** これまでの回を、いまのどの見分け方にも残す文。上限に達していて数えないときも、後で見分け方が替わったときのために行う */
+export const shareTurns = (db: D1Database, { ids, limit }: PersonLimit, now: Date) =>
+  db
+    .prepare(
+      `${OWN} SELECT "person"."id" || ':' || "turn", 1, "at", "at" FROM "person", "own" WHERE true ON CONFLICT DO NOTHING`,
+    )
+    .bind(JSON.stringify(ids), now.getTime(), limit.windowSec * 1000);
+
+/**
+ * 直前の文が行を変え、when（? には values を渡す）も満たすときだけ、上限の内なら 1 回と数える文。操作と同じトランザクション（batch）の、
+ * 操作の後に置く。数えなければ何も変えないので、すぐ後の「IfChanged」の文も動かない
+ */
+export const takeTurnIfChanged = (
   db: D1Database,
-  checks: readonly ThrottleCheck[],
+  { ids, limit }: PersonLimit,
   now: Date,
   when: string,
   values: string[],
-) => takeStatement(db, checks, now.getTime(), `changes() > 0 AND ${when}`, values);
-
-/**
- * 1 人をいくつもの見分け方で数えるとき（checks。制限はどれも同じ）、どの記録も、合わせた回数と、いちばん新しい数え始めにそろえる文。
- * 数える文の前に置く。見分け方が 1 つずつ入れ替わっていっても、数え直しにならない。中身がすべて同じ記録は、前にそろえたものなので、
- * 1 つと数える
- */
-export const mergeChecks = (db: D1Database, checks: readonly ThrottleCheck[], now: Date) =>
+) =>
   db
     .prepare(
-      `WITH "req" AS (SELECT "value" ->> 'key' AS "key", ("value" ->> '$.limit.windowSec') * 1000 AS "windowMs" FROM json_each(?1)),
-      "own" AS (
-        SELECT DISTINCT "count", "windowStart", "lastAt" FROM "throttle" JOIN "req" USING ("key")
-        WHERE ?2 - "windowStart" < "windowMs"
-      )
-      INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
-      SELECT "key", (SELECT sum("count") FROM "own"), (SELECT max("windowStart") FROM "own"), (SELECT max("lastAt") FROM "own")
-      FROM "req" WHERE EXISTS (SELECT 1 FROM "own")
-      ON CONFLICT ("key") DO UPDATE SET
-        "count" = excluded."count", "windowStart" = excluded."windowStart", "lastAt" = excluded."lastAt"`,
+      `${OWN} SELECT "id" || ':' || ?4, 1, ?2, ?2 FROM "person"
+      WHERE (SELECT count(*) FROM "own") < ?5 AND changes() > 0 AND ${when}`,
     )
-    .bind(JSON.stringify(checks), now.getTime());
+    .bind(JSON.stringify(ids), now.getTime(), limit.windowSec * 1000, crypto.randomUUID(), limit.max, ...values);
 
 export function throttleStore(db: D1Database) {
   return {
