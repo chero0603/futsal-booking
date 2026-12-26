@@ -122,6 +122,7 @@ async function notify(db: D1Database, send: Sender["push"], { message, now }: Cl
  */
 async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { limit, reminders }: Run) {
   const gone: string[] = [];
+  /** Expo が答えているか。断られただけなら true のまま。1 人の会員の番号のせいで、ほかの会員の通知を止めないため */
   let isAnswering = true;
   const tell = async (claimed: Claimed) => {
     if (!isAnswering) return;

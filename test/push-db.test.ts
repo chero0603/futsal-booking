@@ -354,6 +354,24 @@ test("Expo が返事をしなくても、どの人へのメールも待たずに
   assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
 });
 
+test("ある会員の通知が、まとめて断られても、ほかの会員の通知は送る", async (t) => {
+  const { app, tab, staff, id, out } = await receiving(t);
+  await enter(tab, entryOf(id));
+  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
+  const phone = app.browser();
+  await signIn(app, phone, "b@example.jp");
+  await phone.post("/push", { token: OTHER });
+  await enter(phone, entryOf(id));
+  await app.settle();
+  const errors = t.mock.method(console, "error", () => {});
+  // ほかのアプリの番号が混じっているときなどの、Expo の返事
+  out.expo = async () => Response.json({ errors: [{ code: "PUSH_TOO_MANY_EXPERIENCE_IDS" }] }, { status: 400 });
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  await app.settle();
+  assert.deepEqual(out.sent.map(({ to }) => to).toSorted(), [PHONE, TABLET, OTHER].toSorted());
+  assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
+});
+
 test("前の通知の返事を待つ間に、同じスマホを別の会員が使い始めたら、前の会員の通知は届かない", async (t) => {
   const { app, tab, staff, id, out } = await receiving(t);
   await enter(tab, entryOf(id));

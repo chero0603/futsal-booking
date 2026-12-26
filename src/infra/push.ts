@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppConfig } from "../config.ts";
 import type { PushMessage } from "../domain/push.ts";
 
-/** Expo の返事。送った順に並ぶ。全体を断ったときは、data が無い。message には、スマホの番号が入りうるので、読まない */
+/** Expo の返事。送った順に並ぶ。全体を断ったとき（ほかのアプリの番号が混じっているなど）は、data が無い。message には、スマホの番号が入りうるので、読まない */
 const replySchema = z.object({
   data: z.array(z.object({ status: z.string(), details: z.object({ error: z.string().optional() }).optional() })),
 });
@@ -14,7 +14,7 @@ export type PushResult = { gone: string[]; isRefused: boolean };
 
 /**
  * tokens（1 人の会員のスマホの番号）に送る。ttl 秒の間に届かなければ、届けない。応答しない Expo で止まり続けないよう、5 秒で
- * 打ち切る
+ * 打ち切る。例外になるのは、Expo が答えないときだけ
  */
 export async function sendPush(
   transport: AppConfig["push"],
@@ -33,7 +33,9 @@ export async function sendPush(
     body: JSON.stringify(tokens.map((to) => ({ to, ...shared }))),
     signal: AbortSignal.timeout(5000),
   });
-  const { data } = replySchema.parse(await res.json());
+  const reply = replySchema.safeParse(await res.json());
+  if (!reply.success) return { gone: [], isRefused: true };
+  const { data } = reply.data;
   const gone = tokens.filter((_, i) => data[i]?.details?.error === "DeviceNotRegistered");
   return { gone, isRefused: data.filter(({ status }) => status === "error").length > gone.length };
 }
