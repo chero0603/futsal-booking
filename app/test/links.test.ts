@@ -12,6 +12,7 @@ test("つなぎ先の、お客さんの画面は、アプリの中で開く", ()
     "/?place=1",
     "/f/minato",
     "/f/minato/events/1/entry",
+    "/court",
     "/reservations#past",
     "/mypage",
     "/r/a",
@@ -61,7 +62,7 @@ test("開けなかったとき、1 つ前の画面へ戻るのは、もう残っ
     assert.equal(shouldGoBack({ description, url }, SERVER), expected, `${description} ${url}`);
 });
 
-test("通知を押すと、予約の一覧は「予約」のタブで、空きの出たイベントは「さがす」のタブで開く", () => {
+test("通知を押すと、予約の一覧は「予約」のタブで、空きの出たイベントは「参加する」のタブで開く", () => {
   assert.deepEqual(linkOf("/reservations"), { tab: "/reservations", page: "/reservations" });
   const event = "/f/minato-2/events/3f0c1a52-6b7e-4d8f-9a01-b2c3d4e5f607";
   assert.deepEqual(linkOf(event), { tab: "/", page: event });
@@ -74,6 +75,7 @@ test("通知に、ほかの画面やアドレスが入っていても、開か�
     ["/reservations"],
     "",
     "/",
+    "/court",
     "/mypage",
     "/reservations/1/cancel",
     "/reservations?view=past",

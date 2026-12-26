@@ -99,7 +99,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     [navigation, refresh],
   );
 
-  // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「さがす」のタブに戻るか、アプリを閉じる（expo-router の動き）
+  // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「参加する」のタブに戻るか、アプリを閉じる（expo-router の動き）
   useEffect(() => {
     if (!isFocused || !canGoBack) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
