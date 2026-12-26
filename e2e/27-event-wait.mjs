@@ -5,9 +5,10 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { addEntry, addEvent, entriesOf } from "./events.mjs";
+import { addEntry, addEvent, entriesOf, factOf } from "./events.mjs";
 import {
   addFacility,
+  becomes,
   fits,
   fullDate,
   heading,
@@ -21,7 +22,7 @@ import {
 } from "./facility.mjs";
 import { B, db, log, q, resetThrottle } from "./harness.mjs";
 import { Client, codeOf, mails, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
-import { sheet, total, turnTo } from "./slot-window.mjs";
+import { turnTo } from "./slot-window.mjs";
 
 const NAME = "なみきフットサル";
 const STAFF = "namiki-staff@example.com";
@@ -68,8 +69,10 @@ const wide = await openPage(browser, WIDE, member);
 const { page: staff } = await openAs(browser, STAFF, WIDE);
 
 const main = (page) => textOf(page.locator("main"));
-const pick = (page, kind, count) =>
-  page.getByRole("list", { name: kind }).getByRole("link", { name: count, exact: true }).click();
+const bar = (page) => page.locator(".bar");
+/** 「−」「＋」を押す。name は、読み上げる文 */
+const change = (page, name) => page.getByRole("link", { name, exact: true }).click();
+const ASK = "何人分を待ちますか？";
 /** 見出し「キャンセル待ち」の下の行 */
 const waiting = async (page) => {
   const rows = page.locator("section", { has: page.getByRole("heading", { name: "キャンセル待ち" }) }).locator("li");
@@ -101,22 +104,24 @@ async function opened(mark, to, people) {
 }
 
 const REGISTERED =
-  "キャンセル待ちに登録しました。空きが出たら、メールで知らせます。待っている間は、料金もキャンセル料もかかりません。";
+  "キャンセル待ちに登録しました。まだ申し込みではありません。空きが出たら、メールで知らせます。待っている間は、料金もキャンセル料もかかりません。";
 await step(
-  "満員のイベントで、会員でない人が、表の窓で人数を選び、メールアドレスを確かめて、キャンセル待ちに登録できる",
+  "満員のイベントでは、ボタンが「空いたら知らせる」になる。会員でない人も、メールアドレスを確かめ、人数を選んで、キャンセル待ちに登録できる",
   async () => {
     await phone.goto(PAGE);
     await turnTo(phone, day);
     const cell = phone.locator(`#d-${day} .event`, { hasText: "エンジョイ個サル" });
     assert.match(await textOf(cell), /満員$/);
     await cell.getByRole("link").click();
-    await sheet(phone).getByRole("heading", { name: "エンジョイ個サル", exact: true }).waitFor();
-    assert.match(await textOf(sheet(phone)), /満員（申し込み 4 \/ 4人） /);
-    await pick(phone, "一般 1人 1,500円", "2人");
-    await total(phone, "合計 2人 3,000円");
+    await phone.waitForURL(B + pageOf(PICKUP));
+    assert.equal(await factOf(phone, "いまの状態"), "満員 4 / 4人");
+    assert.equal(
+      await textOf(bar(phone)),
+      "空いたら知らせる まだ申し込みではありません。空いたら、メールで知らせます。",
+    );
     await fits(phone);
-    await sheet(phone).getByRole("link", { name: "キャンセル待ちに登録する" }).tap();
-    const url = waitOf(PICKUP, "n-general=2");
+    await phone.getByRole("link", { name: "空いたら知らせる" }).tap();
+    const url = waitOf(PICKUP, "n-general=1");
     const next = `next=${encodeURIComponent(url)}`;
     await phone.waitForURL(`${B}/login?${next}`);
     resetThrottle();
@@ -127,15 +132,20 @@ await step(
     await phone.fill("#otp", codeOf(await waitMail((m) => m.to === GUEST, mark)));
     await press(phone, "確認する");
     await phone.waitForURL(B + url);
-    await heading(phone, "キャンセル待ちに登録する");
+    await heading(phone, ASK);
+    assert.equal(await textOf(bar(phone)), "待つ人数 1人 空いたら知らせる");
+    await change(phone, "一般を2人にする");
+    await becomes(bar(phone), "待つ人数 2人 空いたら知らせる");
     assert.match(
       await main(phone),
-      new RegExp(`${dated} 19:00〜21:00 ${NAME}・エンジョイ個サル .* 人数 一般 2人 空きが出たら、待っている全員に`),
+      new RegExp(
+        `エンジョイ個サル 日時 ${dated} 19:00〜21:00 場所 ${NAME} Bコート 人数 一般 2人 .* まだ申し込みではありません。空きが出たら、待っている全員に`,
+      ),
     );
     assert.doesNotMatch(await main(phone), /円/, "料金は出さない");
     await phone.fill("#name", "並木 花子");
     await phone.fill("#phone", "090-6666-0101");
-    await press(phone, "登録する");
+    await press(phone, "空いたら知らせる");
     await phone.waitForURL(`${RESERVATIONS}?done=waiting`);
     assert.equal(await textOf(phone.locator("p.alert")), REGISTERED);
     assert.deepEqual(await waiting(phone), [
@@ -151,19 +161,21 @@ await step("会員も、イベントのページから登録できる。登録�
   assert.match(await textOf(wide.locator(`.cards a[href="${pageOf(PICKUP)}"]`)), / 空きを待てます$/);
   await wide.locator(`.cards a[href="${pageOf(PICKUP)}"]`).click();
   await wide.waitForURL(({ pathname }) => pathname === pageOf(PICKUP));
-  assert.match(await textOf(wide.locator("dl").first()), / 申し込み 4 \/ 4人 キャンセル待ち 1 組 /);
-  await pick(wide, "一般 1人 1,500円", "3人");
-  await wide.getByText("合計 3人").waitFor();
-  await wide.getByRole("link", { name: "キャンセル待ちに登録する" }).click();
-  await heading(wide, "キャンセル待ちに登録する");
+  assert.match(await textOf(wide.locator(".more")), / キャンセル待ち 1 組 /);
+  await wide.getByRole("link", { name: "空いたら知らせる" }).click();
+  await heading(wide, ASK);
+  for (const count of [2, 3]) {
+    await change(wide, `一般を${count}人にする`);
+    await becomes(bar(wide), `待つ人数 ${count}人 空いたら知らせる`);
+  }
   await wide.fill("#name", "並木 太郎");
   await wide.fill("#phone", "090-6666-0102");
-  await press(wide, "登録する");
+  await press(wide, "空いたら知らせる");
   await wide.waitForURL(`${RESERVATIONS}?done=waiting`);
   await wide.goto(B + pageOf(PICKUP));
-  assert.match(
-    await textOf(wide.locator("#entry")),
-    /キャンセル待ちに登録しています（3人）。空きが出たら、メールで知らせます。 予約の一覧を見る$/,
+  assert.equal(
+    await textOf(bar(wide)),
+    "キャンセル待ちに登録しています（3人）。空きが出たら、メールで知らせます。 予約の一覧を見る",
   );
 });
 
@@ -194,10 +206,14 @@ await step("待っている人は、予約の一覧の「申し込む」から�
   assert.match((await waiting(phone))[0], / 空きが出ました。申し込みは先着順です。 申し込む 待つのをやめる$/);
   await fits(phone);
   await phone.getByRole("link", { name: "申し込む", exact: true }).tap();
-  await heading(phone, "確かめて、確定する");
-  assert.match(await main(phone), /人数 一般 2人 料金 3,000円 .* いま取り消すと 1,500円（50%）/);
-  await press(phone, "申し込みを確定する");
-  await heading(phone, "予約できました");
+  await heading(phone, "これで申し込みますか？");
+  assert.match(
+    await main(phone),
+    /人数 一般 2人 .* 始まる時刻まで取り消せます。いま取り消すと、キャンセル料が 1,500円（50%）かかります。/,
+  );
+  assert.equal(await textOf(bar(phone)), "当日、施設で払う 3,000円 申し込む");
+  await press(phone, "申し込む");
+  await heading(phone, "申し込みました");
   await phone.goto(RESERVATIONS);
   assert.deepEqual(await waiting(phone), [], "申し込むと、待つのは終わる");
   assert.match(await main(phone), /エンジョイ個サル（2人） 3,000円/);
@@ -215,13 +231,12 @@ await step("施設が定員を増やしても、メールが届く。空きに�
   await opened(mark, [MEMBER], 1);
   await wide.reload();
   await wide.getByRole("link", { name: "人数を変えて申し込む" }).click();
-  await wide.waitForURL(`${B}${pageOf(PICKUP)}?n-general=3#entry`);
-  assert.match(await main(wide), /いま申し込めるのは、1人までです。人数を選び直してください。/);
-  await pick(wide, "一般 1人 1,500円", "1人");
-  await wide.getByRole("link", { name: "この内容で進む" }).click();
-  await heading(wide, "確かめて、確定する");
-  await press(wide, "申し込みを確定する");
-  await heading(wide, "予約できました");
+  await wide.waitForURL(`${B}${pageOf(PICKUP)}/entry?n-general=3`);
+  assert.match(await textOf(bar(wide)), / いま申し込めるのは、1人までです。人数を選び直してください。$/);
+  await change(wide, "一般を1人にする");
+  await becomes(bar(wide), "当日、施設で払う 1,500円 申し込む");
+  await press(wide, "申し込む");
+  await heading(wide, "申し込みました");
   assert.deepEqual([waits(PICKUP), entriesOf(PICKUP).at(-1).people], [[], 1]);
 });
 
@@ -275,7 +290,7 @@ await step("キャンセル待ちの画面は、長い名前でも、どの幅�
   assert.equal(location, "/reservations?done=waiting");
   for (const width of [320, 360, 720, 1199, 1200, 1920]) {
     for (const page of [wide, staff]) await page.setViewportSize({ width, height: 780 });
-    for (const url of [RESERVATIONS, B + waitOf(long, query), B + pageOf(long), `${PAGE}?event=${long}&date=${day}`]) {
+    for (const url of [RESERVATIONS, B + waitOf(long, query), B + pageOf(long)]) {
       await wide.goto(url);
       await fits(wide);
     }

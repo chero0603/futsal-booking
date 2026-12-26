@@ -1,4 +1,5 @@
-// イベントの HTML。内容は、お客さんの施設のページとスタッフのイベントの画面で、いっしょに使う
+// イベントの HTML。札は、施設のページに出す。内容（eventDetails）は、スタッフのイベントの画面に出す（お客さんのイベントのページは、
+// features/facility/views.ts の eventBody）
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
 import { type Sign, signList } from "./signs.ts";

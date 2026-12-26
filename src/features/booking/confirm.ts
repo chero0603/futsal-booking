@@ -1,10 +1,8 @@
-// 名前と金額を確かめて、確定する画面（docs/booking.md「ネットの予約」の 2〜4）。コートの予約（routes.ts）・イベントの申し込み
-// （entry.ts）・キャンセル待ち（wait.ts）で、いっしょに使う所。進めるのは、ログインするか、メールアドレスを確かめた人だけ
+// 名前と金額を確かめて送る画面（docs/booking.md「ネットの予約」の 2〜4）で、コートの予約（routes.ts）・イベントの申し込み（entry.ts）・
+// キャンセル待ち（wait.ts）が、いっしょに使う所。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { z } from "zod";
 import { MAX_AHEAD } from "../../domain/booking.ts";
-import { type CancelFee, chargeText, feeText, sortFees } from "../../domain/cancel-fee.ts";
-import { yen } from "../../domain/court-rate.ts";
-import { type Period, periodParts } from "../../domain/schedule.ts";
+import { type CancelFee, feeText, sortFees } from "../../domain/cancel-fee.ts";
 import { resumeTime } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { type Facility, guestOf, memberOf, type Visitor, visitorOf } from "../../http/facility.ts";
@@ -14,7 +12,7 @@ import { render } from "../../http/render.ts";
 import { clientIp } from "../../http/send-code.ts";
 import { withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
-import { bookBody, connectionLimitText } from "./views.ts";
+import { connectionLimitText } from "./views.ts";
 
 /** 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限 */
 export type Applicant = Visitor & { member: Awaited<ReturnType<typeof memberOf>> };
@@ -34,56 +32,25 @@ export async function lastContact(c: C, who: Applicant) {
 
 export const feesText = (fees: CancelFee[]) => sortFees(fees).map(feeText).join("、") || "かかりません";
 
+/** 欄の値と、送ったときの誤り、確定しなかったわけ */
 export type Filled = { values: Record<string, string>; errors?: FieldError[]; notice?: string | null };
-export const statusOf = ({ errors = [], notice }: Filled) => (errors.length || notice ? 400 : 200);
-/** 確かめる画面。path は、この画面の URL、what は、コートかイベントの名前など（施設の名前に続けて出す）、back は、選ぶ所 */
-type Page = { path: string; period: Period; what: string[]; back: string };
-/** 名前と電話番号の欄と、いっしょに出すもの */
-export const formOf = (
+/** 送ったのに、もう一度同じ画面を見せるのは、確定しなかったときだけ */
+export const statusOf = (c: C) => (c.req.method === "POST" ? 400 : 200);
+/** 名前と電話番号の欄と、いっしょに出すもの。path は、この画面の URL */
+export const contactOf = (
   facility: Facility,
   who: Applicant,
-  v: Page,
+  path: string,
   { values, errors = [], notice = null }: Filled,
 ) => ({
-  guest: guestOf(who, v.path),
+  guest: guestOf(who, path),
   isMember: who.member !== null,
   phone: facility.phone,
-  action: v.path,
-  ...periodParts(v.period),
-  place: [facility.name, ...v.what].join("・"),
+  action: path,
   values,
   errors,
   notice,
-  back: v.back,
 });
-
-/** 確かめて、確定する画面。people は、イベントの人数（コートの予約なら null）、memberNote は、メンバーの料金のこと（無ければ ""） */
-export function confirmPage(
-  c: C,
-  facility: Facility,
-  who: Applicant,
-  v: Page & {
-    title: string;
-    people: string | null;
-    price: number;
-    memberNote: string;
-    cancel: { percent: number; fee: number };
-    fees: CancelFee[];
-    terms: string;
-  },
-  filled: Filled,
-) {
-  const body = bookBody({
-    ...formOf(facility, who, v, filled),
-    people: v.people,
-    price: yen(v.price),
-    memberNote: v.memberNote,
-    fees: feesText(v.fees),
-    cancel: chargeText(v.cancel),
-    terms: v.terms,
-  });
-  return render(c, v.title, body, { form: true, status: statusOf(filled) });
-}
 
 /** 確定した後の画面。isSame は、もう確定していたものと、後から送られた内容が同じか（違えば、反映していないと知らせる） */
 export const bookedPath = ({ path }: Facility, id: string, isSame = true) =>

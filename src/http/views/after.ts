@@ -35,12 +35,6 @@ const shareButton = (
     ? html`<form method="post" action="${path}"><button type="submit" class="${style}"${attrs}>${text}</button></form>`
     : html`<a class="${style}" href="${path}"${attrs}>${text}</a>`;
 
-/** 予約の完了の画面の、2 つのボタン */
-export const afterButtons = ({ share, calendar }: AfterBooking) => html`<div class="after">
-${share ? shareButton(share, { style: "btn", text: SHARE[share.to] }) : ""}
-${calendar ? calendarMenu(calendar) : ""}
-</div>`;
-
 /** 予約の一覧の札の、「共有」と「カレンダー」。about は、どの予約かを書いた所の id */
 export const shareTile = (share: Share, about: string) =>
   shareButton(share, {
@@ -48,7 +42,12 @@ export const shareTile = (share: Share, about: string) =>
     text: html`${icon("share")}共有`,
     attrs: html` aria-label="${SHARE[share.to]}" aria-describedby="${about}"`,
   });
-/** 1 つを開くと、ほかの札のものは閉じる */
-export const calendarTile = (calendar: Calendar, about: string) =>
-  html`<details class="calendar" name="calendar"><summary class="tile" aria-label="カレンダーに追加" aria-describedby="${about}">${icon("calendar")}カレンダー</summary>
+/** 1 つを開くと、ほかの札のものは閉じる。about は、1 件だけの画面なら、要らない */
+export const calendarTile = (calendar: Calendar, about = "") =>
+  html`<details class="calendar" name="calendar"><summary class="tile" aria-label="カレンダーに追加"${about ? html` aria-describedby="${about}"` : ""}>${icon("calendar")}カレンダー</summary>
 ${choices(calendar)}</details>`;
+
+/** 予約か申し込みが入った後の画面の、アイコンのボタン。見た目は、予約の一覧の札と同じ（reservation-css.ts）。map は、施設の地図 */
+export const afterButtons = ({ share, calendar }: AfterBooking, map: string) => html`<div class="after tiles">
+${calendar ? calendarTile(calendar) : ""}<a class="tile" href="${map}">${icon("map")}地図</a>
+${share ? shareButton(share, { style: "tile", text: html`${icon("share")}${SHARE[share.to]}` }) : ""}</div>`;

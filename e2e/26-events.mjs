@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { addEntry, addEvent } from "./events.mjs";
+import { addEntry, addEvent, factOf } from "./events.mjs";
 import { addFacility, fits, fullDate, heading, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, one, q } from "./harness.mjs";
 import { step } from "./helpers.mjs";
@@ -192,7 +192,7 @@ await step(
   },
 );
 
-await step("表のイベントを押すと、その内容が出て、PC でもスマホでも、イベントのページを開ける", async () => {
+await step("表のイベントを押すと、PC でもスマホでも、窓でなく、イベントのページが開く", async () => {
   for (const [on, name] of [
     [wide, "冬のカップ"],
     [phone, "エンジョイ個サル"],
@@ -201,12 +201,12 @@ await step("表のイベントを押すと、その内容が出て、PC でも�
     const date = on.locator(`.dates a[href="#d-${day}"]`);
     if (await date.isVisible()) await date.click();
     await on.getByRole("link", { name }).first().click();
-    await on.getByRole("dialog", { name }).getByRole("link", { name: "締め切りと料金表を見る" }).click();
-    await on.waitForURL(({ origin, pathname }) => origin + pathname === `${PAGE}/events/${eventOf(name).id}`);
+    await on.waitForURL(`${PAGE}/events/${eventOf(name).id}`);
     await heading(on, name);
+    assert.equal(await on.getByRole("dialog").count(), 0);
   }
-  assert.equal(await textOf(phone.locator(".big")), "満員");
-  assert.match(await facts(phone), /申し込み 15 \/ 15人 最少の開催人数 8人/);
+  assert.equal(await factOf(phone, "いまの状態"), "満員 15 / 15人");
+  assert.match(await textOf(phone.locator(".more")), /最少の開催人数 8人/);
   assert.equal(await phone.locator(".lines").innerText(), PICKUP.texts.about, "改行も、そのまま出る");
 });
 
@@ -263,7 +263,10 @@ await step(
     };
     assert.match(await main(PAGE), /19時から21時まで、 ?予約済み/);
     for (const url of [PAGE, `${PAGE}/events`]) assert.doesNotMatch(await main(url), /ひみつ/);
-    assert.match(await main(link), /^つばきフットサル › イベント ひみつの会 あと 8 人で開催/);
+    assert.match(
+      await main(link),
+      /^つばきフットサル › イベント ひみつの会 日時 .* いまの状態 あと 8 人で開催 0 \/ 15人 /,
+    );
 
     // 施設の設定によらず、1 件だけ出すこともできる
     await page.getByRole("link", { name: "ひみつの会" }).click();
@@ -333,7 +336,7 @@ await step(
     await wide.goto(`${PAGE}/events/${eventOf("ナイト個サル").id}`);
     assert.equal(
       await textOf(wide.locator("main")),
-      `つばきフットサル › イベント ナイト個サル 開催決定・残り 3 人 経験者向け ボールあり くつを借りられる 日時 ${longDate(day)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 15 / 18人 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 1 人の料金 ビジター メンバー 一般 1,500円 1,300円 経験者向け 場所 つばきフットサル 地図で見る 申し込む 人数 1人 1,500円 1人 2人 3人 4人 5人 合計 1人 1,500円 この内容で進む 施設のメンバーは 1,300円。支払いは当日、施設で。いま予約して取り消しても、キャンセル料はかかりません。 質問は、施設（電話 03-0000-0000）へ。`,
+      `つばきフットサル › イベント ナイト個サル 日時 ${longDate(day)} 19:00〜21:00 場所 つばきフットサル 地図 料金 1,500円（メンバー 1,300円） 1 人分。当日、施設で払います いまの状態 開催決定・残り 3 人 15 / 18人 経験者向け ボールあり くつを借りられる 経験者向け 種類 個人参加 コート Aコート 最少の開催人数 10人 申し込みの締め切り ${fullDate(addDays(day, -1))} 19:00まで 質問は、施設（電話 03-0000-0000）へ。 参加する 次の画面で、確かめてから申し込みます。`,
     );
   },
 );
@@ -361,7 +364,7 @@ await step("中止すると、コートが空き、公開ページに「中止�
   assert.match(await textOf(canceled), /^ナイト個サル 中止 /);
   await canceled.getByRole("link").click();
   await heading(wide, "ナイト個サル");
-  assert.equal(await textOf(wide.locator(".big")), "中止");
+  assert.match(await factOf(wide, "いまの状態"), /^中止 /);
 
   await page.goto(`${LIST}/${eventOf("毎週の個サル").id}/cancel`);
   await press(page, "中止する");

@@ -16,11 +16,10 @@ const GROUPS = each(8, (i) => {
 });
 
 /**
- * 枠か、イベントの人数を選ぶ所（features/facility/views.ts の slotPanel）と、それを表の上に出す窓。狭い画面では下から出し、枠の
- * 選択肢は組ごとに 1 行にする。人数の選択肢（.count）は、見出しの下に、小さな札で 1 行に並べる。広い画面では、選んだ枠のそばに出す（位置
- * --x・--y は /assets/schedule.js が決める）。--sheet は窓の高さで、狭い画面で、選んだ枠が窓に隠れない所まで表を送るのに使う。狭い
- * 画面では、窓の上に表を残すが、背の低い画面（横向きのスマホなど）では、窓の見出しと合計のあいだで選べるように、窓を 320px までは
- * 高くする
+ * 枠を選ぶ所（features/facility/views.ts の slotPanel）と、それを表の上に出す窓。狭い画面では下から出し、選択肢は組ごとに 1 行に
+ * する。広い画面では、選んだ枠のそばに出す（位置 --x・--y は /assets/schedule.js が決める）。--sheet は窓の高さで、狭い画面で、選んだ
+ * 枠が窓に隠れない所まで表を送るのに使う。狭い画面では、窓の上に表を残すが、背の低い画面（横向きのスマホなど）では、窓の見出しと合計の
+ * あいだで選べるように、窓を 320px までは高くする
  */
 const SLOT = `
 .slot{max-width:var(--read)}
@@ -29,12 +28,6 @@ const SLOT = `
 .pick{display:grid;grid-template-columns:5em minmax(0,1fr);gap:var(--s2);margin-top:var(--s2)}
 .pick h3{font-size:var(--t2);line-height:var(--tap)}
 .pick li{flex:none}
-.count{margin-top:var(--s3)}
-.count h3{margin-bottom:var(--s1);font-size:var(--t2)}
-.count h3 small{margin-left:var(--s2);font-size:var(--t1);font-weight:400}
-.count .picks{flex-wrap:nowrap}
-.count li{flex:0 1 var(--tap)}
-.count li>*{min-width:0;padding:var(--s1)}
 .slot-foot{margin-top:var(--s4);padding-bottom:var(--s2)}
 .slot-foot .total{margin-top:0}
 .slot-foot:has([inert]){opacity:.4;transition:opacity 0s .2s}

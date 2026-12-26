@@ -24,6 +24,8 @@ const SCRIPTS = [
   { use: "passkey", files: ["passkey"], fetches: true },
   // コードの再送ボタン
   { use: "resend", files: ["resend"], fetches: false },
+  // イベントに申し込む画面と待つ画面の、人数の「−」「＋」
+  { use: "entry", files: ["entry"], fetches: true },
   // 入力欄の検査
   { use: "form", files: ["field-rules", "form"], fetches: false },
   // アイコンの切り抜き

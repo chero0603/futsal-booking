@@ -1,5 +1,6 @@
 // 予約の札（features/reservations）、受付への入口（views/checkin.ts）、QR の読み方の案内（features/checkin）の見た目。
-// 札の日時は「共有」の上まで広げて 1 行に収める。すること（tile）は、アイコンの下に文字を置き、スマホの幅で 4 つまで 1 行に並べる
+// 札の日時は「共有」の上まで広げて 1 行に収める。すること（tile。申し込んだ後の画面でも使う）は、アイコンの下に文字を置き、
+// スマホの幅で 4 つまで 1 行に並べる
 export const RESERVATION_CSS = `
 .tickets{display:grid;gap:var(--s3);margin:var(--s4) 0;padding:0;list-style:none}
 .tickets>li{padding:var(--s3);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);overflow-wrap:anywhere}

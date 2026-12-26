@@ -3,16 +3,16 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { priceLines } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, EVENT_TYPES, type EventType } from "../../domain/event.ts";
+import { isUniform } from "../../domain/event-price.ts";
 import { signsOf } from "../../domain/event-signs.ts";
-import { statusText } from "../../domain/event-status.ts";
+import { countText, isDecided, stateOf, statusText } from "../../domain/event-status.ts";
 import { mapUrl } from "../../domain/place.ts";
-import { periodText } from "../../domain/schedule.ts";
+import { periodParts, periodText } from "../../domain/schedule.ts";
 import type { AppEnv } from "../../http/context.ts";
-import { eventEntryPath } from "../../http/entry.ts";
-import { cardOf, factsOf, lastTime, placeOf } from "../../http/events.ts";
+import { cardOf, type Event, factsOf, headsOf, lastTime, placeOf } from "../../http/events.ts";
 import { type Facility, onFacility } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
-import { entryOfferOf } from "./entry.ts";
+import { joinOf } from "./entry.ts";
 import { eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
@@ -54,6 +54,25 @@ const LOST = new Map([
   ["opened", "確かめている間に、空きが出ました。いまなら申し込めます。"],
 ]);
 
+/** 上のカードに出すので、下の内容には出さないもの（factsOf の label） */
+const IN_CARD = ["日時", "申し込み"];
+/** いまの状態の印。開催が決まっていれば、チェックを付ける */
+function markOf(event: Event, now: Date) {
+  const state = stateOf(event, now);
+  if (state === "canceled") return "close";
+  return state === "open" && isDecided(event) ? "check" : "people";
+}
+
+/**
+ * 料金の行。どの種類も同じ料金なら 1 行にし、種類の名前は付けない。はじめの種類に料金が無ければ（学生だけの回など）、だれの料金か
+ * 分かるように、名前を付ける
+ */
+function pricesOf({ prices }: Event, kinds: Parameters<typeof priceLines>[1]) {
+  const [first] = kinds;
+  const isOne = first && prices[first.id] && isUniform(prices);
+  return priceLines(prices, isOne ? [{ id: first.id, name: "" }] : kinds);
+}
+
 events.get(
   `${PATH}/:eventId`,
   onFacility(async (c, found) => {
@@ -62,19 +81,20 @@ events.get(
     const now = new Date();
     // 名前を出さないイベントは、リンクを知っている人だけが開けるようにする
     if (!event.showName) c.header("X-Robots-Tag", "noindex");
-    const offer = await entryOfferOf(c, found, event, (counts) => eventEntryPath(found, event, counts));
+    const join = await joinOf(c, found, event);
     const body = eventBody({
       facility: { ...found, mapUrl: mapUrl(found) },
       name: event.name,
-      status: statusText(event, now),
-      signs: signsOf(event),
-      facts: factsOf(event, now),
+      when: periodParts(event),
       unit: `1 ${EVENT_TYPES[event.type].unit}`,
-      prices: priceLines(event.prices, found.kinds),
+      prices: pricesOf(event, found.kinds),
+      state: { icon: markOf(event, now), text: statusText(event, now), count: countText(event), heads: headsOf(event) },
+      signs: signsOf(event),
       about: event.about,
+      facts: factsOf(event, now).filter(({ label }) => !IN_CARD.includes(label)),
       // 申し込んだ後に、前の URL を開き直したら、「まだ申し込んでいません」とは知らせない
-      lost: "entered" in offer ? null : (LOST.get(c.req.query("error") ?? "") ?? null),
-      offer,
+      lost: "entered" in join ? null : (LOST.get(c.req.query("error") ?? "") ?? null),
+      join,
       phone: found.phone,
     });
     return render(c, `${event.name}（${found.name}）`, body, { schedule: true });

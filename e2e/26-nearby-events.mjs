@@ -170,6 +170,7 @@ await step("札を押すと、その回のページが開く。戻っても、�
     const path = `/f/near-ichikawa/events/${encodeURIComponent("near-ichikawa-満員の個サル")}`;
     await page.waitForURL(({ pathname }) => pathname === path);
     assert.equal(await page.locator("h1").innerText(), "満員の個サル");
+    assert.match(await textOf(page.locator("main")), /満員/);
     await page.goBack();
     await page.waitForURL(on(3));
     const [type, date] = await chosen(page);

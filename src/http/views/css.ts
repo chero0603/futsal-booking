@@ -1,6 +1,7 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
 // トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す
 import { AFTER_CSS } from "./after-css.ts";
+import { ENTRY_CSS } from "./entry-css.ts";
 import { LEDGER_CSS } from "./ledger-css.ts";
 import { LIST_CSS } from "./list-css.ts";
 import { RESERVATION_CSS } from "./reservation-css.ts";
@@ -179,6 +180,7 @@ ${LIST_CSS}
 ${SEARCH_CSS}
 ${SIGN_CSS}
 ${AFTER_CSS}
+${ENTRY_CSS}
 ${RESERVATION_CSS}
 @media print{
 .head{display:none}
