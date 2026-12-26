@@ -692,7 +692,10 @@ test("送信待ちの間に申し込みを取り消すか、イベントを中�
   assert.equal(await o.cancel(canceled), true);
   assert.equal(o.queued(), 2);
   assert.equal(
-    await o.events.cancel("t1", { id: o.eventId, version: 1 }, log(), { entered: NOTICE, waiting: null }),
+    await o.events.cancel("t1", { id: o.eventId, version: 1, decidedAt: null }, log(), {
+      entered: NOTICE,
+      waiting: null,
+    }),
     true,
   );
   await o.cron();

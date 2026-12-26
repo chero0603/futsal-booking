@@ -67,7 +67,7 @@ test("毎週のイベントは、12 回までまとめて作れる。1 回ずつ
     rows("auditLog", "action", "actorId", "targetId", "detail"),
     weekly(12).map(({ detail }, i) => ["event.create", "s1", ids[i], detail]),
   );
-  assert.equal(await events.cancel("t1", { id: String(ids[1]), version: 1 }, log(), NOTICE), true);
+  assert.equal(await events.cancel("t1", { id: String(ids[1]), version: 1, decidedAt: null }, log(), NOTICE), true);
   assert.equal(taken().length, 22, "ほかの回は残る");
 });
 
@@ -218,15 +218,22 @@ test("中止すると、コートが空き、イベントは、中止した時�
   const { bookings, events, taken, rows } = facilityDb();
   const id = (await events.add("t1", event({ courtIds: ["B", "C"] }), STAFF)) ?? assert.fail();
   await events.add("t1", event({ courtIds: ["A"] }), STAFF);
-  assert.equal(await events.cancel("t2", { id, version: 1 }, log("だめ"), NOTICE), false, "ほかの施設");
+  assert.equal(
+    await events.cancel("t2", { id, version: 1, decidedAt: null }, log("だめ"), NOTICE),
+    false,
+    "ほかの施設",
+  );
   assert.equal(taken().length, 3);
-  assert.equal(await events.cancel("t1", { id, version: 1 }, log("C"), NOTICE, NOW), true);
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: null }, log("C"), NOTICE, NOW), true);
   assert.deepEqual(taken(), ["A 10:00-12:00"], "ほかのイベントのコートは空かない");
   const canceled = (await events.find("t1", id)) ?? assert.fail();
   assert.deepEqual([canceled.canceledAt, canceled.courtIds, canceled.courts], [NOW, ["B", "C"], []]);
   assert.ok(await bookings.add("t1", booking({ courtId: "C" }), log(), noMail), "空いた時間に、予約が入る");
 
-  assert.equal(await events.cancel("t1", { id, version: 1 }, log("だめ"), NOTICE, timeOf(FRIDAY, 0)), false);
+  assert.equal(
+    await events.cancel("t1", { id, version: 1, decidedAt: null }, log("だめ"), NOTICE, timeOf(FRIDAY, 0)),
+    false,
+  );
   assert.deepEqual((await events.find("t1", id))?.canceledAt, NOW);
   assert.equal(await events.change("t1", canceled, canceled, log("だめ"), null), "stale", "中止した後は直せない");
   assert.equal(taken().length, 2, "後から入った予約は消えない");
@@ -255,7 +262,7 @@ test("ほかの人が先に直していたら、中止しない。申し込み�
   const kept = state();
   assert.equal(await events.cancel("t1", before, log(), NOTICE), false);
   assert.deepEqual(state(), kept);
-  assert.equal(await events.cancel("t1", { id, version: 2 }, log(), NOTICE), true);
+  assert.equal(await events.cancel("t1", { id, version: 2, decidedAt: NOW }, log(), NOTICE), true);
 });
 
 test("期間に少しでもかかるイベントを、時刻の順に読む。中止したものも入る。お客さんには、表に出すものだけを読む", async () => {
@@ -271,7 +278,7 @@ test("期間に少しでもかかるイベントを、時刻の順に読む。�
   await add("夜", h(23), h(24));
   await add("出さない", h(10), h(12), { showName: false });
   const canceled = await add("中止", h(12), h(14));
-  await events.cancel("t1", { id: canceled, version: 1 }, log(), NOTICE);
+  await events.cancel("t1", { id: canceled, version: 1, decidedAt: null }, log(), NOTICE);
   await events.add("t2", event({ name: "ほかの施設", courtIds: ["Z"] }), STAFF);
   const names = (list: { name: string }[]) => list.map(({ name }) => name);
   assert.deepEqual(names(await events.between("t1", ...DAY)), ["前の日から", "出さない", "中止", "夜"]);
@@ -460,7 +467,7 @@ test("中止したイベントと、ほかの施設のイベントには、申�
   const db = await setUp();
   assert.equal(await enter(db, db.id, TARO, { tenantId: "t2" }), null);
   assert.equal(await enter(db, "none"), null);
-  await db.events.cancel("t1", { id: db.id, version: 1 }, log(), NOTICE);
+  await db.events.cancel("t1", { id: db.id, version: 1, decidedAt: null }, log(), NOTICE);
   assert.equal(await enter(db, db.id), null);
   assert.deepEqual(db.rows("eventEntry"), []);
 });
@@ -560,11 +567,11 @@ test("中止すると、申し込んでいる全員にメールが届き、申�
   await cancel(db, a, { fee: 750 });
   await entries.visit("t1", entered(b), NO_SHOW, STAFF);
   await entries.visit("t1", entered(c), { ...NO_SHOW, status: "arrived" }, STAFF);
-  assert.equal(await events.cancel("t2", { id, version: 1 }, log(), NOTICE), false);
+  assert.equal(await events.cancel("t2", { id, version: 1, decidedAt: null }, log(), NOTICE), false);
   assert.deepEqual(rows("mailOutbox"), []);
   const logs = rows("auditLog").length;
 
-  assert.equal(await events.cancel("t1", { id, version: 1 }, log("C"), NOTICE, NOW), true);
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: null }, log("C"), NOTICE, NOW), true);
   assert.deepEqual(
     rows("mailOutbox", "to", "subject", "text", "attempts", "state", "nextAttemptAt"),
     people.slice(1).map(({ email }) => [email, "中止", "中止になりました", 0, "ready", NOW.toISOString()]),
@@ -577,7 +584,7 @@ test("中止すると、申し込んでいる全員にメールが届き、申�
     ["booked", null],
   ]);
   assert.equal(rows("auditLog").length, logs + 1, "記録は、中止の 1 件だけ");
-  assert.equal(await events.cancel("t1", { id, version: 1 }, log(), NOTICE), false);
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICE), false);
   assert.equal(rows("mailOutbox").length, 3, "2 回めは、送らない");
 });
 
@@ -858,7 +865,7 @@ test("空きのあるイベント・中止したイベント・ほかの施設�
   await enter(db, id, HANAKO, { counts: { general: 2 } });
   assert.equal(await wait(db, id), false, "残り 1 人");
   await enter(db, id, JIRO);
-  await events.cancel("t1", { id, version: 1 }, log(), NOTICE);
+  await events.cancel("t1", { id, version: 1, decidedAt: NOW }, log(), NOTICE);
   assert.equal(await wait(db, id), false, "中止");
   assert.deepEqual(rows("eventWait"), []);
   assert.deepEqual(
@@ -1021,9 +1028,9 @@ test("中止すると、待っている全員に、申し込んだ人とは別�
   await enter(db, other, HANAKO);
   await wait(db, other);
   await wait(db, id);
-  assert.equal(await events.cancel("t2", { id, version: 1 }, log(), NOTICE), false);
-  assert.equal(await events.cancel("t1", { id, version: 1 }, log(), NOTICE, NOW), true);
-  assert.equal(await events.cancel("t1", { id, version: 1 }, log(), NOTICE, NOW), false);
+  assert.equal(await events.cancel("t2", { id, version: 1, decidedAt: NOW }, log(), NOTICE), false);
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: NOW }, log(), NOTICE, NOW), true);
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: NOW }, log(), NOTICE, NOW), false);
   assert.deepEqual(
     new Set(rows("mailOutbox", "to", "text").map(String)),
     new Set([String([HANAKO.email, "中止になりました"]), String([TARO.email, "待つのも終わりです"])]),

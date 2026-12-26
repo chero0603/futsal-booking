@@ -220,7 +220,7 @@ test("申し込みも、本人が受け付けると、お客さんが受け付�
   db.db.exec(`UPDATE "eventEntry" SET "status" = 'arrived', "cancelFee" = NULL, "arrivedBy" = 'customer'`);
   await events.cancel(
     "t1",
-    { id: eventId, version: 1 },
+    { id: eventId, version: 1, decidedAt: null },
     log(),
     { entered: { subject: "", text: "" }, waiting: null },
     NOW,

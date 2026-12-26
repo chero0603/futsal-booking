@@ -74,7 +74,7 @@ test("イベントの中止の知らせは、ほかの予約のお知らせが�
   await entries.add("t1", { event: seen, customer, counts: { general: 1 }, price: 0, fees: [] }, log(), () => null);
   await events.cancel(
     "t1",
-    { id, version: 1 },
+    { id, version: 1, decidedAt: null },
     log(),
     { entered: { subject: "中止", text: "" }, waiting: null },
     o.later,
@@ -113,7 +113,7 @@ async function canceled() {
   o.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
   await o.events.cancel(
     "t1",
-    { id, version: 1 },
+    { id, version: 1, decidedAt: at(0) },
     log(),
     { entered: { subject: "中止", text: "" }, waiting: null },
     at(0),
