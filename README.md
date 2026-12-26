@@ -47,7 +47,7 @@
 
 ## main の検査が失敗したとき
 
-`main` の ci（検査の ci ジョブと、記録を照合する audit ジョブ）の失敗には、GitHub からのメールのほか、AI エージェントが `/issue-run` の最初で気づいて起票します（#226）。人がすることは、その Issue の Priority を見て Todo に動かし、`/issue-run <番号>` を打つことだけです（AI エージェントの直し方は `docs/upkeep.md` の「検査の復旧」）。`main` の ci が失敗している間は、AI エージェントは次の Issue に進まず、デプロイも止まります（`docs/production.md`）。
+`main` の ci（検査と単体テストの check・app-test ジョブと、記録を照合する audit ジョブ）の失敗には、GitHub からのメールのほか、AI エージェントが `/issue-run` の最初で気づいて起票します（#226）。人がすることは、その Issue の Priority を見て Todo に動かし、`/issue-run <番号>` を打つことだけです（AI エージェントの直し方は `docs/upkeep.md` の「検査の復旧」）。`main` の ci が失敗している間は、AI エージェントは次の Issue に進まず、デプロイも止まります（`docs/production.md`）。
 
 ## 文書
 
@@ -89,7 +89,7 @@
 | `scripts/` | このアプリの開発の道具（`npm run dev`・`dev:isolated`・e2e の起動・マイグレーションと市区町村の一覧の生成） |
 | `kit/`、`kit.config.json` | 開発の仕組み（審査の入力と合格の記録、Codex での審査、マージの関門の判定、Project の操作、文書と抑止の検査。Node.js と TypeScript 向けの設定の基本は `kit/node/`）と、このリポジトリに固有の値（Project、コマンド、依存のファイル、セキュリティの審査が要るパス、文書）。`kit/` は Node の標準のモジュールだけで動く |
 | `guide/`、`monitor/` | 公開案内の見本と設定（`docs/public-guide.md`）、ログイン画面の外形監視（`docs/login-monitor.md`） |
-| `test/` | 単体テスト（`node --test`） |
+| `test/` | 単体テスト（`node --test`）。`kit/`・フック・CI の定義を確かめるものは `test/kit/` |
 | `e2e/` | 通しの確認（`npm test`）の項目と、その準備・部品（読む順と、CI での分け方は `scripts/e2e-files.ts`） |
 | `.githooks/`、`.github/` | コミット前の確認と `main` への直接 push の拒否、CI・Dependabot・Issue と PR のテンプレート |
 | `wrangler.jsonc`、`dev.vars.example`、`compose.yaml` | Workers の設定、開発用の秘密の値の見本、メール受信箱（Mailpit） |

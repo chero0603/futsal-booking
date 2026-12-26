@@ -15,7 +15,7 @@ PR の `decisions` は通常の ci と並行し、計測は最長2分です。�
 | 認証経路・Cookie | `auth.test.ts`・`login.test.ts`・`http.test.ts`・`cookies.test.ts` で拒否、再認証、端末間の状態を確認 |
 | D1・登録完了 | `db.test.ts`・`signup-race.test.ts` で保存結果、競合、重複登録の拒否を確認 |
 | 外部送信・画面 | `smtp.test.ts`・`ses.test.ts`、入力欄のサーバーと画面の比較、e2e で確認 |
-| Git・CI 操作 | `agent-merge.test.ts`・`deploy-check.test.ts` で検査の欠落や失敗時の停止を確認 |
+| Git・CI 操作 | `test/kit/` の `agent-merge.test.ts`・`deploy-check.test.ts` で検査の欠落や失敗時の停止を確認 |
 
 これらの境界の変異を検出できるかは、この計測からは分かりません。
 
@@ -23,7 +23,7 @@ PR の `decisions` は通常の ci と並行し、計測は最長2分です。�
 
 `main` の検査の失敗の直し方（見つけるのは `/issue-run` の手順 1）:
 
-- ci ジョブ: ログで原因を確かめ、直す PR をマージする。一時的な失敗（ネットワーク、外部の障害）なら `gh run rerun <run の番号> --failed` で流し直す
+- check・app-test ジョブ（ci はその 2 つのまとめ）: ログで原因を確かめ、直す PR をマージする。一時的な失敗（ネットワーク、外部の障害）なら `gh run rerun <run の番号> --failed` で流し直す
 - audit ジョブ: 出力の理由で、どのマージのどの記録が欠けたかを確かめる。その PR の差分を `/pr-merge` の審査で見直し、結果を Issue に残す（直す変更は PR にする）。照合の誤りなら kit を直す PR にする。audit は push ごとの新しいコミットだけを照合するので、次のマージで `main` の ci は成功に戻る
 
 ## 振り返り

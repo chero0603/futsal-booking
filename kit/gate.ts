@@ -139,7 +139,12 @@ export const succeeded = <T extends Result>(item: T | undefined): item is T =>
   item?.status === "completed" && item.conclusion === "success";
 
 /** 合格に要るジョブと工程。main では、PR で済ませた e2e と変異の計測の代わりに、マージの記録を照合する */
-const CHECKS = { ci: ["Install dependencies", "Check code and tests", "Check secrets"] };
+const CHECKS = {
+  check: ["Install dependencies", "Check code and kit tests", "Check secrets"],
+  "app-test": ["Install dependencies", "Run app tests"],
+  // 上の 2 つのまとめ（ruleset が見る）
+  ci: ["All checks passed"],
+};
 const REQUIRED: Record<"pull_request" | "push", Record<string, string[]>> = {
   pull_request: { ...CHECKS, decisions: ["Measure decisions"], e2e: ["All e2e shards passed"] },
   push: { ...CHECKS, audit: ["Verify merge evidence"] },
