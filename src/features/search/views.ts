@@ -178,6 +178,8 @@ function areaList<A extends Area>(kind: string, areas: A[], item: (area: A) => H
 }
 
 type PlaceView = {
+  /** 当日の受付の知らせ。無ければ null */
+  arrival: Arrival | null;
   error: string | undefined;
   /** いまの場所と、何から決めたか。分からなければ null */
   now: { name: string; reason: string } | null;
@@ -222,7 +224,7 @@ ${areaList("市区町村", prefecture.cities, (area) => areaButton({ ...area, no
         pickItem({ href: area.href, label: area.name, note: countText(area) }),
       )}</section>`;
 
-export const placeBody = (v: PlaceView): Html => html`${v.now ? backLink(v.back) : ""}
+export const placeBody = (v: PlaceView): Html => html`${arrivalNotice(v.arrival)}${v.now ? backLink(v.back) : ""}
 <h1>場所を選ぶ</h1>
 ${alert(v.error)}
 ${v.now ? html`<p>いまの場所は、${v.now.name}です。${v.now.reason}</p>` : ""}
