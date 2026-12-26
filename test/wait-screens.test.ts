@@ -288,21 +288,25 @@ test("空きを残して締め切った後で、施設が締め切りを延ば�
   assert.deepEqual(await mailsOf(app, () => extend("0")), []);
 });
 
-test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで（だれも待っていなかった分も数える）。ほかの人とほかのイベントの分は、別に数える", async (t) => {
+test("同じ人が、同じイベントで申し込みと取り消しをくり返しても、知らせるのは 1 日 3 回まで。ほかの人とほかのイベントの分は、別に数える", async (t) => {
   const { app, held, id, staff, tab } = await full(t);
   await cancelEntry(staff, id, held);
   const again = async (who: Tab) => {
     const entered = await enter(who, entryOf(id, { general: 2 }));
     return openedMails(app, () => cancelOwn(who, entered));
   };
-  assert.equal(await again(tab), 0, "だれも待っていない");
+  assert.deepEqual(
+    [await again(tab), await again(tab), await again(tab)],
+    [0, 0, 0],
+    "だれも待っていないなら、数えない",
+  );
   const first = await enter(tab, entryOf(id, { general: 2 }));
   const hanako = await joined(app, id, HANAKO, { general: 1 });
   await press(staff, `${EVENTS}/${id}/entries/${first.split("/").at(-1)}/cancel`, "0円で取り消す");
   assert.deepEqual(
-    [await again(tab), await again(tab), await again(tab), await again(tab)],
-    [1, 1, 0, 0],
-    "だれも待っていなかった分は数え、スタッフが取り消した分は数えない",
+    [await again(tab), await again(tab), await again(tab), await again(tab), await again(tab)],
+    [1, 1, 1, 0, 0],
+    "スタッフが取り消した分は、数えない",
   );
   const ada = await identify(app, ADA.email);
   assert.deepEqual([await again(ada), await again(ada), await again(ada), await again(ada)], [1, 1, 1, 0]);

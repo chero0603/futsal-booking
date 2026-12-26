@@ -95,6 +95,9 @@ const insertEntry = (
       now.toISOString(),
     );
 
+/** イベントに、待っている人がいるか */
+const HAS_WAITS = `EXISTS (SELECT 1 FROM "eventWait" WHERE "tenantId" = ? AND "eventId" = ?)`;
+
 export const entryStore = (db: D1Database) => ({
   /**
    * 本人が申し込んで、その ID を返す。お客さんの行、操作の記録、メールまでを、1 つのトランザクションで行う。入れられなければ
@@ -147,8 +150,8 @@ export const entryStore = (db: D1Database) => ({
 
   /**
    * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
-   * 知らせる文（もう申し込めないイベントなら null）。checks を付けると、取り消せたときだけ 1 回と数え、どれかの制限にかかれば
-   * 知らせない
+   * 知らせる文（もう申し込めないイベントなら null）。checks を付けると、取り消せて、待っている人がいるときだけ
+   * 1 回と数え、どれかの制限にかかれば知らせない
    */
   cancel: async (
     tenantId: string,
@@ -164,7 +167,7 @@ export const entryStore = (db: D1Database) => ({
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened?.checks ? [takeIfChanged(db, opened.checks, now)] : []),
+        ...(opened?.checks ? [takeIfChanged(db, opened.checks, now, HAS_WAITS, [tenantId, before.eventId])] : []),
         ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
       ]),
     ),

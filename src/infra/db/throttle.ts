@@ -42,20 +42,32 @@ ON CONFLICT ("key") DO UPDATE SET
 RETURNING "key"`;
 }
 
-const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: number, when = "true") =>
+const takeStatement = (
+  db: D1Database,
+  checks: readonly ThrottleCheck[],
+  now: number,
+  when = "true",
+  values: string[] = [],
+) =>
   db
     .prepare(takeSql(checks.length, when))
     .bind(
       now,
       ...checks.flatMap((c) => [c.key, c.limit.windowSec * 1000, c.limit.max, JSON.stringify(gapsMs(c.limit))]),
+      ...values,
     );
 
 /**
- * 直前の文が行を変えたときだけ、どれも制限内なら 1 回分を足す文（takeSql）。操作と同じトランザクション（batch）の、操作の後に置く。
- * 制限にかかれば何も変えないので、すぐ後の「IfChanged」の文も動かない
+ * 直前の文が行を変え、when（? には values を渡す）も満たすときだけ、どれも制限内なら 1 回分を足す文（takeSql）。操作と同じ
+ * トランザクション（batch）の、操作の後に置く。足さなければ何も変えないので、すぐ後の「IfChanged」の文も動かない
  */
-export const takeIfChanged = (db: D1Database, checks: readonly ThrottleCheck[], now: Date) =>
-  takeStatement(db, checks, now.getTime(), "changes() > 0");
+export const takeIfChanged = (
+  db: D1Database,
+  checks: readonly ThrottleCheck[],
+  now: Date,
+  when: string,
+  values: string[],
+) => takeStatement(db, checks, now.getTime(), `changes() > 0 AND ${when}`, values);
 
 export function throttleStore(db: D1Database) {
   return {

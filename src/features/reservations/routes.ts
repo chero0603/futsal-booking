@@ -166,8 +166,8 @@ async function openedOf(c: C, booking: Own, { email }: Visitor, now: Date) {
   if (!event) return null;
   const notice = openedNotice(c, { name, phone, slug }, event, now);
   if (!notice) return null;
-  // まだだれも待っていなくても数える（書き込むまでの間に待ち始めた人にも、届くため）。同じ人の分を足せるように、お客さんの行と
-  // アドレスの両方で数える（会員がアドレスを変えると行だけが、退会して戻るとアドレスだけが、前と同じになる）
+  // 同じ人の分を足せるように、お客さんの行とアドレスの両方で数える（会員がアドレスを変えると行だけが、退会して戻るとアドレスだけが、
+  // 前と同じになる）
   const keys = [booking.customerId, ...(email ? [await sha256(email)] : [])];
   return { ...notice, checks: keys.map((key) => ({ key: `opened:${event.id}:${key}`, limit: OPENED_LIMIT })) };
 }
