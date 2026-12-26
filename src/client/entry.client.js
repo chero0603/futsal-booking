@@ -18,23 +18,25 @@
     if (isWaiting) event.preventDefault();
   });
 
-  /** link の人数の画面を取って、出す。申し込めなくなったときなど、別の画面が返ったら、それを開く */
+  /** link の人数の画面を取って、出す。申し込めなくなったときなど、別の画面が返ったら、そのアドレスを返す */
   async function change(link) {
     const response = await fetch(link.href, { signal: AbortSignal.timeout(PATIENCE) });
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     const next = page.getElementById("entry");
-    if (!next) {
-      location.assign(response.url);
-      return;
-    }
+    if (!next) return response.url;
     for (const part of parts) part.replaceChildren(...page.getElementById(part.id).childNodes);
     form.action = next.action;
     history.replaceState(history.state, "", link.href);
+    return null;
   }
 
-  /** 押せるように戻して、押したものにフォーカスを戻す。もう押せなければ、となりの、押せるものにする */
+  /**
+   * 押せるように戻して、押したものにフォーカスを戻す。もう押せなければ、となりの、押せるものにする。待つ間に、ほかの欄に移っていれば、
+   * 打っている途中なので動かさない
+   */
   function settle({ id }) {
     wait(false);
+    if (document.activeElement !== document.body) return;
     const at = id ? document.getElementById(id) : document.querySelector("#facts [aria-current]");
     (at?.matches("a") ? at : at?.parentElement.querySelector("a"))?.focus({ preventScroll: true });
   }
@@ -45,12 +47,16 @@
     if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     wait(true);
-    change(link).then(
-      () => settle(link),
-      () => {
-        settle(link);
-        location.assign(link.href);
-      },
-    );
+    change(link)
+      .catch(() => link.href)
+      .then((url) => {
+        // 画面を開き直すまでは、押せないままにする（前の人数のまま申し込まないように）
+        if (url) location.assign(url);
+        else settle(link);
+      });
+  });
+  // 開き直した後に「戻る」で、この画面がそのまま出たら、押せるように戻す
+  addEventListener("pageshow", ({ persisted }) => {
+    if (persisted) wait(false);
   });
 }

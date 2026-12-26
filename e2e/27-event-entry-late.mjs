@@ -74,13 +74,36 @@ await step(
   },
 );
 
-await step("返事が取れなければ、押した人数の画面を開き直す", async () => {
+await step("返事を待つ間に、ほかの欄に移って打っていれば、返事が届いても、そのまま打てる", async () => {
   await page.goto(B + entryOf(PICKUP, "n-general=1"));
-  await page.evaluate(() => {
+  const reply = await hold(page, `${pageOf(PICKUP)}/entry`);
+  await change("一般を2人にする");
+  await page.click("#phone");
+  await page.fill("#phone", "");
+  await page.keyboard.type("0906666");
+  reply();
+  await becomes(bar, sum("3,000円"));
+  await page.keyboard.type("0201");
+  assert.equal(await page.inputValue("#phone"), "09066660201");
+});
+
+await step("返事が取れなければ、押した人数の画面を開き直す。それまで、前の人数のまま申し込めない", async () => {
+  await page.goto(B + entryOf(PICKUP, "n-general=1"));
+  // 開き直す返事も遅いとき。画面が変わる途中は、外から読めないので、画面の中で確かめる
+  const reply = await hold(page, `${pageOf(PICKUP)}/entry`);
+  const held = await page.evaluate(async () => {
     window.isSamePage = true;
     window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
+    const send = document.getElementById("send");
+    document.getElementById("more-student").click();
+    await new Promise((done) => setTimeout(done, 300));
+    const isHeld = send.inert;
+    // 開き直した後に「戻る」で、この画面がそのまま出たとき
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    return [isHeld, send.inert];
   });
-  await change("学生を1人にする");
+  assert.deepEqual(held, [true, false]);
+  reply();
   await page.waitForURL(B + entryOf(PICKUP, "n-general=1&n-student=1"));
   assert.equal(await textOf(bar), sum("2,500円"));
   assert.equal(await page.evaluate(() => window.isSamePage), undefined);
