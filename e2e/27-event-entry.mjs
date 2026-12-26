@@ -329,6 +329,33 @@ await step(
   },
 );
 
+await step("最少の開催人数に届くと「開催決定」と出て、取り消しで減っても、そのまま出る", async () => {
+  const CALL = addEvent("tsudoi", "call", at(17, 18), {
+    title: "夕方の個サル",
+    minimum: 2,
+    courts: ["A"],
+    prices: PRICES,
+  });
+  const status = async () => {
+    await phone.goto(B + pageOf(CALL));
+    return textOf(phone.locator(".big"));
+  };
+  assert.equal(await status(), "あと 2 人で開催");
+  await phone.goto(B + entryOf(CALL, "n-general=2"));
+  await press(phone, "申し込みを確定する");
+  await heading(phone, "予約できました");
+  assert.equal(await status(), "開催決定・残り 13 人");
+  const [entry] = entriesOf(CALL);
+  await phone.goto(`${B}/reservations`);
+  await phone
+    .locator(".rows > li", { hasText: codeText(entry) })
+    .getByRole("link", { name: "取り消す" })
+    .tap();
+  await press(phone, "取り消しを確定する");
+  await phone.waitForURL(`${B}/reservations?done=canceled`);
+  assert.equal(await status(), "開催決定・残り 15 人");
+});
+
 await step("締め切りの後と、中止したイベントには、表からも一覧からも申し込めない", async () => {
   const LATE = addEvent("tsudoi", "late", at(12, 13), {
     title: "締め切った回",

@@ -136,7 +136,7 @@ ${lineField({
   ...valueOf(v, "minimum"),
   ...COUNT,
   label: "最少の開催人数",
-  hint: "足りない回は、開始の 3 日前から「今日」の画面で知らせます。中止するかは、スタッフが決めます。空なら、知らせません。",
+  hint: "この人数に届くと「開催決定」と出し、後で減っても変えません。足りない回は、開始の 3 日前から「今日」の画面で知らせます（中止するかは、スタッフが決めます）。空なら、はじめから「開催決定」と出します。",
 })}
 ${choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り", choices: v.deadlines })}
 ${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(v.values["showName"]) })}

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { eventCanceledMail } from "../../domain/booking-mail.ts";
 import { priceLines } from "../../domain/court-rate.ts";
 import { contentChange, countError, EVENT_TYPES, type EventContent } from "../../domain/event.ts";
-import { canChange, canMove, countText, isAccepting, statusText } from "../../domain/event-status.ts";
+import { canChange, canMove, countText, isAccepting, isDecided, statusText } from "../../domain/event-status.ts";
 import { signsOf } from "../../domain/event-signs.ts";
 import { timeOf } from "../../domain/jst.ts";
 import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
@@ -199,6 +199,7 @@ function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null
     lines: [
       periodText(event),
       placeOf(event),
+      ...(isDecided(event) ? ["開催決定と出している回です。"] : []),
       `中止すると、申し込んだ全員${waitingText(event, new Date()) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,
       "コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
     ],

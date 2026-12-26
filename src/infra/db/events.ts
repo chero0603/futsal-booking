@@ -45,6 +45,7 @@ const eventRow = z.object({
   prices: json.pipe(prices),
   closeHours: z.number(),
   showName: flag,
+  decidedAt: nullableDate,
   canceledAt: nullableDate,
   version: z.number(),
   /** 申し込みのある人数（大会は、チームの数） */

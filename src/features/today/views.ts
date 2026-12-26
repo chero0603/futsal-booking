@@ -41,7 +41,7 @@ ${v.back ? html`<a href="${v.back}">今日に戻る</a>` : ""}
 ${v.rows.length ? html`<ol class="entries visits">${v.rows}</ol>` : html`<p>予約はありません。</p>`}
 </div>`;
 
-/** イベントの行。count は申し込みの数、status は、いまの状態（例: 残り 10 人）、roster は、名簿（見せない役割なら null） */
+/** イベントの行。count は申し込みの数、status は、いまの状態（例: 開催決定・残り 10 人）、roster は、名簿（見せない役割なら null） */
 export const eventRow = (b: Head & { count: string; status: string; roster: string | null }): Html => html`<li>
 <strong>${b.hours}</strong>
 <span>${b.court}</span>
