@@ -105,6 +105,12 @@ const nameOf = (word) => word.split("/").at(-1);
 const isRead = (word) =>
   isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
 
+/** 次の語が、テストの名前に当てる文になるオプション（node --test） */
+const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
+/** 値をつないだオプションの読み分けを、何回までするか（並べると、掛け算で増える） */
+const MAX_READINGS = 100;
+let readings = 0;
+
 function check(words, files) {
   files.forEach(checkPath);
   // 環境変数、制御語、実行を委ねるコマンドの後から判定する。
@@ -124,13 +130,27 @@ function check(words, files) {
       break;
     words.shift();
     // オプションとその値（nice の -n 10 など）も、間のコマンド（setsid など）も読み分けず、引数の意味も見るコマンドまで進める（検索の
-    // 語をコマンドとみなさないよう、grep でも止まる）。飛ばす所は、どの語から始めても、拒否の規則に当たらないことを確かめる
+    // 語をコマンドとみなさないよう、grep でも止まる）。飛ばす所は、テストの名前に当てる文のほかは、どの語から始めても、拒否の規則に
+    // 当たらないことを確かめる
     const next = words.findIndex(isRead);
     const skipped = words.slice(0, next < 0 ? words.length : next);
-    if (skipped.some((word, i) => isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
+    const node = skipped.findIndex((word) => nameOf(word) === "node");
+    const isTestName = (i) => node >= 0 && node < i - 1 && TEST_NAME.test(skipped[i - 1]);
+    if (skipped.some((word, i) => !isTestName(i) && isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
       block("拒否設定に該当するコマンドです。");
     if (next < 0) break;
     words.splice(0, next).forEach(checkPath);
+    // 値をつないだオプション（--chdir=/srv/git など）が、コマンドに見えた。その先にあるコマンドも見る
+    if (words[0].startsWith("-")) {
+      if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
+      const [option, ...rest] = words;
+      return [
+        [nameOf(option), ...rest],
+        ["env", ...rest],
+      ]
+        .map((one) => check(one, []))
+        .some(Boolean);
+    }
   }
   if (!words.length) return;
   const cmd = words[0];
@@ -143,11 +163,13 @@ function check(words, files) {
     }
   }
   if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
-  // find の -exec の先。本文を読むシェルなら、find に渡した本文も見る
+  // find の -exec の先（; まで。-ok のほかは、{} の次の + でも終わる）。本文を読むシェルなら、find に渡した本文も見る
   const inFind = cmd === "find" ? words.flatMap((w, i) => (/^-(?:exec|ok)(?:dir)?$/.test(w) ? [i + 1] : [])) : [];
-  const shellInFind = inFind
-    .map((i) => check(words.slice(i, words.indexOf(";", i) + 1 || undefined), []))
-    .some(Boolean);
+  const endOf = (from) => {
+    const canPlus = words[from - 1].startsWith("-exec");
+    return words.findIndex((w, i) => i >= from && (w === ";" || (canPlus && w === "+" && words[i - 1] === "{}")));
+  };
+  const shellInFind = inFind.map((i) => check(words.slice(i, endOf(i) + 1 || undefined), [])).some(Boolean);
   if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。
