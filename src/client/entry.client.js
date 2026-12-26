@@ -47,13 +47,11 @@
     if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     wait(true);
-    change(link)
-      .catch(() => link.href)
-      .then((url) => {
-        // 画面を開き直すまでは、押せないままにする（前の人数のまま申し込まないように）
-        if (url) location.assign(url);
-        else settle(link);
-      });
+    // 画面を開き直すまでは、押せないままにする（前の人数のまま申し込まないように）
+    change(link).then(
+      (url) => (url ? location.assign(url) : settle(link)),
+      () => location.assign(link.href),
+    );
   });
   // 開き直した後に「戻る」で、この画面がそのまま出たら、押せるように戻す
   addEventListener("pageshow", ({ persisted }) => {
