@@ -5,22 +5,25 @@ import { cookieOptions } from "../domain/session.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C } from "./context.ts";
 
-/** 選んだ地域。入れるのは、都道府県か市区町村の番号だけ */
+/** 選んだ地域と施設。新しい順に、いまの場所と、その前の場所の 2 つまで。中身は src/features/search/where.ts の Spot の value */
 const AREA = "area";
 const YEAR = 365 * 24 * 60 * 60;
 /** 現在地（約 1km の粗さ）。暗号化して、この端末に 30 分だけ置く。サーバーには残さない */
 const HERE = "here";
 const HALF_HOUR = 30 * 60;
 
-/** 選んだもの。無ければ空。中身を使えるかは、読む側で確かめる */
+const KEPT = 2;
+
+/** 選んだもの。中身を使えるかは、読む側で確かめる */
 export const chosenPlace = async (c: C) => ({
-  area: getCookie(c, AREA) ?? "",
+  areas: (getCookie(c, AREA) ?? "").split("."),
   here: (await c.var.cookies.get(c, HERE)) ?? "",
 });
 
-/** 地域を選ぶ。先に選んだ現在地は、忘れる */
-export function chooseArea(c: C, code: string) {
-  setCookie(c, AREA, code, cookieOptions(c.env.config, YEAR));
+/** 地域か施設を選ぶ。before は、前に選んだもの（新しい順）。先に選んだ現在地は、忘れる */
+export function chooseArea(c: C, area: string, before: string[]) {
+  const kept = [area, ...before.filter((v) => v !== area)].slice(0, KEPT);
+  setCookie(c, AREA, kept.join("."), cookieOptions(c.env.config, YEAR));
   clearCookie(c, HERE);
 }
 

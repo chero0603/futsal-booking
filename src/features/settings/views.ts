@@ -63,8 +63,8 @@ ${lineField({
 })}
 ${locateButton({
   field: "point",
-  label: "いまいる場所を使う",
-  hint: "施設にいるときに押します。入れた位置は、「保存する」を押すと登録されます。",
+  button: html`<button type="button" class="btn btn-line">いまいる場所を使う</button>
+<p class="hint">施設にいるときに押します。入れた位置は、「保存する」を押すと登録されます。</p>`,
   otherwise: "地図で写した緯度と経度を、貼り付けてください。",
 })}
 ${lineField({
