@@ -1,10 +1,21 @@
-// e2e の項目: 施設をさがす（はじめの画面、地域の画面と近い順、文字でさがす、最後に見た地域、現在地、日にちと空いている時刻）。
+// e2e の項目: 場所を選ぶ画面（都道府県・市区町村、名前、最後に選んだ場所、現在地）と、コートを借りる画面（日にち → 施設ごとの空き → 表）。
 // scripts/e2e.mjs が順に読む。接続元は東京都（harness.mjs）。市区町村の欄は 20-facility.mjs
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { addFacility, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
+import {
+  addFacility,
+  fits,
+  fullDate,
+  openAs,
+  openCourts,
+  PHONE,
+  press,
+  pressPlace,
+  textOf,
+  WIDE,
+} from "./facility.mjs";
 import { B, db, log, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
@@ -46,134 +57,135 @@ const kept = () =>
     q("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => q(`SELECT * FROM "${name}"`)),
   );
 const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
-/** 地域のリンク（「東京都 3件」の形）。施設のある所だけ */
-const areas = () => textsOf(page.locator('ul.picks a[href^="/area/"]:not([href$="#when"]):visible'));
-const cards = () => page.locator("ul.cards strong").allInnerTexts();
-const crumb = () => textOf(page.getByRole("navigation", { name: "いまの場所" }));
+const cardsOf = (guest) => guest.locator("ul.cards strong").allInnerTexts();
+/** 画面の上の、いまの場所 */
+const placeOf = (guest) => guest.locator(".place b").innerText();
+/** 場所を選ぶ画面で押せる地域（「東京都 施設 3件」の形）。たたんであるものは除く */
+const areas = (guest = page) => textsOf(guest.locator("ul.picks a:visible, ul.picks button:visible"));
+const DAY_1 = dateOf(new Date());
+/** いまの場所の施設（コートを借りる画面の、今日の一覧） */
+async function nearby(guest = page) {
+  await guest.goto(`${B}/court?date=${DAY_1}`);
+  return [await placeOf(guest), ...(await cardsOf(guest))];
+}
+/** 都道府県と、その中の地域を押して、場所を選ぶ */
+async function choose(guest, prefecture, name) {
+  await guest.goto(`${B}/place`);
+  await guest.getByRole("link", { name: prefecture }).click();
+  await pressPlace(guest, name);
+  await guest.waitForURL(`${B}/`);
+}
 const find = async (text) => {
-  await page.goto(B);
+  await page.goto(`${B}/place`);
   await page.getByLabel("市区町村・駅・施設の名前").fill(text);
   await press(page, "さがす");
-  // 見つけたものの画面か、地域の画面へ移る
-  await page.waitForURL((url) => url.pathname !== "/");
+  await page.waitForURL((url) => url.searchParams.has("q"));
 };
 
 await step(
-  "トップの画面に、文字の欄、接続元から推定した都道府県の施設、都道府県の一覧（施設の数つき）が並ぶ。推定は、どこにも残さない",
+  "はじめての人にも、接続元から推定した都道府県の施設が出る。場所を選ぶ画面に、何から決めたかと、都道府県の一覧（施設の数つき）が出る。推定は、どこにも残さない",
   async () => {
     const client = new Client(UA.windows);
     const [before, logged] = [kept(), log.length];
-    const res = await client.get("/");
-    assert.deepEqual([res.status, res.headers.getSetCookie(), client.cookies.size], [200, [], 0]);
+    for (const path of ["/", "/court", "/place"]) {
+      const res = await client.get(path);
+      assert.deepEqual([res.status, res.headers.getSetCookie(), client.cookies.size], [200, [], 0], path);
+    }
     assert.equal(kept(), before);
     assert.doesNotMatch(log.slice(logged), /東京|regionCode|"13"/);
-    await page.goto(B);
-    assert.ok(await page.getByLabel("市区町村・駅・施設の名前").isVisible());
-    const first = page.locator("section", { has: page.getByRole("heading", { name: "東京都の施設" }) });
-    assert.match(await textOf(first), /いまの接続元から推定した都道府県です。 ?地域を変える/);
-    assert.deepEqual(await first.locator("strong").allInnerTexts(), [
-      "おほりばたコート",
-      "りんかいコート",
-      "けやきコート",
-    ]);
-    assert.deepEqual(await areas(), ["千葉県 1件", "東京都 3件", "神奈川県 1件", "広島県 1件"]);
+    assert.deepEqual(await nearby(), ["東京都", "おほりばたコート", "りんかいコート", "けやきコート"]);
+    await page.locator(".place a").click();
+    await page.waitForURL((url) => url.pathname === "/place");
+    assert.equal(await page.locator("h1").innerText(), "場所を選ぶ");
+    const main = await textOf(page.locator("main"));
+    assert.match(main, /いまの場所は、東京都です。いまの接続元から推定した都道府県です。/);
+    assert.match(main, /株式会社 Geolonia が作ったデータ（CC BY 4.0）を加工/);
+    assert.deepEqual(await areas(), ["千葉県 施設 1件", "東京都 施設 3件", "神奈川県 施設 1件", "広島県 施設 1件"]);
     await page.getByText("まだ施設の無い都道府県").click();
     assert.equal((await areas()).length, 47);
-    assert.match(await textOf(page.locator("main")), /株式会社 Geolonia が作ったデータ（CC BY 4.0）を加工/);
-    await first.getByRole("link", { name: "地域を変える" }).click();
-    assert.ok(await page.getByRole("heading", { name: "都道府県からさがす" }).isVisible());
+    await fits(page);
   },
 );
 
-await step("都道府県の画面に、市区町村の一覧（施設の数つき）と施設が、市区町村の番号の順に出る", async () => {
-  await page.goto(B);
-  await page.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
-  await page.waitForURL(`${B}/area/13`);
-  assert.equal(await crumb(), "全国 › 東京都");
-  assert.equal(await page.locator("h1").innerText(), "東京都の施設 3件");
-  assert.deepEqual(await areas(), ["千代田区 1件", "江東区 1件", "府中市 1件"]);
-  assert.deepEqual(await cards(), ["おほりばたコート", "りんかいコート", "けやきコート"]);
-});
+await step(
+  "都道府県を押すと、市区町村が並ぶ。市区町村を押すと決まり、県の境目もまたいで、近い順に施設が出る",
+  async () => {
+    await page.goto(`${B}/place`);
+    await page.getByRole("link", { name: "東京都" }).click();
+    await page.waitForURL(`${B}/place?pref=13`);
+    assert.deepEqual(await areas(), ["千代田区 施設 1件", "江東区 施設 1件", "府中市 施設 1件"]);
+    await fits(page);
+    await pressPlace(page, "江東区");
+    await page.waitForURL(`${B}/`);
+    assert.equal(await placeOf(page), "江東区の近く");
+    assert.deepEqual(await nearby(), [
+      "江東区の近く",
+      "りんかいコート",
+      "おほりばたコート",
+      "えどがわベースコート",
+      "けやきコート",
+      "みなとみらいコート",
+    ]);
+    assert.match(await textOf(page.locator("ul.cards > li").first()), /^りんかいコート 潮見台駅の東口から歩いて6分 /);
+    await choose(page, "東京都", "東京都のぜんぶ");
+    assert.deepEqual(await nearby(), ["東京都", "おほりばたコート", "りんかいコート", "けやきコート"]);
+  },
+);
 
-await step("市区町村の画面に、その施設と、50km までの施設が、県の境目もまたいで近い順に出る", async () => {
-  await page.getByRole("link", { name: "江東区" }).first().click();
-  await page.waitForURL(`${B}/area/13108`);
-  assert.equal(await crumb(), "全国 › 東京都 › 江東区");
-  assert.equal(await page.locator("h1").innerText(), "江東区の施設 1件");
-  assert.deepEqual(await cards(), [
-    "りんかいコート",
-    "おほりばたコート",
-    "えどがわベースコート",
-    "けやきコート",
-    "みなとみらいコート",
-  ]);
-  assert.match(await textOf(page.locator("ul.cards a").first()), /東京都江東区 潮見台駅の東口から歩いて6分/);
-  // 近くに 1 件も無い所では、いちばん近い 1 件を、距離つきで出す
-  await find("いしがきし");
-  await page.waitForURL(`${B}/area/47207`);
-  assert.equal(await crumb(), "全国 › 沖縄県 › 石垣市");
-  assert.equal(await page.locator("h1").innerText(), "石垣市の施設 0件");
-  assert.ok(await page.getByRole("heading", { name: "いちばん近い施設" }).isVisible());
-  assert.match(await textOf(page.locator("ul.cards")), /^びんごコート 約 1434km 広島県府中市 /);
-});
-
-await step("名前か読みを入れると、その地域へ移る。同じ名前が 2 つ以上あれば、都道府県つきの候補から選ぶ", async () => {
-  for (const [text, path] of [
-    ["東京都", "/area/13"],
-    ["とうきょう", "/area/13"],
-    ["江東区", "/area/13108"],
-    ["こうとう", "/area/13108"],
-  ]) {
+await step("市区町村・駅・施設の名前で、都道府県つきの候補が出る。押すと、その場所に決まる", async () => {
+  for (const text of ["江東区", "こうとう"]) {
     await find(text);
-    await page.waitForURL(B + path);
+    assert.deepEqual(await areas(), [
+      "東京都江東区 施設 1件",
+      "千葉県 施設 1件",
+      "東京都 施設 3件",
+      "神奈川県 施設 1件",
+      "広島県 施設 1件",
+    ]);
   }
   await find("府中市");
-  await page.waitForURL((url) => url.pathname === "/search");
-  assert.deepEqual(await areas(), ["東京都府中市 1件", "広島県府中市 1件"]);
-  await page.getByRole("link", { name: "広島県府中市" }).click();
-  await page.waitForURL(`${B}/area/34208`);
-});
-
-await step("駅と施設の名前で見つかる。見つからなければ、次にすることと、都道府県の一覧が出る", async () => {
+  assert.deepEqual((await areas()).slice(0, 2), ["東京都府中市 施設 1件", "広島県府中市 施設 1件"]);
+  await pressPlace(page, "広島県府中市");
+  await page.waitForURL(`${B}/`);
+  assert.deepEqual(await nearby(), ["府中市の近く", "びんごコート"]);
   await find("潮見台駅");
-  assert.deepEqual(await cards(), ["りんかいコート"]);
-  await find("みなとみらい");
-  assert.deepEqual(await cards(), ["みなとみらいコート"]);
+  assert.equal((await areas())[0], "りんかいコート 潮見台駅の東口から歩いて6分");
+  await fits(page);
+  await pressPlace(page, "りんかいコート");
+  await page.waitForURL(`${B}/`);
+  assert.equal((await nearby())[0], "江東区の近く");
+  // 近くに 1 件も無い所では、いちばん近い 1 件を、距離つきで出す
+  await find("いしがきし");
+  await pressPlace(page, "沖縄県石垣市");
+  await page.waitForURL(`${B}/`);
+  assert.deepEqual(await nearby(), ["石垣市の近く", "びんごコート"]);
+  assert.match(await textOf(page.locator("ul.cards")), /^びんごコート 広島県府中市・約 1434km /);
   await find("無い駅");
-  assert.match(await textOf(page.locator("main")), /見つかりませんでした。市区町村か駅の名前でさがすか、都道府県から/);
+  assert.match(
+    await textOf(page.locator("main")),
+    /「無い駅」は、見つかりませんでした。市区町村か駅の名前で、もう一度/,
+  );
   assert.equal(await page.getByLabel("市区町村・駅・施設の名前").inputValue(), "無い駅");
   assert.equal((await areas()).length, 4);
 });
 
-await step("次に来たときは、最後に見た地域が先に出る。端末に置くのは、地域の番号だけ", async () => {
-  await page.goto(`${B}/area/13108`);
+await step("次に来たときも、最後に選んだ場所から始まる。端末に置くのは、地域の番号だけ", async () => {
+  await choose(page, "東京都", "江東区");
   await page.goto(B);
-  const first = page.locator("section", { has: page.getByRole("heading", { name: "江東区の近く" }) });
-  assert.match(await textOf(first), /前に見た地域です。 ?地域を変える/);
-  assert.deepEqual(await first.locator("strong").allInnerTexts(), [
-    "りんかいコート",
-    "おほりばたコート",
-    "えどがわベースコート",
-  ]);
+  assert.equal(await placeOf(page), "江東区の近く");
+  await page.locator(".place a").click();
+  assert.match(await textOf(page.locator("main")), /いまの場所は、江東区の近くです。前に選んだ場所です。/);
   const cookies = await page.context().cookies();
   assert.deepEqual(
     cookies.map(({ name, value, httpOnly, sameSite }) => [name, value, httpOnly, sameSite]),
     [["area", "13108", true, "Lax"]],
   );
-  await first.getByRole("link", { name: "近い順に、もっと見る" }).click();
-  await page.waitForURL(`${B}/area/13108`);
 });
 
-await step("公開していない施設と、停止中の施設は、数にも一覧にも、さがした結果にも出ない", async () => {
+await step("公開していない施設と、停止中の施設は、数にも一覧にも、名前の候補にも出ない", async () => {
   const guest = new Client(UA.windows);
-  for (const path of [
-    "/",
-    "/area/13",
-    "/area/13108",
-    `/search?q=${encodeURIComponent("潮見台駅")}`,
-    "/search?q=コート",
-  ])
-    assert.doesNotMatch((await guest.get(encodeURI(decodeURI(path)))).text, /ひみつのコート|おやすみコート/, path);
+  for (const path of ["/", `/court?date=${DAY_1}`, "/place", "/place?pref=13", "/place?q=潮見台駅", "/place?q=コート"])
+    assert.doesNotMatch((await guest.get(encodeURI(path))).text, /ひみつのコート|おやすみコート/, path);
 });
 
 /** 江東区の中の 1 か所。画面が送るのは、丸めた 35.66, 139.81 だけ */
@@ -197,30 +209,28 @@ async function openAt(options, answer) {
 }
 
 await step(
-  "「現在地からさがす」を押したときだけ位置の許可を聞き、近い順に、距離と一緒に出る。送るのは、約 1km の粗さに丸めた位置だけ",
+  "「いまいる場所にする」を押したときだけ位置の許可を聞き、近い順に、距離と一緒に出る。送るのは、約 1km の粗さに丸めた位置だけ",
   async () => {
     const { asked, context, page: near } = await openAt({ geolocation: SPOT, permissions: ["geolocation"] });
-    for (const path of ["/", "/area/13", "/search?q=コート"]) await near.goto(B + path);
-    await near.goto(B);
+    for (const path of ["/", "/court", "/place"]) await near.goto(B + path);
     assert.deepEqual(asked, [], "開いただけでは聞かない");
     const mark = log.length;
     const [sent] = await Promise.all([
       near.waitForRequest((request) => request.method() === "POST"),
-      press(near, "現在地からさがす"),
+      press(near, "いまいる場所にする"),
     ]);
-    await near.waitForURL((url) => url.pathname === "/near");
+    await near.waitForURL(`${B}/`);
     assert.deepEqual([asked.length, new URLSearchParams(sent.postData()).get("here")], [1, ROUGH]);
-    assert.equal(near.url(), `${B}/near`, "URL に位置は入らない");
-    assert.equal(await near.locator("h1").innerText(), "現在地の近く（江東区のあたり）");
     // 位置を登録していない施設は、市区町村の中心から測る
-    assert.deepEqual(await near.locator("ul.cards strong").allInnerTexts(), [
+    assert.deepEqual(await nearby(near), [
+      "いまいる場所の近く",
       "りんかいコート",
       "おほりばたコート",
       "えどがわベースコート",
       "けやきコート",
       "みなとみらいコート",
     ]);
-    assert.match(await textOf(near.locator("ul.cards > li").first()), /^りんかいコート 約 1\.6km /);
+    assert.match(await textOf(near.locator("ul.cards > li").first()), /^りんかいコート 潮見.*6分・約 1\.6km /);
 
     const cookie = (await context.cookies()).find(({ name }) => name === "here");
     const minutes = (cookie.expires - Date.now() / 1000) / 60;
@@ -230,61 +240,62 @@ await step(
     assert.doesNotMatch(decodeURIComponent(cookie.value), places);
     assert.doesNotMatch(log.slice(mark), places, "サーバーの記録");
     assert.doesNotMatch(kept(), places, "DB");
-    await near.getByRole("link", { name: "りんかいコート" }).click();
-    await near.waitForURL(`${B}/f/search-koto`);
+    await near.goto(`${B}/place`);
+    assert.match(await textOf(near.locator("main")), /いまの場所は、いまいる場所の近くです。江東区のあたりです。/);
     await context.close();
   },
 );
 
 await step(
-  "位置を許可しないとき・10 秒で分からないとき・対応していないときは、理由が出て、地域からさがせる",
+  "位置を許可しないとき・10 秒で分からないとき・対応していないときは、同じ画面に理由が出て、名前か都道府県から選べる",
   async () => {
+    const LOCATE = "いまいる場所にする";
     const denied = await openAt({});
-    await denied.page.goto(B);
-    await press(denied.page, "現在地からさがす");
+    await denied.page.goto(`${B}/place`);
+    await press(denied.page, LOCATE);
     const reason = denied.page.locator(".locate [role=alert]");
     await reason.waitFor();
     assert.equal(
       await reason.innerText(),
-      "位置情報の利用が、許可されていません。地域か、駅や施設の名前からさがしてください。",
+      "位置情報の利用が、許可されていません。市区町村・駅・施設の名前か、都道府県から選んでください。",
     );
-    assert.equal(new URL(denied.page.url()).pathname, "/");
+    assert.equal(denied.page.url(), `${B}/place`);
     await denied.page.getByLabel("市区町村・駅・施設の名前").fill("江東区");
     await press(denied.page, "さがす");
-    await denied.page.waitForURL(`${B}/area/13108`);
+    await pressPlace(denied.page, "東京都江東区");
+    await denied.page.waitForURL(`${B}/`);
     await denied.context.close();
 
     const late = await openAt({}, { code: 3, PERMISSION_DENIED: 1 });
-    await late.page.goto(B);
-    await press(late.page, "現在地からさがす");
+    await late.page.goto(`${B}/place`);
+    await press(late.page, LOCATE);
     await late.page.locator(".locate [role=alert]").waitFor();
     assert.equal(late.asked[0].timeout, 10_000);
-    assert.match(await textOf(late.page.locator(".locate")), /現在地が分かりませんでした。地域か、/);
-    assert.ok(
-      await late.page.getByRole("button", { name: "現在地からさがす", exact: true }).isEnabled(),
-      "もう一度押せる",
-    );
+    assert.match(await textOf(late.page.locator(".locate")), /現在地が分かりませんでした。市区町村・駅/);
+    assert.ok(await late.page.getByRole("button", { name: LOCATE, exact: true }).isEnabled(), "もう一度押せる");
     await late.context.close();
 
     const old = await openPage(browser, PHONE);
     await old.addInitScript(() => Object.defineProperty(Navigator.prototype, "geolocation", { get: () => undefined }));
-    await old.goto(B);
-    await press(old, "現在地からさがす");
-    assert.match(await textOf(old.locator(".locate")), /この端末では、現在地を使えません。地域か、/);
-    await old.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
-    await old.waitForURL(`${B}/area/13`);
+    await old.goto(`${B}/place`);
+    await press(old, LOCATE);
+    assert.match(await textOf(old.locator(".locate")), /この端末では、現在地を使えません。市区町村・駅/);
+    await choose(old, "東京都", "江東区");
     await old.context().close();
   },
 );
 
-await step("JavaScript を切ると、現在地のボタンは出ず、地域からさがせる", async () => {
+await step("JavaScript を切ると、現在地のボタンは出ず、名前か都道府県から選べる", async () => {
   const plain = await openPage(browser, { ...PHONE, javaScriptEnabled: false });
-  await plain.goto(B);
-  assert.equal(await plain.getByRole("button", { name: "現在地からさがす" }).count(), 0);
-  await plain.locator("#prefectures").getByRole("link", { name: "東京都" }).click();
-  await plain.waitForURL(`${B}/area/13`);
-  await plain.goto(`${B}/near`);
-  assert.equal(plain.url(), `${B}/`, "現在地が無ければ、さがす画面へ");
+  await plain.goto(`${B}/place`);
+  assert.equal(await plain.getByRole("button", { name: "いまいる場所にする" }).count(), 0);
+  await choose(plain, "東京都", "江東区");
+  await plain.goto(`${B}/place`);
+  await plain.getByLabel("市区町村・駅・施設の名前").fill("いちかわ");
+  await press(plain, "さがす");
+  await pressPlace(plain, "千葉県市川市");
+  await plain.waitForURL(`${B}/`);
+  assert.equal(await placeOf(plain), "市川市の近く");
   await plain.context().close();
 });
 
@@ -320,117 +331,105 @@ await step("代表者と管理者は、「いまいる場所を使う」か緯�
   assert.equal(again.status(), 302);
   assert.deepEqual(place(), { lat: 35.7, lng: 139.9 });
   // 登録した位置が、並び順と距離に使われる
-  await page.goto(B);
+  await page.goto(`${B}/place`);
   await page.context().grantPermissions(["geolocation"]);
   await page.context().setGeolocation({ latitude: 35.7001, longitude: 139.9001 });
-  await press(page, "現在地からさがす");
-  await page.waitForURL((url) => url.pathname === "/near");
-  assert.match(await textOf(page.locator("ul.cards > li").first()), /^りんかいコート 約 1km 以内/);
+  await press(page, "いまいる場所にする");
+  await page.waitForURL(`${B}/`);
+  assert.equal((await nearby())[1], "りんかいコート");
+  assert.match(await textOf(page.locator("ul.cards > li").first()), /・約 1km 以内 /);
   for (const staff of [owner, manager]) await staff.context().close();
 });
 
-// 空きを見る日は、あさって。りんかいは、A が 19 時から、B が 20 時から先までふさがっている。おほりばたは、17 時からふさがっている
+// 空きを見る日は、あさって。りんかいは、A が 19 時から、B が 20 時からふさがっているので、夜は 17〜19 時台から始められる。おほりばたは、
+// 11 時から 17 時までと、18 時からふさがっていて、昼は 10 時台、夜は 17 時台からだけ始められる。えどがわは、17 時からふさがっている
 const day = addDays(dateOf(new Date()), 2);
 openCourts("search-koto", ["A", "B"]);
 openCourts("search-chiyoda", ["A"]);
-for (const [facility, court, start] of [
-  ["search-koto", "A", 19],
-  ["search-koto", "B", 20],
-  ["search-chiyoda", "A", 17],
+openCourts("search-ichikawa", ["A"]);
+for (const [facility, court, start, end] of [
+  ["search-koto", "A", 19, 23],
+  ["search-koto", "B", 20, 23],
+  ["search-chiyoda", "A", 11, 17],
+  ["search-chiyoda", "A", 18, 23],
+  ["search-ichikawa", "A", 17, 23],
 ])
   db.prepare(
     `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES (?, ?, ?, ?, ?, '')`,
   ).run(
-    `${facility}-${court}`,
+    `${facility}-${court}-${start}`,
     facility,
     `${facility}-${court}`,
-    ...[start, 23].map((hour) => timeOf(day, hour * 60).toISOString()),
+    ...[start, end].map((hour) => timeOf(day, hour * 60).toISOString()),
   );
-/** 日にちの札の文（例: 25 金、1/1 金・祝） */
-const [, month, date, weekday] = /^(\d+)月(\d+)日（(.*)）$/.exec(fullDate(day));
-const DAY = `${date === "1" ? `${month}/1` : date} ${weekday}`;
-const NIGHT = "夜 17時から";
-const picker = (guest) => guest.getByRole("navigation", { name: "日にちと時間帯" });
-const chosen = (guest) => textsOf(picker(guest).locator("ul [aria-current]"));
-/** 札の文の、行き方の後（空いている時刻か、空きが無いという知らせ） */
-const openTimes = async (guest, name) => {
-  const text = await textOf(guest.locator("ul.cards > li", { hasText: name }));
-  return text.replace(/^.*(?:歩いて6分|千代田区) /, "");
-};
+const LIST = `${B}/court?date=${day}`;
+const cardOf = (guest, name) => guest.locator("ul.cards > li", { hasText: name });
+/** 昼と夜の文 */
+const partsOf = (guest, name) => textsOf(cardOf(guest, name).locator(".parts > li"));
 
 await step(
-  "さがす・地域・現在地の画面で、日にち（14 日分）と時間帯を選べる。施設ごとに、その日に始められる時刻が並び、空きの無い施設も残る",
-  async () => {
-    const { context, page: guest } = await openAt({ geolocation: SPOT, permissions: ["geolocation"] });
-    await guest.goto(`${B}/area/13108`);
-    await guest.goto(B);
-    await press(guest, "現在地からさがす");
-    await guest.waitForURL((url) => url.pathname === "/near");
-    for (const path of ["/", "/area/13", "/area/13108", "/near"]) {
-      await guest.goto(B + path);
-      const days = await textsOf(picker(guest).getByRole("list", { name: "日にち" }).getByRole("link"));
-      assert.deepEqual([days.length, days[2]], [14, DAY], path);
-      assert.deepEqual(await chosen(guest), [days[0], "いつでも"]);
-      assert.match(days[0], / 今日$/);
-      await picker(guest).getByRole("link", { name: DAY, exact: true }).tap();
-      await guest.waitForURL(`${B}${path}?date=${day}#when`);
-      const DAYTIME = "10:00 11:00 12:00 13:00 14:00 15:00 16:00";
-      assert.equal(await openTimes(guest, "りんかいコート"), `${DAYTIME} 17:00 18:00 19:00`, path);
-      assert.equal(await openTimes(guest, "おほりばたコート"), DAYTIME);
-      await fits(guest);
-      await picker(guest).getByRole("link", { name: NIGHT, exact: true }).tap();
-      await guest.waitForURL(`${B}${path}?date=${day}&time=night#when`);
-      assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
-      assert.equal(await openTimes(guest, "りんかいコート"), "17:00 18:00 19:00");
-      assert.equal(await openTimes(guest, "おほりばたコート"), `${fullDate(day)}の夜は、空きがありません。`);
-    }
-    await context.close();
-  },
-);
-
-await step(
-  "時刻を押すと、施設の表が、その日とその時刻を選んだところで開き、いちばん長く借りられるコートが選ばれる。戻っても、日にちと時間帯は残る",
+  "「コート」を開くと、日にち（14 日分）だけを聞く。押すと、近い施設ごとに昼と夜の空きが出て、押すと、その日から始まる表が開く",
   async () => {
     for (const size of [PHONE, WIDE]) {
       const guest = await openPage(browser, size);
-      const url = `${B}/area/13108?date=${day}&time=night`;
-      await guest.goto(url);
-      const card = guest.locator("ul.cards > li", { hasText: "りんかいコート" });
-      const cell = (hour) =>
-        guest.getByRole("link", { name: `${fullDate(day)} Bコート ${hour}時から、空き`, exact: true });
-      await card.getByRole("link", { name: "17:00", exact: true }).click();
-      // A は 2 時間、B は 3 時間借りられる
-      await guest.getByRole("heading", { name: `${fullDate(day)} Bコート`, exact: true }).waitFor();
-      assert.equal(await textOf(guest.locator(".total")), "17:00〜19:00 16,000円");
-      // 選んだ時間が、表の同じ所に、枠で出る。スマホでも、その日が見えている
-      const [frame, ...cells] = await Promise.all(
-        [guest.locator(".frame"), cell(17), cell(18)].map((locator) => locator.boundingBox()),
-      );
-      const edges = ({ x, y, width, height }) => [x, y, x + width, y + height];
-      const [from, to] = cells.map(edges);
-      for (const [i, edge] of edges(frame).entries())
-        assert.ok(Math.abs(edge - (i < 2 ? from : to)[i]) <= 2, JSON.stringify({ frame, cells }));
-      assert.ok(frame.x >= 0 && frame.x + frame.width <= size.viewport.width);
-      await guest.goBack();
-      await guest.waitForURL(url);
-      assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
-      await card.getByRole("link", { name: "りんかいコート" }).click();
+      await choose(guest, "東京都", "江東区");
+      await guest.getByRole("navigation", { name: "メニュー" }).getByRole("link", { name: "コート" }).click();
+      await guest.waitForURL(`${B}/court`);
+      assert.equal(await guest.locator("h1").innerText(), "いつ借りますか？");
+      const days = guest.locator(".day-picks").getByRole("link");
+      assert.equal(await days.count(), 14);
+      assert.match(await textOf(days.first()), /^今日 /);
+      await fits(guest);
+      await days.nth(2).click();
+      await guest.waitForURL(LIST);
+      assert.equal(await guest.locator("h1").innerText(), "どの施設にしますか？");
+      assert.ok((await textOf(guest.locator("main"))).includes(`${fullDate(day)}の空き`));
+      assert.deepEqual((await cardsOf(guest)).slice(0, 3), [
+        "りんかいコート",
+        "おほりばたコート",
+        "えどがわベースコート",
+      ]);
+      assert.deepEqual(await partsOf(guest, "りんかいコート"), ["昼 空きあり", "夜 空きあり"]);
+      assert.deepEqual(await partsOf(guest, "おほりばたコート"), ["昼 残りわずか", "夜 残りわずか"]);
+      assert.deepEqual(await partsOf(guest, "えどがわベースコート"), ["昼 空きあり", "夜 空きなし"]);
+      assert.equal(await cardOf(guest, "えどがわベースコート").locator(".parts").getByRole("link").count(), 1);
+      await fits(guest);
+      await cardOf(guest, "りんかいコート").getByRole("link", { name: "夜" }).click();
       await guest.waitForURL(`${B}/f/search-koto?from=${day}`);
       assert.equal(await guest.locator(".day").first().getAttribute("id"), `d-${day}`);
       await guest.goBack();
-      assert.deepEqual(await chosen(guest), [DAY, NIGHT]);
+      await guest.waitForURL(LIST);
+      await guest.goBack();
+      await guest.waitForURL(`${B}/court`);
       await guest.context().close();
     }
   },
 );
 
+await step(
+  "コートの画面から場所を変えると、日にちはそのままで、コートの画面に戻る。JavaScript を切っても使える",
+  async () => {
+    const plain = await openPage(browser, { ...PHONE, javaScriptEnabled: false });
+    await plain.goto(LIST);
+    assert.equal(await placeOf(plain), "東京都");
+    await plain.locator(".place a").click();
+    await plain.getByLabel("市区町村・駅・施設の名前").fill("市川市");
+    await press(plain, "さがす");
+    await pressPlace(plain, "千葉県市川市");
+    await plain.waitForURL(LIST);
+    assert.equal(await placeOf(plain), "市川市の近く");
+    assert.equal((await cardsOf(plain))[0], "えどがわベースコート");
+    await cardOf(plain, "えどがわベースコート").getByRole("link", { name: "昼" }).click();
+    await plain.waitForURL(`${B}/f/search-ichikawa?from=${day}`);
+    await plain.context().close();
+  },
+);
+
 await step("PC の幅では、施設が横に並ぶ", async () => {
   const pc = await openPage(browser, WIDE);
-  await pc.goto(`${B}/area/13108`);
+  await pc.goto(LIST);
   const tops = await pc
-    .locator("ul.cards")
-    .last()
-    .locator("> li")
+    .locator("ul.cards > li")
     .evaluateAll((list) => list.map((li) => li.getBoundingClientRect().top));
   assert.equal(new Set(tops.slice(0, 3)).size, 1, "1 行に 3 件");
 });

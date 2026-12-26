@@ -1,8 +1,8 @@
-// イベントを出す画面（お客さんの施設のページとさがす画面、スタッフのイベントの画面と「今日」）で、いっしょに使うもの
+// イベントを出す画面（お客さんのホームと施設のページ、スタッフのイベントの画面と「今日」）で、いっしょに使うもの
 import { openedMail } from "../domain/booking-mail.ts";
 import { deadlineText, EVENT_TYPES, leastPrice } from "../domain/event.ts";
 import { signsOf } from "../domain/event-signs.ts";
-import { countText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
+import { countText, headsText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
 import { periodText } from "../domain/schedule.ts";
@@ -22,26 +22,34 @@ export const placeOf = ({ type, courts }: Event) => [EVENT_TYPES[type].label, ..
 export const waitingText = (event: Event, now: Date) =>
   event.waiting && isAccepting(event, now) ? `${event.waiting} 組` : "";
 
-/** お客さんに出す一覧の札（src/http/views/event.ts）のうち、施設のページでも、さがす画面でも同じもの */
-export function cardOf(
-  facility: Pick<Facility, "path"> & { kinds: Pick<Facility["kinds"][number], "id">[] },
+/** 申し込んだ人数の絵（src/http/views/heads.ts） */
+export const headsOf = (event: Parameters<typeof headsText>[0]) => ({
+  count: event.entered,
+  capacity: event.capacity,
+  label: headsText(event),
+});
+
+type Kinds = Pick<Facility["kinds"][number], "id">[];
+/** いちばん安い料金（ビジター。例: 1 人 1,000円から）。料金が無ければ空 */
+export function priceText({ type, prices }: Pick<Event, "type" | "prices">, kinds: Kinds) {
+  const price = leastPrice(prices, kinds);
+  return price && `1 ${EVENT_TYPES[type].unit} ${price}`;
+}
+
+/** 施設のページに出す、イベントの一覧の札（src/http/views/event.ts） */
+export const cardOf = (
+  facility: Pick<Facility, "path"> & { kinds: Kinds },
   event: Omit<Event, "courts" | "hasEntries" | "waiting">,
   now: Date,
-) {
-  const price = leastPrice(event.prices, facility.kinds);
-  return {
-    href: eventPath(facility, event),
-    name: event.name,
-    status: statusText(event, now),
-    signs: signsOf(event),
-    price: [
-      price && `1 ${EVENT_TYPES[event.type].unit} ${price}`,
-      stateOf(event, now) === "full" ? "空きを待てます" : "",
-    ]
-      .filter(Boolean)
-      .join("　"),
-  };
-}
+) => ({
+  href: eventPath(facility, event),
+  name: event.name,
+  status: statusText(event, now),
+  signs: signsOf(event),
+  price: [priceText(event, facility.kinds), stateOf(event, now) === "full" ? "空きを待てます" : ""]
+    .filter(Boolean)
+    .join("　"),
+});
 
 /** イベントの内容。お客さんにもスタッフにも、同じものを見せる */
 export function factsOf(event: Event, now: Date) {

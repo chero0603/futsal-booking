@@ -4,6 +4,7 @@ import {
   canChange,
   canMove,
   countText,
+  headsText,
   isAccepting,
   isDecided,
   isShort,
@@ -53,6 +54,11 @@ test("一度決まったら、人数が最少の開催人数より減っても�
   assert.equal(status({ decidedAt, entered: 7, canceledAt: at(TODAY, 1) }), "中止");
   assert.equal(isDecided(event({ decidedAt, entered: 7 })), true);
   assert.equal(isDecided(event({ entered: 7 })), false);
+});
+
+test("申し込んだ人数の絵は、定員と申し込みの数を読み上げる", () => {
+  assert.equal(headsText(event({ entered: 12 })), "15 人中 12 人");
+  assert.equal(headsText(event({ type: "tournament", capacity: 8, entered: 0 })), "8 チーム中 0 チーム");
 });
 
 test("大会はチームで数える。スクールは人で数える", () => {

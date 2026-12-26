@@ -87,9 +87,17 @@ const checkIn = (app: App, tab: Tab, booking: string) => tab.post(pathOf(app), {
 const GUIDE = "/reservations/checkin";
 /** アプリの User-Agent */
 const APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 FutsalApp/1.0.0";
+/** ホームの画面。場所が分からないと開けないので、東京都からつないだことにする */
+async function homeOf(tab: Tab) {
+  tab.from.cf = { country: "JP", regionCode: "13" };
+  const { status, text } = await tab.get("/");
+  assert.equal(status, 200);
+  return text;
+}
 /** ホームの、いちばん上にある受付の知らせの文。無ければ null */
-async function arrival(tab: Tab) {
-  const main = mainOf((await tab.get("/")).text);
+const arrival = async (tab: Tab) => arrivalIn(await homeOf(tab));
+function arrivalIn(html: string) {
+  const main = mainOf(html);
   const [, shown] = /^\s*<(?:a|button)[^>]* class="arrival"[^>]*>(.*?)<\/(?:a|button)>/s.exec(main) ?? [];
   if (shown === undefined) assert.doesNotMatch(main, /class="arrival"|着いたら/);
   return shown === undefined ? null : plain(shown);
@@ -434,7 +442,8 @@ test("設定の「受付の QR」に、施設の名前の入った、貼る紙�
 test("合い言葉は、だれでも見られる施設のページと、担当者の画面には出ない", async (t) => {
   const app = onFriday(t);
   const guest = app.browser();
-  for (const path of ["/", "/f/umi", "/f/umi/guide", "/f/umi/in/x"])
+  assert.ok(!(await homeOf(guest)).includes(checkinKey(app)));
+  for (const path of ["/f/umi", "/f/umi/guide", "/f/umi/in/x"])
     assert.ok(!(await guest.get(path)).text.includes(checkinKey(app)), path);
   const member = await manager(app, "member");
   for (const path of [TOP, `${TOP}/schedule`, QR, `${QR}/renew`])
@@ -478,8 +487,18 @@ test("ホームの受付の知らせは、本人にだけ、自分の予約の�
   await identify(app, guest);
   const SHOWN = "今日 19:00〜21:00 うみ 着いたら、ここで受付";
   assert.equal(await arrival(member), SHOWN, "会員");
+  assert.equal(arrivalIn((await member.get("/place")).text), null, "場所が分かれば、ホームにだけ出す");
   assert.equal(await arrival(guest), null, "ほかの人の予約");
   assert.equal(await arrival(app.browser()), null, "本人を確かめていない人");
+  // 場所が分からなければ、ホームの代わりに出る、場所を選ぶ画面の一番上に出す
+  for (const [tab, shown] of [
+    [member, SHOWN],
+    [guest, null],
+  ] as const) {
+    tab.from.cf = {};
+    assert.equal((await tab.get("/")).location, "/place");
+    assert.equal(arrivalIn((await tab.get("/place")).text), shown);
+  }
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
   assert.equal(await arrival(member), null);
   app.db.exec(`UPDATE "facility" SET "publishedAt" = 'x'; UPDATE "tenant" SET "disabledAt" = 'x'`);
@@ -495,7 +514,7 @@ test("「受付」を押すと、ブラウザでは、スマホのカメラで�
   await identify(app, tab);
   /** ホームの知らせと、予約の一覧の「受付」のタグ */
   const entries = async () => {
-    const pages = [(await tab.get("/")).text, (await tab.get("/reservations")).text];
+    const pages = [await homeOf(tab), (await tab.get("/reservations")).text];
     return pages.flatMap((html) => names(html, /<((?:a|button) [^>]*)>(?:(?!<\/(?:a|button)>).)*受付<\//gs));
   };
   const linked = await entries();

@@ -1,5 +1,5 @@
-// 施設とイベントをさがす画面のテストの補助（test/search-screens.test.ts・open-times-screens.test.ts・availability-db.test.ts・
-// event-search-screens.test.ts・event-search-db.test.ts）
+// ホーム・コート・場所を選ぶ画面のテストの補助（test/event-search-screens.test.ts・open-times-screens.test.ts・search-screens.test.ts・
+// availability-db.test.ts・event-search-db.test.ts など）
 import assert from "node:assert/strict";
 import { timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
@@ -8,11 +8,14 @@ import { event, fill, span, STAFF } from "./booking.ts";
 import { addTenant, type Tab } from "./flows.ts";
 import { FRIDAY } from "./ledger.ts";
 
-export const SEARCHED = `/search?${new URLSearchParams({ q: "港町駅" })}`;
-/** 施設とイベントの札が出る、すべての画面。都道府県・市区町村と「近く」は、一度見てある端末で開く */
-export const SCREENS = ["/", "/area/13", "/area/13108", "/near", SEARCHED];
-export const withQuery = (path: string, query: string) =>
-  query ? `${path}${path.includes("?") ? "&" : "?"}${query}` : path;
+/** 江東区のあたりの現在地（ブラウザが、約 1km の粗さに丸めたもの） */
+export const HERE = "35.67, 139.80";
+/** 場所の決め方のすべて。東京都・江東区・現在地 */
+export const PLACES = [{ area: "13" }, { area: "13108" }, { here: HERE }];
+/** 場所を選ぶ。はじめの画面に戻る */
+export async function choose(tab: Tab, place: { area?: string; here?: string }) {
+  assert.equal((await tab.post("/place", place)).location, "/", JSON.stringify(place));
+}
 /** 画面の本文（共通のメニューの後） */
 export async function mainOf(tab: Tab, url: string) {
   const { status, text } = await tab.get(url);

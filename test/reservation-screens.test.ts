@@ -115,7 +115,7 @@ test("これからの予約が、どの施設のものも近い順に、日時�
   assert.deepEqual([screen(none).title, screen(none).heading, list(none.text)], ["予約の一覧", "予約の一覧", []]);
   assert.deepEqual(screen(none).notices, []);
   assert.match(none.text, /<p>これからの予約はありません。<\/p>/);
-  assert.deepEqual(screen(none).links, ["/ 施設をさがす"]);
+  assert.deepEqual(screen(none).links, ["/court 施設をさがす"]);
   assert.match((await tab.get("/reservations?view=past")).text, /<p>終わった予約と、取り消した予約はありません。<\/p>/);
 
   const friday = await enter(app, FRIDAY, 19, 21);
@@ -153,7 +153,7 @@ test("これからの予約が、どの施設のものも近い順に、日時�
     MAP,
     cancelPath(january),
   ]);
-  assert.deepEqual(screen(upcoming).links, ["/ 施設をさがす"]);
+  assert.deepEqual(screen(upcoming).links, ["/court 施設をさがす"]);
   assert.doesNotMatch(upcoming.text, /別のアドレスにする|確認を終える/);
 
   const past = await tab.get("/reservations?view=past");

@@ -1,4 +1,4 @@
-// 場所（緯度と経度）: 文から読む、距離を測る（docs/booking.md「施設をさがす」）
+// 場所（緯度と経度）: 文から読む、距離を測る（docs/booking.md「場所を選ぶ」）
 export type Point = { lat: number; lng: number };
 
 const EARTH_RADIUS = 6371;

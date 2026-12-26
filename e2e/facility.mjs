@@ -75,6 +75,8 @@ export async function openAs(browser, email, options) {
 }
 
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
+/** 場所を選ぶ画面で、地域か施設のボタンを押す（ボタンには、施設の数か行き方も入っている） */
+export const pressPlace = (page, name) => page.locator("main").getByRole("button", { name }).first().click();
 /** 見出しが出るまで待つ */
 export const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
 /** 欄の値が value になるまで待つ（台帳の、お客さんの名前と料金は、サーバーに聞いてから入る） */

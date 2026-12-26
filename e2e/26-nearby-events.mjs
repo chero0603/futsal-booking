@@ -1,12 +1,12 @@
-// e2e の項目: 近くのイベント（さがす画面で「イベントに参加する」に切り替えて、施設をまたいで、日時の順に見る）。scripts/e2e.mjs が
-// 順に読む。どの回を出すかの細かい境目は test/event-search.test.ts、画面の場合分けは test/event-search-screens.test.ts。接続元は
-// 東京都（harness.mjs）
+// e2e の項目: ホーム（参加する。近くのイベントを、種類と日にちで選び、施設をまたいで日時の順に見る）と、ほかの日を選ぶ画面。
+// scripts/e2e.mjs が順に読む。どの回を出すかの細かい境目は test/event-search-db.test.ts、画面の場合分けは
+// test/event-search-screens.test.ts。接続元は東京都（harness.mjs）
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
-import { addFacility, fits, fullDate, PHONE, press, textOf, WIDE } from "./facility.mjs";
+import { addFacility, fits, fullDate, PHONE, press, pressPlace, textOf, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -30,7 +30,6 @@ db.prepare(`UPDATE "tenant" SET "disabledAt" = ? WHERE "id" = 'near-stopped'`).r
 
 /** 今日から days 日後 */
 const after = (days) => addDays(dateOf(new Date()), days);
-const DAY = after(2);
 /** 施設 id が、days 日後の start 時から 2 時間のイベントを開く。entered は、申し込みのある人数 */
 function hold(id, name, days, start, { price = 1500, entered = 0, ...over } = {}) {
   const times = [start, start + 2].map((hour) => timeOf(after(days), hour * 60));
@@ -38,12 +37,13 @@ function hold(id, name, days, start, { price = 1500, entered = 0, ...over } = {}
   const event = addEvent(id, name, times, { title: name, courts: [], minimum: 8, closeHours: 1, prices, ...over });
   if (entered) addEntry(event, entered);
 }
-hold("near-koto", "あしたの個サル", 1, 20);
-hold("near-ichikawa", "夕方のスクール", 2, 17, { type: "school", price: 1800, capacity: 12, minimum: 4, entered: 8 });
-hold("near-koto", "夜の個サル", 2, 19, { entered: 5 });
+hold("near-koto", "あしたの個サル", 1, 20, { level: "first" });
+hold("near-ichikawa", "夕方の個サル", 1, 17, { price: 1800, entered: 8 });
 hold("near-ichikawa", "満員の個サル", 3, 19, { entered: 15 });
-hold("near-koto", "最後の日のカップ", 16, 9, { type: "tournament", price: 24000, capacity: 8, minimum: 4, entered: 2 });
-hold("near-koto", "先の個サル", 17, 9);
+hold("near-koto", "最後の日の個サル", 13, 9, { entered: 2 });
+hold("near-koto", "先の個サル", 14, 9);
+hold("near-ichikawa", "夕方のスクール", 2, 17, { type: "school", price: 1800, capacity: 20, minimum: 4, entered: 8 });
+hold("near-koto", "最後の日のカップ", 13, 9, { type: "tournament", price: 24000, capacity: 8, minimum: 4, entered: 2 });
 hold("near-koto", "締め切った回", 2, 12, { closeHours: 72 });
 hold("near-koto", "中止した回", 2, 13, { canceledAt: now });
 hold("near-koto", "名前を出さない回", 2, 14, { showName: 0 });
@@ -51,132 +51,149 @@ hold("near-hidden", "公開していない施設の回", 2, 15);
 hold("near-stopped", "停止中の施設の回", 2, 16);
 
 const browser = await chromium.launch();
-const HERE = { geolocation: { latitude: 35.664321, longitude: 139.814321 }, permissions: ["geolocation"] };
 const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
-const titles = (page) => page.locator("ul.cards strong").allInnerTexts();
 const cards = (page) => textsOf(page.locator("ul.cards > li"));
-const picker = (page) => page.locator("nav.when");
-const chosen = (page) => textsOf(picker(page).locator("[aria-current]"));
-const pick = (page, name) => picker(page).getByRole("link", { name, exact: true }).click();
-/** 日にちの札の文（例: 25 金、1/1 金・祝） */
-function dayText(date) {
-  const [, month, day, weekday] = /^(\d+)月(\d+)日（(.*)）$/.exec(fullDate(date));
-  return `${day === "1" ? `${month}/1` : day} ${weekday}`;
+/** 選んでいる種類と日にち */
+const chosen = (page) => textsOf(page.locator(".kinds [aria-current], .day-picks [aria-current]"));
+const on = (days) => `${B}/?date=${after(days)}`;
+const day = (page, date) => page.locator(`.day-picks a[href="/?date=${date}"]`);
+/** 江東区を選んで、ホームを開く */
+async function openHome(options) {
+  const page = await openPage(browser, options);
+  await page.goto(`${B}/place?q=${encodeURIComponent("江東区")}`);
+  await pressPlace(page, "東京都江東区");
+  await page.waitForURL(`${B}/`);
+  return page;
 }
 
-const phone = await openPage(browser, { ...PHONE, ...HERE });
+const phone = await openHome(PHONE);
 await step(
-  "さがす・地域・現在地の画面で、「コートを借りる」と「イベントに参加する」を切り替えられる。イベントでは、時間帯の代わりに種類を選ぶ",
+  "ホームは、場所・種類・日にち・回の一覧だけ。個人参加の、回のあるいちばん早い日が開いていて、押せるものは 15 個までに収まる",
   async () => {
-    await phone.goto(`${B}/area/13108`);
+    assert.equal(await phone.locator(".place b").innerText(), "江東区の近く");
+    assert.deepEqual(await textsOf(phone.locator(".kinds a")), ["個人参加", "スクール", "大会"]);
+    const [, tomorrow] = await chosen(phone);
+    assert.match(tomorrow, /^明日 /);
+    assert.deepEqual(await cards(phone), [
+      "17:00〜19:00 まつばらコート 浜風駅から歩いて5分 開催決定・残り 7 人 1 人 1,800円",
+      "20:00〜22:00 はじめて歓迎 しおかぜコート 浜風駅から歩いて5分 あと 8 人で開催 1 人 1,500円",
+    ]);
+    // はじめの 1 画面（390x844）で押せるもの。下のメニューは除く
+    await phone.setViewportSize({ width: 390, height: 844 });
+    const seen = await phone.locator("a:visible, button:visible, input:visible").evaluateAll((list) => {
+      const bottom = document.querySelector("nav.menu").getBoundingClientRect().top;
+      return list
+        .filter((item) => !item.closest("nav.menu") && item.getBoundingClientRect().top < bottom)
+        .map((item) => item.innerText.replaceAll(/\s+/g, " "));
+    });
+    assert.ok(seen.length <= 15, `${seen.length} 個: ${seen.join("、")}`);
+    assert.equal(await phone.locator("main").locator("form, input, button").count(), 0);
+    await fits(phone);
+  },
+);
+
+await step(
+  "日にちを押すと、その日の回だけが出る。回の無い日は押せない。一覧の最後のボタンで、次に回のある日へ進む",
+  async () => {
+    // 今日・あさって（締め切った回・中止した回・名前を出さない回と、出さない施設の回だけの日）・4 日後と 5 日後
+    const { length } = await phone.locator(".day-picks li > span").all();
+    assert.equal(length, 4);
+    await day(phone, after(3)).click();
+    await phone.waitForURL(on(3));
+    assert.deepEqual(await cards(phone), [
+      "19:00〜21:00 まつばらコート 浜風駅から歩いて5分 満員・空きを待てます 1 人 1,500円",
+    ]);
     await phone.goto(B);
-    await press(phone, "現在地からさがす");
-    await phone.waitForURL((url) => url.pathname === "/near");
-    for (const path of ["/", "/area/13", "/area/13108", "/near"]) {
-      await phone.goto(B + path);
-      const [, today] = await chosen(phone);
-      assert.deepEqual(await chosen(phone), ["コートを借りる", today, "いつでも"], path);
-      assert.match(await textOf(phone.locator("ul.cards > li").first()), /空きがありません/);
-      await pick(phone, "イベントに参加する");
-      await phone.waitForURL(`${B}${path}?show=event#when`);
-      assert.deepEqual(await chosen(phone), ["イベントに参加する", today, "すべて"]);
-      assert.deepEqual(await textsOf(picker(phone).getByRole("list", { name: "種類" }).getByRole("link")), [
-        "すべて",
-        "個人参加",
-        "スクール",
-        "大会",
-      ]);
-      assert.equal((await titles(phone))[0], "あしたの個サル");
-      await fits(phone);
-      await pick(phone, "コートを借りる");
-      await phone.waitForURL(`${B}${path}#when`);
-    }
+    await phone.getByRole("link", { name: `${fullDate(after(3))}を見る` }).click();
+    await phone.waitForURL(on(3));
+    await phone.getByRole("link", { name: `${fullDate(after(13))}を見る` }).click();
+    await phone.waitForURL(on(13));
+    assert.equal((await cards(phone)).length, 1);
+    assert.match((await chosen(phone))[1], /ほかの日を選ぶ$/, "並べていない日は、「ほかの日」の所に出る");
+    assert.equal(await phone.getByRole("link", { name: /を見る$/ }).count(), 0, "その先は、選べない");
+    await fits(phone);
   },
 );
 
-const [SCHOOL, NIGHT, FULL, CUP] = ["夕方のスクール", "夜の個サル", "満員の個サル", "最後の日のカップ"];
-await step(
-  "その地域と近くの施設の回が、選んだ日から 14 日先まで、日時の順に出る。種類で絞れる。締め切った回・中止した回・名前を出さない回と、公開していない施設・停止中の施設の回は出ない",
-  async () => {
-    for (const { path, expected } of [
-      { path: "/area/13", expected: [NIGHT, CUP] },
-      { path: "/area/13108", expected: [SCHOOL, NIGHT, FULL, CUP] },
-      { path: "/near", expected: [SCHOOL, NIGHT, FULL, CUP] },
-      { path: "/", expected: [SCHOOL, NIGHT, FULL] },
-    ]) {
-      await phone.goto(`${B}/area/13108`);
-      await phone.goto(`${B}${path}?show=event`);
-      await pick(phone, dayText(DAY));
-      await phone.waitForURL(`${B}${path}?show=event&date=${DAY}#when`);
-      assert.deepEqual(await titles(phone), expected, path);
-      const period = `${fullDate(DAY)}から${fullDate(after(16))}までの回を、日時の順に出しています。`;
-      assert.ok((await textOf(phone.locator("main"))).includes(period));
-      await pick(phone, "大会");
-      await phone.waitForURL(`${B}${path}?show=event&date=${DAY}&type=tournament#when`);
-      assert.deepEqual(await titles(phone), [CUP]);
-      await fits(phone);
-    }
-    await phone.goto(`${B}/area/13?show=event&type=school`);
-    assert.match(await textOf(phone.locator("main")), /のスクールは、ありません。ほかの日にちか種類を選んでください。/);
-  },
-);
+await step("「ほかの日」で、14 日分の日にちと、日ごとの回の数が出る。押すと、ホームでその日が開く", async () => {
+  await phone.goto(B);
+  await phone.getByRole("link", { name: "ほか の日" }).click();
+  await phone.waitForURL((url) => url.pathname === "/days");
+  assert.equal(await phone.locator("h1").innerText(), "いつ参加しますか？");
+  const days = await textsOf(phone.locator(".day-picks li"));
+  assert.equal(days.length, 14);
+  assert.match(days[0], /^今日 .* なし$/);
+  assert.deepEqual(
+    days.flatMap((text, i) => (text.endsWith("なし") ? [] : [[i, text.split(" ").at(-1)]])),
+    [
+      [1, "2件"],
+      [3, "1件"],
+      [13, "1件"],
+    ],
+  );
+  assert.equal(await phone.locator(".day-picks a").count(), 3);
+  await fits(phone);
+  await day(phone, after(13)).click();
+  await phone.waitForURL(on(13));
+  assert.match((await cards(phone))[0], /^9:00〜11:00 しおかぜコート /);
+});
 
-await step(
-  "回ごとに、名前・日時・施設・市区町村・いちばん安い料金と、いまの状態が出る。満員の回には「空きを待てます」が付く",
-  async () => {
-    const time = (days, hours) => `${fullDate(after(days))} ${hours}`;
-    const expected = [
-      `${SCHOOL} 開催決定・残り 4 人 ${time(2, "17:00〜19:00")} まつばらコート・市川市 1 人 1,800円`,
-      `${NIGHT} あと 3 人で開催 ${time(2, "19:00〜21:00")} しおかぜコート・江東区 1 人 1,500円`,
-      `${FULL} 満員 ${time(3, "19:00〜21:00")} まつばらコート・市川市 1 人 1,500円 空きを待てます`,
-      `${CUP} あと 2 チームで開催 ${time(16, "9:00〜11:00")} しおかぜコート・江東区 1 チーム 24,000円`,
-    ];
-    for (const page of [phone, await openPage(browser, WIDE)]) {
-      await page.goto(`${B}/area/13108?show=event&date=${DAY}`);
-      assert.deepEqual(await cards(page), expected);
-      await fits(page);
-    }
-  },
-);
+await step("スクールと大会は、日にちを選ばずに、14 日分が日時の順に出る。人数は絵で分かる", async () => {
+  await phone.goto(B);
+  await phone.getByRole("link", { name: "スクール", exact: true }).click();
+  await phone.waitForURL(`${B}/?type=school`);
+  assert.deepEqual(await cards(phone), [
+    `${fullDate(after(2))} 17:00〜19:00 夕方のスクール まつばらコート・浜風駅から歩いて5分 開催決定・残り 12 人 1 人 1,800円`,
+  ]);
+  assert.equal(await phone.locator(".day-picks").count(), 0);
+  // 定員が 16 以上なので、棒になる。塗った長さは、20 人のうちの 8 人
+  const bar = phone.getByRole("img", { name: "20 人中 8 人" });
+  const [all, filled] = await Promise.all(
+    [bar.locator("path").first(), bar.locator(".on")].map(async (shape) => (await shape.boundingBox()).width),
+  );
+  assert.ok(Math.abs(filled / all - 0.4) < 0.03, `${filled} / ${all}`);
+  await fits(phone);
+  await phone.getByRole("link", { name: "大会", exact: true }).click();
+  await phone.waitForURL(`${B}/?type=tournament`);
+  assert.deepEqual(await cards(phone), [
+    `${fullDate(after(13))} 9:00〜11:00 最後の日のカップ しおかぜコート・浜風駅から歩いて5分 あと 2 チームで開催 1 チーム 24,000円`,
+  ]);
+  assert.ok(await phone.getByRole("img", { name: "8 チーム中 2 チーム" }).isVisible());
+});
 
-await step(
-  "先頭の画面で札を 1 回押すと、その施設の画面で、その回の申し込みが開く。戻っても、選んだものは残る",
-  async () => {
-    const url = `${B}/?show=event&date=${DAY}`;
-    await phone.goto(url);
-    await phone.locator("ul.cards > li", { hasText: NIGHT }).getByRole("link").click();
-    const page = `/f/near-koto/events/${encodeURIComponent(`near-koto-${NIGHT}`)}`;
-    await phone.waitForURL(({ pathname }) => pathname === page);
-    assert.equal(await phone.locator("h1").innerText(), NIGHT);
-    assert.match(await textOf(phone.locator("main")), /^しおかぜコート ?› ?イベント .*あと 3 人で開催/);
-    assert.match(await textOf(phone.locator("#entry")), /^申し込む .* 合計 1人 1,500円 この内容で進む/);
-    await phone.goBack();
-    await phone.waitForURL(url);
-    assert.deepEqual(await chosen(phone), ["イベントに参加する", dayText(DAY), "すべて"]);
-  },
-);
+await step("札を押すと、その回のページが開く。戻っても、選んだものは残る。JavaScript を切っても使える", async () => {
+  for (const page of [phone, await openHome({ ...PHONE, javaScriptEnabled: false }), await openHome(WIDE)]) {
+    await page.goto(B);
+    await day(page, after(3)).click();
+    await page.waitForURL(on(3));
+    await page.locator("ul.cards a").click();
+    const path = `/f/near-ichikawa/events/${encodeURIComponent("near-ichikawa-満員の個サル")}`;
+    await page.waitForURL(({ pathname }) => pathname === path);
+    assert.equal(await page.locator("h1").innerText(), "満員の個サル");
+    await page.goBack();
+    await page.waitForURL(on(3));
+    const [type, date] = await chosen(page);
+    assert.equal(type, "個人参加");
+    assert.ok(fullDate(after(3)).includes(`${date.split(" ")[0].replace("/", "月")}日`), date);
+    await fits(page);
+    // 場所を変えても、日にちは残る
+    await page.locator(".place a").click();
+    await page.getByLabel("市区町村・駅・施設の名前").fill("浜風駅");
+    await press(page, "さがす");
+    await pressPlace(page, "まつばらコート");
+    await page.waitForURL(on(3));
+    assert.equal(await page.locator(".place b").innerText(), "市川市の近く");
+  }
+});
 
-await step("選んだものは、「もっと見る」・文字の検索・現在地へ移っても残る。JavaScript を切っても使える", async () => {
-  const query = `?show=event&date=${DAY}&type=pickup`;
-  await phone.goto(B + "/" + query);
-  await phone.getByRole("link", { name: "近くのイベントを、もっと見る" }).click();
-  await phone.waitForURL(`${B}/area/13108${query}`);
-  assert.deepEqual(await titles(phone), [NIGHT, FULL]);
-  await phone.goto(B + "/" + query);
-  await press(phone, "現在地からさがす");
-  await phone.waitForURL(`${B}/near${query}`);
-  // 現在地の画面では、距離も出る
-  assert.match((await cards(phone))[0], / しおかぜコート・江東区・約 1\.6km /);
-
-  const plain = await openPage(browser, { ...PHONE, javaScriptEnabled: false });
-  await plain.goto(`${B}/${query}`);
-  await plain.getByLabel("市区町村・駅・施設の名前").fill("浜風駅");
-  await press(plain, "さがす");
-  await plain.waitForURL((url) => url.pathname === "/search");
-  assert.deepEqual(await chosen(plain), ["イベントに参加する", dayText(DAY), "個人参加"]);
-  assert.deepEqual(await titles(plain), [NIGHT, FULL]);
-  await pick(plain, "すべて");
-  await plain.waitForURL((url) => !url.searchParams.has("type"));
-  assert.deepEqual(await titles(plain), [SCHOOL, NIGHT, FULL, CUP]);
+await step("14 日分に 1 件も無ければ、そのことと、場所を変えるボタンが出る", async () => {
+  db.exec(`DELETE FROM "eventEntry"`);
+  db.exec(`UPDATE "event" SET "showName" = 0`);
+  await phone.goto(B);
+  const text = `${fullDate(after(0))}から${fullDate(after(13))}までの個人参加は、近くにありません。`;
+  assert.ok((await textOf(phone.locator("main"))).includes(text));
+  await fits(phone);
+  await phone.getByRole("link", { name: "場所を変える", exact: true }).last().click();
+  await phone.waitForURL(`${B}/place`);
 });
 await browser.close();

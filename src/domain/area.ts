@@ -1,4 +1,4 @@
-// 地域（都道府県と市区町村）: 番号と名前から引く、施設を近い順に並べる、接続元から推定する（docs/booking.md「施設をさがす」）。
+// 地域（都道府県と市区町村）: 番号と名前から引く、施設を近い順に並べる、接続元から推定する（docs/booking.md「場所を選ぶ」）。
 // 一覧の areas.json は、scripts/generate-areas.mjs が公開データから作る。政令指定都市は、区に分けず市で 1 つにしてあり、
 // 区の名前は、名前でさがすときだけに使う
 import { z } from "zod";
@@ -89,19 +89,18 @@ const cityIndex = CITIES.flatMap((city) => [entryOf(city), ...wardsOf(city)]);
 const index = [...PREFECTURES.map((area) => entryOf<Prefecture | City>(area)), ...cityIndex];
 
 /**
- * 名前か読みが text の地域（exact は true）。終わりの「都・府・県・市・区・町・村」は無くてもよい。「東京都府中市」のように、
+ * 名前か読みが text の地域。終わりの「都・府・県・市・区・町・村」は無くてもよい。「東京都府中市」のように、
  * 都道府県から書いてもよい。政令指定都市の区なら、その市を、区まで書いた label で返す。1 つも無ければ、text が名前で始まる
  * 市区町村（「横浜市西区」なら横浜市）。「東村山駅」を東村としないように、もっと長く合う名前（終わりの字を除いた「東村山」も）が
  * あれば、当てない
  */
-export function searchAreas(text: string): { exact: boolean; areas: (Prefecture | City)[] } {
+export function searchAreas(text: string): (Prefecture | City)[] {
   const key = keyOf(text);
   const named = index.filter(({ keys }) => keys.includes(key));
-  if (named.length > 0) return { exact: true, areas: named.map(({ area }) => area) };
+  if (named.length > 0) return named.map(({ area }) => area);
   const starts = (names: string[]) => names.filter((name) => key.startsWith(name)).map((name) => name.length);
   const longest = Math.max(...cityIndex.flatMap(({ keys }) => starts(keys)));
-  const found = cityIndex.filter(({ names }) => starts(names).includes(longest));
-  return { exact: false, areas: found.map(({ area }) => area) };
+  return cityIndex.filter(({ names }) => starts(names).includes(longest)).map(({ area }) => area);
 }
 
 /** 名前か、駅からの行き方に、text が入っている施設 */

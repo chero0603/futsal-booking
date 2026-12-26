@@ -57,11 +57,11 @@ const sized = (page, width) => page.setViewportSize({ width, height: HEIGHT });
 
 await step("会員とスタッフの画面の共通のメニューは、PC では上、スマホでは下に出て、いまの画面が分かる", async () => {
   for (const { client, path, label } of [
-    { client: undefined, path: "/", label: "さがす" },
-    { client: undefined, path: "/area/13", label: "さがす" },
+    { client: undefined, path: "/", label: "参加する" },
+    { client: undefined, path: "/court", label: "コート" },
     { client: undefined, path: "/login", label: "ログイン" },
     { client: member, path: "/mypage", label: "マイページ" },
-    { client: member, path: "/reservations", label: "予約の一覧" },
+    { client: member, path: "/reservations", label: "予約" },
     { client: undefined, path: "/staff/login", label: "ログイン" },
     { client: entering, path: "/staff/login/code", label: "ログイン" },
     { client: staff, path: "/staff/account", label: "アカウント" },
@@ -101,7 +101,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
   const screens = [
     {
       page: await pageAs(undefined),
-      paths: ["/login", "/help/recovery", "/staff/login", "/admin/login", "/none"],
+      paths: ["/login", "/help/recovery", "/staff/login", "/admin/login", "/none", "/days", "/court", "/place"],
       most: read,
     },
     {
@@ -127,7 +127,7 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       most: wide,
     },
     { page: await pageAs(helper), paths: [`/staff/t/layout/events/${EVENT}`], most: read },
-    { page: await pageAs(undefined), paths: ["/", "/area/13", "/area/13108", "/search?q=府中市"], most: wide },
+    { page: await pageAs(undefined), paths: ["/", "/?type=school", `/court?date=${day}`], most: wide },
     {
       page: admin.page,
       paths: ["/admin", "/admin/tenants", "/admin/tenants/layout", "/admin/members/layoutMember01"],

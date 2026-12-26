@@ -17,11 +17,12 @@ export function addEvent(facility, name, times, { courts, prices, ...over }) {
     closeHours: 0,
     showName: 1,
     canceledAt: null,
+    level: null,
     ...over,
   };
   db.prepare(
     `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "minimum",
-       "prices", "closeHours", "showName", "canceledAt") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       "prices", "closeHours", "showName", "canceledAt", "level") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     facility,
@@ -36,6 +37,7 @@ export function addEvent(facility, name, times, { courts, prices, ...over }) {
     v.closeHours,
     v.showName,
     v.canceledAt,
+    v.level,
   );
   for (const courtId of courtIds)
     db.prepare(

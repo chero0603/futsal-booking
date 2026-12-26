@@ -94,7 +94,7 @@ ${alert(v.notice, "info")}${pushOffer(v.push)}
 )}</nav>
 ${v.waits.length ? html`<section><h2>キャンセル待ち</h2><ul class="rows">${v.waits.map(waitRow)}</ul></section>` : ""}
 ${v.waits.length ? html`<h2>予約</h2>` : ""}${v.rows.length ? html`<ul class="tickets">${v.rows.map(row)}</ul>` : html`<section><p>${v.none}</p></section>`}
-<div class="stack"><a class="btn btn-plain" href="/">施設をさがす</a>${v.guest ? endGuest : ""}</div>`;
+<div class="stack"><a class="btn btn-plain" href="/court">施設をさがす</a>${v.guest ? endGuest : ""}</div>`;
 
 /** 取り消す前に、キャンセル料を確かめる。もう取り消せなければ、施設の連絡先を出す */
 export const cancelBody = (v: {

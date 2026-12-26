@@ -231,7 +231,7 @@ test("前の日のお知らせ、施設による変更と取り消し、イベ�
         [PHONE, TABLET].map((to) => ({ to, ...shared })),
       );
       assert.equal(subjects(o).at(-1), title, "メールも届く");
-      // 押すと、アプリが、「予約」のタブに予約の一覧を、「さがす」のタブにイベントを開く
+      // 押すと、アプリが、「予約」のタブに予約の一覧を、「参加する」のタブにイベントを開く
       assert.deepEqual(linkOf(url), { tab: toEvent ? "/" : "/reservations", page: url });
       assert.equal((await tab.get(url)).status, 200);
       s.mock.timers.tick(MINUTE);

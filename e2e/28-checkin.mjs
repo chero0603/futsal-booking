@@ -55,7 +55,7 @@ const arrival = phone.getByRole("link", { name: "着いたら、ここで受付"
 let id = "";
 await step("当日の予約があると、ホームの一番上と、予約の一覧から、QR の読み方の案内を開ける", async () => {
   await phone.goto(B);
-  await heading(phone, "施設をさがす");
+  await heading(phone, "イベントに参加する");
   assert.equal(await arrival.count(), 0, "予約が無い");
   const times = [0, 24 * 60].map((minutes) => timeOf(dateOf(new Date()), minutes));
   const prices = { general: { visitor: 1500, member: 1300 } };
@@ -86,7 +86,7 @@ await step("お客さんが、スマホで QR を読むと、きょうの自分�
   assert.deepEqual([status, arrivedBy], ["arrived", "customer"]);
   // 受付が済むと、入口は消える
   await phone.goto(B);
-  await heading(phone, "施設をさがす");
+  await heading(phone, "イベントに参加する");
   assert.equal(await arrival.count(), 0);
   await phone.goto(`${B}/reservations`);
   await phone.locator(".tickets").getByText("受付済み").waitFor();
