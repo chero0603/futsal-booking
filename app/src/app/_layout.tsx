@@ -2,8 +2,9 @@ import { clearLastNotificationResponse, useLastNotificationResponse } from "expo
 import { useRouter } from "expo-router";
 import { Tabs } from "expo-router/js-tabs";
 import { useEffect } from "react";
-import { Appearance, type ColorValue, Image, type ImageSourcePropType, StatusBar } from "react-native";
+import { Appearance, type ColorValue, Image, type ImageSourcePropType, Platform, StatusBar } from "react-native";
 import { linkOf } from "../links.ts";
+import { detachesHiddenTabs } from "../tabs.ts";
 
 // 画面は明るい色だけで作ってあるので、スマホがダークモードでも合わせる
 Appearance.setColorScheme("light");
@@ -31,10 +32,9 @@ export default function Layout() {
   return (
     <>
       <StatusBar barStyle="dark-content" />
-      {/* 裏のタブも画面につないでおく。外すと、Android では、裏で開き終わった画面の知らせ（web.tsx の receive）が、開き直すまで届かない。
-          はじめに書いたタブ（参加する）は、Android の「戻る」で、ほかのタブから戻る先になる（expo-router の決まり） */}
+      {/* はじめに書いたタブ（参加する）は、Android の「戻る」で、ほかのタブから戻る先になる（expo-router の決まり） */}
       <Tabs
-        detachInactiveScreens={false}
+        detachInactiveScreens={detachesHiddenTabs(Platform.OS)}
         screenOptions={{ headerShown: false, tabBarActiveTintColor: "#111", tabBarInactiveTintColor: "#767676" }}
       >
         <Tabs.Screen name="index" options={tab("参加する", require("../../assets/join.png"))} />
