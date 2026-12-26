@@ -1,4 +1,4 @@
-// 施設をさがす画面に出す空きを、データベースからまとめて読むところ（src/infra/db/facilities.ts の openings）
+// コートを借りる画面に出す空きを、データベースからまとめて読むところ（src/infra/db/facilities.ts の openings）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { DAY_END } from "../src/domain/court-rate.ts";
@@ -6,7 +6,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import { facilityStore } from "../src/infra/db/facilities.ts";
 import { type App, startApp } from "./app.ts";
 import { FRIDAY, h, NOW } from "./ledger.ts";
-import { close, lend, open } from "./search.ts";
+import { choose, close, lend, open, PLACES } from "./search.ts";
 
 /** 江東区に、コートが 2 面の施設を、ids の数だけ足す */
 function add(app: App, ids: string[]) {
@@ -24,35 +24,31 @@ function opened(t: TestContext) {
 }
 const DAY = [timeOf(FRIDAY, 0), timeOf(FRIDAY, DAY_END)] as const;
 
-test("並べる施設の数が増えても、どの画面でも、データベースへの問い合わせの回数は増えない", async (t) => {
+test("並べる施設の数が増えても、どの場所の決め方でも、データベースへの問い合わせの回数は増えない", async (t) => {
   const app = opened(t);
   const tab = app.browser();
-  assert.equal((await tab.post("/near", { here: "35.67, 139.80" })).location, "/near");
-  const count = async (path: string) => {
+  const count = async (place: (typeof PLACES)[number]) => {
+    await choose(tab, place);
     let queries = 0;
     app.hook.before = () => {
       queries += 1;
     };
-    const { status, text } = await tab.get(path);
-    assert.equal(status, 200, path);
-    return { queries, cards: text.split("に始められる時刻").length - 1 };
+    const { status, text } = await tab.get(`/court?date=${FRIDAY}`);
+    assert.equal(status, 200);
+    return { queries, cards: text.split('<ul class="parts"').length - 1 };
   };
-  const screens = ["/area/13", "/area/13108", "/near", `/search?${new URLSearchParams({ q: "港町駅" })}`, "/"];
   const before = [];
-  for (const path of screens) before.push(await count(path));
+  for (const place of PLACES) before.push(await count(place));
   assert.deepEqual(
     before.map(({ cards }) => cards),
-    [1, 1, 1, 1, 1],
+    [1, 1, 1],
   );
   add(
     app,
     Array.from({ length: 29 }, (_, i) => `g${i}`),
   );
-  for (const [i, path] of screens.entries()) {
-    const { queries, cards } = await count(path);
-    assert.equal(cards, path === "/" ? 3 : 30, path);
-    assert.equal(queries, before[i]?.queries, path);
-  }
+  for (const [i, place] of PLACES.entries())
+    assert.deepEqual(await count(place), { queries: before[i]?.queries, cards: 30 }, JSON.stringify(place));
 });
 
 test("空きを数えるのに使うものは、施設のページと同じ。隠したコートと料金の種類は、入らない", async (t) => {

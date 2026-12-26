@@ -5,7 +5,7 @@ import { LEFT, type Notice } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, type EventContent, type EventType } from "../../domain/event.ts";
 import { type EventSigns, LEVEL_IDS } from "../../domain/event-signs.ts";
-import { type Asked, LIMIT, startsIn } from "../../domain/event-search.ts";
+import { type Asked, type DayCount, LIMIT, startsIn } from "../../domain/event-search.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, unlessTaken } from "./court-uses.ts";
@@ -98,7 +98,7 @@ const within = (db: D1Database, tenantId: string, from: Date, to: Date, shown = 
     eventRow,
   );
 
-/** さがす画面に出す回。kinds は、施設の料金の種類（隠したものを除く） */
+/** ホーム（参加する）に出す回。kinds は、施設の料金の種類（隠したものを除く） */
 const searchRow = eventRow.omit({ courts: true, hasEntries: true, waiting: true }).extend({
   tenantId: z.string(),
   kinds: json
@@ -106,31 +106,38 @@ const searchRow = eventRow.omit({ courts: true, hasEntries: true, waiting: true 
     .transform((kinds) => kinds.filter((kind) => !kind.hidden)),
 });
 /**
- * さがす画面に出す回を、始まる順に、上限の 1 つ先まで。問い合わせは、施設の数によらず 1 回。締め切った回・中止した回・名前を
- * 出さない回は除き、満員の回は除かない（空きを待てるように）
+ * ホームに出す回（?1〜?5 は、施設の ID・始まる時刻の範囲・種類・いまの時刻）。締め切った回・中止した回・名前を出さない回は除き、
+ * 満員の回は除かない（空きを待てるように）
  */
-function search(db: D1Database, tenantIds: string[], { date: day, type, now }: Asked) {
-  const { from, to } = startsIn({ date: day });
-  return all(
+const SEARCHED = `e."tenantId" IN (SELECT "value" FROM json_each(?1)) AND e."startAt" >= ?2 AND e."startAt" < ?3
+  AND e."type" = ?4 AND e."showName" AND e."canceledAt" IS NULL
+  AND strftime('%Y-%m-%dT%H:%M:%fZ', e."startAt", '-' || e."closeHours" || ' hours') >= ?5`;
+function searchedBy(tenantIds: string[], { type, now, ...span }: Asked) {
+  const { from, to } = startsIn(span);
+  return [JSON.stringify(tenantIds), from.toISOString(), to.toISOString(), type, now.toISOString()];
+}
+/** ホームに出す回を、始まる順に、上限の 1 つ先まで。問い合わせは、施設の数によらず 1 回 */
+const search = (db: D1Database, tenantIds: string[], asked: Asked) =>
+  all(
     db
       .prepare(
         `SELECT e.*, ${ENTERED} AS "entered", f."kinds" FROM "event" e JOIN "facility" f ON f."tenantId" = e."tenantId"
-         WHERE e."tenantId" IN (SELECT "value" FROM json_each(?1)) AND e."startAt" >= ?2 AND e."startAt" < ?3
-           AND e."type" = coalesce(?4, e."type") AND e."showName" AND e."canceledAt" IS NULL
-           AND strftime('%Y-%m-%dT%H:%M:%fZ', e."startAt", '-' || e."closeHours" || ' hours') >= ?5
-         ORDER BY e."startAt", e."endAt", e."id" LIMIT ?6`,
+         WHERE ${SEARCHED} ORDER BY e."startAt", e."endAt", e."id" LIMIT ?6`,
       )
-      .bind(
-        JSON.stringify(tenantIds),
-        from.toISOString(),
-        to.toISOString(),
-        type ?? null,
-        now.toISOString(),
-        LIMIT + 1,
-      ),
+      .bind(...searchedBy(tenantIds, asked), LIMIT + 1),
     searchRow,
   );
-}
+/** ホームに出す回の、日（日本時間）ごとの数。回のある日だけを、日にちの順に */
+const countDays = (db: D1Database, tenantIds: string[], asked: Asked): Promise<DayCount[]> =>
+  all(
+    db
+      .prepare(
+        `SELECT date(e."startAt", '+9 hours') AS "date", count(*) AS "count" FROM "event" e
+         WHERE ${SEARCHED} GROUP BY 1 ORDER BY 1`,
+      )
+      .bind(...searchedBy(tenantIds, asked)),
+    z.object({ date: z.string(), count: z.number() }),
+  );
 
 /** 列（level・alone・ball・bib・shoes）の順の値 */
 const signValues = (v: EventSigns) => [v.level, ...[v.alone, v.ball, v.bib, v.shoes].map(Number)];
@@ -252,6 +259,7 @@ export const eventStore = (db: D1Database) => ({
 
   /** 近くのイベント（src/domain/event-search.ts）に出す回 */
   search: (tenantIds: string[], asked: Asked) => search(db, tenantIds, asked),
+  countDays: (tenantIds: string[], asked: Asked) => countDays(db, tenantIds, asked),
 
   change: (tenantId: string, id: Version, v: Changed, log: Log, opened: Notice | null, now = new Date()) =>
     changeEvent(db, tenantId, id, v, log, opened, now),

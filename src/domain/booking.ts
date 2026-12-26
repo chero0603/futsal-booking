@@ -126,16 +126,6 @@ export function slotOf(day: BookingDay, court: Court, asked: Asked) {
 /** 1 人が、1 つの施設に持てる、先の予約の数。コートの予約と、イベントの申し込みを合わせて数える */
 export const MAX_AHEAD = 10;
 
-/** start から、いちばん長く借りられるコート。同じ長さなら、1 面のコートを先に、並び順で選ぶ。どれも借りられなければ undefined */
-export function longestCourt(day: BookingDay, start: number): Court | undefined {
-  const free = day.courts
-    .filter((court) => startTimes([court], day.date, day).includes(start))
-    .map((court) => ({ court, end: Math.max(...endsOf(day, court, start, null).map(({ end }) => end)) }));
-  const latest = Math.max(...free.map(({ end }) => end));
-  const longest = free.filter(({ end }) => end === latest).map(({ court }) => court);
-  return longest.find(({ parts }) => parts === null) ?? longest[0];
-}
-
 /**
  * お客さんが、表の ○ を押して選ぶときの枠（slotOf）。選べるはじまりは、頼まれた時刻の入る ○ の中だけにする。
  * 頼まれた時刻から借りられなければ null

@@ -6,18 +6,33 @@ import type { Page } from "./views/layout.ts";
 
 export type Frame = NonNullable<Page["frame"]>;
 
-/** お客さんが施設をさがす画面。地域と現在地の画面・さがした結果・施設のページ（BELOW_SEARCH）は、この下にあるものとして扱う */
-const SEARCH = { href: "/", label: "さがす" };
-const BELOW_SEARCH = ["/area", "/near", "/search", "/f"];
+/** 共通のメニューの 1 つ */
+type MenuItem = Omit<Frame["menu"][number], "current">;
 
+/** お客さんの、近くのイベントに参加する画面（ホーム） */
+const JOIN: MenuItem = { href: "/", label: "参加する", icon: "ball" };
+/** お客さんの、コートを借りる画面 */
+const COURT: MenuItem = { href: "/court", label: "コート", icon: "court" };
 /** お客さんの、予約の一覧。会員でない人も、メールの確認コードで開ける */
-const BOOKED = { href: RESERVATIONS, label: "予約の一覧" };
+const BOOKED: MenuItem = { href: RESERVATIONS, label: "予約", icon: "booked" };
+const MYPAGE: MenuItem = { href: "/mypage", label: "マイページ", icon: "me" };
+const LOGIN: MenuItem = { href: "/login", label: "ログイン", icon: "me" };
+
+/** お客さんのどの画面を、メニューのどれの中とするか。施設のページは、イベントなら「参加する」、ほかは「コート」 */
+function menuPath(c: C) {
+  const { path } = c.req;
+  if (path === "/days") return JOIN.href;
+  if (path === "/place") return c.req.query("from") === "court" ? COURT.href : JOIN.href;
+  const [, top, , page] = path.split("/");
+  if (top !== "f") return path;
+  return page === "events" ? JOIN.href : COURT.href;
+}
 
 /** スタッフのアカウントの画面（施設の切り替え・パスキー・ログアウト） */
 export const STAFF_ACCOUNT = { href: "/staff/account", label: "アカウント" };
 
 /** メニューのリンクに、いま開いている画面（path）の印を付ける。リンクの先より下の階層の画面は、いちばん近いリンクに付ける */
-export function menuOf(c: C, links: { href: string; label: string }[], path = c.req.path): Frame["menu"] {
+export function menuOf(c: C, links: MenuItem[], path = c.req.path): Frame["menu"] {
   const above = links.map((link) => link.href).filter((href) => `${path}/`.startsWith(`${href}/`));
   const nearest = above.sort((a, b) => b.length - a.length)[0];
   return links.map((link) => ({ ...link, current: link.href === nearest }));
@@ -30,14 +45,13 @@ export function menuOf(c: C, links: { href: string; label: string }[], path = c.
 export async function defaultFrame(c: C): Promise<Frame | null> {
   if (inApp(c)) return null;
   const under = (top: string) => `${c.req.path}/`.startsWith(`${top}/`);
-  const named = (href: string, ...links: { href: string; label: string }[]): Frame => ({
+  const named = (href: string, ...links: MenuItem[]): Frame => ({
     home: { name: c.env.config.appName, href },
     menu: menuOf(c, links),
   });
   if (under("/admin")) return named("/admin");
   if (under("/staff/login")) return named("/staff", { href: "/staff/login", label: "ログイン" });
   if (under("/staff")) return { ...named("/staff"), menu: menuOf(c, [STAFF_ACCOUNT], STAFF_ACCOUNT.href) };
-  const mine = (await getSession(c)) ? { href: "/mypage", label: "マイページ" } : { href: "/login", label: "ログイン" };
-  const path = BELOW_SEARCH.some(under) ? SEARCH.href : c.req.path;
-  return { ...named("/"), menu: menuOf(c, [SEARCH, BOOKED, mine], path) };
+  const mine = (await getSession(c)) ? MYPAGE : LOGIN;
+  return { ...named("/"), menu: menuOf(c, [JOIN, COURT, BOOKED, mine], menuPath(c)) };
 }

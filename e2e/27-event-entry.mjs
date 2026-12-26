@@ -76,7 +76,7 @@ const change = (page, name) => page.getByRole("link", { name, exact: true }).cli
 /** イベントのページの「参加する」を押して、申し込む画面を開く */
 async function join(page, id) {
   await page.goto(B + pageOf(id));
-  await page.getByRole("link", { name: "参加する" }).click();
+  await bar(page).getByRole("link", { name: "参加する" }).click();
   await heading(page, ASK);
 }
 /** 下の帯が、画面の下（共通のメニューがあれば、そのすぐ上）に、隠れずに見えていて、押すものが 48px 以上あること */
@@ -137,7 +137,7 @@ await step(
   "会員でない人も、メールアドレスと確認コードだけで申し込める。受付番号が出て、メールが届き、表の人数が増える",
   async () => {
     await phone.goto(B + pageOf(PICKUP));
-    await phone.getByRole("link", { name: "参加する" }).tap();
+    await bar(phone).getByRole("link", { name: "参加する" }).tap();
     const url = entryOf(PICKUP, "n-general=1");
     const next = `next=${encodeURIComponent(url)}`;
     await phone.waitForURL(`${B}/login?${next}`);
@@ -219,7 +219,7 @@ await step(
 );
 
 await step(
-  "会員で、前に入れた名前と電話番号があれば、イベントのページから 2 回押すだけ（参加する・申し込む）で申し込める",
+  "会員で、前に入れた名前と電話番号があれば、ホームから 3 回、イベントのページからなら 2 回押すだけ（回を選ぶ・参加する・申し込む）で申し込める",
   async () => {
     const email = "tsudoi-again@example.com";
     const again = new Client(UA.iphone);
@@ -235,7 +235,7 @@ await step(
     let taps = 0;
     const tap = async (role, name) => {
       taps += 1;
-      await page.getByRole(role, { name, exact: true }).tap();
+      await bar(page).getByRole(role, { name, exact: true }).tap();
     };
     await page.goto(B + pageOf(PICKUP));
     await tap("link", "参加する");
@@ -247,6 +247,21 @@ await step(
     assert.equal(taps, 2);
     const { name, people, price } = entriesOf(PICKUP).at(-1);
     assert.deepEqual([name, people, price], ["集井 三郎", 1, 1500]);
+
+    // ホームからでも、3 回（回を選ぶ・参加する・申し込む）。ほかの施設は、近くに出さない
+    db.exec(`UPDATE "facility" SET "city" = CASE "tenantId" WHEN 'tsudoi' THEN '13101' ELSE '' END`);
+    const next = { title: "明日の回", courts: ["B"], prices: PRICES };
+    const NEXT = addEvent("tsudoi", "next", at(19, 21, addDays(day, -1)), next);
+    await page.goto(`${B}/place?pref=13`);
+    await page.getByRole("button", { name: "千代田区" }).tap();
+    await page.waitForURL(`${B}/`);
+    taps = 1;
+    await page.locator("ul.cards a").tap();
+    await tap("link", "参加する");
+    await heading(page, ASK);
+    await tap("button", "申し込む");
+    await heading(page, DONE);
+    assert.deepEqual([taps, entriesOf(NEXT).length], [3, 1]);
 
     // 「変える」を押せば、直せる
     await join(page, CUP);

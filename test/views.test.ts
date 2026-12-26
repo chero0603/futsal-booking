@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { dirname, posix } from "node:path";
 import { test } from "node:test";
+import { signedIn, type Tab } from "./flows.ts";
+import { plain } from "./ledger.ts";
+import { choose, hold, open } from "./search.ts";
 
 const views = globSync(["src/http/views/**/*.ts", "src/features/**/views.ts"]).map((f) => f.replaceAll("\\", "/"));
 
@@ -24,4 +27,47 @@ test("画面の組み立てのファイルは、HTML を作る道具・ほかの
   for (const file of views) assert.deepEqual(others(file, readFileSync(file, "utf8")), [], file);
   const text = `import {\n  getSession,\n} from "../../http/session.ts";\nexport { login } from "./routes.ts";\n`;
   assert.deepEqual(others("src/features/login/views.ts", text), ["../../http/session.ts", "./routes.ts"]);
+});
+
+/** 共通のメニュー。いまの画面のものには * が付く */
+const menu = async (tab: Tab, path: string) =>
+  [
+    ...((await tab.get(path)).text.split('<nav class="menu"')[1]?.split("</nav>")[0] ?? "").matchAll(
+      /<a href="([^"]*)"([^>]*)>(<svg class="sign" [^>]*aria-hidden="true">.*?<\/svg>)?(.*?)<\/a>/gs,
+    ),
+  ].map(([, href, current, icon, label]) =>
+    [icon ? "" : "(アイコンなし)", current === ' aria-current="page"' ? "*" : "", plain(label ?? ""), " ", href].join(
+      "",
+    ),
+  );
+
+test("お客さんのメニューは、参加する・コート・予約・マイページ（ログイン前はログイン）の 4 つで、どれにもアイコンが付く。いまの画面に印が付く", async (t) => {
+  const { app, tab } = await signedIn(t);
+  open(app, "umi", "うみ", "13108");
+  const id = await hold(app, "umi", "個サル");
+  const guest = app.browser();
+  for (const who of [guest, tab]) await choose(who, { area: "13108" });
+  const items = ["参加する /", "コート /court", "予約 /reservations"];
+  const marked = (all: string[], current?: string) => all.map((item) => (item === current ? `*${item}` : item));
+  for (const [who, last] of [
+    [guest, "ログイン /login"],
+    [tab, "マイページ /mypage"],
+  ] as const)
+    for (const [path, current] of [
+      ["/", items[0]],
+      ["/?type=school", items[0]],
+      ["/days", items[0]],
+      ["/place", items[0]],
+      ["/f/umi/events", items[0]],
+      [`/f/umi/events/${id}`, items[0]],
+      ["/court", items[1]],
+      ["/place?from=court", items[1]],
+      ["/f/umi", items[1]],
+      ["/f/umi/guide", items[1]],
+      ["/help/recovery", undefined],
+    ] as const)
+      assert.deepEqual(await menu(who, path), marked([...items, last], current), path);
+  assert.deepEqual(await menu(guest, "/login"), marked([...items, "ログイン /login"], "ログイン /login"));
+  assert.deepEqual(await menu(tab, "/mypage"), marked([...items, "マイページ /mypage"], "マイページ /mypage"));
+  assert.deepEqual(await menu(tab, "/reservations"), marked([...items, "マイページ /mypage"], items[2]));
 });

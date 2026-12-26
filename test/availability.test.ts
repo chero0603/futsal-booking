@@ -1,15 +1,12 @@
-// 施設をさがす画面に出す、空いている時刻（src/domain/availability.ts。docs/booking.md「施設をさがす」）。空きの数え方そのものは
+// コートの画面に出す、昼と夜の空き（src/domain/availability.ts。docs/booking.md「コートを借りる」）。空きの数え方そのものは
 // test/schedule.test.ts、画面は test/open-times-screens.test.ts で確かめる
 import assert from "node:assert/strict";
-import { z } from "zod";
-import { DAY_PARTS, type DayPart, openTimes, searchDates } from "../src/domain/availability.ts";
-import { clock } from "../src/domain/court-rate.ts";
+import { openParts, searchDates } from "../src/domain/availability.ts";
 import { schedule } from "../src/domain/schedule.ts";
 import { at, court, FRIDAY, h, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
-import { shaped } from "./helpers.ts";
 
-type Day = Parameters<typeof openTimes>[0];
+type Day = Parameters<typeof openParts>[0];
 const RULES = { step: 30, minMinutes: 60, openDays: 60, closeHours: 1 } as const;
 const day = (over: Partial<Day> = {}): Day => ({
   date: FRIDAY,
@@ -19,33 +16,47 @@ const day = (over: Partial<Day> = {}): Day => ({
   now: at(TODAY, h(14, 40)),
   ...over,
 });
-/** 札に並ぶ時刻（例: 10:00 11:00） */
-const times = (over: Partial<Day> = {}, part?: DayPart) =>
-  shaped(z.array(z.number()), openTimes(day(over), part))
-    .map(clock)
-    .join(" ");
+/** 昼と夜の空き（例: open few）。変異の計測で、何も返さなくなったときも、比べて落ちるように、分けずに読む */
+const parts = (over: Partial<Day> = {}) => {
+  const found: Partial<ReturnType<typeof openParts>> | undefined = openParts(day(over));
+  return `${found?.day} ${found?.night}`;
+};
+/** 10〜23 時のうち、start から end までだけ空いているようにする、ふさがり */
+const only = (start: number, end: number) => [use("A", h(10), start), use("A", end, h(23))];
 
-test("日にちは、今日から 14 日分を選べる。時間帯は、昼と夜", () => {
+test("日にちは、今日を入れて 14 日分を選べる", () => {
   assert.deepEqual(
     searchDates("2026-12-23"),
     ["23", "24", "25", "26", "27", "28", "29", "30", "31"]
       .map((date) => `2026-12-${date}`)
       .concat(["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04", "2027-01-05"]),
   );
-  assert.deepEqual(DAY_PARTS, ["day", "night"]);
 });
 
-test("1 時間ごとに 1 つずつ、どれか 1 面でも借りられる、いちばん早い時刻が並ぶ", () => {
-  assert.equal(times(), "10:00 11:00 12:00 13:00 14:00 15:00 16:00 17:00 18:00 19:00 20:00 21:00 22:00");
-  const uses = [use("A", h(10), h(19, 30)), use("A", h(21), h(23)), use("B", h(12), h(23))];
-  assert.equal(times({ uses }), "19:30 20:00");
-  assert.equal(times({ uses, courts: [court("A"), court("B")] }), "10:00 11:00 19:30 20:00", "コートの順によらない");
-  const both = [use("A", h(10), h(19, 30)), use("A", h(21), h(23)), use("B", h(10), h(19))];
-  assert.equal(times({ uses: both, courts: [court("A"), court("B")] }), "19:00 20:00 21:00 22:00");
-  assert.equal(times({ courts: [court("A", { rates: [rate(0, h(2))] })] }), "0:00 1:00");
+test("始められる時間帯（1 時間ごと）が、3 つ以上なら空きあり、1 つか 2 つなら残りわずか、無ければ空きなし", () => {
+  assert.equal(parts(), "open open");
+  assert.equal(parts({ uses: only(h(11), h(14)) }), "open none", "11・12・13 時から");
+  assert.equal(parts({ uses: only(h(11), h(13)) }), "few none", "11・12 時から");
+  assert.equal(parts({ uses: only(h(11), h(12)) }), "few none", "11 時から");
+  assert.equal(parts({ uses: only(h(11), h(11, 30)) }), "none none", "いちばん短い時間に足りない");
+  assert.equal(parts({ uses: only(h(18), h(21)) }), "none open");
+  assert.equal(parts({ uses: only(h(18), h(20)) }), "none few");
+  // 18:00・18:15・18:30・18:45・19:00 から始められるが、時間帯は 18 時と 19 時の 2 つ
+  assert.equal(parts({ uses: only(h(18), h(19, 30)), rules: { ...RULES, step: 15, minMinutes: 30 } }), "none few");
+  const uses = ["A", "B"].flatMap((id) => [use(id, h(10), h(18)), use(id, h(20), h(23))]);
+  assert.equal(parts({ uses, courts: [court("A"), court("B")] }), "none few", "何面空いていても、1 つと数える");
 });
 
-test("数え方は、スケジュール表の ○ と同じ。表に ○ のある時間だけが、残らず並ぶ", () => {
+test("昼は 17 時より前、夜は 17 時からに始まる時刻で数える", () => {
+  assert.equal(parts({ uses: only(h(14), h(20)) }), "open open", "14・15・16 時からと、17・18・19 時から");
+  assert.equal(parts({ uses: only(h(16), h(17)) }), "few none");
+  assert.equal(parts({ uses: only(h(16, 30), h(17, 30)) }), "few none", "終わりが 17 時を過ぎても、始まりで分ける");
+  assert.equal(parts({ uses: only(h(17), h(18)) }), "none few");
+  assert.equal(parts({ courts: [court("A", { rates: [rate(h(9), h(17))] })] }), "open none", "昼だけの施設");
+  assert.equal(parts({ courts: [court("A", { rates: [rate(0, h(3))] })] }), "open none", "0 時からの施設");
+});
+
+test("数え方は、スケジュール表の ○ と同じ。どれか 1 面でも借りられれば数え、受付の外の時刻は数えない", () => {
   const joined = [court("A", { rates: [] }), court("B", { rates: [] }), court("AB", { parts: ["A", "B"] })];
   const busy = [use("A", h(10), h(13, 15)), use("A", h(15), h(19, 30)), use("B", h(12), h(20, 45))];
   const situations: Partial<Day>[] = [
@@ -64,23 +75,25 @@ test("数え方は、スケジュール表の ○ と同じ。表に ○ のあ�
     const { date, ...conditions } = day(over);
     // 同じ日を、1 週間の表の中で見る
     const lines = schedule({ ...conditions, from: TODAY }).days.flatMap((d) => (d.date === date ? d.lines : []));
-    const marks = lines.flatMap(({ cells }) => cells.flatMap((cell) => (cell.use ? [] : [cell])));
-    const listed = shaped(z.array(z.number()), openTimes(day(over)));
-    for (const time of listed) {
-      assert.ok(
-        marks.some(({ start, end }) => start <= time && time < end),
-        `${clock(time)} の ○ が無い`,
-      );
-      assert.ok(
-        lines.some(({ starts }) => starts.has(time)),
-        `${clock(time)} からは借りられない`,
-      );
-    }
-    const hours = new Set(listed.map((time) => Math.floor(time / 60)));
-    for (const { from } of marks) assert.ok(hours.has(Math.floor(from / 60)), `${clock(from)} が並ばない`);
-    return listed.length > 0;
+    const hours = new Set(lines.flatMap(({ starts }) => [...starts.keys()].map((time) => Math.floor(time / 60))));
+    const daytime = [...hours].filter((hour) => hour < 17).length;
+    const levelOf = (count: number) => (count >= 3 ? "open" : count ? "few" : "none");
+    const found = parts(over);
+    assert.equal(found, `${levelOf(daytime)} ${levelOf(hours.size - daytime)}`);
+    return found;
   });
-  assert.deepEqual(seen, [true, true, true, true, true, true, true, false, false, false], "空きのある場面と無い場面");
+  assert.deepEqual(seen, [
+    "open open",
+    "open open", // 10・11・13・14 時台と、19〜22 時台
+    "few open", // 90 分からだと、10・13 時台と、19〜21 時台
+    "open open", // 正時からだけだと、10・11・14 時と、20〜22 時
+    "none few", // 2 面とも空くのは、21・22 時台だけ
+    "few open", // 今日は、15:40 より後の時刻だけを受け付ける
+    "none open",
+    "none none",
+    "none none",
+    "none none",
+  ]);
 });
 
 test("ふさがりを読むのは、コートが何面あっても、1 件につき 1 回だけ（多くの施設を並べる画面でも、計算が重くならない）", () => {
@@ -94,18 +107,8 @@ test("ふさがりを読むのは、コートが何面あっても、1 件につ
         return at(FRIDAY, h(10));
       },
     }));
-    assert.equal(times({ courts, uses }), "22:00");
+    assert.equal(parts({ courts, uses }), "none few");
     return reads;
   };
   assert.deepEqual([1, 4, 8].map(readsOf), [1, 4, 8]);
-});
-
-test("昼は 17 時より前、夜は 17 時からに始まる時刻だけが並ぶ", () => {
-  assert.equal(times({}, "day"), "10:00 11:00 12:00 13:00 14:00 15:00 16:00");
-  assert.equal(times({}, "night"), "17:00 18:00 19:00 20:00 21:00 22:00");
-  const uses = [use("A", h(10), h(16, 30)), use("A", h(18), h(20))];
-  assert.equal(times({ uses }), "16:30 17:00 20:00 21:00 22:00");
-  assert.equal(times({ uses }, "day"), "16:30");
-  assert.equal(times({ uses }, "night"), "17:00 20:00 21:00 22:00");
-  assert.equal(times({ courts: [court("A", { rates: [rate(h(9), h(17))] })] }, "night"), "", "昼だけの施設");
 });

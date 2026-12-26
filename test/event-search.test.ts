@@ -1,7 +1,7 @@
-// さがす画面の「イベントに参加する」に並べる回の、期間・順番・上限（src/domain/event-search.ts）。決まりは docs/booking.md
+// ホーム（参加する）に並べる回の、期間・開く日・順番・上限（src/domain/event-search.ts）。決まりは docs/booking.md
 // 「近くのイベント」。どの回を出すかは test/event-search-db.test.ts、画面は test/event-search-screens.test.ts
 import assert from "node:assert/strict";
-import { lastDate, nearbyEvents, startsIn } from "../src/domain/event-search.ts";
+import { countOn, nearbyEvents, pickDay, startsIn } from "../src/domain/event-search.ts";
 import { at, FRIDAY, h } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -23,9 +23,36 @@ test("回と一緒に、開く施設のものを返す。並べた施設の中�
   });
 });
 
-test("選んだ日の 0 時から、14 日先の日の終わりまでに始まる回を出す", () => {
-  assert.equal(lastDate({ date: FRIDAY }), "2027-01-08");
-  assert.deepEqual(startsIn({ date: FRIDAY }), { from: at(FRIDAY, 0), to: at("2027-01-09", 0) });
+test("はじめの日の 0 時から、おわりの日の終わりまでに始まる回を出す", () => {
+  assert.deepEqual(startsIn({ first: FRIDAY, last: "2027-01-07" }), { from: at(FRIDAY, 0), to: at("2027-01-08", 0) });
+  assert.deepEqual(startsIn({ first: FRIDAY, last: FRIDAY }), { from: at(FRIDAY, 0), to: at("2026-12-26", 0) });
+});
+
+const DATES = ["2026-12-23", "2026-12-24", FRIDAY, "2026-12-26", "2026-12-27"];
+/** 24 日に 3 件、26 日に 1 件、27 日に 2 件 */
+const DAYS = countOn(DATES, [
+  { date: "2026-12-24", count: 3 },
+  { date: "2026-12-27", count: 2 },
+  { date: "2026-12-26", count: 1 },
+]);
+
+test("日にちごとの回の数。回の無い日は 0 にして、残らず並べる", () => {
+  assert.deepEqual(DAYS, [
+    { date: "2026-12-23", count: 0 },
+    { date: "2026-12-24", count: 3 },
+    { date: FRIDAY, count: 0 },
+    { date: "2026-12-26", count: 1 },
+    { date: "2026-12-27", count: 2 },
+  ]);
+});
+
+test("個人参加で開くのは、選んだ日。選んでいないか、その日に回が無ければ、回のあるいちばん早い日", () => {
+  assert.deepEqual(pickDay(DAYS, "2026-12-26"), { day: DAYS[3], next: DAYS[4] });
+  assert.deepEqual(pickDay(DAYS, undefined), { day: DAYS[1], next: DAYS[3] }, "次は、回のある日まで飛ばす");
+  for (const none of ["2026-12-23", FRIDAY, "2026-12-28", ""])
+    assert.deepEqual(pickDay(DAYS, none), { day: DAYS[1], next: DAYS[3] }, none);
+  assert.deepEqual(pickDay(DAYS, "2026-12-27"), { day: DAYS[4], next: undefined }, "その先に、回のある日が無い");
+  assert.deepEqual(pickDay(countOn(DATES, []), "2026-12-24"), { day: undefined, next: undefined });
 });
 
 test("日時の順に、施設をまたいで並べる。同じ時刻なら、施設の順（近い順）", () => {

@@ -83,7 +83,7 @@ await step("JavaScript を切っても、「−」「＋」で人数を選んで
     ["学生を1人にする", "n-general=1&n-student=1", "2,500円"],
     ["一般を0人にする", "n-general=0&n-student=1", "1,000円"],
   ]) {
-    await plain.getByRole("link", { name, exact: true }).tap();
+    await plain.locator("main").getByRole("link", { name, exact: true }).tap();
     await plain.waitForURL(B + entryOf(id, query));
     assert.equal(await textOf(plain.locator(".bar")), sum(price));
   }

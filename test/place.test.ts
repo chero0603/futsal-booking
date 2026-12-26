@@ -1,4 +1,4 @@
-// 緯度と経度を文から読むことと、距離（src/domain/place.ts。docs/booking.md「施設をさがす」）
+// 緯度と経度を文から読むことと、距離（src/domain/place.ts。docs/booking.md「場所を選ぶ」）
 import assert from "node:assert/strict";
 import { distance, distanceText, mapUrl, pointText, readPoint, readRoughPoint } from "../src/domain/place.ts";
 import { decision as test } from "./decision.ts";

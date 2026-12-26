@@ -1,5 +1,5 @@
-// イベントの HTML。札は、施設のページとさがす画面で、いっしょに使う。内容（eventDetails）は、スタッフのイベントの画面に出す（お客さんの
-// イベントのページは、features/facility/views.ts の eventBody）
+// イベントの HTML。札は、施設のページに出す。内容（eventDetails）は、スタッフのイベントの画面に出す（お客さんのイベントのページは、
+// features/facility/views.ts の eventBody）
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
 import { type Sign, signList } from "./signs.ts";
@@ -33,8 +33,7 @@ const priceTable = (
 )}</tbody></table>`;
 
 /**
- * イベントの札。status は、いまの状態（例: あと 3 人で開催）。place は、施設のページでは種類とコート、さがす画面では施設と
- * 市区町村、price は料金（例: 1 人 1,000円から）
+ * イベントの札（施設のページ）。status は、いまの状態（例: あと 3 人で開催）。place は種類とコート、price は料金（例: 1 人 1,000円から）
  */
 export type EventCard = {
   href: string;

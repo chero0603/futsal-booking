@@ -347,7 +347,7 @@
     if (!isChoosing() || pressed) return;
     // 閉じる前に頼んだものは、使わない
     latest += 1;
-    // 開いたときに増やした履歴を戻す。はじめから枠を選んで開いた画面（さがす画面の時刻など）なら、表だけの URL にする
+    // 開いたときに増やした履歴を戻す。はじめから枠を選んで開いた画面（ログインから戻ったときなど）なら、表だけの URL にする
     if (history.state?.sheet) history.back();
     else history.replaceState(null, "", `?from=${firstDay()}`);
   });

@@ -26,6 +26,7 @@ import { T0 } from "./helpers.ts";
 import { h, names, plain } from "./ledger.ts";
 import { at, book, FORM, LOGIN, termsOf, umi } from "./reserve.ts";
 import { codeRoutes, customerScreens, tenantRoutes } from "./routes.ts";
+import { choose } from "./search.ts";
 
 const APP =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 FutsalApp/1.0.0";
@@ -68,9 +69,9 @@ async function everyScreen(t: TestContext) {
   const key = "0123456789abcdef0123";
   app.db.exec(`UPDATE "booking" SET "shareKey" = '${key}'`);
   app.db.exec(`UPDATE "facility" SET "checkinKey" = '${key}'`);
-  // 空いている枠・人数・さがす言葉。使わない画面では、読まれない
+  // 空いている枠・人数・場所をさがす文字。使わない画面では、読まれない
   const query = `${at("/book", { start: "600", end: "660" }).split("?")[1]}&n-general=1&q=うみ`;
-  const paths = await customerScreens({ slug: "umi", eventId, id, key, code: "13108", provider: "line" });
+  const paths = await customerScreens({ slug: "umi", eventId, id, key, provider: "line" });
   return { app, member, eventId, urls: [...paths, `${eventPage(full)}/wait`].map((path) => `${path}?${query}`) };
 }
 
@@ -78,9 +79,9 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   const { app, member, eventId, urls } = await everyScreen(t);
   const waiting = app.browser();
   await waiting.post("/login/email", { email: "hanako@example.jp" });
-  await waiting.post("/near", { here: "35.67, 139.80" });
   const guest = app.browser();
   await signIn(app, guest, "jiro@example.jp");
+  for (const tab of [waiting, guest, member]) await choose(tab, { area: "13" });
   await member.post("/email/change", { email: "saburo@example.jp" });
   const opened = new Set<string>();
   const openAll = async (tab: Tab) => {
@@ -97,7 +98,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
       assert.match(res.app.headers.get("content-security-policy") ?? "", /; script-src 'self'/, url);
     }
   };
-  // コードの入力を待っている人（現在地も送った）、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
+  // コードの入力を待っている人、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
   for (const tab of [waiting, guest, member]) await openAll(tab);
   t.mock.timers.tick(10 * MINUTE);
   await openAll(member);
@@ -108,7 +109,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   );
 });
 
-test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、施設をさがす画面へ移る", async (t) => {
+test("アプリのマイページか予約の一覧でログアウトすると、そのタブの画面のまま、ログイン画面になる。ほかの画面とブラウザでは、ホームへ移る", async (t) => {
   const { tab } = await signedIn(t);
   /** ボタンのある画面 from からログアウトした先（ブラウザ、アプリ） */
   const logout = async (from: string) => {
