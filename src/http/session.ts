@@ -1,6 +1,6 @@
 // ログイン中の会員と、重要操作の前の本人確認（docs/rules.md「10分ルール」）
 import { z } from "zod";
-import { cookieOptions, FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
+import { cookieOptions, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 
@@ -10,6 +10,7 @@ export async function getSession(c: C): Promise<Session | null> {
   if (cached !== undefined) return cached;
   const s = await c.get("auth").api.getSession({ headers: c.req.raw.headers });
   c.set("session", s);
+  if (s) await endPrevious(c, s);
   return s;
 }
 
@@ -43,7 +44,7 @@ export function withNext(path: string, next: string | null | undefined, query: R
 export const toLogin = (c: C) => c.redirect(withNext("/login", nextOf(c)));
 
 // ---------- 再認証（重要操作の前の本人確認） ----------
-// 続きの操作（intent）を読むのは本人確認の画面（src/features/reauth）だけだが、Cookie の形と戻り先の一覧は
+// 続きの操作（intent）で操作へ戻るのは本人確認の画面（src/features/reauth）だけだが、Cookie の形と戻り先の一覧は
 // 書く側の requireFresh（各機能から呼ぶ）と同じものでなければならないので、ここにまとめて置く
 
 const INTENT_COOKIE = "reauth_intent";
@@ -67,18 +68,50 @@ const RETURN_PATHS = [
   /^\/account\/delete$/,
 ];
 
-export async function readIntent(c: C): Promise<Intent | null> {
+/** Cookie に残っている続きの操作。戻ってよいか（期限と戻り先）は readIntent で確かめる */
+async function savedIntent(c: C): Promise<Intent | null> {
   const raw = await c.var.cookies.get(c, INTENT_COOKIE);
   if (typeof raw !== "string") return null;
   try {
     const parsed = intentSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return null;
-    const intent = parsed.data;
-    if (intent.exp < Date.now() || !RETURN_PATHS.some((r) => r.test(intent.ret))) return null;
-    return intent;
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
+}
+
+/** 本人確認が済んだら続ける操作。期限（10 分）を過ぎていれば null */
+export async function readIntent(c: C): Promise<Intent | null> {
+  const intent = await savedIntent(c);
+  return intent && intent.exp >= Date.now() && RETURN_PATHS.some((r) => r.test(intent.ret)) ? intent : null;
+}
+
+/** 続きの操作を、いまから 10 分のあいだ続けられるように覚える。maxAge は、Cookie を残す時間（秒） */
+const saveIntent = (c: C, intent: Omit<Intent, "exp">, maxAge: number) =>
+  c.var.cookies.set(
+    c,
+    INTENT_COOKIE,
+    JSON.stringify({ ...intent, exp: Date.now() + FRESH_AGE_SEC * 1000 }),
+    cookieOptions(c.env.config, maxAge),
+  );
+
+/**
+ * コードが通り、いまのログイン（s）が新しいものに替わるとき、続きの操作を覚え直す。通信が切れて、次に開くのが何日後でも、いまの
+ * ログインを終わらせられるように（endPrevious）、Cookie はログインが続くあいだ残す
+ */
+export const keepIntent = (c: C, intent: Intent, s: Session) =>
+  saveIntent(c, { ...intent, sid: s.session.id }, LOGIN_AGE_SEC);
+
+/**
+ * 本人確認で新しいログインに替わっていたら、前のログインを終わらせる（端末の一覧に、同じ端末を 2 つ並べない。通知を受け取る設定は
+ * 引き継ぐ）。新しいログインの Cookie が端末に届いたと分かるのは、それで次の画面を開いたとき。それが続きの画面とは限らないので、
+ * どの画面でも行う
+ */
+async function endPrevious(c: C, s: Session) {
+  const intent = await savedIntent(c);
+  if (!intent || intent.sid === s.session.id) return;
+  await c.var.store.sessions.replace(intent.sid, s.session.id, s.user.id);
+  if (intent.exp < Date.now()) clearIntent(c);
 }
 
 /**
@@ -89,8 +122,7 @@ export async function requireFresh(c: C, ret: string, purpose: string): Promise<
   const s = await getSession(c);
   if (!s) return toLogin(c);
   if (isFresh(s.session.createdAt)) return s;
-  const intent: Intent = { ret, purpose, uid: s.user.id, sid: s.session.id, exp: Date.now() + FRESH_AGE_SEC * 1000 };
-  await c.var.cookies.set(c, INTENT_COOKIE, JSON.stringify(intent), cookieOptions(c.env.config, FRESH_AGE_SEC));
+  await saveIntent(c, { ret, purpose, uid: s.user.id, sid: s.session.id }, FRESH_AGE_SEC);
   return c.redirect("/reauth");
 }
 

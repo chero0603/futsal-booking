@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
-import { cookieOptions, deviceCookieName, isFresh } from "../src/domain/session.ts";
+import { cookieOptions, deviceCookieName, isFresh, LOGIN_AGE_SEC } from "../src/domain/session.ts";
 import { appConfig, T0 } from "./helpers.ts";
+
+test("ログインは 60 日続く", () => {
+  assert.equal(LOGIN_AGE_SEC, 5_184_000);
+});
 
 test("10分ルール: ログインから 10 分未満なら重要な操作を受け付け、10 分たったら本人確認を求める", () => {
   assert.equal(isFresh(new Date(T0 - 599_999), T0), true);

@@ -10,7 +10,7 @@ import { loadAccounts } from "../../http/member.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode } from "../../http/send-code.ts";
-import { clearIntent, getSession, readIntent, toLogin } from "../../http/session.ts";
+import { clearIntent, getSession, keepIntent, readIntent, toLogin } from "../../http/session.ts";
 import { checkFields, errorOn, FIELDS, pageError } from "../../http/fields.ts";
 import { type CodeState, messageBody } from "../../http/views/pages.ts";
 import { resendNotice, sendError } from "../../usecases/send-code.ts";
@@ -60,7 +60,8 @@ reauth.get("/reauth", async (c) => {
   );
 });
 
-reauth.get("/reauth/cancel", (c) => {
+reauth.get("/reauth/cancel", async (c) => {
+  await getSession(c); // 続きの操作を忘れる前に、本人確認の前のログインを終わらせる（コードは通っていたとき）
   clearIntent(c);
   return c.redirect("/mypage");
 });
@@ -110,7 +111,8 @@ reauth.post("/reauth/email", async (c) => {
 
 reauth.post("/reauth/email/verify", async (c) => {
   const s = await getSession(c);
-  if (!s || !(await readIntent(c))) return c.redirect("/mypage");
+  const intent = await readIntent(c);
+  if (!s || !intent) return c.redirect("/mypage");
   const email = (await reauthMethods(c, s)).email;
   if (!email) return c.redirect("/reauth");
   const { otp } = await readForm(c, otpForm);
@@ -121,6 +123,7 @@ reauth.post("/reauth/email/verify", async (c) => {
     err: { code },
   } = await signInWithCode(c, email, otp);
   if (!res.ok) return reauthCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
+  await keepIntent(c, intent, s);
   return redirectWithCookies(c, "/reauth/done", res.headers);
 });
 
@@ -143,10 +146,6 @@ reauth.get("/reauth/done", async (c) => {
     );
   }
   if (!isFresh(s.session.createdAt)) return c.redirect("/reauth?error=stale");
-  // 本人確認の前のセッションを消し、端末一覧に同じ端末が2つ並ばないようにする
-  if (intent.sid !== s.session.id) {
-    await c.var.store.sessions.replace(intent.sid, s.session.id, s.user.id);
-  }
   clearIntent(c);
   return c.redirect(intent.ret);
 });

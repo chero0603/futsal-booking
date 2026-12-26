@@ -91,6 +91,77 @@ test("ログインの期限が切れたスマホは、毎日の掃除で外れ�
   assert.deepEqual(devices(app), []);
 });
 
+/** 重要な操作の前の本人確認で、コードを送るところまで（ログインから 10 分たっている） */
+async function askCode(t: TestContext, tab: Tab) {
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  assert.equal((await tab.get("/email/change")).location, "/reauth");
+  assert.equal((await tab.post("/reauth/email")).status, 200);
+}
+
+test("本人確認のコードが通った直後に通信が切れても、その後にログアウトすると、そのスマホは外れる", async (t) => {
+  // 続きの画面（/reauth/done）を開けなかった後に、すること
+  const nexts = {
+    "本人確認をやめて、ログアウトする": async (_: TestContext, tab: Tab) =>
+      assert.equal((await tab.get("/reauth/cancel")).location, "/mypage"),
+    "マイページのタブに移って、ログアウトする": async (_: TestContext, tab: Tab) =>
+      assert.equal((await tab.get("/mypage")).status, 200),
+    "ほかの画面を開かずに、ログアウトする": async () => {},
+    "3 日後に開いて、ログアウトする": async (s: TestContext, tab: Tab) => {
+      s.mock.timers.setTime(T0 + 3 * DAY);
+      assert.equal((await tab.get("/mypage")).status, 200);
+      assert.equal(tab.cookies.has("reauth_intent"), false, "期限を過ぎた続きの操作は、片付けたら忘れる");
+    },
+  };
+  for (const [name, next] of Object.entries(nexts))
+    await t.test(name, async (s) => {
+      const { app, tab } = await receiving(s);
+      await askCode(s, tab);
+      const passed = await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+      assert.equal(passed.location, "/reauth/done");
+      const kept = passed.headers.getSetCookie().map((c) => /^(\w+).*Max-Age=(\d+)/.exec(c)?.slice(1));
+      assert.deepEqual(
+        kept.find((c) => c?.[0] === "reauth_intent")?.[1],
+        `${(60 * DAY) / 1000}`,
+        "ログインと同じだけ残す",
+      );
+      await next(s, tab);
+      await tab.post("/logout");
+      assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+      assert.equal(rows(app, "session", "id").length, 1, "タブレットのログインだけが残る");
+    });
+});
+
+test("本人確認のコードが通った直後に通信が切れ、本人確認をやり直しても、その後にログアウトすると、そのスマホは外れる", async (t) => {
+  const { app, tab } = await receiving(t);
+  await askCode(t, tab);
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  t.mock.timers.setTime(T0 + 12 * MINUTE);
+  assert.equal((await tab.get("/reauth")).status, 200);
+  await tab.post("/reauth/email");
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+  assert.equal(rows(app, "session", "id").length, 2, "スマホとタブレットのログインが 1 つずつ");
+  await tab.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("本人確認の 10 分の期限の直前にコードを送っても、続きの画面へ進める。その後にログアウトすると、そのスマホは外れる", async (t) => {
+  const { app, tab } = await receiving(t);
+  await askCode(t, tab);
+  t.mock.timers.setTime(T0 + 15 * MINUTE);
+  await tab.post("/reauth/email");
+  t.mock.timers.setTime(T0 + 20 * MINUTE - 1000);
+  await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+  t.mock.timers.setTime(T0 + 20 * MINUTE + 1000);
+  assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+  assert.deepEqual(devices(app), [
+    [PHONE, "u1"],
+    [TABLET, "u1"],
+  ]);
+  await tab.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
 test("同じスマホで、別の会員が受け取る設定にすると、前の会員のお知らせは、そのスマホに送らない", async (t) => {
   const { app, tab } = await signedIn(t);
   await turnOn(tab, PHONE);

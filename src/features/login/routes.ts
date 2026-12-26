@@ -69,6 +69,7 @@ function afterLogout(c: C) {
 }
 
 login.post("/logout", async (c) => {
+  await getSession(c); // 本人確認の直後なら、その前のログインも終わらせる
   const res = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
   // この端末で、ログインの前に登録なしでアドレスを確かめた人がいても、その人の画面に戻らないようにする（共用の端末）
   const s = await readSignUp(c);
