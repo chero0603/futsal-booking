@@ -347,14 +347,42 @@ test("Expo が返事をしなくても、どの人へのメールも待たずに
   );
   assert.deepEqual([rows(app, "mailOutbox", "id"), errors.mock.callCount()], [[], 0]);
   assert.equal(waiting, 1, "返事を待つ通知は、1 本だけにする。ためると、メールの接続まで待たされる");
+  const asked = out.sent.length;
   limit.abort(new DOMException("", "TimeoutError"));
   await sending;
-  assert.deepEqual(
-    out.sent.map(({ to }) => to).toSorted(),
-    [PHONE, TABLET, ...others.map(({ token }) => token)].toSorted(),
-    "通知も、1 回ずつ、全員に送ってみる",
-  );
-  assert.deepEqual(eventsOf(errors), ["notification.push_failed"], "同じ誤りは、1 回だけ残す");
+  assert.equal(out.sent.length, asked, "答えない Expo に、続けて送らない");
+  assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
+});
+
+test("前の通知の返事を待つ間に、同じスマホを別の会員が使い始めたら、前の会員の通知は届かない", async (t) => {
+  const { app, tab, staff, id, out } = await receiving(t);
+  await enter(tab, entryOf(id));
+  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
+  const phone = app.browser();
+  await signIn(app, phone, "b@example.jp");
+  await phone.post("/push", { token: OTHER });
+  await enter(phone, entryOf(id));
+  await app.settle();
+  const answered = Promise.withResolvers<void>();
+  out.expo = async (messages) => {
+    await answered.promise;
+    return answer()(messages, null);
+  };
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  const sending = app.settle();
+  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  const isSent = (token: string) => out.sent.some(({ to }) => to === token);
+  // どちらの会員が先かは、決まっていない。順番を待っている会員のスマホを、別の会員が使い始める
+  const [used, token] = isSent(OTHER) ? [tab, PHONE] : [phone, OTHER];
+  assert.deepEqual([isSent(PHONE), isSent(OTHER)], [token === OTHER, token === PHONE]);
+  await used.post("/logout");
+  addMember(app, { id: "m2", email: "c@example.jp", phoneNumber: null });
+  t.mock.timers.tick(MINUTE);
+  await signIn(app, used, "c@example.jp");
+  await used.post("/push", { token });
+  answered.resolve();
+  await sending;
+  assert.equal(isSent(token), false);
 });
 
 test("メールを送り直しても、通知は 2 回届かない", async (t) => {

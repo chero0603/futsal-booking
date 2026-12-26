@@ -21,7 +21,7 @@ type Run = { limit: number; reminders: boolean };
 const AFTER_REQUEST: Run = { limit: 10, reminders: false };
 /**
  * 1 分ごとの処理。15 通なら 1 時間に 900 通で、SMTP の目安（1 時間 1,050 通。docs/production.md）に収まる。1 通につき、外に送るのは
- * 2 回まで（メールと通知）、D1 を呼ぶのは 3 回まで（取る・消す・届かないスマホを外す）なので、無料のプランの上限（1 回の実行で、外へは
+ * 2 回まで（メールと通知）、D1 を呼ぶのは 3 回まで（取る・消す・スマホを読む。届かないスマホは、最後にまとめて外す）なので、無料のプランの上限（1 回の実行で、外へは
  * 50 回、D1 へは 1,000 回。https://developers.cloudflare.com/workers/platform/limits/#subrequests）にも収まる
  */
 export const EVERY_MINUTE: Run = { limit: 15, reminders: true };
@@ -96,30 +96,42 @@ async function deliver(db: D1Database, send: Sender["mail"], { message, now, loc
   return true;
 }
 
-/** 通知でも知らせるメールなら、初めて送るときに 1 回だけ、宛先の会員のスマホに送る。失敗しても、記録するだけで、送り直さない */
+/**
+ * 通知でも知らせるメールなら、初めて送るときに 1 回だけ、宛先の会員のスマホに送り、もう届かないスマホを返す。失敗しても、送り直さない。
+ * スマホは、順番が来てから読む。待つ間にログアウトして、別の会員が使い始めたスマホには送らない
+ */
 async function notify(db: D1Database, send: Sender["push"], { message, now }: Claimed, log: Logger) {
-  const { push, devices, attempts, expiresAt } = message;
-  if (!push || !devices.length || attempts > 1) return;
-  try {
-    const { gone, isRefused } = await send(push, devices, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
-    if (gone.length) await pushDeviceStore(db).forget(gone);
-    if (isRefused) log.emit({ event: "notification.push_failed" });
-  } catch {
-    log.emit({ event: "notification.push_failed" });
-  }
+  const { push, to, attempts, expiresAt } = message;
+  if (!push || attempts > 1) return [];
+  const devices = await pushDeviceStore(db).of(to);
+  if (!devices.length) return [];
+  const { gone, isRefused } = await send(push, devices, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
+  if (isRefused) log.emit({ event: "notification.push_failed" });
+  return gone;
 }
 
 /**
  * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは、送るのをやめる時まで、間隔を 1 時間まで延ばして送り直す。
  * 送る直前に 1 通ずつ確保（リース）するので、Cron とリクエストが重なっても二重に送らず、途中で入った予約の確認などが、
  * たまっている一斉のメールやお知らせより先に出て、取り消された予約のお知らせは出ない。
- * スマホの通知は、メールとは別の列で、前の返事を待ってから 1 通ずつ送る。Expo が答えなくても、後の人へのメールは待たせず、メールを送れた
+ * スマホの通知は、メールとは別の列で、前の返事を待ってから 1 通ずつ送る。答えなければ、この回の残りの通知は送らない（メールは届く）。Expo が答えなくても、後の人へのメールは待たせず、メールを送れた
  * こともすぐに記録する（記録の前に処理が落ちると、メールが 2 通になるため）。通知をためずに並べて送ると、返事を待つ接続は 6 本までなので、
  * メールも待たされる（https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections）。
  * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
  * ようにするため
  */
 async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { limit, reminders }: Run) {
+  const gone: string[] = [];
+  let isAnswering = true;
+  const tell = async (claimed: Claimed) => {
+    if (!isAnswering) return;
+    try {
+      gone.push(...(await notify(db, sender.push, claimed, log)));
+    } catch {
+      isAnswering = false;
+      log.emit({ event: "notification.push_failed" });
+    }
+  };
   let notices = Promise.resolve();
   try {
     for (let count = 0; count < limit; count++) {
@@ -128,10 +140,11 @@ async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { l
       const message = await mailOutboxStore(db).claimNext(now, lockedUntil, reminders);
       if (!message) return;
       const claimed = { message, now, lockedUntil };
-      notices = notices.then(() => notify(db, sender.push, claimed, log));
+      notices = notices.then(() => tell(claimed));
       if (!(await deliver(db, sender.mail, claimed, log))) return;
     }
   } finally {
     await notices;
+    if (gone.length) await pushDeviceStore(db).forget(gone);
   }
 }

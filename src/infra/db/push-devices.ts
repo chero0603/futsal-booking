@@ -1,5 +1,23 @@
+import { z } from "zod";
+
 // 予約のお知らせを、アプリの通知でも受け取るスマホ（pushDevice。docs/booking.md「スマホの通知」）。ログイン 1 つに、1 台
 export const pushDeviceStore = (db: D1Database) => ({
+  /** email を確かめたアドレスに持つ会員が、いま受け取る設定にしているスマホ。期限の切れたログインのものは除く */
+  of: async (email: string) => {
+    const { results } = await db
+      .prepare(
+        `SELECT d."token" FROM "user" u
+        JOIN "session" s ON s."userId" = u."id" JOIN "pushDevice" d ON d."sessionId" = s."id"
+        WHERE u."email" = ? AND u."emailVerified" = 1 AND s."expiresAt" > ?`,
+      )
+      .bind(email, new Date().toISOString())
+      .all();
+    return z
+      .array(z.object({ token: z.string() }))
+      .parse(results)
+      .map(({ token }) => token);
+  },
+
   /** このログインのスマホで、受け取る設定か */
   has: async (sessionId: string) =>
     (await db.prepare('SELECT 1 FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).first()) !== null,
