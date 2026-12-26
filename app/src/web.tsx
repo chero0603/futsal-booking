@@ -6,6 +6,7 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   KeyboardAvoidingView,
   Linking,
@@ -22,7 +23,7 @@ import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { readServer } from "./server.ts";
-import { type Change, changed, shouldRefresh, type Tab, watchChanges } from "./stale.ts";
+import { type Change, changed, resumed, shouldRefresh, type Tab, watchChanges } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 /** サーバーは、User-Agent のこの名前で、アプリの中かを見分ける（src/domain/ua.ts） */
@@ -98,6 +99,15 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
       }),
     [navigation, refresh],
   );
+  // 見ていないタブは、次に開いたときに読み直す
+  useEffect(() => {
+    const listening = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      resumed(tab.current, Date.now());
+      if (navigation.isFocused()) refresh(false);
+    });
+    return () => listening.remove();
+  }, [navigation, refresh]);
 
   // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「さがす」のタブに戻るか、アプリを閉じる（expo-router の動き）
   useEffect(() => {

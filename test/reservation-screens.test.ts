@@ -6,6 +6,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
+import { icon } from "../src/http/views/icons.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
 import { booked, booking, event, fill, log, noMail, span, STAFF } from "./booking.ts";
@@ -199,12 +200,16 @@ test("「受付」は、当日の 0 時から終わるまで、施設に QR が�
 test("イベントの札には、始まるまで、「開催決定」か「あと 3 人で開催」が出る。コートの予約には出ない", async (t) => {
   const { app, tab } = await opened(t);
   await enter(app, FRIDAY, 19, 21);
-  const { eventId } = await join(app);
+  const { eventId, id } = await join(app);
   /** 札ごとの状態の文。コートの予約が先 */
   const states = async () =>
     tickets((await tab.get("/reservations")).text)
       .toSorted((a, b) => Number(a.includes("個サル")) - Number(b.includes("個サル")))
-      .map((ticket) => plain(names(ticket, /<p class="state">(.*?)<\/p>/gs).join()));
+      .map((ticket) =>
+        names(ticket, /<p class="state">(.*?)<\/p>/gs)
+          .map(plain)
+          .join("・"),
+      );
   assert.deepEqual(await states(), ["", "あと 6 人で開催"]);
   fill(app.db, eventId, 3);
   fill(app.db, eventId, 9, "canceled");
@@ -216,10 +221,43 @@ test("イベントの札には、始まるまで、「開催決定」か「あ�
   assert.deepEqual(await states(), ["", "開催決定"]);
   app.db.exec(`UPDATE "event" SET "decidedAt" = NULL`);
   assert.deepEqual(await states(), ["", "あと 6 人で開催"]);
+  // 受付が済んでも、始まるまでは出す
+  const arrive = (status: string) =>
+    app.db.prepare(`UPDATE "eventEntry" SET "status" = ? WHERE "id" = ?`).run(status, id);
   t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime() - 1);
   assert.deepEqual(await states(), ["", "あと 6 人で開催"]);
+  arrive("arrived");
+  assert.deepEqual(await states(), ["", "受付済み・あと 6 人で開催"]);
+  app.db.exec(`UPDATE "event" SET "decidedAt" = '2026-12-24T00:00:00.000Z'`);
+  assert.deepEqual(await states(), ["", "受付済み・開催決定"]);
   t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
+  assert.deepEqual(await states(), ["", "受付済み"]);
+  arrive("booked");
   assert.deepEqual(await states(), ["", ""]);
+});
+
+test("札には、コートかイベントの種類・状態・ボタンの、どれにもアイコンが付く", async (t) => {
+  const { app, tab } = await opened(t);
+  locate(app);
+  await enter(app, FRIDAY, 19, 21);
+  await join(app);
+  t.mock.timers.setTime(timeOf(FRIDAY, 0).getTime());
+  const shown = tickets((await tab.get("/reservations")).text);
+  const court = shown.find((ticket) => ticket.includes("Aコート")) ?? assert.fail();
+  const pickup = shown.find((ticket) => ticket.includes("個サル")) ?? assert.fail();
+  assert.ok(court.includes(`<div class="ticket">${await icon("court")}`));
+  assert.ok(pickup.includes(`<div class="ticket">${await icon("ball")}`));
+  assert.ok(pickup.includes(`${await icon("people")}あと 6 人で開催`));
+  for (const [name, label] of [
+    ["qr", "受付"],
+    ["map", "地図"],
+    ["calendar", "カレンダー"],
+    ["close", "取り消す"],
+    ["share", "共有"],
+  ] as const) {
+    const button = `>${await icon(name)}${label}</`;
+    for (const ticket of [court, pickup]) assert.ok(ticket.includes(button), label);
+  }
 });
 
 test("「これまで」のイベントから、同じ施設のこれからのイベントを開ける。コートの予約と、公開をやめた施設では出ない", async (t) => {

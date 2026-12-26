@@ -9,6 +9,7 @@ export const RESERVATION_CSS = `
 .ticket>.sign{width:28px;height:28px}
 .ticket p{margin:0;line-height:1.5}
 .ticket strong{font-size:var(--t4)}
+.states{display:flex;flex-wrap:wrap;gap:0 var(--s4)}
 .ticket .state{display:flex;align-items:center;gap:var(--s1);margin-top:var(--s1);font-size:var(--t2);font-weight:700}
 .tiles{position:relative;display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:var(--s1);margin-top:var(--s3)}
 .tile,.ticket-share{display:grid;justify-items:center;align-content:center;gap:var(--s1);width:100%;min-height:var(--bar);padding:var(--s2) 0;border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);color:inherit;font-family:inherit;font-size:var(--t1);font-weight:700;line-height:1.3;text-align:center;text-decoration:none;cursor:pointer}

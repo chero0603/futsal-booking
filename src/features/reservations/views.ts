@@ -7,6 +7,8 @@ import { icon, type IconName } from "../../http/views/icons.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Push, pushOffer } from "../../http/views/push.ts";
 
+/** 札の状態の 1 つ */
+export type State = { icon: IconName; text: string };
 type Row = AfterBooking & {
   id: string;
   /** コートか、イベントの種類の絵 */
@@ -20,8 +22,8 @@ type Row = AfterBooking & {
   what: string;
   price: string;
   code: string;
-  /** 受付済み・取り消し済み・開催決定など。無ければ null */
-  state: { icon: IconName; text: string } | null;
+  /** 受付済み・取り消し済み・開催決定など */
+  states: State[];
   // 札のボタン。使えないものは null
   checkin: Checkin | null;
   /** 地図のサービスで、施設の場所を開くリンク */
@@ -41,7 +43,7 @@ const row = (b: Row) => {
 <div><p>${b.page ? html`<a href="${b.page}">${b.facility}</a>` : b.facility}</p>
 <p class="sub">${b.what}　<span class="keep">${b.price}</span></p>
 <p class="sub">受付番号 <span class="keep">${b.code}</span></p>
-${b.state ? html`<p class="state">${icon(b.state.icon)}${b.state.text}</p>` : ""}</div>
+<div class="states">${b.states.map((state) => html`<p class="state">${icon(state.icon)}${state.text}</p>`)}</div></div>
 ${b.share ? shareTile(b.share, about) : ""}</div>
 ${
   hasTiles

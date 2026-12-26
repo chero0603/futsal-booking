@@ -1,7 +1,7 @@
 // お客さんが、自分の予約を見て、取り消す（docs/booking.md「予約の一覧」）。イベントのキャンセル待ちも、ここで見て、申し込むか、やめる
 // （「キャンセル待ち」）。進めるのは、ログインするか、メールアドレスを確かめた人だけ
 import { Hono } from "hono";
-import { canCancel, checkCancel, codeText } from "../../domain/booking.ts";
+import { canCancel, checkCancel, codeText, isActive } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { chargeText } from "../../domain/cancel-fee.ts";
 import { yen } from "../../domain/court-rate.ts";
@@ -24,7 +24,7 @@ import { afterBooking, onOwn, type Own } from "../../http/own-booking.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS, WAITING } from "../../http/session.ts";
-import { cancelBody, listBody } from "./views.ts";
+import { cancelBody, listBody, type State } from "./views.ts";
 
 export const reservations = new Hono<AppEnv>();
 
@@ -36,19 +36,20 @@ const PAST = `${RESERVATIONS}?view=past`;
 const WAITS = `${RESERVATIONS}/waits`;
 const cancelPath = ({ id }: Own) => `${RESERVATIONS}/${id}/cancel`;
 
+/** イベントが始まるまで出す、開催が決まったか、あと何人か */
+const heldOf = (event: NonNullable<Own["event"]>): State =>
+  isDecided(event) ? { icon: "check", text: "開催決定" } : { icon: "people", text: shortText(event) };
 /**
- * 札に出す、予約の状態。取り消したか、来なかった予約なら、決まったキャンセル料も書く。イベントなら、始まるまで、開催が決まったか、
- * あと何人かを出す。知らせることが無ければ null
+ * 札に並べる、予約の状態。取り消したか、来なかった予約なら、決まったキャンセル料も書く。受付が済んでも、開かれるかは気になるので、
+ * イベントが始まるまでは、開催の状態も出す
  */
-function stateOf({ status, cancelFee, event, startAt }: Own, now: Date) {
-  if (status === "arrived") return { icon: "check", text: "受付済み" } as const;
-  const fee = `（キャンセル料 ${yen(cancelFee ?? 0)}）`;
-  if (status === "canceled") return { icon: "close", text: `取り消し済み${fee}` } as const;
-  if (status === "noShow") return { icon: "close", text: `来店なし${fee}` } as const;
-  if (!event || startAt <= now) return null;
-  return isDecided(event)
-    ? ({ icon: "check", text: "開催決定" } as const)
-    : ({ icon: "people", text: shortText(event) } as const);
+function statesOf({ status, cancelFee, event, startAt }: Own, now: Date): State[] {
+  if (!isActive(status)) {
+    const label = status === "canceled" ? "取り消し済み" : "来店なし";
+    return [{ icon: "close", text: `${label}（キャンセル料 ${yen(cancelFee ?? 0)}）` }];
+  }
+  const held: State[] = event && now < startAt ? [heldOf(event)] : [];
+  return status === "arrived" ? [{ icon: "check", text: "受付済み" }, ...held] : held;
 }
 
 /** 札の日付。これからの予約は短く書いて、今日のものを見分けやすくし、これまでの予約には、年も付ける */
@@ -73,7 +74,7 @@ function rowOf(c: C, booking: Own, now: Date, isPast: boolean) {
     what: booking.what,
     price: yen(booking.price),
     code: codeText(booking.code),
-    state: stateOf(booking, now),
+    states: statesOf(booking, now),
     ...afterBooking(c, booking, now),
     checkin: checkinOf(c, booking, now),
     map: booking.address && !isPast ? mapUrl(booking) : null,
