@@ -1,6 +1,6 @@
 // 店頭の QR での受付の規則（src/domain/checkin.ts。docs/booking-staff.md「店頭の QR での受付」）
 import assert from "node:assert/strict";
-import { checkinOf } from "../src/domain/checkin.ts";
+import { canCheckIn, checkinOf } from "../src/domain/checkin.ts";
 import { at, FRIDAY, h } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 import { inEachTimeZone } from "./helpers.ts";
@@ -61,4 +61,13 @@ test("出すのは、本人の予約だけ。会員と結んだ予約は、ア�
     [phone, { ...TARO, email: null }, null],
   ] as const)
     assert.equal(checkinOf(booking({ owner }), who, now), state, JSON.stringify([owner, who]));
+});
+
+test("予約の一覧とホームから受付へ進めるのは、当日の、受付の前の予約だけ。0 時から、終わりの時刻まで", () => {
+  const can = (minute: number, over: Partial<Booking> = {}) => canCheckIn(booking(over), at(FRIDAY, minute));
+  assert.deepEqual(
+    [-1, 0, h(21) - 1, h(21)].map((minute) => can(minute)),
+    [false, true, true, false],
+  );
+  for (const status of ["arrived", "noShow", "canceled"] as const) assert.equal(can(h(19), { status }), false, status);
 });

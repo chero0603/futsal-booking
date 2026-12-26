@@ -200,7 +200,7 @@ await step("待っている人は、予約の一覧の「申し込む」から�
   await heading(phone, "予約できました");
   await phone.goto(RESERVATIONS);
   assert.deepEqual(await waiting(phone), [], "申し込むと、待つのは終わる");
-  assert.match(await main(phone), /エンジョイ個サル（2人） 料金 3,000円/);
+  assert.match(await main(phone), /エンジョイ個サル（2人） 3,000円/);
   await wide.reload();
   assert.match((await waiting(wide))[0], / 空きが出たら、メールで知らせます。 待つのをやめる$/);
   assert.deepEqual(waits(PICKUP), [["並木 太郎", { general: 3 }]]);
@@ -234,7 +234,7 @@ await step("申し込んだ人が、自分で取り消したときも、待っ�
   await wide.goto(RESERVATIONS);
   await wide.getByRole("link", { name: "取り消す" }).click();
   const mark = log.length;
-  await press(wide, "取り消しを確定する");
+  await press(wide, "取り消す");
   await wide.waitForURL(`${RESERVATIONS}?done=canceled`);
   await opened(mark, [OTHER], 1);
   assert.equal((await other.post(`/reservations/waits/${PICKUP}/stop`)).location, "/reservations?done=stopped");

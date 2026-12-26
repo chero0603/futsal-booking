@@ -1,4 +1,4 @@
-// イベントのレベルと印の見た目（signs.ts）: 札とページに並べたものと、スタッフが選ぶ欄。アイコンは、文字と同じ色の線で描く
+// アイコン（icons.ts。文字と同じ色の線で描く）と、イベントのレベルと印（signs.ts。札とページに並べたものと、スタッフが選ぶ欄）の見た目
 export const SIGN_CSS = `
 .sign{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .signs{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);margin:var(--s2) 0;font-size:var(--t2)}

@@ -1,7 +1,7 @@
-// ほかのタブで予約やログインなどを終えた後の読み直し
+// ほかのタブで予約やログインなどを終えた後と、日付が変わってからアプリに戻ったときの、画面の読み直し
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { changed, shouldRefresh, watchChanges } from "../src/stale.ts";
+import { changed, resumed, shouldRefresh, watchChanges } from "../src/stale.ts";
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -96,4 +96,51 @@ test("無くなったタブには、知らせない", () => {
   close();
   changed(openTab().tab, booked(5));
   assert.deepEqual(heard, []);
+});
+
+/** 日本時間の、12 月 day 日の time */
+const inJapan = (day: number, time: string) => Date.parse(`2026-12-${day}T${time}+09:00`);
+
+test("前の日（日本時間）に求めた画面は、アプリに戻ったときに読み直す。同じ日に求めた画面は、そのままにする", () => {
+  for (const [shown, now, is] of [
+    [inJapan(24, "23:59:59"), inJapan(25, "00:00:00"), true],
+    [inJapan(22, "12:00:00"), inJapan(25, "09:00:00"), true],
+    [inJapan(25, "00:00:00"), inJapan(25, "23:59:59"), false],
+    // UTC では、日付が変わっている
+    [inJapan(25, "08:59:59"), inJapan(25, "09:00:00"), false],
+  ] as const) {
+    const { tab } = openTab();
+    tab.startedAt = shown;
+    assert.equal(shouldRefresh(tab, seen), false, "戻る前");
+    resumed(tab, now);
+    for (const when of [seen, opened])
+      assert.equal(shouldRefresh(tab, when), is, `${new Date(shown).toISOString()} → ${new Date(now).toISOString()}`);
+  }
+});
+
+test("日付が変わってアプリに戻っても、打ちかけの画面と、送った結果を待つ画面と、入力の誤りの画面は、読み直さない。次に開いたときに読み直す", () => {
+  const { tab } = openTab();
+  const back = () => {
+    tab.startedAt = inJapan(24, "20:00:00");
+    resumed(tab, inJapan(25, "09:00:00"));
+  };
+  tab.isWaiting = true;
+  back();
+  assert.equal(shouldRefresh(tab, opened), false);
+  tab.isWaiting = false;
+  assert.equal(shouldRefresh(tab, { ...seen, isSending: true }), false);
+  tab.isEditing = true;
+  assert.equal(shouldRefresh(tab, seen), false);
+  assert.equal(shouldRefresh(tab, opened), true);
+});
+
+test("同じ日のうちにアプリに戻っても、ほかのタブで終わったことは忘れない。まだ何も出ていないタブは、読み直さない", () => {
+  const { tab } = openTab();
+  tab.startedAt = inJapan(25, "10:00:00");
+  changed(openTab().tab, booked(inJapan(25, "11:00:00")));
+  resumed(tab, inJapan(25, "12:00:00"));
+  assert.equal(shouldRefresh(tab, opened), true);
+  const starting = openTab().tab;
+  resumed(starting, inJapan(25, "12:00:00"));
+  assert.equal(shouldRefresh(starting, seen), false);
 });
