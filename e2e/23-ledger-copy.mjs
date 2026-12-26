@@ -114,12 +114,11 @@ await step(
 await step("チーム名だけを打ち直しても、表に出るかの説明が変わる。料金などの、ほかの欄は変わらない", async () => {
   const [date, phone] = [addDays(next, 1), "09011110014"];
   const guest = { ...form("二つのチームの人", phone), date };
-  // 出さない「みなと」の後に、出す「はとば」を入れる（はじめは、前の予約と同じで、出さない）
-  const show = (id, team) => desk.client.post(`/staff/t/kawabe/bookings/${id}/team-name`, { show: team });
+  // 前の予約は、出さない「みなと」と、その後の、出す「はとば」
   const morning = { start: String(10 * 60), end: String(12 * 60) };
-  await show(await enter({ ...guest, ...morning, teamName: "みなと" }), "");
-  const noon = { start: String(12 * 60), end: String(14 * 60), hideTeam: "1" };
-  await show(await enter({ ...guest, ...noon, teamName: "はとば" }), "はとば");
+  const hidden = await enter({ ...guest, ...morning, teamName: "みなと" });
+  await enter({ ...guest, start: String(12 * 60), end: String(14 * 60), teamName: "はとば" });
+  db.prepare('UPDATE "booking" SET "showName" = 0 WHERE "id" = ?').run(hidden);
   await table(page, date);
   await follow(free(page, "A", "19時", date));
   await page.fill("#phone", phone);

@@ -113,14 +113,14 @@ async function notify(db: D1Database, send: Sender["push"], { message, now }: Cl
  * 送信待ちのメールを、run の数まで 1 通ずつ送る。失敗したものは、送るのをやめる時まで、間隔を 1 時間まで延ばして送り直す。
  * 送る直前に 1 通ずつ確保（リース）するので、Cron とリクエストが重なっても二重に送らず、途中で入った予約の確認などが、
  * たまっている一斉のメールやお知らせより先に出て、取り消された予約のお知らせは出ない。
- * スマホの通知は、メールと並べて送り、返事は最後にまとめて待つ。Expo が答えなくても、後の人へのメールを待たせず、メールを送れたことも
- * すぐに記録する（記録の前に処理が落ちると、メールが 2 通になるため）。外への接続は、返事を待つものが 6 本になると、次が待たされるが、
- * 通知は 5 秒で打ち切る（push.ts）ので、長くは止まらない。
+ * スマホの通知は、メールとは別の列で、前の返事を待ってから 1 通ずつ送る。Expo が答えなくても、後の人へのメールは待たせず、メールを送れた
+ * こともすぐに記録する（記録の前に処理が落ちると、メールが 2 通になるため）。通知をためずに並べて送ると、返事を待つ接続は 6 本までなので、
+ * メールも待たされる（https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections）。
  * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
  * ようにするため
  */
 async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { limit, reminders }: Run) {
-  const notices: Promise<void>[] = [];
+  let notices = Promise.resolve();
   try {
     for (let count = 0; count < limit; count++) {
       const now = new Date();
@@ -128,10 +128,10 @@ async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { l
       const message = await mailOutboxStore(db).claimNext(now, lockedUntil, reminders);
       if (!message) return;
       const claimed = { message, now, lockedUntil };
-      notices.push(notify(db, sender.push, claimed, log));
+      notices = notices.then(() => notify(db, sender.push, claimed, log));
       if (!(await deliver(db, sender.mail, claimed, log))) return;
     }
   } finally {
-    await Promise.all(notices);
+    await notices;
   }
 }

@@ -27,7 +27,8 @@ import {
 import { h, SAME, TOP } from "./ledger.ts";
 import { book, enter as add, termsOf } from "./reserve.ts";
 
-const [PHONE = "", TABLET = "", OTHER = ""] = ["a", "b", "c"].map((c) => `ExponentPushToken[${c.repeat(22)}]`);
+const pushToken = (name: string) => `ExponentPushToken[${name.repeat(22)}]`;
+const [PHONE, TABLET, OTHER] = [pushToken("x"), pushToken("y"), pushToken("z")];
 const EXPO = "https://exp.host/--/api/v2/push/send";
 const MAILPIT = "http://localhost:8025/api/v1/send";
 /** Expo に送る通知。ほかの項目が付いていたら落とす */
@@ -309,17 +310,29 @@ test("Expo が返事をしなくても、どの人へのメールも待たずに
   const o = await receiving(t);
   const { app, tab, staff, id, out } = o;
   await enter(tab, entryOf(id));
-  addOther(app);
-  const jiro = app.browser();
-  await signIn(app, jiro, "jiro@example.jp");
-  await jiro.post("/push", { token: OTHER });
-  await enter(jiro, entryOf(id));
+  // 会員は 7 人。外への接続は、返事を待つものが 6 本あると、次が待たされる
+  const others = ["b", "c", "d", "e", "f", "g"].map((name) => ({
+    email: `${name}@example.jp`,
+    token: pushToken(name),
+  }));
+  for (const [i, { email, token }] of others.entries()) {
+    addMember(app, { id: `m${i}`, email, phoneNumber: null });
+    const other = app.browser();
+    await signIn(app, other, email);
+    await other.post("/push", { token });
+    await enter(other, entryOf(id));
+  }
   await app.settle();
   const errors = t.mock.method(console, "error", () => {});
   const limit = new AbortController();
   t.mock.method(AbortSignal, "timeout", (ms: number) => (ms === 5000 ? limit.signal : new AbortController().signal));
-  out.expo = (_, signal) =>
-    new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+  let waiting = 0;
+  out.expo = async (_, signal) => {
+    waiting++;
+    if (signal && !signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    waiting--;
+    throw signal?.reason;
+  };
   const before = app.mails().length;
   await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
   const sending = app.settle();
@@ -330,12 +343,17 @@ test("Expo が返事をしなくても、どの人へのメールも待たずに
       .slice(before)
       .map(({ to }) => to)
       .toSorted(),
-    ["jiro@example.jp", TARO],
+    [...others.map(({ email }) => email), TARO].toSorted(),
   );
   assert.deepEqual([rows(app, "mailOutbox", "id"), errors.mock.callCount()], [[], 0]);
-  assert.deepEqual(out.sent.map(({ to }) => to).toSorted(), [PHONE, TABLET, OTHER]);
+  assert.equal(waiting, 1, "返事を待つ通知は、1 本だけにする。ためると、メールの接続まで待たされる");
   limit.abort(new DOMException("", "TimeoutError"));
   await sending;
+  assert.deepEqual(
+    out.sent.map(({ to }) => to).toSorted(),
+    [PHONE, TABLET, ...others.map(({ token }) => token)].toSorted(),
+    "通知も、1 回ずつ、全員に送ってみる",
+  );
   assert.deepEqual(eventsOf(errors), ["notification.push_failed"], "同じ誤りは、1 回だけ残す");
 });
 
