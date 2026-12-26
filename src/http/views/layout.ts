@@ -114,19 +114,13 @@ export const scopedPasskey = (v: {
 <noscript><p class="alert error">この機能はJavaScriptが有効なブラウザでだけ使えます。</p></noscript>`;
 
 /**
- * 現在地を使うボタン（/assets/location.js）。スクリプトが動かなければ、出さない。調べた位置を欄 field に入れ、send なら、
- * 約 1km の粗さに丸めて、その欄のフォームを送る。分からなければ、理由に続けて otherwise（ほかにできること）を出す
+ * 現在地を使うボタン（/assets/location.js）。スクリプトが動かなければ、出さない。button はボタンで、中に b があれば、調べている間の
+ * 文は、そこだけに出す。調べた位置を欄 field に入れ、send なら、約 1km の粗さに丸めて、その欄のフォームを送る。分からなければ、
+ * 理由に続けて otherwise（ほかにできること）を出す
  */
-export const locateButton = (v: {
-  field: string;
-  label: string;
-  hint: string;
-  otherwise: string;
-  send?: boolean;
-}) => html`
+export const locateButton = (v: { field: string; button: Html; otherwise: string; send?: boolean }) => html`
 <div class="locate" data-locate="${v.field}" data-otherwise="${v.otherwise}"${v.send ? raw(" data-send") : ""} hidden>
-<button type="button" class="btn btn-line">${v.label}</button>
-<p class="hint">${v.hint}</p>
+${v.button}
 <p class="alert error" role="alert" hidden></p>
 </div>`;
 

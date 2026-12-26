@@ -47,9 +47,9 @@ export const courtPath = (date?: string) => withQuery("/court", { date });
 /** 場所を選ぶ画面へ引き継ぐ値。from が court なら、選んだ後にコートの画面へ戻る */
 export const placeValues = (chosen: Chosen & { from?: "court" | undefined }) =>
   picked({ from: chosen.from, ...valuesOf(chosen) });
-/** 場所を選ぶ画面。pref は、市区町村を並べる都道府県 */
-export const placePath = (chosen: Parameters<typeof placeValues>[0], pref?: string) =>
-  withQuery("/place", { ...placeValues(chosen), pref });
+/** 場所を選ぶ画面。page は、名前を入れる画面（name）か、一覧から選ぶ画面（list）。pref は、市区町村を並べる都道府県 */
+export const placePath = (chosen: Parameters<typeof placeValues>[0], page?: "name" | "list", pref?: string) =>
+  withQuery(page ? `/place/${page}` : "/place", { ...placeValues(chosen), pref });
 
 /** 日にちの枠に出す文。day は、日（例: 25。月の初めだけは、月も書いて 1/1）、weekday は曜日 */
 export function dayLabel(date: string) {

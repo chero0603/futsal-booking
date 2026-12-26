@@ -11,7 +11,7 @@ import { render } from "../../http/render.ts";
 import { chosenOf, courtPath, dayLabel, placePath } from "./chosen.ts";
 import { accessOf } from "./events.ts";
 import { type CourtCard, courtsBody, courtDaysBody, MAX_CARDS } from "./views.ts";
-import { type Place, placesNear, whereOf } from "./where.ts";
+import { knownPlaces, type Place, placesNear } from "./where.ts";
 
 export const court = new Hono<AppEnv>();
 
@@ -44,7 +44,8 @@ async function cardsOf(c: C, places: Place[], { date, now }: { date: string; now
 court.get("/court", async (c) => {
   const { dates, first, date, now } = chosenOf(c);
   const change = placePath({ type: "pickup", date, from: "court" });
-  const where = await whereOf(c);
+  const facilities = await c.var.store.facilities.listPublic();
+  const { now: where } = await knownPlaces(c, facilities);
   if (!where) return c.redirect(change);
   const place = { name: where.name, href: change };
   if (!date) {
@@ -54,7 +55,7 @@ court.get("/court", async (c) => {
     });
     return render(c, "コートを借りる", courtDaysBody({ place, days, visited: await visitedOf(c) }));
   }
-  const places = placesNear(where, await c.var.store.facilities.listPublic());
+  const places = placesNear(where, facilities);
   const body = courtsBody({
     place,
     back: courtPath(),

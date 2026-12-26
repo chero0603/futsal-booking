@@ -145,11 +145,17 @@ await step("登録すると、ホームが、その地域の近くから始ま�
   assert.equal(await placeOf(page), "江東区の近く");
   await page.locator(".place a").click();
   assert.match(await textOf(page.locator("main")), /いまの場所は、江東区の近くです。お住まいの地域です。/);
+  await page.getByRole("link", { name: "都道府県から選ぶ" }).click();
   await page.getByRole("link", { name: "千葉県" }).click();
   await pressPlace(page, "市川市");
   await page.waitForURL(`${B}/`);
   assert.equal(await placeOf(page), "市川市の近く");
   assert.equal(saved(), "13108");
+  // 場所を選ぶ画面から、1 回押すだけで戻れる
+  await page.locator(".place a").click();
+  await pressPlace(page, "江東区 お住まいの地域");
+  await page.waitForURL(`${B}/`);
+  assert.equal(await placeOf(page), "江東区の近く");
   // 会員でない人には、出さない
   const guest = await openPage(browser, PHONE);
   for (const path of ["/", "/place"]) {
