@@ -4,7 +4,7 @@
 
 ## 重要な判定の変異計測
 
-PR の `decisions` は通常の ci と並行し、計測は最長2分です。両ジョブの必須工程が成功したことをマージ時と main の audit で照合します。前回の成功や差分には依存しません。
+PR の `decisions` は通常の ci と並行し、計測の上限は 4 分です（ふだんは 62〜114 秒）。両ジョブの必須工程が成功したことをマージ時と main の audit で照合します。前回の成功や差分には依存しません。
 
 `node kit/analyze-mutation.mjs --all` は、コミットした中身を一時の場所に取り出し（未コミットの変更があれば始めない）、`src/domain/`・`src/usecases/` の全 TypeScript ファイルと `kit/gate.ts`（`kit.config.json` の `mutation`）に変異を当てます。各ファイルと同名の単体テストを共有します（例外と追加の組合せは `scripts/decision-runner.mjs`）。`--all` を付けなければ、同じ対象のうち、origin/<既定ブランチ> との分岐点から変えた行だけに当てます。
 

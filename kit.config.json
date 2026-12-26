@@ -25,6 +25,7 @@
     "kit/",
     "kit.config.json",
     "docs/dev-process.md",
+    ".nvmrc",
     ".npmrc",
     "tsconfig.json",
     "test/tsconfig.json",
@@ -56,7 +57,8 @@
         "e2e/ledger.mjs",
         "e2e/slot-window.mjs",
         "scripts/e2e-files.ts",
-        "scripts/e2e.mjs"
+        "scripts/e2e.mjs",
+        "scripts/wrangler-dev.mjs"
       ],
       "command": "node --no-warnings scripts/e2e.mjs"
     }

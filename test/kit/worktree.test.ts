@@ -10,7 +10,7 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { copyPlan, includeEntries, mainWorktree } from "../../kit/worktree.ts";
-import { commit, configWith, git, runWithPr } from "./kit.ts";
+import { breakStatus, commit, configWith, git, runWithPr } from "./kit.ts";
 
 const SETUP = fileURLToPath(new URL("../../kit/worktree-setup.mjs", import.meta.url));
 const START = fileURLToPath(new URL("../../kit/start-branch.mjs", import.meta.url));
@@ -218,6 +218,17 @@ test("ブランチを作る: worktree の、コミットのあるブランチは
   assert.equal(git(worktree, "rev-parse", "HEAD"), git(main, "rev-parse", "origin/main"));
 });
 
+test("ブランチを作る: 未コミットの変更があるかを確かめられない（git status が失敗する）ときは、変更なしとみなさずに、ブランチを変えずに止まる", (t) => {
+  const { worktree, cleanup } = repoWithWorktree();
+  t.after(cleanup);
+  writeFileSync(join(worktree, "tracked.txt"), "まだコミットしていない変更\n");
+  breakStatus(worktree);
+  const r = spawnSync("node", [START, "chore/6-next"], { cwd: worktree, encoding: "utf8" });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /未コミットの変更があるかを確かめられませんでした（[^]*showuntrackedfiles[^]*）。.*もう一度/);
+  assert.equal(git(worktree, "branch", "--show-current"), "worktree-tmp");
+});
+
 /** dir で kit/finish-branch.mjs を実行する（gh pr view の答えは pr） */
 const finish = (dir: string, pr: { state: string; headRefName: string; headRefOid: string }) =>
   runWithPr(dir, pr, FINISH, "7");
@@ -265,6 +276,19 @@ test("マージの後始末: 元の作業ツリーでは main に切り替えて
   assert.equal(git(main, "branch", "--show-current"), "main");
   assert.equal(git(main, "rev-parse", "HEAD"), git(main, "rev-parse", "origin/main"));
   assert.ok(git(main, "branch", "--list", "chore/8-done"), "マージに入っていないコミットのあるブランチは残す");
+});
+
+test("マージの後始末: 未コミットの変更があるかを確かめられない（git status が失敗する）ときは、変更なしとみなさずに、ブランチを変えずに止まる", (t) => {
+  const { base, origin, worktree, cleanup } = repoWithWorktree();
+  t.after(cleanup);
+  git(worktree, "switch", "-q", "-c", "chore/6-done");
+  const head = landWork(base, origin, worktree, "chore/6-done");
+  writeFileSync(join(worktree, "tracked.txt"), "まだコミットしていない変更\n");
+  breakStatus(worktree);
+  const r = finish(worktree, { state: "MERGED", headRefName: "chore/6-done", headRefOid: head });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /未コミットの変更があるかを確かめられませんでした（[^]*showuntrackedfiles[^]*）。.*もう一度/);
+  assert.equal(git(worktree, "branch", "--show-current"), "chore/6-done");
 });
 
 test("マージの後始末: ほかの worktree が使っていてブランチを消せなければ、main を進めたうえで、そのことを伝えて失敗する", (t) => {

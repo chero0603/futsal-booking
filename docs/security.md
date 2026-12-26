@@ -44,7 +44,7 @@
 | `GET` `/reauth/cancel` | なし | 元の画面へ | なし | なし | `reauth_intent` を消す |
 | `POST` `/reauth/:provider{line\|google}` | なし | LINE・Google の認可の画面へ | なし | なし | Better Auth の state |
 | `POST` `/reauth/email` | なし | コードの画面（宛先は本人の確認済みのアドレスだけ） | 認証コード | なし | なし |
-| `POST` `/reauth/email/verify` | 確認コード | `/reauth/done` | なし | 記録（ログイン） | 新しいセッション |
+| `POST` `/reauth/email/verify` | 確認コード | `/reauth/done` | なし | 記録（ログイン） | 新しいセッション、`reauth_intent` を入れ直す |
 | `GET` `/reauth/done` | なし | 続きの画面へ（決まったパスだけ。別の会員なら操作しない） | なし | なし | `reauth_intent` を消す |
 | `POST` `/mypage/public-profile` | ユーザーネーム・画像（10MB まで）・削除指定 | 本人の名前と画像をまとめて変更。削除時はD1の一括更新後に画像を消し、消せなければ後続の編集を上書きしない条件で元に戻して 503。入力不備 400、上限超過 429、変換サービスの障害 503 | 実際に変更した場合だけ会員情報変更通知を1通 | 画像処理の障害、画像を消せなかったこと | なし |
 | `GET` `/signup/icon` | なし | 有効な登録途中の Cookie に対応する一時画像だけを返す。保存禁止。無ければ 404 | なし | なし | なし |

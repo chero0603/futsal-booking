@@ -10,7 +10,7 @@ import { regionLabel } from "../domain/area.ts";
 import { randomToken, sha256 } from "../domain/hash.ts";
 import { memberChangedMail, newDeviceMail, otpMail, type Mail } from "../domain/mail.ts";
 import { canUseEmailLogin, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
-import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh } from "../domain/session.ts";
+import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
 import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import { CODE_RULES, commonOptions, createBetterAuth, mailQueues, passkeyPlugin } from "./auth-common.ts";
@@ -224,7 +224,7 @@ export function createAuth(
     },
 
     session: {
-      expiresIn: 60 * DAY,
+      expiresIn: LOGIN_AGE_SEC,
       updateAge: DAY,
       freshAge: FRESH_AGE_SEC,
     },

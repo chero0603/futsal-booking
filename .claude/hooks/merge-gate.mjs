@@ -67,10 +67,18 @@ function whenEmpty(text, defaults) {
   const next = text.replace(/\$\{([^{}]*)\}/g, (_, body) => defaults.exec(body)?.[1] ?? "");
   return next === text ? text.replace(/\$(?:[a-z_]\w*|[\d@*])?/gi, "") : whenEmpty(next, defaults);
 }
-/** {a,b} の並べ書きを、1 つずつのパスにする */
+/** 1 つの対象の並べ書きを、いくつのパスまで見るか（重ねると、掛け算で増える） */
+const MAX_PATHS = 1000;
+/** {a,b} の並べ書きを、1 つずつのパスにする。MAX_PATHS を超えたら、途中でやめて返す */
 function alternatives(path) {
-  const [braces, list] = /\{([^{}]*,[^{}]*)\}/.exec(path) ?? [];
-  return braces ? list.split(",").flatMap((one) => alternatives(path.replace(braces, () => one))) : [path];
+  const paths = [path];
+  for (let i = 0; i < paths.length && paths.length <= MAX_PATHS; ) {
+    const at = paths[i];
+    const [braces, list] = /\{([^{}]*,[^{}]*)\}/.exec(at) ?? [];
+    if (braces) paths.splice(i, 1, ...list.split(",").map((one) => at.replace(braces, () => one)));
+    else i++;
+  }
+  return paths;
 }
 /** / や ~/ か、その直下か */
 const isTopLevel = (path) => /^\/(?:~\/)?[^/]*\/?$/.test(posix.normalize(path.replace(/^~/, "/~")));
@@ -84,12 +92,24 @@ function checkRemoval(path) {
   // 変数の値が空のときと、変数が無いとき（${名前-既定} は、無いときだけ既定になる）
   for (const defaults of [/^\w+:[-=](.*)$/s, /^\w+:?[-=](.*)$/s]) {
     const emptied = whenEmpty(guarded, defaults);
-    if (emptied !== guarded && alternatives(emptied).some(isTopLevel))
+    const paths = emptied === guarded ? [] : alternatives(emptied);
+    if (paths.length > MAX_PATHS || paths.some(isTopLevel))
       block(
         `消す対象の「${path}」は、変数が空だと / やその直下を消します。空なら止まる \${名前:?} の形か、実際のパスで書き直してください。`,
       );
   }
 }
+
+const nameOf = (word) => word.split("/").at(-1);
+/** check が、名前だけでなく、引数の意味も見るコマンドか */
+const isRead = (word) =>
+  isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
+
+/** 次の語が、テストの名前に当てる文になるオプション（node --test） */
+const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
+/** 値をつないだオプションの読み分けを、何回までするか（並べると、掛け算で増える） */
+const MAX_READINGS = 100;
+let readings = 0;
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -99,33 +119,42 @@ function check(words, files) {
       checkPath(words.shift());
       continue;
     }
-    words[0] = words[0].split("/").at(-1);
+    words[0] = nameOf(words[0]);
     // 包むコマンド（npx など）は、下で外す前に、自身のオプションも規則に当てる
     if (isDenied(words.join(" "))) block("拒否設定に該当するコマンドです。");
     if (
-      !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|xargs)$/.test(
+      !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|timeout|xargs)$/.test(
         words[0],
       )
     )
       break;
-    // オプションの値（nice の -n 10、xargs の -I {} など）は読み分けず、後ろの、ここで見るコマンドを探す（表示するだけの echo も）
-    const inner = words.findIndex((w) => /^(?:.*\/)?(?:echo|printf|rm|rmdir|git|gh|np[mx])$/.test(w) || isShell(w));
-    if (inner > 0) check(words.slice(inner), []);
     words.shift();
-    while (words[0]?.startsWith("-")) words.shift();
+    // オプションとその値（nice の -n 10 など）も、間のコマンド（setsid など）も読み分けず、引数の意味も見るコマンドまで進める（検索の
+    // 語をコマンドとみなさないよう、grep でも止まる）。飛ばす所は、テストの名前に当てる文のほかは、どの語から始めても、拒否の規則に
+    // 当たらないことを確かめる
+    const next = words.findIndex(isRead);
+    const skipped = words.slice(0, next < 0 ? words.length : next);
+    const node = skipped.findIndex((word) => nameOf(word) === "node");
+    const isTestName = (i) => node >= 0 && node < i - 1 && TEST_NAME.test(skipped[i - 1]);
+    if (skipped.some((word, i) => !isTestName(i) && isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
+      block("拒否設定に該当するコマンドです。");
+    if (next < 0) break;
+    words.splice(0, next).forEach(checkPath);
+    // 値をつないだオプション（--chdir=/srv/git など）が、コマンドに見えた。その先にあるコマンドも見る
+    if (words[0].startsWith("-")) {
+      if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
+      const [option, ...rest] = words;
+      return [
+        [nameOf(option), ...rest],
+        ["env", ...rest],
+      ]
+        .map((one) => check(one, []))
+        .some(Boolean);
+    }
   }
   if (!words.length) return;
   const cmd = words[0];
   if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["exec", ...words.slice(2)], []);
-  if (cmd === "timeout") {
-    let i = 1;
-    while (words[i]?.startsWith("-")) {
-      const option = words[i++];
-      if (option === "--") break;
-      if (["-s", "--signal", "-k", "--kill-after"].includes(option)) i++;
-    }
-    return check(words.slice(i + 1), []);
-  }
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {
@@ -134,6 +163,13 @@ function check(words, files) {
     }
   }
   if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
+  // find の -exec の先（; まで。-ok のほかは、{} の次の + でも終わる）。本文を読むシェルなら、find に渡した本文も見る
+  const inFind = cmd === "find" ? words.flatMap((w, i) => (/^-(?:exec|ok)(?:dir)?$/.test(w) ? [i + 1] : [])) : [];
+  const endOf = (from) => {
+    const canPlus = words[from - 1].startsWith("-exec");
+    return words.findIndex((w, i) => i >= from && (w === ";" || (canPlus && w === "+" && words[i - 1] === "{}")));
+  };
+  const shellInFind = inFind.map((i) => check(words.slice(i, endOf(i) + 1 || undefined), [])).some(Boolean);
   if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。
@@ -166,6 +202,6 @@ function check(words, files) {
       block("main・master への直接 push やフックの迂回はできません。");
   }
   if (isDenied(plain)) block("拒否設定に該当するコマンドです。");
-  return isShell(cmd);
+  return shellInFind || isShell(cmd);
 }
 inspectShell(command, check);

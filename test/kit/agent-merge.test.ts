@@ -137,6 +137,54 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "sudo -u deploy git push --force",
     "cat list | xargs -n 1 npx wrangler deploy",
     "trap 'git push --force' EXIT",
+    "nice -n 10 wrangler deploy",
+    "nice --adjustment 10 npm run deploy",
+    "sudo -Eu deploy --chdir /srv git push --force",
+    "xargs -0 --max-args 1 git push --force",
+    "function ship { git push --force; }",
+    "npx -c 'wrangler deploy'",
+    "env -S 'git push --force'",
+    "find . -name x -execdir git push --force \\;",
+    "find . -exec bash \\; <<'EOF'\nwrangler deploy\nEOF",
+    "timeout -k5s 60 git push --force",
+    "sudo -uapp git push --force",
+    "xargs -Iid git push --force",
+    "xargs --process-slot-var SLOT git push --force",
+    "timeout --foreground 60 git push --force",
+    "pnpm exec -w git push --force",
+    "npm exec -w app -- git push --force",
+    "npm exec -p x git push origin main",
+    "npx --prefix app git push origin main",
+    "env -S git push origin main",
+    // 間に、知らないコマンドが入る
+    "timeout 30 curl -X PUT https://api.github.com/repos/o/r/pulls/9/merge",
+    "sudo curl -d state=success https://api.github.com/repos/o/r/statuses/abc",
+    "nohup setsid npm run dev > dev.log 2>&1 &",
+    "nohup setsid bash -c 'npm run dev' &",
+    "npx cross-env NODE_ENV=production npm run deploy",
+    "sudo stdbuf -oL npm run deploy",
+    "nice -n 10 timeout 60 setsid /opt/bin/wrangler deploy",
+    "if flock -n lock git push --force; then echo ok; fi",
+    // 値をつないだオプションが、コマンドの名前で終わる
+    "env --chdir=/srv/git npm run deploy",
+    "env --chdir=/srv/git --unset=/x/bash bash <<'EOF'\nwrangler deploy\nEOF",
+    "sudo su --shell=/bin/bash -c 'cd app && npm run dev'",
+    // 包んだコマンドに、シェルの文を渡す
+    "timeout 60 npx -c 'wrangler deploy'",
+    // テストの名前に当てる文は、node に渡したものだけ
+    "env -u --test-name-pattern wrangler deploy",
+    "env -u --test-name-pattern node scripts/dev.mjs",
+    // 読み分けが増えすぎたら、すぐ止める
+    `env ${"--a=/x/npx ".repeat(40)}npm run check`,
+    "npx --prefix app bash <<'EOF'\nwrangler deploy\nEOF",
+    // 知らないオプションが続いても、すぐ答える
+    `nice ${"--x y ".repeat(60)}git push --force`,
+    "nice -n 10 bash <<'EOF'\nwrangler deploy\nEOF",
+    "sudo -u deploy sh <<'EOF'\nwrangler deploy\nEOF",
+    "if env -u FOO bash <<'EOF'; then echo ok; fi\nwrangler deploy\nEOF",
+    "xargs -I {} timeout 60 bash <<'EOF'\nwrangler deploy\nEOF",
+    "cat <<'EOF' | nice -n 10 bash\nwrangler deploy\nEOF",
+    "sudo -u deploy bash <<< 'wrangler deploy'",
   ])
     check("deny", shell(cmd));
   // 変数が空だと / やその直下を消す rm は、安全な書き方を案内する
@@ -158,6 +206,15 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "xargs -a list -I {} sh -c 'rm -rf \"$DIR/{}\"'",
     "trap -- 'rm -rf \"$DIR/cache\"' EXIT",
     'eval "rm -rf $DIR/x"',
+    'sudo ionice -c3 rm -rf "$DIR/x"',
+    'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
+    'find . -name x -exec echo {} \\; -exec rm -rf "$DIR/x" {} +',
+    'find . -exec echo {} + -exec rm -rf "$DIR/x" \\;',
+    // -ok は、{} + で終わらない
+    'find . -type d -ok rm -rf -- {} + -exec echo "$DIR/cache" \\;',
+    'find . -okdir rm {} + "$DIR/x" \\;',
+    // 並べ書きを重ねると、パスは掛け算で増える（18 個で 26 万）。見きれないので止める
+    `rm -rf "$DIR"/a/b${"{c,d}".repeat(18)}`,
   ])
     check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));
@@ -201,7 +258,22 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'rm -rf "$DIR"/{a/cache,b/cache}',
     'for d in a b; do echo rm -rf "$DIR/$d"; done',
     "nice -n 10 npm run check",
+    'find . -exec rm {} \\; -exec echo "$DIR/x" \\;',
+    'find . -type f -exec rm {} + -exec echo "$DIR/x" \\;',
+    // 包んだテストの、テストの名前に当てる文は、コマンドではない
+    "timeout 120 node --test --test-name-pattern 'wrangler dev を起動するのは' test/dev-isolated.test.ts",
     'for v in a b; do echo "npm run dev"; git commit -m "git push --force"; done',
+    // 包んだ検索の、検索語と対象は、コマンドではない
+    'if grep -q rm "$DIR/x"; then echo ok; fi',
+    'while ! LC_ALL=C grep -q rm "$DIR/x"; do sleep 1; done',
+    'if timeout 5 rg -t ts rm "$DIR/x"; then echo ok; fi',
+    'nice -n 10 timeout 600 grep -rn rm "$DIR/x"',
+    'ls | xargs -n 1 -I {} grep -l rm "$DIR/{}"',
+    'sudo -u deploy /usr/bin/grep rm "$DIR/x"',
+    "nice -n 10 grep -rn '.env' docs",
+    "nice -n 10 grep bash <<'EOF'\nwrangler deploy\nEOF",
+    "sudo -u deploy grep bash <<'EOF'\nwrangler deploy\nEOF",
+    `rm -rf "$DIR"/a/b${"{c,d}".repeat(9)}`,
   ])
     check("allow", shell(cmd));
 });
