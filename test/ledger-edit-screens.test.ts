@@ -289,7 +289,7 @@ test("直している途中で、選んだ種類か料金が使えなくなる�
     for (const minutes of [1, 2]) assert.equal(await later(change), `${before} ${after} ${again}`, `${minutes} 分後`);
   // 「保存する」を押すか、欄を変えると、欄も、いま使える種類と料金になる
   const pressed = await edit({ ...noon, ...student, date: SATURDAY });
-  assert.deepEqual(screen(pressed).notices, ["info: 料金を確かめて、もう一度「保存する」を押してください。"]);
+  assert.deepEqual(screen(pressed).notices, [`info: ${CHECK}`]);
   const general = { kind: "general", price: "16000", quoted: "16000" };
   assert.deepEqual([select(pressed.text, "kind").value, screen(pressed).values["price"]], ["general", "16000"]);
   for (const text of [
