@@ -42,6 +42,7 @@ import {
 } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { at, book, facts, links, mainOf, termsOf } from "./reserve.ts";
+import { forReview } from "./review.ts";
 
 const HANAKO = { email: "hanako@example.jp", name: "鈴木 花子", phone: "080-1111-2222" };
 const ADA = { email: "ada@example.jp", name: "エイダ", phone: "070-1111-2222" };
@@ -101,6 +102,11 @@ const cancelEntry = (staff: Tab, id: string, held: string) =>
 async function cancelOwn(tab: Tab, entered: string) {
   const path = `/reservations/${entered.split("/").at(-1)}/cancel`;
   await tab.post(path, { terms: termsOf((await tab.get(path)).text) });
+}
+/** 残っている予約を、まとめて取り消して退会する */
+async function leave(tab: Tab) {
+  const terms = termsOf((await tab.get("/account/delete")).text);
+  assert.equal((await tab.post("/account/delete", { terms })).location, "/login?done=deleted");
 }
 /** スタッフがイベントを直す。over のほかは、はじめの内容のまま */
 async function edit(app: App, staff: Tab, id: string, over: Record<string, string>) {
@@ -725,6 +731,21 @@ test("公開をやめた施設では、空きが出ても知らせず、申し�
   assert.deepEqual(hrefs, []);
   assert.doesNotMatch((await hanako.get("/reservations")).text, /href="\/f\//);
 });
+
+for (const [way, cancel] of [
+  ["取り消しても", cancelOwn],
+  ["退会しても", leave],
+] as const)
+  test(`審査用の施設では、審査用でなくなった人（アドレスを変えた人）が${way}、待っている審査用の人に、空きを知らせる`, async (t) => {
+    const { app, held, id, staff, tab } = await full(t);
+    await cancelEntry(staff, id, held);
+    const entered = await enter(tab, entryOf(id, { general: 2 }));
+    await joined(app, id, HANAKO, { general: 1 });
+    forReview(app);
+    app.db.prepare(`INSERT INTO "reviewer" ("email", "confirmedAt") VALUES (?, 'x')`).run(HANAKO.email);
+    assert.equal((await tab.get(page(id))).status, 404, "取り消す人には、施設を見せない");
+    assert.equal(await openedMails(app, () => cancel(tab, entered)), 1);
+  });
 
 /** 登録できずに、イベントのページに戻ったときの、一番上の知らせ。無ければ null */
 async function backOf(tab: Tab, location: string | null) {

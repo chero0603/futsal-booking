@@ -39,6 +39,11 @@ PUSH_TRANSPORT=console
 TURNSTILE_SITE_KEY=
 TURNSTILE_SECRET_KEY=
 
+# ストアの審査用のログイン（docs/store-review.md）。両方を書き、コードを 16 文字以上にしたときだけ働く。
+# アドレスは審査だけに使うもの、コードは推測できない数字の並びにする
+# REVIEW_LOGIN_EMAIL=
+# REVIEW_LOGIN_CODE=
+
 # マイページとログイン画面に出す利用規約・プライバシーポリシーの URL（空なら出さない）
 # TERMS_URL=
 # PRIVACY_URL=

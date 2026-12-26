@@ -11,6 +11,7 @@ import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
 import { booked, booking, event, fill, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
+import { add as addEvent, NAMES, page, waitOf } from "./entries.ts";
 import { seen } from "./events.ts";
 import {
   addMember,
@@ -26,7 +27,8 @@ import {
   TARO,
 } from "./flows.ts";
 import { beforeWrite, cells, FRIDAY, h, names, NOW, plain, TOP } from "./ledger.ts";
-import { book, facts, locate, MAP, taken, termsOf, umi } from "./reserve.ts";
+import { book, facts, locate, MAP, mainOf, taken, termsOf, umi } from "./reserve.ts";
+import { forReview } from "./review.ts";
 
 const LOGIN = "/login?next=%2Freservations";
 const DONE = "/reservations?done=canceled";
@@ -484,6 +486,25 @@ test("確定する直前に、スタッフが日時を直したら、前の金�
   assert.match(plain((await tab.get(cancelPath(id))).text), /10:00〜11:00.*4,000円/s);
   assert.equal((await confirm(tab, id)).location, DONE);
   assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [["canceled", 4000]]);
+});
+
+test("審査用の施設に、審査用でない人の予約が入っていても、その人の画面から施設のページへは進めない。取り消すことはできる", async (t) => {
+  const { app, tab } = await opened(t, { homeArea: "13108" });
+  const id = await enter(app, "2026-12-23", 19, 21);
+  const full = await addEvent(app, { capacity: 1, minimum: null });
+  fill(app.db, full, 1);
+  assert.match((await tab.post(waitOf(full), NAMES)).location ?? "", /^\/reservations\?/);
+  /** 「前に予約した施設」・予約の一覧（キャンセル待ちも）の、施設のページへのリンクと、「受付」のボタン */
+  const ways = async () => {
+    const [court, own] = [mainOf((await tab.get("/court")).text), mainOf((await tab.get("/reservations")).text)];
+    const facility = /href="(\/f\/umi[^"?]*)/g;
+    return [names(court, facility), names(own, facility), names(own, /class="tile"[^>]*>(?:<svg.*?<\/svg>)?(受付)</gs)];
+  };
+  assert.deepEqual(await ways(), [["/f/umi"], [page(full), "/f/umi"], ["受付"]], "ふつうの施設なら");
+  forReview(app);
+  assert.deepEqual(await ways(), [[], [], []]);
+  assert.equal(list((await tab.get("/reservations")).text).length, 1, "予約そのものは見える");
+  assert.equal((await confirm(tab, id)).location, DONE);
 });
 
 test("施設が公開をやめても、停止中でも、入っている予約は見えて、取り消せる", async (t) => {

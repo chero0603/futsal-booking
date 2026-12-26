@@ -325,8 +325,8 @@ export const bookingStore = (db: D1Database) => ({
   },
 
   /**
-   * 本人が、ネットで予約を入れる。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限（HAS_ROOM）に達していれば
-   * "full" を返し、どちらも予約を入れない
+   * 本人が、ネットで予約を入れる。add と同じだが、枠がふさがっていれば "taken"、先の予約が上限（HAS_ROOM）に達しているか、本人が
+   * 予約できない施設（saveCustomer。先に画面で断っている）なら "full" を返し、どちらも予約を入れない
    */
   reserve: (
     tenantId: string,

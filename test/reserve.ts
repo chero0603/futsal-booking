@@ -20,9 +20,9 @@ export const TERMS = "16,000円、いま取り消すと 8,000円、3日前から
 export const FORM = { name: "山田 太郎", phone: "090-1111-2222", teamName: "", showName: "1", terms: TERMS };
 
 /** 施設「うみ」（A・B と、つなげた A＋B。毎日 10〜23 時）のあるアプリを、now（既定は 2026-12-23（水）の 14:30）に開く */
-export function umi(t: TestContext, now: number | Date = NOW) {
+export function umi(t: TestContext, now: number | Date = NOW, over?: Parameters<typeof startApp>[1]) {
   t.mock.timers.enable({ apis: ["Date"], now });
-  const app = startApp(t);
+  const app = startApp(t, over);
   addTenant(app, "t1", "うみ");
   addCourts(app);
   return app;

@@ -20,6 +20,9 @@
     return digits;
   }
 
+  const normalizeCode = (value) => value.normalize("NFKC").replace(/\s+/g, "");
+  const codeProblem = (s) => (/^\d{6}$/.test(s) ? null : "は6桁の数字で入力してください。");
+
   /**
    * 欄の種類（data-rule）ごとの整形と、整形した値（空を除く）を受け付けないわけ（欄の名前に続ける文。受け付けるなら null）。
    * max は、名前とカナの欄の長さの上限
@@ -59,10 +62,9 @@
       normalize: normalizePhone,
       problem: (s) => (/^0[789]0\d{8}$/.test(s) ? null : "は、070・080・090 で始まる11桁の番号を入力してください。"),
     },
-    code: {
-      normalize: (value) => value.normalize("NFKC").replace(/\s+/g, ""),
-      problem: (s) => (/^\d{6}$/.test(s) ? null : "は6桁の数字で入力してください。"),
-    },
+    code: { normalize: normalizeCode, problem: codeProblem },
+    // ストアの審査用のコードも受け付ける欄
+    codeOrReview: { normalize: normalizeCode, problem: (s) => (s.length >= 16 ? null : codeProblem(s)) },
   };
 
   /** 欄の種類ごとの整形 */

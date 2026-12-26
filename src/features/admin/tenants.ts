@@ -1,11 +1,12 @@
 // サービス管理者の画面: 施設の作成・停止・再開と、代表者の招待・取り消し
 import { Hono } from "hono";
+import type { z } from "zod";
 import { type InvitationState, invitationState, TENANT_ROLES } from "../../domain/tenant.ts";
 import { tenantInviteMail } from "../../domain/mail.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkFields, checkSendableEmail, type FieldError, FIELDS } from "../../http/fields.ts";
-import { emailForm, readForm, tenantForm } from "../../http/forms.ts";
+import { checked, emailForm, readForm, tenantForm } from "../../http/forms.ts";
 import { doneNotice, render } from "../../http/render.ts";
 import { actorOf } from "../../http/actor.ts";
 import { requireAdmin } from "./session.ts";
@@ -35,9 +36,12 @@ const tenantStatus = (t: { disabledAt: Date | null }) => (t.disabledAt ? "停止
 /** どの画面・操作も、10 分以内のパスキーでの確認を求める（連絡先を見せ、施設の利用を変えるため） */
 const guard = (c: C, next = TENANTS) => requireAdmin(c, { fresh: true, next });
 
-const tenantsPage = async (c: C, errors: FieldError[] = [], name = "") => {
+const newTenantForm = tenantForm.extend({ review: checked });
+type NewTenant = z.infer<typeof newTenantForm>;
+
+const tenantsPage = async (c: C, errors: FieldError[] = [], sent: NewTenant = { name: "", review: false }) => {
   const list = (await c.var.store.tenants.list()).map((t) => ({ ...t, status: tenantStatus(t) }));
-  return render(c, "施設", tenantsBody({ tenants: list, errors, name }), {
+  return render(c, "施設", tenantsBody({ tenants: list, errors, ...sent }), {
     form: true,
     status: errors.length ? 400 : 200,
   });
@@ -77,10 +81,10 @@ tenants.get(TENANTS, async (c) => {
 tenants.post(TENANTS, async (c) => {
   const s = await guard(c);
   if (s instanceof Response) return s;
-  const { name } = await readForm(c, tenantForm);
-  const invalid = checkFields([FIELDS.tenantName], { name });
-  if (invalid.length) return tenantsPage(c, invalid, name);
-  const id = await c.var.store.tenants.create(name, actorOf(c, "admin", s.user.id));
+  const sent = await readForm(c, newTenantForm);
+  const invalid = checkFields([FIELDS.tenantName], { name: sent.name });
+  if (invalid.length) return tenantsPage(c, invalid, sent);
+  const id = await c.var.store.tenants.create(sent, actorOf(c, "admin", s.user.id));
   return c.redirect(`${TENANTS}/${id}?done=created`);
 });
 

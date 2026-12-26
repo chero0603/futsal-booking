@@ -6,7 +6,7 @@ import { DAY_END } from "../../domain/court-rate.ts";
 import { timeOf } from "../../domain/jst.ts";
 import { fullDate } from "../../domain/schedule.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { visitorOf } from "../../http/facility.ts";
+import { publicFacilities, visitorOf } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { chosenOf, courtPath, dayLabel, placePath } from "./chosen.ts";
 import { accessOf } from "./events.ts";
@@ -44,7 +44,7 @@ async function cardsOf(c: C, places: Place[], { date, now }: { date: string; now
 court.get("/court", async (c) => {
   const { dates, first, date, now } = chosenOf(c);
   const change = placePath({ type: "pickup", date, from: "court" });
-  const facilities = await c.var.store.facilities.listPublic();
+  const facilities = await publicFacilities(c);
   const { now: where } = await knownPlaces(c, facilities);
   if (!where) return c.redirect(change);
   const place = { name: where.name, href: change };

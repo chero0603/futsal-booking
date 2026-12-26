@@ -6,6 +6,7 @@ import { EVENT_TYPES } from "../../domain/event.ts";
 import { fullDate } from "../../domain/schedule.ts";
 import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
+import { publicFacilities } from "../../http/facility.ts";
 import { render } from "../../http/render.ts";
 import { getSession } from "../../http/session.ts";
 import { chosenOf, dayLabel, daysPath, FIRST_TYPE, homePath, placePath } from "./chosen.ts";
@@ -77,7 +78,7 @@ async function savedNotice(c: C) {
 search.get("/", async (c) => {
   const chosen = chosenOf(c);
   const { type, date, first, last } = chosen;
-  const facilities = await c.var.store.facilities.listPublic();
+  const facilities = await publicFacilities(c);
   const { now: where } = await knownPlaces(c, facilities);
   if (!where) return c.redirect(placePath(chosen));
   const places = placesNear(where, facilities);
@@ -99,7 +100,7 @@ search.get("/", async (c) => {
 
 search.get("/days", async (c) => {
   const chosen = chosenOf(c);
-  const facilities = await c.var.store.facilities.listPublic();
+  const facilities = await publicFacilities(c);
   const { now: where } = await knownPlaces(c, facilities);
   if (!where) return c.redirect(placePath(chosen));
   const { days } = await pickupDays(c, placesNear(where, facilities), chosen);
