@@ -716,7 +716,7 @@ test("退会の案内: ログインしていなくても開け、サービスの
     assert.match(kept, part);
 });
 
-test("退会の案内: ログインできない方は、メールアドレスが使えなくなった方の案内へ進める。お問い合わせ先の設定があれば、自分で消せないものを消す頼みを、そこで受ける", async (t) => {
+test("退会の案内: ログインできない方は、メールアドレスが使えなくなった方の案内へ進める。お問い合わせ先の設定があれば、自分で消せないものは、そこへ案内する（消すとは約束しない）", async (t) => {
   const open = async (supportUrl: string | undefined) =>
     (await startApp(t, { config: { supportUrl } }).browser().get("/help/delete-account")).text;
   const on = await open("mailto:support@example.jp");
@@ -724,8 +724,8 @@ test("退会の案内: ログインできない方は、メールアドレスが
   assert.deepEqual(
     names(on, /<p>([^<]*は、<a href="mailto:support@example\.jp">お問い合わせ<\/a>[^<]*)<\/p>/g).map(plain),
     [
-      "会員のものと分からないお名前と連絡先を消してほしい方は、 お問い合わせ ください。ご本人と確かめられたら、運営が消します。",
-      "ほかの理由でログインできず、会員の情報を消してほしい方は、 お問い合わせ ください。ご本人と確かめられたら、運営が消します。",
+      "会員のものと分からないお名前と連絡先を消してほしい方は、 お問い合わせ ください。",
+      "ほかの理由でログインできず、会員の情報を消してほしい方は、 お問い合わせ ください。",
     ],
   );
   const off = await open(undefined);

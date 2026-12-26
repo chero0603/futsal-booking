@@ -1,6 +1,6 @@
 # 登録・認証の守り
 
-会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、お客さんが施設をさがして予約する画面は `docs/security-booking.md` にあります。
+会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、施設さがしと予約は `docs/security-booking.md` にあります。
 
 ## 登録・認証の守り
 
@@ -66,7 +66,7 @@
 
 ### /api/auth で開いている API
 
-表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わない API（退会、セッションを 1 つ・すべて消す）は `disabledPaths` で閉じています（`src/infra/auth.ts`。`test/auth.test.ts`「画面から呼ぶだけの API は…」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth を更新して API が増えると、`test/routes-doc.test.ts` が表の書き忘れを止めます。「使わない」は、このアプリの画面からは呼ばないものです。
+表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わない API（退会、セッションを 1 つ・すべて消す）は `disabledPaths` で閉じています（`src/infra/auth.ts`。`test/auth.test.ts`「画面から呼ぶだけの API は…」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth の更新で API が増えると、`test/routes-doc.test.ts` が書き忘れを止めます。「使わない」は、画面から呼ばないものです。
 
 | API | 受け取る値 | 返す値 | 送るメール | ログ | 置く Cookie | 守り |
 | --- | --- | --- | --- | --- | --- | --- |

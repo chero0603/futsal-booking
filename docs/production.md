@@ -84,10 +84,10 @@ npx wrangler d1 create futsal-booking
 | `SMTP_HOST` | SMTP サーバーのホスト名（`smtp` のときだけ使う）。サーバーの証明書に載っている名前にする（下の「4. 外部サービスの設定」） |
 | `SMTP_PORT` | `465`（最初から TLS）か `587`（STARTTLS）。ほかのポートでは送らない（25 番は Cloudflare が止めている。暗号化しないで送るのは、送り先がこの PC（`localhost`・`127.0.0.1`）のときだけ） |
 | `TURNSTILE_SITE_KEY` | Turnstile を使う場合のサイトキー。空なら使わない |
-| `SUPPORT_URL` | お問い合わせ先（`https:` のページか `mailto:` のアドレス）。マイページ・ログイン画面・案内のページなどに、リンクを出す。空や、ほかの形（`http:`・`javascript:` など）なら、出さない |
-| `TERMS_URL`、`PRIVACY_URL` | 利用規約・プライバシーポリシーの URL。マイページにリンクを、ログイン画面に「ログインすると…に同意したものとみなします」とリンクを出す。空なら出さない |
+| `SUPPORT_URL` | お問い合わせ先（`https:` のページか `mailto:` のアドレス）。マイページ・ログイン画面・案内のページなどに出す。空や、ほかの形（`http:`・`javascript:` など）なら出さない |
+| `TERMS_URL`、`PRIVACY_URL` | 利用規約・プライバシーポリシーの URL。マイページと、ログイン画面の「ログインすると…に同意したものとみなします」に出す。空なら出さない |
 
-ストアに申請する前に、`TERMS_URL`・`PRIVACY_URL`・`SUPPORT_URL` の 3 つを設定して、デプロイします（原稿は[公開案内](public-guide.md)）。Google Play の「データ セーフティ」に書く、アカウントの削除の URL は、退会の案内（`<BASE_URL>/help/delete-account`）です。
+ストアに申請する前に、`TERMS_URL`・`PRIVACY_URL`・`SUPPORT_URL` の 3 つを設定してデプロイします（原稿は[公開案内](public-guide.md)）。Google Play の「データ セーフティ」に書くアカウント削除の URL は、退会の案内（`<BASE_URL>/help/delete-account`）です。
 
 1 の `database_id` とここで直した `wrangler.jsonc` は、AI エージェントに PR にしてもらい、マージして `main` の ci が成功してから 5 のデプロイに進みます（未コミットのままや `main` に無い変更では、デプロイの前の確かめが止める）。
 

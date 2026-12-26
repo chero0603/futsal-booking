@@ -49,11 +49,9 @@ type DeletionView = {
   supportUrl: string | undefined;
 };
 
-/** 自分で消せないものを、運営が消す頼みの受け方（docs/public-guide.md） */
+/** 自分で消せないものについての、お問い合わせ先。消すことは約束しない（頼みの受け方の決まりと手順は #143） */
 const askToDelete = (who: string, supportUrl: string | undefined) =>
-  supportUrl
-    ? html`<p>${who}は、<a href="${supportUrl}">お問い合わせ</a>ください。ご本人と確かめられたら、運営が消します。</p>`
-    : "";
+  supportUrl ? html`<p>${who}は、<a href="${supportUrl}">お問い合わせ</a>ください。</p>` : "";
 
 /** 退会の案内。だれが開いても同じ内容にする。消えるもの・残るものは docs/rules.md「退会」に合わせる */
 export const deletionBody = (v: DeletionView): Html => html`
