@@ -145,6 +145,17 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "npx -c 'wrangler deploy'",
     "env -S 'git push --force'",
     "find . -name x -execdir git push --force \\;",
+    "find . -exec bash \\; <<'EOF'\nwrangler deploy\nEOF",
+    "timeout -k5s 60 git push --force",
+    "sudo -uapp git push --force",
+    "xargs -Iid git push --force",
+    "xargs --process-slot-var SLOT git push --force",
+    "npm exec -w app -- git push --force",
+    "npm exec -p x git push origin main",
+    "npx --prefix app git push origin main",
+    "npx -c 'cd app && git push origin main'",
+    "npm exec --call='git push origin main'",
+    "env --split-string='git push origin main'",
     "nice -n 10 bash <<'EOF'\nwrangler deploy\nEOF",
     "sudo -u deploy sh <<'EOF'\nwrangler deploy\nEOF",
     "if env -u FOO bash <<'EOF'; then echo ok; fi\nwrangler deploy\nEOF",
@@ -174,8 +185,8 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'eval "rm -rf $DIR/x"',
     'nice find . -name grep -exec rm -rf "$DIR/x" \\;',
     'find . -name x -exec echo {} \\; -exec rm -rf "$DIR/x" {} +',
-    // 並べ書きを重ねると、パスは掛け算で増える（30 個で 10 億）。見きれないので止める
-    `rm -rf "$DIR"/a/b${"{c,d}".repeat(30)}`,
+    // 並べ書きを重ねると、パスは掛け算で増える（18 個で 26 万）。見きれないので止める
+    `rm -rf "$DIR"/a/b${"{c,d}".repeat(18)}`,
   ])
     check("deny", shell(cmd), "空なら止まる ${名前:?} の形か、実際のパスで書き直してください。");
   check("deny", JSON.stringify({ tool_name: "mcp__github__merge_pull_request", tool_input: { command: "" } }));

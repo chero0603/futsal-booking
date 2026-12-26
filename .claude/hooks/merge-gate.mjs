@@ -102,20 +102,42 @@ function checkRemoval(path) {
 
 /** 後ろに、そのままコマンドが続く制御語 */
 const CONTROL = /^(?:if|then|else|elif|while|until|do|!|\{)$/;
-/** 実行を委ねる（包む）コマンドと、その、次の語で値を受け取るオプション（値がコマンドの npx -c・env -S は、外さずに規則に当てる） */
+/** 実行を委ねる（包む）コマンドと、値を受け取るオプション。scripts は、値がコマンドの文のもの */
 const WRAPPERS = new Map([
-  ["command", /^$/],
-  ["env", /^(?:-\w*[Cu]|--(?:chdir|unset))$/],
-  ["exec", /^-\w*a$/],
-  ["function", /^$/],
-  ["nice", /^(?:-n|--adjustment)$/],
-  ["nohup", /^$/],
-  ["npx", /^(?:-[pw]|--(?:package|workspace))$/],
-  ["sudo", /^(?:-\w*[CDRTUghpru]|--(?:chdir|chroot|group|host|other-user|prompt|role|type|user))$/],
-  ["time", /^(?:-\w*[fo]|--(?:format|output))$/],
-  ["timeout", /^(?:-\w*[ks]|--(?:kill-after|signal))$/],
-  ["xargs", /^(?:-\w*[EILPadns]|--(?:arg-file|delimiter|max-args|max-chars|max-procs))$/],
+  ["command", {}],
+  ["env", { values: "C a u argv0 chdir unset", scripts: "S split-string" }],
+  ["exec", { values: "a" }],
+  ["function", {}],
+  ["nice", { values: "n adjustment" }],
+  ["nohup", {}],
+  ["npx", { values: "p w package workspace", scripts: "c call" }],
+  ["sudo", { values: "C D R T U g h p r t u chdir chroot group host other-user prompt role type user" }],
+  ["time", { values: "f o format output" }],
+  ["timeout", { values: "k s kill-after signal" }],
+  ["xargs", { values: "E I L P a d n s arg-file delimiter max-args max-chars max-procs" }],
 ]);
+
+/** 包むコマンドのオプションを 1 つ外し、その値も見る */
+function takeOption(words, { values = "", scripts = "" }) {
+  const option = words.shift();
+  checkPath(option);
+  const names = `${values} ${scripts}`.split(" ").filter(Boolean);
+  const letters = names.filter((name) => name.length === 1).join("");
+  // 短いオプションは、値を受け取る文字の後ろが値になる（-n10、-Iid）。後ろに無ければ、次の語
+  const parts = option.startsWith("--")
+    ? /^--([^=]+)(?:=(.*))?$/s
+    : new RegExp(`^-[^${letters}]*([${letters}])(.+)?$`, "s");
+  const [, name, attached] = parts.exec(option) ?? [];
+  if (!name) return;
+  if (!names.includes(name)) {
+    // ここに無い長いオプションは、次の語が値かもしれないので、その先も見る
+    if (attached === undefined) check(words.slice(1), []);
+    return;
+  }
+  const value = attached ?? words.shift() ?? "";
+  checkPath(value);
+  if (scripts.split(" ").includes(name)) inspectShell(value, check);
+}
 
 function check(words, files) {
   files.forEach(checkPath);
@@ -132,20 +154,16 @@ function check(words, files) {
       words.shift();
       continue;
     }
-    const takesValue = WRAPPERS.get(words[0]);
-    if (!takesValue) break;
+    const options = WRAPPERS.get(words[0]);
+    if (!options) break;
     const wrapper = words.shift();
-    while (words[0]?.startsWith("-")) {
-      const option = words.shift();
-      checkPath(option);
-      if (takesValue.test(option) && words.length) checkPath(words.shift());
-    }
+    while (words[0]?.startsWith("-")) takeOption(words, options);
     // コマンドの前の、秒数と関数の名前
     if (wrapper === "timeout" || wrapper === "function") words.shift();
   }
   if (!words.length) return;
   const cmd = words[0];
-  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["exec", ...words.slice(2)], []);
+  if (words[1] === "exec" && /^(?:npm|pnpm|yarn)$/.test(cmd)) return check(["npx", ...words.slice(2)], []);
   if (isShell(cmd)) {
     const flag = words.findIndex((w) => /^-[a-zA-Z]*c/.test(w));
     if (flag >= 0 && words[flag + 1]) {
@@ -154,10 +172,9 @@ function check(words, files) {
     }
   }
   if (cmd === "trap" || cmd === "eval") inspectShell(words.splice(1).join(" ").replace(/^-- /, ""), check);
-  if (cmd === "find")
-    words.forEach((word, i) => {
-      if (/^-(?:exec|ok)(?:dir)?$/.test(word)) check(words.slice(i + 1), []);
-    });
+  // find の -exec の先が本文を読むシェルなら、find に渡した本文も見る
+  const inFind = cmd === "find" ? words.flatMap((w, i) => (/^-(?:exec|ok)(?:dir)?$/.test(w) ? [i + 1] : [])) : [];
+  const shellInFind = inFind.map((i) => check(words.slice(i), [])).some(Boolean);
   if (/^rm(?:dir)?$/.test(cmd)) words.slice(1).forEach(checkRemoval);
   if (cmd === "echo" || cmd === "printf") return;
   // 文を受け取る位置だけを除く。引用されたファイル名・オプションは残す。
@@ -190,6 +207,6 @@ function check(words, files) {
       block("main・master への直接 push やフックの迂回はできません。");
   }
   if (isDenied(plain)) block("拒否設定に該当するコマンドです。");
-  return isShell(cmd);
+  return shellInFind || isShell(cmd);
 }
 inspectShell(command, check);
