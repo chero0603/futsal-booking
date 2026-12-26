@@ -16,9 +16,10 @@ const gapsMs = (limit: Limit): number[] => (limit.minGapSec ?? []).map((sec) => 
  * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（1 つでも制限にかかれば、どれにも足さない）。
  * 判定と加算を 1 つの SQL で行うので、同時に来たリクエストが同じ回数を読んで、そろって通ることがない。
  * 判定は src/domain/throttle.ts の judge と同じ規則（窓が切れていれば数え直す、回数の上限、送った回数で延びる間隔）。
- * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける
+ * ?1 は今の時刻（ミリ秒）。制限ごとに key・窓の長さ（ミリ秒）・回数の上限・間隔（ミリ秒の JSON 配列）を続ける。
+ * when は、ほかの条件
  */
-function takeSql(n: number): string {
+function takeSql(n: number, when: string): string {
   const values = Array.from({ length: n }, (_, i) => {
     const p = 2 + i * 4;
     return `(?${p}, ?${p + 1}, ?${p + 2}, ?${p + 3})`;
@@ -33,7 +34,7 @@ function takeSql(n: number): string {
     AND ("t"."count" >= "req"."max" OR (${gap} > 0 AND ?1 - "t"."lastAt" < ${gap}))
 )
 INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
-SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked")
+SELECT "key", 1, ?1, ?1 FROM "req" WHERE NOT EXISTS (SELECT 1 FROM "blocked") AND ${when}
 ON CONFLICT ("key") DO UPDATE SET
   "count" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN 1 ELSE "count" + 1 END,
   "windowStart" = CASE WHEN ?1 - "windowStart" >= ${windowMs} THEN ?1 ELSE "windowStart" END,
@@ -41,43 +42,51 @@ ON CONFLICT ("key") DO UPDATE SET
 RETURNING "key"`;
 }
 
-const takeStatement = (db: D1Database, checks: readonly ThrottleCheck[], now: number) =>
+const takeStatement = (
+  db: D1Database,
+  checks: readonly ThrottleCheck[],
+  now: number,
+  when = "true",
+  values: string[] = [],
+) =>
   db
-    .prepare(takeSql(checks.length))
+    .prepare(takeSql(checks.length, when))
     .bind(
       now,
       ...checks.flatMap((c) => [c.key, c.limit.windowSec * 1000, c.limit.max, JSON.stringify(gapsMs(c.limit))]),
+      ...values,
     );
 
-/** 1 人の見分け方（keys。その時々で、一部だけが前と同じになる）と、合わせて数える回数の上限 */
-export type SharedCheck = { keys: string[]; limit: { windowSec: number; max: number } };
-
 /**
- * 直前の文が行を変え、when（? には values を渡す）も満たすときだけ、制限内なら 1 回分を足す文。どの key の記録も、いちばん多い
- * 回数にそろえてから足すので、見分け方が入れ替わっていっても、数え直しにならない。操作と同じトランザクション（batch）の、操作の
- * 後に置く。足さなければ何も変えないので、すぐ後の「IfChanged」の文も動かない
+ * 直前の文が行を変え、when（? には values を渡す）も満たすときだけ、どれも制限内なら 1 回分を足す文（takeSql）。操作と同じ
+ * トランザクション（batch）の、操作の後に置く。足さなければ何も変えないので、すぐ後の「IfChanged」の文も動かない
  */
-export const takeSharedIfChanged = (
+export const takeIfChanged = (
   db: D1Database,
-  { keys, limit }: SharedCheck,
+  checks: readonly ThrottleCheck[],
   now: Date,
   when: string,
   values: string[],
-) =>
+) => takeStatement(db, checks, now.getTime(), `changes() > 0 AND ${when}`, values);
+
+/**
+ * 1 人をいくつもの見分け方で数えるとき（checks。制限はどれも同じ）、どの記録も、いちばん多い回数と、いちばん新しい数え始めにそろえる
+ * 文。見分け方が 1 つずつ入れ替わっていっても、数え直しにならない。制限にかかって足さなかったときも行う
+ */
+export const alignChecks = (db: D1Database, checks: readonly ThrottleCheck[], now: Date) =>
   db
     .prepare(
-      `WITH "req" ("key") AS (SELECT "value" FROM json_each(?1)),
-      "last" AS (
-        SELECT ifnull(max("count"), 0) AS "count", ifnull(min("windowStart"), ?2) AS "windowStart" FROM "throttle"
-        WHERE "key" IN (SELECT "key" FROM "req") AND ?2 - "windowStart" < ?3
-      )
+      `WITH "req" AS (SELECT "value" ->> 'key' AS "key", ("value" ->> '$.limit.windowSec') * 1000 AS "windowMs" FROM json_each(?1))
       INSERT INTO "throttle" ("key", "count", "windowStart", "lastAt")
-      SELECT "req"."key", "last"."count" + 1, "last"."windowStart", ?2 FROM "req", "last"
-      WHERE "last"."count" < ?4 AND changes() > 0 AND ${when}
+      SELECT "req"."key", "last"."count", "last"."windowStart", "last"."lastAt" FROM "req", (
+        SELECT max("count") AS "count", max("windowStart") AS "windowStart", max("lastAt") AS "lastAt"
+        FROM "throttle" JOIN "req" USING ("key") WHERE ?2 - "windowStart" < "windowMs"
+      ) AS "last"
+      WHERE "last"."count" > 0
       ON CONFLICT ("key") DO UPDATE SET
         "count" = excluded."count", "windowStart" = excluded."windowStart", "lastAt" = excluded."lastAt"`,
     )
-    .bind(JSON.stringify(keys), now.getTime(), limit.windowSec * 1000, limit.max, ...values);
+    .bind(JSON.stringify(checks), now.getTime());
 
 export function throttleStore(db: D1Database) {
   return {

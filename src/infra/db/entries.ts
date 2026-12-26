@@ -18,7 +18,7 @@ import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } 
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
-import { type SharedCheck, takeSharedIfChanged } from "./throttle.ts";
+import { alignChecks, takeIfChanged, type ThrottleCheck } from "./throttle.ts";
 
 type NewEntry = {
   /** 申し込むイベントと、確かめたときの日時とコート */
@@ -150,8 +150,8 @@ export const entryStore = (db: D1Database) => ({
 
   /**
    * 申し込みを取り消す。取り消し済みか、ほかの人が先に変えていれば、何もせず false。opened は、空きが出たことを、待っている全員に
-   * 知らせる文（もう申し込めないイベントなら null）。check を付けると、取り消せて、待っている人がいるときだけ
-   * 1 回と数え、制限にかかれば知らせない
+   * 知らせる文（もう申し込めないイベントなら null）。checks を付けると、取り消せて、待っている人がいるときだけ
+   * 1 回と数え、どれかの制限にかかれば知らせない
    */
   cancel: async (
     tenantId: string,
@@ -159,7 +159,7 @@ export const entryStore = (db: D1Database) => ({
     fee: number,
     { actor, detail }: Log,
     mail: Mail | null,
-    opened: (Notice & { check?: SharedCheck }) | null,
+    opened: (Notice & { checks?: ThrottleCheck[] }) | null,
     now = new Date(),
   ) =>
     changes(
@@ -167,8 +167,9 @@ export const entryStore = (db: D1Database) => ({
         updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, ACTIVE),
         recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...(opened?.check ? [takeSharedIfChanged(db, opened.check, now, HAS_WAITS, [tenantId, before.eventId])] : []),
+        ...(opened?.checks ? [takeIfChanged(db, opened.checks, now, HAS_WAITS, [tenantId, before.eventId])] : []),
         ...(opened ? [enqueueOpenedIfChanged(db, tenantId, before.eventId, opened, now)] : []),
+        ...(opened?.checks ? [alignChecks(db, opened.checks, now)] : []),
       ]),
     ),
 });

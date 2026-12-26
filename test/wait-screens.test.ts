@@ -389,23 +389,49 @@ for (const path of PATHS) {
   });
 }
 
-test("会員が、アドレスを変えて退会し、変えた後のアドレスで登録なしで続けても、合わせて 1 日 3 回まで", async (t) => {
-  const { app, held, id, staff, tab } = await full(t);
+for (const [before, after] of [
+  [2, 1],
+  [3, 1],
+] as const)
+  test(`会員が、${before} 回知らせてからアドレスを変え、もう ${after} 回取り消して退会し、変えた後のアドレスで登録なしで続けても、合わせて 1 日 3 回まで`, async (t) => {
+    const { app, held, id, staff, tab } = await full(t);
+    await joined(app, id, HANAKO, { general: 1 });
+    await cancelEntry(staff, id, held);
+    const told: number[] = [];
+    const again = async (who: Tab, times: number) => {
+      for (let n = 0; n < times; n++) {
+        const entered = await enter(who, entryOf(id, { general: 2 }));
+        told.push(await openedMails(app, () => cancelOwn(who, entered)));
+      }
+    };
+    await again(tab, before);
+    t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+    await again(await changeEmail(app, tab, "new@example.jp"), after);
+    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    t.mock.timers.tick(2 * MINUTE);
+    await again(await identify(app, "new@example.jp"), 2);
+    assert.deepEqual(told, [1, 1, 1, 0, 0, 0].slice(0, before + after + 2));
+  });
+
+test("別々に数えていた記録がつながったときは、新しい方の数え始めから 24 時間で数え直す", async (t) => {
+  const { app, held, id, staff } = await full(t);
   await joined(app, id, HANAKO, { general: 1 });
   await cancelEntry(staff, id, held);
   const again = async (who: Tab) => {
     const entered = await enter(who, entryOf(id, { general: 2 }));
     return openedMails(app, () => cancelOwn(who, entered));
   };
-  const told = [await again(tab), await again(tab)];
-  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
-  await changeEmail(app, tab, "new@example.jp");
-  told.push(await again(tab));
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
-  t.mock.timers.tick(2 * MINUTE);
-  const guest = await identify(app, "new@example.jp");
-  told.push(await again(guest), await again(guest));
-  assert.deepEqual(told, [1, 1, 1, 0, 0]);
+  const HOUR = 60 * MINUTE;
+  assert.equal(await again(await identify(app, "new@example.jp")), 1);
+  t.mock.timers.tick(23 * HOUR);
+  const member = await identify(app, TARO);
+  assert.deepEqual([await again(member), await again(member)], [1, 1]);
+  await changeEmail(app, member, "new@example.jp");
+  assert.equal(await again(member), 1);
+  t.mock.timers.tick(2 * HOUR);
+  assert.equal(await again(member), 0);
+  t.mock.timers.tick(22 * HOUR);
+  assert.equal(await again(member), 1);
 });
 
 test("会員の ID で数えた記録（前の版が付けたもの）も、同じ 3 回に足す", async (t) => {
