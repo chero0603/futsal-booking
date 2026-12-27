@@ -149,19 +149,22 @@ const put = (field, value) => {
 };
 
 await step(
-  "登録なしの人が、打ちかけのまま同じアドレスで会員になっても、「戻る」で戻れば、打ったものが残る",
+  "登録なしで予約した人が、そのまま会員になった後に「戻る」で戻っても、名前と電話番号は入っている",
   async () => {
     const joiner = new Client(UA.iphone);
     plantSignUp(joiner, { email: "modori-joiner@example.com" });
     const tab = await openPage(browser, PHONE, joiner);
+    await tab.goto(B + BOOK.replace("start=600&end=660", "start=840&end=900"));
+    const other = await placeOf(tab);
     await tab.goto(B + BOOK.replace("start=600&end=660", "start=660&end=720"));
-    const book = await placeOf(tab);
     await tab.fill("#name", SENNO.name);
     await tab.fill("#phone", SENNO.phone);
-    await leave(tab);
-    await joiner.signUp("さきの");
-    await becomeClient(tab, joiner);
-    await backTo(tab, book);
+    await press(tab, "予約を確定する");
+    await heading(tab, "予約できました");
+    await tab.fill("#username", "さきの");
+    await press(tab, "会員になる");
+    await tab.waitForURL(/mypage\/area/);
+    await backTo(tab, other);
     assert.deepEqual(await inputs(tab, "name", "phone"), Object.values(SENNO));
     await tab.context().close();
   },

@@ -3,7 +3,6 @@
 // フォームに付く印だけ。ブラウザが戻すかどうかは e2e/27-back-switched.mjs
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { addDays, dateOf } from "../src/domain/jst.ts";
 import { fill, span } from "./booking.ts";
 import { add, entryOf, waitOf } from "./entries.ts";
 import {
@@ -12,6 +11,7 @@ import {
   addStaff,
   adminTab,
   answerAs,
+  lastCode,
   MINUTE,
   OWNER,
   sentBy,
@@ -23,7 +23,7 @@ import {
   TARO,
 } from "./flows.ts";
 import { FRIDAY, h, opened, TOP } from "./ledger.ts";
-import { at, BOOK, umi } from "./reserve.ts";
+import { BOOK, umi } from "./reserve.ts";
 
 const JIRO = "jiro@example.jp";
 const AKI = "akiko@example.jp";
@@ -77,17 +77,6 @@ test("予約・申し込み・キャンセル待ちの画面のフォームは�
   assert.equal(new Set(seen.values()).size, 4, "4 人とも違う");
 });
 
-test("登録なしで使っていた人が、同じアドレスで会員になっても、同じ（打ちかけの予約に戻れる）", async (t) => {
-  // 会員登録の期限は DB の時計でも比べるので、今の時刻で動かす
-  const app = umi(t, Date.now());
-  const tab = app.browser();
-  const screens = [at("/book", { date: addDays(dateOf(new Date()), 2) })];
-  await signIn(app, tab, AKI, RESERVATIONS);
-  const guest = await markOf(tab, screens);
-  assert.match((await tab.post("/signup", { username: "あき" })).location ?? "", /done=registered/);
-  assert.equal(await markOf(tab, screens), guest);
-});
-
 test("会員の画面のフォームも、会員が替わると違うものになる", async (t) => {
   const app = startAt(t);
   addMember(app);
@@ -98,13 +87,26 @@ test("会員の画面のフォームも、会員が替わると違うものに�
   const taro = await markOf(tab, screens);
   await tab.post("/logout");
   await signIn(app, tab, JIRO);
-  const jiro = await markOf(tab, screens);
-  assert.notEqual(jiro, taro);
+  assert.notEqual(await markOf(tab, screens), taro);
+});
 
-  // 確かめたアドレスの無い会員（前に LINE で登録した人など）は、番号で見分ける。確かめていないアドレスでは、本人とみなさない
+test("会員がメールアドレスを変えても同じ（打ちかけの画面に戻れる）。前のアドレスを後で確かめた人は、違う人", async (t) => {
+  const { app, tab, screens } = await facility(t);
+  await signIn(app, tab);
+  // アドレスを確かめていない会員（前に LINE で登録した人など）が、アドレスを登録するときも
   app.db.exec('UPDATE "user" SET "emailVerified" = 0');
-  const unverified = await markOf(tab, ["/mypage"]);
-  assert.ok(![taro, jiro, await markOf(app.browser(), ["/login"])].includes(unverified));
+  const taro = await markOf(tab, [...screens, "/mypage?edit=customer"]);
+  for (const email of ["new@example.jp", "newer@example.jp"]) {
+    app.db.exec('DELETE FROM "throttle"');
+    await tab.post("/email/change", { member: "u1", email });
+    const { location } = await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) });
+    assert.equal(location, "/mypage?done=email");
+    assert.equal(await markOf(tab, [...screens, "/mypage?edit=customer"]), taro, email);
+  }
+  await tab.post("/logout");
+  app.db.exec('DELETE FROM "throttle"');
+  await signIn(app, tab, "new@example.jp", RESERVATIONS);
+  assert.notEqual(await markOf(tab, screens), taro);
 });
 
 test("会員登録の画面も同じ。確かめたアドレスがまだ無い、LINE で始めた人どうしでも違う", async (t) => {
@@ -156,7 +158,7 @@ test("Cookie にアドレスや番号を入れて開いても、その人の印�
   }
   const stranger = app.browser();
   for (const who of ["s1", AKI, TARO, "u1"])
-    for (const guess of [who, `insider:${who}`, `email:${who}`, `member:${who}`]) {
+    for (const guess of [who, `insider:${who}`, `guest:${who}`, `member:${who}`]) {
       stranger.cookies.set("signup", guess);
       assert.ok(!marks.includes(await markOf(stranger, ["/login"])), guess);
     }
