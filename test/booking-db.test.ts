@@ -477,6 +477,25 @@ test("予約を取り消すと、日時と、お客さんと施設のどちら�
   ]);
 });
 
+test("スタッフが取り消した予約には、選んだ側（お客さんの連絡か、施設の都合か）が残る。操作した人は、どちらでもスタッフのまま、選んだ側と一緒に操作の記録に残る", async () => {
+  const { bookings, rows } = facilityDb();
+  const add = async (start: number) => (await bookings.add("t1", hour(start), log(), noMail)) ?? assert.fail();
+  const [called, rained] = [await add(10), await add(11)];
+  const byCustomer = { ...log("お客さんの連絡、キャンセル料 8,000円"), canceledBy: "customer" } as const;
+  const byFacility = { ...log("施設の都合、キャンセル料 8,000円 → 0円"), canceledBy: "staff" } as const;
+  assert.ok(await bookings.cancel("t1", booked(called), 8000, byCustomer, null));
+  assert.ok(await bookings.cancel("t1", booked(rained), 0, byFacility, null));
+  assert.equal(await bookings.cancel("t1", booked(called), 0, byFacility, null), false, "先に取り消したほうが残る");
+  assert.deepEqual(rows("booking", "cancelFee", "canceledBy"), [
+    [8000, "customer"],
+    [0, "staff"],
+  ]);
+  assert.deepEqual(
+    rows("auditLog", "action", "actorType", "detail").filter(([action]) => action === "booking.cancel"),
+    [byCustomer, byFacility].map(({ detail }) => ["booking.cancel", "staff", detail]),
+  );
+});
+
 test("退会でまとめて取り消した予約とイベントの申し込みは、お客さんが取り消したものになる", async () => {
   const { addUser, bookings, events, entries, ownBookings, rows } = facilityDb();
   const now = new Date("2026-12-23T05:30:00.000Z");
