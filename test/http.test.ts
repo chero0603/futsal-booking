@@ -275,7 +275,7 @@ test("お名前・読み・電話番号の無い会員も、マイページと�
     "/account/delete",
   ])
     assert.equal((await tab.get(path)).status, 200, path);
-  assert.equal((await tab.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
+  assert.equal((await tab.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
   assert.equal((await app.browser().get("/mypage")).location, "/login", "ログインしていなければ、ログインの画面へ");
 });
 
@@ -317,6 +317,9 @@ test("10 分ルール: 10 分を過ぎた重要な操作は、続きを Cookie �
     "/email/change",
     "/mypage?edit=customer#customer",
     "/account/delete",
+    ...["/link/line", "/link/google", "/unlink/line", "/unlink/google", "/passkeys/add", "/email/change"].map(
+      (path) => `${path}?switched=1`,
+    ),
     "/account/delete?switched=1",
   ]) {
     t.mock.timers.reset();
@@ -370,7 +373,11 @@ test("続きの操作の Cookie: 期限を過ぎたもの・戻り先が一覧�
     "/passkeys//delete",
     "/passkeys/a.b/delete",
     "/mypage",
-    "/account/delete?switched=1&x",
+    ...["/link/line", "/unlink/google", "/passkeys/add", "/email/change", "/account/delete"].flatMap((path) => [
+      `${path}?switched=1&x`,
+      `${path}?switched=2`,
+    ]),
+    "/passkeys/a/delete?switched=1",
     "/account/delete?x",
   ]) {
     assert.equal(await open(JSON.stringify({ ...intent, ret })), 302, ret);

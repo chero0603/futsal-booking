@@ -350,7 +350,8 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     const area = (await visitor.post("/signup/verify", { otp: code })).location;
     assert.equal(area, `/mypage/area?done=registered&${nextOf(BOOK)}`);
     assert.ok((await visitor.get(area)).text.includes(`href="${BOOK.replaceAll("&", "&amp;")}">あとで決める</a>`));
-    assert.equal((await visitor.post(area, { area: "13108" })).location, BOOK);
+    const member = userId(address); // 画面を開いた会員の番号は、画面のフォームが一緒に送る
+    assert.equal((await visitor.post(area, { member, area: "13108" })).location, BOOK);
     assert.match((await visitor.get(BOOK)).text, /確かめて、確定する/);
   }
 });

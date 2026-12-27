@@ -34,6 +34,7 @@ import {
   MINUTE,
   press,
   pressLeave,
+  sentBy,
   rows,
   screen,
   signIn,
@@ -385,8 +386,9 @@ async function repeating(t: TestContext) {
 }
 /** メールのコードを確かめて、アドレスを変える */
 async function changeEmail(app: App, tab: Tab, email: string) {
-  await tab.post("/email/change", { email });
-  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  const { member = "" } = sentBy((await tab.get("/email/change")).text);
+  await tab.post("/email/change", { member, email });
+  assert.equal((await tab.post("/email/change/verify", { member, otp: lastCode(app) })).location, "/mypage?done=email");
   return tab;
 }
 /** 会員でない人（ADA）の、本人の見分け方が変わる操作。どれも、その後に申し込むブラウザを返す。taro は、前からの会員 */
@@ -496,14 +498,14 @@ test("アドレスを変える瞬間に、運営が別のアドレスに変え�
   const { app, again, tab } = await repeating(t);
   assert.deepEqual([await again(tab), await again(tab), await again(tab)], [1, 1, 1]);
   t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
-  await tab.post("/email/change", { email: "last@example.jp" });
+  await tab.post("/email/change", { member: "u1", email: "last@example.jp" });
   const otp = lastCode(app);
   app.hook.before = async (sql) => {
     if (!/^update "user" set "email"/i.test(sql)) return;
     app.hook.before = () => {};
     await MEANWHILE.運営が(app);
   };
-  await tab.post("/email/change/verify", { otp });
+  await tab.post("/email/change/verify", { member: "u1", otp });
   await app.settle();
   assert.deepEqual(rows(app, "user", "email"), [["last@example.jp"]]);
   t.mock.timers.tick(2 * MINUTE);
@@ -537,16 +539,16 @@ test("アドレスを変えてから 2 日近くたって 3 回知らせ、翌�
 test("空きを知らせた回を引き継げなければ、アドレスを変えない。もう一度押せば変わり、前のアドレスにも知らせる", async (t) => {
   t.mock.method(console, "error", () => {});
   const { app, tab } = await repeating(t);
-  await tab.post("/email/change", { email: "new@example.jp" });
+  await tab.post("/email/change", { member: "u1", email: "new@example.jp" });
   const otp = lastCode(app);
   app.hook.before = (sql) => {
     if (/^insert into "throttle"[^]*'same:'/i.test(sql)) throw new Error("D1 の一時的な失敗");
   };
-  assert.equal((await tab.post("/email/change/verify", { otp })).status, 500);
+  assert.equal((await tab.post("/email/change/verify", { member: "u1", otp })).status, 500);
   app.hook.before = () => {};
   assert.deepEqual(rows(app, "user", "email"), [[TARO]]);
   const sent = app.mails().length;
-  assert.equal((await tab.post("/email/change/verify", { otp })).location, "/mypage?done=email");
+  assert.equal((await tab.post("/email/change/verify", { member: "u1", otp })).location, "/mypage?done=email");
   await app.settle();
   assert.deepEqual(
     app

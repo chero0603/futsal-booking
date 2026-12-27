@@ -23,7 +23,7 @@ test("メールアドレスの変更: 新しいアドレスに届いたコード
   );
   assert.match(entry.text, /src="\/assets\/form\.js"/);
   assert.doesNotMatch(entry.text, /help\/recovery/);
-  const sent = await tab.post("/email/change", { email: ` ${NEW.toUpperCase()} ` });
+  const sent = await tab.post("/email/change", { member: "u1", email: ` ${NEW.toUpperCase()} ` });
   assert.equal(sent.location, "/email/change/code");
   assert.equal(app.mails().at(-1)?.to, NEW);
   assert.deepEqual(rows(app, "user", "email"), [[TARO]], "コードを確かめるまでは変えない");
@@ -41,7 +41,7 @@ test("メールアドレスの変更: 新しいアドレスに届いたコード
   assert.match(res.text, /src="\/assets\/resend\.js"/);
   assert.match(res.text, /src="\/assets\/form\.js"/);
 
-  const done = await tab.post("/email/change/verify", { otp: lastCode(app) });
+  const done = await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) });
   assert.equal(done.location, "/mypage?done=email");
   assert.deepEqual(rows(app, "user", "email", "emailVerified"), [[NEW, 1]]);
   assert.equal(tab.cookies.has("change_email"), false);
@@ -58,8 +58,11 @@ test("メールアドレスの変更: 新しいアドレスに届いたコード
 
 test("メールアドレスの変更: 前のアドレスが確認済みでなければ、知らせない", async (t) => {
   const { app, tab } = await signedIn(t, { emailVerified: 0 });
-  await tab.post("/email/change", { email: NEW });
-  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  await tab.post("/email/change", { member: "u1", email: NEW });
+  assert.equal(
+    (await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).location,
+    "/mypage?done=email",
+  );
   await app.settle();
   assert.deepEqual(
     app.mails().map((mail) => mail.to),
@@ -75,7 +78,7 @@ test("メールアドレスの変更: 形の誤りと、今と同じアドレス
     ["x", "メールアドレスは、taro@example.com のような形で入力してください。"],
     [TARO, "今と同じメールアドレスです。"],
   ] as const) {
-    const page = screen(await tab.post("/email/change", { email }));
+    const page = screen(await tab.post("/email/change", { member: "u1", email }));
     assert.deepEqual([page.status, page.errors, page.values], [400, { email: error }, { email }]);
   }
   assert.deepEqual(app.mails(), []);
@@ -83,27 +86,29 @@ test("メールアドレスの変更: 形の誤りと、今と同じアドレス
 
 test("メールアドレスの変更: コードの誤り・再送・送信の上限", async (t) => {
   const { app, tab } = await signedIn(t);
-  await tab.post("/email/change", { email: NEW });
-  const short = screen(await tab.post("/email/change/verify", { otp: "12" }));
+  await tab.post("/email/change", { member: "u1", email: NEW });
+  const short = screen(await tab.post("/email/change/verify", { member: "u1", otp: "12" }));
   assert.equal(short.status, 400);
   assert.match(short.errors["otp"] ?? "", /6桁/);
   assert.equal(short.values["otp"], "12");
-  const wrong = screen(await tab.post("/email/change/verify", { otp: wrongCode(app) }));
+  const wrong = screen(await tab.post("/email/change/verify", { member: "u1", otp: wrongCode(app) }));
   assert.deepEqual(
     [wrong.status, wrong.errors, wrong.values],
     [400, { otp: "コードが違います。もう一度入力してください。" }, { otp: wrongCode(app) }],
   );
-  const early = screen(await tab.post("/email/change/resend"));
+  const early = screen(await tab.post("/email/change/resend", { member: "u1" }));
   assert.deepEqual([early.status, early.notices], [200, [`info: ${RECENT}`]]);
   for (const sec of [31, 92, 213, 334]) {
     t.mock.timers.setTime(T0 + sec * 1000);
-    assert.deepEqual(screen(await tab.post("/email/change/resend")).notices, ["info: コードを再送しました。"]);
+    assert.deepEqual(screen(await tab.post("/email/change/resend", { member: "u1" })).notices, [
+      "info: コードを再送しました。",
+    ]);
   }
   t.mock.timers.setTime(T0 + 8 * MINUTE);
-  const resend = screen(await tab.post("/email/change/resend"));
+  const resend = screen(await tab.post("/email/change/resend", { member: "u1" }));
   assert.equal(resend.status, 400);
   assert.match(resend.pageErrors.join(), /^送信回数の上限に達しました。/);
-  const entry = screen(await tab.post("/email/change", { email: NEW }));
+  const entry = screen(await tab.post("/email/change", { member: "u1", email: NEW }));
   assert.equal(entry.status, 400);
   assert.match(entry.errors["email"] ?? "", /^送信回数の上限に達しました。/);
   assert.equal(app.mails().length, 5);
@@ -111,8 +116,11 @@ test("メールアドレスの変更: コードの誤り・再送・送信の上
 
 test("メールアドレスの変更: コードを使い終わった後は、そのアドレスで、再送の間隔を待たずにログインできる", async (t) => {
   const { app, tab } = await signedIn(t);
-  await tab.post("/email/change", { email: NEW });
-  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  await tab.post("/email/change", { member: "u1", email: NEW });
+  assert.equal(
+    (await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).location,
+    "/mypage?done=email",
+  );
   await app.settle();
   assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
 });
@@ -132,9 +140,9 @@ test("メールアドレスの変更: コードが合った後に断られたと
   ] as const)
     await t.test(name, async (tt) => {
       const { app, tab } = await signedIn(tt);
-      await tab.post("/email/change", { email: NEW });
+      await tab.post("/email/change", { member: "u1", email: NEW });
       arrange(app);
-      assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).status, 400);
+      assert.equal((await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).status, 400);
       app.db.exec('DROP TRIGGER IF EXISTS "moved"');
       assert.equal((await signIn(app, app.browser(), NEW)).location, next);
       assert.equal(app.mails().filter(({ to }) => to === NEW).length, 2);
@@ -146,7 +154,7 @@ test("メールアドレスの変更: コードを送れなければ、入力し
   const { app, tab } = await signedIn(t);
   app.bindings.config.mail = { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" };
   t.mock.method(globalThis, "fetch", async () => new Response("", { status: 500 }));
-  const page = screen(await tab.post("/email/change", { email: NEW }));
+  const page = screen(await tab.post("/email/change", { member: "u1", email: NEW }));
   assert.deepEqual(
     [page.status, page.errors, page.values],
     [400, { email: "コードを送れませんでした。メールアドレスを確かめて、もう一度お試しください。" }, { email: NEW }],
@@ -156,13 +164,13 @@ test("メールアドレスの変更: コードを送れなければ、入力し
 
 test("メールアドレスの変更: 前のアドレスへの知らせを送れなくても変更は済ませ、失敗をログに出す", async (t) => {
   const { app, tab } = await signedIn(t);
-  await tab.post("/email/change", { email: NEW });
+  await tab.post("/email/change", { member: "u1", email: NEW });
   const otp = lastCode(app);
   const errors = t.mock.method(console, "error", () => {});
   t.mock.method(console, "log", () => {
     throw new Error("送信の障害");
   });
-  assert.equal((await tab.post("/email/change/verify", { otp })).location, "/mypage?done=email");
+  assert.equal((await tab.post("/email/change/verify", { member: "u1", otp })).location, "/mypage?done=email");
   await app.settle();
   assert.deepEqual(rows(app, "user", "email"), [[NEW]]);
   assert.equal(rows(app, "mailOutbox", "id").length, 2, "旧・新アドレスの通知を再試行できるよう残す");
@@ -176,10 +184,10 @@ test("メールアドレスの変更: 前のアドレスへの知らせを送れ
 
 test("メールアドレスの変更: ほかの会員のアドレスには変えられない", async (t) => {
   const { app, tab } = await signedIn(t);
-  await tab.post("/email/change", { email: NEW });
+  await tab.post("/email/change", { member: "u1", email: NEW });
   const otp = lastCode(app);
   addOther(app, { email: NEW });
-  const page = screen(await tab.post("/email/change/verify", { otp }));
+  const page = screen(await tab.post("/email/change/verify", { member: "u1", otp }));
   assert.deepEqual(
     [page.status, page.errors],
     [400, { otp: "このメールアドレスは、すでに別の会員情報で使われています。" }],
@@ -193,34 +201,37 @@ test("メールアドレスの変更: ほかの会員のアドレスには変え
 test("メールアドレスの変更: ストアの審査用のコードは使えない。審査用のアドレスにも、メールでコードが届く", async (t) => {
   const waits = skipWaits(t);
   const { app, tab } = await signedIn(t, {}, REVIEW_ON);
-  assert.equal((await tab.post("/email/change", { email: REVIEW.email })).location, "/email/change/code");
-  const long = screen(await tab.post("/email/change/verify", { otp: REVIEW.code }));
+  assert.equal((await tab.post("/email/change", { member: "u1", email: REVIEW.email })).location, "/email/change/code");
+  const long = screen(await tab.post("/email/change/verify", { member: "u1", otp: REVIEW.code }));
   assert.deepEqual([long.status, long.errors], [400, { otp: "確認コードは6桁の数字で入力してください。" }]);
   assert.deepEqual([rows(app, "user", "email"), waits], [[[TARO]], []]);
   assert.equal(app.mails().at(-1)?.to, REVIEW.email);
-  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  assert.equal(
+    (await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).location,
+    "/mypage?done=email",
+  );
   assert.deepEqual(rows(app, "reviewer", "email"), []);
 });
 
 test("メールアドレスの変更: 送り先が分からなければ入力へ、送れない設定ならマイページへ戻す", async (t) => {
   const { app, tab } = await signedIn(t);
   assert.equal((await tab.get("/email/change/code")).location, "/email/change");
-  assert.equal((await tab.post("/email/change/resend")).location, "/email/change");
-  assert.equal((await tab.post("/email/change/verify", { otp: "123456" })).location, "/email/change");
+  assert.equal((await tab.post("/email/change/resend", { member: "u1" })).location, "/email/change");
+  assert.equal((await tab.post("/email/change/verify", { member: "u1", otp: "123456" })).location, "/email/change");
   app.bindings.config.mail = { transport: "off" };
   assert.equal((await tab.get("/email/change")).location, "/mypage");
-  assert.equal((await tab.post("/email/change", { email: NEW })).location, "/mypage");
+  assert.equal((await tab.post("/email/change", { member: "u1", email: NEW })).location, "/mypage");
 });
 
 test("メールアドレスの変更: 途中で 10 分を過ぎたら、本人確認のあとに入力からやり直す", async (t) => {
   const { app, tab } = await signedIn(t);
-  await tab.post("/email/change", { email: NEW });
+  await tab.post("/email/change", { member: "u1", email: NEW });
   const otp = lastCode(app);
   t.mock.timers.setTime(T0 + 10 * MINUTE);
   for (const open of [
     () => tab.get("/email/change/code"),
-    () => tab.post("/email/change/resend"),
-    () => tab.post("/email/change/verify", { otp }),
+    () => tab.post("/email/change/resend", { member: "u1" }),
+    () => tab.post("/email/change/verify", { member: "u1", otp }),
   ]) {
     tab.cookies.delete("reauth_intent");
     assert.equal((await open()).location, "/reauth");

@@ -77,6 +77,12 @@ export const postButton = (action: string, label: string, cls = "btn", version?:
 <button type="submit"${version === undefined ? "" : html` name="version" value="${version}"`} class="${cls}">${label}</button>
 </form>`;
 
+/** 会員の情報を変えるボタン。画面を開いた会員の番号（member）を一緒に送る */
+export const memberButton = (action: string, label: string, member: string, cls = "btn") => html`
+<form method="post" action="${action}">${openedBy(member)}
+<button type="submit" class="${cls}">${label}</button>
+</form>`;
+
 /** 新しい順の一覧のページ送り。link は、そのページの URL */
 export const pager = (page: number, hasNext: boolean, link: (page: number) => string) => html`
 ${page > 1 ? html`<p><a href="${link(page - 1)}">新しい記録</a></p>` : ""}
@@ -84,10 +90,10 @@ ${hasNext ? html`<p><a href="${link(page + 1)}">前の記録</a></p>` : ""}`;
 
 /**
  * コードの再送ボタン。wait 秒たつまでは押せないようにし、残り時間を出す（/assets/resend.js）。
- * JavaScript が動かないときは押せるままにし、早すぎればサーバーが「前のコードが使える」と案内する
+ * JavaScript が動かないときは押せるままにし、早すぎればサーバーが「前のコードが使える」と案内する。member は、一緒に送る、画面を開いた会員の番号
  */
-export const resendButton = (action: string, wait: number) => html`
-<form method="post" action="${action}">
+export const resendButton = (action: string, wait: number, member?: string) => html`
+<form method="post" action="${action}">${member === undefined ? "" : openedBy(member)}
 <button type="submit" class="btn btn-plain"${wait > 0 ? html` data-wait="${wait}"` : ""}>コードを再送する</button>
 </form>`;
 

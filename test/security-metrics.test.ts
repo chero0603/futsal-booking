@@ -120,9 +120,9 @@ test("照合: 本人確認・メールアドレスの変更・新規登録のコ
   await tab.post("/reauth/email");
   await tab.post("/reauth/email/verify", { otp: lastCode(app) });
   await tab.get("/reauth/done");
-  await tab.post("/email/change", { email: "new@example.jp" });
-  await tab.post("/email/change/verify", { otp: wrongCode(app) });
-  await tab.post("/email/change/verify", { otp: lastCode(app) });
+  await tab.post("/email/change", { member: "u1", email: "new@example.jp" });
+  await tab.post("/email/change/verify", { member: "u1", otp: wrongCode(app) });
+  await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) });
   assert.deepEqual(counted(app), [
     "code.send sent",
     "code.verify success",
@@ -132,9 +132,9 @@ test("照合: 本人確認・メールアドレスの変更・新規登録のコ
   ]);
 
   // コードは正しいが、確かめるあいだにほかの会員がそのアドレスを使った（分類できない結果は unknown）
-  await tab.post("/email/change", { email: "other@example.jp" });
+  await tab.post("/email/change", { member: "u1", email: "other@example.jp" });
   addOther(app, { email: "other@example.jp" });
-  await tab.post("/email/change/verify", { otp: lastCode(app) });
+  await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) });
   assert.deepEqual(counted(app), ["code.send sent", "code.verify unknown"]);
 });
 

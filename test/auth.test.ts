@@ -31,6 +31,7 @@ import {
   TARO,
 } from "./flows.ts";
 import { mailOnly, T0 } from "./helpers.ts";
+import { openedBy } from "./webauthn.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 
@@ -143,7 +144,7 @@ for (const secure of [false, true]) {
     assert.deepEqual(rows(app, "session", "userId"), [[id]]);
     assert.equal(tab.cookies.has(secure ? "__Secure-better-auth.session_token" : "better-auth.session_token"), true);
 
-    await tab.post("/mypage/public-profile", { username: "猫" });
+    await tab.post("/mypage/public-profile", { member: String(id), username: "猫" });
     // 登録した LINE で、別の端末からログインできる
     const other = app.browser();
     assert.equal((await signInWith(other, "line")).location, "/mypage");
@@ -225,7 +226,7 @@ test("マイページからの追加: メールアドレスが違っていても
   addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
-  await tab.post("/mypage/public-profile", { username: "犬" });
+  await tab.post("/mypage/public-profile", { member: "u1", username: "犬" });
   const notificationsBeforeLinking = app
     .mails()
     .filter((mail) => mail.subject === "【テスト会員】会員情報を変更しました").length;
@@ -234,7 +235,7 @@ test("マイページからの追加: メールアドレスが違っていても
     ["google", { sub: "G-1", email: "other@example.jp", email_verified: true }],
   ] as const) {
     answerAs(t, profile);
-    const back = await comeBack(tab, provider, (await tab.post(`/link/${provider}`)).location);
+    const back = await comeBack(tab, provider, (await tab.post(`/link/${provider}`, { member: "u1" })).location);
     assert.doesNotMatch(back.location ?? "", /error/);
     assert.deepEqual(rows(app, "user", "username"), [["犬"]]);
     await app.settle();
@@ -251,7 +252,7 @@ test("マイページからの追加: メールアドレスが違っていても
     ["google", "G-1", "u1"],
   ]);
   assert.deepEqual(rows(app, "user", "email"), [[TARO]]);
-  for (const provider of ["line", "google"]) await tab.post(`/unlink/${provider}`);
+  for (const provider of ["line", "google"]) await tab.post(`/unlink/${provider}`, { member: "u1" });
   assert.deepEqual(rows(app, "account", "id"), []);
 });
 
@@ -398,7 +399,7 @@ test("変更の知らせを D1 に残せなければ、パスキーもログイ�
   assert.equal((await tab.json("/api/auth/passkey/delete-passkey", { id: "p1" })).status, 500);
   assert.equal((await tab.json("/api/auth/unlink-account", { accountId: "a-line" })).status, 500);
   answerAs(t, { sub: "G-1", email: TARO, email_verified: true });
-  await comeBack(tab, "google", (await tab.post("/link/google")).location);
+  await comeBack(tab, "google", (await tab.post("/link/google", { member: "u1" })).location);
   assert.deepEqual([rows(app, "passkey", "id"), rows(app, "account", "id")], [[["p1"]], [["a-line"]]]);
 });
 
@@ -897,9 +898,10 @@ test("パスキーの登録: このサイトの名前とドメインで、端末
   const tab = app.browser();
   await signIn(app, tab);
   const selection = z.object({ residentKey: z.string(), userVerification: z.string() });
+  const answer = await openedBy(tab, "u1", () => tab.get("/api/auth/passkey/generate-register-options"));
   const options = z
     .object({ rp: z.object({ name: z.string(), id: z.string() }), authenticatorSelection: selection })
-    .parse(JSON.parse((await tab.get("/api/auth/passkey/generate-register-options")).text));
+    .parse(JSON.parse(answer.text));
   assert.deepEqual(options.rp, { name: "テスト会員", id: "localhost" });
   assert.deepEqual(options.authenticatorSelection, { residentKey: "required", userVerification: "required" });
 });

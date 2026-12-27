@@ -15,8 +15,9 @@ const ICON_PATH = /^\/icons\/([A-Za-z0-9_-]{43})\.webp$/;
 
 /** 名前（signedIn の会員の「たろう」）を変えずに、アイコンだけを登録する・削除する */
 const upload = (tab: Tab, bytes: Uint8Array<ArrayBuffer>, name = "photo.png", type = "image/png") =>
-  tab.upload("/mypage/public-profile", { username: "たろう", icon: new File([bytes], name, { type }) });
-const removeIcon = (tab: Tab) => tab.post("/mypage/public-profile", { username: "たろう", removeIcon: "1" });
+  tab.upload("/mypage/public-profile", { member: "u1", username: "たろう", icon: new File([bytes], name, { type }) });
+const removeIcon = (tab: Tab) =>
+  tab.post("/mypage/public-profile", { member: "u1", username: "たろう", removeIcon: "1" });
 
 /** 会員 u1 のアイコンの配信の URL（パス）。未設定なら null */
 const iconPath = (app: App, id = "u1") => {
@@ -202,7 +203,7 @@ test("R2 の画像を消せないとき、削除は会員の情報を変えず�
   await upload(tab, PNG);
   const first = iconPath(app);
   app.iconFaults.delete = true;
-  const refused = await tab.post("/mypage/public-profile", { removeIcon: "1", username: "新しい名前" });
+  const refused = await tab.post("/mypage/public-profile", { member: "u1", removeIcon: "1", username: "新しい名前" });
   assert.deepEqual(rows(app, "user", "username"), [["たろう"]]);
   assert.equal(refused.status, 503);
   assert.equal(
@@ -372,7 +373,7 @@ test("公開名と画像をまとめて更新し、片方が不正・保存不�
   const { app, tab } = await signedIn(t);
   const path = "/mypage/public-profile";
   const file = new File([PNG], "profile.png");
-  assert.equal((await tab.upload(path, { username: " 猫 ", icon: file })).status, 302);
+  assert.equal((await tab.upload(path, { member: "u1", username: " 猫 ", icon: file })).status, 302);
   const before = iconPath(app);
   assert.ok(before);
   const check = () => {
@@ -381,21 +382,25 @@ test("公開名と画像をまとめて更新し、片方が不正・保存不�
     assert.equal(app.icons.size, 1);
   };
   check();
-  assert.equal((await tab.upload(path, { username: "<犬>", icon: file })).status, 400);
+  assert.equal((await tab.upload(path, { member: "u1", username: "<犬>", icon: file })).status, 400);
   check();
-  assert.equal((await tab.upload(path, { username: "犬", icon: new File([SVG], "x.svg") })).status, 400);
+  assert.equal((await tab.upload(path, { member: "u1", username: "犬", icon: new File([SVG], "x.svg") })).status, 400);
   check();
   app.iconFaults.put = true;
-  const failed = await tab.upload(path, { username: "犬", icon: file });
+  const failed = await tab.upload(path, { member: "u1", username: "犬", icon: file });
   assert.equal(failed.status, 503);
   assert.match(failed.text, /<details open>/);
   assert.match(failed.text, /name="username"[^>]*value="犬"/);
   check();
   app.iconFaults.put = false;
   for (const values of [{ removeIcon: "1" }, { icon: file }])
-    assert.equal((await tab.upload(path, { username: "", ...values })).status, 400, "ユーザーネームは空にできない");
+    assert.equal(
+      (await tab.upload(path, { member: "u1", username: "", ...values })).status,
+      400,
+      "ユーザーネームは空にできない",
+    );
   check();
-  assert.equal((await tab.post(path, { username: "犬", removeIcon: "1" })).status, 302);
+  assert.equal((await tab.post(path, { member: "u1", username: "犬", removeIcon: "1" })).status, 302);
   assert.deepEqual(rows(app, "user", "username", "iconKey"), [["犬", null]]);
   assert.equal(app.icons.size, 0);
 });
@@ -406,7 +411,7 @@ test("一括削除のD1更新に失敗しても画像と公開名が残る", asy
   await upload(tab, PNG);
   const before = iconPath(app);
   app.db.exec(`CREATE TRIGGER failIcon BEFORE UPDATE OF iconKey ON user BEGIN SELECT RAISE(ABORT,'D1'); END`);
-  const res = await tab.post("/mypage/public-profile", { username: "犬", removeIcon: "1" });
+  const res = await tab.post("/mypage/public-profile", { member: "u1", username: "犬", removeIcon: "1" });
   assert.equal(res.status, 503);
   assert.equal(iconPath(app), before);
   assert.equal((await tab.get(before ?? "")).status, 200);

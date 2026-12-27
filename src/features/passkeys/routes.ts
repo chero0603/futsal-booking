@@ -2,6 +2,7 @@
 import { Hono } from "hono";
 import { deviceLabel } from "../../domain/ua.ts";
 import type { AppEnv } from "../../http/context.ts";
+import { openedAt, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
 import { confirmBody } from "../../http/views/pages.ts";
@@ -10,11 +11,15 @@ import { passkeyAddBody } from "./views.ts";
 export const passkeys = new Hono<AppEnv>();
 
 passkeys.get("/passkeys/add", async (c) => {
-  const s = await requireFresh(c, "/passkeys/add", "顔・指紋でのログインの登録");
+  const s = await requireFresh(c, openedAt(c, "/passkeys/add"), "顔・指紋でのログインの登録");
   if (s instanceof Response) return s;
-  return render(c, "顔・指紋でログインできるようにする", passkeyAddBody(deviceLabel(c.req.header("user-agent"))), {
-    passkey: true,
+  const body = passkeyAddBody({
+    notice: switchedNotice(c),
+    whose: whose(s.user),
+    member: s.user.id,
+    label: deviceLabel(c.req.header("user-agent")),
   });
+  return render(c, "顔・指紋でログインできるようにする", body, { passkey: true });
 });
 
 passkeys.get("/passkeys/:id{[A-Za-z0-9_-]+}/delete", async (c) => {
