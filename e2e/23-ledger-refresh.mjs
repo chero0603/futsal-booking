@@ -120,6 +120,35 @@ await step(
   },
 );
 
+await step("休業の画面を開いている間に、ほかの人がその休業をやめても、1 分以内に、その日の表が新しくなる", async () => {
+  // いまの 1 週間には出ない日
+  const date = addDays(day, 14);
+  const { location } = await owner.client.post(NEW, {
+    do: "close",
+    scope: "one",
+    date,
+    court: "kawabe-B",
+    start: String(10 * 60),
+    end: String(12 * 60),
+    note: "清掃",
+  });
+  const id = location.match(/closures\/([^?]+)/)[1];
+  const { page: open } = await openAs(browser, MEMBER, WIDE);
+  await open.clock.install();
+  await table(open, date);
+  const closure = open.locator(`#d-${date}`).getByRole("link", { name: "休業" });
+  await follow(closure);
+  await panel(open).getByRole("heading", { name: "休業", exact: true }).waitFor();
+  db.prepare('DELETE FROM "courtUse" WHERE "id" = ?').run(id);
+  await wait(open, 60);
+  await closure.waitFor({ state: "detached" });
+  await free(open, "B", "10時", date).waitFor();
+  // 読み直しても、同じ日の表が出る
+  await open.reload();
+  await open.getByText("この休業は、もうありません。").waitFor();
+  await free(open, "B", "10時", date).waitFor();
+});
+
 await step(
   "予約を入れる途中で、選んだ時間をほかの人が埋めると、選んだ時間はそのままで、ボタンを押す前に分かる",
   async () => {

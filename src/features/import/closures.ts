@@ -169,7 +169,11 @@ export const closures: SheetOf<Row> = {
           reasonOf(errors),
         ]),
       ),
-      different: part.different.map(({ n, id }) => ({ n, href: `/staff/t/${tenantId}/closures/${id}` })),
+      // 日付は、開いている間にほかの人がやめたときに、その日の表へ移るため（ledger/page.ts の closureLink）
+      different: part.different.map(({ n, id, date }) => ({
+        n,
+        href: `/staff/t/${tenantId}/closures/${id}?date=${date}`,
+      })),
       notes: [],
       options: "",
     };

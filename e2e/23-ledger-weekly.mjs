@@ -99,7 +99,7 @@ await step("毎週の休業をまとめて入れられる。1 回でもふさが
   await table(page, next);
   assert.deepEqual(await uses(page, "A", next), []);
   await close("17時");
-  await page.waitForURL(/\?done=weekly-closed#/);
+  await page.waitForURL(/\?done=weekly-closed&date=/);
   await table(page, next);
   assert.deepEqual(await uses(page, "A", next), ["17時から19時まで、 休業 スクール"]);
 });

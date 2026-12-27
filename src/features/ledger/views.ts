@@ -190,7 +190,7 @@ export const newPanel = (
     weeks: Choice[];
     week: string;
     days: Days;
-    /** 電話番号からお客さんを引いた結果と、確認のメールの案内 */
+    /** 電話番号とメールアドレスからお客さんを引いた結果と、確認のメールの案内 */
     found: string;
     mailHint: string;
     teamHint: string;
@@ -203,7 +203,7 @@ ${alert(v.notice, "info")}
 ${errorSummary(v.errors)}
 <form method="post" action="${v.action}" class="stack" data-draft novalidate>
 ${["from", "filledCourt", "fromKind", "filledKind"].map((id) => hiddenField(v, id))}
-${["known", "matched", "member", "filledTeam", "filledEmail", "fromTeam", "hideTeam", "quoted", "listed"].map((id) => hiddenField(v, id))}
+${["known", "matched", "mailed", "member", "filledTeam", "filledEmail", "fromTeam", "hideTeam", "quoted", "listed"].map((id) => hiddenField(v, id))}
 ${placeFields(v)}
 ${choiceField({ id: "weeks", label: "毎週くり返す", hint: "この日から、毎週同じ時間に入れます。", value: v.week, choices: v.weeks, errors: v.errors })}
 <div id="days" data-live role="status">${v.days.length ? dayList(v.days) : ""}</div>
