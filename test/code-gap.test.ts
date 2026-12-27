@@ -369,3 +369,34 @@ for (const kind of ["login", "change", "staff", "admin"] as const) {
       }
   });
 }
+
+// 会員のログインと変更は、Better Auth が前のコードを消してから新しいコードを作るので、その間に失敗すると、どちらも使えない
+for (const kind of ["staff", "admin"] as const)
+  test(`再送の途中の、どこで D1 が失敗しても、届いているコードか、送り直したコードが使える（${kind}）`, async (t) => {
+    const { app, at, start } = await owner(t, kind);
+    for (const isLasting of [false, true]) {
+      let place = 0;
+      const works = { 前: 0, 新: 0 };
+      for (let isHit = true; isHit; place++) {
+        const code = await start();
+        const sent = app.mails().length;
+        at(31);
+        let count = 0;
+        app.hook.before = () => {
+          const now = count++;
+          if (isLasting ? now >= place : now === place) throw new Error("D1 の失敗");
+        };
+        await code.resend();
+        app.hook.before = () => {};
+        await app.settle();
+        isHit = count > place;
+        const isSent = app.mails().length > sent;
+        works[isSent ? "新" : "前"]++;
+        assert.ok(
+          await code.works(isSent ? lastCode(app) : code.code),
+          `${place} 番め${isLasting ? "から" : "だけ"}失敗`,
+        );
+      }
+      assert.ok(works.前 > 0 && works.新 > 0, JSON.stringify(works));
+    }
+  });

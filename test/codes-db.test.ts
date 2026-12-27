@@ -1,4 +1,4 @@
-// 送った確認コードの、時刻を調べる SQL と、入れたコードをためす SQL・前のコードを消す SQL（src/infra/db/codes.ts）、使い終わったときに間隔を数え直す
+// 送った確認コードの、時刻を調べる SQL と、入れたコードをためす SQL・コードを作る SQL（src/infra/db/codes.ts）、使い終わったときに間隔を数え直す
 // SQL（throttle.ts の endGap）。
 // 画面からの動きは test/code-gap.test.ts
 import assert from "node:assert/strict";
@@ -233,26 +233,52 @@ for (const [role, table] of [
     assert.deepEqual(d1.count(), ["0"]);
   });
 
-  test(`前のコードを消す: どちらの種類でも、無くても、間違えていても、問い合わせは 1 回で、書くのは 1 行。ほかのアドレスのコードは残す（${role}）`, async (t) => {
+  test(`コードを作る: 前のコードは、どちらの種類でも使えなくなる。前のコードが無くても、問い合わせは 1 回で、書くのは 2 行。ほかのアドレスのコードは残す（${role}）`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: T0 });
     const d1 = made(table);
     let queries = 0;
     d1.hook.before = () => {
       queries++;
     };
-    const drop = async (email: string) => {
+    const issue = async (type: "sign-in" | "email-verification", email: string) => {
       const start = [queries, writtenRows(d1.db)] as const;
-      await d1.drop(email, role);
-      return [queries - start[0], writtenRows(d1.db) - start[1]];
+      const otp = await d1.issue(type, email, role);
+      assert.deepEqual([queries - start[0], writtenRows(d1.db) - start[1]], [1, 2], `${type} ${email}`);
+      assert.match(otp, /^\d{6}$/);
+      return otp;
     };
-    await d1.refusal("sign-in", NEW, "000000", role);
-    for (const email of [JIRO, NEW, NEW, JIRO]) assert.deepEqual(await drop(email), [1, 1], email);
-    assert.deepEqual(d1.count(), ["0"], "ほかのアドレスのコードは残す");
-    for (const email of [TARO, TARO]) assert.deepEqual(await drop(email), [1, 1], email);
-    assert.deepEqual(d1.count(), []);
-    assert.deepEqual(rowsOf(d1, table, "id"), [["spare-code"]]);
+    await issue("sign-in", JIRO);
+    for (const type of ["sign-in", "email-verification", "email-verification", "sign-in"] as const) {
+      const otp = await issue(type, NEW);
+      const other = type === "sign-in" ? "email-verification" : "sign-in";
+      assert.equal(await d1.refusal(other, NEW, otp, role), "NO_CODE", "前の種類のコードは残っていない");
+      assert.equal(await d1.refusal(type, NEW, otp, role), null);
+    }
+    const names = rowsOf(d1, table, "identifier").flat().map(String).toSorted();
+    assert.deepEqual(names, [
+      `email-verification-otp-${TARO}`,
+      `sign-in-otp-${JIRO}`,
+      `sign-in-otp-${NEW}`,
+      "spare-code",
+    ]);
     // 毎日の掃除で消えない（消えると、次に作り直すときだけ、索引も書くので重くなる）
     await cleanup(d1.binding);
-    assert.equal(rowsOf(d1, table, "id").length, 1);
+    assert.ok(rowsOf(d1, table, "id").flat().includes("spare-code"));
+  });
+
+  test(`コードを作る: 5 分で切れる。作る途中で失敗したら、前のコードがそのまま使える（${role}）`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const d1 = made(table);
+    d1.db.exec(
+      `CREATE TRIGGER "fail" BEFORE INSERT ON "${table}" WHEN NEW."id" <> 'spare-code' BEGIN SELECT RAISE(ABORT, 'x'); END`,
+    );
+    await assert.rejects(d1.issue("sign-in", NEW, role));
+    assert.equal(await d1.refusal("sign-in", NEW, "123456", role), null);
+    d1.db.exec('DROP TRIGGER "fail"');
+    const otp = await d1.issue("sign-in", NEW, role);
+    t.mock.timers.setTime(T0 + 5 * 60 * SEC);
+    assert.equal(await d1.refusal("sign-in", NEW, otp, role), null);
+    t.mock.timers.setTime(T0 + 5 * 60 * SEC + 1);
+    assert.equal(await d1.refusal("sign-in", NEW, otp, role), "OTP_EXPIRED");
   });
 }

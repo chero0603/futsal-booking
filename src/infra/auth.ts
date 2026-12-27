@@ -16,9 +16,9 @@ import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import {
   type CallContext,
+  canDropCode,
   CODE_RULES,
   type CodeRow,
-  codeRows,
   commonOptions,
   createBetterAuth,
   mailQueues,
@@ -216,6 +216,8 @@ async function trackDeviceLogin(
 }
 
 type Account = { providerId: string; userId: string };
+/** 会員にコードを送る API */
+const SENDS = new Set(["/email-otp/send-verification-otp", "/email-otp/request-email-change"]);
 
 /**
  * LINE・Google のトークンと期限は、ログイン方法の行を作るときも、ログインや追加で書き直すときも、残さない（本人を確かめるときだけに使う）。
@@ -266,19 +268,20 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
      * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）。作る前に、前のコードを
      * 消すのは止めない（止めると、照合と重なったときに、新しいコードを作れない）。
      *
-     * ほかは、スタッフ・サービス管理者と同じ（codeRows）。期限の切れた登録の途中の情報が消えるときは、それだけが知っている一時画像も消す
+     * ほかの消してよいかは、スタッフ・サービス管理者と同じ（canDropCode）。コードを送る API（SENDS）では、行の番号を毎回替える（同じ所）。
+     * 期限の切れた登録の途中の情報が消えるときは、それだけが知っている一時画像も消す
      */
     verification: {
       create: {
-        before: async (row: unknown, context: CallContext) => {
+        before: async (_: unknown, context: CallContext) => {
           if (context?.path === "/email-otp/request-email-change") made.add(context);
-          return codeRows.create.before(row, context);
+          return SENDS.has(context?.path ?? "") ? { data: { id: crypto.randomUUID() } } : undefined;
         },
       },
       delete: {
         before: async (row: CodeRow, context: CallContext) => {
           if (context && made.has(context)) return false;
-          if (!(await codeRows.delete.before(row, context))) return false;
+          if (!(await canDropCode(row, context))) return false;
           const icon = draftIconOf(row.value);
           if (icon) await icons.remove(icon, true);
           return true;

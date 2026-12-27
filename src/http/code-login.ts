@@ -17,10 +17,7 @@ import type { CodeRequest, CodeState } from "./views/pages.ts";
 import { resendNotice, sendError, type SendResult } from "../usecases/send-code.ts";
 
 /** ここで使う Better Auth の API（管理者と施設のスタッフで同じ形） */
-type CodeApi = Pick<
-  Services["adminAuth"]["api"],
-  "sendVerificationOTP" | "createVerificationOTP" | "signInEmailOTP" | "signOut"
->;
+type CodeApi = Pick<Services["adminAuth"]["api"], "signInEmailOTP" | "signOut">;
 
 /** 系統ごとの違い */
 type CodeLogin = {
@@ -30,7 +27,7 @@ type CodeLogin = {
    */
   role: Extract<ActorType, "admin" | "staff">;
   canUseCode: (c: C, email: string) => Promise<boolean>;
-  auth: (c: C) => { api: CodeApi; handler: (request: Request) => Promise<Response> };
+  auth: (c: C) => Pick<Services["adminAuth"], "handler" | "sendCode"> & { api: CodeApi };
   /** ログイン中の人を読む。コードを入力する画面のフォームに、その人の印を付けるため（src/http/opened-by.ts の readerMark） */
   session: (c: C) => Promise<unknown>;
   /** ログインの画面。turnstile は、コードを送るフォームがあるか。ログイン中の人は、この中で読む */
@@ -40,16 +37,13 @@ type CodeLogin = {
 };
 
 /**
- * コードを送る。使えない人には、ログインに使えない種類のコードを作るだけで送らない。D1 への問い合わせの数と、それぞれが書く行の数は、使える人でも
- * そうでなくても、前のコードが残っていてもいなくても同じにする（応答の時間の差から、コードを使えるアドレスだと分かる）
+ * コードを作り、使える人にだけ送る（応答の後に続く）。使えない人の分は、ログインに使えない種類にする。D1 への問い合わせの数と、それぞれが書く行の数は、
+ * 使える人でもそうでなくても、前のコードが残っていてもいなくても同じ（違うと、応答の時間の差から、コードを使えるアドレスだと分かる）
  */
-async function send(c: C, o: CodeLogin, email: string): Promise<unknown> {
-  const { api } = o.auth(c);
-  await c.var.store.codes.drop(email, o.role);
-  if (await o.canUseCode(c, email)) return api.sendVerificationOTP({ body: { email, type: "sign-in" } });
-  await api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
-  // sendVerificationOTP は、コードを作った後に、その人を 1 回探す。結果は使わず、問い合わせの数だけをそろえる
-  return o.canUseCode(c, email);
+async function send(c: C, o: CodeLogin, email: string) {
+  const allowed = await o.canUseCode(c, email);
+  const otp = await c.var.store.codes.issue(allowed ? "sign-in" : NOTICE_OTP_TYPE, email, o.role);
+  if (allowed) c.executionCtx.waitUntil(o.auth(c).sendCode({ email, otp, type: "sign-in" }));
 }
 
 /** コードを確かめる。違うコードは、使える人でもそうでなくても、同じ 1 回の問い合わせで数えて断る。合ったときだけ、Better Auth でログインさせる */

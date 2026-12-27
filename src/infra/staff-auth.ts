@@ -13,8 +13,8 @@ import { TENANT_INVITE_DAYS } from "../domain/tenant.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import {
   type AuthBindings,
+  canDropCode,
   CODE_RULES,
-  codeRows,
   commonOptions,
   createBetterAuth,
   mailQueues,
@@ -43,7 +43,7 @@ const passkeyNotice = (config: AppConfig, queueMail: (mail: Mail) => Promise<voi
  * 前のログインを消す。Cookie を置き換えるだけだと、使えるまま残る
  */
 const databaseHooks: NonNullable<BetterAuthOptions["databaseHooks"]> = {
-  verification: codeRows,
+  verification: { delete: { before: canDropCode } },
   session: {
     create: {
       after: async ({ userId, createdAt }, ctx) => {
@@ -72,7 +72,8 @@ export function createStaffAuth(
   const appName = `${config.appName} 施設`;
   const { queueMail } = mailQueues({ DB, config, secrets }, executionCtx, log);
 
-  return createBetterAuth({
+  const sendCode = sendCodeQuietly({ config, secrets }, appName, log);
+  const auth = createBetterAuth({
     ...commonOptions({ DB, config, secrets }, executionCtx, "staff"),
     ...staffModels,
     appName,
@@ -85,7 +86,7 @@ export function createStaffAuth(
     },
     databaseHooks,
     plugins: [
-      emailOTP({ ...CODE_RULES, sendVerificationOTP: sendCodeQuietly({ config, secrets }, appName, log) }),
+      emailOTP({ ...CODE_RULES, sendVerificationOTP: sendCode }),
       passkeyPlugin(config, appName),
       organization({
         schema: tenantSchema,
@@ -103,6 +104,7 @@ export function createStaffAuth(
       loginAudit(DB, log.emit, "staff"),
     ],
   });
+  return { ...auth, sendCode };
 }
 
 export type StaffAuth = ReturnType<typeof createStaffAuth>;
