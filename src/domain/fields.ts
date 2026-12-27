@@ -36,14 +36,15 @@ export function lineUsername(value: unknown) {
   return hasVisibleCharacter(result) ? normalizeUsername(result) : undefined;
 }
 
-/** 全角数字を半角に、ハイフン・空白・括弧を除き、+81・81 で始まるものは 0 で始まる形にする */
+/**
+ * 全角の数字と「＋」を半角に、ハイフン・空白・括弧を除き、+81・81 で始まるものは 0 で始まる形にする。「+81 (0)90…」のように、国番号の後に
+ * 0 があれば、それも除く（1 つだけ。2 つあれば打ち間違いなので、直さない）。+ の無い 81 は、日本の番号の桁のときだけ国番号とみなす
+ */
 function normalizePhone(value: string) {
   const digits = value
-    .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
+    .replace(/[０-９＋]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
     .replace(/[\s\-‐－ー−()（）]/g, "");
-  if (digits.startsWith("+81")) return `0${digits.slice(3)}`;
-  if (digits.startsWith("81") && digits.length === 12) return `0${digits.slice(2)}`;
-  return digits;
+  return digits.replace(/^(?:\+81|81(?=0?\d{10}$))0?/, "0");
 }
 
 /** 受け付ける携帯電話番号（070・080・090 で始まる 11 桁） */

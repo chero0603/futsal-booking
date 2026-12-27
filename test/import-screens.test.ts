@@ -10,6 +10,7 @@ import {
   AGREED,
   COLUMNS_HEADING,
   main,
+  partsOf,
   pasted,
   runOf,
   RUNS,
@@ -645,6 +646,201 @@ test("ログインから 10 分を過ぎたら、画面は開く前に、送っ�
   const late = await tab.post(PATH, { do: "left", left: '"4","鈴木 次郎"' });
   assert.equal(late.status, 403);
   assert.match((await other.post(PATH, sentOf(late.text))).text, /\r\n"4","鈴木 次郎"\r\n$/);
+});
+
+test("「+81 (0)3-…」と書いた固定電話は、正しい番号で入る。もう登録されている、同じ番号の人も見つける", async (t) => {
+  const { app, tab } = await manager(t);
+  const phones = ["+81 (0)3-1234-5678", "＋８１（０）90-1234-5678", "81 (0)90 1111 2222"];
+  const text = HEADINGS + phones.map((phone, i) => `人 ${i}\t${phone}\t\t\n`).join("");
+  await send(tab, await checked(tab, text), "run", AGREED);
+  assert.deepEqual(rows(app, "customer", "phone").flat(), ["0312345678", "09012345678", "09011112222"]);
+  const again = await checked(tab, `${HEADINGS}人 0\t03-1234-5678\t\t`);
+  assert.deepEqual(sums(again.text), { ...COUNTS, total: 1, fresh: 0, restored: 0, known: 1, bad: 0 });
+});
+
+// ---------- 画面のスクリプトが、100 行ずつに分けて送るとき ----------
+
+const PICKED = { skip: "0", name: "0", givenName: "", phone: "1", email: "", memberUntil: "" };
+/** i 番目の人（1 から）の行 */
+const lineAt = (i: number, memo = "", mark = "\t") =>
+  `${[`人 ${i}`, `0900000${String(i).padStart(4, "0")}`, memo].join(mark)}\n`;
+const linesTo = (count: number, memo?: string, mark?: string) =>
+  Array.from({ length: count }, (_, i) => lineAt(i + 1, memo, mark));
+/** 分けて送って、確かめた画面の数と、新しく入る人 */
+async function checkedParts(tab: Tab, parts: Values[]) {
+  const people = [];
+  for (const part of parts) {
+    const { text } = await tab.post(PATH, part);
+    const { fresh, bad } = sums(text);
+    people.push({ fresh, bad, names: names(text.split("<details")[1] ?? "", /<li>(.*?)<\/li>/g) });
+  }
+  return people;
+}
+
+test("102 人の表の、最後の分が 2 行だけで、境目の値がどちらも引用符 1 つでも、2 人とも出る。見出しが無いときも、見出しの値に改行があるときも同じ", async (t) => {
+  const { tab } = await manager(t);
+  const people = [...linesTo(100, "常連"), '山田\t09011110001\t"\n', '"\t09011110002\t常連\n'];
+  const last = { fresh: 2, bad: 0, names: ["山田　09011110001", "&quot;　09011110002"] };
+  assert.deepEqual((await checkedParts(tab, partsOf(people, PICKED, 3, 100)))[1], last);
+  const headed = ['"お名\n前"\t電話番号\t備考\n', ...people];
+  assert.deepEqual((await checkedParts(tab, partsOf(headed, { ...PICKED, skip: "1" }, 3, 100)))[1], last);
+});
+
+test("閉じていない引用符や、CSV の値の中のタブが、1 行目か、分けて送った分の 1 行目にあっても、だれも誤りにならない", async (t) => {
+  const { tab } = await manager(t);
+  const open = '"山田 太郎\t09011110001\t\n';
+  const taro = "&quot;山田 太郎　09011110001";
+  // 1 行目。分けて送らないとき（JavaScript が使えないとき）も同じ
+  const text = [open, ...linesTo(2, '"済"')].join("");
+  const columns = await pasted(tab, PATH, text);
+  const alone = await send(tab, columns, "check", PICKED);
+  assert.deepEqual(sums(alone.text), { ...COUNTS, total: 3, fresh: 3, restored: 0, bad: 0 });
+  assert.ok(alone.text.includes(`<li>${taro}</li>`));
+  // 101 行目
+  const [, pasteLast] = await checkedParts(tab, partsOf([...linesTo(100), open, lineAt(102)], PICKED, 3, 100));
+  assert.deepEqual(pasteLast, { fresh: 2, bad: 0, names: [taro, "人 102　09000000102"] });
+  // CSV の 101 行目
+  const csv = [...linesTo(100, "", ","), lineAt(101, "1\t2", ","), lineAt(102, "", ",")];
+  const [, csvLast] = await checkedParts(tab, partsOf(csv, PICKED, 0, 100));
+  assert.deepEqual(csvLast, { fresh: 2, bad: 0, names: ["人 101　09000000101", "人 102　09000000102"] });
+});
+
+test("形の違う列の数を送っても、無いときと同じに読む", async (t) => {
+  const { tab } = await manager(t);
+  const [part = {}] = partsOf([HEADINGS, "山田\t09000000001\t\t\n"], { ...PICKED, skip: "1" }, 4, 100);
+  for (const width of ["", "x", "-1", "1.5", "99999", "4 "])
+    assert.deepEqual(
+      sums((await tab.post(PATH, { ...part, width })).text),
+      { ...COUNTS, total: 1, fresh: 1, restored: 0, bad: 0 },
+      width,
+    );
+});
+
+test("引用符とカンマだけの行は、見出しの前でも、途中でも、最後でも、空の行と同じにとばす。行の番号は変わらない。ほかの文字が 1 つでもあれば数える", async (t) => {
+  const { tab } = await manager(t);
+  const marks = '"\t"\t"\t"\n';
+  const heading = `${marks}\t",\t,\t\n${HEADINGS}`;
+  const text = `${heading}${marks}山田\t09000000001\t\t\n${marks}\t\t\t\n"\t"\t"\t-\n佐藤\t09000000002\t\t\n${marks}`;
+  const columns = await pasted(tab, PATH, text);
+  assert.match(main(columns.text), /3 行目「お客様名・TEL・メール・会員期限」/);
+  const { text: _, ...matched } = sentOf(columns.text);
+  assert.deepEqual(matched, { skip: "3", ...MATCHED });
+  const counts = { ...COUNTS, total: 3, fresh: 2, restored: 0, bad: 1 };
+  const confirm = await send(tab, columns, "check");
+  assert.deepEqual(sums(confirm.text), counts);
+  assert.deepEqual([...new Set(Object.keys(screen(confirm).errors).map((id) => id.split("-")[0]))], ["8"]);
+  // スクリプトが分けて送る形でも同じ
+  const [part = {}] = partsOf(text.split(/(?<=\n)/), { ...MATCHED, skip: "3" }, 4, 100);
+  assert.deepEqual(sums((await tab.post(PATH, part)).text), counts);
+  // 引用符とカンマだけの行しか無ければ、取り込む人はいない
+  const nobody = await tab.post(PATH, { ...part, text: HEADINGS + marks, skip: "1" });
+  assert.deepEqual([nobody.status, screen(nobody).errors], [400, { text: NOBODY }]);
+  // 確かめる画面で、欄を空にした人は、だまって除かない
+  const emptied = await send(tab, confirm, "check", {
+    "8-name": "",
+    "8-phone": "",
+    "8-email": "",
+    "8-memberUntil": "",
+  });
+  assert.deepEqual(sums(emptied.text), counts);
+});
+
+const TOO_LONG = "表の文字が多すぎます。長い文の入った列（備考など）を除いて、貼り付け直してください。";
+/** 同じ文字だけの備考で、表の長さを合わせる */
+const sized = (length: number) => {
+  const text = `${HEADINGS}山田\t09000000001\t\t`;
+  return text + "あ".repeat(length - text.length);
+};
+
+test("長すぎる表は、読む前に、次にすることを出して断る。何も登録しない。上限の長さと、備考の長い 100 人は、今までどおり取り込める", async (t) => {
+  const { app, tab } = await manager(t);
+  const [part = {}] = partsOf([HEADINGS, ""], { ...MATCHED, skip: "1" }, 4, 100);
+  const page = await tab.get(PATH);
+  const refused = async (body: Values) => {
+    const res = await keeps(app, () => tab.post(PATH, body));
+    const { status, heading, errors } = screen(res);
+    assert.deepEqual([status, heading, errors], [400, "お客さんの名簿を取り込む", { text: TOO_LONG }]);
+  };
+  await refused({ ...part, text: sized(1_000_001) });
+  const long = `"2","${"あ".repeat(2_100_000)}","09000000001","",""`;
+  await refused({ ...sentOf(page.text), rows: long, ...AGREED, do: "run" });
+
+  const limit = await tab.post(PATH, { ...part, text: sized(1_000_000), memberUntil: "" });
+  assert.deepEqual(sums(limit.text), { ...COUNTS, total: 1, fresh: 1, restored: 0, bad: 0 });
+  // 確かめた行は、囲みの引用符が付いて長くなるので、上限は、表の 2 倍より大きい
+  const noted = linesTo(100, '"'.repeat(3_000));
+  const confirm = await tab.post(PATH, { ...partsOf(noted, PICKED, 3, 100)[0], givenName: "2" });
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 100, fresh: 0, restored: 0, bad: 100 });
+  assert.equal(screen(await send(tab, confirm, "run", AGREED)).heading, "取り込みました");
+  const memo = await tab.post(PATH, partsOf(linesTo(100, "あ".repeat(3_000)), PICKED, 3, 100)[0]);
+  await send(tab, memo, "run", AGREED);
+  assert.equal(rows(app, "customer").length, 100);
+});
+
+test("前に取り込んだ回の番号は、1,000 個まで。多すぎれば、読む前に断る。番号の形でないものは、使わない", async (t) => {
+  const { app, tab } = await manager(t);
+  const done = await send(tab, await checked(tab, TABLE), "run", AGREED);
+  const own = runOf(done.text).slice(RUNS.length);
+  const columns = await pasted(tab, PATH, TABLE);
+  const ids = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+  const res = await keeps(app, () => send(tab, columns, "check", { earlier: [...ids(1_000), own].join() }));
+  const text = "取り込んだ回が多すぎます。まだ取り込んでいない行だけを、貼り付け直してください。";
+  assert.deepEqual([res.status, screen(res).errors], [400, { text }]);
+  // 前の回だと分かれば、同じ行の人が、直した後の名前でも、もう登録されている人になる
+  const renamed = TABLE.replace("山田 太郎", "山田 一郎");
+  for (const earlier of [
+    [...ids(999), own],
+    ["x", "", "'", own],
+  ]) {
+    const again = await send(tab, columns, "check", { text: renamed, earlier: earlier.join() });
+    assert.equal(sums(again.text)["known"], 2, earlier.slice(0, 3).join());
+  }
+});
+
+test("備考の長い 100 人の表で、列を選び忘れたら、列の誤りだけを出す。選び直せば続けられる", async (t) => {
+  const { tab } = await manager(t);
+  const lines = ["代表者名\t連絡先\t備考\n", ...linesTo(100, "あ".repeat(2_100))];
+  const [part = {}] = partsOf(lines, { ...PICKED, skip: "1", name: "", phone: "" }, 3, 100);
+  const wrong = await tab.post(PATH, part);
+  const errors = {
+    name: "名前の列を選んでください。",
+    phone: "電話番号かメールアドレスの、どちらかの列を選んでください。",
+  };
+  assert.deepEqual([wrong.status, screen(wrong).heading, screen(wrong).errors], [400, COLUMNS_HEADING, errors]);
+  const confirm = await send(tab, wrong, "check", { name: "0", phone: "1" });
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
+});
+
+test("送られた本文が大きすぎれば、読み切る前に断る。文字数の上限いっぱいの日本語の表は通る", async (t) => {
+  const { app, tab } = await manager(t);
+  const columns = await pasted(tab, PATH, TABLE);
+  // 長さが先に分かれば、本文を読まない
+  tab.headers.set("content-length", "20000001");
+  const told = await keeps(app, () => send(tab, columns, "check"));
+  assert.deepEqual([told.status, screen(told).errors], [400, { text: TOO_LONG }]);
+  assert.equal(sentOf(told.text)["text"], "");
+  tab.headers.set("content-length", "20000000");
+  assert.deepEqual(sums((await send(tab, columns, "check")).text), { ...COUNTS, noPhone: 1 });
+  // 長さが分からなければ、読んだ分で数える
+  tab.headers.delete("content-length");
+  const res = await keeps(app, () => send(tab, columns, "check", { note: "a".repeat(20_000_000) }));
+  assert.deepEqual([res.status, screen(res).errors], [400, { text: TOO_LONG }]);
+  const row = '"2","","","",""';
+  const full = await tab.post(PATH, {
+    rows: row.replace('""', `"${"あ".repeat(2_100_000 - row.length)}"`),
+    do: "check",
+  });
+  assert.deepEqual(sums(full.text), { ...COUNTS, total: 1, fresh: 0, restored: 0, bad: 1 });
+});
+
+test("大きすぎる本文でも、使えない人には 403、ログインから 10 分を過ぎた人には、本人の確認を求める", async (t) => {
+  const { app, tab } = await manager(t);
+  addStaff(app, "s2", "t1-member@example.jp", "t1", "member");
+  const member = await staffTab(app, "t1-member@example.jp");
+  for (const one of [member, tab]) one.headers.set("content-length", "20000001");
+  assert.equal((await member.post(PATH, { do: "check" })).status, 403);
+  t.mock.timers.tick(10 * MINUTE + 1000);
+  assert.equal((await tab.post(PATH, { do: "check" })).location, `/staff/login?next=${PATH}`);
 });
 
 test("回の番号の形でない URL は 404。まだ 1 人も届いていない回は、0 人として取り消せて、遅れて届いても入らない", async (t) => {

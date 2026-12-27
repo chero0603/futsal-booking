@@ -23,6 +23,7 @@ import {
   hasHeadings,
   hasUseHeadings,
   isoDay,
+  isFilled,
   isOver,
   type Matched,
   matchName,
@@ -42,7 +43,7 @@ const sandbox: Record<string, unknown> = { TextDecoder };
 runInNewContext(source, sandbox);
 const client = z
   .object({
-    records: z.custom<(text: string) => string[]>((v) => typeof v === "function"),
+    records: z.custom<(text: string) => { rows: string[]; width: number }>((v) => typeof v === "function"),
     decode: z.custom<(bytes: Uint8Array) => string | null>((v) => typeof v === "function"),
   })
   .parse(sandbox["importRules"]);
@@ -199,6 +200,59 @@ const TABLES: [why: string, text: string, rows: string[][]][] = [
       ["山田", "a\tb"],
     ],
   ],
+  // 1 行目に、閉じていない引用符があっても、タブで分ける
+  [
+    "1 行目が、閉じていない引用符で始まる、貼り付けた表",
+    '"山田 太郎\t090\n佐藤\t080\n鈴木\t070',
+    [
+      ['"山田 太郎', "090"],
+      ["佐藤", "080"],
+      ["鈴木", "070"],
+    ],
+  ],
+  [
+    "1 行目の途中に引用符が 1 つだけある、貼り付けた表",
+    '山田 "太郎\t090\n佐藤\t"済"\n鈴木\t070',
+    [
+      ['山田 "太郎', "090"],
+      ["佐藤", "済"],
+      ["鈴木", "070"],
+    ],
+  ],
+  [
+    "1 行目の始まりと、後の行の終わりが引用符 1 つの、貼り付けた表",
+    '"山田 太郎\t090\n佐藤\t080"\n鈴木\t070',
+    [
+      ['"山田 太郎', "090"],
+      ["佐藤", '080"'],
+      ["鈴木", "070"],
+    ],
+  ],
+  [
+    "1 行目が閉じていない引用符で始まり、後の行に囲んだ値がある、貼り付けた表",
+    '"山田 太郎\t090\t東京\n佐藤\t080\t"済"\n鈴木\t070\t"済"み',
+    [
+      ['"山田 太郎', "090", "東京"],
+      ["佐藤", "080", "済"],
+      ["鈴木", "070", '"済"み'],
+    ],
+  ],
+  [
+    "1 行目の始まりと終わりが引用符 1 つの、貼り付けた表",
+    '"\t山田\t"\n佐藤\t鈴木\t田中',
+    [
+      ['"', "山田", '"'],
+      ["佐藤", "鈴木", "田中"],
+    ],
+  ],
+  [
+    "1 行目の後の値にだけ、囲んだ改行のある CSV",
+    '山田,"1\t2\n3"\n佐藤,\t',
+    [
+      ["山田", "1\t2\n3"],
+      ["佐藤", ""],
+    ],
+  ],
   ["書き出したときに付けた「'」は外す", "'=1+1,'＋81,'山田,''-", [["=1+1", "＋81", "'山田", "''-"]]],
   [
     "元から「'」の付いた値に、書き出したときに付けた「' 」も外す。「'」の続く値は、ほかで作った表のものなので、変えない",
@@ -218,7 +272,7 @@ test("貼り付けた表と CSV を、行と値に分ける。引用符が閉じ
 
 test("画面のスクリプトは、サーバーと同じ所で、行を分ける", () => {
   for (const [why, text, table] of TABLES) {
-    const records = [...client.records(text)];
+    const records = [...client.records(text).rows];
     const rows = readTable(text);
     assert.deepEqual(rows, table, why);
     assert.equal(records.length, rows.length, why);
@@ -236,6 +290,82 @@ test("画面のスクリプトは、サーバーと同じ所で、行を分け�
       );
     }
   }
+});
+
+/** 空の行を除く。分けて送ると、分ごとに、終わりの改行の後が、空の行になる */
+const filled = (rows: string[][]) => rows.filter(isFilled);
+/** 画面のスクリプトの送り方のとおりに、at 行目の前で 2 つに分けて読む。列の数（width）を一緒に送り、見出しは付けない */
+function readParts(text: string, at: number) {
+  const { rows, width } = client.records(text);
+  return filled([rows.slice(0, at), rows.slice(at)].flatMap((part) => readTable(part.join(""), width)));
+}
+
+test("見出しの無い表を、どこで 2 つに分けて送っても、列の数を一緒に送れば、つなげて読んだものと同じになる", () => {
+  for (const [why, text, table] of TABLES)
+    for (const at of client.records(text).rows.keys())
+      assert.deepEqual(readParts(text, at), filled(table), `${why} ${at}`);
+});
+
+test('最後の分が 2 行だけで、行の終わりと次の行の始まりが「"」でも、列の数を一緒に送れば、2 人のまま', () => {
+  const people = Array.from({ length: 100 }, (_, i) => [`人 ${i}`, "090", ""]);
+  const last = [
+    ["山田", "080", '"'],
+    ['"', "070", "済"],
+  ];
+  const paste = (rows: string[][]) => rows.map((cells) => `${cells.join("\t")}\n`).join("");
+  assert.deepEqual(readParts(paste([...people, ...last]), 100), [...people, ...last]);
+  // 見出しの値に改行があると、見出しと一緒に送っても、列の数は分からない
+  const heading = '"名\n前"\t電話\t備考\n';
+  const { rows, width } = client.records(heading + paste([...people, ...last]));
+  assert.deepEqual([rows.length, width], [104, 3]);
+  assert.deepEqual(filled(readTable([rows[0], ...rows.slice(101)].join(""), width)), [
+    ["名\n前", "電話", "備考"],
+    ...last,
+  ]);
+});
+
+test("見出しの無い CSV は、分けて送った分の 1 行目の値にタブがあっても、カンマで分ける", () => {
+  const people = [
+    ["山田", "090", "1"],
+    ["佐藤", "080", "2\t3"],
+    ["鈴木", "070", "4"],
+  ];
+  assert.deepEqual(readParts(people.map((cells) => cells.join()).join("\n"), 1), people);
+});
+
+test("引用符・改行・タブ・カンマの、どの組み合わせの表でも、画面とサーバーは同じ所で行を分け、2 つに分けて送っても同じに読む", () => {
+  const values = {
+    "\t": ["山田", "", '"', '"山', "a,b", '"1\n2"'],
+    ",": ["山田", '"', '"1\n2"', '"a,b"', "a\tb", '"p\tq"'],
+  };
+  for (const [mark, cells] of Object.entries(values)) {
+    const lines = cells.flatMap((a) => cells.map((b) => a + mark + b));
+    for (const first of lines)
+      for (const second of lines)
+        for (const third of lines.filter((_, i) => i % 9 === 0)) {
+          const text = [first, second, third].join("\n");
+          const { rows, width } = client.records(text);
+          const whole = readTable(text);
+          assert.equal(rows.length, whole.length, JSON.stringify(text));
+          for (let at = 1; at < rows.length; at++)
+            assert.deepEqual(readParts(text, at), filled(whole), JSON.stringify([text, at, width]));
+        }
+  }
+});
+
+test("値の中の改行が多くても、行の数に見合う時間で読む", () => {
+  const long = '山田\t"' + "あ\n".repeat(100_000) + '"\t090\n佐藤\t\t080';
+  const start = performance.now();
+  const [first, second] = readTable(long);
+  const { rows } = client.records(long);
+  assert.ok(performance.now() - start < 5000);
+  assert.deepEqual([first?.[2], second, rows.length], ["090", ["佐藤", "", "080"], 2]);
+});
+
+test("空の値と、カンマと引用符だけの値しか無い行は、空の行とする。ほかの文字が 1 つでもあれば、人のいる行", () => {
+  for (const cells of [[""], ["", ""], ['"', '"'], [",", '",', ""], ["　", "\t"], []])
+    assert.equal(isFilled(cells), false);
+  for (const cells of [["", "山田"], ['"', "-"], ['"済"'], ["0"], ["'"]]) assert.equal(isFilled(cells), true);
 });
 
 test("CSV のファイルは、UTF-8・Shift_JIS・UTF-16 のどれでも読める。文字でないファイルは、読めないと分かる", () => {

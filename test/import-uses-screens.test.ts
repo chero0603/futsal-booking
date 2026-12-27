@@ -25,6 +25,7 @@ import {
 import {
   AGREED,
   main,
+  partsOf,
   pasted,
   type Res,
   runOf,
@@ -467,6 +468,61 @@ test("1 回に取り込めるのは、予約も休業も 50 件まで。多い�
     assert.deepEqual([refused.status, screen(refused).errors], [400, error]);
     assert.equal(sums((await sender(path)(tab, confirm, "run", AGREED)).text)["added"], 50);
     app.db.exec('DELETE FROM "courtUse"');
+  }
+});
+
+// ---------- 予約と休業: 表の分け方と、受け取る量（お客さんの名簿と同じ） ----------
+
+/** 見出しの無い表の、選ぶ列（はじめの列は番号で、使わない） */
+const PICKED = { skip: "0", date: "1", start: "2", end: "3", court: "4", name: "5", phone: "6", "kind-": "general" };
+/** 終わりの列は、予約ならメモ、休業なら理由 */
+const LISTS: [string, Values][] = [
+  [BOOKINGS, { ...PICKED, memo: "7" }],
+  [CLOSURES, { ...PICKED, note: "7" }],
+];
+/** i 行目の、2027/1/5 から i 日後の行 */
+const lineAt = (i: number, over: { mark?: string; memo?: string } = {}) => {
+  const { mark = String(i), memo = "" } = over;
+  const date = new Date(Date.UTC(2027, 0, 5 + i)).toISOString().slice(0, 10);
+  return `${[mark, date, "19:00", "21:00", "Aコート", "山田 太郎", "09012345678", memo].join("\t")}\n`;
+};
+const linesTo = (count: number) => Array.from({ length: count }, (_, i) => lineAt(i + 1));
+
+test("50 行ずつに分けて送っても、終わりの分の読み違いで、行が抜けたり、誤りになったりしない。引用符だけの行は、とばす", async (t) => {
+  const { tab } = await manager(t);
+  const csv = (line: string) => line.replaceAll("\t", ",");
+  const cases: [why: string, lines: string[], width: number, total: number][] = [
+    ["境目の値が、どちらも引用符 1 つ", [lineAt(51, { memo: '"' }), lineAt(52, { mark: '"' })], 8, 2],
+    ["閉じていない引用符", [lineAt(51, { mark: '"51' }), lineAt(52)], 8, 2],
+    ["CSV の値の中のタブ", [csv(lineAt(51)).replace("51", "5\t1"), csv(lineAt(52))], 0, 2],
+    ["引用符だけの行", [`${Array(8).fill('"').join("\t")}\n`, lineAt(52)], 8, 1],
+  ];
+  for (const [path, picked] of LISTS)
+    for (const [why, lines, width, total] of cases) {
+      const before = linesTo(50).map((line) => (width ? line : csv(line)));
+      const [, last = {}] = partsOf([...before, ...lines], picked, width, 50);
+      const page = await tab.post(path, { ...last, do: "names" });
+      assert.equal(asked(page.text)["表の「Aコート」"]?.count, String(total), `${path} ${why}`);
+      const confirm = await tab.post(path, { ...last, ...picks(page, { "表の「Aコート」": "A" }) });
+      const { fresh, bad } = sums(confirm.text);
+      assert.deepEqual([fresh, bad], [total, 0], `${path} ${why}`);
+    }
+});
+
+test("予約と休業の表も、多すぎれば、名前を合わせるときも、確かめるときも、読む前に断る", async (t) => {
+  const { app, tab } = await manager(t);
+  const text = "表の文字が多すぎます。長い文の入った列（備考など）を除いて、貼り付け直してください。";
+  for (const [path, picked] of LISTS) {
+    const refused = async (body: Values) => {
+      const res = await keeps(app, () => tab.post(path, body));
+      assert.deepEqual([res.status, screen(res).errors], [400, { text }]);
+    };
+    const [part = {}] = partsOf([lineAt(1, { memo: "あ".repeat(1_000_000) })], picked, 8, 50);
+    for (const action of ["names", "check"]) await refused({ ...part, do: action });
+    await refused({ rows: "あ".repeat(2_100_001), do: "run" });
+    tab.headers.set("content-length", "20000001");
+    await refused({ ...part, do: "check" });
+    tab.headers.delete("content-length");
   }
 });
 
