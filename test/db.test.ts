@@ -201,8 +201,8 @@ test("ログイン中のセッション: その会員の期限内のものを、
   ]);
   const ids = () => d1.rows("session", "id").flat();
   const phones = pushDeviceStore(d1.binding);
-  await phones.add("s1", "phone", null);
-  await phones.add("other", "phone-other", null);
+  await phones.add({ id: "s1", userId: "u1" }, "phone", null);
+  await phones.add({ id: "other", userId: "u2" }, "phone-other", null);
   await sessions.replace("other", "s2", "u1");
   assert.deepEqual(ids(), ["s1", "s2", "expired", "other"]);
   assert.deepEqual(await Promise.all(["s1", "s2", "other"].map(phones.has)), [true, false, true]);

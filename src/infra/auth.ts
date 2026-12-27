@@ -11,7 +11,7 @@ import { regionLabel } from "../domain/area.ts";
 import { randomToken, sha256 } from "../domain/hash.ts";
 import type { Emit } from "../domain/log.ts";
 import { memberChangedMail, newDeviceMail, otpMail, type Mail } from "../domain/mail.ts";
-import { canUseEmailLogin, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
+import { canUseEmailLogin, isGmail, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
 import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
 import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
@@ -34,7 +34,7 @@ import { throttleStore } from "./db/throttle.ts";
 import { type IconStore, iconStore } from "./icons.ts";
 import { lineRevocation } from "./line-revocation.ts";
 import { sendCodeMail } from "./mail.ts";
-import { isAccountChange, memberAudit } from "./member-audit.ts";
+import { isAccountAdded, memberAudit } from "./member-audit.ts";
 import { oidcChecks } from "./oidc-checks.ts";
 import { reviewLogin } from "./review-login.ts";
 import { appTables } from "./schema.ts";
@@ -99,7 +99,7 @@ function socialProviders(secrets: Bindings["secrets"]) {
             mapProfileToUser: async (profile) => ({
               emailVerified:
                 profile.email_verified === true &&
-                (profile.email.toLowerCase().endsWith("@gmail.com") ||
+                (isGmail(profile.email) ||
                   (typeof profile.hd === "string" && profile.hd.trim().length > 0) ||
                   Boolean((await getOAuthState())?.link)),
             }),
@@ -169,7 +169,9 @@ function authHooks(
       // 前の人のときに送った要求の応答（期限を延ばした Cookie）が遅れて届いたときに、前の人の画面に戻る
       const previous = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
       if (previous) await sessionStore(DB).endOther(previous, user.id);
-      await pushDeviceStore(DB).leave(hash, user.id);
+      const phones = pushDeviceStore(DB);
+      await phones.leave(hash, user.id);
+      await phones.follow(hash, created.session, previous || null, new Date());
       await trackDeviceLogin({ DB, config }, user, hash, label, regionLabel(cf), queueMail);
     }),
   };
@@ -232,22 +234,22 @@ const withoutTokens = async () => ({
 });
 
 function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notices: Notices) {
-  const actionHooks = (action: "create" | "delete") => ({
+  /** ログイン方法を足したとき（解除は src/features/link/routes.ts） */
+  const added = {
     before: async (account: Account, context: { path: string } | null) => {
-      if (!context || !isAccountChange(action, context.path)) return;
+      if (!context || !isAccountAdded(context.path)) return;
       if (!providerSchema.safeParse(account.providerId).success) return;
       // 停止中の会員には、LINE・Google の自動のつなぎ込みでもログイン方法を足さず、ほかのログイン方法と同じ案内にする
       // （同時の停止は、DB のトリガー account_refuse_suspended でも断る）
-      if (action === "create" && (await memberStore(DB).find(account.userId))?.suspended)
+      if ((await memberStore(DB).find(account.userId))?.suspended)
         throw new APIError("FORBIDDEN", { code: SUSPENDED, message: SUSPENDED });
       const email = await userStore(DB).notificationEmail(account.userId);
       if (!email || !mailEnabled(config)) return;
       const mail = memberChangedMail(config, email, formatJst(new Date()), "ログイン方法");
-      await notices.hold(`${action}:${account.providerId}`, mail);
+      await notices.hold(`add:${account.providerId}`, mail);
     },
-    after: (account: Account) => notices.send(`${action}:${account.providerId}`),
-  });
-  const added = actionHooks("create");
+    after: (account: Account) => notices.send(`add:${account.providerId}`),
+  };
   /** コードを作り終えた要求 */
   const made = new WeakSet<object>();
   return {
@@ -260,7 +262,6 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
         after: added.after,
       },
       update: { before: withoutTokens },
-      delete: actionHooks("delete"),
     },
     /**
      * メールアドレスの変更で、ほかの会員のアドレスを入れたとき、Better Auth は、作ったコードを、送らずにすぐ消す。残しておき、会員のいない
@@ -289,6 +290,24 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
       },
     },
   } satisfies NonNullable<BetterAuthOptions["databaseHooks"]>;
+}
+
+/**
+ * 会員を作るのは新規登録の完了の処理だけ。Better Auth が自分で作る経路（メールのコード、LINE・Google のコールバック）は止めて登録の途中に
+ * 回す（src/domain/signup.ts）。LINE・Google は、ここで確かめた識別子を登録の途中の情報にする
+ */
+function stopSignUp(
+  DB: D1Database,
+  config: Bindings["config"],
+  icons: IconStore,
+): NonNullable<NonNullable<BetterAuthOptions["user"]>["validateUserInfo"]> {
+  return async ({ user, source }, ctx) => {
+    const verdict = signUpGate(source);
+    if (verdict && source.method === "oauth" && source.oauth) {
+      await startSocialSignUp(DB, config, ctx, { user, oauth: source.oauth }, icons);
+    }
+    return verdict;
+  };
 }
 
 /**
@@ -334,19 +353,12 @@ export function createAuth(
       expiresIn: LOGIN_AGE_SEC,
       updateAge: DAY,
       freshAge: FRESH_AGE_SEC,
+      // ログインを読むだけでは、期限を延ばさない（延ばすときかどうかだけを返す）。延ばすのは src/http/session.ts の extend だけ。ほかの API が
+      // 中で延ばすと、D1 の期限だけが延びて、端末の Cookie が先に切れる
+      deferSessionRefresh: true,
     },
 
-    user: {
-      // 会員を作るのは新規登録の完了の処理だけ。Better Auth が自分で作る経路（メールのコード、LINE・Google のコールバック）は
-      // 止めて登録の途中に回す（src/domain/signup.ts）。LINE・Google は、ここで確かめた識別子を登録の途中の情報にする
-      validateUserInfo: async ({ user, source }, ctx) => {
-        const verdict = signUpGate(source);
-        if (verdict && source.method === "oauth" && source.oauth) {
-          await startSocialSignUp(DB, config, ctx, { user, oauth: source.oauth }, icons);
-        }
-        return verdict;
-      },
-    },
+    user: { validateUserInfo: stopSignUp(DB, config, icons) },
 
     // OAuth の途中で失敗したときの戻り先（errorCallbackURL がない場合）
     onAPIError: { throw: true, errorURL: `${config.baseUrl}/login` },
@@ -394,6 +406,18 @@ export function createAuth(
       sending.length = 0;
       await call();
       await Promise.all(sending.splice(0));
+    },
+    /**
+     * ログイン中の会員の API を call で呼ぶ。ログインを確かめた後に、ほかのタブでログアウトしていれば null（Better Auth は、消えたログインを
+     * 例外にする）
+     */
+    async whileSignedIn<T>(call: () => Promise<T>): Promise<T | null> {
+      try {
+        return await call();
+      } catch (error) {
+        if (isAPIError(error) && error.status === "UNAUTHORIZED") return null;
+        throw error;
+      }
     },
   };
 }
