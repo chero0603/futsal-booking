@@ -7,7 +7,6 @@ import { z } from "zod";
 import { bookedMail } from "../../domain/booking-mail.ts";
 import { isOpen, slotOf } from "../../domain/booking.ts";
 import { clock, DAY_END, yen } from "../../domain/court-rate.ts";
-import { bareName, isSameText, memberText } from "../../domain/customer.ts";
 import { dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { canClose, copyDate, weeklySlots, weeksFrom } from "../../domain/ledger.ts";
 import { fullDate, isTaken, type Period, placeText } from "../../domain/schedule.ts";
@@ -18,9 +17,10 @@ import { checkValues, sentValues } from "../../http/forms.ts";
 import { movedTo, opened, usesOn } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { datesOf, dayOf, placeErrors, placeOf } from "./change.ts";
+import { foundText, withCustomer } from "./customer.ts";
 import { choice, priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
-import { bookingForm, closeForm, customerForm, readPhone, readPrice } from "./forms.ts";
-import { ledgerPage, linkTo, pickedCustomer } from "./page.ts";
+import { bookingForm, closeForm, readPrice } from "./forms.ts";
+import { closureLink, ledgerPage, linkTo, pickedCustomer } from "./page.ts";
 import { newPanel, teamHint } from "./views.ts";
 
 export const newEntry = new Hono<AppEnv>();
@@ -105,88 +105,12 @@ function refusals(entry: Entry, sent: Values): FieldError[] {
 }
 
 /**
- * 電話番号から、お客さんの名前を引く。matched は、その番号の人の名前、filledTeam は、そこから入れたチーム名。前に引いた番号
- * （known）のままなら、手で直した値を残す。スタッフが先に入れた名前とチーム名は、変えない（1 つの番号を家族などで使っていると、
- * 別の人の予約になる）
- */
-async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
-  const phone = readPhone(sent["phone"]);
-  if (!phone) return { ...sent, known: "" };
-  if (phone === sent["known"]) return { ...sent, phone };
-  const found = await c.var.store.customers.latest(o.tenant.id, phone);
-  // 前の番号で入った名前とチーム名、その人に聞いたアドレスは、別の人のもの。名前だけ先に直していても、チーム名は残さない
-  const isStale = sent["matched"] && sent["matched"] === sent["name"];
-  const isTeamStale = isStale || (sent["filledTeam"] && sent["filledTeam"] === sent["teamName"]);
-  const values: Values = {
-    ...sent,
-    ...(isStale ? { name: "", email: "" } : {}),
-    ...(isTeamStale ? { teamName: "" } : {}),
-    phone,
-    known: phone,
-    matched: found?.name ?? "",
-    filledTeam: "",
-  };
-  if (!found || (values["name"] && values["name"] !== found.name)) return values;
-  const { name, teamName } = found;
-  return { ...values, name, teamName: values["teamName"] || teamName, filledTeam: teamName };
-}
-
-/**
- * もとの人（own）から入れたアドレス（filledEmail）。手で直していなければ、電話番号と名前がもとの人と同じときだけ、いまのアドレスを入れる
- * （別の人に残すと、予約がもとの人のものになり、知らせも届く）
- */
-function ownEmail(
-  sent: Values,
-  values: Values,
-  own: { name: string; email: string | null } | null,
-  isSamePhone: boolean,
-) {
-  if (sent["email"] !== sent["filledEmail"]) return {};
-  const isSame = own && isSamePhone && bareName(values["name"] ?? "") === bareName(own.name);
-  const email = (isSame && own.email) || "";
-  return { email, filledEmail: email };
-}
-
-/**
- * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。もとがチーム名を出さない予約なら、
- * 番号かチーム名がもとのままの間は、出さない（どちらも変えたら、別の人の予約）。もとが後から変わっても、開いたときに出さなかった名前
- * （fromTeam）は、出さないまま。複製でなく、お客さんを選んで開いた欄なら、その人のアドレスを入れる
- */
-async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
-  const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
-  if (!own) {
-    const picked = await pickedCustomer(c, o);
-    // 選んだ人に電話番号が無ければ、欄に入れた番号を、その人のものとする
-    const isSamePhone = !picked?.phone || values["phone"] === picked.phone;
-    const email = c.req.query("customer") ? ownEmail(sent, values, picked, isSamePhone) : {};
-    return { ...values, ...email, hideTeam: "" };
-  }
-  const { teamName = "", fromTeam } = values;
-  const isSamePhone = values["phone"] === own.phone;
-  const hidden = [...(own.showName ? [] : [own.teamName]), ...(fromTeam ? [fromTeam] : [])];
-  return {
-    ...values,
-    ...ownEmail(sent, values, own, isSamePhone),
-    hideTeam: hidden.some((name) => isSamePhone || isSameText(name, teamName)) ? "1" : "",
-  };
-}
-
-/**
- * お客さんを引き、料金を計算し直して、欄の値にする。listed は、毎週の日ごとの料金。member と registered は、欄ではなく、その人の
- * メンバーの期限と、登録してあるアドレス。hideTeam は、その人の前の予約が、お客さんの表にチーム名を出さないものなら "1"（どれも、
- * いつも引き直すので、送られた値は使わない。欄をどの順に直しても、同じになる）
+ * お客さんを引き、料金を計算し直して、欄の値にする。listed は、毎週の日ごとの料金（どれも、いつも引き直すので、送られた値は使わない。
+ * 欄をどの順に直しても、同じになる）
  */
 async function fill(c: C, o: OpenedFacility, entry: Entry, sent: Values): Promise<Values> {
-  const values = await copied(c, o, sent, await named(c, o, sent));
-  const { data: customer } = customerForm.safeParse(values);
-  const { customers } = c.var.store;
-  const [known, isHidden] = await Promise.all([
-    customer && customers.match(o.tenant.id, customer),
-    customer && customers.hidesTeam(o.tenant.id, customer),
-  ]);
-  const hideTeam = values["hideTeam"] || (isHidden ? "1" : "");
-  const found = { ...values, hideTeam, member: known?.memberUntil ?? "", registered: known?.email ?? "" };
-  const { values: filled } = priced(entry, found, known?.memberUntil ?? null);
+  const values = await withCustomer(c, o, sent);
+  const { values: filled } = priced(entry, values, values["member"] || null);
   const weekly = entry.weeks > 1 ? weeklySlots(entry.court, entry.days, askedOf(filled)) : [];
   return { ...filled, listed: weekly.map(({ price }) => price ?? "").join() };
 }
@@ -213,18 +137,6 @@ const swapErrors = ({ filledCourt, fromKind, kind }: Values) => [
   ...errorOn("court", filledCourt ? NO_COURT : null),
   ...errorOn("kind", fromKind && fromKind !== kind ? NO_KIND : null),
 ];
-
-/**
- * 電話番号から引いた結果。メンバーなら、date の料金のことも。スタッフが入れた名前が、同じ番号の人（matched）と違えば、そのことを知らせる
- */
-function foundText({ known, matched, name, member, email, filledEmail }: Values, date: string) {
-  if (!known) return "";
-  if (member) return memberText(member, date);
-  // 電話番号の無い人を選んで、番号を入れたときは、番号からは見つからない
-  const isPicked = filledEmail && email === filledEmail;
-  if (!matched) return isPicked ? "登録済みのお客さんです。" : "はじめてのお客さんです。";
-  return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様が登録されています。`;
-}
 
 /** お客さんの表に、チーム名を出すか。もとの予約か、前の予約で出していなければ（hideTeam）、施設の設定によらず、出さない */
 const showsTeam = (o: OpenedFacility, { hideTeam }: Values) => o.facility.showTeam && !hideTeam;
@@ -328,9 +240,8 @@ async function book(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   };
   const refused = refusals(entry, values);
   if (refused.length) return refuse(entry, refused);
-  const isNew =
-    values["known"] && ["known", "email", "hideTeam", "quoted", "kind", "listed"].some((id) => values[id] !== sent[id]);
-  const notice = isNew ? CHECK : null;
+  const shown = ["known", "teamName", "email", "hideTeam", "quoted", "kind", "listed"];
+  const notice = values["known"] && shown.some((id) => values[id] !== sent[id]) ? CHECK : null;
   if (!v.ok) return page(c, o, entry, values, { errors: v.errors, notice, status: 400 });
   if (notice) return page(c, o, entry, values, { notice });
 
@@ -406,7 +317,7 @@ async function close(c: C, o: OpenedFacility, entry: Entry, sent: Values) {
   const time = scope === "day" ? { start: 0, end: DAY_END } : readTime(sent);
   const courts = scope === "one" ? [court] : entry.courts;
   const show = (id: string) =>
-    c.redirect(linkTo(c, o, `/closures/${id}`, { done: weeks > 1 ? "weekly-closed" : "closed" }, date));
+    c.redirect(closureLink(c, o, id, date, { done: weeks > 1 ? "weekly-closed" : "closed" }));
   /** 入れずに知らせる。先に埋まっていても、それが同じ休業なら、その休業を見せる。複製なら、見せない（book と同じ） */
   const refuse = (errors: FieldError[], at = entry) => {
     const same = sameClosure(at, courts, time, note);

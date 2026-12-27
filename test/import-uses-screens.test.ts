@@ -236,6 +236,9 @@ test("もう入っている休業の行は、変えずにとばす。台帳で�
   const [href = ""] = names(again.text, /2 行目の休業は、もう入っています。.*?<a href="([^"]*)"/g);
   assert.equal(screen(await tab.get(href)).status, 200);
   assert.equal(uses(app).length, 2);
+  // 開いている間に、ほかの人がその休業をやめたら、その日の表へ移る
+  app.db.exec(`DELETE FROM "courtUse"`);
+  assert.equal((await tab.get(href)).location, `${TOP}/schedule?date=2027-01-02&done=gone#d-2027-01-02`);
 
   // コートだけを選び直して、同じ表をもう一度取り込むと、内容の違うものとして数える
   const page = await named(tab, CLOSURES, `${CLOSED}2027/1/5\t\t\tAコート\t`);

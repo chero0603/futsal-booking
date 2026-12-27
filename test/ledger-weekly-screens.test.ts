@@ -164,7 +164,7 @@ test("1 回でもふさがっているか借りられなければ、予約は 1 
   assert.ok(screen(await refused({ ...FOUR, start: String(h(9)) })).errors["start"]);
   // 休業は、料金の無い日にも入る
   const closed = await send(tab, { do: "close", weeks: "2", start: String(h(10)), end: String(h(12)) });
-  assert.match(closed.location ?? "", /\?done=weekly-closed#/);
+  assert.match(closed.location ?? "", /\?done=weekly-closed&date=/);
   assert.equal(rows(app, "courtUse").length, uses + 2);
 });
 
@@ -245,7 +245,7 @@ test("同じ休業を二重に送ったら、入った休業を見せる。1 つ
   ]) {
     const sent = { ...close, ...over };
     const first = await send(tab, sent);
-    assert.match(first.location ?? "", /\?done=(weekly-)?closed#/, JSON.stringify(over));
+    assert.match(first.location ?? "", /\?done=(weekly-)?closed&date=/, JSON.stringify(over));
     const before = count();
     assert.equal((await send(tab, sent)).location, first.location, JSON.stringify(over));
     for (const change of [{ note: "清掃" }, { weeks: "4" }, { start: String(h(9)) }, { end: String(h(23)) }]) {
@@ -270,7 +270,7 @@ test("同じ休業を二重に送ったら、入った休業を見せる。1 つ
     entered = (await send(tab, race)).location;
   });
   assert.equal((await send(tab, race)).location, entered);
-  assert.match(entered ?? "", /\?done=closed#/);
+  assert.match(entered ?? "", /\?done=closed&date=/);
 });
 
 test("くり返しは 12 回まで。1 年より先の日には入れられない。数でない回数は、1 回とする", async (t) => {
@@ -301,7 +301,7 @@ test("日付を変えて、くり返せる回数を超えたら、減らして�
   assert.deepEqual(rows(app, "courtUse"), []);
   // はじめの日に同じものがあっても、それを、入れたものとして見せない
   for (const sent of [{}, { do: "close", court: "B" }]) {
-    assert.match((await send(tab, { ...over, ...sent, weeks: "1" })).location ?? "", /\?done=(booked|closed)#/);
+    assert.match((await send(tab, { ...over, ...sent, weeks: "1" })).location ?? "", /\?done=(booked#|closed&)/);
     await refused(sent);
   }
 });
