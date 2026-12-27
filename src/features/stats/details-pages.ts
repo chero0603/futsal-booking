@@ -76,7 +76,8 @@ function listExport(
   instead: { text: string; link: { href: string; label: string } | null },
 ) {
   const button = exportOf(v);
-  if (!button || !count || isExportable(count)) return count ? button : null;
+  if (!button || !count) return null;
+  if (isExportable(count)) return button;
   const refused = `${numberText(MAX_EXPORTED)} ${unit}を超えるので、CSV に書き出せません。${instead.text}`;
   return { refused, link: instead.link };
 }
@@ -254,7 +255,7 @@ function eventsPage(v: Asked) {
 
 const cancelsOf = async ({ c, o, spans }: Asked) =>
   cancelTables(await c.var.store.statsDetails.cancels(o.tenant.id, spans.now));
-/** 終わりの行（合計）が 0 件なら、0 を並べずに null */
+/** どの行も 0 件なら、0 を並べずに null */
 function countsOf(head: string, rows: readonly Tally[]) {
   if (rows.every((row) => !tallySum(row))) return null;
   return {
