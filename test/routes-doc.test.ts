@@ -1,6 +1,6 @@
 // docs/security.md（会員）・docs/security-admin.md（サービス管理者）・docs/security-staff-routes.md（施設のスタッフ）・docs/security-events.md
-// （スタッフのイベントの画面）・docs/security-booking-routes.md（お客さんの予約）の「ルートごとの値・メール・ログ・Cookie」の表が、アプリのルート
-// （src/features の Hono の経路）と一致するか。ルートを足して、表に書き忘れると落ちる（表には、受け取る値・返す値・送るメール・残すログ・置く Cookie を書く）
+// （スタッフのイベントの画面）・docs/security-stats.md（スタッフの「数字」の画面）・docs/security-booking-routes.md（お客さんの予約）の
+// 「ルートごとの値・メール・ログ・Cookie」の表が、アプリのルート（src/features の Hono の経路）と一致するか。ルートを足して、表に書き忘れると落ちる（表には、受け取る値・返す値・送るメール・残すログ・置く Cookie を書く）
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ function docRoutes(file: string): string[] {
   return [...new Set(routes)].sort();
 }
 
-test("docs の security.md・security-admin.md・security-staff-routes.md・security-events.md・security-booking-routes.md のルートの表は、アプリのルートとちょうど一致する", async () => {
+test("docs の security.md・security-admin.md・security-staff-routes.md・security-events.md・security-stats.md・security-booking-routes.md のルートの表は、アプリのルートとちょうど一致する", async () => {
   const code = [...new Set((await codeRoutes()).map(({ method, path }) => `${method} ${path}`))].sort();
   assert.ok(code.includes("POST /signup") && code.length > 40, `ルートを読めていない: ${code.join(", ")}`);
   const doc = [
@@ -34,6 +34,7 @@ test("docs の security.md・security-admin.md・security-staff-routes.md・secu
     ...docRoutes("docs/security-admin.md"),
     ...docRoutes("docs/security-staff-routes.md"),
     ...docRoutes("docs/security-events.md"),
+    ...docRoutes("docs/security-stats.md"),
     ...docRoutes("docs/security-booking-routes.md"),
   ];
   assert.deepEqual(

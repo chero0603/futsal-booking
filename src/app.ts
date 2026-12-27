@@ -34,6 +34,7 @@ import { settings } from "./features/settings/routes.ts";
 import { share } from "./features/share/routes.ts";
 import { signup } from "./features/signup/routes.ts";
 import { staff } from "./features/staff/routes.ts";
+import { stats } from "./features/stats/routes.ts";
 import { today } from "./features/today/routes.ts";
 import { assets } from "./http/assets.ts";
 import type { AppEnv, C, Services } from "./http/context.ts";
@@ -148,6 +149,7 @@ for (const feature of [
   events,
   customers,
   imports,
+  stats,
   more,
 ]) {
   site.route("/", feature);

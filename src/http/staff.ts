@@ -104,7 +104,7 @@ export async function openFacility(
 }
 
 /** メニューの「その他」から開く画面（施設の画面からのパス） */
-const OTHERS = ["/more", "/settings", "/log", "/help"];
+const OTHERS = ["/more", "/stats", "/settings", "/log", "/help"];
 
 /**
  * 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面。スマホの幅に入るように 5 つまでにし、増えた画面は「その他」

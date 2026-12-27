@@ -1,6 +1,6 @@
 # 施設の画面のルートの表
 
-施設のスタッフの画面の、ルートごとの表です（索引は `README.md`）。守りと残る危険は `docs/security-staff.md`、イベントのルートの表は `docs/security-events.md`、どのルートにも共通すること（ログの「共通のイベント」など）は `docs/security.md` にあります。
+施設のスタッフの画面の、ルートごとの表です（索引は `README.md`）。守りと残る危険は `docs/security-staff.md`、イベントのルートの表は `docs/security-events.md`、「数字」は `docs/security-stats.md`、どのルートにも共通すること（ログの「共通のイベント」など）は `docs/security.md` にあります。
 
 ## ルートごとの値・メール・ログ・Cookie
 
@@ -66,6 +66,6 @@
 | `POST` `/staff/t/:id/settings/publish` | なし | 施設の案内へ（足りないものがあれば公開しない） | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/unpublish` | なし | 施設の案内へ | なし | なし | なし |
 | `GET` `/staff/t/:id/log` | `?page` | 施設の操作の記録（日時・スタッフの名前か「運営」・操作・対象と内容・端末の種類。招待した人は、参加していれば名前、まだなら招待したアドレス）。予約・イベント・申し込み・お客さんは、その画面へのリンク | なし | なし | なし |
-| `GET` `/staff/t/:id/more` | 施設の ID | 設定（代表者・管理者だけ）・使い方・アカウントへのリンク | なし | なし | なし |
+| `GET` `/staff/t/:id/more` | 施設の ID | 数字（外部スタッフのほか）・設定とまとめて取り込む画面（代表者・管理者だけ）・使い方・アカウントへのリンク | なし | なし | なし |
 | `GET` `/staff/t/:id/help` | 施設の ID | 使い方（役割で使えるものだけ） | なし | なし | なし |
 | `GET` `/staff/passkey` | `?switched`（`/passkeys/add` と同じ） | パスキーの登録の画面（自分の番号とアドレス）。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |
