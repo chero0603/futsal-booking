@@ -76,7 +76,7 @@ export const recentBody = (v: {
   back: string;
   text: string;
   lead: string;
-  cards: { href: string; name: string; period: string; place: string }[];
+  cards: Pick<Row, "href" | "name" | "day" | "hours" | "place">[];
 }): Html => html`
 <h1>前のイベントから作る</h1>
 <p>選ぶと、同じ内容の入った画面が開きます。日付を選ぶだけで作れます。</p>
@@ -88,8 +88,8 @@ ${searchField({ label: "前のイベントを、名前でさがす", value: v.te
 ${
   v.cards.length
     ? html`<ul class="cards">${v.cards.map(
-        ({ href, name, period, place }) =>
-          html`<li><a href="${href}"><strong>${name}</strong><p>${period}</p><p>${place}</p></a></li>`,
+        ({ href, name, day, hours, place }) =>
+          html`<li><a href="${href}"><strong>${name}</strong><p>${day} <span class="keep">${hours}</span></p><p>${place}</p></a></li>`,
       )}</ul>`
     : html`<p>1 年より前のイベントは、「<a href="${v.ended}">終わったイベント</a>」から複製できます。</p>`
 }

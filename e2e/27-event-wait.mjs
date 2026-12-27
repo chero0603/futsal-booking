@@ -182,8 +182,8 @@ await step("会員も、イベントのページから登録できる。登録�
 await step("スタッフは、イベントの一覧と名簿で、待っている組の数と、待っている人の名前・人数を見られる", async () => {
   await staff.goto(LIST);
   const row = staff.locator("li", { hasText: "エンジョイ個サル" });
-  assert.match(await textOf(row), / 4 \/ 4人 満員 待ち 2 組$/);
-  await row.getByRole("link").click();
+  assert.match(await textOf(row), / 4 \/ 4人 満員 待ち 2 組 複製する$/);
+  await row.getByRole("link", { name: "エンジョイ個サル" }).click();
   await staff.waitForURL(`${LIST}/${PICKUP}`);
   assert.deepEqual(await waiting(staff), ["並木 花子 09066660101 一般 2人", "並木 太郎 09066660102 一般 3人"]);
 });

@@ -6,7 +6,7 @@ import { bareName } from "../../domain/customer.ts";
 import { countError, EVENT_TYPE_IDS, EVENT_TYPES, MAX_RECENT } from "../../domain/event.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { copyDate, LEDGER_DAYS, weeksFrom } from "../../domain/ledger.ts";
-import { periodText, placeText } from "../../domain/schedule.ts";
+import { periodParts, placeText } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -147,7 +147,7 @@ newEvent.get(
       cards: found.slice(0, MAX_RECENT).map(({ courtIds, ...event }) => ({
         href: `${eventLink(o, event.id)}/copy`,
         name: event.name,
-        period: periodText(event),
+        ...periodParts(event),
         place: placeOf({ ...event, courts: courtIds.map((id) => courtName(o, id)) }),
       })),
     });
