@@ -3,10 +3,18 @@
 export type Change = { at: number; isLeaving: boolean };
 
 /**
- * 送って、まだ済んでいないもの（at は、送った時刻）。from は、送ったときに開いていた画面で、startedAt は、それを求めた時刻（分からなければ 0）。
- * 入力の誤りの画面が出た（hasFailed）後に、直して送らずにほかの画面へ進んだら、着いた画面は送った結果ではないので、from は null
+ * 送って、まだ済んでいないもの（at は、送った時刻）。from は、送ったときに開いていた画面で、page は、それを求めた時刻（結果の画面が出始め
+ * たら、その画面のもの）。state は、どこまで進んだか
+ * - opening: 結果の画面が出始めた
+ * - loaded: それが読み終わった。済んだものは、その画面の知らせ（opened）で消えるので、残るのは、入力の誤りの画面のとき
+ * - moved: そこから、直して送らずに、ほかの画面へ進んだ
+ * - unknown: 結果の画面が読み終わる前に、ほかの画面へ進んだなどで、分からない
  */
-export type Sending = Change & { from: string | null; startedAt: number; hasFailed: boolean };
+export type Sending = Change & {
+  from: string;
+  page: number;
+  state: "sent" | "opening" | "loaded" | "moved" | "unknown";
+};
 
 /** 開いてあるタブ */
 export type Tab = {
@@ -56,22 +64,37 @@ export function resumed(tab: Tab, now: number) {
   if (tab.startedAt > 0) tab.changedAt = Math.max(tab.changedAt, midnight(now));
 }
 
-/**
- * 画面が出たときと、打つたびの知らせ（app/src/bridge.ts の TELL_EDITING）。送った後に、送った画面とは別の画面が出たら、送った結果。
- * 済んだものは、この後の知らせ（opened）で消えるので、残るのは、入力の誤りの画面のとき
- */
+/** 画面 from から送った */
+export function sent(tab: Tab, from: string, isLeaving: boolean): Sending {
+  tab.isWaiting = true;
+  const page = tab.startedAt;
+  return { at: Date.now(), isLeaving, from, page, state: page ? "sent" : "unknown" };
+}
+/** 画面が出たときと、打つたびの知らせ（app/src/bridge.ts の TELL_EDITING）。送った後に出た別の画面が、送った結果 */
 export function appeared(tab: Tab, sending: Sending | null, startedAt: number, isEditing: boolean) {
-  if (sending?.startedAt && sending.startedAt !== startedAt) sending.hasFailed = true;
+  if (sending?.state === "sent" && sending.page !== startedAt)
+    Object.assign(sending, { page: startedAt, state: "opening" });
   Object.assign(tab, { startedAt, isEditing });
   if (isEditing) tab.uses++;
 }
+/**
+ * 画面が読み終わった。Android では、読み終わる前にほかの画面へ進んだときも届く。送った結果が出たら、入力の誤りの画面で直す内容が、それまでに
+ * ほかのタブで終わったもののために、消えないようにする
+ */
+export function loaded(tab: Tab, sending: Sending | null) {
+  if (sending?.state === "opening") sending.state = "loaded";
+  if (tab.isWaiting) Object.assign(tab, { isWaiting: false, changedAt: 0, going: null });
+}
+/** startedAt に求めた画面が、送った結果か。分からなければ、結果とみなす（本人でなくなったのを、見落とさないように） */
+export const isResult = ({ page, state }: Sending, startedAt: number) => state !== "moved" || page === startedAt;
 
 /** 次の画面を待つ長さ。届かなくても、いつまでも読み直せないことにならないように */
 const GOING_MS = 10_000;
 /** 画面 from から to へ進もうとした。「戻る」の先は、分からないので null。画面の中の # のリンクと、同じ画面の読み直しでは、待つ画面が無い */
 export function went(tab: Tab, sending: Sending | null, from: string, to: string | null) {
   tab.uses++;
-  if (sending?.hasFailed) sending.from = null;
+  if (sending?.state === "opening") sending.state = "unknown";
+  if (sending?.state === "loaded") sending.state = "moved";
   if (to?.split("#")[0] !== from.split("#")[0]) tab.going = { at: Date.now(), from: tab.startedAt };
 }
 /** 進もうとした先の画面を、待っているか。スマホの時計が戻っていたら、待っていないことにする */

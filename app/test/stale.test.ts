@@ -5,8 +5,11 @@ import {
   appeared,
   changed,
   isReadyToRefresh,
+  isResult,
   keepFresh,
+  loaded,
   resumed,
+  sent,
   shouldRefresh,
   watchChanges,
   went,
@@ -386,21 +389,53 @@ test("見ていないタブは、日付が変わってアプリに戻っても�
   }
 });
 
-test("入力の誤りの画面から、直して送らずに、リンクか「戻る」で進んだら、着いた画面は、送った結果とみなさない。送った結果へ移る途中は、みなす", () => {
-  for (const to of [EVENT, null])
-    for (const [asked, next, from] of [
-      [3, 7, null],
-      // 送った画面が、まだ出ている（退会などを終えて、ログイン画面へ移る途中）
-      [3, 3, LIST],
-      // 送った画面を求めた時刻が、分からない
-      [0, 7, LIST],
-    ] as const) {
-      const { tab } = openTab();
-      const sending = { ...booked(5), from: LIST, startedAt: asked, hasFailed: false };
-      appeared(tab, sending, next, false);
-      went(tab, sending, LIST, to);
-      assert.equal(sending.from, from, `${asked} → ${next}`);
-    }
+/** 時刻 3 に求めた画面から送り、steps の順に知らせが届いた後の、送ったもの */
+function after(steps: (number | "読み終わる" | "進む")[], startedAt = 3) {
+  const { tab } = openTab();
+  tab.startedAt = startedAt;
+  const sending = sent(tab, LIST, false);
+  for (const step of steps) {
+    if (step === "読み終わる") loaded(tab, sending);
+    else if (step === "進む") went(tab, sending, LIST, null);
+    else appeared(tab, sending, step, false);
+  }
+  return sending;
+}
+
+test("入力の誤りの画面が読み終わった後に、直して送らずに、リンクか「戻る」で進んだら、着いた画面は、送った結果とみなさない", () => {
+  const sending = after([7, "読み終わる", "進む", 9, "読み終わる"]);
+  assert.equal(isResult(sending, 9), false);
+  // 読み終わった画面の、開いた知らせが、進んだ後に届いた。入力の誤りの画面ではなく、済んだ後の画面だった
+  assert.equal(isResult(sending, 7), true);
+});
+
+test("送った結果の画面が読み終わる前に、「戻る」などで進んだら、次に着いた画面も、送った結果とみなす（退会を見落とさないように）", () => {
+  for (const [steps, last] of [
+    // 転送されて、結果の画面が出た
+    [["進む", 7, "読み終わる"], 7],
+    // 送る前の画面の知らせが、送った後に届いた
+    [[3, "読み終わる", "進む", 7, "進む", 9], 9],
+    // Android は、中断した画面の、読み終わった知らせも届く。取り直した画面から、転送される
+    [["進む", 7, "進む", "読み終わる", "進む", 9, "読み終わる"], 9],
+  ] as const)
+    assert.equal(isResult(after([...steps]), last), true, steps.join(" → "));
+  assert.equal(isResult(after([7, "読み終わる", "進む", 9], 0), 9), true, "送った画面を求めた時刻が、分からない");
+});
+
+test("送った結果が出たら、待つのをやめ、それまでにほかのタブで終わったものでは読み直さない。その後に終わったものでは、読み直す。送っていなければ、前のものでも読み直す", () => {
+  for (const isSent of [true, false]) {
+    const { tab } = openTab();
+    tab.startedAt = 3;
+    const sending = isSent ? sent(tab, LIST, false) : null;
+    assert.equal(tab.isWaiting, isSent);
+    if (isSent) went(tab, sending, LIST, EVENT);
+    changed(openTab().tab, booked(5));
+    loaded(tab, sending);
+    assert.equal(tab.isWaiting, false);
+    assert.equal(shouldRefresh(tab, opened), !isSent);
+    changed(openTab().tab, booked(9));
+    assert.equal(shouldRefresh(tab, opened), true);
+  }
 });
 
 test("画面の知らせで、出ている画面を求めた時刻と、打ちかけかを覚える", () => {

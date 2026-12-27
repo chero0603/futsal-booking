@@ -35,10 +35,8 @@ test("送った後にログイン画面に着いたら、本人でなくなっ�
     // 退会を断られたとき
     ["/account/delete", "/account/delete", false],
     ["/mypage", "/reauth", false],
-    // 入力の誤りの画面から、「別のアドレスにする」のリンクで進んだ
-    [null, "/login?next=%2Freservations", false],
   ] as const)
-    assert.equal(hasLeft(from && SERVER + from, SERVER + to), is, `${from} → ${to}`);
+    assert.equal(hasLeft(SERVER + from, SERVER + to), is, `${from} → ${to}`);
 });
 
 /**

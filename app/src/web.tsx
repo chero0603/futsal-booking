@@ -23,7 +23,18 @@ import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { appName, isReachable, readServer } from "./server.ts";
-import { appeared, changed, keepFresh, type Sending, type Tab, watchChanges, went } from "./stale.ts";
+import {
+  appeared,
+  changed,
+  isResult,
+  keepFresh,
+  loaded,
+  type Sending,
+  sent,
+  type Tab,
+  watchChanges,
+  went,
+} from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 
@@ -147,7 +158,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     void fresh.arrived(startedAt);
     if (!sending.current) return;
     const { at, from } = sending.current;
-    const isLeaving = sending.current.isLeaving || hasLeft(from, url);
+    const isLeaving = sending.current.isLeaving || (isResult(sending.current, startedAt) && hasLeft(from, url));
     sending.current = null;
     // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
     changed(tab.current, { at: Math.max(at, startedAt), isLeaving });
@@ -158,11 +169,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message);
     if (message?.type === "editing") appeared(tab.current, sending.current, message.startedAt, message.isEditing);
-    if (message?.type === "sent") {
-      const [{ isLeaving }, { startedAt }] = [message, tab.current];
-      sending.current = { at: Date.now(), isLeaving, from: page.current, startedAt, hasFailed: false };
-      tab.current.isWaiting = true;
-    }
+    if (message?.type === "sent") sending.current = sent(tab.current, page.current, message.isLeaving);
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
@@ -206,10 +213,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         injectedJavaScriptBeforeContentLoaded={TELL_EDITING}
         onMessage={receive}
         onLoad={() => setIsOffline(false)}
-        onLoadEnd={() => {
-          // 送った結果が出た。入力の誤りの画面で直す内容が、それまでにほかのタブで終わったもののために、消えないようにする
-          if (tab.current.isWaiting) Object.assign(tab.current, { isWaiting: false, changedAt: 0, going: null });
-        }}
+        onLoadEnd={() => loaded(tab.current, sending.current)}
         onError={(event) => {
           tab.current.going = null;
           if (shouldGoBack(event.nativeEvent, SERVER)) {

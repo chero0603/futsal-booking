@@ -80,11 +80,9 @@ const isLogin = (url: string) => new URL(url).pathname === "/login";
 
 /**
  * from の画面から送って、to の画面に着いたら、本人でなくなったか。退会や登録の取り消しを終えるか、ログインが切れていると、ログイン画面に
- * 着く。ログインの途中の画面（/login の下）から着いたとき（コードを間違えた後の「戻る」など）は、まだだれも確かめていないので、変わらない。
- * 送った結果ではなく、リンクなどで着いたとき（from が null）も、変わらない
+ * 着く。ログインの途中の画面（/login の下）から着いたとき（コードを間違えた後の「戻る」など）は、まだだれも確かめていないので、変わらない
  */
-export const hasLeft = (from: string | null, to: string) =>
-  from !== null && isLogin(to) && !/^\/login(?:\/|$)/.test(new URL(from).pathname);
+export const hasLeft = (from: string, to: string) => isLogin(to) && !/^\/login(?:\/|$)/.test(new URL(from).pathname);
 
 /** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
 function oneAtATime(answer: () => Promise<void>) {
