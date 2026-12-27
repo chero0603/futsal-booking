@@ -279,22 +279,24 @@ test("配信元が 3 秒以内に応えないときは打ち切り、新規登�
   const app = startApp(t);
   const tab = app.browser();
   t.mock.method(console, "error", () => {});
+  /** 画像を取りに行ってから、打ち切られるまで（ミリ秒）。会員登録の全体を測ると、混んだ機械で延びる */
+  let waited = 0;
   answerWith(
     t,
     PROFILE.google,
     ({ signal }) =>
       new Promise<Response>((resolve, reject) => {
+        const started = performance.now();
         // 打ち切られなければ 6 秒後に応える（打ち切らない作りでも、テストが止まり続けないように）
         const late = setTimeout(() => resolve(png()), 6000);
         signal?.addEventListener("abort", () => {
+          waited = performance.now() - started;
           clearTimeout(late);
           reject(signal.reason);
         });
       }),
   );
-  const started = performance.now();
   assert.equal((await signUpWith(app, tab, "google")).location, "/mypage/area?done=registered");
-  const waited = performance.now() - started;
   assert.ok(waited >= 2900 && waited < 5000, `${waited}ms`);
   assert.deepEqual(iconOf(app), [[null, null]]);
 });

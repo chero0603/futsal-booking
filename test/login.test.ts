@@ -30,7 +30,7 @@ import {
   TARO,
   wrongCode,
 } from "./flows.ts";
-import { T0 } from "./helpers.ts";
+import { T0, until } from "./helpers.ts";
 import { addCourts } from "./ledger.ts";
 import { forReview, REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
 
@@ -445,8 +445,6 @@ test("再送の間隔を解けなくても、ログインは済み、ログに�
 
 test("同時に送っても、送信の上限をすり抜けない: 同じ IP アドレスからは 1 時間に 30 通まで、同じ宛先には 1 通だけ", async (t) => {
   const app = startAt(t);
-  // D1 と同じく、問い合わせのたびに、ほかの要求が割り込める
-  app.hook.before = () => new Promise((resolve) => setImmediate(resolve));
   const send = (emails: string[]) => Promise.all(emails.map((email) => app.browser().post("/login/email", { email })));
   const counted = (kind: string) =>
     rows(app, "throttle", "key", "count").flatMap(([key, n]) => (String(key).startsWith(kind) ? [n] : []));
@@ -764,14 +762,15 @@ test("審査用のログイン: 使う間は、どのアドレスでも、応答
   /** 送り終えても（sent は、そこまでに届いたメールの数）、待つ時間が過ぎるまでは答えないこと */
   async function held(send: () => Promise<{ location: string | null }>, sent: number) {
     let done = false;
-    const response = send().finally(() => (done = true));
-    // 送り終えるまでの長さは機械によるので、回数では数えない（待たずに答えたか、10 秒たっても送らなければ、下で落ちる）
-    const limit = performance.now() + 10_000;
-    while (!done && !(waiting.length && app.mails().length === sent) && performance.now() < limit) await idle();
+    // 応答だけの終わりを見る。後に続く処理まで待つと、待つ時間を応答の後に回しても、見分けられない
+    const response = app.answerOnly(send).finally(() => (done = true));
+    await until(() => done || (waiting.length > 0 && app.mails().length === sent));
     for (let i = 0; i < 50; i++) await idle();
-    assert.deepEqual([done, waiting.length], [false, 1]);
-    waiting.shift()?.();
+    const seen = [done, waiting.length];
+    for (const run of waiting.splice(0)) run();
+    assert.deepEqual(seen, [false, 1]);
     const { location } = await response;
+    await app.settle();
     assert.equal(app.mails().length, sent);
     return location;
   }

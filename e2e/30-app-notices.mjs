@@ -34,6 +34,8 @@ await step(
       messages.push(dialog.message());
       await dialog.accept();
     });
+    // 受け取るスクリプトが動いてから渡す
+    await page.waitForLoadState();
     await page.evaluate(pushReply(`ExponentPushToken[${"t".repeat(22)}]`));
     assert.deepEqual(messages, [
       "通知を受け取る設定は、まだです。マイページの「このスマホの通知」で、もう一度押してください。",
@@ -57,11 +59,13 @@ await step(
     await page.click("#public-profile button[type=submit]");
     const notice = page.getByText("ログインしている方が替わったようなので");
     await notice.waitFor();
-    // 画面が開いたと知らせるのは、読み終わった後
-    await page.waitForLoadState();
-    const { url } = told
-      .map((message) => readMessage(JSON.stringify(message), B, B))
-      .findLast((message) => message?.type === "opened");
+    /** 画面が開いたという知らせ。読み終わった後に届く */
+    const opened = () =>
+      told
+        .map((message) => readMessage(JSON.stringify(message), B, B))
+        .findLast((message) => message?.type === "opened");
+    for (let i = 0; i < 50 && !opened(); i++) await page.waitForTimeout(100);
+    const { url } = opened();
     assert.equal(url, `${B}/mypage`);
     await page.goto(url);
     await page.getByRole("heading", { name: "マイページ", exact: true }).waitFor();
