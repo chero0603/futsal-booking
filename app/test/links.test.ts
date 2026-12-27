@@ -15,6 +15,8 @@ test("つなぎ先の、お客さんの画面は、アプリの中で開く", ()
     "/court",
     "/reservations#past",
     "/mypage",
+    "/help/delete-account",
+    "/account/delete",
     "/r/a",
   ])
     assert.equal(inside(`${SERVER}${path}`), true, path);
@@ -27,12 +29,15 @@ test("施設のスタッフと、サービス管理者の画面は、ブラウ�
     assert.equal(inside(`${SERVER}${path}`), false, path);
 });
 
-test("地図・カレンダー・電話・メールは、ブラウザか、それぞれのアプリで開く", () => {
+test("地図・カレンダー・利用規約などの公開の案内・電話・メールは、ブラウザか、それぞれのアプリで開く", () => {
   for (const url of [
     "https://www.google.com/maps/search/?api=1&query=35.6,139.7",
     "https://calendar.google.com/calendar/render?action=TEMPLATE",
+    "https://guide.example.com/terms",
+    "https://guide.example.com/privacy",
+    "https://guide.example.com/support",
     "tel:0300000000",
-    "mailto:hello@example.com",
+    "mailto:support@example.jp",
   ])
     assert.equal(inside(url), false, url);
 });
@@ -55,6 +60,7 @@ test("開けなかったとき、1 つ前の画面へ戻るのは、もう残っ
   for (const [description, url, expected] of [
     ["net::ERR_CACHE_MISS", `${SERVER}/f/minato/book`, true],
     ["net::ERR_UNKNOWN_URL_SCHEME", "tel:0300000000", true],
+    ["net::ERR_UNKNOWN_URL_SCHEME", "mailto:support@example.jp", true],
     ["net::ERR_CONNECTION_REFUSED", `${SERVER}/mypage`, false],
     // iPhone では、はじめの画面が開けないと、アドレスが空で届く
     ["Could not connect to the server.", "", false],

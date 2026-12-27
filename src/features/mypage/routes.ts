@@ -184,6 +184,7 @@ async function showPage(
 
   const methods = methodRows(c.env.config, user, accounts);
   const app = inApp(c);
+  const { termsUrl, privacyUrl, supportUrl } = c.env.config;
 
   return render(
     c,
@@ -225,6 +226,9 @@ async function showPage(
         when: formatJst(new Date(h.createdAt)),
         device: h.actorType === "member" ? (h.device ?? deviceLabel(null)) : "運営",
       })),
+      termsUrl,
+      privacyUrl,
+      supportUrl,
       notice: edit || customer ? null : noticeOf(c),
       error: c.req.query("error") ? loginError(c.req.query("error")) : null,
     }),

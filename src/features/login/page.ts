@@ -59,6 +59,7 @@ export function loginPage(c: C, errors: FieldError[] = [], address = "") {
     next: next ?? "/mypage",
     termsUrl: config.termsUrl,
     privacyUrl: config.privacyUrl,
+    supportUrl: config.supportUrl,
   });
   return render(c, title, body, {
     passkey: !app,

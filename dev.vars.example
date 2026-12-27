@@ -44,7 +44,7 @@ TURNSTILE_SECRET_KEY=
 # REVIEW_LOGIN_EMAIL=
 # REVIEW_LOGIN_CODE=
 
-# ログイン画面に出す利用規約・プライバシーポリシーの URL（空なら出さない）
+# マイページとログイン画面に出す利用規約・プライバシーポリシーの URL（空なら出さない）
 # TERMS_URL=
 # PRIVACY_URL=
 

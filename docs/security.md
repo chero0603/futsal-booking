@@ -1,6 +1,6 @@
 # 登録・認証の守り
 
-会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、お客さんが施設をさがして予約する画面は `docs/security-booking.md` にあります。
+会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、施設さがしと予約は `docs/security-booking.md` にあります。
 
 ## 登録・認証の守り
 
@@ -60,12 +60,13 @@
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
 | `GET` `POST` `/account/delete` | 確定するときは、見せた予約とキャンセル料の文 | 確認の画面（残っている予約と、キャンセル料の合計も）、`/login?done=deleted`。見せたものと変わっていれば、何も変えずに 400 で同じ画面 | 退会成功後、削除前の確認済みアドレスへ、予約の取り消し（1 件に 1 通）と退会完了通知。取り消したイベントの申し込みの空きは、待っている全員へ知らせる | 記録（退会と、取り消した予約ごとのキャンセル料。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）を消す |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
+| `GET` `/help/delete-account` | なし | 退会の案内（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON。ID・登録した日時・ユーザーネーム・メールアドレスと、確認済みか・アイコンの URL・氏名とその読み・電話番号。未設定の項目は `null`）。未ログインは 401 | なし | なし | なし |
 | `GET` `POST` `/api/auth/*` | Better Auth の API（下の表） | Better Auth の応答 | 新しい端末の通知（ログインのとき） | 記録（下の表）。5xx は共通の診断ログ | セッション・端末・登録の途中・Better Auth の state など |
 
 ### /api/auth で開いている API
 
-表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わない API（退会、セッションを 1 つ・すべて消す）は `disabledPaths` で閉じています（`src/infra/auth.ts`。`test/auth.test.ts`「画面から呼ぶだけの API は…」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth を更新して API が増えると、`test/routes-doc.test.ts` が表の書き忘れを止めます。「使わない」は、このアプリの画面からは呼ばないものです。
+表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わない API（退会、セッションを 1 つ・すべて消す）は `disabledPaths` で閉じています（`src/infra/auth.ts`。`test/auth.test.ts`「画面から呼ぶだけの API は…」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth の更新で API が増えると、`test/routes-doc.test.ts` が書き忘れを止めます。「使わない」は、画面から呼ばないものです。
 
 | API | 受け取る値 | 返す値 | 送るメール | ログ | 置く Cookie | 守り |
 | --- | --- | --- | --- | --- | --- | --- |

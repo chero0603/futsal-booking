@@ -101,7 +101,17 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
   const screens = [
     {
       page: await pageAs(undefined),
-      paths: ["/login", "/help/recovery", "/staff/login", "/admin/login", "/none", "/days", "/court", "/place"],
+      paths: [
+        "/login",
+        "/help/recovery",
+        "/help/delete-account",
+        "/staff/login",
+        "/admin/login",
+        "/none",
+        "/days",
+        "/court",
+        "/place",
+      ],
       most: read,
     },
     {
