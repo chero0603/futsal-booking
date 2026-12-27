@@ -307,15 +307,20 @@ customers.post(
 const NOTE = `${CUSTOMER}/note`;
 const CLASHED =
   "見ている間に、ほかの人も直していました。ほかの人が書いた文を、欄の下に出しました。残す文を確かめて、もう一度「保存する」を押してください。";
-const noteForm = z.object({
-  note: paragraph("メモ", MAX_NOTE),
-  caution: optionalLine("注意", MAX_CAUTION),
-});
 /** 画面を開いたときのメモと注意（送られていなければ undefined）。改行は、欄と同じようにそろえる（ブラウザは CRLF で送る） */
 const seenNoteOf = (sent: Record<string, string>) => ({
   note: sent["seenNote"]?.replace(/\r\n?/g, "\n"),
   caution: sent["seenCaution"],
 });
+/**
+ * 直していない欄（見ていた文のまま）は、長さを確かめない。2 つの行がまとまって、上限を超えていることがある（0018_customer_note.sql）。
+ * 直していない欄に残すのは、いまの文なので（mergeNote）、上限を超える文は書けない
+ */
+const noteFormOf = (seen: ReturnType<typeof seenNoteOf>) =>
+  z.object({
+    note: paragraph("メモ", MAX_NOTE, seen.note),
+    caution: optionalLine("注意", MAX_CAUTION, seen.caution),
+  });
 
 /** values は、欄に入れる文（はじめは、いまの内容）。seen は、見ていた内容。clashes は、ほかの人も直していた欄 */
 type Writing = {
@@ -353,7 +358,7 @@ customers.get(
 /** メモと注意を保存する。ほかの人も同じ欄を直していたら、書いた文を残したまま、いまの内容を並べて出し、選んでもらう */
 async function saveNote(c: C, o: OpenedFacility, customer: Customer, sent: Record<string, string>): Promise<Response> {
   const seen = seenNoteOf(sent);
-  const v = checkValues(noteForm, sent);
+  const v = checkValues(noteFormOf(seen), sent);
   // 見ていた内容は、送られたまま返す（いまの内容にすると、次に押したとき、ほかの人が変えたことに気づけない）
   if (!v.ok) return notePage(c, o, customer, { values: sent, seen, errors: v.errors });
   const { merged, clashes } = mergeNote(seen, v.data, customer);

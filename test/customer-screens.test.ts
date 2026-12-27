@@ -370,8 +370,10 @@ test("メモは 500 文字まで、注意は 50 文字まで書ける。1 文字
     ["メモと注意を書く", "お客さんのメモ", [`${path} やめる`], [`${noteOf(path)} 保存する`]],
   );
   // 絵文字も 1 文字と数える。メモの改行は残り、注意の改行は、空白になる
-  const note = `角を好む\n${"⚽".repeat(495)}`;
-  const caution = `大声 の苦情${"あ".repeat(44)}`;
+  const note = `角を好む\n${"😀".repeat(495)}`;
+  const caution = `大声 の苦情${"😀".repeat(44)}`;
+  // maxlength は「😀」を 2 文字と数えるので、付けると、上限まで入力できない
+  assert.doesNotMatch((await tab.get(noteOf(path))).text, / maxlength=/);
   const written = await writeNote(tab, path, { note, caution: caution.replace(" ", "\r\n") });
   assert.equal(written.location, `${path}?done=noted`);
   assert.deepEqual(notes(app), [[note, caution]]);
@@ -390,6 +392,47 @@ test("メモは 500 文字まで、注意は 50 文字まで書ける。1 文字
   const { note: sentNote, caution: sentCaution } = noteFields(refused.text, path);
   assert.deepEqual([sentNote?.replaceAll("\r\n", "\n"), sentCaution], [long.note, long.caution]);
   assert.deepEqual([notes(app), audit(app)], before);
+});
+
+test("2 人分がまとまって、メモか注意が上限を超えた後も、もう片方だけを直せる。超えたほうを直すときは、縮めるまで保存しない", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  await reserve(member);
+  const path = `${LIST}/${String(rows(app, "customer", "id")[0]?.[0])}`;
+  await writeNote(tab, path, { note: "あ".repeat(250), caution: "い".repeat(25) });
+  const other = await add(tab, { email: "new@example.jp" });
+  await writeNote(tab, other, { note: "う".repeat(250), caution: "え".repeat(25) });
+  app.db.prepare('UPDATE "user" SET "email" = ?').run("new@example.jp");
+  const note = `${"あ".repeat(250)}\n${"う".repeat(250)}`;
+  const caution = `${"い".repeat(25)}、${"え".repeat(25)}`;
+  assert.deepEqual(notes(app), [[note, caution]]);
+
+  // どちらも超えたまま、片方だけを縮められる
+  assert.equal((await writeNote(tab, path, { caution: "大声の苦情あり" })).location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [[note, "大声の苦情あり"]]);
+  const sent = { note: `${note}お`, caution: "遅刻が多い" };
+  const refused = await writeNote(tab, path, sent);
+  assert.deepEqual(screen(refused).errors, { note: "メモは500文字以内で入力してください。" });
+  // 誤りで出し直した画面でも、もとに戻せば、直していないものとする
+  const again = noteFields(refused.text, path);
+  assert.equal(again["note"], sent.note.replaceAll("\n", "\r\n"));
+  const long = { ...again, caution: "お".repeat(51), note: note.replaceAll("\n", "\r\n") };
+  assert.deepEqual(screen(await tab.post(noteOf(path), long)).errors, {
+    caution: "注意は50文字以内で入力してください。",
+  });
+  assert.deepEqual(notes(app), [[note, "大声の苦情あり"]]);
+  assert.equal((await tab.post(noteOf(path), { ...long, caution: "遅刻が多い" })).location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [[note, "遅刻が多い"]]);
+
+  app.db.prepare('UPDATE "customer" SET "caution" = ?').run(caution);
+  assert.equal((await writeNote(tab, path, { note: "靴を貸す" })).location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [["靴を貸す", caution]]);
+  // 見ていた文を偽って送っても、上限を超える文は書けない
+  const forged = { note: "か".repeat(501), caution: "\u202e" };
+  await tab.post(noteOf(path), { ...forged, seenNote: forged.note, seenCaution: forged.caution });
+  assert.deepEqual(notes(app), [["靴を貸す", caution]]);
 });
 
 test("メモと注意は、空にして保存すると消える。HTML の記号を書いても、文字のまま出る", async (t) => {

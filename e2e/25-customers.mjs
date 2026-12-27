@@ -215,6 +215,23 @@ await step("メモと注意を書くと、お客さんの画面と、台帳の�
   await page.goto(`${B}${LIST}/${customerOf(HANAKO.name).id}`);
   await page.getByRole("link", { name: "メモと注意を書く" }).click();
   await heading(page, "メモと注意を書く");
+  // 絵文字も 1 文字と数えて、上限まで入力できる
+  const full = { note: "😀".repeat(500), caution: "😀".repeat(50) };
+  for (const [id, text] of Object.entries(full)) await page.fill(`#${id}`, text);
+  await press(page, "保存する");
+  await page.getByText(`注意：${full.caution}`).waitFor();
+  const { note, caution } = customerOf(HANAKO.name);
+  assert.deepEqual({ note, caution }, full);
+  // 2 人分がまとまって、メモが上限を超えた後も、注意だけを直せる（改行のある文を、ブラウザが送っても、直していないと分かる）
+  const long = `${"あ".repeat(250)}\n${"い".repeat(250)}`;
+  db.prepare('UPDATE "customer" SET "note" = ? WHERE "id" = ?').run(long, customerOf(HANAKO.name).id);
+  await page.getByRole("link", { name: "メモと注意を直す" }).click();
+  await page.fill("#caution", "遅刻が多い");
+  await press(page, "保存する");
+  await page.getByText("注意：遅刻が多い").waitFor();
+  assert.equal(customerOf(HANAKO.name).note, long);
+
+  await page.getByRole("link", { name: "メモと注意を直す" }).click();
   await page.fill("#note", "角のコートを好む");
   await page.fill("#caution", "大声の苦情あり");
   await press(page, "保存する");

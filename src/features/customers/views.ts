@@ -16,7 +16,7 @@ import { cautionBand } from "../../http/views/visit.ts";
 
 /** さがす欄に入れられる長さ */
 export const MAX_TEXT = 60;
-/** メモと注意に入れられる長さ */
+/** メモと注意に入れられる長さ。絵文字も 1 文字と数える。欄の maxlength は 2 文字と数えるので付けず、送ったときに知らせる */
 export const MAX_NOTE = 500;
 export const MAX_CAUTION = 50;
 
@@ -200,7 +200,6 @@ ${lineField({
   ...valueOf(v, "caution"),
   label: "注意",
   hint: `お客さんの画面・台帳の予約・「今日」・イベントの名簿に、帯で出ます。${MAX_CAUTION} 文字まで。`,
-  maxlength: MAX_CAUTION,
   autocomplete: "off",
 })}
 ${otherText(v.others.caution)}
@@ -208,7 +207,6 @@ ${areaField({
   ...valueOf(v, "note"),
   label: "メモ",
   hint: `お客さんの画面にだけ出ます。${MAX_NOTE} 文字まで。`,
-  maxlength: MAX_NOTE,
 })}
 ${otherText(v.others.note)}
 <button type="submit" class="btn">保存する</button>
