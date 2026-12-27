@@ -184,6 +184,8 @@ export const placeBody = (v: {
   /** 選んだ場所の送り先 */
   action: string;
   ways: Way[];
+  /** アプリの中で開いているか。アプリでは Cookie を止められないので、その案内を出さない */
+  app: boolean;
 }): Html => html`${arrivalNotice(v.arrival)}${v.now ? backLink(v.back) : ""}
 <h1>どこでさがしますか？</h1>
 ${alert(v.error)}
@@ -202,7 +204,7 @@ ${locateButton({
 })}
 ${wayList(v.ways)}
 </form>
-${v.now ? "" : html`<p class="hint">選んだ後に、またこの画面が出るときは、ブラウザの設定で、Cookie を使えるようにしてください。</p>`}`;
+${v.now || v.app ? "" : html`<p class="hint">選んだ後に、またこの画面が出るときは、ブラウザの設定で、Cookie を使えるようにしてください。</p>`}`;
 
 /** 市区町村のデータの出どころ。市区町村の名前を出す画面に付ける */
 const SOURCE = html`<p class="hint">市区町村の一覧と位置は、「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia が作った<a href="https://github.com/geolonia/japanese-addresses-v2">データ</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）を加工したものです。</p>`;

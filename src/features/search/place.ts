@@ -8,6 +8,7 @@ import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { publicFacilities } from "../../http/facility.ts";
 import { field, readForm } from "../../http/forms.ts";
+import { inApp } from "../../http/in-app.ts";
 import { chooseArea, chooseHere } from "../../http/place.ts";
 import { render } from "../../http/render.ts";
 import { chosenOf, courtPath, homePath, placePath, placeValues } from "./chosen.ts";
@@ -49,6 +50,7 @@ async function placePage(c: C, error?: string) {
       },
       { icon: "list", label: "都道府県から選ぶ", note: "一覧から順に選びます", href: placePath(chosen, "list") },
     ],
+    app: inApp(c),
   });
   return render(c, "場所を選ぶ", body, { location: true, status: error ? 400 : 200 });
 }

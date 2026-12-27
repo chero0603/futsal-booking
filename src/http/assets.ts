@@ -10,6 +10,7 @@ import iconScript from "../client/icon.client.js";
 import ledgerDragScript from "../client/ledger-drag.client.js";
 import ledgerScript from "../client/ledger.client.js";
 import locationScript from "../client/location.client.js";
+import openedScript from "../client/opened.client.js";
 import passkeyScript from "../client/passkey.client.js";
 import resendScript from "../client/resend.client.js";
 import scheduleScript from "../client/schedule.client.js";
@@ -23,6 +24,7 @@ const JS = "text/javascript; charset=utf-8";
 for (const [path, type, source] of [
   ["/assets/app.css", "text/css; charset=utf-8", CSS],
   ["/assets/app.js", JS, appScript],
+  ["/assets/opened.js", JS, openedScript],
   ["/assets/confirmed.js", JS, confirmedScript],
   ["/assets/resend.js", JS, resendScript],
   ["/assets/entry.js", JS, entryScript],

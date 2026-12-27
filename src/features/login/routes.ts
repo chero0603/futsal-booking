@@ -4,7 +4,7 @@ import { providerSchema } from "../../domain/member.ts";
 import { SIGNUP_REQUIRED } from "../../domain/signup.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { inApp } from "../../http/in-app.ts";
+import { inApp, tabHome } from "../../http/in-app.ts";
 import { currentDeviceHash } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { getSession, nextOf, RESERVATIONS, toLogin, withNext } from "../../http/session.ts";
@@ -60,19 +60,15 @@ login.post("/login/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
-/** アプリのタブの、はじめの画面 */
-const TAB_HOMES = ["/", "/court", RESERVATIONS, "/mypage"];
 /**
- * ログアウトの後に開く画面。アプリでは、ほかのタブの画面が出ないように、開いているタブのはじめの画面にする（マイページと予約の一覧は、
- * ログインしていないので、ログイン画面になる）。どのタブかは、User-Agent に付いている（app/src/server.ts の appName）。
- * 付けない前のアプリでは、ボタンのある画面で決める。マイページと予約の一覧からは、その画面（入力を断った画面は、アドレスが送り先
- * （/mypage/customer など）のまま）、コートを借りる画面のボタン（src/http/views/booking.ts の endGuest）からは、「コート」のタブの画面
+ * ログアウトの後に開く画面。アプリでは、開いているタブのはじめの画面にする（マイページと予約の一覧は、ログインしていないので、
+ * ログイン画面になる）。どのタブかを名乗らない前のアプリでは、ボタンのある画面で決める。マイページと予約の一覧からは、その画面
+ * （入力を断った画面は、アドレスが送り先（/mypage/customer など）のまま）、コートを借りる画面のボタン（src/http/views/booking.ts の
+ * endGuest）からは、「コート」のタブの画面
  */
 function afterLogout(c: C) {
-  if (!inApp(c)) return "/";
-  const agent = c.req.header("user-agent") ?? "";
-  const home = TAB_HOMES.find((path) => agent.endsWith(` (${path})`));
-  if (home) return home;
+  const home = tabHome(c);
+  if (home || !inApp(c)) return home ?? "/";
   if (c.req.query("from") === "court") return "/court";
   const from = URL.parse(c.req.header("referer") ?? "")?.pathname;
   return ["/mypage", RESERVATIONS].find((path) => path === from || from?.startsWith(`${path}/`)) ?? "/";

@@ -6,6 +6,7 @@ import { dateOf } from "../domain/jst.ts";
 import { phoneOf } from "../domain/member.ts";
 import { weekOf } from "../domain/schedule.ts";
 import type { C } from "./context.ts";
+import { topLink } from "./in-app.ts";
 import { render } from "./render.ts";
 import { dayId } from "./schedule.ts";
 import { getSession, RESERVATIONS, withNext } from "./session.ts";
@@ -77,7 +78,7 @@ export const onVisitor =
 export const reviewOnlyPage = (c: C) => {
   const heading = "この施設は使えません";
   const text = "ストアの審査用のログインで予約と受付ができるのは、審査用の施設だけです。";
-  return render(c, heading, messageBody({ heading, text, href: "/", link: "トップへ" }), { status: 403 });
+  return render(c, heading, messageBody({ heading, text, ...topLink(c) }), { status: 403 });
 };
 
 /** スケジュール表で、date の入る週を開く URL。過ぎた日なら、今日の週にする */

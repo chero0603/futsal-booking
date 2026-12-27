@@ -3,6 +3,7 @@
 // ほかの働きは、ブラウザと同じ（docs/security.md）
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { createContext, runInContext } from "node:vm";
 import { startApp } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, page as eventPage } from "./entries.ts";
@@ -26,9 +27,10 @@ import {
   wrongCode,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
-import { cells, h, names, plain } from "./ledger.ts";
+import { cells, h, names, NOW, plain } from "./ledger.ts";
 import { at, BOOK, book, FORM, LOGIN, taken, termsOf, umi } from "./reserve.ts";
 import { codeRoutes, customerScreens, tenantRoutes } from "./routes.ts";
+import { REVIEW_ON, skipWaits, visitors } from "./review.ts";
 import { choose } from "./search.ts";
 
 const APP =
@@ -56,8 +58,32 @@ const isPage = ({ headers, location }: Res) =>
 /** 画面の上に、左上の名前か、共通のメニューがあるか */
 const hasFrame = ({ text }: Res) => /<header|class="(brand|menu)"/.test(text);
 const scripts = ({ text }: Res) => names(text, /<script src="([^"]+)"/g);
-/** アプリへの知らせのスクリプト */
+/** アプリへの知らせと頼みのスクリプトと、開いた画面を知らせるスクリプト */
 const TELL = "/assets/app.js";
+const OPENED = "/assets/opened.js";
+const SITE = "http://localhost:8787";
+/** 画面 page が出て、フォーム action を送ったときに、アプリに届くもの（種類と、ログアウトか） */
+async function toldBy(tab: Tab, page: Res, action: string) {
+  const told: unknown[] = [];
+  const [view, document] = [new EventTarget(), new EventTarget()];
+  const context = createContext({
+    ReactNativeWebView: { postMessage: (data: string) => told.push(JSON.parse(data)) },
+    addEventListener: view.addEventListener.bind(view),
+    document,
+    history: {},
+    location: { href: `${SITE}/shown` },
+    navigator: {},
+    performance: { timing: { requestStart: 1 } },
+    URL,
+  });
+  for (const src of scripts(page).filter((path) => [TELL, OPENED].includes(path)))
+    runInContext((await tab.get(src)).text, context);
+  view.dispatchEvent(new Event("pageshow"));
+  const form = { method: "post", action: SITE + action };
+  for (const type of ["submit", "formdata"])
+    document.dispatchEvent(Object.defineProperty(new Event(type), "target", { value: form }));
+  return told;
+}
 
 /** 施設「うみ」の予約を会員 u1 が共有しているところと、お客さんの画面のすべての、開けるアドレス */
 async function everyScreen(t: TestContext) {
@@ -97,9 +123,9 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
       assert.deepEqual([hasFrame(res.browser), hasFrame(res.app)], [true, false], url);
       if (res.app.status !== 200) continue;
       opened.add(url);
-      // 開いた画面をアプリに知らせるスクリプト（src/client/app.client.js）だけが、増える
-      assert.deepEqual(scripts(res.app).slice(0, 1), [TELL], url);
-      assert.ok(!scripts(res.browser).includes(TELL), url);
+      // アプリへの知らせのスクリプト（src/client/app.client.js・opened.client.js）だけが、増える
+      assert.deepEqual(scripts(res.app).slice(0, 2), [TELL, OPENED], url);
+      for (const src of [TELL, OPENED]) assert.ok(!scripts(res.browser).includes(src), url);
       assert.match(res.app.headers.get("content-security-policy") ?? "", /; script-src 'self'/, url);
     }
   };
@@ -180,11 +206,88 @@ test("アプリで、会員でない人が「この端末での確認を終え�
   assert.equal(await logout(`${SAFARI} (/court)`), "/", "ブラウザ");
 });
 
-test("フォームを送った後の画面は、アプリに知らせない（アドレスだけでは、開き直せないため）", async (t) => {
-  const tab = inApp(startApp(t).browser());
-  const page = await tab.post("/login/email", { email: "x" });
-  assert.equal(page.status, 400);
-  assert.ok(!scripts(page).includes(TELL));
+test("入力を断られた画面からのログアウトと「この端末での確認を終える」も、アプリに伝わる（圏外でも、ほかのタブに、前の人の画面を残さないため）。断られた画面は、開いたとは知らせない（アドレスだけでは、開き直せないため）", async (t) => {
+  const app = umi(t);
+  addMember(app);
+  const id = await add(app);
+  const member = inApp(app.browser());
+  await signIn(app, member);
+  const guest = inApp(app.browser());
+  await signIn(app, guest, "jiro@example.jp");
+  const wrong = { name: "" };
+  for (const [tab, path, sent] of [
+    [member, "/mypage/public-profile", { username: "" }],
+    [member, "/mypage/customer", {}],
+    [guest, BOOK, wrong],
+    [guest, entryOf(id), wrong],
+  ] as const) {
+    const page = await tab.post(path, sent);
+    const [, action = ""] = /<form method="post" action="(\/logout[^"]*)">/.exec(page.text) ?? [];
+    assert.deepEqual([page.status, action !== ""], [400, true], path);
+    assert.deepEqual(await toldBy(tab, page, action), [{ type: "sent", isLeaving: true }], path);
+    // 直して送り直すのは、ログアウトではない
+    assert.deepEqual(await toldBy(tab, page, path), [{ type: "sent", isLeaving: false }], path);
+    tab.headers.set("user-agent", SAFARI);
+    assert.deepEqual(await toldBy(tab, await tab.post(path, sent), action), [], `ブラウザの ${path}`);
+    inApp(tab);
+  }
+  assert.deepEqual(await toldBy(member, await member.get("/mypage"), "/logout"), [
+    { type: "opened", url: `${SITE}/shown`, startedAt: 1 },
+    { type: "sent", isLeaving: true },
+  ]);
+});
+
+test("アプリでは、行き止まりの画面の「トップへ」で、開いているタブのはじめの画面に戻る。どのタブかを名乗らない前のアプリとブラウザでは、ホームに戻る", async (t) => {
+  t.mock.method(console, "error", () => {});
+  skipWaits(t);
+  const app = umi(t, NOW, REVIEW_ON);
+  const { reviewer } = await visitors(app, false);
+  const gone = "/r/0123456789abcdef0123";
+  /** 「トップへ」の行き先 */
+  const topOf = ({ text }: Res) => /<a class="btn" href="([^"]*)">トップへ</.exec(text)?.[1];
+  const tops = async (agent: string) => {
+    reviewer.headers.set("user-agent", agent);
+    const pages = [await reviewer.get(BOOK), await reviewer.post(BOOK, FORM), await reviewer.get(gone)];
+    pages.push(await reviewer.get("/none"));
+    reviewer.headers.set("origin", "https://evil.example");
+    pages.push(await reviewer.post("/logout"));
+    reviewer.headers.delete("origin");
+    assert.deepEqual(
+      pages.map(({ status }) => status),
+      [403, 403, 404, 404, 403],
+    );
+    return new Set(pages.map(topOf));
+  };
+  for (const home of ["/", "/court", "/reservations", "/mypage"])
+    assert.deepEqual(await tops(appTab(home)), new Set([home]), home);
+  for (const agent of [APP, appTab("https://evil.example/"), appTab("/staff"), SAFARI, `${SAFARI} (/court)`])
+    assert.deepEqual(await tops(agent), new Set(["/"]), agent);
+});
+
+test("アプリでお住まいの地域を登録すると、マイページに戻り、登録したことが出る。ブラウザでは、その地域の近くのホームへ移る", async (t) => {
+  const { app, tab } = await signedIn(t);
+  for (const agent of [appTab("/mypage"), appTab("/"), APP]) {
+    app.db.exec(`UPDATE "user" SET "homeArea" = NULL`);
+    tab.headers.set("user-agent", agent);
+    const { location } = await tab.post("/mypage/area", { area: "13108" });
+    assert.match(location ?? "", /^\/mypage\?/, agent);
+    const page = await tab.get(location ?? "");
+    assert.deepEqual(screen(page).notices, ["info: お住まいの地域を登録しました。"], agent);
+    assert.match(plain(page.text), /お住まいの地域（任意） 変更 東京都江東区/);
+    // 会員登録の直後は、もともと行くはずだった画面へ進む
+    const joining = `/mypage/area?${new URLSearchParams({ done: "registered", next: "/reservations" })}`;
+    assert.equal((await tab.post(joining, { area: "13" })).location, "/reservations", agent);
+  }
+  tab.headers.set("user-agent", SAFARI);
+  assert.equal((await tab.post("/mypage/area", { area: "13108" })).location, "/?done=home-area");
+});
+
+test("アプリの場所を選ぶ画面には、ブラウザの設定で Cookie を使えるようにする案内が出ない", async (t) => {
+  const tab = startApp(t).browser();
+  const { browser, app } = await both(tab, () => tab.get("/place"));
+  assert.match(plain(browser.text), /どこでさがしますか？.*ブラウザの設定で、Cookie を使えるようにしてください。/);
+  assert.match(plain(app.text), /どこでさがしますか？/);
+  assert.doesNotMatch(app.text, /ブラウザ|Cookie/);
 });
 
 test("アプリでは、無いページ・断った送信・思わぬ失敗の画面にも、左上の名前を出さない。ブラウザでは、名前だけを出す", async (t) => {
@@ -283,7 +386,8 @@ test("アプリと名乗っても、Turnstile（設定したとき）での確�
   assert.match(page.text, /<div class="cf-turnstile" data-sitekey="site-key"/);
   const site = "https://challenges.cloudflare.com";
   assert.deepEqual(scripts(page), [
-    "/assets/app.js",
+    TELL,
+    OPENED,
     "/assets/field-rules.js",
     "/assets/form.js",
     `${site}/turnstile/v0/api.js`,
@@ -307,7 +411,7 @@ test("アプリのログイン画面には、メールアドレスの欄だけ�
     assert.doesNotMatch(plain(page.text), /LINEで|Googleで|顔・指紋|パスキー|または|次の方法/, path);
     assert.match(plain(page.text), /LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。/);
     // 使わないパスキーのスクリプトと、その通信は許さない
-    assert.deepEqual(scripts(page), ["/assets/app.js", "/assets/field-rules.js", "/assets/form.js"]);
+    assert.deepEqual(scripts(page), [TELL, OPENED, "/assets/field-rules.js", "/assets/form.js"]);
     assert.match(page.headers.get("content-security-policy") ?? "", /; script-src 'self'$/);
   }
   // 入力に誤りがあったときも同じ
@@ -333,7 +437,7 @@ test("アプリの本人確認には、ほかの方法を登録した会員に�
   const page = await tab.get("/reauth");
   assert.deepEqual(screen(page).actions, [`/reauth/email メール（${TARO}）にコードを送る`]);
   assert.doesNotMatch(page.text, /LINE|Google|顔・指紋|パスキー/);
-  assert.deepEqual(scripts(page), ["/assets/app.js"]);
+  assert.deepEqual(scripts(page), [TELL, OPENED]);
   await tab.post("/reauth/email");
   assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
   assert.equal((await tab.get("/reauth/done")).location, "/email/change");
@@ -480,6 +584,34 @@ test("アプリの予約の画面には、チーム名を表に出すかの欄�
   const panel = plain((await staff.get(`/staff/t/t1/bookings/${booked.split("/").at(-1)}`)).text);
   assert.match(panel, /チーム名 みなとFC/);
   assert.match(panel, /お客さんのスケジュール表には「予約済み」と出ます。/);
+});
+
+test("ブラウザで、チーム名を表に出すと決めた予約と、同じ内容をアプリからもう一度送っても、「反映していません」とは出ない。違う内容なら出る", async (t) => {
+  const app = umi(t);
+  const tab = app.browser();
+  await signIn(app, tab, "jiro@example.jp");
+  tab.headers.set("user-agent", SAFARI);
+  const team = { teamName: "みなとFC" };
+  const booked = await book(tab, team);
+  inApp(tab);
+  // アプリの画面には欄が無いので、「出す」は送られない
+  const send = async (over: Record<string, string>) =>
+    (await tab.post(BOOK, { ...FORM, showName: "", ...team, ...over })).location;
+  assert.equal(await send({}), booked);
+  for (const over of [{ name: "佐藤 花子" }, { phone: "0312345678" }, { teamName: "はとば" }])
+    assert.equal(await send(over), `${booked}?again=1`, JSON.stringify(over));
+  assert.equal(
+    (await tab.post(BOOK.replace("general", "student"), { ...FORM, ...team })).location,
+    `${booked}?again=1`,
+    "料金の種類",
+  );
+  assert.deepEqual(rows(app, "booking", "teamName", "showName"), [["みなとFC", 1]], "先の予約のまま");
+  // アプリで入れた予約に、ブラウザから「出す」と送ったら、表には出ないので、反映していないと知らせる
+  const NOON = at("/book", { start: "720", end: "780" });
+  const terms = termsOf((await tab.get(NOON)).text);
+  const inside = await book(tab, { ...team, terms }, NOON);
+  tab.headers.set("user-agent", SAFARI);
+  assert.equal((await tab.post(NOON, { ...FORM, ...team, terms })).location, `${inside}?again=1`);
 });
 
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {

@@ -16,8 +16,8 @@ export function readServer(value: string | undefined, isDev: boolean): string {
 }
 
 /**
- * User-Agent の最後に付ける名前。サーバーは、これで、アプリの中か（src/domain/ua.ts）と、どのタブか（src/features/login/routes.ts の
- * afterLogout）を見分ける。home は、そのタブのはじめの画面のパス
+ * User-Agent の最後に付ける名前。サーバーは、これで、アプリの中か（src/domain/ua.ts）と、どのタブか（src/http/in-app.ts の tabHome）を
+ * 見分ける。home は、そのタブのはじめの画面のパス
  */
 export const appName = (version: string | undefined, home: string) => `FutsalApp/${version} (${home})`;
 

@@ -36,7 +36,7 @@ import { assets } from "./http/assets.ts";
 import type { AppEnv, C, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
 import { CSP_BASE, PERMISSIONS_LOCATION, SECRET_URL_HEADERS, SECURITY_HEADERS } from "./http/headers.ts";
-import { inApp } from "./http/in-app.ts";
+import { inApp, topLink } from "./http/in-app.ts";
 import { layout } from "./http/render.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
@@ -152,7 +152,7 @@ const failure = (c: Pick<C, "env" | "req">, title: string, text: string, heading
     title,
     app: c.env.config.appName,
     frame: inApp(c) ? null : { menu: [] },
-    body: messageBody({ heading, text, href: "/", link: "トップへ" }),
+    body: messageBody({ heading, text, ...topLink(c) }),
   });
 
 app.notFound((c) => c.html(failure(c, "ページが見つかりません", "URLを確かめてください。"), 404));
