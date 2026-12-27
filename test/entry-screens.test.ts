@@ -22,7 +22,7 @@ import {
   stepTo,
   waitOf,
 } from "./entries.ts";
-import { addOther, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
+import { addOther, addTenant, pressLeave, rows, screen, sentBy, signIn, type Tab, TARO } from "./flows.ts";
 import { cells, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 import { at, book, facts, links, mainOf, termsOf, umi } from "./reserve.ts";
 import { forReview, REVIEW, REVIEW_ON, skipWaits, visitors, VISITORS } from "./review.ts";
@@ -598,7 +598,7 @@ test("これからの申し込みがある会員は、退会の画面でキャ�
   assert.deepEqual(leaving(page.text), [row]);
   assert.deepEqual(screen(page).actions, [`${LEAVE} すべて取り消して退会する`]);
   beforeBatch(app, 'DELETE FROM "user"', () => enter(tab, entryOf(other)));
-  assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, LEAVE);
+  assert.equal((await tab.post(LEAVE, sentBy(page.text))).location, LEAVE);
   assert.deepEqual(rows(app, "eventEntry", "status"), [["booked"], ["booked"]], "1 件も取り消さない");
   const again = await tab.get(LEAVE);
   assert.deepEqual(leaving(again.text), [
@@ -606,7 +606,7 @@ test("これからの申し込みがある会員は、退会の画面でキャ�
     row,
   ]);
   assert.match(plain(again.text), /キャンセル料の合計 2,250円/);
-  assert.equal((await tab.post(LEAVE, { terms: termsOf(again.text) })).location, "/login?done=deleted");
+  assert.equal((await tab.post(LEAVE, sentBy(again.text))).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "eventEntry", "status", "cancelFee"), [
     ["canceled", 1500],
     ["canceled", 750],
@@ -631,8 +631,7 @@ async function awaited(t: Parameters<typeof opened>[0]) {
     return opening.flatMap(({ to, subject, text }) => (/空きが出ました/.test(subject) ? [{ to, text }] : []));
   };
   const leave = async () => {
-    const { location } = await tab.post(LEAVE, { terms: termsOf((await tab.get(LEAVE)).text) });
-    assert.equal(location, "/login?done=deleted");
+    assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   };
   return { app, tab, id, told, leave };
 }

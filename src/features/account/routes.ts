@@ -16,28 +16,31 @@ import { clearCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { sentValues } from "../../http/forms.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
+import { isOtherMember, switchedNotice, switchedTo } from "../../http/opened-by.ts";
 import { cancelOf, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
-import { getSession, requireFresh } from "../../http/session.ts";
+import { requireFresh } from "../../http/session.ts";
 import { leaveBody } from "./views.ts";
 
 export const account = new Hono<AppEnv>();
 
 const LEAVE = "/account/delete";
+/** 画面を開いた会員と、ログイン中の会員が違ったときに、見せ直す画面（本人確認から戻る先の一覧は src/http/session.ts） */
+const SWITCHED = switchedTo(LEAVE);
 
 /** 退会する会員と、その予約を見分けるアドレス（確かめたものだけ） */
 const bookerOf = ({ user }: Session) => ({ userId: user.id, email: user.emailVerified ? user.email : null });
 
-/** 会員 member に、残っている予約と、いまのキャンセル料を見せる */
+/** 会員 member に、残っている予約と、いまのキャンセル料を見せる。notice は、押しても退会しなかった理由 */
 function leavePage(
   c: C,
   member: string,
   { canceling, using, total, terms }: ReturnType<typeof checkLeave<Own>>,
-  isChanged = false,
+  { notice = null, status = 200 }: { notice?: string | null; status?: 200 | 400 } = {},
 ) {
   const rowOf = (booking: Own) => ({ ...periodParts(booking), place: `${booking.facility}・${booking.what}` });
   const body = leaveBody({
-    notice: isChanged ? FEE_CHANGED : null,
+    notice,
     canceling: canceling.map(({ booking, charge }) => ({ ...rowOf(booking), charge: chargeText(charge) })),
     total: total ? yen(total) : null,
     using: using.map(rowOf),
@@ -46,17 +49,7 @@ function leavePage(
     auditDays: AUDIT_LOG_DAYS,
     action: LEAVE,
   });
-  return render(c, "退会する", body, { status: isChanged ? 400 : 200 });
-}
-
-/**
- * 退会を終えた会員が、もう一度押したものか（続けて 2 回押すと、要求が重なる）。先の退会で、ログインの記録が消えた後なら、退会の画面に
- * 入れておいた会員の番号（member）で見分ける
- */
-async function hasLeft(c: C) {
-  const s = await getSession(c);
-  const { member = "" } = await sentValues(c);
-  return c.var.store.ownBookings.hasLeft(s?.user.id ?? member);
+  return render(c, "退会する", body, { status });
 }
 
 /** 退会を終えた会員に、端末の Cookie を消して、退会したと案内する */
@@ -70,24 +63,30 @@ async function farewell(c: C) {
 }
 
 account.get(LEAVE, async (c) => {
-  const s = await requireFresh(c, LEAVE, "退会");
+  const notice = switchedNotice(c);
+  const s = await requireFresh(c, notice ? SWITCHED : LEAVE, "退会");
   if (s instanceof Response) return s;
   const now = new Date();
-  return leavePage(c, s.user.id, checkLeave(await c.var.store.ownBookings.upcoming(bookerOf(s), now), now));
+  const check = checkLeave(await c.var.store.ownBookings.upcoming(bookerOf(s), now), now);
+  return leavePage(c, s.user.id, check, { notice });
 });
 
 account.post(LEAVE, async (c) => {
+  // 残っていた画面から、後でログインした会員を消さない。ログイン中の会員には、送られた番号の会員が退会したかを知らせない
+  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  const { terms = "", member = "" } = await sentValues(c);
+  const { ownBookings, openedTurns } = c.var.store;
+  /** 退会を終えた会員が、もう一度押したものか（続けて 2 回押すと、要求が重なる）。先の退会で、ログインの記録が消えた後でも見分ける */
+  const hasLeft = () => ownBookings.hasLeft(member);
   const s = await requireFresh(c, LEAVE, "退会");
-  if (s instanceof Response) return (await hasLeft(c)) ? farewell(c) : s;
+  if (s instanceof Response) return (await hasLeft()) ? farewell(c) : s;
   const { config } = c.env;
   const { id, email, iconKey } = s.user;
   const now = new Date();
   const who = bookerOf(s);
-  const { ownBookings, openedTurns } = c.var.store;
-  const { terms = "" } = await sentValues(c);
   const bookings = await ownBookings.upcoming(who, now);
   const check = checkLeave(bookings, now, terms);
-  if (!check.ok) return (await hasLeft(c)) ? farewell(c) : leavePage(c, id, check, true);
+  if (!check.ok) return (await hasLeft()) ? farewell(c) : leavePage(c, id, check, { notice: FEE_CHANGED, status: 400 });
   const cancels = await Promise.all(
     check.canceling.map(async ({ booking, charge }) => ({
       booking,
@@ -98,7 +97,7 @@ account.post(LEAVE, async (c) => {
   await openedTurns.link(id, who.email);
   // 確かめた後に、予約が変わったか増えていたら、何もしていないので、いまの内容を見せる
   if (!(await ownBookings.leave(who, bookings, cancels, actorOf(c, "member", id), mail, now)))
-    return (await hasLeft(c)) ? farewell(c) : c.redirect(LEAVE);
+    return (await hasLeft()) ? farewell(c) : c.redirect(LEAVE);
   // 退会は済んだので、ここからの後片付けは、失敗しても止めない（消し損ねた画像は、src/infra/icons.ts の cleanupIcons が消す）
   c.var.sendQueuedMails();
   if (iconKey) await c.var.icons.remove(iconKey);

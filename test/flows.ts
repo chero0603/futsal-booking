@@ -86,6 +86,18 @@ export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
   return tab.post(`/login/email/verify${next}`, { otp: lastCode(app) });
 }
 
+/** 退会の画面（html）のフォームが、押したときに送る値（見せた内容と、開いた会員の番号） */
+export const sentBy = (html: string) =>
+  Object.fromEntries(
+    [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(([, name = "", value = ""]) => [
+      name,
+      value.replaceAll("&quot;", '"'),
+    ]),
+  );
+/** 退会の画面を開いて、見せた内容のまま、退会を押す */
+export const pressLeave = async (tab: Tab) =>
+  tab.post("/account/delete", sentBy((await tab.get("/account/delete")).text));
+
 /** 時計を T0 で止めて、アプリを動かす */
 export function startAt(t: TestContext, over?: Parameters<typeof startApp>[1]) {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });

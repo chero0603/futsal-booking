@@ -12,6 +12,7 @@ import {
   comeBack,
   lastCode,
   MINUTE,
+  pressLeave,
   rows,
   screen,
   signIn,
@@ -197,7 +198,7 @@ test("ログアウトすると、ログイン中に登録なしで確かめた�
 
 test("退会しても、ログイン中に登録なしで確かめた人の画面には戻らない（共用の端末）", async (t) => {
   const { tab, path } = await identifiedAgain(t);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.equal((await tab.get(path)).location, loginTo(path));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
 });

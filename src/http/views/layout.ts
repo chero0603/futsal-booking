@@ -68,6 +68,9 @@ ${body}
 export const alert = (text?: string | null, kind: "error" | "info" = "error") =>
   text ? html`<p class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : "";
 
+/** 画面を開いた会員の番号を、一緒に送る欄。フォームの中に置く（送った先で、src/http/opened-by.ts が確かめる） */
+export const openedBy = (member: string): Html => html`<input type="hidden" name="member" value="${member}">`;
+
 /** version は、押す人が見ていた版（ボタンの値として送り、変わっていないかを確かめる） */
 export const postButton = (action: string, label: string, cls = "btn", version?: string) => html`
 <form method="post" action="${action}">

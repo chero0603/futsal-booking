@@ -562,7 +562,7 @@ test("ログインの期限を延ばす要求で、ログインの状態が替�
     const { app, tab, old } = await start(s);
     // 退会できるのは、ログインから 10 分以内。延ばすのは 1 日後からなので、いまは重ならない。重なっても順番が守られるように、期限だけを戻す
     app.db.prepare('UPDATE "session" SET "expiresAt" = ?').run(at(58 * DAY));
-    assert.deepEqual(placed(await tab.post("/account/delete")), [old, ""]);
+    assert.deepEqual(placed(await tab.post("/account/delete", { member: "u1" })), [old, ""]);
     assert.deepEqual([tab.cookies.has(TOKEN), users(app)], [false, []]);
   });
   await t.test("本人確認", async (s) => {

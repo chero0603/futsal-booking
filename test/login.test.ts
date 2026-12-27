@@ -17,6 +17,7 @@ import {
   MINUTE,
   rows,
   screen,
+  sentBy,
   signedIn,
   signIn,
   signInWith,
@@ -26,7 +27,6 @@ import {
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { addCourts } from "./ledger.ts";
-import { termsOf } from "./reserve.ts";
 import { forReview, REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
 
 const BAD_EMAIL = "メールアドレスは、taro@example.com のような形で入力してください。";
@@ -516,7 +516,7 @@ test("審査用のログイン: 予約を残して退会した後も、同じア
   await bookingStore(app.bindings.DB).add("t1", booking({ startAt, endAt, customer }), log(), noMail);
   const { text } = await tab.get("/account/delete");
   assert.match(text, /うみ・Aコート/);
-  assert.equal((await tab.post("/account/delete", { terms: termsOf(text) })).location, "/login?done=deleted");
+  assert.equal((await tab.post("/account/delete", sentBy(text))).location, "/login?done=deleted");
   assert.deepEqual([rows(app, "user", "id"), rows(app, "booking", "status")], [[], [["canceled"]]]);
   t.mock.timers.setTime(now + MINUTE);
   assert.equal((await signInAsReviewer(tab)).location, "/signup");
@@ -536,7 +536,7 @@ test("審査用のログイン: ログイン、10 分を過ぎてからの本人
   assert.equal((await tab.post("/reauth/email/verify", { otp: REVIEW.code })).location, "/reauth/done");
   assert.equal((await tab.get("/reauth/done")).location, "/account/delete");
   const { text } = await tab.get("/account/delete");
-  assert.equal((await tab.post("/account/delete", { terms: termsOf(text) })).location, "/login?done=deleted");
+  assert.equal((await tab.post("/account/delete", sentBy(text))).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.equal((await signInAsReviewer(tab)).location, "/signup");
   assert.equal((await tab.post("/signup", { username: "審査 2" })).location, REGISTERED);

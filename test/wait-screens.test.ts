@@ -33,6 +33,7 @@ import {
   lastCode,
   MINUTE,
   press,
+  pressLeave,
   rows,
   screen,
   signIn,
@@ -105,8 +106,7 @@ async function cancelOwn(tab: Tab, entered: string) {
 }
 /** 残っている予約を、まとめて取り消して退会する */
 async function leave(tab: Tab) {
-  const terms = termsOf((await tab.get("/account/delete")).text);
-  assert.equal((await tab.post("/account/delete", { terms })).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
 }
 /** スタッフがイベントを直す。over のほかは、はじめの内容のまま */
 async function edit(app: App, staff: Tab, id: string, over: Record<string, string>) {
@@ -397,7 +397,7 @@ const TURNS = {
   },
   アドレスを変える: (app: App, tab: Tab) => changeEmail(app, tab, "new@example.jp"),
   退会する: async (app: App, tab: Tab) => {
-    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
     return identify(app, ADA.email);
   },
   "ほかの会員が、このアドレスに変える": (app: App, _tab: Tab, taro: Tab) => changeEmail(app, taro, ADA.email),
@@ -437,7 +437,7 @@ for (const [before, after, back] of [
     t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
     await changeEmail(app, tab, "new@example.jp");
     for (let n = 0; n < after; n++) told.push(await again(tab));
-    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+    assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
     t.mock.timers.tick(2 * MINUTE);
     const guest = await identify(app, back);
     told.push(await again(guest), await again(guest));
@@ -483,11 +483,11 @@ for (const [who, change] of Object.entries(MEANWHILE))
       await app.settle();
       app.hook.before = () => {};
     });
-    assert.equal((await tab.post("/account/delete")).location, "/account/delete");
+    assert.equal((await pressLeave(tab)).location, "/account/delete");
     assert.deepEqual(rows(app, "user", "email"), [["new@example.jp"]]);
     t.mock.timers.tick(2 * MINUTE);
     const member = await identify(app, "new@example.jp");
-    assert.equal((await member.post("/account/delete")).location, "/login?done=deleted");
+    assert.equal((await pressLeave(member)).location, "/login?done=deleted");
     t.mock.timers.tick(2 * MINUTE);
     assert.equal(await again(await identify(app, "new@example.jp")), 0);
   });
@@ -606,7 +606,7 @@ test("アドレスを確かめていない会員が、空きを知らせてか�
   t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
   const member = await identify(app, TARO);
   assert.deepEqual(rows(app, "user", "emailVerified"), [[1]]);
-  assert.equal((await member.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(member)).location, "/login?done=deleted");
   t.mock.timers.tick(2 * MINUTE);
   const guest = await identify(app, TARO);
   assert.deepEqual([await again(guest), await again(guest)], [1, 0]);
