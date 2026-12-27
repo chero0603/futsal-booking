@@ -23,7 +23,7 @@
     },
     "app": {
       "entry": ["test/**/*.test.ts"],
-      "project": ["src/**/*.{ts,tsx}", "test/**/*.ts"]
+      "project": ["*.ts", "src/**/*.{ts,tsx}", "test/**/*.ts"]
     }
   }
 }
