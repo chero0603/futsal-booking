@@ -121,7 +121,7 @@ test("休業の表を取り込むと、時刻の無い行は 1 日の休業に�
   assert.deepEqual(matched, { skip: "1", date: "0", start: "1", end: "2", court: "3", note: "4" });
   const page = await sendClosures(tab, columns, "names");
   assert.equal(screen(page).heading, "コートを合わせてください");
-  const options = ["選ばない（この名前の行は入りません）", "Aコート", "Bコート", "A＋B", "すべてのコート"];
+  const options = ["選ばない（入りません）", "Aコート", "Bコート", "A＋B", "すべてのコート"];
   const fields = Object.entries(asked(page.text)).map(([label, v]) => [label, v.count, v.value, v.options]);
   assert.deepEqual(fields, [
     ["表の「Aコート」", "1", "A", options],
@@ -277,7 +277,7 @@ test("予約の表を貼り付けると、表にあるコートの名前ごと�
   ]);
   const page = await keeps(app, () => sendBookings(tab, columns, "names"));
   assert.deepEqual([page.status, screen(page).heading], [200, "コートと料金の種類を合わせてください"]);
-  const none = "選ばない（この名前の行は入りません）";
+  const none = "選ばない（入りません）";
   const fields = Object.entries(asked(page.text)).map(([label, v]) => [label, v.count, v.value, v.options]);
   assert.deepEqual(fields, [
     ["表の「Aコート」", "2", "A", [none, "Aコート", "Bコート", "A＋B"]],

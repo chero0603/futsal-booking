@@ -34,7 +34,7 @@ export function nameFields(
       label: name ? `表の「${name}」` : `${label}が書いていない行`,
       count: names && same.length,
       value: sent[key] ?? (name ? matchName(name, choices) : only),
-      none: `選ばない（${name ? "この名前の" : "この"}行は入りません）`,
+      none: "選ばない（入りません）",
     };
   });
 }

@@ -86,7 +86,7 @@ await step(
         return [label.textContent, hint.textContent, select.selectedOptions[0].textContent];
       }),
     );
-    const none = "選ばない（この名前の行は入りません）";
+    const none = "選ばない（入りません）";
     assert.deepEqual(fields, [
       ["表の「第1」", "269 行", none],
       ["表の「Bコート」", "269 行", "Bコート"],
