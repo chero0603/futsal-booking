@@ -541,6 +541,9 @@ test("取り込むときに、お知らせを送らないと決めた予約に�
       price: 0,
       teamName: "",
       memo: "",
+      // 2 回目は、1 回目に足した人の予約にする
+      customerId: run === "r1" ? null : "r1-2",
+      who: "2",
     };
     const options = { fees: [], showTeam: true, noReminder };
     return o.importUses.addBookings("t1", run, [{ ...row, ...TARO }], options, STAFF);

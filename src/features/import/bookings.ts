@@ -1,11 +1,14 @@
 // 先の予約の取り込み（docs/booking-staff.md「取り込み」）。休業と同じところは uses.ts、お客さんの読み方は people.ts
 import { html } from "hono/html";
+import { customerText } from "../../domain/booking.ts";
 import { MAX_TOTAL, quote, yen } from "../../domain/court-rate.ts";
 import {
   BOOKING_COLUMNS,
   bookingRefusal,
   guessBookingColumns,
+  guestLinker,
   hasUseHeadings,
+  isSameGuest,
   readAmount,
   toCsv,
 } from "../../domain/import.ts";
@@ -59,7 +62,10 @@ type Store = C["var"]["store"]["importUses"];
 type Look = Awaited<ReturnType<Store["lookBookings"]>>;
 type Own = Look["own"][number];
 type Booking = Parameters<Store["addBookings"]>[2][number];
-/** amount は、表に書いてあった金額。無ければ null で、いまの料金表の金額にする（withPrices） */
+/**
+ * amount は、表に書いてあった金額。無ければ null で、いまの料金表の金額にする。それと、結ぶお客さん（customerId と who）は、入れられる行が
+ * 決まってから入れる（linked）
+ */
 type Entry = Booking & { amount: number | null };
 
 const WORDS: Words = {
@@ -131,19 +137,25 @@ const checker =
     // 料金の無い時間なら、料金の種類が違うのかもしれない
     const shows = refusal?.field === "start" ? [...time.shows, "kindId"] : time.shows;
     if (!span || !court || !kind || errors.length) return { row, span, isOver, errors, shows, use: null };
-    const entry = { ...content, courtId: court.id, kind: kind.id, ...periodOf(span) };
+    const entry = { ...content, courtId: court.id, kind: kind.id, ...periodOf(span), customerId: null, who: n };
     return { row, span, isOver, errors, shows, use: { entry, on: court.parts ?? [court.id], where: court.name } };
   };
-/** 金額の書いていない行を、いまの料金表の金額にする。引き当てたお客さん（customers）のメンバーの期限も見る */
-function withPrices(checked: Checked<Row, Entry>[], customers: Look["customers"], { courts }: Place) {
-  const until = new Map(customers.map(({ n, memberUntil }) => [n, memberUntil]));
+/**
+ * これから入れる行（fresh）を、お客さんと結ぶ。customers は、もう登録されている、同じ人。金額の書いていない行は、いまの料金表の、その人の
+ * 金額にする。入れない行の人は足さないので、入れる行だけを渡す
+ */
+function linked(fresh: Checked<Row, Entry>[], customers: Look["customers"], { courts }: Place) {
   const rates = new Map(courts.map((court) => [court.id, court.rates]));
-  return checked.map((v) => {
-    const { span, use } = v;
-    if (!span || !use || use.entry.amount !== null) return v;
-    const { n, courtId, kind } = use.entry;
-    const price = quote(rates.get(courtId) ?? [], { ...span, kind, memberUntil: until.get(n) ?? null }) ?? 0;
-    return { ...v, use: { ...use, entry: { ...use.entry, price } } };
+  const link = guestLinker(new Map(customers.map((one) => [one.n, one])));
+  const uses = fresh.flatMap(({ span, use, ...v }) =>
+    span && use ? [{ ...v, span, use, person: link(use.entry) }] : [],
+  );
+  // 足す人のアドレスは、後の行で決まることがあるので、すべての行を結んでから読む
+  return uses.map(({ person: { customerId, who, email, memberUntil }, ...v }) => {
+    const { courtId, kind, amount } = v.use.entry;
+    const price = amount ?? quote(rates.get(courtId) ?? [], { ...v.span, kind, memberUntil }) ?? 0;
+    const entry = { ...v.use.entry, price, customerId, who, email: email ?? v.use.entry.email };
+    return { ...v, use: { ...v.use, entry } };
   });
 }
 
@@ -154,6 +166,7 @@ const isSame = ({ entry }: Use<Entry>, [own]: Own[]) =>
   +own.startAt === +entry.startAt &&
   +own.endAt === +entry.endAt &&
   own.price === (entry.amount ?? own.price) &&
+  isSameGuest(entry, own) &&
   (["courtId", "kind", "teamName", "memo"] as const).every((id) => own[id] === entry[id]);
 
 /** 入る（入った）予約の、一覧の文 */
@@ -232,7 +245,8 @@ export const bookings: SheetOf<Row> = {
     const found = await look(checked);
     const places = new Map(place.courts.map(({ id, parts, name }) => [id, { on: parts ?? [id], where: name }]));
     const rules = { o, words: WORDS, runs, isSame, clash: tableClash<Entry>(sent["seen"] ?? "", places, WORDS) };
-    const first = sortUses(withPrices(checked, found.customers, place), found, rules);
+    const read = sortUses(checked, found, rules);
+    const first = { ...read, fresh: linked(read.fresh, found.customers, place) };
     const [run = ""] = runs;
     const remind = sent["remind"] === "1";
     const options = { fees, showTeam, noReminder: !remind };
@@ -252,7 +266,7 @@ export const bookings: SheetOf<Row> = {
       nameOf: ({ name }) => name,
       lineOf: ({ row, use, own }) => {
         const v = own ?? use?.entry;
-        return v ? lineOf(o, use?.entry.name ?? row.name, v) : "";
+        return v ? lineOf(o, own ? customerText(own.name) : (use?.entry.name ?? row.name), v) : "";
       },
       more: (list) => [
         {
