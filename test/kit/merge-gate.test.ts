@@ -1,6 +1,7 @@
 // マージの関門（kit/merge.mjs）が、CI の結果と、PR に今の main が入っているかと、エージェントレビュー（agent-review）の記録と、
 // gh api のコマンドを見て止めるかの判定（kit/gate.ts）
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { decision as test } from "../decision.ts";
 import {
   agentReviewBlocker,
@@ -267,58 +268,103 @@ test("PR でも main でも、必須のジョブと工程がすべて完了・�
   }
 });
 
-/** 同じコミットの CI の run の、最後の回の結果。1 回目と、やり直した 2 回目 */
-const RESULTS = [
-  ["completed", "success"],
-  ["completed", "cancelled"],
-  ["completed", "failure"],
-  ["completed", "timed_out"],
-  ["completed", "action_required"],
-  ["completed", null],
-  ["in_progress", null],
-  ["queued", null],
-  // 終わっていないのに結果があるもの（分からないものとして扱う）
-  ["in_progress", "cancelled"],
-].flatMap(([status, conclusion]) =>
-  [1, 2].map((run_attempt) => ({ status: status ?? "", conclusion: conclusion ?? null, run_attempt })),
-);
-/** run が始まった順の番号の、一覧での並び（3 つまで） */
-const ORDERS = [[], [1], [2, 1], [1, 2], [3, 2, 1], [3, 1, 2], [2, 3, 1], [2, 1, 3], [1, 3, 2], [1, 2, 3]];
-type Run = (typeof RESULTS)[number] & { run_number: number };
-const isSuccess = (run: Run | undefined) => run?.status === "completed" && run.conclusion === "success";
+type Outcome = { status: string; conclusion: string | null };
+type Run = Outcome & { run_attempt: number };
+const isSuccess = (run: Outcome | undefined) => run?.status === "completed" && run.conclusion === "success";
 const isCancelled = (run: Run) => run.status === "completed" && run.conclusion === "cancelled" && run.run_attempt === 1;
-/** 番号の並びに、すべての結果を当てたもの */
-const withResults = (numbers: number[]): Run[][] =>
-  numbers.reduce<Run[][]>(
-    (lists, run_number) => lists.flatMap((runs) => RESULTS.map((result) => [...runs, { ...result, run_number }])),
-    [[]],
-  );
+const ended = (conclusion: string) => ({ status: "completed", conclusion });
+/** seconds 秒動いて終わったジョブ */
+const job = (name: string, conclusion: string, seconds = 20) => ({
+  ...ended(conclusion),
+  name,
+  started_at: "2026-12-27T01:50:50Z",
+  completed_at: new Date(Date.parse("2026-12-27T01:50:50Z") + seconds * 1000).toISOString(),
+});
+type Jobs = (Omit<ReturnType<typeof job>, "conclusion"> & Outcome)[];
+const listed = (jobs: Jobs) => ({ total_count: jobs.length, jobs });
+/** 取り消した run の、実際のジョブの形。まとめのジョブ（ci・e2e）は、取り消しても動いて失敗になる */
+const CANCELLED_JOBS: Jobs = [
+  job("check", "cancelled"),
+  job("app-test", "cancelled", 194),
+  job("decisions", "success"),
+  job("e2e-shard (1/4)", "cancelled", 300),
+  job("audit", "skipped", 0),
+  job("ci", "failure"),
+  job("e2e", "failure"),
+];
 
-test("同じコミットの CI の run が 3 つまでのすべての組と並びで、先頭だけを見るときと変わるのは、取り消しと成功だけの組で、最も新しい run が成功しているのに、取り消しが先頭のものだけ", () => {
+test("同じコミットの CI の run が 3 つまでのすべての組と並びで、先頭だけを見るときと変わるのは、取り消しと成功だけの組で、取り消しが先頭のものだけ", () => {
+  // 1 回目と、やり直した 2 回目
+  const results = [
+    ended("success"),
+    ended("cancelled"),
+    ended("failure"),
+    ended("timed_out"),
+    ended("action_required"),
+    { status: "completed", conclusion: null },
+    { status: "in_progress", conclusion: null },
+    { status: "queued", conclusion: null },
+    // 終わっていないのに結果があるもの（分からないものとして扱う）
+    { status: "in_progress", conclusion: "cancelled" },
+  ].flatMap((result) => [1, 2].map((run_attempt) => ({ ...result, run_attempt })));
+  const longer = (lists: Run[][]) => lists.flatMap((runs) => results.map((run) => [...runs, { ...run }]));
+  const [one, two, three] = [longer([[]]), longer(longer([[]])), longer(longer(longer([[]])))];
   let changed = 0;
-  const all = ORDERS.flatMap(withResults);
-  for (const runs of all) {
-    const name = () => runs.map((r) => `${r.run_number}: ${r.status}/${r.conclusion}/${r.run_attempt} 回目`).join("、");
-    const newest = runs.find((run) => run.run_number === runs.length);
-    const isMisordered = runs.every((r) => isSuccess(r) || isCancelled(r)) && isSuccess(newest) && !isSuccess(runs[0]);
-    const judged = runToJudge({ total_count: runs.length, workflow_runs: runs });
-    if (judged !== (isMisordered ? newest : runs[0])) assert.fail(name());
+  for (const runs of [[], ...one, ...two, ...three]) {
+    const isMixed = runs.some(isSuccess) && runs.every((r) => isSuccess(r) || isCancelled(r));
+    const jobsOf = (run: Run) => {
+      // 先頭が成功していれば、ほかの run のジョブを読まない（読めないだけで、いままで進めたものが止まらないように）
+      assert.ok(!isSuccess(runs[0]) && isCancelled(run));
+      return listed(CANCELLED_JOBS);
+    };
+    const judged = runToJudge({ total_count: runs.length, workflow_runs: runs }, jobsOf);
+    if (judged !== (isMixed ? runs.find(isSuccess) : runs[0]))
+      assert.fail(runs.map((r) => `${r.status}/${r.conclusion}/${r.run_attempt} 回目`).join("、"));
     if (isSuccess(judged) !== isSuccess(runs[0])) changed++;
   }
-  assert.equal(all.length, 1 + 18 + 2 * 18 ** 2 + 6 * 18 ** 3);
-  // 成功は 1 回目とやり直しの 2 通り。2 つの組は「取り消し、成功（新しい）」の 2。3 つの組は、取り消し・成功・成功が、並び 4 通り × 4、
-  // 取り消し・取り消し・成功（新しい）が、成功の場所 2 × ほかの番号の並び 2 × 2
-  assert.equal(changed, 2 + 16 + 8);
+  assert.deepEqual(
+    [one, two, three].map((lists) => lists.length),
+    [18, 18 ** 2, 18 ** 3],
+  );
+  // 先頭が取り消しで、残りに成功（1 回目かやり直し）があるもの: 2 つなら 2、3 つなら 3 × 3 から、取り消しだけの 1 を除いた 8
+  assert.equal(changed, 2 + 8);
 });
 
-test("取り消された run が先頭に並んでいても、一覧が全部そろっていなければ、先頭のまま止める", () => {
-  const [cancelled, success] = ["cancelled", "success"].map((conclusion, i) => ({
-    status: "completed",
-    conclusion,
-    run_attempt: 1,
-    run_number: i + 1,
-  }));
-  assert.ok(cancelled && success);
-  assert.equal(runToJudge({ total_count: 2, workflow_runs: [cancelled, success] }), success);
-  assert.equal(runToJudge({ total_count: 3, workflow_runs: [cancelled, success] }), cancelled);
+test("取り消された CI の中に、失敗・時間切れ・分からないジョブがあれば、同じコミットのほかの CI が成功していても止める", () => {
+  const [cancelled, success] = [
+    { ...ended("cancelled"), run_attempt: 1 },
+    { ...ended("success"), run_attempt: 1 },
+  ];
+  const judge = (jobs: Jobs, total = jobs.length) =>
+    runToJudge({ total_count: 2, workflow_runs: [cancelled, success] }, () => ({ total_count: total, jobs }));
+  assert.equal(judge(CANCELLED_JOBS), success);
+  assert.equal(judge([]), success, "ジョブが始まる前に取り消された");
+  const hidden: Record<string, Jobs[number]> = {
+    失敗: job("check", "failure"),
+    時間切れ: job("check", "timed_out"),
+    "時間切れ（GitHub は取り消しとして記録する）": job("decisions", "cancelled", 7 * 60),
+    取り消しか時間切れか分からない長さ: job("decisions", "cancelled", 6 * 60),
+    動いた時間が分からない: { ...job("check", "cancelled"), completed_at: "" },
+    終わっていない: { ...job("check", "cancelled"), status: "in_progress", conclusion: null },
+  };
+  for (const [name, last] of Object.entries(hidden)) assert.equal(judge([...CANCELLED_JOBS, last]), cancelled, name);
+  assert.equal(judge(CANCELLED_JOBS, CANCELLED_JOBS.length + 1), cancelled, "ジョブの一覧が全部そろっていない");
+});
+
+test("取り消された CI が先頭でも、run の一覧が全部そろっていなければ、先頭のまま止める", () => {
+  const runs = [ended("cancelled"), ended("success")].map((run) => ({ ...run, run_attempt: 1 }));
+  assert.equal(
+    runToJudge({ total_count: 3, workflow_runs: runs }, () => listed(CANCELLED_JOBS)),
+    runs[0],
+  );
+});
+
+test("ci.yml のジョブの時間切れは、まとめのジョブのほかは、取り消しとの見分けに使う 6 分より長い", () => {
+  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const jobs = [...ci.slice(ci.indexOf("\njobs:")).matchAll(/^ {2}([\w-]+):\n([^]*?)(?=^ {2}\S|(?![^]))/gm)];
+  const minutes = jobs.map(([, name, body]) => [name, Number(/^ {4}timeout-minutes: (\d+)$/m.exec(body ?? "")?.[1])]);
+  assert.ok(minutes.length >= 7, JSON.stringify(minutes));
+  // audit は main への push でだけ動き、PR の CI では飛ばされる
+  for (const [name, limit] of minutes)
+    if (!["ci", "e2e", "audit"].includes(String(name))) assert.ok(Number(limit) > 6, `${name}: ${limit}`);
 });

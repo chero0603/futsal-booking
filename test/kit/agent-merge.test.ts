@@ -322,14 +322,14 @@ cp.execFileSync=(cmd,args)=>{
       if(url.includes("/workflows/ci.yml/runs?")){
         if(mode==="offline") throw Error("offline");
         if(!url.includes("branch=chore%2F1-task&")) throw Error("PR のブランチで絞っていない: "+url);
-        // runs: は、同じコミットの CI の run（始まった順の番号と結果）を、一覧の順に並べたもの。per_page の分だけ返す。#2 はやり直した回、
-        // @master は対象ブランチが master のときの run。成功したものだけ id 42（ジョブがある）
+        // runs: は、同じコミットの CI の run の結果を、一覧の順に並べたもの。per_page の分だけ返す。#2 はやり直した回、@master は対象ブランチが
+        // master のときの run。成功したものは id 42。failed・expired は、ジョブの失敗・時間切れの後に取り消された run（id は 101・102）
         if(mode.startsWith("runs:")){
           const all=mode.slice(5).split(",").map((run)=>{
-            const [,number,name,attempt,base]=/^(\\d+)([a-z_]+)(?:#(\\d))?(?:@(\\w+))?$/.exec(run);
+            const [,name,attempt,base]=/^(\\w+)(?:#(\\d))?(?:@(\\w+))?$/.exec(run);
             const running=name==="in_progress"||name==="queued";
-            return {id:name==="success"?42:100+Number(number),run_number:Number(number),run_attempt:Number(attempt??1),
-              status:running?name:"completed",conclusion:running?null:name,
+            return {id:{success:42,failed:101,expired:102}[name]??100,run_attempt:Number(attempt??1),status:running?name:"completed",
+              conclusion:running?null:name==="failed"||name==="expired"?"cancelled":name,
               display_title:"ci pull_request 9 "+(base??"main"),head_branch:"chore/1-task",event:"pull_request",head_sha:head};
           });
           return encode({total_count:all.length,workflow_runs:all.slice(0,Number(/[?&]per_page=(\\d+)/.exec(url)?.[1]??30))});
@@ -339,6 +339,14 @@ cp.execFileSync=(cmd,args)=>{
           head_branch:mode==="other"?"chore/2-copy":"chore/1-task",
           event:mode==="dispatch"?"workflow_dispatch":"pull_request",
           conclusion:mode==="red"?"failure":"success",head_sha:mode==="old"?base:head,pull_requests:mode==="merged"?[]:[pr]}]});
+      }
+      // 取り消された run のジョブ。まとめのジョブ（ci・e2e）は、取り消しても動いて失敗になる
+      const cancelled=/\\/(10[012])\\/attempts\\/1\\/jobs\\?per_page=100$/.exec(url)?.[1];
+      if(cancelled){
+        const job=(name,conclusion,minutes)=>({name,status:"completed",conclusion,started_at:"2026-12-27T01:50:00Z",completed_at:"2026-12-27T01:"+(50+minutes)+":00Z"});
+        const jobs=[job("check",cancelled==="101"?"failure":"cancelled",1),job("decisions","cancelled",cancelled==="102"?7:1),
+          job("ci","failure",0),job("e2e","failure",0)];
+        return encode({total_count:jobs.length,jobs});
       }
       if(url.endsWith("/42/attempts/2/jobs") || url.endsWith("/42/attempts/1/jobs")){
         const old=url.endsWith("/1/jobs");
@@ -376,37 +384,37 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "retry-ci",
     "retry-decisions",
     "retry-e2e",
-    // 同じコミットの CI が 2 つ始まり、古い方が取り消された。同じ秒に始まると、取り消された方が先頭に並ぶことがある
-    "runs:2success,1cancelled",
-    "runs:1cancelled,2success",
-    "runs:1cancelled,2cancelled,3success",
+    // 同じコミットの CI が 2 つ始まり、片方が取り消された。同じ秒に始まると、どちらが先頭に並ぶかは決まっていない
+    "runs:success,cancelled",
+    "runs:cancelled,success",
+    "runs:cancelled,cancelled,success",
     // どちらかをやり直した
-    "runs:1success#2,2success",
-    "runs:1success#2,2cancelled",
-    "runs:1cancelled,2success#2",
+    "runs:success#2,success",
+    "runs:success#2,cancelled",
+    "runs:cancelled,success#2",
   ];
   const unsettled = [
-    "runs:1cancelled",
-    "runs:2cancelled,1cancelled",
-    // 新しい方が取り消された。時間切れと、ジョブが失敗した後の取り消しも、cancelled になる
-    "runs:2cancelled,1success",
-    "runs:3cancelled,2success,1cancelled",
+    "runs:cancelled",
+    "runs:cancelled,cancelled",
     // 失敗・時間切れ・まだ終わっていないもの
-    "runs:2failure,1success",
-    "runs:2timed_out,1success",
-    "runs:2in_progress,1success",
-    "runs:2queued,1success",
-    "runs:1cancelled,2failure",
-    "runs:1cancelled,2in_progress",
-    "runs:2cancelled,3success,1failure",
-    "runs:1cancelled,3in_progress,2success",
-    "runs:1cancelled,3success,2in_progress",
+    "runs:failure,success",
+    "runs:timed_out,success",
+    "runs:in_progress,success",
+    "runs:queued,success",
+    "runs:cancelled,failure",
+    "runs:cancelled,in_progress",
+    "runs:cancelled,success,failure",
+    "runs:cancelled,success,in_progress",
+    // ジョブの失敗か時間切れの後に取り消された
+    "runs:failed,success",
+    "runs:expired,success",
+    "runs:cancelled,failed,success",
     // やり直した回が取り消された（前の回が失敗だったかは、一覧からは分からない）
-    "runs:1cancelled#2,2success",
+    "runs:cancelled#2,success",
     // 対象ブランチを変える前の成功
-    "runs:1cancelled,2success@master",
+    "runs:cancelled,success@master",
     // 一度に読める 100 件に入りきらない
-    `runs:1cancelled,${Array.from({ length: 100 }, (_, i) => `${i + 2}success`).join()}`,
+    `runs:${["cancelled", ...Array.from({ length: 100 }, () => "success")].join()}`,
   ];
   for (const mode of passing)
     t.test(`マージする: ${mode}`, async () => {
