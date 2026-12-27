@@ -51,6 +51,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [`${TOP}/schedule`]: 8,
         [picking]: 9,
         [`${TOP}/customers`]: 6,
+        [`${TOP}/customers?lapsed=1`]: 6,
         [customer]: 8,
         [`${customer}/edit`]: 6,
         [`${customer}/note`]: 6,

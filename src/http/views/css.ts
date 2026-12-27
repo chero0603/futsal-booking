@@ -69,8 +69,8 @@ body:has(.menu){padding-bottom:var(--bar)}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--tap);padding:var(--s2) var(--s4);border:2px solid var(--ink);border-radius:var(--round);font-family:inherit;font-size:var(--t3);font-weight:700;text-align:center;text-decoration:none;cursor:pointer;background:var(--ink);color:var(--paper)}
 .btn-line,.btn-google,.btn-plain,.btn-small,.btn-danger{background:var(--paper);color:var(--ink)}
 .btn-danger,.btn-danger-outline{border-width:4px}
-.btn-small{width:auto;font-size:var(--t2);flex:none}
-.btn[data-app]{text-wrap:balance;word-break:auto-phrase}
+.btn-small{width:auto;max-width:100%;font-size:var(--t2);flex:none}
+.btn-small,.btn[data-app]{text-wrap:balance;word-break:auto-phrase}
 .btn[name=fee]{word-break:keep-all;overflow-wrap:anywhere}
 .btn-main{background:var(--ink);color:var(--paper)}
 .btn:disabled{background:var(--fill);color:var(--sub);border-color:var(--line);cursor:default}

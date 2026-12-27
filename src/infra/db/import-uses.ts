@@ -16,10 +16,21 @@ import { date, flag, json } from "./rows.ts";
 /** 表の n 行目の、コートと時間 */
 type Placed = Period & { n: string; courtIds: string[] };
 type Person = { name: string; phone: string; email: string | null };
-/** 確かめ終わった、表の n 行目の予約と、結ぶお客さん（domain/import.ts の guestLinker）。電話番号が無ければ空 */
+/**
+ * 確かめ終わった、表の n 行目の予約と、結ぶお客さん（domain/import.ts の guestLinker）。電話番号が無ければ空。tie は、結ぶお客さんが互いに
+ * 関わる行の束（同じファイルの tieFinder）
+ */
 export type ImportedBooking = Omit<Placed, "courtIds"> &
   Person &
-  Pick<Linked, "customerId" | "who"> & { courtId: string; kind: string; price: number; teamName: string; memo: string };
+  Pick<Linked, "customerId" | "who" | "known"> & {
+    courtId: string;
+    kind: string;
+    price: number;
+    teamName: string;
+    memo: string;
+    guestMark: number;
+    tie: string;
+  };
 /** 確かめ終わった、表の n 行目の休業。courtIds は、つなげて貸すコートでもよい */
 export type ImportedClosure = Placed & { note: string };
 
@@ -89,7 +100,7 @@ export const takenBy = (db: D1Database, tenantId: string, rows: Placed[]) =>
     ),
   );
 
-/** もう入っている、n 行目の予約の、いまの中身と、お客さん。isFirst は、その行で足した人か、isAdded は、その回で足した人か */
+/** もう入っている、n 行目の予約の、いまの中身と、お客さんの名前。guestMark は、そのときに送られた、お客さんの要約 */
 const ownBooking = z.object({
   n: z.string(),
   id: z.string(),
@@ -102,10 +113,7 @@ const ownBooking = z.object({
   memo: z.string(),
   status: z.enum(BOOKING_STATUSES),
   name: z.string(),
-  phone: z.string(),
-  email: z.string().nullable(),
-  isFirst: flag,
-  isAdded: flag,
+  guestMark: z.number().nullable(),
 });
 /** もう入っている、n 行目の休業の、いまの中身。面を別々に直してあれば、中身ごとに 1 行 */
 const ownClosure = z.object({
@@ -121,8 +129,7 @@ const RUNS = `json_each(?2) r CROSS JOIN json_each(?3) run
   JOIN "importRun" i ON i."id" = run."value" AND i."tenantId" = ?1`;
 /** 取り消した回の予約は、行が残っていても、入っていないとする（取り消した後に、同じ表を取り込み直せるように） */
 const OWN_BOOKINGS = `SELECT r."value" AS "n", b."id", b."courtId", b."startAt", b."endAt", b."kind", b."price",
-    b."teamName", b."memo", b."status", p."name", p."phone", p."email", p."id" = b."id" AS "isFirst",
-    p."importId" IS i."id" AS "isAdded"
+    b."teamName", b."memo", b."status", b."guestMark", p."name"
   FROM ${RUNS} JOIN "booking" b ON +b."tenantId" = ?1 AND b."id" = i."id" || '-' || r."value"
   JOIN "customer" p ON p."id" = b."customerId"
   WHERE i."canceledAt" IS NULL OR b."status" <> 'canceled'`;
@@ -135,6 +142,8 @@ const OWN_CLOSURES = `SELECT r."value" AS "n", min(u."id") AS "id", json_group_a
 const matchedRow = z.object({
   n: z.string(),
   id: z.string(),
+  name: z.string(),
+  phone: z.string(),
   email: z.string().nullable(),
   memberUntil: z.string().nullable(),
   isNew: flag,
@@ -144,12 +153,28 @@ const matchedRow = z.object({
 
 /** 予約の行に入れるもの。fees は、いまの施設のキャンセル料、showTeam は、チーム名を表に出す施設か、noReminder は、前の日のお知らせを送らないか */
 type Options = { fees: CancelFee[]; showTeam: boolean; noReminder: boolean };
-/** 回（?3）に入れられて、まだ入っていない、空いている行か */
-const CAN_BOOK = `${isOpen("bookings", "?3")}
-  AND NOT EXISTS (SELECT 1 FROM "booking" WHERE "id" = ?3 || '-' || ${of("n")}) AND ${isFree(`= ${of("courtId")}`)}`;
-/** 入れられる行（r）。first は、同じ人（who）の行のうち、いちばん上の行目 */
+/** 結ぶお客さんの、確かめたときの中身を引く式 */
+const known = (name: keyof NonNullable<Linked["known"]>) => `(r."value" ->> '$.known.${name}')`;
+/**
+ * 結ぶお客さんが、確かめたときのままか（これから足す人なら、真）。名前・連絡先・期限が変わっていれば、別の人になったか、料金が違うかも
+ * しれない。別の人のアドレスになっていると、予約がその人に見えてしまう。アドレスだけは、この回で入れたか、行と同じものになっていてもよい
+ */
+const IS_KNOWN = `(${of("customerId")} IS NULL OR EXISTS (SELECT 1 FROM "customer" p
+  WHERE p."id" = ${of("customerId")} AND +p."tenantId" = ?1 AND p."name" = ${known("name")} AND p."phone" = ${known("phone")}
+    AND p."memberUntil" IS ${known("memberUntil")} AND (p."email" IS ${known("email")} OR p."email" = ${of("email")})))`;
+/** その回（?3）に、もう入っている行か */
+const IS_BOOKED = `EXISTS (SELECT 1 FROM "booking" WHERE "id" = ?3 || '-' || ${of("n")})`;
+/** その回に、もう入っているか、いま入れられる（空いている）行か */
+const CAN_BOOK = `${isOpen("bookings", "?3")} AND (${IS_BOOKED} OR ${isFree(`= ${of("courtId")}`)})`;
+/**
+ * 入れられる行（r）。first は、同じ人（who）の行のうち、いちばん上の行目。同じ束（tie）に、ふさがっている行があれば、その束の行は、どれも
+ * 入れない（入らない行を頼りに決めた、別の人の予約になるため。呼び出す側が、その行を除いて結び直す）
+ */
 const BOOKABLE = `(SELECT r."value", min(CAST(${of("n")} AS INTEGER)) OVER (PARTITION BY ${of("who")}) AS "first"
-  FROM json_each(?2) r WHERE ${CAN_BOOK}) r`;
+  FROM (SELECT r."value", min(${CAN_BOOK}) OVER (PARTITION BY ${of("tie")}) AS "canBook" FROM json_each(?2) r) r
+  WHERE r."canBook" AND NOT ${IS_BOOKED} AND ${IS_KNOWN}) r`;
+/** ふさがっている行 */
+const BLOCKED = `SELECT ${of("n")} AS "n" FROM json_each(?2) r WHERE NOT (${CAN_BOOK})`;
 /** この回で足した人にアドレスが無ければ、後の行のものを入れる */
 const FILL_EMAILS = `UPDATE OR IGNORE "customer" SET "email" = r."email"
   FROM (SELECT ${of("customerId")} AS "id", ${of("email")} AS "email" FROM ${BOOKABLE}) r
@@ -162,17 +187,21 @@ const FILL_EMAILS = `UPDATE OR IGNORE "customer" SET "email" = r."email"
 const ADD_CUSTOMERS = `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "createdAt", "importId")
   SELECT ?3 || '-' || r."first", ?1, ${of("email")}, ${of("phone")}, ${of("name")}, 1, ?4, ?3 FROM ${BOOKABLE}
   WHERE ${of("customerId")} IS NULL AND CAST(${of("n")} AS INTEGER) = r."first" AND ${SAME} IS NULL ON CONFLICT DO NOTHING`;
-/** 同じ連絡先の人の予約に、チーム名を出していないものがあるか。あれば、出さない（出さないほうに倒す） */
-const HIDES_TEAM = `EXISTS (
+/**
+ * 結ぶお客さん（p）か、同じ連絡先の人の予約に、チーム名を出していないものがあるか。あれば、出さない（出さないほうに倒す）。前からいる人の連絡先は
+ * 変えないので、行の連絡先だけでは、その人の予約が見つからないことがある。同じ人の行のどれかで見つかれば、ほかの行でも出さない
+ */
+const HIDES_TEAM = `max(EXISTS (
   SELECT 1 FROM "customer" q JOIN "booking" b ON b."tenantId" = q."tenantId" AND b."customerId" = q."id"
-  WHERE +q."tenantId" = ?1 AND (q."email" = ${of("email")} OR q."phone" = nullif(${of("phone")}, ''))
-    AND b."teamName" <> '' AND NOT b."showName")`;
+  WHERE +q."tenantId" = ?1 AND b."teamName" <> '' AND NOT b."showName" AND (q."id" = p."id" OR q."email" = ${of("email")}
+    OR q."phone" IN (nullif(${of("phone")}, ''), nullif(p."phone", ''))))) OVER (PARTITION BY p."id")`;
 const ADD_BOOKINGS = `INSERT INTO "booking" ("id", "tenantId", "customerId", "courtId", "startAt", "endAt", "kind",
-    "price", "fees", "teamName", "showName", "memo", "code", "createdAt", "source", "importId", "asImported", "noReminder")
+    "price", "fees", "teamName", "showName", "memo", "code", "createdAt", "source", "importId", "asImported", "noReminder", "guestMark")
   SELECT ?3 || '-' || ${of("n")}, ?1, p."id", ${of("courtId")}, ${of("startAt")}, ${of("endAt")}, ${of("kind")},
-    ${of("price")}, ?5, ${of("teamName")}, ?6 AND NOT ${HIDES_TEAM}, ${of("memo")}, ${of("code")}, ?4, 'import', ?3, 1, ?7
+    ${of("price")}, ?5, ${of("teamName")}, ?6 AND NOT ${HIDES_TEAM}, ${of("memo")}, ${of("code")}, ?4, 'import', ?3, 1, ?7,
+    ${of("guestMark")}
   FROM ${BOOKABLE} JOIN "customer" p ON p."id" = coalesce(${of("customerId")}, ?3 || '-' || r."first") AND +p."tenantId" = ?1
-  WHERE TRUE RETURNING "id"`;
+  WHERE TRUE ORDER BY CAST(${of("n")} AS INTEGER) RETURNING "id"`;
 /** 休業 rows のうち、いま空いている行を、回 run に入れて、入った面の ID を返す文。kind は、回の種類 */
 export const insertClosures = (
   db: D1Database,
@@ -249,16 +278,22 @@ async function cancelClosures(db: D1Database, tenantId: string, id: string, acto
 export const importUseStore = (db: D1Database) => ({
   /**
    * 予約の表の行を確かめるのに要るもの。ns は表の行目（読めなかった行も）、rows は読めた行。own は、同じ表を取り込んだ回（runs。この回が
-   * 先頭）で、もう入っている行、taken は、重なる相手、customers は、同じお客さんがいる行と、その人
+   * 先頭）で、もう入っている行、taken は、重なる相手、customers は、同じお客さんがいる行と、その人（分けて送った前の分の行 before も）
    */
-  lookBookings: async (tenantId: string, runs: string[], ns: string[], rows: (Placed & Person)[]) => {
-    const people = rows.map(({ n, name, phone, email }) => ({ n, name, phone, email }));
+  lookBookings: async (
+    tenantId: string,
+    runs: string[],
+    ns: string[],
+    rows: (Placed & Person)[],
+    before: (Person & { n: string })[],
+  ) => {
+    const people = [...before, ...rows].map(({ n, name, phone, email }) => ({ n, name, phone, email }));
     const [own, taken, customers] = await db.batch([
       db.prepare(OWN_BOOKINGS).bind(tenantId, JSON.stringify(ns), JSON.stringify(runs)),
       takenBy(db, tenantId, rows),
       db
         .prepare(
-          `SELECT ${of("n")} AS "n", p."id", p."email", p."memberUntil", p."importId" IS ?3 AS "isNew"
+          `SELECT ${of("n")} AS "n", p."id", p."name", p."phone", p."email", p."memberUntil", p."importId" IS ?3 AS "isNew"
            FROM json_each(?2) r JOIN "customer" p ON p."id" = ${SAME}`,
         )
         .bind(tenantId, JSON.stringify(people), runs[0] ?? ""),
@@ -279,9 +314,9 @@ export const importUseStore = (db: D1Database) => ({
   },
 
   /**
-   * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目を返す。お客さんは、確かめたときに結んだ人（customerId）にし、
-   * いなければ足す（前からいる人の名前と連絡先は変えない）。予約の ID を、回と行目から決めるので、送り直しても二重に入らない。rows どうしが
-   * 重なっていれば（先に除いておく）、1 件も入れない
+   * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目（added）を返す。お客さんは、確かめたときに結んだ人（customerId）に
+   * し、いなければ足す（前からいる人の名前と連絡先は変えない）。ふさがっている行（blocked）と、同じ束（tie）の行は残る。予約の ID を、回と
+   * 行目から決めるので、送り直しても二重に入らない。rows どうしが重なっていれば（先に除いておく）、1 件も入れない
    */
   addBookings: async (
     tenantId: string,
@@ -306,9 +341,11 @@ export const importUseStore = (db: D1Database) => ({
           tenantId,
           rows.map(({ n }) => `${run}-${n}`),
         ),
+        db.prepare(BLOCKED).bind(tenantId, sent, run),
       ]);
     });
-    return enteredIn(run, saved?.[3]?.results);
+    const blocked = z.array(z.object({ n: z.string() })).parse(saved?.at(-1)?.results ?? []);
+    return { added: enteredIn(run, saved?.[3]?.results), blocked: new Set(blocked.map(({ n }) => n)) };
   },
 
   /** addBookings と同じ。休業は、使う面ごとに 1 行を入れ、1 面でもふさがっていれば、その行は入れない */

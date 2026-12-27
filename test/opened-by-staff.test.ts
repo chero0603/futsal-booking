@@ -330,6 +330,7 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "closures/:useId/edit",
       "closures/:useId/remove",
       "customers",
+      "customers/csv/:only",
       "customers/new",
       "customers/:customerId/edit",
       "customers/:customerId/note",

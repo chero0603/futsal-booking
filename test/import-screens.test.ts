@@ -401,7 +401,7 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
   const { tab } = await manager(t);
   const confirm = await checked(
     tab,
-    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t`,
+    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t\n鈴木\t0901234\t\t`,
   );
   const left = [...confirm.text.matchAll(/form="left" name="left" value="([^"]*)"/g)].map(([, v = ""]) => unescape(v));
   assert.equal(left.length, 1);
@@ -414,10 +414,37 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
     file.text,
     /^\uFEFF?"行","名前","電話番号","メールアドレス","メンバーの期限","理由"\r\n"2","'=1\+1","'\+123",/,
   );
-  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1, 3), [
+  assert.ok(file.text.includes('"5","鈴木","=""0901234""",'), "先頭の 0 が残る");
+  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1), [
     ["2", "=1+1", "+123", "", "", "2 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
     ["3", '山田 "太郎"', "", "", "2027/3/31", "3 行目：電話番号かメールアドレスの、どちらかを入力してください。"],
+    ["5", "鈴木", "0901234", "", "", "5 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
   ]);
+});
+
+test("「'」で始まるアドレスは、ほかのサービスの名簿からも、直す欄からも、直しが要る人の CSV からも、書いたとおりに入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const emails = () => saved(app).map(([, , email]) => email);
+  const given = `${HEADINGS}鈴木 一\t\t''+taro@example.jp\t\n鈴木 二\t\t'''+taro@example.jp\t\n鈴木 三\t\ttaro\t`;
+  const confirm = await checked(tab, given);
+  assert.deepEqual(Object.keys(screen(confirm).errors), ["4-email"]);
+  await send(tab, confirm, "run", { ...AGREED, "4-email": "'+taro@example.jp" });
+  assert.deepEqual(emails(), ["''+taro@example.jp", "'''+taro@example.jp", "'+taro@example.jp"]);
+
+  // 見出しが、このサービスで書き出した CSV と、たまたま同じ名簿
+  for (const heading of ["名前", "お名前"]) {
+    const sent = `${heading},電話番号,メールアドレス,メンバーの期限\n佐藤,,''+${heading.length}@example.jp,`;
+    await send(tab, await checked(tab, sent), "run", AGREED);
+    assert.deepEqual(emails().at(-1), `''+${heading.length}@example.jp`);
+  }
+
+  // 名前が無くて残した人を、CSV に書き出し、名前を入れて取り込み直す
+  const nameless = await checked(tab, `${HEADINGS}\t\t''+jiro@example.jp\t\n`);
+  const [, left = ""] = /form="left" name="left" value="([^"]*)"/.exec(nameless.text) ?? [];
+  const file = await tab.post(PATH, { do: "left", left: unescape(left) });
+  const fixed = file.text.replace("\uFEFF", "").replace('"2",""', '"2","田中 次郎"');
+  await send(tab, await checked(tab, fixed), "run", AGREED);
+  assert.deepEqual(emails().at(-1), "''+jiro@example.jp");
 });
 
 test("列の選び間違いと、選び忘れを、列の画面で知らせる。見出しの無い表は、1 行目から取り込む", async (t) => {

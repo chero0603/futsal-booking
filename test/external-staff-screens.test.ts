@@ -62,10 +62,12 @@ const CLOSED = [
   "GET /staff/t/:id/customers/:customerId",
   "GET /staff/t/:id/customers/:customerId/edit",
   "GET /staff/t/:id/customers/:customerId/note",
+  "GET /staff/t/:id/customers/csv/:only",
   "GET /staff/t/:id/customers/new",
   "POST /staff/t/:id/customers",
   "POST /staff/t/:id/customers/:customerId/edit",
   "POST /staff/t/:id/customers/:customerId/note",
+  "POST /staff/t/:id/customers/csv/:only",
   "POST /staff/t/:id/customers/new",
   "GET /staff/t/:id/events/:eventId/cancel",
   "GET /staff/t/:id/events/:eventId/copy",
@@ -195,6 +197,7 @@ function pathOf(app: App, { paths }: Pick<Filled, "paths">, route: string) {
     rateId: String(rows(app, "courtRate", "id")[0]?.[0]),
     memberId: "s3-t1",
     runId: crypto.randomUUID(),
+    only: "all",
     invitationId: String(rows(app, "tenantInvitation", "id")[0]?.[0]),
   };
   const [method = "", pattern = ""] = route.split(" ");

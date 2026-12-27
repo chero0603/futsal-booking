@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { z } from "zod";
 import type { CourtRate } from "../src/domain/court-rate.ts";
+import { toCsv } from "../src/domain/csv.ts";
+import { customersCsv } from "../src/domain/customer.ts";
 import {
   BOOKING_COLUMNS,
   bookingRefusal,
@@ -12,17 +14,17 @@ import {
   closureChecker,
   CLOSURE_COLUMNS,
   COLUMNS,
-  csvFile,
   CUSTOMERS_CSV,
   guessBookingColumns,
   guessClosureColumns,
   guessColumns,
   guestLinker,
+  guestMark,
   hasHeadings,
   hasUseHeadings,
   isoDay,
   isOver,
-  isSameGuest,
+  type Matched,
   matchName,
   MAX_PARTS,
   readAmount,
@@ -30,7 +32,7 @@ import {
   readTable,
   restoreZero,
   sameFinder,
-  toCsv,
+  tieFinder,
 } from "../src/domain/import.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
@@ -198,6 +200,16 @@ const TABLES: [why: string, text: string, rows: string[][]][] = [
     ],
   ],
   ["書き出したときに付けた「'」は外す", "'=1+1,'＋81,'山田,''-", [["=1+1", "＋81", "'山田", "''-"]]],
+  [
+    "元から「'」の付いた値に、書き出したときに付けた「' 」も外す。「'」の続く値は、ほかで作った表のものなので、変えない",
+    "名前,メールアドレス\n鈴木,' '+taro@example.jp\n佐藤,'+taro@example.jp\n田中,''+taro@example.jp",
+    [
+      ["名前", "メールアドレス"],
+      ["鈴木", "'+taro@example.jp"],
+      ["佐藤", "+taro@example.jp"],
+      ["田中", "''+taro@example.jp"],
+    ],
+  ],
 ];
 
 test("貼り付けた表と CSV を、行と値に分ける。引用符が閉じていない値があっても、ほかの行を巻き込まない", () => {
@@ -449,13 +461,12 @@ test("表の中の同じ人を見つける。アドレスか、電話番号と�
   }
 });
 
-type Known = { id: string; email: string | null; memberUntil: string | null; isNew: boolean };
 const guest = (name: string, phone: string, email: string | null = null) => ({ name, phone, email });
 test("取り込む予約を、お客さんと結ぶ。足す人は、同じ人なら 1 人にし、後の行のアドレスも登録する", () => {
   const [yamada, mailed] = [guest("山田 太郎", "090"), guest("山田 太郎", "090", "a@x")];
-  const old = { id: "c1", email: null, memberUntil: null, isNew: false };
+  const old: Matched = { id: "c1", ...yamada, memberUntil: null, isNew: false };
   const member = { ...old, email: "a@x", memberUntil: "2027-03-31" };
-  const cases: [string, [ReturnType<typeof guest>, Known?][], string[]][] = [
+  const cases: [string, [ReturnType<typeof guest>, Matched?][], string[]][] = [
     ["電話番号と、空白を除いた名前が同じ", [[yamada], [guest("山田太郎", "090")]], ["new 2 -", "new 2 -"]],
     [
       "番号か名前だけが同じ",
@@ -507,6 +518,21 @@ test("取り込む予約を、お客さんと結ぶ。足す人は、同じ人�
       ["c1 2 a@x 2027-03-31", "c1 2 a@x 2027-03-31"],
     ],
     [
+      "足す人のアドレスが決まった後は、番号と名前だけでは結ばない",
+      [[yamada], [mailed], [yamada], [yamada]],
+      ["new 2 a@x", "new 2 a@x", "new 4 -", "new 4 -"],
+    ],
+    [
+      "同じ番号と名前の、アドレスのある人が間に入っても、アドレスの無い人に結ぶ",
+      [[guest("佐藤", "", "a@x")], [yamada], [mailed], [yamada]],
+      ["new 2 a@x", "new 3 -", "new 2 a@x", "new 3 -"],
+    ],
+    [
+      "前からいる人と、アドレスだけが同じ行の、番号と名前では結ばない",
+      [[mailed, old], [guest("佐藤", "090", "a@x")], [guest("佐藤", "090")]],
+      ["c1 2 -", "c1 2 -", "new 4 -"],
+    ],
+    [
       "この回で足した人にも、後の行のアドレスを登録する",
       [
         [yamada, { ...old, isNew: true }],
@@ -540,51 +566,139 @@ test("取り込む予約を、お客さんと結ぶ。足す人は、同じ人�
   }
 });
 
-test("もう入っている予約のお客さんが、送られた行の人のままかが分かる", () => {
-  const [first, other, old] = [
-    { isFirst: true, isAdded: true },
-    { isFirst: false, isAdded: true },
-    { isFirst: false, isAdded: false },
-  ];
-  const sent = guest("山田 太郎", "090", "a@x");
-  const quiet = guest("山田 太郎", "090");
-  const cases: [string, typeof sent, typeof first & typeof sent, boolean][] = [
-    ["その行で足した人", sent, { ...sent, ...first, name: "山田太郎" }, true],
-    ["名前だけ違う", sent, { ...sent, ...first, name: "佐藤" }, false],
-    ["番号だけ違う", sent, { ...sent, ...first, phone: "080" }, false],
-    ["アドレスだけ違う", sent, { ...sent, ...first, email: "b@x" }, false],
-    ["前は、アドレスを送っていない", sent, { ...quiet, ...first }, false],
-    ["ほかの行のアドレスを登録した", quiet, { ...sent, ...first }, true],
-    ["アドレスの無い人どうしで、名前が違う", quiet, { ...guest("佐藤", "090"), ...first }, false],
-    ["ほかの行で足した人と、アドレスが同じ", sent, { ...guest("佐藤", "", "a@x"), ...other }, true],
-    ["ほかの行で足した人と、番号と名前が同じ", quiet, { ...sent, ...other }, true],
-    ["ほかの行で足した人に、アドレスが無い", sent, { ...quiet, ...other }, false],
-    ["ほかの行で足した人と、違うアドレス", sent, { ...sent, ...other, email: "b@x" }, false],
-    ["前からいる人に、アドレスが無い", sent, { ...quiet, ...old }, true],
-    ["前からいる人と、アドレスが同じ", sent, { ...guest("佐藤", "080", "a@x"), ...old }, true],
-    ["前からいる人と、違うアドレス", sent, { ...sent, ...old, email: "b@x" }, false],
-    ["前からいるメンバーで、行にアドレスが無い", quiet, { ...sent, ...old }, true],
-    ["前からいる、別の人", quiet, { ...guest("佐藤", "080"), ...old }, false],
-  ];
-  for (const [why, now, own, expected] of cases) assert.equal(isSameGuest(now, own), expected, why);
+test("前の分の行を先に渡せば、分けて送っても、同じアドレスの行は同じ人になる。登録済みの人は、引いたときの中身も返す", () => {
+  const old = { ...guest("山田 太郎", "090"), id: "c1", memberUntil: "2027-03-31", isNew: false };
+  const link = guestLinker(new Map([["2", old]]));
+  link({ n: "2", ...guest("山田太郎", "090", "a@x") });
+  const own = link({ n: "52", ...guest("佐藤", "", "a@x") });
+  assert.deepEqual([own.customerId, own.known, own.memberUntil], ["c1", old, "2027-03-31"]);
+  const added = link({ n: "53", ...guest("佐藤", "", "b@x") });
+  assert.deepEqual([added.customerId, added.known], [null, null]);
 });
 
-test("CSV に書き出すと、式として動く文字で始まる値が、ただの文字になる。読み直すと、元の値に戻る", () => {
-  assert.equal(
-    toCsv([
-      ["=1+1", "+81", "-1", "@a"],
-      ["＝1", "＋81", "－1", "＠a"],
-      ['a"b', "a=b", "", "1\n2"],
-    ]),
-    `"'=1+1","'+81","'-1","'@a"\r\n"'＝1","'＋81","'－1","'＠a"\r\n"a""b","a=b","","1\n2"`,
+test("1 行が入らないと、お客さんが変わるかもしれない行を、束にする。連絡先と名前がどれも同じ行どうしは、束にしない", () => {
+  const [yamada, mailed] = [guest("山田 太郎", "090"), guest("山田太郎", "090", "a@x")];
+  // 同じ文字の行が、同じ束。1 行ずつなら「-」
+  const cases: [why: string, list: ReturnType<typeof guest>[], ties: string][] = [
+    ["どこも同じでない", [yamada, guest("佐藤", "080", "a@x")], "--"],
+    ["連絡先と名前が、どれも同じ", [mailed, mailed, mailed], "---"],
+    ["アドレスの無い、同じ人", [yamada, guest("山田太郎", "090")], "--"],
+    ["番号と名前が同じで、アドレスは片方だけ", [yamada, mailed, yamada], "aaa"],
+    ["番号と名前が同じで、アドレスが違う", [mailed, guest("山田 太郎", "090", "b@x")], "aa"],
+    ["アドレスだけが同じ", [mailed, guest("佐藤", "080", "a@x")], "aa"],
+    ["アドレスが同じで、番号が無い", [mailed, guest("山田 太郎", "", "a@x")], "aa"],
+    ["番号の無い人どうしは、アドレスで分ける", [guest("山田", "", "a@x"), guest("山田", "", "b@x")], "--"],
+    ["番号か名前だけが同じ", [yamada, guest("佐藤", "090"), guest("山田 太郎", "080")], "---"],
+    [
+      "ほかの行をはさんでつながる。関わりのない束とは分ける",
+      [yamada, guest("佐藤", "", "a@x"), guest("鈴木", "070"), mailed, guest("鈴木", "070", "b@x"), guest("林", "060")],
+      "aabab-",
+    ],
+  ];
+  for (const [why, list, expected] of cases) {
+    const rows = list.map((one, i) => ({ n: `${i + 2}`, ...one }));
+    const ties = rows.map(tieFinder(list));
+    const names = [...new Set(ties.filter((tie, i) => tie !== rows[i]?.n))];
+    assert.equal(ties.map((tie, i) => (tie === rows[i]?.n ? "-" : "ab"[names.indexOf(tie)])).join(""), expected, why);
+  }
+  assert.equal(tieFinder([])({ n: "2", ...yamada }), "2");
+});
+
+test("お客さんの要約は、名前か連絡先が違えば変わり、名前の空白では変わらない", () => {
+  const sent = guest("山田 太郎", "0900000001", "a@x");
+  assert.equal(guestMark(sent), guestMark({ ...sent, name: "山田太郎" }));
+  const others = [
+    guest("山田 次郎", "0900000001", "a@x"),
+    guest("太郎 山田", "0900000001", "a@x"),
+    guest("山田 太郎", "0900000010", "a@x"),
+    guest("山田 太郎", "", "a@x"),
+    guest("山田 太郎", "0900000001", "b@x"),
+    guest("山田 太郎", "0900000001"),
+    guest("山田 太郎", "0900000001", "null"),
+  ];
+  const marks = [sent, ...others].map(guestMark);
+  assert.equal(new Set(marks).size, marks.length);
+  assert.ok(
+    marks.every((mark) => mark === (mark | 0)),
+    "32 ビット",
   );
+});
+
+test("書き出した CSV を読み直すと、元の値に戻る。お客さんの書き出しは、そのまま取り込める", () => {
   const rows = [
     ["2", "=HYPERLINK(1)", "+81", '山田 "太郎"'],
     ["3", "a\tb", "1\n2,3", "＠x"],
+    ["09012345678", "00", "0", '="090"'],
   ];
   assert.deepEqual(readTable(toCsv(rows)), rows);
-  // 表計算ソフトが UTF-8 と分かるように、BOM を付ける
-  assert.equal(csvFile([["a"], ["b"]]), '\uFEFF"a"\r\n"b"\r\n');
+  const people = [
+    ["山田 太郎", "09012345678", "taro@example.jp", "2027-03-31"],
+    ["佐藤 花子", "0312345678", "", ""],
+    // 別の人のアドレス。どちらも、会員登録と、お客さんの画面で入れられる
+    ["鈴木 一", "", "+taro@example.jp", ""],
+    ["鈴木 二", "", "'+taro@example.jp", ""],
+    ["鈴木 三", "", "''+taro@example.jp", ""],
+  ];
+  const file = customersCsv(people).replace("\uFEFF", "").trimEnd();
+  const [headings = [], ...read] = readTable(file);
+  assert.deepEqual(read, people);
+  assert.equal(hasHeadings(headings), true);
+  // 表計算ソフトで開いて、上書きして保存したもの（="090" は、中の文字になる）
+  const opened = file.replace(/"=""(\d+)"""/g, "$1").replaceAll('"', "");
+  assert.deepEqual(readTable(opened), [headings, ...people]);
+  assert.deepEqual(readTable('山田,"=""09012345678"""\n佐藤,="0312345678"\n高橋,09012345678'), [
+    ["山田", "09012345678"],
+    ["佐藤", "0312345678"],
+    ["高橋", "09012345678"],
+  ]);
+  // 直しが要る人の CSV
+  const left = [
+    ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限", "理由"],
+    ["4", "'-1", "", "'+taro@example.jp", "", "4 行目"],
+    ["5", "", "", "+a@example.jp", "", ""],
+  ];
+  assert.deepEqual(readTable(toCsv(left)), left);
+});
+
+test("確かめる画面で持ち回る行は、「'」で始まる値も、書いたときの値に戻る", () => {
+  const rows = [
+    ["2", "鈴木", "", "'+taro@example.jp", ""],
+    ["3", "佐藤", "09012345678", "''+taro@example.jp", "2027-03-31"],
+    ["4", "田中", "", "+taro@example.jp", ""],
+  ];
+  assert.deepEqual(readTable(toCsv(rows)), rows);
+});
+
+test("ほかのサービスの名簿と、ひな形に書いたものは、「'」の続く値を、別の値に変えない", () => {
+  const values = ["''+taro@example.jp", "'''+taro@example.jp", "''＠a", "''-", "''", "'", "'山田", "+taro@example.jp"];
+  for (const heading of [
+    ["氏名", "TEL", "メール", "会員期限"],
+    ["お名前", "電話番号", "メールアドレス", "メンバーの期限"],
+    // お客さんの書き出しと、ひな形と、直しが要る人の CSV と、たまたま同じ見出し
+    ["名前", "電話番号", "メールアドレス", "メンバーの期限"],
+    ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限", "理由"],
+  ])
+    for (const mark of [",", "\t"]) {
+      const lines = [heading, ...values.map((value) => heading.map(() => value))];
+      assert.deepEqual(readTable(lines.map((cells) => cells.join(mark)).join("\n")), lines, heading.join(mark));
+    }
+  // 見出しの無い名簿
+  assert.deepEqual(readTable("鈴木,''+taro@example.jp\n山田,'山田"), [
+    ["鈴木", "''+taro@example.jp"],
+    ["山田", "'山田"],
+  ]);
+});
+
+test("「' 」を付ける決まりになる前に書き出した、直しが要る人の CSV も、「'」の続くアドレスを変えない", () => {
+  const written = [
+    '"行","名前","電話番号","メールアドレス","メンバーの期限","理由"',
+    `"2","","","''+taro@example.jp","","2 行目：名前を入力してください。"`,
+    `"3","","","'+jiro@example.jp","","3 行目：名前を入力してください。"`,
+  ];
+  assert.deepEqual(
+    readTable(written.join("\r\n")).map((cells) => cells[3]),
+    ["メールアドレス", "''+taro@example.jp", "+jiro@example.jp"],
+  );
 });
 
 test("ひな形の見出しは、そのまま読める", () => {

@@ -1,6 +1,7 @@
 // お客さんの名簿の取り込み（docs/booking-staff.md「取り込み」）。行の確かめ方は people.ts
+import { toCsv } from "../../domain/csv.ts";
 import { memberLabel } from "../../domain/customer.ts";
-import { COLUMNS, guessColumns, hasHeadings, toCsv } from "../../domain/import.ts";
+import { COLUMNS, guessColumns, hasHeadings } from "../../domain/import.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { staffActor } from "../../http/actor.ts";
 import { lineField } from "../../http/views/fields.ts";

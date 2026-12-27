@@ -54,6 +54,16 @@ const insert = (
       now.toISOString(),
     );
 
+/** いつも記録する文 */
+export const recordAlways = (
+  db: D1Database,
+  action: AuditAction,
+  actor: Actor,
+  target: string,
+  now: Date,
+  extra?: Extra,
+) => insert(db, "", action, actor, target, now, extra);
+
 /** 直前の文が 1 行でも変えたときだけ記録する文。操作と同じトランザクション（batch）の、操作のすぐ後に置く */
 export const recordIfChanged = (
   db: D1Database,
@@ -109,7 +119,7 @@ export const auditLogStore = (db: D1Database) => ({
    * 操作が済んだあとに呼ぶ
    */
   record: async (action: AuditAction, actor: Actor, target: string, now = new Date()) => {
-    await insert(db, "", action, actor, target, now).run();
+    await recordAlways(db, action, actor, target, now).run();
   },
 
   /**

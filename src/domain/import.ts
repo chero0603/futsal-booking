@@ -1,7 +1,8 @@
 // 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
 import { type CourtRate, DAY_END, MAX_TOTAL, quote } from "./court-rate.ts";
-import { bareName, type CustomerContent } from "./customer.ts";
+import { plainCell } from "./csv.ts";
+import { bareName, type CustomerContent, customersCsv } from "./customer.ts";
 import { duration } from "./facility.ts";
 import { normalizeField } from "./fields.ts";
 import { addDays, daysBetween, timeOf } from "./jst.ts";
@@ -36,11 +37,6 @@ const COMMAS = {
   cells: /,(?:"((?:[^"]|"")*)"(?=,|$)|([^,]*))/g,
 };
 
-/** 式として動く文字（全角も）。表計算ソフトは、これで始まる値を式として計算する */
-const FORMULA = "[=+\\-@＝＋－＠]";
-const ESCAPED = new RegExp(`^'(?=${FORMULA})`);
-const UNESCAPED = new RegExp(`^(?=${FORMULA})`);
-
 const LINES = /(?<=\n)/;
 const widthOf = (row: string) => row.split("\t").length;
 /** 表の行（改行も付いたまま） */
@@ -59,28 +55,19 @@ function recordsOf(text: string, { mark, records }: typeof TABBED) {
   );
 }
 
-/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。toCsv が付けた「'」は外す */
+/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。書き出した CSV（csv.ts）の値は、元に戻す */
 export function readTable(sent: string) {
   const text = `${sent.replace(/\r\n?/g, "\n")}\n`;
   const rules = isTabbed(text) ? TABBED : COMMAS;
   return recordsOf(text, rules).map((record) =>
     [...(rules.mark + record.slice(0, -1)).matchAll(rules.cells)].map(([, quoted, plain]) =>
-      String(quoted?.replaceAll('""', '"') ?? plain)
-        .replace(ESCAPED, "")
-        .trim(),
+      plainCell(String(quoted?.replaceAll('""', '"') ?? plain)).trim(),
     ),
   );
 }
 
-/** CSV にする。式として動く文字で始まる値には、「'」を付けて、ただの文字にする */
-export const toCsv = (rows: string[][]) =>
-  rows.map((cells) => cells.map((v) => `"${v.replace(UNESCAPED, "'").replaceAll('"', '""')}"`).join(",")).join("\r\n");
-
-/** 表計算ソフトで、文字化けせずに開ける CSV のファイル */
-export const csvFile = (rows: string[][]) => `\uFEFF${toCsv(rows)}\r\n`;
-
 /** ひな形（/assets/customers.csv）。見出しだけ */
-export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールアドレス", "メンバーの期限"]]);
+export const CUSTOMERS_CSV = customersCsv([]);
 
 // ---------- 列 ----------
 
@@ -245,24 +232,19 @@ export function sameFinder() {
 /** 予約に入れるお客さん。アドレスは、無ければ null */
 type Guest = Pick<CustomerContent, "name" | "phone" | "email">;
 /** 同じ人とみなす、登録済みのお客さん（infra/db/customers.ts の sameCustomer で引いたもの）。isNew は、この回で足した人か */
-export type Matched = { id: string; email: string | null; memberUntil: string | null; isNew: boolean };
+export type Matched = CustomerContent & { id: string; isNew: boolean };
 /**
- * 予約を結ぶお客さん。customerId は、これから足す人なら null で、who（その人のいちばん上の行）が同じなら同じ人。email は、登録してあるか、
- * これから登録するアドレス
+ * 予約を結ぶお客さん。customerId は、これから足す人なら null で、who（その人のいちばん上の行）が同じなら同じ人。known は、引いたときの、
+ * 登録してある中身。email は、登録してあるか、これから登録するアドレス
  */
-export type Linked = { customerId: string | null; who: string; email: string | null; memberUntil: string | null };
-/** contact は、これから足す人の、電話番号と名前（登録済みの人は空）。emails は、その人の予約にした行のアドレス */
-type Person = Linked & { isNew: boolean; contact: string; emails: string[] };
-const personOf = (who: string, v: Partial<Person>): Person => ({
-  customerId: null,
-  who,
-  email: null,
-  memberUntil: null,
-  isNew: true,
-  contact: "",
-  emails: [],
-  ...v,
-});
+export type Linked = { customerId: string | null; who: string; known: Matched | null } & Pick<
+  CustomerContent,
+  "email" | "memberUntil"
+>;
+type Person = Linked & Pick<Matched, "isNew">;
+
+/** 名前（空白は除く）と電話番号。同じなら、同じ人かもしれない */
+const contactOf = ({ name, phone }: Guest) => `${phone} ${bareName(name)}`;
 
 /**
  * 登録済みの同じ人が、アドレス sent の行と、まだ同じ人か。前の行でアドレスの決まった人は、電話番号と名前だけでは、もう同じ人としない
@@ -274,37 +256,67 @@ const isStill = ({ email, memberUntil }: Person, sent: string | null) =>
 /**
  * これから入れる行を、お客さんと結ぶ関数を作る。表の上から順に渡す。found は、行目ごとの、登録済みの同じ人。台帳に 1 件ずつ入れたときと同じ
  * になるように、この回で足す人にアドレスが無ければ、後の行のものを登録し（返した人の email が変わる）、その後の行は、それで見分ける。前から
- * いる人の連絡先は変えないが、その人の予約にした行とアドレスが同じ行は、同じ人の予約にする
+ * いる人の連絡先は変えないが、その人の予約にした行とアドレスが同じ行は、同じ人の予約にする。分けて送るときは、前の分の、アドレスのある行を
+ * 先に渡せば、分けないときと同じになる
  */
 export function guestLinker(found: Map<string, Matched>) {
-  const people: Person[] = [];
-  return ({ n, name, phone, email }: Guest & { n: string }): Linked => {
-    const contact = phone && `${phone} ${bareName(name)}`;
+  // 登録済みの人の ID・その人の予約にした行のアドレス・これから足す、アドレスの無い人の電話番号と名前で引く
+  const byId = new Map<string | null, Person>();
+  const byEmail = new Map<string | null, Person>();
+  const byContact = new Map<string, Person>();
+  return ({ n, ...guest }: Guest & { n: string }): Linked => {
+    const [contact, { email }] = [contactOf(guest), guest];
     const own = found.get(n);
-    const known =
-      own && (people.find(({ customerId }) => customerId === own.id) ?? personOf(n, { ...own, customerId: own.id }));
-    const person =
-      people.find(({ emails }) => email !== null && emails.includes(email)) ??
+    const known = own && (byId.get(own.id) ?? { ...own, customerId: own.id, who: n, known: own });
+    const near = byContact.get(contact);
+    const person: Person = byEmail.get(email) ??
       (known && isStill(known, email) ? known : undefined) ??
-      people.find((one) => contact !== "" && one.contact === contact && !one.email) ??
-      personOf(n, { contact });
-    if (!people.includes(person)) people.push(person);
-    if (email) person.emails.push(email);
+      (near?.email ? undefined : near) ?? {
+        customerId: null,
+        who: n,
+        known: null,
+        email: null,
+        memberUntil: null,
+        isNew: true,
+      };
     if (person.isNew) person.email ??= email;
+    byId.set(person.customerId, person);
+    if (email) byEmail.set(email, person);
+    if (!person.customerId && !person.email) byContact.set(contact, person);
     return person;
   };
 }
 
 /**
- * もう入っている予約のお客さん（own）が、いま送られた行の人（guest）のままか。その行で足した人（isFirst）なら、名前と連絡先がそのままか、
- * ほかの行で足した人か前からいた人なら、同じ人か。行にアドレスがあるのに、この回で足した人（isAdded）に無ければ、前は送られていない
+ * 表の行（list）を、結ぶお客さん（guestLinker）が互いに関わるものどうしの束に分け、行の束の名前を返す関数を作る。アドレスか、電話番号と名前が
+ * 同じ行（と、それにつながる行）が 1 つの束になる。束のうち 1 行でも入らないと、ほかの行が別の人になることがある。連絡先と名前がどれも同じ
+ * 行どうしは、どれが入らなくても、残りは同じ人になるので、1 行ずつの束にする
  */
-export function isSameGuest(guest: Guest, own: Guest & { isFirst: boolean; isAdded: boolean }) {
-  const isEmail = guest.email !== null && own.email === guest.email;
-  const isContact = own.phone === guest.phone && bareName(own.name) === bareName(guest.name);
-  const isUnknown = guest.email === null || (own.email === null && !own.isAdded);
-  return own.isFirst ? isContact && (isEmail || isUnknown) : isEmail || (isContact && isUnknown);
+export function tieFinder(list: Guest[]) {
+  const ties = new Map<string, string[]>();
+  /** 1 行に、いつも 2 つ。番号の無い人は、名前だけでは同じ人にしないので、アドレスと一緒にする */
+  const keysOf = (guest: Guest): [string, string] => {
+    const [contact, { phone, email }] = [contactOf(guest), guest];
+    return [phone ? contact : `${contact} ${email}`, email ?? `${contact} -`];
+  };
+  for (const guest of list) {
+    const tie = [...new Set(keysOf(guest).flatMap((key) => [key, ...(ties.get(key) ?? [])]))];
+    for (const key of tie) ties.set(key, tie);
+  }
+  return ({ n, ...guest }: Guest & { n: string }) => {
+    const tie = ties.get(keysOf(guest)[0]);
+    return (tie?.[2] && tie[0]) || n;
+  };
 }
+
+/**
+ * 行の名前（空白は除く）と連絡先の、32 ビットの要約（FNV-1a）。予約と一緒に残し、同じ表をもう一度送ったときに、お客さんが違うかを見分ける。
+ * 予約を結んだ人とは、名前も連絡先も違うことがあるので、その人とは比べられない。送られた値そのものは残さない
+ */
+export const guestMark = ({ name, phone, email }: Guest) =>
+  new TextEncoder()
+    .encode(JSON.stringify([bareName(name), phone, email]))
+    .reduce((mark, byte) => Math.imul(mark ^ byte, 0x01000193), 0);
 
 // ---------- 予約と休業 ----------
 

@@ -13,6 +13,7 @@ export const SEARCH_CSS = `
 .actions+.find{margin-top:var(--s5)}
 .find div{display:flex;gap:var(--s2);margin-top:var(--s1)}
 .find .btn{flex:none;width:auto}
+.find .picks{margin-top:var(--s3)}
 .ways{display:grid;gap:var(--s2);max-width:var(--read);margin:0 0 var(--s4);padding:0;list-style:none}
 .locate:has(>.way){margin-bottom:var(--s2)}
 .way{display:flex;align-items:center;gap:var(--s3);width:100%;min-height:72px;padding:var(--s3) var(--s4);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);color:var(--ink);font-family:inherit;font-size:var(--t3);line-height:1.4;text-align:left;text-decoration:none;cursor:pointer}
