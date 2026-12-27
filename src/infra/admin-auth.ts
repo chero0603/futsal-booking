@@ -13,6 +13,7 @@ import {
   commonOptions,
   createBetterAuth,
   passkeyPlugin,
+  refuseSwitched,
   sendCodeQuietly,
 } from "./auth-common.ts";
 import { adminStore } from "./db/admins.ts";
@@ -42,6 +43,7 @@ const passkeyGuards = (DB: D1Database) =>
   ({
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        await refuseSwitched(ctx);
         if (ctx.path !== "/passkey/generate-register-options" && ctx.path !== VERIFY_REGISTRATION) return;
         const current = await currentSession(ctx);
         if (!current || adminStep(current) !== "passkey") throw new APIError("UNAUTHORIZED");

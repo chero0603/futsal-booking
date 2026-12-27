@@ -69,7 +69,7 @@ export const alert = (text?: string | null, kind: "error" | "info" = "error") =>
   text ? html`<p class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${text}</p>` : "";
 
 /**
- * 画面を開いた会員の番号（会員でない人も使う画面では、開いた人の印）を、一緒に送る欄。フォームの中に置く（送った先で、
+ * 画面を開いた会員・スタッフの番号（会員でない人も使う画面では、開いた人の印）を、一緒に送る欄。フォームの中に置く（送った先で、
  * src/http/opened-by.ts が確かめる）
  */
 export const openedBy = (member: string): Html => html`<input type="hidden" name="member" value="${member}">`;
@@ -80,7 +80,7 @@ export const postButton = (action: string, label: string, cls = "btn", version?:
 <button type="submit"${version === undefined ? "" : html` name="version" value="${version}"`} class="${cls}">${label}</button>
 </form>`;
 
-/** 会員の情報を変えるボタン。画面を開いた会員の番号（member）を一緒に送る */
+/** 会員の情報か、スタッフのアカウントを変えるボタン。画面を開いた人の番号（member）を一緒に送る */
 export const memberButton = (action: string, label: string, member: string, cls = "btn") => html`
 <form method="post" action="${action}">${openedBy(member)}
 <button type="submit" class="${cls}">${label}</button>
@@ -108,7 +108,8 @@ export const passkeyButton = (mode: "login" | "reauth", next: string, label: str
 </div>`;
 
 /**
- * サービス管理者・施設のスタッフの画面のパスキーのボタン。会員とは別の API（api）を使い、失敗したときの案内（failed）も画面ごとに出す
+ * サービス管理者・施設のスタッフの画面のパスキーのボタン。会員とは別の API（api）を使い、失敗したときの案内（failed）も画面ごとに出す。
+ * 登録（register）では、パスキーの名前（name）と、画面を開いた人の番号（member。スクリプトが一緒に送る）も渡す
  */
 export const scopedPasskey = (v: {
   api: string;
@@ -116,9 +117,10 @@ export const scopedPasskey = (v: {
   next: string;
   label: string;
   name?: string;
+  member?: string;
   failed: string;
 }) => html`
-<div class="passkey" data-passkey="${v.mode}" data-next="${v.next}" data-name="${v.name ?? ""}" data-api="${v.api}" data-failed="${v.failed}">
+<div class="passkey" data-passkey="${v.mode}" data-next="${v.next}" data-name="${v.name ?? ""}" data-member="${v.member ?? ""}" data-api="${v.api}" data-failed="${v.failed}">
 <button type="button" class="btn btn-passkey" hidden>${v.label}</button>
 <p class="passkey-status alert error" role="alert" hidden></p>
 <p class="passkey-unsupported alert error" hidden>この端末・ブラウザはパスキーに対応していません。SafariやChromeで開き直してください。</p>

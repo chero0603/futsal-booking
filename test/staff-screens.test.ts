@@ -15,13 +15,14 @@ import {
   OWNER,
   rows,
   screen,
+  sendOwn,
   signedInStaff,
   staffTab,
   type Tab,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
-import { authenticator, type Key, passkeySignIn, registerPasskey } from "./webauthn.ts";
+import { authenticator, type Key, openedBy, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const NEWCOMER = "new@example.jp";
 
@@ -293,7 +294,7 @@ test("「ほかの端末をログアウト」を押すと、押した端末だ�
   assert.equal(await passkeySignIn(app.browser(), mine, "/staff"), 200);
   const page = await tab.get("/staff/account");
   assert.ok(screen(page).actions.includes("/staff/sessions/revoke-others ほかの端末をログアウト"));
-  const { location } = await tab.post("/staff/sessions/revoke-others");
+  const { location } = await sendOwn(tab, "/staff/sessions/revoke-others");
   assert.deepEqual(screen(await tab.get(location ?? "")).notices, [
     "info: ほかの端末をログアウトし、登録していたパスキーを消しました。",
   ]);
@@ -313,11 +314,11 @@ test("ログインから 10 分を過ぎた端末（辞めた人が、ログイ�
   const key = authenticator();
   assert.equal(await registerPasskey(shop, key, "/staff"), 200);
   t.mock.timers.setTime(T0 + 11 * MINUTE);
-  assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/login?next=/staff/account");
+  assert.equal((await sendOwn(tab, "/staff/sessions/revoke-others")).location, "/staff/login?next=/staff/account");
   assert.equal((await shop.get(TENANT)).status, 200);
   // 残った人が確かめ直して押せば、その端末が切れる
   assert.equal(await passkeySignIn(shop, key, "/staff"), 200);
-  assert.equal((await shop.post("/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
+  assert.equal((await sendOwn(shop, "/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
   assert.equal((await tab.get(TENANT)).location, LOGIN);
 });
 
@@ -361,7 +362,7 @@ test("パスキーは、ログインから 10 分以内だけ登録できる。�
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
   const { app, tab } = await signedInStaff(t);
   const api = "/staff/api/auth/passkey";
-  const start = () => tab.get(`${api}/generate-register-options`);
+  const start = () => openedBy(tab, "s1", () => tab.get(`${api}/generate-register-options`));
   t.mock.timers.setTime(T0 + 10 * MINUTE - 1);
   assert.equal((await tab.get("/staff/passkey")).status, 200);
   assert.equal(await registerPasskey(tab, authenticator(), "/staff"), 200);
@@ -370,7 +371,8 @@ test("パスキーは、ログインから 10 分以内だけ登録できる。�
   assert.equal((await tab.get("/staff/passkey")).location, "/staff/login?next=/staff/passkey");
   assert.equal((await start()).status, 403);
   const response = authenticator().register(options);
-  assert.equal((await tab.json(`${api}/verify-registration`, { response })).status, 403);
+  const finish = () => tab.json(`${api}/verify-registration`, { response });
+  assert.equal((await openedBy(tab, "s1", finish)).status, 403);
   assert.equal(rows(app, "staffPasskey", "id").length, 1);
 });
 

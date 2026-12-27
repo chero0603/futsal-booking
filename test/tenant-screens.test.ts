@@ -13,6 +13,7 @@ import {
   OWNER,
   rows,
   screen,
+  sendOwn,
   signedInAdmin,
   signedInStaff,
   staffTab,
@@ -137,7 +138,7 @@ test("招待は、別のアドレスの人には使えず、期限切れ・取�
   const newcomer = await staffTab(app, NEWCOMER);
   /** 招待に参加したときの知らせと、施設にいる人の役割 */
   const accept = async (tab: Tab) => {
-    const { location } = await tab.post("/staff/invitations/i1/accept", { name: "佐藤" });
+    const { location } = await sendOwn(tab, "/staff/invitations/i1/accept", { name: "佐藤" });
     return [...screen(await tab.get(location ?? "")).notices, ...rows(app, "tenantMember", "role").flat()];
   };
   const change = (sql: string) => app.db.exec(`UPDATE "tenantInvitation" SET ${sql}`);
@@ -162,7 +163,7 @@ test("スタッフが送った招待は、7 日を過ぎると使えない", asy
   /** 招待から time の後に、参加したときの知らせ */
   const accept = async (time: number) => {
     t.mock.timers.setTime(T0 + time);
-    const { location } = await newcomer.post(`/staff/invitations/${String(invitation)}/accept`, { name: "佐藤" });
+    const { location } = await sendOwn(newcomer, `/staff/invitations/${String(invitation)}/accept`, { name: "佐藤" });
     return screen(await newcomer.get(location ?? "")).notices;
   };
   assert.deepEqual(await accept(7 * DAY + 1000), [FAILED]);
@@ -179,7 +180,7 @@ test("停止した施設は、ログイン中のスタッフもすぐ開けず�
   inviteStaff(app, "i1", "t1", NEWCOMER);
   const newcomer = await staffTab(app, NEWCOMER);
   named(app, "s1", "店長");
-  const accept = async () => (await newcomer.post("/staff/invitations/i1/accept", { name: "佐藤" })).location;
+  const accept = async () => (await sendOwn(newcomer, "/staff/invitations/i1/accept", { name: "佐藤" })).location;
   const opened = async () => [(await owner.get("/staff/t/t1")).status, (await owner.get("/staff/t/t2")).status];
   const page = `${TENANTS}/t1`;
   assert.deepEqual(await opened(), [200, 200]);

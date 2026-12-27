@@ -30,8 +30,8 @@ type Day = {
   mark: "○" | "△" | "×" | "休";
   /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日。frame は、いま選んでいる時間に重ねる枠の位置の class */
   lines: { courtId: string; off: boolean; cells: Cell[]; frame: string | null }[];
-  /** その日の表の下に出すもの（台帳の、取り消した予約） */
-  below?: Html | undefined;
+  /** その日の表の下に出すもの（台帳の、取り消した予約と、中止したイベント） */
+  below?: Html;
 };
 export type Board = {
   /** 目盛りの時（例: 10〜22） */

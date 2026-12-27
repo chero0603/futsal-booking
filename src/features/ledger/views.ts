@@ -25,7 +25,7 @@ const HOW_TO = html`<h2>使い方</h2>
 <ul>
 <li>空いている所を押すと、予約か休業を入れられます。</li>
 <li>予約・イベント・休業を押すと、内容が出ます。直すことも、複製することも、やめることもできます。</li>
-<li>取り消した予約は、その日の表の下に出ます。押すと、内容とキャンセル料が出ます。</li>
+<li>取り消した予約と、中止したイベントは、その日の表の下に出ます。押すと、内容とキャンセル料が出ます。</li>
 <li class="by-mouse">空いている所をなぞると、その長さで入れられます。</li>
 <li class="by-mouse">予約・イベント・休業をつかんで動かすと、別の時間・コート・日に移せます。右の端を引くと、長さが変わります。変える前に、確かめる欄が出ます。</li>
 <li class="by-mouse">Ctrl キー（Mac は option キー）を押しながら動かすと、もとを残したまま、動かした先に複製できます。</li>
@@ -33,18 +33,29 @@ const HOW_TO = html`<h2>使い方</h2>
 <li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>
 </ul>`;
 
-/** 取り消した予約の 1 件。opened は、施設の中の人にだけ渡す（id は予約の ID、current は、いま選んでいるか） */
-export type Canceled = {
+/** 表の下に出すもの。見出しと、並びの class（取り直したときに、もう片方の並びと取り違えないように、別のものにする） */
+const CANCELED = {
+  bookings: { heading: "取り消した予約", className: "canceled" },
+  events: { heading: "中止したイベント", className: "canceled called-off" },
+};
+/**
+ * 取り消した予約か、中止したイベントの 1 件。opened は、施設の中の人にだけ渡す（id は予約かイベントの ID、fee は予約のキャンセル料、current は、
+ * いま選んでいるか）
+ */
+type Canceled = {
   hours: string;
   court: string;
-  opened: { id: string; name: string; fee: string; href: string; current: boolean } | null;
+  opened: { id: string; name: string; fee?: string; href: string; current?: boolean } | null;
 };
-/** その日の表の下に出す、取り消した予約。行の id は、開いている間に 1 件増えても、見ている行が入れ替わらないように付ける */
-export const canceledView = (list: Canceled[]) => html`<div class="canceled"><h3>取り消した予約</h3>
+/** その日の表の下に出す並び。行の id は、開いている間に 1 件増えても、見ている行が入れ替わらないように付ける */
+export const canceledView = (
+  kind: keyof typeof CANCELED,
+  list: Canceled[],
+) => html`<div class="${CANCELED[kind].className}"><h3>${CANCELED[kind].heading}</h3>
 <ul>${list.map(({ hours, court, opened }) => {
   const place = html`<b><span class="keep">${hours}</span> ${court}</b>`;
   return opened
-    ? html`<li id="c-${opened.id}"><a href="${opened.href}"${opened.current ? raw(' aria-current="true"') : ""}>${place} <span>${opened.name}</span> <small>キャンセル料 ${opened.fee}</small></a></li>`
+    ? html`<li id="c-${opened.id}"><a href="${opened.href}"${opened.current ? raw(' aria-current="true"') : ""}>${place} <span>${opened.name}</span>${opened.fee === undefined ? "" : html` <small>キャンセル料 ${opened.fee}</small>`}</a></li>`
     : html`<li>${place}</li>`;
 })}</ul></div>`;
 
