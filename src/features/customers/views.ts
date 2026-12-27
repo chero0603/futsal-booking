@@ -1,6 +1,5 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
-import { MAX_EXPORTED } from "../../domain/customer.ts";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { telHref } from "../../http/views/booking.ts";
 import {
@@ -43,11 +42,11 @@ const row = (v: Row) => html`<li>
 <span class="full memo">${v.memo ? html`<small>メモ</small> ${v.memo}` : ""}</span>
 </li>`;
 
-/** 書き出す CSV。files は、ファイルごとのボタン（空なら、先に本人の確認が要る）。href は、その送り先と、本人を確かめに行くリンク */
-type Csv = { href: string; files: { part: number; label: string }[] };
-const csvPart = ({ href, files }: Csv, text: string) =>
+/** 書き出す CSV。files は、ファイルごとのボタン（空なら、先に本人の確認が要る）で、note はその分け方。href は、送り先と、本人を確かめに行くリンク */
+type Csv = { href: string; note: string; files: { part: number; label: string }[] };
+const csvPart = ({ href, note, files }: Csv, text: string) =>
   files.length
-    ? html`${files.length > 1 ? html`<p>1 つのファイルに、${MAX_EXPORTED.toLocaleString("ja-JP")} 人ずつ入ります。</p>` : ""}
+    ? html`${note ? html`<p>${note}</p>` : ""}
 <div class="actions"><form method="post" action="${href}"><input type="hidden" name="q" value="${text}">
 ${files.map(({ part, label }) => html`<button type="submit" name="part" value="${part}" class="btn btn-small">${label}</button>`)}</form></div>`
     : html`<div class="actions"><a class="btn btn-small" href="${href}">本人の確認をして、CSV に書き出す</a></div>

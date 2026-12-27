@@ -73,7 +73,7 @@ const pagesOf = (page: number, total: number) =>
     .filter(({ page: to, count }) => to > 0 && count > 0)
     .map(({ page: to, count }) => ({ page: to, label: `${rangeOf(to, count)}を見る` }));
 
-/** 書き出すボタン。1 つのファイルに入る人数を超えたら、ファイルごとに分ける。本人の確認が要るか、使えない役割なら空 */
+/** 書き出すボタン。1 つのファイルに入る人数を超えたら、ファイルごとに分ける */
 function filesOf({ text, filter }: Asked, total: number) {
   const parts = Array.from({ length: Math.ceil(total / MAX_EXPORTED) }, (_, i) => i + 1);
   const all = text || filter ? `この ${peopleText(total)}` : `全員（${peopleText(total)}）`;
@@ -82,6 +82,14 @@ function filesOf({ text, filter }: Asked, total: number) {
     const who = parts.length > 1 ? `${part} つめ（${peopleText(count)}）` : all;
     return { part, label: `${who}を、CSV に書き出す` };
   });
+}
+
+/** 一覧に出す、書き出しの部分。使えない役割か、当てはまる人がいなければ null */
+function csvOf(o: OpenedFacility, asked: Asked, total: number) {
+  if (!isManager(o.role) || !total) return null;
+  const files = o.fresh ? filesOf(asked, total) : [];
+  const note = files.length > 1 ? `1 つのファイルに、${peopleText(MAX_EXPORTED)}ずつ入ります。` : "";
+  return { href: `${baseOf(o)}/csv/${asked.filter ?? "all"}`, note, files };
 }
 
 // ---------- 一覧 ----------
@@ -95,7 +103,6 @@ async function listPage(c: C, o: OpenedFacility, sent: Asked): Promise<Response>
   if (!total && sent.page > 1) return listPage(c, o, { ...sent, page: 1 });
   const { text, filter, page } = sent;
   const today = dateOf(new Date());
-  const canExport = isManager(o.role) && total > 0;
   const body = customersBody({
     base: baseOf(o),
     importing: isManager(o.role) ? `/staff/t/${o.tenant.id}/import/customers` : null,
@@ -105,7 +112,7 @@ async function listPage(c: C, o: OpenedFacility, sent: Asked): Promise<Response>
     lead: leadOf(sent, total, people.length),
     note: filter === "lapsed" ? "「受付」を付けた日で数えます。一度も付けていない人は、入れていません。" : "",
     clear: filter ? "すべてのお客さんを出す" : text ? "さがすのをやめる" : null,
-    csv: canExport ? { href: `${baseOf(o)}/csv/${filter ?? "all"}`, files: o.fresh ? filesOf(sent, total) : [] } : null,
+    csv: csvOf(o, sent, total),
     rows: people.map(({ id, name, phone, count, teamName, memo, memberUntil }) => ({
       href: `${baseOf(o)}/${id}`,
       name,
