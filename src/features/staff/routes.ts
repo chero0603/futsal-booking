@@ -9,6 +9,7 @@ import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm, line } from "../../http/forms.ts";
+import { openedAt, switchedStaffNotice } from "../../http/opened-by.ts";
 import { doneNotice, render } from "../../http/render.ts";
 import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
 import type { CodeRequest } from "../../http/views/pages.ts";
@@ -61,7 +62,7 @@ staff.route(
 // パスキーも消す。共有アカウントに自分のスマホのパスキーを登録した人が、辞めた後もログインできてしまうため。
 // ログインが残っているだけの端末から、残った人を締め出せないように、本人を確かめ直した人だけができる
 staff.post("/staff/sessions/revoke-others", async (c) => {
-  const s = await requireStaff(c, { fresh: true, next: "/staff/account" });
+  const s = await requireStaff(c, { fresh: true, next: "/staff/account", own: true });
   if (s instanceof Response) return s;
   await c.var.store.memberships.signOutOthers(s.user.id, s.session.token);
   await recordOwnAction(c, "staff.sign_out_others", s.user.id);
@@ -89,12 +90,14 @@ async function accountPage(
 ) {
   const { tenants, invitations } = await c.var.store.memberships.forStaff(user.id, user.email);
   const now = new Date();
+  const switched = switchedStaffNotice(c, user.email);
   const body = staffAccountBody({
+    member: user.id,
     email: user.email,
     name: { value: sent["name"] ?? "", saved: user.name !== "", errors },
     tenants: tenants.map((t) => ({ ...t, role: TENANT_ROLES[t.role], state: membershipState(t, now) })),
     invitations,
-    ...doneNotice(c, DONE_NOTICES),
+    ...(switched ? { notice: switched, failed: true } : doneNotice(c, DONE_NOTICES)),
   });
   return render(c, "アカウント", body, { form: true, status: errors.length ? 400 : 200 });
 }
@@ -108,7 +111,7 @@ staff.get("/staff/account", async (c) => {
 });
 
 staff.post("/staff/name", async (c) => {
-  const s = await requireStaff(c, { next: "/staff/account" });
+  const s = await requireStaff(c, { next: "/staff/account", own: true });
   if (s instanceof Response) return s;
   const form = await checkForm(c, nameForm);
   if (!form.ok) return accountPage(c, s, form);
@@ -116,17 +119,23 @@ staff.post("/staff/name", async (c) => {
   return c.redirect("/staff/account?done=named");
 });
 
-/** 招待に参加する。はじめて参加する人（まだ名前の無い人）は、名前も入れる */
+/**
+ * 招待に参加する。はじめて参加する人（まだ名前の無い人）は、名前も入れる。参加できないのに名前だけが変わらないように、使える招待かを先に
+ * 確かめる（参加するときにも、Better Auth が確かめる）
+ */
 staff.post("/staff/invitations/:id/accept", async (c) => {
-  const s = await requireStaff(c);
+  const s = await requireStaff(c, { own: true });
   if (s instanceof Response) return s;
+  const id = c.req.param("id");
   if (!s.user.name) {
+    const { invitations } = await c.var.store.memberships.forStaff(s.user.id, s.user.email);
+    if (!invitations.some((invitation) => invitation.id === id)) return c.redirect("/staff/account?done=failed");
     const form = await checkForm(c, nameForm);
     if (!form.ok) return accountPage(c, s, form);
     await rename(c, form.data.name);
   }
   const res = await c.var.staffAuth.api.acceptInvitation({
-    body: { invitationId: c.req.param("id") },
+    body: { invitationId: id },
     headers: c.req.raw.headers,
     asResponse: true,
   });
@@ -134,7 +143,14 @@ staff.post("/staff/invitations/:id/accept", async (c) => {
 });
 
 staff.get("/staff/passkey", async (c) => {
-  const s = await requireStaff(c, { fresh: true, next: "/staff/passkey" });
+  const s = await requireStaff(c, { fresh: true, next: openedAt(c, "/staff/passkey") });
   if (s instanceof Response) return s;
-  return render(c, "パスキーの登録", staffPasskeyBody(deviceLabel(c.req.header("user-agent"))), { passkey: true });
+  const { id, email } = s.user;
+  const body = staffPasskeyBody({
+    notice: switchedStaffNotice(c, email),
+    member: id,
+    email,
+    label: deviceLabel(c.req.header("user-agent")),
+  });
+  return render(c, "パスキーの登録", body, { passkey: true });
 });

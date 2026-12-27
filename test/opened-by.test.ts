@@ -1,6 +1,6 @@
 // 画面を開いた会員と、押したときにログイン中の会員が違うとき（src/http/opened-by.ts）。会員の情報を変えるどの送信も、何も変えずに、いまの
 // 会員の画面を見せ直す。会員の画面の送信（src/features の POST）は、ここで総当たりで確かめるか、確かめなくてよい理由を UNCHECKED に書く。
-// 退会の細かい場合分けは test/mypage.test.ts
+// スタッフとサービス管理者の画面は test/opened-by-staff.test.ts、退会の細かい場合分けは test/mypage.test.ts
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
@@ -13,6 +13,7 @@ import {
   addOther,
   answerAs,
   comeBack,
+  keeps,
   lastCode,
   MINUTE,
   rows,
@@ -38,25 +39,6 @@ const whose = (html: string) =>
     ?.slice(1) ?? [];
 const TARO_SHOWN = ["たろう", "ta**@example.jp"];
 const JIRO_SHOWN = ["じろう", "ji**@example.jp"];
-
-/** D1 の全部の表（認証の API を呼んだ回数を除く）・R2 の画像・送ったメール */
-const everything = (app: App) => ({
-  tables: app.db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'rateLimit' ORDER BY name")
-    .all()
-    .map(({ name }) => [name, app.db.prepare(`SELECT * FROM "${String(name)}"`).all()]),
-  icons: [...app.icons],
-  mails: app.mails(),
-});
-/** send が、何も変えず、メールも送らないことを確かめる */
-async function keeps<T>(app: App, send: () => Promise<T>) {
-  await app.settle();
-  const before = everything(app);
-  const result = await send();
-  await app.settle();
-  assert.deepEqual(everything(app), before);
-  return result;
-}
 
 /** 中身が letter ごとに違う PNG */
 const icon = (letter: string) =>

@@ -1,42 +1,56 @@
 import { html } from "hono/html";
 import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
 import { checkField, errorSummary, textField } from "../../http/views/fields.ts";
-import { type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
+import { accountBox, type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
 import { alert, type Html, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 /** パスキーのボタン。会員とは別の API を使い、失敗したときの案内も管理画面のものにする */
-const adminPasskey = (v: { mode: "login" | "register"; next: string; label: string; name?: string; failed: string }) =>
+const adminPasskey = (v: Omit<Parameters<typeof scopedPasskey>[0], "api">) =>
   scopedPasskey({ api: "/admin/api/auth", ...v });
 const homeLink = html`<p><a href="/admin">管理画面に戻る</a></p>`;
 
 const LOGIN_FAILED =
   "ログインできませんでした。もう一度お試しください。パスキーを失くしたときは、ほかの管理者に「パスキーをやり直す」を頼んでください。";
 
-/** confirming は、ログイン中の人の本人確認 */
-export function adminLoginBody(v: CodeRequest & { confirming: boolean; next: string }): Html {
+/** confirming は、ログイン中の人の本人確認。notice は、パスキーの登録の画面から、登録せずに移った理由 */
+export function adminLoginBody(v: CodeRequest & { confirming: boolean; next: string; notice: string | null }): Html {
   const passkey = (label: string) => adminPasskey({ mode: "login", next: v.next, label, failed: LOGIN_FAILED });
   if (v.confirming)
     return html`
 <h1>パスキーで確認</h1>
+${alert(v.notice)}
 <p>管理の操作に進むため、登録したパスキーで確認してください。</p>
 ${passkey("パスキーで確認する")}
 ${homeLink}`;
   return html`
 <h1>管理画面にログイン</h1>
+${alert(v.notice)}
 ${passkey("パスキーでログインする")}
 <section><h2>はじめて使う方・パスキーをやり直す方</h2>
 <p>パスキーを登録するため、招待されたメールアドレスに${CODE_LENGTH}桁の認証コードを送ります。登録済みの方には届きません。</p>
 ${codeRequestForm("/admin/login", v)}</section>`;
 }
 
-export const adminPasskeyBody = (deviceName: string): Html => html`
+/**
+ * notice は、押しても登録しなかった理由、member と email は、画面を開いた人の番号（スクリプトが一緒に送る）とアドレス、label は、パスキーの
+ * 名前
+ */
+export const adminPasskeyBody = (v: {
+  notice: string | null;
+  member: string;
+  email: string;
+  label: string;
+}): Html => html`
 <h1>パスキーの登録</h1>
+${alert(v.notice)}
+${accountBox(v.email)}
 <p>管理画面には、パスキーでログインします。登録のあと、ログイン画面に戻ります。</p>
 ${adminPasskey({
   mode: "register",
   next: "/admin/login",
   label: "パスキーを登録する",
-  name: deviceName,
+  name: v.label,
+  member: v.member,
   failed: "登録できませんでした。「ログアウト」を押して、最初からやり直してください。",
 })}
 ${postButton("/admin/logout", "ログアウト", "btn btn-plain")}`;

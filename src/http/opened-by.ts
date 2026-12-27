@@ -1,5 +1,6 @@
-// 画面を開いた会員と、押したときにログイン中の会員が、同じかを確かめる。画面を残したまま、同じブラウザで別の会員がログインすると、
-// 残っていた画面のボタンが、後の会員の操作になるため。会員でない人も使う、予約の画面では、本人を確かめた人（Visitor）どうしを比べる
+// 画面を開いた人と、押したときにログイン中の人が、同じかを確かめる。画面を残したまま、同じブラウザで別の人がログインすると、残っていた
+// 画面のボタンが、後の人の操作になるため。会員・スタッフ・サービス管理者は、ログインの仕組みごとの番号どうしを比べる。会員でない人も使う、
+// 予約の画面では、本人を確かめた人（Visitor）どうしを比べる
 import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
 import { signUpCookieName } from "../domain/signup.ts";
@@ -11,13 +12,14 @@ import { guestEmail } from "./signup.ts";
 import { memberBox } from "./views/pages.ts";
 
 /**
- * ログイン中の会員が、画面を開いた会員と違うか。開いた会員の番号は、画面の欄（src/http/views/layout.ts の openedBy）が送る。番号が無いか、
- * 書き換えられたときも、違うとみなす。ログインしていなければ false。送られた番号の会員がいるかは調べない（ログイン中の会員に、ほかの会員の
- * ことを知らせない）
+ * ログイン中の人（番号が id）が、画面を開いた人と違うか。開いた人の番号は、画面の欄（src/http/views/layout.ts の openedBy）が送る。番号が
+ * 無いか、書き換えられたときも、違うとみなす。送られた番号の人がいるかは調べない（ログイン中の人に、ほかの人のことを知らせない）
  */
+export const isOpenedByOther = async (c: C, id: string) => id !== (await sentValues(c))["member"];
+/** ログイン中の会員が、画面を開いた会員と違うか（isOpenedByOther）。ログインしていなければ false */
 export async function isOtherMember(c: C) {
   const s = await getSession(c);
-  return s !== null && s.user.id !== (await sentValues(c))["member"];
+  return s !== null && isOpenedByOther(c, s.user.id);
 }
 
 /** 登録なしの人の印を暗号化するときの名前（src/http/cookies.ts） */
@@ -58,12 +60,17 @@ export async function readerMark(c: C) {
   return signOf(`signup:${getCookie(c, signUpCookieName(c.env.config)) ?? ""}`);
 }
 
-/** 使う人が違ったときに、いまの人に見せ直す画面（path）。開くと、switchedNotice か switchedVisitorNotice が理由を出す */
+/** 使う人が違ったときに、いまの人に見せ直す画面（path）。開くと、switchedNotice などが理由を出す */
 export const switchedTo = (path: string) => `${path}${path.includes("?") ? "&" : "?"}switched=1`;
 const isSwitched = (c: C) => c.req.query("switched") === "1";
 export const switchedNotice = (c: C) =>
   isSwitched(c)
     ? "画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまログインしている方をマイページで確かめて、その方のまま続けるときだけ、もう一度押してください。"
+    : null;
+/** スタッフとサービス管理者の画面で出す理由。マイページは無いので、いまログイン中の人のアドレスで、だれの画面かを知らせる */
+export const switchedStaffNotice = (c: C, email: string) =>
+  isSwitched(c)
+    ? `画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまは、${email} でログインしています。その方のまま続けるときだけ、もう一度操作してください。`
     : null;
 /** 会員でない人も使う画面で出す理由。登録なしの人には、マイページが無いので、確かめたアドレス（伏せ字）で、だれの画面かを知らせる */
 export const switchedVisitorNotice = (c: C, who: Visitor) =>
@@ -71,7 +78,7 @@ export const switchedVisitorNotice = (c: C, who: Visitor) =>
     ? `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${maskEmail(who.email)} を確かめた方の画面です。その方のまま続けるときだけ、もう一度押してください。`
     : switchedNotice(c);
 /** いま開いている画面（path）の URL。見せ直した画面なら、本人確認（requireFresh）から戻っても、理由を出せるようにする */
-export const openedAt = (c: C, path: string) => (switchedNotice(c) ? switchedTo(path) : path);
+export const openedAt = (c: C, path: string) => (isSwitched(c) ? switchedTo(path) : path);
 
 /** だれの会員情報を変えるのか。ログイン方法を足す画面と、メールアドレスを変える画面に出す */
 export const whose = ({ username, iconKey, email }: Session["user"]) =>

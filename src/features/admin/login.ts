@@ -4,6 +4,7 @@ import { adminStep, canRegisterAsAdmin } from "../../domain/admin.ts";
 import { deviceLabel } from "../../domain/ua.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
+import { openedAt, switchedStaffNotice } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import type { CodeRequest } from "../../http/views/pages.ts";
 import { adminReturnPath, adminSession } from "./session.ts";
@@ -12,10 +13,13 @@ import { adminLoginBody, adminPasskeyBody } from "./views.ts";
 export const adminLogin = new Hono<AppEnv>();
 
 const loginPage = async (c: C, request: CodeRequest) => {
+  const current = await adminSession(c);
   // ログイン中なら、重要な操作の前の本人確認として出す
-  const confirming = adminStep(await adminSession(c)) === "ready";
+  const confirming = adminStep(current) === "ready";
   const next = adminReturnPath(c.req.query("next"));
-  const body = adminLoginBody({ ...request, confirming, next });
+  // パスキーの登録の画面を見せ直すときに、いまの人が登録済みなら、ここに移る
+  const notice = current && switchedStaffNotice(c, current.user.email);
+  const body = adminLoginBody({ ...request, confirming, next, notice });
   return { title: "管理画面にログイン", body, turnstile: !confirming };
 };
 
@@ -34,8 +38,15 @@ adminLogin.route(
 
 adminLogin.get("/admin/passkey", async (c) => {
   const current = await adminSession(c);
-  if (!current || adminStep(current) !== "passkey") return c.redirect("/admin/login");
-  if (await c.var.store.admins.hasPasskey(current.user.id)) return c.redirect("/admin/login");
-  const body = adminPasskeyBody(deviceLabel(c.req.header("user-agent")));
+  const login = openedAt(c, "/admin/login");
+  if (!current || adminStep(current) !== "passkey") return c.redirect(login);
+  const { id, email } = current.user;
+  if (await c.var.store.admins.hasPasskey(id)) return c.redirect(login);
+  const body = adminPasskeyBody({
+    notice: switchedStaffNotice(c, email),
+    member: id,
+    email,
+    label: deviceLabel(c.req.header("user-agent")),
+  });
   return render(c, "パスキーの登録", body, { passkey: true });
 });
