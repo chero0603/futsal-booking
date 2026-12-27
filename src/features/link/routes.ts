@@ -4,6 +4,7 @@ import { isLeft } from "../../domain/line-permission.ts";
 import { canRemove, providerSchema } from "../../domain/member.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
+import { sentValues } from "../../http/forms.ts";
 import {
   forgetRevoked,
   goToLine,
@@ -99,7 +100,11 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   if (s instanceof Response) return s;
   const accounts = await loadAccounts(c);
   const targets = accounts.filter((a) => a.providerId === provider);
-  if (!targets.length || !canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
+  const { line } = await sentValues(c);
+  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
+  const alreadyGone = () => c.redirect(isLeft(line) ? "/mypage?done=unlinked-line" : "/mypage");
+  if (!targets.length) return alreadyGone();
+  if (!canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
   const permission = await permissionOf(c, provider, s.user.id);
   // 2 つ以上あれば、すべて外す。1 つずつ外すと、LINE の許可を取り消していない方だけが外れることがある
   let isRemoved = false;
@@ -111,8 +116,7 @@ link.post("/unlink/:provider{line|google}", async (c) => {
     });
     isRemoved ||= res.ok;
   }
-  // 続けて 2 回押すと、上で確かめた後に、先の要求が外していることがある
-  if (!isRemoved) return c.redirect("/mypage");
+  if (!isRemoved) return alreadyGone();
   forgetRevoked(c);
   return c.redirect(`/mypage?done=${isLeft(permission) ? "unlinked-line" : "unlinked"}`);
 });

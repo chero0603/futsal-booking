@@ -464,8 +464,10 @@ test("LINE の画面にいる間に会員が替わったら、LINE に何も送�
         const location = await goFrom(tab, at);
         if (logsOut) await tab.post("/logout");
         await signIn(app, tab, "jiro@example.jp");
+        tab.cookies.set("line_revoked", "前に取り消した印");
         const back = await keeps(app, () => agree(tab, location));
         assert.deepEqual([back.location, calls], [`${at.path}?switched=1`, []]);
+        assert.equal(tab.cookies.has("line_revoked"), false, "許可がまた付いたので、印を消す");
         assert.equal(reopens(await tab.get(back.location ?? "")), at.path);
         const shown = screen(await tab.get(at.path));
         assert.deepEqual([shown.notices, shown.actions], [[SWITCHED], [goAction(at), leaveAction(at)]]);
@@ -614,7 +616,7 @@ test("取り消した印は、書き換えるか、その後に LINE でログ�
   }
 });
 
-test("続けて 2 回押すか、同じ URL に 2 回戻っても、取り消せたなら、取り消した画面が出る", async (t) => {
+test("続けて 2 回押すか、同じ URL に 2 回戻っても、取り消すのは 1 回だけ。取り消したと言えないときは、もう一度進める", async (t) => {
   for (const at of SCREENS) {
     const { app, tab } = await ready(t);
     line(t);
@@ -632,9 +634,46 @@ test("続けて 2 回押すか、同じ URL に 2 回戻っても、取り消せ
     const again = await agree(tab, second.location);
     assert.equal(again.location, `${at.path}?line=failed`);
     const page = screen(await tab.get(again.location ?? ""));
-    assert.deepEqual([page.notices, page.actions], [[revoked(at)], [finishAction(at)]]);
+    assert.deepEqual([page.notices, page.actions], [[FAILURES.failed], [goAction(at), leaveAction(at)]]);
     assert.deepEqual(rows(app, "user", "id"), [["u1"]]);
   }
+});
+
+test("取り消した後に、残っていた LINE の画面でもう一度許可して戻ると、許可がまた付くので、取り消したとは出さない", async (t) => {
+  for (const at of SCREENS) {
+    const { app, tab } = await ready(t);
+    line(t);
+    const { text } = await tab.get(at.path);
+    const first = await tab.post(`${at.path}/revoke`, sentBy(text));
+    const second = await tab.post(`${at.path}/revoke`, sentBy(text));
+    assert.equal((await agree(tab, second.location)).location, at.path);
+    assert.deepEqual(screen(await tab.get(at.path)).actions, [finishAction(at)]);
+    // 許可せずに戻ったときは、取り消したまま
+    const state = new URL(first.location ?? "").searchParams.get("state");
+    await tab.get(`/api/auth/callback/line?error=ACCESS_DENIED&state=${state}`);
+    assert.deepEqual(screen(await tab.get(at.path)).actions, [finishAction(at)]);
+    assert.equal((await keeps(app, () => agree(tab, first.location))).location, "/login?error=state_mismatch");
+    assert.deepEqual(screen(await tab.get(at.path)).actions, [goAction(at), leaveAction(at)]);
+    assert.equal((await press(tab, at.path, `許可を残したまま、${at.button}`)).location, at.left[0]);
+  }
+});
+
+test("「許可を残したまま、解除する」を続けて 2 回押しても、後の画面で、許可が残っていて自分で外せることが分かる", async (t) => {
+  const { app, tab } = await ready(t);
+  const { text } = await tab.get("/unlink/line");
+  const leave = text.split("LINEの画面を開けないとき")[1] ?? "";
+  for (const _ of [1, 2]) {
+    const { location } = await tab.post("/unlink/line", sentBy(leave));
+    assert.equal(location, "/mypage?done=unlinked-line");
+  }
+  assert.deepEqual(rows(app, "account", "id"), []);
+  // 許可を取り消してから外した画面を、もう一度送っても、残っているとは言わない
+  addAccount(app, "line");
+  line(t);
+  assert.equal(await pass(app, tab, SCREENS[0]), "/unlink/line");
+  const sent = sentBy((await tab.get("/unlink/line")).text);
+  assert.equal((await tab.post("/unlink/line", sent)).location, "/mypage?done=unlinked");
+  assert.equal((await tab.post("/unlink/line", sent)).location, "/mypage");
 });
 
 test("LINE を 2 つ登録している会員は、片方を取り消すと、もう片方の許可が残っていることを知る。もう片方も取り消すと、どちらの許可も残さずに終えられる。どちらでも、両方の LINE が外れる", async (t) => {

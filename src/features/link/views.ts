@@ -1,6 +1,6 @@
 // ログイン方法の解除を確かめる画面（HTML）
 import { html } from "hono/html";
-import { alert, type Html, memberButton } from "../../http/views/layout.ts";
+import { alert, type Html, openedBy } from "../../http/views/layout.ts";
 import { finishBody, type PermissionView, revokedNotice } from "../../http/views/line-permission.ts";
 
 /** name は、解除する方法の名前、permission は、LINE に出した許可（Google なら none）、member は、画面を開いた会員の番号 */
@@ -19,6 +19,8 @@ ${revokedNotice(last)}${alert(v.notice)}
 <p>解除すると、${v.name}ではログインできなくなります。ほかの登録済みの方法でログインしてください。</p>
 ${finishBody({
   ...last,
-  finish: (label) => memberButton(v.action, label, v.member, "btn btn-danger"),
+  finish: (label) => html`
+<form method="post" action="${v.action}"><input type="hidden" name="line" value="${v.permission}">${openedBy(v.member)}
+<button type="submit" class="btn btn-danger">${label}</button></form>`,
 })}`;
 }

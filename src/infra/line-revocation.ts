@@ -106,14 +106,21 @@ async function comeBack(
 ) {
   const query = z.object({ state: z.string(), code: z.string().optional().catch(undefined) }).safeParse(ctx.query);
   if (!query.success) return;
-  const parsed = stateSchema.safeParse(await parseGenericState(ctx, query.data.state, STATE).catch(() => null));
-  if (!parsed.success) return;
+  const { code, state } = query.data;
+  // LINE の画面で同意して戻ると（コードが付く）、許可がまた付く。取り消し終えなければ、前に取り消した印を消す
+  const forget = () => {
+    if (code) ctx.setCookie(REVOKED_COOKIE, "", cookieOptions(config, 0));
+  };
+  const parsed = stateSchema.safeParse(await parseGenericState(ctx, state, STATE).catch(() => null));
+  if (!parsed.success) return forget();
   const { callbackURL, codeVerifier, serverContext } = parsed.data;
   const { member } = serverContext;
   const backWith = (line: RevokeFailure) => ctx.redirect(`${callbackURL}?line=${line}`);
   // LINE の画面にいる間に、同じブラウザで会員が替わっていたら、何も送らずに、いまの会員の画面を見せ直す
-  if ((await getSessionFromCtx(ctx))?.user.id !== member) throw ctx.redirect(`${callbackURL}?switched=1`);
-  const { code } = query.data;
+  if ((await getSessionFromCtx(ctx))?.user.id !== member) {
+    forget();
+    throw ctx.redirect(`${callbackURL}?switched=1`);
+  }
   if (!code) throw backWith("cancelled");
   let done: Awaited<ReturnType<typeof revoke>>;
   try {
@@ -121,6 +128,7 @@ async function comeBack(
     done = await revoke(ctx, secrets.line, member, { code, code_verifier: codeVerifier });
   } catch {
     emit({ event: "line.revoke_failed" });
+    forget();
     throw backWith("failed");
   }
   if (!done) throw backWith("other");

@@ -54,7 +54,7 @@
 | `POST` `/email/change/resend` | なし | コードの画面と再送の案内 | 確認コード | なし | なし |
 | `POST` `/email/change/verify` | 確認コード | `/mypage?done=email` | 前のアドレスに不正検知通知（新しいアドレスは伏せる）、新しいアドレスに変更完了通知 | 記録（メールアドレスの変更） | `change_email` を消す |
 | `GET` `POST` `/link/:provider{line\|google}` | なし | 確認の画面、LINE・Google の認可の画面へ | 連携成功後に会員情報変更通知 | なし | Better Auth の state、`reauth_intent` |
-| `GET` `POST` `/unlink/:provider{line\|google}` | LINE の画面から戻ったときの `?line`（取り消せなかったわけ）と `?switched`。確定するときは、開いた会員の番号 | 確認の画面、`/mypage?done=unlinked`（LINE に許可を残したら `unlinked-line`） | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent`。`line_revoked` を消す |
+| `GET` `POST` `/unlink/:provider{line\|google}` | LINE の画面から戻ったときの `?line`（取り消せなかったわけ）と `?switched`。確定するときは、LINE に許可が残るかと、開いた会員の番号 | 確認の画面、`/mypage?done=unlinked`（LINE に許可を残したら `unlinked-line`） | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent`。`line_revoked` を消す |
 | `POST` `/unlink/line/revoke` | 開いた会員の番号と、LINE を選び直すか（`?choose`） | LINE の認可の画面へ。送れなければ `/unlink/line` か `/mypage` | なし | なし | `line_revoke`（LINE の画面にいる間の情報）、`reauth_intent` |
 | `GET` `/passkeys/add` | `?switched`（登録を断られたときに、スクリプトが付ける。外した URL で見せ直す） | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
@@ -63,7 +63,7 @@
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/help/delete-account` | なし | 退会の案内（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON。ID・登録した日時・ユーザーネーム・メールアドレスと、確認済みか・アイコンの URL・氏名とその読み・電話番号。未設定の項目は `null`）。未ログインは 401 | なし | なし | なし |
-| `GET` `/api/auth/callback/:provider{line\|google}` | LINE・Google からの code・state | 会員なら、始めたときに決めた画面（`/mypage` など）。新しい人は会員を作らず `/login?error=SIGNUP_REQUIRED`、失敗は `?error` を付けて、始めた画面（`/login` など）。LINE の許可の取り消しなら、ログインさせずに、始めた画面（`/unlink/line` か `/account/delete`。取り消せなければ `?line` か `?switched` を付ける） | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法を足したら会員情報変更通知 | 会員なら記録（ログイン・LINE と Google の追加）。取り消しの失敗は `line.revoke_failed` | セッション・端末（会員）、`signup`（新しい人）、`line_revoked`（許可を取り消した印。10 分）。Better Auth の state と `line_revoke` を消す |
+| `GET` `/api/auth/callback/:provider{line\|google}` | LINE・Google からの code・state | 会員なら、始めたときに決めた画面（`/mypage` など）。新しい人は会員を作らず `/login?error=SIGNUP_REQUIRED`、失敗は `?error` を付けて、始めた画面（`/login` など）。LINE の許可の取り消しなら、ログインさせずに、始めた画面（`/unlink/line` か `/account/delete`。取り消せなければ `?line` か `?switched` を付ける） | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法を足したら会員情報変更通知 | 会員なら記録（ログイン・LINE と Google の追加）。取り消しの失敗は `line.revoke_failed` | セッション・端末（会員）、`signup`（新しい人）、`line_revoked`（許可を取り消した印。10 分。同意して戻ったのに取り消せなければ消す）。Better Auth の state と `line_revoke` を消す |
 | `GET` `POST` `/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答、登録では画面を開いた会員の番号（`x-opened-by`） | Better Auth の応答。登録はログインから 10 分以内の本人だけ。ログインでは、本人のセッションと会員の情報（JSON） | ログインは新しい端末の通知、登録は会員情報変更通知 | 記録（ログイン・パスキーの追加） | チャレンジの Cookie、セッション・端末 |
 
 ### 観点ごとの守りとテスト
