@@ -130,6 +130,21 @@ test("ブラウザが途中の Cookie を捨てた後に戻っても、コード
   }
 });
 
+test("2 つのタブで別々の枠からログインを始め、先のタブに戻っても、後のタブの枠へは送らない。後のタブは、自分の枠に戻る", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  addAccount(app, "line");
+  answerAs(t, profileOf("line"));
+  const tab = app.browser();
+  const start = (next: string) => tab.post(`/login/line?${new URLSearchParams({ next })}`);
+  const [first, second] = ["/f/umi/book?court=A", "/f/umi/book?court=B"] as const;
+  const [a, b] = [await start(first), await start(second)];
+  const back = await tab.get((await comeBack(tab, "line", a.location)).location ?? "");
+  assert.equal(back.location, "/login?error=state_mismatch");
+  assert.ok(!(await tab.get(back.location ?? "")).text.includes("/f/umi/book"));
+  assert.equal((await comeBack(tab, "line", b.location)).location, second);
+});
+
 test("ほかのブラウザに戻ったとき・別の行き来の途中・書き換えた Cookie では、コードを送らずに断る。元のブラウザは、続きから戻れる", async (t) => {
   const { app, tab } = await signedIn(t);
   addAccount(app, "line");
