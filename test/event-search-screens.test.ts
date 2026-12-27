@@ -206,7 +206,9 @@ test("札に、付けた印が、アイコンと文字で出る。印もレベ�
       [["1人でもOK", "ボールあり", "ビブスあり", "くつを借りられる"]],
       type,
     );
-    assert.equal(names(html, /(はじめて歓迎)/g).length, 1, "レベルは、時刻の横に 1 回だけ");
+    assert.equal(names(html, /(はじめて歓迎)/g).length, 1, "レベルは 1 回だけ");
+    const level = /(<\/strong><span class="with-sign"><svg class="sign"[^>]*><path [^>]*><\/svg>はじめて歓迎<\/span>)/g;
+    assert.equal(names(html, level).length, 1, "レベルは、時刻の横に、アイコンと文字で出る");
   }
 });
 

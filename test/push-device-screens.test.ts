@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 import { pushReply } from "../app/src/bridge.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, NAMES, opened, waitOf } from "./entries.ts";
-import { addOther, MINUTE, rows, screen, sentBy, signedIn, signIn, type Tab } from "./flows.ts";
+import { addOther, MINUTE, rows, screen, sentBy, signedIn, signIn, type Tab, withoutRandom } from "./flows.ts";
 import { h, plain } from "./ledger.ts";
 import { book } from "./reserve.ts";
 
@@ -309,7 +309,7 @@ test("形の違う番号は断る。送られた値は、断った画面にも�
   ]) {
     const refused = await tab.post("/push", { token });
     assert.equal(refused.status, 400, token);
-    assert.doesNotMatch(refused.text, /PushToken|aaaa/, token);
+    assert.doesNotMatch(withoutRandom(refused.text), /PushToken|aaaa/, token);
   }
   assert.equal((await tab.post("/push")).status, 400);
   assert.deepEqual(rows(app, "pushDevice", "token"), []);

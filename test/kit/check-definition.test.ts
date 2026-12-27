@@ -235,3 +235,12 @@ test("定期（schedule）でも手動でも、既定ブランチをシェルの
     /Set origin HEAD\s+shell: bash\s+env:\s+PRIMARY: \$\{\{ github\.event\.repository\.default_branch \|\| github\.ref_name \}\}\s+run: git remote set-head origin "\$PRIMARY"/,
   );
 });
+
+test("どのワークフローの checkout も、GitHub のトークンを作業ツリーに残さない", () => {
+  for (const name of readdirSync(new URL("../../.github/workflows/", import.meta.url))) {
+    const steps = read(`.github/workflows/${name}`).split(/\n\s+- /);
+    const checkouts = steps.filter((step) => step.startsWith("uses: actions/checkout@"));
+    assert.ok(checkouts.length > 0, name);
+    for (const step of checkouts) assert.match(step, /\n\s+persist-credentials: false(\n|$)/, name);
+  }
+});
