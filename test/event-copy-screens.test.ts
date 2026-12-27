@@ -229,6 +229,14 @@ async function put({ bindings }: App, over: NewEvent, ...times: (readonly [strin
   const id = await eventStore(bindings.DB).add("t1", event({ courtIds: ["B"], ...over, times: spans }), STAFF);
   return id ?? assert.fail("イベントができない");
 }
+/** ほかの施設「やま」のコートに、date の 10〜12 時のイベントを置く */
+async function putAway(app: App, date: string) {
+  addTenant(app, "t2", "やま");
+  app.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('Z', 't2', 'Z', 0)`);
+  const times = [{ startAt: timeOf(date, h(10)), endAt: timeOf(date, h(12)), detail: "" }];
+  const away = event({ name: "やまの回", courtIds: ["Z"], times });
+  assert.ok(await eventStore(app.bindings.DB).add("t2", away, STAFF));
+}
 /** 前のイベントの札を、上から順に、リンク先と、見えている文にする */
 const cards = (html: string) =>
   [...html.matchAll(/<li><a href="([^"]*)">(.*?)<\/a><\/li>/gs)].map(([, href = "", text = ""]) => [href, plain(text)]);
@@ -277,7 +285,10 @@ test("前のイベントを、名前の一部で探せる。空白と、大文�
   assert.deepEqual(await found("個サル"), ["朝の個サル"]);
   for (const text of ["ナイトcup", "ナイト　c", " ト c ", "ト CUP"])
     assert.deepEqual(await found(text), ["ナイト CUP"], text);
-  for (const text of ["", " 　"]) assert.deepEqual(await found(text), all, "さがしていないのと同じ");
+  for (const text of ["", " 　"]) {
+    assert.deepEqual(await found(text), all, "さがしていないのと同じ");
+    assert.equal(lead(await search(tab, text)), GROUPED);
+  }
   for (const text of ["%", "_", "<B>", "0%の"]) assert.deepEqual(await found(text), [all[2]], text);
 
   const some = await search(tab, "個サル");
@@ -301,11 +312,7 @@ test("前のイベントは 20 件まで出し、続きは名前でさがして�
   const { app, tab } = await opened(t);
   await put(app, { name: "1 年より前" }, ["2025-12-22", h(22), h(24)]);
   await put(app, { name: "ちょうど 1 年前" }, ["2025-12-23", h(0), h(1)]);
-  addTenant(app, "t2", "やま");
-  app.db.exec(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('Z', 't2', 'Z', 0)`);
-  const others = { startAt: timeOf(FRIDAY, h(10)), endAt: timeOf(FRIDAY, h(12)), detail: "" };
-  const away = event({ name: "やまの回", courtIds: ["Z"], times: [others] });
-  assert.ok(await eventStore(app.bindings.DB).add("t2", away, STAFF));
+  await putAway(app, FRIDAY);
   assert.deepEqual(
     cards((await tab.get(RECENT)).text).map(([, text]) => text?.split(" 20")[0]),
     ["ちょうど 1 年前"],
@@ -383,9 +390,10 @@ test("イベントの一覧の「複製する」を 1 回押すと、複製す�
   assert.deepEqual([(await listOf(EVENTS)).paths[0], (await listOf(ENDED)).paths[0]], [night, morning]);
 });
 
-test("終わったイベントは、新しい順に 50 件ずつ出し、前と後へ進める。1 つも無ければ、無いと出す", async (t) => {
+test("終わったイベントは、新しい順に 50 件ずつ出し、前と後へ進める。ほかの施設のものは出さず、1 つも無ければ、無いと出す", async (t) => {
   const { app, tab } = await opened(t);
   await make(tab);
+  await putAway(app, "2026-12-20");
   const empty = await tab.get(ENDED);
   assert.deepEqual([screen(empty).title, screen(empty).heading], ["終わったイベント", "終わったイベント"]);
   assert.match(empty.text, /<p>終わったイベントは、ありません。<\/p>/);
