@@ -1,6 +1,5 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
-import { type CustomerNote, MAX_CAUTION, MAX_CUSTOMER_NOTE } from "../../domain/customer.ts";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { telHref } from "../../http/views/booking.ts";
 import {
@@ -17,6 +16,12 @@ import { cautionBand } from "../../http/views/visit.ts";
 
 /** さがす欄に入れられる長さ */
 export const MAX_TEXT = 60;
+/** メモと注意に入れられる長さ */
+export const MAX_NOTE = 500;
+export const MAX_CAUTION = 50;
+
+/** スタッフだけが見る、メモと、帯で出す注意。書いていなければ空 */
+type Note = { note: string; caution: string };
 
 /** member は、メンバーかどうかと、その期限。teamName と memo は、いちばん新しい予約のもの（無ければ空） */
 type Row = {
@@ -122,7 +127,7 @@ const bookingList = (bookings: BookingRow[]) =>
  * 予約を入れる台帳、edit と writing は、連絡先とメンバーの期限を直す画面と、メモと注意を書く画面。phone と email は、無ければ空
  */
 export const customerBody = (
-  v: CustomerNote & {
+  v: Note & {
     name: string;
     summary: string[];
     notice: string | null;
@@ -185,7 +190,7 @@ const otherText = (text: string | undefined) =>
     : html`<p class="callout lines">${text ? `ほかの人が書いた文：${text}` : "ほかの人が、空にしました。"}</p>`;
 
 /** メモと注意を書く画面。seen は、見ていた内容。others は、ほかの人も直していた欄の、いまの内容 */
-export const noteBody = (v: Editing & { seen: CustomerNote; others: Partial<CustomerNote> }): Html =>
+export const noteBody = (v: Editing & { seen: Note; others: Partial<Note> }): Html =>
   html`${editHead("メモと注意を書く", v)}
 <p>スタッフだけに見えます。お客さん本人と、外部スタッフには見えません。</p>
 <form method="post" action="${v.action}" class="stack">
@@ -202,8 +207,8 @@ ${otherText(v.others.caution)}
 ${areaField({
   ...valueOf(v, "note"),
   label: "メモ",
-  hint: `この画面にだけ出ます。${MAX_CUSTOMER_NOTE} 文字まで。`,
-  maxlength: MAX_CUSTOMER_NOTE,
+  hint: `この画面にだけ出ます。${MAX_NOTE} 文字まで。`,
+  maxlength: MAX_NOTE,
 })}
 ${otherText(v.others.note)}
 <button type="submit" class="btn">保存する</button>

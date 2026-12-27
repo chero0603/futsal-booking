@@ -5,9 +5,21 @@ import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { enter, filled, make } from "./events.ts";
-import { addMember, addStaff, addTenant, press, rows, screen, staffTab, TARO as EMAIL, type Tab } from "./flows.ts";
+import { enter, filled, make, publicPath } from "./events.ts";
+import {
+  addMember,
+  addStaff,
+  addTenant,
+  press,
+  rows,
+  screen,
+  signIn,
+  staffTab,
+  TARO as EMAIL,
+  type Tab,
+} from "./flows.ts";
 import { book, FRIDAY, h, names, opened, PHONE, plain, select, send, TOP } from "./ledger.ts";
+import { at as reserveAt, book as reserve } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
 
 const LIST = `${TOP}/customers`;
@@ -507,6 +519,68 @@ test("メモを確かめてから書き込むまでに変わったときも、�
     assert.equal(audit(app).length, status === 302 ? 2 : 1, sql);
     t.mock.timers.reset();
   }
+});
+
+test("メモと注意は、本人の画面にも、本人へのメールにも、操作の記録にも出ない。記録には、変えたことだけが残る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  const booked = await reserve(member);
+  const event = await make(tab, { date: FRIDAY, start: String(h(15)), end: String(h(17)) });
+  const [id] = rows(app, "customer", "id")[0] ?? [];
+  const path = `${LIST}/${String(id)}`;
+  enter(app, event, 1);
+  app.db.prepare(`UPDATE "eventEntry" SET "customerId" = ?`).run(String(id));
+  await writeNote(tab, path, { note: "角を好む", caution: "大声の苦情" });
+  await writeNote(tab, path, { note: "" });
+  await writeNote(tab, path, { caution: "料金でもめた" });
+  assert.deepEqual(rows(app, "customer", "userId", "note", "caution")[0], ["u1", "", "料金でもめた"]);
+  await writeNote(tab, path, { note: "角を好む" });
+
+  const secret = /角を好む|料金でもめた|大声の苦情|注意：/;
+  const reads = async (url: string) => {
+    const { status, text } = await member.get(url);
+    assert.equal(status, 200, url);
+    assert.doesNotMatch(text, secret, url);
+    return text;
+  };
+  const own = await reads("/reservations");
+  assert.match(own, /うみ/, "予約が出ている");
+  const opens = hrefs(own).filter((href) => /^\/(reservations|f)\//.test(href));
+  assert.ok(opens.length > 1, "予約と申し込みの画面へのリンク");
+  for (const url of [
+    ...opens,
+    booked,
+    "/mypage",
+    "/mypage?edit=customer",
+    "/account/delete",
+    "/f/umi",
+    publicPath(event),
+  ])
+    await reads(url);
+  await reads(reserveAt("/book", { start: String(h(10)), end: String(h(12)) }));
+
+  await press(tab, `${TOP}/bookings/${booked.split("/").at(-1)}`, "施設の都合で、0円で取り消す");
+  await app.settle();
+  const mails = app.mails().filter(({ to }) => to === EMAIL);
+  assert.ok(
+    mails.some(({ subject }) => /取り消/.test(subject)),
+    "取り消しのメールを送った",
+  );
+  assert.doesNotMatch(JSON.stringify(app.mails()), secret);
+
+  const operation = `customer.change / staff / s1 / t1`;
+  assert.deepEqual(audit(app), [
+    `${operation} / メモ、注意`,
+    `${operation} / メモ`,
+    `${operation} / 注意`,
+    `${operation} / メモ`,
+  ]);
+  assert.doesNotMatch(JSON.stringify(app.db.prepare(`SELECT * FROM "auditLog"`).all()), secret);
+  const log = (await tab.get(`${TOP}/log`)).text;
+  assert.match(log, /お客さんの情報を変更/);
+  assert.doesNotMatch(log, secret);
 });
 
 /** 「予約を入れる」で選んだ人の、台帳の上に出る知らせ */

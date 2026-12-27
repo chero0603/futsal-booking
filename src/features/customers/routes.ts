@@ -8,8 +8,6 @@ import {
   type CustomerContent,
   type CustomerNote,
   expiringDays,
-  MAX_CAUTION,
-  MAX_CUSTOMER_NOTE,
   MAX_LISTED,
   memberChange,
   memberLabel,
@@ -41,7 +39,7 @@ import {
 import { type Booking, courtName, eventLink, opened, stateOf } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
-import { customerBody, customersBody, editBody, MAX_TEXT, newBody, noteBody } from "./views.ts";
+import { customerBody, customersBody, editBody, MAX_CAUTION, MAX_NOTE, MAX_TEXT, newBody, noteBody } from "./views.ts";
 
 export const customers = new Hono<AppEnv>();
 
@@ -310,7 +308,7 @@ const NOTE = `${CUSTOMER}/note`;
 const CLASHED =
   "見ている間に、ほかの人も直していました。ほかの人が書いた文を、欄の下に出しました。残す文を確かめて、もう一度「保存する」を押してください。";
 const noteForm = z.object({
-  note: paragraph("メモ", MAX_CUSTOMER_NOTE),
+  note: paragraph("メモ", MAX_NOTE),
   caution: optionalLine("注意", MAX_CAUTION),
 });
 /** 画面を開いたときのメモと注意（送られていなければ undefined）。改行は、欄と同じようにそろえる（ブラウザは CRLF で送る） */

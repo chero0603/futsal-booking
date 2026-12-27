@@ -9,9 +9,6 @@ export type CustomerContent = { name: string; phone: string; email: string | nul
 
 /** お客さんについて、スタッフだけが見る、メモと、帯で出す注意（docs/booking-staff.md「お客さんの画面」）。書いていなければ空 */
 export type CustomerNote = { note: string; caution: string };
-/** メモと注意の長さの上限 */
-export const MAX_CUSTOMER_NOTE = 500;
-export const MAX_CAUTION = 50;
 
 /** 一覧に出す人数 */
 export const MAX_LISTED = 50;
