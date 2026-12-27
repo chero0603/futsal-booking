@@ -613,6 +613,26 @@ test("審査用のログイン: LINE から始めた会員登録でも、審査�
   assert.deepEqual(rows(app, "reviewer", "email"), [[REVIEW.email]]);
 });
 
+test("審査用のログイン: 3 回間違えた後は、審査用のコードを入れても、違うコードと同じに見える（毎回同じコードなので、合ったと分かると、何度でも試して当てられる）", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  for (const isMember of [false, true]) {
+    if (isMember) addMember(app, { email: REVIEW.email });
+    app.db.exec('DELETE FROM "throttle"');
+    const tab = app.browser();
+    await tab.post("/login/email", { email: REVIEW.email });
+    const tried = async (otp: string) => {
+      const { status, text } = await tab.post("/login/email/verify", { otp });
+      return { status, text: text.replaceAll(otp, "＊"), left: rows(app, "verification", "value") };
+    };
+    for (let i = 0; i < 3; i++) await tried("9".repeat(20));
+    const wrong = await tried("9".repeat(20));
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.text, /data-wait="30"/);
+    assert.deepEqual(await tried(REVIEW.code), wrong, isMember ? "会員" : "会員のいないアドレス");
+  }
+});
+
 test("審査用のログイン: ほかのアドレスでは、審査用のコードは通らない。コードを確かめるまでの応答は、審査用のアドレスでも同じ", async (t) => {
   skipWaits(t);
   const app = startAt(t, REVIEW_ON);
