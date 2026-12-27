@@ -213,4 +213,4 @@ Mac でも開発の仕組みが動くことは、`.github/workflows/cross-platfo
 
 ### マイグレーションを足すとき
 
-Better Auth のプラグインや `src/infra/schema.ts` を変えたら、`npm run migration:generate` で新しいマイグレーションを作ります。ローカルには `npm run dev` を起動し直すと、本番には `npm run deploy` で適用されます。
+Better Auth の版・プラグインか `src/infra/schema.ts` を変えて、表の形が変わったら（足し忘れると `test/schema.test.ts` が落ちます）、`npm run migration:generate` で新しいマイグレーションを作ります。ローカルには `npm run dev` を起動し直すと、本番には `npm run deploy` で適用されます。

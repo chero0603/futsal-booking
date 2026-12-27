@@ -33,6 +33,8 @@ export const commonOptions = (
     rateLimit: { enabled: true, storage: "database", window: 60, max: 60 },
     advanced: {
       cookiePrefix,
+      // 要求のたびに作るので、切らないと、画面を開くたびに、表の形を確かめる文が表の数だけ流れる。形は test/schema.test.ts が確かめる
+      database: { validateSchema: false },
       useSecureCookies: config.secure,
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       // 送信などを待たずに応答する（会員の確認コードの送信は、画面が auth.ts の sendCode で終わりを待つ）

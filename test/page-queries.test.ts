@@ -1,0 +1,51 @@
+// 画面を 1 回開くたびに、D1 に流す文の数。D1 は読んだ行の数で料金が決まり、無料プランでは、1 日の上限に届くと、だれもログインも予約もできない
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { App } from "./app.ts";
+import { addMember, adminTab, signIn, type Tab } from "./flows.ts";
+import { opened, TOP } from "./ledger.ts";
+
+/**
+ * いまの数（下の表）から、増えてもよい数。機能を足して 1〜2 文増えるのは止めない。止めたいのは、画面に要らない文が、ライブラリや共通の処理から
+ * まとめて流れること（Better Auth の、表の形の確かめは、1 つの認証で 30 文を超える）。超えたら、要る文かを確かめて、要るなら、いまの数を直す
+ */
+const ROOM = 5;
+/** 画面のスクリプトが直接呼ぶ、認証の API */
+const PASSKEY = "api/auth/passkey/generate-authenticate-options";
+
+/** path を開いて、応答の後の処理も含めて、流れた文 */
+async function queriesOf(app: App, tab: Tab, path: string) {
+  await app.settle();
+  const sent: string[] = [];
+  app.hook.before = (sql, batch) => void sent.push(...(batch ?? [sql]));
+  const { status } = await tab.get(path);
+  await app.settle();
+  app.hook.before = () => {};
+  assert.equal(status, 200, path);
+  return sent;
+}
+
+test("画面を開いても、認証の API を呼んでも、表の形を確かめる文は流れず、文の数は、いまの数から大きく増えない。会員・スタッフ・サービス管理者のどれでも同じ", async (t) => {
+  const { app, tab: staff } = await opened(t);
+  const [guest, member] = [app.browser(), app.browser()];
+  addMember(app);
+  await signIn(app, member);
+  const admin = await adminTab(app);
+  for (const [who, tab, pages] of [
+    ["ログインしていない人", guest, { "/login": 0, "/staff/login": 0, "/admin/login": 0, "/f/umi": 4 }],
+    ["会員", member, { "/mypage": 7, "/f/umi": 7, "/reservations": 4 }],
+    ["スタッフ", staff, { [TOP]: 8, [`${TOP}/schedule`]: 8, [`${TOP}/customers`]: 6 }],
+    ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
+    ["認証の API", guest, { [`/${PASSKEY}`]: 3, [`/staff/${PASSKEY}`]: 3, [`/admin/${PASSKEY}`]: 3 }],
+  ] as const)
+    for (const [path, now] of Object.entries(pages)) {
+      const sent = await queriesOf(app, tab, path);
+      const name = `${who}: ${path}`;
+      assert.deepEqual(
+        sent.filter((sql) => /sqlite_master|sqlite_schema|pragma/i.test(sql)),
+        [],
+        name,
+      );
+      assert.ok(sent.length <= now + ROOM, `${name} で ${sent.length} 文:\n${sent.join("\n")}`);
+    }
+});

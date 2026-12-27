@@ -181,9 +181,15 @@ for (const [login, name] of [
   ["recent", "ログインのコードを送ったすぐ後"],
 ] as const) {
   // 後のほうは、途中の情報を読んだ後か、確かめる途中まで進めて、先のほうが終わるのを待つ
-  for (const next of [1, 8])
+  for (const next of [1, 6])
     test(`会員登録: コードの確かめが、どこで重なっても、その後の画面は、会員のアドレスでも同じ（${name}、${next}）`, async (t) => {
-      await same(t, login, async (app, first, miss) => (await twice(app, first, next, miss)).first);
+      let isHeld = false;
+      await same(t, login, async (app, first, miss) => {
+        const hits = await twice(app, first, next, miss);
+        isHeld ||= hits.next;
+        return hits.first;
+      });
+      assert.ok(isHeld, "後のほうを、途中で待たせていない");
     });
 
   test(`会員登録: コードの確かめの途中で、どこから障害が起きても、その後の画面は、会員のアドレスでも同じ（${name}）`, async (t) => {
