@@ -35,8 +35,10 @@ export function readTable(sent: string) {
   const text = `${sent.replace(/\r\n?/g, "\n")}\n`;
   const { mark, records, cells } = isTabbed(text) ? TABBED : COMMAS;
   return [...text.matchAll(records)].map(([record]) =>
-    [...(mark + record.slice(0, -1)).matchAll(cells)].map(([, quoted, plain = ""]) =>
-      (quoted?.replaceAll('""', '"') ?? plain).replace(ESCAPED, "").trim(),
+    [...(mark + record.slice(0, -1)).matchAll(cells)].map(([, quoted, plain]) =>
+      String(quoted?.replaceAll('""', '"') ?? plain)
+        .replace(ESCAPED, "")
+        .trim(),
     ),
   );
 }
@@ -85,7 +87,7 @@ export function guessColumns(first: string[]): Record<string, string> {
   });
   const columns = Object.fromEntries(chosen);
   // 名前の列に姓も入っていれば、名の列は足さない
-  const isFamilyName = /^姓(?!名)/.test(texts[Number(columns["name"])] ?? "");
+  const isFamilyName = texts.some((text, i) => columns["name"] === String(i) && /^姓(?!名)/.test(text));
   return isFamilyName ? columns : { ...columns, givenName: "" };
 }
 

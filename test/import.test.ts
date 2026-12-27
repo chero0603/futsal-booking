@@ -154,9 +154,10 @@ test("貼り付けた表と CSV を、行と値に分ける。引用符が閉じ
 });
 
 test("画面のスクリプトは、サーバーと同じ所で、行を分ける", () => {
-  for (const [why, text] of TABLES) {
+  for (const [why, text, table] of TABLES) {
     const records = [...client.records(text)];
     const rows = readTable(text);
+    assert.deepEqual(rows, table, why);
     assert.equal(records.length, rows.length, why);
     // どこで 2 つに分けて送っても、つなげて読んだものと同じ（タブか、カンマかが分かるように、1 行目はいつも送る）
     const [first = "", ...others] = records;
@@ -196,8 +197,11 @@ test("CSV のファイルは、UTF-8・Shift_JIS・UTF-16 のどれでも読め�
 });
 
 /** 見出しから選んだ列の、見出し */
-const guessed = (headings: string[]) =>
-  Object.fromEntries(Object.entries(guessColumns(headings)).map(([id, at]) => [id, at && headings[Number(at)]]));
+function guessed(headings: string[]) {
+  const columns = guessColumns(headings);
+  assert.equal(typeof columns, "object");
+  return Object.fromEntries(Object.entries(columns).map(([id, at]) => [id, at && headings[Number(at)]]));
+}
 
 test("見出しの違う表で、名前・電話番号・メールアドレス・メンバーの期限の列を選ぶ。似た名前の列は選ばない", () => {
   assert.deepEqual(
@@ -235,6 +239,7 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
     // 姓と名をつなげた列があれば、名は足さない
     [["姓", "名", "顧客名"], { name: "顧客名" }],
     [["姓名", "名", "メール（携帯）"], { name: "姓名", email: "メール（携帯）" }],
+    [["旧姓・氏名", "名"], { name: "旧姓・氏名" }],
     [["会員名", "メール2"], { name: "会員名", email: "メール2" }],
     [["名前", "PCメール", "mail address"], { name: "名前", email: "PCメール" }],
     [["番号", "メモ"], {}],
@@ -250,7 +255,9 @@ test("1 行目が見出しかを見分ける。迷えば 1 人目とする", () 
   assert.equal(hasHeadings(["山田 太郎", "901234567"]), false);
   assert.equal(hasHeadings(["山田 太郎", "info@hotel.example.jp"]), false, "アドレスに「tel」が入っていても");
   assert.equal(hasHeadings(["山田 太郎", "1234-5678"]), false, "短い番号でも");
-  assert.equal(hasHeadings(["名前", "12345678"]), true);
+  assert.equal(hasHeadings(["山田 太郎", "901234567", "期限なし"]), false, "見出しのような値があっても");
+  for (const heading of ["12345678", "会員番号000000001", "2026122700更新"])
+    assert.equal(hasHeadings(["名前", heading]), true, heading);
   assert.equal(hasHeadings([]), false);
 });
 
@@ -281,6 +288,7 @@ test("期限の日付を、よくある書き方から読む。期間や、日�
   const same = ["2027/3/31", "2027-03-31", "2027.3.31", "2027年3月31日", "２０２７／３／３１", " 2027/03/31 "];
   const timed = ["2027/3/31 0:00", "2027/3/31 00:00:00", "2027-03-31T00:00:00", "2027年3月31日(水)", "2027/3/31（水）"];
   for (const text of [...same, ...timed]) assert.equal(isoDay(text), "2027-03-31", text);
+  assert.equal(isoDay("2027/4/1"), "2027-04-01");
   for (const text of [
     "2026/4/1〜2027/3/31",
     "2026/4/1-2027/3/31",
@@ -355,6 +363,7 @@ test("CSV に書き出すと、式として動く文字で始まる値が、た�
 });
 
 test("ひな形の見出しは、そのまま読める", () => {
+  assert.equal(CUSTOMERS_CSV, '\uFEFF"名前","電話番号","メールアドレス","メンバーの期限"\r\n');
   const [first = []] = readTable(CUSTOMERS_CSV.replace("\uFEFF", ""));
   assert.equal(hasHeadings(first), true);
   assert.deepEqual(guessed(first), {
