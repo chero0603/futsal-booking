@@ -347,7 +347,8 @@ function joinSpan(date: string, from: Moment[], to: Moment[], canBeDay: boolean)
 export function readAmount(text: string) {
   const plain = text.normalize("NFKC").replace(/\s/g, "");
   if (!plain) return null;
-  const amount = Number(plain.match(/^[¥\\]?(\d+|\d{1,3}(?:,\d{3})+)円?$/)?.[1]?.replaceAll(",", ""));
+  if (!/^[¥\\]?(?:\d+|\d{1,3}(?:,\d{3})+)円?$/.test(plain)) return undefined;
+  const amount = Number(plain.replace(/\D/g, ""));
   return amount <= MAX_TOTAL ? amount : undefined;
 }
 
