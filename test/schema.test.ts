@@ -7,7 +7,7 @@ import { passkey } from "@better-auth/passkey";
 import { getMigrations } from "better-auth/db/migration";
 import { admin as suspension } from "better-auth/plugins/admin";
 import { adminModels, adminTables, appTables } from "../src/infra/schema.ts";
-import { memoryD1 } from "./d1.ts";
+import { memoryD1, migrate } from "./d1.ts";
 
 /** 表の形: 列（名前・型・必須か）、索引（一意か・列）、参照（列・参照先・消したとき）。並び順と索引の名前は問わない */
 function shape(db: DatabaseSync, table: string) {
@@ -46,4 +46,26 @@ test("マイグレーションを当てた表は、定義（src/infra/schema.ts�
     assert.ok(expected.columns.length >= 5, table);
     assert.deepEqual(shape(migrated, table), expected, table);
   }
+});
+
+test("前に保存した LINE・Google のトークンと期限は、マイグレーションで空にする。ログイン方法のほかの列は変えない", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, { to: "0011" });
+  db.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt", "username")
+    VALUES ('u1', '', 'taro@example.jp', 1, 'c', 'u', 'たろう')`);
+  const tokens = ["accessToken", "refreshToken", "idToken", "accessTokenExpiresAt", "refreshTokenExpiresAt"];
+  const add = db.prepare(
+    `INSERT INTO "account" ("id", "accountId", "providerId", "userId", "scope", "createdAt", "updatedAt", ${tokens.map((c) => `"${c}"`).join(", ")})
+     VALUES (?, ?, ?, 'u1', 'openid,profile', 'c', 'u', ?, ?, ?, ?, ?)`,
+  );
+  add.run("a1", "U-1", "line", "access", "refresh", "id", "2026-12-27T00:00:00.000Z", "2027-03-27T00:00:00.000Z");
+  add.run("a2", "G-1", "google", "access", null, "id", "2026-12-27T00:00:00.000Z", null);
+  const all = () => db.prepare('SELECT * FROM "account" ORDER BY "id"').all();
+  const before = all();
+  migrate(db, { from: "0011" });
+  const empty = Object.fromEntries(tokens.map((column) => [column, null]));
+  assert.deepEqual(
+    all().map((row) => ({ ...row })),
+    before.map((row) => ({ ...row, ...empty })),
+  );
 });

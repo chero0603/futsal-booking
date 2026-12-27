@@ -1,7 +1,6 @@
 // 会員本人の操作の記録（docs/rules.md「会員の操作を記録し、マイページで見せる」。#379）。ログインと設定の変更が
 // 成功したときだけ、会員本人の操作として端末名つきで残す。記録できなくても操作は止めない。マイページの表示は test/mypage.test.ts
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import {
@@ -64,29 +63,6 @@ async function member(t: TestContext) {
 async function providerLogin(t: TestContext, tab: Tab, provider: Provider) {
   answerAs(t, PROFILES[provider]);
   return signInWith(tab, provider);
-}
-
-/**
- * Google が署名したことにした ID トークン（RS256）を作る関数。Google の公開鍵の取得（fetch）を差し替え、この鍵で確かめさせる。
- * 宛先はテストの Google のクライアント ID（test/app.ts）
- */
-function googleIdTokens(t: TestContext) {
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const key = { ...publicKey.export({ format: "jwk" }), kid: "test-key", alg: "RS256", use: "sig" };
-  t.mock.method(globalThis, "fetch", async () => Response.json({ keys: [key] }));
-  const part = (bytes: Uint8Array) =>
-    btoa(String.fromCharCode(...bytes))
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-  const json = (value: object) => part(new TextEncoder().encode(JSON.stringify(value)));
-  return (claims: object) => {
-    const now = Math.floor(Date.now() / 1000);
-    const head = json({ alg: "RS256", kid: "test-key", typ: "JWT" });
-    const body = json({ iss: "https://accounts.google.com", aud: "google-id", iat: now, exp: now + 3600, ...claims });
-    const signature = new Uint8Array(sign("sha256", new TextEncoder().encode(`${head}.${body}`), privateKey));
-    return `${head}.${body}.${part(signature)}`;
-  };
 }
 
 /** 会員情報の変更の通知の宛先 */
@@ -201,36 +177,30 @@ test("設定の変更: メールアドレス・電話番号・パスキー・LIN
   assert.deepEqual(next(), [`account.sign_out_others u1 ${DEVICE}`, `account.sign_out u1 ${DEVICE}`]);
 });
 
-test("LINE・Google の追加: Google の ID トークンで足しても残し、変更を通知する（ログイン中の追加と、ログインのときの自動のつなぎ込み）", async (t) => {
+test("LINE・Google の追加: マイページからの追加も、ログインのときの自動のつなぎ込みも残し、変更を通知する", async (t) => {
   const { app, tab } = await member(t);
-  const token = googleIdTokens(t);
   const next = recorder(app);
-  // ID トークンで足せるのは、Google が持ち主を保証する Gmail か Workspace の確認済みのアドレスだけ（src/infra/auth.ts）
+  // 会員の確認済みのアドレスと同じ、Workspace の確認済みのアドレス（src/infra/auth.ts）
   const profile = { sub: "google-1", email: TARO, email_verified: true, hd: "example.jp" };
-  const linked = await tab.json("/api/auth/link-social", { provider: "google", idToken: { token: token(profile) } });
-  assert.equal(linked.status, 200, linked.text);
+  answerAs(t, profile);
+  const linked = await comeBack(tab, "google", (await tab.post("/link/google", { member: "u1" })).location);
+  assert.equal(linked.location, "/mypage?done=linked");
   assert.deepEqual(next(), [`account.link_google u1 ${DEVICE}`]);
   await app.settle();
   assert.deepEqual(changeMails(app), [TARO], "確認済みのアドレスに 1 通");
 
-  // 会員の確認済みのアドレスと同じ Workspace のアドレスなら、ログインのときに自動でつなぐ（docs/rules.md）
+  // 同じアドレスなら、ログインのときに自動でつなぐ（docs/rules.md）
   app.db.prepare('DELETE FROM "account"').run();
-  const signedInWith = await iphone(app).json("/api/auth/sign-in/social", {
-    provider: "google",
-    idToken: { token: token({ ...profile, sub: "google-2" }) },
-  });
-  assert.equal(signedInWith.status, 200, signedInWith.text);
+  answerAs(t, { ...profile, sub: "google-2" });
+  assert.equal((await signInWith(iphone(app), "google")).location, "/mypage");
   assert.deepEqual(next(), [`account.link_google u1 ${DEVICE}`, `account.sign_in u1 ${DEVICE}`]);
   await app.settle();
   assert.deepEqual(changeMails(app), [TARO, TARO], "自動のつなぎ込みでも 1 通");
 
   // 停止中の会員には足さず、知らせない
   app.db.exec('DELETE FROM "account"; UPDATE "user" SET "banned" = 1');
-  const refused = await iphone(app).json("/api/auth/sign-in/social", {
-    provider: "google",
-    idToken: { token: token({ ...profile, sub: "google-3" }) },
-  });
-  assert.equal(refused.status, 403, refused.text);
+  answerAs(t, { ...profile, sub: "google-3" });
+  assert.match((await signInWith(iphone(app), "google")).location ?? "", /^\/login\?error=BANNED_USER/);
   await app.settle();
   assert.deepEqual(rows(app, "account", "providerId"), []);
   assert.deepEqual(next(), []);

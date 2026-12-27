@@ -1,4 +1,4 @@
-// コートごとの、1 日の営業時間の控え（src/infra/db/court-days.ts、migrations/0011_stats_records.sql）。毎晩の処理が、前の日の分を控える。
+// コートごとの、1 日の営業時間の控え（src/infra/db/court-days.ts、migrations/0012_stats_records.sql）。毎晩の処理が、前の日の分を控える。
 // 決まりは docs/booking-staff.md「数字」。流す文の数は test/query-plan-db.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -9,6 +9,7 @@ import type { AppEnv, C, Services } from "./context.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "./fields.ts";
 import { emailLoginForm, otpForm, readForm } from "./forms.ts";
 import { codePage } from "./pages.ts";
+import { PASSKEY_API } from "./passkey-api.ts";
 import { render } from "./render.ts";
 import { NOTICE_OTP_TYPE, sendCodeTo } from "./send-code.ts";
 import type { Html } from "./views/layout.ts";
@@ -133,11 +134,7 @@ export function codeLogin(o: CodeLogin) {
   });
 
   // 開けるのは、パスキーの登録とログインに使う API だけ。ほかの Better Auth の API は、画面の処理からだけ呼ぶ
-  routes.on(
-    ["GET", "POST"],
-    `/${o.role}/api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}`,
-    (c) => o.auth(c).handler(c.req.raw),
-  );
+  routes.on(["GET", "POST"], `/${o.role}${PASSKEY_API}`, (c) => o.auth(c).handler(c.req.raw));
 
   routes.post(`/${o.role}/logout`, async (c) => {
     const res = await o.auth(c).api.signOut({ headers: c.req.raw.headers, asResponse: true });

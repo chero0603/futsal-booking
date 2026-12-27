@@ -9,7 +9,7 @@ import { providerSchema } from "../domain/member.ts";
 import { ownAudit } from "./own-audit.ts";
 import { SIGNUP_COMPLETE_PATH } from "./signup-completion.ts";
 
-/** ログイン中の会員が Better Auth の API で行う操作。セッションを 1 つ・すべて消す API は閉じている（src/infra/disabled-paths.ts） */
+/** ログイン中の会員が Better Auth の API で行う操作。画面から呼ばないもの（セッションを 1 つ・すべて消す API など）は、入れない */
 const SESSION_ACTIONS = new Map<string, MemberAction>([
   ["/sign-out", "account.sign_out"],
   ["/revoke-other-sessions", "account.sign_out_others"],
@@ -24,7 +24,7 @@ const ACCOUNT_ACTIONS = {
 } as const satisfies Record<"create" | "delete", Record<"line" | "google", MemberAction>>;
 /**
  * ログイン方法の行の作成・削除が、会員によるログイン方法の追加・解除か（操作の記録と、変更の通知に使う）。作成は、新規登録の
- * 完了（会員の作成）のほかはすべて追加（マイページからの追加、ログインのときの自動のつなぎ込み、ID トークンでの追加）。
+ * 完了（会員の作成）のほかはすべて追加（マイページからの追加と、ログインのときの自動のつなぎ込み）。
  * 削除は、解除の API だけを解除とする
  */
 export const isAccountChange = (change: keyof typeof ACCOUNT_ACTIONS, path: string) =>

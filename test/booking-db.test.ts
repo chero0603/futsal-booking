@@ -516,7 +516,7 @@ test("予約の入口が残る。本人がネットで入れたものは「ネ�
 
 test("記録を始める前からある予約と申し込みの、入口と取り消した日時は、分からないまま（空）にする。入口には、決まった値しか入らない", () => {
   const db = new DatabaseSync(":memory:");
-  migrate(db, { to: "0011" });
+  migrate(db, { to: "0012" });
   db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('t1', 't1', 't1', '');
     INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('A', 't1', 'A', 1);
     INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('c', 't1', '', '', '');
@@ -526,7 +526,7 @@ test("記録を始める前からある予約と申し込みの、入口と取�
       "showName", "code", "createdAt", "status") VALUES ('b', 't1', 'A', 'c', '1', '2', '', 0, '[]', '', 1, '1', '', 'canceled');
     INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "customerId", "counts", "people", "price", "fees", "code", "createdAt",
       "status") VALUES ('n', 't1', 'e', 'c', '{}', 1, 0, '[]', '2', '', 'canceled')`);
-  migrate(db, { from: "0011" });
+  migrate(db, { from: "0012" });
   for (const table of ["booking", "eventEntry"]) {
     assert.deepEqual(rowsOf({ db }, table, "source", "canceledAt", "canceledBy"), [[null, null, null]], table);
     for (const source of ["online", "staff", "import"]) db.exec(`UPDATE "${table}" SET "source" = '${source}'`);
