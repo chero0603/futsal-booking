@@ -3,17 +3,26 @@
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
-import { type CustomerContent, type CustomerNote, memberChange } from "../../domain/customer.ts";
-import { MAX_TWINS, type Pair, type Twin, type Use } from "../../domain/customer-merge.ts";
+import {
+  contactChange,
+  type CustomerContent,
+  type CustomerNote,
+  memberChange,
+  noteChange,
+} from "../../domain/customer.ts";
+import { areBothMembers, MAX_TWINS, type Pair, type Twin, type Use } from "../../domain/customer-merge.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { all, changes, date, flag, nullableDate } from "./rows.ts";
 
+/** お客さんの行（"customer"）のアドレスを確かめてある会員。いなければ null */
+const BY_EMAIL = `(SELECT u."id" FROM "user" u WHERE u."email" = "customer"."email" AND u."emailVerified" = 1)`;
 /**
  * お客さんの行（"customer"）が、どの会員のものか。会員と結んだ行と、登録なしで予約した後に、そのアドレスで会員になった人の行。会員のもので
  * なければ null。スタッフが入れただけのアドレスは、同じアドレスの会員がいても、会員のものとはしない
  */
-export const OWNER = `coalesce("userId", iif("emailUsed", (
-  SELECT u."id" FROM "user" u WHERE u."email" = "customer"."email" AND u."emailVerified" = 1), NULL))`;
+export const OWNER = `coalesce("userId", iif("emailUsed", ${BY_EMAIL}, NULL))`;
+/** お客さんの行（"customer"）の予約が、画面に出ている会員（customers.ts の OWN_ROWS と同じ決まり）。いなければ null */
+const VIEWER = `coalesce("userId", ${BY_EMAIL})`;
 
 /** 会員 userId（式）の、確かめたアドレス */
 const verifiedEmail = (userId: string) =>
@@ -57,6 +66,7 @@ const twinRow = z.object({
   caution: z.string(),
   userId: z.string().nullable(),
   owner: z.string().nullable(),
+  viewer: z.string().nullable(),
   knownEmail: z.string().nullable(),
   emailUsed: flag,
 });
@@ -65,7 +75,8 @@ export async function findPair(db: D1Database, tenantId: string, a: string, b: s
   const found = await all(
     db
       .prepare(
-        `SELECT *, ${OWNER} AS "owner", coalesce("email", ${verifiedEmail('"customer"."userId"')}) AS "knownEmail"
+        `SELECT *, ${OWNER} AS "owner", ${VIEWER} AS "viewer",
+           coalesce("email", ${verifiedEmail('"customer"."userId"')}) AS "knownEmail"
          FROM "customer" WHERE "tenantId" = ?1 AND "id" IN (?2, ?3) AND "name" <> ''`,
       )
       .bind(tenantId, a, b),
@@ -109,13 +120,15 @@ export async function usesOf(db: D1Database, tenantId: string, [a, b]: Pair): Pr
   }));
 }
 
-/** 見ていたときから変わっていないかを比べる列と、その値 */
-const SEEN = ["name", "phone", "email", "memberUntil", "note", "caution", "userId"] as const;
-const seenValues = (twin: Twin) => [...SEEN.map((column) => twin[column]), twin.owner];
+/** 見ていたときから変わっていないかを比べるものと、その値 */
+const SEEN = ["name", "phone", "email", "memberUntil", "note", "caution", "userId", "owner", "viewer"] as const;
+const seenValues = (twin: Twin) => SEEN.map((key) => twin[key]);
+/** SEEN を、いまの行から引く式。会員のことは、列に無い */
+const seenSql = (key: (typeof SEEN)[number]) => (key === "owner" ? OWNER : key === "viewer" ? VIEWER : `"${key}"`);
 /** お客さん id が、見ていたときのままか。値は、?first から seenValues の順に渡す */
 const isUnchanged = (id: string, first: number) => `EXISTS (
   SELECT 1 FROM "customer" WHERE "tenantId" = ?1 AND "id" = ${id} AND "name" <> ''
-    AND ${SEEN.map((column, i) => `"${column}" IS ?${first + i}`).join(" AND ")} AND ${OWNER} IS ?${first + SEEN.length})`;
+    AND ${SEEN.map((key, i) => `${seenSql(key)} IS ?${first + i}`).join(" AND ")})`;
 /** お客さん id が申し込んでいるイベント（取り消した申し込みを除く） */
 const enteredBy = (id: string) =>
   `SELECT "eventId" FROM "eventEntry" WHERE "tenantId" = ?1 AND "customerId" = ${id} AND "status" <> 'canceled'`;
@@ -124,9 +137,10 @@ const GONE = `(SELECT "id" FROM "customer" WHERE "tenantId" = ?1 AND "id" = ?2 A
 
 /**
  * gone の予約・申し込み・キャンセル待ちを kept に移し、kept の中身を after にして、gone を消す。どちらかが見ていたときから変わったか、退会
- * したか、同じイベントに 2 人とも申し込んでいるか、gone が会員なのに kept がその会員でなければ、何もせず false。はじめの文が、消える行の
- * 名前を、この 1 回だけの印に変え、続く文は、その印があるときだけ動く（changes() で分かるのは、すぐ前の文だけのため）。印の行は、最後に消える。
- * アドレスは、移す前に消す。いまの共有を止め、送信待ちのお知らせをやめるトリガー（0005_booking.sql）を、残る人の予約には働かせないため
+ * したか、別の会員どうしか、同じイベントに 2 人とも申し込んでいるか、gone が会員なのに kept がその会員でなければ、何もせず false。
+ * はじめの文が、消える行の名前を、この 1 回だけの印に変え、続く文は、その印があるときだけ動く（changes() で分かるのは、すぐ前の文だけの
+ * ため）。印の行は、最後に消える。アドレスは、移す前に消す。いまの共有を止め、送信待ちのお知らせをやめるトリガー（0005_booking.sql）を、
+ * 残る人の予約には働かせないため
  */
 export async function mergeCustomers(
   db: D1Database,
@@ -136,13 +150,15 @@ export async function mergeCustomers(
   now: Date,
 ) {
   if (kept.id === gone.id || gone.userId !== null || (gone.owner !== null && gone.owner !== kept.owner)) return false;
+  if (areBothMembers([kept, gone])) return false;
   const mark = `merge ${crypto.randomUUID()}`;
   const run = (sql: string, ...values: (string | null)[]) => db.prepare(sql).bind(tenantId, gone.id, mark, ...values);
-  const member = memberChange(kept.memberUntil, after.memberUntil);
+  const log = (action: "customer.change" | "customer.change_member", detail: string) =>
+    detail ? [recordIfChanged(db, action, actor, kept.id, now, { detail })] : [];
   const results = await db.batch([
     run(
       `UPDATE "customer" SET "name" = ?3, "email" = NULL WHERE "tenantId" = ?1 AND "id" = ?2
-         AND ${isUnchanged("?2", 5)} AND ${isUnchanged("?4", 6 + SEEN.length)}
+         AND ${isUnchanged("?2", 5)} AND ${isUnchanged("?4", 5 + SEEN.length)}
          AND NOT EXISTS (${enteredBy("?2")} AND "eventId" IN (${enteredBy("?4")}))`,
       kept.id,
       ...seenValues(gone),
@@ -173,7 +189,8 @@ export async function mergeCustomers(
       after.note,
       after.caution,
     ),
-    ...(member ? [recordIfChanged(db, "customer.change_member", actor, kept.id, now, { detail: member })] : []),
+    ...log("customer.change", [contactChange(kept, after), noteChange(kept, after)].filter(Boolean).join("、")),
+    ...log("customer.change_member", memberChange(kept.memberUntil, after.memberUntil)),
     run(`DELETE FROM "customer" WHERE "tenantId" = ?1 AND "id" = ${GONE}`),
   ]);
   return changes(results);

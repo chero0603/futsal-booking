@@ -1622,7 +1622,10 @@ test("2 人を見比べて、残す名前・電話番号・メールアドレス
   );
   assert.match(summaryOf(after.text), /^来店 1 回・最後は 2026年12月10日・来なかった 1 回・メンバー/);
   assert.deepEqual(twinsOf(after.text), []);
-  assert.deepEqual(audit(app), ["customer.merge / staff / s1 / t1 / 消えたほうの ID a"]);
+  assert.deepEqual(audit(app), [
+    "customer.merge / staff / s1 / t1 / 消えたほうの ID a",
+    "customer.change / staff / s1 / t1 / 名前、注意",
+  ]);
   assert.match((await tab.get(`${TOP}/log`)).text, /お客さんを 1 人にまとめる/);
 });
 
@@ -1714,10 +1717,51 @@ test("2 人とも会員なら、まとめるボタンを出さない。送って
     [400, await tab.post(path, sent)],
   ] as const) {
     assert.deepEqual([res.status, screen(res).notices], [status, [BOTH_MEMBERS]]);
-    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset/);
+    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset|スタッフが入れた|直したら/);
     assert.match(res.text, new RegExp(`href="${LIST}/a">お客さんの画面に戻る`));
   }
   assert.deepEqual(everything(app), before);
+});
+
+test("スタッフが入れただけのアドレスでも、別の会員のものなら、まとめられない。アドレスの間違いを先に直すよう案内し、直せば、まとめられる", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  putCustomer(app.db, "a", { name: "山田", email: "a@example.jp", emailUsed: 1 });
+  putCustomer(app.db, "b", { name: "山田", email: EMAIL });
+  await book(tab, { name: "山田", email: EMAIL });
+  const reserved = async () => /予約はありません/.test((await member.get("/reservations")).text);
+  assert.equal(await reserved(), false);
+  const path = comparing("a", "b");
+  const first = (await tab.get(path)).text;
+  // 会員が 1 人だけなら、まとめられる。スタッフが入れただけのアドレスが会員のものかは、出さない
+  assert.deepEqual(legends(first), ["メールアドレス"]);
+  assert.doesNotMatch(first, /会員登録/);
+  // 画面を開いた後に、もう 1 人も会員になった
+  app.db.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+    VALUES ('u2', '', 'a@example.jp', 1, 'u2', '', '')`);
+  const before = everything(app);
+  for (const [status, res] of [
+    [200, await tab.get(path)],
+    [400, await tab.post(path, picksOf(first, path))],
+  ] as const) {
+    assert.deepEqual([res.status, screen(res).notices], [status, [BOTH_MEMBERS]]);
+    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset/);
+    const [guide = "", ...others] = names(res.text, /(<p>\d 人目のメールアドレス.*?<\/div>)/gs);
+    assert.deepEqual(others, [], "本人が使ったアドレスは、直させない");
+    assert.equal(
+      plain(guide),
+      `2 人目のメールアドレス（${EMAIL}）は、スタッフが入れたものです。間違っていたら、先に直してください。 2 人目の連絡先を直す`,
+    );
+    assert.match(guide, new RegExp(`href="${LIST}/b/edit"`));
+    assert.match(res.text, /直したら、お客さんの画面から、もう一度「見比べる」を押してください。/);
+  }
+  assert.deepEqual(everything(app), before);
+  assert.equal(await reserved(), false);
+
+  assert.equal((await save(tab, `${LIST}/b`, { email: "" })).location, `${LIST}/b?done=saved`);
+  assert.equal((await mergeAt(tab, path)).location, `${LIST}/a?done=merged`);
 });
 
 test("画面を開いた後に片方が会員になったら、まとめずに、そのことを伝え直す", async (t) => {

@@ -103,6 +103,12 @@ const seenOf = (pair: Pair) =>
     }),
   );
 
+/** 別の会員どうしのうち、スタッフが入れただけのアドレスの人。入れ間違いなら、先に直してもらう（本人が使ったアドレスは、直せない） */
+const typedOf = (o: OpenedFacility, pair: Pair) =>
+  pair.flatMap(({ id, email, owner }, i) =>
+    owner === null && email !== null ? [{ who: PEOPLE[i] ?? "", email, href: `${baseOf(o)}/${id}/edit` }] : [],
+  );
+
 /** 2 人を見比べる画面。まとめられない 2 人なら、わけと、先にすること。送られたとき（POST）に出すのは、まとめなかったときだけなので、400 */
 async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | null = null) {
   const [a, b] = pair;
@@ -113,7 +119,7 @@ async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | n
       wide,
       status: c.req.method === "POST" ? 400 : 200,
     });
-  if (areBothMembers(pair)) return show(membersBody({ back }));
+  if (areBothMembers(pair)) return show(membersBody({ typed: typedOf(o, pair), back }));
   const uses = await c.var.store.customers.usesOf(o.tenant.id, pair);
   const shared = sharedEvents(pair, uses);
   if (shared.length) {

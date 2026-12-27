@@ -5,13 +5,15 @@ import type { CustomerContent, CustomerNote } from "./customer.ts";
 
 /**
  * 見比べる 2 人のうちの 1 人。userId は結んだ会員、owner はどの会員のものか（登録なしで予約した後に会員になった人も入る。会員でなければ
- * null）。knownEmail は、行に無ければ、会員の確かめたアドレス。emailUsed は、本人がアドレスを確かめて、ネットの予約に使ったか
+ * null）。viewer は、予約がその画面に出ている会員（owner のほかに、スタッフが入れただけのアドレスの会員も入る）。knownEmail は、行に
+ * 無ければ、会員の確かめたアドレス。emailUsed は、本人がアドレスを確かめて、ネットの予約に使ったか
  */
 export type Twin = CustomerContent &
   CustomerNote & {
     id: string;
     userId: string | null;
     owner: string | null;
+    viewer: string | null;
     knownEmail: string | null;
     emailUsed: boolean;
   };
@@ -26,8 +28,11 @@ export const isTwin = ([a, b]: Pair) =>
   a.id !== b.id &&
   ((a.phone !== "" && a.phone === b.phone) || (a.knownEmail !== null && a.knownEmail === b.knownEmail));
 
-/** 別の会員どうしか。まとめると、予約が別の会員のものになるので、まとめられない */
-export const areBothMembers = ([a, b]: Pair) => a.owner !== null && b.owner !== null && a.owner !== b.owner;
+/**
+ * 別の会員どうしか。まとめると、片方の会員の画面から予約が消えて、別の会員のものになるので、まとめられない。スタッフが入れただけの
+ * アドレスの会員も数える（入れ間違いなら、先にアドレスを直してもらう）
+ */
+export const areBothMembers = ([a, b]: Pair) => a.viewer !== null && b.viewer !== null && a.viewer !== b.viewer;
 
 export type MergeField = "name" | "phone" | "email" | "memberUntil" | "note";
 type Side = "1" | "2";

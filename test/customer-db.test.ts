@@ -1156,12 +1156,15 @@ test("見ている間に、どちらかの名前・連絡先・期限・メモ�
       `"name" = '', "phone" = '', "email" = NULL`,
     ].map((sql) => set(id, sql)),
   );
-  // 登録なしで予約した後に、そのアドレスで会員になった
-  const joined = `INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
-    VALUES ('u2', '', 'b@example.jp', 1, 'u2', '', '')`;
+  // 登録なしで予約した後に（b）か、スタッフがアドレスを入れた後に（a）、そのアドレスで会員になった
+  const joined = (
+    id: string,
+  ) => `INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+    VALUES ('u2', '', '${id}@example.jp', 1, 'u2', '', '')`;
   for (const sql of [
     ...changes,
-    joined,
+    joined("a"),
+    joined("b"),
     `DELETE FROM "customer" WHERE "id" = 'a'`,
     `DELETE FROM "customer" WHERE "id" = 'b'`,
   ]) {
@@ -1239,6 +1242,10 @@ test("会員の行にアドレスが無くて、その会員が確かめたア�
   assert.equal(db.rows("customer").length, 2);
   assert.equal(await merge(db, { a: "b", b: "a" }), true);
   assert.deepEqual(db.rows("customer", "id", "userId", "email"), [["a", "u1", "taro@example.jp"]]);
+  // 聞いていないメールアドレスも、残った人のものが変われば、記録に残る
+  assert.deepEqual(db.rows("auditLog", "action", "detail").slice(1), [
+    ["customer.change", "名前、電話番号、メールアドレス"],
+  ]);
 });
 
 test("2 人とも会員なら、まとめられない。会員のほうを消すこともできない", async () => {
@@ -1266,21 +1273,44 @@ test("2 人とも会員なら、まとめられない。会員のほうを消す
   assert.deepEqual(all(db).slice(1), before.slice(1));
 });
 
-test("スタッフが入れただけのアドレスは、同じアドレスの会員がいても、会員とはしない。まとめると、その会員には見えなくなる", async () => {
+test("スタッフが入れただけのアドレスでも、別の会員の画面に予約が出ていれば、まとめられない。アドレスの間違いを直せば、まとめられる", async () => {
   const db = facilityDb();
-  db.addUser("u1", "a@example.jp");
-  const jiro = db.addUser("u2", "b@example.jp");
-  putCustomer(db.db, "a", { userId: "u1", email: "a@example.jp" });
-  putCustomer(db.db, "b", { email: "b@example.jp" });
-  // 会員が、まだアドレスを確かめていないときも同じ
-  putCustomer(db.db, "c", { email: "c@example.jp", emailUsed: 1 });
-  db.addUser("u3", "c@example.jp");
-  db.db.exec(`UPDATE "user" SET "emailVerified" = 0 WHERE "id" = 'u3'`);
-  await enterFor(db, "b", 10, "b@example.jp");
-  assert.equal((await db.ownBookings.upcoming(jiro, NOW)).length, 1);
-  assert.deepEqual([(await pairOf(db))[1].owner, (await pairOf(db, "a", "c"))[1].owner], [null, null]);
+  const members = ["u1", "u2", "u3", "u4"].map((id) => db.addUser(id, `${id}@example.jp`));
+  // a は会員と結んだ人、b と c は、スタッフがアドレスを入れただけの人、d は、登録なしで予約した後に会員になった人
+  putCustomer(db.db, "a", { userId: "u1", email: "u1@example.jp" });
+  putCustomer(db.db, "b", { email: "u2@example.jp" });
+  putCustomer(db.db, "c", { email: "u3@example.jp" });
+  putCustomer(db.db, "d", { email: "u4@example.jp", emailUsed: 1 });
+  await enterFor(db, "b", 10, "u2@example.jp");
+  await enterFor(db, "c", 11, "u3@example.jp");
+  const seen = () => Promise.all(members.map(async (one) => (await db.ownBookings.upcoming(one, NOW)).length));
+  assert.deepEqual(await seen(), [0, 1, 1, 0]);
+  const before = all(db);
+  for (const [a, b] of [
+    ["a", "b"],
+    ["b", "a"],
+    ["b", "c"],
+    ["b", "d"],
+    ["d", "b"],
+  ] as const)
+    for (const email of ["1", "2"])
+      assert.equal(await merge(db, { a, b, picks: { email } }), false, `${a} ${b} ${email}`);
+  assert.deepEqual(all(db), before);
+  // 会員のものとは言い切れないので、そのほかの扱い（アドレスを変えられるなど）は、会員と結んだ人と違う
+  const [b] = await pairOf(db, "b", "c");
+  assert.deepEqual([b.owner, b.viewer], [null, "u2"]);
+  // 見てから書き込むまでの間に、本人が、そのアドレスをネットの予約に使った
+  putCustomer(db.db, "e", { email: "e@example.jp" });
+  const meanwhile = () => db.db.exec(`UPDATE "customer" SET "emailUsed" = 1 WHERE "id" = 'c'`);
+  assert.equal(await merge(db, { a: "e", b: "c", meanwhile }), false);
+
+  // スタッフが、入れ間違えたアドレスを消したか、会員がまだアドレスを確かめていなければ、だれの画面にも出ていない
+  assert.equal(await db.customers.change("t1", b, { ...b, email: null }, STAFF, NOW), true);
   assert.equal(await merge(db), true);
-  assert.equal((await db.ownBookings.upcoming(jiro, NOW)).length, 0);
+  assert.deepEqual(await seen(), [1, 0, 1, 0]);
+  db.db.exec(`UPDATE "user" SET "emailVerified" = 0 WHERE "id" = 'u3'`);
+  assert.equal((await pairOf(db, "a", "c"))[1].viewer, null);
+  assert.equal(await merge(db, { b: "c" }), true);
 });
 
 test("同じイベントに 2 人とも申し込んでいたら、まとめられない。片方を取り消せば、まとめられる", async () => {
@@ -1310,7 +1340,7 @@ test("同じイベントに 2 人とも申し込んでいたら、まとめら�
   }
 });
 
-test("まとめたことと、期限の前と後が、操作の記録に残る。名前・電話番号・メールアドレス・メモ・注意は残らない", async () => {
+test("まとめたことと、残った人の変えた所の名前・期限の前と後が、操作の記録に残る。名前・電話番号・メールアドレス・メモ・注意は残らない", async () => {
   const db = facilityDb();
   const secret = {
     name: "秘密の名前",
@@ -1320,21 +1350,27 @@ test("まとめたことと、期限の前と後が、操作の記録に残る�
     caution: "秘密の注意",
   };
   putCustomer(db.db, "a", secret);
-  putCustomer(db.db, "b", { ...secret, email: null, memberUntil: "2027-03-31" });
-  assert.equal(await merge(db, { picks: { memberUntil: "2" } }), true);
+  const other = { name: "秘密の別名", phone: "09099997777", note: "秘密の別のメモ", caution: "秘密の別の注意" };
+  putCustomer(db.db, "b", { ...other, memberUntil: "2027-03-31" });
+  assert.equal(await merge(db, { picks: { name: "2", phone: "2", memberUntil: "2" } }), true);
   const log = () => db.rows("auditLog", "action", "actorId", "tenantId", "targetId", "detail");
   assert.deepEqual(log(), [
     ["customer.merge", "s1", "t1", "a", "消えたほうの ID b"],
+    ["customer.change", "s1", "t1", "a", "名前、電話番号、メモ、注意"],
     ["customer.change_member", "s1", "t1", "a", "なし → 2027年3月31日"],
   ]);
   const written = JSON.stringify(db.db.prepare(`SELECT * FROM "auditLog"`).all());
   assert.doesNotMatch(written, /秘密|0909999|secret@/);
   assert.doesNotMatch(written, /merge [\w-]{8}/, "その場の印も残らない");
 
-  // 期限が変わらなければ、まとめたことだけを残す
+  // 残った人の中身が変わらなければ、まとめたことだけを残す
   putCustomer(db.db, "c");
   assert.equal(await merge(db, { b: "c" }), true);
-  assert.deepEqual(log().slice(2), [["customer.merge", "s1", "t1", "a", "消えたほうの ID c"]]);
+  assert.deepEqual(log().slice(3), [["customer.merge", "s1", "t1", "a", "消えたほうの ID c"]]);
+  // 1 つだけ変わったとき
+  putCustomer(db.db, "d", { phone: "09099997777", caution: "秘密の 3 つめの注意" });
+  assert.equal(await merge(db, { b: "d" }), true);
+  assert.deepEqual(log().at(-1), ["customer.change", "s1", "t1", "a", "注意"]);
 });
 
 test("まとめる途中のどこで失敗しても、何も変わらない", async () => {

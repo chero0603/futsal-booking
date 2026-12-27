@@ -25,6 +25,7 @@ const twin = (id: string, over: Partial<Twin> = {}): Twin => ({
   caution: "",
   userId: null,
   owner: null,
+  viewer: over.owner ?? null,
   knownEmail: over.email ?? null,
   emailUsed: false,
   ...over,
@@ -50,6 +51,13 @@ test("同じ人かもしれないのは、電話番号か、分かっている�
 });
 
 test("別の会員どうしだけは、まとめられない。片方だけが会員か、2 行とも同じ会員のものなら、まとめられる", () => {
+  // スタッフが入れただけのアドレスでも、予約は、その会員の画面に出ている
+  const typed = (id: string) => ({ viewer: id, email: `${id}@example.jp` });
+  assert.ok(areBothMembers(pairOf(member("u1"), typed("u2"))));
+  assert.ok(areBothMembers(pairOf(typed("u1"), member("u2"))));
+  assert.ok(areBothMembers(pairOf(typed("u1"), typed("u2"))));
+  assert.ok(!areBothMembers(pairOf(member("u1", null), typed("u1"))));
+  assert.ok(!areBothMembers(pairOf(typed("u1"), { email: "b@example.jp" })));
   assert.ok(areBothMembers(pairOf(member("u1"), member("u2"))));
   assert.ok(!areBothMembers(pairOf(member("u1"), member("u1", null))));
   assert.ok(!areBothMembers(pairOf(member("u1"))));

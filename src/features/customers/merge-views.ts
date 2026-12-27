@@ -60,9 +60,17 @@ ${v.fields.map(field)}
 
 const backLink = (href: string) => html`<a class="btn btn-plain" href="${href}">お客さんの画面に戻る</a>`;
 
+/** スタッフが入れただけのアドレスの人と、その連絡先を直す画面 */
+type Typed = { who: string; email: string; href: string };
+const typed = (v: Typed) =>
+  html`<p>${v.who}のメールアドレス（${v.email}）は、スタッフが入れたものです。間違っていたら、先に直してください。</p>
+<div class="actions"><a class="btn btn-small" href="${v.href}">${v.who}の連絡先を直す</a></div>`;
+
 /** 2 人とも会員なので、まとめられないとき */
-export const membersBody = (v: { back: string }): Html => html`${TITLE}
+export const membersBody = (v: { typed: Typed[]; back: string }): Html => html`${TITLE}
 ${alert("2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。")}
+${v.typed.map(typed)}
+${v.typed.length ? html`<p>直したら、お客さんの画面から、もう一度「見比べる」を押してください。</p>` : ""}
 ${backLink(v.back)}`;
 
 /** 同じイベントに 2 人とも申し込んでいるので、まとめられないとき。links は、2 人の申し込み。isMissed は、「来なかった」の申し込みがあるか */
