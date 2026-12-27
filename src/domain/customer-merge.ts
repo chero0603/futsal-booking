@@ -18,6 +18,9 @@ export type Twin = CustomerContent &
 /** 開いていた人（画面では「1 人目」）と、もう 1 人（「2 人目」） */
 export type Pair = readonly [Twin, Twin];
 
+/** 同じ人かもしれない人を、いくつまで出すか。施設の番号を入れてあるなど、同じ番号の人が多いことがある */
+export const MAX_TWINS = 20;
+
 /** 同じ人かもしれないか。電話番号か、分かっているメールアドレスが同じ 2 人だけ */
 export const isTwin = ([a, b]: Pair) =>
   a.id !== b.id &&

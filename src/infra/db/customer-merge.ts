@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES } from "../../domain/booking.ts";
 import { type CustomerContent, type CustomerNote, memberChange } from "../../domain/customer.ts";
-import type { Pair, Twin, Use } from "../../domain/customer-merge.ts";
+import { MAX_TWINS, type Pair, type Twin, type Use } from "../../domain/customer-merge.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { all, changes, date, flag, nullableDate } from "./rows.ts";
 
@@ -19,8 +19,8 @@ export const OWNER = `coalesce("userId", iif("emailUsed", (
 const verifiedEmail = (userId: string) =>
   `(SELECT u."email" FROM "user" u WHERE u."id" = ${userId} AND u."emailVerified" = 1)`;
 
-/** 同じ人かもしれない人を、いくつまで出すか */
-export const MAX_TWINS = 20;
+/** twins で渡した人の、分かっているアドレス */
+const KNOWN_EMAIL = `coalesce(?5, ${verifiedEmail("?6")})`;
 
 /**
  * 電話番号か、分かっているメールアドレス（domain/customer-merge.ts の knownEmail）が同じ、ほかの人。名前が同じ人を先に、あとは新しく登録
@@ -35,12 +35,11 @@ export const twins = (
   all(
     db
       .prepare(
-        `WITH mine AS MATERIALIZED (SELECT coalesce(?5, ${verifiedEmail("?6")}) AS "email")
-         SELECT p."id", p."name", p."phone" FROM "customer" p
+        `SELECT p."id", p."name", p."phone" FROM "customer" p
          WHERE +p."tenantId" = ?1 AND p."id" <> ?2 AND p."name" <> '' AND (p."phone" = nullif(?4, '')
-           OR p."email" = (SELECT "email" FROM mine)
+           OR p."email" = ${KNOWN_EMAIL}
            OR (+p."email" IS NULL AND p."userId" = (
-             SELECT u."id" FROM "user" u WHERE u."email" = (SELECT "email" FROM mine) AND u."emailVerified" = 1)))
+             SELECT u."id" FROM "user" u WHERE u."email" = ${KNOWN_EMAIL} AND u."emailVerified" = 1)))
          ORDER BY replace(p."name", ' ', '') = replace(?3, ' ', '') DESC, p."createdAt" DESC, p."id"
          LIMIT ${MAX_TWINS + 1}`,
       )

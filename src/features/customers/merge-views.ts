@@ -1,0 +1,80 @@
+// 2 人に分かれたお客さんを見比べて、1 人にまとめる画面（HTML）
+import { html } from "hono/html";
+import { groupField } from "../../http/views/fields.ts";
+import { alert, type Html } from "../../http/views/layout.ts";
+
+/** 見比べる 2 人の呼び名。はじめの人が、開いていた人 */
+export const PEOPLE = ["1 人目", "2 人目"] as const;
+
+const TITLE = html`<h1>2 人を 1 人にまとめる</h1>`;
+
+/** summary は、会員登録・来店の回数など。rows は、欄の名前と、いまの値 */
+type Person = { who: string; name: string; href: string; summary: string[]; rows: [label: string, value: string][] };
+const person = (v: Person) => html`<section><h2>${v.who}：<a href="${v.href}">${v.name} 様</a></h2>
+<p>${v.summary.map((text, i) => html`<span class="keep">${text}${i < v.summary.length - 1 ? "・" : ""}</span>`)}</p>
+<dl>${v.rows.map(([label, value]) => html`<dt>${label}</dt><dd class="lines">${value}</dd>`)}</dl></section>`;
+
+/** 残すほうを選ぶ欄。picked は、はじめに選んでおくもの。who は、だれの値か（「両方を残す」なら空） */
+type Field = {
+  id: string;
+  label: string;
+  hint: string | undefined;
+  picked: string;
+  choices: { value: string; text: string; who: string }[];
+};
+const field = ({ id, label, hint, picked, choices }: Field) =>
+  groupField({
+    id,
+    label,
+    hint,
+    content: html`<div class="sign-picks">${choices.map(
+      ({ value, text, who }) =>
+        html`<label><input type="radio" name="${id}" value="${value}"${value === picked ? html` checked` : ""}><span><span class="lines">${text}</span>${who ? html`<br><small>${who}</small>` : ""}</span></label>`,
+    )}</div>`,
+  });
+
+/**
+ * 2 人を見比べて、残すものを選ぶ画面。元に戻せないので、確かめる画面も兼ねる。effects は、まとめると起きること。seen は、この画面を開いた
+ * ときの 2 人の内容
+ */
+export const mergeBody = (v: {
+  notice: string | null;
+  people: Person[];
+  action: string;
+  seen: string;
+  fields: Field[];
+  effects: string[];
+  back: string;
+}): Html => html`${TITLE}
+${alert(v.notice)}
+<p>同じ電話番号でも、家族やチームの別の人や、番号を打ち間違えた人のことがあります。本人に確かめてから、まとめてください。</p>
+<div class="guide">${v.people.map(person)}</div>
+<form method="post" action="${v.action}" class="stack">
+<input type="hidden" name="seen" value="${v.seen}">
+${v.fields.length ? html`<p>違う所は、残すほうを選んでください。</p>${v.fields.map(field)}` : ""}
+<p class="hint">片方にだけあるものは、残します。注意は、2 人分とも残します。</p>
+<div class="alert warn"><strong>まとめると、元に戻せません</strong><ul>${v.effects.map((text) => html`<li>${text}</li>`)}</ul></div>
+<button type="submit" class="btn btn-danger">1 人にまとめる</button>
+<a class="btn btn-plain" href="${v.back}">やめる</a>
+</form>`;
+
+const backLink = (href: string) => html`<a class="btn btn-plain" href="${href}">お客さんの画面に戻る</a>`;
+
+/** 2 人とも会員なので、まとめられないとき */
+export const membersBody = (v: { back: string }): Html => html`${TITLE}
+${alert("2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。")}
+${backLink(v.back)}`;
+
+/** 同じイベントに 2 人とも申し込んでいるので、まとめられないとき。links は、2 人の申し込み。isMissed は、「来なかった」の申し込みがあるか */
+export const sharedBody = (v: {
+  events: { name: string; when: string; links: { href: string; label: string }[] }[];
+  isMissed: boolean;
+  back: string;
+}): Html => html`${TITLE}
+${alert("同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。")}
+${v.events.map(
+  ({ name, when, links }) => html`<p><strong>${name}</strong><br>${when}</p>
+<div class="actions">${links.map(({ href, label }) => html`<a class="btn btn-small" href="${href}">${label}</a>`)}</div>`,
+)}
+<p>${v.isMissed ? "「来なかった」にした申し込みは、「戻す」を押すと、取り消せます。" : ""}取り消したら、お客さんの画面から、もう一度「見比べる」を押してください。</p>
+${backLink(v.back)}`;

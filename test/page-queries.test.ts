@@ -9,6 +9,7 @@ import { addMember, adminTab, signIn, type Tab } from "./flows.ts";
 import { h, opened, TOP } from "./ledger.ts";
 import { BOOK } from "./reserve.ts";
 import { choose } from "./search.ts";
+import { putCustomer } from "./twins.ts";
 
 /**
  * いまの数（下の表）から、増えてもよい数。機能を足して 1〜2 文増えるのは止めない。止めたいのは、画面に要らない文が、ライブラリや共通の処理から
@@ -38,6 +39,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
   const admin = await adminTab(app);
   const { location } = await staff.post(`${TOP}/customers/new`, { name: "佐藤 花子", phone: "0312345678" });
   const customer = location?.split("?")[0] ?? "";
+  putCustomer(app.db, "twin", { phone: "0312345678" });
   const picking = `${TOP}/schedule?customer=${customer.split("/").at(-1)}`;
   await make(staff);
   for (const [who, tab, pages] of [
@@ -52,7 +54,8 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [picking]: 9,
         [`${TOP}/customers`]: 6,
         [`${TOP}/customers?lapsed=1`]: 6,
-        [customer]: 8,
+        [customer]: 9,
+        [`${customer}/merge/twin`]: 7,
         [`${customer}/edit`]: 6,
         [`${customer}/note`]: 6,
       },

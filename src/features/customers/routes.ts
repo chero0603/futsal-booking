@@ -35,10 +35,12 @@ import { type Booking, courtName, eventLink, opened, stateOf } from "../../http/
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { baseOf, customerList } from "./list.ts";
+import { customerMerge } from "./merge.ts";
 import { customerBody, editBody, MAX_CAUTION, MAX_NOTE, newBody, noteBody } from "./views.ts";
 
 export const customers = new Hono<AppEnv>();
 customers.route("/", customerList);
+customers.route("/", customerMerge);
 
 const PATH = "/staff/t/:id/customers";
 
@@ -105,6 +107,10 @@ const DONE_NOTICES = new Map([
   ["saved", "保存しました。"],
   ["left", "メンバーから外しました。"],
   ["noted", "メモと注意を保存しました。"],
+  // 2 人を 1 人にまとめたか、まとめられなかったとき（merge.ts）
+  ["merged", "1 人にまとめました。この人の予約は、この画面の「予約を入れる」から入れると、また 2 人に分かれません。"],
+  ["alone", "いまいるのは、この人だけです。もうまとめてあるか、もう片方が登録から消えています。"],
+  ["differ", "電話番号もメールアドレスも違う 2 人は、まとめられません。"],
 ]);
 
 /** URL のお客さんを開いて、run に進む。ほかの施設のお客さんと、退会した人と、いない人は 404 */
@@ -138,10 +144,11 @@ const entryRow = (o: OpenedFacility, entry: Entry) => ({
 
 async function customerPage(c: C, o: OpenedFacility, customer: Customer) {
   const { id, name, phone, email, memberUntil, note, caution } = customer;
-  const { bookings, entries } = c.var.store;
-  const [booked, entered] = await Promise.all([
+  const { bookings, customers: people, entries } = c.var.store;
+  const [booked, entered, twins] = await Promise.all([
     bookings.ofCustomer(o.tenant.id, id),
     entries.ofCustomer(o.tenant.id, id),
+    people.twins(o.tenant.id, customer),
   ]);
   const path = `${baseOf(o)}/${id}`;
   const body = customerBody({
@@ -155,6 +162,12 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer) {
     note,
     edit: `${path}/edit`,
     writing: `${path}/note`,
+    twins: twins.map((twin) => ({
+      id: twin.id,
+      name: twin.name,
+      reason: phone && twin.phone === phone ? "電話番号が同じ" : "メールアドレスが同じ",
+      href: `${path}/merge/${twin.id}`,
+    })),
     back: baseOf(o),
     bookings: [...booked.map((booking) => bookingRow(o, booking)), ...entered.map((entry) => entryRow(o, entry))].sort(
       (a, b) => b.startAt.getTime() - a.startAt.getTime(),
