@@ -114,7 +114,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   const guest = app.browser();
   await signIn(app, guest, "jiro@example.jp");
   for (const tab of [waiting, guest, member]) await choose(tab, { area: "13" });
-  await member.post("/email/change", { email: "saburo@example.jp" });
+  await member.post("/email/change", { member: "u1", email: "saburo@example.jp" });
   const opened = new Set<string>();
   const openAll = async (tab: Tab) => {
     for (const url of urls) {
@@ -217,7 +217,7 @@ test("入力を断られた画面からのログアウトと「この端末で�
   await signIn(app, guest, "jiro@example.jp");
   const wrong = { name: "", ...sentBy((await guest.get(BOOK)).text) };
   for (const [tab, path, sent] of [
-    [member, "/mypage/public-profile", { username: "" }],
+    [member, "/mypage/public-profile", { member: "u1", username: "" }],
     [member, "/mypage/customer", {}],
     [guest, BOOK, wrong],
     [guest, entryOf(id), wrong],
@@ -270,17 +270,17 @@ test("アプリでお住まいの地域を登録すると、マイページに�
   for (const agent of [appTab("/mypage"), appTab("/"), APP]) {
     app.db.exec(`UPDATE "user" SET "homeArea" = NULL`);
     tab.headers.set("user-agent", agent);
-    const { location } = await tab.post("/mypage/area", { area: "13108" });
+    const { location } = await tab.post("/mypage/area", { member: "u1", area: "13108" });
     assert.match(location ?? "", /^\/mypage\?/, agent);
     const page = await tab.get(location ?? "");
     assert.deepEqual(screen(page).notices, ["info: お住まいの地域を登録しました。"], agent);
     assert.match(plain(page.text), /お住まいの地域（任意） 変更 東京都江東区/);
     // 会員登録の直後は、もともと行くはずだった画面へ進む
     const joining = `/mypage/area?${new URLSearchParams({ done: "registered", next: "/reservations" })}`;
-    assert.equal((await tab.post(joining, { area: "13" })).location, "/reservations", agent);
+    assert.equal((await tab.post(joining, { member: "u1", area: "13" })).location, "/reservations", agent);
   }
   tab.headers.set("user-agent", SAFARI);
-  assert.equal((await tab.post("/mypage/area", { area: "13108" })).location, "/?done=home-area");
+  assert.equal((await tab.post("/mypage/area", { member: "u1", area: "13108" })).location, "/?done=home-area");
 });
 
 test("アプリの場所を選ぶ画面には、ブラウザの設定で Cookie を使えるようにする案内が出ない", async (t) => {

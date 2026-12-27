@@ -26,7 +26,7 @@ import {
   TARO,
   wrongCode,
 } from "./flows.ts";
-import { authenticator, passkeySignIn, registerPasskey } from "./webauthn.ts";
+import { authenticator, openedBy, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const DEVICE = "iPhone・Safari";
 const DAY = 24 * 60 * MINUTE;
@@ -155,8 +155,11 @@ test("ログイン: LINE・Google・パスキーでも残る", async (t) => {
 test("設定の変更: メールアドレス・電話番号・パスキー・LINE と Google・ほかの端末のログアウト・ログアウトが 1 行ずつ残る", async (t) => {
   const { app, tab } = await member(t);
   const next = recorder(app);
-  await tab.post("/email/change", { email: "new@example.jp" });
-  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  await tab.post("/email/change", { member: "u1", email: "new@example.jp" });
+  assert.equal(
+    (await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).location,
+    "/mypage?done=email",
+  );
   assert.deepEqual(next(), [`account.change_email u1 ${DEVICE}`]);
 
   // 電話番号は、変えたときと消したときに残る。お名前だけの変更は残さない（範囲外）
@@ -174,11 +177,11 @@ test("設定の変更: メールアドレス・電話番号・パスキー・LIN
   for (const provider of ["line", "google"] as const) {
     answerAs(t, PROFILES[provider]);
     assert.doesNotMatch(
-      (await comeBack(tab, provider, (await tab.post(`/link/${provider}`)).location)).location ?? "",
+      (await comeBack(tab, provider, (await tab.post(`/link/${provider}`, { member: "u1" })).location)).location ?? "",
       /error/,
     );
   }
-  for (const provider of ["line", "google"]) await tab.post(`/unlink/${provider}`);
+  for (const provider of ["line", "google"]) await tab.post(`/unlink/${provider}`, { member: "u1" });
   assert.deepEqual(rows(app, "account", "id"), []);
   assert.deepEqual(next(), [
     `account.link_line u1 ${DEVICE}`,
@@ -193,7 +196,7 @@ test("設定の変更: メールアドレス・電話番号・パスキー・LIN
   const other = iphone(app);
   assert.equal((await signIn(app, other, "new@example.jp")).location, "/mypage");
   next();
-  assert.equal((await tab.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
+  assert.equal((await tab.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
   assert.equal((await tab.post("/logout")).location, "/");
   assert.deepEqual(next(), [`account.sign_out_others u1 ${DEVICE}`, `account.sign_out u1 ${DEVICE}`]);
 });
@@ -255,13 +258,14 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   assert.match(
     (
       await tab.get(
-        `/api/auth/callback/google?error=access_denied&state=${new URL((await tab.post("/link/google")).location ?? "").searchParams.get("state")}`,
+        `/api/auth/callback/google?error=access_denied&state=${new URL((await tab.post("/link/google", { member: "u1" })).location ?? "").searchParams.get("state")}`,
       )
     ).location ?? "",
     /error/,
     "追加を取り消した",
   );
-  assert.equal((await tab.json("/api/auth/passkey/verify-registration", { response: {} })).status, 400);
+  const broken = () => tab.json("/api/auth/passkey/verify-registration", { response: {} });
+  assert.equal((await openedBy(tab, "u1", broken)).status, 400);
 
   // 停止中の会員: つないだ LINE でのログインも、Google の自動のつなぎ込み（Workspace の確認済みの同じアドレス）も断る
   app.db.prepare('UPDATE "user" SET "banned" = 1 WHERE "id" = ?').run("u1");
@@ -317,8 +321,8 @@ test("行には、メールアドレス・電話番号・お名前・IP アド�
   addMember(app);
   const tab = iphone(app);
   await signIn(app, tab);
-  await tab.post("/email/change", { email: "new@example.jp" });
-  await tab.post("/email/change/verify", { otp: lastCode(app) });
+  await tab.post("/email/change", { member: "u1", email: "new@example.jp" });
+  await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) });
   await saveCustomer(tab, { phone: "09055556666" });
   await tab.post("/logout");
   const written = JSON.stringify(app.db.prepare('SELECT * FROM "auditLog"').all());

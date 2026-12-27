@@ -200,3 +200,35 @@ await step("パスキーの登録・ログイン・停止中のログイン・�
     await browser.close();
   }
 });
+
+await step(
+  "顔・指紋の登録の画面を開いたまま、同じブラウザで別の会員がログインすると、残っていた画面で保存しても登録せず、いまの会員の画面を見せ直す（Playwright の仮想認証器）",
+  async () => {
+    const taro = new Client(UA.windows);
+    await taro.signUpByEmail("switched.taro@example.com", "たろう");
+    const jiro = new Client(UA.windows);
+    await jiro.loginByEmail(OTHER);
+    const passkeysOf = (email) => q('SELECT 1 FROM "passkey" WHERE "userId" = ?', userId(email)).length;
+    const browser = await chromium.launch();
+    try {
+      const { context, page } = await openPasskeyBrowser(browser, taro);
+      const save = () => page.click("text=この端末に保存する");
+      await page.goto(`${B}/passkeys/add`);
+      assert.match(await page.locator(".whose").innerText(), /たろう\s+sw\*+@example\.com/);
+      // 別のタブで、じろうがログインした
+      await context.addCookies([...jiro.cookies].map(([name, value]) => ({ name, value, url: B })));
+      await save();
+      await page.waitForURL(`${B}/passkeys/add?switched=1`);
+      assert.match(await page.locator("p.alert.error:visible").innerText(), /ログインしている方が替わったようなので/);
+      assert.match(await page.locator(".whose").innerText(), /じろう\s+ji\*+@example\.com/);
+      assert.deepEqual([passkeysOf("switched.taro@example.com"), passkeysOf(OTHER)], [0, 0]);
+      assert.deepEqual(unexpected(/status of 409/), []);
+      // 見せ直した画面からは、いまの会員が登録できる
+      await save();
+      await page.waitForURL(`${B}/mypage?done=passkey`);
+      assert.deepEqual([passkeysOf("switched.taro@example.com"), passkeysOf(OTHER)], [0, 1]);
+    } finally {
+      await browser.close();
+    }
+  },
+);

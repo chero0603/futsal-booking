@@ -74,7 +74,9 @@ const CENTER = [256, 256];
 await step(
   "JavaScript なしでアイコンを登録すると、中央を正方形に切り抜いた 512×512 の WebP にし、撮影場所などの情報（EXIF）は残さない。変えると前の URL は 404、削除すると既定のアイコン",
   async () => {
-    const upload = (icon) => A.upload("/mypage/public-profile", { username: "猫", icon });
+    // 画面を開いた会員の番号は、画面のフォームが一緒に送る
+    const member = userId(EMAIL);
+    const upload = (icon) => A.upload("/mypage/public-profile", { member, username: "猫", icon });
     try {
       assert.equal(await iconPathOf(A), null);
       assert.match((await A.get("/mypage")).text, /class="icon icon-default"/);
@@ -120,7 +122,7 @@ await step(
       assert.equal(await iconPathOf(A), third);
 
       assert.equal(
-        (await A.post("/mypage/public-profile", { username: "猫", removeIcon: "1" })).location,
+        (await A.post("/mypage/public-profile", { member, username: "猫", removeIcon: "1" })).location,
         "/mypage?done=public-profile#public-profile",
       );
       assert.equal(await iconPathOf(A), null);

@@ -28,6 +28,7 @@ import { loginError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { inApp } from "../../http/in-app.ts";
+import { isOtherMember, switchedNotice, switchedTo } from "../../http/opened-by.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
@@ -86,6 +87,8 @@ function methodRows(config: AppConfig, user: Member, accounts: LinkedAccount[]):
   return methods;
 }
 
+/** 画面を開いた会員と、ログイン中の会員が違ったときに、見せ直す画面 */
+const SWITCHED = switchedTo("/mypage");
 const customerEdit = "/mypage?edit=customer#customer";
 const freshCustomer = (c: C) => requireFresh(c, customerEdit, "お客様情報の変更");
 /** お客様情報の項目（どれも任意） */
@@ -191,6 +194,7 @@ async function showPage(
     c,
     "マイページ",
     mypageBody({
+      member: user.id,
       username: user.username,
       edit,
       customer,
@@ -231,7 +235,7 @@ async function showPage(
       privacyUrl,
       supportUrl,
       notice: edit || customer ? null : noticeOf(c),
-      error: c.req.query("error") ? loginError(c.req.query("error")) : null,
+      error: c.req.query("error") ? loginError(c.req.query("error")) : switchedNotice(c),
     }),
     { form: true, icon: true, status },
   );
@@ -251,6 +255,8 @@ mypage.post(
   async (c) => {
     const s = await getSession(c);
     if (!s) return toLogin(c);
+    // 画像を保存する前に確かめる
+    if (await isOtherMember(c)) return c.redirect(SWITCHED);
     const form = publicForm.safeParse(await c.req.parseBody());
     if (!form.success) return iconError(c, s, "入力を確認してください。", 400);
     const { username, icon, removeIcon } = form.data;
@@ -267,6 +273,7 @@ mypage.post(
 
 mypage.post("/sessions/revoke-others", async (c) => {
   if (!(await getSession(c))) return toLogin(c);
+  if (await isOtherMember(c)) return c.redirect(SWITCHED);
   await c.get("auth").api.revokeOtherSessions({ headers: c.req.raw.headers });
   return c.redirect("/mypage?done=revoked");
 });

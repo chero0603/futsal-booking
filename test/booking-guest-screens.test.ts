@@ -233,7 +233,7 @@ for (const [way, login] of Object.entries(WAYS)) {
     const path = await book(tab);
     await login(app, tab, t, key);
     assert.equal((await tab.get("/mypage")).status, 200);
-    assert.equal((await phone.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
+    assert.equal((await phone.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
     for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
     assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
     assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);

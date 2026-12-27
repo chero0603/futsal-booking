@@ -58,11 +58,24 @@ export type Key = ReturnType<typeof authenticator>;
 /** パスキーを使う人の API の場所（会員は ""） */
 type Side = "" | "/staff" | "/admin";
 
-/** パスキーを登録したときの、応答の状態 */
+/** 会員のパスキーの登録の画面（html）のスクリプトが付ける、画面を開いた会員の番号。会員の画面でなければ null */
+export const openerOf = (html: string) => / data-member="([^"]*)"/.exec(html)?.[1] ?? null;
+/** 登録の画面のスクリプト（src/client/passkey.client.js）と同じに、開いた会員の番号 member を付けて、send を呼ぶ。null なら付けない */
+export async function openedBy<T>(tab: Tab, member: string | null, send: () => Promise<T>) {
+  if (member !== null) tab.headers.set("x-opened-by", member);
+  const result = await send();
+  tab.headers.delete("x-opened-by");
+  return result;
+}
+
+/** パスキーを登録したときの、応答の状態。会員は、登録の画面を開いて登録する。スタッフと管理者は、会員の番号を付けずに登録できる */
 export async function registerPasskey(tab: Tab, key: Key, side: Side = "") {
   const api = `${side}/api/auth/passkey`;
-  const options: unknown = JSON.parse((await tab.get(`${api}/generate-register-options`)).text);
-  return (await tab.json(`${api}/verify-registration`, { response: key.register(options) })).status;
+  const opener = side === "" ? openerOf((await tab.get("/passkeys/add")).text) : null;
+  return openedBy(tab, opener, async () => {
+    const options: unknown = JSON.parse((await tab.get(`${api}/generate-register-options`)).text);
+    return (await tab.json(`${api}/verify-registration`, { response: key.register(options) })).status;
+  });
 }
 /** パスキーでログインしたときの、応答の状態 */
 export async function passkeySignIn(tab: Tab, key: Key, side: Side = "") {

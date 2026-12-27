@@ -69,7 +69,7 @@ test("受け取るのをやめるか、ログアウトすると、そのスマ�
 
 test("ほかの端末をログアウトすると、押したスマホだけが残る", async (t) => {
   const { app, tab } = await receiving(t);
-  await tab.post("/sessions/revoke-others");
+  await tab.post("/sessions/revoke-others", { member: "u1" });
   assert.deepEqual(devices(app), [[PHONE, "u1"]]);
 });
 

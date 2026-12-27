@@ -109,7 +109,7 @@ test("アプリのマイページで、このスマホの通知を、受け取�
 test("入力の誤りを出したマイページには、通知の設定を出さない（押すと、打った内容が消えるため）", async (t) => {
   const { tab } = await signedIn(t);
   inApp(tab);
-  const page = await tab.post("/mypage/public-profile", { username: "" });
+  const page = await tab.post("/mypage/public-profile", { member: "u1", username: "" });
   assert.equal(page.status, 400);
   assert.doesNotMatch(page.text, /id="push"/);
 });

@@ -93,7 +93,7 @@ test("市区町村か、都道府県だけを、登録・変更・消去でき�
     ["13", "東京都"],
     ["01", "北海道"],
   ] as const) {
-    const saved = await tab.post(PATH, { area });
+    const saved = await tab.post(PATH, { member: "u1", area });
     assert.equal(saved.location, "/?done=home-area");
     assert.deepEqual(screen(await tab.get("/?done=home-area")).notices, [
       `info: お住まいの地域を「${label}」にしました。`,
@@ -107,7 +107,7 @@ test("市区町村か、都道府県だけを、登録・変更・消去でき�
     assert.match(plain(mypage.text), new RegExp(`お住まいの地域（任意） 変更 ${label} 登録日`));
     assert.ok(screen(mypage).links.includes(`${PATH} 変更`));
   }
-  assert.equal((await tab.post(`${PATH}/delete`)).location, `${PATH}?done=cleared`);
+  assert.equal((await tab.post(`${PATH}/delete`, { member: "u1" })).location, `${PATH}?done=cleared`);
   assert.deepEqual(areaOf(app), [
     ["u1", null],
     ["u2", "47207"],
@@ -123,7 +123,7 @@ test("市区町村か、都道府県だけを、登録・変更・消去でき�
 test("在る地域の番号だけを受け付ける。ほかの値では何も変えずに、選び直してもらう", async (t) => {
   const { app, tab } = await signedIn(t, { homeArea: "13108" });
   for (const area of ["", "48", "13999", "14103", "東京都", "<b>", "constructor"]) {
-    const page = await tab.post(PATH, { area });
+    const page = await tab.post(PATH, { member: "u1", area });
     const { status, notices, headings, note } = shown(page);
     assert.deepEqual(
       [status, notices, headings, note],
@@ -131,7 +131,7 @@ test("在る地域の番号だけを受け付ける。ほかの値では何も�
       area,
     );
   }
-  assert.equal((await tab.post(PATH)).status, 400, "地域が無い");
+  assert.equal((await tab.post(PATH, { member: "u1" })).status, 400, "地域が無い");
   assert.deepEqual(areaOf(app), [["u1", "13108"]]);
   const api = await tab.json("/api/auth/update-user", { homeArea: "13101" });
   assert.equal(api.status, 404, "画面を通さない書き換え");
@@ -201,7 +201,7 @@ test("お住まいの地域を登録した会員には、場所の選び方に�
     [HOME, "past 12203 市川市 前にさがした場所"],
     "お住まいの地域は 2 回出さず、その前にさがした場所を出す",
   );
-  await tab.post(`${PATH}/delete`);
+  await tab.post(`${PATH}/delete`, { member: "u1" });
   assert.deepEqual(await shortcuts(tab), ["past 13108 江東区 前にさがした場所"]);
   assert.deepEqual(await shortcuts(app.browser()), [], "ほかの人には出ない");
 });
@@ -210,12 +210,12 @@ test("お住まいの地域を登録すると、前に選んだ場所を忘れ�
   const { tab } = await searching(t);
   await choose(tab, { area: "12203" });
   await choose(tab, { here: HERE });
-  assert.equal((await tab.post(PATH, { area: "x" })).status, 400);
+  assert.equal((await tab.post(PATH, { member: "u1", area: "x" })).status, 400);
   assert.equal(await now(tab), "いまいる場所の近くです。江東区のあたりです。", "登録できなければ、そのまま");
-  assert.equal((await tab.post(PATH, { area: "14100" })).location, "/?done=home-area");
+  assert.equal((await tab.post(PATH, { member: "u1", area: "14100" })).location, "/?done=home-area");
   assert.equal(await now(tab), "横浜市の近くです。お住まいの地域です。");
   await choose(tab, { area: "12203" });
-  await tab.post(`${PATH}/delete`);
+  await tab.post(`${PATH}/delete`, { member: "u1" });
   assert.equal(await now(tab), "市川市の近くです。前に選んだ場所です。");
 });
 
@@ -229,6 +229,7 @@ async function joined(t: TestContext) {
 
 test("会員登録を終えた直後に 1 回だけ、同じ画面をはさむ。「あとで決める」か、選んだ後は、マイページへ進む", async (t) => {
   const { app, tab, to } = await joined(t);
+  const [member = ""] = rows(app, "user", "id").flat().map(String);
   assert.equal(to, `${PATH}?done=registered`);
   const page = shown(await tab.get(to));
   assert.deepEqual(
@@ -241,9 +242,9 @@ test("会員登録を終えた直後に 1 回だけ、同じ画面をはさむ�
     [tokyo.notices, tokyo.links, tokyo.actions],
     [page.notices, page.links, [`${PATH}?done=registered 東京都だけを登録する`]],
   );
-  assert.equal((await tab.post(to, { area: "x" })).status, 400);
+  assert.equal((await tab.post(to, { member, area: "x" })).status, 400);
   assert.deepEqual(rows(app, "user", "homeArea"), [[null]], "選ばなければ、何も残らない");
-  assert.equal((await tab.post(to, { area: "13108" })).location, "/mypage?done=registered");
+  assert.equal((await tab.post(to, { member, area: "13108" })).location, "/mypage?done=registered");
   assert.deepEqual(rows(app, "user", "homeArea"), [["13108"]]);
 
   await tab.post("/logout");
@@ -266,11 +267,19 @@ test("予約の途中か、予約の一覧から会員登録をしたときは�
     assert.deepEqual([page.links, page.picks[0]], [[`${to} あとで決める`], `${PATH}?${hokkaido} 北海道`]);
     const [, action = ""] =
       /^(\S+) 北海道だけを登録する$/.exec(shown(await tab.get(`${PATH}?${hokkaido}`)).actions[0] ?? "") ?? [];
-    assert.equal((await tab.post(action.replaceAll("&amp;", "&"), { area: "01" })).location, to, "都道府県を選んだ後");
+    assert.equal(
+      (await tab.post(action.replaceAll("&amp;", "&"), { member: "u1", area: "01" })).location,
+      to,
+      "都道府県を選んだ後",
+    );
   }
   // 会員登録の直後でなければ、行き先は受け付けない
   for (const query of [`next=${encodeURIComponent("/reservations")}`, "done=constructor", "done=cleared"])
-    assert.equal((await tab.post(`${PATH}?${query}`, { area: "13" })).location, "/?done=home-area", query);
+    assert.equal(
+      (await tab.post(`${PATH}?${query}`, { member: "u1", area: "13" })).location,
+      "/?done=home-area",
+      query,
+    );
 });
 
 test("退会すると、お住まいの地域も消える", async (t) => {

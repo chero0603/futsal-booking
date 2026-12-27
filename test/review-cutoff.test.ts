@@ -13,6 +13,7 @@ import {
   type Provider,
   rows,
   screen,
+  sentBy,
   signIn,
   signInWith,
   type Tab,
@@ -27,8 +28,12 @@ const SUSPENDED = "/login?error=BANNED_USER";
 const disguise = (tab: Tab) => tab.headers.set("user-agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/130.0");
 /** アドレスを email に変え、審査用のアドレスを、また会員のいないアドレスにする */
 async function moveTo(app: App, tab: Tab, email: string) {
-  await tab.post("/email/change", { email });
-  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  const form = sentBy((await tab.get("/email/change")).text);
+  await tab.post("/email/change", { ...form, email });
+  assert.equal(
+    (await tab.post("/email/change/verify", { ...form, otp: lastCode(app) })).location,
+    "/mypage?done=email",
+  );
 }
 /** LINE か Google で、この人だと返して run を動かす */
 async function as(t: TestContext, sub: string, run: () => Promise<unknown>) {
@@ -85,7 +90,9 @@ test("審査用のコードが漏れたとき、手順のとおりに操作の�
   assert.equal((await signInAsReviewer(taker)).location, "/mypage");
   const key = authenticator();
   assert.equal(await registerPasskey(taker, key), 200);
-  await as(t, "taker", async () => comeBack(taker, "line", (await taker.post("/link/line")).location));
+  await as(t, "taker", async () =>
+    comeBack(taker, "line", (await taker.post("/link/line", { member: "r1" })).location),
+  );
   await moveTo(app, taker, "taker@example.jp");
 
   // LINE と Google で始めて、会員になり、アドレスを変えた人

@@ -322,7 +322,7 @@ for (const provider of ["line", "google"] as const) {
     const other = app.browser();
     await signIn(app, other, "jiro@example.jp");
     answerWith(t, { ...PROFILE[provider], sub: "new-sub" }, png);
-    const linked = await comeBack(other, provider, (await other.post(`/link/${provider}`)).location);
+    const linked = await comeBack(other, provider, (await other.post(`/link/${provider}`, { member: "u2" })).location);
     assert.doesNotMatch(linked.location ?? "", /error/);
     assert.deepEqual(rows(app, "account", "accountId", "userId"), [
       [`${provider}-1`, "u1"],
