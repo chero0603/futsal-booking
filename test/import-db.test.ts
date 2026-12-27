@@ -240,6 +240,8 @@ const STAYS: Record<string, (f: Db, id: string) => unknown> = {
   電話番号を直した: ({ db }, id) => db.prepare(`UPDATE "customer" SET "phone" = '0312345678' WHERE "id" = ?`).run(id),
   アドレスを直した: ({ db }, id) => db.prepare(`UPDATE "customer" SET "email" = 'x@example.jp' WHERE "id" = ?`).run(id),
   期限を付けた: ({ db }, id) => db.prepare(`UPDATE "customer" SET "memberUntil" = '${UNTIL}' WHERE "id" = ?`).run(id),
+  メモを書いた: ({ customers }, id) =>
+    customers.changeNote("t1", { id, note: "", caution: "" }, { note: "角を好む", caution: "" }, STAFF),
   会員と結んだ: ({ db, addUser }, id) => {
     addUser("u1", "u1@example.jp");
     db.prepare(`UPDATE "customer" SET "userId" = 'u1' WHERE "id" = ?`).run(id);

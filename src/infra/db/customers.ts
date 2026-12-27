@@ -4,10 +4,12 @@ import type { Actor } from "../../domain/audit.ts";
 import {
   contactChange,
   type CustomerContent,
+  type CustomerNote,
   type ExpiringDays,
   hidesTeam,
   MAX_LISTED,
   memberChange,
+  noteChange,
 } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { bookableBy, reviewOf } from "./reviewers.ts";
@@ -171,6 +173,30 @@ async function changeCustomer(
 }
 
 /**
+ * メモと注意を書く。before は、書く人が見ていた行。その間に変わっていたか、退会していたら、何もせず false。名簿から取り込んだ人なら、
+ * 取り込んだ後に直した人とする（しないと、その回を取り消したときに、書いたメモごと消える。imports.ts の KEPT）
+ */
+async function changeNote(
+  db: D1Database,
+  tenantId: string,
+  before: CustomerNote & { id: string },
+  after: CustomerNote,
+  actor: Actor,
+  now: Date,
+) {
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE "customer" SET "note" = ?1, "caution" = ?2, "asImported" = 0
+         WHERE "tenantId" = ?3 AND "id" = ?4 AND "name" <> '' AND "note" = ?5 AND "caution" = ?6`,
+      )
+      .bind(after.note, after.caution, tenantId, before.id, before.note, before.caution),
+    recordIfChanged(db, "customer.change", actor, before.id, now, { detail: noteChange(before, after) }),
+  ]);
+  return changes(results);
+}
+
+/**
  * 電話番号かアドレスが同じ人の、チーム名のある予約。新しい順（同時に入る毎週の予約は、お客さんの表に出していないものを先にするので、
  * 1 回でも出していなければ、出していない予約になる）
  */
@@ -200,7 +226,7 @@ const search = (
   all(
     db
       .prepare(
-        `SELECT r.*, (
+        `SELECT r."id", r."name", r."phone", r."memberUntil", r."teamName", r."memo", (
            SELECT count(*) FROM "booking"
            WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
          ) + (
@@ -262,7 +288,7 @@ export const customerStore = (db: D1Database) => ({
       customerRow,
     ),
 
-  /** ownsEmail は、アドレスを本人だけが変えられるか。退会したお客さんと、ほかの施設のお客さんは null */
+  /** ownsEmail は、アドレスを本人だけが変えられるか。メモと注意も返す。退会したお客さんと、ほかの施設のお客さんは null */
   find: (tenantId: string, id: string) =>
     one(
       db
@@ -270,7 +296,7 @@ export const customerStore = (db: D1Database) => ({
           `SELECT *, ${OWNS_EMAIL} AS "ownsEmail" FROM "customer" WHERE "tenantId" = ? AND "id" = ? AND "name" <> ''`,
         )
         .bind(tenantId, id),
-      customerRow.extend({ ownsEmail: flag }),
+      customerRow.extend({ note: z.string(), caution: z.string(), ownsEmail: flag }),
     ),
 
   search: (tenantId: string, keys: Parameters<typeof search>[2], days?: ExpiringDays | null) =>
@@ -305,4 +331,12 @@ export const customerStore = (db: D1Database) => ({
 
   change: (tenantId: string, before: CustomerRow, after: CustomerContent, actor: Actor, now = new Date()) =>
     changeCustomer(db, tenantId, before, after, actor, now),
+
+  changeNote: (
+    tenantId: string,
+    before: CustomerNote & { id: string },
+    after: CustomerNote,
+    actor: Actor,
+    now = new Date(),
+  ) => changeNote(db, tenantId, before, after, actor, now),
 });

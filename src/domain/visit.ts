@@ -3,6 +3,7 @@ import type { BookingStatus } from "./booking.ts";
 import { type CancelFee, feeAt } from "./cancel-fee.ts";
 import { yen } from "./court-rate.ts";
 import { dateOf } from "./jst.ts";
+import { longDate } from "./schedule.ts";
 
 /** 受付の付け忘れを、スタッフに、何日前の分まで知らせるか */
 export const UNMARKED_DAYS = 7;
@@ -43,4 +44,19 @@ export function visited(booking: Booking, visit: Visit): Visited {
   if (visit === "free")
     return { status: "noShow", cancelFee: 0, detail: `来なかった、キャンセル料 ${yen(fee)} → ${yen(0)}` };
   return { status: visit, cancelFee: null, detail: visit === "arrived" ? "受付済み" : "受付の前に戻す" };
+}
+
+/**
+ * お客さんの、来店の回数・最後に来た日（来たことがなければ無い）・来なかった回数の文。受付で付けたものだけを数える。時刻が過ぎただけの
+ * 予約は、来たか分からないので数えない
+ */
+export function visitSummary(uses: readonly Pick<Booking, "status" | "startAt">[]) {
+  const timesOf = (is: BookingStatus) =>
+    uses.filter(({ status }) => status === is).map(({ startAt }) => Number(startAt));
+  const arrived = timesOf("arrived");
+  return [
+    `来店 ${arrived.length} 回`,
+    ...(arrived.length ? [`最後は ${longDate(dateOf(new Date(Math.max(...arrived))))}`] : []),
+    `来なかった ${timesOf("noShow").length} 回`,
+  ];
 }

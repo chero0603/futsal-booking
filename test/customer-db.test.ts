@@ -433,6 +433,39 @@ test("変えた先のアドレスで入っていた予約は、会員の行に�
   assert.equal(await db.ownBookings.ahead("t2", taro, NOW), 1);
 });
 
+/** スタッフが、施設 tenantId の、アドレスが email の行に、メモと注意を書く */
+const write = ({ db }: Db, tenantId: string, email: string, [note, caution]: readonly [string, string]) =>
+  db
+    .prepare(`UPDATE "customer" SET "note" = ?, "caution" = ? WHERE "tenantId" = ? AND "email" = ?`)
+    .run(note, caution, tenantId, email);
+const notes = ({ rows }: Db) => rows("customer", "tenantId", "email", "note", "caution");
+
+test("会員がアドレスを変えて 2 つの行が 1 つになるときは、メモと注意を両方とも残す。同じ文なら 1 つだけ。ほかの施設の行は、そのまま", async () => {
+  const NEW = "new@example.jp";
+  for (const { mine, other, both } of [
+    { mine: ["", ""], other: ["", ""], both: ["", ""] },
+    { mine: ["角を好む", "大声"], other: ["", ""], both: ["角を好む", "大声"] },
+    { mine: ["", ""], other: ["角を好む", "大声"], both: ["角を好む", "大声"] },
+    { mine: ["角を好む", "大声"], other: ["角を好む", "大声"], both: ["角を好む", "大声"] },
+    { mine: ["角を好む", ""], other: ["靴を貸す", "大声"], both: ["角を好む\n靴を貸す", "大声"] },
+    { mine: ["", "遅刻"], other: ["靴を貸す", "大声"], both: ["靴を貸す", "遅刻、大声"] },
+  ] as const) {
+    const db = facilityDb();
+    await reserve(db, db.addUser("u1", "old@example.jp"), 10);
+    await enter(db, 11, NEW, { name: "山田", phone: "0300000000" });
+    const inT2 = { ...booking({ courtId: "Z" }), customer: { ...TARO, email: NEW }, times: [time()] };
+    await db.bookings.add("t2", inT2, log(), noMail);
+    write(db, "t1", "old@example.jp", mine);
+    write(db, "t1", NEW, other);
+    write(db, "t2", NEW, ["ほかの施設", "ほかの施設"]);
+    db.db.prepare('UPDATE "user" SET "email" = ?').run(NEW);
+    assert.deepEqual(notes(db), [
+      ["t1", NEW, ...both],
+      ["t2", NEW, "ほかの施設", "ほかの施設"],
+    ]);
+  }
+});
+
 test("確かめていないアドレスから変えたときは、前のアドレスの行を、その会員のものにしない", async () => {
   const db = facilityDb();
   db.addUser("u1", "old@example.jp");
@@ -549,6 +582,27 @@ test("退会すると、どの施設のお客さんの行からも、名前・�
   assert.equal(customers(db).length, 4);
   assert.equal(typeof (await reserve(db, { userId: "u3", email: "taro@example.jp" }, 13)), "object");
   assert.equal((await ownBookings.upcoming({ userId: "u3", email: "taro@example.jp" }, NOW)).length, 1);
+});
+
+test("退会すると、どの施設のお客さんの行からも、スタッフが書いたメモと注意が消える。ほかの人のものは残る", async () => {
+  const KEPT = ["靴を貸す", "遅刻が多い"] as const;
+  for (const verified of [1, 0]) {
+    const db = facilityDb();
+    db.addUser("u1", "taro@example.jp");
+    await reserve(db, { userId: "u1", email: "taro@example.jp" }, 10);
+    await reserve(db, db.addUser("u2", "jiro@example.jp"), 11);
+    // t2 では、スタッフが同じアドレスで入れただけで、まだ会員と結んでいない
+    const inT2 = { ...booking({ courtId: "Z" }), customer: { ...TARO, email: "taro@example.jp" } };
+    await db.bookings.add("t2", inT2, log(), noMail, NOW);
+    write(db, "t1", "taro@example.jp", ["角を好む", "大声"]);
+    write(db, "t1", "jiro@example.jp", KEPT);
+    write(db, "t2", "taro@example.jp", KEPT);
+    db.db.prepare(`UPDATE "user" SET "emailVerified" = ? WHERE "id" = 'u1'`).run(verified);
+    db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+    // アドレスを確かめていない会員なら、結んでいない行は、その人のものか分からないので残す
+    const inOther = verified ? ["t2", null, "", ""] : ["t2", "taro@example.jp", ...KEPT];
+    assert.deepEqual(notes(db), [["t1", null, "", ""], ["t1", "jiro@example.jp", ...KEPT], inOther]);
+  }
 });
 
 test("確かめていないアドレスの会員が退会しても、同じアドレスのほかの行は消さない", async () => {
