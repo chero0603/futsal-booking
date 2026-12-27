@@ -10,14 +10,17 @@ type Named = Pick<Event, "id">;
 export const eventPath = ({ path }: Place, { id }: Named) => `${path}/events/${id}`;
 
 const count = z.coerce.number().int().min(0);
-/** URL で選んだ人数（n-<種類の id>=2 の形）。形の違うものは、選んでいないのと同じ */
-export const askedCounts = (c: C): Counts =>
+/** 選んだ人数（n-<種類の id>=2 の形）。形の違うものは、選んでいないのと同じ */
+export const readCounts = (values: Record<string, string | undefined>): Counts =>
   Object.fromEntries(
-    Object.entries(c.req.query()).flatMap(([name, value]) => {
+    Object.entries(values).flatMap(([name, value]) => {
       const { data } = count.safeParse(value);
       return name.startsWith("n-") && data !== undefined ? [[name.slice(2), data] as const] : [];
     }),
   );
+
+/** URL で選んだ人数 */
+export const askedCounts = (c: C) => readCounts(c.req.query());
 
 /** 人数を選んで、確かめる画面の URL */
 const confirmPath = (page: "entry" | "wait") => (facility: Place, event: Named, counts: Counts) =>

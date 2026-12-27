@@ -391,6 +391,7 @@ test("申し込むと、お客さん・人数・料金・キャンセル料の�
     status: "booked",
     arrivedBy: null,
     cancelFee: null,
+    unreached: false,
     name: "山田 太郎",
     phone: "09000000001",
     email: "taro@example.jp",
@@ -1121,4 +1122,131 @@ test("会員がアドレスを変えて、申し込んだ行と待っている�
     [other],
   );
   assert.equal((await waits.ofEvent("t1", id)).length, 1, "ほかの人は、待ったまま");
+});
+
+// ---------- スタッフが足す申し込み ----------
+
+/** スタッフが、名簿から足す。customer は、聞いた名前と連絡先か、選んだお客さんの ID。入れられなければ null */
+const addByStaff = async (
+  { entries, events, customers }: Db,
+  eventId: string,
+  customer: { id: string } | { name: string; phone: string; email: string | null },
+  v: { people?: number; tenantId?: string; text?: string } = {},
+) =>
+  entries.add(
+    v.tenantId ?? "t1",
+    {
+      event: (await events.find("t1", eventId)) ?? assert.fail("イベントが無い"),
+      customer,
+      seen: await ("id" in customer ? customers.find("t1", customer.id) : customers.match("t1", customer)),
+      counts: { general: v.people ?? 1 },
+      price: 1500,
+      fees: [],
+    },
+    log("Cコート、1人"),
+    () => (v.text ? mail(v.text) : null),
+    NOW,
+  );
+const NEWCOMER = { name: "田中 五郎", phone: "09000000005", email: null };
+const customerOf = ({ rows }: Db, name: string) =>
+  String(rows("customer", "id", "name").find((row) => row[1] === name)?.[0] ?? assert.fail(`${name} がいない`));
+
+test("スタッフは、聞いた名前と電話番号でも、登録してあるお客さんでも足せる。スタッフが足したことと、操作したスタッフが残る", async () => {
+  const db = await setUp();
+  const { id, rows } = db;
+  const first = (await addByStaff(db, id, NEWCOMER, { people: 2 })) ?? assert.fail();
+  await cancel(db, first);
+  const customers = rows("customer");
+  const second = (await addByStaff(db, id, { id: customerOf(db, NEWCOMER.name) }, { text: "確認" })) ?? assert.fail();
+  assert.deepEqual(rows("customer"), customers, "選んだお客さんの行は、変えない");
+  assert.deepEqual(rows("customer", "name", "phone", "email"), [["田中 五郎", "09000000005", null]]);
+  assert.deepEqual(rows("eventEntry", "id", "people", "price", "status", "source", "counts"), [
+    [first, 2, 1500, "canceled", "staff", '{"general":2}'],
+    [second, 1, 1500, "booked", "staff", '{"general":1}'],
+  ]);
+  assert.deepEqual(rows("mailOutbox", "to", "text"), [["taro@example.jp", "確認"]]);
+  const added = rows("auditLog", "action", "actorType", "actorId", "targetId", "detail").filter(
+    ([action]) => action === "entry.create",
+  );
+  assert.deepEqual(
+    added,
+    [first, second].map((target) => ["entry.create", "staff", "s1", target, "Cコート、1人"]),
+  );
+});
+
+test("スタッフが足した分も、定員に数える。ネットの申し込みと同時でも、定員を超えず、断ったほうは何も残さない", async () => {
+  const db = await setUp({ capacity: 3, minimum: null });
+  const { id, rows } = db;
+  const added = await Promise.all([
+    addByStaff(db, id, NEWCOMER, { people: 2 }),
+    enter(db, id, TARO, { counts: { general: 2 } }),
+    addByStaff(db, id, { name: "後の 人", phone: "09000000006", email: null }, { people: 2 }),
+  ]);
+  assert.equal(added.filter(Boolean).length, 1, "だれが先でも、入るのは 1 件だけ");
+  assert.equal(await db.entered(), 2);
+  assert.deepEqual([rows("customer").length, rows("eventEntry").length], [1, 1]);
+});
+
+test("スタッフが足して満員になれば、ネットでは申し込めない。ネットで満員になれば、登録してあるお客さんも足せない", async () => {
+  const db = await setUp({ capacity: 2, minimum: null });
+  const { events, id, rows } = db;
+  assert.ok(await addByStaff(db, id, NEWCOMER, { people: 2 }));
+  assert.equal(await enter(db, id, TARO), null);
+  const small = event({ courtIds: ["A"], capacity: 1, minimum: null });
+  const other = (await events.add("t1", small, STAFF, NOW)) ?? assert.fail();
+  assert.ok(await enter(db, other, HANAKO));
+  const all = () => [rows("eventEntry"), rows("auditLog"), rows("mailOutbox")];
+  const before = all();
+  assert.equal(await addByStaff(db, other, { id: customerOf(db, NEWCOMER.name) }, { text: "確認" }), null);
+  assert.deepEqual(all(), before);
+});
+
+test("スタッフが足しても、同じ人は同じイベントに 1 件だけ。ほかの施設のお客さん・退会した人・中止したイベントには足せない", async () => {
+  const db = await setUp();
+  const { id, rows, events } = db;
+  assert.ok(await enter(db, id, TARO));
+  const taro = { id: customerOf(db, "山田 太郎") };
+  assert.equal(await addByStaff(db, id, taro), null, "選んだ人が、もう申し込んでいる");
+  assert.equal(await addByStaff(db, id, { ...NEWCOMER, email: TARO.email }), null, "同じアドレスの人");
+  assert.deepEqual(rows("customer", "name"), [["山田 太郎"]], "断ったら、名前も変えない");
+  assert.ok(await addByStaff(db, id, NEWCOMER));
+  assert.equal(await addByStaff(db, id, { ...NEWCOMER, name: "田中五郎" }), null, "名前と電話番号が同じ人");
+  db.db.exec(`INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES
+    ('other', 't2', 'ほかの 施設', '1', ''), ('gone', 't1', '', '', ''), ('here', 't1', '来た 人', '2', '')`);
+  for (const customer of ["other", "gone", "none"])
+    assert.equal(await addByStaff(db, id, { id: customer }), null, customer);
+  assert.equal(await addByStaff(db, id, { id: "other" }, { tenantId: "t2" }), null, "ほかの施設のイベント");
+  const { version, decidedAt } = (await events.find("t1", id)) ?? assert.fail();
+  assert.equal(await events.cancel("t1", { id, version, decidedAt }, log(), NOTICE, NOW), true);
+  for (const customer of [{ id: "here" }, { name: "後の 人", phone: "09000000006", email: null }])
+    assert.equal(await addByStaff(db, id, customer), null, "中止したイベント");
+  assert.equal(rows("eventEntry").length, 2);
+});
+
+test("スタッフは、先の予約が 10 件ある人の申し込みも足せる", async () => {
+  const db = await setUp();
+  const { events, id, rows } = db;
+  for (const { startAt, endAt, detail } of weekly(11).slice(1)) {
+    const times = [{ startAt, endAt, detail }];
+    const other = (await events.add("t1", event({ times }), STAFF, NOW)) ?? assert.fail();
+    assert.ok(await enter(db, other, TARO));
+  }
+  assert.equal(await enter(db, id, TARO), null, "本人は、もう申し込めない");
+  assert.ok(await addByStaff(db, id, { id: customerOf(db, "山田 太郎") }));
+  assert.equal(rows("eventEntry").length, 11);
+});
+
+test("キャンセル待ちをしている人を、スタッフが足すと、その人の待ちだけが終わる", async () => {
+  const db = await setUpFull();
+  const { held, id, waits, rows } = db;
+  await wait(db, id, TARO, { name: "高橋 三郎" });
+  await wait(db, id, JIRO, { name: "佐藤 次郎" });
+  await cancel(db, held);
+  assert.ok(await addByStaff(db, id, { id: customerOf(db, "高橋 三郎") }));
+  assert.deepEqual(
+    (await waits.ofEvent("t1", id)).map(({ name }) => name),
+    ["佐藤 次郎"],
+  );
+  assert.ok(await addByStaff(db, id, { ...NEWCOMER, email: JIRO.email }));
+  assert.deepEqual(rows("eventWait"), []);
 });
