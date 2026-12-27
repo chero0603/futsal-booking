@@ -226,7 +226,7 @@ await step(
 
       const off = await open({ ...options, javaScriptEnabled: false });
       const broken = await open(options);
-      await broken.route("**/assets/schedule.js", (route) => route.abort());
+      await broken.route("**/assets/schedule.js?*", (route) => route.abort());
       for (const plain of [off, broken]) {
         await plain.goto(PAGE);
         await turnTo(plain);

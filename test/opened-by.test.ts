@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
+import { ICON_MAX_BYTES, ICON_TOO_BIG } from "../src/domain/icon.ts";
 import { seal } from "../src/domain/seal.ts";
 import type { App } from "./app.ts";
 import {
@@ -16,6 +17,7 @@ import {
   keeps,
   lastCode,
   MINUTE,
+  reopens,
   rows,
   screen,
   sentBy,
@@ -123,8 +125,8 @@ for (const [name, path, action, values, done] of SCREENS)
         ? tab.upload(action, form)
         : tab.post(action, z.record(z.string(), z.string()).parse(form));
     };
-    const again = `${path.split("?")[0]}?switched=1`;
-    assert.equal((await keeps(app, () => send(opened))).location, again);
+    const [again = ""] = path.split("?");
+    assert.equal(reopens(await keeps(app, () => send(opened))), again);
     assert.equal((await phone.get("/mypage")).status, 200, "ほかの端末もログインしたまま");
     const shown = await tab.get(again);
     assert.deepEqual([shown.status, screen(shown).notices], [200, [NOTICE]]);
@@ -132,6 +134,25 @@ for (const [name, path, action, values, done] of SCREENS)
     const ready = action.startsWith("/mypage/area?") || values["area"] ? await tab.get(path) : shown;
     assert.match((await send(ready.text)).location ?? "", done);
   });
+
+test("アイコンの変更: 10MB を超える画像でも、別の会員がログインした後に、残っていた画面から送ると、画像のことではなく、会員が替わったことを知らせる。いまの会員の画面から送ると、画像が大きすぎると知らせる", async (t) => {
+  const { app, tab, opened } = await switched(t, page("/mypage"));
+  const big = new File([new Uint8Array(ICON_MAX_BYTES + 100_000)], "a.png");
+  const send = (html: string) =>
+    keeps(app, () => tab.upload(PROFILE, { ...sentBy(formOf(html, PROFILE)), username: "たろう", icon: big }));
+  // ブラウザは、送る長さをはじめに知らせる。知らせなければ、読みながら数えて止める
+  tab.headers.set("content-length", String(big.size + 1000));
+  assert.equal(reopens(await send(opened)), "/mypage");
+  tab.headers.delete("content-length");
+  const shown = await tab.get("/mypage");
+  assert.deepEqual(screen(shown).notices, [NOTICE]);
+  for (const length of [String(big.size + 1000), null]) {
+    if (length) tab.headers.set("content-length", length);
+    else tab.headers.delete("content-length");
+    const res = await send(shown.text);
+    assert.deepEqual([res.status, screen(res).errors["icon"]], [400, ICON_TOO_BIG]);
+  }
+});
 
 test("メールアドレスの変更のコードの画面: 別の会員がログインした後は、コードの入力・再送・開き直しのどれでも、何も変えずに、いまの会員の画面を見せ直す", async (t) => {
   const { app, tab, opened } = await switched(t, codePage);
@@ -145,8 +166,8 @@ test("メールアドレスの変更のコードの画面: 別の会員がログ
     ["書き換えた入力", () => tab.post("/email/change/verify", { member: "u2", otp })],
     ["書き換えた再送", () => tab.post("/email/change/resend", { member: "u2" })],
   ] as const)
-    assert.equal((await keeps(app, send)).location, "/email/change?switched=1", name);
-  const shown = await tab.get("/email/change?switched=1");
+    assert.equal(reopens(await keeps(app, send)), "/email/change", name);
+  const shown = await tab.get("/email/change");
   assert.deepEqual([screen(shown).notices, whose(shown.text)], [[NOTICE], JIRO_SHOWN]);
   assert.doesNotMatch(shown.text, /ta\*/, "前の会員の送り先を出さない");
 });
@@ -163,7 +184,7 @@ test("メールアドレスの変更: 後の会員が自分のコードを送っ
       () => tab.post("/email/change/verify", { ...opened.verify, otp: opened.otp }),
       () => tab.post("/email/change/resend", opened.resend),
     ])
-      assert.equal((await keeps(app, send)).location, "/email/change?switched=1");
+      assert.equal(reopens(await keeps(app, send)), "/email/change");
   assert.equal((await tab.post("/email/change/verify", { ...verify, otp })).location, "/mypage?done=email");
   assert.deepEqual(rows(app, "user", "id", "email"), [
     ["u1", TARO],
@@ -191,7 +212,11 @@ test("メールアドレスの変更: 会員の番号の無い送り先の Cooki
       () => tab.post("/email/change/verify", { ...verify, otp }),
       () => tab.post("/email/change/resend", resend),
     ])
-      assert.equal((await keeps(app, send)).location, "/email/change", value);
+      assert.deepEqual(
+        [(await keeps(app, send)).location, tab.cookies.has("switched")],
+        ["/email/change", false],
+        value,
+      );
   }
 });
 
@@ -250,7 +275,9 @@ test("顔・指紋の登録: 画面を開いたまま、別の会員がログイ
   const late = () => openedBy(tab, member, () => tab.json(VERIFY, { response: key.register(options) }));
   assert.deepEqual(answer(await keeps(app, late)), REFUSED);
 
-  const shown = await tab.get("/passkeys/add?switched=1");
+  // 断られたら、画面のスクリプトが、この URL を開く
+  assert.equal(reopens(await tab.get("/passkeys/add?switched=1")), "/passkeys/add");
+  const shown = await tab.get("/passkeys/add");
   assert.deepEqual([shown.status, screen(shown).notices, whose(shown.text)], [200, [NOTICE], JIRO_SHOWN]);
   const own = openerOf(shown.text);
   const mine = optionsOf(await openedBy(tab, own, () => tab.get(REGISTER)));
@@ -361,10 +388,10 @@ test("会員の画面の送信は、開いた会員の番号が違っても、�
       () => tab.upload(path, { member: new Blob(["u2"]) }),
       () => tab.json(path, { member: "u2" }),
     ])
-      locations.add((await keeps(app, send)).location);
+      locations.add(reopens(await keeps(app, send)));
     const [location, ...rest] = locations;
     assert.deepEqual(rest, [], `${route}: どれも同じ応答`);
-    assert.match(location ?? "", /^\/[a-z/]+\?switched=1$/, `${route}: 開いた会員を確かめていない`);
+    assert.match(location ?? "", /^\/[a-z/]+$/, `${route}: 開いた会員を確かめていない`);
     const shown = await tab.get(location ?? "");
     assert.deepEqual([shown.status, screen(shown).notices], [200, [NOTICE]], route);
   }

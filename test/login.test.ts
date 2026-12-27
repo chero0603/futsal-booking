@@ -158,7 +158,7 @@ test("メールアドレスでのログイン: 形の誤りは欄に出し、送
   const page = screen(res);
   assert.deepEqual([page.status, page.title, page.errors], [400, "ログイン・会員登録", { email: BAD_EMAIL }]);
   assert.deepEqual(page.values, { email: "taro@" });
-  assert.match(res.text, /src="\/assets\/form\.js"/);
+  assert.match(res.text, /src="\/assets\/form\.js\?/);
   assert.deepEqual(app.mails(), []);
 });
 
@@ -239,7 +239,7 @@ test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 �
   assert.match(res.text, /<p>t[^<]*@example\.jp に6桁のコード/);
   assert.doesNotMatch(res.text, /taro@/);
   assert.match(res.text, /<a href="\/login">戻る/);
-  assert.match(res.text, /src="\/assets\/resend\.js"/);
+  assert.match(res.text, /src="\/assets\/resend\.js\?/);
 
   const early = screen(await tab.post("/login/email/resend"));
   assert.deepEqual([early.status, early.notices, app.mails().length], [200, [`info: ${RECENT}`], 1]);
@@ -746,7 +746,7 @@ test("本人確認: その会員に登録済みで、使える方法だけを出
   assert.deepEqual(await actions(), ["/reauth/line LINEで確認", "/reauth/google Googleで確認", mail]);
   const res = await tab.get("/reauth");
   assert.match(res.text, /顔・指紋で確認/);
-  assert.match(res.text, /src="\/assets\/passkey\.js"/);
+  assert.match(res.text, /src="\/assets\/passkey\.js\?/);
   assert.equal(screen(res).title, "本人確認");
   app.bindings.config.providers = { line: false, google: false };
   assert.deepEqual(await actions(), [mail]);
@@ -802,8 +802,8 @@ test("メールのコードでの本人確認: 誤りは欄に出し、済んだ
   assert.deepEqual(page.actions, ["/reauth/email/verify 確認する", "/reauth/email コードを再送する"]);
   assert.match(res.text, /<p>t[^<]*@example\.jp に6桁のコード/);
   assert.match(res.text, /<a href="\/reauth">戻る/);
-  assert.match(res.text, /src="\/assets\/resend\.js"/);
-  assert.match(res.text, /src="\/assets\/form\.js"/);
+  assert.match(res.text, /src="\/assets\/resend\.js\?/);
+  assert.match(res.text, /src="\/assets\/form\.js\?/);
   assert.deepEqual(screen(await tab.post("/reauth/email")).notices, [`info: ${RECENT}`]);
   const short = screen(await tab.post("/reauth/email/verify", { otp: "1" }));
   assert.equal(short.status, 400);

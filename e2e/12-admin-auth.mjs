@@ -108,8 +108,8 @@ await step(
     await other.waitForURL(`${B}/admin/login`);
     await enterAdminCode(other, after);
     await page.click("text=パスキーを登録する");
-    await page.waitForURL(`${B}/admin/passkey?switched=1`);
     await page.getByText(reentered(after)).waitFor();
+    assert.equal(page.url(), `${B}/admin/passkey`);
     assert.equal(await page.locator(".whose strong").innerText(), after);
     assert.deepEqual(registered().toSorted(), [FIRST, SECOND]);
     assert.deepEqual(unexpected(/status of 409/), []);

@@ -191,7 +191,7 @@ await step("共用の端末で「この端末での確認を終える」を押�
 });
 
 await step(
-  "確かめる画面を開いたまま、ほかのタブで使う人が替わったら、確定しない。前の人の名前と電話番号は残さずに、いまの人の画面を見せる",
+  "確かめる画面を開いたまま、ほかのタブで使う人が替わったら、確定しない。前の人の名前と電話番号は残さずに、いまの人の画面を見せる。わけは 1 回だけ出し、予約した後に「戻る」で戻ると、その予約が出る",
   async () => {
     const book = path("B", 10, 11);
     const first = new Client(UA.iphone);
@@ -203,8 +203,8 @@ await step(
     await page.fill("#teamName", "さきのFC");
     await handOver(page, "irie-second@example.com");
     await press(page, "予約を確定する");
-    await page.waitForURL(`${B}${book}&switched=1`);
     assert.equal(await textOf(page.getByRole("alert")), handedOver("ir*********@example.com"));
+    assert.equal(page.url(), B + book);
     for (const id of ["#name", "#phone", "#teamName"]) assert.equal(await page.inputValue(id), "", id);
     assert.doesNotMatch(await page.content(), /先野|0011|さきの|irie-(first|second)/);
     const customers = q(
@@ -212,6 +212,8 @@ await step(
     );
     assert.deepEqual(customers, []);
 
+    await page.reload();
+    assert.equal(await page.getByRole("alert").count(), 0);
     // いまの人の名前と電話番号を入れて、もう一度押せば、いまの人の予約になる
     await page.fill("#name", "後藤 花子");
     await page.fill("#phone", "090-3333-0012");
@@ -219,6 +221,9 @@ await step(
     await heading(page, "予約できました");
     const { name, email } = one(`SELECT "name", "email" FROM "customer" WHERE "phone" = '09033330012'`);
     assert.deepEqual([name, email], ["後藤 花子", "irie-second@example.com"]);
+    const back = await page.goBack();
+    assert.equal(back.request().redirectedFrom().url(), B + book);
+    await heading(page, "予約できました");
     await page.context().close();
   },
 );

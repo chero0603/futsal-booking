@@ -22,5 +22,8 @@ export function tabHome(c: Pick<C, "req">) {
   return inApp(c) ? TAB_HOMES.find((path) => agent.endsWith(` (${path})`)) : undefined;
 }
 
-/** 無いページや、断った画面などの、行き止まりから戻るリンク */
-export const topLink = (c: Pick<C, "req">) => ({ href: tabHome(c) ?? "/", link: "トップへ" });
+/** 無いページや、断った画面などの、行き止まりから戻るリンク。はじめの画面そのものが開けなかったときは、開き直すリンクだと分かるようにする */
+export function topLink(c: Pick<C, "req">) {
+  const href = tabHome(c) ?? "/";
+  return { href, link: c.req.path === href ? "もう一度開く" : "トップへ" };
+}

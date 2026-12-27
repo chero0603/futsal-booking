@@ -21,10 +21,12 @@
     const button = target.closest("[data-app]");
     if (button) tell(JSON.parse(button.dataset.app));
   });
-  // 通知を受け取る頼みに、アプリが返してくる、このスマホの番号（src/http/views/push.ts）。待つ間に、ほかの画面へ移っていれば、使わない
+  // 通知を受け取る頼みに、アプリが返してくる、このスマホの番号（src/http/views/push.ts）。待つ間に、ほかの画面へ移っていれば、使わない。
+  // 移ったことをアプリが知らないとき（フォームを送った後の画面は、アプリに知らせない）は、ここで、アプリと同じ文（app/src/web.tsx）で知らせる
   globalThis.sendPushToken = (token) => {
     const input = document.getElementById("push-token");
-    if (!input) return;
+    if (!input)
+      return alert("通知を受け取る設定は、まだです。マイページの「このスマホの通知」で、もう一度押してください。");
     input.value = token;
     input.form.requestSubmit();
   };

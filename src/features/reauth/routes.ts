@@ -7,6 +7,7 @@ import type { AppEnv, C, Session } from "../../http/context.ts";
 import { otpForm, readForm } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
 import { loadAccounts } from "../../http/member.ts";
+import { forgetReopened } from "../../http/opened-by.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode } from "../../http/send-code.ts";
@@ -63,6 +64,7 @@ reauth.get("/reauth", async (c) => {
 reauth.get("/reauth/cancel", async (c) => {
   await getSession(c); // 続きの操作を忘れる前に、本人確認の前のログインを終わらせる（コードは通っていたとき）
   clearIntent(c);
+  forgetReopened(c);
   return c.redirect("/mypage");
 });
 

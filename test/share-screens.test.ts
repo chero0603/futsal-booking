@@ -100,7 +100,7 @@ test("「チームに共有」を押すと、リンクが文字で出る。も�
   assert.ok(
     page.text.includes(`data-share="${ORIGIN}${link}" data-text="2026年12月25日（金） 19:00〜21:00 うみ・Aコート"`),
   );
-  assert.match(page.text, /<script src="\/assets\/share\.js" defer>/);
+  assert.match(page.text, /<script src="\/assets\/share\.js\?[^"]*" defer>/);
   assert.deepEqual(screen(page).actions, [`${path}/stop 共有を止める`]);
   assert.equal(await start(app, tab, path), link, "あれば、そのまま使う");
   assert.deepEqual(shareLog(app), [["booking.share", "member", "u1", id, null]]);

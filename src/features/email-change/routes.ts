@@ -12,7 +12,7 @@ import { clearCookie, setCodeCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { linkLater, notifyMemberChangeTo, sendLater } from "../../http/member.ts";
-import { isOtherMember, openedAt, switchedNotice, switchedTo, whose } from "../../http/opened-by.ts";
+import { isOtherMember, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendChangeCode } from "../../http/send-code.ts";
@@ -25,12 +25,10 @@ import { emailChangeBody } from "./views.ts";
 export const emailChange = new Hono<AppEnv>();
 
 const CHANGE = "/email/change";
-/** 画面を開いた会員と、ログイン中の会員が違ったときに、見せ直す画面（本人確認から戻る先の一覧は src/http/session.ts） */
-const SWITCHED = switchedTo(CHANGE);
 const PURPOSE = "メールアドレスの登録・変更";
 
-const emailChangeEntry = (c: C, { user }: Session, errors: FieldError[] = [], email?: string) => {
-  const body = emailChangeBody({ notice: switchedNotice(c), member: user.id, whose: whose(user), errors, email });
+const emailChangeEntry = async (c: C, { user }: Session, errors: FieldError[] = [], email?: string) => {
+  const body = emailChangeBody({ notice: await switchedNotice(c), member: user.id, whose: whose(user), errors, email });
   return render(c, PURPOSE, body, { status: errors.length ? 400 : 200, form: true });
 };
 
@@ -62,19 +60,19 @@ async function destinationOf(c: C, { user }: Session): Promise<string | Response
   }
   const { success, data } = destinationSchema.safeParse(saved);
   if (!success) return c.redirect(CHANGE);
-  return data.member === user.id ? data.email : c.redirect(SWITCHED);
+  return data.member === user.id ? data.email : reopen(c, CHANGE);
 }
 
 emailChange.get(CHANGE, async (c) => {
   if (!mailEnabled(c.env.config)) return c.redirect("/mypage");
-  const s = await requireFresh(c, openedAt(c, CHANGE), PURPOSE);
+  const s = await requireFresh(c, CHANGE, PURPOSE);
   if (s instanceof Response) return s;
   return emailChangeEntry(c, s);
 });
 
 emailChange.post(CHANGE, async (c) => {
   if (!mailEnabled(c.env.config)) return c.redirect("/mypage");
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, CHANGE);
   const s = await requireFresh(c, CHANGE, PURPOSE);
   if (s instanceof Response) return s;
   const { email: newEmail } = await readForm(c, emailForm);
@@ -98,7 +96,7 @@ emailChange.get("/email/change/code", async (c) => {
 });
 
 emailChange.post("/email/change/resend", async (c) => {
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, CHANGE);
   const s = await requireFresh(c, CHANGE, PURPOSE);
   if (s instanceof Response) return s;
   const email = await destinationOf(c, s);
@@ -108,7 +106,7 @@ emailChange.post("/email/change/resend", async (c) => {
 });
 
 emailChange.post("/email/change/verify", async (c) => {
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, CHANGE);
   const s = await requireFresh(c, CHANGE, PURPOSE);
   if (s instanceof Response) return s;
   const newEmail = await destinationOf(c, s);

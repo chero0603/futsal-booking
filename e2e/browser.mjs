@@ -17,6 +17,16 @@ export async function openPage(browser, options, client) {
   return watch(await context.newPage());
 }
 
+/** スマホのアプリの中の画面。画面からアプリへの知らせ（app/src/bridge.ts が受け取る）は、told に足す */
+export async function openApp(browser, options, told, client) {
+  const page = await openPage(browser, options, client);
+  await page.exposeFunction("tellApp", (message) => told.push(JSON.parse(message)));
+  await page.addInitScript(() => {
+    globalThis.ReactNativeWebView = { postMessage: globalThis.tellApp };
+  });
+  return page;
+}
+
 /** 同じタブ（page）で、会員でない人が確認を終え、email の人が本人を確かめる。予約の一覧が開く */
 export async function takeOver(page, email) {
   await page.goto(`${B}/reservations`);

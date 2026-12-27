@@ -23,12 +23,12 @@
 
 | ルート | 受け取る値 | 返す値（画面・転送先） | 送るメール | ログ | 置く Cookie |
 | --- | --- | --- | --- | --- | --- |
-| `GET` `/admin/login` | `?next`（`/admin` の下のパスだけ）、`?switched` | パスキーでのログインと、登録のためのメールアドレスの入力画面。ログイン中なら本人確認の画面。人が替わったことの知らせには、ログイン中の人のアドレス | なし | なし | なし |
+| `GET` `/admin/login` | `?next`（`/admin` の下のパスだけ） | パスキーでのログインと、登録のためのメールアドレスの入力画面。ログイン中なら本人確認の画面。人が替わったことの知らせには、ログイン中の人のアドレス | なし | なし | なし |
 | `POST` `/admin/login` | メールアドレス、Turnstile のトークン | `/admin/login/code` へ（管理者でないアドレスでも同じ） | 認証コード（登録の期限内で、パスキーが無い人だけ） | `code.send_failed`（画面には出さない） | `admin_otp_email`（暗号化） |
 | `GET` `/admin/login/code` | なし | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
 | `POST` `/admin/login/resend` | なし | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
 | `POST` `/admin/login/verify` | コード | `/admin/passkey` へ。誤りはコードの入力画面（管理者でないアドレスでも同じ応答） | なし | なし | 管理者のセッション（パスキーの登録にだけ使える。10 分）。`admin_otp_email` を消す |
-| `GET` `/admin/passkey` | `?switched` | パスキーの登録の画面（自分の番号とアドレス）。登録済みなら `/admin/login` へ | なし | なし | なし |
+| `GET` `/admin/passkey` | `?switched`（`/passkeys/add` と同じ） | パスキーの登録の画面（自分の番号とアドレス）。登録済みなら `/admin/login` へ | なし | なし | なし |
 | `GET` `POST` `/admin/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答。登録はメールのコードで確かめた本人だけ（ほかは 401。開いた人が違うか、番号が無ければ 409）で、パスキーが無いときだけ（あれば 403）。ログインは有効な管理者のパスキーだけ（ほかは 401） | なし | 操作の記録（パスキーの登録・ログイン。5xx は共通の診断ログ） | チャレンジの Cookie、管理者のセッション（前のものは消す） |
 | `POST` `/admin/logout` | なし | `/admin/login` へ | なし | 操作の記録（ログアウト） | 管理者のセッションを消す |
 | `GET` `/admin` | なし | 管理画面の入口（自分のアドレス） | なし | なし | なし |

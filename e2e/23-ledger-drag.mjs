@@ -396,7 +396,7 @@ await step(
     assert.equal((await uses(plain, "A", second))[1], "16時から17時30分まで、 休業 整備");
     assert.deepEqual(await uses(plain, "B", first), []);
 
-    const script = page.locator('script[src="/assets/ledger-drag.js"]');
+    const script = page.locator('script[src^="/assets/ledger-drag.js?"]');
     for (const [url, count] of [
       [`${TOP}/schedule`, 1],
       [TOP, 0],

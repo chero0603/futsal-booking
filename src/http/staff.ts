@@ -5,7 +5,7 @@ import { isFresh } from "../domain/session.ts";
 import { isInsider, isManager, membershipState, type TenantRole } from "../domain/tenant.ts";
 import type { AppEnv, C } from "./context.ts";
 import { type Frame, menuOf, STAFF_ACCOUNT } from "./frame.ts";
-import { isOpenedByOther, switchedTo } from "./opened-by.ts";
+import { isOpenedByOther, reopen } from "./opened-by.ts";
 import { render } from "./render.ts";
 import { messageBody } from "./views/pages.ts";
 
@@ -17,9 +17,9 @@ export async function staffSession(c: C) {
 }
 type StaffSession = NonNullable<Awaited<ReturnType<typeof staffSession>>>;
 
-/** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止）。?switched=1 は、見せ直した画面（opened-by.ts） */
+/** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止） */
 export const staffReturnPath = (path: string | undefined) =>
-  path && /^\/staff(\/[a-z0-9-]+)*(\?switched=1)?$/.test(path) ? path : "/staff";
+  path && /^\/staff(\/[a-z0-9-]+)*$/.test(path) ? path : "/staff";
 
 /**
  * ログインしたスタッフだけを通す。fresh なら、ログインから 10 分以内であることも求める。own は、自分のアカウントを変える送信。画面を開いた人が
@@ -30,7 +30,7 @@ export async function requireStaff(
   { fresh = false, next = "/staff", own = false } = {},
 ): Promise<StaffSession | Response> {
   const current = await staffSession(c);
-  if (own && current && (await isOpenedByOther(c, current.user.id))) return c.redirect(switchedTo(STAFF_ACCOUNT.href));
+  if (own && current && (await isOpenedByOther(c, current.user.id))) return reopen(c, STAFF_ACCOUNT.href);
   if (!current || (fresh && !isFresh(current.session.createdAt))) return c.redirect(`/staff/login?next=${next}`);
   return current;
 }

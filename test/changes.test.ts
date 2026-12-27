@@ -21,7 +21,7 @@ test("メールアドレスの変更: 新しいアドレスに届いたコード
     [screen(entry).status, screen(entry).title, screen(entry).heading, screen(entry).actions],
     [200, "メールアドレスの登録・変更", "メールアドレスの登録・変更", ["/email/change コードを送る"]],
   );
-  assert.match(entry.text, /src="\/assets\/form\.js"/);
+  assert.match(entry.text, /src="\/assets\/form\.js\?/);
   assert.doesNotMatch(entry.text, /help\/recovery/);
   const sent = await tab.post("/email/change", { member: "u1", email: ` ${NEW.toUpperCase()} ` });
   assert.equal(sent.location, "/email/change/code");
@@ -38,8 +38,8 @@ test("メールアドレスの変更: 新しいアドレスに届いたコード
   assert.match(res.text, /<p>n[^<]*@example\.jp に6桁のコード/);
   assert.doesNotMatch(res.text, /new@example/);
   assert.match(res.text, /<a href="\/email\/change">戻る/);
-  assert.match(res.text, /src="\/assets\/resend\.js"/);
-  assert.match(res.text, /src="\/assets\/form\.js"/);
+  assert.match(res.text, /src="\/assets\/resend\.js\?/);
+  assert.match(res.text, /src="\/assets\/form\.js\?/);
 
   const done = await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) });
   assert.equal(done.location, "/mypage?done=email");
