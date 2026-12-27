@@ -7,6 +7,7 @@ import {
   canUseEmailLogin,
   fullName,
   type LinkedAccount,
+  isGmail,
   phoneOf,
   SUSPENDED,
 } from "../src/domain/member.ts";
@@ -33,6 +34,12 @@ test("メールの送信方法が無い環境では、メールのコードで�
 test("メールのコードでログインできるのは、確認済みのアドレスがあるときだけ", () => {
   assert.equal(canUseEmailLogin(appConfig(), member()), true);
   assert.equal(canUseEmailLogin(appConfig(), member({ emailVerified: false })), false);
+});
+
+test("Gmail は、大文字と小文字を区別せずに @gmail.com で終わるアドレスだけ", () => {
+  for (const email of ["taro@gmail.com", "Taro@Gmail.COM"]) assert.equal(isGmail(email), true, email);
+  for (const email of ["taro@example.jp", "taro@gmail.com.example.jp", "@gmail.com@example.jp", "taro@xgmail.com"])
+    assert.equal(isGmail(email), false, email);
 });
 
 test("最後のログイン方法は外せない", () => {
