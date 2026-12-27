@@ -58,7 +58,7 @@ function openAuthRoutes(): string[] {
       emailOTP({ sendVerificationOTP: async () => {}, changeEmail: { enabled: true } }),
       passkey(),
       appTables,
-      signUpCompletion,
+      signUpCompletion(async () => {}),
     ],
   });
   const routes: string[] = [];

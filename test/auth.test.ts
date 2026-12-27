@@ -906,7 +906,7 @@ test("パスキーの登録: このサイトの名前とドメインで、端末
 
 test("新規登録の完了は、/api/auth で受け付けない印（SERVER_ONLY）を付ける", async () => {
   const { signUpCompletion } = await import("../src/infra/signup-completion.ts");
-  assert.equal(signUpCompletion.endpoints.completeSignUp.options.metadata.SERVER_ONLY, true);
+  assert.equal(signUpCompletion(async () => {}).endpoints.completeSignUp.options.metadata.SERVER_ONLY, true);
 });
 
 test("LINE でログインしても、LINE に渡す仮のメールアドレスを確認済みにしない", async (t) => {
