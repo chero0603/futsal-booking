@@ -974,6 +974,27 @@ test("見ている間にキャンセル料が変わったら、取り消さず�
   assert.deepEqual(rows(app, "booking", "status", "cancelFee", "canceledBy"), [["canceled", 0, "customer"]]);
 });
 
+test("確かめ直しの画面と同じ URL を開くと、取り消さずに、表のある予約の画面へ移る。1 日の表なら、1 日の表のまま", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab);
+  for (const view of ["", "?view=day"]) {
+    t.mock.timers.setTime(NOW.getTime());
+    const { text } = await tab.get(path + view);
+    // 見ている間に、100% の段になった
+    t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
+    const refused = await button(tab, text, "施設の都合で、0円で取り消す")();
+    assert.equal(refused.status, 400);
+    assert.deepEqual(names(panelOf(refused.text), /action="([^"]*\/cancel[^"]*)"/g), [`${path}/cancel${view}`]);
+    const { location } = await tab.get(`${path}/cancel${view}`);
+    assert.equal(location, `${path}${view}#d-${FRIDAY}`);
+    const { status, text: shown } = await tab.get(location ?? "");
+    assert.equal(status, 200);
+    assert.match(shown, / data-fresh/, "表を取り直すスクリプト（schedule.client.js）が読む所");
+    assert.match(panelOf(shown), /規定のキャンセル料は、16,000円（100%）です。/);
+  }
+  assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [["booked", null]]);
+});
+
 test("取り消しを押すまでに、ほかの人が予約を変えていたら、取り消さずに、いまの内容を出す。もう取り消していれば、その予約を見せる", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab, { email: "taro@example.jp" });
@@ -1135,7 +1156,7 @@ test("台帳は、代表者・管理者・担当者が使える。ほかの施�
     assert.equal((await staff.get(booked)).status, 200);
   }
   const other = await staffTab(app, "other@example.jp");
-  assert.equal(paths("t1").length, 14);
+  assert.equal(paths("t1").length, 16);
   for (const { method, path } of paths("t1")) {
     const visit = (who: Tab) => (method === "GET" ? who.get(path) : who.post(path, FORM));
     assert.equal((await visit(other)).status, 404, path);
@@ -1148,7 +1169,10 @@ test("台帳は、代表者・管理者・担当者が使える。ほかの施�
       assert.equal((await tab.get(path)).status, 200, path);
       assert.equal((await other.get(path.replace("/t1/", "/t2/"))).status, 404, path);
     }
+  const useId = closed.location?.split("?")[0]?.split("/").at(-1);
   const id = booked.split("/").at(-1);
+  for (const path of [`bookings/${id}/cancel`, `closures/${useId}/remove`])
+    assert.equal((await other.get(`/staff/t/t2/${path}`)).status, 404, path);
   assert.equal((await other.post(`/staff/t/t2/bookings/${id}/cancel`, { fee: "0" })).status, 404);
   assert.equal((await other.post(`/staff/t/t2/bookings/${id}/team-name`, { show: "1" })).status, 404);
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);

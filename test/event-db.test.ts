@@ -746,7 +746,7 @@ test("お客さんの一覧では、イベントの申し込みも、コート�
   await reserve(TARO, "太郎", 9, 1);
   await reserve(HANAKO, "花子", 10, 2);
   const listed = async () =>
-    (await customers.search("t1", { name: "", phone: null, email: "" })).map(({ name, count }) => [name, count]);
+    (await customers.search("t1", { name: "", phone: null, email: "" })).people.map(({ name, count }) => [name, count]);
   assert.deepEqual(await listed(), [
     ["花子", 1],
     ["太郎", 1],

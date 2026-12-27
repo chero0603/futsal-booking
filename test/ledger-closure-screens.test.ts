@@ -225,6 +225,28 @@ test("やめるボタンを押すまでに、ほかの人が休業を変えて�
   assert.deepEqual(closures(app), ["B 12-25T10:00 12-25T12:00 掃除", "C 12-25T10:00 12-25T12:00 点検"]);
 });
 
+test("確かめ直しの画面と同じ URL を開くと、休業をやめずに、表のある休業の画面へ移る。1 日の表なら、1 日の表のまま", async (t) => {
+  const { app, tab, path, edit } = await closed(t);
+  for (const [view, hour] of [
+    ["", 14],
+    ["?view=day", 17],
+  ] as const) {
+    const { text } = await tab.get(path + view);
+    // 見ている間に、ほかの人が直した
+    await edit({ start: String(h(hour)), end: String(h(hour + 1)) });
+    const refused = await button(tab, text, "この休業をやめる")();
+    assert.equal(refused.status, 400);
+    assert.deepEqual(names(panelOf(refused.text), /action="([^"]*\/remove[^"]*)"/g), [`${path}/remove${view}`]);
+    const { location } = await tab.get(`${path}/remove${view}`);
+    assert.equal(location, `${path}${view}#d-${FRIDAY}`);
+    const { status, text: shown } = await tab.get(location ?? "");
+    assert.equal(status, 200);
+    assert.match(shown, / data-fresh/, "表を取り直すスクリプト（schedule.client.js）が読む所");
+    assert.match(plain(panelOf(shown)), new RegExp(`${hour}:00〜${hour + 1}:00 コート Aコート`));
+  }
+  assert.deepEqual(closures(app), ["A 12-25T17:00 12-25T18:00 点検"]);
+});
+
 test("コートと料金の設定を後から変えても、日時とコートが元のままなら、理由を直せる。過ぎた休業は、同じ日の中でなら直せる", async (t) => {
   const { app, tab, path, edit } = await closed(t);
   app.db.prepare(`UPDATE "court" SET "hidden" = 1`).run();

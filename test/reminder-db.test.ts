@@ -515,6 +515,7 @@ test("1 回に読むのは、知らせる予約だけ。知らせない予約が
     { createdAt: "2026-12-24T09:00:00.000Z" },
     { remindedAt: "2026-12-24T09:00:00.000Z" },
     { customerId: "no-email" },
+    { noReminder: "1" },
   ]) {
     const o = await booked(t);
     o.db.exec(
@@ -526,6 +527,52 @@ test("1 回に読むのは、知らせる予約だけ。知らせない予約が
     assert.deepEqual(o.times(), [FRIDAY_NIGHT], JSON.stringify(over));
     t.mock.timers.reset();
   }
+});
+
+test("取り込むときに、お知らせを送らないと決めた予約には送らない。送ると決めた予約には、1 通だけ送る", async (t) => {
+  const o = opened(t);
+  /** hour 時から 1 時間の予約 1 件を、回 run で取り込む */
+  const enter = (run: string, hour: number, noReminder: boolean) => {
+    // 2 回目は、1 回目に足した人の予約にする
+    const known = run === "r1" ? null : { id: "r1-2", ...TARO, memberUntil: null, isNew: false };
+    const row = {
+      n: "2",
+      courtId: "A",
+      ...span(h(hour), h(hour + 1)),
+      kind: "general",
+      price: 0,
+      teamName: "",
+      memo: "",
+      guestMark: 0,
+      customerId: known?.id ?? null,
+      who: "2",
+      known,
+      tie: "2",
+    };
+    const options = { fees: [], showTeam: true, noReminder };
+    return o.importUses.addBookings("t1", run, [{ ...row, ...TARO }], options, STAFF);
+  };
+  await enter("r1", 10, true);
+  await enter("r2", 12, false);
+  o.at(18);
+  await o.cron();
+  o.at(18, 5);
+  await o.cron();
+  assert.deepEqual(o.times(), ["2026年12月25日（金） 12:00〜13:00"]);
+  // 別の日へ動かしても、送らないまま
+  const moved = {
+    ...span(h(10), h(11), SATURDAY),
+    courtId: "A",
+    kind: "general",
+    price: 0,
+    teamName: "",
+    showName: true,
+    memo: "",
+  };
+  assert.equal(await o.bookings.change("t1", { id: "r1-2", version: 1 }, moved, log(), null), "changed");
+  o.at(18, 0, FRIDAY);
+  await o.cron();
+  assert.equal(o.sent.length, 1);
 });
 
 test("お知らせを読む文は、これまでの予約と申し込みをすべて読まずに、施設ごとに日時の索引で引く", async (t) => {

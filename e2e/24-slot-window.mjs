@@ -19,6 +19,7 @@ import {
   PAGE,
   pick,
   press,
+  repaint,
   sheet,
   today,
   total,
@@ -120,7 +121,7 @@ await step(
     assert.notDeepEqual(await edgesOf(sheet(wide)), before);
     for (const height of [700, 420]) {
       await wide.setViewportSize({ width: 1200, height });
-      await wide.waitForTimeout(200);
+      await repaint(wide);
       if (height === 700) await framed(wide, ["A"], 12, 15);
       const { left, top, right, bottom } = await edgesOf(sheet(wide));
       assert.ok(
@@ -164,6 +165,7 @@ await step(
           .waitFor();
         await close(page);
         await sheet(page).waitFor({ state: "hidden" });
+        await repaint(page);
         await page.waitForURL(PAGE);
         await cell(page, "B", 20).and(page.locator(":focus")).waitFor();
         const seen = await cell(page, "B", 20).evaluate((link) => {

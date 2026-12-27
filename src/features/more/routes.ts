@@ -19,8 +19,13 @@ more.get(
       label: "設定",
       about: "施設の案内・コートと料金・スタッフ・操作の記録",
     };
+    const importing = {
+      href: `${top}/import/customers`,
+      label: "まとめて取り込む",
+      about: "お客さんの名簿・先の予約・休業を、表から入れる",
+    };
     const body = moreBody([
-      ...(isManager(o.role) ? [settings] : []),
+      ...(isManager(o.role) ? [settings, importing] : []),
       { href: `${top}/help`, label: "使い方", about: "毎日の作業のしかた" },
       { ...STAFF_ACCOUNT, about: "施設の切り替え・自分の名前・パスキー・ログアウト" },
     ]);

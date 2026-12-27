@@ -138,14 +138,15 @@ const insertBooking = (
       sourceOf(actor.type),
     );
 
-/** 予約の行のとおりに、使う面をふさぐ文。取り消した予約ではふさがない */
-const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
+/** 予約の行のとおりに、使う面をふさぐ文。取り消した予約と、もうふさいである予約では、ふさがない */
+export const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
   db
     .prepare(
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId")
        SELECT lower(hex(randomblob(16))), b."tenantId", part."value", b."startAt", b."endAt", b."id"
        FROM "booking" b JOIN "court" c ON c."id" = b."courtId", ${PARTS}
-       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" <> 'canceled'`,
+       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" <> 'canceled'
+         AND NOT EXISTS (SELECT 1 FROM "courtUse" WHERE "tenantId" = b."tenantId" AND "bookingId" = b."id")`,
     )
     .bind(tenantId, JSON.stringify(bookingIds));
 /** 予約のふさがりを、予約の行のとおりに作り直す文。行を変えなかったときは同じものに戻り、取り消したときは空く */
@@ -392,12 +393,16 @@ export const bookingStore = (db: D1Database) => ({
   cancel: async (tenantId: string, before: Before, fee: number, log: CancelLog, mail: Mail | null, now = new Date()) =>
     changes(await db.batch(cancelBooking(db, tenantId, before, fee, log, mail, now))),
 
-  /** お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false */
+  /**
+   * お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false。直している途中の人を
+   * 止めないように、版は進めない。取り込んだ予約なら、取り込んだときのままではなくなる（imports.ts の AS_BOOKED）
+   */
   showName: (tenantId: string, id: string, teamName: string) =>
     changed(
       db
         .prepare(
-          `UPDATE "booking" SET "showName" = ?1 <> '' WHERE "tenantId" = ?2 AND "id" = ?3 AND ?1 IN ('', "teamName")`,
+          `UPDATE "booking" SET "showName" = ?1 <> '', "asImported" = 0
+           WHERE "tenantId" = ?2 AND "id" = ?3 AND ?1 IN ('', "teamName")`,
         )
         .bind(teamName, tenantId, id),
     ),

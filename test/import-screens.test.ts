@@ -6,69 +6,29 @@ import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
 import type { App } from "./app.ts";
 import { addStaff, keeps, MINUTE, OWNER, rows, screen, staffTab, type Tab } from "./flows.ts";
+import {
+  AGREED,
+  COLUMNS_HEADING,
+  main,
+  pasted,
+  runOf,
+  RUNS,
+  sender,
+  sentOf,
+  sums,
+  unescape,
+  type Values,
+} from "./importing.ts";
 import { names, opened, plain, TOP } from "./ledger.ts";
 
 const PATH = `${TOP}/import/customers`;
-const RUNS = `${TOP}/import/runs/`;
 const LIST = `${TOP}/customers`;
-type Res = Awaited<ReturnType<Tab["get"]>>;
-type Values = Record<string, string>;
-
-const unescape = (value: string) =>
-  value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
-/** 画面の、名簿を送るフォームの欄を、ブラウザが送るとおりに（印の無い確認欄は、送らない。改行は CRLF） */
-function sentOf(html: string): Values {
-  const form = /<form [^>]*data-(?:import|again)>(.*?)<\/form>/s.exec(html)?.[1] ?? assert.fail("フォームが無い");
-  const inputs = [...form.matchAll(/<input ([^>]*)>/g)]
-    .map(([, attributes = ""]) => attributes)
-    .filter((attributes) => !/type="checkbox"/.test(attributes) || / checked/.test(attributes));
-  const of = (attributes: string, name: string) => new RegExp(`(?:^| )${name}="([^"]*)"`).exec(attributes)?.[1];
-  const selects = [...form.matchAll(/<select id="(\w+)".*?<\/select>/gs)].map(
-    ([select, id = ""]) => [id, /<option value="(\d*)" selected/.exec(select)?.[1] ?? ""] as const,
-  );
-  const areas = [...form.matchAll(/<textarea id="(\w+)"[^>]*>(.*?)<\/textarea>/gs)].map(
-    ([, id = "", value = ""]) => [id, value] as const,
-  );
-  const fields = inputs.flatMap((attributes) => {
-    const name = of(attributes, "name");
-    return name ? [[name, of(attributes, "value") ?? ""] as const] : [];
-  });
-  return Object.fromEntries(
-    [...fields, ...selects, ...areas].map(([name, value]) => [name, unescape(value).replace(/\r?\n/g, "\r\n")]),
-  );
-}
-/** 画面の欄を over のとおりに直して、do のボタンを押す */
-const send = (tab: Tab, page: Res, action: string, over: Values = {}) => {
-  assert.match(page.text, new RegExp(`name="do" value="${action}"`));
-  return tab.post(PATH, { ...sentOf(page.text), ...over, do: action });
-};
+const send = sender(PATH);
 /** 表を貼り付けて、確認の画面まで進む */
-async function checked(tab: Tab, text: string) {
-  const columns = await send(tab, await tab.get(PATH), "columns", { text });
-  assert.equal(screen(columns).heading, "どの列に、何が入っていますか");
-  return send(tab, columns, "check");
-}
-const AGREED = { agreed: "1" };
+const checked = async (tab: Tab, text: string) => send(tab, await pasted(tab, PATH, text), "check");
 /** TABLE の見出しから選ばれる列 */
 const MATCHED = { name: "0", givenName: "", phone: "1", email: "2", memberUntil: "3" };
-/** 確認か結果の画面に出ている人数 */
-const sums = (html: string) =>
-  Object.fromEntries(
-    [...html.replace(/<div [^>]*hidden>.*?<\/div>/gs, "").matchAll(/<b data-sum="(\w+)">(\d+)<\/b>/g)].map(
-      ([, id = "", n]) => [id, Number(n)],
-    ),
-  );
 const saved = (app: App) => rows(app, "customer", "name", "phone", "email", "memberUntil");
-/** 回を取り消す画面 */
-const runOf = (html: string) =>
-  new RegExp(`<a href="(${RUNS}[\\w-]+)" target="_blank">`).exec(html)?.[1] ?? assert.fail("回が無い");
-const main = (html: string) => plain(/<h1.*<\/main>/s.exec(html)?.[0] ?? assert.fail("画面が無い"));
-
 const HEADINGS = "お客様名\tTEL\tメール\t会員期限\n";
 const TABLE = `${HEADINGS}山田 太郎\t9012345678\t\t2027/3/31
 佐藤 花子\t\thanako@example.jp\t
@@ -441,7 +401,7 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
   const { tab } = await manager(t);
   const confirm = await checked(
     tab,
-    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t`,
+    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t\n鈴木\t0901234\t\t`,
   );
   const left = [...confirm.text.matchAll(/form="left" name="left" value="([^"]*)"/g)].map(([, v = ""]) => unescape(v));
   assert.equal(left.length, 1);
@@ -454,10 +414,37 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
     file.text,
     /^\uFEFF?"行","名前","電話番号","メールアドレス","メンバーの期限","理由"\r\n"2","'=1\+1","'\+123",/,
   );
-  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1, 3), [
+  assert.ok(file.text.includes('"5","鈴木","=""0901234""",'), "先頭の 0 が残る");
+  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1), [
     ["2", "=1+1", "+123", "", "", "2 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
     ["3", '山田 "太郎"', "", "", "2027/3/31", "3 行目：電話番号かメールアドレスの、どちらかを入力してください。"],
+    ["5", "鈴木", "0901234", "", "", "5 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
   ]);
+});
+
+test("「'」で始まるアドレスは、ほかのサービスの名簿からも、直す欄からも、直しが要る人の CSV からも、書いたとおりに入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const emails = () => saved(app).map(([, , email]) => email);
+  const given = `${HEADINGS}鈴木 一\t\t''+taro@example.jp\t\n鈴木 二\t\t'''+taro@example.jp\t\n鈴木 三\t\ttaro\t`;
+  const confirm = await checked(tab, given);
+  assert.deepEqual(Object.keys(screen(confirm).errors), ["4-email"]);
+  await send(tab, confirm, "run", { ...AGREED, "4-email": "'+taro@example.jp" });
+  assert.deepEqual(emails(), ["''+taro@example.jp", "'''+taro@example.jp", "'+taro@example.jp"]);
+
+  // 見出しが、このサービスで書き出した CSV と、たまたま同じ名簿
+  for (const heading of ["名前", "お名前"]) {
+    const sent = `${heading},電話番号,メールアドレス,メンバーの期限\n佐藤,,''+${heading.length}@example.jp,`;
+    await send(tab, await checked(tab, sent), "run", AGREED);
+    assert.deepEqual(emails().at(-1), `''+${heading.length}@example.jp`);
+  }
+
+  // 名前が無くて残した人を、CSV に書き出し、名前を入れて取り込み直す
+  const nameless = await checked(tab, `${HEADINGS}\t\t''+jiro@example.jp\t\n`);
+  const [, left = ""] = /form="left" name="left" value="([^"]*)"/.exec(nameless.text) ?? [];
+  const file = await tab.post(PATH, { do: "left", left: unescape(left) });
+  const fixed = file.text.replace("\uFEFF", "").replace('"2",""', '"2","田中 次郎"');
+  await send(tab, await checked(tab, fixed), "run", AGREED);
+  assert.deepEqual(emails().at(-1), "''+jiro@example.jp");
 });
 
 test("列の選び間違いと、選び忘れを、列の画面で知らせる。見出しの無い表は、1 行目から取り込む", async (t) => {
@@ -518,7 +505,7 @@ test("見出しのほかに人のいない表を、見出しと選んで進む�
     ["代表者名", "1"],
   ] as const) {
     const columns = await send(tab, start, "columns", { text });
-    assert.equal(screen(columns).heading, "どの列に、何が入っていますか");
+    assert.equal(screen(columns).heading, COLUMNS_HEADING);
     const res = await keeps(app, () => send(tab, columns, "check", { skip, name: "0", phone: "0" }));
     const { status, heading, errors } = screen(res);
     assert.deepEqual([status, heading, errors], [400, "お客さんの名簿を取り込む", { text: NOBODY }]);
@@ -547,6 +534,7 @@ test("貼り付けた表が空のときと、100 人を超えるときは、欄�
   // 見出しと分からない行があっても、その後が 100 人までなら、選び直して進める。選び直さなければ、101 人になる
   const unknown = list(100).replace(HEADINGS, "代表者名\t連絡先\t\t\n");
   const columns = await send(tab, start, "columns", { text: unknown });
+  assert.match(columns.text, /<form [^>]*data-max="100" data-import>/, "スクリプトも、この人数ずつ送る");
   const over = await send(tab, columns, "check", { name: "0", phone: "1" });
   assert.deepEqual([over.status, screen(over).errors], [400, { text: many }]);
   assert.equal(sentOf(over.text)["text"], unknown.replaceAll("\n", "\r\n"));

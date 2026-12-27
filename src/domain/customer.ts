@@ -1,7 +1,8 @@
 // 施設のお客さんと、メンバーの規則（docs/booking-staff.md「お客さんとメンバー」）。どちらの料金になるかは court-rate.ts の isMember
 import { isMember } from "./court-rate.ts";
+import { csvFile } from "./csv.ts";
 import { normalizeField } from "./fields.ts";
-import { monthEnd } from "./jst.ts";
+import { addDays, monthEnd, timeOf } from "./jst.ts";
 import { longDate } from "./schedule.ts";
 
 /** お客さんについて、スタッフが入れるもの。memberUntil は、メンバーの期限の日（メンバーでなければ null） */
@@ -10,12 +11,46 @@ export type CustomerContent = { name: string; phone: string; email: string | nul
 /** お客さんについて、スタッフだけが見る、メモと、帯で出す注意（docs/booking-staff.md「お客さんの画面」）。書いていなければ空 */
 export type CustomerNote = { note: string; caution: string };
 
-/** 一覧に出す人数 */
+/** 一覧の 1 ページに出す人数 */
 export const MAX_LISTED = 50;
+/** 書き出す 1 つのファイルに入れる人数（Worker の CPU の上限に収めるため） */
+export const MAX_EXPORTED = 1000;
 
 /** 「今月で期限が切れるメンバー」の、期限の日の、はじめと終わり。もう切れた人は、入れない */
 export type ExpiringDays = { from: string; to: string };
 export const expiringDays = (today: string): ExpiringDays => ({ from: today, to: monthEnd(today) });
+
+/** 一覧の絞り込み。label は札の文、who は、当てはまる人の呼び名 */
+export const CUSTOMER_FILTERS = {
+  member: { label: "メンバー", who: "メンバー" },
+  expiring: { label: "今月で期限が切れる", who: "今月で期限が切れるメンバー" },
+  lapsed: { label: "60 日来ていない", who: "60 日来ていないお客さん" },
+  caution: { label: "注意あり", who: "注意のあるお客さん" },
+} as const;
+export type CustomerFilter = keyof typeof CUSTOMER_FILTERS;
+export const isCustomerFilter = (name: string): name is CustomerFilter => Object.hasOwn(CUSTOMER_FILTERS, name);
+
+/** 「60 日来ていない」の日数。いちばん新しい来店が、この日数だけ前の日か、それより前 */
+const LAPSED_DAYS = 60;
+/** 絞り込みと、その境の日。since の時から後に来た人は、除く */
+export type Narrowed =
+  | { by: "member"; from: string }
+  | ({ by: "expiring" } & ExpiringDays)
+  | { by: "lapsed"; since: Date }
+  | { by: "caution" };
+export function narrowedBy(filter: CustomerFilter, today: string): Narrowed {
+  if (filter === "member") return { by: filter, from: today };
+  if (filter === "expiring") return { by: filter, ...expiringDays(today) };
+  if (filter === "lapsed") return { by: filter, since: timeOf(addDays(today, 1 - LAPSED_DAYS), 0) };
+  return { by: filter };
+}
+
+/** 書き出した記録の文。さがした文字は、名前や連絡先のことがあるので、残さない */
+export function exportDetail(filter: CustomerFilter | null, isSearched: boolean, count: number) {
+  const from = filter && CUSTOMER_FILTERS[filter].who;
+  const who = isSearched ? `${from ? `${from}のうち、` : ""}さがした人` : (from ?? "全員");
+  return `${who}、${count.toLocaleString("ja-JP")} 人`;
+}
 
 /** 空白を除いた名前。同じ名前かは、これで比べる（infra/db/customers.ts の SAME_CONTACT と同じ決まり） */
 export const bareName = (name: string) => name.replace(/\s/g, "");
@@ -78,6 +113,10 @@ export function memberChange(before: string | null, after: string | null) {
   const text = (until: string | null) => (until === null ? "なし" : longDate(until));
   return before === after ? "" : `${text(before)} → ${text(after)}`;
 }
+
+/** 書き出すお客さんの CSV。1 人は、見出しの順の値（無ければ空）。取り込みのひな形と同じ見出しなので、そのまま取り込める */
+export const customersCsv = (people: string[][]) =>
+  csvFile([["名前", "電話番号", "メールアドレス", "メンバーの期限"], ...people]);
 
 const NOTE_FIELDS = ["note", "caution"] as const satisfies (keyof CustomerNote)[];
 
