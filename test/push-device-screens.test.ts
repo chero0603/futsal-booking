@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 import { pushReply } from "../app/src/bridge.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, NAMES, opened, waitOf } from "./entries.ts";
-import { rows, screen, sentBy, signedIn, signIn, type Tab } from "./flows.ts";
+import { addOther, MINUTE, rows, screen, sentBy, signedIn, signIn, type Tab } from "./flows.ts";
 import { h, plain } from "./ledger.ts";
 import { book } from "./reserve.ts";
 
@@ -107,6 +107,51 @@ test("アプリのマイページで、このスマホの通知を、受け取�
     assert.deepEqual(askOf(await tab.get("/mypage")), asks());
     assert.deepEqual(rows(app, "pushDevice", "token"), []);
   }
+});
+
+test("ログインの Cookie だけが消えて、同じ会員がログインし直しても、受け取っていることが分かり、やめられる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await signIn(app, inApp(tab));
+  await tab.post("/push", { token: TOKEN });
+  tab.cookies.delete("better-auth.session_token");
+  await signIn(app, tab);
+  assert.match(sectionOf(await tab.get("/mypage")), /通知でも受け取っています。.* 通知を受け取るのをやめる$/);
+  assert.equal((await tab.post("/push/off")).location, "/mypage#push");
+  assert.deepEqual(askOf(await tab.get("/mypage")), asks());
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+});
+
+test("受け取っていると出るのは、本人が、いま使っているスマホで受け取っているときだけ。やめても、ほかのスマホと、ほかの会員の設定は残る", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addOther(app);
+  await signIn(app, inApp(tab));
+  await tab.post("/push", { token: TOKEN });
+  const tablet = inApp(app.browser());
+  t.mock.timers.tick(2 * MINUTE);
+  await signIn(app, tablet);
+  // ほかの会員が、同じ端末の Cookie を持っていても（スマホの記録は、会員ごとに見る）
+  const other = inApp(app.browser());
+  await signIn(app, other, "jiro@example.jp");
+  other.cookies.set("mdev", tab.cookies.get("mdev") ?? "");
+  // 端末の Cookie が無い
+  const unknown = inApp(app.browser());
+  unknown.cookies.set("better-auth.session_token", tablet.cookies.get("better-auth.session_token") ?? "");
+  for (const each of [tablet, other, unknown]) {
+    assert.deepEqual(askOf(await each.get("/mypage")), asks());
+    await each.post("/push/off");
+    assert.deepEqual(rows(app, "pushDevice", "token"), [[TOKEN]]);
+  }
+  assert.equal(askOf(await tab.get("/mypage")), null);
+});
+
+test("前のログインの期限が切れていれば、もう届かないので、受け取るボタンを出す", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await signIn(app, inApp(tab));
+  await tab.post("/push", { token: TOKEN });
+  t.mock.timers.tick((60 * 24 * 60 + 1) * MINUTE);
+  await signIn(app, tab);
+  assert.deepEqual(rows(app, "pushDevice", "token"), [[TOKEN]], "毎日の掃除の前");
+  assert.deepEqual(askOf(await tab.get("/mypage")), asks());
 });
 
 test("入力の誤りを出したマイページには、通知の設定を出さない（押すと、打った内容が消えるため）", async (t) => {

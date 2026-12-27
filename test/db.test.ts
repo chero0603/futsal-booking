@@ -201,13 +201,14 @@ test("ログイン中のセッション: その会員の期限内のものを、
   ]);
   const ids = () => d1.rows("session", "id").flat();
   const phones = pushDeviceStore(d1.binding);
+  const has = (sessionId: string, userId = "u1") => phones.has({ sessionId, userId, deviceIdHash: null }, NOW);
   await phones.add("s1", "phone", null);
   await phones.add("other", "phone-other", null);
   await sessions.replace("other", "s2", "u1");
   assert.deepEqual(ids(), ["s1", "s2", "expired", "other"]);
-  assert.deepEqual(await Promise.all(["s1", "s2", "other"].map(phones.has)), [true, false, true]);
+  assert.deepEqual(await Promise.all([has("s1"), has("s2"), has("other", "u2")]), [true, false, true]);
   await sessions.replace("s1", "s2", "u1");
-  assert.equal(await phones.has("s2"), true);
+  assert.equal(await has("s2"), true);
   await sessions.removeByToken("token-other");
   assert.deepEqual(ids(), ["s2", "expired"]);
 });

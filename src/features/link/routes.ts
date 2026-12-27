@@ -1,9 +1,11 @@
 // ログイン方法（LINE・Google）の追加・解除
 import { Hono } from "hono";
-import { canRemove, providerSchema } from "../../domain/member.ts";
+import { memberChangedMail } from "../../domain/mail.ts";
+import { canRemove, canUseEmailLogin, isGmail, providerSchema } from "../../domain/member.ts";
+import { formatJst } from "../../domain/ua.ts";
+import { recordOwnAction } from "../../http/actor.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
-import type { AppEnv } from "../../http/context.ts";
-import { loadAccounts } from "../../http/member.ts";
+import type { AppEnv, C, Session } from "../../http/context.ts";
 import { isOtherMember, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
@@ -52,6 +54,20 @@ link.post("/link/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
+/**
+ * 解除の画面の文。会員のアドレスが Gmail なら、同じアドレスの Google でログインすると、自動でまたつながる。Google Workspace のアドレスでも
+ * つながるが、アドレスからは見分けられないので、ログインできなくなるとも、また登録されるとも書かない
+ */
+function unlinkLines(c: C, provider: "line" | "google", { user }: Session) {
+  const other = "ほかの登録済みの方法でログインしてください。";
+  if (provider === "line") return [`解除すると、LINEではログインできなくなります。${other}`];
+  const isRelinked = c.env.config.providers.google && user.emailVerified && isGmail(user.email);
+  return [
+    `解除すると、Googleの登録が外れます。${other}`,
+    ...(isRelinked ? ["ただし、会員情報と同じメールアドレスのGoogleでログインすると、自動でまた登録されます。"] : []),
+  ];
+}
+
 link.get("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
   const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
@@ -62,9 +78,7 @@ link.get("/unlink/:provider{line|google}", async (c) => {
     confirmBody({
       heading: `${PROVIDER_NAME[provider]}を解除する`,
       notice: await switchedNotice(c),
-      lines: [
-        `解除すると、${PROVIDER_NAME[provider]}ではログインできなくなります。ほかの登録済みの方法でログインしてください。`,
-      ],
+      lines: unlinkLines(c, provider, s),
       action: `/unlink/${provider}`,
       member: s.user.id,
       button: "解除する",
@@ -78,14 +92,15 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   if (await isOtherMember(c)) return reopen(c, `/unlink/${provider}`);
   const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
   if (s instanceof Response) return s;
-  const accounts = await loadAccounts(c);
-  const target = accounts.find((a) => a.providerId === provider);
-  if (!target || !canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
-  // 続けて 2 回押すと、上で確かめた後に、先の要求が外していることがある
-  const res = await c.get("auth").api.unlinkAccount({
-    body: { accountId: target.id },
-    headers: c.req.raw.headers,
-    asResponse: true,
-  });
-  return c.redirect(res.ok ? "/mypage?done=unlinked" : "/mypage");
+  const { config } = c.env;
+  const { accounts } = c.var.store;
+  if (!canRemove(config, s.user, await accounts.list(s.user.id), provider)) return c.redirect("/mypage");
+  const now = new Date();
+  const mail = canUseEmailLogin(config, s.user)
+    ? memberChangedMail(config, s.user.email, formatJst(now), "ログイン方法")
+    : null;
+  if (!(await accounts.unlink(s.user.id, provider, mail, now))) return c.redirect("/mypage");
+  c.var.sendQueuedMails();
+  await recordOwnAction(c, `account.unlink_${provider}`, s.user.id);
+  return c.redirect("/mypage?done=unlinked");
 });

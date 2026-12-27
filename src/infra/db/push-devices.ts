@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+/** 会員 userId が、ログイン sessionId で使っているスマホ。deviceIdHash は、端末の Cookie のハッシュ（無ければ null） */
+type Phone = { sessionId: string; userId: string; deviceIdHash: string | null };
+/**
+ * そのスマホの設定。ログインの Cookie だけが消えて、同じ会員がログインし直すと、設定は前のログインに付いたまま残るので、端末の Cookie でも
+ * 探す。ほかの会員の設定は、同じ端末のものでも含めない
+ */
+const OWN = `("sessionId" = ? OR ("deviceIdHash" = ? AND "sessionId" IN (SELECT "id" FROM "session" WHERE "userId" = ?)))`;
+const ownOf = ({ sessionId, deviceIdHash, userId }: Phone) => [sessionId, deviceIdHash, userId];
+
 // 予約のお知らせを、アプリの通知でも受け取るスマホ（pushDevice。docs/booking.md「スマホの通知」）。ログイン 1 つに、1 台
 export const pushDeviceStore = (db: D1Database) => ({
   /** email を確かめたアドレスに持つ会員が、いま受け取る設定にしているスマホ。期限の切れたログインのものは除く */
@@ -18,9 +27,14 @@ export const pushDeviceStore = (db: D1Database) => ({
       .map(({ token }) => token);
   },
 
-  /** このログインのスマホで、受け取る設定か */
-  has: async (sessionId: string) =>
-    (await db.prepare('SELECT 1 FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).first()) !== null,
+  /** このスマホで、受け取る設定か */
+  has: async (phone: Phone, now: Date) =>
+    (await db
+      .prepare(
+        `SELECT 1 FROM "pushDevice" WHERE ${OWN} AND "sessionId" IN (SELECT "id" FROM "session" WHERE "expiresAt" > ?)`,
+      )
+      .bind(...ownOf(phone), now.toISOString())
+      .first()) !== null,
 
   /**
    * 受け取る設定にする。同じスマホ（token）で受け取っていた、前の会員の設定は消える。間にログアウトしていれば、何もしない。
@@ -49,8 +63,12 @@ export const pushDeviceStore = (db: D1Database) => ({
       .run();
   },
 
-  remove: async (sessionId: string) => {
-    await db.prepare('DELETE FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).run();
+  /** このスマホで受け取るのをやめる */
+  remove: async (phone: Phone) => {
+    await db
+      .prepare(`DELETE FROM "pushDevice" WHERE ${OWN}`)
+      .bind(...ownOf(phone))
+      .run();
   },
 
   /** もう届かないスマホを、だれの設定からも外す */
