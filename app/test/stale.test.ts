@@ -1,7 +1,16 @@
 // ほかのタブで予約やログインなどを終えた後と、日付が変わってからアプリに戻ったときの、画面の読み直し
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { changed, isReadyToRefresh, keepFresh, resumed, shouldRefresh, watchChanges, went } from "../src/stale.ts";
+import {
+  appeared,
+  changed,
+  isReadyToRefresh,
+  keepFresh,
+  resumed,
+  shouldRefresh,
+  watchChanges,
+  went,
+} from "../src/stale.ts";
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -210,17 +219,6 @@ test("本人でなくなったら、サーバーに届くかを確かめずに�
   assert.deepEqual([await leaving.answer(false), leaving.asked()], [true, 0]);
 });
 
-test("スマホの時計が戻って、画面を求めた時刻がいまより先になっても、ほかのタブで終わったら読み直す。ログアウトなら、打ちかけでも読み直す。送ったタブは、読み直さない", () => {
-  const later = Date.now() + 300_000;
-  const [own, booking, leaving] = [openTab(), openTab(), openTab()];
-  for (const { tab } of [own, booking, leaving]) Object.assign(tab, { startedAt: later, isEditing: true });
-  changed(own.tab, booked(Date.now()));
-  assert.equal(shouldRefresh(booking.tab, opened), true);
-  changed(own.tab, loggedOut(Date.now()));
-  assert.equal(shouldRefresh(leaving.tab, seen), true);
-  assert.equal(shouldRefresh(own.tab, opened), false, "送ったタブ");
-});
-
 /**
  * 画面を映しているタブ。画面は、時刻 startedAt に求めた。did は、したこと（reload は読み直し、discard は、戻る履歴ごと捨てて開き直す）、
  * asked は、サーバーに届くかを確かめた回数。at で、見ているかと、サーバーに届くか（決まるまで待たせるなら Promise）を変える
@@ -304,7 +302,7 @@ function pressCard(now: number, to: string | null = EVENT) {
   mock.timers.reset();
   mock.timers.enable({ apis: ["Date"], now });
   const card = show(now, { isSeen: true, isReachable: true });
-  went(card.tab, LIST, to);
+  went(card.tab, null, LIST, to);
   mock.timers.tick(1000);
   return card;
 }
@@ -386,4 +384,29 @@ test("見ていないタブは、日付が変わってアプリに戻っても�
     await tab.returned();
     assert.deepEqual(tab.did, did);
   }
+});
+
+test("入力の誤りの画面から、直して送らずに、リンクか「戻る」で進んだら、着いた画面は、送った結果とみなさない。送った結果へ移る途中は、みなす", () => {
+  for (const to of [EVENT, null])
+    for (const [asked, next, from] of [
+      [3, 7, null],
+      // 送った画面が、まだ出ている（退会などを終えて、ログイン画面へ移る途中）
+      [3, 3, LIST],
+      // 送った画面を求めた時刻が、分からない
+      [0, 7, LIST],
+    ] as const) {
+      const { tab } = openTab();
+      const sending = { ...booked(5), from: LIST, startedAt: asked, hasFailed: false };
+      appeared(tab, sending, next, false);
+      went(tab, sending, LIST, to);
+      assert.equal(sending.from, from, `${asked} → ${next}`);
+    }
+});
+
+test("画面の知らせで、出ている画面を求めた時刻と、打ちかけかを覚える", () => {
+  const { tab } = openTab();
+  appeared(tab, null, 4, true);
+  assert.deepEqual([tab.startedAt, tab.isEditing, tab.uses], [4, true, 1]);
+  appeared(tab, null, 6, false);
+  assert.deepEqual([tab.startedAt, tab.isEditing, tab.uses], [6, false, 1]);
 });

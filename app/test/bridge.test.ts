@@ -91,20 +91,26 @@ test("通知を受け取る頼みには、このスマホの番号を画面に�
   assert.deepEqual(read({ type: "push" }), { type: "push" });
   const got: unknown[] = [];
   const token = 'ExponentPushToken[a"b]';
-  runInNewContext(pushReply(token), { sendPushToken: (value: unknown) => got.push(value) });
-  runInNewContext(pushReply(token), { addEventListener: () => {} });
+  const document = { readyState: "complete" };
+  runInNewContext(pushReply(token), { document, sendPushToken: (value: unknown) => got.push(value) });
+  runInNewContext(pushReply(token), { document });
   assert.deepEqual(got, [token]);
 });
 
-test("画面が開く途中で、番号を受け取るスクリプトがまだ動いていなければ、読み終わってから、1 回だけ渡す", () => {
+test("画面が開く途中なら、番号は、画面が開いたとアプリに知らせた後に、1 回だけ渡す。「戻る」でもう一度出ても、渡さない", async () => {
   const got: unknown[] = [];
   const page = new EventTarget();
-  const opening: Record<string, unknown> = { addEventListener: page.addEventListener.bind(page) };
+  const addEventListener = page.addEventListener.bind(page);
+  const opening: Record<string, unknown> = { document: { readyState: "loading" }, setTimeout, addEventListener };
   runInNewContext(pushReply("番号"), opening);
   opening["sendPushToken"] = (value: unknown) => got.push(value);
-  assert.deepEqual(got, []);
-  page.dispatchEvent(new Event("load"));
-  assert.deepEqual(got, ["番号"]);
+  // 画面が開いた知らせ（src/client/opened.client.js）
+  addEventListener("pageshow", () => got.push("開いた"));
+  for (let i = 0; i < 2; i++) {
+    page.dispatchEvent(new Event("pageshow"));
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+  assert.deepEqual(got, ["開いた", "番号", "開いた"]);
 });
 
 const EVENT = {

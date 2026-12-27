@@ -56,7 +56,7 @@ npm run dev
 
 アプリ（`app/`）の依存は、`app/` で `npx expo install <パッケージ>` を使って足す（Expo の SDK に合う版が選ばれる）。
 
-直下と `app/` の `package.json` の `overrides` は、`minimatch` を、脆弱性を直した 11 に上げるもの（2026-12-28、#243）。使うのは、変異の計測（Stryker）と、Expo のコマンド（`@expo/fingerprint`）だけで、どちらもまだ 10 を求めている。11 以上を求める版に上げたら、その側の `overrides` を消す。
+直下と `app/` の `package.json` の `overrides` は、`minimatch` を、脆弱性を直した 11 に上げるもの（2026-12-28、#243）。使うのは、変異の計測（Stryker）と、Expo のコマンド（`@expo/fingerprint`）だけで、どちらもまだ 10 を求めている。11 以上を求める版に上げたら、その側の `overrides` を消す。Stryker が使う `typed-rest-client` は、2.3.1 が脆弱性のある `qs` 6.15.1 に固定しているので、直下の `package-lock.json` で 2.3.0 に下げてある。
 
 #### インストール時のスクリプトで止まったとき
 

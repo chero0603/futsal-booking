@@ -2,6 +2,12 @@
 /** at は、その時刻より前にサーバーに求めた画面が、古くなるもの。isLeaving は、本人でなくなったか（ログアウトなど） */
 export type Change = { at: number; isLeaving: boolean };
 
+/**
+ * 送って、まだ済んでいないもの（at は、送った時刻）。from は、送ったときに開いていた画面で、startedAt は、それを求めた時刻（分からなければ 0）。
+ * 入力の誤りの画面が出た（hasFailed）後に、直して送らずにほかの画面へ進んだら、着いた画面は送った結果ではないので、from は null
+ */
+export type Sending = Change & { from: string | null; startedAt: number; hasFailed: boolean };
+
 /** 開いてあるタブ */
 export type Tab = {
   /** 出ている画面を、サーバーに求めた時刻 */
@@ -50,11 +56,22 @@ export function resumed(tab: Tab, now: number) {
   if (tab.startedAt > 0) tab.changedAt = Math.max(tab.changedAt, midnight(now));
 }
 
+/**
+ * 画面が出たときと、打つたびの知らせ（app/src/bridge.ts の TELL_EDITING）。送った後に、送った画面とは別の画面が出たら、送った結果。
+ * 済んだものは、この後の知らせ（opened）で消えるので、残るのは、入力の誤りの画面のとき
+ */
+export function appeared(tab: Tab, sending: Sending | null, startedAt: number, isEditing: boolean) {
+  if (sending?.startedAt && sending.startedAt !== startedAt) sending.hasFailed = true;
+  Object.assign(tab, { startedAt, isEditing });
+  if (isEditing) tab.uses++;
+}
+
 /** 次の画面を待つ長さ。届かなくても、いつまでも読み直せないことにならないように */
 const GOING_MS = 10_000;
 /** 画面 from から to へ進もうとした。「戻る」の先は、分からないので null。画面の中の # のリンクと、同じ画面の読み直しでは、待つ画面が無い */
-export function went(tab: Tab, from: string, to: string | null) {
+export function went(tab: Tab, sending: Sending | null, from: string, to: string | null) {
   tab.uses++;
+  if (sending?.hasFailed) sending.from = null;
   if (to?.split("#")[0] !== from.split("#")[0]) tab.going = { at: Date.now(), from: tab.startedAt };
 }
 /** 進もうとした先の画面を、待っているか。スマホの時計が戻っていたら、待っていないことにする */

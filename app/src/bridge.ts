@@ -80,9 +80,11 @@ const isLogin = (url: string) => new URL(url).pathname === "/login";
 
 /**
  * from の画面から送って、to の画面に着いたら、本人でなくなったか。退会や登録の取り消しを終えるか、ログインが切れていると、ログイン画面に
- * 着く。ログインの途中の画面（/login の下）から着いたとき（コードを間違えた後の「戻る」など）は、まだだれも確かめていないので、変わらない
+ * 着く。ログインの途中の画面（/login の下）から着いたとき（コードを間違えた後の「戻る」など）は、まだだれも確かめていないので、変わらない。
+ * 送った結果ではなく、リンクなどで着いたとき（from が null）も、変わらない
  */
-export const hasLeft = (from: string, to: string) => isLogin(to) && !/^\/login(?:\/|$)/.test(new URL(from).pathname);
+export const hasLeft = (from: string | null, to: string) =>
+  from !== null && isLogin(to) && !/^\/login(?:\/|$)/.test(new URL(from).pathname);
 
 /** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
 function oneAtATime(answer: () => Promise<void>) {
@@ -154,13 +156,14 @@ export const TELL_EDITING = `{
 } true;`;
 
 /**
- * 画面に、このスマホの番号を渡す文（画面の中で動かす）。画面が開く途中で、受け取るスクリプト（src/client/app.client.js）がまだ動いて
- * いなければ、読み終わってから渡す。待つ間に開いた、受け取れない画面では、何もしない
+ * 画面に、このスマホの番号を渡す文（画面の中で動かす）。画面が開く途中なら、受け取るスクリプト（src/client/app.client.js）が動き、画面が
+ * 開いたとアプリに知らせた（pageshow）後に渡す。先に渡すと、番号を送った後に、送る前の画面の知らせが届き、送った結果が出たように見える。
+ * 待つ間に開いた、受け取れない画面では、何もしない
  */
 export const pushReply = (token: string) => `{
   const send = () => globalThis.sendPushToken?.(${JSON.stringify(token)});
-  if (globalThis.sendPushToken) send();
-  else addEventListener("load", send);
+  if (document.readyState === "complete") send();
+  else addEventListener("pageshow", () => setTimeout(send), { once: true });
 } true;`;
 
 const isText = (value: unknown) => typeof value === "string";

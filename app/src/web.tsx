@@ -23,16 +23,13 @@ import { isInside, shouldGoBack } from "./links.ts";
 import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { appName, isReachable, readServer } from "./server.ts";
-import { type Change, changed, keepFresh, type Tab, watchChanges, went } from "./stale.ts";
+import { appeared, changed, keepFresh, type Sending, type Tab, watchChanges, went } from "./stale.ts";
 
 const SERVER = readServer(process.env.EXPO_PUBLIC_SERVER_URL, __DEV__);
 
 /** ブラウザか、地図・電話・メールなどのアプリで開く */
 const openOutside = (url: string) =>
   Linking.openURL(url).catch(() => Alert.alert("開けませんでした", "このスマホに、開けるアプリがありません。"));
-
-/** 送って、まだ済んでいないもの（at は、送った時刻）。from は、送ったときに開いていた画面 */
-type Sending = Change & { from: string };
 
 /** path は、タブのはじめの画面。通知を押して開いたときは、page の画面から始める（app/_layout.tsx・app/+native-intent.ts） */
 export function Web({ path }: { path: string }) {
@@ -66,11 +63,11 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   const navigation = useNavigation<BottomTabNavigationProp<Record<string, undefined>>>();
   const { top } = useSafeAreaInsets();
 
-  // 戻る履歴も、iPhone が残している前の画面の絵も、消える
+  // 戻る履歴も、iPhone が残している前の画面の絵も、待っていた返事も、消える
   const reopen = (url = page.current) => {
     page.current = url;
     remade.current++;
-    tab.current.going = null;
+    Object.assign(tab.current, { isWaiting: false, going: null });
     setCanGoBack(false);
     setShown(({ id }) => ({ id: id + 1, url }));
   };
@@ -104,7 +101,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           view.current?.injectJavaScript(`location.replace(${JSON.stringify(url)}); true;`);
         },
         discard: () => {
-          // 送ったものの返事は、もう届かない
+          // 送った結果は、もう出ない
           sending.current = null;
           reopen(addressToRefresh(page.current, SERVER));
         },
@@ -126,12 +123,12 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   useEffect(() => {
     if (!isFocused || !canGoBack) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      went(tab.current, page.current, null);
+      went(tab.current, sending.current, page.current, null);
       view.current?.goBack();
       return true;
     });
     return () => back.remove();
-  }, [isFocused, canGoBack]);
+  }, [isFocused, canGoBack, sending]);
 
   const [push] = useState(() =>
     answerPush({
@@ -160,13 +157,10 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message);
-    if (message?.type === "editing") {
-      const { startedAt, isEditing } = message;
-      Object.assign(tab.current, { startedAt, isEditing });
-      if (isEditing) tab.current.uses++;
-    }
+    if (message?.type === "editing") appeared(tab.current, sending.current, message.startedAt, message.isEditing);
     if (message?.type === "sent") {
-      sending.current = { at: Date.now(), isLeaving: message.isLeaving, from: page.current };
+      const [{ isLeaving }, { startedAt }] = [message, tab.current];
+      sending.current = { at: Date.now(), isLeaving, from: page.current, startedAt, hasFailed: false };
       tab.current.isWaiting = true;
     }
     if (message?.type === "share") void share(message.text);
@@ -201,7 +195,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           // 画面の中の枠（Turnstile の確認）は、iPhone だけがここに届く
           if (isTopFrame === false) return true;
           if (isInside(url, SERVER)) {
-            went(tab.current, page.current, url);
+            went(tab.current, sending.current, page.current, url);
             return true;
           }
           // 断る返事を先に届ける。Android の WebView は、0.25 秒待って返事が無ければ、自分で開いてしまう
@@ -232,7 +226,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         accessibilityElementsHidden={isOffline}
         renderError={() => (
           <View style={StyleSheet.absoluteFill}>
-            <Screen title="通信できません" text="電波の届く所で、もう一度読み込んでください。">
+            <Screen isSeen={isFocused} title="通信できません" text="電波の届く所で、もう一度読み込んでください。">
               <Button label="もう一度読み込む" onPress={retry} />
             </Screen>
           </View>
