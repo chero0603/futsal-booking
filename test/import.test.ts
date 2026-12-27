@@ -265,11 +265,17 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
     [["名前", "有効期限開始日", "有効期限終了日"], { name: "名前", memberUntil: "有効期限終了日" }],
     [["苗字", "名前", "電話番号（携帯）"], { name: "苗字", givenName: "名前", phone: "電話番号（携帯）" }],
     [["名前", "姓", "名"], { name: "姓", givenName: "名" }],
+    [["旧姓", "姓", "名"], { name: "姓", givenName: "名" }],
+    [["名前", "電話は夜に", "TEL"], { name: "名前", phone: "TEL" }],
     [
       ["Last Name", "First Name", "Phone Number", "E-mail"],
       { name: "Last Name", givenName: "First Name", phone: "Phone Number", email: "E-mail" },
     ],
-    [["名前", "電話番号※", `期限${"。".repeat(40)}`], { name: "名前", phone: "電話番号※" }],
+    // 40 文字より長い値は、見出しとしない
+    [
+      ["名前", `電話番号${"※".repeat(36)}`, `期限${"。".repeat(39)}`],
+      { name: "名前", phone: `電話番号${"※".repeat(36)}` },
+    ],
     // 姓と名をつなげた列があれば、名は足さない
     [["姓", "名", "顧客名"], { name: "顧客名" }],
     [["姓名", "名", "メール（携帯）"], { name: "姓名", email: "メール（携帯）" }],

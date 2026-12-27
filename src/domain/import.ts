@@ -108,16 +108,16 @@ export const COLUMNS = [
   },
 ] as const;
 
-/** 見出しとしては長すぎる値（備考など）は、見出しとしない */
+/** これより長い値（備考など）は、見出しとしない */
 const MAX_HEADING = 40;
-const plainHeading = (heading: string) =>
-  heading.length > MAX_HEADING ? "" : bareName(heading.normalize("NFKC")).toLowerCase();
 
 /** 見出しから選んだ、COLUMNS の列の番号（0 から）。無ければ空 */
 export function guessColumns(first: string[]): Record<string, string> {
-  const texts = first.map(plainHeading);
+  const texts = first.map((heading) => bareName(heading.normalize("NFKC")).toLowerCase());
   const chosen = COLUMNS.map(({ id, headings }) => {
-    const at = headings.map((heading) => texts.findIndex((text) => heading.test(text))).find((i) => i >= 0);
+    const at = headings
+      .map((heading) => texts.findIndex((text) => text.length <= MAX_HEADING && heading.test(text)))
+      .find((i) => i >= 0);
     return [id, at === undefined ? "" : String(at)] as const;
   });
   const columns = Object.fromEntries(chosen);
