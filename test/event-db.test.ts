@@ -391,7 +391,7 @@ test("申し込むと、お客さん・人数・料金・キャンセル料の�
     status: "booked",
     arrivedBy: null,
     cancelFee: null,
-    canceledAt: null,
+    unreached: false,
     name: "山田 太郎",
     phone: "09000000001",
     email: "taro@example.jp",
@@ -1128,7 +1128,7 @@ test("会員がアドレスを変えて、申し込んだ行と待っている�
 
 /** スタッフが、名簿から足す。customer は、聞いた名前と連絡先か、選んだお客さんの ID。入れられなければ null */
 const addByStaff = async (
-  { entries, events }: Db,
+  { entries, events, customers }: Db,
   eventId: string,
   customer: { id: string } | { name: string; phone: string; email: string | null },
   v: { people?: number; tenantId?: string; text?: string } = {},
@@ -1138,6 +1138,7 @@ const addByStaff = async (
     {
       event: (await events.find("t1", eventId)) ?? assert.fail("イベントが無い"),
       customer,
+      seen: await ("id" in customer ? customers.find("t1", customer.id) : customers.match("t1", customer)),
       counts: { general: v.people ?? 1 },
       price: 1500,
       fees: [],
@@ -1181,17 +1182,23 @@ test("スタッフが足した分も、定員に数える。ネットの申し�
     enter(db, id, TARO, { counts: { general: 2 } }),
     addByStaff(db, id, { name: "後の 人", phone: "09000000006", email: null }, { people: 2 }),
   ]);
-  assert.deepEqual(added.map(Boolean), [true, false, false]);
+  assert.equal(added.filter(Boolean).length, 1, "だれが先でも、入るのは 1 件だけ");
   assert.equal(await db.entered(), 2);
-  assert.deepEqual(rows("customer", "name"), [[NEWCOMER.name]]);
-  // ネットで 1 人入って満員になると、登録してある人も、もう足せない
-  assert.ok(await enter(db, id, TARO));
-  assert.ok(await db.events.add("t1", event({ courtIds: ["A"], capacity: 1, minimum: null }), STAFF, NOW));
-  const other = String(rows("event", "id").at(-1)?.[0]);
-  assert.ok(await enter(db, other, HANAKO, { name: "鈴木 花子" }));
-  const before = [rows("eventEntry"), rows("auditLog"), rows("mailOutbox")];
-  assert.equal(await addByStaff(db, id, { id: customerOf(db, "鈴木 花子") }, { text: "確認" }), null);
-  assert.deepEqual([rows("eventEntry"), rows("auditLog"), rows("mailOutbox")], before);
+  assert.deepEqual([rows("customer").length, rows("eventEntry").length], [1, 1]);
+});
+
+test("スタッフが足して満員になれば、ネットでは申し込めない。ネットで満員になれば、登録してあるお客さんも足せない", async () => {
+  const db = await setUp({ capacity: 2, minimum: null });
+  const { events, id, rows } = db;
+  assert.ok(await addByStaff(db, id, NEWCOMER, { people: 2 }));
+  assert.equal(await enter(db, id, TARO), null);
+  const small = event({ courtIds: ["A"], capacity: 1, minimum: null });
+  const other = (await events.add("t1", small, STAFF, NOW)) ?? assert.fail();
+  assert.ok(await enter(db, other, HANAKO));
+  const all = () => [rows("eventEntry"), rows("auditLog"), rows("mailOutbox")];
+  const before = all();
+  assert.equal(await addByStaff(db, other, { id: customerOf(db, NEWCOMER.name) }, { text: "確認" }), null);
+  assert.deepEqual(all(), before);
 });
 
 test("スタッフが足しても、同じ人は同じイベントに 1 件だけ。ほかの施設のお客さん・退会した人・中止したイベントには足せない", async () => {

@@ -402,6 +402,7 @@ test("イベントを中止すると、足した申し込みも取り消しに�
   assert.doesNotMatch(before.text, /届きません/);
   await add(tab, path, { ...GORO, "n-general": "2" });
   const gone = addedId(await add(tab, path, { ...GORO, name: "先に やめた人" }));
+  await add(tab, path, { ...GORO, name: "高橋 三郎", email: "saburo@example.jp" });
   await press(tab, `${path}/entries/${gone}/cancel`, "0円で取り消す");
   t.mock.timers.tick(1000);
   assert.doesNotMatch((await tab.get(path)).text, /電話で知らせる人/);
@@ -420,8 +421,13 @@ test("イベントを中止すると、足した申し込みも取り消しに�
   assert.doesNotMatch(page.text, /申し込みを足す/);
   await app.settle();
   const notified = app.mails().filter(({ subject }) => /中止/.test(subject));
-  assert.deepEqual(notified.map(({ to }) => to).sort(), [HANAKO.email, TARO.email]);
+  assert.deepEqual(notified.map(({ to }) => to).sort(), [HANAKO.email, "saburo@example.jp", TARO.email]);
   assert.ok(saved(app).every(([status, fee]) => status === "canceled" && fee === 0));
+  // 後からアドレスを登録しても消しても、中止のメールを送れなかった人のまま
+  app.db.exec(`UPDATE "customer" SET "email" = iif("name" = '田中 五郎', 'goro@example.jp', NULL)`);
+  const later =
+    /<section id="calls">(.*?)<\/section>/s.exec((await tab.get(path)).text)?.[1] ?? assert.fail("一覧が無い");
+  assert.equal(plain(later), plain(calls));
 });
 
 test("確認のメールは、送らないことも選べる。はじめてのお客さんのアドレスにも送れる", async (t) => {
@@ -632,6 +638,36 @@ test("確かめてから足すまでに、ほかの申し込みが入ったか�
   beforeAdd(() => app.db.exec(`UPDATE "event" SET "canceledAt" = '2026-12-23T05:30:00.000Z'`));
   assert.equal((await tab.post(newPath(path), late)).location, path);
   assert.equal(rows(app, "eventEntry").length, 5);
+});
+
+test("足すまでの間に、お客さんのアドレスかメンバーの期限が変わったら、前の宛先や料金では足さず、いまの内容を見せる", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  const change = (values: string) => () => app.db.exec(`UPDATE "customer" SET ${values} WHERE "name" = '田中 五郎'`);
+  await tab.post(`${TOP}/customers/new`, { ...GORO, email: "wrong@example.jp", memberUntil: "2027-03-31" });
+  const goro = idByName(app, GORO.name);
+  const notice =
+    "error: 先に申し込みが入ったか、内容が変わったので、足していません。確かめて、もう一度「申し込みを足す」を押してください。";
+  for (const [customer, over] of [
+    [goro, {}],
+    // 名前と電話番号を入れて、その人の申し込みになるとき
+    ["new", GORO],
+  ] as const) {
+    change(`"email" = 'wrong@example.jp', "memberUntil" = '2027-03-31'`)();
+    beforeBatch(app, '"eventEntry"', change(`"email" = 'goro@example.jp'`));
+    const moved = await add(tab, path, over, customer);
+    assert.deepEqual([moved.status, screen(moved).notices], [400, [notice]]);
+    beforeBatch(app, '"eventEntry"', change(`"memberUntil" = NULL`));
+    const expired = await tab.post(newPath(path), filled(moved.text, newPath(path)));
+    assert.deepEqual([expired.status, screen(expired).notices], [400, [notice]]);
+    assert.doesNotMatch(plain(expired.text), /メンバーの料金/);
+    assert.equal(rows(app, "eventEntry").length, 2);
+  }
+  // いまの内容で、もう一度押せば足せる
+  addedId(await add(tab, path, {}, goro));
+  assert.deepEqual(rows(app, "eventEntry", "price").at(-1), [1500]);
+  await app.settle();
+  const sent = app.mails().map(({ to }) => to);
+  assert.deepEqual([sent.includes("wrong@example.jp"), sent.includes("goro@example.jp")], [false, true]);
 });
 
 test("ほかの施設のお客さんは、選べない", async (t) => {

@@ -58,13 +58,10 @@ const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
     people: countsText(event, o.facility.kinds, counts),
   }));
 
-/** 中止で取り消した申し込みのうち、メールアドレスが無く、中止を知らせるメールが届かない人（退会した人は除く） */
+/** 中止を、メールで知らせられなかった人（退会した人は除く） */
 const callsOf = (o: OpenedFacility, event: Event, entries: Entry[]) =>
   entries
-    .filter(
-      ({ email, name, canceledAt }) =>
-        event.canceledAt && canceledAt?.getTime() === event.canceledAt.getTime() && email === null && name,
-    )
+    .filter(({ unreached, name }) => unreached && name)
     .map(({ name, phone, counts }) => ({ name, phone, people: countsText(event, o.facility.kinds, counts) }));
 
 /** 申し込んだ人と、待っている人。お客さんの名前と電話番号が入るので、施設の中の人（domain/tenant.ts の isInsider）にだけ見せる */

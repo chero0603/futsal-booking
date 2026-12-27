@@ -183,23 +183,26 @@ async function registeredAs(c: C, o: OpenedFacility, event: Event, v: Contact, s
   return { match, errors, other: isSameRow ? "" : found.id };
 }
 
-/** 確かめた申し込みを足して、その ID を返す。足せなければ null。to は、確認のメールの宛先（送らなければ null） */
+/**
+ * 確かめた申し込みを足して、その ID を返す。足せなければ null。row は、申し込みが入る行（まだ無ければ null）、to は、確認のメールの宛先
+ * （送らなければ null）
+ */
 function add(
   c: C,
   o: OpenedFacility,
   event: Event,
-  v: { customer: Contact | { id: string }; memberUntil: string | null; counts: Counts; to: string | null },
+  v: { customer: Contact | { id: string }; row: Customer | null; counts: Counts; to: string | null },
 ) {
   const { tenant, facility } = o;
-  const { customer, counts, to } = v;
+  const { customer, row, counts, to } = v;
   const fees = facility.eventFees;
-  const { price } = entryOffer(event, v, fees, new Date());
+  const { price } = entryOffer(event, { counts, memberUntil: row?.memberUntil ?? null }, fees, new Date());
   const people = countsText(event, facility.kinds, counts);
   const place = { facility: tenant.name, phone: facility.phone };
   const what = { event: event.name, entered: `${event.name}（${people}）` };
   return c.var.store.entries.add(
     tenant.id,
-    { event, customer, counts, price, fees },
+    { event, customer, seen: row, counts, price, fees },
     { actor: staffActor(c, o), detail: `${placeText(event.courts.join("・"), event)}、${people}` },
     (code) => (to ? bookedMail(c.env.config, { ...place, ...what, to }, [{ ...event, code, price }], fees) : null),
   );
@@ -226,14 +229,18 @@ function countsFrom({ event, kinds }: Opened, sent: Values) {
   return { counts, errors: errorOn(id, peopleError(event, counts)), isGone: isKindGone(event, kinds, asked) };
 }
 
-/** 確かめてから入れるまでに、ほかの人が足したか、申し込みが入ったか、施設が日時かコートを変えたか、中止したときの画面 */
+/**
+ * 確かめてから入れるまでに、ほかの人が足したか、申し込みが入ったか、施設が日時かコートを変えたか、中止したか、お客さんのアドレスか
+ * メンバーの期限が変わったときの画面
+ */
 async function lostPage(c: C, o: OpenedFacility, asked: Asked, contact: Contact | { id: string }, sent: Values) {
   const { customers, events } = c.var.store;
   const { event, customer } = asked;
   const latest = await events.find(o.tenant.id, event.id);
   if (!latest || latest.canceledAt) return c.redirect(eventLink(o, event.id));
-  const row = "id" in contact ? customer : await customers.match(o.tenant.id, contact);
-  const now = { ...asked, event: latest };
+  const row = await ("id" in contact ? customers.find(o.tenant.id, contact.id) : customers.match(o.tenant.id, contact));
+  if (customer && !row) return findPage(c, o, { ...asked, event: latest });
+  const now = { ...asked, event: latest, customer: customer && row };
   return (await enteredLink(c, o, latest, row)) ?? refusal(c, o, now) ?? formPage(c, o, now, { sent, notice: LOST });
 }
 
@@ -252,7 +259,7 @@ async function save(c: C, o: OpenedFacility, asked: Asked, sent: Values): Promis
   if (!contact || errors.length) return formPage(c, o, asked, again);
 
   const to = sent["mail"] === "1" ? email : null;
-  const id = await add(c, o, event, { customer: contact, memberUntil: row?.memberUntil ?? null, counts, to });
+  const id = await add(c, o, event, { customer: contact, row, counts, to });
   if (!id) return lostPage(c, o, asked, contact, sent);
   c.var.sendQueuedMails();
   return c.redirect(rowLink(o, { eventId: event.id, id }, "entry-added"));

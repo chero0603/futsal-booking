@@ -68,7 +68,7 @@ export const saveCustomer = (
   v: Customer,
   now: Date,
   when: string,
-  values: (string | number)[] = [],
+  values: (string | number | null)[] = [],
 ) =>
   db
     .prepare(
