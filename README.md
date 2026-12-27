@@ -66,6 +66,7 @@
 | `docs/security-staff.md` | 施設のスタッフの画面の守りと、残る危険 |
 | `docs/security-staff-routes.md` | そのルートごとの表（受け取る値・返す値・メール・ログ・Cookie） |
 | `docs/security-events.md` | 施設のスタッフの画面のうち、イベントの守り（ルートごとの表も） |
+| `docs/security-customers.md` | 施設のスタッフの画面のうち、お客さんの守り（同上） |
 | `docs/security-stats.md` | 施設のスタッフの画面のうち、「数字」の守り（同上） |
 | `docs/security-booking.md` | お客さんが見る施設と予約の画面の守りと、残る危険 |
 | `docs/security-booking-routes.md` | そのルートごとの表（受け取る値・返す値・メール・ログ・Cookie） |
