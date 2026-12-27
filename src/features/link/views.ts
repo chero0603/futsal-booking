@@ -9,6 +9,7 @@ export function unlinkBody(v: {
   notice: string | null;
   permission: PermissionView;
   action: string;
+  revokeAction: string;
   member: string;
 }): Html {
   const last = { ...v, verb: "解除", button: "解除する" };
@@ -18,7 +19,6 @@ ${revokedNotice(last)}${alert(v.notice)}
 <p>解除すると、${v.name}ではログインできなくなります。ほかの登録済みの方法でログインしてください。</p>
 ${finishBody({
   ...last,
-  revokeAction: `${v.action}/revoke`,
   finish: (label) => memberButton(v.action, label, v.member, "btn btn-danger"),
 })}`;
 }

@@ -13,6 +13,7 @@ import type { C, Session } from "./context.ts";
 import { inApp } from "./in-app.ts";
 import { isOtherMember, reopen } from "./opened-by.ts";
 import { requireFresh } from "./session.ts";
+import { BY_YOURSELF } from "./views/line-permission.ts";
 
 /** 会員 userId が LINE に出した許可。アプリの中と、LINE の設定が無い環境では、LINE の画面へ送れない */
 export const loadLinePermission = async (c: C, userId: string) =>
@@ -30,13 +31,20 @@ const REASONS: Record<RevokeFailure, string> = {
     "LINEの画面での手続きが終わらなかったので、許可を取り消していません。もう一度お試しいただくか、許可を残したまま進めてください。",
   failed:
     "LINEとうまくつながらず、許可を取り消せたかを確かめられませんでした。もう一度お試しいただくか、許可を残したまま進めてください。",
-  other:
-    "LINEの画面で開いたのは、この会員情報に登録しているLINEとは別のアカウントだったので、何も取り消していません。登録しているLINEで、もう一度お試しください。",
+  other: `LINEの画面で開いたのは、この会員情報に登録しているLINEとは別のアカウントだったので、何も取り消していません。登録しているLINEで、もう一度お試しください。別のアカウントではじめて許可したときは、その許可が残っています。そのアカウントの${BY_YOURSELF}`,
+  more: "LINEへの許可を、1つ取り消しました。この会員情報には、ほかのLINEも登録しているので、その許可が残っています。残っているLINEで、もう一度「LINEの画面へ進む」を押してください。",
 };
 const FAILURES = new Map(Object.entries(REASONS));
 /** LINE の画面から、取り消せずに戻ったわけ（?line=）。続けて送った要求の片方が取り消せていれば、出さない */
 export const revokeFailure = (c: C, permission: LinePermission) =>
   permission === "ask" ? (FAILURES.get(c.req.query("line") ?? "") ?? null) : null;
+
+/**
+ * 「LINEの画面へ進む」の送り先。別の LINE でやり直すときは、LINE の自動ログインを止める。止めないと、また同じ LINE で戻ってくる。はじめから止めると、
+ * LINE のメールアドレスとパスワードを求められて、通れない人が増える
+ */
+export const revokeAction = (c: C, from: RevokeFrom) =>
+  `${from}/revoke${["other", "more"].includes(c.req.query("line") ?? "") ? "?choose=1" : ""}`;
 
 /**
  * 画面 from で「LINEの画面へ進む」を押したところ。purpose は、本人確認の画面に出す操作の名前、canFinish は、戻った後に、その操作を終えられる
@@ -49,7 +57,7 @@ export async function goToLine(c: C, from: RevokeFrom, purpose: string, canFinis
   if (!(await canFinish(s))) return c.redirect("/mypage");
   if ((await loadLinePermission(c, s.user.id)) !== "ask") return c.redirect(from);
   const res = await c.get("auth").api.startLineRevocation({
-    body: { from },
+    body: { from, choose: c.req.query("choose") === "1" },
     headers: c.req.raw.headers,
     asResponse: true,
   });

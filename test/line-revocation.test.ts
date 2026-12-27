@@ -61,7 +61,8 @@ const FAILURES = {
   failed:
     "error: LINEとうまくつながらず、許可を取り消せたかを確かめられませんでした。もう一度お試しいただくか、許可を残したまま進めてください。",
   other:
-    "error: LINEの画面で開いたのは、この会員情報に登録しているLINEとは別のアカウントだったので、何も取り消していません。登録しているLINEで、もう一度お試しください。",
+    "error: LINEの画面で開いたのは、この会員情報に登録しているLINEとは別のアカウントだったので、何も取り消していません。登録しているLINEで、もう一度お試しください。別のアカウントではじめて許可したときは、その許可が残っています。そのアカウントのLINEアプリの「設定」→「アカウント」→「連動アプリ」から、ご自分で外せます。",
+  more: "error: LINEへの許可を、1つ取り消しました。この会員情報には、ほかのLINEも登録しているので、その許可が残っています。残っているLINEで、もう一度「LINEの画面へ進む」を押してください。",
 };
 
 // ---------- LINE の代わり ----------
@@ -388,7 +389,12 @@ test("LINE の画面で開いたのが、登録しているものと違う LINE�
       const { paths } = line(t, { sub });
       assert.equal(await pass(app, tab, at), `${at.path}?line=other`, sub);
       assert.deepEqual([paths(), events(app)], [[TOKEN], []], sub);
-      assert.deepEqual(screen(await tab.get(`${at.path}?line=other`)).notices, [FAILURES.other]);
+      const page = screen(await tab.get(`${at.path}?line=other`));
+      assert.deepEqual(page.notices, [FAILURES.other]);
+      // やり直すときは、LINE の自動ログインを止めて、LINE を選び直せるようにする（止めないと、また同じ LINE で戻ってくる）
+      assert.deepEqual(page.actions, [`${at.path}/revoke?choose=1 ${GO}`, leaveAction(at)]);
+      const again = await press(tab, `${at.path}?line=other`, GO);
+      assert.equal(new URL(again.location ?? "").searchParams.get("disable_auto_login"), "true");
       assert.deepEqual(screen(await tab.get(at.path)).actions, [goAction(at), leaveAction(at)]);
       assert.deepEqual(rows(app, "account", "id"), [["a-line"], ["other"]]);
     }
@@ -631,14 +637,33 @@ test("続けて 2 回押すか、同じ URL に 2 回戻っても、取り消せ
   }
 });
 
-test("LINE を 2 つ登録している会員は、取り消したのが片方だけなら、取り消したとは出さない", async (t) => {
-  const { app, tab } = await ready(t);
-  app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
-    VALUES ('second', 'line-2', 'line', 'u1', '${new Date(T0).toISOString()}', '${new Date(T0).toISOString()}')`);
-  const { paths } = line(t, { sub: "line-2" });
-  assert.equal(await pass(app, tab, SCREENS[1]), "/account/delete");
-  assert.equal(paths().at(-1), DEAUTHORIZE);
-  assert.deepEqual(screen(await tab.get("/account/delete")).actions, [goAction(SCREENS[1]), leaveAction(SCREENS[1])]);
+test("LINE を 2 つ登録している会員は、片方を取り消すと、もう片方の許可が残っていることを知る。もう片方も取り消すと、どちらの許可も残さずに終えられる", async (t) => {
+  for (const at of SCREENS)
+    for (const order of [
+      ["line-1", "line-2"],
+      ["line-2", "line-1"],
+    ]) {
+      const { app, tab } = await ready(t);
+      app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
+        VALUES ('second', 'line-2', 'line', 'u1', '${new Date(T0).toISOString()}', '${new Date(T0).toISOString()}')`);
+      const [first = "", second = ""] = order;
+      const one = line(t, { sub: first });
+      const more = `${at.path}?line=more`;
+      assert.equal(await pass(app, tab, at), more);
+      assert.equal(one.paths().at(-1), DEAUTHORIZE);
+      const page = screen(await tab.get(more));
+      assert.deepEqual(
+        [page.notices, page.actions],
+        [[FAILURES.more], [`${at.path}/revoke?choose=1 ${GO}`, leaveAction(at)]],
+      );
+      const two = line(t, { sub: second });
+      const { location } = await press(tab, more, GO);
+      assert.equal(new URL(location ?? "").searchParams.get("disable_auto_login"), "true");
+      assert.equal((await keeps(app, () => agree(tab, location))).location, at.path);
+      assert.equal(two.paths().at(-1), DEAUTHORIZE);
+      const last = screen(await tab.get(at.path));
+      assert.deepEqual([last.notices, last.actions], [[revoked(at)], [finishAction(at)]]);
+    }
 });
 
 test("LINE の画面にいる間に、予約が増えてキャンセル料が変わったら、戻った画面に新しい内容が出る。その内容で押すと、取り消しと退会が終わる", async (t) => {

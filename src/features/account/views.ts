@@ -30,6 +30,7 @@ export function leaveBody(v: {
   member: string;
   auditDays: number;
   action: string;
+  revokeAction: string;
 }): Html {
   const button = v.canceling.length ? "すべて取り消して退会する" : "退会する";
   const last = { permission: v.permission, verb: "退会", button };
@@ -58,6 +59,6 @@ ${
 }
 ${LINES.map((line) => html`<p>${line}</p>`)}
 <section>${keptAfterLeaving(v.auditDays)}</section>
-${finishBody({ ...last, revokeAction: `${v.action}/revoke`, member: v.member, finish })}
+${finishBody({ ...last, revokeAction: v.revokeAction, member: v.member, finish })}
 ${ABOUT_DELETION}`;
 }

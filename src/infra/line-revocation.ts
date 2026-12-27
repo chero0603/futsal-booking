@@ -15,9 +15,15 @@ import {
 import { z } from "zod";
 import type { Bindings } from "../config.ts";
 import { randomToken } from "../domain/hash.ts";
-import { REVOKED_COOKIE, revokedMark, type RevokeFailure, revokeFrom } from "../domain/line-permission.ts";
+import {
+  linePermission,
+  REVOKED_COOKIE,
+  revokedMark,
+  type RevokeFailure,
+  revokeFrom,
+} from "../domain/line-permission.ts";
 import type { Emit } from "../domain/log.ts";
-import { seal } from "../domain/seal.ts";
+import { seal, unseal } from "../domain/seal.ts";
 import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
 
 /** LINE の画面にいる間の情報の Cookie。ログインや追加の途中のもの（oauth_state）と分けて、取り違えない */
@@ -56,15 +62,15 @@ const lineOf = (ctx: GenericEndpointContext) => ctx.context.socialProviders.find
 const redirectUri = (ctx: GenericEndpointContext) => `${ctx.context.baseURL}/callback/line`;
 
 /**
- * 戻ってきたコードをトークンに替え、その LINE が会員 member の登録しているものなら、許可を取り消す。取り消したログイン方法の行の番号を
- * 返す。ほかの人の LINE なら、その人の許可は外さずに null
+ * 戻ってきたコードをトークンに替え、その LINE が会員 member の登録しているものなら、許可を取り消す。取り消したログイン方法の行の番号と、
+ * 会員が登録している LINE のすべてを返す。ほかの人の LINE なら、その人の許可は外さずに null
  */
 async function revoke(
   ctx: GenericEndpointContext,
   { clientId, clientSecret }: NonNullable<Bindings["secrets"]["line"]>,
   member: string,
   proof: { code: string; code_verifier: string },
-): Promise<string | null> {
+): Promise<{ account: string; lines: { id: string; updatedAt: Date }[] } | null> {
   const call = lineApi();
   const channel = { client_id: clientId, client_secret: clientSecret };
   const exchange = { grant_type: "authorization_code", ...proof, redirect_uri: redirectUri(ctx), ...channel };
@@ -76,7 +82,8 @@ async function revoke(
   if (!line || !info) throw new Error("ID トークンを確かめられない");
   const accountId = String(await line.accountSubject({ tokens: {}, profile: info.data }));
   const accounts = await ctx.context.internalAdapter.findAccounts(member);
-  const own = accounts.find((account) => account.providerId === "line" && account.accountId === accountId);
+  const lines = accounts.filter(({ providerId }) => providerId === "line");
+  const own = lines.find((account) => account.accountId === accountId);
   if (!own) return null;
   // チャネルのトークンは、チャネル ID とシークレットだけで取れ、15 分で切れる（ステートレスチャネルアクセストークン）
   const issued = await call("/oauth2/v3/token", new URLSearchParams({ grant_type: "client_credentials", ...channel }));
@@ -85,7 +92,7 @@ async function revoke(
     authorization: `Bearer ${access_token}`,
     "content-type": "application/json",
   });
-  return own.id;
+  return { account: own.id, lines };
 }
 
 /**
@@ -108,17 +115,20 @@ async function comeBack(
   if ((await getSessionFromCtx(ctx))?.user.id !== member) throw ctx.redirect(`${callbackURL}?switched=1`);
   const { code } = query.data;
   if (!code) throw backWith("cancelled");
-  let account: string | null;
+  let done: Awaited<ReturnType<typeof revoke>>;
   try {
     if (!secrets.line) throw new Error("LINE の設定が無い");
-    account = await revoke(ctx, secrets.line, member, { code, code_verifier: codeVerifier });
+    done = await revoke(ctx, secrets.line, member, { code, code_verifier: codeVerifier });
   } catch {
     emit({ event: "line.revoke_failed" });
     throw backWith("failed");
   }
-  if (!account) throw backWith("other");
-  const mark = await seal(secrets.authSecret, REVOKED_COOKIE, revokedMark(account, new Date()));
-  ctx.setCookie(REVOKED_COOKIE, mark, cookieOptions(config, FRESH_AGE_SEC));
+  if (!done) throw backWith("other");
+  const before = await unseal(secrets.authSecret, REVOKED_COOKIE, ctx.getCookie(REVOKED_COOKIE) ?? "");
+  const mark = revokedMark(before, done.account, new Date());
+  const sealed = await seal(secrets.authSecret, REVOKED_COOKIE, mark);
+  ctx.setCookie(REVOKED_COOKIE, sealed, cookieOptions(config, FRESH_AGE_SEC));
+  if (linePermission(done.lines, mark, true) !== "revoked") throw backWith("more");
   throw ctx.redirect(callbackURL);
 }
 
@@ -126,10 +136,13 @@ export const lineRevocation = (bindings: Pick<Bindings, "config" | "secrets">, e
   ({
     id: "line-revocation",
     endpoints: {
-      /** ログイン中の会員を、LINE の画面へ送る URL。戻り先の URL は、ログインと同じ（LINE に登録するものを増やさない） */
+      /**
+       * ログイン中の会員を、LINE の画面へ送る URL。戻り先の URL は、ログインと同じ（LINE に登録するものを増やさない）。choose なら、LINE の
+       * 自動ログインを止めて、使う LINE を選び直せるようにする
+       */
       startLineRevocation: createAuthEndpoint(
         "/line-revocation/start",
-        { method: "POST", body: z.object({ from: revokeFrom }), metadata: { SERVER_ONLY: true } },
+        { method: "POST", body: z.object({ from: revokeFrom, choose: z.boolean() }), metadata: { SERVER_ONLY: true } },
         async (ctx) => {
           const current = await getSessionFromCtx(ctx);
           const line = lineOf(ctx);
@@ -144,7 +157,12 @@ export const lineRevocation = (bindings: Pick<Bindings, "config" | "secrets">, e
             },
             STATE,
           );
-          const url = await line.createAuthorizationURL({ state, codeVerifier, redirectURI: redirectUri(ctx) });
+          const url = await line.createAuthorizationURL({
+            state,
+            codeVerifier,
+            redirectURI: redirectUri(ctx),
+            additionalParams: ctx.body.choose ? { disable_auto_login: "true" } : undefined,
+          });
           return ctx.json({ url: url.toString() });
         },
       ),

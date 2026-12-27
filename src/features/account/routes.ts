@@ -17,7 +17,13 @@ import { clearCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { sentValues } from "../../http/forms.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
-import { forgetRevoked, goToLine, loadLinePermission, revokeFailure } from "../../http/line-permission.ts";
+import {
+  forgetRevoked,
+  goToLine,
+  loadLinePermission,
+  revokeAction,
+  revokeFailure,
+} from "../../http/line-permission.ts";
 import { isOtherMember, isRefused, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { cancelOf, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
@@ -50,6 +56,7 @@ async function leavePage(
     member,
     auditDays: AUDIT_LOG_DAYS,
     action: LEAVE,
+    revokeAction: revokeAction(c, LEAVE),
   });
   return render(c, "退会する", body, { status });
 }

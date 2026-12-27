@@ -4,7 +4,13 @@ import { isLeft } from "../../domain/line-permission.ts";
 import { canRemove, providerSchema } from "../../domain/member.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { forgetRevoked, goToLine, loadLinePermission, revokeFailure } from "../../http/line-permission.ts";
+import {
+  forgetRevoked,
+  goToLine,
+  loadLinePermission,
+  revokeAction,
+  revokeFailure,
+} from "../../http/line-permission.ts";
 import { loadAccounts } from "../../http/member.ts";
 import { isOtherMember, isRefused, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
@@ -73,6 +79,7 @@ link.get("/unlink/:provider{line|google}", async (c) => {
       notice: (await switchedNotice(c)) ?? revokeFailure(c, permission),
       permission,
       action: `/unlink/${provider}`,
+      revokeAction: revokeAction(c, "/unlink/line"),
       member: s.user.id,
     }),
   );

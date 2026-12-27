@@ -27,7 +27,7 @@ export const lineStore = (db: D1Database) => ({
   list: (userId: string) =>
     all(
       db.prepare(`SELECT "id", "updatedAt" FROM "account" WHERE "userId" = ? AND "providerId" = 'line'`).bind(userId),
-      z.object({ id: z.string(), updatedAt: z.string() }),
+      z.object({ id: z.string(), updatedAt: z.coerce.date() }),
     ),
 });
 
