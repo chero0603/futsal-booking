@@ -528,11 +528,13 @@ test("ログインから 10 分を過ぎたら、ボタンの代わりに本人�
   assert.equal((await again.get(`${CSV}/x`)).location, `/staff/login?next=${LIST}`, "知らない値は、戻り先に入れない");
 });
 
+/** 施設 t1 に、番号の無いお客さんを足す文（値は、ID・名前・登録の日時） */
+const crowdOf = ({ db }: App) =>
+  db.prepare(`INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 't1', ?, '', ?)`);
+
 test("1,000 人を超えたら、ファイルを分ける。合わせると、重なりも抜けも無い", async (t) => {
   const { app, tab } = await opened(t, "owner");
-  const insert = app.db.prepare(
-    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 't1', ?, '', ?)`,
-  );
+  const insert = crowdOf(app);
   app.db.exec("BEGIN");
   // いちばん新しい人を、表の途中に入れる（ファイルの分け方が、表に入れた順でなく、登録の順になるかを見る）
   insert.run("c0", "いちばん新しい人", "2");
@@ -544,7 +546,8 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
   assert.equal(lead(text), "お客さんは、1,001 人です。予約か登録の新しい順に、1〜50 人目を出しています。");
   const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
   assert.deepEqual(csvButtons(text), labels);
-  assert.match(text, /<p>1 つのファイルに、1,000 人ずつ入ります。<\/p>/);
+  const note = "1 つのファイルに、1,000 人ずつ入ります。画面を開き直したら、1 つめから書き出してください。";
+  assert.ok(text.includes(`<p>${note}</p>`));
   const files = [];
   for (const label of labels) files.push(fileOf(await button(tab, text, label)()));
   assert.deepEqual(
@@ -560,6 +563,72 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
   assert.deepEqual(exports(app), [`${BY} / 全員、1,000 人`, `${BY} / 全員、1 人`]);
 });
 
+test("分けたファイルを順に書き出す間に、人が減っても増えても、残っている人は、どれか 1 つのファイルに必ず出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  addMember(app);
+  const insert = crowdOf(app);
+  app.db.exec("BEGIN");
+  // 100 人ずつ、同じ時刻に登録する（取り込みと同じ）。ファイルの境目は、同じ時刻の人たちの途中に来る
+  const register = (i: number) =>
+    insert.run(`c${i}`, `客${i}`, new Date(Date.UTC(2026, 0, 1 + Math.floor((i + 50) / 100))).toISOString());
+  for (let i = 0; i < 2000; i++) register(i);
+  app.db.exec("COMMIT");
+  const counts = (html: string) => csvButtons(html).map((label) => /（(.*?)）/.exec(label)?.[1]);
+  assert.deepEqual(counts((await tab.get(LIST)).text), ["1,000 人", "1,000 人"], "空のファイルは作らない");
+  register(2000);
+  const { text } = await tab.get(LIST);
+  assert.deepEqual(counts(text), ["1,000 人", "1,000 人", "1 人"]);
+  const [first = "", ...rest] = csvButtons(text);
+  const linesOf = async (label: string) => fileOf(await button(tab, text, label)()).lines.slice(1);
+  const one = await linesOf(first);
+  assert.equal(one.length, 1000);
+  const nameOf = (line = "") => line.split(",")[0] ?? "";
+  const [gone, last] = [nameOf(one[0]), nameOf(one.at(-1))];
+  // 1 つめに入った人が退会し、1 つめの終わりの人の行が消え（取り込みの取り消し）、新しい人が増える
+  app.db.prepare(`UPDATE "customer" SET "userId" = 'u1' WHERE "name" = ?`).run(gone);
+  app.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  app.db.prepare('DELETE FROM "customer" WHERE "name" = ?').run(last);
+  assert.equal(rows(app, "customer", "name").filter(([name]) => name !== "").length, 1999);
+  await add(tab, { name: "新しい人" });
+  const others = [];
+  for (const label of rest) others.push(await linesOf(label));
+  assert.deepEqual(
+    others.map(({ length }) => length),
+    [1000, 2],
+  );
+  const all = [...one, ...others.flat()].map(nameOf);
+  assert.deepEqual(new Set(all), new Set([...Array.from({ length: 2001 }, (_, i) => `客${i}`), "新しい人"]));
+  assert.equal(all.length, 2002, "重なりも無い");
+});
+
+test("押すまでの間に、1 つのファイルに入らない人数に増えていたら、だれも抜かさないように、書き出さずに、分け直した一覧を出す", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const insert = crowdOf(app);
+  app.db.exec("BEGIN");
+  insert.run("other", "当てはまらない人", "0");
+  for (let i = 0; i < 1000; i++) insert.run(`c${i}`, `客${i}`, "1");
+  app.db.exec("COMMIT");
+  const join = () => app.db.exec(`UPDATE "customer" SET "memberUntil" = '${UNTIL}' WHERE "id" <> 'other'`);
+  join();
+  const pages = [(await tab.get(`${LIST}?member=1`)).text, (await search(tab, "客")).text];
+  insert.run("c1000", "客1000", "2");
+  join();
+  const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
+  for (const page of pages) {
+    const [label = "", ...none] = csvButtons(page);
+    assert.deepEqual(none, []);
+    const res = await keeps(app, button(tab, page, label));
+    assert.deepEqual(screen(res).notices, [
+      "error: 書き出せませんでした。画面を開いた後に、当てはまるお客さんが増えました。もう一度、1 つめから書き出してください。",
+    ]);
+    assert.deepEqual([res.status, csvButtons(res.text)], [200, labels]);
+    // 出し直した一覧のボタンは、同じ人たちを書き出す
+    const files = [];
+    for (const each of labels) files.push(fileOf(await button(tab, res.text, each)()).lines.length - 1);
+    assert.deepEqual(files, [1000, 1]);
+  }
+});
+
 test("押すまでの間に、当てはまる人がいなくなっていたら、ファイルの代わりに一覧を出す。記録も残さない", async (t) => {
   const { app, tab } = await opened(t, "owner");
   put(app, "a", { name: "山田", until: UNTIL });
@@ -572,7 +641,7 @@ test("押すまでの間に、当てはまる人がいなくなっていたら�
     assert.deepEqual([res.status, res.location], [200, null]);
     assert.match(lead(res.text), /^メンバーのうち、「山田」が入っている人は、いません。/);
     // 分けたファイルの、後ろが空になったとき
-    assert.equal((await tab.post(`${CSV}/all`, { part: "2" })).location, LIST);
+    assert.equal((await tab.post(`${CSV}/all`, { part: "2", from: "x b" })).location, LIST);
   });
 });
 

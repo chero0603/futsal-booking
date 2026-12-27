@@ -73,37 +73,49 @@ const pagesOf = (page: number, total: number) =>
     .filter(({ page: to, count }) => to > 0 && count > 0)
     .map(({ page: to, count }) => ({ page: to, label: `${rangeOf(to, count)}を見る` }));
 
-/** 書き出すボタン。1 つのファイルに入る人数を超えたら、ファイルごとに分ける */
-function filesOf({ text, filter }: Asked, total: number) {
-  const parts = Array.from({ length: Math.ceil(total / MAX_EXPORTED) }, (_, i) => i + 1);
+/** 書き出すボタン。starts（2 つめからのファイルの、はじめの位置）があれば、ファイルごとに分ける */
+function filesOf({ text, filter }: Asked, total: number, starts: string[]) {
   const all = text || filter ? `この ${peopleText(total)}` : `全員（${peopleText(total)}）`;
-  return parts.map((part) => {
-    const count = Math.min(total - (part - 1) * MAX_EXPORTED, MAX_EXPORTED);
-    const who = parts.length > 1 ? `${part} つめ（${peopleText(count)}）` : all;
-    return { part, label: `${who}を、CSV に書き出す` };
+  return ["", ...starts].map((from, i) => {
+    const until = starts[i] ?? "";
+    const count = until ? MAX_EXPORTED : total - starts.length * MAX_EXPORTED;
+    const who = starts.length ? `${i + 1} つめ（${peopleText(count)}）` : all;
+    return { part: i + 1, from, until, label: `${who}を、CSV に書き出す` };
   });
 }
 
 /** 一覧に出す、書き出しの部分。使えない役割か、当てはまる人がいなければ null */
-function csvOf(o: OpenedFacility, asked: Asked, total: number) {
+async function csvOf(c: C, o: OpenedFacility, asked: Asked, total: number) {
   if (!isManager(o.role) || !total) return null;
-  const files = o.fresh ? filesOf(asked, total) : [];
-  const note = files.length > 1 ? `1 つのファイルに、${peopleText(MAX_EXPORTED)}ずつ入ります。` : "";
+  const isSplit = o.fresh && total > MAX_EXPORTED;
+  const starts = isSplit ? await c.var.store.customers.fileStarts(o.tenant.id, wantedOf(asked)) : [];
+  const files = o.fresh ? filesOf(asked, total, starts) : [];
+  // 境目は、一覧を出すたびに決め直すので、前の一覧のファイルとは、つなげられない
+  const note =
+    files.length > 1
+      ? `1 つのファイルに、${peopleText(MAX_EXPORTED)}ずつ入ります。画面を開き直したら、1 つめから書き出してください。`
+      : "";
   return { href: `${baseOf(o)}/csv/${asked.filter ?? "all"}`, note, files };
 }
 
 // ---------- 一覧 ----------
 
-const find = (c: C, o: OpenedFacility, { text, filter, page }: Asked) =>
-  c.var.store.customers.search(o.tenant.id, searchKeys(text), filter && narrowedBy(filter, dateOf(new Date())), page);
+/** 一覧と書き出しで選ぶ人 */
+const wantedOf = ({ text, filter }: Omit<Asked, "page">) => ({
+  keys: searchKeys(text),
+  narrow: filter && narrowedBy(filter, dateOf(new Date())),
+});
 
-async function listPage(c: C, o: OpenedFacility, sent: Asked): Promise<Response> {
-  const { total, people } = await find(c, o, sent);
+/** notice は、書き出せなかったことの知らせ */
+async function listPage(c: C, o: OpenedFacility, sent: Asked, notice: string | null = null): Promise<Response> {
+  const { keys, narrow } = wantedOf(sent);
+  const { total, people } = await c.var.store.customers.search(o.tenant.id, keys, narrow, sent.page);
   // 見ている間に人が減って、続きのページが空になった
   if (!total && sent.page > 1) return listPage(c, o, { ...sent, page: 1 });
   const { text, filter, page } = sent;
   const today = dateOf(new Date());
   const body = customersBody({
+    notice,
     base: baseOf(o),
     importing: isManager(o.role) ? `/staff/t/${o.tenant.id}/import/customers` : null,
     text,
@@ -115,7 +127,7 @@ async function listPage(c: C, o: OpenedFacility, sent: Asked): Promise<Response>
         ? "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。"
         : "",
     clear: filter ? "すべてのお客さんを出す" : text ? "さがすのをやめる" : null,
-    csv: csvOf(o, sent, total),
+    csv: await csvOf(c, o, sent, total),
     rows: people.map(({ id, name, phone, count, teamName, memo, memberUntil }) => ({
       href: `${baseOf(o)}/${id}`,
       name,
@@ -170,16 +182,23 @@ customerList.get(
   onCsv((c, o, filter) => c.redirect(listPath(o, { filter, page: 1 }))),
 );
 
+/** 何番目のファイルかと、その範囲（filesOf） */
+const csvForm = z.object({ q, part: pageNumber, from: field, until: field.transform((v) => v || null) });
+const TOO_MANY =
+  "書き出せませんでした。画面を開いた後に、当てはまるお客さんが増えました。もう一度、1 つめから書き出してください。";
+
 customerList.post(
   CSV,
   onCsv(async (c, o, filter) => {
-    const { q: text, part } = await readForm(c, z.object({ q, part: pageNumber }));
-    const today = dateOf(new Date());
-    const wanted = { keys: searchKeys(text), narrow: filter && narrowedBy(filter, today), part };
-    const people = await c.var.store.customers.exported(o.tenant.id, wanted, staffActor(c, o));
-    if (people.length) return sendCsv(c, `okyakusan-${today}${part > 1 ? `-${part}` : ""}.csv`, customersCsv(people));
-    // 画面を開いた後に、当てはまる人がいなくなった
+    const { q: text, part, ...range } = await readForm(c, csvForm);
+    const wanted = wantedOf({ text, filter });
+    const people = await c.var.store.customers.exported(o.tenant.id, wanted, range, staffActor(c, o));
+    const name = `okyakusan-${dateOf(new Date())}${part > 1 ? `-${part}` : ""}.csv`;
+    if (people?.length) return sendCsv(c, name, customersCsv(people));
     const asked = { text, filter, page: 1 };
+    // 画面を開いた後に、1 つのファイルに入らない人数に増えたので、分け直す
+    if (!people) return listPage(c, o, asked, TOO_MANY);
+    // 画面を開いた後に、当てはまる人がいなくなった
     return text ? listPage(c, o, asked) : c.redirect(listPath(o, asked));
   }),
 );

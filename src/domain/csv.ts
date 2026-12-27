@@ -2,17 +2,19 @@
 
 /** 式として動く文字（全角も）。表計算ソフトは、これで始まる値を式として計算する */
 const FORMULA = "[=+\\-@＝＋－＠]";
-const RISKY = new RegExp(`^(?=${FORMULA})`);
+/** 「'」を付ける値。元から「'」が付いている値（'+taro@…）にも付けて、付いていない値（+taro@…）と見分けられるようにする */
+const RISKY = `(?='*${FORMULA})`;
+const BEFORE_RISKY = new RegExp(`^${RISKY}`);
 /** 表計算ソフトが数にして、先頭の 0 を落とす値 */
 const ZEROS = /^0\d+$/;
 /** cellOf が書いた形。はじめの組は、0 で始まる数字 */
-const WRITTEN = new RegExp(`^'(?=${FORMULA})|^="(0\\d+)"$`);
+const WRITTEN = new RegExp(`^'${RISKY}|^="(0\\d+)"$`);
 
 /**
  * 値を、表計算ソフトで開いても変わらない形にする。式として動く文字で始まる値には「'」を付け、先頭が 0 の数字は ="090…" にする（その文字を
  * 出すだけの式。「'」では、開いたときに「'」が見える）
  */
-const cellOf = (value: string) => (ZEROS.test(value) ? `="${value}"` : value.replace(RISKY, "'"));
+const cellOf = (value: string) => (ZEROS.test(value) ? `="${value}"` : value.replace(BEFORE_RISKY, "'"));
 /** cellOf で書いた値を、元に戻す。外すのは 1 回だけ（元の値が ="090" のことがある） */
 export const plainCell = (cell: string) => cell.replace(WRITTEN, (_, digits: string | undefined) => digits ?? "");
 

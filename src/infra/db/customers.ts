@@ -13,7 +13,7 @@ import {
   type searchKeys,
 } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { exported, search } from "./customer-list.ts";
+import { exported, type FileRange, fileStarts, search, type Wanted } from "./customer-list.ts";
 import { bookableBy, reviewOf } from "./reviewers.ts";
 import { all, changes, count, flag, one } from "./rows.ts";
 
@@ -262,15 +262,14 @@ export const customerStore = (db: D1Database) => ({
 
   /** さがす文字と、絞り込みに当てはまる人の数と、その 1 ページ分 */
   search: (tenantId: string, keys: Keys, narrow: Narrowed | null = null, page = 1) =>
-    search(db, tenantId, { keys, narrow, page }),
+    search(db, tenantId, { keys, narrow }, page),
 
-  /** 同じ人を書き出す（part は、何番目のファイルか）。だれが、何人を書き出したかを記録してから返す */
-  exported: (
-    tenantId: string,
-    { keys, narrow, part }: { keys: Keys; narrow: Narrowed | null; part: number },
-    actor: Actor,
-    now = new Date(),
-  ) => exported(db, tenantId, { keys, narrow, page: part }, actor, now),
+  /** 同じ人を、いくつかのファイルに分けて書き出すときの、2 つめからのはじめの位置 */
+  fileStarts: (tenantId: string, wanted: Wanted) => fileStarts(db, tenantId, wanted),
+
+  /** 同じ人のうち、1 つのファイルの分を書き出す。だれが、何人を書き出したかを記録してから返す。1 つに入らない人数なら null */
+  exported: (tenantId: string, wanted: Wanted, range: FileRange, actor: Actor, now = new Date()) =>
+    exported(db, tenantId, wanted, range, actor, now),
 
   /** メンバーの期限が、days の間の人の数 */
   expiring: (tenantId: string, { from, to }: ExpiringDays) =>

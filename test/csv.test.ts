@@ -41,12 +41,20 @@ test("CSV にした値は、読み戻すと元に戻る", () => {
     "'090",
     "=1+1",
     "＠a",
+    // 元から「'」の付いた値は、付いていない値（"+81@a"）と、違うものになる
+    "+81@a",
+    "'+81@a",
+    "''+81@a",
+    "'＠a",
+    `'="090"`,
+    "''",
     'a"b,c',
     "1\n2",
     "👨‍👩‍👧",
     "",
   ];
   for (const value of values) assert.equal(plainCell(cell(value)), value, value);
+  assert.equal(new Set(values.map(cell)).size, values.length, "違う値が、同じ値にならない");
   // 書き出した形でないものは、外さない
   for (const value of ["'a", '="a"', '="0"', '="090', '="090"&A1', '="1"', "a'=1"])
     assert.equal(plainCell(value), value, value);

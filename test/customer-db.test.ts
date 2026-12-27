@@ -643,14 +643,16 @@ test("審査用の人（審査用のコードで確かめたアドレスの人�
 
 // ---------- お客さんの書き出し（docs/booking-staff.md「お客さんの画面」） ----------
 
-/** 絞り込みと、さがす文字で書き出した人（名前・電話番号・メールアドレス・メンバーの期限） */
-const exported = (
+/** 絞り込みと、さがす文字で書き出した人（名前・電話番号・メールアドレス・メンバーの期限）。from と until は、ファイルの範囲 */
+const exported = async (
   { customers }: Db,
-  { filter = null, text = "", part = 1 }: { filter?: CustomerFilter | null; text?: string; part?: number } = {},
+  v: { filter?: CustomerFilter | null; text?: string; from?: string; until?: string } = {},
   tenantId = "t1",
 ) => {
-  const narrow = filter && narrowedBy(filter, "2026-12-23");
-  return customers.exported(tenantId, { keys: searchKeys(text), narrow, part }, staffAt(tenantId), NOW);
+  const { filter = null, text = "", from = "", until = null } = v;
+  const wanted = { keys: searchKeys(text), narrow: filter && narrowedBy(filter, "2026-12-23") };
+  const people = await customers.exported(tenantId, wanted, { from, until }, staffAt(tenantId), NOW);
+  return people ?? assert.fail("1 つのファイルに入らない");
 };
 /** 施設の、名簿と一覧を使うスタッフ */
 const staffAt = (tenantId: string): Actor => ({ type: "staff", id: "s1", device: "Windows の Chrome", tenantId });
@@ -687,7 +689,9 @@ test("お客さんを書き出すと、だれが、どの絞り込みで、何�
     `${by} / さがした人、1 人`,
     `${by} / メンバーのうち、さがした人、1 人`,
   ]);
-  assert.doesNotMatch(JSON.stringify(db.rows("auditLog", "detail", "reason", "targetId")), /山田|花子|090|taro@/);
+  // 番号は、全体で見る（"090" だけだと、対象の ID にたまたま入ることがある）
+  const left = JSON.stringify(db.rows("auditLog", "detail", "reason", "targetId"));
+  for (const word of ["山田", "花子", TARO.phone, "0312345678", "taro@"]) assert.ok(!left.includes(word), word);
 });
 
 test("退会した人と、ほかの施設の人は、書き出しに入らない。一覧にも出ない", async () => {
@@ -724,7 +728,7 @@ test("記録を書けなければ、書き出さない。当てはまる人が�
   assert.deepEqual(await exported(db), []);
   await register(db, "山田 太郎", TARO);
   assert.deepEqual(await exported(db, { filter: "lapsed" }), []);
-  assert.deepEqual(await exported(db, { part: 2 }), []);
+  assert.deepEqual(await exported(db, { from: "9999" }), [], "範囲に、だれもいない");
   assert.deepEqual(exports(db), []);
   db.db.exec(`CREATE TRIGGER "broken" BEFORE INSERT ON "auditLog" BEGIN SELECT RAISE(ABORT, '障害'); END`);
   await assert.rejects(exported(db), /障害/);

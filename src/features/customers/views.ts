@@ -42,22 +42,29 @@ const row = (v: Row) => html`<li>
 <span class="full memo">${v.memo ? html`<small>メモ</small> ${v.memo}` : ""}</span>
 </li>`;
 
-/** 書き出す CSV。files は、ファイルごとのボタン（空なら、先に本人の確認が要る）で、note はその分け方。href は、送り先と、本人を確かめに行くリンク */
-type Csv = { href: string; note: string; files: { part: number; label: string }[] };
+/**
+ * 書き出す CSV。files は、ファイルごとのボタン（空なら、先に本人の確認が要る）と、その範囲（はじめの人と、次のファイルのはじめの人の位置）で、note は
+ * その分け方。href は、送り先と、本人を確かめに行くリンク
+ */
+type Csv = { href: string; note: string; files: { part: number; from: string; until: string; label: string }[] };
 const csvPart = ({ href, note, files }: Csv, text: string) =>
   files.length
     ? html`${note ? html`<p>${note}</p>` : ""}
-<div class="actions"><form method="post" action="${href}"><input type="hidden" name="q" value="${text}">
-${files.map(({ part, label }) => html`<button type="submit" name="part" value="${part}" class="btn btn-small">${label}</button>`)}</form></div>`
+<div class="actions">${files.map(
+        ({ part, from, until, label }) => html`<form method="post" action="${href}">
+<input type="hidden" name="q" value="${text}"><input type="hidden" name="from" value="${from}"><input type="hidden" name="until" value="${until}">
+<button type="submit" name="part" value="${part}" class="btn btn-small">${label}</button></form>`,
+      )}</div>`
     : html`<div class="actions"><a class="btn btn-small" href="${href}">本人の確認をして、CSV に書き出す</a></div>
 ${text ? html`<p class="hint">本人の確認の後に、もう一度さがしてください。</p>` : ""}`;
 
 /**
  * importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。only は、選んでいる絞り込み
  * （無ければ空）で、もう一度押すと外れる。lead は、何を出しているか、note はその数え方、clear は、その人だけを出すのをやめるリンクの文
- * （全員を出しているなら null）。csv は、書き出せない人なら null。pages は、前と次のページ
+ * （全員を出しているなら null）。csv は、書き出せない人なら null。pages は、前と次のページ。notice は、できなかったことの知らせ（無ければ null）
  */
 export const customersBody = (v: {
+  notice: string | null;
   base: string;
   importing: string | null;
   text: string;
@@ -71,6 +78,7 @@ export const customersBody = (v: {
   pages: { page: number; label: string }[];
 }): Html => html`
 <h1>お客さん</h1>
+${alert(v.notice)}
 <form method="post" action="${v.base}" class="find" role="search">
 ${searchField({ label: "名前・電話番号・メールアドレス", value: v.text, maxlength: MAX_TEXT })}
 <input type="hidden" name="only" value="${v.only}">

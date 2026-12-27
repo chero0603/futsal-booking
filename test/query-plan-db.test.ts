@@ -74,19 +74,26 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
   await check("lapsed", reads.lapsed, ["e", "startAt"], ">");
 });
 
-test("お客さんを書き出すときは、当てはまる人だけを引く。60 日来ていない人のほかは、予約と申し込みを読まない", async () => {
+test("お客さんを書き出すときと、そのファイルの境目を決めるときは、当てはまる人だけを引く。60 日来ていない人のほかは、予約と申し込みを読まない", async () => {
   const { customers, check, planOf } = await opened();
-  const exported = (filter: CustomerFilter | null) => () =>
-    customers.exported("t1", { keys: ALL, narrow: filter && narrowedBy(filter, "2026-12-23"), part: 1 }, STAFF);
-  for (const filter of [null, "caution"] as const) await check(`${filter}`, exported(filter), ["p", "tenantId"]);
-  // メンバーは、期限で引く
-  for (const filter of ["member", "expiring"] as const)
-    await check(filter, exported(filter), ["p", "memberUntil"], ">");
-  for (const filter of [null, "caution", "member", "expiring"] as const)
-    assert.doesNotMatch((await planOf(exported(filter))).join("\n"), /booking|event|\b[vne]\b/, `${filter}`);
-  await check("lapsed", exported("lapsed"), ["p", "tenantId"]);
-  await check("lapsed", exported("lapsed"), ["v|n", "customerId|eventId"]);
-  await check("lapsed", exported("lapsed"), ["booking|e", "startAt"], ">");
+  const wantedOf = (filter: CustomerFilter | null) => ({
+    keys: ALL,
+    narrow: filter && narrowedBy(filter, "2026-12-23"),
+  });
+  for (const read of [
+    (filter: CustomerFilter | null) => () =>
+      customers.exported("t1", wantedOf(filter), { from: "", until: "9" }, STAFF),
+    (filter: CustomerFilter | null) => () => customers.fileStarts("t1", wantedOf(filter)),
+  ]) {
+    for (const filter of [null, "caution"] as const) await check(`${filter}`, read(filter), ["p", "tenantId"]);
+    // メンバーは、期限で引く
+    for (const filter of ["member", "expiring"] as const) await check(filter, read(filter), ["p", "memberUntil"], ">");
+    for (const filter of [null, "caution", "member", "expiring"] as const)
+      assert.doesNotMatch((await planOf(read(filter))).join("\n"), /booking|event|\b[vne]\b/, `${filter}`);
+    await check("lapsed", read("lapsed"), ["p", "tenantId"]);
+    await check("lapsed", read("lapsed"), ["v|n", "customerId|eventId"]);
+    await check("lapsed", read("lapsed"), ["booking|e", "startAt"], ">");
+  }
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {
