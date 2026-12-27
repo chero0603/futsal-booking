@@ -95,16 +95,15 @@ test("操作が終わらずに残った通知は、送らずに、24 時間た�
 
 test("送る途中で処理が落ちたら、確保の期限（2 分）が過ぎてから送り直す。何度落ちても、24 時間のうちは、毎日の掃除では消さない", async () => {
   const o = await queued();
-  /** 返事の無いまま、処理が落ちる */
-  const die = async (at: number) => {
-    let tried = false;
-    void o.run(at, async () => {
-      tried = true;
-      await new Promise(() => {});
+  /** 返事の無いまま、処理が落ちる。送ろうとしたか（送らずに処理が終われば false） */
+  const die = (at: number) =>
+    new Promise<boolean>((resolve) => {
+      const send = () => {
+        resolve(true);
+        return new Promise<void>(() => {});
+      };
+      void o.run(at, send).then(() => resolve(false));
     });
-    await new Promise((resolve) => setImmediate(resolve));
-    return tried;
-  };
   assert.equal(await die(0), true);
   assert.equal(await die(2), false, "期限までは、ほかの処理が送っているかもしれない");
   for (let at = 3; at < 22 * 60; at += 3) assert.equal(await die(at), true);

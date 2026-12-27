@@ -6,7 +6,7 @@ import { readTable } from "../src/domain/import.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { enter, filled, make, publicPath } from "./events.ts";
+import { enter, filled, idOf, make, publicPath } from "./events.ts";
 import {
   addMember,
   addStaff,
@@ -23,10 +23,12 @@ import {
   staffTab,
   TARO as EMAIL,
   type Tab,
+  withoutRandom,
 } from "./flows.ts";
 import { book, FRIDAY, h, names, opened, PHONE, plain, select, send, TOP } from "./ledger.ts";
 import { at as reserveAt, book as reserve } from "./reserve.ts";
 import { codeRoutes } from "./routes.ts";
+import { putCustomer, putEntry, putWait } from "./twins.ts";
 
 const LIST = `${TOP}/customers`;
 const NEW = `${LIST}/new`;
@@ -149,7 +151,8 @@ test("お客さんの一覧に、予約か登録の新しい順に、連絡先�
 test("どの役割でも使える。メニューの「お客さん」は、その下の画面でも、選ばれているように見える", async (t) => {
   const { app, tab } = await opened(t, "member");
   const path = await add(tab);
-  const urls = [LIST, NEW, path, editOf(path), noteOf(path)];
+  putCustomer(app.db, "b", { phone: "09012345678" });
+  const urls = [LIST, NEW, path, editOf(path), noteOf(path), `${path}/merge/b`];
   const current = (html: string) => names(html, /<a href="([^"]*)" aria-current="page">/g);
   for (const role of ["owner", "admin"]) {
     addStaff(app, role, `t1-${role}@example.jp`, "t1", role);
@@ -1202,7 +1205,9 @@ test("お客さんを選んだ台帳は、週を移っても、1 日の表にし
   const { location } = await submit(tab, page.text, { do: "book" });
   assert.deepEqual(kept((await tab.get(location ?? "")).text), []);
   assert.deepEqual(
-    [...hrefs(first), ...hrefs(page.text), location].filter((url) => /0900|%E5%B1%B1|taro/.test(url ?? "")),
+    [...hrefs(first), ...hrefs(page.text), location].filter((url) =>
+      /0900|%E5%B1%B1|taro/.test(withoutRandom(url ?? "")),
+    ),
     [],
   );
   assert.deepEqual(saved(app), people);
@@ -1421,6 +1426,7 @@ test("確かめてから書き込むまでの間に変わったときも、上�
 test("ほかの施設のお客さんは、見えず、変えられない。自分の施設でないお客さんの画面も、開けない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await add(tab, { email: "taro@example.jp" });
+  putCustomer(app.db, "b", { name: "山田 花子", phone: "09012345678" });
   addTenant(app, "t2", "かわ");
   addStaff(app, "s2", "other@example.jp", "t2", "owner");
   const other = await staffTab(app, "other@example.jp");
@@ -1430,11 +1436,11 @@ test("ほかの施設のお客さんは、見えず、変えられない。自�
 
   // ほかの施設のスタッフは、どの画面も操作も 404。自分の施設の URL に、ほかの施設のお客さんの ID を入れても 404
   const routes = (await codeRoutes()).filter((route) => route.path.startsWith("/staff/t/:id/customers"));
-  assert.equal(routes.length, 11);
+  assert.equal(routes.length, 13);
   const urls = routes.flatMap(({ method, path: route }) =>
     ["t1", "t2"].map((tenant) => ({
       method,
-      url: route.replace(":id", tenant).replace(":customerId", id).replace(":only", "all"),
+      url: route.replace(":id", tenant).replace(":customerId", id).replace(":otherId", "b").replace(":only", "all"),
     })),
   );
   for (const { method, url } of urls.filter((v) => v.url.includes("/t1/") || v.url.includes(id))) {
@@ -1447,6 +1453,15 @@ test("ほかの施設のお客さんは、見えず、変えられない。自�
   assert.deepEqual(list((await other.post(theirs, { q: "山田" })).text), []);
   assert.equal((await other.post(`${theirs}/csv/all`)).location, theirs, "書き出す人がいない");
   assert.deepEqual([saved(app), audit(app)], before);
+  // 自分の施設の人と組にしても、いない人との組と同じ応答で、ほかの施設の人がいるかどうかは分からない
+  putCustomer(app.db, "z", { tenantId: "t2", name: "川", phone: "09012345678" });
+  for (const pair of [`z/merge/${id}`, `${id}/merge/z`, "z/merge/none"])
+    for (const res of [await other.get(`${theirs}/${pair}`), await other.post(`${theirs}/${pair}`, {})]) {
+      assert.equal(res.location, `${theirs}/z?done=alone`, pair);
+      assert.doesNotMatch(res.text, /山田|0901234|taro@/);
+    }
+  assert.deepEqual(twinsOf((await other.get(`${theirs}/z`)).text), []);
+  assert.deepEqual(saved(app).slice(0, 2), before[0]);
   // 同じ人を、それぞれの施設で登録できる
   const res = await other.post(`${theirs}/new`, { ...TARO, email: "taro@example.jp" });
   assert.match(res.location ?? "", /^\/staff\/t\/t2\/customers\/[\w-]+\?done=added$/);
@@ -1458,10 +1473,531 @@ test("ログインしていない人は、お客さんの画面を開けず、�
   const before = saved(app);
   const guest = app.browser();
   assert.match((await guest.get(path)).location ?? "", /^\/staff\/login\?next=/);
-  for (const url of [LIST, NEW, `${CSV}/all`, editOf(path), noteOf(path)]) {
+  for (const url of [LIST, NEW, `${CSV}/all`, editOf(path), noteOf(path), `${path}/merge/b`]) {
     assert.match((await guest.get(url)).location ?? "", /^\/staff\/login\?next=/, url);
     const sent = { ...TARO, q: "山田", note: "x", caution: "x" };
     assert.match((await guest.post(url, sent)).location ?? "", /^\/staff\/login\?next=/, url);
   }
   assert.deepEqual(saved(app), before);
+});
+
+// ---------- 2 人に分かれたお客さんを見比べて、1 人にまとめる ----------
+
+/** 「同じ人かもしれません」に出ている人の、名前・わけ・見比べる画面 */
+const twinsOf = (html: string) => {
+  const section = /<h2>同じ人かもしれません<\/h2>(.*?)<\/section>/s.exec(html)?.[1] ?? "";
+  return names(section, /<li>(.*?)<\/li>/gs).map((row) => [plain(row), /href="([^"]*)"/.exec(row)?.[1]] as const);
+};
+const comparing = (a: string, b: string) => `${LIST}/${a}/merge/${b}`;
+/** 見比べる画面から、ブラウザがそのまま送る値 */
+const picksOf = (html: string, path: string) =>
+  Object.fromEntries(Object.entries(filled(html, path)).map(([name, value]) => [name, unescape(value)]));
+/** 見比べる画面を開いて、選び直して送る */
+async function mergeAt(tab: Tab, path: string, over: Record<string, string> = {}) {
+  const { text } = await tab.get(path);
+  return tab.post(path, { ...picksOf(text, path), ...over });
+}
+/** まとめる 2 人に関わる、すべての行 */
+const everything = (app: App) =>
+  ["customer", "booking", "eventEntry", "eventWait", "auditLog"].map((name) =>
+    app.db.prepare(`SELECT * FROM "${name}"`).all(),
+  );
+/** 選ぶ欄の名前 */
+const legends = (html: string) => names(html, /<legend>(.*?)<\/legend>/g);
+/** 1 人目と 2 人目の枠の文 */
+const cards = (html: string) => names(html, /<section>(.*?)<\/section>/gs).map(plain);
+
+test("電話番号かメールアドレスが同じ人だけが、「同じ人かもしれません」と出る。どちらの画面からも見比べられる", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  addTenant(app, "t2", "かわ");
+  const twins = async (id: string) => twinsOf((await tab.get(`${LIST}/${id}`)).text);
+  putCustomer(app.db, "a", { name: "山田 太郎", userId: "u1" });
+  putCustomer(app.db, "同じ番号", { name: "ヤマダ" });
+  // 会員の行にアドレスが無くて、本人がその会員のアドレスで、登録なしで予約した行がある
+  putCustomer(app.db, "同じアドレス", { name: "山田", phone: "0300000000", email: EMAIL, emailUsed: 1 });
+  putCustomer(app.db, "名前だけ", { name: "山田 太郎", phone: "0311111111", email: "other@example.jp" });
+  putCustomer(app.db, "ほかの施設", { tenantId: "t2" });
+  for (const id of ["退会した人", "番号の無い人", "番号の無い別の人"]) putCustomer(app.db, id, { phone: "" });
+  app.db.exec(`UPDATE "customer" SET "name" = '' WHERE "id" = '退会した人'`);
+
+  assert.deepEqual(await twins("a"), [
+    ["ヤマダ 様 電話番号が同じ 見比べる", comparing("a", "同じ番号")],
+    ["山田 様 メールアドレスが同じ 見比べる", comparing("a", "同じアドレス")],
+  ]);
+  assert.deepEqual(await twins("同じ番号"), [["山田 太郎 様 電話番号が同じ 見比べる", comparing("同じ番号", "a")]]);
+  const back = [["山田 太郎 様 メールアドレスが同じ 見比べる", comparing("同じアドレス", "a")]];
+  assert.deepEqual(await twins("同じアドレス"), back);
+  for (const id of ["名前だけ", "番号の無い人"])
+    assert.doesNotMatch((await tab.get(`${LIST}/${id}`)).text, /同じ人かもしれません/, id);
+  for (const id of ["同じ番号", "同じアドレス"]) assert.equal((await tab.get(comparing("a", id))).status, 200);
+
+  // 確かめていない会員のアドレスは、手がかりにしない
+  app.db.exec('UPDATE "user" SET "emailVerified" = 0');
+  assert.equal((await twins("a")).length, 1);
+  assert.deepEqual(await twins("同じアドレス"), []);
+});
+
+test("同じ電話番号の人が多ければ、名前が同じ人から 20 人までを出し、切ったことを書く", async (t) => {
+  const { app, tab } = await opened(t);
+  putCustomer(app.db, "a", { name: "山田 太郎" });
+  putCustomer(app.db, "名前も同じ人", { name: "山田太郎", createdAt: "2026-01-01" });
+  for (let i = 10; i < 29; i++) putCustomer(app.db, `c${i}`, { createdAt: `2026-12-${i}` });
+  const more = "同じ電話番号の人が多いので、名前が同じ人から、20 人までを出しています。";
+  const all = (await tab.get(`${LIST}/a`)).text;
+  assert.equal(twinsOf(all).length, 20);
+  assert.doesNotMatch(all, new RegExp(more));
+  putCustomer(app.db, "c29", { createdAt: "2026-12-29" });
+  const { text } = await tab.get(`${LIST}/a`);
+  const shown = twinsOf(text).map(([row]) => row.split(" ")[0]);
+  assert.deepEqual([shown.length, ...shown.slice(0, 3), shown.at(-1)], [20, "山田太郎", "c29", "c28", "c11"]);
+  assert.match(text, new RegExp(more));
+});
+
+/** 5 つの欄がすべて違う、どちらも会員でない 2 人。b は、期限があり、a のアドレスだけが、ネットの予約に使われている */
+function putDifferent({ db }: App) {
+  putCustomer(db, "a", {
+    name: "山田 太郎",
+    phone: "0311111111",
+    email: "a@example.jp",
+    emailUsed: 1,
+    note: "角を好む\n「A」がよい",
+    caution: "遅刻",
+  });
+  putCustomer(db, "b", {
+    name: "ヤマダ",
+    phone: "0322222222",
+    email: "b@example.jp",
+    memberUntil: UNTIL,
+    note: "領収書",
+    caution: "大声",
+  });
+}
+
+test("2 人を見比べて、残す名前・電話番号・メールアドレス・期限・メモを選び、まとめられる", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  putDifferent(app);
+  // 5 つとも違う 2 人は、同じ人かもしれない 2 人ではないので、番号をそろえる。電話番号を選ぶのは、アドレスが同じときだけ
+  app.db.exec(`UPDATE "customer" SET "phone" = '09000000001'`);
+  const path = comparing("a", "b");
+  for (const [use, id, status] of [
+    ["10", "a", "arrived"],
+    ["11", "a", "canceled"],
+    ["12", "b", "noShow"],
+  ] as const)
+    app.db
+      .prepare(
+        `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName", "code", "status", "createdAt")
+         VALUES (?1, 't1', 'A', ?2, ?3 || '03:00:00.000Z', ?3 || '04:00:00.000Z', 'general', 1000, '[]', '', 0, ?1, ?4, 'x')`,
+      )
+      .run(use, id, `2026-12-${use}T`, status);
+  const first = await tab.get(path);
+  const { status, text } = first;
+  assert.equal(status, 200);
+  assert.equal(screen(first).title, "お客さんをまとめる", "題名に名前を出さない");
+  assert.deepEqual(cards(text), [
+    "1 人目： 山田 太郎 様 来店 1 回・ 最後は 2026年12月10日・ 来なかった 0 回・ 予約と申し込み 1 件 電話番号 09000000001 メールアドレス a@example.jp メンバーの期限 なし メモ 角を好む 「A」がよい 注意 遅刻",
+    "2 人目： ヤマダ 様 来店 0 回・ 来なかった 1 回・ 予約と申し込み 1 件 電話番号 09000000001 メールアドレス b@example.jp メンバーの期限 2027年3月31日 メモ 領収書 注意 大声",
+  ]);
+  assert.deepEqual(legends(text), ["名前", "メールアドレス", "メンバーの期限", "メモ"]);
+  const { seen, ...picked } = picksOf(text, path);
+  // はじめは、期限の遅いほうの人のもの。アドレスは、本人がネットの予約に使ったほう
+  assert.deepEqual(picked, { name: "2", email: "1", memberUntil: "2", note: "both" });
+  assert.match(plain(text), /a@example.jp 1 人目・ネットの予約で使ったアドレス b@example.jp 2 人目 /);
+  assert.match(text, /違う所は、残すほうを選んでください。/);
+
+  // 選ばずに送るか、知らない値では、何も変わらない
+  const before = everything(app);
+  for (const over of [{ name: "" }, { note: "3" }]) {
+    const res = await tab.post(path, { seen: seen ?? "", ...picked, ...over });
+    assert.deepEqual([res.status, screen(res).notices], [400, ["error: 残すほうを選んで、もう一度押してください。"]]);
+    assert.deepEqual(everything(app), before);
+  }
+
+  const done = await mergeAt(tab, path, { name: "1", email: "2", note: "2" });
+  assert.equal(done.location, `${LIST}/b?done=merged`);
+  assert.deepEqual(saved(app), [["山田 太郎", PHONE, "b@example.jp", UNTIL]]);
+  assert.deepEqual(notes(app), [["領収書", "大声、遅刻"]]);
+  const after = await tab.get(done.location ?? "");
+  assert.match(
+    after.text,
+    /1 人にまとめました。この人の予約は、この画面の「予約を入れる」から入れると、また 2 人に分かれません。/,
+  );
+  assert.match(summaryOf(after.text), /^来店 1 回・最後は 2026年12月10日・来なかった 1 回・メンバー/);
+  assert.deepEqual(twinsOf(after.text), []);
+  assert.deepEqual(audit(app), [
+    "customer.merge / staff / s1 / t1 / 消えたほうの ID a",
+    "customer.change / staff / s1 / t1 / 名前、注意",
+  ]);
+  assert.match((await tab.get(`${TOP}/log`)).text, /お客さんを 1 人にまとめる/);
+});
+
+test("メールアドレスが同じ 2 人は、違う電話番号のどちらを残すかを選べる", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  putCustomer(app.db, "a", { name: "山田", phone: "0311111111", userId: "u1" });
+  putCustomer(app.db, "b", { name: "山田", phone: "0322222222", email: EMAIL, emailUsed: 1 });
+  const { text } = await tab.get(comparing("a", "b"));
+  assert.deepEqual(legends(text), ["電話番号"]);
+  const { location } = await mergeAt(tab, comparing("a", "b"), { phone: "2" });
+  assert.equal(location, `${LIST}/a?done=merged`);
+  assert.deepEqual(saved(app), [["山田", "0322222222", EMAIL, null]]);
+});
+
+test("値が同じか、片方にしか無ければ、何も聞かずに、まとめられる", async (t) => {
+  const { app, tab } = await opened(t);
+  putCustomer(app.db, "a", { name: "山田", note: "角を好む" });
+  putCustomer(app.db, "b", { name: "山田", email: "b@example.jp" });
+  const path = comparing("a", "b");
+  const { text } = await tab.get(path);
+  assert.deepEqual(legends(text), []);
+  assert.doesNotMatch(text, /残すほうを選んで|<input type="radio"/);
+  assert.match(text, /<p>片方にだけある電話番号・メールアドレス・メモは、残します。注意は、2 人分とも残します。<\/p>/);
+  const button = text.indexOf(">1 人にまとめる</button>");
+  const sees = "メールアドレス（b@example.jp）の人は、2 人分の予約を見て、取り消せるようになります。";
+  assert.ok(button > 0 && text.slice(0, button).includes(sees));
+  assert.equal((await mergeAt(tab, path)).location, `${LIST}/b?done=merged`);
+  assert.deepEqual([saved(app), notes(app)], [[["山田", PHONE, "b@example.jp", null]], [["角を好む", ""]]]);
+});
+
+test("元に戻せないことと、予約の料金は変わらないことを、まとめるボタンの前に出す。見比べるだけでは、何も変わらない", async (t) => {
+  const { app, tab } = await opened(t);
+  putDifferent(app);
+  app.db.exec(`UPDATE "customer" SET "phone" = '09000000001'`);
+  const before = everything(app);
+  const { text } = await tab.get(comparing("a", "b"));
+  const [head = "", tail = ""] = text.split(/<button type="submit"[^>]*>1 人にまとめる<\/button>/);
+  assert.ok(tail, "ボタンが無い");
+  for (const told of [
+    "本人に確かめてから、まとめてください。",
+    "まとめると、元に戻せません",
+    "2 人の予約・イベントの申し込み・キャンセル待ちが、1 人に集まります。予約の料金は、変わりません。",
+  ])
+    assert.ok(plain(head).includes(told), told);
+  assert.match(tail, new RegExp(`<a class="btn btn-plain" href="${LIST}/a">やめる</a>`));
+  assert.deepEqual(everything(app), before);
+});
+
+test("片方が会員なら、予約がその会員の画面に出るようになることを、まとめる前に伝える。会員のアドレスは選ばせない", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  const member = app.browser();
+  await signIn(app, member);
+  putCustomer(app.db, "a", { name: "山田", email: "other@example.jp", emailUsed: 1 });
+  putCustomer(app.db, "b", { name: "山田", email: EMAIL, userId: "u1" });
+  await book(tab, { name: "山田", email: "other@example.jp" });
+  assert.match((await member.get("/reservations")).text, /予約はありません/);
+  const { text } = await tab.get(comparing("a", "b"));
+  assert.deepEqual(legends(text), []);
+  assert.match(cards(text)[1] ?? "", /^2 人目： 山田 様 会員登録あり・ 来店 0 回/);
+  assert.doesNotMatch(cards(text)[0] ?? "", /会員登録/);
+  const [head = ""] = text.split(">1 人にまとめる</button>");
+  for (const told of [
+    "2 人目は、ネットで会員登録をしている人です。1 人目の予約と申し込みも、この会員の画面に出て、本人が見たり、取り消したりできるようになります。",
+    "1 人目のメールアドレス（other@example.jp）は残りません。そのアドレスの人は、予約を見られなくなり、共有したリンクも使えなくなります。",
+  ])
+    assert.ok(plain(head).includes(told), told);
+  assert.equal((await mergeAt(tab, comparing("a", "b"))).location, `${LIST}/b?done=merged`);
+  assert.match((await member.get("/reservations")).text, /うみ/);
+});
+
+const CHANGED = "error: 見ている間に、お客さんの情報が変わりました。いまの内容を出したので、もう一度選んでください。";
+const BOTH_MEMBERS =
+  "error: 2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。";
+test("2 人とも会員なら、まとめるボタンを出さない。送っても、何も変わらない", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  putCustomer(app.db, "a", { name: "山田", email: EMAIL, userId: "u1" });
+  putCustomer(app.db, "b", { name: "山田", email: "b@example.jp", emailUsed: 1 });
+  const path = comparing("a", "b");
+  const sent = picksOf((await tab.get(path)).text, path);
+  // 画面を開いた後に、登録なしで予約した人が、会員になった
+  app.db.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+    VALUES ('u2', '', 'b@example.jp', 1, 'u2', '', '')`);
+  // 申し込みを取り消しても、まとめられないので、取り消すようには案内しない
+  const event = idOf(await make(tab));
+  for (const id of ["a", "b"]) putEntry(app.db, event, id);
+  const before = everything(app);
+  for (const [status, res] of [
+    [200, await tab.get(path)],
+    [400, await tab.post(path, sent)],
+  ] as const) {
+    assert.deepEqual([res.status, screen(res).notices], [status, [BOTH_MEMBERS]]);
+    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset|スタッフが入れた|同じイベント|もう一度/);
+    assert.match(res.text, new RegExp(`href="${LIST}/a">お客さんの画面に戻る`));
+  }
+  assert.deepEqual(everything(app), before);
+});
+
+const UNCHECKED =
+  "error: スタッフが入れたメールアドレスは、別の会員のものかもしれないので、このままでは、まとめられません。";
+/** 先に消すアドレスの人と、連絡先を直す画面 */
+const typedOf = (html: string) =>
+  names(html, /(<p>\d 人目のメールアドレス.*?<\/div>)/gs).map((row) => [plain(row), /href="([^"]*)"/.exec(row)?.[1]]);
+test("会員と、スタッフがアドレスを入れただけの人は、そのアドレスを消すまで、まとめられない。消し方を案内する", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app);
+  putCustomer(app.db, "a", { name: "山田", email: EMAIL, userId: "u1" });
+  putCustomer(app.db, "b", { name: "山田" });
+  const path = comparing("a", "b");
+  const sent = picksOf((await tab.get(path)).text, path);
+  // 画面を開いた後に、ほかのスタッフがアドレスを入れた
+  app.db.exec(`UPDATE "customer" SET "email" = 'b@example.jp' WHERE "id" = 'b'`);
+  const before = everything(app);
+  for (const [status, res] of [
+    [200, await tab.get(path)],
+    [400, await tab.post(path, sent)],
+  ] as const) {
+    assert.deepEqual([res.status, screen(res).notices], [status, [UNCHECKED]]);
+    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset/);
+    assert.deepEqual(typedOf(res.text), [
+      ["2 人目のメールアドレス：b@example.jp 2 人目の連絡先を直す", `${LIST}/b/edit`],
+    ]);
+    for (const told of [
+      "本人に確かめて、同じ人なら、先に、このアドレスを消してください。",
+      "消すと、そのアドレスの人は、予約を見られなくなり、共有したリンクも使えなくなります。",
+      "消したら、お客さんの画面から、もう一度「見比べる」を押してください。",
+    ])
+      assert.ok(plain(res.text).includes(told), told);
+  }
+  assert.deepEqual(everything(app), before);
+  assert.equal((await save(tab, `${LIST}/b`, { email: "" })).location, `${LIST}/b?done=saved`);
+  assert.equal((await mergeAt(tab, path)).location, `${LIST}/a?done=merged`);
+  assert.deepEqual(saved(app), [["山田", PHONE, EMAIL, null]]);
+});
+
+test("スタッフが別々のアドレスを入れただけの 2 人は、残さないほうのアドレスを消すと、まとめられる", async (t) => {
+  const { app, tab } = await opened(t);
+  putCustomer(app.db, "a", { name: "山田", email: "a@example.jp" });
+  putCustomer(app.db, "b", { name: "山田", email: "b@example.jp" });
+  const path = comparing("a", "b");
+  const page = await tab.get(path);
+  assert.deepEqual(screen(page).notices, [UNCHECKED]);
+  assert.deepEqual(typedOf(page.text), [
+    ["1 人目のメールアドレス：a@example.jp 1 人目の連絡先を直す", `${LIST}/a/edit`],
+    ["2 人目のメールアドレス：b@example.jp 2 人目の連絡先を直す", `${LIST}/b/edit`],
+  ]);
+  assert.match(plain(page.text), /同じ人なら、先に、残さないほうのアドレスを消してください。/);
+  assert.equal((await save(tab, `${LIST}/a`, { email: "" })).location, `${LIST}/a?done=saved`);
+  assert.equal((await mergeAt(tab, path)).location, `${LIST}/b?done=merged`);
+  assert.deepEqual(saved(app), [["山田", PHONE, "b@example.jp", null]]);
+});
+
+test("スタッフが入れたアドレスが会員のものかどうかは、どの画面と操作からも分からない。会員でも、会員でなくても、応答がまったく同じ", async (t) => {
+  const typed = "typed@example.jp";
+  type Kind = { over: Parameters<typeof putCustomer>[2]; isShared: boolean };
+  /** 会員 u1 のアドレスが mine で、typed の会員がいるか（isMember）のときに、スタッフに見えるすべて。isShared は、同じイベントに申し込んだか */
+  async function shownWith(kind: string, { over, isShared }: Kind, mine: string, isMember: boolean) {
+    const { app, tab } = await opened(t);
+    const join = (id: string, email: string) =>
+      app.db
+        .prepare(
+          `INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+           VALUES (?1, '', ?2, 1, ?1, '', '')`,
+        )
+        .run(id, email);
+    join("u1", mine);
+    if (isMember) join("u2", typed);
+    putCustomer(app.db, "a", { name: "山田", ...over });
+    // 会員と同じ電話番号で、調べたいアドレスの人を足す
+    putCustomer(app.db, "b", { name: "山田" });
+    assert.equal((await save(tab, `${LIST}/b`, { email: typed })).location, `${LIST}/b?done=saved`, kind);
+    if (isShared) {
+      put(app, "c", { uses: [[FRIDAY, 600, "booked", "event"]] });
+      for (const id of ["a", "b"]) putEntry(app.db, "c-0", id);
+    }
+    const shown: unknown[] = [];
+    const visit = async (res: ReturnType<Tab["get"]>) => {
+      const { status, location, text } = await res;
+      shown.push([status, location, text]);
+      return text;
+    };
+    for (const url of [LIST, `${LIST}/a`, `${LIST}/b`, `${LIST}/b/edit`]) await visit(tab.get(url));
+    for (const path of [comparing("b", "a"), comparing("a", "b")]) {
+      const text = await visit(tab.get(path));
+      await visit(tab.post(path, text.includes('name="seen"') ? picksOf(text, path) : {}));
+    }
+    for (const url of [`${LIST}/a`, `${LIST}/b`]) await visit(tab.get(url));
+    shown.push(saved(app), audit(app));
+    t.mock.timers.reset();
+    return shown;
+  }
+  for (const [kind, over] of Object.entries({
+    会員: { email: EMAIL, userId: "u1" },
+    アドレスの無い会員: { userId: "u1" },
+    登録なしで予約した後に会員になった人: { email: EMAIL, emailUsed: 1 },
+    会員でない人のネットの予約: { email: "a@example.jp", emailUsed: 1 },
+    スタッフがアドレスを入れただけの人: { email: "a@example.jp" },
+    アドレスの無い人: {},
+  }))
+    for (const isShared of [false, true]) {
+      const nobody = await shownWith(kind, { over, isShared }, EMAIL, false);
+      assert.deepEqual(await shownWith(kind, { over, isShared }, EMAIL, true), nobody, kind);
+      if (!("email" in over))
+        assert.deepEqual(await shownWith(kind, { over, isShared }, typed, false), nobody, `${kind}の本人`);
+    }
+});
+
+test("画面を開いた後に片方が会員になったら、まとめずに、そのことを伝え直す", async (t) => {
+  const { app, tab } = await opened(t);
+  putCustomer(app.db, "a", { name: "山田" });
+  putCustomer(app.db, "b", { name: "山田", email: EMAIL, emailUsed: 1 });
+  const path = comparing("a", "b");
+  const sent = picksOf((await tab.get(path)).text, path);
+  addMember(app);
+  const before = everything(app);
+  const res = await tab.post(path, sent);
+  assert.deepEqual([res.status, screen(res).notices], [400, [CHANGED]]);
+  assert.match(res.text, /2 人目は、ネットで会員登録をしている人です。/);
+  assert.deepEqual(everything(app), before);
+  assert.equal((await tab.post(path, picksOf(res.text, path))).location, `${LIST}/b?done=merged`);
+});
+
+test("同じイベントに 2 人とも申し込んでいたら、まとめるボタンの代わりに、2 つの申し込みへのリンクを出す。片方を取り消すと、まとめられる", async (t) => {
+  const { app, tab } = await opened(t);
+  putCustomer(app.db, "a", { name: "山田" });
+  putCustomer(app.db, "b", { name: "ヤマダ" });
+  const event = await make(tab);
+  const id = event.split("/").at(-1) ?? "";
+  putEntry(app.db, id, "a");
+  const path = comparing("a", "b");
+  const sent = picksOf((await tab.get(path)).text, path);
+  // 開いた後に、もう 1 人も申し込んだ
+  putEntry(app.db, id, "b");
+  const before = everything(app);
+  for (const [status, res] of [
+    [200, await tab.get(path)],
+    [400, await tab.post(path, sent)],
+  ] as const) {
+    assert.equal(res.status, status);
+    assert.deepEqual(screen(res).notices, [
+      "error: 同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。",
+    ]);
+    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset/);
+    assert.match(plain(res.text), /エンジョイ個サル 2026年12月25日（金） 19:00〜21:00/);
+    assert.match(res.text, new RegExp(`href="${event}#e-${id}/a">1 人目（山田 様）の申し込みを見る`));
+    assert.match(res.text, new RegExp(`href="${event}#e-${id}/b">2 人目（ヤマダ 様）の申し込みを見る`));
+    assert.match(res.text, /取り消したら、お客さんの画面から、もう一度「見比べる」を押してください。/);
+    assert.doesNotMatch(res.text, /「来なかった」にした申し込みは/);
+  }
+  assert.deepEqual(everything(app), before);
+  const roster = (await tab.get(event)).text;
+  for (const customer of ["a", "b"]) assert.ok(roster.includes(`id="e-${id}/${customer}"`), "名簿のその行がある");
+  app.db.exec(`UPDATE "eventEntry" SET "status" = 'noShow' WHERE "customerId" = 'a'`);
+  assert.match((await tab.get(path)).text, /「来なかった」にした申し込みは、「戻す」を押すと、取り消せます。/);
+  app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "customerId" = 'a'`);
+  assert.equal((await mergeAt(tab, path)).location, `${LIST}/a?done=merged`);
+});
+
+test("同じイベントに 2 人とも申し込んでいて、スタッフが入れただけのアドレスもあれば、先にすることを 2 つとも案内する。どちらから済ませても、残りを案内する", async (t) => {
+  const shared = "error: 同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。";
+  const typed = { email: "a@example.jp" };
+  const member = { email: EMAIL, userId: "u1" };
+  for (const [kind, a, first] of [
+    ["入れただけの人どうし", typed, "アドレス"],
+    ["入れただけの人どうし", typed, "申し込み"],
+    ["会員と、入れただけの人", member, "アドレス"],
+    ["会員と、入れただけの人", member, "申し込み"],
+  ] as const) {
+    const { app, tab } = await opened(t);
+    addMember(app);
+    putCustomer(app.db, "a", { name: "山田", ...a });
+    putCustomer(app.db, "b", { name: "山田", email: "b@example.jp" });
+    const event = await make(tab);
+    const id = idOf(event);
+    for (const customer of ["a", "b"]) putEntry(app.db, id, customer);
+    const path = comparing("a", "b");
+    const before = everything(app);
+    for (const [status, res] of [
+      [200, await tab.get(path)],
+      [400, await tab.post(path, {})],
+    ] as const) {
+      assert.deepEqual([res.status, screen(res).notices], [status, [UNCHECKED, shared]], kind);
+      assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset/);
+      assert.match(plain(res.text), /2 人を 1 人にまとめる 先にすることが、2 つあります。/);
+      assert.deepEqual(
+        typedOf(res.text).map(([, href]) => href),
+        (a === typed ? ["a", "b"] : ["b"]).map((customer) => `${LIST}/${customer}/edit`),
+      );
+      for (const customer of ["a", "b"]) assert.ok(res.text.includes(`href="${event}#e-${id}/${customer}"`), customer);
+      assert.deepEqual(names(res.text, /([^>]*)もう一度「見比べる」を押してください。/g), [
+        "どちらも済んだら、お客さんの画面から、",
+      ]);
+    }
+    assert.deepEqual(everything(app), before);
+
+    const steps = {
+      アドレス: async () =>
+        assert.equal((await save(tab, `${LIST}/b`, { email: "" })).location, `${LIST}/b?done=saved`),
+      申し込み: () => app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "customerId" = 'b'`),
+    };
+    await steps[first]();
+    const left = await tab.get(path);
+    assert.deepEqual(screen(left).notices, [first === "アドレス" ? shared : UNCHECKED], `${kind} ${first}`);
+    assert.doesNotMatch(left.text, /2 つあります|どちらも済んだら/);
+    await steps[first === "アドレス" ? "申し込み" : "アドレス"]();
+    assert.equal((await mergeAt(tab, path)).location, `${LIST}/a?done=merged`, `${kind} ${first}`);
+    t.mock.timers.reset();
+  }
+});
+
+test("見ている間に、どちらかの情報が変わったら、まとめずに、いまの内容を出し直す。確かめてから書き込むまでの間でも同じ", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = comparing("a", "b");
+  putCustomer(app.db, "a", { name: "山田" });
+  putCustomer(app.db, "b", { name: "山田" });
+  const values = { name: "x", memberUntil: UNTIL, note: "x", caution: "x", email: "x@example.jp" };
+  for (const [column, value] of Object.entries(values)) {
+    for (const isLate of [false, true]) {
+      app.db.exec(`DELETE FROM "customer"`);
+      putCustomer(app.db, "a", { name: "山田" });
+      putCustomer(app.db, "b", { name: "山田" });
+      const sent = picksOf((await tab.get(path)).text, path);
+      const change = () => app.db.prepare(`UPDATE "customer" SET "${column}" = ? WHERE "id" = 'b'`).run(value);
+      if (isLate) beforeBatch(app, '"eventWait"', change);
+      else change();
+      const res = await tab.post(path, sent);
+      assert.deepEqual([res.status, screen(res).notices], [400, [CHANGED]], `${column} ${isLate}`);
+      assert.match(cards(res.text)[1] ?? "", column === "memberUntil" ? /2027年3月31日/ : /x/);
+      assert.equal(rows(app, "customer").length, 2);
+    }
+  }
+  assert.deepEqual(audit(app), []);
+});
+
+test("電話番号もメールアドレスも違う 2 人は、見比べられず、まとめられない", async (t) => {
+  const { app, tab } = await opened(t);
+  putDifferent(app);
+  const before = everything(app);
+  const path = comparing("a", "b");
+  for (const res of [await tab.get(path), await tab.post(path, { name: "1", email: "1", memberUntil: "1", note: "1" })])
+    assert.equal(res.location, `${LIST}/a?done=differ`);
+  assert.match(
+    (await tab.get(`${LIST}/a?done=differ`)).text,
+    /電話番号もメールアドレスも違う 2 人は、まとめられません。/,
+  );
+  assert.deepEqual(everything(app), before);
+});
+
+test("まとめた後にもう一度送るか、前の画面に戻ると、残った人の画面に移り、いまいるのがその人だけだと分かる。どちらもいなければ 404", async (t) => {
+  const { app, tab } = await opened(t);
+  putCustomer(app.db, "a", { name: "山田", email: "a@example.jp" });
+  putCustomer(app.db, "b", { name: "山田" });
+  putWait(app.db, (await make(tab)).split("/").at(-1) ?? "", "b");
+  const path = comparing("b", "a");
+  const sent = picksOf((await tab.get(path)).text, path);
+  assert.equal((await tab.post(path, sent)).location, `${LIST}/a?done=merged`);
+  assert.deepEqual(rows(app, "eventWait", "customerId"), [["a"]]);
+  const before = everything(app);
+  for (const url of [path, comparing("a", "b"), comparing("a", "a")])
+    for (const res of [await tab.get(url), await tab.post(url, sent)])
+      assert.equal(res.location, `${LIST}/a?done=alone`, url);
+  assert.match(
+    (await tab.get(`${LIST}/a?done=alone`)).text,
+    /いまいるのは、この人だけです。もうまとめてあるか、もう片方が登録から消えています。/,
+  );
+  assert.equal((await tab.get(`${LIST}/b`)).status, 404, "消えた人の画面");
+  assert.equal((await tab.get(comparing("b", "none"))).status, 404);
+  assert.equal((await tab.post(comparing("b", "none"), sent)).status, 404);
+  assert.deepEqual(everything(app), before);
 });

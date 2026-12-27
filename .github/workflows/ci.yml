@@ -119,12 +119,22 @@ jobs:
         run: node kit/run.mjs ciInstall
       # 日本語のフォントが無いと、文字の幅が変わり、部品の位置を見る項目が落ちる
       - name: Install Japanese fonts
-        # 配布元が応答せずに止まることがあるので、1 分で打ち切ってやり直す
+        # 1 台だけ、配布元から取り寄せられずに止まることがある（#251）。使う 2 つのファイルだけを、短い時間で打ち切って、配布元を替えながら
+        # やり直す（中身は sha256 で確かめる）。どちらからも取れなければ、apt-get で入れる。入ったことを確かめられなければ、e2e を流さない
         run: |
-          for _ in 1 2 3; do
-            sudo timeout 60 sh -c 'apt-get update -qq && apt-get install -y -qq fonts-ipafont-gothic' && exit 0
+          installed() { fc-list :lang=ja family | grep -q IPAGothic; }
+          cd "$(mktemp -d)"
+          for mirror in azure.archive.ubuntu.com mirrors.edge.kernel.org azure.archive.ubuntu.com mirrors.edge.kernel.org; do
+            curl -fsS --connect-timeout 5 --max-time 20 --remote-name-all \
+              "https://$mirror/ubuntu/pool/universe/f/fonts-ipafont/fonts-ipafont-{gothic,mincho}_00303-23ubuntu1_all.deb" &&
+              echo "$SHA256SUMS" | sha256sum --check --strict && sudo dpkg --install ./*.deb && installed && exit 0
+            echo "::warning::$mirror から日本語のフォントを入れられなかった"
           done
-          exit 1
+          sudo timeout 120 sh -c 'apt-get update && apt-get install -y fonts-ipafont-gothic' && installed
+        env:
+          SHA256SUMS: |-
+            357e3b66847d7f906d50044e977077b81d6c5453c4a3beda06a1fd5621952cf7  fonts-ipafont-gothic_00303-23ubuntu1_all.deb
+            7629c694436fea902cb7d4dbdf7ecc3057b685823ed1dd630d66e37ed38f0b5e  fonts-ipafont-mincho_00303-23ubuntu1_all.deb
       - name: Run e2e
         run: node kit/run.mjs e2e
         env:

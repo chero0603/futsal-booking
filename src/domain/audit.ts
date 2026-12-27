@@ -89,6 +89,7 @@ export const AUDIT_ACTIONS = {
   "customer.create": { label: "お客さんを追加", target: "customer" },
   "customer.change": { label: "お客さんの情報を変更", target: "customer" },
   "customer.change_member": { label: "メンバーの期限を変更", target: "customer" },
+  "customer.merge": { label: "お客さんを 1 人にまとめる", target: "customer" },
   "customer.add_phone": { label: "施設に電話番号を登録", target: "customer" },
   "customer.export": { label: "お客さんを CSV に書き出す", target: "tenant" },
   "stats.export": { label: "数字の内訳を CSV に書き出す", target: "tenant" },

@@ -111,6 +111,12 @@ export const sentBy = (html: string) =>
   );
 /** 画面（html）の、開いた人の印を伏せる。印は開くたびに変わるので、2 つの画面を見比べるときに使う */
 export const hideMarks = (html: string) => html.replaceAll(/(?<= name="member" value=")[^"]+/g, "＊");
+/**
+ * 画面かファイルから、乱数とハッシュ（ID・共有の合い言葉・暗号にした印・スクリプトと CSS の版）を除いたもの。どれも 32 文字以上で、
+ * 数字が入る。電話番号の下 4 桁や金額のような短い並びが出ていないことを確かめるときに、たまたま同じ並びが入っていても、漏れたと取り違えない
+ * ように使う（#251）
+ */
+export const withoutRandom = (text: string) => text.replaceAll(/(?=[\w-]*\d)[\w-]{32,}/g, "＊");
 /** 退会の画面を開いて、見せた内容のまま、退会を押す */
 export const pressLeave = async (tab: Tab) =>
   tab.post("/account/delete", sentBy((await tab.get("/account/delete")).text));

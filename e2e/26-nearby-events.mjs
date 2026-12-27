@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
-import { addFacility, fits, fullDate, PHONE, press, pressPlace, textOf, WIDE } from "./facility.mjs";
+import { addFacility, fits, fullDate, PHONE, press, pressPlace, textOf, textsOf, WIDE } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -51,7 +51,6 @@ hold("near-hidden", "公開していない施設の回", 2, 15);
 hold("near-stopped", "停止中の施設の回", 2, 16);
 
 const browser = await chromium.launch();
-const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
 const cards = (page) => textsOf(page.locator("ul.cards > li"));
 /** 選んでいる種類と日にち */
 const chosen = (page) => textsOf(page.locator(".kinds [aria-current], .day-picks [aria-current]"));
@@ -138,7 +137,7 @@ await step("「ほかの日」で、14 日分の日にちと、日ごとの回�
   assert.match((await cards(phone))[0], /^9:00〜11:00 しおかぜコート /);
 });
 
-await step("スクールと大会は、日にちを選ばずに、14 日分が日時の順に出る。人数は絵で分かる", async () => {
+await step("スクールと大会は、日にちを選ばずに、14 日先までが日時の順に出る。人数は絵で分かる", async () => {
   await phone.goto(B);
   await phone.getByRole("link", { name: "スクール", exact: true }).click();
   await phone.waitForURL(`${B}/?type=school`);
