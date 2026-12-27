@@ -1,5 +1,6 @@
 // サービス管理者と施設のスタッフの認証にも付く、共通の守り（src/infra/auth-common.ts）。会員のものは test/auth.test.ts
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import { writtenRows } from "./d1.ts";
@@ -281,6 +282,29 @@ for (const [who, verification, done] of [
     assert.equal((await tab.post(verify, { otp: lastCode(app) })).location, done);
     assert.deepEqual(names(), ["sign-in-otp-live@example.jp", "signup:live", spare]);
   });
+
+test("登録も招待もないうちに頼んだ、だれにも届かないコードでは、後で招待されても、ログインできない", async (t) => {
+  for (const [who, table] of [
+    ["admin", "adminVerification"],
+    ["staff", "staffVerification"],
+  ] as const) {
+    const { app } = start(t);
+    const tab = app.browser();
+    await tab.post(`/${who}/login`, { email: INVITED });
+    await app.settle();
+    assert.deepEqual(app.mails(), []);
+    // 届かないコードを言い当てたことにする
+    const value = `${createHash("sha256").update("123456").digest("base64url")}:0`;
+    assert.equal(
+      app.db.prepare(`UPDATE "${table}" SET "value" = ? WHERE "identifier" LIKE ?`).run(value, `%${INVITED}`).changes,
+      1,
+    );
+    if (who === "admin") addAdmin(app, "new", INVITED);
+    else inviteStaff(app, "i1", "t1", INVITED);
+    const refused = screen(await tab.post(`/${who}/login/verify`, { otp: "123456" }));
+    assert.deepEqual([refused.status, refused.errors], [400, { otp: CODE_REFUSED }], who);
+  }
+});
 
 test("サービス管理者とスタッフには、コードを送れなくても画面では知らせず（登録のある人と分かるため）、ログに出す", async (t) => {
   for (const who of WHO) {
