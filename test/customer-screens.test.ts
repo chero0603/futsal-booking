@@ -1646,7 +1646,7 @@ test("値が同じか、片方にしか無ければ、何も聞かずに、ま�
   const { text } = await tab.get(path);
   assert.deepEqual(legends(text), []);
   assert.doesNotMatch(text, /残すほうを選んで|<input type="radio"/);
-  assert.match(text, /片方にだけあるものは、残します。注意は、2 人分とも残します。/);
+  assert.match(text, /<p>片方にだけある電話番号・メールアドレス・メモは、残します。注意は、2 人分とも残します。<\/p>/);
   const button = text.indexOf(">1 人にまとめる</button>");
   const sees = "メールアドレス（b@example.jp）の人は、2 人分の予約を見て、取り消せるようになります。";
   assert.ok(button > 0 && text.slice(0, button).includes(sees));

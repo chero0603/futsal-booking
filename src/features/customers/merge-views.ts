@@ -51,8 +51,8 @@ ${alert(v.notice)}
 <div class="guide">${v.people.map(person)}</div>
 <form method="post" action="${v.action}" class="stack">
 <input type="hidden" name="seen" value="${v.seen}">
-${v.fields.length ? html`<p>違う所は、残すほうを選んでください。</p>${v.fields.map(field)}` : ""}
-<p class="hint">片方にだけあるものは、残します。注意は、2 人分とも残します。</p>
+<p>${v.fields.length ? "違う所は、残すほうを選んでください。" : ""}片方にだけある電話番号・メールアドレス・メモは、残します。注意は、2 人分とも残します。</p>
+${v.fields.map(field)}
 <div class="alert warn"><strong>まとめると、元に戻せません</strong><ul>${v.effects.map((text) => html`<li>${text}</li>`)}</ul></div>
 <button type="submit" class="btn btn-danger">1 人にまとめる</button>
 <a class="btn btn-plain" href="${v.back}">やめる</a>

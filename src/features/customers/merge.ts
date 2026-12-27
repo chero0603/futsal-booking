@@ -107,10 +107,10 @@ const seenOf = (pair: Pair) =>
 async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | null = null) {
   const [a, b] = pair;
   const back = `${baseOf(o)}/${a.id}`;
-  const show = (body: ReturnType<typeof mergeBody>) =>
+  const show = (body: ReturnType<typeof mergeBody>, wide = false) =>
     render(c, "お客さんをまとめる", body, {
       frame: tenantFrame(c, o),
-      wide: true,
+      wide,
       status: c.req.method === "POST" ? 400 : 200,
     });
   if (areBothMembers(pair)) return show(membersBody({ back }));
@@ -137,6 +137,7 @@ async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | n
       effects: mergeEffects(pair),
       back,
     }),
+    true,
   );
 }
 
