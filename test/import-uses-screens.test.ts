@@ -429,6 +429,42 @@ test("日付・名前・連絡先の列を選ばないと、列の画面で知�
   assert.deepEqual(screen(closures).errors, { date: "日付の列を選んでください。" });
 });
 
+test("1 回に取り込めるのは、予約も休業も 50 件まで。多いときは、欄の内容を残して、わけを知らせる", async (t) => {
+  const { app, tab } = await manager(t);
+  /** i 番目の枠。2027/1/5 から、1 日に 10 件ずつ */
+  const slotOf = (i: number) => ({ date: `2027/1/${5 + Math.floor(i / 10)}`, start: `${10 + (i % 10)}:00` });
+  const lists = {
+    [BOOKINGS]: (count: number) =>
+      tableOf(...Array.from({ length: count }, (_, i) => ({ ...slotOf(i), end: `${11 + (i % 10)}:00` }))),
+    [CLOSURES]: (count: number) =>
+      CLOSED +
+      Array.from(
+        { length: count },
+        (_, i) => `2027/1/${5 + Math.floor(i / 2)}\t\t\t${i % 2 ? "A" : "B"}コート\t\n`,
+      ).join(""),
+  };
+  for (const [path, list] of Object.entries(lists)) {
+    const start = await tab.get(path);
+    assert.match(main(start.text), /一度に 50 件まで取り込めます。/);
+    // スクリプトも、この件数ずつ送る
+    assert.match(start.text, /<form [^>]*data-max="50" data-import>/);
+    const res = await sender(path)(tab, start, "columns", { text: list(51) });
+    const error = { text: "一度に取り込めるのは、50 件までです。分けて、貼り付けてください。" };
+    assert.deepEqual([res.status, screen(res).errors], [400, error]);
+    assert.equal(sentOf(res.text)["text"], list(51).replaceAll("\n", "\r\n"));
+    const confirm = await confirmed(tab, path, list(50));
+    assert.equal(sums(confirm.text)["fresh"], 50);
+    // 画面を書き換えて、51 行を送っても、入らない
+    const own = sentOf(confirm.text);
+    const [one = ""] = (own["rows"] ?? "").split("\r\n");
+    const more = { ...own, rows: `${own["rows"] ?? ""}\n${one.replace('"2"', '"99"')}` };
+    const refused = await keeps(app, () => tab.post(path, { ...more, ...AGREED, do: "run" }));
+    assert.deepEqual([refused.status, screen(refused).errors], [400, error]);
+    assert.equal(sums((await sender(path)(tab, confirm, "run", AGREED)).text)["added"], 50);
+    app.db.exec('DELETE FROM "courtUse"');
+  }
+});
+
 // ---------- 予約: 確認と結果 ----------
 
 /** 12 時間の書き方の、日時 */
@@ -634,7 +670,8 @@ test("分けて送った前の分の行とも比べる。前の分がもう入�
   };
   assert.deepEqual(screen(await tab.post(BOOKINGS, { ...next, seen })).errors, error);
   // 画面を書き換えて、形の違うものを送ったとき
-  const broken = "x\t2027\n9\tx\ty\tA\n9\t2027-01-05T00:00:00.000Z\t2027-01-06T00:00:00.000Z\tZ";
+  const [from, to] = ["2027-01-05", "2027-01-06"].map(Date.parse);
+  const broken = `x\t${from}\n9\tx\ty\tA\n9\t${from}\t${to}\tZ`;
   assert.deepEqual(screen(await tab.post(BOOKINGS, { ...next, seen: broken })).errors, {});
   const done = await sendBookings(tab, first, "run", AGREED);
   assert.equal(/data-known value="([^"]*)"/.exec(done.text)?.[1], "");

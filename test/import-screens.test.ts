@@ -490,6 +490,7 @@ test("見出しのほかに人のいない表を、見出しと選んで進む�
 test("貼り付けた表が空のときと、100 人を超えるときは、欄の内容を残して、わけを知らせる。100 人は、一度に取り込める", async (t) => {
   const { app, tab } = await manager(t);
   const start = await tab.get(PATH);
+  assert.match(start.text, /<form [^>]*data-max="100" data-import>/, "スクリプトも、この人数ずつ送る");
   const list = (count: number) =>
     HEADINGS + Array.from({ length: count }, (_, i) => `人 ${i}\t0900000${String(i).padStart(4, "0")}\t\t\n`).join("");
   const many = "一度に取り込めるのは、100 人までです。分けて、貼り付けてください。";

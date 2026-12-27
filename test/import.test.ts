@@ -22,7 +22,7 @@ import {
   isoDay,
   isOver,
   matchName,
-  MAX_PART,
+  MAX_PARTS,
   readAmount,
   readSpan,
   readTable,
@@ -477,7 +477,7 @@ test("ひな形の見出しは、そのまま読める", () => {
     email: "メールアドレス",
     memberUntil: "メンバーの期限",
   });
-  assert.equal(MAX_PART, 100);
+  assert.deepEqual(MAX_PARTS, { customers: 100, bookings: 50, closures: 50 });
 });
 
 // ---------- 予約と休業 ----------
@@ -955,8 +955,8 @@ test("表の中で、同じ面の、時間の重なる行を見つける。前�
   const use = (n: string, on: string[], start: number, end: number, date = FIFTH) => ({
     n,
     on,
-    startAt: timeOf(date, start),
-    endAt: timeOf(date, end),
+    from: timeOf(date, start).getTime(),
+    to: timeOf(date, end).getTime(),
   });
   const cases: [why: string, uses: ReturnType<typeof use>[], clashes: (string | null)[]][] = [
     ["同じ面の、同じ時間", [use("2", ["A"], h(19), h(21)), use("3", ["A"], h(19), h(21))], [null, "2"]],

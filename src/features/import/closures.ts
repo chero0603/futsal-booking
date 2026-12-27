@@ -61,31 +61,27 @@ const rowsOf = (sent: Sent) =>
     };
   });
 
-/** 選んだもの（コートの ID か ALL）から、休むコートを引く */
-function pickerOf({ courts }: ReturnType<typeof placeOf>) {
-  return (courtId: string) => {
-    const targets = courts.filter(({ id }) => courtId === ALL.id || courtId === id);
-    const [first] = targets;
-    if (!first) return null;
-    const on = [...new Set(targets.flatMap(({ id, parts }) => parts ?? [id]))];
-    return { targets, on, where: courtId === ALL.id ? ALL.name : first.name };
-  };
-}
+type Place = ReturnType<typeof placeOf>;
+/** 選べるもの（コートの ID か ALL）ごとの、休むコート（targets）と、使う面 */
+const targetsIn = ({ courts }: Place) =>
+  new Map(
+    [...courts.map((court) => ({ ...court, targets: [court] })), { ...ALL, targets: courts }].map(
+      ({ id, name, targets }) => [
+        id,
+        { targets, on: [...new Set(targets.flatMap((court) => court.parts ?? [court.id]))], where: name },
+      ],
+    ),
+  );
 /** 1 行を確かめる関数を作る */
-function checker(place: ReturnType<typeof placeOf>) {
+function checker(place: Place, places: ReturnType<typeof targetsIn>) {
   const refusal = closureChecker(place.courts, place);
-  const pick = pickerOf(place);
   return (row: Row): Checked<Row, Closure> => {
     const { n } = row;
     const { span, refusal: unread, isOver } = readTimes(row, true, place.now);
-    const court = pick(row.courtId);
+    const court = places.get(row.courtId);
     const time = timeProblem(n, unread ?? (span && court ? refusal(court.targets, span) : null));
     const note = USE_RULES.note.normalize(row.note);
-    const errors = [
-      ...time.errors,
-      ...courtError(n, court ?? undefined),
-      ...lineError(n, "note", USE_RULES.note.problem(note)),
-    ];
+    const errors = [...time.errors, ...courtError(n, court), ...lineError(n, "note", USE_RULES.note.problem(note))];
     if (!span || !court || errors.length) return { row, span, isOver, errors, shows: time.shows, use: null };
     const courtIds = court.targets.map(({ id }) => id);
     const entry = { n, courtIds, ...periodOf(span), note };
@@ -120,7 +116,8 @@ export const closures: SheetOf<Row> = {
     const store = c.var.store.importUses;
     const { id: tenantId } = o.tenant;
     const place = placeOf(o);
-    const checked = rows.map(checker(place));
+    const places = targetsIn(place);
+    const checked = rows.map(checker(place, places));
     const look = (list: Checked<Row, Closure>[]) =>
       store.lookClosures(
         tenantId,
@@ -128,7 +125,7 @@ export const closures: SheetOf<Row> = {
         list.map(({ row }) => row.n),
         list.flatMap(({ use, isOver }) => (use && !isOver ? [use.entry] : [])),
       );
-    const clash = tableClash<Closure>(sent["seen"] ?? "", pickerOf(place), WORDS);
+    const clash = tableClash<Closure>(sent["seen"] ?? "", places, WORDS);
     const rules = { o, words: WORDS, runs, isSame, clash };
     const first = sortUses(checked, await look(checked), rules);
     const [run = ""] = runs;

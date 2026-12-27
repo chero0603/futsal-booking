@@ -104,29 +104,32 @@ function takenText(taken: Taken[], { o, runs, words }: Pick<Rules<never, never>,
   return `${all.join("・")}${OVERLAPS}${taken.some(({ id }) => lineOf(id)) ? twinText(words) : ""}`;
 }
 
-/** 選んだもの（コートの ID か、すべてのコート）から、使う面と名前を引く。選べないものなら null */
-type Picker = (courtId: string) => { on: string[]; where: string } | null;
+/** 選べるもの（コートの ID か、すべてのコート）ごとの、使う面と名前 */
+export type Places = Map<string, { on: string[]; where: string }>;
+/** seenOf で書いた 1 行。日時（1970 年からのミリ秒）は 13 桁 */
+const SEEN = /^(\d+)\t(\d{13})\t(\d{13})\t(.+)$/gm;
 /**
  * 表の中の、前の行と重なるかを見る。渡した順に比べるので、表の上から順に、入れられる行だけを渡す。seen は、分けて送った前の分の、入れられる
- * 行（seenOf で書いたもの）
+ * 行（seenOf で書いたもの）。形の違うものは、どれとも重ならない
  */
-export function tableClash<E extends Entry>(seen: string, pick: Picker, words: Words) {
-  const before = seen.split("\n").flatMap((line) => {
-    const [n = "", start = "", end = "", courtId = ""] = line.split("\t");
-    const court = pick(courtId);
-    return court ? [{ n, startAt: new Date(start), endAt: new Date(end), ...court }] : [];
+export function tableClash<E extends Entry>(seen: string, places: Places, words: Words) {
+  const before = [...seen.matchAll(SEEN)].flatMap(([, n = "", from, to, courtId = ""]) => {
+    const place = places.get(courtId);
+    return place ? [{ n, from: Number(from), to: Number(to), ...place }] : [];
   });
-  const clashOf = clashFinder<Entry & { on: string[]; where: string }>(before);
+  const clashOf = clashFinder(before);
   return ({ entry: { n, startAt, endAt }, on, where }: Use<E>) => {
-    const other = clashOf({ n, startAt, endAt, on, where });
-    return other && `表の ${other.n} 行目${at(other.where, other)}${OVERLAPS}${twinText(words)}`;
+    const other = clashOf({ n, from: startAt.getTime(), to: endAt.getTime(), on, where });
+    if (!other) return null;
+    const period = { startAt: new Date(other.from), endAt: new Date(other.to) };
+    return `表の ${other.n} 行目${at(other.where, period)}${OVERLAPS}${twinText(words)}`;
   };
 }
-/** 入れられる行を、表の次の分を確かめるときに渡す形にする */
+/** 入れられる行を、表の次の分を確かめるときに渡す形にする。日時は、続きのたびに 500 行までを読み直すので、数で書く */
 const seenOf = (list: Checked<UseRow, Entry>[]) =>
   list
     .flatMap(({ row, use }) =>
-      use ? [[row.n, use.entry.startAt.toISOString(), use.entry.endAt.toISOString(), row.courtId].join("\t")] : [],
+      use ? [[row.n, use.entry.startAt.getTime(), use.entry.endAt.getTime(), row.courtId].join("\t")] : [],
     )
     .join("\n");
 
