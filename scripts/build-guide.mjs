@@ -8,6 +8,8 @@ import { z } from "zod";
 const text = z.string().trim().min(1);
 const schema = z.strictObject({
   approved: z.boolean(),
+  /** サービスの正式な名前。題名と見出しに出す */
+  name: text,
   terms: text,
   privacy: text,
   faq: text,
@@ -57,6 +59,8 @@ function releaseOrigin(content, authUrl, guideUrl) {
     status.next,
   ];
   const normalize = (value) => value.replace(/\s+/g, " ");
+  // 見本の名前（開発中の仮の名前）は、正式な名前や本文に含まれることがあるので、同じものだけを止める
+  if (normalize(content.name) === normalize(sample.name)) throw new Error("原稿のサービスの名前が見本のままです");
   const examples = fields(sample).map(normalize);
   for (const value of fields(content)) {
     if (examples.some((example) => normalize(value).includes(example)))
@@ -98,11 +102,11 @@ export async function buildGuide(source, dir, preview, authUrl, guideUrl) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} | フットサル予約</title>
+<title>${title} | ${content.name}</title>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<header>フットサル予約 <span>ご利用案内</span></header>
+<header>${content.name} <span>ご利用案内</span></header>
 ${preview ? html`<aside>検証用サンプルです。実際のサービスに関するお知らせではありません。</aside>` : ""}
 <main><h1>${title}</h1>${body}</main>
 <nav aria-label="ご利用案内">${nav.map(([path, label]) => html`<a href="/${path}" ${key === path ? "aria-current=page" : ""}>${label}</a>`)}</nav>

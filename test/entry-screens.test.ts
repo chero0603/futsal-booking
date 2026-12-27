@@ -587,7 +587,7 @@ test("申し込んだイベントも、スケジュール表では、名前と�
 
 const LEAVE = "/account/delete";
 /** 退会の画面に並ぶ、取り消す予約と申し込み */
-const leaving = (html: string) => names(html, /<li>(.*?)<\/li>/gs).map(plain);
+const leaving = (html: string) => names(html, /<li><div>(.*?)<\/div><\/li>/gs).map(plain);
 
 test("これからの申し込みがある会員は、退会の画面でキャンセル料を確かめて、まとめて取り消して退会できる。途中でまた申し込んだら、止める", async (t) => {
   const { app, tab, id } = await opened(t);

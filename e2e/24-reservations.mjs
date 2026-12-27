@@ -332,7 +332,10 @@ await step(
     await page.getByRole("link", { name: /退会したお客さん/ }).click();
     await heading(page, "退会したお客さん");
     assert.doesNotMatch(await page.content(), /波戸|0904444|hatoba-member/);
-    await page.goto(`${B}/staff/t/hatoba/bookings/${mine.hatoba.id}`);
+    // 取り消した予約は、台帳の、その日の表の下から開く
+    await page.goto(`${B}/staff/t/hatoba/schedule?date=${near}`);
+    await page.getByRole("link", { name: "21:00〜22:00 Aコート 退会したお客さん キャンセル料 4,000円" }).click();
+    await page.waitForURL(`${B}/staff/t/hatoba/bookings/${mine.hatoba.id}#*`);
     await heading(page, "退会したお客さん");
     assert.match(await textOf(page.locator("main")), /取り消した予約です。キャンセル料は、4,000円です。/);
   },

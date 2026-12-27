@@ -10,7 +10,7 @@ import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, PARTS, unlessTaken } from "./court-uses.ts";
 import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
-import { enqueueIfChanged } from "./mail-outbox.ts";
+import { enqueueIfChanged, type Queued } from "./mail-outbox.ts";
 import { all, changed, changes, date, fees, flag, one } from "./rows.ts";
 
 /** 予約の中身。同じものが 2 回送られたかを見分ける。price は、料金の無い日なら null */
@@ -66,6 +66,16 @@ const bookingRow = z.object({
 /** 予約とお客さんを読む文の、はじめ */
 const SELECT = `SELECT b.*, p."name", p."phone", p."email", p."memberUntil" FROM "booking" b
   JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId"`;
+
+/** from から to の前までに始まる予約を、時刻の順に、同じ時刻ならコートの並び順に読む文。is は、取り消した予約か（"="）、ほかか（"<>"） */
+const startingIn = (db: D1Database, tenantId: string, from: Date, to: Date, is: "=" | "<>") =>
+  db
+    .prepare(
+      `${SELECT} JOIN "court" c ON c."id" = b."courtId"
+         WHERE b."tenantId" = ? AND b."startAt" >= ? AND b."startAt" < ? AND b."status" ${is} 'canceled'
+         ORDER BY b."startAt", c."position", b."id"`,
+    )
+    .bind(tenantId, from.toISOString(), to.toISOString());
 
 /** 受付番号（times の順）からメールを作る。送らないなら null */
 type MailOf = (codes: string[]) => Mail | null;
@@ -278,7 +288,7 @@ export const cancelBooking = (
   before: Before,
   fee: number,
   { actor, detail }: Log,
-  mail: Mail | null,
+  mail: Queued | null,
   now: Date,
   when = ACTIVE,
 ) => [
@@ -343,17 +353,9 @@ export const bookingStore = (db: D1Database) => ({
     visitRow(db, "booking", tenantId, before, after, actor, now),
 
   /** from から to までに始まる予約（取り消したものを除く）。時刻の順で、同じ時刻なら、コートの並び順 */
-  between: (tenantId: string, from: Date, to: Date) =>
-    all(
-      db
-        .prepare(
-          `${SELECT} JOIN "court" c ON c."id" = b."courtId"
-             WHERE b."tenantId" = ? AND b."startAt" >= ? AND b."startAt" < ? AND b."status" <> 'canceled'
-             ORDER BY b."startAt", c."position", b."id"`,
-        )
-        .bind(tenantId, from.toISOString(), to.toISOString()),
-      bookingRow,
-    ),
+  between: (tenantId: string, from: Date, to: Date) => all(startingIn(db, tenantId, from, to, "<>"), bookingRow),
+  /** 同じく、取り消した予約（台帳の表の下に出す） */
+  canceled: (tenantId: string, from: Date, to: Date) => all(startingIn(db, tenantId, from, to, "="), bookingRow),
 
   find: (tenantId: string, id: string) =>
     one(db.prepare(`${SELECT} WHERE b."tenantId" = ? AND b."id" = ?`).bind(tenantId, id), bookingRow),

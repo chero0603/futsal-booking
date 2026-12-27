@@ -2,16 +2,25 @@
 // 流す処理（kit/run-regression.mjs。一時的な git リポジトリで、本物の node --test を動かす）
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseKitConfig } from "../../kit/config.ts";
 import { regressionBlocker, regressionPlan } from "../../kit/regression.ts";
-import { commit, git } from "./kit.ts";
+import { commit, configWith, git } from "./kit.ts";
 
 const TESTS = [
-  { paths: ["test/"], extensions: [".test.ts"], command: "node --test" },
+  { paths: ["test/", "app/test/"], extensions: [".test.ts"], command: "node --test" },
   { paths: ["e2e/"], extensions: [".mjs"], command: "node e2e.mjs" },
 ];
 const all = () => true;
@@ -64,17 +73,35 @@ test("合否: 修正前のコードでどれかが落ちれば通し、すべて
   assert.match(String(regressionBlocker([0, 0])), /修正前のコードでも通りました/);
 });
 
-/** main に誤りのある src/add.ts がある一時的なリポジトリで、files（null は消す）をコミットした fix/ の PR を確かめる */
-function check(t: { after: (fn: () => void) => void }, files: Record<string, string | null>, command = "node --test") {
+/**
+ * main に誤りのある src/add.ts がある一時的なリポジトリで、files（null は消す）をコミットした fix/ の PR を確かめる。
+ * installed は、作業ツリーで依存（パッケージ tool）を入れてあるディレクトリ
+ */
+function check(
+  t: { after: (fn: () => void) => void },
+  files: Record<string, string | null>,
+  command = "node --test",
+  installed: string[] = [],
+) {
   const base = mkdtempSync(join(tmpdir(), "regression-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const dir = join(base, "work");
   git(base, "init", "-q", "-b", "main", dir);
-  commit(dir, { "test/fixture.test.ts": 'throw new Error("fixture failure");\n', "test/pass.test.ts": "export {};\n" });
+  commit(dir, {
+    "kit.config.json": configWith({ install: "npm run setup" }),
+    ".gitignore": "node_modules\n",
+    "test/fixture.test.ts": 'throw new Error("fixture failure");\n',
+    "test/pass.test.ts": "export {};\n",
+  });
   commit(dir, { "src/add.ts": "export const add = (a: number, b: number) => a - b;\n", "src/old.ts": "export {};\n" });
   git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   git(dir, "switch", "-q", "-c", "fix/9-add");
   commit(dir, files);
+  for (const place of installed) {
+    const tool = join(dir, place, "node_modules/tool");
+    mkdirSync(tool, { recursive: true });
+    writeFileSync(join(tool, "index.js"), `module.exports = ${JSON.stringify(place)};\n`);
+  }
   const module = new URL("../../kit/run-regression.mjs", import.meta.url).href;
   const tests = [{ ...TESTS[0], command }];
   // このテスト自体が node --test の中で動くので、内側の node --test を別の実行として動かす
@@ -98,6 +125,38 @@ test("修正後のコードでも落ちるテスト（依存が足りないと�
     assert.match(r.stderr, /^修正後のコードで、テストが落ちました/);
     assert.match(r.stderr, /new failure|a-package-the-clone-does-not-have/);
     assert.deepEqual([r.dirty, r.add], ["", FIXED]);
+  }
+});
+
+test("別の package.json を持つディレクトリの依存も、複製に入る。入れていない依存があれば、流す前に、その場所と入れ方を出して止まる", (t) => {
+  // アプリのテストは、app/node_modules の道具を、パスでも import でも使う（app/test/config.test.ts）
+  const appTest = `import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import tool from "tool";
+import { add } from "../../src/add.ts";
+console.log("使った依存: " + tool);
+assert.ok(existsSync("app/node_modules/tool/index.js"));
+assert.equal(add(1, 2), 3);
+`;
+  const files = {
+    "src/add.ts": FIXED,
+    "package.json": "{}\n",
+    "app/package.json": "{}\n",
+    "app/test/a.test.ts": appTest,
+  };
+  const r = check(t, files, "node --test", [".", "app"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.match(/使った依存: .+/g), ["使った依存: app", "使った依存: app"]);
+  assert.match(r.stdout, /-1 !== 3/);
+  assert.equal(r.dirty, "");
+
+  for (const [installed, lack] of [
+    [["."], "app/node_modules"],
+    [["app"], "node_modules"],
+  ] as const) {
+    const missing = check(t, files, "node --test", [...installed]);
+    assert.deepEqual([missing.status, missing.stdout], [1, ""]);
+    assert.equal(missing.stderr.trim(), `${lack} がありません。依存を入れてから（npm run setup）、やり直してください`);
   }
 });
 
