@@ -364,32 +364,33 @@ test("1 行目が、タブの入った題名だけの CSV も、カンマで分�
   for (const at of [0, 1, 2, 3]) assert.deepEqual(readParts(text, at), table);
 });
 
-test("引用符・改行・タブ・カンマの、どの組み合わせの表でも、画面とサーバーは同じ所で行を分け、2 つに分けて送っても同じに読む", () => {
+test("引用符・改行・タブ・カンマを、いろいろに組み合わせた表でも、画面とサーバーは同じ所で行を分け、2 つに分けて送っても同じに読む", () => {
   const values = {
     "\t": ["山田", "", '"', '"山', "a,b", '"1\n2"'],
     ",": ["山田", '"', '"1\n2"', '"a,b"', "a\tb", '"p\tq"'],
   };
   for (const [mark, cells] of Object.entries(values)) {
     const lines = cells.flatMap((a) => cells.map((b) => a + mark + b));
-    for (const first of lines)
-      for (const second of lines)
-        for (const third of lines.filter((_, i) => i % 9 === 0)) {
-          const text = [first, second, third].join("\n");
-          const { rows, width } = client.records(text);
-          const whole = readTable(text);
-          assert.equal(rows.length, whole.length, JSON.stringify(text));
-          for (let at = 1; at < rows.length; at++)
-            assert.deepEqual(readParts(text, at), filled(whole), JSON.stringify([text, at, width]));
-        }
+    // 変異の計測では、変異の数だけ流れる。全部の組を試すと、CI の時間の上限を超えたので、11 組に 1 つだけにする
+    for (const [i, first] of lines.entries())
+      for (const [j, second] of lines.entries()) {
+        if ((i + j) % 11) continue;
+        const text = [first, second, lines[(i * 7 + j) % lines.length]].join("\n");
+        const { rows, width } = client.records(text);
+        const whole = readTable(text);
+        assert.equal(rows.length, whole.length, JSON.stringify(text));
+        for (let at = 1; at < rows.length; at++)
+          assert.deepEqual(readParts(text, at), filled(whole), JSON.stringify([text, at, width]));
+      }
   }
 });
 
 test("値の中の改行が多くても、行の数に見合う時間で読む", () => {
-  const long = '山田\t"' + "あ\n".repeat(100_000) + '"\t090\n佐藤\t\t080';
+  const long = '山田\t"' + "あ\n".repeat(30_000) + '"\t090\n佐藤\t\t080';
   const start = performance.now();
   const [first, second] = readTable(long);
   const { rows } = client.records(long);
-  assert.ok(performance.now() - start < 5000);
+  assert.ok(performance.now() - start < 400);
   assert.deepEqual([first?.[2], second, rows.length], ["090", ["佐藤", "", "080"], 2]);
 });
 
