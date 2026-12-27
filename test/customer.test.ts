@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   contactChange,
+  expiringDays,
   hidesTeam,
   isSameText,
   memberChange,
@@ -24,6 +25,11 @@ test("期限のある人には、使う日の料金が、メンバーとビジ�
     memberText("2027-03-31", "2027-04-01"),
     "メンバーの期限（2027年3月31日）より後の日なので、ビジターの料金です。",
   );
+});
+
+test("今月で期限が切れるのは、今日から、月の終わりの日までに切れる人", () => {
+  assert.deepEqual(expiringDays("2026-12-23"), { from: "2026-12-23", to: "2026-12-31" });
+  assert.deepEqual(expiringDays("2027-02-28"), { from: "2027-02-28", to: "2027-02-28" });
 });
 
 test("さがす文字は、空白と、全角と半角と、電話番号の区切りによらずに比べる。番号でない文字は、電話番号とは比べない", () => {

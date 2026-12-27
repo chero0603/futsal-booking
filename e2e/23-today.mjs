@@ -1,4 +1,4 @@
-// e2e の項目: ログインの後の入口、「今日」の画面での受付と「来なかった」、スタッフのメニュー。scripts/e2e.mjs が順に読む。
+// e2e の項目: ログインの後の入口、「今日」の画面での受付と「来なかった」・やること、スタッフのメニュー。scripts/e2e.mjs が順に読む。
 // 時刻によって変わる決まり（受付は当日から、来なかったは開始の時刻から）は、test/visit.test.ts と test/today-screens.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -130,13 +130,13 @@ await step(
     assert.match(texts[12], /^22:00〜24:00 Bコート 佐藤 次郎 16,000円 受付番号 7770 1001 受付/);
 
     await page.getByRole("link", { name: "前の日" }).click();
-    await page.waitForURL(`${TOP}?date=${yesterday}`);
+    await page.waitForURL(`${TOP}?date=${yesterday}#day`);
     assert.equal(await page.locator("h1").innerText(), fullDate(yesterday));
     assert.match(await textOf(rows), /^19:00〜21:00 Aコート 高橋 一 きのうのチーム 16,000円 /);
     await page.getByRole("link", { name: "次の日" }).click();
-    await page.waitForURL(TOP);
+    await page.waitForURL(`${TOP}#day`);
     await page.getByRole("link", { name: "次の日" }).click();
-    await page.waitForURL(`${TOP}?date=${addDays(today, 1)}`);
+    await page.waitForURL(`${TOP}?date=${addDays(today, 1)}#day`);
     await page.getByText("予約はありません。").waitFor();
     await page.getByRole("link", { name: "今日に戻る" }).click();
     await page.waitForURL(TOP);
@@ -194,6 +194,44 @@ await step("「来なかった」を押すと、規定のキャンセル料が�
 });
 
 await step(
+  "「やること」のボタンから、付け忘れた受付を付けられる。済ませると消え、期限の近いメンバーの一覧も開ける",
+  async () => {
+    const phone = (await openAs(browser, MEMBER, PHONE)).page;
+    const forgot = addBooking(yesterday, "B", 19, 20, "付け忘れた 人");
+    db.prepare(`UPDATE "customer" SET "memberUntil" = ? WHERE "id" = ?`).run(today, first);
+    await phone.goto(TOP);
+    const todo = phone.locator(".tasks");
+    assert.equal(await todo.getByRole("heading").innerText(), "やること 2 件");
+    assert.deepEqual(await Promise.all((await todo.getByRole("listitem").all()).map(textOf)), [
+      `${fullDate(yesterday)}の受付が、まだ 1 件残っています（予約 1 件）。 受付をつける`,
+      "今月で期限が切れるメンバーが、1 人います。 お客さんを見る",
+    ]);
+    const { y } = await todo.boundingBox();
+    assert.ok(y < (await phone.locator("h1").boundingBox()).y, "見出しより上");
+    for (const link of await todo.getByRole("link").all()) assert.ok((await link.boundingBox()).height >= 48);
+
+    await todo.getByRole("link", { name: "受付をつける" }).click();
+    await phone.waitForURL(`${TOP}?date=${yesterday}#day`);
+    assert.ok((await todo.boundingBox()).y < 0, "やることを送って、その日の所から開く");
+    await tap(phone, forgot, "受付", "受付済み");
+    assert.equal(await todo.getByRole("heading").innerText(), "やること 1 件");
+    await phone.getByRole("link", { name: "今日に戻る" }).click();
+    await phone.waitForURL(TOP);
+    assert.equal(await todo.getByRole("heading").innerText(), "やること 1 件");
+
+    await todo.getByRole("link", { name: "お客さんを見る" }).click();
+    await phone.getByText("今月で期限が切れるメンバーは、1 人です。").waitFor();
+    assert.equal(await phone.locator(".people li").count(), 1);
+    await phone.getByRole("link", { name: "山田 太郎" }).click();
+    await phone.fill("#memberUntil", addDays(today, 365));
+    await press(phone, "保存する");
+    await phone.getByText("保存しました。").waitFor();
+    await phone.goto(TOP);
+    assert.equal(await textOf(todo), "やること 今はありません。");
+  },
+);
+
+await step(
   "「今日」も、1 分ごとと、ほかの画面から戻ったときに新しくなる。見ている所と、押そうとしているボタンは変わらない",
   async () => {
     const phone = (await openAs(browser, OWNER, PHONE)).page;
@@ -249,40 +287,40 @@ await step(
 );
 
 await step(
-  "メニューから、今日・台帳・イベント・お客さん・設定・アカウントの画面へ移れる。担当者のメニューに、設定は出ない",
+  "メニューから、今日・台帳・イベント・お客さんへ、「その他」から、設定・使い方・アカウントへ移れる。担当者には、設定は出ない",
   async () => {
     const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
+    const current = () => menuOf(page).locator('[aria-current="page"]').innerText();
+    const five = ["今日", "台帳", "イベント", "お客さん", "その他"];
     await page.goto(TOP);
-    assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), [
-      "今日",
-      "台帳",
-      "イベント",
-      "お客さん",
-      "設定",
-      "アカウント",
-    ]);
+    assert.deepEqual(await menuOf(page).getByRole("link").allInnerTexts(), five);
     for (const [name, path, heading] of [
       ["台帳", "/staff/t/midori/schedule", "台帳"],
       ["イベント", "/staff/t/midori/events", "イベント"],
       ["お客さん", "/staff/t/midori/customers", "お客さん"],
-      ["設定", "/staff/t/midori/settings", "設定"],
       ["今日", "/staff/t/midori", `今日 ${fullDate(today)}`],
-      ["アカウント", "/staff/account", "アカウント"],
+      ["その他", "/staff/t/midori/more", "その他"],
     ]) {
       await menuOf(page).getByRole("link", { name, exact: true }).click();
       await page.waitForURL(B + path);
       assert.equal(await page.locator("h1").innerText(), heading);
-      assert.equal(await menuOf(page).locator('[aria-current="page"]').innerText(), name);
+      assert.equal(await current(), name);
+    }
+    for (const [name, path, mark] of [
+      ["設定", "/staff/t/midori/settings", "その他"],
+      ["使い方", "/staff/t/midori/help", "その他"],
+      ["アカウント", "/staff/account", "アカウント"],
+    ]) {
+      await page.goto(`${TOP}/more`);
+      await page.locator("main").getByRole("link", { name, exact: true }).click();
+      await page.waitForURL(B + path);
+      assert.equal(await page.locator("h1").innerText(), name);
+      assert.equal(await current(), mark);
     }
     const member = (await openAs(browser, MEMBER)).page;
-    await member.goto(TOP);
-    assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), [
-      "今日",
-      "台帳",
-      "イベント",
-      "お客さん",
-      "アカウント",
-    ]);
+    await member.goto(`${TOP}/more`);
+    assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), five);
+    assert.deepEqual(await member.locator("main").getByRole("link").allInnerTexts(), ["使い方", "アカウント"]);
   },
 );
 

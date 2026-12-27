@@ -6,7 +6,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import { enter, make } from "./events.ts";
-import { addStaff, addTenant, button, press, rows, screen, staffTab, type Tab } from "./flows.ts";
+import { addStaff, addTenant, button, named, press, rows, screen, sentBy, staffTab, type Tab } from "./flows.ts";
 import { book, type Form, FRIDAY, h, names, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
 
 const HANAKO = { phone: "09000000002", known: "09000000002", name: "鈴木 花子" };
@@ -59,20 +59,173 @@ test("「今日」には、その日の予約が、時刻の順に、コート�
   assert.match(await html(), new RegExp(`<a href="${paths[1]}" id="n-`), "名前から、予約の画面を開ける");
 });
 
+/** 「やること」の見出しと、1 件ずつの、文・ボタンの文・行き先。出ていなければ null */
+function todo(html: string) {
+  const box = /<section class="tasks">(.*?)<\/section>/s.exec(html)?.[1];
+  if (box === undefined) return null;
+  const items = names(box, /<li id="t-[^>]*>(.*?)<\/li>/gs).map((item) => {
+    const [, text = "", href, label] = /^\s*<div>(.*)<\/div>\s*<a [^>]*href="([^"]*)">(.*)<\/a>\s*$/s.exec(item) ?? [];
+    return [plain(text), label, href];
+  });
+  const [heading] = names(box, /<h2>(.*?)<\/h2>/g);
+  return { heading, items, none: names(box, /<p>(.*?)<\/p>/g) };
+}
+const NOTHING = { heading: "やること", items: [], none: ["今はありません。"] };
+/** 施設 t1 に、メンバーの期限が until の人を足す */
+const addMember = ({ db }: App, id: string, until: string, tenantId = "t1", name = "佐藤 花子") =>
+  db
+    .prepare(
+      `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "memberUntil", "createdAt") VALUES (?, ?, ?, ?, ?, '')`,
+    )
+    .run(id, tenantId, name, "0312345678", until);
+
+test("「今日」の一番上に、やることが件数つきで出て、1 件ずつ、押すと進めるボタンが付く。済ませると消え、無くなると「今はありません」と出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const [first, second] = [
+    await book(tab),
+    await book(tab, { court: "B", ...HANAKO, price: "18000", quoted: "18000" }),
+  ];
+  const held = await make(tab, { start: String(h(10)), end: String(h(12)), minimum: "" });
+  enter(app, held, 2);
+  const near = await make(tab, { name: "月曜の回", date: "2026-12-28" });
+  enter(app, near, 5);
+  addMember(app, "m1", "2026-12-31");
+  addMember(app, "m2", "2026-12-29");
+  addStaff(app, "s2", "jiro@example.jp", "t1", "member");
+  named(app, "s2", "佐藤 次郎");
+  app.db.exec(`UPDATE "tenantMember" SET "createdAt" = '2026-10-10T00:00:00.000Z' WHERE "id" = 's2-t1'`);
+  t.mock.timers.setTime(timeOf("2026-12-26", h(9)).getTime());
+  const seen = async () => todo((await tab.get(TOP)).text);
+  const friday = `${TOP}?date=${FRIDAY}`;
+  const event = [
+    "12月28日（月） 19:00〜21:00 の「月曜の回」は、あと 3 人で開催です（申し込み 5 / 15人）。",
+    "イベントを開く",
+    near,
+  ];
+  const visits = (count: string) => [`12月25日（金）の受付が、まだ ${count}`, "受付をつける", `${friday}#day`];
+  const staff = [
+    "使い続けるかの確認が要るスタッフがいます：佐藤 次郎（あと13日）。",
+    "スタッフを確かめる",
+    `${TOP}/settings/staff`,
+  ];
+  const members = (count: number) => [
+    `今月で期限が切れるメンバーが、${count} 人います。`,
+    "お客さんを見る",
+    `${TOP}/customers?expiring=1`,
+  ];
+  /** お客さんの画面で、メンバーから外す */
+  const leave = async (id: string) => {
+    const path = `${TOP}/customers/${id}`;
+    const { text } = await tab.get(path);
+    return tab.post(path, { ...sentBy(text), name: "佐藤 花子", phone: "0312345678", email: "", do: "leave" });
+  };
+  const all = [event, visits("3 件残っています（予約 2 件・イベントの申し込み 1 件）。"), staff, members(2)];
+  assert.deepEqual(await seen(), { heading: "やること 4 件", items: all, none: [] });
+  const { text } = await tab.get(TOP);
+  assert.ok(text.indexOf('<section class="tasks">') < text.indexOf("<h1>"), "画面の一番上");
+  assert.match(
+    (await tab.get(friday)).text,
+    /<div id="day">\s*<h1>12月25日（金）<\/h1>/,
+    "ボタンで、その日の所から開く",
+  );
+
+  await visit(tab, first, "受付", friday);
+  assert.deepEqual((await seen())?.items[1], visits("2 件残っています（予約 1 件・イベントの申し込み 1 件）。"));
+  await visit(tab, second, "来なかった", friday);
+  assert.deepEqual((await seen())?.items[1], visits("1 件残っています（イベントの申し込み 1 件）。"));
+  await press(tab, held, "受付");
+  assert.deepEqual(await seen(), { heading: "やること 3 件", items: [event, staff, members(2)], none: [] });
+  await press(tab, `${near}/cancel`, "中止する");
+  await leave("m1");
+  assert.deepEqual((await seen())?.items, [staff, members(1)]);
+  await leave("m2");
+  app.db.exec('DELETE FROM "tenantMember" WHERE "id" = \'s2-t1\'');
+  assert.deepEqual(await seen(), NOTHING);
+});
+
+test("やることは、どの日を見ていても出る。使い続けるかの確認は、担当者には出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  addMember(app, "m1", "2026-12-31");
+  addStaff(app, "s2", "jiro@example.jp", "t1", "member");
+  app.db.exec(`UPDATE "tenantMember" SET "createdAt" = '2026-09-01T00:00:00.000Z' WHERE "id" = 's2-t1'`);
+  const at = async (query: string) => todo((await tab.get(`${TOP}${query}`)).text)?.items.map(([text]) => text);
+  for (const query of ["", "?date=2026-12-22", "?date=2027-01-05"])
+    assert.deepEqual(await at(query), ["今月で期限が切れるメンバーが、1 人います。"], query);
+});
+
+test("受付の付け忘れは、昨日までの 7 日間の分が、日ごとに 1 件ずつ、古い日から出る", async (t) => {
+  const { app, tab, path } = await onFriday(t, h(9), {});
+  const on = (date: string) => {
+    const [start, end] = [timeOf(date, 0).toISOString(), timeOf(date, h(23, 59)).toISOString()];
+    app.db.prepare(`UPDATE "booking" SET "startAt" = ?, "endAt" = ? WHERE "id" = ?`).run(start, end, path.slice(-36));
+  };
+  const days = async () => todo((await tab.get(TOP)).text)?.items.map(([text]) => text?.split("の受付")[0]);
+  for (const [date, expected] of [
+    ["2026-12-17", []],
+    ["2026-12-18", ["12月18日（金）"]],
+    ["2026-12-24", ["12月24日（木）"]],
+    [FRIDAY, []],
+    ["2026-12-26", []],
+  ] as const) {
+    on(date);
+    assert.deepEqual(await days(), expected, date);
+  }
+  await book(tab, { date: "2026-12-26", start: String(h(12)), end: String(h(13)), price: "8000", quoted: "8000" });
+  on("2026-12-19");
+  t.mock.timers.setTime(timeOf("2026-12-27", h(0)).getTime() - 1);
+  assert.deepEqual(await days(), ["12月19日（土）"]);
+  t.mock.timers.setTime(timeOf("2026-12-27", h(0)).getTime());
+  assert.deepEqual(await days(), ["12月26日（土）"]);
+  on("2026-12-20");
+  assert.deepEqual(await days(), ["12月20日（日）", "12月26日（土）"]);
+});
+
 test("人数が足りないことを知らせるのは、開催が決まっていない回だけ。一度決まれば、取り消しで減っても出ない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab);
-  const alerts = async () => names((await tab.get(TOP)).text, /<p class="alert">(.*?)<\/p>/g).map(plain);
+  const short = async () => todo((await tab.get(TOP)).text)?.items.map(([text]) => text);
   enter(app, path, 7);
-  assert.deepEqual(await alerts(), [
-    "2026年12月25日（金） 19:00〜21:00 エンジョイ個サル は、 あと 1 人で開催（申し込み 7 / 15人）",
+  assert.deepEqual(await short(), [
+    "12月25日（金） 19:00〜21:00 の「エンジョイ個サル」は、あと 1 人で開催です（申し込み 7 / 15人）。",
   ]);
   enter(app, path, 1);
-  assert.deepEqual(await alerts(), []);
+  assert.deepEqual(await short(), []);
   app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "people" = 7`);
-  assert.deepEqual(await alerts(), []);
+  assert.deepEqual(await short(), []);
   t.mock.timers.setTime(timeOf(FRIDAY, h(9)).getTime());
   assert.match(plain((await tab.get(TOP)).text), /エンジョイ個サル 1 \/ 15人 開催決定・残り 14 人/);
+});
+
+test("その日の予約とイベントの件数と、受付済みの件数が出る。取り消した分は数えない。イベントの行には、受付がまだの件数が出る", async (t) => {
+  const { app, tab } = await opened(t);
+  const count = async (query = "") => /<p class="count">(.*?)<\/p>/.exec((await tab.get(`${TOP}${query}`)).text)?.[1];
+  const friday = `?date=${FRIDAY}`;
+  const nothing = "予約 0 件（受付済み 0 件）・イベント 0 件（申し込み 0 件・受付済み 0 件）";
+  assert.equal(await count(friday), nothing, "何も無い日");
+  const path = await make(tab, { "court-B": "", "court-A": "1" });
+  assert.equal(await count(friday), "予約 0 件（受付済み 0 件）・イベント 1 件（申し込み 0 件・受付済み 0 件）");
+  const [first, second] = [
+    await book(tab, { court: "B", price: "18000", quoted: "18000" }),
+    await book(tab, { start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" }),
+  ];
+  await press(tab, second, "0円で取り消す");
+  enter(app, path, 3);
+  enter(app, path, 2);
+  enter(app, path, 1, "canceled");
+  const left = async () => plain((await tab.get(TOP)).text).match(/名簿 (来た人の受付が、まだ \d+ 件)?/)?.[1];
+  assert.equal(await count(friday), "予約 1 件（受付済み 0 件）・イベント 1 件（申し込み 2 件・受付済み 0 件）");
+  assert.doesNotMatch((await tab.get(`${TOP}${friday}`)).text, /来た人の受付/, "まだ受け付けられない日");
+  t.mock.timers.setTime(timeOf(FRIDAY, h(20)).getTime());
+  assert.equal(await left(), "来た人の受付が、まだ 2 件");
+  await visit(tab, first, "受付");
+  await press(tab, path, "受付");
+  assert.equal(await count(), "予約 1 件（受付済み 1 件）・イベント 1 件（申し込み 2 件・受付済み 1 件）");
+  assert.equal(await left(), "来た人の受付が、まだ 1 件");
+  await press(tab, path, "来なかった");
+  assert.equal(await count(), "予約 1 件（受付済み 1 件）・イベント 1 件（申し込み 2 件・受付済み 1 件）");
+  assert.equal(await left(), undefined);
+  await press(tab, `${path}/cancel`, "中止する");
+  assert.equal(await count(), "予約 1 件（受付済み 1 件）・イベント 0 件（申し込み 0 件・受付済み 0 件）");
 });
 
 test("前の日と次の日も見られる。今日の前と後の 1 年まで。日付でない値では、今日を出す", async (t) => {
@@ -83,9 +236,10 @@ test("前の日と次の日も見られる。今日の前と後の 1 年まで�
     const nav = /<nav class="week"[^>]*>(.*?)<\/nav>/s.exec(text)?.[1] ?? "";
     return [names(text, /<h1>([^<]*)</g)[0], ...names(nav, /href="([^"]*)"/g), list(text).length];
   };
-  const on = (date: string) => `${TOP}?date=${date}`;
+  // やることの下の、その日の所から開く。「今日に戻る」だけは、一番上から
+  const on = (date: string) => `${TOP}?date=${date}#day`;
   assert.deepEqual(await at(""), ["今日 12月23日（水）", on("2026-12-22"), on("2026-12-24"), 0]);
-  assert.deepEqual(await at("?date=2026-12-24"), ["12月24日（木）", TOP, on(FRIDAY), TOP, 0]);
+  assert.deepEqual(await at("?date=2026-12-24"), ["12月24日（木）", `${TOP}#day`, on(FRIDAY), TOP, 0]);
   assert.deepEqual(await at(`?date=${FRIDAY}`), ["12月25日（金）", on("2026-12-24"), on("2026-12-26"), TOP, 1]);
   assert.deepEqual(await at("?date=2027-12-23"), ["12月23日（木）", on("2027-12-22"), TOP, 0], "いちばん先");
   assert.deepEqual(await at("?date=2025-12-23"), ["12月23日（火）", on("2025-12-24"), TOP, 0], "いちばん前");

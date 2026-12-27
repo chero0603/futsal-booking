@@ -56,6 +56,7 @@ await step("招待された人は、メールのコードでログインして�
 
   // ログインから 10 分を過ぎたら、パスキーで確かめ直すと、元の画面でスタッフを招待できる
   ageSessions(one('SELECT "id" FROM "staffUser" WHERE "email" = ?', OWNER).id, "staffSession");
+  await page.getByRole("link", { name: "その他" }).click();
   await page.getByRole("link", { name: "設定" }).click();
   await page.getByRole("link", { name: "スタッフ" }).click();
   await page.getByRole("heading", { name: "本人の確認" }).waitFor();

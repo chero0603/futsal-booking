@@ -19,6 +19,9 @@ export const minutesOf = (date: string, at: Date) => minutesBetween(timeOf(date,
 
 export const addDays = (date: string, days: number) => iso(Date.parse(date) + days * DAY);
 
+/** date の月の、終わりの日 */
+export const monthEnd = (date: string) => iso(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0));
+
 /** from の日から to の日までの日数。同じ日なら、時刻によらず 0 */
 export const daysBetween = (from: Date, to: Date) => (Date.parse(dateOf(to)) - Date.parse(dateOf(from))) / DAY;
 

@@ -28,6 +28,7 @@ const { page } = owner;
 
 await step("代表者と管理者は、公開ページのアドレスと案内を保存できる。ほかの施設のアドレスは使えない", async () => {
   await page.goto(`${B}/staff/t/minato`);
+  await page.getByRole("link", { name: "その他", exact: true }).click();
   await page.getByRole("link", { name: "設定", exact: true }).click();
   await page.waitForURL(B + TOP);
   await page.fill("#slug", "Minato_Futsal");

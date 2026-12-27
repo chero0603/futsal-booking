@@ -1,10 +1,17 @@
 // 施設のお客さんの読み書き（docs/booking.md「予約」・docs/booking-staff.md「お客さんとメンバー」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import { contactChange, type CustomerContent, hidesTeam, MAX_LISTED, memberChange } from "../../domain/customer.ts";
+import {
+  contactChange,
+  type CustomerContent,
+  type ExpiringDays,
+  hidesTeam,
+  MAX_LISTED,
+  memberChange,
+} from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { bookableBy, reviewOf } from "./reviewers.ts";
-import { all, changes, flag, one } from "./rows.ts";
+import { all, changes, count, flag, one } from "./rows.ts";
 
 /** ネットで予約する本人。userId は会員の番号（会員でなければ null）、email は確かめたメールアドレス（確かめていなければ null） */
 export type Booker = { userId: string | null; email: string | null };
@@ -179,6 +186,45 @@ const pastTeams = (db: D1Database, tenantId: string, { phone, email }: Customer)
     z.object({ customerId: z.string(), name: z.string(), teamName: z.string(), showName: flag }),
   );
 
+/**
+ * 名前（空白を除く）・電話番号・メールアドレスのどれかに、さがす文字が入っているお客さん。空なら全員。phone は、電話番号の形で
+ * なければ null。days を渡すと、メンバーの期限がその間の人だけにする。新しく予約したか、イベントに申し込んだか、登録された順に、
+ * MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
+ */
+const search = (
+  db: D1Database,
+  tenantId: string,
+  v: { name: string; phone: string | null; email: string },
+  days: ExpiringDays | null = null,
+) =>
+  all(
+    db
+      .prepare(
+        `SELECT r.*, (
+           SELECT count(*) FROM "booking"
+           WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
+         ) + (
+           SELECT count(*) FROM "eventEntry"
+           WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
+         ) AS "count"
+         FROM (
+           SELECT p.*, b."teamName", b."memo", max(p."createdAt", coalesce(b."createdAt", ''), coalesce((
+             SELECT max("createdAt") FROM "eventEntry" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
+           ), '')) AS "latest"
+           FROM "customer" p LEFT JOIN "booking" b ON b."id" = (
+             SELECT "id" FROM "booking" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
+             ORDER BY "createdAt" DESC, "id" LIMIT 1
+           )
+           WHERE p."tenantId" = ?1 AND p."name" <> ''
+             AND (instr(replace(lower(p."name"), ' ', ''), lower(?2)) OR instr(p."phone", ?3) OR instr(p."email", ?4))
+             AND (?5 IS NULL OR p."memberUntil" BETWEEN ?5 AND ?6)
+           ORDER BY "latest" DESC, p."id" LIMIT ${MAX_LISTED + 1}
+         ) r ORDER BY r."latest" DESC, r."id"`,
+      )
+      .bind(tenantId, v.name, v.phone, v.email, days?.from ?? null, days?.to ?? null),
+    listRow,
+  );
+
 export const customerStore = (db: D1Database) => ({
   /**
    * 電話番号が同じお客さんの名前と、その予約のチーム名。何人かいれば、いちばん新しく予約したか、登録された人。ネットで名乗った
@@ -227,36 +273,17 @@ export const customerStore = (db: D1Database) => ({
       customerRow.extend({ ownsEmail: flag }),
     ),
 
-  /**
-   * 名前（空白を除く）・電話番号・メールアドレスのどれかに、さがす文字が入っているお客さん。空なら全員。phone は、電話番号の形で
-   * なければ null。新しく予約したか、イベントに申し込んだか、登録された順に、MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
-   */
-  search: (tenantId: string, v: { name: string; phone: string | null; email: string }) =>
-    all(
+  search: (tenantId: string, keys: Parameters<typeof search>[2], days?: ExpiringDays | null) =>
+    search(db, tenantId, keys, days),
+
+  /** メンバーの期限が、days の間の人の数 */
+  expiring: (tenantId: string, { from, to }: ExpiringDays) =>
+    count(
       db
         .prepare(
-          `SELECT r.*, (
-             SELECT count(*) FROM "booking"
-             WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
-           ) + (
-             SELECT count(*) FROM "eventEntry"
-             WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
-           ) AS "count"
-           FROM (
-             SELECT p.*, b."teamName", b."memo", max(p."createdAt", coalesce(b."createdAt", ''), coalesce((
-               SELECT max("createdAt") FROM "eventEntry" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
-             ), '')) AS "latest"
-             FROM "customer" p LEFT JOIN "booking" b ON b."id" = (
-               SELECT "id" FROM "booking" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
-               ORDER BY "createdAt" DESC, "id" LIMIT 1
-             )
-             WHERE p."tenantId" = ? AND p."name" <> ''
-               AND (instr(replace(lower(p."name"), ' ', ''), lower(?)) OR instr(p."phone", ?) OR instr(p."email", ?))
-             ORDER BY "latest" DESC, p."id" LIMIT ${MAX_LISTED + 1}
-           ) r ORDER BY r."latest" DESC, r."id"`,
+          `SELECT count(*) AS "n" FROM "customer" WHERE "tenantId" = ? AND "memberUntil" BETWEEN ? AND ? AND "name" <> ''`,
         )
-        .bind(tenantId, v.name, v.phone, v.email),
-      listRow,
+        .bind(tenantId, from, to),
     ),
 
   /** お客さんを足して、その ID を返す。同じ人がもう登録されていれば、足さずに null */
