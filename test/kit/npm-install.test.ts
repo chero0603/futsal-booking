@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { isRecord } from "../../kit/config.ts";
 import { cleanInstall, type Npm } from "../../kit/npm.ts";
 import { env, execPath } from "../env.ts";
+import { git } from "./kit.ts";
 
 const VERSION = "1.0.0";
 /**
@@ -307,6 +308,8 @@ ci) mkdir -p ${paths.join(" ")} && echo '${list}' > node_modules/.package-lock.j
 esac
 `;
     writeFileSync(join(dir, "npm"), fake, { mode: 0o755 });
+    // git のフックも設定するので、git のリポジトリにする
+    git(dir, "init", "-q");
     const script = fileURLToPath(new URL("../../kit/npm-install.mjs", import.meta.url));
     /** 動かして、npm ci で入れ直したかを返す */
     const reinstalled = () => {
