@@ -143,6 +143,7 @@ test("続きを並べる前に、もとの予定が減っても増えても、�
   const changed = [...many(105).slice(11), source("足した", "2026-12-27", h(9), h(10))];
   assert.deepEqual(ofWeek(changed), [...last, `${week} 足した`]);
   assert.equal(shown(changed).length, 6, "次の週は 95 回で、あと 94 回には入りきらない");
+  assert.equal(shown(many(105).slice(5)).length, 5, "ちょうど 100 回に減っても、週の区切りで分ける");
   // はじめの週が無くなる前に日をまたいで、選べる週から外れても、次の週は、はじめから並べる
   assert.deepEqual(shown(many(99), { ...rest, weeks: [next] }).slice(0, 2), [`${next} 000`, `${next} 001`]);
   // 残っていた回が、すべて無くなった

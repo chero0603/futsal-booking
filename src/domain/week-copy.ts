@@ -41,14 +41,14 @@ export type CopySource = Period & Pick<Copy, "kind" | "courtIds"> & { id: string
  * でなく回そのもので持つので、間にもとの予定が増えても減っても、残りの回が抜けない
  */
 export type Rest = { weeks: string[]; after: string; first: number };
-/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる */
+/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる。並べる所と、after より後かを見る所は、同じ比べ方にする */
 function waiting(sources: CopySource[], { weeks, after }: Rest) {
   const sorted = sources
     .map((source) => ({ source, key: `${source.startAt.toISOString()} ${source.id}` }))
-    .sort((a, b) => (a.key < b.key ? -1 : 1));
+    .sort((a, b) => a.key.localeCompare(b.key));
   return weeks
     .flatMap((week) => sorted.map(({ source, key }) => ({ week, source, key: `${week} ${key}` })))
-    .filter(({ key }) => key > after);
+    .filter(({ key }) => key.localeCompare(after) > 0);
 }
 const dateIn = (week: string, { startAt }: CopySource) => addDays(week, dayIn(dateOf(startAt)));
 
