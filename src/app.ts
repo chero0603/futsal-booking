@@ -15,6 +15,7 @@ import { customers } from "./features/customers/routes.ts";
 import { emailChange } from "./features/email-change/routes.ts";
 import { events } from "./features/events/routes.ts";
 import { facility } from "./features/facility/routes.ts";
+import { firstPhone } from "./features/first-phone/routes.ts";
 import { help } from "./features/help/routes.ts";
 import { icons } from "./features/icons/routes.ts";
 import { imports } from "./features/import/routes.ts";
@@ -130,6 +131,7 @@ for (const feature of [
   help,
   icons,
   facility,
+  firstPhone,
   booking,
   reservations,
   share,

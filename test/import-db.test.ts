@@ -288,6 +288,18 @@ test("回ごとに、まとめて取り消せる。取り込んだ後に直し�
   }
 });
 
+test("本人が電話番号を入れた人は、取り消しても残る。「この施設は使っていません」を押しただけの人は、残さない", async () => {
+  const f = open();
+  f.db.exec(`UPDATE "facility" SET "publishedAt" = 'x' WHERE "tenantId" = 't1'`);
+  const guest = (email: string) => ({ userId: null, email });
+  await f.add([person(2, { phone: "", email: "a@example.jp" }), person(3, { phone: "", email: "b@example.jp" })]);
+  await f.firstPhones.add("r1-2", guest("a@example.jp"), "09000000009", { type: "guest", id: "", device: "" });
+  await f.firstPhones.skip("r1-3", guest("b@example.jp"));
+  assert.deepEqual(await f.count(), { canceled: false, count: 2, kept: 1 });
+  await f.cancel();
+  assert.deepEqual(f.saved(), [["r1-2", "人 2", "09000000009", "a@example.jp", null]]);
+});
+
 test("同じ内容で保存しただけの人は、直したことにしない", async () => {
   const f = open();
   await f.add(people(2));

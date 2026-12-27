@@ -7,10 +7,10 @@ import { periodParts } from "../../domain/schedule.ts";
 import { visitorActor } from "../../http/actor.ts";
 import { CHECKIN_GUIDE } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Facility, guestOf, onFacility, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, guestOf, onFacility, readyVisitor, reviewOnlyPage, type Visitor } from "../../http/facility.ts";
 import { readForm } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
-import { RESERVATIONS, withNext } from "../../http/session.ts";
+import { RESERVATIONS } from "../../http/session.ts";
 import { poster } from "./poster.ts";
 import { checkinBody, goneBody, guideBody } from "./views.ts";
 
@@ -32,8 +32,8 @@ const onCheckin = (run: (c: C, o: Opened) => Promise<Response>) =>
       return render(c, "この QR は、もう使えません", goneBody(facility.path), { status: 404 });
     }
     const path = `${facility.path}/in/${key}`;
-    const who = await visitorOf(c);
-    return who ? run(c, { facility, who, path }) : c.redirect(withNext("/login", path));
+    const who = await readyVisitor(c, path);
+    return who instanceof Response ? who : run(c, { facility, who, path });
   });
 
 /** 本人の、きょうの予約とイベントの申し込みと、受付の状態 */

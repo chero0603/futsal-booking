@@ -37,7 +37,7 @@
 | `POST` `/signup/resend` | なし | コードの画面と再送の案内 | `/signup` でコードが要るときと同じ | なし | なし |
 | `POST` `/signup/verify` | 確認コード | 完了なら `/mypage/area?done=registered`、確かめるあいだに同じアドレスの会員ができたら `/login?error=signup_registered` | 完了なら確認済みメールアドレスへ会員登録完了通知 | 審査用の記録。完了なら `/signup` と同じ | セッション・端末を置く（`signup` は同上） |
 | `POST` `/signup/cancel` | なし | `/login?done=signup_cancelled`。登録を完了する処理が先に受け付けていれば `/login?error=signup_busy` | なし | なし | `signup` を消す |
-| `GET` `/mypage` | `?done`・`?error`（決まったコードだけ）・`?edit=customer` | マイページ（本人の情報だけ）。最近の操作（本人と運営の操作。運営は管理者と理由を出さず「運営」と出す）。編集時は本人確認後に同じページで入力 | なし | なし | 編集時は `reauth_intent`（ログインから 10 分を過ぎたとき。暗号化） |
+| `GET` `/mypage` | `?done`・`?error`（決まったコードだけ）・`?edit=customer` | マイページ（本人の情報だけ）。最近の操作（本人と運営の操作。運営は管理者と理由を出さず「運営」と出す）。編集時は本人確認後に同じページで入力。先に電話番号を聞く人なら `/f/:slug/phone?next=…`（`docs/security-booking.md`） | なし | なし | 編集時は `reauth_intent`（ログインから 10 分を過ぎたとき。暗号化） |
 | `POST` `/mypage/customer` | 姓・名・セイ・メイ・電話番号（どれも任意。空なら消す）・編集開始時の値のハッシュ | 本人確認後に一括更新し `/mypage?done=customer#customer` へ。入力不備・重複・回数超過・競合は更新せず 400 | 実際に変更した場合だけ会員情報変更通知を1通 | 電話番号を変えたら記録（電話番号の変更） | `reauth_intent` |
 | `POST` `/sessions/revoke-others` | なし | `/mypage?done=revoked` | なし | 記録（ほかの端末のログアウト） | なし |
 | `GET` `/reauth` | なし | 本人確認の画面（本人のログイン方法だけ） | なし | なし | なし |

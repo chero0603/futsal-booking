@@ -18,9 +18,9 @@ import {
   dayPath,
   type Facility,
   onFacility,
+  readyVisitor,
   type Slot,
   slotQuery,
-  visitorOf,
   weekPath,
 } from "../../http/facility.ts";
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
@@ -29,7 +29,7 @@ import { markOf } from "../../http/opened-by.ts";
 import { afterBooking } from "../../http/own-booking.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
-import { RESERVATIONS, withNext } from "../../http/session.ts";
+import { RESERVATIONS } from "../../http/session.ts";
 import {
   type Applicant,
   applicantOf,
@@ -192,8 +192,8 @@ booking.post(
 booking.get(
   "/f/:slug/booked/:id",
   onFacility(async (c, facility) => {
-    const who = await visitorOf(c);
-    if (!who) return c.redirect(withNext("/login", c.req.path));
+    const who = await readyVisitor(c, c.req.path);
+    if (who instanceof Response) return who;
     const isGuest = who.userId === null;
     const booked = await c.var.store.ownBookings.find(c.req.param("id") ?? "", who);
     if (booked?.tenantId !== facility.tenantId) return c.notFound();

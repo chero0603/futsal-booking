@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { importStore } from "../src/infra/db/imports.ts";
 import { startApp } from "./app.ts";
-import { fill, span } from "./booking.ts";
+import { fill, span, STAFF } from "./booking.ts";
 import { add, enter, entryOf, page as eventPage } from "./entries.ts";
 import {
   addAccount,
@@ -113,7 +114,12 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   await waiting.post("/login/email", { email: "hanako@example.jp" });
   const guest = app.browser();
   await signIn(app, guest, "jiro@example.jp");
-  for (const tab of [waiting, guest, member]) await choose(tab, { area: "13" });
+  // 名簿から移ってきた、電話番号の無い人
+  const moved = app.browser();
+  const list = [{ n: "2", name: "木村 太郎", phone: "", email: "kimura@example.jp", memberUntil: null }];
+  await importStore(app.bindings.DB).add("t1", ["run"], list, STAFF);
+  await signIn(app, moved, "kimura@example.jp");
+  for (const tab of [waiting, guest, moved, member]) await choose(tab, { area: "13" });
   await member.post("/email/change", { member: "u1", email: "saburo@example.jp" });
   const opened = new Set<string>();
   const openAll = async (tab: Tab) => {
@@ -130,8 +136,8 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
       assert.match(res.app.headers.get("content-security-policy") ?? "", /; script-src 'self'/, url);
     }
   };
-  // コードの入力を待っている人、アドレスを確かめた会員でない人、会員、本人確認をやり直す会員
-  for (const tab of [waiting, guest, member]) await openAll(tab);
+  // コードの入力を待っている人、アドレスを確かめた会員でない人（電話番号を聞く人も）、会員、本人確認をやり直す会員
+  for (const tab of [waiting, guest, moved, member]) await openAll(tab);
   t.mock.timers.tick(10 * MINUTE);
   await openAll(member);
   assert.deepEqual(

@@ -5,7 +5,8 @@ import { maskEmail } from "../domain/email.ts";
 import { dateOf } from "../domain/jst.ts";
 import { phoneOf } from "../domain/member.ts";
 import { weekOf } from "../domain/schedule.ts";
-import type { C } from "./context.ts";
+import type { C, Session } from "./context.ts";
+import { askPhone } from "./first-phone.ts";
 import { topLink } from "./in-app.ts";
 import { render } from "./render.ts";
 import { dayId } from "./schedule.ts";
@@ -40,15 +41,24 @@ export type Visitor = { name: string; phone: string | null } & (
   | { userId: string; email: string | null }
   | { userId: null; email: string }
 );
+/** ログイン中の会員 */
+export const memberVisitor = ({ user }: Session): Visitor => ({
+  userId: user.id,
+  email: user.emailVerified ? user.email : null,
+  name: user.name,
+  phone: phoneOf(user),
+});
 /** 本人を確かめていなければ null */
 export async function visitorOf(c: C): Promise<Visitor | null> {
-  const user = (await getSession(c))?.user;
-  if (user) {
-    const email = user.emailVerified ? user.email : null;
-    return { userId: user.id, email, name: user.name, phone: phoneOf(user) };
-  }
+  const s = await getSession(c);
+  if (s) return memberVisitor(s);
   const email = await guestEmail(c);
   return email ? { userId: null, email, name: "", phone: null } : null;
+}
+/** 本人の画面を開ける人。まだ確かめていなければログインの画面へ、番号を聞く人ならその画面へ移す。どちらも、済むと next へ進む */
+export async function readyVisitor(c: C, next: string): Promise<Visitor | Response> {
+  const who = await visitorOf(c);
+  return who ? ((await askPhone(c, who, next)) ?? who) : c.redirect(withNext("/login", next));
 }
 
 /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。path は、確かめた後に戻る画面。会員なら null */
@@ -66,12 +76,12 @@ export async function memberOf(c: C, { tenantId }: Pick<Facility, "tenantId">, {
 export const memberUntilOf = async (c: C, facility: Facility, who: Visitor | null) =>
   who ? ((await memberOf(c, facility, who))?.memberUntil ?? null) : undefined;
 
-/** 本人を確かめた人にだけ、run の画面を出す。まだなら、確かめた後に予約の一覧を開く */
+/** 本人を確かめた人にだけ、run の画面を出す。まだなら、確かめた後に予約の一覧を開く（readyVisitor） */
 export const onVisitor =
   (run: (c: C, who: Visitor) => Response | Promise<Response>) =>
   async (c: C): Promise<Response> => {
-    const who = await visitorOf(c);
-    return who ? run(c, who) : c.redirect(withNext("/login", RESERVATIONS));
+    const who = await readyVisitor(c, RESERVATIONS);
+    return who instanceof Response ? who : run(c, who);
   };
 
 /** 審査用の人が、ふつうの施設で予約か受付をしようとしたときの画面（docs/rules.md「ストアの審査用のログイン」） */

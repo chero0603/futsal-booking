@@ -27,6 +27,8 @@ import { deviceLabel, formatJst } from "../../domain/ua.ts";
 import { loginError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
+import { memberVisitor } from "../../http/facility.ts";
+import { askPhone } from "../../http/first-phone.ts";
 import { inApp } from "../../http/in-app.ts";
 import { isOtherMember, openerOf, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { currentDeviceHash, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
@@ -153,6 +155,10 @@ mypage.post("/mypage/customer", async (c) => {
 });
 
 mypage.get("/mypage", async (c) => {
+  const member = await getSession(c);
+  if (!member) return toLogin(c);
+  const asked = await askPhone(c, memberVisitor(member), `/mypage${new URL(c.req.url).search}`);
+  if (asked) return asked;
   if (c.req.query("edit") === "customer") {
     const s = await freshCustomer(c);
     if (s instanceof Response) return s;
@@ -163,9 +169,7 @@ mypage.get("/mypage", async (c) => {
       errors: [],
     });
   }
-  const s = await getSession(c);
-  if (!s) return toLogin(c);
-  return showPage(c, s);
+  return showPage(c, member);
 });
 async function showPage(
   c: C,

@@ -7,6 +7,7 @@ import { resumeTime } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { type Facility, guestOf, memberOf, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
+import { askPhone } from "../../http/first-phone.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
 import { isOtherVisitor, markOf, reopen, switchedVisitorNotice } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
@@ -25,7 +26,8 @@ export type Applicant = Visitor & {
   switched: string | null;
 };
 /**
- * 本人を確かめていなければ、確かめた後に、この画面（path）へ戻ってもらう。この施設で予約できない人には、そう知らせる。画面を開いた後に、
+ * 本人を確かめていなければ、確かめた後に、この画面（path）へ戻ってもらう（電話番号を聞く人も同じ。src/http/first-phone.ts）。この施設で
+ * 予約できない人には、そう知らせる。画面を開いた後に、
  * 使う人が替わっていれば、送られた名前や電話番号（前の人のもの）を使わずに、いまの人の画面を開き直す
  */
 export async function applicantOf(c: C, facility: Facility, path: string): Promise<Applicant | Response> {
@@ -33,6 +35,8 @@ export async function applicantOf(c: C, facility: Facility, path: string): Promi
   const who = await visitorOf(c);
   if (!who) return c.redirect(withNext("/login", path));
   if (c.req.method === "POST" && (await isOtherVisitor(c, who))) return reopen(c, path);
+  const asked = await askPhone(c, who, path, facility);
+  if (asked) return asked;
   const member = await memberOf(c, facility, who);
   return { ...who, member, mark: await markOf(c, who), switched: await switchedVisitorNotice(c, who) };
 }

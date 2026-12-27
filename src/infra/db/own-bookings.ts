@@ -113,6 +113,17 @@ const UPCOMING = `(b."endAt" > ? AND b.${ACTIVE})`;
 const LAST = `SELECT b."courtId", b."startAt", b."endAt", b."kind" ${FROM}
   WHERE b."courtId" IS NOT NULL AND b."tenantId" = ? AND b."status" <> 'canceled'
   ORDER BY b."createdAt" DESC, b."startAt" DESC, b."id" LIMIT 1`;
+/** contact の文。最後の 1 組は、番号だけを本人が入れた行（first-phones.ts）で、ほかに無いときだけ使う */
+const CONTACT = `SELECT "name", "phone" FROM (
+    SELECT b."name", b."contact" AS "phone", b."createdAt", b."id" ${FROM} WHERE b."bySelf"
+    UNION ALL
+    SELECT p."name", p."phone", w."createdAt", w."eventId" FROM "customer" p
+      JOIN "eventWait" w ON w."tenantId" = p."tenantId" AND w."customerId" = p."id"
+      WHERE p."id" IN ${OWN_ROWS} AND p."bySelf"
+    UNION ALL
+    SELECT '', p."phone", '', p."id" FROM "customer" p
+      WHERE p."id" IN ${OWN_ROWS} AND NOT p."bySelf" AND NOT p."byStaff" AND p."phone" <> ''
+  ) ORDER BY "createdAt" DESC, "id" LIMIT 1`;
 const lastRow = z.object({ courtId: z.string(), startAt: date, endAt: date, kind: z.string() });
 
 /** 前に予約した施設を出す数 */
@@ -258,21 +269,9 @@ export const ownBookingStore = (db: D1Database) => ({
 
   /**
    * いちばん新しい予約かキャンセル待ちの、名前と電話番号（どの施設のものでもよい）。本人がネットで入れたものだけを返し、無ければ
-   * null。スタッフが入れただけのものは、アドレスの打ち間違いで、別の人のものかもしれない
+   * null。スタッフが入れただけのものは、アドレスの打ち間違いで、別の人のものかもしれない。番号だけを本人が入れた行（first-phones.ts。
+   * 名前はスタッフが入れたもの）しか無ければ、名前は空にする
    */
   contact: ({ userId, email }: Booker) =>
-    one(
-      db
-        .prepare(
-          `SELECT "name", "phone" FROM (
-             SELECT b."name", b."contact" AS "phone", b."createdAt", b."id" ${FROM} WHERE b."bySelf"
-             UNION ALL
-             SELECT p."name", p."phone", w."createdAt", w."eventId" FROM "customer" p
-               JOIN "eventWait" w ON w."tenantId" = p."tenantId" AND w."customerId" = p."id"
-               WHERE p."id" IN ${OWN_ROWS} AND p."bySelf"
-           ) ORDER BY "createdAt" DESC, "id" LIMIT 1`,
-        )
-        .bind(userId, email),
-      z.object({ name: z.string(), phone: z.string() }),
-    ),
+    one(db.prepare(CONTACT).bind(userId, email), z.object({ name: z.string(), phone: z.string() })),
 });
