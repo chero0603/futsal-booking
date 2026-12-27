@@ -610,6 +610,31 @@ test("申し込みを取り消すと、日時と、お客さんと施設のど�
   assert.deepEqual(canceled(), [...before, [at(3).toISOString(), "staff"]]);
 });
 
+test("スタッフが取り消した申し込みにも、選んだ側（お客さんの連絡か、施設の都合か）が残る。その後にイベントを中止しても、変わらない", async () => {
+  const db = await setUp();
+  const { entries, events, id, rows } = db;
+  const ids: string[] = [];
+  for (const name of ["a", "b", "c"])
+    ids.push((await enter(db, id, { userId: null, email: `${name}@example.jp` })) ?? assert.fail());
+  const [called = "", rained = ""] = ids;
+  const byCustomer = { ...log("お客さんの連絡、キャンセル料 750円"), canceledBy: "customer" } as const;
+  const byFacility = { ...log("施設の都合、キャンセル料 750円 → 0円"), canceledBy: "staff" } as const;
+  assert.ok(await entries.cancel("t1", { ...entered(called), eventId: id }, 750, byCustomer, null, null));
+  assert.ok(await entries.cancel("t1", { ...entered(rained), eventId: id }, 0, byFacility, null, null));
+  const canceled = () => rows("eventEntry", "cancelFee", "canceledBy");
+  const before = [
+    [750, "customer"],
+    [0, "staff"],
+  ];
+  assert.deepEqual(canceled(), [...before, [null, null]]);
+  assert.deepEqual(
+    rows("auditLog", "action", "actorType", "detail").filter(([action]) => action === "entry.cancel"),
+    [byCustomer, byFacility].map(({ detail }) => ["entry.cancel", "staff", detail]),
+  );
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICE), true);
+  assert.deepEqual(canceled(), [...before, [0, "staff"]]);
+});
+
 test("受付番号がほかの申し込みと重なったら、作り直す", async (t) => {
   const db = await setUp();
   const bytes = [1, 1, 2].map((n) => new Uint8Array(8).fill(n));

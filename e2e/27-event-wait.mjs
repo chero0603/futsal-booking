@@ -192,7 +192,7 @@ await step("申し込みが取り消されて空くと、待っている全員�
   await staff.locator(`#e-${held}`).getByRole("link", { name: "取り消す" }).click();
   await heading(staff, "先に 来た人 様の申し込みを取り消す");
   const mark = log.length;
-  await press(staff, "取り消しを確定する");
+  await press(staff, "施設の都合で取り消す");
   await staff.waitForURL(`${LIST}/${PICKUP}?done=entry-canceled#e-${held}`);
   await opened(mark, [GUEST, MEMBER], 2);
 });

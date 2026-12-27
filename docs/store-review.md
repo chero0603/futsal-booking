@@ -68,7 +68,7 @@ npx wrangler secret put REVIEW_LOGIN_CODE
 
 ## 守り
 
-- 変えるのは、コードを作る所と送る所だけです（`src/infra/review-login.ts`）。回数の制限・期限・ハッシュでの保存と照合・Turnstile は、ほかのアドレスと同じです（`test/login.test.ts`「審査用のログイン: …」）。3 回間違えた後は、合っていても、違うコードと同じに見せます（同じテスト）。毎回同じコードなので、合ったと分かると、3 回を超えて試せるためです。
+- ログインで変えるのは、コードを作る所と送る所（`src/infra/review-login.ts` の `codeFor`。使うのは `src/infra/auth.ts`）、3 回間違えた後に合ったときの断り方、使ったことの記録（下）です。回数の制限・期限・ハッシュでの保存・Turnstile は、ほかのアドレスと同じです（`test/login.test.ts`「審査用のログイン: …」）。3 回間違えた後は、合っていても、違うコードと同じに見せます（`src/infra/db/codes.ts` の `refusal` と、`src/http/auth-response.ts` の `signInWithCode`。同じテスト）。毎回同じコードなので、合ったと分かると、3 回を超えて試せるためです。
 - 働くのは、会員のログインの種類のコード（ログイン・登録の確認・本人確認）だけです。スタッフとサービス管理者は別の認証なので届かず、メールアドレスの変更は別の種類なので働きません（`test/staff-screens.test.ts`・`test/admin-screens.test.ts`・`test/changes.test.ts`）。
 - 審査用のアドレスかどうかは、コードを確かめるまで分かりません。使う間は、どのアドレスでも、同じ欄と同じ文にし、コードを送る応答を 1.5 秒以上にそろえます（`src/http/send-code.ts`。同じテスト）。
 - アドレスとコードは秘密の値にだけ置き、画面の処理には渡しません。画面の処理が知るのは、使っているかどうか（`AppConfig` の `reviewLogin`）だけです。ログ・操作の記録と、応答のヘッダーには出しません（単体テストのすべての応答（`test/app.ts`）、`test/audit-login.test.ts`、e2e `09-leaks`）。画面に出るのは、本人が入れた値だけです。

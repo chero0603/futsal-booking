@@ -228,7 +228,7 @@ test("1 人の画面に、その人の予約が、新しい日から順に、状
     price: "18000",
     quoted: "18000",
   });
-  await press(tab, third, "規定どおりで取り消す");
+  await press(tab, third, "お客さんの連絡で、規定どおり取り消す");
   const id = String(rows(app, "customer", "id")[0]?.[0]);
   const bookings = async () => {
     const { text } = await tab.get(`${LIST}/${id}`);

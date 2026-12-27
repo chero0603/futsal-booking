@@ -723,7 +723,7 @@ test("中止したイベントは、台帳の、その日の表の下に、時�
   assert.deepEqual([calledOffOn(day), links(day)], [shown, [morning, night]]);
 
   // 取り消した予約のある日には、その下に並べる
-  await press(tab, await book(tab), "0円で取り消す");
+  await press(tab, await book(tab), "施設の都合で、0円で取り消す");
   const both = await schedule();
   assert.deepEqual([canceledOn(both)?.length, calledOffOn(both)], [1, shown]);
   assert.ok(both.indexOf("<h3>取り消した予約") < both.indexOf("<h3>中止したイベント"));

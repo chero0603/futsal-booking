@@ -105,7 +105,7 @@ roster.post(
   }),
 );
 
-/** 取り消す前に、キャンセル料を選ぶ。もう取り消したか、来なかった申し込みなら、名簿を見せる */
+/** 取り消す前に、取り消した側とキャンセル料を選ぶ。もう取り消したか、来なかった申し込みなら、名簿を見せる */
 function cancelPage(c: C, o: OpenedFacility, { event, entry }: { event: Event; entry: Entry }, error?: string) {
   if (!isActive(entry.status)) return c.redirect(rowLink(o, entry));
   const body = cancelEntryBody({
@@ -140,13 +140,13 @@ async function cancel(
   const chosen = chosenFee(entry, sent);
   if (!chosen) return cancelPage(c, o, { event, entry }, FEE_CHANGED);
 
-  const { fee, detail } = chosen;
+  const { fee, detail, canceledBy } = chosen;
   const what = { event: event.name, entered: `${event.name}（${countsText(event, o.facility.kinds, entry.counts)}）` };
   const place = { facility: o.tenant.name, phone: o.facility.phone, ...what };
   const mail = entry.email
     ? canceledMail(c.env.config, { ...place, to: entry.email }, entry, { fee, by: "facility" })
     : null;
-  const log = { actor: staffActor(c, o), detail };
+  const log = { actor: staffActor(c, o), detail, canceledBy };
   const opened = openedOf(c, o, event, new Date());
   const { entries } = c.var.store;
   if (await entries.cancel(o.tenant.id, entry, fee, log, mail, opened)) {
