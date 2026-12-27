@@ -18,7 +18,7 @@ import {
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Sign, signIcon } from "../../http/views/signs.ts";
-import { feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
+import { cautionBand, feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
 
 /** 名前と説明の長さの上限 */
 export const MAX_NAME = 30;
@@ -191,6 +191,7 @@ ${limitFields(v)}
 /** 1 件の申し込み。cancel は、取り消す画面（もう取り消せなければ null） */
 type Entry = Visits & {
   name: string;
+  caution: string;
   phone: string;
   people: string;
   price: string;
@@ -198,7 +199,7 @@ type Entry = Visits & {
   cancel: string | null;
 };
 const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="done"` : ""}>
-<div class="full"><strong id="n-${v.id}">${v.name}</strong></div>
+<div class="full"><strong id="n-${v.id}">${v.name}</strong>${cautionBand(v.caution)}</div>
 <span>${v.phone}</span>
 <span>${v.people}</span>
 <span class="price">${v.price}</span>

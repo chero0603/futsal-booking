@@ -349,6 +349,8 @@ test("お客さんを直すと、変えた所の名前と、メンバーの期�
     email: null,
     memberUntil: null,
     userId: null,
+    note: "",
+    caution: "",
     ownsEmail: false,
   });
   assert.deepEqual(audit(db).slice(1), [
@@ -358,6 +360,33 @@ test("お客さんを直すと、変えた所の名前と、メンバーの期�
     `s1 / customer.change_member / ${id} / 2027年3月31日 → 2028年3月31日`,
     `s1 / customer.change_member / ${id} / 2028年3月31日 → なし`,
   ]);
+});
+
+test("メモと注意を書くと、どちらを変えたかだけが、操作の記録に残る。見ていたものから変わった人・ほかの施設の人・退会した人には、何もしない", async () => {
+  const db = facilityDb();
+  const id = await added(db);
+  await added(db, { name: "佐藤 花子", email: "hanako@example.jp" });
+  const saved = () => db.rows("customer", "name", "note", "caution");
+  const empty = { id, note: "", caution: "" };
+  const both = { note: "角を好む\n靴は 27 cm", caution: "大声の苦情あり" };
+  assert.equal(await db.customers.changeNote("t2", empty, both, STAFF), false);
+  assert.equal(await db.customers.changeNote("t1", empty, both, STAFF), true);
+  assert.equal(await db.customers.changeNote("t1", empty, { ...both, note: "x" }, STAFF), false);
+  assert.equal(await db.customers.changeNote("t1", { ...both, id }, { ...both, caution: "" }, STAFF), true);
+  assert.equal(await db.customers.changeNote("t1", { ...both, id }, both, STAFF), false);
+  assert.deepEqual(saved(), [
+    [TARO.name, both.note, ""],
+    ["佐藤 花子", "", ""],
+  ]);
+  assert.deepEqual(audit(db).slice(-2), [
+    `s1 / customer.change / ${id} / メモ、注意`,
+    `s1 / customer.change / ${id} / 注意`,
+  ]);
+  // 退会した人の行には、書き戻さない
+  db.db.prepare(`UPDATE "customer" SET "name" = '', "note" = '' WHERE "id" = ?`).run(id);
+  assert.equal(await db.customers.changeNote("t1", empty, both, STAFF), false);
+  assert.deepEqual(saved()[0], ["", "", ""]);
+  assert.equal(audit(db).filter((row) => row.includes("customer.change")).length, 2 + 2);
 });
 
 test("見ている間に変わったお客さんと、ほかの人と同じアドレスへの変更と、ほかの施設からの変更は、何もしない", async () => {

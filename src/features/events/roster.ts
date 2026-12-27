@@ -39,6 +39,7 @@ const rosterOf = (o: OpenedFacility, event: Event, entries: Entry[], now: Date) 
     return {
       id: entry.id,
       name: customerText(entry.name),
+      caution: entry.caution,
       phone: entry.phone,
       people: countsText(event, o.facility.kinds, entry.counts),
       price: yen(entry.price),

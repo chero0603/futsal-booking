@@ -121,6 +121,7 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .error-summary ul{margin:0;padding-left:var(--s5)}
 .error-summary a{font-weight:700}
 .callout{margin:0 0 var(--s3);padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--round);background:var(--ground);font-size:var(--t2)}
+.caution{margin:var(--s2) 0;padding:var(--s2) var(--s3);border-left:var(--s2) solid var(--ink);background:var(--fill);font-weight:700}
 .whose{display:flex;align-items:center;gap:var(--s3);overflow-wrap:anywhere}
 .whose .icon{flex-shrink:0}
 .whose strong{font-size:var(--t3)}

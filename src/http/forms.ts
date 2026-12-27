@@ -50,23 +50,24 @@ const lineProblem = (label: string, max: number, v: string) =>
     : UNSAFE.test(v.replaceAll("\n", ""))
       ? `${label}に使えない文字が入っています。`
       : null;
-const limited = (label: string, max: number) =>
+/** kept は、確かめずに受け付ける文（直す前の文。後から長くなっていることがある欄で渡す） */
+const limited = (label: string, max: number, kept?: string) =>
   z.string().superRefine((v, ctx) => {
-    const message = lineProblem(label, max, v);
+    const message = v === kept ? null : lineProblem(label, max, v);
     if (message) ctx.addIssue({ code: "custom", message });
   });
 
 /** 1 行の文。省いてよい欄 */
-export const optionalLine = (label: string, max: number) =>
-  field.transform((v) => v.trim().replace(/\s+/g, " ")).pipe(limited(label, max));
+export const optionalLine = (label: string, max: number, kept?: string) =>
+  field.transform((v) => v.trim().replace(/\s+/g, " ")).pipe(limited(label, max, kept));
 
 /** 1 行の文。必ず入れる欄 */
 export const line = (label: string, max: number) =>
   optionalLine(label, max).pipe(z.string().min(1, `${label}を入力してください。`));
 
 /** 改行を含む文章。省いてよい欄 */
-export const paragraph = (label: string, max: number) =>
-  field.transform((v) => v.replace(/\r\n?/g, "\n").trim()).pipe(limited(label, max));
+export const paragraph = (label: string, max: number, kept?: string) =>
+  field.transform((v) => v.replace(/\r\n?/g, "\n").trim()).pipe(limited(label, max, kept));
 
 /** 整数。全角の数字も受け取る */
 export const integer = (label: string, min: number, max: number) =>

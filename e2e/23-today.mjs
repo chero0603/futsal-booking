@@ -223,6 +223,7 @@ await step(
     await phone.getByText("今月で期限が切れるメンバーは、1 人です。").waitFor();
     assert.equal(await phone.locator(".people li").count(), 1);
     await phone.getByRole("link", { name: "山田 太郎" }).click();
+    await phone.getByRole("link", { name: "連絡先とメンバーの期限を直す" }).click();
     await phone.fill("#memberUntil", addDays(today, 365));
     await press(phone, "保存する");
     await phone.getByText("保存しました。").waitFor();

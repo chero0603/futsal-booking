@@ -8,6 +8,8 @@ import {
   memberChange,
   memberLabel,
   memberText,
+  mergeNote,
+  noteChange,
   type PastTeam,
   searchKeys,
 } from "../src/domain/customer.ts";
@@ -60,6 +62,58 @@ test("メンバーの期限を変えた記録には、前と後の期限を書�
   assert.equal(memberChange("2027-03-31", null), "2027年3月31日 → なし");
   assert.equal(memberChange("2027-03-31", "2027-03-31"), "");
   assert.equal(memberChange(null, null), "");
+});
+
+test("メモと注意を変えた記録には、どちらを変えたかだけを書く", () => {
+  const before = { note: "5 番コートを好む", caution: "" };
+  const change = (over: Partial<typeof before>) => noteChange(before, { ...before, ...over });
+  assert.equal(change({}), "");
+  assert.equal(change({ note: "" }), "メモ");
+  assert.equal(change({ caution: "大声の苦情あり" }), "注意");
+  assert.equal(change({ note: "x", caution: "大声の苦情あり" }), "メモ、注意");
+});
+
+test("メモと注意を 2 人が直したとき、自分が直していない欄は、いまの内容のままにする。同じ欄を別の文に直していれば、その欄を知らせる", () => {
+  // 見ていた文・送った文・いまの文と、保存する文、ぶつかったか
+  const cases = [
+    ["前", "前", "前", "前", false],
+    ["前", "自分", "前", "自分", false],
+    ["前", "", "前", "", false],
+    ["前", "前", "相手", "相手", false],
+    ["前", "前", "", "", false],
+    ["前", "同じ", "同じ", "同じ", false],
+    ["前", "自分", "相手", "自分", true],
+    ["前", "自分", "", "自分", true],
+    ["前", "", "相手", "", true],
+    // 見ていた文が届かなければ、いまの文と違えば、ぶつかったものとする
+    [undefined, "同じ", "同じ", "同じ", false],
+    [undefined, "自分", "相手", "自分", true],
+    [undefined, "", "相手", "", true],
+  ] as const;
+  const still = { note: "そのまま", caution: "そのまま" };
+  for (const field of ["note", "caution"] as const)
+    for (const [seen, sent, now, note, isClash] of cases) {
+      const merged = mergeNote({ ...still, [field]: seen }, { ...still, [field]: sent }, { ...still, [field]: now });
+      const why = `${field}: ${[seen, sent, now].join("・")}`;
+      assert.deepEqual(merged, { merged: { ...still, [field]: note }, clashes: isClash ? [field] : [] }, why);
+    }
+  // 1 欄ごとに決める。片方がぶつかっても、もう片方は、直したほうの文にする
+  assert.deepEqual(
+    mergeNote({ note: "前", caution: "前" }, { note: "前", caution: "自分" }, { note: "相手", caution: "前" }),
+    { merged: { note: "相手", caution: "自分" }, clashes: [] },
+  );
+  assert.deepEqual(
+    mergeNote({ note: "前", caution: "前" }, { note: "自分", caution: "前" }, { note: "相手", caution: "相手" }),
+    { merged: { note: "自分", caution: "相手" }, clashes: ["note"] },
+  );
+  assert.deepEqual(
+    mergeNote(
+      { note: undefined, caution: undefined },
+      { note: "自分", caution: "自分" },
+      { note: "相手", caution: "相手" },
+    ).clashes,
+    ["note", "caution"],
+  );
 });
 
 test("名前とチーム名は、空白と、全角と半角・大文字と小文字だけが違えば、同じとする", () => {
