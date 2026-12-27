@@ -68,7 +68,7 @@ const TEMPLATE = html`<p>名簿がまだ無ければ、<a href="/assets/customer
 const pasteForm = (v: Filled & Links) => html`
 ${errorSummary(v.errors)}
 ${progress(v)}
-<form method="post" action="${v.action}" class="stack" autocomplete="off" data-max="${v.max}" data-import>
+<form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
 ${areaField({
   ...valueOf(v, "text"),
   label: `${v.words.table}を貼り付ける`,

@@ -449,14 +449,15 @@ test("1 回に取り込めるのは、予約も休業も 50 件まで。多い�
   for (const [path, list] of Object.entries(lists)) {
     const start = await tab.get(path);
     assert.match(main(start.text), /一度に 50 件まで取り込めます。/);
-    // スクリプトも、この件数ずつ送る
-    assert.match(start.text, /<form [^>]*data-max="50" data-import>/);
     const res = await sender(path)(tab, start, "columns", { text: list(51) });
     const error = { text: "一度に取り込めるのは、50 件までです。分けて、貼り付けてください。" };
     assert.deepEqual([res.status, screen(res).errors], [400, error]);
     assert.equal(sentOf(res.text)["text"], list(51).replaceAll("\n", "\r\n"));
     const confirm = await confirmed(tab, path, list(50));
     assert.equal(sums(confirm.text)["fresh"], 50);
+    // スクリプトも、この件数ずつ送る
+    for (const page of [await pasted(tab, path, list(1)), await named(tab, path, list(1)), confirm])
+      assert.match(page.text, /<form [^>]*data-max="50" data-import>/);
     // 画面を書き換えて、51 行を送っても、入らない
     const own = sentOf(confirm.text);
     const [one = ""] = (own["rows"] ?? "").split("\r\n");
@@ -674,12 +675,32 @@ test("分けて送った前の分の行とも比べる。前の分がもう入�
   assert.deepEqual(screen(await tab.post(BOOKINGS, { ...next, seen })).errors, error);
   // 画面を書き換えて、形の違うものを送ったとき
   const [from, to] = ["2027-01-05", "2027-01-06"].map(Date.parse);
-  const broken = `x\t${from}\n9\tx\ty\tA\n9\t${from}\t${to}\tZ`;
+  const broken = `x\t${from}\n9\tx\ty\tA\n9\t${from}\t${to}\tZ\n9\t${from}\t${"9".repeat(20)}\tA`;
   assert.deepEqual(screen(await tab.post(BOOKINGS, { ...next, seen: broken })).errors, {});
   const done = await sendBookings(tab, first, "run", AGREED);
   assert.equal(/data-known value="([^"]*)"/.exec(done.text)?.[1], "");
   const earlier = runOf(done.text).slice(RUNS.length).replace(/\?.*/, "");
   assert.deepEqual(screen(await tab.post(BOOKINGS, { ...next, earlier })).errors, error);
+});
+
+test("分けて送った前の分に、つなげて貸すコートや、すべてのコートがあれば、使う面のどれとも重なる", async (t) => {
+  const { tab } = await manager(t);
+  /** first の行を送った後に、next の行（502 行目）を送ったときの、始まりの誤り */
+  const after = async (path: string, table: (...courts: string[]) => string, [first, next]: [string, string]) => {
+    const { text: _, ...columns } = sentOf((await named(tab, path, table(first, next))).text);
+    const seen = unescape(/data-seen value="([^"]*)"/.exec((await confirmed(tab, path, table(first))).text)?.[1] ?? "");
+    const page = await tab.post(path, { ...columns, text: table(next), first: "502", seen, do: "check" });
+    return screen(page).errors["502-start"];
+  };
+  const booked = (...courts: string[]) => tableOf(...courts.map((court) => ({ court })));
+  const closed = (...courts: string[]) => CLOSED + courts.map((court) => `2027/1/7\t\t\t${court}\t`).join("\n");
+  const twin = (one: string) => `と、時間が重なっています。同じ${one}なら、このままでかまいません。`;
+  for (const other of ["Aコート", "Bコート"]) {
+    const booking = `502 行目：表の 2 行目（A＋B 19:00〜21:00）${twin("予約")}`;
+    assert.equal(await after(BOOKINGS, booked, ["A＋B", other]), booking, other);
+    const closure = `502 行目：表の 2 行目（すべてのコート 0:00〜24:00）${twin("休業")}`;
+    assert.equal(await after(CLOSURES, closed, ["すべてのコート", other]), closure, other);
+  }
 });
 
 test("もう終わった行は、直す欄を出さず、数と一覧だけを出す。使っている最中の予約は入る", async (t) => {
