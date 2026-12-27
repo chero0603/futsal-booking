@@ -78,5 +78,21 @@
     "at": 33,
     "change": "normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toLowerCase() → normalizeKana(text).replaceAll(\" \", \"\").replaceAll(\"ヶ\", \"ケ\").toUpperCase()",
     "reason": "比べる両方に同じ変換をかけるので、大文字にそろえても結果は同じ"
+  },
+  {
+    "file": "src/domain/import.ts",
+    "code": "name",
+    "nth": "1/1",
+    "at": 1,
+    "change": "name .normalize(\"NFKC\") .toLowerCase() → name.normalize(\"NFKC\").toUpperCase()",
+    "reason": "表の名前と施設の名前の、比べる両方に同じ変換をかけるので、大文字にそろえても結果は同じ"
+  },
+  {
+    "file": "src/domain/import.ts",
+    "code": "lent.set(key, hours);",
+    "nth": "1/1",
+    "at": 1,
+    "change": "lent.set(key, hours); → ;",
+    "reason": "1 回に送った行を確かめる間、同じコートと日の区分の時間を数え直さないための覚え書き。覚えなくても、毎回数え直すだけで、答えは同じ"
   }
 ]

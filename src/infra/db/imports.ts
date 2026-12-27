@@ -1,11 +1,34 @@
-// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」）。何人でも 1 つの文で行い、行を Worker に読み込まない
-// （無料プランの CPU に収めるため）。どの文も tenantId で絞り、ほかの施設の行には触れない
+// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts）。何人でも 1 つの文で行い、
+// 行を Worker に読み込まない（無料プランの CPU に収めるため）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import type { Imported } from "../../domain/import.ts";
+import { IMPORT_KINDS, type Imported, type ImportKind } from "../../domain/import.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { registeredRow } from "./customers.ts";
 import { all, date, flag, one } from "./rows.ts";
+
+/** 回を作る文。もうあれば、何もしない */
+export const startRun = (db: D1Database, kind: ImportKind, tenantId: string, id: string, now: Date) =>
+  db
+    .prepare(
+      'INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+    )
+    .bind(id, tenantId, now.toISOString(), kind);
+/** 回（run で引く）に入れられるかの条件。施設（?1）の、同じ種類の、取り消していない回 */
+export const isOpen = (kind: ImportKind, run: string) =>
+  `EXISTS (SELECT 1 FROM "importRun" WHERE "id" = ${run} AND "tenantId" = ?1 AND "kind" = '${kind}' AND "canceledAt" IS NULL)`;
+/**
+ * 回を取り消す文。まだ 1 つも届いていない回も、後から届いた分が入らないように、取り消しておく。もう取り消してある回・ほかの施設の回・違う
+ * 種類の回では、何もしない
+ */
+export const closeRun = (db: D1Database, kind: ImportKind, tenantId: string, id: string, now: Date) =>
+  db
+    .prepare(
+      `INSERT INTO "importRun" ("id", "tenantId", "createdAt", "canceledAt", "kind") VALUES (?1, ?2, ?3, ?3, ?4)
+       ON CONFLICT ("id") DO UPDATE SET "canceledAt" = excluded."canceledAt"
+       WHERE "tenantId" = excluded."tenantId" AND "kind" = excluded."kind" AND "canceledAt" IS NULL`,
+    )
+    .bind(id, tenantId, now.toISOString(), kind);
 
 /** 送られた人（json_each の r）の値を引く式 */
 const of = (name: keyof Imported) => `(r."value" ->> '${name}')`;
@@ -21,7 +44,7 @@ const REGISTERED = `coalesce(
 const ADD = `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "memberUntil", "createdAt", "importId", "asImported")
   SELECT ?4 || '-' || ${of("n")}, ?1, ${of("email")}, ${of("phone")}, ${of("name")}, 1, ${of("memberUntil")}, ?5, ?4, 1
   FROM json_each(?2) r
-  WHERE EXISTS (SELECT 1 FROM "importRun" WHERE "id" = ?4 AND "tenantId" = ?1 AND "canceledAt" IS NULL)
+  WHERE ${isOpen("customers", "?4")}
     AND ${REGISTERED} IS NULL
   ON CONFLICT DO NOTHING`;
 
@@ -37,9 +60,32 @@ const KEPT = `((p."name" <> '' AND (p."asImported" = 0 OR p."emailUsed" = 1)) OR
   .map((table) => `EXISTS (SELECT 1 FROM "${table}" v WHERE v."customerId" = p."id" AND v."tenantId" = p."tenantId")`)
   .join(" OR ")})`;
 
-const RUN = `i."id", i."createdAt", i."canceledAt" IS NOT NULL AS "canceled"`;
-/** count は、その回で入った、いまもいる人数 */
-const runRow = z.object({ id: z.string(), createdAt: date, canceled: flag, count: z.number() });
+/**
+ * 取り込んだときのままの予約か。回を取り消すと、取り消すもの。直す・受付・来なかった・取り消しのどれでも、版が進む。チーム名を出すか
+ * 出さないかを変えたときは、版は進まず、asImported が 0 になる（bookings.ts の showName）
+ */
+export const AS_BOOKED = '("version" = 1 AND "asImported")';
+/** 回 run で入れた休業の行（ID が「回-行目-面」のもの）か。直した休業も、同じ ID で残る（court-uses.ts の move） */
+export const closuresOf = (run: string, id = '"id"') => `${id} > ${run} || '-' AND ${id} < ${run} || '.'`;
+/** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか。取り消した予約は、どちらにも数えない */
+const countOf = (isKept: boolean) => `CASE i."kind"
+  WHEN 'bookings' THEN (SELECT count(*) FROM "booking"
+    WHERE "importId" = i."id" AND "status" <> 'canceled'${isKept ? ` AND NOT ${AS_BOOKED}` : ""})
+  WHEN 'closures' THEN (SELECT count(*) FROM "courtUse"
+    WHERE ${closuresOf('i."id"')}${isKept ? ' AND "importId" IS NULL' : ""})
+  ELSE (SELECT count(*) FROM "customer" p WHERE p."importId" = i."id"${isKept ? ` AND ${KEPT}` : ""}) END`;
+const RUN = `i."id", i."kind", i."createdAt", i."canceledAt" IS NOT NULL AS "canceled", ${countOf(false)} AS "count"`;
+/** 回の行の数。休業は、面の数でなく、表の行（ID の行目）の数。途中で止まった画面が、ここまでに入った数を出すのに使う */
+const LINES = `iif(i."kind" = 'closures', (SELECT count(DISTINCT CAST(substr("id", length(i."id") + 2) AS INTEGER))
+  FROM "courtUse" WHERE ${closuresOf('i."id"')}), ${countOf(false)})`;
+/** count は、その回で入って、いまもある、お客さんの人数か、予約の件数か、休業の面の数 */
+const runRow = z.object({
+  id: z.string(),
+  kind: z.enum(IMPORT_KINDS),
+  createdAt: date,
+  canceled: flag,
+  count: z.number(),
+});
 
 /**
  * 送られた人（n 行目）が、もう登録されていれば、その行。importId は、その人が入った回（取り込んだ人でなければ null）、isSame は、中身が、
@@ -76,9 +122,7 @@ export const importStore = (db: D1Database) => ({
   add: async (tenantId: string, runs: string[], people: Imported[], actor: Actor, now = new Date()) => {
     const [id = ""] = runs;
     await db.batch([
-      db
-        .prepare('INSERT INTO "importRun" ("id", "tenantId", "createdAt") VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
-        .bind(id, tenantId, now.toISOString()),
+      startRun(db, "customers", tenantId, id, now),
       db.prepare(ADD).bind(tenantId, JSON.stringify(people), JSON.stringify(runs), id, now.toISOString()),
       recordIfChanged(db, "customer.import", actor, id, now, { detail: " 人", detailSql: "changes() || ?" }),
     ]);
@@ -95,44 +139,30 @@ export const importStore = (db: D1Database) => ({
     return row?.canceled ?? false;
   },
 
-  /** 回 id と、そのうち、取り消しても残す人数（kept）。まだ 1 人も届いていないか、ほかの施設の回なら null */
+  /** 回 id と、そのうち、取り消しても残す数（kept）、入った行の数（lines）。まだ 1 つも届いていないか、ほかの施設の回なら null */
   find: (tenantId: string, id: string) =>
     one(
       db
         .prepare(
-          `SELECT ${RUN}, count(p."id") AS "count", count(iif(${KEPT}, 1, NULL)) AS "kept"
-           FROM "importRun" i LEFT JOIN "customer" p ON p."importId" = i."id"
-           WHERE i."tenantId" = ? AND i."id" = ? GROUP BY i."id"`,
+          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ? AND i."id" = ?`,
         )
         .bind(tenantId, id),
-      runRow.extend({ kept: z.number() }),
+      runRow.extend({ kept: z.number(), lines: z.number() }),
     ),
 
   /** 新しい回から 20 回分 */
   list: (tenantId: string) =>
     all(
       db
-        .prepare(
-          `SELECT ${RUN}, (SELECT count(*) FROM "customer" WHERE "importId" = i."id") AS "count"
-           FROM "importRun" i WHERE i."tenantId" = ? ORDER BY i."createdAt" DESC, i."id" LIMIT 20`,
-        )
+        .prepare(`SELECT ${RUN} FROM "importRun" i WHERE i."tenantId" = ? ORDER BY i."createdAt" DESC, i."id" LIMIT 20`)
         .bind(tenantId),
       runRow,
     ),
 
-  /**
-   * 回 id を取り消し、残す人（KEPT）のほかを消す。まだ 1 人も届いていない回も、後から届いた分が入らないように、取り消しておく。もう
-   * 取り消してある回と、ほかの施設の回では、何もしない
-   */
+  /** お客さんの回 id を取り消し（closeRun）、残す人（KEPT）のほかを消す */
   cancel: async (tenantId: string, id: string, actor: Actor, now = new Date()) => {
     await db.batch([
-      db
-        .prepare(
-          `INSERT INTO "importRun" ("id", "tenantId", "createdAt", "canceledAt") VALUES (?1, ?2, ?3, ?3)
-           ON CONFLICT ("id") DO UPDATE SET "canceledAt" = excluded."canceledAt"
-           WHERE "tenantId" = excluded."tenantId" AND "canceledAt" IS NULL`,
-        )
-        .bind(id, tenantId, now.toISOString()),
+      closeRun(db, "customers", tenantId, id, now),
       // 消す前に、人数を残す
       recordIfChanged(db, "customer.cancel_import", actor, id, now, {
         detail: id,

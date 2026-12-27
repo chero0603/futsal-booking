@@ -7,11 +7,13 @@ import {
   type CustomerNote,
   type ExpiringDays,
   hidesTeam,
-  MAX_LISTED,
   memberChange,
+  type Narrowed,
   noteChange,
+  type searchKeys,
 } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
+import { exported, type FileRange, fileStarts, search, type Wanted } from "./customer-list.ts";
 import { bookableBy, reviewOf } from "./reviewers.ts";
 import { all, changes, count, flag, one } from "./rows.ts";
 
@@ -40,19 +42,31 @@ export const emailOf = (userId: string, email: string) =>
 const EMAIL = emailOf("?5", "?2");
 
 /**
- * 同じお客さんの行の ID を引く式。値は customerKey の順に渡す。同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、
- * 電話番号と名前が同じ、アドレスを聞いていない行か、メンバーの行（いまアドレスを聞いていないときだけ）を使う。会員が自分で
- * 予約したときは、会員の行か、だれとも結んでいない同じアドレスの行だけを使う。ネットで名乗った電話番号と名前は、本人のものか
- * 確かめていないので、それだけを手がかりに、本人の予約にも、ほかの人の予約にもしない（予約が、別の人から見えてしまうため）。
+ * 同じお客さんの行の ID を引く式。施設は ?1 に、ほかは、それを引く式で渡す（無い値は null）。byStaff は、スタッフが入れるか。
+ * 同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、電話番号と名前が同じ、アドレスを聞いていない行か、メンバーの行
+ * （いまアドレスを聞いていないときだけ）を使う。会員が自分で予約したときは、会員の行か、だれとも結んでいない同じアドレスの行だけを
+ * 使う。ネットで名乗った電話番号と名前は、本人のものか確かめていないので、それだけを手がかりに、本人の予約にも、ほかの人の予約にも
+ * しない（予約が、別の人から見えてしまうため）。
  * メンバーの電話番号と名前は、施設が確かめて登録したもので、ネットでは変えられない（saveCustomer）ので、手がかりにする。番号の無い人だけは
  * 本人がネットで番号を入れられる（first-phones.ts）が、名前は変えられないので、名前の違う人の予約は、本人のものにならない。
  * "tenantId" の + は、会員・アドレス・電話番号の索引で引かせるため（無いと、施設のお客さんを全員読む）
  */
-export const SAME_CUSTOMER = `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
-  AND ("userId" = ?5 OR ("email" = ${EMAIL} AND (?5 IS NULL OR "userId" IS NULL))
-    OR (?6 AND ${sameContact("?3", "?4")}
-      AND (("userId" IS NULL AND "email" IS NULL) OR (?2 IS NULL AND "memberUntil" IS NOT NULL))))
-  ORDER BY "userId" = ?5 DESC, "email" = ${EMAIL} DESC, "memberUntil" DESC, "createdAt", "id" LIMIT 1)`;
+export function sameCustomer({
+  email,
+  phone,
+  name,
+  userId,
+  byStaff,
+}: Record<"email" | "phone" | "name" | "userId" | "byStaff", string>) {
+  const own = emailOf(userId, email);
+  return `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
+  AND ("userId" = ${userId} OR ("email" = ${own} AND (${userId} IS NULL OR "userId" IS NULL))
+    OR (${byStaff} AND ${sameContact(phone, name)}
+      AND (("userId" IS NULL AND "email" IS NULL) OR (${email} IS NULL AND "memberUntil" IS NOT NULL))))
+  ORDER BY "userId" = ${userId} DESC, "email" = ${own} DESC, "memberUntil" DESC, "createdAt", "id" LIMIT 1)`;
+}
+/** 予約する人と同じお客さんの行の ID を引く式。値は customerKey の順に渡す */
+export const SAME_CUSTOMER = sameCustomer({ email: "?2", phone: "?3", name: "?4", userId: "?5", byStaff: "?6" });
 /** SAME_CUSTOMER を使う文の、?1〜?6 の値（施設・アドレス・電話番号・名前・会員・スタッフが入れるか） */
 export const customerKey = (tenantId: string, { email, phone, name, userId }: Customer) => [
   tenantId,
@@ -107,10 +121,6 @@ const customerRow = z.object({
   userId: z.string().nullable(),
 });
 type CustomerRow = z.infer<typeof customerRow>;
-const listRow = customerRow
-  .pick({ id: true, name: true, phone: true, memberUntil: true })
-  /** 取り消したものを除いた予約とイベントの申し込みの数と、いちばん新しい予約のチーム名とメモ（予約が無ければ null） */
-  .extend({ count: z.number(), teamName: z.string().nullable(), memo: z.string().nullable() });
 
 /**
  * スタッフが足そうとしているお客さんと、同じ人の行の ID を引く式。施設は ?1 に、アドレス・電話番号・名前は、それを引く式で渡す（無い
@@ -212,44 +222,7 @@ const pastTeams = (db: D1Database, tenantId: string, { phone, email }: Customer)
     z.object({ customerId: z.string(), name: z.string(), teamName: z.string(), showName: flag }),
   );
 
-/**
- * 名前（空白を除く）・電話番号・メールアドレスのどれかに、さがす文字が入っているお客さん。空なら全員。phone は、電話番号の形で
- * なければ null。days を渡すと、メンバーの期限がその間の人だけにする。新しく予約したか、イベントに申し込んだか、登録された順に、
- * MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
- */
-const search = (
-  db: D1Database,
-  tenantId: string,
-  v: { name: string; phone: string | null; email: string },
-  days: ExpiringDays | null = null,
-) =>
-  all(
-    db
-      .prepare(
-        `SELECT r."id", r."name", r."phone", r."memberUntil", r."teamName", r."memo", (
-           SELECT count(*) FROM "booking"
-           WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
-         ) + (
-           SELECT count(*) FROM "eventEntry"
-           WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
-         ) AS "count"
-         FROM (
-           SELECT p.*, b."teamName", b."memo", max(p."createdAt", coalesce(b."createdAt", ''), coalesce((
-             SELECT max("createdAt") FROM "eventEntry" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
-           ), '')) AS "latest"
-           FROM "customer" p LEFT JOIN "booking" b ON b."id" = (
-             SELECT "id" FROM "booking" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
-             ORDER BY "createdAt" DESC, "id" LIMIT 1
-           )
-           WHERE p."tenantId" = ?1 AND p."name" <> ''
-             AND (instr(replace(lower(p."name"), ' ', ''), lower(?2)) OR instr(p."phone", ?3) OR instr(p."email", ?4))
-             AND (?5 IS NULL OR p."memberUntil" BETWEEN ?5 AND ?6)
-           ORDER BY "latest" DESC, p."id" LIMIT ${MAX_LISTED + 1}
-         ) r ORDER BY r."latest" DESC, r."id"`,
-      )
-      .bind(tenantId, v.name, v.phone, v.email, days?.from ?? null, days?.to ?? null),
-    listRow,
-  );
+type Keys = ReturnType<typeof searchKeys>;
 
 export const customerStore = (db: D1Database) => ({
   /**
@@ -299,8 +272,16 @@ export const customerStore = (db: D1Database) => ({
       customerRow.extend({ note: z.string(), caution: z.string(), ownsEmail: flag }),
     ),
 
-  search: (tenantId: string, keys: Parameters<typeof search>[2], days?: ExpiringDays | null) =>
-    search(db, tenantId, keys, days),
+  /** さがす文字と、絞り込みに当てはまる人の数と、その 1 ページ分 */
+  search: (tenantId: string, keys: Keys, narrow: Narrowed | null = null, page = 1) =>
+    search(db, tenantId, { keys, narrow }, page),
+
+  /** 同じ人を、いくつかのファイルに分けて書き出すときの、2 つめからのはじめの位置 */
+  fileStarts: (tenantId: string, wanted: Wanted) => fileStarts(db, tenantId, wanted),
+
+  /** 同じ人のうち、1 つのファイルの分を書き出す。だれが、何人を書き出したかを記録してから返す。1 つに入らない人数なら null */
+  exported: (tenantId: string, wanted: Wanted, range: FileRange, actor: Actor, now = new Date()) =>
+    exported(db, tenantId, wanted, range, actor, now),
 
   /** メンバーの期限が、days の間の人の数 */
   expiring: (tenantId: string, { from, to }: ExpiringDays) =>

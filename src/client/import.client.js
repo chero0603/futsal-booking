@@ -1,13 +1,13 @@
-// 名簿の取り込みの画面の動き（/assets/import.js。先に読み込む /assets/import-rules.js を使う）。
+// 表を取り込む画面の動き（/assets/import.js。先に読み込む /assets/import-rules.js を使う）。
 // - CSV のファイルを読んで、貼り付けの欄に入れる
-// - 表を 500 行ずつ、裏では 100 行ずつ送り、返った画面を 1 つに並べて出す（data-part を並べ、data-sum を足す）。途中で止まったら、続きから送る
+// - 表を 500 行ずつ、裏では決まった行数ずつ送り、返った画面を 1 つに並べて出す（data-part を並べ、data-sum を足す）。途中で止まったら、続きから送る
+// - コートなどの名前を合わせる画面だけは、表の最後の行までを先に送り、出てくる名前を集める（data-names）
 // 画面の中身は、どれもサーバーが作る（src/features/import/views.ts）。表は、この画面の中にだけ持つ。スクリプトが動かなければ、同じ画面を
 // フォームで送り合う
 {
   const { decode, records } = globalThis.importRules;
   const main = document.querySelector("main");
-  /** 1 回に送る行（サーバーの上限は src/domain/import.ts の MAX_PART）と、1 回に取り込む行 */
-  const PART = 100;
+  /** 1 回に取り込む行。裏で 1 回に送る行は、表の種類で違うので、画面から読む（data-max。src/domain/import.ts の MAX_PARTS） */
   const RUN = 500;
   /** 列を合わせるために送る、見出しの後の行 */
   const SAMPLES = 5;
@@ -23,7 +23,7 @@
    * 開いた画面と、そこまでに送ったもの。「戻る」で出し直せるように、欄に入れたものごと持つ。
    * - table: 貼り付けた表の行（rows）・合わせた列（columns）・取り込んだ回の番号（runs）
    * - at: この画面で扱っている 500 行が、表の何行目からか（見出しを除いて 0 から）
-   * - known: それより前の行のうち、取り込む前から登録されていた人（同じ人が、また出たら分かるように。取り込んだ人は、サーバーが見分ける）
+   * - known: それより前の行のうち、後の行と比べるもの（取り込む前から登録されていた人など。取り込んだものは、サーバーが見分ける）
    * - work: ここから送っているか、途中で止まったもの（bodies）と、返った画面（pages）、次の画面に渡すもの（next）
    */
   const screens = [{ table: null, at: 0, known: [] }];
@@ -32,24 +32,24 @@
 
   // ---------- 送るもの ----------
 
-  /** 次に確かめる 500 行。表の at 行目から先の、はじめに人のいる行から（人がいなければ、at 行目から） */
+  /** 次に確かめる 500 行。表の at 行目から先の、はじめに中身のある行から（無ければ、at 行目から） */
   function startAt(table, at, known) {
     const blanks = table.rows.slice(Number(table.columns.get("skip")) + at).findIndex(isFilled);
     return { table, at: at + Math.max(blanks, 0), known };
   }
 
   /**
-   * 表の at 行目からの 500 行を、100 行ずつに分けたもの。空の行だけの 100 行は除く。はじめの 1 つは、人がいなくても残す（サーバーが、
-   * 貼り付け直す画面を返す）
+   * 表の at 行目からの count 行を、size 行ずつに分けたもの。空の行だけの分は除く。はじめの 1 つは、空でも残す（サーバーが、貼り付け直す
+   * 画面を返す）
    */
-  function partsFrom({ table: { rows, columns }, at }) {
+  function partsFrom({ table: { rows, columns }, at }, count, size) {
     const skip = Number(columns.get("skip"));
-    const people = rows.slice(skip + at, skip + at + RUN);
-    const starts = Array.from({ length: RUN / PART }, (_, i) => i * PART);
-    const isSent = (from) => from === 0 || people.slice(from, from + PART).some(isFilled);
+    const lines = rows.slice(skip + at, skip + at + count);
+    const starts = Array.from({ length: Math.ceil(lines.length / size) || 1 }, (_, i) => i * size);
+    const isSent = (from) => from === 0 || lines.slice(from, from + size).some(isFilled);
     return starts.filter(isSent).map((from) => {
       const body = new URLSearchParams(columns);
-      body.set("text", [...rows.slice(0, skip), ...people.slice(from, from + PART)].join(""));
+      body.set("text", [...rows.slice(0, skip), ...lines.slice(from, from + size)].join(""));
       body.set("first", skip + at + from + 1);
       return body;
     });
@@ -59,7 +59,7 @@
   const partsIn = (form) =>
     findAll("[data-part]", form).map((part) => {
       const isSent = (el) =>
-        el.matches("[name]:enabled:is([type=hidden], [type=text], :checked)") &&
+        el.matches("[name]:enabled:is([type=hidden], [type=text], :checked, select, textarea)") &&
         (part.contains(el) || !el.closest("[data-part]"));
       return new URLSearchParams([...form.elements].filter(isSent).map(({ name, value }) => [name, value]));
     });
@@ -67,6 +67,7 @@
   /** 押したボタン（action）で、送るものと、次の画面に渡すもの */
   function workOf(form, action) {
     const { table, at, known } = screens[step];
+    const size = Number(form.dataset.max);
     if (action === "columns") {
       const all = records(form.elements.text.value);
       const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
@@ -76,12 +77,14 @@
     }
     if (action === "next") {
       const more = findAll("[data-known]", form).map(({ value }) => value);
-      const next = startAt(table, at + RUN, [...known, ...more].filter(Boolean));
-      return { bodies: partsFrom(next), next };
+      const columns = new URLSearchParams(table.columns);
+      for (const { name, value } of findAll("[data-keep]", form)) columns.set(name, value);
+      const next = startAt({ ...table, columns }, at + RUN, [...known, ...more].filter(Boolean));
+      return { bodies: partsFrom(next, RUN, size), next };
     }
     if (find("[data-part]", form)) return { bodies: partsIn(form), next: { table, at, known } };
     const next = startAt({ ...table, columns: new URLSearchParams(new FormData(form)) }, 0, []);
-    return { bodies: partsFrom(next), next };
+    return { bodies: partsFrom(next, action === "names" ? Infinity : RUN, size), next };
   }
 
   // ---------- 出す ----------
@@ -112,7 +115,38 @@
     scrollTo(0, 0);
   }
 
-  /** 返った画面の、分ごとの一覧・人数・誤りを、はじめの画面に集める */
+  /** 返った画面にある、表の名前の欄（data-name）を、はじめの画面のまとまりに集める。同じ名前は 1 つにして、行の数を足す */
+  function gatherNames(page, others) {
+    for (const group of findAll("[data-names]", page)) {
+      const fields = new Map(findAll("[data-name]", group).map((el) => [el.dataset.name, el]));
+      for (const el of others.flatMap((on) => findAll(`[data-names=${group.dataset.names}] [data-name]`, on))) {
+        const same = fields.get(el.dataset.name);
+        if (same) same.dataset.rows = Number(same.dataset.rows) + Number(el.dataset.rows);
+        else fields.set(el.dataset.name, el);
+      }
+      group.replaceChildren(...fields.values());
+      for (const el of fields.values()) {
+        const hint = find(".hint", el);
+        if (hint) hint.textContent = `${el.dataset.rows} 行`;
+      }
+    }
+    const many = find("[data-many]", page);
+    if (many) many.hidden = findAll("[data-name]", page).length <= Number(many.dataset.many);
+  }
+
+  /** 開いて見る一覧（data-people）を、同じ種類どうしで 1 つにまとめ、数を出し直す */
+  function gatherLists(page) {
+    for (const list of findAll("[data-people]", page)) {
+      const first = find(`[data-people="${list.dataset.people}"]`, page);
+      if (first !== list) {
+        find("ul", first).append(...findAll("li", list));
+        list.remove();
+      }
+      find("summary b", first).textContent = findAll("li", first).length;
+    }
+  }
+
+  /** 返った画面の、分ごとの一覧・数・誤りを、はじめの画面に集める */
   function gather([page, ...others]) {
     const parts = (on) => findAll("[data-part]", on);
     parts(page)[0]?.after(...others.flatMap(parts));
@@ -121,12 +155,8 @@
         sum.textContent = Number(sum.textContent) + Number(find(`[data-sum=${sum.dataset.sum}]`, other).textContent);
     for (const el of findAll("[data-when]", page))
       el.hidden = find(`[data-sum=${el.dataset.when}]`, page).textContent === "0";
-    const [people, ...more] = findAll("[data-people]", page);
-    for (const list of more) {
-      find("ul", people).append(...findAll("li", list));
-      list.remove();
-    }
-    if (people) find("summary b", people).textContent = findAll("li", people).length;
+    gatherLists(page);
+    gatherNames(page, others);
     // どの分にも出る誤りは、1 回だけ出す
     const [summary, ...rest] = [page, ...others].flatMap((on) => findAll("[data-error-summary]", on));
     for (const link of rest.flatMap((list) => findAll("a", list)))
@@ -172,12 +202,12 @@
     box.scrollIntoView({ block: "center" });
   }
 
-  /** ここまでに入った人数を出す。返事が届かずに入った人もいるので、回の画面に聞く。聞けなければ、返事（pages）で分かった人数を出す */
+  /** ここまでに入った数を出す。返事が届かずに入ったものもあるので、回の画面に聞く。聞けなければ、返事（pages）で分かった数を出す */
   async function showEntered(pages) {
     const entered = find("[data-entered]");
     const [count, least] = [find("b", entered), find("[data-least]", entered)];
     const counts = pages.map((page) => Number(find("[data-sum=added]", page)?.textContent ?? 0));
-    // 結果の画面から送り直しているときは、もう入っている人数を下回らない
+    // 結果の画面から送り直しているときは、もう入っている数を下回らない
     const already = Number(find("[data-sum=added]")?.textContent ?? 0);
     count.textContent = Math.max(
       already,
@@ -220,7 +250,7 @@
       status.textContent = `${Math.round((pages.length / bodies.length) * 100)}% まで終わりました。この画面を開いたまま、お待ちください。`;
       status.hidden = false;
       const body = bodies[pages.length];
-      // 表の前の方にいた人と同じ人を、見つけられるように
+      // 表の前の方の行と、同じ人や、重なる時間を、見つけられるように
       body.set("seen", [...next.known, ...pages.map((page) => find("[data-seen]", page)?.value)].join("\n"));
       last = await send(body).catch(() => ({ why: "offline" }));
       if (last.page) pages.push(last.page);
@@ -235,7 +265,7 @@
     location.assign(last.moved);
   }
 
-  /** 直しが要る人の CSV を保存する。フォームで送ると、本人の確認が切れていたときに画面が替わり、表が消える */
+  /** 直しが要る行の CSV を保存する。フォームで送ると、本人の確認が切れていたときに画面が替わり、表が消える */
   async function save(form) {
     const body = new URLSearchParams(new FormData(form));
     body.set("do", "left");
@@ -252,10 +282,18 @@
     setTimeout(() => URL.revokeObjectURL(link.href), PATIENCE);
   }
 
+  /** 欄に、はじめから入っていた値 */
+  const originalOf = (el) =>
+    el.matches("select")
+      ? ([...el.options].find((one) => one.defaultSelected) ?? el.options[0]).value
+      : el.defaultValue;
+
   /** 欄を直したのに「続きを確かめる」が押されたら、1 回目は、まだ入っていないことを知らせて止める */
   function isUnsent(form) {
     const notice = find("[data-unsent]", form);
-    const isEdited = [...form.elements].some((el) => el.type === "text" && el.value !== el.defaultValue);
+    const isEdited = [...form.elements].some(
+      (el) => el.matches("[type=text], textarea, select") && el.value !== originalOf(el),
+    );
     if (!isEdited || !notice.hidden) return false;
     notice.hidden = false;
     return true;

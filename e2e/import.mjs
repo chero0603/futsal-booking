@@ -1,10 +1,12 @@
-// 名簿の取り込みの e2e の部品（施設「とりこみ」とスタッフを足す、表を作る、取り込みの画面を進める）。29-import.mjs・29-import-stop.mjs が使う
+// 取り込みの e2e の部品（施設「とりこみ」とスタッフを足す、名簿を作る、取り込みの画面を進める）。29-import.mjs・29-import-stop.mjs・
+// 29-import-uses.mjs（予約と休業）が使う
 import { addFacility, heading, openAs, press, WIDE } from "./facility.mjs";
 import { B, db, q } from "./harness.mjs";
 
 export const ADMIN = "torikomi-admin@example.com";
 addFacility("torikomi", "とりこみフットサル", [{ email: ADMIN, role: "admin" }]);
-export const PATH = `${B}/staff/t/torikomi/import/customers`;
+export const TOP = `${B}/staff/t/torikomi`;
+export const PATH = `${TOP}/import/customers`;
 export const [START, COLUMNS, CONFIRM, DONE] = [
   "お客さんの名簿を取り込む",
   "どの列に、何が入っていますか",
@@ -25,19 +27,23 @@ export const saved = () =>
   q(`SELECT "name", "phone", "email" FROM "customer" WHERE "tenantId" = 'torikomi' ORDER BY "createdAt", rowid`);
 /** 入った人の名前 */
 export const names = () => saved().map(({ name }) => name);
-export const clear = () => db.exec(`DELETE FROM "customer" WHERE "tenantId" = 'torikomi'; DELETE FROM "importRun"`);
+/** 取り込んだものを消す（枠・予約・お客さん・回の順。前のものが、後のものを指している） */
+export const clear = () => {
+  for (const table of ["courtUse", "booking", "customer", "importRun"])
+    db.exec(`DELETE FROM "${table}" WHERE "tenantId" = 'torikomi'`);
+};
 
-/** 管理者で開いた画面と、その進め方。前のファイルで入れた人は、消しておく */
-export async function openImport(browser) {
+/** 管理者で開いた画面と、その進め方。path は、取り込みの画面。前のファイルで入れたものは、消しておく */
+export async function openImport(browser, path = PATH) {
   clear();
   const { client, page } = await openAs(browser, ADMIN, WIDE);
   /** 取り込みの画面から送ったもの */
   const sent = [];
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.url() === PATH) sent.push(new URLSearchParams(request.postData()));
+    if (request.method() === "POST" && request.url() === path) sent.push(new URLSearchParams(request.postData()));
   });
   async function paste(text) {
-    await page.goto(PATH);
+    await page.goto(path);
     await page.fill("#text", text);
     await press(page, "次へ");
     await heading(page, COLUMNS);
@@ -91,7 +97,7 @@ export async function openImport(browser) {
       page.on("dialog", onDialog);
       return {
         /** 離れようとする */
-        leave: () => page.goto(PATH).catch(() => {}),
+        leave: () => page.goto(path).catch(() => {}),
         stop: () => {
           page.off("dialog", onDialog);
           return asked;

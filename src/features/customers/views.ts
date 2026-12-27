@@ -43,24 +43,62 @@ const row = (v: Row) => html`<li>
 </li>`;
 
 /**
- * importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。lead は、何を出しているか、
- * clear は、その人だけを出すのをやめるリンクの文（全員を出しているなら null）
+ * 書き出す CSV。files は、ファイルごとのボタン（空なら、先に本人の確認が要る）と、その範囲（はじめの人と、次のファイルのはじめの人の位置）で、note は
+ * その分け方。href は、送り先と、本人を確かめに行くリンク
+ */
+type Csv = { href: string; note: string; files: { part: number; from: string; until: string; label: string }[] };
+const csvPart = ({ href, note, files }: Csv, text: string) =>
+  files.length
+    ? html`${note ? html`<p>${note}</p>` : ""}
+<div class="actions">${files.map(
+        ({ part, from, until, label }) => html`<form method="post" action="${href}">
+<input type="hidden" name="q" value="${text}"><input type="hidden" name="from" value="${from}"><input type="hidden" name="until" value="${until}">
+<button type="submit" name="part" value="${part}" class="btn btn-small">${label}</button></form>`,
+      )}</div>`
+    : html`<div class="actions"><a class="btn btn-small" href="${href}">本人の確認をして、CSV に書き出す</a></div>
+${text ? html`<p class="hint">本人の確認の後に、もう一度さがしてください。</p>` : ""}`;
+
+/**
+ * importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。only は、選んでいる絞り込み
+ * （無ければ空）で、もう一度押すと外れる。lead は、何を出しているか、note はその数え方、clear は、その人だけを出すのをやめるリンクの文
+ * （全員を出しているなら null）。csv は、書き出せない人なら null。pages は、前と次のページ。notice は、できなかったことの知らせ（無ければ null）
  */
 export const customersBody = (v: {
+  notice: string | null;
   base: string;
   importing: string | null;
   text: string;
+  only: string;
+  picks: { value: string; label: string }[];
   lead: string;
+  note: string;
   clear: string | null;
+  csv: Csv | null;
   rows: Row[];
+  pages: { page: number; label: string }[];
 }): Html => html`
 <h1>お客さん</h1>
+${alert(v.notice)}
 <form method="post" action="${v.base}" class="find" role="search">
 ${searchField({ label: "名前・電話番号・メールアドレス", value: v.text, maxlength: MAX_TEXT })}
+<input type="hidden" name="only" value="${v.only}">
+<ul class="picks" aria-label="絞り込み">${v.picks.map(({ value, label }) =>
+  value === v.only
+    ? html`<li><button type="submit" name="pick" value="" aria-current="true">${label}</button></li>`
+    : html`<li><button type="submit" name="pick" value="${value}">${label}</button></li>`,
+)}</ul>
 </form>
 <div class="actions"><a class="btn btn-small" href="${v.base}/new">お客さんを追加する</a>${v.importing ? html`<a class="btn btn-small" href="${v.importing}">名簿をまとめて取り込む</a>` : ""}</div>
 <p>${v.lead}${v.clear ? html` <a class="keep" href="${v.base}">${v.clear}</a>` : ""}</p>
-${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}`;
+${v.note ? html`<p class="hint">${v.note}</p>` : ""}
+${v.csv ? csvPart(v.csv, v.text) : ""}
+${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}
+${
+  v.pages.length
+    ? html`<div class="actions"><form method="post" action="${v.base}"><input type="hidden" name="q" value="${v.text}"><input type="hidden" name="only" value="${v.only}">
+${v.pages.map(({ page, label }) => html`<button type="submit" name="page" value="${page}" class="btn btn-small">${label}</button>`)}</form></div>`
+    : ""
+}`;
 
 const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を、予約の一覧で見て、取り消せます。";
 
