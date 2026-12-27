@@ -9,7 +9,12 @@ import { isOpenedByOther, switchedTo } from "./opened-by.ts";
 import { render } from "./render.ts";
 import { messageBody } from "./views/pages.ts";
 
-export const staffSession = (c: C) => c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
+/** ログイン中のスタッフ。読むと、画面のフォームに、その人の印が付く（src/http/opened-by.ts の readerMark） */
+export async function staffSession(c: C) {
+  const current = await c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
+  c.set("insider", current?.user.id);
+  return current;
+}
 type StaffSession = NonNullable<Awaited<ReturnType<typeof staffSession>>>;
 
 /** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止）。?switched=1 は、見せ直した画面（opened-by.ts） */

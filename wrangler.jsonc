@@ -7,8 +7,8 @@
   "observability": { "enabled": true },
   // ブラウザ用スクリプト（*.client.js）は文字列として取り込み、Worker から配信する
   "rules": [{ "type": "Text", "globs": ["**/*.client.js"], "fallthrough": false }],
-  // 1分ごとに送信待ちのメールとスマホの通知を送り（18時からは前の日のお知らせも。docs/booking.md）、期限切れの記録を毎日3:23 JSTに
-  // 消す（cron は UTC）
+  // 1分ごとに送信待ちのメールとスマホの通知を送り（18時からは前の日のお知らせも。docs/booking.md）、毎日3:23 JSTに、
+  // 期限切れの記録を消して、前の日のコートの営業時間を控える（cron は UTC）
   "triggers": { "crons": ["* * * * *", "23 18 * * *"] },
   "d1_databases": [
     {

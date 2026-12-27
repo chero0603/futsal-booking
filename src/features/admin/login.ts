@@ -30,6 +30,7 @@ adminLogin.route(
     role: "admin",
     canUseCode: async (c, email) => canRegisterAsAdmin(await c.var.store.admins.findByEmail(email)),
     auth: (c) => c.var.adminAuth,
+    session: adminSession,
     loginPage,
     done: () => "/admin/passkey",
   }),

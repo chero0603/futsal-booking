@@ -1,11 +1,14 @@
 // 画面を開いた人と、押したときにログイン中の人が、同じかを確かめる。画面を残したまま、同じブラウザで別の人がログインすると、残っていた
 // 画面のボタンが、後の人の操作になるため。会員・スタッフ・サービス管理者は、ログインの仕組みごとの番号どうしを比べる。会員でない人も使う、
 // 予約の画面では、本人を確かめた人（Visitor）どうしを比べる
+import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
+import { signUpCookieName } from "../domain/signup.ts";
 import type { C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
 import { sentValues } from "./forms.ts";
 import { getSession } from "./session.ts";
+import { guestEmail } from "./signup.ts";
 import { memberBox } from "./views/pages.ts";
 
 /**
@@ -37,6 +40,24 @@ export async function isOtherVisitor(c: C, who: Visitor) {
   if (mark === who.userId) return false;
   const email = await c.var.cookies.unseal(MARK, mark);
   return email === null || email !== who.email;
+}
+
+/**
+ * いまの画面を使っている人の印（src/http/views/layout.ts の markForms が、フォームに付ける）。人が替わると変わり、同じ人なら、ログインし
+ * 直しても、確かめ直しても、会員がアドレスを変えても、変わらない。登録なしで使っていた人が会員になると、変わる（打ちかけのものは残らない。
+ * 予約に入れた名前と電話番号は、会員になった後の画面にも入っている）。だれも本人を確かめていなければ、いつも同じ。印から、だれかは
+ * 読めない。値の前に種類を付けて、利用者が書ける Cookie の値から、ほかの人の印を作れないようにする
+ */
+export async function readerMark(c: C) {
+  const { signOf } = c.var.cookies;
+  const insider = c.get("insider");
+  if (insider) return signOf(`insider:${insider}`);
+  const s = await getSession(c);
+  if (s) return signOf(`member:${s.user.id}`);
+  const email = await guestEmail(c);
+  if (email) return signOf(`guest:${email}`);
+  // 登録の途中で、確かめたアドレスがまだ無い人（LINE・Google から）は、登録ごとに決まる Cookie で見分ける
+  return signOf(`signup:${getCookie(c, signUpCookieName(c.env.config)) ?? ""}`);
 }
 
 /** 使う人が違ったときに、いまの人に見せ直す画面（path）。開くと、switchedNotice などが理由を出す */
