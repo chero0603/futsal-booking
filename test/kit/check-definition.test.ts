@@ -2,6 +2,7 @@
 // kit.config.json の commands で動かす）が、同じ package.json の scripts と e2e を呼ぶ
 import assert from "node:assert/strict";
 import { globSync, readdirSync, readFileSync } from "node:fs";
+import { matchesGlob, posix } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -64,6 +65,81 @@ test("CI は、手元の検査（commands.check）と同じ scripts を、2 つ�
     "knip",
     "npm run -s test:kit",
   ]);
+});
+
+/** 審査の前の関門（ready）のコマンドと、流さない条件 */
+const readyCommands = () => {
+  const list = record(record(config)["ready"])["commands"];
+  assert.ok(Array.isArray(list));
+  return list.map((entry) => {
+    const { command, unless } = record(entry);
+    return { command: text(command, "command"), unless: Array.isArray(unless) ? unless.map(String) : [] };
+  });
+};
+
+test("審査の前の関門（ready）には、PR の CI のうち手元で確かめられるもの（検査・秘密の値の検査・変異の計測）が、すべてある", () => {
+  const flat = (script: string): string[] => text(scripts[script], script).split(" && ");
+  const ci = [...flat("check:code"), "npm run -s test:app", `npm run -s ${secretsScript}`];
+  // package.json の scripts の中では、依存の実行ファイルを名前だけで呼べる
+  const asCommand = (part: string) => (part === "knip" ? "npx --no-install knip" : part);
+  // 変異は、手元では変えたファイルに関わる判定だけに当てる（全部に当てると、手元では数分かかる。全部は CI が毎回測る）
+  assert.deepEqual(
+    readyCommands()
+      .map(({ command }) => command)
+      .sort(),
+    [...ci.map(asCommand), "node kit/analyze-mutation.mjs --changed"].sort(),
+  );
+});
+
+test("審査の前の関門で単体テストを省くのは、そのテストが読まないファイルだけを変えたとき", () => {
+  const skipped = (name: string, file: string) =>
+    readyCommands()
+      .find(({ command }) => command === `npm run -s ${name}`)
+      ?.unless.some((pattern) => matchesGlob(file, pattern)) ?? assert.fail(name);
+  const expected: [string, boolean, boolean][] = [
+    // ファイル、test:app を省けるか、test:kit を省けるか
+    ["src/domain/booking.ts", false, true],
+    ["app/src/push.ts", false, true],
+    ["migrations/0001_init.sql", false, true],
+    ["test/booking.test.ts", false, true],
+    ["docs/security.md", false, true],
+    ["e2e/24-booking.mjs", false, true],
+    // 置き場所を間違えたテストは、test:kit（下の「どの単体テストのファイルも」）が見つける
+    ["src/domain/booking.test.ts", false, false],
+    ["app/src/push.test.ts", false, false],
+    ["kit/gate.ts", true, false],
+    ["kit/node/mutate.mjs", true, false],
+    ["kit/lock.mjs", false, false],
+    ["kit/node/no-skip.mjs", false, false],
+    ["test/kit/ready.test.ts", true, false],
+    [".agents/skills/pr-merge/SKILL.md", true, false],
+    [".github/workflows/ci.yml", true, false],
+    ["docs/dev-process.md", true, false],
+    // どちらのテストも読むもの
+    ["test/decision.ts", false, false],
+    ["test/env.ts", false, false],
+    ["package-lock.json", false, false],
+    ["e2e/helpers.mjs", false, false],
+    ["scripts/e2e-files.ts", false, false],
+    ["新しい場所/a.ts", false, false],
+  ];
+  for (const [file, app, kit] of expected)
+    assert.deepEqual([skipped("test:app", file), skipped("test:kit", file)], [app, kit], file);
+
+  // アプリの側（アプリのテストが動かす scripts/ を含む）が読み込む kit/ のファイルと、そこから読み込むものを変えたら、test:app を省かない
+  const used = new Set<string>();
+  const add = (file: string) => {
+    if (used.has(file)) return;
+    used.add(file);
+    for (const [, spec = ""] of read(file).matchAll(/["'](\.{1,2}\/[^"'\n]+\.(?:mjs|ts))["']/g))
+      add(posix.join(posix.dirname(file), spec));
+  };
+  const cwd = fileURLToPath(new URL("../../", import.meta.url));
+  const sources = globSync(["{scripts,src,app/src,app/test,e2e}/**/*.{mjs,js,ts,tsx}", "{test,app}/*.ts"], { cwd });
+  for (const from of [...sources.map((file) => read(file)), text(scripts["test:app"], "test:app")])
+    for (const [, file = ""] of from.matchAll(/(?:["'](?:\.\.\/)+|=\.\/)(kit\/[\w./-]+\.(?:mjs|ts))/g)) add(file);
+  assert.ok(used.has("kit/lock.mjs") && used.has("kit/node/no-skip.mjs"), [...used].join("、"));
+  for (const file of used) assert.equal(skipped("test:app", file), false, file);
 });
 
 test("2 つのジョブのどちらかが合格でなければ、ruleset が見る ci ジョブを落とす", () => {

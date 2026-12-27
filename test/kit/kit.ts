@@ -9,11 +9,14 @@ import { isRecord } from "../../kit/config.ts";
 
 const CONFIG = fileURLToPath(new URL("../../kit.config.json", import.meta.url));
 
-/** file（既定は、このリポジトリの kit.config.json）の commands の一部を差し替えた中身 */
+/**
+ * file（既定は、このリポジトリの kit.config.json）の commands の一部を差し替えた中身。審査の前の関門（ready）は、一時的な
+ * リポジトリには流す検査が無いので外す
+ */
 export function configWith(commands: Record<string, string>, file = CONFIG) {
   const config: unknown = JSON.parse(readFileSync(file, "utf8"));
   assert.ok(isRecord(config) && isRecord(config["commands"]));
-  return JSON.stringify({ ...config, commands: { ...config["commands"], ...commands } });
+  return JSON.stringify({ ...config, ready: undefined, commands: { ...config["commands"], ...commands } });
 }
 
 const GIT_OPTIONS = [

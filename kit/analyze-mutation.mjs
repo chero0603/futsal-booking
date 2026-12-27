@@ -1,4 +1,5 @@
-// 変異の計測。既定は --diff（既定ブランチとの分岐点から変えた行）。--all は対象の全体で、どの生き残りにも当たらない古い記録も知らせる
+// 変異の計測。既定は --diff（既定ブランチとの分岐点から変えた行）。--changed は、変えたファイルと、それを確かめるテストを変えた
+// ファイルの全体（審査の前の関門が使う）。--all は対象の全体で、どの生き残りにも当たらない古い記録も知らせる（CI が使う）
 import { defaultBranch } from "./default-branch.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { inClone } from "./clone.mjs";
@@ -8,6 +9,7 @@ import {
   allowedTemplate,
   checkSurvivors,
   mutationRanges,
+  relatedFiles,
   survivorsMessage,
   wholeRanges,
 } from "./mutation.ts";
@@ -37,28 +39,41 @@ const reportStale = (stale) => {
 const { mutation } = loadConfig();
 if (!mutation) throw new Error("kit.config.json に mutation がありません");
 const [mode = "--diff", ...rest] = process.argv.slice(2);
-if (rest.length || !["--diff", "--all"].includes(mode)) throw new Error("node kit/analyze-mutation.mjs [--diff|--all]");
+if (rest.length || !["--diff", "--changed", "--all"].includes(mode))
+  throw new Error("node kit/analyze-mutation.mjs [--diff|--changed|--all]");
 if (git("status", "--porcelain"))
   throw new Error("未コミットの変更があります。変異の計測はコミット後に実行してください。");
 const allowed = loadAllowed();
-const ranges =
-  mode === "--all"
-    ? wholeRanges(git("ls-tree", "-r", "--name-only", "-z", head).split("\0").filter(Boolean), mutation, read)
-    : mutationRanges(
-        git(
-          "-c",
-          "core.quotePath=false",
-          "diff",
-          "--unified=0",
-          "--no-prefix",
-          "--no-color",
-          "--no-ext-diff",
-          "--no-renames",
-          `origin/${defaultBranch()}...${head}`,
-          "--",
-        ),
-        mutation,
-      );
+const names = (...args) =>
+  git(...args)
+    .split("\0")
+    .filter(Boolean);
+/** 既定ブランチとの分岐点から変えたところ。--all では調べない（CI の decisions は、GitHub の認証を持たないため） */
+const fork = () => `origin/${defaultBranch()}...${head}`;
+const files = mode === "--diff" ? [] : names("ls-tree", "-r", "--name-only", "-z", head);
+const ranges = {
+  "--all": () => wholeRanges(files, mutation, read),
+  "--changed": () => {
+    const changed = names("diff", "--name-only", "-z", "--no-renames", fork());
+    return wholeRanges(relatedFiles(files, changed, mutation), mutation, read);
+  },
+  "--diff": () =>
+    mutationRanges(
+      git(
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--unified=0",
+        "--no-prefix",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-renames",
+        fork(),
+        "--",
+      ),
+      mutation,
+    ),
+}[mode]();
 if (!ranges.length) {
   console.log("変異の対象となる変更はありません");
   if (mode === "--all") reportStale(allowed);

@@ -20,15 +20,14 @@ export async function collect(load: () => Promise<unknown>) {
   return cases;
 }
 
-export async function evaluate(cases: Case[], target?: string) {
+/** 落ちたテストの名前（例外なら、その文も）。すべて通れば undefined。例外は、変異した値を受け取ったテストの側でも出る */
+export async function evaluate(cases: Case[]) {
   for (const { name, check } of cases) {
     try {
       await check({ mock });
     } catch (error) {
       if (error instanceof AssertionError) return name;
-      // 変異で null の確認などが消えると、判定そのものが例外を投げることがある。
-      if (target && error instanceof Error && error.stack?.includes(target)) return name + ": " + error.message;
-      throw error;
+      return `${name}: ${error instanceof Error ? error.message : String(error)}`;
     } finally {
       mock.reset();
     }

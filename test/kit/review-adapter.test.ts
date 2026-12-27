@@ -10,17 +10,27 @@ import {
 } from "../../kit/review-adapter.ts";
 
 test("3 CLI の独立した読み取り専用の起動方法と正しさの代替を区別する", () => {
-  const claude = reviewPlan("claude", true);
-  const copilot = reviewPlan("copilot", true);
-  const codex = reviewPlan("codex", true);
+  const claude = reviewPlan("claude", true, false);
+  const copilot = reviewPlan("copilot", true, false);
+  const codex = reviewPlan("codex", true, false);
   assert.match(claude?.agent ?? "", /Read・Grep・Glob/);
   assert.match(copilot?.agent ?? "", /view・grep・glob/);
   assert.match(codex?.agent ?? "", /^node kit\/codex-review\.mjs --agent /);
   assert.match(claude?.fallback ?? "", /code-review medium/);
   assert.match(copilot?.fallback ?? "", /code-review サブエージェント/);
   assert.equal(codex?.fallback, null);
-  assert.equal(reviewPlan("codex", false), null);
-  assert.equal(reviewPlan("unknown", true), null);
+  assert.equal(reviewPlan("codex", false, false), null);
+  assert.equal(reviewPlan("unknown", true, false), null);
+});
+
+test("2 回目以降の正しさの代替は、PR の全体を読み直さず、審査していない変更だけを見る審査役にする", () => {
+  for (const cli of ["claude", "copilot"]) {
+    const plan = reviewPlan(cli, true, true);
+    assert.match(plan?.fallback ?? "", /correctness-reviewer/);
+    assert.doesNotMatch(plan?.fallback ?? "", /code-review/);
+    assert.equal(plan?.agent, reviewPlan(cli, true, false)?.agent, "ほかの役の起動は変わらない");
+  }
+  assert.equal(reviewPlan("codex", true, true)?.fallback, null);
 });
 
 /** 1 回目に審査したコミット */

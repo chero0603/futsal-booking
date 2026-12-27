@@ -67,10 +67,44 @@ test("確かめ方: fix/ 以外のブランチと、regressionTests を書いて
   assert.equal(regressionPlan("fix/9-a", undefined, ["src/a.ts"], all), null);
 });
 
+/** 修正前のコードで流した結果。text はコマンドの出力 */
+const result = (status: number, text = "") => ({ status, text });
+
 test("合否: 修正前のコードでどれかが落ちれば通し、すべて通れば止める", () => {
-  assert.equal(regressionBlocker([1]), null);
-  assert.equal(regressionBlocker([0, 1]), null);
-  assert.match(String(regressionBlocker([0, 0])), /修正前のコードでも通りました/);
+  assert.equal(regressionBlocker([result(1)]), null);
+  assert.equal(regressionBlocker([result(0), result(1, "バグの症状")]), null);
+  assert.match(String(regressionBlocker([result(0), result(0)])), /修正前のコードでも通りました/);
+});
+
+test("合否: 落ちたのが読み込みの失敗だけなら止め、ほかの理由で落ちたものが 1 つでもあれば通す", () => {
+  const noExport = "SyntaxError: The requested module '../src/a.ts' does not provide an export named 'b'";
+  const noFile = "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/x/src/b.ts' imported from /x/test/b.test.ts";
+  for (const text of [noExport, noFile, `${noExport}\n${noFile}`, `  ${noFile}`])
+    assert.match(String(regressionBlocker([result(1, text)])), /読み込みの失敗だけ/, text);
+  assert.match(String(regressionBlocker([result(0, "AssertionError: 通ったもの"), result(1, noFile)])), /読み込み/);
+  for (const other of ["AssertionError [ERR_ASSERTION]: 値が違う", "  TypeError [Error]: x is not a function"]) {
+    assert.equal(regressionBlocker([result(1, `${noExport}\n${other}`)]), null, other);
+    assert.equal(regressionBlocker([result(1, noFile), result(1, other)]), null, other);
+  }
+});
+
+test("修正前のコードで、Error の行を出さずに落ちたテスト（時間切れ・ほかの名前の例外・途中の終了）も、症状の再現と数える", (t) => {
+  const start =
+    'import { test } from "node:test";\nimport { add } from "../src/add.ts";\nconst ok = add(1, 2) === 3;\n';
+  const files = {
+    "src/add.ts": FIXED,
+    "src/added.ts": "export const added = 1;\n",
+    "test/added.test.ts": 'import { added } from "../src/added.ts";\nif (added !== 1) throw new Error("違う");\n',
+  };
+  for (const [name, body] of [
+    ["時間切れ", 'test("症状", { timeout: 200 }, () => new Promise((done) => setTimeout(done, ok ? 0 : 400)));'],
+    ["ほかの名前", 'test("症状", () => { if (!ok) throw Object.assign(new Error("症状"), { name: "Refused" }); });'],
+    ["途中の終了", 'test("症状", () => { if (!ok) process.exit(3); });'],
+  ] as const) {
+    const r = check(t, { ...files, "test/symptom.test.ts": `${start}${body}\n` });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.match(r.stdout, /ERR_MODULE_NOT_FOUND/, "読み込みで落ちたファイルもある");
+  }
 });
 
 /**
@@ -226,6 +260,25 @@ test("修正前のコードで落ちる再現テストは、出力を返す。�
   assert.equal(places.length, 2);
   assert.equal(new Set([...places, realpathSync(r.dir)]).size, 3, "修正前と修正後を、それぞれの複製で流す");
   assert.ok(!places.some((place) => existsSync(place)), "終わったら複製を消す");
+});
+
+test("修正前のコードに無いファイルや関数を import しただけで落ちるテストは、再現とみなさずに止まる。ほかに症状で落ちるテストがあれば、読み込みで落ちたファイルを知らせて通す", (t) => {
+  const imports = (from: string) => `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { plus } from "../src/${from}.ts";
+test("足す", () => assert.equal(plus(1, 2), 3));
+`;
+  const plus = "export const plus = (a: number, b: number) => a + b;\n";
+  const files = { "src/add.ts": `${FIXED}${plus}`, "src/plus.ts": plus };
+  for (const from of ["add", "plus"]) {
+    const r = check(t, { ...files, "test/plus.test.ts": imports(from) });
+    assert.equal(r.status, 1, from);
+    assert.match(r.stderr, /^修正前のコードで落ちたのが、読み込みの失敗だけです/);
+  }
+  const both = check(t, { ...files, "test/plus.test.ts": imports("plus"), "test/add.test.ts": testOf(1, 2, 3) });
+  assert.equal(both.status, 0, both.stderr);
+  assert.match(both.stdout, /^知らせ: [^\n]*読み込み[^\n]*test\/plus\.test\.ts/);
+  assert.doesNotMatch(both.stdout.split("\n")[0] ?? "", /add\.test\.ts/);
 });
 
 test("修正後のコードで流したテストが残したファイルで、修正前のコードの合否は変わらない", (t) => {
