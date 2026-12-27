@@ -131,13 +131,17 @@ export async function refuseSwitched(ctx: Parameters<typeof getSessionFromCtx>[0
 
 /**
  * Better Auth を作り、画面の処理に渡す部分（API とリクエストの処理）だけを返す。インスタンスは options（秘密と D1）を持つので、そのまま
- * 渡すと console.log などで実行時に秘密が出る。思いがけない例外は、本文の無い 500 にする（記録するのは、HTTP の共通処理）
+ * 渡すと console.log などで実行時に秘密が出る。思いがけない例外は、本文の無い 500 にする（記録するのは、HTTP の共通処理）。
+ *
+ * アドレスの字を %xx に変えた要求は、渡さずに断る。Hono は %xx を字に戻してから API を選ぶが、Better Auth は戻さないアドレスごとに
+ * 回数を数えるので、渡すと、書き方のぶんだけ、制限の表に行が増える。開けている API のアドレスは、英字と記号だけで、% は要らない
  */
 export function createBetterAuth<Options extends BetterAuthOptions>(options: Options) {
   const { api, handler } = betterAuth(options);
   return {
     api,
     handler: async (request: Request) => {
+      if (new URL(request.url).pathname.includes("%")) return new Response(null, { status: 404 });
       try {
         return await handler(request);
       } catch {
