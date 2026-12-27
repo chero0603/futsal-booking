@@ -12,11 +12,14 @@ type Item = (typeof ITEMS)[number];
 export type Row = { n: string } & Record<Item, string>;
 type Sent = Record<string, string>;
 
-/** 貼り付けた表の、選んだ列（sent の、列の番号）の値。見出しは skip 行、続きは、表の first 行目から。空の行は除く */
+/**
+ * 貼り付けた表の、選んだ列（sent の、列の番号）の値。見出しまでの skip 行と、空の行は除く。スクリプトが分けて送る続きの行は、表の first 行目から
+ */
 function pickRows(sent: Sent): Row[] {
-  const first = Number(sent["first"]);
+  const skip = Number(sent["skip"]);
+  const first = Number(sent["first"] ?? skip + 1);
   return readTable(sent["text"] ?? "")
-    .slice(Number(sent["skip"]))
+    .slice(skip)
     .flatMap((cells, i) => {
       const at = (id: string) => (sent[id] ? (cells[Number(sent[id])] ?? "") : "");
       const name = [at("name"), at("givenName")].filter(Boolean).join(" ");

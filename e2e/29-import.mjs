@@ -40,7 +40,14 @@ await step(
     await heading(page, COLUMNS);
     assert.deepEqual(
       await page.locator("select").evaluateAll((all) => all.map((el) => el.selectedOptions[0].textContent)),
-      ["お名前（例：名簿 2）", "この表には無い", "電話番号（例：9000000002）", "メール（例：）", "この表には無い"],
+      [
+        "見出しなので、取り込まない",
+        "お名前（例：名簿 2）",
+        "この表には無い",
+        "電話番号（例：9000000002）",
+        "メール（例：）",
+        "この表には無い",
+      ],
     );
     doing();
     await press(page, "次へ");

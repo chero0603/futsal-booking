@@ -82,34 +82,25 @@ export const COLUMNS = [
 ] as const;
 
 /**
- * 見出しの全体が words のとき（後ろに番号が付いてもよい）。一部だけで選ぶと、緊急連絡先・代表者の電話・ポイントの期限など、本人のものではない
- * 列を選び、ほかの人にメールを送ってしまう。はっきりしない見出しは選ばず、画面で選んでもらう
+ * はじめから選ぶ見出し（plainHeading で、記号などを除いた全体が、これと同じもの）。前のものほど先に選ぶ。ここに無い見出しは、緊急連絡先・
+ * 代表者の電話・ポイントの期限など、本人のものではないことがあり、ほかの人にメールを送ってしまうので、画面で選んでもらう
  */
-const heading = (words: string) => new RegExp(`^(${words})\\d?$`);
-const WHO = "(お客様?|顧客|会員|ご?本人|customer|member)の?[おご]?";
-/** 本人のものだと書いてある見出しを、先に選ぶ */
-const ownOf = (words: string) => [heading(`${WHO}(${words})`), heading(`[おご]?(${words})`)];
-const contactOf = (words: string) => [...ownOf(words), heading(`[おご]?(連絡先|登録)(${words})`)];
-
-const FULL_NAME = ownOf("氏名|姓名|fullname");
-const NAME = [heading(`${WHO}(名|名前|name)`), heading("お?(名前|name)")];
-/** 姓の列の見出しの終わりと、対になる名の列の見出しの終わり */
-const FAMILY_NAMES = [
-  { family: ["姓", "氏"], given: ["名"] },
-  { family: ["苗字", "名字"], given: ["名", "名前"] },
-  { family: ["lastname", "familyname"], given: ["firstname", "givenname"] },
+const FULL_NAME = ["氏名", "ご氏名", "姓名", "お客様氏名", "会員氏名", "fullname"];
+const NAME = ["名前", "お名前", "お客様名", "顧客名", "会員名", "name"];
+const MOBILE = ["携帯電話番号", "携帯電話", "携帯番号", "携帯", "mobile"];
+const PHONE = [...MOBILE, "電話番号", "お電話番号", "電話番号1", "電話", "tel", "phonenumber", "phone"];
+const EMAIL = ["メールアドレス", "emailaddress", "eメール", "email", "メール", "mail"];
+const MEMBER_UNTIL = ["メンバーの期限", "会員期限", "会員有効期限", "有効期限"];
+/** 姓の列と、対になる名の列 */
+const NAME_PAIRS = [
+  { family: "姓", given: "名" },
+  { family: "氏名姓", given: "氏名名" },
+  { family: "お名前姓", given: "お名前名" },
+  { family: "lastname", given: "firstname" },
+  { family: "familyname", given: "givenname" },
 ];
-/** 姓の列の見出しの始まり */
-const FAMILY_OWNER = new RegExp(`^(${WHO}|お?名前|氏名)?$`);
-const NUMBER = "(番号|number|no)?";
-/** 電話番号が 2 つあれば、携帯のほう */
-const PHONE = [
-  ...contactOf(`(携帯|mobile)(電話|phone)?${NUMBER}|(電話|tel)${NUMBER}\\d?携帯`),
-  ...contactOf(`(自宅)?(電話|tel|phone)${NUMBER}(自宅)?`),
-];
-const EMAIL = contactOf("(携帯|pc)?(e?(メール|mail)(アドレス|address)?|メアド|アドレス)(携帯|pc)?");
-const UNTIL = "(契約|有効)?(期限|満了)(終了)?日?|(契約|有効)(期間)?終了日";
-const MEMBER_UNTIL = [heading(`(${WHO}|メンバーの?)(証の?)?(${UNTIL}|(期間)?終了日)`), heading(UNTIL)];
+/** 姓の列かもしれない見出し。あれば、「名前」の列に、名だけが入っているかもしれない */
+const FAMILY_NAME = /姓|苗字|名字|^氏$|surname|lastname|familyname/;
 
 /** 見出しから、記号と空白、全角・半角の違い、「（必須）」などを除く */
 const plainHeading = (text: string) =>
@@ -119,64 +110,28 @@ const plainHeading = (text: string) =>
     .replace(/[^\p{L}\d]/gu, "")
     .replace(/漢字|必須|任意/g, "");
 
-/** texts のうち、headings の前のものから探して、はじめに当たったもの */
-const firstOf = (headings: RegExp[], texts: string[]) =>
-  headings.map((words) => texts.find((text) => words.test(text))).find((text) => text);
-
-/** 姓の列なら、同じ書き方で対になる名の列の見出し（姓と名、お客様姓とお客様名、苗字と名前など） */
-function givenNamesFor(text: string) {
-  for (const { family, given } of FAMILY_NAMES) {
-    const end = family.find((name) => text.endsWith(name));
-    const owner = text.slice(0, -(end?.length ?? 0));
-    if (end && FAMILY_OWNER.test(owner)) return given.map((name) => owner + name);
-  }
-  return null;
-}
-
-/** 名前の列の見出し。姓の列があれば、対になる名の列の見出しも付ける。無いか、はっきりしなければ空 */
-function namesIn(texts: string[]) {
-  const full = firstOf(FULL_NAME, texts);
-  if (full) return [full];
-  const families = texts.flatMap((family) => {
-    const names = givenNamesFor(family);
-    return names ? [{ family, given: names.find((name) => texts.includes(name)) }] : [];
-  });
-  // 姓の列だけを選ぶと、名前が姓だけになる
-  if (!families.length) return [firstOf(NAME, texts)];
-  return families.flatMap(({ family, given }) => (given ? [family, given] : []));
-}
-
 /** 見出しから選んだ、COLUMNS の列の番号（0 から）。無いか、はっきりしなければ空 */
 export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["id"], string> {
   const texts = first.map(plainHeading);
-  /** 同じ見出しが 2 つあれば、どちらか分からない */
-  const at = (text = "") =>
-    text && texts.indexOf(text) === texts.lastIndexOf(text) ? String(texts.indexOf(text)) : "";
-  const [name, givenName] = namesIn(texts);
-  const isSure = at(name) && (at(givenName) || !givenName);
+  /** headings のうち、はじめに見つかったものの列。同じ見出しが 2 つあれば、どちらか分からない */
+  const at = (headings: string[]) => {
+    const found = headings.find((text) => texts.includes(text)) ?? "";
+    return found && texts.indexOf(found) === texts.lastIndexOf(found) ? String(texts.indexOf(found)) : "";
+  };
+  const pair = at(FULL_NAME) ? undefined : NAME_PAIRS.find(({ family, given }) => at([family]) && at([given]));
+  const isSplit = texts.some((text) => FAMILY_NAME.test(text));
   return {
-    name: isSure ? at(name) : "",
-    givenName: isSure ? at(givenName) : "",
-    phone: at(firstOf(PHONE, texts)),
-    email: at(firstOf(EMAIL, texts)),
-    memberUntil: at(firstOf(MEMBER_UNTIL, texts)),
+    name: at(pair ? [pair.family] : isSplit ? FULL_NAME : [...FULL_NAME, ...NAME]),
+    givenName: at(pair ? [pair.given] : []),
+    phone: at(PHONE),
+    email: at(EMAIL),
+    memberUntil: at(MEMBER_UNTIL),
   };
 }
 
-/** 連絡先が入っている値（「090-1111-1111（携帯）」のように、ほかの文字が付いていても） */
-const hasContact = (value: string) => /[@＠]/.test(value) || /\d{9}/.test(normalizeField("phone", value));
-const HEADINGS = [...FULL_NAME, ...NAME, ...PHONE, ...EMAIL, ...MEMBER_UNTIL];
-/** 本人のものか分からず、はじめからは選ばない列の見出しの終わり（代表者名など） */
-const OTHER_HEADING = /(氏名|者名|名前|電話番号|アドレス|name|phone|email)$/;
-/**
- * 1 行目が見出しか。連絡先が入っているか、見出しの言葉が 1 つも無ければ、もう 1 人目とする（見落とさないように）。列をはじめから選べたかでは
- * 決めない
- */
-export const hasHeadings = (first: string[]) =>
-  !first.some(hasContact) &&
-  first
-    .map(plainHeading)
-    .some((text) => OTHER_HEADING.test(text) || givenNamesFor(text) || HEADINGS.some((words) => words.test(text)));
+const NAME_HEADINGS = [...FULL_NAME, ...NAME, ...NAME_PAIRS.map(({ family }) => family)];
+/** 1 行目が見出しらしいか（名前の列の見出しがあるか）。はじめの選択に使うだけで、画面で選び直せる */
+export const hasHeadings = (first: string[]) => first.map(plainHeading).some((text) => NAME_HEADINGS.includes(text));
 
 // ---------- 値 ----------
 

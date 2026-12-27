@@ -54,6 +54,8 @@ async function checked(tab: Tab, text: string) {
   return send(tab, columns, "check");
 }
 const AGREED = { agreed: "1" };
+/** TABLE の見出しから選ばれる列 */
+const MATCHED = { name: "0", givenName: "", phone: "1", email: "2", memberUntil: "3" };
 /** 確認か結果の画面に出ている人数 */
 const sums = (html: string) =>
   Object.fromEntries(
@@ -91,10 +93,10 @@ test("データを渡す・列を合わせる・確認・結果と進む。見�
   assert.match(start.text, /<a href="\/assets\/customers\.csv" download="名簿のひな形\.csv">/);
 
   const columns = await send(tab, start, "columns", { text: TABLE });
-  assert.match(main(columns.text), /「お客様名・TEL・メール・会員期限」の行は、見出しとして、取り込みません。/);
-  assert.deepEqual(names(columns.text, /<label for="(\w+)">/g), ["name", "givenName", "phone", "email", "memberUntil"]);
-  const { name, givenName, phone, email, memberUntil } = sentOf(columns.text);
-  assert.deepEqual([name, givenName, phone, email, memberUntil], ["0", "", "1", "2", "3"]);
+  assert.match(main(columns.text), /1 行目「お客様名・TEL・メール・会員期限」/);
+  assert.deepEqual(names(columns.text, /<label for="(\w+)">/g), ["skip", ...Object.keys(MATCHED)]);
+  const { text: _, ...matched } = sentOf(columns.text);
+  assert.deepEqual(matched, { skip: "1", ...MATCHED });
   assert.deepEqual(names(/<select id="email".*?<\/select>/s.exec(columns.text)?.[0] ?? "", /<option[^>]*>(.*?)</g), [
     "この表には無い",
     "お客様名（例：山田 太郎）",
@@ -460,7 +462,7 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
 test("列の選び間違いと、選び忘れを、列の画面で知らせる。見出しの無い表は、1 行目から取り込む", async (t) => {
   const { app, tab } = await manager(t);
   const columns = await send(tab, await tab.get(PATH), "columns", { text: "番号\t顧客\t連絡\n1\t山田\t09000000001" });
-  assert.match(main(columns.text), /見出しの行が見つからなかったので、1 行目から取り込みます。/);
+  assert.match(main(columns.text), /見出しの行が見つからなかったので、はじめの行も、お客さんとして取り込みます。/);
   const wrong = await send(tab, columns, "check");
   assert.deepEqual(
     [wrong.status, screen(wrong).errors],
@@ -478,6 +480,31 @@ test("列の選び間違いと、選び忘れを、列の画面で知らせる�
   const names = await checked(tab, "姓\t名\t電話番号\n佐藤\t花子\t09000000002\n田中\t\t09000000003");
   await send(tab, names, "run", AGREED);
   assert.deepEqual(rows(app, "customer", "name").flat(), ["山田", "佐藤 花子", "田中"]);
+});
+
+test("1 行目が見出しかどうかは、画面で選び直せる。連絡先の無い 1 人目を、だまって除かない", async (t) => {
+  const { tab } = await manager(t);
+  const start = await tab.get(PATH);
+  // 備考が見出しの言葉で終わっていても、1 人目
+  const memo = await send(tab, start, "columns", { text: "山田 太郎\t\t要確認：電話番号\n佐藤 花子\t09012345678\t" });
+  const people = await send(tab, memo, "check", { name: "0", phone: "1" });
+  assert.deepEqual(sums(people.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
+  assert.deepEqual(Object.keys(screen(people).errors), ["1-phone", "1-email"]);
+  // 知らない見出しの表。空の行の後でも、選び直した行から取り込む。欄を間違えても、選んだものは残る
+  const text = "\n代表者名\t連絡先\n山田\t09000000001";
+  const columns = await send(tab, start, "columns", { text });
+  assert.match(main(columns.text), /2 行目「代表者名・連絡先」/);
+  assert.equal(sentOf(columns.text)["skip"], "1");
+  const wrong = await send(tab, columns, "check", { skip: "2" });
+  assert.equal(wrong.status, 400);
+  assert.equal(sentOf(wrong.text)["skip"], "2");
+  assert.match(wrong.text, /代表者名（例：山田）/);
+  const confirm = await send(tab, wrong, "check", { name: "0", phone: "1" });
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 1, fresh: 1, restored: 0, bad: 0 });
+  // 見出しの行を、1 人目と選んだとき
+  const headed = await send(tab, start, "columns", { text: `${HEADINGS}山田\t09000000001\t\t` });
+  const all = await send(tab, headed, "check", { skip: "0" });
+  assert.deepEqual(sums(all.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
 });
 
 test("貼り付けた表が空のときと、100 人を超えるときは、欄の内容を残して、わけを知らせる。100 人は、一度に取り込める", async (t) => {
@@ -498,6 +525,14 @@ test("貼り付けた表が空のときと、100 人を超えるときは、欄�
     assert.deepEqual([res.status, screen(res).errors], [400, { text: error }]);
     assert.equal(sentOf(res.text)["text"], text.replaceAll("\n", "\r\n"));
   }
+  // 見出しと分からない行があっても、その後が 100 人までなら、選び直して進める。選び直さなければ、101 人になる
+  const unknown = list(100).replace(HEADINGS, "代表者名\t連絡先\t\t\n");
+  const columns = await send(tab, start, "columns", { text: unknown });
+  const over = await send(tab, columns, "check", { name: "0", phone: "1" });
+  assert.deepEqual([over.status, screen(over).errors], [400, { text: many }]);
+  assert.equal(sentOf(over.text)["text"], unknown.replaceAll("\n", "\r\n"));
+  const chosen = await send(tab, columns, "check", { skip: "1", name: "0", phone: "1" });
+  assert.deepEqual(sums(chosen.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
   const confirm = await checked(tab, `\n\n${list(100)}\n`);
   assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
   assert.match(confirm.text, /data-people><summary>新しく入る人を見る（<b>100<\/b> 人）/);

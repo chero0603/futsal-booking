@@ -62,24 +62,22 @@ ${
     : ""
 }`;
 
-/** 列を合わせる。heading は、見出しの行（無ければ null）、sent は、一緒に送る値（貼り付けた表など） */
+/** 1 行目が見出しかと、列を合わせる。isHeaded は、見出しの行があるか、text は、貼り付けた表 */
 export const columnsBody = (
   v: Filled &
     Links & {
-      heading: string | null;
-      sent: Record<string, string>;
-      columns: { id: string; label: string }[];
-      choices: Choice[];
+      isHeaded: boolean;
+      text: string;
+      columns: { id: string; label: string; choices: Choice[] }[];
     },
 ): Html => html`
 <h1>どの列に、何が入っていますか</h1>
-<p>${v.heading === null ? "見出しの行が見つからなかったので、1 行目から取り込みます。それぞれの列を選んでください。" : "見出しから選んであります。違っている所と、「この表には無い」のままの所を、確かめてください。"}</p>
-${v.heading === null ? "" : html`<p class="hint">「${v.heading}」の行は、見出しとして、取り込みません。</p>`}
+<p>${v.isHeaded ? "見出しから選んであります。違っている所と、「この表には無い」のままの所を、確かめてください。" : "見出しの行が見つからなかったので、はじめの行も、お客さんとして取り込みます。見出しなら、選び直してください。それぞれの列も、選んでください。"}</p>
 ${errorSummary(v.errors)}
 ${progress(v.again)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
-${Object.entries(v.sent).map(([name, value]) => hidden(name, value))}
-${v.columns.map(({ id, label }) => choiceField({ ...valueOf(v, id), label, choices: v.choices }))}
+${hidden("text", v.text)}
+${v.columns.map(({ id, label, choices }) => choiceField({ ...valueOf(v, id), label, choices }))}
 <button type="submit" name="do" value="check" class="btn">次へ</button>
 </form>
 <p><a href="${v.action}">はじめからやり直す</a></p>`;

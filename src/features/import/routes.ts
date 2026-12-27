@@ -68,31 +68,42 @@ imports.get(
 const MAX_TEXT = 200_000;
 const TOO_MANY = `一度に取り込めるのは、${MAX_PART} 人までです。分けて、貼り付けてください。`;
 
-/** 貼り付けた表の、どの列を使うかを聞く。errors が無ければ、見出しから選んでおく */
+/** 貼り付けた表の、1 行目が見出しかと、どの列を使うかを聞く。errors が無ければ、見出しから選んでおく */
 function columnsPage(c: C, o: OpenedFacility, sent: Sent, errors: FieldError[] = []) {
   const text = sent["text"] ?? "";
   const table = text.length > MAX_TEXT ? [] : readTable(text);
   // 先頭の空の行は、とばす（何行目かは、空の行も数える）
   const top = table.findIndex((cells) => cells.some(Boolean));
   const first = table[top] ?? [];
-  const isHeaded = hasHeadings(first);
-  const skip = top + Number(isHeaded);
-  const people = table.slice(skip).filter((cells) => cells.some(Boolean));
-  if (text.length > MAX_TEXT || people.length > MAX_PART) return dataPage(c, o, text, errorOn("text", TOO_MANY));
+  const headed = String(top + 1);
+  const isHeaded = sent["skip"] ? sent["skip"] === headed : hasHeadings(first);
+  const after = table.slice(top + 1).filter((cells) => cells.some(Boolean));
+  const people = isHeaded ? after : [first, ...after];
+  // 見出しかどうかは、次の画面で選べるので、その後の行だけを数える
+  if (text.length > MAX_TEXT || after.length > MAX_PART) return dataPage(c, o, text, errorOn("text", TOO_MANY));
   if (top < 0 || !people.length)
     return dataPage(c, o, text, errorOn("text", "名簿を、見出しの行と一緒に貼り付けてください。"));
   const labels = first.map((heading, i) => {
     const sample = people.map((cells) => cells[i]).find(Boolean) ?? "";
     return { value: String(i), label: `${(isHeaded && heading) || `${i + 1} 列目`}（例：${sample.slice(0, 20)}）` };
   });
+  const choices = [{ value: "", label: "この表には無い" }, ...labels];
+  const heading = {
+    id: "skip",
+    label: `${headed} 行目「${first.filter(Boolean).join("・").slice(0, 60)}」`,
+    choices: [
+      { value: headed, label: "見出しなので、取り込まない" },
+      { value: String(top), label: "お客さんなので、取り込む" },
+    ],
+  };
+  const guess = { skip: isHeaded ? headed : String(top), ...guessColumns(isHeaded ? first : []) };
   const body = columnsBody({
     ...linksOf(o),
-    heading: isHeaded ? first.filter(Boolean).join("・").slice(0, 60) : null,
-    values: errors.length ? sent : guessColumns(isHeaded ? first : []),
+    isHeaded,
+    values: errors.length ? sent : guess,
     errors,
-    sent: { text, skip: String(skip), first: String(skip + 1) },
-    columns: [...COLUMNS],
-    choices: [{ value: "", label: "この表には無い" }, ...labels],
+    text,
+    columns: [heading, ...COLUMNS.map((column) => ({ ...column, choices }))],
   });
   return page(c, o, body, statusOf(errors));
 }
@@ -168,7 +179,7 @@ async function runOf(c: C, o: OpenedFacility, sent: Sent) {
 async function partPage(c: C, o: OpenedFacility, sent: Sent) {
   const store = c.var.store.imports;
   const rows = sentRows(sent);
-  if (rows.length > MAX_PART) return dataPage(c, o, "", errorOn("text", TOO_MANY));
+  if (rows.length > MAX_PART) return dataPage(c, o, sent["text"], errorOn("text", TOO_MANY));
   const checked = checkRows(rows, sent["seen"]);
   const good = peopleOf(checked);
   const isRun = sent["do"] === "run";

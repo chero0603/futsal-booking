@@ -238,12 +238,13 @@ function guessed(headings: string[]) {
   return Object.fromEntries(Object.entries(columns).map(([id, at]) => [id, at && headings[Number(at)]]));
 }
 
-test("見出しの違う表で、名前・電話番号・メールアドレス・メンバーの期限の列を選ぶ。似た名前の列は選ばない", () => {
+const NONE = { name: "", givenName: "", phone: "", email: "", memberUntil: "" };
+
+test("見出しの違う表で、名前・電話番号・メールアドレス・メンバーの期限の列を選ぶ", () => {
   assert.deepEqual(
     COLUMNS.map(({ label }) => label),
     ["名前", "名（姓と名の列が分かれているとき）", "電話番号", "メールアドレス", "メンバーの期限"],
   );
-  const NONE = { name: "", givenName: "", phone: "", email: "", memberUntil: "" };
   const cases: [string[], Partial<typeof NONE>][] = [
     [
       ["店舗名", "お客様名", "フリガナ", "TEL", "メール配信", "メールアドレス", "会員期限"],
@@ -257,122 +258,95 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
       ["会員番号", "氏名（漢字）", "氏名（カナ）", "電話番号１", "ﾒｰﾙｱﾄﾞﾚｽ", "有効期限"],
       { name: "氏名（漢字）", phone: "電話番号１", email: "ﾒｰﾙｱﾄﾞﾚｽ", memberUntil: "有効期限" },
     ],
-    [["氏名カナ", "氏名", "電話"], { name: "氏名", phone: "電話" }],
-    [["名前", "電話番号※", "期限切れ"], { name: "名前", phone: "電話番号※" }],
-    [["番号", "メモ"], {}],
-
-    // 携帯のメールは、電話番号ではない
-    [["名前", "携帯メールアドレス", "電話番号"], { name: "名前", email: "携帯メールアドレス", phone: "電話番号" }],
-    [["名前", "携帯アドレス", "電話番号"], { name: "名前", email: "携帯アドレス", phone: "電話番号" }],
-    [["名前", "PCメール", "メール（携帯）"], { name: "名前", email: "PCメール" }],
-    [["名前", "メール（携帯）"], { name: "名前", email: "メール（携帯）" }],
-    // 電話番号の列が 2 つあれば、携帯のほう
-    [["氏 名", "自宅電話", "携帯電話"], { name: "氏 名", phone: "携帯電話" }],
-    [["Name", "Phone", "Mobile", "Email Address"], { name: "Name", phone: "Mobile", email: "Email Address" }],
-    [["名前", "電話番号1", "電話番号2（携帯）"], { name: "名前", phone: "電話番号2（携帯）" }],
-    [["名前", "電話番号（自宅）", "登録メアド"], { name: "名前", phone: "電話番号（自宅）", email: "登録メアド" }],
-    [["Full Name", "Tel Number", "契約満了日"], { name: "Full Name", phone: "Tel Number", memberUntil: "契約満了日" }],
-    [
-      ["ご氏名（必須）", "ご連絡先電話番号", "Eメール"],
-      { name: "ご氏名（必須）", phone: "ご連絡先電話番号", email: "Eメール" },
-    ],
-
-    // 本人のものだと書いてある列を先に選び、そうでないと分かる列は選ばない
-    [["本人氏名", "代表者メールアドレス", "本人メールアドレス"], { name: "本人氏名", email: "本人メールアドレス" }],
-    [["お客様のお名前", "メール", "会員メール"], { name: "お客様のお名前", email: "会員メール" }],
-    [["名前", "連絡先電話", "お電話"], { name: "名前", phone: "お電話" }],
-    [["保護者携帯", "氏名", "電話番号"], { name: "氏名", phone: "電話番号" }],
-    [["Name", "Emergency Contact Email", "Email"], { name: "Name", email: "Email" }],
-    [["氏名", "ポイント有効期限", "会員期限"], { name: "氏名", memberUntil: "会員期限" }],
-    [["氏名", "有効期限", "メンバーの期限"], { name: "氏名", memberUntil: "メンバーの期限" }],
-    [["氏名", "期限", "会員証の有効期限"], { name: "氏名", memberUntil: "会員証の有効期限" }],
-    [["名前", "有効期限開始日", "有効期限終了日"], { name: "名前", memberUntil: "有効期限終了日" }],
-    [["名前", "契約開始日", "契約期間終了日"], { name: "名前", memberUntil: "契約期間終了日" }],
-    [["名前", "終了日", "会員期間終了日"], { name: "名前", memberUntil: "会員期間終了日" }],
-    // 同じ見出しが 2 つあれば、どちらか分からない
-    [["氏名", "電話番号", "緊急連絡先", "電話番号", "メール"], { name: "氏名", email: "メール" }],
-
-    // 姓と名は、同じ書き方で対になっているときだけ選ぶ。姓と名をつなげた列があれば、それだけでよい
+    [["氏 名", "【必須】電話番号", "メール"], { name: "氏 名", phone: "【必須】電話番号", email: "メール" }],
+    // 当たる列が 2 つあれば、電話番号は携帯、アドレスは「アドレス」、期限は会員のもの
+    [["電話番号", "携帯電話", "メール", "メールアドレス"], { phone: "携帯電話", email: "メールアドレス" }],
+    [["名前", "有効期限", "会員期限"], { name: "名前", memberUntil: "会員期限" }],
+    // 姓と名をつなげた列があれば、それだけでよい
     [["姓", "名", "氏名"], { name: "氏名" }],
-    [["姓名", "名"], { name: "姓名" }],
-    [["姓", "顧客名", "名"], { name: "姓", givenName: "名" }],
-    [["名前", "姓（漢字）", "名（漢字）"], { name: "姓（漢字）", givenName: "名（漢字）" }],
-    [["旧姓", "姓", "名"], { name: "姓", givenName: "名" }],
-    [["お客様姓", "お客様名", "名"], { name: "お客様姓", givenName: "お客様名" }],
-    [["本人姓", "会員姓", "会員名"], { name: "会員姓", givenName: "会員名" }],
-    [["お名前（姓）", "お名前（名）"], { name: "お名前（姓）", givenName: "お名前（名）" }],
-    [["【必須】氏名（姓）", "【必須】氏名（名）"], { name: "【必須】氏名（姓）", givenName: "【必須】氏名（名）" }],
-    [["名字", "名前"], { name: "名字", givenName: "名前" }],
-    [["氏", "名"], { name: "氏", givenName: "名" }],
-    [["保護者姓", "保護者名", "電話"], { phone: "電話" }],
-    [["苗字", "名前"], { name: "苗字", givenName: "名前" }],
-    [["苗字", "名前", "名"], { name: "苗字", givenName: "名" }],
-    [["Last Name", "First Name"], { name: "Last Name", givenName: "First Name" }],
-    [["Given Name", "Family Name"], { name: "Family Name", givenName: "Given Name" }],
-    [["姓", "名前", "電話"], { phone: "電話" }],
-    [["姓", "名", "名", "電話"], { phone: "電話" }],
-    [["姓", "姓", "名", "電話"], { phone: "電話" }],
-    [["氏名", "氏名", "名前", "電話"], { phone: "電話" }],
-    [["苗字", "名", "名", "名前", "電話"], { phone: "電話" }],
-    [["会員姓", "名", "電話"], { phone: "電話" }],
+    [["名前", "お名前（姓）", "お名前（名）"], { name: "お名前（姓）", givenName: "お名前（名）" }],
+    [["名前", "旧姓", "氏名"], { name: "氏名" }],
   ];
   for (const [headings, expected] of cases)
     assert.deepEqual(guessed(headings), { ...NONE, ...expected }, headings.join());
-  // 本人のものか分からない見出しは、どれも選ばない（画面で選んでもらう）
-  const unknown = [
-    [
-      "保護者氏名",
-      "緊急連絡先氏名",
-      "連絡先氏名",
-      "代表者名",
-      "Company Name",
-      "氏名（カナ）",
-      "旧姓",
-      "チーム名",
-      "名義",
+  const known = {
+    name: ["氏名", "ご氏名", "姓名", "お客様氏名", "会員氏名", "Full Name"],
+    alias: ["名前", "お名前", "お客様名", "顧客名", "会員名", "Name"],
+    phone: [
+      "携帯電話番号",
+      "携帯電話",
+      "携帯番号",
+      "携帯",
+      "Mobile",
+      "電話番号",
+      "お電話番号",
+      "電話",
+      "TEL",
+      "Phone Number",
+      "Phone",
     ],
-    ["緊急連絡先電話番号", "代表者電話番号", "契約者携帯", "電話番号（緊急）", "母携帯", "勤務先電話", "Parent Phone"],
-    ["電話は夜に", "電話連絡の希望", "TEL/FAX", "緊急連絡先メールアドレス", "メール（保護者）", "メール配信"],
-    ["Emergency Contact Email", "IPアドレス", "ポイント有効期限", "クーポン期限", "お支払期限", "登録期限"],
-    ["有効期限開始日", "イベント終了日", "終了日", "期限の通知"],
-  ].flat();
-  for (const text of unknown) assert.deepEqual(guessed([text]), NONE, text);
+    email: ["メールアドレス", "Email Address", "Eメール", "E-mail", "メール", "Mail"],
+    memberUntil: ["メンバーの期限", "会員期限", "会員有効期限", "有効期限"],
+  };
+  for (const [id, headings] of Object.entries(known))
+    for (const text of headings)
+      assert.deepEqual(guessed(["番号", text]), { ...NONE, [id === "alias" ? "name" : id]: text }, text);
+  for (const [family, given] of [
+    ["姓", "名"],
+    ["氏名（姓）", "氏名（名）"],
+    ["お名前（姓）", "お名前（名）"],
+    ["Last Name", "First Name"],
+    ["Family Name", "Given Name"],
+  ] as const)
+    assert.deepEqual(guessed([given, family]), { ...NONE, name: family, givenName: given }, family);
 });
 
-test("1 行目が見出しかを見分ける。迷えば 1 人目とする", () => {
-  assert.equal(hasHeadings(["名前", "電話番号"]), true);
-  assert.equal(hasHeadings(["", "TEL"]), true);
-  assert.equal(hasHeadings(["山田 太郎", "090-0000-0001"]), false);
-  assert.equal(hasHeadings(["山田 太郎", "901234567"]), false);
-  assert.equal(hasHeadings(["山田 太郎", "info@hotel.example.jp"]), false, "アドレスに「tel」が入っていても");
-  assert.equal(hasHeadings(["山田 太郎", "1234-5678"]), false, "短い番号でも");
-  assert.equal(hasHeadings(["名前", "12345678"]), true);
-  // 列をはじめから選べなくても、見出しは見出し（1 人目と数えると、100 人の表が 101 人になる）
+test("本人のものか分からない見出しと、どちらか分からない見出しは、選ばない（画面で選ぶ）", () => {
+  const unknown = [
+    ["保護者氏名", "緊急連絡先氏名", "代表者名", "Company Name", "氏名（カナ）", "旧姓", "チーム名", "名義", "名"],
+    ["緊急連絡先電話番号", "代表者電話番号", "電話番号（緊急）", "母携帯", "勤務先電話", "Parent Phone", "TEL/FAX"],
+    ["緊急連絡先メールアドレス", "代表者メールアドレス", "メール（保護者）", "メール配信", "Emergency Contact Email"],
+    ["ポイント有効期限", "クーポン期限", "お支払期限", "有効期限開始日", "イベント終了日", "期限の通知"],
+  ].flat();
+  for (const text of unknown) assert.deepEqual(guessed([text]), NONE, text);
+  // 同じ見出しが 2 つ
+  assert.deepEqual(guessed(["氏名", "電話番号", "電話番号", "電話"]), { ...NONE, name: "氏名" });
+  assert.deepEqual(guessed(["氏名", "氏名", "名前"]), NONE);
+  // 姓の列があるのに、名の列が分からない。姓か名だけを、名前にしない
+  for (const names of [
+    ["姓", "名", "名"],
+    ["姓", "姓", "名"],
+    ["姓", "名前"],
+    ["苗字", "名前"],
+    ["名字", "お名前"],
+    ["氏", "名前"],
+    ["お客様姓", "お客様名"],
+    ["Surname", "Name"],
+    ["Last Name", "Name"],
+    ["Family Name", "Name"],
+  ])
+    assert.deepEqual(guessed(names), NONE, names.join());
+});
+
+test("名前の列の見出しがあれば、1 行目を見出しとする。無ければ、1 人目とする（どちらも、画面で選び直せる）", () => {
   for (const headings of [
+    ["名前", "電話番号"],
+    ["番号", "お客様名"],
     ["姓", "名", "名", "連絡先"],
-    ["電話番号", "電話番号"],
-    ["会員姓", "カナ"],
-    ["代表者名", "連絡先"],
-    ["保護者氏名", "カナ"],
-    ["保護者のお名前", "カナ"],
-    ["チーム", "代表者電話番号"],
-    ["Company Name", "Contact"],
-    ["Contact", "Parent Phone"],
-    ["Contact", "Company Email"],
-    ["チーム", "代表者メールアドレス"],
+    ["氏名", "氏名"],
+    ["Last Name", "First Name"],
   ])
     assert.equal(hasHeadings(headings), true, headings.join());
-  const people = [
-    ["山田 太郎", "901234567", "期限"],
-    ["山田 太郎", "090-1111-1111（携帯）"],
-    ["山田 太郎", "TEL 03-1111-1111"],
-    ["山田 太郎", "03-1111-1111 / 03-1111-1112", "電話は夜に"],
-    ["山田 太郎", "", "期限切れ"],
+  for (const cells of [
+    ["山田 太郎", "090-0000-0001"],
+    ["山田 太郎", "", "", "要確認：電話番号"],
+    ["山田 太郎", "", "メール"],
     ["春名 杏名", "", "名前の読みを確かめる"],
-    ["山田 太郎", "taro＠example.jp", "メール"],
-  ];
-  for (const person of people) assert.equal(hasHeadings(person), false, person.join());
-  assert.equal(hasHeadings([]), false);
+    ["代表者名", "連絡先"],
+    ["", "TEL"],
+    [],
+  ])
+    assert.equal(hasHeadings(cells), false, cells.join());
 });
 
 test("表計算ソフトで消えた、電話番号の先頭の 0 を補う。番号でなくなるものは、そのまま", () => {
