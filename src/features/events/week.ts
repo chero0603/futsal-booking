@@ -199,9 +199,12 @@ async function create(c: C, o: OpenedFacility, plan: Plan, found: Found) {
   if (!again.entries.length) return done;
   const made = count - again.entries.length;
   const text = made
-    ? `${made} 回作りました。${again.entries.length} 回は、${LOST}、作っていません。理由を見て、時間かコートを変えると、作れます。`
-    : `${LOST}、1 回も作っていません。理由を見て、時間かコートを変えると、作れます。`;
-  return checkPage(c, o, rest, again, failed(text));
+    ? `${made} 回作りました。${again.entries.length} 回は、${LOST}、作っていません。`
+    : `${LOST}、1 回も作っていません。`;
+  const next = again.entries.some(({ problem }) => problem?.canFix)
+    ? "理由を見て、時間かコートを変えると、作れます。"
+    : "理由を確かめてください。";
+  return checkPage(c, o, rest, again, failed(text + next));
 }
 
 weekCopy.post(

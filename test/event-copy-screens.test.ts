@@ -954,6 +954,31 @@ test("確かめた後に埋まった回だけが残り、その場で直して�
   assert.equal(lines(nothing.text)[1], "まだ、何も作っていません。");
 });
 
+test("確かめている間に、もとのイベントが中止になった回は、作らずに知らせる。その場では直せないので、直すと作れるとは出さない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await make(tab);
+  await close(tab, { start: String(h(10)), end: String(h(12)), note: "清掃" });
+  const page = await start(tab, [NEXT]);
+  await press(tab, `${path}/cancel`, "中止する");
+  const left = await push(tab, page, "create");
+  assert.deepEqual(
+    [left.status, screen(left).notices],
+    [
+      400,
+      ["error: 1 回作りました。1 回は、確かめた後に入れられなくなったので、作っていません。理由を確かめてください。"],
+    ],
+  );
+  assert.deepEqual(shown(left.text), {
+    bad: [
+      "1月1日（金・祝） 19:00〜21:00（無くなった予定） （Bコート）: もとの予定が、見ている間に無くなったか、中止になりました。",
+    ],
+    good: [],
+    fixable: [],
+  });
+  assert.doesNotMatch(left.text, /もう一度確かめる<\/button>/);
+  assert.deepEqual(booked(app), ["A 2026-12-25 10:00 休業 清掃", "A 2027-01-01 10:00 休業 清掃"]);
+});
+
 test("作った後に、前の画面で時間を直すか、印を外して送り直しても、もう作った回は変わらず、そのことを知らせる。同じ内容なら、作ったと出る", async (t) => {
   const { app, tab } = await opened(t);
   await make(tab);
