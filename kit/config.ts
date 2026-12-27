@@ -39,12 +39,13 @@ export type KitConfig = {
   bypass: { extensions: string[]; patterns: { pattern: string; why: string }[] };
   /**
    * ミューテーションテスト（kit/analyze-mutation.mjs が行う。書かなければ行わない）。paths（/ で終わるものはディレクトリ）にある
-   * extensions の拡張子のファイル（exclude に書いたファイルとディレクトリは除く。画面の見た目だけのファイルなど）が対象。command
+   * extensions の拡張子のファイル（exclude に書いたファイルとディレクトリは除く。画面の見た目だけのファイルなど）が対象。shared は、
+   * 変えたら対象の全部を測り直すファイル（テストの流し方や、残す変異の記録など。--changed で使う）。command
    * （空白で区切ったコマンド。シェルを通さない）の後ろに、変異を当てる範囲（「ファイル:始めの行-終わりの行」）を 1 つずつ引数に付け、
    * コミットした中身の一時の複製で実行し（ファイルを書き換えてよい）、標準出力を生き残った変異（1 行に 1 つ、「ファイル:行:桁 変異」。
    * 無ければ何も出さない）として読む。失敗は 0 以外の終了コードで知らせる
    */
-  mutation?: { paths: string[]; extensions: string[]; exclude?: string[]; command: string };
+  mutation?: { paths: string[]; extensions: string[]; exclude?: string[]; shared?: string[]; command: string };
   /**
    * バグ修正（fix/）の PR で、足した・変えたテストが修正前のコードで落ちるかを、審査の前に確かめるときの、テストの場所
    * （kit/ready.mjs が行う。書かなければ行わない）。paths・extensions に当たるファイルを command（空白で区切ったコマンド。
@@ -54,11 +55,14 @@ export type KitConfig = {
   regressionTests?: { paths: string[]; extensions: string[]; support?: string[]; command: string }[];
   /**
    * 審査の前の関門（kit/ready.mjs）で流すもの（書かなければ、再現テストだけを確かめる）。commands は、PR の CI のうち手元で
-   * 確かめられるもの（どれもシェルで実行する。同時に流すのは数本で、書いた順に始めるので、長いものを先に書く）。repeat は、PR で
-   * 足した・変えたテストを times 回ずつ流すときの、テストの場所と、ファイルを後ろに付けて実行するコマンド（空白で区切る。シェルを
-   * 通さない）
+   * 確かめられるもの（どれもシェルで実行する。同時に流すのは数本で、書いた順に始めるので、長いものを先に書く）。PR で変えた
+   * ファイルが、すべて unless（glob）に当たれば、結果が変わらないので流さない（CI は全部流す）。repeat は、PR で足した・変えた
+   * テストを times 回ずつ流すときの、テストの場所と、ファイルを後ろに付けて実行するコマンド（空白で区切る。シェルを通さない）
    */
-  ready?: { commands: string[]; repeat?: { paths: string[]; extensions: string[]; command: string; times: number } };
+  ready?: {
+    commands: { command: string; unless?: string[] }[];
+    repeat?: { paths: string[]; extensions: string[]; command: string; times: number };
+  };
   /**
    * 正しさの審査（/pr-merge の「2. 審査」）を行うコマンド。後ろに kit/review-input.mjs が出したパスを付けて実行する。0 で
    * 終われば標準出力が審査の結果、3 で終われば使えない（標準出力が理由）ので、CLI ごとの代わり（docs/dev-process.md の
@@ -143,6 +147,7 @@ const shape = object<KitConfig>({
       paths: texts,
       extensions: texts,
       exclude: optional(texts),
+      shared: optional(texts),
       command: text,
     }),
   ),
@@ -158,7 +163,7 @@ const shape = object<KitConfig>({
   ),
   ready: optional(
     object<NonNullable<KitConfig["ready"]>>({
-      commands: texts,
+      commands: list(object<{ command: string; unless?: string[] }>({ command: text, unless: optional(texts) })),
       repeat: optional(object({ paths: texts, extensions: texts, command: text, times: number })),
     }),
   ),

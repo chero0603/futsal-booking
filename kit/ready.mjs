@@ -1,6 +1,6 @@
 // 審査の前の関門。PR の CI が落とすものを、審査と push の前に手元で 1 回にまとめて見つける（審査の後に見つかると、直しと審査の
 // やり直しが 1 回増えるため。#212）。次を並列で流し、どれかが落ちても残りを最後まで流して、落ちたものの出力をまとめて出す。
-// - kit.config.json の ready.commands（検査・秘密の値の検査・変異の計測）
+// - kit.config.json の ready.commands（検査・秘密の値の検査・変異の計測。変えたファイルに関係しないものは流さない）
 // - PR で足した・変えたテストの繰り返し（ready.repeat。実行の順・乱数・負荷で、たまに落ちるテストを見つける）
 // - バグ修正（fix/）の PR の再現テスト（kit/run-regression.mjs）
 // 使い方: node kit/ready.mjs（コミットしてから、push の前に）
@@ -9,7 +9,7 @@
 // 同じ端末のほかの作業ツリーとは、同時に流さない（CPU を取り合うと、遅くなり、時間で落ちるテストが出るため）
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchDefault, git, hasChanges, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
@@ -26,12 +26,17 @@ const seconds = (start) => `${Math.round((performance.now() - start) / 1000)} �
 
 /** 流すもの。args が無ければ、設定に書いたコマンドなのでシェルで実行する */
 function jobsFor({ ready, regressionTests }, primary) {
-  const jobs = (ready?.commands ?? []).map((command) => ({ label: command, command }));
+  const changed = changedFiles(`origin/${primary}...HEAD`);
+  /** 変えたファイルが、すべて unless に当たるか（結果が変わらない検査） */
+  const unrelated = (unless = []) => changed.every((file) => unless.some((pattern) => matchesGlob(file, pattern)));
+  const jobs = [];
+  for (const { command, unless } of ready?.commands ?? []) {
+    if (unrelated(unless)) console.error(`流さない: ${command}（変えたファイルに関係しない。CI では流す）`);
+    else jobs.push({ label: command, command });
+  }
   const branch = git("branch", "--show-current").out;
   const repeat = ready?.repeat;
-  const files = repeat
-    ? changedFiles(`origin/${primary}...HEAD`).filter((file) => isTarget(file, repeat) && existsSync(file))
-    : [];
+  const files = repeat ? changed.filter((file) => isTarget(file, repeat) && existsSync(file)) : [];
   if (files.length) {
     const [command = "", ...args] = repeat.command.split(/\s+/).filter(Boolean);
     for (let i = 1; i <= repeat.times; i++)

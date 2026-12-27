@@ -40,6 +40,16 @@
   "mutation": {
     "paths": ["src/domain/", "src/usecases/", "kit/gate.ts"],
     "extensions": [".ts"],
+    "shared": [
+      "test/decision.ts",
+      "scripts/decision-runner.mjs",
+      "kit/analyze-mutation.mjs",
+      "kit/mutation.ts",
+      "kit/node/",
+      "kit.mutants.json",
+      "kit.config.json",
+      "package-lock.json"
+    ],
     "command": "node kit/node/mutate.mjs --plugin ./scripts/decision-runner.mjs"
   },
   "regressionTests": [
@@ -65,16 +75,42 @@
   ],
   "ready": {
     "commands": [
-      "npm run -s test:app",
-      "npm run -s check:static",
-      "node kit/run.mjs decisions",
-      "npm run -s test:kit",
-      "npx --no-install knip",
-      "npm run -s check:secrets",
-      "node kit/check-bypass.mjs",
-      "node kit/check-docs.mjs"
+      {
+        "command": "npm run -s test:app",
+        "unless": [
+          "kit/**",
+          "test/kit/**",
+          ".agents/**",
+          ".claude/**",
+          ".codex/**",
+          ".githooks/**",
+          ".github/**",
+          "docs/{dev-process,upkeep}.md",
+          "AGENTS.md",
+          "kit.config.json",
+          "kit.mutants.json"
+        ]
+      },
+      { "command": "npm run -s check:static" },
+      { "command": "node kit/analyze-mutation.mjs --changed" },
+      {
+        "command": "npm run -s test:kit",
+        "unless": [
+          "src/**",
+          "app/{src,test}/**",
+          "migrations/**",
+          "test/*.test.ts",
+          "e2e/[0-9]*.mjs",
+          "docs/!(dev-process).md",
+          "README.md"
+        ]
+      },
+      { "command": "npx --no-install knip" },
+      { "command": "npm run -s check:secrets" },
+      { "command": "node kit/check-bypass.mjs" },
+      { "command": "node kit/check-docs.mjs" }
     ],
-    "repeat": { "paths": ["test/", "app/test/"], "extensions": [".test.ts"], "command": "node --test", "times": 3 }
+    "repeat": { "paths": ["test/", "app/test/"], "extensions": [".test.ts"], "command": "node --test", "times": 2 }
   },
   "codeReview": "node kit/codex-review.mjs",
   "docs": {

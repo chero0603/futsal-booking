@@ -45,6 +45,16 @@ export function mutationRanges(diff: string, target: Target): string[] {
 export const wholeRanges = (files: string[], target: Target, read: (file: string) => string) =>
   files.filter((file) => isTarget(file, target)).map((file) => `${file}:1-${read(file).split("\n").length}`);
 
+/**
+ * 対象のファイル files のうち、変えたファイル changed に関わるもの: 変えたものと、同じ名前のテスト（<名前>.test.*）を変えたもの。
+ * shared（変えたら測り直すファイル）を変えていれば全部。ほかのファイルを通した影響は、全部に当てる CI で測る
+ */
+export function relatedFiles(files: string[], changed: string[], shared: string[] = []): string[] {
+  if (changed.some((file) => inAny(shared, file))) return files;
+  const tested = new Set(changed.flatMap((file) => /([^/]+)\.test\.\w+$/.exec(file)?.[1] ?? []));
+  return files.filter((file) => changed.includes(file) || tested.has(/([^/]+)\.\w+$/.exec(file)?.[1] ?? ""));
+}
+
 /** 残してよい生き残りの記録（リポジトリの直下のファイル。無ければ空とみなす）。kit/ ではなく、プロジェクトごとに持つ */
 export const ALLOWED_FILE = "kit.mutants.json";
 

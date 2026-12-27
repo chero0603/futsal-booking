@@ -132,12 +132,14 @@ test("審査の前の関門（ready）は、書くならコマンドの配列と
   };
   const repeat = { paths: ["test/"], extensions: [".test.ts"], command: "node --test", times: 3 };
   assert.equal(problems(undefined), null);
-  assert.equal(problems({ commands: ["npm test"] }), null);
-  assert.equal(problems({ commands: ["npm test"], repeat }), null);
+  const commands = [{ command: "npm test" }];
+  assert.equal(problems({ commands }), null);
+  assert.equal(problems({ commands: [{ command: "npm test", unless: ["docs/**"] }], repeat }), null);
+  assert.match(problems({ commands: ["npm test"] }) ?? "", /ready\.commands\[0\]\.command/);
   assert.match(problems({ commands: [] }) ?? "", /ready\.commands/);
   assert.match(problems({ repeat }) ?? "", /ready\.commands/);
   for (const times of [0, 1.5, "3"])
-    assert.match(problems({ commands: ["npm test"], repeat: { ...repeat, times } }) ?? "", /ready\.repeat\.times/);
+    assert.match(problems({ commands, repeat: { ...repeat, times } }) ?? "", /ready\.repeat\.times/);
 });
 
 test("抑止の書き方は、正規表現として読めないと止める", () => {

@@ -234,6 +234,27 @@ test("変異の計測は変更行だけ。失敗や中断でも元の作業ツ�
   assert.match(all.stderr, /kit\/gate\.ts:1-5/);
 });
 
+test("変異の計測（--changed）は、変えたファイルと、同じ名前のテストを変えたファイルの全体だけに当てる。テストの流し方を変えたら全部に当てる", (t) => {
+  const { dir } = repo(t, { ...TARGET, shared: ["test/helper/"] });
+  git(dir, "switch", "-q", "main");
+  commit(dir, { "kit/other.ts": "export const x = 1;\n", "kit/third.ts": "export const y = 1;\n" });
+  git(dir, "push", "-q", "origin", "main");
+  git(dir, "switch", "-q", "-C", "fix/9-sample", "main");
+  const ranges = () => {
+    const r = analyze(dir, "none", "--changed");
+    assert.equal(r.status, 0, r.stderr);
+    return /^\[.*\]$/m.exec(r.stderr)?.[0] ?? r.stdout.trim();
+  };
+  commit(dir, { "docs/a.md": "関係のない変更\n" });
+  assert.match(ranges(), /変異の対象となる変更はありません/);
+  commit(dir, { "kit/gate.ts": "export const a = 1;\nexport const b = 20;\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3"]', "変えた行だけでなく、ファイルの全体に当てる");
+  commit(dir, { "test/kit/other.test.ts": "// 緩めたテスト\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2"]');
+  commit(dir, { "test/helper/runner.ts": "// テストの流し方\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2","kit/third.ts:1-2"]');
+});
+
 test("worktree の中から実行しても、計測するコピーの origin は元のリポジトリの origin のままで、計測が完走して生き残りが出る", (t) => {
   const { base, dir } = repo(t);
   const tree = join(base, "worktrees", "feature");

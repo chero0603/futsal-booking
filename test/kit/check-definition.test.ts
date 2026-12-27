@@ -2,6 +2,7 @@
 // kit.config.json の commands で動かす）が、同じ package.json の scripts と e2e を呼ぶ
 import assert from "node:assert/strict";
 import { globSync, readdirSync, readFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -66,19 +67,58 @@ test("CI は、手元の検査（commands.check）と同じ scripts を、2 つ�
   ]);
 });
 
-test("審査の前の関門（ready）は、PR の CI のうち手元で確かめられるもの（検査・秘密の値の検査・変異の計測）を、1 つも抜かさずに流す", () => {
-  const ready = record(record(config)["ready"])["commands"];
-  assert.ok(Array.isArray(ready));
+/** 審査の前の関門（ready）のコマンドと、流さない条件 */
+const readyCommands = () => {
+  const list = record(record(config)["ready"])["commands"];
+  assert.ok(Array.isArray(list));
+  return list.map((entry) => {
+    const { command, unless } = record(entry);
+    return { command: text(command, "command"), unless: Array.isArray(unless) ? unless.map(String) : [] };
+  });
+};
+
+test("審査の前の関門（ready）には、PR の CI のうち手元で確かめられるもの（検査・秘密の値の検査・変異の計測）が、すべてある", () => {
   const flat = (script: string): string[] => text(scripts[script], script).split(" && ");
-  const ci = [
-    ...flat("check:code"),
-    "npm run -s test:app",
-    `npm run -s ${secretsScript}`,
-    "node kit/run.mjs decisions",
-  ];
+  const ci = [...flat("check:code"), "npm run -s test:app", `npm run -s ${secretsScript}`];
   // package.json の scripts の中では、依存の実行ファイルを名前だけで呼べる
   const asCommand = (part: string) => (part === "knip" ? "npx --no-install knip" : part);
-  assert.deepEqual(ready.map(String).sort(), ci.map(asCommand).sort());
+  // 変異は、手元では変えたファイルに関わる判定だけに当てる（全部に当てると、手元では数分かかる。全部は CI が毎回測る）
+  assert.deepEqual(
+    readyCommands()
+      .map(({ command }) => command)
+      .sort(),
+    [...ci.map(asCommand), "node kit/analyze-mutation.mjs --changed"].sort(),
+  );
+});
+
+test("審査の前の関門で単体テストを省くのは、そのテストが読まないファイルだけを変えたとき", () => {
+  const skipped = (name: string, file: string) =>
+    readyCommands()
+      .find(({ command }) => command === `npm run -s ${name}`)
+      ?.unless.some((pattern) => matchesGlob(file, pattern)) ?? assert.fail(name);
+  const expected: [string, boolean, boolean][] = [
+    // ファイル、test:app を省けるか、test:kit を省けるか
+    ["src/domain/booking.ts", false, true],
+    ["app/src/push.ts", false, true],
+    ["migrations/0001_init.sql", false, true],
+    ["test/booking.test.ts", false, true],
+    ["docs/security.md", false, true],
+    ["e2e/24-booking.mjs", false, true],
+    ["kit/gate.ts", true, false],
+    ["test/kit/ready.test.ts", true, false],
+    [".agents/skills/pr-merge/SKILL.md", true, false],
+    [".github/workflows/ci.yml", true, false],
+    ["docs/dev-process.md", true, false],
+    // どちらのテストも読むもの
+    ["test/decision.ts", false, false],
+    ["test/env.ts", false, false],
+    ["package-lock.json", false, false],
+    ["e2e/helpers.mjs", false, false],
+    ["scripts/e2e-files.ts", false, false],
+    ["新しい場所/a.ts", false, false],
+  ];
+  for (const [file, app, kit] of expected)
+    assert.deepEqual([skipped("test:app", file), skipped("test:kit", file)], [app, kit], file);
 });
 
 test("2 つのジョブのどちらかが合格でなければ、ruleset が見る ci ジョブを落とす", () => {

@@ -34,7 +34,7 @@ appendFileSync(log, name + " 終わり\\n");
 if (mode === "fail") process.exit(1);
 `;
 
-type Ready = { commands: string[]; repeat?: object };
+type Ready = { commands: (string | { command: string; unless: string[] })[]; repeat?: object };
 
 /** origin と、関門が ready の PR のブランチの作業ツリー。over は kit.config.json のほかの項目 */
 function repo(t: TestContext, ready: Ready, { branch = "chore/9-sample", over = {} } = {}) {
@@ -48,7 +48,11 @@ function repo(t: TestContext, ready: Ready, { branch = "chore/9-sample", over = 
   assert.ok(isRecord(config));
   delete config["regressionTests"];
   commit(dir, {
-    "kit.config.json": JSON.stringify({ ...config, ...over, ready }),
+    "kit.config.json": JSON.stringify({
+      ...config,
+      ...over,
+      ready: { ...ready, commands: ready.commands.map((c) => (typeof c === "string" ? { command: c } : c)) },
+    }),
     "job.mjs": JOB,
     "a.txt": "元の中身\n",
     "test/old.mjs": "",
@@ -57,7 +61,7 @@ function repo(t: TestContext, ready: Ready, { branch = "chore/9-sample", over = 
   git(dir, "push", "-q", "origin", "main");
   git(dir, "switch", "-q", "-c", branch);
   commit(dir, { "a.txt": "PR の変更\n" });
-  const vars = { ...env, READY_LOG: log };
+  const vars: Record<string, string | undefined> = { ...env, READY_LOG: log };
   return {
     base,
     dir,
@@ -82,6 +86,21 @@ test("検査を並列で流し、どれかが落ちても残りを最後まで�
   for (const name of ["A", "D"]) assert.match(r.stderr, new RegExp(`${name} の出力[^]*${name} の誤りの出力`));
   for (const name of ["B", "C"]) assert.ok(!r.stderr.includes(`${name} の出力`), "通ったものの出力は出さない");
   assert.match(r.stderr, /2 件が通りませんでした/);
+});
+
+test("PR で変えたファイルが、すべて unless に当たる検査は流さず、1 つでも外れれば流す", (t) => {
+  const commands = [
+    { command: "node job.mjs 関係しない", unless: ["*.txt", "docs/**"] },
+    { command: "node job.mjs 関係する", unless: ["docs/**"] },
+  ];
+  const { dir, run, lines } = repo(t, { commands });
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(lines(), ["関係する 始め", "関係する 終わり"]);
+  assert.match(r.stderr, /^流さない: node job\.mjs 関係しない/m, "流していないことが分かる");
+  commit(dir, { "docs/a.md": "文書\n", "src.ts": "// どちらの unless にも当たらない\n" });
+  assert.equal(run().status, 0);
+  assert.equal(lines().filter((line) => line === "関係しない 終わり").length, 1);
 });
 
 test("通ったコミットでは流し直さず、コミットが変わったときと、落ちた後は、流し直す", (t) => {
