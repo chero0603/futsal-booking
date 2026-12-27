@@ -46,10 +46,13 @@ const isChoosing = (c: C) => c.req.query("choose") === "1";
  * 止めると、LINE のメールアドレスとパスワードを求められて、通れない人が増える
  */
 export const revokeAction = (c: C, from: RevokeFrom) => `${from}/revoke${isChoosing(c) ? "?choose=1" : ""}`;
-/** 画面 from を開く前に本人確認をはさんだときの戻り先。LINE の画面から戻ったわけも引き継ぐ */
-export function returnTo(c: C, from: RevokeFrom) {
-  const line = c.req.query("line") ?? "";
-  return FAILURES.has(line) ? `${from}?line=${line}${isChoosing(c) ? "&choose=1" : ""}` : from;
+/**
+ * 画面 from を開く前か、「LINEの画面へ進む」を押した後に、本人確認をはさんだときの戻り先。LINE の画面から戻ったわけ（line）で、まだ見せて
+ * いないものと、違う LINE でやり直すところかを引き継ぐ
+ */
+export function returnTo(c: C, from: RevokeFrom, line = c.req.query("line") ?? "") {
+  const query = [...(FAILURES.has(line) ? [`line=${line}`] : []), ...(isChoosing(c) ? ["choose=1"] : [])].join("&");
+  return query ? `${from}?${query}` : from;
 }
 
 /**
@@ -58,7 +61,7 @@ export function returnTo(c: C, from: RevokeFrom) {
  */
 export async function goToLine(c: C, from: RevokeFrom, purpose: string, canFinish: (s: Session) => Promise<boolean>) {
   if (await isOtherMember(c)) return reopen(c, from);
-  const s = await requireFresh(c, from, purpose);
+  const s = await requireFresh(c, returnTo(c, from), purpose);
   if (s instanceof Response) return s;
   if (!(await canFinish(s))) return c.redirect("/mypage");
   if ((await loadLinePermission(c, s.user.id)) !== "ask") return c.redirect(from);
@@ -68,5 +71,5 @@ export async function goToLine(c: C, from: RevokeFrom, purpose: string, canFinis
     asResponse: true,
   });
   const url = await redirectUrl(res);
-  return url ? redirectWithCookies(c, url, res.headers) : c.redirect(`${from}?line=failed`);
+  return url ? redirectWithCookies(c, url, res.headers) : c.redirect(returnTo(c, from, "failed"));
 }

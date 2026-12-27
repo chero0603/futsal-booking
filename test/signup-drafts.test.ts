@@ -1,12 +1,15 @@
-// 会員登録の途中の情報と一時画像を、登録をやり直したとき・やめたとき・会員がログインしたときに残さないこと（#191 の 20。docs/rules.md
-// 「会員登録の流れ」）。登録の完了と重なったときは test/signup-race.test.ts、画像の取り込みは test/social-icon.test.ts
+// 会員登録の途中の情報と一時画像を、登録をやり直したとき・やめたとき・会員がログインしたとき・ログアウトしたときに残さないこと（#191 の 20。
+// docs/rules.md「会員登録の流れ」）と、登録の完了の途中でそのどれかをした（離れた）ときに、後の操作のログインのままになること（#226）。登録の完了と
+// 「登録をやめる」が重なったときは test/signup-race.test.ts、画像の取り込みは test/social-icon.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { maskEmail } from "../src/domain/email.ts";
 import { type App, startApp } from "./app.ts";
 import {
   addAccount,
   addMember,
   claimsFrom,
+  comeBack,
   idToken,
   lastCode,
   rows,
@@ -14,9 +17,11 @@ import {
   signIn,
   signInWith,
   type Tab,
+  TARO,
 } from "./flows.ts";
 
 const NEW = "new@example.jp";
+const OTHER = "other@example.jp";
 const DONE = "/mypage/area?done=registered";
 const PICTURE = "https://profile.line-scdn.net/0hAbCdEf";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
@@ -143,28 +148,211 @@ test("始め直す途中の、どの問い合わせが失敗しても、前の�
   }
 });
 
-test("登録を完了する処理が先に受け取っていれば、始め直しても、会員がログインしても、その登録は、画像も付いて終わる", async (t) => {
-  for (const again of [
-    (_: App, tab: Tab) => startWithLine(t, tab, "U-2"),
-    (app: App, tab: Tab) => signIn(app, tab),
-    (app: App, tab: Tab) => signIn(app, tab, "other@example.jp"),
-  ]) {
+/** 登録の処理の途中で、同じブラウザの別のタブでできる、その登録から離れる操作。left は、離れた人の分（途中の情報と一時画像の数） */
+const LEAVES: {
+  name: string;
+  left: number[];
+  user: string | null;
+  leave: (t: TestContext, app: App, tab: Tab) => unknown;
+}[] = [
+  { name: "新しい人がメールで始め直す", left: [1, 0], user: null, leave: (_, app, tab) => signIn(app, tab, OTHER) },
+  { name: "新しい人が LINE で始め直す", left: [1, 1], user: null, leave: (t, _, tab) => startWithLine(t, tab, "U-9") },
+  { name: "会員がメールでログイン", left: [0, 0], user: "u1", leave: (_, app, tab) => signIn(app, tab) },
+  { name: "会員が LINE でログイン", left: [0, 0], user: "u1", leave: (t, _, tab) => startWithLine(t, tab, "line-1") },
+  { name: "この端末での確認を終える", left: [0, 0], user: null, leave: (_, _app, tab) => tab.post("/logout") },
+];
+const CREATE_USER = /^insert into "user"/i;
+/** 登録を済んだ印にし、離れたかを確かめる文 */
+const FINISH = 'UPDATE "verification" SET "value" = ? WHERE "identifier" = ?';
+/** 会員 u1 のいるアプリで、新しい人が、メールアドレスを確かめて画像を選び、「登録」を押すところ */
+async function pressing(t: TestContext) {
+  const app = startApp(t);
+  addMember(app);
+  addAccount(app, "line");
+  const tab = app.browser();
+  await signIn(app, tab, NEW);
+  assert.equal((await tab.upload("/signup", { username: "", icon: photo })).status, 400);
+  const form = await tab.get("/signup");
+  const iconVersion = /name="iconVersion" value="([a-f0-9]{64})"/.exec(form.text)?.[1] ?? assert.fail("画像が無い");
+  assert.deepEqual(left(app), [1, 1]);
+  return { app, tab, press: () => tab.post("/signup", { username: "はなこ", iconVersion }) };
+}
+/** 「登録」の処理の、place 番めの問い合わせの直前に leave を割り込ませる。fails なら、会員を作る文が失敗する。割り込めたかも返す */
+async function pressAndLeave(
+  { app, press }: Awaited<ReturnType<typeof pressing>>,
+  place: number,
+  leave: () => unknown,
+  fails = false,
+) {
+  let [count, isHit] = [0, false];
+  const before = async (sql: string, batch: string[] = []) => {
+    // 登録のお知らせのメールは、応答とは別に、後ろで送る
+    if (batch.concat(sql).some((text) => text.includes('"mailOutbox"'))) return;
+    if (count++ === place) {
+      isHit = true;
+      app.hook.before = () => {};
+      await leave();
+      app.hook.before = before;
+    }
+    if (fails && CREATE_USER.test(sql)) throw new Error("D1 の失敗");
+  };
+  app.hook.before = before;
+  const page = await press();
+  app.hook.before = () => {};
+  await app.settle();
+  return { page, isHit };
+}
+
+test("登録の完了の途中の、どの問い合わせの直前に離れても、会員を作れずに失敗したら、前の人の途中の情報と一時画像は残らない", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const { name, left: own, leave } of LEAVES) {
+    let place = 0;
+    for (let isHit = true; isHit; place++) {
+      const ready = await pressing(t);
+      const run = () => leave(t, ready.app, ready.tab);
+      ({ isHit } = await pressAndLeave(ready, place, run, true));
+      if (!isHit) await run();
+      assert.deepEqual(left(ready.app), own, `${name}（${place} 番め）`);
+      assert.deepEqual(rows(ready.app, "user", "id"), [["u1"]], name);
+      const { text } = await ready.tab.get("/signup");
+      assert.ok(!text.includes(NEW) && !text.includes(maskEmail(NEW)), `${name}（${place} 番め）`);
+    }
+    assert.ok(place > 5, `${name}: ${place}`);
+  }
+});
+
+test("登録の完了の途中の、どの問い合わせの直前に離れても、会員ができた後の、そのブラウザのログインは、後の操作のまま。作ったログインも残らず、本人は、普通にログインできる", async (t) => {
+  for (const { name, user, left: own, leave } of LEAVES) {
+    let place = 0;
+    let made = 0;
+    for (let isHit = true; ; place++) {
+      const ready = await pressing(t);
+      const { app, tab } = ready;
+      let result: Awaited<ReturnType<Tab["get"]>>;
+      ({ page: result, isHit } = await pressAndLeave(ready, place, () => leave(t, app, tab)));
+      if (!isHit) {
+        assert.equal(result.location, DONE, "離れていなければ、今までどおり");
+        break;
+      }
+      const at = `${name}（${place} 番め）`;
+      assert.deepEqual(rows(app, "session", "userId"), user ? [[user]] : [], at);
+      const mine = await tab.get("/mypage");
+      assert.deepEqual([mine.status, mine.text.includes(TARO)], user ? [200, true] : [302, false], at);
+      assert.deepEqual(left(app), own, at);
+      const isMade = rows(app, "user", "email").some(([email]) => email === NEW);
+      if (!isMade) {
+        assert.equal(result.location, "/login?error=signup_expired", at);
+        continue;
+      }
+      made++;
+      // 前の人の画面には、登録が済んだことと、ログインしてもらうことだけを出す
+      const { status, heading, links } = screen(result);
+      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", ["/login ログイン画面へ"]], at);
+      assert.match(result.text, /確かめたメールアドレスで、ログインしてください。/);
+      assert.doesNotMatch(result.text, /@example|@line|たろう|山田|other/, at);
+      assert.deepEqual(result.headers.getSetCookie(), [], at);
+      const [icon] = rows(app, "user", "email", "iconKey").flatMap(([email, key]) => (email === NEW ? [key] : []));
+      assert.ok(app.icons.has(`icons/${String(icon)}.webp`), `${at}: 画像も付いて終わる`);
+      assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage", at);
+    }
+    assert.ok(made > 5, `${name}: ${made}`);
+  }
+});
+
+test("予約の一覧から LINE で始めた登録の完了の途中で、会員がログインしたら、登録した人に、先にログアウトすることも知らせる。離れたか分からないだけなら、ログインの後に、予約の一覧へ戻れる", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const isLeft of [true, false]) {
     const app = startApp(t);
     addMember(app);
     const tab = app.browser();
+    const answer = lineAs(t, "U-1");
+    const back = await comeBack(tab, "line", (await tab.post("/login/line?next=%2Freservations")).location);
+    assert.equal((await tab.get(back.location ?? "")).location, "/signup");
+    answer.mock.restore();
+    await tab.post("/signup", { username: "はなこ", email: NEW, removeIcon: "1" });
+    const otp = lastCode(app);
+    app.hook.before = async (sql, batch = []) => {
+      if (!isLeft && batch.includes(FINISH)) throw new Error("D1 の失敗");
+      if (!isLeft || !CREATE_USER.test(sql)) return;
+      app.hook.before = () => {};
+      await signIn(app, tab);
+    };
+    const result = await tab.post("/signup/verify", { otp });
+    app.hook.before = () => {};
+    assert.match(result.text, /この端末でほかの人がログインしているときは、先に、マイページでログアウトしてください。/);
+    const link = isLeft ? "/login" : "/login?next=%2Freservations";
+    assert.deepEqual(screen(result).links, [`${link} ログイン画面へ`]);
+    const { location } = await tab.get(link);
+    assert.equal(location, isLeft ? "/mypage" : null);
+    if (location) assert.match((await tab.get(location)).text, /action="\/logout/, "開いた画面で、ログアウトできる");
+    else assert.equal((await signIn(app, tab, NEW, "?next=%2Freservations")).location, "/reservations");
+  }
+});
+
+test("登録の完了の途中で会員がログインした後に、できた会員のログイン状態を作れなくても、その会員の画面へは移さない", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { app, tab, press } = await pressing(t);
+  app.hook.before = async (sql) => {
+    if (!CREATE_USER.test(sql)) return;
+    app.hook.before = () => {};
+    await signIn(app, tab);
+    app.hook.before = (next) => {
+      if (/^insert into "session"/i.test(next)) throw new Error("D1 の失敗");
+    };
+  };
+  assert.equal(screen(await press()).heading, "会員登録は完了しました");
+  assert.deepEqual(rows(app, "session", "userId"), [["u1"]]);
+});
+
+test("登録の完了の途中で離れた後に、離れたかを確かめる問い合わせが失敗しても、そのブラウザのログインは、後の操作のまま", async (t) => {
+  t.mock.method(console, "error", () => {});
+  /** 離れた後に失敗する問い合わせ。残るログインの行は、作ったログインを消せたか、作れなかったときだけ、後の操作のものだけになる */
+  const failures: [string, boolean, (sql: string, batch: string[]) => boolean][] = [
+    ["確かめる文だけ", false, (_, batch) => batch.includes(FINISH)],
+    ["作ったログインを消す文も", true, (sql, batch) => batch.includes(FINISH) || /^DELETE FROM "session"/i.test(sql)],
+    ["ログインを作る文も", false, (sql, batch) => batch.includes(FINISH) || /^insert into "session"/i.test(sql)],
+  ];
+  for (const { name, user, leave } of LEAVES) {
+    for (const [failure, isKept, fails] of failures) {
+      const { app, tab, press } = await pressing(t);
+      app.hook.before = async (sql) => {
+        if (!CREATE_USER.test(sql)) return;
+        app.hook.before = () => {};
+        await leave(t, app, tab);
+        app.hook.before = (next, batch = []) => {
+          if (fails(next, batch)) throw new Error("D1 の失敗");
+        };
+      };
+      const result = await press();
+      app.hook.before = () => {};
+      const at = `${name}・${failure}`;
+      const { status, heading, links } = screen(result);
+      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", ["/login ログイン画面へ"]], at);
+      assert.deepEqual(result.headers.getSetCookie(), [], at);
+      const mine = await tab.get("/mypage");
+      assert.deepEqual([mine.status, mine.text.includes(TARO)], user ? [200, true] : [302, false], at);
+      assert.equal(rows(app, "session", "userId").length, (user ? 1 : 0) + (isKept ? 1 : 0), at);
+    }
+  }
+});
+
+test("LINE で始めた人が、届いたコードで登録を完了する途中で離れても、同じ", async (t) => {
+  for (const { name, user, leave } of LEAVES) {
+    const app = startApp(t);
+    addMember(app);
+    addAccount(app, "line");
+    const tab = app.browser();
     await startWithLine(t, tab);
-    const form = await tab.get("/signup");
-    const iconVersion = /name="iconVersion" value="([a-f0-9]{64})"/.exec(form.text)?.[1] ?? assert.fail("画像が無い");
-    await tab.post("/signup", { username: "はなこ", email: NEW, iconVersion });
+    await tab.post("/signup", { username: "はなこ", email: NEW, removeIcon: "1" });
     const otp = lastCode(app);
     app.hook.before = async (sql) => {
-      if (!/^insert into "user"/i.test(sql)) return;
+      if (!CREATE_USER.test(sql)) return;
       app.hook.before = () => {};
-      await again(app, tab);
+      await leave(t, app, tab);
     };
-    assert.equal((await tab.post("/signup/verify", { otp })).location, DONE);
-    const [icon] = rows(app, "user", "email", "iconKey").flatMap(([email, key]) => (email === NEW ? [key] : []));
-    assert.ok(app.icons.has(`icons/${String(icon)}.webp`));
+    assert.equal(screen(await tab.post("/signup/verify", { otp })).heading, "会員登録は完了しました", name);
+    assert.deepEqual(rows(app, "session", "userId"), user ? [[user]] : [], name);
+    assert.deepEqual(rows(app, "account", "accountId").flat(), ["line-1", "U-1"], name);
   }
 });
 

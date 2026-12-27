@@ -308,12 +308,12 @@ test("新規登録の完了: ほかで先に使われたアカウント・メー
   await assert.rejects(complete({ account: { providerId: "line", accountId: "" } }));
   const existing = rows(app, "user", "id").flat();
   const created = await complete({});
-  // 作った会員の ID を返す（LINE・Google の画像を、その会員のアイコンに取り込むため）
-  assert.deepEqual(created, {
-    userId: rows(app, "user", "id")
-      .flat()
-      .find((id) => !existing.includes(id)),
-  });
+  // 作った会員の ID（LINE・Google の画像を、その会員のアイコンに取り込むため）と、作ったログイン（端末が離れていたら、渡さずに消すため）を返す
+  const userId = rows(app, "user", "id")
+    .flat()
+    .find((id) => !existing.includes(id));
+  assert.deepEqual([[created.token, created.userId]], rows(app, "session", "token", "userId"));
+  assert.equal(created.userId, userId);
   await assert.rejects(complete({ account: { providerId: "other", accountId: "x" } }));
   assert.equal(rows(app, "user", "id").length, 2);
 });
@@ -623,6 +623,31 @@ test("裏で画面を取り直す要求と、スクリプトが呼ぶ API は、
   tab.headers.set(FETCH_MODE, "navigate");
   assert.match(setCookie(await tab.get("/"), "better-auth.session_token"), /; Max-Age=5184000/);
   assert.deepEqual(expires(), [at(62 * DAY)]);
+});
+
+test("アプリの中の会員が、フォームの無い画面だけを開いても、ログインの期限が延び、本人確認の前のログインは終わる", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = app.browser();
+  tab.headers.set("user-agent", "Mozilla/5.0 (iPhone) FutsalApp/1.0.0 (/mypage)");
+  await signIn(app, tab);
+  for (const [day, path] of [
+    [2, "/help/recovery"],
+    [4, "/help/delete-account"],
+  ] as const) {
+    t.mock.timers.setTime(T0 + day * DAY);
+    const res = await tab.get(path);
+    assert.doesNotMatch(res.text, /<form/, path);
+    assert.match(setCookie(res, "better-auth.session_token"), /; Max-Age=5184000/, path);
+    assert.deepEqual(rows(app, "session", "expiresAt"), [[at((60 + day) * DAY)]], path);
+
+    assert.equal((await tab.get("/email/change")).location, "/reauth");
+    await tab.post("/reauth/email");
+    await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+    assert.equal(rows(app, "session").length, 2, "前のログインは、次の画面を開くまで残る");
+    await tab.get(path);
+    assert.equal(rows(app, "session").length, 1, path);
+  }
 });
 
 test("裏で画面を取り直した応答が、別の会員のログインか、本人確認の応答より後に届いても、新しいログインが残る", async (t) => {

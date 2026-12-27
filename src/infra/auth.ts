@@ -154,8 +154,9 @@ function authHooks(
         return;
       }
 
-      // 共用の端末で、前の人が確かめた状態（登録の途中の情報と一時画像）を切る。その人の登録を受け付けている間でも、失敗すれば途中の情報が戻るので、
-      // Cookie はいつも消す。登録の完了でのログインは、本人のものなので残す（二重に送ったときに、受け付けたと答える）
+      // 共用の端末で、前の人が確かめた状態（登録の途中の情報と一時画像）を切り、Cookie も消す。その人の登録を受け付けている間なら、その登録が
+      // 失敗しても途中の情報は戻らず、会員ができても、この端末のログインは替わらない。登録の完了でのログインは、本人のものなので残す（二重に送った
+      // ときに、受け付けたと答える）
       const signUpCookie = signUpCookieName(config);
       const signUp = ctx.getCookie(signUpCookie);
       if (signUp && ctx.path !== SIGNUP_COMPLETE_PATH) {

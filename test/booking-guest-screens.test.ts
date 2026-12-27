@@ -240,20 +240,34 @@ for (const [way, login] of Object.entries(WAYS)) {
   });
 }
 
-test("前の人の会員登録を受け付けている間にログインしても、その登録が失敗して入力し直せるように戻ったときに、前の人の画面には戻らない（共用の端末）", async (t) => {
-  const app = umi(t);
-  addMember(app);
-  const tab = app.browser();
-  await identify(app, tab);
-  const path = await book(tab);
-  const rename = (from: string, to: string) =>
-    app.db.exec(`UPDATE "verification" SET "identifier" = replace("identifier", '${from}:', '${to}:')`);
-  rename("signup", "signup-claimed");
-  t.mock.timers.tick(MINUTE); // 次の確認コードを送れるようになるまで待つ
-  await signIn(app, tab);
-  rename("signup-claimed", "signup");
-  app.db.exec('DELETE FROM "session"'); // ログインが、ほかの端末から切られる
-  for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
+test("前の人の会員登録の処理の途中で、確認を終えるか、会員がログインすると、その登録が失敗しても、前の人の画面には戻らない（共用の端末）", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const leave of [
+    (_: App, tab: Tab) => tab.post("/logout?from=court"),
+    (app: App, tab: Tab) => signIn(app, tab),
+  ]) {
+    t.mock.timers.reset();
+    // 会員登録の期限は DB の時計でも比べるので、今の時刻で動かす
+    const app = umi(t, Date.now());
+    addMember(app);
+    const tab = app.browser();
+    await identify(app, tab);
+    const date = addDays(dateOf(new Date()), 2);
+    const slot = at("/book", { date });
+    const path = await book(tab, { terms: termsOf((await tab.get(slot)).text) }, slot);
+    app.db.exec('DELETE FROM "throttle"'); // 次の確認コードを、すぐ送れるようにする
+    app.hook.before = async (sql) => {
+      if (!/^insert into "user"/i.test(sql)) return;
+      app.hook.before = () => {};
+      await leave(app, tab);
+      throw new Error("D1 の失敗");
+    };
+    assert.equal((await tab.post("/signup", { username: "はなこ" })).status, 500);
+    app.db.exec('DELETE FROM "session"'); // ログインが、ほかの端末から切られる
+    for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
+    assert.match((await tab.get("/signup")).location ?? "", /^\/login/);
+    assert.deepEqual(rows(app, "verification"), []);
+  }
 });
 
 test("確かめた後に同じアドレスの会員ができたら、ログインしてもらう。利用を停止された会員は、登録なしでも予約できない", async (t) => {

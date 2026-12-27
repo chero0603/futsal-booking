@@ -625,6 +625,53 @@ test("違う LINE でやり直す途中でやめても、次も LINE を選び�
   }
 });
 
+/** LINE の画面の URL に、自動ログインを止める印が付いているか。LINE の画面へ送られなければ、移った先 */
+const isAutoLoginOff = (location: string | null) =>
+  location?.startsWith("https://access.line.me/")
+    ? new URL(location).searchParams.get("disable_auto_login") === "true"
+    : location;
+
+test("LINE を選び直す画面を開いたまま 10 分を過ぎて押しても、本人確認の後にもう一度押すと、LINE を選び直せる。選び直すところでなければ、LINE の自動ログインを止めない", async (t) => {
+  for (const at of SCREENS)
+    for (const [why, isChoosing] of [
+      ["?line=other&choose=1", true],
+      ["?line=more&choose=1", true],
+      ["?line=cancelled&choose=1", true],
+      ["?line=failed&choose=1", true],
+      ["?line=cancelled", false],
+      ["", false],
+    ] as const) {
+      const { app, tab } = await ready(t);
+      const { text } = await tab.get(`${at.path}${why}`);
+      t.mock.timers.tick(11 * MINUTE);
+      const late = await tab.post(`${at.path}/revoke${isChoosing ? "?choose=1" : ""}`, sentBy(text));
+      assert.equal(late.location, "/reauth", why);
+      await tab.post("/reauth/email");
+      await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+      const { location } = await tab.get("/reauth/done");
+      // 押した人は、わけをもう見ているので、本人確認の後には出さない
+      assert.equal(location, `${at.path}${isChoosing ? "?choose=1" : ""}`, why);
+      assert.deepEqual(screen(await tab.get(location ?? "")).notices, [], why);
+      assert.equal(isAutoLoginOff((await press(tab, location ?? "", GO)).location), isChoosing, why);
+    }
+});
+
+test("LINE を選び直すときに、LINE の画面の URL を作れずに戻っても、次に押すと、LINE を選び直せる", async (t) => {
+  for (const at of SCREENS)
+    for (const why of ["?line=other&choose=1", ""]) {
+      const { app, tab } = await ready(t);
+      const { secrets } = app.bindings;
+      const { line } = secrets;
+      const { text } = await tab.get(`${at.path}${why}`);
+      secrets.line = undefined;
+      const { location } = await tab.post(`${at.path}/revoke${why && "?choose=1"}`, sentBy(text));
+      secrets.line = line;
+      assert.equal(location, `${at.path}?line=failed${why && "&choose=1"}`);
+      assert.deepEqual(screen(await tab.get(location ?? "")).notices, [FAILURES.failed]);
+      assert.equal(isAutoLoginOff((await press(tab, location ?? "", GO)).location), why !== "");
+    }
+});
+
 test("取り消した印は、書き換えるか、その後に LINE でログインすると使わない（許可がまた付くため）", async (t) => {
   for (const at of SCREENS) {
     const { app, tab } = await ready(t);
