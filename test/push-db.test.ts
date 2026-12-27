@@ -162,14 +162,15 @@ const CASES: Record<
     body: "うみ・Aコート\n2026年12月25日（金） 10:00〜12:00",
   },
   施設による予約の取り消し: {
-    run: async ({ tab, staff }) => press(staff, `${TOP}/bookings/${idOf(await book(tab))}`, "0円で取り消す"),
+    run: async ({ tab, staff }) =>
+      press(staff, `${TOP}/bookings/${idOf(await book(tab))}`, "お客さんの連絡で、0円で取り消す"),
     title: "予約を取り消しました",
     body: `うみ・Aコート\n${WHEN}`,
   },
   施設による申し込みの取り消し: {
     run: async ({ tab, staff, id }) => {
       const entered = await enter(tab, entryOf(id, { general: 2 }));
-      await press(staff, `${EVENTS}/${id}/entries/${idOf(entered)}/cancel`, "0円で取り消す");
+      await press(staff, `${EVENTS}/${id}/entries/${idOf(entered)}/cancel`, "お客さんの連絡で、0円で取り消す");
     },
     title: "予約を取り消しました",
     body: `うみ・エンジョイ個サル\n${WHEN}`,
@@ -195,7 +196,7 @@ const CASES: Record<
     run: async ({ app, tab, staff, id }) => {
       const held = fillUp(app, id);
       await wait(tab, id);
-      await press(staff, `${EVENTS}/${id}/entries/${held}/cancel`, "取り消しを確定する");
+      await press(staff, `${EVENTS}/${id}/entries/${held}/cancel`, "施設の都合で取り消す");
     },
     title: "イベントに空きが出ました",
     body: `うみ・エンジョイ個サル\n${WHEN}`,

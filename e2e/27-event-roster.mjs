@@ -105,7 +105,7 @@ await step(
       await page.waitForURL(`${LIST}/${PICKUP}?done=entry-canceled#e-${entry.id}`);
     };
     const mark = log.length;
-    await cancel(hanako, "筏 花子", "規定どおりで取り消す");
+    await cancel(hanako, "筏 花子", "お客さんの連絡で、規定どおり取り消す");
     assert.deepEqual(statusOf(hanako), ["canceled", 1750]);
     const mail = await waitMail((m) => m.to === people.hanako.email && /予約を取り消しました/.test(m.subject), mark);
     for (const line of [

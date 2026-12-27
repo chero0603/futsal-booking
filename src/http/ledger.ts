@@ -1,7 +1,7 @@
 // スタッフが毎日使う画面（台帳・「今日」・イベント・お客さん）で、いっしょに使うもの（施設と予約を開く、台帳の表で動かした先、
-// コートの名前とふさがり、予約の状態、受付、施設が取り消すときのキャンセル料、見られる日）
+// コートの名前とふさがり、予約の状態、受付、スタッフが取り消すときの側とキャンセル料、見られる日）
 import { z } from "zod";
-import { isActive } from "../domain/booking.ts";
+import { type Canceler, isActive } from "../domain/booking.ts";
 import { feeAt } from "../domain/cancel-fee.ts";
 import { DAY_END, yen } from "../domain/court-rate.ts";
 import { canChange } from "../domain/event-status.ts";
@@ -73,7 +73,7 @@ export function stateOf({ status, cancelFee, arrivedBy }: Pick<Booking, "status"
   return `${status === "canceled" ? "取り消し" : "来なかった"}（キャンセル料 ${yen(cancelFee ?? 0)}）`;
 }
 
-// ---------- 受付と、施設の取り消し（予約と、イベントの申し込みで使う） ----------
+// ---------- 受付と、スタッフの取り消し（予約と、イベントの申し込みで使う） ----------
 
 type Visitable = Parameters<typeof visitsOf>[0];
 /** 受付の操作のボタンの値。見ていた状態も入れ、ほかの人が先に変えていたら、合わなくなるようにする */
@@ -101,30 +101,37 @@ export async function sentVisit(c: C, booking: Visitable) {
 
 /** 取り消す予約か申し込み。版（version）があるのは、予約だけ */
 type Charged = Parameters<typeof feeAt>[0] & { status: string; version?: number };
+/** スタッフが選ぶ、取り消した側の名前 */
+const SIDES: Record<Canceler, string> = { customer: "お客さんの連絡", staff: "施設の都合" };
 /**
- * 選べるキャンセル料と、操作の記録に残す文。value は、ボタンの値。見ていた版・状態・規定の額（regular）も入れ、ほかの人が先に
- * 変えたか、次の段が始まったら、合わなくなるようにする
+ * 選べる、取り消した側（canceledBy）とキャンセル料の組と、操作の記録に残す文。施設の都合なら 0 円だけ。value は、ボタンの値。見ていた版・
+ * 状態・規定の額（regular）も入れ、ほかの人が先に変えたか、次の段が始まったら、合わなくなるようにする
  */
 function feeChoices(booking: Charged) {
   const { fee: regular } = feeAt(booking, new Date());
-  const choices = regular
+  const choices: { fee: number; canceledBy: Canceler; label: string }[] = regular
     ? [
-        { fee: regular, label: "規定どおりで取り消す" },
-        { fee: 0, label: "0円で取り消す" },
+        { fee: regular, canceledBy: "customer", label: "お客さんの連絡で、規定どおり取り消す" },
+        { fee: 0, canceledBy: "customer", label: "お客さんの連絡で、0円で取り消す" },
+        { fee: 0, canceledBy: "staff", label: "施設の都合で、0円で取り消す" },
       ]
-    : [{ fee: 0, label: "取り消しを確定する" }];
-  return choices.map(({ fee, label }) => ({
+    : [
+        { fee: 0, canceledBy: "customer", label: "お客さんの連絡で取り消す" },
+        { fee: 0, canceledBy: "staff", label: "施設の都合で取り消す" },
+      ];
+  return choices.map(({ fee, canceledBy, label }) => ({
     fee,
+    canceledBy,
     label,
-    value: [booking.version, booking.status, regular, fee].join(),
-    detail: `キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`,
+    value: [booking.version, booking.status, regular, fee, canceledBy].join(),
+    detail: `${SIDES[canceledBy]}、キャンセル料 ${fee === regular ? yen(fee) : `${yen(regular)} → ${yen(fee)}`}`,
   }));
 }
-/** 押したボタン（値が sent）のキャンセル料。いまの画面のボタンの値と違えば undefined（そのときは、FEE_CHANGED を付けて出し直す） */
+/** 押したボタン（値が sent）の、取り消した側とキャンセル料。いまの画面のボタンの値と違えば undefined（そのときは、FEE_CHANGED を付けて出し直す） */
 export const chosenFee = (booking: Charged, sent: string | undefined) =>
   feeChoices(booking).find(({ value }) => value === sent);
 export const FEE_CHANGED = "予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。";
-/** 施設が取り消すときの、規定のキャンセル料の文と、選べる金額 */
+/** スタッフが取り消すときの、規定のキャンセル料の文と、確定するボタン */
 export function cancelFees(booking: Charged) {
   const { percent, fee } = feeAt(booking, new Date());
   return {
