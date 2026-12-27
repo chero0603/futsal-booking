@@ -122,11 +122,23 @@ test("ログインの Cookie だけが消えて、同じ会員がログインし
 });
 
 const LOGIN = "better-auth.session_token";
-/** 受け取る設定にしたスマホで、ログインしたまま、開いたままだったログインの画面で、もう一度ログインする。old は、前のログインの Cookie */
-async function signedInTwice(t: TestContext) {
+const OLD = `ExponentPushToken[${"b".repeat(22)}]`;
+/**
+ * 受け取る設定にしたスマホで、ログインしたまま、開いたままだったログインの画面で、もう一度ログインする。old は、前のログインの Cookie。
+ * left は、もっと前のログインに残っている番号（ログインし直したときに設定を移すようになる前からのもの）
+ */
+async function signedInTwice(t: TestContext, left?: string) {
   const { app, tab } = await signedIn(t);
+  const first = rows(app, "session", "id")[0]?.[0] ?? assert.fail();
   await signIn(app, inApp(tab));
   await tab.post("/push", { token: TOKEN });
+  if (left)
+    app.db
+      .prepare(
+        `INSERT INTO "pushDevice" ("rowid", "sessionId", "token", "deviceIdHash")
+         SELECT "rowid" - 1, ?, ?, "deviceIdHash" FROM "pushDevice"`,
+      )
+      .run(first, left);
   const old = tab.cookies.get(LOGIN) ?? assert.fail();
   t.mock.timers.tick(2 * MINUTE);
   assert.equal((await signIn(app, tab)).location, "/mypage");
@@ -163,6 +175,20 @@ test("ログインしたまま、もう一度ログインしても、受け取�
       await tab.post("/push/off");
       assert.deepEqual(rows(app, "pushDevice", "token"), []);
     });
+  await t.test("もっと前のログインに古い番号が残っていても、いまの番号で受け取り続ける", async (s) => {
+    const { app, tab } = await signedInTwice(s, OLD);
+    assert.equal(askOf(await tab.get("/mypage")), null);
+    await tab.post("/sessions/revoke-others", { member: "u1" });
+    assert.deepEqual(rows(app, "pushDevice", "token"), [[TOKEN]]);
+  });
+  await t.test(
+    "その間に番号が変わり、前のログインで開いたマイページから、受け取る設定にすると、いまの番号だけになる",
+    async (s) => {
+      const { app, tab } = await signedInTwice(s);
+      await tab.post("/push", { token: OLD });
+      assert.deepEqual(rows(app, "pushDevice", "token"), [[OLD]]);
+    },
+  );
   await t.test("前のログインで開いたマイページから、やめる", async (s) => {
     const { app, tab } = await signedInTwice(s);
     await tab.post("/push/off");

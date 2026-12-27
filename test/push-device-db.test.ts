@@ -358,9 +358,7 @@ test("本人確認を終える瞬間に、ほかの端末からログアウト�
 
 test("受け取る設定にする間に、ほかの端末からログアウトされていたら、送る相手に残さない", async (t) => {
   const { app, tab } = await signedIn(t);
-  app.hook.before = (sql) => {
-    if (sql.includes('INTO "pushDevice"')) app.db.exec('DELETE FROM "session"');
-  };
+  beforeBatch(app, 'INTO "pushDevice"', () => app.db.exec('DELETE FROM "session"'));
   await turnOn(tab, PHONE);
   assert.deepEqual(devices(app), []);
 });

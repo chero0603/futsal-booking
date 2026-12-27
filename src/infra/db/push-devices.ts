@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { changed } from "./rows.ts";
 
+/** 設定を結ぶログイン */
+type Login = { id: string; userId: string };
+/** ログイン（of）の設定と、同じスマホ（端末の Cookie のハッシュ）の、本人のほかのログインに残っているものを外す文 */
+const removal = (db: D1Database, of: Login, deviceIdHash: string | null) =>
+  db
+    .prepare(
+      `DELETE FROM "pushDevice" WHERE "sessionId" = ?1
+       OR ("deviceIdHash" = ?2 AND "sessionId" IN (SELECT "id" FROM "session" WHERE "userId" = ?3))`,
+    )
+    .bind(of.id, deviceIdHash, of.userId);
+
 // 予約のお知らせを、アプリの通知でも受け取るスマホ（pushDevice。docs/booking.md「スマホの通知」）。ログイン 1 つに、1 台
 export const pushDeviceStore = (db: D1Database) => ({
   /** email を確かめたアドレスに持つ会員が、いま受け取る設定にしているスマホ。期限の切れたログインのものは除く */
@@ -24,16 +35,18 @@ export const pushDeviceStore = (db: D1Database) => ({
     (await db.prepare('SELECT 1 FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).first()) !== null,
 
   /**
-   * 受け取る設定にする。同じスマホ（token）で受け取っていた、前の会員の設定は消える。間にログアウトしていれば、何もしない。
-   * deviceIdHash は、端末の Cookie のハッシュ（leave で使う）
+   * 受け取る設定にする。同じスマホの、本人の前の番号と、同じ番号（token）で受け取っていた、前の会員の設定は消える。間にログアウトして
+   * いれば、設定を残さない。deviceIdHash は、端末の Cookie のハッシュ（leave で使う）
    */
-  add: async (sessionId: string, token: string, deviceIdHash: string | null) => {
-    await db
-      .prepare(
-        'INSERT OR REPLACE INTO "pushDevice" ("sessionId", "token", "deviceIdHash") SELECT "id", ?, ? FROM "session" WHERE "id" = ?',
-      )
-      .bind(token, deviceIdHash, sessionId)
-      .run();
+  add: async (to: Login, token: string, deviceIdHash: string | null) => {
+    await db.batch([
+      removal(db, to, deviceIdHash),
+      db
+        .prepare(
+          'INSERT OR REPLACE INTO "pushDevice" ("sessionId", "token", "deviceIdHash") SELECT "id", ?, ? FROM "session" WHERE "id" = ?',
+        )
+        .bind(token, deviceIdHash, to.id),
+    ]);
   },
 
   /**
@@ -55,30 +68,26 @@ export const pushDeviceStore = (db: D1Database) => ({
    * 受け取っていると分からず、前のログインが終わったときに、知らせずに届かなくなるため。移したか、すでに to のものなら true。期限の切れた
    * ものは移さない。
    *
-   * ログインした時点では、新しい Cookie が端末に届くか分からないので、まだ使えるログイン（keep。トークン）のものは移さない。その分は、本人確認
-   * の後の sessions.replace か、いま使っているログインで設定を見せる画面（src/http/push.ts。keep は null）が移す
+   * ログインした時点では、新しい Cookie が端末に届くか分からないので、いちばん新しいものが、まだ使えるログイン（keep。トークン）のものなら、何も
+   * 移さない（もっと古い番号も）。その分は、本人確認の後の sessions.replace か、いま使っているログインで設定を見せる画面（src/http/push.ts。
+   * keep は null）が移す
    */
-  follow: async (deviceIdHash: string, to: { id: string; userId: string }, keep: string | null, now: Date) =>
+  follow: async (deviceIdHash: string, to: Login, keep: string | null, now: Date) =>
     changed(
       db
         .prepare(
           `UPDATE "pushDevice" SET "sessionId" = ?1
            WHERE EXISTS (SELECT 1 FROM "session" WHERE "id" = ?1) AND "rowid" =
            (SELECT max(d."rowid") FROM "pushDevice" d JOIN "session" s ON s."id" = d."sessionId"
-            WHERE d."deviceIdHash" = ?2 AND s."userId" = ?3 AND s."token" IS NOT ?4 AND s."expiresAt" > ?5)`,
+            WHERE d."deviceIdHash" = ?2 AND s."userId" = ?3 AND s."expiresAt" > ?5)
+           AND "sessionId" NOT IN (SELECT "id" FROM "session" WHERE "token" = ?4)`,
         )
         .bind(to.id, deviceIdHash, to.userId, keep, now.toISOString()),
     ),
 
-  /** このスマホで受け取るのをやめる。ログイン（of）のものと、同じスマホの、本人のほかのログインに残っているもの */
-  remove: async (of: { id: string; userId: string }, deviceIdHash: string | null) => {
-    await db
-      .prepare(
-        `DELETE FROM "pushDevice" WHERE "sessionId" = ?1
-         OR ("deviceIdHash" = ?2 AND "sessionId" IN (SELECT "id" FROM "session" WHERE "userId" = ?3))`,
-      )
-      .bind(of.id, deviceIdHash, of.userId)
-      .run();
+  /** このスマホで受け取るのをやめる。同じスマホの、本人のほかのログインに残っているものも外す */
+  remove: async (of: Login, deviceIdHash: string | null) => {
+    await removal(db, of, deviceIdHash).run();
   },
 
   /** もう届かないスマホを、だれの設定からも外す */
