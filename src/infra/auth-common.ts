@@ -2,6 +2,7 @@
 // 送信待ちのメールの組み立て（mailQueues。画面の処理でも使う。src/app.ts）
 import { connect } from "cloudflare:sockets";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { APIError, getSessionFromCtx } from "better-auth/api";
 import type { EmailOTPOptions } from "better-auth/plugins/email-otp";
 import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
@@ -84,6 +85,20 @@ export const passkeyPlugin = ({ baseUrl }: AppConfig, rpName: string) =>
     origin: baseUrl,
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
+
+/** 画面のスクリプト（src/client/passkey.client.js）が直接呼ぶ、パスキーの登録 */
+const PASSKEY_REGISTRATION = new Set(["/passkey/generate-register-options", "/passkey/verify-registration"]);
+
+/**
+ * 残っていた画面から、後でログインした人のパスキーを作らせない（ほかの送信は src/http/opened-by.ts が確かめる）。スクリプトが送る、画面を
+ * 開いた人の番号を、ログイン中の人と比べ、番号が無くても断る
+ */
+export async function refuseSwitched(ctx: Parameters<typeof getSessionFromCtx>[0]) {
+  if (!PASSKEY_REGISTRATION.has(ctx.path)) return;
+  const current = await getSessionFromCtx(ctx);
+  if (current && current.user.id !== ctx.headers?.get("x-opened-by"))
+    throw new APIError("CONFLICT", { code: "MEMBER_SWITCHED", message: "Opened by another member" });
+}
 
 /**
  * Better Auth を作り、画面の処理に渡す部分（API とリクエストの処理）だけを返す。インスタンスは options（秘密と D1）を持つので、そのまま

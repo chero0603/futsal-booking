@@ -13,6 +13,7 @@ import {
   OWNER,
   rows,
   screen,
+  sendOwn,
   signedInStaff,
   staffTab,
   type Tab,
@@ -67,16 +68,16 @@ test("招待された人は、参加するときに自分の名前を入れる�
     ["　 ", "名前を入力してください。"],
     ["あ".repeat(31), "名前は30文字以内で入力してください。"],
   ] as const) {
-    const invalid = screen(await tab.post("/staff/invitations/i1/accept", { name }));
+    const invalid = screen(await sendOwn(tab, "/staff/invitations/i1/accept", { name }));
     assert.deepEqual([invalid.status, invalid.errors["name"]], [400, error]);
     assert.deepEqual([joined(app), nameOf(app, NEWCOMER)], [before, ""], "参加も、名前の保存もしない");
   }
   assert.equal(
-    screen(await tab.post("/staff/invitations/i1/accept", { name: "あ".repeat(31) })).values["name"]?.length,
+    screen(await sendOwn(tab, "/staff/invitations/i1/accept", { name: "あ".repeat(31) })).values["name"]?.length,
     31,
   );
 
-  const accepted = await tab.post("/staff/invitations/i1/accept", { name: " 高橋 一 " });
+  const accepted = await sendOwn(tab, "/staff/invitations/i1/accept", { name: " 高橋 一 " });
   assert.equal(accepted.location, `${ACCOUNT}?done=joined`);
   assert.equal(nameOf(app, NEWCOMER), "高橋 一");
   assert.equal(joined(app).length, before.length + 1);
@@ -86,7 +87,7 @@ test("招待された人は、参加するときに自分の名前を入れる�
   const next = await tab.get(ACCOUNT);
   assert.equal(next.text.match(/<input id="name"/g)?.length, 1);
   assert.match(next.text, /名前を保存する/);
-  assert.equal((await tab.post("/staff/invitations/i2/accept")).location, `${ACCOUNT}?done=joined`);
+  assert.equal((await sendOwn(tab, "/staff/invitations/i2/accept")).location, `${ACCOUNT}?done=joined`);
   assert.equal(nameOf(app, NEWCOMER), "高橋 一");
 });
 
@@ -105,22 +106,25 @@ test("招待が 2 つ以上届いている人が、名前の欄で Enter を押�
   inviteStaff(app, "i2", "t2", NEWCOMER);
   assert.deepEqual(await targets(), ["/staff/name", "/staff/invitations/i1/accept", "/staff/invitations/i2/accept"]);
   const before = joined(app);
-  assert.equal((await tab.post("/staff/name", { name: "高橋 一" })).location, `${ACCOUNT}?done=named`);
+  assert.equal((await sendOwn(tab, "/staff/name", { name: "高橋 一" })).location, `${ACCOUNT}?done=named`);
   assert.deepEqual([joined(app), nameOf(app, NEWCOMER)], [before, "高橋 一"]);
   // 名前を保存しなくても、入れたまま参加できる
   app.db.exec(`UPDATE "staffUser" SET "name" = '' WHERE "email" = '${NEWCOMER}'`);
-  assert.equal((await tab.post("/staff/invitations/i2/accept", { name: "高橋" })).location, `${ACCOUNT}?done=joined`);
+  assert.equal(
+    (await sendOwn(tab, "/staff/invitations/i2/accept", { name: "高橋" })).location,
+    `${ACCOUNT}?done=joined`,
+  );
   assert.deepEqual([joined(app).length, nameOf(app, NEWCOMER)], [before.length + 1, "高橋"]);
 });
 
 test("自分の名前は、あとからアカウントの画面で直せる。直すと、スタッフの一覧に出る", async (t) => {
   const { app, tab } = await opened(t);
-  const saved = await tab.post("/staff/name", { name: "店長" });
+  const saved = await sendOwn(tab, "/staff/name", { name: "店長" });
   assert.equal(saved.location, `${ACCOUNT}?done=named`);
   const page = screen(await tab.get(saved.location ?? ""));
   assert.deepEqual([page.notices, page.values["name"]], [["info: 名前を保存しました。"], "店長"]);
   assert.equal((await listed(tab))[0]?.startsWith(`店長 ${OWNER} 代表者`), true);
-  const invalid = screen(await tab.post("/staff/name", { name: "" }));
+  const invalid = screen(await sendOwn(tab, "/staff/name", { name: "" }));
   assert.deepEqual([invalid.status, invalid.errors["name"]], [400, "名前を入力してください。"]);
   assert.equal(nameOf(app, OWNER), "店長");
   assert.equal((await app.browser().post("/staff/name", { name: "だれか" })).location, `/staff/login?next=${ACCOUNT}`);

@@ -25,6 +25,10 @@ export const keptAfterLeaving = (auditDays: number) => html`<h2>残るものと�
 export const memberBox = (v: { username: string; iconKey: string | null | undefined; email: string }) => html`
 <div class="callout whose">${iconImage(v.iconKey, 48)}<span><span class="sub">この方の会員情報を変えます</span><br><strong>${v.username}</strong><br>${v.email}</span></div>`;
 
+/** スタッフとサービス管理者のパスキーを、だれのアカウント（email）に登録するか */
+export const accountBox = (email: string) => html`
+<div class="callout whose"><span><span class="sub">このアカウントに登録します</span><br><strong>${email}</strong></span></div>`;
+
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";

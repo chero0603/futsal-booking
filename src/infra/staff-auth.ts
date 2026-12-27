@@ -18,6 +18,7 @@ import {
   createBetterAuth,
   mailQueues,
   passkeyPlugin,
+  refuseSwitched,
   sendCodeQuietly,
 } from "./auth-common.ts";
 import type { Logger } from "./log.ts";
@@ -76,7 +77,10 @@ export function createStaffAuth(
     basePath: "/staff/api/auth",
     // 使い続けても延ばさない（辞めた人の端末に、ログインが残り続けないようにする）
     session: { ...staffModels.session, expiresIn: SESSION_SEC, disableSessionRefresh: true, freshAge: FRESH_AGE_SEC },
-    hooks: { after: passkeyNotice({ ...config, appName }, queueMail) },
+    hooks: {
+      before: createAuthMiddleware(refuseSwitched),
+      after: passkeyNotice({ ...config, appName }, queueMail),
+    },
     databaseHooks,
     plugins: [
       emailOTP({ ...CODE_RULES, sendVerificationOTP: sendCodeQuietly({ config, secrets }, appName, log) }),
