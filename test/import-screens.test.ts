@@ -760,6 +760,7 @@ test("長すぎる表は、読む前に、次にすることを出して断る�
     const res = await keeps(app, () => tab.post(PATH, body));
     const { status, heading, errors } = screen(res);
     assert.deepEqual([status, heading, errors], [400, "お客さんの名簿を取り込む", { text: TOO_LONG }]);
+    assert.doesNotMatch(res.text, /あああ|09000000001/, "送られた値は返さない");
   };
   await refused({ ...part, text: sized(1_000_001) });
   const long = `"2","${"あ".repeat(2_100_000)}","09000000001","",""`;
