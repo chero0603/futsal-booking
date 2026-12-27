@@ -202,14 +202,15 @@ const insertEvent = (db: D1Database, tenantId: string, v: NewEvent, { id, startA
       ...signValues(v),
     );
 
-/** イベントの行のとおりに、使う面をふさぐ文。中止したイベントではふさがない */
-const occupy = (db: D1Database, tenantId: string, eventIds: string[]) =>
+/** イベントの行のとおりに、使う面をふさぐ文。中止したイベントではふさがず、もうふさいであるイベントは、とばす */
+export const occupy = (db: D1Database, tenantId: string, eventIds: string[]) =>
   db
     .prepare(
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId")
        SELECT lower(hex(randomblob(16))), e."tenantId", court."value", e."startAt", e."endAt", e."id"
        FROM "event" e, json_each(e."courtIds") court
-       WHERE e."tenantId" = ? AND e."id" IN (SELECT "value" FROM json_each(?)) AND e."canceledAt" IS NULL`,
+       WHERE e."tenantId" = ? AND e."id" IN (SELECT "value" FROM json_each(?)) AND e."canceledAt" IS NULL
+         AND NOT EXISTS (SELECT 1 FROM "courtUse" u WHERE u."tenantId" = e."tenantId" AND u."eventId" = e."id")`,
     )
     .bind(tenantId, JSON.stringify(eventIds));
 /** イベントのふさがりを、イベントの行のとおりに作り直す文。行を変えなかったときは同じものに戻り、中止したときは空く */

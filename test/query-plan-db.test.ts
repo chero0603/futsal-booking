@@ -132,6 +132,32 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
     if (name !== "list") await check(name, read, ["u|courtUse", "startAt|id|bookingId"], "[<=>]");
 });
 
+test("1 週間分の複製と取り消しは、もとの週と、送られた回と、その回で入れたものだけを読む。ほかの回と、ほかの施設は読まない", async () => {
+  const { weekCopies, check } = await opened();
+  const [from, to] = [new Date("2026-12-20T15:00:00Z"), new Date("2026-12-27T15:00:00Z")];
+  const [run, slot] = ["r1", span(h(19), h(21))];
+  const row = { n: "0", id: "e1", from: "e0", courtIds: ["A", "B"], note: "", ...slot };
+  const rows = [
+    { ...row, kind: "event" as const },
+    { ...row, n: "1", kind: "closure" as const },
+  ];
+  const ofRun = {
+    look: () => weekCopies.look("t1", run, rows),
+    add: () => weekCopies.add("t1", run, rows, STAFF),
+    find: () => weekCopies.find("t1", run),
+    cancel: () => weekCopies.cancel("t1", run, STAFF),
+  };
+  for (const [name, read] of Object.entries(ofRun)) await check(name, read, ["e|i|event|importRun", "importId|id"]);
+  for (const name of ["find", "cancel"] as const) await check(name, ofRun[name], ["n|w", "eventId"]);
+  // ふさがりは、面と日時か、ID の範囲か、イベントで引く
+  const list = () => weekCopies.list("t1");
+  for (const [name, read] of Object.entries({ ...ofRun, list }))
+    await check(name, read, ["u|courtUse", "startAt|id|eventId"], "[<=>]");
+  await check("list", list, ["e|i", "importId|tenantId"]);
+  const source = () => weekCopies.source("t1", from, to);
+  await check("source", source, ["u|event|booking", "startAt"], ">");
+});
+
 test("毎晩の、営業時間の控えは、コートと日が増えても、流す文も、受け取る行も、渡す値も増えない。料金は、コートで引く", async () => {
   const { db, binding, hook } = facilityDb();
   const addRate = db.prepare(

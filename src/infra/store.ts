@@ -28,6 +28,7 @@ import { throttleStore } from "./db/throttle.ts";
 import { userStore } from "./db/users.ts";
 import { visitStore } from "./db/visits.ts";
 import { waitStore } from "./db/waits.ts";
+import { weekCopyStore } from "./db/week-copies.ts";
 
 export const createStore = (db: D1Database) => ({
   users: userStore(db),
@@ -62,6 +63,7 @@ export const createStore = (db: D1Database) => ({
   firstPhones: firstPhoneStore(db),
   imports: importStore(db),
   importUses: importUseStore(db),
+  weekCopies: weekCopyStore(db),
   checkins: checkinStore(db),
 });
 
