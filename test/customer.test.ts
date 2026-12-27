@@ -2,13 +2,18 @@
 import assert from "node:assert/strict";
 import {
   contactChange,
+  CUSTOMER_FILTERS,
+  customersCsv,
   expiringDays,
+  exportDetail,
   hidesTeam,
+  isCustomerFilter,
   isSameText,
   memberChange,
   memberLabel,
   memberText,
   mergeNote,
+  narrowedBy,
   noteChange,
   type PastTeam,
   searchKeys,
@@ -32,6 +37,59 @@ test("期限のある人には、使う日の料金が、メンバーとビジ�
 test("今月で期限が切れるのは、今日から、月の終わりの日までに切れる人", () => {
   assert.deepEqual(expiringDays("2026-12-23"), { from: "2026-12-23", to: "2026-12-31" });
   assert.deepEqual(expiringDays("2027-02-28"), { from: "2027-02-28", to: "2027-02-28" });
+});
+
+test("お客さんは、メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。ほかの名前は、絞り込みではない", () => {
+  assert.deepEqual(
+    Object.values(CUSTOMER_FILTERS).map(({ label }) => label),
+    ["メンバー", "今月で期限が切れる", "60 日来ていない", "注意あり"],
+  );
+  for (const filter of Object.keys(CUSTOMER_FILTERS)) assert.equal(isCustomerFilter(filter), true, filter);
+  for (const other of ["", "all", "Member", "toString"]) assert.equal(isCustomerFilter(other), false, other);
+});
+
+test("絞り込みの日は、メンバーは今日から。60 日来ていない人は、いちばん新しい来店が、日本時間の 60 日前の日か、それより前", () => {
+  assert.deepEqual(narrowedBy("member", "2026-12-23"), { by: "member", from: "2026-12-23" });
+  assert.deepEqual(narrowedBy("expiring", "2026-12-23"), { by: "expiring", from: "2026-12-23", to: "2026-12-31" });
+  assert.deepEqual(narrowedBy("caution", "2026-12-23"), { by: "caution" });
+  // 60 日前は 10/24。その次の日の 0 時（世界時では、前の日の 15 時）からの来店があれば、入らない
+  const since = (today: string) => narrowedBy("lapsed", today);
+  assert.deepEqual(since("2026-12-23"), { by: "lapsed", since: new Date("2026-10-24T15:00:00.000Z") });
+  assert.deepEqual(since("2027-01-01"), { by: "lapsed", since: new Date("2026-11-02T15:00:00.000Z") }, "年をまたぐ");
+  assert.deepEqual(since("2028-04-01"), { by: "lapsed", since: new Date("2028-02-01T15:00:00.000Z") }, "うるう年");
+});
+
+test("書き出すお客さんの CSV は、Excel で文字化けせず、電話番号の先頭の 0 が残り、式として動く文字は無害になる", () => {
+  assert.equal(customersCsv([]), '\uFEFF"名前","電話番号","メールアドレス","メンバーの期限"\r\n');
+  assert.equal(
+    customersCsv([
+      ["山田 太郎", "09012345678", "taro@example.jp", "2027-03-31"],
+      ['"太郎", 山田', "0312345678", "", ""],
+      ["=1+1", "", "+81@example.jp", ""],
+      ["-1", "", "@a", ""],
+      ["＝1", "", "＋1", ""],
+      ["－1", "", "＠a", ""],
+    ]),
+    [
+      '\uFEFF"名前","電話番号","メールアドレス","メンバーの期限"',
+      '"山田 太郎","=""09012345678""","taro@example.jp","2027-03-31"',
+      '"""太郎"", 山田","=""0312345678""","",""',
+      `"'=1+1","","'+81@example.jp",""`,
+      `"'-1","","'@a",""`,
+      `"'＝1","","'＋1",""`,
+      `"'－1","","'＠a",""`,
+      "",
+    ].join("\r\n"),
+  );
+});
+
+test("書き出した記録の文は、絞り込みと、さがしたかと、人数だけ", () => {
+  assert.equal(exportDetail(null, false, 1240), "全員、1,240 人");
+  assert.equal(exportDetail("member", false, 12), "メンバー、12 人");
+  assert.equal(exportDetail("expiring", false, 1), "今月で期限が切れるメンバー、1 人");
+  assert.equal(exportDetail(null, true, 3), "さがした人、3 人");
+  assert.equal(exportDetail("lapsed", true, 2), "60 日来ていないお客さんのうち、さがした人、2 人");
+  assert.equal(exportDetail("caution", true, 2), "注意のあるお客さんのうち、さがした人、2 人");
 });
 
 test("さがす文字は、空白と、全角と半角と、電話番号の区切りによらずに比べる。番号でない文字は、電話番号とは比べない", () => {

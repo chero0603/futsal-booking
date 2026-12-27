@@ -1,9 +1,11 @@
 // 取り込みの画面の流れ（データを渡す・列を合わせる・名前を合わせる・確認・結果）。表の種類（sheet.ts の Sheet）によらず、同じ順に進む。
 // 確かめている間の表は、画面の欄で持ち回り、DB・URL・ログ・画面の題名には出さない
 import { z } from "zod";
-import { csvFile, MAX_PARTS, readTable } from "../../domain/import.ts";
+import { csvFile } from "../../domain/csv.ts";
+import { MAX_PARTS, readTable } from "../../domain/import.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
+import { sendCsv } from "../../http/csv.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
@@ -165,9 +167,7 @@ async function partPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent:
 async function leftFile(c: C, { headings }: Sheet) {
   const { left } = await c.req.parseBody({ all: true });
   const rows = z.array(z.string()).catch([]).parse([left].flat());
-  c.header("content-type", "text/csv; charset=utf-8");
-  c.header("content-disposition", "attachment; filename=naosu.csv");
-  return c.body(`${csvFile([["行", ...headings]])}${rows.join("\r\n")}\r\n`);
+  return sendCsv(c, "naosu.csv", `${csvFile([["行", ...headings]])}${rows.join("\r\n")}\r\n`);
 }
 
 /** 画面から送られたもの（押したボタンは do）を受け取る */

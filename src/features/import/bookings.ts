@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import { customerText } from "../../domain/booking.ts";
 import { MAX_TOTAL, quote, yen } from "../../domain/court-rate.ts";
+import { toCsv } from "../../domain/csv.ts";
 import {
   BOOKING_COLUMNS,
   bookingRefusal,
@@ -11,7 +12,6 @@ import {
   hasUseHeadings,
   readAmount,
   tieFinder,
-  toCsv,
 } from "../../domain/import.ts";
 import { type Period, periodText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";

@@ -80,15 +80,16 @@ async function findPage(c: C, o: OpenedFacility, v: Opened, text = "") {
   const refused = refusal(c, o, v);
   if (refused) return refused;
   const { event } = v;
-  const found = text ? await c.var.store.customers.search(o.tenant.id, searchKeys(text)) : [];
+  const found = text ? await c.var.store.customers.search(o.tenant.id, searchKeys(text)) : null;
+  const { total = 0, people = [] } = found ?? {};
   const today = dateOf(new Date());
   const lead =
-    found.length > MAX_LISTED ? `${MAX_LISTED} 人まで出しています。ほかの人は、もっと長い文字でさがしてください。` : "";
+    total > MAX_LISTED ? `${MAX_LISTED} 人まで出しています。ほかの人は、もっと長い文字でさがしてください。` : "";
   const body = findBody({
     ...headOf(o, event),
     text,
-    lead: text && !found.length ? `「${text}」が入っているお客さんは、いません。` : lead,
-    rows: found.slice(0, MAX_LISTED).map(({ id, name, phone, memberUntil }) => ({
+    lead: text && !total ? `「${text}」が入っているお客さんは、いません。` : lead,
+    rows: people.map(({ id, name, phone, memberUntil }) => ({
       href: chosenPath(o, event, id),
       name,
       phone,

@@ -1,5 +1,6 @@
 // 休業の取り込み（docs/booking-staff.md「取り込み」）。予約と同じところは uses.ts
-import { CLOSURE_COLUMNS, closureChecker, guessClosureColumns, hasUseHeadings, toCsv } from "../../domain/import.ts";
+import { toCsv } from "../../domain/csv.ts";
+import { CLOSURE_COLUMNS, closureChecker, guessClosureColumns, hasUseHeadings } from "../../domain/import.ts";
 import { periodText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { C } from "../../http/context.ts";
