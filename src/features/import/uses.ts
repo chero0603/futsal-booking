@@ -71,8 +71,8 @@ export type Found<O> = { own: O[]; taken: Taken[] };
 /** もう入っている行は、own が付く（この回で入ったばかりの行には、付かない） */
 type Placed<R, E, O> = Checked<R, E> & { own?: O };
 type Sorted<R, E, O> = Record<"entered" | "known" | "over" | "bad" | "fresh", Placed<R, E, O>[]> & {
-  /** この回でもう入っていて、いま送られた内容と違う行と、入っているものの ID */
-  different: { n: string; id: string }[];
+  /** この回でもう入っていて、いま送られた内容と違う行と、入っているものの ID と日付 */
+  different: { n: string; id: string; date: string }[];
   /** 前の回でもう入っていて、内容の違う行の数 */
   changed: number;
 };
@@ -169,7 +169,7 @@ export function sortUses<R extends UseRow, E extends Entry, O extends Own>(
       // もう終わった行は、確かめていないので、比べない
       const isChanged = !v.isOver && !(v.use && isSame(v.use, mine));
       sorted[isEntered ? "entered" : "known"].push({ ...v, own: first });
-      if (isChanged && isEntered) sorted.different.push({ n, id: first.id });
+      if (isChanged && isEntered) sorted.different.push({ n, id: first.id, date: dateOf(first.startAt) });
       if (isChanged && !isEntered) sorted.changed += 1;
     } else if (v.isOver) sorted.over.push(v);
     else if (!v.use) sorted.bad.push(v);

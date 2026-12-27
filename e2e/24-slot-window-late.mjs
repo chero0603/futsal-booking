@@ -181,6 +181,63 @@ await step("窓を閉じた直後に取り直しの返事が来ても、窓は�
   await page.context().close();
 });
 
+/** answerBeforeClose と同じ時に、返事が来る代わりに、取り直しを失敗させる（通信が切れたか、10 秒待っても返事が来ない） */
+const failBeforeClose = (page) =>
+  page.evaluate(() => {
+    window.isSamePage = true;
+    const dialog = document.querySelector("dialog");
+    window.fetch = async () => {
+      if (dialog.open)
+        await new Promise((resolve) => new MutationObserver(resolve).observe(dialog, { attributes: true }));
+      throw new TypeError("Failed to fetch");
+    };
+  });
+await step("窓を閉じた直後に取り直しが失敗しても、画面を開き直さず、窓は閉じたままで、開く前の表に戻る", async () => {
+  for (const { options, close } of [
+    { options: PHONE, close: (page) => sheet(page).getByRole("link", { name: "閉じる" }).click() },
+    { options: WIDE, close: (page) => page.keyboard.press("Escape") },
+  ]) {
+    const page = await open(options);
+    /** 開き直していれば、落ちる */
+    const isClosed = async (url) => {
+      await page.waitForTimeout(500);
+      assert.deepEqual(await afterClose(page), { url, isOpen: false });
+      assert.equal(await page.evaluate(() => window.isSamePage), true);
+      assert.equal(await page.locator(".frame").count(), 0);
+    };
+    // 選んだ返事を待つ間に閉じたとき
+    await page.goto(BEFORE);
+    await page.goto(PAGE);
+    await press(page, "B", 19);
+    await failBeforeClose(page);
+    await pick(page, "20:00 1時間");
+    await close(page);
+    await isClosed(PAGE);
+    await page.goBack();
+    await page.waitForURL(BEFORE);
+
+    // 枠を選んだところから開いた窓でも、同じ
+    await page.goto(`${PAGE}?court=hayase-A&date=${day}&start=960`);
+    await total(page, "16:00〜18:00 16,000円");
+    await failBeforeClose(page);
+    await pick(page, "17:00 1時間");
+    await close(page);
+    await isClosed(`${PAGE}?from=${day}`);
+    await page.context().close();
+  }
+  // PC で、窓を開いたまま、ほかの ○ を押したときは、押した枠の画面を、普通のページとして開く
+  const page = await open(WIDE);
+  await page.goto(PAGE);
+  await press(page, "A", 12);
+  await failBeforeClose(page);
+  const { x, y } = await cell(page, "C", 20).boundingBox();
+  await page.mouse.click(x + 5, y + 5);
+  await total(page, "20:00〜22:00 16,000円");
+  await framed(page, ["C"], 20, 22);
+  assert.equal(await page.evaluate(() => window.isSamePage), undefined);
+  await page.context().close();
+});
+
 /** 枠が埋まる */
 const fill = (court, hour, date = day) =>
   db

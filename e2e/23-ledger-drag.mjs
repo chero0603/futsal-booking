@@ -44,7 +44,7 @@ await step("空いている所をなぞると、施設の刻みに合わせた�
   await unfold(page, "休業にする");
   await page.fill("#note", "整備");
   await press(page, "休業にする");
-  await page.waitForURL(/\?done=closed#/);
+  await page.waitForURL(/\?done=closed&date=/);
   assert.deepEqual(await uses(page, "A", first), ["14時から16時まで、 休業 整備"]);
 
   // 30 分の刻みに合わせ、後ろから前へなぞっても同じ
@@ -123,13 +123,13 @@ await step("休業もつかんで動かし、右の端を引ける。1 日の休
     `いまの休業 ${at(first, "14:00〜16:00", "A")} 直した後 ${at(first, "12:00〜14:00", "B")}`,
   );
   await press(page, "保存する");
-  await page.waitForURL(/\?done=moved#/);
+  await page.waitForURL(/\?done=moved&date=/);
   await open();
   const edge = await spot(first, "B", 14);
   await drag({ x: edge.x - 3, y: edge.y }, await spot(first, "B", 15.1));
   await dropped("12:00〜15:00");
   await press(page, "保存する");
-  await page.waitForURL(/\?done=moved#/);
+  await page.waitForURL(/\?done=moved&date=/);
   assert.deepEqual(
     [await uses(page, "A", first), await uses(page, "B", first)],
     [[], ["12時から15時まで、 休業 整備"]],
@@ -141,7 +141,7 @@ await step("休業もつかんで動かし、右の端を引ける。1 日の休
   await drag(await spot(last, "B", 15), await spot(spare, "B", 18));
   await dropped("0:00〜24:00");
   await press(page, "保存する");
-  await page.waitForURL(/\?done=moved#/);
+  await page.waitForURL(/\?done=moved&date=/);
   assert.deepEqual([await uses(page, "A", last), await uses(page, "B", last)], [["10時から23時まで、 休業 点検"], []]);
   assert.deepEqual(await uses(page, "B", spare), ["10時から23時まで、 休業 点検"]);
   // 24 時間の表でも、1 日の休業の時間は変わらない
@@ -392,7 +392,7 @@ await step(
     await plain.selectOption("#end", String(17.5 * 60));
     await plain.selectOption("#court", { label: "Aコート" });
     await press(plain, "保存する");
-    await plain.waitForURL(/\?done=moved#/);
+    await plain.waitForURL(/\?done=moved&date=/);
     assert.equal((await uses(plain, "A", second))[1], "16時から17時30分まで、 休業 整備");
     assert.deepEqual(await uses(plain, "B", first), []);
 
