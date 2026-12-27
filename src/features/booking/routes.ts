@@ -25,6 +25,7 @@ import {
 } from "../../http/facility.ts";
 import { type Checked, checked, checkValues, sentValues, teamName } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
+import { markOf } from "../../http/opened-by.ts";
 import { afterBooking } from "../../http/own-booking.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
@@ -213,6 +214,7 @@ booking.get(
       mailed: who.email !== null,
       reminds: who.email !== null && willRemind(booked, new Date()),
       isGuest,
+      mark: await markOf(c, who),
       isCourt: booked.eventId === null,
       after: afterBooking(c, booked, new Date()),
       map: mapUrl(facility),
