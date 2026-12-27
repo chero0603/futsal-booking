@@ -438,6 +438,23 @@ test("名前を選ぶと、その名前の回だけを、1 回ずつ低い順に
     });
 });
 
+test("埋まり具合が同じイベントは、早く始まる順に並べ、ページをまたいでも順が変わらない", async () => {
+  const f = facility();
+  for (const [name, date] of [
+    ["後", "2026-12-18"],
+    ["先", "2026-12-14"],
+    ["中", "2026-12-16"],
+  ] as const)
+    f.hold(["A"], date, [h(19), h(21)], { name });
+  const spans = {
+    now: { first: "2026-12-14", last: "2026-12-20" },
+    before: { first: "2026-12-07", last: "2026-12-13" },
+  };
+  const namesOn = async (page: number) =>
+    (await f.statsDetails.events("t1", spans, { of: null, page, limit: 2 })).lines.map(({ name }) => name);
+  assert.deepEqual([await namesOn(1), await namesOn(2)], [["先", "中"], ["後"]]);
+});
+
 test("51 件めからは次のページに出て、重なりも抜けも無い。件数と合計は、どのページでも同じ", async () => {
   const f = facility();
   // 埋まり具合は、どれも同じ 0%。はじまりも、2 つずつ同じ
@@ -602,13 +619,17 @@ test("足が遠のいた人は、この 60 日は来ていなくて、その前�
     hour++;
   };
   // 今日を入れて 60 日のはじめは 10/25、その前の 90 日のはじめは 7/27
-  visit(f.person("境の人"), "2026-07-27", "2026-10-24");
+  const edge = f.person("境の人");
+  f.book(edge, ["C"], "2026-07-27", [h(0), h(1)]);
+  f.book(edge, ["C"], "2026-10-24", [h(23), h(24)]);
   visit(f.person("3 回の人"), "2026-08-01", "2026-08-02", "2026-08-03", "2026-07-26");
   const both = f.person("予約とイベントの人");
   visit(both, "2026-09-01");
   f.hold(["B"], "2026-09-10", [h(19), h(21)], { entries: [[both, 3]] });
 
-  visit(f.person("59 日前に来た人"), "2026-08-01", "2026-08-02", "2026-10-25");
+  const back = f.person("59 日前の 0 時に来た人");
+  visit(back, "2026-08-01", "2026-08-02");
+  f.book(back, ["C"], "2026-10-25", [h(0), h(1)]);
   visit(f.person("1 回は 150 日前の人"), "2026-07-26", "2026-08-01");
   visit(f.person("今日来た人"), "2026-08-01", "2026-08-02", TODAY);
   const entered = f.person("イベントに来た人");

@@ -8,7 +8,7 @@ import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { EVENTS, filled, place } from "./events.ts";
 import { addStaff, addTenant, button, MINUTE, operations, press, screen, staffTab, type Tab } from "./flows.ts";
 import { FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
-import { seeder } from "./stats.ts";
+import { seeder, type Use } from "./stats.ts";
 
 const STATS = `${TOP}/stats`;
 const TODAY = dateOf(NOW);
@@ -338,6 +338,11 @@ test("4 つの数字を押すと、関わる内訳が、同じ期間で開く。
       KINDS.map(async (kind) => {
         const page = await tab.get(detail(kind, first, last));
         assert.equal(page.status, 200, kind);
+        assert.match(
+          page.text,
+          /<nav class="menu".*aria-current="[^"]*"[^>]*>その他<.*<\/nav>/s,
+          "メニューで、いまの場所が分かる",
+        );
         // 同じ期間の「数字」に戻る
         const back = linkTo(page.text, "「数字」に戻る");
         assert.equal(back, `${STATS}?period=days&from=${first}&to=${last}`);
@@ -437,7 +442,7 @@ test("イベント別で、1 回だけの名前を押すとそのイベントが
   const { tab, seed } = await counted(t, "owner");
   const taro = seed.person("たけし");
   seed.hold(["B"], MONDAY, [h(19), h(21)], { name: PICKUP, capacity: 20, entries: [[taro, 1, { price: 1500 }]] });
-  seed.hold(["B"], "2026-12-15", [h(19), h(21)], {
+  const morning = seed.hold(["B"], "2026-12-15", [h(19), h(21)], {
     name: "朝サル",
     capacity: 4,
     entries: [[taro, 4, { price: 6000 }]],
@@ -451,6 +456,7 @@ test("イベント別で、1 回だけの名前を押すとそのイベントが
   ]);
   assert.match(plain(text), /35% 申し込み 12 \/ 定員 34 前の期間は 70%（-35 ポイント） 売上の見込み 14,500円/);
 
+  assert.equal(linkTo(text, "朝サル"), `${EVENTS}/${morning}`);
   const once = await tab.get(linkTo(text, "朝サル"));
   assert.deepEqual([once.status, screen(once).heading], [200, "朝サル"]);
 
@@ -695,11 +701,25 @@ test("CSV の合計の行が、画面の合計と、「数字」の数と同じ�
   assert.deepEqual([`${events[4]}%`, yen(events[6])], [filled, "8,000円"]);
   const page = (await tab.get(detail("events"))).text;
   assert.deepEqual(bigs(page), [filled]);
+  assert.doesNotMatch(page, /出ていない分/, "全部が、この画面に出ている");
   assert.match(plain(page), /売上の見込み 8,000円 このうち、中止した回のキャンセル料は 1,000円です。/);
   assert.match(plain((await tab.get(detail("courts"))).text), /イベントの申し込み 8,000円/);
   const { rows } = await exported(tab, "cancels");
   // 来なかった件数を、受付済みと合わせた合計で割る
   assert.equal(`${(Number(rows[2]?.[4]) * 100) / Number(rows[3]?.[4])}%`, noShow);
+});
+
+test("中止した回だけの期間でも、残ったキャンセル料を画面に出し、CSV に書き出せる", async (t) => {
+  const { tab, seed } = await counted(t, "owner");
+  const entries: [string, number, Use][] = [[seed.person("やめた人"), 1, { status: "canceled", fee: 1000 }]];
+  seed.hold(["B"], "2026-12-21", [h(10), h(12)], { name: "中止", canceled: true, entries });
+  const path = detail("events", "2026-12-21", "2026-12-21");
+  const page = plain((await tab.get(path)).text);
+  assert.match(page, /まだ出せません この期間に、イベントがありません。 売上の見込み 1,000円 このうち、中止/);
+  assert.deepEqual(fileOf(await press(tab, path, EXPORT)).rows.slice(1), [
+    ["中止した回のキャンセル料", "", "", "", "", "", "1000"],
+    ["合計", "0", "", "", "", "", "1000"],
+  ]);
 });
 
 test("式として動く文字で始まる、お客さんとイベントの名前は、無害にする", async (t) => {
@@ -801,9 +821,7 @@ test("出すものが無ければ、ボタンを出さず、送られても、�
 test("担当者の 4 つの内訳には、売上の言葉も額も、書き出すボタンも入っていない。送っても 403 で、記録も残らない", async (t) => {
   const { app, tab, seed } = await counted(t);
   away(seed, "山田 花子", "2026-08-01", "2026-10-12");
-  const entries: [string, number, { status: "canceled"; fee: number }][] = [
-    ["たろう", 1, { status: "canceled", fee: 1000 }],
-  ];
+  const entries: [string, number, Use][] = [["たろう", 1, { status: "canceled", fee: 1000 }]];
   seed.hold(["B"], MONDAY, [h(10), h(12)], { name: "中止", canceled: true, entries });
   seed.hold(["B"], "2026-12-18", [h(10), h(12)], { name: PICKUP });
   const many = linkTo((await tab.get(detail("events"))).text, PICKUP);
