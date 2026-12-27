@@ -47,7 +47,7 @@ test("メニューの印は、下の階層の画面（入力の誤りを出し�
   assert.deepEqual(current(await tab.get("/staff/passkey")), ["アカウント"], "施設を選ぶ前の画面");
 });
 
-test("メニューは 5 つで、設定・使い方・アカウントは「その他」から開ける。設定は、代表者と管理者にだけ出る", async (t) => {
+test("メニューは 5 つで、数字・設定・使い方・アカウントは「その他」から開ける。設定は、代表者と管理者にだけ出る", async (t) => {
   const { app } = await signedInStaff(t);
   const links = (html: string) =>
     [...html.matchAll(/<a (?:[^>]* )?href="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[2], m[1]]);
@@ -69,6 +69,7 @@ test("メニューは 5 つで、設定・使い方・アカウントは「そ�
       ],
       role,
     );
+    const numbers = ["数字", `${TENANT}/stats`];
     const others = [
       ["使い方", `${TENANT}/help`],
       ["アカウント", "/staff/account"],
@@ -77,9 +78,14 @@ test("メニューは 5 つで、設定・使い方・アカウントは「そ�
       ["設定", `${TENANT}/settings`],
       ["まとめて取り込む", `${TENANT}/import/customers`],
     ];
-    assert.deepEqual(links(text.split("<main")[1] ?? ""), role === "member" ? others : [...managing, ...others], role);
+    assert.deepEqual(
+      links(text.split("<main")[1] ?? ""),
+      [numbers, ...(role === "member" ? [] : managing), ...others],
+      role,
+    );
     for (const path of [
       MORE,
+      `${TENANT}/stats`,
       `${TENANT}/help`,
       ...(role === "member" ? [] : [`${TENANT}/settings/courts`, `${TENANT}/log`]),
     ]) {
