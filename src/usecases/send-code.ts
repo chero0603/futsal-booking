@@ -19,6 +19,8 @@ type ThrottleStore = {
   /** 制限をまとめて確かめ、どれも制限内なら 1 回分を記録する。判定と記録は分けずに行う（同時に来ても数え漏れない） */
   take(checks: readonly Check[]): Promise<Verdict>;
   waitSec(key: string, limit: Limit): Promise<number>;
+  /** 最後に送ったのが at（ミリ秒）までなら、次は間隔を待たずに送れるようにする。回数は残す */
+  endGap(key: string, limit: Limit, at: number): Promise<void>;
 };
 
 /**
@@ -106,3 +108,10 @@ export async function sendEmailCode(
 /** そのメールアドレスに次のコードを送れるまでの秒数（再送ボタンに出す） */
 export const emailWait = async (store: ThrottleStore, email: string) =>
   store.waitSec(await emailKey(email), OTP_EMAIL_LIMIT);
+
+/**
+ * コードを使い終わった宛先に、次のコードを、再送の間隔を待たずに送れるようにする（docs/rules.md「確認コードの再送」）。1 時間の回数は
+ * 残す。checkedAt は、そのコードを確かめ始めた時刻。それより後に送ったコードがあれば、まだ使っていないので、間隔を残す
+ */
+export const codeUsed = async (store: ThrottleStore, email: string, checkedAt: number) =>
+  store.endGap(await emailKey(email), OTP_EMAIL_LIMIT, checkedAt);

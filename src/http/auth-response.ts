@@ -1,8 +1,9 @@
 // 画面から Better Auth を呼ぶときの共通の処理（応答の読み取り、エラーの文言）
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
-import { verifyOutcome } from "../domain/code-outcome.ts";
+import { isCodeUsed, verifyOutcome } from "../domain/code-outcome.ts";
 import type { C } from "./context.ts";
+import { codeUsed } from "./send-code.ts";
 
 /**
  * Better Auth の応答の Set-Cookie を引き継いでリダイレクトする。
@@ -28,10 +29,12 @@ export const apiError = async (res: Response) => (await readJson(res.clone(), ap
 
 /**
  * 確認コードを Better Auth で確かめ（call）、結果を role（誰のコードか）ごとに数える。応答と、エラーの本文（確かめられたときは空）を返す。
- * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる
+ * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる。sentTo は、使い終わったら、次のコードをすぐ
+ * 送れるようにする宛先。作るだけで送らなかったコードと、使えるアドレスかどうかを知らせないログイン（スタッフ・管理者）では null
  */
-export async function checkCode(c: C, role: ActorType, call: () => Promise<Response>) {
+export async function checkCode(c: C, role: ActorType, sentTo: string | null, call: () => Promise<Response>) {
   const count = c.var.countFor(role);
+  const checkedAt = Date.now();
   let res: Response;
   try {
     res = await call();
@@ -41,12 +44,13 @@ export async function checkCode(c: C, role: ActorType, call: () => Promise<Respo
   }
   const err = res.ok ? {} : await apiError(res);
   count({ operation: "code.verify", outcome: verifyOutcome(res.status, err.code) });
+  if (sentTo !== null && isCodeUsed(res.status, err)) await codeUsed(c, sentTo, role, checkedAt);
   return { res, err };
 }
 
 /** 会員のコードを確かめ、通ればログインさせる（checkCode） */
 export const signInWithCode = (c: C, email: string, otp: string) =>
-  checkCode(c, "member", () =>
+  checkCode(c, "member", email, () =>
     c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
 

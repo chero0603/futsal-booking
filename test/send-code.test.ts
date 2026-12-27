@@ -3,7 +3,7 @@ import type { Metric } from "../src/domain/code-outcome.ts";
 import { createLogger } from "../src/infra/log.ts";
 import assert from "node:assert/strict";
 import { type DecisionContext, decision as test } from "./decision.ts";
-import { emailWait, resendNotice, sendEmailCode, sendError } from "../src/usecases/send-code.ts";
+import { codeUsed, emailWait, resendNotice, sendEmailCode, sendError } from "../src/usecases/send-code.ts";
 import { memoryThrottle, T0 } from "./helpers.ts";
 
 /** 2026-12-11 09:00（日本時間）から始め、送った宛先を控える。at(秒) で、始めてからその秒数の時刻にする */
@@ -193,4 +193,31 @@ test("再送ボタンには、次に送れるまでの秒数を出す", async (t
   assert.equal(await emailWait(store, EMAIL), 30);
   at(10);
   assert.equal(await emailWait(store, EMAIL), 20);
+});
+
+test("コードを使い終わったら、間隔を待たずに次を送る。1 時間に 5 回の上限は、使い終わっても変わらない", async (t) => {
+  const { store, outbox, send } = setup(t);
+  const sendNow = () => sendEmailCode(store, EMAIL, IP, send(EMAIL), createLogger("http").emit, "entered", uncounted);
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await sendNow())?.kind, "sent");
+    assert.equal((await sendNow())?.kind, i < 4 ? "recent" : "error", "使っていないコードがある間");
+    await codeUsed(store, EMAIL, Date.now());
+  }
+  assert.equal(sendError(await sendNow()), "送信回数の上限に達しました。10:00以降にお試しください。");
+  assert.equal(outbox.length, 5);
+});
+
+test("使い終わったコードを確かめ始めた後に、次のコードを送っていれば、その間隔は残す。ほかの宛先の間隔も残す", async (t) => {
+  const { store, send, at } = setup(t);
+  const sendTo = (to: string) =>
+    sendEmailCode(store, to, IP, send(to), createLogger("http").emit, "entered", uncounted);
+  await sendTo(EMAIL);
+  at(30);
+  await sendTo(EMAIL);
+  await sendTo("hanako@example.jp");
+  await codeUsed(store, EMAIL, T0 + 29_999);
+  assert.equal((await sendTo(EMAIL))?.kind, "recent");
+  await codeUsed(store, EMAIL, T0 + 30_000);
+  assert.equal(await emailWait(store, EMAIL), 0);
+  assert.equal((await sendTo("hanako@example.jp"))?.kind, "recent");
 });

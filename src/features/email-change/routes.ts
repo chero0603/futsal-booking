@@ -1,5 +1,6 @@
 // メールアドレスの登録・変更
 import { Hono } from "hono";
+import { EMAIL_IN_USE } from "../../domain/code-outcome.ts";
 import { maskEmail } from "../../domain/email.ts";
 import { emailChangedMail } from "../../domain/mail.ts";
 import { canUseEmailLogin, mailEnabled } from "../../domain/member.ts";
@@ -86,14 +87,12 @@ emailChange.post("/email/change/verify", async (c) => {
   const invalid = checkFields([FIELDS.otp], { otp });
   if (invalid.length) return emailChangeCode(c, newEmail, { errors: invalid, otp });
   await c.var.store.openedTurns.link(s.user.id, s.user.emailVerified ? s.user.email : null);
-  const { res, err } = await checkCode(c, "member", () =>
+  const { res, err } = await checkCode(c, "member", newEmail, () =>
     c.get("auth").api.changeEmailEmailOTP({ body: { newEmail, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
   if (!res.ok) {
     const message =
-      err.message === "Email already in use"
-        ? "このメールアドレスは、すでに別の会員情報で使われています。"
-        : otpError(err.code);
+      err.message === EMAIL_IN_USE ? "このメールアドレスは、すでに別の会員情報で使われています。" : otpError(err.code);
     return emailChangeCode(c, newEmail, { errors: errorOn("otp", message), otp });
   }
   clearCookie(c, CHANGE_COOKIE);

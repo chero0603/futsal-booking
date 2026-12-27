@@ -279,6 +279,35 @@ test("回数制限: 上限と間隔の中で 1 回分ずつ数え、窓が過ぎ
   assert.deepEqual(row(), ["k", 1, T0 + 3_600_000, T0 + 3_600_000]);
 });
 
+test("回数制限: コードを使い終わったら、間隔だけを解き、回数は残す（毎日の掃除でも消えない）。確かめ始めた後に送っていれば解かない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 + 1000 });
+  const { binding, rows } = members();
+  const throttle = throttleStore(binding);
+  const limit = { windowSec: 3600, max: 3, minGapSec: [30, 60] };
+  const take = (sec: number, key = "k") => throttle.take([{ key, limit }], T0 + sec * 1000);
+  await take(0);
+  await take(0, "other");
+  await throttle.endGap("k", limit, T0 - 1);
+  assert.equal((await take(1)).ok, false, "確かめ始めた後に送ったコードは、まだ使っていない");
+  await throttle.endGap("k", limit, T0 + 1000);
+  assert.equal(await throttle.waitSec("k", limit, T0 + 1000), 0);
+  await cleanup(binding);
+  assert.deepEqual(await take(1), { ok: true });
+  assert.equal((await take(1, "other")).ok, false, "ほかの宛先の間隔は、そのまま");
+  assert.deepEqual(rows("throttle", "key", "count", "windowStart", "lastAt"), [
+    ["k", 2, T0, T0 + 1000],
+    ["other", 1, T0, T0],
+  ]);
+  assert.equal(await throttle.waitSec("k", limit, T0 + 1000), 60, "次の間隔は、送った回数で延びる");
+  await throttle.endGap("k", limit, T0 + 1000);
+  assert.deepEqual(await take(1), { ok: true });
+  await throttle.endGap("k", limit, T0 + 1000);
+  assert.deepEqual(await take(1), { ok: false, reason: "max", retryAfterSec: 3599 }, "上限は解けない");
+  // 記録の無い宛先では、何も作らない
+  await throttle.endGap("none", limit, T0);
+  assert.equal(rows("throttle", "key").length, 2);
+});
+
 test("回数制限: 間隔の決め方（無し・1 つ・送った回数ごと。最後より後は最後の値）ごとに、SQL が判定と食い違わない", async () => {
   for (const [minGapSec, gaps] of [
     [undefined, [0, 0, 0, 0]],

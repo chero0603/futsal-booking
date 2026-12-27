@@ -1,7 +1,8 @@
 // マイページからの変更: メールアドレスとお客様情報（src/features/email-change・mypage）
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addOther, lastCode, MINUTE, rows, saveCustomer, screen, signedIn, TARO, wrongCode } from "./flows.ts";
+import type { App } from "./app.ts";
+import { addOther, lastCode, MINUTE, rows, saveCustomer, screen, signedIn, signIn, TARO, wrongCode } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 
@@ -106,6 +107,38 @@ test("メールアドレスの変更: コードの誤り・再送・送信の上
   assert.equal(entry.status, 400);
   assert.match(entry.errors["email"] ?? "", /^送信回数の上限に達しました。/);
   assert.equal(app.mails().length, 5);
+});
+
+test("メールアドレスの変更: コードを使い終わった後は、そのアドレスで、再送の間隔を待たずにログインできる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await tab.post("/email/change", { email: NEW });
+  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  await app.settle();
+  assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
+});
+
+test("メールアドレスの変更: コードが合った後に断られたとき（ほかの会員が使い始めた、会員がいなくなった）も、間隔を待たずに、次のコードが届く", async (t) => {
+  for (const [name, arrange, next] of [
+    ["使い始めた", (app: App) => addOther(app, { email: NEW }), "/mypage"],
+    [
+      "いなくなった",
+      // 照合の後、会員をさがす前に、ほかの端末でアドレスが変わった
+      ({ db }: App) =>
+        db.exec(
+          `CREATE TRIGGER "moved" AFTER DELETE ON "verification" BEGIN UPDATE "user" SET "email" = 'moved@example.jp' WHERE "id" = 'u1'; END`,
+        ),
+      "/signup",
+    ],
+  ] as const)
+    await t.test(name, async (tt) => {
+      const { app, tab } = await signedIn(tt);
+      await tab.post("/email/change", { email: NEW });
+      arrange(app);
+      assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).status, 400);
+      app.db.exec('DROP TRIGGER IF EXISTS "moved"');
+      assert.equal((await signIn(app, app.browser(), NEW)).location, next);
+      assert.equal(app.mails().filter(({ to }) => to === NEW).length, 2);
+    });
 });
 
 test("メールアドレスの変更: コードを送れなければ、入力したアドレスを確かめてもらい、ログに出す", async (t) => {

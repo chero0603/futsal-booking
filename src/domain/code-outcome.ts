@@ -1,6 +1,7 @@
 // 確認コードの送信と照合の結果の分類（匿名の集計に使う。書き込みは src/infra/security-metrics.ts）。
 // 会員・宛先・IP アドレスに結び付く値は持たない。分類できない結果は unknown にまとめる
 import type { ActorType } from "./audit.ts";
+import { SUSPENDED } from "./member.ts";
 
 /**
  * sent: 送った、recent: 少し前に送ったので送らなかった（再送待ち）、limited: 送信回数の上限、failed: 送信の障害
@@ -36,3 +37,19 @@ export function verifyOutcome(status: number, code: string | undefined): VerifyO
   if (status >= 500) return "failed";
   return (code && VERIFY_CODES.get(code)) || "unknown";
 }
+
+type AuthError = { code?: string | undefined; message?: string | undefined };
+/** メールアドレスの変更で、コードが合った後に、そのアドレスがほかの会員に使われていて断られたときの message（code は付かない） */
+export const EMAIL_IN_USE = "Email already in use";
+/**
+ * Better Auth が、合ったコードを消した後にだけ返す、断りの誤り（code。無ければ message）: 利用を停止した会員、変更の途中で会員が退会したか
+ * アドレスが変わった、変更先のアドレスがほかの会員に使われている。照合の前の誤りと同じものは入れない
+ */
+const REFUSED_AFTER_MATCH = new Set<string | undefined>([SUSPENDED, "USER_NOT_FOUND", EMAIL_IN_USE]);
+
+/**
+ * コードが合って、使い終わったか（同じコードは、もう使えない）。会員登録へ進むときと、合った後に断ったときも含む。違う・期限切れ・
+ * 間違えすぎと、合ったかが分からない障害は含まない（docs/rules.md「確認コードの再送」）
+ */
+export const isCodeUsed = (status: number, { code, message }: AuthError) =>
+  verifyOutcome(status, code) === "success" || REFUSED_AFTER_MATCH.has(code ?? message);
