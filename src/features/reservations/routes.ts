@@ -18,7 +18,7 @@ import { entryPath, eventPath } from "../../http/entry.ts";
 import { guestOf, onVisitor } from "../../http/facility.ts";
 import { sentValues } from "../../http/forms.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
-import { isOtherVisitor, markOf, switchedTo, switchedVisitorNotice } from "../../http/opened-by.ts";
+import { isOtherVisitor, markOf, reopen, switchedVisitorNotice } from "../../http/opened-by.ts";
 import { afterBooking, cancelOf, onOwn, type Own } from "../../http/own-booking.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
@@ -133,7 +133,7 @@ reservations.get(
     const body = listBody({
       guest: guestOf(who, RESERVATIONS),
       mark: await markOf(c, who),
-      switched: switchedVisitorNotice(c, who),
+      switched: await switchedVisitorNotice(c, who),
       notice: NOTICES.get(done) ?? null,
       push: done === "waiting" ? await pushOf(c, WAITING) : null,
       tabs: [
@@ -155,7 +155,7 @@ reservations.get(
 reservations.post(
   `${WAITS}/:eventId/stop`,
   onVisitor(async (c, who) => {
-    if (await isOtherVisitor(c, who)) return c.redirect(switchedTo(RESERVATIONS));
+    if (await isOtherVisitor(c, who)) return reopen(c, RESERVATIONS);
     await c.var.store.waits.stop(c.req.param("eventId") ?? "", who, visitorActor(c, who.userId));
     return c.redirect(`${RESERVATIONS}?done=stopped`);
   }),

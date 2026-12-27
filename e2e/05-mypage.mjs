@@ -246,32 +246,56 @@ await step(
   },
 );
 
-await step("PCでJavaScriptを使わずメール登録・公開プロフィール編集・解除ができる", async () => {
-  resetThrottle();
-  const client = new Client(UA.windows);
-  await client.startSignUp("public.profile@example.com");
-  const browser = await chromium.launch();
-  try {
-    const options = { javaScriptEnabled: false, userAgent: UA.windows, viewport: { width: 1280, height: 900 } };
-    const page = await openPage(browser, options, client);
-    await page.goto(B + "/signup");
-    await page.fill("#username", "花");
-    const photo = { name: "flower.gif", mimeType: "image/gif", buffer: Buffer.from(ANIMATED_GIF) };
-    await page.setInputFiles("#icon", photo);
-    await page.click("form[action='/signup'] button[type=submit]");
-    await skipArea(page);
-    const profile = page.locator("#public-profile");
-    assert.equal(await profile.locator("summary strong").textContent(), "花");
-    assert.ok(await profile.locator("summary img").isVisible());
-    await profile.locator("summary").press("Enter");
-    await page.fill("#username", "春");
-    await page.setInputFiles("#icon", photo);
-    await page.check("[name=removeIcon]");
-    await profile.locator("button[type=submit]").click();
-    await page.waitForURL(B + "/mypage?done=public-profile#public-profile");
-    assert.equal(await profile.locator("summary strong").textContent(), "春");
-    assert.ok(await profile.locator("summary .icon-default").isVisible());
-  } finally {
-    await browser.close();
-  }
-});
+await step(
+  "PCでJavaScriptを使わずメール登録・公開プロフィール編集・解除ができる。会員が替わった後に大きすぎる画像を送ると、替わったことを知らせる",
+  async () => {
+    resetThrottle();
+    const client = new Client(UA.windows);
+    await client.startSignUp("public.profile@example.com");
+    const browser = await chromium.launch();
+    try {
+      const options = { javaScriptEnabled: false, userAgent: UA.windows, viewport: { width: 1280, height: 900 } };
+      const page = await openPage(browser, options, client);
+      await page.goto(B + "/signup");
+      await page.fill("#username", "花");
+      const photo = { name: "flower.gif", mimeType: "image/gif", buffer: Buffer.from(ANIMATED_GIF) };
+      await page.setInputFiles("#icon", photo);
+      await page.click("form[action='/signup'] button[type=submit]");
+      await skipArea(page);
+      const profile = page.locator("#public-profile");
+      assert.equal(await profile.locator("summary strong").textContent(), "花");
+      assert.ok(await profile.locator("summary img").isVisible());
+      await profile.locator("summary").press("Enter");
+      await page.fill("#username", "春");
+      await page.setInputFiles("#icon", photo);
+      await page.check("[name=removeIcon]");
+      await profile.locator("button[type=submit]").click();
+      await page.waitForURL(B + "/mypage?done=public-profile#public-profile");
+      assert.equal(await profile.locator("summary strong").textContent(), "春");
+      assert.ok(await profile.locator("summary .icon-default").isVisible());
+
+      // 画面を開いたまま、同じブラウザで別の会員がログインした後に、10MB を超える画像を送った
+      const huge = { name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(11 * 1024 * 1024) };
+      const send = async () => {
+        await profile.locator("summary").press("Enter");
+        await page.setInputFiles("#icon", huge);
+        await profile.locator("button[type=submit]").click();
+      };
+      const other = new Client(UA.windows);
+      await other.signUpByEmail("after.profile@example.com", "あき");
+      await page.context().addCookies([...other.cookies].map(([name, value]) => ({ name, value, url: B })));
+      await send();
+      const notice = page.getByText("ログインしている方が替わったようなので");
+      await notice.waitFor();
+      assert.deepEqual([page.url(), await profile.locator("summary strong").textContent()], [`${B}/mypage`, "あき"]);
+      await page.reload();
+      assert.equal(await notice.count(), 0);
+      // いまの会員の画面から送ったら、画像が大きすぎると知らせる
+      await send();
+      await page.getByText("画像が大きすぎます。10MB 以下の画像を選んでください。").first().waitFor();
+      assert.equal(await notice.count(), 0);
+    } finally {
+      await browser.close();
+    }
+  },
+);

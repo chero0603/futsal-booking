@@ -1,7 +1,7 @@
 // 画面に共通の処理（src/http/）と、アプリの合成（src/app.ts）・Workers の入口（src/index.ts）。実物のアプリ（test/app.ts）を動かす
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
 import { startApp, worker } from "./app.ts";
@@ -10,6 +10,7 @@ import { DAILY, MAILING, runCron } from "./cron.ts";
 import { memoryD1 } from "./d1.ts";
 import { make } from "./events.ts";
 import {
+  adminTab,
   addMember,
   addStaff,
   addTenant,
@@ -88,7 +89,7 @@ async function everyScreen(t: TestContext) {
         .replaceAll(/:\w+\{(\w+)[^}]*\}/g, "$1")
         .replaceAll(/:\w+/g, "none"),
     );
-  return { tabs: [app.browser(), member, await staffTab(app, "owner@example.jp")], paths };
+  return { app, tabs: [app.browser(), member, await staffTab(app, "owner@example.jp")] as const, paths };
 }
 
 test("位置情報を使えるのは、場所を選ぶ画面と、施設の設定の案内だけ。ほかのどのルートでも使えない", async (t) => {
@@ -133,7 +134,7 @@ test("画面は、使うスクリプトだけを読み込む", async (t) => {
   const plain = startApp(t).browser();
   const turnstile = startApp(t, { config: { turnstileSiteKey: "site-key" } }).browser();
   const scripts = async (tab: Tab, path: string) =>
-    [...(await tab.get(path)).text.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+    [...(await tab.get(path)).text.matchAll(/<script src="([^"?]+)/g)].map((m) => m[1]);
   assert.deepEqual(await scripts(plain, "/help/recovery"), []);
   assert.deepEqual(await scripts(plain, "/place"), ["/assets/location.js"]);
   assert.deepEqual(await scripts(plain, "/login"), ["/assets/passkey.js", "/assets/field-rules.js", "/assets/form.js"]);
@@ -163,7 +164,7 @@ test("表を新しくするスクリプトは、スケジュール表の画面�
   for (const tab of tabs) {
     for (const path of paths) {
       const { text, headers } = await tab.get(path);
-      if (!text.includes('<script src="/assets/schedule.js" defer></script>')) continue;
+      if (!text.includes('<script src="/assets/schedule.js?')) continue;
       loaded.push(path);
       assert.equal(headers.get("content-security-policy"), `${BASE}; script-src 'self'; connect-src 'self'`, path);
     }
@@ -175,15 +176,50 @@ test("表を新しくするスクリプトは、スケジュール表の画面�
   );
 });
 
-test("CSS の内容に応じて読み込み先を変え、旧版のキャッシュを使わない", async (t) => {
+test("どの画面も、自前のスクリプトと CSS を、いまの中身の版を付けて読み込む（デプロイの前のものがブラウザに残っていても、画面と同じ版が動く）", async (t) => {
+  const { app, tabs, paths } = await everyScreen(t);
+  const inApp = app.browser();
+  inApp.headers.set("user-agent", "FutsalApp/1.0.0 (/mypage)");
+  const loaded = new Set<string>();
+  for (const tab of [...tabs, inApp, await adminTab(app)])
+    for (const path of paths)
+      for (const [, url = ""] of (await tab.get(path)).text.matchAll(
+        /<(?:script src|link rel="stylesheet" href)="([^"]+)"/g,
+      ))
+        loaded.add(url);
+  const names = new Set<string>();
+  for (const url of loaded) {
+    const file = await tabs[0].get(url);
+    const hash = createHash("sha256").update(file.text).digest("hex");
+    const name = url.split("?")[0] ?? "";
+    assert.deepEqual([file.status, url], [200, `${name}?v=${hash}`]);
+    names.add(name);
+  }
+  // 途中の状態が要る画面のスクリプト。版が付くことは、それぞれの画面のテストで確かめる
+  const later = ["confirmed.js", "entry.js", "resend.js", "share.js"];
+  const files = readdirSync(new URL("../src/client", import.meta.url)).map((file) => file.replace(".client.js", ".js"));
+  assert.deepEqual(
+    [...names].sort(),
+    ["app.css", ...files.filter((file) => !later.includes(file))].map((name) => `/assets/${name}`).sort(),
+  );
+});
+
+test("画面と違う版を求められたら（デプロイの入れ替わりの間）、いまの中身を、ブラウザに残させずに返す。版の無い URL は、今までどおり（アプリが、サーバーに届くかを確かめる）", async (t) => {
   const tab = startApp(t).browser();
-  const page = await tab.get("/login");
-  const url = page.text.match(/<link rel="stylesheet" href="([^"]+)"/)?.[1];
-  assert.ok(url);
-  const css = await tab.get(url);
-  assert.equal(css.status, 200);
-  const hash = createHash("sha256").update(css.text).digest("hex");
-  assert.equal(url, "/assets/app.css?v=" + hash);
+  for (const name of ["app.css", "app.js", "passkey.js"]) {
+    const bare = await tab.get(`/assets/${name}`);
+    const version = createHash("sha256").update(bare.text).digest("hex");
+    for (const [query, cache] of [
+      ["", "public, max-age=3600"],
+      [`?v=${version}`, "public, max-age=3600"],
+      [`?v=${"0".repeat(64)}`, "no-store"],
+      ["?v=", "no-store"],
+    ] as const) {
+      const res = await tab.get(`/assets/${name}${query}`);
+      assert.deepEqual([res.status, res.headers.get("cache-control")], [200, cache], name + query);
+      assert.equal(res.text, bare.text);
+    }
+  }
 });
 
 test("自前のスクリプトと CSS を、種類とキャッシュの期限を付けて配信する", async (t) => {
@@ -317,10 +353,6 @@ test("10 分ルール: 10 分を過ぎた重要な操作は、続きを Cookie �
     "/email/change",
     "/mypage?edit=customer#customer",
     "/account/delete",
-    ...["/link/line", "/link/google", "/unlink/line", "/unlink/google", "/passkeys/add", "/email/change"].map(
-      (path) => `${path}?switched=1`,
-    ),
-    "/account/delete?switched=1",
   ]) {
     t.mock.timers.reset();
     const { app, tab, res } = await askedAgain(t, path);
@@ -373,11 +405,7 @@ test("続きの操作の Cookie: 期限を過ぎたもの・戻り先が一覧�
     "/passkeys//delete",
     "/passkeys/a.b/delete",
     "/mypage",
-    ...["/link/line", "/unlink/google", "/passkeys/add", "/email/change", "/account/delete"].flatMap((path) => [
-      `${path}?switched=1&x`,
-      `${path}?switched=2`,
-    ]),
-    "/passkeys/a/delete?switched=1",
+    ...paths.map((path) => `${path}?switched=1`),
     "/account/delete?x",
   ]) {
     assert.equal(await open(JSON.stringify({ ...intent, ret })), 302, ret);

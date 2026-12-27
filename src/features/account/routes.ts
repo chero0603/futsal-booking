@@ -16,7 +16,7 @@ import { clearCookie } from "../../http/code-cookies.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { sentValues } from "../../http/forms.ts";
 import { FEE_CHANGED } from "../../http/ledger.ts";
-import { isOtherMember, switchedNotice, switchedTo } from "../../http/opened-by.ts";
+import { isOtherMember, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { cancelOf, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
@@ -25,8 +25,6 @@ import { leaveBody } from "./views.ts";
 export const account = new Hono<AppEnv>();
 
 const LEAVE = "/account/delete";
-/** 画面を開いた会員と、ログイン中の会員が違ったときに、見せ直す画面（本人確認から戻る先の一覧は src/http/session.ts） */
-const SWITCHED = switchedTo(LEAVE);
 
 /** 退会する会員と、その予約を見分けるアドレス（確かめたものだけ） */
 const bookerOf = ({ user }: Session) => ({ userId: user.id, email: user.emailVerified ? user.email : null });
@@ -63,17 +61,16 @@ async function farewell(c: C) {
 }
 
 account.get(LEAVE, async (c) => {
-  const notice = switchedNotice(c);
-  const s = await requireFresh(c, notice ? SWITCHED : LEAVE, "退会");
+  const s = await requireFresh(c, LEAVE, "退会");
   if (s instanceof Response) return s;
   const now = new Date();
   const check = checkLeave(await c.var.store.ownBookings.upcoming(bookerOf(s), now), now);
-  return leavePage(c, s.user.id, check, { notice });
+  return leavePage(c, s.user.id, check, { notice: await switchedNotice(c) });
 });
 
 account.post(LEAVE, async (c) => {
   // 残っていた画面から、後でログインした会員を消さない。ログイン中の会員には、送られた番号の会員が退会したかを知らせない
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, LEAVE);
   const { terms = "", member = "" } = await sentValues(c);
   const { ownBookings, openedTurns } = c.var.store;
   /** 退会を終えた会員が、もう一度押したものか（続けて 2 回押すと、要求が重なる）。先の退会で、ログインの記録が消えた後でも見分ける */

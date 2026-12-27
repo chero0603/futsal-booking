@@ -1,14 +1,12 @@
+import { assetUrl } from "./assets.ts";
 import type { C } from "./context.ts";
 import { defaultFrame, type Frame } from "./frame.ts";
 import { CSP_FETCH, CSP_PASSKEY_TURNSTILE, CSP_SCRIPT, CSP_TURNSTILE } from "./headers.ts";
 import { inApp } from "./in-app.ts";
 import { readerMark } from "./opened-by.ts";
 import { markForms, pageHtml, type Page } from "./views/layout.ts";
-import { CSS } from "./views/css.ts";
-import { sha256 } from "../domain/hash.ts";
 
-/** 以前の CSS がキャッシュに残っていても、HTML と同じ版を読み込む。 */
-export const layout = async (page: Page) => pageHtml({ ...page, cssVersion: await sha256(CSS) });
+export const layout = async (page: Page) => pageHtml({ ...page, css: await assetUrl("app.css") });
 
 /** 前の操作の結果（転送先に付けた ?done=）の知らせ。文の無い値なら出さない。failed は、できなかったか */
 export function doneNotice(c: C, notices: Map<string, string>) {
@@ -70,7 +68,7 @@ export async function render(
       frame: opts.frame ?? (await defaultFrame(c)),
       wide: opts.wide,
       body: await markForms(body, await readerMark(c)),
-      scripts: used.flatMap(({ files }) => files),
+      scripts: await Promise.all(used.flatMap(({ files }) => files.map((file) => assetUrl(`${file}.js`)))),
       turnstile: opts.turnstile,
     }),
     opts.status ?? 200,

@@ -218,12 +218,15 @@ await step(
       // 別のタブで、じろうがログインした
       await context.addCookies([...jiro.cookies].map(([name, value]) => ({ name, value, url: B })));
       await save();
-      await page.waitForURL(`${B}/passkeys/add?switched=1`);
-      assert.match(await page.locator("p.alert.error:visible").innerText(), /ログインしている方が替わったようなので/);
+      const notice = page.getByText("ログインしている方が替わったようなので");
+      await notice.waitFor();
+      assert.equal(page.url(), `${B}/passkeys/add`);
       assert.match(await page.locator(".whose").innerText(), /じろう\s+ji\*+@example\.com/);
       assert.deepEqual([passkeysOf("switched.taro@example.com"), passkeysOf(OTHER)], [0, 0]);
       assert.deepEqual(unexpected(/status of 409/), []);
-      // 見せ直した画面からは、いまの会員が登録できる
+      // 読み込み直すと、知らせは、もう一度は出ない。その画面からは、いまの会員が登録できる
+      await page.reload();
+      assert.equal(await notice.count(), 0);
       await save();
       await page.waitForURL(`${B}/mypage?done=passkey`);
       assert.deepEqual([passkeysOf("switched.taro@example.com"), passkeysOf(OTHER)], [0, 1]);

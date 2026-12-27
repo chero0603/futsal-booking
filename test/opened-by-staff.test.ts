@@ -15,6 +15,7 @@ import {
   lastCode,
   MINUTE,
   named,
+  reopens,
   rows,
   screen,
   sentBy,
@@ -28,7 +29,6 @@ import { authenticator, openedBy, openerOf, passkeySignIn, registerPasskey } fro
 
 const DAY = 24 * 60 * MINUTE;
 const ACCOUNT = "/staff/account";
-const SWITCHED = `${ACCOUNT}?switched=1`;
 const [SATO, TANAKA] = ["sato@example.jp", "tanaka@example.jp"];
 const [ABE, BABA] = ["abe@example.jp", "baba@example.jp"];
 const noticeFor = (email: string) =>
@@ -84,10 +84,10 @@ for (const [name, action, values, done] of [
   test(`${name}: スタッフがアカウントの画面を開いたまま、別のスタッフがログインした後に、残っていた画面から送ると、何も変えずに、いまの人の画面を見せ直す。その画面からは続けられる`, async (t) => {
     const { app, tab, phone, key, opened } = await switched(t, (tab) => page(tab, ACCOUNT));
     const send = (html: string) => tab.post(action, { ...sentBy(html), ...values });
-    assert.equal((await keeps(app, () => send(opened))).location, SWITCHED);
+    assert.equal(reopens(await keeps(app, () => send(opened))), ACCOUNT);
     assert.equal((await phone.get("/staff/t/t1")).status, 200, "ほかの端末もログインしたまま");
     assert.equal(await passkeySignIn(app.browser(), key, "/staff"), 200, "パスキーも残る");
-    const shown = await tab.get(SWITCHED);
+    const shown = await tab.get(ACCOUNT);
     assert.deepEqual([shown.status, screen(shown).notices], [200, [noticeFor(TANAKA)]]);
     assert.equal(screen(shown).values["name"], "田中 受付");
     assert.equal((await send(shown.text)).location, `${ACCOUNT}?done=${done}`);
@@ -97,7 +97,7 @@ test("ログインから 10 分を過ぎた後でも、残っていた画面か�
   const { app, tab, opened } = await switched(t, (tab) => page(tab, ACCOUNT));
   t.mock.timers.setTime(T0 + 2 * DAY);
   for (const action of ["/staff/sessions/revoke-others", "/staff/name"])
-    assert.equal((await keeps(app, () => tab.post(action, { ...sentBy(opened), name: "佐藤" }))).location, SWITCHED);
+    assert.equal(reopens(await keeps(app, () => tab.post(action, { ...sentBy(opened), name: "佐藤" }))), ACCOUNT);
 });
 
 test("招待への参加: 名前の無い人が画面を開いたまま、招待された別の人がログインした後に、残っていた画面から参加を押すと、名前も所属も変えずに、いまの人の画面を見せ直す", async (t) => {
@@ -112,8 +112,8 @@ test("招待への参加: 名前の無い人が画面を開いたまま、招待
   const accept = (id: string, html: string, name: string) =>
     tab.post(`/staff/invitations/${id}/accept`, { ...sentBy(html), name });
   for (const id of ["i1", "i2"])
-    assert.equal((await keeps(app, () => accept(id, opened, "阿部 新人"))).location, SWITCHED, id);
-  const shown = await tab.get(SWITCHED);
+    assert.equal(reopens(await keeps(app, () => accept(id, opened, "阿部 新人"))), ACCOUNT, id);
+  const shown = await tab.get(ACCOUNT);
   assert.deepEqual([screen(shown).notices, screen(shown).values["name"]], [[noticeFor(BABA)], ""]);
   assert.equal((await accept("i2", shown.text, "馬場 新人")).location, `${ACCOUNT}?done=joined`);
   assert.deepEqual(names(app), [
@@ -209,7 +209,9 @@ for (const { who, side, table, ids, emails, setUp, saved } of [
     assert.deepEqual(answer(await keeps(app, () => finish(opened.opener, key.register(opened.options)))), REFUSED);
 
     assert.deepEqual([opened.to, opened.opener], [emails[0], ids[0]]);
-    const shown = await tab.get(`/${side}/passkey?switched=1`);
+    // 断られたら、画面のスクリプトが、この URL を開く
+    assert.equal(reopens(await tab.get(`/${side}/passkey?switched=1`)), `/${side}/passkey`);
+    const shown = await tab.get(`/${side}/passkey`);
     assert.deepEqual([shown.status, screen(shown).notices], [200, [noticeFor(emails[1])]]);
     assert.deepEqual([whose(shown.text), openerOf(shown.text)], [emails[1], ids[1]]);
     const mine: unknown = JSON.parse((await start(ids[1])).text);
@@ -241,8 +243,9 @@ test("パスキーの登録: 開いた人の番号が無い・書き換えられ
 
 test("スタッフのパスキーの登録: 見せ直す画面で、本人の確認を挟んでも、理由を出す", async (t) => {
   const { app, tab } = await switched(t, async () => null);
-  const path = "/staff/passkey?switched=1";
+  const path = "/staff/passkey";
   t.mock.timers.tick(11 * MINUTE);
+  assert.equal(reopens(await tab.get(`${path}?switched=1`)), path);
   const { location } = await tab.get(path);
   assert.equal(location, `/staff/login?next=${path}`);
   assert.equal(screen(await tab.get(location ?? "")).values["email"], TANAKA);
@@ -258,17 +261,24 @@ test("スタッフのパスキーの登録: 見せ直す画面で、本人の確
 test("サービス管理者のパスキーの登録: 見せ直すときに、いまの人がもう登録を済ませていれば、理由を添えて、ログインの画面へ案内する", async (t) => {
   const { app, tab } = await switchedAdmin(t, async () => null);
   addAdminPasskey(app, "a2");
-  const login = "/admin/login?switched=1";
-  assert.equal((await tab.get("/admin/passkey?switched=1")).location, login);
+  const login = "/admin/login";
+  /** 断られたときに、画面のスクリプトが開く URL から、転送をたどる */
+  const refused = async (tab: Tab) => {
+    const passkey = (await tab.get("/admin/passkey?switched=1")).location;
+    assert.equal(passkey, "/admin/passkey");
+    return (await tab.get(passkey)).location;
+  };
+  assert.equal(await refused(tab), login);
   assert.deepEqual(screen(await tab.get(login)).notices, [noticeFor(BABA)]);
   // パスキーでログインしている人
   app.db.exec(`UPDATE "adminSession" SET "passkeyId" = 'passkey-a2'`);
-  assert.equal((await tab.get("/admin/passkey?switched=1")).location, login);
+  assert.equal(await refused(tab), login);
   const shown = screen(await tab.get(login));
   assert.deepEqual([shown.heading, shown.notices], ["パスキーで確認", [noticeFor(BABA)]]);
   // ログインしていなければ、理由は出さない
-  assert.equal((await app.browser().get("/admin/passkey?switched=1")).location, login);
-  assert.deepEqual(screen(await app.browser().get(login)).notices, []);
+  const guest = app.browser();
+  assert.equal(await refused(guest), login);
+  assert.deepEqual(screen(await guest.get(login)).notices, []);
 });
 
 // ---------- スタッフと管理者の画面の送信の総当たり ----------
@@ -386,6 +396,6 @@ test("スタッフと管理者の画面の送信は、開いた人の番号が�
       ["ファイル", () => tab.upload(path, { member: new Blob(["s2"]) })],
       ["JSON", () => tab.json(path, { member: "s2" })],
     ] as const)
-      assert.equal((await keeps(app, send)).location, SWITCHED, `${route} ${label}: 開いた人を確かめていない`);
+      assert.equal(reopens(await keeps(app, send)), ACCOUNT, `${route} ${label}: 開いた人を確かめていない`);
   }
 });

@@ -69,7 +69,7 @@ test("会員でない人は、メールのコードを確かめるだけで、�
     plain(done.text),
     /次から、もっと早く .*いまの予約も引き継ぎます。登録しなくても、困ることはありません。/,
   );
-  assert.match(done.text, /src="\/assets\/form\.js"/, "会員になる欄も、入れたときに確かめる");
+  assert.match(done.text, /src="\/assets\/form\.js\?/, "会員になる欄も、入れたときに確かめる");
   // 本人の表には「あなたの予約」と出る。次の予約には、名前と電話番号が入る
   assert.deepEqual(await taken(tab), ["19時から21時まで、 あなたの予約"]);
   assert.deepEqual(await taken(app.browser()), ["19時から21時まで、 予約済み"]);

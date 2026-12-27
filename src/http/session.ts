@@ -70,13 +70,13 @@ type Intent = z.infer<typeof intentSchema>;
 
 /** 戻り先として受け付けるパス（オープンリダイレクト防止） */
 const RETURN_PATHS = [
-  /^\/link\/(line|google)(\?switched=1)?$/,
-  /^\/unlink\/(line|google)(\?switched=1)?$/,
-  /^\/passkeys\/add(\?switched=1)?$/,
+  /^\/link\/(line|google)$/,
+  /^\/unlink\/(line|google)$/,
+  /^\/passkeys\/add$/,
   /^\/passkeys\/[A-Za-z0-9_-]+\/delete$/,
-  /^\/email\/change(\?switched=1)?$/,
+  /^\/email\/change$/,
   /^\/mypage\?edit=customer#customer$/,
-  /^\/account\/delete(\?switched=1)?$/,
+  /^\/account\/delete$/,
 ];
 
 /** Cookie に残っている続きの操作。戻ってよいか（期限と戻り先）は readIntent で確かめる */
