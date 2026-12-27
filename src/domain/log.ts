@@ -5,6 +5,7 @@ export type LogEvent =
       event:
         | "config.invalid"
         | "cleanup.failed"
+        | "court_day.record_failed"
         | "notification.retry"
         | "notification.dispatch_failed"
         | "notification.enqueue_failed"
