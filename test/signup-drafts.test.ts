@@ -9,6 +9,7 @@ import {
   addAccount,
   addMember,
   claimsFrom,
+  comeBack,
   idToken,
   lastCode,
   rows,
@@ -141,6 +142,8 @@ const LEAVES: {
   { name: "この端末での確認を終える", left: [0, 0], user: null, leave: (_, _app, tab) => tab.post("/logout") },
 ];
 const CREATE_USER = /^insert into "user"/i;
+/** 登録を済んだ印にし、離れたかを確かめる文 */
+const FINISH = 'UPDATE "verification" SET "value" = ? WHERE "identifier" = ?';
 /** 会員 u1 のいるアプリで、新しい人が、メールアドレスを確かめて画像を選び、「登録」を押すところ */
 async function pressing(t: TestContext) {
   const app = startApp(t);
@@ -236,6 +239,36 @@ test("登録の完了の途中の、どの問い合わせの直前に離れて�
   }
 });
 
+test("予約の一覧から LINE で始めた登録の完了の途中で、会員がログインしたら、登録した人に、先にログアウトすることも知らせる。離れたか分からないだけなら、ログインの後に、予約の一覧へ戻れる", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const isLeft of [true, false]) {
+    const app = startApp(t);
+    addMember(app);
+    const tab = app.browser();
+    const answer = lineAs(t, "U-1");
+    const back = await comeBack(tab, "line", (await tab.post("/login/line?next=%2Freservations")).location);
+    assert.equal((await tab.get(back.location ?? "")).location, "/signup");
+    answer.mock.restore();
+    await tab.post("/signup", { username: "はなこ", email: NEW, removeIcon: "1" });
+    const otp = lastCode(app);
+    app.hook.before = async (sql, batch = []) => {
+      if (!isLeft && batch.includes(FINISH)) throw new Error("D1 の失敗");
+      if (!isLeft || !CREATE_USER.test(sql)) return;
+      app.hook.before = () => {};
+      await signIn(app, tab);
+    };
+    const result = await tab.post("/signup/verify", { otp });
+    app.hook.before = () => {};
+    assert.match(result.text, /この端末でほかの人がログインしているときは、先に、マイページでログアウトしてください。/);
+    const link = isLeft ? "/login" : "/login?next=%2Freservations";
+    assert.deepEqual(screen(result).links, [`${link} ログイン画面へ`]);
+    const { location } = await tab.get(link);
+    assert.equal(location, isLeft ? "/mypage" : null);
+    if (location) assert.match((await tab.get(location)).text, /action="\/logout/, "開いた画面で、ログアウトできる");
+    else assert.equal((await signIn(app, tab, NEW, "?next=%2Freservations")).location, "/reservations");
+  }
+});
+
 test("登録の完了の途中で会員がログインした後に、できた会員のログイン状態を作れなくても、その会員の画面へは移さない", async (t) => {
   t.mock.method(console, "error", () => {});
   const { app, tab, press } = await pressing(t);
@@ -250,9 +283,6 @@ test("登録の完了の途中で会員がログインした後に、できた�
   assert.equal(screen(await press()).heading, "会員登録は完了しました");
   assert.deepEqual(rows(app, "session", "userId"), [["u1"]]);
 });
-
-/** 登録を済んだ印にし、離れたかを確かめる文 */
-const FINISH = 'UPDATE "verification" SET "value" = ? WHERE "identifier" = ?';
 
 test("登録の完了の途中で離れた後に、離れたかを確かめる問い合わせが失敗しても、そのブラウザのログインは、後の操作のまま", async (t) => {
   t.mock.method(console, "error", () => {});

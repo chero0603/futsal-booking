@@ -128,16 +128,17 @@ const NOT_SIGNED_IN: Record<Exclude<Leaving, "stayed">, string> = {
 };
 /**
  * 会員はできたが、この端末が離れたか、離れたか分からないとき。いまのログインを置き換えず、登録した人に、ログインしてもらう。いまログイン
- * している人の画面へ移らないよう、転送せずに、ここで知らせる
+ * している人の画面へ移らないよう、転送せずに、ここで知らせる。ログイン中の人がいると、ログイン画面の URL は、離れていれば、その人がログアウト
+ * できるマイページを開く。離れたか分からないだけなら、もともと行くはずだった画面へ進めるようにする
  */
-const notSignedInPage = (c: C, why: keyof typeof NOT_SIGNED_IN) =>
+const notSignedInPage = (c: C, why: keyof typeof NOT_SIGNED_IN, data: SignUpData) =>
   render(
     c,
     "会員登録",
     messageBody({
       heading: "会員登録は完了しました",
-      text: `${NOT_SIGNED_IN[why]}会員の画面を使うときは、確かめたメールアドレスで、ログインしてください。`,
-      href: "/login",
+      text: `${NOT_SIGNED_IN[why]}会員の画面を使うときは、確かめたメールアドレスで、ログインしてください。この端末でほかの人がログインしているときは、先に、マイページでログアウトしてください。`,
+      href: why === "left" ? "/login" : loginPath(data, {}),
       link: "ログイン画面へ",
     }),
   );
@@ -175,7 +176,7 @@ async function complete(c: C, s: Active, email: string, username: string) {
     }
     c.var.emit({ event: "signup.complete_failed" });
     const leaving = await finish(null);
-    if (leaving !== "stayed") return notSignedInPage(c, leaving);
+    if (leaving !== "stayed") return notSignedInPage(c, leaving, s.data);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   };
   let res: Response;
@@ -204,7 +205,7 @@ async function complete(c: C, s: Active, email: string, username: string) {
   sendLater(c, accountRegisteredMail(c.env.config, email, formatJst(new Date())));
   // 離れたかは、ログインの Cookie を渡す直前に確かめる
   const leaving = await finish(await sessionToken(res));
-  if (leaving !== "stayed") return notSignedInPage(c, leaving);
+  if (leaving !== "stayed") return notSignedInPage(c, leaving, s.data);
   // 登録を終えたときに 1 回だけ、お住まいの地域を選ぶ画面をはさむ。もともと行くはずだった画面へは、そこから進む
   // （src/features/mypage/area.ts）
   const done = iconFailed ? "registered-icon-failed" : "registered";

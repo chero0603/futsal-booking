@@ -308,7 +308,7 @@ test("会員ができた後に、済んだ印へ書き換えられず、端末�
     app.hook.before = () => {};
     assert.deepEqual([page.status, screen(page).heading], [200, "会員登録は完了しました"]);
     assert.match(page.text, /確かめたメールアドレスで、ログインしてください。/);
-    assert.doesNotMatch(page.text, /この端末で/, "離れたとは言い切らない");
+    assert.doesNotMatch(page.text, /操作があった/, "離れたとは言い切らない");
     assert.deepEqual([count(app, "user"), count(app, "session")], [1, 0]);
     assert.equal((await tab.post("/signup/cancel")).location, "/login?error=signup_busy");
     assert.equal((await tab.get("/login")).status, 200);
