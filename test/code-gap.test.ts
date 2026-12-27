@@ -74,7 +74,7 @@ type Kind = keyof typeof KINDS;
 async function watcher(app: App, email: string) {
   const tab = app.browser();
   const sent = app.mails().length;
-  assert.equal((await tab.post("/login/email", { email })).location, "/login/email/code");
+  assert.equal((await tab.post("/login/email", { email })).location, "/login/email/code?sent=recent");
   assert.equal(app.mails().length, sent);
   return async () => screen(await tab.get("/login/email/code")).wait;
 }

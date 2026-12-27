@@ -40,7 +40,7 @@ import { getSession, withNext } from "../../http/session.ts";
 import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, signInOtp } from "../../http/fields.ts";
 import { type CodeState, messageBody } from "../../http/views/pages.ts";
-import { resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
+import { NOT_SENT, resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
 import { cancelButton, signUpBody } from "./views.ts";
 
 export const signup = new Hono<AppEnv>();
@@ -311,9 +311,7 @@ type Entered = Active & { entered: SignUpEntered; username: string };
 async function verifyPage(c: C, s: Entered, state?: CodeState) {
   const { email, reused } = s.entered;
   const isUnsure = (await isCodeUnsure(c, s, email)) || (!state && (reused || !isReusable(s.entered)));
-  const notice = isUnsure
-    ? "前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。"
-    : state?.notice;
+  const notice = isUnsure ? NOT_SENT : state?.notice;
   const member = await signUpMark(c, s.data);
   const view = { ...CODE_VIEW, field: signInOtp(c.env.config), member, foot: cancelButton(member) };
   return codePage(c, email, view, { ...state, notice: notice ?? null });

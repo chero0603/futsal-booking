@@ -13,7 +13,7 @@ import type { AppEnv, C, Session } from "../../http/context.ts";
 import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { linkLater, notifyMemberChangeTo, sendLater } from "../../http/member.ts";
 import { isOtherMember, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
-import { codePage } from "../../http/pages.ts";
+import { codePage, codePath } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendChangeCode } from "../../http/send-code.ts";
 import { requireFresh } from "../../http/session.ts";
@@ -81,10 +81,11 @@ emailChange.post(CHANGE, async (c) => {
   if (newEmail === s.user.email.toLowerCase()) {
     return emailChangeEntry(c, s, errorOn("email", "今と同じメールアドレスです。"), newEmail);
   }
-  const error = sendError(await sendChangeCode(c, newEmail, "entered"));
+  const result = await sendChangeCode(c, newEmail, "entered");
+  const error = sendError(result);
   if (error) return emailChangeEntry(c, s, errorOn("email", error), newEmail);
   await keepDestination(c, { member: s.user.id, email: newEmail });
-  return c.redirect("/email/change/code");
+  return c.redirect(codePath("/email/change/code", result));
 });
 
 emailChange.get("/email/change/code", async (c) => {

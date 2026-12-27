@@ -2,7 +2,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "./app.ts";
-import { addOther, lastCode, MINUTE, rows, saveCustomer, screen, signedIn, signIn, TARO, wrongCode } from "./flows.ts";
+import {
+  addOther,
+  lastCode,
+  MINUTE,
+  NOT_SENT,
+  rows,
+  saveCustomer,
+  screen,
+  signedIn,
+  signIn,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 
@@ -144,11 +156,36 @@ test("メールアドレスの変更: 間違えすぎた後は、正しいコー
   assert.equal((await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).status, 302);
 });
 
+test("メールアドレスの変更: 再送の間隔の途中に、同じアドレスを入れ直すと、続け方を知らせる。新しく送ったときは知らせない。ほかの会員のアドレスでも同じ", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addOther(app, { email: "jiro@example.jp" });
+  const code = "/email/change/code";
+  for (const [i, email] of [NEW, "jiro@example.jp"].entries()) {
+    t.mock.timers.setTime(T0 + i * MINUTE);
+    const enter = async () => {
+      const { location } = await tab.post("/email/change", { member: "u1", email });
+      const { notices, wait } = screen(await tab.get(location ?? assert.fail("コードの画面へ進まない")));
+      return { location, notices, wait };
+    };
+    assert.deepEqual(await enter(), { location: code, notices: [], wait: 30 }, email);
+    for (let n = 0; n < 3; n++) await tab.post("/email/change/verify", { member: "u1", otp: wrongCode(app) });
+    assert.deepEqual(await enter(), { location: `${code}?sent=recent`, notices: [NOT_SENT], wait: 30 }, email);
+    t.mock.timers.tick(31_000);
+    assert.deepEqual(await enter(), { location: code, notices: [], wait: 60 }, email);
+  }
+  assert.deepEqual(
+    app.mails().map(({ to }) => to),
+    [NEW, NEW],
+  );
+});
+
 test("メールアドレスの変更: 変更のコードを送っていないときに、届いているログインのコードを入れても、使えるコードが無いことと、続け方が分かる。ログインのコードは、そのまま使える", async (t) => {
   const { app, tab } = await signedIn(t);
   const other = app.browser();
   await other.post("/login/email", { email: NEW });
-  assert.equal((await tab.post("/email/change", { member: "u1", email: NEW })).location, "/email/change/code");
+  const { location } = await tab.post("/email/change", { member: "u1", email: NEW });
+  assert.equal(location, "/email/change/code?sent=recent");
+  assert.deepEqual(screen(await tab.get(location)).notices, [NOT_SENT]);
   assert.equal(app.mails().length, 1, "送ったすぐ後なので、変更のコードは送らない");
   for (const otp of [lastCode(app), wrongCode(app)])
     assert.deepEqual(screen(await tab.post("/email/change/verify", { member: "u1", otp })).errors, {

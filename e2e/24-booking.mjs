@@ -368,12 +368,17 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
   // LINE・Google の画面はここでは開けないので、相手の画面でやめて戻っても、枠を覚えていることと、はじめての人が、会員登録を経て枠に
   // 戻ることを確かめる（同意して戻る所は test/login-next.test.ts）
   const loginFor = `/login?${nextOf(BOOK)}`;
-  for (const provider of ["line", "google"]) {
+  // やめたときに返る値は、LINE は大文字、Google は小文字
+  for (const [provider, error] of [
+    ["line", "ACCESS_DENIED"],
+    ["google", "access_denied"],
+  ]) {
     const visitor = new Client(UA.iphone);
     const sent = await visitor.post(`/login/${provider}?${nextOf(BOOK)}`);
     const state = new URL(sent.location).searchParams.get("state");
-    const quit = await visitor.get(`/api/auth/callback/${provider}?error=access_denied&state=${state}`);
-    assert.equal(quit.location, `${loginFor}&error=access_denied`);
+    const quit = await visitor.get(`/api/auth/callback/${provider}?error=${error}&state=${state}`);
+    assert.equal(quit.location, `${loginFor}&error=${error}`);
+    assert.match((await visitor.get(quit.location)).text, /ログインがキャンセルされました。/);
     const address = `irie-${provider}@example.com`;
     plantSignUp(visitor, { account: { providerId: provider, accountId: `irie-${provider}` } });
     const back = await visitor.get(`${loginFor}&error=SIGNUP_REQUIRED`);

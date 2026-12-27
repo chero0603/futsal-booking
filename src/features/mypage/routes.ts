@@ -24,7 +24,7 @@ import {
   recommendsOtherLogins,
 } from "../../domain/member.ts";
 import { deviceLabel, formatJst } from "../../domain/ua.ts";
-import { loginError } from "../../http/auth-response.ts";
+import { linkError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { memberVisitor } from "../../http/facility.ts";
@@ -197,6 +197,7 @@ async function showPage(
   const methods = methodRows(c.env.config, user, accounts);
   const app = inApp(c);
   const { termsUrl, privacyUrl, supportUrl } = c.env.config;
+  const error = c.req.query("error");
 
   return render(
     c,
@@ -243,7 +244,7 @@ async function showPage(
       privacyUrl,
       supportUrl,
       notice: edit || customer ? null : noticeOf(c),
-      error: c.req.query("error") ? loginError(c.req.query("error")) : await switchedNotice(c),
+      error: error ? linkError(error) : await switchedNotice(c),
     }),
     { form: true, icon: true, status },
   );

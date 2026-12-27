@@ -8,7 +8,7 @@ import { clearCookie, cookieEmail, setCodeCookie } from "./code-cookies.ts";
 import type { AppEnv, C, Services } from "./context.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "./fields.ts";
 import { emailLoginForm, otpForm, readForm } from "./forms.ts";
-import { codePage } from "./pages.ts";
+import { codePage, codePath } from "./pages.ts";
 import { PASSKEY_API } from "./passkey-api.ts";
 import { render } from "./render.ts";
 import { NOTICE_OTP_TYPE, sendCodeTo } from "./send-code.ts";
@@ -55,8 +55,8 @@ async function verify(c: C, o: CodeLogin, email: string, otp: string, allowed: b
 }
 
 /**
- * 送られたアドレスと Turnstile を確かめ、send でコードを送る。送れば、アドレスを cookie に覚えて next（コードの入力の画面）へ進み、
- * 誤りがあるか送れなければ、page（アドレスの入力の画面）を出し直す
+ * 送られたアドレスと Turnstile を確かめ、send でコードを送る。送れば（間隔の途中で、送らなかったときも）、アドレスを cookie に覚えて
+ * next（コードの入力の画面）へ進み、誤りがあるか送れなければ、page（アドレスの入力の画面）を出し直す
  */
 export async function startCode(
   c: C,
@@ -72,10 +72,11 @@ export async function startCode(
   if (invalid.length) return v.page(c, invalid, email);
   if (!(await c.var.verifyTurnstile(token)))
     return v.page(c, pageError("確認が完了しませんでした。もう一度お試しください。"), email);
-  const error = sendError(await v.send(email));
+  const result = await v.send(email);
+  const error = sendError(result);
   if (error) return v.page(c, errorOn("email", error), email);
   await setCodeCookie(c, v.cookie, email);
-  return c.redirect(v.next);
+  return c.redirect(codePath(v.next, result));
 }
 
 export function codeLogin(o: CodeLogin) {
