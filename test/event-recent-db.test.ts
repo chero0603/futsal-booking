@@ -53,6 +53,29 @@ test("日付のほかがすべて同じイベントだけを、1 つにまとめ
   );
 });
 
+test("使う面が同じなら、作った後にコートの並び順を変えていても、1 つにまとめる。面が違えば、分ける", async () => {
+  const { events } = facilityDb();
+  // 面は、作ったときのコートの並び順で入る
+  const add = async (week: number, ...courtIds: string[]) =>
+    (await events.add("t1", event({ courtIds, times: weekly(week) }), STAFF)) ?? assert.fail(courtIds.join());
+  const found = async () =>
+    (await events.recent("t1", "", timeOf(FRIDAY, 0))).map(({ id, courtIds }) => [id, ...courtIds]);
+  await add(0, "A", "B", "C");
+  await add(1, "C", "A", "B");
+  const three = await add(2, "B", "C", "A");
+  assert.deepEqual(await found(), [[three, "B", "C", "A"]]);
+  await add(3, "A", "B");
+  const two = await add(4, "B", "A");
+  const other = await add(5, "A", "C");
+  const one = await add(6, "A");
+  assert.deepEqual(await found(), [
+    [one, "A"],
+    [other, "A", "C"],
+    [two, "B", "A"],
+    [three, "B", "C", "A"],
+  ]);
+});
+
 test("前のイベントは、中止したものも、申し込みのあるものも、直した後のものも、同じ内容ならまとめる", async () => {
   const { db, events } = facilityDb();
   const first = (await events.add("t1", event({ times: weekly(0) }), STAFF)) ?? assert.fail();

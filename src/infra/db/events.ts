@@ -139,6 +139,8 @@ const countDays = (db: D1Database, tenantIds: string[], asked: Asked): Promise<D
     z.object({ date: z.string(), count: z.number() }),
   );
 
+/** イベントの使う面を、ID の順にそろえたもの。courtIds は、保存したときのコートの並び順なので、並べ直した後は、同じ面でも順が違う */
+const SURFACES = `(SELECT json_group_array(c."value" ORDER BY c."value") FROM json_each("event"."courtIds") c)`;
 const recentRow = eventRow.pick({ id: true, type: true, name: true, courtIds: true, startAt: true, endAt: true });
 /**
  * since から後（これからも）のイベントを、日付のほかがすべて同じものは 1 つにまとめて、いちばん後の回を、新しい順に、上限の 1 つ先まで
@@ -152,7 +154,7 @@ const recent = (db: D1Database, tenantId: string, name: string, since: Date) =>
         `SELECT "id", "type", "name", "courtIds", "startAt", "endAt", max("startAt") AS "latest" FROM "event"
          WHERE "tenantId" = ? AND "startAt" >= ? AND instr(replace(lower("name"), ' ', ''), lower(?))
          GROUP BY "type", "name", "about", "level", "alone", "ball", "bib", "shoes", "capacity", "minimum", "prices",
-           "closeHours", "showName", "courtIds", substr("startAt", 12), substr("endAt", 12)
+           "closeHours", "showName", ${SURFACES}, substr("startAt", 12), substr("endAt", 12)
          ORDER BY "latest" DESC, "id" LIMIT ?`,
       )
       .bind(tenantId, since.toISOString(), name, MAX_RECENT + 1),

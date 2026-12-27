@@ -271,6 +271,21 @@ test("前のイベントは、日付のほかが同じなら 1 つにまとめ�
   assert.match(cards((await tab.get(RECENT)).text)[0]?.[1] ?? "", /個人参加・Bコート$/);
 });
 
+test("2 面を使うイベントを作り、施設の設定でコートの並び順を変えてから、日付だけを変えて複製しても、1 つにまとまる", async (t) => {
+  const { app, tab } = await opened(t, "admin");
+  const first = await make(tab, CUP);
+  assert.equal((await tab.post("/staff/t/t1/settings/courts/B/up")).status, 302);
+  const page = await copy(tab, first);
+  assert.deepEqual(place(page.text), ["2027-01-01", "600", "960", "court-B", "court-A"]);
+  const { location } = await tab.post(NEW, filled(page.text));
+  const second = /^([^?]*)\?done=created$/.exec(location ?? "")?.[1] ?? assert.fail(`イベントができない: ${location}`);
+  assert.deepEqual(rows(app, "event", "courtIds"), [['["A","B"]'], ['["B","A"]']]);
+  assert.deepEqual(
+    cards((await tab.get(RECENT)).text).map(([href]) => href),
+    [`${second}/copy`],
+  );
+});
+
 test("前のイベントを、名前の一部で探せる。空白と、大文字と小文字の違いは見ない。無ければ、無いと知らせ、すべてに戻れる", async (t) => {
   const { app, tab } = await opened(t);
   for (const [name, date] of [
