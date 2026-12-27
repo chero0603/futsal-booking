@@ -35,8 +35,6 @@ type ThrottleStore = {
 export type SendResult = { kind: "sent" } | { kind: "recent" } | { kind: "error"; error: string };
 const SENT: SendResult = { kind: "sent" };
 export const sendError = (r: SendResult) => (r.kind === "error" ? r.error : null);
-/** 新しいコードを送らずに、コードを入れる画面へ進んだときの案内（続け方）。前のコードが使えるかは、resendNotice と同じ理由で、調べない */
-export const NOT_SENT = "前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。";
 /** 再送ボタンを押したあとの案内。前のコードが使えるかは、会員のアドレスかで違うことがあるので、調べずに、どちらでも合う文にする */
 export const resendNotice = (r: SendResult) =>
   r.kind === "sent"

@@ -5,7 +5,13 @@ import type { C } from "./context.ts";
 import { render } from "./render.ts";
 import { emailWait } from "./send-code.ts";
 import { codeBody, type CodeState, type CodeView } from "./views/pages.ts";
-import { NOT_SENT, type SendResult } from "../usecases/send-code.ts";
+import type { SendResult } from "../usecases/send-code.ts";
+
+/**
+ * 新しいコードを送らずに、コードを入れる画面へ進んだときの案内（続け方）。前のコードが使えるかは、会員のアドレスかで違うことがあるので、調べずに、
+ * どちらでも合う文にする（再送の案内の resendNotice と同じ）
+ */
+export const NOT_SENT = "前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。";
 
 /** アドレスを入れた後に進む、コードを入れる画面のパス。間隔の途中で送らなかったときは、開いた画面（codePage）で続け方を知らせる印を付ける */
 export const codePath = (path: string, { kind }: SendResult) =>

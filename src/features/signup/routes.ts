@@ -33,14 +33,14 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm, sentValues } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
 import { isOtherSignUp, openerOf, reopen, signUpMark, switchedSignUpNotice } from "../../http/opened-by.ts";
-import { codePage } from "../../http/pages.ts";
+import { codePage, NOT_SENT } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession, withNext } from "../../http/session.ts";
 import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, signInOtp } from "../../http/fields.ts";
 import { type CodeState, messageBody } from "../../http/views/pages.ts";
-import { NOT_SENT, resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
+import { resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
 import { cancelButton, signUpBody } from "./views.ts";
 
 export const signup = new Hono<AppEnv>();
