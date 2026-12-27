@@ -50,6 +50,11 @@ export const sessionStore = (db: D1Database) => ({
     ]);
   },
 
+  /** 同じ端末で会員 userId がログインしたときに、その端末に残っていたセッション（token）が別の会員のものなら、消す */
+  endOther: async (token: string, userId: string) => {
+    await db.prepare('DELETE FROM "session" WHERE "token" = ? AND "userId" <> ?').bind(token, userId).run();
+  },
+
   /** トークンで指したセッションを消す（作ったが、画面には渡さないログイン状態） */
   removeByToken: async (token: string) => {
     await db.prepare('DELETE FROM "session" WHERE "token" = ?').bind(token).run();

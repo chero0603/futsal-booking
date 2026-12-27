@@ -1,10 +1,12 @@
 // 認証の設定（src/infra/auth.ts）と、LINE・Google からの新規登録（src/infra/social-signup.ts・signup-completion.ts）。
 // 実物のアプリ（test/app.ts）を動かし、LINE・Google の応答だけを差し替える
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { APIError } from "better-auth/api";
 import { z } from "zod";
 import type { Mail } from "../src/domain/mail.ts";
+import { cleanup } from "../src/infra/db/cleanup.ts";
+import { memberStore } from "../src/infra/db/members.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
 import { type App, ORIGIN, startApp } from "./app.ts";
@@ -25,6 +27,7 @@ import {
   signIn,
   signInWith,
   startAt,
+  type Tab,
   TARO,
 } from "./flows.ts";
 import { mailOnly, T0 } from "./helpers.ts";
@@ -437,7 +440,7 @@ test("パスワードの API は使えず、会員もログイン状態もメー
   assert.deepEqual([rows(app, "user", "id"), rows(app, "session", "id"), app.mails()], [[["u1"]], [], []]);
 });
 
-test("ログイン状態は 60 日で、使っていれば 1 日ごとに延びる。延びただけでは、端末の記録を変えない", async (t) => {
+test("ログイン状態は 60 日で、使っていれば 1 日ごとに延びる。端末の記録も、いっしょに延びる", async (t) => {
   const app = startAt(t);
   addMember(app);
   const tab = app.browser();
@@ -450,7 +453,153 @@ test("ログイン状態は 60 日で、使っていれば 1 日ごとに延び�
   t.mock.timers.setTime(T0 + DAY);
   await tab.get("/api/auth/get-session");
   assert.deepEqual(expires(), [at(61 * DAY)]);
-  assert.deepEqual(rows(app, "knownDevice", "lastSeenAt"), [[at(0)]]);
+  assert.deepEqual(rows(app, "knownDevice", "lastSeenAt"), [[at(DAY)]]);
+});
+
+/** Cookie の期限（Max-Age）を守るブラウザ。test/app.ts のブラウザは、期限が切れても送り続ける */
+function keepingExpiry(tab: Tab): Tab {
+  const until = new Map<string, number>();
+  const send = async (open: () => ReturnType<Tab["get"]>) => {
+    for (const [name, time] of until) if (time <= Date.now()) tab.cookies.delete(name);
+    const res = await open();
+    for (const cookie of res.headers.getSetCookie()) {
+      const [, name = "", age] = /^([^=]+)=.*; Max-Age=(\d+)/i.exec(cookie) ?? [];
+      until.set(name, Date.now() + Number(age) * 1000);
+    }
+    return res;
+  };
+  return {
+    ...tab,
+    get: (path) => send(() => tab.get(path)),
+    post: (path, form) => send(() => tab.post(path, form)),
+  };
+}
+
+test("使っている間は、ログインから 60 日を過ぎてもログインが続き、60 日使わなければ切れる", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = keepingExpiry(app.browser());
+  await signIn(app, tab);
+  const open = async (day: number) => {
+    t.mock.timers.setTime(T0 + day * DAY);
+    const { status, location } = await tab.get("/mypage");
+    return location ?? status;
+  };
+  for (const day of [30, 89, 148]) assert.equal(await open(day), 200, `${day} 日目`);
+  assert.equal(await open(148 + 61), "/login");
+});
+
+test("ログインし直さずに 400 日を超えて使っても、端末の Cookie と記録が残り、ほかの端末からのログインを知らせる", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = keepingExpiry(app.browser());
+  await signIn(app, tab);
+  const device = tab.cookies.get("mdev");
+  for (let day = 50; day <= 450; day += 50) {
+    t.mock.timers.setTime(T0 + day * DAY);
+    assert.equal((await tab.get("/mypage")).status, 200, `${day} 日目`);
+    await cleanup(app.bindings.DB);
+  }
+  assert.equal(tab.cookies.get("mdev"), device);
+  await signIn(app, iphone(app));
+  await app.settle();
+  assert.equal(app.mails().filter((m) => m.subject.includes("新しい端末")).length, 1);
+});
+
+test("端末の記録だけを延ばせなくても、画面は開き、ログインは延びる。診断ログに残し、次に延ばす日にやり直す", async (t) => {
+  for (const sql of [/^SELECT "id" FROM "knownDevice"/, /^UPDATE "knownDevice"/])
+    await t.test(String(sql), async (s) => {
+      const errors = s.mock.method(console, "error", () => {});
+      const events = () => errors.mock.calls.map((c) => /"event":"([^"]*)"/.exec(String(c.arguments[0]))?.[1]);
+      const app = startAt(s);
+      addMember(app);
+      const tab = app.browser();
+      await signIn(app, tab);
+      /** day 日目に開いた画面と、応答が置いた Cookie の名前 */
+      const open = async (day: number) => {
+        s.mock.timers.setTime(T0 + day * DAY);
+        const res = await tab.get("/mypage");
+        return [res.status, ...res.headers.getSetCookie().map((c) => c.split("=")[0])];
+      };
+      app.hook.before = (query) => {
+        if (sql.test(query)) throw new Error("D1 の障害");
+      };
+      assert.deepEqual(await open(1), [200, "better-auth.session_token"]);
+      assert.deepEqual(events(), ["device.touch_failed"]);
+      assert.deepEqual(rows(app, "knownDevice", "lastSeenAt"), [[at(0)]]);
+
+      app.hook.before = () => {};
+      assert.deepEqual(await open(2), [200, "better-auth.session_token", "mdev"]);
+      assert.equal(events().length, 1);
+      assert.deepEqual(rows(app, "knownDevice", "lastSeenAt"), [[at(2 * DAY)]]);
+    });
+});
+
+test("ログインの期限を延ばす要求で、ログインの状態が替わるときは、延ばした Cookie が残らない", async (t) => {
+  const TOKEN = "better-auth.session_token";
+  /** 会員 u1 のブラウザと、応答が置いたログインの Cookie（置いた順。消すものは ""） */
+  const start = async (s: TestContext) => {
+    const app = startAt(s);
+    addMember(app);
+    addOther(app);
+    const tab = app.browser();
+    await signIn(app, tab);
+    return { app, tab, old: tab.cookies.get(TOKEN) };
+  };
+  const placed = (res: { headers: Headers }) =>
+    res.headers
+      .getSetCookie()
+      .flatMap((c) => (c.startsWith(`${TOKEN}=`) ? [c.slice(TOKEN.length + 1).split(";")[0]] : []));
+  const users = (app: App) => rows(app, "session", "userId").flat();
+
+  await t.test("ログアウト", async (s) => {
+    const { app, tab, old } = await start(s);
+    s.mock.timers.setTime(T0 + 2 * DAY);
+    assert.deepEqual(placed(await tab.post("/logout")), [old, ""]);
+    assert.deepEqual([tab.cookies.has(TOKEN), users(app)], [false, []]);
+  });
+  await t.test("退会", async (s) => {
+    const { app, tab, old } = await start(s);
+    // 退会できるのは、ログインから 10 分以内。延ばすのは 1 日後からなので、いまは重ならない。重なっても順番が守られるように、期限だけを戻す
+    app.db.prepare('UPDATE "session" SET "expiresAt" = ?').run(at(58 * DAY));
+    assert.deepEqual(placed(await tab.post("/account/delete")), [old, ""]);
+    assert.deepEqual([tab.cookies.has(TOKEN), users(app)], [false, []]);
+  });
+  await t.test("本人確認", async (s) => {
+    const { app, tab, old } = await start(s);
+    s.mock.timers.setTime(T0 + DAY - MINUTE);
+    await tab.get("/email/change");
+    await tab.post("/reauth/email");
+    s.mock.timers.setTime(T0 + DAY);
+    const cookies = placed(await tab.post("/reauth/email/verify", { otp: lastCode(app) }));
+    assert.deepEqual([cookies.length, cookies[0]], [2, old]);
+    assert.notEqual(tab.cookies.get(TOKEN), old);
+    assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+  });
+  await t.test("別の会員でのログイン", async (s) => {
+    const { app, tab, old } = await start(s);
+    s.mock.timers.setTime(T0 + 2 * DAY);
+    const res = await signIn(app, tab, "jiro@example.jp");
+    assert.deepEqual(placed(res), [tab.cookies.get(TOKEN)]);
+    assert.notEqual(tab.cookies.get(TOKEN), old);
+    assert.match((await tab.get("/api/me")).text, /"u2"/);
+  });
+  await t.test("別の会員でのログインの後に、延ばした Cookie が遅れて届いても、前の会員には戻らない", async (s) => {
+    const { app, tab, old } = await start(s);
+    s.mock.timers.setTime(T0 + 2 * DAY);
+    const late = await tab.get("/mypage"); // 裏で取り直している、ほかのタブの要求
+    await signIn(app, tab, "jiro@example.jp");
+    assert.deepEqual([placed(late), users(app)], [[old], ["u2"]]);
+    tab.cookies.set(TOKEN, old ?? "");
+    assert.equal((await tab.get("/api/me")).status, 401);
+  });
+  await t.test("利用の停止（消えたログインの Cookie には、何も返さない）", async (s) => {
+    const { app, tab } = await start(s);
+    s.mock.timers.setTime(T0 + 2 * DAY);
+    await memberStore(app.bindings.DB).setSuspended("u1", true, { type: "admin", id: "a1", device: "" }, "理由", null);
+    const res = await tab.get("/mypage");
+    assert.deepEqual([res.location, res.headers.getSetCookie()], ["/login", []]);
+  });
 });
 
 test("端末の記録: 最初の端末は知らせず、別の端末からのログインは、地域と端末の名前を入れて 1 度だけ知らせる", async (t) => {
@@ -500,16 +649,17 @@ test("端末の記録: ログインから 60 秒までの要求だけを、ロ�
   addMember(app);
   const tab = app.browser();
   await signIn(app, tab);
-  for (const [ms, seen] of [
-    [60_000, 60_000],
-    [60_001, 60_000],
+  // 端末の Cookie の無い要求は、ログインの続きなら、新しい端末として記録する
+  const cookie = `better-auth.session_token=${tab.cookies.get("better-auth.session_token")}`;
+  for (const [ms, devices] of [
+    [60_000, 2],
+    [60_001, 2],
   ] as const) {
     t.mock.timers.setTime(T0 + ms);
     // HTTP からは閉じたため、既存セッションを再発行するサーバー API でフックを通す
     const { api } = createAuth(app.bindings, app.context, createLogger("http"));
-    const headers = new Headers({ cookie: [...tab.cookies].map(([k, v]) => k + "=" + v).join("; ") });
-    await api.updateUser({ headers, body: { name: "太郎" } });
-    assert.deepEqual(rows(app, "knownDevice", "lastSeenAt"), [[at(seen)]], String(ms));
+    await api.updateUser({ headers: new Headers({ cookie }), body: { name: "太郎" } });
+    assert.equal(rows(app, "knownDevice", "id").length, devices, String(ms));
   }
 });
 

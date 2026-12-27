@@ -1,16 +1,27 @@
 // ログイン中の会員と、重要操作の前の本人確認（docs/rules.md「10分ルール」）
 import { z } from "zod";
 import { cookieOptions, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
+import { addCookies } from "./auth-response.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 
-/** ログイン中の会員。同じリクエストの中では1回だけ読む（画面の処理と、共通のメニュー（src/http/frame.ts）の両方で使うため） */
+/**
+ * ログイン中の会員。同じリクエストの中では1回だけ読む（画面の処理と、共通のメニュー（src/http/frame.ts）の両方で使うため）。
+ * 読むと、1 日に 1 回、ログインの期限が延びる。D1 の期限だけでなく端末の Cookie も延ばすように、Better Auth が返す Cookie を応答に足す。
+ * ログイン・ログアウトの Cookie も置く画面では、これを先に呼ぶ（後から足した Cookie が残る。redirectWithCookies）。延ばした Cookie が、別の会員の
+ * ログインより後に届いても、前の会員には戻らない（ログインのときに、前の会員のログインを終わらせる。src/infra/auth.ts）
+ */
 export async function getSession(c: C): Promise<Session | null> {
   const cached = c.get("session");
   if (cached !== undefined) return cached;
-  const s = await c.get("auth").api.getSession({ headers: c.req.raw.headers });
+  const { response: s, headers } = await c
+    .get("auth")
+    .api.getSession({ headers: c.req.raw.headers, returnHeaders: true });
   c.set("session", s);
-  if (s) await endPrevious(c, s);
+  // ログインが無ければ、Better Auth は Cookie を消そうとするが、足さない。前の Cookie で送った要求が遅れて届くと、新しいログインを消すため
+  if (!s) return null;
+  addCookies(c, headers);
+  await endPrevious(c, s);
   return s;
 }
 

@@ -279,4 +279,6 @@ await step(
   },
 );
 
+// 埋めた枠を空ける。続けて流す 24-slot-window.mjs が、同じ施設の同じ枠を押すため
+db.exec(`DELETE FROM "courtUse" WHERE "tenantId" = 'hayase'`);
 await browser.close();
