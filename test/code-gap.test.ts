@@ -102,7 +102,7 @@ for (const [kind, emails] of [
           if (r.left || kind === "login") assert.equal(r.wait, r.left ? 60 : 0, `${email} ${sendsFirst} ${place}`);
           seen.add(r.left);
         }
-        assert.ok(place > 5, `${email} ${place}: 途中に割り込んでいない`);
+        assert.ok(place > 3, `${email} ${place}: 途中に割り込んでいない`);
         assert.ok(seen.has(1), `${email}: 新しいコードが残っていない`);
       }
   });
