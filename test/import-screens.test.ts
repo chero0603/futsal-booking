@@ -507,6 +507,7 @@ test("貼り付けた表が空のときと、100 人を超えるときは、欄�
   // 見出しと分からない行があっても、その後が 100 人までなら、選び直して進める。選び直さなければ、101 人になる
   const unknown = list(100).replace(HEADINGS, "代表者名\t連絡先\t\t\n");
   const columns = await send(tab, start, "columns", { text: unknown });
+  assert.match(columns.text, /<form [^>]*data-max="100" data-import>/, "スクリプトも、この人数ずつ送る");
   const over = await send(tab, columns, "check", { name: "0", phone: "1" });
   assert.deepEqual([over.status, screen(over).errors], [400, { text: many }]);
   assert.equal(sentOf(over.text)["text"], unknown.replaceAll("\n", "\r\n"));

@@ -1,5 +1,5 @@
 // e2e の項目: 先の予約と休業の取り込みを、画面のスクリプト（src/client/import.client.js）で進めるとき。表の最後の行までの名前を集めること、
-// 離れた 100 行や次の 500 行との重なり、選ぶ欄と文章の欄、途中で止まったとき。1 回分の中身と、スクリプトが動かないときは
+// 分けて送った離れた行や、次の 500 行との重なり、選ぶ欄と文章の欄、途中で止まったとき。1 回分の中身と、スクリプトが動かないときは
 // test/import-uses-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -56,7 +56,7 @@ await step(
     const over = {
       3: { date: addDays(today, -1) },
       250: { date: addDays(today, -1) },
-      // 離れた 100 行（10 行目）と、前の 500 行（20 行目）の枠と重なる
+      // 分けて送った離れた行（10 行目）と、前の 500 行（20 行目）の枠と重なる
       450: slotOf(10),
       530: slotOf(20),
       460: { memo: "あ".repeat(201) },
@@ -79,7 +79,7 @@ await step(
     doing();
     await press(page, "次へ");
     await heading(page, NAMES);
-    assert.deepEqual(doing(), Array(6).fill("names"), "表の最後の行まで送る");
+    assert.deepEqual(doing(), Array(11).fill("names"), "50 行ずつ、表の最後の行まで送る");
     const fields = await page.locator("[data-name]").evaluateAll((all) =>
       all.map((el) => {
         const [label, hint, select] = ["label", ".hint", "select"].map((selector) => el.querySelector(selector));
@@ -98,7 +98,7 @@ await step(
     await pick("表の「第1」", "Aコート");
     await press(page, "次へ");
     await heading(page, CONFIRM);
-    assert.deepEqual(doing(), Array(5).fill("check"));
+    assert.deepEqual(doing(), Array(10).fill("check"), "50 行ずつ、500 行まで");
     assert.deepEqual(await sums(), { total: 500, fresh: 495, bad: 3, over: 2 });
     assert.deepEqual(await listed("fresh"), ["新しく入る予約を見る（495 件）", 495]);
     assert.deepEqual(await listed("over"), ["もう終わった予約を見る（2 件）", 2]);
@@ -181,7 +181,7 @@ await step(
       await fits(page);
       assert.deepEqual(await sums(), { total: 150, fresh: 150, bad: 0 });
 
-      // 2 つ目の 100 行は、サーバーに届いた後に、返事だけが届かない
+      // 2 つ目の 50 行は、サーバーに届いた後に、返事だけが届かない
       let count = 0;
       const cut = async (route) => {
         if (route.request().method() !== "POST" || ++count !== 2) return route.fallback();
@@ -192,7 +192,7 @@ await step(
       await press(page, "取り込む");
       await page.locator("[data-stop]").waitFor();
       await page.locator("[data-least]").waitFor({ state: "hidden" });
-      assert.match(await textOf(page.locator("[data-stop]")), /ここまでに、150 件が入りました。/);
+      assert.match(await textOf(page.locator("[data-stop]")), /ここまでに、100 件が入りました。/);
       await fits(page);
       await press(page, "続ける");
       await heading(page, DONE);
@@ -236,7 +236,10 @@ await step("予約の確認と結果の画面が、390px と 320px でも、横�
     await fits(page);
     const { date: first } = slotOf(2);
     await page.getByRole("link", { name: /^台帳で見る/ }).click();
-    await page.waitForURL(`${B}/staff/t/torikomi/schedule?date=${first}`);
+    await page.waitForURL(`${B}/staff/t/torikomi/schedule?date=${first}#d-${first}`);
+    // スマホの台帳は、1 日ずつ横に並ぶ。入った予約の日が見えている
+    const day = await page.locator(`#d-${first}`).boundingBox();
+    assert.ok(day.x >= 0 && day.x < width, `${first} が見える`);
     assert.deepEqual({ ...booked() }, { all: 3, quiet: 3 });
   }
 });
@@ -244,7 +247,7 @@ await step("予約の確認と結果の画面が、390px と 320px でも、横�
 await step(
   "分けて送った分を合わせて、名前が 30 を超えると、列が違うかもしれないと知らせる。コートの列が無ければ、欄も、選ばないときの誤りも、1 つだけ出る",
   async () => {
-    // 100 行ごとに 20 ずつ、違う名前が出てくる
+    // 50 行ごとに 10 ずつ、違う名前が出てくる
     const manyOf = (n) => lineOf(n, { court: `面 ${Math.floor((n - 2) / 5)}` });
     const many = HEADINGS + Array.from({ length: 200 }, (_, i) => manyOf(i + 2)).join("");
     await page.goto(BOOKINGS);
@@ -265,7 +268,7 @@ await step(
     doing();
     await press(page, "次へ");
     await page.locator("[data-error-summary]").waitFor();
-    assert.deepEqual(doing(), ["check", "check"]);
+    assert.deepEqual(doing(), Array(4).fill("check"));
     assert.deepEqual(await errors(), ["コートを選んでください。"]);
     assert.equal(await page.locator("[data-name]").count(), 1);
     await pick("表に無いので、どの予約にも使います", "Aコート");

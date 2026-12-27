@@ -1,7 +1,7 @@
 // 取り込みの画面の流れ（データを渡す・列を合わせる・名前を合わせる・確認・結果）。表の種類（sheet.ts の Sheet）によらず、同じ順に進む。
 // 確かめている間の表は、画面の欄で持ち回り、DB・URL・ログ・画面の題名には出さない
 import { z } from "zod";
-import { csvFile, MAX_PART, readTable } from "../../domain/import.ts";
+import { csvFile, MAX_PARTS, readTable } from "../../domain/import.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
@@ -16,6 +16,7 @@ import { againBody, columnsBody, dataBody, namesBody, partBody } from "./views.t
 
 export const topOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}`;
 const linksOf = (o: OpenedFacility, { path }: Sheet) => ({
+  max: MAX_PARTS[path],
   action: `${topOf(o)}/import/${path}`,
   again: `/staff/login?next=${topOf(o)}/import/confirmed`,
 });
@@ -28,8 +29,8 @@ const statusOf = (errors: FieldError[]) => (errors.length ? 400 : 200);
 const MAX_TEXT = 200_000;
 const nothing = ({ nothing: none, table }: Sheet["words"]) =>
   `${none}${table}を、見出しの行から最後の行まで選んで、貼り付け直してください。`;
-const tooMany = ({ unit }: Sheet["words"]) =>
-  `一度に取り込めるのは、${MAX_PART} ${unit}までです。分けて、貼り付けてください。`;
+const tooMany = ({ words, path }: Sheet) =>
+  `一度に取り込めるのは、${MAX_PARTS[path]} ${words.unit}までです。分けて、貼り付けてください。`;
 
 export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text = "", errors: FieldError[] = []) {
   const runs = (await c.var.store.imports.list(o.tenant.id)).map((run) => ({
@@ -48,7 +49,6 @@ export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text = "",
     lack,
     values: { text },
     errors,
-    max: MAX_PART,
     runs,
   });
   return page(c, o, sheet, body, statusOf(errors));
@@ -69,8 +69,8 @@ function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: 
   const after = table.slice(top + 1).filter((cells) => cells.some(Boolean));
   const rows = isHeaded ? after : [first, ...after];
   // 見出しかどうかは、次の画面で選べるので、その後の行だけを数える
-  if (text.length > MAX_TEXT || after.length > MAX_PART)
-    return dataPage(c, o, sheet, text, errorOn("text", tooMany(words)));
+  if (text.length > MAX_TEXT || after.length > MAX_PARTS[sheet.path])
+    return dataPage(c, o, sheet, text, errorOn("text", tooMany(sheet)));
   if (top < 0 || !rows.length) return dataPage(c, o, sheet, text, errorOn("text", nothing(words)));
   const labels = first.map((heading, i) => {
     const sample = rows.map((cells) => cells[i]).find(Boolean) ?? "";
@@ -117,7 +117,7 @@ function namesPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent: Sent
     ...linksOf(o, sheet),
     words,
     errors,
-    max: MANY_NAMES,
+    many: MANY_NAMES,
     kept: [...chosen, ...only],
     groups: asked.map((group) => {
       const names = rows.map((row) => sheet.nameIn(row, group.id));
@@ -145,7 +145,7 @@ async function runOf(c: C, o: OpenedFacility, sent: Sent) {
 async function partPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent: Sent) {
   const { words } = sheet;
   const rows = sheet.rowsOf(sent);
-  if (rows.length > MAX_PART) return dataPage(c, o, sheet, sent["text"], errorOn("text", tooMany(words)));
+  if (rows.length > MAX_PARTS[sheet.path]) return dataPage(c, o, sheet, sent["text"], errorOn("text", tooMany(sheet)));
   if (!rows.length) return dataPage(c, o, sheet, sent["text"], errorOn("text", nothing(words)));
   const isRun = sent["do"] === "run";
   const agreed = sent["agreed"] === "1";

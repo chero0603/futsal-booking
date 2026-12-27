@@ -230,11 +230,8 @@ export const bookings: SheetOf<Row> = {
       );
     const checked = rows.map(checker(place));
     const found = await look(checked);
-    const pick = (courtId: string) => {
-      const court = place.courts.find(({ id }) => id === courtId);
-      return court ? { on: court.parts ?? [court.id], where: court.name } : null;
-    };
-    const rules = { o, words: WORDS, runs, isSame, clash: tableClash<Entry>(sent["seen"] ?? "", pick, WORDS) };
+    const places = new Map(place.courts.map(({ id, parts, name }) => [id, { on: parts ?? [id], where: name }]));
+    const rules = { o, words: WORDS, runs, isSame, clash: tableClash<Entry>(sent["seen"] ?? "", places, WORDS) };
     const first = sortUses(withPrices(checked, found.customers, place), found, rules);
     const [run = ""] = runs;
     const remind = sent["remind"] === "1";

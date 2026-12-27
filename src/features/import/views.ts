@@ -1,6 +1,6 @@
 // 表を取り込む画面（HTML）。1 画面に 1 つずつ、データを渡す・列を合わせる・確認・結果と進む。
-// JavaScript が使えれば /assets/import.js が、ファイルを読み、100 行ずつ送って、返った画面の data-part を 1 つの画面に並べ、
-// data-sum の数を足す。使えなければ、同じ画面をフォームで送り合う（100 行まで）
+// JavaScript が使えれば /assets/import.js が、ファイルを読み、決まった行数（data-max）ずつ送って、返った画面の data-part を 1 つの画面に
+// 並べ、data-sum の数を足す。使えなければ、同じ画面をフォームで送り合う（その行数まで）
 import { html, raw } from "hono/html";
 import type { FieldError } from "../../http/fields.ts";
 import {
@@ -40,8 +40,8 @@ export type NameGroup = { id: "court" | "kind"; label: string; choices: { id: st
 export type NameField = { id: string; label: string; count: number | null; value: string; none: string };
 
 const hidden = (name: string, value: string) => html`<input type="hidden" name="${name}" value="${value}">`;
-/** action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文 */
-type Links = { action: string; again: string; words: Words };
+/** max は、1 回に送れる行の数、action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文 */
+type Links = { max: number; action: string; again: string; words: Words };
 
 /** 回を取り消す画面。開いている名簿が消えないように、新しいタブで開く */
 const runLink = (run: string) =>
@@ -65,7 +65,7 @@ const KINDS = [
 const TEMPLATE = html`<p>名簿がまだ無ければ、<a href="/assets/customers.csv" download="名簿のひな形.csv">ひな形をダウンロード</a>して、名前などを入れてから、貼り付けてください。</p>`;
 
 /** 表を貼り付ける欄と、CSV を選ぶ欄 */
-const pasteForm = (v: Filled & Links & { max: number }) => html`
+const pasteForm = (v: Filled & Links) => html`
 ${errorSummary(v.errors)}
 ${progress(v)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
@@ -90,7 +90,6 @@ export const dataBody = (
       top: string;
       path: string;
       lack: { text: string; href: string } | null;
-      max: number;
       runs: { href: string; at: string; text: string }[];
     },
 ): Html => html`
@@ -124,7 +123,7 @@ export const columnsBody = (
 <p>${v.isHeaded ? "見出しから選んであります。違っている所と、「この表には無い」のままの所を、確かめてください。" : `見出しの行が見つからなかったので、はじめの行も、${v.words.row}として取り込みます。見出しなら、選び直してください。それぞれの列も、選んでください。`}</p>
 ${errorSummary(v.errors)}
 ${progress(v)}
-<form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
+<form method="post" action="${v.action}" class="stack" autocomplete="off" data-max="${v.max}" data-import>
 ${hidden("text", v.text)}
 ${v.columns.map(({ id, label, choices }) => choiceField({ ...valueOf(v, id), label, choices }))}
 <button type="submit" name="do" value="${v.next}" class="btn">次へ</button>
@@ -133,13 +132,13 @@ ${restart(v)}`;
 
 /**
  * 表にある名前を、施設のものに合わせる。kept は、次に渡す表と、選んだ列。分けて送ったときは、スクリプトが data-names のまとまりごとに、
- * data-name の欄を、同じ名前は 1 つにして集め、行の数（data-rows）を足す。max は、名前がこれより多ければ、列が違うかもしれないと知らせる数
+ * data-name の欄を、同じ名前は 1 つにして集め、行の数（data-rows）を足す。many は、名前がこれより多ければ、列が違うかもしれないと知らせる数
  */
 export const namesBody = (
   v: Links & {
     errors: FieldError[];
     kept: string[][];
-    max: number;
+    many: number;
     groups: (NameGroup & { fields: NameField[] })[];
   },
 ): Html => {
@@ -158,8 +157,8 @@ export const namesBody = (
 <p>名前が同じものは、選んであります。選んでいない所を、確かめてください。</p>
 ${errorSummary(v.errors)}
 ${progress(v)}
-<p class="alert info" data-many="${v.max}"${count > v.max ? "" : html` hidden`}>名前が多いときは、列が違っているかもしれません。前の画面に戻って、確かめてください。</p>
-<form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
+<p class="alert info" data-many="${v.many}"${count > v.many ? "" : html` hidden`}>名前が多いときは、列が違っているかもしれません。前の画面に戻って、確かめてください。</p>
+<form method="post" action="${v.action}" class="stack" autocomplete="off" data-max="${v.max}" data-import>
 ${v.kept.map(([name = "", value = ""]) => hidden(name, value))}
 ${v.groups.map((group) =>
   groupField({
@@ -176,7 +175,7 @@ ${restart(v)}`;
 /** 直しが要る行。who は、だれの行か（名前） */
 type Fix = { n: string; who: string; fields: Html[]; errors: FieldError[] };
 /**
- * 確かめた 100 行までの分。rows・seen・known・left は、一緒に送る値（確かめた行、表の後の方と比べる行、そのうち次の 500 行にも渡すもの、
+ * 確かめた 1 回分。rows・seen・known・left は、一緒に送る値（確かめた行、表の後の方と比べる行、そのうち次の 500 行にも渡すもの、
  * 書き出す CSV の行）
  */
 export type Part = {
@@ -236,7 +235,7 @@ ${progress(v, v.run.href)}
 ${errorSummary([...v.part.fixes.flatMap(({ errors }) => errors), ...v.errors])}
 <p data-rest hidden>表には、この後に、あと <b></b> 行あります。${v.done ? "「続きを確かめる」を押してください。" : "この分が終わると、続けて確かめられます。"}</p>
 <p ${when("changed")}>前に取り込んだときと内容の違う${one}は、前の内容のままです。いまの内容で入れ直すときは、先に、<a href="${v.action}" target="_blank">「これまでの取り込み」（新しいタブで開きます）</a>から、前の取り込みを取り消してください。</p>
-<form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
+<form method="post" action="${v.action}" class="stack" autocomplete="off" data-max="${v.max}" data-import>
 ${hidden("run", v.run.id)}
 <p ${when("bad")}>直しが要る${one}は、下の欄で直せます。${v.words.fixing}直しが要る${one}が多いときは、列が違っているかもしれません。${
     v.done
@@ -263,7 +262,7 @@ ${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${back.href}">${back.la
 };
 
 /** ログインから 10 分を過ぎて送られたとき。送られた値（sent）を持ったまま、確かめ直してもらう */
-export const againBody = (v: Omit<Links, "words"> & { sent: Record<string, string> }): Html => html`
+export const againBody = (v: Pick<Links, "action" | "again"> & { sent: Record<string, string> }): Html => html`
 <h1>もう一度、本人の確認をしてください</h1>
 <p>ログインから 10 分を過ぎました。入れた内容は、まだ残っています。先に<a href="${v.again}" target="_blank">本人の確認をして（新しいタブで開きます）</a>、この画面に戻り、「続ける」を押してください。</p>
 <form method="post" action="${v.action}" autocomplete="off" data-again>

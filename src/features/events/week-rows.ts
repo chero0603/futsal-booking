@@ -145,13 +145,16 @@ const placedOf = ({ row }: Entry) => ({ n: String(row.n), courtIds: row.courtIds
  * 理由のある回も、作らないので見ない
  */
 function withClashes(entries: Checked[]) {
-  const clashOf = clashFinder<Period & { on: string[]; entry: Checked }>([]);
+  const clashOf = clashFinder<{ from: number; to: number; on: string[]; entry: Checked }>([]);
   const isMade = ({ mark, problem }: Checked) => mark !== "off" && !problem;
   const problems = new Map<Checked, string>();
   for (const isEdited of [false, true])
     for (const entry of entries.filter((one) => one.isEdited === isEdited && isMade(one))) {
-      const other = clashOf({ ...spanOf(entry.row), on: entry.row.courtIds, entry });
-      if (other) problems.set(entry, overlapText(`この一覧の「${other.entry.item?.name}」`, other.entry.where, other));
+      const { startAt, endAt } = spanOf(entry.row);
+      const found = clashOf({ from: startAt.getTime(), to: endAt.getTime(), on: entry.row.courtIds, entry });
+      if (!found) continue;
+      const { item, where, row } = found.entry;
+      problems.set(entry, overlapText(`この一覧の「${item?.name}」`, where, spanOf(row)));
     }
   return entries.map((entry) => {
     const message = problems.get(entry);

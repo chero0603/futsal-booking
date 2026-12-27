@@ -1,5 +1,5 @@
-// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts）。何人でも 1 つの文で行い、行を Worker に読み込まない
-// （無料プランの CPU に収めるため）。どの文も tenantId で絞り、ほかの施設の行には触れない
+// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts）。何人でも 1 つの文で行い、
+// 行を Worker に読み込まない（無料プランの CPU に収めるため）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { IMPORT_KINDS, type Imported, type ImportKind } from "../../domain/import.ts";

@@ -1,14 +1,13 @@
 // 表を取り込む画面の動き（/assets/import.js。先に読み込む /assets/import-rules.js を使う）。
 // - CSV のファイルを読んで、貼り付けの欄に入れる
-// - 表を 500 行ずつ、裏では 100 行ずつ送り、返った画面を 1 つに並べて出す（data-part を並べ、data-sum を足す）。途中で止まったら、続きから送る
+// - 表を 500 行ずつ、裏では決まった行数ずつ送り、返った画面を 1 つに並べて出す（data-part を並べ、data-sum を足す）。途中で止まったら、続きから送る
 // - コートなどの名前を合わせる画面だけは、表の最後の行までを先に送り、出てくる名前を集める（data-names）
 // 画面の中身は、どれもサーバーが作る（src/features/import/views.ts）。表は、この画面の中にだけ持つ。スクリプトが動かなければ、同じ画面を
 // フォームで送り合う
 {
   const { decode, records } = globalThis.importRules;
   const main = document.querySelector("main");
-  /** 1 回に送る行（サーバーの上限は src/domain/import.ts の MAX_PART）と、1 回に取り込む行 */
-  const PART = 100;
+  /** 1 回に取り込む行。裏で 1 回に送る行は、表の種類で違うので、画面から読む（data-max。src/domain/import.ts の MAX_PARTS） */
   const RUN = 500;
   /** 列を合わせるために送る、見出しの後の行 */
   const SAMPLES = 5;
@@ -40,17 +39,17 @@
   }
 
   /**
-   * 表の at 行目からの count 行を、100 行ずつに分けたもの。空の行だけの 100 行は除く。はじめの 1 つは、空でも残す（サーバーが、
-   * 貼り付け直す画面を返す）
+   * 表の at 行目からの count 行を、size 行ずつに分けたもの。空の行だけの分は除く。はじめの 1 つは、空でも残す（サーバーが、貼り付け直す
+   * 画面を返す）
    */
-  function partsFrom({ table: { rows, columns }, at }, count) {
+  function partsFrom({ table: { rows, columns }, at }, count, size) {
     const skip = Number(columns.get("skip"));
     const lines = rows.slice(skip + at, skip + at + count);
-    const starts = Array.from({ length: Math.ceil(lines.length / PART) || 1 }, (_, i) => i * PART);
-    const isSent = (from) => from === 0 || lines.slice(from, from + PART).some(isFilled);
+    const starts = Array.from({ length: Math.ceil(lines.length / size) || 1 }, (_, i) => i * size);
+    const isSent = (from) => from === 0 || lines.slice(from, from + size).some(isFilled);
     return starts.filter(isSent).map((from) => {
       const body = new URLSearchParams(columns);
-      body.set("text", [...rows.slice(0, skip), ...lines.slice(from, from + PART)].join(""));
+      body.set("text", [...rows.slice(0, skip), ...lines.slice(from, from + size)].join(""));
       body.set("first", skip + at + from + 1);
       return body;
     });
@@ -68,6 +67,7 @@
   /** 押したボタン（action）で、送るものと、次の画面に渡すもの */
   function workOf(form, action) {
     const { table, at, known } = screens[step];
+    const size = Number(form.dataset.max);
     if (action === "columns") {
       const all = records(form.elements.text.value);
       const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
@@ -80,11 +80,11 @@
       const columns = new URLSearchParams(table.columns);
       for (const { name, value } of findAll("[data-keep]", form)) columns.set(name, value);
       const next = startAt({ ...table, columns }, at + RUN, [...known, ...more].filter(Boolean));
-      return { bodies: partsFrom(next, RUN), next };
+      return { bodies: partsFrom(next, RUN, size), next };
     }
     if (find("[data-part]", form)) return { bodies: partsIn(form), next: { table, at, known } };
     const next = startAt({ ...table, columns: new URLSearchParams(new FormData(form)) }, 0, []);
-    return { bodies: partsFrom(next, action === "names" ? Infinity : RUN), next };
+    return { bodies: partsFrom(next, action === "names" ? Infinity : RUN, size), next };
   }
 
   // ---------- 出す ----------

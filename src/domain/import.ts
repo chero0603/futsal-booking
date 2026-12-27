@@ -6,14 +6,17 @@ import { duration } from "./facility.ts";
 import { normalizeField } from "./fields.ts";
 import { addDays, daysBetween, timeOf } from "./jst.ts";
 import { canEnter, LEDGER_DAYS, lentChecker } from "./ledger.ts";
-import { longDate, type Period } from "./schedule.ts";
+import { longDate } from "./schedule.ts";
 
 /** 取り込めるもの（"importRun" の "kind"）。お客さんの名簿・予約・休業 */
 export const IMPORT_KINDS = ["customers", "bookings", "closures"] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
-/** 1 回の処理で確かめて、入れられる行の数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
-export const MAX_PART = 100;
+/**
+ * 1 回の処理で確かめて、入れられる行の数。1 回にかかる CPU を減らすためで（無料プランの上限は 10 ms）、日時・料金・重なりも確かめる
+ * 予約と休業は、お客さんの半分にする。スクリプトは、この数ずつに分けて送る
+ */
+export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings: 50, closures: 50 };
 
 /** 1 行目（空の行は除く）に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV */
 const isTabbed = (text: string) => /^\n*(?:"[^"]*"|[^"\n]|"(?=\t))*?\t/.test(text);
@@ -374,10 +377,13 @@ export const isOver = ({ date, end }: Omit<Span, "start">, now: Date) => timeOf(
 type Limits = { step: number; today: string };
 /** 台帳から入れられる日と、刻みの時刻か。料金より先に見る（料金は 15 分ごとに数えるので） */
 function limitRefusal({ date, start, end }: Span, { step, today }: Limits): Refusal | null {
-  const last = longDate(addDays(today, LEDGER_DAYS));
-  if (!canEnter(date, today)) return { field: "date", message: `今日から 1 年先（${last}）までの日付にしてください。` };
+  if (!canEnter(date, today)) {
+    const last = longDate(addDays(today, LEDGER_DAYS));
+    return { field: "date", message: `今日から 1 年先（${last}）までの日付にしてください。` };
+  }
+  if (start % step === 0 && end % step === 0) return null;
   const message = `時刻は、${duration(step)}ごとにしてください（設定の「予約の受け方」で変えられます）。`;
-  return start % step || end % step ? { field: "start", message } : null;
+  return { field: "start", message };
 }
 const NO_RATE = "この時間の料金がありません。時刻か料金の種類を直すか、先に、設定でコートの料金を足してください。";
 /** 予約を入れられないわけ。rates はコートの料金、kind は料金の種類。表に金額が書いてあっても、料金の無い時間には入れない */
@@ -402,18 +408,15 @@ export function closureChecker(courts: Court[], limits: Limits) {
 }
 
 /**
- * 表の中で、時間の重なる行を見つける。on は使う面。返した関数に、表の上から順に、入れられる行を渡すと、前に渡した中に重なる行があれば
- * その行を、無ければ null を返す（重なった行は入らないので、覚えない）。before は、もう確かめた行（比べずに覚える）
+ * 表の中で、時間の重なる行を見つける。from と to は始まりと終わり（500 行までを総当たりで比べるので、Date でなく数にする）、on は使う面。
+ * 返した関数に、表の上から順に、入れられる行を渡すと、前に渡した中に重なる行があればその行を、無ければ null を返す（重なった行は
+ * 入らないので、覚えない）。before は、もう確かめた行（比べずに覚える）
  */
-export function clashFinder<T extends Period & { on: string[] }>(before: T[]) {
-  // 500 行を総当たりで比べる。Date のまま比べると、そのたびに数に直して、無料プランの CPU の上限（10 ms）を超えるので、先に数にしておく
-  const timed = (one: T) => ({ one, from: one.startAt.getTime(), to: one.endAt.getTime() });
-  const found = before.map(timed);
-  return (one: T) => {
-    const own = timed(one);
-    const other = found.find((v) => v.from < own.to && own.from < v.to && v.one.on.some((id) => one.on.includes(id)));
-    if (other) return other.one;
-    found.push(own);
-    return null;
+export function clashFinder<T extends { from: number; to: number; on: string[] }>(before: T[]) {
+  const found = [...before];
+  return (own: T) => {
+    const other = found.find((v) => v.from < own.to && own.from < v.to && v.on.some((id) => own.on.includes(id)));
+    if (!other) found.push(own);
+    return other ?? null;
   };
 }
