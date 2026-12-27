@@ -414,15 +414,17 @@ export function closureChecker(courts: Court[], limits: Limits) {
 
 /**
  * 表の中で、時間の重なる行を見つける。on は使う面。返した関数に、表の上から順に、入れられる行を渡すと、前に渡した中に重なる行があれば
- * その行を、無ければ null を返す（重なった行は入らないので、覚えない）
+ * その行を、無ければ null を返す（重なった行は入らないので、覚えない）。before は、もう確かめた行（比べずに覚える）
  */
-export function clashFinder<T extends Period & { on: string[] }>() {
-  const found = new Set<T>();
+export function clashFinder<T extends Period & { on: string[] }>(before: T[]) {
+  // 500 行を総当たりで比べる。Date のまま比べると、そのたびに数に直して、無料プランの CPU の上限（10 ms）を超えるので、先に数にしておく
+  const timed = (one: T) => ({ one, from: one.startAt.getTime(), to: one.endAt.getTime() });
+  const found = before.map(timed);
   return (one: T) => {
-    for (const other of found)
-      if (other.startAt < one.endAt && one.startAt < other.endAt && other.on.some((id) => one.on.includes(id)))
-        return other;
-    found.add(one);
+    const own = timed(one);
+    const other = found.find((v) => v.from < own.to && own.from < v.to && v.one.on.some((id) => one.on.includes(id)));
+    if (other) return other.one;
+    found.push(own);
     return null;
   };
 }

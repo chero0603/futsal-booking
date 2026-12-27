@@ -111,12 +111,12 @@ type Picker = (courtId: string) => { on: string[]; where: string } | null;
  * 行（seenOf で書いたもの）
  */
 export function tableClash<E extends Entry>(seen: string, pick: Picker, words: Words) {
-  const clashOf = clashFinder<Entry & { on: string[]; where: string }>();
-  for (const line of seen.split("\n")) {
+  const before = seen.split("\n").flatMap((line) => {
     const [n = "", start = "", end = "", courtId = ""] = line.split("\t");
     const [startAt, endAt, court] = [new Date(start), new Date(end), pick(courtId)];
-    if (court && startAt < endAt) clashOf({ n, startAt, endAt, ...court });
-  }
+    return court && startAt < endAt ? [{ n, startAt, endAt, ...court }] : [];
+  });
+  const clashOf = clashFinder<Entry & { on: string[]; where: string }>(before);
   return ({ entry: { n, startAt, endAt }, on, where }: Use<E>) => {
     const other = clashOf({ n, startAt, endAt, on, where });
     return other && `表の ${other.n} 行目${at(other.where, other)}${OVERLAPS}${twinText(words)}`;

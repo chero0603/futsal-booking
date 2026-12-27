@@ -983,11 +983,14 @@ test("表の中で、同じ面の、時間の重なる行を見つける。前�
     ],
   ];
   for (const [why, uses, clashes] of cases) {
-    const clashOf = clashFinder<(typeof uses)[number]>();
-    assert.deepEqual(
-      uses.map((one) => clashOf(one)?.n ?? null),
-      clashes,
-      why,
-    );
+    // 1 行目は、前の分で確かめてあっても、いま確かめても、同じ
+    for (const from of [0, 1]) {
+      const clashOf = clashFinder(uses.slice(0, from));
+      assert.deepEqual(
+        uses.slice(from).map((one) => clashOf(one)?.n ?? null),
+        clashes.slice(from),
+        why,
+      );
+    }
   }
 });
