@@ -260,6 +260,9 @@ test("外部スタッフは、見る画面のほかは、どのルートを開�
     assertHidden(res.text, route);
     const menu = /<nav class="menu"[^>]*>(.*?)<\/nav>/s.exec(res.text)?.[1] ?? assert.fail("メニューが無い");
     assert.deepEqual(names(menu, /<a [^>]*>([^<]*)</g), MENU, route);
+    // 使えない画面へのリンクを出さない
+    for (const link of new Set(names(res.text, /href="(\/staff\/t\/[^"?#]*)/g)))
+      assert.equal((await external.get(link)).status, 200, `${route} の ${link}`);
   }
 });
 

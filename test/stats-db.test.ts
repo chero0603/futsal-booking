@@ -82,7 +82,8 @@ test("稼働率は、手計算と合う。つなげて貸すコートを二重�
     [undefined, 120, 120, undefined, 60, undefined],
   );
   // 前の期間は、曜日に分けない
-  assert.deepEqual([total(before.hours, "open"), total(before.hours, "used")], [600, 120]);
+  assert.equal(total(before.hours, "open"), 600);
+  assert.deepEqual(minutes(before.hours, "used"), { "0-10": 60, "0-11": 60 });
 });
 
 test("1 日に 2 つの時間帯があり、つなげて貸すコートと一部だけ重なっても、営業時間を 1 回だけ数える", async () => {
@@ -112,10 +113,14 @@ test("営業時間も使った分も、時台の途中で始まって終われ�
   const f = facility();
   const week = { now: { first: MONDAY, last: addDays(MONDAY, 7) }, before: SPANS.before };
   for (const date of [MONDAY, addDays(MONDAY, 7)]) f.day(date, { A: [[9.5, 12.25]] });
-  f.book(f.person("taro"), ["A"], MONDAY, [h(9, 45), h(11, 15)]);
+  const taro = f.person("taro");
+  f.book(taro, ["A"], MONDAY, [h(9, 45), h(11, 15)]);
+  // 営業時間を短くする前からの予約。開く前の 30 分と、閉めた後の 45 分は数えない
+  f.book(taro, ["A"], MONDAY, [h(9), h(9, 40)]);
+  f.book(taro, ["A"], MONDAY, [h(12), h(13)]);
   const { now } = await counts(f, week);
   assert.deepEqual(minutes(now.hours, "open"), { "1-9": 60, "1-10": 120, "1-11": 120, "1-12": 30 });
-  assert.deepEqual(minutes(now.hours, "used"), { "1-9": 15, "1-10": 60, "1-11": 15 });
+  assert.deepEqual(minutes(now.hours, "used"), { "1-9": 25, "1-10": 60, "1-11": 15, "1-12": 15 });
 });
 
 test("朝 8 時の枠（UTC では前の日）は、日本時間の日と曜日に入る。24 時ちょうどに終わる枠は、次の日に入らない", async () => {

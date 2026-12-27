@@ -146,6 +146,7 @@ test("日付を選ぶと、はじめは先週の日付が入る。選んだ期�
   const first = await tab.get(`${STATS}?period=days`);
   assert.deepEqual(screen(first).values, { from: MONDAY, to: "2026-12-20" });
   assert.match(first.text, /<form method="get" action="\/staff\/t\/t1\/stats"/);
+  assert.match(first.text, /<input type="hidden" name="period" value="days">/, "押した後も、日付を選んだまま");
   assert.deepEqual([lead(first.text), cards(first.text).length], [LAST_WEEK, 4]);
   assert.doesNotMatch(await get(tab), /<form/, "日付の欄は、日付を選ぶときだけ");
 
