@@ -11,6 +11,7 @@ import {
   addPasskey,
   addTenant,
   answerAs,
+  CODE_REFUSED,
   comeBack,
   IPHONE,
   lastCode,
@@ -261,7 +262,7 @@ test("認証コードの誤り: 形の誤りと違うコードは欄に出し、
   assert.match(short.errors["otp"] ?? "", /6桁/);
   assert.equal(short.values["otp"], "12a");
   const wrong = screen(await tab.post("/login/email/verify", { otp: wrongCode(app) }));
-  assert.deepEqual([wrong.status, wrong.errors, wrong.values], [400, { otp: WRONG }, { otp: wrongCode(app) }]);
+  assert.deepEqual([wrong.status, wrong.errors, wrong.values], [400, { otp: CODE_REFUSED }, { otp: wrongCode(app) }]);
   assert.equal((await tab.post("/login/email/verify", { otp: lastCode(app) })).location, "/mypage");
   assert.equal(
     (await tab.post("/login/email/verify", { otp: lastCode(app) })).location,
@@ -334,6 +335,26 @@ test("コードを使い終わっても、同じ送り先は 1 時間に 5 回�
     assert.deepEqual(screen(await tab.post("/login/email/resend")).notices, [`info: ${RECENT}`], `${i + 1} 回目`);
   }
   assert.equal(app.mails().length, sent);
+});
+
+test("間違えすぎて使えなくなったコードは、合っていても断る。持ち主だと分かったので、再送の間隔は解ける（会員・会員のいないアドレス）", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  for (const email of [TARO, "new@example.jp"]) {
+    const tab = app.browser();
+    await tab.post("/login/email", { email });
+    const otp = lastCode(app);
+    for (let i = 0; i < 3; i++) await tab.post("/login/email/verify", { otp: wrongCode(app) });
+    assert.equal(screen(await tab.get("/login/email/code")).wait, 30, email);
+    const late = screen(await tab.post("/login/email/verify", { otp }));
+    assert.deepEqual([late.status, late.errors, late.wait], [400, { otp: CODE_REFUSED }, 0], email);
+    assert.deepEqual(screen(await tab.post("/login/email/resend")).notices, ["info: コードを再送しました。"], email);
+    assert.equal((await tab.post("/login/email/verify", { otp })).status, 400, "前のコードは、もう使えない");
+    assert.equal(
+      (await tab.post("/login/email/verify", { otp: lastCode(app) })).location,
+      email === TARO ? "/mypage" : "/signup",
+    );
+  }
 });
 
 test("本人がコードを使い終わった後に、同じアドレスを入れただけの人に見えるものは、会員・利用を停止した会員・会員のいないアドレスで同じ（会員かどうかを知らせない）", async (t) => {
@@ -592,6 +613,45 @@ test("審査用のログイン: LINE から始めた会員登録でも、審査�
   assert.deepEqual(rows(app, "reviewer", "email"), [[REVIEW.email]]);
 });
 
+test("審査用のログイン: 3 回間違えた後は、審査用のコードを入れても、違うコードと同じに見える（毎回同じコードなので、合ったと分かると、何度でも試して当てられる）", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  for (const isMember of [false, true]) {
+    if (isMember) addMember(app, { email: REVIEW.email });
+    app.db.exec('DELETE FROM "throttle"');
+    const tab = app.browser();
+    await tab.post("/login/email", { email: REVIEW.email });
+    const tried = async (otp: string) => {
+      const { status, text } = await tab.post("/login/email/verify", { otp });
+      return { status, text: text.replaceAll(otp, "＊"), left: rows(app, "verification", "value") };
+    };
+    for (let i = 0; i < 3; i++) await tried("9".repeat(20));
+    const wrong = await tried("9".repeat(20));
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.text, /data-wait="30"/);
+    assert.deepEqual(await tried(REVIEW.code), wrong, isMember ? "会員" : "会員のいないアドレス");
+  }
+});
+
+test("審査用のログイン: 審査用のコードが合うと確かめた後に、3 回目の間違いが重なって断られても、違うコードと同じに見える", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  const tab = app.browser();
+  await tab.post("/login/email", { email: REVIEW.email });
+  const miss = () => tab.post("/login/email/verify", { otp: "9".repeat(20) });
+  for (let i = 0; i < 2; i++) await miss();
+  let isMatched = false;
+  app.hook.before = async (_, batch = []) => {
+    if (batch.some((sql) => sql.startsWith('UPDATE "verification"'))) isMatched = true;
+    else if (isMatched) {
+      app.hook.before = () => {};
+      await miss();
+    }
+  };
+  const late = screen(await tab.post("/login/email/verify", { otp: REVIEW.code }));
+  assert.deepEqual([late.status, late.errors, late.wait], [400, { otp: CODE_REFUSED }, 30]);
+});
+
 test("審査用のログイン: ほかのアドレスでは、審査用のコードは通らない。コードを確かめるまでの応答は、審査用のアドレスでも同じ", async (t) => {
   skipWaits(t);
   const app = startAt(t, REVIEW_ON);
@@ -633,12 +693,12 @@ test("審査用のログイン: ほかのアドレスでは、審査用のコー
       undefined,
       FORMAT,
       FORMAT,
-      WRONG,
-      WRONG,
-      WRONG,
-      "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
+      CODE_REFUSED,
+      CODE_REFUSED,
+      CODE_REFUSED,
+      CODE_REFUSED,
       undefined,
-      "コードの有効期限（5分）が切れました。コードを再送してください。",
+      CODE_REFUSED,
     ],
   );
   assert.deepEqual(await seen(TARO), stranger);

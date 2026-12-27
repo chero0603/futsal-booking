@@ -1,10 +1,11 @@
 // 画面から Better Auth を呼ぶときの共通の処理（応答の読み取り、エラーの文言）
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
-import { isCodeUsed, verifyOutcome } from "../domain/code-outcome.ts";
-import type { SentCode } from "../infra/db/codes.ts";
+import { isCodeUsed, MATCHED_TOO_LATE, verifyOutcome } from "../domain/code-outcome.ts";
+import { isReviewCode } from "../domain/fields.ts";
+import type { CodeType, SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
-import { codeUsed } from "./send-code.ts";
+import { codeUsed, NOTICE_OTP_TYPE } from "./send-code.ts";
 
 /** Better Auth の応答の Set-Cookie を、画面の応答に足す。同じ名前の Cookie は、後から足したほうが端末に残る */
 export function addCookies(c: C, from: Headers) {
@@ -36,7 +37,7 @@ export const apiError = async (res: Response) => (await readJson(res.clone(), ap
 /**
  * 確認コードを Better Auth で確かめ（call）、結果を role（誰のコードか）ごとに数える。応答と、エラーの本文（確かめられたときは空）を返す。
  * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる。code は、確かめるコード。使い終わったら、
- * 次のコードをすぐ送れるようにする。作るだけで送らなかったコードと、使えるアドレスかどうかを知らせないログイン（スタッフ・管理者）では null
+ * 次のコードをすぐ送れるようにする。間隔を解かないログイン（スタッフ・管理者。使えるアドレスかどうかを知らせないため）では null
  */
 export async function checkCode(c: C, role: ActorType, code: SentCode | null, call: () => Promise<Response>) {
   const count = c.var.countFor(role);
@@ -56,10 +57,41 @@ export async function checkCode(c: C, role: ActorType, code: SentCode | null, ca
   return { res, err };
 }
 
-/** 会員のコードを確かめ、通ればログインさせる（checkCode） */
+const refuse = (code: string) => Response.json({ code }, { status: 400 });
+
+/** 違うコードなら、断る応答。合っていれば null（src/infra/db/codes.ts の refusal） */
+async function refuseWrong(c: C, type: CodeType, email: string, otp: string) {
+  const code = await c.var.store.codes.refusal(type, email, otp);
+  return code && refuse(code);
+}
+
+/**
+ * 会員のコードを確かめ、通ればログインさせる（checkCode）。合うと確かめてから、Better Auth がもう一度確かめて消すまでに、ほかの要求が 3 回目を
+ * 間違えると、合ったコードが間違えすぎで断られて消える。間違えすぎた後に合ったのと同じに断る（審査用のコードも、refusal と同じに除く）
+ */
 export const signInWithCode = (c: C, email: string, otp: string) =>
-  checkCode(c, "member", { email }, () =>
-    c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
+  checkCode(c, "member", { email }, async () => {
+    const refused = await refuseWrong(c, "sign-in", email, otp);
+    if (refused) return refused;
+    const res = await c.var.auth.api.signInEmailOTP({
+      body: { email, otp },
+      headers: c.req.raw.headers,
+      asResponse: true,
+    });
+    const isTooLate = !res.ok && !isReviewCode(otp) && (await apiError(res)).code === "TOO_MANY_ATTEMPTS";
+    return isTooLate ? refuse(MATCHED_TOO_LATE) : res;
+  });
+
+/**
+ * 新規登録で、ほかの会員のアドレスを入れた人のコードを断る（src/http/send-code.ts の sendSignUpTakenNotice）。signInWithCode で違うコードを
+ * 断るときと同じに、問い合わせて、数える。作ったコードはだれにも送っていないので、合っても断る
+ */
+export const refuseNoticeCode = (c: C, email: string, otp: string) =>
+  checkCode(
+    c,
+    "member",
+    { email },
+    async () => (await refuseWrong(c, NOTICE_OTP_TYPE, email, otp)) ?? refuse("INVALID_OTP"),
   );
 
 /** Better Auth がログインで作ったセッションのトークン（応答の JSON）。無ければ null */
@@ -91,13 +123,24 @@ const LOGIN_ERRORS = new Map(
 export const loginError = (code?: string | null) =>
   code ? (LOGIN_ERRORS.get(code) ?? "ログインできませんでした。もう一度お試しください。") : null;
 
+/**
+ * コードが通らなかったときの文のうち、アドレスを入れただけの人が見るもの（会員・スタッフ・サービス管理者のログインと、会員登録）。違う・間違えすぎ・
+ * 期限切れを分けない。コードの残り方は、会員のアドレスか、コードを使えるアドレスかで違うので（登録の画面で間違えても会員本人のコードは残す、
+ * 本人が使い終わる、招待が切れる、など）、分けると、それが分かる
+ */
+export const CODE_REFUSED =
+  "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
+
 const INVALID_OTP = "コードが違います。もう一度入力してください。";
+const TOO_MANY = "3回間違えたため、このコードは使えなくなりました。コードを再送してください。";
 const OTP_ERRORS = new Map(
   Object.entries({
     INVALID_OTP,
-    TOO_MANY_ATTEMPTS: "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
+    TOO_MANY_ATTEMPTS: TOO_MANY,
+    [MATCHED_TOO_LATE]: TOO_MANY,
     OTP_EXPIRED: "コードの有効期限（5分）が切れました。コードを再送してください。",
   }),
 );
+/** 本人だけが見る画面（本人確認と、メールアドレスの変更）で、コードが通らなかったときの文 */
 export const otpError = (code?: string) =>
   (code && OTP_ERRORS.get(code)) || "確認できませんでした。コードを再送してください。";

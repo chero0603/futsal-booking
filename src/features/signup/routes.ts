@@ -22,9 +22,9 @@ import {
 import { formatJst } from "../../domain/ua.ts";
 import {
   apiError,
-  checkCode,
-  otpError,
+  CODE_REFUSED,
   redirectWithCookies,
+  refuseNoticeCode,
   sessionToken,
   signInWithCode,
 } from "../../http/auth-response.ts";
@@ -33,7 +33,7 @@ import { emailForm, otpForm, readForm } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
-import { NOTICE_OTP_TYPE, sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
+import { sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession, withNext } from "../../http/session.ts";
 import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, signInOtp } from "../../http/fields.ts";
@@ -276,24 +276,16 @@ signup.post("/signup/resend", async (c) => {
 
 /**
  * 入力したメールアドレスのコードを確かめる。verified は本人のアドレスで会員がいない、registered は本人のアドレスだが
- * 確かめるあいだに同じアドレスの会員ができた（ほかの画面で登録が済んだなど）、error は画面に出す文
+ * 確かめるあいだに同じアドレスの会員ができた（ほかの画面で登録が済んだなど）、refused は通らなかった
  */
-type Verdict = { kind: "verified" } | { kind: "registered" } | { kind: "error"; message: string };
+type Verdict = "verified" | "registered" | "refused";
 
-async function verifyCode(c: C, entered: SignUpEntered, otp: string): Promise<Verdict> {
-  const { email } = entered;
-  // お知らせを送った（ほかの会員のアドレス）ときは、送らずに作ったコードを確かめるだけにして、会員を作らず・ログインも
-  // させず、会員のいないアドレスと同じ文（違う・間違えすぎ・期限切れ）を返す。正しくても違うと返す
-  if (entered.notified) {
-    // 使わないが、下の signInWithCode と同じ数だけ問い合わせて、応答の速さもそろえる
-    await c.var.store.codes.sentAt({ email });
-    const {
-      res,
-      err: { code },
-    } = await checkCode(c, "member", null, () =>
-      c.var.auth.api.checkVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE, otp }, asResponse: true }),
-    );
-    return { kind: "error", message: otpError(res.ok ? "INVALID_OTP" : code) };
+async function verifyCode(c: C, { email, notified }: SignUpEntered, otp: string): Promise<Verdict> {
+  // お知らせを送った（ほかの会員のアドレス）ときは、会員を作らず・ログインもさせず、違うコードと同じに断る。会員本人のログインのコードには
+  // 触れない（ここで間違えられただけで、使えなくしない）
+  if (notified) {
+    await refuseNoticeCode(c, email, otp);
+    return "refused";
   }
   // 会員のいないアドレスなら、Better Auth はコードを確かめて消したあと、会員を作るところで止める（SIGNUP_REQUIRED）
   const {
@@ -304,9 +296,9 @@ async function verifyCode(c: C, entered: SignUpEntered, otp: string): Promise<Ve
     // 確かめるあいだに同じアドレスの会員ができ、そのログインになった。ここではログインさせず、できたログイン状態は消す
     const token = await sessionToken(res);
     if (token) await c.var.store.sessions.removeByToken(token);
-    return { kind: "registered" };
+    return "registered";
   }
-  return code === SIGNUP_REQUIRED ? { kind: "verified" } : { kind: "error", message: otpError(code) };
+  return code === SIGNUP_REQUIRED ? "verified" : "refused";
 }
 
 signup.post("/signup/verify", async (c) => {
@@ -321,11 +313,11 @@ signup.post("/signup/verify", async (c) => {
   const { codeChecks } = c.var.store;
   const check = await codeChecks.begin(s.tokenHash, email, s.expiresAt);
   const verdict = await verifyCode(c, s.entered, otp);
-  if (verdict.kind === "error") {
+  if (verdict === "refused") {
     await codeChecks.end(check);
-    return verifyPage(c, s, { errors: errorOn("otp", verdict.message), otp });
+    return verifyPage(c, s, { errors: errorOn("otp", CODE_REFUSED), otp });
   }
-  if (verdict.kind === "registered") {
+  if (verdict === "registered") {
     await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   }
