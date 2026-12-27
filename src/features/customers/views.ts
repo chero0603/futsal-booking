@@ -1,6 +1,5 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
-import { MAX_TWINS } from "../../domain/customer-merge.ts";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { telHref } from "../../http/views/booking.ts";
 import {
@@ -161,19 +160,17 @@ ${b.what}　${b.price}${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`
 const bookingList = (bookings: BookingRow[]) =>
   bookings.length ? html`<ul class="rows">${bookings.map(bookingRow)}</ul>` : html`<p>予約はありません。</p>`;
 
-/** 同じ人かもしれない人と、そのわけと、見比べる画面 */
-type Twin = { id: string; name: string; reason: string; href: string };
-const twinSection = (twins: Twin[]) =>
-  twins.length
+/** 同じ人かもしれない人（list）と、そのわけと、見比べる画面。cutAt は、多いので切ったときの、出した人数 */
+type Twins = { list: { id: string; name: string; reason: string; href: string }[]; cutAt: number | null };
+const twinSection = ({ list, cutAt }: Twins) =>
+  list.length
     ? html`<section><h2>同じ人かもしれません</h2>
 <p>本人に確かめたら、1 人にまとめられます。</p>
-<ul class="rows">${twins
-        .slice(0, MAX_TWINS)
-        .map(
-          ({ id, name, reason, href }) =>
-            html`<li><div><span id="n-${id}">${name} 様</span><br><small>${reason}</small></div><a class="btn btn-small" href="${href}" aria-describedby="n-${id}">見比べる</a></li>`,
-        )}</ul>
-${twins.length > MAX_TWINS ? html`<p class="hint">同じ電話番号の人が多いので、名前が同じ人から、${MAX_TWINS} 人までを出しています。</p>` : ""}</section>`
+<ul class="rows">${list.map(
+        ({ id, name, reason, href }) =>
+          html`<li><div><span id="n-${id}">${name} 様</span><br><small>${reason}</small></div><a class="btn btn-small" href="${href}" aria-describedby="n-${id}">見比べる</a></li>`,
+      )}</ul>
+${cutAt ? html`<p class="hint">同じ電話番号の人が多いので、名前が同じ人から、${cutAt} 人までを出しています。</p>` : ""}</section>`
     : "";
 
 /**
@@ -191,7 +188,7 @@ export const customerBody = (
     email: string;
     edit: string;
     writing: string;
-    twins: Twin[];
+    twins: Twins;
     back: string;
     bookings: BookingRow[];
   },

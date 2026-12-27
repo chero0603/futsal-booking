@@ -12,6 +12,7 @@ import {
   mergeNote,
   noteChange,
 } from "../../domain/customer.ts";
+import { MAX_TWINS } from "../../domain/customer-merge.ts";
 import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
@@ -162,12 +163,15 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer) {
     note,
     edit: `${path}/edit`,
     writing: `${path}/note`,
-    twins: twins.map((twin) => ({
-      id: twin.id,
-      name: twin.name,
-      reason: phone && twin.phone === phone ? "電話番号が同じ" : "メールアドレスが同じ",
-      href: `${path}/merge/${twin.id}`,
-    })),
+    twins: {
+      list: twins.slice(0, MAX_TWINS).map((twin) => ({
+        id: twin.id,
+        name: twin.name,
+        reason: phone && twin.phone === phone ? "電話番号が同じ" : "メールアドレスが同じ",
+        href: `${path}/merge/${twin.id}`,
+      })),
+      cutAt: twins.length > MAX_TWINS ? MAX_TWINS : null,
+    },
     back: baseOf(o),
     bookings: [...booked.map((booking) => bookingRow(o, booking)), ...entered.map((entry) => entryRow(o, entry))].sort(
       (a, b) => b.startAt.getTime() - a.startAt.getTime(),
