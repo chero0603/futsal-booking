@@ -93,7 +93,17 @@ const contactOf = (words: string) => [...ownOf(words), heading(`[おご]?(連絡
 
 const FULL_NAME = ownOf("氏名|姓名|fullname");
 const NAME = [heading(`${WHO}(名|名前|name)`), heading("お?(名前|name)")];
-const FAMILY_NAME = new RegExp(`^(${WHO}|お?名前|氏名)?(姓|氏|苗字|名字|lastname|familyname)$`);
+/** 姓の列の見出しの終わりと、対になる名の列の見出しの終わり */
+const FAMILY_NAMES: [family: string, given: string[]][] = [
+  ["姓", ["名"]],
+  ["氏", ["名"]],
+  ["苗字", ["名", "名前"]],
+  ["名字", ["名", "名前"]],
+  ["lastname", ["firstname", "givenname"]],
+  ["familyname", ["firstname", "givenname"]],
+];
+/** 姓の列の見出しの始まり */
+const FAMILY_OWNER = new RegExp(`^(${WHO}|お?名前|氏名)?$`);
 const NUMBER = "(番号|number|no)?";
 /** 電話番号が 2 つあれば、携帯のほう */
 const PHONE = [
@@ -110,19 +120,13 @@ const plainHeading = (text: string) =>
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[^\p{L}\d]/gu, "")
-    .replace(/(漢字|必須|任意)$/, "");
+    .replace(/漢字|必須|任意/g, "");
 
-/** 姓の列と、同じ書き方で対になる名の列（姓と名、お客様姓とお客様名、苗字と名前など） */
-function namePair(texts: string[]) {
-  for (const family of texts) {
-    if (!FAMILY_NAME.test(family)) continue;
-    const given = [
-      family.replace(/(姓|氏|苗字|名字)$/, "名"),
-      family.replace(/(苗字|名字)$/, "名前"),
-      family.replace(/(last|family)name$/, "firstname"),
-      family.replace(/(last|family)name$/, "givenname"),
-    ].find((text) => text !== family && texts.includes(text));
-    if (given) return { family, given };
+/** 姓の列なら、同じ書き方で対になる名の列の見出し（姓と名、お客様姓とお客様名、苗字と名前など） */
+function givenNamesFor(text: string) {
+  for (const [family, given] of FAMILY_NAMES) {
+    const owner = text.slice(0, -family.length);
+    if (text.endsWith(family) && FAMILY_OWNER.test(owner)) return given.map((name) => owner + name);
   }
   return null;
 }
@@ -136,12 +140,16 @@ export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["
   const pick = (headings: RegExp[]) =>
     at(headings.map((words) => texts.find((text) => words.test(text))).find((text) => text));
   const full = pick(FULL_NAME);
-  const pair = full ? null : namePair(texts);
+  const families = texts.flatMap((family) => {
+    const names = givenNamesFor(family);
+    return names ? [{ family, given: names.find((name) => texts.includes(name)) }] : [];
+  });
+  const pair = families.find(({ given }) => given);
   // 姓の列があるのに、対になる名の列が分からなければ、「名前」の列に姓が入っているか分からない
-  const isUnclear = texts.some((text) => FAMILY_NAME.test(text));
+  const other = families.length ? at(pair?.family) : pick(NAME);
   return {
-    name: full || at(pair?.family) || (isUnclear ? "" : pick(NAME)),
-    givenName: at(pair?.given),
+    name: full || other,
+    givenName: full ? "" : at(pair?.given),
     phone: pick(PHONE),
     email: pick(EMAIL),
     memberUntil: pick(MEMBER_UNTIL),
