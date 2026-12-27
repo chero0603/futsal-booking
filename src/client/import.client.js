@@ -32,14 +32,25 @@
 
   // ---------- 送るもの ----------
 
-  /** 表の at 行目からの 500 行を、100 行ずつに分けたもの */
+  /** 次に確かめる 500 行。表の at 行目から先の、はじめに人のいる行から（人がいなければ、at 行目から） */
+  function startAt(table, at, known) {
+    const blanks = table.rows.slice(Number(table.columns.get("skip")) + at).findIndex(isFilled);
+    return { table, at: at + Math.max(blanks, 0), known };
+  }
+
+  /**
+   * 表の at 行目からの 500 行を、100 行ずつに分けたもの。空の行だけの 100 行は除く。はじめの 1 つは、人がいなくても残す（サーバーが、
+   * 貼り付け直す画面を返す）
+   */
   function partsFrom({ table: { rows, columns }, at }) {
     const skip = Number(columns.get("skip"));
     const people = rows.slice(skip + at, skip + at + RUN);
-    return Array.from({ length: Math.ceil(people.length / PART) }, (_, i) => {
+    const starts = Array.from({ length: RUN / PART }, (_, i) => i * PART);
+    const isSent = (from) => from === 0 || people.slice(from, from + PART).some(isFilled);
+    return starts.filter(isSent).map((from) => {
       const body = new URLSearchParams(columns);
-      body.set("text", [...rows.slice(0, skip), ...people.slice(i * PART, (i + 1) * PART)].join(""));
-      body.set("first", skip + at + i * PART + 1);
+      body.set("text", [...rows.slice(0, skip), ...people.slice(from, from + PART)].join(""));
+      body.set("first", skip + at + from + 1);
       return body;
     });
   }
@@ -65,11 +76,11 @@
     }
     if (action === "next") {
       const more = findAll("[data-known]", form).map(({ value }) => value);
-      const next = { table, at: at + RUN, known: [...known, ...more].filter(Boolean) };
+      const next = startAt(table, at + RUN, [...known, ...more].filter(Boolean));
       return { bodies: partsFrom(next), next };
     }
     if (find("[data-part]", form)) return { bodies: partsIn(form), next: { table, at, known } };
-    const next = { table: { ...table, columns: new URLSearchParams(new FormData(form)) }, at: 0, known: [] };
+    const next = startAt({ ...table, columns: new URLSearchParams(new FormData(form)) }, 0, []);
     return { bodies: partsFrom(next), next };
   }
 

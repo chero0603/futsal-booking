@@ -15,6 +15,7 @@ import {
   DONE,
   HEADINGS,
   LOST,
+  names,
   openImport,
   PATH,
   rowOf,
@@ -24,7 +25,7 @@ import {
 } from "./import.mjs";
 
 const browser = await chromium.launch();
-const { client, page, doing, sums, paste, confirm, run, asking } = await openImport(browser);
+const { client, page, doing, sums, paste, choose, errors, confirm, run, asking } = await openImport(browser);
 
 await step(
   "540 人の表を貼り付けると、500 行ずつ、裏では 100 行ずつ送って確かめ、直しが要る人をその場で直して、続きまで取り込める。お客さんにメールは送らない",
@@ -56,7 +57,7 @@ await step(
     assert.deepEqual(await sums(), { total: 500, fresh: 498, restored: 498, known: 0, bad: 2 });
     assert.equal(await textOf(page.locator("[data-people] summary")), "新しく入る人を見る（498 人）");
     assert.equal(await page.locator("[data-people] li").count(), 498);
-    assert.deepEqual(await page.locator("[data-error-summary] li").allInnerTexts(), [
+    assert.deepEqual(await errors(), [
       "250 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "250 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "450 行目：10 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
@@ -129,7 +130,6 @@ await step(
     await press(page, "取り込む");
     await heading(page, DONE);
     assert.deepEqual(await sums(), { total: 2, added: 2, restored: 0, known: 0, bad: 0 });
-    const names = () => saved().map(({ name }) => name);
     assert.deepEqual(names(), ["前田", "後藤"]);
 
     // 列を選び直して、もう一度取り込んでも、同じ行の人は増えない。前の内容のままだと知らせる
@@ -155,7 +155,7 @@ await step(
     const mail = (n, phone) => `${rowOf(n).split("\t")[0]}\t${phone}\tonaji@example.com\t\n`;
     const over = { 5: LOST, 10: mail(10, "08011110010"), 300: mail(300, "08011110300") };
     await confirm(tableOf(1020, over));
-    assert.deepEqual(await page.locator("[data-error-summary] li").allInnerTexts(), [
+    assert.deepEqual(await errors(), [
       "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "300 行目：10 行目の人と、メールアドレスが同じです。同じ人なら、このままで、1 人だけ入ります。",
@@ -220,6 +220,88 @@ await step("送っている間は、進み具合が出て、「戻る」では�
   await page.goBack();
   await heading(page, CONFIRM);
 });
+
+await step(
+  "見出しのほかに人のいない表で進むと、取り込む人がいないことを知らせる。「戻る」と、選んだ列が残っていて、貼り直せば続けられる",
+  async () => {
+    clear();
+    const nobody = "取り込む人がいません。名簿を、見出しの行から最後の行まで選んで、貼り付け直してください。";
+    // 引用符だけの行は、空の行と同じ
+    for (const text of ["代表者名,連絡先", `代表者名\t連絡先\n${"\t\n".repeat(120)}`, '代表者名\t連絡先\n"\t"\n']) {
+      await paste(text);
+      await choose();
+      await press(page, "次へ");
+      await heading(page, START);
+      assert.deepEqual(await errors(), [nobody]);
+    }
+    await page.goBack();
+    await heading(page, COLUMNS);
+    assert.equal(await page.locator("select").evaluateAll((all) => all.map(({ value }) => value).join()), "1,0,,1,,");
+    await page.goForward();
+    await heading(page, START);
+    assert.deepEqual(await errors(), [nobody]);
+    await page.click("[data-error-summary] a");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "text");
+    await page.fill("#text", "代表者名,連絡先\n山田,09011110001");
+    await press(page, "次へ");
+    await heading(page, COLUMNS);
+    await choose();
+    await press(page, "次へ");
+    await heading(page, CONFIRM);
+    assert.equal((await sums()).fresh, 1);
+    await run();
+    await heading(page, DONE);
+    assert.deepEqual(names(), ["山田"]);
+  },
+);
+
+await step(
+  "空の行が 100 行を超えて続く表で列を選び忘れても、列の誤りだけが出る。選び直せば、人のいる行だけを、行の番号のとおりに取り込める",
+  async () => {
+    clear();
+    const unknown = HEADINGS.replace("お名前", "代表者名");
+    const blank = (count) => "\t\t\t\n".repeat(count);
+    /** 列を選ばずに進んで、誤りを確かめてから、選び直して進む。確かめる画面までに送ったものを返す */
+    const forget = async (text) => {
+      await paste(text);
+      await page.selectOption("#skip", "1");
+      await press(page, "次へ");
+      await page.locator("[data-error-summary]").waitFor();
+      await heading(page, COLUMNS);
+      assert.deepEqual(await errors(), [
+        "名前の列を選んでください。",
+        "電話番号かメールアドレスの、どちらかの列を選んでください。",
+      ]);
+      await choose();
+      doing();
+      await press(page, "次へ");
+      await heading(page, CONFIRM);
+      return doing();
+    };
+    // 人の後に続くときは、空の行だけの 100 行は送らない
+    const people = Array.from({ length: 100 }, (_, i) => rowOf(i + 2)).join("");
+    assert.deepEqual(await forget(`${unknown}${people}${blank(220)}${rowOf(322)}`), ["check", "check"]);
+    assert.deepEqual(await sums(), { total: 101, fresh: 101, restored: 101, known: 0, bad: 0 });
+    // 見出しの後に続くときは、人のいる行から始める。連絡先の無い人の、行の番号も合う
+    assert.deepEqual(await forget(`${unknown}${blank(620)}${LOST}`), ["check"]);
+    assert.deepEqual(await sums(), { total: 1, fresh: 0, restored: 0, known: 0, bad: 1 });
+    assert.match((await errors())[0], /^622 行目：/);
+
+    // 500 行の後に続くときも、人のいる行から続ける。0 人の確認の画面は、はさまない
+    await forget(`${unknown}${rowOf(2)}${rowOf(3)}${blank(620)}${rowOf(624)}${LOST}`);
+    await run();
+    await heading(page, DONE);
+    await press(page, "続きを確かめる");
+    await heading(page, CONFIRM);
+    assert.deepEqual(await sums(), { total: 2, fresh: 1, restored: 1, known: 0, bad: 1 });
+    assert.match((await errors())[0], /^625 行目：/);
+    await run();
+    await heading(page, DONE);
+    assert.equal(await page.locator("[data-next]").isVisible(), false);
+    assert.deepEqual(names(), ["名簿 2", "名簿 3", "名簿 624"]);
+    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 2);
+  },
+);
 
 await step(
   "500 行を超える表を取り込んでから「戻る」で列まで戻っても、残りの行の数が合う。残りがあるまま離れようとすると、ブラウザが確かめる",

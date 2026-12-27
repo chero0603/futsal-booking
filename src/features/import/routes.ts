@@ -66,6 +66,7 @@ imports.get(
 // ---------- 列を合わせる ----------
 
 const MAX_TEXT = 200_000;
+const NOBODY = "取り込む人がいません。名簿を、見出しの行から最後の行まで選んで、貼り付け直してください。";
 const TOO_MANY = `一度に取り込めるのは、${MAX_PART} 人までです。分けて、貼り付けてください。`;
 
 /** 貼り付けた表の、1 行目が見出しかと、どの列を使うかを聞く。errors が無ければ、見出しから選んでおく */
@@ -81,8 +82,7 @@ function columnsPage(c: C, o: OpenedFacility, sent: Sent, errors: FieldError[] =
   const people = isHeaded ? after : [first, ...after];
   // 見出しかどうかは、次の画面で選べるので、その後の行だけを数える
   if (text.length > MAX_TEXT || after.length > MAX_PART) return dataPage(c, o, text, errorOn("text", TOO_MANY));
-  if (top < 0 || !people.length)
-    return dataPage(c, o, text, errorOn("text", "名簿を、見出しの行と一緒に貼り付けてください。"));
+  if (top < 0 || !people.length) return dataPage(c, o, text, errorOn("text", NOBODY));
   const labels = first.map((heading, i) => {
     const sample = people.map((cells) => cells[i]).find(Boolean) ?? "";
     return { value: String(i), label: `${(isHeaded && heading) || `${i + 1} 列目`}（例：${sample.slice(0, 20)}）` };
@@ -180,6 +180,7 @@ async function partPage(c: C, o: OpenedFacility, sent: Sent) {
   const store = c.var.store.imports;
   const rows = sentRows(sent);
   if (rows.length > MAX_PART) return dataPage(c, o, sent["text"], errorOn("text", TOO_MANY));
+  if (!rows.length) return dataPage(c, o, sent["text"], errorOn("text", NOBODY));
   const checked = checkRows(rows, sent["seen"]);
   const good = peopleOf(checked);
   const isRun = sent["do"] === "run";
