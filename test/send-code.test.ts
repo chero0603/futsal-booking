@@ -199,8 +199,8 @@ test("コードを使い終わったら、間隔を待たずに次を送る。1 
   const { store, outbox, send } = setup(t);
   const sendNow = () => sendEmailCode(store, EMAIL, IP, send(EMAIL), createLogger("http").emit, "entered", uncounted);
   for (let i = 0; i < 5; i++) {
-    assert.equal((await sendNow()).kind, "sent");
-    assert.equal((await sendNow()).kind, i < 4 ? "recent" : "error", "使っていないコードがある間");
+    assert.equal((await sendNow())?.kind, "sent");
+    assert.equal((await sendNow())?.kind, i < 4 ? "recent" : "error", "使っていないコードがある間");
     await codeUsed(store, EMAIL, Date.now());
   }
   assert.equal(sendError(await sendNow()), "送信回数の上限に達しました。10:00以降にお試しください。");
@@ -216,8 +216,8 @@ test("使い終わったコードを確かめ始めた後に、次のコード�
   await sendTo(EMAIL);
   await sendTo("hanako@example.jp");
   await codeUsed(store, EMAIL, T0 + 29_999);
-  assert.equal((await sendTo(EMAIL)).kind, "recent");
+  assert.equal((await sendTo(EMAIL))?.kind, "recent");
   await codeUsed(store, EMAIL, T0 + 30_000);
   assert.equal(await emailWait(store, EMAIL), 0);
-  assert.equal((await sendTo("hanako@example.jp")).kind, "recent");
+  assert.equal((await sendTo("hanako@example.jp"))?.kind, "recent");
 });
