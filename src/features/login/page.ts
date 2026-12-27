@@ -6,12 +6,14 @@ import type { FieldError } from "../../http/fields.ts";
 import { inApp } from "../../http/in-app.ts";
 import { render } from "../../http/render.ts";
 import { isCheckin, nextOf, RESERVATIONS, withNext } from "../../http/session.ts";
+import { LINE_LEFT } from "../../http/views/line-permission.ts";
 import { loginBody } from "./views.ts";
 
 /** 退会・登録の取り消しのあとの案内（?done=） */
 const DONE_NOTICES = new Map(
   Object.entries({
     deleted: "退会しました。ご利用ありがとうございました。",
+    "deleted-line": `退会しました。ご利用ありがとうございました。${LINE_LEFT}`,
     signup_cancelled: "会員登録をやめました。入力した内容は保存していません。",
   }),
 );

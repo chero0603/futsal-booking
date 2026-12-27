@@ -34,6 +34,7 @@ import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { getSession, requireFresh, toLogin } from "../../http/session.ts";
 import { homeArea } from "./area.ts";
+import { LINE_LEFT } from "../../http/views/line-permission.ts";
 import { type MethodRow, mypageBody } from "./views.ts";
 
 export const mypage = new Hono<AppEnv>();
@@ -45,6 +46,7 @@ const NOTICES = new Map(
     "public-profile": "公開プロフィールを更新しました。",
     linked: "ログイン方法を追加しました。",
     unlinked: "ログイン方法を解除しました。",
+    "unlinked-line": `ログイン方法を解除しました。${LINE_LEFT}`,
     passkey: "顔・指紋でログインできるようにしました。",
     "passkey-deleted": "パスキーを削除しました。",
     email: "メールアドレスを登録しました。",

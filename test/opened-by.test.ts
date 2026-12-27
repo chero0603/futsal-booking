@@ -100,7 +100,7 @@ const SCREENS: [name: string, path: string, action: string, values: Values, done
   ["メールアドレスの登録・変更", "/email/change", "/email/change", { email: NEW }, /^\/email\/change\/code$/],
   ["LINE の登録", "/link/line", "/link/line", {}, /line\.me/],
   ["Google の登録", "/link/google", "/link/google", {}, /google\.com/],
-  ["LINE の解除", "/unlink/line", "/unlink/line", {}, /\?done=unlinked$/],
+  ["LINE の解除", "/unlink/line", "/unlink/line", {}, /\?done=unlinked-line$/],
   ["ユーザーネーム", "/mypage", PROFILE, { username: "たろう" }, /\?done=public-profile/],
   ["アイコンの変更", "/mypage", PROFILE, { username: "じろう", icon: icon("t") }, /\?done=public-profile/],
   ["アイコンの削除", "/mypage", PROFILE, { username: "じろう", removeIcon: "1" }, /\?done=public-profile/],

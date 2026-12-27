@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
+import { BY_YOURSELF } from "../../http/views/line-permission.ts";
 import { keptAfterLeaving } from "../../http/views/pages.ts";
 
 type RecoveryView = {
@@ -63,6 +64,7 @@ export const deletionBody = (v: DeletionView): Html => html`
 <ol>
 <li>下の「退会の画面へ」を押します。ログイン画面が出たら、ログインして、マイページのいちばん下の「退会する」を押します。</li>
 <li>ログインから10分を過ぎていると、本人確認があります。</li>
+<li>LINEを登録している方は、先に「LINEの画面へ進む」を押して、LINEへの許可を取り消します。LINEの画面を開けないときやアプリの中では、許可を残したまま退会できます。残った許可は、${BY_YOURSELF}</li>
 <li>始まる前の予約や申し込みがあれば、内容とキャンセル料を確かめて「すべて取り消して退会する」を、無ければ「退会する」を押します。</li>
 </ol>
 <p><a class="btn" href="/account/delete">退会の画面へ</a></p>

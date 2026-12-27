@@ -1,6 +1,7 @@
 // 退会を確かめる画面（HTML）
 import { html } from "hono/html";
 import { alert, type Html, openedBy } from "../../http/views/layout.ts";
+import { finishBody, type PermissionView, revokedNotice } from "../../http/views/line-permission.ts";
 import { ABOUT_DELETION, keptAfterLeaving } from "../../http/views/pages.ts";
 
 /** 残っている予約。place は、施設とコート（かイベントの名前と人数） */
@@ -17,10 +18,11 @@ const LINES = [
 /**
  * 消すものと、残っている予約を確かめる。canceling は、取り消す予約（charge は、いまのキャンセル料。かからなければ null）、total は、
  * その合計、using は、使っている最中で、取り消さない予約。terms は、ここで見せた内容、member は、退会する会員の番号、
- * auditDays は、操作の記録を残す日数
+ * auditDays は、操作の記録を残す日数、permission は、LINE に出した許可（退会した後の知らせのために、一緒に送る）
  */
-export const leaveBody = (v: {
+export function leaveBody(v: {
   notice: string | null;
+  permission: PermissionView;
   canceling: (Row & { charge: string | null })[];
   total: string | null;
   using: Row[];
@@ -28,9 +30,16 @@ export const leaveBody = (v: {
   member: string;
   auditDays: number;
   action: string;
-}): Html => html`
+  revokeAction: string;
+}): Html {
+  const button = v.canceling.length ? "すべて取り消して退会する" : "退会する";
+  const last = { permission: v.permission, verb: "退会", button };
+  const finish = (label: string) => html`
+<form method="post" action="${v.action}"><input type="hidden" name="terms" value="${v.terms}"><input type="hidden" name="line" value="${v.permission}">${openedBy(v.member)}
+<button type="submit" class="btn btn-danger">${label}</button></form>`;
+  return html`
 <h1>退会する</h1>
-${alert(v.notice)}
+${revokedNotice(last)}${alert(v.notice)}
 ${
   v.canceling.length
     ? html`<section><h2>取り消す予約</h2>
@@ -50,9 +59,6 @@ ${
 }
 ${LINES.map((line) => html`<p>${line}</p>`)}
 <section>${keptAfterLeaving(v.auditDays)}</section>
-<div class="stack">
-<form method="post" action="${v.action}"><input type="hidden" name="terms" value="${v.terms}">${openedBy(v.member)}
-<button type="submit" class="btn btn-danger">${v.canceling.length ? "すべて取り消して退会する" : "退会する"}</button></form>
-<a class="btn btn-plain" href="/mypage">やめる</a>
-</div>
+${finishBody({ ...last, revokeAction: v.revokeAction, member: v.member, finish })}
 ${ABOUT_DELETION}`;
+}

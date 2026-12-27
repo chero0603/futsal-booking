@@ -32,6 +32,7 @@ import { userStore } from "./db/users.ts";
 import { type Notices, preparedNotices } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
 import { type IconStore, iconStore } from "./icons.ts";
+import { lineRevocation } from "./line-revocation.ts";
 import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
 import { oidcChecks } from "./oidc-checks.ts";
@@ -373,6 +374,7 @@ export function createAuth(
       admin(),
       signUpCompletion(review.signedUp),
       oidcChecks,
+      lineRevocation({ config, secrets }, log.emit),
       memberAudit(DB, log.emit),
       review.plugin,
     ],

@@ -170,7 +170,7 @@ npm run deploy
 
 ### 6. 本番で確かめる
 
-ログイン画面を開き、LINE・Google・メールアドレスでそれぞれ会員登録・ログインできること、マイページでパスキーを登録できることを確かめます。ログは Cloudflare のダッシュボード（Workers & Pages → futsal-booking → Logs）で見られます。
+LINE・Google・メールアドレスでそれぞれ会員登録・ログインできること、マイページでパスキーを登録できること、[LINE の許可を取り消せること](setup.md#line-の許可の取り消しを試す)を確かめます。ログは Cloudflare のダッシュボード（Workers & Pages → futsal-booking → Logs）で見られます。
 
 ### 7. ログアウトする
 

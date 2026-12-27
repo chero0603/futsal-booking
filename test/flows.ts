@@ -44,7 +44,13 @@ export const addAccount = ({ db }: App, provider: string, userId = "u1") =>
     .prepare(
       'INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
     )
-    .run(`a-${provider}`, `${provider}-1`, provider, userId, "d", "d");
+    .run(
+      `a-${provider}`,
+      `${provider}-1`,
+      provider,
+      userId,
+      ...Array.from({ length: 2 }, () => new Date(T0).toISOString()),
+    );
 
 /** 会員 userId のパスキーを置く */
 export const addPasskey = ({ db }: App, id: string, over: Record<string, string | number | null> = {}) => {
