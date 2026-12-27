@@ -6,7 +6,7 @@ import { readTable } from "../src/domain/import.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { enter, filled, make, publicPath } from "./events.ts";
+import { enter, filled, idOf, make, publicPath } from "./events.ts";
 import {
   addMember,
   addStaff,
@@ -1711,13 +1711,16 @@ test("2 人とも会員なら、まとめるボタンを出さない。送って
   // 画面を開いた後に、登録なしで予約した人が、会員になった
   app.db.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
     VALUES ('u2', '', 'b@example.jp', 1, 'u2', '', '')`);
+  // 申し込みを取り消しても、まとめられないので、取り消すようには案内しない
+  const event = idOf(await make(tab));
+  for (const id of ["a", "b"]) putEntry(app.db, event, id);
   const before = everything(app);
   for (const [status, res] of [
     [200, await tab.get(path)],
     [400, await tab.post(path, sent)],
   ] as const) {
     assert.deepEqual([res.status, screen(res).notices], [status, [BOTH_MEMBERS]]);
-    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset|スタッフが入れた|直したら/);
+    assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset|スタッフが入れた|同じイベント|もう一度/);
     assert.match(res.text, new RegExp(`href="${LIST}/a">お客さんの画面に戻る`));
   }
   assert.deepEqual(everything(app), before);
@@ -1779,8 +1782,9 @@ test("スタッフが別々のアドレスを入れただけの 2 人は、残�
 
 test("スタッフが入れたアドレスが会員のものかどうかは、どの画面と操作からも分からない。会員でも、会員でなくても、応答がまったく同じ", async (t) => {
   const typed = "typed@example.jp";
-  /** 会員 u1 のアドレスが mine で、typed の会員がいるか（isMember）のときに、スタッフに見えるすべて */
-  async function shownWith(kind: string, over: Parameters<typeof putCustomer>[2], mine: string, isMember: boolean) {
+  type Kind = { over: Parameters<typeof putCustomer>[2]; isShared: boolean };
+  /** 会員 u1 のアドレスが mine で、typed の会員がいるか（isMember）のときに、スタッフに見えるすべて。isShared は、同じイベントに申し込んだか */
+  async function shownWith(kind: string, { over, isShared }: Kind, mine: string, isMember: boolean) {
     const { app, tab } = await opened(t);
     const join = (id: string, email: string) =>
       app.db
@@ -1795,6 +1799,10 @@ test("スタッフが入れたアドレスが会員のものかどうかは、�
     // 会員と同じ電話番号で、調べたいアドレスの人を足す
     putCustomer(app.db, "b", { name: "山田" });
     assert.equal((await save(tab, `${LIST}/b`, { email: typed })).location, `${LIST}/b?done=saved`, kind);
+    if (isShared) {
+      put(app, "c", { uses: [[FRIDAY, 600, "booked", "event"]] });
+      for (const id of ["a", "b"]) putEntry(app.db, "c-0", id);
+    }
     const shown: unknown[] = [];
     const visit = async (res: ReturnType<Tab["get"]>) => {
       const { status, location, text } = await res;
@@ -1818,11 +1826,13 @@ test("スタッフが入れたアドレスが会員のものかどうかは、�
     会員でない人のネットの予約: { email: "a@example.jp", emailUsed: 1 },
     スタッフがアドレスを入れただけの人: { email: "a@example.jp" },
     アドレスの無い人: {},
-  })) {
-    const nobody = await shownWith(kind, over, EMAIL, false);
-    assert.deepEqual(await shownWith(kind, over, EMAIL, true), nobody, kind);
-    if (!("email" in over)) assert.deepEqual(await shownWith(kind, over, typed, false), nobody, `${kind}の本人`);
-  }
+  }))
+    for (const isShared of [false, true]) {
+      const nobody = await shownWith(kind, { over, isShared }, EMAIL, false);
+      assert.deepEqual(await shownWith(kind, { over, isShared }, EMAIL, true), nobody, kind);
+      if (!("email" in over))
+        assert.deepEqual(await shownWith(kind, { over, isShared }, typed, false), nobody, `${kind}の本人`);
+    }
 });
 
 test("画面を開いた後に片方が会員になったら、まとめずに、そのことを伝え直す", async (t) => {
@@ -1874,6 +1884,58 @@ test("同じイベントに 2 人とも申し込んでいたら、まとめる�
   assert.match((await tab.get(path)).text, /「来なかった」にした申し込みは、「戻す」を押すと、取り消せます。/);
   app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "customerId" = 'a'`);
   assert.equal((await mergeAt(tab, path)).location, `${LIST}/a?done=merged`);
+});
+
+test("同じイベントに 2 人とも申し込んでいて、スタッフが入れただけのアドレスもあれば、先にすることを 2 つとも案内する。どちらから済ませても、残りを案内する", async (t) => {
+  const shared = "error: 同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。";
+  const typed = { email: "a@example.jp" };
+  const member = { email: EMAIL, userId: "u1" };
+  for (const [kind, a, first] of [
+    ["入れただけの人どうし", typed, "アドレス"],
+    ["入れただけの人どうし", typed, "申し込み"],
+    ["会員と、入れただけの人", member, "アドレス"],
+    ["会員と、入れただけの人", member, "申し込み"],
+  ] as const) {
+    const { app, tab } = await opened(t);
+    addMember(app);
+    putCustomer(app.db, "a", { name: "山田", ...a });
+    putCustomer(app.db, "b", { name: "山田", email: "b@example.jp" });
+    const event = await make(tab);
+    const id = idOf(event);
+    for (const customer of ["a", "b"]) putEntry(app.db, id, customer);
+    const path = comparing("a", "b");
+    const before = everything(app);
+    for (const [status, res] of [
+      [200, await tab.get(path)],
+      [400, await tab.post(path, {})],
+    ] as const) {
+      assert.deepEqual([res.status, screen(res).notices], [status, [UNCHECKED, shared]], kind);
+      assert.doesNotMatch(res.text, /1 人にまとめる<\/button>|<fieldset/);
+      assert.match(plain(res.text), /2 人を 1 人にまとめる 先にすることが、2 つあります。/);
+      assert.deepEqual(
+        typedOf(res.text).map(([, href]) => href),
+        (a === typed ? ["a", "b"] : ["b"]).map((customer) => `${LIST}/${customer}/edit`),
+      );
+      for (const customer of ["a", "b"]) assert.ok(res.text.includes(`href="${event}#e-${id}/${customer}"`), customer);
+      assert.deepEqual(names(res.text, /([^>]*)もう一度「見比べる」を押してください。/g), [
+        "どちらも済んだら、お客さんの画面から、",
+      ]);
+    }
+    assert.deepEqual(everything(app), before);
+
+    const steps = {
+      アドレス: async () =>
+        assert.equal((await save(tab, `${LIST}/b`, { email: "" })).location, `${LIST}/b?done=saved`),
+      申し込み: () => app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "customerId" = 'b'`),
+    };
+    await steps[first]();
+    const left = await tab.get(path);
+    assert.deepEqual(screen(left).notices, [first === "アドレス" ? shared : UNCHECKED], `${kind} ${first}`);
+    assert.doesNotMatch(left.text, /2 つあります|どちらも済んだら/);
+    await steps[first === "アドレス" ? "申し込み" : "アドレス"]();
+    assert.equal((await mergeAt(tab, path)).location, `${LIST}/a?done=merged`, `${kind} ${first}`);
+    t.mock.timers.reset();
+  }
 });
 
 test("見ている間に、どちらかの情報が変わったら、まとめずに、いまの内容を出し直す。確かめてから書き込むまでの間でも同じ", async (t) => {

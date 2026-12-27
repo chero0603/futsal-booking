@@ -60,39 +60,42 @@ ${v.fields.map(field)}
 
 const backLink = (href: string) => html`<a class="btn btn-plain" href="${href}">お客さんの画面に戻る</a>`;
 
+/** 2 人とも会員で、まとめられないとき。先にすれば済むことは無い */
+export const membersBody = (back: string): Html => html`${TITLE}
+${alert("2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。")}
+${backLink(back)}`;
+
 /** スタッフがアドレスを入れただけの人と、その連絡先を直す画面 */
 type Typed = { who: string; email: string; href: string };
 /** 先に、スタッフが入れただけのアドレス（typed）を消してもらう。そのアドレスが会員のものかは、出さない */
-const uncheckedBody = (typed: Typed[]) =>
+const typedPart = (typed: Typed[]) =>
   html`${alert("スタッフが入れたメールアドレスは、別の会員のものかもしれないので、このままでは、まとめられません。")}
 <p>本人に確かめて、同じ人なら、先に、${typed.length > 1 ? "残さないほうの" : "この"}アドレスを消してください。消すと、そのアドレスの人は、予約を見られなくなり、共有したリンクも使えなくなります。</p>
 ${typed.map(
   ({ who, email, href }) => html`<p>${who}のメールアドレス：${email}</p>
 <div class="actions"><a class="btn btn-small" href="${href}">${who}の連絡先を直す</a></div>`,
-)}
-<p>消したら、お客さんの画面から、もう一度「見比べる」を押してください。</p>`;
+)}`;
 
-/** 2 人とも会員か、会員かもしれないので、まとめられないとき。typed が無ければ、2 人とも会員 */
-export const membersBody = (v: { typed: Typed[]; back: string }): Html => html`${TITLE}
-${
-  v.typed.length
-    ? uncheckedBody(v.typed)
-    : alert(
-        "2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。",
-      )
-}
-${backLink(v.back)}`;
-
-/** 同じイベントに 2 人とも申し込んでいるので、まとめられないとき。links は、2 人の申し込み。isMissed は、「来なかった」の申し込みがあるか */
-export const sharedBody = (v: {
-  events: { name: string; when: string; links: { href: string; label: string }[] }[];
-  isMissed: boolean;
-  back: string;
-}): Html => html`${TITLE}
-${alert("同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。")}
-${v.events.map(
+/** 2 人とも申し込んでいるイベント。links は、2 人の申し込み */
+type Shared = { name: string; when: string; links: { href: string; label: string }[] };
+const sharedPart = (events: Shared[]) =>
+  html`${alert("同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。")}
+${events.map(
   ({ name, when, links }) => html`<p><strong>${name}</strong><br>${when}</p>
 <div class="actions">${links.map(({ href, label }) => html`<a class="btn btn-small" href="${href}">${label}</a>`)}</div>`,
-)}
-<p>${v.isMissed ? "「来なかった」にした申し込みは、「戻す」を押すと、取り消せます。" : ""}取り消したら、お客さんの画面から、もう一度「見比べる」を押してください。</p>
+)}`;
+
+/**
+ * まとめる前に、先にすることがあるとき。アドレスを消すこと（typed）と、申し込みを取り消すこと（events）の両方があれば、どちらも出す。
+ * isMissed は、「来なかった」の申し込みがあるか
+ */
+export function blockedBody(v: { typed: Typed[]; events: Shared[]; isMissed: boolean; back: string }): Html {
+  const isBoth = v.typed.length > 0 && v.events.length > 0;
+  const done = isBoth ? "どちらも済んだら" : v.typed.length ? "消したら" : "取り消したら";
+  return html`${TITLE}
+${isBoth ? html`<p>先にすることが、2 つあります。</p>` : ""}
+${v.typed.length ? typedPart(v.typed) : ""}
+${v.events.length ? sharedPart(v.events) : ""}
+<p>${v.isMissed ? "「来なかった」にした申し込みは、「戻す」を押すと、取り消せます。" : ""}${done}、お客さんの画面から、もう一度「見比べる」を押してください。</p>
 ${backLink(v.back)}`;
+}

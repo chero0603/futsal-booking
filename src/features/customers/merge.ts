@@ -23,7 +23,7 @@ import { eventLink, opened } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { baseOf } from "./list.ts";
-import { membersBody, mergeBody, PEOPLE, sharedBody } from "./merge-views.ts";
+import { blockedBody, membersBody, mergeBody, PEOPLE } from "./merge-views.ts";
 
 export const customerMerge = new Hono<AppEnv>();
 
@@ -109,7 +109,21 @@ const typedOf = (o: OpenedFacility, pair: Pair) =>
     owner === null && email !== null ? [{ who: PEOPLE[i] ?? "", email, href: `${baseOf(o)}/${id}/edit` }] : [],
   );
 
-/** 2 人を見比べる画面。まとめられない 2 人なら、わけと、先にすること。送られたとき（POST）に出すのは、まとめなかったときだけなので、400 */
+/** 2 人とも申し込んでいるイベントと、名簿のその申し込みへのリンク */
+const eventsOf = (o: OpenedFacility, pair: Pair, shared: ReturnType<typeof sharedEvents>) =>
+  shared.map(({ event, eventId, startAt, endAt, entries }) => ({
+    name: event,
+    when: periodText({ startAt, endAt }),
+    links: entries.map((entry, i) => ({
+      href: `${eventLink(o, eventId)}#e-${entry}`,
+      label: `${PEOPLE[i]}（${pair[i]?.name} 様）の申し込みを見る`,
+    })),
+  }));
+
+/**
+ * 2 人を見比べる画面。まとめられない 2 人なら、わけと、先にすること（アドレスを消すことと、申し込みを取り消すことがあれば、両方）。
+ * 送られたとき（POST）に出すのは、まとめなかったときだけなので、400
+ */
 async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | null = null) {
   const [a, b] = pair;
   const back = `${baseOf(o)}/${a.id}`;
@@ -119,19 +133,14 @@ async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | n
       wide,
       status: c.req.method === "POST" ? 400 : 200,
     });
-  if (mayBeTwoMembers(pair)) return show(membersBody({ typed: typedOf(o, pair), back }));
+  const isRefused = mayBeTwoMembers(pair);
+  const typed = isRefused ? typedOf(o, pair) : [];
+  if (isRefused && !typed.length) return show(membersBody(back));
   const uses = await c.var.store.customers.usesOf(o.tenant.id, pair);
   const shared = sharedEvents(pair, uses);
-  if (shared.length) {
-    const events = shared.map(({ event, eventId, startAt, endAt, entries }) => ({
-      name: event,
-      when: periodText({ startAt, endAt }),
-      links: entries.map((entry, i) => ({
-        href: `${eventLink(o, eventId)}#e-${entry}`,
-        label: `${PEOPLE[i]}（${pair[i]?.name} 様）の申し込みを見る`,
-      })),
-    }));
-    return show(sharedBody({ events, isMissed: shared.some(({ isMissed }) => isMissed), back }));
+  if (typed.length || shared.length) {
+    const isMissed = shared.some((one) => one.isMissed);
+    return show(blockedBody({ typed, events: eventsOf(o, pair, shared), isMissed, back }));
   }
   return show(
     mergeBody({
