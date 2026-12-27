@@ -50,15 +50,16 @@ export const pushDeviceStore = (db: D1Database) => ({
   },
 
   /**
-   * 会員が、このスマホでログインし直したときに、前のログインに残っている、本人の設定を、新しいログイン（to）に移す。前のログインは、もう
-   * 使わないので、残すと、期限が切れたときか「ほかの端末をログアウト」で、知らせずに届かなくなる。いま使っているログイン（current。
-   * トークン）の設定は、移さない（本人の確認では、新しいログインが届いてから、sessions.replace が移す）。期限の切れたものも、移さない
+   * 会員が、このスマホでログインし直したときに、前のログインに残っている、本人の設定（いちばん新しいもの）を、新しいログイン（to）に移す。
+   * 前のログインは、もう使わないので、残すと、期限が切れたときか「ほかの端末をログアウト」で、知らせずに届かなくなる。current（トークン）の
+   * ログインのものと、期限の切れたものは、移さない。新しいログインが先に消えていれば、何もしない
    */
   follow: async (deviceIdHash: string, to: { id: string; userId: string }, current: string | null, now: Date) => {
     await db
       .prepare(
-        `UPDATE OR REPLACE "pushDevice" SET "sessionId" = ?1 WHERE "deviceIdHash" = ?2 AND "sessionId" IN
-         (SELECT "id" FROM "session" WHERE "userId" = ?3 AND "token" IS NOT ?4 AND "expiresAt" > ?5)`,
+        `UPDATE "pushDevice" SET "sessionId" = ?1 WHERE EXISTS (SELECT 1 FROM "session" WHERE "id" = ?1) AND "rowid" =
+         (SELECT max(d."rowid") FROM "pushDevice" d JOIN "session" s ON s."id" = d."sessionId"
+          WHERE d."deviceIdHash" = ?2 AND s."userId" = ?3 AND s."token" IS NOT ?4 AND s."expiresAt" > ?5)`,
       )
       .bind(to.id, deviceIdHash, to.userId, current, now.toISOString())
       .run();

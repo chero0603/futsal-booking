@@ -11,7 +11,14 @@ import { randomToken, sha256 } from "../domain/hash.ts";
 import type { Emit } from "../domain/log.ts";
 import { memberChangedMail, newDeviceMail, otpMail, type Mail } from "../domain/mail.ts";
 import { canUseEmailLogin, isGmail, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
-import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
+import {
+  cookieOptions,
+  deviceCookieName,
+  FRESH_AGE_SEC,
+  INTENT_COOKIE,
+  isFresh,
+  LOGIN_AGE_SEC,
+} from "../domain/session.ts";
 import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import {
@@ -168,7 +175,9 @@ function authHooks(
       if (previous) await sessionStore(DB).endOther(previous, user.id);
       const phones = pushDeviceStore(DB);
       await phones.leave(hash, user.id);
-      await phones.follow(hash, created.session, previous || null, new Date());
+      // 本人確認なら、いまのログインの設定は、新しいログインの Cookie が届いてから移す（src/http/session.ts の endPrevious）
+      const current = ctx.getCookie(INTENT_COOKIE) ? previous || null : null;
+      await phones.follow(hash, created.session, current, new Date());
       await trackDeviceLogin({ DB, config }, user, hash, label, regionLabel(cf), queueMail);
     }),
   };

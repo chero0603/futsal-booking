@@ -121,6 +121,17 @@ test("ログインの Cookie だけが消えて、同じ会員がログインし
   assert.deepEqual(rows(app, "pushDevice", "token"), []);
 });
 
+test("ログインしたまま、開いたままだったログインの画面で、もう一度ログインしても、受け取っていることが分かり、やめられる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await signIn(app, inApp(tab));
+  await tab.post("/push", { token: TOKEN });
+  t.mock.timers.tick(2 * MINUTE);
+  assert.equal((await signIn(app, tab)).location, "/mypage");
+  assert.equal(askOf(await tab.get("/mypage")), null);
+  await tab.post("/push/off");
+  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+});
+
 test("受け取っていると出るのは、本人が、いま使っているスマホで受け取っているときだけ。やめても、ほかのスマホと、ほかの会員の設定は残る", async (t) => {
   const { app, tab } = await signedIn(t);
   addOther(app);
