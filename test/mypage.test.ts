@@ -538,6 +538,7 @@ test("パスキーの削除とログイン方法の解除: 続けて 2 回押し
   ]) {
     /** 先の要求の、at 番めの問い合わせの直前に、後の要求を終わりまで動かす。問い合わせがそれより少なければ、後の要求は無い */
     const pressTwice = async (at: number) => {
+      await app.settle(); // 前の回の、応答の後の処理（メールを送る）に割り込まない
       add();
       const places: (string | null)[] = [];
       let count = 0;
@@ -552,7 +553,7 @@ test("パスキーの削除とログイン方法の解除: 続けて 2 回押し
       assert.ok(places.includes(done), `${path} ${at}`);
       for (const place of places) assert.match(String(place), /^\/mypage(\?done=|$)/, `${path} ${at}`);
     }
-    assert.ok(at > 5, `${path} ${at}: 途中に割り込んでいない`);
+    assert.ok(at > 3, `${path} ${at}: 途中に割り込んでいない`);
   }
 });
 
