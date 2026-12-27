@@ -1,7 +1,7 @@
 // e2e の項目のファイルの選び方（scripts/e2e-files.ts。scripts/e2e.mjs が使う）: 全部・分けた 1 つ（CI）・名指し（手元と、
 // kit/run-regression.mjs）。どう分けても、流さない項目が出ず、ログに会員の情報が出ないことの確かめがどこでも最後に入ること
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { selectFiles } from "../scripts/e2e-files.ts";
 
@@ -93,4 +93,20 @@ test("無いファイルや、項目でないファイル、読めない組の�
   for (const shard of ["", "0/4", "5/4", "1", "1/0", "a/b", "1/4/2", "1/100"])
     assert.throws(() => selectFiles(all, [], shard), /E2E_SHARD/, shard);
   assert.throws(() => selectFiles(all, ["05-mypage.mjs"], "1/4"), /E2E_SHARD/, "名指しと組は一緒に使わない");
+});
+
+test("文書に書いた e2e の項目の名前は、どれも、いまのファイルに当たる（ファイルを分けるか、名前を変えたときの、直し忘れを見つける）", () => {
+  const root = new URL("../", import.meta.url);
+  const docs = readdirSync(new URL("docs/", root)).map((name) => `docs/${name}`);
+  const named = ["README.md", "AGENTS.md", ...docs].flatMap((page) =>
+    [...readFileSync(new URL(page, root), "utf8").matchAll(/`([^`]+)`/g)]
+      .flatMap(([, span = ""]) => span.split(/\s+/))
+      .flatMap((word) => /^(?:e2e\/)?(\d{2}-[a-z][a-z0-9-]*)(?:\.mjs)?$/.exec(word)?.[1] ?? [])
+      .map((name) => ({ page, file: `${name}.mjs` })),
+  );
+  assert.ok(named.length > 10, "名前を読めていない");
+  assert.deepEqual(
+    named.filter(({ file }) => !items.includes(file)),
+    [],
+  );
 });
