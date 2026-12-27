@@ -122,18 +122,15 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   if (s instanceof Response) return s;
   const { config } = c.env;
   const { accounts } = c.var.store;
-  const { line } = await sentValues(c);
-  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
-  const alreadyGone = () => c.redirect(isLeft(line) ? "/mypage?done=unlinked-line" : "/mypage");
-  const linked = await accounts.list(s.user.id);
-  if (!linked.some(({ providerId }) => providerId === provider)) return alreadyGone();
-  if (!canRemove(config, s.user, linked, provider)) return c.redirect("/mypage");
+  if (!canRemove(config, s.user, await accounts.list(s.user.id), provider)) return c.redirect("/mypage");
   const permission = await permissionOf(c, provider, s.user.id);
   const now = new Date();
   const mail = canUseEmailLogin(config, s.user)
     ? memberChangedMail(config, s.user.email, formatJst(now), "ログイン方法")
     : null;
-  if (!(await accounts.unlink(s.user.id, provider, mail, now))) return alreadyGone();
+  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
+  if (!(await accounts.unlink(s.user.id, provider, mail, now)))
+    return c.redirect(isLeft((await sentValues(c))["line"]) ? "/mypage?done=unlinked-line" : "/mypage");
   c.var.sendQueuedMails();
   await recordOwnAction(c, `account.unlink_${provider}`, s.user.id);
   forgetRevoked(c);
