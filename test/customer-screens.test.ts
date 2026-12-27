@@ -335,6 +335,8 @@ test("お客さんの画面には、直す欄が無い。連絡先とメンバ�
   const page = await tab.get(path);
   assert.doesNotMatch(page.text, /<form|<input|<textarea/);
   assert.ok(screen(page).links.includes(`${editOf(path)} 連絡先とメンバーの期限を直す`));
+  const guide = plain((await tab.get(`${TOP}/help`)).text);
+  assert.match(guide, /その人を開き、「連絡先とメンバーの期限を直す」を押します。/, "「使い方」も、同じ手順");
   const before = saved(app);
   assert.equal((await tab.post(path, { ...TARO, do: "save", name: "x" })).status, 404, "前の送り先は、もう無い");
   assert.deepEqual(saved(app), before);

@@ -150,10 +150,7 @@ function ownEmail(sent: Values, values: Values, own: { name: string; phone: stri
  */
 async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
   const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
-  if (!own) {
-    const isPicked = !sent["from"] && c.req.query("customer");
-    return { ...values, ...(isPicked ? ownEmail(sent, values, await pickedCustomer(c, o)) : {}), hideTeam: "" };
-  }
+  if (!own) return { ...values, ...ownEmail(sent, values, await pickedCustomer(c, o)), hideTeam: "" };
   const { teamName = "", fromTeam } = values;
   const isSamePhone = values["phone"] === own.phone;
   const hidden = [...(own.showName ? [] : [own.teamName]), ...(fromTeam ? [fromTeam] : [])];

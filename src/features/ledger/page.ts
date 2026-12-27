@@ -180,8 +180,8 @@ function periodOf(c: C, o: OpenedFacility, v: { date: string; from: string; days
 }
 
 /**
- * date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す。customer は、予約を入れるお客さん
- * （pickedCustomer）。外部スタッフには、表だけを出す
+ * date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す。customer は、空きを選ぶ間の、
+ * 予約を入れるお客さん（pickedCustomer）。外部スタッフには、表だけを出す
  */
 export async function ledgerPage(
   c: C,

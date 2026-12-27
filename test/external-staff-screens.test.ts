@@ -345,12 +345,21 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
   assert.match(plain(panelOf(inside)), /^使い方 空いている所を押すと/);
 });
 
-test("台帳の URL にお客さんの ID を付けても、外部スタッフには名前が出ない", async (t) => {
+test("台帳の URL にお客さんの ID を付けても、外部スタッフには名前が出ない。その人の行も読まない", async (t) => {
   const { app, tab, external } = await filled(t);
   const id = String(rows(app, "customer", "id")[0]?.[0]);
+  /** 外部スタッフが url を開いた画面と、流れた文 */
+  const reads = async (url: string) => {
+    const sent: string[] = [];
+    app.hook.before = (sql, batch) => void sent.push(...(batch ?? [sql]));
+    const { text } = await external.get(url);
+    app.hook.before = () => {};
+    return { text, sent };
+  };
   for (const query of ["", "&view=day"]) {
     const url = friday(`${query}&customer=${id}`);
-    const { text } = await external.get(url);
+    const { text, sent } = await reads(url);
+    assert.deepEqual(sent, (await reads(friday(query))).sent, "付けないときと、読むものが同じ");
     assertHidden(text, url);
     assertReadOnly(text.replaceAll(`customer=${id}`, ""), url);
     assert.doesNotMatch(text, /予約を入れます|お客さんの画面/);
