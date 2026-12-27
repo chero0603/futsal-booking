@@ -118,6 +118,41 @@ await step(
 );
 
 await step(
+  "開いたままの台帳でも、ほかの人が取り消した予約が、その日の表の下に出る。先の時刻のものが増えても、見ている行は入れ替わらない",
+  async () => {
+    const { page: open } = await openAs(browser, MEMBER, WIDE);
+    await open.clock.install();
+    // ほかの項目の予約も休業も無い日
+    const quiet = addDays(day, 3);
+    const undo = [await interrupt("夕方の人", 16, quiet), await interrupt("朝の人", 10, quiet)];
+    /** お客さん name の予約を、キャンセル料 0 円で取り消す */
+    const cancel = (name) =>
+      db
+        .prepare(
+          `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0
+             WHERE "status" = 'booked' AND "customerId" IN (SELECT "id" FROM "customer" WHERE "name" = ?)`,
+        )
+        .run(name);
+    await table(open);
+    const listed = open.locator(`#d-${quiet} .canceled`).getByRole("link");
+    assert.equal(await listed.count(), 0);
+    const row = (name) => listed.filter({ hasText: name });
+    cancel("夕方の人");
+    await wait(open, 60);
+    await row("夕方の人").waitFor();
+    await row("夕方の人").focus();
+    cancel("朝の人");
+    await wait(open, 60);
+    await row("朝の人").waitFor();
+    assert.equal(await listed.count(), 2);
+    assert.match(await textOf(open.locator(":focus")), /夕方の人/);
+    for (const run of undo) run();
+    await wait(open, 60);
+    await row("夕方の人").waitFor({ state: "detached" });
+  },
+);
+
+await step(
   "予約を入れる途中で、選んだ時間をほかの人が埋めると、選んだ時間はそのままで、ボタンを押す前に分かる",
   async () => {
     const { page: open } = await openAs(browser, MEMBER, WIDE);

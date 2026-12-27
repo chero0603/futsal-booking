@@ -1,7 +1,7 @@
 // 退会を確かめる画面（HTML）
 import { html } from "hono/html";
 import { alert, type Html } from "../../http/views/layout.ts";
-import { ABOUT_DELETION } from "../../http/views/pages.ts";
+import { ABOUT_DELETION, keptAfterLeaving } from "../../http/views/pages.ts";
 
 /** 残っている予約。place は、施設とコート（かイベントの名前と人数） */
 type Row = { day: string; hours: string; place: string };
@@ -10,13 +10,14 @@ const row = (v: Row, fee: Html | "" = "") =>
 
 const LINES = [
   "退会すると、会員情報・登録したログイン方法・ログイン中の端末の記録をすべて削除します。",
-  "予約した施設からも、お名前・電話番号・メールアドレスを消します。施設には、予約の記録（日時・コート・料金など）だけが残ります。",
+  "予約した施設からも、お名前・電話番号・メールアドレスを消します。",
   "削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。",
 ];
 
 /**
  * 消すものと、残っている予約を確かめる。canceling は、取り消す予約（charge は、いまのキャンセル料。かからなければ null）、total は、
- * その合計、using は、使っている最中で、取り消さない予約。terms は、ここで見せた内容
+ * その合計、using は、使っている最中で、取り消さない予約。terms は、ここで見せた内容、member は、退会する会員の番号、
+ * auditDays は、操作の記録を残す日数
  */
 export const leaveBody = (v: {
   notice: string | null;
@@ -24,6 +25,8 @@ export const leaveBody = (v: {
   total: string | null;
   using: Row[];
   terms: string;
+  member: string;
+  auditDays: number;
   action: string;
 }): Html => html`
 <h1>退会する</h1>
@@ -46,8 +49,9 @@ ${
     : ""
 }
 ${LINES.map((line) => html`<p>${line}</p>`)}
+<section>${keptAfterLeaving(v.auditDays)}</section>
 <div class="stack">
-<form method="post" action="${v.action}"><input type="hidden" name="terms" value="${v.terms}">
+<form method="post" action="${v.action}"><input type="hidden" name="terms" value="${v.terms}"><input type="hidden" name="member" value="${v.member}">
 <button type="submit" class="btn btn-danger">${v.canceling.length ? "すべて取り消して退会する" : "退会する"}</button></form>
 <a class="btn btn-plain" href="/mypage">やめる</a>
 </div>

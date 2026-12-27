@@ -25,15 +25,17 @@ const pushJson = ({ push }: Notice) => (push ? JSON.stringify(push) : null);
 /** 前の日のお知らせ。id は、知らせる予約か申し込み。expiresAt を過ぎたら送らない */
 type Reminder = { id: string; expiresAt: Date };
 
+/** 送信待ちに入れる 1 通。1 回の操作で、いくつも入れるもの（bulk。イベントの中止、退会の取り消し）は、ほかのメールの後に送る */
+export type Queued = Mail & { bulk?: boolean };
 /**
  * 直前の文が行を変えたときだけ、メールを送信待ちに入れる文。操作と同じトランザクション（batch）の、操作のすぐ後に置く。
  * 前の日のお知らせなら、reminder も渡す（ほかのメールの後に送り、予約や申し込みが変わったらやめる）
  */
-export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date, reminder?: Reminder) =>
+export const enqueueIfChanged = (db: D1Database, mail: Queued, now: Date, reminder?: Reminder) =>
   db
     .prepare(
-      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "remindId", "expiresAt")
-       SELECT ?, ?, ?, ?, ?, 0, 'ready', ?, ?, ? WHERE changes() > 0`,
+      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "bulk", "remindId", "expiresAt")
+       SELECT ?, ?, ?, ?, ?, 0, 'ready', ?, ?, ?, ? WHERE changes() > 0`,
     )
     .bind(
       crypto.randomUUID(),
@@ -42,6 +44,7 @@ export const enqueueIfChanged = (db: D1Database, mail: Mail, now: Date, reminder
       mail.text,
       pushJson(mail),
       now.toISOString(),
+      Number(mail.bulk ?? false),
       reminder?.id ?? null,
       reminder?.expiresAt.toISOString() ?? expiryOf(now),
     );
@@ -88,10 +91,10 @@ export const mailOutboxStore = (db: D1Database) => ({
   },
 
   /**
-   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、一斉のメール、前の日のお知らせ（reminders が true の
-   * ときだけ）の順に取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールがたまっていても、新しいメールを
-   * 待たせないように）。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら取り直す。届いたか
-   * 分からないので、お知らせなら取り直さない
+   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、1 回の操作でいくつも送るメール（bulk）、前の日の
+   * お知らせ（reminders が true のときだけ）の順に取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールが
+   * たまっていても、新しいメールを待たせないように）。確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら
+   * 取り直す。届いたか分からないので、お知らせなら取り直さない
    */
   claimNext: (now: Date, lockedUntil: Date, reminders: boolean) =>
     one(

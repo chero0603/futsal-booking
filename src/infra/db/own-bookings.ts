@@ -157,8 +157,10 @@ const leave =
           ),
         recordIfChanged(db, "account.delete", actor, actor.id, now),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
-        ...cancels.flatMap(({ booking: { tenantId, eventId, ...own }, fee, detail, mail: canceled, opened }) => {
+        ...cancels.flatMap(({ booking: { tenantId, eventId, ...own }, fee, detail, mail: each, opened }) => {
           const log = { actor, detail };
+          // 何百件になることもあるので、ほかの人への 1 通ずつのメールを待たせない（docs/booking.md「前の日のお知らせ」）
+          const canceled = each && { ...each, bulk: true };
           return eventId === null
             ? cancelBooking(db, tenantId, own, fee, log, canceled, now, LEFT)
             : cancelEntry(db, tenantId, { ...own, eventId }, fee, log, canceled, opened, now, LEFT);
@@ -179,6 +181,15 @@ export const ownBookingStore = (db: D1Database) => ({
     ),
 
   leave: leave(db),
+
+  /** 退会を終えた会員か。会員の行は残らないので、退会の記録（1 年残る）で見分ける */
+  hasLeft: async (userId: string) =>
+    (await db
+      .prepare(
+        `SELECT 1 FROM "auditLog" WHERE "actorId" = ? AND "actorType" = 'member' AND "action" = 'account.delete'`,
+      )
+      .bind(userId)
+      .first()) !== null,
 
   /** 終わった予約と、取り消したか、来なかった予約（新しい順） */
   past: ({ userId, email }: Booker, now: Date) =>

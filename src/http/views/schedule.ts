@@ -1,5 +1,6 @@
 // スケジュール表の HTML。お客さんの表（features/facility）と、スタッフの台帳（features/ledger）で使う。中身は http/schedule.ts が作る
 import { html, raw } from "hono/html";
+import type { Html } from "./layout.ts";
 
 /**
  * マスに出すもの。text は見せる文、note はその下の小さな文。mine は、見ている人の予約（目立たせる）。event はイベント。
@@ -29,6 +30,8 @@ type Day = {
   mark: "○" | "△" | "×" | "休";
   /** コートごと（courts の順）の並び。courtId は、行の面。off は定休日。frame は、いま選んでいる時間に重ねる枠の位置の class */
   lines: { courtId: string; off: boolean; cells: Cell[]; frame: string | null }[];
+  /** その日の表の下に出すもの（台帳の、取り消した予約） */
+  below?: Html | undefined;
 };
 export type Board = {
   /** 目盛りの時（例: 10〜22） */
@@ -59,7 +62,7 @@ const cellView = (cell: Cell, where: string) => {
 };
 
 /** 見出しには、日付を押したときに、/assets/schedule.js がフォーカスを移す */
-const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<div class="day" id="${id}">
+const dayView = ({ id, date, weekday, lines, below }: Day, courts: string[]) => html`<div class="day" id="${id}">
 <h2 class="day-name" tabindex="-1">${date}<span>（${weekday}）</span></h2>
 <div class="courts">${lines.map(
   (
@@ -69,7 +72,7 @@ const dayView = ({ id, date, weekday, lines }: Day, courts: string[]) => html`<d
 <ul class="line">${
     off ? html`<li class="off">定休日</li>` : cells.map((cell) => cellView(cell, `${date}（${weekday}） ${courts[i]}`))
   }${frame ? html`<li class="frame ${frame}" aria-hidden="true"></li>` : ""}</ul></div>`,
-)}</div></div>`;
+)}</div>${below ?? ""}</div>`;
 
 /** スマホで、5 面めから先のコートへ切り替える。はじめに出すのは、選んでいる時間の枠がある組 */
 const groupPicker = (courts: string[], days: Day[]) => {

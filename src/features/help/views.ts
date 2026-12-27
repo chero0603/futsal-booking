@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import { CODE_LENGTH } from "../../http/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
+import { keptAfterLeaving } from "../../http/views/pages.ts";
 
 type RecoveryView = {
   /** 使えるログイン方法（設定済みのもの） */
@@ -76,14 +77,13 @@ export const deletionBody = (v: DeletionView): Html => html`
 </ul>
 </section>
 <section>
-<h2>残るものと、残す期間</h2>
-<ul>
-<li>予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・受付番号など。取り消したものも）：施設の記録として、期限を決めずに残ります。お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが書いたメモは、書かれたまま残ります。</li>
-<li>会員のものと分からないお名前と連絡先（施設のスタッフがメールアドレスを付けずに控えたもの、会員登録とは別のメールアドレスで予約したときのもの）：期限を決めずに残ります。</li>
-<li>操作の記録（会員の番号・操作・日時・端末の種類など）：${v.auditDays}日</li>
-<li>メールの送信や不正な利用の防止のための一時的な記録と、障害に備えたデータの控え：長くて1か月ほど</li>
-</ul>
+${keptAfterLeaving(v.auditDays)}
 ${askToDelete("会員のものと分からないお名前と連絡先を消してほしい方", v.supportUrl)}
+</section>
+<section>
+<h2>会員登録をせずに予約した方</h2>
+<p>退会の手続きはありません。予約した施設に、お名前・電話番号・メールアドレスと、予約とイベントの申し込みの記録が、期限を決めずに残ります。操作の記録と、一時的な記録・データの控えを残す期間は、会員と同じです。</p>
+${askToDelete("会員登録をせずに予約したときのお名前と連絡先を消してほしい方", v.supportUrl)}
 </section>
 <section>
 <h2>ログインできない方</h2>
