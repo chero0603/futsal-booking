@@ -521,7 +521,7 @@ test("直しているあいだに受け付けられたら、受付を消さず�
 
 test("取り消した予約は直せず、予約の画面へ移る。直しているあいだに取り消されたときも同じ", async (t) => {
   const { app, tab, path, edit } = await booked(t);
-  beforeWrite(app, () => press(tab, path, "0円で取り消す"));
+  beforeWrite(app, () => press(tab, path, "施設の都合で、0円で取り消す"));
   const back = `${path}#d-${FRIDAY}`;
   assert.equal((await edit({ memo: "カギ" })).location, back);
   assert.equal((await tab.get(`${path}/edit`)).location, back);

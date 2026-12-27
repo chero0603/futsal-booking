@@ -119,7 +119,7 @@ test("毎週の予約を入れると、日ごとの料金で、回数分の予�
   const kept = { teamName: "", hideTeam: "", memo: "毎週", version: "1" };
   const change = { do: "save", ...place, price: "18000", quoted: "18000", ...kept };
   await tab.post(`${TOP}/bookings/${second}/edit`, change);
-  await press(tab, path, "0円で取り消す");
+  await press(tab, path, "施設の都合で、0円で取り消す");
   assert.deepEqual(starts(app), ["2026-12-25T10 16000", "2027-01-02T01 18000", "2027-01-08T10 16000"]);
   assert.deepEqual(rows(app, "booking", "status").flat(), ["canceled", "booked", "booked"]);
 });

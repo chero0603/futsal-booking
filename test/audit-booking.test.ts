@@ -30,8 +30,8 @@ test("予約・取り消し・休業は、対象のコートと時間、前と�
   const id = (path: string) => `booking ${path.split("/").at(-1)}`;
   const first = id(await book(tab, secret));
   const second = id(await book(tab, { ...secret, start: String(h(10)), end: String(h(12)), price: "12000" }));
-  await press(tab, `${TOP}/bookings/${first.slice(8)}`, "規定どおりで取り消す");
-  await press(tab, `${TOP}/bookings/${second.slice(8)}`, "0円で取り消す");
+  await press(tab, `${TOP}/bookings/${first.slice(8)}`, "お客さんの連絡で、規定どおり取り消す");
+  await press(tab, `${TOP}/bookings/${second.slice(8)}`, "施設の都合で、0円で取り消す");
   const one = await send(tab, { do: "close", start: String(h(21)), end: String(h(23)), note: "はとばの大会" });
   await send(tab, { do: "close", scope: "day", date: "2026-12-26", note: "点検" });
   await press(tab, one.location ?? "", "この休業をやめる");
@@ -43,8 +43,8 @@ test("予約・取り消し・休業は、対象のコートと時間、前と�
     `booking.create / ${first} / Aコート ${FRIDAY} 19:00〜21:00`,
     `booking.create / ${second} / Aコート ${FRIDAY} 10:00〜12:00`,
     `booking.change_price / ${second} / 16,000円 → 12,000円`,
-    `booking.cancel / ${first} / キャンセル料 8,000円`,
-    `booking.cancel / ${second} / キャンセル料 6,000円 → 0円`,
+    `booking.cancel / ${first} / お客さんの連絡、キャンセル料 8,000円`,
+    `booking.cancel / ${second} / 施設の都合、キャンセル料 6,000円 → 0円`,
     `closure.create / tenant t1 / Aコート ${FRIDAY} 21:00〜23:00`,
     "closure.create / tenant t1 / すべてのコート 2026-12-26 0:00〜24:00",
     `closure.remove / tenant t1 / Aコート ${FRIDAY} 21:00〜23:00`,
@@ -137,7 +137,7 @@ test("断られた操作は、記録に残さない", async (t) => {
   await send(tab, { name: "鈴木 花子" });
   await send(tab, { do: "close" });
   await tab.post(`${path}/edit`, { do: "save", date: FRIDAY, start: String(h(8)), end: String(h(9)), court: "A" });
-  const cancel = button(tab, (await tab.get(path)).text, "0円で取り消す");
+  const cancel = button(tab, (await tab.get(path)).text, "施設の都合で、0円で取り消す");
   await cancel();
   await cancel();
   assert.deepEqual(

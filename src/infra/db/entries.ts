@@ -2,7 +2,7 @@
 // 本人が見る申し込みは own-bookings.ts、イベントの中止は events.ts
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import { BOOKING_STATUSES, newCode, sourceOf } from "../../domain/booking.ts";
+import { BOOKING_STATUSES, cancelerOf, newCode, sourceOf } from "../../domain/booking.ts";
 import type { Notice } from "../../domain/booking-mail.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { ARRIVED_BY } from "../../domain/checkin.ts";
@@ -12,7 +12,7 @@ import type { Mail } from "../../domain/mail.ts";
 import type { Period } from "../../domain/schedule.ts";
 import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
-import { ACTIVE, type Before, HAS_ROOM, updateUnchanged, visitRow, withNewCode } from "./bookings.ts";
+import { ACTIVE, type Before, type CancelLog, HAS_ROOM, updateUnchanged, visitRow, withNewCode } from "./bookings.ts";
 import type { Log } from "./court-uses.ts";
 import { type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
@@ -149,7 +149,7 @@ export const cancelEntry = (
   tenantId: string,
   before: Before & { eventId: string },
   fee: number,
-  { actor, detail }: Log,
+  { actor, detail, canceledBy = cancelerOf(actor.type) }: CancelLog,
   mail: Queued | null,
   opened: Opened | null,
   now: Date,
@@ -160,7 +160,7 @@ export const cancelEntry = (
     "eventEntry",
     tenantId,
     before,
-    { status: "canceled", cancelFee: fee, canceled: { at: now, actor } },
+    { status: "canceled", cancelFee: fee, canceled: { at: now, by: canceledBy } },
     when,
   ),
   recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
@@ -251,7 +251,7 @@ export const entryStore = (db: D1Database) => ({
     tenantId: string,
     before: Before & { eventId: string },
     fee: number,
-    log: Log,
+    log: CancelLog,
     mail: Mail | null,
     opened: Opened | null,
     now = new Date(),

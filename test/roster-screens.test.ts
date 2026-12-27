@@ -60,7 +60,7 @@ test("名簿には、申し込んだ順に、名前・電話番号・人数の�
     "申し込み: 4 / 15人",
   );
   assert.ok(page.text.includes(`<a class="btn btn-small btn-danger-outline" href="${entry(taro)}/cancel"`));
-  await press(tab, `${entry(taro)}/cancel`, "0円で取り消す");
+  await press(tab, `${entry(taro)}/cancel`, "施設の都合で、0円で取り消す");
   assert.deepEqual(roster((await tab.get(path)).text), [
     `鈴木 花子 09000000002 一般 1人 1,500円 受付番号 ${second} 取り消す`,
     `山田 太郎 09000000001 一般 1人・学生 2人 3,500円 受付番号 ${first} 取り消し（キャンセル料 0円）`,
@@ -142,17 +142,17 @@ test("お客さんが QR で受け付けた申し込みは、名簿とお客さ�
   ]);
 });
 
-test("申し込みを取り消すときは、規定のキャンセル料か 0 円を選ぶ。お客さんにメールが届き、その人数の分だけ空く", async (t) => {
+test("申し込みを取り消すときは、お客さんの連絡か施設の都合かと、キャンセル料を選ぶ。お客さんにメールが届き、その人数の分だけ空く", async (t) => {
   const { app, tab, path, taro, hanako, entry } = await withEntries(t);
   const confirm = await tab.get(`${entry(taro)}/cancel`);
   assert.equal(screen(confirm).heading, "山田 太郎 様の申し込みを取り消す");
   assert.match(
     plain(confirm.text),
-    /エンジョイ個サル 2026年12月25日（金） 19:00〜21:00 一般 1人・学生 2人 3,500円 規定のキャンセル料は、1,750円（50%）です。取り消すと、お客さんにメールで知らせます。 規定どおりで取り消す 0円で取り消す やめる/,
+    /エンジョイ個サル 2026年12月25日（金） 19:00〜21:00 一般 1人・学生 2人 3,500円 規定のキャンセル料は、1,750円（50%）です。取り消すと、お客さんにメールで知らせます。 雨や設備の故障などで使えないときは、「施設の都合で」を選んでください。 お客さんの連絡で、規定どおり取り消す お客さんの連絡で、0円で取り消す 施設の都合で、0円で取り消す やめる/,
   );
   assert.ok(confirm.text.includes(`href="${path}#e-${taro}">やめる</a>`));
-  const again = button(tab, confirm.text, "0円で取り消す");
-  const { location } = await button(tab, confirm.text, "規定どおりで取り消す")();
+  const again = button(tab, confirm.text, "施設の都合で、0円で取り消す");
+  const { location } = await button(tab, confirm.text, "お客さんの連絡で、規定どおり取り消す")();
   assert.equal(location, `${path}?done=entry-canceled#e-${taro}`);
   const page = await tab.get(location ?? "");
   assert.deepEqual(screen(page).notices, ["info: 申し込みを取り消しました。"]);
@@ -169,7 +169,7 @@ test("申し込みを取り消すときは、規定のキャンセル料か 0 �
   assert.deepEqual(rows(app, "auditLog", "action", "targetId", "detail").at(-1), [
     "entry.cancel",
     taro,
-    "キャンセル料 1,750円",
+    "お客さんの連絡、キャンセル料 1,750円",
   ]);
   // もう取り消した申し込みは、取り消す画面も開かない
   const before = [saved(app), rows(app, "auditLog").length];
@@ -177,11 +177,11 @@ test("申し込みを取り消すときは、規定のキャンセル料か 0 �
   assert.equal((await again()).location, `${path}#e-${taro}`);
   assert.deepEqual([saved(app), rows(app, "auditLog").length], before);
   // 0 円にしたことは、記録に残る
-  await press(tab, `${entry(hanako)}/cancel`, "0円で取り消す");
-  assert.deepEqual(rows(app, "auditLog", "detail").at(-1), ["キャンセル料 750円 → 0円"]);
-  assert.deepEqual(saved(app), [
-    ["canceled", 1750],
-    ["canceled", 0],
+  await press(tab, `${entry(hanako)}/cancel`, "施設の都合で、0円で取り消す");
+  assert.deepEqual(rows(app, "auditLog", "detail").at(-1), ["施設の都合、キャンセル料 750円 → 0円"]);
+  assert.deepEqual(rows(app, "eventEntry", "status", "cancelFee", "canceledBy"), [
+    ["canceled", 1750, "customer"],
+    ["canceled", 0, "staff"],
   ]);
 });
 
@@ -189,7 +189,7 @@ test("もう取り消したか、来なかった申し込みは、いまの状�
   const { app, tab, path, taro, hanako, entry } = await withEntries(t);
   t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
   await press(tab, path, "来なかった", entry(hanako));
-  await press(tab, `${entry(taro)}/cancel`, "規定どおりで取り消す");
+  await press(tab, `${entry(taro)}/cancel`, "お客さんの連絡で、規定どおり取り消す");
   await app.settle();
   const state = () => [saved(app), rows(app, "auditLog").length, app.mails().length];
   const before = state();
@@ -198,8 +198,8 @@ test("もう取り消したか、来なかった申し込みは、いまの状�
     assert.ok(++queries < 100, "取り消そうとし続けている");
   };
   for (const [id, fee] of [
-    [taro, ",canceled,3500,0"],
-    [hanako, ",noShow,1500,0"],
+    [taro, ",canceled,3500,0,staff"],
+    [hanako, ",noShow,1500,0,staff"],
   ] as const)
     assert.equal((await tab.post(`${entry(id)}/cancel`, { fee })).location, `${path}#e-${id}`);
   await app.settle();
@@ -211,15 +211,20 @@ test("見ている間にキャンセル料が変わったら、取り消さず�
   app.db.exec(`UPDATE "customer" SET "email" = NULL`);
   // キャンセル料のかからないうちに開いた画面
   t.mock.timers.setTime(timeOf("2026-12-21", 0).getTime());
-  const free = button(tab, (await tab.get(`${entry(taro)}/cancel`)).text, "取り消しを確定する");
+  const free = (await tab.get(`${entry(taro)}/cancel`)).text;
   t.mock.timers.setTime(NOW.getTime());
   const old = (await tab.get(`${entry(taro)}/cancel`)).text;
   assert.doesNotMatch(old, /メールで知らせます/);
   t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
   const send = (fee: string) => () => tab.post(`${entry(taro)}/cancel`, { fee });
   // 0 円を選んでいても、規定の金額が変わったら、もう一度確かめてもらう
-  const pressed = ["規定どおりで取り消す", "0円で取り消す"].map((label) => button(tab, old, label));
-  for (const sent of [free, ...pressed, send(""), send("x")]) {
+  const pressed = [
+    ...["お客さんの連絡で取り消す", "施設の都合で取り消す"].map((label) => button(tab, free, label)),
+    ...["お客さんの連絡で、規定どおり取り消す", "お客さんの連絡で、0円で取り消す", "施設の都合で、0円で取り消す"].map(
+      (label) => button(tab, old, label),
+    ),
+  ];
+  for (const sent of [...pressed, send(""), send("x")]) {
     const page = await sent();
     assert.equal(page.status, 400);
     assert.deepEqual(screen(page).notices, [CHANGED]);
@@ -228,14 +233,14 @@ test("見ている間にキャンセル料が変わったら、取り消さず�
   assert.deepEqual(saved(app)[0], ["booked", null]);
   await app.settle();
   const mails = app.mails().length;
-  await press(tab, `${entry(taro)}/cancel`, "規定どおりで取り消す");
+  await press(tab, `${entry(taro)}/cancel`, "お客さんの連絡で、規定どおり取り消す");
   await app.settle();
   assert.deepEqual([saved(app)[0], app.mails().length], [["canceled", 3500], mails]);
 });
 
 test("イベントを中止すると、申し込んだ全員に知らせが届き、名簿には、キャンセル料 0 円の取り消しで残る", async (t) => {
   const { app, tab, path, taro, entry } = await withEntries(t);
-  await press(tab, `${entry(taro)}/cancel`, "規定どおりで取り消す");
+  await press(tab, `${entry(taro)}/cancel`, "お客さんの連絡で、規定どおり取り消す");
   await app.settle();
   const mails = app.mails().length;
   const { location } = await press(tab, `${path}/cancel`, "中止する");
@@ -386,7 +391,7 @@ test("メールアドレスの無い人も、名前と電話番号だけで足�
     ["noShow", 1500],
   ]);
   await press(tab, path, "戻す", entry(goro));
-  await press(tab, `${entry(goro)}/cancel`, "規定どおりで取り消す");
+  await press(tab, `${entry(goro)}/cancel`, "お客さんの連絡で、規定どおり取り消す");
   assert.deepEqual(saved(app).slice(-2), [
     ["canceled", 1500],
     ["noShow", 1500],
@@ -403,7 +408,7 @@ test("イベントを中止すると、足した申し込みも取り消しに�
   await add(tab, path, { ...GORO, "n-general": "2" });
   const gone = addedId(await add(tab, path, { ...GORO, name: "先に やめた人" }));
   await add(tab, path, { ...GORO, name: "高橋 三郎", email: "saburo@example.jp" });
-  await press(tab, `${path}/entries/${gone}/cancel`, "0円で取り消す");
+  await press(tab, `${path}/entries/${gone}/cancel`, "施設の都合で、0円で取り消す");
   t.mock.timers.tick(1000);
   assert.doesNotMatch((await tab.get(path)).text, /電話で知らせる人/);
   const confirm = await tab.get(`${path}/cancel`);

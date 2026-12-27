@@ -18,7 +18,7 @@ export const visitForm = ({ id, action, state, visits }: Visits, cancel: string 
       html`<button type="submit" name="visit" value="${value}" class="btn btn-small" aria-describedby="n-${id}">${label}</button>`,
   )}${cancel ? html`<a class="btn btn-small btn-danger-outline" href="${cancel}" aria-describedby="n-${id}">取り消す</a>` : ""}</form>`;
 
-/** キャンセル料を選んで、取り消す。mailed は、お客さんにメールで知らせるか */
+/** 取り消した側とキャンセル料を選んで、取り消す。mailed は、お客さんにメールで知らせるか */
 export const feeForm = (v: {
   action: string;
   rule: string;
@@ -27,6 +27,7 @@ export const feeForm = (v: {
 }) =>
   html`<form method="post" action="${v.action}" class="stack">
 <p>${v.rule}${v.mailed ? "取り消すと、お客さんにメールで知らせます。" : ""}</p>
+<p class="hint">雨や設備の故障などで使えないときは、「施設の都合で」を選んでください。</p>
 ${v.choices.map(
   ({ value, label }) =>
     html`<button type="submit" name="fee" value="${value}" class="btn btn-danger">${label}</button>`,
