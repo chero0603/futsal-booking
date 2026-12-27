@@ -60,7 +60,7 @@ copilot --assisted-approval -p '/issue-run <番号>
 
 2 回目でも決まらなければ、人に判断を求めます（往復を増やさないため。#74）。3 回目の審査は、`kit/review-input.mjs` が始めずに止まります。人が続けると決めたときだけ `--continue` を付けます。
 
-バグ修正（`fix/`）の PR では、審査の前に `kit/review-input.mjs` が、足した・変えたテストを、一時の複製で、修正後と修正前のコードの両方で流します。修正後にすべて通り、修正前に 1 つは落ちなければ止まります。出力はレビュアーエージェントに渡し、Issue の症状で落ちたかを確かめます（2026-12-14 に決定、#188。テストの場所は `kit.config.json` の `regressionTests`、流し方は `kit/run-regression.mjs`。複製に入る依存は `node_modules` だけなので、ほかの依存が要るなら、コマンドの中で入れる）。
+バグ修正（`fix/`）の PR では、審査の前に `kit/review-input.mjs` が、足した・変えたテストを、一時の複製で、修正後と修正前のコードの両方で流します。修正後にすべて通り、修正前に 1 つは落ちなければ止まります。出力はレビュアーエージェントに渡し、Issue の症状で落ちたかを確かめます（2026-12-14 に決定、#188。テストの場所は `kit.config.json` の `regressionTests`、流し方は `kit/run-regression.mjs`。複製に入る依存は、`dependencyFiles` のある所ごとの `node_modules` だけなので、ほかの依存が要るなら、コマンドの中で入れる）。
 
 ### 審査で止めるもの
 

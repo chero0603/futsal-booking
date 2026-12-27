@@ -13,6 +13,7 @@ await step("公開用の案内は原稿と別ホストの HTTPS URL を検査し
   const sample = JSON.parse(readFileSync("guide/example.json", "utf8"));
   const content = {
     approved: true,
+    name: "みほん & コート予約",
     terms: "規約のテスト本文",
     privacy: "個人情報のテスト本文",
     support: "連絡方法のテスト本文",
@@ -26,7 +27,7 @@ await step("公開用の案内は原稿と別ホストの HTTPS URL を検査し
     return buildGuide(file, output, false, base, origin);
   }
   await assert.rejects(build({ ...content, approved: false }), /承認前/);
-  for (const name of ["terms", "privacy", "support", "faq"]) {
+  for (const name of ["name", "terms", "privacy", "support", "faq"]) {
     await assert.rejects(build({ ...content, [name]: " " }));
     await assert.rejects(build({ ...content, [name]: sample[name] }), /見本/);
   }
@@ -34,6 +35,8 @@ await step("公開用の案内は原稿と別ホストの HTTPS URL を検査し
     await assert.rejects(build({ ...content, status: { ...content.status, [name]: undefined } }));
     await assert.rejects(build({ ...content, status: { ...content.status, [name]: sample.status[name] } }), /見本/);
   }
+  await assert.rejects(build({ ...content, name: undefined }), /name/);
+  await assert.rejects(build({ ...content, name: ` ${sample.name}\n` }), /見本/);
   await assert.rejects(build({ ...content, faq: "追記\n" + sample.faq.replace("\n", "\r\n") }), /見本/);
   await assert.rejects(build({ ...content, support: "https://guide.example.com/support" }), /URL/);
   await assert.rejects(build({ ...content, support: "https://guide.example.jp/support" }), /URL/);
@@ -70,6 +73,15 @@ await step("公開用の案内は原稿と別ホストの HTTPS URL を検査し
   });
   assert.deepEqual(await buildGuide(file, undefined, false, auth, guide), links);
   assert.ok(readFileSync(join(output, "terms.html"), "utf8").includes(content.terms));
+  // どのページも、題名と見出しが、原稿に書いた名前になる
+  for (const path of ["index", "status", "faq", "support", "terms", "privacy"]) {
+    const page = readFileSync(join(output, `${path}.html`), "utf8");
+    assert.match(page, /<title>[^<|]+ \| みほん &amp; コート予約<\/title>/, path);
+    assert.match(page, /<header>みほん &amp; コート予約 <span>ご利用案内<\/span><\/header>/, path);
+    assert.ok(!page.includes(sample.name), path);
+  }
+  // 正式な名前と規約の文には、見本の名前と同じことばが入ってよい
+  await build({ ...content, name: `みほん${sample.name}`, terms: `みほん${sample.name}の規約` });
 });
 
 await step("ログインと回復案内から公開案内へ移り、認証停止中も5ページを直接開ける", async () => {
@@ -139,6 +151,7 @@ await step("ログインと回復案内から公開案内へ移り、認証停�
       assert.equal(await response.headerValue("referrer-policy"), "no-referrer");
       assert.equal(await page.locator("aside").count(), 1);
       assert.equal(await page.locator("h1").innerText(), title);
+      assert.equal(await page.title(), `${title} | ${sample.name}`);
       if (path !== "status") assert.equal(await page.locator("main p").innerText(), sample[path]);
       for (const path of ["faq", "status"]) assert.equal(await page.locator(`nav a[href="/${path}"]`).count(), 1);
       assert.equal(await page.locator("script,form,iframe").count(), 0);
