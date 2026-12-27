@@ -94,7 +94,7 @@ type CourtTable = ReturnType<typeof courtTable>;
 /** 面の行の、前の期間との差の文。total は、合計の、前の期間の稼働率（記録が足りずに出せなければ、面の行も比べない） */
 export function courtNote({ percent, before }: Pick<CourtUsage, "percent" | "before">, total: Figure) {
   if (percent === null) return "この期間は、営業していません。";
-  if (total.value === null) return comparedText(percent, total, "percent");
+  if (total.value === null) return `前の期間は、${NOT_YET}`;
   return before === null ? "前の期間は、営業していません。" : comparedText(percent, { value: before }, "percent");
 }
 
