@@ -48,8 +48,8 @@ export const EMAIL_IN_USE = "Email already in use";
 const REFUSED_AFTER_MATCH = new Set<string | undefined>([SUSPENDED, "USER_NOT_FOUND", EMAIL_IN_USE]);
 
 /**
- * コードが合って、使い終わったか（同じコードは、もう使えない）。会員登録へ進むときと、合った後に断ったときも含む。違う・期限切れ・間違えすぎと、合ったかが
- * 分からない障害は含まない（docs/rules.md「確認コードの再送」）
+ * コードが合って、使い終わったか（同じコードは、もう使えない）。会員登録へ進むときと、合った後に断ったときも含む。違う・期限切れ・
+ * 間違えすぎと、合ったかが分からない障害は含まない（docs/rules.md「確認コードの再送」）
  */
 export const isCodeUsed = (status: number, { code, message }: AuthError) =>
   verifyOutcome(status, code) === "success" || REFUSED_AFTER_MATCH.has(code ?? message);
