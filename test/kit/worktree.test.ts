@@ -396,9 +396,9 @@ test("審査の入力: 何回目の審査も、人の判断を待たずに、2 �
   const headRefOid = commit(worktree, { "fix.txt": "指摘を直した変更\n" });
   const noted = join(mkdtempSync(join(base, "scratch-")), "pr-9-blocking.md");
   writeFileSync(noted, "- a.txt:1 止める指摘\n");
-  const comment = (login: string, round: number) => ({
+  const comment = (login: string, round: number, at: string) => ({
     author: { login },
-    body: `## 審査の結果（${round} 回目）\n要件 不合格\n審査したコミット ${reviewed}`,
+    body: `## 審査の結果（${round} 回目）\n要件 不合格\n審査したコミット ${at}`,
   });
   const input = (comments: object[], ...args: string[]) => {
     const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
@@ -410,15 +410,18 @@ test("審査の入力: 何回目の審査も、人の判断を待たずに、2 �
       .split("\n")
       .map((path) => basename(path));
   for (const done of [1, 2, 3, 9]) {
-    const mine = Array.from({ length: done }, (_, i) => comment("reviewer", i + 1));
-    const r = input([...mine, comment("other", done + 1)], reviewed, noted);
+    const mine = Array.from({ length: done }, (_, i) => comment("reviewer", i + 1, reviewed));
+    // 前の回とするのは自分のコメントだけ（他人が書いたコミットを前の回とすると、修正の一部を誰も見ない）
+    const comments = [...mine, comment("other", done + 1, headRefOid)];
+    const r = input(comments, reviewed, noted);
     assert.equal(r.status, 0, `${done + 1} 回目: ${r.stderr}`);
+    assert.equal(input(comments, headRefOid, noted).status, 1, "他人が書いたコミットからの差分は渡さない");
     assert.deepEqual(names(r).slice(0, 3), ["pr-9-delta.diff", "pr-9-blocking.md", "pr-9.diff"], `${done + 1} 回目`);
     assert.match(r.stderr, new RegExp(`^審査したコミット ${headRefOid}$`, "m"), "不合格のコメントに付ける行を出す");
   }
 
   // 回数で止めていたころの --continue は、使い方の誤りとして止め、付けずに呼べることを伝える
-  const thrice = [1, 2, 3].map((round) => comment("reviewer", round));
+  const thrice = [1, 2, 3].map((round) => comment("reviewer", round, reviewed));
   for (const args of [["--continue"], [reviewed, noted, "--continue"]]) {
     const r = input(thrice, ...args);
     assert.equal(r.status, 1, args.join(" "));
