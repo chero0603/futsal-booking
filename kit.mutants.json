@@ -94,5 +94,13 @@
     "at": 1,
     "change": "lent.set(key, hours); → ;",
     "reason": "1 回に送った行を確かめる間、同じコートと日の区分の時間を数え直さないための覚え書き。覚えなくても、毎回数え直すだけで、答えは同じ"
+  },
+  {
+    "file": "src/domain/import.ts",
+    "code": "/^\\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === \"\\n\" ? value : \"\",",
+    "nth": "1/1",
+    "at": 88,
+    "change": "\"\" → \"Stryker was here!\"",
+    "reason": "囲んだ値の代わりに何が入っても、この後で見るのは、改行の前にタブがあるかだけ。改行もタブも入っていないので、結果は変わらない"
   }
 ]
