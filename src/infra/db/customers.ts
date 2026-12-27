@@ -7,11 +7,13 @@ import {
   type CustomerNote,
   type ExpiringDays,
   hidesTeam,
-  MAX_LISTED,
   memberChange,
+  type Narrowed,
   noteChange,
+  type searchKeys,
 } from "../../domain/customer.ts";
 import { recordIfChanged } from "./audit-log.ts";
+import { exported, type FileRange, fileStarts, search, type Wanted } from "./customer-list.ts";
 import { bookableBy, reviewOf } from "./reviewers.ts";
 import { all, changes, count, flag, one } from "./rows.ts";
 
@@ -107,10 +109,6 @@ const customerRow = z.object({
   userId: z.string().nullable(),
 });
 type CustomerRow = z.infer<typeof customerRow>;
-const listRow = customerRow
-  .pick({ id: true, name: true, phone: true, memberUntil: true })
-  /** 取り消したものを除いた予約とイベントの申し込みの数と、いちばん新しい予約のチーム名とメモ（予約が無ければ null） */
-  .extend({ count: z.number(), teamName: z.string().nullable(), memo: z.string().nullable() });
 
 /**
  * スタッフが足そうとしているお客さんと、同じ人の行の ID を引く式。施設は ?1 に、アドレス・電話番号・名前は、それを引く式で渡す（無い
@@ -212,44 +210,7 @@ const pastTeams = (db: D1Database, tenantId: string, { phone, email }: Customer)
     z.object({ customerId: z.string(), name: z.string(), teamName: z.string(), showName: flag }),
   );
 
-/**
- * 名前（空白を除く）・電話番号・メールアドレスのどれかに、さがす文字が入っているお客さん。空なら全員。phone は、電話番号の形で
- * なければ null。days を渡すと、メンバーの期限がその間の人だけにする。新しく予約したか、イベントに申し込んだか、登録された順に、
- * MAX_LISTED より 1 人多くまで（続きがあるかが分かるように）
- */
-const search = (
-  db: D1Database,
-  tenantId: string,
-  v: { name: string; phone: string | null; email: string },
-  days: ExpiringDays | null = null,
-) =>
-  all(
-    db
-      .prepare(
-        `SELECT r."id", r."name", r."phone", r."memberUntil", r."teamName", r."memo", (
-           SELECT count(*) FROM "booking"
-           WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
-         ) + (
-           SELECT count(*) FROM "eventEntry"
-           WHERE "tenantId" = r."tenantId" AND "customerId" = r."id" AND "status" <> 'canceled'
-         ) AS "count"
-         FROM (
-           SELECT p.*, b."teamName", b."memo", max(p."createdAt", coalesce(b."createdAt", ''), coalesce((
-             SELECT max("createdAt") FROM "eventEntry" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
-           ), '')) AS "latest"
-           FROM "customer" p LEFT JOIN "booking" b ON b."id" = (
-             SELECT "id" FROM "booking" WHERE "tenantId" = p."tenantId" AND "customerId" = p."id"
-             ORDER BY "createdAt" DESC, "id" LIMIT 1
-           )
-           WHERE p."tenantId" = ?1 AND p."name" <> ''
-             AND (instr(replace(lower(p."name"), ' ', ''), lower(?2)) OR instr(p."phone", ?3) OR instr(p."email", ?4))
-             AND (?5 IS NULL OR p."memberUntil" BETWEEN ?5 AND ?6)
-           ORDER BY "latest" DESC, p."id" LIMIT ${MAX_LISTED + 1}
-         ) r ORDER BY r."latest" DESC, r."id"`,
-      )
-      .bind(tenantId, v.name, v.phone, v.email, days?.from ?? null, days?.to ?? null),
-    listRow,
-  );
+type Keys = ReturnType<typeof searchKeys>;
 
 export const customerStore = (db: D1Database) => ({
   /**
@@ -299,8 +260,16 @@ export const customerStore = (db: D1Database) => ({
       customerRow.extend({ note: z.string(), caution: z.string(), ownsEmail: flag }),
     ),
 
-  search: (tenantId: string, keys: Parameters<typeof search>[2], days?: ExpiringDays | null) =>
-    search(db, tenantId, keys, days),
+  /** さがす文字と、絞り込みに当てはまる人の数と、その 1 ページ分 */
+  search: (tenantId: string, keys: Keys, narrow: Narrowed | null = null, page = 1) =>
+    search(db, tenantId, { keys, narrow }, page),
+
+  /** 同じ人を、いくつかのファイルに分けて書き出すときの、2 つめからのはじめの位置 */
+  fileStarts: (tenantId: string, wanted: Wanted) => fileStarts(db, tenantId, wanted),
+
+  /** 同じ人のうち、1 つのファイルの分を書き出す。だれが、何人を書き出したかを記録してから返す。1 つに入らない人数なら null */
+  exported: (tenantId: string, wanted: Wanted, range: FileRange, actor: Actor, now = new Date()) =>
+    exported(db, tenantId, wanted, range, actor, now),
 
   /** メンバーの期限が、days の間の人の数 */
   expiring: (tenantId: string, { from, to }: ExpiringDays) =>

@@ -1,11 +1,14 @@
 // 予約とお客さんが増えても、読む行が増えないこと（索引で引く計画になること）を確かめる。D1 は、読んだ行の数で料金が決まる
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 
 const TARO = { userId: "u1", email: "taro@example.jp" };
 const customer = { name: "山田 太郎", phone: "09000000001", ...TARO };
+/** 全員をさがす文字 */
+const ALL = { name: "", phone: null, email: "" };
 
 /**
  * 本人の予約が 1 つある DB と、読む間に流した文が、tables の行を keys で引いているかを確かめる関数。範囲（>）で引くことは、sign で許した
@@ -15,25 +18,32 @@ async function opened() {
   const { db, hook, addUser, bookings, ...stores } = facilityDb();
   addUser(TARO.userId, TARO.email);
   assert.ok(await bookings.add("t1", booking({ customer }), log(), noMail));
-  const check = async (name: string, read: () => Promise<unknown>, [tables, keys]: [string, string], sign = "=") => {
+  /** 読む間に流した文の、計画 */
+  const planOf = async (read: () => Promise<unknown>) => {
     const plan: string[] = [];
     hook.before = (sql, batch = []) => {
       for (const each of sql === "BEGIN" ? batch : [sql])
         for (const row of db.prepare(`EXPLAIN QUERY PLAN ${each}`).all()) plan.push(String(row["detail"]));
     };
     await read();
+    hook.before = () => {};
+    return plan;
+  };
+  const check = async (name: string, read: () => Promise<unknown>, [tables, keys]: [string, string], sign = "=") => {
+    const plan = await planOf(read);
     // 予約と申し込みを合わせた後の b（CO-ROUTINE）は、もう本人のものだけなので、そのまま読む
     const own = plan.includes("CO-ROUTINE b") ? ["SCAN b"] : [];
     const found = plan.filter((step) => new RegExp(`^(SCAN|SEARCH) (${tables})\\b`).test(step) && !own.includes(step));
     assert.ok(found.length, name);
     for (const step of found) assert.match(step, new RegExp(`^SEARCH .*\\b(${keys})${sign}\\?`), name);
   };
-  return { ...stores, bookings, check, id: String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]) };
+  return { ...stores, bookings, check, planOf, id: String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]) };
 }
 
 test("本人の予約と、お客さんの予約を読むときは、ほかの人の予約を読まない", async () => {
   const { bookings, entries, waits, ownBookings, customers, check, id } = await opened();
   const slot = { courtId: "A", ...span(h(19), h(21)) };
+  const listed = (filter: CustomerFilter) => () => customers.search("t1", ALL, narrowedBy(filter, "2026-12-23"));
   const reads = {
     find: () => ownBookings.find("x", TARO),
     upcoming: () => ownBookings.upcoming(TARO),
@@ -49,11 +59,41 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
     entriesOf: () => entries.ofCustomer("t1", id),
     latest: () => customers.latest("t1", customer.phone),
     hidesTeam: () => customers.hidesTeam("t1", { ...customer, teamName: "みなと" }),
-    search: () => customers.search("t1", { name: "", phone: "", email: "" }),
+    search: () => customers.search("t1", ALL),
+    member: listed("member"),
+    expiring: listed("expiring"),
+    lapsed: listed("lapsed"),
+    caution: listed("caution"),
   };
   // 予約とイベントの申し込みとキャンセル待ち（表の別名は b・v・n・w）は、お客さんか、ID か、枠の時刻か、イベントで引く
+  const USES = "b|v|n|w|booking|eventEntry|eventWait";
+  // 60 日来ていない人は、最近の 60 日に来た人を除いて決めるので、その間の予約だけは、時刻で引く
   for (const [name, read] of Object.entries(reads))
-    await check(name, read, ["b|v|n|w|booking|eventEntry|eventWait", "customerId|id|startAt|eventId"]);
+    await check(name, read, [USES, "customerId|id|startAt|eventId"], name === "lapsed" ? "[=>]" : "=");
+  // 最近の 60 日のイベントも、時刻で引く
+  await check("lapsed", reads.lapsed, ["e", "startAt"], ">");
+});
+
+test("お客さんを書き出すときと、そのファイルの境目を決めるときは、当てはまる人だけを引く。60 日来ていない人のほかは、予約と申し込みを読まない", async () => {
+  const { customers, check, planOf } = await opened();
+  const wantedOf = (filter: CustomerFilter | null) => ({
+    keys: ALL,
+    narrow: filter && narrowedBy(filter, "2026-12-23"),
+  });
+  for (const read of [
+    (filter: CustomerFilter | null) => () =>
+      customers.exported("t1", wantedOf(filter), { from: "", until: "9" }, STAFF),
+    (filter: CustomerFilter | null) => () => customers.fileStarts("t1", wantedOf(filter)),
+  ]) {
+    for (const filter of [null, "caution"] as const) await check(`${filter}`, read(filter), ["p", "tenantId"]);
+    // メンバーは、期限で引く
+    for (const filter of ["member", "expiring"] as const) await check(filter, read(filter), ["p", "memberUntil"], ">");
+    for (const filter of [null, "caution", "member", "expiring"] as const)
+      assert.doesNotMatch((await planOf(read(filter))).join("\n"), /booking|event|\b[vne]\b/, `${filter}`);
+    await check("lapsed", read("lapsed"), ["p", "tenantId"]);
+    await check("lapsed", read("lapsed"), ["v|n", "customerId|eventId"]);
+    await check("lapsed", read("lapsed"), ["booking|e", "startAt"], ">");
+  }
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {

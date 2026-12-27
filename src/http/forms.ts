@@ -15,8 +15,10 @@ export const tenantForm = z.object({ name: normalized(FIELDS.tenantName.rule) })
 /** コードを送る前に Turnstile（ボット対策）を確かめるフォーム */
 export const emailLoginForm = emailForm.extend({ "cf-turnstile-response": field });
 
-/** 一覧のページ（URL の page。1 から）。読めない値なら、最初のページ */
-export const pageOf = (c: C) => z.coerce.number().int().min(1).max(100_000).catch(1).parse(c.req.query("page"));
+/** 一覧のページ（1 から）。読めない値なら、最初のページ */
+export const pageNumber = z.coerce.number().int().min(1).max(100_000).catch(1);
+/** 一覧のページ（URL の page） */
+export const pageOf = (c: C) => pageNumber.parse(c.req.query("page"));
 
 export const readForm = async <T>(c: C, schema: z.ZodType<T>) => schema.parse(await c.req.parseBody());
 
