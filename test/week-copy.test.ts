@@ -112,28 +112,35 @@ function parts(items: CopySource[], from = START, limit = 60): { copies: string[
 }
 
 test("1 度に並べるのは 100 回まで。1 週が 100 回までなら週の区切りで分け、超えるなら週の途中でも分けて、すべての回を 1 回ずつ並べる", () => {
-  const sizes = (count: number) => parts(many(count)).map(({ copies }) => copies.length);
   const each = (times: number, size: number) => Array.from({ length: times }, () => size);
-  assert.deepEqual([sizes(12), sizes(13), sizes(25), sizes(50)], [[96], [91, 13], [100, 100], each(4, 100)]);
-  assert.deepEqual([sizes(51), sizes(100)], [each(8, 51), each(8, 100)]);
-  assert.deepEqual(
-    [sizes(101), sizes(105)],
-    [
-      [...each(8, 100), 8],
-      [...each(8, 100), 40],
-    ],
-  );
-  assert.deepEqual(sizes(250), each(20, 100));
-  for (const count of [12, 13, 33, 100, 101, 250]) {
+  const cases: [count: number, sizes: number[]][] = [
+    [12, [96]],
+    [13, [91, 13]],
+    [25, [100, 100]],
+    [33, [99, 99, 66]],
+    [50, each(4, 100)],
+    [51, each(8, 51)],
+    [100, each(8, 100)],
+    [101, [...each(8, 100), 8]],
+    [105, [...each(8, 100), 40]],
+    [250, each(20, 100)],
+  ];
+  for (const [count, sizes] of cases) {
     const all = parts(many(count));
+    const message = `週 ${count} 回`;
+    assert.deepEqual(
+      all.map(({ copies }) => copies.length),
+      sizes,
+      message,
+    );
     const expected = WEEKS.flatMap((week) => many(count).map(({ id }) => `${week} ${id}`));
     assert.deepEqual(
       all.flatMap(({ copies }) => copies),
       expected,
-      `週 ${count} 回`,
+      message,
     );
     const numbers = all.flatMap((part) => part.numbers);
-    assert.equal(new Set(numbers).size, numbers.length);
+    assert.equal(new Set(numbers).size, numbers.length, message);
     assert.ok(numbers.every((n) => n >= 0 && n < COPY_NUMBERS));
   }
   assert.deepEqual(copiesOf([], START), { copies: [], rest: { weeks: [], shown: [] } });
@@ -158,8 +165,11 @@ test("回の番号は、週ともとの予定ごとに違い、もとの予定�
   const alike = Array.from({ length: 600 }, (_, i) =>
     source(`${run}-${Math.floor(i / 2)}-${i % 2 ? "A" : "B"}`, "2026-12-23", h(9), h(10)),
   );
-  const { numbers } = parts(alike).reduce((a, b) => ({ copies: [], numbers: [...a.numbers, ...b.numbers] }));
-  assert.equal(new Set(numbers).size, 8 * 600);
+  // 12 個ずつなら、8 週とも 1 度に並ぶ。続きをたどると、同じ番号を何度も計算し直して、変異の計測が遅くなる
+  const numbers = Array.from({ length: 50 }, (_, i) => copiesOf(alike.slice(i * 12, i * 12 + 12), START).copies)
+    .flat()
+    .map(({ n }) => n);
+  assert.deepEqual([numbers.length, new Set(numbers).size], [8 * 600, 8 * 600]);
   assert.ok(numbers.every((n) => Number.isInteger(n) && n >= 0 && n < COPY_NUMBERS));
 });
 
