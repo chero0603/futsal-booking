@@ -550,15 +550,10 @@ function openUses() {
     enter: async (
       rows: NewBooking[],
       { run = RUN, tenantId = "t1", ...over }: Partial<typeof options> & Where = {},
-    ) => [
-      ...(await f.importUses.addBookings(
-        tenantId,
-        run,
-        await linked(rows, { run, tenantId }),
-        { ...options, ...over },
-        STAFF,
-      )),
-    ],
+    ) => {
+      const sent = await linked(rows, { run, tenantId });
+      return [...(await f.importUses.addBookings(tenantId, run, sent, { ...options, ...over }, STAFF)).added];
+    },
     shut: async (rows: NewClosure[], { run = RUN, tenantId = "t1" }: Where = {}) => [
       ...(await f.importUses.addClosures(tenantId, run, rows, STAFF)),
     ],
@@ -999,6 +994,10 @@ test("確かめた直後に枠が埋まった行と、アドレスか、番号�
     ["r1-5", hanako.name, hanako.phone, "hana@example.jp", null],
     ["r1-7", saburo.name, saburo.phone, null, null],
   ]);
+  // ふさがっている行だけを、見分けて返す
+  const options = { fees: FEES, showTeam: true, noReminder: false };
+  const { added, blocked } = await f.importUses.addBookings("t1", RUN, await f.linked(rows), options, STAFF);
+  assert.deepEqual([[...added], [...blocked]], [[], ["2", "8"]]);
   // 入らない行を除けば、番号と名前が同じ人の予約になる。同じ束に、もう入った行があっても入る
   assert.deepEqual(await f.enter(rows.slice(1, 2)), ["3"]);
   assert.deepEqual(await f.enter(rows.slice(1, -1)), ["4"]);
@@ -1035,7 +1034,7 @@ test("この回で足した人に、後の行のアドレスを入れるのは�
   assert.deepEqual(emails(), [null], "枠がふさがっている");
   const rows = await f.linked([slot(3, { ...mail, courtId: "C" })]);
   const options = { fees: FEES, showTeam: true, noReminder: false };
-  assert.deepEqual([...(await f.importUses.addBookings("t2", RUN, rows, options, STAFF))], []);
+  assert.deepEqual([...(await f.importUses.addBookings("t2", RUN, rows, options, STAFF)).added], []);
   assert.deepEqual(emails(), [null], "ほかの施設");
   assert.deepEqual(await f.enter([slot(3, { ...mail, courtId: "C" })]), ["3"]);
   assert.deepEqual([emails(), whose(f)], [["hana@example.jp"], "000"]);
@@ -1045,7 +1044,7 @@ test("この回で足した人に、後の行のアドレスを入れるのは�
   const [row = assert.fail()] = await f.linked([slot(4, { ...other, ...span(h(8), h(9)) })]);
   const known = { ...other, id: "c2-9", isNew: false };
   const foreign = [{ ...row, customerId: known.id, known }];
-  assert.deepEqual([...(await f.importUses.addBookings("t1", RUN, foreign, options, STAFF))], []);
+  assert.deepEqual([...(await f.importUses.addBookings("t1", RUN, foreign, options, STAFF)).added], []);
 });
 
 test("チーム名は、施設の設定が「出す」のときだけ表に出る。同じ連絡先の人の予約に、出していないものが 1 つでもあれば、出さない", async () => {

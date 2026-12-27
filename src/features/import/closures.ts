@@ -131,7 +131,7 @@ export const closures: SheetOf<Row> = {
     const [run = ""] = runs;
     const sorted = done
       ? await enterUses(first, rules, {
-          add: (entries) => store.addClosures(tenantId, run, entries, staffActor(c, o)),
+          add: async (entries) => ({ added: await store.addClosures(tenantId, run, entries, staffActor(c, o)) }),
           look,
           isCanceled: () => c.var.store.imports.isCanceled(tenantId, run),
         })

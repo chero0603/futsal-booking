@@ -730,12 +730,17 @@ test("アドレスの同じ行を、後から直して取り込んでも、も�
   }
 });
 
-/** i 番目の分の空きを調べて、入れる直前に、ほかの人が date の枠を取る（inParts の before） */
-const takes =
-  ({ app, tab }: { app: App; tab: Tab }, i: number, date: string) =>
-  (at: number) => {
-    if (at === i) beforeBatch(app, 'INTO "booking"', () => book(tab, { date, name: "先の人" }));
+/** i 番目の分を入れるたびに、その直前に、ほかの人が dates[i] の枠を 1 つずつ、順に取る（inParts の before） */
+const takes = ({ app, tab }: { app: App; tab: Tab }, dates: string[][]) => {
+  const next = ([date, ...rest]: string[]) => {
+    if (!date) return;
+    beforeBatch(app, 'INTO "booking"', async () => {
+      await book(tab, { date, name: "先の人" });
+      next(rest);
+    });
   };
+  return (i: number) => next(dates[i] ?? []);
+};
 
 test("アドレスの同じ行が上にあっても、入らなければ、番号と名前で結ぶ。もう終わった行と、確かめた後に枠が埋まった行", async (t) => {
   const same = { name: "前田", phone: "", email: NEW_MAIL };
@@ -749,7 +754,7 @@ test("アドレスの同じ行が上にあっても、入らなければ、番�
     t.mock.timers.reset();
     const g = await manager(t);
     addSaburo(g.app);
-    const { dones } = await inParts(g.tab, [[same], [saburo]], isNext, takes(g, 0, "2027-01-05"));
+    const { dones } = await inParts(g.tab, [[same], [saburo]], isNext, takes(g, [["2027-01-05"]]));
     assert.deepEqual(
       dones.map(({ text }) => sums(text)["added"]),
       [0, 1],
@@ -758,7 +763,7 @@ test("アドレスの同じ行が上にあっても、入らなければ、番�
   }
 });
 
-test("確かめた後に枠が埋まって入らない行は、無かったものとして、ほかの行のお客さんと料金を決める。どこで分けて送っても、残るのはその行だけ", async (t) => {
+test("確かめた後に枠が埋まって入らない行は、無かったものとして、ほかの行のお客さんと料金を決める。どこで分けて送っても、入れるたびに別の枠が埋まっても、残るのはその行だけ", async (t) => {
   const [saburo, suzuki] = [
     { ...SABURO, email: NEW_MAIL },
     { name: "鈴木", phone: "0355556666", email: NEW_MAIL },
@@ -766,16 +771,38 @@ test("確かめた後に枠が埋まって入らない行は、無かったも�
   const hanako = { name: "佐藤 花子", phone: "0311112222" };
   const mail = { ...hanako, email: "hana@example.jp" };
   const jiro = { name: "佐藤 次郎", phone: "", email: mail.email };
-  // 表の行、入らない行（何番目か）、ほかの行の予約と、足した人の数
-  const cases: [string, Partial<typeof BOOKING>[], number, string[], number][] = [
-    ["アドレスが同じ、前からいるビジター", [saburo, suzuki, suzuki], 0, ["16000 鈴木", "16000 鈴木"], 0],
-    ["アドレスが同じだけの、別の人", [saburo, { ...suzuki, phone: "" }, saburo], 0, ["16000 鈴木", "16000 鈴木"], 1],
-    ["残る行が真ん中", [suzuki, saburo, suzuki], 1, ["16000 鈴木", "16000 鈴木"], 0],
-    ["入る行に、同じ人の同じアドレスがある", [saburo, saburo, suzuki], 0, ["14000 前田 三郎", "14000 前田 三郎"], 0],
-    ["後の行のアドレスが、足す人のものにならない", [hanako, mail, jiro], 1, ["16000 佐藤 花子", "16000 佐藤 次郎"], 2],
-    ["同じ人の行が、2 人に分かれない", [mail, hanako, mail], 0, ["16000 佐藤 花子", "16000 佐藤 花子"], 1],
+  const ichiro = { name: "佐藤 一郎", phone: "0311113333", email: NEW_MAIL };
+  // 表の行、入らない行（何番目か。枠の埋まる順に）、ほかの行の予約と、足した人の数
+  const cases: [string, Partial<typeof BOOKING>[], number[], string[], number][] = [
+    ["アドレスが同じ、前からいるビジター", [saburo, suzuki, suzuki], [0], ["16000 鈴木", "16000 鈴木"], 0],
+    ["アドレスが同じだけの、別の人", [saburo, { ...suzuki, phone: "" }, saburo], [0], ["16000 鈴木", "16000 鈴木"], 1],
+    ["残る行が真ん中", [suzuki, saburo, suzuki], [1], ["16000 鈴木", "16000 鈴木"], 0],
+    ["入る行に、同じ人の同じアドレスがある", [saburo, saburo, suzuki], [0], ["14000 前田 三郎", "14000 前田 三郎"], 0],
+    [
+      "後の行のアドレスが、足す人のものにならない",
+      [hanako, mail, jiro],
+      [1],
+      ["16000 佐藤 花子", "16000 佐藤 次郎"],
+      2,
+    ],
+    ["同じ人の行が、2 人に分かれない", [mail, hanako, mail], [0], ["16000 佐藤 花子", "16000 佐藤 花子"], 1],
+    ["アドレスだけが同じ 3 人で、2 度続けて埋まる", [saburo, suzuki, ichiro], [0, 1], ["16000 佐藤 一郎"], 1],
+    [
+      "入れ直すたびに埋まる",
+      [saburo, suzuki, ichiro, suzuki, saburo, suzuki],
+      [0, 2, 1, 4],
+      ["16000 鈴木", "16000 鈴木"],
+      0,
+    ],
+    [
+      "1 行を除いても、結ぶ人が変わらないときに、続けて埋まる",
+      [saburo, saburo, suzuki, saburo],
+      [1, 2],
+      ["14000 前田 三郎", "14000 前田 三郎"],
+      0,
+    ],
   ];
-  for (const [why, people, out, expected, count] of cases)
+  for (const [why, people, outs, expected, count] of cases)
     for (const isNext of [false, true])
       for (const at of people.keys()) {
         const { app, tab } = await manager(t);
@@ -784,16 +811,59 @@ test("確かめた後に枠が埋まって入らない行は、無かったも�
           VALUES ('c2', 't1', '${suzuki.phone}', '${suzuki.name}', 1, '')`);
         const list = people.map((one, i) => ({ ...one, date: `2027/1/${i + 5}` }));
         const parts = [list.slice(0, at), list.slice(at)].filter((part) => part.length);
-        const taken = takes({ app, tab }, at && at <= out ? 1 : 0, `2027-01-0${out + 5}`);
-        const { dones } = await inParts(tab, parts, isNext, taken);
+        /** i 番目の行を送る分 */
+        const partOf = (i: number) => (at && at <= i ? 1 : 0);
+        const dates = [0, 1].map((part) =>
+          outs.filter((i) => partOf(i) === part).map((i) => `2027-01-${String(i + 5).padStart(2, "0")}`),
+        );
+        const { dones } = await inParts(tab, parts, isNext, takes({ app, tab }, dates));
         const all = `${why}（${isNext ? "次の 500 行に進んで" : "裏で"}、${at} 件の後で分ける）`;
-        assert.deepEqual(charged(app).toSpliced(out, 1), expected, all);
+        assert.deepEqual(
+          charged(app).filter((_, i) => !outs.includes(i)),
+          expected,
+          all,
+        );
         assert.equal(rows(app, "customer").length, 3 + count, all);
         const errors = Object.fromEntries(dones.flatMap((page) => Object.entries(screen(page).errors)));
-        const text = `${out + 2} 行目：ほかの予約（Aコート 19:00〜21:00）と、時間が重なっています。`;
-        assert.deepEqual(errors, { [`${out + 2}-start`]: text }, all);
+        const texts = outs.map((i) => [
+          `${i + 2}-start`,
+          `${i + 2} 行目：ほかの予約（Aコート 19:00〜21:00）と、時間が重なっています。`,
+        ]);
+        assert.deepEqual(errors, Object.fromEntries(texts), all);
         t.mock.timers.reset();
       }
+});
+
+test("埋まった枠が、相手を調べ直す前にまた空いても、入れられなかった行だけが残り、つながる行は入る", async (t) => {
+  const { app, tab } = await manager(t);
+  addSaburo(app);
+  const people = [SABURO, { name: "鈴木", phone: "0355556666" }, { name: "佐藤", phone: "0311112222" }];
+  const list = people.map((one, i) => ({ ...one, email: NEW_MAIL, date: `2027/1/${i + 5}` }));
+  const confirm = await confirmed(tab, BOOKINGS, tableOf(...list));
+  /** 入れる直前に、days の枠が 1 つずつ順に埋まり、調べ直す直前に空く */
+  const next = ([day, ...rest]: string[]) => {
+    if (!day) return;
+    beforeBatch(app, 'INTO "booking"', () => {
+      const at = `2027-01-${day}T1`;
+      app.db.exec(`INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note")
+        VALUES ('x', 't1', 'A', '${at}0:00:00.000Z', '${at}2:00:00.000Z', '')`);
+      beforeBatch(app, 'JOIN "courtUse"', () => {
+        app.db.exec(`DELETE FROM "courtUse" WHERE "id" = 'x'`);
+        next(rest);
+      });
+    });
+  };
+  next(["05", "06"]);
+  const done = await sendBookings(tab, confirm, "run", AGREED);
+  assert.deepEqual(screen(done).errors, {
+    "2-start": "2 行目：入りませんでした。もう一度、取り込んでください。",
+    "3-start": "3 行目：入りませんでした。もう一度、取り込んでください。",
+  });
+  assert.deepEqual(charged(app), ["16000 佐藤"]);
+  assert.deepEqual(rows(app, "customer", "name", "email"), [
+    [SABURO.name, null],
+    ["佐藤", NEW_MAIL],
+  ]);
 });
 
 test("枠が埋まったのと同時に、結ぶ人の中身も変わったら、その人の予約だけを残し、ほかの人の予約は入れる", async (t) => {

@@ -275,8 +275,8 @@ export const bookings: SheetOf<Row> = {
     const places = new Map(place.courts.map(({ id, parts, name }) => [id, { on: parts ?? [id], where: name }]));
     const rules = { o, words: WORDS, runs, isSame, clash: tableClash<Entry>(sent["seen"] ?? "", places, WORDS) };
     const read = sortUses(checked, found, rules);
-    // 入らない行（bad）は、無かったものとして結ぶ。取り込む間に bad が増えたら、結び直す（前に調べたお客さんのままで。その間に中身の変わった人の
-    // 予約は、DB が断る）
+    // 入らない行（bad）は、無かったものとして結び、people に入れない。取り込む間に bad が増えたら、結び直す（前に調べたお客さんのままで。その間に
+    // 中身の変わった人の予約は、DB が断る）
     let people: ReturnType<typeof linked> = [];
     const relink = (bad: Checked<Row, Entry>[]) => {
       people = linked(without(checked, bad), before, found.customers, place);
@@ -319,7 +319,7 @@ export const bookings: SheetOf<Row> = {
         },
       ],
     });
-    const guests = guestsOf(without(people, sorted.bad), done);
+    const guests = guestsOf(people, done);
     return {
       ...part,
       seen: [part.seen, guests].join("\n"),

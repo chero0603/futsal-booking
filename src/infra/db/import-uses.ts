@@ -173,6 +173,8 @@ const CAN_BOOK = `${isOpen("bookings", "?3")} AND (${IS_BOOKED} OR ${isFree(`= $
 const BOOKABLE = `(SELECT r."value", min(CAST(${of("n")} AS INTEGER)) OVER (PARTITION BY ${of("who")}) AS "first"
   FROM (SELECT r."value", min(${CAN_BOOK}) OVER (PARTITION BY ${of("tie")}) AS "canBook" FROM json_each(?2) r) r
   WHERE r."canBook" AND NOT ${IS_BOOKED} AND ${IS_KNOWN}) r`;
+/** ふさがっている行 */
+const BLOCKED = `SELECT ${of("n")} AS "n" FROM json_each(?2) r WHERE NOT (${CAN_BOOK})`;
 /** この回で足した人にアドレスが無ければ、後の行のものを入れる */
 const FILL_EMAILS = `UPDATE OR IGNORE "customer" SET "email" = r."email"
   FROM (SELECT ${of("customerId")} AS "id", ${of("email")} AS "email" FROM ${BOOKABLE}) r
@@ -298,9 +300,9 @@ export const importUseStore = (db: D1Database) => ({
   },
 
   /**
-   * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目を返す。お客さんは、確かめたときに結んだ人（customerId）にし、
-   * いなければ足す（前からいる人の名前と連絡先は変えない）。ふさがっている行と、同じ束（tie）の行は残る。予約の ID を、回と行目から決めるので、
-   * 送り直しても二重に入らない。rows どうしが重なっていれば（先に除いておく）、1 件も入れない
+   * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目（added）を返す。お客さんは、確かめたときに結んだ人（customerId）に
+   * し、いなければ足す（前からいる人の名前と連絡先は変えない）。ふさがっている行（blocked）と、同じ束（tie）の行は残る。予約の ID を、回と
+   * 行目から決めるので、送り直しても二重に入らない。rows どうしが重なっていれば（先に除いておく）、1 件も入れない
    */
   addBookings: async (
     tenantId: string,
@@ -325,9 +327,11 @@ export const importUseStore = (db: D1Database) => ({
           tenantId,
           rows.map(({ n }) => `${run}-${n}`),
         ),
+        db.prepare(BLOCKED).bind(tenantId, sent, run),
       ]);
     });
-    return enteredIn(run, saved?.[3]?.results);
+    const blocked = z.array(z.object({ n: z.string() })).parse(saved?.at(-1)?.results ?? []);
+    return { added: enteredIn(run, saved?.[3]?.results), blocked: new Set(blocked.map(({ n }) => n)) };
   },
 
   /** addBookings と同じ。休業は、使う面ごとに 1 行を入れ、1 面でもふさがっていれば、その行は入れない */
