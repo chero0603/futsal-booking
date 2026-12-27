@@ -1,5 +1,7 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ConfigContext, ExpoConfig } from "expo/config";
-import { type ConfigPlugin, withInfoPlist, withMainActivity } from "expo/config-plugins";
+import { type ConfigPlugin, withDangerousMod, withInfoPlist, withMainActivity } from "expo/config-plugins";
 import { DRAFT, type Identity, readStore } from "./store.ts";
 
 const CREATE = "    super.onCreate(null)\n";
@@ -31,13 +33,57 @@ const noLocalNetwork: ConfigPlugin = (app) =>
     return mod;
   });
 
-const configOf = ({ name, id, icon }: Identity, isStore: boolean): ExpoConfig => ({
+const FRONT = '<foreground android:drawable="@mipmap/ic_launcher_foreground"/>';
+/**
+ * Android は、アイコンの前景（108dp 四方）の外側を、スマホごとの形（丸など）に切る。どのスマホでも残るのは、直径 66dp の円の中だけなので、
+ * 絵を、四隅までこの円に入る大きさ（46dp 四方）に縮める
+ */
+const fitLogo: ConfigPlugin = (app) =>
+  withDangerousMod(app, [
+    "android",
+    async (mod) => {
+      for (const name of ["ic_launcher.xml", "ic_launcher_round.xml"]) {
+        const path = join(mod.modRequest.platformProjectRoot, "app/src/main/res/mipmap-anydpi-v26", name);
+        const xml = await readFile(path, "utf8");
+        if (!xml.includes(FRONT)) throw new Error(`${name} の形が変わったので、fitLogo を直してください`);
+        const inset = '<inset android:drawable="@mipmap/ic_launcher_foreground" android:inset="28.5%"/>';
+        await writeFile(path, xml.replace(FRONT, `<foreground>${inset}</foreground>`));
+      }
+      return mod;
+    },
+  ]);
+
+/** ホーム画面のアイコンに数字を付けるための、スマホの会社ごとの許可。通知の部品（ShortcutBadger）が持ち込むが、数字は付けない */
+const BADGE = [
+  "android.permission.READ_APP_BADGE",
+  "com.anddoes.launcher.permission.UPDATE_COUNT",
+  "com.android.launcher.permission.INSTALL_SHORTCUT",
+  "com.android.launcher.permission.READ_SETTINGS",
+  "com.android.launcher.permission.UNINSTALL_SHORTCUT",
+  "com.android.launcher.permission.WRITE_SETTINGS",
+  "com.htc.launcher.permission.READ_SETTINGS",
+  "com.htc.launcher.permission.UPDATE_SHORTCUT",
+  "com.huawei.android.launcher.permission.CHANGE_BADGE",
+  "com.huawei.android.launcher.permission.READ_SETTINGS",
+  "com.huawei.android.launcher.permission.WRITE_SETTINGS",
+  "com.majeur.launcher.permission.UPDATE_BADGE",
+  "com.oppo.launcher.permission.READ_SETTINGS",
+  "com.oppo.launcher.permission.WRITE_SETTINGS",
+  "com.sec.android.provider.badge.permission.READ",
+  "com.sec.android.provider.badge.permission.WRITE",
+  "com.sonyericsson.home.permission.BROADCAST_BADGE",
+  "com.sonymobile.home.permission.PROVIDER_INSERT_BADGE",
+  "me.everything.badger.permission.BADGE_COUNT_READ",
+  "me.everything.badger.permission.BADGE_COUNT_WRITE",
+];
+
+const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig => ({
   name,
   slug: "futsal-booking",
   version: "1.0.0",
   scheme: "futsalbooking",
   orientation: "portrait",
-  icon,
+  icon: look?.icon,
   ios: {
     bundleIdentifier: id,
     // 使う暗号は、iPhone に入っている https だけ（申請のたびに聞かれる、輸出の規制の質問への答え）
@@ -58,14 +104,29 @@ const configOf = ({ name, id, icon }: Identity, isStore: boolean): ExpoConfig =>
     allowBackup: false,
     // 現在地から施設をさがす画面で使う
     permissions: ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
-    // 予定を足す画面を開くだけなら、要らない（書かないと、expo-calendar が足す）
-    blockedPermissions: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"],
+    // 使わないのに、部品や Expo のひな形が足すもの
+    blockedPermissions: [
+      // 予定を足す画面を開くだけなら、要らない
+      "android.permission.READ_CALENDAR",
+      "android.permission.WRITE_CALENDAR",
+      // 画像を選ぶ画面と、撮った写真を置くアプリの中の場所には、要らない
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+      ...BADGE,
+      // どの広告やリンクから入れたかを調べる
+      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+      // 開発用の画面を、アプリの上に重ねる
+      ...(isStore ? ["android.permission.SYSTEM_ALERT_WINDOW"] : []),
+    ],
+    adaptiveIcon: look && { foregroundImage: look.logo, backgroundColor: look.color },
     // 通知を受け取るための、Firebase の設定（docs/app.md）。無くても、通知のほかは動く
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON,
   },
   plugins: [
     // 画面の一覧（開発用）を、アプリに入れない
     ["expo-router", { sitemap: false }],
+    // 起動画面。開発用は、白いだけにする。Android 12 からは直径 192dp の円に切られるので、絵の四隅まで入る大きさにする
+    ["expo-splash-screen", look ? { image: look.logo, imageWidth: 135, backgroundColor: look.color } : {}],
     // 予定を足す画面を開くだけなら、許可は要らないので、文を入れない（書かないと、英語の文が入る）。Apple に文を求められたら足す（docs/app.md）
     ["expo-calendar", { calendarPermission: false, remindersPermission: false }],
     [
@@ -96,5 +157,5 @@ const configOf = ({ name, id, icon }: Identity, isStore: boolean): ExpoConfig =>
 export default ({ projectRoot }: ConfigContext) => {
   const isStore = process.env.APP_VARIANT === "production";
   const config = forgetPressed(configOf(isStore ? readStore(process.env, projectRoot) : DRAFT, isStore));
-  return isStore ? noLocalNetwork(config) : config;
+  return isStore ? fitLogo(noLocalNetwork(config)) : config;
 };
