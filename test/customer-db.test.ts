@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor } from "../src/domain/audit.ts";
 import { type CustomerFilter, narrowedBy, searchKeys } from "../src/domain/customer.ts";
-import { mergedBy } from "../src/domain/customer-merge.ts";
+import { isTwin, mergedBy } from "../src/domain/customer-merge.ts";
 import { addDays } from "../src/domain/jst.ts";
 import type { Mail } from "../src/domain/mail.ts";
 import type { Booker } from "../src/infra/db/customers.ts";
@@ -1001,6 +1001,47 @@ test("2 人をまとめると、予約・申し込み・キャンセル待ち・
   assert.deepEqual(all(db), after);
 });
 
+test("同じ人かもしれない人として出すのは、見比べられる 2 人だけ。退会した人と、ほかの施設の人は、出さず、見比べられない", async () => {
+  const db = facilityDb();
+  db.addUser("u1", "new@example.jp");
+  db.addUser("u2", "known@example.jp");
+  const ids = ["a", "b", "old", "new", "none", "known", "空", "空 2"];
+  for (const [id, over] of Object.entries({
+    a: {},
+    b: { email: "b@example.jp" },
+    // 会員のいまのアドレスではなく、行にあるアドレスで見る
+    old: { phone: "1", userId: "u1", email: "old@example.jp" },
+    new: { phone: "2", email: "new@example.jp" },
+    none: { phone: "3", userId: "u2" },
+    known: { phone: "4", email: "known@example.jp" },
+    空: { phone: "" },
+    "空 2": { phone: "" },
+    退会した人: { name: "" },
+    ほかの施設の人: { tenantId: "t2" },
+  }))
+    putCustomer(db.db, id, over);
+  const found: string[] = [];
+  for (const id of ids)
+    for (const other of ids.filter((one) => one !== id)) {
+      const pair = await pairOf(db, id, other);
+      const isListed = (await db.customers.twins("t1", pair[0])).some((one) => one.id === other);
+      assert.equal(isListed, isTwin(pair), `${id} から ${other}`);
+      if (isListed) found.push(`${id} ${other}`);
+    }
+  assert.deepEqual(found, ["a b", "b a", "none known", "known none"]);
+  const [a] = await pairOf(db);
+  assert.deepEqual(
+    (await db.customers.twins("t1", a)).map(({ id }) => id),
+    ["b"],
+  );
+  for (const id of ["退会した人", "ほかの施設の人", "a"])
+    assert.deepEqual(
+      (await db.customers.pair("t1", "a", id)).map((one) => one.id),
+      ["a"],
+      id,
+    );
+});
+
 test("片方が申し込み、もう片方が待っていたイベントは、待つのを終える。2 人とも待っていたら、1 つにする。ほかの人の待ちは、そのまま", async () => {
   const db = facilityDb();
   for (const id of ["a", "b", "c"]) putCustomer(db.db, id);
@@ -1054,6 +1095,8 @@ test("残った人の名前と電話番号が、もう片方のものになっ�
     putCustomer(db.db, "a", { email: "a@example.jp", userId: "u1", byStaff: 0, bySelf: 1, emailUsed: 1 });
     putCustomer(db.db, "b", { note: "靴を貸す" });
     await enterFor(db, "a", 10, "a@example.jp");
+    // まとめるときに、スタッフが確かめたことになる
+    db.db.exec(`UPDATE "customer" SET "byStaff" = 0 WHERE "id" = 'a'`);
     assert.equal(await merge(db, { picks: { name } }), true);
     assert.deepEqual(db.rows("customer", "byStaff", "bySelf", "emailUsed"), [[1, bySelf, 1]]);
     const contact = bySelf ? { name: "a", phone: TARO.phone } : null;
@@ -1126,10 +1169,13 @@ test("見ている間に、どちらかの名前・連絡先・期限・メモ�
     db.addUser("u1", "u1@example.jp");
     putCustomer(db.db, "a", { email: "a@example.jp" });
     putCustomer(db.db, "b", { email: "b@example.jp", emailUsed: 1 });
-    const waited = await open(db, 14);
+    const [entered, waited] = [await open(db, 12), await open(db, 14)];
     await enterFor(db, "b", 10, "b@example.jp");
-    putEntry(db.db, await open(db, 12), "b");
+    putEntry(db.db, entered, "b");
     putWait(db.db, waited, "b");
+    // 申し込んだイベントの待ちが残っていても、まとめないなら、そのまま
+    putEntry(db.db, waited, "a");
+    putWait(db.db, waited, "a");
     let before: unknown;
     const meanwhile = () => {
       db.db.exec(sql);
@@ -1187,6 +1233,10 @@ test("会員の行にアドレスが無くて、その会員が確かめたア�
   putCustomer(db.db, "b", { email: "taro@example.jp", emailUsed: 1 });
   const [a, b] = await pairOf(db);
   assert.deepEqual([a.owner, a.knownEmail, b.owner, b.knownEmail], ["u1", "taro@example.jp", "u1", "taro@example.jp"]);
+  // 会員と結んだほうの行は、消せない
+  const { kept, gone, after } = mergedBy([b, a], PICKS) ?? assert.fail();
+  assert.equal(await db.customers.merge("t1", { kept: gone, gone: kept, after }, STAFF), false);
+  assert.equal(db.rows("customer").length, 2);
   assert.equal(await merge(db, { a: "b", b: "a" }), true);
   assert.deepEqual(db.rows("customer", "id", "userId", "email"), [["a", "u1", "taro@example.jp"]]);
 });
