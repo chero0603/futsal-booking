@@ -70,6 +70,37 @@ test("会員の認証の API で開けているのは、LINE・Google からの�
   assert.deepEqual([rows(app, "session", "userId"), app.mails()], [[["u1"]], []]);
 });
 
+test("認証の API の回数制限: アドレスの字を %xx に変えて呼ぶと、数える前に 404。決まった書き方は、? を付けても合わせて 1 分に 60 回まで", async (t) => {
+  const app = startAt(t);
+  const tab = app.browser();
+  const passkey = ["generate-register-options", "verify-registration", "generate-authenticate-options"].concat(
+    "verify-authentication",
+  );
+  const paths = [
+    ...["", "/staff", "/admin"].flatMap((side) => passkey.map((name) => `${side}/api/auth/passkey/${name}`)),
+    "/api/auth/callback/line",
+    "/api/auth/callback/google",
+  ];
+  const counted = () => rows(app, "rateLimit", "key", "count");
+  /** path の at 番めの字（後ろからは負の数）を %xx に変えたもの */
+  const encoded = (path: string, at: number) => {
+    const i = at < 0 ? path.length + at : at;
+    return `${path.slice(0, i)}%${path.charCodeAt(i).toString(16)}${path.slice(i + 1)}`;
+  };
+  for (const path of paths)
+    for (const url of [1, -1].map((at) => encoded(path, at)).concat(`${encoded(path, -2)}?state=x`)) {
+      assert.equal((await tab.get(url)).status, 404, url);
+      if (path.includes("/passkey/")) assert.equal((await tab.json(url, {})).status, 404, url);
+    }
+  assert.deepEqual(counted(), []);
+
+  const path = "/api/auth/passkey/generate-authenticate-options";
+  for (let i = 0; i < 60; i++) assert.equal((await tab.get(i % 2 ? path : `${path}?x=%31`)).status, 200);
+  assert.equal((await tab.get(path)).status, 429);
+  assert.equal((await tab.get(encoded(path, -1))).status, 404);
+  assert.deepEqual(counted(), [[`192.0.2.1|${path.replace("/api/auth", "")}`, 60]]);
+});
+
 const PROFILE = { sub: "google-1", email: TARO, email_verified: true, hd: "example.jp" };
 
 /**

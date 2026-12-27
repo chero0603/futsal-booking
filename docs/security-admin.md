@@ -25,7 +25,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `GET` `/admin/login` | `?next`（`/admin` の下のパスだけ） | パスキーでのログインと、登録のためのメールアドレスの入力画面。ログイン中なら本人確認の画面。人が替わったことの知らせには、ログイン中の人のアドレス | なし | なし | なし |
 | `POST` `/admin/login` | メールアドレス、Turnstile のトークン | `/admin/login/code` へ（管理者でないアドレスでも同じ） | 認証コード（登録の期限内で、パスキーが無い人だけ） | `code.send_failed`（画面には出さない） | `admin_otp_email`（暗号化） |
-| `GET` `/admin/login/code` | なし | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
+| `GET` `/admin/login/code` | `?sent`（`recent` なら、続け方の案内） | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
 | `POST` `/admin/login/resend` | なし | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
 | `POST` `/admin/login/verify` | コード | `/admin/passkey` へ。誤りはコードの入力画面（管理者でないアドレスでも同じ応答） | なし | なし | 管理者のセッション（パスキーの登録にだけ使える。10 分）。`admin_otp_email` を消す |
 | `GET` `/admin/passkey` | `?switched`（`/passkeys/add` と同じ） | パスキーの登録の画面（自分の番号とアドレス）。登録済みなら `/admin/login` へ | なし | なし | なし |

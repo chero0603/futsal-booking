@@ -72,13 +72,15 @@ async function visitor(t: TestContext, app: App, email: string) {
   const before = app.mails().length;
   const seen: object[] = [];
   const miss = () => tab.post("/signup/verify", { otp: wrongFor(app) });
+  /** ログインの画面でアドレスを入れて、進んだ先 */
+  let loginCode = "/login/email/code";
   const steps: Record<string, () => ReturnType<typeof tab.get>> = {
     enter: () => tab.post("/signup", { username: "はなこ", email }),
     open: () => tab.get("/signup/verify"),
     resend: () => tab.post("/signup/resend"),
     miss,
     "login:enter": () => tab.post("/login/email", { email }),
-    "login:open": () => tab.get("/login/email/code"),
+    "login:open": () => tab.get(loginCode),
     "login:resend": () => tab.post("/login/email/resend"),
     "login:miss": () => tab.post("/login/email/verify", { otp: wrongFor(app) }),
   };
@@ -94,6 +96,7 @@ async function visitor(t: TestContext, app: App, email: string) {
       app.hook.before = () => {};
       const end = writtenRows(app.db);
       assert.ok(!location?.startsWith("/login?"), "登録の途中でなくなっている");
+      if (step === "login:enter" && location) loginCode = location;
       const shown = hideMarks(text).replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
       seen.push({
         step,
@@ -213,13 +216,18 @@ const BOTH = {
   "登録の画面で送ったすぐ後に、ログインの画面へ": "enter login:enter login:open login:miss*4 miss",
   "登録の画面で送ってから、ログインの画面で期限が切れる": "enter login:enter +301 login:miss*2",
   "登録の画面で間違えすぎてから、ログインの画面へ": "login:enter enter miss*4 login:miss*2",
+  "ログインの画面で間違えすぎてから、間隔の途中と、明けた後に入れ直す":
+    "login:enter login:open login:miss*4 login:enter login:open +31 login:enter login:open login:enter login:open",
+  "登録の画面で間違えすぎてから、ログインの画面に入れる": "enter miss*4 login:enter login:open login:miss",
   "登録の画面で間違えすぎてから、ログインの画面で送り直す":
     "login:enter enter miss*4 +31 login:resend miss login:miss*4 enter miss",
   "登録の画面で送り直してから、先に送ったほうの期限が切れる":
     "login:enter enter +31 resend login:open +270 login:miss miss +31 login:miss miss",
   "登録の画面で間違えすぎてから、入力を直して、間隔の途中と、明けた後に進み直す":
     "login:enter +31 enter miss*3 enter open +61 enter open miss*3 enter open resend",
-  本人がコードを使った後: "login:enter enter miss owner open miss*4 login:enter login:miss",
+  本人がコードを使った後: "login:enter enter miss owner open miss*4 login:enter login:open login:miss",
+  "本人がコードを使う前と後に、ログインの画面に入れ直す":
+    "login:enter login:enter login:open owner login:open login:enter login:open login:enter login:open login:miss*4",
   "登録の画面で送り直した後に、本人がコードを使う":
     "login:enter +31 enter miss owner open miss login:miss resend miss*4 login:miss",
   "登録の画面で間違えすぎた後に、本人がコードを使う":

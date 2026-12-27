@@ -11,7 +11,9 @@ import {
   addMember,
   answerAs,
   comeBack,
+  failAt,
   lastCode,
+  QUIT,
   rows,
   screen,
   signedIn,
@@ -133,8 +135,8 @@ test("LINE・Google でログインすると、選んだ枠へ戻る。相手の
     addAccount(app, provider);
     const tab = app.browser();
     const canceled = await tab.post(`/login/${provider}?${NEXT}`);
-    const state = new URL(canceled.location ?? "").searchParams.get("state");
-    const back = await tab.get(`/api/auth/callback/${provider}?error=access_denied&state=${state}`);
+    const back = await failAt(tab, provider, canceled.location, QUIT[provider]);
+    assert.equal(back.location, `/login?${NEXT}&error=${QUIT[provider]}`);
     const page = await tab.get(back.location ?? "");
     assert.deepEqual(actions(page), [`/login/email?${NEXT}`, `/login/line?${NEXT}`, `/login/google?${NEXT}`]);
 

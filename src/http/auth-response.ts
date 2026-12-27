@@ -122,10 +122,12 @@ const redirectBody = z.object({ url: z.string().min(1) });
 export const redirectUrl = async (res: Response) =>
   res.ok ? ((await readJson(res.clone(), redirectBody))?.url ?? null) : null;
 
+/** LINE・Google の画面で、本人がやめて戻ったか。LINE は大文字（ACCESS_DENIED）、Google は小文字で返す */
+export const isCancelled = (code: string) => code.toLowerCase() === "access_denied";
+
 // クエリや応答のコードで引くので、Object.prototype の名前（constructor など）が当たらないよう Map にする
 const LOGIN_ERRORS = new Map(
   Object.entries({
-    access_denied: "ログインがキャンセルされました。もう一度お試しください。",
     account_not_linked: "同じメールアドレスの会員情報がすでにあります。前回と同じ方法でログインしてください。",
     account_already_linked_to_different_user: "このアカウントは、すでに別の会員情報で使われています。",
     unable_to_link_account: "ログイン方法を追加できませんでした。もう一度お試しください。",
@@ -139,8 +141,17 @@ const LOGIN_ERRORS = new Map(
     signup_account_registered: "このアカウントは、すでに会員登録されています。そのままログインしてください。",
   }),
 );
-export const loginError = (code?: string | null) =>
-  code ? (LOGIN_ERRORS.get(code) ?? "ログインできませんでした。もう一度お試しください。") : null;
+/** ログインの画面に戻ったときの文 */
+export function loginError(code?: string | null) {
+  if (!code) return null;
+  if (isCancelled(code)) return "ログインがキャンセルされました。もう一度お試しください。";
+  return LOGIN_ERRORS.get(code) ?? "ログインできませんでした。もう一度お試しください。";
+}
+/** マイページに戻ったときの文。LINE・Google の追加の途中なので、ログインをやめた・できなかったとは書かない */
+export function linkError(code: string) {
+  if (isCancelled(code)) return "ログイン方法の追加がキャンセルされました。追加するときは、もう一度お試しください。";
+  return LOGIN_ERRORS.get(code) ?? "ログイン方法を追加できませんでした。もう一度お試しください。";
+}
 
 /**
  * コードが通らなかったときの文のうち、アドレスを入れただけの人が見るもの（会員・スタッフ・サービス管理者のログインと、会員登録）。違う・間違えすぎ・

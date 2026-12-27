@@ -14,6 +14,7 @@ import {
   CODE_REFUSED,
   inviteStaff,
   lastCode,
+  NOT_SENT,
   OWNER,
   rows,
   screen,
@@ -141,8 +142,8 @@ test("登録も招待もない人にも、コードを間違えたときに同�
 });
 
 /**
- * アドレスを入れただけの人が、コードを入れる画面で続けて行うこと: 開く（open）・違うコードを入れる（wrong）・再送を押す（resend）と、
- * 時計を進める秒数。1 つ目のコードは間違えすぎ、2 つ目は途中で期限が切れ、3 つ目は間違える
+ * アドレスを入れただけの人が、続けて行うこと: コードを入れる画面を開く（open）・違うコードを入れる（wrong）・再送を押す（resend）・アドレスを
+ * 入れ直す（start）と、時計を進める秒数。1 つ目のコードは間違えすぎ、2 つ目は途中で期限が切れ、3 つ目は間違える
  */
 const STEPS = [
   "open",
@@ -150,7 +151,8 @@ const STEPS = [
   "wrong",
   "wrong",
   "wrong",
-  "wrong",
+  "start",
+  "open",
   "resend",
   31,
   "resend",
@@ -165,9 +167,15 @@ const STEPS = [
 function onlooker(app: App, who: (typeof WHO)[number], email: string) {
   const tab = app.browser();
   const login = `/${who}/login`;
+  let code = `${login}/code`;
+  const start = async () => {
+    const res = await tab.post(login, { email });
+    code = res.location ?? assert.fail("コードの画面へ進まない");
+    return res;
+  };
   const requests = new Map([
-    ["start", () => tab.post(login, { email })],
-    ["open", () => tab.get(`${login}/code`)],
+    ["start", start],
+    ["open", () => tab.get(code)],
     ["resend", () => tab.post(`${login}/resend`)],
     ["wrong", () => tab.post(`${login}/verify`, { otp: app.mails().length ? wrongCode(app) : "000000" })],
   ]);
@@ -238,6 +246,28 @@ for (const [name, who, email, happen] of [
     }
     if (happen === "use") assert.ok(logins > 5, `${logins}: 本人がログインできていない`);
   });
+
+test("再送の間隔の途中に、同じアドレスを入れ直すと、続け方を知らせる。新しく送ったときは知らせない。コードを使えないアドレスでも同じ", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app } = start(t);
+  for (const who of WHO)
+    for (const email of [OWNER, "stranger@example.jp"]) {
+      t.mock.timers.setTime(T0);
+      const tab = app.browser();
+      const enter = async () => {
+        const { location } = await tab.post(`/${who}/login`, { email });
+        await app.settle();
+        return { location, notices: screen(await tab.get(location ?? assert.fail("コードの画面へ進まない"))).notices };
+      };
+      const code = `/${who}/login/code`;
+      const label = `${who} ${email}`;
+      assert.deepEqual(await enter(), { location: code, notices: [] }, label);
+      for (let i = 0; i < 3; i++) await tab.post(`/${who}/login/verify`, { otp: wrongCode(app) });
+      assert.deepEqual(await enter(), { location: `${code}?sent=recent`, notices: [NOT_SENT] }, label);
+      t.mock.timers.tick(31_000);
+      assert.deepEqual(await enter(), { location: code, notices: [] }, label);
+    }
+});
 
 /** 期限の切れたコード・期限内のコード・登録の途中の情報が、ほかの人の分も残っているところ */
 const OTHERS = [

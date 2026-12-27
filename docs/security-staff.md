@@ -49,7 +49,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `GET` `/staff/login` | `?next`（`/staff` の下のパスだけ） | パスキーでのログインと、メールアドレスの入力画面。`?next` があり、ログイン中なら、自分のアドレスの入った本人の確認の画面 | なし | なし | なし |
 | `POST` `/staff/login` | メールアドレス、Turnstile のトークン、`?next`（同上。コードの入力まで引き継ぐ） | `/staff/login/code` へ（コードを使えないアドレスでも同じ） | 認証コード（アカウントか使える招待がある人だけ） | `code.send_failed`（画面には出さない） | `staff_otp_email`（暗号化） |
-| `GET` `/staff/login/code` | `?next`（同上） | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
+| `GET` `/staff/login/code` | `?next`（同上）、`?sent`（会員と同じ） | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
 | `POST` `/staff/login/resend` | `?next`（同上） | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
 | `POST` `/staff/login/verify` | コード、`?next`（同上） | `?next` の画面へ。無ければ `/staff` へ（はじめての人はアカウントができる）。誤りはコードの入力画面（コードを使えないアドレスでも同じ応答） | なし | 操作の記録（ログイン） | スタッフのセッション。`staff_otp_email` を消す |
 | `GET` `POST` `/staff/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答。登録はログインから 10 分以内の本人だけで、開いた人が違うか、番号が無ければ 409 | パスキーの登録の知らせ | 操作の記録（パスキーの登録・ログイン）。通知の失敗は共通のイベント（5xx は共通の診断ログ） | チャレンジの Cookie、スタッフのセッション |
