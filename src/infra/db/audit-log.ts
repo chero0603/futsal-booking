@@ -21,11 +21,11 @@ const PAGE_SIZE = 50;
 const actionLabels = new Map<string, string>(Object.entries(AUDIT_ACTIONS).map(([action, v]) => [action, v.label]));
 
 /** reason は管理者が入力した理由、detail は対象のコートと時間や、前と後の金額 */
-type Extra = { targetSql?: string; reason?: string | null; detail?: string | null };
+type Extra = { targetSql?: string; reason?: string | null; detail?: string | null; detailSql?: string };
 
 /**
  * 記録を書く文。when は、書く条件（SQL の WHERE 句。いつも書くなら空）。target は対象の ID。ID を先に決められないときは、
- * targetSql に target から ID を引く式を渡す
+ * targetSql に target から ID を引く式を渡す（detail も、書くときに決まる値を付けるなら、detailSql に渡す）
  */
 const insert = (
   db: D1Database,
@@ -34,12 +34,12 @@ const insert = (
   actor: { type: ActorType; id: string; device: string; tenantId?: string | undefined },
   target: string,
   now: Date,
-  { targetSql = "?", reason = null, detail = null }: Extra = {},
+  { targetSql = "?", reason = null, detail = null, detailSql = "?" }: Extra = {},
 ) =>
   db
     .prepare(
       `INSERT INTO "auditLog" ("id", "actorId", "actorType", "action", "targetType", "targetId", "tenantId", "device", "reason", "detail", "createdAt")
-       SELECT ?, ?, ?, ?, ?, ${targetSql}, ?, ?, ?, ?, ? ${when}`,
+       SELECT ?, ?, ?, ?, ?, ${targetSql}, ?, ?, ?, ${detailSql}, ? ${when}`,
     )
     .bind(
       crypto.randomUUID(),

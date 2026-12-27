@@ -8,6 +8,7 @@ import { courtUseStore } from "../src/infra/db/court-uses.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
+import { importStore } from "../src/infra/db/imports.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
 import { shareStore } from "../src/infra/db/shares.ts";
@@ -129,6 +130,7 @@ export function facilityDb() {
     waits: waitStore(binding),
     ownBookings: ownBookingStore(binding),
     customers: customerStore(binding),
+    imports: importStore(binding),
     members: memberStore(binding),
     shares: shareStore(binding),
   };

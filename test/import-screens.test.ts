@@ -1,0 +1,662 @@
+// お客さんの名簿を取り込む画面（src/features/import）。画面のフォームをそのまま送るので、どれも JavaScript が使えないときの動き。分けて
+// 送る動きとファイルの読み取りは e2e/29-import.mjs・29-import-stop.mjs、表の読み方は test/import.test.ts、DB は test/import-db.test.ts。
+// 決まりは docs/booking-staff.md「取り込み」
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { readTable } from "../src/domain/import.ts";
+import type { App } from "./app.ts";
+import { addStaff, keeps, MINUTE, OWNER, rows, screen, staffTab, type Tab } from "./flows.ts";
+import { names, opened, plain, TOP } from "./ledger.ts";
+
+const PATH = `${TOP}/import/customers`;
+const RUNS = `${TOP}/import/runs/`;
+const LIST = `${TOP}/customers`;
+type Res = Awaited<ReturnType<Tab["get"]>>;
+type Values = Record<string, string>;
+
+const unescape = (value: string) =>
+  value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+/** 画面の、名簿を送るフォームの欄を、ブラウザが送るとおりに（印の無い確認欄は、送らない。改行は CRLF） */
+function sentOf(html: string): Values {
+  const form = /<form [^>]*data-(?:import|again)>(.*?)<\/form>/s.exec(html)?.[1] ?? assert.fail("フォームが無い");
+  const inputs = [...form.matchAll(/<input ([^>]*)>/g)]
+    .map(([, attributes = ""]) => attributes)
+    .filter((attributes) => !/type="checkbox"/.test(attributes) || / checked/.test(attributes));
+  const of = (attributes: string, name: string) => new RegExp(`(?:^| )${name}="([^"]*)"`).exec(attributes)?.[1];
+  const selects = [...form.matchAll(/<select id="(\w+)".*?<\/select>/gs)].map(
+    ([select, id = ""]) => [id, /<option value="(\d*)" selected/.exec(select)?.[1] ?? ""] as const,
+  );
+  const areas = [...form.matchAll(/<textarea id="(\w+)"[^>]*>(.*?)<\/textarea>/gs)].map(
+    ([, id = "", value = ""]) => [id, value] as const,
+  );
+  const fields = inputs.flatMap((attributes) => {
+    const name = of(attributes, "name");
+    return name ? [[name, of(attributes, "value") ?? ""] as const] : [];
+  });
+  return Object.fromEntries(
+    [...fields, ...selects, ...areas].map(([name, value]) => [name, unescape(value).replace(/\r?\n/g, "\r\n")]),
+  );
+}
+/** 画面の欄を over のとおりに直して、do のボタンを押す */
+const send = (tab: Tab, page: Res, action: string, over: Values = {}) => {
+  assert.match(page.text, new RegExp(`name="do" value="${action}"`));
+  return tab.post(PATH, { ...sentOf(page.text), ...over, do: action });
+};
+/** 表を貼り付けて、確認の画面まで進む */
+async function checked(tab: Tab, text: string) {
+  const columns = await send(tab, await tab.get(PATH), "columns", { text });
+  assert.equal(screen(columns).heading, "どの列に、何が入っていますか");
+  return send(tab, columns, "check");
+}
+const AGREED = { agreed: "1" };
+/** TABLE の見出しから選ばれる列 */
+const MATCHED = { name: "0", givenName: "", phone: "1", email: "2", memberUntil: "3" };
+/** 確認か結果の画面に出ている人数 */
+const sums = (html: string) =>
+  Object.fromEntries(
+    [...html.replace(/<div [^>]*hidden>.*?<\/div>/gs, "").matchAll(/<b data-sum="(\w+)">(\d+)<\/b>/g)].map(
+      ([, id = "", n]) => [id, Number(n)],
+    ),
+  );
+const saved = (app: App) => rows(app, "customer", "name", "phone", "email", "memberUntil");
+/** 回を取り消す画面 */
+const runOf = (html: string) =>
+  new RegExp(`<a href="(${RUNS}[\\w-]+)" target="_blank">`).exec(html)?.[1] ?? assert.fail("回が無い");
+const main = (html: string) => plain(/<h1.*<\/main>/s.exec(html)?.[0] ?? assert.fail("画面が無い"));
+
+const HEADINGS = "お客様名\tTEL\tメール\t会員期限\n";
+const TABLE = `${HEADINGS}山田 太郎\t9012345678\t\t2027/3/31
+佐藤 花子\t\thanako@example.jp\t
+鈴木 次郎\t\t\t
+山田太郎\t090-1234-5678\t\t
+田中\t090\t\t2027/13/1`;
+const ERRORS = {
+  "4-phone": "4 行目：電話番号かメールアドレスの、どちらかを入力してください。",
+  "4-email": "4 行目：電話番号かメールアドレスの、どちらかを入力してください。",
+  "5-phone": "5 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+  "6-phone": "6 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。",
+  "6-memberUntil": "6 行目：メンバーの期限は、2027/3/31 のような日付で入力してください。",
+};
+const COUNTS = { total: 5, fresh: 2, restored: 1, known: 0, bad: 3 };
+
+const manager = (t: TestContext, role = "admin") => opened(t, role);
+
+test("データを渡す・列を合わせる・確認・結果と進む。見出しから列が選ばれ、直しが要る人は、行の番号と理由が出て、その場で直せる", async (t) => {
+  const { app, tab } = await manager(t);
+  const start = await tab.get(PATH);
+  assert.equal(screen(start).heading, "お客さんの名簿を取り込む");
+  assert.match(start.text, /<a href="\/assets\/customers\.csv" download="名簿のひな形\.csv">/);
+
+  const columns = await send(tab, start, "columns", { text: TABLE });
+  assert.match(main(columns.text), /1 行目「お客様名・TEL・メール・会員期限」/);
+  assert.deepEqual(names(columns.text, /<label for="(\w+)">/g), ["skip", ...Object.keys(MATCHED)]);
+  const { text: _, ...matched } = sentOf(columns.text);
+  assert.deepEqual(matched, { skip: "1", ...MATCHED });
+  assert.deepEqual(names(/<select id="email".*?<\/select>/s.exec(columns.text)?.[0] ?? "", /<option[^>]*>(.*?)</g), [
+    "この表には無い",
+    "お客様名（例：山田 太郎）",
+    "TEL（例：9012345678）",
+    "メール（例：hanako@example.jp）",
+    "会員期限（例：2027/3/31）",
+  ]);
+
+  const confirm = await send(tab, columns, "check");
+  const page = screen(confirm);
+  assert.deepEqual(
+    [page.status, page.heading, page.notices],
+    [200, "この内容で取り込みますか", ["info: まだ登録していません。"]],
+  );
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, noPhone: 1 });
+  assert.deepEqual(page.errors, ERRORS);
+  assert.match(main(confirm.text), /新しく入る人のうち、電話番号の先頭の 0 を補った人 1 人/);
+  assert.deepEqual(names(confirm.text.split("<details")[1] ?? "", /<li>(.*?)<\/li>/g), [
+    "山田 太郎　09012345678　メンバー（2027年3月31日まで）",
+    "佐藤 花子　hanako@example.jp",
+  ]);
+  assert.deepEqual(saved(app), []);
+
+  // 直して、もう一度確かめる
+  const fixes = { "4-phone": "03-1234-5678", "6-phone": " 090 1111 2222 ", "6-memberUntil": "" };
+  const again = await send(tab, confirm, "check", fixes);
+  assert.deepEqual(sums(again.text), { ...COUNTS, noPhone: 1, fresh: 4, bad: 1 });
+  assert.deepEqual(screen(again).errors, { "5-phone": ERRORS["5-phone"] });
+  assert.deepEqual(
+    names(again.text, /<label for="(\d+-\w+)">/g),
+    ["5-name", "5-phone", "5-email"],
+    "期限の欄は出さない",
+  );
+  assert.deepEqual(saved(app), []);
+
+  const done = await send(tab, again, "run", AGREED);
+  assert.deepEqual([done.status, screen(done).heading], [200, "取り込みました"]);
+  assert.deepEqual(sums(done.text), { total: 5, added: 4, restored: 1, noPhone: 1, known: 0, bad: 1 });
+  assert.deepEqual(saved(app), [
+    ["山田 太郎", "09012345678", null, "2027-03-31"],
+    ["佐藤 花子", "", "hanako@example.jp", null],
+    ["鈴木 次郎", "0312345678", null, null],
+    ["田中", "09011112222", null, null],
+  ]);
+  // 結果の画面からも、直した人を同じ回に足せる
+  const more = await send(tab, done, "run", { "5-phone": "0399999999" });
+  assert.deepEqual(sums(more.text), { total: 5, added: 5, restored: 1, noPhone: 1, known: 0, bad: 0 });
+  assert.equal(runOf(more.text), runOf(done.text));
+  assert.doesNotMatch(more.text.replace(/<[^>]* hidden>/g, ""), /value="run"/);
+  assert.equal(app.mails().filter(({ to }) => to !== OWNER).length, 0, "お客さんに、メールを送らない");
+});
+
+test("名簿を使う権限の確認欄に印が無ければ、取り込まない", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, TABLE);
+  const refused = await keeps(app, () => send(tab, confirm, "run"));
+  const { status, heading, errors } = screen(refused);
+  assert.deepEqual([status, heading], [400, "この内容で取り込みますか"]);
+  assert.equal(errors["agree"], "名簿を使う権限があることを確かめて、印を付けてください。");
+  assert.deepEqual(sums(refused.text), { ...COUNTS, noPhone: 1 });
+  assert.deepEqual(sums((await send(tab, refused, "run", AGREED)).text)["added"], 2);
+});
+
+test("確認が終わるまで、DB・ログ・URL・題名のどこにも、名簿を残さない", async (t) => {
+  const { app, tab } = await manager(t);
+  const text = `${HEADINGS}極秘 太郎\t09077778888\tgokuhi@example.jp\t`;
+  const pages = await keeps(app, async () => {
+    const confirm = await checked(tab, text);
+    return [confirm, await send(tab, confirm, "check"), await send(tab, confirm, "run")];
+  });
+  const outside = [...pages.map(({ headers }) => [...headers].flat().join("\n")), ...app.printed].join("\n");
+  assert.doesNotMatch(outside, /極秘|09077778888|gokuhi/);
+  for (const page of pages) {
+    assert.equal(page.location, null);
+    assert.match(page.headers.get("cache-control") ?? "", /no-store/);
+    assert.equal(screen(page).title, "お客さんの名簿を取り込む");
+  }
+});
+
+test("操作の記録に、したこと・人数・スタッフが残り、その回の画面を開ける。名前と連絡先は残らない", async (t) => {
+  const { app, tab } = await manager(t);
+  const done = await send(tab, await checked(tab, TABLE), "run", AGREED);
+  const run = runOf(done.text);
+  await tab.post(run);
+  const log = await tab.get(`${TOP}/log`);
+  assert.match(plain(log.text), /名簿の取り込みを取り消し.*2 人を消し、0 人を残した.*お客さんの名簿を取り込む.*2 人/);
+  assert.match(log.text, new RegExp(`href="${run}"`));
+  const audit = JSON.stringify(rows(app, "auditLog", "action", "actorId", "targetId", "tenantId", "detail"));
+  assert.match(audit, /"customer\.import","s1"/);
+  assert.doesNotMatch(audit, /山田|佐藤|9012345678|hanako/);
+});
+
+test("取り込んだ回を選んで、消す人数と残す人数を確かめてから、取り消せる。取り消した後に送っても、入らない", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, TABLE);
+  const done = await send(tab, confirm, "run", AGREED);
+  const run = runOf(done.text);
+  assert.deepEqual(
+    names((await tab.get(PATH)).text, new RegExp(`<li><a href="${run}">[^<]*</a><span>(.*?)</span>`, "g")),
+    ["2 人"],
+  );
+  const customer = String(rows(app, "customer", "id")[0]?.[0]);
+  const own = await tab.get(`${LIST}/${customer}`);
+  const seen = unescape(/name="seen" value="([^"]*)"/.exec(own.text)?.[1] ?? "");
+  const change = { do: "save", seen, name: "山田 太郎", phone: "09012345678", email: "", memberUntil: "2028-03-31" };
+  assert.match((await tab.post(`${LIST}/${customer}`, change)).location ?? "", /done=saved/);
+
+  const before = main((await tab.get(run)).text);
+  assert.match(before, /この回で入ったのは、2 人です。取り消すと、1 人を消します。/);
+  assert.match(before, /取り込んだ後に直した人と、予約か申し込みなどのある人の 1 人は、残します。元には戻せません。/);
+  assert.equal((await tab.post(run)).location, run);
+  const after = await tab.get(run);
+  assert.equal(screen(after).heading, "この回は、取り消しました");
+  assert.match(main(after.text), /1 人は、残しました。/);
+  assert.deepEqual(screen(after).actions, []);
+  assert.deepEqual(saved(app), [["山田 太郎", "09012345678", null, "2028-03-31"]]);
+  for (const page of [confirm, done]) {
+    const late = await keeps(app, () =>
+      send(tab, page, "run", { ...AGREED, "4-phone": "0312345678", run: run.slice(RUNS.length) }),
+    );
+    assert.equal(late.location, run);
+  }
+  assert.match((await tab.get(PATH)).text, /<span>取り消し済み<\/span>/);
+});
+
+test("もう登録されている人は、人数だけを出して、とばす。取り込みで、名前・連絡先・期限を変えない", async (t) => {
+  const { app, tab } = await manager(t);
+  const taro = { name: "山田 太郎", phone: "09012345678", email: "", memberUntil: "" };
+  await tab.post(`${LIST}/new`, taro);
+  await tab.post(`${LIST}/new`, { ...taro, name: "花子", phone: "0311112222", email: "hanako@example.jp" });
+  const before = saved(app);
+  const confirm = await checked(tab, TABLE);
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, fresh: 0, restored: 0, known: 2 });
+  const done = await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(sums(done.text), { total: 5, added: 0, restored: 0, known: 2, bad: 3 });
+  assert.deepEqual(saved(app), before);
+});
+
+test("返事が届かなかった後に、直して送り直すと、直した内容は入っていないことと、その人の画面を知らせる", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, `${HEADINGS}佐藤\t\t\t\n山田\t09000000001\t\t`);
+  await send(tab, confirm, "run", { ...AGREED, "2-phone": "09011112222" });
+  const again = await send(tab, confirm, "run", { ...AGREED, "2-phone": "09011113333" });
+  assert.deepEqual(sums(again.text)["added"], 2);
+  assert.deepEqual(saved(app)[0], ["佐藤", "09011112222", null, null]);
+  const href = names(
+    again.text,
+    new RegExp(`<p class="alert info">2 行目の人は、もう入っています。.*?<a href="(${LIST}/[\\w-]+)"`, "g"),
+  );
+  assert.equal(href.length, 1);
+  assert.equal(screen(await tab.get(href[0] ?? "")).heading, "佐藤 様");
+  assert.equal([...again.text.matchAll(/もう入っています/g)].length, 1, "同じ内容の人には出さない");
+});
+
+test("前の方の行に誤りがあれば、同じ人の後の行が入る。前の行を後から直しても、入った人は「入った人」のままで、直した行だけが「直しが要る」になる", async (t) => {
+  const { app, tab } = await manager(t);
+  const row = "山田\t09000000001\t\t";
+  const confirm = await checked(tab, `${HEADINGS}${row}2027/13/1\n${row}2027/3/31`);
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
+  assert.deepEqual(Object.keys(screen(confirm).errors), ["2-memberUntil"]);
+  const done = await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(saved(app), [["山田", "09000000001", null, "2027-03-31"]]);
+  const fixed = await send(tab, done, "run", { "2-memberUntil": "2027/3/31" });
+  assert.deepEqual(sums(fixed.text), { total: 2, added: 1, restored: 0, known: 0, bad: 1 });
+  assert.deepEqual(screen(fixed).errors, {
+    "2-phone": "2 行目：3 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+  });
+  assert.equal(rows(app, "customer").length, 1);
+});
+
+test("名前は 60 文字まで。絵文字も 1 文字と数える", async (t) => {
+  const { app, tab } = await manager(t);
+  const name = "🔥".repeat(60);
+  const confirm = await checked(tab, `${HEADINGS}${name}\t09000000001\t\t\n${name}山\t09000000002\t\t`);
+  assert.deepEqual(screen(confirm).errors, { "3-name": "3 行目：名前は60文字以内で入力してください。" });
+  await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(rows(app, "customer", "name").flat(), [name]);
+});
+
+test("前の 500 件に、もう登録されている人がいれば、後の行の同じ人は「直しが要る」になる", async (t) => {
+  const { tab } = await manager(t);
+  await send(tab, await checked(tab, `${HEADINGS}山田\t09000000001\t\t`), "run", AGREED);
+  const first = await checked(tab, `${HEADINGS}佐藤\t09000000002\t\n山田\t09000000001\t\t`);
+  // スクリプトは、もう登録されている人だけを、次の 500 件に渡す（取り込んだ人は、サーバーが見分ける）
+  const known = unescape(/data-known value="([^"]*)"/.exec(first.text)?.[1] ?? "");
+  assert.equal(known, "3\t09000000001\t山田\t");
+  const columns = await send(tab, await tab.get(PATH), "columns", {
+    text: `${HEADINGS}山田\t09000000001\ty@example.jp\t`,
+  });
+  const next = await send(tab, columns, "check", { first: "502", seen: known });
+  assert.deepEqual(screen(next).errors, {
+    "502-phone": "502 行目：3 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+  });
+});
+
+test("アドレスが後の行にだけある同じ人は、名前と電話番号が同じだと知らせる", async (t) => {
+  const { tab } = await manager(t);
+  const confirm = await checked(tab, `${HEADINGS}山田\t09000000001\t\t\n山田\t09000000001\ta@example.jp\t`);
+  assert.deepEqual(screen(confirm).errors, {
+    "3-phone": "3 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+  });
+  // 同じ番号を使う家族の名前を、書き間違えていたとき
+  const fixed = await send(tab, confirm, "check", { "3-name": "山田 花子" });
+  assert.deepEqual(sums(fixed.text), { ...COUNTS, total: 2, fresh: 2, restored: 0, bad: 0 });
+});
+
+test("別の表で前に取り込んだ人は、違う行にいても、もう登録されている人としてとばす", async (t) => {
+  const { app, tab } = await manager(t);
+  await send(tab, await checked(tab, `${HEADINGS}山田\t09000000001\t\t`), "run", AGREED);
+  const other = await checked(tab, `${HEADINGS}佐藤\t09000000002\t\t\n山田\t09000000001\t\t2030/1/1`);
+  assert.deepEqual(sums(other.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, known: 1, bad: 0 });
+  assert.deepEqual(screen(other).errors, {});
+  await send(tab, other, "run", AGREED);
+  assert.deepEqual(rows(app, "customer", "name", "memberUntil"), [
+    ["山田", null],
+    ["佐藤", null],
+  ]);
+});
+
+test("取り込んだ後に、列を選び直して同じ表をもう一度取り込んでも、同じ行の人は増えない。先に前の回を取り消せば、新しい内容で入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const columns = await send(tab, await tab.get(PATH), "columns", {
+    text: "店\t名前\t電話番号\n本店\t前田\t09000000001\n本店\t後藤\t09000000002",
+  });
+  const done = await send(tab, await send(tab, columns, "check", { name: "0" }), "run", AGREED);
+  const run = runOf(done.text);
+  const wrong = [
+    ["本店", "09000000001", null, null],
+    ["本店", "09000000002", null, null],
+  ];
+  assert.deepEqual(saved(app), wrong);
+  // スクリプトは、同じ表を取り込んだ回を、一緒に送る
+  const earlier = run.slice(RUNS.length);
+  const again = await send(tab, columns, "check", { earlier });
+  const counts = { total: 2, restored: 0, known: 2, changed: 2, bad: 0 };
+  assert.deepEqual(sums(again.text), { ...counts, fresh: 0 });
+  const notice = /<p data-when="changed"([^>]*)>(.*?)<\/p>/s.exec(again.text);
+  assert.equal(notice?.[1], "");
+  assert.match(
+    plain(notice?.[2] ?? ""),
+    /前の内容のままです。.*先に、.*「これまでの取り込み」.*から、前の取り込みを取り消してください。/,
+  );
+  assert.deepEqual(sums((await send(tab, again, "run", { ...AGREED, earlier })).text), { ...counts, added: 0 });
+  assert.deepEqual(saved(app), wrong);
+
+  await tab.post(run);
+  const next = await send(tab, again, "run", { ...AGREED, earlier });
+  assert.deepEqual(sums(next.text), { total: 2, added: 2, restored: 0, known: 0, bad: 0 });
+  assert.deepEqual(rows(app, "customer", "name").flat(), ["前田", "後藤"]);
+  // 同じ内容でもう一度なら、知らせは出ない
+  const same = await send(tab, columns, "check", { earlier: runOf(next.text).slice(RUNS.length) });
+  assert.deepEqual(sums(same.text), { ...COUNTS, total: 2, fresh: 0, restored: 0, known: 2, bad: 0 });
+});
+
+test("取り込んだ後に、確かめる画面からもう一度確かめると、もう登録されている人になる。その回を取り消していれば、新しい回として入れ直せる", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, TABLE);
+  const run = runOf((await send(tab, confirm, "run", AGREED)).text);
+  const again = await send(tab, confirm, "check");
+  assert.deepEqual(sums(again.text), { ...COUNTS, fresh: 0, restored: 0, known: 2 });
+  assert.equal(runOf(again.text), run);
+  await tab.post(run);
+  const fresh = await send(tab, confirm, "check");
+  assert.deepEqual(sums(fresh.text), { ...COUNTS, noPhone: 1 });
+  assert.notEqual(runOf(fresh.text), run);
+  assert.equal(sums((await send(tab, fresh, "run", AGREED)).text)["added"], 2);
+  assert.equal(rows(app, "customer").length, 2);
+});
+
+test("画面を書き換えて、形の違う回の番号を送っても、取り消せる回に入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const done = await send(tab, await checked(tab, TABLE), "run", { ...AGREED, run: "x" });
+  assert.match(main((await tab.get(runOf(done.text))).text), /この回で入ったのは、2 人です。/);
+  assert.ok(
+    rows(app, "importRun", "id")
+      .flat()
+      .every((id) => id !== "x"),
+  );
+});
+
+test("取り込んだ人が会員の行にまとまった後に送り直しても、内容が違うという知らせは出ない", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, `${HEADINGS}山田\t\tnew@example.jp\t`);
+  await send(tab, confirm, "run", AGREED);
+  app.db.exec(`INSERT INTO "user" ("id", "name", "username", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('u1', '', 'u1', 'old@example.jp', 1, '', '');
+    INSERT INTO "customer" ("id", "tenantId", "userId", "email", "name", "phone", "createdAt") VALUES ('mine', 't1', 'u1', 'old@example.jp', '本人', '09011111111', '');
+    UPDATE "user" SET "email" = 'new@example.jp'`);
+  const again = await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(sums(again.text), { total: 1, added: 1, restored: 0, noPhone: 1, known: 0, bad: 0 });
+  assert.doesNotMatch(again.text, /もう入っています/);
+});
+
+test("500 件ずつ取り込む表で、前の 500 件に同じ人がいれば、後の行を「直しが要る」にする。同じ行をもう一度送っただけなら、登録されている人", async (t) => {
+  const { app, tab } = await manager(t);
+  const first = await checked(tab, `${HEADINGS}山田\t09000000001\t\t\n佐藤\t\tsato@example.jp\t`);
+  const done = await send(tab, first, "run", AGREED);
+  const earlier = runOf(done.text).slice(RUNS.length);
+  // スクリプトは、続きの行を、見出しと一緒に送る
+  const columns = { skip: "1", name: "0", phone: "1", email: "2", memberUntil: "3" };
+  const text = `${HEADINGS}山 田\t09000000001\t\t2028/3/31\n別名\t\tsato@example.jp\t\n田中\t09000000003\t\t`;
+  const next = { ...columns, text, first: "502", do: "check" };
+  const more = await tab.post(PATH, { ...next, earlier });
+  assert.deepEqual(sums(more.text), { ...COUNTS, total: 3, fresh: 1, restored: 0, bad: 2 });
+  assert.deepEqual(screen(more).errors, {
+    "502-phone": "502 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+    "503-email": "503 行目：3 行目の人と、メールアドレスが同じです。同じ人なら、このままで、1 人だけ入ります。",
+  });
+  // アドレスが後の行にだけあっても、同じなのは電話番号なので、電話番号の欄で直せる
+  const mailed = await tab.post(PATH, { ...next, text: `${HEADINGS}山田\t09000000001\ty@example.jp\t`, earlier });
+  assert.deepEqual(Object.keys(screen(mailed).errors), ["502-phone"]);
+  const fixed = await send(tab, mailed, "check", { "502-phone": "09000000009", earlier });
+  assert.deepEqual(sums(fixed.text), { ...COUNTS, total: 1, fresh: 1, restored: 0, bad: 0 });
+
+  await tab.post(PATH, { ...sentOf(more.text), ...AGREED, earlier, do: "run" });
+  assert.deepEqual(rows(app, "customer", "name").flat(), ["山田", "佐藤", "田中"]);
+  // 前の画面からやり直して、同じ行を送ったとき
+  const redo = await tab.post(PATH, {
+    ...columns,
+    text: `${HEADINGS}山田\t09000000001\t\t`,
+    first: "2",
+    do: "check",
+    earlier,
+  });
+  assert.deepEqual(sums(redo.text), { ...COUNTS, total: 1, fresh: 0, restored: 0, known: 1, bad: 0 });
+  // 100 件ごとに分けて送った、前の分にいた人
+  const seen = "2\t09000000009\t高橋\t\n3\t\t伊藤\tito@example.jp";
+  const parts = await tab.post(PATH, {
+    ...columns,
+    text: `${HEADINGS}高 橋\t09000000009\t\t\n別\t\tito@example.jp\t`,
+    first: "102",
+    do: "check",
+    seen,
+  });
+  assert.deepEqual(Object.values(screen(parts).errors), [
+    "102 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+    "103 行目：3 行目の人と、メールアドレスが同じです。同じ人なら、このままで、1 人だけ入ります。",
+  ]);
+});
+
+test("直しが要る人を、理由の列を付けた CSV に書き出せる。式として動く文字は、ただの文字にする", async (t) => {
+  const { tab } = await manager(t);
+  const confirm = await checked(
+    tab,
+    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t`,
+  );
+  const left = [...confirm.text.matchAll(/form="left" name="left" value="([^"]*)"/g)].map(([, v = ""]) => unescape(v));
+  assert.equal(left.length, 1);
+  const file = await tab.post(PATH, { do: "left", left: left[0] ?? "" });
+  assert.deepEqual(
+    ["content-type", "content-disposition", "cache-control"].map((name) => file.headers.get(name)),
+    ["text/csv; charset=utf-8", "attachment; filename=naosu.csv", "no-store"],
+  );
+  assert.match(
+    file.text,
+    /^\uFEFF?"行","名前","電話番号","メールアドレス","メンバーの期限","理由"\r\n"2","'=1\+1","'\+123",/,
+  );
+  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1, 3), [
+    ["2", "=1+1", "+123", "", "", "2 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
+    ["3", '山田 "太郎"', "", "", "2027/3/31", "3 行目：電話番号かメールアドレスの、どちらかを入力してください。"],
+  ]);
+});
+
+test("列の選び間違いと、選び忘れを、列の画面で知らせる。見出しの無い表は、1 行目から取り込む", async (t) => {
+  const { app, tab } = await manager(t);
+  const columns = await send(tab, await tab.get(PATH), "columns", { text: "番号\t顧客\t連絡\n1\t山田\t09000000001" });
+  assert.match(main(columns.text), /見出しの行が見つからなかったので、はじめの行も、お客さんとして取り込みます。/);
+  const wrong = await send(tab, columns, "check");
+  assert.deepEqual(
+    [wrong.status, screen(wrong).errors],
+    [400, { name: "名前の列を選んでください。", phone: "電話番号かメールアドレスの、どちらかの列を選んでください。" }],
+  );
+  assert.equal(sentOf((await send(tab, wrong, "check", { phone: "2" })).text)["phone"], "2", "選んだ列は残る");
+  const confirm = await send(tab, wrong, "check", { name: "1", phone: "2" });
+  assert.deepEqual(Object.keys(screen(confirm).errors), ["1-phone"], "見出しも 1 人目として、直しが要る人に出る");
+  await send(tab, confirm, "run", AGREED);
+  assert.deepEqual(saved(app), [["山田", "09000000001", null, null]]);
+  // メールアドレスの列だけの表
+  const mails = await checked(tab, "名前\tメール\n川口\tkawa@example.jp");
+  assert.deepEqual(sums(mails.text), { ...COUNTS, total: 1, fresh: 1, restored: 0, noPhone: 1, bad: 0 });
+  // 姓と名の列が分かれている表
+  const names = await checked(tab, "姓\t名\t電話番号\n佐藤\t花子\t09000000002\n田中\t\t09000000003");
+  await send(tab, names, "run", AGREED);
+  assert.deepEqual(rows(app, "customer", "name").flat(), ["山田", "佐藤 花子", "田中"]);
+});
+
+test("1 行目が見出しかどうかは、画面で選び直せる。連絡先の無い 1 人目を、だまって除かない", async (t) => {
+  const { tab } = await manager(t);
+  const start = await tab.get(PATH);
+  // 備考が見出しの言葉で終わっていても、1 人目
+  const memo = await send(tab, start, "columns", { text: "山田 太郎\t\t要確認：電話番号\n佐藤 花子\t09012345678\t" });
+  const people = await send(tab, memo, "check", { name: "0", phone: "1" });
+  assert.deepEqual(sums(people.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
+  assert.deepEqual(Object.keys(screen(people).errors), ["1-phone", "1-email"]);
+  // 知らない見出しの表。空の行の後でも、選び直した行から取り込む。欄を間違えても、選んだものは残る
+  const text = "\n代表者名\t連絡先\n山田\t09000000001";
+  const columns = await send(tab, start, "columns", { text });
+  assert.match(main(columns.text), /2 行目「代表者名・連絡先」/);
+  assert.equal(sentOf(columns.text)["skip"], "1");
+  const wrong = await send(tab, columns, "check", { skip: "2" });
+  assert.equal(wrong.status, 400);
+  assert.equal(sentOf(wrong.text)["skip"], "2");
+  assert.match(wrong.text, /代表者名（例：山田）/);
+  const confirm = await send(tab, wrong, "check", { name: "0", phone: "1" });
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 1, fresh: 1, restored: 0, bad: 0 });
+  // 見出しの行を、1 人目と選んだとき
+  const headed = await send(tab, start, "columns", { text: `${HEADINGS}山田\t09000000001\t\t` });
+  const all = await send(tab, headed, "check", { skip: "0" });
+  assert.deepEqual(sums(all.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
+});
+
+test("貼り付けた表が空のときと、100 人を超えるときは、欄の内容を残して、わけを知らせる。100 人は、一度に取り込める", async (t) => {
+  const { app, tab } = await manager(t);
+  const start = await tab.get(PATH);
+  const list = (count: number) =>
+    HEADINGS + Array.from({ length: count }, (_, i) => `人 ${i}\t0900000${String(i).padStart(4, "0")}\t\t\n`).join("");
+  const empty = "名簿を、見出しの行と一緒に貼り付けてください。";
+  const many = "一度に取り込めるのは、100 人までです。分けて、貼り付けてください。";
+  for (const [text, error] of [
+    ["", empty],
+    [" \n\t\t\n", empty],
+    [HEADINGS, empty],
+    [list(101), many],
+    ["あ".repeat(200_001), many],
+  ] as const) {
+    const res = await send(tab, start, "columns", { text });
+    assert.deepEqual([res.status, screen(res).errors], [400, { text: error }]);
+    assert.equal(sentOf(res.text)["text"], text.replaceAll("\n", "\r\n"));
+  }
+  // 見出しと分からない行があっても、その後が 100 人までなら、選び直して進める。選び直さなければ、101 人になる
+  const unknown = list(100).replace(HEADINGS, "代表者名\t連絡先\t\t\n");
+  const columns = await send(tab, start, "columns", { text: unknown });
+  const over = await send(tab, columns, "check", { name: "0", phone: "1" });
+  assert.deepEqual([over.status, screen(over).errors], [400, { text: many }]);
+  assert.equal(sentOf(over.text)["text"], unknown.replaceAll("\n", "\r\n"));
+  const chosen = await send(tab, columns, "check", { skip: "1", name: "0", phone: "1" });
+  assert.deepEqual(sums(chosen.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
+  const confirm = await checked(tab, `\n\n${list(100)}\n`);
+  assert.deepEqual(sums(confirm.text), { ...COUNTS, total: 100, fresh: 100, restored: 0, bad: 0 });
+  assert.match(confirm.text, /data-people><summary>新しく入る人を見る（<b>100<\/b> 人）/);
+  await send(tab, confirm, "run", AGREED);
+  assert.equal(rows(app, "customer").length, 100);
+  // 画面を書き換えて 100 人を超えて送っても、入らない
+  const page = await tab.get(PATH);
+  const rowsText = Array.from({ length: 101 }, (_, i) => `${i},x${i},0800000${String(i).padStart(4, "0")},,`).join(
+    "\n",
+  );
+  const refused = await keeps(app, () =>
+    tab.post(PATH, { ...sentOf(page.text), rows: rowsText, ...AGREED, do: "run" }),
+  );
+  assert.equal(refused.status, 400);
+});
+
+test("欄に、タブや空白の付いた値を貼っても、確認の画面と同じ値が入る。画面を書き換えて、行の番号でないものを送っても、入らない", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, `${HEADINGS}\t09000000001\t\t`);
+  const fixed = await send(tab, confirm, "check", { "2-name": "\t=佐藤　花子 " });
+  assert.match(fixed.text, /<li>=佐藤 花子　09000000001<\/li>/);
+  await send(tab, fixed, "run", { ...AGREED, rows: `${sentOf(fixed.text)["rows"]}\n"2/../x","x","0311112222","",""` });
+  assert.deepEqual(saved(app), [["=佐藤 花子", "09000000001", null, null]]);
+});
+
+test("電話番号の無い人は、お客さんの画面で、メールアドレスがあれば、電話番号が空のまま直せる。どちらも無くはできず、番号のある人の番号は消せない", async (t) => {
+  const { app, tab } = await manager(t);
+  await send(
+    tab,
+    await checked(tab, `${HEADINGS}佐藤\t\tsato@example.jp\t\n山田\t09000000001\tyamada@example.jp\t`),
+    "run",
+    AGREED,
+  );
+  const [noPhone = "", withPhone = ""] = rows(app, "customer", "id").map(([id]) => `${LIST}/${String(id)}`);
+  const save = async (path: string, over: Values) => {
+    const own = await tab.get(path);
+    const seen = unescape(/name="seen" value="([^"]*)"/.exec(own.text)?.[1] ?? "");
+    const { name = "", phone = "", email = "", memberUntil = "" } = screen(own).values;
+    return tab.post(path, { do: "save", seen, name, phone, email, memberUntil, ...over });
+  };
+  const hint = "メールアドレスがあれば、空のままでも保存できます。";
+  assert.ok((await tab.get(noPhone)).text.includes(hint));
+  assert.ok(!(await tab.get(withPhone)).text.includes(hint));
+  assert.match((await save(noPhone, { name: "佐藤 花子", memberUntil: "2027-03-31" })).location ?? "", /done=saved/);
+  const kept = [
+    ["佐藤 花子", "", "sato@example.jp", "2027-03-31"],
+    ["山田", "09000000001", "yamada@example.jp", null],
+  ];
+  assert.deepEqual(saved(app), kept);
+  const required = { phone: "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。" };
+  for (const [path, over] of [
+    [noPhone, { email: "" }],
+    [withPhone, { phone: "" }],
+  ] as const) {
+    const res = await keeps(app, () => save(path, over));
+    assert.deepEqual([res.status, screen(res).errors], [400, required], path);
+  }
+  // 番号を入れたら、次からは、空にできない
+  assert.match((await save(noPhone, { phone: "090-2222-3333" })).location ?? "", /done=saved/);
+  assert.deepEqual(screen(await save(noPhone, { phone: "" })).errors, required);
+});
+
+test("使えるのは、代表者と管理者だけ。担当者には、入口も出さない", async (t) => {
+  const { app, tab } = await manager(t, "owner");
+  const entry = `<a class="btn btn-small" href="${PATH}">名簿をまとめて取り込む</a>`;
+  assert.ok((await tab.get(LIST)).text.includes(entry));
+  const confirm = await checked(tab, TABLE);
+  addStaff(app, "s2", "t1-member@example.jp", "t1", "member");
+  const member = await staffTab(app, "t1-member@example.jp");
+  const list = await member.get(LIST);
+  assert.equal(list.status, 200);
+  assert.ok(!list.text.includes("/import/"));
+  const run = `${RUNS}${crypto.randomUUID()}`;
+  await keeps(app, async () => {
+    for (const url of [PATH, run, `${TOP}/import/confirmed`]) assert.equal((await member.get(url)).status, 403, url);
+    for (const action of ["columns", "check", "run", "left"])
+      assert.equal((await member.post(PATH, { ...sentOf(confirm.text), ...AGREED, do: action })).status, 403, action);
+    assert.equal((await member.post(run)).status, 403);
+  });
+});
+
+test("ログインから 10 分を過ぎたら、画面は開く前に、送ったものは持ったまま、本人の確認を求める。確かめれば、続きから進める", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await checked(tab, TABLE);
+  const run = `${RUNS}${crypto.randomUUID()}`;
+  t.mock.timers.tick(10 * MINUTE + 1000);
+  assert.equal((await tab.get(PATH)).location, `/staff/login?next=${PATH}`);
+  assert.equal((await tab.get(run)).location, `/staff/login?next=${run}`);
+  assert.equal((await tab.post(run)).location, `/staff/login?next=${run}`);
+  const stale = await keeps(app, () => send(tab, confirm, "run", { ...AGREED, "4-phone": "0312345678" }));
+  assert.deepEqual([stale.status, screen(stale).heading], [403, "もう一度、本人の確認をしてください"]);
+  const login = `/staff/login?next=${TOP}/import/confirmed`;
+  assert.ok(stale.text.includes(`<a href="${login}" target="_blank">`));
+
+  // 新しいタブで本人を確かめて、元のタブで続ける
+  const other = await staffTab(app, OWNER);
+  assert.equal(screen(await other.get(`${TOP}/import/confirmed`)).heading, "本人の確認ができました");
+  const done = await other.post(PATH, sentOf(stale.text));
+  assert.deepEqual([screen(done).heading, sums(done.text)["added"]], ["取り込みました", 3]);
+  assert.equal(rows(app, "customer").length, 3);
+
+  // CSV の書き出しも同じ。確かめれば、送られたものから書き出す
+  const late = await tab.post(PATH, { do: "left", left: '"4","鈴木 次郎"' });
+  assert.equal(late.status, 403);
+  assert.match((await other.post(PATH, sentOf(late.text))).text, /\r\n"4","鈴木 次郎"\r\n$/);
+});
+
+test("回の番号の形でない URL は 404。まだ 1 人も届いていない回は、0 人として取り消せて、遅れて届いても入らない", async (t) => {
+  const { app, tab } = await manager(t);
+  for (const id of ["x", "1", "%0ax"]) {
+    assert.equal((await tab.get(RUNS + id)).status, 404, id);
+    assert.equal((await tab.post(RUNS + id)).status, 404, id);
+  }
+  const confirm = await checked(tab, TABLE);
+  const run = runOf(confirm.text);
+  assert.match(main((await tab.get(run)).text), /この回で入ったのは、0 人です。/);
+  await tab.post(run);
+  const late = await send(tab, confirm, "run", AGREED);
+  assert.deepEqual([late.location, rows(app, "customer").length], [run, 0]);
+});
+
+test("ひな形の CSV を配る", async (t) => {
+  const { tab } = await manager(t);
+  const file = await tab.get("/assets/customers.csv");
+  assert.deepEqual([file.status, file.headers.get("content-type")], [200, "text/csv; charset=utf-8"]);
+  assert.match(file.text, /"名前","電話番号","メールアドレス","メンバーの期限"\r\n$/);
+});

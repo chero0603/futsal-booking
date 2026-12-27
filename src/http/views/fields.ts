@@ -77,11 +77,11 @@ export const dateField = (v: FieldProps & { value: string; min: string; max: str
   );
 
 /** 改行を含む文章の欄 */
-export const areaField = (v: FieldProps & { value: string; maxlength: number }): Html =>
+export const areaField = (v: FieldProps & { value: string; maxlength?: number }): Html =>
   fieldFrame(
     v,
     (state) =>
-      html`<textarea id="${v.id}" name="${v.id}" rows="4" maxlength="${v.maxlength}"${state}>${v.value}</textarea>`,
+      html`<textarea id="${v.id}" name="${v.id}" rows="4"${v.maxlength ? html` maxlength="${v.maxlength}"` : ""}${state}>${v.value}</textarea>`,
   );
 
 /** いくつかの欄の組。errors のうち、組（id）のものを上に出す */

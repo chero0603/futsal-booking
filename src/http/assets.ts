@@ -7,6 +7,8 @@ import fieldRulesScript from "../client/field-rules.client.js";
 import formScript from "../client/form.client.js";
 import iconRulesScript from "../client/icon-rules.client.js";
 import iconScript from "../client/icon.client.js";
+import importRulesScript from "../client/import-rules.client.js";
+import importScript from "../client/import.client.js";
 import ledgerDragScript from "../client/ledger-drag.client.js";
 import ledgerScript from "../client/ledger.client.js";
 import locationScript from "../client/location.client.js";
@@ -16,13 +18,14 @@ import resendScript from "../client/resend.client.js";
 import scheduleScript from "../client/schedule.client.js";
 import shareScript from "../client/share.client.js";
 import { sha256 } from "../domain/hash.ts";
+import { CUSTOMERS_CSV } from "../domain/import.ts";
 import { CSS } from "./views/css.ts";
 
 export const assets = new Hono();
 
 /**
- * /assets/<名前> で配信する中身。入力欄の検査（form.js）は field-rules.js の規則を、アイコンの切り抜き（icon.js）は icon-rules.js の規則を
- * 使う
+ * /assets/<名前> で配信する中身。入力欄の検査（form.js）は field-rules.js の規則を、アイコンの切り抜き（icon.js）は icon-rules.js の規則を、
+ * 名簿の取り込み（import.js）は import-rules.js の規則を使う
  */
 const SOURCES = {
   "app.css": CSS,
@@ -35,6 +38,8 @@ const SOURCES = {
   "field-rules.js": fieldRulesScript,
   "icon.js": iconScript,
   "icon-rules.js": iconRulesScript,
+  "import.js": importScript,
+  "import-rules.js": importRulesScript,
   "ledger.js": ledgerScript,
   "ledger-drag.js": ledgerDragScript,
   "location.js": locationScript,
@@ -59,3 +64,6 @@ for (const [name, source] of Object.entries(SOURCES)) {
     return c.body(source, 200, { "content-type": `${type}; charset=utf-8`, "cache-control": cache });
   });
 }
+
+/** お客さんの名簿のひな形（src/features/import） */
+assets.get("/assets/customers.csv", (c) => c.body(CUSTOMERS_CSV, 200, { "content-type": "text/csv; charset=utf-8" }));

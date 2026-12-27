@@ -155,8 +155,9 @@ export const checkFields = (specs: FieldSpec[], values: Record<string, string>):
   });
 
 /** 招待や変更の宛先のメールアドレスを確かめる。Better Auth がコードを送れない形（ピリオドの連続など）も、使えないので断る */
+const SENDABLE = z.email();
 export const checkSendableEmail = (email: string): FieldError[] => {
   const invalid = checkFields([FIELDS.email], { email });
-  if (invalid.length || z.email().safeParse(email).success) return invalid;
+  if (invalid.length || SENDABLE.safeParse(email).success) return invalid;
   return errorOn("email", "このメールアドレスは使えません。別のメールアドレスを入力してください。");
 };
