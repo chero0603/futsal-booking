@@ -1,6 +1,6 @@
 // コートの予約の読み書き（docs/booking.md「予約」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
-import { BOOKING_STATUSES, MAX_AHEAD, newCode } from "../../domain/booking.ts";
+import { BOOKING_STATUSES, cancelerOf, MAX_AHEAD, newCode, sourceOf } from "../../domain/booking.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { ARRIVED_BY } from "../../domain/checkin.ts";
 import type { Actor, AuditAction } from "../../domain/audit.ts";
@@ -111,13 +111,14 @@ const insertBooking = (
   tenantId: string,
   v: NewBooking,
   { id, code, startAt, endAt, price }: Time & { id: string; code: string },
+  actor: Actor,
   now: Date,
 ) =>
   db
     .prepare(
       `INSERT INTO "booking" ("tenantId", "customerId", "id", "courtId", "startAt", "endAt", "kind", "price", "fees",
-         "teamName", "showName", "memo", "code", "createdAt")
-       SELECT ?1, ${SAME_CUSTOMER}, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18 WHERE changes() > 0`,
+         "teamName", "showName", "memo", "code", "createdAt", "source")
+       SELECT ?1, ${SAME_CUSTOMER}, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19 WHERE changes() > 0`,
     )
     .bind(
       ...customerKey(tenantId, v.customer),
@@ -133,6 +134,7 @@ const insertBooking = (
       v.memo,
       code,
       now.toISOString(),
+      sourceOf(actor.type),
     );
 
 /** 予約の行のとおりに、使う面をふさぐ文。取り消した予約ではふさがない */
@@ -167,7 +169,7 @@ async function addBookings(
     // 本人がネットで入れるときは、先の予約が上限に達していないこと
     saveCustomer(db, tenantId, v.customer, now, `?6 OR ${HAS_ROOM}`),
     ...bookings.flatMap((booking) => [
-      insertBooking(db, tenantId, v, booking, now),
+      insertBooking(db, tenantId, v, booking, actor, now),
       log("booking.create", booking.id, booking.detail),
       ...(booking.repriced ? [log("booking.change_price", booking.id, booking.repriced)] : []),
     ]),
@@ -232,27 +234,29 @@ const VISITS = { booking: "booking.visit", eventEntry: "entry.visit" } as const;
 export type Before = { id: string; status: string; cancelFee: number | null; version?: number };
 /**
  * 見ていたままの行（table）の、状態とキャンセル料を変える文。ほかの人が先に変えていれば、何もしない。when は、ほかの条件。予約は版も
- * 進めて、直している途中の人が、受付を消さないようにする
+ * 進めて、直している途中の人が、受付を消さないようにする。canceled は、取り消すときの、時刻と、操作した人
  */
 export function updateUnchanged(
   db: D1Database,
   table: keyof typeof VISITS,
   tenantId: string,
   before: Before,
-  after: { status: string; cancelFee: number | null },
+  { status, cancelFee, canceled }: { status: string; cancelFee: number | null; canceled?: { at: Date; actor: Actor } },
   when = "TRUE",
 ) {
   const isBooking = table === "booking";
   const [step, version] = isBooking ? [', "version" = "version" + 1', ' AND "version" = ?'] : ["", ""];
   return db
     .prepare(
-      `UPDATE "${table}" SET "status" = ?, "cancelFee" = ?, "arrivedBy" = ?${step}
+      `UPDATE "${table}" SET "status" = ?, "cancelFee" = ?, "arrivedBy" = ?, "canceledAt" = ?, "canceledBy" = ?${step}
          WHERE ${when} AND "tenantId" = ? AND "id" = ? AND "status" = ? AND "cancelFee" IS ?${version}`,
     )
     .bind(
-      after.status,
-      after.cancelFee,
-      after.status === "arrived" ? "staff" : null,
+      status,
+      cancelFee,
+      status === "arrived" ? "staff" : null,
+      canceled ? canceled.at.toISOString() : null,
+      canceled ? cancelerOf(canceled.actor.type) : null,
       tenantId,
       before.id,
       before.status,
@@ -292,7 +296,14 @@ export const cancelBooking = (
   now: Date,
   when = ACTIVE,
 ) => [
-  updateUnchanged(db, "booking", tenantId, before, { status: "canceled", cancelFee: fee }, when),
+  updateUnchanged(
+    db,
+    "booking",
+    tenantId,
+    before,
+    { status: "canceled", cancelFee: fee, canceled: { at: now, actor } },
+    when,
+  ),
   recordIfChanged(db, "booking.cancel", actor, before.id, now, { detail }),
   ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
   ...reoccupy(db, tenantId, before.id),

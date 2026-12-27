@@ -1,9 +1,10 @@
 // お客さんとコートの予約の、DB の読み書き（migrations/0005_booking.sql、src/infra/db/bookings.ts・customers.ts）。
 // 同じ枠の取り合いは test/court-use-db.test.ts、会員が自分で入れる予約は test/customer-db.test.ts。決まりは docs/booking.md「予約」
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { booked, booking, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
-import { beforeBatch } from "./d1.ts";
+import { booked, booking, event, facilityDb, h, log, noMail, span, STAFF, time } from "./booking.ts";
+import { beforeBatch, migrate, rowsOf } from "./d1.ts";
 
 const TARO = { name: "山田 太郎", phone: "09000000001", email: null };
 const MAIL = { ...TARO, email: "taro@example.jp" };
@@ -448,4 +449,88 @@ test("その日に始まる予約を、時刻の順に、同じ時刻ならコ�
     ["0 時", "夜の C", "夜の A", "夜の B"],
   );
   assert.deepEqual(found[0], await bookings.find("t1", String(found[0]?.id)), "予約の画面と同じ中身");
+});
+
+// ---------- 集計に要る記録（docs/booking-staff.md「数字」） ----------
+
+/** ネットで予約する会員 */
+const byMember = (userId: string) => ({ actor: { type: "member", id: userId, device: "iPhone・Safari" } }) as const;
+/** 金曜の start 時から 1 時間の、C コートの予約 */
+const hour = (start: number) => booking({ courtId: "C", ...span(h(start), h(start + 1)) });
+
+test("予約を取り消すと、日時と、お客さんと施設のどちらが取り消したかが残る。受付の操作と、もう取り消した予約では、変わらない", async () => {
+  const { bookings, rows } = facilityDb();
+  const add = async (start: number) => (await bookings.add("t1", hour(start), log(), noMail)) ?? assert.fail();
+  const [byStaff, bySelf, byGuest, visited] = [await add(10), await add(11), await add(12), await add(13)];
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 24, 3, minute));
+  const guest = { actor: { type: "guest", id: "", device: "" }, detail: "" } as const;
+  assert.ok(await bookings.cancel("t1", booked(byStaff), 0, log(), null, at(1)));
+  assert.ok(await bookings.cancel("t1", booked(bySelf), 0, { ...byMember("u1"), detail: "" }, null, at(2)));
+  assert.ok(await bookings.cancel("t1", booked(byGuest), 0, guest, null, at(3)));
+  assert.equal(await bookings.cancel("t1", booked(bySelf), 0, log(), null, at(4)), false, "2 回め");
+  await bookings.visit("t1", booked(visited), { status: "noShow", cancelFee: 0, detail: "" }, STAFF, at(5));
+  assert.deepEqual(rows("booking", "canceledAt", "canceledBy"), [
+    [at(1).toISOString(), "staff"],
+    [at(2).toISOString(), "customer"],
+    [at(3).toISOString(), "customer"],
+    [null, null],
+  ]);
+});
+
+test("退会でまとめて取り消した予約とイベントの申し込みは、お客さんが取り消したものになる", async () => {
+  const { addUser, bookings, events, entries, ownBookings, rows } = facilityDb();
+  const now = new Date("2026-12-23T05:30:00.000Z");
+  const taro = addUser("u1", MAIL.email);
+  const { actor } = byMember("u1");
+  await bookings.add("t1", { ...hour(10), customer: MAIL }, log(), noMail, now);
+  const eventId = (await events.add("t1", event({ courtIds: ["A"] }), STAFF, now)) ?? assert.fail();
+  const found = (await events.find("t1", eventId)) ?? assert.fail();
+  const entry = { event: found, customer: { ...MAIL, ...taro }, counts: { general: 1 }, price: 1500, fees: [] };
+  assert.ok(await entries.add("t1", entry, { actor, detail: "" }, () => null, now));
+  const seen = await ownBookings.upcoming(taro, now);
+  assert.equal(seen.length, 2);
+  const cancels = seen.map((own) => ({ booking: own, fee: 0, detail: "", mail: null, opened: null }));
+  assert.ok(await ownBookings.leave(taro, seen, cancels, actor, null, now));
+  for (const table of ["booking", "eventEntry"])
+    assert.deepEqual(
+      rows(table, "status", "canceledAt", "canceledBy"),
+      [["canceled", now.toISOString(), "customer"]],
+      table,
+    );
+});
+
+test("予約の入口が残る。本人がネットで入れたものは「ネット」、毎週の予約と、スタッフが入れたものは「スタッフ」になる", async () => {
+  const { addUser, bookings, rows } = facilityDb();
+  const taro = addUser("u1", MAIL.email);
+  const net = { ...hour(10), customer: { ...MAIL, ...taro } };
+  assert.equal(typeof (await bookings.reserve("t1", net, byMember("u1"), noMail)), "object");
+  const guest = { actor: { type: "guest", id: "", device: "" } } as const;
+  assert.equal(
+    typeof (await bookings.reserve("t1", { ...hour(12), customer: { ...MAIL, userId: null } }, guest, noMail)),
+    "object",
+  );
+  const weekly = { ...hour(11), times: [time(), time(span(h(19), h(21), "2027-01-01"))] };
+  assert.ok(await bookings.add("t1", weekly, log(), noMail));
+  assert.deepEqual(rows("booking", "source"), [["online"], ["online"], ["staff"], ["staff"]]);
+});
+
+test("記録を始める前からある予約と申し込みの、入口と取り消した日時は、分からないまま（空）にする。入口には、決まった値しか入らない", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, { to: "0012" });
+  db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('t1', 't1', 't1', '');
+    INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('A', 't1', 'A', 1);
+    INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('c', 't1', '', '', '');
+    INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "prices", "closeHours",
+      "showName") VALUES ('e', 't1', 'pickup', '', '', '[]', '1', '2', 15, '{}', 1, 1);
+    INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName",
+      "showName", "code", "createdAt", "status") VALUES ('b', 't1', 'A', 'c', '1', '2', '', 0, '[]', '', 1, '1', '', 'canceled');
+    INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "customerId", "counts", "people", "price", "fees", "code", "createdAt",
+      "status") VALUES ('n', 't1', 'e', 'c', '{}', 1, 0, '[]', '2', '', 'canceled')`);
+  migrate(db, { from: "0012" });
+  for (const table of ["booking", "eventEntry"]) {
+    assert.deepEqual(rowsOf({ db }, table, "source", "canceledAt", "canceledBy"), [[null, null, null]], table);
+    for (const source of ["online", "staff", "import"]) db.exec(`UPDATE "${table}" SET "source" = '${source}'`);
+    assert.throws(() => db.exec(`UPDATE "${table}" SET "source" = 'phone'`), /CHECK/, table);
+    assert.throws(() => db.exec(`UPDATE "${table}" SET "canceledBy" = 'guest'`), /CHECK/, table);
+  }
 });

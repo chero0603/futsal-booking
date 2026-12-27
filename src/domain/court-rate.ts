@@ -27,7 +27,7 @@ export type CourtRate = { days: number[]; start: number; end: number; prices: Re
 type Span = Pick<CourtRate, "days" | "start" | "end">;
 
 /** 日付（日本時間の YYYY-MM-DD）の区分。祝日は、曜日によらず「祝」 */
-const dayType = (date: string) => (isHoliday(date) ? HOLIDAY : weekday(date) || 7);
+export const dayType = (date: string) => (isHoliday(date) ? HOLIDAY : weekday(date) || 7);
 
 /** その日に使う料金 */
 function ratesOn(rates: CourtRate[], date: string) {

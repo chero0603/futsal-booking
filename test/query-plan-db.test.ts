@@ -1,6 +1,7 @@
 // 予約とお客さんが増えても、読む行が増えないこと（索引で引く計画になること）を確かめる。D1 は、読んだ行の数で料金が決まる
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { booking, facilityDb, h, log, noMail, span } from "./booking.ts";
 
 const TARO = { userId: "u1", email: "taro@example.jp" };
@@ -62,4 +63,36 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
   };
   for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
+});
+
+test("毎晩の、営業時間の控えは、コートと日が増えても、流す文も、受け取る行も、渡す値も増えない。料金は、コートで引く", async () => {
+  const { db, binding, hook } = facilityDb();
+  const addRate = db.prepare(
+    `INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices")
+     SELECT "id" || ?1, "tenantId", "id", '[1,2,3,4,5,6,7,8]', ?1 * 60, ?1 * 60 + 60, '{"general":{"visitor":1,"member":1}}' FROM "court"`,
+  );
+  const night = async (day: number) => {
+    const sent: string[] = [];
+    hook.before = (sql, batch = []) => void sent.push(...(sql === "BEGIN" ? batch : [sql]));
+    await recordCourtDays(binding, new Date(Date.UTC(2026, 11, day, 18, 23)));
+    hook.before = () => {};
+    return sent;
+  };
+  addRate.run(10);
+  const few = await night(1);
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+    INSERT INTO "court" ("id", "tenantId", "name", "position") SELECT 'c' || i, 't1', 'c' || i, i FROM n`);
+  for (const hour of [11, 12, 13]) addRate.run(hour);
+  // 止まっていた 3 日分を、300 面の施設の分も含めて、まとめて控える
+  assert.deepEqual(await night(4), few);
+  assert.equal(db.prepare(`SELECT count(*) AS "n" FROM "courtDay"`).get()?.["n"], 5 + 3 * 305);
+  const plan = few.flatMap((sql) =>
+    db
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all()
+      .map((row) => String(row["detail"])),
+  );
+  const rates = plan.filter((step) => /\br\b/.test(step));
+  assert.ok(rates.length);
+  for (const step of rates) assert.match(step, /^SEARCH r USING INDEX courtRate_court \(courtId=\?\)/);
 });

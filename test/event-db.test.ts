@@ -588,6 +588,27 @@ test("中止すると、申し込んでいる全員にメールが届き、申�
   assert.equal(rows("mailOutbox").length, 3, "2 回めは、送らない");
 });
 
+test("申し込みを取り消すと、日時と、お客さんと施設のどちらが取り消したかが残る。中止で取り消しになった分は、施設になる。先に取り消した分は変わらない", async () => {
+  const db = await setUp();
+  const { entries, events, id, rows } = db;
+  const people = ["a", "b", "c"].map((name) => ({ userId: null, email: `${name}@example.jp` }));
+  const ids: string[] = [];
+  for (const who of people) ids.push((await enter(db, id, who)) ?? assert.fail());
+  const [a = "", b = ""] = ids;
+  const at = (minute: number) => new Date(NOW.getTime() + minute * 60_000);
+  const canceled = () => rows("eventEntry", "canceledAt", "canceledBy");
+  const guest = { actor: { type: "guest", id: "", device: "iPhone・Safari" }, detail: "" } as const;
+  await entries.cancel("t1", { ...entered(a), eventId: id }, 0, guest, null, null, at(1));
+  await entries.cancel("t1", { ...entered(b), eventId: id }, 0, log(), null, null, at(2));
+  const before = [
+    [at(1).toISOString(), "customer"],
+    [at(2).toISOString(), "staff"],
+  ];
+  assert.deepEqual(canceled(), [...before, [null, null]]);
+  assert.equal(await events.cancel("t1", { id, version: 1, decidedAt: null }, log(), NOTICE, at(3)), true);
+  assert.deepEqual(canceled(), [...before, [at(3).toISOString(), "staff"]]);
+});
+
 test("受付番号がほかの申し込みと重なったら、作り直す", async (t) => {
   const db = await setUp();
   const bytes = [1, 1, 2].map((n) => new Uint8Array(8).fill(n));

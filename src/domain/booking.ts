@@ -1,4 +1,5 @@
 // 予約の規則（docs/booking.md「予約」「ネットの予約」）
+import type { ActorType } from "./audit.ts";
 import { type CancelFee, feeAt, feeText, sortFees } from "./cancel-fee.ts";
 import { DAY_END, quote, type RateKind, yen } from "./court-rate.ts";
 import type { BookingRules } from "./facility.ts";
@@ -8,6 +9,13 @@ import { busyOn, type CourtUse, meets, type Period, placeText, schedule, startTi
 /** 予約の状態。arrived は受付済み、noShow は来なかった（visit.ts） */
 export const BOOKING_STATUSES = ["booked", "arrived", "noShow", "canceled"] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
+
+/**
+ * 予約と申し込みの入口（どこから入ったか）と、取り消した側。どちらも、操作した人の種類で決まり、後で集計に使う
+ * （docs/booking-staff.md「数字」）
+ */
+export const sourceOf = (actor: ActorType) => (actor === "staff" ? "staff" : "online");
+export const cancelerOf = (actor: ActorType) => (actor === "staff" ? "staff" : "customer");
 
 /** 直すことも取り消すこともできる予約か。来なかった予約は、受付の前に戻してから */
 export const isActive = (status: BookingStatus) => status === "booked" || status === "arrived";
