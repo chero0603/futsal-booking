@@ -100,7 +100,7 @@ const NAME_PAIRS = [
   { family: "familyname", given: "givenname" },
 ];
 /** 姓の列かもしれない見出し。あれば、「名前」の列に、名だけが入っているかもしれない */
-const FAMILY_NAME = /姓|苗字|名字|^氏$|surname|lastname|familyname/;
+const FAMILY_NAME = /姓|苗字|名字|氏(?!名)|surname|lastname|familyname/;
 
 /** 見出しから、記号と空白、全角・半角の違い、「（必須）」などを除く */
 const plainHeading = (text: string) =>
@@ -122,7 +122,7 @@ export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["
   const isSplit = texts.some((text) => FAMILY_NAME.test(text));
   return {
     name: at(pair ? [pair.family] : isSplit ? FULL_NAME : [...FULL_NAME, ...NAME]),
-    givenName: at(pair ? [pair.given] : []),
+    givenName: pair ? at([pair.given]) : "",
     phone: at(PHONE),
     email: at(EMAIL),
     memberUntil: at(MEMBER_UNTIL),

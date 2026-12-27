@@ -266,6 +266,7 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
     [["姓", "名", "氏名"], { name: "氏名" }],
     [["名前", "お名前（姓）", "お名前（名）"], { name: "お名前（姓）", givenName: "お名前（名）" }],
     [["名前", "旧姓", "氏名"], { name: "氏名" }],
+    [["氏名（カナ）", "名前"], { name: "名前" }],
   ];
   for (const [headings, expected] of cases)
     assert.deepEqual(guessed(headings), { ...NONE, ...expected }, headings.join());
