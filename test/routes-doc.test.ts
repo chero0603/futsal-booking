@@ -27,7 +27,6 @@ function docRoutes(heading: string, file = "docs/security.md"): string[] {
   return [...new Set(routes)].sort();
 }
 
-/** Better Auth の API の 1 つ（関数に付いた path と options） */
 test("docs の security.md・security-admin.md・security-staff.md・security-booking.md「登録・認証の守り」のルートの表は、アプリのルートとちょうど一致する", async () => {
   const code = [...new Set((await codeRoutes()).map(({ method, path }) => `${method} ${path}`))].sort();
   assert.ok(code.includes("POST /signup") && code.length > 40, `ルートを読めていない: ${code.join(", ")}`);
