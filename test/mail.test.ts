@@ -90,7 +90,11 @@ test("会員登録のお知らせ: 新規登録で入力したアドレスが会
   assert.equal(m.to, "taro@example.jp");
   assert.equal(m.subject, "【テスト会員】会員登録についてのお知らせ");
   assert.doesNotMatch(m.text, /\d{6}/, "コードは書かない");
-  assert.match(signUpTakenMail(config, "taro@example.jp", "Google")?.text, /マイページで Google を追加/);
+  // アプリのマイページでは足せないので、ブラウザで開いてもらう（docs/rules.md「アプリでのログイン」）
+  assert.match(
+    signUpTakenMail(config, "taro@example.jp", "Google")?.text,
+    /ブラウザ（Safari や Chrome など）でテスト会員を開き、.*マイページで Google を追加/,
+  );
 });
 
 test("メールアドレスの変更の通知（前のアドレスへ）: 変えた日時と、伏せた新しいアドレスと、心当たりが無いときの案内を書く", () => {
@@ -164,7 +168,7 @@ test("通知のメールの本文: 何があったか、日時と内容、操作
   );
   assert.equal(
     signUpTakenMail(config, to, "LINE")?.text,
-    `テスト会員の会員登録で、このメールアドレスが入力されました。\n\nこのメールアドレスは会員登録済みです。メールアドレスでログインしてから、マイページで LINE を追加してください。\nお心当たりが無い場合は、このメールは破棄してください。${footer}`,
+    `テスト会員の会員登録で、このメールアドレスが入力されました。\n\nこのメールアドレスは会員登録済みです。ブラウザ（Safari や Chrome など）でテスト会員を開き、メールアドレスでログインしてから、マイページで LINE を追加してください。\nお心当たりが無い場合は、このメールは破棄してください。${footer}`,
   );
   assert.equal(
     emailChangedMail(config, to, WHEN, "ne*@example.jp")?.text,

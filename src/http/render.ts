@@ -17,8 +17,9 @@ export function doneNotice(c: C, notices: Map<string, string>) {
 
 /** 画面で使うスクリプト（/assets/<files>.js）。並べた順に読み込む。fetches は、自分のサイトの API や画面を読むか */
 const SCRIPTS = [
-  // アプリへの知らせ。使うかは、画面によらず render が決める
+  // アプリへの知らせと頼み、アプリに知らせる、開いた画面。使うかは、画面によらず render が決める
   { use: "app", files: ["app"], fetches: false },
+  { use: "opened", files: ["opened"], fetches: false },
   // 本人を確かめ終わった後の、コードを入れる画面
   { use: "confirmed", files: ["confirmed"], fetches: false },
   { use: "passkey", files: ["passkey"], fetches: true },
@@ -54,8 +55,9 @@ export async function render(
     status?: 200 | 400 | 403 | 404 | 429 | 503 | undefined;
   } = {},
 ) {
+  const app = inApp(c);
   // アプリは、知らせてきた画面を、アドレスだけで開き直すことがある（送った後の画面は、送り直さないと開けない）
-  const uses = { ...opts, app: inApp(c) && c.req.method === "GET" };
+  const uses = { ...opts, app, opened: app && c.req.method === "GET" };
   const used = SCRIPTS.filter(({ use }) => uses[use]);
   if (used.length) c.set("csp", used.some(({ fetches }) => fetches) ? CSP_FETCH : CSP_SCRIPT);
   if (opts.location) c.set("location", true);

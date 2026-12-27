@@ -4,7 +4,7 @@ import { inApp } from "./in-app.ts";
 import { getSession, withNext } from "./session.ts";
 import type { Push } from "./views/push.ts";
 
-/** いまの設定。next は、設定した後に戻る画面（無ければマイページ）。アプリに頼めるのは、GET で開いた画面だけ（render.ts） */
+/** いまの設定。next は、設定した後に戻る画面（無ければマイページ）。入力の誤りを出した画面では、押すと、打った内容が消えるので、出さない */
 export async function pushOf(c: C, next?: string): Promise<Push> {
   const s = inApp(c) && c.req.method === "GET" ? await getSession(c) : null;
   return s && { isOn: await c.var.store.pushDevices.has(s.session.id), action: withNext("/push", next) };

@@ -17,6 +17,7 @@ import {
   type Own,
   sharePath,
 } from "../../http/own-booking.ts";
+import { topLink } from "../../http/in-app.ts";
 import { render } from "../../http/render.ts";
 import { RESERVATIONS } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
@@ -104,8 +105,7 @@ const onShared = (run: (c: C, booking: Shared, path: string) => Response | Promi
   const body = messageBody({
     heading: "このリンクは、もう使えません",
     text: "共有が止められたか、リンクが途中で切れています。送ってくれた人に、新しいリンクを聞いてください。",
-    href: "/",
-    link: "トップへ",
+    ...topLink(c),
   });
   return render(c, "このリンクは、もう使えません", body, { status: 404 });
 };

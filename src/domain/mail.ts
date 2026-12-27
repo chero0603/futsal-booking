@@ -65,7 +65,8 @@ export const newDeviceMail = (config: AppConfig, to: string, when: string, label
 
 /**
  * 新規登録で入力したメールアドレスが、ほかの会員のものだったときのお知らせ（確認コードの代わりに送る）。
- * 画面では会員かどうかを知らせないので、そのアドレスの持ち主にだけ、ログインしてから追加する方法を伝える
+ * 画面では会員かどうかを知らせないので、そのアドレスの持ち主にだけ、ログインしてから追加する方法を伝える。アプリのマイページでは
+ * 追加できない（docs/rules.md「アプリでのログイン」）ので、ブラウザで開いてもらう
  */
 export const signUpTakenMail = (config: AppConfig, to: string, provider: "LINE" | "Google") =>
   compose(
@@ -73,7 +74,7 @@ export const signUpTakenMail = (config: AppConfig, to: string, provider: "LINE" 
     to,
     "会員登録についてのお知らせ",
     `${config.appName}の会員登録で、このメールアドレスが入力されました。\n\n` +
-      `このメールアドレスは会員登録済みです。メールアドレスでログインしてから、マイページで ${provider} を追加してください。\n` +
+      `このメールアドレスは会員登録済みです。ブラウザ（Safari や Chrome など）で${config.appName}を開き、メールアドレスでログインしてから、マイページで ${provider} を追加してください。\n` +
       `お心当たりが無い場合は、このメールは破棄してください。`,
   );
 

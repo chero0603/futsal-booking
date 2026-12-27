@@ -413,11 +413,19 @@ await step(
 );
 
 await step(
-  "アプリのマイページでログアウトすると、そのタブにログイン画面が出る。予約の一覧で、この端末での確認を終えても同じ",
+  "アプリのマイページでログアウトすると、そのタブにログイン画面が出る。入力を断られた画面からでも、アプリに伝わる。予約の一覧で、この端末での確認を終えても同じ",
   async () => {
     // アプリは、打ちかけのあるほかのタブも、すぐに読み直す（前の人の内容を残さない）
     const leaving = [{ type: "sent", isLeaving: true }];
     await member.goto(`${B}/mypage`);
+    await member.locator("#public-profile summary").tap();
+    await member.fill("#username", "");
+    told.length = 0;
+    await press(member, "保存");
+    await arrive(member, "/mypage/public-profile", "マイページ");
+    await member.locator("[data-error-summary]").waitFor();
+    await sleep(500); // 知らせが届くのを待つ
+    assert.deepEqual(told, [{ type: "sent", isLeaving: false }], "断られた画面は、開いたとは知らせない");
     told.length = 0;
     await press(member, "ログアウト");
     await arrive(member, "/login", "ログイン・会員登録");

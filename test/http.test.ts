@@ -189,6 +189,8 @@ test("CSS の内容に応じて読み込み先を変え、旧版のキャッシ�
 test("自前のスクリプトと CSS を、種類とキャッシュの期限を付けて配信する", async (t) => {
   const tab = startApp(t).browser();
   for (const [name, file] of [
+    ["app.js", "app.client.js"],
+    ["opened.js", "opened.client.js"],
     ["confirmed.js", "confirmed.client.js"],
     ["resend.js", "resend.client.js"],
     ["entry.js", "entry.client.js"],
