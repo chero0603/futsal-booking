@@ -20,6 +20,34 @@
   // アイコンの切り抜き（icon.client.js）でも使う
   globalThis.memberAuthForm = { show };
 
+  /**
+   * 押している間に欄を離れたときにためておく、誤りを出す・消す動き。押していなければ null。すぐに動かすと、画面がずれて、押したボタンが
+   * マウスや指の下から逃げ、1 回目の押しが効かない。指では、離した（pointerup）後で欄を離れるので、押し終わる（click）まで待つ
+   */
+  let held = null;
+  let timer;
+  function release() {
+    clearTimeout(timer);
+    const checks = held ?? [];
+    held = null;
+    for (const check of checks) check();
+  }
+  /** ms 後に出す。その前にまた押したら、押し終わるまで待つ */
+  function releaseAfter(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(release, ms);
+  }
+  const on = (type, run) => document.addEventListener(type, run, true);
+  on("pointerdown", () => {
+    clearTimeout(timer);
+    held ??= [];
+  });
+  on("click", () => releaseAfter(0));
+  // 右のボタンや、押せないボタンでは、click が来ない。iPhone で画面を拡大していると、click は、離してから 0.35 秒遅れて来る
+  on("pointerup", () => releaseAfter(500));
+  // 押すのをやめて、画面を送った、メニューが出た、リンクを引っぱった、キーを打った
+  for (const type of ["pointercancel", "contextmenu", "dragstart", "keydown"]) on(type, release);
+
   for (const input of document.querySelectorAll("input[data-rule]")) {
     const { rule, label } = input.dataset;
     const optional = !input.hasAttribute("aria-required");
@@ -37,7 +65,9 @@
       if (input.value === "") return;
       const normalized = normalizeField(rule, input.value);
       if (normalized !== input.value) input.value = normalized;
-      show(input, errorOf(input.value));
+      const check = () => show(input, errorOf(input.value));
+      if (held) held.push(check);
+      else check();
     });
     input.addEventListener("input", () => {
       // 誤りが出ている欄だけ、直ったらすぐ消す（新しい誤りは、欄を離れるまで出さない）

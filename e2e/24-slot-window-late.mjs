@@ -8,6 +8,7 @@ import { becomes, fullDate, PHONE, textOf, wait, WIDE } from "./facility.mjs";
 import { db } from "./harness.mjs";
 import { step, unexpected } from "./helpers.mjs";
 import {
+  BEFORE,
   cell,
   day,
   dismiss,
@@ -19,6 +20,7 @@ import {
   pick,
   press,
   receives,
+  repaint,
   sheet,
   today,
   total,
@@ -111,6 +113,73 @@ await step(
     }
   },
 );
+
+/**
+ * この後の取り直しの返事を、窓を閉じた直後の、ブラウザが閉じたことを知らせる（close）より前に使わせる。知らせは次に描き直すときに
+ * 来るので、描き直しの遅い端末で、この順になる。返事が来るまでブラウザを止めて（同期の XMLHttpRequest）、時間によらず、必ずこの順にする
+ */
+const answerBeforeClose = (page) =>
+  page.evaluate(() => {
+    const dialog = document.querySelector("dialog");
+    window.fetch = async (url) => {
+      if (dialog.open)
+        await new Promise((resolve) => new MutationObserver(resolve).observe(dialog, { attributes: true }));
+      const request = new XMLHttpRequest();
+      request.open("GET", url, false);
+      request.send();
+      return { text: async () => request.responseText };
+    };
+  });
+/** 閉じた知らせが済んだ後の、窓と URL */
+async function afterClose(page) {
+  await repaint(page);
+  return page.evaluate(() => ({ url: location.href, isOpen: document.querySelector("dialog").open }));
+}
+await step("窓を閉じた直後に取り直しの返事が来ても、窓は閉じたままで、開く前の表に戻る", async () => {
+  for (const { options, close } of [
+    { options: PHONE, close: (page) => sheet(page).getByRole("link", { name: "閉じる" }).click() },
+    { options: WIDE, close: (page) => page.keyboard.press("Escape") },
+  ]) {
+    const page = await open(options);
+    await page.goto(PAGE);
+    await press(page, "B", 19);
+    await answerBeforeClose(page);
+    await page.goBack();
+    assert.deepEqual(await afterClose(page), { url: PAGE, isOpen: false });
+
+    // 選んだ返事を待つ間に閉じたとき。履歴を戻すのは 1 回だけなので、もう 1 回「戻る」と、前の画面へ行く
+    await page.goto(BEFORE);
+    await page.goto(PAGE);
+    await press(page, "B", 19);
+    await answerBeforeClose(page);
+    await pick(page, "20:00 1時間");
+    await close(page);
+    await page.waitForURL(PAGE);
+    assert.deepEqual(await afterClose(page), { url: PAGE, isOpen: false });
+    await page.goBack();
+    await page.waitForURL(BEFORE);
+
+    // 枠を選んだところから開いた窓でも、同じ
+    await page.goto(`${PAGE}?court=hayase-A&date=${day}&start=960`);
+    await total(page, "16:00〜18:00 16,000円");
+    await answerBeforeClose(page);
+    await pick(page, "17:00 1時間");
+    await close(page);
+    assert.deepEqual(await afterClose(page), { url: `${PAGE}?from=${day}`, isOpen: false });
+    await page.context().close();
+  }
+  // PC で、窓を開いたまま、ほかの ○ を押したとき
+  const page = await open(WIDE);
+  await page.goto(PAGE);
+  await press(page, "A", 12);
+  await answerBeforeClose(page);
+  const { x, y } = await cell(page, "C", 20).boundingBox();
+  await page.mouse.click(x + 5, y + 5);
+  assert.equal((await afterClose(page)).isOpen, true);
+  await total(page, "20:00〜22:00 16,000円");
+  await framed(page, ["C"], 20, 22);
+  await page.context().close();
+});
 
 /** 枠が埋まる */
 const fill = (court, hour, date = day) =>
