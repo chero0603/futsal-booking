@@ -3,9 +3,9 @@
 // securityReviewPaths か dependencyFiles を変えたか）は、標準エラー出力に出す。PR の差分が空なら、何も渡さずに止まる。
 // 使い方: node kit/review-input.mjs <PR 番号>                                  … 1 回目: PR の差分と要件
 //         node kit/review-input.mjs <PR 番号> <前の SHA> <前の回に止めた指摘のファイル>
-//                                                           … 2 回目: 前に審査した SHA からの差分と、前の回に止めた指摘
-// 2 回目は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたら、合格していてもやり直す。
-// 3 回目からは始めずに止まる（直しては見つける、を繰り返さないため）。人が続けると決めたときだけ、最後に --continue を付ける
+//                                                           … 2 回目以降: 前に審査した SHA からの差分と、前の回に止めた指摘
+// 2 回目以降は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたら、合格していてもやり直す。
+// 回数では止めない（理由は docs/dev-process.md の「審査」）
 // 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
 // PR の本文。依存のファイル（kit.config.json の dependencyFiles）を変えた PR と Dependabot の PR には、依存の観点（と、
 // docs.dependencyReview に書いた、このリポジトリに固有の観点）も渡す。
@@ -20,7 +20,6 @@ import { basename, join, resolve } from "node:path";
 import { capture, fetchDefault, reviewTarget, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
 import {
-  MAX_ROUNDS,
   passedCommit,
   reviewedCommit,
   reviewedLine,
@@ -39,10 +38,8 @@ const run = (command, args) => execFileSync(command, args, { encoding: "utf8", m
 const REQUIREMENT_AUTHORS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 const USAGE =
-  "使い方: node kit/review-input.mjs <PR 番号> [<前に審査した SHA> <前の回に止めた指摘のファイル>] [--continue]";
-const args = process.argv.slice(2);
-const continued = args.at(-1) === "--continue";
-const [number, since, noted, ...rest] = continued ? args.slice(0, -1) : args;
+  "使い方: node kit/review-input.mjs <PR 番号> [<前に審査した SHA> <前の回に止めた指摘のファイル>]（何回目でも同じ。ほかの指定は付けない）";
+const [number, since, noted, ...rest] = process.argv.slice(2);
 if (!/^\d+$/.test(number ?? "") || (since !== undefined && !/^[0-9a-f]{7,40}$/.test(since)) || rest.length) stop(USAGE);
 if (since !== undefined && noted === undefined) {
   stop(
@@ -72,15 +69,11 @@ let before = null;
 let secured = null;
 if (reviews.length) {
   const me = capture("gh", "api", "user", "--jq", ".login");
-  if (!me.ok || !me.out) stop(`審査の回数を確かめられませんでした（${me.err}）。`);
+  if (!me.ok || !me.out) stop(`前の回までの審査を確かめられませんでした（${me.err}）。`);
   const mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
   const rounds = Math.max(0, ...mine.map(roundOf));
   before = reviewedCommit(mine.at(-1) ?? "");
   secured = passedCommit("セキュリティ", number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
-  if (rounds >= MAX_ROUNDS && !continued)
-    stop(
-      `この PR は ${rounds} 回審査しました。${rounds + 1} 回目は始めません。残った指摘と、直す・分ける・見送るの案を PR にコメントして、人の判断を待ってください（ほかの Issue は進めてよい）。人が審査を続けると決めたときだけ、最後に --continue を付けてください。`,
-    );
 }
 // 違うコミットからの差分を渡すと、修正の一部を誰も見ないまま合格になる
 if (since && !before)

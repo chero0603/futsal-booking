@@ -39,7 +39,7 @@ test("agent-review の記録が無い・合格でない・審査した後に PR 
   for (const state of ["failure", "error", "pending"]) {
     assert.match(agentReviewBlocker({ ...reviewed, state }, FP) ?? "", /合格していません/, state);
   }
-  assert.match(agentReviewBlocker(reviewed, "e".repeat(64)) ?? "", /差分が変わっています。.*2 回目の審査/);
+  assert.match(agentReviewBlocker(reviewed, "e".repeat(64)) ?? "", /差分が変わっています。.*次の回の審査/);
   // 以前の形の記録（指紋の無い説明）は、どの差分を審査したか分からないので通さない
   assert.match(
     agentReviewBlocker({ state: "success", description: "審査の止める指摘を解消" }, FP) ?? "",
