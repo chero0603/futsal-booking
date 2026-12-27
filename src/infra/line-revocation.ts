@@ -125,7 +125,7 @@ async function comeBack(
   }
   if (!done) throw backWith("other");
   const before = await unseal(secrets.authSecret, REVOKED_COOKIE, ctx.getCookie(REVOKED_COOKIE) ?? "");
-  const mark = revokedMark(before, done.account, new Date());
+  const mark = revokedMark(before ?? "", done.account, new Date());
   const sealed = await seal(secrets.authSecret, REVOKED_COOKIE, mark);
   ctx.setCookie(REVOKED_COOKIE, sealed, cookieOptions(config, FRESH_AGE_SEC));
   if (linePermission(done.lines, mark, true) !== "revoked") throw backWith("more");

@@ -15,10 +15,10 @@ export type RevokeFailure = "cancelled" | "failed" | "other" | "more";
 /** 取り消した印の Cookie（暗号化する）。画面を読み込み直しても、本人確認を挟んでも、LINE の画面をもう一度通らなくてよいようにする */
 export const REVOKED_COOKIE = "line_revoked";
 /** 印の中身。取り消した時刻を、ログイン方法の行の番号（LINE の識別子は入れない）から引く */
-const readMark = (mark: string | null) =>
-  new Map([...(mark ?? "").matchAll(/(\d+) (\S+)/g)].map(([, at, account]) => [account, Number(at)]));
-/** 前の印 mark（無ければ null）に、ログイン方法の行 account の許可を at に取り消したことを足す。LINE を 2 つ以上登録している会員は、1 つずつ取り消す */
-export const revokedMark = (mark: string | null, account: string, at: Date) =>
+const readMark = (mark: string) =>
+  new Map([...mark.matchAll(/(\d+) (\S+)/g)].map(([, at, account]) => [account, Number(at)]));
+/** 前の印 mark（無ければ空）に、ログイン方法の行 account の許可を at に取り消したことを足す。LINE を 2 つ以上登録している会員は、1 つずつ取り消す */
+export const revokedMark = (mark: string, account: string, at: Date) =>
   [...readMark(mark).set(account, at.getTime())].map(([id, time]) => `${time} ${id}`).join("\n");
 
 /**
@@ -28,10 +28,10 @@ export const revokedMark = (mark: string | null, account: string, at: Date) =>
 export type LinePermission = "none" | "ask" | "revoked" | "kept";
 /** このまま解除か退会をすると、LINE に許可が残るか。画面から送られた値も渡せる */
 export const isLeft = (permission: string | undefined) => permission === "ask" || permission === "kept";
-/** lines は、会員が登録している LINE、mark は、Cookie の印（無ければ null）、canAsk は、LINE の画面へ送れるか */
+/** lines は、会員が登録している LINE、mark は、Cookie の印（無ければ空）、canAsk は、LINE の画面へ送れるか */
 export function linePermission(
   lines: { id: string; updatedAt: Date }[],
-  mark: string | null,
+  mark: string,
   canAsk: boolean,
 ): LinePermission {
   if (!lines.length) return "none";

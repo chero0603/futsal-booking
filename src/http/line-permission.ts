@@ -19,7 +19,7 @@ import { BY_YOURSELF } from "./views/line-permission.ts";
 export const loadLinePermission = async (c: C, userId: string) =>
   linePermission(
     await c.var.store.lines.list(userId),
-    await c.var.cookies.get(c, REVOKED_COOKIE),
+    (await c.var.cookies.get(c, REVOKED_COOKIE)) ?? "",
     c.env.config.providers.line && !inApp(c),
   );
 
