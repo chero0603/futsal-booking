@@ -25,12 +25,28 @@ const HOW_TO = html`<h2>使い方</h2>
 <ul>
 <li>空いている所を押すと、予約か休業を入れられます。</li>
 <li>予約・イベント・休業を押すと、内容が出ます。直すことも、複製することも、やめることもできます。</li>
+<li>取り消した予約は、その日の表の下に出ます。押すと、内容とキャンセル料が出ます。</li>
 <li class="by-mouse">空いている所をなぞると、その長さで入れられます。</li>
 <li class="by-mouse">予約・イベント・休業をつかんで動かすと、別の時間・コート・日に移せます。右の端を引くと、長さが変わります。変える前に、確かめる欄が出ます。</li>
 <li class="by-mouse">Ctrl キー（Mac は option キー）を押しながら動かすと、もとを残したまま、動かした先に複製できます。</li>
 <li class="by-mouse">申し込みの入ったイベントと、終わったイベントは、動かせません。複製はできます。</li>
 <li class="by-mouse">動かしている途中でやめるときは、Esc キーを押します。</li>
 </ul>`;
+
+/** 取り消した予約の 1 件。opened は、施設の中の人にだけ渡す（id は予約の ID、current は、いま選んでいるか） */
+export type Canceled = {
+  hours: string;
+  court: string;
+  opened: { id: string; name: string; fee: string; href: string; current: boolean } | null;
+};
+/** その日の表の下に出す、取り消した予約。行の id は、開いている間に 1 件増えても、見ている行が入れ替わらないように付ける */
+export const canceledView = (list: Canceled[]) => html`<div class="canceled"><h3>取り消した予約</h3>
+<ul>${list.map(({ hours, court, opened }) => {
+  const place = html`<b><span class="keep">${hours}</span> ${court}</b>`;
+  return opened
+    ? html`<li id="c-${opened.id}"><a href="${opened.href}"${opened.current ? raw(' aria-current="true"') : ""}>${place} <span>${opened.name}</span> <small>キャンセル料 ${opened.fee}</small></a></li>`
+    : html`<li>${place}</li>`;
+})}</ul></div>`;
 
 /** コートか料金がまだ無いときに、表の代わりに出す文。settings は、足す画面（使えない役割なら null） */
 const emptyBody = (settings: string | null) => html`<section>

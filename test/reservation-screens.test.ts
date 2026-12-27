@@ -26,7 +26,7 @@ import {
   type Tab,
   TARO,
 } from "./flows.ts";
-import { beforeWrite, cells, FRIDAY, h, names, NOW, plain, TOP } from "./ledger.ts";
+import { beforeWrite, canceledOn, cells, FRIDAY, h, names, NOW, plain, TOP } from "./ledger.ts";
 import { book, facts, locate, MAP, mainOf, taken, termsOf, umi } from "./reserve.ts";
 import { forReview } from "./review.ts";
 
@@ -526,7 +526,7 @@ test("施設が公開をやめても、停止中でも、入っている予約�
 const LEAVE = "/account/delete";
 /** 退会の画面の、見出しごとに並ぶ予約 */
 const leaving = (html: string) =>
-  [...html.matchAll(/<section><h2>(.*?)<\/h2>(.*?)<\/section>/gs)].map(([, heading = "", body = ""]) => [
+  [...html.matchAll(/<section><h2>([^<]*予約)<\/h2>(.*?)<\/section>/gs)].map(([, heading = "", body = ""]) => [
     heading,
     ...names(body, /<li>(.*?)<\/li>/gs).map(plain),
   ]);
@@ -561,6 +561,16 @@ test("予約が残っている会員が退会の画面を開くと、1 件ごと
     ["booked", null],
   ]);
   assert.deepEqual(rows(app, "eventEntry", "status", "cancelFee"), [["canceled", 0]]);
+  // 施設のスタッフは、台帳の表の下から、退会した人の予約とキャンセル料を開ける
+  addStaff(app, "s1", OWNER, "t1", "member");
+  const staff = await staffTab(app, OWNER);
+  const { text } = await staff.get(`${TOP}/schedule?date=${FRIDAY}`);
+  assert.deepEqual(canceledOn(text), ["19:00〜21:00 Aコート 退会したお客さん キャンセル料 8,000円"]);
+  const [href = ""] = names(text, /<li id="c-[^"]*"><a href="([^"#]*)/g);
+  assert.match(
+    plain((await staff.get(href)).text),
+    /退会したお客さん .*取り消した予約です。キャンセル料は、8,000円です。/,
+  );
 });
 
 test("使っている最中の予約は、取り消さないことと、記録が残って名前と連絡先が消えることを画面に出して、取り消さずに退会する", async (t) => {
@@ -570,7 +580,7 @@ test("使っている最中の予約は、取り消さないことと、記録�
   const page = await tab.get(LEAVE);
   assert.deepEqual(leaving(page.text), [["使っている最中の予約", "2026年12月23日（水） 14:00〜15:00 うみ・Aコート"]]);
   assert.match(page.text, /<p>この予約は、取り消しません。施設には記録が残り、お名前と連絡先は消します。<\/p>/);
-  assert.doesNotMatch(plain(page.text), /キャンセル料/);
+  assert.doesNotMatch(plain(page.text), /キャンセル料(：|の合計)/);
   assert.deepEqual(screen(page).actions, [`${LEAVE} 退会する`], "取り消す予約は無い");
   assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "booking", "id", "status", "cancelFee"), [[id, "booked", null]]);
@@ -652,7 +662,7 @@ test("退会すると、施設のお客さんの行から名前と連絡先が�
   const before = rows(app, "booking");
   assert.match(
     (await tab.get("/account/delete")).text,
-    /<p>予約した施設からも、お名前・電話番号・メールアドレスを消します。施設には、予約の記録（日時・コート・料金など）だけが残ります。<\/p>/,
+    /<li>予約とイベントの申し込みの記録（日時・コート・料金・[^<]*お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが書いたメモは、書かれたまま残ります。<\/li>/,
   );
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "customer", "userId", "email", "name", "phone"), [[null, null, "", ""]]);

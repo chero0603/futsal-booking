@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { filled, fullDate, openAs as openStaff, PHONE, press, WIDE } from "./facility.mjs";
+import { filled, fits, fullDate, openAs as openStaff, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, log, one } from "./harness.mjs";
 import { step, waitMail } from "./helpers.mjs";
 import { day, follow, form, free, MANAGER, MEMBER, NEW, OWNER, panel, table, TOP, unfold, uses } from "./ledger.mjs";
@@ -320,30 +320,50 @@ await step(
   },
 );
 
-await step("取り消すと、規定のキャンセル料か 0 円が記録され、枠はすぐ空く", async () => {
-  const cancel = async (label) => {
+await step(
+  "取り消すと、規定のキャンセル料か 0 円が記録され、枠はすぐ空く。取り消した予約は、PC でもスマホでも、その日の表の下から開ける",
+  async () => {
+    const cancel = async (label) => {
+      await unfold(page, "この予約を取り消す");
+      await press(page, label);
+      await panel(page).getByText("取り消した予約です。").waitFor();
+      return panel(page).innerText();
+    };
+    const mark = log.length;
+    await page.goto(booked);
+    assert.match(await panel(page).innerText(), /受付番号\s+\d{4} \d{4}/);
     await unfold(page, "この予約を取り消す");
-    await press(page, label);
-    await panel(page).getByText("取り消した予約です。").waitFor();
-    return panel(page).innerText();
-  };
-  const mark = log.length;
-  await page.goto(booked);
-  assert.match(await panel(page).innerText(), /受付番号\s+\d{4} \d{4}/);
-  await unfold(page, "この予約を取り消す");
-  await panel(page).getByText("規定のキャンセル料は、10,000円（50%）です。").waitFor();
-  await unfold(page, "この予約を取り消す");
-  assert.match(await cancel("規定どおりで取り消す"), /キャンセル料は、10,000円です。/);
-  const mail = await waitMail((m) => m.to === "taro-kawabe@example.com", mark);
-  assert.match(mail.subject, /予約を取り消しました$/);
-  await guest.goto(GUEST);
-  await free(guest, "A", "19時").waitFor();
+    await panel(page).getByText("規定のキャンセル料は、10,000円（50%）です。").waitFor();
+    await unfold(page, "この予約を取り消す");
+    assert.match(await cancel("規定どおりで取り消す"), /キャンセル料は、10,000円です。/);
+    const mail = await waitMail((m) => m.to === "taro-kawabe@example.com", mark);
+    assert.match(mail.subject, /予約を取り消しました$/);
+    await guest.goto(GUEST);
+    await free(guest, "A", "19時").waitFor();
 
-  const { location } = await desk.client.post(NEW, form("川辺 花子", "09011110002"));
-  await page.goto(B + location);
-  assert.match(await cancel("0円で取り消す"), /キャンセル料は、0円です。/);
-  assert.deepEqual(await uses(page, "A"), []);
-});
+    const { location } = await desk.client.post(NEW, form("川辺 花子", "09011110002"));
+    await page.goto(B + location);
+    assert.match(await cancel("0円で取り消す"), /キャンセル料は、0円です。/);
+    assert.deepEqual(await uses(page, "A"), []);
+
+    const canceled = (at) => at.locator(`#d-${day}`).getByRole("link", { name: /キャンセル料/ });
+    await table(page);
+    // 同じ時刻に始まる、同じコートの 2 件は、どちらが先でもよい
+    const listed = await Promise.all((await canceled(page).all()).map(textOf));
+    assert.deepEqual(
+      new Set(listed),
+      new Set([
+        "19:00〜21:00 Aコート 川辺 花子 キャンセル料 0円",
+        "19:00〜22:00 Aコート 川辺 太郎 キャンセル料 10,000円",
+      ]),
+    );
+    assert.equal(await page.locator(".canceled").count(), 1, "ほかの日には出ない");
+    await table(phone.page);
+    await fits(phone.page);
+    await canceled(phone.page).filter({ hasText: "10,000円" }).tap();
+    await panel(phone.page).getByText("取り消した予約です。キャンセル料は、10,000円です。").waitFor();
+  },
+);
 
 await step(
   "2 人のスタッフが同じ枠に同時に入れると、1 件だけが入り、もう一方には「先に予約が入りました」と出る",
