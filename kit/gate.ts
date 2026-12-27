@@ -31,7 +31,7 @@ export function agentReviewBlocker(
   if (!fingerprint)
     return "PR の差分を読めませんでした。既定ブランチを取り込んで push してから、もう一度実行してください";
   if (status.description !== agentReviewDescription(fingerprint)) {
-    return "審査した後に PR の差分が変わっています。/pr-merge の 2 回目の審査を行ってください";
+    return "審査した後に PR の差分が変わっています。/pr-merge の次の回の審査を行ってください";
   }
   return null;
 }

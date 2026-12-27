@@ -21,14 +21,12 @@ type Target = { head: string; fingerprint: string; security: boolean };
 export function reviewVerdict({ head, fingerprint, security }: Target) {
   return `判定 ${head} 要件合格 正しさ合格 セキュリティ${security ? "合格" : "対象外"} ${fingerprint}`;
 }
-/** 不合格のときも審査の結果のコメントに付ける行。2 回目に、どこからの修正かを確かめるため */
+/** 不合格のときも審査の結果のコメントに付ける行。次の回に、どこからの修正かを確かめるため */
 export const reviewedLine = (head: string) => `審査したコミット ${head}`;
 /** 審査の結果のコメントから、審査したコミットを読む。無ければ null */
 export const reviewedCommit = (body: string): string | null =>
   /^(?:審査したコミット|判定) ([0-9a-f]{40})(?= |\r?$)/m.exec(body)?.[1] ?? null;
 
-/** 決まった手順で審査する回数。これで決まらないときは、審査を重ねずに人が決める */
-export const MAX_ROUNDS = 2;
 /** 審査の結果のコメントなら何回目か。ほかのコメントなら 0 */
 export const roundOf = (body: string): number =>
   Number(/^## 審査の結果（([1-9]\d*) 回目）\r?(?:\n|$)/.exec(body)?.[1] ?? 0);
