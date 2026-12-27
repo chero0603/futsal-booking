@@ -15,9 +15,8 @@ import {
 } from "../../domain/audit.ts";
 import type { Emit } from "../../domain/log.ts";
 import { TENANT_ROLE_IDS } from "../../domain/tenant.ts";
-import { all } from "./rows.ts";
+import { all, paged, pageRange } from "./rows.ts";
 
-const PAGE_SIZE = 50;
 const actionLabels = new Map<string, string>(Object.entries(AUDIT_ACTIONS).map(([action, v]) => [action, v.label]));
 
 /** reason は管理者が入力した理由、detail は対象のコートと時間や、前と後の金額 */
@@ -103,10 +102,6 @@ const tenantRow = historyRow.extend({
   role: z.enum(TENANT_ROLE_IDS).nullable(),
   detail: z.string().nullable(),
 });
-
-/** 1 件多く読んだ行を、1 ページ分と、続きがあるかに分ける */
-const paged = <T>(rows: T[]) => ({ entries: rows.slice(0, PAGE_SIZE), hasNext: rows.length > PAGE_SIZE });
-const pageRange = (page: number) => [PAGE_SIZE + 1, (page - 1) * PAGE_SIZE];
 
 export const auditLogStore = (db: D1Database) => ({
   /**

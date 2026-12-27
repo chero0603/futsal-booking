@@ -69,7 +69,9 @@ const CLOSED = [
   "GET /staff/t/:id/events/:eventId/edit",
   "GET /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "GET /staff/t/:id/events/:eventId/entries/new",
+  "GET /staff/t/:id/events/ended",
   "GET /staff/t/:id/events/new",
+  "GET /staff/t/:id/events/recent",
   "POST /staff/t/:id/events/:eventId/cancel",
   "POST /staff/t/:id/events/:eventId/edit",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/cancel",
@@ -381,6 +383,8 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
   const hidden = await make(tab, { name: "合宿の回", date: "2026-12-26", showName: "" });
   const list = (await external.get(EVENTS)).text;
   assert.deepEqual(names(list, /<li>\s*<strong[^>]*>.*?<a href="([^"]*)">/gs), [paths.event, hidden]);
+  assert.match(list, /<a href="\/staff\/t\/t1\/schedule">台帳<\/a>のその日の表から開けます/);
+  assert.doesNotMatch(list, /\/events\/(recent|ended)|複製する|終わったイベントを見る/);
   const page = await external.get(paths.event);
   assert.equal(screen(page).heading, "エンジョイ個サル");
   assert.match(plain(page.text), /申し込み 2 \/ 15人/);
@@ -391,7 +395,12 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
     assert.doesNotMatch(html, /class="btn/);
   }
   assert.equal((await external.get(`${EVENTS}/none`)).status, 404);
-  assert.deepEqual(screen(await tab.get(EVENTS)).links, [`${EVENTS}/new イベントを作る`]);
+  assert.deepEqual(screen(await tab.get(EVENTS)).links, [
+    `${EVENTS}/recent イベントを作る`,
+    `${EVENTS}/ended 終わったイベントを見る`,
+    `${paths.event}/copy 複製する`,
+    `${hidden}/copy 複製する`,
+  ]);
   assert.deepEqual(screen(await tab.get(paths.event)).links, [
     `${paths.event}/edit 直す`,
     `${paths.event}/copy 複製する`,
