@@ -251,6 +251,41 @@ test("登録の完了の途中で会員がログインした後に、できた�
   assert.deepEqual(rows(app, "session", "userId"), [["u1"]]);
 });
 
+/** 登録を済んだ印にし、離れたかを確かめる文 */
+const FINISH = 'UPDATE "verification" SET "value" = ? WHERE "identifier" = ?';
+
+test("登録の完了の途中で離れた後に、離れたかを確かめる問い合わせが失敗しても、そのブラウザのログインは、後の操作のまま", async (t) => {
+  t.mock.method(console, "error", () => {});
+  /** 離れた後に失敗する問い合わせ。残るログインの行は、作ったログインを消せたか、作れなかったときだけ、後の操作のものだけになる */
+  const failures: [string, boolean, (sql: string, batch: string[]) => boolean][] = [
+    ["確かめる文だけ", false, (_, batch) => batch.includes(FINISH)],
+    ["作ったログインを消す文も", true, (sql, batch) => batch.includes(FINISH) || /^DELETE FROM "session"/i.test(sql)],
+    ["ログインを作る文も", false, (sql, batch) => batch.includes(FINISH) || /^insert into "session"/i.test(sql)],
+  ];
+  for (const { name, user, leave } of LEAVES) {
+    for (const [failure, isKept, fails] of failures) {
+      const { app, tab, press } = await pressing(t);
+      app.hook.before = async (sql) => {
+        if (!CREATE_USER.test(sql)) return;
+        app.hook.before = () => {};
+        await leave(t, app, tab);
+        app.hook.before = (next, batch = []) => {
+          if (fails(next, batch)) throw new Error("D1 の失敗");
+        };
+      };
+      const result = await press();
+      app.hook.before = () => {};
+      const at = `${name}・${failure}`;
+      const { status, heading, links } = screen(result);
+      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", ["/login ログイン画面へ"]], at);
+      assert.deepEqual(result.headers.getSetCookie(), [], at);
+      const mine = await tab.get("/mypage");
+      assert.deepEqual([mine.status, mine.text.includes(TARO)], user ? [200, true] : [302, false], at);
+      assert.equal(rows(app, "session", "userId").length, (user ? 1 : 0) + (isKept ? 1 : 0), at);
+    }
+  }
+});
+
 test("LINE で始めた人が、届いたコードで登録を完了する途中で離れても、同じ", async (t) => {
   for (const { name, user, leave } of LEAVES) {
     const app = startApp(t);

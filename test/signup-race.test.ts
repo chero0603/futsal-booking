@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
-import { signIn } from "./flows.ts";
+import { screen, signIn } from "./flows.ts";
 
 const EMAIL = "hanako@example.jp";
 const FORM = { username: "はなこ" };
@@ -297,19 +297,22 @@ test("会員ができた後にログイン状態を作れなかったら、会�
   assert.equal((await tab.post("/signup", FORM)).location, "/login?error=signup_busy");
 });
 
-test("会員ができた後に、済んだ印へ書き換えられなくても、登録は完了し、「登録をやめる」に、やめたとは伝えない", async (t) => {
+test("会員ができた後に、済んだ印へ書き換えられず、端末が離れたか分からなければ、登録は完了と伝えてログインしてもらい、「登録をやめる」に、やめたとは伝えない", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
   for (const failure of [null, /^insert into "session"/i]) {
     const { app, tab } = await signingUp(t);
     app.hook.before = (sql, batch = []) => {
       if (batch.includes('UPDATE "verification" SET "value" = ? WHERE "identifier" = ?') || failure?.test(sql)) fail();
     };
-    const { location } = await tab.post("/signup", FORM);
-    assert.equal(location, failure ? "/login?error=signup_registered" : "/mypage/area?done=registered");
+    const page = await tab.post("/signup", FORM);
     app.hook.before = () => {};
-    assert.equal(count(app, "user"), 1);
-    if (!failure) assert.equal((await tab.get("/mypage?done=registered")).status, 200, "ログインしている");
+    assert.deepEqual([page.status, screen(page).heading], [200, "会員登録は完了しました"]);
+    assert.match(page.text, /確かめたメールアドレスで、ログインしてください。/);
+    assert.doesNotMatch(page.text, /この端末で/, "離れたとは言い切らない");
+    assert.deepEqual([count(app, "user"), count(app, "session")], [1, 0]);
     assert.equal((await tab.post("/signup/cancel")).location, "/login?error=signup_busy");
+    assert.equal((await tab.get("/login")).status, 200);
+    assert.equal((await signIn(app, tab, EMAIL)).location, "/mypage", "同じブラウザで、ログインできる");
   }
   assert.deepEqual(
     errors.mock.calls.map((c) => /"event":"([^"]+)"/.exec(String(c.arguments[0]))?.[1]),

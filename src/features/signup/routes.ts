@@ -118,16 +118,25 @@ async function signUpPage(
 const initialEmail = (data: SignUpData) => data.entered?.email ?? data.draftEmail ?? "";
 
 /**
- * 登録の処理が進んでいる間に、この端末が離れた（始め直し・会員のログイン・ログアウト）が、会員はできたとき。いまのログインを置き換えず、
- * 登録した人に、ログインしてもらう。いまログインしている人の画面へ移らないよう、転送せずに、ここで知らせる
+ * 登録の処理が進んでいる間に、この端末が離れた（始め直し・会員のログイン・ログアウト）か。unknown は、D1 の障害などで、確かめられなかった。
+ * ログインの Cookie を渡すのは、離れていない（stayed）と確かめられたときだけ
  */
-const leftPage = (c: C) =>
+type Leaving = "stayed" | "left" | "unknown";
+const NOT_SIGNED_IN: Record<Exclude<Leaving, "stayed">, string> = {
+  left: "登録の処理が進んでいる間に、この端末で、ログアウトや、別のログインなどの操作があったため、ログインはしていません。",
+  unknown: "登録の後の処理で問題が起きたため、ログインはしていません。",
+};
+/**
+ * 会員はできたが、この端末が離れたか、離れたか分からないとき。いまのログインを置き換えず、登録した人に、ログインしてもらう。いまログイン
+ * している人の画面へ移らないよう、転送せずに、ここで知らせる
+ */
+const notSignedInPage = (c: C, why: keyof typeof NOT_SIGNED_IN) =>
   render(
     c,
     "会員登録",
     messageBody({
       heading: "会員登録は完了しました",
-      text: "登録の処理が進んでいる間に、この端末で、ログアウトや、別のログインなどの操作があったため、ログインはしていません。会員の画面を使うときは、確かめたメールアドレスで、ログインしてください。",
+      text: `${NOT_SIGNED_IN[why]}会員の画面を使うときは、確かめたメールアドレスで、ログインしてください。`,
       href: "/login",
       link: "ログイン画面へ",
     }),
@@ -143,13 +152,17 @@ async function complete(c: C, s: Active, email: string, username: string) {
   if (taken !== "done") return c.redirect(taken === "busy" ? BUSY : "/login?error=signup_expired");
   /**
    * 受け取った印を済んだ印にし、処理の間に、この端末が離れていたかを返す。離れていれば、作ったログイン（session）は消える。会員はもうできている
-   * ので、書き換えられなくても登録は完了とする（印は処理中のまま残る）
+   * ので、書き換えられなくても登録は完了とし（印は処理中のまま残る）、渡さないログインを消す（消せなくても、だれにも渡らない）
    */
-  const finish = (session: string | null) =>
-    signUps.finish(s.tokenHash, session).catch(() => {
+  const finish = async (session: string | null): Promise<Leaving> => {
+    try {
+      return (await signUps.finish(s.tokenHash, session)) ? "left" : "stayed";
+    } catch {
       c.var.emit({ event: "signup.finish_failed" });
-      return false;
-    });
+      if (session) await c.var.store.sessions.removeByToken(session).catch(() => {});
+      return "unknown";
+    }
+  };
   /**
    * 思いがけない失敗。会員ができていない（調べて確かめられた）ときだけ、送り直せるよう途中の情報を戻す。この端末が離れていれば戻さず、一時画像も
    * 消す。会員ができた後の失敗（ログイン状態を作れなかったなど）なら、登録は済んでいるので、ログインしてもらう
@@ -161,7 +174,8 @@ async function complete(c: C, s: Active, email: string, username: string) {
       throw error;
     }
     c.var.emit({ event: "signup.complete_failed" });
-    if (await finish(null)) return leftPage(c);
+    const leaving = await finish(null);
+    if (leaving !== "stayed") return notSignedInPage(c, leaving);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   };
   let res: Response;
@@ -189,7 +203,8 @@ async function complete(c: C, s: Active, email: string, username: string) {
   // 登録の完了を、確認済みメールアドレスに知らせる
   sendLater(c, accountRegisteredMail(c.env.config, email, formatJst(new Date())));
   // 離れたかは、ログインの Cookie を渡す直前に確かめる
-  if (await finish(await sessionToken(res))) return leftPage(c);
+  const leaving = await finish(await sessionToken(res));
+  if (leaving !== "stayed") return notSignedInPage(c, leaving);
   // 登録を終えたときに 1 回だけ、お住まいの地域を選ぶ画面をはさむ。もともと行くはずだった画面へは、そこから進む
   // （src/features/mypage/area.ts）
   const done = iconFailed ? "registered-icon-failed" : "registered";
