@@ -392,6 +392,44 @@ test("メモと注意は、空にして保存すると消える。HTML の記号
   assert.match(plain(empty.text), / お客さんのメモ メモはありません。 メモと注意を書く /);
 });
 
+test("注意は、お客さんの画面・台帳の予約・イベントの名簿に、「注意：」の付いた帯で出る。書いていない人には出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  const hour = (at: number) => ({ start: String(h(at)), end: String(h(at + 1)), price: "8000", quoted: "8000" });
+  const event = await make(tab, { date: FRIDAY, start: String(h(15)), end: String(h(17)) });
+  for (const people of [1, 2]) enter(app, event, people);
+  const path = await add(tab, { phone: PHONE });
+  const id = path.split("/").at(-1) ?? "";
+  app.db.prepare(`UPDATE "eventEntry" SET "customerId" = ? WHERE "people" = 1`).run(id);
+  const own = await book(tab, hour(10));
+  const canceled = await book(tab, hour(11));
+  await press(tab, canceled, "施設の都合で、0円で取り消す");
+  const other = await book(tab, { ...hour(12), phone: "09000000002", known: "09000000002", name: "佐藤 花子" });
+  const pages = [path, own, canceled, event];
+  for (const url of pages) assert.deepEqual(cautions((await tab.get(url)).text), [], url);
+
+  await writeNote(tab, path, { note: "5 番コートを好む", caution: "大声の苦情あり" });
+  for (const url of pages) assert.deepEqual(cautions((await tab.get(url)).text), ["注意：大声の苦情あり"], url);
+  assert.deepEqual(cautions((await tab.get(other)).text), []);
+  // 名簿では、その人の行にだけ、名前のそばに出る。受付は、いつもどおり押せる
+  const roster = async () => {
+    const list = (await tab.get(event)).text.split('<ol class="entries visits roster">')[1] ?? "";
+    return names(list, /<li id="e-[^>]*>(.*?)<\/li>/gs).map(plain);
+  };
+  t.mock.timers.setTime(timeOf(FRIDAY, h(15)).getTime());
+  assert.deepEqual(
+    (await roster()).map((row) => row.replace(/受付番号 \S+ \S+/, "受付番号")).sort((a, b) => a.length - b.length),
+    [
+      "申し込んだ人 09000000000 2人 0円 受付番号 受付 来なかった 取り消す",
+      "山田 太郎 注意：大声の苦情あり 09000000001 1人 0円 受付番号 受付 来なかった 取り消す",
+    ],
+  );
+  const entry = String(app.db.prepare(`SELECT "id" FROM "eventEntry" WHERE "people" = 1`).get()?.["id"]);
+  await press(tab, event, "受付", `${event}/entries/${entry}/`);
+  assert.match((await roster()).find((row) => row.startsWith("山田")) ?? "", /注意：大声の苦情あり .* 受付済み 戻す/);
+  // お客さんのメモは、お客さんの画面にだけ出る
+  for (const url of [own, event, TOP]) assert.doesNotMatch((await tab.get(url)).text, /5 番コートを好む/, url);
+});
+
 const CLASH =
   "error: 見ている間に、ほかの人も直していました。ほかの人が書いた文を、欄の下に出しました。残す文を確かめて、もう一度「保存する」を押してください。";
 /** 欄の下に出る、ほかの人が書いた文 */

@@ -54,11 +54,12 @@ function closedOf(o: OpenedFacility, booking: Booking) {
 }
 
 function bookingPage(c: C, o: OpenedFacility, booking: Booking, error: string | null = null) {
-  const { id, startAt, name, phone, teamName, showName, email, price, memo, status } = booking;
+  const { id, startAt, name, phone, teamName, showName, email, price, memo, status, caution } = booking;
   const date = dateOf(startAt);
   const path = `/bookings/${id}`;
   const panel = bookingPanel({
     name: customerText(name, " 様"),
+    caution,
     close: linkTo(c, o, "/schedule", { date }, date),
     notice: noticeOf(c),
     facts: [

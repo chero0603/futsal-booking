@@ -143,6 +143,35 @@ test("「今日」の一番上に、やることが件数つきで出て、1 件
   assert.deepEqual(await seen(), NOTHING);
 });
 
+test("注意のある人の予約には、「今日」の行に帯が出る。受付も、来なかったも、いつもどおり押せる", async (t) => {
+  const { app, tab, paths, html } = await onFriday(
+    t,
+    h(20),
+    { start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" },
+    { start: String(h(12)), end: String(h(13)), price: "8000", quoted: "8000" },
+    { ...HANAKO, court: "B", price: "18000", quoted: "18000" },
+  );
+  app.db.exec(
+    `UPDATE "customer" SET "note" = '5 番コートを好む', "caution" = '大声 <苦情>' WHERE "name" = '山田 太郎'`,
+  );
+  const [first = "", second = ""] = paths;
+  const cautions = (page: string) =>
+    names(page, /<li id="b-[^>]*>(.*?)<\/li>/gs).map((row) => names(row, /<p class="caution">(.*?)<\/p>/g).join());
+  const before = await html();
+  assert.deepEqual(cautions(before), ["注意：大声 &lt;苦情&gt;", "注意：大声 &lt;苦情&gt;", ""]);
+  assert.match(list(before)[0] ?? "", /^10:00〜11:00 Aコート 山田 太郎 注意：大声 &lt;苦情&gt; 8,000円 /, "名前のそば");
+  assert.deepEqual(rowOf(before, first), { state: null, buttons: ["受付", "来なかった"] });
+  assert.doesNotMatch(before, /5 番コートを好む/);
+  await visit(tab, first, "受付");
+  await visit(tab, second, "来なかった");
+  assert.deepEqual(saved(app), [
+    ["arrived", null],
+    ["noShow", 8000],
+    ["booked", null],
+  ]);
+  assert.deepEqual(cautions(await html()), ["注意：大声 &lt;苦情&gt;", "注意：大声 &lt;苦情&gt;", ""]);
+});
+
 test("やることは、どの日を見ていても出る。使い続けるかの確認は、担当者には出ない", async (t) => {
   const { app, tab } = await opened(t);
   addMember(app, "m1", "2026-12-31");

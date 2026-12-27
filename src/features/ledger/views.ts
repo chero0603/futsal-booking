@@ -14,7 +14,7 @@ import {
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Board, boardView } from "../../http/views/schedule.ts";
-import { feeForm } from "../../http/views/visit.ts";
+import { cautionBand, feeForm } from "../../http/views/visit.ts";
 
 /** メモと、休業の理由の長さの上限 */
 export const MAX_MEMO = 200;
@@ -294,9 +294,10 @@ const factList = (facts: Facts) =>
 
 const copyLink = (href: string) => html`<a class="btn btn-line" href="${href}">複製する</a>`;
 
-/** 予約の欄。name は、お客さんの名前（敬称つき） */
+/** 予約の欄。name は、お客さんの名前（敬称つき）、caution は、スタッフがお客さんについて書いた注意 */
 export const bookingPanel = (v: {
   name: string;
+  caution: string;
   close: string;
   notice: string | null;
   facts: Facts;
@@ -317,6 +318,7 @@ export const bookingPanel = (v: {
   };
 }): Html => html`
 ${panelHead(v.name, v.close)}
+${cautionBand(v.caution)}
 ${alert(v.notice, "info")}
 ${v.closed ? html`<p><strong>${v.closed.text}</strong></p>` : ""}
 ${v.closed?.visit ? html`<p><a href="${v.closed.visit}">「今日」の画面</a>で受付の前に戻すと、直したり、取り消したりできます。</p>` : ""}

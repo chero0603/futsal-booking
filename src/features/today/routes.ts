@@ -33,7 +33,7 @@ export const today = new Hono<AppEnv>();
 
 /** 受け付ける人に見せる、予約の行 */
 const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
-  const { id, courtId, name, teamName, price, code } = booking;
+  const { id, courtId, name, teamName, price, code, caution } = booking;
   const top = `/staff/t/${o.tenant.id}/bookings/${id}`;
   return {
     id,
@@ -42,6 +42,7 @@ const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
     name: customerText(name),
     href: top,
     teamName,
+    caution,
     price: yen(price),
     code: codeText(code),
     state: stateOf(booking),
