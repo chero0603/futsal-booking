@@ -36,7 +36,7 @@ const TIMEOUT_MS = 8000;
 const stateSchema = z.object({
   callbackURL: revokeFrom,
   codeVerifier: z.string(),
-  serverContext: z.object({ member: z.string() }),
+  serverContext: z.object({ member: z.string(), choose: z.boolean() }),
 });
 const channelToken = z.object({ access_token: z.string().min(1) });
 const memberTokens = channelToken.extend({ id_token: z.string().min(1) });
@@ -114,8 +114,10 @@ async function comeBack(
   const parsed = stateSchema.safeParse(await parseGenericState(ctx, state, STATE).catch(() => null));
   if (!parsed.success) return forget();
   const { callbackURL, codeVerifier, serverContext } = parsed.data;
-  const { member } = serverContext;
-  const backWith = (line: RevokeFailure) => ctx.redirect(`${callbackURL}?line=${line}`);
+  const { member, choose } = serverContext;
+  /** わけを付けて戻す。違う LINE でやり直すとき（isChoosing）は、その途中でやめても、次も LINE を選び直せるように引き継ぐ */
+  const backWith = (line: RevokeFailure, isChoosing = choose) =>
+    ctx.redirect(`${callbackURL}?line=${line}${isChoosing ? "&choose=1" : ""}`);
   // LINE の画面にいる間に、同じブラウザで会員が替わっていたら、何も送らずに、いまの会員の画面を見せ直す
   if ((await getSessionFromCtx(ctx))?.user.id !== member) {
     forget();
@@ -131,12 +133,12 @@ async function comeBack(
     forget();
     throw backWith("failed");
   }
-  if (!done) throw backWith("other");
+  if (!done) throw backWith("other", true);
   const before = await unseal(secrets.authSecret, REVOKED_COOKIE, ctx.getCookie(REVOKED_COOKIE) ?? "");
   const mark = revokedMark(before ?? "", done.account, new Date());
   const sealed = await seal(secrets.authSecret, REVOKED_COOKIE, mark);
   ctx.setCookie(REVOKED_COOKIE, sealed, cookieOptions(config, FRESH_AGE_SEC));
-  if (linePermission(done.lines, mark, true) !== "revoked") throw backWith("more");
+  if (linePermission(done.lines, mark, true) !== "revoked") throw backWith("more", true);
   throw ctx.redirect(callbackURL);
 }
 
@@ -161,7 +163,7 @@ export const lineRevocation = (bindings: Pick<Bindings, "config" | "secrets">, e
               callbackURL: ctx.body.from,
               codeVerifier: randomToken(),
               expiresAt: Date.now() + STATE_AGE_MS,
-              serverContext: { member: current.user.id },
+              serverContext: { member: current.user.id, choose: ctx.body.choose },
             },
             STATE,
           );

@@ -54,11 +54,11 @@
 | `POST` `/email/change/resend` | なし | コードの画面と再送の案内 | 確認コード | なし | なし |
 | `POST` `/email/change/verify` | 確認コード | `/mypage?done=email` | 前のアドレスに不正検知通知（新しいアドレスは伏せる）、新しいアドレスに変更完了通知 | 記録（メールアドレスの変更） | `change_email` を消す |
 | `GET` `POST` `/link/:provider{line\|google}` | なし | 確認の画面、LINE・Google の認可の画面へ | 連携成功後に会員情報変更通知 | なし | Better Auth の state、`reauth_intent` |
-| `GET` `POST` `/unlink/:provider{line\|google}` | LINE の画面から戻ったときの `?line`（取り消せなかったわけ）と `?switched`。確定するときは、LINE に許可が残るかと、開いた会員の番号 | 確認の画面、`/mypage?done=unlinked`（LINE に許可を残したら `unlinked-line`） | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent`。`line_revoked` を消す |
-| `POST` `/unlink/line/revoke` | 開いた会員の番号と、LINE を選び直すか（`?choose`） | LINE の認可の画面へ。送れなければ `/unlink/line` か `/mypage` | なし | なし | `line_revoke`（LINE の画面にいる間の情報）、`reauth_intent` |
+| `GET` `POST` `/unlink/:provider{line\|google}` | LINE の画面から戻ったときの `?line`（取り消せなかったわけ）・`?choose`（LINE を選び直すか）・`?switched`。確定するときは、LINE に許可が残るかと、開いた会員の番号 | 確認の画面、`/mypage?done=unlinked`（LINE に許可を残したら `unlinked-line`） | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent`。`line_revoked` を消す |
+| `POST` `/unlink/line/revoke` | 開いた会員の番号と `?choose` | LINE の認可の画面へ。送れなければ `/unlink/line` か `/mypage` | なし | なし | `line_revoke`（LINE の画面にいる間の情報）、`reauth_intent` |
 | `GET` `/passkeys/add` | `?switched`（登録を断られたときに、スクリプトが付ける。外した URL で見せ直す） | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
-| `GET` `POST` `/account/delete` | `?line` と `?switched`（`/unlink/line` と同じ）。確定するときは、見せた予約とキャンセル料の文と、LINE に許可が残るかと、開いた会員の番号 | 確認の画面（残っている予約と、キャンセル料の合計も）、`/login?done=deleted`（LINE に許可を残したら `deleted-line`）。見せたものか会員が違えば、何も変えずに同じ画面（400 か、見せ直し） | 退会成功後、削除前の確認済みアドレスへ、予約の取り消し（1 件に 1 通）と退会完了通知。イベントに空きが出れば、待っている全員へ知らせる | 記録（退会と、取り消した予約ごとのキャンセル料。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）・`line_revoked` を消す |
+| `GET` `POST` `/account/delete` | `?line`・`?choose`・`?switched`（`/unlink/line` と同じ）。確定するときは、見せた予約とキャンセル料の文と、LINE に許可が残るかと、開いた会員の番号 | 確認の画面（残っている予約と、キャンセル料の合計も）、`/login?done=deleted`（LINE に許可を残したら `deleted-line`）。見せたものか会員が違えば、何も変えずに同じ画面（400 か、見せ直し） | 退会成功後、削除前の確認済みアドレスへ、予約の取り消し（1 件に 1 通）と退会完了通知。イベントに空きが出れば、待っている全員へ知らせる | 記録（退会と、取り消した予約ごとのキャンセル料。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）・`line_revoked` を消す |
 | `POST` `/account/delete/revoke` | `/unlink/line/revoke` と同じ | LINE の認可の画面へ。送れなければ `/account/delete` | なし | なし | `line_revoke`、`reauth_intent` |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/help/delete-account` | なし | 退会の案内（会員の情報は出さない） | なし | なし | なし |

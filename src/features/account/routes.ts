@@ -21,6 +21,7 @@ import {
   forgetRevoked,
   goToLine,
   loadLinePermission,
+  returnTo,
   revokeAction,
   revokeFailure,
 } from "../../http/line-permission.ts";
@@ -74,7 +75,7 @@ async function farewell(c: C, leftLine: boolean) {
 
 account.get(LEAVE, async (c) => {
   if (isRefused(c)) return reopen(c, LEAVE);
-  const s = await requireFresh(c, LEAVE, "退会");
+  const s = await requireFresh(c, returnTo(c, LEAVE), "退会");
   if (s instanceof Response) return s;
   const now = new Date();
   const check = checkLeave(await c.var.store.ownBookings.upcoming(bookerOf(s), now), now);

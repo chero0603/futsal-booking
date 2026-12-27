@@ -9,6 +9,7 @@ import {
   forgetRevoked,
   goToLine,
   loadLinePermission,
+  returnTo,
   revokeAction,
   revokeFailure,
 } from "../../http/line-permission.ts";
@@ -69,7 +70,11 @@ const permissionOf = async (c: C, provider: keyof typeof PROVIDER_NAME, userId: 
 link.get("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
   if (isRefused(c)) return reopen(c, `/unlink/${provider}`);
-  const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
+  const s = await requireFresh(
+    c,
+    provider === "line" ? returnTo(c, "/unlink/line") : "/unlink/google",
+    `${PROVIDER_NAME[provider]}の解除`,
+  );
   if (s instanceof Response) return s;
   const permission = await permissionOf(c, provider, s.user.id);
   return render(

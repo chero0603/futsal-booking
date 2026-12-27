@@ -387,13 +387,13 @@ test("LINE の画面で開いたのが、登録しているものと違う LINE�
       app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
         VALUES ('other', 'line-2', 'line', 'u2', '${new Date(T0).toISOString()}', '${new Date(T0).toISOString()}')`);
       const { paths } = line(t, { sub });
-      assert.equal(await pass(app, tab, at), `${at.path}?line=other`, sub);
+      assert.equal(await pass(app, tab, at), `${at.path}?line=other&choose=1`, sub);
       assert.deepEqual([paths(), events(app)], [[TOKEN], []], sub);
-      const page = screen(await tab.get(`${at.path}?line=other`));
+      const page = screen(await tab.get(`${at.path}?line=other&choose=1`));
       assert.deepEqual(page.notices, [FAILURES.other]);
       // やり直すときは、LINE の自動ログインを止めて、LINE を選び直せるようにする（止めないと、また同じ LINE で戻ってくる）
       assert.deepEqual(page.actions, [`${at.path}/revoke?choose=1 ${GO}`, leaveAction(at)]);
-      const again = await press(tab, `${at.path}?line=other`, GO);
+      const again = await press(tab, `${at.path}?line=other&choose=1`, GO);
       assert.equal(new URL(again.location ?? "").searchParams.get("disable_auto_login"), "true");
       assert.deepEqual(screen(await tab.get(at.path)).actions, [goAction(at), leaveAction(at)]);
       assert.deepEqual(rows(app, "account", "id"), [["a-line"], ["other"]]);
@@ -464,7 +464,7 @@ test("LINE の画面にいる間に会員が替わったら、LINE に何も送�
         const location = await goFrom(tab, at);
         if (logsOut) await tab.post("/logout");
         await signIn(app, tab, "jiro@example.jp");
-        tab.cookies.set("line_revoked", "前に取り消した印");
+        tab.cookies.set("line_revoked", "before");
         const back = await keeps(app, () => agree(tab, location));
         assert.deepEqual([back.location, calls], [`${at.path}?switched=1`, []]);
         assert.equal(tab.cookies.has("line_revoked"), false, "許可がまた付いたので、印を消す");
@@ -472,7 +472,7 @@ test("LINE の画面にいる間に会員が替わったら、LINE に何も送�
         const shown = screen(await tab.get(at.path));
         assert.deepEqual([shown.notices, shown.actions], [[SWITCHED], [goAction(at), leaveAction(at)]]);
         // いまの会員は、自分の LINE で続けられる
-        assert.equal(await pass(app, tab, at), sub === "line-2" ? at.path : `${at.path}?line=other`);
+        assert.equal(await pass(app, tab, at), sub === "line-2" ? at.path : `${at.path}?line=other&choose=1`);
       }
 });
 
@@ -588,6 +588,43 @@ test("10 分を過ぎた画面から LINE の画面へ進もうとしたら、�
   }
 });
 
+test("LINE の画面にいる間に 10 分を過ぎたら、本人確認をはさんだ後に、取り消せなかったわけが出る", async (t) => {
+  for (const at of SCREENS)
+    for (const [sub, why, notice] of [
+      ["line-2", "?line=other&choose=1", FAILURES.other],
+      ["", "?line=cancelled", FAILURES.cancelled],
+    ] as const) {
+      const { app, tab } = await ready(t);
+      line(t, { sub });
+      const location = await goFrom(tab, at);
+      t.mock.timers.tick(9 * MINUTE);
+      const state = new URL(location ?? "").searchParams.get("state");
+      const back = sub ? await agree(tab, location) : await tab.get(`/api/auth/callback/line?state=${state}`);
+      assert.equal(back.location, `${at.path}${why}`);
+      t.mock.timers.tick(2 * MINUTE);
+      assert.equal((await tab.get(back.location ?? "")).location, "/reauth");
+      await tab.post("/reauth/email");
+      await tab.post("/reauth/email/verify", { otp: lastCode(app) });
+      assert.equal((await tab.get("/reauth/done")).location, `${at.path}${why}`);
+      assert.deepEqual(screen(await tab.get(`${at.path}${why}`)).notices, [notice]);
+    }
+});
+
+test("違う LINE でやり直す途中でやめても、次も LINE を選び直せる", async (t) => {
+  for (const at of SCREENS) {
+    const { app, tab } = await ready(t);
+    line(t, { sub: "line-2" });
+    let place = await pass(app, tab, at);
+    for (const _ of [1, 2]) {
+      const { location } = await press(tab, place ?? "", GO);
+      const query = new URL(location ?? "").searchParams;
+      assert.equal(query.get("disable_auto_login"), "true");
+      place = (await tab.get(`/api/auth/callback/line?error=ACCESS_DENIED&state=${query.get("state")}`)).location;
+      assert.equal(place, `${at.path}?line=cancelled&choose=1`);
+    }
+  }
+});
+
 test("取り消した印は、書き換えるか、その後に LINE でログインすると使わない（許可がまた付くため）", async (t) => {
   for (const at of SCREENS) {
     const { app, tab } = await ready(t);
@@ -688,7 +725,7 @@ test("LINE を 2 つ登録している会員は、片方を取り消すと、も
       app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
         VALUES ('second', 'line-2', 'line', 'u1', '${new Date(T0).toISOString()}', '${new Date(T0).toISOString()}')`);
       const one = line(t, { sub: first });
-      const more = `${at.path}?line=more`;
+      const more = `${at.path}?line=more&choose=1`;
       assert.equal(await pass(app, tab, at), more);
       assert.equal(one.paths().at(-1), DEAUTHORIZE);
       const page = screen(await tab.get(more));

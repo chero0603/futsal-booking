@@ -39,12 +39,18 @@ const FAILURES = new Map(Object.entries(REASONS));
 export const revokeFailure = (c: C, permission: LinePermission) =>
   permission === "ask" ? (FAILURES.get(c.req.query("line") ?? "") ?? null) : null;
 
+/** 違う LINE でやり直すところか（line-revocation.ts が、戻る画面の URL に付ける） */
+const isChoosing = (c: C) => c.req.query("choose") === "1";
 /**
- * 「LINEの画面へ進む」の送り先。別の LINE でやり直すときは、LINE の自動ログインを止める。止めないと、また同じ LINE で戻ってくる。はじめから止めると、
- * LINE のメールアドレスとパスワードを求められて、通れない人が増える
+ * 「LINEの画面へ進む」の送り先。違う LINE でやり直すときは、LINE の自動ログインを止める。止めないと、また同じ LINE で戻ってくる。はじめから
+ * 止めると、LINE のメールアドレスとパスワードを求められて、通れない人が増える
  */
-export const revokeAction = (c: C, from: RevokeFrom) =>
-  `${from}/revoke${["other", "more"].includes(c.req.query("line") ?? "") ? "?choose=1" : ""}`;
+export const revokeAction = (c: C, from: RevokeFrom) => `${from}/revoke${isChoosing(c) ? "?choose=1" : ""}`;
+/** 画面 from を開く前に本人確認をはさんだときの戻り先。LINE の画面から戻ったわけも引き継ぐ */
+export function returnTo(c: C, from: RevokeFrom) {
+  const line = c.req.query("line") ?? "";
+  return FAILURES.has(line) ? `${from}?line=${line}${isChoosing(c) ? "&choose=1" : ""}` : from;
+}
 
 /**
  * 画面 from で「LINEの画面へ進む」を押したところ。purpose は、本人確認の画面に出す操作の名前、canFinish は、戻った後に、その操作を終えられる
@@ -57,7 +63,7 @@ export async function goToLine(c: C, from: RevokeFrom, purpose: string, canFinis
   if (!(await canFinish(s))) return c.redirect("/mypage");
   if ((await loadLinePermission(c, s.user.id)) !== "ask") return c.redirect(from);
   const res = await c.get("auth").api.startLineRevocation({
-    body: { from, choose: c.req.query("choose") === "1" },
+    body: { from, choose: isChoosing(c) },
     headers: c.req.raw.headers,
     asResponse: true,
   });
