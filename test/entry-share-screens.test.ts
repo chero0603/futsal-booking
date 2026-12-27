@@ -152,7 +152,7 @@ test("「友だちに教える」を開くと、イベントのページのリ�
   const link = `${ORIGIN}${page}`;
   assert.ok(text.includes(`<a href="${link}">${link}</a>`), "リンクの文字");
   assert.ok(text.includes(`data-share="${link}" data-text="${WHEN} うみ・エンジョイ個サル"`));
-  assert.match(text, /<script src="\/assets\/share\.js" defer>/);
+  assert.match(text, /<script src="\/assets\/share\.js\?[^"]*" defer>/);
   assert.doesNotMatch(plain(mainOf(text)), /2人|山田|2,800|合い言葉|止める/);
   assert.match(plain(mainOf(text)), /だれが申し込んだかは出ません。 予約の一覧に戻る$/);
   assert.equal(rows(app, "auditLog").length, logs);

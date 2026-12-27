@@ -86,6 +86,9 @@ export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
   return tab.post(`/login/email/verify${next}`, { otp: lastCode(app) });
 }
 
+/** 使う人が替わったので、いまの人に見せ直す画面のパス（src/http/opened-by.ts）。ほかの理由で移るだけなら null */
+export const reopens = ({ status, location, headers }: Res) =>
+  status === 302 && headers.getSetCookie().some((cookie) => cookie.startsWith("switched=")) ? location : null;
 /** 画面（html）のフォームが、見えている欄のほかに送る値（見せた内容と、開いた人の印） */
 export const sentBy = (html: string) =>
   Object.fromEntries(

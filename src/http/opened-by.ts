@@ -2,6 +2,8 @@
 // 画面のボタンが、後の人の操作になるため。会員・スタッフ・サービス管理者は、ログインの仕組みごとの番号どうしを比べる。会員でない人も使う、
 // 予約の画面では、本人を確かめた人（Visitor）どうしを比べる
 import { maskEmail } from "../domain/email.ts";
+import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
+import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
 import { sentValues } from "./forms.ts";
@@ -39,25 +41,42 @@ export async function isOtherVisitor(c: C, who: Visitor) {
   return email === null || email !== who.email;
 }
 
-/** 使う人が違ったときに、いまの人に見せ直す画面（path）。開くと、switchedNotice などが理由を出す */
-export const switchedTo = (path: string) => `${path}${path.includes("?") ? "&" : "?"}switched=1`;
-const isSwitched = (c: C) => c.req.query("switched") === "1";
-export const switchedNotice = (c: C) =>
-  isSwitched(c)
+/**
+ * 見せ直す画面のパスを、開くまで覚えておく Cookie。URL に印を付けると、読み込み直し・「戻る」・アプリの開き直しで、同じ知らせがもう一度
+ * 出るため。本人の確認（requireFresh）を挟んでも残るように、それと同じ長さだけ置く
+ */
+const SWITCHED = "switched";
+/** 使う人が違ったときに、いまの人の画面（path）を見せ直す。開いた画面は、switchedNotice などで、1 回だけ理由を出す */
+export async function reopen(c: C, path: string) {
+  const [pathname = ""] = path.split("?");
+  await c.var.cookies.set(c, SWITCHED, pathname, cookieOptions(c.env.config, FRESH_AGE_SEC));
+  return c.redirect(path);
+}
+/** 見せ直した画面を、はじめて開いたところか */
+async function isReopened(c: C) {
+  if (c.req.method !== "GET" || (await c.var.cookies.get(c, SWITCHED)) !== c.req.path) return false;
+  clearCookie(c, SWITCHED);
+  return true;
+}
+/** 開こうとした画面の代わりに、path へ移す。見せ直した画面なら、移った先で理由を出す */
+export const moveOn = async (c: C, path: string) => ((await isReopened(c)) ? reopen(c, path) : c.redirect(path));
+/** パスキーの登録の画面のスクリプト（src/client/passkey.client.js）が、使う人が違って断られたときに開く URL か */
+export const isRefused = (c: C) => c.req.query("switched") === "1";
+
+export const switchedNotice = async (c: C) =>
+  (await isReopened(c))
     ? "画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまログインしている方をマイページで確かめて、その方のまま続けるときだけ、もう一度押してください。"
     : null;
 /** スタッフとサービス管理者の画面で出す理由。マイページは無いので、いまログイン中の人のアドレスで、だれの画面かを知らせる */
-export const switchedStaffNotice = (c: C, email: string) =>
-  isSwitched(c)
+export const switchedStaffNotice = async (c: C, email: string) =>
+  (await isReopened(c))
     ? `画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまは、${email} でログインしています。その方のまま続けるときだけ、もう一度操作してください。`
     : null;
 /** 会員でない人も使う画面で出す理由。登録なしの人には、マイページが無いので、確かめたアドレス（伏せ字）で、だれの画面かを知らせる */
-export const switchedVisitorNotice = (c: C, who: Visitor) =>
-  who.userId === null && isSwitched(c)
+export const switchedVisitorNotice = async (c: C, who: Visitor) =>
+  who.userId === null && (await isReopened(c))
     ? `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${maskEmail(who.email)} を確かめた方の画面です。その方のまま続けるときだけ、もう一度押してください。`
     : switchedNotice(c);
-/** いま開いている画面（path）の URL。見せ直した画面なら、本人確認（requireFresh）から戻っても、理由を出せるようにする */
-export const openedAt = (c: C, path: string) => (isSwitched(c) ? switchedTo(path) : path);
 
 /** だれの会員情報を変えるのか。ログイン方法を足す画面と、メールアドレスを変える画面に出す */
 export const whose = ({ username, iconKey, email }: Session["user"]) =>

@@ -63,7 +63,7 @@ test("台帳には、お客さんと同じ形の表が、名前・チーム名�
   assert.equal(cells(week.text, 1)[0], "10時から12時まで、 休業 ネットの張り替え");
   assert.match(week.text, new RegExp(`href="${booked}#d-2026-12-25"`));
   // 台帳のスクリプトは、自分のサイトにだけ送る
-  assert.deepEqual(names(week.text, /<script src="([^"]*)"/g), [
+  assert.deepEqual(names(week.text, /<script src="([^"?]*)/g), [
     "/assets/field-rules.js",
     "/assets/form.js",
     "/assets/ledger.js",

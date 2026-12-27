@@ -50,7 +50,7 @@ test("申し込む画面で、人数を「−」「＋」で選ぶ。はじめ�
   assert.match(plain(first.text), /いま取り消すと、キャンセル料が 750円（50%）かかります。/);
 
   // スクリプトが、画面を開き直さずに人数を変える。CSP に足すのは、自分のサイトのスクリプトと通信だけ
-  assert.match(first.text, /<script src="\/assets\/entry\.js" defer><\/script>/);
+  assert.match(first.text, /<script src="\/assets\/entry\.js\?[^"]*" defer><\/script>/);
   assert.match(first.headers.get("content-security-policy") ?? "", /; script-src 'self'; connect-src 'self'$/);
 
   // 選び直すと、もう一方の種類の人数を保ったまま、同じ画面が開き直す

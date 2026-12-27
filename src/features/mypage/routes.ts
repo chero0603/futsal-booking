@@ -28,7 +28,7 @@ import { loginError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { inApp } from "../../http/in-app.ts";
-import { isOtherMember, switchedNotice, switchedTo } from "../../http/opened-by.ts";
+import { isOtherMember, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
@@ -87,8 +87,6 @@ function methodRows(config: AppConfig, user: Member, accounts: LinkedAccount[]):
   return methods;
 }
 
-/** 画面を開いた会員と、ログイン中の会員が違ったときに、見せ直す画面 */
-const SWITCHED = switchedTo("/mypage");
 const customerEdit = "/mypage?edit=customer#customer";
 const freshCustomer = (c: C) => requireFresh(c, customerEdit, "お客様情報の変更");
 /** お客様情報の項目（どれも任意） */
@@ -235,7 +233,7 @@ async function showPage(
       privacyUrl,
       supportUrl,
       notice: edit || customer ? null : noticeOf(c),
-      error: c.req.query("error") ? loginError(c.req.query("error")) : switchedNotice(c),
+      error: c.req.query("error") ? loginError(c.req.query("error")) : await switchedNotice(c),
     }),
     { form: true, icon: true, status },
   );
@@ -243,20 +241,41 @@ async function showPage(
 
 const iconError = (c: C, s: Session, message: string, status: 400 | 429 | 503, username = s.user.username) =>
   showPage(c, s, { username, errors: [{ field: "icon", message }] }, status);
+/** 画面を開いた会員の番号。views.ts の editor が、フォームのはじめの欄（openedBy）に入れる */
+const OPENER = /^--[^\r\n]+\r\nContent-Disposition: form-data; name="member"\r\n\r\n([^\r\n]*)\r\n/i;
+/**
+ * 大きすぎて受け取らない送信（body）の、画面を開いた会員の番号。全部は読まずに、はじめの 1KB ほどだけを読む。送る長さが分からず、もう途中まで
+ * 読んだもの（ブラウザは送らない）は、読み直せないので null
+ */
+async function openerOf({ body }: Request) {
+  if (!body || body.locked) return null;
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let head = "";
+  while (head.length < 1024) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    head += value;
+  }
+  await reader.cancel();
+  return head.match(OPENER)?.[1] ?? "";
+}
 mypage.post(
   "/mypage/public-profile",
   bodyLimit({
     maxSize: profileLimit,
     onError: async (c) => {
       const s = await getSession(c);
-      return s ? iconError(c, s, ICON_TOO_BIG, 400) : toLogin(c);
+      if (!s) return toLogin(c);
+      const opener = await openerOf(c.req.raw);
+      if (opener !== null && opener !== s.user.id) return reopen(c, "/mypage");
+      return iconError(c, s, ICON_TOO_BIG, 400);
     },
   }),
   async (c) => {
     const s = await getSession(c);
     if (!s) return toLogin(c);
     // 画像を保存する前に確かめる
-    if (await isOtherMember(c)) return c.redirect(SWITCHED);
+    if (await isOtherMember(c)) return reopen(c, "/mypage");
     const form = publicForm.safeParse(await c.req.parseBody());
     if (!form.success) return iconError(c, s, "入力を確認してください。", 400);
     const { username, icon, removeIcon } = form.data;
@@ -273,7 +292,7 @@ mypage.post(
 
 mypage.post("/sessions/revoke-others", async (c) => {
   if (!(await getSession(c))) return toLogin(c);
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, "/mypage");
   await c.get("auth").api.revokeOtherSessions({ headers: c.req.raw.headers });
   return c.redirect("/mypage?done=revoked");
 });

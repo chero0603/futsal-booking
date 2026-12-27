@@ -7,7 +7,7 @@ import { BASE64URL } from "../src/domain/hash.ts";
 import type { App } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, barOf, entryOf, waitOf } from "./entries.ts";
-import { addMember, MINUTE, rows, screen, sentBy, signIn, type Tab } from "./flows.ts";
+import { addMember, MINUTE, reopens, rows, screen, sentBy, signIn, type Tab } from "./flows.ts";
 import { h, names, plain } from "./ledger.ts";
 import { BOOK, enter, umi } from "./reserve.ts";
 
@@ -123,7 +123,7 @@ for (const { label, table, done, urlOf, more } of SCREENS) {
       const before = await kept(app);
       const count = rows(app, table).length;
       const sent = await tab.post(url, { ...filled(old), teamName: "みなとFC", showName: "1" });
-      assert.deepEqual([sent.status, sent.location], [302, `${url}&switched=1`]);
+      assert.deepEqual([sent.status, reopens(sent)], [302, url]);
       assert.deepEqual(await kept(app), before, "何も書き込まない");
 
       const page = await tab.get(sent.location ?? "");
@@ -159,10 +159,9 @@ for (const { label, table, done, urlOf, more } of SCREENS) {
         // 「＋」を押すと、送り先と金額は、いまの人の画面のものに入れ替わる（src/client/entry.client.js。画面での動きは e2e/27-event-switched.mjs）
         const two = more(events);
         const { terms = "" } = filled(await tab.get(two));
-        const { location } = await tab.post(two, { ...old, terms });
-        assert.equal(location, `${two}&switched=1`);
+        assert.equal(reopens(await tab.post(two, { ...old, terms })), two);
         assert.deepEqual(await kept(app), before);
-        const page = await tab.get(location ?? "");
+        const page = await tab.get(two);
         assert.deepEqual([screen(page).notices, screen(page).values["name"]], [[noticeFor(to)], to.name]);
         assert.match(plain(page.text), /一般 2人/, "選び直した人数のまま");
         assertHides(page, from);
@@ -184,8 +183,8 @@ for (const { label, table, done, urlOf, more } of SCREENS) {
       const { member = assert.fail("印が無い"), ...rest } = filled(await tab.get(url));
       const broken = member.replace(/^./, (first) => (first === "A" ? "B" : "A"));
       for (const wrong of ["", "null", broken, who.email, taro.userId, theirs])
-        assert.equal((await tab.post(url, { ...rest, member: wrong })).location, `${url}&switched=1`, wrong);
-      assert.equal((await tab.post(url, rest)).location, `${url}&switched=1`, "印が無い");
+        assert.equal(reopens(await tab.post(url, { ...rest, member: wrong })), url, wrong);
+      assert.equal(reopens(await tab.post(url, rest)), url, "印が無い");
       assert.deepEqual(await kept(app), before);
       assert.match((await tab.post(url, { ...rest, member })).location ?? "", done, "その人の画面のままなら通る");
     });
@@ -251,7 +250,7 @@ test("アドレスを確かめていない会員でも、だれの画面か分�
   const before = await kept(app);
   const { member = "", ...rest } = { ...filled(await tab.get(BOOK)), name: jiro.name, phone: jiro.phone };
   for (const wrong of ["", "null", taro.userId])
-    assert.equal((await tab.post(BOOK, { ...rest, member: wrong })).location, `${BOOK}&switched=1`, wrong);
+    assert.equal(reopens(await tab.post(BOOK, { ...rest, member: wrong })), BOOK, wrong);
   assert.deepEqual(await kept(app), before);
   assert.match((await tab.post(BOOK, { ...rest, member })).location ?? "", /booked/);
 });
@@ -363,11 +362,11 @@ for (const [how, from, to] of SWITCHES)
     const sent = sentBy(old.text);
     await use(app, tab, to);
     const before = await kept(app);
-    assert.equal((await tab.post(stop, sent)).location, `${RESERVATIONS}?switched=1`);
-    assert.equal((await tab.post(stop)).location, `${RESERVATIONS}?switched=1`, "印が無いとき");
+    assert.equal(reopens(await tab.post(stop, sent)), RESERVATIONS);
+    assert.equal(reopens(await tab.post(stop)), RESERVATIONS, "印が無いとき");
     assert.deepEqual(await kept(app), before);
 
-    const page = await tab.get(`${RESERVATIONS}?switched=1`);
+    const page = await tab.get(RESERVATIONS);
     assert.deepEqual([screen(page).notices, waiting(page)], [[noticeFor(to)], ["3人"]]);
     assertHides(page, from);
     // 見せ直した画面で押せば、いまの人だけがやめる

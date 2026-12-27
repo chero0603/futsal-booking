@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
-import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
+import { pushReply, readMessage, TELL_EDITING } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
 import { openPage } from "./browser.mjs";
@@ -341,9 +341,10 @@ await step("お客さんのどの画面も、アプリでは、左上の名前�
 /** アプリが Expo から受け取る、このスマホの番号 */
 const TOKEN = `ExponentPushToken[${"t".repeat(22)}]`;
 /** 受け取るボタンを押すと、アプリに頼みが届く。アプリは、スマホの許可を求めて取った番号を、画面に渡す（app/src/web.tsx） */
+const ON_PUSH = "変更や前の日のお知らせを、通知でも受け取る";
 async function turnOnPush() {
   told.length = 0;
-  await press(member, "変更や前の日のお知らせを、通知でも受け取る");
+  await press(member, ON_PUSH);
   assert.deepEqual(told, [{ type: "push" }]);
   await member.evaluate(pushReply(TOKEN));
 }
@@ -371,16 +372,59 @@ await step(
   },
 );
 
-await step("アプリのマイページで、このスマホの通知をやめて、もう一度、受け取る設定にできる", async () => {
-  await member.goto(`${B}/mypage`);
-  await press(member, "通知を受け取るのをやめる");
-  await arrive(member, "/mypage#push", "マイページ");
-  await member.getByRole("button", { name: "通知でも受け取る" }).waitFor();
-  assert.equal(phones().length, 0);
-  await turnOnPush();
-  await member.getByRole("button", { name: "通知を受け取るのをやめる" }).waitFor();
-  assert.equal(phones().length, 1);
-});
+await step(
+  "アプリのマイページで、このスマホの通知をやめて、もう一度、受け取る設定にできる。番号を待つ間に、ほかの保存を断られたら、設定はまだだと知らせる",
+  async () => {
+    await member.goto(`${B}/mypage`);
+    await press(member, "通知を受け取るのをやめる");
+    await arrive(member, "/mypage#push", "マイページ");
+    await member.getByRole("button", { name: "通知でも受け取る" }).waitFor();
+    assert.equal(phones().length, 0);
+
+    await press(member, ON_PUSH);
+    await member.locator("#public-profile summary").click();
+    await member.fill("#username", "");
+    await member.click("#public-profile button[type=submit]");
+    await member.locator("[data-error-summary]").waitFor();
+    const messages = [];
+    member.once("dialog", async (dialog) => {
+      messages.push(dialog.message());
+      await dialog.accept();
+    });
+    await member.evaluate(pushReply(TOKEN));
+    assert.deepEqual(messages, [
+      "通知を受け取る設定は、まだです。マイページの「このスマホの通知」で、もう一度押してください。",
+    ]);
+    assert.equal(phones().length, 0);
+    assert.deepEqual(unexpected(/status of 400/), []);
+
+    await member.goto(`${B}/mypage`);
+    await turnOnPush();
+    await member.getByRole("button", { name: "通知を受け取るのをやめる" }).waitFor();
+    assert.equal(phones().length, 1);
+  },
+);
+
+await step(
+  "使う人が替わったので見せ直した画面を、アプリが開き直しても、替わったという知らせは、もう一度は出ない",
+  async () => {
+    const notice = member.getByText("ログインしている方が替わったようなので");
+    await member.goto(`${B}/mypage`);
+    const leave = member.locator('form[action="/sessions/revoke-others"]');
+    await leave.locator("[name=member]").evaluate((input) => {
+      input.value = "before";
+    });
+    told.length = 0;
+    await leave.getByRole("button").click();
+    await notice.waitFor();
+    const opened = told
+      .map((message) => readMessage(JSON.stringify(message), B, B))
+      .findLast(({ type }) => type === "opened");
+    await member.goto(opened.url);
+    await arrive(member, "/mypage", "マイページ");
+    assert.equal(await notice.count(), 0);
+  },
+);
 
 /** 会員のスマホへの通知。e2e では、外に送る代わりに、ログに 1 行ずつ出る（PUSH_TRANSPORT=console）。遅れて出る分も待つ */
 async function pushesSince(mark) {

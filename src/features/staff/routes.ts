@@ -9,7 +9,7 @@ import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm, line } from "../../http/forms.ts";
-import { openedAt, switchedStaffNotice } from "../../http/opened-by.ts";
+import { isRefused, reopen, switchedStaffNotice } from "../../http/opened-by.ts";
 import { doneNotice, render } from "../../http/render.ts";
 import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
 import type { CodeRequest } from "../../http/views/pages.ts";
@@ -88,7 +88,7 @@ async function accountPage(
 ) {
   const { tenants, invitations } = await c.var.store.memberships.forStaff(user.id, user.email);
   const now = new Date();
-  const switched = switchedStaffNotice(c, user.email);
+  const switched = await switchedStaffNotice(c, user.email);
   const body = staffAccountBody({
     member: user.id,
     email: user.email,
@@ -141,11 +141,12 @@ staff.post("/staff/invitations/:id/accept", async (c) => {
 });
 
 staff.get("/staff/passkey", async (c) => {
-  const s = await requireStaff(c, { fresh: true, next: openedAt(c, "/staff/passkey") });
+  if (isRefused(c)) return reopen(c, "/staff/passkey");
+  const s = await requireStaff(c, { fresh: true, next: "/staff/passkey" });
   if (s instanceof Response) return s;
   const { id, email } = s.user;
   const body = staffPasskeyBody({
-    notice: switchedStaffNotice(c, email),
+    notice: await switchedStaffNotice(c, email),
     member: id,
     email,
     label: deviceLabel(c.req.header("user-agent")),
