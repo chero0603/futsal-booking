@@ -364,17 +364,22 @@ test("4 つの数字を押すと、関わる内訳が、同じ期間で開く。
   }
 });
 
-test("期間の文は、比べる画面にだけ、前の期間が出る。足が遠のいた人には、選んだ期間が出ない", async (t) => {
+test("期間の文は、比べる画面にだけ、前の期間が出る。足が遠のいた人には、期間の終わりの日で決めた日付が出る", async (t) => {
   const { tab } = await counted(t);
   const introOf = async (kind: Kind) => intro((await tab.get(detail(kind))).text);
   assert.deepEqual([await introOf("courts"), await introOf("events")], [COMPARED, COMPARED]);
   assert.doesNotMatch((await tab.get(detail("cancels"))).text, /前の期間/);
-  const away = (await tab.get(detail("away"))).text;
-  assert.equal(
-    intro(away),
-    "7月27日（月）〜10月24日（土）の 3 か月に 2 回以上来て、10月25日（日）〜12月23日（水）の 60 日は来ていない人は、いません。 「受付」を付けた予約とイベントを、今日までの分で数えます。「数字」で選んだ期間では変わりません。",
-  );
-  assert.doesNotMatch(plain(away), /12月14日|前の期間/);
+  for (const [last, visited, away, end] of [
+    [SUNDAY, "7月24日（金）〜10月21日（水）", "10月22日（木）〜12月20日（日）", "12月20日（日）"],
+    ["2026-12-22", "7月26日（日）〜10月23日（金）", "10月24日（土）〜12月22日（火）", "12月22日（火）"],
+  ] as const) {
+    const { text } = await tab.get(detail("away", MONDAY, last));
+    assert.equal(
+      intro(text),
+      `${visited}の 3 か月に 2 回以上来て、${away}の 60 日は来ていない人は、いません。 「受付」を付けた予約とイベントを、${end}までの分で数えます。その後に来た人も入ります。`,
+    );
+    assert.doesNotMatch(plain(text), /前の期間/);
+  }
 });
 
 test("終わった日が無い期間では、数字を押せない。選べない日付と、ほかの施設の内訳は 404", async (t) => {
@@ -576,7 +581,7 @@ test("取り消しと来なかった予約の画面に、3 つの表と合計が
   assert.match(plain(none), /まだ出せません 「受付」か「来なかった」を付けると出ます。/);
 });
 
-/** 足が遠のいた人（7 月の終わりから 10 月 24 日までに、2 回以上来た人） */
+/** 先週の終わりの日に、足が遠のいていた人（7 月 24 日から 10 月 21 日までに、2 回以上来た人） */
 function away(seed: ReturnType<typeof seeder>, name: string, ...dates: string[]) {
   const id = seed.person(name);
   for (const date of dates) seed.book(id, ["B"], date, [h(10), h(12)]);
@@ -601,6 +606,39 @@ test("はじめての人を押すと、足が遠のいた人が出て、名前�
   assert.doesNotMatch(page.text, /0901234|hanako/);
   const person = await tab.get(linkTo(page.text, "山田 花子"));
   assert.deepEqual([person.status, screen(person).heading], [200, "山田 花子 様"]);
+});
+
+test("足が遠のいた人は、選んだ期間の終わりの日で決める。その後にまた来た人も、画面と CSV に入る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const seed = seeder(app.db);
+  away(seed, "月曜にまた来た人", "2026-08-01", "2026-08-02", "2026-12-21");
+  away(seed, "日曜に来た人", "2026-08-03", "2026-08-04", SUNDAY);
+  away(seed, "10 月 9 日まで来た人", "2026-08-05", "2026-10-09");
+  for (const [first, last, people] of [
+    // 終わりの日が 12/7 なら、来ていない 60 日は 10/9 から。12/8 なら 10/10 から
+    [BEFORE, "2026-12-07", ["日曜に来た人", "月曜にまた来た人"]],
+    [BEFORE, "2026-12-08", ["10 月 9 日まで来た人", "日曜に来た人", "月曜にまた来た人"]],
+    [MONDAY, "2026-12-19", ["10 月 9 日まで来た人", "日曜に来た人", "月曜にまた来た人"]],
+    [MONDAY, SUNDAY, ["10 月 9 日まで来た人", "月曜にまた来た人"]],
+    // はじめの日では変わらない
+    ["2026-08-01", SUNDAY, ["10 月 9 日まで来た人", "月曜にまた来た人"]],
+    [MONDAY, "2026-12-21", ["10 月 9 日まで来た人"]],
+  ] as const) {
+    const path = detail("away", first, last);
+    const page = await tab.get(path);
+    const shown = (ranks(page.text)[0] ?? []).map((row) => row.replace(/ 3 か月に 2 回 .*$/, ""));
+    assert.deepEqual(shown, people, `${first} ${last}`);
+    assert.match(intro(page.text), new RegExp(`の 60 日は来ていない人は、${people.length} 人です。`));
+    const { name, rows } = fileOf(await press(tab, path, EXPORT));
+    assert.equal(name, `suuji-away-${first}-${last}.csv`);
+    assert.deepEqual(
+      rows.slice(1).map(([who]) => who),
+      people,
+    );
+  }
+  // 最後に来た日も、終わりの日までの分
+  const { text } = await tab.get(detail("away"));
+  assert.match(ranks(text)[0]?.[1] ?? "", /^月曜にまた来た人 3 か月に 2 回 最後は 2026年8月2日$/);
 });
 
 // ---------- 内訳の CSV ----------
@@ -662,7 +700,7 @@ for (const role of ["owner", "admin"])
       },
       { name: "suuji-cancels-2026-12-14-2026-12-20.csv", rows: files[2]?.rows },
       {
-        name: "suuji-away-2026-12-23.csv",
+        name: "suuji-away-2026-12-14-2026-12-20.csv",
         rows: [
           ["名前", "3 か月の来店（回）", "最後に来た日"],
           ["山田 花子", "2", "2026-10-12"],
@@ -678,12 +716,15 @@ for (const role of ["owner", "admin"])
     const days = "2026年12月14日〜2026年12月20日";
     assert.deepEqual(
       exports(app),
-      [`コート別、${days}`, `イベント別、${days}`, `取り消しと来なかった予約、${days}`, "足が遠のいた人、1 人"].map(
-        (text) => ["stats.export", "s1", "t1", text],
-      ),
+      [
+        `コート別、${days}`,
+        `イベント別、${days}`,
+        `取り消しと来なかった予約、${days}`,
+        `足が遠のいた人、${days}、1 人`,
+      ].map((text) => ["stats.export", "s1", "t1", text]),
     );
     const log = plain((await tab.get(`${TOP}/log`)).text);
-    assert.match(log, /数字の内訳を CSV に書き出す.*足が遠のいた人、1 人/);
+    assert.match(log, /数字の内訳を CSV に書き出す.*足が遠のいた人、2026年12月14日〜2026年12月20日、1 人/);
     assert.doesNotMatch(log, /山田|個サル/);
   });
 
@@ -805,7 +846,7 @@ test("1,000 行を超えたら、ボタンの代わりにわけを出し、送�
       plain(text),
       kind === "events"
         ? /1,000 件を超えるので、CSV に書き出せません。「数字」で、期間を短くしてください。/
-        : /1,000 人を超えるので、CSV に書き出せません。「お客さん」の「60 日来ていない」なら、この人たちも入った一覧を書き出せます。/,
+        : /1,000 人を超えるので、CSV に書き出せません。「お客さん」の「60 日来ていない」なら、今日までの 60 日に来ていない人を、分けて書き出せます。/,
     );
     if (kind === "away") assert.equal(linkTo(text, "「60 日来ていない」のお客さんを見る"), `${TOP}/customers?lapsed=1`);
   }

@@ -296,7 +296,7 @@ test("取り消しと来なかった予約の CSV は、内容ごとに合計が
 
 // ---------- 足が遠のいた人 ----------
 
-test("来ていないのは、今日を入れて 60 日。2 回以上来たのは、そのすぐ前の 90 日", () => {
+test("来ていないのは、終わりの日を入れて 60 日。2 回以上来たのは、そのすぐ前の 90 日", () => {
   assert.deepEqual(awayDays(TODAY), {
     visited: days("2026-07-27", "2026-10-24"),
     away: days("2026-10-25", TODAY),
@@ -304,7 +304,7 @@ test("来ていないのは、今日を入れて 60 日。2 回以上来たの�
 });
 
 test("足が遠のいた人の文に、決めた日付と人数を書く。年をまたぐときは、年も付ける。いなければ、いないと書く", () => {
-  const textOf = (today: string, count: number) => awayText(awayDays(today), count, today);
+  const textOf = (last: string, count: number, today = last) => awayText(awayDays(last), count, today);
   assert.equal(
     textOf(TODAY, 1200),
     "7月27日（月）〜10月24日（土）の 3 か月に 2 回以上来て、10月25日（日）〜12月23日（水）の 60 日は来ていない人は、1,200 人です。",
@@ -312,6 +312,11 @@ test("足が遠のいた人の文に、決めた日付と人数を書く。年�
   assert.equal(
     textOf("2027-01-04", 0),
     "2026年8月8日（土）〜2026年11月5日（木）の 3 か月に 2 回以上来て、2026年11月6日（金）〜2027年1月4日（月）の 60 日は来ていない人は、いません。",
+  );
+  // 年を付けるかは、いまの年で決める
+  assert.equal(
+    textOf("2026-12-31", 1, "2027-01-04"),
+    "2026年8月4日（火）〜2026年11月1日（日）の 3 か月に 2 回以上来て、2026年11月2日（月）〜2026年12月31日（木）の 60 日は来ていない人は、1 人です。",
   );
 });
 
@@ -334,9 +339,9 @@ test("足が遠のいた人の CSV に、名前と、来た回数と、最後に
 
 // ---------- 操作の記録 ----------
 
-test("書き出した記録には、内訳の名前と、期間か人数を残す", () => {
-  assert.equal(exportDetail("courts", SPANS.now), "コート別、2026年12月14日〜2026年12月20日");
-  assert.equal(exportDetail("events", days(TODAY, TODAY)), "イベント別、2026年12月23日");
-  assert.equal(exportDetail("cancels", SPANS.now), "取り消しと来なかった予約、2026年12月14日〜2026年12月20日");
-  assert.equal(exportDetail("away", 1000), "足が遠のいた人、1,000 人");
+test("書き出した記録には、内訳の名前と、期間を残す。足が遠のいた人は、人数も残す", () => {
+  assert.equal(exportDetail("courts", SPANS.now, null), "コート別、2026年12月14日〜2026年12月20日");
+  assert.equal(exportDetail("events", days(TODAY, TODAY), null), "イベント別、2026年12月23日");
+  assert.equal(exportDetail("cancels", SPANS.now, null), "取り消しと来なかった予約、2026年12月14日〜2026年12月20日");
+  assert.equal(exportDetail("away", SPANS.now, 1000), "足が遠のいた人、2026年12月14日〜2026年12月20日、1,000 人");
 });

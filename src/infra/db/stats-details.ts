@@ -88,7 +88,8 @@ SELECT "what", "status", "canceledBy", "days", count(*) AS "count" FROM (
 
 /**
  * 足が遠のいた人（来店の多い順、最後に来た日の新しい順の ?5 人。?6 人とばす）と、その人数。?2 から ?3 の前までに 2 回以上来て、?3 から ?4 の
- * 前まで（きょうまで）は来ていない人。来たかは、受付で付けたもの（予約とイベントの申し込み）で決める。退会した人（名前が空）は入れない。
+ * 前までは来ていない人（?4 から後に来た人も入れる）。来たかは、受付で付けたもの（予約とイベントの申し込み）で決める。退会した人（名前が空）は
+ * 入れない。
  * 1 人ずつ zod で確かめると CPU の上限に近づくので、DB で 1 つの文字列にして受け取る
  */
 const AWAY = `WITH away AS MATERIALIZED (
@@ -182,7 +183,7 @@ export const statsDetailStore = (db: D1Database) => ({
   cancels: (tenantId: string, span: Span): Promise<CancelCount[]> =>
     all(db.prepare(CANCELS).bind(tenantId, spansJson([span])), cancelRow),
 
-  /** 足が遠のいた人。先の予約は読まない */
+  /** 足が遠のいた人。away の終わりの日より後の来店は読まない */
   async away(
     tenantId: string,
     { visited, away }: AwayDays,

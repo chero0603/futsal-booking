@@ -270,16 +270,16 @@ export function cancelsCsv({ visits, customer, staff, unknown }: ReturnType<type
 
 /** 前の 3 か月と数える日数 */
 const VISITED_DAYS = 90;
-/** 2 回以上来た日（visited）と、来ていない日（away）。選んだ期間によらず、today で決める */
+/** 2 回以上来た日（visited）と、来ていない日（away）。選んだ期間の終わりの日（last）で決める */
 export type AwayDays = { visited: Span; away: Span };
-export function awayDays(today: string): AwayDays {
-  const from = lapsedFrom(today);
+export function awayDays(last: string): AwayDays {
+  const from = lapsedFrom(last);
   return {
     visited: { first: addDays(from, -VISITED_DAYS), last: addDays(from, -1) },
-    away: { first: from, last: today },
+    away: { first: from, last },
   };
 }
-/** visits は、visited に来た回数。last は、最後に来た日 */
+/** visits は、visited に来た回数。last は、そのうちの最後に来た日 */
 export type AwayPerson = { id: string; name: string; visits: number; last: string };
 
 const numberText = (n: number) => n.toLocaleString("ja-JP");
@@ -297,9 +297,8 @@ export const awayCsv = (people: AwayPerson[]) =>
 
 // ---------- 操作の記録 ----------
 
-/** 書き出した記録の文。of は、期間か、足が遠のいた人の人数。お客さんとイベントの名前は、残さない */
-export function exportDetail(detail: Detail, of: Span | number) {
-  const text =
-    typeof of === "number" ? `${numberText(of)} 人` : [...new Set([of.first, of.last])].map(longDate).join("〜");
-  return `${DETAILS[detail]}、${text}`;
+/** 書き出した記録の文。people は、足が遠のいた人の人数（ほかの内訳なら null）。お客さんとイベントの名前は、残さない */
+export function exportDetail(detail: Detail, { first, last }: Span, people: number | null) {
+  const days = [...new Set([first, last])].map(longDate).join("〜");
+  return `${DETAILS[detail]}、${days}${people === null ? "" : `、${numberText(people)} 人`}`;
 }

@@ -2,7 +2,6 @@
 // ように、いつも日付で URL に持つ。使えるのは、代表者・管理者・担当者で、CSV は、代表者と管理者だけ
 import { Hono } from "hono";
 import { z } from "zod";
-import { dateOf } from "../../domain/jst.ts";
 import { daysErrors, type Span, spansOf } from "../../domain/stats.ts";
 import { type Detail, DETAILS, exportDetail } from "../../domain/stats-details.ts";
 import { staffActor } from "../../http/actor.ts";
@@ -71,15 +70,10 @@ statsDetails.post(PATH, (c) => {
       const file = await FILES[found.kind](v);
       // 画面を開いた後に、書き出すものが無くなったか、多くなりすぎた
       if (!file) return c.redirect(v.path);
-      await c.var.store.statsDetails.recordExport(
-        o.tenant.id,
-        exportDetail(found.kind, file.of),
-        staffActor(c, o),
-        now,
-      );
-      const { first, last } = found.spans.now;
-      const days = found.kind === "away" ? dateOf(now) : `${first}-${last}`;
-      return sendCsv(c, `suuji-${found.kind}-${days}.csv`, file.text);
+      const { kind, spans } = found;
+      const detail = exportDetail(kind, spans.now, file.people);
+      await c.var.store.statsDetails.recordExport(o.tenant.id, detail, staffActor(c, o), now);
+      return sendCsv(c, `suuji-${kind}-${spans.now.first}-${spans.now.last}.csv`, file.text);
     },
     { fresh: true, next: found?.at ?? "/stats" },
   )(c);

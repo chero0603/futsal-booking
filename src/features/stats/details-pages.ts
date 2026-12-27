@@ -12,7 +12,6 @@ import {
   filledRate,
   figureText,
   NOT_YET,
-  type Span,
   type Spans,
   spanText,
 } from "../../domain/stats.ts";
@@ -45,8 +44,8 @@ import { countSection, type DetailBody, type Export, listSection } from "./detai
 export type Asked = { c: C; o: OpenedFacility; spans: Spans; now: Date; path: string };
 /** 画面に出すもの。back が無ければ、「数字」に戻る */
 type Shown = Omit<DetailBody, "back"> & Partial<Pick<DetailBody, "back">>;
-/** 書き出すファイル。of は、操作の記録に残す期間か人数 */
-type File = { text: string; of: Span | number };
+/** 書き出すファイル。people は、操作の記録に残す人数（お客さんの名前が入るものだけ。ほかは null） */
+type File = { text: string; people: number | null };
 
 const numberText = (n: number) => n.toLocaleString("ja-JP");
 /** 数える期間の文（例: 12月14日（月）〜12月20日（日）） */
@@ -302,13 +301,14 @@ async function cancelsPage(v: Asked): Promise<Shown> {
 
 // ---------- 足が遠のいた人 ----------
 
-/** 今日で決める（選んだ期間によらない） */
-const readAway = ({ c, o, now }: Asked, paging: { page: number; limit: number }) =>
-  c.var.store.statsDetails.away(o.tenant.id, awayDays(dateOf(now)), paging);
+/** 選んだ期間の終わりの日で決める */
+const readAway = ({ c, o, spans }: Asked, paging: { page: number; limit: number }) =>
+  c.var.store.statsDetails.away(o.tenant.id, awayDays(spans.now.last), paging);
 
 async function awayPage(v: Asked): Promise<Shown> {
   const { page, found } = await readPage(v, (paging) => readAway(v, paging));
   const counted = { count: found.count, unit: "人" };
+  const { last: end } = v.spans.now;
   const today = dateOf(v.now);
   const customers = `/staff/t/${v.o.tenant.id}/customers`;
   const rows = found.people.map(({ id, name, visits, last }) => ({
@@ -320,17 +320,17 @@ async function awayPage(v: Asked): Promise<Shown> {
   return {
     heading: DETAILS.away,
     lead: [
-      awayText(awayDays(today), found.count, today),
-      "「受付」を付けた予約とイベントを、今日までの分で数えます。「数字」で選んだ期間では変わりません。",
+      awayText(awayDays(end), found.count, today),
+      `「受付」を付けた予約とイベントを、${spanText({ first: end, last: end }, today)}までの分で数えます。その後に来た人も入ります。`,
     ],
     csv: listExport(v, counted, {
-      text: "「お客さん」の「60 日来ていない」なら、この人たちも入った一覧を書き出せます。",
+      text: "「お客さん」の「60 日来ていない」なら、今日までの 60 日に来ていない人を、分けて書き出せます。",
       link: { href: `${customers}?lapsed=1`, label: "「60 日来ていない」のお客さんを見る" },
     }),
     content: rows.length ? listSection({ rows }) : html``,
     pages: pagesOf(v, counted, page),
     how: [
-      "来店は、予約もイベントの申し込みも、1 件を 1 回と数えます。来た回数の多い順に並べています。60 日は、「お客さん」の「60 日来ていない」と同じ数え方です。",
+      "来店は、予約もイベントの申し込みも、1 件を 1 回と数えます。来た回数の多い順に並べています。60 日は、「お客さん」の「60 日来ていない」と同じ数え方です。ただし、「お客さん」では、今日までの 60 日で決めます。",
     ],
   };
 }
@@ -347,14 +347,14 @@ export const PAGES: Record<Detail, (v: Asked) => Promise<Shown>> = {
 const EVERY = { page: 1, limit: MAX_EXPORTED };
 /** 書き出すファイル。書き出すものが無いか、1 つのファイルに入らなければ null */
 export const FILES: Record<Detail, (v: Asked) => Promise<File | null>> = {
-  courts: async (v) => ({ text: courtsCsv(await courtsOf(v)), of: v.spans.now }),
+  courts: async (v) => ({ text: courtsCsv(await courtsOf(v)), people: null }),
   events: async (v) => {
     const found = await v.c.var.store.statsDetails.events(v.o.tenant.id, v.spans, { of: null, ...EVERY });
-    return isExportable(eventRows(found)) ? { text: eventsCsv(found), of: v.spans.now } : null;
+    return isExportable(eventRows(found)) ? { text: eventsCsv(found), people: null } : null;
   },
-  cancels: async (v) => ({ text: cancelsCsv(await cancelsOf(v)), of: v.spans.now }),
+  cancels: async (v) => ({ text: cancelsCsv(await cancelsOf(v)), people: null }),
   away: async (v) => {
     const { count, people } = await readAway(v, EVERY);
-    return isExportable(count) ? { text: awayCsv(people), of: count } : null;
+    return isExportable(count) ? { text: awayCsv(people), people: count } : null;
   },
 };

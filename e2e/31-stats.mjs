@@ -261,20 +261,22 @@ await step("埋まり具合の低いイベントから並び、同じ名前は�
 
 await step("足が遠のいた人の名前を押すと、お客さんの画面が開く。戻って、CSV に書き出せて、記録に残る", async () => {
   await page.goto(`${STATS}/away/${week}`);
+  const sunday = addDays(monday, 6);
+  await page.getByText(`${periodOf(sunday, sunday)}までの分で数えます。その後に来た人も入ります。`).waitFor();
   const last = addDays(today, -70);
   assert.deepEqual(await detailsOf(0), [`岬 しばらくぶり 3 か月に 2 回 最後は ${longDate(last).split("（")[0]}`]);
   await page.getByRole("link", { name: "岬 しばらくぶり", exact: true }).click();
   await page.waitForURL(`${B}/staff/t/nagisa/customers/nagisa-gone`);
   await page.goBack();
   const [file] = await Promise.all([page.waitForEvent("download"), press(page, "CSV に書き出す")]);
-  assert.equal(file.suggestedFilename(), `suuji-away-${today}.csv`);
+  assert.equal(file.suggestedFilename(), `suuji-away-${monday}-${sunday}.csv`);
   assert.equal(
     await readFile(await file.path(), "utf8"),
     `\uFEFF"名前","3 か月の来店（回）","最後に来た日"\r\n"岬 しばらくぶり","2","${last}"\r\n`,
   );
   assert.deepEqual(
     q(`SELECT "detail" FROM "auditLog" WHERE "tenantId" = 'nagisa' AND "action" = 'stats.export'`).map((v) => v.detail),
-    ["足が遠のいた人、1 人"],
+    [`足が遠のいた人、${[monday, sunday].map((date) => longDate(date).split("（")[0]).join("〜")}、1 人`],
   );
 });
 
