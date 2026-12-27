@@ -39,6 +39,7 @@ import type { AppEnv, C, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
 import { CSP_BASE, PERMISSIONS_LOCATION, SECRET_URL_HEADERS, SECURITY_HEADERS } from "./http/headers.ts";
 import { inApp, topLink } from "./http/in-app.ts";
+import { endReopened } from "./http/opened-by.ts";
 import { layout } from "./http/render.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
@@ -114,6 +115,7 @@ const site = new Hono<AppEnv>();
 // 他サイトからのフォーム送信を拒否（403）。受け付けるのは BASE_URL（ローカル開発では LAN のアドレス）の Origin だけ
 const sameOrigin: MiddlewareHandler<AppEnv> = (c, next) => csrf({ origin: c.env.config.baseUrl })(c, next);
 site.use("*", sameOrigin);
+site.use("*", endReopened);
 
 site.route("/", assets);
 for (const feature of [

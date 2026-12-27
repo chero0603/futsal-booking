@@ -1,6 +1,6 @@
 // 新規登録の途中（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）。本人を確かめた時点では会員を作らず、
 // 確かめた情報を 1 時間だけ D1 に置き、それを指す Cookie を渡す。Cookie の値は推測できない乱数で、D1 にはそのハッシュだけを置く。
-// 同じ端末で会員がログインするか、始め直すと、1 時間より前でも消える（src/infra/auth.ts・src/infra/social-signup.ts）。
+// 同じ端末で会員がログインするか、始め直すか、ログアウトすると、1 時間より前でも消える（src/infra/auth.ts・src/infra/social-signup.ts）。
 // 始めるのはメールのコードでのログイン（src/features/login/email.ts）と、LINE・Google のコールバック（src/infra/social-signup.ts）。
 // 続きは新規登録の画面（src/features/signup）
 import { getCookie, setCookie } from "hono/cookie";
@@ -47,13 +47,18 @@ export async function readSignUp(c: C): Promise<SignUp> {
 
 /**
  * 会員でない人が確かめたメールアドレス（docs/booking.md「登録なしの予約」）。登録の途中の情報を、登録をせずに予約するときにも使い、
- * 期限も同じ。確かめた後に同じアドレスの会員ができていたら（利用の停止中でも）、ログインしてもらうので null
+ * 期限も同じ。確かめた後に同じアドレスの会員ができていたら（利用の停止中でも）、ログインしてもらうので null。同じリクエストの中では 1 回
+ * だけ読む（画面の処理と、フォームに付ける使う人の印の両方で使うため）
  */
 export async function guestEmail(c: C) {
+  const cached = c.get("guest");
+  if (cached !== undefined) return cached;
   const token = getCookie(c, signUpCookieName(c.env.config));
   const found = token ? await c.var.store.signUps.find(await sha256(token)) : null;
   const email = found && found.expiresAt.getTime() > Date.now() ? found.data?.email : null;
-  return email && !(await c.var.store.users.emailTaken(email)) ? email : null;
+  const guest = email && !(await c.var.store.users.emailTaken(email)) ? email : null;
+  c.set("guest", guest);
+  return guest;
 }
 
 /** 登録の途中の情報を書き換える（期限はそのまま）。もう無ければ false */
@@ -69,6 +74,18 @@ export async function cancelSignUp(c: C, tokenHash: string): Promise<boolean> {
   if (draftIcon) await c.var.icons.remove(draftIcon, true);
   forgetCookie(c);
   return true;
+}
+
+/**
+ * この端末での確認を終える（ログアウト）。登録の途中の情報と一時画像と Cookie を消す。登録を完了する処理が先に受け付けていれば、Cookie は
+ * 残し（登録が済んだかを答えるため）、離れたことをその処理に知らせる
+ */
+export async function leaveSignUp(c: C) {
+  const token = getCookie(c, signUpCookieName(c.env.config));
+  if (!token) return;
+  const { taken, draftIcon } = await c.var.store.signUps.leave(await sha256(token));
+  if (draftIcon) await c.var.icons.remove(draftIcon, true);
+  if (taken !== "busy") forgetCookie(c);
 }
 
 /** 受け取った（claim）登録の途中の情報と Cookie を消す（ほかで登録が済んでいて、この登録は続けられない） */

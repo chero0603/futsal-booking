@@ -435,13 +435,45 @@ test("新規登録を受け取る: 期限内の 1 回だけ。受け取ると中
 
   const draftIcon = "a".repeat(43);
   const changed = { email: "jiro@example.jp", draftIcon };
-  await signUps.release(h1, changed, new Date(T0), expiresAt);
+  assert.equal(await signUps.release(h1, changed, new Date(T0), expiresAt), true);
   assert.deepEqual(await signUps.find(h1), { claimed: false, done: false, data: changed, expiresAt });
   assert.equal(rows("verification", "identifier", "updatedAt").find(([i]) => i === `signup:${h1}`)?.[1], at(0));
   assert.deepEqual(await signUps.cancel(h1), { taken: "done", draftIcon }, "消した情報の一時画像も返す");
   assert.deepEqual(await signUps.cancel(h1), { taken: "gone", draftIcon: null });
   assert.equal(await signUps.find(h1), null);
   assert.notEqual(await signUps.find(h2), null);
+});
+
+test("新規登録を受け取った後に端末が離れると、途中の情報を戻さず、済んだら、登録で作ったログインだけを消す。受け取る前なら、途中の情報を消す", async () => {
+  const { binding, db, rows } = members();
+  const signUps = signUpStore(binding);
+  const start = new Date();
+  const expiresAt = new Date(start.getTime() + HOUR);
+  const mark = new Date(start.getTime() + DAY);
+  const [h1, h2] = [await started(signUps, start), await started(signUps, start)];
+  for (const token of ["made", "other"])
+    db.prepare(
+      'INSERT INTO "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userId") VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(token, at(DAY), token, at(0), at(0), "u1");
+
+  assert.deepEqual(await signUps.leave(h1), { taken: "done", draftIcon: null });
+  assert.deepEqual(await signUps.leave(h1), { taken: "gone", draftIcon: null });
+  await signUps.claim(h2, mark);
+  assert.deepEqual(await signUps.leave(h2), { taken: "busy", draftIcon: null });
+  assert.deepEqual(await signUps.find(h2), { claimed: true, done: false, data: null, expiresAt: mark });
+  assert.equal(await signUps.release(h2, DATA, start, expiresAt), false);
+  assert.deepEqual(rows("verification"), []);
+
+  const h3 = await started(signUps, start);
+  await signUps.claim(h3, mark);
+  await signUps.leave(h3);
+  assert.equal(await signUps.finish(h3, "made"), true);
+  assert.deepEqual(rows("session", "token"), [["other"]]);
+  assert.equal((await signUps.find(h3))?.done, true, "離れても、登録が済んだと答えられる");
+  assert.equal(await signUps.finish(h3, "other"), false, "済んだ後に離れても、消さない");
+  await signUps.leave(h3);
+  assert.equal((await signUps.find(h3))?.done, true);
+  assert.deepEqual(rows("session", "token"), [["other"]]);
 });
 
 test("新規登録を受け取った印: 済んだら done にし、続けられなければ印だけを消す", async () => {
@@ -451,7 +483,7 @@ test("新規登録を受け取った印: 済んだら done にし、続けられ
   const later = new Date(start.getTime() + DAY);
   const [h1, h2] = [await started(signUps, start), await started(signUps, start)];
   for (const hash of [h1, h2]) assert.equal(await signUps.claim(hash, later), "done");
-  await signUps.finish(h1);
+  assert.equal(await signUps.finish(h1, null), false);
   assert.deepEqual(await signUps.find(h1), { claimed: true, done: true, data: null, expiresAt: later });
   assert.equal((await signUps.find(h2))?.done, false);
   assert.equal((await signUps.cancel(h1)).taken, "busy");

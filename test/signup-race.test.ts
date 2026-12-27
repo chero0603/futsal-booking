@@ -301,8 +301,8 @@ test("会員ができた後に、済んだ印へ書き換えられなくても�
   const errors = t.mock.method(console, "error", () => {});
   for (const failure of [null, /^insert into "session"/i]) {
     const { app, tab } = await signingUp(t);
-    app.hook.before = (sql) => {
-      if (sql.startsWith('UPDATE "verification" SET "value" = ? WHERE') || failure?.test(sql)) fail();
+    app.hook.before = (sql, batch = []) => {
+      if (batch.includes('UPDATE "verification" SET "value" = ? WHERE "identifier" = ?') || failure?.test(sql)) fail();
     };
     const { location } = await tab.post("/signup", FORM);
     assert.equal(location, failure ? "/login?error=signup_registered" : "/mypage/area?done=registered");

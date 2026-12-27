@@ -14,8 +14,9 @@ export const signUpKey = (tokenHash: string) => `signup:${tokenHash}`;
 const claimed = (tokenHash: string) => `signup-claimed:${tokenHash}`;
 const row = z.object({ identifier: z.string(), value: z.string(), expiresAt: z.string() });
 
-/** 受け取った印の中身 */
+/** 受け取った印の中身。left は、処理中に、この端末がこの登録から離れた（leaveMark） */
 const PROCESSING = "processing";
+const LEFT = "left";
 const DONE = "";
 
 /** 取り合いの結果。done は取れた、busy は登録を完了する処理が先に受け取った（完了した後も）、gone は無い（取り消し・期限切れ） */
@@ -37,17 +38,27 @@ const takenValue = (result?: D1Result) =>
 /** 途中の情報を消す文。登録を完了する処理が受け取った印は、消さない */
 const drop = (db: D1Database, tokenHash: string) =>
   db.prepare('DELETE FROM "verification" WHERE "identifier" = ? RETURNING "value"').bind(signUpKey(tokenHash));
+/**
+ * 登録を完了する処理が受け取っていれば、この端末がこの登録から離れた（始め直し・会員のログイン・ログアウト）ことを、印に残す文。会員を作れ
+ * なくても、途中の情報を戻さず（指す Cookie が無く、だれも消せない）、会員ができても、この端末ではログインさせない（後から使う人のログインを
+ * 置き換えない）
+ */
+const leaveMark = (db: D1Database, tokenHash: string) =>
+  db
+    .prepare('UPDATE "verification" SET "value" = ? WHERE "identifier" = ? AND "value" = ?')
+    .bind(LEFT, claimed(tokenHash), PROCESSING);
 /** 消した行の中身が指していた一時画像。無ければ null */
 const draftIconOf = (value: string | null) => (value && parseData(value)?.draftIcon) || null;
 
 /**
  * 途中の情報を取る文（UPDATE か DELETE。取った行の "value" を返す）を流し、取れたか（taken）と、その行の中身を返す。取れなかった理由も、
- * 割り込まれないよう一緒に調べる
+ * 割り込まれないよう一緒に調べる。rest は、続けて流す文
  */
-async function take(db: D1Database, tokenHash: string, statement: D1PreparedStatement) {
+async function take(db: D1Database, tokenHash: string, statement: D1PreparedStatement, ...rest: D1PreparedStatement[]) {
   const [found, busy] = await db.batch([
     statement,
     db.prepare('SELECT 1 FROM "verification" WHERE "identifier" = ?').bind(claimed(tokenHash)),
+    ...rest,
   ]);
   const value = takenValue(found);
   const taken: Taken = value === null ? (busy?.results.length ? "busy" : "gone") : "done";
@@ -56,7 +67,7 @@ async function take(db: D1Database, tokenHash: string, statement: D1PreparedStat
 
 /**
  * 本人を確かめた情報を、登録の途中の情報として置く。previous（この端末の Cookie の値）が指す、前の人か前の回のものは、だれも消せなく
- * なるので、一緒に消す（登録を完了する処理が先に受け取っていれば、残す）。まとめて流すので、置けなければ、前のものも残る。
+ * なるので、一緒に消す（登録を完了する処理が先に受け取っていれば、離れたことだけを残す）。まとめて流すので、置けなければ、前のものも残る。
  * token は、新しいものを指す Cookie の値。draftIcon は、消した情報が指していた一時画像（無ければ null）。呼び出し元が、続けて消す
  */
 async function start(db: D1Database, data: SignUpData, previous: string | undefined, now: Date) {
@@ -73,7 +84,8 @@ async function start(db: D1Database, data: SignUpData, previous: string | undefi
       now.toISOString(),
       now.toISOString(),
     );
-  const [, dropped] = await db.batch(previous ? [put, drop(db, await sha256(previous))] : [put]);
+  const old = previous && (await sha256(previous));
+  const [, dropped] = await db.batch(old ? [put, drop(db, old), leaveMark(db, old)] : [put]);
   return { token, draftIcon: draftIconOf(takenValue(dropped)) };
 }
 
@@ -124,22 +136,36 @@ export const signUpStore = (db: D1Database) => ({
     return (await take(db, tokenHash, claim)).taken;
   },
 
-  /** 受け取った途中の情報を、入力し直せるよう data にして戻す。expiresAt は、受け取る前の期限 */
+  /**
+   * 受け取った途中の情報を、入力し直せるよう data にして戻す。expiresAt は、受け取る前の期限。その間に端末が離れていれば（leaveMark）、
+   * 戻さずに印を消して false。data の一時画像は、呼び出し元が消す
+   */
   release: async (tokenHash: string, data: SignUpData, now: Date, expiresAt: Date) => {
-    await db
-      .prepare(
-        'UPDATE "verification" SET "identifier" = ?, "value" = ?, "updatedAt" = ?, "expiresAt" = ? WHERE "identifier" = ?',
-      )
-      .bind(signUpKey(tokenHash), JSON.stringify(data), now.toISOString(), expiresAt.toISOString(), claimed(tokenHash))
-      .run();
+    const mark = claimed(tokenHash);
+    const [released] = await db.batch([
+      db
+        .prepare(
+          'UPDATE "verification" SET "identifier" = ?, "value" = ?, "updatedAt" = ?, "expiresAt" = ? WHERE "identifier" = ? AND "value" = ?',
+        )
+        .bind(signUpKey(tokenHash), JSON.stringify(data), now.toISOString(), expiresAt.toISOString(), mark, PROCESSING),
+      db.prepare('DELETE FROM "verification" WHERE "identifier" = ?').bind(mark),
+    ]);
+    return Boolean(released?.meta.changes);
   },
 
-  /** 受け取った印を、登録が済んだ印にする */
-  finish: async (tokenHash: string) => {
-    await db
-      .prepare('UPDATE "verification" SET "value" = ? WHERE "identifier" = ?')
-      .bind(DONE, claimed(tokenHash))
-      .run();
+  /**
+   * 受け取った印を、登録が済んだ印にする。その間に端末が離れていれば（leaveMark）、登録で作ったログイン（session。トークン。作れなければ null）を
+   * 消して true。その Cookie は、端末に渡さない
+   */
+  finish: async (tokenHash: string, session: string | null) => {
+    const mark = claimed(tokenHash);
+    const left = 'SELECT 1 FROM "verification" WHERE "identifier" = ? AND "value" = ?';
+    const [found] = await db.batch([
+      db.prepare(left).bind(mark, LEFT),
+      db.prepare(`DELETE FROM "session" WHERE "token" = ? AND EXISTS (${left})`).bind(session, mark, LEFT),
+      db.prepare('UPDATE "verification" SET "value" = ? WHERE "identifier" = ?').bind(DONE, mark),
+    ]);
+    return Boolean(found?.results.length);
   },
 
   /** 受け取った印を消す（ほかで登録が済んでいて、この登録は続けられない） */
@@ -148,11 +174,17 @@ export const signUpStore = (db: D1Database) => ({
   },
 
   /**
-   * 途中の情報を消す（取り消し・期限切れ・同じ端末でのログイン）。登録を完了する処理が先に受け取っていれば、消さずに busy。
+   * 途中の情報を消す（取り消し・期限切れ）。登録を完了する処理が先に受け取っていれば、消さずに busy。
    * draftIcon は、消した情報が指していた一時画像（無ければ null）。呼び出し元が、続けて消す
    */
   cancel: async (tokenHash: string) => {
     const { taken, value } = await take(db, tokenHash, drop(db, tokenHash));
+    return { taken, draftIcon: draftIconOf(value) };
+  },
+
+  /** この端末が離れたとき（会員のログイン・ログアウト）に、途中の情報を消す（cancel）。busy なら、離れたことを印に残す（leaveMark） */
+  leave: async (tokenHash: string) => {
+    const { taken, value } = await take(db, tokenHash, drop(db, tokenHash), leaveMark(db, tokenHash));
     return { taken, draftIcon: draftIconOf(value) };
   },
 });

@@ -1,12 +1,13 @@
 // 画面を開いた人と、押したときにログイン中の人が、同じかを確かめる。画面を残したまま、同じブラウザで別の人がログインすると、残っていた
 // 画面のボタンが、後の人の操作になるため。会員・スタッフ・サービス管理者は、ログインの仕組みごとの番号どうしを比べる。会員でない人も使う、
 // 予約の画面では、本人を確かめた人（Visitor）どうしを、会員登録の画面では、登録の途中の人（SignUpData）どうしを比べる
+import type { MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
 import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
 import { type SignUpData, signUpCookieName } from "../domain/signup.ts";
 import { clearCookie } from "./code-cookies.ts";
-import type { C, Session } from "./context.ts";
+import type { AppEnv, C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
 import { sentValues } from "./forms.ts";
 import { getSession } from "./session.ts";
@@ -123,9 +124,17 @@ export const forgetReopened = (c: C) => clearCookie(c, SWITCHED);
 /** 理由を出すのは、見せ直した画面を、はじめて開いたときだけ */
 async function isFirstLook(c: C) {
   const first = await isReopened(c);
-  if (first) forgetReopened(c);
+  if (first) c.set("told", true);
   return first;
 }
+/**
+ * 理由を出す応答を返せたら、見せ直すのを終える。理由を読んだ後に失敗して、エラーの画面になったとき（D1 の障害など）は終えず、開き直した
+ * 画面で出す
+ */
+export const endReopened: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next();
+  if (c.get("told") && !c.error) forgetReopened(c);
+};
 /** パスキーの登録の画面のスクリプト（src/client/passkey.client.js）が、使う人が違って断られたときに開く URL か */
 export const isRefused = (c: C) => c.req.query("switched") === "1";
 
