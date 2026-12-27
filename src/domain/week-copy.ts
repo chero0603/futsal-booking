@@ -16,8 +16,7 @@ const dayIn = (date: string) => (weekday(date) + 6) % WEEK;
 export const mondayOf = (date: string) => addDays(date, -dayIn(date));
 /** もとの週（月曜）から選べる、作る週の月曜。もとの週の次の週か、今週の、遅いほうから。1 年より先に始まる週は除く */
 export function targetWeeks(from: string, today: string) {
-  const [next, now] = [addDays(from, WEEK), mondayOf(today)];
-  const first = next < now ? now : next;
+  const [, first = from] = [addDays(from, WEEK), mondayOf(today)].sort((a, b) => a.localeCompare(b));
   return Array.from({ length: COPY_WEEKS }, (_, i) => addDays(first, i * WEEK)).filter(
     (week) => week <= addDays(today, LEDGER_DAYS),
   );
@@ -69,7 +68,7 @@ export function copyChecker({ courts, all, step, now }: Limits) {
   const isLent = lentChecker(courts);
   const today = dateOf(now);
   const last = addDays(today, LEDGER_DAYS);
-  const surfaces = new Set(courts.flatMap(({ id, parts }) => (parts ? [] : [id])));
+  const surfaces = new Set(courts.filter(({ parts }) => !parts).map(({ id }) => id));
   const namesOf = (ids: string[]) => all.flatMap(({ id, name }) => (ids.includes(id) ? [name] : [])).join("・");
 
   const dayProblem = (date: string) => {
