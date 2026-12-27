@@ -366,6 +366,8 @@ await step("中止すると、コートが空き、公開ページに「中止�
   await heading(wide, "ナイト個サル");
   assert.match(await factOf(wide, "いまの状態"), /^中止 /);
 
+  await page.goto(`${TOP}/schedule?date=${day}`);
+  assert.match(await textOf(page.locator(".canceled")), /^中止したイベント 19:00〜21:00 Aコート ナイト個サル$/);
   await page.goto(`${LIST}/${eventOf("毎週の個サル").id}/cancel`);
   await press(page, "中止する");
   await page.waitForURL(/done=canceled$/);

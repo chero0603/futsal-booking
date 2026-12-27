@@ -5,7 +5,10 @@ import { db, one, q } from "./harness.mjs";
 
 const now = new Date().toISOString();
 
-/** 施設 facility に、times（始まりと終わりの時刻）のイベントを足して、その ID（施設の ID-name）を返す。courts は、使うコートの名前 */
+/**
+ * 施設 facility に、times（始まりと終わりの時刻）のイベントを足して、その ID（施設の ID-name）を返す。courts は、使うコートの名前。
+ * canceledAt のある、中止したものは、コートをふさがない
+ */
 export function addEvent(facility, name, times, { courts, prices, ...over }) {
   const id = `${facility}-${name}`;
   const courtIds = courts.map((court) => `${facility}-${court}`);
@@ -40,7 +43,7 @@ export function addEvent(facility, name, times, { courts, prices, ...over }) {
     v.canceledAt,
     v.level,
   );
-  for (const courtId of courtIds)
+  for (const courtId of v.canceledAt ? [] : courtIds)
     db.prepare(
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "eventId") VALUES (?, ?, ?, ?, ?, ?)`,
     ).run(`${id}-${courtId}`, facility, courtId, ...at, id);

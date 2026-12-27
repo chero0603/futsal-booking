@@ -16,6 +16,7 @@ import {
   MINUTE,
   OWNER,
   rows,
+  sendOwn,
   signIn,
   startAt,
   type Tab,
@@ -67,7 +68,7 @@ test("スタッフ: メールのコードとパスキーでのログイン・パ
   assert.deepEqual(next(), [`staff s1 staff.add_passkey ${DEVICE}`]);
   assert.equal(await passkeySignIn(iphone(app), key, "/staff"), 200);
   assert.deepEqual(next(), [`staff s1 staff.sign_in ${DEVICE}`]);
-  assert.equal((await tab.post("/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
+  assert.equal((await sendOwn(tab, "/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
   assert.deepEqual(next(), [`staff s1 staff.sign_out_others ${DEVICE}`]);
   assert.ok(tab.cookies.has("staff.session_token"));
   assert.equal((await tab.post("/staff/logout")).location, "/staff/login");
@@ -170,7 +171,7 @@ test("記録に失敗しても、ログイン・パスキーの登録・ログ�
   assert.equal((await staff.get("/staff/t/t1")).status, 200, "ログインできている");
   assert.equal(failures(), 1);
   assert.equal(await registerPasskey(staff, key, "/staff"), 200);
-  assert.equal((await staff.post("/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
+  assert.equal((await sendOwn(staff, "/staff/sessions/revoke-others")).location, "/staff/account?done=revoked");
   assert.equal((await staff.post("/staff/logout")).location, "/staff/login");
   assert.equal((await staff.get("/staff/t/t1")).location, "/staff/login?next=/staff/t/t1", "ログアウトできている");
   assert.equal(failures(), 4);

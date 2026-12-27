@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { ageSessions, B, db, one, q } from "./harness.mjs";
-import { enterAdminCode, openPasskeyBrowser, registerAdminPasskey } from "./browser.mjs";
+import { enterAdminCode, openPasskeyBrowser, reentered, registerAdminPasskey } from "./browser.mjs";
 import { step, unexpected } from "./helpers.mjs";
 
 const FIRST = "admin1@example.com";
@@ -20,8 +20,8 @@ const invite = (email) => runDocumentedSql("最初のサービス管理者を招
 /** この人のログインを、確認から 1 時間たったことにする */
 const age = (email) => ageSessions(one('SELECT "id" FROM "adminUser" WHERE "email" = ?', email).id, "adminSession");
 /** ブラウザのログイン状態で、画面を通さずに開く。転送先か、状態コードを返す */
-async function visit({ context }, path) {
-  const res = await context.request.get(`${B}${path}`, { maxRedirects: 0 });
+async function visit({ context }, path, headers = {}) {
+  const res = await context.request.get(`${B}${path}`, { maxRedirects: 0, headers });
   return res.headers()["location"] ?? res.status();
 }
 
@@ -46,7 +46,8 @@ await step("招待された人は、パスキーを登録してログインす�
 });
 
 await step("パスキーの登録後は、メールのコードだけでは入れず、新しいパスキーも足せない", async () => {
-  assert.equal(await visit(thief, "/admin/api/auth/passkey/generate-register-options"), 403);
+  const self = { "x-opened-by": one('SELECT "id" FROM "adminUser" WHERE "email" = ?', FIRST).id };
+  assert.equal(await visit(thief, "/admin/api/auth/passkey/generate-register-options", self), 403);
   assert.equal(await visit(thief, "/admin/passkey"), "/admin/login");
   // ログアウトしても、パスキーだけでログインできる
   const { page } = main;
@@ -87,6 +88,33 @@ await step(
     await registerAdminPasskey(page);
     // 断られた 2 回の登録
     assert.deepEqual(unexpected(/status of 401/), []);
+  },
+);
+
+await step(
+  "パスキーの登録の画面を開いたまま、同じブラウザで別の管理者がログインすると、残っていた画面では登録せず、いまの管理者の画面を見せ直す",
+  async () => {
+    const [before, after] = ["admin3@example.com", "admin4@example.com"];
+    const registered = () =>
+      q(`SELECT u."email" FROM "adminPasskey" p JOIN "adminUser" u ON u."id" = p."userId"`).map(({ email }) => email);
+    for (const email of [before, after]) invite(email);
+    const { context, page } = await openPasskeyBrowser(browser);
+    await enterAdminCode(page, before);
+    assert.equal(await page.locator(".whose").innerText(), `このアカウントに登録します\n${before}`);
+    // 別のタブで、いまの人がログアウトして、別の管理者がログインした
+    const other = await context.newPage();
+    await other.goto(`${B}/admin/passkey`);
+    await other.click("button:has-text('ログアウト')");
+    await other.waitForURL(`${B}/admin/login`);
+    await enterAdminCode(other, after);
+    await page.click("text=パスキーを登録する");
+    await page.waitForURL(`${B}/admin/passkey?switched=1`);
+    await page.getByText(reentered(after)).waitFor();
+    assert.equal(await page.locator(".whose strong").innerText(), after);
+    assert.deepEqual(registered().toSorted(), [FIRST, SECOND]);
+    assert.deepEqual(unexpected(/status of 409/), []);
+    await registerAdminPasskey(page);
+    assert.deepEqual(registered().toSorted(), [FIRST, SECOND, after]);
   },
 );
 

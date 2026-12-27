@@ -1,4 +1,5 @@
 // 台帳の画面（docs/booking-staff.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
+import { html } from "hono/html";
 import { customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { canMove, countText } from "../../domain/event-status.ts";
@@ -103,7 +104,7 @@ function takenCell(
  */
 function canceledOn(c: C, o: OpenedFacility, canceled: Booking[], date: string, picked: string | undefined) {
   const list = canceled.filter(({ startAt }) => dateOf(startAt) === date);
-  if (!list.length) return undefined;
+  if (!list.length) return "";
   const openedOf = ({ id, name, cancelFee }: Booking) => ({
     id,
     name: customerText(name),
@@ -112,10 +113,29 @@ function canceledOn(c: C, o: OpenedFacility, canceled: Booking[], date: string, 
     current: id === picked,
   });
   return canceledView(
+    "bookings",
     list.map((booking) => ({
       hours: periodParts(booking).hours,
       court: courtName(o, booking.courtId),
       opened: isInsider(o.role) ? openedOf(booking) : null,
+    })),
+  );
+}
+
+/**
+ * date の日の表の下に出す、中止したイベント。無ければ何も出さない。終わったものは、イベントの一覧に出ないので、名簿とキャンセル料は
+ * ここからたどる。中止すると、コートのふさがりは消えるので、コートはイベントの行から引く。外部スタッフには、取り消した予約と同じく、時刻と
+ * コートだけを渡す
+ */
+function calledOffOn(o: OpenedFacility, events: Event[], date: string) {
+  const list = events.filter(({ startAt }) => dateOf(startAt) === date);
+  if (!list.length) return "";
+  return canceledView(
+    "events",
+    list.map(({ id, name, courtIds, ...period }) => ({
+      hours: periodParts(period).hours,
+      court: courtIds.map((court) => courtName(o, court)).join("・"),
+      opened: isInsider(o.role) ? { id, name, href: eventLink(o, id) } : null,
     })),
   );
 }
@@ -143,6 +163,8 @@ export async function ledgerPage(
   const kinds = shownKinds(o);
   const courts = ledgerCourts(o.facility.courts, kinds, uses);
   const { id, time } = v.picked ?? {};
+  const calledOff = events.filter((event) => event.canceledAt !== null);
+  const belowOf = (date: string) => html`${canceledOn(c, o, canceled, date, id)}${calledOffOn(o, calledOff, date)}`;
   const { step } = o.facility;
   const table = schedule({ courts, uses, from, days, ...staffRules(step, now) });
   const { days: shownDays, ...board } = boardOf(table, (cell, { date, courtId }) => {
@@ -176,10 +198,11 @@ export async function ledgerPage(
     ],
     board: {
       ...board,
-      days: shownDays.map((day, i) => ({ ...day, below: canceledOn(c, o, canceled, addDays(from, i), id) })),
+      days: shownDays.map((day, i) => ({ ...day, below: belowOf(addDays(from, i)) })),
     },
   };
-  const ready = uses.length || canceled.length || courts.some((court) => court.rates.length) ? shown : null;
+  const isShown = [uses, canceled, calledOff].some((list) => list.length) || courts.some((court) => court.rates.length);
+  const ready = isShown ? shown : null;
   const body = canEdit
     ? ledgerBody({
         table: ready,

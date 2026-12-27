@@ -1,8 +1,8 @@
 import { html } from "hono/html";
 import { CODE_LENGTH, type FieldError, FIELDS } from "../../http/fields.ts";
 import { type Choice, choiceField, errorSummary, lineField, textField } from "../../http/views/fields.ts";
-import { type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
-import { alert, type Html, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
+import { accountBox, type CodeRequest, codeRequestForm } from "../../http/views/pages.ts";
+import { alert, type Html, memberButton, openedBy, pager, postButton, scopedPasskey } from "../../http/views/layout.ts";
 
 const API = "/staff/api/auth";
 
@@ -61,11 +61,13 @@ const tenantRow = (t: AccountTenant) =>
   }</div></li>`;
 
 /**
- * アカウントの画面。2 つ以上の施設に所属する人は、ログインするとここで施設を選ぶ。tenants の role は役割の呼び名。
+ * アカウントの画面。2 つ以上の施設に所属する人は、ログインするとここで施設を選ぶ。member は、画面を開いた人の番号（アカウントを変える
+ * どのフォームでも一緒に送る）、tenants の role は役割の呼び名。
  * 名前の欄は 1 か所だけに出す: はじめて招待に参加する人には、参加するボタンと一緒に、ほかの人には、直す欄として。
  * 招待が 2 つ以上あるときは、名前の欄で Enter を押しても、どれかの施設に参加しないように、保存するボタンを先に置く
  */
 export const staffAccountBody = (v: {
+  member: string;
   email: string;
   name: AccountName;
   tenants: AccountTenant[];
@@ -82,7 +84,7 @@ ${errorSummary(v.name.errors)}
 ${
   v.invitations.length
     ? html`<section><h2>届いている招待</h2>
-<form method="post" class="stack" novalidate>${isJoining ? nameField(v.name) : ""}${isJoining && v.invitations.length > 1 ? SAVE_NAME : ""}
+<form method="post" class="stack" novalidate>${openedBy(v.member)}${isJoining ? nameField(v.name) : ""}${isJoining && v.invitations.length > 1 ? SAVE_NAME : ""}
 <ul class="rows">${v.invitations.map(
         (i) => html`<li><div>${i.name}</div>
 <button type="submit" formaction="/staff/invitations/${i.id}/accept" class="btn btn-small">参加する</button></li>`,
@@ -98,7 +100,7 @@ ${
   isJoining
     ? ""
     : html`<section><h2>自分の名前</h2>
-<form method="post" action="/staff/name" class="stack" novalidate>
+<form method="post" action="/staff/name" class="stack" novalidate>${openedBy(v.member)}
 ${nameField(v.name)}
 ${SAVE_NAME}
 </form></section>`
@@ -109,7 +111,7 @@ ${SAVE_NAME}
 ${postButton("/staff/logout", "ログアウト", "btn btn-plain")}
 </div>
 <p>端末をなくしたときや、同じアカウントを使っていた人が辞めたときは、ほかの端末をログアウトしてください。このアカウントに登録したパスキーも、すべて消えます。この端末は、ログインしたままです。ログインから 10 分を過ぎていれば、先に、もう一度本人の確認をします。</p>
-${postButton("/staff/sessions/revoke-others", "ほかの端末をログアウト", "btn btn-plain")}</section>`;
+${memberButton("/staff/sessions/revoke-others", "ほかの端末をログアウト", v.member, "btn btn-plain")}</section>`;
 };
 
 /** スタッフ 1 人の行。renew と edit は、「続ける」の送り先と「変更」の画面（操作できない人には null） */
@@ -229,15 +231,27 @@ export const tenantLogContent = (v: { path: string; rows: LogRow[]; page: number
 ${v.rows.length ? html`<ol class="entries log">${v.rows.map(logRow)}</ol>` : html`<p>記録はありません。</p>`}
 ${pager(v.page, v.hasNext, (page) => `${v.path}?page=${page}`)}</section>`;
 
-export const staffPasskeyBody = (deviceName: string): Html => html`
+/**
+ * notice は、押しても登録しなかった理由、member と email は、画面を開いた人の番号（スクリプトが一緒に送る）とアドレス、label は、パスキーの
+ * 名前
+ */
+export const staffPasskeyBody = (v: {
+  notice: string | null;
+  member: string;
+  email: string;
+  label: string;
+}): Html => html`
 <h1>パスキーの登録</h1>
+${alert(v.notice)}
+${accountBox(v.email)}
 <p>登録すると、次からはメールのコードの代わりに、スマホの顔認証・指紋認証・画面ロックでログインできます。</p>
 ${scopedPasskey({
   api: API,
   mode: "register",
   next: "/staff/account?done=passkey",
   label: "パスキーを登録する",
-  name: deviceName,
+  name: v.label,
+  member: v.member,
   failed: "登録できませんでした。もう一度お試しください。",
 })}
 <p><a href="/staff/account">アカウントに戻る</a></p>`;
