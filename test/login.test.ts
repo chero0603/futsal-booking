@@ -4,6 +4,7 @@ import { test, type TestContext } from "node:test";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { startApp } from "./app.ts";
 import { booking, log, noMail } from "./booking.ts";
+import { writtenRows } from "./d1.ts";
 import {
   addAccount,
   addMember,
@@ -622,8 +623,11 @@ test("審査用のログイン: 3 回間違えた後は、審査用のコード�
     const tab = app.browser();
     await tab.post("/login/email", { email: REVIEW.email });
     const tried = async (otp: string) => {
+      const start = writtenRows(app.db);
       const { status, text } = await tab.post("/login/email/verify", { otp });
-      return { status, text: text.replaceAll(otp, "＊"), left: rows(app, "verification", "value") };
+      const written = writtenRows(app.db) - start;
+      const left = rows(app, "verification", "identifier", "value").filter(([name]) => String(name).includes("-otp-"));
+      return { status, text: text.replaceAll(otp, "＊"), left, written };
     };
     for (let i = 0; i < 3; i++) await tried("9".repeat(20));
     const wrong = await tried("9".repeat(20));

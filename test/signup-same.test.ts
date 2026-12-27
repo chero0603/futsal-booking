@@ -1,10 +1,11 @@
 // 新規登録（LINE・Google）で入れたメールアドレスが会員のものかどうかが、コードの画面から分からないこと（docs/rules.md「会員登録の流れ」）。会員のいる
-// アドレスといないアドレスで、同じ操作の応答と、D1 への問い合わせをまるごと比べる。ログインの画面でも同じアドレスを入れたとき（行き来しても）・
+// アドレスといないアドレスで、同じ操作の応答と、D1 への問い合わせ（書いた行の数も）をまるごと比べる。ログインの画面でも同じアドレスを入れたとき（行き来しても）・
 // コードの確かめが重なったとき・途中で障害が起きたとき。重ならないときの文と、持ち主に届くお知らせは test/signup-screens.test.ts
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
+import { writtenRows } from "./d1.ts";
 import { addMember, answerAs, CODE_REFUSED, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
@@ -60,7 +61,8 @@ const wrongFor = (app: App) => (app.mails().some(({ subject }) => subject.includ
 
 /**
  * LINE で会員登録を始めた人。登録の画面と、ログインの画面に、email を入れる。見えた応答（アドレスと、入れた違うコードは伏せる）と、届いた
- * メールの数、メールを送らなかったときの問い合わせを残す（送ったときは、送る時間のほうがずっと長いので、応答の速さでは比べられない）
+ * メールの数、メールを送らなかったときの問い合わせと、それぞれで書いた行の数を残す（送ったときは、送る時間のほうがずっと長いので、応答の
+ * 速さでは比べられない）
  */
 async function visitor(t: TestContext, app: App, email: string) {
   const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
@@ -84,12 +86,13 @@ async function visitor(t: TestContext, app: App, email: string) {
   const watch = async (names: string) => {
     for (const step of listed(names)) {
       const sent = app.mails().length;
-      const queries: string[] = [];
+      const queries: { sql: string; start: number }[] = [];
       app.hook.before = (sql, batch) => {
-        queries.push(batch?.join(";") ?? sql);
+        queries.push({ sql: batch?.join(";") ?? sql, start: writtenRows(app.db) });
       };
       const { status, location, headers, text } = await (steps[step] ?? assert.fail(step))();
       app.hook.before = () => {};
+      const end = writtenRows(app.db);
       assert.ok(!location?.startsWith("/login?"), "登録の途中でなくなっている");
       const shown = text.replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
       seen.push({
@@ -99,7 +102,10 @@ async function visitor(t: TestContext, app: App, email: string) {
         headers: [...headers.keys()],
         text: shown.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
         mails: app.mails().length - before,
-        queries: app.mails().length > sent ? "送った" : queries,
+        queries:
+          app.mails().length > sent
+            ? "送った"
+            : queries.map(({ sql, start }, i) => ({ sql, written: (queries[i + 1]?.start ?? end) - start })),
       });
     }
   };

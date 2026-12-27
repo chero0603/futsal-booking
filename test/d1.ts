@@ -12,13 +12,15 @@ const migrations = new URL("../migrations/", import.meta.url);
  */
 type Before = (sql: string, batch?: string[]) => Promise<void> | void;
 
+/** DB を作ってから、これまでに書いた行の数（索引の分は入らない） */
+export const writtenRows = (db: DatabaseSync) => Number(db.prepare("SELECT total_changes() AS n").get()?.["n"]);
+
 /** メモリ上の SQLite を、アプリと Better Auth が使う範囲の D1 の形にする */
 function d1(db: DatabaseSync, before: Before) {
   const run = (sql: string, values: SQLInputValue[]) => {
-    const total = () => Number(db.prepare("SELECT total_changes() AS n").get()?.["n"]);
-    const start = total();
+    const start = writtenRows(db);
     const results = db.prepare(sql).all(...values);
-    return { success: true, results, meta: { changes: total() - start } };
+    return { success: true, results, meta: { changes: writtenRows(db) - start } };
   };
   const prepare = (sql: string, values: SQLInputValue[] = []) => ({
     sql,

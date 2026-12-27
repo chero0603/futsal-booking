@@ -41,8 +41,11 @@ await step(
     await follow(free(open, "B", "13時"));
     await open.selectOption("#end", { label: "16:00（3時間）" });
     await filled(open, "#price", "24000");
+    // チーム名を変えた返事を待っている間は、1 分たっても、重ねて取り直さない
+    const teamed = open.waitForResponse(/\/schedule\/new/);
     await open.fill("#teamName", "書いている途中");
     await open.fill("#name", "とちゅうの人");
+    await (await teamed).finished();
     /** 欄の値、カーソルのある欄、表の、選んだ時間の印 */
     const look = () =>
       open.evaluate(() => [
