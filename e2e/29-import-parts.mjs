@@ -98,7 +98,7 @@ await step(
 );
 
 await step(
-  "はじめの 500 行を取り込んだ後に、続きの分が長すぎると、まだ取り込んでいない行だけが貼り付けの欄に残る。表の全体を貼り直しても、もう入った人は分かる",
+  "はじめの 500 行を取り込んだ後に、続きの分が長すぎると、まだ取り込んでいない行だけが貼り付けの欄に残る。そのまま直して進めば、残りの全員が入る",
   async () => {
     clear();
     const long = { 550: `長い 備考\t08011110550\t\t${"a".repeat(1_000_001)}\n` };
@@ -116,14 +116,17 @@ await step(
       .split(/(?<=\n)(?=名簿|長い)/)
       .slice(501);
     assert.ok((await page.inputValue("#text")) === HEADINGS + rest.join(""), "502 行目から後だけが残る");
-    await page.fill("#text", tableOf(549, { 100: LOST }));
+    await page.fill("#text", HEADINGS + rest.with(-1, rowOf(550)).join(""));
     await press(page, "次へ");
     await heading(page, COLUMNS);
     await press(page, "次へ");
     await heading(page, CONFIRM);
     const { total, fresh, known, bad } = await sums();
-    assert.deepEqual({ total, fresh, known, bad }, { total: 500, fresh: 0, known: 499, bad: 1 });
-    assert.equal(saved().length, 499);
+    assert.deepEqual({ total, fresh, known, bad }, { total: 49, fresh: 49, known: 0, bad: 0 });
+    await run();
+    await heading(page, DONE);
+    const everyone = Array.from({ length: 549 }, (_, i) => `名簿 ${i + 2}`).filter((name) => name !== "名簿 100");
+    assert.deepEqual(names(), everyone);
   },
 );
 

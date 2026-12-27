@@ -75,8 +75,7 @@
       const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
       const top = rows.findIndex(isFilled) + 1;
       const text = [...rows.slice(0, top), ...rows.slice(top).filter(isFilled).slice(0, SAMPLES)].join("");
-      // 続きを断られて貼り直したときは、もう取り込んだ行が分かるように、回の番号を引き継ぐ
-      const next = { table: { rows, width, runs: new Set(table?.runs) }, at: 0, known: [] };
+      const next = { table: { rows, width, runs: new Set() }, at: 0, known: [] };
       return { bodies: [new URLSearchParams({ text, width })], next };
     }
     if (action === "next") {
@@ -98,7 +97,10 @@
     return table?.columns ? table.rows.length - Number(table.columns.get("skip")) - at - RUN : 0;
   }
 
-  /** 断られたときに、貼り付けの欄に戻す表。見出しと、まだ取り込んでいない行（1 回も取り込んでいなければ、表の全体） */
+  /**
+   * 断られたときに、貼り付けの欄に戻す表。見出しと、まだ取り込んでいない行（1 回も取り込んでいなければ、表の全体）。行の番号が変わるので、
+   * 次は新しい表として送る（前の回の番号を付けると、同じ番号の、もう入った行と取り違えられて、入らない）
+   */
   function leftOf({ table: { rows, columns, runs }, at }) {
     const skip = Number(columns.get("skip"));
     return (runs.size ? [...rows.slice(0, skip), ...rows.slice(skip + at)] : rows).join("");
