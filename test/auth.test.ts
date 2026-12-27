@@ -584,6 +584,15 @@ test("ログインの期限を延ばす要求で、ログインの状態が替�
     assert.notEqual(tab.cookies.get(TOKEN), old);
     assert.match((await tab.get("/api/me")).text, /"u2"/);
   });
+  await t.test("別の会員でのログインの後に、延ばした Cookie が遅れて届いても、前の会員には戻らない", async (s) => {
+    const { app, tab, old } = await start(s);
+    s.mock.timers.setTime(T0 + 2 * DAY);
+    const late = await tab.get("/mypage"); // 裏で取り直している、ほかのタブの要求
+    await signIn(app, tab, "jiro@example.jp");
+    assert.deepEqual([placed(late), users(app)], [[old], ["u2"]]);
+    tab.cookies.set(TOKEN, old ?? "");
+    assert.equal((await tab.get("/api/me")).status, 401);
+  });
   await t.test("利用の停止（消えたログインの Cookie には、何も返さない）", async (s) => {
     const { app, tab } = await start(s);
     s.mock.timers.setTime(T0 + 2 * DAY);

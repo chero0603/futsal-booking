@@ -15,6 +15,7 @@ import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC 
 import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import { CODE_RULES, commonOptions, createBetterAuth, mailQueues, passkeyPlugin } from "./auth-common.ts";
+import { sessionStore } from "./db/credentials.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
 import { pushDeviceStore } from "./db/push-devices.ts";
@@ -146,7 +147,10 @@ function authHooks(
       keepDevice(deviceId);
 
       const hash = await sha256(deviceId);
-      // 前の人が、ログアウトせずに使い終えていたら、その人への通知も、この端末に送らない
+      // 前の人が、ログアウトせずに使い終えていたら、その人のログインを終わらせ、その人への通知も、この端末に送らない。ログインを残すと、
+      // 前の人のときに送った要求の応答（期限を延ばした Cookie）が遅れて届いたときに、前の人の画面に戻る
+      const previous = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+      if (previous) await sessionStore(DB).endOther(previous, user.id);
       await pushDeviceStore(DB).leave(hash, user.id);
       await trackDeviceLogin({ DB, config }, user, hash, label, regionLabel(cf), queueMail);
     }),

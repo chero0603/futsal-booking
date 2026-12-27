@@ -218,6 +218,18 @@ test("ログインの Cookie だけが消えたスマホで、同じ会員がロ
   assert.deepEqual(devices(app), [[TABLET, "u1"]]);
 });
 
+test("残った設定を外せなくても、ログアウトは済み、診断ログに残す", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const { app, phone } = await leftBehind(t);
+  app.hook.before = (sql) => {
+    if (sql.startsWith('DELETE FROM "pushDevice"')) throw new Error("D1 の障害");
+  };
+  assert.equal((await phone.post("/logout")).location, "/");
+  assert.equal(phone.cookies.has("better-auth.session_token"), false);
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /"event":"push\.leave_failed"/);
+});
+
 test("本人確認をして、ログインの行が替わっても、受け取る設定は続く。その後にログアウトすると外れる", async (t) => {
   const { app, tab } = await receiving(t);
   const sessions = () => rows(app, "session", "id").flat();
