@@ -50,6 +50,10 @@ type Vars = Services & {
   /** URL に合い言葉の入る画面か（src/http/headers.ts の SECRET_URL_HEADERS を付ける） */
   secretUrl: boolean;
   session: Session | null | undefined;
+  /** 会員でない人が確かめたアドレス（src/http/signup.ts の guestEmail が入れる） */
+  guest: string | null | undefined;
+  /** 使う人が替わったという知らせを、この応答で出すか（src/http/opened-by.ts） */
+  told: boolean | undefined;
   /** ログイン中のスタッフか、サービス管理者の番号（staffSession・adminSession が入れる）。画面の印にだけ使い、使えるかの判断には使わない */
   insider: string | undefined;
 };

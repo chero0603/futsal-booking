@@ -4,6 +4,7 @@ import { defaultFrame, type Frame } from "./frame.ts";
 import { CSP_FETCH, CSP_PASSKEY_TURNSTILE, CSP_SCRIPT, CSP_TURNSTILE } from "./headers.ts";
 import { inApp } from "./in-app.ts";
 import { readerMark } from "./opened-by.ts";
+import { getSession } from "./session.ts";
 import { markForms, pageHtml, type Page } from "./views/layout.ts";
 
 export const layout = async (page: Page) => pageHtml({ ...page, css: await assetUrl("app.css") });
@@ -57,6 +58,8 @@ export async function render(
   } = {},
 ) {
   const app = inApp(c);
+  // アプリでは共通のメニューを出さないので、ここで読む。フォームの無い画面を開いたときも、ログインの期限を延ばし、本人確認の前のログインを終わらせる
+  if (app) await getSession(c);
   // アプリは、知らせてきた画面を、アドレスだけで開き直すことがある（送った後の画面は、送り直さないと開けない）
   const uses = { ...opts, app, opened: app && c.req.method === "GET" };
   const used = SCRIPTS.filter(({ use }) => uses[use]);
@@ -69,7 +72,7 @@ export async function render(
       app: c.env.config.appName,
       frame: opts.frame ?? (await defaultFrame(c)),
       wide: opts.wide,
-      body: await markForms(body, await readerMark(c)),
+      body: await markForms(body, () => readerMark(c)),
       scripts: await Promise.all(used.flatMap(({ files }) => files.map((file) => assetUrl(`${file}.js`)))),
       turnstile: opts.turnstile,
     }),
