@@ -2,6 +2,7 @@
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
 import { isCodeUsed, MATCHED_TOO_LATE, verifyOutcome } from "../domain/code-outcome.ts";
+import { isReviewCode } from "../domain/fields.ts";
 import type { CodeType, SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
 import { codeUsed, NOTICE_OTP_TYPE } from "./send-code.ts";
@@ -56,22 +57,30 @@ export async function checkCode(c: C, role: ActorType, code: SentCode | null, ca
   return { res, err };
 }
 
+const refuse = (code: string) => Response.json({ code }, { status: 400 });
+
 /** 違うコードなら、断る応答。合っていれば null（src/infra/db/codes.ts の refusal） */
 async function refuseWrong(c: C, type: CodeType, email: string, otp: string) {
   const code = await c.var.store.codes.refusal(type, email, otp);
-  return code && Response.json({ code }, { status: 400 });
+  return code && refuse(code);
 }
 
-/** 会員のコードを確かめ、通ればログインさせる（checkCode） */
+/**
+ * 会員のコードを確かめ、通ればログインさせる（checkCode）。合うと確かめてから、Better Auth がもう一度確かめて消すまでに、ほかの要求が 3 回目を
+ * 間違えると、合ったコードが間違えすぎで断られて消える。間違えすぎた後に合ったのと同じに断る（審査用のコードも、refusal と同じに除く）
+ */
 export const signInWithCode = (c: C, email: string, otp: string) =>
-  checkCode(
-    c,
-    "member",
-    { email },
-    async () =>
-      (await refuseWrong(c, "sign-in", email, otp)) ??
-      c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
-  );
+  checkCode(c, "member", { email }, async () => {
+    const refused = await refuseWrong(c, "sign-in", email, otp);
+    if (refused) return refused;
+    const res = await c.var.auth.api.signInEmailOTP({
+      body: { email, otp },
+      headers: c.req.raw.headers,
+      asResponse: true,
+    });
+    const isTooLate = !res.ok && !isReviewCode(otp) && (await apiError(res)).code === "TOO_MANY_ATTEMPTS";
+    return isTooLate ? refuse(MATCHED_TOO_LATE) : res;
+  });
 
 /**
  * 新規登録で、ほかの会員のアドレスを入れた人のコードを断る（src/http/send-code.ts の sendSignUpTakenNotice）。signInWithCode で違うコードを
@@ -82,8 +91,7 @@ export const refuseNoticeCode = (c: C, email: string, otp: string) =>
     c,
     "member",
     { email },
-    async () =>
-      (await refuseWrong(c, NOTICE_OTP_TYPE, email, otp)) ?? Response.json({ code: "INVALID_OTP" }, { status: 400 }),
+    async () => (await refuseWrong(c, NOTICE_OTP_TYPE, email, otp)) ?? refuse("INVALID_OTP"),
   );
 
 /** Better Auth がログインで作ったセッションのトークン（応答の JSON）。無ければ null */

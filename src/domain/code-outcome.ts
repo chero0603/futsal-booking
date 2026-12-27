@@ -23,7 +23,7 @@ export type Count = (metric: Metric) => void;
 /** 誰（会員・サービス管理者・施設のスタッフ）のコードかを決めて、結果を数える関数を返す。管理者への総当たりを会員の利用と分けて見るため */
 export type CountFor = (role: ActorType) => Count;
 
-/** コードは合ったが、間違えすぎた後なので断った（src/infra/db/codes.ts の refusal） */
+/** コードは合ったが、間違えすぎた後なので断った（src/infra/db/codes.ts の refusal と、src/http/auth-response.ts の signInWithCode） */
 export const MATCHED_TOO_LATE = "MATCHED_TOO_LATE";
 
 // Better Auth の確認コードのエラー。SIGNUP_REQUIRED は、コードは正しく、会員を作るところで止めたとき（src/infra/auth.ts）

@@ -238,6 +238,37 @@ for (const [name, steps] of Object.entries(BOTH))
     assert.ok(JSON.stringify(guest).includes(CODE_REFUSED), "間違えていない");
   });
 
+test("本人がコードを使う途中の、どこで登録の画面の 3 回目の間違いが重なっても、待ち秒数から、会員のアドレスか分からない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const possible = async (email: string) => {
+    const views = new Set<string>();
+    let place = 0;
+    for (let isHit = true; isHit; place++) {
+      const app = startApp(t);
+      addMember(app);
+      const owner = app.browser();
+      await owner.post("/login/email", { email });
+      const otp = lastCode(app);
+      const { seen, watch, miss } = await visitor(t, app, email);
+      await watch("enter miss*2");
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ === place) await miss();
+      };
+      await owner.post("/login/email/verify", { otp });
+      app.hook.before = () => {};
+      isHit = count > place;
+      await watch("open");
+      views.add(JSON.stringify(seen.at(-1)));
+    }
+    assert.ok(place > 8, `${email} ${place}: 途中に重ねていない`);
+    return [...views];
+  };
+  const guest = await possible(GUEST);
+  assert.equal(guest.length, 1, "重なる所で、見え方が違う");
+  assert.deepEqual(await possible(TARO), guest);
+});
+
 /** 本人が、email に最後に届いたログインのコードを、自分の端末のログインの画面で使う。移った先を返す（断られたら null） */
 async function useCode(app: App, email: string) {
   const code = app.mails().findLast(({ to, subject }) => to === email && subject.includes("コード"))?.subject;

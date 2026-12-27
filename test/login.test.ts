@@ -633,6 +633,25 @@ test("審査用のログイン: 3 回間違えた後は、審査用のコード�
   }
 });
 
+test("審査用のログイン: 審査用のコードが合うと確かめた後に、3 回目の間違いが重なって断られても、違うコードと同じに見える", async (t) => {
+  skipWaits(t);
+  const app = startAt(t, REVIEW_ON);
+  const tab = app.browser();
+  await tab.post("/login/email", { email: REVIEW.email });
+  const miss = () => tab.post("/login/email/verify", { otp: "9".repeat(20) });
+  for (let i = 0; i < 2; i++) await miss();
+  let isMatched = false;
+  app.hook.before = async (_, batch = []) => {
+    if (batch.some((sql) => sql.startsWith('UPDATE "verification"'))) isMatched = true;
+    else if (isMatched) {
+      app.hook.before = () => {};
+      await miss();
+    }
+  };
+  const late = screen(await tab.post("/login/email/verify", { otp: REVIEW.code }));
+  assert.deepEqual([late.status, late.errors, late.wait], [400, { otp: CODE_REFUSED }, 30]);
+});
+
 test("審査用のログイン: ほかのアドレスでは、審査用のコードは通らない。コードを確かめるまでの応答は、審査用のアドレスでも同じ", async (t) => {
   skipWaits(t);
   const app = startAt(t, REVIEW_ON);
