@@ -16,6 +16,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { git, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
 import { cleanInstall, lockfileProblems, needsCleanInstall } from "./npm.ts";
@@ -69,16 +70,18 @@ function install(dir) {
   writeFileSync(record, `${JSON.stringify(hashes())}\n`);
 }
 
-// フックの置き場所。設定はクローンに 1 つで、すべての worktree が同じものを使う。同時に準備する worktree が設定ファイルの
-// 鍵でぶつからないように、違うときだけ書く
+// フックの置き場所。設定はクローンに 1 つで、すべての worktree が同じものを使うので、違うときだけ書く。同時に準備する
+// worktree など、ほかの git が設定を書いていて鍵を取れなければ、少し待って読むところからやり直す（3 秒まで）
 const HOOKS = ".githooks";
-if (git("config", "core.hooksPath").out !== HOOKS) {
+for (let left = 30; git("config", "core.hooksPath").out !== HOOKS; left--) {
   const set = git("config", "core.hooksPath", HOOKS);
-  if (!set.ok) {
+  if (set.ok) break;
+  if (left === 0) {
     stop(
       `git のフックの置き場所を ${HOOKS} にできませんでした。このままでは、コミット前の検査と main への直接の push の拒否が効きません。原因を直して、もう一度実行してください。\n${set.err}`,
     );
   }
+  await setTimeout(100);
 }
 
 for (const dir of new Set(config.dependencyFiles.map(dirname))) install(dir);

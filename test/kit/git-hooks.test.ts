@@ -1,6 +1,6 @@
 // Git のフック（.githooks/）と、フックと CI が検査のコマンドを動かす kit/run.mjs。一時的なリポジトリで、本物のフックを動かす
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -183,5 +183,15 @@ test("kit/npm-install.mjs は、フックを設定できなければ、理由を
     writeFileSync(lock, "");
     assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: false });
     assert.ok(existsSync(lock));
+  });
+});
+
+test("kit/npm-install.mjs は、ほかの worktree の準備が設定を書いているあいだは、止まらずに待ってから設定する", () => {
+  withFreshClone((dir, install) => {
+    commit(dir);
+    writeFileSync(join(dir, ".git/config.lock"), "");
+    spawn("sh", ["-c", "sleep 1; rm -f .git/config.lock"], { cwd: dir, stdio: "ignore" });
+    assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: true });
+    assert.equal(commitsBroken(dir, "1"), false);
   });
 });
