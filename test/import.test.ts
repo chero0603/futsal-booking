@@ -1,9 +1,6 @@
 // お客さんの名簿と、先の予約と休業の表の読み方（src/domain/import.ts）。同じ決まりで行を分ける、画面のスクリプト（src/client/import-rules.client.js）も確かめる。
-// 決まりは docs/booking-staff.md「取り込み」。DB は test/import-db.test.ts、画面は test/import-screens.test.ts
+// 決まりは docs/booking-staff.md「取り込み」。数の多い表は test/import-tables.test.ts、DB は test/import-db.test.ts、画面は test/import-screens.test.ts
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import { z } from "zod";
 import type { CourtRate } from "../src/domain/court-rate.ts";
 import { toCsv } from "../src/domain/csv.ts";
 import { customersCsv } from "../src/domain/customer.ts";
@@ -37,16 +34,7 @@ import {
 } from "../src/domain/import.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
-
-const source = readFileSync(new URL("../src/client/import-rules.client.js", import.meta.url), "utf8");
-const sandbox: Record<string, unknown> = { TextDecoder };
-runInNewContext(source, sandbox);
-const client = z
-  .object({
-    records: z.custom<(text: string) => { rows: string[]; width: number }>((v) => typeof v === "function"),
-    decode: z.custom<(bytes: Uint8Array) => string | null>((v) => typeof v === "function"),
-  })
-  .parse(sandbox["importRules"]);
+import { client, halvesOf } from "./import-client.ts";
 
 const PASTED = "名前\t電話番号\t備考\n";
 /** 表（貼り付けたものか、CSV）と、読んだ値 */
@@ -311,11 +299,9 @@ test("画面のスクリプトは、サーバーと同じ所で、行を分け�
 
 /** 空の行を除く。分けて送ると、分ごとに、終わりの改行の後が、空の行になる */
 const filled = (rows: string[][]) => rows.filter(isFilled);
-/** 画面のスクリプトの送り方のとおりに、at 行目の前で 2 つに分けて読む。列の数（width）を一緒に送り、見出しは付けない */
-function readParts(text: string, at: number) {
-  const { rows, width } = client.records(text);
-  return filled([rows.slice(0, at), rows.slice(at)].flatMap((part) => readTable(part.join(""), width)));
-}
+/** 画面のスクリプトの送り方のとおりに、at 行目の前で 2 つに分けて読む */
+const readParts = (text: string, at: number) =>
+  filled(halvesOf(text, at).flatMap(({ part, width }) => readTable(part, width)));
 
 test("見出しの無い表を、どこで 2 つに分けて送っても、列の数を一緒に送れば、つなげて読んだものと同じになる", () => {
   for (const [why, text, table] of TABLES)
@@ -364,34 +350,12 @@ test("1 行目が、タブの入った題名だけの CSV も、カンマで分�
   for (const at of [0, 1, 2, 3]) assert.deepEqual(readParts(text, at), table);
 });
 
-test("引用符・改行・タブ・カンマを、いろいろに組み合わせた表でも、画面とサーバーは同じ所で行を分け、2 つに分けて送っても同じに読む", () => {
-  const values = {
-    "\t": ["山田", "", '"', '"山', "a,b", '"1\n2"'],
-    ",": ["山田", '"', '"1\n2"', '"a,b"', "a\tb", '"p\tq"'],
-  };
-  for (const [mark, cells] of Object.entries(values)) {
-    const lines = cells.flatMap((a) => cells.map((b) => a + mark + b));
-    // 変異の計測では、変異の数だけ流れる。全部の組を試すと、CI の時間の上限を超えたので、11 組に 1 つだけにする
-    for (const [i, first] of lines.entries())
-      for (const [j, second] of lines.entries()) {
-        if ((i + j) % 11) continue;
-        const text = [first, second, lines[(i * 7 + j) % lines.length]].join("\n");
-        const { rows, width } = client.records(text);
-        const whole = readTable(text);
-        assert.equal(rows.length, whole.length, JSON.stringify(text));
-        for (let at = 1; at < rows.length; at++)
-          assert.deepEqual(readParts(text, at), filled(whole), JSON.stringify([text, at, width]));
-      }
-  }
-});
-
-test("値の中の改行が多くても、行の数に見合う時間で読む", () => {
-  const long = '山田\t"' + "あ\n".repeat(30_000) + '"\t090\n佐藤\t\t080';
-  const start = performance.now();
-  const [first, second] = readTable(long);
-  const { rows } = client.records(long);
-  assert.ok(performance.now() - start < 400);
-  assert.deepEqual([first?.[2], second, rows.length], ["090", ["佐藤", "", "080"], 2]);
+test('2 列の表でも、行の終わりの「"」と、次の行の始まりの「"」の間を、1 つの値と読まない', () => {
+  assert.deepEqual(readTable('山田\t"\n"\t090\n佐藤\t080'), [
+    ["山田", '"'],
+    ['"', "090"],
+    ["佐藤", "080"],
+  ]);
 });
 
 test("空の値と、カンマと引用符だけの値しか無い行は、空の行とする。ほかの文字が 1 つでもあれば、人のいる行", () => {
