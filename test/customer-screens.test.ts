@@ -273,6 +273,7 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
       ["2026-12-01", h(10), "noShow"],
       ["2026-12-02", h(10), "canceled", "event"],
       ["2026-12-03", h(10), "booked"],
+      ["2026-12-04", h(10), "booked", "event"],
       ["2026-12-30", h(10), "booked"],
     ],
   });
@@ -533,10 +534,12 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
     `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 't1', ?, '', ?)`,
   );
   app.db.exec("BEGIN");
-  for (let i = 0; i < 1000; i++) insert.run(`c${i}`, `客${i}`, `${1000 + (i % 7)}`);
+  // いちばん新しい人を、表の途中に入れる（ファイルの分け方が、表に入れた順でなく、登録の順になるかを見る）
+  insert.run("c0", "いちばん新しい人", "2");
+  for (let i = 1; i < 1000; i++) insert.run(`c${i}`, `客${i}`, `${1000 + (i % 7)}`);
   app.db.exec("COMMIT");
   assert.deepEqual(csvButtons((await tab.get(LIST)).text), ["全員（1,000 人）を、CSV に書き出す"]);
-  insert.run("last", "いちばん新しい人", "2");
+  insert.run("last", "いちばん古い人", "0");
   const { text } = await tab.get(LIST);
   assert.equal(lead(text), "お客さんは、1,001 人です。予約か登録の新しい順に、1〜50 人目を出しています。");
   const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
@@ -552,6 +555,7 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
     ],
   );
   assert.equal(new Set(files.flatMap(({ lines }) => lines)).size, 1002, "見出しと、1,001 人");
+  assert.equal(files[0]?.lines[1], "いちばん古い人,,,");
   assert.deepEqual(files[1]?.lines, [HEADINGS, "いちばん新しい人,,,"]);
   assert.deepEqual(exports(app), [`${BY} / 全員、1,000 人`, `${BY} / 全員、1 人`]);
 });
