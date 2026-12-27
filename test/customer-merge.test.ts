@@ -123,7 +123,10 @@ test("選んだものを残す。選ばずに送るか、知らない値なら�
   const second = { name: "2", phone: "2", email: "2", memberUntil: "2", note: "2" };
   assert.equal(values(merged(pair, second)), "b/2/b@example.jp//窓");
   assert.equal(values(merged(pair, { note: "1" })), `a/1/a@example.jp/${MARCH}/角`);
+  // 1 つずつ選べる。残る人（アドレスを残す人）と違うほうの値も残せる
   assert.equal(values(merged(pair, { name: "2" })), `b/1/a@example.jp/${MARCH}/角\n窓`);
+  assert.equal(values(merged(pair, { phone: "2" })), `a/2/a@example.jp/${MARCH}/角\n窓`);
+  assert.equal(values(merged(pair, { memberUntil: "2" })), "a/1/a@example.jp//角\n窓");
   for (const field of Object.keys(second)) {
     const { [field]: _, ...missing } = asked(pair);
     assert.equal(mergedBy(pair, missing), null, `${field} が無い`);
@@ -133,10 +136,14 @@ test("選んだものを残す。選ばずに送るか、知らない値なら�
 });
 
 test("聞いていない欄は、送られても使わない", () => {
-  const pair = pairOf({ email: "a@example.jp", note: "角" }, { phone: "" });
-  const sent = { name: "2", phone: "2", email: "2", memberUntil: "2", note: "2" };
-  assert.deepEqual(merged(pair, sent), merged(pair));
-  assert.equal(merged(pair, sent).phone, PHONE);
+  const sent = { phone: "2", email: "2", memberUntil: "2", note: "2" };
+  // 聞く欄が無いときと、名前だけを聞くとき
+  for (const name of ["山田 太郎", "ヤマダ"]) {
+    const pair = pairOf({ email: "a@example.jp", note: "角" }, { name, phone: "" });
+    assert.deepEqual(merged(pair, sent), merged(pair));
+    const { phone, email, note } = merged(pair, sent);
+    assert.deepEqual([phone, email, note], [PHONE, "a@example.jp", "角"]);
+  }
 });
 
 test("残るのは、会員の行。会員がいなければ、残すアドレスの行。どちらにもアドレスが無ければ、開いていた人の行", () => {
@@ -168,6 +175,8 @@ test("会員がいれば、メールアドレスは聞かず、会員のもの�
     assert.deepEqual(asked(pair), {});
     assert.equal(merged(pair).email, "u1@example.jp");
   }
+  // 登録なしで予約した後に、会員になった人のアドレスも、選ばせない
+  assert.deepEqual(asked(pairOf(other, { owner: "u1", email: "u1@example.jp", emailUsed: true })), {});
   assert.equal(merged(pairOf(member("u1", null), other)).email, null, "ほかの人のアドレスは、会員のものにしない");
   const known = { ...member("u1", null), knownEmail: "b@example.jp" };
   assert.equal(merged(pairOf(known, other)).email, "b@example.jp");

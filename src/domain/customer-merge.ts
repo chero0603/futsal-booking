@@ -69,8 +69,8 @@ export function askedFields(pair: Pair) {
 const joined = (kept: string, gone: string, between: string) =>
   [...new Set([kept, gone])].filter(Boolean).join(between);
 
-/** 残すアドレスの行。どちらにもアドレスが無ければ、開いていた人の行 */
-const addressed = ([a, b]: Pair) => (a.email === null && b.email !== null ? b : a);
+/** 片方にだけあるアドレスの行。どちらにも無ければ、開いていた人の行（両方にあれば、残すほうを聞く） */
+const addressed = ([a, b]: Pair) => (b.email === null ? a : b);
 
 /**
  * 残る人（kept）・消える人（gone）と、残る人の、まとめた後の中身。sent は、欄ごとに選んだもの。聞いた欄が選ばれていなければ null。残すのは、
