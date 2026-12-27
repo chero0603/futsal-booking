@@ -96,7 +96,7 @@ test("位置情報を使えるのは、場所を選ぶ画面と、施設の設�
   const allowed: string[] = [];
   for (const tab of tabs) {
     await choose(tab, { here: HERE }); // ホームとコートの画面も開けるように
-    for (const path of [...paths, "/none", "/api/auth/get-session"]) {
+    for (const path of [...paths, "/none", "/api/auth/passkey/generate-authenticate-options"]) {
       const res = await tab.get(path);
       const policy = res.headers.get("permissions-policy");
       if (policy === WITH_LOCATION && res.status === 200) allowed.push(path);

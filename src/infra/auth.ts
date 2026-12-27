@@ -23,7 +23,6 @@ import { signUpStore } from "./db/signups.ts";
 import { userStore } from "./db/users.ts";
 import { type Notices, preparedNotices } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
-import { DISABLED_PATHS } from "./disabled-paths.ts";
 import { iconStore } from "./icons.ts";
 import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
@@ -52,7 +51,10 @@ const PASSKEY_REGISTRATION = new Set(["/passkey/generate-register-options", "/pa
 /** 会員に知らせる、パスキーの変更 */
 const PASSKEY_CHANGES = new Set(["/passkey/verify-registration", "/passkey/delete-passkey"]);
 
-/** LINE・Google のログイン。鍵が設定されているものだけ使う */
+/**
+ * LINE・Google のログイン。鍵が設定されているものだけ使う。ID トークンを直接受け取るログインと追加は止める（disableIdTokenSignIn）。受け取ると、
+ * どこかで漏れた ID トークンだけで、LINE・Google の画面を通らずにログインでき、10分ルールも抜けられる
+ */
 function socialProviders(secrets: Bindings["secrets"]) {
   return {
     ...(secrets.line
@@ -61,6 +63,7 @@ function socialProviders(secrets: Bindings["secrets"]) {
             ...secrets.line,
             // 新規登録はログイン画面のボタン（requestSignUp: true）からだけ受け付ける
             disableImplicitSignUp: true,
+            disableIdTokenSignIn: true,
             // LINE からはメールアドレスを受け取らない（email 権限の申請も不要）。
             // LINE のメールアドレスは「未確認」扱いになり、同じアドレスでメールのコードで
             // ログインされると Better Auth が LINE の連携を消してしまうため。
@@ -80,6 +83,7 @@ function socialProviders(secrets: Bindings["secrets"]) {
           google: {
             ...secrets.google,
             disableImplicitSignUp: true,
+            disableIdTokenSignIn: true,
             prompt: "select_account" as const,
             // 明示的な連携は Better Auth が元のログイン状態を確かめる。自動連携では
             // Google が現在の所有者を保証できる Gmail と Workspace だけを信用する。
@@ -204,6 +208,20 @@ async function trackDeviceLogin(
 
 type Account = { providerId: string; userId: string };
 
+/**
+ * LINE・Google のトークンと期限は、ログイン方法の行を作るときも、ログインや追加で書き直すときも、残さない（本人を確かめるときだけに使う）。
+ * null にするのは、undefined だと更新の文から外れて、前の値が残るため
+ */
+const withoutTokens = async () => ({
+  data: {
+    accessToken: null,
+    refreshToken: null,
+    idToken: null,
+    accessTokenExpiresAt: null,
+    refreshTokenExpiresAt: null,
+  },
+});
+
 function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notices: Notices) {
   const actionHooks = (action: "create" | "delete") => ({
     before: async (account: Account, context: { path: string } | null) => {
@@ -220,11 +238,19 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
     },
     after: (account: Account) => notices.send(`${action}:${account.providerId}`),
   });
+  const added = actionHooks("create");
   /** コードを作り終えた要求 */
   const made = new WeakSet<object>();
   return {
     account: {
-      create: actionHooks("create"),
+      create: {
+        before: async (account: Account, context: { path: string } | null) => {
+          await added.before(account, context);
+          return withoutTokens();
+        },
+        after: added.after,
+      },
+      update: { before: withoutTokens },
       delete: actionHooks("delete"),
     },
     /**
@@ -261,11 +287,9 @@ export function createAuth(
   const auth = createBetterAuth({
     ...commonOptions({ DB, config, secrets }, executionCtx),
     appName: config.appName,
-    disabledPaths: DISABLED_PATHS,
     socialProviders: socialProviders(secrets),
 
     account: {
-      encryptOAuthTokens: true,
       accountLinking: {
         enabled: true,
         // Google は上の判定と既存会員側の確認が両方必要なため、信頼済みに含めない。

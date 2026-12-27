@@ -338,8 +338,10 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
     ["POST /f/:slug/book", "POST /f/:slug/events/:eventId/entry", "POST /f/:slug/events/:eventId/wait"],
   ],
   [
-    "画面のスクリプトが呼ぶのは、パスキーの登録とログインだけ（下のテスト）。登録は、上のテストで確かめる",
-    ["POST /api/auth/*"],
+    "パスキーの登録とログイン。画面のスクリプトが呼ぶ（下のテスト）。登録は、上のテストで確かめる",
+    [
+      "POST /api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}",
+    ],
   ],
 ];
 const unchecked = UNCHECKED.flatMap(([, routes]) => routes);
