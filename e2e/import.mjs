@@ -33,9 +33,10 @@ export const clear = () => {
     db.exec(`DELETE FROM "${table}" WHERE "tenantId" = 'torikomi'`);
 };
 
-/** 管理者で開いた画面と、その進め方。path は、取り込みの画面。前のファイルで入れたものは、消しておく */
+/** 管理者で開いた画面と、その進め方。path は、取り込みの画面。前のファイルで入れたものと、管理者のログインは、消しておく */
 export async function openImport(browser, path = PATH) {
   clear();
+  db.prepare('DELETE FROM "staffSession" WHERE "userId" = ?').run(ADMIN);
   const { client, page } = await openAs(browser, ADMIN, WIDE);
   /** 取り込みの画面から送ったもの */
   const sent = [];
