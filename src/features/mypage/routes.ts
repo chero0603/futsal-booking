@@ -29,7 +29,7 @@ import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { inApp } from "../../http/in-app.ts";
 import { isOtherMember, reopen, switchedNotice } from "../../http/opened-by.ts";
-import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
+import { currentDeviceHash, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
 import { getSession, requireFresh, toLogin } from "../../http/session.ts";
@@ -176,7 +176,7 @@ async function showPage(
 ) {
   const { user, session } = s;
   const { familyName, givenName, familyNameKana, givenNameKana, phone } = customerValues(user);
-  const accounts = await loadAccounts(c);
+  const accounts = await c.var.store.accounts.list(user.id);
   const passkeys = await c.var.store.passkeys.list(user.id);
   const sessions = await c.var.store.sessions.listActive(user.id, new Date());
   const history = await c.var.store.auditLog.history(user.id);
@@ -295,8 +295,9 @@ mypage.post(
 mypage.post("/sessions/revoke-others", async (c) => {
   if (!(await getSession(c))) return toLogin(c);
   if (await isOtherMember(c)) return reopen(c, "/mypage");
-  await c.get("auth").api.revokeOtherSessions({ headers: c.req.raw.headers });
-  return c.redirect("/mypage?done=revoked");
+  const auth = c.get("auth");
+  const revoked = await auth.whileSignedIn(() => auth.api.revokeOtherSessions({ headers: c.req.raw.headers }));
+  return revoked ? c.redirect("/mypage?done=revoked") : toLogin(c);
 });
 
 async function updateIcon(c: C, s: Session, icon: File | undefined, username: string) {

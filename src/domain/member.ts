@@ -19,8 +19,11 @@ export type Member = {
 /** LINE・Google（ルートの :provider{line|google}） */
 export const providerSchema = z.enum(["line", "google"]);
 
-/** ログイン方法（Better Auth の listUserAccounts の 1 行） */
-export type LinkedAccount = { id: string; providerId: string };
+/** LINE・Google のログイン方法。Google は、自動のつなぎ込みで、2 つ以上あることがある */
+export type LinkedAccount = { providerId: string };
+
+/** Gmail のアドレスか。いまの持ち主を Google が保証できるので、同じアドレスの Google を自動でつなぐ（docs/rules.md「既存会員への Google の自動連携」） */
+export const isGmail = (email: string) => email.toLowerCase().endsWith("@gmail.com");
 
 /** メールのコードでのログインを、この環境で使えるか（送信方法が設定済みか） */
 export const mailEnabled = (config: AppConfig) => config.mail.transport !== "off";

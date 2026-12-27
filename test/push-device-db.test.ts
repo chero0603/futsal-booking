@@ -228,6 +228,85 @@ test("ログインの Cookie だけが消えたスマホで、同じ会員がロ
   assert.deepEqual(devices(app), [[TABLET, "u1"]]);
 });
 
+test("ログインし直したスマホの設定は、新しいログインに移るので、「ほかの端末をログアウト」を押しても、前のログインの期限が過ぎても、届く", async (t) => {
+  const { app, phone } = await leftBehind(t);
+  loseLogin(phone);
+  await signIn(app, phone);
+  assert.equal((await phone.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+
+  t.mock.timers.setTime(T0 + 30 * DAY);
+  loseLogin(phone);
+  await signIn(app, phone);
+  t.mock.timers.setTime(T0 + 61 * DAY);
+  await cleanup(app.bindings.DB);
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+});
+
+test("本人確認かログインの応答が届かず、前のログインのまま使い続けても、届き続ける", async (t) => {
+  for (const [name, again] of [
+    [
+      "本人確認",
+      async (s: TestContext, app: App, phone: Tab) => {
+        await askCode(s, phone);
+        return phone.post("/reauth/email/verify", { otp: lastCode(app) });
+      },
+    ],
+    ["もう一度ログイン", (_: TestContext, app: App, phone: Tab) => signIn(app, phone)],
+  ] as const)
+    await t.test(name, async (s) => {
+      const { app, phone } = await leftBehind(s);
+      const login = phone.cookies.get("better-auth.session_token") ?? assert.fail();
+      assert.match((await again(s, app, phone)).location ?? "", /^\/(reauth\/done|mypage)$/);
+      phone.cookies.set("better-auth.session_token", login);
+      s.mock.timers.setTime(T0 + 30 * DAY);
+      await phone.get("/court");
+      s.mock.timers.setTime(T0 + 61 * DAY);
+      await cleanup(app.bindings.DB);
+      assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+    });
+});
+
+/** スマホの前のログインに、設定がもう 1 つ残っているところ（ログインし直したときに移すようになる前からのもの） */
+async function leftTwice(t: TestContext) {
+  const { app, phone } = await leftBehind(t);
+  app.db
+    .prepare('UPDATE "pushDevice" SET "deviceIdHash" = (SELECT "deviceIdHash" FROM "pushDevice" WHERE "token" = ?)')
+    .run(PHONE);
+  return { app, phone };
+}
+
+test("前のログインに残った設定と、いまのログインの設定が、同じスマホに 1 つずつあっても、本人確認の後に画面を開け、いまの番号だけが残る", async (t) => {
+  const { app, phone } = await leftTwice(t);
+  await askCode(t, phone);
+  await phone.post("/reauth/email/verify", { otp: lastCode(app) });
+  assert.equal((await phone.get("/reauth/done")).location, "/email/change");
+  assert.equal((await phone.get("/mypage")).status, 200);
+  assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+  await phone.post("/logout");
+  assert.deepEqual(devices(app), []);
+});
+
+test("前のログインの設定が 2 つ残っていたら、ログインし直したときに、新しい方が移る", async (t) => {
+  const { app, phone } = await leftTwice(t);
+  loseLogin(phone);
+  await signIn(app, phone);
+  await phone.post("/sessions/revoke-others", { member: "u1" });
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("ログインし直した瞬間に、ほかの端末からログアウトされても、エラーにしない", async (t) => {
+  const { app, phone } = await leftBehind(t);
+  loseLogin(phone);
+  app.hook.before = (sql) => {
+    if (sql.startsWith('UPDATE "pushDevice"'))
+      app.db.exec('DELETE FROM "session" WHERE "rowid" = (SELECT max("rowid") FROM "session")');
+  };
+  assert.equal((await signIn(app, phone)).location, "/mypage");
+  app.hook.before = () => {};
+  assert.equal((await phone.get("/mypage")).location, "/login");
+});
+
 test("残った設定を外せなくても、ログアウトは済み、診断ログに残す", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
   const { app, phone } = await leftBehind(t);
@@ -279,9 +358,7 @@ test("本人確認を終える瞬間に、ほかの端末からログアウト�
 
 test("受け取る設定にする間に、ほかの端末からログアウトされていたら、送る相手に残さない", async (t) => {
   const { app, tab } = await signedIn(t);
-  app.hook.before = (sql) => {
-    if (sql.includes('INTO "pushDevice"')) app.db.exec('DELETE FROM "session"');
-  };
+  beforeBatch(app, 'INTO "pushDevice"', () => app.db.exec('DELETE FROM "session"'));
   await turnOn(tab, PHONE);
   assert.deepEqual(devices(app), []);
 });
