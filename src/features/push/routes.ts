@@ -18,13 +18,13 @@ push.post("/push", async (c) => {
   if (!s) return toLogin(c);
   const form = tokenForm.safeParse(await c.req.parseBody());
   if (!form.success) throw new HTTPException(400);
-  await c.var.store.pushDevices.add(s.session.id, form.data.token, await currentDeviceHash(c));
+  await c.var.store.pushDevices.add(s.session, form.data.token, await currentDeviceHash(c));
   return c.redirect(nextOf(c) ?? SETTING);
 });
 
 push.post("/push/off", async (c) => {
   const s = await getSession(c);
   if (!s) return toLogin(c);
-  await c.var.store.pushDevices.remove(s.session.id);
+  await c.var.store.pushDevices.remove(s.session, await currentDeviceHash(c));
   return c.redirect(SETTING);
 });

@@ -2,17 +2,12 @@
 import { sha256 } from "../domain/hash.ts";
 import { getCookie } from "hono/cookie";
 import { memberChangedMail, type Mail, type MemberChange } from "../domain/mail.ts";
-import { canUseEmailLogin, type LinkedAccount, type Member } from "../domain/member.ts";
+import { canUseEmailLogin, type Member } from "../domain/member.ts";
 import { deviceCookieName } from "../domain/session.ts";
 import type { Limit } from "../domain/throttle.ts";
 import { formatJst, resumeTime } from "../domain/ua.ts";
 import type { C } from "./context.ts";
 import { clientIp } from "./send-code.ts";
-
-/** 登録済みのログイン方法（LINE・Google）。updatedAt は、最後にそれでログインしたか、登録した時刻 */
-export async function loadAccounts(c: C): Promise<(LinkedAccount & { updatedAt: Date })[]> {
-  return c.get("auth").api.listUserAccounts({ headers: c.req.raw.headers });
-}
 
 /** この端末（端末の識別 Cookie）のハッシュ。Cookie が無ければ null */
 export async function currentDeviceHash(c: C): Promise<string | null> {

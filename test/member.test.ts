@@ -7,6 +7,7 @@ import {
   canUseEmailLogin,
   fullName,
   type LinkedAccount,
+  isGmail,
   phoneOf,
   SUSPENDED,
 } from "../src/domain/member.ts";
@@ -35,9 +36,15 @@ test("メールのコードでログインできるのは、確認済みのア�
   assert.equal(canUseEmailLogin(appConfig(), member({ emailVerified: false })), false);
 });
 
+test("Gmail は、大文字と小文字を区別せずに @gmail.com で終わるアドレスだけ", () => {
+  for (const email of ["taro@gmail.com", "Taro@Gmail.COM"]) assert.equal(isGmail(email), true, email);
+  for (const email of ["taro@example.jp", "taro@gmail.com.example.jp", "@gmail.com@example.jp", "taro@xgmail.com"])
+    assert.equal(isGmail(email), false, email);
+});
+
 test("最後のログイン方法は外せない", () => {
-  const line: LinkedAccount = { id: "a1", providerId: "line" };
-  const google: LinkedAccount = { id: "a2", providerId: "google" };
+  const line: LinkedAccount = { providerId: "line" };
+  const google: LinkedAccount = { providerId: "google" };
   const lineOnly = member({ emailVerified: false });
 
   assert.equal(canRemove(appConfig(), lineOnly, [line], "line"), false, "LINE だけの会員は LINE を外せない");
@@ -56,7 +63,7 @@ test("最後のログイン方法は外せない", () => {
 });
 
 test("ログイン方法がメールアドレスだけの会員にだけ、ほかのログイン方法の登録を勧める", () => {
-  const line: LinkedAccount = { id: "a1", providerId: "line" };
+  const line: LinkedAccount = { providerId: "line" };
   assert.equal(recommendsOtherLogins(appConfig(), member(), [], 0), true, "メールアドレスだけ");
   assert.equal(recommendsOtherLogins(appConfig(), member(), [line], 0), false, "LINE もある");
   assert.equal(recommendsOtherLogins(appConfig(), member(), [], 1), false, "パスキーもある");

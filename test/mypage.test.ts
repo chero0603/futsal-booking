@@ -20,6 +20,7 @@ import {
   sentBy,
   signedIn,
   signIn,
+  signInWith,
   startAt,
   table,
   TARO,
@@ -333,10 +334,6 @@ test("ログイン方法の解除: 選んだ方だけを外し、変えたこと
         : ["/unlink/google 解除する"],
     );
     assert.match(page.text, /class="btn btn-danger"/);
-    assert.match(
-      page.text,
-      new RegExp(`解除すると、${name}ではログインできなくなります。ほかの登録済みの方法でログインしてください。`),
-    );
   }
   assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage?done=unlinked-line");
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
@@ -344,6 +341,154 @@ test("ログイン方法の解除: 選んだ方だけを外し、変えたこと
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
   await app.settle();
   assert.deepEqual(changes(app), ["ログイン方法"]);
+});
+
+/** Google が、この人だと返すようにする */
+const asGoogle = (t: TestContext, sub: string, email: string) => answerAs(t, { sub, email, email_verified: true });
+
+test("ログイン方法の解除の画面の文は、解除した後のログインの動きと合う", async (t) => {
+  const LINE = ["解除すると、LINEではログインできなくなります。ほかの登録済みの方法でログインしてください。"];
+  const GOOGLE = ["解除すると、Googleの登録が外れます。ほかの登録済みの方法でログインしてください。"];
+  const AGAIN = "ただし、会員情報と同じメールアドレスのGoogleでログインすると、自動でまた登録されます。";
+  const GMAIL = "taro@gmail.com";
+  /** 会員 member の、解除の画面の文 */
+  const shown = async (provider: string, member: Parameters<typeof signedIn>[1], isOff = false) => {
+    let texts: string[] = [];
+    await t.test(`${provider} ${JSON.stringify(member)} ${isOff}`, async (s) => {
+      const { app, tab } = await signedIn(s, member);
+      if (isOff) app.bindings.config.providers = { line: true, google: false };
+      const { text } = await tab.get(`/unlink/${provider}`);
+      const [, body = ""] = /<\/h1>(.*?)<form/s.exec(text) ?? [];
+      texts = [...body.matchAll(/<p[^>]*>(.*?)<\/p>/gs)].map((m) => m[1] ?? "");
+    });
+    return texts;
+  };
+  assert.deepEqual(await shown("line", { email: GMAIL }), LINE);
+  assert.deepEqual(await shown("google", { email: GMAIL }), [...GOOGLE, AGAIN]);
+  // 自動でつながらないか、つながるかが分からないので、また登録されるとは書かない
+  assert.deepEqual(await shown("google", { email: TARO }), GOOGLE);
+  assert.deepEqual(await shown("google", { email: "taro@gmail.com.example.jp" }), GOOGLE);
+  assert.deepEqual(await shown("google", { email: GMAIL, emailVerified: 0 }), GOOGLE);
+  assert.deepEqual(await shown("google", { email: GMAIL }, true), GOOGLE, "Google でのログインを止めている");
+});
+
+test("Google の解除: 2 つ登録されていても、どちらも外し、記録も知らせも 1 回分だけにする。会員情報と同じアドレスの Google だけは、ログインすると、また登録される", async (t) => {
+  const { app, tab } = await signedIn(t, { email: "taro@gmail.com" });
+  addAccount(app, "line");
+  addOther(app);
+  addAccount(app, "google", "u2");
+  asGoogle(t, "G-other", "work@example.jp");
+  await comeBack(tab, "google", (await tab.post("/link/google", { member: "u1" })).location);
+  asGoogle(t, "G-same", "taro@gmail.com");
+  assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
+  const accounts = () => rows(app, "account", "accountId").flat();
+  assert.deepEqual(accounts(), ["line-1", "google-1", "G-other", "G-same"]);
+  await app.settle();
+  const before = changes(app).length;
+  assert.equal((await tab.post("/unlink/google", { member: "u1" })).location, "/mypage?done=unlinked");
+  assert.deepEqual(accounts(), ["line-1", "google-1"], "ほかの会員のものは残る");
+  await app.settle();
+  assert.deepEqual(changes(app).slice(before), ["ログイン方法"]);
+  const unlinked = rows(app, "auditLog", "action", "actorId").filter(([action]) => action === "account.unlink_google");
+  assert.deepEqual(unlinked, [["account.unlink_google", "u1"]]);
+
+  asGoogle(t, "G-other", "work@example.jp");
+  assert.match((await signInWith(app.browser(), "google")).location ?? "", /^\/login\?error=SIGNUP_REQUIRED/);
+  asGoogle(t, "G-same", "taro@gmail.com");
+  assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
+  assert.deepEqual(accounts(), ["line-1", "google-1", "G-same"]);
+});
+
+/** Google を 2 つ登録する */
+function addGoogles(app: App) {
+  addAccount(app, "google");
+  app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
+    SELECT 'a-2', 'google-2', "providerId", "userId", "createdAt", "updatedAt" FROM "account" WHERE "id" = 'a-google'`);
+}
+
+test("Google の解除: どの問い合わせで D1 の障害が起きても、1 つだけ残ったり、外れていないのに解除したと知らせたりしない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  t.mock.method(console, "error", () => {});
+  let failed = "";
+  const failures: string[] = [];
+  for (let at = 0; at === 0 || failed; at++) {
+    app.hook.before = () => {};
+    app.db.exec('DELETE FROM "account"; DELETE FROM "mailOutbox"');
+    addGoogles(app);
+    const before = changes(app).length;
+    let count = 0;
+    failed = "";
+    app.hook.before = (sql, batch = [sql]) => {
+      if (count++ !== at) return;
+      failed = batch.join();
+      throw new Error("D1 の障害");
+    };
+    const { location } = await tab.post("/unlink/google", { member: "u1" });
+    app.hook.before = () => {};
+    await app.settle();
+    const left = rows(app, "account", "id").length;
+    const isNotified = changes(app).length > before || rows(app, "mailOutbox", "id").length > 0;
+    const isDone = location === "/mypage?done=unlinked";
+    assert.deepEqual([left, isNotified], isDone ? [0, true] : [2, false], failed);
+    if (failed) failures.push(failed);
+  }
+  // 解除そのものと、解除の後（操作の記録・知らせの送信）の、どちらにも割り込めている
+  for (const match of ['DELETE FROM "account"', 'INTO "auditLog"', 'UPDATE "mailOutbox"'])
+    assert.ok(
+      failures.some((sql) => sql.includes(match)),
+      match,
+    );
+});
+
+test("Google が 2 つ登録されていても、ほかのログイン方法が残らなければ、解除できない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  app.bindings.config.mail = { transport: "off" };
+  addGoogles(app);
+  const unlink = async () => (await tab.post("/unlink/google", { member: "u1" })).location;
+  assert.equal(await unlink(), "/mypage");
+  assert.equal(rows(app, "account", "id").length, 2);
+  addAccount(app, "line");
+  assert.equal(await unlink(), "/mypage?done=unlinked");
+  assert.deepEqual(rows(app, "account", "providerId"), [["line"]]);
+});
+
+test("画面を作っている間に、ほかのタブでログアウトしても、エラーにしない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const login = tab.cookies.get("better-auth.session_token") ?? "";
+  const session = app.db.prepare('SELECT * FROM "session"').get() ?? assert.fail();
+  const names = Object.keys(session);
+  const restore = app.db.prepare(
+    `INSERT OR REPLACE INTO "session" (${names.map((n) => `"${n}"`).join()}) VALUES (${names.map(() => "?").join()})`,
+  );
+  for (const [method, path] of [
+    ["GET", "/mypage"],
+    ["GET", "/reauth"],
+    ["POST", "/reauth/line"],
+    ["POST", "/reauth/email"],
+    ["POST", "/unlink/line"],
+    ["POST", "/sessions/revoke-others"],
+  ] as const) {
+    let isOver = false;
+    for (let at = 0; !isOver; at++) {
+      app.hook.before = () => {};
+      restore.run(...Object.values(session));
+      tab.cookies.set("better-auth.session_token", login);
+      app.db.exec('DELETE FROM "account"; DELETE FROM "throttle"');
+      addAccount(app, "line");
+      if (path.startsWith("/reauth")) {
+        t.mock.timers.setTime(T0 + 10 * MINUTE);
+        await tab.get("/email/change");
+      } else t.mock.timers.setTime(T0);
+      let count = 0;
+      app.hook.before = () => {
+        if (count++ === at) app.db.exec('DELETE FROM "session"');
+      };
+      const res = method === "GET" ? await tab.get(path) : await tab.post(path, { member: "u1" });
+      assert.ok(res.status < 500, `${path} ${at}`);
+      isOver = count <= at;
+      if (isOver) assert.ok(at > 3, `${path} ${at}: 途中に割り込んでいない`);
+    }
+  }
 });
 
 test("パスキーの登録の画面: この端末の名前を、パスキーの名前の案にする", async (t) => {

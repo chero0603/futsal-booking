@@ -1,7 +1,10 @@
-// パスキー・ログイン中のセッション・LINE のログイン方法（Better Auth の passkey・session・account テーブル）を、マイページと本人確認と、LINE に出した
-// 許可の取り消しのために読む
+// パスキー・LINE と Google のログイン方法・ログイン中のセッション（Better Auth の passkey・account・session テーブル）を、マイページと
+// 本人確認と、LINE に出した許可の取り消しのために読み、終わらせる
 import { z } from "zod";
-import { all, count, flag, one } from "./rows.ts";
+import type { Mail } from "../../domain/mail.ts";
+import type { LinkedAccount } from "../../domain/member.ts";
+import { enqueueIfChanged } from "./mail-outbox.ts";
+import { all, changes, count, flag, one } from "./rows.ts";
 
 export const passkeyStore = (db: D1Database) => ({
   list: (userId: string) =>
@@ -19,6 +22,26 @@ export const passkeyStore = (db: D1Database) => ({
     one(
       db.prepare('SELECT "name" FROM "passkey" WHERE "id" = ? AND "userId" = ?').bind(id, userId),
       z.object({ name: z.string().nullable() }),
+    ),
+});
+
+export const accountStore = (db: D1Database) => ({
+  list: (userId: string): Promise<LinkedAccount[]> =>
+    all(
+      db.prepare('SELECT "providerId" FROM "account" WHERE "userId" = ?').bind(userId),
+      z.object({ providerId: z.string() }),
+    ),
+
+  /**
+   * 提供元 provider のものを、いくつあってもすべて外し、本人への知らせ（mail）を送信待ちに入れる。1 つのトランザクションなので、失敗すれば、
+   * 1 つも外れない。もう無ければ（続けて 2 回押したとき）、何もせずに false
+   */
+  unlink: async (userId: string, provider: string, mail: Mail | null, now: Date) =>
+    changes(
+      await db.batch([
+        db.prepare('DELETE FROM "account" WHERE "userId" = ? AND "providerId" = ?').bind(userId, provider),
+        ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
+      ]),
     ),
 });
 
@@ -44,15 +67,15 @@ export const sessionStore = (db: D1Database) => ({
     ),
 
   /**
-   * 同じ端末の、前のセッション（from）を消して、新しいもの（to）だけにする。通知を受け取る設定は引き継ぐ。新しいものが、ほかの端末からの
-   * ログアウトで先に消えていれば、引き継がずに消す
+   * 同じ端末の、前のセッション（from）を消して、新しいもの（to）だけにする。通知を受け取る設定は引き継ぐ（新しいものに、もっと前の
+   * ログインの設定が移してあれば、置き換える）。新しいものが、ほかの端末からのログアウトで先に消えていれば、引き継がずに消す
    */
   replace: async (from: string, to: string, userId: string) => {
     const previous = '(SELECT "id" FROM "session" WHERE "id" = ? AND "userId" = ?)';
     await db.batch([
       db
         .prepare(
-          `UPDATE "pushDevice" SET "sessionId" = ?
+          `UPDATE OR REPLACE "pushDevice" SET "sessionId" = ?
            WHERE "sessionId" = ${previous} AND EXISTS (SELECT 1 FROM "session" WHERE "id" = ?)`,
         )
         .bind(to, from, userId, to),
