@@ -2,7 +2,8 @@ import type { C } from "./context.ts";
 import { defaultFrame, type Frame } from "./frame.ts";
 import { CSP_FETCH, CSP_PASSKEY_TURNSTILE, CSP_SCRIPT, CSP_TURNSTILE } from "./headers.ts";
 import { inApp } from "./in-app.ts";
-import { pageHtml, type Page } from "./views/layout.ts";
+import { readerMark } from "./opened-by.ts";
+import { markForms, pageHtml, type Page } from "./views/layout.ts";
 import { CSS } from "./views/css.ts";
 import { sha256 } from "../domain/hash.ts";
 
@@ -68,7 +69,7 @@ export async function render(
       app: c.env.config.appName,
       frame: opts.frame ?? (await defaultFrame(c)),
       wide: opts.wide,
-      body,
+      body: await markForms(body, await readerMark(c)),
       scripts: used.flatMap(({ files }) => files),
       turnstile: opts.turnstile,
     }),

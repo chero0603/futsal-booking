@@ -183,6 +183,9 @@ export function startApp(
   };
 }
 
+/** 画面のどのフォームにも付く、使う人の印（src/http/views/layout.ts の markForms） */
+const FORM_MARK = / name="(for-[\w-]{43})"><input type="hidden" name="\1" disabled>/g;
+
 /** Cookie を持つブラウザ（タブは同じ Cookie を使う）。headers に足したヘッダーと、Cloudflare の位置情報 cf を、要求のたびに付ける */
 function browser(origin: string, send: (req: Request) => Promise<Response>) {
   const cookies = new Map<string, string>();
@@ -211,21 +214,28 @@ function browser(origin: string, send: (req: Request) => Promise<Response>) {
     // ブラウザが移るのは転送（3xx）のときだけ。ほかの応答に Location が付いていても、画面はそのまま出る
     const moved = res.status >= 300 && res.status < 400;
     const location = moved ? (res.headers.get("location")?.replace(origin, "") ?? null) : null;
-    return { status: res.status, location, headers: res.headers, text: await res.text() };
+    return { status: res.status, location, headers: res.headers, html: await res.text() };
+  };
+  /** 画面は、フォームの印を外して読む（印は、人ごと・秘密ごとに違うので、画面をまるごと比べられなくなる） */
+  const read = async (...args: Parameters<typeof request>) => {
+    const { html, ...res } = await request(...args);
+    return { ...res, text: html.replaceAll(FORM_MARK, ">") };
   };
   return {
     cookies,
     headers,
     from,
-    get: (path: string) => request("GET", path),
-    post: (path: string, form: Record<string, string> = {}) => request("POST", path, new URLSearchParams(form)),
+    get: (path: string) => read("GET", path),
+    /** 画面を、フォームの印の付いたまま読む（test/back-forms.test.ts） */
+    marked: async (path: string) => (await request("GET", path)).html,
+    post: (path: string, form: Record<string, string> = {}) => read("POST", path, new URLSearchParams(form)),
     /** 画面の JavaScript や外からの、JSON での呼び出し */
-    json: (path: string, body: object) => request("POST", path, JSON.stringify(body)),
+    json: (path: string, body: object) => read("POST", path, JSON.stringify(body)),
     /** ファイルを添えたフォームの送信（multipart/form-data） */
     upload: (path: string, fields: Record<string, string | Blob>) => {
       const form = new FormData();
       for (const [name, value] of Object.entries(fields)) form.append(name, value);
-      return request("POST", path, form);
+      return read("POST", path, form);
     },
   };
 }
