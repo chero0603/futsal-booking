@@ -99,6 +99,8 @@ test("コートの行に、前の期間との差か、比べられないわけ�
   assert.equal(courtNote({ percent: 0, before: null }, total), "前の期間は、営業していません。");
   assert.equal(courtNote({ percent: 50, before: null }, { value: 0 }), "前の期間は、営業していません。");
   assert.equal(courtNote({ percent: 50, before: null }, none), "前の期間は、まだ出せません");
+  // 記録のある日だけの率を、前の期間の率に見せない
+  assert.equal(courtNote({ percent: 50, before: 25 }, none), "前の期間は、まだ出せません");
   assert.equal(courtNote({ percent: null, before: 25 }, total), "この期間は、営業していません。");
 });
 

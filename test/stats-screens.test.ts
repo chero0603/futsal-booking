@@ -433,6 +433,10 @@ test("営業時間の記録が足りない期間のコート別は、「数字�
   assert.deepEqual(bigs(text), [NOT_YET, "43,000円"]);
   assert.match(plain(text), /まだ出せません 営業時間の記録があるのは、12月15日（火）〜12月22日（火）です。/);
   assert.deepEqual(ranks(text), [["Aコート 36,000円", "Bコート 0円", "A＋B 0円", "イベントの申し込み 7,000円"]]);
+  // 前の期間の記録だけが足りなければ、どの行も、前の期間と比べない
+  const later = (await tab.get(detail("courts", "2026-12-16", "2026-12-17"))).text;
+  assert.equal(plain(later).match(/前の期間は、まだ出せません/g)?.length, 2);
+  assert.doesNotMatch(plain(later), /前の期間は \d/);
   // 予約が 1 件も無い日は、売上も、0 円と書かない
   const none = (await tab.get(detail("courts", "2026-12-21", "2026-12-21"))).text;
   assert.deepEqual([bigs(none), ranks(none).length], [["0%", NOT_YET], 1]);
@@ -561,6 +565,10 @@ test("取り消しと来なかった予約の画面に、3 つの表と合計が
   assert.match(
     plain(text),
     /ほかに、だれが取り消したか分からないものが、1 件あります（記録を残し始める前の取り消し）。/,
+  );
+  assert.match(
+    plain(text),
+    /「来なかった」を付けた件数の合計で割ります。イベントの申し込みも、1 件と数えます。どちらも付けていないものは、数えません。/,
   );
   // 受付を付けたものが無い日は、0% と書かない
   const none = (await tab.get(detail("cancels", "2026-12-21", "2026-12-21"))).text;
@@ -797,7 +805,7 @@ test("1,000 行を超えたら、ボタンの代わりにわけを出し、送�
       plain(text),
       kind === "events"
         ? /1,000 件を超えるので、CSV に書き出せません。「数字」で、期間を短くしてください。/
-        : /1,000 人を超えるので、CSV に書き出せません。「お客さん」の「60 日来ていない」で書き出せます。/,
+        : /1,000 人を超えるので、CSV に書き出せません。「お客さん」の「60 日来ていない」なら、この人たちも入った一覧を書き出せます。/,
     );
     if (kind === "away") assert.equal(linkTo(text, "「60 日来ていない」のお客さんを見る"), `${TOP}/customers?lapsed=1`);
   }

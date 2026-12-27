@@ -3,11 +3,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { narrowedBy, searchKeys } from "../src/domain/customer.ts";
+import { mergedBy } from "../src/domain/customer-merge.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { type Counted, figuresOf, type HourCount, type Spans } from "../src/domain/stats.ts";
 import { awayDays, type CancelCount } from "../src/domain/stats-details.ts";
 import { booked, booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 import { seeder, type Use } from "./stats.ts";
+import { putCustomer } from "./twins.ts";
 
 /** 数える 2 日（月・火）と、比べる 2 日（土・日） */
 const MONDAY = "2026-12-14";
@@ -667,15 +669,21 @@ test("足が遠のいた人は、この 60 日は来ていなくて、その前�
   assert.deepEqual(await statsDetails.away("t1", awayDays(TODAY), { page: 3, limit: 2 }), { count: 3, people: [] });
 });
 
-test("2 人が 1 人にまとまると、来店を足して数える", async () => {
+test("2 人に分かれたお客さんを 1 人にまとめると、来店を足して数える", async () => {
   const f = facility();
-  const [kept, merged] = [f.person("kept"), f.person("merged")];
-  f.book(kept, ["A"], "2026-08-01", [h(8), h(9)]);
-  f.book(merged, ["A"], "2026-08-02", [h(8), h(9)]);
+  for (const [id, date] of [
+    ["a", "2026-08-01"],
+    ["b", "2026-08-02"],
+  ] as const) {
+    putCustomer(f.db, id);
+    f.book(id, ["A"], date, [h(8), h(9)]);
+  }
   assert.equal((await awayPeople(f)).count, 0);
-  f.db.prepare('UPDATE "booking" SET "customerId" = ? WHERE "customerId" = ?').run(kept, merged);
-  f.db.prepare('DELETE FROM "customer" WHERE "id" = ?').run(merged);
-  assert.deepEqual((await awayPeople(f)).people, [{ id: kept, name: kept, visits: 2, last: "2026-08-02" }]);
+  const [a, b] = await f.customers.pair("t1", "a", "b");
+  const picks = { name: "1", phone: "1", email: "1", memberUntil: "1", note: "both" };
+  const merged = (a && b && mergedBy([a, b], picks)) ?? assert.fail("まとめられない");
+  assert.equal(await f.customers.merge("t1", merged, STAFF), true);
+  assert.deepEqual((await awayPeople(f)).people, [{ id: merged.kept.id, name: "a", visits: 2, last: "2026-08-02" }]);
 });
 
 // ---------- 内訳の合計が、「数字」と一致する ----------
