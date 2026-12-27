@@ -202,7 +202,8 @@ for (const provider of ["line", "google"] as const)
       const form = sentBy(await page(`/link/${provider}`)(tab));
       return (await tab.post(`/link/${provider}`, form)).location;
     });
-    assert.equal((await comeBack(tab, provider, opened)).location, "/mypage?error=unable_to_link_account");
+    // ログアウトで、途中の情報の Cookie も消えている（ログアウトせずに替わったときは test/oidc.test.ts）
+    assert.equal((await comeBack(tab, provider, opened)).location, "/login?error=state_mismatch");
     assert.deepEqual(rows(app, "account", "accountId", "userId"), [["line-1", "u2"]]);
   });
 

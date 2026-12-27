@@ -177,11 +177,14 @@ const leaveTokens = (app: App) =>
        "accessTokenExpiresAt" = '${new Date(T0).toISOString()}', "refreshTokenExpiresAt" = '${new Date(T0).toISOString()}'`,
   );
 
+/** answerAs が答える ID トークンのはじめの部分（どれも同じ） */
+const [ID_TOKEN = ""] = idToken({}).split(".");
+
 /** D1 のどの表にも、答えたトークンが残っていない */
-function assertNoTokens(app: App, profile: object) {
+function assertNoTokens(app: App) {
   const tables = app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
   const all = JSON.stringify(tables.map(({ name }) => app.db.prepare(`SELECT * FROM "${String(name)}"`).all()));
-  for (const token of ["access-token", "refresh-token", idToken(profile)]) assert.ok(!all.includes(token), token);
+  for (const token of ["access-token", "refresh-token", ID_TOKEN]) assert.ok(!all.includes(token), token);
 }
 
 /** 会員 u1 が、マイページから LINE・Google を追加する */
@@ -196,7 +199,7 @@ for (const provider of ["line", "google"] as const) {
     const tab = app.browser();
     answerAs(t, profile);
     await signInWith(tab, provider);
-    assertNoTokens(app, profile);
+    assertNoTokens(app);
     await tab.post("/signup", { username: "はなこ", email: "hanako@example.jp" });
     const done = await tab.post("/signup/verify", { otp: lastCode(app) });
     assert.equal(done.location, "/mypage/area?done=registered");
@@ -213,7 +216,7 @@ for (const provider of ["line", "google"] as const) {
     const back = await comeBack(other, provider, (await other.post(`/reauth/${provider}`)).location);
     assert.equal(back.location, "/reauth/done");
     assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]], "本人確認");
-    assertNoTokens(app, profile);
+    assertNoTokens(app);
   });
 
   test(`${provider} のトークンと期限を残さない: マイページからの追加と、同じものをもう一度追加`, async (t) => {
@@ -224,7 +227,7 @@ for (const provider of ["line", "google"] as const) {
     leaveTokens(app);
     assert.equal((await addFrom(tab, provider)).location, "/mypage?done=linked");
     assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]], "もう一度");
-    assertNoTokens(app, profile);
+    assertNoTokens(app);
   });
 }
 
@@ -234,5 +237,5 @@ test("google のトークンと期限を残さない: ログインのときの�
   answerAs(t, PROFILE);
   assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
   assert.deepEqual(accounts(app), [["google", "google-1", ...EMPTY]]);
-  assertNoTokens(app, PROFILE);
+  assertNoTokens(app);
 });
