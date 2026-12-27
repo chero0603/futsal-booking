@@ -78,6 +78,9 @@ export function iphone(app: App) {
 /** 届いた最後のメールの確認コード */
 export const lastCode = (app: App) =>
   /コード (\d+)/.exec(app.mails().at(-1)?.subject ?? "")?.[1] ?? assert.fail("コードが届かない");
+/** アドレスを入れただけの人が見る画面（ログインと会員登録）の、コードが通らなかったときの文。理由を分けない */
+export const CODE_REFUSED =
+  "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
 export const wrongCode = (app: App) => (lastCode(app) === "000000" ? "111111" : "000000");
 
 /** メールのコードでログインする（会員がいなければ、新規登録の画面へ進む）。戻り先があれば、next に「?next=…」を渡す */

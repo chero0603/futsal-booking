@@ -11,6 +11,7 @@ import {
   addPasskey,
   addTenant,
   answerAs,
+  CODE_REFUSED,
   comeBack,
   IPHONE,
   lastCode,
@@ -261,7 +262,7 @@ test("認証コードの誤り: 形の誤りと違うコードは欄に出し、
   assert.match(short.errors["otp"] ?? "", /6桁/);
   assert.equal(short.values["otp"], "12a");
   const wrong = screen(await tab.post("/login/email/verify", { otp: wrongCode(app) }));
-  assert.deepEqual([wrong.status, wrong.errors, wrong.values], [400, { otp: WRONG }, { otp: wrongCode(app) }]);
+  assert.deepEqual([wrong.status, wrong.errors, wrong.values], [400, { otp: CODE_REFUSED }, { otp: wrongCode(app) }]);
   assert.equal((await tab.post("/login/email/verify", { otp: lastCode(app) })).location, "/mypage");
   assert.equal(
     (await tab.post("/login/email/verify", { otp: lastCode(app) })).location,
@@ -633,12 +634,12 @@ test("審査用のログイン: ほかのアドレスでは、審査用のコー
       undefined,
       FORMAT,
       FORMAT,
-      WRONG,
-      WRONG,
-      WRONG,
-      "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
+      CODE_REFUSED,
+      CODE_REFUSED,
+      CODE_REFUSED,
+      CODE_REFUSED,
       undefined,
-      "コードの有効期限（5分）が切れました。コードを再送してください。",
+      CODE_REFUSED,
     ],
   );
   assert.deepEqual(await seen(TARO), stranger);

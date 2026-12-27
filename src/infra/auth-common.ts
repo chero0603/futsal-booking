@@ -5,7 +5,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import type { EmailOTPOptions } from "better-auth/plugins/email-otp";
 import { passkey } from "@better-auth/passkey";
 import type { AppConfig, Bindings } from "../config.ts";
-import { CODE_LENGTH } from "../domain/fields.ts";
+import { CODE_LENGTH, CODE_TRIES } from "../domain/fields.ts";
 import { otpMail } from "../domain/mail.ts";
 import type { Logger } from "./log.ts";
 import { sendCodeMail } from "./mail.ts";
@@ -57,7 +57,7 @@ export function mailQueues(
 export const CODE_RULES = {
   otpLength: CODE_LENGTH,
   expiresIn: 300,
-  allowedAttempts: 3,
+  allowedAttempts: CODE_TRIES,
   storeOTP: "hashed",
 } as const;
 

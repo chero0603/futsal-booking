@@ -354,10 +354,8 @@ test("アプリと名乗っても、確認コードを送る回数と間違え�
   assert.deepEqual([refused.status, app.mails().length], [400, 5]);
   assert.match(screen(refused).errors["email"] ?? "", /^送信回数の上限に達しました。/);
   // 3 回間違えると、そのコードは使えない
-  for (const [i, tab] of [phone, browser, phone, browser].entries()) {
-    const wrong = screen(await tab.post("/login/email/verify", { otp: wrongCode(app) }));
-    assert.match(wrong.errors["otp"] ?? "", i < 3 ? /^コードが違います。/ : /^3回間違えたため/);
-  }
+  for (const tab of [phone, browser, phone])
+    assert.equal((await tab.post("/login/email/verify", { otp: wrongCode(app) })).status, 400);
   assert.equal((await phone.post("/login/email/verify", { otp: lastCode(app) })).status, 400);
   // 同じ接続元は、1 時間に 30 回まで
   for (let i = 5; i < 30; i++) assert.equal((await send(phone, `guest${i}@example.jp`)).location, "/login/email/code");

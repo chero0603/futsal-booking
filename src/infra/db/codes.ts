@@ -1,12 +1,25 @@
-// 会員に送った確認コードを、送った時刻だけ調べる（docs/rules.md「確認コードの再送」）。コードは Better Auth が verification テーブルに置き、
-// 使い終わると消す。期限が切れたものも残っていることがある。識別子の形は Better Auth の email-otp が決めている
+// 会員に送った確認コードの、送った時刻を調べる（docs/rules.md「確認コードの再送」）のと、入れたコードが合うかを確かめる。コードは Better Auth が
+// verification テーブルに置き、使い終わると消す。期限が切れたものも残っていることがある。識別子と値の形は Better Auth の email-otp が決めている
 import { z } from "zod";
-import { one } from "./rows.ts";
+import { CODE_TRIES } from "../../domain/fields.ts";
+import { BASE64URL } from "../../domain/hash.ts";
+import { date, one } from "./rows.ts";
 
 /** 会員のアドレス email に送ったコード。ログイン・本人確認・会員登録のもの。changedBy があれば、その会員が、アドレスの変更で送ったもの */
 export type SentCode = { email: string; changedBy?: string };
 
+/** 会員のアドレスに、Better Auth で作るコードの種類。email-verification は、だれにも送らないコード（src/http/send-code.ts の NOTICE_OTP_TYPE） */
+export type CodeType = "sign-in" | "email-verification";
+
 const latest = z.object({ at: z.string().nullable() });
+
+/** コードの値の形（storeOTP: hashed）。「SHA-256 の base64url:間違えた回数」 */
+const code = z.object({ value: z.string().regex(/^[\w-]+:\d+$/), expiresAt: date });
+const hashOf = async (otp: string) =>
+  new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(otp))).toBase64(BASE64URL);
+/** 値のうち、ハッシュ（「:」まで）と、間違えた回数を表す SQL の式 */
+const HASH = `substr("value", 1, instr("value", ':'))`;
+const TRIES = `CAST(substr("value", instr("value", ':') + 1) AS INTEGER)`;
 
 export const codeStore = (db: D1Database) => ({
   /**
@@ -26,6 +39,35 @@ export const codeStore = (db: D1Database) => ({
       latest,
     );
     return row?.at ? Date.parse(row.at) : null;
+  },
+
+  /**
+   * email に送った type のコードを、otp で 1 回ためす。合えば null。合わなければ、間違えた回数を数えて、Better Auth と同じ理由の code を返す。
+   * 問い合わせは、コードが無い・期限切れ・間違えすぎのどれでも、同じ 1 回だけにする（Better Auth の照合は、コードの残り方で問い合わせの数が
+   * 変わるので、応答の速さから、会員のアドレスか分かる）。確かめるのと数えるのは、まとめて流す（D1 のトランザクション）。同時に何度送っても、
+   * 数え漏れない。合ったコードは、ここでは使い終わらない。続けて Better Auth に渡すと、もう一度確かめて消し、1 人だけを通す
+   */
+  refusal: async (type: CodeType, email: string, otp: string) => {
+    const identifier = `${type}-otp-${email}`;
+    const hash = await hashOf(otp);
+    const [before] = await db.batch([
+      db
+        .prepare(
+          'SELECT "value", "expiresAt" FROM "verification" WHERE "identifier" = ? ORDER BY "createdAt" DESC LIMIT 1',
+        )
+        .bind(identifier),
+      db
+        .prepare(
+          `UPDATE "verification" SET "value" = ${HASH} || (${TRIES} + 1) WHERE "identifier" = ? AND ${HASH} <> ? AND ${TRIES} < ?`,
+        )
+        .bind(identifier, `${hash}:`, CODE_TRIES),
+    ]);
+    const [sent] = z.array(code).parse(before?.results ?? []);
+    if (!sent) return "INVALID_OTP";
+    if (sent.expiresAt.getTime() < Date.now()) return "OTP_EXPIRED";
+    const [right, tries] = sent.value.split(":");
+    if (Number(tries) >= CODE_TRIES) return "TOO_MANY_ATTEMPTS";
+    return right === hash ? null : "INVALID_OTP";
   },
 });
 

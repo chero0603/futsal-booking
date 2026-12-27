@@ -1,6 +1,8 @@
-// 会員に送った確認コードの、送った時刻を調べる SQL（src/infra/db/codes.ts）と、使い終わったときに間隔を数え直す SQL（throttle.ts の endGap）。
+// 会員に送った確認コードの、送った時刻を調べる SQL と、入れたコードをためす SQL（src/infra/db/codes.ts）、使い終わったときに間隔を数え直す
+// SQL（throttle.ts の endGap）。
 // 画面からの動きは test/code-gap.test.ts
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { codeStore } from "../src/infra/db/codes.ts";
 import { throttleStore } from "../src/infra/db/throttle.ts";
@@ -98,4 +100,60 @@ test("使っていないコードは、索引で引く（ほかのアドレス�
   const read = plan.filter((step) => /^(SCAN|SEARCH) verification\b/.test(step));
   assert.ok(read.length >= 3);
   for (const step of read) assert.match(step, /^SEARCH .*verification_identifier_idx/);
+});
+
+/** ログインのコードが NEW に、お知らせのコードが TARO に、T0 に作られたところ。left は、間違えた回数（NEW、TARO） */
+function made() {
+  const d1 = memoryD1();
+  const add = d1.db.prepare(
+    `INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  const now = new Date(T0).toISOString();
+  const value = `${createHash("sha256").update("123456").digest("base64url")}:0`;
+  for (const name of [`sign-in-otp-${NEW}`, `email-verification-otp-${TARO}`])
+    add.run(name, name, value, new Date(T0 + 5 * 60 * SEC).toISOString(), now, now);
+  const count = () => rowsOf(d1, "verification", "value").map(([v]) => String(v).split(":")[1]);
+  return { ...d1, count, refusal: codeStore(d1.binding).refusal };
+}
+
+test("コードをためす: 合えば null。違えば、そのアドレスの、その種類のコードだけ、間違えた回数を数える", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { count, refusal } = made();
+  assert.equal(await refusal("sign-in", NEW, "123456"), null);
+  assert.equal(await refusal("email-verification", TARO, "123456"), null);
+  assert.deepEqual(count(), ["0", "0"], "合ったときは、数えない");
+  assert.equal(await refusal("sign-in", NEW, "000000"), "INVALID_OTP");
+  assert.deepEqual(count(), ["1", "0"]);
+  assert.equal(await refusal("sign-in", TARO, "123456"), "INVALID_OTP", "ほかの種類のコードは使えない");
+  assert.equal(await refusal("email-verification", NEW, "123456"), "INVALID_OTP");
+  assert.deepEqual(count(), ["1", "0"]);
+  t.mock.timers.setTime(T0 + 5 * 60 * SEC);
+  assert.equal(await refusal("sign-in", NEW, "123456"), null, "ちょうど 5 分");
+  t.mock.timers.setTime(T0 + 5 * 60 * SEC + 1);
+  assert.equal(await refusal("sign-in", NEW, "123456"), "OTP_EXPIRED");
+});
+
+test("コードをためす: 同時に何度送っても、違うコードを 3 回数えたら、正しいコードも通さない。問い合わせは、いつも同じ 1 回", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { hook, count, refusal } = made();
+  const queries: string[] = [];
+  hook.before = (sql, batch) => {
+    queries.push(batch?.join(";") ?? sql);
+  };
+  const tried = ["000000", "111111", "123456", "222222", "123456", "333333"].map((otp) => refusal("sign-in", NEW, otp));
+  assert.deepEqual(await Promise.all(tried), [
+    "INVALID_OTP",
+    "INVALID_OTP",
+    null,
+    "INVALID_OTP",
+    "TOO_MANY_ATTEMPTS",
+    "TOO_MANY_ATTEMPTS",
+  ]);
+  assert.deepEqual(count(), ["3", "0"]);
+  // コードが無いとき・期限切れ・お知らせのコードでも
+  await refusal("sign-in", TARO, "000000");
+  await refusal("email-verification", TARO, "000000");
+  t.mock.timers.setTime(T0 + 6 * 60 * SEC);
+  await refusal("sign-in", NEW, "000000");
+  assert.deepEqual([queries.length, new Set(queries).size], [9, 1]);
 });

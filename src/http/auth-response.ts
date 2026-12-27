@@ -2,9 +2,9 @@
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
 import { isCodeUsed, verifyOutcome } from "../domain/code-outcome.ts";
-import type { SentCode } from "../infra/db/codes.ts";
+import type { CodeType, SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
-import { codeUsed } from "./send-code.ts";
+import { codeUsed, NOTICE_OTP_TYPE } from "./send-code.ts";
 
 /** Better Auth の応答の Set-Cookie を、画面の応答に足す。同じ名前の Cookie は、後から足したほうが端末に残る */
 export function addCookies(c: C, from: Headers) {
@@ -56,10 +56,34 @@ export async function checkCode(c: C, role: ActorType, code: SentCode | null, ca
   return { res, err };
 }
 
+/** 違うコードなら、断る応答。合っていれば null（src/infra/db/codes.ts の refusal） */
+async function refuseWrong(c: C, type: CodeType, email: string, otp: string) {
+  const code = await c.var.store.codes.refusal(type, email, otp);
+  return code && Response.json({ code }, { status: 400 });
+}
+
 /** 会員のコードを確かめ、通ればログインさせる（checkCode） */
 export const signInWithCode = (c: C, email: string, otp: string) =>
-  checkCode(c, "member", { email }, () =>
-    c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
+  checkCode(
+    c,
+    "member",
+    { email },
+    async () =>
+      (await refuseWrong(c, "sign-in", email, otp)) ??
+      c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
+  );
+
+/**
+ * 新規登録で、ほかの会員のアドレスを入れた人のコードを断る（src/http/send-code.ts の sendSignUpTakenNotice）。signInWithCode で違うコードを
+ * 断るときと同じに、問い合わせて、数える。作ったコードはだれにも送っていないので、合っても断る
+ */
+export const refuseNoticeCode = (c: C, email: string, otp: string) =>
+  checkCode(
+    c,
+    "member",
+    { email },
+    async () =>
+      (await refuseWrong(c, NOTICE_OTP_TYPE, email, otp)) ?? Response.json({ code: "INVALID_OTP" }, { status: 400 }),
   );
 
 /** Better Auth がログインで作ったセッションのトークン（応答の JSON）。無ければ null */
@@ -89,6 +113,14 @@ const LOGIN_ERRORS = new Map(
 export const loginError = (code?: string | null) =>
   code ? (LOGIN_ERRORS.get(code) ?? "ログインできませんでした。もう一度お試しください。") : null;
 
+/**
+ * コードが通らなかったときの文のうち、アドレスを入れただけの人が見るもの（会員・スタッフ・サービス管理者のログインと、会員登録）。違う・間違えすぎ・
+ * 期限切れを分けない。コードの残り方は、会員のアドレスか、コードを使えるアドレスかで違うので（登録の画面で間違えても会員本人のコードは残す、
+ * 本人が使い終わる、招待が切れる、など）、分けると、それが分かる
+ */
+export const CODE_REFUSED =
+  "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
+
 const INVALID_OTP = "コードが違います。もう一度入力してください。";
 const OTP_ERRORS = new Map(
   Object.entries({
@@ -97,5 +129,6 @@ const OTP_ERRORS = new Map(
     OTP_EXPIRED: "コードの有効期限（5分）が切れました。コードを再送してください。",
   }),
 );
+/** 本人だけが見る画面（本人確認と、メールアドレスの変更）で、コードが通らなかったときの文 */
 export const otpError = (code?: string) =>
   (code && OTP_ERRORS.get(code)) || "確認できませんでした。コードを再送してください。";
