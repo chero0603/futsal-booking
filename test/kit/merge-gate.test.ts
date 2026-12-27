@@ -268,7 +268,7 @@ test("PR でも main でも、必須のジョブと工程がすべて完了・�
 });
 
 /** 同じコミットの CI の run の、最後の回の結果。1 回目と、やり直した 2 回目 */
-const RUNS = [
+const RESULTS = [
   ["completed", "success"],
   ["completed", "cancelled"],
   ["completed", "failure"],
@@ -282,38 +282,43 @@ const RUNS = [
 ].flatMap(([status, conclusion]) =>
   [1, 2].map((run_attempt) => ({ status: status ?? "", conclusion: conclusion ?? null, run_attempt })),
 );
-type Run = (typeof RUNS)[number];
+/** run が始まった順の番号の、一覧での並び（3 つまで） */
+const ORDERS = [[], [1], [2, 1], [1, 2], [3, 2, 1], [3, 1, 2], [2, 3, 1], [2, 1, 3], [1, 3, 2], [1, 2, 3]];
+type Run = (typeof RESULTS)[number] & { run_number: number };
 const isSuccess = (run: Run | undefined) => run?.status === "completed" && run.conclusion === "success";
 const isCancelled = (run: Run) => run.status === "completed" && run.conclusion === "cancelled" && run.run_attempt === 1;
-const listed = (runs: Run[], total = runs.length) => ({ total_count: total, workflow_runs: runs });
+/** 番号の並びに、すべての結果を当てたもの */
+const withResults = (numbers: number[]): Run[][] =>
+  numbers.reduce<Run[][]>(
+    (lists, run_number) => lists.flatMap((runs) => RESULTS.map((result) => [...runs, { ...result, run_number }])),
+    [[]],
+  );
 
-test("同じコミットの CI の run が 3 つまでのすべての組と並びで、先頭だけを見るときと変わるのは、取り消しと成功だけの組で、先頭が取り消しのものだけ", () => {
-  const upTo2 = [[], ...RUNS.map((run) => [run]), ...RUNS.flatMap((a) => RUNS.map((b) => [a, b]))];
-  const all = [...upTo2, ...upTo2.filter((runs) => runs.length === 2).flatMap((runs) => RUNS.map((c) => [...runs, c]))];
+test("同じコミットの CI の run が 3 つまでのすべての組と並びで、先頭だけを見るときと変わるのは、取り消しと成功だけの組で、最も新しい run が成功しているのに、取り消しが先頭のものだけ", () => {
   let changed = 0;
+  const all = ORDERS.flatMap(withResults);
   for (const runs of all) {
-    const name = runs.map((r) => `${r.status}/${r.conclusion}/${r.run_attempt} 回目`).join("、") || "なし";
-    const before = isSuccess(runs[0]);
-    const onlyCancelledAndSuccess = runs.some(isSuccess) && runs.every((r) => isSuccess(r) || isCancelled(r));
-    const after = isSuccess(runToJudge(listed(runs)));
-    assert.equal(after, before || onlyCancelledAndSuccess, name);
-    if (after === before) assert.equal(runToJudge(listed(runs)), runs[0], `${name}: 見る run も同じ`);
-    else changed++;
+    const name = () => runs.map((r) => `${r.run_number}: ${r.status}/${r.conclusion}/${r.run_attempt} 回目`).join("、");
+    const newest = runs.find((run) => run.run_number === runs.length);
+    const isMisordered = runs.every((r) => isSuccess(r) || isCancelled(r)) && isSuccess(newest) && !isSuccess(runs[0]);
+    const judged = runToJudge({ total_count: runs.length, workflow_runs: runs });
+    if (judged !== (isMisordered ? newest : runs[0])) assert.fail(name());
+    if (isSuccess(judged) !== isSuccess(runs[0])) changed++;
   }
-  assert.equal(all.length, 1 + 18 + 18 ** 2 + 18 ** 3);
-  // 先頭が取り消しで、成功（1 回目かやり直し）がある組: 2 つなら 2、3 つなら 取り消し・成功の 3 × 3 から、成功の無い 1 を除いた 8
-  assert.equal(changed, 2 + 8);
+  assert.equal(all.length, 1 + 18 + 2 * 18 ** 2 + 6 * 18 ** 3);
+  // 成功は 1 回目とやり直しの 2 通り。2 つの組は「取り消し、成功（新しい）」の 2。3 つの組は、取り消し・成功・成功が、並び 4 通り × 4、
+  // 取り消し・取り消し・成功（新しい）が、成功の場所 2 × ほかの番号の並び 2 × 2
+  assert.equal(changed, 2 + 16 + 8);
 });
 
-test("取り消された run が先頭のとき、成功した run が複数あれば、その中の先頭を見る。ほかの run が一覧に入りきっていなければ、先頭のまま止める", () => {
-  const [cancelled, first, second] = ["cancelled", "success", "success"].map((conclusion, id) => ({
-    id,
+test("取り消された run が先頭に並んでいても、一覧が全部そろっていなければ、先頭のまま止める", () => {
+  const [cancelled, success] = ["cancelled", "success"].map((conclusion, i) => ({
     status: "completed",
     conclusion,
     run_attempt: 1,
+    run_number: i + 1,
   }));
-  assert.ok(cancelled && first && second);
-  const runs = [cancelled, first, second];
-  assert.equal(runToJudge({ total_count: 3, workflow_runs: runs }), first);
-  assert.equal(runToJudge({ total_count: 4, workflow_runs: runs }), cancelled);
+  assert.ok(cancelled && success);
+  assert.equal(runToJudge({ total_count: 2, workflow_runs: [cancelled, success] }), success);
+  assert.equal(runToJudge({ total_count: 3, workflow_runs: [cancelled, success] }), cancelled);
 });

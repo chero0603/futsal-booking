@@ -322,13 +322,14 @@ cp.execFileSync=(cmd,args)=>{
       if(url.includes("/workflows/ci.yml/runs?")){
         if(mode==="offline") throw Error("offline");
         if(!url.includes("branch=chore%2F1-task&")) throw Error("PR のブランチで絞っていない: "+url);
-        // runs: は、同じコミットの CI の run の結果を、一覧の順に並べたもの。per_page の分だけ返す。#2 はやり直した回、
+        // runs: は、同じコミットの CI の run（始まった順の番号と結果）を、一覧の順に並べたもの。per_page の分だけ返す。#2 はやり直した回、
         // @master は対象ブランチが master のときの run。成功したものだけ id 42（ジョブがある）
         if(mode.startsWith("runs:")){
-          const all=mode.slice(5).split(",").map((result,i)=>{
-            const [,name,attempt,base]=/^(\\w+)(?:#(\\d))?(?:@(\\w+))?$/.exec(result);
+          const all=mode.slice(5).split(",").map((run)=>{
+            const [,number,name,attempt,base]=/^(\\d+)([a-z_]+)(?:#(\\d))?(?:@(\\w+))?$/.exec(run);
             const running=name==="in_progress"||name==="queued";
-            return {id:name==="success"?42:100+i,run_attempt:Number(attempt??1),status:running?name:"completed",conclusion:running?null:name,
+            return {id:name==="success"?42:100+Number(number),run_number:Number(number),run_attempt:Number(attempt??1),
+              status:running?name:"completed",conclusion:running?null:name,
               display_title:"ci pull_request 9 "+(base??"main"),head_branch:"chore/1-task",event:"pull_request",head_sha:head};
           });
           return encode({total_count:all.length,workflow_runs:all.slice(0,Number(/[?&]per_page=(\\d+)/.exec(url)?.[1]??30))});
@@ -375,34 +376,37 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "retry-ci",
     "retry-decisions",
     "retry-e2e",
-    // 同じコミットの CI が 2 つ始まり、片方が取り消された（同じ秒に始まると、取り消された方が先頭に並ぶことがある）
-    "runs:success,cancelled",
-    "runs:cancelled,success",
-    "runs:cancelled,cancelled,success",
-    // 取り消された方をやり直した
-    "runs:success#2,success",
-    "runs:cancelled,success#2",
+    // 同じコミットの CI が 2 つ始まり、古い方が取り消された。同じ秒に始まると、取り消された方が先頭に並ぶことがある
+    "runs:2success,1cancelled",
+    "runs:1cancelled,2success",
+    "runs:1cancelled,2cancelled,3success",
+    // どちらかをやり直した
+    "runs:1success#2,2success",
+    "runs:1success#2,2cancelled",
+    "runs:1cancelled,2success#2",
   ];
-  // 取り消しと成功のほかに、失敗・時間切れ・まだ終わっていないものがあるか、成功が無い
   const unsettled = [
-    "runs:cancelled",
-    "runs:cancelled,cancelled",
-    "runs:failure,success",
-    "runs:timed_out,success",
-    "runs:in_progress,success",
-    "runs:queued,success",
-    "runs:cancelled,failure",
-    "runs:cancelled,in_progress",
-    "runs:cancelled,failure,success",
-    "runs:cancelled,success,failure",
-    "runs:cancelled,in_progress,success",
-    "runs:cancelled,success,in_progress",
+    "runs:1cancelled",
+    "runs:2cancelled,1cancelled",
+    // 新しい方が取り消された。時間切れと、ジョブが失敗した後の取り消しも、cancelled になる
+    "runs:2cancelled,1success",
+    "runs:3cancelled,2success,1cancelled",
+    // 失敗・時間切れ・まだ終わっていないもの
+    "runs:2failure,1success",
+    "runs:2timed_out,1success",
+    "runs:2in_progress,1success",
+    "runs:2queued,1success",
+    "runs:1cancelled,2failure",
+    "runs:1cancelled,2in_progress",
+    "runs:2cancelled,3success,1failure",
+    "runs:1cancelled,3in_progress,2success",
+    "runs:1cancelled,3success,2in_progress",
     // やり直した回が取り消された（前の回が失敗だったかは、一覧からは分からない）
-    "runs:cancelled#2,success",
+    "runs:1cancelled#2,2success",
     // 対象ブランチを変える前の成功
-    "runs:cancelled,success@master",
+    "runs:1cancelled,2success@master",
     // 一度に読める 100 件に入りきらない
-    `runs:${["cancelled", ...Array.from({ length: 100 }, () => "success")].join()}`,
+    `runs:1cancelled,${Array.from({ length: 100 }, (_, i) => `${i + 2}success`).join()}`,
   ];
   for (const mode of passing)
     t.test(`マージする: ${mode}`, async () => {

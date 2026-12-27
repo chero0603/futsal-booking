@@ -138,22 +138,24 @@ type Job = Result & { steps: (Result & { name: string })[] };
 export const succeeded = <T extends Result>(item: T | undefined): item is T =>
   item?.status === "completed" && item.conclusion === "success";
 
-/** ワークフローの run。結果は、最後の回（run_attempt）のもの */
-type Run = Result & { run_attempt: number };
+/** ワークフローの run。結果は、最後の回（run_attempt）のもの。run_number は、始まった順の番号 */
+type Run = Result & { run_attempt: number; run_number: number };
 
 /** 取り消されたか。やり直した回が取り消されたものは、前の回が失敗だったかが分からないので、数えない */
 const isCancelled = (run: Run) => run.status === "completed" && run.conclusion === "cancelled" && run.run_attempt === 1;
 
 /**
- * 同じコミットの CI の run の一覧（GitHub の API の答え）から、合否を見る run を選ぶ。ふつうは先頭（最新）。取り消された run の
- * ほかが、どれも成功していれば、取り消された run を飛ばす。push の直後に PR の本文を直すと、CI が同じ秒に 2 つ始まって古い方が
- * 取り消され、取り消された方が先頭に並ぶことがあるため（API の文書は並び順を決めていない。#194）。成功したものが
- * 無いか、失敗・時間切れ・まだ終わっていないものが 1 つでもあるか、一覧が全部そろっていなければ、先頭のまま
+ * 同じコミットの CI の run の一覧（GitHub の API の答え）から、合否を見る run を選ぶ。ふつうは先頭。push の直後に PR の本文を
+ * 直すと、CI が同じ秒に 2 つ始まって古い方が取り消され、取り消された方が先頭に並ぶことがある（API の文書は並び順を決めて
+ * いない。#194）。そのときだけ、番号が最も新しい、成功した run を見る。新しい方が取り消されたときは飛ばさない（時間切れも、
+ * ジョブが失敗した後の取り消しも、run の結果は cancelled になるため）。失敗・まだ終わっていないものなどが 1 つでもあるか、
+ * 一覧が全部そろっていないときも、先頭のまま
  */
 export function runToJudge<T extends Run>(list: { total_count: number; workflow_runs: T[] }): T | undefined {
   const runs = list.workflow_runs;
-  const rest = runs.filter((run) => !isCancelled(run));
-  return (runs.length === list.total_count && rest.every(succeeded) ? rest[0] : undefined) ?? runs[0];
+  const isSettled = runs.length === list.total_count && runs.every((run) => succeeded(run) || isCancelled(run));
+  const newest = runs.toSorted((a, b) => b.run_number - a.run_number)[0];
+  return isSettled && !succeeded(runs[0]) && succeeded(newest) ? newest : runs[0];
 }
 
 /** 合格に要るジョブと工程。main では、PR で済ませた e2e と変異の計測の代わりに、マージの記録を照合する */
