@@ -299,5 +299,5 @@ test("行には、メールアドレス・電話番号・お名前・IP アド�
     "Mozilla",
     "Version/18.0",
   ])
-    assert.doesNotMatch(written, new RegExp(secret));
+    assert.ok(!written.includes(secret), secret);
 });

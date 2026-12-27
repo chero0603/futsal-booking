@@ -30,7 +30,7 @@ test("設定ファイルを使い回すときも、BASE_URL は今のポート�
   writeIsolatedEnv(dir, "http://localhost:40123", { keep: true });
   const second = readFileSync(file, "utf8");
   assert.match(second, /^BASE_URL=http:\/\/localhost:40123$/m);
-  assert.doesNotMatch(second, /8790/);
+  assert.doesNotMatch(second, /localhost:8790/);
   assert.equal(secret(second), secret(first));
 });
 
