@@ -16,13 +16,17 @@ const bookingsNote = ({ week, count, ledger }: Bookings) =>
     ? html`<p class="callout">${week}には、予約が ${count} 件あります。予約は複製しません。毎週同じお客さんの予約は、台帳でその予約の「複製する」を押し、「毎週くり返す」で回数を選んでください。<br><a href="${ledger}">台帳を開く</a></p>`
     : "";
 
-/** 週を選ぶ。period はもとの週、amount はその予定の数（1 つも無ければ null）、weeks は作れる週（1 つも無ければ空）、runs はこれまでの複製 */
+/**
+ * 週を選ぶ。period はもとの週、isNow は、それが今週か、amount はその予定の数（1 つも無ければ null）、weeks は作れる週（1 つも無ければ空）、
+ * runs はこれまでの複製
+ */
 export const weekBody = (v: {
   action: string;
   notice: string | null;
   errors: FieldError[];
   from: string;
   period: string;
+  isNow: boolean;
   previous: string | null;
   next: string | null;
   amount: string | null;
@@ -36,9 +40,9 @@ export const weekBody = (v: {
 ${errorSummary(v.errors)}${alert(v.notice)}
 ${LEAD}
 <h2>どの週を複製しますか</h2>
-<nav class="week" aria-label="週">
+<p><strong>${v.period}</strong>${v.isNow ? html` <span class="keep">（今週）</span>` : ""}</p>
+<nav class="actions" aria-label="週">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の週</a>` : ""}
-<strong>${v.period}</strong>
 ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の週</a>` : ""}
 </nav>
 <p>${v.amount ? html`<strong>${v.amount}</strong>` : "この週には、複製できるイベントと休業がありません。"}${v.canceled ? html`<br>中止したイベント ${v.canceled} 回は、複製しません。` : ""}</p>
@@ -61,14 +65,14 @@ ${groupField({
 ${
   v.runs.length
     ? html`<h2>これまでの複製</h2>
-<ul class="rows">${v.runs.map(({ href, label, text }) => html`<li><a href="${href}">${label}</a><span>${text}</span></li>`)}</ul>`
+<ul class="rows">${v.runs.map(({ href, label, text }) => html`<li class="with-actions"><a href="${href}">${label}</a><br>${text}</li>`)}</ul>`
     : ""
 }
 <p><a href="${v.back}">イベントの一覧に戻る</a></p>`;
 
 // ---------- 作る回を確かめる ----------
 
-/** 選べる時刻と、面。closed は、隠していて使えない面の ID */
+/** 選べる時刻と、面。使えない面（isUsable が false）は、いまその回に付いているときだけ出す */
 type Choices = { times: number[]; courts: { id: string; name: string; isUsable: boolean }[] };
 /**
  * 時刻の選択肢を作る関数。何十回分も並ぶので、選んである時刻ごとに 1 回だけ組み立てて使い回す（1 回ごとに組み立てると、無料プランの CPU に
@@ -107,7 +111,10 @@ function fixFields({ row }: Checked, { courts }: Choices, timesOf: Picker) {
 </fieldset></details>`;
 }
 
-/** 作る回を確かめる。bad は入れられない回、weeks は作る回を週ごとに分けたもの。left は、残りを作らずに結果を見るリンク（まだ 1 つも作っていなければ null） */
+/**
+ * 作る回を確かめる。bad は入れられない回、weeks は作る回を週ごとに分けたもの。left は、残りを作らずに結果を見るリンク（まだ 1 つも作って
+ * いなければ null）
+ */
 export function checkBody(v: {
   action: string;
   notice: { text: string; kind: "error" | "info" } | null;

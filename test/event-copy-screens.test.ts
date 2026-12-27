@@ -1,7 +1,7 @@
 // 前のイベントを選んで複製する画面（src/features/events/new.ts・routes.ts の終わったイベントの一覧）と、1 週間分をまとめて複製する画面
 // （week.ts）。作る画面の欄と誤りは test/event-screens.test.ts、まとめ方の DB の読み取りは test/event-recent-db.test.ts、1 週間分の DB は
 // test/event-db.test.ts、入れられない理由の決まりは test/week-copy.test.ts、ブラウザでの流れは e2e/26-events.mjs と
-// e2e/26-events-copy.mjs。決まりは docs/booking-staff.md「イベント」
+// e2e/26-events-copy.mjs・e2e/26-events-week.mjs。決まりは docs/booking-staff.md「イベント」
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
@@ -542,7 +542,7 @@ test("「1 週間分を複製する」を押すと、今週のイベントと休
 
   const page = await tab.get(WEEK);
   assert.deepEqual([page.status, screen(page).heading], [200, "1 週間分を複製する"]);
-  assert.match(page.text, /<strong>2026年12月21日（月）〜12月27日（日）（今週）<\/strong>/);
+  assert.match(page.text, /<strong>2026年12月21日（月）〜12月27日（日）<\/strong> <span class="keep">（今週）<\/span>/);
   assert.match(page.text, /<strong>イベント 2 回・休業 1 回<\/strong><br>中止したイベント 1 回は、複製しません。/);
   const weeks = (html: string) =>
     [...html.matchAll(/<input type="checkbox" id="to-([\d-]+)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
@@ -561,7 +561,7 @@ test("「1 週間分を複製する」を押すと、今週のイベントと休
   assert.deepEqual(moves(page.text), [`${WEEK}?from=2026-12-14 前の週`, `${WEEK}?from=${NEXT} 次の週`]);
 
   const before = await tab.get(`${WEEK}?from=2026-12-14`);
-  assert.match(before.text, /<strong>2026年12月14日（月）〜12月20日（日）<\/strong>/);
+  assert.match(before.text, /<strong>2026年12月14日（月）〜12月20日（日）<\/strong><\/p>/);
   assert.match(before.text, /この週には、複製できるイベントと休業がありません。/);
   assert.deepEqual(weeks(before.text), []);
   app.db.exec(`UPDATE "event" SET "startAt" = '2026-12-16T10:00:00.000Z', "endAt" = '2026-12-16T12:00:00.000Z' WHERE "name" = 'やめた回';
@@ -1039,9 +1039,10 @@ test("作った後の画面と「これまでの複製」から、まとめて�
   const page = await start(tab, [NEXT, SECOND]);
   const { location } = await push(tab, page, "create");
   const path = location?.split("?")[0] ?? "";
-  const runs = async () => names((await tab.get(WEEK)).text, /<li>(<a href="[^"]*\/week\/.*?)<\/li>/gs).map(plain);
+  const runs = async () =>
+    names((await tab.get(WEEK)).text, /<li class="with-actions">(<a href="[^"]*\/week\/.*?)<\/li>/gs).map(plain);
   assert.deepEqual(await runs(), ["2026年12月23日 14:30 イベント 2 回・休業 2 回"]);
-  assert.match((await tab.get(WEEK)).text, new RegExp(`<li><a href="${path}">`));
+  assert.match((await tab.get(WEEK)).text, new RegExp(`<li class="with-actions"><a href="${path}">`));
   assert.deepEqual(lines((await tab.get(path)).text).slice(2), [
     "取り消すと、イベント 2 回と、休業 2 回が消えて、コートが空きます。",
     "お客さんにメールは送りません。元には戻せません。",
