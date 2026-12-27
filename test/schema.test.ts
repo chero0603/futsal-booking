@@ -1,13 +1,29 @@
-// Better Auth の表に足す列の定義（src/infra/schema.ts）。マイグレーションを当てた本番の表と、定義から作った表が同じ形かを
-// 確かめる（定義だけを変えて、マイグレーションを足し忘れると落ちる）
+// Better Auth が求める表の形（ライブラリとプラグインの分と、アプリが足す列の定義 src/infra/schema.ts）。画面を開くたびの確かめは切ってある
+// ので（src/infra/auth-common.ts）、マイグレーションを当てた本番の表が、求める形と同じかは、ここで確かめる
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { passkey } from "@better-auth/passkey";
+import type { BetterAuthOptions } from "better-auth";
+import { memoryAdapter } from "better-auth/adapters/memory";
 import { getMigrations } from "better-auth/db/migration";
-import { admin as suspension } from "better-auth/plugins/admin";
-import { adminModels, adminTables, appTables } from "../src/infra/schema.ts";
-import { memoryD1, migrate } from "./d1.ts";
+import { z } from "zod";
+import { createLogger } from "../src/infra/log.ts";
+import { startApp } from "./app.ts";
+import { memoryD1, migrate, rowsOf } from "./d1.ts";
+
+const { createAuth } = await import("../src/infra/auth.ts");
+const { createStaffAuth } = await import("../src/infra/staff-auth.ts");
+const { createAdminAuth } = await import("../src/infra/admin-auth.ts");
+
+/** create が Better Auth に渡す設定。database には、設定を受け取る関数も渡せるので、D1 の代わりに渡して受け取る */
+const optionsOf = (create: (DB: D1Database) => unknown) =>
+  new Promise<BetterAuthOptions>((resolve) => {
+    const database = (options: BetterAuthOptions) => {
+      resolve(options);
+      return memoryAdapter({})(options);
+    };
+    create(z.custom<D1Database>().parse(database));
+  });
 
 /** 表の形: 列（名前・型・必須か）、索引（一意か・列）、参照（列・参照先・消したとき）。並び順と索引の名前は問わない */
 function shape(db: DatabaseSync, table: string) {
@@ -20,31 +36,31 @@ function shape(db: DatabaseSync, table: string) {
       `SELECT l."unique", (SELECT group_concat("name") FROM pragma_index_info(l."name")) AS "columns"
          FROM pragma_index_list(?) AS l ORDER BY "columns", l."unique"`,
     ).map((r) => ({ ...r })),
-    references: all('SELECT "from", "table", "to", "on_delete" FROM pragma_foreign_key_list(?)').map((r) => ({ ...r })),
+    references: all('SELECT "from", "table", "to", "on_delete" FROM pragma_foreign_key_list(?) ORDER BY "from"').map(
+      (r) => ({ ...r }),
+    ),
   };
 }
 
-test("マイグレーションを当てた表は、定義（src/infra/schema.ts）から作る表と同じ形になる", async () => {
-  const defined = new DatabaseSync(":memory:");
-  const { runMigrations } = await getMigrations({
-    database: defined,
-    telemetry: { enabled: false },
-    // 会員の利用停止に使う admin プラグインの列（src/infra/auth.ts と揃える）
-    plugins: [appTables, suspension()],
-  });
-  await runMigrations();
-  const admin = await getMigrations({
-    database: defined,
-    telemetry: { enabled: false },
-    ...adminModels,
-    plugins: [passkey(), adminTables],
-  });
-  await admin.runMigrations();
+// 落ちたら、scripts/generate-migration.mjs の設定を実物と揃えて、マイグレーションを足す（docs/setup.md「マイグレーションを足すとき」）
+test("マイグレーションを当てた表は、会員・スタッフ・サービス管理者の認証が求める形と同じ。足りない表と列も、余分な列も無い", async (t) => {
+  const { bindings, context } = startApp(t);
+  const log = createLogger("http");
   const { db: migrated } = memoryD1();
-  for (const table of ["user", "adminUser", "adminSession", "adminPasskey"]) {
-    const expected = shape(defined, table);
-    assert.ok(expected.columns.length >= 5, table);
-    assert.deepEqual(shape(migrated, table), expected, table);
+  for (const [user, create] of [
+    ["user", (DB: D1Database) => createAuth({ ...bindings, DB }, context, log)],
+    ["staffUser", (DB: D1Database) => createStaffAuth({ ...bindings, DB }, context, log)],
+    ["adminUser", (DB: D1Database) => createAdminAuth({ ...bindings, DB }, context, log)],
+  ] as const) {
+    const required = new DatabaseSync(":memory:");
+    await (await getMigrations({ ...(await optionsOf(create)), database: required })).runMigrations();
+    // アプリが足した索引: 同じ LINE・Google を、2 人の会員につなげない
+    if (user === "user") required.exec('CREATE UNIQUE INDEX "same" ON "account" ("providerId", "accountId")');
+    const tables = rowsOf({ db: required }, "sqlite_master", "type", "name").flatMap(([type, name]) =>
+      type === "table" ? [String(name)] : [],
+    );
+    assert.ok(tables.includes(user) && tables.includes("rateLimit"), tables.join(", "));
+    for (const table of tables) assert.deepEqual(shape(migrated, table), shape(required, table), table);
   }
 });
 
