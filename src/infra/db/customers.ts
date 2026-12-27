@@ -17,8 +17,9 @@ export type Customer = { name: string; phone: string; email: string | null; user
  */
 export const OWN_ROWS = `(SELECT "id" FROM "customer" WHERE "userId" = ?1 OR ("userId" IS NULL AND "email" = ?2))`;
 
-/** 電話番号（?3）と名前（?4）が同じ。名前の空白は、あってもなくても同じとする */
-const SAME_CONTACT = `("phone" = ?3 AND replace("name", ' ', '') = replace(?4, ' ', ''))`;
+/** 電話番号（phone）と名前（name）が同じ。名前の空白は、あってもなくても同じとする */
+const sameContact = (phone: string, name: string) =>
+  `("phone" = ${phone} AND replace("name", ' ', '') = replace(${name}, ' ', ''))`;
 
 /**
  * 本人のアドレス。会員なら、渡された値（予約を送ったときに読んだもの）ではなく、書き込むときに確かめてあるものを使う。その間に
@@ -39,7 +40,7 @@ const EMAIL = emailOf("?5", "?2");
  */
 export const SAME_CUSTOMER = `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
   AND ("userId" = ?5 OR ("email" = ${EMAIL} AND (?5 IS NULL OR "userId" IS NULL))
-    OR (?6 AND ${SAME_CONTACT}
+    OR (?6 AND ${sameContact("?3", "?4")}
       AND (("userId" IS NULL AND "email" IS NULL) OR (?2 IS NULL AND "memberUntil" IS NOT NULL))))
   ORDER BY "userId" = ?5 DESC, "email" = ${EMAIL} DESC, "memberUntil" DESC, "createdAt", "id" LIMIT 1)`;
 /** SAME_CUSTOMER を使う文の、?1〜?6 の値（施設・アドレス・電話番号・名前・会員・スタッフが入れるか） */
@@ -102,13 +103,15 @@ const listRow = customerRow
   .extend({ count: z.number(), teamName: z.string().nullable(), memo: z.string().nullable() });
 
 /**
- * スタッフが足そうとしているお客さんと、同じ人の行の ID を引く式。値は、施設・アドレス・電話番号・名前の順に渡す。アドレスが
- * 同じ人か、電話番号と名前が同じ人（どちらのアドレスも分かっていて、違うときは、別の人とする）。ネットで名乗っただけの人も
- * 出し、スタッフに確かめてもらう
+ * スタッフが足そうとしているお客さんと、同じ人の行の ID を引く式。施設は ?1 に、アドレス・電話番号・名前は、それを引く式で渡す（無い
+ * 連絡先は null）。アドレスが同じ人か、電話番号と名前が同じ人（どちらのアドレスも分かっていて、違うときは、別の人とする）。ネットで
+ * 名乗っただけの人も出し、スタッフに確かめてもらう
  */
-const REGISTERED = `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
-  AND ("email" = ?2 OR (${SAME_CONTACT} AND (?2 IS NULL OR "email" IS NULL)))
-  ORDER BY "email" = ?2 DESC, "createdAt", "id" LIMIT 1)`;
+export const registeredRow = (email: string, phone: string, name: string) =>
+  `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
+  AND ("email" = ${email} OR (${sameContact(phone, name)} AND (${email} IS NULL OR "email" IS NULL)))
+  ORDER BY "email" = ${email} DESC, "createdAt", "id" LIMIT 1)`;
+const REGISTERED = registeredRow("?2", "nullif(?3, '')", "?4");
 
 /** お客さんの行の中身。直す前と同じままかを確かめるのに使う */
 const COLUMNS = ["name", "phone", "email", "memberUntil", "userId"] as const;
@@ -169,7 +172,7 @@ const pastTeams = (db: D1Database, tenantId: string, { phone, email }: Customer)
       .prepare(
         `SELECT p."id" AS "customerId", p."name", b."teamName", b."showName" FROM "customer" p
          JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id" AND b."teamName" <> ''
-         WHERE +p."tenantId" = ? AND (p."email" = ? OR p."phone" = ?) ORDER BY b."createdAt" DESC, b."showName"`,
+         WHERE +p."tenantId" = ? AND (p."email" = ? OR p."phone" = nullif(?, '')) ORDER BY b."createdAt" DESC, b."showName"`,
       )
       .bind(tenantId, email, phone),
     z.object({ customerId: z.string(), name: z.string(), teamName: z.string(), showName: flag }),

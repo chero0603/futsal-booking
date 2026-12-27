@@ -30,6 +30,8 @@ const SCRIPTS = [
   { use: "form", files: ["field-rules", "form"], fetches: false },
   // アイコンの切り抜き
   { use: "icon", files: ["icon-rules", "icon"], fetches: false },
+  // 名簿の取り込みの、ファイルの読み取りと、分けて送る動き
+  { use: "import", files: ["import-rules", "import"], fetches: true },
   // 台帳の、予約を入れる・直す欄と、表をマウスでさわる操作
   { use: "ledger", files: ["ledger", "ledger-drag"], fetches: true },
   // 現在地を使うボタン（views/layout.ts の locateButton）。ほかの画面では、位置情報を使えない

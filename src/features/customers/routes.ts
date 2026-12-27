@@ -14,6 +14,7 @@ import {
 import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
+import { isManager } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
@@ -24,6 +25,7 @@ import {
   customerName,
   customerPhone,
   field,
+  memberUntil,
   readForm,
   sentValues,
 } from "../../http/forms.ts";
@@ -39,14 +41,12 @@ const baseOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/customers`;
 
 type Customer = NonNullable<Awaited<ReturnType<C["var"]["store"]["customers"]["find"]>>>;
 
-const contentForm = z.object({
-  name: customerName,
-  phone: customerPhone,
-  email: customerEmail,
-  memberUntil: field
-    .refine((v) => !v || z.iso.date().safeParse(v).success, "メンバーの期限を、日付で入力してください。")
-    .transform((v) => v || null),
-});
+const contentForm = z.object({ name: customerName, phone: customerPhone, email: customerEmail, memberUntil });
+/** 直した値を確かめる。名簿から取り込んだ、電話番号の無い人は、メールアドレスがあれば、無いまま直せる */
+const checkContent = ({ phone }: Customer, sent: Record<string, string>) => {
+  const isKeptEmpty = !phone && !sent["phone"]?.trim() && Boolean(sent["email"]?.trim());
+  return checkValues(isKeptEmpty ? contentForm.extend({ phone: field.transform(() => "") }) : contentForm, sent);
+};
 
 const isSame = (a: CustomerContent, b: CustomerContent) =>
   !contactChange(a, b) && !memberChange(a.memberUntil, b.memberUntil);
@@ -93,7 +93,13 @@ async function listPage(c: C, o: OpenedFacility, text = "") {
     member: memberLabel(memberUntil, today),
     memo: memo ?? "",
   }));
-  const body = customersBody({ base: baseOf(o), text, lead: leadOf(text, found.length), rows });
+  const body = customersBody({
+    base: baseOf(o),
+    importing: isManager(o.role) ? `/staff/t/${o.tenant.id}/import/customers` : null,
+    text,
+    lead: leadOf(text, found.length),
+    rows,
+  });
   return render(c, "お客さん", body, { frame: tenantFrame(c, o), wide: true });
 }
 
@@ -205,6 +211,7 @@ async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outc
     seen: seenOf(customer),
     values: { name, phone, email: email ?? "", memberUntil: memberUntil ?? "", ...sent },
     confirmed: customer.ownsEmail ? (email ?? "") : null,
+    phoneless: !phone,
     isMember: memberUntil !== null,
     bookings: [...booked.map((booking) => bookingRow(o, booking)), ...entered.map((entry) => entryRow(o, entry))].sort(
       (a, b) => b.startAt.getTime() - a.startAt.getTime(),
@@ -230,7 +237,7 @@ customers.post(
     const store = c.var.store.customers;
     const sent = await sentValues(c);
     const isLeaving = sent["do"] === "leave";
-    const v = checkValues(contentForm, {
+    const v = checkContent(customer, {
       // 本人だけが変えられるアドレスは、欄が無いので送られない（送られても、store.change が断る）
       ...(customer.ownsEmail ? { email: customer.email ?? "" } : {}),
       ...sent,
