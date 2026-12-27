@@ -273,10 +273,11 @@ type Run = Outcome & { run_attempt: number };
 const isSuccess = (run: Outcome | undefined) => run?.status === "completed" && run.conclusion === "success";
 const isCancelled = (run: Run) => run.status === "completed" && run.conclusion === "cancelled" && run.run_attempt === 1;
 const ended = (conclusion: string) => ({ status: "completed", conclusion });
-/** seconds 秒動いて終わったジョブ */
-const job = (name: string, conclusion: string, seconds = 20) => ({
+/** seconds 秒動いて終わったジョブ。steps は工程の結果 */
+const job = (name: string, conclusion: string, seconds = 20, steps = ["success", conclusion, "skipped"]) => ({
   ...ended(conclusion),
   name,
+  steps: steps.map((result, i) => ({ ...ended(result), name: `工程 ${i}` })),
   started_at: "2026-12-27T01:50:50Z",
   completed_at: new Date(Date.parse("2026-12-27T01:50:50Z") + seconds * 1000).toISOString(),
 });
@@ -288,6 +289,8 @@ const CANCELLED_JOBS: Jobs = [
   job("app-test", "cancelled", 194),
   job("decisions", "success"),
   job("e2e-shard (1/4)", "cancelled", 300),
+  // 始まる前に取り消された
+  job("e2e-shard (2/4)", "cancelled", 0, []),
   job("audit", "skipped", 0),
   job("ci", "failure"),
   job("e2e", "failure"),
@@ -330,7 +333,7 @@ test("同じコミットの CI の run が 3 つまでのすべての組と並�
   assert.equal(changed, 2 + 8);
 });
 
-test("取り消された CI の中に、失敗・時間切れ・分からないジョブがあれば、同じコミットのほかの CI が成功していても止める", () => {
+test("取り消された CI の中に、失敗・時間切れ・分からないジョブか、失敗した工程があれば、同じコミットのほかの CI が成功していても止める", () => {
   const [cancelled, success] = [
     { ...ended("cancelled"), run_attempt: 1 },
     { ...ended("success"), run_attempt: 1 },

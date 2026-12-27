@@ -343,7 +343,7 @@ cp.execFileSync=(cmd,args)=>{
       // 取り消された run のジョブ。まとめのジョブ（ci・e2e）は、取り消しても動いて失敗になる
       const cancelled=/\\/(10[012])\\/attempts\\/1\\/jobs\\?per_page=100$/.exec(url)?.[1];
       if(cancelled){
-        const job=(name,conclusion,minutes)=>({name,status:"completed",conclusion,started_at:"2026-12-27T01:50:00Z",completed_at:"2026-12-27T01:"+(50+minutes)+":00Z"});
+        const job=(name,conclusion,minutes)=>({name,status:"completed",conclusion,steps:[],started_at:"2026-12-27T01:50:00Z",completed_at:"2026-12-27T01:"+(50+minutes)+":00Z"});
         const jobs=[job("check",cancelled==="101"?"failure":"cancelled",1),job("decisions","cancelled",cancelled==="102"?7:1),
           job("ci","failure",0),job("e2e","failure",0)];
         return encode({total_count:jobs.length,jobs});

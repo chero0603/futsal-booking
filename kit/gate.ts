@@ -142,7 +142,7 @@ export const succeeded = <T extends Result>(item: T | undefined): item is T =>
 type Listed<T> = { total_count: number } & T;
 /** ワークフローの run。結果は、最後の回（run_attempt）のもの */
 type Run = Result & { run_attempt: number };
-type RunJobs = Listed<{ jobs: (Result & { name: string; started_at: string; completed_at: string })[] }>;
+type RunJobs = Listed<{ jobs: (Job & { name: string; started_at: string; completed_at: string })[] }>;
 
 /** ほかのジョブの合否をまとめるジョブ。run を取り消すと必ず失敗になるので、取り消しの中身は、まとめる前のジョブで見る */
 const SUMMARIES = ["ci", "e2e"];
@@ -152,15 +152,20 @@ const SUMMARIES = ["ci", "e2e"];
  */
 const MAYBE_TIMED_OUT_MS = 6 * 60_000;
 
-/** 取り消されただけの run か。ジョブに、失敗・時間切れ・分からないものがあれば違う。やり直した回なら、前の回の結果が分からないので違う */
+/**
+ * 取り消されただけの run か。ジョブか工程に、失敗・時間切れ・分からないものがあれば違う（工程が失敗した後でも、後始末の途中で取り消すと、
+ * ジョブの結果は取り消しになる）。やり直した回なら、前の回の結果が分からないので違う
+ */
 const isOnlyCancelled = <T extends Run>(run: T, jobsOf: (run: T) => RunJobs): boolean => {
   if (run.status !== "completed" || run.conclusion !== "cancelled" || run.run_attempt !== 1) return false;
   const { jobs, total_count } = jobsOf(run);
-  const isHarmless = ({ name, conclusion, started_at, completed_at }: (typeof jobs)[number]) =>
-    SUMMARIES.includes(name) ||
-    conclusion === "success" ||
-    conclusion === "skipped" ||
-    (conclusion === "cancelled" && Date.parse(completed_at) - Date.parse(started_at) < MAYBE_TIMED_OUT_MS);
+  const isFine = ({ conclusion }: Result) => conclusion === "success" || conclusion === "skipped";
+  const isHarmless = (job: RunJobs["jobs"][number]) =>
+    SUMMARIES.includes(job.name) ||
+    isFine(job) ||
+    (job.conclusion === "cancelled" &&
+      Date.parse(job.completed_at) - Date.parse(job.started_at) < MAYBE_TIMED_OUT_MS &&
+      job.steps.every((step) => isFine(step) || step.conclusion === "cancelled"));
   return jobs.length === total_count && jobs.every(isHarmless);
 };
 
