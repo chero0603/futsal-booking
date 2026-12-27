@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { capture, commitStatus, fetchDefault, git, recordStatus, reviewTarget, stop } from "./command.mjs";
 import { agentReviewBlocker, agentReviewDescription } from "./gate.ts";
 import { reviewProblem, reviewsBefore, reviewVerdict, roundOf } from "./review-adapter.ts";
-import { changedFiles, handEdits, reviewScope, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
+import { handEdits, reviewScope, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
 import { loadConfig, repoName } from "./load-config.mjs";
 import { diffFingerprint } from "./review-fingerprint.mjs";
 
@@ -40,12 +40,11 @@ if (flag === "--carry") {
     refuse(
       `審査した後に手で変えたファイルがあります（${edits.files.join("、")}）。/pr-merge の「3. 修正と 2 回目以降」で、手で変えたところだけを審査してください`,
     );
-  // main での移動に git が付いていくと、手を加えていなくても、審査していないファイルが、セキュリティの審査の対象の場所に入る
-  const reviewedFiles = changedFiles(`origin/${primary}...${since}`);
-  const moved = sensitiveFiles(primary).filter((file) => !reviewedFiles.includes(file));
-  if (moved.length)
+  // 手を加えていなくても、既定ブランチでの移動か、既定ブランチが一覧に足したパスで、審査していないファイルが対象に入る
+  const added = sensitiveSince(primary, sensitiveFiles(primary), since);
+  if (added.length)
     refuse(
-      `セキュリティの審査の対象のファイルが増えました（${moved.join("、")}）。node kit/review-input.mjs ${number} から審査し直してください`,
+      `セキュリティの審査の対象のファイルが増えました（${added.join("、")}）。node kit/review-input.mjs ${number} から審査し直してください`,
     );
 } else {
   const file = join(git("rev-parse", "--git-dir").out, "agent-review", `pr-${number}-head.txt`);

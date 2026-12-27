@@ -287,3 +287,38 @@ test("審査の入力は、今のコミットで関門を通るまで、審査�
   assert.deepEqual([passed.status, ran()], [0, 2], passed.stderr);
   assert.match(passed.stdout, /pr-9\.diff/);
 });
+
+test("審査の入力は、フォークからの PR では、PR のコマンドもテストも動かさず、何も書き出さずに止まり、人に知らせることを示す", (t) => {
+  const marks = mkdtempSync(join(tmpdir(), "ready-mark-"));
+  t.after(() => rmSync(marks, { recursive: true, force: true }));
+  const place = join(marks, "ran");
+  const mark = `require("node:fs").writeFileSync(${JSON.stringify(place)}, "");\n`;
+  const regressionTests = [{ paths: ["test/"], extensions: [".cjs"], command: "node" }];
+  const from = (branch: string) => repo(t, { commands: ["node --version"] }, { branch, over: { regressionTests } });
+  // 関門のコマンドを書き換えた PR と、既定ブランチの設定のまま、再現テストが流れる名前のブランチの PR
+  const rewritten = from("patch-1");
+  const config = readFileSync(join(rewritten.dir, "kit.config.json"), "utf8").replace(
+    "node --version",
+    "node mark.cjs",
+  );
+  commit(rewritten.dir, { "kit.config.json": config, "mark.cjs": mark });
+  const fixing = from("fix/9-sample");
+  commit(fixing.dir, { "test/new.cjs": mark });
+  for (const { dir } of [rewritten, fixing]) {
+    const pr = {
+      headRefName: git(dir, "branch", "--show-current"),
+      headRefOid: git(dir, "rev-parse", "HEAD"),
+      isCrossRepository: true,
+      author: { login: "stranger" },
+      body: "Closes #9",
+    };
+    const r = runWithPr(dir, pr, INPUT, "9");
+    const wrote = existsSync(join(dir, ".git", "agent-review"));
+    assert.deepEqual([r.status, r.stdout, existsSync(place), wrote], [1, "", false, false], r.stderr);
+    assert.match(r.stderr, /フォークからの PR[^]*人に知らせて/);
+    // 同じリポジトリのブランチの PR なら動く（もともと動かない例で、止まったと取り違えない）
+    runWithPr(dir, { ...pr, isCrossRepository: false }, INPUT, "9");
+    assert.ok(existsSync(place), pr.headRefName);
+    rmSync(place);
+  }
+});

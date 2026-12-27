@@ -44,14 +44,20 @@ export function hasChanges() {
 export const inWorktree = () =>
   git("rev-parse", "--absolute-git-dir").out !== git("rev-parse", "--path-format=absolute", "--git-common-dir").out;
 
+const REVIEW_FIELDS = "baseRefName,headRefName,headRefOid,isCrossRepository,author,body,comments";
 /**
- * 審査する PR。手元が PR の最新のコミットで、未コミットの変更が無いことを確かめる（審査する中身と、合格を記録するコミットを
- * そろえる。push し忘れ・取り込み忘れのまま審査しない）
+ * 審査する PR。フォークからの PR は、審査の前の関門（kit/ready.mjs）が、その中身を手元で動かす前に止める（フォークのブランチには、
+ * このリポジトリに書き込めない人も push できる）。手元が PR の最新のコミットで、未コミットの変更が無いことも確かめる（審査する中身と、
+ * 合格を記録するコミットをそろえる。push し忘れ・取り込み忘れのまま審査しない）
  */
 export function reviewTarget(number, primary) {
-  const view = capture("gh", "pr", "view", number, "--json", "baseRefName,headRefName,headRefOid,author,body,comments");
+  const view = capture("gh", "pr", "view", number, "--json", REVIEW_FIELDS);
   if (!view.ok) stop(`PR を読めませんでした（${view.err}）。`);
   const pr = JSON.parse(view.out);
+  if (pr.isCrossRepository)
+    stop(
+      "フォークからの PR です。このリポジトリに書き込めない人のコードを、人が読む前に手元で動かさないように、審査を始めません。人に知らせて止まってください（取り込むなら、人が中身を読んでから、このリポジトリのブランチに入れ直して、PR を作り直す）。",
+    );
   if (pr.baseRefName !== primary) stop("PR の対象が既定ブランチと違います。");
   const branch = git("branch", "--show-current").out;
   const head = git("rev-parse", "HEAD").out;
