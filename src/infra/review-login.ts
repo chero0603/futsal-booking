@@ -1,5 +1,6 @@
-// ストアの審査用のログイン（docs/rules.md「ストアの審査用のログイン」）。決めた 1 つのアドレスだけ、メールを送らず、決めたコードで確かめる。
-// コードを作る所だけを変えるので、回数の制限・有効期限・照合は、ほかのアドレスと同じにかかる。会員の認証（auth.ts）だけで使う
+// ストアの審査用のログイン（docs/rules.md「ストアの審査用のログイン」）。決めた 1 つのアドレスだけ、メールを送らず、決めたコードで確かめ、
+// 使ったことを残す。回数の制限と有効期限は、ほかのアドレスと同じにかかる。照合も同じだが、3 回間違えた後に合ったときだけは、違うコードと
+// 同じに断る（src/infra/db/codes.ts の refusal と、src/http/auth-response.ts の signInWithCode）。会員の認証（auth.ts）だけで使う
 import type { BetterAuthPlugin } from "better-auth";
 import { createAuthMiddleware, isAPIError } from "better-auth/api";
 import { z } from "zod";
