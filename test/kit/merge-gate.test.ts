@@ -10,6 +10,7 @@ import {
   decisionsBlocker,
   ghApiBlocker,
   requiredJobs,
+  runToJudge,
   staleBlocker,
 } from "../../kit/gate.ts";
 
@@ -264,4 +265,55 @@ test("PR でも main でも、必須のジョブと工程がすべて完了・�
       }
     }
   }
+});
+
+/** 同じコミットの CI の run の、最後の回の結果。1 回目と、やり直した 2 回目 */
+const RUNS = [
+  ["completed", "success"],
+  ["completed", "cancelled"],
+  ["completed", "failure"],
+  ["completed", "timed_out"],
+  ["completed", "action_required"],
+  ["completed", null],
+  ["in_progress", null],
+  ["queued", null],
+  // 終わっていないのに結果があるもの（分からないものとして扱う）
+  ["in_progress", "cancelled"],
+].flatMap(([status, conclusion]) =>
+  [1, 2].map((run_attempt) => ({ status: status ?? "", conclusion: conclusion ?? null, run_attempt })),
+);
+type Run = (typeof RUNS)[number];
+const isSuccess = (run: Run | undefined) => run?.status === "completed" && run.conclusion === "success";
+const isCancelled = (run: Run) => run.status === "completed" && run.conclusion === "cancelled" && run.run_attempt === 1;
+const listed = (runs: Run[], total = runs.length) => ({ total_count: total, workflow_runs: runs });
+
+test("同じコミットの CI の run が 3 つまでのすべての組と並びで、先頭だけを見るときと変わるのは、取り消しと成功だけの組で、先頭が取り消しのものだけ", () => {
+  const upTo2 = [[], ...RUNS.map((run) => [run]), ...RUNS.flatMap((a) => RUNS.map((b) => [a, b]))];
+  const all = [...upTo2, ...upTo2.filter((runs) => runs.length === 2).flatMap((runs) => RUNS.map((c) => [...runs, c]))];
+  let changed = 0;
+  for (const runs of all) {
+    const name = runs.map((r) => `${r.status}/${r.conclusion}/${r.run_attempt} 回目`).join("、") || "なし";
+    const before = isSuccess(runs[0]);
+    const onlyCancelledAndSuccess = runs.some(isSuccess) && runs.every((r) => isSuccess(r) || isCancelled(r));
+    const after = isSuccess(runToJudge(listed(runs)));
+    assert.equal(after, before || onlyCancelledAndSuccess, name);
+    if (after === before) assert.equal(runToJudge(listed(runs)), runs[0], `${name}: 見る run も同じ`);
+    else changed++;
+  }
+  assert.equal(all.length, 1 + 18 + 18 ** 2 + 18 ** 3);
+  // 先頭が取り消しで、成功（1 回目かやり直し）がある組: 2 つなら 2、3 つなら 取り消し・成功の 3 × 3 から、成功の無い 1 を除いた 8
+  assert.equal(changed, 2 + 8);
+});
+
+test("取り消された run が先頭のとき、成功した run が複数あれば、その中の先頭を見る。ほかの run が一覧に入りきっていなければ、先頭のまま止める", () => {
+  const [cancelled, first, second] = ["cancelled", "success", "success"].map((conclusion, id) => ({
+    id,
+    status: "completed",
+    conclusion,
+    run_attempt: 1,
+  }));
+  assert.ok(cancelled && first && second);
+  const runs = [cancelled, first, second];
+  assert.equal(runToJudge({ total_count: 3, workflow_runs: runs }), first);
+  assert.equal(runToJudge({ total_count: 4, workflow_runs: runs }), cancelled);
 });

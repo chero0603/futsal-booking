@@ -322,8 +322,19 @@ cp.execFileSync=(cmd,args)=>{
       if(url.includes("/workflows/ci.yml/runs?")){
         if(mode==="offline") throw Error("offline");
         if(!url.includes("branch=chore%2F1-task&")) throw Error("PR のブランチで絞っていない: "+url);
+        // runs: は、同じコミットの CI の run の結果を、一覧の順に並べたもの。per_page の分だけ返す。#2 はやり直した回、
+        // @master は対象ブランチが master のときの run。成功したものだけ id 42（ジョブがある）
+        if(mode.startsWith("runs:")){
+          const all=mode.slice(5).split(",").map((result,i)=>{
+            const [,name,attempt,base]=/^(\\w+)(?:#(\\d))?(?:@(\\w+))?$/.exec(result);
+            const running=name==="in_progress"||name==="queued";
+            return {id:name==="success"?42:100+i,run_attempt:Number(attempt??1),status:running?name:"completed",conclusion:running?null:name,
+              display_title:"ci pull_request 9 "+(base??"main"),head_branch:"chore/1-task",event:"pull_request",head_sha:head};
+          });
+          return encode({total_count:all.length,workflow_runs:all.slice(0,Number(/[?&]per_page=(\\d+)/.exec(url)?.[1]??30))});
+        }
         // マージ後は GitHub が pull_requests を空にする（merged）。other は同じ SHA の別ブランチの PR の run
-        return encode({workflow_runs:mode==="absent"?[]:[{...ok,id:42,run_attempt:2,display_title:mode==="missing-title"?null:"ci pull_request 9 "+(mode==="old-target"?"master":target),
+        return encode({total_count:mode==="absent"?0:1,workflow_runs:mode==="absent"?[]:[{...ok,id:42,run_attempt:2,display_title:mode==="missing-title"?null:"ci pull_request 9 "+(mode==="old-target"?"master":target),
           head_branch:mode==="other"?"chore/2-copy":"chore/1-task",
           event:mode==="dispatch"?"workflow_dispatch":"pull_request",
           conclusion:mode==="red"?"failure":"success",head_sha:mode==="old"?base:head,pull_requests:mode==="merged"?[]:[pr]}]});
@@ -364,6 +375,34 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "retry-ci",
     "retry-decisions",
     "retry-e2e",
+    // 同じコミットの CI が 2 つ始まり、片方が取り消された（同じ秒に始まると、取り消された方が先頭に並ぶことがある）
+    "runs:success,cancelled",
+    "runs:cancelled,success",
+    "runs:cancelled,cancelled,success",
+    // 取り消された方をやり直した
+    "runs:success#2,success",
+    "runs:cancelled,success#2",
+  ];
+  // 取り消しと成功のほかに、失敗・時間切れ・まだ終わっていないものがあるか、成功が無い
+  const unsettled = [
+    "runs:cancelled",
+    "runs:cancelled,cancelled",
+    "runs:failure,success",
+    "runs:timed_out,success",
+    "runs:in_progress,success",
+    "runs:queued,success",
+    "runs:cancelled,failure",
+    "runs:cancelled,in_progress",
+    "runs:cancelled,failure,success",
+    "runs:cancelled,success,failure",
+    "runs:cancelled,in_progress,success",
+    "runs:cancelled,success,in_progress",
+    // やり直した回が取り消された（前の回が失敗だったかは、一覧からは分からない）
+    "runs:cancelled#2,success",
+    // 対象ブランチを変える前の成功
+    "runs:cancelled,success@master",
+    // 一度に読める 100 件に入りきらない
+    `runs:${["cancelled", ...Array.from({ length: 100 }, () => "success")].join()}`,
   ];
   for (const mode of passing)
     t.test(`マージする: ${mode}`, async () => {
@@ -386,6 +425,7 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     "diff",
     "absent",
     "red",
+    ...unsettled,
     "old",
     "dispatch",
     "other",
@@ -418,6 +458,7 @@ test("フックが無くても最新の審査・検査・PR CI が揃うまで�
     // CI が合格したあと、マージされるまでに別の PR が main に入った
     "moved",
     "diff",
+    ...unsettled,
     "old",
     "dispatch",
     "other",
