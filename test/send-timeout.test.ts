@@ -1,4 +1,4 @@
-// メールの送信の時間の上限（docs/production.md「運用メモ」）。送り先（fetch）と時刻（AbortSignal.timeout）を差し替える
+// メールの送信の時間の上限（docs/operations.md「運用メモ」）。送り先（fetch）と時刻（AbortSignal.timeout）を差し替える
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import type { AppConfig } from "../src/config.ts";
@@ -6,7 +6,7 @@ import { sendCodeMail, sendMail } from "../src/infra/mail.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { appConfig, appSecrets, unusedConnect } from "./helpers.ts";
 
-/** 送信にかける時間の上限（docs/production.md「運用メモ」）。確認コードは 5 秒、通知は 30 秒 */
+/** 送信にかける時間の上限（docs/operations.md「運用メモ」）。確認コードは 5 秒、通知は 30 秒 */
 const CODE_LIMIT_MS = 5000;
 const NOTICE_LIMIT_MS = 30_000;
 

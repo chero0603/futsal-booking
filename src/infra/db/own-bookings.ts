@@ -149,7 +149,7 @@ const LEFT = `${ACTIVE} AND EXISTS (SELECT 1 FROM "customer" p WHERE p."id" = "c
  * こともないようにする。取り消しは、会員を消せたときだけ行う（LEFT）。1 回の batch の文の数に、D1 の上限は無い（時間が、合わせて
  * 30 秒まで。https://developers.cloudflare.com/d1/platform/limits/）ので、予約が何件あってもまとめて流す。Worker の計算は、手元では 580 件で
  * 約 10 ms だった（2026-12-27。D1 と、画面に共通の分は別）。無料プランでは 1 回 10 ms までだが、1 人がネットで持てる先の予約は 1 施設 10 件まで、
- * スタッフの毎週の予約は 1 回 12 件までなので、表から 1 人に何百件も取り込まない限り、届かない。本番で測るのは docs/production.md「公開前の
+ * スタッフの毎週の予約は 1 回 12 件までなので、表から 1 人に何百件も取り込まない限り、届かない。本番で測るのは docs/release-check.md「公開前の
  * 判断と費用試算」
  */
 const leave =

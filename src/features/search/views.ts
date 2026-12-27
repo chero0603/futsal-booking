@@ -10,7 +10,7 @@ import { type Sign, signIcon, signList } from "../../http/views/signs.ts";
 
 /** 文字の欄に入れられる長さ */
 export const MAX_TEXT = 50;
-/** 1 つの画面に並べる施設の数。空きを読んで数えるので、並べるほど画面を作る時間が延びる（docs/production.md「公開前の判断と費用試算」） */
+/** 1 つの画面に並べる施設の数。空きを読んで数えるので、並べるほど画面を作る時間が延びる（docs/release-check.md「公開前の判断と費用試算」） */
 export const MAX_CARDS = 30;
 
 const currentMark = (current: boolean | undefined) => (current ? raw(' aria-current="true"') : "");
