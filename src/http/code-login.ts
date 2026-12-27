@@ -31,7 +31,9 @@ type CodeLogin = {
   role: Extract<ActorType, "admin" | "staff">;
   canUseCode: (c: C, email: string) => Promise<boolean>;
   auth: (c: C) => { api: CodeApi; handler: (request: Request) => Promise<Response> };
-  /** ログインの画面。turnstile は、コードを送るフォームがあるか */
+  /** ログイン中の人を読む。コードを入力する画面のフォームに、その人の印を付けるため（src/http/opened-by.ts の readerMark） */
+  session: (c: C) => Promise<unknown>;
+  /** ログインの画面。turnstile は、コードを送るフォームがあるか。ログイン中の人は、この中で読む */
   loginPage: (c: C, request: CodeRequest) => Promise<{ title: string; body: Html; turnstile: boolean }>;
   /** 照合に通ったあとに進む先。?next が付いていれば、コードの入力の画面まで引き継ぐ（受け付けるパスは、ここで確かめる） */
   done: (c: C) => string;
@@ -96,7 +98,8 @@ export function codeLogin(o: CodeLogin) {
       status: errors.length ? 400 : 200,
     });
   };
-  const loginCodePage = (c: C, email: string, state?: CodeState) => {
+  const loginCodePage = async (c: C, email: string, state?: CodeState) => {
+    await o.session(c);
     const paths = { action: linkTo(c, "/verify"), resendAction: linkTo(c, "/resend"), backHref: linkTo(c, "") };
     return codePage(c, email, { heading: "認証コードの入力", role: o.role, ...paths }, state);
   };

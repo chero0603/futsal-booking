@@ -215,6 +215,7 @@ test("本人を確かめ、1 つの画面で日時・施設・人数・名前・
   const path = await enter(tab, url);
   await app.settle();
   assert.deepEqual(entries(app), [['{"general":1,"student":2}', 3, 3500, "booked"]]);
+  assert.deepEqual(rows(app, "eventEntry", "source"), [["online"]], "入口は、ネット（docs/booking-staff.md「数字」）");
   assert.deepEqual(rows(app, "customer", "tenantId", "userId", "email", "name", "phone"), [
     ["t1", "u1", TARO, "山田 太郎", "09011112222"],
   ]);

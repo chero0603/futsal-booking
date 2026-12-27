@@ -7,6 +7,7 @@ import {
   type BookingContent,
   type BookingDay,
   canCancel,
+  cancelerOf,
   changeText,
   checkBooking,
   checkCancel,
@@ -19,12 +20,24 @@ import {
   newCode,
   pressedSlot,
   slotOf,
+  sourceOf,
 } from "../src/domain/booking.ts";
 import type { CancelFee } from "../src/domain/cancel-fee.ts";
 import { clock } from "../src/domain/court-rate.ts";
 import { at, court, EVERY_DAY, FRIDAY, h, price, rate, TODAY, use } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 import { shaped } from "./helpers.ts";
+
+test("予約の入口と取り消した側は、操作した人で決まる。会員も登録なしのお客さんも、ネットで、お客さん。スタッフは、スタッフで、施設", () => {
+  assert.deepEqual(
+    (["member", "guest", "staff"] as const).map((actor) => [sourceOf(actor), cancelerOf(actor)]),
+    [
+      ["online", "customer"],
+      ["online", "customer"],
+      ["staff", "staff"],
+    ],
+  );
+});
 
 test("受付番号は、8 桁の数字。続けて作っても、ばらばらになる", () => {
   const codes = Array.from({ length: 50 }, () => newCode("court"));

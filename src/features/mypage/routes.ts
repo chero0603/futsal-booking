@@ -244,19 +244,19 @@ const iconError = (c: C, s: Session, message: string, status: 400 | 429 | 503, u
 /** 画面を開いた会員の番号。views.ts の editor が、フォームのはじめの欄（openedBy）に入れる */
 const OPENER = /^--[^\r\n]+\r\nContent-Disposition: form-data; name="member"\r\n\r\n([^\r\n]*)\r\n/i;
 /**
- * 大きすぎて受け取らない送信（body）の、画面を開いた会員の番号。全部は読まずに、はじめの 1KB ほどだけを読む。送る長さが分からず、もう途中まで
- * 読んだもの（ブラウザは送らない）は、読み直せないので null
+ * 大きすぎて受け取らない送信の、画面を開いた会員の番号。はじめの 1KB ほどだけを読む。写しから読むのは、送られたものを途中まで読んでやめると、
+ * 送り終わる前に接続が切れて、画面が出ないことがあるため。送る長さが分からず、もう途中まで読んだもの（ブラウザは送らない）は、null
  */
-async function openerOf({ body }: Request) {
-  if (!body || body.locked) return null;
-  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+async function openerOf(request: Request) {
+  if (request.body?.locked) return null;
+  const reader = request.clone().body?.pipeThrough(new TextDecoderStream()).getReader();
   let head = "";
-  while (head.length < 1024) {
+  while (reader && head.length < 1024) {
     const { done, value } = await reader.read();
     if (done) break;
     head += value;
   }
-  await reader.cancel();
+  await reader?.cancel();
   return head.match(OPENER)?.[1] ?? "";
 }
 mypage.post(

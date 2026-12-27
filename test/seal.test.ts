@@ -1,11 +1,12 @@
 // Cookie に置く値の暗号化（src/domain/seal.ts）。中身は利用者にも読めず、書き換え・別の Cookie への付け替えでは読めない
 import assert from "node:assert/strict";
 import { decision as test } from "./decision.ts";
-import { seal as encrypt, unseal } from "../src/domain/seal.ts";
+import { seal as encrypt, signOf as sign, unseal } from "../src/domain/seal.ts";
 
-// 正常な入力の暗号化は必ず成功する。Web Crypto は呼出し元のスタックがない例外を返すことがある。
-const seal = (...args: Parameters<typeof encrypt>) =>
-  encrypt(...args).catch((error: unknown) => assert.fail(String(error)));
+// 正常な入力の暗号化と署名は必ず成功する。Web Crypto は呼出し元のスタックがない例外を返すことがある。
+const failed = (error: unknown) => assert.fail(String(error));
+const seal = (...args: Parameters<typeof encrypt>) => encrypt(...args).catch(failed);
+const signOf = (...args: Parameters<typeof sign>) => sign(...args).catch(failed);
 
 const SECRET = "test-secret-value-0123456789abcdef";
 
@@ -46,5 +47,25 @@ test("前に暗号化した値を読める（鍵の作り方を変えると、�
   assert.equal(
     await unseal(SECRET, "onboard", "Z-rhNrS8op2tbuqJPClFb2O9Fmm2uQRbl64bLdglDD8c8iT0l0f53yrgjA"),
     "taro@example.jp",
+  );
+});
+
+test("署名の鍵は、暗号化の鍵とは別に、秘密から決まる", async () => {
+  assert.equal(await signOf(SECRET, "taro@example.jp"), "783pITGRrGg9uN3LMYDGep9aTWVUJ-tGCi4wJUtkWgg");
+});
+
+test("署名は、同じ秘密と同じ値なら、いつも同じ。値が違えば違い、値は読めない。秘密を知らなければ、同じものを作れない", async () => {
+  const value = "taro@example.jp";
+  const signed = await signOf(SECRET, value);
+  assert.match(signed, /^[\w-]{43}$/);
+  assert.equal(await signOf(SECRET, value), signed);
+  for (const other of ["jiro@example.jp", "taro@example.j", ""])
+    assert.notEqual(await signOf(SECRET, other), signed, other);
+  assert.notEqual(await signOf("another-secret-value-0123456789", value), signed, "別の秘密");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  assert.notEqual(
+    new Uint8Array(digest).toBase64({ alphabet: "base64url", omitPadding: true }),
+    signed,
+    "ただのハッシュ",
   );
 });

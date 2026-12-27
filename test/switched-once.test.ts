@@ -81,6 +81,15 @@ test("会員の画面: 替わったという知らせは、読み込み直して
   await onlyOnce(tab, "/passkeys/add", () => tab.get(refused("/passkeys/add")));
 });
 
+test("替わったという知らせは、見せ直した画面を開いたときに出す。先に開いたほかの画面と、入力の誤りを出した画面には出ない", async (t) => {
+  const { tab } = await signedIn(t);
+  await tab.post("/email/change", { member: "u2" });
+  assert.equal(told(await tab.get("/mypage")), 0);
+  const invalid = await tab.post("/email/change", { member: "u1", email: "x" });
+  assert.deepEqual([invalid.status, told(invalid)], [400, 0]);
+  assert.equal(told(await tab.get("/email/change")), 1);
+});
+
 test("予約の画面: 替わったという知らせは、読み込み直しても、アプリで開き直しても、もう一度は出ない", async (t) => {
   const { app, tab, id } = await opened(t);
   const full = await add(app, { capacity: 1, minimum: null, times: [{ ...span(h(15), h(17)), detail: "" }] });

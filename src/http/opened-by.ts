@@ -1,13 +1,16 @@
 // 画面を開いた人と、押したときにログイン中の人が、同じかを確かめる。画面を残したまま、同じブラウザで別の人がログインすると、残っていた
 // 画面のボタンが、後の人の操作になるため。会員・スタッフ・サービス管理者は、ログインの仕組みごとの番号どうしを比べる。会員でない人も使う、
 // 予約の画面では、本人を確かめた人（Visitor）どうしを比べる
+import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
 import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
+import { signUpCookieName } from "../domain/signup.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
 import { sentValues } from "./forms.ts";
 import { getSession } from "./session.ts";
+import { guestEmail } from "./signup.ts";
 import { memberBox } from "./views/pages.ts";
 
 /**
@@ -42,6 +45,24 @@ export async function isOtherVisitor(c: C, who: Visitor) {
 }
 
 /**
+ * いまの画面を使っている人の印（src/http/views/layout.ts の markForms が、フォームに付ける）。人が替わると変わり、同じ人なら、ログインし
+ * 直しても、確かめ直しても、会員がアドレスを変えても、変わらない。登録なしで使っていた人が会員になると、変わる（打ちかけのものは残らない。
+ * 予約に入れた名前と電話番号は、会員になった後の画面にも入っている）。だれも本人を確かめていなければ、いつも同じ。印から、だれかは
+ * 読めない。値の前に種類を付けて、利用者が書ける Cookie の値から、ほかの人の印を作れないようにする
+ */
+export async function readerMark(c: C) {
+  const { signOf } = c.var.cookies;
+  const insider = c.get("insider");
+  if (insider) return signOf(`insider:${insider}`);
+  const s = await getSession(c);
+  if (s) return signOf(`member:${s.user.id}`);
+  const email = await guestEmail(c);
+  if (email) return signOf(`guest:${email}`);
+  // 登録の途中で、確かめたアドレスがまだ無い人（LINE・Google から）は、登録ごとに決まる Cookie で見分ける
+  return signOf(`signup:${getCookie(c, signUpCookieName(c.env.config)) ?? ""}`);
+}
+
+/**
  * 見せ直す画面のパスを、開くまで覚えておく Cookie。URL に印を付けると、読み込み直し・「戻る」・アプリの開き直しで、同じ知らせがもう一度
  * 出るため。本人の確認（requireFresh）を挟んでも残るように、それと同じ長さだけ置く
  */
@@ -52,29 +73,30 @@ export async function reopen(c: C, path: string) {
   await c.var.cookies.set(c, SWITCHED, pathname, cookieOptions(c.env.config, FRESH_AGE_SEC));
   return c.redirect(path);
 }
-/** 見せ直した画面を、はじめて開いたところか */
-async function isReopened(c: C) {
-  if (c.req.method !== "GET" || (await c.var.cookies.get(c, SWITCHED)) !== c.req.path) return false;
-  clearCookie(c, SWITCHED);
-  return true;
-}
+const isReopened = async (c: C) => c.req.method === "GET" && (await c.var.cookies.get(c, SWITCHED)) === c.req.path;
 /** 開こうとした画面の代わりに、path へ移す。見せ直した画面なら、移った先で理由を出す */
 export const moveOn = async (c: C, path: string) => ((await isReopened(c)) ? reopen(c, path) : c.redirect(path));
+/** 理由を出すのは、見せ直した画面を、はじめて開いたときだけ */
+async function isFirstLook(c: C) {
+  const first = await isReopened(c);
+  if (first) clearCookie(c, SWITCHED);
+  return first;
+}
 /** パスキーの登録の画面のスクリプト（src/client/passkey.client.js）が、使う人が違って断られたときに開く URL か */
 export const isRefused = (c: C) => c.req.query("switched") === "1";
 
 export const switchedNotice = async (c: C) =>
-  (await isReopened(c))
+  (await isFirstLook(c))
     ? "画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまログインしている方をマイページで確かめて、その方のまま続けるときだけ、もう一度押してください。"
     : null;
 /** スタッフとサービス管理者の画面で出す理由。マイページは無いので、いまログイン中の人のアドレスで、だれの画面かを知らせる */
 export const switchedStaffNotice = async (c: C, email: string) =>
-  (await isReopened(c))
+  (await isFirstLook(c))
     ? `画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまは、${email} でログインしています。その方のまま続けるときだけ、もう一度操作してください。`
     : null;
 /** 会員でない人も使う画面で出す理由。登録なしの人には、マイページが無いので、確かめたアドレス（伏せ字）で、だれの画面かを知らせる */
 export const switchedVisitorNotice = async (c: C, who: Visitor) =>
-  who.userId === null && (await isReopened(c))
+  who.userId === null && (await isFirstLook(c))
     ? `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${maskEmail(who.email)} を確かめた方の画面です。その方のまま続けるときだけ、もう一度押してください。`
     : switchedNotice(c);
 

@@ -5,6 +5,7 @@ import { type Env, loadBindings } from "./config.ts";
 import { CSP_BASE, SECURITY_HEADERS } from "./http/headers.ts";
 import { cleanupIcons } from "./infra/icons.ts";
 import { cleanup } from "./infra/db/cleanup.ts";
+import { recordCourtDays } from "./infra/db/court-days.ts";
 import { dispatch, EVERY_MINUTE } from "./infra/notification-outbox.ts";
 import { enqueueReminders } from "./infra/reminders.ts";
 import { senderOf } from "./infra/sender.ts";
@@ -28,13 +29,21 @@ export default {
   },
   scheduled: (controller, env, ctx) => {
     const log = createLogger("cron");
-    if (controller.cron === "23 18 * * *")
+    if (controller.cron === "23 18 * * *") {
       ctx.waitUntil(
         Promise.all([cleanup(env.DB), cleanupIcons(env.DB, env.ICONS, new Date())]).catch(() => {
           log.emit({ event: "cleanup.failed" });
           throw new Error("cleanup.failed");
         }),
       );
+      // 控えられなければ、次の日に補う
+      ctx.waitUntil(
+        recordCourtDays(env.DB, new Date(controller.scheduledTime)).catch(() => {
+          log.emit({ event: "court_day.record_failed" });
+          throw new Error("court_day.record_failed");
+        }),
+      );
+    }
     if (controller.cron === "* * * * *") {
       const bindings = loadBindings(env);
       if (!bindings) return log.emit({ event: "config.invalid" });

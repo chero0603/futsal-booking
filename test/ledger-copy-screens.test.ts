@@ -110,6 +110,7 @@ test("複製した欄を送ると、受付番号の違う別の予約が入り�
   );
   const codes = all.map((v) => String(v["code"]));
   assert.equal(new Set(codes).size, 3);
+  assert.deepEqual(rows(app, "booking", "source"), [["staff"], ["staff"], ["staff"]], "入口は、複製もスタッフ");
   assert.equal(rows(app, "customer").length, 1, "同じお客さんの予約");
   await app.settle();
   const sent = app.mails().slice(mails);

@@ -4,7 +4,12 @@ import { adminStep } from "../../domain/admin.ts";
 import { isFresh } from "../../domain/session.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 
-export const adminSession = (c: C) => c.var.adminAuth.api.getSession({ headers: c.req.raw.headers });
+/** ログイン中の管理者。読むと、画面のフォームに、その人の印が付く（src/http/opened-by.ts の readerMark） */
+export async function adminSession(c: C) {
+  const current = await c.var.adminAuth.api.getSession({ headers: c.req.raw.headers });
+  c.set("insider", current?.user.id);
+  return current;
+}
 type AdminSession = NonNullable<Awaited<ReturnType<typeof adminSession>>>;
 
 /** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止） */
