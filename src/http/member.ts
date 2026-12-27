@@ -9,8 +9,8 @@ import { formatJst, resumeTime } from "../domain/ua.ts";
 import type { C } from "./context.ts";
 import { clientIp } from "./send-code.ts";
 
-/** 登録済みのログイン方法（LINE・Google） */
-export async function loadAccounts(c: C): Promise<LinkedAccount[]> {
+/** 登録済みのログイン方法（LINE・Google）。updatedAt は、最後にそれでログインしたか、登録した時刻 */
+export async function loadAccounts(c: C): Promise<(LinkedAccount & { updatedAt: Date })[]> {
   return c.get("auth").api.listUserAccounts({ headers: c.req.raw.headers });
 }
 

@@ -18,6 +18,7 @@ export type LogEvent =
         | "audit.write_failed"
         | "device.touch_failed"
         | "turns.link_failed"
+        | "line.revoke_failed"
         | "signup.finish_failed"
         | "signup.complete_failed"
         | "icon.read_failed"

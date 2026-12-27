@@ -72,6 +72,7 @@ type Intent = z.infer<typeof intentSchema>;
 const RETURN_PATHS = [
   /^\/link\/(line|google)$/,
   /^\/unlink\/(line|google)$/,
+  /^(\/unlink\/line|\/account\/delete)\?line=[a-z]+(&choose=1)?$/,
   /^\/passkeys\/add$/,
   /^\/passkeys\/[A-Za-z0-9_-]+\/delete$/,
   /^\/email\/change$/,
