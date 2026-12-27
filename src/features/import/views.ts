@@ -14,8 +14,30 @@ import {
   valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
-import type { NameField } from "./names.ts";
-import type { NameGroup, Words } from "./sheet.ts";
+
+/** 画面の文で、表の種類ごとに違うところ */
+export type Words = {
+  title: string;
+  /** 数え方と、その 1 つの呼び方（「100 人まで」「直しが要る人」）、まとめた呼び方（「名簿の取り込み」） */
+  unit: string;
+  one: string;
+  about: string;
+  /** 表の呼び方と、見出しでない行に入っているもの */
+  table: string;
+  row: string;
+  /** 貼り付けの欄の案内（その上に、先に読むものがあれば intro）と、1 行も無いときの知らせ */
+  intro?: string;
+  hint: string;
+  nothing: string;
+  /** 直しが要る行の欄の案内 */
+  fixing: string;
+  /** 表を使う権限があるかを確かめるか（お客さんの情報が入っているもの） */
+  consent: boolean;
+};
+/** 表にある名前を、施設のものに合わせる、欄のまとまり。id は表の列、choices は選べるもの */
+export type NameGroup = { id: "court" | "kind"; label: string; choices: { id: string; name: string }[] };
+/** そのまとまりの、欄 1 つ。value は、選んであるもの、none は、選ばないときの文、count は、その名前の行の数（分からなければ null） */
+export type NameField = { id: string; label: string; count: number | null; value: string; none: string };
 
 const hidden = (name: string, value: string) => html`<input type="hidden" name="${name}" value="${value}">`;
 /** action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文 */

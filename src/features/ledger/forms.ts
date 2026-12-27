@@ -1,7 +1,7 @@
 // 台帳の入力（docs/booking-staff.md「台帳」）。欄の名前は、画面の欄の id と同じ
 import { z } from "zod";
 import { MAX_TOTAL } from "../../domain/court-rate.ts";
-import { MAX_MEMO, MAX_NOTE } from "../../domain/ledger.ts";
+import { MAX_MEMO, MAX_NOTE } from "../../http/fields.ts";
 import {
   customerEmail,
   customerName,

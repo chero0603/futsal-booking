@@ -3,7 +3,7 @@ import { type ImportKind, readTable } from "../../domain/import.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import type { Part } from "./views.ts";
+import type { NameGroup, Part, Words } from "./views.ts";
 
 /** 送られた値 */
 export type Sent = Record<string, string>;
@@ -13,28 +13,6 @@ export const lineError = (n: string, id: string, message: string | null) =>
 /** 書き出す CSV に入れる、入らないわけ */
 export const reasonOf = (errors: FieldError[]) => [...new Set(errors.map(({ message }) => message))].join(" ");
 
-/** 画面の文で、表の種類ごとに違うところ */
-export type Words = {
-  title: string;
-  /** 数え方と、その 1 つの呼び方（「100 人まで」「直しが要る人」）、まとめた呼び方（「名簿の取り込み」） */
-  unit: string;
-  one: string;
-  about: string;
-  /** 表の呼び方と、見出しでない行に入っているもの */
-  table: string;
-  row: string;
-  /** 貼り付けの欄の案内（その上に、先に読むものがあれば intro）と、1 行も無いときの知らせ */
-  intro?: string;
-  hint: string;
-  nothing: string;
-  /** 直しが要る行の欄の案内 */
-  fixing: string;
-  /** 表を使う権限があるかを確かめるか（お客さんの情報が入っているもの） */
-  consent: boolean;
-};
-
-/** 表にある名前を、施設のものに合わせる、欄のまとまり。id は表の列、choices は選べるもの */
-export type NameGroup = { id: "court" | "kind"; label: string; choices: { id: string; name: string }[] };
 /**
  * 名前を合わせる欄の名前。行を分けて送っても、同じ名前は同じ欄になり、欄から名前に戻せるように、英数字と「-」のほかの文字を、「_」と
  * 16 進数にする。表に列が無いか、書いていない行の欄は、名前が空
@@ -73,7 +51,7 @@ export type Sheet = {
 };
 
 /** 確かめるか、取り込む（done）1 回分。runs は、同じ表を取り込んだ回の番号で、この回が先頭 */
-export type Batch<Row> = { rows: Row[]; sent: Sent; runs: string[]; done: boolean };
+type Batch<Row> = { rows: Row[]; sent: Sent; runs: string[]; done: boolean };
 export type SheetOf<Row> = Sheet & {
   rowsOf: (sent: Sent) => Row[];
   /** 行に書いてある、合わせる名前 */

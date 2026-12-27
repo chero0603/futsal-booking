@@ -1,10 +1,18 @@
 import { z } from "zod";
 import { type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.ts";
 import { type FieldRule, normalizeField } from "../domain/fields.ts";
-import { MAX_MEMO, MAX_NOTE } from "../domain/ledger.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
-import { checkSendableEmail, CUSTOMER_NAME, errorOn, type FieldError, FIELDS, TEAM_NAME } from "./fields.ts";
+import {
+  checkSendableEmail,
+  CUSTOMER_NAME,
+  errorOn,
+  type FieldError,
+  FIELDS,
+  MAX_MEMO,
+  MAX_NOTE,
+  TEAM_NAME,
+} from "./fields.ts";
 
 export const field = z.string().catch("");
 /** 欄の種類ごとに整形した値（src/domain/fields.ts） */

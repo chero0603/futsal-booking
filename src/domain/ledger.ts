@@ -7,9 +7,6 @@ import { type CourtUse, isTaken, lentHours, TIMES, WEEK } from "./schedule.ts";
 
 /** 台帳から、何日先まで入れられるか */
 export const LEDGER_DAYS = 365;
-/** 予約のメモと、休業の理由の長さの上限 */
-export const MAX_MEMO = 200;
-export const MAX_NOTE = 30;
 /** 毎週くり返せる回数の上限 */
 export const MAX_WEEKS = 12;
 

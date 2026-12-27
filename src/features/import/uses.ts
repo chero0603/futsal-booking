@@ -10,8 +10,8 @@ import { courtName, shownKinds } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { areaField, type Choice, choiceField, lineField } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { lineError, type Words } from "./sheet.ts";
-import type { Part } from "./views.ts";
+import { lineError } from "./sheet.ts";
+import type { Part, Words } from "./views.ts";
 
 /** 表の n 行目。courtId は、選んだコート。ほかは、表に書いてあるまま */
 export type UseRow = { n: string; court: string; courtId: string } & Record<keyof Span, string>;

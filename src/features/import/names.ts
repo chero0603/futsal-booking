@@ -1,9 +1,7 @@
 // 名前を合わせる画面の欄。表に出てくる名前ごとに 1 つ（docs/booking-staff.md「取り込み」）
 import { matchName } from "../../domain/import.ts";
-import { keyName, type NameGroup, nameKey, type Sent, type Words } from "./sheet.ts";
-
-/** 欄 1 つ。value は、選んであるもの、none は、選ばないときの文、count は、その名前の行の数（分からなければ null） */
-export type NameField = { id: string; label: string; count: number | null; value: string; none: string };
+import { keyName, nameKey, type Sent } from "./sheet.ts";
+import type { NameField, NameGroup, Words } from "./views.ts";
 
 /**
  * まとまり 1 つの欄。names は、送られた行にある名前（同じ名前は、行の数だけ並ぶ）。誤りで出し直すときは null にして、送られた欄（sent）から

@@ -6,7 +6,7 @@ import type { C } from "../../http/context.ts";
 import { errorOn } from "../../http/fields.ts";
 import { USE_RULES } from "../../http/forms.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf, type Words } from "./sheet.ts";
+import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf } from "./sheet.ts";
 import {
   type Checked,
   choicesOf,
@@ -24,6 +24,7 @@ import {
   type Use,
   type UseRow,
 } from "./uses.ts";
+import type { Words } from "./views.ts";
 
 const ITEMS = ["date", "start", "end", "court", "note", "courtId"] as const;
 type Row = UseRow & { note: string };

@@ -19,7 +19,7 @@ import type { OpenedFacility } from "../../http/staff.ts";
 import { checkField, groupField } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { contactColumns, isRestored, readContact } from "./people.ts";
-import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf, type Words } from "./sheet.ts";
+import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf } from "./sheet.ts";
 import {
   type Checked,
   choicesOf,
@@ -37,6 +37,7 @@ import {
   type Use,
   type UseRow,
 } from "./uses.ts";
+import type { Words } from "./views.ts";
 
 /** 書き出す CSV に入れる項目。画面で持ち回る行（ITEMS）には、選んだコートと種類の ID を足す */
 const WRITTEN = [
