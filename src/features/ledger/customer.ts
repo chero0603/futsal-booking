@@ -30,12 +30,13 @@ function withoutStale({ name, matched, teamName, filledTeam }: Values, own: Orig
 }
 
 /**
- * 番号の無い人の予約を複製して、番号を入れた後に、名前を別の人に直したときに消す欄。番号を先に直すと、そのときはまだもとの人なので、チーム名が
- * 残っている。filledEmail は、前の画面で、まだもとの人だった印（消すのは 1 回だけで、入れ直したチーム名は残す）
+ * 番号の無い人の予約の複製で、名前を別の人に直したときに、もとの人のチーム名を消す。番号からは、もとの人のものと分からないので、番号が
+ * 空のときも、読めないときも、ここを通す。filledEmail は、前の画面で、まだもとの人だった印（消すのは 1 回だけで、入れ直したものは残す）
  */
-function withoutOwn({ name, teamName, filledEmail }: Values, own: Origin): Values {
-  if (!own || own.phone || !filledEmail || isSameName(name, own) || teamName !== own.teamName) return {};
-  return { teamName: "", filledEmail: "" };
+function withoutOwn(sent: Values, own: Origin): Values {
+  const { name, teamName, filledEmail } = sent;
+  if (!own || own.phone || !filledEmail || isSameName(name, own)) return sent;
+  return { ...sent, filledEmail: "", ...(teamName === own.teamName ? { teamName: "", filledTeam: "" } : {}) };
 }
 
 /**
@@ -46,12 +47,11 @@ function withoutOwn({ name, teamName, filledEmail }: Values, own: Origin): Value
 async function named(c: C, o: OpenedFacility, sent: Values, own: Origin): Promise<Values> {
   const phone = readPhone(sent["phone"]);
   if (!phone) return { ...sent, known: "" };
-  if (phone === sent["known"]) return { ...sent, phone, ...withoutOwn(sent, own) };
+  if (phone === sent["known"]) return { ...sent, phone };
   const found = await c.var.store.customers.latest(o.tenant.id, phone);
   const values: Values = {
     ...sent,
     ...withoutStale(sent, own),
-    ...withoutOwn(sent, own),
     phone,
     known: phone,
     matched: found?.name ?? "",
@@ -116,7 +116,7 @@ async function identified(c: C, o: OpenedFacility, values: Values) {
 export async function withCustomer(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
   // もとの予約は、欄を開いた後に変わっていることがある
   const own = sent["from"] ? await c.var.store.bookings.find(o.tenant.id, sent["from"]) : null;
-  const values = await copied(c, o, sent, await named(c, o, sent, own), own);
+  const values = await copied(c, o, sent, await named(c, o, withoutOwn(sent, own), own), own);
   return { ...values, ...(await identified(c, o, values)) };
 }
 

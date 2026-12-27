@@ -335,8 +335,19 @@ test("電話番号の無い人の予約を複製して番号を入れると、�
     assert.deepEqual([customerOf(typed), formOf(typed)["price"]], [{ ...COPIED, found }, "14000"], action);
   }
   const [name, phone] = [{ name: "鈴木 花子" }, { phone: "09000000002" }];
-  const both = { ...name, phone: "09000000003" };
-  for (const steps of [[name, phone], [phone, name], [both], [phone, both]]) {
+  const [both, other] = [{ ...name, phone: "09000000003" }, { phone: "09000000003" }];
+  // 番号を消したときと、入れかけのとき
+  const [none, half] = [{ phone: "" }, { phone: "090" }];
+  for (const steps of [
+    [name, phone],
+    [phone, name],
+    [both],
+    [phone, both],
+    [phone, none, name, other],
+    [phone, { ...name, ...none }, other],
+    [phone, half, name, phone],
+    [{ ...name, ...half }, phone],
+  ]) {
     let moved = page;
     for (const step of steps) moved = await submit(tab, moved, { do: "draft", ...step });
     const { email, teamName, found } = customerOf(moved);
@@ -356,7 +367,14 @@ test("電話番号の無い人の予約を複製して番号を入れると、�
   const own = await submit(tab, pressed, { do: "draft", teamName: GUEST.teamName });
   assert.equal(customerOf(own).teamName, GUEST.teamName);
   const team = { teamName: "はなこ会" };
-  assert.equal(customerOf(await submit(tab, typed, { do: "draft", ...name, ...team })).teamName, team.teamName);
+  const hand = await submit(tab, typed, { do: "draft", ...name, ...team, email: "hanako@example.jp" });
+  assert.equal(customerOf(hand).teamName, team.teamName);
+  const [again, before] = [
+    await submit(tab, hand, { do: "draft", teamName: GUEST.teamName }),
+    await submit(tab, await submit(tab, page, { do: "draft", ...name }), { do: "draft", teamName: GUEST.teamName }),
+  ];
+  assert.equal(customerOf(again).teamName, GUEST.teamName);
+  assert.equal(customerOf(await submit(tab, before, { do: "draft", ...phone })).teamName, GUEST.teamName);
   assert.match((await submit(tab, typed, { do: "book" })).location ?? "", /\?done=booked#d-2027-01-01$/);
   assert.deepEqual(rows(app, "customer", "name", "phone", "email"), [[COPIED.name, PHONE, GUEST.email]]);
   assert.equal(rows(app, "booking").length, 2);
