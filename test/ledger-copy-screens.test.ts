@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
+import type { App } from "./app.ts";
 import { addMember, MINUTE, OWNER, press, rows, screen, signIn, staffTab, type Tab } from "./flows.ts";
 import {
   book,
@@ -64,10 +65,20 @@ const isClosing = (res: Res) => res.text.includes("<details open><summary>休業
 /** チーム名の欄の説明が、お客さんの表に出すと言っているか */
 const teamHint = (res: Res) => /お客さんのスケジュール表に(出ます|は出ません)。/.exec(res.text)?.[1];
 
+/** 入れてある GUEST の予約を、取り込んだときと同じ、電話番号の無い人（until は、メンバーの期限）のものにする */
+function forgetPhone({ db }: App, until: string | null = null) {
+  db.exec(`UPDATE "customer" SET "email" = NULL`);
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "email", "memberUntil", "byStaff", "createdAt")
+     VALUES ('nophone', 't1', ?, '', ?, ?, 1, '')`,
+  ).run(COPIED.name, GUEST.email, until);
+  db.exec(`UPDATE "booking" SET "customerId" = 'nophone'; DELETE FROM "customer" WHERE "id" <> 'nophone'`);
+}
+
 /** 金曜の 10〜12 時（over で変える）を休業にして、その画面のパスを返す */
 async function close(tab: Tab, over: Form = {}) {
   const { location } = await send(tab, { do: "close", start: String(h(10)), end: String(h(12)), ...over });
-  return /^(.*)\?done=closed#/.exec(location ?? "")?.[1] ?? assert.fail(`休業が入らない: ${location}`);
+  return /^(.*)\?done=closed&date=/.exec(location ?? "")?.[1] ?? assert.fail(`休業が入らない: ${location}`);
 }
 
 test("予約の「複製する」を押すと、お客さん・チーム名・アドレス・料金の種類・メモと、1 週間後の同じ時間とコートが入った欄が開く。料金は、入れる日の料金になる", async (t) => {
@@ -302,9 +313,102 @@ test("チーム名を出さない予約の複製は、番号かチーム名が�
   app.db.exec(`UPDATE "customer" SET "name" = '', "phone" = '', "email" = NULL WHERE "phone" = '${PHONE}'`);
   await expect(path, [
     [[], `・${GUEST.teamName}・は出ません`],
+    [[taro], "・・出ます"],
     [[taro, { name: "山田 太郎", ...same }], `山田 太郎・${GUEST.teamName}・は出ません`],
     [[taro, { name: "山田 太郎", teamName: "やまだ会" }], "山田 太郎・やまだ会・出ます"],
   ]);
+});
+
+test("電話番号の無い人の予約を複製して番号を入れると、その人のまま、番号も登録される。名前を別の人に変えたら、もとの人のチーム名とアドレスは、どちらを先に直しても残らない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  forgetPhone(app, "2027-03-31");
+  await app.settle();
+  const mails = app.mails().length;
+  const page = await copy(tab, path);
+  assert.deepEqual(customerOf(page), { ...COPIED, phone: "", found: "" });
+  // JavaScript が使えないときも同じ（番号を入れて、すぐ「予約を入れる」を押す）
+  for (const action of ["draft", "book"]) {
+    const typed = await submit(tab, page, { do: action, phone: PHONE });
+    assert.deepEqual([typed.status, screen(typed).errors], [200, {}], action);
+    const found = "メンバーの料金です（期限は2027年3月31日）。";
+    assert.deepEqual([customerOf(typed), formOf(typed)["price"]], [{ ...COPIED, found }, "14000"], action);
+  }
+  const [name, phone] = [{ name: "鈴木 花子" }, { phone: "09000000002" }];
+  const both = { ...name, phone: "09000000003" };
+  for (const steps of [[name, phone], [phone, name], [both], [phone, both]]) {
+    let moved = page;
+    for (const step of steps) moved = await submit(tab, moved, { do: "draft", ...step });
+    const { email, teamName, found } = customerOf(moved);
+    assert.deepEqual([email, teamName, found], ["", "", "はじめてのお客さんです。"], JSON.stringify(steps));
+    const same = await submit(tab, moved, { do: "draft", teamName: GUEST.teamName });
+    assert.equal(customerOf(await submit(tab, same, { do: "draft" })).teamName, GUEST.teamName, "入れ直したものは残る");
+    // 名前を戻せば、またその人になる
+    assert.equal(customerOf(await submit(tab, moved, { do: "draft", name: COPIED.name })).email, GUEST.email);
+  }
+
+  // 名前とアドレスを別の人に直して、チーム名が消えるのを待たずに押しても、入れずに見せる（料金の変わらない、ビジターのとき）
+  app.db.exec(`UPDATE "customer" SET "memberUntil" = NULL`);
+  const typed = await submit(tab, page, { do: "draft", phone: PHONE });
+  const pressed = await submit(tab, typed, { do: "book", ...name, email: "hanako@example.jp" });
+  assert.deepEqual([pressed.status, customerOf(pressed).teamName], [200, ""]);
+  // 消すのは 1 回だけ。その後か、名前と一緒に入れ直したチーム名は残る
+  const own = await submit(tab, pressed, { do: "draft", teamName: GUEST.teamName });
+  assert.equal(customerOf(own).teamName, GUEST.teamName);
+  const team = { teamName: "はなこ会" };
+  assert.equal(customerOf(await submit(tab, typed, { do: "draft", ...name, ...team })).teamName, team.teamName);
+  assert.match((await submit(tab, typed, { do: "book" })).location ?? "", /\?done=booked#d-2027-01-01$/);
+  assert.deepEqual(rows(app, "customer", "name", "phone", "email"), [[COPIED.name, PHONE, GUEST.email]]);
+  assert.equal(rows(app, "booking").length, 2);
+  await app.settle();
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(mails)
+      .map(({ to }) => to),
+    [GUEST.email],
+  );
+});
+
+test("電話番号の無い人の、チーム名を出さない予約を複製すると、番号を入れてチーム名を変えても、出さない。入れた番号が別の人のものなら、知らせる", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  await press(tab, path, "チーム名を出さない");
+  // その人の新しい予約で、別のチーム名を出していても、もとに合わせる
+  t.mock.timers.tick(MINUTE);
+  const later = { start: String(h(13)), end: String(h(15)), teamName: "うみかぜ", hideTeam: "1" };
+  await press(tab, await book(tab, { ...GUEST, ...later }), "チーム名を出す");
+  forgetPhone(app);
+  const hanako = { phone: "0312345678", known: "0312345678", name: "鈴木 花子", teamName: "はとば" };
+  await book(tab, { ...hanako, start: String(h(10)), end: String(h(12)) });
+  const page = await copy(tab, path);
+  const typed = await submit(tab, page, { do: "draft", phone: PHONE });
+  assert.equal(teamHint(typed), "は出ません");
+  assert.equal(teamHint(await submit(tab, typed, { do: "draft", teamName: "やまだ会" })), "は出ません");
+  const other = await submit(tab, page, { do: "draft", phone: hanako.phone });
+  const found = "同じ番号で、鈴木 花子 様が登録されています。";
+  assert.deepEqual(customerOf(other), { ...COPIED, phone: hanako.phone, found });
+  // 同じ名前の人の番号を入れて、そのチーム名が入った後に、番号を直したら、入ったものだけが消える
+  app.db.exec(`UPDATE "booking" SET "teamName" = ''`);
+  app.db.exec(`UPDATE "booking" SET "teamName" = 'うみかぜ' WHERE "customerId" <> 'nophone'`);
+  app.db.exec(`UPDATE "customer" SET "name" = '${COPIED.name}' WHERE "phone" = '${hanako.phone}'`);
+  const twin = await submit(tab, await copy(tab, path), { do: "draft", phone: hanako.phone });
+  assert.deepEqual([customerOf(twin).name, customerOf(twin).teamName], [COPIED.name, "うみかぜ"]);
+  const fixed = customerOf(await submit(tab, twin, { do: "draft", phone: PHONE }));
+  assert.deepEqual([fixed.name, fixed.teamName, fixed.email], [COPIED.name, "", GUEST.email]);
+});
+
+test("電話番号の無い人の予約の複製で、名前を先に別の人に直してから、その人の番号を入れると、その人の前の予約のとおりになる", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  await press(tab, path, "チーム名を出さない");
+  forgetPhone(app);
+  const hanako = { phone: "0312345678", known: "0312345678", name: "鈴木 花子", teamName: "はとば" };
+  await book(tab, { ...hanako, start: String(h(10)), end: String(h(12)) });
+  const page = await copy(tab, path);
+  const renamed = await submit(tab, page, { do: "draft", name: hanako.name });
+  const moved = await submit(tab, renamed, { do: "draft", phone: hanako.phone });
+  assert.deepEqual([customerOf(moved).teamName, customerOf(moved).email, teamHint(moved)], ["はとば", "", "出ます"]);
 });
 
 test("複製する欄で、お客さんを別の人に変えると、もとの人のチーム名とアドレスは、名前と電話番号のどちらを先に直しても残らない。入れ直したものは残る", async (t) => {
@@ -502,7 +606,10 @@ test("休業の「複製する」を押すと、1 週間後の同じ時間・コ
   assert.deepEqual([placeOf(res), note, isClosing(res), screen(res).errors], [[NEXT, 10, 12, "B"], "点検", true, {}]);
   assert.deepEqual(customerOf(res), { name: "", phone: "", teamName: "", email: "", memo: "", found: "" });
   assert.equal(uses().length, 1, "開いただけでは、何も入らない");
-  assert.match((await submit(tab, res, { do: "close", scope: "one" })).location ?? "", /\?done=closed#d-2027-01-01$/);
+  assert.match(
+    (await submit(tab, res, { do: "close", scope: "one" })).location ?? "",
+    /\?done=closed&date=2027-01-01#d-2027-01-01$/,
+  );
 
   const day = await copy(tab, await close(tab, { date: SATURDAY, scope: "day", note: "大会" }));
   for (const opening of [day, await submit(tab, day, { do: "draft" })]) {

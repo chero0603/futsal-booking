@@ -151,7 +151,7 @@ await step("スマホで空きを押すと、入れる画面だけが出て、�
   await phone.page.fill("#note", "ネットの張り替え");
   // 理由の欄で Enter を押しても、予約ではなく、休業になる
   await phone.page.press("#note", "Enter");
-  await phone.page.waitForURL(/\/closures\/[^?]+\?done=closed#/);
+  await phone.page.waitForURL(/\/closures\/[^?]+\?done=closed&date=/);
   await panel(phone.page).getByRole("link", { name: "閉じる" }).tap();
   await free(phone.page, "A", "10時").waitFor();
   assert.deepEqual(await uses(phone.page, "B"), ["10時から11時30分まで、 休業 ネットの張り替え"]);
@@ -191,7 +191,7 @@ await step("ボタンを続けて 2 回押しても、1 回だけ送られ、断
   await unfold(page, "休業にする");
   await page.fill("#note", "ライン引き");
   await twice("休業にする");
-  await page.waitForURL(/\/closures\/[^?]+\?done=closed#/);
+  await page.waitForURL(/\/closures\/[^?]+\?done=closed&date=/);
   assert.deepEqual(await uses(page, "A", nextDay), ["10時から12時まで、 休業 ライン引き"]);
   await twice("この休業をやめる");
   await page.waitForURL(/done=reopened/);

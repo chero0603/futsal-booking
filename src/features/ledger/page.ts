@@ -27,6 +27,7 @@ const DONE_NOTICES = new Map([
   ["weekly-closed", "毎週の休業を入れました。1 回ずつ直したり、やめたりできます。"],
   ["moved", "休業を直しました。"],
   ["reopened", "休業をやめました。"],
+  ["gone", "この休業は、もうありません。"],
 ]);
 /** 終わった操作を知らせる文 */
 export const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
@@ -58,6 +59,13 @@ export function linkTo(c: C, o: OpenedFacility, path: string, query: Record<stri
   const params = new URLSearchParams({ ...query, ...kept }).toString();
   return `/staff/t/${o.tenant.id}${path}${params && `?${params}`}${date ? `#${dayId(date)}` : ""}`;
 }
+
+/**
+ * 休業の画面へのリンク。date は、その休業の日。休業は、やめると行ごと消えて、いつのものだったか分からなくなるので、URL にも入れておく
+ * （ほかの人がやめた後に開いたら、その日の表へ移る。closures.ts の toTable）
+ */
+export const closureLink = (c: C, o: OpenedFacility, id: string, date: string, query: Record<string, string> = {}) =>
+  linkTo(c, o, `/closures/${id}`, { ...query, date }, date);
 
 type Picked = {
   /** 選んだ予約か休業の ID */
@@ -111,7 +119,7 @@ function takenCell(
     : {
         text: "休業",
         note: use.note,
-        href: linkTo(c, o, `/closures/${use.id}`, pickedQuery(c), date),
+        href: closureLink(c, o, use.id, date, pickedQuery(c)),
         current: use.id === picked,
         span,
         court,
