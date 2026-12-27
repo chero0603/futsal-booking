@@ -1,6 +1,9 @@
-// 「数字」の画面（features/stats/views.ts）の見た目。figures は、数字の札の並び、advice は、いちばん見てほしいこと、heat は、曜日と時間の表。
+// 「数字」の画面（features/stats/views.ts）の見た目。span-of は、はじめの日と終わりの日の欄（幅 320px で 2 つ並べると、年の終わりが切れるので、
+// 狭ければ縦に並べる）、figures は、数字の札の並び、advice は、いちばん見てほしいこと、heat は、曜日と時間の表。
 // マスの濃さ（rate-1〜rate-5）は、いまの色の変数だけで付ける。濃い 2 つは、字を白くする
 export const STATS_CSS = `
+.span-of{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:var(--s3)}
+.span-of input{margin-top:auto}
 .advice{max-width:var(--read);border:2px solid var(--ink)}
 .advice p{margin:0 0 var(--s4)}
 .figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:var(--s3);margin:var(--s5) 0}

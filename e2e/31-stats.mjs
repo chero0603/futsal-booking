@@ -102,6 +102,17 @@ await step("期間を札と日付で変えられる。日付の誤りは、欄�
   await page.getByRole("link", { name: "日付を選ぶ", exact: true }).click();
   await page.waitForURL(`${STATS}?period=days`);
   assert.deepEqual([await page.inputValue("#from"), await page.inputValue("#to")], [monday, addDays(monday, 6)]);
+  // 日付が切れないように、320px では縦に、390px では横に並べる
+  for (const [width, isStacked] of [
+    [320, true],
+    [390, false],
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await fits(page);
+    const [from, to] = [await page.locator("#from").boundingBox(), await page.locator("#to").boundingBox()];
+    assert.equal(from.y < to.y, isStacked, `幅 ${width}`);
+    assert.ok(from.width >= 160, `幅 ${width}`);
+  }
   await page.fill("#to", before);
   await press(page, "この期間を見る");
   await page.getByText("終わりの日は、はじめの日より後の日を選んでください。").first().waitFor();

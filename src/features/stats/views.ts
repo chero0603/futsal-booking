@@ -54,7 +54,7 @@ const heatTable = ({ days, rows }: Grid) => html`
 const daysForm = (v: Filled & { base: string; min: string; max: string }) => html`${errorSummary(v.errors)}
 <form method="get" action="${v.base}" class="stack" novalidate>
 <input type="hidden" name="period" value="days">
-<div class="pair">
+<div class="span-of">
 ${dateField({ ...valueOf(v, "from"), label: "はじめの日", min: v.min, max: v.max })}
 ${dateField({ ...valueOf(v, "to"), label: "終わりの日", min: v.min, max: v.max })}
 </div>
