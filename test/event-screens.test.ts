@@ -629,25 +629,22 @@ test("コートか料金が無ければ、足す所を案内する。設定を�
   }
 });
 
-test("開始の 3 日前から、人数の足りないイベントが、どの日を見ていても「今日」の一番上に出る。足りたら消える", async (t) => {
+test("開始の 3 日前から、人数の足りないイベントが、「今日」のやることに出る。足りたら消える", async (t) => {
   const { app, tab } = await opened(t);
   const [near, far] = [
     await make(tab, { name: "金曜の回" }),
     await make(tab, { name: "日曜の回", date: "2026-12-27" }),
   ];
   await make(tab, { name: "最少なし", minimum: "", start: String(h(10)), end: String(h(12)) });
-  const shown = async (query = "") => {
-    const { text } = await tab.get(`${TOP}${query}`);
-    return names(text.split("<h1>")[0] ?? "", /<p class="alert">(.*?)<\/p>/g);
-  };
+  const shown = async () => names((await tab.get(TOP)).text, /<li id="t-[^>]*>(.*?)<\/li>/gs).map(plain);
   enter(app, near, 5);
-  const text = `2026年12月25日（金） 19:00〜21:00<br><a href="${near}"><strong>金曜の回</strong></a> は、<strong>あと 3 人で開催（申し込み 5 / 15人）</strong>`;
+  const text =
+    "12月25日（金） 19:00〜21:00 の「金曜の回」は、あと 3 人で開催です（申し込み 5 / 15人）。 イベントを開く";
   assert.deepEqual(await shown(), [text]);
-  assert.deepEqual(await shown("?date=2026-12-30"), [text]);
   t.mock.timers.setTime(timeOf("2026-12-24", 0).getTime());
-  assert.deepEqual((await shown()).map(plain), [
-    "2026年12月25日（金） 19:00〜21:00 金曜の回 は、 あと 3 人で開催（申し込み 5 / 15人）",
-    "2026年12月27日（日） 19:00〜21:00 日曜の回 は、 あと 8 人で開催（申し込み 0 / 15人）",
+  assert.deepEqual(await shown(), [
+    text,
+    "12月27日（日） 19:00〜21:00 の「日曜の回」は、あと 8 人で開催です（申し込み 0 / 15人）。 イベントを開く",
   ]);
   enter(app, near, 3);
   await press(tab, `${far}/cancel`, "中止する");

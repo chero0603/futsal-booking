@@ -2,10 +2,10 @@
 import { Hono } from "hono";
 import { codeText, customerText } from "../../domain/booking.ts";
 import { DAY_END, yen } from "../../domain/court-rate.ts";
-import { countText, isShort, NOTICE_DAYS, shortText, statusText } from "../../domain/event-status.ts";
+import { countText, statusText } from "../../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
-import { fullDate, periodParts, periodText } from "../../domain/schedule.ts";
-import { daysLeft, daysLeftText, isExpiring, isInsider, isManager } from "../../domain/tenant.ts";
+import { fullDate, periodParts } from "../../domain/schedule.ts";
+import { isInsider } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
@@ -26,6 +26,7 @@ import {
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { todosOf } from "./todos.ts";
 import { eventRow, glanceRow, todayBody, visitRow } from "./views.ts";
 
 export const today = new Hono<AppEnv>();
@@ -48,8 +49,8 @@ const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
     visits: visitButtons(booking, now),
   };
 };
-/** イベントの行。名簿は、外部スタッフには見せない */
-const eventOf = (o: OpenedFacility, event: Event, now: Date) => ({
+/** イベントの行。名簿と、受付の前の申し込みの数（left）は、外部スタッフには見せない。left は、開く日より前なら出さない */
+const eventOf = (o: OpenedFacility, event: Event, left: number, now: Date) => ({
   hours: periodParts(event).hours,
   court: event.courts.join("・"),
   name: event.name,
@@ -57,6 +58,7 @@ const eventOf = (o: OpenedFacility, event: Event, now: Date) => ({
   count: countText(event),
   status: statusText(event, now),
   roster: isInsider(o.role) ? `${eventLink(o, event.id)}#roster` : null,
+  left: dateOf(event.startAt) <= dateOf(now) ? left : 0,
 });
 
 /**
@@ -70,28 +72,15 @@ const glanceOf = (o: OpenedFacility, booking: Booking) => ({
   state: { booked: null, arrived: arrivedText(booking), noShow: "来なかった", canceled: null }[booking.status],
 });
 
-/** もうすぐ始まるのに、最少の開催人数に足りず、開催が決まっていないイベント。どの日を見ていても、知らせる */
-async function shortEvents(c: C, o: OpenedFacility, now: Date) {
-  const until = timeOf(addDays(dateOf(now), NOTICE_DAYS + 1), 0);
-  const events = await c.var.store.events.between(o.tenant.id, now, until);
-  return events
-    .filter((event) => isShort(event, now))
-    .map((event) => ({
-      href: eventLink(o, event.id),
-      name: event.name,
-      period: periodText(event),
-      text: `${shortText(event)}（申し込み ${countText(event)}）`,
-    }));
-}
-
-/** もうすぐ使えなくなるスタッフと、もう止まっているスタッフ。知らせるのは、続けられる人（代表者と管理者）にだけ */
-async function expiringStaff(c: C, o: OpenedFacility, now: Date) {
-  if (!isManager(o.role)) return [];
-  const members = await c.var.store.tenants.members(o.tenant.id);
-  return members
-    .map((m) => ({ name: m.name, days: daysLeft(m, now) }))
-    .filter(({ days }) => isExpiring(days))
-    .map(({ name, days }) => `${name}（${daysLeftText(days)}）`);
+type Visits = Awaited<ReturnType<C["var"]["store"]["visits"]["ofEvents"]>>;
+/** その日の件数の文。visits は、イベントごとの申し込みの数（外部スタッフなら null） */
+function countOf(bookings: Booking[], events: Event[], visits: Visits | null) {
+  if (!bookings.length && !events.length) return null;
+  const sum = (key: "entries" | "arrived") => (visits ?? []).reduce((total, visit) => total + visit[key], 0);
+  const arrived = bookings.filter(({ status }) => status === "arrived").length;
+  const booked = bookings.length ? `（受付済み ${arrived} 件）` : "";
+  const entered = visits && events.length ? `（申し込み ${sum("entries")} 件・受付済み ${sum("arrived")} 件）` : "";
+  return `予約 ${bookings.length} 件${booked}・イベント ${events.length} 件${entered}`;
 }
 
 today.get(
@@ -102,27 +91,30 @@ today.get(
     const date = askedDate(c.req.query("date"));
     const goTo = (day: string) => (isVisible(day, current) ? dayLink(o, day) : null);
     const day = [timeOf(date, 0), timeOf(date, DAY_END)] as const;
-    const [bookings, events, short] = await Promise.all([
-      c.var.store.bookings.between(o.tenant.id, ...day),
-      c.var.store.events.between(o.tenant.id, ...day),
-      shortEvents(c, o, now),
+    const isInside = isInsider(o.role);
+    const { store } = c.var;
+    const [bookings, allEvents, visits, todos] = await Promise.all([
+      store.bookings.between(o.tenant.id, ...day),
+      store.events.between(o.tenant.id, ...day),
+      isInside ? store.visits.ofEvents(o.tenant.id, ...day) : null,
+      isInside && date === current ? todosOf(c, o, now) : null,
     ]);
-    const bookingRow = (booking: Booking) =>
-      isInsider(o.role) ? visitRow(visitOf(o, booking, now)) : glanceRow(glanceOf(o, booking));
+    const events = allEvents.filter((event) => !event.canceledAt);
+    const leftOf = (event: Event) => visits?.find(({ eventId }) => eventId === event.id)?.left ?? 0;
     const rows = [
-      ...events
-        .filter((event) => !event.canceledAt)
-        .map((event) => ({ at: event.startAt, row: eventRow(eventOf(o, event, now)) })),
-      ...bookings.map((booking) => ({ at: booking.startAt, row: bookingRow(booking) })),
+      ...events.map((event) => ({ at: event.startAt, row: eventRow(eventOf(o, event, leftOf(event), now)) })),
+      ...bookings.map((booking) => ({
+        at: booking.startAt,
+        row: isInside ? visitRow(visitOf(o, booking, now)) : glanceRow(glanceOf(o, booking)),
+      })),
     ].sort((a, b) => a.at.getTime() - b.at.getTime());
     const body = todayBody({
-      short,
+      todos,
       heading: `${date === current ? "今日 " : ""}${fullDate(date)}`,
-      expiring: await expiringStaff(c, o, now),
-      staffing: `/staff/t/${o.tenant.id}/settings/staff`,
       previous: goTo(addDays(date, -1)),
       next: goTo(addDays(date, 1)),
       back: date === current ? null : dayLink(o, current),
+      count: countOf(bookings, events, visits),
       rows: rows.map(({ row }) => row),
     });
     return render(c, "今日", body, { frame: tenantFrame(c, o), wide: true, schedule: true });

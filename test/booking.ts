@@ -13,6 +13,7 @@ import { importStore } from "../src/infra/db/imports.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
 import { shareStore } from "../src/infra/db/shares.ts";
+import { visitStore } from "../src/infra/db/visits.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
 import { memoryD1, rowsOf } from "./d1.ts";
 
@@ -135,5 +136,6 @@ export function facilityDb() {
     imports: importStore(binding),
     members: memberStore(binding),
     shares: shareStore(binding),
+    visits: visitStore(binding),
   };
 }

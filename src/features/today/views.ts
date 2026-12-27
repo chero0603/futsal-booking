@@ -6,49 +6,58 @@ import { visitForm, type Visits } from "../../http/views/visit.ts";
 /** 日時と場所と、予約した人かイベントの名前。href は、その予約かイベントの画面 */
 type Head = { hours: string; court: string; name: string; href: string };
 
-/** 最少の開催人数に足りないイベント。text は、あと何人で開催かと、申し込みの数 */
-type ShortEvent = { href: string; name: string; period: string; text: string };
+/** 「やること」の 1 件。text は、何が起きているか、href と label は、進めるボタン。id は、増えても減っても、ほかの行と入れ替わらないように付ける */
+export type Todo = { id: string; text: string; href: string; label: string };
+const todoList = (todos: Todo[]) => html`<section class="tasks">
+<h2>やること${todos.length ? ` ${todos.length} 件` : ""}</h2>
+${
+  todos.length
+    ? html`<ul class="rows">${todos.map(
+        ({ id, text, href, label }) =>
+          html`<li id="t-${id}"><div>${text}</div><a class="btn btn-small" href="${href}">${label}</a></li>`,
+      )}</ul>`
+    : html`<p>今はありません。</p>`
+}
+</section>`;
 
 /**
- * 一番上に、足りないイベントを出す。見出しは日付。previous と next は、前の日と次の日（見られない日なら null）、back は、ほかの日を見ているときの今日。
- * expiring は、使い続けるかの確認が要るスタッフの名前と残りの日数、staffing は、確かめる画面。rows は、イベントの行（eventRow）と、予約の行（visitRow か glanceRow）
+ * 一番上に、やることを出す（todos。出さないなら null）。見出しは日付。previous と next は、前の日と次の日（見られない日なら null）、back は、
+ * ほかの日を見ているときの今日。count は、その日の件数（何も無ければ null）。rows は、イベントの行（eventRow）と、予約の行（visitRow か
+ * glanceRow）
  */
 export const todayBody = (v: {
-  short: ShortEvent[];
+  todos: Todo[] | null;
   heading: string;
-  expiring: string[];
-  staffing: string;
   previous: string | null;
   next: string | null;
   back: string | null;
+  count: string | null;
   rows: Html[];
 }): Html => html`<div data-fresh>
-${v.short.map(
-  ({ href, name, period, text }) =>
-    html`<p class="alert">${period}<br><a href="${href}"><strong>${name}</strong></a> は、<strong>${text}</strong></p>`,
-)}
+${v.todos && todoList(v.todos)}
 <h1>${v.heading}</h1>
-${
-  v.expiring.length
-    ? html`<p class="alert">使い続けるかの確認が要るスタッフがいます：${v.expiring.join("、")}。<a href="${v.staffing}">スタッフの一覧で確かめる</a></p>`
-    : ""
-}
 <nav class="week" aria-label="ほかの日">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の日</a>` : ""}
 ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の日</a>` : ""}
 ${v.back ? html`<a href="${v.back}">今日に戻る</a>` : ""}
 </nav>
+${v.count && html`<p class="count">${v.count}</p>`}
 ${v.rows.length ? html`<ol class="entries visits">${v.rows}</ol>` : html`<p>予約はありません。</p>`}
 </div>`;
 
-/** イベントの行。count は申し込みの数、status は、いまの状態（例: 開催決定・残り 10 人）、roster は、名簿（見せない役割なら null） */
-export const eventRow = (b: Head & { count: string; status: string; roster: string | null }): Html => html`<li>
+/**
+ * イベントの行。count は申し込みの数、status は、いまの状態（例: 開催決定・残り 10 人）、roster は、名簿（見せない役割なら null）、left は、受付の
+ * 前の申し込みの数
+ */
+export const eventRow = (
+  b: Head & { count: string; status: string; roster: string | null; left: number },
+): Html => html`<li>
 <strong>${b.hours}</strong>
 <span>${b.court}</span>
 <div class="full"><a href="${b.href}">${b.name}</a></div>
 <span class="price">${b.count}</span>
 <span>${b.status}</span>
-${b.roster ? html`<div class="do"><a class="btn btn-small" href="${b.roster}">名簿</a></div>` : ""}
+${b.roster ? html`<div class="do"><a class="btn btn-small" href="${b.roster}">名簿</a>${b.left ? html` <span>来た人の受付が、まだ ${b.left} 件</span>` : ""}</div>` : ""}
 </li>`;
 
 /** 受け付ける人に見せる、予約の行 */
