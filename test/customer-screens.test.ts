@@ -115,6 +115,28 @@ test("一覧も、さがした結果も、50 人まで出して、ほかにも�
   assert.match(lead(await found()), /^「山田」が入っているお客さんを、50 人まで出しています。/);
 });
 
+test("今月で期限が切れるメンバーだけを出せる。今日から月の終わりまでに切れる人で、もう切れた人と、来月の人は出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  const EXPIRING = `${LIST}?expiring=1`;
+  const all = `<a class="keep" href="${LIST}">すべてのお客さんを出す</a>`;
+  const none = await tab.get(EXPIRING);
+  assert.equal(lead(none.text), "今月で期限が切れるメンバーは、いません。 すべてのお客さんを出す");
+  for (const [i, until] of ["2026-12-22", "2026-12-23", "2026-12-31", "2027-01-01", ""].entries())
+    await add(tab, { name: `客${i}`, phone: `0900000010${i}`, memberUntil: until });
+  const { text } = await tab.get(EXPIRING);
+  assert.deepEqual(new Set(list(text).map((row) => row.split(" ")[0])), new Set(["客1", "客2"]));
+  assert.equal(lead(text), "今月で期限が切れるメンバーは、2 人です。 すべてのお客さんを出す");
+  assert.ok(text.includes(all));
+  assert.equal(list((await tab.get(`${LIST}?expiring=x`)).text).length, 5, "知らない値なら、すべて");
+  const insert = app.db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "memberUntil", "createdAt") VALUES (?, 't1', '山田', ?, '2026-12-30', 'x')`,
+  );
+  for (let i = 0; i < 49; i++) insert.run(`c${i}`, `090${i}`);
+  const many = (await tab.get(EXPIRING)).text;
+  assert.equal(list(many).length, 50);
+  assert.match(lead(many), /^今月で期限が切れるメンバーを、50 人まで出しています。期限を直すと、続きの人が出ます。/);
+});
+
 test("お客さんを追加すると、その人の画面が開き、だれが追加したかが、操作の記録に残る", async (t) => {
   const { app, tab } = await opened(t);
   const path = await add(tab, { name: " 山田　太郎 ", email: "Taro@Example.jp", memberUntil: UNTIL });

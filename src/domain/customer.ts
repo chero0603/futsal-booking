@@ -1,6 +1,7 @@
 // 施設のお客さんと、メンバーの規則（docs/booking-staff.md「お客さんとメンバー」）。どちらの料金になるかは court-rate.ts の isMember
 import { isMember } from "./court-rate.ts";
 import { normalizeField } from "./fields.ts";
+import { monthEnd } from "./jst.ts";
 import { longDate } from "./schedule.ts";
 
 /** お客さんについて、スタッフが入れるもの。memberUntil は、メンバーの期限の日（メンバーでなければ null） */
@@ -8,6 +9,10 @@ export type CustomerContent = { name: string; phone: string; email: string | nul
 
 /** 一覧に出す人数 */
 export const MAX_LISTED = 50;
+
+/** 「今月で期限が切れるメンバー」の、期限の日の、はじめと終わり。もう切れた人は、入れない */
+export type ExpiringDays = { from: string; to: string };
+export const expiringDays = (today: string): ExpiringDays => ({ from: today, to: monthEnd(today) });
 
 /** 空白を除いた名前。同じ名前かは、これで比べる（infra/db/customers.ts の SAME_CONTACT と同じ決まり） */
 export const bareName = (name: string) => name.replace(/\s/g, "");

@@ -158,7 +158,7 @@ test("設定のタブの最後に「操作の記録」が並び、開くと、�
   assert.deepEqual(tabs(text), settings);
   assert.deepEqual(
     [...text.matchAll(/aria-current="page">([^<]*)</g)].map((m) => m[1]),
-    ["設定", "操作の記録"],
+    ["その他", "操作の記録"],
   );
   assert.match(text, /<p>記録はありません。<\/p>/);
 

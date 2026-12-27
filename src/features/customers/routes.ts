@@ -6,6 +6,7 @@ import { yen } from "../../domain/court-rate.ts";
 import {
   contactChange,
   type CustomerContent,
+  expiringDays,
   MAX_LISTED,
   memberChange,
   memberLabel,
@@ -81,9 +82,18 @@ function leadOf(text: string, count: number) {
     : "予約か登録の新しい順に出しています。";
 }
 
-async function listPage(c: C, o: OpenedFacility, text = "") {
+/** 今月で期限が切れるメンバーだけを出しているとき（「今日」の画面の、やることから開く） */
+function expiringLead(count: number) {
+  if (!count) return "今月で期限が切れるメンバーは、いません。";
+  return count > MAX_LISTED
+    ? `今月で期限が切れるメンバーを、${MAX_LISTED} 人まで出しています。期限を直すと、続きの人が出ます。`
+    : `今月で期限が切れるメンバーは、${count} 人です。`;
+}
+
+async function listPage(c: C, o: OpenedFacility, { text = "", isExpiring = false } = {}) {
   const today = dateOf(new Date());
-  const found = await c.var.store.customers.search(o.tenant.id, searchKeys(text));
+  const days = isExpiring ? expiringDays(today) : null;
+  const found = await c.var.store.customers.search(o.tenant.id, searchKeys(text), days);
   const rows = found.slice(0, MAX_LISTED).map(({ id, name, phone, count, teamName, memo, memberUntil }) => ({
     href: `${baseOf(o)}/${id}`,
     name,
@@ -97,7 +107,8 @@ async function listPage(c: C, o: OpenedFacility, text = "") {
     base: baseOf(o),
     importing: isManager(o.role) ? `/staff/t/${o.tenant.id}/import/customers` : null,
     text,
-    lead: leadOf(text, found.length),
+    lead: isExpiring ? expiringLead(found.length) : leadOf(text, found.length),
+    clear: isExpiring ? "すべてのお客さんを出す" : text ? "さがすのをやめる" : null,
     rows,
   });
   return render(c, "お客さん", body, { frame: tenantFrame(c, o), wide: true });
@@ -105,14 +116,14 @@ async function listPage(c: C, o: OpenedFacility, text = "") {
 
 customers.get(
   PATH,
-  opened((c, o) => listPage(c, o)),
+  opened((c, o) => listPage(c, o, { isExpiring: c.req.query("expiring") === "1" })),
 );
 
 customers.post(
   PATH,
   opened(async (c, o) => {
     const { q } = await readForm(c, searchForm);
-    return q ? listPage(c, o, q) : c.redirect(baseOf(o));
+    return q ? listPage(c, o, { text: q }) : c.redirect(baseOf(o));
   }),
 );
 

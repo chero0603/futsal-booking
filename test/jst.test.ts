@@ -1,6 +1,6 @@
 // 日本時間の日付と時刻（src/domain/jst.ts）
 import assert from "node:assert/strict";
-import { addDays, dateOf, daysBetween, minutesOf, timeOf, weekday } from "../src/domain/jst.ts";
+import { addDays, dateOf, daysBetween, minutesOf, monthEnd, timeOf, weekday } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { inEachTimeZone } from "./helpers.ts";
 
@@ -26,6 +26,18 @@ test("日付を足し引きすると、月と年をまたぐ", () => {
     [addDays("2026-12-31", 1), addDays("2027-03-01", -1), addDays("2028-02-28", 1), addDays("2026-12-25", 0)],
     ["2027-01-01", "2027-02-28", "2028-02-29", "2026-12-25"],
   );
+});
+
+test("月の終わりの日は、月の長さと、うるう年に合わせる", () => {
+  for (const [date, end] of [
+    ["2026-12-01", "2026-12-31"],
+    ["2026-12-31", "2026-12-31"],
+    ["2027-01-31", "2027-01-31"],
+    ["2027-02-10", "2027-02-28"],
+    ["2028-02-10", "2028-02-29"],
+    ["2027-04-30", "2027-04-30"],
+  ] as const)
+    assert.equal(monthEnd(date), end, date);
 });
 
 test("日数は、時刻によらず、日本の日付で数える", () => {

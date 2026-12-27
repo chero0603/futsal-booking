@@ -33,12 +33,16 @@ const row = (v: Row) => html`<li>
 <span class="full memo">${v.memo ? html`<small>メモ</small> ${v.memo}` : ""}</span>
 </li>`;
 
-/** importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。lead は、何を出しているか */
+/**
+ * importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。lead は、何を出しているか、
+ * clear は、その人だけを出すのをやめるリンクの文（全員を出しているなら null）
+ */
 export const customersBody = (v: {
   base: string;
   importing: string | null;
   text: string;
   lead: string;
+  clear: string | null;
   rows: Row[];
 }): Html => html`
 <h1>お客さん</h1>
@@ -46,7 +50,7 @@ export const customersBody = (v: {
 ${searchField({ label: "名前・電話番号・メールアドレス", value: v.text, maxlength: MAX_TEXT })}
 </form>
 <div class="actions"><a class="btn btn-small" href="${v.base}/new">お客さんを追加する</a>${v.importing ? html`<a class="btn btn-small" href="${v.importing}">名簿をまとめて取り込む</a>` : ""}</div>
-<p>${v.lead}${v.text ? html` <a class="keep" href="${v.base}">さがすのをやめる</a>` : ""}</p>
+<p>${v.lead}${v.clear ? html` <a class="keep" href="${v.base}">${v.clear}</a>` : ""}</p>
 ${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}`;
 
 const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を、予約の一覧で見て、取り消せます。";

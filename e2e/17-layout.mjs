@@ -70,7 +70,8 @@ await step("会員とスタッフの画面の共通のメニューは、PC で�
     { client: staff, path: "/staff/t/layout", label: "今日" },
     { client: staff, path: "/staff/t/layout/events", label: "イベント" },
     { client: staff, path: "/staff/t/layout/customers/new", label: "お客さん" },
-    { client: staff, path: "/staff/t/layout/settings/staff", label: "設定" },
+    { client: staff, path: "/staff/t/layout/more", label: "その他" },
+    { client: staff, path: "/staff/t/layout/settings/staff", label: "その他" },
   ]) {
     const page = await pageAs(client);
     await page.goto(B + path);
@@ -127,6 +128,8 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
         "/staff/t/layout/settings/staff",
         "/staff/t/layout/log",
         "/staff/t/layout/customers/new",
+        "/staff/t/layout/more",
+        "/staff/t/layout/help",
       ],
       most: read,
     },
@@ -160,6 +163,35 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
     }
   // 無い画面
   assert.deepEqual(unexpected(/status of 404/), []);
+});
+
+await step("スタッフのメニューと、「今日」・「その他」・「使い方」は、幅 320px でも、はみ出さない", async () => {
+  for (const [client, labels] of [
+    [staff, ["今日", "台帳", "イベント", "お客さん", "その他"]],
+    [helper, ["今日", "台帳", "イベント", "その他"]],
+  ]) {
+    const page = await pageAs(client);
+    await sized(page, 320);
+    for (const path of ["", "/more", "/help"]) {
+      await page.goto(`${B}/staff/t/layout${path}`);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320, path);
+      const links = page.getByRole("navigation", { name: "メニュー" }).getByRole("link");
+      assert.deepEqual(await links.allInnerTexts(), labels);
+      const boxes = await links.evaluateAll((all) =>
+        all.map((link) => ({ over: link.scrollWidth > link.clientWidth, right: link.getBoundingClientRect().right })),
+      );
+      for (const { over, right } of boxes) assert.ok(!over && right <= 320, `${path}: ${JSON.stringify(boxes)}`);
+    }
+    // やること（人数の足りないイベント）は、文を細く折り返さずに、ボタンを下に出す
+    await page.goto(`${B}/staff/t/layout`);
+    const todo = page.locator(".tasks li");
+    assert.equal(await todo.count(), client === staff ? 1 : 0);
+    if (client === staff) {
+      const [text, button] = [await todo.locator("div").boundingBox(), await todo.getByRole("link").boundingBox()];
+      assert.ok(text.width >= 240 && text.y + text.height <= button.y && button.height >= 48);
+    }
+    await page.context().close();
+  }
 });
 
 await step("スタッフの一覧は、PC では 1 人 1 行で、項目が枠の中に重ならずに並ぶ", async () => {
