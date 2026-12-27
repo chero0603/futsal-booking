@@ -97,6 +97,35 @@ await step(
   },
 );
 
+await step(
+  "はじめの 500 行を取り込んだ後に、続きの分が長すぎると、まだ取り込んでいない行だけが貼り付けの欄に残る。表の全体を貼り直しても、もう入った人は分かる",
+  async () => {
+    clear();
+    const long = { 550: `長い 備考\t08011110550\t\t${"a".repeat(1_000_001)}\n` };
+    await paste(tableOf(549, { ...long, 100: LOST }));
+    await press(page, "次へ");
+    await heading(page, CONFIRM);
+    await run();
+    await heading(page, DONE);
+    assert.deepEqual(await sums(), { total: 500, added: 499, known: 0, bad: 1 });
+    await press(page, "続きを確かめる");
+    await heading(page, START);
+    assert.deepEqual(await errors(), [TOO_LONG]);
+    const rest = tableOf(549, long)
+      .split(/(?<=\n)(?=名簿|長い)/)
+      .slice(501);
+    assert.ok((await page.inputValue("#text")) === HEADINGS + rest.join(""), "502 行目から後だけが残る");
+    await page.fill("#text", tableOf(549, { 100: LOST }));
+    await press(page, "次へ");
+    await heading(page, COLUMNS);
+    await press(page, "次へ");
+    await heading(page, CONFIRM);
+    const { total, fresh, known, bad } = await sums();
+    assert.deepEqual({ total, fresh, known, bad }, { total: 500, fresh: 0, known: 499, bad: 1 });
+    assert.equal(saved().length, 499);
+  },
+);
+
 // 日本語は 1 文字が 9 バイトになるので、230 万字で、本文の上限（20 MB）を超える
 await step("本文が大きすぎて、読まずに断られたときも、接続が切れずに、次にすることが出る", async () => {
   clear();

@@ -75,7 +75,8 @@
       const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
       const top = rows.findIndex(isFilled) + 1;
       const text = [...rows.slice(0, top), ...rows.slice(top).filter(isFilled).slice(0, SAMPLES)].join("");
-      const next = { table: { rows, width, runs: new Set() }, at: 0, known: [] };
+      // 続きを断られて貼り直したときは、もう取り込んだ行が分かるように、回の番号を引き継ぐ
+      const next = { table: { rows, width, runs: new Set(table?.runs) }, at: 0, known: [] };
       return { bodies: [new URLSearchParams({ text, width })], next };
     }
     if (action === "next") {
@@ -95,6 +96,12 @@
   /** 表の残りの行。まだ列を合わせていなければ 0 */
   function restOf({ table, at }) {
     return table?.columns ? table.rows.length - Number(table.columns.get("skip")) - at - RUN : 0;
+  }
+
+  /** 断られたときに、貼り付けの欄に戻す表。見出しと、まだ取り込んでいない行（1 回も取り込んでいなければ、表の全体） */
+  function leftOf({ table: { rows, columns, runs }, at }) {
+    const skip = Number(columns.get("skip"));
+    return (runs.size ? [...rows.slice(0, skip), ...rows.slice(skip + at)] : rows).join("");
   }
 
   /** スクリプトが動くときだけのものを出す */
@@ -171,9 +178,9 @@
   /** 返った画面を出す。見出しが変われば、次の画面に進んだことにする */
   function show(pages, next) {
     const page = gather(pages);
-    // 貼り付けの欄に戻るときは、入れてあった表の全体を残す（送ったのは、表の一部だけなので）
+    // 貼り付けの欄に戻るときは、入れてあったものを残す（送ったのは、表の一部だけなので）
     const [pasted, sent] = [find("#text"), find("#text", page)];
-    if (sent) sent.value = pasted?.value ?? next.table.rows.join("");
+    if (sent) sent.value = pasted?.value ?? leftOf(next);
     const isNext = find("h1", page).textContent !== find("h1").textContent;
     swap(find("main", page).childNodes);
     if (isNext) {
@@ -246,7 +253,7 @@
   /** 残りを順に送り、終わったら出す */
   async function go() {
     const { work } = screens[step];
-    const { bodies, pages, next } = work;
+    const { bodies, pages, next, isRun } = work;
     const [status, box] = [find("[data-progress]"), find("[data-stop]")];
     isBusy = true;
     box.hidden = true;
@@ -259,6 +266,8 @@
       // 表の前の方の行と、同じ人や、重なる時間を、見つけられるように
       body.set("seen", [...next.known, ...pages.map((page) => find("[data-seen]", page)?.value)].join("\n"));
       last = await send(body).catch(() => ({ why: "offline" }));
+      // 取り込んでいる途中なら、前の分は入っているので、画面を替えずに、入った数を出して止まる
+      if (last.isOnly && isRun && pages.length) last = { why: "refused" };
       if (last.page) pages.push(last.page);
     }
     isBusy = false;

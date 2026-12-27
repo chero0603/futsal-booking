@@ -7,12 +7,12 @@
   const QUOTED = /(?<![^,\t\n])"[^"]*(?:""[^"]*)*"(?=[,\t\n])/g;
   const LINES = /(?<=\n)/;
   const widthOf = (row) => row.split("\t").length;
-  const isTabbed = (text) =>
-    /^\n*[^\n]*\t/.test(
-      text.replace(QUOTED, (value, at) =>
-        /^\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === "\n" ? value : value.charAt(0),
-      ),
-    );
+  const TAB_FIRST = /^\n*[^\n]*\t/;
+  function isTabbed(text) {
+    const bare = text.replace(QUOTED, (value) => value.charAt(0));
+    if (TAB_FIRST.test(bare)) return true;
+    return /^\n*"\n/.test(bare) && TAB_FIRST.test(text) && (bare.includes("\t") || !bare.includes(","));
+  }
   /** 2 人をつなげて読んだ行を、列の数を超えない所で分ける */
   function split(record, width) {
     const rows = [];

@@ -21,17 +21,18 @@ export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings:
 
 /** 引用符で囲んだ値。タブとカンマの、どちらで分ける表か、まだ分からないとき。閉じていない「"」の後が長くても、読み切れる形にする */
 const QUOTED = /(?<![^,\t\n])"[^"]*(?:""[^"]*)*"(?=[,\t\n])/g;
+/** 1 行目（空の行は除く）に、タブがあるか */
+const TAB_FIRST = /^\n*[^\n]*\t/;
 /**
- * 1 行目（空の行は除く）に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。行の始まりから、行の終わり
- * までを囲んだ値にタブがあれば、離れた 2 つの「"」とみる（CSV なら、ふつうは 2 列以上あるので、行の全体を囲むことは無い）。ほかの囲んだ値は、
- * 中のタブと改行を見ないように、始まりの「"」だけにしてから見る
+ * 1 行目に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。1 行目の全体を囲んだ値にタブがあれば、題名だけ
+ * の行のある CSV か、離れた 2 つの「"」のある貼り付けた表なので、囲んだ値の外で決める（タブが無く、カンマがあれば CSV）
  */
-const isTabbed = (text: string) =>
-  /^\n*[^\n]*\t/.test(
-    text.replace(QUOTED, (value: string, at: number) =>
-      /^\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === "\n" ? value : value.charAt(0),
-    ),
-  );
+function isTabbed(text: string) {
+  // 囲んだ値は、中のタブと改行を見ないように、始まりの「"」だけにする
+  const bare = text.replace(QUOTED, (value) => value.charAt(0));
+  if (TAB_FIRST.test(bare)) return true;
+  return /^\n*"\n/.test(bare) && TAB_FIRST.test(text) && (bare.includes("\t") || !bare.includes(","));
+}
 /**
  * 行と値の分け方。引用符で囲んだ値の中の改行では、行を分けない。閉じていない引用符は、ただの文字とする。貼り付けたものは、値に「"」が
  * 1 つだけ入っていてもそのまま出てくる（「同上」の意味など）。離れた行の「"」までを 1 つの値と読むと、間の人が消えるので、囲みの中に

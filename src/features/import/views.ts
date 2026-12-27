@@ -53,6 +53,7 @@ const progress = ({ again, words: { unit, one } }: Links, run?: string) => html`
 <div class="alert error" role="alert" data-stop hidden>
 <p data-why="offline">通信が切れたか、混み合っていて、途中で止まりました。電波の良い所で、「続ける」を押してください。</p>
 <p data-why="stale">ログインから 10 分を過ぎたので、途中で止まりました。先に<a href="${again}" target="_blank">本人の確認をして（新しいタブで開きます）</a>、この画面に戻り、「続ける」を押してください。</p>
+<p data-why="refused">残りを受け付けられず、途中で止まりました。使えるコートがあるかを、設定で確かめてから、「続ける」を押してください。</p>
 ${run ? html`<p data-entered hidden>ここまでに、<span data-least>少なくとも </span><b></b> ${unit}が入りました。続けても、同じ${one}が 2 回入ることはありません。やめるときは、入った${one}を取り消せます。<br>${runLink(run)}</p>` : ""}
 <button type="button" class="btn" data-resume>続ける</button>
 </div>`;
