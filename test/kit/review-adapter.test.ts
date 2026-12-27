@@ -187,20 +187,28 @@ test("引き継ぐ合格も、審査した回のコミットの差分と、対�
     );
 });
 
-test("人が続けると決めた 3 回目は、合格した回までさかのぼって引き継ぐ。間に不合格や抜けた回があれば、引き継がない", () => {
+test("3 回目以降も、合格した回までさかのぼって引き継ぐ。間に不合格や抜けた回があれば、引き継がない", () => {
   const failed = second.replace(/正しさ 合格\n.*/, "正しさ 不合格").replace(verdict, reviewedLine("d".repeat(40)));
-  const bodies = [first, failed];
-  const third = second.replace("（2 回目）", "（3 回目）");
-  const asked: string[] = [];
-  const securityChanged = (since: string) => {
-    asked.push(since);
-    return [];
-  };
-  assert.equal(reviewProblem(third, { ...current, previous: reviewsBefore(bodies, 3), securityChanged }), null);
-  assert.deepEqual(asked, [one], "セキュリティは、引き継いだだけの 2 回目ではなく、審査した 1 回目からの変更を見る");
-  const lost = [first, failed.replace("要件 合格（前の回）", "要件 不合格")];
-  for (const previous of [reviewsBefore(lost, 3), reviewsBefore(bodies.slice(0, 1), 3), reviewsBefore([failed], 3)])
-    assert.match(reviewProblem(third, { ...current, previous }) ?? "", /要件の合格・対象・根拠を確認できません/);
+  const at = (body: string, round: number) => body.replace("（2 回目）", `（${round} 回目）`);
+  for (const round of [3, 4, 10]) {
+    const between = Array.from({ length: round - 2 }, (_, i) => at(failed, i + 2));
+    const latest = at(second, round);
+    const asked: string[] = [];
+    const securityChanged = (since: string) => {
+      asked.push(since);
+      return [];
+    };
+    const previous = reviewsBefore([first, ...between], round);
+    assert.equal(reviewProblem(latest, { ...current, previous, securityChanged }), null, `${round} 回目`);
+    assert.deepEqual(asked, [one], "セキュリティは、引き継いだだけの回ではなく、審査した 1 回目からの変更を見る");
+    const lost = at(failed.replace("要件 合格（前の回）", "要件 不合格"), round - 1);
+    for (const bodies of [[first, ...between.slice(0, -1), lost], [first, ...between.slice(0, -1)], between])
+      assert.match(
+        reviewProblem(latest, { ...current, previous: reviewsBefore(bodies, round) }) ?? "",
+        /要件の合格・対象・根拠を確認できません/,
+        `${round} 回目`,
+      );
+  }
 });
 
 test("前の回のコメントは、新しい回から順に、同じ回が 2 つあれば後のほうを使う", () => {
