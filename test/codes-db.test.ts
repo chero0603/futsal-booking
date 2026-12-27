@@ -1,4 +1,4 @@
-// 会員に送った確認コードの、送った時刻を調べる SQL と、入れたコードをためす SQL（src/infra/db/codes.ts）、使い終わったときに間隔を数え直す
+// 送った確認コードの、時刻を調べる SQL と、入れたコードをためす SQL・前のコードを消す SQL（src/infra/db/codes.ts）、使い終わったときに間隔を数え直す
 // SQL（throttle.ts の endGap）。
 // 画面からの動きは test/code-gap.test.ts
 import assert from "node:assert/strict";
@@ -103,21 +103,21 @@ test("使っていないコードは、索引で引く（ほかのアドレス�
   for (const step of read) assert.match(step, /^SEARCH .*verification_identifier_idx/);
 });
 
-/** ログインのコードが NEW に、お知らせのコードが TARO に、T0 に作られたところ。count は、間違えた回数（NEW、TARO） */
-function made() {
+/** ログインのコードが NEW に、お知らせのコードが TARO に、T0 に作られたところ。count は、間違えた回数（NEW、TARO）。table は、だれのコードかで違う */
+function made(table = "verification") {
   const d1 = memoryD1();
   const add = d1.db.prepare(
-    `INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO "${table}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)`,
   );
   const now = new Date(T0).toISOString();
   const value = `${createHash("sha256").update("123456").digest("base64url")}:0`;
   for (const name of [`sign-in-otp-${NEW}`, `email-verification-otp-${TARO}`])
     add.run(name, name, value, new Date(T0 + 5 * 60 * SEC).toISOString(), now, now);
   const count = () =>
-    rowsOf(d1, "verification", "identifier", "value").flatMap(([name, v]) =>
+    rowsOf(d1, table, "identifier", "value").flatMap(([name, v]) =>
       String(name).includes("-otp-") ? [String(v).split(":")[1]] : [],
     );
-  return { ...d1, count, refusal: codeStore(d1.binding).refusal };
+  return { ...d1, count, ...codeStore(d1.binding) };
 }
 
 test("コードをためす: 合えば null。違えば、そのアドレスの、その種類のコードだけ、間違えた回数を数える", async (t) => {
@@ -128,8 +128,8 @@ test("コードをためす: 合えば null。違えば、そのアドレスの�
   assert.deepEqual(count(), ["0", "0"], "合ったときは、数えない");
   assert.equal(await refusal("sign-in", NEW, "000000"), "INVALID_OTP");
   assert.deepEqual(count(), ["1", "0"]);
-  assert.equal(await refusal("sign-in", TARO, "123456"), "INVALID_OTP", "ほかの種類のコードは使えない");
-  assert.equal(await refusal("email-verification", NEW, "123456"), "INVALID_OTP");
+  assert.equal(await refusal("sign-in", TARO, "123456"), "NO_CODE", "ほかの種類のコードは使えない");
+  assert.equal(await refusal("email-verification", NEW, "123456"), "NO_CODE");
   assert.deepEqual(count(), ["1", "0"]);
   t.mock.timers.setTime(T0 + 5 * 60 * SEC);
   assert.equal(await refusal("sign-in", NEW, "123456"), null, "ちょうど 5 分");
@@ -146,7 +146,7 @@ test("コードをためす: 同時に何度間違えても、数えるのは 3 
   assert.deepEqual(count(), ["3", "0"]);
   assert.equal(await refusal("sign-in", NEW, "123456"), "MATCHED_TOO_LATE");
   assert.deepEqual(count(), ["0"], "使い終わったので、残さない。ほかの種類のコードは残す");
-  assert.equal(await refusal("sign-in", NEW, "123456"), "INVALID_OTP");
+  assert.equal(await refusal("sign-in", NEW, "123456"), "NO_CODE");
 });
 
 test("コードをためす: 間違えすぎた後に期限が切れたら、合っていても、期限切れのまま残す", async (t) => {
@@ -199,3 +199,60 @@ test("コードをためす: 問い合わせは、合う・違う・間違えす
   await refusal("email-verification", TARO, "123456");
   assert.deepEqual([queries.length, new Set(queries).size], [9, 1]);
 });
+
+test("コードをためす: アドレスの変更のコードは、間違えすぎた後に合っても、使い終わったことにせず、残す", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { db, count, refusal } = made();
+  db.exec(
+    `UPDATE "verification" SET "identifier" = 'change-email-otp-u1:${NEW}' WHERE "identifier" = 'sign-in-otp-${NEW}'`,
+  );
+  const change = (otp: string) => refusal("change-email", `u1:${NEW}`, otp);
+  assert.equal(await change("123456"), null);
+  for (let i = 0; i < 3; i++) assert.equal(await change("000000"), "INVALID_OTP");
+  for (let i = 0; i < 2; i++) assert.equal(await change("123456"), "TOO_MANY_ATTEMPTS");
+  assert.deepEqual(count(), ["3", "0"]);
+});
+
+for (const [role, table] of [
+  ["staff", "staffVerification"],
+  ["admin", "adminVerification"],
+] as const) {
+  test(`コードをためす: スタッフとサービス管理者も、自分の表のコードだけを、会員と同じに数える（${role}）`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const d1 = made(table);
+    const code = (await sentCodes(NEW, [])).codes;
+    assert.equal(await code.refusal("sign-in", NEW, "123456", role), "NO_CODE");
+    assert.equal(await d1.refusal("sign-in", NEW, "123456"), "NO_CODE", "会員の表には無い");
+    assert.equal(await d1.refusal("sign-in", NEW, "123456", role), null);
+    for (let i = 0; i < 6; i++) {
+      const start = writtenRows(d1.db);
+      assert.equal(await d1.refusal("sign-in", NEW, "000000", role), i < 3 ? "INVALID_OTP" : "TOO_MANY_ATTEMPTS");
+      assert.equal(writtenRows(d1.db) - start, 1);
+    }
+    assert.equal(await d1.refusal("sign-in", NEW, "123456", role), "MATCHED_TOO_LATE");
+    assert.deepEqual(d1.count(), ["0"]);
+  });
+
+  test(`前のコードを消す: どちらの種類でも、無くても、間違えていても、問い合わせは 1 回で、書くのは 1 行。ほかのアドレスのコードは残す（${role}）`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const d1 = made(table);
+    let queries = 0;
+    d1.hook.before = () => {
+      queries++;
+    };
+    const drop = async (email: string) => {
+      const start = [queries, writtenRows(d1.db)] as const;
+      await d1.drop(email, role);
+      return [queries - start[0], writtenRows(d1.db) - start[1]];
+    };
+    await d1.refusal("sign-in", NEW, "000000", role);
+    for (const email of [JIRO, NEW, NEW, JIRO]) assert.deepEqual(await drop(email), [1, 1], email);
+    assert.deepEqual(d1.count(), ["0"], "ほかのアドレスのコードは残す");
+    for (const email of [TARO, TARO]) assert.deepEqual(await drop(email), [1, 1], email);
+    assert.deepEqual(d1.count(), []);
+    assert.deepEqual(rowsOf(d1, table, "id"), [["spare-code"]]);
+    // 毎日の掃除で消えない（消えると、次に作り直すときだけ、索引も書くので重くなる）
+    await cleanup(d1.binding);
+    assert.equal(rowsOf(d1, table, "id").length, 1);
+  });
+}

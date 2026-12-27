@@ -14,6 +14,7 @@ import { deviceLabel, formatJst } from "../domain/ua.ts";
 import {
   type AuthBindings,
   CODE_RULES,
+  codeRows,
   commonOptions,
   createBetterAuth,
   mailQueues,
@@ -42,6 +43,7 @@ const passkeyNotice = (config: AppConfig, queueMail: (mail: Mail) => Promise<voi
  * 前のログインを消す。Cookie を置き換えるだけだと、使えるまま残る
  */
 const databaseHooks: NonNullable<BetterAuthOptions["databaseHooks"]> = {
+  verification: codeRows,
   session: {
     create: {
       after: async ({ userId, createdAt }, ctx) => {

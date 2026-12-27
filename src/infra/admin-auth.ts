@@ -10,6 +10,7 @@ import { FRESH_AGE_SEC } from "../domain/session.ts";
 import {
   type AuthBindings,
   CODE_RULES,
+  codeRows,
   commonOptions,
   createBetterAuth,
   passkeyPlugin,
@@ -61,6 +62,7 @@ const passkeyGuards = (DB: D1Database) =>
       }),
     },
     databaseHooks: {
+      verification: codeRows,
       session: {
         create: {
           // 確かめているあいだにパスキーが消されていれば、外部キーの制約でセッションを作れない

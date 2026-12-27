@@ -25,11 +25,14 @@ export type CountFor = (role: ActorType) => Count;
 
 /** コードは合ったが、間違えすぎた後なので断った（src/infra/db/codes.ts の refusal と、src/http/auth-response.ts の signInWithCode） */
 export const MATCHED_TOO_LATE = "MATCHED_TOO_LATE";
+/** 使えるコードが無い（一度も送っていないか、使い終わったか、期限が切れて消えた）。何を入れても通らない */
+export const NO_CODE = "NO_CODE";
 
 // Better Auth の確認コードのエラー。SIGNUP_REQUIRED は、コードは正しく、会員を作るところで止めたとき（src/infra/auth.ts）
 const VERIFY_CODES = new Map<string, VerifyOutcome>([
   ["SIGNUP_REQUIRED", "success"],
   ["INVALID_OTP", "mismatch"],
+  [NO_CODE, "mismatch"],
   ["OTP_EXPIRED", "expired"],
   ["TOO_MANY_ATTEMPTS", "limited"],
   [MATCHED_TOO_LATE, "limited"],

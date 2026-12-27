@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
+import { writtenRows } from "./d1.ts";
 import {
   addAdmin,
   addAdminPasskey,
@@ -156,7 +157,10 @@ const STEPS = [
   301,
   "wrong",
 ].concat(["resend", "wrong", "open"]);
-/** アドレスを入れただけの人。操作をして、見えたもの（伏せたアドレスと、入れたコードを除く）を返す */
+/**
+ * アドレスを入れただけの人。操作をして、見えたもの（伏せたアドレスと、入れたコードを除く）と、D1 への問い合わせごとに書いた行の数を返す（数や
+ * 書き込みが違うと、応答の時間の差から、コードを使えるアドレスだと分かる）
+ */
 function onlooker(app: App, who: (typeof WHO)[number], email: string) {
   const tab = app.browser();
   const login = `/${who}/login`;
@@ -167,10 +171,17 @@ function onlooker(app: App, who: (typeof WHO)[number], email: string) {
     ["wrong", () => tab.post(`${login}/verify`, { otp: app.mails().length ? wrongCode(app) : "000000" })],
   ]);
   return async (step: string) => {
+    const starts: number[] = [];
+    app.hook.before = () => {
+      starts.push(writtenRows(app.db));
+    };
     const res = await requests.get(step)?.();
     await app.settle();
+    app.hook.before = () => {};
+    const end = writtenRows(app.db);
     return (
       res && {
+        written: starts.map((start, i) => (starts[i + 1] ?? end) - start),
         status: res.status,
         location: res.location,
         headers: [...res.headers.keys()],
@@ -182,7 +193,11 @@ function onlooker(app: App, who: (typeof WHO)[number], email: string) {
 }
 
 const INVITED = "invited@example.jp";
-/** そのアドレスを使える人に、途中で起きること。use は、本人が別のブラウザで、いちばん新しいコードを使う。ほかは、使えない人になる SQL */
+const LATE = "late@example.jp";
+/**
+ * そのアドレスを使える人に、途中で起きること。use は、本人が別のブラウザで、いちばん新しいコードを使う。invite は、使えなかった人が招待される。
+ * ほかは、使えない人になる SQL
+ */
 for (const [name, who, email, happen] of [
   ["スタッフがコードを使った", "staff", OWNER, "use"],
   ["スタッフの招待が届いた人がコードを使った", "staff", INVITED, "use"],
@@ -190,8 +205,10 @@ for (const [name, who, email, happen] of [
   ["招待された管理者がコードを使った", "admin", OWNER, "use"],
   ["管理者がパスキーを登録した", "admin", OWNER, "passkey"],
   ["管理者の招待の期限が切れた", "admin", OWNER, `UPDATE "adminUser" SET "inviteExpiresAt" = '2026-01-01'`],
+  ["スタッフに招待された", "staff", LATE, "invite"],
+  ["管理者に招待された", "admin", LATE, "invite"],
 ] as const)
-  test(`${name}とき、それがいつでも、アドレスを入れただけの人に見えるものは、使えないアドレスと、初めから終わりまで同じ`, async (t) => {
+  test(`${name}とき、それがいつでも、アドレスを入れただけの人に見えるものと、D1 への問い合わせは、使えないアドレスと、初めから終わりまで同じ`, async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: T0 });
     const stranger = "stranger@example.jp";
     let logins = 0;
@@ -209,13 +226,60 @@ for (const [name, who, email, happen] of [
           await app.settle();
           if ((await own.post(`/${who}/login/verify`, { otp: lastCode(app) })).status === 302) logins++;
         } else if (i === at && happen === "passkey") addAdminPasskey(app);
-        else if (i === at) app.db.exec(happen);
+        else if (i === at && happen === "invite") {
+          inviteStaff(app, "i2", "t1", LATE);
+          addAdmin(app, "late", LATE);
+        } else if (i === at) app.db.exec(happen);
         if (typeof step === "number") t.mock.timers.tick(step * 1000);
         else assert.deepEqual(await known(step), await unknown(step), `${at} の前に起きたとき、${i}: ${step}`);
       }
       assert.ok(app.mails().every(({ to }) => to === email));
     }
     if (happen === "use") assert.ok(logins > 5, `${logins}: 本人がログインできていない`);
+  });
+
+/** 期限の切れたコード・期限内のコード・登録の途中の情報が、ほかの人の分も残っているところ */
+const OTHERS = [
+  ["sign-in-otp-old@example.jp", "h:1", -1],
+  ["change-email-otp-u9:old@example.jp", "h:0", -1],
+  ["signup:old", '{"email":"old@example.jp"}', -1],
+  ["sign-in-otp-live@example.jp", "h:1", 60_000],
+  ["signup:live", '{"email":"live@example.jp"}', 60_000],
+] as const;
+
+for (const [who, verification, done] of [
+  ["member", "verification", "/mypage"],
+  ["staff", "staffVerification", "/staff"],
+  ["admin", "adminVerification", "/admin/passkey"],
+] as const)
+  test(`コードでログインすると、期限の切れた行だけが、ついでに消える。間違えただけでは消さない（${who}）`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const { app } = start(t);
+    addMember(app, { email: OWNER });
+    // 招待された管理者は、はじめてログインするまで、アドレスが未確認になっている
+    app.db.exec('UPDATE "adminUser" SET "emailVerified" = 0');
+    const tab = app.browser();
+    const [enter, verify] =
+      who === "member" ? ["/login/email", "/login/email/verify"] : [`/${who}/login`, `/${who}/login/verify`];
+    await tab.post(enter, { email: OWNER });
+    await app.settle();
+    const add = app.db.prepare(
+      `INSERT INTO "${verification}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?1, ?1, ?2, ?3, ?3, ?3)`,
+    );
+    for (const [name, value, ms] of OTHERS) add.run(name, value, new Date(T0 + ms).toISOString());
+    const names = () => rows(app, verification, "identifier").flat().map(String).toSorted();
+    const spare = "spare-code";
+    // 間違えすぎた後なので、書くのは、代わりの行になる
+    app.db.exec(
+      `UPDATE "${verification}" SET "value" = substr("value", 1, length("value") - 1) || '3' WHERE "identifier" = 'sign-in-otp-${OWNER}'`,
+    );
+    await tab.post(verify, { otp: wrongCode(app) });
+    assert.deepEqual(names(), [...OTHERS.map(([name]) => name), `sign-in-otp-${OWNER}`, spare].toSorted());
+    app.db.exec(
+      `UPDATE "${verification}" SET "value" = substr("value", 1, length("value") - 1) || '0' WHERE "identifier" = 'sign-in-otp-${OWNER}'`,
+    );
+    assert.equal((await tab.post(verify, { otp: lastCode(app) })).location, done);
+    assert.deepEqual(names(), ["sign-in-otp-live@example.jp", "signup:live", spare]);
   });
 
 test("サービス管理者とスタッフには、コードを送れなくても画面では知らせず（登録のある人と分かるため）、ログに出す", async (t) => {

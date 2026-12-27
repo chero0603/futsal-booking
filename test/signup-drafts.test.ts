@@ -94,6 +94,26 @@ test("期限の切れた登録の途中の情報も、始め直すと、画像�
   assert.deepEqual(left(app), [2, 2]);
 });
 
+test("期限の切れた登録の途中の情報は、だれかがメールのコードでログインすると、画像と一緒に消える", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  for (const [name, isSame, email, drafts] of [
+    ["同じ端末で、会員が", true, undefined, 0],
+    ["同じ端末で、新しい人が始め直す", true, NEW, 1],
+    ["ほかの端末で、会員が", false, undefined, 0],
+  ] as const) {
+    const app = startApp(t);
+    addMember(app);
+    const tab = app.browser();
+    await startWithLine(t, tab);
+    t.mock.timers.tick(61 * 60_000);
+    assert.deepEqual(left(app), [1, 1]);
+    await signIn(app, isSame ? tab : app.browser(), email);
+    assert.deepEqual(left(app), [drafts, 0], name);
+    // ほかの人のログインで消えた後に戻った人には、期限切れの案内を出す
+    if (!isSame) assert.equal((await tab.get("/signup")).location, "/login?error=signup_expired");
+  }
+});
+
 test("始め直す途中の、どの問い合わせが失敗しても、前の登録か、新しい登録を、画像も付いたまま続けられる", async (t) => {
   t.mock.method(console, "error", () => {});
   for (const again of [

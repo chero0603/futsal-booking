@@ -3,7 +3,6 @@ import type { Logger } from "./log.ts";
 import { connect } from "cloudflare:sockets";
 import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx, isAPIError } from "better-auth/api";
-import { z } from "zod";
 import { admin } from "better-auth/plugins/admin";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import type { Bindings } from "../config.ts";
@@ -16,7 +15,10 @@ import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC 
 import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import {
+  type CallContext,
   CODE_RULES,
+  type CodeRow,
+  codeRows,
   commonOptions,
   createBetterAuth,
   mailQueues,
@@ -24,10 +26,10 @@ import {
   refuseSwitched,
 } from "./auth-common.ts";
 import { sessionStore } from "./db/credentials.ts";
-import { isCodeOf } from "./db/codes.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
 import { pushDeviceStore } from "./db/push-devices.ts";
+import { draftIconOf } from "./db/signups.ts";
 import { userStore } from "./db/users.ts";
 import { type Notices, preparedNotices } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
@@ -214,10 +216,6 @@ async function trackDeviceLogin(
 }
 
 type Account = { providerId: string; userId: string };
-/** ログインのコードを確かめるときに送るもの */
-const sentCode = z.object({ otp: z.string() });
-/** データベースの処理のもとになった、認証の API の呼び出し */
-type CallContext = { path?: string; body?: unknown } | null;
 
 /**
  * LINE・Google のトークンと期限は、ログイン方法の行を作るときも、ログインや追加で書き直すときも、残さない（本人を確かめるときだけに使う）。
@@ -233,7 +231,7 @@ const withoutTokens = async () => ({
   },
 });
 
-function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notices: Notices) {
+function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notices: Notices, icons: IconStore) {
   /** ログイン方法を足したとき（解除は src/features/link/routes.ts） */
   const added = {
     before: async (account: Account, context: { path: string } | null) => {
@@ -268,24 +266,22 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
      * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）。作る前に、前のコードを
      * 消すのは止めない（止めると、照合と重なったときに、新しいコードを作れない）。
      *
-     * ログインのコードの照合は、いまあるコードを消してから比べ、違えば書き戻す。前のコードを確かめる途中に再送が重なり、書き戻す前に D1 が
-     * 失敗すると、送ったばかりのコードが消えるので、違うコードは消させない（違うと断る。間違えた回数は、先に src/infra/db/codes.ts の refusal が
-     * 数えている）。Better Auth は、消すコードを行の番号で指すが、番号は宛先ごとに同じなので、読んでから消すまでに再送が重なっても別の行に
-     * なるように、送るたびに番号を替える
+     * ほかは、スタッフ・サービス管理者と同じ（codeRows）。期限の切れた登録の途中の情報が消えるときは、それだけが知っている一時画像も消す
      */
     verification: {
       create: {
-        before: async (_: unknown, context: CallContext) => {
+        before: async (row: unknown, context: CallContext) => {
           if (context?.path === "/email-otp/request-email-change") made.add(context);
-          return context?.path === "/email-otp/send-verification-otp"
-            ? { data: { id: crypto.randomUUID() } }
-            : undefined;
+          return codeRows.create.before(row, context);
         },
       },
       delete: {
-        before: async ({ value }: { value: string }, context: CallContext) => {
+        before: async (row: CodeRow, context: CallContext) => {
           if (context && made.has(context)) return false;
-          return context?.path !== "/sign-in/email-otp" || isCodeOf(value, sentCode.parse(context.body).otp);
+          if (!(await codeRows.delete.before(row, context))) return false;
+          const icon = draftIconOf(row.value);
+          if (icon) await icons.remove(icon, true);
+          return true;
         },
       },
     },
@@ -363,7 +359,7 @@ export function createAuth(
     // OAuth の途中で失敗したときの戻り先（errorCallbackURL がない場合）
     onAPIError: { throw: true, errorURL: `${config.baseUrl}/login` },
 
-    databaseHooks: accountDatabaseHooks(DB, config, notices),
+    databaseHooks: accountDatabaseHooks(DB, config, notices, icons),
 
     hooks: authHooks({ DB, config }, icons, queueMail, notices, cf, log.emit),
 
