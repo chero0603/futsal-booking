@@ -1,7 +1,6 @@
 // スタッフかサービス管理者が画面を開いた後に、同じブラウザで別の人がログインしたとき（#190）。残っていた画面から、自分のアカウントを変える
 // 送信をしても、何も変えずに、いまの人の画面を見せ直す（src/http/opened-by.ts・src/infra/auth-common.ts の refuseSwitched）。会員の画面は
-// test/opened-by.test.ts。施設の番号が URL に入っている送信は、いまのログインの所属と役割を毎回引き直すので、ここでは確かめない
-// （ほかの施設の人は test/facility-screens.test.ts など、役割は test/external-staff-screens.test.ts）
+// test/opened-by.test.ts。画面を開いた人を確かめない送信は、理由を付けて UNCHECKED に並べる
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
@@ -272,20 +271,14 @@ test("サービス管理者のパスキーの登録: 見せ直すときに、い
   assert.deepEqual(screen(await app.browser().get(login)).notices, []);
 });
 
-test("サービス管理者には、登録の知らせのメールが無いので、登録した後のログインの画面に、だれのパスキーを登録したかを出す", async (t) => {
-  const { app, tab } = await switchedAdmin(t, async () => null);
-  const next = / data-next="([^"]*)"/.exec(await page(tab, "/admin/passkey"))?.[1] ?? "";
-  assert.deepEqual(screen(await tab.get(next)).notices, [], "まだ登録していない人には出さない");
-  assert.equal(await registerPasskey(tab, authenticator(), "/admin"), 200);
-  assert.deepEqual(screen(await tab.get(next)).notices, [
-    `info: ${BABA} のパスキーを登録しました。次は、パスキーでログインしてください。`,
-  ]);
-  assert.deepEqual(screen(await app.browser().get(next)).notices, [], "ログインしていない人には出さない");
-});
-
 // ---------- スタッフと管理者の画面の送信の総当たり ----------
 
-/** 開いた人を確かめなくてよい送信と、その理由 */
+/** 施設の番号が URL に入っている送信 */
+const inFacility = (paths: string[]) => paths.map((path) => `POST /staff/t/:id/${path}`);
+/**
+ * 開いた人を確かめなくてよい送信と、その理由。施設の中の送信は、どれも、いまのログインの所属と役割を引き直す。ただし、それだけでは、後の人の
+ * アカウントや所属を変えない理由にならないので、何を変えるのかも書く
+ */
 const UNCHECKED: [reason: string, routes: string[]][] = [
   [
     "ログインとログアウト。だれになるかを決めるだけで、ログイン中の人のアカウントは変えない",
@@ -316,14 +309,62 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "POST /admin/members/:id/resume",
     ],
   ],
+  [
+    "施設の予約・休業・イベント・お客さん。変えるのは施設のもので、押した人のアカウントと所属は変えない",
+    inFacility([
+      "schedule/new",
+      "bookings/:bookingId/cancel",
+      "bookings/:bookingId/edit",
+      "bookings/:bookingId/team-name",
+      "bookings/:bookingId/visit",
+      "closures/:useId/edit",
+      "closures/:useId/remove",
+      "customers",
+      "customers/new",
+      "customers/:customerId",
+      "events/new",
+      "events/:eventId/cancel",
+      "events/:eventId/edit",
+      "events/:eventId/entries/:entryId/cancel",
+      "events/:eventId/entries/:entryId/visit",
+    ]),
+  ],
+  [
+    "施設の設定。変えるのは施設のもので、押した人のアカウントと所属は変えない",
+    inFacility([
+      "settings",
+      "settings/booking",
+      "settings/cancel-fees",
+      "settings/checkin/renew",
+      "settings/courts",
+      "settings/courts/joined",
+      "settings/courts/:courtId",
+      "settings/courts/:courtId/:operation{up|down|hide|show}",
+      "settings/courts/:courtId/rates",
+      "settings/courts/:courtId/rates/copy",
+      "settings/courts/:courtId/rates/:rateId/delete",
+      "settings/kinds",
+      "settings/publish",
+      "settings/unpublish",
+    ]),
+  ],
+  [
+    "施設のスタッフの管理。相手は、URL の所属・招待か、フォームのアドレスで決まる。だれが押しても、同じ人の所属だけが変わる",
+    inFacility([
+      "settings/staff/invite",
+      "settings/staff/invitations/:invitationId/cancel",
+      "settings/staff/members/:memberId/renew",
+      "settings/staff/members/:memberId/:operation{role|remove}",
+    ]),
+  ],
 ];
 const unchecked = UNCHECKED.flatMap(([, routes]) => routes);
 
-test("スタッフと管理者の、施設の番号が URL に無い送信は、開いた人の番号が違っても、無くても、形が違っても、何も変えずに、ログイン中の人の画面を見せ直す。確かめないものは、理由を UNCHECKED に書く", async (t) => {
+test("スタッフと管理者の画面の送信は、開いた人の番号が違っても、無くても、形が違っても、何も変えずに、ログイン中の人の画面を見せ直す。確かめないものは、理由を UNCHECKED に書く", async (t) => {
   const routes = [
     ...new Set(
       (await codeRoutes())
-        .filter(({ method, path }) => method !== "GET" && /^\/(staff(?!\/t\/:id\/)|admin)\//.test(path))
+        .filter(({ method, path }) => method !== "GET" && /^\/(staff|admin)(\/|$)/.test(path))
         .map(({ method, path }) => `${method} ${path}`),
     ),
   ].sort();

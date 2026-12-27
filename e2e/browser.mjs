@@ -75,12 +75,10 @@ export async function enterAdminCode(page, email) {
   await page.waitForURL(`${B}/admin/passkey`);
 }
 
-/** パスキーを登録して（だれのものを登録したかの知らせも出る）、パスキーで管理画面にログインする */
+/** パスキーを登録して、パスキーで管理画面にログインする */
 export async function registerAdminPasskey(page) {
-  const email = await page.locator(".whose strong").innerText();
   await page.click("text=パスキーを登録する");
-  await page.waitForURL(`${B}/admin/login?done=passkey`);
-  await page.getByText(`${email} のパスキーを登録しました。次は、パスキーでログインしてください。`).waitFor();
+  await page.waitForURL(`${B}/admin/login`);
   await page.click("text=パスキーでログインする");
   await page.waitForURL(`${B}/admin`);
 }

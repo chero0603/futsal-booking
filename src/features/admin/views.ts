@@ -12,22 +12,19 @@ const homeLink = html`<p><a href="/admin">管理画面に戻る</a></p>`;
 const LOGIN_FAILED =
   "ログインできませんでした。もう一度お試しください。パスキーを失くしたときは、ほかの管理者に「パスキーをやり直す」を頼んでください。";
 
-/** confirming は、ログイン中の人の本人確認。notice は、前の画面から移った理由か結果で、failed は、できなかったか */
-export function adminLoginBody(
-  v: CodeRequest & { confirming: boolean; next: string; notice: string | null; failed: boolean },
-): Html {
-  const notice = alert(v.notice, v.failed ? "error" : "info");
+/** confirming は、ログイン中の人の本人確認。notice は、パスキーの登録の画面から、登録せずに移った理由 */
+export function adminLoginBody(v: CodeRequest & { confirming: boolean; next: string; notice: string | null }): Html {
   const passkey = (label: string) => adminPasskey({ mode: "login", next: v.next, label, failed: LOGIN_FAILED });
   if (v.confirming)
     return html`
 <h1>パスキーで確認</h1>
-${notice}
+${alert(v.notice)}
 <p>管理の操作に進むため、登録したパスキーで確認してください。</p>
 ${passkey("パスキーで確認する")}
 ${homeLink}`;
   return html`
 <h1>管理画面にログイン</h1>
-${notice}
+${alert(v.notice)}
 ${passkey("パスキーでログインする")}
 <section><h2>はじめて使う方・パスキーをやり直す方</h2>
 <p>パスキーを登録するため、招待されたメールアドレスに${CODE_LENGTH}桁の認証コードを送ります。登録済みの方には届きません。</p>
@@ -50,7 +47,7 @@ ${accountBox(v.email)}
 <p>管理画面には、パスキーでログインします。登録のあと、ログイン画面に戻ります。</p>
 ${adminPasskey({
   mode: "register",
-  next: "/admin/login?done=passkey",
+  next: "/admin/login",
   label: "パスキーを登録する",
   name: v.label,
   member: v.member,
