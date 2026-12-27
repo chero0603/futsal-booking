@@ -86,7 +86,7 @@ emailChange.post("/email/change/verify", async (c) => {
   const invalid = checkFields([FIELDS.otp], { otp });
   if (invalid.length) return emailChangeCode(c, newEmail, { errors: invalid, otp });
   await c.var.store.openedTurns.link(s.user.id, s.user.emailVerified ? s.user.email : null);
-  const { res, err } = await checkCode(c, "member", () =>
+  const { res, err } = await checkCode(c, "member", newEmail, () =>
     c.get("auth").api.changeEmailEmailOTP({ body: { newEmail, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
   if (!res.ok) {

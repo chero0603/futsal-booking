@@ -61,6 +61,17 @@ export function throttleStore(db: D1Database) {
       return v.ok ? 0 : v.retryAfterSec;
     },
     /**
+     * 最後に送ったのが at までなら、次は間隔を待たずに送れるようにする。最後に送った時刻を、いちばん長い間隔の分だけ前にずらす。回数と、
+     * 数え始めた時刻は残す（行を消すか、時刻を 0 にすると、掃除（cleanup.ts）でも消えて、1 時間の上限まで数え直しになる）
+     */
+    async endGap(key: string, limit: Limit, at: number): Promise<void> {
+      const ended = at - Math.max(0, ...gapsMs(limit));
+      await db
+        .prepare('UPDATE "throttle" SET "lastAt" = min("lastAt", ?) WHERE "key" = ? AND "lastAt" <= ?')
+        .bind(ended, key, at)
+        .run();
+    },
+    /**
      * 制限をまとめて確かめ、どれも制限内なら 1 回分を記録して ok を返す。制限にかかったら、並べた順で最初にかかった
      * 制限の理由（上限か間隔か）と、かかった制限がすべて外れるまでの秒数を返す（src/domain/throttle.ts の judgeAll）。
      * 理由は、加算と同じバッチ（D1 のトランザクション）で加算の直前に読んだ記録から判定するので、加算の SQL が見た記録と同じ

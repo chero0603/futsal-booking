@@ -111,5 +111,10 @@ export function memoryThrottle() {
       const v = check(key, limit);
       return v.ok ? 0 : v.retryAfterSec;
     },
+    async endGap(key: string, limit: Limit, at: number) {
+      const row = rows.get(key);
+      if (row && row.lastAt <= at)
+        rows.set(key, { ...row, lastAt: at - Math.max(0, ...(limit.minGapSec ?? [])) * 1000 });
+    },
   };
 }

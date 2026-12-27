@@ -1,7 +1,7 @@
 // マイページからの変更: メールアドレスとお客様情報（src/features/email-change・mypage）
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addOther, lastCode, MINUTE, rows, saveCustomer, screen, signedIn, TARO, wrongCode } from "./flows.ts";
+import { addOther, lastCode, MINUTE, rows, saveCustomer, screen, signedIn, signIn, TARO, wrongCode } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 
@@ -106,6 +106,14 @@ test("メールアドレスの変更: コードの誤り・再送・送信の上
   assert.equal(entry.status, 400);
   assert.match(entry.errors["email"] ?? "", /^送信回数の上限に達しました。/);
   assert.equal(app.mails().length, 5);
+});
+
+test("メールアドレスの変更: コードを使い終わった後は、そのアドレスで、再送の間隔を待たずにログインできる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await tab.post("/email/change", { email: NEW });
+  assert.equal((await tab.post("/email/change/verify", { otp: lastCode(app) })).location, "/mypage?done=email");
+  await app.settle();
+  assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
 });
 
 test("メールアドレスの変更: コードを送れなければ、入力したアドレスを確かめてもらい、ログに出す", async (t) => {

@@ -1,6 +1,7 @@
 // 確認コードの送信と照合の結果の分類（匿名の集計に使う。書き込みは src/infra/security-metrics.ts）。
 // 会員・宛先・IP アドレスに結び付く値は持たない。分類できない結果は unknown にまとめる
 import type { ActorType } from "./audit.ts";
+import { SUSPENDED } from "./member.ts";
 
 /**
  * sent: 送った、recent: 少し前に送ったので送らなかった（再送待ち）、limited: 送信回数の上限、failed: 送信の障害
@@ -36,3 +37,10 @@ export function verifyOutcome(status: number, code: string | undefined): VerifyO
   if (status >= 500) return "failed";
   return (code && VERIFY_CODES.get(code)) || "unknown";
 }
+
+/**
+ * コードが合って、使い終わったか（同じコードは、もう使えない）。合った後に、会員登録へ進めたとき（SIGNUP_REQUIRED）と、利用を停止した
+ * 会員なので断ったときも含む。違う・期限切れ・間違えすぎは含まない（docs/rules.md「確認コードの再送」）
+ */
+export const isCodeUsed = (status: number, code: string | undefined) =>
+  verifyOutcome(status, code) === "success" || code === SUSPENDED;

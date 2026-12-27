@@ -3,7 +3,12 @@
 import type { ActorType } from "../domain/audit.ts";
 import { signUpTakenMail } from "../domain/mail.ts";
 import { limitKeyIp } from "../domain/throttle.ts";
-import { emailWait as emailWaitOf, type Destination, sendEmailCode } from "../usecases/send-code.ts";
+import {
+  codeUsed as codeUsedOf,
+  emailWait as emailWaitOf,
+  type Destination,
+  sendEmailCode,
+} from "../usecases/send-code.ts";
 import type { C } from "./context.ts";
 
 /** 回数制限に使う、リクエストの送り元の IP アドレス（Cloudflare が付ける。IPv6 は /64 にまとめる） */
@@ -69,3 +74,12 @@ export const sendSignUpTakenNotice = (c: C, email: string, provider: "LINE" | "G
 /** そのメールアドレスに次のコードを送れるまでの秒数（再送ボタンに出す） */
 export const emailWait = (c: C, email: string, role: ActorType) =>
   emailWaitOf(c.var.store.throttle, limitName(email, role));
+
+/**
+ * role のコードを使い終わった宛先に、次のコードを、間隔を待たずに送れるようにする（src/usecases/send-code.ts の codeUsed）。コードは
+ * もう使い終わっているので、できなくても、ログインなどはそのまま進める
+ */
+export const codeUsed = (c: C, email: string, role: ActorType, checkedAt: number) =>
+  codeUsedOf(c.var.store.throttle, limitName(email, role), checkedAt).catch(() =>
+    c.var.emit({ event: "code.reset_failed" }),
+  );

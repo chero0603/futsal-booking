@@ -273,7 +273,7 @@ async function verifyCode(c: C, entered: SignUpEntered, otp: string): Promise<Ve
     const {
       res,
       err: { code },
-    } = await checkCode(c, "member", () =>
+    } = await checkCode(c, "member", null, () =>
       c.var.auth.api.checkVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE, otp }, asResponse: true }),
     );
     return { kind: "error", message: otpError(res.ok ? "INVALID_OTP" : code) };

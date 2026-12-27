@@ -118,7 +118,9 @@ export function codeLogin(o: CodeLogin) {
     const invalid = checkFields([FIELDS.otp], { otp });
     if (invalid.length) return loginCodePage(c, email, { errors: invalid, otp });
     const allowed = await o.canUseCode(c, email);
-    const { res, err } = await checkCode(c, o.role, () => verify(c, o.auth(c).api, email, otp, allowed));
+    const { res, err } = await checkCode(c, o.role, allowed ? email : null, () =>
+      verify(c, o.auth(c).api, email, otp, allowed),
+    );
     if (!allowed || !res.ok) {
       const code = res.ok || err.code === "USER_NOT_FOUND" ? "INVALID_OTP" : err.code;
       return loginCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });

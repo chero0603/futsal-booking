@@ -93,6 +93,19 @@ const TENANT = "/staff/t/t1";
 const STAFFING = `${TENANT}/settings/staff`;
 const LOGIN = `/staff/login?next=${TENANT}`;
 
+test("コードでログインした直後でも、2 台目に新しいコードが届く。スタッフでないアドレスでは、間隔は解けず、応答も変わらない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { app } = await signedInStaff(t);
+  await staffTab(app, OWNER);
+  const sent = app.mails().length;
+  const tab = app.browser();
+  assert.equal((await tab.post("/staff/login", { email: "nobody@example.jp" })).location, "/staff/login/code");
+  assert.equal(screen(await tab.post("/staff/login/verify", { otp: "000000" })).status, 400);
+  assert.match(screen(await tab.post("/staff/login/resend")).notices.join(), /少し前に送ったコードがまだ使えます/);
+  await app.settle();
+  assert.equal(app.mails().length, sent);
+});
+
 test("スタッフのログインは、使い続けていても、ログインから 7 日で切れる", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
   const { tab } = await signedInStaff(t);

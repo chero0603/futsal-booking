@@ -11,6 +11,7 @@ export type LogEvent =
         | "notification.send_failed"
         | "notification.push_failed"
         | "code.send_failed"
+        | "code.reset_failed"
         | "metrics.write_failed"
         | "audit.write_failed"
         | "turns.link_failed"
