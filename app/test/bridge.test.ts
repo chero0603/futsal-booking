@@ -98,19 +98,21 @@ test("通知を受け取る頼みには、このスマホの番号を画面に�
 });
 
 test("画面が開く途中なら、番号は、画面が開いたとアプリに知らせた後に、1 回だけ渡す。「戻る」でもう一度出ても、渡さない", async () => {
-  const got: unknown[] = [];
-  const page = new EventTarget();
-  const addEventListener = page.addEventListener.bind(page);
-  const opening: Record<string, unknown> = { document: { readyState: "loading" }, setTimeout, addEventListener };
-  runInNewContext(pushReply("番号"), opening);
-  opening["sendPushToken"] = (value: unknown) => got.push(value);
-  // 画面が開いた知らせ（src/client/opened.client.js）
-  addEventListener("pageshow", () => got.push("開いた"));
-  for (let i = 0; i < 2; i++) {
-    page.dispatchEvent(new Event("pageshow"));
-    await new Promise((resolve) => setTimeout(resolve));
+  for (const readyState of ["loading", "interactive"]) {
+    const got: unknown[] = [];
+    const page = new EventTarget();
+    const addEventListener = page.addEventListener.bind(page);
+    const opening: Record<string, unknown> = { document: { readyState }, setTimeout, addEventListener };
+    runInNewContext(pushReply("番号"), opening);
+    opening["sendPushToken"] = (value: unknown) => got.push(value);
+    // 画面が開いた知らせ（src/client/opened.client.js）
+    addEventListener("pageshow", () => got.push("開いた"));
+    for (let i = 0; i < 2; i++) {
+      page.dispatchEvent(new Event("pageshow"));
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    assert.deepEqual(got, ["開いた", "番号", "開いた"], readyState);
   }
-  assert.deepEqual(got, ["開いた", "番号", "開いた"]);
 });
 
 const EVENT = {

@@ -162,8 +162,9 @@ export const TELL_EDITING = `{
  */
 export const pushReply = (token: string) => `{
   const send = () => globalThis.sendPushToken?.(${JSON.stringify(token)});
-  if (document.readyState === "complete") send();
-  else addEventListener("pageshow", () => setTimeout(send), { once: true });
+  const isOpening = ["loading", "interactive"].includes(document.readyState);
+  if (isOpening) addEventListener("pageshow", () => setTimeout(send), { once: true });
+  else send();
 } true;`;
 
 const isText = (value: unknown) => typeof value === "string";
