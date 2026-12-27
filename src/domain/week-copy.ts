@@ -7,8 +7,8 @@ import { longDate, type Period, WEEK, whenOf } from "./schedule.ts";
 
 /** 選べる、作る週の数 */
 const COPY_WEEKS = 8;
-/** 1 度に複製できる回の数。画面の大きさと、無料プランの CPU（10 ms）に収めるため */
-export const MAX_COPIES = 200;
+/** 1 度に複製できる回の数。どの回も入れられず、直す欄が並んでも、台帳の画面と同じくらいの CPU で済むように（無料プランは 10 ms） */
+export const MAX_COPIES = 100;
 
 /** 月曜から何日目か。月曜が 0 */
 const dayIn = (date: string) => (weekday(date) + 6) % WEEK;

@@ -640,27 +640,28 @@ test("作る週をいくつか選ぶと、作る回と、入れられない回�
   });
 });
 
-test("作る週を選ばないか、200 回を超えると、一覧を出さずに知らせる。1 年先の週をもとにすると、作れる週が無いと出る", async (t) => {
+test("作る週を選ばないか、100 回を超えると、一覧を出さずに知らせる。1 年先の週をもとにすると、作れる週が無いと出る", async (t) => {
   const { app, tab } = await opened(t);
   await close(tab, { start: String(h(10)), end: String(h(10, 30)) });
   const none = await start(tab, []);
   const to = "作る週を、1 つ以上選んでください。";
   assert.deepEqual([none.status, screen(none).errors, screen(none).heading], [400, { to }, "1 週間分を複製する"]);
 
-  for (let i = 1; i < 25; i += 1) await close(tab, { start: String(h(10, 30 * i)), end: String(h(10, 30 * i + 30)) });
+  for (let i = 1; i < 20; i += 1) await close(tab, { start: String(h(10, 30 * i)), end: String(h(10, 30 * i + 30)) });
   const weeks = names((await tab.get(WEEK)).text, /id="to-([\d-]+)"/g);
-  assert.equal(listed((await start(tab, weeks)).text).length, 200, "ちょうど 200 回なら、確かめられる");
+  const five = weeks.slice(0, 5);
+  assert.equal(listed((await start(tab, five)).text).length, 100, "ちょうど 100 回なら、確かめられる");
   await close(tab, { start: String(h(22, 30)), end: String(h(23)) });
-  const many = await start(tab, weeks);
+  const many = await start(tab, five);
   assert.deepEqual(
     [many.status, screen(many).errors, weeks.map((week) => isChecked(many.text, `to-${week}`))],
     [
       400,
-      { to: "1 度に複製できるのは、200 回までです（いまは 208 回）。作る週を減らして、分けて複製してください。" },
-      weeks.map(() => true),
+      { to: "1 度に複製できるのは、100 回までです（いまは 105 回）。作る週を減らして、分けて複製してください。" },
+      weeks.map((week) => five.includes(week)),
     ],
   );
-  assert.equal(listed((await start(tab, weeks.slice(0, 7))).text).length, 182);
+  assert.equal(listed((await start(tab, weeks.slice(0, 4))).text).length, 84);
 
   await make(tab, { date: "2027-12-23" });
   const far = await tab.get(`${WEEK}?from=2027-12-23`);
@@ -1005,11 +1006,11 @@ test("送られた回の形が違うか、同じ番号か ID が 2 つあるか�
     { rows: over({ n: second.n }) },
     { rows: over({ id: second.id }) },
     { rows: over({ id: "x" }) },
-    { rows: over({ n: 200 }) },
+    { rows: over({ n: 100 }) },
     { rows: over({ date: "2027-02-30" }) },
     { rows: over({ start: -30 }) },
     { rows: over({ kind: "booking" }) },
-    { rows: JSON.stringify(Array.from({ length: 201 }, (_, n) => ({ ...first, n, id: crypto.randomUUID() }))) },
+    { rows: JSON.stringify(Array.from({ length: 101 }, (_, n) => ({ ...first, n, id: crypto.randomUUID() }))) },
     { run: "x" },
     { from: "x" },
     { [`start-${first.n}`]: "x", [`end-${first.n}`]: "x" },
