@@ -16,6 +16,27 @@ export async function openPage(browser, options, client) {
   return watch(await context.newPage());
 }
 
+/** page（会員でない人が、本人を確かめて開いた画面）を残したまま、ほかのタブで確認を終え、email の人が本人を確かめる */
+export async function handOver(page, email) {
+  const tab = watch(await page.context().newPage());
+  await tab.goto(`${B}/reservations`);
+  await tab.click("text=この端末での確認を終える");
+  await tab.waitForURL(`${B}/`);
+  await tab.goto(`${B}/login?next=%2Freservations`);
+  resetThrottle();
+  const mark = log.length;
+  await tab.fill("#email", email);
+  await tab.click("text=コードを送る");
+  await tab.waitForURL(`${B}/login/email/code?**`);
+  await tab.fill("#otp", codeOf(await waitMail((m) => m.to === email, mark)));
+  await tab.click("text=確認する");
+  await tab.waitForURL(`${B}/reservations`);
+  await tab.close();
+}
+/** 画面を開いた後に使う人が替わり、いまは伏せたアドレス masked の人の画面だという知らせ */
+export const handedOver = (masked) =>
+  `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${masked} を確かめた方の画面です。その方のまま続けるときだけ、もう一度押してください。`;
+
 /** 仮想のパスキーを持つブラウザ */
 export async function openPasskeyBrowser(browser, client) {
   const page = await openPage(browser, {}, client);

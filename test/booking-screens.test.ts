@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
-import { addMember, addTenant, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
+import { addMember, addTenant, rows, screen, sentBy, signIn, type Tab, TARO } from "./flows.ts";
 import { beforeWrite, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 import {
   at,
@@ -605,8 +605,8 @@ for (const [who, isMember] of VISITORS) {
     const app = umi(t, NOW, REVIEW_ON);
     const { reviewer, other } = await visitors(app, isMember);
     const refused = async (tab: Tab) => {
-      const { location } = await tab.post(BOOK, FORM);
-      assert.doesNotMatch(location ?? "", /booked/);
+      const { location } = await tab.post(BOOK, { ...FORM, ...sentBy((await tab.get(BOOK)).text) });
+      assert.doesNotMatch(location ?? "", /booked|switched/);
       assert.deepEqual([rows(app, "booking"), rows(app, "customer"), rows(app, "courtUse")], [[], [], []]);
     };
     beforeWrite(app, async () => void forReview(app));

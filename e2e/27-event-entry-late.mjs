@@ -196,7 +196,7 @@ await step("締め切りの後と、中止したイベントには、一覧か�
     await page.locator(`.cards a[href="${pageOf(id)}"]`).tap();
     await page.waitForURL(B + pageOf(id));
     assert.equal(await textOf(bar), reason);
-    const sent = await client.post(entryOf(id, "n-general=1"), { terms: "" });
+    const sent = await client.submit(entryOf(id, "n-general=1"), { terms: "" }, entryOf(PICKUP, "n-general=1"));
     assert.equal(sent.location, `${pageOf(id)}?error=closed`);
     assert.deepEqual(entriesOf(id), []);
   }
