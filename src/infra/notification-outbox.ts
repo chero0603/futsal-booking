@@ -20,7 +20,7 @@ type Run = { limit: number; reminders: boolean };
 /** 画面の操作の後に送るとき。応答の後は 30 秒で打ち切られることがあるので、急がないお知らせは送らない */
 const AFTER_REQUEST: Run = { limit: 10, reminders: false };
 /**
- * 1 分ごとの処理。15 通なら 1 時間に 900 通で、SMTP の目安（1 時間 1,050 通。docs/production.md）に収まる。1 通につき、外に送るのは
+ * 1 分ごとの処理。15 通なら 1 時間に 900 通で、SMTP の目安（1 時間 1,050 通。docs/release-check.md）に収まる。1 通につき、外に送るのは
  * 2 回まで（メールと通知）、D1 を呼ぶのは 3 回まで（取る・消す・スマホを読む。届かないスマホは、最後にまとめて外す）なので、無料のプランの上限（1 回の実行で、外へは
  * 50 回、D1 へは 1,000 回。https://developers.cloudflare.com/workers/platform/limits/#subrequests）にも収まる
  */

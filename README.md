@@ -63,11 +63,15 @@
 | `docs/security.md` | 会員の登録・認証の守り（ルートごとの値・メール・ログ・Cookie、観点ごとの守りとテスト） |
 | `docs/security-risks.md` | そのうち、抑えたうえで受け入れている、残る危険 |
 | `docs/security-admin.md` | サービス管理者の画面の守り（ルートごとの値・メール・ログ・Cookie） |
-| `docs/security-staff.md` | 施設のスタッフの画面の守り（ルートごとの値・メール・ログ・Cookie） |
-| `docs/security-events.md` | そのうち、イベントの画面の守り（同上） |
-| `docs/security-customers.md` | そのうち、お客さんの画面の守り（同上） |
-| `docs/security-booking.md` | お客さんが見る施設と予約の画面の守り（同上） |
-| `docs/production.md` | 本番環境に出す手順（人だけが行う）と運用メモ（お問い合わせを受けたときの手順） |
+| `docs/security-staff.md` | 施設のスタッフの画面の守りと、残る危険 |
+| `docs/security-staff-routes.md` | そのルートごとの表（受け取る値・返す値・メール・ログ・Cookie） |
+| `docs/security-events.md` | 施設のスタッフの画面のうち、イベントの守り（ルートごとの表も） |
+| `docs/security-customers.md` | 施設のスタッフの画面のうち、お客さんの守り（ルートごとの表も） |
+| `docs/security-booking.md` | お客さんが見る施設と予約の画面の守りと、残る危険 |
+| `docs/security-booking-routes.md` | そのルートごとの表（受け取る値・返す値・メール・ログ・Cookie） |
+| `docs/production.md` | 本番環境に出す手順（人だけが行う） |
+| `docs/release-check.md` | 公開前に確かめること（Cloudflare の防御）と、公開の判断・費用の試算 |
+| `docs/operations.md` | 運用のメモ（最初のサービス管理者の招待、アイコンの削除、お問い合わせを受けたときの手順など） |
 | `docs/store-review.md` | ストアの審査用のログインと施設の用意（人だけが行う）と、その守り |
 | `docs/code-alerts.md` | 確認コードの送信と照合の計測（Workers Analytics Engine）と、公開前に人が作る異常の通知 |
 | `docs/login-monitor.md` | ログイン画面の外形監視（`monitor/`）の導入の判断、設定、受入試験と停止 |

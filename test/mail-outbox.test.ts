@@ -14,7 +14,7 @@ import { mailOnly } from "./helpers.ts";
 const at = (minute: number) => new Date(timeOf("2026-12-24", h(18)).getTime() + minute * 60_000);
 const mail = (subject: string) => ({ to: "taro@example.jp", subject, text: "" });
 const quiet = createLogger("cron", () => {});
-/** 1 分ごとの処理で送るとき（docs/production.md の 15 通。test/http.test.ts が、入口から確かめる） */
+/** 1 分ごとの処理で送るとき（docs/operations.md の 15 通。test/http.test.ts が、入口から確かめる） */
 const EVERY_MINUTE = { limit: 15, reminders: true };
 
 mock.timers.enable({ apis: ["Date"], now: at(0) });
