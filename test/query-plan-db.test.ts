@@ -7,12 +7,15 @@ import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 const TARO = { userId: "u1", email: "taro@example.jp" };
 const customer = { name: "山田 太郎", phone: "09000000001", ...TARO };
 
-/** 本人の予約が 1 つある DB と、読む間に流した文が、tables の行を keys で引いているかを確かめる関数 */
+/**
+ * 本人の予約が 1 つある DB と、読む間に流した文が、tables の行を keys で引いているかを確かめる関数。範囲（>）で引くことは、sign で許した
+ * ときだけ認める（本人の予約を、施設の先の予約をすべて読んで探す計画も、startAt の範囲になるため）
+ */
 async function opened() {
   const { db, hook, addUser, bookings, ...stores } = facilityDb();
   addUser(TARO.userId, TARO.email);
   assert.ok(await bookings.add("t1", booking({ customer }), log(), noMail));
-  const check = async (name: string, read: () => Promise<unknown>, [tables, keys]: [string, string]) => {
+  const check = async (name: string, read: () => Promise<unknown>, [tables, keys]: [string, string], sign = "=") => {
     const plan: string[] = [];
     hook.before = (sql, batch = []) => {
       for (const each of sql === "BEGIN" ? batch : [sql])
@@ -23,7 +26,7 @@ async function opened() {
     const own = plan.includes("CO-ROUTINE b") ? ["SCAN b"] : [];
     const found = plan.filter((step) => new RegExp(`^(SCAN|SEARCH) (${tables})\\b`).test(step) && !own.includes(step));
     assert.ok(found.length, name);
-    for (const step of found) assert.match(step, new RegExp(`^SEARCH .*\\b(${keys})=\\?`), name);
+    for (const step of found) assert.match(step, new RegExp(`^SEARCH .*\\b(${keys})${sign}\\?`), name);
   };
   return { ...stores, bookings, check, id: String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]) };
 }
@@ -68,6 +71,18 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     add: () => imports.add("t1", ["r1", "r2"], people, STAFF),
   };
   for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
+});
+
+test("「今日」を開くたびに数える、受付の付け忘れと、期限の近いメンバーは、日付で引く。ほかの日の予約と、ほかのお客さんは読まない", async () => {
+  const { visits, customers, check } = await opened();
+  const [from, to] = [new Date("2026-12-18T00:00:00Z"), new Date("2026-12-25T00:00:00Z")];
+  const days = { from: "2026-12-25", to: "2026-12-31" };
+  const reads = { unmarked: () => visits.unmarked("t1", from, to), ofEvents: () => visits.ofEvents("t1", from, to) };
+  for (const [name, read] of Object.entries(reads)) {
+    await check(name, read, ["n", "eventId"]);
+    await check(name, read, ["b|e", "startAt"], ">");
+  }
+  await check("expiring", () => customers.expiring("t1", days), ["customer", "memberUntil"], ">");
 });
 
 test("名簿を取り込んだ回を見て、取り消すときは、ほかの回と、ほかの施設の人を読まない", async () => {

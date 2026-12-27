@@ -25,6 +25,8 @@ import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 import { authenticator, type Key, openedBy, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const NEWCOMER = "new@example.jp";
+const TENANT = "/staff/t/t1";
+const MORE = `${TENANT}/more`;
 
 test("ログイン画面の「会員の方はこちら」は、会員のログイン画面を開く", async (t) => {
   const tab = startApp(t).browser();
@@ -41,8 +43,53 @@ test("メニューの印は、下の階層の画面（入力の誤りを出し�
   assert.deepEqual(current(await tab.get("/staff/t/t1")), ["今日"]);
   const invalid = await tab.post("/staff/t/t1/settings/staff/invite", { email: "", role: "member" });
   assert.equal(invalid.status, 400);
-  assert.deepEqual(current(invalid), ["設定", "スタッフ"], "メニューと、設定のタブ");
+  assert.deepEqual(current(invalid), ["その他", "スタッフ"], "メニューと、設定のタブ");
   assert.deepEqual(current(await tab.get("/staff/passkey")), ["アカウント"], "施設を選ぶ前の画面");
+});
+
+test("メニューは 5 つで、設定・使い方・アカウントは「その他」から開ける。設定は、代表者と管理者にだけ出る", async (t) => {
+  const { app } = await signedInStaff(t);
+  const links = (html: string) =>
+    [...html.matchAll(/<a (?:[^>]* )?href="([^"]*)"[^>]*>([^<]*)</g)].map((m) => [m[2], m[1]]);
+  const menuOf = (html: string) => links(/<nav class="menu"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1] ?? "");
+  const current = (html: string) => /<a href="([^"]*)" aria-current="page">/.exec(html)?.[1];
+  for (const role of ["owner", "admin", "member"]) {
+    app.db.exec('DELETE FROM "throttle"');
+    addStaff(app, role, `${role}-1@example.jp`, "t1", role);
+    const tab = await staffTab(app, `${role}-1@example.jp`);
+    const { text } = await tab.get(MORE);
+    assert.deepEqual(
+      menuOf(text),
+      [
+        ["今日", TENANT],
+        ["台帳", `${TENANT}/schedule`],
+        ["イベント", `${TENANT}/events`],
+        ["お客さん", `${TENANT}/customers`],
+        ["その他", MORE],
+      ],
+      role,
+    );
+    const others = [
+      ["使い方", `${TENANT}/help`],
+      ["アカウント", "/staff/account"],
+    ];
+    const settings = ["設定", `${TENANT}/settings`];
+    assert.deepEqual(links(text.split("<main")[1] ?? ""), role === "member" ? others : [settings, ...others], role);
+    for (const path of [
+      MORE,
+      `${TENANT}/help`,
+      ...(role === "member" ? [] : [`${TENANT}/settings/courts`, `${TENANT}/log`]),
+    ]) {
+      const page = await tab.get(path);
+      assert.equal(page.status, 200, path);
+      assert.equal(current(page.text), MORE, path);
+    }
+    assert.equal(
+      /「設定」/.test((await tab.get(`${TENANT}/help`)).text),
+      role !== "member",
+      "使い方にも、使えるものだけを書く",
+    );
+  }
 });
 
 test("ログインすると、所属が 1 つなら「今日」の画面が、2 つ以上なら施設を選ぶ画面が開く", async (t) => {
@@ -74,7 +121,8 @@ test("ログインすると、所属が 1 つなら「今日」の画面が、2 
   // 開いた施設の名前が左上に出て、メニューから、施設を選ぶ画面に戻れる
   const { text } = await tab.get("/staff/t/t2");
   assert.match(text, /<a class="brand" href="\/staff\/t\/t2">やま</);
-  assert.match(text, /href="\/staff\/account">アカウント</);
+  assert.match(text, /href="\/staff\/t\/t2\/more">その他</);
+  assert.match((await tab.get("/staff/t/t2/more")).text, /href="\/staff\/account">アカウント</);
   // 所属が 1 つでも、招待が届いているときと、その施設が停止中のときは、選ぶ画面で知らせる
   app.db.exec(`DELETE FROM "tenantMember" WHERE "organizationId" = 't2'`);
   assert.equal(await entrance(), "/staff/t/t1");
@@ -90,7 +138,6 @@ test("ログインすると、所属が 1 つなら「今日」の画面が、2 
 });
 
 const DAY = 24 * 60 * MINUTE;
-const TENANT = "/staff/t/t1";
 const STAFFING = `${TENANT}/settings/staff`;
 const LOGIN = `/staff/login?next=${TENANT}`;
 

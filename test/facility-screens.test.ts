@@ -481,8 +481,8 @@ test("操作のあとに、結果の知らせが出る。公開していれば�
     return [...current, ...screen(page).notices];
   };
   const [top, courts] = [
-    ["設定", "施設の案内"],
-    ["設定", "コートと料金"],
+    ["その他", "施設の案内"],
+    ["その他", "コートと料金"],
   ];
   assert.deepEqual(await after("/publish"), [
     ...top,
@@ -551,7 +551,7 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
       else assert.notEqual(res.status, 403, route.path);
     }
     if (role === "member") assert.deepEqual(state(), before, "何も変わらない");
-    const menu = (await tab.get("/staff/t/t1")).text;
+    const menu = (await tab.get("/staff/t/t1/more")).text;
     assert.equal(/>設定<\/a>/.test(menu), role === "admin", "使えない人のメニューには出さない");
   }
 });

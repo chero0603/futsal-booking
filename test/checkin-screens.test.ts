@@ -427,7 +427,7 @@ test("設定の「受付の QR」に、施設の名前の入った、貼る紙�
   const app = onFriday(t);
   const tab = await manager(app);
   const page = await tab.get(QR);
-  assert.deepEqual(names(page.text, /aria-current="page">([^<]*)</g), ["設定", "受付の QR"]);
+  assert.deepEqual(names(page.text, /aria-current="page">([^<]*)</g), ["その他", "受付の QR"]);
   const poster = /<div class="poster">(.*?)<\/div>/s.exec(page.text)?.[1] ?? assert.fail("紙が無い");
   assert.equal(plain(poster), "うみ 受付は、スマホでできます カメラで読んで 「受付する」を押してください");
   assert.match(plain(page.text), /写真に撮られて外から使われたときは、QR を作り直すと、前の QR は使えなくなります。/);

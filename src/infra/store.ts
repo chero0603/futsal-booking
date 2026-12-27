@@ -25,6 +25,7 @@ import { pushDeviceStore } from "./db/push-devices.ts";
 import { membershipStore, tenantStore } from "./db/tenants.ts";
 import { throttleStore } from "./db/throttle.ts";
 import { userStore } from "./db/users.ts";
+import { visitStore } from "./db/visits.ts";
 import { waitStore } from "./db/waits.ts";
 
 export const createStore = (db: D1Database) => ({
@@ -52,6 +53,7 @@ export const createStore = (db: D1Database) => ({
   events: eventStore(db),
   entries: entryStore(db),
   waits: waitStore(db),
+  visits: visitStore(db),
   openedTurns: openedTurnStore(db),
   ownBookings: ownBookingStore(db),
   shares: shareStore(db),
