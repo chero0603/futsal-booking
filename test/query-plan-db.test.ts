@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
+import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { putCustomer } from "./twins.ts";
 
 const TARO = { userId: "u1", email: "taro@example.jp" };
 const customer = { name: "山田 太郎", phone: "09000000001", ...TARO };
@@ -37,7 +39,14 @@ async function opened() {
     assert.ok(found.length, name);
     for (const step of found) assert.match(step, new RegExp(`^SEARCH .*\\b(${keys})${sign}\\?`), name);
   };
-  return { ...stores, bookings, check, planOf, id: String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]) };
+  return {
+    ...stores,
+    db,
+    bookings,
+    check,
+    planOf,
+    id: String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]),
+  };
 }
 
 test("本人の予約と、お客さんの予約を読むときは、ほかの人の予約を読まない", async () => {
@@ -112,6 +121,21 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     add: () => imports.add("t1", ["r1", "r2"], people, STAFF),
   };
   for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
+});
+
+test("2 人に分かれたお客さんを探し、見比べて、まとめるときは、施設のほかのお客さんと、その予約・申し込み・キャンセル待ちを読まない", async () => {
+  const { customers, db, check, id } = await opened();
+  putCustomer(db, "b", { phone: customer.phone });
+  const [a, b] = await customers.pair("t1", id, "b");
+  const pair: readonly [Twin, Twin] = a && b ? [a, b] : assert.fail();
+  const merged = mergedBy(pair, { name: "1" }) ?? assert.fail();
+  const merge = () => customers.merge("t1", merged, STAFF);
+  await check("twins", () => customers.twins("t1", pair[0]), ["p", "id|userId|email|phone"]);
+  await check("pair", () => customers.pair("t1", id, "b"), ["customer", "id"]);
+  await check("usesOf", () => customers.usesOf("t1", pair), ["v|n|e", "customerId|id"]);
+  // 1 度めの書き込みで、まとめ終わる（2 度めの計画も同じ）
+  for (const tables of ["customer", "booking|eventEntry|eventWait"])
+    await check("merge", merge, [tables, tables === "customer" ? "id" : "customerId"]);
 });
 
 test("「今日」を開くたびに数える、受付の付け忘れと、期限の近いメンバーは、日付で引く。ほかの日の予約と、ほかのお客さんは読まない", async () => {

@@ -8,6 +8,7 @@ export const SIGN_CSS = `
 .sign-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:var(--s2)}
 .sign-picks label{display:flex;align-items:center;gap:var(--s2);min-height:var(--tap);padding:var(--s1) var(--s2);border:1px solid var(--edge);border-radius:var(--round);background:var(--paper);font-size:var(--t2);font-weight:400;line-height:1.3;cursor:pointer}
 .sign-picks label:has(:checked){border-color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink);font-weight:700}
+.sign-picks label>span{min-width:0;overflow-wrap:anywhere}
 .sign-picks input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--ink)}
 .heads{display:block;max-width:100%;height:auto;fill:none;stroke:var(--edge);stroke-width:1.5}
 .heads .on{fill:var(--ink);stroke:var(--ink)}
