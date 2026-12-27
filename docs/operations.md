@@ -1,0 +1,76 @@
+# 本番の運用
+
+本番の運用のメモです（索引は `README.md`）。本番に届くコマンドは人だけが実行し、その前と後は、`docs/production.md`「本番環境に出す」のとおりにログインとログアウトをします。
+
+## 運用メモ
+
+ピーク時の応答時間と費用の見直しは、`docs/release-check.md`「公開前の判断と費用試算」のとおりに行います。外部からの到達性は[ログイン画面の外形監視](login-monitor.md)で、確認コードの送信と照合の異常は[確認コードの異常の通知](code-alerts.md)で確認します。
+
+- 確認コード（ログイン・本人確認・会員登録・メールアドレスの登録と変更のメール）を送れなければ、画面にその旨を出します。そのため、これらの画面は送信が終わるまで応答を待ち、送信は、送り直しも含めて 5 秒ほどで打ち切ります。送り直すのは、SES が 429・5xx を返したときの 2 回までです。SMTP では送り直しません（レンタルサーバーの 4xx は送信数の上限のことが多く、送り直すと悪化するため）。
+- ほかのメール（予約の確認、新しい端末など）は、D1 の送信待ちに入れ、応答の後（10 通まで）と 1 分ごとの処理で送ります（順番は `docs/booking.md`「前の日のお知らせ」）。送れなくても、ログインや予約はそのまま済みます（失敗はログに出ます）。1 通は 30 秒で打ち切り、その場では送り直しません。次の処理から、間隔を 1 分から 1 時間まで延ばして送り直し、入れてから 24 時間たっても送れなければ（打ち間違えたアドレスなど）、やめて毎日の掃除で消します。受付後に接続が切れると成否が分からず、送り直して重複する可能性があります（前の日のお知らせだけは、送り直しません）。
+- 1 分ごとの処理が 1 回に送るのは 15 通（1 時間に 900 通）までで、SMTP の目安（`docs/release-check.md`）と、[外に送れる回数](https://developers.cloudflare.com/workers/platform/limits/#subrequests)（無料は 1 回の実行で 50 回）に収めています。前の日のお知らせ（`docs/booking.md`）は 18 時から 24 時までに送るので、ほかのメールと合わせて一晩に 5,400 通までです。毎回、次の日の予約を読み直すので、5,400 件なら、D1 の読取も一晩に約 500 万行の見積もりです（2026-12-24、手元の D1）。近づいたら、有料プランにして、`src/infra/notification-outbox.ts` の数を上げます（SMTP では目安を超えるので、先に専用の配送サービスへ替えます）。
+- `BASE_URL` が `https://` のとき、Cookie は `Secure` 付き（端末と登録の途中の Cookie は `__Host-` 付き）になり、HSTS ヘッダーも付きます。
+- LINE アプリ内のブラウザではパスキーが使えない場合があります。その場合は Safari や Chrome で開き直すよう画面に案内しています。
+
+### 最初のサービス管理者を招待するとき
+
+2 人目からは管理画面（`/admin/admins`）で招待します。最初の 1 人だけ、人が本番の D1 に招待を足します（メールアドレスは小文字で書く）。招待のメールは送られないので、7 日以内に `/admin` を開き、「はじめて使う方」にそのメールアドレスを入力して、届いたコードを入れ、パスキーを登録します。
+
+```sh
+npx wrangler d1 execute DB --remote --command "INSERT INTO adminUser (id, name, email, emailVerified, joinedBefore, inviteExpiresAt, createdAt, updatedAt) VALUES (lower(hex(randomblob(16))), '<メールアドレス>', '<メールアドレス>', 0, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT (email) DO UPDATE SET inviteExpiresAt = excluded.inviteExpiresAt"
+```
+
+7 日を過ぎてしまったら、同じコマンドをもう一度流すと、期限が延びます。1 人だけだと、パスキーを失くしたときに画面から戻せません。早めに 2 人目を招待します。
+
+### 管理者が全員入れなくなったとき
+
+パスキーを失くした管理者は、ほかの管理者が管理画面の「パスキーをやり直す」で戻します。ほかに入れる管理者がいないときだけ、人が本番の D1 でパスキーとログイン状態を消します（失くした端末がログイン中のことがあるため）。本人は、7 日以内に、はじめて使うときと同じ手順で登録し直します。この操作は画面の「操作の記録」に残らないので、日時と理由を別に控えます。
+
+```sh
+npx wrangler d1 execute DB --remote --command "UPDATE adminUser SET inviteExpiresAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days'), joinedBefore = 1 WHERE email = '<メールアドレス>'; DELETE FROM adminPasskey WHERE userId = (SELECT id FROM adminUser WHERE email = '<メールアドレス>'); DELETE FROM adminSession WHERE userId = (SELECT id FROM adminUser WHERE email = '<メールアドレス>')"
+```
+
+### ストアの審査用のログイン
+
+審査に出す前に、審査用の施設を作り、`REVIEW_LOGIN_EMAIL` と `REVIEW_LOGIN_CODE` を登録します。公開中も、使える状態を保ちます。手順は[ストアの審査の用意](store-review.md)にあります。
+
+### 不適切なアイコンを消すとき
+
+管理機能ができるまでは、人が本番の R2 と D1 を直します（本番に届くコマンドは人が実行する）。配信の画像は、見るたびに確かめ直させているので、消せばすぐに見られなくなります。
+
+`icon.delete_failed`（変更や退会のときに、画像を消し損ねた）が出ても、手で消す必要はありません。会員が使っていない画像は、毎日の掃除がすべて消します。`cleanup.failed` が続いていないことだけを確かめます。
+
+1. 画像の URL（`/icons/<キー>.webp`）から、キーの会員を確かめる
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT id, username, iconKey FROM user WHERE iconKey = '<キー>'"
+   ```
+
+2. 画像を消す
+
+   ```sh
+   npx wrangler r2 object delete futsal-booking-icons/icons/<キー>.webp --remote
+   ```
+
+3. 会員のアイコンを未設定にする（人の形の既定のアイコンに戻る）
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "UPDATE user SET iconKey = NULL, updatedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE iconKey = '<キー>'"
+   ```
+
+### お問い合わせを受けたとき（メールアドレス・電話番号）
+
+管理画面（`/admin/members`）で行います（#97。決まりは `docs/rules.md` の「サービス管理者」の「会員の連絡先を直す」）。本人の確かめ方（登録の日時や、登録があればお名前・電話番号を伺うなど）と、確かめられなかったときの扱いは、運営が決めます。
+
+1. 管理画面の「会員」で、伺ったメールアドレス・携帯電話番号・会員の ID のどれかを入れて探す（完全一致だけ。連絡先は伏せて出る）
+2. 会員の画面で、次のどちらかを行う。理由には問い合わせの番号などを書き、お名前・連絡先は書かない
+   - メールアドレスが使えなくなった会員: 「メールアドレスを書き換える」に新しいアドレスを入れる。会員のログイン中の端末はすべてログアウトし、前と新しいアドレスに通知が届く
+   - ほかの会員が登録している電話番号: 番号を登録している前の会員を探し、「電話番号を外す」。前の会員の確認済みのアドレスに通知が届き、その会員は電話番号の登録が無いまま使える
+3. 乗っ取られてメールアドレスを変えられたと分かったとき（前のアドレスに届く通知から問い合わせがあったときなど）は、メールアドレスを書き換えたうえで、乗っ取られたあとに足されたパスキーと LINE・Google を確かめて消す。これは管理画面ではできないので、人が本番の D1 で行う（本番に届くコマンド（`--remote`）は人が実行する。`createdAt` で見分ける）
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT id, name, createdAt FROM passkey WHERE userId = '<会員の id>'"
+   npx wrangler d1 execute DB --remote --command "SELECT id, providerId, createdAt FROM account WHERE userId = '<会員の id>'"
+   npx wrangler d1 execute DB --remote --command "DELETE FROM passkey WHERE id = '<消すパスキーの id>' AND userId = '<会員の id>'"
+   npx wrangler d1 execute DB --remote --command "DELETE FROM account WHERE id = '<消すログイン方法の id>' AND userId = '<会員の id>'"
+   ```
