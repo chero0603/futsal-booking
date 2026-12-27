@@ -99,6 +99,29 @@ export function choicesOf(event: Event, kinds: ReturnType<typeof entryKinds>, co
   }));
 }
 
+/**
+ * 人数を、残りによらず選ぶ欄（スタッフが足す画面）。値は、種類ごとの人数。大会は 1 チームずつなので、料金の種類（kind）を選ぶ。note は、
+ * 1 人の料金
+ */
+export function peopleFields({ type, prices }: Pick<Event, "type" | "prices">, kinds: ReturnType<typeof entryKinds>) {
+  if (type === "tournament")
+    return [
+      {
+        id: "kind",
+        label: "料金の種類",
+        note: "",
+        choices: kinds.map(({ id, name, price }) => ({ value: id, label: `${name}（${yen(price.visitor)}）` })),
+      },
+    ];
+  const numbers = Array.from({ length: MAX_PEOPLE[type] + 1 }, (_, i) => i).slice(kinds.length > 1 ? 0 : 1);
+  return kinds.map(({ id, name, price }) => ({
+    id: `n-${id}`,
+    label: isUniform(prices) ? "人数" : name,
+    note: `1人 ${yen(price.visitor)}`,
+    choices: numbers.map((count) => ({ value: String(count), label: `${count}人` })),
+  }));
+}
+
 /** 選んだ人数では申し込めない、そのわけ。申し込めれば null */
 export function peopleError(event: Event, counts: Counts) {
   const people = peopleOf(counts);

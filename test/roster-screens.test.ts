@@ -7,8 +7,9 @@ import { timeOf } from "../src/domain/jst.ts";
 import { checkinStore } from "../src/infra/db/checkins.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { type App } from "./app.ts";
-import { create, idOf, make, seen } from "./events.ts";
-import { button, press, rows, screen } from "./flows.ts";
+import { beforeBatch } from "./d1.ts";
+import { create, filled, idOf, make, seen } from "./events.ts";
+import { button, press, rows, screen, type Tab } from "./flows.ts";
 import { book, FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
 import { facts } from "./reserve.ts";
 
@@ -291,4 +292,359 @@ test("お客さんの画面には、コートの予約とイベントの申し�
     "2026年12月25日（金） 10:00〜11:00 Aコート 8,000円",
   ]);
   assert.ok(text.includes(`<a href="${path}#e-${taro}">`));
+});
+
+// ---------- 申し込みを足す ----------
+
+const GORO = { name: "田中 五郎", phone: "090-0000-0005", email: "" };
+const newPath = (path: string) => `${path}/entries/new`;
+/** 施設が、イベントのキャンセル料を決める */
+const setFees = ({ db }: App) => db.prepare(`UPDATE "facility" SET "eventFees" = ?`).run(JSON.stringify(FEES));
+/** お客さんを選んだ（無ければ、はじめてのお客さんの）画面を開き、出ている値に over を重ねて送る */
+async function add(tab: Tab, path: string, over: Record<string, string> = {}, customer = "new") {
+  const page = await tab.get(`${newPath(path)}?customer=${customer}`);
+  assert.equal(page.status, 200);
+  return tab.post(newPath(path), { ...filled(page.text, newPath(path)), ...over });
+}
+/** 足せて、名簿の行へ移ったときの、申し込みの ID */
+const addedId = ({ location }: { location: string | null }) =>
+  /\?done=entry-added#e-(.+)$/.exec(location ?? "")?.[1] ?? assert.fail(`足せない: ${location}`);
+const idByName = (app: App, name: string) =>
+  String(rows(app, "customer", "id", "name").find((row) => row[1] === name)?.[0] ?? assert.fail(`${name} がいない`));
+const enteredFact = (html: string) => facts(html).find((fact) => fact.startsWith("申し込み:"));
+
+test("スタッフは、名簿から、登録してあるお客さんを探して選び、人数を入れて足せる。確認のメールが届き、記録が残る", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  await tab.post(`${TOP}/customers/new`, { ...GORO, email: "goro@example.jp", memberUntil: "" });
+  const goro = idByName(app, GORO.name);
+  t.mock.timers.tick(5 * 60_000);
+  assert.ok((await tab.get(path)).text.includes(`href="${newPath(path)}">申し込みを足す</a>`));
+  const first = await tab.get(newPath(path));
+  assert.equal(screen(first).heading, "だれの申し込みですか");
+  assert.match(plain(first.text), /エンジョイ個サル 2026年12月25日（金） 19:00〜21:00 申し込み 4 \/ 15人/);
+  const none = await tab.post(newPath(path), { q: "いない人" });
+  assert.match(plain(none.text), /「いない人」が入っているお客さんは、いません。 はじめてのお客さん/);
+  const found = await tab.post(newPath(path), { q: " 田中 " });
+  assert.ok(found.text.includes(`<a href="${newPath(path)}?customer=${goro}">田中 五郎</a>`));
+  assert.doesNotMatch(plain(found.text), /山田 太郎/);
+
+  const page = await tab.get(`${newPath(path)}?customer=${goro}`);
+  assert.equal(screen(page).title, "申し込みを足す", "題名（ブラウザの履歴）に、名前を出さない");
+  assert.match(plain(page.text), /お客さん 田中 五郎 様 電話番号 09000000005 一般 1人 1,500円/);
+  const { version, ...values } = filled(page.text, newPath(path));
+  assert.ok(version);
+  assert.deepEqual(values, { customer: goro, other: "", "n-general": "1", "n-student": "0", mail: "1" });
+
+  const res = await add(tab, path, { "n-student": "2" }, goro);
+  const id = addedId(res);
+  assert.equal(res.location, `${path}?done=entry-added#e-${id}`);
+  const after = await tab.get(res.location ?? "");
+  assert.deepEqual(screen(after).notices, ["info: 申し込みを足しました。"]);
+  assert.equal(enteredFact(after.text), "申し込み: 7 / 15人");
+  const code = codes(app).at(-1);
+  assert.equal(roster(after.text).at(-1), `田中 五郎 09000000005 一般 1人・学生 2人 3,500円 受付番号 ${code} 取り消す`);
+  await app.settle();
+  const mails = app.mails().filter(({ to }) => to === "goro@example.jp");
+  assert.deepEqual(
+    mails.map(({ subject }) => subject),
+    ["【テスト会員】予約を受け付けました"],
+  );
+  assert.match(mails[0]?.text ?? "", /イベント：エンジョイ個サル（一般 1人・学生 2人）/);
+  assert.ok(mails[0]?.text.includes(`受付番号：${code}`));
+  assert.match(mails[0]?.text ?? "", /3,500円/);
+  assert.deepEqual(rows(app, "auditLog", "action", "actorType", "actorId", "targetId", "detail").at(-1), [
+    "entry.create",
+    "staff",
+    "s1",
+    id,
+    "Bコート 2026-12-25 19:00〜21:00、一般 1人・学生 2人",
+  ]);
+  // もう申し込んでいる人を選ぶと、その申し込みを見せる
+  const again = await tab.get(`${newPath(path)}?customer=${goro}`);
+  assert.equal(again.location, `${path}?done=entry-exists#e-${id}`);
+  assert.deepEqual(screen(await tab.get(again.location ?? "")).notices, [
+    "info: この人の申し込みは、もう入っています。",
+  ]);
+});
+
+test("メールアドレスの無い人も、名前と電話番号だけで足せる。受付・来なかった・取り消しは、本人が申し込んだものと同じ", async (t) => {
+  const { app, tab, path, entry } = await withEntries(t);
+  setFees(app);
+  await app.settle();
+  const mails = app.mails().length;
+  const goro = addedId(await add(tab, path, GORO));
+  const saburo = addedId(await add(tab, path, { ...GORO, name: "高橋 三郎" }));
+  assert.deepEqual(
+    rows(app, "customer", "name", "phone", "email").slice(-2),
+    ["田中 五郎", "高橋 三郎"].map((name) => [name, "09000000005", null]),
+  );
+  t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
+  await press(tab, path, "受付", entry(goro));
+  await press(tab, path, "来なかった", entry(saburo));
+  assert.deepEqual(saved(app).slice(-2), [
+    ["arrived", null],
+    ["noShow", 1500],
+  ]);
+  await press(tab, path, "戻す", entry(goro));
+  await press(tab, `${entry(goro)}/cancel`, "規定どおりで取り消す");
+  assert.deepEqual(saved(app).slice(-2), [
+    ["canceled", 1500],
+    ["noShow", 1500],
+  ]);
+  await app.settle();
+  assert.equal(app.mails().length, mails);
+});
+
+test("イベントを中止すると、足した申し込みも取り消しになる。メールアドレスの無い人は、電話番号の一覧で分かる", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  setFees(app);
+  const before = await tab.get(`${path}/cancel`);
+  assert.doesNotMatch(before.text, /届きません/);
+  await add(tab, path, { ...GORO, "n-general": "2" });
+  const gone = addedId(await add(tab, path, { ...GORO, name: "先に やめた人" }));
+  await press(tab, `${path}/entries/${gone}/cancel`, "0円で取り消す");
+  t.mock.timers.tick(1000);
+  assert.doesNotMatch((await tab.get(path)).text, /電話で知らせる人/);
+  const confirm = await tab.get(`${path}/cancel`);
+  assert.match(
+    plain(confirm.text),
+    /メールアドレスの無い 1 件には、届きません。中止した後の画面に、電話番号の一覧を出します。/,
+  );
+  await button(tab, confirm.text, "中止する")();
+  const page = await tab.get(path);
+  const calls = /<section id="calls">(.*?)<\/section>/s.exec(page.text)?.[1] ?? assert.fail("一覧が無い");
+  assert.equal(
+    plain(calls),
+    "電話で知らせる人 メールアドレスが無いので、中止のメールは届いていません。 田中 五郎 09000000005 一般 2人",
+  );
+  assert.doesNotMatch(page.text, /申し込みを足す/);
+  await app.settle();
+  const notified = app.mails().filter(({ subject }) => /中止/.test(subject));
+  assert.deepEqual(notified.map(({ to }) => to).sort(), [HANAKO.email, TARO.email]);
+  assert.ok(saved(app).every(([status, fee]) => status === "canceled" && fee === 0));
+});
+
+test("確認のメールは、送らないことも選べる。はじめてのお客さんのアドレスにも送れる", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  const { mail, ...silent } = filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path));
+  assert.equal(mail, "1");
+  addedId(await tab.post(newPath(path), { ...silent, ...GORO, email: "goro@example.jp" }));
+  addedId(await add(tab, path, { ...GORO, name: "高橋 三郎", email: "saburo@example.jp" }));
+  await app.settle();
+  const sent = app.mails().map(({ to }) => to);
+  assert.deepEqual([sent.includes("goro@example.jp"), sent.includes("saburo@example.jp")], [false, true]);
+  // 選んだお客さんにアドレスが無ければ、送る欄を出さない
+  app.db.exec(`UPDATE "customer" SET "email" = NULL WHERE "email" = 'goro@example.jp'`);
+  app.db.exec(`DELETE FROM "eventEntry"`);
+  const page = await tab.get(`${newPath(path)}?customer=${idByName(app, GORO.name)}`);
+  assert.match(plain(page.text), /メールアドレスが登録されていないので、確認のメールは届きません。/);
+  assert.doesNotMatch(page.text, /name="mail"/);
+});
+
+test("もう登録されている人を、はじめてのお客さんとして入れたら、その人を選んでもらう。別の人なら、もう一度押すと足せる", async (t) => {
+  const { app, tab, path, taro } = await withEntries(t);
+  const customers = () => rows(app, "customer", "name", "phone", "email");
+  const before = customers();
+  // 名前と電話番号が同じ（アドレスは聞いていない）
+  const same = { name: "山田太郎", phone: TARO.phone };
+  const asked = await add(tab, path, same);
+  assert.equal(asked.status, 400);
+  assert.deepEqual(screen(asked).errors, { phone: "同じ名前と電話番号のお客さんが、もう登録されています。" });
+  assert.match(
+    plain(asked.text),
+    /別の人なら、このまま、もう一度「申し込みを足す」を押してください。 山田 太郎 様を選ぶ/,
+  );
+  const link = `${newPath(path)}?customer=${idByName(app, TARO.name)}`;
+  assert.ok(asked.text.includes(`<a href="${link}">山田 太郎 様を選ぶ</a>`));
+  assert.equal((await tab.get(link)).location, `${path}?done=entry-exists#e-${taro}`);
+  // アドレスが同じなら、別の人としては足せない（名前と電話番号を書き換えない）
+  const other = { ...GORO, email: TARO.email };
+  const refused = await add(tab, path, other);
+  assert.deepEqual(screen(refused).errors, { email: "同じメールアドレスのお客さんが、もう登録されています。" });
+  assert.doesNotMatch(plain(refused.text), /別の人なら/);
+  const again = await tab.post(newPath(path), { ...filled(refused.text, newPath(path)) });
+  assert.deepEqual([again.status, customers()], [400, before]);
+  // 別の人だと確かめて、もう一度押す
+  const id = addedId(await tab.post(newPath(path), filled(asked.text, newPath(path))));
+  assert.deepEqual(customers().slice(before.length), [["山田太郎", TARO.phone, null]]);
+  // 二重に送られても、1 件だけ
+  assert.equal(
+    (await tab.post(newPath(path), filled(asked.text, newPath(path)))).location,
+    `${path}?done=entry-exists#e-${id}`,
+  );
+  assert.equal(rows(app, "eventEntry").length, 3);
+});
+
+test("入力の誤りは、欄のそばに出し、入れたものを残す。残りより多い人数は、足せない", async (t) => {
+  const { app, tab, path } = await withEntries(t, { capacity: "8" });
+  const empty = await add(tab, path, { "n-general": "0" });
+  assert.equal(empty.status, 400);
+  assert.deepEqual(screen(empty).errors, {
+    name: "名前を入力してください。",
+    phone: "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。",
+    "n-general": "人数を選んでください。",
+  });
+  const { mail: _, ...unsent } = filled(empty.text, newPath(path));
+  const many = await tab.post(newPath(path), { ...unsent, ...GORO, "n-general": "3", "n-student": "2" });
+  assert.deepEqual(screen(many).errors, {
+    "n-general": "いま申し込めるのは、4人までです。人数を選び直してください。",
+  });
+  const { version: __, ...kept } = filled(many.text, newPath(path));
+  assert.deepEqual(kept, { customer: "new", other: "", ...GORO, "n-general": "3", "n-student": "2" });
+  assert.equal(rows(app, "eventEntry").length, 2);
+});
+
+test("満員なら、足せないわけと、次にすることを出す。足した人で満員になった後に、同じものがもう一度届いても、その申し込みを見せる", async (t) => {
+  const { app, tab, path } = await withEntries(t, { capacity: "8" });
+  const sent = { ...filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path)), ...GORO };
+  const id = addedId(await tab.post(newPath(path), { ...sent, "n-general": "4" }));
+  assert.equal(
+    (await tab.post(newPath(path), { ...sent, "n-general": "4" })).location,
+    `${path}?done=entry-exists#e-${id}`,
+  );
+  const other = { ...sent, name: "高橋 三郎" };
+  for (const page of [
+    await tab.get(newPath(path)),
+    await tab.get(`${newPath(path)}?customer=new`),
+    await tab.post(newPath(path), { q: "山田" }),
+    await tab.post(newPath(path), other),
+  ]) {
+    assert.equal(screen(page).heading, "いまは、申し込みを足せません");
+    assert.match(plain(page.text), /満員です。定員を増やすか、申し込みを取り消すと、足せます。/);
+    assert.deepEqual(screen(page).links, [`${path}/edit 定員を直す`]);
+  }
+  assert.equal(rows(app, "eventEntry").length, 3);
+});
+
+test("申し込みの締め切りの後も、終わるまで足せる。終わるか中止した後は、足せずに、イベントの画面を見せる", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  const sent = { ...filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path)), ...GORO };
+  t.mock.timers.setTime(timeOf(FRIDAY, h(20, 59)).getTime());
+  assert.match((await tab.get(path)).text, /受付終了/);
+  addedId(await add(tab, path, GORO));
+  t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());
+  assert.doesNotMatch((await tab.get(path)).text, /申し込みを足す/);
+  assert.equal((await tab.get(newPath(path))).location, path);
+  assert.equal((await tab.post(newPath(path), { ...sent, name: "高橋 三郎" })).location, path);
+  assert.equal(rows(app, "eventEntry").length, 3);
+});
+
+test("施設のメンバーは、開催日が期限までなら、1 人分がメンバーの料金になる", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  for (const [name, memberUntil] of [
+    ["田中 五郎", FRIDAY],
+    ["高橋 三郎", "2026-12-24"],
+  ] as const) {
+    await tab.post(`${TOP}/customers/new`, { ...GORO, name, memberUntil });
+    const page = await tab.get(`${newPath(path)}?customer=${idByName(app, name)}`);
+    assert.match(plain(page.text), /メンバー/, name);
+    addedId(await add(tab, path, { "n-general": "2" }, idByName(app, name)));
+  }
+  assert.deepEqual(rows(app, "eventEntry", "price").slice(-2), [[2800], [3000]]);
+  // はじめてのお客さんとして、名前と電話番号を入れても同じ（登録してある、その人の申し込みになる）
+  app.db.exec(`DELETE FROM "eventEntry"`);
+  addedId(await add(tab, path, { ...GORO, "n-general": "2" }));
+  assert.deepEqual(rows(app, "eventEntry", "price"), [[2800]]);
+});
+
+test("大会は、料金の種類を選んで、1 チームずつ足す", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  const { location } = await create(tab, {
+    type: "tournament",
+    "court-B": "",
+    "court-A": "1",
+    "price-student-visitor": "1000",
+  });
+  const cup = `${/^[^?]*/.exec(location ?? "")?.[0]}`;
+  assert.notEqual(cup, path);
+  const page = await tab.get(`${newPath(cup)}?customer=new`);
+  assert.equal(filled(page.text, newPath(cup))["kind"], "general");
+  addedId(await add(tab, cup, { ...GORO, kind: "student" }));
+  assert.deepEqual(rows(app, "eventEntry", "counts", "people", "price").at(-1), ['{"student":1}', 1, 1000]);
+  assert.match(roster((await tab.get(cup)).text)[0] ?? "", /^田中 五郎 09000000005 学生 1チーム 1,000円/);
+});
+
+test("見ている間に、イベントの内容か料金の種類が変わったら、足さずに、確かめ直してもらう", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  const open = async () => ({
+    ...filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path)),
+    ...GORO,
+    "n-general": "0",
+    "n-student": "1",
+  });
+  const notice =
+    "error: 見ている間に、イベントの内容が変わりました。確かめて、もう一度「申し込みを足す」を押してください。";
+  const old = await open();
+  app.db.exec(`UPDATE "event" SET "name" = '夜サル', "version" = "version" + 1`);
+  const renamed = await tab.post(newPath(path), old);
+  assert.deepEqual([renamed.status, screen(renamed).notices], [400, [notice]]);
+  assert.match(plain(renamed.text), /夜サル/);
+  const current = await open();
+  app.db.exec(
+    `UPDATE "facility" SET "kinds" = replace("kinds", '"学生","note":"","hidden":false', '"学生","note":"","hidden":true')`,
+  );
+  const hidden = await tab.post(newPath(path), current);
+  assert.deepEqual([hidden.status, screen(hidden).notices], [400, [notice]]);
+  assert.doesNotMatch(plain(hidden.text), /学生/);
+  assert.equal(rows(app, "eventEntry").length, 2);
+  app.db.exec(`UPDATE "facility" SET "kinds" = replace("kinds", '"hidden":false', '"hidden":true')`);
+  assert.match(
+    plain((await tab.get(newPath(path))).text),
+    /このイベントの料金の種類を、どれも隠しています。出すと、足せます。/,
+  );
+});
+
+test("確かめてから足すまでに、ほかの申し込みが入ったか、中止したら、足さずに、いまの内容を見せる", async (t) => {
+  const { app, tab, path, enter } = await withEntries(t, { capacity: "8" });
+  const beforeAdd = (run: () => unknown) => beforeBatch(app, '"eventEntry"', run);
+  const ask = async (over: Record<string, string> = {}) => ({
+    ...filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path)),
+    ...GORO,
+    ...over,
+  });
+  // 残りが、足りなくなった
+  const three = await ask({ "n-general": "3" });
+  beforeAdd(() => enter({ ...TARO, email: "a@example.jp", name: "先の 人" }, { general: 2 }, 3000, 2));
+  const short = await tab.post(newPath(path), three);
+  assert.equal(short.status, 400);
+  assert.deepEqual(screen(short).notices, [
+    "error: 先に申し込みが入ったか、内容が変わったので、足していません。確かめて、もう一度「申し込みを足す」を押してください。",
+  ]);
+  assert.match(plain(short.text), /申し込み 6 \/ 8人/);
+  assert.ok(!rows(app, "customer", "name").flat().includes(GORO.name), "断った人の名前と電話番号は、残さない");
+  // 同じ人を、別のスタッフが先に足した
+  const one = await ask();
+  let first = "";
+  beforeAdd(async () => {
+    first = addedId(await tab.post(newPath(path), one));
+  });
+  assert.equal((await tab.post(newPath(path), one)).location, `${path}?done=entry-exists#e-${first}`);
+  // 満員になった
+  const last = await ask({ name: "高橋 三郎" });
+  beforeAdd(() => enter({ ...TARO, email: "b@example.jp", name: "後の 人" }, { general: 1 }, 1500, 3));
+  assert.match(plain((await tab.post(newPath(path), last)).text), /満員です。/);
+  // 中止した
+  app.db.exec(`UPDATE "event" SET "capacity" = 20`);
+  const late = await ask({ name: "高橋 三郎" });
+  beforeAdd(() => app.db.exec(`UPDATE "event" SET "canceledAt" = '2026-12-23T05:30:00.000Z'`));
+  assert.equal((await tab.post(newPath(path), late)).location, path);
+  assert.equal(rows(app, "eventEntry").length, 5);
+});
+
+test("ほかの施設のお客さんは、選べない", async (t) => {
+  const { app, tab, path } = await withEntries(t);
+  app.db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('t2', '別', 'betsu', '')`);
+  app.db.exec(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('c2', 't2', '別の 施設', '09000000009', '')`,
+  );
+  const sent = filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path));
+  for (const page of [
+    await tab.get(`${newPath(path)}?customer=c2`),
+    await tab.post(newPath(path), { ...sent, customer: "c2" }),
+    await tab.post(newPath(path), { q: "別の" }),
+  ]) {
+    assert.equal(screen(page).heading, "だれの申し込みですか");
+    assert.doesNotMatch(page.text, /別の 施設/);
+  }
+  assert.equal(rows(app, "eventEntry").length, 2);
 });

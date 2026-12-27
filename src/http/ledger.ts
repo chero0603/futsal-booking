@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isActive } from "../domain/booking.ts";
 import { feeAt } from "../domain/cancel-fee.ts";
 import { DAY_END, yen } from "../domain/court-rate.ts";
+import { canChange } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
 import { noShowFee, type Visit, visited, visitsOf } from "../domain/visit.ts";
@@ -48,6 +49,9 @@ const withEvent = (run: EventRun) => async (c: C, o: OpenedFacility) => {
 };
 /** URL のイベントを開いて、run に進む（opened）。ほかの施設のイベントと、無いイベントは 404 */
 export const onStaffEvent = (run: EventRun) => opened(withEvent(run));
+/** onStaffEvent と同じだが、中止したイベントと、終わったイベントなら、何もせずに、その内容を見せる */
+export const onOpenEvent = (run: EventRun) =>
+  onStaffEvent((c, o, event) => (canChange(event, new Date()) ? run(c, o, event) : c.redirect(eventLink(o, event.id))));
 /** onStaffEvent と同じだが、外部スタッフにも見せる（viewed） */
 export const onViewedEvent = (run: EventRun) => viewed(withEvent(run));
 
