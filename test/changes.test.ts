@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "./app.ts";
+import { writtenRows } from "./d1.ts";
 import {
   addOther,
   lastCode,
@@ -156,15 +157,26 @@ test("メールアドレスの変更: 間違えすぎた後は、正しいコー
   assert.equal((await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).status, 302);
 });
 
-test("メールアドレスの変更: 再送の間隔の途中に、同じアドレスを入れ直すと、続け方を知らせる。新しく送ったときは知らせない。ほかの会員のアドレスでも同じ", async (t) => {
+test("メールアドレスの変更: 再送の間隔の途中に、同じアドレスを入れ直すと、続け方を知らせる。新しく送ったときは知らせない。ほかの会員のアドレスでも、D1 への問い合わせまで同じ", async (t) => {
   const { app, tab } = await signedIn(t);
   addOther(app, { email: "jiro@example.jp" });
   const code = "/email/change/code";
+  /** 送らなかったときの、アドレスごとの、問い合わせと、それぞれで書いた行の数（違うと、応答の時間の差から、ほかの会員のアドレスだと分かる） */
+  const unsent: { sql: string; written: number }[][] = [];
   for (const [i, email] of [NEW, "jiro@example.jp"].entries()) {
     t.mock.timers.setTime(T0 + i * MINUTE);
     const enter = async () => {
+      const queries: { sql: string; start: number }[] = [];
+      app.hook.before = (sql, batch) => {
+        queries.push({ sql: batch?.join(";") ?? sql, start: writtenRows(app.db) });
+      };
       const { location } = await tab.post("/email/change", { member: "u1", email });
       const { notices, wait } = screen(await tab.get(location ?? assert.fail("コードの画面へ進まない")));
+      await app.settle();
+      app.hook.before = () => {};
+      const end = writtenRows(app.db);
+      if (location !== code)
+        unsent.push(queries.map(({ sql, start }, n) => ({ sql, written: (queries[n + 1]?.start ?? end) - start })));
       return { location, notices, wait };
     };
     assert.deepEqual(await enter(), { location: code, notices: [], wait: 30 }, email);
@@ -173,6 +185,9 @@ test("メールアドレスの変更: 再送の間隔の途中に、同じアド
     t.mock.timers.tick(31_000);
     assert.deepEqual(await enter(), { location: code, notices: [], wait: 60 }, email);
   }
+  const [free, taken] = unsent;
+  assert.ok(free?.length, "問い合わせを数えていない");
+  assert.deepEqual(taken, free);
   assert.deepEqual(
     app.mails().map(({ to }) => to),
     [NEW, NEW],
