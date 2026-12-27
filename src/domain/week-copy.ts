@@ -9,8 +9,8 @@ import { longDate, type Period, WEEK, whenOf } from "./schedule.ts";
 const COPY_WEEKS = 8;
 /** 1 度に確かめて作る回の数。どの回も入れられず、直す欄が並んでも、台帳の画面と同じくらいの CPU で済むように（無料プランは 10 ms） */
 export const MAX_COPIES = 100;
-/** 回の番号の終わり。番号は、週ごとに MAX_COPIES ずつ取る（copiesOf） */
-export const COPY_NUMBERS = COPY_WEEKS * MAX_COPIES;
+/** 回の番号の終わり。番号は、続けて確かめるたびに MAX_COPIES ずつ取る（copiesOf）。施設の予定の数では、届かない大きさにする */
+export const COPY_NUMBERS = 1_000_000;
 
 /** 月曜から何日目か。月曜が 0 */
 const dayIn = (date: string) => (weekday(date) + 6) % WEEK;
@@ -37,24 +37,48 @@ export type Copy = {
 export type CopySource = Period & Pick<Copy, "kind" | "courtIds"> & { id: string; isPriced: boolean };
 
 /**
- * 週（weeks。月曜）ごとに、同じ曜日と時刻の回（copies）を、MAX_COPIES 回までで、始まる順に並べる。入りきらない週（rest）は、その後に続ける。
- * sources は MAX_COPIES 個まで。番号（n）は、残りの週の数から決めるので、続けて作る回とも重ならない
+ * まだ並べていない回。weeks は、残りの週（月曜）、after は、もう並べた最後の回（まだ無ければ空）、first は、次に付ける番号。after を、何回目か
+ * でなく回そのもので持つので、間にもとの予定が増えても減っても、残りの回が抜けない
  */
-export function copiesOf(sources: CopySource[], weeks: string[]) {
-  const size = Math.floor(MAX_COPIES / sources.length);
-  const base = COPY_NUMBERS - weeks.length * MAX_COPIES;
-  const copies = weeks
-    .slice(0, size)
-    .flatMap((week) =>
-      sources.map((source): Copy => {
-        const { date, start, end } = whenOf(source);
-        const { kind, id, courtIds } = source;
-        return { kind, from: id, date: addDays(week, dayIn(date)), start, end, courtIds };
-      }),
-    )
-    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)
-    .map((copy, i) => ({ ...copy, n: base + i }));
-  return { copies, rest: weeks.slice(size) };
+export type Rest = { weeks: string[]; after: string; first: number };
+/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる */
+function waiting(sources: CopySource[], { weeks, after }: Rest) {
+  const sorted = sources
+    .map((source) => ({ source, key: `${source.startAt.toISOString()} ${source.id}` }))
+    .sort((a, b) => (a.key < b.key ? -1 : 1));
+  return weeks
+    .flatMap((week) => sorted.map(({ source, key }) => ({ week, source, key: `${week} ${key}` })))
+    .filter(({ key }) => key > after);
+}
+const dateIn = (week: string, { startAt }: CopySource) => addDays(week, dayIn(dateOf(startAt)));
+
+/** 残りの回（rest）の数と、はじめの日付。1 回も無ければ null */
+export function leftOf(sources: CopySource[], rest: Rest) {
+  const left = waiting(sources, rest);
+  return left[0] ? { count: left.length, date: dateIn(left[0].week, left[0].source) } : null;
+}
+
+/**
+ * 残りの回（from）のうち、次の MAX_COPIES 回まで（copies）を、もとと同じ曜日と時刻で並べる。入りきらない回（rest）は、その後に続ける。分けるのは
+ * 週の区切りで、1 週だけで MAX_COPIES 回を超えるときは、週の途中でも分ける。番号（n）は、続けて作る回とも重ならない
+ */
+export function copiesOf(sources: CopySource[], from: Rest): { copies: (Copy & { n: number })[]; rest: Rest } {
+  const left = waiting(sources, from);
+  const next = left[MAX_COPIES];
+  const isWhole = sources.length <= MAX_COPIES;
+  const taken = left.slice(0, MAX_COPIES).filter(({ week }) => !isWhole || week !== next?.week);
+  return {
+    copies: taken.map(({ week, source }, i) => {
+      const { start, end } = whenOf(source);
+      const { kind, id, courtIds } = source;
+      return { kind, from: id, date: dateIn(week, source), start, end, courtIds, n: from.first + i };
+    }),
+    rest: {
+      weeks: [...new Set(left.slice(taken.length).map(({ week }) => week))],
+      after: taken.at(-1)?.key ?? from.after,
+      first: from.first + MAX_COPIES,
+    },
+  };
 }
 
 const GONE = "もとの予定が、見ている間に無くなったか、中止になりました。";

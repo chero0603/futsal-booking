@@ -6,7 +6,9 @@ import {
   copiesOf,
   copyChecker,
   type CopySource,
+  leftOf,
   mondayOf,
+  type Rest,
   targetWeeks,
 } from "../src/domain/week-copy.ts";
 import { at, court, h, rate } from "./courts.ts";
@@ -49,7 +51,7 @@ const source = (id: string, date: string, start: number, end: number, over: Part
   ...over,
 });
 
-test("回は、選んだ週の同じ曜日と時刻で、始まる順に並ぶ", () => {
+test("回は、選んだ週の同じ曜日と時刻で、始まる順に並ぶ。同じ時刻なら、ID の順", () => {
   const items = [
     source("日曜", "2026-12-27", h(22), h(24)),
     source("夜", "2026-12-23", h(19), h(21), { courtIds: ["A", "B"] }),
@@ -57,54 +59,95 @@ test("回は、選んだ週の同じ曜日と時刻で、始まる順に並ぶ",
     source("休業", "2026-12-23", 0, h(24), { kind: "closure" }),
     source("同じ時刻", "2026-12-23", h(19), h(21), { courtIds: ["C"] }),
   ];
-  const { copies, rest } = copiesOf(items, ["2026-12-28", "2027-02-15"]);
-  assert.deepEqual(rest, []);
+  const { copies, rest } = copiesOf(items, { weeks: ["2026-12-28", "2027-02-15"], after: "", first: 200 });
+  assert.deepEqual(rest.weeks, []);
   assert.deepEqual(
     copies.map(({ from, date, start, end }) => [from, date, start / 60, end / 60]),
     [
       ["休業", "2026-12-30", 0, 24],
       ["朝", "2026-12-30", 9, 11],
-      ["夜", "2026-12-30", 19, 21],
       ["同じ時刻", "2026-12-30", 19, 21],
+      ["夜", "2026-12-30", 19, 21],
       ["日曜", "2027-01-03", 22, 24],
       ["休業", "2027-02-17", 0, 24],
       ["朝", "2027-02-17", 9, 11],
-      ["夜", "2027-02-17", 19, 21],
       ["同じ時刻", "2027-02-17", 19, 21],
+      ["夜", "2027-02-17", 19, 21],
       ["日曜", "2027-02-21", 22, 24],
     ],
   );
-  assert.deepEqual(copies[2], {
+  assert.deepEqual(copies[3], {
     kind: "event",
     from: "夜",
     date: "2026-12-30",
     start: h(19),
     end: h(21),
     courtIds: ["A", "B"],
-    n: 602,
+    n: 203,
   });
   assert.equal(copies[0]?.kind, "closure");
 });
 
-test("1 度に並べるのは、週の区切りで 100 回まで。入りきらない週は残り、続けて並べても、番号が重ならない", () => {
-  const items = (count: number) => Array.from({ length: count }, (_, i) => source(`${i}`, "2026-12-23", h(9), h(10)));
-  const weeks = targetWeeks("2026-12-21", "2026-12-23");
-  /** 残りの週が無くなるまで続けて並べたときの、週の数と、回の番号 */
-  const parts = (count: number, left = weeks): { weeks: number; numbers: number[] }[] => {
-    const { copies, rest } = copiesOf(items(count), left);
-    assert.deepEqual([...new Set(copies.map(({ date }) => mondayOf(date))), ...rest], left);
-    const part = { weeks: left.length - rest.length, numbers: copies.map(({ n }) => n) };
-    return rest.length ? [part, ...parts(count, rest)] : [part];
+/** 水曜の 9 時から、同じ時刻の予定を count 個。ID の順に並ぶ */
+const many = (count: number) =>
+  Array.from({ length: count }, (_, i) => source(String(i).padStart(3, "0"), "2026-12-23", h(9), h(10)));
+const WEEKS = targetWeeks("2026-12-21", "2026-12-23");
+const START: Rest = { weeks: WEEKS, after: "", first: 0 };
+/** 残りが無くなるまで続けて並べたときの、1 度ごとの回（週ともとの予定）と番号 */
+function parts(items: CopySource[], from = START): { copies: string[]; numbers: number[] }[] {
+  const { copies, rest } = copiesOf(items, from);
+  const part = {
+    copies: copies.map((copy) => `${mondayOf(copy.date)} ${copy.from}`),
+    numbers: copies.map(({ n }) => n),
   };
-  const sizes = (count: number) => parts(count).map((part) => part.weeks);
-  assert.deepEqual([sizes(12), sizes(13), sizes(25), sizes(50)], [[8], [7, 1], [4, 4], [2, 2, 2, 2]]);
-  assert.deepEqual([sizes(51), sizes(100)], [Array(8).fill(1), Array(8).fill(1)]);
-  for (const count of [12, 13, 33, 100]) {
-    const numbers = parts(count).flatMap((part) => part.numbers);
-    assert.deepEqual([numbers.length, new Set(numbers).size], [8 * count, 8 * count]);
+  return rest.weeks.length ? [part, ...parts(items, rest)] : [part];
+}
+
+test("1 度に並べるのは 100 回まで。1 週が 100 回までなら週の区切りで分け、超えるなら週の途中でも分けて、すべての回を 1 回ずつ並べる", () => {
+  const sizes = (count: number) => parts(many(count)).map(({ copies }) => copies.length);
+  const each = (times: number, size: number) => Array.from({ length: times }, () => size);
+  assert.deepEqual([sizes(12), sizes(13), sizes(25), sizes(50)], [[96], [91, 13], [100, 100], each(4, 100)]);
+  assert.deepEqual([sizes(51), sizes(100)], [each(8, 51), each(8, 100)]);
+  assert.deepEqual(
+    [sizes(101), sizes(105)],
+    [
+      [...each(8, 100), 8],
+      [...each(8, 100), 40],
+    ],
+  );
+  assert.deepEqual(sizes(250), each(20, 100));
+  for (const count of [12, 13, 33, 100, 101, 250]) {
+    const all = parts(many(count));
+    const expected = WEEKS.flatMap((week) => many(count).map(({ id }) => `${week} ${id}`));
+    assert.deepEqual(
+      all.flatMap(({ copies }) => copies),
+      expected,
+      `週 ${count} 回`,
+    );
+    const numbers = all.flatMap((part) => part.numbers);
+    assert.equal(new Set(numbers).size, numbers.length);
     assert.ok(numbers.every((n) => n >= 0 && n < COPY_NUMBERS));
   }
-  assert.deepEqual(copiesOf([], weeks), { copies: [], rest: [] }, "もとの予定が無ければ、残りも無い");
+  assert.deepEqual(copiesOf([], START), { copies: [], rest: { weeks: [], after: "", first: 100 } });
+});
+
+test("続きを並べる前に、もとの予定が減っても増えても、もう並べた回の後から、抜けずに続ける", () => {
+  const [week = "", next = ""] = WEEKS;
+  const { rest } = copiesOf(many(105), { ...START, weeks: [week, next] });
+  assert.deepEqual([rest.weeks, rest.first], [[week, next], 100]);
+  assert.deepEqual(leftOf(many(105), rest), { count: 5 + 105, date: "2026-12-30" });
+  const shown = (items: CopySource[], from = rest) => parts(items, from)[0]?.copies ?? [];
+  const ofWeek = (items: CopySource[]) => shown(items).filter((copy) => copy.startsWith(week));
+  const last = ["100", "101", "102", "103", "104"].map((id) => `${week} ${id}`);
+  // もう並べた回が 11 個減って 1 週が 100 回までになり、続きに 1 つ足された
+  const changed = [...many(105).slice(11), source("足した", "2026-12-27", h(9), h(10))];
+  assert.deepEqual(ofWeek(changed), [...last, `${week} 足した`]);
+  assert.equal(shown(changed).length, 6, "次の週は 95 回で、あと 94 回には入りきらない");
+  // はじめの週が無くなる前に日をまたいで、選べる週から外れても、次の週は、はじめから並べる
+  assert.deepEqual(shown(many(99), { ...rest, weeks: [next] }).slice(0, 2), [`${next} 000`, `${next} 001`]);
+  // 残っていた回が、すべて無くなった
+  const gone = { ...rest, weeks: [week] };
+  assert.deepEqual([shown(many(100), gone), leftOf(many(100), gone)], [[], null]);
 });
 
 const weekdays = [1, 2, 3, 4, 5, 6, 7];

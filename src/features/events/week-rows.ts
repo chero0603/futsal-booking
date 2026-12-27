@@ -13,6 +13,7 @@ import {
   type CopySource,
   MAX_COPIES,
   mondayOf,
+  type Rest,
   targetWeeks,
 } from "../../domain/week-copy.ts";
 import { type Period, WEEK, whenOf } from "../../domain/schedule.ts";
@@ -78,13 +79,27 @@ const rowsForm = z
  * 変えたか
  */
 type Entry = { row: Row; mark: "on" | "off" | "none"; changed: boolean };
-/** 確かめている複製。from はもとの週の月曜、run は回の番号、rest は、1 度に出せないので、この後に続ける週 */
-export type Plan = { from: string; run: string; entries: Entry[]; rest: string[] };
+/** 確かめている複製。from はもとの週の月曜、run は回の番号、rest は、1 度に出せないので、この後に続ける回 */
+export type Plan = { from: string; run: string; entries: Entry[]; rest: Rest };
 
-/** 「,」でつないだ週（sent）のうち、もとの週 from から選べるもの */
-export function weeksIn(from: string, sent = "") {
-  const chosen = sent.split(",");
-  return targetWeeks(from, dateOf(new Date())).filter((week) => chosen.includes(week));
+const restForm = z.object({
+  to: z.string(),
+  after: z.string(),
+  n: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(COPY_NUMBERS - MAX_COPIES),
+});
+/** 残りの回を、アドレスと画面の欄で持ち回る形 */
+export const restValues = ({ weeks, after, first }: Rest) => ({ to: weeks.join(","), after, n: String(first) });
+/** 送られた残りの回（restValues）。週は、もとの週 from から選べるものだけにする。形が違えば null */
+export function restIn(from: string, sent: Record<string, string | undefined>): Rest | null {
+  const { data } = restForm.safeParse(sent);
+  if (!data) return null;
+  const chosen = data.to.split(",");
+  const weeks = targetWeeks(from, dateOf(new Date())).filter((week) => chosen.includes(week));
+  return { weeks, after: data.after, first: data.n };
 }
 /** 送られた、もとの週。見られる週の月曜でなければ null */
 function sourceWeek(sent: string | undefined) {
@@ -100,9 +115,9 @@ export const FIELDS = {
   court: (n: number, courtId: string) => `court-${n}-${courtId}`,
 };
 
-/** もとの週の予定を、選んだ週（weeks）に並べる。どの回にも、はじめから印を付けておく */
-export function newPlan({ from, items }: Source, weeks: string[], run: string): Plan {
-  const { copies, rest } = copiesOf(items, weeks);
+/** もとの週の予定を、残りの回（left）から、1 度に出せるだけ並べる。どの回にも、はじめから印を付けておく */
+export function newPlan({ from, items }: Source, left: Rest, run: string): Plan {
+  const { copies, rest } = copiesOf(items, left);
   const entries = copies.map((copy) => ({
     row: { ...copy, id: crypto.randomUUID() },
     mark: "on" as const,
@@ -126,18 +141,19 @@ function fixed(o: OpenedFacility, row: Row, sent: Values): Row | null {
   const place = { start: start.data, end: end.data, courtIds: courts.map(({ id }) => id) };
   return isSamePlace(row, place) ? row : { ...row, ...place };
 }
-/** 確かめる画面から送られたもの。形が違うか、同じ番号か ID の回が 2 つあれば null（選べない週が rest にあれば、除く） */
+/** 確かめる画面から送られたもの。形が違うか、同じ番号か ID の回が 2 つあれば null（残りの週に、選べない週があれば、除く） */
 export function readPlan(o: OpenedFacility, sent: Values): Plan | null {
   const from = sourceWeek(sent["from"]);
   const run = z.uuid().safeParse(sent["run"]).data;
   const rows = z.string().transform(parseJson).pipe(rowsForm).safeParse(sent["rows"]).data;
-  if (!from || !run || !rows) return null;
+  const rest = from && restIn(from, sent);
+  if (!from || !run || !rows || !rest) return null;
   const entries = rows.flatMap((row): Entry[] => {
     const next = fixed(o, row, sent);
     const on = sent[FIELDS.on(row.n)];
     return next ? [{ row: next, mark: on === undefined ? "off" : on ? "on" : "none", changed: next !== row }] : [];
   });
-  return entries.length === rows.length ? { from, run, entries, rest: weeksIn(from, sent["rest"]) } : null;
+  return entries.length === rows.length ? { from, run, entries, rest } : null;
 }
 function parseJson(text: string): unknown {
   try {

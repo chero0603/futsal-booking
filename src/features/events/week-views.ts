@@ -112,7 +112,7 @@ function fixFields({ row }: Checked, { courts }: Choices, timesOf: Picker) {
 }
 
 /**
- * 作る回を確かめる。bad は入れられない回、weeks は作る回を週ごとに分けたもの。rest は、この分を作らずに残りの週に進むリンク（残りの週が
+ * 作る回を確かめる。bad は入れられない回、weeks は作る回を週ごとに分けたもの。rest は、この分を作らずに残りの回に進むリンク（残りの回が
  * 無ければ null）、left は、残りを作らずに結果を見るリンク（まだ 1 つも作っていなければ null）
  */
 export function checkBody(v: {
@@ -121,7 +121,7 @@ export function checkBody(v: {
   errors: FieldError[];
   /** 数と、まだ作っていないことの文 */
   lines: string[];
-  hidden: { from: string; run: string; rest: string; rows: string };
+  hidden: Record<string, string>;
   choices: Choices;
   bad: Checked[];
   badText: string;
@@ -170,7 +170,7 @@ ${v.weeks.some(({ entries }) => entries.some(({ isEdited }) => isEdited)) ? rech
     : ""
 }
 </form>
-${v.rest ? html`<p><a class="btn btn-plain" href="${v.rest}">作らずに、残りの週に進む</a></p>` : ""}
+${v.rest ? html`<p><a class="btn btn-plain" href="${v.rest}">作らずに、残りの回に進む</a></p>` : ""}
 <p><a href="${v.back}">週を選び直す</a></p>`;
 }
 

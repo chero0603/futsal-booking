@@ -1,12 +1,12 @@
 // 1 週間分のイベントと休業を、ほかの週にまとめて複製し、その回ごとに取り消す（docs/booking-staff.md「イベント」）。週を選ぶ → 作る回を
-// 確かめる → 作る、の順に進む。確かめている間の回は、画面の欄で持ち回る（week-rows.ts）。1 度に出しきれない週は、作った後に、同じ複製の
+// 確かめる → 作る、の順に進む。確かめている間の回は、画面の欄で持ち回る（week-rows.ts）。1 度に出しきれない回は、作った後に、同じ複製の
 // 続きとして確かめる（propose）。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
 import { z } from "zod";
 import { addDays, dateOf } from "../../domain/jst.ts";
 import { fullDate, longDate, WEEK, weekdayText } from "../../domain/schedule.ts";
 import { formatJst } from "../../domain/ua.ts";
-import { MAX_COPIES, mondayOf, targetWeeks } from "../../domain/week-copy.ts";
+import { leftOf, MAX_COPIES, mondayOf, type Rest, targetWeeks } from "../../domain/week-copy.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
@@ -27,7 +27,8 @@ import {
   type Plan,
   readPlan,
   readSource,
-  weeksIn,
+  restIn,
+  restValues,
 } from "./week-rows.ts";
 import { checkBody, runBody, weekBody } from "./week-views.ts";
 
@@ -36,12 +37,12 @@ export const weekCopy = new Hono<AppEnv>();
 const PATH = "/staff/t/:id/events/week";
 const listOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/events`;
 const topOf = (o: OpenedFacility) => `${listOf(o)}/week`;
-/** 残りの週（rest）の、確かめる画面 */
+/** 残りの回（rest）を、確かめる画面 */
 const restOf = (o: OpenedFacility, { from, run, rest }: Plan) =>
-  `${topOf(o)}?from=${from}&to=${rest.join(",")}&run=${run}`;
-/** 作り終えた後に進む先。done は、知らせる文のコード。残りの週があれば、続けて確かめる */
+  `${topOf(o)}?${new URLSearchParams({ from, ...restValues(rest), run }).toString()}`;
+/** 作り終えた後に進む先。done は、知らせる文のコード。残りの回があれば、続けて確かめる */
 const doneAt = (o: OpenedFacility, plan: Plan, done: "created" | "known") =>
-  plan.rest.length ? `${restOf(o, plan)}&done=${done}` : `${topOf(o)}/${plan.run}?done=${done}`;
+  plan.rest.weeks.length ? `${restOf(o, plan)}&done=${done}` : `${topOf(o)}/${plan.run}?done=${done}`;
 const page = (c: C, o: OpenedFacility, title: string, body: Html, status: 200 | 400 = 200) =>
   render(c, title, body, { frame: tenantFrame(c, o), form: true, status });
 
@@ -113,10 +114,10 @@ weekCopy.get(
   opened((c, o) => {
     const from = askedWeek(c.req.query("from"));
     const run = z.uuid().safeParse(c.req.query("run")).data;
-    const weeks = weeksIn(from, c.req.query("to"));
-    if (!run || !weeks.length) return weekPage(c, o, from);
+    const rest = restIn(from, c.req.query());
+    if (!run || !rest?.weeks.length) return weekPage(c, o, from);
     const { notice } = doneNotice(c, REST_NOTICES);
-    return propose(c, o, from, weeks, run, notice ? info(notice) : null);
+    return propose(c, o, from, rest, run, notice ? info(notice) : null);
   }),
 );
 
@@ -129,24 +130,19 @@ function begin(c: C, o: OpenedFacility, sent: Values) {
   const from = askedWeek(sent["from"]);
   const weeks = targetWeeks(from, dateOf(new Date())).filter((week) => sent[weekField(week)]);
   return weeks.length
-    ? propose(c, o, from, weeks, crypto.randomUUID())
+    ? propose(c, o, from, { weeks, after: "", first: 0 }, crypto.randomUUID())
     : weekPage(c, o, from, { sent, errors: errorOn("to", "作る週を、1 つ以上選んでください。") });
 }
 
-/** もとの週 from の予定を、週 weeks に並べて、確かめる画面を出す。入りきらない週は、その後に続ける。run は回の番号 */
-async function propose(c: C, o: OpenedFacility, from: string, weeks: string[], run: string, notice: Notice = null) {
-  const source = await readSource(c, o, from);
-  const { length } = source.items;
-  const sent = Object.fromEntries(weeks.map((week) => [weekField(week), "1"]));
-  if (length > MAX_COPIES) return weekPage(c, o, from, { sent, errors: errorOn("to", tooMany(length)) });
-  const plan = newPlan(source, weeks, run);
+/** もとの週 from の予定を、残りの回（left）から並べて、確かめる画面を出す。入りきらない回は、その後に続ける。run は回の番号 */
+async function propose(c: C, o: OpenedFacility, from: string, left: Rest, run: string, notice: Notice = null) {
+  const plan = newPlan(await readSource(c, o, from), left, run);
   const found = await check(c, o, plan);
   if (found.run?.canceled) return c.redirect(`${topOf(o)}/${run}`);
   if (found.entries.length) return checkPage(c, o, plan, found, notice);
+  const sent = Object.fromEntries(left.weeks.map((week) => [weekField(week), "1"]));
   return found.run ? c.redirect(doneAt(o, plan, "known")) : weekPage(c, o, from, { sent });
 }
-const tooMany = (count: number) =>
-  `この週には、イベントと休業が ${count} 回あります。まとめて複製できるのは、1 週に ${MAX_COPIES} 回までです。イベントの画面か台帳の「複製する」から、1 つずつ作ってください。`;
 
 // ---------- 作る回を確かめる ----------
 
@@ -168,6 +164,7 @@ function checkPage(
   const amount = amountOf(countIn(chosen.map(({ row }) => row)));
   const off = good.length - chosen.length;
   const isUsable = (id: string) => surfaces.some((court) => court.id === id);
+  const left = leftOf(source.items, rest);
   const body = checkBody({
     action: topOf(o),
     notice,
@@ -175,13 +172,13 @@ function checkPage(
     lines: [
       `作る回 ${chosen.length} 回${amount && `（${amount}）`}・入れられない回 ${bad.length} 回`,
       made ? `まだ ${entries.length} 回は、作っていません。` : "まだ、何も作っていません。",
-      ...(rest[0]
+      ...(left
         ? [
-            `回が多いので、選んだ週を分けて出しています。残りの ${rest.length} 週（${fullDate(rest[0])}から）は、この後に確かめます。`,
+            `回が多いので、${MAX_COPIES} 回までずつに分けて出しています。残りの ${left.count} 回（${fullDate(left.date)}から）は、この後に確かめます。`,
           ]
         : []),
     ],
-    hidden: { from, run, rest: rest.join(","), rows: JSON.stringify(entries.map(({ row }) => row)) },
+    hidden: { from, run, ...restValues(rest), rows: JSON.stringify(entries.map(({ row }) => row)) },
     choices: {
       times,
       courts: o.facility.courts
@@ -196,7 +193,7 @@ function checkPage(
       entries: list,
     })),
     bookings: bookingsOf(o, source, `もとの週（${weekText(from)}）`),
-    rest: rest.length ? restOf(o, plan) : null,
+    rest: left && restOf(o, plan),
     left: made ? `${topOf(o)}/${run}` : null,
     back: `${topOf(o)}?from=${from}`,
   });
@@ -268,10 +265,10 @@ const DONE_NOTICES = new Map([
   ["known", "もう作ってある回は、変えていません。直すか、やめるときは、その回を開いてください。"],
   ["canceled", "複製を取り消しました。"],
 ]);
-/** 残りの週を、続けて確かめる画面に出す文 */
+/** 残りの回を、続けて確かめる画面に出す文 */
 const REST_NOTICES = new Map([
-  ["created", "作りました。続けて、残りの週を確かめてください。"],
-  ["known", "もう作ってある回は、変えていません。続けて、残りの週を確かめてください。"],
+  ["created", "作りました。続けて、残りの回を確かめてください。"],
+  ["known", "もう作ってある回は、変えていません。続けて、残りの回を確かめてください。"],
 ]);
 type Run = NonNullable<Awaited<ReturnType<C["var"]["store"]["weekCopies"]["find"]>>>;
 /** 回を開いて、run に進む。無い回と、ほかの施設の回は 404 */
