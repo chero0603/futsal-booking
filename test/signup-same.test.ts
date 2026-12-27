@@ -1,11 +1,11 @@
 // 新規登録（LINE・Google）で入れたメールアドレスが会員のものかどうかが、コードの画面から分からないこと（docs/rules.md「会員登録の流れ」）。会員のいる
-// アドレスといないアドレスで、同じ操作の応答をまるごと比べる。コードの確かめが重なったとき・途中で障害が起きたとき・ログインの画面からも
-// コードを送っていたとき。重ならないときの文と、持ち主に届くお知らせは test/signup-screens.test.ts
+// アドレスといないアドレスで、同じ操作の応答と、D1 への問い合わせをまるごと比べる。ログインの画面でも同じアドレスを入れたとき（行き来しても）・
+// コードの確かめが重なったとき・途中で障害が起きたとき。重ならないときの文と、持ち主に届くお知らせは test/signup-screens.test.ts
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { addMember, answerAs, MINUTE, signInWith, type Tab, TARO } from "./flows.ts";
+import { addMember, answerAs, CODE_REFUSED, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const GUEST = "new@example.jp";
@@ -58,7 +58,10 @@ async function failFrom(app: App, at: number, run: () => Promise<unknown>) {
 /** 違うコード。アドレスを入れた人に届いたかもしれないコードとは、重ならないようにする */
 const wrongFor = (app: App) => (app.mails().some(({ subject }) => subject.includes("000000")) ? "111111" : "000000");
 
-/** 登録の画面から email を入れて、コードの画面へ進んだ人。見えた応答（アドレスと、入れた違うコードは伏せる）と、届いたメールの数を残す */
+/**
+ * LINE で会員登録を始めた人。登録の画面と、ログインの画面に、email を入れる。見えた応答（アドレスと、入れた違うコードは伏せる）と、届いた
+ * メールの数、メールを送らなかったときの問い合わせを残す（送ったときは、送る時間のほうがずっと長いので、応答の速さでは比べられない）
+ */
 async function visitor(t: TestContext, app: App, email: string) {
   const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
   const tab = app.browser();
@@ -66,16 +69,28 @@ async function visitor(t: TestContext, app: App, email: string) {
   answer.mock.restore();
   const before = app.mails().length;
   const seen: object[] = [];
-  const steps = {
+  const miss = () => tab.post("/signup/verify", { otp: wrongFor(app) });
+  const steps: Record<string, () => ReturnType<typeof tab.get>> = {
     enter: () => tab.post("/signup", { username: "はなこ", email }),
     open: () => tab.get("/signup/verify"),
     resend: () => tab.post("/signup/resend"),
-    miss: () => tab.post("/signup/verify", { otp: wrongFor(app) }),
+    miss,
+    "login:enter": () => tab.post("/login/email", { email }),
+    "login:open": () => tab.get("/login/email/code"),
+    "login:resend": () => tab.post("/login/email/resend"),
+    "login:miss": () => tab.post("/login/email/verify", { otp: wrongFor(app) }),
   };
-  const watch = async (...names: (keyof typeof steps)[]) => {
-    for (const step of names) {
-      const { status, location, headers, text } = await steps[step]();
-      assert.ok(!location?.startsWith("/login"), "登録の途中でなくなっている");
+  /** names（空白で区切り、「*4」なら 4 回）の操作を、順に行う */
+  const watch = async (names: string) => {
+    for (const step of listed(names)) {
+      const sent = app.mails().length;
+      const queries: string[] = [];
+      app.hook.before = (sql, batch) => {
+        queries.push(batch?.join(";") ?? sql);
+      };
+      const { status, location, headers, text } = await (steps[step] ?? assert.fail(step))();
+      app.hook.before = () => {};
+      assert.ok(!location?.startsWith("/login?"), "登録の途中でなくなっている");
       const shown = text.replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
       seen.push({
         step,
@@ -84,12 +99,18 @@ async function visitor(t: TestContext, app: App, email: string) {
         headers: [...headers.keys()],
         text: shown.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
         mails: app.mails().length - before,
+        queries: app.mails().length > sent ? "送った" : queries,
       });
     }
   };
-  await watch("enter");
-  return { seen, watch, miss: steps.miss };
+  return { seen, watch, miss };
 }
+/** 空白で区切った操作の名前。「miss*4」は、4 つ並べる */
+const listed = (names: string) =>
+  names.split(" ").flatMap((name) => {
+    const [step = "", times = "1"] = name.split("*");
+    return Array<string>(Number(times)).fill(step);
+  });
 
 /** 本人がログインの画面で頼んだコードを、使わずに残しているか。recent は、その送ったすぐ後なので、会員登録では何も送られない */
 type Login = "unused" | "recent";
@@ -104,28 +125,20 @@ async function journey(
 ) {
   for (const table of ["verification", "throttle"]) app.db.exec(`DELETE FROM "${table}"`);
   t.mock.timers.setTime(T0);
-  const other = app.browser();
-  await other.post("/login/email", { email });
+  await app.browser().post("/login/email", { email });
   if (login === "unused") t.mock.timers.setTime(T0 + MINUTE);
   const { seen, watch, miss } = await visitor(t, app, email);
+  await watch("enter");
   await disturb(miss);
-  await watch("open", "miss");
-  // すぐ後のときは、使えなくなるまでこの画面で間違え続けると、文が違う（以前からの問題。#180）ので、ログインの画面で使えなくする
-  if (login === "recent") await burn(other, wrongFor(app));
-  else await watch("miss", "miss", "miss");
+  await watch("open miss*4");
   // 使えなくなった後。間隔の途中と、明けた後
-  await watch("open", "miss", "resend", "enter", "open");
+  await watch("open miss resend enter open");
   t.mock.timers.setTime(T0 + 3 * MINUTE + 1);
-  await watch("enter", "open");
+  await watch("enter open");
   // 期限が切れた後
   t.mock.timers.setTime(T0 + 9 * MINUTE);
-  await watch("open", "resend", "miss");
+  await watch("open resend miss");
   return seen;
-}
-
-/** ログインの画面で間違え続けて、届いたコードを使えなくする */
-async function burn(tab: Tab, otp: string) {
-  for (let i = 0; i < 4; i++) await tab.post("/login/email/verify", { otp });
 }
 
 /**
@@ -173,21 +186,109 @@ for (const [login, name] of [
   });
 }
 
-test("会員登録: コードを確かめる間の D1 への問い合わせは、会員のアドレスでも同じ（応答の速さから分からないように）", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: T0 });
-  const queries = async (email: string) => {
-    const app = startApp(t);
-    addMember(app);
-    const { miss } = await visitor(t, app, email);
-    const seen: string[] = [];
-    app.hook.before = (sql) => {
-      seen.push(sql);
+/**
+ * 登録の画面とログインの画面の、操作の並び。「+31」は 31 秒進める（再送の間隔は、1 回目が 30 秒、2 回目が 60 秒。コードは 300 秒で切れる）。
+ * owner は、本人が、最後に届いたログインのコードを、自分の端末で使う。owner:late は、登録の画面で間違えすぎた後に使う（会員だけがログインでき、
+ * 会員のいないアドレスでは断られる）。前に届いたほうを使うときと、登録の画面から送ったコードをログインの画面で使うときは、待ち秒数の違いを
+ * 受け入れているので、比べない（docs/security.md「残る危険」）
+ */
+const BOTH = {
+  ログインの画面で送ったすぐ後: "login:enter enter open miss*4 open resend enter open",
+  "ログインの画面で送ったすぐ後に、登録の画面で期限が切れる": "login:enter enter +301 open miss*2",
+  "ログインの画面で 2 回間違えてから": "login:enter login:miss*2 enter miss*4",
+  ログインの画面で間違えすぎてから: "login:enter login:miss*4 enter miss*4 +31 enter miss*4",
+  "ログインの画面で送ってから 2 分後": "login:enter +120 enter miss*4 +181 miss login:miss",
+  "登録の画面で送ったすぐ後に、ログインの画面へ": "enter login:enter login:open login:miss*4 miss",
+  "登録の画面で送ってから、ログインの画面で期限が切れる": "enter login:enter +301 login:miss*2",
+  "登録の画面で間違えすぎてから、ログインの画面へ": "login:enter enter miss*4 login:miss*2",
+  "登録の画面で間違えすぎてから、ログインの画面で送り直す":
+    "login:enter enter miss*4 +31 login:resend miss login:miss*4 enter miss",
+  "登録の画面で送り直してから、先に送ったほうの期限が切れる":
+    "login:enter enter +31 resend login:open +270 login:miss miss +31 login:miss miss",
+  本人がコードを使った後: "login:enter enter miss owner open miss*4 login:enter login:miss",
+  "登録の画面で送り直した後に、本人がコードを使う":
+    "login:enter +31 enter miss owner open miss login:miss resend miss*4 login:miss",
+  "登録の画面で間違えすぎた後に、本人がコードを使う":
+    "login:enter enter miss*4 owner:late open login:open miss*2 login:miss enter login:enter login:miss",
+  "登録の画面で送り直して、間違えすぎた後に、本人がコードを使う":
+    "login:enter +31 enter miss*4 owner:late open login:open miss resend miss*4 login:miss",
+  "登録とログインの画面で、合わせて 3 回間違えた後に、本人がコードを使う":
+    "login:enter login:miss*2 enter miss owner:late open login:open login:miss*2 resend miss",
+};
+
+for (const [name, steps] of Object.entries(BOTH))
+  test(`ログインの画面と会員登録の画面に、同じアドレスを入れても、会員のアドレスか分からない（${name}）`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const views = async (email: string) => {
+      t.mock.timers.setTime(T0);
+      const app = startApp(t);
+      addMember(app);
+      const { seen, watch } = await visitor(t, app, email);
+      for (const step of listed(steps)) {
+        if (step.startsWith("+")) t.mock.timers.setTime(Date.now() + Number(step) * 1000);
+        else if (step.startsWith("owner")) {
+          const guestNext = step === "owner" ? "/signup" : null;
+          assert.equal(await useCode(app, email), email === TARO ? "/mypage" : guestNext, step);
+        } else await watch(step);
+      }
+      return seen;
     };
-    await miss();
-    app.hook.before = () => {};
-    return seen;
+    const guest = await views(GUEST);
+    assert.deepEqual(await views(TARO), guest);
+    assert.ok(JSON.stringify(guest).includes(CODE_REFUSED), "間違えていない");
+  });
+
+test("本人がコードを使う途中の、どこで登録の画面の 3 回目の間違いが重なっても、待ち秒数から、会員のアドレスか分からない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const possible = async (email: string) => {
+    const views = new Set<string>();
+    let place = 0;
+    for (let isHit = true; isHit; place++) {
+      const app = startApp(t);
+      addMember(app);
+      const owner = app.browser();
+      await owner.post("/login/email", { email });
+      const otp = lastCode(app);
+      const { seen, watch, miss } = await visitor(t, app, email);
+      await watch("enter miss*2");
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ === place) await miss();
+      };
+      await owner.post("/login/email/verify", { otp });
+      app.hook.before = () => {};
+      isHit = count > place;
+      await watch("open");
+      views.add(JSON.stringify(seen.at(-1)));
+    }
+    assert.ok(place > 8, `${email} ${place}: 途中に重ねていない`);
+    return [...views];
   };
-  const guest = await queries(GUEST);
-  assert.ok(guest.length > 10, String(guest.length));
-  assert.deepEqual(await queries(TARO), guest);
+  const guest = await possible(GUEST);
+  assert.equal(guest.length, 1, "重なる所で、見え方が違う");
+  assert.deepEqual(await possible(TARO), guest);
+});
+
+/** 本人が、email に最後に届いたログインのコードを、自分の端末のログインの画面で使う。移った先を返す（断られたら null） */
+async function useCode(app: App, email: string) {
+  const code = app.mails().findLast(({ to, subject }) => to === email && subject.includes("コード"))?.subject;
+  const owner = app.browser();
+  await owner.post("/login/email", { email });
+  const { location } = await owner.post("/login/email/verify", { otp: /\d{6}/.exec(code ?? "")?.[0] ?? "" });
+  return location;
+}
+
+test("ログインの画面で送ったコードは、登録の画面で同じアドレスを入れた人が、何度間違えて、送り直しても、会員本人が使える", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const app = startApp(t);
+  addMember(app);
+  const owner = app.browser();
+  await owner.post("/login/email", { email: TARO });
+  const otp = lastCode(app);
+  const { watch } = await visitor(t, app, TARO);
+  await watch("enter miss*8");
+  t.mock.timers.setTime(T0 + MINUTE);
+  await watch("resend miss*4");
+  assert.equal((await owner.post("/login/email/verify", { otp })).location, "/mypage");
+  assert.deepEqual(rows(app, "session", "userId"), [["u1"]]);
 });

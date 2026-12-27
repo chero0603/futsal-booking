@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { mailEnabled, SUSPENDED } from "../../domain/member.ts";
 import { cookieOptions } from "../../domain/session.ts";
 import { SIGNUP_REQUIRED } from "../../domain/signup.ts";
-import { otpError, redirectWithCookies, signInWithCode } from "../../http/auth-response.ts";
+import { CODE_REFUSED, redirectWithCookies, signInWithCode } from "../../http/auth-response.ts";
 import { clearCookie, cookieEmail } from "../../http/code-cookies.ts";
 import { startCode } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -91,7 +91,7 @@ emailLogin.post("/login/email/verify", async (c) => {
       clearCookie(c, OTP_COOKIE);
       return c.redirect(withNext("/login", next, { error: SUSPENDED }));
     }
-    return loginCodePage(c, email, { errors: errorOn("otp", otpError(code)), otp });
+    return loginCodePage(c, email, { errors: errorOn("otp", CODE_REFUSED), otp });
   }
   await confirm(c);
   return redirectWithCookies(c, next ?? "/mypage", res.headers);
