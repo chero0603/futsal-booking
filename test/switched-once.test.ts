@@ -11,13 +11,16 @@ import {
   addAccount,
   addAdmin,
   addAdminPasskey,
+  addOther,
   addStaff,
   lastCode,
+  MINUTE,
   OWNER,
   rows,
   screen,
   sentBy,
   signedIn,
+  signedInStaff,
   signIn,
   staffTab,
   type Tab,
@@ -88,6 +91,51 @@ test("替わったという知らせは、見せ直した画面を開いたと�
   const invalid = await tab.post("/email/change", { member: "u1", email: "x" });
   assert.deepEqual([invalid.status, told(invalid)], [400, 0]);
   assert.equal(told(await tab.get("/email/change")), 1);
+});
+
+test("替わったという知らせは、見せ直す前の本人の確認をやめたら、その後に自分で開いた画面には出ない。確かめて進めば出る", async (t) => {
+  const { app, tab } = await signedIn(t);
+  t.mock.timers.tick(11 * MINUTE);
+  const refuse = async () => {
+    const { page, url } = await land(tab, await tab.post("/account/delete", { member: "u2" }));
+    assert.deepEqual([url, told(page)], ["/reauth", 0]);
+  };
+  await refuse();
+  await tab.get("/reauth/cancel");
+  await tab.get("/account/delete");
+  await tab.post("/reauth/email");
+  await app.settle();
+  const own = await land(tab, await tab.post("/reauth/email/verify", { otp: lastCode(app) }));
+  assert.deepEqual([own.url, told(own.page)], ["/account/delete", 0]);
+
+  t.mock.timers.tick(11 * MINUTE);
+  await refuse();
+  await tab.post("/reauth/email");
+  await app.settle();
+  const resumed = await land(tab, await tab.post("/reauth/email/verify", { otp: lastCode(app) }));
+  assert.deepEqual([resumed.url, told(resumed.page)], ["/account/delete", 1]);
+});
+
+test("会員の画面: 替わったという知らせは、見せ直した画面を開かないままログアウトして、次にログインした人には出ない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addOther(app);
+  await tab.post("/email/change", { member: "u9" });
+  await tab.post("/logout");
+  await signIn(app, tab, "jiro@example.jp");
+  const next = await tab.get("/email/change");
+  assert.deepEqual([next.status, told(next)], [200, 0]);
+});
+
+test("スタッフの画面: 替わったという知らせは、見せ直した画面を開かないままログアウトして、次にログインした人には出ない", async (t) => {
+  const { app, tab: staff } = await signedInStaff(t);
+  addStaff(app, "s2", "next@example.jp", "t1", "owner");
+  await staff.get(refused("/staff/passkey"));
+  await staff.post("/staff/logout");
+  await staff.post("/staff/login", { email: "next@example.jp" });
+  await app.settle();
+  await staff.post("/staff/login/verify", { otp: lastCode(app) });
+  const passkey = await staff.get("/staff/passkey");
+  assert.deepEqual([passkey.status, told(passkey)], [200, 0]);
 });
 
 test("予約の画面: 替わったという知らせは、読み込み直しても、アプリで開き直しても、もう一度は出ない", async (t) => {

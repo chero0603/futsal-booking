@@ -37,8 +37,8 @@ adminLogin.route(
 );
 
 adminLogin.get("/admin/passkey", async (c) => {
-  if (isRefused(c)) return reopen(c, "/admin/passkey");
   const current = await adminSession(c);
+  if (isRefused(c)) return reopen(c, "/admin/passkey");
   if (!current || adminStep(current) !== "passkey") return moveOn(c, "/admin/login");
   const { id, email } = current.user;
   if (await c.var.store.admins.hasPasskey(id)) return moveOn(c, "/admin/login");

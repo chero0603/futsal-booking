@@ -63,23 +63,34 @@ export async function readerMark(c: C) {
 }
 
 /**
- * 見せ直す画面のパスを、開くまで覚えておく Cookie。URL に印を付けると、読み込み直し・「戻る」・アプリの開き直しで、同じ知らせがもう一度
- * 出るため。本人の確認（requireFresh）を挟んでも残るように、それと同じ長さだけ置く
+ * 見せ直す画面のパスと、そのとき使っていた人の印を、開くまで覚えておく Cookie。URL に印を付けると、読み込み直し・「戻る」・アプリの開き
+ * 直しで、同じ知らせがもう一度出るため。本人の確認（requireFresh）を挟んでも残るように、それと同じ長さだけ置く。開かないままログアウト
+ * して、次にログインした人には、知らせを出さないように、人の印も比べる
  */
 const SWITCHED = "switched";
-/** 使う人が違ったときに、いまの人の画面（path）を見せ直す。開いた画面は、switchedNotice などで、1 回だけ理由を出す */
+const reopenedAt = async (c: C, pathname: string) => `${await readerMark(c)} ${pathname}`;
+/**
+ * 使う人が違ったときに、いまの人の画面（path）を見せ直す。開いた画面は、switchedNotice などで、1 回だけ理由を出す。スタッフとサービス
+ * 管理者の画面では、先にログインを読む（readerMark が、だれかを見分けられるように）
+ */
 export async function reopen(c: C, path: string) {
   const [pathname = ""] = path.split("?");
-  await c.var.cookies.set(c, SWITCHED, pathname, cookieOptions(c.env.config, FRESH_AGE_SEC));
+  const value = await reopenedAt(c, pathname);
+  await c.var.cookies.set(c, SWITCHED, value, cookieOptions(c.env.config, FRESH_AGE_SEC));
   return c.redirect(path);
 }
-const isReopened = async (c: C) => c.req.method === "GET" && (await c.var.cookies.get(c, SWITCHED)) === c.req.path;
+async function isReopened(c: C) {
+  const value = c.req.method === "GET" ? await c.var.cookies.get(c, SWITCHED) : null;
+  return value !== null && value === (await reopenedAt(c, c.req.path));
+}
 /** 開こうとした画面の代わりに、path へ移す。見せ直した画面なら、移った先で理由を出す */
 export const moveOn = async (c: C, path: string) => ((await isReopened(c)) ? reopen(c, path) : c.redirect(path));
+/** 見せ直すのをやめる（本人の確認をやめたとき）。後から自分で開いた画面に、理由を出さない */
+export const forgetReopened = (c: C) => clearCookie(c, SWITCHED);
 /** 理由を出すのは、見せ直した画面を、はじめて開いたときだけ */
 async function isFirstLook(c: C) {
   const first = await isReopened(c);
-  if (first) clearCookie(c, SWITCHED);
+  if (first) forgetReopened(c);
   return first;
 }
 /** パスキーの登録の画面のスクリプト（src/client/passkey.client.js）が、使う人が違って断られたときに開く URL か */

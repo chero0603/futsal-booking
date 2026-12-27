@@ -143,7 +143,7 @@ staff.post("/staff/invitations/:id/accept", async (c) => {
 });
 
 staff.get("/staff/passkey", async (c) => {
-  if (isRefused(c)) return reopen(c, "/staff/passkey");
+  if (isRefused(c) && (await staffSession(c))) return reopen(c, "/staff/passkey");
   const s = await requireStaff(c, { fresh: true, next: "/staff/passkey" });
   if (s instanceof Response) return s;
   const { id, email } = s.user;
