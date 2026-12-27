@@ -1,13 +1,13 @@
 // Git のフック（.githooks/）と、フックと CI が検査のコマンドを動かす kit/run.mjs。一時的なリポジトリで、本物のフックを動かす
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../../kit/config.ts";
-import { env } from "../env.ts";
+import { env, execPath } from "../env.ts";
 import { commit, configWith, git } from "./kit.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -88,5 +88,110 @@ test("kit/run.mjs は、ciInstall を書いていなければ install を、fast
     writeFileSync(file, JSON.stringify({ ...config, commands }));
     assert.deepEqual(run("ciInstall"), { status: 0, ran: ["install"] });
     assert.deepEqual(run("fast"), { status: 0, ran: ["check", "secrets"] });
+  });
+});
+
+/** withRepository のリポジトリを、フックの設定が無い新しいクローンと同じにして、依存を入れるコマンドを渡す */
+const withFreshClone = (
+  fn: (dir: string, install: () => { status: number | null; stderr: string; reinstalled: boolean }) => void,
+) =>
+  withRepository((dir) => {
+    git(dir, "config", "--unset", "core.hooksPath");
+    const file = join(dir, "kit.config.json");
+    const config: unknown = JSON.parse(readFileSync(file, "utf8"));
+    assert.ok(isRecord(config));
+    writeFileSync(file, JSON.stringify({ ...config, dependencyFiles: ["package.json", "package-lock.json"] }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+    writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
+    writeFileSync(join(dir, ".gitignore"), "/bin/\n/node_modules/\n");
+    // 偽の npm（レジストリに問い合わせない）。npm ci のときだけ、本物と同じ所に、入れたものの一覧を置く
+    const calls = join(dir, "bin/calls");
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(
+      join(dir, "bin/npm"),
+      `#!/bin/sh
+echo "$1" >> bin/calls
+case "$1" in
+--version) echo 11.21.3 ;;
+ci) mkdir -p node_modules && echo '{"packages":{}}' > node_modules/.package-lock.json ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    fn(dir, () => {
+      writeFileSync(calls, "");
+      const PATH = `${join(dir, "bin")}${delimiter}${env["PATH"] ?? ""}`;
+      const r = spawnSync(execPath, ["kit/npm-install.mjs"], { cwd: dir, encoding: "utf8", env: { ...env, PATH } });
+      const reinstalled = readFileSync(calls, "utf8").split("\n").includes("ci");
+      return { status: r.status, stderr: r.stderr, reinstalled };
+    });
+  });
+
+/** 検査が落ちるコミットを試し、できたかを返す（できなかったときは、先頭が動いていないことも確かめる） */
+const commitsBroken = (dir: string, text: string) => {
+  const before = git(dir, "rev-parse", "HEAD");
+  try {
+    commit(dir, { "fail-fast": text });
+    return true;
+  } catch {
+    assert.equal(git(dir, "rev-parse", "HEAD"), before);
+    return false;
+  }
+};
+
+test("新しいクローンで kit/npm-install.mjs だけを流しても、検査が落ちるコミットと、main への直接の push が止まる", () => {
+  withFreshClone((dir, install) => {
+    commit(dir);
+    assert.equal(commitsBroken(dir, "1"), true, "入れる前は、フックが動かない");
+    assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: true });
+    assert.equal(commitsBroken(dir, "2"), false);
+    commit(dir, { "fail-fast": null });
+    const origin = join(dir, "bin/origin.git");
+    git(dir, "init", "-q", "--bare", origin);
+    assert.throws(() => git(dir, "push", "-q", origin, "HEAD:refs/heads/main"), /main へは直接 push できません/);
+    git(dir, "push", "-q", origin, "HEAD:refs/heads/chore/work");
+  });
+});
+
+test("kit/npm-install.mjs は、依存を入れ直さないときも、フックの設定が無いか違えば入れる", () => {
+  withFreshClone((dir, install) => {
+    commit(dir);
+    assert.equal(install().reinstalled, true);
+    const breakers = [
+      ["config", "core.hooksPath", ".husky"],
+      ["config", "--unset", "core.hooksPath"],
+    ];
+    for (const [i, args] of breakers.entries()) {
+      git(dir, ...args);
+      assert.equal(commitsBroken(dir, `${i} 前`), true, "設定を外すと、フックが動かない");
+      assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: false });
+      assert.equal(commitsBroken(dir, `${i} 後`), false, args.join(" "));
+    }
+  });
+});
+
+test("kit/npm-install.mjs は、フックを設定できなければ、理由を出して 1 で終わる。もう設定してあれば、書き込まない", () => {
+  withFreshClone((dir, install) => {
+    // ほかの git が設定を書いている途中と同じ状態（読めるが、書けない）
+    const lock = join(dir, ".git/config.lock");
+    writeFileSync(lock, "");
+    const failed = install();
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /コミット前の検査.*効きません.*could not lock config file/s);
+    rmSync(lock);
+    assert.equal(install().status, 0);
+    writeFileSync(lock, "");
+    assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: false });
+    assert.ok(existsSync(lock));
+  });
+});
+
+test("kit/npm-install.mjs は、ほかの worktree の準備が設定を書いているあいだは、止まらずに待ってから設定する", () => {
+  withFreshClone((dir, install) => {
+    commit(dir);
+    writeFileSync(join(dir, ".git/config.lock"), "");
+    spawn("sh", ["-c", "sleep 1; rm -f .git/config.lock"], { cwd: dir, stdio: "ignore" });
+    assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: true });
+    assert.equal(commitsBroken(dir, "1"), false);
   });
 });

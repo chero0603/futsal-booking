@@ -7,6 +7,8 @@
 //    スクリプトだけを npm rebuild で動かす。
 //    載っていない（許すとも断るとも書いていない）パッケージがスクリプトを持てば、どれも動かさずに止まる。npm がこの決まり
 //    （--strict-allow-scripts）を守る版でなければ、入れずに止まる
+// その前に、git のフック（.githooks/。コミット前の検査と、main への直接の push の拒否）を効くようにする。npm install なら
+// package.json の prepare が設定するが、ここではスクリプトを止めて入れるので prepare が動かず、抜けても気付けないため（#221）
 // npm audit fix・npm uninstall・npm dedupe・npm prune は、載っていないパッケージのスクリプトも動かす（npm 11.21.3）。
 // --package-lock-only を付けて依存のファイルだけを変え、このコマンドで入れる。--dangerously-allow-all-scripts（この確かめを外す指定）と
 // npm install -g（プロジェクトの .npmrc を読まない）は使わない
@@ -14,7 +16,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { stop } from "./command.mjs";
+import { setTimeout } from "node:timers/promises";
+import { git, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
 import { cleanInstall, lockfileProblems, needsCleanInstall } from "./npm.ts";
 
@@ -66,4 +69,19 @@ function install(dir) {
   if (problem) stop(problem);
   writeFileSync(record, `${JSON.stringify(hashes())}\n`);
 }
+
+// フックの置き場所。設定はクローンに 1 つで、すべての worktree が同じものを使うので、違うときだけ書く。同時に準備する
+// worktree など、ほかの git が設定を書いていて鍵を取れなければ、少し待って読むところからやり直す（3 秒まで）
+const HOOKS = ".githooks";
+for (let left = 30; git("config", "core.hooksPath").out !== HOOKS; left--) {
+  const set = git("config", "core.hooksPath", HOOKS);
+  if (set.ok) break;
+  if (left === 0) {
+    stop(
+      `git のフックの置き場所を ${HOOKS} にできませんでした。このままでは、コミット前の検査と main への直接の push の拒否が効きません。原因を直して、もう一度実行してください。\n${set.err}`,
+    );
+  }
+  await setTimeout(100);
+}
+
 for (const dir of new Set(config.dependencyFiles.map(dirname))) install(dir);
