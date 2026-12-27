@@ -13,8 +13,8 @@ export const IMPORT_KINDS = ["customers", "bookings", "closures"] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 /**
- * 1 回の処理で確かめて、入れられる行の数。無料プランの CPU の上限（10 ms）に収めるためで、日時・料金・重なりも確かめる予約と休業は、
- * お客さんの半分にする。スクリプトは、この数ずつに分けて送る
+ * 1 回の処理で確かめて、入れられる行の数。1 回にかかる CPU を減らすためで（無料プランの上限は 10 ms）、日時・料金・重なりも確かめる
+ * 予約と休業は、お客さんの半分にする。スクリプトは、この数ずつに分けて送る
  */
 export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings: 50, closures: 50 };
 
