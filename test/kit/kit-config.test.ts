@@ -135,6 +135,8 @@ test("審査の前の関門（ready）は、書くならコマンドの配列と
   const commands = [{ command: "npm test" }];
   assert.equal(problems({ commands }), null);
   assert.equal(problems({ commands: [{ command: "npm test", unless: ["docs/**"] }], repeat }), null);
+  assert.equal(problems({ commands, timeoutMinutes: 0.5 }), null);
+  assert.match(problems({ commands, timeoutMinutes: 0 }) ?? "", /ready\.timeoutMinutes/);
   assert.match(problems({ commands: ["npm test"] }) ?? "", /ready\.commands\[0\]\.command/);
   assert.match(problems({ commands: [] }) ?? "", /ready\.commands/);
   assert.match(problems({ repeat }) ?? "", /ready\.commands/);

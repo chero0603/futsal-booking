@@ -88,6 +88,25 @@ test("合否: 落ちたのが読み込みの失敗だけなら止め、ほかの
   }
 });
 
+test("修正前のコードで、Error の行を出さずに落ちたテスト（時間切れ・ほかの名前の例外・途中の終了）も、症状の再現と数える", (t) => {
+  const start =
+    'import { test } from "node:test";\nimport { add } from "../src/add.ts";\nconst ok = add(1, 2) === 3;\n';
+  const files = {
+    "src/add.ts": FIXED,
+    "src/added.ts": "export const added = 1;\n",
+    "test/added.test.ts": 'import { added } from "../src/added.ts";\nif (added !== 1) throw new Error("違う");\n',
+  };
+  for (const [name, body] of [
+    ["時間切れ", 'test("症状", { timeout: 200 }, () => new Promise((done) => setTimeout(done, ok ? 0 : 400)));'],
+    ["ほかの名前", 'test("症状", () => { if (!ok) throw Object.assign(new Error("症状"), { name: "Refused" }); });'],
+    ["途中の終了", 'test("症状", () => { if (!ok) process.exit(3); });'],
+  ] as const) {
+    const r = check(t, { ...files, "test/symptom.test.ts": `${start}${body}\n` });
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.match(r.stdout, /ERR_MODULE_NOT_FOUND/, "読み込みで落ちたファイルもある");
+  }
+});
+
 /**
  * main に誤りのある src/add.ts がある一時的なリポジトリで、files（null は消す）をコミットした fix/ の PR を確かめる。
  * installed は、作業ツリーで依存（パッケージ tool）を入れてあるディレクトリ

@@ -45,14 +45,25 @@ export function mutationRanges(diff: string, target: Target): string[] {
 export const wholeRanges = (files: string[], target: Target, read: (file: string) => string) =>
   files.filter((file) => isTarget(file, target)).map((file) => `${file}:1-${read(file).split("\n").length}`);
 
+/** ファイルの名前から、ディレクトリと、拡張子（end があれば、その前まで）を除いたもの */
+const nameOf = (file: string, end = "") => new RegExp(`([^/]+)${end}\\.\\w+$`).exec(file)?.[1];
+
 /**
- * 対象のファイル files のうち、変えたファイル changed に関わるもの: 変えたものと、同じ名前のテスト（<名前>.test.*）を変えたもの。
- * shared（変えたら測り直すファイル）を変えていれば全部。ほかのファイルを通した影響は、全部に当てる CI で測る
+ * 対象のファイル files のうち、変えたファイル changed に関わるもの: 変えたものと、それを確かめるテスト（tests。無ければ、同じ名前の
+ * テスト <名前>.test.*）を変えたもの。shared（変えたら測り直すファイル）を変えていれば全部。ほかのファイルを通した影響は、全部に
+ * 当てる CI で測る
  */
-export function relatedFiles(files: string[], changed: string[], shared: string[] = []): string[] {
+export function relatedFiles(
+  files: string[],
+  changed: string[],
+  { shared = [], tests = {} }: { shared?: string[]; tests?: Record<string, string[]> },
+): string[] {
   if (changed.some((file) => inAny(shared, file))) return files;
-  const tested = new Set(changed.flatMap((file) => /([^/]+)\.test\.\w+$/.exec(file)?.[1] ?? []));
-  return files.filter((file) => changed.includes(file) || tested.has(/([^/]+)\.\w+$/.exec(file)?.[1] ?? ""));
+  const tested = new Set(changed.map((file) => nameOf(file, "\\.test")));
+  return files.filter(
+    (file) =>
+      changed.includes(file) || (tests[file]?.some((test) => changed.includes(test)) ?? tested.has(nameOf(file) ?? "")),
+  );
 }
 
 /** 残してよい生き残りの記録（リポジトリの直下のファイル。無ければ空とみなす）。kit/ ではなく、プロジェクトごとに持つ */

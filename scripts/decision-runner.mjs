@@ -1,21 +1,18 @@
-import { globSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basename, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { collect, evaluate } from "../test/decision.ts";
 
+/** 判定のファイルごとの、それを確かめるテスト。同じ名前でないものは、kit.config.json の mutation.tests に書く */
 export const suites = {
   ...Object.fromEntries(
     globSync(["src/domain/**/*.ts", "src/usecases/**/*.ts"]).map((file) => [
       file.split(sep).join("/"),
-      [basename(file, ".ts")],
+      [`test/${basename(file, ".ts")}.test.ts`],
     ]),
   ),
-  "src/domain/booking-mail.ts": ["booking-mail", "push-text"],
-  "src/domain/fields.ts": ["fields", "kana", "phone", "field-rules"],
-  "src/domain/member.ts": ["member", "mail"],
-  "src/domain/push.ts": ["push-text"],
-  "kit/gate.ts": ["kit/verify-gate", "kit/merge-gate"],
+  ...JSON.parse(readFileSync(new URL("../kit.config.json", import.meta.url), "utf8")).mutation.tests,
 };
 
 class DecisionRunner {
@@ -44,7 +41,7 @@ class DecisionRunner {
     const timezone = process.env.TZ;
     try {
       for (const suite of suites[file]) {
-        const cases = await collect(() => import(`../test/${suite}.test.ts${query}`));
+        const cases = await collect(() => import(`../${suite}${query}`));
         for (const item of cases) {
           const failure = await evaluate([item]);
           if (failure) failures.push(suite + ": " + failure);

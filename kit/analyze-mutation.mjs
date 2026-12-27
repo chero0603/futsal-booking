@@ -1,5 +1,5 @@
-// 変異の計測。既定は --diff（既定ブランチとの分岐点から変えた行）。--changed は、変えたファイルと、同じ名前のテストを変えたファイルの
-// 全体（審査の前の関門が使う）。--all は対象の全体で、どの生き残りにも当たらない古い記録も知らせる（CI が使う）
+// 変異の計測。既定は --diff（既定ブランチとの分岐点から変えた行）。--changed は、変えたファイルと、それを確かめるテストを変えた
+// ファイルの全体（審査の前の関門が使う）。--all は対象の全体で、どの生き残りにも当たらない古い記録も知らせる（CI が使う）
 import { defaultBranch } from "./default-branch.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { inClone } from "./clone.mjs";
@@ -48,14 +48,14 @@ const names = (...args) =>
   git(...args)
     .split("\0")
     .filter(Boolean);
-/** 既定ブランチとの分岐点から変えたところの git diff */
-const fork = `origin/${defaultBranch()}...${head}`;
+/** 既定ブランチとの分岐点から変えたところ。--all では調べない（CI の decisions は、GitHub の認証を持たないため） */
+const fork = () => `origin/${defaultBranch()}...${head}`;
 const files = mode === "--diff" ? [] : names("ls-tree", "-r", "--name-only", "-z", head);
 const ranges = {
   "--all": () => wholeRanges(files, mutation, read),
   "--changed": () => {
-    const changed = names("diff", "--name-only", "-z", "--no-renames", fork);
-    return wholeRanges(relatedFiles(files, changed, mutation.shared), mutation, read);
+    const changed = names("diff", "--name-only", "-z", "--no-renames", fork());
+    return wholeRanges(relatedFiles(files, changed, mutation), mutation, read);
   },
   "--diff": () =>
     mutationRanges(
@@ -68,7 +68,7 @@ const ranges = {
         "--no-color",
         "--no-ext-diff",
         "--no-renames",
-        fork,
+        fork(),
         "--",
       ),
       mutation,

@@ -72,6 +72,8 @@ const primary = fetchDefault();
 const pr = reviewTarget(number, primary);
 const head = pr.headRefOid;
 const reviews = (pr.comments ?? []).filter((c) => roundOf(c.body));
+/** 自分の、前の回までの審査の結果のコメント（古い順） */
+let mine = [];
 /** 前の回に審査したコミット */
 let before = null;
 /** セキュリティの審査に最後に合格したコミット。無ければ null */
@@ -79,7 +81,7 @@ let secured = null;
 if (reviews.length) {
   const me = capture("gh", "api", "user", "--jq", ".login");
   if (!me.ok || !me.out) stop(`前の回までの審査を確かめられませんでした（${me.err}）。`);
-  const mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
+  mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
   const rounds = Math.max(0, ...mine.map(roundOf));
   before = reviewedCommit(mine.at(-1) ?? "");
   secured = passedCommit("セキュリティ", number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
@@ -88,6 +90,11 @@ if (reviews.length) {
 if (since && !before)
   stop(
     "前の回の審査の結果のコメントに、審査したコミットの行がありません。前の回の node kit/review-input.mjs が示した行を、コメントの末尾に足してください。",
+  );
+// 正しさの審査が終わっていない回の後に、手で変えたところだけを渡すと、最初の差分をだれも見ないまま合格になる
+if (since && !/^正しさ (?:合格|不合格)/m.test(mine.at(-1)))
+  stop(
+    `前の回に、正しさの審査が終わっていません（審査の結果のコメントに「正しさ 合格」か「正しさ 不合格」の行がありません）。終わっていれば、その行をコメントに足してください。終わっていなければ、node kit/review-input.mjs ${number} で、PR の全体を審査してください。`,
   );
 if (since && !before.startsWith(since)) stop(`前の回に審査したコミットは ${before} です（${since} ではありません）。`);
 const config = loadConfig();
@@ -182,9 +189,13 @@ writeFileSync(join(dir, `pr-${number}-head.txt`), verdict);
 // 2 回目以降の正しさの代わりの審査役に渡す指示。ほかの役には渡さないので、パスは標準エラー出力に出す
 if (since) {
   const path = join(dir, `pr-${number}-correctness.md`);
-  writeFileSync(path, correctnessPrompt(paths));
+  writeFileSync(path, correctnessPrompt(paths, run("git", ["rev-parse", "--show-toplevel"]).trim()));
   console.error(`正しさの代替に渡す指示: ${path}`);
 }
 console.error(`全審査に合格した場合だけ、審査結果コメントの末尾に次の行を付けてください。\n${verdict}`);
 console.error(`止める指摘があるときは、代わりに次の行を付けてください。\n${reviewedLine(head)}`);
+// 次の回は、この行で、審査の済んだ役と、合格を引き継ぐ役を見分ける
+console.error(
+  `そのコメントにも、役ごとの行を書いてください。合格した役は、返った判定と根拠の行をそのまま書き、不合格の役は「正しさ 不合格」の形で書きます。${since ? "やり直さない役は「要件 合格（前の回）」の形で書き、根拠の行は省きます。" : ""}`,
+);
 console.log(paths.join("\n"));

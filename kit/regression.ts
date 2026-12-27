@@ -41,10 +41,18 @@ const LOAD_ERROR = /ERR_MODULE_NOT_FOUND|does not provide an export named/;
 /** 例外の 1 行目（「SyntaxError: …」「Error [ERR_…]: …」「TypeError [Error]: …」） */
 const ERROR_LINE = /^\s*\w*Error(?: \[\w+\])?: .*$/gm;
 
-/** 落ちた出力 text の例外が、読み込みの失敗だけか */
+/** node:test の出力の終わりに並ぶ、落ちたテストの一覧の見出しと、1 つずつの始まり */
+const FAILED_LIST = /^✖ failing tests:$/m;
+const FAILED = /^✖ /gm;
+
+/**
+ * 落ちた出力 text の例外が、読み込みの失敗だけか。落ちたテストの数が例外の数より多ければ、例外の行を出さない落ち方（時間切れ、
+ * Error で終わらない名前の例外、途中の終了）で症状を再現したものがあるので、違う
+ */
 function loadOnly(text: string) {
   const errors = text.match(ERROR_LINE) ?? [];
-  return errors.length > 0 && errors.every((line) => LOAD_ERROR.test(line));
+  const failed = text.split(FAILED_LIST)[1]?.match(FAILED) ?? [];
+  return errors.length > 0 && errors.every((line) => LOAD_ERROR.test(line)) && failed.length <= errors.length;
 }
 
 /**

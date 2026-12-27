@@ -310,7 +310,10 @@ test("審査の入力: worktree の 2 回目は、作業ツリーの外（scratc
   const reviewed = commit(worktree, { "first.txt": "1 回目に審査した変更\n" });
   const head = commit(worktree, { "fix.txt": "指摘を直した変更\n" });
   const comments = [
-    { author: { login: "reviewer" }, body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}` },
+    {
+      author: { login: "reviewer" },
+      body: `## 審査の結果（1 回目）\n要件 不合格\n正しさ 合格\n審査したコミット ${reviewed}`,
+    },
   ];
   const author = { login: "someone" };
   const pr = { headRefName: "chore/9-sample", headRefOid: head, author, body: "Closes #9", comments };
@@ -362,7 +365,7 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
   writeFileSync(noted, "なし\n");
   const comment = (round: number, ...lines: string[]) => ({
     author: { login: "reviewer" },
-    body: [`## 審査の結果（${round} 回目）`, "要件 不合格", ...lines].join("\n"),
+    body: [`## 審査の結果（${round} 回目）`, "要件 不合格", "正しさ 合格", ...lines].join("\n"),
   });
   const at = `審査したコミット ${reviewed}`;
   const passed = comment(1, "セキュリティ 合格 pr-9.diff 3件", "セキュリティ根拠 a.txt:1", at);
@@ -403,7 +406,7 @@ test("審査の入力: 何回目の審査も、人の判断を待たずに、2 �
   writeFileSync(noted, "- a.txt:1 止める指摘\n");
   const comment = (login: string, round: number, at: string) => ({
     author: { login },
-    body: `## 審査の結果（${round} 回目）\n要件 不合格\n審査したコミット ${at}`,
+    body: `## 審査の結果（${round} 回目）\n要件 不合格\n正しさ 不合格\n審査したコミット ${at}`,
   });
   const input = (comments: object[], ...args: string[]) => {
     const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };

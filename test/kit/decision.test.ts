@@ -41,7 +41,8 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
   const cwd = mkdtempSync(join(tmpdir(), "decision-runner-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   for (const dir of ["scripts", "test", "src", "src/domain"]) mkdirSync(join(cwd, dir));
-  for (const file of ["scripts/decision-runner.mjs", "test/decision.ts"]) copyFileSync(file, join(cwd, file));
+  for (const file of ["scripts/decision-runner.mjs", "test/decision.ts", "kit.config.json"])
+    copyFileSync(file, join(cwd, file));
   writeFileSync(
     join(cwd, "src/domain/ttl.ts"),
     `
@@ -79,7 +80,8 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
     import { strykerPlugins, suites } from "./scripts/decision-runner.mjs";
     const runner = new strykerPlugins[0].injectableClass();
     const fileName = "src/domain/ttl.ts";
-    assert.deepEqual(suites[fileName], ["ttl"]);
+    assert.deepEqual(suites[fileName], ["test/ttl.test.ts"]);
+    assert.deepEqual(suites["kit/gate.ts"], ["test/kit/verify-gate.test.ts", "test/kit/merge-gate.test.ts"]);
     globalThis.repeated = 0;
     const run = id => runner.mutantRun({ activeMutant: { id, fileName } });
     assert.equal((await run("normal")).status, "survived");
@@ -90,7 +92,7 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
     assert.equal((await run("flaky")).status, "error");
     assert.equal((await run("normal")).status, "survived");
     // dryRun は suites のすべてのテストを流すので、この小さなプロジェクトに無いものは、通るだけのテストを置く
-    for (const file of Object.values(suites).flat().map((name) => "test/" + name + ".test.ts")) {
+    for (const file of Object.values(suites).flat()) {
       if (existsSync(file)) continue;
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, 'import { decision } from "' + pathToFileURL("test/decision.ts") + '"; decision("通る", () => {});');

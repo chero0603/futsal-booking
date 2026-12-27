@@ -50,6 +50,18 @@
       "kit.config.json",
       "package-lock.json"
     ],
+    "tests": {
+      "src/domain/booking-mail.ts": ["test/booking-mail.test.ts", "test/push-text.test.ts"],
+      "src/domain/fields.ts": [
+        "test/fields.test.ts",
+        "test/kana.test.ts",
+        "test/phone.test.ts",
+        "test/field-rules.test.ts"
+      ],
+      "src/domain/member.ts": ["test/member.test.ts", "test/mail.test.ts"],
+      "src/domain/push.ts": ["test/push-text.test.ts"],
+      "kit/gate.ts": ["test/kit/verify-gate.test.ts", "test/kit/merge-gate.test.ts"]
+    },
     "command": "node kit/node/mutate.mjs --plugin ./scripts/decision-runner.mjs"
   },
   "regressionTests": [
@@ -79,7 +91,9 @@
       {
         "command": "npm run -s test:app",
         "unless": [
-          "kit/**",
+          "kit/*.ts",
+          "kit/!(lock).mjs",
+          "kit/node/!(no-skip.mjs)",
           "test/kit/**",
           ".agents/**",
           ".claude/**",
@@ -97,8 +111,9 @@
       {
         "command": "npm run -s test:kit",
         "unless": [
-          "src/**",
-          "app/{src,test}/**",
+          "src/**/!(*.test.ts)",
+          "app/src/**/!(*.test.ts)",
+          "app/test/**",
           "migrations/**",
           "test/*.test.ts",
           "e2e/[0-9]*.mjs",
