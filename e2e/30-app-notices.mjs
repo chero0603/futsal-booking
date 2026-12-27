@@ -1,5 +1,5 @@
-// e2e の項目: アプリで開いた画面の知らせ。通知を受け取るボタンを押した後に、ほかの画面へ移ったときと、使う人が替わったので見せ直した画面を、
-// アプリが開き直したとき。scripts/e2e.mjs が順に読む。アプリの側の動きは app/test/bridge.test.ts、使う人が替わったときに見せ直す画面の
+// e2e の項目: アプリで開いた画面の知らせ。通知を受け取るボタンを押した後に、ほかの画面へ移ったときと、リンクで移る途中か、画面が開く途中で番号が
+// 届いたときと、使う人が替わったので見せ直した画面を、アプリが開き直したとき。scripts/e2e.mjs が順に読む。アプリの側の動きは app/test/bridge.test.ts、使う人が替わったときに見せ直す画面の
 // すべては test/switched-once.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -12,6 +12,8 @@ import { Client, step, UA, unexpected } from "./helpers.mjs";
 const EMAIL = "app-notices@example.com";
 /** 会員が、通知を受け取る設定にしたスマホ */
 const PHONES = 'SELECT 1 FROM "pushDevice" JOIN "session" ON "id" = "sessionId" WHERE "userId" = ?';
+const TOKEN = `ExponentPushToken[${"t".repeat(22)}]`;
+const NOT_YET = "通知を受け取る設定は、まだです。マイページの「このスマホの通知」で、もう一度押してください。";
 const browser = await chromium.launch();
 const client = new Client(UA.app);
 await client.signUpByEmail(EMAIL, "しらせ");
@@ -36,14 +38,80 @@ await step(
     });
     // 受け取るスクリプトが動いてから渡す
     await page.waitForLoadState();
-    await page.evaluate(pushReply(`ExponentPushToken[${"t".repeat(22)}]`));
-    assert.deepEqual(messages, [
-      "通知を受け取る設定は、まだです。マイページの「このスマホの通知」で、もう一度押してください。",
-    ]);
+    await page.evaluate(pushReply(TOKEN));
+    assert.deepEqual(messages, [NOT_YET]);
     assert.equal(q(PHONES, userId(EMAIL)).length, 0);
     assert.deepEqual(unexpected(/status of 400/), []);
   },
 );
+
+/** 要求を止めて、移る途中と、開く途中を作る画面。止めるとキャッシュが切れるので、ほかの項目の画面と分ける */
+const slow = await openApp(browser, { ...PHONE, userAgent: UA.app }, told, client);
+/** url への要求を、返した関数を呼ぶまで止める */
+async function hold(url) {
+  const { promise: late, resolve: release } = Promise.withResolvers();
+  await slow.route(url, async (route) => {
+    await late;
+    // 待つ間に、ほかの画面へ移って取り消された要求は、続けられない
+    await route.continue().catch(() => {});
+  });
+  return async () => {
+    release();
+    await slow.unroute(url, { behavior: "wait" });
+  };
+}
+
+await step(
+  "マイページのリンクを押して、次の画面を待つ間に番号が届いたら、リンクの先へは進まずに、設定される",
+  async () => {
+    await slow.goto(`${B}/mypage`);
+    const release = await hold("**/account/delete");
+    // 要求を止めている間は evaluate が返らないので、押した後に渡すように、先に入れておく
+    await slow.evaluate(
+      `document.addEventListener("click", () => setTimeout(() => { ${pushReply(TOKEN)} }, 100), { once: true });`,
+    );
+    await slow.getByRole("link", { name: "退会する" }).click({ noWaitAfter: true });
+    await slow.getByText("通知でも受け取っています").waitFor();
+    await release();
+    assert.equal(new URL(slow.url()).pathname, "/mypage");
+    assert.equal(q(PHONES, userId(EMAIL)).length, 1);
+    await press(slow, "通知を受け取るのをやめる");
+    await slow.getByRole("button", { name: "変更や前の日のお知らせを、通知でも受け取る" }).waitFor();
+    assert.equal(q(PHONES, userId(EMAIL)).length, 0);
+  },
+);
+
+await step(
+  "画面が開く途中（アプリとやり取りするスクリプトが、まだ届いていない）で番号が届いても、受け取る画面なら設定され、ほかの画面なら、設定はまだだと知らせる",
+  async () => {
+    const messages = [];
+    slow.on("dialog", (dialog) => {
+      messages.push(dialog.message());
+      return dialog.accept();
+    });
+    for (const path of ["/", "/mypage"]) {
+      const release = await hold("**/assets/app.js*");
+      await slow.goto(B + path, { waitUntil: "commit" });
+      await slow.locator("h1").waitFor();
+      await slow.evaluate(pushReply(TOKEN));
+      assert.equal(q(PHONES, userId(EMAIL)).length, 0);
+      told.length = 0;
+      const answered =
+        path === "/mypage" ? slow.getByText("通知でも受け取っています").waitFor() : slow.waitForEvent("dialog");
+      await release();
+      await answered;
+      await slow.waitForLoadState();
+      assert.deepEqual(messages, [NOT_YET], path);
+      // 送ったという知らせは、送る前の画面が開いた知らせの後に届く（先だと、送った結果が出たように見える）
+      assert.deepEqual(
+        told.slice(0, 2).map(({ type }) => type),
+        path === "/mypage" ? ["opened", "sent"] : ["opened"],
+      );
+    }
+    assert.equal(q(PHONES, userId(EMAIL)).length, 1);
+  },
+);
+await slow.context().close();
 
 await step(
   "使う人が替わったので見せ直した画面を、アプリが開き直しても、替わったという知らせは、もう一度は出ない",
