@@ -130,6 +130,7 @@
         ? fetch(form.action, { method: "POST", body: new URLSearchParams(sent), signal })
         : fetch(location.href, { signal }));
       const text = await response.text();
+      tidy();
       if (turn !== latest) return;
       const page = new DOMParser().parseFromString(text, "text/html");
       const name = form && renamed(page, sent);
@@ -339,7 +340,12 @@
     history.replaceState(history.state, "", hash);
   }
 
-  sheet?.addEventListener("close", () => {
+  /**
+   * 窓を閉じた後の片づけ。閉じた知らせ（close）は、次に画面を描き直すときに来るので、取り直しの返事のほうが先のこともある。返事を
+   * 使う前にも呼び（load）、先に済ませる。もう済んでいるか、開き直していれば、何もしない
+   */
+  function tidy() {
+    if (!sheet || sheet.open || !sheet.hasChildNodes()) return;
     sheet.replaceChildren();
     sheet.removeAttribute("style");
     for (const frame of allFrames()) frame.remove();
@@ -350,7 +356,8 @@
     // 開いたときに増やした履歴を戻す。はじめから枠を選んで開いた画面（ログインから戻ったときなど）なら、表だけの URL にする
     if (history.state?.sheet) history.back();
     else history.replaceState(null, "", `?from=${firstDay()}`);
-  });
+  }
+  sheet?.addEventListener("close", tidy);
 
   // 枠を選んで開いた画面では、はじめから窓に出す（窓を出せないブラウザでは、ここで止まり、普通のページのまま使える）
   if (document.querySelector(".slot")) show(document);

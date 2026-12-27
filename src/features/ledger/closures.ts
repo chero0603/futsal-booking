@@ -87,6 +87,11 @@ async function reopen(c: C, o: OpenedFacility, closure: Closure, sent: string | 
   const latest = await courtUses.closure(o.tenant.id, closure.id);
   return latest ? reopen(c, o, latest, sent) : c.notFound();
 }
+// 確かめ直しを出した画面（400）を、開き直したときと、1 分ごとに取り直すとき（schedule.client.js）。何もやめない
+closures.get(
+  `${CLOSURE}/remove`,
+  onClosure((c, o, { id, startAt }) => c.redirect(linkTo(c, o, `/closures/${id}`, {}, dateOf(startAt)))),
+);
 closures.post(
   `${CLOSURE}/remove`,
   onClosure(async (c, o, closure) => reopen(c, o, closure, (await sentValues(c))["remove"])),

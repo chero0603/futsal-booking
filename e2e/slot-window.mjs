@@ -40,6 +40,8 @@ export async function dismiss(page) {
   await sheet(page).waitFor({ state: "hidden" });
   await page.waitForURL(({ searchParams }) => !searchParams.has("start"));
 }
+/** 次に描き直すまで待つ。窓を閉じた知らせ（close）と、画面の大きさが変わった知らせ（resize）は、そのときに来る */
+export const repaint = (page) => page.evaluate(() => new Promise(requestAnimationFrame));
 export const edgesOf = async (locator) => {
   const { x, y, width, height } = await locator.boundingBox();
   return { left: x, top: y, right: x + width, bottom: y + height };
