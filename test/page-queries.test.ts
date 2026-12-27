@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { App } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, opened as openedEvent, page, waitOf } from "./entries.ts";
+import { EVENTS, make } from "./events.ts";
 import { addMember, adminTab, signIn, type Tab } from "./flows.ts";
 import { h, opened, TOP } from "./ledger.ts";
 import { BOOK } from "./reserve.ts";
@@ -38,6 +39,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
   const { location } = await staff.post(`${TOP}/customers/new`, { name: "佐藤 花子", phone: "0312345678" });
   const customer = location?.split("?")[0] ?? "";
   const picking = `${TOP}/schedule?customer=${customer.split("/").at(-1)}`;
+  await make(staff);
   for (const [who, tab, pages] of [
     ["ログインしていない人", guest, { "/login": 0, "/staff/login": 0, "/admin/login": 0, "/f/umi": 4 }],
     ["会員", member, { "/mypage": 8, "/f/umi": 7, "/reservations": 5 }],
@@ -54,6 +56,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [`${customer}/note`]: 6,
       },
     ],
+    ["スタッフのイベント", staff, { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6 }],
     ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
     ["認証の API", guest, { [`/${PASSKEY}`]: 3, [`/staff/${PASSKEY}`]: 3, [`/admin/${PASSKEY}`]: 3 }],
   ] as const)

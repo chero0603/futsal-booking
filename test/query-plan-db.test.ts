@@ -86,6 +86,14 @@ test("「今日」を開くたびに数える、受付の付け忘れと、期�
   await check("expiring", () => customers.expiring("t1", days), ["customer", "memberUntil"], ">");
 });
 
+test("前のイベントから作る一覧と、終わったイベントの一覧は、日付で引く。1 年より前と、ほかの施設のイベントは読まない", async () => {
+  const { events, check } = await opened();
+  const now = new Date("2026-12-23T00:00:00Z");
+  await check("recent", () => events.recent("t1", "個サル", now), ["event", "startAt"], ">");
+  await check("ended", () => events.ended("t1", now, 2), ["e", "startAt"], "<");
+  await check("ended", () => events.ended("t1", now, 2), ["n|w|u", "eventId"]);
+});
+
 test("名簿を取り込んだ回を見て、取り消すときは、ほかの回と、ほかの施設の人を読まない", async () => {
   const { imports, check } = await opened();
   const reads = {
