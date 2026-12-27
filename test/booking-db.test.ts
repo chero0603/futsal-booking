@@ -504,9 +504,14 @@ test("予約の入口が残る。本人がネットで入れたものは「ネ�
   const taro = addUser("u1", MAIL.email);
   const net = { ...hour(10), customer: { ...MAIL, ...taro } };
   assert.equal(typeof (await bookings.reserve("t1", net, byMember("u1"), noMail)), "object");
+  const guest = { actor: { type: "guest", id: "", device: "" } } as const;
+  assert.equal(
+    typeof (await bookings.reserve("t1", { ...hour(12), customer: { ...MAIL, userId: null } }, guest, noMail)),
+    "object",
+  );
   const weekly = { ...hour(11), times: [time(), time(span(h(19), h(21), "2027-01-01"))] };
   assert.ok(await bookings.add("t1", weekly, log(), noMail));
-  assert.deepEqual(rows("booking", "source"), [["online"], ["staff"], ["staff"]]);
+  assert.deepEqual(rows("booking", "source"), [["online"], ["online"], ["staff"], ["staff"]]);
 });
 
 test("記録を始める前からある予約と申し込みの、入口と取り消した日時は、分からないまま（空）にする。入口には、決まった値しか入らない", () => {

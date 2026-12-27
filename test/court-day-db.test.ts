@@ -39,8 +39,9 @@ const recorded = ({ rows }: Db) => rows("courtDay", "date", "courtId", "minutes"
 
 test("前の日の、出しているコートごとの営業時間（分）を控える。定休日は 0 分、隠したコートは控えない。後で料金表を変えても、控えは変わらない", async () => {
   const db = facilityDb();
-  await lend(db, "A", [[5], 10, 17]);
+  // 夜の料金を先に足しても、控えは時刻の順になる
   await lend(db, "A", [[5], 17, 23]);
+  await lend(db, "A", [[5], 10, 17]);
   await lend(db, "A", [[6], 9, 12]);
   await lend(db, "B", [[5], 10, 12]);
   await lend(db, "B", [[5], 18, 21]);
@@ -130,12 +131,14 @@ test("同じ日の処理が同時に 2 つ動いても、同じ日を 2 回控�
 test("出しているコートが無かった日は、後でコートを出しても、開いていたことにしない", async () => {
   const db = facilityDb();
   await lend(db, "A", [EVERY_DAY, 10, 12]);
+  db.db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" <> 'A'`);
+  await recordCourtDays(db.binding, after("2026-12-24"));
   db.db.exec(`UPDATE "court" SET "hidden" = 1`);
   await recordCourtDays(db.binding, after(FRIDAY));
-  assert.deepEqual(recorded(db), []);
+  assert.deepEqual(recorded(db), ["2026-12-24 A 120"]);
   db.db.exec(`UPDATE "court" SET "hidden" = 0 WHERE "id" = 'A'`);
   await recordCourtDays(db.binding, after(SATURDAY));
-  assert.deepEqual(recorded(db), [`${SATURDAY} A 120`]);
+  assert.deepEqual(recorded(db), ["2026-12-24 A 120", `${SATURDAY} A 120`]);
 });
 
 test("入口: 1 日 1 回の処理が、前の日の営業時間を控える。控えられなければログに残し、次の回に補う。掃除は止めない", async (t) => {
