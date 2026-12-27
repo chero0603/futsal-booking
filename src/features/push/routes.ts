@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../../http/context.ts";
+import { currentDeviceHash } from "../../http/member.ts";
 import { getSession, nextOf, toLogin } from "../../http/session.ts";
 
 export const push = new Hono<AppEnv>();
@@ -17,7 +18,7 @@ push.post("/push", async (c) => {
   if (!s) return toLogin(c);
   const form = tokenForm.safeParse(await c.req.parseBody());
   if (!form.success) throw new HTTPException(400);
-  await c.var.store.pushDevices.add(s.session.id, form.data.token);
+  await c.var.store.pushDevices.add(s.session.id, form.data.token, await currentDeviceHash(c));
   return c.redirect(nextOf(c) ?? SETTING);
 });
 

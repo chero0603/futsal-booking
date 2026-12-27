@@ -22,13 +22,30 @@ export const pushDeviceStore = (db: D1Database) => ({
   has: async (sessionId: string) =>
     (await db.prepare('SELECT 1 FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).first()) !== null,
 
-  /** 受け取る設定にする。同じスマホ（token）で受け取っていた、前の会員の設定は消える。間にログアウトしていれば、何もしない */
-  add: async (sessionId: string, token: string) => {
+  /**
+   * 受け取る設定にする。同じスマホ（token）で受け取っていた、前の会員の設定は消える。間にログアウトしていれば、何もしない。
+   * deviceIdHash は、端末の Cookie のハッシュ（leave で使う）
+   */
+  add: async (sessionId: string, token: string, deviceIdHash: string | null) => {
     await db
       .prepare(
-        'INSERT OR REPLACE INTO "pushDevice" ("sessionId", "token") SELECT "id", ? FROM "session" WHERE "id" = ?',
+        'INSERT OR REPLACE INTO "pushDevice" ("sessionId", "token", "deviceIdHash") SELECT "id", ?, ? FROM "session" WHERE "id" = ?',
       )
-      .bind(token, sessionId)
+      .bind(token, deviceIdHash, sessionId)
+      .run();
+  },
+
+  /**
+   * このスマホ（端末の Cookie のハッシュ）に残っている設定を外す。userId の会員の設定は残し、null なら、すべて外す。
+   * ログアウトせずに使い終えると、そのログインと設定が残るので、ログイン（前の会員の分）と、ログアウト（すべて）のときに使う
+   */
+  leave: async (deviceIdHash: string | null, userId: string | null) => {
+    await db
+      .prepare(
+        `DELETE FROM "pushDevice" WHERE "deviceIdHash" = ?
+         AND "sessionId" NOT IN (SELECT "id" FROM "session" WHERE "userId" = ?)`,
+      )
+      .bind(deviceIdHash, userId)
       .run();
   },
 
