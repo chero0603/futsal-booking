@@ -5,9 +5,9 @@ import { z } from "zod";
 import { maskEmail } from "../../domain/email.ts";
 import { visitorActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { type Facility, guestOf, onFacility, type Visitor, visitorOf } from "../../http/facility.ts";
+import { type Facility, onFacility, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { Filled } from "../../http/views/fields.ts";
-import { firstPhonePath } from "../../http/first-phone.ts";
+import { firstPhonePath, isOwnPage } from "../../http/first-phone.ts";
 import { checkForm, customerPhone } from "../../http/forms.ts";
 import { isOtherVisitor, markOf, moveOn, reopen, switchedVisitorNotice } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
@@ -18,13 +18,15 @@ export const firstPhone = new Hono<AppEnv>();
 
 const PATH = "/f/:slug/phone";
 const MYPAGE = "/mypage";
-/** 済んだ後に進む画面。会員登録をしなくても使える画面（nextOf）か、会員ならマイページ（知らせのコードなどを引き継ぐ） */
+/** 済んだ後に進む画面。マイページは、会員だけ */
 function nextFor(c: C, { userId }: Visitor) {
-  const next = nextOf(c);
-  if (next || userId === null) return next ?? RESERVATIONS;
   const own = c.req.query("next") ?? "";
-  return /^\/mypage\?[\w=&-]+$/.test(own) ? own : MYPAGE;
+  const isOwn = isOwnPage(own) && (userId !== null || !own.startsWith(MYPAGE));
+  return nextOf(c) ?? (isOwn ? own : userId === null ? RESERVATIONS : MYPAGE);
 }
+/** 本人を確かめる画面。予約の一覧の中の画面には、確かめた後に戻れないので、一覧に戻る */
+const loginFor = (c: C) =>
+  withNext("/login", nextOf(c) ?? (c.req.query("next")?.startsWith(RESERVATIONS) ? RESERVATIONS : null));
 
 /** 開いた施設の、番号の無い自分の行（row）と、済んだ後に進む画面 */
 type Opened = {
@@ -37,7 +39,7 @@ type Opened = {
 const onAsked = (run: (c: C, o: Opened) => Promise<Response>) =>
   onFacility(async (c, facility) => {
     const who = await visitorOf(c);
-    if (!who) return c.redirect(withNext("/login", nextOf(c)));
+    if (!who) return c.redirect(loginFor(c));
     const next = nextFor(c, who);
     if (c.req.method === "POST" && (await isOtherVisitor(c, who))) return reopen(c, firstPhonePath(facility, next));
     const row = await c.var.store.firstPhones.find(facility.tenantId, who);
@@ -49,7 +51,7 @@ async function page(c: C, { facility, who, row, next }: Opened, filled: Filled) 
     ...filled,
     facility: { name: facility.name, path: facility.path },
     email: who.email && maskEmail(who.email),
-    guest: guestOf(who, next),
+    guest: who.userId === null ? { change: loginFor(c) } : null,
     mark: await markOf(c, who),
     switched: await switchedVisitorNotice(c, who),
     action: firstPhonePath(facility, next),

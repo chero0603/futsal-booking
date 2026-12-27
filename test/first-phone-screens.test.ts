@@ -3,6 +3,7 @@
 // 決まりは docs/rules.md「会員登録の流れ」と docs/booking-staff.md「メンバーの料金」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { ICON_MAX_BYTES } from "../src/domain/icon.ts";
 import type { Imported } from "../src/domain/import.ts";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { customerStore } from "../src/infra/db/customers.ts";
@@ -135,13 +136,23 @@ test("入れるまで、予約・申し込み・キャンセル待ち・予約�
   const paths = [BOOK, entryOf(open), waitOf(full), LIST, `/f/umi/in/${checkinKey(app)}`, MYPAGE];
   for (const path of paths) await asked(tab, path);
   await asked(tab, `/f/umi/booked/${id}`);
-  // 予約の一覧の中の画面は、一覧に戻る
-  for (const path of [`${LIST}?view=past`, `${LIST}/${id}/cancel`]) await asked(tab, path, LIST);
+  const inside = [`${LIST}?view=past`, `${LIST}?done=canceled`, `${LIST}/${id}/cancel`, `${LIST}/${id}/share`];
+  for (const path of [...inside, `${MYPAGE}?edit=customer`]) await asked(tab, path);
+  // カレンダーのファイルは、開いても画面が変わらないので、一覧に進む
+  await asked(tab, `${LIST}/${id}/calendar.ics`, LIST);
   // 名簿に入る前から開いていた画面から送っても、何も変えない
   const sent = { ...FORM, booking: id ?? "" };
   for (const path of paths.filter((path) => ![LIST, MYPAGE].includes(path)))
     assert.equal((await keeps(app, () => tab.post(path, sent))).location, askOf(path), path);
   assert.equal((await keeps(app, () => tab.post(`${LIST}/${id}/cancel`, sent))).location, askOf(LIST));
+  const big = new File([new Uint8Array(ICON_MAX_BYTES + 100 * 1024)], "big.png");
+  for (const send of [
+    () => tab.post(`${MYPAGE}/customer`, { familyName: "x" }),
+    () => tab.upload(`${MYPAGE}/public-profile`, { member: "u1", username: "" }),
+    () => tab.upload(`${MYPAGE}/public-profile`, { member: "u1", username: "じろう" }),
+    () => tab.upload(`${MYPAGE}/public-profile`, { member: "u1", icon: big }),
+  ])
+    assert.equal((await keeps(app, send)).location, askOf(MYPAGE));
   const again = app.browser();
   await signIn(app, again);
   await asked(again, MYPAGE);
@@ -281,6 +292,22 @@ test("番号の無い施設が 2 つあれば、1 つずつ聞く。予約の途
   assert.equal((await tab.get(BOOK)).status, 200);
 });
 
+test("予約の一覧の「これまで」や、取り消す画面を開いて番号を入れると、その画面に戻る。会員でない人が、アドレスを確かめ直すときは、一覧に戻る", async (t) => {
+  const { app, tab } = await opened(t);
+  await imports(app, { n: "3", email: GUEST });
+  const guest = app.browser();
+  await signIn(app, guest, GUEST, withNext(LIST));
+  const past = `${LIST}?view=past`;
+  const page = await asked(guest, past);
+  assert.ok(page.text.includes(`href="/login${withNext(LIST)}"`), "別のアドレスにする");
+  assert.equal((await answer(guest, page, past, "09011114444")).location, past);
+  assert.equal((await app.browser().get(askOf(past))).location, `/login${withNext(LIST)}`);
+  const id = await enter(app, 10, 11, { customer: { name: "木村 太郎", phone: "", email: TARO } });
+  const cancel = `${LIST}/${id}/cancel`;
+  assert.equal((await answer(tab, await asked(tab, cancel), cancel, "09011113333")).location, cancel);
+  assert.equal((await tab.get(cancel)).status, 200);
+});
+
 test("画面を開いている間に、スタッフが先に番号を入れたら、上書きせずに、行き先へ進む", async (t) => {
   const { app, tab } = await opened(t);
   const page = await asked(tab, MYPAGE);
@@ -366,7 +393,14 @@ test("行き先に、ほかのサイトや、知らない画面を渡しても�
   await imports(app, { n: "3", email: GUEST });
   const guest = app.browser();
   await signIn(app, guest, GUEST, withNext(LIST));
-  for (const next of ["https://evil.example/", "//evil.example", "/mypage/../f/umi", "/mypage//evil.example", ""]) {
+  for (const next of [
+    "https://evil.example/",
+    "//evil.example",
+    "/mypage/../f/umi",
+    "/mypage//evil.example",
+    "/reservations/../f/umi",
+    "",
+  ]) {
     assert.ok(screen(await tab.get(askOf(next))).actions.includes(`${askOf(MYPAGE)} ${ENTER}`), next);
     assert.ok(screen(await guest.get(askOf(next))).actions.includes(`${askOf(LIST)} ${ENTER}`), next);
   }
