@@ -3,7 +3,8 @@
 // securityReviewPaths か dependencyFiles を変えたか）は、標準エラー出力に出す。PR の差分が空なら、何も渡さずに止まる。
 // 使い方: node kit/review-input.mjs <PR 番号>                                  … 1 回目: PR の差分と要件
 //         node kit/review-input.mjs <PR 番号> <前の SHA> <前の回に止めた指摘のファイル>
-//                                                           … 2 回目以降: 前に審査した SHA からの差分と、前の回に止めた指摘
+//                                                           … 2 回目以降: 前に審査した SHA から手で変えたところ（取り込んだ
+//                                                             だけの既定ブランチの変更は入らない）と、前の回に止めた指摘
 // 2 回目以降は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたら、合格していてもやり直す。
 // 回数では止めない（理由は docs/dev-process.md の「審査」）
 // 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
@@ -12,13 +13,14 @@
 // 前の回に止めた指摘は、/pr-merge が作業ツリーの外の一時の場所に書いたものを、ほかの入力と同じ出力先（git の管理場所の
 // agent-review/）に写す（worktree の作業者には、git の管理場所が作業ツリーの外で書けないため）。受け付けるのは名前が
 // pr-<番号>-blocking.md のファイルだけ（Read を拒否したファイルを、このコマンドで写させない）。
-// 再現テスト（kit.config.json の regressionTests。判定は kit/regression.ts）: バグ修正（fix/）の PR では、はじめに、足した・
-// 変えたテストを修正前のコードで流す。落ちなければ、何も書き出さずに止まる。落ちた出力は pr-<番号>-regression.txt に書いて渡す
+// はじめに、審査の前の関門（kit/ready.mjs。今のコミットで通っていれば流し直さない）を通し、通らなければ、何も書き出さずに止まる。
+// バグ修正（fix/）の PR の再現テストが、修正前のコードで落ちた出力は pr-<番号>-regression.txt に書いて渡す
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { capture, fetchDefault, reviewTarget, stop } from "./command.mjs";
 import { loadConfig } from "./load-config.mjs";
+import { ready } from "./ready.mjs";
 import {
   passedCommit,
   reviewedCommit,
@@ -29,8 +31,15 @@ import {
   roundOf,
 } from "./review-adapter.ts";
 import { diffFingerprint } from "./review-fingerprint.mjs";
-import { changedFiles, reviewConfigs, reviewScope, sensitiveFiles, sensitiveSince } from "./review-security.mjs";
-import { runRegression } from "./run-regression.mjs";
+import { correctnessPrompt } from "./review-prompt.ts";
+import {
+  changedFiles,
+  handEdits,
+  reviewConfigs,
+  reviewScope,
+  sensitiveFiles,
+  sensitiveSince,
+} from "./review-security.mjs";
 
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
@@ -63,6 +72,8 @@ const primary = fetchDefault();
 const pr = reviewTarget(number, primary);
 const head = pr.headRefOid;
 const reviews = (pr.comments ?? []).filter((c) => roundOf(c.body));
+/** 自分の、前の回までの審査の結果のコメント（古い順） */
+let mine = [];
 /** 前の回に審査したコミット */
 let before = null;
 /** セキュリティの審査に最後に合格したコミット。無ければ null */
@@ -70,7 +81,7 @@ let secured = null;
 if (reviews.length) {
   const me = capture("gh", "api", "user", "--jq", ".login");
   if (!me.ok || !me.out) stop(`前の回までの審査を確かめられませんでした（${me.err}）。`);
-  const mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
+  mine = reviews.filter((c) => c.author?.login === me.out).map((c) => c.body);
   const rounds = Math.max(0, ...mine.map(roundOf));
   before = reviewedCommit(mine.at(-1) ?? "");
   secured = passedCommit("セキュリティ", number, reviewsBefore(mine, rounds + 1), (c) => reviewScope(primary, c));
@@ -80,6 +91,11 @@ if (since && !before)
   stop(
     "前の回の審査の結果のコメントに、審査したコミットの行がありません。前の回の node kit/review-input.mjs が示した行を、コメントの末尾に足してください。",
   );
+// 正しさの審査が終わっていない回の後に、手で変えたところだけを渡すと、最初の差分をだれも見ないまま合格になる
+if (since && !/^正しさ (?:合格|不合格)/m.test(mine.at(-1)))
+  stop(
+    `前の回に、正しさの審査が終わっていません（審査の結果のコメントに「正しさ 合格」か「正しさ 不合格」の行がありません）。終わっていれば、その行をコメントに足してください。終わっていなければ、node kit/review-input.mjs ${number} で、PR の全体を審査してください。`,
+  );
 if (since && !before.startsWith(since)) stop(`前の回に審査したコミットは ${before} です（${since} ではありません）。`);
 const config = loadConfig();
 // 差分は 既定ブランチ と分かれたところから。既定ブランチ を手元に取り込んだときは、今の 既定ブランチ との差分になる（gh pr diff と同じ範囲）
@@ -88,14 +104,10 @@ if (!diff.trim())
   stop(`PR の差分が空です（${primary} との違いがありません）。審査する中身が無いので、合格にはできません。`);
 const gitDir = resolve(run("git", ["rev-parse", "--git-dir"]).trim());
 
-/** 再現テストを修正前のコードで流した出力。行わないときは null */
-const regression = (() => {
-  try {
-    return runRegression(pr.headRefName, config.regressionTests, primary);
-  } catch (e) {
-    return stop(e.message);
-  }
-})();
+const dependabot = pr.author.login === "app/dependabot";
+// 審査の前の関門。Dependabot の PR は、新しい依存を、審査と承認の前に手元に入れないので、CI だけで確かめる
+/** 再現テストを修正前と修正後のコードで流した出力。行わないときは null */
+const regression = dependabot ? null : await ready(config, primary);
 if (regression !== null) console.error("再現テスト: 修正前のコードで落ちました");
 
 const dir = join(gitDir, "agent-review");
@@ -108,13 +120,22 @@ const write = (name, text) => {
 };
 
 if (since) {
-  write(`pr-${number}-delta.diff`, run("git", ["diff", `${since}..HEAD`]));
+  const edits = handEdits(primary, before);
+  if (!edits)
+    stop(`前に審査したコミット（${before}）と比べられません。git fetch でそのコミットを手元に入れてください。`);
+  const { conflicts, files } = edits;
+  const note = conflicts.length ? `${primary} の取り込みで競合し、手で決めたファイル: ${conflicts.join("、")}\n\n` : "";
+  const none = `前に審査したコミット（${before}）から、手で変えたところはありません（${primary} を自動で取り込んだだけか、同じ中身）。\n`;
+  write(`pr-${number}-delta.diff`, files.length ? `${note}${edits.diff}\n` : none);
   write(`pr-${number}-blocking.md`, blocking);
+  if (!files.length)
+    console.error(
+      `前の回から手で変えたところ: 無い（前の回に合格を記録していれば、審査せずに node kit/review-record.mjs ${number} --carry ${before} で引き継ぐ）`,
+    );
 }
 write(`pr-${number}.diff`, diff);
 if (regression !== null) write(`pr-${number}-regression.txt`, regression);
 
-const dependabot = pr.author.login === "app/dependabot";
 if (dependabot) write(`pr-${number}-body.md`, pr.body);
 else {
   const issue = /\bCloses #(\d+)/i.exec(pr.body)?.[1];
@@ -149,7 +170,7 @@ console.error(
     : "セキュリティの審査: 要らない",
 );
 if (since && sensitive.length) {
-  const again = secured ? sensitiveSince(sensitive, secured) : sensitive;
+  const again = secured ? sensitiveSince(primary, sensitive, secured) : sensitive;
   console.error(
     again.length
       ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更: ${again.slice(0, 3).join("、")}）`
@@ -161,10 +182,20 @@ if (!fingerprint) stop("審査する差分の指紋を作れません。");
 const verdict = reviewVerdict({ head, fingerprint, security: sensitive.length > 0 });
 console.error("審査は各役を別文脈・読み取り専用で起動。利用できない場合は停止。");
 for (const cli of ["claude", "copilot", "codex"]) {
-  const plan = reviewPlan(cli, process.platform === "linux");
+  const plan = reviewPlan(cli, process.platform === "linux", Boolean(since));
   console.error(`${cli}: ${plan?.agent ?? "停止"} / 正しさの代替（未設定・終了3）: ${plan?.fallback ?? "停止"}`);
 }
 writeFileSync(join(dir, `pr-${number}-head.txt`), verdict);
+// 2 回目以降の正しさの代わりの審査役に渡す指示。ほかの役には渡さないので、パスは標準エラー出力に出す
+if (since) {
+  const path = join(dir, `pr-${number}-correctness.md`);
+  writeFileSync(path, correctnessPrompt(paths, run("git", ["rev-parse", "--show-toplevel"]).trim()));
+  console.error(`正しさの代替に渡す指示: ${path}`);
+}
 console.error(`全審査に合格した場合だけ、審査結果コメントの末尾に次の行を付けてください。\n${verdict}`);
 console.error(`止める指摘があるときは、代わりに次の行を付けてください。\n${reviewedLine(head)}`);
+// 次の回は、この行で、審査の済んだ役と、合格を引き継ぐ役を見分ける
+console.error(
+  `そのコメントにも、役ごとの行を書いてください。合格した役は、返った判定と根拠の行をそのまま書き、不合格の役は「正しさ 不合格」の形で書きます。${since ? "やり直さない役は「要件 合格（前の回）」の形で書き、根拠の行は省きます。" : ""}`,
+);
 console.log(paths.join("\n"));

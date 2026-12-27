@@ -20,6 +20,7 @@ import {
   allowedTemplate,
   checkSurvivors,
   mutationRanges,
+  relatedFiles,
   parseAllowed,
   survivorsMessage,
   wholeRanges,
@@ -86,6 +87,20 @@ test("このリポジトリの対象は、src/domain/・src/usecases/ のすべ�
     wholeRanges(files("{e2e,kit,scripts,src,test}/**/*"), parsed.config.mutation, () => ""),
     files("kit/gate.ts", "src/domain/**/*.ts", "src/usecases/**/*.ts").map((file) => `${file}:1-1`),
   );
+});
+
+test("このリポジトリの設定では、違う名前のテストだけを変えても、対応する判定に変異を当てる", () => {
+  const parsed = parseKitConfig(JSON.parse(readFileSync(CONFIG, "utf8")));
+  assert.ok("config" in parsed && parsed.config.mutation);
+  const files = ["kit/gate.ts", ...["booking-mail", "fields", "member", "push"].map((name) => `src/domain/${name}.ts`)];
+  for (const [name, targets] of [
+    ["kit/merge-gate", ["kit/gate.ts"]],
+    ["push-text", ["src/domain/booking-mail.ts", "src/domain/push.ts"]],
+    ["phone", ["src/domain/fields.ts"]],
+    ["member", ["src/domain/member.ts"]],
+    ["booking-screens", []],
+  ] as const)
+    assert.deepEqual(relatedFiles(files, [`test/${name}.test.ts`], parsed.config.mutation), targets, name);
 });
 
 test("全体に当てるときの範囲は、対象のファイルの始めから終わりまで。対象でないファイルは読まない", () => {
@@ -188,6 +203,7 @@ function repo(t: { after: (fn: () => void) => void }, mutation: object | null = 
   const kitConfig: Record<string, unknown> = { ...config };
   delete kitConfig["mutation"];
   delete kitConfig["regressionTests"];
+  delete kitConfig["ready"];
   if (mutation) kitConfig["mutation"] = { ...mutation, command: "node fake-mutation.mjs" };
   commit(dir, {
     "kit.config.json": JSON.stringify(kitConfig),
@@ -231,6 +247,43 @@ test("変異の計測は変更行だけ。失敗や中断でも元の作業ツ�
   const all = analyze(dir, "none", "--all");
   assert.equal(all.status, 0, all.stderr);
   assert.match(all.stderr, /kit\/gate\.ts:1-5/);
+});
+
+test("変異の計測（--changed）は、変えたファイルと、同じ名前のテストを変えたファイルの全体だけに当てる。テストの流し方を変えたら全部に当てる", (t) => {
+  // kit/third.ts のテストは、違う名前のファイルにある
+  const tests = { "kit/third.ts": ["test/kit/thirds.test.ts"] };
+  const { dir } = repo(t, { ...TARGET, shared: ["test/helper/"], tests });
+  git(dir, "switch", "-q", "main");
+  commit(dir, { "kit/other.ts": "export const x = 1;\n", "kit/third.ts": "export const y = 1;\n" });
+  git(dir, "push", "-q", "origin", "main");
+  git(dir, "switch", "-q", "-C", "fix/9-sample", "main");
+  const ranges = () => {
+    const r = analyze(dir, "none", "--changed");
+    assert.equal(r.status, 0, r.stderr);
+    return /^\[.*\]$/m.exec(r.stderr)?.[0] ?? r.stdout.trim();
+  };
+  commit(dir, { "docs/a.md": "関係のない変更\n" });
+  assert.match(ranges(), /変異の対象となる変更はありません/);
+  commit(dir, { "kit/gate.ts": "export const a = 1;\nexport const b = 20;\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3"]', "変えた行だけでなく、ファイルの全体に当てる");
+  commit(dir, { "test/kit/other.test.ts": "// 緩めたテスト\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2"]');
+  commit(dir, { "test/kit/third.test.ts": "// 名前は同じでも、対応するテストではない\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2"]');
+  git(dir, "switch", "-q", "-C", "fix/9-other", "main");
+  commit(dir, { "test/kit/thirds.test.ts": "// 緩めたテスト\n" });
+  assert.equal(ranges(), '["kit/third.ts:1-2"]');
+  git(dir, "switch", "-q", "fix/9-sample");
+  commit(dir, { "test/helper/runner.ts": "// テストの流し方\n" });
+  assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2","kit/third.ts:1-2"]');
+});
+
+test("対象の全部の計測（--all）は、既定ブランチを調べられない所（CI の decisions）でも動く", (t) => {
+  const { base, dir } = repo(t);
+  git(dir, "remote", "set-url", "origin", join(base, "無い場所"));
+  const r = analyze(dir, "none", "--all");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /\["kit\/gate\.ts:1-4"\]/);
 });
 
 test("worktree の中から実行しても、計測するコピーの origin は元のリポジトリの origin のままで、計測が完走して生き残りが出る", (t) => {
@@ -316,7 +369,10 @@ test("再審査は前回からの差分だけを渡す", (t) => {
   const noted = join(base, "pr-9-blocking.md");
   writeFileSync(noted, "## 止める指摘\n\n- kit/gate.ts:1 生き残った変異\n");
   const comments = [
-    { author: { login: "reviewer" }, body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}` },
+    {
+      author: { login: "reviewer" },
+      body: `## 審査の結果（1 回目）\n要件 不合格\n正しさ 合格\n審査したコミット ${reviewed}`,
+    },
   ];
   const r = reviewInput(dir, ["9", reviewed, noted], { comments });
   assert.equal(r.status, 0, r.stderr);
@@ -616,7 +672,7 @@ test("名前に日本語や空白を含むファイルも、置いたディレ�
   const comments = [
     {
       author: { login: "reviewer" },
-      body: `## 審査の結果（1 回目）\n要件 不合格\n審査したコミット ${reviewed}`,
+      body: `## 審査の結果（1 回目）\n要件 不合格\n正しさ 不合格\n審査したコミット ${reviewed}`,
     },
   ];
   assert.match(
@@ -639,8 +695,84 @@ test("合格の引き継ぎは、前のコミットの記録が無いか、審�
   commit(dir, { "kit/gate.ts": "export const a = 11;\n" });
   const changed = record(base, dir, ["--carry", reviewed]);
   assert.equal(changed.status, 1);
-  assert.match(changed.stderr, /引き継げません: 審査した後に PR の差分が変わっています/);
+  assert.match(changed.stderr, /引き継げません: 審査した後に手で変えたファイルがあります（kit\/gate\.ts）/);
   assert.equal(readFileSync(join(base, "posted.txt"), "utf8"), before);
+  // 記録した差分と、そのコミットの差分が違えば（別の差分の合格を写したなど）、手の編集が無くても引き継がない
+  git(dir, "reset", "-q", "--keep", reviewed);
+  git(dir, "commit", "-q", "--allow-empty", "-m", "差分は同じ");
+  writeFileSync(join(base, "posted.txt"), before.replace(/[0-9a-f]{64}/, "0".repeat(64)));
+  const forged = record(base, dir, ["--carry", reviewed]);
+  assert.equal(forged.status, 1);
+  assert.match(forged.stderr, /引き継げません: 審査した後に PR の差分が変わっています/);
+});
+
+test("合格の引き継ぎは、main での移動で、審査していないファイルがセキュリティの審査の対象になったら、記録せずに止まる", (t) => {
+  const { base, dir } = repo(t);
+  const lines = Array.from({ length: 20 }, (_, i) => `${i + 1} 行目\n`);
+  git(dir, "switch", "-q", "main");
+  commit(dir, { "docs/b.md": lines.join("") });
+  git(dir, "push", "-q", "origin", "main");
+  git(dir, "switch", "-q", "-C", "fix/9-sample", "main");
+  const reviewed = commit(dir, { "docs/b.md": ["PR の変更\n", ...lines.slice(1)].join("") });
+  const input = reviewInput(dir, ["9"]);
+  assert.match(input.stderr, /セキュリティの審査: 要らない/);
+  const verdict = readFileSync(join(dir, ".git", "agent-review", "pr-9-head.txt"), "utf8");
+  const roles = ["要件 合格", "要件根拠 docs/b.md:1", "正しさ 合格", "正しさ根拠 docs/b.md:1"];
+  const body = ["## 審査の結果（1 回目）", "審査環境 claude 設定", ...roles, verdict].join("\n");
+  const first = record(base, dir, [], true, true, { comments: [{ author: { login: "reviewer" }, body }] });
+  assert.ok(first.posted, first.stderr);
+
+  git(dir, "switch", "-q", "main");
+  commit(dir, { "docs/b.md": null, "kit/b.md": lines.join("") });
+  git(dir, "push", "-q", "origin", "main");
+  git(dir, "switch", "-q", "fix/9-sample");
+  git(dir, "merge", "-q", "--no-edit", "origin/main");
+  const moved = record(base, dir, ["--carry", reviewed]);
+  assert.equal(moved.status, 1, "git は移動を追って自動で取り込む");
+  assert.match(moved.stderr, /引き継げません: .*セキュリティの審査.*kit\/b\.md/);
+});
+
+test("合格の引き継ぎ: main を自動で取り込んだだけなら、PR と同じファイルが変わっていても引き継ぐ。手の編集や競合の手直しがあれば引き継がない", (t) => {
+  const lines = (changes: Record<number, string>) =>
+    Array.from({ length: 20 }, (_, i) => changes[i + 1] ?? `// ${i + 1} 行目`).join("\n");
+  /** 1 回目に合格した PR の後に、main が同じファイルの line 行目を変えた */
+  const passedThenMain = (line: number) => {
+    const { base, dir } = repo(t);
+    // 1 回目の PR の前から main にあるファイル
+    git(dir, "switch", "-q", "main");
+    commit(dir, { "kit/gate.ts": lines({}) });
+    git(dir, "push", "-q", "origin", "main");
+    git(dir, "switch", "-q", "-C", "fix/9-sample", "main");
+    const reviewed = commit(dir, { "kit/gate.ts": lines({ 1: "export const a = 1;" }) });
+    assert.equal(reviewInput(dir, ["9"]).status, 0);
+    assert.ok(record(base, dir).posted);
+    git(dir, "switch", "-q", "main");
+    commit(dir, { "kit/gate.ts": lines({ [line]: "export const z = 26;" }) });
+    git(dir, "push", "-q", "origin", "main");
+    git(dir, "switch", "-q", "fix/9-sample");
+    return { base, dir, reviewed, posted: () => readFileSync(join(base, "posted.txt"), "utf8") };
+  };
+
+  const auto = passedThenMain(20);
+  const first = auto.posted();
+  git(auto.dir, "merge", "-q", "--no-edit", "origin/main");
+  const carried = record(auto.base, auto.dir, ["--carry", auto.reviewed]);
+  assert.equal(carried.status, 0, carried.stderr);
+  assert.notEqual(auto.posted(), first, "マージの関門が今の差分と比べられるよう、今の差分の指紋で記録する");
+
+  const mixed = passedThenMain(20);
+  git(mixed.dir, "merge", "-q", "--no-commit", "--no-ff", "origin/main");
+  commit(mixed.dir, { "docs/a.md": "取り込みに混ぜた編集\n" });
+  const edited = record(mixed.base, mixed.dir, ["--carry", mixed.reviewed]);
+  assert.equal(edited.status, 1);
+  assert.match(edited.stderr, /手で変えたファイルがあります（docs\/a\.md）/);
+
+  const conflicted = passedThenMain(1);
+  assert.throws(() => git(conflicted.dir, "merge", "-q", "origin/main"));
+  commit(conflicted.dir, { "kit/gate.ts": lines({ 1: "export const a = 1;" }) });
+  const resolved = record(conflicted.base, conflicted.dir, ["--carry", conflicted.reviewed]);
+  assert.equal(resolved.status, 1);
+  assert.match(resolved.stderr, /手で変えたファイルがあります（kit\/gate\.ts）/);
 });
 
 test("合格の記録と引き継ぎは、前の記録か自分の名前を GitHub から読めなければ、記録が無い・審査の結果の誤りとみなさずに、読めなかったことを知らせて止まる", (t) => {

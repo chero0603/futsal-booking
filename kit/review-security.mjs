@@ -56,11 +56,26 @@ export const sensitiveFiles = (primary, configs = reviewConfigs(primary)) =>
   );
 
 /**
- * そのうち、since（前の回に審査したコミット）の後に変わったもの。取り込んだだけの既定ブランチの変更（PR の差分に無い）は
- * 入らない。since が手元に無ければ、比べられないので全部
+ * since（前に審査したコミット）の後に、手で変えたところ。since に今の既定ブランチ（HEAD に入っているところまで）を git が自動で取り込んだ
+ * 結果と、HEAD との違いで決める（取り込んだだけの既定ブランチの変更は、PR と同じファイルでも入らない。#212）。
+ * diff は差分、files は変わったファイル（自動で取り込めずに、手で決めたファイル conflicts も入る）。どちらも無ければ、手では
+ * 何も変えていない。比べられなければ（since が手元に無いなど）null
  */
-export function sensitiveSince(sensitive, since) {
-  if (!git("cat-file", "-e", `${since}^{commit}`).ok) return sensitive;
-  const fixed = changedFiles(`${since}..HEAD`);
-  return sensitive.filter((file) => fixed.includes(file));
+export function handEdits(primary, since) {
+  const base = git("merge-base", `origin/${primary}`, "HEAD");
+  // 競合があれば終了コード 1 で、競合の印の入った結果を返す（印から手の直しまでが差分に出る）。取り込めないときは何も返さない
+  const merged = git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", since, base.out);
+  const [tree = "", ...conflicts] = merged.out.split("\0").filter(Boolean);
+  if (!base.ok || (merged.status !== 0 && merged.status !== 1) || !/^[0-9a-f]{40,}$/.test(tree)) return null;
+  const diff = git("diff", tree, "HEAD");
+  const names = git("diff", "--name-only", "-z", "--no-renames", tree, "HEAD");
+  if (!diff.ok || !names.ok) return null;
+  const files = [...new Set([...names.out.split("\0").filter(Boolean), ...conflicts])];
+  return { diff: diff.out, files, conflicts };
+}
+
+/** sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたもの。比べられなければ全部 */
+export function sensitiveSince(primary, sensitive, since) {
+  const edits = handEdits(primary, since);
+  return edits ? sensitive.filter((file) => edits.files.includes(file)) : sensitive;
 }

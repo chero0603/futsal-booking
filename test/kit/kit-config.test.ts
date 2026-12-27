@@ -124,6 +124,26 @@ test("正しさの審査のコマンド（codeReview）は、書くなら文字�
   assert.ok("config" in parsed && !("codeReview" in parsed.config), JSON.stringify(parsed));
 });
 
+test("審査の前の関門（ready）は、書くならコマンドの配列と、繰り返すテストの場所・コマンド・回数。書かなければ config に無い", () => {
+  assert.ok(isRecord(real));
+  const problems = (ready: unknown) => {
+    const parsed = parseKitConfig({ ...real, ready });
+    return "problems" in parsed ? parsed.problems.join(" ") : null;
+  };
+  const repeat = { paths: ["test/"], extensions: [".test.ts"], command: "node --test", times: 3 };
+  assert.equal(problems(undefined), null);
+  const commands = [{ command: "npm test" }];
+  assert.equal(problems({ commands }), null);
+  assert.equal(problems({ commands: [{ command: "npm test", unless: ["docs/**"] }], repeat }), null);
+  assert.equal(problems({ commands, timeoutMinutes: 0.5 }), null);
+  assert.match(problems({ commands, timeoutMinutes: 0 }) ?? "", /ready\.timeoutMinutes/);
+  assert.match(problems({ commands: ["npm test"] }) ?? "", /ready\.commands\[0\]\.command/);
+  assert.match(problems({ commands: [] }) ?? "", /ready\.commands/);
+  assert.match(problems({ repeat }) ?? "", /ready\.commands/);
+  for (const times of [0, 1.5, "3"])
+    assert.match(problems({ commands, repeat: { ...repeat, times } }) ?? "", /ready\.repeat\.times/);
+});
+
 test("抑止の書き方は、正規表現として読めないと止める", () => {
   assert.ok(typeof real === "object" && real !== null);
   const parsed = parseKitConfig({

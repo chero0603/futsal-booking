@@ -246,6 +246,34 @@ test("審査役の名前（--agent）を渡すと、.claude/agents/<名前>.md �
   });
 });
 
+test("2 回目以降の入力を渡すと、Codex にも、前の回から手で変えたところと、前の回に止めた指摘だけを審査させる", () => {
+  withPlace((p) => {
+    fakeCodex(p, PRINT_ARGS_AND_PROMPT);
+    const [delta = "", blocking = ""] = ["pr-1-delta.diff", "pr-1-blocking.md"].map((name) => {
+      const path = join(p.gitDir, "agent-review", name);
+      writeFileSync(path, "ダミー\n");
+      return path;
+    });
+    const promptOf = (files: string[]) => {
+      const r = review(p, withRealBwrap(p), files);
+      let prompt = "";
+      inBwrap(p, r, () => {
+        assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+        prompt = /指示<<([\s\S]*)>>/.exec(r.stdout)?.[1] ?? assert.fail(r.stdout);
+      });
+      return prompt;
+    };
+    const again = promptOf([delta, blocking, p.review]);
+    // bwrap の無い所（Mac など）では、代わりの審査に戻る
+    if (!again) return;
+    const only = again.split("\n").find((line) => line.includes("審査するのは")) ?? "";
+    assert.ok(only.includes(delta) && only.includes("だけです"), again);
+    assert.match(again.split("\n").find((line) => line.startsWith("- 前の回に止めた指摘")) ?? "", /pr-1-blocking\.md/);
+    assert.ok(again.includes(p.worktree), "作業ツリー");
+    assert.doesNotMatch(promptOf([p.review]), /2 回目以降の審査です/);
+  });
+});
+
 test("作業ツリーそのもののパスは、渡しても読み飛ばす（security-reviewer に差分と作業ツリーを渡す形を、どの CLI でも使える）", () => {
   withPlace((p) => {
     fakeCodex(p, PRINT_ARGS_AND_PROMPT);
