@@ -3,7 +3,7 @@
 // アドレスを受け取ってコードを送る所（startCode）は、会員のログインでも使う
 import { Hono } from "hono";
 import type { ActorType } from "../domain/audit.ts";
-import { checkCode, CODE_REFUSED, redirectWithCookies } from "./auth-response.ts";
+import { checkCode, CODE_REFUSED, redirectWithCookies, refuseUnsent, refuseWrong } from "./auth-response.ts";
 import { clearCookie, cookieEmail, setCodeCookie } from "./code-cookies.ts";
 import type { AppEnv, C, Services } from "./context.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "./fields.ts";
@@ -17,10 +17,7 @@ import type { CodeRequest, CodeState } from "./views/pages.ts";
 import { resendNotice, sendError, type SendResult } from "../usecases/send-code.ts";
 
 /** ここで使う Better Auth の API（管理者と施設のスタッフで同じ形） */
-type CodeApi = Pick<
-  Services["adminAuth"]["api"],
-  "sendVerificationOTP" | "createVerificationOTP" | "signInEmailOTP" | "checkVerificationOTP" | "signOut"
->;
+type CodeApi = Pick<Services["adminAuth"]["api"], "signInEmailOTP" | "signOut">;
 
 /** 系統ごとの違い */
 type CodeLogin = {
@@ -30,7 +27,7 @@ type CodeLogin = {
    */
   role: Extract<ActorType, "admin" | "staff">;
   canUseCode: (c: C, email: string) => Promise<boolean>;
-  auth: (c: C) => { api: CodeApi; handler: (request: Request) => Promise<Response> };
+  auth: (c: C) => Pick<Services["adminAuth"], "handler" | "sendCode"> & { api: CodeApi };
   /** ログイン中の人を読む。コードを入力する画面のフォームに、その人の印を付けるため（src/http/opened-by.ts の readerMark） */
   session: (c: C) => Promise<unknown>;
   /** ログインの画面。turnstile は、コードを送るフォームがあるか。ログイン中の人は、この中で読む */
@@ -39,16 +36,23 @@ type CodeLogin = {
   done: (c: C) => string;
 };
 
-/** コードを送る。使えない人の分（allowed が false）は、ログインに使えない種類のコードを作るだけで送らない */
-const send = (api: CodeApi, email: string, allowed: boolean): Promise<unknown> =>
-  allowed
-    ? api.sendVerificationOTP({ body: { email, type: "sign-in" } })
-    : api.createVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE } });
+/**
+ * コードを作り、使える人にだけ送る（応答の後に続く）。使えない人の分は、ログインに使えない種類にする。D1 への問い合わせの数と、それぞれが書く行の数は、
+ * 使える人でもそうでなくても、前のコードが残っていてもいなくても同じ（違うと、応答の時間の差から、コードを使えるアドレスだと分かる）
+ */
+async function send(c: C, o: CodeLogin, email: string) {
+  const allowed = await o.canUseCode(c, email);
+  const otp = await c.var.store.codes.issue(allowed ? "sign-in" : NOTICE_OTP_TYPE, email, o.role);
+  if (allowed) c.executionCtx.waitUntil(o.auth(c).sendCode({ email, otp, type: "sign-in" }));
+}
 
-const verify = (c: C, api: CodeApi, email: string, otp: string, allowed: boolean): Promise<Response> =>
-  allowed
-    ? api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true })
-    : api.checkVerificationOTP({ body: { email, type: NOTICE_OTP_TYPE, otp }, asResponse: true });
+/** コードを確かめる。違うコードは、使える人でもそうでなくても、同じ 1 回の問い合わせで数えて断る。合ったときだけ、Better Auth でログインさせる */
+async function verify(c: C, o: CodeLogin, email: string, otp: string, allowed: boolean): Promise<Response> {
+  if (!allowed) return refuseUnsent(c, email, otp, o.role);
+  const refused = await refuseWrong(c, "sign-in", email, otp, o.role);
+  if (refused) return refused;
+  return o.auth(c).api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true });
+}
 
 /**
  * 送られたアドレスと Turnstile を確かめ、send でコードを送る。送れば、アドレスを cookie に覚えて next（コードの入力の画面）へ進み、
@@ -79,8 +83,7 @@ export function codeLogin(o: CodeLogin) {
   const login = `/${o.role}/login`;
   const cookie = `${o.role}_otp_email`;
   const linkTo = (c: C, path: string) => (c.req.query("next") ? `${login}${path}?next=${o.done(c)}` : login + path);
-  const sendCode = (c: C, email: string) =>
-    sendCodeTo(c, email, "known", async () => send(o.auth(c).api, email, await o.canUseCode(c, email)), o.role);
+  const sendCode = (c: C, email: string) => sendCodeTo(c, email, "known", () => send(c, o, email), o.role);
   const loginPage = async (c: C, errors: FieldError[] = [], email = "") => {
     const { turnstileSiteKey } = c.env.config;
     const { title, body, turnstile } = await o.loginPage(c, { email, errors, turnstileSiteKey });
@@ -123,7 +126,7 @@ export function codeLogin(o: CodeLogin) {
     if (invalid.length) return loginCodePage(c, email, { errors: invalid, otp });
     const allowed = await o.canUseCode(c, email);
     // 再送の間隔は、合った後も解かない（待ち秒数は、アドレスを入れただけの人にも見えるので、解くと、コードを使えるアドレスだと分かる）
-    const { res } = await checkCode(c, o.role, null, () => verify(c, o.auth(c).api, email, otp, allowed));
+    const { res } = await checkCode(c, o.role, null, () => verify(c, o, email, otp, allowed));
     if (!allowed || !res.ok) return loginCodePage(c, email, { errors: errorOn("otp", CODE_REFUSED), otp });
     clearCookie(c, cookie);
     return redirectWithCookies(c, o.done(c), res.headers);

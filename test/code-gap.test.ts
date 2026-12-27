@@ -1,13 +1,20 @@
 // 確認コードの再送の間隔（docs/rules.md「確認コードの再送」）が、まだ使っていないコードがある間だけ残ること。送信と照合が重なるときと、
 // 1 つのアドレスに 2 種類のコード（ログインと、メールアドレスの変更）が届いているとき。間隔の長さと上限は test/login.test.ts、
-// 送った時刻を調べる SQL は test/codes-db.test.ts
+// 送った時刻を調べる SQL は test/codes-db.test.ts。
+// 終わりに、コードを使う 4 つの画面（会員・スタッフ・サービス管理者のログインと、メールアドレスの変更）で、届いたコードが障害で消えないことと、
+// 3 回間違えたコードが通らないこと
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { App } from "./app.ts";
 import {
+  addAdmin,
   addOther,
+  addStaff,
+  addTenant,
+  ADMIN,
   answerAs,
   lastCode,
+  OWNER,
   rows,
   screen,
   signedIn,
@@ -29,13 +36,20 @@ async function people(t: TestContext, over: Parameters<typeof addOther>[1] = {})
   const at = (sec: number) => t.mock.timers.setTime(T0 + sec * SEC);
   const reset = () => {
     app.hook.before = () => {};
-    for (const table of ["verification", "throttle"]) app.db.exec(`DELETE FROM "${table}"`);
+    for (const table of ["verification", "staffVerification", "adminVerification", "throttle"])
+      app.db.exec(`DELETE FROM "${table}"`);
     app.db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').run(TARO, "u1");
     at(0);
   };
   return { app, tab, at, reset };
 }
 
+/** スタッフとサービス管理者のログインのコード */
+const loginOf = (who: "staff" | "admin") => ({
+  send: (tab: Tab, email: string) => tab.post(`/${who}/login`, { email }),
+  resend: (tab: Tab) => tab.post(`/${who}/login/resend`),
+  use: (tab: Tab, otp: string) => tab.post(`/${who}/login/verify`, { otp }),
+});
 /** ログインのコードと、メールアドレスの変更のコード（会員 u1）。send は email に送り、resend は送り直し、use は code を入れて、進んだ先を返す */
 const KINDS = {
   login: {
@@ -48,6 +62,8 @@ const KINDS = {
     resend: (tab: Tab) => tab.post("/email/change/resend", { member: "u1" }),
     use: (tab: Tab, otp: string) => tab.post("/email/change/verify", { member: "u1", otp }),
   },
+  staff: loginOf("staff"),
+  admin: loginOf("admin"),
 } as const;
 type Kind = keyof typeof KINDS;
 
@@ -250,3 +266,137 @@ test("メールアドレスの変更: ほかの会員のアドレスを入れて
     "ほかの会員には、何も届かない",
   );
 });
+
+/** コードを送るアドレスと、コードが使えたときに進む先 */
+const OWN = {
+  login: [TARO, "/mypage"],
+  change: [NEW, "/mypage?done=email"],
+  staff: [OWNER, "/staff"],
+  admin: [ADMIN, "/admin/passkey"],
+} as const;
+
+/** kind のコードが使える人に、T0 にコードを送る（start）ところ。変更は、ログイン中の会員だけができる */
+async function owner(t: TestContext, kind: Kind) {
+  t.mock.method(console, "error", () => {});
+  const { app, tab: member, at, reset } = await people(t);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", OWNER, "t1", "owner");
+  addAdmin(app);
+  const { send, resend, use } = KINDS[kind];
+  const [email, done] = OWN[kind];
+  const start = async () => {
+    reset();
+    const tab = kind === "change" ? member : app.browser();
+    await send(tab, email);
+    await app.settle();
+    return {
+      code: lastCode(app),
+      wrong: wrongCode(app),
+      resend: () => resend(tab),
+      use: (otp: string) => use(tab, otp),
+      /** コードが使えるか（使ってみる） */
+      works: async (otp: string) => (await use(tab, otp)).location === done,
+    };
+  };
+  return { app, at, start };
+}
+
+for (const kind of ["login", "change", "staff", "admin"] as const) {
+  for (const isRight of [false, true])
+    test(`前の${isRight ? "正しい" : "違う"}コードを確かめる途中の、どこで再送が重なって、その後のどこから D1 が失敗しても、届いた新しいコードが使える（${kind}）`, async (t) => {
+      const { app, at, start } = await owner(t, kind);
+      let overlapped = 0;
+      for (let resentAt = 0, isResent = true; isResent; resentAt++)
+        for (let failFrom = resentAt, isHit = true; isHit; failFrom++) {
+          const { code, wrong, resend, works } = await start();
+          const sent = app.mails().length;
+          at(31);
+          let count = 0;
+          let isResending = false;
+          app.hook.before = async () => {
+            if (isResending) return;
+            const place = count++;
+            if (place === resentAt) {
+              isResending = true;
+              await resend();
+              isResending = false;
+            }
+            if (place > failFrom) throw new Error("D1 の失敗");
+          };
+          const isDone = await works(isRight ? code : wrong);
+          app.hook.before = () => {};
+          await app.settle();
+          isResent = count > resentAt;
+          isHit = count > failFrom + 1;
+          // 前のコードで済んだ（変更は、済んだ後の応答だけが失敗することもある）か、済んだ後なので送り直していない
+          if (isDone || rows(app, "user", "email").flat().includes(NEW) || app.mails().length === sent) continue;
+          overlapped++;
+          assert.ok(await works(lastCode(app)), `${resentAt} 番めで再送し、${failFrom} 番めの後から失敗`);
+        }
+      assert.ok(overlapped > 5, String(overlapped));
+    });
+
+  test(`違うコードを 1 回入れた途中の、どこで D1 が失敗しても、届いているコードが使える（${kind}）`, async (t) => {
+    const { app, start } = await owner(t, kind);
+    for (const isLasting of [false, true]) {
+      let place = 0;
+      for (let isHit = true; isHit; place++) {
+        const { code, wrong, use, works } = await start();
+        let count = 0;
+        app.hook.before = () => {
+          const now = count++;
+          if (isLasting ? now >= place : now === place) throw new Error("D1 の失敗");
+        };
+        await use(wrong);
+        app.hook.before = () => {};
+        isHit = count > place;
+        assert.ok(await works(code), `${place} 番め${isLasting ? "から" : "だけ"}失敗`);
+      }
+      assert.ok(place > 2, String(place));
+    }
+  });
+
+  test(`3 回間違えたコードは、続けて送っても、同時に送っても、正しくても通らない。2 回までなら、1 回だけ使える（${kind}）`, async (t) => {
+    const { start } = await owner(t, kind);
+    for (const wrongs of [0, 1, 2, 3, 4, 10])
+      for (const isTogether of [false, true]) {
+        const { code, wrong, use, works } = await start();
+        const name = `${wrongs} 回${isTogether ? "同時に" : "続けて"}`;
+        if (isTogether) await Promise.all(Array.from({ length: wrongs }, () => use(wrong)));
+        else for (let i = 0; i < wrongs; i++) assert.equal((await use(wrong)).status, 400, name);
+        const passed = await Promise.all([1, 2, 3].map(() => works(code)));
+        assert.equal(passed.filter(Boolean).length, wrongs < 3 ? 1 : 0, name);
+      }
+  });
+}
+
+// 会員のログインと変更は、Better Auth が前のコードを消してから新しいコードを作るので、その間に失敗すると、どちらも使えない
+for (const kind of ["staff", "admin"] as const)
+  test(`再送の途中の、どこで D1 が失敗しても、届いているコードか、送り直したコードが使える（${kind}）`, async (t) => {
+    const { app, at, start } = await owner(t, kind);
+    for (const isLasting of [false, true]) {
+      let place = 0;
+      const works = { 前: 0, 新: 0 };
+      for (let isHit = true; isHit; place++) {
+        const code = await start();
+        const sent = app.mails().length;
+        at(31);
+        let count = 0;
+        app.hook.before = () => {
+          const now = count++;
+          if (isLasting ? now >= place : now === place) throw new Error("D1 の失敗");
+        };
+        await code.resend();
+        app.hook.before = () => {};
+        await app.settle();
+        isHit = count > place;
+        const isSent = app.mails().length > sent;
+        works[isSent ? "新" : "前"]++;
+        assert.ok(
+          await code.works(isSent ? lastCode(app) : code.code),
+          `${place} 番め${isLasting ? "から" : "だけ"}失敗`,
+        );
+      }
+      assert.ok(works.前 > 0 && works.新 > 0, JSON.stringify(works));
+    }
+  });

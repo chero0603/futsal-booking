@@ -50,6 +50,8 @@ function normalizePhone(value: string) {
 const MOBILE = /^0[789]0\d{8}$/;
 /** 確認コードの桁数 */
 export const CODE_LENGTH = 6;
+/** 確認コードの有効期限（秒） */
+export const CODE_SEC = 300;
 /** 確認コードを間違えられる回数。これだけ間違えると、正しいコードでも通らない */
 export const CODE_TRIES = 3;
 const CODE = new RegExp(`^\\d{${CODE_LENGTH}}$`);

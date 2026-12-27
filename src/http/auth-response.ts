@@ -1,9 +1,9 @@
 // 画面から Better Auth を呼ぶときの共通の処理（応答の読み取り、エラーの文言）
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
-import { isCodeUsed, MATCHED_TOO_LATE, verifyOutcome } from "../domain/code-outcome.ts";
+import { isCodeUsed, MATCHED_TOO_LATE, NO_CODE, verifyOutcome } from "../domain/code-outcome.ts";
 import { isReviewCode } from "../domain/fields.ts";
-import type { CodeType, SentCode } from "../infra/db/codes.ts";
+import type { CodeRole, CodeType, SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
 import { codeUsed, NOTICE_OTP_TYPE } from "./send-code.ts";
 
@@ -59,10 +59,25 @@ export async function checkCode(c: C, role: ActorType, code: SentCode | null, ca
 
 const refuse = (code: string) => Response.json({ code }, { status: 400 });
 
-/** 違うコードなら、断る応答。合っていれば null（src/infra/db/codes.ts の refusal） */
-async function refuseWrong(c: C, type: CodeType, email: string, otp: string) {
-  const code = await c.var.store.codes.refusal(type, email, otp);
+/** 違うコードなら、断る応答。合っていれば null（src/infra/db/codes.ts の refusal）。role は、だれのコードか（既定は会員） */
+export async function refuseWrong(c: C, type: CodeType, email: string, otp: string, role?: CodeRole) {
+  const code = await c.var.store.codes.refusal(type, email, otp, role);
   return code && refuse(code);
+}
+/** 作っただけで、だれにも送っていないコード（NOTICE_OTP_TYPE）を断る応答。違うコードと同じに数え、合っても断る */
+export const refuseUnsent = async (c: C, email: string, otp: string, role?: CodeRole) =>
+  (await refuseWrong(c, NOTICE_OTP_TYPE, email, otp, role)) ?? refuse("INVALID_OTP");
+
+/**
+ * 会員のコードを確かめ、合ったときだけ use（Better Auth）を呼ぶ。合うと確かめてから Better Auth が使うまでに、ほかの要求が使い終わったか
+ * 送り直していると、Better Auth はどちらも「違う」と答えるので、もう一度ためして分ける（使えるコードが無いか、新しいコードと違うか）
+ */
+async function useMatched(c: C, type: CodeType, email: string, otp: string, use: () => Promise<Response>) {
+  const refused = await refuseWrong(c, type, email, otp);
+  if (refused) return refused;
+  const res = await use();
+  const isGone = !res.ok && (await apiError(res)).code === "INVALID_OTP";
+  return (isGone && (await refuseWrong(c, type, email, otp))) || res;
 }
 
 /**
@@ -70,29 +85,33 @@ async function refuseWrong(c: C, type: CodeType, email: string, otp: string) {
  * 間違えると、合ったコードが間違えすぎで断られて消える。間違えすぎた後に合ったのと同じに断る（審査用のコードも、refusal と同じに除く）
  */
 export const signInWithCode = (c: C, email: string, otp: string) =>
-  checkCode(c, "member", { email }, async () => {
-    const refused = await refuseWrong(c, "sign-in", email, otp);
-    if (refused) return refused;
-    const res = await c.var.auth.api.signInEmailOTP({
-      body: { email, otp },
-      headers: c.req.raw.headers,
-      asResponse: true,
-    });
-    const isTooLate = !res.ok && !isReviewCode(otp) && (await apiError(res)).code === "TOO_MANY_ATTEMPTS";
-    return isTooLate ? refuse(MATCHED_TOO_LATE) : res;
-  });
+  checkCode(c, "member", { email }, () =>
+    useMatched(c, "sign-in", email, otp, async () => {
+      const { headers } = c.req.raw;
+      const res = await c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers, asResponse: true });
+      const isTooLate = !res.ok && !isReviewCode(otp) && (await apiError(res)).code === "TOO_MANY_ATTEMPTS";
+      return isTooLate ? refuse(MATCHED_TOO_LATE) : res;
+    }),
+  );
+
+/** ログイン中の会員 user がアドレスを email に変えるコードを確かめ、通れば変える（checkCode） */
+export const changeWithCode = (c: C, user: string, email: string, otp: string) =>
+  checkCode(c, "member", { email, changedBy: user }, () =>
+    useMatched(c, "change-email", `${user}:${email}`, otp, () =>
+      c.var.auth.api.changeEmailEmailOTP({
+        body: { newEmail: email, otp },
+        headers: c.req.raw.headers,
+        asResponse: true,
+      }),
+    ),
+  );
 
 /**
  * 新規登録で、ほかの会員のアドレスを入れた人のコードを断る（src/http/send-code.ts の sendSignUpTakenNotice）。signInWithCode で違うコードを
  * 断るときと同じに、問い合わせて、数える。作ったコードはだれにも送っていないので、合っても断る
  */
 export const refuseNoticeCode = (c: C, email: string, otp: string) =>
-  checkCode(
-    c,
-    "member",
-    { email },
-    async () => (await refuseWrong(c, NOTICE_OTP_TYPE, email, otp)) ?? refuse("INVALID_OTP"),
-  );
+  checkCode(c, "member", { email }, () => refuseUnsent(c, email, otp));
 
 /** Better Auth がログインで作ったセッションのトークン（応答の JSON）。無ければ null */
 const tokenBody = z.object({ token: z.string().min(1) });
@@ -139,6 +158,7 @@ const OTP_ERRORS = new Map(
     TOO_MANY_ATTEMPTS: TOO_MANY,
     [MATCHED_TOO_LATE]: TOO_MANY,
     OTP_EXPIRED: "コードの有効期限（5分）が切れました。コードを再送してください。",
+    [NO_CODE]: "使えるコードがありません。コードを再送してください。",
   }),
 );
 /** 本人だけが見る画面（本人確認と、メールアドレスの変更）で、コードが通らなかったときの文 */

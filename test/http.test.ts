@@ -448,45 +448,122 @@ test("ログインの画面に戻ったときの誤りの文", async (t) => {
 });
 
 const WRONG = "コードが違います。もう一度入力してください。";
-for (const [name, send, verify, wrong, over, expired] of [
+const OVER = "3回間違えたため、このコードは使えなくなりました。コードを再送してください。";
+const EXPIRED = "コードの有効期限（5分）が切れました。コードを再送してください。";
+/** 使い終わった・消えた・一度も送っていない */
+const NONE = "使えるコードがありません。コードを再送してください。";
+// 使えなくなったコードには、何度入れても、使えないことと、再送すればよいことを出す。違うときの文に戻ると、入れ直しても進めない（#225）
+for (const { name, path, send, minute, wrong, over, late, expired, none } of [
   // アドレスを入れただけの人も見るので、理由を分けない（会員のアドレスか分かる。test/signup-same.test.ts）
-  ["ログイン", "/login/email", "/login/email/verify", CODE_REFUSED, CODE_REFUSED, CODE_REFUSED],
-  [
-    "本人確認",
-    "/reauth/email",
-    "/reauth/email/verify",
-    WRONG,
-    "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
-    "コードの有効期限（5分）が切れました。コードを再送してください。",
-  ],
-] as const)
-  test(`確認コードは、3 回間違えるか 5 分たつと使えない。同時に送っても、間違えた回数を数え漏らさない（${name}）`, async (t) => {
+  {
+    name: "ログイン",
+    path: "/login/email",
+    send: { email: TARO },
+    minute: 11,
+    wrong: CODE_REFUSED,
+    over: CODE_REFUSED,
+    late: CODE_REFUSED,
+    expired: CODE_REFUSED,
+    none: CODE_REFUSED,
+  },
+  // 間違えすぎた後に合うと、使い終わったことにして消す（docs/rules.md「確認コードの再送」）
+  {
+    name: "本人確認",
+    path: "/reauth/email",
+    send: {},
+    minute: 11,
+    wrong: WRONG,
+    over: OVER,
+    late: NONE,
+    expired: EXPIRED,
+    none: NONE,
+  },
+  {
+    name: "メールアドレスの変更",
+    path: "/email/change",
+    send: { member: "u1", email: "new@example.jp" },
+    // ログインから 10 分以内の人だけが使える
+    minute: 0,
+    wrong: WRONG,
+    over: OVER,
+    late: OVER,
+    expired: EXPIRED,
+    none: NONE,
+  },
+])
+  test(`確認コードは、3 回間違えるか 5 分たつと使えない。何度入れても、使えないことが分かる。同時に送っても、間違えた回数を数え漏らさない（${name}）`, async (t) => {
     const { app, tab } = await signedIn(t);
-    const at = async (minute: number) => {
-      t.mock.timers.setTime(T0 + minute * MINUTE);
+    const at = async (past: number) => {
+      t.mock.timers.setTime(T0 + (minute + past) * MINUTE);
       await tab.get("/email/change");
     };
-    await at(11);
-    const shown = async (otp: string) => {
-      const { status, errors } = screen(await tab.post(verify, { otp }));
+    const enter = (otp: string, by = tab) => by.post(`${path}/verify`, { member: "u1", otp });
+    const shown = async (otp: string, by = tab) => {
+      const { status, errors } = screen(await enter(otp, by));
       return [status, errors["otp"]];
     };
-    await tab.post(send, { email: TARO });
+    await at(0);
+    await tab.post(path, send);
     const missed = await Promise.all([1, 2, 3].map(() => shown(wrongCode(app))));
     assert.deepEqual(missed, Array(3).fill([400, wrong]));
-    assert.deepEqual(await shown(wrongCode(app)), [400, over]);
+    for (const _ of [1, 2]) assert.deepEqual(await shown(wrongCode(app)), [400, over]);
     assert.deepEqual(await shown(lastCode(app)), [400, over], "正しいコードでも");
+    for (const otp of [lastCode(app), wrongCode(app), lastCode(app)])
+      assert.deepEqual(await shown(otp), [400, late], "その後も");
 
-    await at(21);
-    await tab.post(send, { email: TARO });
-    t.mock.timers.setTime(T0 + 26 * MINUTE + 1);
-    assert.deepEqual(await shown(lastCode(app)), [400, expired]);
+    await at(1);
+    await tab.post(path, send);
+    t.mock.timers.setTime(T0 + (minute + 6) * MINUTE + 1);
+    for (const otp of [lastCode(app), lastCode(app), wrongCode(app)])
+      assert.deepEqual(await shown(otp), [400, expired]);
 
     // 2 回までなら、同時に間違えても、正しいコードが使える
-    await tab.post(send, { email: TARO });
+    await tab.post(path, send);
     await Promise.all([1, 2].map(() => shown(wrongCode(app))));
-    assert.equal((await tab.post(verify, { otp: lastCode(app) })).status, 302);
+    // 続けて 2 回押したときの、後のほう
+    const pressed = await Promise.all([1, 2].map(() => enter(lastCode(app))));
+    assert.deepEqual(
+      pressed.map(({ status }) => status).toSorted((a, b) => a - b),
+      [302, 400],
+    );
+    for (const res of pressed) if (res.status === 400) assert.deepEqual(screen(res).errors, { otp: none });
   });
+
+test("使えるコードが無いときの文: 続けて 2 回押したのが、どこで重なっても、使い終わったコードを「違う」と言わない（本人確認・メールアドレスの変更）", async (t) => {
+  const { app, tab } = await signedIn(t);
+  for (const [path, send, minute] of [
+    ["/email/change", { member: "u1", email: "new@example.jp" }, 0],
+    ["/reauth/email", {}, 11],
+  ] as const) {
+    const keep = new Map(tab.cookies);
+    let place = 0;
+    for (let isHit = true; isHit; place++) {
+      app.db.exec('DELETE FROM "throttle"; DELETE FROM "verification"');
+      app.db.prepare('UPDATE "user" SET "email" = ?').run(TARO);
+      const [first, second] = [app.browser(), app.browser()];
+      t.mock.timers.setTime(T0 + minute * MINUTE);
+      for (const [name, value] of keep) first.cookies.set(name, value);
+      await first.get("/email/change");
+      await first.post(path, send);
+      for (const [name, value] of first.cookies) second.cookies.set(name, value);
+      const otp = lastCode(app);
+      const enter = (by: typeof tab) => by.post(`${path}/verify`, { member: "u1", otp });
+      let count = 0;
+      let inner: Awaited<ReturnType<typeof enter>> | null = null;
+      app.hook.before = async () => {
+        if (count++ === place) inner = await enter(second);
+      };
+      const outer = await enter(first);
+      app.hook.before = () => {};
+      isHit = count > place;
+      const refused = [outer, inner].flatMap((res) => (res?.status === 400 ? [screen(res).errors["otp"]] : []));
+      // 変更では、先に済んだほうがアドレスを変えた後なので、「確認できませんでした。」になることもある
+      const isTold = refused.every((shown) => shown !== WRONG && shown?.endsWith("コードを再送してください。"));
+      assert.ok(isTold, `${path} ${place}: ${refused.join()}`);
+    }
+    assert.ok(place > 3, String(place));
+  }
+});
 
 test("確認コードの Cookie: 10 分で切れ、メールアドレスの形でない中身や、書き換えた値は使わない", async (t) => {
   const { seal } = await import("../src/domain/seal.ts");
