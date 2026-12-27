@@ -603,6 +603,21 @@ test("見ている間に、イベントの内容か料金の種類が変わっ�
   );
 });
 
+test("どの種類も同じ料金なら、見ている間にはじめの種類が隠されて、誤りで出し直しても、選んだ人数のまま足せる", async (t) => {
+  const same = { "price-student-visitor": "1500", "price-student-member": "1300" };
+  const { app, tab, path } = await withEntries(t, same);
+  const sent = filled((await tab.get(`${newPath(path)}?customer=new`)).text, newPath(path));
+  app.db.exec(
+    `UPDATE "facility" SET "kinds" = replace("kinds", '"一般","note":"","hidden":false', '"一般","note":"","hidden":true')`,
+  );
+  const wrong = await tab.post(newPath(path), { ...sent, ...GORO, phone: "090", "n-general": "3" });
+  assert.deepEqual([wrong.status, Object.keys(screen(wrong).errors)], [400, ["phone"]]);
+  const again = filled(wrong.text, newPath(path));
+  assert.deepEqual([again["n-general"], again["n-student"]], [undefined, "3"]);
+  addedId(await tab.post(newPath(path), { ...again, phone: GORO.phone }));
+  assert.deepEqual(rows(app, "eventEntry", "counts", "people", "price").at(-1), ['{"student":3}', 3, 4500]);
+});
+
 test("確かめてから足すまでに、ほかの申し込みが入ったか、中止したら、足さずに、いまの内容を見せる", async (t) => {
   const { app, tab, path, enter } = await withEntries(t, { capacity: "8" });
   const beforeAdd = (run: () => unknown) => beforeBatch(app, '"eventEntry"', run);

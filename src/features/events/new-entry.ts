@@ -112,10 +112,11 @@ type Outcome = { sent?: Values; errors?: FieldError[]; notice?: string };
 function formPage(c: C, o: OpenedFacility, { event, kinds, customer }: Asked, v: Outcome = {}) {
   const { sent, errors = [], notice = null } = v;
   const counts = countsOf(event, kinds, sent ? askedOf(event, sent) : {});
-  const first = Object.fromEntries(kinds.map(({ id }) => [`n-${id}`, String(counts[id] ?? 0)]));
+  // 見ている間に種類が隠されて、欄が変わっていても、選んだ人数を引き継ぐ（countsOf）
+  const people = Object.fromEntries(kinds.map(({ id }) => [`n-${id}`, String(counts[id] ?? 0)]));
   const body = newEntryBody({
     ...headOf(o, event),
-    values: sent ?? { ...first, mail: "1" },
+    values: { ...(sent ?? { mail: "1" }), ...people },
     errors,
     notice,
     version: String(event.version),
