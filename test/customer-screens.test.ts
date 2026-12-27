@@ -736,6 +736,7 @@ test("予約を入れる欄で、選んだ人の名前か電話番号を別の�
   const moved = await change(page, { phone: "09000000002" });
   assert.equal(emailOf(moved), "");
   assert.equal(emailOf(await change(moved, { phone: PHONE })), "taro@example.jp");
+  assert.equal(emailOf(await change(moved, { name: "山田 太郎" })), "", "同じ名前でも、番号が違えば、別の人");
   for (const email of ["", "hanako@example.jp"])
     assert.equal(emailOf(await change(page, { email, memo: "x" })), email, "手で直したもの");
   assert.equal(emailOf(await change(await change(page, { email: "" }), { name: "山田 花子" })), "");

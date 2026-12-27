@@ -133,12 +133,16 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
 
 /**
  * もとの人（own）から入れたアドレス（filledEmail）。手で直していなければ、電話番号と名前がもとの人と同じときだけ、いまのアドレスを入れる
- * （別の人に残すと、予約がもとの人のものになり、知らせも届く）。もとの人に電話番号が無ければ、名前だけを比べる
+ * （別の人に残すと、予約がもとの人のものになり、知らせも届く）
  */
-function ownEmail(sent: Values, values: Values, own: { name: string; phone: string; email: string | null } | null) {
+function ownEmail(
+  sent: Values,
+  values: Values,
+  own: { name: string; email: string | null } | null,
+  isSamePhone: boolean,
+) {
   if (sent["email"] !== sent["filledEmail"]) return {};
-  const isSame =
-    own && [values["phone"], ""].includes(own.phone) && bareName(values["name"] ?? "") === bareName(own.name);
+  const isSame = own && isSamePhone && bareName(values["name"] ?? "") === bareName(own.name);
   const email = (isSame && own.email) || "";
   return { email, filledEmail: email };
 }
@@ -151,7 +155,10 @@ function ownEmail(sent: Values, values: Values, own: { name: string; phone: stri
 async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
   const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
   if (!own) {
-    const email = c.req.query("customer") ? ownEmail(sent, values, await pickedCustomer(c, o)) : {};
+    const picked = await pickedCustomer(c, o);
+    // 選んだ人に電話番号が無ければ、欄に入れた番号を、その人のものとする
+    const isSamePhone = !picked?.phone || values["phone"] === picked.phone;
+    const email = c.req.query("customer") ? ownEmail(sent, values, picked, isSamePhone) : {};
     return { ...values, ...email, hideTeam: "" };
   }
   const { teamName = "", fromTeam } = values;
@@ -159,7 +166,7 @@ async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Pr
   const hidden = [...(own.showName ? [] : [own.teamName]), ...(fromTeam ? [fromTeam] : [])];
   return {
     ...values,
-    ...ownEmail(sent, values, own),
+    ...ownEmail(sent, values, own, isSamePhone),
     hideTeam: hidden.some((name) => isSamePhone || isSameText(name, teamName)) ? "1" : "",
   };
 }
