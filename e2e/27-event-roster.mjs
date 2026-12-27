@@ -1,4 +1,4 @@
-// e2e の項目: スタッフが、イベントの名簿を見て、来た人を受け付け、申し込みを取り消し、イベントを中止する。申し込む側は
+// e2e の項目: スタッフが、イベントの名簿を見て、来た人を受け付け、申し込みを足し、取り消し、イベントを中止する。申し込む側は
 // 27-event-entry.mjs。scripts/e2e.mjs が順に読む。受付の操作の決まりは test/visit.test.ts、画面の細かい場合分けは
 // test/roster-screens.test.ts
 import assert from "node:assert/strict";
@@ -122,13 +122,59 @@ await step(
   },
 );
 
+await step(
+  "スタッフは、名簿から、お客さんを探すか、名前と電話番号だけで、申し込みを足せる。足した人も、同じように受け付ける",
+  async () => {
+    await page.goto(`${LIST}/${NOW}`);
+    const open = async () => {
+      await page.getByRole("link", { name: "申し込みを足す" }).click();
+      await heading(page, "だれの申し込みですか");
+    };
+    /** 足して、名簿のその人の行へ移るまで待つ */
+    const add = async (name) => {
+      await press(page, "申し込みを足す");
+      await page.getByText("申し込みを足しました。").waitFor();
+      return page.locator(".roster > li").filter({ hasText: name });
+    };
+    // はじめてのお客さん。欄の誤りは、送る前に、欄のそばに出る
+    await open();
+    await page.getByRole("link", { name: "はじめてのお客さん" }).click();
+    await heading(page, "申し込みを足す");
+    await press(page, "申し込みを足す");
+    await page.locator("#name-error").getByText("名前を入力してください。").waitFor();
+    await page.fill("#name", "電話の 人");
+    await page.fill("#phone", "090-7777-0021");
+    await page.getByLabel("一般").selectOption("2");
+    const walkIn = await add("電話の 人");
+    assert.match(await textOf(walkIn), /^電話の 人 09077770021 一般 2人 3,000円 /);
+    await walkIn.getByRole("button", { name: "受付", exact: true }).click();
+    await walkIn.getByText("受付済み", { exact: true }).waitFor();
+
+    // 登録してあるお客さん。アドレスがあるので、確認のメールが届く
+    const mark = log.length;
+    await open();
+    await page.getByLabel("お客さんの名前か電話番号").fill("筏 花子");
+    await press(page, "さがす");
+    await page.getByRole("link", { name: "筏 花子" }).click();
+    await heading(page, "申し込みを足す");
+    assert.ok(!decodeURIComponent(page.url()).includes("筏"), "URL に名前を入れない");
+    await page.getByLabel("学生").selectOption("1");
+    assert.match(await textOf(await add("筏 花子")), /^筏 花子 09077770001 一般 1人・学生 1人 2,500円 /);
+    const mail = await waitMail((m) => m.to === people.hanako.email && /予約を受け付けました/.test(m.subject), mark);
+    assert.ok(mail.body.includes("イベント：今日の個サル（一般 1人・学生 1人）"), mail.body);
+  },
+);
+
 await step("イベントを中止すると、申し込んでいる全員にメールが届き、キャンセル料は 0 円になる", async () => {
+  // アドレスの無い人は、中止した後に、電話番号の一覧で分かる
+  addEntry(PICKUP, 1, { name: "電話で 知らせる人", phone: "09077770031", price: 1500 });
   await page.goto(`${LIST}/${PICKUP}`);
   await page.getByRole("link", { name: "中止する" }).click();
   await page.getByText("中止すると、申し込んだ全員にメールが届き、キャンセル料は 0円になります。").waitFor();
   const mark = log.length;
   await press(page, "中止する");
   await page.waitForURL(`${LIST}/${PICKUP}?done=canceled`);
+  assert.deepEqual(await rows("#calls ol"), ["電話で 知らせる人 09077770031 一般 1人"]);
   const isNotice = ({ subject }) => /イベントが中止になりました/.test(subject);
   for (const to of [MEMBER, people.jiro.email]) {
     const mail = await waitMail((m) => m.to === to && isNotice(m), mark);
@@ -150,7 +196,8 @@ await step("名簿の画面は、長い名前でも、どの幅でも横には�
   const long = addEntry(NOW, 2, { name: "W".repeat(60), phone: "09077770099", price: 3000 });
   for (const width of [320, 360, 720, 1199, 1200, 1920]) {
     await page.setViewportSize({ width, height: 780 });
-    for (const path of ["", `/events/${NOW}`, `/events/${NOW}/entries/${long}/cancel`]) {
+    const add = `/events/${NOW}/entries/new`;
+    for (const path of ["", `/events/${NOW}`, `/events/${NOW}/entries/${long}/cancel`, add, `${add}?customer=new`]) {
       await page.goto(TOP + path);
       await fits(page);
     }

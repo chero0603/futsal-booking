@@ -66,11 +66,13 @@ const CLOSED = [
   "GET /staff/t/:id/events/:eventId/copy",
   "GET /staff/t/:id/events/:eventId/edit",
   "GET /staff/t/:id/events/:eventId/entries/:entryId/cancel",
+  "GET /staff/t/:id/events/:eventId/entries/new",
   "GET /staff/t/:id/events/new",
   "POST /staff/t/:id/events/:eventId/cancel",
   "POST /staff/t/:id/events/:eventId/edit",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/visit",
+  "POST /staff/t/:id/events/:eventId/entries/new",
   "POST /staff/t/:id/events/new",
   "GET /staff/t/:id/import/confirmed",
   "GET /staff/t/:id/import/customers",
@@ -387,6 +389,7 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
     `${paths.event}/edit 直す`,
     `${paths.event}/copy 複製する`,
     `${paths.event}/cancel 中止する`,
+    `${paths.event}/entries/new 申し込みを足す`,
     `${paths.event}/entries/${String(rows(app, "eventEntry", "id")[0]?.[0])}/cancel 取り消す`,
   ]);
 });
@@ -404,6 +407,13 @@ test("イベントの名簿とキャンセル待ちの人は、外部スタッ�
   assert.doesNotMatch(text, /名簿|<h2>キャンセル待ち/);
   const inside = plain((await tab.get(paths.event)).text);
   assert.match(inside, /名簿 .*高橋 三郎 09000000004 .*キャンセル待ち .*田中 四葉 09000000005 1人/);
+  // 中止した後の、電話で知らせる人の一覧も出ない
+  app.db.exec(`UPDATE "customer" SET "email" = NULL WHERE "name" = '高橋 三郎'`);
+  await press(tab, `${paths.event}/cancel`, "中止する");
+  assert.match(plain((await tab.get(paths.event)).text), /電話で知らせる人 .*高橋 三郎 09000000004 2人/);
+  const canceled = (await external.get(paths.event)).text;
+  assertHidden(canceled, "中止したイベント");
+  assert.doesNotMatch(canceled, /電話で知らせる人/);
 });
 
 test("コートがまだ無い施設の台帳では、外部スタッフに、足すボタンを出さない", async (t) => {

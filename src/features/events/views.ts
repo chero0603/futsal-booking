@@ -1,5 +1,6 @@
 // スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts が決める
 import { html } from "hono/html";
+import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { type EventDetails, eventDetails } from "../../http/views/event.ts";
 import {
   areaField,
@@ -12,6 +13,7 @@ import {
   groupField,
   lineField,
   priceFields,
+  searchField,
   valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
@@ -23,6 +25,8 @@ export const MAX_NAME = 30;
 export const MAX_ABOUT = 1000;
 /** 定員の上限（桁の打ち間違いを止める） */
 export const MAX_COUNT = 999;
+/** お客さんをさがす欄に入れられる長さ */
+export const MAX_TEXT = 60;
 
 type Row = {
   href: string;
@@ -225,18 +229,29 @@ const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="d
 ${visitForm(v, v.cancel)}
 </li>`;
 
-/** 申し込んだ人と、待っている人。waitNote は、待っている人の欄の案内 */
-type People = { roster: Entry[]; waiters: { name: string; phone: string; people: string }[]; waitNote: string };
-const peopleView = ({ roster, waiters, waitNote }: People) => html`<div class="broad" id="roster"><h2>名簿</h2>
+type Person = { name: string; phone: string; people: string };
+const personRow = ({ name, phone, people }: Person) =>
+  html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`;
+
+/**
+ * 申し込んだ人と、待っている人。add は、申し込みを足す画面（足せなければ null）、calls は、中止を電話で知らせる人、waitNote は、
+ * 待っている人の欄の案内
+ */
+type People = { add: string | null; calls: Person[]; roster: Entry[]; waiters: Person[]; waitNote: string };
+const peopleView = ({ add, calls, roster, waiters, waitNote }: People) => html`${
+  calls.length
+    ? html`<section id="calls"><h2>電話で知らせる人</h2>
+<p class="hint">メールアドレスが無いので、中止のメールは届いていません。</p>
+<ol class="rows">${calls.map(personRow)}</ol></section>`
+    : ""
+}<div class="broad" id="roster"><h2>名簿</h2>
+${add ? html`<div class="actions"><a class="btn btn-small" href="${add}">申し込みを足す</a></div>` : ""}
 ${roster.length ? html`<ol class="entries visits roster">${roster.map(entryRow)}</ol>` : html`<p>申し込みは、まだありません。</p>`}</div>
 ${
   waiters.length
     ? html`<section><h2>キャンセル待ち</h2>
 <p class="hint">${waitNote}</p>
-<ol class="rows">${waiters.map(
-        ({ name, phone, people }) =>
-          html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`,
-      )}</ol></section>`
+<ol class="rows">${waiters.map(personRow)}</ol></section>`
     : ""
 }`;
 
@@ -291,3 +306,73 @@ ${alert(v.error)}
 <p>${v.event}<br>${v.when}<br>${v.people}　${v.price}</p>
 ${feeForm(v)}
 <a class="btn btn-plain" href="${v.back}">やめる</a>`;
+
+/** 申し込みを足す画面の上に出す、イベントの名前・日時・申し込みの数。action は、送る先 */
+type Head = { event: string; when: string; count: string; action: string; back: string };
+const headLines = ({ event, when, count }: Head) => html`<p>${event}<br>${when}<br>申し込み ${count}</p>`;
+
+/** だれの申し込みかを選ぶ。text は、さがした文字、first は、はじめてのお客さんの欄 */
+export const findBody = (
+  v: Head & {
+    text: string;
+    lead: string;
+    rows: { href: string; name: string; phone: string; member: string }[];
+    first: string;
+  },
+): Html => html`
+<h1>だれの申し込みですか</h1>
+${headLines(v)}
+<form method="post" action="${v.action}" class="find" role="search">
+${searchField({ label: "お客さんの名前か電話番号", value: v.text, maxlength: MAX_TEXT })}
+</form>
+${v.lead ? html`<p>${v.lead}</p>` : ""}
+${
+  v.rows.length
+    ? html`<ol class="rows">${v.rows.map(
+        ({ href, name, phone, member }) =>
+          html`<li><div><a href="${href}">${name}</a><br><span class="sub">${phone}<br>${member}</span></div></li>`,
+      )}</ol>`
+    : ""
+}
+<div class="stack">
+<a class="btn${v.text ? "" : " btn-plain"}" href="${v.first}">はじめてのお客さん</a>
+<a class="btn btn-plain" href="${v.back}">やめる</a>
+</div>`;
+
+/** 人数を入れて、足す。chosen は、選んだお客さんの ID。customer が null なら、はじめてのお客さんで、名前と連絡先も聞く */
+export const newEntryBody = (
+  v: Head &
+    Filled & {
+      notice: string | null;
+      version: string;
+      chosen: string;
+      customer: { name: string; phone: string; email: string | null; member: string } | null;
+      people: { id: string; label: string; note: string; choices: Choice[] }[];
+    },
+): Html => html`
+<h1>申し込みを足す</h1>
+${alert(v.notice)}
+${errorSummary(v.errors)}
+${headLines(v)}
+<form method="post" action="${v.action}" class="stack" novalidate>
+<input type="hidden" name="customer" value="${v.chosen}">
+<input type="hidden" name="version" value="${v.version}">
+<input type="hidden" name="other" value="${v.values["other"] ?? ""}">
+${
+  v.customer
+    ? html`<dl><dt>お客さん</dt><dd>${v.customer.name} 様</dd><dt>電話番号</dt><dd>${v.customer.phone}</dd></dl>`
+    : html`${lineField({ ...valueOf(v, "name"), ...CUSTOMER_NAME })}
+${lineField({ ...valueOf(v, "phone"), ...CUSTOMER_PHONE })}
+${lineField({ ...valueOf(v, "email"), ...CUSTOMER_EMAIL, hint: "聞いていなければ、空のままにしてください。入れると、確認のメールを送れます。" })}`
+}
+${v.people.map(({ id, label, note, choices }) => choiceField({ ...valueOf(v, id), label, hint: note, choices }))}
+${v.customer?.member ? html`<p class="hint">${v.customer.member}</p>` : ""}
+${
+  v.customer && !v.customer.email
+    ? html`<p class="hint">メールアドレスが登録されていないので、確認のメールは届きません。</p>`
+    : checkField({ id: "mail", label: "確認のメールを送る", checked: v.values["mail"] === "1" })
+}
+<button type="submit" class="btn">申し込みを足す</button>
+<a class="btn btn-plain" href="${v.action}">お客さんを選び直す</a>
+</form>
+<p><a href="${v.back}">イベントに戻る</a></p>`;

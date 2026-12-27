@@ -337,6 +337,7 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "events/:eventId/edit",
       "events/:eventId/entries/:entryId/cancel",
       "events/:eventId/entries/:entryId/visit",
+      "events/:eventId/entries/new",
       "import/customers",
       "import/runs/:runId",
     ]),

@@ -78,7 +78,12 @@ test("代表者・管理者・担当者のだれでも、内容・日時・コ�
     ]);
     assert.match(page.text, /<p class="lines">はじめての人も、どうぞ。\n持ち物は、室内用のシューズ<\/p>/);
     assert.ok(page.text.includes(`<a href="${app.bindings.config.baseUrl}${publicPath(path)}">`), "お客さんのページ");
-    assert.deepEqual(screen(page).links, [`${path}/edit 直す`, `${path}/copy 複製する`, `${path}/cancel 中止する`]);
+    assert.deepEqual(screen(page).links, [
+      `${path}/edit 直す`,
+      `${path}/copy 複製する`,
+      `${path}/cancel 中止する`,
+      `${path}/entries/new 申し込みを足す`,
+    ]);
     assert.deepEqual(rows(app, "courtUse", "courtId", "eventId", "bookingId"), [
       ["A", path.split("/").at(-1), null],
       ["B", path.split("/").at(-1), null],
@@ -756,7 +761,7 @@ test("ほかの施設のスタッフには、イベントの画面と操作が�
   const [[entry] = []] = rows(app, "eventEntry", "id");
   const all = () => [rows(app, "event", "name", "canceledAt"), rows(app, "eventEntry", "status"), counts(app)];
   const before = all();
-  assert.equal(events.routes.length, 12);
+  assert.equal(events.routes.length, 14);
   for (const { method, path: route } of events.routes) {
     const visit = (who: Tab, tenant: string) => {
       const url = route.replace(":id", tenant).replace(":eventId", id).replace(":entryId", String(entry));

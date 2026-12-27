@@ -14,6 +14,7 @@ import {
   memberNote,
   openingOf,
   peopleError,
+  peopleFields,
 } from "../src/domain/entry.ts";
 import { at, FRIDAY, h, TODAY } from "./courts.ts";
 import { decision as test } from "./decision.ts";
@@ -170,6 +171,37 @@ test("大会は 1 チームずつなので、料金の種類だけを選ぶ。�
     },
   ]);
   assert.deepEqual(choicesOf(cup, entryKinds(cup, [GENERAL]), { general: 1 }), []);
+});
+
+const FIELDS = z.array(
+  z.object({
+    id: z.string(),
+    label: z.string(),
+    note: z.string(),
+    choices: z.array(z.object({ value: z.string(), label: z.string() })),
+  }),
+);
+
+test("スタッフが足す画面では、人数を、種類ごとに 5 人までの欄で選ぶ。大会は、料金の種類だけを選ぶ", () => {
+  const fields = (over: Partial<Event>, kinds = KINDS) => {
+    const v = event(over);
+    return shaped(FIELDS, peopleFields(v, entryKinds(v, kinds))).map(
+      ({ id, label, note, choices }) =>
+        `${id} ${label} ${note} ${choices.map((c) => `${c.value}=${c.label}`).join(",")}`,
+    );
+  };
+  const upToFive = "1=1人,2=2人,3=3人,4=4人,5=5人";
+  for (const type of ["pickup", "school"] as const)
+    assert.deepEqual(fields({ type }), [
+      `n-general 一般 1人 1,500円 0=0人,${upToFive}`,
+      `n-student 学生 1人 1,000円 0=0人,${upToFive}`,
+    ]);
+  // 残りが少なくても、欄は変えない（足りなければ、押したときに知らせる）
+  assert.deepEqual(fields({ entered: 14 }, [STUDENT]), [`n-student 学生 1人 1,000円 ${upToFive}`]);
+  assert.deepEqual(fields({ prices: SAME }), [`n-general 人数 1人 1,500円 ${upToFive}`]);
+  assert.deepEqual(fields({ type: "tournament" }), [
+    "kind 料金の種類  general=一般（1,500円）,student=学生（1,000円）",
+  ]);
 });
 
 test("申し込めない人数には、そのわけを出す", () => {
