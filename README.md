@@ -64,6 +64,7 @@
 | `docs/security-admin.md` | サービス管理者の画面の守り（ルートごとの値・メール・ログ・Cookie） |
 | `docs/security-staff.md` | 施設のスタッフの画面の守り（ルートごとの値・メール・ログ・Cookie） |
 | `docs/security-events.md` | そのうち、イベントの画面の守り（同上） |
+| `docs/security-customers.md` | そのうち、お客さんの画面の守り（同上） |
 | `docs/security-booking.md` | お客さんが見る施設と予約の画面の守り（同上） |
 | `docs/production.md` | 本番環境に出す手順（人だけが行う）と運用メモ（お問い合わせを受けたときの手順） |
 | `docs/store-review.md` | ストアの審査用のログインと施設の用意（人だけが行う）と、その守り |
