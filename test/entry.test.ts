@@ -173,10 +173,19 @@ test("大会は 1 チームずつなので、料金の種類だけを選ぶ。�
   assert.deepEqual(choicesOf(cup, entryKinds(cup, [GENERAL]), { general: 1 }), []);
 });
 
+const FIELDS = z.array(
+  z.object({
+    id: z.string(),
+    label: z.string(),
+    note: z.string(),
+    choices: z.array(z.object({ value: z.string(), label: z.string() })),
+  }),
+);
+
 test("スタッフが足す画面では、人数を、種類ごとに 5 人までの欄で選ぶ。大会は、料金の種類だけを選ぶ", () => {
   const fields = (over: Partial<Event>, kinds = KINDS) => {
     const v = event(over);
-    return peopleFields(v, entryKinds(v, kinds)).map(
+    return shaped(FIELDS, peopleFields(v, entryKinds(v, kinds))).map(
       ({ id, label, note, choices }) =>
         `${id} ${label} ${note} ${choices.map((c) => `${c.value}=${c.label}`).join(",")}`,
     );
