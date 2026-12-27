@@ -12,5 +12,9 @@
       "env": { "APP_VARIANT": "production" }
     }
   },
-  "submit": { "production": {} }
+  "submit": {
+    "production": {
+      "ios": { "language": "ja" }
+    }
+  }
 }
