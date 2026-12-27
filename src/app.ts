@@ -17,6 +17,7 @@ import { events } from "./features/events/routes.ts";
 import { facility } from "./features/facility/routes.ts";
 import { help } from "./features/help/routes.ts";
 import { icons } from "./features/icons/routes.ts";
+import { imports } from "./features/import/routes.ts";
 import { ledger } from "./features/ledger/routes.ts";
 import { link } from "./features/link/routes.ts";
 import { login } from "./features/login/routes.ts";
@@ -102,7 +103,7 @@ app.use("*", async (c, next) => {
   if (c.get("location")) c.header("Permissions-Policy", PERMISSIONS_LOCATION);
   if (config.secure) c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   // 画面と、会員の情報を返す JSON、予約の入ったカレンダーのファイルは、ブラウザや途中のキャッシュに残さない
-  if (/^(text\/(html|calendar)|application\/json)/.test(c.res.headers.get("content-type") ?? ""))
+  if (/^(text\/(html|calendar|csv)|application\/json)/.test(c.res.headers.get("content-type") ?? ""))
     c.header("Cache-Control", "no-store");
 });
 
@@ -141,6 +142,7 @@ for (const feature of [
   today,
   events,
   customers,
+  imports,
 ]) {
   site.route("/", feature);
 }

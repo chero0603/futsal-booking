@@ -72,6 +72,11 @@ const CLOSED = [
   "POST /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/visit",
   "POST /staff/t/:id/events/new",
+  "GET /staff/t/:id/import/confirmed",
+  "GET /staff/t/:id/import/customers",
+  "GET /staff/t/:id/import/runs/:runId",
+  "POST /staff/t/:id/import/customers",
+  "POST /staff/t/:id/import/runs/:runId",
   "GET /staff/t/:id/schedule/new",
   "POST /staff/t/:id/schedule/new",
   "GET /staff/t/:id/settings",
@@ -172,6 +177,7 @@ function pathOf(app: App, { paths }: Pick<Filled, "paths">, route: string) {
     courtId: "A",
     rateId: String(rows(app, "courtRate", "id")[0]?.[0]),
     memberId: "s3-t1",
+    runId: crypto.randomUUID(),
     invitationId: String(rows(app, "tenantInvitation", "id")[0]?.[0]),
   };
   const [method = "", pattern = ""] = route.split(" ");
@@ -182,7 +188,7 @@ function pathOf(app: App, { paths }: Pick<Filled, "paths">, route: string) {
 }
 /** 外部スタッフが触れてはいけない表の、すべての行 */
 const everything = ({ db }: App) =>
-  "booking courtUse customer event eventEntry eventWait facility court courtRate tenant tenantMember tenantInvitation auditLog mailOutbox"
+  "booking courtUse customer event eventEntry eventWait importRun facility court courtRate tenant tenantMember tenantInvitation auditLog mailOutbox"
     .split(" ")
     .map((name) => db.prepare(`SELECT * FROM "${name}"`).all());
 

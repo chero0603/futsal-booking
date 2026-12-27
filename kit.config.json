@@ -64,6 +64,7 @@
         "e2e/harness.mjs",
         "e2e/helpers.mjs",
         "e2e/images.mjs",
+        "e2e/import.mjs",
         "e2e/ledger.mjs",
         "e2e/slot-window.mjs",
         "scripts/e2e-files.ts",
