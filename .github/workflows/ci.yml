@@ -124,7 +124,7 @@ jobs:
         run: |
           installed() { fc-list :lang=ja family | grep -q IPAGothic; }
           cd "$(mktemp -d)"
-          for mirror in azure.archive.ubuntu.com mirrors.edge.kernel.org azure.archive.ubuntu.com mirrors.edge.kernel.org; do
+          for mirror in 10.255.255.1 azure.archive.ubuntu.com mirrors.edge.kernel.org azure.archive.ubuntu.com mirrors.edge.kernel.org; do
             curl -fsS --connect-timeout 5 --max-time 20 --remote-name-all \
               "https://$mirror/ubuntu/pool/universe/f/fonts-ipafont/fonts-ipafont-{gothic,mincho}_00303-23ubuntu1_all.deb" &&
               echo "$SHA256SUMS" | sha256sum --check --strict && sudo dpkg --install ./*.deb && installed && exit 0
