@@ -4,7 +4,18 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { addFacility, fits, fullDate, openCourts, PHONE, press, pressPlace, textOf, WIDE } from "./facility.mjs";
+import {
+  addFacility,
+  fits,
+  fullDate,
+  openCourts,
+  PHONE,
+  press,
+  pressPlace,
+  textOf,
+  textsOf,
+  WIDE,
+} from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
@@ -24,7 +35,6 @@ for (const [id, name, city] of [
 }
 
 const browser = await chromium.launch();
-const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
 const cardsOf = (guest) => guest.locator("ul.cards strong").allInnerTexts();
 /** 画面の上の、いまの場所 */
 const placeOf = (guest) => guest.locator(".place b").innerText();

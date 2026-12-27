@@ -23,6 +23,7 @@ import {
   staffTab,
   TARO as EMAIL,
   type Tab,
+  withoutRandom,
 } from "./flows.ts";
 import { book, FRIDAY, h, names, opened, PHONE, plain, select, send, TOP } from "./ledger.ts";
 import { at as reserveAt, book as reserve } from "./reserve.ts";
@@ -1202,7 +1203,9 @@ test("お客さんを選んだ台帳は、週を移っても、1 日の表にし
   const { location } = await submit(tab, page.text, { do: "book" });
   assert.deepEqual(kept((await tab.get(location ?? "")).text), []);
   assert.deepEqual(
-    [...hrefs(first), ...hrefs(page.text), location].filter((url) => /0900|%E5%B1%B1|taro/.test(url ?? "")),
+    [...hrefs(first), ...hrefs(page.text), location].filter((url) =>
+      /0900|%E5%B1%B1|taro/.test(withoutRandom(url ?? "")),
+    ),
     [],
   );
   assert.deepEqual(saved(app), people);

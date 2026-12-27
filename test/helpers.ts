@@ -58,6 +58,14 @@ export const mailOnly = (mail: Sender["mail"]): Sender => ({
   push: async () => ({ gone: [], isRefused: false }),
 });
 
+/**
+ * isReady になるまで待つ。そこまでの長さは機械の速さによるので、回数では数えない。10 秒たってもならなければ戻るので、続きの確かめで落ちる
+ */
+export async function until(isReady: () => boolean) {
+  const limit = performance.now() + 10_000;
+  while (!isReady() && performance.now() < limit) await new Promise((resolve) => setImmediate(resolve));
+}
+
 /** 2026-12-11 09:00（日本時間） */
 export const T0 = Date.parse("2026-12-11T00:00:00Z");
 

@@ -7,7 +7,7 @@ import { memberStore } from "../src/infra/db/members.ts";
 import { type App, ORIGIN } from "./app.ts";
 import { STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
-import { addMember, rows, screen, signIn, type Tab } from "./flows.ts";
+import { addMember, rows, screen, signIn, type Tab, withoutRandom } from "./flows.ts";
 import { FRIDAY, h, NOW, plain } from "./ledger.ts";
 import { ACCESS, book, enter, locate, mainOf, MAP, menu, umi } from "./reserve.ts";
 import { forReview, REVIEW_ON, skipWaits, visitors } from "./review.ts";
@@ -74,7 +74,7 @@ test("予約の完了の画面と一覧から、Google カレンダーか、カ�
     assert.ok(lines.includes(line), line);
   const [[code = ""] = []] = rows(app, "booking", "code");
   for (const secret of ["山田", TEAM, "0901111", "16,000", "16000", String(code)])
-    assert.ok(!text.includes(secret), secret);
+    assert.ok(!withoutRandom(text).includes(secret), secret);
 
   cancel(app);
   assert.deepEqual(menu((await tab.get("/reservations?view=past")).text), []);
@@ -129,7 +129,7 @@ test("リンクは、ログインしていなくても開ける。日時・施�
   const [[code = ""] = []] = rows(app, "booking", "code");
   const number = `${String(code).slice(0, 4)} ${String(code).slice(4)}`;
   for (const secret of ["山田", TEAM, "0901111", "090-1111", "taro@", "16,000", "16000", String(code), number])
-    for (const { text } of [page, ics]) assert.ok(!text.includes(secret), secret);
+    for (const { text } of [page, ics]) assert.ok(!withoutRandom(text).includes(secret), secret);
   // 予約の番号は、本人の画面の URL に使うもの。本人のほかは開けないが、画面には要らない
   assert.ok(!page.text.includes(id));
 });
