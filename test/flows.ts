@@ -366,7 +366,7 @@ export function button(tab: Tab, html: string, label: string, target = "") {
     const found = buttons.find((m) => text(m[3] ?? "") === label && action.startsWith(target));
     if (!found) continue;
     const [, name, value = ""] = found;
-    return () => tab.post(action, { ...sentBy(body), ...(name ? { [name]: text(value) } : {}) });
+    return () => tab.post(text(action), { ...sentBy(body), ...(name ? { [name]: text(value) } : {}) });
   }
   return assert.fail(`「${label}」が無い`);
 }

@@ -8,13 +8,13 @@ import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
-import { courtName, movedTo, opened, shownKinds } from "../../http/ledger.ts";
+import { askedDate, courtName, movedTo, opened, shownKinds } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { datesOf, dayOf, isUnmoved, placeErrors, placeLines, placeOf } from "./change.ts";
 import { readDay, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { moveForm } from "./forms.ts";
 import { copyPage } from "./new.ts";
-import { ledgerPage, linkTo, noticeOf } from "./page.ts";
+import { closureLink, ledgerPage, linkTo, noticeOf } from "./page.ts";
 import { closurePanel, moveClosurePanel } from "./views.ts";
 
 export const closures = new Hono<AppEnv>();
@@ -26,12 +26,26 @@ type Closure = NonNullable<Awaited<ReturnType<C["var"]["store"]["courtUses"]["cl
 /** 画面を開いたときの中身。押すまでに、ほかの人が直していないかを見分ける */
 const seen = ({ courtId, startAt, endAt, note }: Closure) => JSON.stringify([courtId, startAt, endAt, note]);
 
-/** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404 */
-const onClosure = (run: (c: C, o: OpenedFacility, closure: Closure) => Response | Promise<Response>) =>
+type Run = (c: C, o: OpenedFacility, closure: Closure) => Response | Promise<Response>;
+/** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404（見る画面だけは toTable） */
+const onClosure = (
+  run: Run,
+  onMissing: (c: C, o: OpenedFacility) => Response | Promise<Response> = (c) => c.notFound(),
+) =>
   opened(async (c, o) => {
     const closure = await c.var.store.courtUses.closure(o.tenant.id, c.req.param("useId") ?? "");
-    return closure ? run(c, o, closure) : c.notFound();
+    return closure ? run(c, o, closure) : onMissing(c, o);
   });
+/**
+ * 休業を見る画面を開いている間に、ほかの人がその休業をやめたとき。読み直しても、1 分ごとの取り直し（schedule.client.js）でも、URL の
+ * 日付（closureLink）の表へ移る。日付が無ければ、どの日の表を出すか分からないので、404
+ */
+function toTable(c: C, o: OpenedFacility) {
+  const sent = c.req.query("date");
+  if (!sent) return c.notFound();
+  const date = askedDate(sent);
+  return c.redirect(linkTo(c, o, "/schedule", { date, done: "gone" }, date));
+}
 
 // ---------- 見る・やめる ----------
 
@@ -59,14 +73,14 @@ function closurePage(c: C, o: OpenedFacility, closure: Closure, error: string | 
     ],
     edit: linkTo(c, o, `/closures/${id}/edit`),
     copy: linkTo(c, o, `/closures/${id}/copy`),
-    action: linkTo(c, o, `/closures/${id}/remove`),
+    action: linkTo(c, o, `/closures/${id}/remove`, { date }),
     removals: removals(closure),
   });
   return ledgerPage(c, o, { date, panel, picked: { id }, status: error ? 400 : 200 });
 }
 closures.get(
   CLOSURE,
-  onClosure((c, o, closure) => closurePage(c, o, closure)),
+  onClosure((c, o, closure) => closurePage(c, o, closure), toTable),
 );
 closures.get(
   `${CLOSURE}/copy`,
@@ -90,7 +104,7 @@ async function reopen(c: C, o: OpenedFacility, closure: Closure, sent: string | 
 // 確かめ直しを出した画面（400）を、開き直したときと、1 分ごとに取り直すとき（schedule.client.js）。何もやめない
 closures.get(
   `${CLOSURE}/remove`,
-  onClosure((c, o, { id, startAt }) => c.redirect(linkTo(c, o, `/closures/${id}`, {}, dateOf(startAt)))),
+  onClosure((c, o, { id, startAt }) => c.redirect(closureLink(c, o, id, dateOf(startAt))), toTable),
 );
 closures.post(
   `${CLOSURE}/remove`,
@@ -126,7 +140,7 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
   const { id } = closure;
   const { date, courts, court } = entry;
   const panel = moveClosurePanel({
-    close: linkTo(c, o, `/closures/${id}`, {}, dateOf(closure.startAt)),
+    close: closureLink(c, o, id, dateOf(closure.startAt)),
     action: linkTo(c, o, `/closures/${id}/edit`),
     before: placeLines(o, closure),
     after: refused.length ? null : placeLines(o, to),
@@ -166,7 +180,7 @@ async function save(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sen
   const moved = from === after ? `${from}` : `${from} → ${after}`;
   // 理由は、変えたことだけを残す（お客さんのことを書くことがあるため）
   const detail = note === closure.note ? moved : `${moved}、理由`;
-  const saved = () => c.redirect(linkTo(c, o, `/closures/${closure.id}`, { done: "moved" }, dateOf(to.startAt)));
+  const saved = () => c.redirect(closureLink(c, o, closure.id, dateOf(to.startAt), { done: "moved" }));
   if (detail === from) return saved();
   const stale = { errors: pageError(STALE), status: 400 } as const;
   if (sent["seen"] !== seen(closure)) return current(c, o, closure, stale);

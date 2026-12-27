@@ -159,7 +159,7 @@ await step("休業の「複製する」で、時間・コート・理由を入�
   assert.equal(await page.inputValue("#note"), "点検");
   assert.deepEqual(taken(), before, "保存するまでは、何も入らない");
   await press(page, "休業にする");
-  await page.waitForURL(/\?done=closed#/);
+  await page.waitForURL(/\?done=closed&date=/);
   assert.deepEqual(await uses(page, "B", next), ["13時から15時まで、 休業 点検"]);
   assert.deepEqual(taken().slice(0, -1), before, "もとは変わらない");
 });
@@ -247,7 +247,7 @@ await step(
     assert.deepEqual(await copied(), [`/closures/${closure}/copy`, sentTo(third, 12, 14, { court: "kawabe-B" })]);
     assert.equal(await page.inputValue("#note"), "清掃");
     await press(page, "休業にする");
-    await page.waitForURL(/\?done=closed#/);
+    await page.waitForURL(/\?done=closed&date=/);
     assert.deepEqual((await uses(page, "B", third))[0], "12時から14時まで、 休業 清掃");
     assert.deepEqual((await uses(page, "A", second))[0], "10時から12時まで、 休業 清掃");
 
