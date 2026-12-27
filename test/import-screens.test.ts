@@ -83,6 +83,7 @@ const ERRORS = {
   "6-memberUntil": "6 行目：メンバーの期限は、2027/3/31 のような日付で入力してください。",
 };
 const COUNTS = { total: 5, fresh: 2, restored: 1, known: 0, bad: 3 };
+const NOBODY = "取り込む人がいません。名簿を、見出しの行から最後の行まで選んで、貼り付け直してください。";
 
 const manager = (t: TestContext, role = "admin") => opened(t, role);
 
@@ -507,17 +508,35 @@ test("1 行目が見出しかどうかは、画面で選び直せる。連絡先
   assert.deepEqual(sums(all.text), { ...COUNTS, total: 2, fresh: 1, restored: 0, bad: 1 });
 });
 
+test("見出しのほかに人のいない表を、見出しと選んで進むと、取り込む人がいないことを、貼り付けの画面で知らせる。何も登録しない", async (t) => {
+  const { app, tab } = await manager(t);
+  const start = await tab.get(PATH);
+  for (const [text, skip] of [
+    ["代表者名\t連絡先", "1"],
+    ["代表者名\t連絡先\n\t\n", "1"],
+    ["\n代表者名\t連絡先", "2"],
+    ["代表者名", "1"],
+  ] as const) {
+    const columns = await send(tab, start, "columns", { text });
+    assert.equal(screen(columns).heading, "どの列に、何が入っていますか");
+    const res = await keeps(app, () => send(tab, columns, "check", { skip, name: "0", phone: "0" }));
+    const { status, heading, errors } = screen(res);
+    assert.deepEqual([status, heading, errors], [400, "お客さんの名簿を取り込む", { text: NOBODY }]);
+    assert.equal(sentOf(res.text)["text"], text.replaceAll("\n", "\r\n"));
+  }
+  assert.deepEqual([rows(app, "customer"), rows(app, "importRun")], [[], []]);
+});
+
 test("貼り付けた表が空のときと、100 人を超えるときは、欄の内容を残して、わけを知らせる。100 人は、一度に取り込める", async (t) => {
   const { app, tab } = await manager(t);
   const start = await tab.get(PATH);
   const list = (count: number) =>
     HEADINGS + Array.from({ length: count }, (_, i) => `人 ${i}\t0900000${String(i).padStart(4, "0")}\t\t\n`).join("");
-  const empty = "名簿を、見出しの行と一緒に貼り付けてください。";
   const many = "一度に取り込めるのは、100 人までです。分けて、貼り付けてください。";
   for (const [text, error] of [
-    ["", empty],
-    [" \n\t\t\n", empty],
-    [HEADINGS, empty],
+    ["", NOBODY],
+    [" \n\t\t\n", NOBODY],
+    [HEADINGS, NOBODY],
     [list(101), many],
     ["あ".repeat(200_001), many],
   ] as const) {

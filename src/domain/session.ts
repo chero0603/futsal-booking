@@ -1,6 +1,6 @@
 import type { AppConfig } from "../config.ts";
 
-/** ログインが続く時間（秒）。画面を開くと、1 日に 1 回延びる（src/http/session.ts の getSession） */
+/** 会員のログインが続く時間（秒）。画面を開くか、フォームを送ると、1 日に 1 回まで延びる（docs/rules.md、src/http/session.ts の getSession） */
 export const LOGIN_AGE_SEC = 60 * 24 * 60 * 60;
 
 /** 重要操作を受け付ける、ログインからの時間（秒）。docs/rules.md「10分ルール」 */

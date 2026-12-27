@@ -23,6 +23,8 @@ export const tableOf = (count, over = {}) =>
   HEADINGS + Array.from({ length: count }, (_, i) => over[i + 2] ?? rowOf(i + 2)).join("");
 export const saved = () =>
   q(`SELECT "name", "phone", "email" FROM "customer" WHERE "tenantId" = 'torikomi' ORDER BY "createdAt", rowid`);
+/** 入った人の名前 */
+export const names = () => saved().map(({ name }) => name);
 export const clear = () => db.exec(`DELETE FROM "customer" WHERE "tenantId" = 'torikomi'; DELETE FROM "importRun"`);
 
 /** 管理者で開いた画面と、その進め方。前のファイルで入れた人は、消しておく */
@@ -52,6 +54,13 @@ export async function openImport(browser) {
         .evaluateAll((all) => Object.fromEntries(all.map((el) => [el.dataset.sum, Number(el.textContent)]))),
     /** 表を貼り付けて、列を合わせる画面まで進む */
     paste,
+    /** 知らない見出しの表で、1 行目を見出しにして、名前と電話番号の列を選ぶ */
+    choose: async () => {
+      for (const [id, value] of Object.entries({ skip: "1", name: "0", phone: "1" }))
+        await page.selectOption(`#${id}`, value);
+    },
+    /** 画面の誤りの一覧 */
+    errors: () => page.locator("[data-error-summary] li").allInnerTexts(),
     /** 確認の画面まで進む */
     confirm: async (text) => {
       await paste(text);
