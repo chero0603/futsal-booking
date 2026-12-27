@@ -106,10 +106,14 @@ test("メモと注意を 2 人が直したとき、自分が直していない�
     mergeNote({ note: "前", caution: "前" }, { note: "自分", caution: "前" }, { note: "相手", caution: "相手" }),
     { merged: { note: "自分", caution: "相手" }, clashes: ["note"] },
   );
-  assert.deepEqual(mergeNote({}, { note: "自分", caution: "自分" }, { note: "相手", caution: "相手" }).clashes, [
-    "note",
-    "caution",
-  ]);
+  assert.deepEqual(
+    mergeNote(
+      { note: undefined, caution: undefined },
+      { note: "自分", caution: "自分" },
+      { note: "相手", caution: "相手" },
+    ).clashes,
+    ["note", "caution"],
+  );
 });
 
 test("名前とチーム名は、空白と、全角と半角・大文字と小文字だけが違えば、同じとする", () => {

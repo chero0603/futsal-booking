@@ -2,10 +2,12 @@
 // 決まりは docs/booking-staff.md「お客さんとメンバー」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
+import { enter, filled, make } from "./events.ts";
 import { addMember, addStaff, addTenant, press, rows, screen, staffTab, TARO as EMAIL, type Tab } from "./flows.ts";
-import { book, names, opened, plain, TOP } from "./ledger.ts";
+import { book, FRIDAY, h, names, opened, PHONE, plain, TOP } from "./ledger.ts";
 import { codeRoutes } from "./routes.ts";
 
 const LIST = `${TOP}/customers`;
@@ -23,11 +25,17 @@ const list = (html: string) =>
   names(html.split('<ol class="entries people">')[1] ?? "", /<li>(.*?)<\/li>/gs).map((row) => plain(row));
 const lead = (html: string) => plain(/<\/div>\s*<p>(.*?)<\/p>/s.exec(html)?.[1] ?? assert.fail("一覧でない"));
 const search = async (tab: Tab, q: string) => tab.post(LIST, { q });
-/** 1 人の画面を開いて、欄を直して送る */
+/** 1 人の画面（path）の、連絡先とメンバーの期限を直す画面と、メモと注意を書く画面 */
+const editOf = (path: string) => `${path}/edit`;
+const noteOf = (path: string) => `${path}/note`;
+/** 連絡先とメンバーの期限を直す画面を開いて、欄を直して送る */
 async function save(tab: Tab, path: string, over: Record<string, string> = {}) {
-  const { text } = await tab.get(path);
-  return tab.post(path, { ...fieldsOf(text), do: "save", ...over });
+  const { text } = await tab.get(editOf(path));
+  return tab.post(editOf(path), { ...fieldsOf(text), do: "save", ...over });
 }
+/** 一番上の、来店の要約（名前の見出しの、すぐ下の 1 行） */
+const summaryOf = (html: string) =>
+  (/<h1>[^<]*<\/h1>\s*<p>(.*?)<\/p>/s.exec(html)?.[1] ?? assert.fail("要約が無い")).replace(/<[^>]*>/g, "");
 const unescape = (value: string) => value.replaceAll("&quot;", '"').replaceAll("&amp;", "&");
 /** 画面の欄を、そのまま送る値 */
 const fieldsOf = (html: string) =>
@@ -37,6 +45,21 @@ const fieldsOf = (html: string) =>
     ),
   );
 const saved = (app: App) => rows(app, "customer", "name", "phone", "email", "memberUntil");
+/** 書いてあるメモと注意 */
+const notes = (app: App) => rows(app, "customer", "note", "caution");
+/** メモと注意を書く画面から、ブラウザがそのまま送る値（改行は CRLF になる） */
+const noteFields = (html: string, path: string) =>
+  Object.fromEntries(
+    Object.entries(filled(html, noteOf(path))).map(([name, value]) => [
+      name,
+      unescape(value).replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("\n", "\r\n"),
+    ]),
+  );
+/** メモと注意を書く画面を開いて、欄を直して送る */
+const writeNote = async (tab: Tab, path: string, over: { note?: string; caution?: string }) =>
+  tab.post(noteOf(path), { ...noteFields((await tab.get(noteOf(path))).text, path), ...over });
+/** 帯で出ている注意（1 つずつ） */
+const cautions = (html: string) => names(html, /<p class="caution">(.*?)<\/p>/gs);
 const audit = (app: App) =>
   rows(app, "auditLog", "action", "actorType", "actorId", "tenantId", "detail")
     .filter(([action]) => String(action).startsWith("customer."))
@@ -66,13 +89,14 @@ test("お客さんの一覧に、予約か登録の新しい順に、連絡先�
 test("どの役割でも使える。メニューの「お客さん」は、その下の画面でも、選ばれているように見える", async (t) => {
   const { app, tab } = await opened(t, "member");
   const path = await add(tab);
+  const urls = [LIST, NEW, path, editOf(path), noteOf(path)];
   const current = (html: string) => names(html, /<a href="([^"]*)" aria-current="page">/g);
   for (const role of ["owner", "admin"]) {
     addStaff(app, role, `t1-${role}@example.jp`, "t1", role);
     const other = await staffTab(app, `t1-${role}@example.jp`);
-    for (const url of [LIST, NEW, path]) assert.equal((await other.get(url)).status, 200, `${role} ${url}`);
+    for (const url of urls) assert.equal((await other.get(url)).status, 200, `${role} ${url}`);
   }
-  for (const url of [LIST, NEW, path]) assert.deepEqual(current((await tab.get(url)).text), [LIST], url);
+  for (const url of urls) assert.deepEqual(current((await tab.get(url)).text), [LIST], url);
 });
 
 test("名前・電話番号・メールアドレスの一部で、お客さんを探せる。さがした文字は、URL に残さない", async (t) => {
@@ -147,7 +171,7 @@ test("お客さんを追加すると、その人の画面が開き、だれが�
     ["山田 太郎 様", "お客さん", ["info: お客さんを追加しました。"]],
     "名前は、ブラウザの履歴に残る題名には出さない",
   );
-  assert.deepEqual(page.values, {
+  assert.deepEqual(screen(await tab.get(editOf(path))).values, {
     name: "山田 太郎",
     phone: "09012345678",
     email: "taro@example.jp",
@@ -250,19 +274,217 @@ test("1 人の画面に、その人の予約が、新しい日から順に、状
   assert.match(none.text, /<h2>予約<\/h2><p>予約はありません。<\/p>/);
 });
 
+test("1 人の画面の一番上に、来店の回数・最後に来た日・来なかった回数・メンバーの期限が、1 行で出る。イベントの申し込みも数える", async (t) => {
+  const { app, tab } = await opened(t);
+  const hour = (at: number) => ({ start: String(h(at)), end: String(h(at + 1)), price: "7000", quoted: "7000" });
+  const path = await add(tab, { phone: PHONE, memberUntil: UNTIL });
+  // 金曜: 受付済みの予約と、来なかった予約と、取り消した予約。木曜: 受付済みのイベント。来週: 先の予約
+  const visited = await book(tab, hour(10));
+  const missed = await book(tab, hour(11));
+  await press(tab, await book(tab, hour(12)), "施設の都合で、0円で取り消す");
+  await book(tab, { ...hour(10), date: "2027-01-01" });
+  const event = await make(tab, { date: "2026-12-24" });
+  enter(app, event, 2, "arrived");
+  app.db.exec(`UPDATE "eventEntry" SET "customerId" = (SELECT "id" FROM "customer" WHERE "phone" = '${PHONE}')`);
+  assert.equal(
+    summaryOf((await tab.get(path)).text),
+    "来店 1 回・最後は 2026年12月24日・来なかった 0 回・メンバー（2027年3月31日まで）",
+  );
+  t.mock.timers.setTime(timeOf(FRIDAY, h(20)).getTime());
+  await press(tab, `${TOP}?date=${FRIDAY}`, "受付", visited);
+  await press(tab, `${TOP}?date=${FRIDAY}`, "来なかった", missed);
+  const { text } = await tab.get(path);
+  assert.equal(summaryOf(text), "来店 2 回・最後は 2026年12月25日・来なかった 1 回・メンバー（2027年3月31日まで）");
+  assert.ok(text.indexOf("来店 2 回") < text.indexOf("予約を入れる"), "ボタンより上");
+  // 知らせが出ていても、要約は名前のすぐ下
+  assert.match(summaryOf((await tab.get(`${path}?done=saved`)).text), /^来店 2 回/);
+  const none = await tab.get(await add(tab, { name: "鈴木 次郎", phone: "09000000003" }));
+  assert.equal(summaryOf(none.text), "来店 0 回・来なかった 0 回・ビジター");
+});
+
+test("「電話をかける」は、その人の番号で電話を開くリンク。電話番号の無い人には出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab, { phone: "03-1234-5678", email: "taro@example.jp" });
+  const calls = (html: string) => names(html, /<a [^>]*href="(tel:[^"]*)"/g);
+  const has = await tab.get(path);
+  assert.ok(screen(has).links.includes("tel:0312345678 電話をかける"));
+  assert.match(plain(has.text), / 電話番号 0312345678 メールアドレス taro@example\.jp /);
+  app.db.exec(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES ('c1', 't1', '佐藤', '', 'x')`,
+  );
+  const none = await tab.get(`${LIST}/c1`);
+  assert.deepEqual([calls(none.text), none.text.includes("電話をかける")], [[], false]);
+  assert.match(plain(none.text), / 電話番号 なし メールアドレス なし /);
+});
+
+test("お客さんの画面には、直す欄が無い。連絡先とメンバーの期限は、別の画面で直し、終わるとお客さんの画面へ戻る", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab, { memberUntil: UNTIL });
+  const page = await tab.get(path);
+  assert.doesNotMatch(page.text, /<form|<input|<textarea/);
+  assert.ok(screen(page).links.includes(`${editOf(path)} 連絡先とメンバーの期限を直す`));
+  const before = saved(app);
+  assert.equal((await tab.post(path, { ...TARO, do: "save", name: "x" })).status, 404, "前の送り先は、もう無い");
+  assert.deepEqual(saved(app), before);
+  const edit = await tab.get(editOf(path));
+  const { heading, title, links, actions, values } = screen(edit);
+  assert.deepEqual(
+    { heading, title, links, actions, values },
+    {
+      heading: "連絡先とメンバーの期限を直す",
+      title: "お客さんを直す",
+      links: [`${path} やめる`],
+      actions: [`${editOf(path)} 保存する`],
+      values: { name: "山田 太郎", phone: "09012345678", email: "", memberUntil: UNTIL },
+    },
+    "名前は、題名には出さない",
+  );
+  assert.match(plain(edit.text), / 山田 太郎 様 /);
+  assert.equal((await save(tab, path, { name: "山田 次郎" })).location, `${path}?done=saved`);
+  assert.equal((await save(tab, path, { do: "leave" })).location, `${path}?done=left`);
+  assert.deepEqual(saved(app), [["山田 次郎", "09012345678", null, null]]);
+});
+
+test("メモは 500 文字まで、注意は 50 文字まで書ける。1 文字でも多ければ、欄のそばで知らせ、入れた文を残し、何も保存しない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab);
+  const own = await tab.get(path);
+  assert.match(plain(own.text), / お客さんのメモ メモはありません。 メモと注意を書く /);
+  const first = screen(await tab.get(noteOf(path)));
+  assert.deepEqual(
+    [first.heading, first.title, first.links, first.actions],
+    ["メモと注意を書く", "お客さんのメモ", [`${path} やめる`], [`${noteOf(path)} 保存する`]],
+  );
+  // 絵文字も 1 文字と数える。メモの改行は残り、注意の改行は、空白になる
+  const note = `角を好む\n${"⚽".repeat(495)}`;
+  const caution = `大声 の苦情${"あ".repeat(44)}`;
+  const written = await writeNote(tab, path, { note, caution: caution.replace(" ", "\r\n") });
+  assert.equal(written.location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [[note, caution]]);
+  const page = await tab.get(`${path}?done=noted`);
+  assert.deepEqual(screen(page).notices, ["info: メモと注意を保存しました。"]);
+  assert.ok(page.text.includes(`<p class="lines">${note}</p>`));
+  assert.ok(screen(page).links.includes(`${noteOf(path)} メモと注意を直す`));
+
+  const before = [notes(app), audit(app)];
+  const long = { note: `${note}x`, caution: `${caution}x` };
+  const refused = await writeNote(tab, path, long);
+  assert.deepEqual(
+    [refused.status, screen(refused).errors],
+    [400, { note: "メモは500文字以内で入力してください。", caution: "注意は50文字以内で入力してください。" }],
+  );
+  const { note: sentNote, caution: sentCaution } = noteFields(refused.text, path);
+  assert.deepEqual([sentNote?.replaceAll("\r\n", "\n"), sentCaution], [long.note, long.caution]);
+  assert.deepEqual([notes(app), audit(app)], before);
+});
+
+test("メモと注意は、空にして保存すると消える。HTML の記号を書いても、文字のまま出る", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab);
+  await writeNote(tab, path, { note: '<b>"角"</b>&amp;', caution: "<script>" });
+  const { text } = await tab.get(path);
+  assert.ok(text.includes('<p class="lines">&lt;b&gt;&quot;角&quot;&lt;/b&gt;&amp;amp;</p>'));
+  assert.deepEqual(cautions(text), ["注意：&lt;script&gt;"]);
+  assert.equal((await writeNote(tab, path, { note: " \r\n ", caution: " " })).location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [["", ""]]);
+  const empty = await tab.get(path);
+  assert.deepEqual(cautions(empty.text), []);
+  assert.match(plain(empty.text), / お客さんのメモ メモはありません。 メモと注意を書く /);
+});
+
+const CLASH =
+  "error: 見ている間に、ほかの人も直していました。ほかの人が書いた文を、欄の下に出しました。残す文を確かめて、もう一度「保存する」を押してください。";
+/** 欄の下に出る、ほかの人が書いた文 */
+const others = (html: string) => names(html, /<p class="callout lines">(.*?)<\/p>/gs);
+
+test("見ている間にほかの人が注意を変えていても、自分がメモだけを直したなら、どちらも残る", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab);
+  await writeNote(tab, path, { note: "角を好む", caution: "遅刻が多い" });
+  const mine = noteFields((await tab.get(noteOf(path))).text, path);
+  await writeNote(tab, path, { caution: "大声の苦情あり" });
+  assert.equal((await tab.post(noteOf(path), { ...mine, note: "靴を貸す" })).location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [["靴を貸す", "大声の苦情あり"]]);
+  assert.deepEqual(audit(app).slice(1), [
+    "customer.change / staff / s1 / t1 / メモ、注意",
+    "customer.change / staff / s1 / t1 / 注意",
+    "customer.change / staff / s1 / t1 / メモ",
+  ]);
+});
+
+test("見ている間にほかの人が同じ欄を変えていたら、上書きせず、いまの内容を並べて出し、書いた文は残す。もう一度押すと保存できる。二重に送ったときは、保存できたものとする", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab);
+  await writeNote(tab, path, { note: "角を好む\r\n靴は 27 cm", caution: "遅刻が多い" });
+  const old = noteFields((await tab.get(noteOf(path))).text, path);
+  await writeNote(tab, path, { note: "ほかの人のメモ", caution: "" });
+  const before = [notes(app), audit(app)];
+  const clash = await tab.post(noteOf(path), { ...old, note: "自分のメモ", caution: "自分の注意" });
+  assert.deepEqual([clash.status, screen(clash).notices], [400, [CLASH]]);
+  assert.deepEqual(others(clash.text), ["ほかの人が、空にしました。", "ほかの人が書いた文：ほかの人のメモ"]);
+  const kept = noteFields(clash.text, path);
+  assert.deepEqual([kept["note"], kept["caution"]], ["自分のメモ", "自分の注意"]);
+  assert.deepEqual([notes(app), audit(app)], before);
+
+  assert.equal((await tab.post(noteOf(path), kept)).location, `${path}?done=noted`);
+  assert.deepEqual(notes(app), [["自分のメモ", "自分の注意"]]);
+  const after = audit(app);
+  assert.equal((await tab.post(noteOf(path), kept)).location, `${path}?done=noted`, "二重に送った");
+  assert.deepEqual([notes(app), audit(app)], [[["自分のメモ", "自分の注意"]], after]);
+
+  // 片方の欄だけがぶつかれば、その欄の下にだけ出す。見ていた内容が届かなくても、黙って上書きしない
+  const one = await tab.post(noteOf(path), { ...old, note: "別のメモ" });
+  assert.deepEqual([one.status, others(one.text)], [400, ["ほかの人が書いた文：自分のメモ"]]);
+  assert.equal(noteFields(one.text, path)["caution"], "自分の注意", "直していない欄は、いまの内容");
+  const bare = await tab.post(noteOf(path), { note: "見ずに書いたメモ", caution: "自分の注意" });
+  assert.deepEqual([bare.status, others(bare.text)], [400, ["ほかの人が書いた文：自分のメモ"]]);
+  assert.deepEqual([notes(app), audit(app)], [[["自分のメモ", "自分の注意"]], after]);
+});
+
+test("文字数の誤りで出し直した後でも、その前にほかの人が変えたことを見逃さない", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab);
+  const old = noteFields((await tab.get(noteOf(path))).text, path);
+  await writeNote(tab, path, { caution: "大声の苦情あり" });
+  const long = await tab.post(noteOf(path), { ...old, caution: "あ".repeat(51) });
+  assert.deepEqual(Object.keys(screen(long).errors), ["caution"]);
+  const again = await tab.post(noteOf(path), { ...noteFields(long.text, path), caution: "短くした注意" });
+  assert.deepEqual([again.status, screen(again).notices], [400, [CLASH]]);
+  assert.deepEqual(others(again.text), ["ほかの人が書いた文：大声の苦情あり"]);
+  assert.deepEqual(notes(app), [["", "大声の苦情あり"]]);
+});
+
+test("メモを確かめてから書き込むまでに変わったときも、上書きしない。その間に退会した人は、見つからない", async (t) => {
+  const mine = { note: "自分のメモ", caution: "" };
+  for (const { sql, status, left } of [
+    { sql: `UPDATE "customer" SET "note" = 'ほかの人のメモ'`, status: 400, left: ["ほかの人のメモ", ""] },
+    { sql: `UPDATE "customer" SET "caution" = '大声'`, status: 302, left: ["自分のメモ", "大声"] },
+    { sql: `UPDATE "customer" SET "name" = '', "phone" = ''`, status: 404, left: ["", ""] },
+  ]) {
+    const { app, tab } = await opened(t);
+    const path = await add(tab);
+    beforeBatch(app, 'SET "note"', () => app.db.exec(sql));
+    assert.equal((await writeNote(tab, path, mine)).status, status, sql);
+    assert.deepEqual(notes(app), [left], sql);
+    assert.equal(audit(app).length, status === 302 ? 2 : 1, sql);
+    t.mock.timers.reset();
+  }
+});
+
 test("名前・連絡先・メンバーの期限を直せる。変えたことだけが、操作の記録に残る", async (t) => {
   const { app, tab } = await opened(t);
   const path = await add(tab);
-  assert.doesNotMatch((await tab.get(path)).text, /メンバーから外す/);
+  assert.doesNotMatch((await tab.get(editOf(path))).text, /メンバーから外す/);
   const changed = await save(tab, path, { name: "山田 次郎", phone: "03-1234-5678", email: "jiro@example.jp" });
   assert.equal(changed.location, `${path}?done=saved`);
   assert.deepEqual(screen(await tab.get(`${path}?done=saved`)).notices, ["info: 保存しました。"]);
   await save(tab, path, { memberUntil: UNTIL });
   assert.deepEqual(saved(app), [["山田 次郎", "0312345678", "jiro@example.jp", UNTIL]]);
-  assert.match((await tab.get(path)).text, /<p>メンバー（2027年3月31日まで）<\/p>/);
+  assert.match(summaryOf((await tab.get(path)).text), /・メンバー（2027年3月31日まで）$/);
   await save(tab, path, { memberUntil: "2026-12-22" });
   // 「メンバーから外す」は、期限の切れた人にも出す。期限の欄に何が入っていても、期限を空にする
-  assert.match((await tab.get(path)).text, /<p>期限切れ（2026年12月22日まで）<\/p>.*メンバーから外す/s);
+  assert.match(summaryOf((await tab.get(path)).text), /・期限切れ（2026年12月22日まで）$/);
+  assert.match((await tab.get(editOf(path))).text, /メンバーから外す/);
   const left = await save(tab, path, { do: "leave", memberUntil: "まちがい" });
   assert.equal(left.location, `${path}?done=left`);
   assert.deepEqual(screen(await tab.get(`${path}?done=left`)).notices, ["info: メンバーから外しました。"]);
@@ -282,7 +504,7 @@ test("会員が確かめたアドレスは、スタッフには変えられな�
   addMember(app);
   const path = await add(tab, { email: EMAIL });
   app.db.exec(`UPDATE "customer" SET "userId" = 'u1'`);
-  const { text } = await tab.get(path);
+  const { text } = await tab.get(editOf(path));
   assert.doesNotMatch(text, /name="email"/);
   assert.match(plain(text), new RegExp(`メールアドレス 確認済み ${EMAIL} 会員登録のアドレスです。`));
   assert.equal((await save(tab, path, { email: "other@example.jp" })).status, 400);
@@ -290,7 +512,7 @@ test("会員が確かめたアドレスは、スタッフには変えられな�
   assert.deepEqual(saved(app), [["山田 太郎", "09012345678", EMAIL, UNTIL]]);
   // まだアドレスを確かめていない会員にも、入れられる欄は出さない
   app.db.exec(`UPDATE "customer" SET "email" = NULL`);
-  const unverified = await tab.get(path);
+  const unverified = await tab.get(editOf(path));
   assert.doesNotMatch(unverified.text, /name="email"/);
   assert.match(plain(unverified.text), / メールアドレス 会員ですが、まだアドレスを確かめていません。 /);
 });
@@ -299,11 +521,11 @@ test("登録なしで予約した後に会員になった人のアドレスも�
   const { app, tab } = await opened(t);
   const path = await add(tab, { email: EMAIL });
   app.db.exec(`UPDATE "customer" SET "emailUsed" = 1`);
-  const before = { ...fieldsOf((await tab.get(path)).text), do: "save", email: "other@example.jp" };
+  const before = { ...fieldsOf((await tab.get(editOf(path))).text), do: "save", email: "other@example.jp" };
   addMember(app);
-  const stale = await tab.post(path, before);
+  const stale = await tab.post(editOf(path), before);
   assert.equal(stale.status, 400);
-  for (const { text } of [stale, await tab.get(path)]) {
+  for (const { text } of [stale, await tab.get(editOf(path))]) {
     assert.doesNotMatch(text, /name="email"/);
     assert.match(plain(text), new RegExp(`メールアドレス 確認済み ${EMAIL} 会員登録のアドレスです。`));
   }
@@ -314,10 +536,10 @@ test("登録なしで予約した後に会員になった人のアドレスも�
 test("見ている間に情報が変わっていたら、上書きせずに、いまの内容を出す。二重に送ったときは、保存できたものとする", async (t) => {
   const { app, tab } = await opened(t);
   const path = await add(tab);
-  const sent = { ...fieldsOf((await tab.get(path)).text), do: "save", phone: "0312345678" };
+  const sent = { ...fieldsOf((await tab.get(editOf(path))).text), do: "save", phone: "0312345678" };
   await save(tab, path, { memberUntil: UNTIL });
   const before = [saved(app), audit(app)];
-  const stale = await tab.post(path, sent);
+  const stale = await tab.post(editOf(path), sent);
   const page = screen(stale);
   assert.deepEqual(
     [page.status, page.notices],
@@ -327,9 +549,9 @@ test("見ている間に情報が変わっていたら、上書きせずに、�
   assert.deepEqual([saved(app), audit(app)], before);
   // 出し直した画面からなら、保存できる
   const again = { ...fieldsOf(stale.text), do: "save", phone: "0312345678" };
-  assert.equal((await tab.post(path, again)).location, `${path}?done=saved`);
+  assert.equal((await tab.post(editOf(path), again)).location, `${path}?done=saved`);
   const after = [saved(app), audit(app)];
-  assert.equal((await tab.post(path, again)).location, `${path}?done=saved`);
+  assert.equal((await tab.post(editOf(path), again)).location, `${path}?done=saved`);
   assert.deepEqual([saved(app), audit(app)], after);
 });
 
@@ -340,9 +562,9 @@ test("確かめてから書き込むまでの間に変わったときも、上�
   ] as const) {
     const { app, tab } = await opened(t);
     const path = await add(tab);
-    const sent = { ...fieldsOf((await tab.get(path)).text), do: "save", name: "山田 次郎" };
+    const sent = { ...fieldsOf((await tab.get(editOf(path))).text), do: "save", name: "山田 次郎" };
     beforeBatch(app, "UPDATE OR IGNORE", () => app.db.exec(sql));
-    assert.equal((await tab.post(path, sent)).status, status);
+    assert.equal((await tab.post(editOf(path), sent)).status, status);
     assert.deepEqual(audit(app), ["customer.create / staff / s1 / t1"]);
     assert.notEqual(saved(app)[0]?.[0], "山田 次郎");
     t.mock.timers.reset();
@@ -357,11 +579,11 @@ test("ほかの施設のお客さんは、見えず、変えられない。自�
   const other = await staffTab(app, "other@example.jp");
   const id = path.split("/").at(-1) ?? "";
   const before = [saved(app), audit(app)];
-  const fields = fieldsOf((await tab.get(path)).text);
+  const fields = { ...fieldsOf((await tab.get(editOf(path))).text), note: "x", caution: "x" };
 
   // ほかの施設のスタッフは、どの画面も操作も 404。自分の施設の URL に、ほかの施設のお客さんの ID を入れても 404
   const routes = (await codeRoutes()).filter((route) => route.path.startsWith("/staff/t/:id/customers"));
-  assert.equal(routes.length, 6);
+  assert.equal(routes.length, 9);
   const urls = routes.flatMap(({ method, path: route }) =>
     ["t1", "t2"].map((tenant) => ({ method, url: route.replace(":id", tenant).replace(":customerId", id) })),
   );
@@ -384,9 +606,11 @@ test("ログインしていない人は、お客さんの画面を開けず、�
   const path = await add(tab);
   const before = saved(app);
   const guest = app.browser();
-  for (const url of [LIST, NEW, path]) {
+  assert.match((await guest.get(path)).location ?? "", /^\/staff\/login\?next=/);
+  for (const url of [LIST, NEW, editOf(path), noteOf(path)]) {
     assert.match((await guest.get(url)).location ?? "", /^\/staff\/login\?next=/, url);
-    assert.match((await guest.post(url, { ...TARO, q: "山田" })).location ?? "", /^\/staff\/login\?next=/, url);
+    const sent = { ...TARO, q: "山田", note: "x", caution: "x" };
+    assert.match((await guest.post(url, sent)).location ?? "", /^\/staff\/login\?next=/, url);
   }
   assert.deepEqual(saved(app), before);
 });

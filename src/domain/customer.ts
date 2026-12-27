@@ -93,7 +93,7 @@ export const noteChange = (before: CustomerNote, after: CustomerNote) =>
  * 欄は、いまの文のままにする（見ている間に、ほかの人が書いた注意を、古い文に戻さないため）。clashes は、2 人が別の文に直していた欄で、
  * 保存せずに、残す文を選んでもらう。見ていた文が分からない欄は、いまの文と違えば、ぶつかったものとする
  */
-export function mergeNote(seen: Partial<CustomerNote>, sent: CustomerNote, now: CustomerNote) {
+export function mergeNote(seen: Record<keyof CustomerNote, string | undefined>, sent: CustomerNote, now: CustomerNote) {
   const merged = (field: keyof CustomerNote) => (sent[field] === seen[field] ? now[field] : sent[field]);
   const isClash = (field: keyof CustomerNote) => merged(field) !== now[field] && seen[field] !== now[field];
   return { merged: { note: merged("note"), caution: merged("caution") }, clashes: NOTE_FIELDS.filter(isClash) };

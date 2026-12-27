@@ -6,16 +6,22 @@ import { yen } from "../../domain/court-rate.ts";
 import {
   contactChange,
   type CustomerContent,
+  type CustomerNote,
   expiringDays,
+  MAX_CAUTION,
+  MAX_CUSTOMER_NOTE,
   MAX_LISTED,
   memberChange,
   memberLabel,
+  mergeNote,
+  noteChange,
   searchKeys,
 } from "../../domain/customer.ts";
 import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
+import { visitSummary } from "../../domain/visit.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
@@ -27,13 +33,15 @@ import {
   customerPhone,
   field,
   memberUntil,
+  optionalLine,
+  paragraph,
   readForm,
   sentValues,
 } from "../../http/forms.ts";
 import { type Booking, courtName, eventLink, opened, stateOf } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
-import { customerBody, customersBody, MAX_TEXT, newBody } from "./views.ts";
+import { customerBody, customersBody, editBody, MAX_TEXT, newBody, noteBody } from "./views.ts";
 
 export const customers = new Hono<AppEnv>();
 
@@ -166,8 +174,8 @@ const DONE_NOTICES = new Map([
   ["added", "お客さんを追加しました。"],
   ["saved", "保存しました。"],
   ["left", "メンバーから外しました。"],
+  ["noted", "メモと注意を保存しました。"],
 ]);
-const STALE = "見ている間に、お客さんの情報が変わりました。いまの内容を出したので、もう一度直してください。";
 
 /** URL のお客さんを開いて、run に進む。ほかの施設のお客さんと、退会した人と、いない人は 404 */
 const onCustomer = (run: (c: C, o: OpenedFacility, customer: Customer) => Response | Promise<Response>) =>
@@ -175,9 +183,6 @@ const onCustomer = (run: (c: C, o: OpenedFacility, customer: Customer) => Respon
     const customer = await c.var.store.customers.find(o.tenant.id, c.req.param("customerId") ?? "");
     return customer ? run(c, o, customer) : c.notFound();
   });
-
-/** 画面に出した内容。開いたままの画面から、古い値を書き戻さないように、保存するときに確かめる */
-const seenOf = ({ name, phone, email, memberUntil }: Customer) => JSON.stringify([name, phone, email, memberUntil]);
 
 const bookingRow = (o: OpenedFacility, booking: Booking) => ({
   startAt: booking.startAt,
@@ -201,39 +206,31 @@ const entryRow = (o: OpenedFacility, entry: Entry) => ({
   memo: "",
 });
 
-type Outcome = { notice?: string; errors?: FieldError[]; sent?: Record<string, string> };
-async function customerPage(c: C, o: OpenedFacility, customer: Customer, v: Outcome = {}) {
-  const { id, name, phone, email, memberUntil } = customer;
-  const { notice = null, errors = [], sent = {} } = v;
+async function customerPage(c: C, o: OpenedFacility, customer: Customer) {
+  const { id, name, phone, email, memberUntil, note, caution } = customer;
   const { bookings, entries } = c.var.store;
   const [booked, entered] = await Promise.all([
     bookings.ofCustomer(o.tenant.id, id),
     entries.ofCustomer(o.tenant.id, id),
   ]);
-  const failed = notice !== null || errors.length > 0;
+  const path = `${baseOf(o)}/${id}`;
   const body = customerBody({
     name: `${name} 様`,
-    member: memberLabel(memberUntil, dateOf(new Date())),
-    action: `${baseOf(o)}/${id}`,
+    summary: [...visitSummary([...booked, ...entered]), memberLabel(memberUntil, dateOf(new Date()))],
+    notice: DONE_NOTICES.get(c.req.query("done") ?? "") ?? null,
+    caution,
+    book: `/staff/t/${o.tenant.id}/schedule?customer=${id}`,
+    phone,
+    email: email ?? "",
+    note,
+    edit: `${path}/edit`,
+    writing: `${path}/note`,
     back: baseOf(o),
-    notice: failed ? notice : (DONE_NOTICES.get(c.req.query("done") ?? "") ?? null),
-    failed,
-    errors,
-    seen: seenOf(customer),
-    values: { name, phone, email: email ?? "", memberUntil: memberUntil ?? "", ...sent },
-    confirmed: customer.ownsEmail ? (email ?? "") : null,
-    phoneless: !phone,
-    isMember: memberUntil !== null,
     bookings: [...booked.map((booking) => bookingRow(o, booking)), ...entered.map((entry) => entryRow(o, entry))].sort(
       (a, b) => b.startAt.getTime() - a.startAt.getTime(),
     ),
   });
-  return render(c, "お客さん", body, {
-    frame: tenantFrame(c, o),
-    wide: true,
-    form: true,
-    status: failed ? 400 : 200,
-  });
+  return render(c, "お客さん", body, { frame: tenantFrame(c, o), wide: true });
 }
 
 customers.get(
@@ -241,9 +238,46 @@ customers.get(
   onCustomer((c, o, customer) => customerPage(c, o, customer)),
 );
 
+// ---------- 連絡先とメンバーの期限を直す ----------
+
+const EDIT = `${CUSTOMER}/edit`;
+const STALE = "見ている間に、お客さんの情報が変わりました。いまの内容を出したので、もう一度直してください。";
+
+/** 画面に出した内容。開いたままの画面から、古い値を書き戻さないように、保存するときに確かめる */
+const seenOf = ({ name, phone, email, memberUntil }: Customer) => JSON.stringify([name, phone, email, memberUntil]);
+
+type Outcome = { notice?: string; errors?: FieldError[]; sent?: Record<string, string> };
+function editPage(c: C, o: OpenedFacility, customer: Customer, v: Outcome = {}) {
+  const { id, name, phone, email, memberUntil } = customer;
+  const { notice = null, errors = [], sent = {} } = v;
+  const path = `${baseOf(o)}/${id}`;
+  const body = editBody({
+    name: `${name} 様`,
+    action: `${path}/edit`,
+    back: path,
+    notice,
+    errors,
+    seen: seenOf(customer),
+    values: { name, phone, email: email ?? "", memberUntil: memberUntil ?? "", ...sent },
+    confirmed: customer.ownsEmail ? (email ?? "") : null,
+    phoneless: !phone,
+    isMember: memberUntil !== null,
+  });
+  return render(c, "お客さんを直す", body, {
+    frame: tenantFrame(c, o),
+    form: true,
+    status: notice !== null || errors.length ? 400 : 200,
+  });
+}
+
+customers.get(
+  EDIT,
+  onCustomer((c, o, customer) => editPage(c, o, customer)),
+);
+
 /** 直したものを保存する。「メンバーから外す」は、期限を空にして保存するのと同じ */
 customers.post(
-  CUSTOMER,
+  EDIT,
   onCustomer(async (c, o, customer) => {
     const store = c.var.store.customers;
     const sent = await sentValues(c);
@@ -257,15 +291,85 @@ customers.post(
     const done = `${baseOf(o)}/${customer.id}?done=${isLeaving ? "left" : "saved"}`;
     // もうこの内容になっている（二重に送られたとき）
     if (v.ok && isSame(customer, v.data)) return c.redirect(done);
-    if (sent["seen"] !== seenOf(customer)) return customerPage(c, o, customer, { notice: STALE });
-    if (!v.ok) return customerPage(c, o, customer, { errors: v.errors, sent });
+    if (sent["seen"] !== seenOf(customer)) return editPage(c, o, customer, { notice: STALE });
+    if (!v.ok) return editPage(c, o, customer, { errors: v.errors, sent });
     const { email } = v.data;
     const found = email === null ? null : await store.registered(o.tenant.id, v.data);
     if (found && found.id !== customer.id && found.email === email)
-      return customerPage(c, o, customer, { errors: registeredError(o, found, v.data), sent });
+      return editPage(c, o, customer, { errors: registeredError(o, found, v.data), sent });
     if (await store.change(o.tenant.id, customer, v.data, staffActor(c, o))) return c.redirect(done);
     // 確かめた後に、ほかで変わった
     const latest = await store.find(o.tenant.id, customer.id);
-    return latest ? customerPage(c, o, latest, { notice: STALE }) : c.notFound();
+    return latest ? editPage(c, o, latest, { notice: STALE }) : c.notFound();
   }),
+);
+
+// ---------- メモと注意を書く ----------
+
+const NOTE = `${CUSTOMER}/note`;
+const CLASHED =
+  "見ている間に、ほかの人も直していました。ほかの人が書いた文を、欄の下に出しました。残す文を確かめて、もう一度「保存する」を押してください。";
+const noteForm = z.object({
+  note: paragraph("メモ", MAX_CUSTOMER_NOTE),
+  caution: optionalLine("注意", MAX_CAUTION),
+});
+/** 画面を開いたときのメモと注意（送られていなければ undefined）。改行は、欄と同じようにそろえる（ブラウザは CRLF で送る） */
+const seenNoteOf = (sent: Record<string, string>) => ({
+  note: sent["seenNote"]?.replace(/\r\n?/g, "\n"),
+  caution: sent["seenCaution"],
+});
+
+/** values は、欄に入れる文（はじめは、いまの内容）。seen は、見ていた内容。clashes は、ほかの人も直していた欄 */
+type Writing = {
+  values?: Record<string, string>;
+  seen?: ReturnType<typeof seenNoteOf>;
+  errors?: FieldError[];
+  clashes?: (keyof CustomerNote)[];
+};
+function notePage(c: C, o: OpenedFacility, customer: Customer, v: Writing = {}) {
+  const { note, caution } = customer;
+  const { values = { note, caution }, seen = { note, caution }, errors = [], clashes = [] } = v;
+  const path = `${baseOf(o)}/${customer.id}`;
+  const body = noteBody({
+    name: `${customer.name} 様`,
+    action: `${path}/note`,
+    back: path,
+    notice: clashes.length ? CLASHED : null,
+    errors,
+    values,
+    seen: { note: seen.note ?? "", caution: seen.caution ?? "" },
+    others: Object.fromEntries(clashes.map((field) => [field, customer[field]])),
+  });
+  return render(c, "お客さんのメモ", body, {
+    frame: tenantFrame(c, o),
+    form: true,
+    status: errors.length || clashes.length ? 400 : 200,
+  });
+}
+
+customers.get(
+  NOTE,
+  onCustomer((c, o, customer) => notePage(c, o, customer)),
+);
+
+/** メモと注意を保存する。ほかの人も同じ欄を直していたら、書いた文を残したまま、いまの内容を並べて出し、選んでもらう */
+async function saveNote(c: C, o: OpenedFacility, customer: Customer, sent: Record<string, string>): Promise<Response> {
+  const seen = seenNoteOf(sent);
+  const v = checkValues(noteForm, sent);
+  // 見ていた内容は、送られたまま返す（いまの内容にすると、次に押したとき、ほかの人が変えたことに気づけない）
+  if (!v.ok) return notePage(c, o, customer, { values: sent, seen, errors: v.errors });
+  const { merged, clashes } = mergeNote(seen, v.data, customer);
+  if (clashes.length) return notePage(c, o, customer, { values: merged, clashes });
+  const done = `${baseOf(o)}/${customer.id}?done=noted`;
+  // もうこの内容になっている（二重に送られたとき）
+  if (!noteChange(customer, merged)) return c.redirect(done);
+  const store = c.var.store.customers;
+  if (await store.changeNote(o.tenant.id, customer, merged, staffActor(c, o))) return c.redirect(done);
+  // 確かめた後に、ほかで変わった
+  const latest = await store.find(o.tenant.id, customer.id);
+  return latest ? saveNote(c, o, latest, sent) : c.notFound();
+}
+customers.post(
+  NOTE,
+  onCustomer(async (c, o, customer) => saveNote(c, o, customer, await sentValues(c))),
 );

@@ -1,7 +1,10 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
+import { type CustomerNote, MAX_CAUTION, MAX_CUSTOMER_NOTE } from "../../domain/customer.ts";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
+import { telHref } from "../../http/views/booking.ts";
 import {
+  areaField,
   errorSummary,
   type Filled,
   lineField,
@@ -10,6 +13,7 @@ import {
   verifiedEmailField,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
+import { cautionBand } from "../../http/views/visit.ts";
 
 /** さがす欄に入れられる長さ */
 export const MAX_TEXT = 60;
@@ -110,37 +114,98 @@ ${b.what}　${b.price}${b.state ? html`<br>${b.state}` : ""}${b.teamName ? html`
   b.memo ? html`<br><small>メモ</small> <span class="lines">${b.memo}</span>` : ""
 }</div></li>`;
 
-/** seen は、この画面を開いたときの内容。member は、メンバーかどうかと、その期限 */
+const bookingList = (bookings: BookingRow[]) =>
+  bookings.length ? html`<ul class="rows">${bookings.map(bookingRow)}</ul>` : html`<p>予約はありません。</p>`;
+
+/**
+ * 1 人の画面。見るだけで、直す所は別の画面にある。summary は、来店の回数・最後に来た日・来なかった回数・メンバーの期限。book は、この人の
+ * 予約を入れる台帳、edit と writing は、連絡先とメンバーの期限を直す画面と、メモと注意を書く画面。phone と email は、無ければ空
+ */
 export const customerBody = (
-  v: Filled & {
+  v: CustomerNote & {
     name: string;
-    member: string;
-    action: string;
-    back: string;
+    summary: string[];
     notice: string | null;
-    failed: boolean;
+    book: string;
+    phone: string;
+    email: string;
+    edit: string;
+    writing: string;
+    back: string;
+    bookings: BookingRow[];
+  },
+): Html => html`
+<h1>${v.name}</h1>
+<p>${v.summary.map((text, i) => html`<span class="keep">${text}${i < v.summary.length - 1 ? "・" : ""}</span>`)}</p>
+${alert(v.notice, "info")}
+${cautionBand(v.caution)}
+<div class="actions"><a class="btn btn-small btn-main" href="${v.book}">予約を入れる</a>${v.phone ? html`<a class="btn btn-small" href="${telHref(v.phone)}">電話をかける</a>` : ""}</div>
+<div class="guide">
+<section><h2>お客さんのメモ</h2>
+${v.note ? html`<p class="lines">${v.note}</p>` : html`<p>メモはありません。</p>`}
+<a class="btn btn-small" href="${v.writing}">メモと注意を${v.note || v.caution ? "直す" : "書く"}</a></section>
+<section><h2>連絡先</h2>
+<dl><dt>電話番号</dt><dd>${v.phone ? html`<a class="keep" href="${telHref(v.phone)}">${v.phone}</a>` : "なし"}</dd>
+<dt>メールアドレス</dt><dd>${v.email || "なし"}</dd></dl>
+<a class="btn btn-small" href="${v.edit}">連絡先とメンバーの期限を直す</a></section>
+<section><h2>予約</h2>${bookingList(v.bookings)}</section>
+</div>
+<p><a href="${v.back}">お客さんの一覧に戻る</a></p>`;
+
+/** 直す画面の、題名の下に出す人の名前（敬称つき）と、送り先と、やめたときに戻る、その人の画面 */
+type Editing = Filled & { name: string; action: string; back: string; notice: string | null };
+const editHead = (title: string, v: Editing) => html`
+<h1>${title}</h1>
+<p>${v.name}</p>
+${alert(v.notice)}
+${errorSummary(v.errors)}`;
+
+/** 連絡先とメンバーの期限を直す画面。seen は、この画面を開いたときの内容 */
+export const editBody = (
+  v: Editing & {
     seen: string;
     confirmed: string | null;
     phoneless: boolean;
     /** メンバーの期限があるか */
     isMember: boolean;
-    bookings: BookingRow[];
   },
-): Html => html`
-<h1>${v.name}</h1>
-<p>${v.member}</p>
-${alert(v.notice, v.failed ? "error" : "info")}
-${errorSummary(v.errors)}
-<div class="guide">
-<section><h2>連絡先とメンバーの期限</h2>
+): Html => html`${editHead("連絡先とメンバーの期限を直す", v)}
 <form method="post" action="${v.action}" class="stack">
 <input type="hidden" name="seen" value="${v.seen}">
 ${contentFields(v, v.confirmed, v.phoneless)}
 <button type="submit" name="do" value="save" class="btn">保存する</button>
 ${v.isMember ? html`<button type="submit" name="do" value="leave" class="btn btn-danger">メンバーから外す</button>` : ""}
-</form></section>
-<section><h2>予約</h2>${
-  v.bookings.length ? html`<ul class="rows">${v.bookings.map(bookingRow)}</ul>` : html`<p>予約はありません。</p>`
-}</section>
-</div>
-<p><a href="${v.back}">お客さんの一覧に戻る</a></p>`;
+<a class="btn btn-plain" href="${v.back}">やめる</a>
+</form>`;
+
+/** 見ている間に、ほかの人が書いた文。無ければ何も出さない */
+const otherText = (text: string | undefined) =>
+  text === undefined
+    ? ""
+    : html`<p class="callout lines">${text ? `ほかの人が書いた文：${text}` : "ほかの人が、空にしました。"}</p>`;
+
+/** メモと注意を書く画面。seen は、見ていた内容。others は、ほかの人も直していた欄の、いまの内容 */
+export const noteBody = (v: Editing & { seen: CustomerNote; others: Partial<CustomerNote> }): Html =>
+  html`${editHead("メモと注意を書く", v)}
+<p>スタッフだけに見えます。お客さん本人と、外部スタッフには見えません。</p>
+<form method="post" action="${v.action}" class="stack">
+<input type="hidden" name="seenNote" value="${v.seen.note}">
+<input type="hidden" name="seenCaution" value="${v.seen.caution}">
+${lineField({
+  ...valueOf(v, "caution"),
+  label: "注意",
+  hint: `お客さんの画面・台帳の予約・「今日」・イベントの名簿に、帯で出ます。${MAX_CAUTION} 文字まで。`,
+  maxlength: MAX_CAUTION,
+  autocomplete: "off",
+})}
+${otherText(v.others.caution)}
+${areaField({
+  ...valueOf(v, "note"),
+  label: "メモ",
+  hint: `この画面にだけ出ます。${MAX_CUSTOMER_NOTE} 文字まで。`,
+  maxlength: MAX_CUSTOMER_NOTE,
+})}
+${otherText(v.others.note)}
+<button type="submit" class="btn">保存する</button>
+<a class="btn btn-plain" href="${v.back}">やめる</a>
+</form>`;

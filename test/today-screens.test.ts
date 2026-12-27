@@ -113,9 +113,9 @@ test("「今日」の一番上に、やることが件数つきで出て、1 件
     "お客さんを見る",
     `${TOP}/customers?expiring=1`,
   ];
-  /** お客さんの画面で、メンバーから外す */
+  /** お客さんの、連絡先とメンバーの期限を直す画面で、メンバーから外す */
   const leave = async (id: string) => {
-    const path = `${TOP}/customers/${id}`;
+    const path = `${TOP}/customers/${id}/edit`;
     const { text } = await tab.get(path);
     return tab.post(path, { ...sentBy(text), name: "佐藤 花子", phone: "0312345678", email: "", do: "leave" });
   };
