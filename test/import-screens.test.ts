@@ -462,6 +462,24 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
   ]);
 });
 
+test("「'」で始まるアドレスは、ほかのサービスの名簿からも、直す欄からも、直しが要る人の CSV からも、書いたとおりに入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const emails = () => saved(app).map(([, , email]) => email);
+  const given = `${HEADINGS}鈴木 一\t\t''+taro@example.jp\t\n鈴木 二\t\t'''+taro@example.jp\t\n鈴木 三\t\ttaro\t`;
+  const confirm = await checked(tab, given);
+  assert.deepEqual(Object.keys(screen(confirm).errors), ["4-email"]);
+  await send(tab, confirm, "run", { ...AGREED, "4-email": "'+taro@example.jp" });
+  assert.deepEqual(emails(), ["''+taro@example.jp", "'''+taro@example.jp", "'+taro@example.jp"]);
+
+  // 名前が無くて残した人を、CSV に書き出し、名前を入れて取り込み直す
+  const nameless = await checked(tab, `${HEADINGS}\t\t''+jiro@example.jp\t\n`);
+  const [, left = ""] = /form="left" name="left" value="([^"]*)"/.exec(nameless.text) ?? [];
+  const file = await tab.post(PATH, { do: "left", left: unescape(left) });
+  const fixed = file.text.replace("\uFEFF", "").replace('"2",""', '"2","田中 次郎"');
+  await send(tab, await checked(tab, fixed), "run", AGREED);
+  assert.deepEqual(emails().at(-1), "''+jiro@example.jp");
+});
+
 test("列の選び間違いと、選び忘れを、列の画面で知らせる。見出しの無い表は、1 行目から取り込む", async (t) => {
   const { app, tab } = await manager(t);
   const columns = await send(tab, await tab.get(PATH), "columns", { text: "番号\t顧客\t連絡\n1\t山田\t09000000001" });

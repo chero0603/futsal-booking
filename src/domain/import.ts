@@ -1,7 +1,7 @@
 // 他社から移すお客さんの名簿の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
-import { plainCell } from "./csv.ts";
-import { type CustomerContent, customersCsv } from "./customer.ts";
+import { csvFile, givenCell, plainCell } from "./csv.ts";
+import { type CustomerContent, EXPORTED_HEADINGS } from "./customer.ts";
 import { normalizeField } from "./fields.ts";
 
 /** 1 回の処理で確かめて、入れられる人数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
@@ -43,19 +43,35 @@ function recordsOf(text: string, { mark, records }: typeof TABBED) {
   );
 }
 
-/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。書き出した CSV（csv.ts）の値は、元に戻す */
-export function readTable(sent: string) {
+/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。値は、書いてあるまま */
+function cellsOf(sent: string) {
   const text = `${sent.replace(/\r\n?/g, "\n")}\n`;
   const rules = isTabbed(text) ? TABBED : COMMAS;
   return recordsOf(text, rules).map((record) =>
     [...(rules.mark + record.slice(0, -1)).matchAll(rules.cells)].map(([, quoted, plain]) =>
-      plainCell(String(quoted?.replaceAll('""', '"') ?? plain)).trim(),
+      String(quoted?.replaceAll('""', '"') ?? plain),
     ),
   );
 }
 
+/** 直しが要る人を書き出す CSV の見出し */
+export const LEFT_HEADINGS = ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限", "理由"];
+/** はじめの行の見出しから、このサービスで書き出した CSV と分かるか。表計算ソフトで列を足したり、並べ替えたりしていてもよい */
+const isWritten = (first: string[] | undefined) =>
+  [EXPORTED_HEADINGS, LEFT_HEADINGS].some((headings) => headings.every((text) => first?.includes(text)));
+
+/** 取り込む表を読む。このサービスで書き出した CSV なら、値を元に戻す。ほかの表の値は、別の人のものに変えないように読む（csv.ts の givenCell） */
+export function readTable(sent: string) {
+  const table = cellsOf(sent);
+  const isOurs = isWritten(table.find((cells) => cells.some((cell) => cell.trim())));
+  const plain = isOurs ? plainCell : givenCell;
+  return table.map((cells) => cells.map((cell) => plain(cell).trim()));
+}
+/** toCsv で書いた行（見出しは無い。確かめる画面の欄で持ち回る）を読む */
+export const readRows = (rows: string) => cellsOf(rows).map((cells) => cells.map((cell) => plainCell(cell).trim()));
+
 /** ひな形（/assets/customers.csv）。見出しだけ */
-export const CUSTOMERS_CSV = customersCsv([]);
+export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールアドレス", "メンバーの期限"]]);
 
 // ---------- 列 ----------
 

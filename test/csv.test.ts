@@ -1,7 +1,7 @@
 // 書き出す CSV の決まり（src/domain/csv.ts。docs/security-staff.md「登録・認証の守り」）。
 // お客さんの書き出しは test/customer.test.ts、取り込みで読むところは test/import.test.ts
 import assert from "node:assert/strict";
-import { csvFile, plainCell, toCsv } from "../src/domain/csv.ts";
+import { csvFile, givenCell, plainCell, toCsv } from "../src/domain/csv.ts";
 import { decision as test } from "./decision.ts";
 
 /** CSV にした値を、CSV の読み手（引用符を外すだけ）が受け取る形 */
@@ -58,4 +58,19 @@ test("CSV にした値は、読み戻すと元に戻る", () => {
   // 書き出した形でないものは、外さない
   for (const value of ["'a", '="a"', '="0"', '="090', '="090"&A1', '="1"', "a'=1"])
     assert.equal(plainCell(value), value, value);
+});
+
+test("ほかで作った表の値は、「'」が 1 つだけ付いていれば外し、2 つ以上続けば変えない", () => {
+  for (const [value, expected] of [
+    ["'+81@a", "+81@a"],
+    ["'＠a", "＠a"],
+    ['="090"', "090"],
+    ["'a", "'a"],
+    ["''+81@a", "''+81@a"],
+    ["'''+81@a", "'''+81@a"],
+    ["''＠a", "''＠a"],
+    ["a''=1", "a''=1"],
+    ["", ""],
+  ] as const)
+    assert.equal(givenCell(value), expected, value);
 });

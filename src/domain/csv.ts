@@ -17,6 +17,11 @@ const WRITTEN = new RegExp(`^'${RISKY}|^="(0\\d+)"$`);
 const cellOf = (value: string) => (ZEROS.test(value) ? `="${value}"` : value.replace(BEFORE_RISKY, "'"));
 /** cellOf で書いた値を、元に戻す。外すのは 1 回だけ（元の値が ="090" のことがある） */
 export const plainCell = (cell: string) => cell.replace(WRITTEN, (_, digits: string | undefined) => digits ?? "");
+/**
+ * ほかで作った表の値。「'」が 2 つ以上続く値は、元からそう書いてあったものなので、変えない（''+taro@… から 1 つ外すと、別の人のアドレスになる）。
+ * 1 つだけなら、ほかのサービスが、式にしないために付けたものとして外す
+ */
+export const givenCell = (cell: string) => (cell.startsWith("''") ? cell : plainCell(cell));
 
 export const toCsv = (rows: string[][]) =>
   rows.map((cells) => cells.map((v) => `"${cellOf(v).replaceAll('"', '""')}"`).join(",")).join("\r\n");

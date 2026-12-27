@@ -1,7 +1,7 @@
 // 名簿のうち、1 回に確かめる分（100 人まで）を読む。画面の欄で持ち回る値は、送られてくるたびに、ここで確かめ直す
 import { bareName } from "../../domain/customer.ts";
 import { normalizeField } from "../../domain/fields.ts";
-import { type Imported, isoDay, readTable, restoreZero, sameFinder } from "../../domain/import.ts";
+import { type Imported, isoDay, readRows, readTable, restoreZero, sameFinder } from "../../domain/import.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { CUSTOMER_RULES } from "../../http/forms.ts";
@@ -29,7 +29,7 @@ function pickRows(sent: Sent): Row[] {
 }
 /** 確かめる画面の欄（rows。listOf で書いたもの）の行を、直す欄（id は「行目-項目」）の値で直したもの */
 const keptRows = (sent: Sent): Row[] =>
-  readTable(sent["rows"] ?? "").map(([n = "", ...cells]) => {
+  readRows(sent["rows"] ?? "").map(([n = "", ...cells]) => {
     const of = (id: Item) => sent[`${n}-${id}`]?.trim() ?? cells[ITEMS.indexOf(id)] ?? "";
     return { n, name: of("name"), phone: of("phone"), email: of("email"), memberUntil: of("memberUntil") };
   });
