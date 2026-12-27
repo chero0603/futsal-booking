@@ -137,14 +137,15 @@ const insertBooking = (
       sourceOf(actor.type),
     );
 
-/** 予約の行のとおりに、使う面をふさぐ文。取り消した予約ではふさがない */
-const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
+/** 予約の行のとおりに、使う面をふさぐ文。取り消した予約と、もうふさいである予約では、ふさがない */
+export const occupy = (db: D1Database, tenantId: string, bookingIds: string[]) =>
   db
     .prepare(
       `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId")
        SELECT lower(hex(randomblob(16))), b."tenantId", part."value", b."startAt", b."endAt", b."id"
        FROM "booking" b JOIN "court" c ON c."id" = b."courtId", ${PARTS}
-       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" <> 'canceled'`,
+       WHERE b."tenantId" = ? AND b."id" IN (SELECT "value" FROM json_each(?)) AND b."status" <> 'canceled'
+         AND NOT EXISTS (SELECT 1 FROM "courtUse" WHERE "tenantId" = b."tenantId" AND "bookingId" = b."id")`,
     )
     .bind(tenantId, JSON.stringify(bookingIds));
 /** 予約のふさがりを、予約の行のとおりに作り直す文。行を変えなかったときは同じものに戻り、取り消したときは空く */

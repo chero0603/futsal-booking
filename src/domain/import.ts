@@ -8,6 +8,10 @@ import { addDays, daysBetween, timeOf } from "./jst.ts";
 import { canEnter, LEDGER_DAYS } from "./ledger.ts";
 import { lentHours, longDate, type Period } from "./schedule.ts";
 
+/** 取り込めるもの（"importRun" の "kind"）。お客さんの名簿・予約・休業 */
+export const IMPORT_KINDS = ["customers", "bookings", "closures"] as const;
+export type ImportKind = (typeof IMPORT_KINDS)[number];
+
 /** 1 回の処理で確かめて、入れられる行の数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
 export const MAX_PART = 100;
 

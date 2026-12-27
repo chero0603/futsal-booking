@@ -40,20 +40,22 @@ type Target = z.infer<typeof targetRow>;
 const COLUMNS = ["id", "price", "fees", "code", "status", "createdAt", "remindedAt"];
 /**
  * すべての施設の、?1 から ?2 までに始まり、?3 からは知らせていない予約か申し込み v を、列をそろえて読む文（送る相手の決まりは
- * src/domain/reminder.ts の needsReminder）。timed は、日時の入った表。施設ごとに日時の索引で引くよう、CROSS JOIN で読む順を
- * 決める（決めないと、これまでの分をすべて読む）
+ * src/domain/reminder.ts の needsReminder）。timed は、日時の入った表、when は、ほかの条件。施設ごとに日時の索引で引くよう、CROSS JOIN で
+ * 読む順を決める（決めないと、これまでの分をすべて読む）
  */
-const startingIn = (timed: "v" | "e", columns: string, from: string) =>
+const startingIn = (timed: "v" | "e", columns: string, from: string, when = "TRUE") =>
   `SELECT ${COLUMNS.map((column) => `v."${column}" AS "${column}"`).join(", ")}, ${timed}."startAt", ${timed}."endAt", ${timed}."version",
      ${columns}, p."email", t."name" AS "facility", f."phone", f."access"
    FROM "tenant" t CROSS JOIN ${from} JOIN "facility" f ON f."tenantId" = t."id"
    JOIN "customer" p ON p."tenantId" = t."id" AND p."id" = v."customerId"
    WHERE ${timed}."startAt" >= ?1 AND ${timed}."startAt" < ?2 AND v."status" <> 'canceled' AND p."email" IS NOT NULL
-     AND coalesce(v."remindedAt", v."createdAt") < ?3`;
+     AND coalesce(v."remindedAt", v."createdAt") < ?3 AND ${when}`;
 const SELECT = `${startingIn(
   "v",
   `c."name", NULL AS "type", NULL AS "people"`,
   `"booking" v ON v."tenantId" = t."id" JOIN "court" c ON c."id" = v."courtId"`,
+  // 取り込むときに、送らないと決めた予約を除く（docs/booking-staff.md「取り込み」）
+  'v."noReminder" = 0',
 )} UNION ALL ${startingIn(
   "e",
   `e."name", e."type", v."people"`,
