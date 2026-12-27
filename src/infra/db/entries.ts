@@ -47,6 +47,8 @@ const entryRow = z.object({
   name: z.string(),
   phone: z.string(),
   email: z.string().nullable(),
+  /** スタッフが書いた注意（書いていなければ空）。本人と外部スタッフには見せない */
+  caution: z.string(),
   /** イベントの名前・種類・料金・日時 */
   event: z.string(),
   type: z.enum(EVENT_TYPE_IDS),
@@ -55,7 +57,7 @@ const entryRow = z.object({
   endAt: date,
 });
 /** 申し込みと、お客さんと、イベントを読む文の、はじめ */
-const SELECT = `SELECT n.*, p."name", p."phone", p."email", e."name" AS "event", e."type", e."prices", e."startAt", e."endAt"
+const SELECT = `SELECT n.*, p."name", p."phone", p."email", p."caution", e."name" AS "event", e."type", e."prices", e."startAt", e."endAt"
   FROM "eventEntry" n
   JOIN "customer" p ON p."tenantId" = n."tenantId" AND p."id" = n."customerId"
   JOIN "event" e ON e."tenantId" = n."tenantId" AND e."id" = n."eventId"`;

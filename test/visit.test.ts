@@ -1,6 +1,6 @@
 // 来た人の受付の規則（src/domain/visit.ts。docs/booking-staff.md「受付」）
 import assert from "node:assert/strict";
-import { noShowFee, visited, visitsOf } from "../src/domain/visit.ts";
+import { noShowFee, visited, visitsOf, visitSummary } from "../src/domain/visit.ts";
 import { at, FRIDAY, h } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -57,4 +57,20 @@ test("受付の操作の後の、状態とキャンセル料と、記録に残�
       { status: "booked", cancelFee: null, detail: "受付の前に戻す" },
     ],
   );
+});
+
+test("来店の要約は、受付済みと来なかったものを数え、最後に来た日を、日本時間の日付で出す。取り消しと、受付の前は数えない", () => {
+  const use = (status: Booking["status"], startAt: string) => ({ status, startAt: new Date(startAt) });
+  const uses = [
+    use("booked", "2027-01-05T10:00:00Z"),
+    use("arrived", "2026-12-24T15:00:00Z"),
+    use("noShow", "2026-12-26T10:00:00Z"),
+    use("canceled", "2026-12-27T10:00:00Z"),
+    use("arrived", "2026-11-30T14:59:00Z"),
+  ];
+  const summary = ["来店 2 回", "最後は 2026年12月25日", "来なかった 1 回"];
+  assert.deepEqual(visitSummary(uses), summary);
+  assert.deepEqual(visitSummary(uses.toReversed()), summary, "並び順によらない");
+  assert.deepEqual(visitSummary([use("noShow", "2026-12-26T10:00:00Z")]), ["来店 0 回", "来なかった 1 回"]);
+  assert.deepEqual(visitSummary([]), ["来店 0 回", "来なかった 0 回"]);
 });

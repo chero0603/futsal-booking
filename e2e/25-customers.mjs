@@ -1,4 +1,4 @@
-// e2e の項目: スタッフが、お客さんを探し、追加し、直し、メンバーの期限を付ける。メンバーは、電話でも、ネットでも、期限の日まで
+// e2e の項目: スタッフが、お客さんを探し、追加し、直し、メモと注意を書き、予約を入れ、メンバーの期限を付ける。メンバーは、電話でも、ネットでも、期限の日まで
 // メンバーの料金で予約できる。scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/customer-screens.test.ts・
 // member-price-screens.test.ts、見分け方は test/customer-member-db.test.ts
 import assert from "node:assert/strict";
@@ -63,6 +63,12 @@ async function search(page, text) {
   assert.equal(page.url(), B + LIST, "さがした文字を、URL に残さない");
 }
 
+/** お客さんの画面から、連絡先とメンバーの期限を直す画面へ進む */
+async function openEdit(page) {
+  await page.getByRole("link", { name: "連絡先とメンバーの期限を直す" }).click();
+  await heading(page, "連絡先とメンバーの期限を直す");
+}
+
 const staff = {};
 for (const role of Object.keys(ROLES)) staff[role] = await openAs(browser, staffOf(role), WIDE);
 await step("代表者・管理者・担当者が、お客さんを追加し、名前・電話番号・メールアドレスで探し、直せる", async () => {
@@ -86,8 +92,10 @@ await step("代表者・管理者・担当者が、お客さんを追加し、�
       assert.deepEqual(await rows(page), [`${name} の客 ${phone} 予約 0 回 ビジター`], text);
     }
     await page.getByRole("link", { name: `${name} の客` }).click();
+    await openEdit(page);
     await page.fill("#name", `${name} のお客`);
     await press(page, "保存する");
+    await heading(page, `${name} のお客 様`);
     assert.equal(await textOf(page.getByRole("status")), "保存しました。");
     const customer = customerOf(`${name} のお客`);
     assert.deepEqual([customer.phone, customer.email, customer.memberUntil], [phone, email, null]);
@@ -102,10 +110,12 @@ await step("お客さんにメンバーの期限を付け、外せる。どち�
   for (const [id, value] of Object.entries(HANAKO)) await page.fill(`#${id}`, value);
   await press(page, "追加する");
   await heading(page, "渚 花子 様");
+  await openEdit(page);
   assert.equal(await page.getByRole("button", { name: "メンバーから外す" }).count(), 0);
   await page.fill("#memberUntil", after);
   await press(page, "保存する");
   await page.getByText(`メンバー（${longDate(after)}まで）`).waitFor();
+  await openEdit(page);
   // 日付を途中まで消したまま送っても、気づかずに外れない（ブラウザが送らずに知らせる）
   await page.focus("#memberUntil");
   await page.keyboard.press("Backspace");
@@ -121,6 +131,7 @@ await step("お客さんにメンバーの期限を付け、外せる。どち�
   await press(page, "メンバーから外す");
   assert.equal(await textOf(page.getByRole("status")), "メンバーから外しました。");
   await page.getByText("ビジター", { exact: true }).waitFor();
+  await openEdit(page);
   await page.fill("#memberUntil", last);
   await press(page, "保存する");
   await page.getByText(MEMBER).waitFor();
@@ -171,6 +182,66 @@ await step(
     await panel.getByRole("heading", { name: "渚 花子 様" }).waitFor();
   },
 );
+
+await step(
+  "お客さんの一覧で名前を押してから、2 回押すと、名前と電話番号の入った、予約を入れる欄が開く。電話もかけられる",
+  async () => {
+    const phone = await openAs(browser, me, PHONE);
+    await phone.page.goto(B + LIST);
+    await phone.page.getByRole("link", { name: "渚 花子" }).click();
+    await heading(phone.page, "渚 花子 様");
+    const call = phone.page.getByRole("link", { name: "電話をかける" });
+    assert.equal(await call.getAttribute("href"), "tel:09055550001");
+    const book = phone.page.getByRole("link", { name: "予約を入れる" });
+    // 指で押せる大きさで、はじめの画面に見えている
+    for (const link of [book, call]) {
+      const { y, height } = await link.boundingBox();
+      assert.ok(height >= 48 && y + height <= phone.page.viewportSize().height, `${y} ${height}`);
+    }
+    await fits(phone.page);
+    await book.click();
+    await phone.page.getByText("渚 花子 様の予約を入れます。空いている所を押してください。").waitFor();
+    await free(phone.page, addDays(dateOf(new Date()), 1), 10).click();
+    await filled(phone.page, "#name", HANAKO.name);
+    assert.equal(await phone.page.inputValue("#phone"), "09055550001");
+    assert.equal(await phone.page.inputValue("#email"), HANAKO.email);
+    assert.doesNotMatch(phone.page.url(), /0905555|%E6%B8%9A|nagisa-hanako/, "名前と連絡先は、URL に残さない");
+    await fits(phone.page);
+    await phone.page.context().close();
+  },
+);
+
+await step("メモと注意を書くと、お客さんの画面と、台帳の予約に出る", async () => {
+  await page.goto(`${B}${LIST}/${customerOf(HANAKO.name).id}`);
+  await page.getByRole("link", { name: "メモと注意を書く" }).click();
+  await heading(page, "メモと注意を書く");
+  // 絵文字も 1 文字と数えて、上限まで入力できる
+  const full = { note: "😀".repeat(500), caution: "😀".repeat(50) };
+  for (const [id, text] of Object.entries(full)) await page.fill(`#${id}`, text);
+  await press(page, "保存する");
+  await page.getByText(`注意：${full.caution}`).waitFor();
+  const { note, caution } = customerOf(HANAKO.name);
+  assert.deepEqual({ note, caution }, full);
+  // 2 人分がまとまって、メモが上限を超えた後も、注意だけを直せる（改行のある文を、ブラウザが送っても、直していないと分かる）
+  const long = `${"あ".repeat(250)}\n${"い".repeat(250)}`;
+  db.prepare('UPDATE "customer" SET "note" = ? WHERE "id" = ?').run(long, customerOf(HANAKO.name).id);
+  await page.getByRole("link", { name: "メモと注意を直す" }).click();
+  await page.fill("#caution", "遅刻が多い");
+  await press(page, "保存する");
+  await page.getByText("注意：遅刻が多い").waitFor();
+  assert.equal(customerOf(HANAKO.name).note, long);
+
+  await page.getByRole("link", { name: "メモと注意を直す" }).click();
+  await page.fill("#note", "角のコートを好む");
+  await page.fill("#caution", "大声の苦情あり");
+  await press(page, "保存する");
+  assert.equal(await textOf(page.getByRole("status")), "メモと注意を保存しました。");
+  await page.getByText("角のコートを好む").waitFor();
+  await page.getByText("注意：大声の苦情あり").waitFor();
+  await page.locator(".rows > li").last().getByRole("link").click();
+  await panel.getByText("注意：大声の苦情あり").waitFor();
+  assert.equal(records(customerOf(HANAKO.name)).at(-1), `customer.change ${me} メモ、注意`);
+});
 
 /** お客さんの画面で、date の hour 時からの 1 時間を選ぶ */
 async function pick(on, date, hour) {
@@ -249,7 +320,8 @@ await step("会員がログインして予約しても、期限の日までメ�
   assert.equal(customerOf("別の人"), undefined, "ネットの予約では、メンバーの名前は変わらない");
   // 会員が確かめたアドレスは、スタッフには変えられない
   const { id } = customerOf(HANAKO.name);
-  await page.goto(`${B}${LIST}/${id}`);
+  await page.goto(`${B}${LIST}/${id}/edit`);
+  await page.locator("#name").waitFor();
   assert.equal(await page.locator("#email").count(), 0);
   await page.getByText("会員登録のアドレスです。").waitFor();
 });
@@ -257,8 +329,12 @@ await step("会員がログインして予約しても、期限の日までメ�
 await step("ほかの施設のお客さんは、見えず、変えられない", async () => {
   const { client } = await openAs(browser, NEIGHBOR);
   const before = customerOf(HANAKO.name);
-  const sent = { do: "save", name: "書き換え", phone: "0300000000", email: "", memberUntil: "" };
-  for (const path of [LIST, `${LIST}/new`, `${LIST}/${before.id}`, `/staff/t/hotori/customers/${before.id}`]) {
+  const contact = { name: "書き換え", phone: "0300000000", email: "", memberUntil: "" };
+  const sent = { do: "save", ...contact, note: "書き換え", caution: "書き換え", seenNote: "", seenCaution: "" };
+  const own = `/staff/t/hotori/customers/${before.id}`;
+  for (const top of [`${LIST}/${before.id}`, own]) assert.equal((await client.get(top)).status, 404, top);
+  const screens = [`${LIST}/${before.id}`, own].flatMap((top) => [`${top}/edit`, `${top}/note`]);
+  for (const path of [LIST, `${LIST}/new`, ...screens]) {
     for (const res of [await client.get(path), await client.post(path, sent)]) {
       assert.equal(res.status, 404, path);
       assert.doesNotMatch(res.text, /渚|0905555|nagisa-hanako/);
@@ -272,18 +348,20 @@ await step("ほかの施設のお客さんは、見えず、変えられない",
 
 await step("お客さんの画面は、長い名前やメモでも、どの幅でも横にはみ出さない", async () => {
   const { id } = customerOf(HANAKO.name);
-  db.prepare('UPDATE "customer" SET "name" = ?, "email" = NULL, "userId" = NULL WHERE "id" = ?').run(
-    "W".repeat(60),
-    id,
-  );
+  db.prepare(
+    'UPDATE "customer" SET "name" = ?, "email" = NULL, "userId" = NULL, "note" = ?, "caution" = ? WHERE "id" = ?',
+  ).run("W".repeat(60), "M".repeat(500), "W".repeat(50), id);
   db.prepare('UPDATE "booking" SET "memo" = ?, "teamName" = ? WHERE "customerId" = ?').run(
     "M".repeat(200),
     "T".repeat(30),
     id,
   );
-  for (const width of [360, 720, 1199, 1200, 1920]) {
+  const booking = one('SELECT "id" FROM "booking" WHERE "customerId" = ?', id).id;
+  const own = [`${LIST}/${id}`, `${LIST}/${id}/edit`, `${LIST}/${id}/note`];
+  const ledger = [`${TOP}/schedule?customer=${id}`, `${TOP}/bookings/${booking}`];
+  for (const width of [320, 360, 720, 1199, 1200, 1920]) {
     await page.setViewportSize({ width, height: 780 });
-    for (const path of [LIST, `${LIST}/new`, `${LIST}/${id}`]) {
+    for (const path of [LIST, `${LIST}/new`, ...own, ...ledger]) {
       await page.goto(B + path);
       await fits(page);
     }

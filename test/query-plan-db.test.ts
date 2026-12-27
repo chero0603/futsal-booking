@@ -66,6 +66,7 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     own: () => customers.match("t1", customer),
     byStaff: () => customers.match("t1", { name: customer.name, phone: customer.phone, email: null }),
     registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
+    changeNote: () => customers.changeNote("t1", { id, note: "", caution: "" }, { note: "x", caution: "" }, STAFF),
     // 名簿の取り込みでは、送られた人の数だけ引く
     imported: () => imports.registered("t1", ["r1", "r2"], people),
     add: () => imports.add("t1", ["r1", "r2"], people, STAFF),
