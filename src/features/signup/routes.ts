@@ -33,7 +33,7 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { emailForm, otpForm, readForm, sentValues } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
 import { isOtherSignUp, openerOf, reopen, signUpMark, switchedSignUpNotice } from "../../http/opened-by.ts";
-import { codePage } from "../../http/pages.ts";
+import { codePage, NOT_SENT } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession, withNext } from "../../http/session.ts";
@@ -311,9 +311,7 @@ type Entered = Active & { entered: SignUpEntered; username: string };
 async function verifyPage(c: C, s: Entered, state?: CodeState) {
   const { email, reused } = s.entered;
   const isUnsure = (await isCodeUnsure(c, s, email)) || (!state && (reused || !isReusable(s.entered)));
-  const notice = isUnsure
-    ? "前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。"
-    : state?.notice;
+  const notice = isUnsure ? NOT_SENT : state?.notice;
   const member = await signUpMark(c, s.data);
   const view = { ...CODE_VIEW, field: signInOtp(c.env.config), member, foot: cancelButton(member) };
   return codePage(c, email, view, { ...state, notice: notice ?? null });

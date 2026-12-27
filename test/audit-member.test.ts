@@ -9,12 +9,14 @@ import {
   adminTab,
   answerAs,
   comeBack,
+  failAt,
   IPHONE,
   iphone,
   lastCode,
   MINUTE,
   pressLeave,
   type Provider,
+  QUIT,
   rows,
   saveCustomer,
   signedIn,
@@ -218,22 +220,11 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   await anon.post("/login/email/verify", { otp: lastCode(app) });
   assert.equal((await anon.get("/mypage")).location, "/login", "違うコード・期限切れのコードではログインしない");
 
-  const back = async (path: string) => {
-    const state = new URL((await anon.post(path)).location ?? assert.fail("LINE へ送られない")).searchParams.get(
-      "state",
-    );
-    return anon.get(`/api/auth/callback/line?error=access_denied&state=${state}`);
-  };
-  assert.match((await back("/login/line")).location ?? "", /error=access_denied/);
-  assert.match(
-    (
-      await tab.get(
-        `/api/auth/callback/google?error=access_denied&state=${new URL((await tab.post("/link/google", { member: "u1" })).location ?? "").searchParams.get("state")}`,
-      )
-    ).location ?? "",
-    /error/,
-    "追加を取り消した",
-  );
+  const quit = await failAt(anon, "line", (await anon.post("/login/line")).location, QUIT.line);
+  assert.equal(quit.location, "/login?error=ACCESS_DENIED", "ログインを取り消した");
+  const linking = await tab.post("/link/google", { member: "u1" });
+  const left = await failAt(tab, "google", linking.location, QUIT.google);
+  assert.equal(left.location, "/mypage?error=access_denied", "追加を取り消した");
   const broken = () => tab.json("/api/auth/passkey/verify-registration", { response: {} });
   assert.equal((await openedBy(tab, "u1", broken)).status, 400);
 

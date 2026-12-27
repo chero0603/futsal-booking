@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { canUseEmailLogin, providerSchema } from "../../domain/member.ts";
 import { isFresh } from "../../domain/session.ts";
-import { otpError, redirectUrl, redirectWithCookies, signInWithCode } from "../../http/auth-response.ts";
+import { isCancelled, otpError, redirectUrl, redirectWithCookies, signInWithCode } from "../../http/auth-response.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { otpForm, readForm } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
@@ -35,18 +35,22 @@ async function reauthMethods(c: C, s: Session) {
 // クエリのコードで引くので、Object.prototype の名前（constructor など）が当たらないよう Map にする
 const REAUTH_ERRORS = new Map(
   Object.entries({
-    access_denied: "本人確認がキャンセルされました。",
     signup_disabled: "登録されていないアカウントです。この会員に登録済みの方法を選んでください。",
     stale: "本人確認が完了していません。もう一度お試しください。",
   }),
 );
+
+function reauthError(code?: string) {
+  if (!code) return null;
+  if (isCancelled(code)) return "本人確認がキャンセルされました。";
+  return REAUTH_ERRORS.get(code) ?? "本人確認ができませんでした。もう一度お試しください。";
+}
 
 reauth.get("/reauth", async (c) => {
   const s = await getSession(c);
   if (!s) return toLogin(c);
   const intent = await readIntent(c);
   if (!intent) return c.redirect("/mypage");
-  const code = c.req.query("error");
   const methods = await reauthMethods(c, s);
   return render(
     c,
@@ -54,7 +58,7 @@ reauth.get("/reauth", async (c) => {
     reauthBody({
       purpose: intent.purpose,
       ...methods,
-      error: code ? (REAUTH_ERRORS.get(code) ?? "本人確認ができませんでした。もう一度お試しください。") : null,
+      error: reauthError(c.req.query("error")),
     }),
     { passkey: methods.passkey },
   );

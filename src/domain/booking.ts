@@ -10,12 +10,14 @@ import { busyOn, type CourtUse, meets, type Period, placeText, schedule, startTi
 export const BOOKING_STATUSES = ["booked", "arrived", "noShow", "canceled"] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
+/** 取り消した側（お客さんか、施設か） */
+export type Canceler = "customer" | "staff";
 /**
  * 予約と申し込みの入口（どこから入ったか）と、取り消した側。どちらも、操作した人の種類で決まり、後で集計に使う
- * （docs/booking-staff.md「数字」）
+ * （docs/booking-staff.md「数字」）。スタッフの取り消しでは、スタッフが画面で選んだ側を残す
  */
 export const sourceOf = (actor: ActorType) => (actor === "staff" ? "staff" : "online");
-export const cancelerOf = (actor: ActorType) => (actor === "staff" ? "staff" : "customer");
+export const cancelerOf = (actor: ActorType): Canceler => (actor === "staff" ? "staff" : "customer");
 
 /** 直すことも取り消すこともできる予約か。来なかった予約は、受付の前に戻してから */
 export const isActive = (status: BookingStatus) => status === "booked" || status === "arrived";

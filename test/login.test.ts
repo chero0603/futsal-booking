@@ -14,9 +14,12 @@ import {
   answerAs,
   CODE_REFUSED,
   comeBack,
+  failAt,
   IPHONE,
   lastCode,
   MINUTE,
+  NOT_SENT,
+  QUIT,
   rows,
   screen,
   sentBy,
@@ -132,12 +135,17 @@ test("LINE・Google でのログイン: 止めている方法は始められず�
   assert.equal((await tab.post("/login/google")).location, "/login?error=unknown");
 });
 
-test("LINE・Google でのログイン: 相手の画面でやめれば、ログイン画面へ戻って知らせる", async (t) => {
+test("LINE・Google でのログイン: 相手の画面でやめれば、ログイン画面へ戻って、やめたことを知らせる。ほかの失敗とは分ける", async (t) => {
   const tab = startApp(t).browser();
-  const start = await tab.post("/login/line");
-  const state = new URL(start.location ?? assert.fail("LINE の画面へ送られない")).searchParams.get("state");
-  const back = await tab.get(`/api/auth/callback/line?error=access_denied&state=${state}`);
-  assert.match(back.location ?? "", /^\/login\?error=access_denied/);
+  for (const provider of ["line", "google"] as const)
+    for (const [error, text] of [
+      [QUIT[provider], "ログインがキャンセルされました。もう一度お試しください。"],
+      ["SERVER_ERROR", "ログインできませんでした。もう一度お試しください。"],
+    ] as const) {
+      const { location } = await failAt(tab, provider, (await tab.post(`/login/${provider}`)).location, error);
+      assert.equal(location, `/login?error=${error}`);
+      assert.deepEqual(screen(await tab.get(location)).notices, [`error: ${text}`], `${provider} ${error}`);
+    }
 });
 
 test("ログアウトすると、ログイン状態と Cookie が消える", async (t) => {
@@ -251,6 +259,34 @@ test("認証コードの画面: 送り先を伏せ字で出し、再送は 30 �
     [again.status, again.notices, again.wait, app.mails().length],
     [200, ["info: コードを再送しました。"], 60, 2],
   );
+});
+
+test("認証コードの画面: 再送の間隔の途中に、同じアドレスを入れ直すと、会員登録と同じに、続け方を知らせる。新しく送ったときは知らせない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  for (const next of ["", "?next=%2Freservations"])
+    for (const email of [TARO, "nobody@example.jp"]) {
+      t.mock.timers.setTime(T0);
+      const app = startApp(t);
+      addMember(app);
+      const tab = app.browser();
+      const enter = async () => {
+        const { location } = await tab.post(`/login/email${next}`, { email });
+        const { notices, actions } = screen(await tab.get(location ?? assert.fail("コードの画面へ進まない")));
+        return { location, notices, actions, mails: app.mails().length };
+      };
+      const code = `/login/email/code${next}`;
+      const actions = [`/login/email/verify${next} 確認する`, `/login/email/resend${next} コードを再送する`];
+      const label = `${email} ${next}`;
+      assert.deepEqual(await enter(), { location: code, notices: [], actions, mails: 1 }, label);
+      for (let i = 0; i < 3; i++) await tab.post(`/login/email/verify${next}`, { otp: wrongCode(app) });
+      const recent = `${code}${next ? "&" : "?"}sent=recent`;
+      assert.deepEqual(await enter(), { location: recent, notices: [NOT_SENT], actions, mails: 1 }, label);
+      t.mock.timers.tick(31_000);
+      assert.deepEqual(await enter(), { location: code, notices: [], actions, mails: 2 }, label);
+      // 決まった値のほかでは、何も出さない
+      for (const value of ["", "x", "constructor"])
+        assert.deepEqual(screen(await tab.get(`/login/email/code?sent=${value}`)).notices, [], value);
+    }
 });
 
 test("認証コードの誤り: 形の誤りと違うコードは欄に出し、正しいコードでログインする", async (t) => {
@@ -421,9 +457,10 @@ test("同時に送っても、送信の上限をすり抜けない: 同じ IP �
   // 最初に送ってから 1 時間たてば、数え直す
   t.mock.timers.setTime(T0 + 60 * MINUTE);
   const same = await send(Array.from({ length: 10 }, () => TARO));
+  const went = (to: string) => same.filter(({ location }) => location === to).length;
   assert.deepEqual(
-    same.map((res) => res.location),
-    Array(10).fill("/login/email/code"),
+    [went("/login/email/code"), went("/login/email/code?sent=recent")],
+    [1, 9],
     "送ったばかりなら、前のコードを使ってもらう",
   );
   assert.deepEqual([app.mails().length, counted("otp:ip:")], [31, [1]]);
@@ -839,6 +876,21 @@ test("本人確認: ログインしていないか、続きの操作が無けれ
     assert.equal((await tab.post(path)).location, "/mypage", path);
   }
   assert.deepEqual(app.mails(), []);
+});
+
+test("本人確認: LINE・Google の画面でやめれば、本人確認の画面へ戻って、やめたことを知らせる。ほかの失敗とは分ける", async (t) => {
+  const { app, tab } = await asked(t);
+  for (const provider of ["line", "google"] as const) {
+    addAccount(app, provider);
+    for (const [error, text] of [
+      [QUIT[provider], "本人確認がキャンセルされました。"],
+      ["SERVER_ERROR", "本人確認ができませんでした。もう一度お試しください。"],
+    ] as const) {
+      const { location } = await failAt(tab, provider, (await tab.post(`/reauth/${provider}`)).location, error);
+      assert.equal(location, `/reauth?error=${error}`);
+      assert.deepEqual(screen(await tab.get(location)).notices, [`error: ${text}`], `${provider} ${error}`);
+    }
+  }
 });
 
 test("本人確認の誤りの文", async (t) => {

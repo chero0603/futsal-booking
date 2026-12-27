@@ -105,7 +105,7 @@ await step(
       await page.waitForURL(`${LIST}/${PICKUP}?done=entry-canceled#e-${entry.id}`);
     };
     const mark = log.length;
-    await cancel(hanako, "筏 花子", "規定どおりで取り消す");
+    await cancel(hanako, "筏 花子", "お客さんの連絡で、規定どおり取り消す");
     assert.deepEqual(statusOf(hanako), ["canceled", 1750]);
     const mail = await waitMail((m) => m.to === people.hanako.email && /予約を取り消しました/.test(m.subject), mark);
     for (const line of [
@@ -203,5 +203,26 @@ await step("名簿の画面は、長い名前でも、どの幅でも横には�
       await fits(page);
     }
   }
+});
+
+await step("取り消すボタンの文は、幅 320px では「、」の所で折り返し、横にはみ出さない", async () => {
+  const id = addEntry(NOW, 1, { name: "電話を くれた人", phone: "09077770098", price: 1500 });
+  db.prepare(`UPDATE "eventEntry" SET "fees" = '[{"unit":"day","before":3,"percent":50}]' WHERE "id" = ?`).run(id);
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto(`${LIST}/${NOW}/entries/${id}/cancel`);
+  await fits(page);
+  const button = page.getByRole("button", { name: "お客さんの連絡で、規定どおり取り消す", exact: true });
+  const lines = await button.evaluate(({ firstChild: text }) => {
+    const range = document.createRange();
+    const found = new Map();
+    for (let i = 0; i < text.data.length; i++) {
+      range.setStart(text, i);
+      range.setEnd(text, i + 1);
+      const { top } = range.getBoundingClientRect();
+      found.set(top, (found.get(top) ?? "") + text.data[i]);
+    }
+    return [...found.values()];
+  });
+  assert.deepEqual(lines, ["お客さんの連絡で、", "規定どおり取り消す"]);
 });
 await browser.close();

@@ -426,6 +426,7 @@ test("ログインの画面に戻ったときの誤りの文", async (t) => {
     /<p class="alert error" role="alert">([^<]*)<\/p>/.exec((await tab.get(`/login?error=${code}`)).text)?.[1];
   for (const [code, text] of [
     ["access_denied", "ログインがキャンセルされました。もう一度お試しください。"],
+    ["ACCESS_DENIED", "ログインがキャンセルされました。もう一度お試しください。"],
     ["account_not_linked", "同じメールアドレスの会員情報がすでにあります。前回と同じ方法でログインしてください。"],
     ["account_already_linked_to_different_user", "このアカウントは、すでに別の会員情報で使われています。"],
     ["unable_to_link_account", "ログイン方法を追加できませんでした。もう一度お試しください。"],

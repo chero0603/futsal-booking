@@ -345,8 +345,8 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
 test("台帳の取り消した予約は、外部スタッフには、時刻とコートだけが出る。名前・チーム名・キャンセル料・予約の ID は出ず、押せない", async (t) => {
   const { external, tab, paths } = await filled(t);
   assert.equal(canceledOn((await external.get(friday())).text), null);
-  await press(tab, paths.shown, "規定どおりで取り消す");
-  await press(tab, paths.hidden, "規定どおりで取り消す");
+  await press(tab, paths.shown, "お客さんの連絡で、規定どおり取り消す");
+  await press(tab, paths.hidden, "お客さんの連絡で、規定どおり取り消す");
   for (const query of ["", "&view=day"]) {
     const { text } = await external.get(friday(query));
     assert.deepEqual(canceledOn(text), ["10:00〜11:00 Aコート", "12:00〜13:00 Aコート"]);

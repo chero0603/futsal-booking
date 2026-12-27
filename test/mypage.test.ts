@@ -10,10 +10,12 @@ import {
   addPasskey,
   answerAs,
   comeBack,
+  failAt,
   IPHONE,
   lastCode,
   MINUTE,
   pressLeave,
+  QUIT,
   reopens,
   rows,
   screen,
@@ -270,9 +272,13 @@ test("マイページの知らせと誤りの文", async (t) => {
   }
   assert.deepEqual(await shown("done=constructor"), []);
   assert.deepEqual(await shown("error="), []);
-  assert.deepEqual(await shown("error=unable_to_link_account"), [
-    "error: ログイン方法を追加できませんでした。もう一度お試しください。",
-  ]);
+  for (const [code, text] of [
+    ["unable_to_link_account", "ログイン方法を追加できませんでした。もう一度お試しください。"],
+    ["account_already_linked_to_different_user", "このアカウントは、すでに別の会員情報で使われています。"],
+    ["state_mismatch", "LINE・Google の画面から、続きに戻れませんでした。途中だったときは、もう一度お試しください。"],
+    ["constructor", "ログイン方法を追加できませんでした。もう一度お試しください。"],
+  ])
+    assert.deepEqual(await shown(`error=${code}`), [`error: ${text}`]);
 });
 
 test("ログイン方法の追加: 確かめの画面から LINE・Google の画面へ進み、戻ると追加される", async (t) => {
@@ -303,12 +309,23 @@ test("ログイン方法の追加: 確かめの画面から LINE・Google の画
   ]);
 });
 
-test("ログイン方法の追加: 止めている方法は始められない。始められなければ知らせ、途中でやめればマイページへ戻る", async (t) => {
+test("ログイン方法の追加: LINE・Google の画面でやめれば、マイページへ戻って、追加をやめたことを知らせる。ほかの失敗でも、ログインできなかったとは書かない", async (t) => {
   const { app, tab } = await signedIn(t);
-  const start = await tab.post("/link/line", { member: "u1" });
-  const state = new URL(start.location ?? "").searchParams.get("state");
-  const back = await tab.get(`/api/auth/callback/line?error=access_denied&state=${state}`);
-  assert.match(back.location ?? "", /^\/mypage\?error=access_denied/);
+  for (const provider of ["line", "google"] as const)
+    for (const [error, text] of [
+      [QUIT[provider], "ログイン方法の追加がキャンセルされました。追加するときは、もう一度お試しください。"],
+      ["SERVER_ERROR", "ログイン方法を追加できませんでした。もう一度お試しください。"],
+    ] as const) {
+      const started = await tab.post(`/link/${provider}`, { member: "u1" });
+      const { location } = await failAt(tab, provider, started.location, error);
+      assert.equal(location, `/mypage?error=${error}`);
+      assert.deepEqual(screen(await tab.get(location)).notices, [`error: ${text}`], `${provider} ${error}`);
+    }
+  assert.deepEqual(rows(app, "account", "id"), []);
+});
+
+test("ログイン方法の追加: 止めている方法は始められない。始められなければ知らせる", async (t) => {
+  const { app, tab } = await signedIn(t);
   app.bindings.secrets.line = undefined;
   assert.equal((await tab.post("/link/line", { member: "u1" })).location, "/mypage?error=unable_to_link_account");
   app.bindings.config.providers = { line: false, google: false };

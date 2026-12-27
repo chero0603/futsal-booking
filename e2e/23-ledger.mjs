@@ -321,7 +321,7 @@ await step(
 );
 
 await step(
-  "取り消すと、規定のキャンセル料か 0 円が記録され、枠はすぐ空く。取り消した予約は、PC でもスマホでも、その日の表の下から開ける",
+  "お客さんの連絡でか、施設の都合でかを選んで取り消すと、選んだ側とキャンセル料が記録され、枠はすぐ空く。取り消した予約は、PC でもスマホでも、その日の表の下から開ける",
   async () => {
     const cancel = async (label) => {
       await unfold(page, "この予約を取り消す");
@@ -329,13 +329,21 @@ await step(
       await panel(page).getByText("取り消した予約です。").waitFor();
       return panel(page).innerText();
     };
+    const sideOf = (url) =>
+      one('SELECT "canceledBy" FROM "booking" WHERE "id" = ?', new URL(url).pathname.split("/").at(-1))?.canceledBy;
     const mark = log.length;
     await page.goto(booked);
     assert.match(await panel(page).innerText(), /受付番号\s+\d{4} \d{4}/);
     await unfold(page, "この予約を取り消す");
     await panel(page).getByText("規定のキャンセル料は、10,000円（50%）です。").waitFor();
+    assert.deepEqual(await panel(page).locator("[name=fee]").allInnerTexts(), [
+      "お客さんの連絡で、規定どおり取り消す",
+      "お客さんの連絡で、0円で取り消す",
+      "施設の都合で、0円で取り消す",
+    ]);
     await unfold(page, "この予約を取り消す");
-    assert.match(await cancel("規定どおりで取り消す"), /キャンセル料は、10,000円です。/);
+    assert.match(await cancel("お客さんの連絡で、規定どおり取り消す"), /キャンセル料は、10,000円です。/);
+    assert.equal(sideOf(booked), "customer");
     const mail = await waitMail((m) => m.to === "taro-kawabe@example.com", mark);
     assert.match(mail.subject, /予約を取り消しました$/);
     await guest.goto(GUEST);
@@ -343,7 +351,8 @@ await step(
 
     const { location } = await desk.client.post(NEW, form("川辺 花子", "09011110002"));
     await page.goto(B + location);
-    assert.match(await cancel("0円で取り消す"), /キャンセル料は、0円です。/);
+    assert.match(await cancel("施設の都合で、0円で取り消す"), /キャンセル料は、0円です。/);
+    assert.equal(sideOf(page.url()), "staff");
     assert.deepEqual(await uses(page, "A"), []);
 
     const canceled = (at) => at.locator(`#d-${day}`).getByRole("link", { name: /キャンセル料/ });

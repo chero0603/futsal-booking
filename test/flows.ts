@@ -84,6 +84,9 @@ export function iphone(app: App) {
 /** 届いた最後のメールの確認コード */
 export const lastCode = (app: App) =>
   /コード (\d+)/.exec(app.mails().at(-1)?.subject ?? "")?.[1] ?? assert.fail("コードが届かない");
+/** 再送の間隔の途中なので、新しいコードを送らずに、コードを入れる画面へ進んだときの知らせ（会員登録・ログイン・メールアドレスの変更） */
+export const NOT_SENT =
+  "info: 前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。";
 /** アドレスを入れただけの人が見る画面（ログインと会員登録）の、コードが通らなかったときの文。理由を分けない */
 export const CODE_REFUSED =
   "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
@@ -193,7 +196,8 @@ export function addStaff({ db }: App, id: string, email: string, tenantId: strin
 /** スタッフとして、メールのコードでログインしたブラウザ */
 export async function staffTab(app: App, email: string) {
   const tab = app.browser();
-  assert.equal((await tab.post("/staff/login", { email })).location, "/staff/login/code");
+  // 少し前に同じアドレスで頼んでいれば、送り直さずに、続け方を知らせる画面へ進む
+  assert.match((await tab.post("/staff/login", { email })).location ?? "", /^\/staff\/login\/code(\?sent=recent)?$/);
   await app.settle();
   assert.equal((await tab.post("/staff/login/verify", { otp: lastCode(app) })).location, "/staff");
   return tab;
@@ -310,6 +314,14 @@ export const answerAs = (t: TestContext, profile: object) =>
 export async function comeBack(tab: Tab, provider: Provider, location: string | null) {
   const state = new URL(location ?? assert.fail("LINE・Google の画面へ送られない")).searchParams.get("state");
   return tab.get(`/api/auth/callback/${provider}?code=code&state=${state}`);
+}
+
+/** LINE・Google の画面でやめたときに返る値（LINE は大文字。LINE Developers「ウェブアプリにLINEログインを組み込む」） */
+export const QUIT = { line: "ACCESS_DENIED", google: "access_denied" } as const;
+/** LINE・Google の画面へ送られたあと、済まずに、error を持って戻る */
+export async function failAt(tab: Tab, provider: Provider, location: string | null, error: string) {
+  const state = new URL(location ?? assert.fail("LINE・Google の画面へ送られない")).searchParams.get("state");
+  return tab.get(`/api/auth/callback/${provider}?error=${error}&state=${state}`);
 }
 
 /** ログイン画面のボタンから、LINE・Google でログインする */

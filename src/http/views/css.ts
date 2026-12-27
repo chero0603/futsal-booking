@@ -71,6 +71,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .btn-danger,.btn-danger-outline{border-width:4px}
 .btn-small{width:auto;font-size:var(--t2);flex:none}
 .btn[data-app]{text-wrap:balance;word-break:auto-phrase}
+.btn[name=fee]{word-break:keep-all;overflow-wrap:anywhere}
 .btn-main{background:var(--ink);color:var(--paper)}
 .btn:disabled{background:var(--fill);color:var(--sub);border-color:var(--line);cursor:default}
 .or{margin:0;text-align:center;color:var(--sub)}

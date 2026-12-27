@@ -306,7 +306,7 @@ export const bookingPanel = (v: {
   closed: { text: string; visit: string | null } | null;
   cancel: {
     action: string;
-    /** 規定のキャンセル料の文と、選べるキャンセル料 */
+    /** 規定のキャンセル料の文と、確定するボタン */
     rule: string;
     choices: { value: string; label: string }[];
     error: string | null;

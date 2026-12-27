@@ -289,7 +289,7 @@ ${
 ${v.people ? peopleView(v.people) : ""}
 <p><a href="${v.back}">イベントの一覧に戻る</a></p>`;
 
-/** 申し込みを取り消す前に、キャンセル料を選ぶ */
+/** 申し込みを取り消す前に、取り消した側とキャンセル料を選ぶ */
 export const cancelEntryBody = (
   v: Parameters<typeof feeForm>[0] & {
     name: string;

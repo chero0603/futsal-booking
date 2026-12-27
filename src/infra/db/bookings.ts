@@ -1,6 +1,6 @@
 // コートの予約の読み書き（docs/booking.md「予約」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
-import { BOOKING_STATUSES, cancelerOf, MAX_AHEAD, newCode, sourceOf } from "../../domain/booking.ts";
+import { BOOKING_STATUSES, type Canceler, cancelerOf, MAX_AHEAD, newCode, sourceOf } from "../../domain/booking.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { ARRIVED_BY } from "../../domain/checkin.ts";
 import type { Actor, AuditAction } from "../../domain/audit.ts";
@@ -235,14 +235,14 @@ const VISITS = { booking: "booking.visit", eventEntry: "entry.visit" } as const;
 export type Before = { id: string; status: string; cancelFee: number | null; version?: number };
 /**
  * 見ていたままの行（table）の、状態とキャンセル料を変える文。ほかの人が先に変えていれば、何もしない。when は、ほかの条件。予約は版も
- * 進めて、直している途中の人が、受付を消さないようにする。canceled は、取り消すときの、時刻と、操作した人
+ * 進めて、直している途中の人が、受付を消さないようにする。canceled は、取り消すときの、時刻と、取り消した側
  */
 export function updateUnchanged(
   db: D1Database,
   table: keyof typeof VISITS,
   tenantId: string,
   before: Before,
-  { status, cancelFee, canceled }: { status: string; cancelFee: number | null; canceled?: { at: Date; actor: Actor } },
+  { status, cancelFee, canceled }: { status: string; cancelFee: number | null; canceled?: { at: Date; by: Canceler } },
   when = "TRUE",
 ) {
   const isBooking = table === "booking";
@@ -257,7 +257,7 @@ export function updateUnchanged(
       cancelFee,
       status === "arrived" ? "staff" : null,
       canceled ? canceled.at.toISOString() : null,
-      canceled ? cancelerOf(canceled.actor.type) : null,
+      canceled ? canceled.by : null,
       tenantId,
       before.id,
       before.status,
@@ -286,13 +286,15 @@ export const visitRow = async (
     ]),
   );
 
+/** 取り消しの記録。canceledBy は、スタッフが選んだ、取り消した側（無ければ、操作した人の側） */
+export type CancelLog = Log & { canceledBy?: Canceler };
 /** 予約を取り消し、枠を空ける文。取り消し済みか、ほかの人が先に変えていれば、何もしない。when は、取り消せる条件 */
 export const cancelBooking = (
   db: D1Database,
   tenantId: string,
   before: Before,
   fee: number,
-  { actor, detail }: Log,
+  { actor, detail, canceledBy = cancelerOf(actor.type) }: CancelLog,
   mail: Queued | null,
   now: Date,
   when = ACTIVE,
@@ -302,7 +304,7 @@ export const cancelBooking = (
     "booking",
     tenantId,
     before,
-    { status: "canceled", cancelFee: fee, canceled: { at: now, actor } },
+    { status: "canceled", cancelFee: fee, canceled: { at: now, by: canceledBy } },
     when,
   ),
   recordIfChanged(db, "booking.cancel", actor, before.id, now, { detail }),
@@ -387,7 +389,7 @@ export const bookingStore = (db: D1Database) => ({
   twin: (tenantId: string, v: Content) => twinBooking(db, tenantId, v),
 
   /** 予約を取り消し、枠を空ける。取り消し済みか、ほかの人が先に変えていれば、何もせず false */
-  cancel: async (tenantId: string, before: Before, fee: number, log: Log, mail: Mail | null, now = new Date()) =>
+  cancel: async (tenantId: string, before: Before, fee: number, log: CancelLog, mail: Mail | null, now = new Date()) =>
     changes(await db.batch(cancelBooking(db, tenantId, before, fee, log, mail, now))),
 
   /** お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false */
