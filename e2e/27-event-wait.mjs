@@ -245,24 +245,25 @@ const OTHER = "namiki-other@example.com";
 plantSignUp(other, { email: OTHER });
 await step("申し込んだ人が、自分で取り消したときも、待っている人にメールが届く", async () => {
   const names = { name: "並木 次郎", phone: "09066660103" };
-  assert.equal((await other.post(waitOf(PICKUP, "n-general=1"), names)).location, "/reservations?done=waiting");
+  assert.equal((await other.submit(waitOf(PICKUP, "n-general=1"), names)).location, "/reservations?done=waiting");
   await wide.goto(RESERVATIONS);
   await wide.getByRole("link", { name: "取り消す" }).click();
   const mark = log.length;
   await press(wide, "取り消す");
   await wide.waitForURL(`${RESERVATIONS}?done=canceled`);
   await opened(mark, [OTHER], 1);
-  assert.equal((await other.post(`/reservations/waits/${PICKUP}/stop`)).location, "/reservations?done=stopped");
+  const stopped = await other.submit(`/reservations/waits/${PICKUP}/stop`, {}, "/reservations");
+  assert.equal(stopped.location, "/reservations?done=stopped");
 });
 
 await step("待つのは、いつでもやめられる。申し込みの締め切りを過ぎると、終わる", async () => {
   const url = waitOf(SCHOOL, "n-general=1");
   assert.equal(
-    (await other.post(url, { name: "並木 次郎", phone: "09066660103" })).location,
+    (await other.submit(url, { name: "並木 次郎", phone: "09066660103" })).location,
     "/reservations?done=waiting",
   );
   assert.equal(
-    (await member.post(url, { name: "並木 太郎", phone: "09066660102" })).location,
+    (await member.submit(url, { name: "並木 太郎", phone: "09066660102" })).location,
     "/reservations?done=waiting",
   );
   await wide.goto(RESERVATIONS);
@@ -286,7 +287,7 @@ await step("キャンセル待ちの画面は、長い名前でも、どの幅�
   const long = addEvent("namiki", "long", at(10, 12), { title: "W".repeat(30), capacity: 5, courts: ["A"], prices });
   addEntry(long, 5);
   const query = "n-general=2&n-student=3";
-  const { location } = await member.post(waitOf(long, query), { name: "W".repeat(60), phone: "09066660102" });
+  const { location } = await member.submit(waitOf(long, query), { name: "W".repeat(60), phone: "09066660102" });
   assert.equal(location, "/reservations?done=waiting");
   for (const width of [320, 360, 720, 1199, 1200, 1920]) {
     for (const page of [wide, staff]) await page.setViewportSize({ width, height: 780 });

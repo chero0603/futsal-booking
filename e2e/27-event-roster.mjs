@@ -29,9 +29,7 @@ const NOW = addEvent("ikada", "now", at(0, 24, today), { title: "今日の個サ
 
 /** client が、query の人数で申し込む */
 async function enter(client, query, name, phone) {
-  const path = `/f/ikada/events/${PICKUP}/entry?${query}`;
-  const [, terms] = /name="terms" value="([^"]*)"/.exec((await client.get(path)).text);
-  const { location } = await client.post(path, { name, phone, terms });
+  const { location } = await client.submit(`/f/ikada/events/${PICKUP}/entry?${query}`, { name, phone });
   assert.match(location, /^\/f\/ikada\/booked\//);
 }
 const MEMBER = "ikada-member@example.com";

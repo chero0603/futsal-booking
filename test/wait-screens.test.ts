@@ -68,11 +68,20 @@ async function identify(app: App, email: string) {
   await signIn(app, tab, email, "?next=%2Freservations");
   return tab;
 }
+/** 本人を確かめた会員でない人（tab）が、待つ画面を開いて、who の名前と電話番号で送る */
+async function send(tab: Tab, url: string, { name, phone }: Omit<typeof HANAKO, "email">) {
+  return tab.post(url, { ...sentBy((await tab.get(url)).text), name, phone });
+}
 /** 会員でない人が、本人を確かめて、counts の人数で待つ */
 async function joined(app: App, id: string, who: typeof HANAKO, counts: Record<string, number>) {
   const tab = await identify(app, who.email);
-  assert.equal((await tab.post(waitOf(id, counts), { name: who.name, phone: who.phone })).location, DONE);
+  assert.equal((await send(tab, waitOf(id, counts), who)).location, DONE);
   return tab;
+}
+/** 予約の一覧で、「待つのをやめる」を押す */
+async function stopWaiting(tab: Tab, id: string) {
+  const sent = sentBy((await tab.get("/reservations")).text);
+  assert.equal((await tab.post(`/reservations/waits/${id}/stop`, sent)).location, "/reservations?done=stopped");
 }
 /** これまでに届いたメールを読み終えて、run の間に届いたものを、宛先の順に返す（同時に送るものの、送る順は決まっていない） */
 async function mailsOf(app: App, run: () => Promise<unknown>) {
@@ -228,7 +237,7 @@ test("会員でない人も、メールのコードを確かめるだけで待�
   const next = `?${new URLSearchParams({ next: url })}`;
   assert.equal((await signIn(app, guest, HANAKO.email, next)).location, url);
   assert.match(plain((await guest.get(url)).text), /空きの知らせは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
-  const wrong = await guest.post(url, { name: "", phone: "12345" });
+  const wrong = await send(guest, url, { name: "", phone: "12345" });
   assert.equal(wrong.status, 400);
   assert.deepEqual(screen(wrong).errors, {
     name: "名前を入力してください。",
@@ -236,14 +245,14 @@ test("会員でない人も、メールのコードを確かめるだけで待�
   });
   assert.equal(screen(wrong).values["phone"], "12345");
   assert.deepEqual(waits(app), []);
-  assert.equal((await guest.post(url, { name: HANAKO.name, phone: HANAKO.phone })).location, DONE);
+  assert.equal((await send(guest, url, HANAKO)).location, DONE);
   assert.match(plain((await guest.get(DONE)).text), /ha\*+@example\.jp の予約です。/);
   assert.equal(rows(app, "auditLog", "action", "actorType", "actorId").at(-1)?.join(), "event.wait,guest,");
 
   app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "userId", "email", "phone", "name", "memberUntil", "createdAt")
     VALUES ('c1', 't1', 'u1', '${TARO}', '09000000001', '山田 登録', '2027-03-31', '')`);
   assert.deepEqual(screen(await tab.get(url)).values, {}, "名前と電話番号の欄は無い");
-  assert.equal((await tab.post(url, { name: "別の名前", phone: "" })).location, DONE);
+  assert.equal((await tab.post(url, { ...NAMES, name: "別の名前", phone: "" })).location, DONE);
   assert.deepEqual(new Set(rows(app, "customer", "name").flat()), new Set(["申し込んだ人", HANAKO.name, "山田 登録"]));
 });
 
@@ -351,7 +360,7 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
   const later = [{ ...span(h(21), h(22)), detail: "" }];
   const other = await add(app, { times: later, capacity: 2, minimum: null });
   const entered = await enter(tab, entryOf(other, { general: 2 }));
-  await hanako.post(waitOf(other), { name: HANAKO.name, phone: HANAKO.phone });
+  await send(hanako, waitOf(other), HANAKO);
   assert.equal(await openedMails(app, () => cancelOwn(tab, entered)), 1, "ほかのイベント");
   t.mock.timers.tick(24 * 60 * 60_000);
   assert.equal(await again(tab), 1, "次の日");
@@ -366,7 +375,7 @@ test("待っている人が入れ替わっても、空きを知らせるのは�
   const hanako = await joined(app, id, HANAKO, { general: 1 });
   assert.deepEqual([await told(first), await told(await enterAgain()), await told(await enterAgain())], [1, 1, 1]);
   const last = await enterAgain();
-  await hanako.post(`/reservations/waits/${id}/stop`);
+  await stopWaiting(hanako, id);
   t.mock.timers.tick(1000);
   await joined(app, id, ADA, { general: 1 });
   assert.equal(await told(last), 0);
@@ -632,11 +641,10 @@ test("だれも待っていないときに取り消し、書き込む直前に�
   const again = async () => {
     const entered = await enter(tab, entryOf(id, { general: 2 }));
     beforeBatch(app, 'UPDATE "eventEntry"', async () => {
-      const { location } = await hanako.post(waitOf(id), { name: HANAKO.name, phone: HANAKO.phone });
-      assert.equal(location, DONE);
+      assert.equal((await send(hanako, waitOf(id), HANAKO)).location, DONE);
     });
     const told = await openedMails(app, () => cancelOwn(tab, entered));
-    await hanako.post(`/reservations/waits/${id}/stop`);
+    await stopWaiting(hanako, id);
     return told;
   };
   assert.deepEqual([await again(), await again(), await again(), await again()], [1, 1, 1, 0]);
@@ -705,8 +713,7 @@ test("待っている間に、施設が料金の種類を隠したら、選び�
   assert.match(barOf((await tab.get(page(id))).text), /^キャンセル待ちに登録しています（2人）。/);
   // 隠れた種類で待とうとしたときも、登録せずに、選び直してもらう
   const other = await identify(app, HANAKO.email);
-  const form = { name: HANAKO.name, phone: HANAKO.phone };
-  const again = await other.post(waitOf(id, { student: 2 }), form);
+  const again = await send(other, waitOf(id, { student: 2 }), HANAKO);
   assert.deepEqual([again.status, screen(again).notices.length, waits(app).length], [400, 1, 1]);
 });
 
@@ -830,8 +837,10 @@ test("待つのは、いつでもやめられる。二重に送られても、�
   const hanako = await joined(app, id, HANAKO, { general: 3 });
   await tab.post(waitOf(id), NAMES);
   const stop = `/reservations/waits/${id}/stop`;
-  assert.deepEqual(screen(await tab.get("/reservations")).actions, [`${stop} 待つのをやめる`]);
-  for (let i = 0; i < 2; i++) assert.equal((await tab.post(stop)).location, "/reservations?done=stopped");
+  const waiting = await tab.get("/reservations");
+  assert.deepEqual(screen(waiting).actions, [`${stop} 待つのをやめる`]);
+  const sent = sentBy(waiting.text);
+  for (let i = 0; i < 2; i++) assert.equal((await tab.post(stop, sent)).location, "/reservations?done=stopped");
   const list = await tab.get("/reservations?done=stopped");
   assert.deepEqual(screen(list).notices, ["info: キャンセル待ちをやめました。"]);
   assert.deepEqual([await waitsOf(tab), (await waitsOf(hanako)).length], [[], 1]);
@@ -841,7 +850,11 @@ test("待つのは、いつでもやめられる。二重に送られても、�
     ),
     [["event.stop_waiting", "member", "u1", id]],
   );
-  assert.equal((await app.browser().post(stop)).location, "/login?next=%2Freservations", "本人を確かめていない人");
+  assert.equal(
+    (await app.browser().post(stop, sent)).location,
+    "/login?next=%2Freservations",
+    "本人を確かめていない人",
+  );
   assert.equal(waits(app).length, 1);
 });
 

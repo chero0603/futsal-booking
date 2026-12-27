@@ -242,8 +242,7 @@ await step("会員がログインして予約しても、期限の日までメ�
   await member.signUpByEmail(HANAKO.email, "はなこ");
   for (const date of [last, after]) {
     const path = `/f/nagisa/book?court=nagisa-A&date=${date}&start=840&end=900&kind=general`;
-    const [, terms] = /name="terms" value="([^"]*)"/.exec((await member.get(path)).text);
-    const { location } = await member.post(path, { name: "別の人", phone: "09055559999", teamName: "", terms });
+    const { location } = await member.submit(path, { name: "別の人", phone: "09055559999", teamName: "" });
     assert.match(location, /^\/f\/nagisa\/booked\//);
   }
   assert.deepEqual(prices().slice(3), [7000, 8000]);

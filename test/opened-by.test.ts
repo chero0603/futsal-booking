@@ -334,13 +334,8 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
   ],
   ["はじめに出す場所を、このブラウザの Cookie に覚えるだけで、会員の情報ではない", ["POST /place"]],
   [
-    "予約・申し込み・キャンセル待ち。会員登録をしていない人も使うので、会員の番号では確かめられない（#183）",
-    [
-      "POST /f/:slug/book",
-      "POST /f/:slug/events/:eventId/entry",
-      "POST /f/:slug/events/:eventId/wait",
-      "POST /reservations/waits/:eventId/stop",
-    ],
+    "予約・申し込み・キャンセル待ち。施設と枠が要るので、test/booking-switched-screens.test.ts で確かめる",
+    ["POST /f/:slug/book", "POST /f/:slug/events/:eventId/entry", "POST /f/:slug/events/:eventId/wait"],
   ],
   [
     "画面のスクリプトが呼ぶのは、パスキーの登録とログインだけ（下のテスト）。登録は、上のテストで確かめる",
