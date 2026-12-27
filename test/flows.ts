@@ -357,8 +357,10 @@ const all = (html: string, pattern: RegExp) => [...html.matchAll(pattern)];
 export function button(tab: Tab, html: string, label: string, target = "") {
   for (const [, action = "", body = ""] of all(html, /<form method="post" action="([^"]*)"[^>]*>(.*?)<\/form>/gs)) {
     const buttons = all(body, /<button type="submit"(?: name="(\w+)" value="([^"]*)")?[^>]*>(.*?)<\/button>/g);
-    const [, name, value = ""] = buttons.find((m) => text(m[3] ?? "") === label && action.startsWith(target)) ?? [];
-    if (name) return () => tab.post(action, { ...sentBy(body), [name]: text(value) });
+    const found = buttons.find((m) => text(m[3] ?? "") === label && action.startsWith(target));
+    if (!found) continue;
+    const [, name, value = ""] = found;
+    return () => tab.post(action, { ...sentBy(body), ...(name ? { [name]: text(value) } : {}) });
   }
   return assert.fail(`「${label}」が無い`);
 }

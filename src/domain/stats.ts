@@ -124,9 +124,11 @@ export function usageOf(minutes: Minutes, { span, recorded, today }: Records): F
   const value = usedRate(minutes);
   return value === null ? missing("この期間に、コートの営業時間がありません。") : { value };
 }
+/** 定員のうち、申し込んだ人数の割合 */
+export const filledRate = ({ people, capacity }: NonNullable<Counted["events"]>) => rateOf(people, capacity);
 /** 埋まり具合。people と capacity は、中止していないイベントの合計（1 つも無ければ、events が null） */
 export const filledOf = (events: Counted["events"]): Figure =>
-  events ? { value: rateOf(events.people, events.capacity) } : missing("この期間に、イベントがありません。");
+  events ? { value: filledRate(events) } : missing("この期間に、イベントがありません。");
 /** 来なかった割合。数えるのは、「受付」か「来なかった」を付けた件数 */
 export const noShowOf = ({ arrived, noShow }: { arrived: number; noShow: number }): Figure =>
   arrived + noShow

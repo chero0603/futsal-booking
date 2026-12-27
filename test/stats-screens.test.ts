@@ -1,10 +1,12 @@
-// 「数字」の画面（src/features/stats/routes.ts。決まりは docs/booking-staff.md「数字」）と、そこから開く、イベントを作る画面。計算の決まりは
-// test/stats.test.ts、DB で数える所は test/stats-db.test.ts、外部スタッフが開けないことは test/external-staff-screens.test.ts
+// 「数字」の画面と、その内訳（src/features/stats/。決まりは docs/booking-staff.md「数字」）と、そこから開く、イベントを作る画面。計算の
+// 決まりは test/stats.test.ts・test/stats-details.test.ts、DB で数える所は test/stats-db.test.ts、外部スタッフが開けないことは
+// test/external-staff-screens.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { readTable } from "../src/domain/import.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { EVENTS, filled, place } from "./events.ts";
-import { addStaff, addTenant, screen, staffTab, type Tab } from "./flows.ts";
+import { addStaff, addTenant, button, MINUTE, operations, press, screen, staffTab, type Tab } from "./flows.ts";
 import { FRIDAY, h, names, NOW, opened, plain, TOP } from "./ledger.ts";
 import { seeder } from "./stats.ts";
 
@@ -13,6 +15,8 @@ const TODAY = dateOf(NOW);
 /** 先週の月曜と、その前の週の月曜 */
 const MONDAY = "2026-12-14";
 const BEFORE = "2026-12-07";
+const SUNDAY = "2026-12-20";
+const PICKUP = "エンジョイ個サル";
 const LAST_WEEK = "12月14日（月）〜12月20日（日）の数字です。 前の期間は、12月7日（月）〜12月13日（日）です。";
 
 /** first から last までの、営業時間（10〜14 時の 1 面）を控える */
@@ -38,11 +42,12 @@ function sample(seed: ReturnType<typeof seeder>) {
   ].map((name) => seed.person(name));
   const all: [number, number] = [h(10), h(14)];
   seed.book(taro, ["A"], BEFORE, all, { price: 16000 });
-  seed.hold(["A"], addDays(BEFORE, 3), [h(10), h(13)], { entries: [[taro, 7, { price: 7000 }]] });
+  seed.hold(["A"], addDays(BEFORE, 3), [h(10), h(13)], { name: PICKUP, entries: [[taro, 7, { price: 7000 }]] });
   seed.book(taro, ["A"], MONDAY, all, { price: 16000 });
   seed.book(jiro, ["A"], addDays(MONDAY, 1), all, { price: 16000 });
   seed.book(saburo, ["A"], addDays(MONDAY, 2), all, { status: "noShow", price: 8000, fee: 4000 });
   seed.hold(["A"], addDays(MONDAY, 3), [h(10), h(12)], {
+    name: PICKUP,
     entries: [
       [shiro, 4, { price: 4000 }],
       [goro, 3, { price: 3000 }],
@@ -281,6 +286,535 @@ test("ほかの施設の数字は開けない。お客さんの名前と連絡�
   const html = await get(tab);
   for (const name of ["たろう", "じろう", "さぶろう", "しろう", "ごろう"]) assert.ok(!html.includes(name), name);
   assert.equal((await app.browser().get(STATS)).location, `/staff/login?next=${TOP}`);
+});
+
+// ---------- 内訳 ----------
+
+const KINDS = ["courts", "events", "cancels", "away"] as const;
+type Kind = (typeof KINDS)[number];
+/** 内訳の画面（決めなければ、先週）。CSV も、ここへ送る */
+const detail = (kind: Kind, first = MONDAY, last = SUNDAY) => `${STATS}/${kind}/${first}/${last}`;
+/** 札の、名前と、行き先と、行き先の文 */
+const cardLinks = (html: string) =>
+  [...html.matchAll(/<h2 id="(\w+)">[^<]*<\/h2>\s*<a href="([^"]*)">.*?<span>(.*?)<\/span><\/a>/gs)].map(
+    ([, id = "", href = "", label = ""]) => [id, href, label],
+  );
+const bigs = (html: string) => names(html, /<p class="big">(.*?)<\/p>/g);
+/** 内訳の並びの行。並びごとに、見えている文 */
+const ranks = (html: string) =>
+  names(html, /<ol class="rows ranks">(.*?)<\/ol>/gs).map((list) => names(list, /<li>(.*?)<\/li>/gs).map(plain));
+/** 数の表。表ごとに、行のマス */
+const tables = (html: string) =>
+  names(html, /<table class="sums"[^>]*>(.*?)<\/table>/gs).map((table) =>
+    names(table, /<tr[^>]*>(.*?)<\/tr>/gs).map((row) => names(row, /<t[hd][^>]*>(.*?)<\/t[hd]>/g)),
+  );
+/** 見出しの後の、期間と、どういう人かの文 */
+const intro = (html: string) => plain(/<\/h1>\s*<p>(.*?)<\/p>/s.exec(html)?.[1] ?? "");
+/** 文が label のリンクの行き先 */
+const linkTo = (html: string, label: string) =>
+  [...html.matchAll(/<a (?:class="[^"]*" )?href="([^"]*)"[^>]*>([^<]*)<\/a>/g)]
+    .find(([, , text]) => text === label)?.[1]
+    ?.replaceAll("&amp;", "&") ?? assert.fail(`「${label}」が無い`);
+const LAST_DAYS = "12月14日（月）〜12月20日（日）";
+const COMPARED = `${LAST_DAYS}の内訳です。 前の期間は、12月7日（月）〜12月13日（日）です。`;
+
+test("4 つの数字を押すと、関わる内訳が、同じ期間で開く。売上の見込みは、コート別が開く", async (t) => {
+  const { tab } = await counted(t, "owner");
+  for (const [query, days, first, last] of [
+    ["", LAST_DAYS, MONDAY, SUNDAY],
+    ["?period=month", "12月1日（火）〜12月22日（火）", "2026-12-01", "2026-12-22"],
+    [`?period=days&from=${MONDAY}&to=${MONDAY}`, "12月14日（月）", MONDAY, MONDAY],
+  ] as const) {
+    const numbers = await get(tab, query);
+    assert.deepEqual(cardLinks(numbers), [
+      ["usage", detail("courts", first, last), "コート別に見る"],
+      ["filled", detail("events", first, last), "イベント別に見る"],
+      ["newcomers", detail("away", first, last), "足が遠のいた人を見る"],
+      ["noShow", detail("cancels", first, last), "取り消しと来なかった予約を見る"],
+      ["sales", `${detail("courts", first, last)}#sales`, "コート別に見る"],
+    ]);
+    const shown = cards(numbers).map(([, value]) => value);
+    const pages = await Promise.all(
+      KINDS.map(async (kind) => {
+        const page = await tab.get(detail(kind, first, last));
+        assert.equal(page.status, 200, kind);
+        // 同じ期間の「数字」に戻る
+        const back = linkTo(page.text, "「数字」に戻る");
+        assert.equal(back, `${STATS}?period=days&from=${first}&to=${last}`);
+        assert.deepEqual(cards((await tab.get(back)).text), cards(numbers), kind);
+        return page;
+      }),
+    );
+    assert.deepEqual(
+      pages.map((page) => screen(page).heading),
+      ["コート別", "イベント別", "取り消しと来なかった予約", "足が遠のいた人"],
+    );
+    const [courts = "", events = "", cancels = "", away = ""] = pages.map((page) => page.text);
+    // 大きな数は、押した数字と同じ
+    assert.deepEqual(bigs(courts), [shown[0], shown[4]], query);
+    assert.deepEqual([bigs(events), bigs(cancels), bigs(away)], [[shown[1]], [shown[3]], []], query);
+    assert.match(courts, /<section id="sales">/);
+    for (const html of [courts, events]) assert.ok(intro(html).startsWith(`${days}の内訳です。 前の期間は、`));
+    assert.equal(intro(cancels), `${days}の、予約とイベントの内訳です。取り消した日でなく、使う日で数えます。`);
+  }
+});
+
+test("期間の文は、比べる画面にだけ、前の期間が出る。足が遠のいた人には、選んだ期間が出ない", async (t) => {
+  const { tab } = await counted(t);
+  const introOf = async (kind: Kind) => intro((await tab.get(detail(kind))).text);
+  assert.deepEqual([await introOf("courts"), await introOf("events")], [COMPARED, COMPARED]);
+  assert.doesNotMatch((await tab.get(detail("cancels"))).text, /前の期間/);
+  const away = (await tab.get(detail("away"))).text;
+  assert.equal(
+    intro(away),
+    "7月27日（月）〜10月24日（土）の 3 か月に 2 回以上来て、10月25日（日）〜12月23日（水）の 60 日は来ていない人は、いません。",
+  );
+  assert.doesNotMatch(plain(away), /12月14日|前の期間/);
+});
+
+test("終わった日が無い期間では、数字を押せない。選べない日付と、ほかの施設の内訳は 404", async (t) => {
+  const { app, tab } = await counted(t);
+  addTenant(app, "t2", "やま");
+  for (const kind of KINDS) {
+    const open = async (first: string, last: string) => (await tab.get(detail(kind, first, last))).status;
+    assert.deepEqual(
+      [
+        await open(MONDAY, "2026-12-22"),
+        await open(MONDAY, TODAY),
+        await open(MONDAY, BEFORE),
+        await open("2025-12-31", MONDAY),
+        await open("2026-02-30", MONDAY),
+        await open("x", SUNDAY),
+      ],
+      [200, 404, 404, 404, 404, 404],
+      kind,
+    );
+    assert.equal((await tab.get(detail(kind).replace("/t1/", "/t2/"))).status, 404, kind);
+    // ログインしていなければ、施設の画面へ
+    assert.equal((await app.browser().get(detail(kind))).location, `/staff/login?next=${TOP}`);
+  }
+  assert.equal((await tab.get(`${STATS}/people/${MONDAY}/${SUNDAY}`)).status, 404);
+  t.mock.timers.setTime(timeOf("2026-12-21", h(9)).getTime());
+  const html = await get(tab, "?period=week");
+  assert.deepEqual([cards(html).length, cardLinks(html)], [4, []]);
+  assert.equal(cardLinks(await get(tab)).length, 4);
+});
+
+test("コート別に、コートごとの稼働率と、使った時間と、前の期間との差が出る。つなげて貸すコートは、売上にだけ出る", async (t) => {
+  const { tab, seed } = await counted(t, "owner");
+  seed.day(MONDAY, { B: [[10, 11.5]] });
+  seed.book(seed.person("つなげた人"), ["A", "B"], SUNDAY, [h(10), h(14)], { price: 30000 });
+  const { text } = await tab.get(detail("courts"));
+  const [usage, sales] = ranks(text);
+  assert.deepEqual(usage, [
+    "Aコート 使った 18 時間 / 営業 28 時間 前の期間は 25%（+39 ポイント） 64%",
+    "Bコート 使った 0 時間 / 営業 1 時間 30 分 前の期間は、営業していません。 0%",
+  ]);
+  assert.deepEqual(sales, ["Aコート 36,000円", "Bコート 0円", "A＋B 30,000円", "イベントの申し込み 7,000円"]);
+  assert.deepEqual(bigs(text), ["61%", "73,000円"]);
+  assert.match(plain(text), /61% 使った 18 時間 \/ 営業 29 時間 30 分 前の期間は 25%（\+36 ポイント）/);
+  assert.match(plain(text), /実際に受け取った金額ではありません。/);
+  // 営業の無かった週
+  const none = (await tab.get(detail("courts", "2026-12-21", "2026-12-21"))).text;
+  assert.equal(ranks(none)[0]?.[1], "Bコート この期間は、営業していません。 –");
+});
+
+test("営業時間の記録が足りない期間のコート別は、「数字」と同じわけを出し、行ごとの数も出さない。売上は出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const seed = seeder(app.db);
+  record(seed, "2026-12-15", "2026-12-22");
+  sample(seed);
+  const { text } = await tab.get(detail("courts"));
+  assert.deepEqual(bigs(text), [NOT_YET, "43,000円"]);
+  assert.match(plain(text), /まだ出せません 営業時間の記録があるのは、12月15日（火）〜12月22日（火）です。/);
+  assert.deepEqual(ranks(text), [["Aコート 36,000円", "Bコート 0円", "A＋B 0円", "イベントの申し込み 7,000円"]]);
+  // 予約が 1 件も無い日は、売上も、0 円と書かない
+  const none = (await tab.get(detail("courts", "2026-12-21", "2026-12-21"))).text;
+  assert.deepEqual([bigs(none), ranks(none).length], [["0%", NOT_YET], 1]);
+});
+
+test("イベント別で、1 回だけの名前を押すとそのイベントが、何回もある名前を押すとその回の一覧が開き、そこからイベントを開ける", async (t) => {
+  const { tab, seed } = await counted(t, "owner");
+  const taro = seed.person("たけし");
+  seed.hold(["B"], MONDAY, [h(19), h(21)], { name: PICKUP, capacity: 20, entries: [[taro, 1, { price: 1500 }]] });
+  seed.hold(["B"], "2026-12-15", [h(19), h(21)], {
+    name: "朝サル",
+    capacity: 4,
+    entries: [[taro, 4, { price: 6000 }]],
+  });
+  const { text } = await tab.get(detail("events"));
+  assert.deepEqual(ranks(text), [
+    [
+      `${PICKUP} 2 回・申し込み 8 / 定員 30 前の期間は 70%（-43 ポイント） 売上の見込み 8,500円 27%`,
+      "朝サル 1 回・申し込み 4 / 定員 4 前の期間には、開いていません。 売上の見込み 6,000円 100%",
+    ],
+  ]);
+  assert.match(plain(text), /35% 申し込み 12 \/ 定員 34 前の期間は 70%（-35 ポイント） 売上の見込み 14,500円/);
+
+  const once = await tab.get(linkTo(text, "朝サル"));
+  assert.deepEqual([once.status, screen(once).heading], [200, "朝サル"]);
+
+  const many = await tab.get(linkTo(text, PICKUP));
+  assert.deepEqual([many.status, screen(many).heading, screen(many).title], [200, PICKUP, "イベント別"]);
+  assert.match(plain(many.text), /この名前の 2 回です。埋まり具合の低い順に出しています。/);
+  assert.deepEqual(ranks(many.text), [
+    [
+      "12月14日（月） 19:00 申し込み 1 / 定員 20 売上の見込み 1,500円 5%",
+      "12月17日（木） 10:00 申し込み 7 / 定員 10 売上の見込み 7,000円 70%",
+    ],
+  ]);
+  assert.doesNotMatch(plain(many.text), /CSV|前の期間は/);
+  const held = await tab.get(linkTo(many.text, "12月17日（木） 10:00"));
+  assert.deepEqual([held.status, screen(held).heading], [200, PICKUP]);
+  assert.equal(linkTo(many.text, "イベント別に戻る"), detail("events"));
+
+  // この期間に無い回・ほかの施設の回
+  const theirs = seed.hold(["B"], "2026-11-02", [h(19), h(21)], { name: "先月だけ" });
+  for (const id of [theirs, "none", ""]) {
+    const none = await tab.get(`${detail("events")}?of=${id}`);
+    assert.deepEqual([none.status, screen(none).heading], [200, "イベント別"], id);
+    if (id) assert.match(plain(none.text), /この期間に、イベントがありません。/);
+  }
+});
+
+test("51 件めのイベントと、51 人めの足が遠のいた人は、次のページに出る。空になったページは、はじめのページにする", async (t) => {
+  const { app, tab } = await opened(t);
+  const seed = seeder(app.db);
+  for (let i = 0; i < 52; i++) {
+    const start = (i % 26) * 0.5 + 8;
+    seed.hold([i < 26 ? "A" : "B"], MONDAY, [h(start), h(start + 0.5)], { name: `回 ${i}`, capacity: 3 });
+    const person = seed.person(`人 ${i}`);
+    for (const date of ["2026-08-01", "2026-08-02"])
+      seed.book(person, [i < 26 ? "A" : "B"], date, [h(start), h(start + 0.5)]);
+  }
+  for (const [kind, all, unit] of [
+    ["events", "回", "件"],
+    ["away", "人", "人"],
+  ] as const) {
+    const first = (await tab.get(detail(kind))).text;
+    assert.equal(ranks(first)[0]?.length, 50, kind);
+    assert.match(plain(first), new RegExp(`52 ${unit}のうち、1〜50 ${unit}目です。`));
+    const next = await tab.get(linkTo(first, `次の 2 ${unit}を見る`));
+    assert.equal(ranks(next.text)[0]?.length, 2);
+    assert.match(plain(next.text), new RegExp(`52 ${unit}のうち、51〜52 ${unit}目です。`));
+    const shown = [first, next.text].flatMap((html) => ranks(html)[0] ?? []).map((row) => /^. \d+/.exec(row)?.[0]);
+    assert.deepEqual(new Set(shown), new Set(Array.from({ length: 52 }, (_, i) => `${all} ${i}`)));
+    assert.equal(linkTo(next.text, `前の 50 ${unit}に戻る`), detail(kind));
+    assert.doesNotMatch(next.text, /次の/);
+    // 見ている間に減った
+    assert.equal((await tab.get(`${detail(kind)}?page=3`)).text, first);
+  }
+  // 名前で選んだ回の、続きのページにも、選んだ名前が付く
+  app.db.exec(`UPDATE "event" SET "name" = '同じ名前'`);
+  const events = (await tab.get(detail("events"))).text;
+  const held = (await tab.get(linkTo(events, "同じ名前"))).text;
+  const next = await tab.get(linkTo(held, "次の 2 件を見る"));
+  assert.deepEqual([screen(next).heading, ranks(next.text)[0]?.length], ["同じ名前", 2]);
+  assert.equal(ranks((await tab.get(linkTo(next.text, "前の 50 件に戻る"))).text)[0]?.length, 50);
+});
+
+test("取り消しと来なかった予約の画面に、3 つの表と合計が出る。来なかった割合は、「数字」と同じ", async (t) => {
+  const { tab, seed } = await counted(t);
+  const HEAD = ["コートの予約", "イベント", "合計"];
+  const empty = (await tab.get(detail("cancels"))).text;
+  assert.deepEqual(bigs(empty), ["20%"]);
+  assert.deepEqual(tables(empty), [
+    [
+      ["受付の状態", ...HEAD],
+      ["受付済み", "2", "2", "4"],
+      ["来なかった", "1", "0", "1"],
+      ["合計", "3", "2", "5"],
+    ],
+  ]);
+  assert.match(plain(empty), /お客さんの取り消しは、ありません。.*施設の取り消しは、ありません。/);
+  assert.doesNotMatch(plain(empty), /だれが取り消したか/);
+
+  const who = seed.person("やめた人");
+  const cancel = (date: string, by?: "customer" | "staff") =>
+    seed.book(who, ["B"], SUNDAY, [h(10), h(12)], {
+      status: "canceled",
+      ...(by ? { canceled: [timeOf(date, h(12)).toISOString(), by] } : {}),
+    });
+  cancel(SUNDAY, "customer");
+  cancel("2026-12-15", "customer");
+  cancel("2026-11-01", "staff");
+  cancel(SUNDAY);
+  const { text } = await tab.get(detail("cancels"));
+  const zero = ["0", "0", "0"];
+  const table = (counts: string[][]) => [
+    ["いつ取り消したか", ...HEAD],
+    ...["当日（始まった後も）", "1 日前", "2 日前", "3 日前", "4〜6 日前", "7〜13 日前", "14 日以上前", "合計"].map(
+      (label, i) => [label, ...(counts[i] ?? zero)],
+    ),
+  ];
+  const one = ["1", "0", "1"];
+  assert.deepEqual(tables(text).slice(1), [
+    table([one, zero, zero, zero, one, zero, zero, ["2", "0", "2"]]),
+    table([zero, zero, zero, zero, zero, zero, one, one]),
+  ]);
+  assert.match(
+    plain(text),
+    /ほかに、だれが取り消したか分からないものが、1 件あります（記録を残し始める前の取り消し）。/,
+  );
+  // 受付を付けたものが無い日は、0% と書かない
+  const none = (await tab.get(detail("cancels", "2026-12-21", "2026-12-21"))).text;
+  assert.deepEqual([bigs(none), tables(none)], [[NOT_YET], []]);
+  assert.match(plain(none), /まだ出せません 「受付」か「来なかった」を付けると出ます。/);
+});
+
+/** 足が遠のいた人（7 月の終わりから 10 月 24 日までに、2 回以上来た人） */
+function away(seed: ReturnType<typeof seeder>, name: string, ...dates: string[]) {
+  const id = seed.person(name);
+  for (const date of dates) seed.book(id, ["B"], date, [h(10), h(12)]);
+  return id;
+}
+
+test("はじめての人を押すと、足が遠のいた人が出て、名前を押すと、お客さんの画面が開く", async (t) => {
+  const { app, tab, seed } = await counted(t);
+  away(seed, "c1", "2026-08-01", "2026-10-12");
+  away(seed, "佐藤 次郎", "2026-08-02", "2026-08-03", "2026-10-13");
+  app.db.exec(
+    `UPDATE "customer" SET "name" = '山田 花子', "phone" = '09012345678', "email" = 'hanako@example.jp' WHERE "id" = 'c1'`,
+  );
+  const [, , newcomers = []] = cardLinks(await get(tab));
+  const page = await tab.get(newcomers[1] ?? "");
+  assert.equal(screen(page).heading, "足が遠のいた人");
+  assert.match(intro(page.text), /の 60 日は来ていない人は、2 人です。$/);
+  assert.match(plain(page.text), /「数字」で選んだ期間では変わりません。/);
+  assert.deepEqual(ranks(page.text), [
+    ["佐藤 次郎 3 か月に 3 回 最後は 2026年10月13日", "山田 花子 3 か月に 2 回 最後は 2026年10月12日"],
+  ]);
+  // 連絡先は、お客さんの画面で見る
+  assert.doesNotMatch(page.text, /0901234|hanako/);
+  const person = await tab.get(linkTo(page.text, "山田 花子"));
+  assert.deepEqual([person.status, screen(person).heading], [200, "山田 花子 様"]);
+});
+
+// ---------- 内訳の CSV ----------
+
+const EXPORT = "CSV に書き出す";
+const CONFIRM = `本人の確認をして、${EXPORT}`;
+/** 受け取ったファイルの、名前と、行のマス */
+function fileOf({ status, headers, text }: Awaited<ReturnType<Tab["get"]>>) {
+  assert.deepEqual([status, headers.get("content-type")], [200, "text/csv; charset=utf-8"]);
+  assert.equal(headers.get("cache-control"), "no-store");
+  const name = /^attachment; filename=(.*)$/.exec(headers.get("content-disposition") ?? "")?.[1];
+  return { name, rows: readTable(text.trimEnd()) };
+}
+const exports = (app: Parameters<typeof operations>[0]) =>
+  operations(app, "action", "actorId", "targetId", "detail").filter(([action]) => action === "stats.export");
+/** 画面の「CSV に書き出す」を押して受け取ったファイル */
+const exported = async (tab: Tab, kind: Kind) => fileOf(await press(tab, detail(kind), EXPORT));
+
+for (const role of ["owner", "admin"])
+  test(`代表者と管理者は、4 つの内訳を CSV に書き出せる。書き出したことが、操作の記録に残り、名前は残らない（${role}）`, async (t) => {
+    const { app, tab, seed } = await counted(t, role);
+    away(seed, "山田 花子", "2026-08-01", "2026-10-12");
+    const files = [];
+    for (const kind of KINDS) files.push(await exported(tab, kind));
+    assert.deepEqual(files, [
+      {
+        name: "suuji-courts-2026-12-14-2026-12-20.csv",
+        rows: [
+          [
+            "コート",
+            "稼働率（%）",
+            "前の期間の稼働率（%）",
+            "使った時間（分）",
+            "休業を除いた営業時間（分）",
+            "売上の見込み（円）",
+          ],
+          ["Aコート", "50", "25", "840", "1680", "36000"],
+          ["Bコート", "", "", "0", "0", "0"],
+          ["A＋B", "", "", "", "", "0"],
+          ["イベントの申し込み", "", "", "", "", "7000"],
+          ["合計", "50", "25", "840", "1680", "43000"],
+        ],
+      },
+      {
+        name: "suuji-events-2026-12-14-2026-12-20.csv",
+        rows: [
+          [
+            "イベント",
+            "回数",
+            "申し込み",
+            "定員",
+            "埋まり具合（%）",
+            "前の期間の埋まり具合（%）",
+            "売上の見込み（円）",
+          ],
+          [PICKUP, "1", "7", "10", "70", "70", "7000"],
+          ["合計", "1", "7", "10", "70", "70", "7000"],
+        ],
+      },
+      { name: "suuji-cancels-2026-12-14-2026-12-20.csv", rows: files[2]?.rows },
+      {
+        name: "suuji-away-2026-12-23.csv",
+        rows: [
+          ["名前", "3 か月の来店（回）", "最後に来た日"],
+          ["山田 花子", "2", "2026-10-12"],
+        ],
+      },
+    ]);
+    assert.deepEqual(files[2]?.rows.slice(0, 4), [
+      ["内容", "何日前", "コートの予約", "イベント", "合計"],
+      ["受付済み", "", "2", "2", "4"],
+      ["来なかった", "", "1", "0", "1"],
+      ["受付済みと来なかったの合計", "", "3", "2", "5"],
+    ]);
+    const days = "2026年12月14日〜2026年12月20日";
+    assert.deepEqual(
+      exports(app),
+      [`コート別、${days}`, `イベント別、${days}`, `取り消しと来なかった予約、${days}`, "足が遠のいた人、1 人"].map(
+        (text) => ["stats.export", "s1", "t1", text],
+      ),
+    );
+    const log = plain((await tab.get(`${TOP}/log`)).text);
+    assert.match(log, /数字の内訳を CSV に書き出す.*足が遠のいた人、1 人/);
+    assert.doesNotMatch(log, /山田|個サル/);
+  });
+
+test("CSV の合計の行が、画面の合計と、「数字」の数と同じ。中止した回のキャンセル料も入る", async (t) => {
+  const { tab, seed } = await counted(t, "owner");
+  const who = seed.person("やめた人");
+  const canceled = { status: "canceled" as const, price: 2000 };
+  seed.hold(["B"], MONDAY, [h(10), h(12)], {
+    name: "中止",
+    capacity: 90,
+    canceled: true,
+    entries: [
+      [who, 1, { ...canceled, fee: 1000 }],
+      [who, 3, { ...canceled, fee: 0 }],
+    ],
+  });
+  const [usage, filled, , noShow, sales] = cards(await get(tab)).map(([, value]) => value);
+  const last = async (kind: Kind) => (await exported(tab, kind)).rows.at(-1) ?? [];
+  const yen = (n = "") => `${Number(n).toLocaleString("ja-JP")}円`;
+  const courts = await last("courts");
+  assert.deepEqual([`${courts[1]}%`, yen(courts[5])], [usage, sales]);
+  const events = await last("events");
+  assert.deepEqual([`${events[4]}%`, yen(events[6])], [filled, "8,000円"]);
+  const page = (await tab.get(detail("events"))).text;
+  assert.deepEqual(bigs(page), [filled]);
+  assert.match(plain(page), /売上の見込み 8,000円 このうち、中止した回のキャンセル料は 1,000円です。/);
+  assert.match(plain((await tab.get(detail("courts"))).text), /イベントの申し込み 8,000円/);
+  const { rows } = await exported(tab, "cancels");
+  // 来なかった件数を、受付済みと合わせた合計で割る
+  assert.equal(`${(Number(rows[2]?.[4]) * 100) / Number(rows[3]?.[4])}%`, noShow);
+});
+
+test("式として動く文字で始まる、お客さんとイベントの名前は、無害にする", async (t) => {
+  const { tab, seed } = await counted(t, "owner");
+  away(seed, "=1+1", "2026-08-01", "2026-10-12");
+  seed.hold(["B"], MONDAY, [h(10), h(12)], { name: "＋個サル" });
+  // 書いたままの値で確かめる（readTable は、付けた「'」を外す）
+  const raw = async (kind: Kind) => (await press(tab, detail(kind), EXPORT)).text;
+  assert.match(await raw("away"), /"'=1\+1","2"/);
+  assert.match(await raw("events"), /"'＋個サル","1"/);
+});
+
+test("ログインから 10 分を過ぎたら、本人の確認を案内し、送られても書き出さない。確かめると、同じ内訳に戻って、書き出せる", async (t) => {
+  const { app, tab } = await counted(t, "owner");
+  const path = detail("events");
+  t.mock.timers.setTime(NOW.getTime() + 10 * MINUTE - 1);
+  const late = button(tab, (await tab.get(path)).text, EXPORT);
+  t.mock.timers.setTime(NOW.getTime() + 10 * MINUTE);
+  const { text } = await tab.get(path);
+  assert.ok(!screen(await tab.get(path)).actions.some((action) => action.includes("CSV")));
+  const login = linkTo(text, CONFIRM);
+  assert.equal(login, `/staff/login?next=${path}`);
+  assert.equal((await late()).location, login);
+  // 日付が誤りなら、「数字」へ戻す
+  assert.equal((await tab.post(detail("events", "x"))).location, `/staff/login?next=${STATS}`);
+  assert.deepEqual(exports(app), []);
+
+  await tab.post(`/staff/login?next=${encodeURIComponent(path)}`, { email: "owner@example.jp" });
+  app.db.exec('DELETE FROM "throttle"');
+  const again = await staffTab(app, "owner@example.jp");
+  assert.equal((await exported(again, "events")).name, "suuji-events-2026-12-14-2026-12-20.csv");
+});
+
+test("1,000 行を超えたら、ボタンの代わりにわけを出し、送られても、書き出さず、記録もしない。ちょうど 1,000 行なら書き出せる", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const seed = seeder(app.db);
+  const add = (n: number) => {
+    seed.hold(["A"], MONDAY, [h(10), h(11)], { name: `回 ${n}`, canceled: true });
+    away(seed, `人 ${n}`);
+  };
+  for (let n = 0; n < 1000; n++) add(n);
+  // 同じ時間に重ねて置けないので、置いた後に、中止していないことにする
+  app.db.exec(`UPDATE "event" SET "canceledAt" = NULL`);
+  const visit = app.db.prepare(
+    `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName",
+       "code", "status", "createdAt")
+     SELECT p."id" || ?1, 't1', 'A', p."id", ?1, ?2, 'general', 0, '[]', '', 0, p."id" || ?1, 'arrived', '' FROM "customer" p
+     WHERE p."id" LIKE '人 %' AND NOT EXISTS (SELECT 1 FROM "booking" b WHERE b."id" = p."id" || ?1)`,
+  );
+  const come = () => {
+    for (const date of ["2026-08-01", "2026-08-02"])
+      visit.run(timeOf(date, h(10)).toISOString(), timeOf(date, h(11)).toISOString());
+  };
+  come();
+  const opens = await Promise.all(
+    (["events", "away"] as const).map(async (kind) => {
+      const { text } = await tab.get(detail(kind));
+      assert.match(plain(text), /この画面に出ていない分も入ります。/, kind);
+      const file = fileOf(await button(tab, text, EXPORT)());
+      assert.equal(file.rows.length, kind === "events" ? 1002 : 1001, "見出しと、イベント別の合計");
+      return button(tab, text, EXPORT);
+    }),
+  );
+  assert.equal(exports(app).length, 2);
+
+  add(1000);
+  app.db.exec(`UPDATE "event" SET "canceledAt" = NULL`);
+  come();
+  for (const [i, kind] of (["events", "away"] as const).entries()) {
+    const sent = await opens[i]?.();
+    assert.deepEqual([sent?.status, sent?.location], [302, detail(kind)]);
+    const { text } = await tab.get(detail(kind));
+    assert.doesNotMatch(text, /<form/);
+    assert.match(
+      plain(text),
+      kind === "events"
+        ? /1,000 件を超えるので、CSV に書き出せません。「数字」で、期間を短くしてください。/
+        : /1,000 人を超えるので、CSV に書き出せません。「お客さん」の「60 日来ていない」で書き出せます。/,
+    );
+    if (kind === "away") assert.equal(linkTo(text, "「60 日来ていない」のお客さんを見る"), `${TOP}/customers?lapsed=1`);
+  }
+  assert.equal(exports(app).length, 2);
+});
+
+test("出すものが無ければ、ボタンを出さず、送られても、記録せずに同じ画面へ戻す", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  for (const kind of ["events", "away"] as const) {
+    const { text } = await tab.get(detail(kind));
+    assert.doesNotMatch(text, /CSV/, kind);
+    assert.equal((await tab.post(detail(kind))).location, detail(kind));
+  }
+  assert.match(plain((await tab.get(detail("events"))).text), /まだ出せません この期間に、イベントがありません。/);
+  assert.deepEqual(exports(app), []);
+  // コート別と、取り消しは、いつも書き出せる
+  for (const kind of ["courts", "cancels"] as const) await exported(tab, kind);
+  assert.equal(exports(app).length, 2);
+});
+
+test("担当者の 4 つの内訳には、売上の言葉も額も、書き出すボタンも入っていない。送っても 403 で、記録も残らない", async (t) => {
+  const { app, tab, seed } = await counted(t);
+  away(seed, "山田 花子", "2026-08-01", "2026-10-12");
+  const entries: [string, number, { status: "canceled"; fee: number }][] = [
+    ["たろう", 1, { status: "canceled", fee: 1000 }],
+  ];
+  seed.hold(["B"], MONDAY, [h(10), h(12)], { name: "中止", canceled: true, entries });
+  seed.hold(["B"], "2026-12-18", [h(10), h(12)], { name: PICKUP });
+  const many = linkTo((await tab.get(detail("events"))).text, PICKUP);
+  for (const path of [...KINDS.map((kind) => detail(kind)), many]) {
+    const page = await tab.get(path);
+    assert.equal(page.status, 200, path);
+    assert.doesNotMatch(page.text, /売上|キャンセル料|円|CSV|<form|36,000|7,000|1,000/, path);
+  }
+  for (const kind of KINDS) assert.equal((await tab.post(detail(kind))).status, 403, kind);
+  assert.deepEqual(exports(app), []);
 });
 
 // ---------- 日時を受け取って開く、イベントを作る画面 ----------

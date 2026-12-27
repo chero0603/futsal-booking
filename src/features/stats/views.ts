@@ -28,11 +28,13 @@ const ABOUT = {
   },
 };
 
-type Card = { id: keyof typeof ABOUT; value: string; note: string };
-const card = ({ id, value, note }: Card) => html`<section>
+/** link は、押すと開く内訳（開けないなら null） */
+type Card = { id: keyof typeof ABOUT; value: string; note: string; link: { href: string; label: string } | null };
+const figure = ({ value, note }: Pick<Card, "value" | "note">) => html`<p class="big">${value}</p>
+<p class="hint">${note}</p>`;
+const card = ({ id, link, ...v }: Card) => html`<section>
 <h2 id="${id}">${ABOUT[id].label}</h2>
-<p class="big">${value}</p>
-<p class="hint">${note}</p>
+${link ? html`<a href="${link.href}">${figure(v)}<span>${link.label}</span></a>` : figure(v)}
 <details><summary aria-describedby="${id}">数え方を見る</summary><p>${ABOUT[id].how}</p></details>
 </section>`;
 
