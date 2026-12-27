@@ -231,6 +231,13 @@ test("もう入っている休業の行は、変えずにとばす。台帳で�
   const [href = ""] = names(again.text, /2 行目の休業は、もう入っています。.*?<a href="([^"]*)"/g);
   assert.equal(screen(await tab.get(href)).status, 200);
   assert.equal(uses(app).length, 2);
+
+  // コートだけを選び直して、同じ表をもう一度取り込むと、内容の違うものとして数える
+  const page = await named(tab, CLOSURES, `${CLOSED}2027/1/5\t\t\tAコート\t`);
+  const done = await sendClosures(tab, await sendClosures(tab, page, "check"), "run");
+  const earlier = runOf(done.text).slice(RUNS.length).replace(/\?.*/, "");
+  const other = await sendClosures(tab, page, "check", { ...picks(page, { "表の「Aコート」": "B" }), earlier });
+  assert.deepEqual(sums(other.text), { total: 1, fresh: 0, known: 1, changed: 1, bad: 0 });
 });
 
 // ---------- 予約: 名前を合わせる ----------
