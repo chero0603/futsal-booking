@@ -62,18 +62,19 @@ ${
     : ""
 }`;
 
-/** 列を合わせる。isHeaded は、1 行目が見出しか、sent は、一緒に送る値（貼り付けた表など） */
+/** 列を合わせる。heading は、見出しの行（無ければ null）、sent は、一緒に送る値（貼り付けた表など） */
 export const columnsBody = (
   v: Filled &
     Links & {
-      isHeaded: boolean;
+      heading: string | null;
       sent: Record<string, string>;
       columns: { id: string; label: string }[];
       choices: Choice[];
     },
 ): Html => html`
 <h1>どの列に、何が入っていますか</h1>
-<p>${v.isHeaded ? "見出しから選んであります。違っていたら、選び直してください。" : "見出しの行が見つからなかったので、1 行目から取り込みます。それぞれの列を選んでください。"}</p>
+<p>${v.heading === null ? "見出しの行が見つからなかったので、1 行目から取り込みます。それぞれの列を選んでください。" : "見出しから選んであります。違っていたら、選び直してください。"}</p>
+${v.heading === null ? "" : html`<p class="hint">「${v.heading}」の行は、見出しとして、取り込みません。</p>`}
 ${errorSummary(v.errors)}
 ${progress(v.again)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
@@ -125,16 +126,22 @@ export const partBody = (
 <h1>${v.done ? "取り込みました" : "この内容で取り込みますか"}</h1>
 ${v.done ? "" : alert("まだ登録していません。", "info")}
 ${progress(v.again, v.run.href)}
-<dl>${counts.map(({ label, id, count }) => html`<div ${id === "noPhone" ? when(id) : ""}><dt>${label}</dt><dd><b data-sum="${id}">${count}</b> 人</dd></div>`)}</dl>
+<dl>${counts.map(({ label, id, count }) => html`<div ${id === "noPhone" || id === "changed" ? when(id) : ""}><dt>${label}</dt><dd><b data-sum="${id}">${count}</b> 人</dd></div>`)}</dl>
 ${errorSummary([...v.part.fixes.flatMap(({ errors }) => errors), ...v.errors])}
 <p data-rest hidden>表には、この後に、あと <b></b> 行あります。${v.done ? "「続きを確かめる」を押してください。" : "この分が終わると、続けて確かめられます。"}</p>
+<p ${when("changed")}>前に取り込んだときと内容の違う人は、前の内容のままです。いまの内容で入れ直すときは、先に、<a href="${v.action}" target="_blank">「これまでの取り込み」（新しいタブで開きます）</a>から、前の取り込みを取り消してください。</p>
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
 ${hidden("run", v.run.id)}
-<p ${when("bad")}>直しが要る人は、下の欄で直せます。電話番号とメールアドレスは、どちらかがあれば、もう一方は空にできます。直しが要る人が多いときは、列が違っているかもしれません。<span data-back hidden>前の画面に戻って、確かめてください。</span><noscript>「はじめからやり直す」を押して、確かめてください。</noscript></p>
+<p ${when("bad")}>直しが要る人は、下の欄で直せます。電話番号とメールアドレスは、どちらかがあれば、もう一方は空にできます。直しが要る人が多いときは、列が違っているかもしれません。${
+    v.done
+      ? "違っていたら、先に、この取り込みを取り消してから、列を選び直してください。"
+      : html`<span data-back hidden>前の画面に戻って、確かめてください。</span><noscript>「はじめからやり直す」を押して、確かめてください。</noscript>`
+  }</p>
 ${partSection(v.part)}
 ${
   v.done
     ? html`${hidden("agreed", "1")}<button type="submit" name="do" value="run" class="btn btn-plain" ${when("bad")}>直した人を取り込む</button>
+<p class="alert error" role="alert" data-unsent hidden>欄を直した人は、まだ入っていません。先に「直した人を取り込む」を押してください。入れずに進むときは、もう一度「続きを確かめる」を押してください。</p>
 <button type="submit" name="do" value="next" class="btn" data-next hidden>続きを確かめる</button>`
     : html`<button type="submit" name="do" value="check" class="btn btn-plain" ${when("bad")}>直した内容で、もう一度確かめる</button>
 ${groupField({

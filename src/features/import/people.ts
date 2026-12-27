@@ -36,8 +36,8 @@ export const listOf = (rows: Row[]) => rows.map((row) => [row.n, ...ITEMS.map((i
 
 const NO_CONTACT = "電話番号かメールアドレスの、どちらかを入力してください。";
 
-/** 確かめた行。errors が無ければ、person を入れられる */
-export type Checked = { row: Row; person: Imported; errors: FieldError[] };
+/** 確かめた行。errors が無ければ、person を入れられる。isTwin は、誤りが、表の前の方の人と同じことだけか */
+export type Checked = { row: Row; person: Imported; errors: FieldError[]; isTwin: boolean };
 
 /** 1 行を、お客さんの画面と同じ決まりで読む。電話番号だけは、メールアドレスがあれば、無くてもよい */
 function readRow(row: Row): Checked {
@@ -55,7 +55,8 @@ function readRow(row: Row): Checked {
     const message = isLost && (id === "phone" || id === "email") ? NO_CONTACT : problem;
     return errorOn(`${row.n}-${id}`, message && `${row.n} 行目：${message}`);
   });
-  return { row, person: { ...person, email: person.email || null, memberUntil: person.memberUntil || null }, errors };
+  const { email, memberUntil } = person;
+  return { row, person: { ...person, email: email || null, memberUntil: memberUntil || null }, errors, isTwin: false };
 }
 
 const ONE_ONLY = "同じ人なら、このままで、1 人だけ入ります。";
@@ -78,10 +79,14 @@ export function checkRows(rows: Row[], seen = ""): Checked[] {
     if (!twin) return checked;
     const [id, what] =
       email && email === twin.email ? (["email", "メールアドレス"] as const) : (["phone", "名前と電話番号"] as const);
-    return { ...checked, errors: twinError(row.n, id, twin.n, what) };
+    return { ...checked, errors: twinError(row.n, id, twin.n, what), isTwin: true };
   });
 }
+/** 入れられる人 */
 export const peopleOf = (checked: Checked[]) => checked.flatMap((v) => (v.errors.length ? [] : [v.person]));
+/** 値が正しい人（表の前の方の人と同じ人も。もう入っているかもしれないので、DB で確かめる） */
+export const readable = (checked: Checked[]) =>
+  checked.flatMap((v) => (v.errors.length && !v.isTwin ? [] : [v.person]));
 /** 入れられる人を、表の次の分を確かめるときに渡す形にする（空白を除いた名前と連絡先には、タブも改行も入らない） */
 export const seenOf = (good: Imported[]) =>
   good.map(({ n, phone, name, email }) => [n, phone, bareName(name), email ?? ""].join("\t")).join("\n");
@@ -94,37 +99,42 @@ type Registered = Awaited<ReturnType<C["var"]["store"]["imports"]["registered"]>
 const lineOf = ({ id, importId }: Registered) =>
   importId && id.startsWith(`${importId}-`) ? id.slice(importId.length + 1) : null;
 
+type Place = { place: "bad" | "entered" | "known" | "fresh"; line?: string; staleId?: string | null };
 /**
- * 確かめた行を、もう登録されている人（found）と比べて分ける。run は、この回、earlier は、同じ表の前の方を取り込んだ回。
- * - bad: 直しが要る。同じ表の別の行の人が、もう入っているときも含める
- * - entered: この回で入った
+ * 確かめた行が、もう登録されている人（own。いなければ undefined）と比べて、どれか。runs は、同じ表を取り込んだ回（この回が先頭。前の回は、
+ * 前の方の 500 行か、列を選び直す前の、同じ行）
+ * - bad: 直しが要る。同じ表の別の行（line 行目）の人が、もう入っているときも含める
+ * - entered: この回で入った（前の方の行を後から直して、同じ人になっても、入ったまま）
  * - known: ほかで、もう登録されている
  * - fresh: まだ登録されていない
- * - different: この回でもう入っていて、いま送られた内容と違う（返事が届かなかった後に、直して送り直したときなど）。id は、お客さんの ID
  */
-export function sortOut(checked: Checked[], found: Registered[], run: string, earlier: string[]) {
+function placeOf({ row, errors, isTwin }: Checked, own: Registered | undefined, runs: string[]): Place {
+  const line = own && runs.includes(own.importId ?? "") ? lineOf(own) : null;
+  const isOwnLine = line === row.n;
+  if (errors.length && !(isTwin && isOwnLine)) return { place: "bad" };
+  if (!own) return { place: "fresh" };
+  if (line && !isOwnLine) return { place: "bad", line };
+  // その行の人が、いま送られた内容と違うまま、もう入っているか
+  const isStale = isOwnLine && !own.isSame;
+  return { place: own.importId === runs[0] ? "entered" : "known", staleId: isStale ? own.id : null };
+}
+
+/**
+ * 確かめた行を、もう登録されている人（found）と比べて分ける（placeOf）。different は、この回でもう入っていて、いま送られた内容と違う人
+ * （返事が届かなかった後に、直して送り直したときなど）と、そのお客さんの ID。changed は、前の回でもう入っていて、内容の違う人数
+ */
+export function sortOut(checked: Checked[], found: Registered[], runs: string[]) {
   const registered = new Map(found.map((v) => [v.n, v]));
-  const bad: Checked[] = [];
-  const entered: Checked[] = [];
-  const known: Checked[] = [];
-  const fresh: Checked[] = [];
+  const sorted: Record<Place["place"], Checked[]> = { bad: [], entered: [], known: [], fresh: [] };
   const different: { n: string; id: string }[] = [];
+  let changed = 0;
   for (const v of checked) {
-    const { row, person, errors } = v;
-    const own = registered.get(row.n);
-    const isHere = Boolean(own?.importId && [run, ...earlier].includes(own.importId));
-    const line = own && isHere ? lineOf(own) : null;
-    if (errors.length) bad.push(v);
-    else if (!own) fresh.push(v);
-    else if (line && line !== row.n)
-      bad.push({
-        ...v,
-        errors: twinError(row.n, person.email ? "email" : "phone", line, "メールアドレスか、名前と電話番号"),
-      });
-    else if (own.importId === run) {
-      entered.push(v);
-      if (line && !own.isSame) different.push({ n: row.n, id: own.id });
-    } else known.push(v);
+    const { n } = v.row;
+    const { place, line, staleId } = placeOf(v, registered.get(n), runs);
+    const id = v.person.email ? "email" : "phone";
+    sorted[place].push(line ? { ...v, errors: twinError(n, id, line, "メールアドレスか、名前と電話番号") } : v);
+    if (staleId && place === "entered") different.push({ n, id: staleId });
+    if (staleId && place === "known") changed += 1;
   }
-  return { bad, entered, known, fresh, different };
+  return { ...sorted, different, changed };
 }

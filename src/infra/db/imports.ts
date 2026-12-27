@@ -9,7 +9,21 @@ import { all, date, flag, one } from "./rows.ts";
 
 /** 送られた人（json_each の r）の値を引く式 */
 const of = (name: keyof Imported) => `(r."value" ->> '${name}')`;
-const REGISTERED = registeredRow(of("email"), `nullif(${of("phone")}, '')`, of("name"));
+/**
+ * 送られた人が、もう登録されていれば、その行の ID。同じ表の回（?3。json の配列）でもう入れた人は、その後にスタッフが直していても、列を選び
+ * 直していても、その行にする
+ */
+const REGISTERED = `coalesce(
+  (SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
+     AND "id" IN (SELECT "value" || '-' || ${of("n")} FROM json_each(?3)) LIMIT 1),
+  ${registeredRow(of("email"), `nullif(${of("phone")}, '')`, of("name"))})`;
+
+const ADD = `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "memberUntil", "createdAt", "importId", "asImported")
+  SELECT ?4 || '-' || ${of("n")}, ?1, ${of("email")}, ${of("phone")}, ${of("name")}, 1, ${of("memberUntil")}, ?5, ?4, 1
+  FROM json_each(?2) r
+  WHERE EXISTS (SELECT 1 FROM "importRun" WHERE "id" = ?4 AND "tenantId" = ?1 AND "canceledAt" IS NULL)
+    AND ${REGISTERED} IS NULL
+  ON CONFLICT DO NOTHING`;
 
 /**
  * 回を取り消しても残す人（"customer" の行 p）。取り込んだ後に、直したか、会員と結んだか、本人がアドレスを確かめてネットで使ったか、予約か
@@ -32,44 +46,45 @@ const foundRow = z.object({ n: z.string(), id: z.string(), importId: z.string().
 
 export const importStore = (db: D1Database) => ({
   /**
-   * people のうち、もう登録されている人。回 id でもう入れた人は、その後にスタッフが直していても、その行にする。isSame は、中身が、送られた
-   * ものと同じか
+   * people のうち、もう登録されている人。runs は、同じ表を取り込んだ回（この回が先頭）。isSame は、中身が、送られたものと同じか
    */
-  registered: (tenantId: string, id: string, people: Imported[]) =>
+  registered: (tenantId: string, runs: string[], people: Imported[]) =>
     all(
       db
         .prepare(
           `SELECT ${of("n")} AS "n", p."id", p."importId",
              (p."name", p."phone", p."email", p."memberUntil")
                IS (${of("name")}, ${of("phone")}, ${of("email")}, ${of("memberUntil")}) AS "isSame"
-           FROM json_each(?2) r JOIN "customer" p ON +p."tenantId" = ?1 AND p."id" = coalesce(
-             (SELECT "id" FROM "customer" WHERE "id" = ?3 || '-' || ${of("n")} AND +"tenantId" = ?1), ${REGISTERED})`,
+           FROM json_each(?2) r JOIN "customer" p ON +p."tenantId" = ?1 AND p."id" = ${REGISTERED}`,
         )
-        .bind(tenantId, JSON.stringify(people), id),
+        .bind(tenantId, JSON.stringify(people), JSON.stringify(runs)),
       foundRow,
     ),
 
   /**
-   * people を、回 id に入れる。もう登録されている人は、とばす。お客さんの ID を、回と行目から決めるので、同じものを送り直しても、
-   * その間にスタッフが直していても、二重に入らない。取り消した回と、ほかの施設の回には、入れない
+   * people を、回（runs の先頭）に入れる。もう登録されている人（registered と同じ）は、とばす。お客さんの ID を、回と行目から決めるので、
+   * 同じものを送り直しても、その間にスタッフが直していても、二重に入らない。取り消した回と、ほかの施設の回には、入れない
    */
-  add: async (tenantId: string, id: string, people: Imported[], actor: Actor, now = new Date()) => {
+  add: async (tenantId: string, runs: string[], people: Imported[], actor: Actor, now = new Date()) => {
+    const [id = ""] = runs;
     await db.batch([
       db
         .prepare('INSERT INTO "importRun" ("id", "tenantId", "createdAt") VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
         .bind(id, tenantId, now.toISOString()),
-      db
-        .prepare(
-          `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "memberUntil", "createdAt", "importId", "asImported")
-           SELECT ?3 || '-' || ${of("n")}, ?1, ${of("email")}, ${of("phone")}, ${of("name")}, 1, ${of("memberUntil")}, ?4, ?3, 1
-           FROM json_each(?2) r
-           WHERE EXISTS (SELECT 1 FROM "importRun" WHERE "id" = ?3 AND "tenantId" = ?1 AND "canceledAt" IS NULL)
-             AND ${REGISTERED} IS NULL
-           ON CONFLICT DO NOTHING`,
-        )
-        .bind(tenantId, JSON.stringify(people), id, now.toISOString()),
+      db.prepare(ADD).bind(tenantId, JSON.stringify(people), JSON.stringify(runs), id, now.toISOString()),
       recordIfChanged(db, "customer.import", actor, id, now, { detail: " 人", detailSql: "changes() || ?" }),
     ]);
+  },
+
+  /** 回 id が、取り消してあるか */
+  isCanceled: async (tenantId: string, id: string) => {
+    const row = await one(
+      db
+        .prepare('SELECT "canceledAt" IS NOT NULL AS "canceled" FROM "importRun" WHERE "tenantId" = ? AND "id" = ?')
+        .bind(tenantId, id),
+      z.object({ canceled: flag }),
+    );
+    return row?.canceled ?? false;
   },
 
   /** 回 id と、そのうち、取り消しても残す人数（kept）。まだ 1 人も届いていないか、ほかの施設の回なら null */

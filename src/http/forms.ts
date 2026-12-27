@@ -43,8 +43,9 @@ export const checkForm = async <T>(c: C, schema: z.ZodType<T>) => checkValues(sc
 
 /** 制御文字と、文字の向きを変える文字（見た目と中身が食い違うのを防ぐ） */
 const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+/** 長さは、画面に出る文字の数（絵文字も 1 文字）で数える */
 const lineProblem = (label: string, max: number, v: string) =>
-  v.length > max
+  v.length > max && Array.from(v).length > max
     ? `${label}は${max}文字以内で入力してください。`
     : UNSAFE.test(v.replaceAll("\n", ""))
       ? `${label}に使えない文字が入っています。`

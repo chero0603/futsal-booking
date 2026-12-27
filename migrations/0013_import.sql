@@ -24,11 +24,20 @@ begin
   update "customer" set "asImported" = 0 where "id" = new."id";
 end;
 
--- 会員がアドレスを変えて、取り込んだ人の行が、その会員の行にまとまるとき（0005_booking.sql の customer_follow_email）に、回を引き継ぐ
-create trigger "customer_hand_over_import" before delete on "customer"
-when old."importId" is not null
+-- 会員がアドレスを変えて、取り込んだ人の行が、その会員の行にまとまるとき（0005_booking.sql の customer_follow_email）に、回と、会員の
+-- 行に無い電話番号を引き継ぐ
+create trigger "customer_hand_over" before delete on "customer"
+when old."importId" is not null or old."phone" <> ''
 begin
-  update "customer" set "importId" = old."importId"
-    where "tenantId" = old."tenantId" and "importId" is null
+  update "customer" set "importId" = coalesce("importId", old."importId"), "phone" = iif("phone" = '', old."phone", "phone")
+    where "tenantId" = old."tenantId" and "id" <> old."id"
       and "userId" in (select "id" from "user" where "email" = old."email");
+end;
+
+-- 1 行にまとまるときに、電話番号の無い人（名簿から取り込んだ人だけにいる）のほうが残っても、分かっている電話番号を消さない。
+-- 退会した会員の行（名前も空にする）は除く
+create trigger "customer_keep_phone" after update of "phone" on "customer"
+when new."phone" = '' and old."phone" <> '' and new."name" <> ''
+begin
+  update "customer" set "phone" = old."phone" where "id" = new."id";
 end;

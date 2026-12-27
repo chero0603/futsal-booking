@@ -1,69 +1,37 @@
 // e2e の項目: お客さんの名簿の取り込みを、画面のスクリプト（src/client/import.client.js）で進めるとき。500 行ずつ・裏で 100 行ずつ送ること、
-// 途中で止まった後の続き、「戻る」、ファイルの文字コード。1 回分の中身と、スクリプトが動かないときは test/import-screens.test.ts。
-// scripts/e2e.mjs が順に読む
+// 「戻る」、ファイルの文字コード。途中で止まったときは 29-import-stop.mjs、1 回分の中身と、スクリプトが動かないときは
+// test/import-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { openPage } from "./browser.mjs";
-import { addFacility, becomes, fits, heading, openAs, PHONE, press, textOf, WIDE } from "./facility.mjs";
-import { ageSessions, B, db, one, q } from "./harness.mjs";
-import { mails, step, unexpected } from "./helpers.mjs";
+import { becomes, fits, heading, PHONE, press, textOf } from "./facility.mjs";
+import { B, one } from "./harness.mjs";
+import { mails, step } from "./helpers.mjs";
+import {
+  clear,
+  COLUMNS,
+  CONFIRM,
+  DONE,
+  HEADINGS,
+  LOST,
+  openImport,
+  PATH,
+  rowOf,
+  saved,
+  START,
+  tableOf,
+} from "./import.mjs";
 
-const ADMIN = "torikomi-admin@example.com";
-addFacility("torikomi", "とりこみフットサル", [{ email: ADMIN, role: "admin" }]);
-const PATH = `${B}/staff/t/torikomi/import/customers`;
-const [START, COLUMNS, CONFIRM, DONE] = [
-  "お客さんの名簿を取り込む",
-  "どの列に、何が入っていますか",
-  "この内容で取り込みますか",
-  "取り込みました",
-];
 const browser = await chromium.launch();
-const { client, page } = await openAs(browser, ADMIN, WIDE);
-
-const HEADINGS = "お名前\t電話番号\tメール\t備考\n";
-/** 表の n 行目の人。電話番号は、先頭の 0 が消えている。備考の 1 つおきに、改行と引用符が入っている */
-const rowOf = (n, name = `名簿 ${n}`) =>
-  `${name}\t90${String(n).padStart(8, "0")}\t\t${n % 2 ? '"1 行目\n""2"" 行目"' : ""}\n`;
-/** 2 行目からの count 人の表。over は、n 行目を差し替えるもの */
-const tableOf = (count, over = {}) =>
-  HEADINGS + Array.from({ length: count }, (_, i) => over[i + 2] ?? rowOf(i + 2)).join("");
-const saved = () =>
-  q(`SELECT "name", "phone", "email" FROM "customer" WHERE "tenantId" = 'torikomi' ORDER BY "createdAt", rowid`);
-const clear = () => db.exec(`DELETE FROM "customer" WHERE "tenantId" = 'torikomi'; DELETE FROM "importRun"`);
-/** 画面の人数 */
-const sums = () =>
-  page
-    .locator("[data-sum]:visible")
-    .evaluateAll((all) => Object.fromEntries(all.map((el) => [el.dataset.sum, Number(el.textContent)])));
-async function paste(text) {
-  await page.goto(PATH);
-  await page.fill("#text", text);
-  await press(page, "次へ");
-  await heading(page, COLUMNS);
-}
-async function confirm(text) {
-  await paste(text);
-  await press(page, "次へ");
-  await heading(page, CONFIRM);
-}
-async function run() {
-  await page.check("#agreed");
-  await press(page, "取り込む");
-}
-/** 取り込みの画面から送ったもの（do と、1 行目の番号か、回の番号） */
-const sent = [];
-page.on("request", (request) => {
-  if (request.method() === "POST" && request.url() === PATH) sent.push(new URLSearchParams(request.postData()));
-});
-const doing = () => sent.splice(0).map((body) => body.get("do"));
+const { client, page, doing, sums, paste, confirm, run, asking } = await openImport(browser);
 
 await step(
   "540 人の表を貼り付けると、500 行ずつ、裏では 100 行ずつ送って確かめ、直しが要る人をその場で直して、続きまで取り込める。お客さんにメールは送らない",
   async () => {
     const mark = mails().length;
     // 離れた所にいる同じ人（450 行目は 10 行目の人、530 行目は 20 行目の人）と、連絡先の無い人
-    const over = { 250: "連絡先 なし\t\t\t\n", 450: rowOf(10, "名簿10"), 530: rowOf(20) };
+    const over = { 250: LOST, 450: rowOf(10, "名簿10"), 530: rowOf(20) };
     await page.goto(`${B}/staff/t/torikomi/customers`);
     await page.click("text=名簿をまとめて取り込む");
     await heading(page, START);
@@ -86,8 +54,18 @@ await step(
       "250 行目：電話番号かメールアドレスの、どちらかを入力してください。",
       "450 行目：10 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
     ]);
+    assert.ok(await page.locator("[data-rest]").isVisible());
     assert.match(await textOf(page.locator("[data-rest]")), /あと 40 行あります/);
     assert.deepEqual(saved(), []);
+
+    // 権限の確認欄に印を付け忘れたら、入らない。どの 100 行にも出る誤りは、1 回だけ出す
+    await press(page, "取り込む");
+    const notAgreed = page.getByText("名簿を使う権限があることを確かめて、印を付けてください。");
+    await notAgreed.first().waitFor();
+    assert.equal(await page.locator("[data-error-summary] a[href='#agree']").count(), 1);
+    assert.equal((await sums()).fresh, 498);
+    assert.deepEqual(saved(), []);
+    doing();
 
     // 誤りの一覧から欄へ移り、直してから取り込む
     await page.click('[data-error-summary] a[href="#250-email"]');
@@ -115,91 +93,6 @@ await step(
     assert.equal(mails().length, mark);
   },
 );
-
-/** n 回目の「取り込む」の返事を、届かなくする。how は、サーバーに届いた後（after）か、届く前か */
-async function cutAt(n, how) {
-  let count = 0;
-  await page.route(PATH, async (route) => {
-    const isRun = route.request().method() === "POST" && /(?:^|&)do=run/.test(route.request().postData() ?? "");
-    if (!isRun || ++count !== n) return route.fallback();
-    if (how === "after") await route.fetch();
-    await route.abort("connectionreset");
-  });
-}
-
-await step(
-  "取り込みの途中で通信が切れると、入った人数を出す。続けると残りだけを送り、返事だけが届かなかった 100 人も、二重に入らない",
-  async () => {
-    clear();
-    await confirm(tableOf(350));
-    await cutAt(3, "after");
-    await run();
-    await page.locator("[data-stop]").waitFor();
-    assert.match(
-      await textOf(page.locator("[data-stop]")),
-      /^通信が切れたか、.*ここまでに、200 人が入ったことを確かめました。/,
-    );
-    assert.equal(saved().length, 300);
-    doing();
-    await press(page, "続ける");
-    await heading(page, DONE);
-    assert.deepEqual(doing(), ["run", "run"]);
-    assert.deepEqual(await sums(), { total: 350, added: 350, restored: 350, known: 0, bad: 0 });
-    assert.equal(saved().length, 350);
-    await page.unroute(PATH);
-    assert.deepEqual(unexpected(/ERR_CONNECTION_RESET/), []);
-  },
-);
-
-await step(
-  "途中で止まったときは、その回を、新しいタブで取り消せる。その後に続けても入らず、取り消したことが分かる",
-  async () => {
-    clear();
-    await confirm(tableOf(250));
-    await cutAt(2, "before");
-    await run();
-    await page.locator("[data-stop]").waitFor();
-    assert.equal(saved().length, 100);
-    const [tab] = await Promise.all([
-      page.waitForEvent("popup"),
-      page.click("[data-stop] a:visible:has-text('この取り込みを取り消す')"),
-    ]);
-    await tab.waitForLoadState();
-    assert.match(await textOf(tab.locator("main")), /この回で入ったのは、100 人です。取り消すと、100 人を消します。/);
-    await press(tab, "この取り込みを取り消す");
-    await heading(tab, "この回は、取り消しました");
-    await tab.close();
-    assert.deepEqual(saved(), []);
-    await press(page, "続ける");
-    await heading(page, "この回は、取り消しました");
-    assert.deepEqual(saved(), []);
-    await page.unroute(PATH);
-    assert.deepEqual(unexpected(/ERR_CONNECTION_RESET/), []);
-  },
-);
-
-await step("途中でログインから 10 分を過ぎたら、新しいタブで本人を確かめ直して、続きから取り込める", async () => {
-  clear();
-  await confirm(tableOf(150));
-  ageSessions(ADMIN, "staffSession");
-  await run();
-  await page.locator("[data-stop]").waitFor();
-  assert.match(await textOf(page.locator("[data-stop]")), /^ログインから 10 分を過ぎたので、途中で止まりました。/);
-  assert.deepEqual(saved(), []);
-  const [tab] = await Promise.all([
-    page.waitForEvent("popup"),
-    page.click("[data-stop] a:visible:has-text('本人の確認をして')"),
-  ]);
-  await tab.waitForLoadState();
-  assert.equal(new URL(tab.url()).pathname, "/staff/login");
-  await tab.close();
-  // 確かめ直した（時刻を戻す代わりに、いまログインしたことにする）
-  db.prepare('UPDATE "staffSession" SET "createdAt" = ? WHERE "userId" = ?').run(new Date().toISOString(), ADMIN);
-  await press(page, "続ける");
-  await heading(page, DONE);
-  assert.equal(saved().length, 150);
-  assert.deepEqual(unexpected(/status of 403/), []);
-});
 
 await step(
   "ブラウザの「戻る」で前の画面に戻ると、入れたものが残っていて、列を選び直して進み直せる。取り込んだ後に戻って、もう一度取り込んでも、二重に入らない",
@@ -229,12 +122,97 @@ await step(
     await press(page, "取り込む");
     await heading(page, DONE);
     assert.deepEqual(await sums(), { total: 2, added: 2, restored: 0, known: 0, bad: 0 });
-    assert.deepEqual(
-      saved().map(({ name }) => name),
-      ["前田", "後藤"],
-    );
+    const names = () => saved().map(({ name }) => name);
+    assert.deepEqual(names(), ["前田", "後藤"]);
+
+    // 列を選び直して、もう一度取り込んでも、同じ行の人は増えない。前の内容のままだと知らせる
+    await page.goBack();
+    await page.goBack();
+    await heading(page, COLUMNS);
+    await page.selectOption("#name", "0");
+    await press(page, "次へ");
+    await heading(page, CONFIRM);
+    assert.deepEqual(await sums(), { total: 2, fresh: 0, restored: 0, known: 2, changed: 2, bad: 0 });
+    assert.ok(await page.getByText("前に取り込んだときと内容の違う人は、前の内容のままです。").isVisible());
+    await run();
+    await heading(page, DONE);
+    assert.deepEqual(names(), ["前田", "後藤"]);
   },
 );
+
+await step(
+  "1,020 人の表を、500 行ずつ、3 回で取り込める。直した人を送らずに続きへ進もうとすると、1 回止める。CSV は、離れる確認を出さずに書き出せる",
+  async () => {
+    clear();
+    // 離れた 100 行にいる、アドレスが同じ人
+    const mail = (n, phone) => `${rowOf(n).split("\t")[0]}\t${phone}\tonaji@example.com\t\n`;
+    const over = { 5: LOST, 10: mail(10, "08011110010"), 300: mail(300, "08011110300") };
+    await confirm(tableOf(1020, over));
+    assert.deepEqual(await page.locator("[data-error-summary] li").allInnerTexts(), [
+      "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
+      "5 行目：電話番号かメールアドレスの、どちらかを入力してください。",
+      "300 行目：10 行目の人と、メールアドレスが同じです。同じ人なら、このままで、1 人だけ入ります。",
+    ]);
+    await run();
+    await heading(page, DONE);
+    assert.equal(saved().length, 498);
+
+    const { leave, stop } = asking();
+    const [file] = await Promise.all([page.waitForEvent("download"), press(page, "直しが要る人を、CSV に書き出す")]);
+    assert.equal(file.suggestedFilename(), "naosu.csv");
+    // 書き出した後に、離れようとすると、確かめる
+    await leave();
+    assert.deepEqual(stop(), ["beforeunload"], "書き出すときは、確かめない");
+
+    await page.fill("[id='5-phone']", "08011110005");
+    await press(page, "続きを確かめる");
+    const unsent = page.locator("[data-unsent]");
+    await unsent.waitFor();
+    assert.match(await textOf(unsent), /^欄を直した人は、まだ入っていません。/);
+    await press(page, "直した人を取り込む");
+    await page.locator("[data-sum=added]:text-is('499')").waitFor();
+    assert.equal(await unsent.isVisible(), false);
+    // 直したまま進むときは、もう一度押す
+    await page.fill("[id='300-email']", "betsu@example.com");
+    await press(page, "続きを確かめる");
+    await unsent.waitFor();
+    for (const total of [500, 20]) {
+      await press(page, "続きを確かめる");
+      await heading(page, CONFIRM);
+      assert.deepEqual(await sums(), { total, fresh: total, restored: total, known: 0, bad: 0 });
+      await run();
+      await heading(page, DONE);
+    }
+    assert.equal(await page.locator("[data-next]").isVisible(), false);
+    assert.equal(saved().length, 1019);
+    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 3);
+  },
+);
+
+await step("送っている間は、進み具合が出て、「戻る」では動かない。見出しの後に空の行が続く表も、読める", async () => {
+  clear();
+  await confirm(`${HEADINGS}${"\t\t\t\n".repeat(6)}${rowOf(8)}${rowOf(9)}`);
+  assert.match(await page.locator("[data-people]").textContent(), /名簿 8/);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route(PATH, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await run();
+  const progress = page.locator("[data-progress]");
+  await progress.waitFor();
+  assert.match(await textOf(progress), /^0% まで終わりました。/);
+  await page.evaluate(() => history.back());
+  await page.waitForTimeout(300);
+  assert.equal(await textOf(page.locator("h1")), CONFIRM);
+  release();
+  await heading(page, DONE);
+  assert.equal(saved().length, 2);
+  await page.unroute(PATH);
+  await page.goBack();
+  await heading(page, CONFIRM);
+});
 
 await step(
   "500 行を超える表を取り込んでから「戻る」で列まで戻っても、残りの行の数が合う。残りがあるまま離れようとすると、ブラウザが確かめる",
@@ -258,13 +236,10 @@ await step(
     assert.deepEqual(await sums(), { total: 500, fresh: 0, restored: 0, known: 500, bad: 0 });
     await run();
     await heading(page, DONE);
-    const asked = [];
-    page.once("dialog", (dialog) => {
-      asked.push(dialog.type());
-      void dialog.accept();
-    });
-    await page.goto(PATH);
-    assert.deepEqual(asked, ["beforeunload"]);
+    const { leave, stop } = asking();
+    await leave();
+    assert.deepEqual(stop(), ["beforeunload"]);
+    await heading(page, DONE);
     assert.equal(saved().length, 500);
   },
 );
@@ -305,12 +280,18 @@ await step(
     await page.goto(PATH);
     const error = page.locator("#file-error");
     assert.equal(await error.isVisible(), false);
+    await page.setInputFiles("#file", { name: "meibo.csv", mimeType: "text/csv", buffer: files["utf8.csv"] });
+    await page.waitForFunction(() => document.getElementById("text").value);
+    // 同じ名前のファイルを直して選び直しても読み直せるように、選ぶ前に空にする
+    await Promise.all([page.waitForEvent("filechooser"), page.click("#file")]);
+    assert.equal(await page.inputValue("#file"), "");
     const buffer = Buffer.from("504b0304140006000800", "hex");
     await page.setInputFiles("#file", { name: "meibo.xlsx", mimeType: "application/octet-stream", buffer });
     await becomes(
       error,
       "このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。",
     );
+    assert.equal(await page.inputValue("#text"), "", "前のファイルの中身は、残さない");
   },
 );
 

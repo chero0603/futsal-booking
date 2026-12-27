@@ -15,7 +15,17 @@ import { managed } from "../../http/settings.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { messageBody } from "../../http/views/pages.ts";
-import { type Checked, checkRows, isRestored, listOf, peopleOf, seenOf, sentRows, sortOut } from "./people.ts";
+import {
+  type Checked,
+  checkRows,
+  isRestored,
+  listOf,
+  peopleOf,
+  readable,
+  seenOf,
+  sentRows,
+  sortOut,
+} from "./people.ts";
 import { againBody, columnsBody, dataBody, partBody, runBody } from "./views.ts";
 
 export const imports = new Hono<AppEnv>();
@@ -77,7 +87,7 @@ function columnsPage(c: C, o: OpenedFacility, sent: Sent, errors: FieldError[] =
   });
   const body = columnsBody({
     ...linksOf(o),
-    isHeaded,
+    heading: isHeaded ? first.filter(Boolean).join("・").slice(0, 60) : null,
     values: errors.length ? sent : guessColumns(isHeaded ? first : []),
     errors,
     sent: { text, skip: String(skip), first: String(skip + 1) },
@@ -119,7 +129,7 @@ const lineOf = ({ person: { name, phone, email, memberUntil } }: Checked, today:
   [name, phone, email, memberUntil && memberLabel(memberUntil, today)].filter(Boolean).join("　");
 
 /** 分けた人数。done は、取り込んだ後か（後なら、入った人を数える）。どの行も、上の 3 つのどれか 1 つに入る */
-function countsOf({ bad, entered, known, fresh }: ReturnType<typeof sortOut>, done: boolean) {
+function countsOf({ bad, entered, known, fresh, changed }: ReturnType<typeof sortOut>, done: boolean) {
   const [id, label, people] = done
     ? (["added", "入った人", entered] as const)
     : (["fresh", "新しく入る人", fresh] as const);
@@ -134,13 +144,21 @@ function countsOf({ bad, entered, known, fresh }: ReturnType<typeof sortOut>, do
       count: people.filter((v) => !v.person.phone).length,
     },
     { id: "known", label: "もう登録されている人（変えずに、とばします）", count: others },
+    { id: "changed", label: "もう登録されている人のうち、前に取り込んだ内容と違う人", count: changed },
     { id: "bad", label: "直しが要る人（直すまで、入りません）", count: bad.length },
   ];
 }
 const NOT_AGREED = "名簿を使う権限があることを確かめて、印を付けてください。";
 
+/** 送られた回の番号。形が違うか、確かめている間に取り消されていれば（その回には、もう入らない）、新しい番号 */
+async function runOf(c: C, o: OpenedFacility, sent: Sent) {
+  const run = z.uuid().safeParse(sent["run"]).data;
+  const isUsable = run && (sent["do"] === "run" || !(await c.var.store.imports.isCanceled(o.tenant.id, run)));
+  return isUsable ? run : crypto.randomUUID();
+}
+
 /** 確かめるか、取り込んで（do が run）、その分の画面を出す */
-async function partPage(c: C, o: OpenedFacility, sent: Sent, run: string) {
+async function partPage(c: C, o: OpenedFacility, sent: Sent) {
   const store = c.var.store.imports;
   const rows = sentRows(sent);
   if (rows.length > MAX_PART) return dataPage(c, o, "", errorOn("text", TOO_MANY));
@@ -150,9 +168,11 @@ async function partPage(c: C, o: OpenedFacility, sent: Sent, run: string) {
   const agreed = sent["agreed"] === "1";
   const errors = errorOn("agree", isRun && !agreed ? NOT_AGREED : null);
   const done = isRun && agreed;
-  if (done) await store.add(o.tenant.id, run, good, staffActor(c, o));
-  const found = await store.registered(o.tenant.id, run, good);
-  const sorted = sortOut(checked, found, run, (sent["earlier"] ?? "").split(","));
+  const run = await runOf(c, o, sent);
+  const runs = [run, ...(sent["earlier"] ?? "").split(",").filter((id) => id !== run)];
+  if (done) await store.add(o.tenant.id, runs, good, staffActor(c, o));
+  const found = await store.registered(o.tenant.id, runs, readable(checked));
+  const sorted = sortOut(checked, found, runs);
   const { bad, fresh, different } = sorted;
   const href = `${topOf(o)}/import/runs/${run}`;
   // 入れたのに入っていなければ、その回は、もう取り消してある
@@ -197,7 +217,7 @@ imports.post(
     if (sent["do"] === "columns") return columnsPage(c, o, sent);
     const errors = sent["rows"] === undefined ? columnErrors(sent) : [];
     if (errors.length) return columnsPage(c, o, sent, errors);
-    return partPage(c, o, sent, z.uuid().catch(crypto.randomUUID()).parse(sent["run"]));
+    return partPage(c, o, sent);
   }),
 );
 

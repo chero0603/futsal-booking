@@ -64,10 +64,22 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     byStaff: () => customers.match("t1", { name: customer.name, phone: customer.phone, email: null }),
     registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
     // 名簿の取り込みでは、送られた人の数だけ引く
-    imported: () => imports.registered("t1", "r1", people),
-    add: () => imports.add("t1", "r1", people, STAFF),
+    imported: () => imports.registered("t1", ["r1", "r2"], people),
+    add: () => imports.add("t1", ["r1", "r2"], people, STAFF),
   };
   for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
+});
+
+test("名簿を取り込んだ回を見て、取り消すときは、ほかの回と、ほかの施設の人を読まない", async () => {
+  const { imports, check } = await opened();
+  const reads = {
+    list: () => imports.list("t1"),
+    find: () => imports.find("t1", "r1"),
+    isCanceled: () => imports.isCanceled("t1", "r1"),
+    cancel: () => imports.cancel("t1", "r1", STAFF),
+  };
+  for (const [name, read] of Object.entries(reads))
+    await check(name, read, ["i|p|customer|importRun", "importId|tenantId|id"]);
 });
 
 test("毎晩の、営業時間の控えは、コートと日が増えても、流す文も、受け取る行も、渡す値も増えない。料金は、コートで引く", async () => {

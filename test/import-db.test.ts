@@ -24,7 +24,7 @@ function open() {
   const { imports } = f;
   return {
     ...f,
-    add: (list: Imported[], run = RUN, tenantId = "t1") => imports.add(tenantId, run, list, STAFF),
+    add: (list: Imported[], run = RUN, tenantId = "t1") => imports.add(tenantId, [run], list, STAFF),
     cancel: (run = RUN, tenantId = "t1") => imports.cancel(tenantId, run, STAFF),
     /** 登録されている人の名前 */
     names: () => f.rows("customer", "name").flat(),
@@ -42,7 +42,7 @@ function open() {
 type Db = ReturnType<typeof open>;
 /** 登録されている人が入った行目と、回 */
 const found = async ({ imports }: Db, list: Imported[], run = RUN, tenantId = "t1") =>
-  (await imports.registered(tenantId, run, list)).map(({ n, importId }) => [n, importId]);
+  (await imports.registered(tenantId, [run], list)).map(({ n, importId }) => [n, importId]);
 
 test("取り込むと、名前・連絡先・期限が入る。同じ 100 件を送り直しても、二重に入らず、記録も増えない", async () => {
   const f = open();
@@ -89,14 +89,14 @@ test("送り直すまでにスタッフが直していても、二重に入ら�
   const saved = f.saved();
   await f.add(people(2, 3));
   assert.deepEqual(f.saved(), saved);
-  assert.deepEqual(await f.imports.registered("t1", RUN, people(2, 3)), [
+  assert.deepEqual(await f.imports.registered("t1", [RUN], people(2, 3)), [
     { n: "2", id: "r1-2", importId: RUN, isSame: false },
     { n: "3", id: "r1-3", importId: RUN, isSame: true },
   ]);
   // 名前・電話番号・アドレス・期限の、どれが違っても分かる
   const changes = [{ name: "別名" }, { phone: "0399999999" }, { email: "a@example.jp" }, { memberUntil: UNTIL }];
   for (const over of changes)
-    assert.equal((await f.imports.registered("t1", RUN, [person(3, over)]))[0]?.isSame, false, JSON.stringify(over));
+    assert.equal((await f.imports.registered("t1", [RUN], [person(3, over)]))[0]?.isSame, false, JSON.stringify(over));
 });
 
 test("もう登録されている人（アドレスか、電話番号と名前が同じ人）は、とばし、何も変えない", async () => {
@@ -181,11 +181,48 @@ test("表の中の同じ人の見つけ方は、登録されている人の見�
     const twinOf = sameFinder();
     for (const one of list) {
       const twin = twinOf({ ...one, name: bareName(one.name), email: one.email ?? "" });
-      const [registered] = await f.imports.registered("t1", "r2", [one]);
+      const [registered] = await f.imports.registered("t1", ["r2"], [one]);
       assert.equal(twin && `r1-${twin.n}`, registered?.id ?? null, JSON.stringify(list));
       await f.add([one]);
     }
   }
+});
+
+test("同じ表を前に取り込んだ回の、同じ行の人は、内容が違っても、二重に入れず、前のままにする", async () => {
+  const f = open();
+  await f.add(people(2, 3));
+  const list = [person(2, { name: "前田" }), person(3), person(4)];
+  const runs = ["r2", RUN];
+  assert.deepEqual(await f.imports.registered("t1", runs, list), [
+    { n: "2", id: "r1-2", importId: RUN, isSame: false },
+    { n: "3", id: "r1-3", importId: RUN, isSame: true },
+  ]);
+  await f.imports.add("t1", runs, list, STAFF);
+  assert.deepEqual(f.rows("customer", "id", "name"), [
+    ["r1-2", "人 2"],
+    ["r1-3", "人 3"],
+    ["r2-4", "人 4"],
+  ]);
+  assert.equal(f.audit().at(-1)?.at(-1), "1 人");
+  // ほかの施設の回を送っても、その人は見えず、入るはずの人も減らない
+  assert.deepEqual(await f.imports.registered("t2", runs, list), []);
+  await f.imports.add("t2", ["r3", RUN], list, STAFF);
+  assert.equal(f.rows("customer", "id", "tenantId").filter(([, tenantId]) => tenantId === "t2").length, 3);
+});
+
+test("回が取り消してあるかを引ける。無い回と、ほかの施設の回は、取り消していないとする", async () => {
+  const f = open();
+  await f.add(people(2));
+  assert.equal(await f.imports.isCanceled("t1", RUN), false);
+  await f.cancel();
+  assert.deepEqual(
+    [
+      await f.imports.isCanceled("t1", RUN),
+      await f.imports.isCanceled("t2", RUN),
+      await f.imports.isCanceled("t1", "x"),
+    ],
+    [true, false, false],
+  );
 });
 
 test("100 件は、すべて入るか、1 人も入らないかのどちらか", async () => {
@@ -274,21 +311,69 @@ test("取り込んだ人が会員になって退会していたら、空にな�
   assert.deepEqual(f.rows("customer", "id").flat(), ["r1-3"]);
 });
 
-test("会員がアドレスを変えて、取り込んだ人の行が、その会員の行にまとまっても、取り込んだ人だったことが残り、取り消しで消えない", async () => {
+/** 会員 u1（old@example.jp）と、その施設 tenantId のお客さんの行 */
+function addMember({ db, addUser }: Db, over: { tenantId?: string; phone?: string; memberUntil?: string } = {}) {
+  const { tenantId = "t1", phone = "09011111111", memberUntil = null } = over;
+  if (tenantId === "t1") addUser("u1", "old@example.jp");
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "userId", "email", "name", "phone", "memberUntil", "createdAt")
+     VALUES (?, ?, 'u1', 'old@example.jp', '本人', ?, ?, '')`,
+  ).run(`mine-${tenantId}`, tenantId, phone, memberUntil);
+}
+/** 会員がアドレスを変えて、new@example.jp の行とまとまる */
+const moveMember = ({ db }: Db) => db.exec(`UPDATE "user" SET "email" = 'new@example.jp' WHERE "id" = 'u1'`);
+
+test("会員がアドレスを変えて、取り込んだ人の行が、その会員の行にまとまっても、取り込んだ人だったことが残り、取り消しで消えない。ほかの施設の行には付かない", async () => {
   const f = open();
-  f.addUser("u1", "old@example.jp");
-  f.db.exec(`INSERT INTO "customer" ("id", "tenantId", "userId", "email", "name", "phone", "createdAt")
-    VALUES ('mine', 't1', 'u1', 'old@example.jp', '本人', '09011111111', '')`);
-  const list = [person(2, { phone: "", email: "new@example.jp", memberUntil: UNTIL }), person(3)];
-  await f.add(list);
-  f.db.exec(`UPDATE "user" SET "email" = 'new@example.jp' WHERE "id" = 'u1'`);
-  assert.deepEqual(f.rows("customer", "id", "email", "importId", "memberUntil"), [
-    ["mine", "new@example.jp", RUN, UNTIL],
+  addMember(f);
+  addMember(f, { tenantId: "t2" });
+  await f.add([person(2, { phone: "", email: "new@example.jp", memberUntil: UNTIL }), person(3)]);
+  moveMember(f);
+  const merged = f.rows("customer", "id", "email", "importId", "memberUntil");
+  assert.deepEqual(merged, [
+    ["mine-t1", "new@example.jp", RUN, UNTIL],
+    ["mine-t2", "new@example.jp", null, null],
     ["r1-3", null, RUN, null],
   ]);
   assert.deepEqual(await f.count(), { canceled: false, count: 2, kept: 1 });
   await f.cancel();
-  assert.deepEqual(f.rows("customer", "id").flat(), ["mine"]);
+  assert.deepEqual(
+    f.rows("customer", "id", "name").map(([id]) => id),
+    ["mine-t1", "mine-t2"],
+  );
+  f.db.exec(`DELETE FROM "tenant" WHERE "id" = 't1'`);
+  assert.deepEqual(f.rows("customer", "id").flat(), ["mine-t2"]);
+});
+
+test("取り込んだ人どうしが、会員のアドレスの変更でまとまっても、先に入った回のまま", async () => {
+  const f = open();
+  addMember(f);
+  await f.add([person(2, { email: "new@example.jp" })]);
+  f.db.exec(
+    `INSERT INTO "importRun" ("id", "tenantId", "createdAt") VALUES ('r0', 't1', ''); UPDATE "customer" SET "importId" = 'r0' WHERE "id" = 'mine-t1'`,
+  );
+  moveMember(f);
+  assert.deepEqual(f.rows("customer", "id", "importId"), [["mine-t1", "r0"]]);
+});
+
+test("会員のアドレスの変更で、電話番号の無い人とまとまっても、分かっている電話番号は消えない。どちらにもあれば、期限の遅いほうの番号", async () => {
+  const cases: [mine: Parameters<typeof addMember>[1], imported: Partial<Imported>, phone: string][] = [
+    [{}, { phone: "", memberUntil: UNTIL }, "09011111111"],
+    [{ phone: "", memberUntil: UNTIL }, { phone: "0312345678" }, "0312345678"],
+    [{}, { phone: "0312345678", memberUntil: UNTIL }, "0312345678"],
+    [{ memberUntil: UNTIL }, { phone: "0312345678" }, "09011111111"],
+  ];
+  for (const [mine, imported, phone] of cases) {
+    const f = open();
+    addMember(f, mine);
+    await f.add([person(2, { email: "new@example.jp", ...imported })]);
+    moveMember(f);
+    const merged = f.rows("customer", "id", "phone", "email", "memberUntil");
+    assert.deepEqual(merged, [["mine-t1", phone, "new@example.jp", UNTIL]]);
+    // 退会すれば、番号も消える
+    f.db.exec(`DELETE FROM "user"`);
+    assert.deepEqual(f.rows("customer", "name", "phone", "email"), [["", "", null]]);
+  }
 });
 
 test("取り消した回には、遅れて届いた分も入らない。1 人も届かないうちに取り消した回も同じ", async () => {
@@ -347,19 +432,22 @@ test("ほかの施設の回は、見えず、足せず、取り消せない", as
   assert.equal(f.audit().length, 1);
   assert.equal(await f.imports.find("t2", RUN), null);
   assert.deepEqual(await f.imports.list("t2"), []);
-  assert.deepEqual(await f.imports.registered("t2", RUN, people(2)), []);
+  assert.deepEqual(await f.imports.registered("t2", [RUN], people(2)), []);
 });
 
 test("回の一覧は、新しい順に 20 回まで。取り消した回も出す", async () => {
   const f = open();
   const at = (minute: number) => new Date(Date.UTC(2026, 11, 27, 0, minute));
-  for (let i = 1; i <= 21; i++) await f.imports.add("t1", `r${i}`, people(i, i + 100), STAFF, at(i));
+  for (let i = 1; i <= 21; i++) await f.imports.add("t1", [`r${i}`], people(i, i + 100), STAFF, at(i));
   await f.cancel("r21");
+  // 続きの人を足しても、回の時刻と順は変わらず、直した人も数える
+  await f.imports.add("t1", ["r20"], people(300), STAFF, at(50));
+  f.db.exec(`UPDATE "customer" SET "name" = '直した' WHERE "id" = 'r20-300'`);
   const list = await f.imports.list("t1");
   assert.equal(list.length, 20);
   assert.deepEqual(list.slice(0, 2), [
     { id: "r21", createdAt: at(21), canceled: true, count: 0 },
-    { id: "r20", createdAt: at(20), canceled: false, count: 2 },
+    { id: "r20", createdAt: at(20), canceled: false, count: 3 },
   ]);
   assert.equal(list.at(-1)?.id, "r2");
 });

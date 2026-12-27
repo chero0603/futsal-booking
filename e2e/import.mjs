@@ -1,0 +1,93 @@
+// 名簿の取り込みの e2e の部品（施設「とりこみ」とスタッフを足す、表を作る、取り込みの画面を進める）。29-import.mjs・29-import-stop.mjs が使う
+import { addFacility, heading, openAs, press, WIDE } from "./facility.mjs";
+import { B, db, q } from "./harness.mjs";
+
+export const ADMIN = "torikomi-admin@example.com";
+addFacility("torikomi", "とりこみフットサル", [{ email: ADMIN, role: "admin" }]);
+export const PATH = `${B}/staff/t/torikomi/import/customers`;
+export const [START, COLUMNS, CONFIRM, DONE] = [
+  "お客さんの名簿を取り込む",
+  "どの列に、何が入っていますか",
+  "この内容で取り込みますか",
+  "取り込みました",
+];
+
+export const HEADINGS = "お名前\t電話番号\tメール\t備考\n";
+/** 表の n 行目の人。電話番号は、先頭の 0 が消えている。備考の 1 つおきに、改行と引用符が入っている */
+export const rowOf = (n, name = `名簿 ${n}`) =>
+  `${name}\t90${String(n).padStart(8, "0")}\t\t${n % 2 ? '"1 行目\n""2"" 行目"' : ""}\n`;
+/** 連絡先の無い人（直しが要る） */
+export const LOST = "連絡先 なし\t\t\t\n";
+/** 2 行目からの count 人の表。over は、n 行目を差し替えるもの */
+export const tableOf = (count, over = {}) =>
+  HEADINGS + Array.from({ length: count }, (_, i) => over[i + 2] ?? rowOf(i + 2)).join("");
+export const saved = () =>
+  q(`SELECT "name", "phone", "email" FROM "customer" WHERE "tenantId" = 'torikomi' ORDER BY "createdAt", rowid`);
+export const clear = () => db.exec(`DELETE FROM "customer" WHERE "tenantId" = 'torikomi'; DELETE FROM "importRun"`);
+
+/** 管理者で開いた画面と、その進め方。前のファイルで入れた人は、消しておく */
+export async function openImport(browser) {
+  clear();
+  const { client, page } = await openAs(browser, ADMIN, WIDE);
+  /** 取り込みの画面から送ったもの */
+  const sent = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url() === PATH) sent.push(new URLSearchParams(request.postData()));
+  });
+  async function paste(text) {
+    await page.goto(PATH);
+    await page.fill("#text", text);
+    await press(page, "次へ");
+    await heading(page, COLUMNS);
+  }
+  return {
+    client,
+    page,
+    /** 前に見てから送ったもの（do） */
+    doing: () => sent.splice(0).map((body) => body.get("do")),
+    /** 画面の人数 */
+    sums: () =>
+      page
+        .locator("[data-sum]:visible")
+        .evaluateAll((all) => Object.fromEntries(all.map((el) => [el.dataset.sum, Number(el.textContent)]))),
+    /** 表を貼り付けて、列を合わせる画面まで進む */
+    paste,
+    /** 確認の画面まで進む */
+    confirm: async (text) => {
+      await paste(text);
+      await press(page, "次へ");
+      await heading(page, CONFIRM);
+    },
+    run: async () => {
+      await page.check("#agreed");
+      await press(page, "取り込む");
+    },
+    /** この取り込みを取り消す link を押し、開いた新しいタブで取り消す。text は、そのタブの文 */
+    cancelInTab: async (link) => {
+      const [tab] = await Promise.all([page.waitForEvent("popup"), link.click()]);
+      await tab.waitForLoadState();
+      const text = await tab.locator("main").innerText();
+      await press(tab, "この取り込みを取り消す");
+      await heading(tab, "この回は、取り消しました");
+      await tab.close();
+      return text;
+    },
+    /** 離れてよいかを、ブラウザが確かめた回数を数え始める。離れない */
+    asking: () => {
+      const asked = [];
+      const onDialog = (dialog) => {
+        asked.push(dialog.type());
+        void dialog.dismiss();
+      };
+      page.on("dialog", onDialog);
+      return {
+        /** 離れようとする */
+        leave: () => page.goto(PATH).catch(() => {}),
+        stop: () => {
+          page.off("dialog", onDialog);
+          return asked;
+        },
+      };
+    },
+  };
+}

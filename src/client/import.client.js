@@ -28,6 +28,8 @@
   const screens = [{ table: null, at: 0 }];
   let step = 0;
   let isBusy = false;
+  /** CSV を書き出しているところ（ブラウザは画面を離れると数えるが、離れない） */
+  let isSaving = false;
 
   // ---------- 送るもの ----------
 
@@ -139,7 +141,6 @@
   }
 
   addEventListener("popstate", ({ state }) => {
-    // 誤りの一覧から欄へ移ったときは、state が無い
     if (!state || state.step === step) return;
     // 送っている間は、動かさない
     if (isBusy) return history.go(step - state.step);
@@ -151,14 +152,19 @@
 
   // ---------- 送る ----------
 
-  /** 途中で止まったことを知らせる。why は、わけ（data-why） */
+  /** 途中で止まったことを知らせる。why は、わけ（data-why）。直した内容が送られないまま進まないよう、欄は「続ける」まで使えなくしておく */
   function stop(why, { pages, isRun }) {
     const box = find("[data-stop]");
     for (const text of findAll("[data-why]", box)) text.hidden = text.dataset.why !== why;
     const entered = find("[data-entered]");
     if (entered && isRun) {
       const counts = pages.map((page) => Number(find("[data-sum=added]", page)?.textContent ?? 0));
-      find("b", entered).textContent = counts.reduce((sum, n) => sum + n, 0);
+      // 結果の画面から送り直しているときは、もう入っている人数を下回らない
+      const already = Number(find("[data-sum=added]")?.textContent ?? 0);
+      find("b", entered).textContent = Math.max(
+        already,
+        counts.reduce((sum, n) => sum + n, 0),
+      );
       entered.hidden = false;
     }
     box.hidden = false;
@@ -196,22 +202,32 @@
     }
     isBusy = false;
     status.hidden = true;
-    for (const form of findAll("form")) form.inert = false;
     if (last.why) return stop(last.why, work);
+    for (const form of findAll("form")) form.inert = false;
     screens[step].work = null;
     if (!last.moved) return show(pages, next);
     screens[step].table = null;
     location.assign(last.moved);
   }
 
+  /** 欄を直したのに「続きを確かめる」が押されたら、1 回目は、まだ入っていないことを知らせて止める */
+  function isUnsent(form) {
+    const notice = find("[data-unsent]", form);
+    const isEdited = [...form.elements].some((el) => el.type === "text" && el.value !== el.defaultValue);
+    if (!isEdited || !notice.hidden) return false;
+    notice.hidden = false;
+    return true;
+  }
+
   document.addEventListener("submit", (event) => {
     const { target: form, submitter } = event;
+    isSaving = form.id === "left";
     if (!form.matches("[data-import]")) return;
     const action = submitter.value;
     // このスクリプトが動く前に、フォームで送られていれば（表を持っていない）、そのままフォームで送り合う
     if (action !== "columns" && !screens[step].table) return;
     event.preventDefault();
-    if (isBusy) return;
+    if (isBusy || (action === "next" && isUnsent(form))) return;
     const { bodies, next } = workOf(form, action);
     const { runs } = next.table;
     if (action === "run") runs.add(form.elements.run.value);
@@ -222,8 +238,16 @@
     screens[step].work = { bodies, pages: [], next, isRun: action === "run" };
     void go();
   });
-  document.addEventListener("click", ({ target }) => {
+  document.addEventListener("click", (event) => {
+    const { target } = event;
     if (target.matches("[data-resume]")) void go();
+    // 同じ名前のファイルを直して選び直したときも、読み直す
+    if (target.matches("#file")) target.value = "";
+    // 誤りの一覧から欄へ移るときに、「戻る」の履歴を増やさない
+    if (target.matches("[data-error-summary] a")) {
+      event.preventDefault();
+      document.getElementById(target.hash.slice(1)).focus();
+    }
   });
   const readFile = async ({ target }) => {
     const [file] = target.files ?? [];
@@ -235,6 +259,10 @@
   document.addEventListener("change", (event) => void readFile(event));
   // 送っている間と、途中で止まったときと、取り込んだ後に表の行が残っているときは、画面を離れる前に確かめる
   addEventListener("beforeunload", (event) => {
+    if (isSaving) {
+      isSaving = false;
+      return;
+    }
     if (screens[step].work || (find("[data-next]") && restOf(screens[step]) > 0)) event.preventDefault();
   });
   history.replaceState({ step }, "");
