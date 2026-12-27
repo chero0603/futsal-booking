@@ -107,7 +107,8 @@ await step(
     await heading(page, CONFIRM);
     await run();
     await heading(page, DONE);
-    assert.deepEqual(await sums(), { total: 500, added: 499, known: 0, bad: 1 });
+    const done = await sums();
+    assert.deepEqual([done.total, done.added, done.known, done.bad], [500, 499, 0, 1]);
     await press(page, "続きを確かめる");
     await heading(page, START);
     assert.deepEqual(await errors(), [TOO_LONG]);

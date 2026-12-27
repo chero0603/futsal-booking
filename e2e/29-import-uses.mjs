@@ -261,39 +261,6 @@ await step(
   },
 );
 
-await step(
-  "取り込んでいる途中で、使えるコートが無くなっても、入った件数を出して止まる。コートを戻せば、続けて取り込める",
-  async () => {
-    clear();
-    const hide = db.prepare(`UPDATE "court" SET "hidden" = ? WHERE "tenantId" = 'torikomi'`);
-    await page.goto(CLOSURES);
-    await page.fill("#text", closuresOf(150));
-    await press(page, "次へ");
-    await heading(page, COLUMNS);
-    await press(page, "次へ");
-    await heading(page, NAMES);
-    await pick("表の「全館」", "すべてのコート");
-    await press(page, "次へ");
-    await heading(page, CONFIRM);
-    let count = 0;
-    const closeCourts = async (route) => {
-      if (route.request().method() === "POST" && ++count === 2) hide.run(1);
-      await route.fallback();
-    };
-    await page.route(CLOSURES, closeCourts);
-    await press(page, "取り込む");
-    const stop = page.locator("[data-stop]");
-    await stop.waitFor();
-    await page.locator("[data-least]").waitFor({ state: "hidden" });
-    assert.match(await textOf(stop), /^残りを受け付けられず、途中で止まりました。.* ここまでに、50 件が入りました。/);
-    hide.run(0);
-    await press(page, "続ける");
-    await heading(page, DONE);
-    await page.unroute(CLOSURES, closeCourts);
-    assert.deepEqual(await sums(), { total: 150, added: 150, bad: 0 });
-  },
-);
-
 await step("予約の確認と結果の画面が、390px と 320px でも、横にはみ出さない。直す欄を開いていても同じ", async () => {
   for (const width of [390, 320]) {
     clear();

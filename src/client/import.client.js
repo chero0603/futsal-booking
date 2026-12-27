@@ -253,7 +253,7 @@
   /** 残りを順に送り、終わったら出す */
   async function go() {
     const { work } = screens[step];
-    const { bodies, pages, next, isRun } = work;
+    const { bodies, pages, next } = work;
     const [status, box] = [find("[data-progress]"), find("[data-stop]")];
     isBusy = true;
     box.hidden = true;
@@ -266,8 +266,6 @@
       // 表の前の方の行と、同じ人や、重なる時間を、見つけられるように
       body.set("seen", [...next.known, ...pages.map((page) => find("[data-seen]", page)?.value)].join("\n"));
       last = await send(body).catch(() => ({ why: "offline" }));
-      // 取り込んでいる途中なら、前の分は入っているので、画面を替えずに、入った数を出して止まる
-      if (last.isOnly && isRun && pages.length) last = { why: "refused" };
       if (last.page) pages.push(last.page);
     }
     isBusy = false;
