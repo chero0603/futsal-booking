@@ -10,7 +10,7 @@ import { recordIfChanged } from "./audit-log.ts";
 import { occupy, withNewCode } from "./bookings.ts";
 import { PARTS, unlessTaken } from "./court-uses.ts";
 import { sameCustomer } from "./customers.ts";
-import { AS_BOOKED, closeRun, closuresOf, isOpen, startRun } from "./imports.ts";
+import { AS_BOOKED, closeRun, closuresOf, isOpen, type RunKind, startRun } from "./imports.ts";
 import { date, json } from "./rows.ts";
 
 /** 表の n 行目の、コートと時間 */
@@ -25,7 +25,7 @@ export type ImportedClosure = Placed & { note: string };
 /** 送られた行（json_each の r）の値を引く式 */
 const of = (name: keyof ImportedBooking | "after" | "who" | "code") => `(r."value" ->> '${name}')`;
 /** 送られた行のコート（courtIds） */
-const COURTS = `(SELECT "value" FROM json_each(r."value" -> 'courtIds'))`;
+export const COURTS = `(SELECT "value" FROM json_each(r."value" -> 'courtIds'))`;
 /** 送られた行の人と、同じお客さんの行の ID（スタッフが入れる予約と同じ見分け方） */
 const SAME = sameCustomer({
   email: of("email"),
@@ -35,7 +35,7 @@ const SAME = sameCustomer({
   byStaff: "1",
 });
 /** コート（courts の条件に合うもの）の使う面が、送られた行の時間に、どれも空いているか（トリガー courtUse_no_overlap と同じ見方） */
-const isFree = (courts: string) => `NOT EXISTS (
+export const isFree = (courts: string) => `NOT EXISTS (
   SELECT 1 FROM "court" c, ${PARTS} WHERE c."tenantId" = ?1 AND c."id" ${courts}
     AND (SELECT "endAt" FROM "courtUse" WHERE "courtId" = part."value" AND "startAt" < ${of("endAt")}
       ORDER BY "startAt" DESC LIMIT 1) > ${of("startAt")})`;
@@ -49,7 +49,7 @@ const courtIds = json.pipe(z.array(z.string()));
  * n 行目と、時間の重なる相手。2 面以上を使う予約とイベントと、同じ時間の休業は、1 つに数える。courtIds は、予約なら借りているコート、
  * ほかは、行のコートと重なる面。count は、相手の数（返すのは、早いものから MAX_TAKEN まで）。だれの予約かは読まない
  */
-const takenRow = z.object({
+export const takenRow = z.object({
   n: z.string(),
   id: z.string(),
   what: z.enum(["booking", "event", "closure"]),
@@ -74,7 +74,7 @@ const TAKEN = `SELECT * FROM (
 ) WHERE "rank" <= ${MAX_TAKEN} ORDER BY "n", "rank"`;
 const DAY = 864e5;
 /** 相手を引く文。1 行は 24 時間までなので、始まりの 24 時間前より後の行だけを見る（court-uses.ts の within と同じ） */
-const takenBy = (db: D1Database, tenantId: string, rows: Placed[]) =>
+export const takenBy = (db: D1Database, tenantId: string, rows: Placed[]) =>
   db.prepare(TAKEN).bind(
     tenantId,
     JSON.stringify(
@@ -149,17 +149,28 @@ const ADD_BOOKINGS = `INSERT INTO "booking" ("id", "tenantId", "customerId", "co
   SELECT ?3 || '-' || ${of("n")}, ?1, p."id", ${of("courtId")}, ${of("startAt")}, ${of("endAt")}, ${of("kind")},
     ${of("price")}, ?5, ${of("teamName")}, ?6 AND NOT ${HIDES_TEAM}, ${of("memo")}, ${of("code")}, ?4, 'import', ?3, ?7
   FROM json_each(?2) r JOIN "customer" p ON p."id" = ${SAME} WHERE ${CAN_BOOK} RETURNING "id"`;
-const ADD_CLOSURES = `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note", "importId")
-  SELECT ?3 || '-' || ${of("n")} || '-' || part."value", ?1, part."value", ${of("startAt")}, ${of("endAt")}, r."value" ->> 'note', ?3
-  FROM json_each(?2) r CROSS JOIN "court" c ON c."tenantId" = ?1 AND c."id" IN ${COURTS} CROSS JOIN ${PARTS}
-  WHERE ${isOpen("closures", "?3")}
-    AND NOT EXISTS (SELECT 1 FROM "courtUse" WHERE ${closuresOf(`?3 || '-' || ${of("n")}`)}) AND ${isFree(`IN ${COURTS}`)}
-  GROUP BY r."key", part."value" RETURNING "id"`;
+/** 休業 rows のうち、いま空いている行を、回 run に入れて、入った面の ID を返す文。kind は、回の種類 */
+export const insertClosures = (
+  db: D1Database,
+  kind: RunKind,
+  [tenantId, run]: [string, string],
+  rows: ImportedClosure[],
+) =>
+  db
+    .prepare(
+      `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note", "importId")
+       SELECT ?3 || '-' || ${of("n")} || '-' || part."value", ?1, part."value", ${of("startAt")}, ${of("endAt")}, r."value" ->> 'note', ?3
+       FROM json_each(?2) r CROSS JOIN "court" c ON c."tenantId" = ?1 AND c."id" IN ${COURTS} CROSS JOIN ${PARTS}
+       WHERE ${isOpen(kind, "?3")}
+         AND NOT EXISTS (SELECT 1 FROM "courtUse" WHERE ${closuresOf(`?3 || '-' || ${of("n")}`)}) AND ${isFree(`IN ${COURTS}`)}
+       GROUP BY r."key", part."value" RETURNING "id"`,
+    )
+    .bind(tenantId, JSON.stringify(rows), run);
 
 /** 表の中で、同じ人とみなす行のまとまり。アドレス、無ければ、電話番号と、空白を除いた名前 */
 const whoOf = ({ email, phone, name }: Person) => email ?? `${phone} ${bareName(name)}`;
 /** 入った行（ID が「回-行目」か「回-行目-面」のもの）の、行目 */
-const enteredIn = (run: string, results: unknown) => {
+export const enteredIn = (run: string, results: unknown) => {
   const ids = z.array(z.object({ id: z.string() })).parse(results ?? []);
   return new Set(ids.map(({ id }) => id.slice(run.length + 1).split("-")[0] ?? ""));
 };
@@ -277,7 +288,7 @@ export const importUseStore = (db: D1Database) => ({
   addClosures: async (tenantId: string, run: string, rows: ImportedClosure[], actor: Actor, now = new Date()) => {
     const saved = await unlessTaken(db, [
       startRun(db, "closures", tenantId, run, now),
-      db.prepare(ADD_CLOSURES).bind(tenantId, JSON.stringify(rows), run),
+      insertClosures(db, "closures", [tenantId, run], rows),
       recordIfChanged(db, "closure.import", actor, run, now, { detail: " 面", detailSql: "changes() || ?" }),
     ]);
     return enteredIn(run, saved?.[1]?.results);

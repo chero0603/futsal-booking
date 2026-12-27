@@ -7,21 +7,23 @@ import { recordIfChanged } from "./audit-log.ts";
 import { registeredRow } from "./customers.ts";
 import { all, date, flag, one } from "./rows.ts";
 
+/** 回（"importRun"）の種類。week は、「1 週間分を複製する」（week-copies.ts）で、取り込みではない */
+export type RunKind = ImportKind | "week";
 /** 回を作る文。もうあれば、何もしない */
-export const startRun = (db: D1Database, kind: ImportKind, tenantId: string, id: string, now: Date) =>
+export const startRun = (db: D1Database, kind: RunKind, tenantId: string, id: string, now: Date) =>
   db
     .prepare(
       'INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
     )
     .bind(id, tenantId, now.toISOString(), kind);
 /** 回（run で引く）に入れられるかの条件。施設（?1）の、同じ種類の、取り消していない回 */
-export const isOpen = (kind: ImportKind, run: string) =>
+export const isOpen = (kind: RunKind, run: string) =>
   `EXISTS (SELECT 1 FROM "importRun" WHERE "id" = ${run} AND "tenantId" = ?1 AND "kind" = '${kind}' AND "canceledAt" IS NULL)`;
 /**
  * 回を取り消す文。まだ 1 つも届いていない回も、後から届いた分が入らないように、取り消しておく。もう取り消してある回・ほかの施設の回・違う
  * 種類の回では、何もしない
  */
-export const closeRun = (db: D1Database, kind: ImportKind, tenantId: string, id: string, now: Date) =>
+export const closeRun = (db: D1Database, kind: RunKind, tenantId: string, id: string, now: Date) =>
   db
     .prepare(
       `INSERT INTO "importRun" ("id", "tenantId", "createdAt", "canceledAt", "kind") VALUES (?1, ?2, ?3, ?3, ?4)
