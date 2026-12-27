@@ -47,8 +47,8 @@ ${how.length ? html`<details class="how"><summary>数え方を見る</summary>${
 
 /** 大きな数と、その下の文 */
 type Total = { value: string; notes: string[] };
-const totalPart = ({ value, notes }: Total) => html`<p class="big">${value}</p>
-${notes.map((note) => html`<p class="hint">${note}</p>`)}`;
+const totalPart = ({ value, notes }: Total) => html`<div class="whole"><p class="big">${value}</p>
+${notes.map((note) => html`<p class="hint">${note}</p>`)}</div>`;
 
 /** 並びの 1 行。href があれば、名前を押せる。value は、右に出す数（無ければ空） */
 type Row = { name: string; href?: string; notes: string[]; value: string };

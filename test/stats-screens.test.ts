@@ -367,7 +367,7 @@ test("期間の文は、比べる画面にだけ、前の期間が出る。足�
   const away = (await tab.get(detail("away"))).text;
   assert.equal(
     intro(away),
-    "7月27日（月）〜10月24日（土）の 3 か月に 2 回以上来て、10月25日（日）〜12月23日（水）の 60 日は来ていない人は、いません。",
+    "7月27日（月）〜10月24日（土）の 3 か月に 2 回以上来て、10月25日（日）〜12月23日（水）の 60 日は来ていない人は、いません。 「受付」を付けた予約とイベントを、今日までの分で数えます。「数字」で選んだ期間では変わりません。",
   );
   assert.doesNotMatch(plain(away), /12月14日|前の期間/);
 });
@@ -579,8 +579,7 @@ test("はじめての人を押すと、足が遠のいた人が出て、名前�
   const [, , newcomers = []] = cardLinks(await get(tab));
   const page = await tab.get(newcomers[1] ?? "");
   assert.equal(screen(page).heading, "足が遠のいた人");
-  assert.match(intro(page.text), /の 60 日は来ていない人は、2 人です。$/);
-  assert.match(plain(page.text), /「数字」で選んだ期間では変わりません。/);
+  assert.match(intro(page.text), /の 60 日は来ていない人は、2 人です。/);
   assert.deepEqual(ranks(page.text), [
     ["佐藤 次郎 3 か月に 3 回 最後は 2026年10月13日", "山田 花子 3 か月に 2 回 最後は 2026年10月12日"],
   ]);

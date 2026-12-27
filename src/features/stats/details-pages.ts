@@ -309,22 +309,23 @@ async function awayPage(v: Asked): Promise<Shown> {
   const counted = { count: found.count, unit: "人" };
   const today = dateOf(v.now);
   const customers = `/staff/t/${v.o.tenant.id}/customers`;
+  const rows = found.people.map(({ id, name, visits, last }) => ({
+    name,
+    href: `${customers}/${id}`,
+    notes: [`3 か月に ${visits} 回`, `最後は ${longDate(last)}`],
+    value: "",
+  }));
   return {
     heading: DETAILS.away,
-    lead: [awayText(awayDays(today), found.count, today)],
+    lead: [
+      awayText(awayDays(today), found.count, today),
+      "「受付」を付けた予約とイベントを、今日までの分で数えます。「数字」で選んだ期間では変わりません。",
+    ],
     csv: listExport(v, counted, {
       text: "「お客さん」の「60 日来ていない」で書き出せます。",
       link: { href: `${customers}?lapsed=1`, label: "「60 日来ていない」のお客さんを見る" },
     }),
-    content: listSection({
-      note: "「受付」を付けた予約とイベントを、今日までの分で数えます。「数字」で選んだ期間では変わりません。",
-      rows: found.people.map(({ id, name, visits, last }) => ({
-        name,
-        href: `${customers}/${id}`,
-        notes: [`3 か月に ${visits} 回`, `最後は ${longDate(last)}`],
-        value: "",
-      })),
-    }),
+    content: rows.length ? listSection({ rows }) : html``,
     pages: pagesOf(v, counted, page),
     how: [
       "来店は、予約もイベントの申し込みも、1 件を 1 回と数えます。来た回数の多い順に並べています。60 日は、「お客さん」の「60 日来ていない」と同じ数え方です。",
