@@ -618,6 +618,151 @@ test("料金は、予約が入るお客さんで決まる。表のほかの行�
   assert.deepEqual((await enter(reversed, "2027-01-05")).slice(1), [["06", 14000, ...member]]);
 });
 
+/** 前からいる、アドレスの無いメンバーと、その人の新しいアドレス */
+const SABURO = { name: "前田 三郎", phone: "09011112222" };
+const NEW_MAIL = "new@example.jp";
+const addSaburo = ({ db }: App) =>
+  db.exec(`INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "memberUntil", "createdAt")
+    VALUES ('c1', 't1', NULL, '${SABURO.phone}', '${SABURO.name}', 1, '2027-03-31', '')`);
+/** 予約の、料金とお客さんの名前（日の順に） */
+const charged = (app: App) => booked(app).map(([, price, name]) => `${String(price)} ${String(name)}`);
+/** 画面が、表の後の分に渡すもの（id は、裏で分けて送るときは seen、次の 500 行に進むときは known） */
+const carried = ({ text }: Res, id: "seen" | "known") =>
+  unescape(new RegExp(`data-${id} value="([^"]*)"`).exec(text)?.[1] ?? "");
+/**
+ * 画面のスクリプトと同じに、表を分けて（parts）送る。裏で 50 行ずつに分けるときは、すべて確かめてから、同じ回に続けて取り込む。isNext なら、
+ * 次の 500 行に進むときで、取り込み終わってから、次を確かめて、別の回に取り込む。before は、はじめの分を取り込む前にすること
+ */
+async function inParts(tab: Tab, parts: Partial<typeof BOOKING>[][], isNext: boolean, before = () => {}) {
+  const { text: _, ...columns } = sentOf((await named(tab, BOOKINGS, tableOf(...parts.flat()))).text);
+  const [confirms, dones, runs]: [Res[], Res[], string[]] = [[], [], []];
+  const seenIn = (pages: Res[]) => pages.map((page) => carried(page, isNext ? "known" : "seen")).join("\n");
+  const check = async (i: number) => {
+    const first = String(2 + parts.slice(0, i).flat().length);
+    const seen = seenIn(isNext ? dones : confirms);
+    const sent = { ...columns, text: tableOf(...(parts[i] ?? [])), first, seen, earlier: runs.join(), do: "check" };
+    confirms.push(await tab.post(BOOKINGS, sent));
+  };
+  const enterPart = async (i: number) => {
+    const { run = "", ...sent } = sentOf(confirms[i]?.text ?? "");
+    if (isNext || !i) runs.push(run);
+    if (!i) before();
+    const over = { ...AGREED, run: runs.at(-1) ?? "", seen: seenIn(dones), earlier: runs.join(), do: "run" };
+    dones.push(await tab.post(BOOKINGS, { ...sent, ...over }));
+  };
+  if (!isNext) for (const i of parts.keys()) await check(i);
+  for (const i of parts.keys()) {
+    if (isNext) await check(i);
+    await enterPart(i);
+  }
+  return { confirms, dones, runs };
+}
+
+test("どこで分けて送っても、表の中でアドレスが同じ行は、上の行と同じ人の予約になり、料金も確認の画面のとおりになる", async (t) => {
+  const [saburo, same] = [
+    { ...SABURO, email: NEW_MAIL },
+    { name: "前田", phone: "", email: NEW_MAIL },
+  ];
+  const other = { name: "鈴木", phone: "0355556666" };
+  const [member, visitor, another] = ["14000 前田 三郎", "16000 前田", "16000 鈴木"];
+  const cases: [Partial<typeof BOOKING>[], string[]][] = [
+    [
+      [saburo, same, same],
+      [member, member, member],
+    ],
+    // 同じアドレスの人が上にいれば、番号と名前が同じメンバーの料金にはならない
+    [
+      [same, saburo, saburo],
+      [visitor, visitor, visitor],
+    ],
+    [
+      [other, saburo, { ...other, email: "suzuki@example.jp" }, same],
+      [another, member, another, member],
+    ],
+  ];
+  for (const [people, expected] of cases)
+    for (const isNext of [false, true])
+      for (const at of people.keys()) {
+        const { app, tab } = await manager(t);
+        addSaburo(app);
+        const list = people.map((one, i) => ({ ...one, date: `2027/1/${i + 5}` }));
+        const parts = [list.slice(0, at), list.slice(at)].filter((part) => part.length);
+        const { confirms, dones, runs } = await inParts(tab, parts, isNext);
+        const why = `${JSON.stringify(people)} を、${isNext ? "次の 500 行に進んで" : "裏で"}、${at} 件の後で分ける`;
+        assert.deepEqual(charged(app), expected, why);
+        assert.equal(rows(app, "customer").length, new Set([member, ...expected]).size, why);
+        const [asked, entered] = [
+          confirms.flatMap(({ text }) => listed(text, "fresh")),
+          dones.flatMap(({ text }) => listed(text, "added")),
+        ];
+        assert.deepEqual([asked.length, asked], [people.length, entered], why);
+        // 同じ表を、もう一度確かめる
+        const page = await named(tab, BOOKINGS, tableOf(...list));
+        const again = await sendBookings(tab, page, "check", { earlier: runs.join() });
+        assert.deepEqual(sums(again.text), { total: people.length, fresh: 0, known: people.length, bad: 0 }, why);
+        t.mock.timers.reset();
+      }
+});
+
+test("アドレスの同じ行を、後から直して取り込んでも、もう入っている上の行と同じ人の予約になる", async (t) => {
+  const list = [
+    { ...SABURO, email: NEW_MAIL },
+    { name: "前田", phone: "", email: NEW_MAIL, date: "2027/1/6", start: "xx" },
+  ];
+  for (const parts of [[list], [list.slice(0, 1), list.slice(1)]]) {
+    const { app, tab } = await manager(t);
+    addSaburo(app);
+    const { dones } = await inParts(tab, parts, false);
+    assert.deepEqual(charged(app), ["14000 前田 三郎"]);
+    // 直して、はじめの分から送り直す
+    const seen: string[] = [];
+    for (const page of dones) {
+      const again = await sendBookings(tab, page, "run", { "3-start": "19:00", seen: seen.join("\n") });
+      seen.push(carried(again, "seen"));
+    }
+    assert.deepEqual(charged(app), ["14000 前田 三郎", "14000 前田 三郎"]);
+    t.mock.timers.reset();
+  }
+});
+
+test("アドレスの同じ行が上にあっても、入らなければ、番号と名前で結ぶ。もう終わった行と、確かめた後に枠が埋まった行", async (t) => {
+  const same = { name: "前田", phone: "", email: NEW_MAIL };
+  const saburo = { ...SABURO, email: NEW_MAIL, date: "2027/1/6" };
+  const { app, tab } = await manager(t);
+  addSaburo(app);
+  const over = await inParts(tab, [[{ ...same, date: "2026/12/1" }, saburo]], false);
+  assert.deepEqual(sums(over.dones[0]?.text ?? ""), { total: 2, added: 1, bad: 0, over: 1 });
+  assert.deepEqual(charged(app), ["14000 前田 三郎"]);
+  for (const isNext of [false, true]) {
+    t.mock.timers.reset();
+    const g = await manager(t);
+    addSaburo(g.app);
+    const taken = () => beforeBatch(g.app, 'INTO "booking"', () => book(g.tab, { date: "2027-01-05", name: "先の人" }));
+    const { dones } = await inParts(g.tab, [[same], [saburo]], isNext, taken);
+    assert.deepEqual(
+      dones.map(({ text }) => sums(text)["added"]),
+      [0, 1],
+    );
+    assert.deepEqual(charged(g.app).slice(1), ["14000 前田 三郎"]);
+  }
+});
+
+test("表の後の分に渡すお客さんは、登録していないアドレスの行だけ", async (t) => {
+  const { app, tab } = await manager(t);
+  addSaburo(app);
+  app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "createdAt")
+    VALUES ('c2', 't1', 'taro@example.jp', '', '太郎', '')`);
+  const list = [{ ...SABURO, email: NEW_MAIL }, { email: "taro@example.jp" }, { email: "hana@example.jp" }, {}];
+  const parts = [list.map((one, i) => ({ ...one, date: `2027/1/${i + 5}` }))];
+  const { confirms, dones } = await inParts(tab, parts, false);
+  /** 渡すアドレス */
+  const mails = (page: Res | undefined, id: "seen" | "known") =>
+    page && [...carried(page, id).matchAll(/\S+@\S+/g)].map(([mail]) => mail);
+  assert.deepEqual(mails(confirms[0], "seen"), [NEW_MAIL, "hana@example.jp"]);
+  // 取り込むと、足した人のアドレスは登録される
+  assert.deepEqual([mails(dones[0], "seen"), mails(dones[0], "known")], [[NEW_MAIL], [NEW_MAIL]]);
+});
+
 test("チーム名を表に出さない施設では、チーム名がスケジュール表に出るとは書かない", async (t) => {
   const { app, tab } = await manager(t);
   app.db.exec(`UPDATE "facility" SET "showTeam" = 0`);
@@ -972,19 +1117,22 @@ test("取り込んだ後に、お客さんの列を選び直して送ると、�
     { date: "2027/1/8", name: "前田四郎", phone: "09033334444", email: "shiro@example.jp" },
     { date: "2027/1/9", name: "佐藤 花子", phone: "0355556666" },
     { date: "2027/1/10", name: "佐藤 花子", phone: "0355556666", email: "hana@example.jp" },
+    // 前からいる人の予約にした行（5 行目）と、アドレスだけが同じ
+    { date: "2027/1/11", name: "前田", phone: "", email: "shiro@example.jp" },
   ];
   const confirm = await confirmed(tab, BOOKINGS, tableOf(...list));
   const done = await sendBookings(tab, confirm, "run", AGREED);
-  assert.deepEqual(sums(done.text), { total: 6, added: 6, bad: 0 });
+  assert.deepEqual(sums(done.text), { total: 7, added: 7, bad: 0 });
   const earlier = runOf(done.text).slice(RUNS.length).replace(/\?.*/, "");
   /** n 番目の行を over のとおりにした表を、もう一度確かめたときの、内容の違う件数 */
   const changed = async (over: Partial<typeof BOOKING> = {}, n = 0) => {
     const page = await named(tab, BOOKINGS, tableOf(...list.map((one, i) => (i === n ? { ...one, ...over } : one))));
     const again = await sendBookings(tab, page, "check", { earlier });
-    assert.equal(sums(again.text)["known"], 6);
+    assert.equal(sums(again.text)["known"], 7);
     return sums(again.text)["changed"] ?? 0;
   };
   assert.equal(await changed(), 0, "同じ内容");
+  assert.equal(await changed({ start: "xx" }, 3), 1, "上の行の時刻が、読めなくなった");
   const other = { name: "鈴木 一郎", email: "ichiro@example.jp" };
   for (const [n] of list.entries()) assert.equal(await changed(other, n), 1, `${n} 番目を、別の人に`);
   assert.equal(await changed({ name: "ヤマダ タロウ" }), 1, "名前だけ");
@@ -998,7 +1146,7 @@ test("取り込んだ後に、お客さんの列を選び直して送ると、�
   assert.equal(sums((await sendBookings(tab, found, "check", { earlier: before })).text)["changed"], 2);
 
   const again = await sendBookings(tab, await sendBookings(tab, confirm, "check"), "run", AGREED);
-  assert.deepEqual(sums(again.text), { total: 6, added: 6, bad: 0 });
+  assert.deepEqual(sums(again.text), { total: 7, added: 7, bad: 0 });
   const sent = await sendBookings(tab, confirm, "run", {
     ...AGREED,
     rows: sentOf(confirm.text)["rows"]?.replace("山田 太郎", "鈴木 一郎") ?? "",

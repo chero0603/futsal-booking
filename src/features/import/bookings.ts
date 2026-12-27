@@ -7,8 +7,8 @@ import {
   bookingRefusal,
   guessBookingColumns,
   guestLinker,
+  guestMark,
   hasUseHeadings,
-  isSameGuest,
   readAmount,
   toCsv,
 } from "../../domain/import.ts";
@@ -21,7 +21,7 @@ import { courtName } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { checkField, groupField } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { contactColumns, isRestored, readContact } from "./people.ts";
+import { contactColumns, isRestored, readContact, seenIn, seenOf } from "./people.ts";
 import { lineError, nameKey, reasonOf, type Sent, sentRows, type SheetOf } from "./sheet.ts";
 import {
   type Checked,
@@ -63,7 +63,7 @@ type Look = Awaited<ReturnType<Store["lookBookings"]>>;
 type Own = Look["own"][number];
 type Booking = Parameters<Store["addBookings"]>[2][number];
 /**
- * amount は、表に書いてあった金額。無ければ null で、いまの料金表の金額にする。それと、結ぶお客さん（customerId と who）は、入れられる行が
+ * amount は、表に書いてあった金額。無ければ null で、いまの料金表の金額にする。それと、結ぶお客さん（customerId・who・known）は、入れる行が
  * 決まってから入れる（linked）
  */
 type Entry = Booking & { amount: number | null };
@@ -137,27 +137,47 @@ const checker =
     // 料金の無い時間なら、料金の種類が違うのかもしれない
     const shows = refusal?.field === "start" ? [...time.shows, "kindId"] : time.shows;
     if (!span || !court || !kind || errors.length) return { row, span, isOver, errors, shows, use: null };
-    const entry = { ...content, courtId: court.id, kind: kind.id, ...periodOf(span), customerId: null, who: n };
+    const place = { courtId: court.id, kind: kind.id, ...periodOf(span) };
+    const entry = { ...content, ...place, guestMark: guestMark(content), customerId: null, who: n, known: null };
     return { row, span, isOver, errors, shows, use: { entry, on: court.parts ?? [court.id], where: court.name } };
   };
+type Guest = Pick<Entry, "n" | "name" | "phone" | "email">;
+/** 表の前の分の行（seen）のうち、checked の行とアドレスが同じもの。アドレスごとに、いちばん上の 1 行 */
+function guestsBefore(checked: Checked<Row, Entry>[], seen: string): Guest[] {
+  const emails = new Set(checked.map(({ use }) => use?.entry.email));
+  // 前の分は 450 行あることもあるので、最後の値（アドレス）だけを見て、要る行だけを読む
+  const lines = seen.split("\n").filter((line) => emails.has(line.slice(line.lastIndexOf("\t") + 1)));
+  const guests = new Map<string, Guest>();
+  for (const guest of seenIn(lines)) if (!guests.has(guest.email)) guests.set(guest.email, guest);
+  return [...guests.values()];
+}
 /**
- * これから入れる行（fresh）を、お客さんと結ぶ。customers は、もう登録されている、同じ人。金額の書いていない行は、いまの料金表の、その人の
- * 金額にする。入れない行の人は足さないので、入れる行だけを渡す
+ * もう入っている行と、これから入れる行（list。表の上から順に）を、お客さんと結ぶ。before は、前の分の行（guestsBefore）、customers は、
+ * もう登録されている、同じ人。金額の書いていない行は、いまの料金表の、その人の金額にする。入れない行の人は足さないので、渡さない
  */
-function linked(fresh: Checked<Row, Entry>[], customers: Look["customers"], { courts }: Place) {
+function linked(list: Checked<Row, Entry>[], before: Guest[], customers: Look["customers"], { courts }: Place) {
   const rates = new Map(courts.map((court) => [court.id, court.rates]));
   const link = guestLinker(new Map(customers.map((one) => [one.n, one])));
-  const uses = fresh.flatMap(({ span, use, ...v }) =>
-    span && use ? [{ ...v, span, use, person: link(use.entry) }] : [],
+  for (const guest of before) link(guest);
+  const uses = list.flatMap(({ span, use, ...v }) =>
+    span && use && !v.isOver ? [{ ...v, span, use, person: link(use.entry) }] : [],
   );
   // 足す人のアドレスは、後の行で決まることがあるので、すべての行を結んでから読む
-  return uses.map(({ person: { customerId, who, email, memberUntil }, ...v }) => {
+  return uses.map(({ person: { customerId, who, known, email, memberUntil }, ...v }) => {
     const { courtId, kind, amount } = v.use.entry;
     const price = amount ?? quote(rates.get(courtId) ?? [], { ...v.span, kind, memberUntil }) ?? 0;
-    const entry = { ...v.use.entry, price, customerId, who, email: email ?? v.use.entry.email };
+    const entry = { ...v.use.entry, price, customerId, who, known, email: email ?? v.use.entry.email };
     return { ...v, use: { ...v.use, entry } };
   });
 }
+/**
+ * 結んだ行（linked）のうち、同じアドレスの後の行を、同じ人と結ぶのに要るものを、表の次の分に渡す形にする。登録してあるアドレスなら、DB で
+ * 分かるので要らない。取り込んだ後（done）は、足した人のアドレスも登録してある
+ */
+const guestsOf = (list: ReturnType<typeof linked>, done: boolean) =>
+  seenOf(
+    list.map(({ use }) => use.entry).filter(({ email, known }) => email && email !== known?.email && (known || !done)),
+  );
 
 /** 入っている予約が、送られた内容と同じか。料金は、表に書いてあるときだけ比べる。取り消してあれば、違うとする */
 const isSame = ({ entry }: Use<Entry>, [own]: Own[]) =>
@@ -166,8 +186,7 @@ const isSame = ({ entry }: Use<Entry>, [own]: Own[]) =>
   +own.startAt === +entry.startAt &&
   +own.endAt === +entry.endAt &&
   own.price === (entry.amount ?? own.price) &&
-  isSameGuest(entry, own) &&
-  (["courtId", "kind", "teamName", "memo"] as const).every((id) => own[id] === entry[id]);
+  (["courtId", "kind", "teamName", "memo", "guestMark"] as const).every((id) => own[id] === entry[id]);
 
 /** 入る（入った）予約の、一覧の文 */
 function lineOf(o: OpenedFacility, name: string, v: Period & Pick<Own, "courtId" | "kind" | "price" | "teamName">) {
@@ -234,19 +253,25 @@ export const bookings: SheetOf<Row> = {
     const { id: tenantId } = o.tenant;
     const place = placeOf(o);
     const { showTeam, courtFees: fees } = o.facility;
-    const look = (list: Checked<Row, Entry>[]) =>
+    const look = (list: Checked<Row, Entry>[], before: Guest[] = []) =>
       store.lookBookings(
         tenantId,
         runs,
         list.map(({ row }) => row.n),
         list.flatMap(({ use, isOver }) => (use && !isOver ? [{ ...use.entry, courtIds: [use.entry.courtId] }] : [])),
+        before,
       );
     const checked = rows.map(checker(place));
-    const found = await look(checked);
+    const before = guestsBefore(checked, sent["seen"] ?? "");
+    const found = await look(checked, before);
     const places = new Map(place.courts.map(({ id, parts, name }) => [id, { on: parts ?? [id], where: name }]));
     const rules = { o, words: WORDS, runs, isSame, clash: tableClash<Entry>(sent["seen"] ?? "", places, WORDS) };
     const read = sortUses(checked, found, rules);
-    const first = { ...read, fresh: linked(read.fresh, found.customers, place) };
+    const bad = new Set(read.bad.map(({ row }) => row.n));
+    const enterable = checked.filter(({ row }) => !bad.has(row.n));
+    const people = linked(enterable, before, found.customers, place);
+    const known = new Set(found.own.map(({ n }) => n));
+    const first = { ...read, fresh: people.filter(({ row }) => !known.has(row.n)) };
     const [run = ""] = runs;
     const remind = sent["remind"] === "1";
     const options = { fees, showTeam, noReminder: !remind };
@@ -281,8 +306,11 @@ export const bookings: SheetOf<Row> = {
         },
       ],
     });
+    const guests = guestsOf(people, done);
     return {
       ...part,
+      seen: [part.seen, guests].join("\n"),
+      known: guests,
       rows: toCsv(rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])])),
       left: toCsv(sorted.bad.map(({ row, errors }) => [row.n, ...WRITTEN.map((id) => row[id]), reasonOf(errors)])),
       different: part.different.map(({ n, id }) => ({ n, href: `/staff/t/${tenantId}/bookings/${id}` })),

@@ -153,6 +153,58 @@ await step(
   },
 );
 
+await step(
+  "50 行ごとに分けて送っても、アドレスの同じ行は、上の行と同じメンバーの予約になる。もう一度送っても、内容が違うとは出ない",
+  async () => {
+    clear();
+    await page.goto(BOOKINGS);
+    db.prepare(
+      `INSERT INTO "customer" ("id", "tenantId", "phone", "name", "byStaff", "memberUntil", "createdAt")
+       VALUES ('saburo', 'torikomi', '09011112222', '前田 三郎', 1, ?, '')`,
+    ).run(addDays(today, 90));
+    // 50 件目と 51 件目。2 つめの行は、名前が違って、電話番号が無い
+    const people = { 51: "前田 三郎\t09011112222", 52: "前田\t" };
+    const table = Array.from({ length: 51 }, (_, i) => {
+      const { date, hour } = slotOf(i + 2);
+      const court = i % 2 ? "Bコート" : "Aコート";
+      const person = people[i + 2] ? `${people[i + 2]}\tsaburo@example.jp` : `予約 ${i + 2}\t0312345678\t`;
+      return `${date}\t${hour}:00〜${hour + 1}:00\t${court}\t${person}\n`;
+    });
+    await page.fill("#text", `利用日\t時間\tコート\tお名前\t電話番号\tメール\n${table.join("")}`);
+    await press(page, "次へ");
+    await heading(page, COLUMNS);
+    await press(page, "次へ");
+    await heading(page, NAMES);
+    await press(page, "次へ");
+    await heading(page, CONFIRM);
+    const members = () => page.locator("[data-people] li").filter({ hasText: "7,000円" }).allTextContents();
+    const asked = await members();
+    assert.deepEqual(
+      asked.map((text) => text.split("　").at(-1)),
+      ["前田 三郎", "前田"],
+    );
+    doing();
+    await run();
+    await heading(page, DONE);
+    assert.deepEqual(doing(), ["run", "run"]);
+    assert.deepEqual(await sums(), { total: 51, added: 51, bad: 0 });
+    const own = q(`SELECT "id" FROM "booking" WHERE "customerId" = 'saburo' AND "price" = 7000 ORDER BY "startAt"`);
+    assert.deepEqual(
+      own.map(({ id }) => id.split("-").at(-1)),
+      ["51", "52"],
+    );
+
+    // 列を合わせる画面まで戻って、同じ表をもう一度送る
+    for (const name of [CONFIRM, NAMES]) {
+      await page.goBack();
+      await heading(page, name);
+    }
+    await press(page, "次へ");
+    await heading(page, CONFIRM);
+    assert.deepEqual(await sums(), { total: 51, fresh: 0, known: 51, bad: 0 });
+  },
+);
+
 /** 休業の表。date から、1 日ずつ */
 const closuresOf = (count) =>
   `日付\tコート\t理由\n${Array.from({ length: count }, (_, i) => `${addDays(today, i + 1)}\t全館\t改修 ${i + 1}\n`).join("")}`;

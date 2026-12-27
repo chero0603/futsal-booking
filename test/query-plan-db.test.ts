@@ -111,11 +111,12 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
   const [slot, runs] = [span(h(19), h(21)), ["r1", "r2"]];
   const person = { name: customer.name, phone: customer.phone, email: null };
   const content = { kind: "general", price: 0, teamName: "みなと", memo: "" };
-  const booked = { n: "2", courtId: "A", ...slot, ...person, ...content, customerId: null, who: "2" };
+  const linked = { customerId: null, who: "2", known: null, guestMark: 0 };
+  const booked = { n: "2", courtId: "A", ...slot, ...person, ...content, ...linked };
   const closed = { n: "2", courtIds: ["A", "AB"], ...slot, note: "" };
   const options = { fees: [], showTeam: true, noReminder: false };
   const reads = {
-    lookBookings: () => importUses.lookBookings("t1", runs, ["2"], [{ ...booked, courtIds: ["A"] }]),
+    lookBookings: () => importUses.lookBookings("t1", runs, ["2"], [{ ...booked, courtIds: ["A"] }], []),
     addBookings: () => importUses.addBookings("t1", "r1", [booked], options, STAFF),
     cancelBookings: () => importUses.cancelBookings("t1", "r1", STAFF),
     list: () => imports.list("t1"),

@@ -82,16 +82,19 @@ const twinError = (n: string, at: string, byEmail: boolean) =>
     `${at} 行目の人と、${byEmail ? "メールアドレス" : "名前と電話番号"}が同じです。${ONE_ONLY}`,
   );
 
+/** 表の前の分から渡された人（seenOf で書いた行） */
+export const seenIn = (lines: string[]) =>
+  lines.map((line) => {
+    const [n = "", phone = "", name = "", email = ""] = line.split("\t");
+    return { n, phone, name, email };
+  });
 /**
  * 行を 1 つずつ確かめる。seen は、表の前の方にいた人（seenOf で書いたもの）。同じ 500 行の人と、それより前の、取り込む前から登録されていた人
  * （前の回で入った人は、DB で分かる）
  */
 export function checkRows(rows: Row[], seen = ""): Checked[] {
   const twinOf = sameFinder();
-  for (const line of seen.split("\n")) {
-    const [n = "", phone = "", name = "", email = ""] = line.split("\t");
-    twinOf({ n, phone, name, email });
-  }
+  for (const person of seenIn(seen.split("\n"))) twinOf(person);
   return rows.map((row) => {
     const checked = readRow(row);
     const { person, errors } = checked;
@@ -107,7 +110,7 @@ export const peopleOf = (checked: Checked[]) => checked.flatMap((v) => (v.errors
 export const readable = (checked: Checked[]) =>
   checked.flatMap((v) => (v.errors.length && !v.isTwin ? [] : [v.person]));
 /** 入れられる人を、表の次の分を確かめるときに渡す形にする（空白を除いた名前と連絡先には、タブも改行も入らない） */
-export const seenOf = (good: Imported[]) =>
+export const seenOf = (good: Omit<Imported, "memberUntil">[]) =>
   good.map(({ n, phone, name, email }) => [n, phone, bareName(name), email ?? ""].join("\t")).join("\n");
 
 type Registered = Awaited<ReturnType<C["var"]["store"]["imports"]["registered"]>>[number];

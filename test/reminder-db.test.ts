@@ -533,6 +533,8 @@ test("取り込むときに、お知らせを送らないと決めた予約に�
   const o = opened(t);
   /** hour 時から 1 時間の予約 1 件を、回 run で取り込む */
   const enter = (run: string, hour: number, noReminder: boolean) => {
+    // 2 回目は、1 回目に足した人の予約にする
+    const known = run === "r1" ? null : { id: "r1-2", ...TARO, memberUntil: null, isNew: false };
     const row = {
       n: "2",
       courtId: "A",
@@ -541,9 +543,10 @@ test("取り込むときに、お知らせを送らないと決めた予約に�
       price: 0,
       teamName: "",
       memo: "",
-      // 2 回目は、1 回目に足した人の予約にする
-      customerId: run === "r1" ? null : "r1-2",
+      guestMark: 0,
+      customerId: known?.id ?? null,
       who: "2",
+      known,
     };
     const options = { fees: [], showTeam: true, noReminder };
     return o.importUses.addBookings("t1", run, [{ ...row, ...TARO }], options, STAFF);

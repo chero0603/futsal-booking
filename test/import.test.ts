@@ -18,11 +18,12 @@ import {
   guessClosureColumns,
   guessColumns,
   guestLinker,
+  guestMark,
   hasHeadings,
   hasUseHeadings,
   isoDay,
   isOver,
-  isSameGuest,
+  type Matched,
   matchName,
   MAX_PARTS,
   readAmount,
@@ -449,13 +450,12 @@ test("表の中の同じ人を見つける。アドレスか、電話番号と�
   }
 });
 
-type Known = { id: string; email: string | null; memberUntil: string | null; isNew: boolean };
 const guest = (name: string, phone: string, email: string | null = null) => ({ name, phone, email });
 test("取り込む予約を、お客さんと結ぶ。足す人は、同じ人なら 1 人にし、後の行のアドレスも登録する", () => {
   const [yamada, mailed] = [guest("山田 太郎", "090"), guest("山田 太郎", "090", "a@x")];
-  const old = { id: "c1", email: null, memberUntil: null, isNew: false };
+  const old: Matched = { id: "c1", ...yamada, memberUntil: null, isNew: false };
   const member = { ...old, email: "a@x", memberUntil: "2027-03-31" };
-  const cases: [string, [ReturnType<typeof guest>, Known?][], string[]][] = [
+  const cases: [string, [ReturnType<typeof guest>, Matched?][], string[]][] = [
     ["電話番号と、空白を除いた名前が同じ", [[yamada], [guest("山田太郎", "090")]], ["new 2 -", "new 2 -"]],
     [
       "番号か名前だけが同じ",
@@ -555,33 +555,34 @@ test("取り込む予約を、お客さんと結ぶ。足す人は、同じ人�
   }
 });
 
-test("もう入っている予約のお客さんが、送られた行の人のままかが分かる", () => {
-  const [first, other, old] = [
-    { isFirst: true, isAdded: true },
-    { isFirst: false, isAdded: true },
-    { isFirst: false, isAdded: false },
+test("前の分の行を先に渡せば、分けて送っても、同じアドレスの行は同じ人になる。登録済みの人は、引いたときの中身も返す", () => {
+  const old = { ...guest("山田 太郎", "090"), id: "c1", memberUntil: "2027-03-31", isNew: false };
+  const link = guestLinker(new Map([["2", old]]));
+  link({ n: "2", ...guest("山田太郎", "090", "a@x") });
+  const own = link({ n: "52", ...guest("佐藤", "", "a@x") });
+  assert.deepEqual([own.customerId, own.known, own.memberUntil], ["c1", old, "2027-03-31"]);
+  const added = link({ n: "53", ...guest("佐藤", "", "b@x") });
+  assert.deepEqual([added.customerId, added.known], [null, null]);
+});
+
+test("お客さんの要約は、名前か連絡先が違えば変わり、名前の空白では変わらない", () => {
+  const sent = guest("山田 太郎", "0900000001", "a@x");
+  assert.equal(guestMark(sent), guestMark({ ...sent, name: "山田太郎" }));
+  const others = [
+    guest("山田 次郎", "0900000001", "a@x"),
+    guest("太郎 山田", "0900000001", "a@x"),
+    guest("山田 太郎", "0900000010", "a@x"),
+    guest("山田 太郎", "", "a@x"),
+    guest("山田 太郎", "0900000001", "b@x"),
+    guest("山田 太郎", "0900000001"),
+    guest("山田 太郎", "0900000001", "null"),
   ];
-  const sent = guest("山田 太郎", "090", "a@x");
-  const quiet = guest("山田 太郎", "090");
-  const cases: [string, typeof sent, typeof first & typeof sent, boolean][] = [
-    ["その行で足した人", sent, { ...sent, ...first, name: "山田太郎" }, true],
-    ["名前だけ違う", sent, { ...sent, ...first, name: "佐藤" }, false],
-    ["番号だけ違う", sent, { ...sent, ...first, phone: "080" }, false],
-    ["アドレスだけ違う", sent, { ...sent, ...first, email: "b@x" }, false],
-    ["前は、アドレスを送っていない", sent, { ...quiet, ...first }, false],
-    ["ほかの行のアドレスを登録した", quiet, { ...sent, ...first }, true],
-    ["アドレスの無い人どうしで、名前が違う", quiet, { ...guest("佐藤", "090"), ...first }, false],
-    ["ほかの行で足した人と、アドレスが同じ", sent, { ...guest("佐藤", "", "a@x"), ...other }, true],
-    ["ほかの行で足した人と、番号と名前が同じ", quiet, { ...sent, ...other }, true],
-    ["ほかの行で足した人に、アドレスが無い", sent, { ...quiet, ...other }, false],
-    ["ほかの行で足した人と、違うアドレス", sent, { ...sent, ...other, email: "b@x" }, false],
-    ["前からいる人に、アドレスが無い", sent, { ...quiet, ...old }, true],
-    ["前からいる人と、アドレスが同じ", sent, { ...guest("佐藤", "080", "a@x"), ...old }, true],
-    ["前からいる人と、違うアドレス", sent, { ...sent, ...old, email: "b@x" }, false],
-    ["前からいるメンバーで、行にアドレスが無い", quiet, { ...sent, ...old }, true],
-    ["前からいる、別の人", quiet, { ...guest("佐藤", "080"), ...old }, false],
-  ];
-  for (const [why, now, own, expected] of cases) assert.equal(isSameGuest(now, own), expected, why);
+  const marks = [sent, ...others].map(guestMark);
+  assert.equal(new Set(marks).size, marks.length);
+  assert.ok(
+    marks.every((mark) => mark === (mark | 0)),
+    "32 ビット",
+  );
 });
 
 test("CSV に書き出すと、式として動く文字で始まる値が、ただの文字になる。読み直すと、元の値に戻る", () => {
