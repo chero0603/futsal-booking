@@ -1,6 +1,6 @@
-# 本番と運用
+# 本番環境に出す手順
 
-本番環境に出す手順と、運用のメモです。本番に届く操作は人だけが行います（索引は `README.md`）。
+本番環境に出す手順です。本番に届く操作は人だけが行います（索引は `README.md`）。公開前の確かめと費用の試算は `docs/release-check.md`、運用のメモ（最初のサービス管理者の招待、お問い合わせを受けたときなど）は `docs/operations.md` にあります。
 
 ## 本番環境に出す
 
@@ -162,7 +162,7 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 
 ### 5. デプロイ
 
-[認証から独立した公開案内](public-guide.md)のリンク確認と「[公開前に Cloudflare の防御を確かめる](#公開前に-cloudflare-の防御を確かめる)」の検証を済ませます。
+[認証から独立した公開案内](public-guide.md)のリンク確認と「[公開前に Cloudflare の防御を確かめる](release-check.md#公開前に-cloudflare-の防御を確かめる)」の検証を済ませます。
 
 ```bash
 npm run deploy
@@ -201,147 +201,3 @@ npx wrangler whoami
 
 - 環境変数か `.env` の類（`.env`・`.env.local`・`.env.<env>`・`.env.<env>.local`）に API トークン（`CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_API_KEY` と `CLOUDFLARE_EMAIL`・旧い名前の `CF_API_TOKEN`・`CF_API_KEY`・`CF_EMAIL`）がある。`logout` はこれを消さず、トークンがあるあいだは保存済みのログインも消さない。ファイルなら消し、シェルの設定なら消して端末を開き直してから、もう一度 `logout` と `whoami` を行う
 - `logout` がネットワークの誤りなどで途中で失敗した（画面に誤りが出る）。もう一度 `npx wrangler logout` する。何度やっても失敗するときは、`whoami` が表示する認証情報の場所（`Credentials are stored in: …`。Mac・WSL2 や設定で場所が違う）のファイルを人が消す。OS のキーチェーンに置く設定（`npx wrangler auth keyring`）なら、キーチェーンの wrangler の項目も消す。そのあと 3 と 4 で確かめる
-
-## 公開前に Cloudflare の防御を確かめる
-
-管理者が公開前に、ほかのサービスから隔離した検証用ゾーンと Worker で、ダミーの会員と管理下の宛先を使って少量ずつ試します。実環境で負荷試験はしません。変更前に経路、ルールの順序・条件・動作、通知先の設定名、戻せるバージョンを控えます。設定は一つずつ変え、次の順で確認します。
-
-### 1. Workers Logs に残る情報を調べる
-
-現行の `wrangler.jsonc` は `observability.enabled` だけを指定しています。検証用の設定では [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) の該当部分を次のように置き換えます。
-
-```json
-{
-  "observability": {
-    "enabled": true,
-    "redact_query_string": true,
-    "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 1 }
-  }
-}
-```
-
-- 正常な画面表示と、ダミーの `code`・`state` を付けた OAuth の戻りを試します。検証専用の処理でも、目印をクエリ、パス、Cookie、認証ヘッダー、本文に分けて入れ、固定文のログと未捕捉例外をそれぞれ発生させます。実際の秘密は使いません。
-- 保存後の Logs で時刻を絞り、通常の呼び出しごとの自動ログがなく、試験用のログと例外が届いたことを確認します。各レコードを開き、基盤が付けたリクエスト情報や例外の詳細も含めて全項目を調べます。クエリ値の秘匿だけではパスやヘッダーは守れません。目印、IP、会員情報、認証情報が残らないことを確認します。ログ未着なら判定を保留します。
-- 漏れがあれば公開を止め、該当の出力・収集を止めて閲覧を制限し、影響範囲と秘密の失効の要否を調べます。修正後に再試験し、検証専用の処理は取り除きます。
-
-### 2. 公開経路を絞る
-
-1. Workers & Pages で対象 Worker の Domains & Routes を開き、独自ドメイン、別名、ワイルドカードのルート、[workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)、[Version URLs](https://developers.cloudflare.com/workers/configuration/previews/) を棚卸しします。各経路でゾーンの防御が適用されるか確認します。
-2. 管理下の独自ドメインで HTTPS と下記の正常系を先に確認します。既存のパスキーのホスト名、`BASE_URL`、OAuth の戻り先を維持します。不要な別名・ルートだけを削除し、不要な場合は Wrangler 設定の最上位に `"workers_dev": false` と `"preview_urls": false` を明記します。画面だけで停止すると再デプロイで戻ることがあります。
-3. 反映後と再デプロイ後に、停止対象からログイン画面や認証 API に到達できず、正規ホストからは使えることを確認します。必要な経路まで止まったら、保護を確認した経路だけを控えた設定に戻し、再度両方を試します。
-
-### 3. 防御と通知を確認する
-
-- ゾーンのセキュリティ設定で [Free Managed Ruleset](https://developers.cloudflare.com/waf/managed-rules/) の有効状態と、既存のスキップ条件に認証経路が入っていないかを確認します。誤遮断は Security Events で時刻・ルール・動作を照合します。表示には標本化があるため、全件数として扱いません。
-- アカウントの Notifications で [HTTP DDoS Attack Alert](https://developers.cloudflare.com/ddos-protection/reference/alerts/) の対象ゾーンと管理者のメール受信先を確認し、未設定なら追加します。送信サービスと独立した宛先でテスト通知の受信時刻を確認します。試験機能がなければ未確認とし、攻撃を再現しません。この通知では個々の WAF 拒否は分かりません。
-- Turnstile を使う場合はウィジェットに対象ホストを登録し、同じ組の `TURNSTILE_SITE_KEY`（手順 2）と `TURNSTILE_SECRET_KEY`（手順 3）を設定します。一方でも欠けると画面表示もサーバー検証も無効です。初回のメール送信で表示と成功を確認し、隔離環境で [テスト鍵](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) の拒否例も試します。確認未完了の表示でメールが送られないことを確認します。再送と、会員登録・本人確認・メールアドレスの変更で送るコードには、この検証がありません。検証先の障害や鍵の不一致でも失敗し得るため、画面だけで攻撃と判定しません。テスト鍵は公開に使いません。
-
-### 4. 無料のレート制限を試す
-
-[Rate Limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/) の Free 枠はゾーンで 1 ルールです。既存の用途があれば上書きしません。候補は、確認コードを送る次の 11 パスを、IP ごとに完全一致でまとめて数える設定です。
-
-```text
-http.request.uri.path in {"/login/email" "/login/email/resend" "/signup" "/signup/resend" "/reauth/email" "/email/change" "/email/change/resend" "/staff/login" "/staff/login/resend" "/admin/login" "/admin/login/resend"}
-```
-
-ホストや HTTP メソッドで絞れません。送信の POST に加えて画面の GET・再表示、同じ出口 IP の別端末、同じゾーンの別ホストの同一パスも対象です。先に同一 IP の複数端末でこれらを試し、通常ピークに余裕を持たせて期間・回数・遮断時間を決めます。検証用ゾーンだけで一時的に低い回数にして少数の GET で遮断と解除後の回復を確認し、候補値に戻して再試験します。衝突する場合は再送だけに絞り、それでも影響があれば適用を見送ります。パスキーなどの認証 API には掛けず、D1 の宛先別・IP 別制限と Better Auth の制限も維持します。
-
-### 判定と復旧
-
-変更の前後でメール送信、待ち時間後の再送と照合、LINE・Google の往復、パスキーの登録とログインを試し、予期しない遮断やチャレンジがないことを確認します。問題があれば公開を保留し、追加した制限だけを無効化するか、原因となったルール・通知設定・鍵の組を直前の確認済み状態に戻します。正常系と拒否例、通知の再受信を確認します。
-
-検証日時、対象環境、設定の版、制限値、各試験の期待結果と実績、復旧結果、未確認事項を記録します。鍵、受信先、ログ原文は転記しません。実際の設定・受信・保存内容は管理者が確認するまで未検証です。
-
-## 公開前の判断と費用試算
-
-無料枠で公開するかは、管理者が検証用 Worker で CPU の p99、D1 の課金行数と待ち時間、ピーク時の応答とエラー率を測ってから決めます。値が収まっても、無料枠をわざと使い切られると、全員が止まります（`docs/security-risks.md`）。違う確認コードを入れたときに D1 が書く行の数（`rows_written`）が、会員のアドレスとそうでないアドレスで同じかも、1 回比べます。診断ログと匿名集計の負荷は、手元で測っただけです（2026-12-18。DB の呼び出しと同期通信は増えず、p95 の増分を 5% 以内にする目標は一部で未達。確認コードの送信が全件失敗する 3 並列で 1.544 ms から 1.851 ms）。
-
-次は無料枠などの 70% の目安です。日次は同じアカウントのほかの用途も含む直近 7 日の最大値、月次は当月の見込みで見ます。達しただけでは移行しません。
-
-| 項目 | 70% の目安 | 次の判断 |
-| --- | --- | --- |
-| [Workers](https://developers.cloudflare.com/workers/platform/pricing/) | 7 万要求/日、認証の CPU p99 が 7 ms | 停止が見込まれれば Paid を比較 |
-| [D1](https://developers.cloudflare.com/d1/platform/pricing/) | 読取 350 万行/日、書込 7 万行/日、1 DB 350 MB | SQL と保存期間を点検し、不足なら Paid を比較 |
-| [Observability](https://developers.cloudflare.com/observability/pricing/) | 0.35 GB/日 | 自動記録と重複を確認（取込が止まると復旧用のログも欠ける） |
-| [Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/pricing/) | 7 万点/日、7,000 照会/日 | 課金の状況を再確認 |
-| [Images](https://developers.cloudflare.com/images/pricing/) | 3,500 変換/月 | 変換数と配信方法を点検 |
-| [R2](https://developers.cloudflare.com/r2/pricing/) | 7 GB-month、月 A 70 万回・B 700 万回 | 従量費を確認 |
-| [XServer SMTP](https://www.xserver.ne.jp/support/faq/service_mail_transmission_limit.php) | 1,050 通/時、10,500 通/日 | 遅延や拒否が続けば専用の配送サービスを比較 |
-
-- スケジュール表と台帳は、見えている間、1 分ごとに取り直します。1 回に読むのは、4 面・1 面に 1 日 8 件で、約 930 行と 1,160 行です（2026-12-27、手元の D1 の `rows_read`）。1 日 10 時間見せた画面 5〜6 つで、読取の目安に届きます。
-- CPU は、台帳の 1 週間の表、枠を選ぶ窓、コートを借りる画面（`/court?date=…`）、予約の確定、名簿（100 人分）と予約（50 件分）の確認と取り込み、予約の多い会員の退会と、メールがたまったときの 1 分ごとの処理も測ります（無料枠は、どれも 1 回 10 ms まで）。コートを借りる画面は、並べる施設を 30 件までにしているので、公開中の施設が 100 件でも、手元では約 10 ms です（2026-12-24、4 面・1 面に 1 日 8 件）。その半分近くは、施設が 1 件も無くてもかかる分です。1 分ごとの処理は、SES で 15 通を送るだけで、手元の workerd では 5〜7 ms です（2026-12-24、D1 の分は別）。
-- 7 万要求/日に近づき、静的な要求が 20% 以上なら、CSS・JS だけを [Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) で直接配信できるか調べます。
-- 1 日 8 万実行・平均 CPU 5 ms なら月 240 万実行・1,200 万 CPU ms です。Workers Paid は月 1,000 万実行・3,000 万 CPU ms まで基本料 5 ドル、月 1,500 万実行・平均 7 ms なら 5 + 5 × 0.30 + 75 × 0.02 = 8 ドルです（税・為替・ほかの製品は別）。仮の予算を月 10 ドルとし、7 ドルの見込みで調べ、9 ドルで対策を決めます。
-
-## 運用メモ
-
-ピーク時の応答時間と費用の見直しは、上の「公開前の判断と費用試算」のとおりに行います。外部からの到達性は[ログイン画面の外形監視](login-monitor.md)で、確認コードの送信と照合の異常は[確認コードの異常の通知](code-alerts.md)で確認します。
-
-- 確認コード（ログイン・本人確認・会員登録・メールアドレスの登録と変更のメール）を送れなければ、画面にその旨を出します。そのため、これらの画面は送信が終わるまで応答を待ち、送信は、送り直しも含めて 5 秒ほどで打ち切ります。送り直すのは、SES が 429・5xx を返したときの 2 回までです。SMTP では送り直しません（レンタルサーバーの 4xx は送信数の上限のことが多く、送り直すと悪化するため）。
-- ほかのメール（予約の確認、新しい端末など）は、D1 の送信待ちに入れ、応答の後（10 通まで）と 1 分ごとの処理で送ります（順番は `docs/booking.md`「前の日のお知らせ」）。送れなくても、ログインや予約はそのまま済みます（失敗はログに出ます）。1 通は 30 秒で打ち切り、その場では送り直しません。次の処理から、間隔を 1 分から 1 時間まで延ばして送り直し、入れてから 24 時間たっても送れなければ（打ち間違えたアドレスなど）、やめて毎日の掃除で消します。受付後に接続が切れると成否が分からず、送り直して重複する可能性があります（前の日のお知らせだけは、送り直しません）。
-- 1 分ごとの処理が 1 回に送るのは 15 通（1 時間に 900 通）までで、SMTP の目安と、[外に送れる回数](https://developers.cloudflare.com/workers/platform/limits/#subrequests)（無料は 1 回の実行で 50 回）に収めています。前の日のお知らせ（`docs/booking.md`）は 18 時から 24 時までに送るので、ほかのメールと合わせて一晩に 5,400 通までです。毎回、次の日の予約を読み直すので、5,400 件なら、D1 の読取も一晩に約 500 万行の見積もりです（2026-12-24、手元の D1）。近づいたら、有料プランにして、`src/infra/notification-outbox.ts` の数を上げます（SMTP では目安を超えるので、先に専用の配送サービスへ替えます）。
-- `BASE_URL` が `https://` のとき、Cookie は `Secure` 付き（端末と登録の途中の Cookie は `__Host-` 付き）になり、HSTS ヘッダーも付きます。
-- LINE アプリ内のブラウザではパスキーが使えない場合があります。その場合は Safari や Chrome で開き直すよう画面に案内しています。
-
-### 最初のサービス管理者を招待するとき
-
-2 人目からは管理画面（`/admin/admins`）で招待します。最初の 1 人だけ、人が本番の D1 に招待を足します（メールアドレスは小文字で書く）。招待のメールは送られないので、7 日以内に `/admin` を開き、「はじめて使う方」にそのメールアドレスを入力して、届いたコードを入れ、パスキーを登録します。
-
-```sh
-npx wrangler d1 execute DB --remote --command "INSERT INTO adminUser (id, name, email, emailVerified, joinedBefore, inviteExpiresAt, createdAt, updatedAt) VALUES (lower(hex(randomblob(16))), '<メールアドレス>', '<メールアドレス>', 0, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT (email) DO UPDATE SET inviteExpiresAt = excluded.inviteExpiresAt"
-```
-
-7 日を過ぎてしまったら、同じコマンドをもう一度流すと、期限が延びます。1 人だけだと、パスキーを失くしたときに画面から戻せません。早めに 2 人目を招待します。
-
-### 管理者が全員入れなくなったとき
-
-パスキーを失くした管理者は、ほかの管理者が管理画面の「パスキーをやり直す」で戻します。ほかに入れる管理者がいないときだけ、人が本番の D1 でパスキーとログイン状態を消します（失くした端末がログイン中のことがあるため）。本人は、7 日以内に、はじめて使うときと同じ手順で登録し直します。この操作は画面の「操作の記録」に残らないので、日時と理由を別に控えます。
-
-```sh
-npx wrangler d1 execute DB --remote --command "UPDATE adminUser SET inviteExpiresAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days'), joinedBefore = 1 WHERE email = '<メールアドレス>'; DELETE FROM adminPasskey WHERE userId = (SELECT id FROM adminUser WHERE email = '<メールアドレス>'); DELETE FROM adminSession WHERE userId = (SELECT id FROM adminUser WHERE email = '<メールアドレス>')"
-```
-
-### ストアの審査用のログイン
-
-審査に出す前に、審査用の施設を作り、`REVIEW_LOGIN_EMAIL` と `REVIEW_LOGIN_CODE` を登録します。公開中も、使える状態を保ちます。手順は[ストアの審査の用意](store-review.md)にあります。
-
-### 不適切なアイコンを消すとき
-
-管理機能ができるまでは、人が本番の R2 と D1 を直します（本番に届くコマンドは人が実行する）。配信の画像は、見るたびに確かめ直させているので、消せばすぐに見られなくなります。
-
-`icon.delete_failed`（変更や退会のときに、画像を消し損ねた）が出ても、手で消す必要はありません。会員が使っていない画像は、毎日の掃除がすべて消します。`cleanup.failed` が続いていないことだけを確かめます。
-
-1. 画像の URL（`/icons/<キー>.webp`）から、キーの会員を確かめる
-
-   ```sh
-   npx wrangler d1 execute DB --remote --command "SELECT id, username, iconKey FROM user WHERE iconKey = '<キー>'"
-   ```
-
-2. 画像を消す
-
-   ```sh
-   npx wrangler r2 object delete futsal-booking-icons/icons/<キー>.webp --remote
-   ```
-
-3. 会員のアイコンを未設定にする（人の形の既定のアイコンに戻る）
-
-   ```sh
-   npx wrangler d1 execute DB --remote --command "UPDATE user SET iconKey = NULL, updatedAt = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE iconKey = '<キー>'"
-   ```
-
-### お問い合わせを受けたとき（メールアドレス・電話番号）
-
-管理画面（`/admin/members`）で行います（#97。決まりは `docs/rules.md` の「サービス管理者」の「会員の連絡先を直す」）。本人の確かめ方（登録の日時や、登録があればお名前・電話番号を伺うなど）と、確かめられなかったときの扱いは、運営が決めます。
-
-1. 管理画面の「会員」で、伺ったメールアドレス・携帯電話番号・会員の ID のどれかを入れて探す（完全一致だけ。連絡先は伏せて出る）
-2. 会員の画面で、次のどちらかを行う。理由には問い合わせの番号などを書き、お名前・連絡先は書かない
-   - メールアドレスが使えなくなった会員: 「メールアドレスを書き換える」に新しいアドレスを入れる。会員のログイン中の端末はすべてログアウトし、前と新しいアドレスに通知が届く
-   - ほかの会員が登録している電話番号: 番号を登録している前の会員を探し、「電話番号を外す」。前の会員の確認済みのアドレスに通知が届き、その会員は電話番号の登録が無いまま使える
-3. 乗っ取られてメールアドレスを変えられたと分かったとき（前のアドレスに届く通知から問い合わせがあったときなど）は、メールアドレスを書き換えたうえで、乗っ取られたあとに足されたパスキーと LINE・Google を確かめて消す。これは管理画面ではできないので、人が本番の D1 で行う（本番に届くコマンド（`--remote`）は人が実行する。`createdAt` で見分ける）
-
-   ```sh
-   npx wrangler d1 execute DB --remote --command "SELECT id, name, createdAt FROM passkey WHERE userId = '<会員の id>'"
-   npx wrangler d1 execute DB --remote --command "SELECT id, providerId, createdAt FROM account WHERE userId = '<会員の id>'"
-   npx wrangler d1 execute DB --remote --command "DELETE FROM passkey WHERE id = '<消すパスキーの id>' AND userId = '<会員の id>'"
-   npx wrangler d1 execute DB --remote --command "DELETE FROM account WHERE id = '<消すログイン方法の id>' AND userId = '<会員の id>'"
-   ```
