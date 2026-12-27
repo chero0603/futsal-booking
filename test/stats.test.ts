@@ -93,6 +93,15 @@ test("日付の指定は、選んだ日をそのまま数え、直前の同じ�
   ]);
 });
 
+test("内訳に渡す日付から決めた期間は、札から選んだときと同じになる", () => {
+  for (const today of [TODAY, "2026-12-27", "2027-01-01", "2027-01-04", "2028-03-01"])
+    for (const asked of ["week", "last-week", "month", "last-month", days("2026-11-30", "2026-12-20")] as const) {
+      const spans = spansOf(asked, at(today));
+      // 終わった日が 1 日も無い期間からは、内訳を開けない
+      if (spans.now.first <= spans.now.last) assert.deepEqual(spansOf(spans.now, at(today)), spans, today);
+    }
+});
+
 test("日付の指定は、2026-01-01 から昨日までの、1 日から 366 日まで。誤りは、直す欄に付ける", () => {
   const RANGE = "2026年1月1日から昨日までの日を選んでください。";
   const ORDER = "終わりの日は、はじめの日と同じ日か、後の日を選んでください。";

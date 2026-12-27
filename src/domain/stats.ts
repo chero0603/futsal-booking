@@ -94,8 +94,10 @@ export type Counted = {
   events: { people: number; capacity: number } | null;
 };
 
+/** 数を出せないときに、数の代わりに出す文 */
+export const NOT_YET = "まだ出せません";
 /** 数か、まだ出せないわけ */
-type Figure = { value: number; why?: undefined } | { value: null; why: string };
+export type Figure = { value: number; why?: undefined } | { value: null; why: string };
 /** 稼働率・埋まり具合・はじめての人・来なかった割合・売上の見込み */
 export type Figures = Record<"usage" | "filled" | "newcomers" | "noShow" | "sales", Figure>;
 const missing = (why: string): Figure => ({ value: null, why });
@@ -104,19 +106,35 @@ const missing = (why: string): Figure => ({ value: null, why });
 const rateOf = (part: number, whole: number) => Math.round((part * 100) / whole);
 const minutesIn = (hours: HourCount[], what: HourCount["what"]) =>
   hours.filter((row) => row.what === what).reduce((sum, { minutes }) => minutes.reduce((a, b) => a + b, sum), 0);
+/** 営業時間・使った分・休業の、分の合計 */
+export type Minutes = Record<HourCount["what"], number>;
+/** 営業時間から休業を引いた時間のうち、使った割合。営業時間が無ければ null */
+export function usedRate({ open, used, closed }: Minutes) {
+  const lent = open - closed;
+  return lent ? rateOf(used, lent) : null;
+}
 
 /** 期間と、営業時間の控えのある日（はじめて控えた日から、最後に控えた日まで。間の日は、必ずある）。控えが無ければ null */
-type Records = { span: Span; recorded: Span | null; today: string };
+export type Records = { span: Span; recorded: Span | null; today: string };
 /** 控えの無い日が 1 日でもあれば、残りの日だけの数を、期間の数に見せないように、出さない */
-function usageOf(hours: HourCount[], { span, recorded, today }: Records) {
+export function usageOf(minutes: Minutes, { span, recorded, today }: Records): Figure {
   if (!recorded) return missing("営業時間の記録が、まだありません。毎朝、前の日の分が入ります。");
   if (span.first < recorded.first || recorded.last < span.last)
     return missing(`営業時間の記録があるのは、${spanText(recorded, today)}です。`);
-  const open = minutesIn(hours, "open") - minutesIn(hours, "closed");
-  return open
-    ? { value: rateOf(minutesIn(hours, "used"), open) }
-    : missing("この期間に、コートの営業時間がありません。");
+  const value = usedRate(minutes);
+  return value === null ? missing("この期間に、コートの営業時間がありません。") : { value };
 }
+/** 埋まり具合。people と capacity は、中止していないイベントの合計（1 つも無ければ、events が null） */
+export const filledOf = (events: Counted["events"]): Figure =>
+  events ? { value: rateOf(events.people, events.capacity) } : missing("この期間に、イベントがありません。");
+/** 来なかった割合。数えるのは、「受付」か「来なかった」を付けた件数 */
+export const noShowOf = ({ arrived, noShow }: { arrived: number; noShow: number }): Figure =>
+  arrived + noShow
+    ? { value: rateOf(noShow, arrived + noShow) }
+    : missing("「受付」か「来なかった」を付けると出ます。");
+/** 売上の見込み。予約と申し込みが 1 件も無ければ、sales は null */
+export const salesOf = (sales: number | null): Figure =>
+  sales === null ? missing("この期間に、予約と申し込みがありません。") : { value: sales };
 
 /** 1 つの期間の数字。割るものが無ければ、0 でなく、出せないわけにする */
 export function figuresOf({ hours, uses, events }: Counted, records: Records): Figures {
@@ -125,13 +143,17 @@ export function figuresOf({ hours, uses, events }: Counted, records: Records): F
     return { usage: none, filled: none, newcomers: none, noShow: none, sales: none };
   }
   const { arrived = 0, noShow = 0 } = uses ?? {};
-  const marked = arrived + noShow;
+  const minutes = {
+    open: minutesIn(hours, "open"),
+    used: minutesIn(hours, "used"),
+    closed: minutesIn(hours, "closed"),
+  };
   return {
-    usage: usageOf(hours, records),
-    filled: events ? { value: rateOf(events.people, events.capacity) } : missing("この期間に、イベントがありません。"),
+    usage: usageOf(minutes, records),
+    filled: filledOf(events),
     newcomers: uses && arrived ? { value: uses.newcomers } : missing("来た人に「受付」を付けると出ます。"),
-    noShow: marked ? { value: rateOf(noShow, marked) } : missing("「受付」か「来なかった」を付けると出ます。"),
-    sales: uses ? { value: uses.sales } : missing("この期間に、予約と申し込みがありません。"),
+    noShow: noShowOf({ arrived, noShow }),
+    sales: salesOf(uses ? uses.sales : null),
   };
 }
 
@@ -145,7 +167,7 @@ export type Unit = keyof typeof UNITS;
 export const figureText = (value: number, unit: Unit) => UNITS[unit].text(value);
 /** 前の期間の数と、そこからの差（例: 前の期間は 57%（+5 ポイント）） */
 export function comparedText(value: number, before: Figure, unit: Unit) {
-  if (before.value === null) return "前の期間は、まだ出せません";
+  if (before.value === null) return `前の期間は、${NOT_YET}`;
   const gap = value - before.value;
   const text = UNITS[unit].gap(gap);
   const gapText = gap > 0 ? `+${text}` : gap < 0 ? text : "同じ";

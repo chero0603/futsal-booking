@@ -1,11 +1,13 @@
-// 「数字」の画面のために、DB の中で数えるもの（src/infra/db/stats.ts。決まりは docs/booking-staff.md「数字」）。期待値は、手で計算した。
-// 割合と文にする所は test/stats.test.ts、読む行は test/query-plan-db.test.ts
+// 「数字」の画面と、その内訳のために、DB の中で数えるもの（src/infra/db/stats.ts・stats-details.ts。決まりは docs/booking-staff.md「数字」）。
+// 期待値は、手で計算した。割合と文にする所は test/stats.test.ts・test/stats-details.test.ts、読む行は test/query-plan-db.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { narrowedBy, searchKeys } from "../src/domain/customer.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
-import { figuresOf, type HourCount } from "../src/domain/stats.ts";
-import { facilityDb, h } from "./booking.ts";
-import { seeder } from "./stats.ts";
+import { type Counted, figuresOf, type HourCount, type Spans } from "../src/domain/stats.ts";
+import { awayDays, type CancelCount } from "../src/domain/stats-details.ts";
+import { booked, booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { seeder, type Use } from "./stats.ts";
 
 /** 数える 2 日（月・火）と、比べる 2 日（土・日） */
 const MONDAY = "2026-12-14";
@@ -288,4 +290,521 @@ test("終わった日が 1 日も無い期間でも、誤りにならず、そ�
   const empty = { first: MONDAY, last: SUNDAY };
   const { now, before } = await counts(f, { now: empty, before: empty });
   assert.deepEqual([now, before], Array(2).fill({ hours: [], uses: null, events: null }));
+});
+
+// ---------- 内訳: コート別 ----------
+
+test("コート別は、使った時間を 1 面ずつ、売上を、借りたコートごとと、イベントの申し込みに分ける。前の期間の売上は入れない", async () => {
+  const f = facility();
+  f.day(MONDAY, { A: [[10, 20]], AB: [[18, 22]], Z: [[0, 24]] });
+  f.day(TUESDAY, { A: [[10, 20]] });
+  f.day(SUNDAY, { B: [[10, 12]] });
+  const [taro, other] = [f.person("taro"), f.person("other", { tenantId: "t2" })];
+  f.book(taro, ["A", "B"], MONDAY, [h(19), h(21)], { price: 16000 });
+  f.book(taro, ["A"], TUESDAY, [h(10), h(11)], { price: 8000, status: "noShow", fee: 4000 });
+  f.close(["A"], TUESDAY, [h(12), h(15)]);
+  f.hold(["B"], MONDAY, [h(18), h(19)], { entries: [[taro, 2, { price: 3000 }]] });
+  f.book(taro, ["B"], SUNDAY, [h(10), h(11)], { price: 7000 });
+  f.book(other, ["Z"], MONDAY, [h(10), h(18)], { price: 50000 });
+  const { now, before, sales, recorded } = await f.statsDetails.courts("t1", SPANS);
+  // A は、月曜が 10〜22 時、火曜が 10〜20 時。B は、月曜の 18〜22 時だけ
+  assert.deepEqual(now, [
+    { courtId: "A", open: 22 * 60, used: 3 * 60, closed: 3 * 60 },
+    { courtId: "B", open: 4 * 60, used: 3 * 60, closed: 0 },
+  ]);
+  assert.deepEqual(before, [{ courtId: "B", open: 120, used: 60, closed: 0 }]);
+  assert.deepEqual(sales, [
+    { courtId: "A", sales: 4000 },
+    { courtId: "AB", sales: 16000 },
+    { courtId: null, sales: 3000 },
+  ]);
+  assert.equal(recorded, null);
+
+  // イベントの申し込みが無ければ、その行も無い。中止した回のキャンセル料は入る
+  const { sales: none } = await f.statsDetails.courts("t1", { now: SPANS.before, before: SPANS.now });
+  assert.deepEqual(none, [{ courtId: "B", sales: 7000 }]);
+  f.hold(["C"], SUNDAY, [h(18), h(19)], { canceled: true, entries: [[taro, 1, { status: "canceled", fee: 300 }]] });
+  const { sales: fee } = await f.statsDetails.courts("t1", { now: SPANS.before, before: SPANS.now });
+  assert.deepEqual(fee[1], { courtId: null, sales: 300 });
+});
+
+// ---------- 内訳: イベント別 ----------
+
+const ALL = { of: null, page: 1, limit: 50 };
+/** 名前（同じ名前の回）ごとの、名前・回数・人数・定員・売上・前の期間の人数と定員 */
+const lines = async (f: Facility, over: Partial<typeof ALL | { of: string }> = {}, spans: Spans = SPANS) =>
+  (await f.statsDetails.events("t1", spans, { ...ALL, ...over })).lines.map(
+    ({ name, times, people, capacity, sales, before }) => [
+      name,
+      times,
+      people,
+      capacity,
+      sales,
+      before && [before.people, before.capacity],
+    ],
+  );
+
+test("イベント別は、同じ名前を 1 つにまとめ、埋まり具合の低い順に並べる。中止した回と、取り消した人は数えない", async () => {
+  const f = facility();
+  const [a, b] = [f.person("a"), f.person("b")];
+  const sold = { price: 1000 };
+  f.hold(["A"], MONDAY, [h(10), h(12)], { name: "満員", capacity: 4, entries: [[a, 4, sold]] });
+  f.hold(["A"], MONDAY, [h(19), h(21)], {
+    name: "個サル",
+    capacity: 10,
+    entries: [
+      [a, 5, { price: 5000 }],
+      [b, 3, { status: "noShow", price: 3000, fee: 1500 }],
+      [b, 2, { status: "canceled", price: 2000, fee: 700 }],
+    ],
+  });
+  f.hold(["A"], TUESDAY, [h(19), h(21)], {
+    name: "個サル",
+    capacity: 20,
+    entries: [[a, 2, { status: "booked", price: 2000 }]],
+  });
+  f.hold(["B"], TUESDAY, [h(19), h(21)], { name: "空", capacity: 8 });
+  // 中止した回。先に本人が取り消したキャンセル料は、売上に残る
+  f.hold(["C"], TUESDAY, [h(19), h(21)], {
+    name: "個サル",
+    capacity: 50,
+    canceled: true,
+    entries: [
+      [a, 9, { status: "canceled", price: 9000, fee: 0 }],
+      [b, 1, { status: "canceled", price: 1000, fee: 300 }],
+    ],
+  });
+  f.hold(["Z"], MONDAY, [h(19), h(21)], { name: "個サル", capacity: 99 });
+  f.hold(["A"], SATURDAY, [h(19), h(21)], { name: "個サル", capacity: 10, entries: [[a, 9, { price: 9000 }]] });
+  assert.deepEqual(await lines(f), [
+    ["空", 1, 0, 8, 0, null],
+    // 5 + 3 人と 2 人、10 + 20 人。5,000 + 1,500 + 700 + 2,000 円
+    ["個サル", 2, 10, 30, 9200, [9, 10]],
+    ["満員", 1, 4, 4, 1000, null],
+  ]);
+  const { lines: _, ...sums } = await f.statsDetails.events("t1", SPANS, ALL);
+  assert.deepEqual(sums, {
+    count: 3,
+    now: { people: 14, capacity: 42 },
+    before: { people: 9, capacity: 10 },
+    sales: 10200,
+    canceledSales: 300,
+  });
+});
+
+test("前の期間にも同じ名前の回があるとき、1 回だけの名前の ID は、この期間の回のもの。前の期間だけの名前は並べない", async () => {
+  const f = facility();
+  // ID の順でも、時刻の順でも、前の期間の回が先
+  const old = f.hold(["A"], SUNDAY, [h(10), h(12)], { name: "個サル" });
+  const id = f.hold(["A"], MONDAY, [h(19), h(21)], { name: "個サル" });
+  f.hold(["A"], SATURDAY, [h(10), h(12)], { name: "前だけ" });
+  const found = await f.statsDetails.events("t1", SPANS, ALL);
+  assert.deepEqual(
+    found.lines.map((line) => [line.id, line.name, line.startAt]),
+    [[id, "個サル", timeOf(MONDAY, h(19))]],
+  );
+  assert.notEqual(id, old);
+  assert.equal(found.count, 1);
+  assert.deepEqual(found.before, { people: 0, capacity: 20 }, "前の期間の合計には入る");
+});
+
+test("名前を選ぶと、その名前の回だけを、1 回ずつ低い順に並べる。ほかの施設の回の ID では、1 つも出ない", async () => {
+  const f = facility();
+  const a = f.person("a");
+  const full = f.hold(["A"], MONDAY, [h(10), h(12)], { name: "個サル", capacity: 2, entries: [[a, 2]] });
+  const late = f.hold(["A"], TUESDAY, [h(10), h(12)], { name: "個サル", capacity: 4, entries: [[a, 1]] });
+  const early = f.hold(["A"], MONDAY, [h(19), h(21)], { name: "個サル", capacity: 8, entries: [[a, 2]] });
+  f.hold(["A"], TUESDAY, [h(19), h(21)], { name: "個サル", canceled: true });
+  f.hold(["B"], TUESDAY, [h(19), h(21)], { name: "ほか" });
+  const old = f.hold(["A"], SATURDAY, [h(19), h(21)], { name: "個サル" });
+  const theirs = f.hold(["Z"], MONDAY, [h(19), h(21)], { name: "個サル" });
+  // どちらも 25% なら、早い回が先。期間の外の回の ID なら、同じ名前の、期間の中の回
+  for (const id of [full, early, old]) {
+    const { lines: found, count, now } = await f.statsDetails.events("t1", SPANS, { ...ALL, of: id });
+    assert.deepEqual(
+      found.map((line) => [line.id, line.times]),
+      [early, late, full].map((one) => [one, 1]),
+    );
+    assert.deepEqual([count, now], [3, { people: 5, capacity: 14 }]);
+  }
+  for (const id of [theirs, "none"])
+    assert.deepEqual(await f.statsDetails.events("t1", SPANS, { ...ALL, of: id }), {
+      count: 0,
+      now: null,
+      before: null,
+      sales: 0,
+      canceledSales: 0,
+      lines: [],
+    });
+});
+
+test("51 件めからは次のページに出て、重なりも抜けも無い。件数と合計は、どのページでも同じ", async () => {
+  const f = facility();
+  // 埋まり具合は、どれも同じ 0%。はじまりも、2 つずつ同じ
+  const ids = Array.from({ length: 52 }, (_, i) =>
+    f.hold([i % 2 ? "A" : "B"], MONDAY, [h(Math.floor(i / 2) / 2), h(Math.floor(i / 2) / 2 + 0.5)], { capacity: 3 }),
+  );
+  const pages = await Promise.all([1, 2, 3].map((page) => f.statsDetails.events("t1", SPANS, { ...ALL, page })));
+  assert.deepEqual(
+    pages.map((page) => [page.lines.length, page.count, page.now?.capacity]),
+    [
+      [50, 52, 156],
+      [2, 52, 156],
+      [0, 52, 156],
+    ],
+  );
+  assert.deepEqual(new Set(pages.flatMap((page) => page.lines.map(({ id }) => id))), new Set(ids));
+});
+
+// ---------- 内訳: 取り消しと来なかった予約 ----------
+
+/** 予約（booking）か申し込み（entry）の、状態・取り消した側・何日前・件数。順は決まっていない */
+const canceled = async ({ statsDetails }: Facility, first = MONDAY, last = TUESDAY) =>
+  (await statsDetails.cancels("t1", { first, last }))
+    .map(({ what, status, canceledBy, days, count }: CancelCount) => [what, status, canceledBy, days, count].join(" "))
+    .sort((x, y) => x.localeCompare(y));
+
+test("取り消しは、お客さんと施設に分け、使う日の何日前に取り消したかで数える。日本時間の 0 時をまたぐと、1 日前になる", async () => {
+  const f = facility();
+  const [a, z] = [f.person("a"), f.person("z", { tenantId: "t2" })];
+  const cancel = (at: Date, by: "customer" | "staff"): Use => ({
+    status: "canceled",
+    canceled: [at.toISOString(), by],
+  });
+  const at = (date: string, ...hour: [number, number?]) => timeOf(date, h(...hour));
+  const night: [number, number] = [h(19), h(21)];
+  f.book(a, ["A"], TUESDAY, night, cancel(at(TUESDAY, 0), "customer"));
+  f.book(a, ["A"], TUESDAY, night, cancel(new Date(at(TUESDAY, 0).getTime() - 1), "customer"));
+  // 日本時間の朝 8 時（世界時では前の日）に使う予約を、その日の 7 時に取り消した
+  f.book(a, ["A"], TUESDAY, [h(8), h(9)], cancel(at(TUESDAY, 7), "staff"));
+  // 始まった後に取り消したものも、当日
+  f.book(a, ["A"], MONDAY, night, cancel(at(addDays(MONDAY, 2), 10), "staff"));
+  f.book(a, ["A"], MONDAY, night, cancel(at(addDays(MONDAY, -13), 10), "staff"));
+  f.book(a, ["A"], MONDAY, night, cancel(at(addDays(MONDAY, -14), 10), "staff"));
+  f.book(a, ["A"], MONDAY, night, cancel(at(addDays(MONDAY, -40), 10), "staff"));
+  f.book(a, ["A"], MONDAY, [h(10), h(11)]);
+  f.book(a, ["A"], MONDAY, [h(11), h(12)], { status: "noShow" });
+  // 受付の前の予約、使う日が期間の外の予約（取り消したのは期間の中）、ほかの施設の予約は、数えない
+  f.book(a, ["A"], MONDAY, [h(12), h(13)], { status: "booked" });
+  f.book(a, ["A"], addDays(TUESDAY, 1), [h(0), h(1)], cancel(at(TUESDAY, 1), "customer"));
+  f.book(a, ["A"], SUNDAY, [h(23), h(24)], cancel(at(SUNDAY, 1), "customer"));
+  f.book(z, ["Z"], MONDAY, night, cancel(at(MONDAY, 1), "customer"));
+  f.hold(["B"], TUESDAY, night, {
+    entries: [
+      [a, 3, cancel(at(MONDAY, 12), "customer")],
+      [a, 2],
+      [a, 1, { status: "noShow" }],
+      [a, 1, { status: "booked" }],
+    ],
+  });
+  assert.deepEqual(await canceled(f), [
+    "booking arrived   1",
+    "booking canceled customer 0 1",
+    "booking canceled customer 1 1",
+    "booking canceled staff 0 2",
+    "booking canceled staff 13 1",
+    "booking canceled staff 14 2",
+    "booking noShow   1",
+    "entry arrived   1",
+    "entry canceled customer 1 1",
+    "entry noShow   1",
+  ]);
+});
+
+test("取り込みの回をまとめて取り消した予約は数えず、同じ回の予約を 1 件ずつ取り消したものは数える", async () => {
+  const f = facility();
+  const at = timeOf(SATURDAY, h(12));
+  const row = (n: string, start: number) => ({
+    n,
+    courtId: "A",
+    ...span(h(start), h(start + 1), MONDAY),
+    kind: "general",
+    price: 0,
+    teamName: "",
+    memo: "",
+    name: `人 ${n}`,
+    phone: `0900000000${n}`,
+    email: null,
+    guestMark: 0,
+    customerId: null,
+    who: n,
+    known: null,
+    tie: n,
+  });
+  const options = { fees: [], showTeam: false, noReminder: false };
+  const { added } = await f.importUses.addBookings(
+    "t1",
+    "r1",
+    [row("2", 10), row("3", 11), row("4", 12)],
+    options,
+    STAFF,
+    at,
+  );
+  assert.equal(added.size, 3);
+  assert.equal(await f.bookings.cancel("t1", booked("r1-2"), 0, { ...log(), canceledBy: "customer" }, null, at), true);
+  assert.deepEqual(await canceled(f), ["booking canceled customer 2 1"]);
+  await f.importUses.cancelBookings("t1", "r1", STAFF, new Date(at.getTime() + 1));
+  assert.deepEqual(f.rows("booking", "status").flat(), ["canceled", "canceled", "canceled"]);
+  assert.deepEqual(await canceled(f), ["booking canceled customer 2 1"]);
+});
+
+test("イベントの中止は施設、退会はお客さんの取り消しに入る。記録の無い取り消しは、分からないものに入る", async () => {
+  const f = facility();
+  const at = timeOf(SATURDAY, h(12));
+  const id =
+    (await f.events.add("t1", event({ times: [{ ...span(h(10), h(12), MONDAY), detail: "" }] }), STAFF, at)) ?? "";
+  const taro = f.addUser("u1", "taro@example.jp");
+  const customer = { name: "山田 太郎", phone: "09000000001" };
+  const found = (await f.events.find("t1", id)) ?? assert.fail("イベントが無い");
+  const entry = {
+    event: { ...found, courtIds: ["C"] },
+    customer: { ...customer, ...taro },
+    counts: { general: 2 },
+    price: 0,
+    fees: [],
+  };
+  const member = { actor: { type: "member", id: "u1", device: "" }, detail: "" } as const;
+  assert.ok(await f.entries.add("t1", entry, member, noMail, at));
+  const notices = { entered: { subject: "", text: "" }, waiting: null };
+  assert.equal(await f.events.cancel("t1", { id, version: 1, decidedAt: null }, log(), notices, at), true);
+  assert.deepEqual(await canceled(f), ["entry canceled staff 2 1"]);
+
+  const own = booking({ ...span(h(19), h(21), TUESDAY), customer: { ...customer, email: taro.email } });
+  assert.ok(await f.bookings.add("t1", own, log(), noMail, at));
+  const seen = await f.ownBookings.upcoming(taro, at);
+  const cancels = seen.map((one) => ({
+    booking: one,
+    fee: 0,
+    detail: "",
+    mail: { to: "", subject: "", text: "" },
+    opened: null,
+  }));
+  await f.ownBookings.leave(taro, seen, cancels, member.actor, { to: "", subject: "", text: "" }, at);
+  assert.deepEqual(await canceled(f), ["booking canceled customer 3 1", "entry canceled staff 2 1"]);
+
+  f.book(f.person("a"), ["A"], MONDAY, [h(10), h(11)], { status: "canceled" });
+  assert.deepEqual((await canceled(f))[0], "booking canceled   1");
+});
+
+// ---------- 内訳: 足が遠のいた人 ----------
+
+const TODAY = "2026-12-23";
+const ONE_PAGE = { page: 1, limit: 50 };
+const awayPeople = ({ statsDetails }: Facility, today = TODAY, tenantId = "t1") =>
+  statsDetails.away(tenantId, awayDays(today), ONE_PAGE);
+
+test("足が遠のいた人は、この 60 日は来ていなくて、その前の 90 日に 2 回以上来た人。境の日は手で決めた日と合う", async () => {
+  const f = facility();
+  // 同じ日の枠が重ならないように、人ごとに 1 時間ずつずらす
+  let hour = 8;
+  const visit = (id: string, ...dates: string[]) => {
+    for (const date of dates) f.book(id, ["A"], date, [h(hour), h(hour + 1)]);
+    hour++;
+  };
+  // 今日を入れて 60 日のはじめは 10/25、その前の 90 日のはじめは 7/27
+  visit(f.person("境の人"), "2026-07-27", "2026-10-24");
+  visit(f.person("3 回の人"), "2026-08-01", "2026-08-02", "2026-08-03", "2026-07-26");
+  const both = f.person("予約とイベントの人");
+  visit(both, "2026-09-01");
+  f.hold(["B"], "2026-09-10", [h(19), h(21)], { entries: [[both, 3]] });
+
+  visit(f.person("59 日前に来た人"), "2026-08-01", "2026-08-02", "2026-10-25");
+  visit(f.person("1 回は 150 日前の人"), "2026-07-26", "2026-08-01");
+  visit(f.person("今日来た人"), "2026-08-01", "2026-08-02", TODAY);
+  const entered = f.person("イベントに来た人");
+  visit(entered, "2026-08-01", "2026-08-02");
+  f.hold(["B"], "2026-11-10", [h(19), h(21)], { entries: [[entered, 1]] });
+  const missed = f.person("来なかった人");
+  visit(missed, "2026-08-01");
+  for (const status of ["booked", "noShow", "canceled"] as const)
+    f.book(missed, ["C"], "2026-08-02", [h(hour), h(++hour)], { status });
+  f.hold(["B"], "2026-08-03", [h(19), h(21)], { entries: [[missed, 1, { status: "canceled" }]] });
+  const gone = f.person("退会した人");
+  visit(gone, "2026-08-01", "2026-08-02");
+  f.db.prepare(`UPDATE "customer" SET "name" = '' WHERE "id" = ?`).run(gone);
+  const theirs = f.person("ほかの施設の人", { tenantId: "t2" });
+  for (const date of ["2026-08-01", "2026-08-02"]) f.book(theirs, ["Z"], date, [h(8), h(9)]);
+
+  assert.deepEqual(await awayPeople(f), {
+    count: 3,
+    people: [
+      { id: "3 回の人", name: "3 回の人", visits: 3, last: "2026-08-03" },
+      { id: "境の人", name: "境の人", visits: 2, last: "2026-10-24" },
+      { id: both, name: both, visits: 2, last: "2026-09-10" },
+    ],
+  });
+  assert.equal((await awayPeople(f, TODAY, "t2")).count, 1);
+  // 先の予約があっても、来ていないので、残る
+  f.book(both, ["A"], "2026-12-30", [h(8), h(9)], { status: "booked" });
+  assert.equal((await awayPeople(f)).count, 3);
+  // 続きのページが空でも、人数は返る
+  const { statsDetails } = f;
+  assert.deepEqual(await statsDetails.away("t1", awayDays(TODAY), { page: 2, limit: 2 }), {
+    count: 3,
+    people: [{ id: both, name: both, visits: 2, last: "2026-09-10" }],
+  });
+  assert.deepEqual(await statsDetails.away("t1", awayDays(TODAY), { page: 3, limit: 2 }), { count: 3, people: [] });
+});
+
+test("2 人が 1 人にまとまると、来店を足して数える", async () => {
+  const f = facility();
+  const [kept, merged] = [f.person("kept"), f.person("merged")];
+  f.book(kept, ["A"], "2026-08-01", [h(8), h(9)]);
+  f.book(merged, ["A"], "2026-08-02", [h(8), h(9)]);
+  assert.equal((await awayPeople(f)).count, 0);
+  f.db.prepare('UPDATE "booking" SET "customerId" = ? WHERE "customerId" = ?').run(kept, merged);
+  f.db.prepare('DELETE FROM "customer" WHERE "id" = ?').run(merged);
+  assert.deepEqual((await awayPeople(f)).people, [{ id: kept, name: kept, visits: 2, last: "2026-08-02" }]);
+});
+
+// ---------- 内訳の合計が、「数字」と一致する ----------
+
+/** 決まった種の、でたらめな数（0 から n の前まで） */
+function dice(seed: number) {
+  let state = seed;
+  return (n: number) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * n);
+  };
+}
+/** つなげて貸すコート・営業の外の枠・休業・中止した回・キャンセル料・来なかった・退会した人・ほかの施設を混ぜた、7 か月分の見本 */
+function mixed(f: Facility, rnd: (n: number) => number) {
+  const pick = <T>(list: readonly T[]) => list[rnd(list.length)] ?? assert.fail("見本が無い");
+  const people = Array.from({ length: 30 }, (_, i) => f.person(`人 ${i}`));
+  const other = f.person("ほかの施設の人", { tenantId: "t2" });
+  f.db.exec(`UPDATE "customer" SET "name" = '' WHERE "id" IN ('人 0', '人 1')`);
+  const HOURS: [number, number][][] = [
+    [],
+    [[10, 23]],
+    [
+      [10, 12],
+      [13, 17],
+    ],
+    [[9.5, 22.25]],
+    [[0, 24]],
+  ];
+  /** 状態と料金。取り消した分は、記録の無いもの（7 つに 1 つ）と、キャンセル料の無いものも混ぜる */
+  const use = (
+    date: string,
+    status = pick(["booked", "arrived", "arrived", "arrived", "noShow", "canceled"] as const),
+  ): Use => {
+    const isOff = status === "noShow" || status === "canceled";
+    const at = timeOf(addDays(date, -rnd(30)), rnd(1440)).toISOString();
+    return {
+      status,
+      price: 1000 + rnd(9000),
+      fee: isOff ? pick([0, 500, 4000]) : null,
+      ...(status === "canceled" && rnd(7) ? { canceled: [at, pick(["customer", "staff"] as const)] } : {}),
+    };
+  };
+  for (let date = "2026-05-20"; date < TODAY; date = addDays(date, 1)) {
+    f.insert("courtDayRun", { date });
+    f.day(date, Object.fromEntries(["A", "B", "C", "AB", "Z"].flatMap((id) => (rnd(6) ? [[id, pick(HOURS)]] : []))));
+    // 8 時から、すき間を空けずに、面をふさぐ
+    for (let start = 8 + rnd(4); start < 23; ) {
+      const [on, end] = [pick([["A"], ["B"], ["C"], ["A", "B"], ["Z"]]), start + pick([0.5, 1, 2])];
+      const hours: [number, number] = [h(start), h(Math.min(end, 24))];
+      start = end + rnd(3);
+      const who = () => (on[0] === "Z" ? other : pick(people));
+      const what = rnd(6);
+      if (what < 3) f.book(who(), on, date, hours, use(date));
+      else if (what === 3) f.close(on, date, hours);
+      else {
+        const isCanceled = !rnd(4);
+        const entries = Array.from({ length: rnd(4) }, (): [string, number, Use] => [
+          who(),
+          1 + rnd(3),
+          isCanceled ? use(date, "canceled") : use(date),
+        ]);
+        f.hold(on.slice(0, 1), date, hours, {
+          name: `個サル ${rnd(9)}`,
+          capacity: 1 + rnd(20),
+          canceled: isCanceled,
+          entries,
+        });
+      }
+    }
+  }
+}
+const sum = <T>(rows: T[], of: (row: T) => number) => rows.reduce((n, row) => n + of(row), 0);
+
+test("内訳の合計は、「数字」の画面の数と、どの期間でも一致する", async () => {
+  const f = facility();
+  const rnd = dice(163);
+  mixed(f, rnd);
+  let events = 0;
+  for (let i = 0; i < 24; i++) {
+    // 1 日から 90 日まで
+    const days = i < 3 ? i + 1 : 1 + rnd(90);
+    const last = addDays(TODAY, -1 - rnd(60));
+    const now = { first: addDays(last, 1 - days), last };
+    const spans = { now, before: { first: addDays(now.first, -days), last: addDays(last, -days) } };
+    const name = `${now.first}〜${last}`;
+    const shown = await f.stats.read("t1", spans);
+    const courts = await f.statsDetails.courts("t1", spans);
+    assert.deepEqual(courts.recorded, shown.recorded, name);
+    for (const which of ["now", "before"] as const)
+      for (const what of ["open", "used", "closed"] as const)
+        assert.equal(
+          sum(courts[which], (row) => row[what]),
+          total(shown[which].hours, what),
+          `${name} ${which} ${what}`,
+        );
+    for (const { open, used, closed } of courts.now) assert.ok(used <= open - closed, name);
+    const whole = await f.statsDetails.events("t1", spans, { ...ALL, limit: 1000 });
+    const eventsOf = ({ events: counted }: Counted) => counted;
+    assert.deepEqual([whole.now, whole.before], [eventsOf(shown.now), eventsOf(shown.before)], name);
+    const added = { people: sum(whole.lines, (row) => row.people), capacity: sum(whole.lines, (row) => row.capacity) };
+    assert.deepEqual(added, whole.now ?? { people: 0, capacity: 0 }, name);
+    assert.equal(
+      sum(whole.lines, (row) => row.sales),
+      whole.sales,
+      name,
+    );
+    const sales = shown.now.uses?.sales ?? null;
+    assert.equal(courts.sales.length ? sum(courts.sales, (row) => row.sales) : null, sales, name);
+    const entered = sum(courts.sales, (row) => (row.courtId === null ? row.sales : 0));
+    assert.equal(whole.sales + whole.canceledSales, entered, name);
+    const marks = await f.statsDetails.cancels("t1", now);
+    for (const status of ["arrived", "noShow"] as const)
+      assert.equal(
+        sum(marks, (row) => (row.status === status ? row.count : 0)),
+        shown.now.uses?.[status] ?? 0,
+        `${name} ${status}`,
+      );
+    events += whole.lines.length;
+  }
+  assert.ok(events > 100, "見本が少ない");
+});
+
+test("足が遠のいた人は、全員が「60 日来ていない」の一覧にもいる", async () => {
+  const f = facility();
+  mixed(f, dice(7));
+  let found = 0;
+  // 10 月の終わりから、週ごとに。その日より後の来店は無かったことにする
+  for (let today = TODAY; today > "2026-10-28"; today = addDays(today, -7)) {
+    const until = timeOf(addDays(today, 1), 0).toISOString();
+    f.db.prepare(`UPDATE "booking" SET "status" = 'booked' WHERE "startAt" >= ? AND "status" = 'arrived'`).run(until);
+    f.db
+      .prepare(
+        `UPDATE "eventEntry" SET "status" = 'booked' WHERE "status" = 'arrived' AND "eventId" IN (SELECT "id" FROM "event" WHERE "startAt" >= ?)`,
+      )
+      .run(until);
+    // よく来る人ばかりなので、半分の人の、この 60 日の来店を無くす
+    f.db
+      .prepare(
+        `UPDATE "booking" SET "status" = 'noShow' WHERE "startAt" >= ? AND "customerId" LIKE '%2' AND "status" = 'arrived'`,
+      )
+      .run(timeOf(addDays(today, -59), 0).toISOString());
+    const { people } = await awayPeople(f, today);
+    const listed = await f.customers.search("t1", searchKeys(""), narrowedBy("lapsed", today), 1);
+    const ids = new Set(listed.people.map(({ id }) => id));
+    assert.deepEqual(
+      people.filter(({ id }) => !ids.has(id)),
+      [],
+      today,
+    );
+    found += people.length;
+  }
+  assert.ok(found > 0, "見本に、足が遠のいた人がいない");
 });

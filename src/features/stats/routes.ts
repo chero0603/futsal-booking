@@ -14,6 +14,7 @@ import {
   figureText,
   gridOf,
   isPeriod,
+  NOT_YET,
   OLDEST,
   type Period,
   PERIODS,
@@ -33,7 +34,6 @@ import { statsBody } from "./views.ts";
 
 export const stats = new Hono<AppEnv>();
 
-const NOT_YET = "まだ出せません";
 /** 札に出す順と、書き方 */
 const CARDS: readonly (readonly [keyof Figures, Unit])[] = [
   ["usage", "percent"],
