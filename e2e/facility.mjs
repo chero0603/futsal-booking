@@ -77,8 +77,14 @@ export async function openAs(browser, email, options) {
 export const press = (page, name) => page.getByRole("button", { name, exact: true }).click();
 /** 場所を選ぶ画面で、地域か施設のボタンを押す（ボタンには、施設の数か行き方も入っている） */
 export const pressPlace = (page, name) => page.locator("main").getByRole("button", { name }).first().click();
-/** 見出しが出るまで待つ */
-export const heading = (page, name) => page.getByRole("heading", { name, exact: true }).waitFor();
+/**
+ * 見出しが出て、画面を読み終わるまで待つ。見出しは、CSS が当たる前と、スクリプトが動く前にも見つかる（位置や大きさは崩れたままで、押しても、
+ * スクリプトの無いときの動きになる）
+ */
+export async function heading(page, name) {
+  await page.getByRole("heading", { name, exact: true }).waitFor();
+  await page.waitForLoadState();
+}
 /** 欄の値が value になるまで待つ（台帳の、お客さんの名前と料金は、サーバーに聞いてから入る） */
 export async function filled(page, id, value) {
   for (let i = 0; i < 50 && (await page.inputValue(id)) !== value; i++) await page.waitForTimeout(100);
@@ -91,10 +97,16 @@ export async function fits(page) {
   const content = await page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(content <= width, `幅 ${width} で ${content} まではみ出す`);
 }
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 /** locator の文。改行と空白は 1 つの空白にする。どこで改行するかは CSS で決まるので、画面を読み終わるのを待つ */
 export async function textOf(locator) {
   await locator.page().waitForLoadState();
-  return (await locator.innerText()).replace(/\s+/g, " ").trim();
+  return oneLine(await locator.innerText());
+}
+/** locator に当たるもの 1 つずつの文（textOf と同じ） */
+export async function textsOf(locator) {
+  await locator.page().waitForLoadState();
+  return (await locator.allInnerTexts()).map(oneLine);
 }
 /** locator の文が expected になるまで待つ（枠を選ぶ窓は、選ぶたびに、サーバーから受け取る） */
 export async function becomes(locator, expected) {

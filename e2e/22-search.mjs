@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { dateOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { addFacility, fits, openAs, PHONE, press, pressPlace, textOf } from "./facility.mjs";
+import { addFacility, fits, openAs, PHONE, press, pressPlace, textOf, textsOf } from "./facility.mjs";
 import { B, db, log, one, q } from "./harness.mjs";
 import { Client, step, UA } from "./helpers.mjs";
 
@@ -45,7 +45,6 @@ const kept = () =>
   JSON.stringify(
     q("SELECT name FROM sqlite_schema WHERE type = 'table'").map(({ name }) => q(`SELECT * FROM "${name}"`)),
   );
-const textsOf = async (locator) => (await locator.allInnerTexts()).map((text) => text.split(/\s+/).join(" "));
 const cardsOf = (guest) => guest.locator("ul.cards strong").allInnerTexts();
 /** 画面の上の、いまの場所 */
 const placeOf = (guest) => guest.locator(".place b").innerText();
