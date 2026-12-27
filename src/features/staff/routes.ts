@@ -37,7 +37,8 @@ const DONE_NOTICES = new Map(
 const loginPage = async (c: C, request: CodeRequest) => {
   const asked = c.req.query("next");
   const next = asked ? staffReturnPath(asked) : null;
-  const current = next ? await staffSession(c) : null;
+  const signedIn = await staffSession(c);
+  const current = next ? signedIn : null;
   const heading = current ? "本人の確認" : "施設の画面にログイン";
   const email = request.email || (current?.user.email ?? "");
   const body = staffLoginBody({ ...request, heading, confirming: Boolean(current), next, email });
@@ -51,6 +52,7 @@ staff.route(
     role: "staff",
     canUseCode: (c, email) => c.var.store.memberships.canUseCode(email),
     auth: (c) => c.var.staffAuth,
+    session: staffSession,
     loginPage,
     done: (c) => staffReturnPath(c.req.query("next")),
   }),

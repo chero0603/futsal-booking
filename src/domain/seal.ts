@@ -52,7 +52,7 @@ export async function unseal(secret: string, name: string, sealed: string): Prom
 
 /**
  * value ごとに決まる文字列（base64url）。value が同じならいつも同じで、違えば違う。value は読めず、秘密を知らなければ、当て推量を
- * 確かめることもできない
+ * 確かめることもできない。利用者が書ける値も渡すときは、値の前に種類を付ける（書いた値で、ほかの種類の署名を作れないように）
  */
 export async function signOf(secret: string, value: string): Promise<string> {
   const key = await deriveKey(secret, "sign", { name: "HMAC", hash: "SHA-256", length: 256 }, ["sign"]);

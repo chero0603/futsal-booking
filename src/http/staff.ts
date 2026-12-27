@@ -8,7 +8,12 @@ import { type Frame, menuOf, STAFF_ACCOUNT } from "./frame.ts";
 import { render } from "./render.ts";
 import { messageBody } from "./views/pages.ts";
 
-export const staffSession = (c: C) => c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
+/** ログイン中のスタッフ。読むと、画面のフォームに、その人の印が付く（src/http/opened-by.ts の readerMark） */
+export async function staffSession(c: C) {
+  const current = await c.var.staffAuth.api.getSession({ headers: c.req.raw.headers });
+  c.set("insider", current?.user.id);
+  return current;
+}
 type StaffSession = NonNullable<Awaited<ReturnType<typeof staffSession>>>;
 
 /** ログインのあとに戻る先として受け付けるパス（オープンリダイレクト防止） */
@@ -22,7 +27,6 @@ export async function requireStaff(
 ): Promise<StaffSession | Response> {
   const current = await staffSession(c);
   if (!current || (fresh && !isFresh(current.session.createdAt))) return c.redirect(`/staff/login?next=${next}`);
-  c.set("insider", current.user.id);
   return current;
 }
 

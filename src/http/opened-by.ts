@@ -42,12 +42,19 @@ export async function isOtherVisitor(c: C, who: Visitor) {
 
 /**
  * いまの画面を使っている人の印（src/http/views/layout.ts の markForms が、フォームに付ける）。人が替わると変わり、同じ人なら、ログインし
- * 直しても、確かめ直しても変わらない。だれも本人を確かめていなければ、いつも同じ。印から、だれかは読めない
+ * 直しても、確かめ直しても、登録なしで使っていたアドレスで会員になっても（isOtherVisitor と同じ）、変わらない。だれも本人を確かめて
+ * いなければ、いつも同じ。印から、だれかは読めない。値の前に種類を付けて、利用者が書ける Cookie の値から、ほかの人の印を作れないようにする
  */
 export async function readerMark(c: C) {
+  const { signOf } = c.var.cookies;
+  const insider = c.get("insider");
+  if (insider) return signOf(`insider:${insider}`);
+  const user = (await getSession(c))?.user;
+  const email = user ? user.emailVerified && user.email : await guestEmail(c);
+  if (email) return signOf(`email:${email}`);
+  if (user) return signOf(`member:${user.id}`);
   // 登録の途中で、確かめたアドレスがまだ無い人（LINE・Google から）は、登録ごとに決まる Cookie で見分ける
-  const signingUp = async () => (await guestEmail(c)) ?? getCookie(c, signUpCookieName(c.env.config)) ?? "";
-  return c.var.cookies.signOf(c.get("insider") ?? (await getSession(c))?.user.id ?? (await signingUp()));
+  return signOf(`signup:${getCookie(c, signUpCookieName(c.env.config)) ?? ""}`);
 }
 
 /** 使う人が違ったときに、いまの人に見せ直す画面（path）。開くと、switchedNotice か switchedVisitorNotice が理由を出す */

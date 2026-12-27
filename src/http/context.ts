@@ -50,7 +50,7 @@ type Vars = Services & {
   /** URL に合い言葉の入る画面か（src/http/headers.ts の SECRET_URL_HEADERS を付ける） */
   secretUrl: boolean;
   session: Session | null | undefined;
-  /** ログイン中のスタッフか、サービス管理者の番号。画面の入口（requireStaff・requireAdmin）が入れる */
+  /** ログイン中のスタッフか、サービス管理者の番号（staffSession・adminSession が入れる）。画面の印にだけ使い、使えるかの判断には使わない */
   insider: string | undefined;
 };
 

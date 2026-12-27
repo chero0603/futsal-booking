@@ -25,9 +25,9 @@
   },
   {
     "file": "src/domain/seal.ts",
-    "code": "false,",
+    "code": "return crypto.subtle.deriveKey(params, base, algorithm, false, usages);",
     "nth": "1/1",
-    "at": 1,
+    "at": 57,
     "change": "false → true",
     "reason": "作った鍵はこのファイルの関数の外に出ないので、書き出せるかは結果に表れない（書き出せない方にしておく）"
   },
