@@ -97,11 +97,20 @@ function expoConfig(root: string, env: Record<string, string>) {
       .sort();
   return { status, stderr, at, reasons };
 }
-/** Expo が、環境変数 env で、写しの中に作ったもの（ios/ と android/）を読む */
+/** Expo が、環境変数 env で、写しの中に作ったもの（ios/ と android/）を読む。path の * は、アプリの名前で変わるフォルダ */
 function prebuild(root: string, env: Record<string, string>) {
   const { status, stderr } = run(root, [CLI, "prebuild", "--no-install"], env);
   assert.equal(status, 0, stderr);
-  return (path: string) => readFileSync(join(root, path));
+  return (path: string) => readFileSync(join(root, globSync(path, { cwd: root })[0] ?? path));
+}
+/** 作ったアプリを開ける URL の形。Android の https は、開ける形ではなく、ブラウザがあるかを調べるもの（queries） */
+function schemesOf(read: (path: string) => Buffer) {
+  const inside = (text: string, pattern: RegExp) => Array.from(text.matchAll(pattern), ([, found = ""]) => found);
+  const lists = inside(read("ios/*/Info.plist").toString(), /<key>CFBundleURLSchemes<\/key>\s*<array>(.*?)<\/array>/gs);
+  return {
+    ios: lists.flatMap((list) => inside(list, /<string>(.*?)<\/string>/g)),
+    android: inside(read("android/app/src/main/AndroidManifest.xml").toString(), /android:scheme="([^"]+)"/g).sort(),
+  };
 }
 /**
  * 部品が Maven から取るもののうち、許可を持ち込むもの。node_modules に無いので、中の AndroidManifest.xml から書き写した。
@@ -180,8 +189,13 @@ test("開発用のアプリの名前・ID・つなぎ先の許可は、今まで
     "NSLocalNetworkUsageDescription",
     "NSLocationWhenInUseUsageDescription",
   ]);
-  // 用意した画像が無くても作れて、開発用の画面を重ねる許可が残る
-  assert.ok(permissionsOf(prebuild(root, {})).includes("SYSTEM_ALERT_WINDOW"));
+  // 用意した画像が無くても作れて、開発用の画面を重ねる許可と、npx expo start から開く URL の形（exp+）が残る
+  const built = prebuild(root, {});
+  assert.ok(permissionsOf(built).includes("SYSTEM_ALERT_WINDOW"));
+  assert.deepEqual(schemesOf(built), {
+    ios: ["futsalbooking", "com.example.futsalbooking.poc", "exp+futsal-booking"],
+    android: ["exp+futsal-booking", "futsalbooking", "https"],
+  });
 });
 
 test("ストア用のアプリには、用意した名前・ID・アイコンと、iPhone の通知が入る。開発用のパソコンにつなぐための許可と、使わない許可の文は入らない", (t) => {
@@ -204,8 +218,13 @@ test("ストア用のアプリには、用意した名前・ID・アイコンと
   assert.equal(eas.submit.production.ios.language, "ja");
 });
 
-test("ストア用の Android には、アプリが使う許可だけが入る（増えたら、使うものかを確かめて足すか、blockedPermissions で止める）", (t) => {
-  assert.deepEqual(permissionsOf(prebuild(copyApp(t, IMAGES), STORE)), [
+test("ストア用のアプリを開ける URL の形は、このアプリのものだけ（開発用のものは入らない）。Android には、アプリが使う許可だけが入る（増えたら、使うものかを確かめて足すか、blockedPermissions で止める）", (t) => {
+  const built = prebuild(copyApp(t, IMAGES), STORE);
+  assert.deepEqual(schemesOf(built), {
+    ios: ["futsalbooking", "jp.example.mihon"],
+    android: ["futsalbooking", "https"],
+  });
+  assert.deepEqual(permissionsOf(built), [
     // 近くの施設をさがす
     "ACCESS_COARSE_LOCATION",
     "ACCESS_FINE_LOCATION",
