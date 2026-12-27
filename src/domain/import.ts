@@ -1,6 +1,7 @@
 // 他社から移すお客さんの名簿の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
-import type { CustomerContent } from "./customer.ts";
+import { plainCell } from "./csv.ts";
+import { type CustomerContent, customersCsv } from "./customer.ts";
 import { normalizeField } from "./fields.ts";
 
 /** 1 回の処理で確かめて、入れられる人数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
@@ -24,11 +25,6 @@ const COMMAS = {
   cells: /,(?:"((?:[^"]|"")*)"(?=,|$)|([^,]*))/g,
 };
 
-/** 式として動く文字（全角も）。表計算ソフトは、これで始まる値を式として計算する */
-const FORMULA = "[=+\\-@＝＋－＠]";
-const ESCAPED = new RegExp(`^'(?=${FORMULA})`);
-const UNESCAPED = new RegExp(`^(?=${FORMULA})`);
-
 const LINES = /(?<=\n)/;
 const widthOf = (row: string) => row.split("\t").length;
 /** 表の行（改行も付いたまま） */
@@ -47,28 +43,19 @@ function recordsOf(text: string, { mark, records }: typeof TABBED) {
   );
 }
 
-/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。toCsv が付けた「'」は外す */
+/** 貼り付けたもの（タブ区切り）か、CSV（カンマ区切り）を、行と値に分ける。書き出した CSV（csv.ts）の値は、元に戻す */
 export function readTable(sent: string) {
   const text = `${sent.replace(/\r\n?/g, "\n")}\n`;
   const rules = isTabbed(text) ? TABBED : COMMAS;
   return recordsOf(text, rules).map((record) =>
     [...(rules.mark + record.slice(0, -1)).matchAll(rules.cells)].map(([, quoted, plain]) =>
-      String(quoted?.replaceAll('""', '"') ?? plain)
-        .replace(ESCAPED, "")
-        .trim(),
+      plainCell(String(quoted?.replaceAll('""', '"') ?? plain)).trim(),
     ),
   );
 }
 
-/** CSV にする。式として動く文字で始まる値には、「'」を付けて、ただの文字にする */
-export const toCsv = (rows: string[][]) =>
-  rows.map((cells) => cells.map((v) => `"${v.replace(UNESCAPED, "'").replaceAll('"', '""')}"`).join(",")).join("\r\n");
-
-/** 表計算ソフトで、文字化けせずに開ける CSV のファイル */
-export const csvFile = (rows: string[][]) => `\uFEFF${toCsv(rows)}\r\n`;
-
 /** ひな形（/assets/customers.csv）。見出しだけ */
-export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールアドレス", "メンバーの期限"]]);
+export const CUSTOMERS_CSV = customersCsv([]);
 
 // ---------- 列 ----------
 

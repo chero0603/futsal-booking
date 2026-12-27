@@ -1,5 +1,6 @@
 // 施設のお客さんと、メンバーの規則（docs/booking-staff.md「お客さんとメンバー」）。どちらの料金になるかは court-rate.ts の isMember
 import { isMember } from "./court-rate.ts";
+import { csvFile } from "./csv.ts";
 import { normalizeField } from "./fields.ts";
 import { monthEnd } from "./jst.ts";
 import { longDate } from "./schedule.ts";
@@ -78,6 +79,10 @@ export function memberChange(before: string | null, after: string | null) {
   const text = (until: string | null) => (until === null ? "なし" : longDate(until));
   return before === after ? "" : `${text(before)} → ${text(after)}`;
 }
+
+/** 書き出すお客さんの CSV。1 人は、見出しの順の値（無ければ空）。取り込みのひな形と同じ見出しなので、そのまま取り込める */
+export const customersCsv = (people: string[][]) =>
+  csvFile([["名前", "電話番号", "メールアドレス", "メンバーの期限"], ...people]);
 
 const NOTE_FIELDS = ["note", "caution"] as const satisfies (keyof CustomerNote)[];
 

@@ -441,7 +441,7 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
   const { tab } = await manager(t);
   const confirm = await checked(
     tab,
-    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t`,
+    `${HEADINGS}=1+1\t+123\t\t\n"山田 ""太郎"""\t\t\t2027/3/31\n佐藤\t09000000001\t\t\n鈴木\t0901234\t\t`,
   );
   const left = [...confirm.text.matchAll(/form="left" name="left" value="([^"]*)"/g)].map(([, v = ""]) => unescape(v));
   assert.equal(left.length, 1);
@@ -454,9 +454,11 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
     file.text,
     /^\uFEFF?"行","名前","電話番号","メールアドレス","メンバーの期限","理由"\r\n"2","'=1\+1","'\+123",/,
   );
-  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1, 3), [
+  assert.ok(file.text.includes('"5","鈴木","=""0901234""",'), "先頭の 0 が残る");
+  assert.deepEqual(readTable(file.text.replace("\uFEFF", "").trimEnd()).slice(1), [
     ["2", "=1+1", "+123", "", "", "2 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
     ["3", '山田 "太郎"', "", "", "2027/3/31", "3 行目：電話番号かメールアドレスの、どちらかを入力してください。"],
+    ["5", "鈴木", "0901234", "", "", "5 行目：電話番号は、0 で始まる 10 桁か 11 桁で入力してください。"],
   ]);
 });
 

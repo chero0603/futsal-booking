@@ -2,8 +2,9 @@
 // 確かめている間の名簿は、画面の欄で持ち回り、DB・URL・ログ・画面の題名には出さない
 import { Hono } from "hono";
 import { z } from "zod";
+import { csvFile, toCsv } from "../../domain/csv.ts";
 import { memberLabel } from "../../domain/customer.ts";
-import { COLUMNS, csvFile, guessColumns, hasHeadings, MAX_PART, readTable, toCsv } from "../../domain/import.ts";
+import { COLUMNS, guessColumns, hasHeadings, MAX_PART, readTable } from "../../domain/import.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { staffActor } from "../../http/actor.ts";
