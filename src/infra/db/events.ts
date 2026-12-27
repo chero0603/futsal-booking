@@ -266,7 +266,7 @@ export const eventStore = (db: D1Database) => ({
 
   /**
    * 中止して、コートを空ける。申し込んでいる全員と、待っている全員（もう締め切ったなら、null にして知らせない）に知らせ、申し込みを、
-   * キャンセル料 0 円で取り消し、キャンセル待ちを終わらせる。version と decidedAt は、中止する人が見ていた版と、開催が決まった時刻。
+   * キャンセル料 0 円で取り消し（アドレスが無くて知らせられなかったかも残す）、キャンセル待ちを終わらせる。version と decidedAt は、中止する人が見ていた版と、開催が決まった時刻。
    * ほかの人が先に直したか中止していれば、何もせず false。決まっていないと見ていて、もう決まったときも同じ
    */
   cancel: async (
@@ -290,7 +290,8 @@ export const eventStore = (db: D1Database) => ({
         db
           .prepare(
             `UPDATE "eventEntry" SET "status" = 'canceled', "cancelFee" = 0, "arrivedBy" = NULL, "canceledAt" = ?,
-               "canceledBy" = 'staff'
+               "canceledBy" = 'staff',
+               "unreached" = (SELECT p."email" IS NULL FROM "customer" p WHERE p."id" = "eventEntry"."customerId")
              WHERE "tenantId" = ? AND "eventId" = ? AND "status" <> 'canceled' AND ${IS_CANCELED}`,
           )
           .bind(now.toISOString(), tenantId, id),

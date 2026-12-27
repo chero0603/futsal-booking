@@ -17,6 +17,7 @@ export const LIST_CSS = `
 .log a{padding:var(--s2) 0;font-weight:700}
 .people .memo{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .broad{margin:var(--s5) 0}
+.broad .actions{margin-bottom:var(--s3)}
 @media (min-width:1200px){
 .entries .full,.entries .do{grid-column:auto;margin:0}
 .visits li{grid-template-columns:130px 150px 1fr 90px 160px 340px}

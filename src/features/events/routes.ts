@@ -13,11 +13,12 @@ import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, factsOf, lastTime, placeOf, waitingText } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkForm, sentValues } from "../../http/forms.ts";
-import { eventLink, movedTo, onStaffEvent, onViewedEvent, shownKinds, viewed } from "../../http/ledger.ts";
+import { eventLink, movedTo, onOpenEvent, onViewedEvent, shownKinds, viewed } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
 import { CHOICES, contentForm, contentValues, errorList, type Values } from "./forms.ts";
+import { newEntry } from "./new-entry.ts";
 import { newEvent } from "./new.ts";
 import { type Placed, placeChoices, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf, peopleOf, roster } from "./roster.ts";
@@ -25,6 +26,7 @@ import { editBody, eventBody, eventsBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
 events.route("/", newEvent);
+events.route("/", newEntry);
 events.route("/", roster);
 
 const PATH = "/staff/t/:id/events";
@@ -34,6 +36,8 @@ const DONE_NOTICES = new Map([
   ["saved", "保存しました。"],
   ["canceled", "イベントを中止しました。コートは空きました。"],
   ["entry-canceled", "申し込みを取り消しました。"],
+  ["entry-added", "申し込みを足しました。"],
+  ["entry-exists", "この人の申し込みは、もう入っています。"],
 ]);
 const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
 
@@ -70,10 +74,6 @@ events.get(
 // ---------- 1 つのイベント ----------
 
 const EVENT = `${PATH}/:eventId`;
-
-/** 直すか、中止する。中止したイベントと、終わったイベントなら、何もせずに、その内容を見せる */
-const onOpenEvent = (run: (c: C, o: OpenedFacility, event: Event) => Response | Promise<Response>) =>
-  onStaffEvent((c, o, event) => (canChange(event, new Date()) ? run(c, o, event) : c.redirect(eventLink(o, event.id))));
 
 /** イベントの内容。外部スタッフには、直す・複製する・中止するボタンと、申し込んだ人と待っている人を出さない */
 events.get(
@@ -194,8 +194,10 @@ const CHANGED =
   "見ている間に、内容か日時が変わったか、開催が決まりました。確かめて、もう一度「中止する」を押してください。";
 /** 中止を確かめる画面で見せたもの。申し込みが入って開催が決まっても、版は変わらないので、決まったかも入れる */
 const shownOf = (event: Event) => `${event.version}${isDecided(event) ? "-decided" : ""}`;
-function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null = null) {
+async function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null = null) {
   const path = eventLink(o, event.id);
+  const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
+  const unreachable = entries.filter(({ status, email, name }) => status !== "canceled" && email === null && name);
   const body = confirmBody({
     heading: `「${event.name}」を中止しますか？`,
     notice,
@@ -204,6 +206,11 @@ function cancelPage(c: C, o: OpenedFacility, event: Event, notice: string | null
       placeOf(event),
       ...(isDecided(event) ? ["開催決定と出している回です。"] : []),
       `中止すると、申し込んだ全員${waitingText(event, new Date()) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,
+      ...(unreachable.length
+        ? [
+            `メールアドレスの無い ${unreachable.length} 件には、届きません。中止した後の画面に、電話番号の一覧を出します。`,
+          ]
+        : []),
       "コートが空き、お客さんのページに「中止」と出ます。元には戻せません。",
     ],
     action: `${path}/cancel`,

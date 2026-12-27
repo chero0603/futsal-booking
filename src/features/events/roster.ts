@@ -4,7 +4,7 @@ import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
-import { isAccepting } from "../../domain/event-status.ts";
+import { canChange, isAccepting } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -26,13 +26,15 @@ import { cancelEntryBody } from "./views.ts";
 
 export const roster = new Hono<AppEnv>();
 
+/** 申し込みを足す画面（new-entry.ts） */
+export const newEntryPath = (o: OpenedFacility, { id }: Pick<Event, "id">) => `${eventLink(o, id)}/entries/new`;
+
 const ENTRY = "/staff/t/:id/events/:eventId/entries/:entryId";
 type Entry = NonNullable<Awaited<ReturnType<C["var"]["store"]["entries"]["find"]>>>;
 
 /** 名簿に出すもの。取り消した申し込みは、後ろに並ぶ */
-async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date) {
-  const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
-  return entries.map((entry) => {
+const rosterOf = (o: OpenedFacility, event: Event, entries: Entry[], now: Date) =>
+  entries.map((entry) => {
     const path = `${eventLink(o, event.id)}/entries/${entry.id}`;
     return {
       id: entry.id,
@@ -47,7 +49,6 @@ async function rosterOf(c: C, o: OpenedFacility, event: Event, now: Date) {
       cancel: isActive(entry.status) ? `${path}/cancel` : null,
     };
   });
-}
 
 /** 名簿の下に出す、キャンセル待ちの人（登録した順） */
 const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
@@ -57,14 +58,25 @@ const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
     people: countsText(event, o.facility.kinds, counts),
   }));
 
+/** 中止を、メールで知らせられなかった人（退会した人は除く） */
+const callsOf = (o: OpenedFacility, event: Event, entries: Entry[]) =>
+  entries
+    .filter(({ unreached, name }) => unreached && name)
+    .map(({ name, phone, counts }) => ({ name, phone, people: countsText(event, o.facility.kinds, counts) }));
+
 /** 申し込んだ人と、待っている人。お客さんの名前と電話番号が入るので、施設の中の人（domain/tenant.ts の isInsider）にだけ見せる */
-export const peopleOf = async (c: C, o: OpenedFacility, event: Event, now: Date) => ({
-  roster: await rosterOf(c, o, event, now),
-  waiters: await waitersOf(c, o, event),
-  waitNote: isAccepting(event, now)
-    ? "空きが出ると、全員にメールが届きます。先に申し込んだ人から入ります。"
-    : "申し込みの締め切りを過ぎたので、キャンセル待ちは終わりました。",
-});
+export async function peopleOf(c: C, o: OpenedFacility, event: Event, now: Date) {
+  const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
+  return {
+    add: canChange(event, now) ? newEntryPath(o, event) : null,
+    calls: callsOf(o, event, entries),
+    roster: rosterOf(o, event, entries, now),
+    waiters: await waitersOf(c, o, event),
+    waitNote: isAccepting(event, now)
+      ? "空きが出ると、全員にメールが届きます。先に申し込んだ人から入ります。"
+      : "申し込みの締め切りを過ぎたので、キャンセル待ちは終わりました。",
+  };
+}
 
 /** この施設のイベントが空くことを、待っている全員に知らせる文 */
 export const openedOf = (c: C, { tenant, facility }: OpenedFacility, event: Event, now: Date) => {
@@ -80,7 +92,7 @@ const onEntry = (run: (c: C, o: OpenedFacility, v: { event: Event; entry: Entry 
   });
 
 /** 名簿の、申し込みの行へのリンク */
-const rowLink = (o: OpenedFacility, { eventId, id }: Entry, done = "") =>
+export const rowLink = (o: OpenedFacility, { eventId, id }: Pick<Entry, "eventId" | "id">, done = "") =>
   `${eventLink(o, eventId)}${done && `?done=${done}`}#e-${id}`;
 
 /** 受付の操作。いまの状態からできないものは、何もせずに、いまの状態を見せる */
