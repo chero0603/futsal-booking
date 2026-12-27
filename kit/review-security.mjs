@@ -83,8 +83,8 @@ export function handEdits(primary, since) {
 /**
  * sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたものと、since では対象でなかったもの（手を加えて
  * いなくても、既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）。
- * since での対象は、since と、その分岐点の一覧で決める（PR が一覧からパスを消していても、分岐点の一覧にあれば、対象として審査している）。
- * 比べられなければ全部
+ * since での対象は、since と、その分岐点の一覧で決める（分岐点の後に既定ブランチが足したパスは、取り込むまで審査を始めないので、
+ * 審査したときの対象と同じ。kit/review-input.mjs）。比べられなければ全部
  */
 export function sensitiveSince(primary, sensitive, since) {
   const edits = handEdits(primary, since);

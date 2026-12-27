@@ -73,11 +73,12 @@ export function assertSafe({ headers }: Response, secure: boolean, personal: str
 /**
  * 応答の本文 body に、確認コード codes を出さない。断った画面が、打ったコードを欄に戻すのは正しい動きなので、その要求で送ったもの
  * （sent。アドレスと、フォームか JSON の中身）は除く。アドレスの形（%2F604800）の %xx は、空白にして探す（名前などの自由な文に
- * 「100%ab」のような並びが入ると、元の文字に戻せないため）
+ * 「100%ab」のような並びが入ると、元の文字に戻せないため）。数字だけでないコード（審査用）は、そのまま探す
  */
 function assertNoCode(body: string, codes: string[], sent: string) {
-  const shown = new Set(body.replace(/%[\da-f]{2}/gi, " ").match(/\b\d{6,}\b/g));
-  const leaked = codes.filter((code) => shown.has(code) && !sent.includes(code));
+  const digits = new Set(body.replace(/%[\da-f]{2}/gi, " ").match(/\b\d{6,}\b/g));
+  const isShown = (code: string) => (/^\d+$/.test(code) ? digits.has(code) : body.includes(code));
+  const leaked = codes.filter((code) => isShown(code) && !sent.includes(code));
   assert.deepEqual(leaked, [], "応答の本文に、その要求で送っていない確認コードが出ている");
 }
 
@@ -217,8 +218,9 @@ export function startApp(
           const body = await res.text();
           const known = personal();
           assertSafe(res, bindings.config.secure, known);
-          const isCode = (value: string) => /^\d{6}$/.test(value) || value === bindings.secrets.review?.code;
-          assertNoCode(body, known.filter(isCode), sent);
+          const { review } = bindings.secrets;
+          const codes = known.filter((value) => /^\d{6}$/.test(value));
+          assertNoCode(body, review ? [...codes, review.code] : codes, sent);
           return { res, body };
         },
         signUpMark,

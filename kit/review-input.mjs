@@ -103,6 +103,13 @@ const config = loadConfig();
 const diff = run("git", ["diff", `origin/${primary}...HEAD`]);
 if (!diff.trim())
   stop(`PR の差分が空です（${primary} との違いがありません）。審査する中身が無いので、合格にはできません。`);
+// 審査した対象は、後からは、そのコミットと分岐点の一覧でしか分からない（sensitiveSince）。既定ブランチが一覧に足したパスを取り込まない
+// まま審査すると、取り込んだ後に、審査の後に対象が増えたものと見分けられない
+const unmerged = sensitiveSince(primary, sensitiveFiles(primary), head);
+if (unmerged.length)
+  stop(
+    `${primary} が、セキュリティの審査の対象の一覧（kit.config.json）に、この PR のファイルが入るパスを足しています（${unmerged.join("、")}）。${primary} を取り込んで push してから、もう一度実行してください。`,
+  );
 const gitDir = resolve(run("git", ["rev-parse", "--git-dir"]).trim());
 
 const dependabot = pr.author.login === "app/dependabot";

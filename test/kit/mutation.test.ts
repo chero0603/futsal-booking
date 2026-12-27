@@ -611,12 +611,16 @@ test("合格の記録は変異の結果によらず審査入力のコミット�
   assert.match(record(base, dir).stderr, /今のコミットの審査入力がありません/);
 });
 
-/** main を files の変更で進めて、PR のブランチに取り込む */
-function advanceMain(dir: string, files: Record<string, string | null>) {
+/** main を files の変更で進める（PR のブランチには取り込まない） */
+function pushMain(dir: string, files: Record<string, string | null>) {
   git(dir, "switch", "-q", "main");
   commit(dir, files);
   git(dir, "push", "-q", "origin", "main");
   git(dir, "switch", "-q", "fix/9-sample");
+}
+/** main を files の変更で進めて、PR のブランチに取り込む */
+function advanceMain(dir: string, files: Record<string, string | null>) {
+  pushMain(dir, files);
   git(dir, "merge", "-q", "--no-edit", "origin/main");
 }
 /** dir の kit.config.json の、セキュリティの審査の対象の一覧に path を足したもの */
@@ -757,6 +761,28 @@ test("合格の引き継ぎは、main での移動か、main が一覧に足し�
     assert.match(carried.stderr, added);
     assert.equal(readFileSync(join(base, "posted.txt"), "utf8"), before);
   }
+});
+
+test("main の一覧に足したパスに PR のファイルが入るなら、取り込むまで審査を始めない。取り込んで合格した後は、main がまた進んでも引き継ぐ", (t) => {
+  const { base, dir } = repo(t);
+  commit(dir, { "docs/a.md": "PR の変更\n" });
+  pushMain(dir, listed(dir, "docs/"));
+  const early = reviewInput(dir, ["9"]);
+  assert.deepEqual([early.status, early.stdout], [1, ""], early.stderr);
+  assert.match(early.stderr, /（docs\/a\.md）.*main を取り込んで/);
+
+  git(dir, "merge", "-q", "--no-edit", "origin/main");
+  const reviewed = git(dir, "rev-parse", "HEAD");
+  assert.match(reviewInput(dir, ["9"]).stderr, /セキュリティの審査: 要る（.*docs\/a\.md）/);
+  const verdict = readFileSync(join(dir, ".git", "agent-review", "pr-9-head.txt"), "utf8");
+  const roles = ["要件 合格", "要件根拠 docs/a.md:1", "正しさ 合格", "正しさ根拠 docs/a.md:1"];
+  const security = ["セキュリティ 合格 pr-9.diff 1件", "セキュリティ根拠 docs/a.md:1"];
+  const body = ["## 審査の結果（1 回目）", "審査環境 claude 設定", ...roles, ...security, verdict].join("\n");
+  const first = record(base, dir, [], true, true, { comments: [{ author: { login: "reviewer" }, body }] });
+  assert.ok(first.posted, first.stderr);
+  advanceMain(dir, { "docs/b.md": "main の文書\n" });
+  const carried = record(base, dir, ["--carry", reviewed]);
+  assert.equal(carried.status, 0, carried.stderr);
 });
 
 test("合格の引き継ぎ: main を自動で取り込んだだけなら、PR と同じファイルが変わっていても引き継ぐ。手の編集や競合の手直しがあれば引き継がない", (t) => {

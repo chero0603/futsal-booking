@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertSafe } from "./app.ts";
 import { addMember, addStaff, addTenant, lastCode, OWNER, signedIn, startAt, TARO, wrongCode } from "./flows.ts";
-import { REVIEW, REVIEW_ON } from "./review.ts";
+import { REVIEW } from "./review.ts";
 
 /** スタッフのログインの Cookie の期限（7 日）の秒数と、同じ並びのコード */
 const CODE = "604800";
@@ -46,19 +46,21 @@ test("確認コードが、応答のヘッダーのどこに漏れても落ち�
     );
 });
 
-test("その要求で送っていない確認コードが、応答の本文に出たら落ちる。審査用のコードでも、アドレスの形でも。名前に % が入っただけなら落ちない", async (t) => {
-  const { app, tab } = await signedIn(t, {}, REVIEW_ON);
-  await app.browser().post("/login/email", { email: TARO });
-  /** 会員のユーザーネームを name にして、マイページを開く（わざと漏らす） */
-  const show = (name: string) => {
-    app.db.prepare('UPDATE "user" SET "username" = ?').run(name);
-    return tab.get("/mypage");
-  };
-  for (const name of [lastCode(app), `%2F${lastCode(app)}`, REVIEW.code])
-    await assert.rejects(show(name), /応答の本文に/, name);
-  const { status, text } = await show("成功率100%ab");
-  assert.deepEqual([status, text.includes("成功率100%ab")], [200, true]);
-});
+// 審査用のコードは、16 文字以上なら、数字だけとは限らない（docs/rules.md「ストアの審査用のログイン」）
+for (const code of [REVIEW.code, "Store-Review-Code"])
+  test(`その要求で送っていない確認コードが、応答の本文に出たら落ちる。審査用のコード（${code}）でも、アドレスの形でも。名前に % が入っただけなら落ちない`, async (t) => {
+    const { app, tab } = await signedIn(t, {}, { secrets: { review: { email: REVIEW.email, code } } });
+    await app.browser().post("/login/email", { email: TARO });
+    /** 会員のユーザーネームを name にして、マイページを開く（わざと漏らす） */
+    const show = (name: string) => {
+      app.db.prepare('UPDATE "user" SET "username" = ?').run(name);
+      return tab.get("/mypage");
+    };
+    for (const name of [lastCode(app), `%2F${lastCode(app)}`, code])
+      await assert.rejects(show(name), /応答の本文に/, name);
+    const { status, text } = await show("成功率100%ab");
+    assert.deepEqual([status, text.includes("成功率100%ab")], [200, true]);
+  });
 
 test("断った画面が、利用者の送った確認コードを欄に戻しても、漏れたと取り違えない", async (t) => {
   const app = startAt(t);
