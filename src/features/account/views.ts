@@ -1,5 +1,6 @@
 // 退会を確かめる画面（HTML）
 import { html } from "hono/html";
+import { openedBy } from "../../http/opened-by.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
 import { ABOUT_DELETION, keptAfterLeaving } from "../../http/views/pages.ts";
 
@@ -51,7 +52,7 @@ ${
 ${LINES.map((line) => html`<p>${line}</p>`)}
 <section>${keptAfterLeaving(v.auditDays)}</section>
 <div class="stack">
-<form method="post" action="${v.action}"><input type="hidden" name="terms" value="${v.terms}"><input type="hidden" name="member" value="${v.member}">
+<form method="post" action="${v.action}"><input type="hidden" name="terms" value="${v.terms}">${openedBy(v.member)}
 <button type="submit" class="btn btn-danger">${v.canceling.length ? "すべて取り消して退会する" : "退会する"}</button></form>
 <a class="btn btn-plain" href="/mypage">やめる</a>
 </div>
