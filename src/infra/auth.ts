@@ -8,14 +8,17 @@ import { emailOTP } from "better-auth/plugins/email-otp";
 import type { Bindings } from "../config.ts";
 import { regionLabel } from "../domain/area.ts";
 import { randomToken, sha256 } from "../domain/hash.ts";
+import type { Emit } from "../domain/log.ts";
 import { memberChangedMail, newDeviceMail, otpMail, type Mail } from "../domain/mail.ts";
 import { canUseEmailLogin, mailEnabled, providerSchema, SUSPENDED } from "../domain/member.ts";
 import { cookieOptions, deviceCookieName, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
 import { signUpCookieName, signUpGate } from "../domain/signup.ts";
 import { deviceLabel, formatJst } from "../domain/ua.ts";
 import { CODE_RULES, commonOptions, createBetterAuth, mailQueues, passkeyPlugin } from "./auth-common.ts";
+import { sessionStore } from "./db/credentials.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
+import { pushDeviceStore } from "./db/push-devices.ts";
 import { signUpStore } from "./db/signups.ts";
 import { userStore } from "./db/users.ts";
 import { type Notices, preparedNotices } from "./notification-outbox.ts";
@@ -96,6 +99,7 @@ function authHooks(
   queueMail: (mail: Mail) => Promise<void>,
   notices: Notices,
   cf: unknown,
+  emit: Emit,
 ) {
   return {
     before: createAuthMiddleware(async (ctx) => {
@@ -117,9 +121,18 @@ function authHooks(
       if (!isAPIError(ctx.context.returned)) await notices.send(ctx.path);
 
       const created = ctx.context.newSession;
-      // 新しくログインしたときだけ（セッションの延長では何もしない）
-      if (!created || Date.now() - new Date(created.session.createdAt).getTime() > 60_000) return;
+      if (!created) return;
       const { user } = created;
+      const cookieName = deviceCookieName(config);
+      let deviceId = ctx.getCookie(cookieName);
+      const label = deviceLabel(ctx.headers?.get("user-agent"));
+      const keepDevice = (id: string) => ctx.setCookie(cookieName, id, cookieOptions(config, 400 * DAY));
+      // ログインの期限を延ばしただけのときは、この端末の Cookie と記録も延ばす。使い続けているのに 400 日で消えると、次にほかの端末から
+      // ログインされたときに、最初の端末と取り違えて知らせないため
+      if (Date.now() - new Date(created.session.createdAt).getTime() > 60_000) {
+        if (deviceId && (await touchDevice(DB, emit, user.id, await sha256(deviceId), label))) keepDevice(deviceId);
+        return;
+      }
 
       // 共用の端末で、前の人が確かめた状態（登録の途中の情報）を切る。その人の登録を受け付けている間でも、失敗すれば途中の情報が戻るので、
       // Cookie はいつも消す。登録の完了でのログインは、本人のものなので残す（二重に送ったときに、受け付けたと答える）
@@ -130,16 +143,34 @@ function authHooks(
         ctx.setCookie(signUpCookie, "", cookieOptions(config, 0));
       }
 
-      const cookieName = deviceCookieName(config);
-      let deviceId = ctx.getCookie(cookieName);
       if (!deviceId || !/^[A-Za-z0-9_-]{32,64}$/.test(deviceId)) deviceId = randomToken();
-      ctx.setCookie(cookieName, deviceId, cookieOptions(config, 400 * DAY));
+      keepDevice(deviceId);
 
       const hash = await sha256(deviceId);
-      const label = deviceLabel(ctx.headers?.get("user-agent"));
+      // 前の人が、ログアウトせずに使い終えていたら、その人のログインを終わらせ、その人への通知も、この端末に送らない。ログインを残すと、
+      // 前の人のときに送った要求の応答（期限を延ばした Cookie）が遅れて届いたときに、前の人の画面に戻る
+      const previous = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+      if (previous) await sessionStore(DB).endOther(previous, user.id);
+      await pushDeviceStore(DB).leave(hash, user.id);
       await trackDeviceLogin({ DB, config }, user, hash, label, regionLabel(cf), queueMail);
     }),
   };
+}
+
+/**
+ * ログインの期限を延ばしたときに、その端末の記録も延ばす。延ばせたら true（記録の無い端末では、何もしない）。ログインは続いているので、
+ * D1 の障害で延ばせなくても例外は出さず（開いた画面を止めない）、診断ログに device.touch_failed を出す。次に延ばす日に、もう一度行う
+ */
+async function touchDevice(DB: D1Database, emit: Emit, userId: string, hash: string, label: string) {
+  const devices = deviceStore(DB);
+  try {
+    const known = await devices.find(userId, hash);
+    if (known) await devices.touch(known, label, new Date());
+    return known !== null;
+  } catch {
+    emit({ event: "device.touch_failed" });
+    return false;
+  }
 }
 
 /** 新しい端末を記録し、初回以外は、確認済みのメールアドレスに知らせる（会員ごとに1時間3通まで） */
@@ -248,7 +279,7 @@ export function createAuth(
 
     databaseHooks: accountDatabaseHooks(DB, config, notices),
 
-    hooks: authHooks({ DB, config }, queueMail, notices, cf),
+    hooks: authHooks({ DB, config }, queueMail, notices, cf, log.emit),
 
     plugins: [
       emailOTP({

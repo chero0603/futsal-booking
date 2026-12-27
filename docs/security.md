@@ -10,16 +10,16 @@
 
 どのルートにも共通すること:
 
-- 表の「ログ」はルート固有の項目です。「なし」でも、5xx 応答は共通の `http.failed`（原因を記録済みなら重複させない）、通知の失敗は通知処理のイベントで記録します。`/api/auth/*` の例外は better-call の標準エラー出力に渡さず、API 固有の応答と転送は維持します。
+- 表の「ログ」はルート固有の項目です。「なし」でも、5xx 応答は共通の `http.failed`（原因を記録済みなら重ねない）、通知と、端末の延長の失敗は、それぞれのイベントで記録します。`/api/auth/*` の例外は better-call の標準エラー出力に渡さず、API 固有の応答と転送は維持します。
 - HTML と JSON の応答には `Cache-Control: no-store`、すべての応答にセキュリティのヘッダー（CSP・`X-Frame-Options`・`Referrer-Policy` など。`src/http/headers.ts`）を付けます
 - POST は、ほかのサイトからの送信を拒否します（`hono/csrf`。`src/app.ts`）
 - スマホのアプリの中かは、User-Agent の `FutsalApp/<版>` で見分けます（`src/http/in-app.ts`）。どのタブかも、その後ろに付きます。だれでも名乗れるので、お客さんの画面の見た目・ログイン方法（`docs/rules.md`「アプリでのログイン」）・アプリへの知らせ・チーム名を表に出すか・戻る先の画面の出し分けにだけ使い、権限の判断には使いません（`test/app-screens.test.ts`）
 - 診断ログは固定イベントの JSON です。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。1 つの処理で、同じイベントは 1 回だけ記録します。決めた項目だけを選んで書き（`src/infra/log.ts`）、画像のキー（URL が分かる）、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。基盤側の付加情報・自動ログは別に公開前の確認が必要です
 - 会員本人の操作は、成功したときだけ操作の記録（`auditLog`）に端末名つきで残します（表の「ログ」の「記録」）。メールアドレス・電話番号の変更は画面が、ほかは `src/infra/member-audit.ts` が書きます。書けなくても操作は止めず `audit.write_failed` を出します。退会だけは、会員を消すのと同じトランザクションで書きます。IP・連絡先・お名前・User-Agent は残しません
-- Cookie はすべて `HttpOnly`・`SameSite=Lax`、https では `Secure` です。画面をまたいで覚える値は暗号化し（`src/http/cookies.ts`。中身は利用者にも読めない）、そのほかは乱数です。選んだ場所（`area`。地域の番号か、施設のページの名前）だけは、だれのものか分からない値なので、そのまま置きます
+- Cookie はすべて `HttpOnly`・`SameSite=Lax`、https では `Secure` です。画面をまたいで覚える値は暗号化し（`src/http/cookies.ts`。利用者にも読めない）、そのほかは乱数です。選んだ場所（`area`。地域の番号か、施設のページの名前）だけは、だれのものか分からないので、そのまま置きます。会員のセッションと端末は、延長時にも置きます
 - 接続元の IP アドレスから推定した都道府県（Cloudflare が付ける `cf.regionCode`）は、新しい端末からのログインの知らせのメールと、お客さんの画面のはじめの場所（`docs/booking.md`「場所を選ぶ」）にだけ使います。はじめの場所に使ったものは、D1・Cookie・ログに残しません
 - ストアの審査用のログインは、決めた 1 つのアドレスだけ、メールを送らずに、決めたコードと照合します。回数の制限と期限は、ほかと同じです（守りと残る危険は `docs/store-review.md`）
-- 通知を受け取るスマホの番号（Expo が決める送り先）は、ログインに結んで D1 に置き、画面・ログ・操作の記録に出しません。ログアウトなどでログインが消えると、いっしょに消えます
+- 通知を受け取るスマホの番号（Expo が決める送り先）は、ログインに結んで D1 に置き、画面・ログ・操作の記録に出しません。ログインといっしょに消えます
 - `/login` で始まるルートと `/push` は、URL の `next`（終わった後に戻る画面）も受け取ります。受け付けるのは、予約・イベントの申し込み・キャンセル待ちを確かめる画面（`/f/<名前>/book?…` など）・予約した後の画面（`/f/<名前>/booked/…`）・予約の一覧（`/reservations`）・店頭の QR で受付する画面（`/f/<名前>/in/…`）だけです（`src/http/session.ts` の `nextOf`）。`next` があれば、ログインの後も、会員でない人がメールのコードを確かめた後も、表の `/mypage` の代わりにそこへ送ります。LINE・Google から会員登録をする間は、登録の途中の情報（D1）に入れて持ちます
 
 | ルート | 受け取る値 | 返す値（画面・転送先） | 送るメール | ログ | 置く Cookie |
@@ -79,7 +79,7 @@
 | `GET` `/api/auth/passkey/list-user-passkeys` | なし | 本人のパスキー | なし | なし | なし | 本人のものだけ |
 | `POST` `/api/auth/passkey/update-passkey` | id・名前 | 名前を変える | なし | なし | なし | 本人のものだけ（使わない） |
 | `POST` `/api/auth/passkey/delete-passkey` | id | 削除する | 成功後に会員情報変更通知 | 記録（パスキーの削除） | なし | 本人のものだけ。本人確認が要る（`hooks.before`）（画面は `/passkeys/:id/delete` から呼ぶ） |
-| `GET` `POST` `/api/auth/get-session` | なし | 本人のセッションと会員の情報（JSON。使わない欄の `image` は返さない） | なし | なし | セッションの延長 | 本人だけ。`no-store`（使わない。画面はサーバーの中で呼ぶ） |
+| `GET` `POST` `/api/auth/get-session` | なし | 本人のセッションと会員の情報（JSON。使わない欄の `image` は返さない） | なし | なし | セッションと端末の延長 | 本人だけ。`no-store`（使わない。画面はサーバーの中で呼ぶ） |
 | `GET` `/api/auth/list-sessions` | なし | 本人のセッション | なし | なし | なし | ログインから 10 分以内だけ（使わない） |
 | `GET` `/api/auth/list-accounts` | なし | 本人のログイン方法 | なし | なし | なし | 本人だけ（使わない） |
 | `GET` `/api/auth/account-info` | accountId | 本人の LINE・Google のプロフィール | なし | なし | なし | 本人のアカウントだけ（使わない） |
@@ -110,7 +110,7 @@
 | (2) URL・ログ・画面・メールに出る個人情報と確認コード | 転送先は決まったパスだけ。ログには宛先とコードを出さない（コードを出す送信方法 `console` は `BASE_URL` が localhost のときだけ）。画面の宛先は伏せる。Cookie は暗号化。メールにリンクを入れない | 単体テストのすべての応答の転送先とヘッダー（`test/app.ts` の `assertSafe`）と、そのあいだのログ（同じファイルの `startApp`）・`test/mail.test.ts`、e2e「wrangler のログに、会員のメールアドレス・電話番号・確認コードが出ない」 |
 | (3) Cookie の属性と中身 | `HttpOnly`・`SameSite=Lax`、https では `Secure`（端末と登録の途中は `__Host-` も）。アプリが置く Cookie の属性は 1 か所（`src/domain/session.ts` の `cookieOptions`）で決める。画面をまたぐ値は暗号化（AES-GCM。Cookie の名前を結び付け、付け替えを防ぐ）、そのほかは乱数（上の `area` を除く） | 単体テストのすべての応答の Cookie（`test/app.ts` の `assertSafe`。`Secure` は、https の設定で動かす `test/auth.test.ts`「LINE で新規登録する: …」「端末の Cookie: …」・`test/auth-common.test.ts`「https では、パスキーのチャレンジの Cookie にも…」）・`test/cookies.test.ts`・`test/seal.test.ts`・`test/signup.test.ts`・`test/session.test.ts` |
 | (4) 登録の途中の情報 | 32 バイトの乱数の Cookie で指し、D1 にはハッシュだけ。1 時間で無効。完了・取り消し・期限切れと、同じ端末での会員のログイン（`src/infra/auth.ts`）で消し（完了では、会員の情報を含まない受け付けた印だけを、Cookie が切れる 25 時間まで残す）、同じ Cookie では二度と完了できない。Cookie を持つブラウザだけが続けられる。会員登録をせずに予約する人の、確かめたアドレスも、これで持つ。使うたびに、期限と、同じアドレスの会員がいないことを確かめる（`src/http/signup.ts` の `guestEmail`） | `test/login.test.ts`「会員のいないアドレスのコードが合えば…」・`test/signup-race.test.ts`・`test/signup-screens.test.ts`・`test/booking-guest-screens.test.ts`、e2e「確かめた状態は 1 時間で切れ…」 |
-| (5) セッション | ログイン・登録の完了・本人確認で、Better Auth が新しいセッションを作る（前のセッションを引き継がない）。登録の途中の Cookie はセッションの代わりにならない（開けるのは、確かめたアドレスの予約だけ）。本人確認の続きは、会員とセッションに結び付けて暗号化する | `test/login.test.ts`「会員のいないアドレスのコードが合えば…」「メールのコードでの本人確認: …」「本人確認が済んでいないうちは…」 |
+| (5) セッション | ログイン・登録の完了・本人確認で、Better Auth が新しいセッションを作る（前のものを引き継がず、別の会員のものは消す）。登録の途中の Cookie はセッションの代わりにならない（開けるのは、確かめたアドレスの予約だけ）。本人確認の続きは、会員とセッションに結び付けて暗号化する | `test/login.test.ts`「会員のいないアドレスのコードが合えば…」「メールのコードでの本人確認: …」「本人確認が済んでいないうちは…」 |
 | (6) LINE・Google | state を Cookie と照合（Better Auth）。戻り先は、固定のパスか、上の `next` だけ。Google は信頼済みに含めず、メールアドレスが確認済み同士のときだけ自動で結び付く。識別子は確かめたトークンから取り、フォームや URL からは受け取らない | `test/auth.test.ts`「LINE・Google の画面へ送るとき…」「Google 自動連携は…」「Google 新規登録は…」・`test/signup.test.ts` |
 | (7) 確認コード | 6 桁・5 分・3 回まで（Better Auth。ハッシュで保存）。再送は間隔を延ばし、同じ宛先は 1 時間に 5 回、同じ IP は 30 回まで。ほかの会員のアドレスに作るコードは、本人の認証コードとは別の種類。予約の途中で送るコードも、制限と Turnstile（設定したとき）は同じで、利用を停止した会員は進めない | `test/auth.test.ts`「確認コード: 6 桁で…」・`test/http.test.ts`「確認コードは、3 回間違えるか…」・`test/send-code.test.ts`・`test/signup-screens.test.ts`「ほかの会員のメールアドレスを入力したとき: コードを間違えても…」（本人の認証コードは使える）・`test/login.test.ts`「メールアドレスでのログイン: Turnstile を通らなければ…」（予約の途中も同じ処理）、e2e「予約の途中で送るコードにも…」 |
 | (8) 回数制限の抜け道 | IP は Cloudflare が付ける `cf-connecting-ip` だけを使い、IPv6 は /64 で 1 つと数える（アドレスを変えてすり抜けられないように。Better Auth の制限と同じ）。送信は宛先ごと・IP ごと、ほかの会員のものかの確かめ（1 時間に 30 回）・予約の確定（1 日に 30 件）・Better Auth の API は IP ごと | `test/login.test.ts`「同時に送っても、送信の上限をすり抜けない: …」・`test/send-code.test.ts`・`test/throttle.test.ts`・`test/changes.test.ts`・`test/booking-guest-screens.test.ts`・`test/auth.test.ts`「認証の API の回数制限: …」 |

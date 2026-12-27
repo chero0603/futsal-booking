@@ -5,6 +5,7 @@ import { SIGNUP_REQUIRED } from "../../domain/signup.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { inApp, tabHome } from "../../http/in-app.ts";
+import { currentDeviceHash } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { getSession, nextOf, RESERVATIONS, toLogin, withNext } from "../../http/session.ts";
 import { cancelSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
@@ -75,6 +76,9 @@ function afterLogout(c: C) {
 
 login.post("/logout", async (c) => {
   await getSession(c); // 本人確認の直後なら、その前のログインも終わらせる
+  // この端末に残った通知の設定を外す。外せなくても、ログアウトは止めない（止めると、共用の端末にログインが残る）
+  const device = await currentDeviceHash(c);
+  await c.var.store.pushDevices.leave(device, null).catch(() => c.var.emit({ event: "push.leave_failed" }));
   const res = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
   // 登録なしで確かめた人の「この端末での確認を終える」でも使う。ログイン中に確かめた人がいても、その人の画面に戻らない（共用の端末）
   const s = await readSignUp(c);

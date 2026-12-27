@@ -6,7 +6,7 @@ import { cleanup } from "../src/infra/db/cleanup.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { addOther, lastCode, MINUTE, rows, signedIn, signIn, type Tab } from "./flows.ts";
+import { addMember, addOther, lastCode, MINUTE, rows, signedIn, signIn, startAt, type Tab } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const DAY = 24 * 60 * MINUTE;
@@ -174,6 +174,60 @@ test("同じスマホで、別の会員が受け取る設定にすると、前�
   // 前の会員のログインが後から終わっても、いまの会員の設定は残る
   await tab.post("/logout");
   assert.deepEqual(devices(app), [[PHONE, "u2"]]);
+});
+
+/** 会員 u1 が、スマホとタブレットで、画面からログインして受け取り、ログアウトせずに使い終えたところ */
+async function leftBehind(t: TestContext) {
+  const app = startAt(t);
+  addMember(app);
+  addOther(app);
+  const phone = app.browser();
+  const tablet = app.browser();
+  await signIn(app, phone);
+  await turnOn(phone, PHONE);
+  t.mock.timers.setTime(T0 + 2 * MINUTE);
+  await signIn(app, tablet);
+  await turnOn(tablet, TABLET);
+  t.mock.timers.setTime(T0 + 5 * MINUTE);
+  return { app, phone };
+}
+const loseLogin = (tab: Tab) => assert.ok(tab.cookies.delete("better-auth.session_token"));
+
+test("ログアウトせずに使い終えたスマホで、別の会員がログインすると、前の会員のスマホは外れる", async (t) => {
+  for (const [name, before] of [
+    ["ログインしたまま", () => {}],
+    ["ログインの Cookie だけが消えた後", loseLogin],
+  ] as const)
+    await t.test(name, async (s) => {
+      const { app, phone } = await leftBehind(s);
+      before(phone);
+      await signIn(app, phone, "jiro@example.jp");
+      assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+    });
+});
+
+test("ログインの Cookie だけが消えたスマホで、同じ会員がログインし直すと、受け取る設定は続き、ログアウトすると外れる", async (t) => {
+  const { app, phone } = await leftBehind(t);
+  loseLogin(phone);
+  await signIn(app, phone);
+  assert.deepEqual(devices(app), [
+    [PHONE, "u1"],
+    [TABLET, "u1"],
+  ]);
+  await phone.post("/logout");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("残った設定を外せなくても、ログアウトは済み、診断ログに残す", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const { app, phone } = await leftBehind(t);
+  app.hook.before = (sql) => {
+    if (sql.startsWith('DELETE FROM "pushDevice"')) throw new Error("D1 の障害");
+  };
+  assert.equal((await phone.post("/logout")).location, "/");
+  assert.equal(phone.cookies.has("better-auth.session_token"), false);
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /"event":"push\.leave_failed"/);
 });
 
 test("本人確認をして、ログインの行が替わっても、受け取る設定は続く。その後にログアウトすると外れる", async (t) => {
