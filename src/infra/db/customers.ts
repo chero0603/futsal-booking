@@ -12,8 +12,10 @@ import {
   noteChange,
   type searchKeys,
 } from "../../domain/customer.ts";
+import type { Pair } from "../../domain/customer-merge.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { exported, type FileRange, fileStarts, search, type Wanted } from "./customer-list.ts";
+import { findPair, mergeCustomers, OWNER, twins, usesOf } from "./customer-merge.ts";
 import { bookableBy, reviewOf } from "./reviewers.ts";
 import { all, changes, count, flag, one } from "./rows.ts";
 
@@ -141,8 +143,7 @@ const COLUMNS = ["name", "phone", "email", "memberUntil", "userId"] as const;
  * 本人の予約が、別の人のものになる）。スタッフが入れただけのアドレスは、打ち間違いを直せるように、同じアドレスの会員がいても
  * 当てはまらない
  */
-const OWNS_EMAIL = `("userId" IS NOT NULL OR ("emailUsed" AND EXISTS (
-  SELECT 1 FROM "user" u WHERE u."email" = "customer"."email" AND u."emailVerified" = 1)))`;
+const OWNS_EMAIL = `(${OWNER} IS NOT NULL)`;
 
 /**
  * お客さんを直す。before は、直す人が見ていた行。その間に変わっていたか、同じアドレスのお客さんがほかにいるか、本人だけが変えられる
@@ -320,4 +321,17 @@ export const customerStore = (db: D1Database) => ({
     actor: Actor,
     now = new Date(),
   ) => changeNote(db, tenantId, before, after, actor, now),
+
+  /** v と同じ人かもしれない、ほかの人 */
+  twins: (tenantId: string, v: Parameters<typeof twins>[2]) => twins(db, tenantId, v),
+
+  /** 見比べる 2 人のうち、いまいる人 */
+  pair: (tenantId: string, a: string, b: string) => findPair(db, tenantId, a, b),
+
+  /** 見比べる 2 人の、予約とイベントの申し込み */
+  usesOf: (tenantId: string, pair: Pair) => usesOf(db, tenantId, pair),
+
+  /** 2 人を 1 人にまとめる。見ていたときから変わったか、まとめられない 2 人なら、何もせず false */
+  merge: (tenantId: string, v: Parameters<typeof mergeCustomers>[2], actor: Actor, now = new Date()) =>
+    mergeCustomers(db, tenantId, v, actor, now),
 });
