@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { Client, OTHER, UA, codeOf, step, unexpected, waitMail } from "./helpers.mjs";
 import { becomeClient, openPage, openPasskeyBrowser, skipArea } from "./browser.mjs";
+import { PHONE, WIDE } from "./facility.mjs";
 import { B, ageSessions, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 
 /** ほかの会員が登録している電話番号 */
@@ -118,6 +119,104 @@ await step(
       assert.equal(await plain.locator("#givenNameKana-error").textContent(), "メイはカタカナで入力してください。");
       assert.equal(await plain.inputValue("#familyNameKana"), "ヤマダ", "サーバーも同じく直して戻す");
       assert.equal(await plain.inputValue("#phone"), "09012345678");
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
+/** マウスで押す。人が押すときのように、押してから離すまで、間をあける（page.click は、間をあけない） */
+async function clickSlowly(page, { x, y }) {
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  await page.mouse.up();
+}
+const tap = (page, { x, y }) => page.touchscreen.tap(x, y);
+/** locator の真ん中 */
+async function centerOf(locator) {
+  await locator.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = await locator.boundingBox();
+  return { x: x + width / 2, y: y + height / 2 };
+}
+await step(
+  "誤りのある値を入れたまま送るボタンを押すと、マウスでも指でも、1 回で送られる。ほかの所を押すか、押したままボタンの外で離すか、Tab で離れると、送らずに、欄のそばに誤りを出す（Playwright）",
+  async () => {
+    const member = new Client(UA.windows);
+    await member.loginByEmail(OTHER);
+    const browser = await chromium.launch();
+    try {
+      for (const [options, press] of [
+        [WIDE, clickSlowly],
+        [PHONE, tap],
+      ]) {
+        const page = await openPage(browser, options);
+        let sent = 0;
+        page.on("request", (request) => (sent += request.method() === "POST" ? 1 : 0));
+        const button = page.getByRole("button", { name: "コードを送る" });
+        const error = page.locator("#email-error");
+        /** ログインの画面を開き直して、誤りのあるアドレスを入れ、欄から出ずにおく */
+        const enter = async () => {
+          await page.goto(`${B}/login`);
+          await page.fill("#email", "taro@example");
+          sent = 0;
+        };
+        /** サーバーの誤りの画面が出て、1 回だけ送られている */
+        const answered = async () => {
+          await page.locator(".error-summary a[href='#email']").waitFor();
+          assert.equal(sent, 1);
+        };
+        /** 送らずに、欄のそばに誤りが出ている */
+        const refused = async () => {
+          await error.waitFor();
+          assert.match(await error.textContent(), /^メールアドレス/);
+          assert.deepEqual([sent, await page.locator(".error-summary").count()], [0, 0]);
+        };
+
+        await enter();
+        await press(page, await centerOf(button));
+        await answered();
+        await enter();
+        await page.press("#email", "Enter");
+        await answered();
+        await enter();
+        await page.press("#email", "Tab");
+        await refused();
+        await enter();
+        await press(page, await centerOf(page.locator("h1")));
+        await refused();
+
+        if (press === clickSlowly) {
+          // 押したまま、ボタンの外で離して、取り消したとき
+          await enter();
+          const [inside, outside] = [await centerOf(button), await centerOf(page.locator("h1"))];
+          await page.mouse.move(inside.x, inside.y);
+          await page.mouse.down();
+          assert.deepEqual(await centerOf(button), inside, "押している間は、ボタンが動かない");
+          await page.mouse.move(outside.x, outside.y);
+          await page.mouse.up();
+          await refused();
+          // 右と真ん中のボタンでは、離しても click が来ない
+          for (const which of ["right", "middle"]) {
+            await enter();
+            await page.mouse.click(outside.x, outside.y, { button: which });
+            await refused();
+          }
+          await enter();
+          await button.dblclick({ delay: 100 });
+          await answered();
+        }
+
+        // 欄がいくつもあるフォーム（マイページの「お客様情報」）で、別の欄を押したとき
+        await becomeClient(page, member);
+        await page.goto(`${B}/mypage?edit=customer`);
+        await page.fill("#familyNameKana", "山");
+        sent = 0;
+        await press(page, await centerOf(page.locator("#phone")));
+        await page.locator("#familyNameKana-error").waitFor();
+        assert.deepEqual([sent, await page.evaluate(() => document.activeElement.id)], [0, "phone"]);
+        await page.context().close();
+      }
     } finally {
       await browser.close();
     }

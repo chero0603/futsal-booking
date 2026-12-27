@@ -47,6 +47,7 @@ const OPEN = [
 const CLOSED = [
   "GET /staff/t/:id/log",
   "GET /staff/t/:id/bookings/:bookingId",
+  "GET /staff/t/:id/bookings/:bookingId/cancel",
   "GET /staff/t/:id/bookings/:bookingId/copy",
   "GET /staff/t/:id/bookings/:bookingId/edit",
   "POST /staff/t/:id/bookings/:bookingId/cancel",
@@ -56,6 +57,7 @@ const CLOSED = [
   "GET /staff/t/:id/closures/:useId",
   "GET /staff/t/:id/closures/:useId/copy",
   "GET /staff/t/:id/closures/:useId/edit",
+  "GET /staff/t/:id/closures/:useId/remove",
   "POST /staff/t/:id/closures/:useId/edit",
   "POST /staff/t/:id/closures/:useId/remove",
   "GET /staff/t/:id/customers",
