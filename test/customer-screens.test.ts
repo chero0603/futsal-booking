@@ -691,6 +691,33 @@ test("お客さんを選んだ台帳は、週を移っても、1 日の表にし
   assert.deepEqual(saved(app), people);
 });
 
+test("お客さんを選んでいる間に、表でほかの人の予約をつかんで複製しても、複製はもとの人のもの。閉じれば、選んだ人のまま", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await add(tab, { phone: PHONE, email: "taro@example.jp" });
+  const customer = path.split("/").at(-1) ?? "";
+  const other = { phone: "09000000002", known: "09000000002", name: "佐藤 花子", email: "hanako@example.jp" };
+  const taken = await book(tab, other);
+  // 表のスクリプト（src/client/ledger-drag.client.js）は、予約のリンクの URL に、置いた先を足して開く
+  const to = { date: FRIDAY, start: String(h(10)), end: String(h(12)) };
+  const page = (await tab.get(`${taken}/copy?${new URLSearchParams({ customer, ...to })}`)).text;
+  const hanako = { name: "佐藤 花子", phone: "09000000002", email: "hanako@example.jp" };
+  const draft = (await submit(tab, page, { do: "draft" })).text;
+  for (const html of [page, draft]) {
+    const { name, phone, email } = bookingFields(html);
+    assert.deepEqual({ name, phone, email }, hanako);
+  }
+  const [close = ""] = hrefs(/<div class="panel-head".*?<\/div>/s.exec(draft)?.[0] ?? "");
+  assert.deepEqual(screen(await tab.get(close)).notices, [picking("山田 太郎")]);
+  assert.match((await submit(tab, draft, { do: "book" })).location ?? "", /done=booked/);
+  assert.deepEqual(
+    app.db
+      .prepare(`SELECT p."name" FROM "booking" b JOIN "customer" p ON p."id" = b."customerId"`)
+      .all()
+      .map((v) => v["name"]),
+    ["佐藤 花子", "佐藤 花子"],
+  );
+});
+
 test("予約を入れる欄で、選んだ人の名前か電話番号を別の人に変えると、その人のメールアドレスは残らない。戻せば、また入る。手で直したアドレスは残る", async (t) => {
   const { app, tab } = await opened(t);
   const path = await add(tab, { phone: PHONE, email: "taro@example.jp" });
