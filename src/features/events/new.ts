@@ -6,7 +6,7 @@ import { bareName } from "../../domain/customer.ts";
 import { countError, EVENT_TYPE_IDS, EVENT_TYPES, MAX_RECENT } from "../../domain/event.ts";
 import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
 import { copyDate, LEDGER_DAYS, weeksFrom } from "../../domain/ledger.ts";
-import { periodParts, placeText } from "../../domain/schedule.ts";
+import { periodParts, periodText, placeText } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -27,8 +27,15 @@ const PATH = "/staff/t/:id/events/new";
 const SAME = "同じ内容で、もう入っています。ほかの日時かコートを選んでください。";
 const listOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/events`;
 
-/** 作る欄。values の from は、複製するもとのイベントの ID（やめると、そこに戻る） */
-function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] = [], status: 200 | 400 = 200) {
+/** 作る欄。values の from は、複製するもとのイベントの ID（やめると、そこに戻る）。lead は、はじめから入れてある値の案内 */
+function newPage(
+  c: C,
+  o: OpenedFacility,
+  values: Values,
+  errors: FieldError[] = [],
+  status: 200 | 400 = 200,
+  lead: string | null = null,
+) {
   const choices = placeChoices(o);
   const settings = isManager(o.role) ? `/staff/t/${o.tenant.id}/settings/courts` : null;
   const body = choices.times.length
@@ -37,6 +44,7 @@ function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] =
         action: `${listOf(o)}/new`,
         back: values["from"] ? eventLink(o, values["from"]) : listOf(o),
         again: values["from"] ? `${listOf(o)}/recent` : null,
+        lead,
         values,
         errors,
         types: EVENT_TYPE_IDS.map((id) => ({ value: id, label: EVENT_TYPES[id].label })),
@@ -95,10 +103,11 @@ async function sameEvent(c: C, o: OpenedFacility, { event, placed }: New, times:
   return found.every(Boolean) ? found[0] : undefined;
 }
 
+/** 「数字」の画面から、曜日と時間を選んで開いたら、その日時を入れておく。日時の欄は下にあるので、入れたことを、上に書く */
 newEvent.get(
   PATH,
-  opened((c, o) =>
-    newPage(c, o, {
+  opened((c, o) => {
+    const usual = {
       type: "pickup",
       level: "",
       start: String(19 * 60),
@@ -106,8 +115,18 @@ newEvent.get(
       weeks: "1",
       closeHours: "1",
       showName: o.facility.showEvent ? "1" : "",
-    }),
-  ),
+    };
+    const asked = movedTo(c);
+    if (!asked) return newPage(c, o, usual);
+    const { date, start, end } = asked;
+    const values = { ...usual, date, start, end };
+    // コートは、これから選ぶので、無いことを誤りにしない
+    const placed = readPlace(o, values, new Date());
+    const errors = placed.ok ? [] : placed.errors.filter((error) => error.field !== "courts");
+    if (errors.length) return newPage(c, o, values, errors);
+    const period = periodText({ startAt: timeOf(date, Number(start)), endAt: timeOf(date, Number(end)) });
+    return newPage(c, o, values, [], 200, `日付と時間に、${period} を入れてあります。`);
+  }),
 );
 
 // ---------- 前のイベントから作る ----------

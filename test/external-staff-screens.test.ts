@@ -129,6 +129,7 @@ const CLOSED = [
   "POST /staff/t/:id/settings/staff/members/:memberId/:operation{role|remove}",
   "POST /staff/t/:id/settings/staff/members/:memberId/renew",
   "POST /staff/t/:id/settings/unpublish",
+  "GET /staff/t/:id/stats",
 ];
 
 /** 外部スタッフの画面の HTML に、1 つも出てはいけないもの（名前・電話番号・メールアドレス・表に出さないチーム名・自由に書いた文・お客さんのメモと注意） */
@@ -263,6 +264,9 @@ test("外部スタッフは、見る画面のほかは、どのルートを開�
     assertHidden(res.text, route);
     const menu = /<nav class="menu"[^>]*>(.*?)<\/nav>/s.exec(res.text)?.[1] ?? assert.fail("メニューが無い");
     assert.deepEqual(names(menu, /<a [^>]*>([^<]*)</g), MENU, route);
+    // 使えない画面へのリンクを出さない
+    for (const link of new Set(names(res.text, /href="(\/staff\/t\/[^"?#]*)/g)))
+      assert.equal((await external.get(link)).status, 200, `${route} の ${link}`);
   }
 });
 

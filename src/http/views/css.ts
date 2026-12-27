@@ -8,6 +8,7 @@ import { RESERVATION_CSS } from "./reservation-css.ts";
 import { SCHEDULE_CSS } from "./schedule-css.ts";
 import { SEARCH_CSS } from "./search-css.ts";
 import { SIGN_CSS } from "./sign-css.ts";
+import { STATS_CSS } from "./stats-css.ts";
 
 export const CSS = `:root{
 --ink:#111;--sub:#555;--edge:#767676;--line:#c4c4c4;--fill:#e2e2e2;--ground:#f4f4f4;--paper:#fff;--shade:rgb(0 0 0/.3);
@@ -192,6 +193,7 @@ ${SIGN_CSS}
 ${AFTER_CSS}
 ${ENTRY_CSS}
 ${RESERVATION_CSS}
+${STATS_CSS}
 @media print{
 .head{display:none}
 body{background:var(--paper)}
