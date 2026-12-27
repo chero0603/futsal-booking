@@ -464,6 +464,9 @@ test("もう登録されている人を、はじめてのお客さんとして�
   assert.doesNotMatch(plain(refused.text), /別の人なら/);
   const again = await tab.post(newPath(path), { ...filled(refused.text, newPath(path)) });
   assert.deepEqual([again.status, customers()], [400, before]);
+  // 別の人だと言った後で、アドレスを、その人のものに変えても同じ
+  const turned = await tab.post(newPath(path), { ...filled(asked.text, newPath(path)), ...other });
+  assert.deepEqual([turned.status, Object.keys(screen(turned).errors), customers()], [400, ["email"], before]);
   // 別の人だと確かめて、もう一度押す
   const id = addedId(await tab.post(newPath(path), filled(asked.text, newPath(path))));
   assert.deepEqual(customers().slice(before.length), [["山田太郎", TARO.phone, null]]);
