@@ -288,7 +288,7 @@ await step(
 );
 
 await step(
-  "メニューから、今日・台帳・イベント・お客さんへ、「その他」から、設定・使い方・アカウントへ移れる。担当者には、設定は出ない",
+  "メニューから、今日・台帳・イベント・お客さんへ、「その他」から、数字・設定・使い方・アカウントへ移れる。担当者には、設定は出ない",
   async () => {
     const menuOf = (screen) => screen.getByRole("navigation", { name: "メニュー" });
     const current = () => menuOf(page).locator('[aria-current="page"]').innerText();
@@ -308,6 +308,7 @@ await step(
       assert.equal(await current(), name);
     }
     for (const [name, path, mark] of [
+      ["数字", "/staff/t/midori/stats", "その他"],
       ["設定", "/staff/t/midori/settings", "その他"],
       ["使い方", "/staff/t/midori/help", "その他"],
       ["アカウント", "/staff/account", "アカウント"],
@@ -321,7 +322,7 @@ await step(
     const member = (await openAs(browser, MEMBER)).page;
     await member.goto(`${TOP}/more`);
     assert.deepEqual(await menuOf(member).getByRole("link").allInnerTexts(), five);
-    assert.deepEqual(await member.locator("main").getByRole("link").allInnerTexts(), ["使い方", "アカウント"]);
+    assert.deepEqual(await member.locator("main").getByRole("link").allInnerTexts(), ["数字", "使い方", "アカウント"]);
   },
 );
 

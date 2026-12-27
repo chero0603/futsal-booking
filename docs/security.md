@@ -1,6 +1,6 @@
 # 登録・認証の守り
 
-会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、そのうちイベントは `docs/security-events.md`、お客さんは `docs/security-customers.md`、施設さがしと予約は `docs/security-booking.md` にあります。
+会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、そのうちイベントは `docs/security-events.md`、お客さんは `docs/security-customers.md`、「数字」は `docs/security-stats.md`、施設さがしと予約は `docs/security-booking.md` にあります。
 
 ## 登録・認証の守り
 

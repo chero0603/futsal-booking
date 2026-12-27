@@ -1,6 +1,6 @@
 # 施設の画面の守り
 
-施設のスタッフの画面の守りです（索引は `README.md`、規則は `docs/rules.md`「施設とスタッフ」と `docs/booking-staff.md`）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。ルートごとの表は `docs/security-staff-routes.md`、イベントとお客さんの画面は、それぞれのルートの表と、その画面だけの守りを、`docs/security-events.md` と `docs/security-customers.md` に分けてあります。
+施設のスタッフの画面の守りです（索引は `README.md`、規則は `docs/rules.md`「施設とスタッフ」と `docs/booking-staff.md`）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。ルートごとの表は `docs/security-staff-routes.md`、イベント・お客さん・「数字」は、ルートの表も、そこだけの守りも、`docs/security-events.md`・`docs/security-customers.md`・`docs/security-stats.md` にあります。
 
 ## 登録・認証の守り
 

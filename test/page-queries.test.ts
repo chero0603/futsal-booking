@@ -58,6 +58,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [`${customer}/merge/twin`]: 7,
         [`${customer}/edit`]: 6,
         [`${customer}/note`]: 6,
+        [`${TOP}/stats`]: 9,
       },
     ],
     ["スタッフのイベント", staff, { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6 }],

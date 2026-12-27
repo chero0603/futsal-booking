@@ -158,6 +158,28 @@ test("前のイベントから作る一覧と、終わったイベントの一�
   await check("ended", () => events.ended("t1", now, 2), ["n|w|u", "eventId"]);
 });
 
+test("数字は、期間の営業時間・枠・予約・イベントだけを引く。来た人の前の来店は、その人の分だけを引く。施設の全部は読まない", async () => {
+  const { stats, check, planOf } = await opened();
+  const read = () =>
+    stats.read("t1", {
+      now: { first: "2026-01-01", last: "2026-12-31" },
+      before: { first: "2025-01-01", last: "2025-12-31" },
+    });
+  for (const [name, tables, keys, sign] of [
+    ["控え", "d", "date", ">"],
+    ["枠", "u", "startAt", ">"],
+    ["予約とイベント", "b|e", "startAt", ">"],
+    ["申し込み", "v|n", "eventId", "="],
+    ["前の来店と取り込み", "x", "createdAt", "<"],
+    ["前の来店のイベントと、お客さんとコート", "y|p|c", "id", "="],
+  ] as const)
+    await check(name, read, [tables, keys], sign);
+  // 端から端まで読むのは、期間・控えの形・途中の結果だけ
+  const parts = /^SCAN (\(subquery-\d+\)|CONSTANT ROW|json_each|s|w|g|o|day|opened|lent|part|h)( |$)/;
+  const others = (await planOf(read)).filter((step) => step.startsWith("SCAN") && !parts.test(step));
+  assert.deepEqual(others, []);
+});
+
 test("名簿を取り込んだ回を見て、取り消すときは、ほかの回と、ほかの施設の人を読まない", async () => {
   const { imports, check } = await opened();
   const reads = {

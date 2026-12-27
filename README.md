@@ -59,14 +59,15 @@
 | `docs/app.md` | スマホのアプリの作り（Web との分担）と、手元の Android・iPhone で動かす手順、ストア用の作り方と審査メモのひな形 |
 | `docs/rules.md` | 業務ルールの正本（会員登録の流れ、設計書からの変更点・実装で決めたこと） |
 | `docs/booking.md` | 予約の業務ルールの正本（施設とコート、施設のさがし方、料金と営業時間、予約の受け方、スケジュール表、ネットの予約、カレンダーと共有、前と同じ枠、イベントの申し込み、名前の出し方、キャンセル料） |
-| `docs/booking-staff.md` | スタッフが使う画面の業務ルールの正本（お客さんとメンバー、名簿・予約・休業の取り込み、台帳、受付、店頭の QR での受付、イベント、数字の記録） |
+| `docs/booking-staff.md` | スタッフが使う画面の業務ルールの正本（お客さんとメンバー、名簿・予約・休業の取り込み、台帳、受付、店頭の QR での受付、イベント、数字の画面と記録） |
 | `docs/security.md` | 会員の登録・認証の守り（ルートごとの値・メール・ログ・Cookie、観点ごとの守りとテスト） |
 | `docs/security-risks.md` | そのうち、抑えたうえで受け入れている、残る危険 |
 | `docs/security-admin.md` | サービス管理者の画面の守り（ルートごとの値・メール・ログ・Cookie） |
 | `docs/security-staff.md` | 施設のスタッフの画面の守りと、残る危険 |
 | `docs/security-staff-routes.md` | そのルートごとの表（受け取る値・返す値・メール・ログ・Cookie） |
 | `docs/security-events.md` | 施設のスタッフの画面のうち、イベントの守り（ルートごとの表も） |
-| `docs/security-customers.md` | 施設のスタッフの画面のうち、お客さんの守り（ルートごとの表も） |
+| `docs/security-customers.md` | 施設のスタッフの画面のうち、お客さんの守り（同上） |
+| `docs/security-stats.md` | 施設のスタッフの画面のうち、「数字」の守り（同上） |
 | `docs/security-booking.md` | お客さんが見る施設と予約の画面の守りと、残る危険 |
 | `docs/security-booking-routes.md` | そのルートごとの表（受け取る値・返す値・メール・ログ・Cookie） |
 | `docs/production.md` | 本番環境に出す手順（人だけが行う） |
