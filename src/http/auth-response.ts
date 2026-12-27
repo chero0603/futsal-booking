@@ -29,8 +29,8 @@ export const apiError = async (res: Response) => (await readJson(res.clone(), ap
 
 /**
  * 確認コードを Better Auth で確かめ（call）、結果を role（誰のコードか）ごとに数える。応答と、エラーの本文（確かめられたときは空）を返す。
- * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる。sentTo は、コードを送った宛先。使い終わったら、
- * 次のコードをすぐ送れるようにする。作るだけで送らなかったコードなら null（合っても違うと答えるので、間隔も変えない）
+ * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる。sentTo は、使い終わったら、次のコードをすぐ
+ * 送れるようにする宛先。作るだけで送らなかったコードと、使えるアドレスかどうかを知らせないログイン（スタッフ・管理者）では null
  */
 export async function checkCode(c: C, role: ActorType, sentTo: string | null, call: () => Promise<Response>) {
   const count = c.var.countFor(role);

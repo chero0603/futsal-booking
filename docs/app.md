@@ -145,7 +145,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 | 入れるもの | App Store Connect | Google Play Console |
 | --- | --- | --- |
 | 審査用のアドレスとコード | 「App Review に関する情報」の、サインインのユーザー名とパスワード | 「アプリのアクセス権」の、ユーザー名とパスワード |
-| 下の審査メモ（どちらかの言葉で） | 同じ画面の「メモ」（[4,000 バイト](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information)まで。日本語は 1 文字 3 バイト） | 同じ画面の、そのほかの手順。欄に入りきらなければ、1〜3 と 5、QR の画像のリンクを先に書く |
+| 下の審査メモ（どちらかの言葉で） | 同じ画面の「メモ」（埋めた後に [4,000 バイト](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information)まで。日本語は 1 文字 3 バイト） | 同じ画面の、そのほかの手順。欄に入りきらなければ、1〜3 と 5、QR の画像のリンクを先に書く |
 | 受付の QR の画像 | 同じ画面の「添付ファイル」 | 画像を付ける欄が無ければ、画像を開けるリンクを書く |
 
 下の `<…>` を埋めます。アドレスとコードは、ストアの画面にだけ入れ、このファイルには書きません。画面の言葉を変えたら、ひな形も直します（`test/store-review-memo.test.ts` が落ちて、分かる）。ストア用のアプリに、書いた機能が入っていることも、出す前に確かめます。
@@ -166,7 +166,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
 2. 予約
 見本の施設「<施設の名前>」を使ってください。審査用のアドレスでログインした方にだけ見えます。ほかの施設は、実際に営業しているので、予約できません。
 - 「コート」タブの「名前を入れる」を押し、「<施設の名前>」をさがして選ぶ（日にちが先に出たら、上の場所の名前を押す）
-- 「今日」を押し、「<施設の名前>」の「昼」か「夜」を押して、表の「○」を押す。時間とコートを選び、「この内容で進む」を押す
+- 「今日」を押し、その施設の「昼」か「夜」を押して、表の「○」を押す。時間とコートを選び、「この内容で進む」を押す
 - 名前と電話番号（090 で始まる11桁なら、何でも可）を入れ、「予約を確定する」を押す
 - 支払いは施設で行い、アプリの中では行いません
 - 深夜（日本時間）で「○」が無いときは、0時を過ぎてから「今日」を選ぶ。予約だけなら、ほかの日でも可
@@ -209,7 +209,7 @@ Please use the address and code below. No code email is sent for this address.
 2. Book a court
 Please use the sample facility "<facility name>". Only people signed in with the review address can see it. Other facilities are real businesses: you can view them but not book them.
 - In the "コート" (Courts) tab, tap "名前を入れる" (Enter a name), search for "<English word in the facility name>" and choose "<facility name>". If dates appear first, tap the place name at the top.
-- Tap "今日" (Today), then "昼" (daytime) or "夜" (evening) under "<facility name>", then a "○" in the timetable. Choose the time and court, and tap "この内容で進む" (Continue).
+- Tap "今日" (Today), then "昼" (daytime) or "夜" (evening) under that facility, then a "○" in the timetable. Choose the time and court, and tap "この内容で進む" (Continue).
 - Enter a name and phone number (any 11 digits starting with 090) and tap "予約を確定する" (Confirm booking).
 - Payment is made at the facility. There is no payment in the app.
 - If no "○" is left for today (late at night in Japan), choose "今日" again after midnight Japan time. You can book any other day, but check-in needs a booking for today.

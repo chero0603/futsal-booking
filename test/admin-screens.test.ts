@@ -218,16 +218,18 @@ test("コードは、送り元を変えても、同じアドレスに 1 時間 5
   assert.equal((await app.browser().post("/login/email", { email: ADMIN })).location, "/login/email/code");
 });
 
-test("コードで確かめた直後でも、パスキーを登録する前なら、2 台目に新しいコードが届く", async (t) => {
+test("招待された管理者がコードで確かめても、同じアドレスを入れただけの人の画面では、再送の間隔が解けない（管理者かどうかを知らせない）", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
   const app = startApp(t);
   addAdmin(app);
-  for (const tab of [app.browser(), app.browser()]) {
-    await tab.post("/admin/login", { email: ADMIN });
-    await app.settle();
-    assert.equal((await tab.post("/admin/login/verify", { otp: lastCode(app) })).location, "/admin/passkey");
-  }
-  assert.equal(app.mails().filter(({ to }) => to === ADMIN).length, 2);
+  const others = { [ADMIN]: app.browser(), "nobody@example.jp": app.browser() };
+  for (const [email, tab] of Object.entries(others)) await tab.post("/admin/login", { email });
+  await app.settle();
+  const own = app.browser();
+  await own.post("/admin/login", { email: ADMIN });
+  assert.equal((await own.post("/admin/login/verify", { otp: lastCode(app) })).location, "/admin/passkey");
+  for (const [email, tab] of Object.entries(others))
+    assert.match((await tab.get("/admin/login/code")).text, /data-wait="30"/, email);
 });
 
 test("パスキーを登録した管理者には、応答は同じままコードを送らず、先に届いたコードも使えない", async (t) => {

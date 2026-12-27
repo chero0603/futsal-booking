@@ -336,6 +336,32 @@ test("コードを使い終わっても、同じ送り先は 1 時間に 5 回�
   assert.equal(app.mails().length, sent);
 });
 
+test("本人がコードを使い終わった後に、同じアドレスを入れただけの人に見えるものは、会員・利用を停止した会員・会員のいないアドレスで同じ（会員かどうかを知らせない）", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  addOther(app, { banned: 1 });
+  const seen = async (email: string, next: string) => {
+    const other = app.browser();
+    await other.post("/login/email", { email });
+    const before = screen(await other.get("/login/email/code")).wait;
+    assert.equal((await signIn(app, app.browser(), email)).location, next);
+    const pages = [await other.get("/login/email/code")];
+    for (let i = 0; i < 4; i++) pages.push(await other.post("/login/email/verify", { otp: wrongCode(app) }));
+    pages.push(await other.post("/login/email/resend"), await other.get("/login/email/code"));
+    const views = pages.map((res) => ({
+      status: res.status,
+      headers: [...res.headers.keys()],
+      wait: screen(res).wait,
+      text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replaceAll(/ value="\d{6}"/g, ""),
+    }));
+    return { before, views };
+  };
+  const stranger = await seen("nobody@example.jp", "/signup");
+  assert.deepEqual([stranger.before, ...stranger.views.map(({ wait }) => wait)], [30, 0, 0, 0, 0, 0, 60, 60]);
+  assert.deepEqual(await seen(TARO, "/mypage"), stranger, "会員");
+  assert.deepEqual(await seen("jiro@example.jp", "/login?error=BANNED_USER"), stranger, "利用を停止した会員");
+});
+
 test("再送の間隔を解けなくても、ログインは済み、ログに出す", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
   const app = startAt(t);
