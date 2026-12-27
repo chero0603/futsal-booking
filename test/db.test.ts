@@ -382,7 +382,8 @@ test("回数制限: 加算されず、判定でも理由が分からなければ
 const DATA = { email: "taro@example.jp" };
 const HOUR = 60 * 60 * 1000;
 /** 登録の途中を now に始め、置いた情報を引くハッシュを返す */
-const started = async (signUps: ReturnType<typeof signUpStore>, now: Date) => sha256(await signUps.start(DATA, now));
+const started = async (signUps: ReturnType<typeof signUpStore>, now: Date) =>
+  sha256((await signUps.start(DATA, undefined, now)).token);
 
 test("新規登録の途中の情報: 置いた中身を読み、書き換えても期限は変わらない。ハッシュが違えば見つからない", async () => {
   const { binding, rows } = members();

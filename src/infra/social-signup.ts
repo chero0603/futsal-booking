@@ -17,7 +17,7 @@ type Incoming = {
 };
 
 /**
- * 端末の Cookie（値が token）が指す、前の人か前の回の、登録の途中の情報と一時画像を消す。登録を完了する処理が先に受け取っていれば、
+ * 端末の Cookie（値が token）が指す、前の人の、登録の途中の情報と一時画像を消す。登録を完了する処理が先に受け取っていれば、
  * その処理が使うので、どちらも残す
  */
 export async function dropSignUp(db: D1Database, icons: IconStore, token: string) {
@@ -50,10 +50,8 @@ export async function startSocialSignUp(
     data.draftIcon = draftIcon;
     data.socialIcon = true;
   }
-  // 始め直すと、Cookie は新しいほうを指す。前のものは、だれも消せなくなるので、いま消す
   const cookie = signUpCookieName(config);
-  const previous = ctx.getCookie(cookie);
-  if (previous) await dropSignUp(db, icons, previous);
-  const token = await signUpStore(db).start(data);
+  const { token, draftIcon: unused } = await signUpStore(db).start(data, ctx.getCookie(cookie) ?? undefined);
   ctx.setCookie(cookie, token, cookieOptions(config, SIGNUP_COOKIE_MAX_AGE_SEC));
+  if (unused) await icons.remove(unused, true);
 }

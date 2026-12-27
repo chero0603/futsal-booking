@@ -3,7 +3,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { addAccount, addMember, claimsFrom, idToken, lastCode, rows, signIn, signInWith, type Tab } from "./flows.ts";
+import {
+  addAccount,
+  addMember,
+  claimsFrom,
+  idToken,
+  lastCode,
+  rows,
+  screen,
+  signIn,
+  signInWith,
+  type Tab,
+} from "./flows.ts";
 
 const NEW = "new@example.jp";
 const DONE = "/mypage/area?done=registered";
@@ -81,6 +92,35 @@ test("期限の切れた登録の途中の情報も、始め直すと、画像�
   t.mock.timers.tick(61 * 60_000);
   await startWithLine(t, tab, "U-3");
   assert.deepEqual(left(app), [2, 2]);
+});
+
+test("始め直す途中の、どの問い合わせが失敗しても、前の登録か、新しい登録を、画像も付いたまま続けられる", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const again of [
+    (_: App, tab: Tab) => startWithLine(t, tab, "U-2"),
+    (app: App, tab: Tab) => signIn(app, tab, NEW),
+  ]) {
+    let place = 0;
+    for (let isHit = true; isHit; place++) {
+      const app = startApp(t);
+      const tab = app.browser();
+      await startWithLine(t, tab, "U-1");
+      let count = 0;
+      app.hook.before = () => {
+        if (count++ === place) throw new Error("D1 の失敗");
+      };
+      // 失敗した所によっては、コードが届かない
+      await again(app, tab).catch(() => {});
+      app.hook.before = () => {};
+      isHit = count > place;
+      const page = await tab.get("/signup");
+      assert.deepEqual([page.status, screen(page).title], [200, "会員情報の登録"], `${place} 番めが失敗`);
+      const [drafts, icons] = left(app);
+      assert.equal(drafts, 1, `${place} 番めが失敗`);
+      assert.equal((await tab.get("/signup/icon")).status, icons ? 200 : 404, `${place} 番めが失敗`);
+    }
+    assert.ok(place > 5, String(place));
+  }
 });
 
 test("登録を完了する処理が先に受け取っていれば、始め直しても、会員がログインしても、その登録は、画像も付いて終わる", async (t) => {
