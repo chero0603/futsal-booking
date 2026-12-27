@@ -366,7 +366,10 @@ test("LINE が応答しなければ、3 つの要求を合わせて 8 秒で打�
     return timeout(10);
   });
   const hang: Answer = (signal) =>
-    new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    // 前の要求の間に打ち切られていれば、fetch と同じく、すぐに失敗する（待つと、もう来ない知らせを待ち続ける）
+    signal.aborted
+      ? Promise.reject(signal.reason)
+      : new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   for (const at of SCREENS)
     for (const stage of [TOKEN, CHANNEL, DEAUTHORIZE]) {
       requested.length = 0;

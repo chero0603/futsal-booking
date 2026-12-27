@@ -10,7 +10,7 @@ import { type App, ORIGIN } from "./app.ts";
 import { event, log, STAFF } from "./booking.ts";
 import { barOf } from "./entries.ts";
 import { seen } from "./events.ts";
-import { addMember, rows, screen, signIn, type Tab, TARO } from "./flows.ts";
+import { addMember, rows, screen, signIn, type Tab, TARO, withoutRandom } from "./flows.ts";
 import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { ACCESS, facts, locate, mainOf, MAP, menu, umi } from "./reserve.ts";
 
@@ -125,7 +125,7 @@ test("申し込みの完了の画面と一覧から、イベントをカレン�
     `DESCRIPTION:イベント：エンジョイ個サル\\nコート：Aコート・Bコート\\n行き方：${ACCESS}`,
   ])
     assert.ok(lines.includes(line), line);
-  for (const secret of secrets) assert.ok(!lines.join("\n").includes(secret), secret);
+  for (const secret of secrets) assert.ok(!withoutRandom(lines.join("\n")).includes(secret), secret);
 
   // 終わった後も、コートの予約と同じように入れられる。取り消すと、入れられない
   t.mock.timers.setTime(timeOf(FRIDAY, h(22)).getTime());

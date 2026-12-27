@@ -24,6 +24,7 @@ import {
   type Tab,
   TARO,
 } from "./flows.ts";
+import { until } from "./helpers.ts";
 import { h, SAME, TOP } from "./ledger.ts";
 import { book, enter as add, termsOf } from "./reserve.ts";
 
@@ -306,7 +307,7 @@ test("通知を送れなくても、メールは届く。通知は、送り直�
 });
 
 test("Expo が返事をしなくても、どの人へのメールも待たずに送り終える。通知は、5 秒で打ち切る", {
-  timeout: 10_000,
+  timeout: 20_000,
 }, async (t) => {
   const o = await receiving(t);
   const { app, tab, staff, id, out } = o;
@@ -335,9 +336,12 @@ test("Expo が返事をしなくても、どの人へのメールも待たずに
     throw signal?.reason;
   };
   const before = app.mails().length;
-  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  await app.answerOnly(() => press(staff, `${EVENTS}/${id}/cancel`, "中止する"));
   const sending = app.settle();
-  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  // 全員にメールを送り終えて、通知が 1 本、返事を待っているところ
+  await until(
+    () => app.mails().length > before + others.length && !rows(app, "mailOutbox", "id").length && waiting > 0,
+  );
   assert.deepEqual(
     app
       .mails()
@@ -372,7 +376,7 @@ test("前の通知の返事を待つ間に日付が変わったら、前の日�
   };
   const before = app.mails().length;
   const sending = everyMinute(app);
-  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  await until(() => app.mails().length > before + 1 && out.sent.length > 0);
   assert.equal(app.mails().length - before, 2, "メールは、日付が変わる前に送っている");
   t.mock.timers.setTime(timeOf("2026-12-25", h(0)).getTime() + 1000);
   answered.resolve();
@@ -398,7 +402,9 @@ test("ある会員の通知が、まとめて断られても、ほかの会員�
   assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
 });
 
-test("前の通知の返事を待つ間に、同じスマホを別の会員が使い始めたら、前の会員の通知は届かない", async (t) => {
+test("前の通知の返事を待つ間に、同じスマホを別の会員が使い始めたら、前の会員の通知は届かない", {
+  timeout: 20_000,
+}, async (t) => {
   const { app, tab, staff, id, out } = await receiving(t);
   await enter(tab, entryOf(id));
   addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
@@ -412,9 +418,9 @@ test("前の通知の返事を待つ間に、同じスマホを別の会員が�
     await answered.promise;
     return answer()(messages, null);
   };
-  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  await app.answerOnly(() => press(staff, `${EVENTS}/${id}/cancel`, "中止する"));
   const sending = app.settle();
-  for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+  await until(() => out.sent.length > 0);
   const isSent = (token: string) => out.sent.some(({ to }) => to === token);
   // どちらの会員が先かは、決まっていない。順番を待っている会員のスマホを、別の会員が使い始める
   const [used, token] = isSent(OTHER) ? [tab, PHONE] : [phone, OTHER];

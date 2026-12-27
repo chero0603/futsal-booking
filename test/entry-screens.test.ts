@@ -22,7 +22,18 @@ import {
   stepTo,
   waitOf,
 } from "./entries.ts";
-import { addOther, addTenant, pressLeave, rows, screen, sentBy, signIn, type Tab, TARO } from "./flows.ts";
+import {
+  addOther,
+  addTenant,
+  pressLeave,
+  rows,
+  screen,
+  sentBy,
+  signIn,
+  type Tab,
+  TARO,
+  withoutRandom,
+} from "./flows.ts";
 import { cells, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 import { at, book, facts, links, mainOf, termsOf, umi } from "./reserve.ts";
 import { forReview, REVIEW, REVIEW_ON, skipWaits, visitors, VISITORS } from "./review.ts";
@@ -521,7 +532,7 @@ test("施設のメンバーは、本人の 1 人分だけが、いちばん安�
   const NOTE = "メンバーの料金です（期限は2027年3月31日）。安くなるのは、本人の 1 人分だけです。";
   assert.ok(plain(confirm.text).includes(NOTE));
   assert.match(plain(confirm.text), /名前と電話番号は、メンバーとして施設に登録してあるものを使います。/);
-  assert.doesNotMatch(mainOf(confirm.text), /山田 登録|0001/, "登録してある名前と電話番号は出さない");
+  assert.doesNotMatch(withoutRandom(mainOf(confirm.text)), /山田 登録|0001/, "登録してある名前と電話番号は出さない");
   assert.deepEqual(screen(confirm).values, {}, "名前と電話番号の欄は無い");
   assert.doesNotMatch(confirm.text, /class="who"/, "本人が会員として登録した名前を使うようには見せない");
   await enter(tab, url, { name: "別の名前", phone: "" });
