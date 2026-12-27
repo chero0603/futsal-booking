@@ -106,6 +106,8 @@ export const sentBy = (html: string) =>
       value.replaceAll("&quot;", '"'),
     ]),
   );
+/** 画面（html）の、開いた人の印を伏せる。印は開くたびに変わるので、2 つの画面を見比べるときに使う */
+export const hideMarks = (html: string) => html.replaceAll(/(?<= name="member" value=")[^"]+/g, "＊");
 /** 退会の画面を開いて、見せた内容のまま、退会を押す */
 export const pressLeave = async (tab: Tab) =>
   tab.post("/account/delete", sentBy((await tab.get("/account/delete")).text));

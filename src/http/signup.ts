@@ -1,6 +1,6 @@
 // 新規登録の途中（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）。本人を確かめた時点では会員を作らず、
 // 確かめた情報を 1 時間だけ D1 に置き、それを指す Cookie を渡す。Cookie の値は推測できない乱数で、D1 にはそのハッシュだけを置く。
-// 同じ端末で会員がログインすると、1 時間より前でも消える（src/infra/auth.ts）。
+// 同じ端末で会員がログインするか、始め直すと、1 時間より前でも消える（src/infra/auth.ts・src/infra/social-signup.ts）。
 // 始めるのはメールのコードでのログイン（src/features/login/email.ts）と、LINE・Google のコールバック（src/infra/social-signup.ts）。
 // 続きは新規登録の画面（src/features/signup）
 import { getCookie, setCookie } from "hono/cookie";
@@ -10,10 +10,12 @@ import { SIGNUP_COOKIE_MAX_AGE_SEC, type SignUpData, signUpCookieName } from "..
 import { clearCookie } from "./code-cookies.ts";
 import type { C } from "./context.ts";
 
-/** 登録の途中の情報を作り、それを指す Cookie を渡す */
+/** 登録の途中の情報を作り、それを指す Cookie を渡す。この端末の、前の人か前の回のものは、一時画像と一緒に消す */
 export async function startSignUp(c: C, data: SignUpData) {
-  const token = await c.var.store.signUps.start(data);
-  setCookie(c, signUpCookieName(c.env.config), token, cookieOptions(c.env.config, SIGNUP_COOKIE_MAX_AGE_SEC));
+  const cookie = signUpCookieName(c.env.config);
+  const { token, draftIcon } = await c.var.store.signUps.start(data, getCookie(c, cookie));
+  setCookie(c, cookie, token, cookieOptions(c.env.config, SIGNUP_COOKIE_MAX_AGE_SEC));
+  if (draftIcon) await c.var.icons.remove(draftIcon, true);
 }
 
 /**
@@ -38,7 +40,7 @@ export async function readSignUp(c: C): Promise<SignUp> {
     return { kind: "active", data: found.data, tokenHash, expiresAt: found.expiresAt };
   }
   // 読んだときに無ければ、消しに行かない（登録を完了する処理が、このあと戻すことがある）。期限の直前に受け取られていれば busy
-  if (found) return { kind: (await cancelSignUp(c, tokenHash, found.data?.draftIcon)) ? "expired" : "busy" };
+  if (found) return { kind: (await cancelSignUp(c, tokenHash)) ? "expired" : "busy" };
   forgetCookie(c);
   return { kind: "expired" };
 }
@@ -54,15 +56,16 @@ export async function guestEmail(c: C) {
   return email && !(await c.var.store.users.emailTaken(email)) ? email : null;
 }
 
-/** 登録の途中の情報を書き換える（期限はそのまま） */
+/** 登録の途中の情報を書き換える（期限はそのまま）。もう無ければ false */
 export const saveSignUp = (c: C, tokenHash: string, data: SignUpData) =>
   c.var.store.signUps.save(tokenHash, data, new Date());
 
 const forgetCookie = (c: C) => clearCookie(c, signUpCookieName(c.env.config));
 
-/** 登録の途中の情報と Cookie を消す（取り消し）。登録を完了する処理が先に受け付けていれば、どちらも残して false */
-export async function cancelSignUp(c: C, tokenHash: string, draftIcon?: string): Promise<boolean> {
-  if ((await c.var.store.signUps.cancel(tokenHash)) === "busy") return false;
+/** 登録の途中の情報と一時画像と Cookie を消す（取り消し）。登録を完了する処理が先に受け付けていれば、どれも残して false */
+export async function cancelSignUp(c: C, tokenHash: string): Promise<boolean> {
+  const { taken, draftIcon } = await c.var.store.signUps.cancel(tokenHash);
+  if (taken === "busy") return false;
   if (draftIcon) await c.var.icons.remove(draftIcon, true);
   forgetCookie(c);
   return true;

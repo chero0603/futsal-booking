@@ -202,7 +202,7 @@ export class Client {
   }
   /** 新規登録の画面で、ユーザーネームを入力して会員を作る */
   async signUp(username) {
-    const done = await this.post("/signup", { username });
+    const done = await this.submit("/signup", { username });
     assert.equal(done.location, "/mypage/area?done=registered", done.text);
   }
   /** メールアドレスで新規登録する */

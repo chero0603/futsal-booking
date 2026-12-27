@@ -5,7 +5,8 @@ import { randomToken, sha256 } from "../../domain/hash.ts";
 import { type SignUpData, signUpDataSchema, signUpExpiresAt } from "../../domain/signup.ts";
 import { one } from "./rows.ts";
 
-const identifier = (tokenHash: string) => `signup:${tokenHash}`;
+/** 途中の情報の行の "identifier" */
+export const signUpKey = (tokenHash: string) => `signup:${tokenHash}`;
 /**
  * 登録を完了する処理が受け取った印。「登録をやめる」や、ほかの画面からの完了は、もう受け付けない。後から届いた「登録をやめる」に
  * やめたと答えないよう、受け取った時点から、それを指す Cookie より長く残す。会員の情報は残さず、中身は処理中か済んだかだけ
@@ -30,35 +31,54 @@ function parseData(value: string): SignUpData | null {
   }
 }
 
-/** 途中の情報を取る文（UPDATE か DELETE）を流し、取れたかを返す。取れなかった理由も、割り込まれないよう一緒に調べる */
-async function take(db: D1Database, tokenHash: string, statement: D1PreparedStatement): Promise<Taken> {
-  const [taken, busy] = await db.batch([
+/** 文が取った行（RETURNING "value"）の中身。取れなければ null */
+const takenValue = (result?: D1Result) =>
+  z.array(z.object({ value: z.string() })).parse(result?.results ?? [])[0]?.value ?? null;
+/** 途中の情報を消す文。登録を完了する処理が受け取った印は、消さない */
+const drop = (db: D1Database, tokenHash: string) =>
+  db.prepare('DELETE FROM "verification" WHERE "identifier" = ? RETURNING "value"').bind(signUpKey(tokenHash));
+/** 消した行の中身が指していた一時画像。無ければ null */
+const draftIconOf = (value: string | null) => (value && parseData(value)?.draftIcon) || null;
+
+/**
+ * 途中の情報を取る文（UPDATE か DELETE。取った行の "value" を返す）を流し、取れたか（taken）と、その行の中身を返す。取れなかった理由も、
+ * 割り込まれないよう一緒に調べる
+ */
+async function take(db: D1Database, tokenHash: string, statement: D1PreparedStatement) {
+  const [found, busy] = await db.batch([
     statement,
     db.prepare('SELECT 1 FROM "verification" WHERE "identifier" = ?').bind(claimed(tokenHash)),
   ]);
-  if (taken?.meta.changes) return "done";
-  return busy?.results.length ? "busy" : "gone";
+  const value = takenValue(found);
+  const taken: Taken = value === null ? (busy?.results.length ? "busy" : "gone") : "done";
+  return { taken, value };
+}
+
+/**
+ * 本人を確かめた情報を、登録の途中の情報として置く。previous（この端末の Cookie の値）が指す、前の人か前の回のものは、だれも消せなく
+ * なるので、一緒に消す（登録を完了する処理が先に受け取っていれば、残す）。まとめて流すので、置けなければ、前のものも残る。
+ * token は、新しいものを指す Cookie の値。draftIcon は、消した情報が指していた一時画像（無ければ null）。呼び出し元が、続けて消す
+ */
+async function start(db: D1Database, data: SignUpData, previous: string | undefined, now: Date) {
+  const token = randomToken();
+  const put = db
+    .prepare(
+      'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .bind(
+      crypto.randomUUID(),
+      signUpKey(await sha256(token)),
+      JSON.stringify(data),
+      signUpExpiresAt(now).toISOString(),
+      now.toISOString(),
+      now.toISOString(),
+    );
+  const [, dropped] = await db.batch(previous ? [put, drop(db, await sha256(previous))] : [put]);
+  return { token, draftIcon: draftIconOf(takenValue(dropped)) };
 }
 
 export const signUpStore = (db: D1Database) => ({
-  /** 本人を確かめた情報を、登録の途中の情報として置き、それを指す Cookie の値を返す */
-  start: async (data: SignUpData, now = new Date()) => {
-    const token = randomToken();
-    await db
-      .prepare(
-        'INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .bind(
-        crypto.randomUUID(),
-        identifier(await sha256(token)),
-        JSON.stringify(data),
-        signUpExpiresAt(now).toISOString(),
-        now.toISOString(),
-        now.toISOString(),
-      )
-      .run();
-    return token;
-  },
+  start: (data: SignUpData, previous?: string, now = new Date()) => start(db, data, previous, now),
 
   /**
    * 登録の途中の情報（期限が過ぎていても返す）。無ければ null。claimed は、登録を完了する処理が受け取ったか（完了した後も）。
@@ -68,7 +88,7 @@ export const signUpStore = (db: D1Database) => ({
     const found = await one(
       db
         .prepare('SELECT "identifier", "value", "expiresAt" FROM "verification" WHERE "identifier" IN (?, ?)')
-        .bind(identifier(tokenHash), claimed(tokenHash)),
+        .bind(signUpKey(tokenHash), claimed(tokenHash)),
       row,
     );
     return (
@@ -81,29 +101,28 @@ export const signUpStore = (db: D1Database) => ({
     );
   },
 
-  /** 登録の途中の情報を書き換える（期限はそのまま） */
+  /** 登録の途中の情報を書き換える（期限はそのまま）。取り消されたか、登録を完了する処理が受け取っていて、もう無ければ false */
   save: async (tokenHash: string, data: SignUpData, now: Date) => {
-    await db
+    const { meta } = await db
       .prepare('UPDATE "verification" SET "value" = ?, "updatedAt" = ? WHERE "identifier" = ?')
-      .bind(JSON.stringify(data), now.toISOString(), identifier(tokenHash))
+      .bind(JSON.stringify(data), now.toISOString(), signUpKey(tokenHash))
       .run();
+    return meta.changes > 0;
   },
 
   /**
    * 登録を完了する前に受け取り、markExpiresAt まで残る印にする。受け取れるのは 1 回だけで、その後の cancel は効かない。
    * 期限が過ぎていれば受け取れない（文が届くまでに過ぎた分も断るよう、D1 の時計で比べる）
    */
-  claim: (tokenHash: string, markExpiresAt: Date) =>
-    take(
-      db,
-      tokenHash,
-      db
-        .prepare(
-          `UPDATE "verification" SET "identifier" = ?, "value" = ?, "expiresAt" = ?
-            WHERE "identifier" = ? AND "expiresAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-        )
-        .bind(claimed(tokenHash), PROCESSING, markExpiresAt.toISOString(), identifier(tokenHash)),
-    ),
+  claim: async (tokenHash: string, markExpiresAt: Date) => {
+    const claim = db
+      .prepare(
+        `UPDATE "verification" SET "identifier" = ?, "value" = ?, "expiresAt" = ?
+          WHERE "identifier" = ? AND "expiresAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') RETURNING "value"`,
+      )
+      .bind(claimed(tokenHash), PROCESSING, markExpiresAt.toISOString(), signUpKey(tokenHash));
+    return (await take(db, tokenHash, claim)).taken;
+  },
 
   /** 受け取った途中の情報を、入力し直せるよう data にして戻す。expiresAt は、受け取る前の期限 */
   release: async (tokenHash: string, data: SignUpData, now: Date, expiresAt: Date) => {
@@ -111,7 +130,7 @@ export const signUpStore = (db: D1Database) => ({
       .prepare(
         'UPDATE "verification" SET "identifier" = ?, "value" = ?, "updatedAt" = ?, "expiresAt" = ? WHERE "identifier" = ?',
       )
-      .bind(identifier(tokenHash), JSON.stringify(data), now.toISOString(), expiresAt.toISOString(), claimed(tokenHash))
+      .bind(signUpKey(tokenHash), JSON.stringify(data), now.toISOString(), expiresAt.toISOString(), claimed(tokenHash))
       .run();
   },
 
@@ -128,7 +147,12 @@ export const signUpStore = (db: D1Database) => ({
     await db.prepare('DELETE FROM "verification" WHERE "identifier" = ?').bind(claimed(tokenHash)).run();
   },
 
-  /** 途中の情報を消す（取り消し・期限切れ・同じ端末でのログイン）。登録を完了する処理が先に受け取っていれば、消さずに busy */
-  cancel: (tokenHash: string) =>
-    take(db, tokenHash, db.prepare('DELETE FROM "verification" WHERE "identifier" = ?').bind(identifier(tokenHash))),
+  /**
+   * 途中の情報を消す（取り消し・期限切れ・同じ端末でのログイン）。登録を完了する処理が先に受け取っていれば、消さずに busy。
+   * draftIcon は、消した情報が指していた一時画像（無ければ null）。呼び出し元が、続けて消す
+   */
+  cancel: async (tokenHash: string) => {
+    const { taken, value } = await take(db, tokenHash, drop(db, tokenHash));
+    return { taken, draftIcon: draftIconOf(value) };
+  },
 });

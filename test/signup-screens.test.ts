@@ -10,6 +10,7 @@ import {
   addAccount,
   addMember,
   CODE_REFUSED,
+  hideMarks,
   IPHONE,
   lastCode,
   MINUTE,
@@ -104,7 +105,9 @@ for (const [method, data] of [
     const { text } = page;
     const email = "email" in data ? [] : ["email"];
     const names = (pattern: RegExp) => [...text.matchAll(pattern)].map((m) => m[1]);
-    assert.deepEqual(names(/<input [^>]*?name="([^"]+)"/g), [...email, "username", "icon"], "聞く項目");
+    // member は、画面を開いた人の印（test/signup-switched.test.ts）。「登録をやめる」にも入る
+    const fields = ["member", ...email, "username", "icon", "member"];
+    assert.deepEqual(names(/<input [^>]*?name="([^"]+)"/g), fields, "聞く項目");
     assert.deepEqual(names(/<input id="([^"]+)"[^>]* aria-required="true"/g), [...email, "username"], "必須の印");
     assert.equal(text.match(/<span class="req">必須<\/span>/g)?.length, email.length + 1);
     assert.match(
@@ -210,7 +213,7 @@ test("コードの再送: 送った時刻を覚えておく。早ければ送ら
   await toCode(tab);
   const early = screen(await tab.post("/signup/resend"));
   assert.deepEqual([early.status, early.notices.length, app.mails().length], [200, 1, 1]);
-  assert.match(early.notices[0] ?? "", /^info: 少し前に送ったコード/);
+  assert.match(early.notices[0] ?? "", /^info: 3回間違えていなければ、少し前に送ったコード/);
   const before = draft(app);
   tick(3 * MINUTE);
   const again = screen(await tab.post("/signup/resend"));
@@ -296,12 +299,14 @@ test("ほかの会員のメールアドレスを入力したとき: コードを
     for (let i = 0; i < 4; i++) steps.push(await tab.post("/signup/verify", { otp: "000000" }));
     tick(3 * MINUTE);
     steps.push(await tab.post("/signup/resend"));
-    // 伏せたアドレスと、再送できるまでの秒数は、見比べない（持ち主が先に送ってもらっているので、秒数は長くなる）
+    // 開くたびに変わる印と、伏せたアドレスと、再送できるまでの秒数は、見比べない（持ち主が先に送ってもらっているので、秒数は長くなる）
     seen.push(
       steps.map(({ status, location, text }) => [
         status,
         location,
-        text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replace(/data-wait="\d+"/, ""),
+        hideMarks(text)
+          .replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊")
+          .replace(/data-wait="\d+"/, ""),
       ]),
     );
     assert.equal((await owner.post("/login/email/verify", { otp: code })).location, "/mypage", email);
