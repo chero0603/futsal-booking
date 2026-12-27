@@ -105,38 +105,52 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
    | アプリの正式な名前 | `app/eas.json` の `production` の `env` に、`STORE_APP_NAME` |
    | 正式な ID（iPhone と Android で同じ。公開した後は変えられない。持っているドメインを逆に並べ、英字で始まる英数字だけを「.」でつなぐ。`-` は Android で、`_` は iPhone で使えない） | 同じ所に、`STORE_APP_ID` |
    | 本番のサーバーの https のアドレス | 同じ所に、`EXPO_PUBLIC_SERVER_URL` |
-   | アイコン（1024x1024 の PNG。角丸と透過は付けない） | `app/` の `assets/icon.png` |
+   | 背景の色（`#0b5d3b` のように、`#` と 6 桁）。起動画面と、Android のアイコンの背景になる | 同じ所に、`STORE_COLOR` |
+   | アイコン（1024x1024 の PNG。背景まで塗り、角丸と透過は付けない。角は丸く切られるので、絵は角に置かない） | `app/` の `assets/icon.png` |
+   | 絵だけの画像（1024x1024 の PNG。背景は透過）。背景の色の上に置いて、起動画面と、Android のアイコンにする | `app/` の `assets/logo.png` |
 
-2. Expo のプロジェクトの ID を「つなぎ先」のとおりに書き、`cd app && npm run eas -- login` で Expo にログインします
+   `logo.png` の絵は、端まで描けます。Android はアイコンと起動画面を丸などに切りますが、四隅まで残る大きさに縮めて置くためです（`app/app.config.ts`）。余白を付けると、その分だけ小さく出ます。背景の色を `icon.png` の背景とそろえると、iPhone と Android で同じ見た目になります
+
+2. 「Android で動かす」の 1 を、`init` で出た Expo のプロジェクトの ID を `app/.env.local` に書くところまで行います（iPhone だけのときも同じ。前に行っていれば、その ID を使う）。`build` は行いません
 3. 通知の鍵を Expo に預けます。`npm run eas -- credentials` で、`production` を選びます
    - iPhone（Apple Developer Program の登録が要る）: 「Push Notifications: Manage your Apple Push Notifications Key」、「Set up your project to use Push Notifications」の順に選びます
    - Android: 「Android で通知を受け取る」の 1 と 2 を、正式な ID のアプリで行います。1 の `development` は `production` に読み替えます
-4. Android だけは、先に Google Play Console でアプリを作り、ストアに上げるための鍵を、`npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で預けます。鍵のファイルは、リポジトリの外に保存し、登録したら消します
+4. Android だけは、先に Google Play Console でアプリを作り、ストアに上げるための鍵を Expo に預けます（画面の写真は [Expo の手順](https://expo.fyi/creating-google-service-account)）
+   - 鍵を作る: [Google Cloud](https://console.cloud.google.com/) で、Firebase で作ったプロジェクトを選び、[Google Play Android Developer API](https://console.cloud.google.com/apis/library/androidpublisher.googleapis.com) を有効にします。「IAM と管理」の「サービス アカウント」で新しいアカウントを作り（ロールは付けない）、「鍵を管理」で JSON の鍵を作って、リポジトリの外に保存します
+   - 権限を付ける: Google Play Console の「ユーザーと権限」の「新しいユーザーを招待」に、作ったアカウントのメールアドレスを入れます。「アプリの権限」でこのアプリだけを選び、次の 6 つを付けます。管理者、売上、注文、レビューへの返信の権限は付けません
+     - アプリ情報の閲覧（読み取り専用）
+     - 未公開のアプリの編集、削除
+     - 製品版としてのリリース、デバイスの除外、Play アプリ署名の使用
+     - テストトラックへのアプリのリリース
+     - テストトラックの管理、テスターリストの編集
+     - ストアでの表示の管理
+   - 預ける: `npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で、鍵のファイルの場所を入れます。登録したら、手元のファイルは消します
 5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`）。空のままだと、アプリでは受け取る設定にできるのに、通知は届きません
-6. 作って、上げます。iPhone は TestFlight に、Android は内部テストに上がります（お客さんには、まだ出ない）
+6. 作って、上げます。iPhone は TestFlight に、Android は内部テストに上がります（お客さんには、まだ出ない）。App Store Connect のアプリは、はじめて上げるときに、日本語を主言語にして自動で作られます
 
    ```bash
    npm run store -- --platform ios --auto-submit
    npm run store -- --platform android --auto-submit
    ```
 
-- 1 のものが足りないか、仮の値（`com.example` で始まる ID、開発用と同じ名前）か、片方の OS で使えない ID だと、作る前に止まり、用意するものが出ます。`npm run eas -- build --profile production` でも止まりますが、eas-cli は理由を出しません
+- 1 のものが足りないか、仮の値（`com.example` で始まる ID、開発用と同じ名前）か、片方の OS で使えない ID か、大きさか形の違う画像だと、作る前に止まり、用意するものが出ます。`npm run eas -- build --profile production` でも止まりますが、eas-cli は理由を出しません
 - 上げるだけの `npm run eas -- submit` は使いません。`app/eas.json` の `env` を読まず、開発用の ID で上げようとするためです
 - 申請のたびに上げる番号（`buildNumber`・`versionCode`）は、Expo が持ち、作るたびに 1 つ上がります。お客さんに見える版は、`app/app.config.ts` の `version` を手で上げます
 - 上げた後に、Apple から `ITMS-90683` のメール（許可の文が無い）が届いたら、名指しされた文を `app/app.config.ts` に足して、作り直します。アプリが使わなくても、部品が許可を求める API を含むと、文を求められることがあるためです（[Apple の文書](https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources)）。カレンダー・リマインダー・マイクの文は、アプリが許可を求めないので入れていません（`calendarPermission`・`remindersPermission`・`microphonePermission` の `false`）
 - 設定を変えたら、できるアプリの中身を、`app/` の写しで確かめます（`app/` で作ると、次に入れる開発用のアプリまで、ストア用の中身になる）
 
    ```bash
-   # app/ で。D は写し。アイコンの画像がまだ無ければ、仮のものを置く
+   # app/ で。D は写し。画像がまだ無ければ、仮のものを置く
    D=$(mktemp -d) && cp -R app.config.ts store.ts package.json src assets "$D" && ln -s "$PWD/node_modules" "$D/node_modules" && cd "$D"
-   [ -f assets/icon.png ] || cp assets/notification.png assets/icon.png
-   APP_VARIANT=production STORE_APP_NAME=みほん STORE_APP_ID=jp.co.example.futsal EXPO_PUBLIC_SERVER_URL=https://example.com npx expo prebuild --no-install
+   for i in icon logo; do [ -f assets/$i.png ] || sips -z 1024 1024 assets/notification.png --out assets/$i.png; done
+   APP_VARIANT=production STORE_APP_NAME=みほん STORE_APP_ID=jp.co.example.futsal STORE_COLOR=#0b5d3b EXPO_PUBLIC_SERVER_URL=https://example.com npx expo prebuild --no-install
    plutil -p ios/*/Info.plist | grep -E 'UsageDescription|Bonjour|NonExempt'
    plutil -extract NSAppTransportSecurity xml1 -o - ios/*/Info.plist
    grep -rn usesCleartextTraffic android/app/src/main
+   open ios/*/Images.xcassets/SplashScreenLogo.imageset/image@3x.png
    ```
 
-   出るのは、カメラと位置情報の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定です。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
+   `open` で出る起動画面の絵は、背景が透けています（透けていなければ、`logo.png` を直す。作る前には、透過を入れられる形かだけを確かめる）。文字で出るのは、カメラと位置情報の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定です。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
 
 ## ストアの審査に出すとき
 
