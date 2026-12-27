@@ -86,7 +86,7 @@ type Review = Target & {
   previous: string[];
   /** コミットの、審査の対象の差分。読めなければ null */
   scopeAt: (commit: string) => Scope | null;
-  /** そのコミットの後に変わった、セキュリティの審査の対象のファイル */
+  /** そのコミットの後に変わったか、新しく対象に入った、セキュリティの審査の対象のファイル */
   securityChanged: (since: string) => string[];
 };
 
@@ -122,7 +122,8 @@ export function reviewProblem(body: string, current: Review): string | null {
       const commit = passedCommit(role, current.number, current.previous, current.scopeAt);
       if (commit === null) return `前の回のコメントで、${role}の合格・対象・根拠を確認できません`;
       const [changed] = role === "セキュリティ" ? current.securityChanged(commit) : [];
-      if (changed) return `合格した回の後に ${changed} が変わったので、セキュリティの合格を引き継げません`;
+      if (changed)
+        return `合格した回の後に ${changed} が変わったか、新しく対象に入ったので、セキュリティの合格を引き継げません`;
       continue;
     }
     reviewed++;
