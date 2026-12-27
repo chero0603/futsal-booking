@@ -1,7 +1,7 @@
 // 画面に共通の処理（src/http/）と、アプリの合成（src/app.ts）・Workers の入口（src/index.ts）。実物のアプリ（test/app.ts）を動かす
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { z } from "zod";
 import { startApp, worker } from "./app.ts";
@@ -195,7 +195,13 @@ test("どの画面も、自前のスクリプトと CSS を、いまの中身の
     assert.deepEqual([file.status, url], [200, `${name}?v=${hash}`]);
     names.add(name);
   }
-  assert.ok(names.size > 10, [...names].join());
+  // 途中の状態が要る画面のスクリプト。版が付くことは、それぞれの画面のテストで確かめる
+  const later = ["confirmed.js", "entry.js", "resend.js", "share.js"];
+  const files = readdirSync(new URL("../src/client", import.meta.url)).map((file) => file.replace(".client.js", ".js"));
+  assert.deepEqual(
+    [...names].sort(),
+    ["app.css", ...files.filter((file) => !later.includes(file))].map((name) => `/assets/${name}`).sort(),
+  );
 });
 
 test("画面と違う版を求められたら（デプロイの入れ替わりの間）、いまの中身を、ブラウザに残させずに返す。版の無い URL は、今までどおり（アプリが、サーバーに届くかを確かめる）", async (t) => {
