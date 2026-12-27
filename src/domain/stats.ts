@@ -63,7 +63,7 @@ export function daysErrors(span: Span, now: Date) {
     ...(isOff(last) ? [{ field: "to", message }] : []),
   ];
   if (off.length) return off;
-  if (last < first) return [{ field: "to", message: "終わりの日は、はじめの日より後の日を選んでください。" }];
+  if (last < first) return [{ field: "to", message: "終わりの日は、はじめの日と同じ日か、後の日を選んでください。" }];
   if (daysIn(span) > MAX_DAYS) return [{ field: "to", message: "期間は、1 年までにしてください。" }];
   return [];
 }
@@ -187,44 +187,43 @@ const HALF = 50;
 const LONG = 2;
 
 type Lent = { rates: CourtRate[] };
-/** 続いた 2 時間のうち、半分より多く空いている所を、空いている順に。同じなら、空きの分が多い・遅い・月曜に近い順 */
-const emptySlots = (hours: HourCount[]) =>
-  WEEKDAYS.flatMap((day, i) =>
-    HOURS.map((hour) => {
-      const [a, b] = [minutesAt(hours, day, hour), minutesAt(hours, day, hour + 1)];
-      const [used, open] = [a.used + b.used, a.open + b.open];
-      const isOpen = Boolean(a.open && b.open);
-      return { day, label: DAY_LABELS[i], hour, isOpen, percent: rateOf(used, open), free: open - used };
-    }),
-  )
-    .filter(({ isOpen, percent }) => isOpen && percent < HALF)
-    .sort((a, b) => a.percent - b.percent || b.free - a.free || b.hour - a.hour);
-
 /** 明日からの 7 日のうち、その曜日の日 */
 const nextOf = (day: number, now: Date) => {
   const tomorrow = addDays(dateOf(now), 1);
   return addDays(tomorrow, (day - weekday(tomorrow) + 7) % 7);
 };
-const isLent = (courts: Lent[], date: string, start: number, end: number) =>
-  courts.some(({ rates }) => openHours(rates, date).some((open) => open.start <= start && end <= open.end));
+/**
+ * 続いた 2 時間のうち、半分より多く空いていて、次のその曜日の日（date）にも続けて借りられる所を、空いている順に。同じなら、空きの分が多い・
+ * 遅い・月曜に近い順。courts は、いま貸しているコート。料金表を変えたか、コートを隠したか、その日が祝日で休みの所は除く（押した先で、
+ * 選べない時刻になるため）
+ */
+const emptySlots = (hours: HourCount[], courts: Lent[], now: Date) =>
+  WEEKDAYS.flatMap((day, i) => {
+    const date = nextOf(day, now);
+    const lent = courts.flatMap(({ rates }) => openHours(rates, date));
+    return HOURS.map((hour) => {
+      const [a, b] = [minutesAt(hours, day, hour), minutesAt(hours, day, hour + 1)];
+      const [used, open] = [a.used + b.used, a.open + b.open];
+      const [start, end] = [hour * 60, (hour + LONG) * 60];
+      const canHold = a.open && b.open && lent.some((time) => time.start <= start && end <= time.end);
+      return { label: DAY_LABELS[i], hour, date, start, end, canHold, percent: rateOf(used, open), free: open - used };
+    });
+  })
+    .filter(({ canHold, percent }) => canHold && percent < HALF)
+    .sort((a, b) => a.percent - b.percent || b.free - a.free || b.hour - a.hour);
 
 /** 文と、押すボタンと、その行き先（施設の画面からのパス） */
 type Advice = { text: string; label: string; to: string };
-/**
- * いちばん空いている時間に、イベントを作る案内。courts は、いま貸しているコート。料金表を変えたか、コートを隠したか、その日が祝日で休みで、
- * いまは続けて借りられない所は飛ばす（押した先で、選べない時刻になるため）。無ければ undefined
- */
+/** いちばん空いている時間に、イベントを作る案内。無ければ undefined */
 function slotAdvice(hours: HourCount[], courts: Lent[], now: Date): Advice | undefined {
-  for (const { day, label, hour, percent } of emptySlots(hours)) {
-    const [date, start, end] = [nextOf(day, now), hour * 60, (hour + LONG) * 60];
-    if (isLent(courts, date, start, end))
-      return {
-        text: `${label}曜の ${hour}〜${hour + LONG} 時が、いちばん空いています（稼働率 ${percent}%）。`,
-        label: "この時間でイベントを作る",
-        to: `/events/new?date=${date}&start=${start}&end=${end}`,
-      };
-  }
-  return undefined;
+  const [slot] = emptySlots(hours, courts, now);
+  return (
+    slot && {
+      text: `${slot.label}曜の ${slot.hour}〜${slot.hour + LONG} 時が、いちばん空いています（稼働率 ${slot.percent}%）。`,
+      label: "この時間でイベントを作る",
+      to: `/events/new?date=${slot.date}&start=${slot.start}&end=${slot.end}`,
+    }
+  );
 }
 
 const LEDGER = { label: "台帳を見る", to: "/schedule" };

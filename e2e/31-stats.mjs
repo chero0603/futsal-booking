@@ -115,7 +115,7 @@ await step("期間を札と日付で変えられる。日付の誤りは、欄�
   }
   await page.fill("#to", before);
   await press(page, "この期間を見る");
-  await page.getByText("終わりの日は、はじめの日より後の日を選んでください。").first().waitFor();
+  await page.getByText("終わりの日は、はじめの日と同じ日か、後の日を選んでください。").first().waitFor();
   assert.equal(await page.inputValue("#to"), before);
   assert.equal(await page.locator(".figures").count(), 0);
   await fits(page);

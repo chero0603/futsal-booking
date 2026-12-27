@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { addDays, timeOf } from "../../domain/jst.ts";
 import type { Counted, Span, Spans } from "../../domain/stats.ts";
+import { PARTS } from "./court-uses.ts";
 import { json } from "./rows.ts";
 
 /** 数える期間（"n" が 0）と、比べる期間（1）。?2 の JSON の配列から。"from" から "until" の前までが、first の日から last の日まで */
@@ -42,7 +43,7 @@ const HOURS = `WITH ${SPAN}, day AS MATERIALIZED (
   SELECT g."shape", part."value" AS "courtId", h."value" ->> 0 AS "start", h."value" ->> 1 AS "end"
   FROM (SELECT DISTINCT "shape" FROM day) g CROSS JOIN json_each(g."shape") lent
   CROSS JOIN "court" c ON c."id" = lent."key"
-  CROSS JOIN json_each(coalesce(c."parts", json_array(c."id"))) part CROSS JOIN json_each(lent."value") h
+  CROSS JOIN ${PARTS} CROSS JOIN json_each(lent."value") h
 ), open AS MATERIALIZED (
   SELECT "shape", "courtId", min("start") AS "start", max("end") AS "end" FROM (
     SELECT *, sum("isApart") OVER (PARTITION BY "shape", "courtId" ORDER BY "start", "end") AS "group" FROM (

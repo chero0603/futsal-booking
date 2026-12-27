@@ -161,7 +161,7 @@ test("日付を選ぶと、はじめは先週の日付が入る。選んだ期�
     ["&from=2026-02-30&to=2026-03-01", { from: "日付を入力してください。" }],
     [`&from=${MONDAY}&to=${TODAY}`, { to: RANGE }],
     [`&from=2025-12-31&to=${MONDAY}`, { from: RANGE }],
-    [`&from=${MONDAY}&to=${BEFORE}`, { to: "終わりの日は、はじめの日より後の日を選んでください。" }],
+    [`&from=${MONDAY}&to=${BEFORE}`, { to: "終わりの日は、はじめの日と同じ日か、後の日を選んでください。" }],
   ] as const) {
     const refused = await tab.get(`${STATS}?period=days${query}`);
     assert.deepEqual([refused.status, screen(refused).errors], [400, errors], query);
