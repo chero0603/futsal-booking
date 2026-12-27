@@ -1,15 +1,26 @@
-// ログイン方法（LINE・Google）の追加・解除
+// ログイン方法（LINE・Google）の追加・解除。LINE の解除では、先に、LINE に出した許可を取り消す（src/http/line-permission.ts）
 import { Hono } from "hono";
+import { isLeft } from "../../domain/line-permission.ts";
 import { memberChangedMail } from "../../domain/mail.ts";
 import { canRemove, canUseEmailLogin, isGmail, providerSchema } from "../../domain/member.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
-import { isOtherMember, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
+import { sentValues } from "../../http/forms.ts";
+import {
+  forgetRevoked,
+  goToLine,
+  loadLinePermission,
+  returnTo,
+  revokeAction,
+  revokeFailure,
+} from "../../http/line-permission.ts";
+import { isOtherMember, isRefused, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
 import { confirmBody } from "../../http/views/pages.ts";
+import { unlinkBody } from "./views.ts";
 
 export const link = new Hono<AppEnv>();
 
@@ -68,24 +79,41 @@ function unlinkLines(c: C, provider: "line" | "google", { user }: Session) {
   ];
 }
 
+/** LINE に出した許可を、どうするか。Google は、いつも、このサービスの側だけを解除する */
+const permissionOf = async (c: C, provider: keyof typeof PROVIDER_NAME, userId: string) =>
+  provider === "line" ? loadLinePermission(c, userId) : "none";
+
 link.get("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
-  const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
+  if (isRefused(c)) return reopen(c, `/unlink/${provider}`);
+  const s = await requireFresh(
+    c,
+    provider === "line" ? returnTo(c, "/unlink/line") : "/unlink/google",
+    `${PROVIDER_NAME[provider]}の解除`,
+  );
   if (s instanceof Response) return s;
+  const permission = await permissionOf(c, provider, s.user.id);
   return render(
     c,
     `${PROVIDER_NAME[provider]}を解除する`,
-    confirmBody({
-      heading: `${PROVIDER_NAME[provider]}を解除する`,
-      notice: await switchedNotice(c),
+    unlinkBody({
+      name: PROVIDER_NAME[provider],
+      notice: (await switchedNotice(c)) ?? revokeFailure(c, permission),
       lines: unlinkLines(c, provider, s),
+      permission,
       action: `/unlink/${provider}`,
+      revokeAction: revokeAction(c, "/unlink/line"),
       member: s.user.id,
-      button: "解除する",
-      danger: true,
     }),
   );
 });
+
+// 最後のログイン方法なら、解除できないので、許可も取り消さない
+link.post("/unlink/line/revoke", (c) =>
+  goToLine(c, "/unlink/line", "LINEの解除", async ({ user }) =>
+    canRemove(c.env.config, user, await c.var.store.accounts.list(user.id), "line"),
+  ),
+);
 
 link.post("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
@@ -94,13 +122,20 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   if (s instanceof Response) return s;
   const { config } = c.env;
   const { accounts } = c.var.store;
-  if (!canRemove(config, s.user, await accounts.list(s.user.id), provider)) return c.redirect("/mypage");
+  const { line } = await sentValues(c);
+  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
+  const alreadyGone = () => c.redirect(isLeft(line) ? "/mypage?done=unlinked-line" : "/mypage");
+  const linked = await accounts.list(s.user.id);
+  if (!linked.some(({ providerId }) => providerId === provider)) return alreadyGone();
+  if (!canRemove(config, s.user, linked, provider)) return c.redirect("/mypage");
+  const permission = await permissionOf(c, provider, s.user.id);
   const now = new Date();
   const mail = canUseEmailLogin(config, s.user)
     ? memberChangedMail(config, s.user.email, formatJst(now), "ログイン方法")
     : null;
-  if (!(await accounts.unlink(s.user.id, provider, mail, now))) return c.redirect("/mypage");
+  if (!(await accounts.unlink(s.user.id, provider, mail, now))) return alreadyGone();
   c.var.sendQueuedMails();
   await recordOwnAction(c, `account.unlink_${provider}`, s.user.id);
-  return c.redirect("/mypage?done=unlinked");
+  forgetRevoked(c);
+  return c.redirect(`/mypage?done=${isLeft(permission) ? "unlinked-line" : "unlinked"}`);
 });

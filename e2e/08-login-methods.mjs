@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { Client, OTHER, UA, codeOf, step, unexpected, waitMail } from "./helpers.mjs";
-import { openPage, openPasskeyBrowser, skipArea } from "./browser.mjs";
+import { becomeClient, openPage, openPasskeyBrowser, skipArea } from "./browser.mjs";
 import { B, ageSessions, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
 
 /** ほかの会員が登録している電話番号 */
@@ -230,6 +230,45 @@ await step(
       await save();
       await page.waitForURL(`${B}/mypage?done=passkey`);
       assert.deepEqual([passkeysOf("switched.taro@example.com"), passkeysOf(OTHER)], [0, 1]);
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
+await step(
+  "LINE を登録した会員は、解除と退会の画面から LINE の画面へ進める。LINE の画面でやめて戻っても、わけが出て、許可を残したまま、解除も退会もできる（JavaScript なし）",
+  async () => {
+    const email = "line.leaver@example.com";
+    const member = new Client(UA.iphone);
+    await member.signUpByEmail(email, "なみ");
+    const browser = await chromium.launch();
+    try {
+      const page = await openPage(browser, { viewport: { width: 375, height: 812 }, javaScriptEnabled: false }, member);
+      for (const { path, label, done, notice } of [
+        { path: "/unlink/line", label: "解除する", done: "/mypage?done=unlinked-line", notice: "解除しました" },
+        { path: "/account/delete", label: "退会する", done: "/login?done=deleted-line", notice: "退会しました" },
+      ]) {
+        db.prepare(
+          `INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt") VALUES (?, ?, 'line', ?, ?, ?)`,
+        ).run(`leaver${path}`, "U-leaver", userId(email), new Date().toISOString(), new Date().toISOString());
+        await page.goto(B + path);
+        await page.getByRole("button", { name: "LINEの画面へ進む" }).waitFor();
+        // LINE の画面はここでは開けないので、送り先と、やめて戻った所を確かめる（同意して戻る所は test/line-revocation.test.ts）
+        const { location } = await member.post(`${path}/revoke`, { member: userId(email) });
+        const asked = new URL(location);
+        assert.equal(asked.origin, "https://access.line.me");
+        await becomeClient(page, member);
+        const back = new URLSearchParams({ error: "ACCESS_DENIED", state: asked.searchParams.get("state") });
+        await page.goto(`${B}/api/auth/callback/line?${back}`);
+        assert.equal(page.url(), `${B}${path}?line=cancelled`);
+        await page.getByText("LINEの画面での手続きが終わらなかったので、許可を取り消していません。").waitFor();
+        await page.getByRole("button", { name: `許可を残したまま、${label}` }).click();
+        await page.waitForURL(B + done);
+        await page.getByText(new RegExp(`${notice}.*「連動アプリ」から、ご自分で外せます。`)).waitFor();
+        assert.equal(q(`SELECT 1 FROM "account" WHERE "accountId" = 'U-leaver'`).length, 0, path);
+      }
+      assert.equal(userId(email), undefined);
     } finally {
       await browser.close();
     }

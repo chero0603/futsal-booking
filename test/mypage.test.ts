@@ -252,6 +252,10 @@ test("マイページの知らせと誤りの文", async (t) => {
   for (const [code, text] of [
     ["linked", "ログイン方法を追加しました。"],
     ["unlinked", "ログイン方法を解除しました。"],
+    [
+      "unlinked-line",
+      "ログイン方法を解除しました。LINEには、このサービスへの許可が残っています。LINEアプリの「設定」→「アカウント」→「連動アプリ」から、ご自分で外せます。",
+    ],
     ["passkey", "顔・指紋でログインできるようにしました。"],
     ["passkey-deleted", "パスキーを削除しました。"],
     ["email", "メールアドレスを登録しました。"],
@@ -322,10 +326,16 @@ test("ログイン方法の解除: 選んだ方だけを外し、変えたこと
   ] as const) {
     const page = await tab.get(`/unlink/${provider}`);
     assert.deepEqual([screen(page).title, screen(page).heading], [`${name}を解除する`, `${name}を解除する`]);
-    assert.deepEqual(screen(page).actions, [`/unlink/${provider} 解除する`]);
+    // LINE は、先に LINE の画面を通る（test/line-revocation.test.ts）
+    assert.deepEqual(
+      screen(page).actions,
+      provider === "line"
+        ? ["/unlink/line/revoke LINEの画面へ進む", "/unlink/line 許可を残したまま、解除する"]
+        : ["/unlink/google 解除する"],
+    );
     assert.match(page.text, /class="btn btn-danger"/);
   }
-  assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage?done=unlinked");
+  assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage?done=unlinked-line");
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
   assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage");
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
@@ -524,7 +534,7 @@ test("パスキーの削除とログイン方法の解除: 続けて 2 回押し
   const { app, tab } = await signedIn(t);
   for (const { path, add, done } of [
     { path: "/passkeys/p1/delete", add: () => addPasskey(app, "p1"), done: "/mypage?done=passkey-deleted" },
-    { path: "/unlink/line", add: () => addAccount(app, "line"), done: "/mypage?done=unlinked" },
+    { path: "/unlink/line", add: () => addAccount(app, "line"), done: "/mypage?done=unlinked-line" },
   ]) {
     /** 先の要求の、at 番めの問い合わせの直前に、後の要求を終わりまで動かす。問い合わせがそれより少なければ、後の要求は無い */
     const pressTwice = async (at: number) => {
@@ -555,7 +565,10 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   tab.cookies.set("mdev", "device");
   const page = await tab.get("/account/delete");
   assert.deepEqual([screen(page).title, screen(page).heading], ["退会する", "退会する"]);
-  assert.deepEqual(screen(page).actions, ["/account/delete 退会する"]);
+  assert.deepEqual(screen(page).actions, [
+    "/account/delete/revoke LINEの画面へ進む",
+    "/account/delete 許可を残したまま、退会する",
+  ]);
   assert.match(page.text, /class="btn btn-danger"/);
   assert.deepEqual(smallLinks(page.text), ["/help/delete-account 退会について"]);
   assert.match(
@@ -567,7 +580,7 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   assert.ok(keptOf(page.text));
   assert.equal(keptOf(page.text), keptOf((await tab.get("/help/delete-account")).text));
   assert.doesNotMatch(page.text, /だけが残/);
-  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted-line");
   for (const table of ["user", "session", "account", "passkey", "knownDevice"])
     assert.deepEqual(rows(app, table, "id"), [], table);
   assert.deepEqual(
@@ -619,14 +632,19 @@ async function booker(t: TestContext) {
   return { app, tab, reserve, moveTo, confirm };
 }
 
-for (const count of [0, 2])
-  test(`退会: 続けて 2 回押して、要求がどこで重なっても、どちらも、退会したと案内する。取り消しもメールも記録も 1 回だけ（残っている予約 ${count} 件）`, async (t) => {
+for (const [count, hasLine] of [
+  [0, false],
+  [2, false],
+  [0, true],
+] as const)
+  test(`退会: 続けて 2 回押して、要求がどこで重なっても、どちらも、退会したと案内する。取り消しもメールも記録も 1 回だけ（残っている予約 ${count} 件${hasLine ? "。LINE に許可を残すと、どちらにも、自分で外せることを添える" : ""}）`, async (t) => {
     const app = umi(t);
     /** 会員 u<at> の、at 番めの問い合わせの直前に、後の要求を終わりまで動かす。問い合わせがそれより少なければ、先の要求の後に動かす */
     const pressTwice = async (at: number) => {
       app.db.exec('DELETE FROM "throttle"');
       const [id, email] = [`u${at}`, `taro${at}@example.jp`];
       addMember(app, { id, email, phoneNumber: null });
+      if (hasLine) addAccount(app, "line", id);
       const tab = app.browser();
       await signIn(app, tab, email);
       const customer = { name: "山田 太郎", phone: "09011112222", email };
@@ -645,7 +663,8 @@ for (const count of [0, 2])
       await app.settle(); // メールを送る、応答の後の処理に割り込んだときも、後の要求が終わるまで待つ
       app.hook.before = () => {};
       if (!isBetween) places.push((await tab.post(LEAVE, sent)).location);
-      assert.deepEqual(places, Array(2).fill("/login?done=deleted"), `${at} 番めの問い合わせの前`);
+      const done = hasLine ? "/login?done=deleted-line" : "/login?done=deleted";
+      assert.deepEqual(places, Array(2).fill(done), `${at} 番めの問い合わせの前`);
       await app.settle();
       const subjects = app
         .mails()

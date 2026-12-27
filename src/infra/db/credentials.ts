@@ -1,5 +1,5 @@
 // パスキー・LINE と Google のログイン方法・ログイン中のセッション（Better Auth の passkey・account・session テーブル）を、マイページと
-// 本人確認のために読み、終わらせる
+// 本人確認と、LINE に出した許可の取り消しのために読み、終わらせる
 import { z } from "zod";
 import type { Mail } from "../../domain/mail.ts";
 import type { LinkedAccount } from "../../domain/member.ts";
@@ -42,6 +42,15 @@ export const accountStore = (db: D1Database) => ({
         db.prepare('DELETE FROM "account" WHERE "userId" = ? AND "providerId" = ?').bind(userId, provider),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
       ]),
+    ),
+});
+
+export const lineStore = (db: D1Database) => ({
+  /** 会員が登録している LINE。updatedAt は、最後にその LINE でログインしたか、登録した時刻 */
+  list: (userId: string) =>
+    all(
+      db.prepare(`SELECT "id", "updatedAt" FROM "account" WHERE "userId" = ? AND "providerId" = 'line'`).bind(userId),
+      z.object({ id: z.string(), updatedAt: z.coerce.date() }),
     ),
 });
 
