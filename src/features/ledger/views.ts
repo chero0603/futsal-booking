@@ -1,5 +1,6 @@
 // スタッフの台帳の画面（HTML）。文と金額は routes.ts・new.ts・edit.ts・closures.ts が決める
 import { html, raw } from "hono/html";
+import { MAX_MEMO, MAX_NOTE } from "../../domain/ledger.ts";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE, TEAM_NAME } from "../../http/fields.ts";
 import {
   areaField,
@@ -15,10 +16,6 @@ import {
 import { alert, type Html } from "../../http/views/layout.ts";
 import { type Board, boardView } from "../../http/views/schedule.ts";
 import { feeForm } from "../../http/views/visit.ts";
-
-/** メモと、休業の理由の長さの上限 */
-export const MAX_MEMO = 200;
-export const MAX_NOTE = 30;
 
 /** by-mouse は、表をマウスで直接さわれるときだけ出す（/assets/ledger-drag.js、views/ledger-css.ts） */
 const HOW_TO = html`<h2>使い方</h2>

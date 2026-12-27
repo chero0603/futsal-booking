@@ -1,6 +1,6 @@
-// お客さんの名簿を取り込む画面（HTML）。1 画面に 1 つずつ、データを渡す・列を合わせる・確認・結果と進む。
-// JavaScript が使えれば /assets/import.js が、ファイルを読み、100 人ずつ送って、返った画面の data-part を 1 つの画面に並べ、
-// data-sum の数を足す。使えなければ、同じ画面をフォームで送り合う（100 人まで）
+// 表を取り込む画面（HTML）。1 画面に 1 つずつ、データを渡す・列を合わせる・確認・結果と進む。
+// JavaScript が使えれば /assets/import.js が、ファイルを読み、100 行ずつ送って、返った画面の data-part を 1 つの画面に並べ、
+// data-sum の数を足す。使えなければ、同じ画面をフォームで送り合う（100 行まで）
 import { html, raw } from "hono/html";
 import type { FieldError } from "../../http/fields.ts";
 import {
@@ -11,26 +11,26 @@ import {
   errorSummary,
   type Filled,
   groupField,
-  lineField,
   valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
+import type { Words } from "./sheet.ts";
 
 const hidden = (name: string, value: string) => html`<input type="hidden" name="${name}" value="${value}">`;
-/** action は送る先、again は、本人を確かめ直す画面 */
-type Links = { action: string; again: string };
+/** action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文 */
+type Links = { action: string; again: string; words: Words };
 
 /** 回を取り消す画面。開いている名簿が消えないように、新しいタブで開く */
 const runLink = (run: string) =>
   html`<a href="${run}" target="_blank">この取り込みを取り消す（新しいタブで開きます）</a>`;
 
 /** 進み具合と、途中で止まったときの知らせ。どちらもスクリプトが出す。run は、取り込んでいる回の画面 */
-const progress = (again: string, run?: string) => html`
+const progress = ({ again, words: { unit, one } }: Links, run?: string) => html`
 <p class="alert info" role="status" data-progress hidden></p>
 <div class="alert error" role="alert" data-stop hidden>
 <p data-why="offline">通信が切れたか、混み合っていて、途中で止まりました。電波の良い所で、「続ける」を押してください。</p>
 <p data-why="stale">ログインから 10 分を過ぎたので、途中で止まりました。先に<a href="${again}" target="_blank">本人の確認をして（新しいタブで開きます）</a>、この画面に戻り、「続ける」を押してください。</p>
-${run ? html`<p data-entered hidden>ここまでに、<span data-least>少なくとも </span><b></b> 人が入りました。続けても、同じ人が 2 回入ることはありません。やめるときは、入った人を取り消せます。<br>${runLink(run)}</p>` : ""}
+${run ? html`<p data-entered hidden>ここまでに、<span data-least>少なくとも </span><b></b> ${unit}が入りました。続けても、同じ${one}が 2 回入ることはありません。やめるときは、入った${one}を取り消せます。<br>${runLink(run)}</p>` : ""}
 <button type="button" class="btn" data-resume>続ける</button>
 </div>`;
 
@@ -38,19 +38,19 @@ ${run ? html`<p data-entered hidden>ここまでに、<span data-least>少なく
 export const dataBody = (
   v: Filled & Links & { max: number; runs: { href: string; at: string; text: string }[] },
 ): Html => html`
-<h1>お客さんの名簿を取り込む</h1>
+<h1>${v.words.title}</h1>
 ${errorSummary(v.errors)}
-${progress(v.again)}
+${progress(v)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
 ${areaField({
   ...valueOf(v, "text"),
-  label: "名簿を貼り付ける",
-  hint: "エクセルなどの表で、見出しの行から最後の行までを選んでコピーし、下の欄に貼り付けてください。名前のほかに、電話番号かメールアドレスが要ります。",
+  label: `${v.words.table}を貼り付ける`,
+  hint: v.words.hint,
 })}
 <div class="field" data-file hidden><label for="file">または、CSV のファイルを選ぶ</label>
 <p class="field-error" id="file-error" hidden>このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。</p>
 <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" aria-describedby="file-error"></div>
-<noscript><p class="hint">一度に ${v.max} 人まで取り込めます。多いときは、分けて貼り付けてください。</p></noscript>
+<noscript><p class="hint">一度に ${v.max} ${v.words.unit}まで取り込めます。多いときは、分けて貼り付けてください。</p></noscript>
 <button type="submit" name="do" value="columns" class="btn">次へ</button>
 </form>
 <p>名簿がまだ無ければ、<a href="/assets/customers.csv" download="名簿のひな形.csv">ひな形をダウンロード</a>して、名前などを入れてから、貼り付けてください。</p>
@@ -72,9 +72,9 @@ export const columnsBody = (
     },
 ): Html => html`
 <h1>どの列に、何が入っていますか</h1>
-<p>${v.isHeaded ? "見出しから選んであります。違っている所と、「この表には無い」のままの所を、確かめてください。" : "見出しの行が見つからなかったので、はじめの行も、お客さんとして取り込みます。見出しなら、選び直してください。それぞれの列も、選んでください。"}</p>
+<p>${v.isHeaded ? "見出しから選んであります。違っている所と、「この表には無い」のままの所を、確かめてください。" : `見出しの行が見つからなかったので、はじめの行も、${v.words.row}として取り込みます。見出しなら、選び直してください。それぞれの列も、選んでください。`}</p>
 ${errorSummary(v.errors)}
-${progress(v.again)}
+${progress(v)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
 ${hidden("text", v.text)}
 ${v.columns.map(({ id, label, choices }) => choiceField({ ...valueOf(v, id), label, choices }))}
@@ -83,33 +83,44 @@ ${v.columns.map(({ id, label, choices }) => choiceField({ ...valueOf(v, id), lab
 <p><a href="${v.action}">はじめからやり直す</a></p>`;
 
 /** 直しが要る行。who は、だれの行か（名前） */
-type Fix = { n: string; who: string; fields: { id: string; label: string; value: string }[]; errors: FieldError[] };
-/** 確かめた 100 人までの分。rows・seen・known・left は、一緒に送る値（確かめた行、入れられる人、そのうち前から登録されている人、書き出す CSV の行） */
+type Fix = { n: string; who: string; fields: Html[]; errors: FieldError[] };
+/**
+ * 確かめた 100 行までの分。rows・seen・known・left は、一緒に送る値（確かめた行、表の後の方と比べる行、そのうち次の 500 行にも渡すもの、
+ * 書き出す CSV の行）
+ */
 export type Part = {
   rows: string;
   seen: string;
   known: string;
   left: string;
-  counts: { label: string; id: string; count: number }[];
+  /** isRare は、0 なら出さないもの */
+  counts: { label: string; id: string; count: number; isRare?: boolean }[];
   fixes: Fix[];
-  /** この回でもう入っていて、欄の内容と違う人（n 行目）と、その人の画面 */
+  /** この回でもう入っていて、欄の内容と違う行（n 行目）と、入っているものの画面 */
   different: { n: string; href: string }[];
-  people: string[];
+  /** 開いて見る一覧。id は、分けて送ったときに、同じ一覧どうしをまとめるため */
+  lists: { id: string; label: string; texts: string[] }[];
+  /** 終わった後に開く画面 */
+  back: { href: string; label: string };
 };
-const partSection = ({ rows, seen, known, left, fixes, different, people }: Part) => html`<div class="stack" data-part>
+const partSection = (
+  { rows, seen, known, left, fixes, different, lists }: Part,
+  { unit, one }: Words,
+) => html`<div class="stack" data-part>
 ${hidden("rows", rows)}<input type="hidden" data-seen value="${seen}"><input type="hidden" data-known value="${known}">
 ${left ? html`<input type="hidden" form="left" name="left" value="${left}">` : ""}
-${different.map(({ n, href }) => html`<p class="alert info">${n} 行目の人は、もう入っています。いま送った内容とは違うので、<a href="${href}" target="_blank">その人の画面（新しいタブで開きます）</a>で確かめて、直してください。</p>`)}
-${fixes.map(({ n, who, fields, errors }) =>
-  groupField({ id: `row-${n}`, label: `${n} 行目　${who}`, content: fields.map((f) => lineField({ ...f, errors })) }),
+${different.map(({ n, href }) => html`<p class="alert info">${n} 行目の${one}は、もう入っています。いま送った内容とは違うので、<a href="${href}" target="_blank">その${one}の画面（新しいタブで開きます）</a>で確かめて、直してください。</p>`)}
+${fixes.map(({ n, who, fields }) => groupField({ id: `row-${n}`, label: `${n} 行目　${who}`, content: fields }))}
+${lists.map(({ id, label, texts }) =>
+  texts.length
+    ? html`<details data-people${id && html`="${id}"`}><summary>${label}（<b>${texts.length}</b> ${unit}）</summary><ul class="rows">${texts.map((text) => html`<li>${text}</li>`)}</ul></details>`
+    : "",
 )}
-${people.length ? html`<details data-people><summary>新しく入る人を見る（<b>${people.length}</b> 人）</summary><ul class="rows">${people.map((text) => html`<li>${text}</li>`)}</ul></details>` : ""}
 </div>`;
 
 /** 確認と、結果（done）。run は、この回の番号と画面、agreed は、権限の確認欄に印が付いているか */
 export const partBody = (
   v: Links & {
-    back: string;
     run: { id: string; href: string };
     done: boolean;
     agreed: boolean;
@@ -117,48 +128,49 @@ export const partBody = (
     part: Part;
   },
 ): Html => {
-  const { counts } = v.part;
+  const { counts, back } = v.part;
+  const { unit, one, table } = v.words;
   /** その人数が 0 なら、隠しておくもの（いくつかに分けて送ったときは、足した人数で、スクリプトが決め直す） */
   const when = (id: string) =>
     html`data-when="${id}"${counts.some((sum) => sum.id === id && sum.count) ? "" : raw(" hidden")}`;
   return html`
 <h1>${v.done ? "取り込みました" : "この内容で取り込みますか"}</h1>
 ${v.done ? "" : alert("まだ登録していません。", "info")}
-${progress(v.again, v.run.href)}
-<dl>${counts.map(({ label, id, count }) => html`<div ${id === "noPhone" || id === "changed" ? when(id) : ""}><dt>${label}</dt><dd><b data-sum="${id}">${count}</b> 人</dd></div>`)}</dl>
+${progress(v, v.run.href)}
+<dl>${counts.map(({ label, id, count, isRare }) => html`<div ${isRare ? when(id) : ""}><dt>${label}</dt><dd><b data-sum="${id}">${count}</b> ${unit}</dd></div>`)}</dl>
 ${errorSummary([...v.part.fixes.flatMap(({ errors }) => errors), ...v.errors])}
 <p data-rest hidden>表には、この後に、あと <b></b> 行あります。${v.done ? "「続きを確かめる」を押してください。" : "この分が終わると、続けて確かめられます。"}</p>
-<p ${when("changed")}>前に取り込んだときと内容の違う人は、前の内容のままです。いまの内容で入れ直すときは、先に、<a href="${v.action}" target="_blank">「これまでの取り込み」（新しいタブで開きます）</a>から、前の取り込みを取り消してください。</p>
+<p ${when("changed")}>前に取り込んだときと内容の違う${one}は、前の内容のままです。いまの内容で入れ直すときは、先に、<a href="${v.action}" target="_blank">「これまでの取り込み」（新しいタブで開きます）</a>から、前の取り込みを取り消してください。</p>
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
 ${hidden("run", v.run.id)}
-<p ${when("bad")}>直しが要る人は、下の欄で直せます。電話番号とメールアドレスは、どちらかがあれば、もう一方は空にできます。直しが要る人が多いときは、列が違っているかもしれません。${
+<p ${when("bad")}>直しが要る${one}は、下の欄で直せます。${v.words.fixing}直しが要る${one}が多いときは、列が違っているかもしれません。${
     v.done
       ? "違っていたら、先に、この取り込みを取り消してから、列を選び直してください。"
       : html`<span data-back hidden>前の画面に戻って、確かめてください。</span><noscript>「はじめからやり直す」を押して、確かめてください。</noscript>`
   }</p>
-${partSection(v.part)}
+${partSection(v.part, v.words)}
 ${
   v.done
-    ? html`${hidden("agreed", "1")}<button type="submit" name="do" value="run" class="btn btn-plain" ${when("bad")}>直した人を取り込む</button>
-<p class="alert error" role="alert" data-unsent hidden>欄を直した人は、まだ入っていません。先に「直した人を取り込む」を押してください。入れずに進むときは、もう一度「続きを確かめる」を押してください。</p>
+    ? html`${hidden("agreed", "1")}<button type="submit" name="do" value="run" class="btn btn-plain" ${when("bad")}>直した${one}を取り込む</button>
+<p class="alert error" role="alert" data-unsent hidden>欄を直した${one}は、まだ入っていません。先に「直した${one}を取り込む」を押してください。入れずに進むときは、もう一度「続きを確かめる」を押してください。</p>
 <button type="submit" name="do" value="next" class="btn" data-next hidden>続きを確かめる</button>`
     : html`<button type="submit" name="do" value="check" class="btn btn-plain" ${when("bad")}>直した内容で、もう一度確かめる</button>
 ${groupField({
   id: "agree",
   label: "取り込む前の確認",
   errors: v.errors,
-  content: checkField({ id: "agreed", label: "この名簿を使う権限があります", checked: v.agreed }),
+  content: checkField({ id: "agreed", label: `この${table}を使う権限があります`, checked: v.agreed }),
 })}
 <button type="submit" name="do" value="run" class="btn">取り込む</button>`
 }
 </form>
 <form method="post" action="${v.action}" id="left" ${when("bad")}><p class="alert error" role="alert" data-unsaved hidden>書き出せませんでした。電波の良い所で、もう一度押してください。ログインから 10 分を過ぎているときは、先に<a href="${v.again}" target="_blank">本人の確認をしてください（新しいタブで開きます）</a>。</p>
-<button type="submit" name="do" value="left" class="btn btn-plain">直しが要る人を、CSV に書き出す</button></form>
-${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${v.back}">お客さんの一覧に戻る</a></p>` : html`<p><a href="${v.action}">はじめからやり直す</a></p>`}`;
+<button type="submit" name="do" value="left" class="btn btn-plain">直しが要る${one}を、CSV に書き出す</button></form>
+${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${back.href}">${back.label}</a></p>` : html`<p><a href="${v.action}">はじめからやり直す</a></p>`}`;
 };
 
 /** ログインから 10 分を過ぎて送られたとき。送られた値（sent）を持ったまま、確かめ直してもらう */
-export const againBody = (v: Links & { sent: Record<string, string> }): Html => html`
+export const againBody = (v: Omit<Links, "words"> & { sent: Record<string, string> }): Html => html`
 <h1>もう一度、本人の確認をしてください</h1>
 <p>ログインから 10 分を過ぎました。入れた内容は、まだ残っています。先に<a href="${v.again}" target="_blank">本人の確認をして（新しいタブで開きます）</a>、この画面に戻り、「続ける」を押してください。</p>
 <form method="post" action="${v.action}" autocomplete="off" data-again>

@@ -38,7 +38,7 @@ export const emailOf = (userId: string, email: string) =>
 const EMAIL = emailOf("?5", "?2");
 
 /**
- * 同じお客さんの行の ID を引く式。値は customerKey の順に渡す。同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、
+ * 同じお客さんの行の ID を引く式。施設は ?1 に、ほかは、それを引く式で渡す（無い値は null）。byStaff は、スタッフが入れるか。同じアドレスの行を使う。スタッフが入れるときは、それが無ければ、
  * 電話番号と名前が同じ、アドレスを聞いていない行か、メンバーの行（いまアドレスを聞いていないときだけ）を使う。会員が自分で
  * 予約したときは、会員の行か、だれとも結んでいない同じアドレスの行だけを使う。ネットで名乗った電話番号と名前は、本人のものか
  * 確かめていないので、それだけを手がかりに、本人の予約にも、ほかの人の予約にもしない（予約が、別の人から見えてしまうため）。
@@ -46,11 +46,22 @@ const EMAIL = emailOf("?5", "?2");
  * 本人がネットで番号を入れられる（first-phones.ts）が、名前は変えられないので、名前の違う人の予約は、本人のものにならない。
  * "tenantId" の + は、会員・アドレス・電話番号の索引で引かせるため（無いと、施設のお客さんを全員読む）
  */
-export const SAME_CUSTOMER = `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
-  AND ("userId" = ?5 OR ("email" = ${EMAIL} AND (?5 IS NULL OR "userId" IS NULL))
-    OR (?6 AND ${sameContact("?3", "?4")}
-      AND (("userId" IS NULL AND "email" IS NULL) OR (?2 IS NULL AND "memberUntil" IS NOT NULL))))
-  ORDER BY "userId" = ?5 DESC, "email" = ${EMAIL} DESC, "memberUntil" DESC, "createdAt", "id" LIMIT 1)`;
+export function sameCustomer({
+  email,
+  phone,
+  name,
+  userId,
+  byStaff,
+}: Record<"email" | "phone" | "name" | "userId" | "byStaff", string>) {
+  const own = emailOf(userId, email);
+  return `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
+  AND ("userId" = ${userId} OR ("email" = ${own} AND (${userId} IS NULL OR "userId" IS NULL))
+    OR (${byStaff} AND ${sameContact(phone, name)}
+      AND (("userId" IS NULL AND "email" IS NULL) OR (${email} IS NULL AND "memberUntil" IS NOT NULL))))
+  ORDER BY "userId" = ${userId} DESC, "email" = ${own} DESC, "memberUntil" DESC, "createdAt", "id" LIMIT 1)`;
+}
+/** 予約する人と同じお客さんの行の ID を引く式。値は customerKey の順に渡す */
+export const SAME_CUSTOMER = sameCustomer({ email: "?2", phone: "?3", name: "?4", userId: "?5", byStaff: "?6" });
 /** SAME_CUSTOMER を使う文の、?1〜?6 の値（施設・アドレス・電話番号・名前・会員・スタッフが入れるか） */
 export const customerKey = (tenantId: string, { email, phone, name, userId }: Customer) => [
   tenantId,

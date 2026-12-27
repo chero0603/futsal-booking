@@ -1,40 +1,30 @@
 // 名簿のうち、1 回に確かめる分（100 人まで）を読む。画面の欄で持ち回る値は、送られてくるたびに、ここで確かめ直す
 import { bareName } from "../../domain/customer.ts";
 import { normalizeField } from "../../domain/fields.ts";
-import { type Imported, isoDay, readTable, restoreZero, sameFinder } from "../../domain/import.ts";
+import { type Imported, isoDay, restoreZero, sameFinder } from "../../domain/import.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { CUSTOMER_RULES } from "../../http/forms.ts";
+import { type Sent, sentRows } from "./sheet.ts";
 
 const ITEMS = ["name", "phone", "email", "memberUntil"] as const;
 type Item = (typeof ITEMS)[number];
 /** 表の n 行目の人。値は、表に書いてあるまま */
 export type Row = { n: string } & Record<Item, string>;
-type Sent = Record<string, string>;
 
-/**
- * 貼り付けた表の、選んだ列（sent の、列の番号）の値。見出しまでの skip 行と、空の行は除く。スクリプトが分けて送る続きの行は、表の first 行目から
- */
-function pickRows(sent: Sent): Row[] {
-  const skip = Number(sent["skip"]);
-  const first = Number(sent["first"] ?? skip + 1);
-  return readTable(sent["text"] ?? "")
-    .slice(skip)
-    .flatMap((cells, i) => {
-      const at = (id: string) => (sent[id] ? (cells[Number(sent[id])] ?? "") : "");
-      const name = [at("name"), at("givenName")].filter(Boolean).join(" ");
-      const row = { n: `${first + i}`, name, phone: at("phone"), email: at("email"), memberUntil: at("memberUntil") };
-      return cells.some(Boolean) ? [row] : [];
-    });
-}
-/** 確かめる画面の欄（rows。listOf で書いたもの）の行を、直す欄（id は「行目-項目」）の値で直したもの */
-const keptRows = (sent: Sent): Row[] =>
-  readTable(sent["rows"] ?? "").map(([n = "", ...cells]) => {
-    const of = (id: Item) => sent[`${n}-${id}`]?.trim() ?? cells[ITEMS.indexOf(id)] ?? "";
-    return { n, name: of("name"), phone: of("phone"), email: of("email"), memberUntil: of("memberUntil") };
-  });
-export const sentRows = (sent: Sent) =>
-  (sent["rows"] === undefined ? pickRows(sent) : keptRows(sent)).filter(({ n }) => /^\d+$/.test(n));
+/** 送られた行（画面の欄で持ち回るものは、listOf で書いたもの） */
+export const peopleRows = (sent: Sent) =>
+  sentRows(
+    sent,
+    ITEMS,
+    (n, of): Row => ({
+      n,
+      name: of("name"),
+      phone: of("phone"),
+      email: of("email"),
+      memberUntil: of("memberUntil"),
+    }),
+  );
 export const listOf = (rows: Row[]) => rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])]);
 
 const NO_CONTACT = "電話番号かメールアドレスの、どちらかを入力してください。";
