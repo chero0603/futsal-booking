@@ -4,7 +4,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { App } from "./app.ts";
-import { addOther, answerAs, lastCode, rows, screen, signedIn, signInWith, type Tab, TARO } from "./flows.ts";
+import {
+  addOther,
+  answerAs,
+  lastCode,
+  rows,
+  screen,
+  signedIn,
+  signInWith,
+  type Tab,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const NEW = "new@example.jp";
@@ -92,6 +103,33 @@ for (const [kind, emails] of [
         assert.ok(place > 5, `${email} ${place}: 途中に割り込んでいない`);
         assert.ok(seen.has(1), `${email}: 新しいコードが残っていない`);
       }
+  });
+
+for (const kind of ["login", "change"] as const)
+  test(`再送: 間違えすぎて使えなくなったコードの照合が、どこで重なっても、送り直したと出たら、新しいコードが届いていて、使える（${kind}）`, async (t) => {
+    const { app, tab, at, reset } = await people(t);
+    const { send, use } = KINDS[kind];
+    let isHit = true;
+    let place = 0;
+    for (; isHit; place++) {
+      reset();
+      const mine = kind === "change" ? tab : app.browser();
+      await send(mine, NEW);
+      for (let i = 0; i < 3; i++) assert.equal((await use(mine, wrongCode(app))).status, 400);
+      at(31);
+      const sent = app.mails().length;
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ === place) await use(mine, wrongCode(app));
+      };
+      const res = await mine.post(kind === "change" ? "/email/change/resend" : "/login/email/resend");
+      app.hook.before = () => {};
+      isHit = count > place;
+      assert.deepEqual(screen(res).notices, ["info: コードを再送しました。"], String(place));
+      assert.equal(app.mails().length, sent + 1, `${place}: 届いていない`);
+      assert.equal((await use(mine, lastCode(app))).status, 302, String(place));
+    }
+    assert.ok(place > 5, String(place));
   });
 
 for (const sent of [

@@ -211,20 +211,25 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
     },
     after: (account: Account) => notices.send(`${action}:${account.providerId}`),
   });
+  /** コードを作り終えた要求 */
+  const made = new WeakSet<object>();
   return {
     account: {
       create: actionHooks("create"),
       delete: actionHooks("delete"),
     },
+    /**
+     * メールアドレスの変更で、ほかの会員のアドレスを入れたとき、Better Auth は、作ったコードを、送らずにすぐ消す。残しておき、会員のいない
+     * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）。作る前に、前のコードを
+     * 消すのは止めない（止めると、照合と重なったときに、新しいコードを作れない）
+     */
     verification: {
-      delete: {
-        /**
-         * メールアドレスの変更で、ほかの会員のアドレスを入れたとき、Better Auth は、送らないコードをすぐに消す。残しておき、会員のいない
-         * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）
-         */
-        before: async (_: unknown, context: { path?: string } | null) =>
-          context?.path !== "/email-otp/request-email-change",
+      create: {
+        before: async (_: unknown, context: { path?: string } | null) => {
+          if (context?.path === "/email-otp/request-email-change") made.add(context);
+        },
       },
+      delete: { before: async (_: unknown, context: object | null) => !(context && made.has(context)) },
     },
   } satisfies NonNullable<BetterAuthOptions["databaseHooks"]>;
 }
