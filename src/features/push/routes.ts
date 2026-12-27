@@ -5,7 +5,6 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppEnv } from "../../http/context.ts";
 import { currentDeviceHash } from "../../http/member.ts";
-import { currentPhone } from "../../http/push.ts";
 import { getSession, nextOf, toLogin } from "../../http/session.ts";
 
 export const push = new Hono<AppEnv>();
@@ -26,6 +25,6 @@ push.post("/push", async (c) => {
 push.post("/push/off", async (c) => {
   const s = await getSession(c);
   if (!s) return toLogin(c);
-  await c.var.store.pushDevices.remove(await currentPhone(c, s));
+  await c.var.store.pushDevices.remove(s.session.id);
   return c.redirect(SETTING);
 });

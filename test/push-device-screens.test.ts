@@ -149,6 +149,7 @@ test("前のログインの期限が切れていれば、もう届かないの�
   await signIn(app, inApp(tab));
   await tab.post("/push", { token: TOKEN });
   t.mock.timers.tick((60 * 24 * 60 + 1) * MINUTE);
+  tab.cookies.delete("better-auth.session_token"); // Cookie も、同じ期限で消える
   await signIn(app, tab);
   assert.deepEqual(rows(app, "pushDevice", "token"), [[TOKEN]], "毎日の掃除の前");
   assert.deepEqual(askOf(await tab.get("/mypage")), asks());

@@ -166,7 +166,9 @@ function authHooks(
       // 前の人のときに送った要求の応答（期限を延ばした Cookie）が遅れて届いたときに、前の人の画面に戻る
       const previous = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
       if (previous) await sessionStore(DB).endOther(previous, user.id);
-      await pushDeviceStore(DB).leave(hash, user.id);
+      const phones = pushDeviceStore(DB);
+      await phones.leave(hash, user.id);
+      await phones.follow(hash, created.session, previous || null, new Date());
       await trackDeviceLogin({ DB, config }, user, hash, label, regionLabel(cf), queueMail);
     }),
   };
