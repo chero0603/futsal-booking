@@ -2,12 +2,14 @@
 // 確かめている間の名簿は、画面の欄で持ち回り、DB・URL・ログ・画面の題名には出さない
 import { Hono } from "hono";
 import { z } from "zod";
+import { csvFile, toCsv } from "../../domain/csv.ts";
 import { memberLabel } from "../../domain/customer.ts";
-import { COLUMNS, csvFile, guessColumns, hasHeadings, MAX_PART, readTable, toCsv } from "../../domain/import.ts";
+import { COLUMNS, guessColumns, hasHeadings, MAX_PART, readTable } from "../../domain/import.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
+import { sendCsv } from "../../http/csv.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
@@ -222,10 +224,8 @@ async function partPage(c: C, o: OpenedFacility, sent: Sent) {
 async function leftFile(c: C) {
   const { left } = await c.req.parseBody({ all: true });
   const rows = z.array(z.string()).catch([]).parse([left].flat());
-  c.header("content-type", "text/csv; charset=utf-8");
-  c.header("content-disposition", "attachment; filename=naosu.csv");
   const headings = csvFile([["行", ...FIELDS.map(({ label }) => label), "理由"]]);
-  return c.body(`${headings}${rows.join("\r\n")}\r\n`);
+  return sendCsv(c, "naosu.csv", `${headings}${rows.join("\r\n")}\r\n`);
 }
 
 imports.post(

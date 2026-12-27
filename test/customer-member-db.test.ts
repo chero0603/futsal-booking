@@ -239,17 +239,21 @@ test("お客さんは、名前・電話番号・メールアドレスの一部�
   await enter(db, 11, MEMBER, { teamName: "みなと" }, 4);
   await enter(db, 12, { name: "佐藤 花子", phone: "09000000002", email: null }, { memo: "はじめて" }, 5);
   const found = async (name: string, phone: string | null = null, email = name) =>
-    (await db.customers.search("t1", { name, phone, email })).map((v) => v.name);
-  assert.deepEqual(await db.customers.search("t1", { name: "太郎", phone: null, email: "太郎" }), [
-    {
-      id: String(db.rows("customer", "id")[1]?.[0]),
-      ...TARO,
-      memberUntil: UNTIL,
-      count: 2,
-      teamName: "みなと",
-      memo: "",
-    },
-  ]);
+    (await db.customers.search("t1", { name, phone, email })).people.map((v) => v.name);
+  assert.deepEqual(await db.customers.search("t1", { name: "太郎", phone: null, email: "太郎" }), {
+    total: 1,
+    people: [
+      {
+        id: String(db.rows("customer", "id")[1]?.[0]),
+        ...TARO,
+        memberUntil: UNTIL,
+        count: 2,
+        teamName: "みなと",
+        memo: "",
+        total: 1,
+      },
+    ],
+  });
   assert.deepEqual(await found(""), ["佐藤 花子", TARO.name, "Kato Ken"], "新しく予約したか、登録された順");
   await enter(db, 13, { name: "Kato Ken", phone: "0312345678", email: "ken@example.jp" }, {}, 6);
   assert.deepEqual(await found(""), ["Kato Ken", "佐藤 花子", TARO.name], "前からのお客さんも、予約すると先頭になる");
@@ -262,7 +266,7 @@ test("お客さんは、名前・電話番号・メールアドレスの一部�
   assert.deepEqual(await found("ほか"), []);
 
   await db.bookings.cancel("t1", booked(first), 0, log(), null);
-  const taro = (await db.customers.search("t1", { name: "太郎", phone: null, email: "太郎" }))[0];
+  const [taro] = (await db.customers.search("t1", { name: "太郎", phone: null, email: "太郎" })).people;
   assert.deepEqual([taro?.count, taro?.teamName], [1, "みなと"], "取り消した予約は、数えない");
 });
 
@@ -284,11 +288,17 @@ test("1 人のお客さんの予約を、利用日の新しい順に引ける。
   assert.deepEqual(await db.bookings.ofCustomer("t2", id), [], "ほかの施設");
 });
 
-test("お客さんの一覧は、続きがあるか分かるように、出す人数より 1 人多く引く", async () => {
+test("お客さんの一覧は、50 人ずつ引いて、全体の人数も返す", async () => {
   const db = facilityDb();
   for (let i = 0; i < 52; i++) await added(db, { phone: `0900000${1000 + i}`, email: null }, i);
-  const all = await db.customers.search("t1", { name: "", phone: null, email: "" });
-  assert.deepEqual([all.length, all[0]?.phone, all.at(-1)?.phone], [51, "09000001051", "09000001001"]);
+  await added(db, {}, 0, "t2");
+  const page = async (at?: number) => {
+    const { total, people } = await db.customers.search("t1", { name: "", phone: null, email: "" }, null, at);
+    return [total, people.length, people[0]?.phone, people.at(-1)?.phone];
+  };
+  assert.deepEqual(await page(), [52, 50, "09000001051", "09000001002"]);
+  assert.deepEqual(await page(2), [52, 2, "09000001001", "09000001000"]);
+  assert.deepEqual(await page(3), [0, 0, undefined, undefined], "だれもいないページでは、人数も分からない");
 });
 
 test("お客さんを足すと、操作の記録に残る。メンバーの期限を付けたら、そのことも残る。名前と連絡先は残さない", async () => {
@@ -487,7 +497,7 @@ test("退会すると、メンバーの期限も消える。施設の一覧に�
   assert.deepEqual(db.rows("customer", "userId", "email", "name", "phone", "memberUntil"), [
     [null, null, "", "", null],
   ]);
-  assert.deepEqual(await db.customers.search("t1", { name: "", phone: null, email: "" }), []);
+  assert.deepEqual(await db.customers.search("t1", { name: "", phone: null, email: "" }), { total: 0, people: [] });
   assert.equal(await db.customers.find("t1", id), null);
 });
 
@@ -568,7 +578,7 @@ test("本人が番号を入れられるのは、確かめたアドレスか会�
 
 test("本人が番号を入れるのと同時に、スタッフが番号を入れたら、スタッフの番号のまま。本人が先なら、スタッフは直せる", async () => {
   const db = await imported();
-  const [first] = await db.customers.search("t1", { name: "山田", phone: null, email: "" });
+  const [first] = (await db.customers.search("t1", { name: "山田", phone: null, email: "" })).people;
   const row = (await db.customers.find("t1", first?.id ?? "")) ?? assert.fail("お客さんがいない");
   assert.equal(await db.customers.change("t1", row, { ...row, phone: "09000000001" }, STAFF), true);
   await db.enters("09000000002");

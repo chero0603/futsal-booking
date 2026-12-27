@@ -2,6 +2,7 @@
 // 決まりは docs/booking-staff.md「お客さんとメンバー」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readTable } from "../src/domain/import.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
@@ -10,6 +11,11 @@ import {
   addMember,
   addStaff,
   addTenant,
+  button,
+  keeps,
+  lastCode,
+  MINUTE,
+  OWNER,
   press,
   rows,
   screen,
@@ -24,6 +30,7 @@ import { codeRoutes } from "./routes.ts";
 
 const LIST = `${TOP}/customers`;
 const NEW = `${LIST}/new`;
+const CSV = `${LIST}/csv`;
 const TARO = { name: "山田 太郎", phone: "090-1234-5678", email: "", memberUntil: "" };
 const UNTIL = "2027-03-31";
 
@@ -37,6 +44,47 @@ const list = (html: string) =>
   names(html.split('<ol class="entries people">')[1] ?? "", /<li>(.*?)<\/li>/gs).map((row) => plain(row));
 const lead = (html: string) => plain(/<\/div>\s*<p>(.*?)<\/p>/s.exec(html)?.[1] ?? assert.fail("一覧でない"));
 const search = async (tab: Tab, q: string) => tab.post(LIST, { q });
+/** 一覧に出ている人の名前（空白の前まで） */
+const shown = (html: string) => list(html).map((row) => row.split(" ")[0]);
+type Use = [date: string, minutes: number, status: "booked" | "arrived" | "noShow" | "canceled", on?: "event"];
+/** 施設 t1 のお客さんを、DB に足す。uses は、使った日・始まり（日本時間の分）・受付の状態と、コートでなくイベントか */
+function put({ db }: App, id: string, v: { name?: string; until?: string; caution?: string; uses?: Use[] } = {}) {
+  const { name = id, until = null, caution = "", uses = [] } = v;
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "memberUntil", "caution", "createdAt")
+     VALUES (?, 't1', ?, '09000000001', ?, ?, 'x')`,
+  ).run(id, name, until, caution);
+  for (const [i, [date, start, status, on]] of uses.entries()) {
+    const span = [timeOf(date, start), timeOf(date, start + 60)].map((at) => at.toISOString());
+    const use = `${id}-${i}`;
+    if (on) {
+      db.prepare(
+        `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity", "prices", "closeHours", "showName")
+         VALUES (?, 't1', 'pickup', '個サル', '', '[]', ?, ?, 20, '{}', 0, 1)`,
+      ).run(use, ...span);
+      db.prepare(
+        `INSERT INTO "eventEntry" ("id", "tenantId", "eventId", "customerId", "counts", "people", "price", "fees", "code", "status", "createdAt")
+         VALUES (?1, 't1', ?1, ?2, '{}', 1, 1, '[]', ?1, ?3, 'x')`,
+      ).run(use, id, status);
+    } else
+      db.prepare(
+        `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName", "code", "status", "createdAt")
+         VALUES (?1, 't1', 'A', ?2, ?3, ?4, 'general', 1, '[]', '', 0, ?1, ?5, 'x')`,
+      ).run(use, id, ...span, status);
+  }
+}
+/** 一覧の画面（html）の札を押す。欄の文字も一緒に送られる */
+async function pick(tab: Tab, html: string, label: string, q = fieldsOf(html)["q"] ?? "") {
+  const form =
+    /<form method="post" action="[^"]*" class="find".*?<\/form>/s.exec(html)?.[0] ?? assert.fail("一覧でない");
+  const value = new RegExp(`name="pick" value="(\\w*)"[^>]*>${label}<`).exec(form)?.[1] ?? assert.fail(label);
+  return tab.post(LIST, { ...fieldsOf(form), q, pick: value });
+}
+/** 選ばれている札 */
+const picked = (html: string) => names(html, /<button type="submit" name="pick" [^>]*aria-current="true">(.*?)</g);
+/** 移った先があれば、開く */
+const follow = async (tab: Tab, res: Awaited<ReturnType<Tab["get"]>>) =>
+  res.location === null ? res : tab.get(res.location);
 /** 1 人の画面（path）の、連絡先とメンバーの期限を直す画面と、メモと注意を書く画面 */
 const editOf = (path: string) => `${path}/edit`;
 const noteOf = (path: string) => `${path}/note`;
@@ -131,24 +179,202 @@ test("名前・電話番号・メールアドレスの一部で、お客さん�
   assert.equal((await search(tab, " ")).location, LIST, "空なら、一覧に戻る");
 });
 
-test("一覧も、さがした結果も、50 人まで出して、ほかにもいることを知らせる", async (t) => {
+test("一覧も、さがした結果も、人数が出て、50 人を超えた分も続けて見られる", async (t) => {
   const { app, tab } = await opened(t);
-  const insert = app.db.prepare(
-    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 't1', '山田', ?, 'x')`,
-  );
-  for (let i = 0; i < 50; i++) insert.run(`c${i}`, `090${i}`);
-  const count = (html: string) => list(html).length;
-  const all = async () => (await tab.get(LIST)).text;
-  const found = async () => (await search(tab, "山田")).text;
-  assert.deepEqual([count(await all()), lead(await all())], [50, "予約か登録の新しい順に出しています。"]);
-  assert.match(lead(await found()), /^「山田」が入っているお客さんは、50 人です。/);
-  insert.run("c50", "09050");
-  assert.deepEqual([count(await all()), count(await found())], [50, 50]);
+  for (let i = 0; i < 50; i++) put(app, `c${i}`, { name: `山田 ${i}` });
+  const all = await tab.get(LIST);
+  assert.deepEqual([list(all.text).length, lead(all.text)], [50, "予約か登録の新しい順に出しています。"]);
   assert.match(
-    lead(await all()),
-    /^予約か登録の新しい順に、50 人まで出しています。ほかの人は、上の欄でさがしてください。/,
+    lead((await search(tab, "山田")).text),
+    /^「山田」が入っているお客さんは、50 人です。 さがすのをやめる$/,
   );
-  assert.match(lead(await found()), /^「山田」が入っているお客さんを、50 人まで出しています。/);
+  assert.doesNotMatch(all.text, /人目を見る/);
+
+  for (let i = 50; i < 101; i++) put(app, `c${i}`, { name: `山田 ${i}` });
+  const ORDER = "予約か登録の新しい順に、";
+  for (const [who, first, clear] of [
+    ["お客さん", await tab.get(LIST), ""],
+    ["「山田」が入っているお客さん", await search(tab, "山田"), " さがすのをやめる"],
+  ] as const) {
+    assert.equal(lead(first.text), `${who}は、101 人です。${ORDER}1〜50 人目を出しています。${clear}`);
+    assert.doesNotMatch(first.text, /1〜50 人目を見る/);
+    const second = await button(tab, first.text, "51〜100 人目を見る")();
+    // 文字でさがしたときだけ、その場で出す（文字を URL に残さない）
+    assert.equal(second.location, clear ? null : `${LIST}?page=2`);
+    const middle = await follow(tab, second);
+    assert.equal(lead(middle.text), `${who}は、101 人です。${ORDER}51〜100 人目を出しています。${clear}`);
+    const last = await follow(tab, await button(tab, middle.text, "101 人目を見る")());
+    assert.equal(lead(last.text), `${who}は、101 人です。${ORDER}101 人目を出しています。${clear}`);
+    assert.deepEqual(names(last.text, /name="page" value="(\d+)"/g), ["2"], "前のページだけ");
+    const pages = [first, middle, last].map(({ text }) => names(text, /<a href="[^"]*\/customers\/(c\d+)">/g));
+    assert.deepEqual(
+      pages.map((page) => page.length),
+      [50, 50, 1],
+    );
+    assert.equal(new Set(pages.flat()).size, 101, "重なりも抜けも無い");
+    const back = await follow(tab, await button(tab, middle.text, "1〜50 人目を見る")());
+    assert.equal(lead(back.text), lead(first.text));
+    assert.equal(back.location, null);
+  }
+});
+
+test("見ている間に人が減って、続きのページが空になったら、1 ページめを出す", async (t) => {
+  const { app, tab } = await opened(t);
+  for (let i = 0; i < 51; i++) put(app, `c${i}`, { name: "山田", caution: "大声" });
+  const [all, found, cautious] = [
+    await tab.get(LIST),
+    await search(tab, "山田"),
+    await tab.get(`${LIST}?caution=1`),
+  ].map(({ text }) => button(tab, text, "51 人目を見る"));
+  app.db.exec(`DELETE FROM "customer" WHERE "id" = 'c0'`);
+  for (const [next, expected] of [
+    [all, /^予約か登録の新しい順に出しています。$/],
+    [found, /^「山田」が入っているお客さんは、50 人です。/],
+    [cautious, /^注意のあるお客さんは、50 人です。/],
+  ] as const) {
+    const { status, text } = await follow(tab, (await next?.()) ?? assert.fail());
+    assert.equal(status, 200);
+    assert.match(lead(text), expected);
+    assert.equal(list(text).length, 50);
+  }
+  app.db.exec('DELETE FROM "customer"');
+  assert.match(lead((await tab.get(`${LIST}?page=2`)).text), /^お客さんは、まだいません。/);
+});
+
+test("メンバー・今月で期限が切れる・60 日来ていない・注意あり で絞り込める。退会した人は出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  // 期限: きのう・今日・月の終わり・来月
+  put(app, "きのうまで", { until: "2026-12-22" });
+  put(app, "今日まで", { until: "2026-12-23" });
+  put(app, "月末まで", { until: "2026-12-31", caution: "大声" });
+  put(app, "来月まで", { until: "2027-01-01" });
+  // 60 日前は 10/24。日付は日本時間で数える
+  put(app, "60日前", { uses: [["2026-10-24", h(23, 45), "arrived"]] });
+  put(app, "59日前", { uses: [["2026-10-25", 0, "arrived"]] });
+  put(app, "60日前のイベント", { uses: [["2026-10-24", h(10), "arrived", "event"]] });
+  put(app, "59日前のイベント", { uses: [["2026-10-25", 0, "arrived", "event"]] });
+  put(app, "前はコートで最近はイベント", {
+    uses: [
+      ["2026-01-10", h(10), "arrived"],
+      ["2026-12-01", h(10), "arrived", "event"],
+    ],
+  });
+  put(app, "前はイベントで最近はコート", {
+    uses: [
+      ["2026-01-10", h(10), "arrived", "event"],
+      ["2026-12-01", h(10), "arrived"],
+    ],
+  });
+  // 前に来て、最近は来ていない。先の予約も、来なかったのも、取り消したのも、受付の付け忘れも、来たとは数えない
+  put(app, "前に来た", {
+    caution: "遅刻",
+    uses: [
+      ["2026-01-10", h(10), "arrived"],
+      ["2026-12-01", h(10), "noShow"],
+      ["2026-12-02", h(10), "canceled", "event"],
+      ["2026-12-03", h(10), "booked"],
+      ["2026-12-04", h(10), "booked", "event"],
+      ["2026-12-30", h(10), "booked"],
+    ],
+  });
+  put(app, "来たことがない", { uses: [["2026-01-10", h(10), "noShow"]] });
+  put(app, "予約だけ", { uses: [["2026-01-10", h(10), "booked", "event"]] });
+  // 会員が退会すると、行は残り、名前と期限と注意が消える
+  addMember(app);
+  put(app, "退会した人", { until: UNTIL, caution: "大声", uses: [["2026-01-10", h(10), "arrived"]] });
+  app.db.exec(`UPDATE "customer" SET "userId" = 'u1' WHERE "id" = '退会した人'`);
+  assert.equal(shown((await tab.get(LIST)).text).length, 14);
+  app.db.exec(`DELETE FROM "user"`);
+
+  const all = await tab.get(LIST);
+  assert.equal(shown(all.text).length, 13);
+  assert.deepEqual(names(all.text, /<button type="submit" name="pick" [^>]*>(.*?)</g), [
+    "メンバー",
+    "今月で期限が切れる",
+    "60 日来ていない",
+    "注意あり",
+  ]);
+  assert.deepEqual(picked(all.text), []);
+  for (const [label, path, people, text] of [
+    ["メンバー", "?member=1", ["今日まで", "月末まで", "来月まで"], "メンバーは、3 人です。"],
+    ["今月で期限が切れる", "?expiring=1", ["今日まで", "月末まで"], "今月で期限が切れるメンバーは、2 人です。"],
+    [
+      "60 日来ていない",
+      "?lapsed=1",
+      ["60日前", "60日前のイベント", "前に来た"],
+      "60 日来ていないお客さんは、3 人です。",
+    ],
+    ["注意あり", "?caution=1", ["月末まで", "前に来た"], "注意のあるお客さんは、2 人です。"],
+  ] as const) {
+    const { location } = await pick(tab, all.text, label);
+    assert.equal(location, `${LIST}${path}`);
+    const found = await tab.get(location ?? "");
+    assert.deepEqual(new Set(shown(found.text)), new Set(people), label);
+    assert.equal(lead(found.text), `${text} すべてのお客さんを出す`);
+    assert.deepEqual(picked(found.text), [label]);
+    const note = "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。";
+    assert.equal(found.text.includes(note), label === "60 日来ていない");
+  }
+  app.db.exec('DELETE FROM "customer"');
+  for (const [name, text] of [
+    ["member", "メンバーは、いません。"],
+    ["lapsed", "60 日来ていないお客さんは、いません。"],
+    ["caution", "注意のあるお客さんは、いません。"],
+  ]) {
+    const none = (await tab.get(`${LIST}?${name}=1`)).text;
+    assert.equal(lead(none), `${text} すべてのお客さんを出す`);
+    // 受付を使っていない施設では、いつも 0 人になるので、わけを出す
+    assert.equal(none.includes("「受付」を付けた予約とイベントの日から数えます。"), name === "lapsed");
+  }
+});
+
+test("絞り込みは、文字での検索と組み合わせられる。さがした文字は URL に残さず、絞り込みは残る。もう一度押すと外れる", async (t) => {
+  const { app, tab } = await opened(t);
+  put(app, "a", { name: "山田 一", until: UNTIL });
+  put(app, "b", { name: "山田 二", caution: "大声" });
+  put(app, "c", { name: "佐藤 三", until: UNTIL, caution: "大声" });
+  const ids = (html: string) => new Set(names(html, /\/customers\/(\w)">/g));
+
+  const first = await pick(tab, (await tab.get(LIST)).text, "メンバー", " 山田 ");
+  assert.deepEqual([first.status, first.location, fieldsOf(first.text)["q"]], [200, null, "山田"]);
+  assert.deepEqual(ids(first.text), new Set(["a"]));
+  assert.equal(lead(first.text), "メンバーのうち、「山田」が入っている人は、1 人です。 すべてのお客さんを出す");
+  // 「さがす」を押しても、絞り込みは残る
+  const other = await tab.post(LIST, { ...fieldsOf(first.text), q: "佐藤" });
+  assert.deepEqual([ids(other.text), picked(other.text)], [new Set(["c"]), ["メンバー"]]);
+  // ほかの札を押すと、入れ替わる。同じ札を押すと外れ、文字は残る
+  const cautious = await pick(tab, first.text, "注意あり");
+  assert.deepEqual([ids(cautious.text), picked(cautious.text)], [new Set(["b"]), ["注意あり"]]);
+  const none = await tab.post(LIST, { ...fieldsOf(cautious.text), q: "鈴木" });
+  assert.match(lead(none.text), /^注意のあるお客さんのうち、「鈴木」が入っている人は、いません。/);
+  const off = await pick(tab, cautious.text, "注意あり");
+  assert.deepEqual([off.location, ids(off.text), picked(off.text)], [null, new Set(["a", "b"]), []]);
+  // 文字を消してさがすと、絞り込みだけになる。それも外すと、全員
+  const only = await tab.post(LIST, { ...fieldsOf(cautious.text), q: " " });
+  assert.equal(only.location, `${LIST}?caution=1`);
+  assert.equal((await pick(tab, (await tab.get(`${LIST}?caution=1`)).text, "注意あり")).location, LIST);
+});
+
+test("知らない絞り込みと、使えない page では、全員の 1 ページめを出す", async (t) => {
+  const { app, tab } = await opened(t);
+  for (let i = 0; i < 51; i++) put(app, `c${i}`);
+  const first = lead((await tab.get(LIST)).text);
+  for (const query of [
+    "?member=x",
+    "?other=1",
+    "?toString=1",
+    "?page=0",
+    "?page=x",
+    "?page=1.5",
+    "?page=1e99",
+    "?page=-1",
+  ])
+    assert.equal(lead((await tab.get(LIST + query)).text), first, query);
+  for (const sent of [{ pick: "other" }, { only: "toString" }, { page: "x" }, { page: "1e99" }, {}]) {
+    assert.equal((await tab.post(LIST, sent)).location, LIST, JSON.stringify(sent));
+    const { status, text } = await tab.post(LIST, { q: "c", ...sent });
+    assert.deepEqual([status, list(text).length, picked(text)], [200, 50, []], JSON.stringify(sent));
+  }
 });
 
 test("今月で期限が切れるメンバーだけを出せる。今日から月の終わりまでに切れる人で、もう切れた人と、来月の人は出ない", async (t) => {
@@ -170,7 +396,253 @@ test("今月で期限が切れるメンバーだけを出せる。今日から�
   for (let i = 0; i < 49; i++) insert.run(`c${i}`, `090${i}`);
   const many = (await tab.get(EXPIRING)).text;
   assert.equal(list(many).length, 50);
-  assert.match(lead(many), /^今月で期限が切れるメンバーを、50 人まで出しています。期限を直すと、続きの人が出ます。/);
+  assert.equal(
+    lead(many),
+    "今月で期限が切れるメンバーは、51 人です。予約か登録の新しい順に、1〜50 人目を出しています。 すべてのお客さんを出す",
+  );
+  const { location } = await button(tab, many, "51 人目を見る")();
+  assert.equal(location, `${EXPIRING}&page=2`);
+  assert.equal(list((await tab.get(location ?? "")).text).length, 1);
+});
+
+// ---------- CSV に書き出す ----------
+
+const HEADINGS = "名前,電話番号,メールアドレス,メンバーの期限";
+/** 返ってきた CSV の、見出しと行（値は「,」でつなぐ） */
+function fileOf({ status, headers, text }: Awaited<ReturnType<Tab["get"]>>) {
+  assert.deepEqual([status, headers.get("content-type")], [200, "text/csv; charset=utf-8"]);
+  assert.equal(headers.get("cache-control"), "no-store");
+  const name = /^attachment; filename=([\w.-]+)$/.exec(headers.get("content-disposition") ?? "")?.[1];
+  return { name, lines: readTable(text.replace(/^\uFEFF/, "").trimEnd()).map((cells) => cells.join()) };
+}
+/** 書き出すボタンの文と、本人の確認のリンク */
+const csvButtons = (html: string) => [
+  ...names(html, /<button type="submit" name="part"[^>]*>(.*?)</g),
+  ...names(html, /<a class="btn[^>]*>(本人の.*?)</g),
+];
+const exports = (app: App) => audit(app).filter((line) => line.startsWith("customer.export"));
+const BY = "customer.export / staff / s1 / t1";
+const CHECK = "本人の確認をして、CSV に書き出す";
+
+for (const role of ["owner", "admin"])
+  test(`代表者と管理者は、絞り込んだ人だけを CSV に書き出せる。書き出したことが、操作の記録に残る（${role}）`, async (t) => {
+    const { app, tab } = await opened(t, role);
+    assert.deepEqual(csvButtons((await tab.get(LIST)).text), [], "だれもいなければ、出さない");
+    await add(tab, { email: "taro@example.jp", memberUntil: UNTIL });
+    t.mock.timers.tick(1000);
+    await add(tab, { name: "=山田 花子", phone: "0312345678" });
+    t.mock.timers.tick(1000);
+    await add(tab, { name: "佐藤 一", phone: "09000000003", memberUntil: UNTIL });
+    const [TARO_LINE, HANAKO_LINE, SATO_LINE] = [
+      `山田 太郎,09012345678,taro@example.jp,${UNTIL}`,
+      "=山田 花子,0312345678,,",
+      `佐藤 一,09000000003,,${UNTIL}`,
+    ];
+    for (const [screenOf, label, lines, detail] of [
+      [() => tab.get(LIST), "全員（3 人）を、CSV に書き出す", [TARO_LINE, HANAKO_LINE, SATO_LINE], "全員、3 人"],
+      [() => tab.get(`${LIST}?member=1`), "この 2 人を、CSV に書き出す", [TARO_LINE, SATO_LINE], "メンバー、2 人"],
+      [() => search(tab, "山田"), "この 2 人を、CSV に書き出す", [TARO_LINE, HANAKO_LINE], "さがした人、2 人"],
+      [
+        () => tab.post(LIST, { q: "山田", only: "member" }),
+        "この 1 人を、CSV に書き出す",
+        [TARO_LINE],
+        "メンバーのうち、さがした人、1 人",
+      ],
+    ] as const) {
+      const { text } = await screenOf();
+      assert.deepEqual(csvButtons(text), [label]);
+      const file = await button(tab, text, label)();
+      assert.deepEqual(fileOf(file), { name: "okyakusan-2026-12-23.csv", lines: [HEADINGS, ...lines] });
+      assert.equal(exports(app).at(-1), `${BY} / ${detail}`);
+      // 先頭の 0 が残り、式として動かない（決まりの全体は test/csv.test.ts・customer.test.ts）
+      assert.match(file.text, /"=""0\d+"""/);
+      assert.doesNotMatch(file.text, /"=山田/);
+    }
+    assert.equal(exports(app).length, 4);
+    const { text } = await tab.get(`${TOP}/log`);
+    assert.match(plain(text), /お客さんを CSV に書き出す 施設 メンバーのうち、さがした人、1 人/);
+  });
+
+test("担当者には、書き出すボタンが出ず、開いても、送っても断る。中身も記録も出さない", async (t) => {
+  const { app, tab } = await opened(t, "member");
+  await add(tab, { memberUntil: UNTIL });
+  for (const { text } of [await tab.get(LIST), await search(tab, "山田"), await tab.get(`${LIST}?member=1`)]) {
+    assert.equal(list(text).length, 1);
+    assert.deepEqual(csvButtons(text), []);
+    assert.doesNotMatch(text, /csv/i);
+  }
+  await keeps(app, async () => {
+    for (const only of ["all", "member"])
+      for (const res of [await tab.get(`${CSV}/${only}`), await tab.post(`${CSV}/${only}`, { q: "山田", part: "1" })]) {
+        assert.deepEqual([res.status, res.headers.get("content-type")], [403, "text/html; charset=UTF-8"]);
+        assert.match(res.text, /代表者と管理者だけが使えます。/);
+        assert.doesNotMatch(res.text, /山田|0901234/);
+      }
+  });
+  // 本人の確認の前なら、先に確かめてもらい、その後で断る
+  t.mock.timers.tick(11 * MINUTE);
+  assert.equal((await tab.post(`${CSV}/all`)).location, `/staff/login?next=${CSV}/all`);
+  assert.deepEqual(exports(app), []);
+});
+
+test("ログインから 10 分を過ぎたら、ボタンの代わりに本人の確認を案内し、送られても書き出さない。確かめると、同じ絞り込みの一覧に戻って、書き出せる", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  await add(tab, { memberUntil: UNTIL });
+  await add(tab, { name: "佐藤 一" });
+  const kept = await tab.get(`${LIST}?member=1`);
+  t.mock.timers.tick(10 * MINUTE - 1);
+  assert.deepEqual(csvButtons((await tab.get(LIST)).text), ["全員（2 人）を、CSV に書き出す"], "10 分になる前");
+  t.mock.timers.tick(1);
+
+  const hint = "本人の確認の後に、もう一度さがしてください。";
+  const found = await search(tab, "山田");
+  assert.deepEqual([csvButtons(found.text), found.text.includes(hint)], [[CHECK], true]);
+  assert.ok(found.text.includes(`href="${CSV}/all"`));
+  const late = await tab.get(`${LIST}?member=1`);
+  assert.deepEqual([csvButtons(late.text), late.text.includes(hint)], [[CHECK], false]);
+  const href = /href="([^"]*\/csv\/member)"/.exec(late.text)?.[1] ?? assert.fail("リンクが無い");
+
+  // 開いたままの画面から送っても、書き出さない。さがした文字は、URL に出ない
+  const next = `/staff/login?next=${CSV}/member`;
+  await keeps(app, async () => {
+    assert.equal((await button(tab, kept.text, "この 1 人を、CSV に書き出す")()).location, next);
+    assert.equal((await tab.post(`${CSV}/member`, { q: "山田" })).location, next);
+    assert.equal((await tab.get(href)).location, next);
+  });
+
+  // 確かめると、元のリンクから、同じ絞り込みの一覧に戻る
+  const again = app.browser();
+  assert.equal((await again.get(href)).location, next);
+  assert.equal((await again.post(next, { email: OWNER })).location, `/staff/login/code?next=${href}`);
+  await app.settle();
+  assert.equal((await again.post(`/staff/login/verify?next=${href}`, { otp: lastCode(app) })).location, href);
+  const back = await again.get(href);
+  assert.equal(back.location, `${LIST}?member=1`);
+  const file = await button(again, (await again.get(`${LIST}?member=1`)).text, "この 1 人を、CSV に書き出す")();
+  assert.deepEqual(fileOf(file).lines, [HEADINGS, `山田 太郎,09012345678,,${UNTIL}`]);
+  assert.equal((await again.get(`${CSV}/all`)).location, LIST);
+  for (const only of ["x", "toString", "Member"])
+    for (const res of [await again.get(`${CSV}/${only}`), await again.post(`${CSV}/${only}`)])
+      assert.equal(res.status, 404, only);
+  t.mock.timers.tick(11 * MINUTE);
+  assert.equal((await again.get(`${CSV}/x`)).location, `/staff/login?next=${LIST}`, "知らない値は、戻り先に入れない");
+});
+
+/** 施設 t1 に、番号の無いお客さんを足す文（値は、ID・名前・登録の日時） */
+const crowdOf = ({ db }: App) =>
+  db.prepare(`INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 't1', ?, '', ?)`);
+
+test("1,000 人を超えたら、ファイルを分ける。合わせると、重なりも抜けも無い", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const insert = crowdOf(app);
+  app.db.exec("BEGIN");
+  // いちばん新しい人を、表の途中に入れる（ファイルの分け方が、表に入れた順でなく、登録の順になるかを見る）
+  insert.run("c0", "いちばん新しい人", "2");
+  for (let i = 1; i < 1000; i++) insert.run(`c${i}`, `客${i}`, `${1000 + (i % 7)}`);
+  app.db.exec("COMMIT");
+  assert.deepEqual(csvButtons((await tab.get(LIST)).text), ["全員（1,000 人）を、CSV に書き出す"]);
+  insert.run("last", "いちばん古い人", "0");
+  const { text } = await tab.get(LIST);
+  assert.equal(lead(text), "お客さんは、1,001 人です。予約か登録の新しい順に、1〜50 人目を出しています。");
+  const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
+  assert.deepEqual(csvButtons(text), labels);
+  const note = "1 つのファイルに、1,000 人ずつ入ります。画面を開き直したら、1 つめから書き出してください。";
+  assert.ok(text.includes(`<p>${note}</p>`));
+  const files = [];
+  for (const label of labels) files.push(fileOf(await button(tab, text, label)()));
+  assert.deepEqual(
+    files.map(({ name, lines }) => [name, lines.length]),
+    [
+      ["okyakusan-2026-12-23.csv", 1001],
+      ["okyakusan-2026-12-23-2.csv", 2],
+    ],
+  );
+  assert.equal(new Set(files.flatMap(({ lines }) => lines)).size, 1002, "見出しと、1,001 人");
+  assert.equal(files[0]?.lines[1], "いちばん古い人,,,");
+  assert.deepEqual(files[1]?.lines, [HEADINGS, "いちばん新しい人,,,"]);
+  assert.deepEqual(exports(app), [`${BY} / 全員、1,000 人`, `${BY} / 全員、1 人`]);
+});
+
+test("分けたファイルを順に書き出す間に、人が減っても増えても、残っている人は、どれか 1 つのファイルに必ず出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  addMember(app);
+  const insert = crowdOf(app);
+  app.db.exec("BEGIN");
+  // 100 人ずつ、同じ時刻に登録する（取り込みと同じ）。ファイルの境目は、同じ時刻の人たちの途中に来る
+  const register = (i: number) =>
+    insert.run(`c${i}`, `客${i}`, new Date(Date.UTC(2026, 0, 1 + Math.floor((i + 50) / 100))).toISOString());
+  for (let i = 0; i < 2000; i++) register(i);
+  app.db.exec("COMMIT");
+  const counts = (html: string) => csvButtons(html).map((label) => /（(.*?)）/.exec(label)?.[1]);
+  assert.deepEqual(counts((await tab.get(LIST)).text), ["1,000 人", "1,000 人"], "空のファイルは作らない");
+  register(2000);
+  const { text } = await tab.get(LIST);
+  assert.deepEqual(counts(text), ["1,000 人", "1,000 人", "1 人"]);
+  const [first = "", ...rest] = csvButtons(text);
+  const linesOf = async (label: string) => fileOf(await button(tab, text, label)()).lines.slice(1);
+  const one = await linesOf(first);
+  assert.equal(one.length, 1000);
+  const nameOf = (line = "") => line.split(",")[0] ?? "";
+  const [gone, last] = [nameOf(one[0]), nameOf(one.at(-1))];
+  // 1 つめに入った人が退会し、1 つめの終わりの人の行が消え（取り込みの取り消し）、新しい人が増える
+  app.db.prepare(`UPDATE "customer" SET "userId" = 'u1' WHERE "name" = ?`).run(gone);
+  app.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  app.db.prepare('DELETE FROM "customer" WHERE "name" = ?').run(last);
+  assert.equal(rows(app, "customer", "name").filter(([name]) => name !== "").length, 1999);
+  await add(tab, { name: "新しい人" });
+  const others = [];
+  for (const label of rest) others.push(await linesOf(label));
+  assert.deepEqual(
+    others.map(({ length }) => length),
+    [1000, 2],
+  );
+  const all = [...one, ...others.flat()].map(nameOf);
+  assert.deepEqual(new Set(all), new Set([...Array.from({ length: 2001 }, (_, i) => `客${i}`), "新しい人"]));
+  assert.equal(all.length, 2002, "重なりも無い");
+});
+
+test("押すまでの間に、1 つのファイルに入らない人数に増えていたら、だれも抜かさないように、書き出さずに、分け直した一覧を出す", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const insert = crowdOf(app);
+  app.db.exec("BEGIN");
+  insert.run("other", "当てはまらない人", "0");
+  for (let i = 0; i < 1000; i++) insert.run(`c${i}`, `客${i}`, "1");
+  app.db.exec("COMMIT");
+  const join = () => app.db.exec(`UPDATE "customer" SET "memberUntil" = '${UNTIL}' WHERE "id" <> 'other'`);
+  join();
+  const pages = [(await tab.get(`${LIST}?member=1`)).text, (await search(tab, "客")).text];
+  insert.run("c1000", "客1000", "2");
+  join();
+  const labels = ["1 つめ（1,000 人）を、CSV に書き出す", "2 つめ（1 人）を、CSV に書き出す"];
+  for (const page of pages) {
+    const [label = "", ...none] = csvButtons(page);
+    assert.deepEqual(none, []);
+    const res = await keeps(app, button(tab, page, label));
+    assert.deepEqual(screen(res).notices, [
+      "error: 書き出せませんでした。画面を開いた後に、当てはまるお客さんが増えました。もう一度、1 つめから書き出してください。",
+    ]);
+    assert.deepEqual([res.status, csvButtons(res.text)], [200, labels]);
+    // 出し直した一覧のボタンは、同じ人たちを書き出す
+    const files = [];
+    for (const each of labels) files.push(fileOf(await button(tab, res.text, each)()).lines.length - 1);
+    assert.deepEqual(files, [1000, 1]);
+  }
+});
+
+test("押すまでの間に、当てはまる人がいなくなっていたら、ファイルの代わりに一覧を出す。記録も残さない", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  put(app, "a", { name: "山田", until: UNTIL });
+  const [member, found] = [await tab.get(`${LIST}?member=1`), await tab.post(LIST, { q: "山田", only: "member" })];
+  app.db.exec('UPDATE "customer" SET "memberUntil" = NULL');
+  await keeps(app, async () => {
+    const label = "この 1 人を、CSV に書き出す";
+    assert.equal((await button(tab, member.text, label)()).location, `${LIST}?member=1`);
+    const res = await button(tab, found.text, label)();
+    assert.deepEqual([res.status, res.location], [200, null]);
+    assert.match(lead(res.text), /^メンバーのうち、「山田」が入っている人は、いません。/);
+    // 分けたファイルの、後ろが空になったとき
+    assert.equal((await tab.post(`${CSV}/all`, { part: "2", from: "x b" })).location, LIST);
+  });
 });
 
 test("お客さんを追加すると、その人の画面が開き、だれが追加したかが、操作の記録に残る", async (t) => {
@@ -958,9 +1430,12 @@ test("ほかの施設のお客さんは、見えず、変えられない。自�
 
   // ほかの施設のスタッフは、どの画面も操作も 404。自分の施設の URL に、ほかの施設のお客さんの ID を入れても 404
   const routes = (await codeRoutes()).filter((route) => route.path.startsWith("/staff/t/:id/customers"));
-  assert.equal(routes.length, 9);
+  assert.equal(routes.length, 11);
   const urls = routes.flatMap(({ method, path: route }) =>
-    ["t1", "t2"].map((tenant) => ({ method, url: route.replace(":id", tenant).replace(":customerId", id) })),
+    ["t1", "t2"].map((tenant) => ({
+      method,
+      url: route.replace(":id", tenant).replace(":customerId", id).replace(":only", "all"),
+    })),
   );
   for (const { method, url } of urls.filter((v) => v.url.includes("/t1/") || v.url.includes(id))) {
     const res = await (method === "GET" ? other.get(url) : other.post(url, { ...fields, do: "save", name: "x" }));
@@ -970,6 +1445,7 @@ test("ほかの施設のお客さんは、見えず、変えられない。自�
   const theirs = `/staff/t/t2/customers`;
   assert.deepEqual(list((await other.get(theirs)).text), []);
   assert.deepEqual(list((await other.post(theirs, { q: "山田" })).text), []);
+  assert.equal((await other.post(`${theirs}/csv/all`)).location, theirs, "書き出す人がいない");
   assert.deepEqual([saved(app), audit(app)], before);
   // 同じ人を、それぞれの施設で登録できる
   const res = await other.post(`${theirs}/new`, { ...TARO, email: "taro@example.jp" });
@@ -982,7 +1458,7 @@ test("ログインしていない人は、お客さんの画面を開けず、�
   const before = saved(app);
   const guest = app.browser();
   assert.match((await guest.get(path)).location ?? "", /^\/staff\/login\?next=/);
-  for (const url of [LIST, NEW, editOf(path), noteOf(path)]) {
+  for (const url of [LIST, NEW, `${CSV}/all`, editOf(path), noteOf(path)]) {
     assert.match((await guest.get(url)).location ?? "", /^\/staff\/login\?next=/, url);
     const sent = { ...TARO, q: "山田", note: "x", caution: "x" };
     assert.match((await guest.post(url, sent)).location ?? "", /^\/staff\/login\?next=/, url);
