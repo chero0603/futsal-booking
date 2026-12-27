@@ -19,6 +19,17 @@ export function configWith(commands: Record<string, string>, file = CONFIG) {
   return JSON.stringify({ ...config, ready: undefined, commands: { ...config["commands"], ...commands } });
 }
 
+/** kit.config.json の中身 text の一覧 field を、change で変えたもの */
+export function withList(
+  text: string,
+  field: "securityReviewPaths" | "dependencyFiles" | "deployPaths",
+  change: (paths: unknown[]) => unknown[],
+) {
+  const config: unknown = JSON.parse(text);
+  assert.ok(isRecord(config) && Array.isArray(config[field]));
+  return { "kit.config.json": JSON.stringify({ ...config, [field]: change(config[field]) }) };
+}
+
 const GIT_OPTIONS = [
   "user.name=test",
   "user.email=test@example.com",
@@ -107,10 +118,18 @@ export function runWithGh(answer: string, state: object, args: string[], cwd?: s
   }
 }
 
+/**
+ * 偽の gh の、gh pr view の答え（本物と同じく、--json で頼まれた項目だけ）を作る関数 prView を定める JavaScript。全部を返すと、
+ * 頼む項目から 1 つ消えて、本物では値が読めなくなっても、テストが通る
+ */
+export const PR_VIEW = `const prView = (args, pr) =>
+  JSON.stringify(Object.fromEntries(args[args.indexOf("--json") + 1].split(",").map((field) => [field, pr[field]])));`;
+
 /** gh pr view に PR を、gh issue view に決まった本文と、PR の issueComments（gh の --json comments の形）を、gh api user に reviewer を答える */
-const PR_ANSWER = `const answer = (args, pr) => {
+const PR_ANSWER = `${PR_VIEW}
+const answer = (args, pr) => {
   if (args[0] === "api" && args[1] === "user") return "reviewer";
-  if (args[0] === "pr") return JSON.stringify(pr);
+  if (args[0] === "pr") return prView(args, pr);
   if (args[0] === "issue") return args.includes("--json") ? JSON.stringify({ comments: pr.issueComments ?? [] }) : "Issue の本文";
   throw new Error("偽の gh が知らない呼び出し: " + args.join(" "));
 };`;
