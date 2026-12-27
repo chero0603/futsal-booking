@@ -17,10 +17,12 @@ import {
   guessBookingColumns,
   guessClosureColumns,
   guessColumns,
+  guestLinker,
   hasHeadings,
   hasUseHeadings,
   isoDay,
   isOver,
+  isSameGuest,
   matchName,
   MAX_PARTS,
   readAmount,
@@ -445,6 +447,126 @@ test("表の中の同じ人を見つける。アドレスか、電話番号と�
       why,
     );
   }
+});
+
+type Known = { id: string; email: string | null; memberUntil: string | null; isNew: boolean };
+const guest = (name: string, phone: string, email: string | null = null) => ({ name, phone, email });
+test("取り込む予約を、お客さんと結ぶ。足す人は、同じ人なら 1 人にし、後の行のアドレスも登録する", () => {
+  const [yamada, mailed] = [guest("山田 太郎", "090"), guest("山田 太郎", "090", "a@x")];
+  const old = { id: "c1", email: null, memberUntil: null, isNew: false };
+  const member = { ...old, email: "a@x", memberUntil: "2027-03-31" };
+  const cases: [string, [ReturnType<typeof guest>, Known?][], string[]][] = [
+    ["電話番号と、空白を除いた名前が同じ", [[yamada], [guest("山田太郎", "090")]], ["new 2 -", "new 2 -"]],
+    [
+      "番号か名前だけが同じ",
+      [[yamada], [guest("山田 太郎", "080")], [guest("佐藤", "090")]],
+      ["new 2 -", "new 3 -", "new 4 -"],
+    ],
+    ["アドレスが同じ", [[mailed], [guest("佐藤", "", "a@x")]], ["new 2 a@x", "new 2 a@x"]],
+    [
+      "番号の無い人どうしは、名前が同じでも別の人",
+      [[guest("山田", "", "a@x")], [guest("山田", "", "b@x")]],
+      ["new 2 a@x", "new 3 b@x"],
+    ],
+    [
+      "後の行のアドレスを登録し、その後はそれで見分ける",
+      [[yamada], [mailed], [guest("佐藤", "", "a@x")]],
+      ["new 2 a@x", "new 2 a@x", "new 2 a@x"],
+    ],
+    [
+      "アドレスのある人とは、番号と名前だけでは結ばない",
+      [[mailed], [yamada], [yamada]],
+      ["new 2 a@x", "new 3 -", "new 3 -"],
+    ],
+    ["違うアドレス", [[mailed], [guest("山田 太郎", "090", "b@x")]], ["new 2 a@x", "new 3 b@x"]],
+    [
+      "登録済みの人。前からいる人のアドレスは決めない",
+      [
+        [mailed, old],
+        [yamada, old],
+        [guest("山田 太郎", "090", "b@x"), old],
+      ],
+      ["c1 2 -", "c1 2 -", "c1 2 -"],
+    ],
+    [
+      "前からいる人にした行と、アドレスが同じ",
+      [[mailed, old], [guest("佐藤", "", "a@x")], [guest("佐藤", "")]],
+      ["c1 2 -", "c1 2 -", "new 4 -"],
+    ],
+    [
+      "同じアドレスの人を先に足すなら、番号と名前が同じ人より先",
+      [[guest("佐藤", "", "a@x")], [mailed, old]],
+      ["new 2 a@x", "new 2 a@x"],
+    ],
+    [
+      "メンバーは、アドレスがあっても、番号と名前で結ぶ",
+      [
+        [yamada, member],
+        [mailed, member],
+      ],
+      ["c1 2 a@x 2027-03-31", "c1 2 a@x 2027-03-31"],
+    ],
+    [
+      "この回で足した人にも、後の行のアドレスを登録する",
+      [
+        [yamada, { ...old, isNew: true }],
+        [mailed, { ...old, isNew: true }],
+        [yamada, { ...old, isNew: true }],
+        [mailed, { ...old, isNew: true }],
+      ],
+      ["c1 2 a@x", "c1 2 a@x", "new 4 -", "c1 2 a@x"],
+    ],
+    [
+      "アドレスの決まった人と違うアドレス。メンバーなら、アドレスの無い行は同じ人",
+      [
+        [mailed, { ...old, isNew: true, memberUntil: "2027-03-31" }],
+        [guest("山田 太郎", "090", "b@x"), { ...old, isNew: true, memberUntil: "2027-03-31" }],
+        [yamada, { ...old, isNew: true, memberUntil: "2027-03-31" }],
+      ],
+      ["c1 2 a@x 2027-03-31", "new 3 b@x", "c1 2 a@x 2027-03-31"],
+    ],
+  ];
+  for (const [why, list, expected] of cases) {
+    const found = new Map(list.flatMap(([, one], i) => (one ? [[`${i + 2}`, one] as const] : [])));
+    const link = guestLinker(found);
+    const people = list.map(([one], i) => link({ n: `${i + 2}`, ...one }));
+    assert.deepEqual(
+      people.map(({ customerId, who, email, memberUntil }) =>
+        [customerId ?? "new", who, email ?? "-", memberUntil].filter(Boolean).join(" "),
+      ),
+      expected,
+      why,
+    );
+  }
+});
+
+test("もう入っている予約のお客さんが、送られた行の人のままかが分かる", () => {
+  const [first, other, old] = [
+    { isFirst: true, isAdded: true },
+    { isFirst: false, isAdded: true },
+    { isFirst: false, isAdded: false },
+  ];
+  const sent = guest("山田 太郎", "090", "a@x");
+  const quiet = guest("山田 太郎", "090");
+  const cases: [string, typeof sent, typeof first & typeof sent, boolean][] = [
+    ["その行で足した人", sent, { ...sent, ...first, name: "山田太郎" }, true],
+    ["名前だけ違う", sent, { ...sent, ...first, name: "佐藤" }, false],
+    ["番号だけ違う", sent, { ...sent, ...first, phone: "080" }, false],
+    ["アドレスだけ違う", sent, { ...sent, ...first, email: "b@x" }, false],
+    ["前は、アドレスを送っていない", sent, { ...quiet, ...first }, false],
+    ["ほかの行のアドレスを登録した", quiet, { ...sent, ...first }, true],
+    ["アドレスの無い人どうしで、名前が違う", quiet, { ...guest("佐藤", "090"), ...first }, false],
+    ["ほかの行で足した人と、アドレスが同じ", sent, { ...guest("佐藤", "", "a@x"), ...other }, true],
+    ["ほかの行で足した人と、番号と名前が同じ", quiet, { ...sent, ...other }, true],
+    ["ほかの行で足した人に、アドレスが無い", sent, { ...quiet, ...other }, false],
+    ["ほかの行で足した人と、違うアドレス", sent, { ...sent, ...other, email: "b@x" }, false],
+    ["前からいる人に、アドレスが無い", sent, { ...quiet, ...old }, true],
+    ["前からいる人と、アドレスが同じ", sent, { ...guest("佐藤", "080", "a@x"), ...old }, true],
+    ["前からいる人と、違うアドレス", sent, { ...sent, ...old, email: "b@x" }, false],
+    ["前からいるメンバーで、行にアドレスが無い", quiet, { ...sent, ...old }, true],
+    ["前からいる、別の人", quiet, { ...guest("佐藤", "080"), ...old }, false],
+  ];
+  for (const [why, now, own, expected] of cases) assert.equal(isSameGuest(now, own), expected, why);
 });
 
 test("CSV に書き出すと、式として動く文字で始まる値が、ただの文字になる。読み直すと、元の値に戻る", () => {

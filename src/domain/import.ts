@@ -1,7 +1,7 @@
 // 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
 import { type CourtRate, DAY_END, MAX_TOTAL, quote } from "./court-rate.ts";
-import type { CustomerContent } from "./customer.ts";
+import { bareName, type CustomerContent } from "./customer.ts";
 import { duration } from "./facility.ts";
 import { normalizeField } from "./fields.ts";
 import { addDays, daysBetween, timeOf } from "./jst.ts";
@@ -238,6 +238,72 @@ export function sameFinder() {
     for (const key of [contact, email]) if (key && !found.has(key)) found.set(key, person);
     return null;
   };
+}
+
+// ---------- 予約のお客さん ----------
+
+/** 予約に入れるお客さん。アドレスは、無ければ null */
+type Guest = Pick<CustomerContent, "name" | "phone" | "email">;
+/** 同じ人とみなす、登録済みのお客さん（infra/db/customers.ts の sameCustomer で引いたもの）。isNew は、この回で足した人か */
+export type Matched = { id: string; email: string | null; memberUntil: string | null; isNew: boolean };
+/**
+ * 予約を結ぶお客さん。customerId は、これから足す人なら null で、who（その人のいちばん上の行）が同じなら同じ人。email は、登録してあるか、
+ * これから登録するアドレス
+ */
+export type Linked = { customerId: string | null; who: string; email: string | null; memberUntil: string | null };
+/** contact は、これから足す人の、電話番号と名前（登録済みの人は空）。emails は、その人の予約にした行のアドレス */
+type Person = Linked & { isNew: boolean; contact: string; emails: string[] };
+const personOf = (who: string, v: Partial<Person>): Person => ({
+  customerId: null,
+  who,
+  email: null,
+  memberUntil: null,
+  isNew: true,
+  contact: "",
+  emails: [],
+  ...v,
+});
+
+/**
+ * 登録済みの同じ人が、アドレス sent の行と、まだ同じ人か。前の行でアドレスの決まった人は、電話番号と名前だけでは、もう同じ人としない
+ * （メンバーは、行にアドレスが無ければ、同じ人とする）
+ */
+const isStill = ({ email, memberUntil }: Person, sent: string | null) =>
+  !email || email === sent || (!sent && memberUntil !== null);
+
+/**
+ * これから入れる行を、お客さんと結ぶ関数を作る。表の上から順に渡す。found は、行目ごとの、登録済みの同じ人。台帳に 1 件ずつ入れたときと同じ
+ * になるように、この回で足す人にアドレスが無ければ、後の行のものを登録し（返した人の email が変わる）、その後の行は、それで見分ける。前から
+ * いる人の連絡先は変えないが、その人の予約にした行とアドレスが同じ行は、同じ人の予約にする
+ */
+export function guestLinker(found: Map<string, Matched>) {
+  const people: Person[] = [];
+  return ({ n, name, phone, email }: Guest & { n: string }): Linked => {
+    const contact = phone && `${phone} ${bareName(name)}`;
+    const own = found.get(n);
+    const known =
+      own && (people.find(({ customerId }) => customerId === own.id) ?? personOf(n, { ...own, customerId: own.id }));
+    const person =
+      people.find(({ emails }) => email !== null && emails.includes(email)) ??
+      (known && isStill(known, email) ? known : undefined) ??
+      people.find((one) => contact !== "" && one.contact === contact && !one.email) ??
+      personOf(n, { contact });
+    if (!people.includes(person)) people.push(person);
+    if (email) person.emails.push(email);
+    if (person.isNew) person.email ??= email;
+    return person;
+  };
+}
+
+/**
+ * もう入っている予約のお客さん（own）が、いま送られた行の人（guest）のままか。その行で足した人（isFirst）なら、名前と連絡先がそのままか、
+ * ほかの行で足した人か前からいた人なら、同じ人か。行にアドレスがあるのに、この回で足した人（isAdded）に無ければ、前は送られていない
+ */
+export function isSameGuest(guest: Guest, own: Guest & { isFirst: boolean; isAdded: boolean }) {
+  const isEmail = guest.email !== null && own.email === guest.email;
+  const isContact = own.phone === guest.phone && bareName(own.name) === bareName(guest.name);
+  const isUnknown = guest.email === null || (own.email === null && !own.isAdded);
+  return own.isFirst ? isContact && (isEmail || isUnknown) : isEmail || (isContact && isUnknown);
 }
 
 // ---------- 予約と休業 ----------

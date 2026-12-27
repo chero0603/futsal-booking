@@ -393,12 +393,16 @@ export const bookingStore = (db: D1Database) => ({
   cancel: async (tenantId: string, before: Before, fee: number, log: CancelLog, mail: Mail | null, now = new Date()) =>
     changes(await db.batch(cancelBooking(db, tenantId, before, fee, log, mail, now))),
 
-  /** お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false */
+  /**
+   * お客さんのスケジュール表に、チーム名 teamName を出す（空なら、出さない）。いまのチーム名と違えば、何もせず false。直している途中の人を
+   * 止めないように、版は進めない。取り込んだ予約なら、取り込んだときのままではなくなる（imports.ts の AS_BOOKED）
+   */
   showName: (tenantId: string, id: string, teamName: string) =>
     changed(
       db
         .prepare(
-          `UPDATE "booking" SET "showName" = ?1 <> '' WHERE "tenantId" = ?2 AND "id" = ?3 AND ?1 IN ('', "teamName")`,
+          `UPDATE "booking" SET "showName" = ?1 <> '', "asImported" = 0
+           WHERE "tenantId" = ?2 AND "id" = ?3 AND ?1 IN ('', "teamName")`,
         )
         .bind(teamName, tenantId, id),
     ),

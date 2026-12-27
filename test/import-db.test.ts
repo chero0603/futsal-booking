@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { quote } from "../src/domain/court-rate.ts";
 import { bareName } from "../src/domain/customer.ts";
-import { type Imported, type ImportKind, sameFinder } from "../src/domain/import.ts";
+import { guestLinker, type Imported, type ImportKind, sameFinder } from "../src/domain/import.ts";
 import type { importUseStore } from "../src/infra/db/import-uses.ts";
 import { booked, booking, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
@@ -496,7 +496,8 @@ test("施設を消すと、取り込んだ人・予約・休業と、回も消�
 // ---------- 予約と休業 ----------
 
 type Uses = ReturnType<typeof importUseStore>;
-type NewBooking = Parameters<Uses["addBookings"]>[2][number];
+/** お客さんと結ぶ前の予約（結ぶのは enter） */
+type NewBooking = Omit<Parameters<Uses["addBookings"]>[2][number], "customerId" | "who">;
 type NewClosure = Parameters<Uses["addClosures"]>[2][number];
 const FEES = [{ unit: "day" as const, before: 0, percent: 100 }];
 /** 表の n 行目の予約。A コートの 19〜21 時 */
@@ -526,12 +527,30 @@ const closed = (n: number, over: Partial<NewClosure> = {}): NewClosure => ({
 function openUses() {
   const f = open();
   const options = { fees: FEES, showTeam: true, noReminder: false };
+  /** 画面と同じに、いまのお客さんを調べてから、行を結ぶ */
+  const linked = async (rows: NewBooking[], { run = RUN, tenantId = "t1" }: Where = {}) => {
+    const { customers } = await f.importUses.lookBookings(tenantId, [run], rowsOf(rows), rows.map(placed));
+    const link = guestLinker(new Map(customers.map((one) => [one.n, one])));
+    return rows
+      .map((row) => ({ row, person: link(row) }))
+      .map(({ row, person: { customerId, who, email } }) => ({ ...row, customerId, who, email: email ?? row.email }));
+  };
   return {
     ...f,
+    linked,
+    /** 表の行を結んで、続けて入れる。入った行目を返す */
     enter: async (
       rows: NewBooking[],
       { run = RUN, tenantId = "t1", ...over }: Partial<typeof options> & Where = {},
-    ) => [...(await f.importUses.addBookings(tenantId, run, rows, { ...options, ...over }, STAFF))],
+    ) => [
+      ...(await f.importUses.addBookings(
+        tenantId,
+        run,
+        await linked(rows, { run, tenantId }),
+        { ...options, ...over },
+        STAFF,
+      )),
+    ],
     shut: async (rows: NewClosure[], { run = RUN, tenantId = "t1" }: Where = {}) => [
       ...(await f.importUses.addClosures(tenantId, run, rows, STAFF)),
     ],
@@ -638,7 +657,7 @@ test("確かめた後に、ほかの予約が枠を取っても、その行だ�
   const f = openUses();
   const rows = slots(2, 3, 4);
   assert.deepEqual((await f.lookBookings(rows)).taken, []);
-  beforeBatch(f, '"booking"', () => f.bookings.add("t1", booking(span(h(11), h(12))), log(), noMail));
+  beforeBatch(f, 'INTO "booking"', () => f.bookings.add("t1", booking(span(h(11), h(12))), log(), noMail));
   assert.deepEqual(await f.enter(rows), ["2", "4"]);
   assert.deepEqual(f.names(), ["山田 太郎", "人 2", "人 4"]);
   const { taken, own } = await f.lookBookings(rows);
@@ -715,11 +734,14 @@ test("料金の列の金額は、そのまま入る。無ければ、料金表�
     slot(5, { ...member, courtId: "C", email: null, phone: "0399999999" }),
   ];
   const { customers } = await f.lookBookings(rows);
-  assert.deepEqual(customers, [
-    { n: "2", memberUntil: FRIDAY },
-    { n: "3", memberUntil: FRIDAY },
-    { n: "4", memberUntil: FRIDAY },
-  ]);
+  assert.deepEqual(
+    customers.map(({ n, email, memberUntil, isNew }) => [n, email, memberUntil, isNew]),
+    [
+      ["2", member.email, FRIDAY, false],
+      ["3", member.email, FRIDAY, false],
+      ["4", member.email, FRIDAY, false],
+    ],
+  );
   const until = new Map(customers.map((one) => [one.n, one.memberUntil]));
   const priced = rows.map((row, i) => {
     const date = i === 2 ? NEXT : FRIDAY;
@@ -804,6 +826,130 @@ test("いなければ足し、同じ人の予約が何行あっても 1 人だ�
   // 続きの 100 件でも、同じ人
   await f.enter([slot(103, { ...hanako, courtId: "C" })]);
   assert.equal(f.rows("customer").length, 2);
+});
+
+/** 予約（日時の順）を、お客さんの同じものどうしに分けたときの、何人めか */
+function whose(f: Db) {
+  const ids = f
+    .rows("booking", "startAt", "customerId")
+    .toSorted(byText)
+    .map(([, id]) => id);
+  return ids.map((id) => [...new Set(ids)].indexOf(id)).join("");
+}
+test("アドレスの有る行と無い行が混ざっていても、台帳に 1 件ずつ入れたときと同じ人になる。どこで分けて送っても変わらない", async () => {
+  const hanako = { name: "佐藤 花子", phone: "0311112222", email: null };
+  const mail = { ...hanako, email: "hana@example.jp" };
+  const other = { ...hanako, email: "other@example.jp" };
+  const cases: Record<string, [string, Pick<NewBooking, "name" | "phone" | "email">[]]> = {
+    "アドレスの無い行が先（名前の空白は見ない）": ["00", [hanako, { ...mail, name: "佐藤花子" }]],
+    後の行のアドレスで見分ける: ["000", [hanako, mail, { ...mail, name: "花子", phone: "" }]],
+    アドレスの有る行が先: ["01", [mail, hanako]],
+    アドレスの有る行が間: ["0011", [hanako, mail, hanako, other]],
+    違うアドレス: ["011", [mail, other, { ...other, phone: "" }]],
+    番号だけ同じ: ["01", [hanako, { ...hanako, name: "佐藤 次郎" }]],
+    番号の無い人どうし: [
+      "01",
+      [
+        { ...mail, phone: "" },
+        { ...other, phone: "" },
+      ],
+    ],
+  };
+  for (const [why, [expected, list]] of Object.entries(cases)) {
+    const rows = list.map((one, i) => slot(i + 2, { ...one, ...span(h(8 + i), h(9 + i)) }));
+    const ledger = openUses();
+    for (const { name, phone, email, startAt, endAt } of rows)
+      await ledger.bookings.add("t1", booking({ startAt, endAt, customer: { name, phone, email } }), log(), noMail);
+    assert.equal(whose(ledger), expected, `台帳: ${why}`);
+    const emails = ledger.rows("customer", "email");
+    for (let at = 0; at < rows.length; at++) {
+      const f = openUses();
+      await f.enter(rows.slice(0, at));
+      await f.enter(rows.slice(at));
+      assert.deepEqual([whose(f), f.rows("customer", "email")], [expected, emails], `${at} 行めで分ける: ${why}`);
+    }
+  }
+});
+
+test("前からいる人の連絡先は変えない。表の中でアドレスが同じ行は、その人の予約にし、別の人は足さない", async () => {
+  const taro = { name: "田中 一郎", phone: "0300000001" };
+  for (const memberUntil of [null, UNTIL]) {
+    const f = openUses();
+    await f.customers.add("t1", { ...taro, email: null, memberUntil }, STAFF);
+    const saved = f.saved();
+    const day = (i: number) => span(h(8 + i), h(9 + i));
+    await f.enter([
+      slot(2, { ...taro, email: "a@example.jp", ...day(0) }),
+      slot(3, { name: "田中", phone: "", email: "a@example.jp", ...day(1) }),
+      slot(4, { ...taro, ...day(2) }),
+    ]);
+    assert.deepEqual([whose(f), f.saved()], ["000", saved]);
+  }
+});
+
+test("確かめた直後に、同じ人が登録されたか、結ぶはずの人がいなくなったら、その行は入らず、取り込み直すと入る。足す人を二重にしない", async () => {
+  const f = openUses();
+  const [known, fresh] = [
+    { name: "人 2", phone: "0300000002", email: null },
+    { name: "人 3", phone: "0300000003", email: "a@example.jp" },
+  ];
+  await f.customers.add("t1", { ...known, memberUntil: null }, STAFF);
+  const times = [known, fresh, { ...fresh, phone: "" }, {}].map((one, i) =>
+    slot(i + 2, { ...one, ...span(h(8 + i), h(9 + i)) }),
+  );
+  beforeBatch(f, 'INTO "booking"', async () => {
+    f.db.exec(`DELETE FROM "customer" WHERE "name" = '人 2'`);
+    await f.customers.add("t1", { ...fresh, name: "別名", phone: "", memberUntil: UNTIL }, STAFF);
+  });
+  assert.deepEqual(await f.enter(times), ["5"]);
+  assert.deepEqual(f.names(), ["別名", "人 5"]);
+  assert.deepEqual(await f.enter(times), ["2", "3", "4"]);
+  assert.deepEqual(f.names(), ["別名", "人 5", "人 2"]);
+  assert.equal(whose(f), "0112");
+});
+
+test("確かめた直後に、いちばん上の行の枠が埋まっても、次の行の名前で 1 人だけ足す。入らなかった行を直すと、同じ人の予約になる", async () => {
+  const f = openUses();
+  const hanako = { name: "佐藤 花子", phone: "0311112222" };
+  const rows = [
+    slot(2, { ...hanako, name: "佐藤花子" }),
+    slot(3, { ...hanako, courtId: "B" }),
+    slot(4, { ...hanako, courtId: "C" }),
+  ];
+  beforeBatch(f, 'INTO "booking"', () => f.bookings.add("t1", booking(), log(), noMail));
+  assert.deepEqual(await f.enter(rows), ["3", "4"]);
+  assert.deepEqual(f.saved().at(-1), ["r1-3", "佐藤 花子", "0311112222", null, null]);
+  assert.deepEqual(await f.enter(rows.map((row) => ({ ...row, ...span(h(8), h(9)) }))), ["2"]);
+  assert.equal(f.rows("customer").length, 2);
+});
+
+test("この回で足した人に、後の行のアドレスを入れるのは、その予約が入るときだけ。ほかの回とほかの施設の人は変えない", async () => {
+  const f = openUses();
+  const hanako = { name: "佐藤 花子", phone: "0311112222" };
+  const mail = { ...hanako, email: "hana@example.jp" };
+  const emails = () => f.rows("customer", "email").flat();
+  await f.enter([slot(2, hanako)]);
+  await f.enter([slot(2, { ...mail, courtId: "B" })], { run: "r2" });
+  assert.deepEqual([emails(), whose(f)], [[null], "00"], "ほかの回");
+  await f.enter([slot(3, mail)]);
+  assert.deepEqual(emails(), [null], "枠がふさがっている");
+  const rows = await f.linked([slot(3, { ...mail, courtId: "C" })]);
+  const options = { fees: FEES, showTeam: true, noReminder: false };
+  assert.deepEqual([...(await f.importUses.addBookings("t2", RUN, rows, options, STAFF))], []);
+  assert.deepEqual(emails(), [null], "ほかの施設");
+  // 確かめた直後に、スタッフが別のアドレスを入れたら、変えない
+  const g = openUses();
+  await g.enter([slot(2, hanako)]);
+  beforeBatch(g, 'INTO "booking"', () => g.db.exec(`UPDATE "customer" SET "email" = 'staff@example.jp'`));
+  assert.deepEqual(await g.enter([slot(3, { ...mail, courtId: "C" })]), ["3"]);
+  assert.deepEqual(g.rows("customer", "email"), [["staff@example.jp"]]);
+  assert.deepEqual(await f.enter([slot(3, { ...mail, courtId: "C" })]), ["3"]);
+  assert.deepEqual([emails(), whose(f)], [["hana@example.jp"], "000"]);
+  // ほかの施設のお客さんの予約にはしない
+  await f.add(people(9), "c2", "t2");
+  const [row = assert.fail()] = await f.linked([slot(4, span(h(8), h(9)))]);
+  const foreign = [{ ...row, customerId: "c2-9" }];
+  assert.deepEqual([...(await f.importUses.addBookings("t1", RUN, foreign, options, STAFF))], []);
 });
 
 test("チーム名は、施設の設定が「出す」のときだけ表に出る。同じ連絡先の人の予約に、出していないものが 1 つでもあれば、出さない", async () => {
@@ -949,6 +1095,27 @@ test("取り込んだ後に、直した予約・受付をした予約（店頭�
   assert.deepEqual(await f.count(), { kind: "bookings", canceled: true, count: 5, kept: 5 });
 });
 
+test("取り込んだ後に、チーム名を出すか出さないかを変えた予約は、残す件数に入り、取り消した後も残る。取り消す直前に変えたものも", async () => {
+  const f = openUses();
+  await f.enter(slots(2, 3, 4, 5).map((row) => ({ ...row, teamName: "みなと" })));
+  assert.equal((await f.count())?.kept, 0);
+  assert.equal(await f.bookings.showName("t1", "r1-2", ""), true);
+  assert.equal(await f.bookings.showName("t1", "r1-3", ""), true);
+  assert.equal(await f.bookings.showName("t1", "r1-3", "みなと"), true, "元に戻しても、スタッフが触ったので残す");
+  assert.equal(await f.bookings.showName("t1", "r1-5", "古い名前"), false, "変わらなければ、取り込んだときのまま");
+  assert.deepEqual(await f.count(), { kind: "bookings", canceled: false, count: 4, kept: 2 });
+  beforeBatch(f, '"importRun"', () => f.bookings.showName("t1", "r1-4", ""));
+  await f.undo("bookings");
+  assert.deepEqual(f.booked(), [
+    ["r1-2", "A", "booked"],
+    ["r1-3", "A", "booked"],
+    ["r1-4", "A", "booked"],
+    ["r1-5", "A", "canceled"],
+  ]);
+  assert.equal(f.audit().at(-1)?.at(-1), "1 件を取り消し、3 件を残した");
+  assert.equal(f.taken().length, 3);
+});
+
 test("取り消す直前に受付をした予約は残る", async () => {
   const f = openUses();
   await f.enter(slots(2, 3));
@@ -1073,7 +1240,7 @@ test("回の一覧に、予約の件数と、休業の面の数が出る", async
   const at = (minute: number) => new Date(Date.UTC(2026, 11, 27, 0, minute));
   const options = { fees: FEES, showTeam: true, noReminder: false };
   await f.imports.add("t1", ["r1"], people(2), STAFF, at(1));
-  await f.importUses.addBookings("t1", "r2", slots(2, 3), options, STAFF, at(2));
+  await f.importUses.addBookings("t1", "r2", await f.linked(slots(2, 3)), options, STAFF, at(2));
   await f.importUses.addClosures("t1", "r3", [closed(2, { courtIds: ["B", "C"] })], STAFF, at(3));
   const own = (await f.bookings.find("t1", "r2-3")) ?? assert.fail();
   await f.bookings.cancel("t1", own, 0, log(), null);

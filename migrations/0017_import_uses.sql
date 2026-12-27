@@ -3,8 +3,11 @@
 -- 何を取り込んだ回か。customers（お客さん）・bookings（予約）・closures（休業）。値の一覧は src/domain/import.ts
 alter table "importRun" add column "kind" text not null default 'customers';
 
--- 取り込んだ予約なら、その回。回を取り消すと、取り込んだときのまま（"version" が 1）の予約だけを取り消す
+-- 取り込んだ予約なら、その回
 alter table "booking" add column "importId" text references "importRun" ("id");
+-- 取り込んだときのままか。回を取り消すと取り消す予約を、"version" が 1 であることと合わせて見分ける。チーム名を出すか出さないかを変えると、
+-- "version" は進まずに、ここが 0 になる
+alter table "booking" add column "asImported" integer not null default 0 check ("asImported" in (0, 1));
 -- 前の日のお知らせを送らないか。取り込むときに、送らないと決めた予約だけが 1
 alter table "booking" add column "noReminder" integer not null default 0 check ("noReminder" in (0, 1));
 create index "booking_import" on "booking" ("importId") where "importId" is not null;

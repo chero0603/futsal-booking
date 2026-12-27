@@ -4,26 +4,27 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { BOOKING_STATUSES, newCode } from "../../domain/booking.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
-import { bareName } from "../../domain/customer.ts";
+import type { Linked } from "../../domain/import.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { occupy, withNewCode } from "./bookings.ts";
 import { PARTS, unlessTaken } from "./court-uses.ts";
 import { sameCustomer } from "./customers.ts";
 import { AS_BOOKED, closeRun, closuresOf, isOpen, type RunKind, startRun } from "./imports.ts";
-import { date, json } from "./rows.ts";
+import { date, flag, json } from "./rows.ts";
 
 /** 表の n 行目の、コートと時間 */
 type Placed = Period & { n: string; courtIds: string[] };
 type Person = { name: string; phone: string; email: string | null };
-/** 確かめ終わった、表の n 行目の予約。電話番号が無ければ空 */
+/** 確かめ終わった、表の n 行目の予約と、結ぶお客さん（domain/import.ts の guestLinker）。電話番号が無ければ空 */
 export type ImportedBooking = Omit<Placed, "courtIds"> &
-  Person & { courtId: string; kind: string; price: number; teamName: string; memo: string };
+  Person &
+  Pick<Linked, "customerId" | "who"> & { courtId: string; kind: string; price: number; teamName: string; memo: string };
 /** 確かめ終わった、表の n 行目の休業。courtIds は、つなげて貸すコートでもよい */
 export type ImportedClosure = Placed & { note: string };
 
 /** 送られた行（json_each の r）の値を引く式 */
-const of = (name: keyof ImportedBooking | "after" | "who" | "code") => `(r."value" ->> '${name}')`;
+const of = (name: keyof ImportedBooking | "after" | "code") => `(r."value" ->> '${name}')`;
 /** 送られた行のコート（courtIds） */
 export const COURTS = `(SELECT "value" FROM json_each(r."value" -> 'courtIds'))`;
 /** 送られた行の人と、同じお客さんの行の ID（スタッフが入れる予約と同じ見分け方） */
@@ -88,7 +89,7 @@ export const takenBy = (db: D1Database, tenantId: string, rows: Placed[]) =>
     ),
   );
 
-/** もう入っている、n 行目の予約の、いまの中身 */
+/** もう入っている、n 行目の予約の、いまの中身と、お客さん。isFirst は、その行で足した人か、isAdded は、その回で足した人か */
 const ownBooking = z.object({
   n: z.string(),
   id: z.string(),
@@ -100,6 +101,11 @@ const ownBooking = z.object({
   teamName: z.string(),
   memo: z.string(),
   status: z.enum(BOOKING_STATUSES),
+  name: z.string(),
+  phone: z.string(),
+  email: z.string().nullable(),
+  isFirst: flag,
+  isAdded: flag,
 });
 /** もう入っている、n 行目の休業の、いまの中身。面を別々に直してあれば、中身ごとに 1 行 */
 const ownClosure = z.object({
@@ -115,15 +121,24 @@ const RUNS = `json_each(?2) r CROSS JOIN json_each(?3) run
   JOIN "importRun" i ON i."id" = run."value" AND i."tenantId" = ?1`;
 /** 取り消した回の予約は、行が残っていても、入っていないとする（取り消した後に、同じ表を取り込み直せるように） */
 const OWN_BOOKINGS = `SELECT r."value" AS "n", b."id", b."courtId", b."startAt", b."endAt", b."kind", b."price",
-    b."teamName", b."memo", b."status"
+    b."teamName", b."memo", b."status", p."name", p."phone", p."email", p."id" = b."id" AS "isFirst",
+    p."importId" IS i."id" AS "isAdded"
   FROM ${RUNS} JOIN "booking" b ON +b."tenantId" = ?1 AND b."id" = i."id" || '-' || r."value"
+  JOIN "customer" p ON p."id" = b."customerId"
   WHERE i."canceledAt" IS NULL OR b."status" <> 'canceled'`;
 const OWN_CLOSURES = `SELECT r."value" AS "n", min(u."id") AS "id", json_group_array(u."courtId") AS "courtIds",
     u."startAt", u."endAt", u."note"
   FROM ${RUNS} CROSS JOIN "courtUse" u ON +u."tenantId" = ?1
     AND ${closuresOf(`i."id" || '-' || r."value"`, 'u."id"')}
   GROUP BY r."key", u."startAt", u."endAt", u."note"`;
-const matchedRow = z.object({ n: z.string(), memberUntil: z.string().nullable() });
+/** n 行目の人と、同じお客さん。isNew は、この回で足した人か */
+const matchedRow = z.object({
+  n: z.string(),
+  id: z.string(),
+  email: z.string().nullable(),
+  memberUntil: z.string().nullable(),
+  isNew: flag,
+});
 
 // ---------- 入れる ----------
 
@@ -132,23 +147,32 @@ type Options = { fees: CancelFee[]; showTeam: boolean; noReminder: boolean };
 /** 回（?3）に入れられて、まだ入っていない、空いている行か */
 const CAN_BOOK = `${isOpen("bookings", "?3")}
   AND NOT EXISTS (SELECT 1 FROM "booking" WHERE "id" = ?3 || '-' || ${of("n")}) AND ${isFree(`= ${of("courtId")}`)}`;
-/** 入れられる行の人のうち、まだいない人。何行かある人（who が同じ）は、いちばん上の行の名前と連絡先で、1 人だけ足す */
+/** 入れられる行（r）。first は、同じ人（who）の行のうち、いちばん上の行目 */
+const BOOKABLE = `(SELECT r."value", min(CAST(${of("n")} AS INTEGER)) OVER (PARTITION BY ${of("who")}) AS "first"
+  FROM json_each(?2) r WHERE ${CAN_BOOK}) r`;
+/** この回で足した人にアドレスが無ければ、後の行のものを入れる */
+const FILL_EMAILS = `UPDATE OR IGNORE "customer" SET "email" = r."email"
+  FROM (SELECT ${of("customerId")} AS "id", ${of("email")} AS "email" FROM ${BOOKABLE}) r
+  WHERE r."email" IS NOT NULL AND "customer"."id" = r."id" AND +"customer"."tenantId" = ?1
+    AND +"customer"."importId" = ?3 AND "customer"."email" IS NULL`;
+/**
+ * まだいない人を、いちばん上の行の名前と電話番号で足す。確かめた後に、同じ人がほかで登録されていれば、足さない（その人の行は入らずに残り、
+ * 取り込み直すと、その人の予約になる。料金が変わるかもしれないため）
+ */
 const ADD_CUSTOMERS = `INSERT INTO "customer" ("id", "tenantId", "email", "phone", "name", "byStaff", "createdAt", "importId")
-  SELECT ?3 || '-' || "n", ?1, "email", "phone", "name", 1, ?4, ?3 FROM (
-    SELECT ${of("n")} AS "n", ${of("email")} AS "email", ${of("phone")} AS "phone", ${of("name")} AS "name",
-      min(CAST(${of("n")} AS INTEGER))
-    FROM json_each(?2) r WHERE ${CAN_BOOK} AND ${SAME} IS NULL GROUP BY ${of("who")}
-  ) WHERE TRUE ON CONFLICT DO NOTHING`;
+  SELECT ?3 || '-' || r."first", ?1, ${of("email")}, ${of("phone")}, ${of("name")}, 1, ?4, ?3 FROM ${BOOKABLE}
+  WHERE ${of("customerId")} IS NULL AND CAST(${of("n")} AS INTEGER) = r."first" AND ${SAME} IS NULL ON CONFLICT DO NOTHING`;
 /** 同じ連絡先の人の予約に、チーム名を出していないものがあるか。あれば、出さない（出さないほうに倒す） */
 const HIDES_TEAM = `EXISTS (
   SELECT 1 FROM "customer" q JOIN "booking" b ON b."tenantId" = q."tenantId" AND b."customerId" = q."id"
   WHERE +q."tenantId" = ?1 AND (q."email" = ${of("email")} OR q."phone" = nullif(${of("phone")}, ''))
     AND b."teamName" <> '' AND NOT b."showName")`;
 const ADD_BOOKINGS = `INSERT INTO "booking" ("id", "tenantId", "customerId", "courtId", "startAt", "endAt", "kind",
-    "price", "fees", "teamName", "showName", "memo", "code", "createdAt", "source", "importId", "noReminder")
+    "price", "fees", "teamName", "showName", "memo", "code", "createdAt", "source", "importId", "asImported", "noReminder")
   SELECT ?3 || '-' || ${of("n")}, ?1, p."id", ${of("courtId")}, ${of("startAt")}, ${of("endAt")}, ${of("kind")},
-    ${of("price")}, ?5, ${of("teamName")}, ?6 AND NOT ${HIDES_TEAM}, ${of("memo")}, ${of("code")}, ?4, 'import', ?3, ?7
-  FROM json_each(?2) r JOIN "customer" p ON p."id" = ${SAME} WHERE ${CAN_BOOK} RETURNING "id"`;
+    ${of("price")}, ?5, ${of("teamName")}, ?6 AND NOT ${HIDES_TEAM}, ${of("memo")}, ${of("code")}, ?4, 'import', ?3, 1, ?7
+  FROM ${BOOKABLE} JOIN "customer" p ON p."id" = coalesce(${of("customerId")}, ?3 || '-' || r."first") AND +p."tenantId" = ?1
+  WHERE TRUE RETURNING "id"`;
 /** 休業 rows のうち、いま空いている行を、回 run に入れて、入った面の ID を返す文。kind は、回の種類 */
 export const insertClosures = (
   db: D1Database,
@@ -167,8 +191,6 @@ export const insertClosures = (
     )
     .bind(tenantId, JSON.stringify(rows), run);
 
-/** 表の中で、同じ人とみなす行のまとまり。アドレス、無ければ、電話番号と、空白を除いた名前 */
-const whoOf = ({ email, phone, name }: Person) => email ?? `${phone} ${bareName(name)}`;
 /** 入った行（ID が「回-行目」か「回-行目-面」のもの）の、行目 */
 export const enteredIn = (run: string, results: unknown) => {
   const ids = z.array(z.object({ id: z.string() })).parse(results ?? []);
@@ -226,8 +248,8 @@ async function cancelClosures(db: D1Database, tenantId: string, id: string, acto
 
 export const importUseStore = (db: D1Database) => ({
   /**
-   * 予約の表の行を確かめるのに要るもの。ns は表の行目（読めなかった行も）、rows は読めた行。own は、同じ表を取り込んだ回（runs）で、もう
-   * 入っている行、taken は、重なる相手、customers は、同じお客さんがいる行と、その人のメンバーの期限
+   * 予約の表の行を確かめるのに要るもの。ns は表の行目（読めなかった行も）、rows は読めた行。own は、同じ表を取り込んだ回（runs。この回が
+   * 先頭）で、もう入っている行、taken は、重なる相手、customers は、同じお客さんがいる行と、その人
    */
   lookBookings: async (tenantId: string, runs: string[], ns: string[], rows: (Placed & Person)[]) => {
     const people = rows.map(({ n, name, phone, email }) => ({ n, name, phone, email }));
@@ -235,8 +257,11 @@ export const importUseStore = (db: D1Database) => ({
       db.prepare(OWN_BOOKINGS).bind(tenantId, JSON.stringify(ns), JSON.stringify(runs)),
       takenBy(db, tenantId, rows),
       db
-        .prepare(`SELECT ${of("n")} AS "n", p."memberUntil" FROM json_each(?2) r JOIN "customer" p ON p."id" = ${SAME}`)
-        .bind(tenantId, JSON.stringify(people)),
+        .prepare(
+          `SELECT ${of("n")} AS "n", p."id", p."email", p."memberUntil", p."importId" IS ?3 AS "isNew"
+           FROM json_each(?2) r JOIN "customer" p ON p."id" = ${SAME}`,
+        )
+        .bind(tenantId, JSON.stringify(people), runs[0] ?? ""),
     ]);
     return {
       own: z.array(ownBooking).parse(own?.results),
@@ -254,8 +279,8 @@ export const importUseStore = (db: D1Database) => ({
   },
 
   /**
-   * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目を返す。お客さんは、スタッフが入れる予約と同じ見分け方で結び、
-   * いなければ足す（もういる人の名前と連絡先は変えない）。予約の ID を、回と行目から決めるので、送り直しても二重に入らない。rows どうしが
+   * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目を返す。お客さんは、確かめたときに結んだ人（customerId）にし、
+   * いなければ足す（前からいる人の名前と連絡先は変えない）。予約の ID を、回と行目から決めるので、送り直しても二重に入らない。rows どうしが
    * 重なっていれば（先に除いておく）、1 件も入れない
    */
   addBookings: async (
@@ -268,10 +293,11 @@ export const importUseStore = (db: D1Database) => ({
   ) => {
     const at = now.toISOString();
     const saved = await withNewCode(() => {
-      const sent = JSON.stringify(rows.map((row) => ({ ...row, who: whoOf(row), code: newCode("court") })));
+      const sent = JSON.stringify(rows.map((row) => ({ ...row, code: newCode("court") })));
       const options = [JSON.stringify(fees), Number(showTeam), Number(noReminder)];
       return unlessTaken(db, [
         startRun(db, "bookings", tenantId, run, now),
+        db.prepare(FILL_EMAILS).bind(tenantId, sent, run),
         db.prepare(ADD_CUSTOMERS).bind(tenantId, sent, run, at),
         db.prepare(ADD_BOOKINGS).bind(tenantId, sent, run, at, ...options),
         recordIfChanged(db, "booking.import", actor, run, now, { detail: " 件", detailSql: "changes() || ?" }),
@@ -282,7 +308,7 @@ export const importUseStore = (db: D1Database) => ({
         ),
       ]);
     });
-    return enteredIn(run, saved?.[2]?.results);
+    return enteredIn(run, saved?.[3]?.results);
   },
 
   /** addBookings と同じ。休業は、使う面ごとに 1 行を入れ、1 面でもふさがっていれば、その行は入れない */
