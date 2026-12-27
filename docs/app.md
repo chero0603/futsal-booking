@@ -14,7 +14,8 @@
 
 - **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版> (<タブのはじめの画面のパス>)` を付けます（`app/src/server.ts` の `appName`）。ログアウトの後などに、ほかのタブの画面を出さないためです（`src/http/in-app.ts` の `tabHome`）。権限の判断には使いません（使う所は `docs/security.md`）
 - **画面からアプリへの知らせと頼み**: `src/client/app.client.js` と、開いた画面のアドレスを知らせる `opened.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです。スマホの機能を使うボタンには、頼みの中身を `data-app` に書きます
-- **読み直し**: ほかのタブで予約やログインなどを終えた後と、日付（日本時間）が変わってからアプリに戻ったときは、前に出した画面を読み直します（前の日の画面には、当日の受付の入口が無いため）。打ちかけの画面は、次に開くまで待ちます（`app/src/stale.ts`）。読み直す前に、サーバーに届くかを 5 秒まで確かめます。届かないか、その間に打つか、ほかの画面へ進んだら、前に出した画面を残し、次に開いたときにまた試します（ログアウトした後だけは、前の人の内容を残さないように、いつでも読み直す）
+- **読み直し**: ほかのタブで予約やログインなどを終えた後と、日付（日本時間）が変わってからアプリに戻るか、ほかのタブから移ったときは、前に出した画面を読み直します（前の日の画面には、当日の受付の入口が無いため。同じタブを見続けている間は、日付が変わっても、そのまま）。打ちかけの画面は、次に開くまで待ちます（`app/src/stale.ts`）。読み直す前に、サーバーに届くかを 5 秒まで確かめます。届かないか、その間に打つか、ほかの画面へ進んだら、前に出した画面を残し、次に開いたときにまた試します。リンクを押して、次の画面を待つ間（10 秒まで）も読み直しません
+- **ログアウトの後**: ログアウト・退会・会員登録の取り消しなどで本人でなくなったら、4 つのタブとも、打ちかけでも圏外でも、WebView を作り直して、戻る履歴ごと捨てます。読み直すだけでは、iPhone で画面の端からなぞって戻ると、前の人の画面の絵が見えるためです
 - **依存**: `app/` は、直下とは別の `package.json` を持ちます。直下の依存は増えません。検査は、直下の `npm run check` に入っています
 - **通知**: いつ、だれに、何を送るかは、サーバーが決めます（`src/infra/notification-outbox.ts`、`src/domain/push.ts`）。アプリは、スマホの許可を求めて、送り先の番号を画面に渡し（`app/src/push.ts`）、通知を押したときに、その画面をタブに開きます（`app/src/app/_layout.tsx`。アプリを閉じていたときは `app/src/app/+native-intent.ts`。開ける画面は `app/src/links.ts` の `linkOf`）
 
@@ -87,9 +88,9 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
    npx expo run:ios --device
    ```
 
-   署名の証明書が無いと言われたら、`npx expo prebuild --platform ios` の後、`app/ios/app.xcworkspace` を Xcode で開き、「Signing & Capabilities」の Team で自分の Personal Team を選んで、もう一度行います。
+   署名の証明書が無いと言われたら、`npx expo prebuild --platform ios` の後、`app/ios/app.xcworkspace` を Xcode で開き、「Signing & Capabilities」の Team で自分の Personal Team を選んで、もう一度行います。証明書が「無効」のままなら、Mac の「キーチェーンアクセス」で「Apple Worldwide Developer Relations Certification Authority」（Apple の中間証明書）を見ます。期限の切れたものしか無ければ、[Apple のページ](https://www.apple.com/certificateauthority/)の「Worldwide Developer Relations - G3」を開いて入れます。
 
-3. iPhone の「設定 → 一般 → VPN とデバイス管理」で、自分の Apple ID を信頼してから開きます
+3. iPhone の「設定 → 一般 → VPN とデバイス管理」で、自分の Apple ID を信頼してから開きます。信頼する前は、2 のコマンドが、アプリを入れた後、起動の失敗で終わりますが、作り直しは要りません（4 から続ける）
 4. 次からは、`cd app && npx expo start`（`--localhost` は付けない）でつながります
 
 無料の Apple ID で入れたアプリは、7 日で開けなくなります。2 をもう一度行います。
@@ -142,15 +143,19 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
    ```bash
    # app/ で。D は写し。画像がまだ無ければ、仮のものを置く
    D=$(mktemp -d) && cp -R app.config.ts store.ts package.json src assets "$D" && ln -s "$PWD/node_modules" "$D/node_modules" && cd "$D"
-   for i in icon logo; do [ -f assets/$i.png ] || sips -z 1024 1024 assets/notification.png --out assets/$i.png; done
+   [ -f assets/logo.png ] || sips -z 1024 1024 assets/notification.png --out assets/logo.png
+   # icon.png は、透けていると作れないので、JPEG を通す
+   [ -f assets/icon.png ] || { sips -s format jpeg assets/logo.png --out icon.jpg && sips -s format png icon.jpg --out assets/icon.png; }
    APP_VARIANT=production STORE_APP_NAME=みほん STORE_APP_ID=jp.co.example.futsal STORE_COLOR=#0b5d3b EXPO_PUBLIC_SERVER_URL=https://example.com npx expo prebuild --no-install
    plutil -p ios/*/Info.plist | grep -E 'UsageDescription|Bonjour|NonExempt'
    plutil -extract NSAppTransportSecurity xml1 -o - ios/*/Info.plist
+   plutil -extract CFBundleURLTypes json -o - ios/*/Info.plist; echo
+   grep android:scheme android/app/src/main/AndroidManifest.xml
    grep -rn usesCleartextTraffic android/app/src/main
    open ios/*/Images.xcassets/SplashScreenLogo.imageset/image@3x.png
    ```
 
-   `open` で出る起動画面の絵は、背景が透けています（透けていなければ、`logo.png` を直す。作る前には、透過を入れられる形かだけを確かめる）。文字で出るのは、カメラと位置情報の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定です。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
+   `open` で出る起動画面の絵は、背景が透けています（透けていなければ、`logo.png` を直す。作る前には、透過を入れられる形かだけを確かめる）。文字で出るのは、カメラと位置情報の文と、`ITSAppUsesNonExemptEncryption`（false）と、`NSAllowsArbitraryLoads`（false）だけの通信の設定と、アプリを開ける URL の形です。URL の形は、iPhone が `futsalbooking` とアプリの ID、Android が `futsalbooking` と、ブラウザがあるかを調べる `https` で、開発用の `exp+` で始まるものは出ません。最後の `grep` には、何も出ません（`android/app/src/` の `debug` と `debugOptimized` に残る `usesCleartextTraffic` は、ストア用には入らない）
 
 ## ストアの審査に出すとき
 
