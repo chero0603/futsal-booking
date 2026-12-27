@@ -114,13 +114,9 @@ export function memberChange(before: string | null, after: string | null) {
   return before === after ? "" : `${text(before)} → ${text(after)}`;
 }
 
-/**
- * 書き出すお客さんの CSV の見出し。取り込みで、書き出したファイルだと分かるように（import.ts の isWritten）、ひな形の「名前」と変える（ひな形には、
- * ほかのサービスの名簿の値も書かれるため）
- */
-export const EXPORTED_HEADINGS = ["お名前", "電話番号", "メールアドレス", "メンバーの期限"];
-/** 書き出すお客さんの CSV。1 人は、見出しの順の値（無ければ空）。そのまま取り込める */
-export const customersCsv = (people: string[][]) => csvFile([EXPORTED_HEADINGS, ...people]);
+/** 書き出すお客さんの CSV。1 人は、見出しの順の値（無ければ空）。取り込みのひな形と同じ見出しなので、そのまま取り込める */
+export const customersCsv = (people: string[][]) =>
+  csvFile([["名前", "電話番号", "メールアドレス", "メンバーの期限"], ...people]);
 
 const NOTE_FIELDS = ["note", "caution"] as const satisfies (keyof CustomerNote)[];
 

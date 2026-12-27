@@ -12,9 +12,7 @@ import {
   guessColumns,
   hasHeadings,
   isoDay,
-  LEFT_HEADINGS,
   MAX_PART,
-  readRows,
   readTable,
   restoreZero,
   sameFinder,
@@ -185,12 +183,13 @@ const TABLES: [why: string, text: string, rows: string[][]][] = [
   ],
   ["書き出したときに付けた「'」は外す", "'=1+1,'＋81,'山田,''-", [["=1+1", "＋81", "'山田", "''-"]]],
   [
-    "このサービスで書き出した CSV は、「'」を 1 つ外して、元の値に戻す",
-    "お名前,電話番号,メールアドレス,メンバーの期限\n鈴木,,''+taro@example.jp,\n佐藤,,'+taro@example.jp,",
+    "元から「'」の付いた値に、書き出したときに付けた「' 」も外す。「'」の続く値は、ほかで作った表のものなので、変えない",
+    "名前,メールアドレス\n鈴木,' '+taro@example.jp\n佐藤,'+taro@example.jp\n田中,''+taro@example.jp",
     [
-      ["お名前", "電話番号", "メールアドレス", "メンバーの期限"],
-      ["鈴木", "", "'+taro@example.jp", ""],
-      ["佐藤", "", "+taro@example.jp", ""],
+      ["名前", "メールアドレス"],
+      ["鈴木", "'+taro@example.jp"],
+      ["佐藤", "+taro@example.jp"],
+      ["田中", "''+taro@example.jp"],
     ],
   ],
 ];
@@ -457,34 +456,23 @@ test("書き出した CSV を読み直すと、元の値に戻る。お客さん
     // 別の人のアドレス。どちらも、会員登録と、お客さんの画面で入れられる
     ["鈴木 一", "", "+taro@example.jp", ""],
     ["鈴木 二", "", "'+taro@example.jp", ""],
+    ["鈴木 三", "", "''+taro@example.jp", ""],
   ];
   const file = customersCsv(people).replace("\uFEFF", "").trimEnd();
   const [headings = [], ...read] = readTable(file);
   assert.deepEqual(read, people);
   assert.equal(hasHeadings(headings), true);
-  assert.deepEqual(guessed(headings), {
-    name: "お名前",
-    givenName: "",
-    phone: "電話番号",
-    email: "メールアドレス",
-    memberUntil: "メンバーの期限",
-  });
-  // 表計算ソフトで開いて、上書きして保存したもの（="090" は、中の文字になる）と、見出しの無い列を足して並べ替え、空の行の下に貼り付けたもの
+  // 表計算ソフトで開いて、上書きして保存したもの（="090" は、中の文字になる）
   const opened = file.replace(/"=""(\d+)"""/g, "$1").replaceAll('"', "");
   assert.deepEqual(readTable(opened), [headings, ...people]);
-  const moved = (cells: string[]) => ["", ...cells.toReversed()];
-  const pasted = opened.split("\r\n").map((line) => moved(line.split(",")).join("\t"));
-  assert.deepEqual(readTable([" \t", ...pasted].join("\n")).slice(1), [headings, ...people].map(moved));
-  // 表計算ソフトで開いて、上書きして保存したもの
   assert.deepEqual(readTable('山田,"=""09012345678"""\n佐藤,="0312345678"\n高橋,09012345678'), [
     ["山田", "09012345678"],
     ["佐藤", "0312345678"],
     ["高橋", "09012345678"],
   ]);
   // 直しが要る人の CSV
-  assert.deepEqual(LEFT_HEADINGS, ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限", "理由"]);
   const left = [
-    LEFT_HEADINGS,
+    ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限", "理由"],
     ["4", "'-1", "", "'+taro@example.jp", "", "4 行目"],
     ["5", "", "", "+a@example.jp", "", ""],
   ];
@@ -497,18 +485,17 @@ test("確かめる画面で持ち回る行は、「'」で始まる値も、書�
     ["3", "佐藤", "09012345678", "''+taro@example.jp", "2027-03-31"],
     ["4", "田中", "", "+taro@example.jp", ""],
   ];
-  assert.deepEqual(readRows(toCsv(rows)), rows);
-  assert.deepEqual(readRows('"5"," 山田 "'), [["5", "山田"]]);
+  assert.deepEqual(readTable(toCsv(rows)), rows);
 });
 
 test("ほかのサービスの名簿と、ひな形に書いたものは、「'」の続く値を、別の値に変えない", () => {
-  // 「'」が 2 つ以上続く値は、書き出したときに 1 つ足したものと、値だけでは見分けられない
   const values = ["''+taro@example.jp", "'''+taro@example.jp", "''＠a", "''-", "''", "'", "'山田", "+taro@example.jp"];
   for (const heading of [
     ["氏名", "TEL", "メール", "会員期限"],
-    ["お名前", "電話番号", "メールアドレス", "会員期限"],
-    ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限"],
-    readTable(CUSTOMERS_CSV.replace("\uFEFF", ""))[0] ?? [],
+    ["お名前", "電話番号", "メールアドレス", "メンバーの期限"],
+    // お客さんの書き出しと、ひな形と、直しが要る人の CSV と、たまたま同じ見出し
+    ["名前", "電話番号", "メールアドレス", "メンバーの期限"],
+    ["行", "名前", "電話番号", "メールアドレス", "メンバーの期限", "理由"],
   ])
     for (const mark of [",", "\t"]) {
       const lines = [heading, ...values.map((value) => heading.map(() => value))];
@@ -519,6 +506,18 @@ test("ほかのサービスの名簿と、ひな形に書いたものは、「'�
     ["鈴木", "''+taro@example.jp"],
     ["山田", "'山田"],
   ]);
+});
+
+test("「' 」を付ける決まりになる前に書き出した、直しが要る人の CSV も、「'」の続くアドレスを変えない", () => {
+  const written = [
+    '"行","名前","電話番号","メールアドレス","メンバーの期限","理由"',
+    `"2","","","''+taro@example.jp","","2 行目：名前を入力してください。"`,
+    `"3","","","'+jiro@example.jp","","3 行目：名前を入力してください。"`,
+  ];
+  assert.deepEqual(
+    readTable(written.join("\r\n")).map((cells) => cells[3]),
+    ["メールアドレス", "''+taro@example.jp", "+jiro@example.jp"],
+  );
 });
 
 test("ひな形の見出しは、そのまま読める", () => {

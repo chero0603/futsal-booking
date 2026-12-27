@@ -407,7 +407,7 @@ test("今月で期限が切れるメンバーだけを出せる。今日から�
 
 // ---------- CSV に書き出す ----------
 
-const HEADINGS = "お名前,電話番号,メールアドレス,メンバーの期限";
+const HEADINGS = "名前,電話番号,メールアドレス,メンバーの期限";
 /** 返ってきた CSV の、見出しと行（値は「,」でつなぐ） */
 function fileOf({ status, headers, text }: Awaited<ReturnType<Tab["get"]>>) {
   assert.deepEqual([status, headers.get("content-type")], [200, "text/csv; charset=utf-8"]);

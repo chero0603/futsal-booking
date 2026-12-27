@@ -471,6 +471,13 @@ test("「'」で始まるアドレスは、ほかのサービスの名簿から�
   await send(tab, confirm, "run", { ...AGREED, "4-email": "'+taro@example.jp" });
   assert.deepEqual(emails(), ["''+taro@example.jp", "'''+taro@example.jp", "'+taro@example.jp"]);
 
+  // 見出しが、このサービスで書き出した CSV と、たまたま同じ名簿
+  for (const heading of ["名前", "お名前"]) {
+    const sent = `${heading},電話番号,メールアドレス,メンバーの期限\n佐藤,,''+${heading.length}@example.jp,`;
+    await send(tab, await checked(tab, sent), "run", AGREED);
+    assert.deepEqual(emails().at(-1), `''+${heading.length}@example.jp`);
+  }
+
   // 名前が無くて残した人を、CSV に書き出し、名前を入れて取り込み直す
   const nameless = await checked(tab, `${HEADINGS}\t\t''+jiro@example.jp\t\n`);
   const [, left = ""] = /form="left" name="left" value="([^"]*)"/.exec(nameless.text) ?? [];
