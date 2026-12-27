@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.ts";
 import { type FieldRule, normalizeField } from "../domain/fields.ts";
+import { MAX_MEMO, MAX_NOTE } from "../domain/ledger.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
 import { checkSendableEmail, CUSTOMER_NAME, errorOn, type FieldError, FIELDS, TEAM_NAME } from "./fields.ts";
@@ -56,17 +57,17 @@ const limited = (label: string, max: number) =>
     if (message) ctx.addIssue({ code: "custom", message });
   });
 
+const oneLine = (v: string) => v.trim().replace(/\s+/g, " ");
 /** 1 行の文。省いてよい欄 */
-export const optionalLine = (label: string, max: number) =>
-  field.transform((v) => v.trim().replace(/\s+/g, " ")).pipe(limited(label, max));
+export const optionalLine = (label: string, max: number) => field.transform(oneLine).pipe(limited(label, max));
 
 /** 1 行の文。必ず入れる欄 */
 export const line = (label: string, max: number) =>
   optionalLine(label, max).pipe(z.string().min(1, `${label}を入力してください。`));
 
+const lines = (v: string) => v.replace(/\r\n?/g, "\n").trim();
 /** 改行を含む文章。省いてよい欄 */
-export const paragraph = (label: string, max: number) =>
-  field.transform((v) => v.replace(/\r\n?/g, "\n").trim()).pipe(limited(label, max));
+export const paragraph = (label: string, max: number) => field.transform(lines).pipe(limited(label, max));
 
 /** 整数。全角の数字も受け取る */
 export const integer = (label: string, min: number, max: number) =>
@@ -123,6 +124,7 @@ export const checked = field.transform((v) => v === "1");
 /** 固定電話も受け付ける電話番号の、誤りの文 */
 export const PHONE_ERROR = "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。";
 const DAY = z.iso.date();
+type Rule = { normalize: (value: string) => string; problem: (v: string) => string | null };
 /**
  * お客さんの欄の、整形と、整形した値を受け付けないわけ（受け付けるなら null）。電話番号は、固定電話も受け付け、数字だけにそろえる。
  * フォームでは、下の customerName などで確かめる。名簿の取り込みでは、これをじかに使う（100 人分を zod に通すと、CPU の上限に近づくため）
@@ -148,7 +150,13 @@ export const CUSTOMER_RULES = {
     problem: (v) =>
       !v || DAY.safeParse(v).success ? null : "メンバーの期限は、2027/3/31 のような日付で入力してください。",
   },
-} satisfies Record<string, { normalize: (value: string) => string; problem: (v: string) => string | null }>;
+} satisfies Record<string, Rule>;
+/** CUSTOMER_RULES と同じ。予約と休業の取り込みで、台帳の欄（どれも省いてよい）と同じに確かめる */
+export const USE_RULES = {
+  teamName: { normalize: oneLine, problem: (v) => lineProblem(TEAM_NAME.label, TEAM_NAME.maxlength, v) },
+  memo: { normalize: lines, problem: (v) => lineProblem("メモ", MAX_MEMO, v) },
+  note: { normalize: oneLine, problem: (v) => lineProblem("理由", MAX_NOTE, v) },
+} satisfies Record<string, Rule>;
 const customerField = (id: keyof typeof CUSTOMER_RULES) =>
   field.transform(CUSTOMER_RULES[id].normalize).superRefine((v, ctx) => {
     const message = CUSTOMER_RULES[id].problem(v);

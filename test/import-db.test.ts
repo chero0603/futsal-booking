@@ -878,6 +878,7 @@ test("回を取り消すと、予約が 0 円で取り消され、枠が空き�
   await f.enter([slot(2, { courtId: "C" })], { run: "r2" });
   await f.shut([closed(2, { courtIds: ["C"], ...span(h(8), h(9)) })], { run: "r3" });
   assert.deepEqual(await f.count(), { kind: "bookings", canceled: false, count: 3, kept: 0 });
+  assert.equal((await f.imports.find("t1", RUN))?.lines, 3);
   await f.undo("bookings");
   assert.deepEqual(f.booked(), [
     ["r1-2", "A", "canceled"],
@@ -969,6 +970,7 @@ test("休業の回を取り消すと、休業が消える。直した休業は�
   const one = (await f.uses.closure("t1", "r1-2-B")) ?? assert.fail();
   assert.equal(await f.uses.move("t1", one, { ...one, note: "直した" }, log()), "changed");
   assert.deepEqual(await f.count(), { kind: "closures", canceled: false, count: 4, kept: 1 });
+  assert.equal((await f.imports.find("t1", RUN))?.lines, 2, "面でなく、表の行の数");
   await f.undo("closures");
   assert.deepEqual(
     f.used().filter(([id]) => String(id).startsWith("r1")),

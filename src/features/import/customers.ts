@@ -3,11 +3,11 @@ import { memberLabel } from "../../domain/customer.ts";
 import { COLUMNS, guessColumns, hasHeadings, toCsv } from "../../domain/import.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { staffActor } from "../../http/actor.ts";
-import { errorOn } from "../../http/fields.ts";
 import { lineField } from "../../http/views/fields.ts";
 import {
   type Checked,
   checkRows,
+  contactColumns,
   isRestored,
   listOf,
   peopleOf,
@@ -17,7 +17,7 @@ import {
   seenOf,
   sortOut,
 } from "./people.ts";
-import type { SheetOf } from "./sheet.ts";
+import { reasonOf, type SheetOf } from "./sheet.ts";
 
 const FIELDS = [
   { id: "name", label: "名前" },
@@ -39,10 +39,7 @@ const fixOf = ({ row, errors, isTwin }: Checked) => {
   };
 };
 /** 書き出す CSV の 1 行。最後に、理由を付ける */
-const leftOf = ({ row, errors }: Checked) => [
-  ...listOf([row]).flat(),
-  [...new Set(errors.map((e) => e.message))].join(" "),
-];
+const leftOf = ({ row, errors }: Checked) => [...listOf([row]).flat(), reasonOf(errors)];
 const lineOf = ({ person: { name, phone, email, memberUntil } }: Checked, today: string) =>
   [name, phone, email, memberUntil && memberLabel(memberUntil, today)].filter(Boolean).join("　");
 
@@ -55,7 +52,11 @@ function countsOf({ bad, entered, known, fresh, changed }: ReturnType<typeof sor
   return [
     { id: "total", label: "表の人数", count: people.length + others + bad.length },
     { id, label, count: people.length },
-    { id: "restored", label: `${label}のうち、電話番号の先頭の 0 を補った人`, count: people.filter(isRestored).length },
+    {
+      id: "restored",
+      label: `${label}のうち、電話番号の先頭の 0 を補った人`,
+      count: people.filter(({ row, person }) => isRestored(row.phone, person)).length,
+    },
     {
       id: "noPhone",
       label: `${label}のうち、電話番号の無い人（メールアドレスだけの登録）`,
@@ -76,28 +77,27 @@ function countsOf({ bad, entered, known, fresh, changed }: ReturnType<typeof sor
 export const customers: SheetOf<Row> = {
   path: "customers",
   menu: "/customers",
+  lacks: () => null,
+  groupsOf: () => [],
   words: {
     title: "お客さんの名簿を取り込む",
     unit: "人",
     one: "人",
+    about: "名簿",
     table: "名簿",
     row: "お客さん",
     hint: "エクセルなどの表で、見出しの行から最後の行までを選んでコピーし、下の欄に貼り付けてください。名前のほかに、電話番号かメールアドレスが要ります。",
     nothing: "取り込む人がいません。",
+    consent: true,
     fixing: "電話番号とメールアドレスは、どちらかがあれば、もう一方は空にできます。",
   },
   columns: COLUMNS,
   guess: guessColumns,
   isHeading: hasHeadings,
-  columnErrors: (sent) => [
-    ...errorOn("name", sent["name"] ? null : "名前の列を選んでください。"),
-    ...errorOn(
-      "phone",
-      sent["phone"] || sent["email"] ? null : "電話番号かメールアドレスの、どちらかの列を選んでください。",
-    ),
-  ],
-  headings: FIELDS.map(({ label }) => label),
+  columnErrors: contactColumns,
+  headings: [...FIELDS.map(({ label }) => label), "理由"],
   rowsOf: peopleRows,
+  nameIn: () => "",
   async partOf(c, o, { rows, sent, runs, done }) {
     const store = c.var.store.imports;
     const checked = checkRows(rows, sent["seen"]);
@@ -117,6 +117,8 @@ export const customers: SheetOf<Row> = {
       counts: countsOf(sorted, done),
       fixes: bad.map(fixOf),
       different: different.map(({ n, id }) => ({ n, href: `${list}/${id}` })),
+      notes: [],
+      options: "",
       lists: [{ id: "", label: "新しく入る人を見る", texts: fresh.map((v) => lineOf(v, today)) }],
       back: { href: list, label: "お客さんの一覧に戻る" },
     };

@@ -6,69 +6,29 @@ import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
 import type { App } from "./app.ts";
 import { addStaff, keeps, MINUTE, OWNER, rows, screen, staffTab, type Tab } from "./flows.ts";
+import {
+  AGREED,
+  COLUMNS_HEADING,
+  main,
+  pasted,
+  runOf,
+  RUNS,
+  sender,
+  sentOf,
+  sums,
+  unescape,
+  type Values,
+} from "./importing.ts";
 import { names, opened, plain, TOP } from "./ledger.ts";
 
 const PATH = `${TOP}/import/customers`;
-const RUNS = `${TOP}/import/runs/`;
 const LIST = `${TOP}/customers`;
-type Res = Awaited<ReturnType<Tab["get"]>>;
-type Values = Record<string, string>;
-
-const unescape = (value: string) =>
-  value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
-/** 画面の、名簿を送るフォームの欄を、ブラウザが送るとおりに（印の無い確認欄は、送らない。改行は CRLF） */
-function sentOf(html: string): Values {
-  const form = /<form [^>]*data-(?:import|again)>(.*?)<\/form>/s.exec(html)?.[1] ?? assert.fail("フォームが無い");
-  const inputs = [...form.matchAll(/<input ([^>]*)>/g)]
-    .map(([, attributes = ""]) => attributes)
-    .filter((attributes) => !/type="checkbox"/.test(attributes) || / checked/.test(attributes));
-  const of = (attributes: string, name: string) => new RegExp(`(?:^| )${name}="([^"]*)"`).exec(attributes)?.[1];
-  const selects = [...form.matchAll(/<select id="(\w+)".*?<\/select>/gs)].map(
-    ([select, id = ""]) => [id, /<option value="(\d*)" selected/.exec(select)?.[1] ?? ""] as const,
-  );
-  const areas = [...form.matchAll(/<textarea id="(\w+)"[^>]*>(.*?)<\/textarea>/gs)].map(
-    ([, id = "", value = ""]) => [id, value] as const,
-  );
-  const fields = inputs.flatMap((attributes) => {
-    const name = of(attributes, "name");
-    return name ? [[name, of(attributes, "value") ?? ""] as const] : [];
-  });
-  return Object.fromEntries(
-    [...fields, ...selects, ...areas].map(([name, value]) => [name, unescape(value).replace(/\r?\n/g, "\r\n")]),
-  );
-}
-/** 画面の欄を over のとおりに直して、do のボタンを押す */
-const send = (tab: Tab, page: Res, action: string, over: Values = {}) => {
-  assert.match(page.text, new RegExp(`name="do" value="${action}"`));
-  return tab.post(PATH, { ...sentOf(page.text), ...over, do: action });
-};
+const send = sender(PATH);
 /** 表を貼り付けて、確認の画面まで進む */
-async function checked(tab: Tab, text: string) {
-  const columns = await send(tab, await tab.get(PATH), "columns", { text });
-  assert.equal(screen(columns).heading, "どの列に、何が入っていますか");
-  return send(tab, columns, "check");
-}
-const AGREED = { agreed: "1" };
+const checked = async (tab: Tab, text: string) => send(tab, await pasted(tab, PATH, text), "check");
 /** TABLE の見出しから選ばれる列 */
 const MATCHED = { name: "0", givenName: "", phone: "1", email: "2", memberUntil: "3" };
-/** 確認か結果の画面に出ている人数 */
-const sums = (html: string) =>
-  Object.fromEntries(
-    [...html.replace(/<div [^>]*hidden>.*?<\/div>/gs, "").matchAll(/<b data-sum="(\w+)">(\d+)<\/b>/g)].map(
-      ([, id = "", n]) => [id, Number(n)],
-    ),
-  );
 const saved = (app: App) => rows(app, "customer", "name", "phone", "email", "memberUntil");
-/** 回を取り消す画面 */
-const runOf = (html: string) =>
-  new RegExp(`<a href="(${RUNS}[\\w-]+)" target="_blank">`).exec(html)?.[1] ?? assert.fail("回が無い");
-const main = (html: string) => plain(/<h1.*<\/main>/s.exec(html)?.[0] ?? assert.fail("画面が無い"));
-
 const HEADINGS = "お客様名\tTEL\tメール\t会員期限\n";
 const TABLE = `${HEADINGS}山田 太郎\t9012345678\t\t2027/3/31
 佐藤 花子\t\thanako@example.jp\t
@@ -518,7 +478,7 @@ test("見出しのほかに人のいない表を、見出しと選んで進む�
     ["代表者名", "1"],
   ] as const) {
     const columns = await send(tab, start, "columns", { text });
-    assert.equal(screen(columns).heading, "どの列に、何が入っていますか");
+    assert.equal(screen(columns).heading, COLUMNS_HEADING);
     const res = await keeps(app, () => send(tab, columns, "check", { skip, name: "0", phone: "0" }));
     const { status, heading, errors } = screen(res);
     assert.deepEqual([status, heading, errors], [400, "お客さんの名簿を取り込む", { text: NOBODY }]);

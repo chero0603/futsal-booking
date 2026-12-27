@@ -14,7 +14,8 @@ import {
   valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
-import type { Words } from "./sheet.ts";
+import type { NameField } from "./names.ts";
+import type { NameGroup, Words } from "./sheet.ts";
 
 const hidden = (name: string, value: string) => html`<input type="hidden" name="${name}" value="${value}">`;
 /** action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文 */
@@ -34,11 +35,15 @@ ${run ? html`<p data-entered hidden>ここまでに、<span data-least>少なく
 <button type="button" class="btn" data-resume>続ける</button>
 </div>`;
 
-/** データを渡す */
-export const dataBody = (
-  v: Filled & Links & { max: number; runs: { href: string; at: string; text: string }[] },
-): Html => html`
-<h1>${v.words.title}</h1>
+const KINDS = [
+  { path: "customers", label: "お客さん" },
+  { path: "bookings", label: "予約" },
+  { path: "closures", label: "休業" },
+];
+const TEMPLATE = html`<p>名簿がまだ無ければ、<a href="/assets/customers.csv" download="名簿のひな形.csv">ひな形をダウンロード</a>して、名前などを入れてから、貼り付けてください。</p>`;
+
+/** 表を貼り付ける欄と、CSV を選ぶ欄 */
+const pasteForm = (v: Filled & Links & { max: number }) => html`
 ${errorSummary(v.errors)}
 ${progress(v)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
@@ -52,8 +57,29 @@ ${areaField({
 <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" aria-describedby="file-error"></div>
 <noscript><p class="hint">一度に ${v.max} ${v.words.unit}まで取り込めます。多いときは、分けて貼り付けてください。</p></noscript>
 <button type="submit" name="do" value="columns" class="btn">次へ</button>
-</form>
-<p>名簿がまだ無ければ、<a href="/assets/customers.csv" download="名簿のひな形.csv">ひな形をダウンロード</a>して、名前などを入れてから、貼り付けてください。</p>
+</form>`;
+
+const restart = ({ action }: Pick<Links, "action">) => html`<p><a href="${action}">はじめからやり直す</a></p>`;
+
+/** データを渡す。top は施設の画面のパス、path は取り込むもの、lack は、先に設定で足すもの（あれば、欄の代わりに出す） */
+export const dataBody = (
+  v: Filled &
+    Links & {
+      top: string;
+      path: string;
+      lack: { text: string; href: string } | null;
+      max: number;
+      runs: { href: string; at: string; text: string }[];
+    },
+): Html => html`
+<h1>${v.words.title}</h1>
+<nav class="tabs" aria-label="取り込むもの">${KINDS.map(
+  ({ path, label }) =>
+    html`<a href="${v.top}/import/${path}"${path === v.path ? html` aria-current="page"` : ""}>${label}</a>`,
+)}</nav>
+${v.words.intro ? html`<p>${v.words.intro}</p>` : ""}
+${v.lack ? html`${alert(v.lack.text, "info")}<p><a class="btn" href="${v.lack.href}">設定の「コートと料金」を開く</a></p>` : pasteForm(v)}
+${v.path === "customers" ? TEMPLATE : ""}
 ${
   v.runs.length
     ? html`<section><h2>これまでの取り込み</h2><ul class="rows">${v.runs.map(
@@ -62,13 +88,14 @@ ${
     : ""
 }`;
 
-/** 1 行目が見出しかと、列を合わせる。isHeaded は、見出しの行があるか、text は、貼り付けた表 */
+/** 1 行目が見出しかと、列を合わせる。isHeaded は、見出しの行があるか、text は、貼り付けた表、next は、次に進むボタンの値 */
 export const columnsBody = (
   v: Filled &
     Links & {
       isHeaded: boolean;
       text: string;
       columns: { id: string; label: string; choices: Choice[] }[];
+      next: "names" | "check";
     },
 ): Html => html`
 <h1>どの列に、何が入っていますか</h1>
@@ -78,9 +105,51 @@ ${progress(v)}
 <form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
 ${hidden("text", v.text)}
 ${v.columns.map(({ id, label, choices }) => choiceField({ ...valueOf(v, id), label, choices }))}
+<button type="submit" name="do" value="${v.next}" class="btn">次へ</button>
+</form>
+${restart(v)}`;
+
+/**
+ * 表にある名前を、施設のものに合わせる。kept は、次に渡す表と、選んだ列。分けて送ったときは、スクリプトが data-names のまとまりごとに、
+ * data-name の欄を、同じ名前は 1 つにして集め、行の数（data-rows）を足す。max は、名前がこれより多ければ、列が違うかもしれないと知らせる数
+ */
+export const namesBody = (
+  v: Links & {
+    errors: FieldError[];
+    kept: string[][];
+    max: number;
+    groups: (NameGroup & { fields: NameField[] })[];
+  },
+): Html => {
+  const count = v.groups.reduce((sum, { fields }) => sum + fields.length, 0);
+  const nameField = ({ choices }: NameGroup, { id, label, count: rows, value, none }: NameField) => html`
+<div data-name="${id}" data-rows="${rows ?? ""}">${choiceField({
+    id,
+    label,
+    value,
+    errors: v.errors,
+    hint: rows === null ? undefined : `${rows} 行`,
+    choices: [{ value: "", label: none }, ...choices.map((one) => ({ value: one.id, label: one.name }))],
+  })}</div>`;
+  return html`
+<h1>${v.groups.map(({ label }) => label).join("と")}を合わせてください</h1>
+<p>名前が同じものは、選んであります。選んでいない所を、確かめてください。</p>
+${errorSummary(v.errors)}
+${progress(v)}
+<p class="alert info" data-many="${v.max}"${count > v.max ? "" : html` hidden`}>名前が多いときは、列が違っているかもしれません。前の画面に戻って、確かめてください。</p>
+<form method="post" action="${v.action}" class="stack" autocomplete="off" data-import>
+${v.kept.map(([name = "", value = ""]) => hidden(name, value))}
+${v.groups.map((group) =>
+  groupField({
+    id: `names-${group.id}`,
+    label: group.label,
+    content: html`<div class="stack" data-names="${group.id}">${group.fields.map((field) => nameField(group, field))}</div>`,
+  }),
+)}
 <button type="submit" name="do" value="check" class="btn">次へ</button>
 </form>
-<p><a href="${v.action}">はじめからやり直す</a></p>`;
+${restart(v)}`;
+};
 
 /** 直しが要る行。who は、だれの行か（名前） */
 type Fix = { n: string; who: string; fields: Html[]; errors: FieldError[] };
@@ -96,6 +165,10 @@ export type Part = {
   /** isRare は、0 なら出さないもの */
   counts: { label: string; id: string; count: number; isRare?: boolean }[];
   fixes: Fix[];
+  /** 押す前に知らせること。id は、その数（counts）が 0 なら隠すもの（いつも出すなら空） */
+  notes: { id: string; text: string }[];
+  /** 押す前に選ぶこと。結果の画面では、選んだものを持ち回る欄 */
+  options: Html | "";
   /** この回でもう入っていて、欄の内容と違う行（n 行目）と、入っているものの画面 */
   different: { n: string; href: string }[];
   /** 開いて見る一覧。id は、分けて送ったときに、同じ一覧どうしをまとめるため */
@@ -128,8 +201,8 @@ export const partBody = (
     part: Part;
   },
 ): Html => {
-  const { counts, back } = v.part;
-  const { unit, one, table } = v.words;
+  const { counts, back, notes, options } = v.part;
+  const { unit, one, table, consent } = v.words;
   /** その人数が 0 なら、隠しておくもの（いくつかに分けて送ったときは、足した人数で、スクリプトが決め直す） */
   const when = (id: string) =>
     html`data-when="${id}"${counts.some((sum) => sum.id === id && sum.count) ? "" : raw(" hidden")}`;
@@ -149,24 +222,22 @@ ${hidden("run", v.run.id)}
       : html`<span data-back hidden>前の画面に戻って、確かめてください。</span><noscript>「はじめからやり直す」を押して、確かめてください。</noscript>`
   }</p>
 ${partSection(v.part, v.words)}
+${v.done ? options : ""}
 ${
   v.done
     ? html`${hidden("agreed", "1")}<button type="submit" name="do" value="run" class="btn btn-plain" ${when("bad")}>直した${one}を取り込む</button>
 <p class="alert error" role="alert" data-unsent hidden>欄を直した${one}は、まだ入っていません。先に「直した${one}を取り込む」を押してください。入れずに進むときは、もう一度「続きを確かめる」を押してください。</p>
 <button type="submit" name="do" value="next" class="btn" data-next hidden>続きを確かめる</button>`
     : html`<button type="submit" name="do" value="check" class="btn btn-plain" ${when("bad")}>直した内容で、もう一度確かめる</button>
-${groupField({
-  id: "agree",
-  label: "取り込む前の確認",
-  errors: v.errors,
-  content: checkField({ id: "agreed", label: `この${table}を使う権限があります`, checked: v.agreed }),
-})}
+${notes.map(({ id, text }) => html`<p ${id ? when(id) : ""}>${text}</p>`)}
+${options}
+${consent ? groupField({ id: "agree", label: "取り込む前の確認", errors: v.errors, content: checkField({ id: "agreed", label: `この${table}を使う権限があります`, checked: v.agreed }) }) : ""}
 <button type="submit" name="do" value="run" class="btn">取り込む</button>`
 }
 </form>
 <form method="post" action="${v.action}" id="left" ${when("bad")}><p class="alert error" role="alert" data-unsaved hidden>書き出せませんでした。電波の良い所で、もう一度押してください。ログインから 10 分を過ぎているときは、先に<a href="${v.again}" target="_blank">本人の確認をしてください（新しいタブで開きます）</a>。</p>
 <button type="submit" name="do" value="left" class="btn btn-plain">直しが要る${one}を、CSV に書き出す</button></form>
-${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${back.href}">${back.label}</a></p>` : html`<p><a href="${v.action}">はじめからやり直す</a></p>`}`;
+${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${back.href}">${back.label}</a></p>` : restart(v)}`;
 };
 
 /** ログインから 10 分を過ぎて送られたとき。送られた値（sent）を持ったまま、確かめ直してもらう */
@@ -178,15 +249,15 @@ ${Object.entries(v.sent).map(([name, value]) => hidden(name, value))}
 <button type="submit" class="btn">続ける</button>
 </form>`;
 
-/** 取り込んだ回。count は、入った人数（途中で止まった画面のスクリプトも読む）、action は、取り消せないなら null */
+/** 取り込んだ回。count は、入った行の数（途中で止まった画面のスクリプトも読む）、action は、取り消せないなら null */
 export const runBody = (v: {
   heading: string;
   texts: string[];
   count: number;
   action: string | null;
-  back: string;
+  back: { href: string; label: string };
 }): Html => html`
 <h1>${v.heading}</h1>
 ${v.texts.map((text) => html`<p data-count="${v.count}">${text}</p>`)}
 ${v.action ? html`<form method="post" action="${v.action}"><button type="submit" class="btn btn-danger">この取り込みを取り消す</button></form>` : ""}
-<p><a href="${v.back}">名簿の取り込みに戻る</a></p>`;
+<p><a href="${v.back.href}">${v.back.label}</a></p>`;

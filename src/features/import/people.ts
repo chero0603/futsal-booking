@@ -5,7 +5,7 @@ import { type Imported, isoDay, restoreZero, sameFinder } from "../../domain/imp
 import type { C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { CUSTOMER_RULES } from "../../http/forms.ts";
-import { type Sent, sentRows } from "./sheet.ts";
+import { lineError, type Sent, sentRows } from "./sheet.ts";
 
 const ITEMS = ["name", "phone", "email", "memberUntil"] as const;
 type Item = (typeof ITEMS)[number];
@@ -27,37 +27,59 @@ export const peopleRows = (sent: Sent) =>
   );
 export const listOf = (rows: Row[]) => rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])]);
 
+/** 名前と連絡先の列を選んでいない誤り */
+export const contactColumns = (sent: Sent) => [
+  ...errorOn("name", sent["name"] ? null : "名前の列を選んでください。"),
+  ...errorOn(
+    "phone",
+    sent["phone"] || sent["email"] ? null : "電話番号かメールアドレスの、どちらかの列を選んでください。",
+  ),
+];
+
 const NO_CONTACT = "電話番号かメールアドレスの、どちらかを入力してください。";
+const CONTACT = ["name", "phone", "email"] as const;
+type Contact = { n: string } & Record<(typeof CONTACT)[number], string>;
+/** 名前と連絡先を、お客さんの画面と同じ決まりで読む。電話番号だけは、メールアドレスがあれば、無くてもよい。無い連絡先は空 */
+export function readContact(row: Contact) {
+  const person: Contact = {
+    n: row.n,
+    name: CUSTOMER_RULES.name.normalize(row.name),
+    phone: CUSTOMER_RULES.phone.normalize(restoreZero(row.phone)),
+    email: CUSTOMER_RULES.email.normalize(row.email),
+  };
+  const isLost = !person.phone && !person.email;
+  const errors = CONTACT.flatMap((id) => {
+    const problem = id === "phone" && !person.phone ? null : CUSTOMER_RULES[id].problem(person[id]);
+    return lineError(row.n, id, isLost && id !== "name" ? NO_CONTACT : problem);
+  });
+  return { person, errors };
+}
+/** 表計算ソフトで消えた、電話番号の先頭の 0 を補ったか。phone は、表に書いてあるまま */
+export const isRestored = (phone: string, person: Pick<Contact, "phone">) =>
+  person.phone !== normalizeField("phone", phone);
 
 /** 確かめた行。errors が無ければ、person を入れられる。isTwin は、誤りが、表の前の方の人と同じことだけか */
 export type Checked = { row: Row; person: Imported; errors: FieldError[]; isTwin: boolean };
 
-/** 1 行を、お客さんの画面と同じ決まりで読む。電話番号だけは、メールアドレスがあれば、無くてもよい */
 function readRow(row: Row): Checked {
-  const read = (id: Item, value: string) => CUSTOMER_RULES[id].normalize(value);
-  const person = {
-    n: row.n,
-    name: read("name", row.name),
-    phone: read("phone", restoreZero(row.phone)),
-    email: read("email", row.email),
-    memberUntil: read("memberUntil", isoDay(row.memberUntil)),
+  const { person, errors } = readContact(row);
+  const { normalize, problem } = CUSTOMER_RULES.memberUntil;
+  const memberUntil = normalize(isoDay(row.memberUntil));
+  return {
+    row,
+    person: { ...person, email: person.email || null, memberUntil: memberUntil || null },
+    errors: [...errors, ...lineError(row.n, "memberUntil", problem(memberUntil))],
+    isTwin: false,
   };
-  const isLost = !person.phone && !person.email;
-  const errors = ITEMS.flatMap((id) => {
-    const problem = id === "phone" && !person.phone ? null : CUSTOMER_RULES[id].problem(person[id]);
-    const message = isLost && (id === "phone" || id === "email") ? NO_CONTACT : problem;
-    return errorOn(`${row.n}-${id}`, message && `${row.n} 行目：${message}`);
-  });
-  const { email, memberUntil } = person;
-  return { row, person: { ...person, email: email || null, memberUntil: memberUntil || null }, errors, isTwin: false };
 }
 
 const ONE_ONLY = "同じ人なら、このままで、1 人だけ入ります。";
 /** その行が、同じ表の at 行目の人と同じだという誤り。byEmail は、アドレスが同じか（違えば、名前と電話番号が同じ） */
 const twinError = (n: string, at: string, byEmail: boolean) =>
-  errorOn(
-    `${n}-${byEmail ? "email" : "phone"}`,
-    `${n} 行目：${at} 行目の人と、${byEmail ? "メールアドレス" : "名前と電話番号"}が同じです。${ONE_ONLY}`,
+  lineError(
+    n,
+    byEmail ? "email" : "phone",
+    `${at} 行目の人と、${byEmail ? "メールアドレス" : "名前と電話番号"}が同じです。${ONE_ONLY}`,
   );
 
 /**
@@ -87,9 +109,6 @@ export const readable = (checked: Checked[]) =>
 /** 入れられる人を、表の次の分を確かめるときに渡す形にする（空白を除いた名前と連絡先には、タブも改行も入らない） */
 export const seenOf = (good: Imported[]) =>
   good.map(({ n, phone, name, email }) => [n, phone, bareName(name), email ?? ""].join("\t")).join("\n");
-
-/** 表計算ソフトで消えた、電話番号の先頭の 0 を補ったか */
-export const isRestored = ({ row, person }: Checked) => person.phone !== normalizeField("phone", row.phone);
 
 type Registered = Awaited<ReturnType<C["var"]["store"]["imports"]["registered"]>>[number];
 /** 取り込んだ人の ID（回-行目）から、行目を引く。会員の行にまとまった人は、ほかの ID になっているので、null */
