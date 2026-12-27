@@ -207,7 +207,7 @@ ${otherText(v.others.caution)}
 ${areaField({
   ...valueOf(v, "note"),
   label: "メモ",
-  hint: `この画面にだけ出ます。${MAX_NOTE} 文字まで。`,
+  hint: `お客さんの画面にだけ出ます。${MAX_NOTE} 文字まで。`,
   maxlength: MAX_NOTE,
 })}
 ${otherText(v.others.note)}
