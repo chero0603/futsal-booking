@@ -70,6 +70,17 @@ export function assertSafe({ headers }: Response, secure: boolean, personal: str
   assert.deepEqual(shownIn(linesOf(headers).join("\n"), personal), [], "応答のヘッダーに出ている");
 }
 
+/**
+ * 応答の本文 body に、確認コード codes を出さない。断った画面が、打ったコードを欄に戻すのは正しい動きなので、その要求で送ったもの
+ * （sent。アドレスと、フォームか JSON の中身）は除く。アドレスの形（%2F604800）の %xx は、空白にして探す（名前などの自由な文に
+ * 「100%ab」のような並びが入ると、元の文字に戻せないため）
+ */
+function assertNoCode(body: string, codes: string[], sent: string) {
+  const shown = new Set(body.replace(/%[\da-f]{2}/gi, " ").match(/\b\d{6,}\b/g));
+  const leaked = codes.filter((code) => shown.has(code) && !sent.includes(code));
+  assert.deepEqual(leaked, [], "応答の本文に、その要求で送っていない確認コードが出ている");
+}
+
 /** 送信方法 console が出すメール */
 const MAIL = /^\[mail\] to=(.*)\n\[mail\] subject=(.*)\n([\s\S]*)$/;
 
@@ -196,15 +207,19 @@ export function startApp(
     settle: async () => {
       await Promise.all(background.splice(0));
     },
-    /** ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe で確かめる */
+    /** ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe と assertNoCode で確かめる */
     browser: (origin = new URL(bindings.config.baseUrl).origin) =>
       browser(
         origin,
-        async (req) => {
+        async (req, sent) => {
           personal();
           const res = await handle(req, bindings, context, createLogger("http"));
-          assertSafe(res, bindings.config.secure, personal());
-          return res;
+          const body = await res.text();
+          const known = personal();
+          assertSafe(res, bindings.config.secure, known);
+          const isCode = (value: string) => /^\d{6}$/.test(value) || value === bindings.secrets.review?.code;
+          assertNoCode(body, known.filter(isCode), sent);
+          return { res, body };
         },
         signUpMark,
       ),
@@ -221,7 +236,7 @@ const FORM_MARK = / name="(for-[\w-]{43})"><input type="hidden" name="\1" disabl
  */
 function browser(
   origin: string,
-  send: (req: Request) => Promise<Response>,
+  send: (req: Request, sent: string) => Promise<{ res: Response; body: string }>,
   signUpMark: (cookies: Map<string, string>) => Promise<string | null>,
 ) {
   const cookies = new Map<string, string>();
@@ -240,7 +255,8 @@ function browser(
       ...(body === undefined ? {} : { body }),
     });
     Object.defineProperty(req, "cf", { value: from.cf });
-    const res = await send(req);
+    const sent = typeof body === "string" ? [body] : [...(body?.values() ?? [])].filter((v) => typeof v === "string");
+    const { res, body: html } = await send(req, [path, ...sent].join("\n"));
     for (const line of res.headers.getSetCookie()) {
       const [pair = "", ...attrs] = line.split(";");
       const at = pair.indexOf("=");
@@ -250,7 +266,7 @@ function browser(
     // ブラウザが移るのは転送（3xx）のときだけ。ほかの応答に Location が付いていても、画面はそのまま出る
     const moved = res.status >= 300 && res.status < 400;
     const location = moved ? (res.headers.get("location")?.replace(origin, "") ?? null) : null;
-    return { status: res.status, location, headers: res.headers, html: await res.text() };
+    return { status: res.status, location, headers: res.headers, html };
   };
   /** 画面は、フォームの印を外して読む（印は、人ごと・秘密ごとに違うので、画面をまるごと比べられなくなる） */
   const read = async (...args: Parameters<typeof request>) => {

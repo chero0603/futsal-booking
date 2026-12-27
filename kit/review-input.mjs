@@ -5,7 +5,8 @@
 //         node kit/review-input.mjs <PR 番号> <前の SHA> <前の回に止めた指摘のファイル>
 //                                                           … 2 回目以降: 前に審査した SHA から手で変えたところ（取り込んだ
 //                                                             だけの既定ブランチの変更は入らない）と、前の回に止めた指摘
-// 2 回目以降は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたら、合格していてもやり直す。
+// 2 回目以降は、不合格だった役だけがやり直す。セキュリティは、前の回からの修正が対象のファイルを変えたか、新しく対象に入ったファイルが
+// あれば、合格していてもやり直す。
 // 回数では止めない（理由は docs/dev-process.md の「審査」）
 // 要件は、本文の Closes の Issue（本文と、リポジトリに書き込める人のコメント。外したコメントは数だけを書く）。Dependabot の PR は、
 // PR の本文。依存のファイル（kit.config.json の dependencyFiles）を変えた PR と Dependabot の PR には、依存の観点（と、
@@ -173,8 +174,8 @@ if (since && sensitive.length) {
   const again = secured ? sensitiveSince(primary, sensitive, secured) : sensitive;
   console.error(
     again.length
-      ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更: ${again.slice(0, 3).join("、")}）`
-      : "セキュリティの合格の引き継ぎ: できるので、やり直さない（合格した回の後に、対象のファイルは変わっていない）",
+      ? `セキュリティの合格の引き継ぎ: できないので、やり直す（合格した審査が見ていない変更か、新しく対象に入ったファイル: ${again.slice(0, 3).join("、")}）`
+      : "セキュリティの合格の引き継ぎ: できるので、やり直さない（合格した回の後に、対象のファイルは変わらず、増えてもいない）",
   );
 }
 const fingerprint = diffFingerprint(`origin/${primary}`, head);

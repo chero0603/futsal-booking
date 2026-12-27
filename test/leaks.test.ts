@@ -1,9 +1,9 @@
-// 確認コードの漏れの確かめ（test/app.ts の assertSafe）が、漏れたときだけ落ちること
+// 確認コードの漏れの確かめ（test/app.ts。応答のヘッダーと本文）が、漏れたときだけ落ちること
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertSafe } from "./app.ts";
-import { addStaff, addTenant, lastCode, OWNER, startAt } from "./flows.ts";
-import { REVIEW } from "./review.ts";
+import { addMember, addStaff, addTenant, lastCode, OWNER, signedIn, startAt, TARO, wrongCode } from "./flows.ts";
+import { REVIEW, REVIEW_ON } from "./review.ts";
 
 /** スタッフのログインの Cookie の期限（7 日）の秒数と、同じ並びのコード */
 const CODE = "604800";
@@ -44,4 +44,29 @@ test("確認コードが、応答のヘッダーのどこに漏れても落ち�
       /応答のヘッダーに出ている/,
       where,
     );
+});
+
+test("その要求で送っていない確認コードが、応答の本文に出たら落ちる。審査用のコードでも、アドレスの形でも。名前に % が入っただけなら落ちない", async (t) => {
+  const { app, tab } = await signedIn(t, {}, REVIEW_ON);
+  await app.browser().post("/login/email", { email: TARO });
+  /** 会員のユーザーネームを name にして、マイページを開く（わざと漏らす） */
+  const show = (name: string) => {
+    app.db.prepare('UPDATE "user" SET "username" = ?').run(name);
+    return tab.get("/mypage");
+  };
+  for (const name of [lastCode(app), `%2F${lastCode(app)}`, REVIEW.code])
+    await assert.rejects(show(name), /応答の本文に/, name);
+  const { status, text } = await show("成功率100%ab");
+  assert.deepEqual([status, text.includes("成功率100%ab")], [200, true]);
+});
+
+test("断った画面が、利用者の送った確認コードを欄に戻しても、漏れたと取り違えない", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = app.browser();
+  await tab.post("/login/email", { email: TARO });
+  for (let i = 0; i < 3; i++) await tab.post("/login/email/verify", { otp: wrongCode(app) });
+  const { status, text } = await tab.post("/login/email/verify", { otp: lastCode(app) });
+  assert.equal(status, 400, "3 回間違えた後なので、合っていても断る");
+  assert.match(text, new RegExp(`value="${lastCode(app)}"`));
 });

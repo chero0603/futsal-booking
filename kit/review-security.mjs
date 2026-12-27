@@ -36,24 +36,30 @@ export function reviewScope(primary, commit) {
   };
 }
 
-/** 審査する PR の kit.config.json と、既定ブランチのもの（PR が一覧からパスを消して外れないように、両方を合わせる） */
-export function reviewConfigs(primary) {
-  const main = git("show", `origin/${primary}:kit.config.json`);
-  if (!main.ok) return [loadConfig()];
+/** commit の kit.config.json を 1 つの配列で返す。読めないか形が違えば空 */
+function configAt(commit) {
+  const file = git("show", `${commit}:kit.config.json`);
+  if (!file.ok) return [];
   try {
-    const parsed = parseKitConfig(JSON.parse(main.out));
-    return "config" in parsed ? [loadConfig(), parsed.config] : [loadConfig()];
+    const parsed = parseKitConfig(JSON.parse(file.out));
+    return "config" in parsed ? [parsed.config] : [];
   } catch {
-    return [loadConfig()];
+    return [];
   }
 }
 
-/** PR の全体（既定ブランチと分かれたところから）で変えた、セキュリティの審査の対象のファイル */
-export const sensitiveFiles = (primary, configs = reviewConfigs(primary)) =>
+/** 審査する PR の kit.config.json と、既定ブランチのもの（PR が一覧からパスを消して外れないように、両方を合わせる） */
+export const reviewConfigs = (primary) => [loadConfig(), ...configAt(`origin/${primary}`)];
+
+/** commit までに PR の全体（既定ブランチと分かれたところから）で変えた、configs のどれかで、セキュリティの審査の対象のファイル */
+const sensitiveAt = (primary, commit, configs) =>
   securityReviewFiles(
-    changedFiles(`origin/${primary}...HEAD`),
+    changedFiles(`origin/${primary}...${commit}`),
     configs.flatMap((c) => [...c.securityReviewPaths, ...c.dependencyFiles]),
   );
+
+/** 今の PR の全体で変えた、セキュリティの審査の対象のファイル */
+export const sensitiveFiles = (primary, configs = reviewConfigs(primary)) => sensitiveAt(primary, "HEAD", configs);
 
 /**
  * since（前に審査したコミット）の後に、手で変えたところ。since に今の既定ブランチ（HEAD に入っているところまで）を git が自動で取り込んだ
@@ -74,8 +80,16 @@ export function handEdits(primary, since) {
   return { diff: diff.out, files, conflicts };
 }
 
-/** sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたもの。比べられなければ全部 */
+/**
+ * sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたものと、since では対象でなかったもの（手を加えて
+ * いなくても、既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）。
+ * since での対象は、since と、その分岐点の一覧で決める（PR が一覧からパスを消していても、分岐点の一覧にあれば、対象として審査している）。
+ * 比べられなければ全部
+ */
 export function sensitiveSince(primary, sensitive, since) {
   const edits = handEdits(primary, since);
-  return edits ? sensitive.filter((file) => edits.files.includes(file)) : sensitive;
+  const base = git("merge-base", `origin/${primary}`, since);
+  if (!edits || !base.ok) return sensitive;
+  const before = sensitiveAt(primary, since, [...configAt(since), ...configAt(base.out)]);
+  return sensitive.filter((file) => edits.files.includes(file) || !before.includes(file));
 }

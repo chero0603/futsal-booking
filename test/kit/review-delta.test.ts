@@ -6,16 +6,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { commit, configWith, git, runWithPr } from "./kit.ts";
+import { commit, configWith, git, runWithPr, withList } from "./kit.ts";
 
 const INPUT = fileURLToPath(new URL("../../kit/review-input.mjs", import.meta.url));
+
+/** origin/main の kit.config.json */
+const config = configWith({});
 
 /** 1〜20 の行のうち、changes の行だけを変えた中身（離れた行の変更は、git が自動で取り込める） */
 const text = (changes: Record<number, string> = {}) =>
   Array.from({ length: 20 }, (_, i) => `${changes[i + 1] ?? `${i + 1} 行目`}\n`).join("");
 
-/** origin/main と、a.txt の 2 行目を変えて 1 回目の審査を受けた PR の作業ツリー */
-function reviewedPr(t: TestContext) {
+/** origin/main と、a.txt の 2 行目を変えて（more があれば、そのファイルも足して）1 回目の審査を受けた PR の作業ツリー */
+function reviewedPr(t: TestContext, more: Record<string, string> = {}) {
   const base = mkdtempSync(join(tmpdir(), "review-delta-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const origin = join(base, "origin.git");
@@ -23,12 +26,12 @@ function reviewedPr(t: TestContext) {
   const github = join(base, "github");
   git(base, "init", "-q", "--bare", "-b", "main", origin);
   git(base, "init", "-q", "-b", "main", dir);
-  commit(dir, { "kit.config.json": configWith({}), "a.txt": text(), "b.txt": "元の中身\n" });
+  commit(dir, { "kit.config.json": config, "a.txt": text(), "b.txt": "元の中身\n" });
   git(dir, "remote", "add", "origin", origin);
   git(dir, "push", "-q", "origin", "main");
   git(base, "clone", "-q", origin, github);
   git(dir, "switch", "-q", "-c", "chore/9-sample");
-  const reviewed = commit(dir, { "a.txt": text({ 2: "PR の 2 行目" }) });
+  const reviewed = commit(dir, { "a.txt": text({ 2: "PR の 2 行目" }), ...more });
   const noted = join(base, "pr-9-blocking.md");
   writeFileSync(noted, "- a.txt:2 前の回に止めた指摘\n");
   return {
@@ -135,4 +138,40 @@ test("片方が消したファイルの競合は、残し方が自動の結果�
   const delta = deltaOf(input());
   assert.match(delta, /競合[^\n]*a\.txt/);
   assert.doesNotMatch(delta, /手で変えたところはありません/);
+});
+
+/** 1 回目に合格したセキュリティの審査の行（審査した差分は files 件） */
+const passed = (files: number) => `正しさ 不合格\nセキュリティ 合格 pr-9.diff ${files}件\nセキュリティ根拠 src/b.txt:1`;
+
+test("合格した回の後に、main での移動か、main が一覧に足したパスで対象に入ったファイルがあれば、セキュリティの審査をやり直す。増えていなければ引き継ぐ", (t) => {
+  const again = (file: string) => new RegExp(`できないので、やり直す（.*: ${file}）`);
+  const add = (paths: unknown[]) => [...paths, "a.txt"];
+  const changes: [Record<string, string | null>, RegExp][] = [
+    [{ "a.txt": null, "src/a.txt": text() }, again("src/a\\.txt")],
+    [withList(config, "securityReviewPaths", add), again("a\\.txt")],
+    [withList(config, "dependencyFiles", add), again("a\\.txt")],
+    [{ ...withList(config, "deployPaths", add), "a.txt": text({ 18: "main の 18 行目" }) }, /できるので、やり直さない/],
+  ];
+  for (const [files, expected] of changes) {
+    const { dir, advance, input } = reviewedPr(t, { "src/b.txt": "PR の中身\n" });
+    advance(files);
+    git(dir, "merge", "-q", "--no-edit", "origin/main");
+    const r = input(passed(2));
+    assert.deepEqual(edits(deltaOf(r)), [], "手では何も変えていない");
+    assert.match(r.stderr, expected);
+  }
+});
+
+test("PR が自分で一覧にパスを足しても、一覧から消しても、合格した回と対象が同じなら、セキュリティの審査をやり直さない", (t) => {
+  for (const change of [
+    (paths: unknown[]) => [...paths, "a.txt"],
+    (paths: unknown[]) => paths.filter((path) => path !== "src/"),
+  ]) {
+    const { dir, input } = reviewedPr(t, {
+      ...withList(config, "securityReviewPaths", change),
+      "src/b.txt": "PR の中身\n",
+    });
+    commit(dir, { "b.txt": "指摘を直した中身\n" });
+    assert.match(input(passed(3)).stderr, /できるので、やり直さない/);
+  }
 });

@@ -393,7 +393,7 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
   assert.match(second(git(worktree, "rev-parse", "HEAD")), /できるので、やり直さない/);
 
   const guard = second(commit(worktree, { "kit.config.json": `${config}\n\n` }));
-  assert.match(guard, /できないので、やり直す（合格した審査が見ていない変更: kit\.config\.json）/);
+  assert.match(guard, /できないので、やり直す（合格した審査が見ていない変更か、.*: kit\.config\.json）/);
 });
 
 test("審査の入力: 何回目の審査も、人の判断を待たずに、2 回目と同じ手順（前の SHA と、前の回に止めた指摘）で始められる", (t) => {

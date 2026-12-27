@@ -228,9 +228,12 @@ test("前の回のコメントは、新しい回から順に、同じ回が 2 �
   assert.deepEqual(reviewsBefore(bodies, 1), []);
 });
 
-test("合格した回の後にセキュリティの審査の対象のファイルが変わっていれば、合格を引き継がず、審査をやり直す", () => {
+test("合格した回の後にセキュリティの審査の対象のファイルが変わったか、新しく対象に入っていれば、合格を引き継がず、審査をやり直す", () => {
   const again = { ...current, securityChanged: () => ["kit/check.ts"], previous: [first] };
-  assert.match(reviewProblem(second, again) ?? "", /kit\/check\.ts が変わったので、セキュリティの合格を引き継げません/);
+  assert.match(
+    reviewProblem(second, again) ?? "",
+    /kit\/check\.ts が変わったか、新しく対象に入ったので、セキュリティの合格を引き継げません/,
+  );
   const fresh = second.replace(
     "セキュリティ 合格（前の回）",
     "セキュリティ 合格 pr-9.diff 2件\nセキュリティ根拠 kit/check.ts:2",
