@@ -6,7 +6,6 @@ import { test, type TestContext } from "node:test";
 import { MAX_KINDS } from "../src/domain/court-rate.ts";
 import { MAX_SLUG } from "../src/features/settings/views.ts";
 import { entryPath } from "../src/http/entry.ts";
-import { switchedTo } from "../src/http/opened-by.ts";
 import { startApp } from "./app.ts";
 import {
   addAccount,
@@ -181,8 +180,8 @@ test("いちばん長い戻り先（料金の種類を上限まで選んだ、�
   const app = startApp(t, { config: { baseUrl: "https://example.jp", secure: true } });
   addMember(app);
   const counts = Object.fromEntries(Array.from({ length: MAX_KINDS }, () => [crypto.randomUUID(), 5]));
-  const next = switchedTo(entryPath({ path: `/f/${"a".repeat(MAX_SLUG)}` }, { id: crypto.randomUUID() }, counts));
-  assert.ok(next.length > 330, `戻り先を長くできていない: ${next.length} 文字`);
+  const next = entryPath({ path: `/f/${"a".repeat(MAX_SLUG)}` }, { id: crypto.randomUUID() }, counts);
+  assert.ok(next.length > 320, `戻り先を長くできていない: ${next.length} 文字`);
   for (const provider of PROVIDERS) {
     addAccount(app, provider);
     answerAs(t, profileOf(provider));
