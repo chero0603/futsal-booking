@@ -10,6 +10,7 @@ export const SEARCH_CSS = `
 .crumb{display:flex;flex-wrap:wrap;gap:0 var(--s2);margin-bottom:var(--s2);font-size:var(--t2)}
 .crumb>*{padding:var(--s1) 0}
 .find{max-width:var(--read);margin-bottom:var(--s5)}
+.actions+.find{margin-top:var(--s5)}
 .find div{display:flex;gap:var(--s2);margin-top:var(--s1)}
 .find .btn{flex:none;width:auto}
 .ways{display:grid;gap:var(--s2);max-width:var(--read);margin:0 0 var(--s4);padding:0;list-style:none}

@@ -1,11 +1,12 @@
-// e2e の項目: スタッフが、イベントを作り（毎週くり返すこともできる）、直し、中止し、複製する。お客さんの表と一覧、スタッフの「今日」と
-// 台帳に、申し込みの数から決まる状態が出る。日時とコートを変える所は 26-events-move.mjs、申し込む所は 27-event-entry.mjs。scripts/e2e.mjs
-// が順に読む。画面の細かい場合分けは test/event-*screens.test.ts、コートの重なりは test/court-use-db.test.ts
+// e2e の項目: スタッフが、イベントを作り（前のイベントからも作れ、毎週くり返すこともできる）、直し、中止する。お客さんの表と一覧、
+// スタッフの「今日」と台帳に、申し込みの数から決まる状態が出る。複製する画面は 26-events-copy.mjs、日時とコートを変える所は
+// 26-events-move.mjs、申し込む所は 27-event-entry.mjs。scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/event-*screens.test.ts、
+// コートの重なりは test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { addEntry, addEvent, factOf } from "./events.mjs";
+import { addEntry, addEvent, entriesOf, factOf } from "./events.mjs";
 import { addFacility, fits, fullDate, heading, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, one, q } from "./harness.mjs";
 import { step } from "./helpers.mjs";
@@ -82,9 +83,14 @@ async function fill(page, { choices, texts, courts, signs = [] }) {
   for (const court of courts) await page.getByLabel(`${court}コート`).check();
   for (const sign of signs) await page.getByLabel(sign).check();
 }
+/** 空の欄を開く。前のイベントが 1 つでもあれば、先に、それを選ぶ画面が出る */
 async function openNew(page) {
   await page.goto(LIST);
   await page.getByRole("link", { name: "イベントを作る" }).click();
+  if (count()) {
+    await heading(page, "前のイベントから作る");
+    await page.getByRole("link", { name: "はじめから作る" }).click();
+  }
   await heading(page, "イベントを作る");
 }
 async function create(page, form) {
@@ -158,7 +164,7 @@ await step(
     await page.waitForURL(`${LIST}?done=weekly`);
     assert.equal(count(), 15);
     const weekly = (date) =>
-      `${longDate(date)} 19:00〜21:00 毎週の個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催`;
+      `${longDate(date)} 19:00〜21:00 毎週の個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催 複製する`;
     assert.deepEqual(
       (await rows(page)).filter((row) => row.includes("毎週の個サル")),
       Array.from({ length: 12 }, (_, i) => weekly(addDays(day, i * 7))),
@@ -382,37 +388,32 @@ await step("中止すると、コートが空き、公開ページに「中止�
 });
 
 await step(
-  "「複製する」を押すと、もとの内容と 1 週間後の同じ時間が入った、作る画面が開く。日付を変えて作れ、もとの回は変わらず、申し込みは 0 件から始まる",
+  "「イベントを作る」から先週のイベントを選び、日付を選ぶだけで、同じイベントを作れる。毎週のイベントは 1 つにまとまり、申し込んだ人は写らない",
   async () => {
-    const copy = async ({ id }) => {
-      await page.goto(`${LIST}/${id}`);
-      await page.getByRole("link", { name: "複製する", exact: true }).click();
-      await heading(page, "イベントを作る");
-      return page.locator("main form").evaluate((form) => Object.fromEntries(new FormData(form)));
-    };
-    const [cup, made, free] = [eventOf("冬のカップ"), count(), addDays(next, 8)];
-    const texts = { ...CUP.texts, date: addDays(next, 7), "price-general-visitor": "24000" };
-    const place = { start: "600", end: "960", weeks: "1", "court-tsubaki-A": "1", "court-tsubaki-B": "1" };
-    const rest = { from: cup.id, type: "tournament", about: "", closeHours: "24", showName: "1" };
-    const signs = { level: "expert", bib: "1" };
-    assert.deepEqual(await copy(cup), { ...texts, ...signs, ...place, ...rest, "price-general-member": "24000" });
-    await page.fill("#date", next);
-    await press(page, "イベントを作る");
-    assert.match(await textOf(page.locator("#courts-error")), /^同じ内容で、もう入っています。/);
-    assert.equal(count(), made);
-    await page.fill("#date", free);
+    const [last, date] = [addDays(dateOf(new Date()), -7), addDays(day, 3)];
+    const times = [19, 21].map((hour) => timeOf(last, hour * 60));
+    const prices = { general: { visitor: 1500, member: 1300 } };
+    const old = addEvent("tsubaki", "last", times, { title: "先週の個サル", courts: ["A"], prices });
+    addEntry(old, 5);
+    await page.goto(LIST);
+    await page.getByRole("link", { name: "イベントを作る" }).click();
+    await heading(page, "前のイベントから作る");
+    const card = (name, on, court) => `${name} ${longDate(on)} 19:00〜21:00 個人参加・${court}コート`;
+    const weekly = (await cards(page)).filter((text) => text.startsWith("毎週の個サル"));
+    assert.deepEqual(weekly, [card("毎週の個サル", addDays(day, 11 * 7), "B")]);
+    await page.getByLabel("前のイベントを、名前でさがす").fill("先週");
+    await press(page, "さがす");
+    await page.getByText("「先週」が入っているイベントです。").waitFor();
+    assert.deepEqual(await cards(page), [card("先週の個サル", last, "A")]);
+    await page.getByRole("link", { name: "先週の個サル" }).click();
+    await heading(page, "イベントを作る");
+    await page.fill("#date", date);
     await press(page, "イベントを作る");
     await page.waitForURL(/\/events\/[\w-]+\?done=created$/);
-    const shown = `日時 ${longDate(free)} 10:00〜16:00 種類 大会 コート Aコート・Bコート 申し込み 0 / 8チーム`;
+    const shown = `日時 ${longDate(date)} 19:00〜21:00 種類 個人参加 コート Aコート 申し込み 0 / 15人`;
     assert.ok((await facts(page)).startsWith(shown), shown);
-    assert.deepEqual([eventOf("冬のカップ"), count()], [cup, made + 1]);
-
-    const canceled = await copy(eventOf("ナイト個サル"));
-    assert.deepEqual([canceled.date, canceled["court-tsubaki-A"]], [addDays(day, 7), "1"], "中止したイベントからも");
-    const times = [600, 720].map((at) => timeOf(addDays(day, -5), at));
-    const others = { title: "おとといの回", courts: ["B"], prices: { general: { visitor: 1000, member: 1000 } } };
-    const ended = await copy({ id: addEvent("tsubaki", "ended", times, others) });
-    assert.deepEqual([ended.date, ended["court-tsubaki-B"]], [addDays(day, 2), "1"], "終わったイベントからも");
+    const made = new URL(page.url()).pathname.split("/").at(-1);
+    assert.deepEqual([entriesOf(old).length, entriesOf(made).length], [1, 0]);
   },
 );
 

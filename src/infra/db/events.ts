@@ -3,14 +3,14 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { LEFT, type Notice } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
-import { EVENT_TYPE_IDS, type EventContent, type EventType } from "../../domain/event.ts";
+import { EVENT_TYPE_IDS, type EventContent, type EventType, MAX_RECENT } from "../../domain/event.ts";
 import { type EventSigns, LEVEL_IDS } from "../../domain/event-signs.ts";
 import { type Asked, type DayCount, LIMIT, startsIn } from "../../domain/event-search.ts";
 import type { Period } from "../../domain/schedule.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { type Log, unlessTaken } from "./court-uses.ts";
 import { enqueueToEntered, enqueueToWaitingIfChanged, IS_CANCELED, toEveryone } from "./mail-outbox.ts";
-import { all, changes, date, flag, json, nullableDate, one, prices } from "./rows.ts";
+import { all, changes, date, flag, json, nullableDate, one, paged, pageRange, prices } from "./rows.ts";
 
 const DAY = 864e5;
 
@@ -139,6 +139,42 @@ const countDays = (db: D1Database, tenantIds: string[], asked: Asked): Promise<D
     z.object({ date: z.string(), count: z.number() }),
   );
 
+/** イベントの使う面を、ID の順にそろえたもの。courtIds は、保存したときのコートの並び順なので、並べ直した後は、同じ面でも順が違う */
+const SURFACES = `(SELECT json_group_array(c."value" ORDER BY c."value") FROM json_each("event"."courtIds") c)`;
+const recentRow = eventRow.pick({ id: true, type: true, name: true, courtIds: true, startAt: true, endAt: true });
+/**
+ * since から後（これからも）のイベントを、日付のほかがすべて同じものは 1 つにまとめて、いちばん後の回を、新しい順に、上限の 1 つ先まで
+ * 返す。中止したものも入る。name は、名前に入っている文字（空白を除いたもの。空ならすべて）で、英字の大文字と小文字は分けない。
+ * SQLite は、max() が 1 つだけなら、ほかの列を、その最大の行から取る。substr は、日時の文字列の、日付の後（時刻）
+ */
+const recent = (db: D1Database, tenantId: string, name: string, since: Date) =>
+  all(
+    db
+      .prepare(
+        `SELECT "id", "type", "name", "courtIds", "startAt", "endAt", max("startAt") AS "latest" FROM "event"
+         WHERE "tenantId" = ? AND "startAt" >= ? AND instr(replace(lower("name"), ' ', ''), lower(?))
+         GROUP BY "type", "name", "about", "level", "alone", "ball", "bib", "shoes", "capacity", "minimum", "prices",
+           "closeHours", "showName", ${SURFACES}, substr("startAt", 12), substr("endAt", 12)
+         ORDER BY "latest" DESC, "id" LIMIT ?`,
+      )
+      .bind(tenantId, since.toISOString(), name, MAX_RECENT + 1),
+    recentRow,
+  );
+
+/** now までに終わったイベント（中止したものも）を、新しい順に 1 ページ分（同じ時刻に始まるなら、後で作ったものが先）。page は 1 から */
+const ended = async (db: D1Database, tenantId: string, now: Date, page: number) =>
+  paged(
+    await all(
+      db
+        .prepare(
+          `${SELECT} WHERE e."tenantId" = ?1 AND e."startAt" < ?2 AND e."endAt" <= ?2
+           ORDER BY e."startAt" DESC, e.rowid DESC LIMIT ?3 OFFSET ?4`,
+        )
+        .bind(tenantId, now.toISOString(), ...pageRange(page)),
+      eventRow,
+    ),
+  );
+
 /** 列（level・alone・ball・bib・shoes）の順の値 */
 const signValues = (v: EventSigns) => [v.level, ...[v.alone, v.ball, v.bib, v.shoes].map(Number)];
 
@@ -256,6 +292,9 @@ export const eventStore = (db: D1Database) => ({
 
   /** between のうち、お客さんの表と一覧に出すもの */
   shown: (tenantId: string, from: Date, to: Date) => within(db, tenantId, from, to, `AND e."showName"`),
+
+  recent: (tenantId: string, name: string, since: Date) => recent(db, tenantId, name, since),
+  ended: (tenantId: string, now: Date, page: number) => ended(db, tenantId, now, page),
 
   /** 近くのイベント（src/domain/event-search.ts）に出す回 */
   search: (tenantIds: string[], asked: Asked) => search(db, tenantIds, asked),

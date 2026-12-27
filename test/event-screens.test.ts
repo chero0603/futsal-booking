@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
+import { eventStore } from "../src/infra/db/events.ts";
 import { type App } from "./app.ts";
+import { event, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
-import { create, enter, EVENTS, filled, make, publicPath, signs } from "./events.ts";
+import { create, enter, EVENTS, filled, list, make, publicPath, signs } from "./events.ts";
 import {
   addStaff,
   addTenant,
@@ -43,9 +45,6 @@ import { facts } from "./reserve.ts";
 const { events } = await import("../src/features/events/routes.ts");
 
 const NEW = `${EVENTS}/new`;
-/** イベントの一覧の行を、上から順に、見えている文にする */
-const list = (html: string) =>
-  names(/<ol class="entries events">(.*?)<\/ol>/s.exec(html)?.[1] ?? "", /<li>(.*?)<\/li>/gs).map(plain);
 const listed = async (tab: Tab) => list((await tab.get(EVENTS)).text);
 /** イベントの操作の記録 */
 const audit = (app: App) =>
@@ -89,6 +88,29 @@ test("代表者・管理者・担当者のだれでも、内容・日時・コ�
       ["B", path.split("/").at(-1), null],
     ]);
     assert.deepEqual(audit(app), ["event.create / s1 / Aコート・Bコート 2026-12-25 19:00〜21:00"]);
+    t.mock.timers.reset();
+  }
+});
+
+test("「イベントを作る」を押すと、「前のイベントから作る」が開き、前のイベントか「はじめから作る」を選べる。前のイベントが 1 つも無ければ、空の欄が開く", async (t) => {
+  for (const role of ["owner", "admin", "member"]) {
+    const { app, tab } = await opened(t, role);
+    const top = screen(await tab.get(EVENTS)).links;
+    assert.deepEqual(top, [`${EVENTS}/recent イベントを作る`, `${EVENTS}/ended 終わったイベントを見る`]);
+    assert.equal((await tab.get(`${EVENTS}/recent`)).location, NEW);
+    // 1 年より前のイベントしか無い施設も、同じ
+    const span = { startAt: timeOf("2025-12-22", h(19)), endAt: timeOf("2025-12-22", h(21)), detail: "" };
+    await eventStore(app.bindings.DB).add("t1", event({ courtIds: ["B"], times: [span] }), STAFF);
+    assert.equal((await tab.get(`${EVENTS}/recent`)).location, NEW);
+
+    const path = await make(tab);
+    const page = await tab.get(`${EVENTS}/recent`);
+    const { status, title, heading, links } = screen(page);
+    assert.deepEqual([status, title, heading], [200, "前のイベントから作る", "前のイベントから作る"]);
+    assert.deepEqual(links, [`${NEW} はじめから作る`]);
+    assert.match(page.text, new RegExp(`<ul class="cards"><li><a href="${path}/copy">`));
+    const fresh = await tab.get(NEW);
+    assert.deepEqual([screen(fresh).heading, filled(fresh.text)["name"]], ["イベントを作る", ""]);
     t.mock.timers.reset();
   }
 });
@@ -284,9 +306,9 @@ test("毎週くり返すと、同じ内容のイベントが 1 回ずつでき�
   assert.deepEqual(
     [found[0], found[1], found[11]],
     [
-      "2026年12月25日（金） 19:00〜21:00 エンジョイ個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催",
-      "2027年1月1日（金・祝） 19:00〜21:00 エンジョイ個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催",
-      "2027年3月12日（金） 19:00〜21:00 エンジョイ個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催",
+      "2026年12月25日（金） 19:00〜21:00 エンジョイ個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催 複製する",
+      "2027年1月1日（金・祝） 19:00〜21:00 エンジョイ個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催 複製する",
+      "2027年3月12日（金） 19:00〜21:00 エンジョイ個サル 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催 複製する",
     ],
   );
   assert.deepEqual(counts(app), [12, 12, 12]);
@@ -405,10 +427,10 @@ test("一覧には、これからのイベントが、1 年先まで時刻の順
   enter(app, paths[1] ?? "", 1);
   await press(tab, `${paths[2]}/cancel`, "中止する");
   assert.deepEqual(await listed(tab), [
-    "2026年12月24日（木） 10:00〜12:00 朝の回 個人参加 0 / 15人（最少 8） 中止",
-    "2026年12月25日（金） 10:00〜16:00 冬のカップ 大会・Aコート・Bコート 1 / 8チーム 開催決定・残り 7 チーム",
-    "2026年12月25日（金） 19:00〜21:00 夜の回 表に出さない 個人参加・Bコート 15 / 15人（最少 8） 満員",
-    "2027年12月23日（木） 21:00〜23:00 1 年先の回 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催",
+    "2026年12月24日（木） 10:00〜12:00 朝の回 個人参加 0 / 15人（最少 8） 中止 複製する",
+    "2026年12月25日（金） 10:00〜16:00 冬のカップ 大会・Aコート・Bコート 1 / 8チーム 開催決定・残り 7 チーム 複製する",
+    "2026年12月25日（金） 19:00〜21:00 夜の回 表に出さない 個人参加・Bコート 15 / 15人（最少 8） 満員 複製する",
+    "2027年12月23日（木） 21:00〜23:00 1 年先の回 個人参加・Bコート 0 / 15人（最少 8） あと 8 人で開催 複製する",
   ]);
   const { text } = await tab.get(EVENTS);
   assert.deepEqual(names(text, /<a href="([^"]*)">[^<]*<\/a>(?: <span class="tag">[^<]*<\/span>)?<\/div>/g), [
@@ -417,7 +439,8 @@ test("一覧には、これからのイベントが、1 年先まで時刻の順
     paths[0],
     paths[3],
   ]);
-  assert.match(text, /<a href="\/staff\/t\/t1\/schedule">台帳<\/a>のその日の表から開けます/);
+  assert.match(text, /<p>これからのイベントです。<\/p>/);
+  assert.equal(screen(await tab.get(EVENTS)).links[1], `${EVENTS}/ended 終わったイベントを見る`);
   t.mock.timers.setTime(timeOf(FRIDAY, h(15, 59)).getTime());
   assert.equal((await listed(tab)).length, 3, "開いている最中");
   t.mock.timers.setTime(timeOf(FRIDAY, h(16)).getTime());
@@ -705,7 +728,7 @@ test("中止したイベントは、台帳の、その日の表の下に、時�
   assert.deepEqual([canceledOn(both)?.length, calledOffOn(both)], [1, shown]);
   assert.ok(both.indexOf("<h3>取り消した予約") < both.indexOf("<h3>中止したイベント"));
 
-  // 終わった後は、イベントの一覧には出ないが、台帳からは、変わらず開ける
+  // 終わった後は、これからのイベントの一覧には出ないが、台帳からは、変わらず開ける
   t.mock.timers.setTime(timeOf("2027-01-05", h(12)).getTime());
   const later = await staffTab(app, OWNER);
   assert.deepEqual(await listed(later), []);
@@ -760,7 +783,7 @@ test("ほかの施設のスタッフには、イベントの画面と操作が�
   const [[entry] = []] = rows(app, "eventEntry", "id");
   const all = () => [rows(app, "event", "name", "canceledAt"), rows(app, "eventEntry", "status"), counts(app)];
   const before = all();
-  assert.equal(events.routes.length, 14);
+  assert.equal(events.routes.length, 16);
   for (const { method, path: route } of events.routes) {
     const visit = (who: Tab, tenant: string) => {
       const url = route.replace(":id", tenant).replace(":eventId", id).replace(":entryId", String(entry));

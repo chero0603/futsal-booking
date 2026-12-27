@@ -44,6 +44,10 @@ export const enter = ({ db }: App, path: string, people: number, status?: string
 export const seen = async ({ bindings }: App, id: string) =>
   (await eventStore(bindings.DB).find("t1", id)) ?? assert.fail("イベントが無い");
 
+/** スタッフのイベントの一覧の行を、上から順に、見えている文にする */
+export const list = (html: string) =>
+  names(/<ol class="entries events">(.*?)<\/ol>/s.exec(html)?.[1] ?? "", /<li>(.*?)<\/li>/gs).map(plain);
+
 const attribute = (tag: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(` ${tag}`)?.[1] ?? "";
 /** action に送る欄を、そのまま送ったときに、ブラウザが送る値。一覧の欄で、どれも選ばれていなければ、先頭のもの */
 export function filled(html: string, action = `${EVENTS}/new`) {
