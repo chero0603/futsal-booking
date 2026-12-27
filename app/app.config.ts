@@ -53,6 +53,30 @@ const fitLogo: ConfigPlugin = (app) =>
     },
   ]);
 
+/** ホーム画面のアイコンに数字を付けるための、スマホの会社ごとの許可。通知の部品（ShortcutBadger）が持ち込むが、数字は付けない */
+const BADGE = [
+  "android.permission.READ_APP_BADGE",
+  "com.anddoes.launcher.permission.UPDATE_COUNT",
+  "com.android.launcher.permission.INSTALL_SHORTCUT",
+  "com.android.launcher.permission.READ_SETTINGS",
+  "com.android.launcher.permission.UNINSTALL_SHORTCUT",
+  "com.android.launcher.permission.WRITE_SETTINGS",
+  "com.htc.launcher.permission.READ_SETTINGS",
+  "com.htc.launcher.permission.UPDATE_SHORTCUT",
+  "com.huawei.android.launcher.permission.CHANGE_BADGE",
+  "com.huawei.android.launcher.permission.READ_SETTINGS",
+  "com.huawei.android.launcher.permission.WRITE_SETTINGS",
+  "com.majeur.launcher.permission.UPDATE_BADGE",
+  "com.oppo.launcher.permission.READ_SETTINGS",
+  "com.oppo.launcher.permission.WRITE_SETTINGS",
+  "com.sec.android.provider.badge.permission.READ",
+  "com.sec.android.provider.badge.permission.WRITE",
+  "com.sonyericsson.home.permission.BROADCAST_BADGE",
+  "com.sonymobile.home.permission.PROVIDER_INSERT_BADGE",
+  "me.everything.badger.permission.BADGE_COUNT_READ",
+  "me.everything.badger.permission.BADGE_COUNT_WRITE",
+];
+
 const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig => ({
   name,
   slug: "futsal-booking",
@@ -88,6 +112,9 @@ const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig =>
       // 画像を選ぶ画面と、撮った写真を置くアプリの中の場所には、要らない
       "android.permission.READ_EXTERNAL_STORAGE",
       "android.permission.WRITE_EXTERNAL_STORAGE",
+      ...BADGE,
+      // どの広告やリンクから入れたかを調べる
+      "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
       // 開発用の画面を、アプリの上に重ねる
       ...(isStore ? ["android.permission.SYSTEM_ALERT_WINDOW"] : []),
     ],

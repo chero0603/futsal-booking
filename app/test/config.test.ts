@@ -90,14 +90,59 @@ function prebuild(root: string, env: Record<string, string>) {
   assert.equal(status, 0, stderr);
   return (path: string) => readFileSync(join(root, path));
 }
-/** 作った Android のアプリに入る許可。部品が持ち込むものも入る（部品が Maven から取るものの許可は、ここでは分からない） */
+/**
+ * 部品が Maven から取るもののうち、許可を持ち込むもの。node_modules に無いので、中の AndroidManifest.xml から書き写した。
+ * 版が変わったら、https://dl.google.com/android/maven2/ か https://repo1.maven.org/maven2/ の .aar（中身は zip）で確かめ直す
+ */
+const MAVEN = {
+  "androidx.core:core:1.17.0": ["jp.example.mihon.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"],
+  "com.android.installreferrer:installreferrer:2.2": [
+    "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+  ],
+  // この部品が取り込む部品の分も入れてある
+  "com.google.firebase:firebase-messaging:25.0.1": [
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.INTERNET",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.WAKE_LOCK",
+    "com.google.android.c2dm.permission.RECEIVE",
+  ],
+  "me.leolin:ShortcutBadger:1.1.22": [
+    "android.permission.READ_APP_BADGE",
+    "com.anddoes.launcher.permission.UPDATE_COUNT",
+    "com.android.launcher.permission.INSTALL_SHORTCUT",
+    "com.android.launcher.permission.READ_SETTINGS",
+    "com.android.launcher.permission.UNINSTALL_SHORTCUT",
+    "com.android.launcher.permission.WRITE_SETTINGS",
+    "com.htc.launcher.permission.READ_SETTINGS",
+    "com.htc.launcher.permission.UPDATE_SHORTCUT",
+    "com.huawei.android.launcher.permission.CHANGE_BADGE",
+    "com.huawei.android.launcher.permission.READ_SETTINGS",
+    "com.huawei.android.launcher.permission.WRITE_SETTINGS",
+    "com.majeur.launcher.permission.UPDATE_BADGE",
+    "com.oppo.launcher.permission.READ_SETTINGS",
+    "com.oppo.launcher.permission.WRITE_SETTINGS",
+    "com.sec.android.provider.badge.permission.READ",
+    "com.sec.android.provider.badge.permission.WRITE",
+    "com.sonyericsson.home.permission.BROADCAST_BADGE",
+    "com.sonymobile.home.permission.PROVIDER_INSERT_BADGE",
+    "me.everything.badger.permission.BADGE_COUNT_READ",
+    "me.everything.badger.permission.BADGE_COUNT_WRITE",
+  ],
+};
+/** 部品の android/ の中のファイルを、すべてつなげて読む */
+const readParts = (path: string) =>
+  globSync(`node_modules/{*,@*/*}/android/${path}`, { cwd: APP })
+    .map((part) => readFileSync(join(APP, part), "utf8"))
+    .join("\n");
+/** 作った Android のアプリに入る許可。部品が持ち込むものも入る */
 function permissionsOf(read: (path: string) => Buffer) {
-  const tagsOf = (manifest: Buffer) => manifest.toString().match(/<uses-permission\b[^>]*>/g) ?? [];
+  const tagsOf = (manifest: string) => manifest.match(/<uses-permission\b[^>]*>/g) ?? [];
   const nameOf = (tag: string) => /android:name="([^"]+)"/.exec(tag)?.[1] ?? tag;
-  const own = tagsOf(read("android/app/src/main/AndroidManifest.xml"));
-  const parts = globSync("node_modules/{*,@*/*}/android/src/main/AndroidManifest.xml", { cwd: APP });
+  const own = tagsOf(read("android/app/src/main/AndroidManifest.xml").toString());
+  const parts = tagsOf(readParts("src/main/AndroidManifest.xml"));
   const removed = new Set(own.filter((tag) => tag.includes('tools:node="remove"')).map(nameOf));
-  const all = [...own, ...parts.flatMap((path) => tagsOf(read(path)))].map(nameOf);
+  const all = [...[...own, ...parts].map(nameOf), ...Object.values(MAVEN).flat()];
   const left = new Set(all.filter((name) => !removed.has(name)));
   return Array.from(left, (name) => name.replace("android.permission.", "")).sort();
 }
@@ -151,14 +196,28 @@ test("ストア用の Android には、アプリが使う許可だけが入る�
     // 近くの施設をさがす
     "ACCESS_COARSE_LOCATION",
     "ACCESS_FINE_LOCATION",
+    // サーバーとの通信と、通知の受け取り（つながっているかを見る）
+    "ACCESS_NETWORK_STATE",
     // 店頭の QR を読む、アイコンにする写真を撮る
     "CAMERA",
     "INTERNET",
-    // 通知を受け取る。スマホの電源を入れ直した後も届き、震える
+    // 通知を受け取る。スマホの電源を入れ直した後や、画面が消えている間も届き、震える
     "POST_NOTIFICATIONS",
     "RECEIVE_BOOT_COMPLETED",
     "VIBRATE",
+    "WAKE_LOCK",
+    "com.google.android.c2dm.permission.RECEIVE",
+    // Android の部品が、アプリの中だけの知らせを、ほかのアプリから守る（このアプリだけの許可）
+    "jp.example.mihon.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
   ]);
+});
+
+test("Maven から取る部品の許可を書き写した一覧（MAVEN）は、今の部品の版のもの", () => {
+  const gradle = readParts("build.gradle");
+  assert.deepEqual(
+    Object.keys(MAVEN).filter((part) => !["'", '"', "@"].some((end) => gradle.includes(part + end))),
+    [],
+  );
 });
 
 test("ストア用の起動画面と Android のアイコンは、用意した絵と色になる。Expo のひな形の画像は残らず、絵の端は、丸く切られない", (t) => {
