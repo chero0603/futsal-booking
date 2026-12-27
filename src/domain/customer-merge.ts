@@ -4,17 +4,14 @@ import type { BookingStatus } from "./booking.ts";
 import type { CustomerContent, CustomerNote } from "./customer.ts";
 
 /**
- * 見比べる 2 人のうちの 1 人。userId は結んだ会員、owner はどの会員のものか（登録なしで予約した後に会員になった人も入る。会員でなければ
- * null）。viewer は、予約がその画面に出ている会員（owner のほかに、スタッフが入れただけのアドレスの会員も入る）。knownEmail は、行に
- * 無ければ、会員の確かめたアドレス。emailUsed は、本人がアドレスを確かめて、ネットの予約に使ったか
+ * 見比べる 2 人のうちの 1 人。userId は結んだ会員、owner はどの会員のものか（登録なしで予約した後に会員になった人も入る。会員でないか、
+ * スタッフがアドレスを入れただけなら null）。emailUsed は、本人がアドレスを確かめて、ネットの予約に使ったか
  */
 export type Twin = CustomerContent &
   CustomerNote & {
     id: string;
     userId: string | null;
     owner: string | null;
-    viewer: string | null;
-    knownEmail: string | null;
     emailUsed: boolean;
   };
 /** 開いていた人（画面では「1 人目」）と、もう 1 人（「2 人目」） */
@@ -23,16 +20,24 @@ export type Pair = readonly [Twin, Twin];
 /** 同じ人かもしれない人を、いくつまで出すか。施設の番号を入れてあるなど、同じ番号の人が多いことがある */
 export const MAX_TWINS = 20;
 
-/** 同じ人かもしれないか。電話番号か、分かっているメールアドレスが同じ 2 人だけ */
-export const isTwin = ([a, b]: Pair) =>
-  a.id !== b.id &&
-  ((a.phone !== "" && a.phone === b.phone) || (a.knownEmail !== null && a.knownEmail === b.knownEmail));
+const isSameMember = ([a, b]: Pair) => a.owner !== null && a.owner === b.owner;
 
 /**
- * 別の会員どうしか。まとめると、片方の会員の画面から予約が消えて、別の会員のものになるので、まとめられない。スタッフが入れただけの
- * アドレスの会員も数える（入れ間違いなら、先にアドレスを直してもらう）
+ * 同じ人かもしれないか。電話番号かメールアドレスが同じ 2 人だけ。同じアドレスの行は、1 つの施設に 1 つなので、アドレスが同じになるのは、
+ * アドレスの無い会員の行と、本人がその会員のアドレスで、登録なしで予約した行
  */
-export const areBothMembers = ([a, b]: Pair) => a.viewer !== null && b.viewer !== null && a.viewer !== b.viewer;
+export const isTwin = (pair: Pair) => {
+  const [a, b] = pair;
+  return a.id !== b.id && ((a.phone !== "" && a.phone === b.phone) || isSameMember(pair));
+};
+
+/** 会員か、会員かもしれないか。スタッフが入れただけのアドレスは、だれのものか分からない */
+const mayBeMember = ({ owner, email, emailUsed }: Twin) => owner !== null || (email !== null && !emailUsed);
+/**
+ * 別の会員のものかもしれない 2 人か。まとめると、片方の会員の画面から予約が消えて、別の会員のものになるので、まとめられない。スタッフが
+ * 入れただけのアドレスは、会員のものかを確かめずに断る（確かめると、断るかどうかで、どのアドレスの人が会員かを、施設のスタッフが探れる）
+ */
+export const mayBeTwoMembers = (pair: Pair) => pair.every(mayBeMember) && !isSameMember(pair);
 
 export type MergeField = "name" | "phone" | "email" | "memberUntil" | "note";
 type Side = "1" | "2";
@@ -96,7 +101,7 @@ export function mergedBy(pair: Pair, sent: Record<string, string | undefined>) {
   const after: CustomerContent & CustomerNote = {
     name: (chosen("name") ?? kept).name,
     phone: (chosen("phone") ?? kept).phone || gone.phone,
-    email: kept.email ?? (gone.email === kept.knownEmail ? gone.email : null),
+    email: kept.email ?? (isSameMember(pair) ? gone.email : null),
     memberUntil: (chosen("memberUntil") ?? kept).memberUntil,
     note: chosen("note")?.note ?? joined(kept.note, gone.note, "\n"),
     caution: joined(kept.caution, gone.caution, "、"),
@@ -118,7 +123,7 @@ export function mergeEffects(pair: Pair) {
   return [
     moves,
     `${mine}は、ネットで会員登録をしている人です。${other}の予約と申し込みも、この会員の画面に出て、本人が見たり、取り消したりできるようになります。`,
-    ...(gone.email === null || gone.email === member.knownEmail
+    ...(gone.email === null || isSameMember(pair)
       ? []
       : [
           `${other}のメールアドレス（${gone.email}）は残りません。そのアドレスの人は、予約を見られなくなり、共有したリンクも使えなくなります。`,

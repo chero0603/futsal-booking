@@ -60,17 +60,27 @@ ${v.fields.map(field)}
 
 const backLink = (href: string) => html`<a class="btn btn-plain" href="${href}">お客さんの画面に戻る</a>`;
 
-/** スタッフが入れただけのアドレスの人と、その連絡先を直す画面 */
+/** スタッフがアドレスを入れただけの人と、その連絡先を直す画面 */
 type Typed = { who: string; email: string; href: string };
-const typed = (v: Typed) =>
-  html`<p>${v.who}のメールアドレス（${v.email}）は、スタッフが入れたものです。間違っていたら、先に直してください。</p>
-<div class="actions"><a class="btn btn-small" href="${v.href}">${v.who}の連絡先を直す</a></div>`;
+/** 先に、スタッフが入れただけのアドレス（typed）を消してもらう。そのアドレスが会員のものかは、出さない */
+const uncheckedBody = (typed: Typed[]) =>
+  html`${alert("スタッフが入れたメールアドレスは、別の会員のものかもしれないので、このままでは、まとめられません。")}
+<p>本人に確かめて、同じ人なら、先に、${typed.length > 1 ? "残さないほうの" : "この"}アドレスを消してください。消すと、そのアドレスの人は、予約を見られなくなり、共有したリンクも使えなくなります。</p>
+${typed.map(
+  ({ who, email, href }) => html`<p>${who}のメールアドレス：${email}</p>
+<div class="actions"><a class="btn btn-small" href="${href}">${who}の連絡先を直す</a></div>`,
+)}
+<p>消したら、お客さんの画面から、もう一度「見比べる」を押してください。</p>`;
 
-/** 2 人とも会員なので、まとめられないとき */
+/** 2 人とも会員か、会員かもしれないので、まとめられないとき。typed が無ければ、2 人とも会員 */
 export const membersBody = (v: { typed: Typed[]; back: string }): Html => html`${TITLE}
-${alert("2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。")}
-${v.typed.map(typed)}
-${v.typed.length ? html`<p>直したら、お客さんの画面から、もう一度「見比べる」を押してください。</p>` : ""}
+${
+  v.typed.length
+    ? uncheckedBody(v.typed)
+    : alert(
+        "2 人とも、ネットで会員登録をしているので、まとめられません。予約は、それぞれのお客さんの画面で見てください。",
+      )
+}
 ${backLink(v.back)}`;
 
 /** 同じイベントに 2 人とも申し込んでいるので、まとめられないとき。links は、2 人の申し込み。isMissed は、「来なかった」の申し込みがあるか */

@@ -2,10 +2,10 @@
 // 電話番号かメールアドレスが同じ 2 人だけを受け付け、名前と連絡先は、URL・題名・ログに出さない
 import { Hono } from "hono";
 import {
-  areBothMembers,
   askedFields,
   type Choice,
   isTwin,
+  mayBeTwoMembers,
   mergedBy,
   mergeEffects,
   type MergeField,
@@ -103,7 +103,7 @@ const seenOf = (pair: Pair) =>
     }),
   );
 
-/** 別の会員どうしのうち、スタッフが入れただけのアドレスの人。入れ間違いなら、先に直してもらう（本人が使ったアドレスは、直せない） */
+/** 別の会員のものかもしれない 2 人のうち、スタッフがアドレスを入れただけの人。先に、そのアドレスを消してもらう */
 const typedOf = (o: OpenedFacility, pair: Pair) =>
   pair.flatMap(({ id, email, owner }, i) =>
     owner === null && email !== null ? [{ who: PEOPLE[i] ?? "", email, href: `${baseOf(o)}/${id}/edit` }] : [],
@@ -119,7 +119,7 @@ async function mergePage(c: C, o: OpenedFacility, pair: Pair, notice: string | n
       wide,
       status: c.req.method === "POST" ? 400 : 200,
     });
-  if (areBothMembers(pair)) return show(membersBody({ typed: typedOf(o, pair), back }));
+  if (mayBeTwoMembers(pair)) return show(membersBody({ typed: typedOf(o, pair), back }));
   const uses = await c.var.store.customers.usesOf(o.tenant.id, pair);
   const shared = sharedEvents(pair, uses);
   if (shared.length) {
@@ -162,7 +162,7 @@ customerMerge.post(
       if (!merged) return mergePage(c, o, pair, UNPICKED);
       if (await c.var.store.customers.merge(o.tenant.id, merged, staffActor(c, o)))
         return c.redirect(`${baseOf(o)}/${merged.kept.id}?done=merged`);
-      // 2 人とも会員か、同じイベントに申し込んでいるか、確かめた後に、ほかで変わった
+      // 別の会員のものかもしれない 2 人か、同じイベントに申し込んでいるか、確かめた後に、ほかで変わった
       return withPair(c, o, (latest) => mergePage(c, o, latest, STALE));
     }),
   ),

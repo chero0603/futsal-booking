@@ -1005,15 +1005,19 @@ test("同じ人かもしれない人として出すのは、見比べられる 2
   const db = facilityDb();
   db.addUser("u1", "new@example.jp");
   db.addUser("u2", "known@example.jp");
-  const ids = ["a", "b", "old", "new", "none", "known", "空", "空 2"];
+  db.addUser("u3", "typed@example.jp");
+  const ids = ["a", "b", "old", "new", "none", "known", "空", "空 2", "none 2", "typed"];
   for (const [id, over] of Object.entries({
     a: {},
     b: { email: "b@example.jp" },
     // 会員のいまのアドレスではなく、行にあるアドレスで見る
     old: { phone: "1", userId: "u1", email: "old@example.jp" },
     new: { phone: "2", email: "new@example.jp" },
+    // 会員の行にアドレスが無いときは、本人がネットの予約に使ったアドレスだけを、その会員のものとする
     none: { phone: "3", userId: "u2" },
-    known: { phone: "4", email: "known@example.jp" },
+    known: { phone: "4", email: "known@example.jp", emailUsed: 1 },
+    "none 2": { phone: "5", userId: "u3" },
+    typed: { phone: "6", email: "typed@example.jp" },
     空: { phone: "" },
     "空 2": { phone: "" },
     退会した人: { name: "" },
@@ -1069,7 +1073,7 @@ test("片方が申し込み、もう片方が待っていたイベントは、�
 test("残さないアドレスの人の、共有のリンクは止まり、送信待ちのお知らせは取りやめて、残る人に知らせ直す。残る人のものは続く", async () => {
   const db = facilityDb();
   for (const id of ["a", "b"]) {
-    putCustomer(db.db, id, { email: `${id}@example.jp` });
+    putCustomer(db.db, id, { email: `${id}@example.jp`, emailUsed: 1 });
     const booking = await enterFor(db, id, id === "a" ? 10 : 12, `${id}@example.jp`);
     const mail = { to: `${id}@example.jp`, subject: "明日の予約", text: id };
     await db.binding.batch([
@@ -1156,15 +1160,11 @@ test("見ている間に、どちらかの名前・連絡先・期限・メモ�
       `"name" = '', "phone" = '', "email" = NULL`,
     ].map((sql) => set(id, sql)),
   );
-  // 登録なしで予約した後に（b）か、スタッフがアドレスを入れた後に（a）、そのアドレスで会員になった
-  const joined = (
-    id: string,
-  ) => `INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
-    VALUES ('u2', '', '${id}@example.jp', 1, 'u2', '', '')`;
   for (const sql of [
     ...changes,
-    joined("a"),
-    joined("b"),
+    // 登録なしで予約した後に、そのアドレスで会員になった
+    `INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+     VALUES ('u2', '', 'b@example.jp', 1, 'u2', '', '')`,
     `DELETE FROM "customer" WHERE "id" = 'a'`,
     `DELETE FROM "customer" WHERE "id" = 'b'`,
   ]) {
@@ -1201,7 +1201,7 @@ test("メモと注意のつなげ方は、会員がアドレスを変えて 1 �
     for (const { db, addUser } of [byStaff, byMember]) {
       addUser("u1", "a@example.jp");
       putCustomer(db, "a", { userId: "u1", email: "a@example.jp", note: mine, caution: mine });
-      putCustomer(db, "b", { email: "b@example.jp", note: other, caution: other });
+      putCustomer(db, "b", { email: "b@example.jp", emailUsed: 1, note: other, caution: other });
     }
     assert.equal(await merge(byStaff), true);
     byMember.db.exec(`UPDATE "user" SET "email" = 'b@example.jp'`);
@@ -1218,7 +1218,7 @@ test("片方が会員なら、まとめた予約が、その会員の予約の�
     const db = facilityDb();
     const taro = db.addUser("u1", "taro@example.jp");
     putCustomer(db.db, "a", { userId: "u1", email: taro.email });
-    putCustomer(db.db, "b", { email: "b@example.jp" });
+    putCustomer(db.db, "b", { email: "b@example.jp", emailUsed: 1 });
     await enterFor(db, "b", 10, "b@example.jp");
     const seen = async (booker: Booker) => (await db.ownBookings.upcoming(booker, NOW)).length;
     const other = { userId: null, email: "b@example.jp" };
@@ -1235,7 +1235,7 @@ test("会員の行にアドレスが無くて、その会員が確かめたア�
   putCustomer(db.db, "a", { userId: "u1", phone: "0300000000" });
   putCustomer(db.db, "b", { email: "taro@example.jp", emailUsed: 1 });
   const [a, b] = await pairOf(db);
-  assert.deepEqual([a.owner, a.knownEmail, b.owner, b.knownEmail], ["u1", "taro@example.jp", "u1", "taro@example.jp"]);
+  assert.deepEqual([a.owner, a.email, b.owner, b.email], ["u1", null, "u1", "taro@example.jp"]);
   // 会員と結んだほうの行は、消せない
   const { kept, gone, after } = mergedBy([b, a], PICKS) ?? assert.fail();
   assert.equal(await db.customers.merge("t1", { kept: gone, gone: kept, after }, STAFF), false);
@@ -1273,7 +1273,50 @@ test("2 人とも会員なら、まとめられない。会員のほうを消す
   assert.deepEqual(all(db).slice(1), before.slice(1));
 });
 
-test("スタッフが入れただけのアドレスでも、別の会員の画面に予約が出ていれば、まとめられない。アドレスの間違いを直せば、まとめられる", async () => {
+/** スタッフがアドレスを入れただけの人（b）と見比べる人（a）の種類と、まとめられるか。会員は u1 */
+const KINDS: [kind: string, a: Parameters<typeof putCustomer>[2], isMerged: boolean][] = [
+  ["会員", { userId: "u1", email: "u1@example.jp" }, false],
+  ["アドレスの無い会員", { userId: "u1" }, false],
+  ["登録なしで予約した後に会員になった人", { email: "u1@example.jp", emailUsed: 1 }, false],
+  ["会員でない人のネットの予約", { email: "a@example.jp", emailUsed: 1 }, true],
+  ["スタッフがアドレスを入れただけの人", { email: "a@example.jp" }, false],
+  ["アドレスの無い人", {}, true],
+];
+/** a と b が、同じ人として出るか・まとめられるかと、その後の中身。u1 と u2 は、確かめたアドレス（無ければ、会員でない） */
+async function outcomeOf(a: (typeof KINDS)[number][1], b: { phone: string }, u1: string, u2: string | null) {
+  const db = facilityDb();
+  db.addUser("u1", u1);
+  if (u2) db.addUser("u2", u2);
+  putCustomer(db.db, "a", a);
+  putCustomer(db.db, "b", { email: "typed@example.jp", ...b });
+  const pair = await pairOf(db);
+  const twins = await Promise.all(pair.map((one) => db.customers.twins("t1", one)));
+  const [isMerged, isMergedAgain] = [
+    await merge(db),
+    db.rows("customer").length === 2 && (await merge(db, { a: "b", b: "a" })),
+  ];
+  return {
+    pair,
+    twins,
+    isListed: isTwin(pair),
+    isMerged,
+    isMergedAgain,
+    after: [db.rows("customer", "id", "userId", "email"), db.rows("auditLog", "action", "detail")],
+  };
+}
+test("スタッフが入れただけのアドレスが会員のものかどうかで、同じ人として出るか・まとめられるかは変わらない。会員かどうかを探れない", async () => {
+  for (const [kind, a, isMerged] of KINDS)
+    for (const phone of [TARO.phone, "0300000000"]) {
+      const nobody = await outcomeOf(a, { phone }, "u1@example.jp", null);
+      assert.deepEqual(await outcomeOf(a, { phone }, "u1@example.jp", "typed@example.jp"), nobody, `${kind} ${phone}`);
+      // その会員のアドレスが、行に無い人だけは、b のアドレスの持ち主のことがある
+      if (!a?.["email"]) assert.deepEqual(await outcomeOf(a, { phone }, "typed@example.jp", null), nobody, kind);
+      assert.equal(nobody.isListed, phone === TARO.phone, kind);
+      assert.deepEqual([nobody.isMerged, nobody.isMergedAgain], [isMerged, false], kind);
+    }
+});
+
+test("別の会員の画面に出ている予約は、スタッフが入れただけのアドレスの人のものでも、まとめて消えない。アドレスを消せば、まとめられる", async () => {
   const db = facilityDb();
   const members = ["u1", "u2", "u3", "u4"].map((id) => db.addUser(id, `${id}@example.jp`));
   // a は会員と結んだ人、b と c は、スタッフがアドレスを入れただけの人、d は、登録なしで予約した後に会員になった人
@@ -1296,21 +1339,17 @@ test("スタッフが入れただけのアドレスでも、別の会員の画�
     for (const email of ["1", "2"])
       assert.equal(await merge(db, { a, b, picks: { email } }), false, `${a} ${b} ${email}`);
   assert.deepEqual(all(db), before);
-  // 会員のものとは言い切れないので、そのほかの扱い（アドレスを変えられるなど）は、会員と結んだ人と違う
-  const [b] = await pairOf(db, "b", "c");
-  assert.deepEqual([b.owner, b.viewer], [null, "u2"]);
   // 見てから書き込むまでの間に、本人が、そのアドレスをネットの予約に使った
-  putCustomer(db.db, "e", { email: "e@example.jp" });
+  putCustomer(db.db, "e");
   const meanwhile = () => db.db.exec(`UPDATE "customer" SET "emailUsed" = 1 WHERE "id" = 'c'`);
   assert.equal(await merge(db, { a: "e", b: "c", meanwhile }), false);
 
-  // スタッフが、入れ間違えたアドレスを消したか、会員がまだアドレスを確かめていなければ、だれの画面にも出ていない
+  // スタッフがアドレスを消したら、もう、だれの画面にも出ていない
+  const [b] = await pairOf(db, "b", "c");
   assert.equal(await db.customers.change("t1", b, { ...b, email: null }, STAFF, NOW), true);
+  assert.deepEqual(await seen(), [0, 0, 1, 0]);
   assert.equal(await merge(db), true);
   assert.deepEqual(await seen(), [1, 0, 1, 0]);
-  db.db.exec(`UPDATE "user" SET "emailVerified" = 0 WHERE "id" = 'u3'`);
-  assert.equal((await pairOf(db, "a", "c"))[1].viewer, null);
-  assert.equal(await merge(db, { b: "c" }), true);
 });
 
 test("同じイベントに 2 人とも申し込んでいたら、まとめられない。片方を取り消せば、まとめられる", async () => {

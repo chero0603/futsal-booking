@@ -1,9 +1,9 @@
 // 2 人に分かれたお客さんを、1 人にまとめるときの決まり（docs/booking-staff.md「お客さんの画面」）
 import assert from "node:assert/strict";
 import {
-  areBothMembers,
   askedFields,
   isTwin,
+  mayBeTwoMembers,
   mergedBy,
   mergeEffects,
   type Pair,
@@ -25,14 +25,14 @@ const twin = (id: string, over: Partial<Twin> = {}): Twin => ({
   caution: "",
   userId: null,
   owner: null,
-  viewer: over.owner ?? null,
-  knownEmail: over.email ?? null,
   emailUsed: false,
   ...over,
 });
 const pairOf = (a: Partial<Twin> = {}, b: Partial<Twin> = {}): Pair => [twin("a", a), twin("b", b)];
 /** 会員（番号は id）と結んだ人 */
 const member = (id: string, email: string | null = `${id}@example.jp`) => ({ userId: id, owner: id, email });
+/** 登録なしで予約した後に、会員（番号は id）になった人 */
+const later = (id: string) => ({ owner: id, email: `${id}@example.jp`, emailUsed: true });
 /** 聞く欄と、はじめに選んでおくもの */
 const asked = (pair: Pair) => Object.fromEntries(askedFields(pair).map(({ field, picked }) => [field, picked]));
 /** はじめに選んであるもののまま（over は変えたもの）、まとめた後 */
@@ -41,28 +41,39 @@ function merged(pair: Pair, over: Record<string, string> = {}) {
   return { kept: kept.id, gone: gone.id, ...after };
 }
 
-test("同じ人かもしれないのは、電話番号か、分かっているメールアドレスが同じ 2 人だけ。空どうしは、同じとしない", () => {
+test("同じ人かもしれないのは、電話番号かメールアドレスが同じ 2 人だけ。空どうしは、同じとしない", () => {
   assert.ok(isTwin(pairOf({ name: "山田" }, { name: "佐藤" })), "番号が同じ");
   assert.ok(!isTwin(pairOf({ phone: "" }, { phone: "" })), "名前だけが同じ");
   assert.ok(!isTwin(pairOf({ email: "a@example.jp" }, { phone: "0300000000", email: "b@example.jp" })));
-  const known = { phone: "0300000000", knownEmail: "a@example.jp" };
-  assert.ok(isTwin(pairOf({ email: "a@example.jp" }, known)), "会員の確かめたアドレスと同じ");
+  const other = { phone: "0300000000" };
+  assert.ok(isTwin(pairOf({ ...member("u1", null), ...other }, later("u1"))), "本人が使った、その会員のアドレス");
+  assert.ok(!isTwin(pairOf({ ...member("u1"), ...other }, later("u2"))), "別の会員");
+  assert.ok(!isTwin(pairOf({ ...member("u1"), ...other })));
   assert.ok(!isTwin([twin("a"), twin("a")]), "同じ人の 1 行");
 });
 
-test("別の会員どうしだけは、まとめられない。片方だけが会員か、2 行とも同じ会員のものなら、まとめられる", () => {
-  // スタッフが入れただけのアドレスでも、予約は、その会員の画面に出ている
-  const typed = (id: string) => ({ viewer: id, email: `${id}@example.jp` });
-  assert.ok(areBothMembers(pairOf(member("u1"), typed("u2"))));
-  assert.ok(areBothMembers(pairOf(typed("u1"), member("u2"))));
-  assert.ok(areBothMembers(pairOf(typed("u1"), typed("u2"))));
-  assert.ok(!areBothMembers(pairOf(member("u1", null), typed("u1"))));
-  assert.ok(!areBothMembers(pairOf(typed("u1"), { email: "b@example.jp" })));
-  assert.ok(areBothMembers(pairOf(member("u1"), member("u2"))));
-  assert.ok(!areBothMembers(pairOf(member("u1"), member("u1", null))));
-  assert.ok(!areBothMembers(pairOf(member("u1"))));
-  assert.ok(!areBothMembers(pairOf({}, member("u1"))));
-  assert.ok(!areBothMembers(pairOf()));
+test("まとめられないのは、2 人とも、会員か、スタッフがアドレスを入れただけのとき。2 行とも同じ会員のものなら、まとめられる", () => {
+  const typed = { email: "typed@example.jp" };
+  const guest = { email: "guest@example.jp", emailUsed: true };
+  const cases: [a: Partial<Twin>, b: Partial<Twin>, isRefused: boolean][] = [
+    [member("u1"), member("u2"), true],
+    [member("u1"), later("u2"), true],
+    [member("u1", null), later("u1"), false],
+    // 会員のものかもしれないので、確かめずに断る
+    [member("u1"), typed, true],
+    [member("u1", null), typed, true],
+    [later("u1"), typed, true],
+    [typed, { email: "b@example.jp" }, true],
+    // 本人が使ったアドレスで、会員でない人か、アドレスの無い人
+    [member("u1"), guest, false],
+    [typed, guest, false],
+    [guest, { ...guest, email: "b@example.jp" }, false],
+    [member("u1"), {}, false],
+    [typed, {}, false],
+    [{}, {}, false],
+  ];
+  for (const [i, [a, b, isRefused]] of cases.entries())
+    for (const pair of [pairOf(a, b), pairOf(b, a)]) assert.equal(mayBeTwoMembers(pair), isRefused, `${i}`);
 });
 
 test("値が違う欄だけを聞く。片方しか分からない電話番号・アドレス・メモは、聞かずに、分かっているほうを残す", () => {
@@ -169,12 +180,10 @@ test("残るのは、会員の行。会員がいなければ、残すアドレ�
   assert.equal(keeps(...both, { email: "2" }), "b");
   assert.equal(keeps({ email: "a@example.jp" }, member("u1")), "b");
   assert.equal(keeps(member("u1"), { email: "b@example.jp", memberUntil: MARCH }), "a");
-  // 登録なしで予約した後に、会員になった人
-  const later = { owner: "u1", email: "b@example.jp", emailUsed: true };
-  assert.equal(keeps({ email: "a@example.jp" }, later), "b");
+  assert.equal(keeps({ email: "a@example.jp" }, later("u1")), "b");
   // 同じ会員の 2 行なら、会員と結んだほう
-  assert.equal(keeps(later, member("u1", null)), "b");
-  assert.equal(keeps(member("u1", null), later), "a");
+  assert.equal(keeps(later("u1"), member("u1", null)), "b");
+  assert.equal(keeps(member("u1", null), later("u1")), "a");
 });
 
 test("会員がいれば、メールアドレスは聞かず、会員のものを残す。会員の行にアドレスが無ければ、その会員のアドレスだけを引き継ぐ", () => {
@@ -183,11 +192,9 @@ test("会員がいれば、メールアドレスは聞かず、会員のもの�
     assert.deepEqual(asked(pair), {});
     assert.equal(merged(pair).email, "u1@example.jp");
   }
-  // 登録なしで予約した後に、会員になった人のアドレスも、選ばせない
-  assert.deepEqual(asked(pairOf(other, { owner: "u1", email: "u1@example.jp", emailUsed: true })), {});
+  assert.deepEqual(asked(pairOf(other, later("u1"))), {}, "登録なしで予約した後に会員になった人のアドレス");
   assert.equal(merged(pairOf(member("u1", null), other)).email, null, "ほかの人のアドレスは、会員のものにしない");
-  const known = { ...member("u1", null), knownEmail: "b@example.jp" };
-  assert.equal(merged(pairOf(known, other)).email, "b@example.jp");
+  assert.equal(merged(pairOf(member("u1", null), later("u1"))).email, "u1@example.jp");
 });
 
 test("注意は両方をつなげ、同じ文なら 1 つにする。つなげる順は、メモも注意も、残る人が先", () => {
@@ -213,8 +220,7 @@ test("片方が会員なら、もう片方の予約が、その会員の画面�
     seen(2, 1),
     "1 人目のメールアドレス（a@example.jp）は残りません。そのアドレスの人は、予約を見られなくなり、共有したリンクも使えなくなります。",
   ]);
-  const known = { ...member("u1", null), knownEmail: "b@example.jp" };
-  assert.deepEqual(mergeEffects(pairOf(known, { email: "b@example.jp" })), [MOVES, seen(1, 2)], "同じ会員のアドレス");
+  assert.deepEqual(mergeEffects(pairOf(member("u1", null), later("u1"))), [MOVES, seen(1, 2)], "同じ会員のアドレス");
 });
 
 test("会員がいなくて、片方だけにアドレスがあれば、そのアドレスの人が、2 人分の予約を見られるようになることを伝える", () => {
