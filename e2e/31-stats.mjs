@@ -8,14 +8,14 @@ import { addFacility, fits, fullDate, heading, openAs, openCourts, press, textOf
 import { B, db } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
-const OWNER = "nagisa-owner@example.com";
-const MEMBER = "nagisa-member@example.com";
-addFacility("nagisa", "なぎさフットサル", [
+const OWNER = "sunahama-owner@example.com";
+const MEMBER = "sunahama-member@example.com";
+addFacility("sunahama", "すなはまフットサル", [
   { email: OWNER, role: "owner" },
   { email: MEMBER, role: "member" },
 ]);
-openCourts("nagisa", ["A"]);
-const STATS = `${B}/staff/t/nagisa/stats`;
+openCourts("sunahama", ["A"]);
+const STATS = `${B}/staff/t/sunahama/stats`;
 const today = dateOf(new Date());
 /** 先週の月曜と、その前の週の月曜 */
 const monday = addDays(today, -((weekdayOf(today) + 6) % 7) - 7);
@@ -23,23 +23,23 @@ const before = addDays(monday, -7);
 
 // 営業時間（10〜14 時）の控え。控えた日の印は、すべての施設に共通なので、ほかの項目が置いていれば、そのままにする
 for (let date = before; date < today; date = addDays(date, 1)) {
-  db.prepare('INSERT INTO "courtDay" VALUES (?, ?, ?, 240, ?)').run("nagisa", date, "nagisa-A", "[[600,840]]");
+  db.prepare('INSERT INTO "courtDay" VALUES (?, ?, ?, 240, ?)').run("sunahama", date, "sunahama-A", "[[600,840]]");
   db.prepare('INSERT OR IGNORE INTO "courtDayRun" ("date") VALUES (?)').run(date);
 }
 let booked = 0;
 /** 来て、受付を済ませた予約。その施設ではじめての人 */
 function visit(date, start, end) {
-  const id = `nagisa-${++booked}`;
+  const id = `sunahama-${++booked}`;
   const [from, to] = [start, end].map((hour) => timeOf(date, hour * 60).toISOString());
   db.prepare(
-    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'nagisa', '来た 人', '', ?)`,
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'sunahama', '来た 人', '', ?)`,
   ).run(id, from);
   db.prepare(
     `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName",
-       "code", "status", "createdAt") VALUES (?1, 'nagisa', 'nagisa-A', ?1, ?2, ?3, 'general', 8000, '[]', '', 0, ?4, 'arrived', ?2)`,
+       "code", "status", "createdAt") VALUES (?1, 'sunahama', 'sunahama-A', ?1, ?2, ?3, 'general', 8000, '[]', '', 0, ?4, 'arrived', ?2)`,
   ).run(id, from, to, String(70310000 + booked));
   db.prepare(
-    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId") VALUES (?1, 'nagisa', 'nagisa-A', ?2, ?3, ?1)`,
+    `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId") VALUES (?1, 'sunahama', 'sunahama-A', ?2, ?3, ?1)`,
   ).run(id, from, to);
 }
 // 先週は、金曜の 12〜14 時だけが空いていた（26 ÷ 28 時間）。その前の週は、月曜だけ（4 ÷ 28 時間）
@@ -75,7 +75,7 @@ async function fitsAt(width) {
 await step(
   "「その他」から「数字」を開くと、先週の数字と、前の週との差が出る。数え方を開ける。幅 320px でも 390px でも、はみ出さない",
   async () => {
-    await page.goto(`${B}/staff/t/nagisa/more`);
+    await page.goto(`${B}/staff/t/sunahama/more`);
     await page.locator("main").getByRole("link", { name: "数字", exact: true }).click();
     await page.waitForURL(STATS);
     await heading(page, "数字");
