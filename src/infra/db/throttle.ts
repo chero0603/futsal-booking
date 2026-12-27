@@ -1,6 +1,7 @@
 // D1 の throttle テーブルを使った回数制限の記録（判定の規則は src/domain/throttle.ts）
 import { z } from "zod";
 import { judge, judgeAll, type Limit, type Verdict } from "../../domain/throttle.ts";
+import { lastUnusedAt } from "./codes.ts";
 import { one } from "./rows.ts";
 
 const throttleRow = z.object({ count: z.number(), windowStart: z.number(), lastAt: z.number() });
@@ -61,14 +62,19 @@ export function throttleStore(db: D1Database) {
       return v.ok ? 0 : v.retryAfterSec;
     },
     /**
-     * 最後に送ったのが at までなら、次は間隔を待たずに送れるようにする。最後に送った時刻を、いちばん長い間隔の分だけ前にずらす。回数と、
-     * 数え始めた時刻は残す（行を消すか、時刻を 0 にすると、掃除（cleanup.ts）でも消えて、1 時間の上限まで数え直しになる）
+     * at に送ったコードを使い終わったので、間隔を、email へのまだ使っていないコードのうち、最後に送ったものから数え直す。無ければ、最後に
+     * 送った時刻を、いちばん長い間隔の分だけ前にずらし、次は待たずに送れるようにする。at より後に送っていれば、何も変えない。1 つの文で行い、
+     * ほかのコードの送信や照合に割り込ませない。回数と、数え始めた時刻は残す（行を消すか、時刻を古くしすぎると、掃除（cleanup.ts）でも
+     * 消えて、1 時間の上限まで数え直しになる）
      */
-    async endGap(key: string, limit: Limit, at: number): Promise<void> {
+    async endGap(key: string, limit: Limit, at: number, email: string): Promise<void> {
       const ended = at - Math.max(0, ...gapsMs(limit));
       await db
-        .prepare('UPDATE "throttle" SET "lastAt" = min("lastAt", ?) WHERE "key" = ? AND "lastAt" <= ?')
-        .bind(ended, key, at)
+        .prepare(
+          `UPDATE "throttle" SET "lastAt" = min("lastAt", max(?1, coalesce(${lastUnusedAt("?4")}, 0)))
+           WHERE "key" = ?2 AND "lastAt" <= ?3`,
+        )
+        .bind(ended, key, at, email)
         .run();
     },
     /**

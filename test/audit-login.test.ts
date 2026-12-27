@@ -232,6 +232,27 @@ test("審査用のログインを使うと、会員登録の前・ログイン�
   assert.equal(reviewed(app).length, 3);
 });
 
+test("審査用のコードで確かめた人が会員登録を終えると、会員の番号つきでも残る。ほかの人の会員登録では残さない", async (t) => {
+  skipWaits(t);
+  const app = startApp(t, REVIEW_ON);
+  const register = async (tab: Tab) => (await tab.post("/signup", { username: "x" })).location;
+  const reviewer = iphone(app);
+  assert.equal((await signInAsReviewer(reviewer)).location, "/signup");
+  assert.equal(await register(reviewer), "/mypage/area?done=registered");
+  const [[id = ""] = []] = rows(app, "user", "id");
+  const both = [
+    ["guest", "", "member", "", DEVICE, null, null],
+    ["member", id, "member", id, DEVICE, null, null],
+  ];
+  assert.deepEqual(reviewed(app), both);
+
+  const other = iphone(app);
+  assert.equal((await signIn(app, other)).location, "/signup");
+  assert.equal(await register(other), "/mypage/area?done=registered");
+  assert.equal(rows(app, "user", "id").length, 2);
+  assert.deepEqual(reviewed(app), both);
+});
+
 test("審査用のログイン: アドレスを替える前に送ったコードで確かめた人も、審査用の人として残す", async (t) => {
   skipWaits(t);
   const app = startAt(t, REVIEW_ON);

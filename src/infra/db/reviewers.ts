@@ -25,3 +25,13 @@ export const confirmReviewer = (db: D1Database, email: string, actor: Actor, now
       .bind(email, now.toISOString()),
     recordIfChanged(db, "account.review_sign_in", actor, actor.id, now),
   ]);
+
+/**
+ * 審査用のコードで確かめたアドレスで会員になったことを、操作の記録に残す（そのアドレスでなければ、何もしない）。会員になる前の記録には番号が
+ * 無いので、コードが漏れたときに、入った人をさがして止められるように、番号を残す（docs/store-review.md「替える・消す」）
+ */
+export const recordReviewerSignUp = (db: D1Database, email: string, actor: Actor, now = new Date()) =>
+  db.batch([
+    db.prepare('UPDATE "reviewer" SET "confirmedAt" = "confirmedAt" WHERE "email" = ?').bind(email),
+    recordIfChanged(db, "account.review_sign_in", actor, actor.id, now),
+  ]);

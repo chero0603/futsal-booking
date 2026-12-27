@@ -44,39 +44,50 @@ async function createMember(ctx: GenericEndpointContext, b: Body) {
   }
 }
 
+/** 作った会員のことを残す。残せなければ、例外で登録も止める（src/infra/review-login.ts の signedUp） */
+type SignedUp = (user: { id: string; email: string }, userAgent: string | null | undefined) => Promise<void>;
+
 /**
- * 作った会員に LINE・Google のログイン方法を付ける。同時に送られて一意の索引（account_providerId_accountId_uidx）に当たったときは、
- * いま作った会員を消してから知らせる（ログイン方法の無い会員を残さない）。退会とは違うので、アドレスを確かめていないことに戻して
- * から消し、同じアドレスで登録なしに予約したお客さんの行を残す（DB のトリガー customer_forget）
+ * 作った会員を signedUp で残し、LINE・Google のログイン方法を付ける。どちらかができなければ（一意の索引
+ * account_providerId_accountId_uidx に、同時に送られて当たったときも）、いま作った会員を消してから知らせる。残すのを先にするのは、続けて失敗して
+ * 会員を消せなかったときに、記録の無いまま、LINE・Google でログインできる会員を残さないため。退会とは違うので、アドレスを確かめていないことに
+ * 戻してから消し、同じアドレスで登録なしに予約したお客さんの行を残す（DB のトリガー customer_forget）
  */
-async function attachAccount(ctx: GenericEndpointContext, userId: string, account: Account) {
+async function finishMember(
+  ctx: GenericEndpointContext,
+  user: { id: string; email: string },
+  account: Account | undefined,
+  signedUp: SignedUp,
+) {
   const adapter = ctx.context.internalAdapter;
   try {
-    await adapter.createAccount({ userId, providerId: account.providerId, accountId: account.accountId });
+    await signedUp(user, ctx.headers?.get("user-agent"));
+    if (account) await adapter.createAccount({ userId: user.id, ...account });
   } catch (error) {
-    await adapter.updateUser(userId, { emailVerified: false });
-    await adapter.deleteUser(userId);
-    if (await adapter.findAccountByKey(account)) throw accountTaken();
+    await adapter.updateUser(user.id, { emailVerified: false });
+    await adapter.deleteUser(user.id);
+    if (account && (await adapter.findAccountByKey(account))) throw accountTaken();
     throw error;
   }
 }
 
-export const signUpCompletion = {
-  id: "signup-completion",
-  endpoints: {
-    completeSignUp: createAuthEndpoint(
-      SIGNUP_COMPLETE_PATH,
-      { method: "POST", body, metadata: { SERVER_ONLY: true } },
-      async (ctx) => {
-        const { account } = ctx.body;
-        // 同じ LINE・Google のアカウントの会員がすでにいれば作らない
-        if (account && (await ctx.context.internalAdapter.findAccountByKey(account))) throw accountTaken();
-        const user = await createMember(ctx, ctx.body);
-        if (account) await attachAccount(ctx, user.id, account);
-        const session = await ctx.context.internalAdapter.createSession(user.id);
-        await setSessionCookie(ctx, { session, user });
-        return ctx.json({ userId: user.id });
-      },
-    ),
-  },
-} satisfies BetterAuthPlugin;
+export const signUpCompletion = (signedUp: SignedUp) =>
+  ({
+    id: "signup-completion",
+    endpoints: {
+      completeSignUp: createAuthEndpoint(
+        SIGNUP_COMPLETE_PATH,
+        { method: "POST", body, metadata: { SERVER_ONLY: true } },
+        async (ctx) => {
+          const { account } = ctx.body;
+          // 同じ LINE・Google のアカウントの会員がすでにいれば作らない
+          if (account && (await ctx.context.internalAdapter.findAccountByKey(account))) throw accountTaken();
+          const user = await createMember(ctx, ctx.body);
+          await finishMember(ctx, user, account, signedUp);
+          const session = await ctx.context.internalAdapter.createSession(user.id);
+          await setSessionCookie(ctx, { session, user });
+          return ctx.json({ userId: user.id });
+        },
+      ),
+    },
+  }) satisfies BetterAuthPlugin;
