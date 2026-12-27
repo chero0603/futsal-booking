@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { figuresOf, type HourCount } from "../src/domain/stats.ts";
-import { facilityDb, h, span } from "./booking.ts";
+import { facilityDb, h } from "./booking.ts";
+import { seeder } from "./stats.ts";
 
 /** 数える 2 日（月・火）と、比べる 2 日（土・日） */
 const MONDAY = "2026-12-14";
@@ -13,106 +14,10 @@ const SATURDAY = "2026-12-12";
 const SUNDAY = "2026-12-13";
 const SPANS = { now: { first: MONDAY, last: TUESDAY }, before: { first: SATURDAY, last: SUNDAY } };
 
-type Hours = [number, number][];
-type Status = "booked" | "arrived" | "noShow" | "canceled";
-type Meeting = { capacity?: number; canceled?: boolean; entries?: [string, number, Use?][] };
-type Use = { status?: Status; price?: number; fee?: number | null; source?: string; createdAt?: string };
-
-/** 施設 t1（A・B・C と、A と B をつなげた AB）と t2（Z）に、控え・お客さん・予約・イベント・休業を、そのまま置く */
+/** 施設 t1（A・B・C と、A と B をつなげた AB）と t2（Z） */
 function facility() {
   const { db, ...stores } = facilityDb();
-  const insert = (table: string, row: Record<string, string | number | null>) => {
-    const names = Object.keys(row);
-    db.prepare(
-      `INSERT INTO "${table}" (${names.map((n) => `"${n}"`).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`,
-    ).run(...Object.values(row));
-  };
-  let last = 0;
-  const newId = () => `x${++last}`;
-  const tenantOf = (courtId: string) => (courtId === "Z" ? "t2" : "t1");
-  const periodOf = (date: string, start: number, end: number) => {
-    const { startAt, endAt } = span(start, end, date);
-    return { startAt: startAt.toISOString(), endAt: endAt.toISOString() };
-  };
-  /** 予約か申し込みの、入れた時刻。決めなければ、使う日の 3 日前 */
-  const madeAt = (date: string) => timeOf(addDays(date, -3), h(12)).toISOString();
-  const what = ({ status = "arrived", price = 0, fee = null, source = "online" }: Use) => ({
-    status,
-    price,
-    cancelFee: fee,
-    source,
-    fees: "[]",
-    code: newId(),
-  });
-
-  /** 控え。開いている時間帯（時）を、コートごとに */
-  const day = (date: string, hours: Record<string, Hours>) => {
-    for (const [courtId, spans] of Object.entries(hours))
-      insert("courtDay", {
-        tenantId: tenantOf(courtId),
-        date,
-        courtId,
-        minutes: 0,
-        hours: JSON.stringify(spans.map(([start, end]) => [h(start), h(end)])),
-      });
-  };
-  const person = (id: string, { importId, tenantId = "t1" }: { importId?: string; tenantId?: string } = {}) => {
-    insert("customer", { id, tenantId, name: id, phone: "", createdAt: "", importId: importId ?? null });
-    return id;
-  };
-  /** 使う面のふさがり。取り消した予約のものは無い */
-  const occupy = (on: string[], date: string, [start, end]: [number, number], of: Record<string, string>) => {
-    for (const courtId of on)
-      insert("courtUse", { id: newId(), tenantId: tenantOf(courtId), courtId, ...periodOf(date, start, end), ...of });
-  };
-  /** customer の予約。on は、使う面 */
-  const book = (customerId: string, on: string[], date: string, hours: [number, number], use: Use = {}) => {
-    const id = newId();
-    const [first = ""] = on;
-    insert("booking", {
-      id,
-      tenantId: tenantOf(first),
-      courtId: on.length > 1 ? "AB" : first,
-      customerId,
-      ...periodOf(date, ...hours),
-      kind: "general",
-      teamName: "",
-      showName: 0,
-      createdAt: use.createdAt ?? madeAt(date),
-      ...what(use),
-    });
-    if (use.status !== "canceled") occupy(on, date, hours, { bookingId: id });
-  };
-  /** イベント。entries は、[お客さん, 人数, 申し込みの状態など] */
-  const hold = (
-    on: string[],
-    date: string,
-    hours: [number, number],
-    { capacity = 10, canceled = false, entries = [] }: Meeting = {},
-  ) => {
-    const id = newId();
-    const tenantId = tenantOf(on[0] ?? "");
-    const base = { type: "pickup", name: id, about: "", prices: "{}", closeHours: 0, showName: 1 };
-    const courtIds = JSON.stringify(on);
-    const canceledAt = canceled ? madeAt(date) : null;
-    insert("event", { id, tenantId, ...base, courtIds, ...periodOf(date, ...hours), capacity, canceledAt });
-    if (!canceled) occupy(on, date, hours, { eventId: id });
-    for (const [customerId, people, use = {}] of entries) {
-      const createdAt = use.createdAt ?? madeAt(date);
-      insert("eventEntry", {
-        id: newId(),
-        tenantId,
-        eventId: id,
-        customerId,
-        counts: "{}",
-        people,
-        createdAt,
-        ...what(use),
-      });
-    }
-  };
-  const close = (on: string[], date: string, hours: [number, number]) => occupy(on, date, hours, { note: "" });
-  return { ...stores, db, insert, day, person, book, hold, close };
+  return { ...stores, db, ...seeder(db) };
 }
 type Facility = ReturnType<typeof facility>;
 const counts = ({ stats }: Facility, spans = SPANS, tenantId = "t1") => stats.read(tenantId, spans);

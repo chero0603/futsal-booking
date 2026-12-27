@@ -121,6 +121,7 @@ export function newBody(
       action: string;
       back: string;
       again: string | null;
+      lead: string | null;
       types: Choice[];
       kinds: { id: string; name: string }[];
     },
@@ -140,6 +141,7 @@ ${
 <div class="actions"><a class="btn btn-small" href="${v.again}">ほかのイベントを選び直す</a></div>`
     : ""
 }
+${v.lead ? html`<p>${v.lead}</p>` : ""}
 ${errorSummary(v.errors)}
 <form method="post" action="${v.action}" novalidate>
 ${v.values["from"] ? html`<input type="hidden" name="from" value="${v.values["from"]}">` : ""}

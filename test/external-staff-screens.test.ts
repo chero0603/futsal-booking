@@ -125,6 +125,7 @@ const CLOSED = [
   "POST /staff/t/:id/settings/staff/members/:memberId/:operation{role|remove}",
   "POST /staff/t/:id/settings/staff/members/:memberId/renew",
   "POST /staff/t/:id/settings/unpublish",
+  "GET /staff/t/:id/stats",
 ];
 
 /** 外部スタッフの画面の HTML に、1 つも出てはいけないもの（名前・電話番号・メールアドレス・表に出さないチーム名・自由に書いた文・お客さんのメモと注意） */

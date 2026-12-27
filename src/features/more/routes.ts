@@ -14,6 +14,11 @@ more.get(
   "/staff/t/:id/more",
   viewed((c, o) => {
     const top = `/staff/t/${o.tenant.id}`;
+    const numbers = {
+      href: `${top}/stats`,
+      label: "数字",
+      about: "混み具合・はじめての人・来なかった割合",
+    };
     const settings = {
       href: `${top}/settings`,
       label: "設定",
@@ -25,6 +30,7 @@ more.get(
       about: "お客さんの名簿・先の予約・休業を、表から入れる",
     };
     const body = moreBody([
+      ...(isInsider(o.role) ? [numbers] : []),
       ...(isManager(o.role) ? [settings, importing] : []),
       { href: `${top}/help`, label: "使い方", about: "毎日の作業のしかた" },
       { ...STAFF_ACCOUNT, about: "施設の切り替え・自分の名前・パスキー・ログアウト" },

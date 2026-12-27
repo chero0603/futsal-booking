@@ -133,7 +133,11 @@ await step("読む画面は 560px、広い画面は 1,560px までで、どの�
       ],
       most: read,
     },
-    { page: await pageAs(staff), paths: ["/staff/t/layout", "/staff/t/layout/customers"], most: wide },
+    {
+      page: await pageAs(staff),
+      paths: ["/staff/t/layout", "/staff/t/layout/customers", "/staff/t/layout/stats"],
+      most: wide,
+    },
     {
       page: await pageAs(helper),
       paths: ["", "/schedule", `/schedule?date=${day}&view=day`, "/events"].map((path) => `/staff/t/layout${path}`),

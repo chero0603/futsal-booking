@@ -1,6 +1,6 @@
 # 施設の画面の守り
 
-施設のスタッフの画面の守りです（索引は `README.md`、規則は `docs/rules.md`「施設とスタッフ」と `docs/booking-staff.md`）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。イベントのルートの表と、イベントだけの守りは `docs/security-events.md` にあります。
+施設のスタッフの画面の守りです（索引は `README.md`、規則は `docs/rules.md`「施設とスタッフ」と `docs/booking-staff.md`）。すべてのルートに共通する守り（ヘッダー、ほかのサイトからの送信の拒否、ログ、Cookie の属性）は `docs/security.md` と同じです。イベントは `docs/security-events.md`、「数字」は `docs/security-stats.md` にあります。
 
 ## 登録・認証の守り
 
@@ -108,6 +108,6 @@
 | `POST` `/staff/t/:id/settings/publish` | なし | 施設の案内へ（足りないものがあれば公開しない） | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/unpublish` | なし | 施設の案内へ | なし | なし | なし |
 | `GET` `/staff/t/:id/log` | `?page` | 施設の操作の記録（日時・スタッフの名前か「運営」・操作・対象と内容・端末の種類。招待した人は、参加していれば名前、まだなら招待したアドレス）。予約・イベント・申し込み・お客さんは、その画面へのリンク | なし | なし | なし |
-| `GET` `/staff/t/:id/more` | 施設の ID | 設定（代表者・管理者だけ）・使い方・アカウントへのリンク | なし | なし | なし |
+| `GET` `/staff/t/:id/more` | 施設の ID | その役割で使える画面へのリンク | なし | なし | なし |
 | `GET` `/staff/t/:id/help` | 施設の ID | 使い方（役割で使えるものだけ） | なし | なし | なし |
 | `GET` `/staff/passkey` | `?switched`（`/passkeys/add` と同じ） | パスキーの登録の画面（自分の番号とアドレス）。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |
