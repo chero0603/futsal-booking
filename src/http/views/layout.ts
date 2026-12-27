@@ -75,15 +75,17 @@ export const alert = (text?: string | null, kind: "error" | "info" = "error") =>
 export const openedBy = (member: string): Html => html`<input type="hidden" name="member" value="${member}">`;
 
 /**
- * 画面（body）のどのフォームも、使う人の印（mark）ごとに、違うフォームにする。ブラウザは、「戻る」で画面を開き直すと、打ってあったものを、
- * 同じフォームの欄に戻す。同じタブで使う人が替わると、前の人の名前や電話番号が、いまの人の画面に入るため。同じ人なら、同じフォームのまま。
+ * 画面（body）のどのフォームも、使う人の印（readMark が読む。フォームが無ければ読まない）ごとに、違うフォームにする。ブラウザは、「戻る」で
+ * 画面を開き直すと、打ってあったものを、同じフォームの欄に戻す。同じタブで使う人が替わると、前の人の名前や電話番号が、いまの人の画面に入るため。同じ人なら、同じフォームのまま。
  * 同じフォームかどうかを、Chromium と WebKit（Safari）は、はじめの名前の付いた欄の名前と送り先のパスで、Firefox はフォームの名前で決める。
  * 欄は disabled なので、送られない
  */
-export async function markForms(body: Html, mark: string): Promise<Html> {
-  const name = `for-${mark}`;
+export async function markForms(body: Html, readMark: () => Promise<string>): Promise<Html> {
+  const text = String(await body);
+  if (!text.includes("<form")) return raw(text);
+  const name = `for-${await readMark()}`;
   return raw(
-    String(await body).replaceAll(
+    text.replaceAll(
       /<form\b([^>]*)>/g,
       (_, attributes: string) => `<form${attributes} name="${name}"><input type="hidden" name="${name}" disabled>`,
     ),

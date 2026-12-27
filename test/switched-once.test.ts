@@ -4,15 +4,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readMessage } from "../app/src/bridge.ts";
-import { ORIGIN } from "./app.ts";
-import { fill, span } from "./booking.ts";
+import { type App, ORIGIN, startApp } from "./app.ts";
+import { importStore } from "../src/infra/db/imports.ts";
+import { fill, span, STAFF } from "./booking.ts";
 import { add, entryOf, opened, waitOf } from "./entries.ts";
 import {
   addAccount,
   addAdmin,
   addAdminPasskey,
+  addMember,
   addOther,
   addStaff,
+  answerAs,
   lastCode,
   MINUTE,
   OWNER,
@@ -22,11 +25,12 @@ import {
   signedIn,
   signedInStaff,
   signIn,
+  signInWith,
   staffTab,
   type Tab,
 } from "./flows.ts";
 import { h } from "./ledger.ts";
-import { BOOK, FORM } from "./reserve.ts";
+import { BOOK, enter, FORM } from "./reserve.ts";
 
 type Res = Awaited<ReturnType<Tab["get"]>>;
 /** 画面に出ている、使う人が替わったという知らせの数 */
@@ -169,6 +173,110 @@ test("スタッフとサービス管理者の画面: 替わったという知ら
   // もう登録を済ませていて、ログインの画面へ移ったとき
   addAdminPasskey(app);
   await onlyOnce(admin, "/admin/login", () => admin.get(refused("/admin/passkey")), inBrowser);
+});
+
+/** 知らせを、どの問い合わせが失敗しても残す画面。D1 を読んでから出すもの */
+async function noticed(t: TestContext) {
+  const { app, tab: member, id } = await opened(t);
+  const full = await add(app, { capacity: 1, minimum: null, times: [{ ...span(h(15), h(17)), detail: "" }] });
+  fill(app.db, full, 1);
+  const guest = app.browser();
+  await signIn(app, guest, "jiro@example.jp");
+  // 名簿にいて、電話番号の無い人（番号を聞く画面）
+  const asked = app.browser();
+  addMember(app, { id: "u3", email: "kimura@example.jp", phoneNumber: null });
+  const row = { n: "2", name: "木村 太郎", phone: "", email: "kimura@example.jp", memberUntil: "2027-03-31" };
+  await importStore(app.bindings.DB).add("t1", ["run"], [row], STAFF);
+  app.db.exec('DELETE FROM "throttle"');
+  await signIn(app, asked, "kimura@example.jp");
+  const own = [BOOK, entryOf(id), waitOf(full), `/reservations/waits/${full}/stop`];
+  const people = [
+    [member, [...own, "/account/delete"]],
+    [guest, own],
+    [asked, ["/f/umi/phone?next=%2Freservations"]],
+  ] as const;
+  return { app, people };
+}
+
+test("見せ直した画面を開く途中の、どの問い合わせが失敗しても、開き直すと、替わったという知らせが 1 回だけ出る", async (t) => {
+  t.mock.method(console, "error", () => {});
+  /** url へ送って見せ直した画面を、n 番めの問い合わせを失敗させながら開く。失敗しなくなるまで、n を進める */
+  const sweep = async (app: App, tab: Tab, url: string) => {
+    let failed = 0;
+    for (let n = 1; ; n++) {
+      const { location } = await tab.post(url, { member: "u9" });
+      let count = 0;
+      app.hook.before = () => {
+        if (++count === n) throw new Error("D1 の失敗");
+      };
+      const { status } = await tab.get(location ?? "");
+      app.hook.before = () => {};
+      const name = `${location} の ${n} 番め（${status}）`;
+      if (count < n) {
+        assert.equal(status, 200, name);
+        break;
+      }
+      if (status === 500) failed++;
+      const again = await tab.get(location ?? "");
+      assert.equal(told(again), status === 500 ? 1 : 0, name);
+      assert.equal(told(await tab.get(location ?? "")), 0, `${name}: もう一度は出ない`);
+    }
+    assert.ok(failed > 0, url);
+  };
+  const { app, people } = await noticed(t);
+  for (const [tab, urls] of people) for (const url of urls) await sweep(app, tab, url);
+
+  // 会員登録の途中の人（メールで確かめた人と、LINE で始めた人）。登録の期限は、DB の時計でも比べる
+  t.mock.timers.reset();
+  const other = startApp(t);
+  const [byEmail, byLine] = [other.browser(), other.browser()];
+  await signIn(other, byEmail, "new@example.jp");
+  answerAs(t, { sub: "U-1", name: "はなこ" });
+  await signInWith(byLine, "line");
+  for (const tab of [byEmail, byLine]) await sweep(other, tab, "/signup");
+});
+
+test("見せ直した画面が失敗した後に、使う人が替わっても、次の人の画面には、前の人への知らせは出ない", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const [TARO, JIRO, AKI, BENI] = ["taro@example.jp", "jiro@example.jp", "aki@example.jp", "beni@example.jp"];
+  for (const [first, second] of [
+    [TARO, JIRO],
+    [AKI, BENI],
+    [AKI, TARO],
+    [TARO, BENI],
+  ] as const) {
+    t.mock.timers.reset();
+    const { app } = await opened(t);
+    addOther(app);
+    const tab = app.browser();
+    app.db.exec('DELETE FROM "throttle"');
+    const list = "?next=%2Freservations";
+    await signIn(app, tab, first, list);
+    await tab.post(BOOK, { ...FORM, member: "u9" });
+    let isHit = false;
+    app.hook.before = (sql) => {
+      if (!/FROM "customer"/.test(sql)) return;
+      isHit = true;
+      throw new Error("D1 の失敗");
+    };
+    assert.equal((await tab.get(BOOK)).status, 500);
+    app.hook.before = () => {};
+    assert.ok(isHit);
+    await tab.post("/logout");
+    await signIn(app, tab, second, list);
+    const page = await tab.get(BOOK);
+    assert.deepEqual([page.status, told(page)], [200, 0], `${first} → ${second}`);
+  }
+});
+
+test("見せ直した画面の枠が埋まっていて、スケジュールへ移ったら、後から自分で開いた画面には、替わったという知らせは出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  await tab.post(BOOK, { ...FORM, member: "u2" });
+  assert.ok(await enter(app, 19, 21));
+  assert.match((await tab.get(BOOK)).location ?? "", /^\/f\/umi\?.*error=taken/);
+  app.db.exec('DELETE FROM "booking"');
+  const page = await tab.get(BOOK);
+  assert.deepEqual([page.status, told(page)], [200, 0]);
 });
 
 /** 会員 u1 がログインした端末と、BOOK を押したときの応答 */

@@ -2,8 +2,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App } from "./app.ts";
+import { fill, span } from "./booking.ts";
+import { add, enter, entryOf, opened as openedEvent, page, waitOf } from "./entries.ts";
 import { addMember, adminTab, signIn, type Tab } from "./flows.ts";
-import { opened, TOP } from "./ledger.ts";
+import { h, opened, TOP } from "./ledger.ts";
+import { BOOK } from "./reserve.ts";
+import { choose } from "./search.ts";
 
 /**
  * いまの数（下の表）から、増えてもよい数。機能を足して 1〜2 文増えるのは止めない。止めたいのは、画面に要らない文が、ライブラリや共通の処理から
@@ -48,4 +52,28 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
       );
       assert.ok(sent.length <= now + ROOM, `${name} で ${sent.length} 文:\n${sent.join("\n")}`);
     }
+});
+
+/** 登録なしで本人を確かめた人の読み: 確かめたアドレスと、同じアドレスの会員がいないか */
+const GUEST = [/FROM "verification" WHERE "identifier" IN/, /FROM "user" WHERE lower\("email"\)/];
+
+test("登録なしで本人を確かめた人の画面では、本人の読みは、1 回の要求に 1 回まで。フォームの無い画面では、本人を使わなければ、D1 を読まない", async (t) => {
+  const { app, id } = await openedEvent(t);
+  const full = await add(app, { capacity: 1, minimum: null, times: [{ ...span(h(15), h(17)), detail: "" }] });
+  fill(app.db, full, 1);
+  const guest = app.browser();
+  await signIn(app, guest, "jiro@example.jp", "?next=%2Freservations");
+  await choose(guest, { area: "13" });
+  const readOnce = async (path: string) => {
+    const sent = await queriesOf(app, guest, path);
+    const counts = GUEST.map((sql) => sent.filter((text) => sql.test(text)).length);
+    assert.ok(Math.max(...counts) <= 1, `${path}: ${counts.join("・")} 回`);
+  };
+  for (const path of ["/", "/court", "/place", "/f/umi", "/f/umi/events", page(id), BOOK, entryOf(id), waitOf(full)])
+    await readOnce(path);
+  const booked = await enter(guest, entryOf(id));
+  for (const path of [booked, "/reservations", `/reservations/${booked.split("/").at(-1)}/cancel`])
+    await readOnce(path);
+  for (const path of ["/help/recovery", "/help/delete-account"])
+    assert.deepEqual(await queriesOf(app, guest, path), [], path);
 });

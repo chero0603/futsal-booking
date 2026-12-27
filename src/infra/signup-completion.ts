@@ -86,7 +86,7 @@ export const signUpCompletion = (signedUp: SignedUp) =>
           await finishMember(ctx, user, account, signedUp);
           const session = await ctx.context.internalAdapter.createSession(user.id);
           await setSessionCookie(ctx, { session, user });
-          return ctx.json({ userId: user.id });
+          return ctx.json({ userId: user.id, token: session.token });
         },
       ),
     },

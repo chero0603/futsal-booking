@@ -18,10 +18,10 @@ type Incoming = {
 
 /**
  * 端末の Cookie（値が token）が指す、前の人の、登録の途中の情報と一時画像を消す。登録を完了する処理が先に受け取っていれば、
- * その処理が使うので、どちらも残す
+ * その処理が使うので、どちらも残し、離れたことを知らせる（会員を作れなければ、その処理が消す）
  */
 export async function dropSignUp(db: D1Database, icons: IconStore, token: string) {
-  const { draftIcon } = await signUpStore(db).cancel(await sha256(token));
+  const { draftIcon } = await signUpStore(db).leave(await sha256(token));
   if (draftIcon) await icons.remove(draftIcon, true);
 }
 

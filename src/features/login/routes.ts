@@ -8,7 +8,7 @@ import { inApp, tabHome } from "../../http/in-app.ts";
 import { currentDeviceHash } from "../../http/member.ts";
 import { render } from "../../http/render.ts";
 import { getSession, nextOf, RESERVATIONS, toLogin, withNext } from "../../http/session.ts";
-import { cancelSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
+import { leaveSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { messageBody } from "../../http/views/pages.ts";
 import { emailLogin } from "./email.ts";
 import { loginPage } from "./page.ts";
@@ -87,8 +87,7 @@ login.post("/logout", async (c) => {
   await c.var.store.pushDevices.leave(device, null).catch(() => c.var.emit({ event: "push.leave_failed" }));
   const res = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
   // 登録なしで確かめた人の「この端末での確認を終える」でも使う。ログイン中に確かめた人がいても、その人の画面に戻らない（共用の端末）
-  const s = await readSignUp(c);
-  if (s.kind === "active") await cancelSignUp(c, s.tokenHash);
+  await leaveSignUp(c);
   return redirectWithCookies(c, afterLogout(c), res.headers);
 });
 
