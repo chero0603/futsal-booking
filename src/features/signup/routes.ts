@@ -2,6 +2,7 @@
 // 会員とログイン状態をまとめて作る（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）。途中でやめても会員は残らない。
 //   /signup        ユーザーネームと、任意のアイコン。確かめたメールアドレスが無ければ（LINE・Google）メールアドレスも入力する
 //   /signup/verify 入力したメールアドレスに届いたコードを入力する（メールアドレスを入力したときだけ）
+// どの画面も、開いた人の印を送り、送ったときの登録の途中の人と違えば、何も変えずに見せ直す（src/http/opened-by.ts）
 // 登録の途中の情報と Cookie は src/http/signup.ts、会員を作るのは src/infra/signup-completion.ts
 import { bodyLimit } from "hono/body-limit";
 import { profileLimit, publicForm, uploadIcon } from "../../http/public-profile.ts";
@@ -29,8 +30,9 @@ import {
   signInWithCode,
 } from "../../http/auth-response.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { emailForm, otpForm, readForm } from "../../http/forms.ts";
+import { emailForm, otpForm, readForm, sentValues } from "../../http/forms.ts";
 import { sendLater } from "../../http/member.ts";
+import { isOtherSignUp, openerOf, reopen, signUpMark, switchedSignUpNotice } from "../../http/opened-by.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
@@ -47,6 +49,8 @@ type Active = { data: SignUpData; tokenHash: string; expiresAt: Date };
 /** 登録の完了の応答（src/infra/signup-completion.ts） */
 const completed = z.object({ userId: z.string() });
 
+/** 入力の画面。使う人が替わったときは、いつもここから見せ直す */
+const SIGNUP = "/signup";
 /** 先に受け付けた登録があるので断る。ログイン中でも、ログイン画面の URL が案内を出す（src/features/login） */
 const BUSY = "/login?error=signup_busy";
 
@@ -64,10 +68,20 @@ async function activeSignUp(c: C): Promise<Active | Response> {
   return c.redirect(s.kind === "expired" ? "/login?error=signup_expired" : "/login");
 }
 
+/**
+ * 送信のときの、登録の途中の情報（activeSignUp）。画面を開いた人（mark は、画面が送った印）が違えば、何も変えずに、いまの人の画面を見せ直す。
+ * 前の人の画面から送ると、前の人のアドレスと後の人の LINE のように、2 人の混ざった会員ができるため
+ */
+async function sentSignUp(c: C, mark?: string): Promise<Active | Response> {
+  const s = await activeSignUp(c);
+  if (s instanceof Response) return s;
+  return (await isOtherSignUp(c, s.data, mark ?? (await sentValues(c))["member"])) ? reopen(c, SIGNUP) : s;
+}
+
 /** ログイン画面の URL。登録の後に戻る画面が決まっていれば、引き継ぐ */
 const loginPath = (data: SignUpData, query: Record<string, string>) => withNext("/login", data.next, query);
 
-/** 登録を始めた方法（お知らせのメールに書く） */
+/** 登録を始めた方法（お知らせのメールと、使う人が替わったときの知らせに書く） */
 const providerLabel = (data: SignUpData) => (data.account?.providerId === "google" ? "Google" : "LINE");
 
 const iconVersion = async (data: SignUpData) => (data.draftIcon ? sha256(data.draftIcon) : undefined);
@@ -83,6 +97,8 @@ async function signUpPage(
     c,
     "会員情報の登録",
     signUpBody({
+      member: await signUpMark(c, data),
+      switched: await switchedSignUpNotice(c, data, providerLabel(data)),
       username: data.username ?? "",
       iconVersion: await iconVersion(data),
       iconFrom: data.socialIcon ? providerLabel(data) : null,
@@ -163,11 +179,12 @@ async function complete(c: C, s: Active, email: string, username: string) {
  * notified は、お知らせを送ったか（確かめの画面で、どちらのコードを確かめるかに使う）
  */
 async function sendCode(c: C, s: Active, email: string, to: "entered" | "known") {
+  const sendingAt = new Date();
   const notified = await c.var.store.users.emailTaken(email);
   const result: SendResult = notified
     ? await sendSignUpTakenNotice(c, email, providerLabel(s.data), to)
     : await sendLoginCode(c, email, to);
-  if (result.kind === "sent") await c.var.store.codeChecks.clear(s.tokenHash, email);
+  if (result.kind === "sent") await c.var.store.codeChecks.clear(s.tokenHash, email, sendingAt);
   return { result, notified };
 }
 
@@ -196,12 +213,13 @@ signup.post(
   bodyLimit({
     maxSize: profileLimit,
     onError: async (c) => {
-      const s = await activeSignUp(c);
+      const mark = await openerOf(c.req.raw);
+      const s = await (mark === null ? activeSignUp(c) : sentSignUp(c, mark));
       return s instanceof Response ? s : signUpPage(c, s.data, initialEmail(s.data), errorOn("icon", ICON_TOO_BIG));
     },
   }),
   async (c) => {
-    const s = await activeSignUp(c);
+    const s = await sentSignUp(c);
     if (s instanceof Response) return s;
     const raw = await c.req.parseBody();
     const { email } = emailForm.parse(raw);
@@ -217,19 +235,27 @@ signup.post(
     if (errors.length) return signUpPage(c, { ...s.data, username }, email, errors, failure?.status);
     if (s.data.email) return complete(c, s, s.data.email, username);
 
-    // メールアドレスをコードで確かめる（LINE・Google）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
-    // 送り直さない
-    let entered = s.data.entered;
-    if (entered?.email !== email || !isReusable(entered.sentAt) || (await isCodeUnsure(c, s, email))) {
-      const { result, notified } = await sendCode(c, s, email, "entered");
-      const error = sendError(result);
-      if (error) return signUpPage(c, s.data, email, errorOn("email", error));
-      entered = { email, sentAt: Date.now(), notified };
-    }
+    const entered = await enterEmail(c, s, email);
+    if (typeof entered === "string") return signUpPage(c, s.data, email, errorOn("email", entered));
     await saveSignUp(c, s.tokenHash, { ...s.data, editing: undefined, entered });
     return c.redirect("/signup/verify");
   },
 );
+
+/**
+ * メールアドレス email をコードで確かめ始める（LINE・Google）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
+ * 送り直さない。送り直さなかったときと、間隔の途中で送れなかったときは、そのことを reused に残し、コードの画面で続け方を知らせる。
+ * 送れなければ、画面に出す文を返す
+ */
+async function enterEmail(c: C, s: Active, email: string): Promise<SignUpEntered | string> {
+  const before = s.data.entered?.email === email ? s.data.entered : null;
+  if (before && isReusable(before) && !(await isCodeUnsure(c, s, email))) return { ...before, reused: true };
+  const { result, notified } = await sendCode(c, s, email, "entered");
+  const error = sendError(result);
+  if (error) return error;
+  const sent = { email, sentAt: Date.now() };
+  return result.kind === "sent" ? { ...sent, notified } : { ...sent, ...before, notified, reused: true };
+}
 
 const CODE_VIEW = {
   heading: "確認コードの入力",
@@ -237,39 +263,44 @@ const CODE_VIEW = {
   resendAction: "/signup/resend",
   backHref: "/signup",
   backLabel: "入力した内容を直す",
-  foot: cancelButton,
 };
 type Entered = Active & { entered: SignUpEntered; username: string };
 
-/** コードを入力する画面。前のコードを使えるか分からなくなっていれば、送り直して続けられることを案内する */
+/**
+ * コードを入力する画面。前のコードを使えるか分からなくなっていれば、送り直して続けられることを案内する。画面を開いたとき（state が無い）は、
+ * 新しいコードを送らずに進んだときと、前のコードが使えないときも
+ */
 async function verifyPage(c: C, s: Entered, state?: CodeState) {
-  const { email } = s.entered;
-  const notice = (await isCodeUnsure(c, s, email))
+  const { email, reused } = s.entered;
+  const isUnsure = (await isCodeUnsure(c, s, email)) || (!state && (reused || !isReusable(s.entered)));
+  const notice = isUnsure
     ? "前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。"
     : state?.notice;
-  return codePage(c, email, { ...CODE_VIEW, field: signInOtp(c.env.config) }, { ...state, notice: notice ?? null });
+  const member = await signUpMark(c, s.data);
+  const view = { ...CODE_VIEW, field: signInOtp(c.env.config), member, foot: cancelButton(member) };
+  return codePage(c, email, view, { ...state, notice: notice ?? null });
 }
 
-/** コードを入力する段階の登録の途中の情報。無ければ入力の画面へ回す */
-async function enteredSignUp(c: C): Promise<Entered | Response> {
-  const s = await activeSignUp(c);
+/** 登録の途中の情報 s を、コードを入力する段階のものにする。まだなら入力の画面へ回す */
+function enteredOf(c: C, s: Active | Response): Entered | Response {
   if (s instanceof Response) return s;
   const { entered, editing, username } = s.data;
-  return entered && username && !editing ? { ...s, entered, username } : c.redirect("/signup");
+  return entered && username && !editing ? { ...s, entered, username } : c.redirect(SIGNUP);
 }
 
 signup.get("/signup/verify", async (c) => {
-  const s = await enteredSignUp(c);
+  const s = enteredOf(c, await activeSignUp(c));
   if (s instanceof Response) return s;
   return verifyPage(c, s);
 });
 
 signup.post("/signup/resend", async (c) => {
-  const s = await enteredSignUp(c);
+  const s = enteredOf(c, await sentSignUp(c));
   if (s instanceof Response) return s;
-  const { result, notified } = await sendCode(c, s, s.entered.email, "known");
+  const { email } = s.entered;
+  const { result, notified } = await sendCode(c, s, email, "known");
   if (result.kind === "sent") {
-    await saveSignUp(c, s.tokenHash, { ...s.data, entered: { ...s.entered, sentAt: Date.now(), notified } });
+    await saveSignUp(c, s.tokenHash, { ...s.data, entered: { email, sentAt: Date.now(), notified } });
   }
   return verifyPage(c, s, { errors: errorOn("otp", sendError(result)), notice: resendNotice(result) });
 });
@@ -302,7 +333,7 @@ async function verifyCode(c: C, { email, notified }: SignUpEntered, otp: string)
 }
 
 signup.post("/signup/verify", async (c) => {
-  const s = await enteredSignUp(c);
+  const s = enteredOf(c, await sentSignUp(c));
   if (s instanceof Response) return s;
   const { otp } = await readForm(c, otpForm);
   const invalid = checkFields([signInOtp(c.env.config)], { otp });
@@ -314,23 +345,25 @@ signup.post("/signup/verify", async (c) => {
   const check = await codeChecks.begin(s.tokenHash, email, s.expiresAt);
   const verdict = await verifyCode(c, s.entered, otp);
   if (verdict === "refused") {
-    await codeChecks.end(check);
+    await codeChecks.refuse(check, s.tokenHash, s.entered.sentAt);
     return verifyPage(c, s, { errors: errorOn("otp", CODE_REFUSED), otp });
   }
   if (verdict === "registered") {
-    await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
+    await cancelSignUp(c, s.tokenHash);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   }
   return complete(c, s, email, s.username);
 });
 
-// 登録をやめる。登録の途中の情報を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を
+// 登録をやめる。登録の途中の情報と一時画像を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を
 // 作らないと言い切れるとき（途中の情報を消せたか、取り消し・期限切れでもう無い）だけ。登録を完了する処理が先に受け付けて
 // いれば（済んだ後も）断り、Cookie が無くてどの登録か分からなければ何も言わない
 signup.post("/signup/cancel", async (c) => {
   const s = await readSignUp(c);
   if (s.kind === "none") return c.redirect("/login");
-  const cancelled = s.kind === "active" ? await cancelSignUp(c, s.tokenHash, s.data.draftIcon) : s.kind === "expired";
+  if (s.kind === "active" && (await isOtherSignUp(c, s.data, (await sentValues(c))["member"])))
+    return reopen(c, SIGNUP);
+  const cancelled = s.kind === "active" ? await cancelSignUp(c, s.tokenHash) : s.kind === "expired";
   const next = s.kind === "active" ? s.data.next : null;
   return c.redirect(cancelled ? withNext("/login", next, { done: "signup_cancelled" }) : BUSY);
 });
@@ -388,7 +421,14 @@ async function changeDraft(
   }
   // 入力を直している間は公開名と画像を一緒に保持し、前の確認画面からの登録を止める。
   // 同じ宛先に4分以内なら再送しないよう、前回の入力と送信時刻は残す。
-  await saveSignUp(c, s.tokenHash, { ...s.data, editing: true });
-  if (old && old !== s.data.draftIcon) await c.var.icons.remove(old, true);
+  await saveDraft(c, s, keepIcon ? undefined : old, saved?.key);
   return null;
+}
+
+/** 直した途中の情報を残し、使わなくなった一時画像を消す。old は、入れ替えた前の画像、placed は、いま置いた画像 */
+async function saveDraft(c: C, s: Active, old: string | undefined, placed: string | undefined) {
+  const isSaved = await saveSignUp(c, s.tokenHash, { ...s.data, editing: true });
+  // 画像を置いている間に、取り消されたか、登録を完了する処理が受け取っていれば、置いた画像は、だれも使わない
+  const unused = isSaved ? old : placed;
+  if (unused) await c.var.icons.remove(unused, true);
 }

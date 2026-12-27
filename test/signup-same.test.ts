@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
 import { writtenRows } from "./d1.ts";
-import { addMember, answerAs, CODE_REFUSED, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
+import { addMember, answerAs, CODE_REFUSED, hideMarks, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const GUEST = "new@example.jp";
@@ -94,7 +94,7 @@ async function visitor(t: TestContext, app: App, email: string) {
       app.hook.before = () => {};
       const end = writtenRows(app.db);
       assert.ok(!location?.startsWith("/login?"), "登録の途中でなくなっている");
-      const shown = text.replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
+      const shown = hideMarks(text).replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
       seen.push({
         step,
         status,
@@ -211,6 +211,8 @@ const BOTH = {
     "login:enter enter miss*4 +31 login:resend miss login:miss*4 enter miss",
   "登録の画面で送り直してから、先に送ったほうの期限が切れる":
     "login:enter enter +31 resend login:open +270 login:miss miss +31 login:miss miss",
+  "登録の画面で間違えすぎてから、入力を直して、間隔の途中と、明けた後に進み直す":
+    "login:enter +31 enter miss*3 enter open +61 enter open miss*3 enter open resend",
   本人がコードを使った後: "login:enter enter miss owner open miss*4 login:enter login:miss",
   "登録の画面で送り直した後に、本人がコードを使う":
     "login:enter +31 enter miss owner open miss login:miss resend miss*4 login:miss",

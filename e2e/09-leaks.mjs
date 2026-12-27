@@ -21,7 +21,7 @@ await step("ストアの審査用のログインは、メールを送らずに�
   assert.equal((await reviewer.post("/login/email", { email: REVIEW.email })).location, "/login/email/code");
   assert.equal((await reviewer.post("/login/email/verify", { otp: "9".repeat(20) })).status, 400);
   assert.equal((await reviewer.post("/login/email/verify", { otp: REVIEW.code })).location, "/signup");
-  assert.equal((await reviewer.post("/signup", { username: "審査" })).location, "/mypage/area?done=registered");
+  assert.equal((await reviewer.submit("/signup", { username: "審査" })).location, "/mypage/area?done=registered");
   assert.equal(one('SELECT count(*) AS n FROM "reviewer" WHERE "email" = ?', REVIEW.email).n, 1);
   assert.ok(!mails(0).some((m) => m.to === REVIEW.email && /コード/.test(m.subject)));
 });

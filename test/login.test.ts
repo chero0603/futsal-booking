@@ -34,7 +34,7 @@ import { forReview, REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./rev
 const BAD_EMAIL = "メールアドレスは、taro@example.com のような形で入力してください。";
 const WRONG = "コードが違います。もう一度入力してください。";
 const RECENT =
-  "少し前に送ったコードがまだ使えます。届いていなければ、再送ボタンが押せるようになってからお試しください。";
+  "3回間違えていなければ、少し前に送ったコードがまだ使えます。使えないときや、届いていないときは、再送ボタンが押せるようになってからお試しください。";
 
 test("ログイン画面: 設定したログイン方法だけを出す。ログイン中ならマイページへ", async (t) => {
   const res = await startApp(t, {

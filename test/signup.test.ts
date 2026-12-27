@@ -40,9 +40,19 @@ test("登録の途中の情報は 1 時間で無効になる", () => {
 
 test("入力を直して送り直したとき、前のコードを送ってから 4 分以内なら送り直さない（docs/rules.md「会員登録の流れ」）", () => {
   const MIN = 60_000;
-  assert.equal(isReusable(T0, T0 + 4 * MIN - 1), true, "4 分たつ前は、前のコードを使ってもらう");
-  assert.equal(isReusable(T0, T0 + 4 * MIN), true, "4 分ちょうどは 4 分以内なので、前のコードを使ってもらう");
-  assert.equal(isReusable(T0, T0 + 4 * MIN + 1), false, "4 分を過ぎたら送り直す");
+  assert.equal(isReusable({ sentAt: T0 }, T0 + 4 * MIN - 1), true, "4 分たつ前は、前のコードを使ってもらう");
+  assert.equal(
+    isReusable({ sentAt: T0 }, T0 + 4 * MIN),
+    true,
+    "4 分ちょうどは 4 分以内なので、前のコードを使ってもらう",
+  );
+  assert.equal(isReusable({ sentAt: T0 }, T0 + 4 * MIN + 1), false, "4 分を過ぎたら送り直す");
+});
+
+test("入力を直して送り直したとき、その登録の画面で 3 回間違えたコードは使えないので、4 分以内でも送り直す（docs/rules.md「確認コードの再送」）", () => {
+  assert.equal(isReusable({ sentAt: T0, wrong: 2 }, T0), true, "2 回までは、前のコードを使ってもらう");
+  assert.equal(isReusable({ sentAt: T0, wrong: 3 }, T0), false);
+  assert.equal(isReusable({ sentAt: T0, wrong: 4 }, T0), false);
 });
 
 test("登録の途中を指す Cookie は、HTTPS で公開しているときは __Host- を付ける", () => {
@@ -145,7 +155,7 @@ test("D1 に置いた登録の途中の情報は、すべての項目を読み�
     username: "はな",
     draftIcon: "a".repeat(43),
     socialIcon: true,
-    entered: { email: "hanako@example.jp", sentAt: T0, notified: false },
+    entered: { email: "hanako@example.jp", sentAt: T0, notified: false, wrong: 2, reused: true },
     editing: true,
   };
   assert.deepEqual(signUpDataSchema.safeParse(data), { success: true, data });

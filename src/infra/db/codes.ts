@@ -18,6 +18,8 @@ const latest = z.object({ at: z.string().nullable() });
 const code = z.object({ value: z.string().regex(/^[\w-]+:\d+$/), expiresAt: date });
 const hashOf = async (otp: string) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(otp))).toBase64(BASE64URL);
+/** Better Auth が置いた値 value が、otp のものか（間違えた回数は見ない） */
+export const isCodeOf = async (value: string, otp: string) => value.startsWith(`${await hashOf(otp)}:`);
 /** 値のうち、ハッシュ（「:」まで）と、間違えた回数を表す SQL の式 */
 const HASH = `substr("value", 1, instr("value", ':'))`;
 const TRIES = `CAST(substr("value", instr("value", ':') + 1) AS INTEGER)`;
