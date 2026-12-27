@@ -174,6 +174,12 @@ export class Client {
   post(path, form = {}) {
     return this.req("POST", path, { form });
   }
+  /** 画面（page。ふつうは、送り先 path と同じ）を開き、そこに入れてある値（見せた内容と、開いた人の印）に form を足して送る */
+  async submit(path, form = {}, page = path) {
+    const { text } = await this.get(page);
+    const shown = [...text.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)];
+    return this.post(path, { ...Object.fromEntries(shown.map(([, name, value]) => [name, value])), ...form });
+  }
   json(path, json) {
     return this.req("POST", path, { json });
   }

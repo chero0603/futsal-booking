@@ -4,7 +4,7 @@ import { type AfterBooking, calendarTile, shareTile } from "../../http/views/aft
 import { bookedHead, endGuest, facilityContact } from "../../http/views/booking.ts";
 import { type Checkin, checkinButton } from "../../http/views/checkin.ts";
 import { icon, type IconName } from "../../http/views/icons.ts";
-import { alert, type Html } from "../../http/views/layout.ts";
+import { alert, type Html, openedBy } from "../../http/views/layout.ts";
 import { type Push, pushOffer } from "../../http/views/push.ts";
 
 /** 札の状態の 1 つ */
@@ -70,14 +70,20 @@ type Wait = {
 };
 const waitRow = (
   w: Wait,
+  mark: string,
 ) => html`<li class="with-actions"><div><strong id="w-${w.id}">${w.day} <span class="keep">${w.hours}</span></strong><br>
 ${w.facility}・${w.page ? html`<a href="${w.page}">${w.what}</a>` : w.what}<br>
 <span class="sub">${w.opening}</span></div>
-<form method="post" action="${w.stop}" class="actions">${w.entry ? html`<a class="btn btn-small btn-main" href="${w.entry.href}" aria-describedby="w-${w.id}">${w.entry.label}</a>` : ""}<button type="submit" class="btn btn-small" aria-describedby="w-${w.id}">待つのをやめる</button></form></li>`;
+<form method="post" action="${w.stop}" class="actions">${openedBy(mark)}${w.entry ? html`<a class="btn btn-small btn-main" href="${w.entry.href}" aria-describedby="w-${w.id}">${w.entry.label}</a>` : ""}<button type="submit" class="btn btn-small" aria-describedby="w-${w.id}">待つのをやめる</button></form></li>`;
 
-/** tabs は、これからの予約と、これまでの予約。guest は、会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面 */
+/**
+ * tabs は、これからの予約と、これまでの予約。guest は、会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面、mark は、画面を開いた人の
+ * 印、switched は、使う人が替わったので見せ直したわけ
+ */
 export const listBody = (v: {
   guest: { email: string; change: string } | null;
+  mark: string;
+  switched: string | null;
   notice: string | null;
   push: Push;
   tabs: { href: string; label: string; current: boolean }[];
@@ -88,11 +94,11 @@ export const listBody = (v: {
 }): Html => html`
 <h1>予約の一覧</h1>
 ${v.guest ? html`<p class="hint">${v.guest.email} の予約です。<a class="keep" href="${v.guest.change}">別のアドレスにする</a></p>` : ""}
-${alert(v.notice, "info")}${pushOffer(v.push)}
+${alert(v.switched)}${alert(v.notice, "info")}${pushOffer(v.push)}
 <nav class="tabs" aria-label="いつの予約か">${v.tabs.map(
   (tab) => html`<a href="${tab.href}"${tab.current ? html` aria-current="page"` : ""}>${tab.label}</a>`,
 )}</nav>
-${v.waits.length ? html`<section><h2>キャンセル待ち</h2><ul class="rows">${v.waits.map(waitRow)}</ul></section>` : ""}
+${v.waits.length ? html`<section><h2>キャンセル待ち</h2><ul class="rows">${v.waits.map((wait) => waitRow(wait, v.mark))}</ul></section>` : ""}
 ${v.waits.length ? html`<h2>予約</h2>` : ""}${v.rows.length ? html`<ul class="tickets">${v.rows.map(row)}</ul>` : html`<section><p>${v.none}</p></section>`}
 <div class="stack"><a class="btn btn-plain" href="/court">施設をさがす</a>${v.guest ? endGuest() : ""}</div>`;
 

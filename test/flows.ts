@@ -86,7 +86,7 @@ export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
   return tab.post(`/login/email/verify${next}`, { otp: lastCode(app) });
 }
 
-/** 退会の画面（html）のフォームが、押したときに送る値（見せた内容と、開いた会員の番号） */
+/** 画面（html）のフォームが、見えている欄のほかに送る値（見せた内容と、開いた人の印） */
 export const sentBy = (html: string) =>
   Object.fromEntries(
     [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(([, name = "", value = ""]) => [

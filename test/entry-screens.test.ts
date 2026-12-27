@@ -268,7 +268,7 @@ test("前に入れた名前と電話番号があれば、たたんで見せて�
   assert.deepEqual(folded(ready.text), ["山田 太郎 090****2222 変える", false]);
   // 欄は中にあるので、閉じたままでも、変えても送れる
   const terms = termsOf(ready.text);
-  const wrong = await tab.post(url, { name: "", phone: "090-1111-2222", terms });
+  const wrong = await tab.post(url, { ...NAMES, name: "", terms });
   assert.deepEqual([wrong.status, folded(wrong.text)], [400, null], "直す所があれば、欄をそのまま出す");
   assert.deepEqual(screen(wrong).errors, { name: "名前を入力してください。" });
   const { name = "", phone = "" } = screen(ready).values;
@@ -314,7 +314,7 @@ test("入力の誤りは、欄のそばに出す。料金が変わったら、�
   const { app, tab, id } = await opened(t);
   const url = entryOf(id);
   const terms = termsOf((await tab.get(url)).text);
-  const wrong = await tab.post(url, { name: "", phone: "12345", terms });
+  const wrong = await tab.post(url, { ...NAMES, name: "", phone: "12345", terms });
   assert.equal(wrong.status, 400);
   assert.deepEqual(screen(wrong).errors, {
     name: "名前を入力してください。",
@@ -501,7 +501,7 @@ test("1 つの接続元から 1 日に確定できる 30 件には、コート�
   const path = await enter(tab, url);
   app.db.exec(`UPDATE "throttle" SET "count" = 29 WHERE "key" LIKE 'confirm:ip:%'`);
   await book(tab);
-  const refused = await other.post(url, { ...NAMES, terms: termsOf((await other.get(url)).text) });
+  const refused = await other.post(url, { ...NAMES, ...sentBy((await other.get(url)).text) });
   assert.deepEqual([refused.status, screen(refused).heading], [429, "いまは、予約できません"]);
   assert.deepEqual(links(refused), [`${page(id)} イベントに戻る`]);
   assert.equal(entries(app).length, 1);
@@ -621,7 +621,7 @@ async function awaited(t: Parameters<typeof opened>[0]) {
   addOther(app);
   const jiro = app.browser();
   await signIn(app, jiro, "jiro@example.jp");
-  assert.equal((await jiro.post(waitOf(id), NAMES)).location, "/reservations?done=waiting");
+  assert.equal((await jiro.post(waitOf(id), { ...NAMES, member: "u2" })).location, "/reservations?done=waiting");
   const told = async (run: () => Promise<unknown>) => {
     await app.settle();
     const before = app.mails().length;
@@ -695,8 +695,8 @@ for (const [who, isMember] of VISITORS)
       ] as const) {
         forReview(app, "t1", !review);
         beforeWrite(app, table, async () => void forReview(app, "t1", review));
-        const { location } = await tab.post(url, { ...NAMES, terms });
-        assert.doesNotMatch(location ?? "", /booked|reservations/, url);
+        const { location } = await tab.post(url, { ...NAMES, ...sentBy((await tab.get(url)).text) });
+        assert.doesNotMatch(location ?? "", /booked|reservations|switched/, url);
       }
       assert.deepEqual(written(), [0, 0]);
       assert.equal(rows(app, "customer").length, 1, "断った人の名前と電話番号も残さない");
@@ -710,11 +710,12 @@ for (const [who, isMember] of VISITORS)
 
     forReview(app);
     await enter(reviewer, entry);
-    assert.match((await reviewer.post(wait, NAMES)).location ?? "", /^\/reservations\?/);
+    const waitAs = async (tab: Tab) => tab.post(wait, { ...NAMES, ...sentBy((await tab.get(wait)).text) });
+    assert.match((await waitAs(reviewer)).location ?? "", /^\/reservations\?/);
     assert.deepEqual(written(), [1, 1]);
     forReview(app, "t1", false);
     await enter(other, entry);
-    assert.match((await other.post(wait, NAMES)).location ?? "", /^\/reservations\?/);
+    assert.match((await waitAs(other)).location ?? "", /^\/reservations\?/);
     assert.deepEqual(written(), [2, 2]);
     assert.deepEqual(rows(app, "customer", "email").slice(1), [[REVIEW.email], [TARO]]);
   });

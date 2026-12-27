@@ -29,8 +29,7 @@ await step("次の日に予約がある人に、前の日の 18 時の処理で�
   const guest = new Client(UA.iphone);
   plantSignUp(guest, { email: GUEST });
   const path = `/f/tsukimi/book?court=tsukimi-A&date=${day}&start=600&end=720&kind=general`;
-  const [, terms] = /name="terms" value="([^"]*)"/.exec((await guest.get(path)).text);
-  const { location } = await guest.post(path, { name: "月見 花子", phone: "09033330001", teamName: "", terms });
+  const { location } = await guest.submit(path, { name: "月見 花子", phone: "09033330001", teamName: "" });
   assert.match(location, /^\/f\/tsukimi\/booked\//);
   const date = fullDate(day).replace(/（.*/, "");
   assert.deepEqual(await cron(0), [`【フットサル予約】明日の予約のお知らせ（${date} 10:00から）`]);

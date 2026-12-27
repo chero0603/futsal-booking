@@ -5,7 +5,7 @@ import { timeOf } from "../src/domain/jst.ts";
 import { bookingStore } from "../src/infra/db/bookings.ts";
 import { type App, startApp } from "./app.ts";
 import { booking, log, noMail } from "./booking.ts";
-import { addTenant, screen, type Tab } from "./flows.ts";
+import { addTenant, screen, sentBy, type Tab } from "./flows.ts";
 import { addCourts, cells, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 
 /** 金曜の 19〜21 時に、A コートを借りる枠 */
@@ -17,7 +17,15 @@ export const BOOK = at("/book");
 /** 本人を確かめると、BOOK へ戻るログイン画面 */
 export const LOGIN = `/login?${new URLSearchParams({ next: BOOK })}`;
 export const TERMS = "16,000円、いま取り消すと 8,000円、3日前から 50%、開始の3時間前から 100%";
-export const FORM = { name: "山田 太郎", phone: "090-1111-2222", teamName: "", showName: "1", terms: TERMS };
+/** 会員 u1 の、確かめる画面から送る値（ほかの人の画面なら、member に、その画面の印（sentBy）を入れる） */
+export const FORM = {
+  name: "山田 太郎",
+  phone: "090-1111-2222",
+  teamName: "",
+  showName: "1",
+  terms: TERMS,
+  member: "u1",
+};
 
 /** 施設「うみ」（A・B と、つなげた A＋B。毎日 10〜23 時）のあるアプリを、now（既定は 2026-12-23（水）の 14:30）に開く */
 export function umi(t: TestContext, now: number | Date = NOW, over?: Parameters<typeof startApp>[1]) {
@@ -43,9 +51,10 @@ export const enter = ({ bindings }: App, start: number, end: number, over: Param
     log(),
     noMail,
   );
-/** 確定して、完了の画面のパスを返す */
+/** 確かめる画面を開いて（だれの画面かの印を受け取って）確定し、完了の画面のパスを返す */
 export async function book(tab: Tab, over: Record<string, string> = {}, url = BOOK) {
-  const { location } = await tab.post(url, { ...FORM, ...over });
+  const { member = FORM.member } = sentBy((await tab.get(url)).text);
+  const { location } = await tab.post(url, { ...FORM, member, ...over });
   assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
   return location ?? "";
 }

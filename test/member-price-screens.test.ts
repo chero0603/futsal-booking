@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { customerStore } from "../src/infra/db/customers.ts";
 import type { App } from "./app.ts";
 import { STAFF } from "./booking.ts";
-import { addMember, addTenant, lastCode, rows, screen, signIn, type Tab, TARO as EMAIL } from "./flows.ts";
+import { addMember, addTenant, lastCode, rows, screen, sentBy, signIn, type Tab, TARO as EMAIL } from "./flows.ts";
 import { book, changeOf, type Form, FRIDAY, h, names, opened, PHONE, plain, SAME, send } from "./ledger.ts";
 import { at, book as reserve, BOOK, FORM, termsOf, umi } from "./reserve.ts";
 
@@ -315,7 +315,7 @@ for (const who of ["guest", "member"] as const)
     const { app, tab } = await identified(t, who, FRIDAY);
     const page = await tab.get(BOOK);
     usesRegistered(page);
-    const { location } = await tab.post(BOOK, { teamName: "", terms: termsOf(page.text) });
+    const { location } = await tab.post(BOOK, { teamName: "", ...sentBy(page.text) });
     assert.match(location ?? "", /^\/f\/umi\/booked\//, "名前と電話番号を送らなくても、確定できる");
     const morning = at("/book", { start: "600", end: "660" });
     await reserve(
@@ -331,9 +331,9 @@ for (const who of ["guest", "member"] as const)
 
 test("確かめている間にメンバーでなくなったら、確定せずに、新しい金額を見せて、名前と電話番号を聞く", async (t) => {
   const { app, tab } = await identified(t, "guest", FRIDAY);
-  const terms = termsOf((await tab.get(BOOK)).text);
+  const sent = sentBy((await tab.get(BOOK)).text);
   app.db.exec(`UPDATE "customer" SET "memberUntil" = NULL`);
-  const res = await tab.post(BOOK, { teamName: "うみFC", showName: "1", terms });
+  const res = await tab.post(BOOK, { teamName: "うみFC", showName: "1", ...sent });
   assert.equal(res.status, 400);
   const { values, errors, notices } = screen(res);
   assert.deepEqual(errors, {
@@ -352,9 +352,9 @@ test("確かめている間にメンバーでなくなったら、確定せず�
 
 test("確かめている間にメンバーになったら、確定せずに、メンバーの金額を見せて、施設に登録してある名前と電話番号を使うと知らせる", async (t) => {
   const { app, tab } = await identified(t, "guest", null);
-  const terms = termsOf((await tab.get(BOOK)).text);
+  const sent = sentBy((await tab.get(BOOK)).text);
   await enroll(app, { email: EMAIL });
-  const res = await tab.post(BOOK, { ...FORM, terms });
+  const res = await tab.post(BOOK, { ...FORM, ...sent });
   assert.equal(res.status, 400);
   usesRegistered(res);
   assert.match(res.text, /<strong>14,000円<\/strong>/);
