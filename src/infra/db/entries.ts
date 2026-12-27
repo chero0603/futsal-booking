@@ -16,7 +16,7 @@ import { ACTIVE, type Before, HAS_ROOM, updateUnchanged, visitRow, withNewCode }
 import type { Log } from "./court-uses.ts";
 import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
-import { enqueueIfChanged } from "./mail-outbox.ts";
+import { enqueueIfChanged, type Queued } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, json, one, prices } from "./rows.ts";
 import { takeTurnIfChanged, type TurnLimit } from "./opened-turns.ts";
 
@@ -111,7 +111,7 @@ export const cancelEntry = (
   before: Before & { eventId: string },
   fee: number,
   { actor, detail }: Log,
-  mail: Mail | null,
+  mail: Queued | null,
   opened: Opened | null,
   now: Date,
   when = ACTIVE,

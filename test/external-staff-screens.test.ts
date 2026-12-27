@@ -10,7 +10,22 @@ import type { App } from "./app.ts";
 import { fill, log, noMail } from "./booking.ts";
 import { EVENTS, make, seen } from "./events.ts";
 import { addStaff, OWNER, press, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
-import { addCourts, book, cells, FORM, FRIDAY, h, names, NOW, opened, panelOf, plain, send, TOP } from "./ledger.ts";
+import {
+  addCourts,
+  book,
+  canceledOn,
+  cells,
+  FORM,
+  FRIDAY,
+  h,
+  names,
+  NOW,
+  opened,
+  panelOf,
+  plain,
+  send,
+  TOP,
+} from "./ledger.ts";
 import { codeRoutes } from "./routes.ts";
 
 const EXTERNAL = "gaibu@example.jp";
@@ -309,6 +324,25 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
   assert.ok(cells(inside, 0).includes("10時から11時まで、 山田 太郎 みなとFC"));
   assert.match(inside, /aria-label="[^"]* 11時から、空き"[^>]*><\/a>/, "押せる空きは、名前だけで読み上げる");
   assert.match(plain(panelOf(inside)), /^使い方 空いている所を押すと/);
+});
+
+test("台帳の取り消した予約は、外部スタッフには、時刻とコートだけが出る。名前・チーム名・キャンセル料・予約の ID は出ず、押せない", async (t) => {
+  const { external, tab, paths } = await filled(t);
+  assert.equal(canceledOn((await external.get(friday())).text), null);
+  await press(tab, paths.shown, "規定どおりで取り消す");
+  await press(tab, paths.hidden, "規定どおりで取り消す");
+  for (const query of ["", "&view=day"]) {
+    const { text } = await external.get(friday(query));
+    assert.deepEqual(canceledOn(text), ["10:00〜11:00 Aコート", "12:00〜13:00 Aコート"]);
+    assertHidden(text, `台帳${query}`);
+    assertReadOnly(text, `台帳${query}`);
+    assert.doesNotMatch(text, /みなとFC|キャンセル料|\d円/);
+    for (const path of [paths.shown, paths.hidden]) assert.ok(!text.includes(lastPart(path)), "予約の ID");
+  }
+  assert.deepEqual(canceledOn((await tab.get(friday())).text), [
+    "10:00〜11:00 Aコート 山田 太郎 キャンセル料 4,000円",
+    "12:00〜13:00 Aコート 鈴木 花子 キャンセル料 4,000円",
+  ]);
 });
 
 test("イベントは、一覧と内容を見られるが、作る・直す・複製する・中止するボタンは出ない", async (t) => {

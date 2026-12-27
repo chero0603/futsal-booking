@@ -6,12 +6,17 @@ import type { SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
 import { codeUsed } from "./send-code.ts";
 
+/** Better Auth の応答の Set-Cookie を、画面の応答に足す。同じ名前の Cookie は、後から足したほうが端末に残る */
+export function addCookies(c: C, from: Headers) {
+  for (const cookie of from.getSetCookie()) c.header("set-cookie", cookie, { append: true });
+}
+
 /**
  * Better Auth の応答の Set-Cookie を引き継いでリダイレクトする。
  * 別の Response を返すと、c に設定した Cookie と置き換わってしまうため c を通す。
  */
 export function redirectWithCookies(c: C, location: string, from: Headers) {
-  for (const cookie of from.getSetCookie()) c.header("set-cookie", cookie, { append: true });
+  addCookies(c, from);
   return c.redirect(location);
 }
 

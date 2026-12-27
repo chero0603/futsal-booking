@@ -410,8 +410,13 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   assert.deepEqual(smallLinks(page.text), ["/help/delete-account 退会について"]);
   assert.match(
     page.text,
-    /<p>退会すると、会員情報・登録したログイン方法・ログイン中の端末の記録をすべて削除します。<\/p>,?<p>予約した施設からも、[^<]*<\/p>,?<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/,
+    /<p>退会すると、会員情報・登録したログイン方法・ログイン中の端末の記録をすべて削除します。<\/p>,?<p>予約した施設からも、お名前・電話番号・メールアドレスを消します。<\/p>,?<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/,
   );
+  // 残るものは、案内のページと同じ（中身は、案内のテストが確かめる）
+  const keptOf = (html: string) => /<h2>残るものと、残す期間<\/h2>\s*(<ul>.*?<\/ul>)/s.exec(html)?.[1];
+  assert.ok(keptOf(page.text));
+  assert.equal(keptOf(page.text), keptOf((await tab.get("/help/delete-account")).text));
+  assert.doesNotMatch(page.text, /だけが残/);
   assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
   for (const table of ["user", "session", "account", "passkey", "knownDevice"])
     assert.deepEqual(rows(app, table, "id"), [], table);
@@ -465,6 +470,81 @@ async function booker(t: TestContext) {
   return { app, tab, reserve, moveTo, confirm };
 }
 
+/** 退会の画面のフォームが、押したときに送る値 */
+const sentBy = (html: string) =>
+  Object.fromEntries(
+    [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(([, name = "", value = ""]) => [
+      name,
+      value.replaceAll("&quot;", '"'),
+    ]),
+  );
+
+for (const count of [0, 2])
+  test(`退会: 続けて 2 回押して、要求がどこで重なっても、どちらも、退会したと案内する。取り消しもメールも記録も 1 回だけ（残っている予約 ${count} 件）`, async (t) => {
+    const app = umi(t);
+    /** 会員 u<at> の、at 番めの問い合わせの直前に、後の要求を終わりまで動かす。問い合わせがそれより少なければ、先の要求の後に動かす */
+    const pressTwice = async (at: number) => {
+      app.db.exec('DELETE FROM "throttle"');
+      const [id, email] = [`u${at}`, `taro${at}@example.jp`];
+      addMember(app, { id, email, phoneNumber: null });
+      const tab = app.browser();
+      await signIn(app, tab, email);
+      const customer = { name: "山田 太郎", phone: "09011112222", email };
+      for (let i = 0; i < count; i++) assert.ok(await enter(app, 10 + i, 11 + i, { customer }));
+      await app.settle();
+      const mails = app.mails().length;
+      const sent = sentBy((await tab.get(LEAVE)).text);
+      const places: (string | null)[] = [];
+      let [asked, isBetween] = [0, false];
+      app.hook.before = async () => {
+        if (asked++ !== at) return;
+        isBetween = true;
+        places.push((await tab.post(LEAVE, sent)).location);
+      };
+      places.push((await tab.post(LEAVE, sent)).location);
+      await app.settle(); // メールを送る、応答の後の処理に割り込んだときも、後の要求が終わるまで待つ
+      app.hook.before = () => {};
+      if (!isBetween) places.push((await tab.post(LEAVE, sent)).location);
+      assert.deepEqual(places, Array(2).fill("/login?done=deleted"), `${at} 番めの問い合わせの前`);
+      await app.settle();
+      const subjects = app
+        .mails()
+        .slice(mails)
+        .map(({ subject }) => subject);
+      assert.deepEqual(
+        [subjects.filter((v) => /退会/.test(v)).length, subjects.filter((v) => /取り消しました/.test(v)).length],
+        [1, count],
+      );
+      const recorded = rows(app, "auditLog", "actorId", "action").flatMap(([actor, action]) =>
+        actor === id ? action : [],
+      );
+      const times = (action: string) => recorded.filter((v) => v === action).length;
+      assert.deepEqual([times("account.delete"), times("booking.cancel")], [1, count]);
+      return isBetween;
+    };
+    let at = 0;
+    while (await pressTwice(at)) at++;
+    assert.ok(at > 5, `${at}: 途中に割り込んでいない`);
+    assert.deepEqual(rows(app, "user", "id"), []);
+  });
+
+test("退会: 退会していない会員の番号を送っても、退会したとは案内しない。ほかの会員でログインしていれば、その会員の退会の画面のまま", async (t) => {
+  const { app, tab, reserve } = await booker(t);
+  await reserve(19, 21);
+  addMember(app, { id: "u2", email: "jiro@example.jp", phoneNumber: null });
+  const jiro = app.browser();
+  await signIn(app, jiro, "jiro@example.jp");
+  const sent = sentBy((await jiro.get(LEAVE)).text);
+  assert.equal((await app.browser().post(LEAVE, sent)).location, "/login", "まだ退会していない");
+  assert.equal((await jiro.post(LEAVE, sent)).location, "/login?done=deleted");
+  assert.equal((await app.browser().post(LEAVE, sent)).location, "/login?done=deleted");
+  for (const values of [{}, { terms: "" }]) assert.equal((await app.browser().post(LEAVE, values)).location, "/login");
+  // 会員 u1 は、予約が残っているので、内容を確かめてから
+  const other = await tab.post(LEAVE, sent);
+  assert.deepEqual([other.status, screen(other).heading], [400, "退会する"]);
+  assert.deepEqual(rows(app, "user", "id"), [["u1"]]);
+});
+
 test("退会の画面を見せた後に、キャンセル料か予約が変わるか、予約が増えるか始まったら、退会せずに、新しい内容を見せ直す", async (t) => {
   const { app, tab, reserve, moveTo, confirm } = await booker(t);
   const id = await reserve(19, 21);
@@ -478,7 +558,7 @@ test("退会の画面を見せた後に、キャンセル料か予約が変わ�
       [400, "退会する", ["error: 予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。"]],
       why,
     );
-    assert.deepEqual(names(page.text, /<li>(.*?)<\/li>/gs).map(plain), shown, why);
+    assert.deepEqual(names(page.text, /<li><div>(.*?)<\/div><\/li>/gs).map(plain), shown, why);
     assert.equal(
       plain(/<p class="total">(.*?)<\/p>/.exec(page.text)?.[1] ?? ""),
       total && `キャンセル料の合計 ${total}`,
@@ -688,8 +768,8 @@ test("退会の案内: ログインしていなくても開け、サービスの
   const page = await startApp(t).browser().get("/help/delete-account");
   assert.deepEqual([page.status, screen(page).title, screen(page).heading], [200, "退会について", "退会について"]);
   assert.deepEqual(screen(page).links, ["/account/delete 退会の画面へ"]);
-  const [, deleted = "", kept = "", ...rest] = plain(page.text).split(
-    / (?:消えるもの|残るものと、残す期間|ログインできない方) /,
+  const [, deleted = "", kept = "", guest = "", ...rest] = plain(page.text).split(
+    / (?:消えるもの|残るものと、残す期間|会員登録をせずに予約した方|ログインできない方) /,
   );
   assert.equal(rest.length, 1, "見出し");
   for (const part of [
@@ -714,6 +794,13 @@ test("退会の案内: ログインしていなくても開け、サービスの
     /控え：長くて1か月/,
   ])
     assert.match(kept, part);
+  // 会員でない人のお客さんの行は、だれも消さない
+  for (const part of [
+    /退会の手続きはありません/,
+    /予約した施設に、お名前・電話番号・メールアドレスと、予約とイベントの申し込みの記録が、期限を決めずに残ります/,
+    /操作の記録と、一時的な記録・データの控えを残す期間は、会員と同じです/,
+  ])
+    assert.match(guest, part);
 });
 
 test("退会の案内: ログインできない方は、メールアドレスが使えなくなった方の案内へ進める。お問い合わせ先の設定があれば、自分で消せないものは、そこへ案内する（消すとは約束しない）", async (t) => {
@@ -725,6 +812,7 @@ test("退会の案内: ログインできない方は、メールアドレスが
     names(on, /<p>([^<]*は、<a href="mailto:support@example\.jp">お問い合わせ<\/a>[^<]*)<\/p>/g).map(plain),
     [
       "会員のものと分からないお名前と連絡先を消してほしい方は、 お問い合わせ ください。",
+      "会員登録をせずに予約したときのお名前と連絡先を消してほしい方は、 お問い合わせ ください。",
       "ほかの理由でログインできず、会員の情報を消してほしい方は、 お問い合わせ ください。",
     ],
   );

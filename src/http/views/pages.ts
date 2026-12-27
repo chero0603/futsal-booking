@@ -11,6 +11,15 @@ export const HOME_AREA_NOTE =
 /** 退会の案内のページ（src/features/help）へのリンク。マイページと、退会の画面に出す */
 export const ABOUT_DELETION = html`<p class="small"><a href="/help/delete-account">退会について</a></p>`;
 
+/** 退会した後も残るもの。退会の画面と、案内のページに、同じものを出す。docs/rules.md「退会」に合わせる。auditDays は、操作の記録を残す日数 */
+export const keptAfterLeaving = (auditDays: number) => html`<h2>残るものと、残す期間</h2>
+<ul>
+<li>予約とイベントの申し込みの記録（日時・コート・料金・キャンセル料・受付番号など。取り消したものも）：施設の記録として、期限を決めずに残ります。お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが書いたメモは、書かれたまま残ります。</li>
+<li>会員のものと分からないお名前と連絡先（施設のスタッフがメールアドレスを付けずに控えたもの、会員登録とは別のメールアドレスで予約したときのもの）：期限を決めずに残ります。</li>
+<li>操作の記録（会員の番号・操作・日時・端末の種類など）：${auditDays}日</li>
+<li>メールの送信や不正な利用の防止のための一時的な記録と、障害に備えたデータの控え：長くて1か月ほど</li>
+</ul>`;
+
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
   siteKey ? html`<div class="cf-turnstile" data-sitekey="${siteKey}" data-language="ja"></div>` : "";

@@ -137,6 +137,12 @@ export const panelOf = (html: string) =>
 /** 直す欄に出る、直す前と後 */
 export const changeOf = (html: string) =>
   plain(/<div id="change"[^>]*>(.*?)<\/div>/s.exec(html)?.[1] ?? assert.fail("直す前と後が無い"));
+/** 表の下に出る、date の日の取り消した予約。その日に 1 つも出ていなければ null */
+export function canceledOn(html: string, date = FRIDAY) {
+  const day = html.split(`id="d-${date}"`)[1]?.split('class="day"')[0] ?? assert.fail(`${date} が無い`);
+  const list = /<h3>取り消した予約<\/h3>\s*<ul>(.*?)<\/ul>/s.exec(day)?.[1];
+  return list === undefined ? null : names(list, /<li[^>]*>(.*?)<\/li>/gs).map(plain);
+}
 /** 表の、金曜の 1 面（行の順）のマス */
 export const cells = (html: string, line = 0) =>
   names(

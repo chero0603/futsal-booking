@@ -414,7 +414,7 @@ test("来なかった予約は、直すことも、取り消すこともでき�
   assert.deepEqual(await bookings.twin("t1", SAME), { id });
 });
 
-test("その日に始まる予約を、時刻の順に、同じ時刻ならコートの並び順に読む。取り消した予約と、ほかの施設の予約は読まない", async () => {
+test("その日に始まる予約を、時刻の順に、同じ時刻ならコートの並び順に読む。取り消した予約は分けて読み、ほかの施設の予約は読まない", async () => {
   const { db, bookings } = facilityDb();
   db.exec(`UPDATE "court" SET "position" = CASE "id" WHEN 'C' THEN 1 WHEN 'A' THEN 2 ELSE 3 END`);
   const add = (memo: string, over: Parameters<typeof booking>[0], tenantId = "t1") =>
@@ -426,9 +426,22 @@ test("その日に始まる予約を、時刻の順に、同じ時刻ならコ�
   await add("0 時", { ...span(h(0), h(1)) });
   await add("前の日の夜", { ...span(h(23), h(24), "2026-12-24") });
   await add("ほかの施設", { courtId: "Z" }, "t2");
-  const canceled = (await add("取り消した", { ...span(h(12), h(13)) })) ?? assert.fail();
-  await bookings.cancel("t1", booked(canceled), 0, log(), null);
+  const cancel = async (memo: string, over: Parameters<typeof booking>[0], tenantId = "t1") => {
+    const id = (await add(memo, over, tenantId)) ?? assert.fail();
+    assert.ok(await bookings.cancel(tenantId, booked(id), 0, log(), null));
+  };
+  await cancel("取り消した夜の B", { ...span(h(21), h(22)), courtId: "B" });
+  await cancel("取り消した夜の C", { ...span(h(21), h(22)), courtId: "C" });
+  await cancel("取り消した", { ...span(h(12), h(13)) });
+  await cancel("取り消した次の日", { ...span(h(12), h(13), "2026-12-26") });
+  await cancel("取り消したほかの施設", { ...span(h(12), h(13)), courtId: "Z" }, "t2");
   const { startAt: from, endAt: to } = span(h(0), h(24));
+  const memos = (list: { memo: string }[]) => list.map(({ memo }) => memo);
+  assert.deepEqual(memos(await bookings.canceled("t1", from, to)), [
+    "取り消した",
+    "取り消した夜の C",
+    "取り消した夜の B",
+  ]);
   const found = await bookings.between("t1", from, to);
   assert.deepEqual(
     found.map(({ memo }) => memo),

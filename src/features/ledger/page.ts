@@ -1,18 +1,18 @@
 // 台帳の画面（docs/booking-staff.md「台帳」）。1 週間か 1 日の表と、選んだものの欄（panel）を並べる
 import { customerText } from "../../domain/booking.ts";
-import { DAY_END } from "../../domain/court-rate.ts";
+import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { canMove, countText } from "../../domain/event-status.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
-import { dayText, fullDate, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
+import { dayText, fullDate, periodParts, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
 import { isInsider, isManager } from "../../domain/tenant.ts";
 import type { C } from "../../http/context.ts";
-import { eventLink, isVisible, shownKinds } from "../../http/ledger.ts";
+import { type Booking, courtName, eventLink, isVisible, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
-import { glanceBody, ledgerBody, type Table } from "./views.ts";
+import { canceledView, glanceBody, ledgerBody, type Table } from "./views.ts";
 
 export const kindName = (o: OpenedFacility, id: string) => o.facility.kinds.find((kind) => kind.id === id)?.name ?? "";
 
@@ -97,6 +97,29 @@ function takenCell(
       };
 }
 
+/**
+ * date の日の表の下に出す、取り消した予約。無ければ何も出さない。外部スタッフには、「今日」と同じく、名前・キャンセル料・予約の ID を
+ * 渡さない。picked は、選んだ予約の ID
+ */
+function canceledOn(c: C, o: OpenedFacility, canceled: Booking[], date: string, picked: string | undefined) {
+  const list = canceled.filter(({ startAt }) => dateOf(startAt) === date);
+  if (!list.length) return undefined;
+  const openedOf = ({ id, name, cancelFee }: Booking) => ({
+    id,
+    name: customerText(name),
+    fee: yen(cancelFee ?? 0),
+    href: linkTo(c, o, `/bookings/${id}`, {}, date),
+    current: id === picked,
+  });
+  return canceledView(
+    list.map((booking) => ({
+      hours: periodParts(booking).hours,
+      court: courtName(o, booking.courtId),
+      opened: isInsider(o.role) ? openedOf(booking) : null,
+    })),
+  );
+}
+
 /** date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す。外部スタッフには、表だけを出す */
 export async function ledgerPage(
   c: C,
@@ -107,18 +130,22 @@ export async function ledgerPage(
   const today = dateOf(now);
   const days = isDayView(c) ? 1 : WEEK;
   const from = isDayView(c) ? v.date : weekOf(v.date, today);
-  const { courtUses, events: eventStore } = c.var.store;
+  const { bookings, courtUses, events: eventStore } = c.var.store;
   const period = [timeOf(from, 0), timeOf(from, days * DAY_END)] as const;
   const canEdit = isInsider(o.role);
   const usesIn: () => Promise<(Use | GlanceUse)[]> = () =>
     canEdit ? courtUses.ledger(o.tenant.id, ...period) : courtUses.between(o.tenant.id, ...period, null);
-  const [uses, events] = await Promise.all([usesIn(), eventStore.between(o.tenant.id, ...period)]);
+  const [uses, events, canceled] = await Promise.all([
+    usesIn(),
+    eventStore.between(o.tenant.id, ...period),
+    bookings.canceled(o.tenant.id, ...period),
+  ]);
   const kinds = shownKinds(o);
   const courts = ledgerCourts(o.facility.courts, kinds, uses);
   const { id, time } = v.picked ?? {};
   const { step } = o.facility;
   const table = schedule({ courts, uses, from, days, ...staffRules(step, now) });
-  const board = boardOf(table, (cell, { date, courtId }) => {
+  const { days: shownDays, ...board } = boardOf(table, (cell, { date, courtId }) => {
     if ("from" in cell) {
       if (!canEdit) return { text: "" };
       const { start, end } = cell;
@@ -147,9 +174,12 @@ export async function ledgerPage(
       { label: "週", href: `${top}/schedule?date=${v.date}`, current: days > 1 },
       { label: "日", href: `${top}/schedule?date=${v.date}&view=day`, current: days === 1 },
     ],
-    board,
+    board: {
+      ...board,
+      days: shownDays.map((day, i) => ({ ...day, below: canceledOn(c, o, canceled, addDays(from, i), id) })),
+    },
   };
-  const ready = uses.length || courts.some((court) => court.rates.length) ? shown : null;
+  const ready = uses.length || canceled.length || courts.some((court) => court.rates.length) ? shown : null;
   const body = canEdit
     ? ledgerBody({
         table: ready,
