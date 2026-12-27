@@ -94,8 +94,8 @@ type CourtTable = ReturnType<typeof courtTable>;
 /** 面の行の、前の期間との差の文。total は、合計の、前の期間の稼働率 */
 export function courtNote({ percent, before }: Pick<CourtUsage, "percent" | "before">, total: Figure) {
   if (percent === null) return "この期間は、営業していません。";
-  if (total.value !== null && before === null) return "前の期間は、営業していません。";
-  return comparedText(percent, before === null ? total : { value: before }, "percent");
+  if (before !== null) return comparedText(percent, { value: before }, "percent");
+  return total.value === null ? `前の期間は、${NOT_YET}` : "前の期間は、営業していません。";
 }
 
 /** 分を、時間で書く（例: 1 時間 30 分） */
@@ -229,11 +229,15 @@ export function cancelTables(rows: CancelCount[]) {
   const countIn = (some: CancelCount[]) => sumOf(some, ({ count }) => count);
   return {
     noShow: noShowOf({ arrived: countIn(arrived), noShow: countIn(noShow) }),
-    visits: [tallyOf("受付済み", arrived), tallyOf("来なかった", noShow), tallyOf("合計", [...arrived, ...noShow])],
+    visits: [
+      tallyOf("受付済み", arrived),
+      tallyOf("来なかった", noShow),
+      tallyOf("合計", [...arrived, ...noShow]),
+    ] as const,
     customer: canceledBy("customer"),
     staff: canceledBy("staff"),
     unknown: tallyOf(
-      "",
+      "だれが取り消したか分からない取り消し",
       visitsOf("canceled").filter((row) => row.canceledBy === null),
     ),
   };
@@ -253,11 +257,12 @@ export function cancelsCsv({ visits, customer, staff, unknown }: ReturnType<type
   const [arrived, noShow, marked] = visits;
   return csvFile([
     ["内容", "何日前", "コートの予約", "イベント", "合計"],
-    ...[arrived, noShow].flatMap((row) => (row ? [rowOf(row.label, "", row)] : [])),
-    ...(marked ? [rowOf("受付済みと来なかったの合計", "", marked)] : []),
+    rowOf(arrived.label, "", arrived),
+    rowOf(noShow.label, "", noShow),
+    rowOf("受付済みと来なかったの合計", "", marked),
     ...customer.map((row) => rowOf(CANCELED_BY.customer, row.label, row)),
     ...staff.map((row) => rowOf(CANCELED_BY.staff, row.label, row)),
-    rowOf("だれが取り消したか分からない取り消し", "", unknown),
+    rowOf(unknown.label, "", unknown),
   ]);
 }
 

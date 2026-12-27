@@ -255,7 +255,7 @@ function eventsPage(v: Asked) {
 const cancelsOf = async ({ c, o, spans }: Asked) =>
   cancelTables(await c.var.store.statsDetails.cancels(o.tenant.id, spans.now));
 /** 終わりの行（合計）が 0 件なら、0 を並べずに null */
-function countsOf(head: string, rows: Tally[]) {
+function countsOf(head: string, rows: readonly Tally[]) {
   if (rows.every((row) => !tallySum(row))) return null;
   return {
     heads: [head, "コートの予約", "イベント", "合計"],

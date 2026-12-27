@@ -218,6 +218,7 @@ test("受付を付けていない予約だけなら、売上の見込みだけ�
   );
   const missed = shown({ ...FULL, uses: { arrived: 0, noShow: 2, newcomers: 0, sales: 0 } });
   assert.deepEqual([missed["newcomers"], missed["noShow"]], ["来た人に「受付」を付けると出ます。", 100]);
+  assert.equal(shown({ ...FULL, uses: { ...USES, arrived: 2 } })["noShow"], 50, "来た件数と、来なかった件数が同じ");
 });
 
 test("控えの無い日が 1 日でもあれば、稼働率は出さず、記録のある日を知らせる。はしの日だけ欠けても同じ", () => {

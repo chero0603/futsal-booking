@@ -253,6 +253,11 @@ test("受付済みと来なかった・お客さんの取り消し・施設の�
   assert.deepEqual(staff.at(-1), { label: "合計", booking: 4, entry: 0 });
   assert.deepEqual([unknown.booking, unknown.entry, tallySum(unknown)], [6, 7, 13]);
   assert.equal(cancelTables([canceled("staff", 0)]).noShow.why, "「受付」か「来なかった」を付けると出ます。");
+  // 取り消した日が分からなければ、当日の取り消しに見せない
+  assert.deepEqual(
+    cancelTables([canceled("staff", null)]).staff.filter(({ booking }) => booking),
+    [{ label: "合計", booking: 1, entry: 0 }],
+  );
 });
 
 test("取り消しと来なかった予約の CSV は、内容ごとに合計があり、0 件の行も入る", () => {
