@@ -1,4 +1,4 @@
-// 取り込んだ回の、種類ごとの文と取り消し方（docs/booking-staff.md「取り込み」）。画面は pages.ts の runPage
+// 取り込んだ回の、種類ごとの文と取り消し方（docs/booking-staff.md「取り込み」）。画面は routes.ts
 import type { Actor } from "../../domain/audit.ts";
 import type { ImportKind } from "../../domain/import.ts";
 import type { C } from "../../http/context.ts";
