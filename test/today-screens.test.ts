@@ -102,7 +102,7 @@ test("「今日」の一番上に、やることが件数つきで出て、1 件
     "イベントを開く",
     near,
   ];
-  const visits = (count: string) => [`12月25日（金）の受付が、まだ ${count}`, "受付をつける", friday];
+  const visits = (count: string) => [`12月25日（金）の受付が、まだ ${count}`, "受付をつける", `${friday}#day`];
   const staff = [
     "使い続けるかの確認が要るスタッフがいます：佐藤 次郎（あと13日）。",
     "スタッフを確かめる",
@@ -123,6 +123,11 @@ test("「今日」の一番上に、やることが件数つきで出て、1 件
   assert.deepEqual(await seen(), { heading: "やること 4 件", items: all, none: [] });
   const { text } = await tab.get(TOP);
   assert.ok(text.indexOf('<section class="tasks">') < text.indexOf("<h1>"), "画面の一番上");
+  assert.match(
+    (await tab.get(friday)).text,
+    /<div id="day">\s*<h1>12月25日（金）<\/h1>/,
+    "ボタンで、その日の所から開く",
+  );
 
   await visit(tab, first, "受付", friday);
   assert.deepEqual((await seen())?.items[1], visits("2 件残っています（予約 1 件・イベントの申し込み 1 件）。"));
@@ -138,15 +143,14 @@ test("「今日」の一番上に、やることが件数つきで出て、1 件
   assert.deepEqual(await seen(), NOTHING);
 });
 
-test("やることが出るのは、今日を見ているときだけ。使い続けるかの確認は、担当者には出ない", async (t) => {
+test("やることは、どの日を見ていても出る。使い続けるかの確認は、担当者には出ない", async (t) => {
   const { app, tab } = await opened(t);
   addMember(app, "m1", "2026-12-31");
   addStaff(app, "s2", "jiro@example.jp", "t1", "member");
   app.db.exec(`UPDATE "tenantMember" SET "createdAt" = '2026-09-01T00:00:00.000Z' WHERE "id" = 's2-t1'`);
   const at = async (query: string) => todo((await tab.get(`${TOP}${query}`)).text)?.items.map(([text]) => text);
-  assert.deepEqual(await at(""), ["今月で期限が切れるメンバーが、1 人います。"]);
-  assert.deepEqual(await at("?date=2026-12-23"), ["今月で期限が切れるメンバーが、1 人います。"]);
-  for (const date of ["2026-12-22", "2026-12-24"]) assert.equal(await at(`?date=${date}`), undefined, date);
+  for (const query of ["", "?date=2026-12-22", "?date=2027-01-05"])
+    assert.deepEqual(await at(query), ["今月で期限が切れるメンバーが、1 人います。"], query);
 });
 
 test("受付の付け忘れは、昨日までの 7 日間の分が、日ごとに 1 件ずつ、古い日から出る", async (t) => {
@@ -196,9 +200,10 @@ test("その日の予約とイベントの件数と、受付済みの件数が�
   const { app, tab } = await opened(t);
   const count = async (query = "") => /<p class="count">(.*?)<\/p>/.exec((await tab.get(`${TOP}${query}`)).text)?.[1];
   const friday = `?date=${FRIDAY}`;
-  assert.equal(await count(friday), undefined, "何も無い日");
+  const nothing = "予約 0 件（受付済み 0 件）・イベント 0 件（申し込み 0 件・受付済み 0 件）";
+  assert.equal(await count(friday), nothing, "何も無い日");
   const path = await make(tab, { "court-B": "", "court-A": "1" });
-  assert.equal(await count(friday), "予約 0 件・イベント 1 件（申し込み 0 件・受付済み 0 件）");
+  assert.equal(await count(friday), "予約 0 件（受付済み 0 件）・イベント 1 件（申し込み 0 件・受付済み 0 件）");
   const [first, second] = [
     await book(tab, { court: "B", price: "18000", quoted: "18000" }),
     await book(tab, { start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" }),
@@ -220,7 +225,7 @@ test("その日の予約とイベントの件数と、受付済みの件数が�
   assert.equal(await count(), "予約 1 件（受付済み 1 件）・イベント 1 件（申し込み 2 件・受付済み 1 件）");
   assert.equal(await left(), undefined);
   await press(tab, `${path}/cancel`, "中止する");
-  assert.equal(await count(), "予約 1 件（受付済み 1 件）・イベント 0 件");
+  assert.equal(await count(), "予約 1 件（受付済み 1 件）・イベント 0 件（申し込み 0 件・受付済み 0 件）");
 });
 
 test("前の日と次の日も見られる。今日の前と後の 1 年まで。日付でない値では、今日を出す", async (t) => {
@@ -231,9 +236,10 @@ test("前の日と次の日も見られる。今日の前と後の 1 年まで�
     const nav = /<nav class="week"[^>]*>(.*?)<\/nav>/s.exec(text)?.[1] ?? "";
     return [names(text, /<h1>([^<]*)</g)[0], ...names(nav, /href="([^"]*)"/g), list(text).length];
   };
-  const on = (date: string) => `${TOP}?date=${date}`;
+  // やることの下の、その日の所から開く。「今日に戻る」だけは、一番上から
+  const on = (date: string) => `${TOP}?date=${date}#day`;
   assert.deepEqual(await at(""), ["今日 12月23日（水）", on("2026-12-22"), on("2026-12-24"), 0]);
-  assert.deepEqual(await at("?date=2026-12-24"), ["12月24日（木）", TOP, on(FRIDAY), TOP, 0]);
+  assert.deepEqual(await at("?date=2026-12-24"), ["12月24日（木）", `${TOP}#day`, on(FRIDAY), TOP, 0]);
   assert.deepEqual(await at(`?date=${FRIDAY}`), ["12月25日（金）", on("2026-12-24"), on("2026-12-26"), TOP, 1]);
   assert.deepEqual(await at("?date=2027-12-23"), ["12月23日（木）", on("2027-12-22"), TOP, 0], "いちばん先");
   assert.deepEqual(await at("?date=2025-12-23"), ["12月23日（火）", on("2025-12-24"), TOP, 0], "いちばん前");

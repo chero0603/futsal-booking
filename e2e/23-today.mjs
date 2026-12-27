@@ -130,13 +130,13 @@ await step(
     assert.match(texts[12], /^22:00〜24:00 Bコート 佐藤 次郎 16,000円 受付番号 7770 1001 受付/);
 
     await page.getByRole("link", { name: "前の日" }).click();
-    await page.waitForURL(`${TOP}?date=${yesterday}`);
+    await page.waitForURL(`${TOP}?date=${yesterday}#day`);
     assert.equal(await page.locator("h1").innerText(), fullDate(yesterday));
     assert.match(await textOf(rows), /^19:00〜21:00 Aコート 高橋 一 きのうのチーム 16,000円 /);
     await page.getByRole("link", { name: "次の日" }).click();
-    await page.waitForURL(TOP);
+    await page.waitForURL(`${TOP}#day`);
     await page.getByRole("link", { name: "次の日" }).click();
-    await page.waitForURL(`${TOP}?date=${addDays(today, 1)}`);
+    await page.waitForURL(`${TOP}?date=${addDays(today, 1)}#day`);
     await page.getByText("予約はありません。").waitFor();
     await page.getByRole("link", { name: "今日に戻る" }).click();
     await page.waitForURL(TOP);
@@ -211,9 +211,10 @@ await step(
     for (const link of await todo.getByRole("link").all()) assert.ok((await link.boundingBox()).height >= 48);
 
     await todo.getByRole("link", { name: "受付をつける" }).click();
-    await phone.waitForURL(`${TOP}?date=${yesterday}`);
-    assert.equal(await todo.count(), 0);
+    await phone.waitForURL(`${TOP}?date=${yesterday}#day`);
+    assert.ok((await todo.boundingBox()).y < 0, "やることを送って、その日の所から開く");
     await tap(phone, forgot, "受付", "受付済み");
+    assert.equal(await todo.getByRole("heading").innerText(), "やること 1 件");
     await phone.getByRole("link", { name: "今日に戻る" }).click();
     await phone.waitForURL(TOP);
     assert.equal(await todo.getByRole("heading").innerText(), "やること 1 件");

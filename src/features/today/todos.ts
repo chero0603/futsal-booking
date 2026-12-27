@@ -34,7 +34,7 @@ async function unmarkedDays(c: C, o: OpenedFacility, today: string): Promise<Tod
     return {
       id: date,
       text: `${fullDate(date)}の受付が、まだ ${bookings + entries} 件残っています（${parts.filter(Boolean).join("・")}）。`,
-      href: dayLink(o, date),
+      href: `${dayLink(o, date)}#day`,
       label: "受付をつける",
     };
   });

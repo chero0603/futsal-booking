@@ -75,12 +75,10 @@ const glanceOf = (o: OpenedFacility, booking: Booking) => ({
 type Visits = Awaited<ReturnType<C["var"]["store"]["visits"]["ofEvents"]>>;
 /** その日の件数の文。visits は、イベントごとの申し込みの数（外部スタッフなら null） */
 function countOf(bookings: Booking[], events: Event[], visits: Visits | null) {
-  if (!bookings.length && !events.length) return null;
   const sum = (key: "entries" | "arrived") => (visits ?? []).reduce((total, visit) => total + visit[key], 0);
   const arrived = bookings.filter(({ status }) => status === "arrived").length;
-  const booked = bookings.length ? `（受付済み ${arrived} 件）` : "";
-  const entered = visits && events.length ? `（申し込み ${sum("entries")} 件・受付済み ${sum("arrived")} 件）` : "";
-  return `予約 ${bookings.length} 件${booked}・イベント ${events.length} 件${entered}`;
+  const entered = visits ? `（申し込み ${sum("entries")} 件・受付済み ${sum("arrived")} 件）` : "";
+  return `予約 ${bookings.length} 件（受付済み ${arrived} 件）・イベント ${events.length} 件${entered}`;
 }
 
 today.get(
@@ -89,7 +87,8 @@ today.get(
     const now = new Date();
     const current = dateOf(now);
     const date = askedDate(c.req.query("date"));
-    const goTo = (day: string) => (isVisible(day, current) ? dayLink(o, day) : null);
+    // やることは、どの日にも一番上に出るので、日を送るときは、その日の所から開く
+    const goTo = (day: string) => (isVisible(day, current) ? `${dayLink(o, day)}#day` : null);
     const day = [timeOf(date, 0), timeOf(date, DAY_END)] as const;
     const isInside = isInsider(o.role);
     const { store } = c.var;
@@ -97,7 +96,7 @@ today.get(
       store.bookings.between(o.tenant.id, ...day),
       store.events.between(o.tenant.id, ...day),
       isInside ? store.visits.ofEvents(o.tenant.id, ...day) : null,
-      isInside && date === current ? todosOf(c, o, now) : null,
+      isInside ? todosOf(c, o, now) : null,
     ]);
     const events = allEvents.filter((event) => !event.canceledAt);
     const leftOf = (event: Event) => visits?.find(({ eventId }) => eventId === event.id)?.left ?? 0;

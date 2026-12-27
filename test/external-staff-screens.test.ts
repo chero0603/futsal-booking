@@ -285,14 +285,14 @@ test("「今日」の予約には、時刻・コート・表に出している�
   for (const html of [text, await today(`?date=${FRIDAY}`), await today("?date=2026-12-26")]) {
     assertHidden(html, "今日");
     assertReadOnly(html, "今日");
+    // やることと、イベントの申し込みと受付の数は、施設の中の人にだけ出る
+    assert.doesNotMatch(html, /やること|今はありません|来た人の受付|申し込み \d+ 件/);
   }
   // 予約の番号・受付番号・料金も、渡さない
   for (const [id, code] of [...rows(app, "booking", "id", "code"), ...rows(app, "eventEntry", "id", "code")])
     for (const value of [String(id), String(code), codeText(String(code))])
       assert.ok(!text.includes(value), `「今日」に ${value} が出る`);
   assert.doesNotMatch(text, /受付番号|\d円|キャンセル料/);
-  // やることと、イベントの受付の数は、施設の中の人にだけ出る
-  assert.doesNotMatch(text, /やること|今はありません|来た人の受付/);
   assert.match(text, /<p class="count">予約 3 件（受付済み 2 件）・イベント 1 件<\/p>/);
   // 同じ日を、施設の中の人が見ると、これまでどおり名前とボタンが出る
   const inside = (await tab.get(TOP)).text;

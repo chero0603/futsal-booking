@@ -22,7 +22,7 @@ ${
 
 /**
  * 一番上に、やることを出す（todos。出さないなら null）。見出しは日付。previous と next は、前の日と次の日（見られない日なら null）、back は、
- * ほかの日を見ているときの今日。count は、その日の件数（何も無ければ null）。rows は、イベントの行（eventRow）と、予約の行（visitRow か
+ * ほかの日を見ているときの今日。count は、その日の件数。rows は、イベントの行（eventRow）と、予約の行（visitRow か
  * glanceRow）
  */
 export const todayBody = (v: {
@@ -31,18 +31,20 @@ export const todayBody = (v: {
   previous: string | null;
   next: string | null;
   back: string | null;
-  count: string | null;
+  count: string;
   rows: Html[];
 }): Html => html`<div data-fresh>
 ${v.todos && todoList(v.todos)}
+<div id="day">
 <h1>${v.heading}</h1>
 <nav class="week" aria-label="ほかの日">
 ${v.previous ? html`<a class="btn btn-small" href="${v.previous}">前の日</a>` : ""}
 ${v.next ? html`<a class="btn btn-small" href="${v.next}">次の日</a>` : ""}
 ${v.back ? html`<a href="${v.back}">今日に戻る</a>` : ""}
 </nav>
-${v.count && html`<p class="count">${v.count}</p>`}
+<p class="count">${v.count}</p>
 ${v.rows.length ? html`<ol class="entries visits">${v.rows}</ol>` : html`<p>予約はありません。</p>`}
+</div>
 </div>`;
 
 /**
