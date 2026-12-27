@@ -185,7 +185,8 @@ export function sortUses<R extends UseRow, E extends Entry, O extends Own>(
 const LOST = "入りませんでした。もう一度、取り込んでください。";
 /**
  * 入れられる行（fresh）を、いま空いているものだけ入れる（add は、入った行目を返す）。入らなかった行は、いまの相手を調べ直して（look）、
- * 直しが要る行にする。回が取り消してあれば（isCanceled）null
+ * 直しが要る行にする。relink（予約だけ）は、入らない行（bad）を除いて、お客さんを結び直した行を返す。あれば、まだ空いている行を、
+ * それで 1 度だけ入れ直す。回が取り消してあれば（isCanceled）null
  */
 export async function enterUses<R extends UseRow, E extends Entry, O extends Own>(
   sorted: Sorted<R, E, O>,
@@ -194,9 +195,10 @@ export async function enterUses<R extends UseRow, E extends Entry, O extends Own
     add: (entries: E[]) => Promise<Set<string>>;
     look: (rows: Checked<R, E>[]) => Promise<Found<O>>;
     isCanceled: () => Promise<boolean>;
+    relink?: (bad: Checked<R, E>[]) => Checked<R, E>[];
   },
 ): Promise<Sorted<R, E, O> | null> {
-  const { fresh } = sorted;
+  const [{ fresh }, { relink, ...rest }] = [sorted, v];
   if (!fresh.length) return sorted;
   const added = await v.add(fresh.flatMap(({ use }) => (use ? [use.entry] : [])));
   const [entered, left] = [true, false].map((isIn) => fresh.filter(({ row }) => added.has(row.n) === isIn));
@@ -204,15 +206,19 @@ export async function enterUses<R extends UseRow, E extends Entry, O extends Own
   const all = { ...sorted, entered: byLine([...sorted.entered, ...(entered ?? [])]), fresh: [] };
   if (!left?.length) return all;
   if (await v.isCanceled()) return null;
-  const again = sortUses(left, await v.look(left), { ...rules, clash: () => LOST });
-  return {
+  const again = sortUses(left, await v.look(left), { ...rules, clash: () => (relink ? null : LOST) });
+  const bad = byLine([...all.bad, ...again.bad]);
+  const free = new Set(again.fresh.map(({ row }) => row.n));
+  const next = {
     ...all,
     entered: byLine([...all.entered, ...again.entered]),
     known: [...all.known, ...again.known],
-    bad: byLine([...all.bad, ...again.bad]),
+    bad,
+    fresh: relink?.(bad).filter(({ row }) => free.has(row.n)) ?? [],
     different: [...all.different, ...again.different],
     changed: all.changed + again.changed,
   };
+  return enterUses(next, rules, rest);
 }
 
 // ---------- 出す ----------

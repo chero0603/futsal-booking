@@ -10,6 +10,7 @@ import {
   guestMark,
   hasUseHeadings,
   readAmount,
+  tieFinder,
   toCsv,
 } from "../../domain/import.ts";
 import { type Period, periodText } from "../../domain/schedule.ts";
@@ -63,8 +64,8 @@ type Look = Awaited<ReturnType<Store["lookBookings"]>>;
 type Own = Look["own"][number];
 type Booking = Parameters<Store["addBookings"]>[2][number];
 /**
- * amount は、表に書いてあった金額。無ければ null で、いまの料金表の金額にする。それと、結ぶお客さん（customerId・who・known）は、入れる行が
- * 決まってから入れる（linked）
+ * amount は、表に書いてあった金額。無ければ null で、いまの料金表の金額にする。それと、結ぶお客さん（customerId・who・known・tie）は、入れる
+ * 行が決まってから入れる（linked）
  */
 type Entry = Booking & { amount: number | null };
 
@@ -138,7 +139,8 @@ const checker =
     const shows = refusal?.field === "start" ? [...time.shows, "kindId"] : time.shows;
     if (!span || !court || !kind || errors.length) return { row, span, isOver, errors, shows, use: null };
     const place = { courtId: court.id, kind: kind.id, ...periodOf(span) };
-    const entry = { ...content, ...place, guestMark: guestMark(content), customerId: null, who: n, known: null };
+    const guest = { guestMark: guestMark(content), customerId: null, who: n, known: null, tie: n };
+    const entry = { ...content, ...place, ...guest };
     return { row, span, isOver, errors, shows, use: { entry, on: court.parts ?? [court.id], where: court.name } };
   };
 type Guest = Pick<Entry, "n" | "name" | "phone" | "email">;
@@ -150,6 +152,11 @@ function guestsBefore(checked: Checked<Row, Entry>[], seen: string): Guest[] {
   const guests = new Map<string, Guest>();
   for (const guest of seenIn(lines)) if (!guests.has(guest.email)) guests.set(guest.email, guest);
   return [...guests.values()];
+}
+/** list から、bad の行を除く */
+function without<V extends { row: Row }>(list: V[], bad: { row: Row }[]) {
+  const lines = new Set(bad.map(({ row }) => row.n));
+  return list.filter(({ row }) => !lines.has(row.n));
 }
 /**
  * もう入っている行と、これから入れる行（list。表の上から順に）を、お客さんと結ぶ。before は、前の分の行（guestsBefore）、customers は、
@@ -163,10 +170,11 @@ function linked(list: Checked<Row, Entry>[], before: Guest[], customers: Look["c
     span && use && !v.isOver ? [{ ...v, span, use, person: link(use.entry) }] : [],
   );
   // 足す人のアドレスは、後の行で決まることがあるので、すべての行を結んでから読む
+  const tieOf = tieFinder(uses.map(({ use }) => use.entry));
   return uses.map(({ person: { customerId, who, known, email, memberUntil }, ...v }) => {
-    const { courtId, kind, amount } = v.use.entry;
-    const price = amount ?? quote(rates.get(courtId) ?? [], { ...v.span, kind, memberUntil }) ?? 0;
-    const entry = { ...v.use.entry, price, customerId, who, known, email: email ?? v.use.entry.email };
+    const own = v.use.entry;
+    const price = own.amount ?? quote(rates.get(own.courtId) ?? [], { ...v.span, kind: own.kind, memberUntil }) ?? 0;
+    const entry = { ...own, price, customerId, who, known, email: email ?? own.email, tie: tieOf(own) };
     return { ...v, use: { ...v.use, entry } };
   });
 }
@@ -267,11 +275,15 @@ export const bookings: SheetOf<Row> = {
     const places = new Map(place.courts.map(({ id, parts, name }) => [id, { on: parts ?? [id], where: name }]));
     const rules = { o, words: WORDS, runs, isSame, clash: tableClash<Entry>(sent["seen"] ?? "", places, WORDS) };
     const read = sortUses(checked, found, rules);
-    const bad = new Set(read.bad.map(({ row }) => row.n));
-    const enterable = checked.filter(({ row }) => !bad.has(row.n));
-    const people = linked(enterable, before, found.customers, place);
+    // 入らない行（bad）は、無かったものとして結ぶ。取り込む間に bad が増えたら、結び直す（前に調べたお客さんのままで。その間に中身の変わった人の
+    // 予約は、DB が断る）
+    let people: ReturnType<typeof linked> = [];
+    const relink = (bad: Checked<Row, Entry>[]) => {
+      people = linked(without(checked, bad), before, found.customers, place);
+      return people;
+    };
     const known = new Set(found.own.map(({ n }) => n));
-    const first = { ...read, fresh: people.filter(({ row }) => !known.has(row.n)) };
+    const first = { ...read, fresh: relink(read.bad).filter(({ row }) => !known.has(row.n)) };
     const [run = ""] = runs;
     const remind = sent["remind"] === "1";
     const options = { fees, showTeam, noReminder: !remind };
@@ -279,6 +291,7 @@ export const bookings: SheetOf<Row> = {
       ? await enterUses(first, rules, {
           add: (entries) => store.addBookings(tenantId, run, entries, options, staffActor(c, o)),
           look,
+          relink,
           isCanceled: () => c.var.store.imports.isCanceled(tenantId, run),
         })
       : first;
@@ -306,7 +319,7 @@ export const bookings: SheetOf<Row> = {
         },
       ],
     });
-    const guests = guestsOf(people, done);
+    const guests = guestsOf(without(people, sorted.bad), done);
     return {
       ...part,
       seen: [part.seen, guests].join("\n"),

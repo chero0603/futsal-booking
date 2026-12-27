@@ -256,6 +256,9 @@ export type Linked = { customerId: string | null; who: string; known: Matched | 
 >;
 type Person = Linked & Pick<Matched, "isNew">;
 
+/** 名前（空白は除く）と電話番号。同じなら、同じ人かもしれない */
+const contactOf = ({ name, phone }: Guest) => `${phone} ${bareName(name)}`;
+
 /**
  * 登録済みの同じ人が、アドレス sent の行と、まだ同じ人か。前の行でアドレスの決まった人は、電話番号と名前だけでは、もう同じ人としない
  * （メンバーは、行にアドレスが無ければ、同じ人とする）
@@ -274,8 +277,8 @@ export function guestLinker(found: Map<string, Matched>) {
   const byId = new Map<string | null, Person>();
   const byEmail = new Map<string | null, Person>();
   const byContact = new Map<string, Person>();
-  return ({ n, name, phone, email }: Guest & { n: string }): Linked => {
-    const contact = `${phone} ${bareName(name)}`;
+  return ({ n, ...guest }: Guest & { n: string }): Linked => {
+    const [contact, { email }] = [contactOf(guest), guest];
     const own = found.get(n);
     const known = own && (byId.get(own.id) ?? { ...own, customerId: own.id, who: n, known: own });
     const near = byContact.get(contact);
@@ -294,6 +297,28 @@ export function guestLinker(found: Map<string, Matched>) {
     if (email) byEmail.set(email, person);
     if (!person.customerId && !person.email) byContact.set(contact, person);
     return person;
+  };
+}
+
+/**
+ * 表の行（list）を、結ぶお客さん（guestLinker）が互いに関わるものどうしの束に分け、行の束の名前を返す関数を作る。アドレスか、電話番号と名前が
+ * 同じ行（と、それにつながる行）が 1 つの束になる。束のうち 1 行でも入らないと、ほかの行が別の人になることがある。連絡先と名前がどれも同じ
+ * 行どうしは、どれが入らなくても、残りは同じ人になるので、1 行ずつの束にする
+ */
+export function tieFinder(list: Guest[]) {
+  const ties = new Map<string, string[]>();
+  /** 1 行に、いつも 2 つ。番号の無い人は、名前だけでは同じ人にしないので、アドレスと一緒にする */
+  const keysOf = (guest: Guest): [string, string] => {
+    const [contact, { phone, email }] = [contactOf(guest), guest];
+    return [phone ? contact : `${contact} ${email}`, email ?? `${contact} -`];
+  };
+  for (const guest of list) {
+    const tie = [...new Set(keysOf(guest).flatMap((key) => [key, ...(ties.get(key) ?? [])]))];
+    for (const key of tie) ties.set(key, tie);
+  }
+  return ({ n, ...guest }: Guest & { n: string }) => {
+    const tie = ties.get(keysOf(guest)[0]);
+    return (tie?.[2] && tie[0]) || n;
   };
 }
 

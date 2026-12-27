@@ -547,6 +547,7 @@ test("取り込むときに、お知らせを送らないと決めた予約に�
       customerId: known?.id ?? null,
       who: "2",
       known,
+      tie: "2",
     };
     const options = { fees: [], showTeam: true, noReminder };
     return o.importUses.addBookings("t1", run, [{ ...row, ...TARO }], options, STAFF);

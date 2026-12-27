@@ -16,7 +16,10 @@ import { date, flag, json } from "./rows.ts";
 /** 表の n 行目の、コートと時間 */
 type Placed = Period & { n: string; courtIds: string[] };
 type Person = { name: string; phone: string; email: string | null };
-/** 確かめ終わった、表の n 行目の予約と、結ぶお客さん（domain/import.ts の guestLinker）。電話番号が無ければ空 */
+/**
+ * 確かめ終わった、表の n 行目の予約と、結ぶお客さん（domain/import.ts の guestLinker）。電話番号が無ければ空。tie は、結ぶお客さんが互いに
+ * 関わる行の束（同じファイルの tieFinder）
+ */
 export type ImportedBooking = Omit<Placed, "courtIds"> &
   Person &
   Pick<Linked, "customerId" | "who" | "known"> & {
@@ -26,6 +29,7 @@ export type ImportedBooking = Omit<Placed, "courtIds"> &
     teamName: string;
     memo: string;
     guestMark: number;
+    tie: string;
   };
 /** 確かめ終わった、表の n 行目の休業。courtIds は、つなげて貸すコートでもよい */
 export type ImportedClosure = Placed & { note: string };
@@ -158,12 +162,17 @@ const known = (name: keyof NonNullable<Linked["known"]>) => `(r."value" ->> '$.k
 const IS_KNOWN = `(${of("customerId")} IS NULL OR EXISTS (SELECT 1 FROM "customer" p
   WHERE p."id" = ${of("customerId")} AND +p."tenantId" = ?1 AND p."name" = ${known("name")} AND p."phone" = ${known("phone")}
     AND p."memberUntil" IS ${known("memberUntil")} AND (p."email" IS ${known("email")} OR p."email" = ${of("email")})))`;
-/** 回（?3）に入れられて、まだ入っていない、空いている行か */
-const CAN_BOOK = `${isOpen("bookings", "?3")} AND NOT EXISTS (SELECT 1 FROM "booking" WHERE "id" = ?3 || '-' || ${of("n")})
-  AND ${IS_KNOWN} AND ${isFree(`= ${of("courtId")}`)}`;
-/** 入れられる行（r）。first は、同じ人（who）の行のうち、いちばん上の行目 */
+/** その回（?3）に、もう入っている行か */
+const IS_BOOKED = `EXISTS (SELECT 1 FROM "booking" WHERE "id" = ?3 || '-' || ${of("n")})`;
+/** その回に、もう入っているか、いま入れられる（空いている）行か */
+const CAN_BOOK = `${isOpen("bookings", "?3")} AND (${IS_BOOKED} OR ${isFree(`= ${of("courtId")}`)})`;
+/**
+ * 入れられる行（r）。first は、同じ人（who）の行のうち、いちばん上の行目。同じ束（tie）に、ふさがっている行があれば、その束の行は、どれも
+ * 入れない（入らない行を頼りに決めた、別の人の予約になるため。呼び出す側が、その行を除いて結び直す）
+ */
 const BOOKABLE = `(SELECT r."value", min(CAST(${of("n")} AS INTEGER)) OVER (PARTITION BY ${of("who")}) AS "first"
-  FROM json_each(?2) r WHERE ${CAN_BOOK}) r`;
+  FROM (SELECT r."value", min(${CAN_BOOK}) OVER (PARTITION BY ${of("tie")}) AS "canBook" FROM json_each(?2) r) r
+  WHERE r."canBook" AND NOT ${IS_BOOKED} AND ${IS_KNOWN}) r`;
 /** この回で足した人にアドレスが無ければ、後の行のものを入れる */
 const FILL_EMAILS = `UPDATE OR IGNORE "customer" SET "email" = r."email"
   FROM (SELECT ${of("customerId")} AS "id", ${of("email")} AS "email" FROM ${BOOKABLE}) r
@@ -290,8 +299,8 @@ export const importUseStore = (db: D1Database) => ({
 
   /**
    * rows のうち、いま空いている行を、回 run の予約として入れ、入った行目を返す。お客さんは、確かめたときに結んだ人（customerId）にし、
-   * いなければ足す（前からいる人の名前と連絡先は変えない）。予約の ID を、回と行目から決めるので、送り直しても二重に入らない。rows どうしが
-   * 重なっていれば（先に除いておく）、1 件も入れない
+   * いなければ足す（前からいる人の名前と連絡先は変えない）。ふさがっている行と、同じ束（tie）の行は残る。予約の ID を、回と行目から決めるので、
+   * 送り直しても二重に入らない。rows どうしが重なっていれば（先に除いておく）、1 件も入れない
    */
   addBookings: async (
     tenantId: string,

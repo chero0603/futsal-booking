@@ -31,6 +31,7 @@ import {
   readTable,
   restoreZero,
   sameFinder,
+  tieFinder,
   toCsv,
 } from "../src/domain/import.ts";
 import { timeOf } from "../src/domain/jst.ts";
@@ -563,6 +564,34 @@ test("前の分の行を先に渡せば、分けて送っても、同じアド�
   assert.deepEqual([own.customerId, own.known, own.memberUntil], ["c1", old, "2027-03-31"]);
   const added = link({ n: "53", ...guest("佐藤", "", "b@x") });
   assert.deepEqual([added.customerId, added.known], [null, null]);
+});
+
+test("1 行が入らないと、お客さんが変わるかもしれない行を、束にする。連絡先と名前がどれも同じ行どうしは、束にしない", () => {
+  const [yamada, mailed] = [guest("山田 太郎", "090"), guest("山田太郎", "090", "a@x")];
+  // 同じ文字の行が、同じ束。1 行ずつなら「-」
+  const cases: [why: string, list: ReturnType<typeof guest>[], ties: string][] = [
+    ["どこも同じでない", [yamada, guest("佐藤", "080", "a@x")], "--"],
+    ["連絡先と名前が、どれも同じ", [mailed, mailed, mailed], "---"],
+    ["アドレスの無い、同じ人", [yamada, guest("山田太郎", "090")], "--"],
+    ["番号と名前が同じで、アドレスは片方だけ", [yamada, mailed, yamada], "aaa"],
+    ["番号と名前が同じで、アドレスが違う", [mailed, guest("山田 太郎", "090", "b@x")], "aa"],
+    ["アドレスだけが同じ", [mailed, guest("佐藤", "080", "a@x")], "aa"],
+    ["アドレスが同じで、番号が無い", [mailed, guest("山田 太郎", "", "a@x")], "aa"],
+    ["番号の無い人どうしは、アドレスで分ける", [guest("山田", "", "a@x"), guest("山田", "", "b@x")], "--"],
+    ["番号か名前だけが同じ", [yamada, guest("佐藤", "090"), guest("山田 太郎", "080")], "---"],
+    [
+      "ほかの行をはさんでつながる。関わりのない束とは分ける",
+      [yamada, guest("佐藤", "", "a@x"), guest("鈴木", "070"), mailed, guest("鈴木", "070", "b@x"), guest("林", "060")],
+      "aabab-",
+    ],
+  ];
+  for (const [why, list, expected] of cases) {
+    const rows = list.map((one, i) => ({ n: `${i + 2}`, ...one }));
+    const ties = rows.map(tieFinder(list));
+    const names = [...new Set(ties.filter((tie, i) => tie !== rows[i]?.n))];
+    assert.equal(ties.map((tie, i) => (tie === rows[i]?.n ? "-" : "ab"[names.indexOf(tie)])).join(""), expected, why);
+  }
+  assert.equal(tieFinder([])({ n: "2", ...yamada }), "2");
 });
 
 test("お客さんの要約は、名前か連絡先が違えば変わり、名前の空白では変わらない", () => {

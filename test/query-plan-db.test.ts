@@ -111,7 +111,7 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
   const [slot, runs] = [span(h(19), h(21)), ["r1", "r2"]];
   const person = { name: customer.name, phone: customer.phone, email: null };
   const content = { kind: "general", price: 0, teamName: "みなと", memo: "" };
-  const linked = { customerId: null, who: "2", known: null, guestMark: 0 };
+  const linked = { customerId: null, who: "2", known: null, guestMark: 0, tie: "2" };
   const booked = { n: "2", courtId: "A", ...slot, ...person, ...content, ...linked };
   const closed = { n: "2", courtIds: ["A", "AB"], ...slot, note: "" };
   const options = { fees: [], showTeam: true, noReminder: false };

@@ -631,9 +631,14 @@ const carried = ({ text }: Res, id: "seen" | "known") =>
   unescape(new RegExp(`data-${id} value="([^"]*)"`).exec(text)?.[1] ?? "");
 /**
  * 画面のスクリプトと同じに、表を分けて（parts）送る。裏で 50 行ずつに分けるときは、すべて確かめてから、同じ回に続けて取り込む。isNext なら、
- * 次の 500 行に進むときで、取り込み終わってから、次を確かめて、別の回に取り込む。before は、はじめの分を取り込む前にすること
+ * 次の 500 行に進むときで、取り込み終わってから、次を確かめて、別の回に取り込む。before は、i 番目の分を取り込む前にすること
  */
-async function inParts(tab: Tab, parts: Partial<typeof BOOKING>[][], isNext: boolean, before = () => {}) {
+async function inParts(
+  tab: Tab,
+  parts: Partial<typeof BOOKING>[][],
+  isNext: boolean,
+  before: (i: number) => void = () => {},
+) {
   const { text: _, ...columns } = sentOf((await named(tab, BOOKINGS, tableOf(...parts.flat()))).text);
   const [confirms, dones, runs]: [Res[], Res[], string[]] = [[], [], []];
   const seenIn = (pages: Res[]) => pages.map((page) => carried(page, isNext ? "known" : "seen")).join("\n");
@@ -646,7 +651,7 @@ async function inParts(tab: Tab, parts: Partial<typeof BOOKING>[][], isNext: boo
   const enterPart = async (i: number) => {
     const { run = "", ...sent } = sentOf(confirms[i]?.text ?? "");
     if (isNext || !i) runs.push(run);
-    if (!i) before();
+    before(i);
     const over = { ...AGREED, run: runs.at(-1) ?? "", seen: seenIn(dones), earlier: runs.join(), do: "run" };
     dones.push(await tab.post(BOOKINGS, { ...sent, ...over }));
   };
@@ -725,6 +730,13 @@ test("アドレスの同じ行を、後から直して取り込んでも、も�
   }
 });
 
+/** i 番目の分の空きを調べて、入れる直前に、ほかの人が date の枠を取る（inParts の before） */
+const takes =
+  ({ app, tab }: { app: App; tab: Tab }, i: number, date: string) =>
+  (at: number) => {
+    if (at === i) beforeBatch(app, 'INTO "booking"', () => book(tab, { date, name: "先の人" }));
+  };
+
 test("アドレスの同じ行が上にあっても、入らなければ、番号と名前で結ぶ。もう終わった行と、確かめた後に枠が埋まった行", async (t) => {
   const same = { name: "前田", phone: "", email: NEW_MAIL };
   const saburo = { ...SABURO, email: NEW_MAIL, date: "2027/1/6" };
@@ -737,14 +749,80 @@ test("アドレスの同じ行が上にあっても、入らなければ、番�
     t.mock.timers.reset();
     const g = await manager(t);
     addSaburo(g.app);
-    const taken = () => beforeBatch(g.app, 'INTO "booking"', () => book(g.tab, { date: "2027-01-05", name: "先の人" }));
-    const { dones } = await inParts(g.tab, [[same], [saburo]], isNext, taken);
+    const { dones } = await inParts(g.tab, [[same], [saburo]], isNext, takes(g, 0, "2027-01-05"));
     assert.deepEqual(
       dones.map(({ text }) => sums(text)["added"]),
       [0, 1],
     );
     assert.deepEqual(charged(g.app).slice(1), ["14000 前田 三郎"]);
   }
+});
+
+test("確かめた後に枠が埋まって入らない行は、無かったものとして、ほかの行のお客さんと料金を決める。どこで分けて送っても、残るのはその行だけ", async (t) => {
+  const [saburo, suzuki] = [
+    { ...SABURO, email: NEW_MAIL },
+    { name: "鈴木", phone: "0355556666", email: NEW_MAIL },
+  ];
+  const hanako = { name: "佐藤 花子", phone: "0311112222" };
+  const mail = { ...hanako, email: "hana@example.jp" };
+  const jiro = { name: "佐藤 次郎", phone: "", email: mail.email };
+  // 表の行、入らない行（何番目か）、ほかの行の予約と、足した人の数
+  const cases: [string, Partial<typeof BOOKING>[], number, string[], number][] = [
+    ["アドレスが同じ、前からいるビジター", [saburo, suzuki, suzuki], 0, ["16000 鈴木", "16000 鈴木"], 0],
+    ["アドレスが同じだけの、別の人", [saburo, { ...suzuki, phone: "" }, saburo], 0, ["16000 鈴木", "16000 鈴木"], 1],
+    ["残る行が真ん中", [suzuki, saburo, suzuki], 1, ["16000 鈴木", "16000 鈴木"], 0],
+    ["入る行に、同じ人の同じアドレスがある", [saburo, saburo, suzuki], 0, ["14000 前田 三郎", "14000 前田 三郎"], 0],
+    ["後の行のアドレスが、足す人のものにならない", [hanako, mail, jiro], 1, ["16000 佐藤 花子", "16000 佐藤 次郎"], 2],
+    ["同じ人の行が、2 人に分かれない", [mail, hanako, mail], 0, ["16000 佐藤 花子", "16000 佐藤 花子"], 1],
+  ];
+  for (const [why, people, out, expected, count] of cases)
+    for (const isNext of [false, true])
+      for (const at of people.keys()) {
+        const { app, tab } = await manager(t);
+        addSaburo(app);
+        app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "phone", "name", "byStaff", "createdAt")
+          VALUES ('c2', 't1', '${suzuki.phone}', '${suzuki.name}', 1, '')`);
+        const list = people.map((one, i) => ({ ...one, date: `2027/1/${i + 5}` }));
+        const parts = [list.slice(0, at), list.slice(at)].filter((part) => part.length);
+        const taken = takes({ app, tab }, at && at <= out ? 1 : 0, `2027-01-0${out + 5}`);
+        const { dones } = await inParts(tab, parts, isNext, taken);
+        const all = `${why}（${isNext ? "次の 500 行に進んで" : "裏で"}、${at} 件の後で分ける）`;
+        assert.deepEqual(charged(app).toSpliced(out, 1), expected, all);
+        assert.equal(rows(app, "customer").length, 3 + count, all);
+        const errors = Object.fromEntries(dones.flatMap((page) => Object.entries(screen(page).errors)));
+        const text = `${out + 2} 行目：ほかの予約（Aコート 19:00〜21:00）と、時間が重なっています。`;
+        assert.deepEqual(errors, { [`${out + 2}-start`]: text }, all);
+        t.mock.timers.reset();
+      }
+});
+
+test("枠が埋まったのと同時に、結ぶ人の中身も変わったら、その人の予約だけを残し、ほかの人の予約は入れる", async (t) => {
+  const { app, tab } = await manager(t);
+  addSaburo(app);
+  const [suzuki, other] = [
+    { name: "鈴木", phone: "0355556666" },
+    { name: "佐藤", phone: "0311112222" },
+  ];
+  const people = [{ ...SABURO, email: NEW_MAIL }, { ...suzuki, email: NEW_MAIL }, suzuki, suzuki, other];
+  const confirm = await confirmed(
+    tab,
+    BOOKINGS,
+    tableOf(...people.map((one, i) => ({ ...one, date: `2027/1/${i + 5}` }))),
+  );
+  beforeBatch(app, 'INTO "booking"', async () => {
+    app.db.exec(`UPDATE "customer" SET "name" = '前田 花子'`);
+    await book(tab, { date: "2027-01-08", name: "先の人" });
+  });
+  const done = await sendBookings(tab, confirm, "run", AGREED);
+  assert.deepEqual(Object.entries(screen(done).errors), [
+    ["2-start", "2 行目：入りませんでした。もう一度、取り込んでください。"],
+    ["3-start", "3 行目：入りませんでした。もう一度、取り込んでください。"],
+    ["5-start", "5 行目：ほかの予約（Aコート 19:00〜21:00）と、時間が重なっています。"],
+  ]);
+  assert.deepEqual(charged(app), ["16000 鈴木", "16000 先の人", "16000 佐藤"]);
+  assert.deepEqual(sums(done.text), { total: 5, added: 2, bad: 3 });
+  // 入らなかった行のお客さんは、表の後の分にも渡さない
+  assert.deepEqual([carried(done, "seen").trim(), carried(done, "known")], ["", ""]);
 });
 
 test("表の後の分に渡すお客さんは、登録していないアドレスの行だけ", async (t) => {
