@@ -1,4 +1,4 @@
-// e2e の項目: サービス管理者の、ブラウザでのパスキーの登録とログイン、docs/production.md の SQL での招待と復旧。
+// e2e の項目: サービス管理者の、ブラウザでのパスキーの登録とログイン、docs/operations.md の SQL での招待と復旧。
 // 招待・停止・パスキーのやり直し・10 分以内の本人の確認は test/admin-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,9 +10,9 @@ import { step, unexpected } from "./helpers.mjs";
 const FIRST = "admin1@example.com";
 const SECOND = "admin2@example.com";
 
-/** docs/production.md の見出しの下にある SQL を、書いてあるとおりに流す（手順の SQL が動くことも確かめる） */
+/** docs/operations.md の見出しの下にある SQL を、書いてあるとおりに流す（手順の SQL が動くことも確かめる） */
 function runDocumentedSql(heading, email) {
-  const section = readFileSync("docs/production.md", "utf8").split(`### ${heading}\n`)[1].split("\n### ")[0];
+  const section = readFileSync("docs/operations.md", "utf8").split(`### ${heading}\n`)[1].split("\n### ")[0];
   const sql = section.match(/--command "([^"]+)"/)[1];
   db.exec(sql.replaceAll("<メールアドレス>", email));
 }
