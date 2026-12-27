@@ -38,15 +38,15 @@ function wholeOf(preset: Preset, today: string): Span {
 }
 
 /**
- * 選んだ期間のうち、終わった日（昨日まで）と、比べる日。比べるのは、直前の同じ長さの期間。途中の期間なら、その期間も、同じ日数だけを
- * 数える（これから予約の入る日を入れると、いつも前の期間より低く見えるため）
+ * 選んだ期間のうち、終わった日（昨日まで）と、比べる日。これから予約の入る日を入れると、いつも前の期間より低く見えるので、数えない。比べる
+ * のは、数える日のすぐ前の、同じ日数（途中の期間も同じ。今週の月・火なら、前の土・日）。数える日が無ければ、比べる日も無い
  */
-export function spansOf(asked: Preset | Span, now: Date): Spans {
-  const today = dateOf(now);
+export function spansOf(asked: Preset | Span, at: Date): Spans {
+  const today = dateOf(at);
   const whole = typeof asked === "string" ? wholeOf(asked, today) : asked;
-  const last = whole.last < today ? whole.last : addDays(today, -1);
-  const back = (date: string) => addDays(date, -daysIn(whole));
-  return { now: { first: whole.first, last }, before: { first: back(whole.first), last: back(last) } };
+  const now = { first: whole.first, last: whole.last < today ? whole.last : addDays(today, -1) };
+  const back = (date: string) => addDays(date, -daysIn(now));
+  return { now, before: { first: back(now.first), last: back(now.last) } };
 }
 
 /** 選べる、いちばん前の日。これより前の記録は無い */

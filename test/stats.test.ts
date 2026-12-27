@@ -1,6 +1,6 @@
 // 「数字」の画面の、期間と数の決まり（src/domain/stats.ts。docs/booking-staff.md「数字」）。DB で数える所は test/stats-db.test.ts
 import assert from "node:assert/strict";
-import { addDays, timeOf } from "../src/domain/jst.ts";
+import { addDays, daysBetween, timeOf } from "../src/domain/jst.ts";
 import {
   adviceOf,
   comparedText,
@@ -34,10 +34,10 @@ const counted = (asked: Preset | Span, now: Date) => {
 
 test("今週・先週・今月・先月は、月曜と 1 日から始まり、終わった日だけを数え、直前の同じ長さの期間と比べる", () => {
   for (const [asked, now, before] of [
-    ["week", "2026-12-21〜2026-12-22", "2026-12-14〜2026-12-15"],
+    // 途中の期間も、終わった日のすぐ前の、同じ日数と比べる
+    ["week", "2026-12-21〜2026-12-22", "2026-12-19〜2026-12-20"],
     ["last-week", "2026-12-14〜2026-12-20", "2026-12-07〜2026-12-13"],
-    // 今月は 31 日なので、31 日前から、同じ日数だけ
-    ["month", "2026-12-01〜2026-12-22", "2026-10-31〜2026-11-21"],
+    ["month", "2026-12-01〜2026-12-22", "2026-11-09〜2026-11-30"],
     ["last-month", "2026-11-01〜2026-11-30", "2026-10-02〜2026-10-31"],
   ] as const)
     assert.deepEqual(counted(asked, NOW), [now, before], asked);
@@ -45,16 +45,16 @@ test("今週・先週・今月・先月は、月曜と 1 日から始まり、�
 
 test("日曜は、その週の終わりの日。今週は、月曜から土曜までを数える", () => {
   const sunday = at("2026-12-27");
-  assert.deepEqual(counted("week", sunday), ["2026-12-21〜2026-12-26", "2026-12-14〜2026-12-19"]);
+  assert.deepEqual(counted("week", sunday), ["2026-12-21〜2026-12-26", "2026-12-15〜2026-12-20"]);
   assert.deepEqual(counted("last-week", sunday), ["2026-12-14〜2026-12-20", "2026-12-07〜2026-12-13"]);
 });
 
-test("月曜の今週と、1 日の今月は、数える日が無い。先週と先月は、いつでもすべて終わっている", () => {
+test("月曜の今週と、1 日の今月は、数える日も、比べる日も無い。先週と先月は、いつでもすべて終わっている", () => {
   const monday = at("2026-12-21");
-  assert.deepEqual(counted("week", monday), ["2026-12-21〜2026-12-20", "2026-12-14〜2026-12-13"]);
+  assert.deepEqual(counted("week", monday), ["2026-12-21〜2026-12-20", "2026-12-21〜2026-12-20"]);
   assert.deepEqual(counted("last-week", monday)[0], "2026-12-14〜2026-12-20");
   const first = at("2026-12-01");
-  assert.deepEqual(counted("month", first), ["2026-12-01〜2026-11-30", "2026-10-31〜2026-10-30"]);
+  assert.deepEqual(counted("month", first), ["2026-12-01〜2026-11-30", "2026-12-01〜2026-11-30"]);
   assert.deepEqual(counted("last-month", first)[0], "2026-11-01〜2026-11-30");
 });
 
@@ -62,9 +62,24 @@ test("年をまたぐ週・うるう年の 2 月・日本時間の 0 時の前�
   assert.deepEqual(counted("last-week", at("2027-01-06")), ["2026-12-28〜2027-01-03", "2026-12-21〜2026-12-27"]);
   assert.deepEqual(counted("last-month", at("2027-01-06")), ["2026-12-01〜2026-12-31", "2026-10-31〜2026-11-30"]);
   assert.deepEqual(counted("last-month", at("2028-03-01")), ["2028-02-01〜2028-02-29", "2028-01-03〜2028-01-31"]);
+  assert.deepEqual(counted("week", at("2027-01-02")), ["2026-12-28〜2027-01-01", "2026-12-23〜2026-12-27"]);
+  assert.deepEqual(counted("month", at("2027-01-06")), ["2027-01-01〜2027-01-05", "2026-12-27〜2026-12-31"]);
+  assert.deepEqual(counted("month", at("2028-03-03")), ["2028-03-01〜2028-03-02", "2028-02-28〜2028-02-29"]);
   // UTC では、まだ前の日
   assert.deepEqual(counted("week", at("2026-12-23", 0, 0))[0], "2026-12-21〜2026-12-22");
   assert.deepEqual(counted("week", new Date(at("2026-12-23", 0, 0).getTime() - 1))[0], "2026-12-21〜2026-12-21");
+});
+
+test("どの日に開いても、比べる期間は、数える期間の前の日に終わり、日数が同じ", () => {
+  const lengthOf = ({ first, last }: Span) => daysBetween(timeOf(first, 0), timeOf(last, 0)) + 1;
+  // 2 年分。うるう日と、2 回の年末をまたぐ
+  for (let today = "2027-01-01"; today < "2029-01-08"; today = addDays(today, 1))
+    for (const asked of ["week", "last-week", "month", "last-month"] as const) {
+      const { now, before } = spansOf(asked, at(today));
+      const length = lengthOf(now);
+      assert.equal(lengthOf(before), length, `${today} ${asked}`);
+      if (length) assert.equal(before.last, addDays(now.first, -1), `${today} ${asked}`);
+    }
 });
 
 test("日付の指定は、選んだ日をそのまま数え、直前の同じ日数と比べる", () => {
