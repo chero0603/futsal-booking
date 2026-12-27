@@ -4,11 +4,20 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { DAY_END } from "../../domain/court-rate.ts";
 import { clashFinder } from "../../domain/import.ts";
-import { addDays, timeOf } from "../../domain/jst.ts";
-import { type Copy, copyChecker, copiesOf, type CopySource, MAX_COPIES } from "../../domain/week-copy.ts";
+import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
+import {
+  type Copy,
+  COPY_NUMBERS,
+  copyChecker,
+  copiesOf,
+  type CopySource,
+  MAX_COPIES,
+  mondayOf,
+  targetWeeks,
+} from "../../domain/week-copy.ts";
 import { type Period, WEEK, whenOf } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
-import { shownKinds } from "../../http/ledger.ts";
+import { isVisible, shownKinds } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { overlapText, takenText } from "../../http/taken.ts";
 import type { Values } from "./forms.ts";
@@ -50,7 +59,7 @@ const rowsForm = z
         .number()
         .int()
         .min(0)
-        .max(MAX_COPIES - 1),
+        .max(COPY_NUMBERS - 1),
       id: z.uuid(),
       kind: z.enum(["event", "closure"]),
       from: z.string(),
@@ -69,8 +78,19 @@ const rowsForm = z
  * 変えたか
  */
 type Entry = { row: Row; mark: "on" | "off" | "none"; changed: boolean };
-/** 確かめている複製。from はもとの週の月曜、run は回の番号 */
-export type Plan = { from: string; run: string; entries: Entry[] };
+/** 確かめている複製。from はもとの週の月曜、run は回の番号、rest は、1 度に出せないので、この後に続ける週 */
+export type Plan = { from: string; run: string; entries: Entry[]; rest: string[] };
+
+/** 「,」でつないだ週（sent）のうち、もとの週 from から選べるもの */
+export function weeksIn(from: string, sent = "") {
+  const chosen = sent.split(",");
+  return targetWeeks(from, dateOf(new Date())).filter((week) => chosen.includes(week));
+}
+/** 送られた、もとの週。見られる週の月曜でなければ null */
+function sourceWeek(sent: string | undefined) {
+  const from = z.iso.date().safeParse(sent).data;
+  return from && from === mondayOf(from) && isVisible(from, dateOf(new Date())) ? from : null;
+}
 
 /** 欄の名前。画面（week-views.ts）と、読む所で同じものを使う */
 export const FIELDS = {
@@ -81,15 +101,15 @@ export const FIELDS = {
 };
 
 /** もとの週の予定を、選んだ週（weeks）に並べる。どの回にも、はじめから印を付けておく */
-export const newPlan = ({ from, items }: Source, weeks: string[]): Plan => ({
-  from,
-  run: crypto.randomUUID(),
-  entries: copiesOf(items, weeks).map((copy, n) => ({
-    row: { ...copy, n, id: crypto.randomUUID() },
-    mark: "on",
+export function newPlan({ from, items }: Source, weeks: string[], run: string): Plan {
+  const { copies, rest } = copiesOf(items, weeks);
+  const entries = copies.map((copy) => ({
+    row: { ...copy, id: crypto.randomUUID() },
+    mark: "on" as const,
     changed: false,
-  })),
-});
+  }));
+  return { from, run, entries, rest };
+}
 
 const isSameSet = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
 type Placed = Pick<Copy, "start" | "end" | "courtIds">;
@@ -106,9 +126,9 @@ function fixed(o: OpenedFacility, row: Row, sent: Values): Row | null {
   const place = { start: start.data, end: end.data, courtIds: courts.map(({ id }) => id) };
   return isSamePlace(row, place) ? row : { ...row, ...place };
 }
-/** 確かめる画面から送られたもの。形が違うか、同じ番号か ID の回が 2 つあれば null */
+/** 確かめる画面から送られたもの。形が違うか、同じ番号か ID の回が 2 つあれば null（選べない週が rest にあれば、除く） */
 export function readPlan(o: OpenedFacility, sent: Values): Plan | null {
-  const from = z.iso.date().safeParse(sent["from"]).data;
+  const from = sourceWeek(sent["from"]);
   const run = z.uuid().safeParse(sent["run"]).data;
   const rows = z.string().transform(parseJson).pipe(rowsForm).safeParse(sent["rows"]).data;
   if (!from || !run || !rows) return null;
@@ -117,7 +137,7 @@ export function readPlan(o: OpenedFacility, sent: Values): Plan | null {
     const on = sent[FIELDS.on(row.n)];
     return next ? [{ row: next, mark: on === undefined ? "off" : on ? "on" : "none", changed: next !== row }] : [];
   });
-  return entries.length === rows.length ? { from, run, entries } : null;
+  return entries.length === rows.length ? { from, run, entries, rest: weeksIn(from, sent["rest"]) } : null;
 }
 function parseJson(text: string): unknown {
   try {
@@ -141,8 +161,9 @@ const spanOf = ({ date, start, end }: Row): Period => ({ startAt: timeOf(date, s
 const placedOf = ({ row }: Entry) => ({ n: String(row.n), courtIds: row.courtIds, ...spanOf(row) });
 
 /**
- * 一覧の中で、時間の重なる回。印を外した回は、作らないので見ない。直していない回を先に並べ、重なれば、直した回のほうに理由を付ける。もう
- * 理由のある回も、作らないので見ない
+ * 一覧の中で、時間の重なる回に、理由を付ける。直していない回を先に並べ、重なれば、直した回のほうに付ける。見るのは、作る回だけ（印を外した
+ * 回と、もう理由のある回は、作らない）。入れられない回だったもの（印の欄が無い）は、画面に出すときは、空いていれば印が付いて並ぶので見るが、
+ * 作るときは、作らないので見ない（呼び出す側が、先に除く）
  */
 function withClashes(entries: Checked[]) {
   const clashOf = clashFinder<{ from: number; to: number; on: string[]; entry: Checked }>([]);
@@ -170,13 +191,15 @@ const isAsSent = (row: Row, [own]: Own[]) =>
 /**
  * もとの週といまの空きを読み、入れられない理由を付ける。run は、この回が取り消してあるか（まだ 1 つも入れていなければ null）、made は、
  * この回でもう入れた数、known は、送られた回のうち、もう入っているもの（isAsSent は、送られたとおりか）。entries は、まだ入っていない回を、
- * 始まる順に
+ * 始まる順に、chosen は、そのうち印の付いている、作る回
  */
 export async function check(c: C, o: OpenedFacility, { from, run, entries }: Plan) {
   const source = await readSource(c, o, from);
   const items = new Map(source.items.map((item) => [`${item.kind} ${item.id}`, item]));
   const { courts } = placeFor(o);
-  const refuse = copyChecker({ courts, all: o.facility.courts, step: o.facility.step, now: new Date() });
+  const now = new Date();
+  const weeks = targetWeeks(from, dateOf(now));
+  const refuse = copyChecker({ courts, all: o.facility.courts, weeks, step: o.facility.step, now });
   const first = entries.map((entry): Checked => {
     const { row } = entry;
     const item = items.get(`${row.kind} ${row.from}`) ?? null;
@@ -187,13 +210,14 @@ export async function check(c: C, o: OpenedFacility, { from, run, entries }: Pla
   const found = await c.var.store.weekCopies.look(o.tenant.id, run, first.filter((v) => !v.problem).map(placedOf));
   const [own, taken] = [Map.groupBy(found.own, ({ key }) => key), Map.groupBy(found.taken, ({ n }) => n)];
   const ownOf = ({ row }: Entry) => own.get(row.kind === "event" ? row.id : String(row.n));
+  const order = ({ row }: Entry) => `${row.date} ${String(row.start).padStart(4, "0")}`;
   const rest = first
     .filter((entry) => !ownOf(entry))
     .map((entry) => {
       const others = taken.get(String(entry.row.n));
       return others ? { ...entry, problem: { message: takenText(o, others), canFix: true } } : entry;
-    });
-  const order = ({ row }: Entry) => `${row.date} ${String(row.start).padStart(4, "0")}`;
+    })
+    .sort((a, b) => order(a).localeCompare(order(b)));
   return {
     source,
     run: found.run,
@@ -202,7 +226,8 @@ export async function check(c: C, o: OpenedFacility, { from, run, entries }: Pla
       const mine = ownOf(entry);
       return mine ? [{ ...entry, isAsSent: isAsSent(entry.row, mine) }] : [];
     }),
-    entries: withClashes(rest).sort((a, b) => order(a).localeCompare(order(b))),
+    entries: withClashes(rest),
+    chosen: withClashes(rest.filter(({ mark }) => mark === "on")),
   };
 }
 export type Found = Awaited<ReturnType<typeof check>>;

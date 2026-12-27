@@ -61,16 +61,21 @@ const eventsIn = (when = "") =>
 const closuresIn = (what: string, when = "") =>
   `(SELECT count(${what}) FROM "courtUse" u WHERE ${closuresOf('i."id"', 'u."id"')}${when})`;
 const EDITED = ' AND u."importId" IS NULL';
+const UNEDITED = ' AND u."importId" IS NOT NULL';
 const RUN = `i."id", i."createdAt", i."canceledAt" IS NOT NULL AS "canceled", ${eventsIn()} AS "events",
   ${closuresIn(`DISTINCT ${NUMBER}`)} AS "closures"`;
 /** closures は、面でなく、同じ時間と理由でまとめた休業の数 */
 const runRow = z.object({ id: z.string(), createdAt: date, canceled: flag, events: z.number(), closures: z.number() });
-/** kept は、取り消しても残すものの数、firstAt は、いちばん早い回の始まり（1 つも無ければ null） */
+/**
+ * kept は、取り消しても残すものの数、gone は、消すものの数、firstAt は、いちばん早い回の始まり（1 つも無ければ null）。直した面と直していない
+ * 面のある休業は、kept にも gone にも数える
+ */
 const foundRow = runRow
-  .extend({ keptEvents: z.number(), keptClosures: z.number(), firstAt: date.nullable() })
-  .transform(({ keptEvents, keptClosures, ...run }) => ({
+  .extend({ keptEvents: z.number(), keptClosures: z.number(), goneClosures: z.number(), firstAt: date.nullable() })
+  .transform(({ keptEvents, keptClosures, goneClosures, ...run }) => ({
     ...run,
     kept: { events: keptEvents, closures: keptClosures },
+    gone: { events: run.events - keptEvents, closures: goneClosures },
   }));
 
 /** 取り消す前に残す、消す数と残す数（回 i から。取り消した時刻は、もう入っている）。休業は、面で数える */
@@ -163,13 +168,14 @@ export const weekCopyStore = (db: D1Database) => ({
     ]);
   },
 
-  /** 回 id の、いまの数と、取り消しても残す数。無い回と、ほかの施設の回と、取り込みの回なら null */
+  /** 回 id の、いまの数と、取り消すと残す数と消す数。無い回と、ほかの施設の回と、取り込みの回なら null */
   find: (tenantId: string, id: string, now = new Date()) =>
     one(
       db
         .prepare(
           `SELECT ${RUN}, ${eventsIn(` AND NOT (${untouched("?3")})`)} AS "keptEvents",
              ${closuresIn(`DISTINCT ${NUMBER}`, EDITED)} AS "keptClosures",
+             ${closuresIn(`DISTINCT ${NUMBER}`, UNEDITED)} AS "goneClosures",
              (SELECT min("startAt") FROM (${OWN})) AS "firstAt"
            FROM "importRun" i WHERE i."id" = ?2 AND ${OWN_RUN}`,
         )

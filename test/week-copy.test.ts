@@ -1,7 +1,14 @@
 // 1 週間分のイベントと休業の複製（src/domain/week-copy.ts。docs/booking-staff.md「イベント」）の、週の数え方と、入れられない理由。
 // DB は test/event-db.test.ts、画面は test/event-copy-screens.test.ts
 import assert from "node:assert/strict";
-import { copiesOf, copyChecker, type CopySource, mondayOf, targetWeeks } from "../src/domain/week-copy.ts";
+import {
+  COPY_NUMBERS,
+  copiesOf,
+  copyChecker,
+  type CopySource,
+  mondayOf,
+  targetWeeks,
+} from "../src/domain/week-copy.ts";
 import { at, court, h, rate } from "./courts.ts";
 import { decision as test } from "./decision.ts";
 
@@ -50,7 +57,8 @@ test("回は、選んだ週の同じ曜日と時刻で、始まる順に並ぶ",
     source("休業", "2026-12-23", 0, h(24), { kind: "closure" }),
     source("同じ時刻", "2026-12-23", h(19), h(21), { courtIds: ["C"] }),
   ];
-  const copies = copiesOf(items, ["2026-12-28", "2027-02-15"]);
+  const { copies, rest } = copiesOf(items, ["2026-12-28", "2027-02-15"]);
+  assert.deepEqual(rest, []);
   assert.deepEqual(
     copies.map(({ from, date, start, end }) => [from, date, start / 60, end / 60]),
     [
@@ -73,8 +81,30 @@ test("回は、選んだ週の同じ曜日と時刻で、始まる順に並ぶ",
     start: h(19),
     end: h(21),
     courtIds: ["A", "B"],
+    n: 602,
   });
   assert.equal(copies[0]?.kind, "closure");
+});
+
+test("1 度に並べるのは、週の区切りで 100 回まで。入りきらない週は残り、続けて並べても、番号が重ならない", () => {
+  const items = (count: number) => Array.from({ length: count }, (_, i) => source(`${i}`, "2026-12-23", h(9), h(10)));
+  const weeks = targetWeeks("2026-12-21", "2026-12-23");
+  /** 残りの週が無くなるまで続けて並べたときの、週の数と、回の番号 */
+  const parts = (count: number, left = weeks): { weeks: number; numbers: number[] }[] => {
+    const { copies, rest } = copiesOf(items(count), left);
+    assert.deepEqual([...new Set(copies.map(({ date }) => mondayOf(date))), ...rest], left);
+    const part = { weeks: left.length - rest.length, numbers: copies.map(({ n }) => n) };
+    return rest.length ? [part, ...parts(count, rest)] : [part];
+  };
+  const sizes = (count: number) => parts(count).map((part) => part.weeks);
+  assert.deepEqual([sizes(12), sizes(13), sizes(25), sizes(50)], [[8], [7, 1], [4, 4], [2, 2, 2, 2]]);
+  assert.deepEqual([sizes(51), sizes(100)], [Array(8).fill(1), Array(8).fill(1)]);
+  for (const count of [12, 13, 33, 100]) {
+    const numbers = parts(count).flatMap((part) => part.numbers);
+    assert.deepEqual([numbers.length, new Set(numbers).size], [8 * count, 8 * count]);
+    assert.ok(numbers.every((n) => n >= 0 && n < COPY_NUMBERS));
+  }
+  assert.deepEqual(copiesOf([], weeks), { copies: [], rest: [] }, "もとの予定が無ければ、残りも無い");
 });
 
 const weekdays = [1, 2, 3, 4, 5, 6, 7];
@@ -87,11 +117,16 @@ const COURTS = [
 ];
 const NAMES = [...COURTS, court("X")];
 /** 2026-12-23（水）の 14:30 に、30 分の刻みの施設で確かめる */
-const check = (step = 30) => copyChecker({ courts: COURTS, all: NAMES, step, now: at("2026-12-23", h(14, 30)) });
+const check = (weeks: string[], step = 30) =>
+  copyChecker({ courts: COURTS, all: NAMES, weeks, step, now: at("2026-12-23", h(14, 30)) });
 type Copy = Parameters<ReturnType<typeof check>>[0];
 const COPY: Copy = { kind: "event", from: "e", date: "2026-12-30", start: h(19), end: h(21), courtIds: ["A"] };
-const refusal = (over: Partial<Copy>, isPriced: boolean | null = true, step?: number) =>
-  check(step)({ ...COPY, ...over }, isPriced === null ? null : { isPriced });
+/** 選んだ週の、もとと同じ曜日の回を入れられない理由。isPriced が null なら、もとの予定が無い */
+function refusal(over: Partial<Copy>, isPriced: boolean | null = true, step?: number) {
+  const copy = { ...COPY, ...over };
+  const from = isPriced === null ? null : { isPriced, startAt: at(copy.date, h(12)) };
+  return check([mondayOf(copy.date)], step)(copy, from);
+}
 
 test("入れられない回には、理由と、その場で直せるかを付ける。直せない理由を先に見る", () => {
   const fixed = (message: string) => ({ message, canFix: false });
@@ -135,6 +170,22 @@ test("入れられない回には、理由と、その場で直せるかを付�
     ["つなげて貸すコートだけが開いている", refusal({ courtIds: ["B", "C"] }), null],
   ];
   for (const [why, found, expected] of cases) assert.deepEqual(found, expected, why);
+});
+
+test("もとの予定と違う曜日と、選べる週のほかには、入れられない", () => {
+  const refuse = check(["2026-12-28", "2027-01-04"]);
+  const reason = (date: string, from = "2026-12-23", isPriced = true) =>
+    refuse({ ...COPY, date }, { isPriced, startAt: at(from, h(19)) })?.message ?? null;
+  const MOVED = "もとの予定の日が、見ている間に変わりました。週を選び直してください。";
+  assert.deepEqual([reason("2026-12-30"), reason("2027-01-06")], [null, null]);
+  assert.deepEqual([reason("2026-12-31"), reason("2026-12-29"), reason("2027-01-13")], [MOVED, MOVED, MOVED]);
+  assert.deepEqual([reason("2027-01-03", "2026-12-27"), reason("2027-01-04", "2026-12-27")], [null, MOVED], "日曜");
+  assert.equal(reason("2026-12-24", "2026-12-23", false), MOVED, "料金より先に見る");
+  assert.equal(reason("2026-12-22"), "過ぎた日です。");
+  assert.deepEqual(refuse({ ...COPY, date: "2026-12-31" }, { isPriced: true, startAt: at("2026-12-23", h(19)) }), {
+    message: MOVED,
+    canFix: false,
+  });
 });
 
 test("休業は、過ぎた時刻と料金を見ない。1 日の休業は、営業時間によらず、時間を選んだ休業は、どれか 1 面を貸している時間なら入れられる", () => {

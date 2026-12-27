@@ -1318,6 +1318,8 @@ async function setUpWeek(over: Parameters<typeof event>[0] = {}) {
       const { events, closures, kept } = (await weekCopies.find("t1", RUN, now)) ?? assert.fail("回が無い");
       return [events, closures, kept.events, kept.closures];
     },
+    /** 回を取り消すと、消える数 */
+    gone: async () => Object.values((await weekCopies.find("t1", RUN, NOW))?.gone ?? assert.fail("回が無い")),
     /** 写した回（もとのほか） */
     copied: () =>
       rows("event", "id")
@@ -1543,9 +1545,16 @@ test("休業も、まとめて取り消せる（休業だけの回も）。直�
   const closure = (await f.uses.closure("t1", `${RUN}-1-A`)) ?? assert.fail();
   assert.equal(await f.uses.move("t1", closure, { ...closure, note: "工事" }, log()), "changed");
   assert.deepEqual(await f.count(), [0, 3, 0, 1]);
+  assert.deepEqual(await f.gone(), [0, 3], "1 面だけを直した休業も、残りの面は消える");
   await f.undo();
   assert.deepEqual(closuresIn(f), ["1-A"]);
-  assert.deepEqual(await f.count(), [0, 1, 0, 1]);
+  assert.deepEqual(
+    [await f.count(), await f.gone()],
+    [
+      [0, 1, 0, 1],
+      [0, 0],
+    ],
+  );
 });
 
 test("もう一度取り消しても、残した回は消えず、記録も増えない。取り消した回には、後から入らない", async () => {

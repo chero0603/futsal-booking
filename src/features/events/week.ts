@@ -1,5 +1,6 @@
 // 1 週間分のイベントと休業を、ほかの週にまとめて複製し、その回ごとに取り消す（docs/booking-staff.md「イベント」）。週を選ぶ → 作る回を
-// 確かめる → 作る、の順に進む。確かめている間の回は、画面の欄で持ち回る（week-rows.ts）。使えるのは、代表者・管理者・担当者
+// 確かめる → 作る、の順に進む。確かめている間の回は、画面の欄で持ち回る（week-rows.ts）。1 度に出しきれない週は、作った後に、同じ複製の
+// 続きとして確かめる（propose）。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
 import { z } from "zod";
 import { addDays, dateOf } from "../../domain/jst.ts";
@@ -17,7 +18,17 @@ import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
 import type { Values } from "./forms.ts";
 import { placeFor } from "./place.ts";
-import { add, check, type Checked, type Found, newPlan, type Plan, readPlan, readSource } from "./week-rows.ts";
+import {
+  add,
+  check,
+  type Checked,
+  type Found,
+  newPlan,
+  type Plan,
+  readPlan,
+  readSource,
+  weeksIn,
+} from "./week-rows.ts";
 import { checkBody, runBody, weekBody } from "./week-views.ts";
 
 export const weekCopy = new Hono<AppEnv>();
@@ -25,6 +36,12 @@ export const weekCopy = new Hono<AppEnv>();
 const PATH = "/staff/t/:id/events/week";
 const listOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/events`;
 const topOf = (o: OpenedFacility) => `${listOf(o)}/week`;
+/** 残りの週（rest）の、確かめる画面 */
+const restOf = (o: OpenedFacility, { from, run, rest }: Plan) =>
+  `${topOf(o)}?from=${from}&to=${rest.join(",")}&run=${run}`;
+/** 作り終えた後に進む先。done は、知らせる文のコード。残りの週があれば、続けて確かめる */
+const doneAt = (o: OpenedFacility, plan: Plan, done: "created" | "known") =>
+  plan.rest.length ? `${restOf(o, plan)}&done=${done}` : `${topOf(o)}/${plan.run}?done=${done}`;
 const page = (c: C, o: OpenedFacility, title: string, body: Html, status: 200 | 400 = 200) =>
   render(c, title, body, { frame: tenantFrame(c, o), form: true, status });
 
@@ -93,7 +110,14 @@ async function weekPage(c: C, o: OpenedFacility, from: string, { sent, errors = 
 
 weekCopy.get(
   PATH,
-  opened((c, o) => weekPage(c, o, askedWeek(c.req.query("from")))),
+  opened((c, o) => {
+    const from = askedWeek(c.req.query("from"));
+    const run = z.uuid().safeParse(c.req.query("run")).data;
+    const weeks = weeksIn(from, c.req.query("to"));
+    if (!run || !weeks.length) return weekPage(c, o, from);
+    const { notice } = doneNotice(c, REST_NOTICES);
+    return propose(c, o, from, weeks, run, notice ? info(notice) : null);
+  }),
 );
 
 /** 送られた回を読めないか、回の番号が、ほかの施設か取り込みのものなら、週から選び直してもらう */
@@ -101,20 +125,28 @@ const unread = (c: C, o: OpenedFacility, from: string | undefined) =>
   weekPage(c, o, askedWeek(from), { notice: "作る回を読み取れませんでした。もう一度、週を選んでください。" });
 
 /** 選んだ週に並べて、確かめる画面へ進む */
-async function begin(c: C, o: OpenedFacility, sent: Values) {
+function begin(c: C, o: OpenedFacility, sent: Values) {
   const from = askedWeek(sent["from"]);
   const weeks = targetWeeks(from, dateOf(new Date())).filter((week) => sent[weekField(week)]);
-  const source = await readSource(c, o, from);
-  const count = source.items.length * weeks.length;
-  const error = weeks.length
-    ? count > MAX_COPIES
-      ? `1 度に複製できるのは、${MAX_COPIES} 回までです（いまは ${count} 回）。作る週を減らして、分けて複製してください。`
-      : null
-    : "作る週を、1 つ以上選んでください。";
-  if (error || !count) return weekPage(c, o, from, { sent, errors: errorOn("to", error) });
-  const plan = newPlan(source, weeks);
-  return checkPage(c, o, plan, await check(c, o, plan));
+  return weeks.length
+    ? propose(c, o, from, weeks, crypto.randomUUID())
+    : weekPage(c, o, from, { sent, errors: errorOn("to", "作る週を、1 つ以上選んでください。") });
 }
+
+/** もとの週 from の予定を、週 weeks に並べて、確かめる画面を出す。入りきらない週は、その後に続ける。run は回の番号 */
+async function propose(c: C, o: OpenedFacility, from: string, weeks: string[], run: string, notice: Notice = null) {
+  const source = await readSource(c, o, from);
+  const { length } = source.items;
+  const sent = Object.fromEntries(weeks.map((week) => [weekField(week), "1"]));
+  if (length > MAX_COPIES) return weekPage(c, o, from, { sent, errors: errorOn("to", tooMany(length)) });
+  const plan = newPlan(source, weeks, run);
+  const found = await check(c, o, plan);
+  if (found.run?.canceled) return c.redirect(`${topOf(o)}/${run}`);
+  if (found.entries.length) return checkPage(c, o, plan, found, notice);
+  return found.run ? c.redirect(doneAt(o, plan, "known")) : weekPage(c, o, from, { sent });
+}
+const tooMany = (count: number) =>
+  `この週には、イベントと休業が ${count} 回あります。まとめて複製できるのは、1 週に ${MAX_COPIES} 回までです。イベントの画面か台帳の「複製する」から、1 つずつ作ってください。`;
 
 // ---------- 作る回を確かめる ----------
 
@@ -123,11 +155,12 @@ type Notice = Parameters<typeof checkBody>[0]["notice"];
 function checkPage(
   c: C,
   o: OpenedFacility,
-  { from, run }: Plan,
+  plan: Plan,
   found: Found,
   notice: Notice = null,
   errors: FieldError[] = [],
 ) {
+  const { from, run, rest } = plan;
   const { source, made, entries } = found;
   const { surfaces, times } = placeFor(o);
   const [bad, good] = [entries.filter((v) => v.problem), entries.filter((v) => !v.problem)];
@@ -142,8 +175,13 @@ function checkPage(
     lines: [
       `作る回 ${chosen.length} 回${amount && `（${amount}）`}・入れられない回 ${bad.length} 回`,
       made ? `まだ ${entries.length} 回は、作っていません。` : "まだ、何も作っていません。",
+      ...(rest[0]
+        ? [
+            `回が多いので、選んだ週を分けて出しています。残りの ${rest.length} 週（${fullDate(rest[0])}から）は、この後に確かめます。`,
+          ]
+        : []),
     ],
-    hidden: { from, run, rows: JSON.stringify(entries.map(({ row }) => row)) },
+    hidden: { from, run, rest: rest.join(","), rows: JSON.stringify(entries.map(({ row }) => row)) },
     choices: {
       times,
       courts: o.facility.courts
@@ -158,6 +196,7 @@ function checkPage(
       entries: list,
     })),
     bookings: bookingsOf(o, source, `もとの週（${weekText(from)}）`),
+    rest: rest.length ? restOf(o, plan) : null,
     left: made ? `${topOf(o)}/${run}` : null,
     back: `${topOf(o)}?from=${from}`,
   });
@@ -184,12 +223,11 @@ async function create(c: C, o: OpenedFacility, plan: Plan, found: Found) {
   if (!count && found.entries.length)
     return checkPage(c, o, plan, found, null, pageError("作る回を、1 つ以上選んでください。"));
 
-  const chosen = found.entries.filter(isChosen);
-  const ready = chosen.filter(({ problem }) => !problem);
+  const ready = found.chosen.filter(({ problem }) => !problem);
   const added = await add(c, o, plan.run, ready, staffActor(c, o));
-  const left = chosen.filter(({ row }) => !added.has(String(row.n)));
+  const left = found.chosen.filter(({ row }) => !added.has(String(row.n)));
   const isKept = found.known.some((v) => !isChosen(v) || !v.isAsSent);
-  const done = c.redirect(`${topOf(o)}/${plan.run}?done=${isKept ? "known" : "created"}`);
+  const done = c.redirect(doneAt(o, plan, isKept ? "known" : "created"));
   if (!left.length) return done;
   // 確かめてから入れるまでに埋まったか、同じ送信が先に届いて入れたか、取り消された。いまの理由を付け直す
   const rest = { ...plan, entries: left };
@@ -218,7 +256,7 @@ weekCopy.post(
     // 取り消した回には、もう入らない。すべて入っていれば、確かめるものが無い
     if (found.run?.canceled) return c.redirect(`${topOf(o)}/${plan.run}`);
     if (sent["do"] === "create") return create(c, o, plan, found);
-    return found.entries.length ? recheck(c, o, plan, found) : c.redirect(`${topOf(o)}/${plan.run}?done=known`);
+    return found.entries.length ? recheck(c, o, plan, found) : c.redirect(doneAt(o, plan, "known"));
   }),
 );
 
@@ -229,6 +267,11 @@ const DONE_NOTICES = new Map([
   ["created", "作りました。"],
   ["known", "もう作ってある回は、変えていません。直すか、やめるときは、その回を開いてください。"],
   ["canceled", "複製を取り消しました。"],
+]);
+/** 残りの週を、続けて確かめる画面に出す文 */
+const REST_NOTICES = new Map([
+  ["created", "作りました。続けて、残りの週を確かめてください。"],
+  ["known", "もう作ってある回は、変えていません。続けて、残りの週を確かめてください。"],
 ]);
 type Run = NonNullable<Awaited<ReturnType<C["var"]["store"]["weekCopies"]["find"]>>>;
 /** 回を開いて、run に進む。無い回と、ほかの施設の回は 404 */
@@ -251,9 +294,10 @@ const keptLines = (kept: Counts, verb: string) => [
 weekCopy.get(
   RUN,
   onRun((c, o, run) => {
-    const { createdAt, canceled, kept, firstAt } = run;
+    const { createdAt, canceled, kept, gone, firstAt } = run;
     const first = firstAt && dateOf(firstAt);
-    const gone = { events: run.events - kept.events, closures: run.closures - kept.closures };
+    // どの面も直していない休業だけを、回の数に入れる。1 面でも直してあれば、残すものに数える
+    const whole = { ...gone, closures: run.closures - kept.closures };
     const inside = total(run)
       ? [
           `この複製で入っているのは、${amountOf(run, "と、")}です。`,
@@ -264,8 +308,9 @@ weekCopy.get(
       "この複製は、取り消してあります。もう一度作るときは、週を選び直してください。",
       ...keptLines(run, "残っています").slice(0, 1),
     ];
+    const target = amountOf(whole, "と、") || `${amountOf(gone)}の、直していない面`;
     const cancelLines = [
-      `取り消すと、${amountOf(gone, "と、")}が消えて、コートが空きます。${keptLines(kept, "残します").join("")}`,
+      `取り消すと、${target}が消えて、コートが空きます。${keptLines(kept, "残します").join("")}`,
       "お客さんにメールは送りません。元には戻せません。",
     ];
     const body = runBody({
@@ -279,7 +324,7 @@ weekCopy.get(
         { href: listOf(o), label: "イベントの一覧に戻る" },
         { href: topOf(o), label: canceled ? "週を選び直す" : "ほかの週も複製する" },
       ],
-      cancel: !total(gone) ? null : { lines: cancelLines, action: `${topOf(o)}/${run.id}` },
+      cancel: canceled || !total(gone) ? null : { lines: cancelLines, action: `${topOf(o)}/${run.id}` },
     });
     return page(c, o, "1 週間分の複製", body);
   }),

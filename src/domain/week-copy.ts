@@ -7,8 +7,10 @@ import { longDate, type Period, WEEK, whenOf } from "./schedule.ts";
 
 /** 選べる、作る週の数 */
 const COPY_WEEKS = 8;
-/** 1 度に複製できる回の数。どの回も入れられず、直す欄が並んでも、台帳の画面と同じくらいの CPU で済むように（無料プランは 10 ms） */
+/** 1 度に確かめて作る回の数。どの回も入れられず、直す欄が並んでも、台帳の画面と同じくらいの CPU で済むように（無料プランは 10 ms） */
 export const MAX_COPIES = 100;
+/** 回の番号の終わり。番号は、週ごとに MAX_COPIES ずつ取る（copiesOf） */
+export const COPY_NUMBERS = COPY_WEEKS * MAX_COPIES;
 
 /** 月曜から何日目か。月曜が 0 */
 const dayIn = (date: string) => (weekday(date) + 6) % WEEK;
@@ -34,19 +36,29 @@ export type Copy = {
 /** もとの週の、イベント 1 つか、同じ時間と理由の休業（何面でも 1 つ）。isPriced は、いま使える料金の種類があるか（休業なら true） */
 export type CopySource = Period & Pick<Copy, "kind" | "courtIds"> & { id: string; isPriced: boolean };
 
-/** 週（月曜）ごとに、同じ曜日と時刻の回を作り、始まる順に並べる */
-export const copiesOf = (sources: CopySource[], weeks: string[]): Copy[] =>
-  weeks
+/**
+ * 週（weeks。月曜）ごとに、同じ曜日と時刻の回（copies）を、MAX_COPIES 回までで、始まる順に並べる。入りきらない週（rest）は、その後に続ける。
+ * sources は MAX_COPIES 個まで。番号（n）は、残りの週の数から決めるので、続けて作る回とも重ならない
+ */
+export function copiesOf(sources: CopySource[], weeks: string[]) {
+  const size = Math.floor(MAX_COPIES / sources.length);
+  const base = COPY_NUMBERS - weeks.length * MAX_COPIES;
+  const copies = weeks
+    .slice(0, size)
     .flatMap((week) =>
-      sources.map((source) => {
+      sources.map((source): Copy => {
         const { date, start, end } = whenOf(source);
         const { kind, id, courtIds } = source;
         return { kind, from: id, date: addDays(week, dayIn(date)), start, end, courtIds };
       }),
     )
-    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)
+    .map((copy, i) => ({ ...copy, n: base + i }));
+  return { copies, rest: weeks.slice(size) };
+}
 
 const GONE = "もとの予定が、見ている間に無くなったか、中止になりました。";
+const MOVED = "もとの予定の日が、見ている間に変わりました。週を選び直してください。";
 const NO_KIND = "いま使える料金の種類がありません。このイベントだけ「複製する」から開いて、料金を入れてください。";
 type Court = Parameters<typeof lentChecker>[0][number];
 type Limits = {
@@ -54,6 +66,8 @@ type Limits = {
   courts: Court[];
   /** 施設のコートのすべて。使えないコートの名前を引く */
   all: { id: string; name: string }[];
+  /** 選べる、作る週（targetWeeks） */
+  weeks: string[];
   step: number;
   now: Date;
 };
@@ -64,16 +78,17 @@ type Refusal = { message: string; canFix: boolean };
  * 回を入れられない理由（ほかの予定との重なりのほか）を返す関数を作る。入れられるなら null。source は、もとの予定（無くなったか、中止に
  * なったなら null）
  */
-export function copyChecker({ courts, all, step, now }: Limits) {
+export function copyChecker({ courts, all, weeks, step, now }: Limits) {
   const isLent = lentChecker(courts);
   const today = dateOf(now);
   const last = addDays(today, LEDGER_DAYS);
   const surfaces = new Set(courts.filter(({ parts }) => !parts).map(({ id }) => id));
   const namesOf = (ids: string[]) => all.flatMap(({ id, name }) => (ids.includes(id) ? [name] : [])).join("・");
 
-  const dayProblem = (date: string) => {
+  const dayProblem = (date: string, { startAt }: Pick<CopySource, "startAt">) => {
     if (date < today) return "過ぎた日です。";
-    return date > last ? `台帳に入れられるのは、1 年先（${longDate(last)}）までです。` : null;
+    if (date > last) return `台帳に入れられるのは、1 年先（${longDate(last)}）までです。`;
+    return weeks.includes(mondayOf(date)) && dayIn(date) === dayIn(dateOf(startAt)) ? null : MOVED;
   };
   /** 貸していない時間。イベントは、どの面も、休業は、どれか 1 面を貸していればよい。1 日の休業は、いつでもよい */
   const hoursProblem = ({ kind, courtIds, ...span }: Copy) => {
@@ -92,8 +107,8 @@ export function copyChecker({ courts, all, step, now }: Limits) {
     if (start % step || end % step) return `時刻は、${duration(step)}ごとにしてください。`;
     return hoursProblem(copy);
   };
-  return (copy: Copy, source: Pick<CopySource, "isPriced"> | null): Refusal | null => {
-    const fatal = source ? (dayProblem(copy.date) ?? (source.isPriced ? null : NO_KIND)) : GONE;
+  return (copy: Copy, source: Pick<CopySource, "isPriced" | "startAt"> | null): Refusal | null => {
+    const fatal = source ? (dayProblem(copy.date, source) ?? (source.isPriced ? null : NO_KIND)) : GONE;
     const message = fatal ?? placeProblem(copy);
     return message ? { message, canFix: !fatal } : null;
   };
