@@ -1,5 +1,5 @@
-// スタッフが、施設のお客さんを探し、追加し、直す（docs/booking-staff.md「お客さんとメンバー」）。使えるのは、代表者・管理者・担当者。
-// 名前と連絡先は、さがす文字も含めて、URL・ブラウザの履歴・ログに残さない（どれも POST で受け、画面の題名にも出さない）
+// スタッフが、施設のお客さんを追加し、直す（docs/booking-staff.md「お客さんとメンバー」）。使えるのは、代表者・管理者・担当者。一覧と
+// 書き出しは list.ts。名前と連絡先は、URL・ブラウザの履歴・ログに残さない（どれも POST で受け、画面の題名にも出さない）
 import { Hono } from "hono";
 import { z } from "zod";
 import { yen } from "../../domain/court-rate.ts";
@@ -7,18 +7,14 @@ import {
   contactChange,
   type CustomerContent,
   type CustomerNote,
-  expiringDays,
-  MAX_LISTED,
   memberChange,
   memberLabel,
   mergeNote,
   noteChange,
-  searchKeys,
 } from "../../domain/customer.ts";
 import { countsText } from "../../domain/entry.ts";
 import { dateOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
-import { isManager } from "../../domain/tenant.ts";
 import { visitSummary } from "../../domain/visit.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -33,18 +29,18 @@ import {
   memberUntil,
   optionalLine,
   paragraph,
-  readForm,
   sentValues,
 } from "../../http/forms.ts";
 import { type Booking, courtName, eventLink, opened, stateOf } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
-import { customerBody, customersBody, editBody, MAX_CAUTION, MAX_NOTE, MAX_TEXT, newBody, noteBody } from "./views.ts";
+import { baseOf, customerList } from "./list.ts";
+import { customerBody, editBody, MAX_CAUTION, MAX_NOTE, newBody, noteBody } from "./views.ts";
 
 export const customers = new Hono<AppEnv>();
+customers.route("/", customerList);
 
 const PATH = "/staff/t/:id/customers";
-const baseOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}/customers`;
 
 type Customer = NonNullable<Awaited<ReturnType<C["var"]["store"]["customers"]["find"]>>>;
 
@@ -68,70 +64,6 @@ function registeredError(
   const help = { text: "", href: `${baseOf(o)}/${found.id}`, label: `${found.name} 様の画面を開く` };
   return errorOn(id, `同じ${what}のお客さんが、もう登録されています。`).map((error) => ({ ...error, help }));
 }
-
-// ---------- 一覧 ----------
-
-const searchForm = z.object({ q: field.transform((v) => v.trim().slice(0, MAX_TEXT)) });
-
-/** 何を出しているか。count は、見つかった人数 */
-function leadOf(text: string, count: number) {
-  const isCut = count > MAX_LISTED;
-  if (text) {
-    if (!count) return `「${text}」が入っているお客さんは、いません。`;
-    return isCut
-      ? `「${text}」が入っているお客さんを、${MAX_LISTED} 人まで出しています。ほかの人は、もっと長い文字でさがしてください。`
-      : `「${text}」が入っているお客さんは、${count} 人です。`;
-  }
-  if (!count) return "お客さんは、まだいません。予約が入ると、ここに出ます。";
-  return isCut
-    ? `予約か登録の新しい順に、${MAX_LISTED} 人まで出しています。ほかの人は、上の欄でさがしてください。`
-    : "予約か登録の新しい順に出しています。";
-}
-
-/** 今月で期限が切れるメンバーだけを出しているとき（「今日」の画面の、やることから開く） */
-function expiringLead(count: number) {
-  if (!count) return "今月で期限が切れるメンバーは、いません。";
-  return count > MAX_LISTED
-    ? `今月で期限が切れるメンバーを、${MAX_LISTED} 人まで出しています。期限を直すと、続きの人が出ます。`
-    : `今月で期限が切れるメンバーは、${count} 人です。`;
-}
-
-async function listPage(c: C, o: OpenedFacility, { text = "", isExpiring = false } = {}) {
-  const today = dateOf(new Date());
-  const days = isExpiring ? expiringDays(today) : null;
-  const found = await c.var.store.customers.search(o.tenant.id, searchKeys(text), days);
-  const rows = found.slice(0, MAX_LISTED).map(({ id, name, phone, count, teamName, memo, memberUntil }) => ({
-    href: `${baseOf(o)}/${id}`,
-    name,
-    phone,
-    count,
-    teamName: teamName ?? "",
-    member: memberLabel(memberUntil, today),
-    memo: memo ?? "",
-  }));
-  const body = customersBody({
-    base: baseOf(o),
-    importing: isManager(o.role) ? `/staff/t/${o.tenant.id}/import/customers` : null,
-    text,
-    lead: isExpiring ? expiringLead(found.length) : leadOf(text, found.length),
-    clear: isExpiring ? "すべてのお客さんを出す" : text ? "さがすのをやめる" : null,
-    rows,
-  });
-  return render(c, "お客さん", body, { frame: tenantFrame(c, o), wide: true });
-}
-
-customers.get(
-  PATH,
-  opened((c, o) => listPage(c, o, { isExpiring: c.req.query("expiring") === "1" })),
-);
-
-customers.post(
-  PATH,
-  opened(async (c, o) => {
-    const { q } = await readForm(c, searchForm);
-    return q ? listPage(c, o, { text: q }) : c.redirect(baseOf(o));
-  }),
-);
 
 // ---------- 追加 ----------
 

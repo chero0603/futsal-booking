@@ -18,7 +18,7 @@ export const LIST_CSS = `
 .tasks li>div{flex:1 1 240px}
 .visits .done{background:var(--ground)}
 :is(.visits,.people,.events) .full a{display:inline-block;padding:var(--s2) 0;font-weight:700}
-.events+.actions{margin-top:var(--s4)}
+:is(.events,.people)+.actions,.actions+.people{margin-top:var(--s4)}
 .visits .do:has(button+button) strong{flex-basis:100%}
 .log li{display:flex;flex-wrap:wrap}
 .log .full{flex-basis:100%}

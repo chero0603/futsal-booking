@@ -2,6 +2,8 @@
 // 決まりは docs/booking.md「予約」「ネットの予約」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Actor } from "../src/domain/audit.ts";
+import { type CustomerFilter, narrowedBy, searchKeys } from "../src/domain/customer.ts";
 import { addDays } from "../src/domain/jst.ts";
 import type { Mail } from "../src/domain/mail.ts";
 import type { Booker } from "../src/infra/db/customers.ts";
@@ -637,6 +639,95 @@ test("審査用の人（審査用のコードで確かめたアドレスの人�
   assert.ok(await saved(reserve(db, taro, 11, yama)));
   // スタッフは、だれの予約でも入れられる
   assert.ok(await enter(db, 12, REVIEW.email));
+});
+
+// ---------- お客さんの書き出し（docs/booking-staff.md「お客さんの画面」） ----------
+
+/** 絞り込みと、さがす文字で書き出した人（名前・電話番号・メールアドレス・メンバーの期限） */
+const exported = (
+  { customers }: Db,
+  { filter = null, text = "", part = 1 }: { filter?: CustomerFilter | null; text?: string; part?: number } = {},
+  tenantId = "t1",
+) => {
+  const narrow = filter && narrowedBy(filter, "2026-12-23");
+  return customers.exported(tenantId, { keys: searchKeys(text), narrow, part }, staffAt(tenantId), NOW);
+};
+/** 施設の、名簿と一覧を使うスタッフ */
+const staffAt = (tenantId: string): Actor => ({ type: "staff", id: "s1", device: "Windows の Chrome", tenantId });
+/** スタッフが、名簿の人を足す */
+const register = (
+  { customers }: Db,
+  name: string,
+  v: { phone?: string; email?: string | null; memberUntil?: string | null } = {},
+  tenantId = "t1",
+  now = NOW,
+) => customers.add(tenantId, { name, phone: "", email: null, memberUntil: null, ...v }, staffAt(tenantId), now);
+const exports = ({ rows }: Db) =>
+  rows("auditLog", "action", "actorType", "actorId", "device", "targetType", "targetId", "tenantId", "detail")
+    .filter(([action]) => action === "customer.export")
+    .map((row) => row.slice(1).join(" / "));
+
+test("お客さんを書き出すと、だれが、どの絞り込みで、何人を書き出したかが、操作の記録に残る。さがした文字と連絡先は残さない", async () => {
+  const db = facilityDb();
+  await register(db, "山田 太郎", { ...TARO, email: "taro@example.jp", memberUntil: "2027-03-31" });
+  await register(db, "佐藤 花子", { phone: "0312345678" }, "t1", new Date(NOW.getTime() + 1));
+  assert.deepEqual(await exported(db), [
+    ["山田 太郎", TARO.phone, "taro@example.jp", "2027-03-31"],
+    ["佐藤 花子", "0312345678", "", ""],
+  ]);
+  assert.deepEqual(await exported(db, { filter: "member" }), [
+    ["山田 太郎", TARO.phone, "taro@example.jp", "2027-03-31"],
+  ]);
+  assert.deepEqual(await exported(db, { text: "花子" }), [["佐藤 花子", "0312345678", "", ""]]);
+  assert.equal((await exported(db, { text: "taro@", filter: "member" })).length, 1);
+  const by = "staff / s1 / Windows の Chrome / tenant / t1 / t1";
+  assert.deepEqual(exports(db), [
+    `${by} / 全員、2 人`,
+    `${by} / メンバー、1 人`,
+    `${by} / さがした人、1 人`,
+    `${by} / メンバーのうち、さがした人、1 人`,
+  ]);
+  assert.doesNotMatch(JSON.stringify(db.rows("auditLog", "detail", "reason", "targetId")), /山田|花子|090|taro@/);
+});
+
+test("退会した人と、ほかの施設の人は、書き出しに入らない。一覧にも出ない", async () => {
+  const db = facilityDb();
+  const [taro, jiro] = [db.addUser("u1", "taro@example.jp"), db.addUser("u2", "jiro@example.jp")];
+  // 会員が自分で予約した人と、名簿から入れただけの、同じアドレスの人
+  await reserve(db, taro, 10);
+  await reserve(db, jiro, 11, { customer: { name: "鈴木 次郎", phone: "09000000002" } });
+  await register(db, "名簿 三郎", { email: "saburo@example.jp", memberUntil: "2026-12-31" });
+  await register(db, "名簿 四郎", { email: "shiro@example.jp", memberUntil: "2026-12-31" });
+  await register(db, "かわ 五郎", { phone: "09000000005", memberUntil: "2026-12-31" }, "t2");
+  db.addUser("u3", "saburo@example.jp");
+  db.db.exec(`UPDATE "customer" SET "caution" = '大声'`);
+  const names = async (filter: CustomerFilter | null) => (await exported(db, { filter })).map(([name]) => name);
+  assert.deepEqual(new Set(await names(null)), new Set([TARO.name, "鈴木 次郎", "名簿 三郎", "名簿 四郎"]));
+  db.db.exec(`DELETE FROM "user" WHERE "id" IN ('u1', 'u3')`);
+  for (const [filter, left] of [
+    [null, ["名簿 四郎", "鈴木 次郎"]],
+    ["member", ["名簿 四郎"]],
+    ["expiring", ["名簿 四郎"]],
+    ["caution", ["名簿 四郎", "鈴木 次郎"]],
+  ] as const) {
+    assert.deepEqual(new Set(await names(filter)), new Set(left), `${filter}`);
+    const listed = await db.customers.search("t1", searchKeys(""), filter && narrowedBy(filter, "2026-12-23"));
+    assert.deepEqual(new Set(listed.people.map(({ name }) => name)), new Set(left), `${filter}`);
+    assert.equal(listed.total, left.length, `${filter}`);
+  }
+  assert.deepEqual(exports(db).at(-1), "staff / s1 / Windows の Chrome / tenant / t1 / t1 / 注意のあるお客さん、2 人");
+  assert.deepEqual(await exported(db, {}, "t2"), [["かわ 五郎", "09000000005", "", "2026-12-31"]]);
+});
+
+test("記録を書けなければ、書き出さない。当てはまる人がいなければ、記録も残さない", async () => {
+  const db = facilityDb();
+  assert.deepEqual(await exported(db), []);
+  await register(db, "山田 太郎", TARO);
+  assert.deepEqual(await exported(db, { filter: "lapsed" }), []);
+  assert.deepEqual(await exported(db, { part: 2 }), []);
+  assert.deepEqual(exports(db), []);
+  db.db.exec(`CREATE TRIGGER "broken" BEFORE INSERT ON "auditLog" BEGIN SELECT RAISE(ABORT, '障害'); END`);
+  await assert.rejects(exported(db), /障害/);
 });
 
 // ---------- 予約が残っている会員の退会（docs/rules.md「退会」） ----------

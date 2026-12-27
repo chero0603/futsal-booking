@@ -1,5 +1,6 @@
 // スタッフが、お客さんを探し、追加し、直す画面（HTML）
 import { html } from "hono/html";
+import { MAX_EXPORTED } from "../../domain/customer.ts";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { telHref } from "../../http/views/booking.ts";
 import {
@@ -42,25 +43,55 @@ const row = (v: Row) => html`<li>
 <span class="full memo">${v.memo ? html`<small>メモ</small> ${v.memo}` : ""}</span>
 </li>`;
 
+/** 書き出す CSV。files は、ファイルごとのボタン（空なら、先に本人の確認が要る）。href は、その送り先と、本人を確かめに行くリンク */
+type Csv = { href: string; files: { part: number; label: string }[] };
+const csvPart = ({ href, files }: Csv, text: string) =>
+  files.length
+    ? html`${files.length > 1 ? html`<p>1 つのファイルに、${MAX_EXPORTED.toLocaleString("ja-JP")} 人ずつ入ります。</p>` : ""}
+<div class="actions"><form method="post" action="${href}"><input type="hidden" name="q" value="${text}">
+${files.map(({ part, label }) => html`<button type="submit" name="part" value="${part}" class="btn btn-small">${label}</button>`)}</form></div>`
+    : html`<div class="actions"><a class="btn btn-small" href="${href}">本人の確認をして、CSV に書き出す</a></div>
+${text ? html`<p class="hint">本人の確認の後に、もう一度さがしてください。</p>` : ""}`;
+
 /**
- * importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。lead は、何を出しているか、
- * clear は、その人だけを出すのをやめるリンクの文（全員を出しているなら null）
+ * importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。only は、選んでいる絞り込み
+ * （無ければ空）で、もう一度押すと外れる。lead は、何を出しているか、note はその数え方、clear は、その人だけを出すのをやめるリンクの文
+ * （全員を出しているなら null）。csv は、書き出せない人なら null。pages は、前と次のページ
  */
 export const customersBody = (v: {
   base: string;
   importing: string | null;
   text: string;
+  only: string;
+  picks: { value: string; label: string }[];
   lead: string;
+  note: string;
   clear: string | null;
+  csv: Csv | null;
   rows: Row[];
+  pages: { page: number; label: string }[];
 }): Html => html`
 <h1>お客さん</h1>
 <form method="post" action="${v.base}" class="find" role="search">
 ${searchField({ label: "名前・電話番号・メールアドレス", value: v.text, maxlength: MAX_TEXT })}
+<input type="hidden" name="only" value="${v.only}">
+<ul class="picks" aria-label="絞り込み">${v.picks.map(({ value, label }) =>
+  value === v.only
+    ? html`<li><button type="submit" name="pick" value="" aria-current="true">${label}</button></li>`
+    : html`<li><button type="submit" name="pick" value="${value}">${label}</button></li>`,
+)}</ul>
 </form>
 <div class="actions"><a class="btn btn-small" href="${v.base}/new">お客さんを追加する</a>${v.importing ? html`<a class="btn btn-small" href="${v.importing}">名簿をまとめて取り込む</a>` : ""}</div>
 <p>${v.lead}${v.clear ? html` <a class="keep" href="${v.base}">${v.clear}</a>` : ""}</p>
-${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}`;
+${v.note ? html`<p class="hint">${v.note}</p>` : ""}
+${v.csv ? csvPart(v.csv, v.text) : ""}
+${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}
+${
+  v.pages.length
+    ? html`<div class="actions"><form method="post" action="${v.base}"><input type="hidden" name="q" value="${v.text}"><input type="hidden" name="only" value="${v.only}">
+${v.pages.map(({ page, label }) => html`<button type="submit" name="page" value="${page}" class="btn btn-small">${label}</button>`)}</form></div>`
+    : ""
+}`;
 
 const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を、予約の一覧で見て、取り消せます。";
 
