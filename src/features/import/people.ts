@@ -136,7 +136,7 @@ export function sortOut(checked: Checked[], found: Registered[], runs: string[])
     const { n } = v.row;
     const own = registered.get(n);
     const { place, line, staleId } = placeOf(v, own, runs);
-    sorted[place].push(line ? { ...v, errors: twinError(n, line, own?.byEmail ?? false) } : v);
+    sorted[place].push(line ? { ...v, errors: twinError(n, line, own?.byEmail ?? false), isTwin: true } : v);
     if (staleId && place === "entered") different.push({ n, id: staleId });
     if (staleId && place === "known") changed += 1;
   }

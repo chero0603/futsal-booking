@@ -112,14 +112,21 @@ const FIELDS = [
   { id: "email", label: "メールアドレス" },
   { id: "memberUntil", label: "メンバーの期限" },
 ] as const;
-const fixOf = ({ row, errors }: Checked) => ({
-  n: row.n,
-  who: row.name,
-  errors,
-  fields: FIELDS.map(({ id, label }) => ({ id: `${row.n}-${id}`, label, value: row[id] })).filter(({ id }) =>
-    errors.some((e) => e.field === id),
-  ),
-});
+/** 直す欄は、誤りのある欄だけ。名前と電話番号が同じ人は、違うのが名前かもしれないので、名前とアドレスの欄も出す */
+const fixOf = ({ row, errors, isTwin }: Checked) => {
+  const hasError = (id: string) => errors.some((e) => e.field === `${row.n}-${id}`);
+  const isSameName = isTwin && hasError("phone");
+  return {
+    n: row.n,
+    who: row.name,
+    errors,
+    fields: FIELDS.filter(({ id }) => hasError(id) || (isSameName && id !== "memberUntil")).map(({ id, label }) => ({
+      id: `${row.n}-${id}`,
+      label,
+      value: row[id],
+    })),
+  };
+};
 /** 書き出す CSV の 1 行。最後に、理由を付ける */
 const leftOf = ({ row, errors }: Checked) => [
   ...listOf([row]).flat(),

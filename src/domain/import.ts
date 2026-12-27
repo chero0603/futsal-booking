@@ -1,6 +1,6 @@
 // 他社から移すお客さんの名簿の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
-import { bareName, type CustomerContent } from "./customer.ts";
+import type { CustomerContent } from "./customer.ts";
 import { normalizeField } from "./fields.ts";
 
 /** 1 回の処理で確かめて、入れられる人数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
@@ -72,52 +72,63 @@ export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールア�
 
 // ---------- 列 ----------
 
-const MAIL = "(メール|メアド|携帯アドレス|mail)";
-/** 見出しの終わり（番号・かっこの中・記号）。「電話は夜に」のような値を、見出しと読まないように */
-const END = "\\d?(\\(.*\\)|\\))?[^\\p{L}\\d]*$";
-const phoneHeading = (words: string) => new RegExp(`^(?!.*${MAIL}).*(${words})(番号|number|no\\.?)?${END}`, "u");
-/** 本人ではない人の名前や連絡先の見出し。はじめから選ぶと、ほかの人にメールを送ってしまう */
-const OTHERS = /緊急|保護者|家族|勤務先|紹介|担当/;
-const FAMILY_NAME = /^(姓|氏|苗字|名字|lastname|familyname)(\(漢字\))?$/;
 /**
- * 表から使う列。headings は、見出し（空白と、全角・半角の違いを除いたもの）がこれに当たれば、はじめから選んでおく。前のものほど先に選ぶ
+ * 見出しの全体が words のとき（後ろに番号や「（必須）」が付いてもよい）。一部だけで選ぶと、緊急連絡先・保護者の電話・ポイントの期限など、本人の
+ * ものではない列を選び、ほかの人にメールを送ってしまう。知らない見出しは選ばず、画面で選んでもらう
+ */
+const heading = (words: string) => new RegExp(`^(${words})\\d?(漢字|必須|任意)?$`);
+const WHO = "(お客様?|顧客|会員|メンバー|利用者|契約者|代表者|ご?本人|customer|member)の?";
+const OWN = `(${WHO})?[おご]?(連絡先|登録)?`;
+const NUMBER = "(番号|number|no)?";
+const FAMILY_NAME = heading(`(${WHO})?(姓|氏|苗字|名字|lastname|familyname)`);
+/**
+ * 表から使う列。headings は、見出し（記号と空白、全角・半角の違いを除いたもの）がこれに当たれば、はじめから選んでおく。前のものほど先に選ぶ
  * （電話番号が 2 つあれば、携帯のほう）
  */
 export const COLUMNS = [
   {
     id: "name",
     label: "名前",
-    headings: [/([氏姓]名|客様名|顧客名|会員名)(\(漢字\))?$/, FAMILY_NAME, /(名前(\(漢字\))?|^name)$/],
+    headings: [heading(`${OWN}(氏名|姓名|fullname)`), FAMILY_NAME, heading(`${WHO}名|${OWN}(名前|name)`)],
   },
   {
     id: "givenName",
     label: "名（姓と名の列が分かれているとき）",
-    headings: [/^(名|firstname|givenname)(\(漢字\))?$/, /^名前(\(漢字\))?$/],
+    headings: [heading(`(${WHO})?(名|firstname|givenname)`), heading("お?名前")],
   },
   {
     id: "phone",
     label: "電話番号",
-    headings: [phoneHeading("携帯電話|携帯|mobile|mobilephone"), phoneHeading("電話|tel|phone")],
+    headings: [
+      heading(`${OWN}(携帯|mobile)(電話|phone)?${NUMBER}|${OWN}(電話|tel)${NUMBER}\\d?携帯`),
+      heading(`${OWN}(自宅)?(電話|tel|phone)${NUMBER}`),
+    ],
   },
-  { id: "email", label: "メールアドレス", headings: [new RegExp(`${MAIL}(アドレス|address)?${END}`, "u")] },
+  {
+    id: "email",
+    label: "メールアドレス",
+    headings: [heading(`${OWN}(携帯|pc)?(e?(メール|mail)(アドレス|address)?|メアド|アドレス)(携帯|pc)?`)],
+  },
   {
     id: "memberUntil",
     label: "メンバーの期限",
-    headings: [new RegExp(`(期限|満了)日?${END}`, "u"), new RegExp(`終了日?${END}`, "u")],
+    headings: [
+      heading(`${OWN}(証|契約|利用)?の?(有効)?(期限|満了)(終了)?日?`),
+      heading(`${OWN}(契約|利用|有効)?(期間)?終了日`),
+    ],
   },
 ] as const;
 
-/** これより長い値（備考など）は、見出しとしない */
-const MAX_HEADING = 40;
-
 /** 見出しから選んだ、COLUMNS の列の番号（0 から）。無ければ空 */
 export function guessColumns(first: string[]): Record<string, string> {
-  const texts = first.map((heading) => bareName(heading.normalize("NFKC")).toLowerCase());
-  const isHeading = (text: string) => text.length <= MAX_HEADING && !OTHERS.test(text);
+  const texts = first.map((text) =>
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\d]/gu, ""),
+  );
   const chosen = COLUMNS.map(({ id, headings }) => {
-    const at = headings
-      .map((heading) => texts.findIndex((text) => isHeading(text) && heading.test(text)))
-      .find((i) => i >= 0);
+    const at = headings.map((words) => texts.findIndex((text) => words.test(text))).find((i) => i >= 0);
     return [id, at === undefined ? "" : String(at)] as const;
   });
   const columns = Object.fromEntries(chosen);

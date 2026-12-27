@@ -273,8 +273,10 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
     [["Name", "Phone", "Mobile", "Email Address"], { name: "Name", phone: "Mobile", email: "Email Address" }],
     [["氏名（カナ）", "氏名（漢字）", "TEL"], { name: "氏名（漢字）", phone: "TEL" }],
     [["氏名カナ", "氏名", "電話"], { name: "氏名", phone: "電話" }],
-    // 本人のものではない連絡先と、始まりの日は選ばない
-    [["氏名", "電話番号", "緊急連絡先（携帯）", "保護者携帯"], { name: "氏名", phone: "電話番号" }],
+    // 本人のものではない列は、前にあっても選ばない
+    [["保護者携帯", "氏名", "電話番号"], { name: "氏名", phone: "電話番号" }],
+    [["Name", "Emergency Contact Email", "Email"], { name: "Name", email: "Email" }],
+    [["氏名", "ポイント有効期限", "会員期限"], { name: "氏名", memberUntil: "会員期限" }],
     [["名前", "携帯アドレス", "電話番号"], { name: "名前", email: "携帯アドレス", phone: "電話番号" }],
     [["名前", "有効期限開始日", "有効期限終了日"], { name: "名前", memberUntil: "有効期限終了日" }],
     [["苗字", "名前", "電話番号（携帯）"], { name: "苗字", givenName: "名前", phone: "電話番号（携帯）" }],
@@ -287,21 +289,50 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
       ["Last Name", "First Name", "Phone Number", "E-mail"],
       { name: "Last Name", givenName: "First Name", phone: "Phone Number", email: "E-mail" },
     ],
-    // 40 文字より長い値は、見出しとしない
+    [["お客様姓", "お客様名", "お電話"], { name: "お客様姓", givenName: "お客様名", phone: "お電話" }],
     [
-      ["名前", `電話番号${"※".repeat(36)}`, `期限${"。".repeat(39)}`],
-      { name: "名前", phone: `電話番号${"※".repeat(36)}` },
+      ["ご氏名（必須）", "ご連絡先電話番号", "Eメール"],
+      { name: "ご氏名（必須）", phone: "ご連絡先電話番号", email: "Eメール" },
     ],
+    [["代表者名", "電話番号1（携帯）", "電話番号2"], { name: "代表者名", phone: "電話番号1（携帯）" }],
+    [["本人の名前", "自宅TEL", "登録メアド"], { name: "本人の名前", phone: "自宅TEL", email: "登録メアド" }],
+    [
+      ["Member Name", "Mobile Phone No.", "期限"],
+      { name: "Member Name", phone: "Mobile Phone No.", memberUntil: "期限" },
+    ],
+    [
+      ["Full Name", "Tel Number", "会員証の有効期限"],
+      { name: "Full Name", phone: "Tel Number", memberUntil: "会員証の有効期限" },
+    ],
+    [["名前", "契約開始日", "契約期間終了日"], { name: "名前", memberUntil: "契約期間終了日" }],
+    [["名前", "開始日", "終了日", "ご利用期限"], { name: "名前", memberUntil: "ご利用期限" }],
+    [["名前", "電話番号※", "期限切れ"], { name: "名前", phone: "電話番号※" }],
     // 姓と名をつなげた列があれば、名は足さない
-    [["姓", "名", "顧客名"], { name: "顧客名" }],
+    [["姓", "名", "氏名"], { name: "氏名" }],
     [["姓名", "名", "メール（携帯）"], { name: "姓名", email: "メール（携帯）" }],
-    [["旧姓・氏名", "名"], { name: "旧姓・氏名" }],
     [["会員名", "メール2"], { name: "会員名", email: "メール2" }],
     [["名前", "PCメール", "mail address"], { name: "名前", email: "PCメール" }],
     [["番号", "メモ"], {}],
   ];
   for (const [headings, expected] of cases)
     assert.deepEqual(guessed(headings), { ...NONE, ...expected }, headings.join());
+  // 本人のものか分からない見出しは、どれも選ばない（画面で選んでもらう）
+  const unknown = [
+    ["保護者氏名", "緊急連絡先氏名", "Company Name", "氏名（カナ）", "フリガナ", "旧姓", "チーム名", "店舗名", "名義"],
+    [
+      "緊急連絡先電話番号",
+      "電話番号（緊急）",
+      "母携帯",
+      "勤務先電話",
+      "Parent Phone",
+      "電話は夜に",
+      "電話連絡の希望",
+      "TEL/FAX",
+    ],
+    ["緊急連絡先メールアドレス", "Emergency Contact Email", "メール（保護者）", "メール配信", "IPアドレス"],
+    ["ポイント有効期限", "クーポン期限", "お支払期限", "有効期限開始日", "イベント終了日", "期限の通知"],
+  ].flat();
+  for (const text of unknown) assert.deepEqual(guessed([text]), NONE, text);
 });
 
 test("1 行目が見出しかを見分ける。迷えば 1 人目とする", () => {

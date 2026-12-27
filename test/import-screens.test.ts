@@ -123,7 +123,11 @@ test("データを渡す・列を合わせる・確認・結果と進む。見�
   const again = await send(tab, confirm, "check", fixes);
   assert.deepEqual(sums(again.text), { ...COUNTS, noPhone: 1, fresh: 4, bad: 1 });
   assert.deepEqual(screen(again).errors, { "5-phone": ERRORS["5-phone"] });
-  assert.deepEqual(names(again.text, /<label for="(\d+-\w+)">/g), ["5-phone"], "直すのは、誤りのある欄だけ");
+  assert.deepEqual(
+    names(again.text, /<label for="(\d+-\w+)">/g),
+    ["5-name", "5-phone", "5-email"],
+    "期限の欄は出さない",
+  );
   assert.deepEqual(saved(app), []);
 
   const done = await send(tab, again, "run", AGREED);
@@ -292,6 +296,9 @@ test("アドレスが後の行にだけある同じ人は、名前と電話番�
   assert.deepEqual(screen(confirm).errors, {
     "3-phone": "3 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
   });
+  // 同じ番号を使う家族の名前を、書き間違えていたとき
+  const fixed = await send(tab, confirm, "check", { "3-name": "山田 花子" });
+  assert.deepEqual(sums(fixed.text), { ...COUNTS, total: 2, fresh: 2, restored: 0, bad: 0 });
 });
 
 test("別の表で前に取り込んだ人は、違う行にいても、もう登録されている人としてとばす", async (t) => {

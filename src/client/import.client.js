@@ -228,12 +228,14 @@
   async function save(form) {
     const body = new URLSearchParams(new FormData(form));
     body.set("do", "left");
-    const response = await ask(location.pathname, body).catch(() => null);
-    const isFile = response?.headers.get("content-type")?.startsWith("text/csv") ?? false;
+    const file = await ask(location.pathname, body)
+      .then((response) => response.blob())
+      .catch(() => null);
+    const isFile = file?.type.startsWith("text/csv") ?? false;
     find("[data-unsaved]", form).hidden = isFile;
     if (!isFile) return;
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(await response.blob());
+    link.href = URL.createObjectURL(file);
     link.download = "naosu.csv";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), PATIENCE);
