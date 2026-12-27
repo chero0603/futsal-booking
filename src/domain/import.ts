@@ -1,9 +1,14 @@
-// 他社から移すお客さんの名簿の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
+// 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
+import { type CourtRate, DAY_END, dayType, MAX_TOTAL, quote } from "./court-rate.ts";
 import type { CustomerContent } from "./customer.ts";
+import { duration } from "./facility.ts";
 import { normalizeField } from "./fields.ts";
+import { addDays, daysBetween, timeOf } from "./jst.ts";
+import { canEnter, LEDGER_DAYS } from "./ledger.ts";
+import { lentHours, longDate, type Period } from "./schedule.ts";
 
-/** 1 回の処理で確かめて、入れられる人数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
+/** 1 回の処理で確かめて、入れられる行の数（Worker の CPU の上限に収めるため）。スクリプトは、これを超えないように分けて送る */
 export const MAX_PART = 100;
 
 /** 1 行目（空の行は除く）に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV */
@@ -72,14 +77,31 @@ export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールア�
 
 // ---------- 列 ----------
 
-/** 表から使う列 */
-export const COLUMNS = [
+const PERSON = [
   { id: "name", label: "名前" },
   { id: "givenName", label: "名（姓と名の列が分かれているとき）" },
   { id: "phone", label: "電話番号" },
   { id: "email", label: "メールアドレス" },
-  { id: "memberUntil", label: "メンバーの期限" },
 ] as const;
+const PLACE = [
+  { id: "date", label: "日付" },
+  { id: "start", label: "始まりの時刻" },
+  { id: "end", label: "終わりの時刻" },
+  { id: "court", label: "コート" },
+] as const;
+/** 名簿から使う列 */
+export const COLUMNS = [...PERSON, { id: "memberUntil", label: "メンバーの期限" }] as const;
+/** 予約の表から使う列 */
+export const BOOKING_COLUMNS = [
+  ...PLACE,
+  ...PERSON,
+  { id: "teamName", label: "チーム名" },
+  { id: "kind", label: "料金の種類" },
+  { id: "price", label: "料金" },
+  { id: "memo", label: "メモ" },
+] as const;
+/** 休業の表から使う列 */
+export const CLOSURE_COLUMNS = [...PLACE, { id: "note", label: "理由" }] as const;
 
 /**
  * はじめから選ぶ見出し（plainHeading で、記号などを除いた全体が、これと同じもの）。前のものほど先に選ぶ。ここに無い見出しは、緊急連絡先・
@@ -91,6 +113,19 @@ const MOBILE = ["携帯電話番号", "携帯電話", "携帯番号", "携帯", 
 const PHONE = [...MOBILE, "電話番号", "お電話番号", "電話番号1", "電話", "tel", "phonenumber", "phone"];
 const EMAIL = ["メールアドレス", "emailaddress", "eメール", "email", "メール", "mail"];
 const MEMBER_UNTIL = ["メンバーの期限", "会員期限", "会員有効期限", "有効期限"];
+/** 予約の表の名前。「予約日」（予約を入れた日のことがある）や「合計」のように、違うものかもしれない見出しは、下の一覧に入れない */
+const BOOKER = ["予約者名", "予約者氏名"];
+const DATE = ["日付", "利用日", "ご利用日", "使用日", "開催日", "利用日時", "ご利用日時"];
+const START = ["開始時刻", "開始時間", "開始", "利用開始時刻", "利用開始時間", "始まりの時刻"];
+/** 始まりと終わりが、1 つの列にあることが多い見出し。始まりだけの列があれば、そちらを選ぶ */
+const HOURS = ["利用時間", "時間帯", "時間"];
+const END = ["終了時刻", "終了時間", "終了", "利用終了時刻", "利用終了時間", "終わりの時刻"];
+const COURT = ["コート", "コート名", "利用コート"];
+const TEAM = ["チーム名", "チーム", "団体名"];
+const KIND = ["料金の種類", "料金種別", "料金区分"];
+const PRICE = ["料金", "利用料金", "コート料金"];
+const MEMO = ["メモ", "備考"];
+const NOTE = ["理由", "休業理由", "休業の理由"];
 /** 姓の列と、対になる名の列 */
 const NAME_PAIRS = [
   { family: "姓", given: "名" },
@@ -110,16 +145,20 @@ const plainHeading = (text: string) =>
     .replace(/[^\p{L}\d]/gu, "")
     .replace(/漢字|必須|任意/g, "");
 
-/** 見出しから選んだ、COLUMNS の列の番号（0 から）。無いか、はっきりしなければ空 */
-export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["id"], string> {
+/** 1 行目（first）から、headings のうち、はじめに見つかったものの列の番号を引く。同じ見出しが 2 つあれば、どちらか分からないので空 */
+function columnFinder(first: string[]) {
   const texts = first.map(plainHeading);
-  /** headings のうち、はじめに見つかったものの列。同じ見出しが 2 つあれば、どちらか分からない */
-  const at = (headings: string[]) => {
+  return (headings: string[]) => {
     const found = headings.find((text) => texts.includes(text)) ?? "";
     return found && texts.indexOf(found) === texts.lastIndexOf(found) ? String(texts.indexOf(found)) : "";
   };
+}
+
+/** 見出しから選んだ、COLUMNS の列の番号（0 から）。無いか、はっきりしなければ空 */
+export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["id"], string> {
+  const at = columnFinder(first);
   const pair = at(FULL_NAME) ? undefined : NAME_PAIRS.find(({ family, given }) => at([family]) && at([given]));
-  const isSplit = texts.some((text) => FAMILY_NAME.test(text));
+  const isSplit = first.some((text) => FAMILY_NAME.test(plainHeading(text)));
   return {
     name: at(pair ? [pair.family] : isSplit ? FULL_NAME : [...FULL_NAME, ...NAME]),
     givenName: pair ? at([pair.given]) : "",
@@ -129,9 +168,30 @@ export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["
   };
 }
 
+function guessPlace(first: string[]): Record<(typeof PLACE)[number]["id"], string> {
+  const at = columnFinder(first);
+  return { date: at(DATE), start: at([...START, ...HOURS]), end: at(END), court: at(COURT) };
+}
+/** guessColumns と同じ。予約の表 */
+export function guessBookingColumns(first: string[]): Record<(typeof BOOKING_COLUMNS)[number]["id"], string> {
+  const at = columnFinder(first);
+  const { name, givenName, phone, email } = guessColumns(first);
+  const person = { name: name || at(BOOKER), givenName, phone, email };
+  return { ...guessPlace(first), ...person, teamName: at(TEAM), kind: at(KIND), price: at(PRICE), memo: at(MEMO) };
+}
+/** guessColumns と同じ。休業の表 */
+export const guessClosureColumns = (first: string[]): Record<(typeof CLOSURE_COLUMNS)[number]["id"], string> => ({
+  ...guessPlace(first),
+  note: columnFinder(first)(NOTE),
+});
+
 const NAME_HEADINGS = [...FULL_NAME, ...NAME, ...NAME_PAIRS.map(({ family }) => family)];
+const USE_HEADINGS = [...NAME_HEADINGS, ...BOOKER, ...DATE, ...START, ...HOURS, ...END];
+const hasOne = (first: string[], headings: string[]) => first.some((text) => headings.includes(plainHeading(text)));
 /** 1 行目が見出しらしいか（名前の列の見出しがあるか）。はじめの選択に使うだけで、画面で選び直せる */
-export const hasHeadings = (first: string[]) => first.map(plainHeading).some((text) => NAME_HEADINGS.includes(text));
+export const hasHeadings = (first: string[]) => hasOne(first, NAME_HEADINGS);
+/** hasHeadings と同じ。予約と休業の表（名前か日付か時刻の列の見出しがあるか） */
+export const hasUseHeadings = (first: string[]) => hasOne(first, USE_HEADINGS);
 
 // ---------- 値 ----------
 
@@ -170,5 +230,193 @@ export function sameFinder() {
     if (twin) return twin;
     for (const key of [contact, email]) if (key && !found.has(key)) found.set(key, person);
     return null;
+  };
+}
+
+// ---------- 予約と休業 ----------
+
+/** 直す欄と、わけ */
+export type Refusal = { field: string; message: string };
+/** 日付と、始まりと終わり（0 時からの分） */
+export type Span = { date: string; start: number; end: number };
+
+const DAY = "(?<year>\\d{4})[/.年](?<month>\\d\\d?)[/.月](?<day>\\d\\d?)日?(?: ?\\([日月火水木金土祝・]+\\))?";
+const CLOCK =
+  "(?<noon>午前|午後|am|pm)? ?(?<hour>\\d\\d?)(?::(?<minute>\\d\\d)(?::00)?|時(?:(?<half>半)|(?<more>\\d\\d?)分?)?)";
+/** 日付か時刻か、その両方 */
+const MOMENT = new RegExp(`^(?:${DAY}(?:[t ]|(?<=[日)])|$))?(?:${CLOCK} ?(?<after>am|pm)?)?$`);
+type Moment = { date: string; time: number | null };
+
+/** 書いてある日付（無ければ空）。無い日（2027/2/30）なら null */
+function dayIn({ year, month = "", day = "" }: Partial<Record<string, string>>) {
+  if (!year) return "";
+  const date = [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+  const real = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).toISOString();
+  return real.startsWith(date) ? date : null;
+}
+/** 書いてある時刻（0 時からの分。無ければ null）。12 時間の書き方は、表計算ソフトと同じに読む（午前 12:00 は 0:00）。無い時刻なら undefined */
+function clockIn({ noon, after, hour, minute, half, more }: Partial<Record<string, string>>) {
+  if (!hour) return null;
+  const mark = noon ?? after;
+  const hours = mark ? (Number(hour) % 12) + (["午後", "pm"].includes(mark) ? 12 : 0) : Number(hour);
+  const minutes = half ? 30 : Number(minute ?? more ?? 0);
+  const time = hours * 60 + minutes;
+  const isWrong = (noon && after) || (mark && Number(hour) > 12) || minutes >= 60 || time > DAY_END;
+  return isWrong ? undefined : time;
+}
+function readMoment(text: string): Moment | null {
+  const found = text ? text.match(MOMENT)?.groups : undefined;
+  const [date, time] = found ? [dayIn(found), clockIn(found)] : [];
+  return typeof date === "string" && time !== undefined ? { date, time } : null;
+}
+/** 始まりと終わりの間の記号で分ける（日付の「-」は除く） */
+const partsIn = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(\d{4})-(\d\d?)-(\d\d?)/g, "$1/$2/$3")
+    .split(/ ?[〜~ー‐–—−-] ?/);
+/** 欄に書いてある日時（空なら 0 個、始まりと終わりがあれば 2 個）。読めなければ null */
+function momentsIn(text: string) {
+  const parts = partsIn(text);
+  const moments = parts.flatMap((part) => readMoment(part) ?? []);
+  if (parts.join() === "") return [];
+  return moments.length === parts.length && parts.length <= 2 ? moments : null;
+}
+
+const NO_DAY = { field: "date", message: "日付は、2027/1/5 のように、年から書いてください。" };
+const ONE_DAY = { field: "date", message: "何日か続けて休むときは、1 日ずつ、行を分けてください。" };
+const noTime = (field: "start" | "end") => ({ field, message: "時刻は、19:00 のように書いてください。" });
+const noOther = (field: "start" | "end") => ({ field, message: "始まりと終わりの、両方の時刻を入れてください。" });
+const DIFFERENT = { field: "start", message: "同じ行に、違う時刻が書いてあります。どちらかに、そろえてください。" };
+const ORDER = {
+  field: "end",
+  message: "終わりは、始まりより後の時刻にしてください。日をまたぐときは、日ごとに行を分けてください。",
+};
+
+/** 「12/29〜1/3」のように、時刻が無く、日付から日付まで書いてあるか */
+function isDays(text: string) {
+  const [from = "", ...to] = partsIn(text);
+  return to.length > 0 && /^\d+[/.年月][\d/.月日]+(?: ?\(.\))?$/.test(from);
+}
+const isTimed = ({ time }: Moment) => time !== null;
+/** 日付の欄。時刻も書いてあれば、始まり（from）と終わり（to）に分ける */
+function readDay(text: string) {
+  const [first, ...to] = momentsIn(text) ?? [];
+  if (!first?.date || (to.length && ![first, ...to].every(isTimed))) return null;
+  // 日付だけの欄でも、表計算ソフトが 0:00 を付けることがあるので、0:00 だけなら、時刻は無いものとする
+  return { date: first.date, from: to.length || first.time ? [first] : [], to };
+}
+
+/**
+ * 日付・始まり・終わりの欄を読む。始まりと終わりが 1 つの欄にあっても、日付の欄に全部あってもよい。読めなければ、直す欄とわけ。
+ * canBeDay（休業）なら、時刻がどこにも無いときは 1 日
+ */
+export function readSpan(sent: Record<keyof Span, string>, canBeDay: boolean): Span | Refusal {
+  const day = readDay(sent.date);
+  if (!day) return canBeDay && isDays(sent.date) ? ONE_DAY : NO_DAY;
+  const { date } = day;
+  const [from, to] = [momentsIn(sent.start), momentsIn(sent.end)];
+  if (!from?.every(isTimed) || (from[0]?.date || date) !== date) return noTime("start");
+  if (!to?.every(isTimed) || to.length > 1) return noTime("end");
+  return joinSpan(date, [...day.from, ...from.slice(0, 1)], [...day.to, ...from.slice(1), ...to], canBeDay);
+}
+/** 書いてあった始まりと終わりを、1 つずつにする。欄によって違えば、どちらかをだまって捨てずに、読めないとする */
+function joinSpan(date: string, from: Moment[], to: Moment[], canBeDay: boolean): Span | Refusal {
+  const starts = new Set(from.flatMap(({ time }) => time ?? []));
+  // 日付の無い 0:00 は、その日の終わり（表計算ソフトは、24:00 を 0:00 と出す）
+  const ends = new Set(
+    to.map(({ date: on, time }) =>
+      on ? daysBetween(timeOf(date, 0), timeOf(on, 0)) * DAY_END + Number(time) : time || DAY_END,
+    ),
+  );
+  if (starts.size > 1 || ends.size > 1) return DIFFERENT;
+  const [[start], [end]] = [starts, ends];
+  if (canBeDay && start === undefined && end === undefined) return { date, start: 0, end: DAY_END };
+  if (start === undefined) return noOther("start");
+  if (end === undefined) return noOther("end");
+  return start < end && end <= DAY_END ? { date, start, end } : ORDER;
+}
+
+/** 金額（8,000円・¥8,000 など）。空なら null、読めないか、上限を超えていれば undefined */
+export function readAmount(text: string) {
+  const plain = text.normalize("NFKC").replace(/\s/g, "");
+  const [, digits] = plain.match(/^[¥\\]?(\d+|\d{1,3}(?:,\d{3})+)円?$/) ?? [];
+  const amount = digits && Number(digits.replaceAll(",", ""));
+  return plain ? (typeof amount === "number" && amount <= MAX_TOTAL ? amount : undefined) : null;
+}
+
+const plainName = (name: string) =>
+  name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+/**
+ * 表にある名前と、同じ名前のコート（か料金の種類）の ID。そのまま同じものが無ければ、全角・半角、大文字・小文字、空白、記号の違いは
+ * 見ない。1 つに決まらなければ空
+ */
+export function matchName(name: string, choices: { id: string; name: string }[]) {
+  const same = choices.filter((one) => one.name === name);
+  const near = choices.filter((one) => plainName(name) && plainName(one.name) === plainName(name));
+  return [same, near].find((found) => found.length === 1)?.[0]?.id ?? "";
+}
+
+/** もう終わったか（使っている最中は、終わっていない） */
+export const isOver = ({ date, end }: Omit<Span, "start">, now: Date) => timeOf(date, end) <= now;
+
+type Limits = { step: number; today: string };
+/** 台帳から入れられる日と、刻みの時刻か。料金より先に見る（料金は 15 分ごとに数えるので） */
+function limitRefusal({ date, start, end }: Span, { step, today }: Limits): Refusal | null {
+  const last = longDate(addDays(today, LEDGER_DAYS));
+  if (!canEnter(date, today)) return { field: "date", message: `今日から 1 年先（${last}）までの日付にしてください。` };
+  const message = `時刻は、${duration(step)}ごとにしてください（設定の「予約の受け方」で変えられます）。`;
+  return start % step || end % step ? { field: "start", message } : null;
+}
+const NO_RATE = "この時間の料金がありません。時刻か料金の種類を直すか、先に、設定でコートの料金を足してください。";
+/** 予約を入れられないわけ。rates はコートの料金、kind は料金の種類。表に金額が書いてあっても、料金の無い時間には入れない */
+export function bookingRefusal(span: Span, { rates, kind, ...limits }: Limits & { rates: CourtRate[]; kind: string }) {
+  const isPriced = quote(rates, { ...span, kind, memberUntil: null }) !== null;
+  return limitRefusal(span, limits) ?? (isPriced ? null : { field: "start", message: NO_RATE });
+}
+
+const NOT_LENT = "この時間は、もともと貸していません。時刻を直すか、1 日休むなら、時刻を空にしてください。";
+type Court = { id: string; parts: string[] | null; rates: CourtRate[] };
+/**
+ * 休業を入れられないわけを返す関数を作る。targets は休むコートで、どれか 1 つでも、使う面をすべて使うコートを、その時間に貸していれば
+ * よい（docs/booking-staff.md「休業」）。1 日の休業は、いつでもよい。貸している時間は、コートと日の区分ごとに 1 回だけ数える
+ */
+export function closureChecker(courts: Court[], limits: Limits) {
+  const lent = new Map<string, { start: number; end: number }[]>();
+  const hoursOf = ({ id, rates }: Court, date: string) => {
+    const key = `${id} ${dayType(date)}`;
+    const hours = lent.get(key) ?? lentHours(rates, date);
+    lent.set(key, hours);
+    return hours;
+  };
+  const partsOf = ({ id, parts }: Court) => parts ?? [id];
+  const isLent = (target: Court, { date, start, end }: Span) =>
+    courts
+      .filter((court) => partsOf(target).every((id) => partsOf(court).includes(id)))
+      .some((court) => hoursOf(court, date).some((hours) => hours.start <= start && end <= hours.end));
+  return (targets: Court[], span: Span) => {
+    const isDay = span.start === 0 && span.end === DAY_END;
+    const isOpen = isDay || targets.some((target) => isLent(target, span));
+    return limitRefusal(span, limits) ?? (isOpen ? null : { field: "start", message: NOT_LENT });
+  };
+}
+
+/**
+ * 表の中で、時間の重なる行を見つける。on は使う面。返した関数に、表の上から順に、入れられる行を渡すと、前に渡した中に重なる行があれば
+ * その行を、無ければ null を返す（重なった行は入らないので、覚えない）
+ */
+export function clashFinder<T extends Period & { on: string[] }>() {
+  const found: T[] = [];
+  return (one: T) => {
+    const isNear = ({ startAt, endAt }: T) => startAt < one.endAt && one.startAt < endAt;
+    const clash = found.find((other) => isNear(other) && other.on.some((id) => one.on.includes(id)));
+    if (!clash) found.push(one);
+    return clash ?? null;
   };
 }
