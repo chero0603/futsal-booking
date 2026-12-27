@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { copyPlan, includeEntries, mainWorktree } from "../../kit/worktree.ts";
@@ -388,29 +388,42 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
   assert.match(guard, /できないので、やり直す（合格した審査が見ていない変更: kit\.config\.json）/);
 });
 
-test("審査の入力: 自分の審査が 2 回済んだ PR では、3 回目を始めずに人の判断を求める。人が決めたとき（--continue）だけ続ける", (t) => {
-  const { worktree, cleanup } = repoWithWorktree();
+test("審査の入力: 何回目の審査も、人の判断を待たずに、2 回目と同じ手順（前の SHA と、前の回に止めた指摘）で始められる", (t) => {
+  const { base, worktree, cleanup } = repoWithWorktree();
   t.after(cleanup);
   git(worktree, "switch", "-q", "-c", "chore/9-sample");
-  const headRefOid = commit(worktree, { "a.txt": "変更\n" });
+  const reviewed = commit(worktree, { "a.txt": "前の回に審査した変更\n" });
+  const headRefOid = commit(worktree, { "fix.txt": "指摘を直した変更\n" });
+  const noted = join(mkdtempSync(join(base, "scratch-")), "pr-9-blocking.md");
+  writeFileSync(noted, "- a.txt:1 止める指摘\n");
   const comment = (login: string, round: number) => ({
     author: { login },
-    body: `## 審査の結果（${round} 回目）\n不合格`,
+    body: `## 審査の結果（${round} 回目）\n要件 不合格\n審査したコミット ${reviewed}`,
   });
   const input = (comments: object[], ...args: string[]) => {
     const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
     return runWithPr(worktree, pr, INPUT, "9", ...args);
   };
-  const twice = [comment("reviewer", 1), comment("reviewer", 2)];
-  const stopped = input(twice);
-  assert.equal(stopped.status, 1);
-  assert.match(stopped.stderr, /2 回審査しました。3 回目は始めません[^]*人の判断[^]*--continue/);
-  assert.equal(stopped.stdout, "", "審査役に渡すパスを出さない");
-  assert.equal(input(twice, "--continue").status, 0);
-  for (const comments of [[], [comment("reviewer", 1)], [comment("reviewer", 1), comment("other", 2)]]) {
-    const r = input(comments);
-    assert.equal(r.status, 0, r.stderr);
+  const names = (r: { stdout: string }) =>
+    r.stdout
+      .trim()
+      .split("\n")
+      .map((path) => basename(path));
+  for (const done of [1, 2, 3, 9]) {
+    const mine = Array.from({ length: done }, (_, i) => comment("reviewer", i + 1));
+    const r = input([...mine, comment("other", done + 1)], reviewed, noted);
+    assert.equal(r.status, 0, `${done + 1} 回目: ${r.stderr}`);
+    assert.deepEqual(names(r).slice(0, 3), ["pr-9-delta.diff", "pr-9-blocking.md", "pr-9.diff"], `${done + 1} 回目`);
     assert.match(r.stderr, new RegExp(`^審査したコミット ${headRefOid}$`, "m"), "不合格のコメントに付ける行を出す");
+  }
+
+  // 回数で止めていたころの --continue は、使い方の誤りとして止め、付けずに呼べることを伝える
+  const thrice = [1, 2, 3].map((round) => comment("reviewer", round));
+  for (const args of [["--continue"], [reviewed, noted, "--continue"]]) {
+    const r = input(thrice, ...args);
+    assert.equal(r.status, 1, args.join(" "));
+    assert.match(r.stderr, /使い方: [^]*何回目でも同じ[^]*ほかの指定は付けない/);
+    assert.equal(r.stdout, "", "審査役に渡すパスを出さない");
   }
 });
 
