@@ -106,12 +106,15 @@ ledger.get(
   }),
 );
 
+/** 予約の画面へ移る */
+const toBooking = (c: C, o: OpenedFacility, { id, startAt }: Booking) =>
+  c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
+
 /** 見ていた内容のままなら取り消す。ほかの人が先に変えていたら、いまの内容を出し直す。sent は、押したボタンの値 */
 async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | undefined): Promise<Response> {
-  const { id, email, startAt } = booking;
-  const show = () => c.redirect(linkTo(c, o, `/bookings/${id}`, {}, dateOf(startAt)));
+  const { id, email } = booking;
   // もう取り消した予約（二重に送られたとき）と、来なかった予約は、そのまま見せる
-  if (!isActive(booking.status)) return show();
+  if (!isActive(booking.status)) return toBooking(c, o, booking);
   const chosen = chosenFee(booking, sent);
   if (!chosen) return bookingPage(c, o, booking, FEE_CHANGED);
 
@@ -121,12 +124,14 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
   const { bookings } = c.var.store;
   if (await bookings.cancel(o.tenant.id, booking, fee, { actor: staffActor(c, o), detail, canceledBy }, mail)) {
     c.var.sendQueuedMails();
-    return show();
+    return toBooking(c, o, booking);
   }
   // 読んでから書き込むまでに、ほかの人が変えた
   const latest = await bookings.find(o.tenant.id, id);
   return latest ? cancel(c, o, latest, sent) : c.notFound();
 }
+// 確かめ直しを出した画面（400）を、開き直したときと、1 分ごとに取り直すとき（schedule.client.js）。何も取り消さない
+ledger.get(`${BOOKING}/cancel`, onBooking(toBooking));
 ledger.post(
   `${BOOKING}/cancel`,
   onBooking(async (c, o, booking) => cancel(c, o, booking, (await sentValues(c))["fee"])),
