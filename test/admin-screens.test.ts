@@ -24,7 +24,7 @@ import { T0 } from "./helpers.ts";
 import { names, plain } from "./ledger.ts";
 import { REVIEW, REVIEW_ON, skipWaits } from "./review.ts";
 import { codeRoutes } from "./routes.ts";
-import { authenticator, passkeySignIn, registerPasskey } from "./webauthn.ts";
+import { authenticator, openedBy, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const ADMINS = "/admin/admins";
 const SECOND = "second@example.jp";
@@ -272,10 +272,11 @@ test("コードだけで入った人は、パスキーが登録されたら、�
   assert.equal((await tab.get("/admin")).location, "/admin/passkey");
   assert.equal((await tab.get("/admin/passkey")).status, 200);
   const register = { response: {}, createSession: true };
-  assert.equal((await tab.json("/admin/api/auth/passkey/verify-registration", register)).status, 403);
+  const byBoss = async (send: () => Promise<{ status: number }>) => (await openedBy(tab, "boss", send)).status;
+  assert.equal(await byBoss(() => tab.json("/admin/api/auth/passkey/verify-registration", register)), 403);
   addAdminPasskey(app);
   assert.equal((await tab.get("/admin/passkey")).location, "/admin/login");
-  assert.equal((await tab.get("/admin/api/auth/passkey/generate-register-options")).status, 403);
+  assert.equal(await byBoss(() => tab.get("/admin/api/auth/passkey/generate-register-options")), 403);
 });
 
 test("Turnstile を設定していれば、確認が通らないとコードを送らない", async (t) => {

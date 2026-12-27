@@ -12,6 +12,7 @@ import {
   addTenant,
   button,
   isChecked,
+  OWNER,
   press,
   rows,
   screen,
@@ -23,6 +24,8 @@ import {
   addCourts,
   beforeWrite,
   book,
+  calledOffOn,
+  canceledOn,
   cells,
   FRIDAY,
   h,
@@ -664,6 +667,59 @@ test("台帳の表には、イベントの名前と申し込みの数が出て�
   const single = await make(tab, { date: "2026-12-26" });
   assert.deepEqual(cellOf((await tab.get(`${TOP}/schedule`)).text, single), [`${span} data-court="B"`]);
   assert.match(plain(panelOf(text)), /予約・イベント・休業を押すと、内容が出ます。/);
+});
+
+test("中止したイベントは、台帳の、その日の表の下に、時刻の順に、時刻・コート・名前が並ぶ。終わった後も出て、押すと、名簿とキャンセル料の見られるイベントの画面が開く", async (t) => {
+  const { app, tab } = await opened(t);
+  const night = await make(tab, { "court-A": "1", showName: "" });
+  const morning = await make(tab, { name: "朝の回", start: String(h(10)), end: String(h(12)) });
+  const kept = await make(tab, { name: "昼の回", start: String(h(13)), end: String(h(15)) });
+  const next = await make(tab, { name: "土曜の回", date: "2026-12-26" });
+  enter(app, night, 3, "booked");
+  const schedule = async (query = "") => (await tab.get(`${TOP}/schedule?date=${FRIDAY}${query}`)).text;
+  assert.doesNotMatch(await schedule(), /<h3>中止したイベント/, "中止したイベントが無い");
+  for (const path of [night, morning, next]) await press(tab, `${path}/cancel`, "中止する");
+  const week = await schedule();
+  const shown = ["10:00〜12:00 Bコート 朝の回", "19:00〜21:00 Aコート・Bコート エンジョイ個サル"];
+  assert.deepEqual(calledOffOn(week), shown);
+  assert.deepEqual(calledOffOn(week, "2026-12-26"), ["19:00〜21:00 Bコート 土曜の回"]);
+  assert.equal(calledOffOn(week, "2026-12-24"), null);
+  assert.equal(canceledOn(week), null, "取り消した予約とは、分けて出す");
+  assert.deepEqual(
+    names(week, /<li class="event [^"]*"[^>]*><a href="([^"]*)"/g),
+    [kept],
+    "表には、中止していないイベントだけ",
+  );
+  const links = (html: string) => names(html, /<li id="c-[^"]*"><a href="([^"]*)"/g);
+  assert.deepEqual(links(week), [morning, night, next]);
+  const day = await schedule("&view=day");
+  assert.deepEqual([calledOffOn(day), links(day)], [shown, [morning, night]]);
+
+  // 取り消した予約のある日には、その下に並べる
+  await press(tab, await book(tab), "0円で取り消す");
+  const both = await schedule();
+  assert.deepEqual([canceledOn(both)?.length, calledOffOn(both)], [1, shown]);
+  assert.ok(both.indexOf("<h3>取り消した予約") < both.indexOf("<h3>中止したイベント"));
+
+  // 終わった後は、イベントの一覧には出ないが、台帳からは、変わらず開ける
+  t.mock.timers.setTime(timeOf("2027-01-05", h(12)).getTime());
+  const later = await staffTab(app, OWNER);
+  assert.deepEqual(await listed(later), []);
+  const past = (await later.get(`${TOP}/schedule?date=${FRIDAY}`)).text;
+  assert.deepEqual([calledOffOn(past), links(past).includes(night)], [shown, true]);
+  const page = await later.get(night);
+  assert.equal(screen(page).heading, "エンジョイ個サル");
+  assert.match(plain(page.text), /取り消し（キャンセル料 0円）/);
+  assert.equal(screen(await later.get(kept)).heading, "昼の回");
+});
+
+test("中止したイベントだけがある週は、料金をすべて消した施設でも、台帳の表を出す", async (t) => {
+  const { app, tab } = await opened(t);
+  await press(tab, `${await make(tab)}/cancel`, "中止する");
+  app.db.exec('DELETE FROM "courtRate"');
+  assert.deepEqual(calledOffOn((await tab.get(`${TOP}/schedule?date=${FRIDAY}`)).text), [
+    "19:00〜21:00 Bコート エンジョイ個サル",
+  ]);
 });
 
 test("台帳を開くのと同時に、ほかのスタッフが作ったイベントも、イベントとして出て、押すと開く。外部スタッフにも同じ", async (t) => {

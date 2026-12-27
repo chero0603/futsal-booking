@@ -7,6 +7,7 @@
 - 会員とは、テーブル・Cookie の名前・API の経路を分けます（`src/infra/admin-auth.ts`）。セッションは別のテーブルから引くので、会員の Cookie を管理者の名前に付け替えても通りません（`test/auth-common.test.ts`「会員・スタッフ・サービス管理者のログインは、互いに使えない…」）。
 - 管理の操作ができるのは、パスキーでのログインだけです。判定は `src/domain/admin.ts` の `adminStep` の 1 か所に置き、画面は `requireAdmin` を通します。
 - ログインは、使ったパスキーに外部キーで結び付けます（`adminSession.passkeyId`）。パスキーを消すと、そのログインも DB が消します。確認の途中で消されたときは、制約でログインを作れません。パスキーが 1 人 1 つなのも、DB の一意の制約で守ります。登録の途中で停止・やり直し・取り消しがあれば、登録したパスキーを消します。
+- パスキーの登録の画面を開いた後に、同じブラウザで別の管理者がログインしたら、残っていた画面からは登録しません。施設の画面と同じ仕組みで、開いた人の番号を比べ（`docs/security-staff.md`）、いまの人の画面を見せ直します。画面には、だれのアカウントに登録するかを出します。登録の知らせのメールは送らないので、登録した後のログインの画面に、だれのパスキーを登録したかを出します（`test/opened-by-staff.test.ts`、e2e `12-admin-auth`）。
 - メールのコードは、招待かやり直しから 7 日以内の、パスキーの登録にだけ使えます。登録したあとは、コードを送らず、先に届いたコードも、コードだけで入った端末からの登録も断ります。コードが通らないときの文は、違う・間違えすぎ・期限切れを分けません（理由は `docs/security-staff.md`）。
 - 会員の検索は完全一致だけで、一覧でも会員の画面でも連絡先を `maskEmail`・`maskPhone` で伏せます（`test/admin-screens.test.ts`「会員の検索と詳細…」）。管理者でも、手当たり次第に会員の連絡先を読み出すことはできません。
 - 会員の利用停止は、Better Auth の admin プラグインの `banned` で、ログインの状態を作る直前に止めます（`src/infra/auth.ts`）。どのログイン方法も、本人を確かめた後にここを通るので、停止中であることは本人にだけ伝わります（コードを確かめるまでの応答は、会員のいないアドレスと同じ。`test/login.test.ts`「コードを確かめるまでの応答は…」）。停止・再開は管理画面からだけ行い、admin プラグインの API（`/api/auth/admin/*`）はすべて閉じます（`src/infra/disabled-paths.ts`）。停止と、通知・操作の記録・会員のログアウトは 1 つのトランザクションで行います（`test/member-db.test.ts`「利用の停止は…」、画面からは `test/admin-member-screens.test.ts`）。停止を読んだ後に停止された場合と、LINE・Google の自動のつなぎ込み（ログインの状態を作る前にログイン方法を足す）は、DB のトリガーでも断ります（`migrations/0001_init.sql` の `session_refuse_suspended`・`account_refuse_suspended`）。つなぎ込みは、足す前にも停止を確かめ、ほかの方法と同じ案内にします。
@@ -22,13 +23,13 @@
 
 | ルート | 受け取る値 | 返す値（画面・転送先） | 送るメール | ログ | 置く Cookie |
 | --- | --- | --- | --- | --- | --- |
-| `GET` `/admin/login` | `?next`（`/admin` の下のパスだけ） | パスキーでのログインと、登録のためのメールアドレスの入力画面。ログイン中なら本人確認の画面 | なし | なし | なし |
+| `GET` `/admin/login` | `?next`（`/admin` の下のパスだけ）、`?done`（決まったコードだけを文に引く）、`?switched` | パスキーでのログインと、登録のためのメールアドレスの入力画面。ログイン中なら本人確認の画面。登録したことと、人が替わったことの知らせには、ログイン中の人のアドレス | なし | なし | なし |
 | `POST` `/admin/login` | メールアドレス、Turnstile のトークン | `/admin/login/code` へ（管理者でないアドレスでも同じ） | 認証コード（登録の期限内で、パスキーが無い人だけ） | `code.send_failed`（画面には出さない） | `admin_otp_email`（暗号化） |
 | `GET` `/admin/login/code` | なし | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
 | `POST` `/admin/login/resend` | なし | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
 | `POST` `/admin/login/verify` | コード | `/admin/passkey` へ。誤りはコードの入力画面（管理者でないアドレスでも同じ応答） | なし | なし | 管理者のセッション（パスキーの登録にだけ使える。10 分）。`admin_otp_email` を消す |
-| `GET` `/admin/passkey` | なし | パスキーの登録の画面。登録済みなら `/admin/login` へ | なし | なし | なし |
-| `GET` `POST` `/admin/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答 | Better Auth の応答。登録はメールのコードで確かめた本人だけ（ほかは 401）で、パスキーが無いときだけ（あれば 403）。ログインは有効な管理者のパスキーだけ（ほかは 401） | なし | 操作の記録（パスキーの登録・ログイン。5xx は共通の診断ログ） | チャレンジの Cookie、管理者のセッション（前のものは消す） |
+| `GET` `/admin/passkey` | `?switched` | パスキーの登録の画面（自分の番号とアドレス）。登録済みなら `/admin/login` へ | なし | なし | なし |
+| `GET` `POST` `/admin/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答。登録はメールのコードで確かめた本人だけ（ほかは 401。開いた人が違うか、番号が無ければ 409）で、パスキーが無いときだけ（あれば 403）。ログインは有効な管理者のパスキーだけ（ほかは 401） | なし | 操作の記録（パスキーの登録・ログイン。5xx は共通の診断ログ） | チャレンジの Cookie、管理者のセッション（前のものは消す） |
 | `POST` `/admin/logout` | なし | `/admin/login` へ | なし | 操作の記録（ログアウト） | 管理者のセッションを消す |
 | `GET` `/admin` | なし | 管理画面の入口（自分のアドレス） | なし | なし | なし |
 | `GET` `/admin/admins` | `?done`（決まったコードだけを文に引く） | 管理者の一覧（メールアドレス・状態・ID）。本人確認つき | なし | なし | なし |

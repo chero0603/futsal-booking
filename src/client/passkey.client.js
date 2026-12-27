@@ -3,7 +3,7 @@
   const supported = typeof globalThis.PublicKeyCredential === "function" && !!navigator.credentials;
   // サービス管理者・施設のスタッフの画面は、会員と別の API を使う（data-api）
   const base = document.querySelector("[data-passkey][data-api]")?.dataset.api ?? "/api/auth";
-  // 会員の登録の画面は、画面を開いた会員の番号を一緒に送る（src/infra/auth.ts が、ログイン中の会員と比べる）
+  // 登録の画面は、画面を開いた人の番号を一緒に送る（src/infra/auth-common.ts の refuseSwitched が、ログイン中の人と比べる）
   const member = document.querySelector("[data-passkey][data-member]")?.dataset.member;
   const opener = member ? { "x-opened-by": member } : {};
 
@@ -109,7 +109,7 @@
       } catch (err) {
         // 利用を停止した会員は、ほかのログイン方法と同じ案内（ログイン画面）へ
         if (err.code === "BANNED_USER") return location.assign("/login?error=BANNED_USER");
-        // 画面を開いた後に、別の会員がログインしていたら、その会員の画面を見せ直す（src/http/opened-by.ts の switchedTo と同じ URL）
+        // 画面を開いた後に、別の人がログインしていたら、その人の画面を見せ直す（src/http/opened-by.ts の switchedTo と同じ URL）
         if (err.code === "MEMBER_SWITCHED") return location.assign(location.pathname + "?switched=1");
         status.textContent = message(err, mode, failed);
         status.hidden = false;

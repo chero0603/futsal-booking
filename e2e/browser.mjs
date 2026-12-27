@@ -37,6 +37,10 @@ export async function handOver(page, email) {
 export const handedOver = (masked) =>
   `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${masked} を確かめた方の画面です。その方のまま続けるときだけ、もう一度押してください。`;
 
+/** スタッフかサービス管理者の画面を開いた後にログインし直し、いまは email の人の画面だという知らせ */
+export const reentered = (email) =>
+  `画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまは、${email} でログインしています。その方のまま続けるときだけ、もう一度操作してください。`;
+
 /** 仮想のパスキーを持つブラウザ */
 export async function openPasskeyBrowser(browser, client) {
   const page = await openPage(browser, {}, client);
@@ -71,10 +75,12 @@ export async function enterAdminCode(page, email) {
   await page.waitForURL(`${B}/admin/passkey`);
 }
 
-/** パスキーを登録して、パスキーで管理画面にログインする */
+/** パスキーを登録して（だれのものを登録したかの知らせも出る）、パスキーで管理画面にログインする */
 export async function registerAdminPasskey(page) {
+  const email = await page.locator(".whose strong").innerText();
   await page.click("text=パスキーを登録する");
-  await page.waitForURL(`${B}/admin/login`);
+  await page.waitForURL(`${B}/admin/login?done=passkey`);
+  await page.getByText(`${email} のパスキーを登録しました。次は、パスキーでログインしてください。`).waitFor();
   await page.click("text=パスキーでログインする");
   await page.waitForURL(`${B}/admin`);
 }
