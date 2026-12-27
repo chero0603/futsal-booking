@@ -119,6 +119,10 @@ const plainHeading = (text: string) =>
     .replace(/[^\p{L}\d]/gu, "")
     .replace(/漢字|必須|任意/g, "");
 
+/** texts のうち、headings の前のものから探して、はじめに当たったもの */
+const firstOf = (headings: RegExp[], texts: string[]) =>
+  headings.map((words) => texts.find((text) => words.test(text))).find((text) => text);
+
 /** 姓の列なら、同じ書き方で対になる名の列の見出し（姓と名、お客様姓とお客様名、苗字と名前など） */
 function givenNamesFor(text: string) {
   for (const { family, given } of FAMILY_NAMES) {
@@ -129,28 +133,33 @@ function givenNamesFor(text: string) {
   return null;
 }
 
+/** 名前の列の見出し。姓の列があれば、対になる名の列の見出しも付ける。無いか、はっきりしなければ空 */
+function namesIn(texts: string[]) {
+  const full = firstOf(FULL_NAME, texts);
+  if (full) return [full];
+  const families = texts.flatMap((family) => {
+    const names = givenNamesFor(family);
+    return names ? [{ family, given: names.find((name) => texts.includes(name)) }] : [];
+  });
+  // 姓の列だけを選ぶと、名前が姓だけになる
+  if (!families.length) return [firstOf(NAME, texts)];
+  return families.flatMap(({ family, given }) => (given ? [family, given] : []));
+}
+
 /** 見出しから選んだ、COLUMNS の列の番号（0 から）。無いか、はっきりしなければ空 */
 export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["id"], string> {
   const texts = first.map(plainHeading);
   /** 同じ見出しが 2 つあれば、どちらか分からない */
   const at = (text = "") =>
     text && texts.indexOf(text) === texts.lastIndexOf(text) ? String(texts.indexOf(text)) : "";
-  const pick = (headings: RegExp[]) =>
-    at(headings.map((words) => texts.find((text) => words.test(text))).find((text) => text));
-  const full = pick(FULL_NAME);
-  const families = texts.flatMap((family) => {
-    const names = givenNamesFor(family);
-    return names ? [{ family, given: names.find((name) => texts.includes(name)) }] : [];
-  });
-  const pair = families.find(({ given }) => given);
-  // 姓の列があるのに、対になる名の列が分からなければ、「名前」の列に姓が入っているか分からない
-  const other = families.length ? at(pair?.family) : pick(NAME);
+  const [name, givenName] = namesIn(texts);
+  const isSure = at(name) && (at(givenName) || !givenName);
   return {
-    name: full || other,
-    givenName: full ? "" : at(pair?.given),
-    phone: pick(PHONE),
-    email: pick(EMAIL),
-    memberUntil: pick(MEMBER_UNTIL),
+    name: isSure ? at(name) : "",
+    givenName: isSure ? at(givenName) : "",
+    phone: at(firstOf(PHONE, texts)),
+    email: at(firstOf(EMAIL, texts)),
+    memberUntil: at(firstOf(MEMBER_UNTIL, texts)),
   };
 }
 

@@ -310,6 +310,10 @@ test("見出しの違う表で、名前・電話番号・メールアドレス�
     [["Last Name", "First Name"], { name: "Last Name", givenName: "First Name" }],
     [["Given Name", "Family Name"], { name: "Family Name", givenName: "Given Name" }],
     [["姓", "名前", "電話"], { phone: "電話" }],
+    [["姓", "名", "名", "電話"], { phone: "電話" }],
+    [["姓", "姓", "名", "電話"], { phone: "電話" }],
+    [["氏名", "氏名", "名前", "電話"], { phone: "電話" }],
+    [["苗字", "名", "名", "名前", "電話"], { phone: "電話" }],
     [["会員姓", "名", "電話"], { phone: "電話" }],
   ];
   for (const [headings, expected] of cases)
