@@ -194,7 +194,8 @@ async function create(c: C, o: OpenedFacility, plan: Plan, found: Found) {
   const rest = { ...plan, entries: left };
   const again = await check(c, o, rest);
   if (ready.length && !again.run) return unread(c, o, plan.from);
-  if (again.run?.canceled || !again.entries.length) return done;
+  if (again.run?.canceled) return c.redirect(`${topOf(o)}/${plan.run}`);
+  if (!again.entries.length) return done;
   const made = count - again.entries.length;
   const text = made
     ? `${made} 回作りました。${again.entries.length} 回は、${LOST}、作っていません。理由を見て、時間かコートを変えると、作れます。`
@@ -249,8 +250,11 @@ weekCopy.get(
     const { createdAt, canceled, kept, firstAt } = run;
     const gone = { events: run.events - kept.events, closures: run.closures - kept.closures };
     const inside = total(run)
-      ? `この複製で入っているのは、${amountOf(run, "と、")}です。`
-      : "この複製で入った回は、もうありません。";
+      ? [
+          `この複製で入っているのは、${amountOf(run, "と、")}です。`,
+          ...(total(gone) ? [] : ["まとめて取り消せる回は、もうありません。やめるときは、その回を開いてください。"]),
+        ]
+      : ["この複製で入った回は、もうありません。"];
     const canceledLines = [
       "この複製は、取り消してあります。もう一度作るときは、週を選び直してください。",
       ...keptLines(run, "残っています").slice(0, 1),
@@ -262,13 +266,13 @@ weekCopy.get(
     const body = runBody({
       heading: "1 週間分の複製",
       notice: doneNotice(c, DONE_NOTICES).notice,
-      lines: [`${formatJst(createdAt)} に複製しました。`, ...(canceled ? canceledLines : [inside])],
+      lines: [`${formatJst(createdAt)} に複製しました。`, ...(canceled ? canceledLines : inside)],
       links: [
         ...(firstAt ? [{ href: `/staff/t/${o.tenant.id}/schedule?date=${dateOf(firstAt)}`, label: "台帳で見る" }] : []),
         { href: listOf(o), label: "イベントの一覧に戻る" },
         { href: topOf(o), label: canceled ? "週を選び直す" : "ほかの週も複製する" },
       ],
-      cancel: canceled || !total(gone) ? null : { lines: cancelLines, action: `${topOf(o)}/${run.id}` },
+      cancel: !total(gone) ? null : { lines: cancelLines, action: `${topOf(o)}/${run.id}` },
     });
     return page(c, o, "1 週間分の複製", body);
   }),

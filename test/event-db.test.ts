@@ -1454,16 +1454,21 @@ test("確かめた後に埋まった回だけが残り、ほかは入る。入�
 
 test("同じ回を送り直しても、二重に入らず、記録も増えない。間にスタッフが動かした回も同じ", async () => {
   const f = await setUpWeek();
-  const copies = [copyOf(0, f.from, 1), copyOf(1, f.from, 2), closureOf(2, 1)];
+  const copies = [copyOf(0, f.from, 1), copyOf(1, f.from, 2), closureOf(2, 1), closureOf(3, 1, { courtIds: ["C"] })];
   await f.add(copies);
   const change = (await f.events.find("t1", "copy-1")) ?? assert.fail();
   const moved = { ...change, ...span(h(8), h(9), "2027-01-20") };
   assert.equal(await f.events.change("t1", { id: "copy-1", version: 1 }, moved, log(), null, NOW), "changed");
-  const closure = (await f.uses.closure("t1", `${RUN}-2-A`)) ?? assert.fail();
-  await f.uses.move("t1", closure, { ...closure, ...span(h(6), h(7), "2027-01-01") }, log());
+  // 2 面の休業の 1 面と、1 面だけの休業。元の時間は、後のほうだけ空く
+  for (const id of ["2-A", "3-C"]) {
+    const closure = (await f.uses.closure("t1", `${RUN}-${id}`)) ?? assert.fail();
+    await f.uses.move("t1", closure, { ...closure, ...span(h(6), h(7), "2027-01-01") }, log());
+  }
   const before = [f.rows("event"), f.taken(), f.audit(), f.rows("auditLog").length];
   assert.deepEqual(await f.add(copies), []);
   assert.deepEqual([f.rows("event"), f.taken(), f.audit(), f.rows("auditLog").length], before);
+  // 入っている回に、まだの回が混ざっていれば、まだの回だけが入る
+  assert.deepEqual(await f.add([...copies, copyOf(4, f.from, 3), closureOf(5, 3)]), ["4", "5"]);
 });
 
 test("残った休業だけを送り直しても、先に入った休業と取り違えない", async () => {

@@ -160,14 +160,9 @@ function withClashes(entries: Checked[]) {
 }
 
 type Own = Period & { courtIds: string[] };
-/** この回でもう入っているもの（own）が、送られた回のとおりか。面ごとに直した休業は、いくつかに分かれている */
-const isAsSent = (row: Row, [own, ...others]: Own[]) =>
-  Boolean(
-    own &&
-      !others.length &&
-      row.date === whenOf(own).date &&
-      isSamePlace(row, { ...whenOf(own), courtIds: own.courtIds }),
-  );
+/** この回でもう入っているもの（own）が、送られた回のとおりか。面ごとに直して、いくつかに分かれた休業は、面の数が合わない */
+const isAsSent = (row: Row, [own]: Own[]) =>
+  Boolean(own && row.date === whenOf(own).date && isSamePlace(row, { ...whenOf(own), courtIds: own.courtIds }));
 
 /**
  * もとの週といまの空きを読み、入れられない理由を付ける。run は、この回が取り消してあるか（まだ 1 つも入れていなければ null）、made は、
