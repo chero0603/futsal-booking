@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { addMember, addOther, rows, screen, signedIn, signIn, type Tab, TARO } from "./flows.ts";
+import { addMember, addOther, pressLeave, rows, screen, signedIn, signIn, type Tab, TARO } from "./flows.ts";
 import { book, names, opened, plain, TOP } from "./ledger.ts";
 import { tenantRoutes } from "./routes.ts";
 import { choose, HERE, mainOf, open, waysOf } from "./search.ts";
@@ -275,7 +275,7 @@ test("予約の途中か、予約の一覧から会員登録をしたときは�
 
 test("退会すると、お住まいの地域も消える", async (t) => {
   const { app, tab } = await signedIn(t, { homeArea: "47207" });
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user"), []);
   for (const { name } of app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all())
     assert.doesNotMatch(

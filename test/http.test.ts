@@ -315,6 +315,7 @@ test("10 分ルール: 10 分を過ぎた重要な操作は、続きを Cookie �
     "/email/change",
     "/mypage?edit=customer#customer",
     "/account/delete",
+    "/account/delete?switched=1",
   ]) {
     t.mock.timers.reset();
     const { app, tab, res } = await askedAgain(t, path);
@@ -367,6 +368,8 @@ test("続きの操作の Cookie: 期限を過ぎたもの・戻り先が一覧�
     "/passkeys//delete",
     "/passkeys/a.b/delete",
     "/mypage",
+    "/account/delete?switched=1&x",
+    "/account/delete?x",
   ]) {
     assert.equal(await open(JSON.stringify({ ...intent, ret })), 302, ret);
   }

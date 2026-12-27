@@ -19,8 +19,10 @@ import {
   addTenant,
   MINUTE,
   OWNER,
+  pressLeave,
   rows,
   screen,
+  sentBy,
   signIn,
   staffTab,
   type Tab,
@@ -553,7 +555,7 @@ test("予約が残っている会員が退会の画面を開くと、1 件ごと
   assert.match(page.text, /<p>削除した情報は元に戻せません。もう一度使うときは、新しく会員登録が必要です。<\/p>/);
   assert.deepEqual(screen(page).actions, [`${LEAVE} すべて取り消して退会する`]);
   assert.match(page.text, /class="btn btn-danger"/);
-  assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, "/login?done=deleted");
+  assert.equal((await tab.post(LEAVE, sentBy(page.text))).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user"), []);
   assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [
     ["canceled", 8000],
@@ -582,7 +584,7 @@ test("使っている最中の予約は、取り消さないことと、記録�
   assert.match(page.text, /<p>この予約は、取り消しません。施設には記録が残り、お名前と連絡先は消します。<\/p>/);
   assert.doesNotMatch(plain(page.text), /キャンセル料(：|の合計)/);
   assert.deepEqual(screen(page).actions, [`${LEAVE} 退会する`], "取り消す予約は無い");
-  assert.equal((await tab.post(LEAVE, { terms: termsOf(page.text) })).location, "/login?done=deleted");
+  assert.equal((await tab.post(LEAVE, sentBy(page.text))).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "booking", "id", "status", "cancelFee"), [[id, "booked", null]]);
   assert.deepEqual(rows(app, "customer", "name", "phone", "email"), [["", "", null]]);
   const staff = await staffTab(app, OWNER);
@@ -593,9 +595,9 @@ test("退会の途中で、ほかの端末やスタッフが予約を入れた�
   const { app, tab } = await opened(t);
   await enter(app, FRIDAY, 10, 11);
   const before = rows(app, "customer", "userId", "email", "name");
-  const terms = termsOf((await tab.get(LEAVE)).text);
+  const sent = sentBy((await tab.get(LEAVE)).text);
   beforeBatch(app, 'DELETE FROM "user"', () => enter(app, FRIDAY, 19, 21));
-  assert.equal((await tab.post(LEAVE, { terms })).location, LEAVE);
+  assert.equal((await tab.post(LEAVE, sent)).location, LEAVE);
   await app.settle();
   assert.deepEqual(rows(app, "booking", "status", "cancelFee"), [
     ["booked", null],
@@ -618,9 +620,8 @@ test("退会の途中で、運営が利用を停止したら、退会を止め�
     const actions = rows(app, "auditLog", "action").flat();
     return [actions.includes("account.delete"), app.mails().some(({ subject }) => /退会/.test(subject))];
   };
-  const leave = async () => tab.post(LEAVE, { terms: termsOf((await tab.get(LEAVE)).text) });
   beforeBatch(app, 'DELETE FROM "user"', () => suspend(true));
-  const { location } = await leave();
+  const { location } = await pressLeave(tab);
   assert.deepEqual(rows(app, "user", "id", "email", "banned"), [["u1", TARO, 1]]);
   assert.deepEqual(rows(app, "customer", "email", "name"), [[TARO, "山田 太郎"]]);
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]], "予約も取り消さない");
@@ -634,7 +635,7 @@ test("退会の途中で、運営が利用を停止したら、退会を止め�
   assert.equal(await suspend(false), true);
   t.mock.timers.tick(2 * MINUTE);
   await signIn(app, tab);
-  assert.equal((await leave()).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual([rows(app, "user"), await told(), await suspend(true)], [[], [true, true], false]);
 });
 
@@ -643,7 +644,7 @@ test("退会で取り消すのは、本人の予約だけ。確かめていな�
   app.db.exec('UPDATE "user" SET "emailVerified" = 0');
   await enter(app, FRIDAY, 19, 21);
   assert.deepEqual(screen(await tab.get("/account/delete")).actions, ["/account/delete 退会する"]);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
   await app.settle();
   assert.equal(app.mails().filter(({ subject }) => /退会/.test(subject)).length, 0, "完了の知らせも送らない");
@@ -664,7 +665,7 @@ test("退会すると、施設のお客さんの行から名前と連絡先が�
     (await tab.get("/account/delete")).text,
     /<li>予約とイベントの申し込みの記録（日時・コート・料金・[^<]*お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが書いたメモは、書かれたまま残ります。<\/li>/,
   );
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "customer", "userId", "email", "name", "phone"), [[null, null, "", ""]]);
   assert.deepEqual(rows(app, "booking"), before);
 

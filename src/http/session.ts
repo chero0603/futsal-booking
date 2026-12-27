@@ -76,7 +76,7 @@ const RETURN_PATHS = [
   /^\/passkeys\/[A-Za-z0-9_-]+\/delete$/,
   /^\/email\/change$/,
   /^\/mypage\?edit=customer#customer$/,
-  /^\/account\/delete$/,
+  /^\/account\/delete(\?switched=1)?$/,
 ];
 
 /** Cookie に残っている続きの操作。戻ってよいか（期限と戻り先）は readIntent で確かめる */

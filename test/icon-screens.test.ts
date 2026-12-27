@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import { DAILY, runCron } from "./cron.ts";
 import { imagesError } from "./icons.ts";
-import { MINUTE, rows, signedIn, type Tab, addOther } from "./flows.ts";
+import { addOther, MINUTE, pressLeave, rows, signedIn, type Tab } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
@@ -297,7 +297,7 @@ for (const action of ["変更", "退会"] as const)
       throw new Error("送信の障害");
     });
     if (action === "変更") await upload(tab, PNG);
-    else await tab.post("/account/delete");
+    else await pressLeave(tab);
     await app.settle();
     await app.settle();
     const lines = errors.mock.calls.map((call) => String(call.arguments[0]));
@@ -315,7 +315,7 @@ test("退会すると、アイコンの画像も消える", async (t) => {
   await upload(tab, PNG);
   const path = iconPath(app);
   assert.equal(app.icons.size, 1);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.equal(app.icons.size, 0);
   assert.equal((await app.browser().get(path ?? "")).status, 404);
@@ -331,7 +331,7 @@ test("会員の情報が消えた後は、何が失敗しても、退会した�
   app.hook.before = () => {
     if (!rows(app, "user", "id").length) throw new Error("D1 の一時的な障害");
   };
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   await app.settle();
   assert.deepEqual([...tab.cookies.keys()], [], "ログインの Cookie も消す");
   assert.deepEqual(rows(app, "mailOutbox", "to", "state"), [["taro@example.jp", "ready"]], "完了のメールは、後で届く");

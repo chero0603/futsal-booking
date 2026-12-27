@@ -6,7 +6,18 @@ import { cleanup } from "../src/infra/db/cleanup.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import type { App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { addMember, addOther, lastCode, MINUTE, rows, signedIn, signIn, startAt, type Tab } from "./flows.ts";
+import {
+  addMember,
+  addOther,
+  lastCode,
+  MINUTE,
+  pressLeave,
+  rows,
+  signedIn,
+  signIn,
+  startAt,
+  type Tab,
+} from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
 const DAY = 24 * 60 * MINUTE;
@@ -66,8 +77,7 @@ test("退会するか、利用を停止されると、その会員のスマホ�
   const OTHER = `ExponentPushToken[${"c".repeat(22)}]`;
   const stop = ({ bindings }: App) =>
     memberStore(bindings.DB).setSuspended("u1", true, { type: "admin", id: "a1", device: "" }, "理由", null);
-  const leave = async (_: App, tab: Tab) =>
-    assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  const leave = async (_: App, tab: Tab) => assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   for (const end of [stop, leave]) {
     await t.test(end.name, async (s) => {
       const { app, tab } = await receiving(s);

@@ -14,6 +14,7 @@ import {
   iphone,
   lastCode,
   MINUTE,
+  pressLeave,
   type Provider,
   rows,
   saveCustomer,
@@ -274,14 +275,14 @@ test("失敗した操作・取り消した操作と、セッションの延長�
   // ログインから 2 日たつと、開いたときにセッションを延ばす（ログインではない）。10 分を過ぎた退会は断られる
   t.mock.timers.tick(2 * DAY);
   assert.equal((await tab.get("/mypage")).status, 200);
-  assert.equal((await tab.post("/account/delete")).location, "/reauth");
+  assert.equal((await tab.post("/account/delete", { member: "u1" })).location, "/reauth");
   assert.deepEqual(next(), []);
 });
 
 test("退会: 1 行残り、会員が消えたあとも /admin/log?user=<ID> で見られる", async (t) => {
   const { app, tab } = await member(t);
   const next = recorder(app);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.deepEqual(next(), [`account.delete u1 ${DEVICE}`]);
 
