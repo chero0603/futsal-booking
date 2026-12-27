@@ -312,7 +312,7 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
     assert.deepEqual(new Set(shown(found.text)), new Set(people), label);
     assert.equal(lead(found.text), `${text} すべてのお客さんを出す`);
     assert.deepEqual(picked(found.text), [label]);
-    const note = "「受付」を付けた日で数えます。一度も付けていない人は、入れていません。";
+    const note = "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。";
     assert.equal(found.text.includes(note), label === "60 日来ていない");
   }
   app.db.exec('DELETE FROM "customer"');
@@ -324,7 +324,7 @@ test("メンバー・今月で期限が切れる・60 日来ていない・注�
     const none = (await tab.get(`${LIST}?${name}=1`)).text;
     assert.equal(lead(none), `${text} すべてのお客さんを出す`);
     // 受付を使っていない施設では、いつも 0 人になるので、わけを出す
-    assert.equal(none.includes("「受付」を付けた日で数えます。"), name === "lapsed");
+    assert.equal(none.includes("「受付」を付けた予約とイベントの日から数えます。"), name === "lapsed");
   }
 });
 

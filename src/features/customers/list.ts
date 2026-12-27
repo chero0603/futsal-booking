@@ -110,7 +110,10 @@ async function listPage(c: C, o: OpenedFacility, sent: Asked): Promise<Response>
     only: filter ?? "",
     picks: FILTERS.map((value) => ({ value, label: CUSTOMER_FILTERS[value].label })),
     lead: leadOf(sent, total, people.length),
-    note: filter === "lapsed" ? "「受付」を付けた日で数えます。一度も付けていない人は、入れていません。" : "",
+    note:
+      filter === "lapsed"
+        ? "「受付」を付けた予約とイベントの日から数えます。一度も付けていない人は、入れていません。"
+        : "",
     clear: filter ? "すべてのお客さんを出す" : text ? "さがすのをやめる" : null,
     csv: csvOf(o, sent, total),
     rows: people.map(({ id, name, phone, count, teamName, memo, memberUntil }) => ({
