@@ -1,0 +1,392 @@
+// 「数字」の画面の、期間と数の決まり（src/domain/stats.ts。docs/booking-staff.md「数字」）。DB で数える所は test/stats-db.test.ts
+import assert from "node:assert/strict";
+import { addDays, timeOf } from "../src/domain/jst.ts";
+import {
+  adviceOf,
+  comparedText,
+  type Counted,
+  daysErrors,
+  figuresOf,
+  figureText,
+  gridOf,
+  type HourCount,
+  isPeriod,
+  PERIODS,
+  type Preset,
+  type Span,
+  spansOf,
+  spanText,
+} from "../src/domain/stats.ts";
+import { decision as test } from "./decision.ts";
+
+const at = (date: string, hour = 14, minute = 30) => timeOf(date, hour * 60 + minute);
+/** 2026-12-23（水）の 14:30 */
+const NOW = at("2026-12-23");
+const TODAY = "2026-12-23";
+const days = (first: string, last: string): Span => ({ first, last });
+/** 数える日と、比べる日を、続けた文 */
+const counted = (asked: Preset | Span, now: Date) => {
+  const spans = spansOf(asked, now);
+  return [spans.now, spans.before].map(({ first, last }) => `${first}〜${last}`);
+};
+
+// ---------- 期間 ----------
+
+test("今週・先週・今月・先月は、月曜と 1 日から始まり、終わった日だけを数え、直前の同じ長さの期間と比べる", () => {
+  for (const [asked, now, before] of [
+    ["week", "2026-12-21〜2026-12-22", "2026-12-14〜2026-12-15"],
+    ["last-week", "2026-12-14〜2026-12-20", "2026-12-07〜2026-12-13"],
+    // 今月は 31 日なので、31 日前から、同じ日数だけ
+    ["month", "2026-12-01〜2026-12-22", "2026-10-31〜2026-11-21"],
+    ["last-month", "2026-11-01〜2026-11-30", "2026-10-02〜2026-10-31"],
+  ] as const)
+    assert.deepEqual(counted(asked, NOW), [now, before], asked);
+});
+
+test("日曜は、その週の終わりの日。今週は、月曜から土曜までを数える", () => {
+  const sunday = at("2026-12-27");
+  assert.deepEqual(counted("week", sunday), ["2026-12-21〜2026-12-26", "2026-12-14〜2026-12-19"]);
+  assert.deepEqual(counted("last-week", sunday), ["2026-12-14〜2026-12-20", "2026-12-07〜2026-12-13"]);
+});
+
+test("月曜の今週と、1 日の今月は、数える日が無い。先週と先月は、いつでもすべて終わっている", () => {
+  const monday = at("2026-12-21");
+  assert.deepEqual(counted("week", monday), ["2026-12-21〜2026-12-20", "2026-12-14〜2026-12-13"]);
+  assert.deepEqual(counted("last-week", monday)[0], "2026-12-14〜2026-12-20");
+  const first = at("2026-12-01");
+  assert.deepEqual(counted("month", first), ["2026-12-01〜2026-11-30", "2026-10-31〜2026-10-30"]);
+  assert.deepEqual(counted("last-month", first)[0], "2026-11-01〜2026-11-30");
+});
+
+test("年をまたぐ週・うるう年の 2 月・日本時間の 0 時の前後でも、期間を取り違えない", () => {
+  assert.deepEqual(counted("last-week", at("2027-01-06")), ["2026-12-28〜2027-01-03", "2026-12-21〜2026-12-27"]);
+  assert.deepEqual(counted("last-month", at("2027-01-06")), ["2026-12-01〜2026-12-31", "2026-10-31〜2026-11-30"]);
+  assert.deepEqual(counted("last-month", at("2028-03-01")), ["2028-02-01〜2028-02-29", "2028-01-03〜2028-01-31"]);
+  // UTC では、まだ前の日
+  assert.deepEqual(counted("week", at("2026-12-23", 0, 0))[0], "2026-12-21〜2026-12-22");
+  assert.deepEqual(counted("week", new Date(at("2026-12-23", 0, 0).getTime() - 1))[0], "2026-12-21〜2026-12-21");
+});
+
+test("日付の指定は、選んだ日をそのまま数え、直前の同じ日数と比べる", () => {
+  assert.deepEqual(counted(days("2026-12-22", "2026-12-22"), NOW), [
+    "2026-12-22〜2026-12-22",
+    "2026-12-21〜2026-12-21",
+  ]);
+  assert.deepEqual(counted(days("2026-12-01", "2026-12-10"), NOW), [
+    "2026-12-01〜2026-12-10",
+    "2026-11-21〜2026-11-30",
+  ]);
+});
+
+test("日付の指定は、2026-01-01 から昨日までの、1 日から 366 日まで。誤りは、直す欄に付ける", () => {
+  const RANGE = "2026年1月1日から昨日までの日を選んでください。";
+  const ORDER = "終わりの日は、はじめの日より後の日を選んでください。";
+  const LONG = "期間は、1 年までにしてください。";
+  const later = at("2027-06-01");
+  for (const [first, last, now, errors] of [
+    ["2026-12-22", "2026-12-22", NOW, {}],
+    ["2026-01-01", "2026-12-22", NOW, {}],
+    ["2026-05-01", "2027-05-01", later, {}],
+    ["2026-05-01", "2027-05-02", later, { to: LONG }],
+    ["2026-12-10", "2026-12-09", NOW, { to: ORDER }],
+    ["2025-12-31", "2026-01-10", NOW, { from: RANGE }],
+    ["2026-12-01", "2026-12-23", NOW, { to: RANGE }],
+    // どちらの欄も、1 回で直せるように、いっしょに知らせる
+    ["2026-12-23", "2025-12-31", NOW, { from: RANGE, to: RANGE }],
+    // 366 日を超えても、先に、選べない日を知らせる
+    ["0001-01-01", "2026-12-22", NOW, { from: RANGE }],
+  ] as const)
+    assert.deepEqual(
+      Object.fromEntries(daysErrors(days(first, last), now).map(({ field, message }) => [field, message])),
+      errors,
+      `${first}〜${last}`,
+    );
+});
+
+test("選べる期間は 5 つ。知らない値は、期間ではない", () => {
+  assert.deepEqual(Object.values(PERIODS), ["今週", "先週", "今月", "先月", "日付を選ぶ"]);
+  assert.deepEqual(["week", "last-week", "days", "year", "toString", ""].map(isPeriod), [
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+  ]);
+});
+
+test("期間の文は、今年の日なら年を省き、ほかの年が混ざれば、両方に年を付ける。1 日だけなら、その日", () => {
+  assert.equal(spanText(days("2026-12-14", "2026-12-20"), TODAY), "12月14日（月）〜12月20日（日）");
+  assert.equal(spanText(days("2026-12-22", "2026-12-22"), TODAY), "12月22日（火）");
+  assert.equal(spanText(days("2025-12-31", "2026-01-01"), TODAY), "2025年12月31日（水）〜2026年1月1日（木・祝）");
+  assert.equal(spanText(days("2026-12-28", "2027-01-03"), TODAY), "2026年12月28日（月）〜2027年1月3日（日）");
+});
+
+// ---------- 4 つの数字と、売上の見込み ----------
+
+const LAST_WEEK = days("2026-12-14", "2026-12-20");
+const RECORDED = days("2026-12-10", "2026-12-22");
+/** weekday（0 = 日）の、時台ごとの分 */
+const row = (what: HourCount["what"], weekday: number, at: Record<number, number>): HourCount => ({
+  what,
+  weekday,
+  minutes: Array.from({ length: 24 }, (_, hour) => at[hour] ?? 0),
+});
+const MONDAY = 1;
+const FRIDAY = 5;
+const NONE: Counted = { hours: [], uses: null, events: null };
+const USES = { arrived: 8, noShow: 2, newcomers: 3, sales: 27500 };
+const FULL: Counted = {
+  hours: [
+    row("open", MONDAY, { 10: 60, 11: 60 }),
+    row("used", MONDAY, { 10: 60, 11: 15 }),
+    row("closed", MONDAY, { 11: 30 }),
+  ],
+  uses: USES,
+  events: { people: 7, capacity: 10 },
+};
+const figures = (
+  counts: Counted,
+  { span = LAST_WEEK, recorded = RECORDED }: { span?: Span; recorded?: Span | null } = {},
+) => figuresOf(counts, { span, recorded, today: TODAY });
+/** 値か、出せないわけ */
+const shown = (counts: Counted, over?: Parameters<typeof figures>[1]) =>
+  Object.fromEntries(Object.entries(figures(counts, over)).map(([key, { value, why }]) => [key, value ?? why]));
+
+test("割合は整数にする。稼働率は、使った分を、休業を除いた営業時間で割る", () => {
+  assert.deepEqual(shown(FULL), { usage: 83, filled: 70, newcomers: 3, noShow: 20, sales: 27500 });
+  const rounded = (people: number, capacity: number) => shown({ ...FULL, events: { people, capacity } })["filled"];
+  // 半分は、切り上げる（28.5% を、小数の誤差で 28% にしない）
+  assert.deepEqual([rounded(616, 1000), rounded(574, 1000), rounded(57, 200)], [62, 57, 29]);
+});
+
+test("数が 0 でも、数えられたものは 0 と出す", () => {
+  const counts = {
+    hours: [row("open", MONDAY, { 10: 60 })],
+    uses: { arrived: 1, noShow: 0, newcomers: 0, sales: 0 },
+    events: { people: 0, capacity: 10 },
+  };
+  assert.deepEqual(shown(counts), { usage: 0, filled: 0, newcomers: 0, noShow: 0, sales: 0 });
+});
+
+test("分母が 0 なら、0% でなく、出せないわけを返す", () => {
+  assert.deepEqual(shown(NONE), {
+    usage: "この期間に、コートの営業時間がありません。",
+    filled: "この期間に、イベントがありません。",
+    newcomers: "来た人に「受付」を付けると出ます。",
+    noShow: "「受付」か「来なかった」を付けると出ます。",
+    sales: "この期間に、予約と申し込みがありません。",
+  });
+  // 休業で、すべて閉じた
+  const closed = [row("open", MONDAY, { 10: 60 }), row("closed", MONDAY, { 10: 60 })];
+  assert.equal(shown({ ...FULL, hours: closed })["usage"], "この期間に、コートの営業時間がありません。");
+});
+
+test("受付を付けていない予約だけなら、売上の見込みだけが出る。来なかった人だけなら、はじめての人は出ない", () => {
+  const unmarked = shown({ ...FULL, uses: { arrived: 0, noShow: 0, newcomers: 0, sales: 16000 } });
+  assert.deepEqual(
+    [unmarked["newcomers"], unmarked["noShow"], unmarked["sales"]],
+    ["来た人に「受付」を付けると出ます。", "「受付」か「来なかった」を付けると出ます。", 16000],
+  );
+  const missed = shown({ ...FULL, uses: { arrived: 0, noShow: 2, newcomers: 0, sales: 0 } });
+  assert.deepEqual([missed["newcomers"], missed["noShow"]], ["来た人に「受付」を付けると出ます。", 100]);
+});
+
+test("控えの無い日が 1 日でもあれば、稼働率は出さず、記録のある日を知らせる。はしの日だけ欠けても同じ", () => {
+  const ONLY = "営業時間の記録があるのは、";
+  for (const [recorded, usage] of [
+    [LAST_WEEK, 83],
+    [days("2026-12-15", "2026-12-22"), `${ONLY}12月15日（火）〜12月22日（火）です。`],
+    [days("2026-12-10", "2026-12-19"), `${ONLY}12月10日（木）〜12月19日（土）です。`],
+    [null, "営業時間の記録が、まだありません。毎朝、前の日の分が入ります。"],
+  ] as const) {
+    const { usage: got, ...others } = shown(FULL, { recorded });
+    assert.equal(got, usage);
+    assert.deepEqual(others, { filled: 70, newcomers: 3, noShow: 20, sales: 27500 }, "ほかの数字は、控えによらない");
+  }
+});
+
+test("終わった日が無い期間は、どれも出せない", () => {
+  const why = "終わった日が、まだありません。";
+  const empty = { span: days("2026-12-21", "2026-12-20"), recorded: null };
+  assert.deepEqual(shown(NONE, empty), { usage: why, filled: why, newcomers: why, noShow: why, sales: why });
+});
+
+test("差は、画面に出した整数どうしで出す。同じなら「同じ」、前の期間に無ければ、まだ出せないと書く", () => {
+  assert.equal(comparedText(62, { value: 57 }, "percent"), "前の期間は 57%（+5 ポイント）");
+  assert.equal(comparedText(5, { value: 2 }, "people"), "前の期間は 2 人（+3 人）");
+  assert.equal(comparedText(17, { value: 20 }, "percent"), "前の期間は 20%（-3 ポイント）");
+  assert.equal(comparedText(70, { value: 70 }, "percent"), "前の期間は 70%（同じ）");
+  assert.equal(comparedText(3000, { value: 16000 }, "yen"), "前の期間は 16,000円（-13,000円）");
+  assert.equal(comparedText(0, { value: 0 }, "people"), "前の期間は 0 人（同じ）");
+  assert.equal(comparedText(70, { value: null, why: "x" }, "percent"), "前の期間は、まだ出せません");
+  assert.deepEqual(
+    [figureText(62, "percent"), figureText(5, "people"), figureText(27500, "yen")],
+    ["62%", "5 人", "27,500円"],
+  );
+});
+
+// ---------- 曜日と時間の表 ----------
+
+test("表は、営業した時刻だけの行で、月曜から並び、営業の無いマスは空", () => {
+  const grid = gridOf([
+    row("open", MONDAY, { 9: 30, 10: 60 }),
+    row("used", MONDAY, { 9: 30, 10: 15 }),
+    row("open", 0, { 10: 120, 23: 60 }),
+    row("used", 0, { 10: 60 }),
+    // 休業で、まるごと閉じた時間は、営業していない
+    row("open", FRIDAY, { 10: 60, 20: 60 }),
+    row("closed", FRIDAY, { 10: 60, 20: 60 }),
+  ]);
+  assert.deepEqual(
+    grid.map(({ hour, cells }) => [hour, ...cells.map((cell) => cell?.percent ?? "–")]),
+    [
+      [9, 100, "–", "–", "–", "–", "–", "–"],
+      [10, 25, "–", "–", "–", "–", "–", 50],
+      [23, "–", "–", "–", "–", "–", "–", 0],
+    ],
+  );
+});
+
+test("マスの濃さは 5 段階で、20・40・60・80% から濃くなる", () => {
+  const stepOf = (used: number) =>
+    gridOf([row("open", MONDAY, { 10: 100 }), row("used", MONDAY, { 10: used })])[0]?.cells[0]?.step;
+  assert.deepEqual([0, 19, 20, 39, 40, 59, 60, 79, 80, 100].map(stepOf), [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
+});
+
+// ---------- いちばん見てほしいこと ----------
+
+/** 毎日 start 時から end 時まで（祝日も）借りられるコート */
+const court = (start: number, end: number, types = [1, 2, 3, 4, 5, 6, 7, 8]) => ({
+  rates: [{ days: types, start: start * 60, end: end * 60, prices: { general: { visitor: 1, member: 1 } } }],
+});
+type Asked = Parameters<typeof adviceOf>[0];
+/** 10〜23 時に貸している施設の、先週の hours への案内 */
+const advice = (hours: HourCount[], over: Partial<Asked> & { counts?: Partial<Counted> } = {}) => {
+  const { counts, ...rest } = over;
+  return adviceOf({
+    period: "last-week",
+    span: LAST_WEEK,
+    hours,
+    figures: figures({ ...FULL, hours, ...counts }),
+    courts: [court(10, 23)],
+    now: NOW,
+    ...rest,
+  });
+};
+/** 月曜の 10〜14 時だけを開け、時台ごとに used 分を使った */
+const monday = (...used: number[]) => [
+  row("open", MONDAY, { 10: 100, 11: 100, 12: 100, 13: 100 }),
+  row("used", MONDAY, Object.fromEntries(used.map((minutes, i) => [10 + i, minutes]))),
+];
+
+test("次の手は 1 つ。終わった日が無ければ、1 つ前の期間を見る", () => {
+  const span = days("2026-12-21", "2026-12-20");
+  const none = { span, hours: [], figures: figures(NONE, { span }), courts: [court(10, 23)], now: NOW };
+  assert.deepEqual(adviceOf({ period: "week", ...none }), {
+    text: "今週は、終わった日がまだありません。",
+    label: "先週の数字を見る",
+    to: "/stats?period=last-week",
+  });
+  assert.deepEqual(adviceOf({ period: "month", ...none }), {
+    text: "今月は、終わった日がまだありません。",
+    label: "先月の数字を見る",
+    to: "/stats?period=last-month",
+  });
+});
+
+test("埋まり具合が 50% に届かなければ、空いている時間より先に、いまのイベントを見直す。境は、画面に出す整数で決める", () => {
+  const events = (people: number) => advice(monday(0, 0, 0, 0), { counts: { events: { people, capacity: 1000 } } });
+  assert.deepEqual(events(494), {
+    text: "イベントの埋まり具合が 49% です。これからのイベントの、名前と説明を見直しましょう。",
+    label: "イベントを見る",
+    to: "/events",
+  });
+  // 49.5% は、画面では 50%
+  assert.equal(events(495).label, "この時間でイベントを作る");
+});
+
+test("いちばん空いている、続いた 2 時間を選び、その曜日と時間を入れて、イベントを作る画面へ進む", () => {
+  assert.deepEqual(advice(monday(90, 20, 10, 60)), {
+    text: "月曜の 11〜13 時が、いちばん空いています（稼働率 15%）。",
+    label: "この時間でイベントを作る",
+    to: "/events/new?date=2026-12-28&start=660&end=780",
+  });
+  // 2 時間の合計で比べる。境は、画面に出す整数で決める（49.5% は 50%）
+  assert.match(advice(monday(49, 49, 100, 100)).text, /^月曜の 10〜12 時が.*（稼働率 49%）。$/);
+  assert.equal(advice(monday(50, 49, 100, 100)).label, "台帳を見る");
+});
+
+test("同じ稼働率なら、空きの多い・遅い・月曜に近い所を選ぶ", () => {
+  const textOf = (hours: HourCount[]) => advice(hours).text;
+  const open = (weekday: number, from: number, minutes = 60) =>
+    row("open", weekday, { [from]: minutes, [from + 1]: minutes });
+  assert.match(textOf([open(MONDAY, 10), open(FRIDAY, 10, 120)]), /^金曜の 10〜12 時/, "2 面の空き");
+  assert.match(textOf([open(MONDAY, 10), open(FRIDAY, 19)]), /^金曜の 19〜21 時/, "遅い時刻");
+  assert.match(textOf([open(0, 19), open(FRIDAY, 19), open(2, 19)]), /^火曜の 19〜21 時/, "月曜に近い日");
+});
+
+test("離れた 2 時間と、日をまたぐ 2 時間は、つなげない。1 時間だけの営業しか無ければ、台帳を案内する", () => {
+  const LEDGER = {
+    text: "いま貸している時間に、続けて 2 時間、半分より多く空いている所はありません。先の空きを確かめましょう。",
+    label: "台帳を見る",
+    to: "/schedule",
+  };
+  const always = { courts: [court(0, 24)] };
+  assert.deepEqual(advice([row("open", MONDAY, { 10: 60, 12: 60 })], always), LEDGER);
+  assert.deepEqual(advice([row("open", MONDAY, { 23: 60 }), row("open", 2, { 0: 60 })], always), LEDGER);
+  assert.match(advice([row("open", MONDAY, { 22: 60, 23: 60 })], always).to, /&start=1320&end=1440$/);
+  assert.match(advice([row("open", MONDAY, { 0: 60, 1: 60 })], always).to, /&start=0&end=120$/);
+});
+
+test("いちばん空いていても、いまの料金表で 2 時間続けて借りられない所は勧めず、次に空いている所にする", () => {
+  const hours = [
+    row("open", MONDAY, { 9: 30, 10: 60, 11: 60 }),
+    row("used", MONDAY, { 10: 6, 11: 12 }),
+    row("open", FRIDAY, { 19: 60, 20: 60 }),
+    row("used", FRIDAY, { 19: 24, 20: 24 }),
+  ];
+  const to = (courts: Asked["courts"]) => advice(hours, { courts }).to;
+  assert.equal(to([court(9, 23)]), "/events/new?date=2026-12-28&start=540&end=660");
+  assert.equal(to([court(9.5, 23)]), "/events/new?date=2026-12-28&start=600&end=720", "9:30 に開く日の 9 時");
+  assert.equal(to([court(10, 23, [5])]), "/events/new?date=2026-12-25&start=1140&end=1260", "もう貸していない曜日");
+  assert.equal(to([court(10, 11), court(11, 12)]), "/schedule", "1 つのコートで、続けて借りられない");
+  assert.equal(to([court(19, 20.5)]), "/schedule", "2 時間めの途中で閉まる");
+  assert.equal(to([{ rates: [] }]), "/schedule", "隠したコート");
+  // 続いた 2 つの料金は、1 つの営業時間
+  assert.match(to([{ rates: [court(9, 10).rates, court(10, 23).rates].flat() }]), /&start=540&end=660$/);
+  // 元日（金曜）は祝日で休み
+  const newYear = { now: at("2026-12-29"), courts: [court(19, 23, [1, 2, 3, 4, 5, 6, 7])] };
+  assert.equal(advice(hours.slice(2), newYear).to, "/schedule");
+});
+
+test("日付は、明日からの 7 日のうちの、その曜日。今日と同じ曜日なら、1 週間後", () => {
+  const dateOn = (weekday: number) => /date=([\d-]+)/.exec(advice([row("open", weekday, { 19: 60, 20: 60 })]).to)?.[1];
+  // 水曜から見て、日・月・火・水・木・金・土
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6].map(dateOn),
+    [4, 5, 6, 7, 1, 2, 3].map((n) => addDays(TODAY, n)),
+  );
+});
+
+test("稼働率を出せなければ、受付を付けることか、台帳を案内する", () => {
+  const unrecorded = (counts: Counted) =>
+    adviceOf({
+      period: "last-week",
+      span: LAST_WEEK,
+      hours: counts.hours,
+      figures: figures(counts, { recorded: null }),
+      courts: [court(10, 23)],
+      now: NOW,
+    });
+  assert.deepEqual(unrecorded({ ...FULL, uses: null }), {
+    text: "来た人に「受付」を付けると、はじめての人と、来なかった割合が出ます。",
+    label: "今日の受付を開く",
+    to: "",
+  });
+  assert.deepEqual(unrecorded(FULL), {
+    text: "この期間の混み具合は、まだ出せません。先の空きは、台帳で確かめられます。",
+    label: "台帳を見る",
+    to: "/schedule",
+  });
+});
