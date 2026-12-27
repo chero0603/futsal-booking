@@ -11,13 +11,17 @@ import {
   answerAs,
   comeBack,
   IPHONE,
+  lastCode,
   MINUTE,
+  pressLeave,
   rows,
   screen,
+  sentBy,
   signedIn,
   signIn,
   startAt,
   table,
+  TARO,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 import { type App, startApp } from "./app.ts";
@@ -417,7 +421,7 @@ test("退会: 会員の情報をすべて消し、ログインと端末の Cooki
   assert.ok(keptOf(page.text));
   assert.equal(keptOf(page.text), keptOf((await tab.get("/help/delete-account")).text));
   assert.doesNotMatch(page.text, /だけが残/);
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   for (const table of ["user", "session", "account", "passkey", "knownDevice"])
     assert.deepEqual(rows(app, table, "id"), [], table);
   assert.deepEqual(
@@ -434,12 +438,12 @@ test("退会の途中で失敗したら、何も変わらず、やり直せる",
   // 会員を消すところと、記録を残すところと、完了のメールを入れるところの、どこで失敗しても同じ
   for (const at of ['DELETE ON "user"', 'INSERT ON "auditLog"', 'INSERT ON "mailOutbox"']) {
     app.db.exec(`CREATE TRIGGER "broken" BEFORE ${at} BEGIN SELECT RAISE(ABORT, '障害'); END`);
-    assert.equal((await tab.post("/account/delete")).status, 500, at);
+    assert.equal((await pressLeave(tab)).status, 500, at);
     await app.settle();
     assert.deepEqual(kept(), before, at);
     app.db.exec('DROP TRIGGER "broken"');
   }
-  assert.equal((await tab.post("/account/delete")).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   await app.settle();
   assert.deepEqual(
     app.mails().map(({ to, subject }) => [to, subject]),
@@ -465,19 +469,9 @@ async function booker(t: TestContext) {
     t.mock.timers.setTime(now.getTime());
     await signIn(app, tab);
   };
-  /** 画面で見せた内容のまま、確定する */
-  const confirm = async () => tab.post(LEAVE, { terms: termsOf((await tab.get(LEAVE)).text) });
+  const confirm = () => pressLeave(tab);
   return { app, tab, reserve, moveTo, confirm };
 }
-
-/** 退会の画面のフォームが、押したときに送る値 */
-const sentBy = (html: string) =>
-  Object.fromEntries(
-    [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(([, name = "", value = ""]) => [
-      name,
-      value.replaceAll("&quot;", '"'),
-    ]),
-  );
 
 for (const count of [0, 2])
   test(`退会: 続けて 2 回押して、要求がどこで重なっても、どちらも、退会したと案内する。取り消しもメールも記録も 1 回だけ（残っている予約 ${count} 件）`, async (t) => {
@@ -528,9 +522,8 @@ for (const count of [0, 2])
     assert.deepEqual(rows(app, "user", "id"), []);
   });
 
-test("退会: 退会していない会員の番号を送っても、退会したとは案内しない。ほかの会員でログインしていれば、その会員の退会の画面のまま", async (t) => {
-  const { app, tab, reserve } = await booker(t);
-  await reserve(19, 21);
+test("退会: ログインしていない人が、退会していない会員の番号を送っても、退会したとは案内しない", async (t) => {
+  const { app } = await booker(t);
   addMember(app, { id: "u2", email: "jiro@example.jp", phoneNumber: null });
   const jiro = app.browser();
   await signIn(app, jiro, "jiro@example.jp");
@@ -539,10 +532,131 @@ test("退会: 退会していない会員の番号を送っても、退会した
   assert.equal((await jiro.post(LEAVE, sent)).location, "/login?done=deleted");
   assert.equal((await app.browser().post(LEAVE, sent)).location, "/login?done=deleted");
   for (const values of [{}, { terms: "" }]) assert.equal((await app.browser().post(LEAVE, values)).location, "/login");
-  // 会員 u1 は、予約が残っているので、内容を確かめてから
-  const other = await tab.post(LEAVE, sent);
-  assert.deepEqual([other.status, screen(other).heading], [400, "退会する"]);
   assert.deepEqual(rows(app, "user", "id"), [["u1"]]);
+});
+
+// ---------- 退会の画面を開いたまま、同じブラウザで別の会員がログインしたとき（#177） ----------
+
+const JIRO = "jiro@example.jp";
+/** 会員が替わったので、退会せずに見せ直す画面 */
+const SWITCHED = `${LEAVE}?switched=1`;
+const SWITCHED_NOTICE =
+  "error: 画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまログインしている方をマイページで確かめて、その方のまま続けるときだけ、もう一度押してください。";
+
+/**
+ * 会員 u1 が開いた退会の画面を残したまま、同じブラウザで、会員 u2 がログインしたところ（logsOut は、その前にログアウトしたか）。
+ * booked の会員には、これからの予約が 1 件ずつある。sent は、残っている画面のボタンを押したときに送る値
+ */
+async function switched(
+  t: TestContext,
+  { booked = [], logsOut = true }: { booked?: string[]; logsOut?: boolean } = {},
+) {
+  const app = umi(t);
+  addMember(app);
+  addOther(app);
+  for (const [i, email] of [TARO, JIRO].entries())
+    if (booked.includes(email))
+      assert.ok(await enter(app, 10 + i, 11 + i, { customer: { name: "お客さん", phone: "09011112222", email } }));
+  const tab = app.browser();
+  await signIn(app, tab);
+  const sent = sentBy((await tab.get(LEAVE)).text);
+  if (logsOut) await tab.post("/logout");
+  await signIn(app, tab, JIRO);
+  await app.settle();
+  /** 残っている会員・ログイン・予約と、操作の記録・送ったメール */
+  const kept = () => [
+    ...["user", "session", "booking", "auditLog", "mailOutbox"].map((name) => rows(app, name, "id", "status")),
+    rows(app, "customer", "name", "email"),
+    app.mails(),
+  ];
+  return { app, tab, sent, kept };
+}
+/** 退会の画面に並ぶ予約 */
+const leaving = (html: string) => names(html, /<li><div>(.*?)<\/div><\/li>/gs).map(plain);
+const JIRO_BOOKED = "2026年12月25日（金） 11:00〜12:00 うみ・Aコート キャンセル料：かかりません";
+
+for (const [who, booked] of [
+  ["どちらにも予約が無い", []],
+  ["前の会員だけに予約がある", [TARO]],
+  ["後の会員だけに予約がある", [JIRO]],
+  ["どちらにも予約がある", [TARO, JIRO]],
+] as const)
+  for (const logsOut of [true, false])
+    test(`退会の画面を開いたまま、${logsOut ? "ログアウトして、" : ""}別の会員がログインした後に、残っていた画面で押すと、何も消さずに、いまの会員の退会の画面を見せ直す（${who}）`, async (t) => {
+      const { app, tab, sent, kept } = await switched(t, { booked: [...booked], logsOut });
+      const before = kept();
+      assert.equal((await tab.post(LEAVE, sent)).location, SWITCHED);
+      const page = await tab.get(SWITCHED);
+      await app.settle();
+      assert.deepEqual(kept(), before);
+      const { status, heading, notices, actions } = screen(page);
+      const hasBooking = booked.some((email) => email === JIRO);
+      assert.deepEqual([status, heading, notices], [200, "退会する", [SWITCHED_NOTICE]]);
+      assert.deepEqual(leaving(page.text), hasBooking ? [JIRO_BOOKED] : [], "いまの会員の予約だけ");
+      assert.deepEqual(actions, [`${LEAVE} ${hasBooking ? "すべて取り消して退会する" : "退会する"}`]);
+      // 見せ直した画面で押せば、いまの会員が退会する
+      assert.equal((await tab.post(LEAVE, sentBy(page.text))).location, "/login?done=deleted");
+      assert.deepEqual(rows(app, "user", "id"), [["u1"]]);
+      const statuses = rows(app, "booking", "status").flat();
+      assert.deepEqual(
+        statuses,
+        booked.map((email) => (email === JIRO ? "canceled" : "booked")),
+        "前の会員の予約は残る",
+      );
+    });
+
+test("別の会員がログインして 10 分たった後に、残っていた退会の画面で押すと、本人確認の後も、何も消さずに、いまの会員の退会の画面を見せ直す", async (t) => {
+  const { app, tab, sent } = await switched(t, { booked: [JIRO] });
+  t.mock.timers.tick(10 * MINUTE);
+  assert.equal((await tab.post(LEAVE, sent)).location, SWITCHED);
+  assert.equal((await tab.get(SWITCHED)).location, "/reauth");
+  assert.match((await tab.get("/reauth")).text, /<p>「退会」の前に/);
+  await tab.post("/reauth/email");
+  assert.equal(app.mails().at(-1)?.to, JIRO);
+  assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
+  assert.equal((await tab.get("/reauth/done")).location, SWITCHED);
+  const page = await tab.get(SWITCHED);
+  assert.deepEqual([screen(page).notices, leaving(page.text)], [[SWITCHED_NOTICE], [JIRO_BOOKED]]);
+  // 本人確認を終えてから、残っていた画面で押しても同じ
+  assert.equal((await tab.post(LEAVE, sent)).location, SWITCHED);
+  assert.deepEqual(rows(app, "user", "id"), [["u1"], ["u2"]]);
+  assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
+});
+
+test("退会: ログイン中の会員のものでない番号は、いる会員・退会した会員・いない会員のどれでも、無くても、形が違っても、同じ応答で、何も消さない", async (t) => {
+  const { app, tab, sent, kept } = await switched(t);
+  /** 押した応答と、その後に開く画面 */
+  const answer = async (send: () => ReturnType<typeof tab.post>) => {
+    const before = kept();
+    const { headers, ...pressed } = await send();
+    const { text } = await tab.get(pressed.location ?? assert.fail("画面を見せ直さない"));
+    await app.settle();
+    assert.deepEqual(kept(), before);
+    return { ...pressed, cookies: headers.getSetCookie(), text };
+  };
+  const present = await answer(() => tab.post(LEAVE, sent));
+  assert.deepEqual([present.status, present.location, present.cookies], [302, SWITCHED, []]);
+  // 前の会員が、ほかの端末で退会した
+  const phone = app.browser();
+  t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ
+  await signIn(app, phone);
+  assert.equal((await pressLeave(phone)).location, "/login?done=deleted");
+  await app.settle();
+  assert.deepEqual(rows(app, "user", "id"), [["u2"]]);
+  const { member: _, ...unnamed } = sent;
+  for (const [name, send] of [
+    ["退会した会員", () => tab.post(LEAVE, sent)],
+    ["いない会員", () => tab.post(LEAVE, { ...sent, member: "nobody" })],
+    ["番号が無い", () => tab.post(LEAVE, unnamed)],
+    ["何も送らない", () => tab.post(LEAVE)],
+    ["空", () => tab.post(LEAVE, { ...sent, member: "" })],
+    ["空白つき", () => tab.post(LEAVE, { ...sent, member: " u2" })],
+    ["大文字", () => tab.post(LEAVE, { ...sent, member: "U2" })],
+    ["ファイル", () => tab.upload(LEAVE, { ...sent, member: new Blob(["u2"]) })],
+    ["JSON", () => tab.json(LEAVE, { ...sent, member: "u2" })],
+  ] as const)
+    assert.deepEqual(await answer(send), present, name);
+  assert.deepEqual(rows(app, "user", "id"), [["u2"]]);
 });
 
 test("退会の画面を見せた後に、キャンセル料か予約が変わるか、予約が増えるか始まったら、退会せずに、新しい内容を見せ直す", async (t) => {
@@ -552,7 +666,7 @@ test("退会の画面を見せた後に、キャンセル料か予約が変わ�
   const refuse = async (why: string, terms: string, shown: string[], total: string) => {
     const kept = () => ["user", "session", "booking", "auditLog"].map((name) => rows(app, name, "id", "status"));
     const before = kept();
-    const page = await tab.post(LEAVE, { terms });
+    const page = await tab.post(LEAVE, { terms, member: "u1" });
     assert.deepEqual(
       [page.status, screen(page).heading, screen(page).notices],
       [400, "退会する", ["error: 予約の内容かキャンセル料が変わりました。確かめて、もう一度押してください。"]],
@@ -693,6 +807,7 @@ test("10 分を過ぎた重要な操作は、開いても送っても本人確�
   addAccount(app, "line");
   addPasskey(app, "p1");
   t.mock.timers.setTime(T0 + 10 * MINUTE);
+  const post = (path: string) => tab.post(path, { member: "u1" }); // 退会は、画面を開いた会員の番号も送る
   for (const [path, purpose, posts] of [
     ["/link/line", "LINEの登録", true],
     ["/link/google", "Googleの登録", true],
@@ -703,7 +818,7 @@ test("10 分を過ぎた重要な操作は、開いても送っても本人確�
     ["/mypage?edit=customer#customer", "お客様情報の変更", false],
     ["/email/change", "メールアドレスの登録・変更", true],
   ] as const) {
-    for (const send of posts ? ([tab.get, tab.post] as const) : [tab.get]) {
+    for (const send of posts ? ([tab.get, post] as const) : [tab.get]) {
       tab.cookies.delete("reauth_intent");
       assert.equal((await send(path)).location, "/reauth", path);
       assert.match((await tab.get("/reauth")).text, new RegExp(`<p>「${purpose}」の前に`), path);
@@ -830,7 +945,7 @@ test("退会の案内から、ブラウザだけで退会を終えられる。�
   assert.equal((await signIn(app, tab)).location, "/mypage");
   assert.equal(smallLinks((await tab.get("/mypage")).text).at(-1), "/account/delete 退会する");
   assert.equal(screen(await tab.get(LEAVE)).heading, "退会する");
-  assert.equal((await tab.post(LEAVE)).location, "/login?done=deleted");
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "user", "id"), []);
 });
 
