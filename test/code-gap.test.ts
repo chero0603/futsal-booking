@@ -36,15 +36,17 @@ async function people(t: TestContext, over: Parameters<typeof addOther>[1] = {})
   return { app, tab, at, reset };
 }
 
-/** ログインのコードと、メールアドレスの変更のコード。send は email に送り、use は code を入れて、進んだ先を返す */
+/** ログインのコードと、メールアドレスの変更のコード（会員 u1）。send は email に送り、resend は送り直し、use は code を入れて、進んだ先を返す */
 const KINDS = {
   login: {
     send: (tab: Tab, email: string) => tab.post("/login/email", { email }),
+    resend: (tab: Tab) => tab.post("/login/email/resend"),
     use: (tab: Tab, otp: string) => tab.post("/login/email/verify", { otp }),
   },
   change: {
-    send: (tab: Tab, email: string) => tab.post("/email/change", { email }),
-    use: (tab: Tab, otp: string) => tab.post("/email/change/verify", { otp }),
+    send: (tab: Tab, email: string) => tab.post("/email/change", { member: "u1", email }),
+    resend: (tab: Tab) => tab.post("/email/change/resend", { member: "u1" }),
+    use: (tab: Tab, otp: string) => tab.post("/email/change/verify", { member: "u1", otp }),
   },
 } as const;
 type Kind = keyof typeof KINDS;
@@ -122,7 +124,7 @@ for (const kind of ["login", "change"] as const)
       app.hook.before = async () => {
         if (count++ === place) await use(mine, wrongCode(app));
       };
-      const res = await mine.post(kind === "change" ? "/email/change/resend" : "/login/email/resend");
+      const res = await KINDS[kind].resend(mine);
       app.hook.before = () => {};
       isHit = count > place;
       assert.deepEqual(screen(res).notices, ["info: コードを再送しました。"], String(place));
@@ -222,7 +224,7 @@ test("メールアドレスの変更: ほかの会員のアドレスを入れて
         step === "open"
           ? await tab.get("/email/change/code")
           : step === "resend"
-            ? await tab.post("/email/change/resend")
+            ? await KINDS.change.resend(tab)
             : await KINDS.change.use(tab, "000000"),
       );
     return pages.map((res) => ({

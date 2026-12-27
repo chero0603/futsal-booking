@@ -89,7 +89,7 @@ export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
   return tab.post(`/login/email/verify${next}`, { otp: lastCode(app) });
 }
 
-/** 退会の画面（html）のフォームが、押したときに送る値（見せた内容と、開いた会員の番号） */
+/** 画面（html）のフォームが、見えている欄のほかに送る値（見せた内容と、開いた人の印） */
 export const sentBy = (html: string) =>
   Object.fromEntries(
     [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(([, name = "", value = ""]) => [
@@ -295,7 +295,7 @@ export function button(tab: Tab, html: string, label: string, target = "") {
   for (const [, action = "", body = ""] of all(html, /<form method="post" action="([^"]*)"[^>]*>(.*?)<\/form>/gs)) {
     const buttons = all(body, /<button type="submit"(?: name="(\w+)" value="([^"]*)")?[^>]*>(.*?)<\/button>/g);
     const [, name, value = ""] = buttons.find((m) => text(m[3] ?? "") === label && action.startsWith(target)) ?? [];
-    if (name) return () => tab.post(action, { [name]: text(value) });
+    if (name) return () => tab.post(action, { ...sentBy(body), [name]: text(value) });
   }
   return assert.fail(`「${label}」が無い`);
 }

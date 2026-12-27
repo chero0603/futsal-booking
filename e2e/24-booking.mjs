@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
-import { openPage, openPasskeyBrowser } from "./browser.mjs";
+import { handedOver, handOver, openPage, openPasskeyBrowser } from "./browser.mjs";
 import { addFacility, becomes, fullDate, heading, KINDS, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, log, one, q, resetThrottle, throttleKey, userId } from "./harness.mjs";
 import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
@@ -164,9 +164,7 @@ await step("確かめている間に埋まると、「先に予約が入りま�
   await member.signUpByEmail(MEMBER, "はとば");
   await phone.goto(B + path("C", 12, 13));
   // 名前と電話番号を確かめている間に、ほかの会員が、同じコートの 12〜14 時を予約した
-  const other = path("C", 12, 14);
-  const [, terms] = /name="terms" value="([^"]*)"/.exec((await member.get(other)).text);
-  const booked = await member.post(other, { name: "佐藤 次郎", phone: "09033330002", teamName: "", terms });
+  const booked = await member.submit(path("C", 12, 14), { name: "佐藤 次郎", phone: "09033330002", teamName: "" });
   assert.match(booked.location, /^\/f\/irie\/booked\//);
   await press(phone, "予約を確定する");
   const alert = phone.getByRole("alert");
@@ -191,6 +189,39 @@ await step("共用の端末で「この端末での確認を終える」を押�
   await phone.goto(B + book);
   await identify(book);
 });
+
+await step(
+  "確かめる画面を開いたまま、ほかのタブで使う人が替わったら、確定しない。前の人の名前と電話番号は残さずに、いまの人の画面を見せる",
+  async () => {
+    const book = path("B", 10, 11);
+    const first = new Client(UA.iphone);
+    plantSignUp(first, { email: "irie-first@example.com" });
+    const page = await openPage(browser, PHONE, first);
+    await page.goto(B + book);
+    await page.fill("#name", "先野 太郎");
+    await page.fill("#phone", "090-3333-0011");
+    await page.fill("#teamName", "さきのFC");
+    await handOver(page, "irie-second@example.com");
+    await press(page, "予約を確定する");
+    await page.waitForURL(`${B}${book}&switched=1`);
+    assert.equal(await textOf(page.getByRole("alert")), handedOver("ir*********@example.com"));
+    for (const id of ["#name", "#phone", "#teamName"]) assert.equal(await page.inputValue(id), "", id);
+    assert.doesNotMatch(await page.content(), /先野|0011|さきの|irie-(first|second)/);
+    const customers = q(
+      `SELECT "name" FROM "customer" WHERE "email" LIKE 'irie-%nd@example.com' OR "name" = '先野 太郎'`,
+    );
+    assert.deepEqual(customers, []);
+
+    // いまの人の名前と電話番号を入れて、もう一度押せば、いまの人の予約になる
+    await page.fill("#name", "後藤 花子");
+    await page.fill("#phone", "090-3333-0012");
+    await press(page, "予約を確定する");
+    await heading(page, "予約できました");
+    const { name, email } = one(`SELECT "name", "email" FROM "customer" WHERE "phone" = '09033330012'`);
+    assert.deepEqual([name, email], ["後藤 花子", "irie-second@example.com"]);
+    await page.context().close();
+  },
+);
 
 await step(
   "確かめた状態は 1 時間で切れ、もう一度確かめるまで、予約することも、自分の予約を見ることもできない",
@@ -350,7 +381,8 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     const area = (await visitor.post("/signup/verify", { otp: code })).location;
     assert.equal(area, `/mypage/area?done=registered&${nextOf(BOOK)}`);
     assert.ok((await visitor.get(area)).text.includes(`href="${BOOK.replaceAll("&", "&amp;")}">あとで決める</a>`));
-    assert.equal((await visitor.post(area, { area: "13108" })).location, BOOK);
+    const member = userId(address); // 画面を開いた会員の番号は、画面のフォームが一緒に送る
+    assert.equal((await visitor.post(area, { member, area: "13108" })).location, BOOK);
     assert.match((await visitor.get(BOOK)).text, /確かめて、確定する/);
   }
 });

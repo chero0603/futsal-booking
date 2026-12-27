@@ -5,9 +5,9 @@ import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
-import { addMember, signIn, type Tab } from "./flows.ts";
+import { addMember, sentBy, signIn, type Tab } from "./flows.ts";
 import { names, plain } from "./ledger.ts";
-import { termsOf, umi } from "./reserve.ts";
+import { umi } from "./reserve.ts";
 
 export const PRICES = { general: { visitor: 1500, member: 1300 }, student: { visitor: 1000, member: 700 } };
 export type Over = Parameters<typeof event>[0];
@@ -38,11 +38,11 @@ const confirmOf =
 export const entryOf = confirmOf("entry");
 /** counts の人数で、キャンセル待ちに登録する画面の URL */
 export const waitOf = confirmOf("wait");
-export const NAMES = { name: "山田 太郎", phone: "090-1111-2222" };
+/** 会員 u1 の、申し込む画面と待つ画面から送る値（ほかの人の画面なら、member に、その画面の印（sentBy）を入れる） */
+export const NAMES = { name: "山田 太郎", phone: "090-1111-2222", member: "u1" };
 /** 申し込む画面を開いて、そのまま申し込み、申し込んだ後の画面のパスを返す */
 export async function enter(tab: Tab, url: string, over: Record<string, string> = {}) {
-  const terms = termsOf((await tab.get(url)).text);
-  const { location } = await tab.post(url, { ...NAMES, terms, ...over });
+  const { location } = await tab.post(url, { ...NAMES, ...sentBy((await tab.get(url)).text), ...over });
   assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
   return location ?? "";
 }

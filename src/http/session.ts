@@ -70,11 +70,11 @@ type Intent = z.infer<typeof intentSchema>;
 
 /** 戻り先として受け付けるパス（オープンリダイレクト防止） */
 const RETURN_PATHS = [
-  /^\/link\/(line|google)$/,
-  /^\/unlink\/(line|google)$/,
-  /^\/passkeys\/add$/,
+  /^\/link\/(line|google)(\?switched=1)?$/,
+  /^\/unlink\/(line|google)(\?switched=1)?$/,
+  /^\/passkeys\/add(\?switched=1)?$/,
   /^\/passkeys\/[A-Za-z0-9_-]+\/delete$/,
-  /^\/email\/change$/,
+  /^\/email\/change(\?switched=1)?$/,
   /^\/mypage\?edit=customer#customer$/,
   /^\/account\/delete(\?switched=1)?$/,
 ];

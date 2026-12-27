@@ -3,7 +3,7 @@ import { errorSummary, textField } from "../../http/views/fields.ts";
 import { type FieldError, FIELDS, type FieldSpec } from "../../http/fields.ts";
 import { html } from "hono/html";
 import { iconImage } from "../../http/views/icon.ts";
-import { alert, type Html, postButton } from "../../http/views/layout.ts";
+import { alert, type Html, memberButton, openedBy, postButton } from "../../http/views/layout.ts";
 import { ABOUT_DELETION, HOME_AREA_NOTE } from "../../http/views/pages.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Push, pushButton } from "../../http/views/push.ts";
@@ -20,6 +20,8 @@ type NewDeviceRow = { label: string; when: string };
 type HistoryRow = { action: string; when: string; device: string };
 
 export type MypageView = {
+  /** 画面を開いた会員の番号（会員の情報を変えるボタンと、一緒に送る） */
+  member: string;
   /** アイコンの画像のキー。未設定なら null（人の形の既定のアイコンを出す） */
   iconKey: string | null;
   username: string;
@@ -64,7 +66,7 @@ ${
 <h2>新しい端末からのログイン</h2>
 <ul>${v.newDevices.map((d) => html`<li>${d.when}　${d.label}</li>`)}</ul>
 <p>心当たりがなければ「ほかの端末をログアウト」を押し、LINE・Googleのパスワードも変更してください。</p>
-${postButton("/sessions/revoke-others", "ほかの端末をログアウト", "btn btn-danger")}
+${memberButton("/sessions/revoke-others", "ほかの端末をログアウト", v.member, "btn btn-danger")}
 </section>`
     : ""
 }
@@ -103,7 +105,7 @@ ${v.sessions.map(
     html`<li><div><strong>${s.label}</strong>${s.current ? html`<span class="tag">この端末</span>` : ""}<br><span class="sub">最終利用 ${s.lastUsed}</span></div></li>`,
 )}
 </ul>
-${v.sessions.length > 1 ? postButton("/sessions/revoke-others", "ほかの端末をログアウト", "btn btn-plain") : ""}
+${v.sessions.length > 1 ? memberButton("/sessions/revoke-others", "ほかの端末をログアウト", v.member, "btn btn-plain") : ""}
 </section>
 
 <section id="history">
@@ -136,7 +138,7 @@ function profileSection(v: MypageView): Html {
 <h2>公開プロフィール</h2>
 <details${v.edit ? html` open` : ""}>
 <summary class="profile-row">${iconImage(v.iconKey, 64)}<strong>${v.username}</strong><span class="btn btn-small">編集</span></summary>
-<form method="post" action="/mypage/public-profile" class="stack editor" enctype="multipart/form-data" novalidate data-icon-form data-current="${v.username}">
+<form method="post" action="/mypage/public-profile" class="stack editor" enctype="multipart/form-data" novalidate data-icon-form data-current="${v.username}">${openedBy(v.member)}
 <p class="hint">マイページに出る名前とアイコンです。</p>
 ${errorSummary(v.edit?.errors ?? [])}
 ${publicFields({ username: v.edit?.username ?? v.username, iconKey: v.iconKey, errors: v.edit?.errors ?? [] })}
@@ -207,7 +209,9 @@ ${pushButton(action)}`
 </section>`;
 
 type AreaView = {
-  error: string | undefined;
+  error: string | null;
+  /** 画面を開いた会員の番号（ボタンと、一緒に送る） */
+  member: string;
   notice: string | null;
   /** いまの地域（例: 東京都江東区）。登録していなければ undefined */
   home: string | undefined;
@@ -221,9 +225,9 @@ type AreaView = {
 };
 
 /** いまの地域と「消す」 */
-const currentArea = (home: string | undefined) => html`<ul class="rows">
+const currentArea = ({ home, member }: AreaView) => html`<ul class="rows">
 <li><div><strong>${home ?? UNSET}</strong><br><span class="sub">いまの地域</span></div>
-${home ? postButton("/mypage/area/delete", "消す", "btn btn-small") : ""}</li>
+${home ? memberButton("/mypage/area/delete", "消す", member, "btn btn-small") : ""}</li>
 </ul>`;
 
 /** お住まいの地域を選ぶ画面。都道府県を選んでから、市区町村か、都道府県までを選ぶ */
@@ -231,12 +235,12 @@ export const areaBody = (v: AreaView): Html => html`
 <h1>お住まいの地域（任意）</h1>
 ${alert(v.error)}${alert(v.notice, "info")}
 <p>${HOME_AREA_NOTE}</p>
-${v.later ? html`<a class="btn btn-plain" href="${v.later}">あとで決める</a>` : currentArea(v.home)}
+${v.later ? html`<a class="btn btn-plain" href="${v.later}">あとで決める</a>` : currentArea(v)}
 ${
   v.prefecture
     ? html`<section>
 <h2>${v.prefecture.name}</h2>
-<form method="post" action="${v.action}">
+<form method="post" action="${v.action}">${openedBy(v.member)}
 <button type="submit" class="btn btn-line" name="area" value="${v.prefecture.code}">${v.prefecture.name}だけを登録する</button>
 <h3>市区町村まで登録する</h3>
 <ul class="picks">${v.prefecture.cities.map(

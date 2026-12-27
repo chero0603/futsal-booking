@@ -8,19 +8,33 @@ import type { C } from "../../http/context.ts";
 import { type Facility, guestOf, memberOf, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
+import { isOtherVisitor, markOf, switchedTo, switchedVisitorNotice } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { clientIp } from "../../http/send-code.ts";
 import { withNext } from "../../http/session.ts";
 import { messageBody } from "../../http/views/pages.ts";
 import { connectionLimitText } from "./views.ts";
 
-/** 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限 */
-export type Applicant = Visitor & { member: Awaited<ReturnType<typeof memberOf>> };
-/** 本人を確かめていなければ、確かめた後に、この画面（path）へ戻ってもらう。この施設で予約できない人には、そう知らせる */
+/**
+ * 予約する本人。member は、施設のメンバーなら、施設に登録してある名前・電話番号・期限。mark は、画面を開いた人として、フォームに入れる印、
+ * switched は、使う人が替わったので見せ直したときの知らせ
+ */
+export type Applicant = Visitor & {
+  member: Awaited<ReturnType<typeof memberOf>>;
+  mark: string;
+  switched: string | null;
+};
+/**
+ * 本人を確かめていなければ、確かめた後に、この画面（path）へ戻ってもらう。この施設で予約できない人には、そう知らせる。画面を開いた後に、
+ * 使う人が替わっていれば、送られた名前や電話番号（前の人のもの）を使わずに、いまの人の画面を開き直す
+ */
 export async function applicantOf(c: C, facility: Facility, path: string): Promise<Applicant | Response> {
   if (!facility.bookable) return reviewOnlyPage(c);
   const who = await visitorOf(c);
-  return who ? { ...who, member: await memberOf(c, facility, who) } : c.redirect(withNext("/login", path));
+  if (!who) return c.redirect(withNext("/login", path));
+  if (c.req.method === "POST" && (await isOtherVisitor(c, who))) return c.redirect(switchedTo(path));
+  const member = await memberOf(c, facility, who);
+  return { ...who, member, mark: await markOf(c, who), switched: switchedVisitorNotice(c, who) };
 }
 
 /** 名前と電話番号の欄。メンバーなら、施設に登録してあるものを使い、送られたものは使わない */
@@ -45,6 +59,8 @@ export const contactOf = (
   { values, errors = [], notice = null }: Filled,
 ) => ({
   guest: guestOf(who, path),
+  mark: who.mark,
+  switched: who.switched,
   isMember: who.member !== null,
   phone: facility.phone,
   action: path,

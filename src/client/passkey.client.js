@@ -3,13 +3,16 @@
   const supported = typeof globalThis.PublicKeyCredential === "function" && !!navigator.credentials;
   // サービス管理者・施設のスタッフの画面は、会員と別の API を使う（data-api）
   const base = document.querySelector("[data-passkey][data-api]")?.dataset.api ?? "/api/auth";
+  // 会員の登録の画面は、画面を開いた会員の番号を一緒に送る（src/infra/auth.ts が、ログイン中の会員と比べる）
+  const member = document.querySelector("[data-passkey][data-member]")?.dataset.member;
+  const opener = member ? { "x-opened-by": member } : {};
 
   /** Better Auth の API を呼ぶ。body があれば送る。失敗したら、状態コード（status）とエラーのコード（code）を付けて投げる */
   async function api(path, body) {
-    const res = await fetch(
-      base + path,
-      body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
-    );
+    const res = await fetch(base + path, {
+      headers: { ...opener, ...(body && { "content-type": "application/json" }) },
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+    });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw Object.assign(new Error(), { status: res.status, code: data?.code });
     return data;
@@ -106,6 +109,8 @@
       } catch (err) {
         // 利用を停止した会員は、ほかのログイン方法と同じ案内（ログイン画面）へ
         if (err.code === "BANNED_USER") return location.assign("/login?error=BANNED_USER");
+        // 画面を開いた後に、別の会員がログインしていたら、その会員の画面を見せ直す（src/http/opened-by.ts の switchedTo と同じ URL）
+        if (err.code === "MEMBER_SWITCHED") return location.assign(location.pathname + "?switched=1");
         status.textContent = message(err, mode, failed);
         status.hidden = false;
         button.disabled = false;

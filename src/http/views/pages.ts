@@ -2,7 +2,8 @@
 import { html } from "hono/html";
 import { CODE_LENGTH, type FieldError, type FieldSpec, FIELDS } from "../fields.ts";
 import { errorSummary, textField } from "./fields.ts";
-import { alert, mailHelp, postButton, resendButton, type Html } from "./layout.ts";
+import { iconImage } from "./icon.ts";
+import { alert, mailHelp, memberButton, openedBy, postButton, resendButton, type Html } from "./layout.ts";
 
 /** お住まいの地域を登録する所に書く、使いみちと、見せない相手 */
 export const HOME_AREA_NOTE =
@@ -19,6 +20,10 @@ export const keptAfterLeaving = (auditDays: number) => html`<h2>残るものと�
 <li>操作の記録（会員の番号・操作・日時・端末の種類など）：${auditDays}日</li>
 <li>メールの送信や不正な利用の防止のための一時的な記録と、障害に備えたデータの控え：長くて1か月ほど</li>
 </ul>`;
+
+/** だれの会員情報を変えるのか。マイページの公開プロフィールと同じアイコンとユーザーネームに、伏せたメールアドレスを添える */
+export const memberBox = (v: { username: string; iconKey: string | null | undefined; email: string }) => html`
+<div class="callout whose">${iconImage(v.iconKey, 48)}<span><span class="sub">この方の会員情報を変えます</span><br><strong>${v.username}</strong><br>${v.email}</span></div>`;
 
 /** Turnstile（ボット対策）の確認。サイトキーが無ければ出さない */
 export const turnstileWidget = (siteKey: string | undefined) =>
@@ -38,7 +43,10 @@ ${mailHelp()}`;
 /** 確認コードの画面の状態。誤りがあるときは、送ったコード（整形したもの）を欄に戻す */
 export type CodeState = { errors?: FieldError[]; notice?: string | null; otp?: string };
 
-/** 確認コードの画面ごとに違うもの。field はコードの欄（省けば FIELDS.otp）、foot は、いちばん下に出すもの */
+/**
+ * 確認コードの画面ごとに違うもの。field はコードの欄（省けば FIELDS.otp）、foot は、いちばん下に出すもの。会員の情報を変えるコードなら、
+ * member は、一緒に送る、画面を開いた会員の番号、whose は、だれの会員情報を変えるのか
+ */
 export type CodeView = {
   heading: string;
   field?: FieldSpec;
@@ -47,25 +55,31 @@ export type CodeView = {
   backHref: string;
   backLabel?: string;
   foot?: Html;
+  member?: string;
+  whose?: Html;
 };
 
 /** destination は送り先（伏せ字にしたメールアドレス）、resendWait は再送できるまでの秒数 */
 export function codeBody(v: CodeState & CodeView & { destination: string; resendWait: number }): Html {
   return html`
 <h1>${v.heading}</h1>
+${v.whose ?? ""}
 <p>${v.destination} に${CODE_LENGTH}桁のコードを送りました。5分以内に入力してください。</p>
 ${errorSummary(v.errors ?? [])}${alert(v.notice, "info")}
-<form method="post" action="${v.action}" class="stack" novalidate>
+<form method="post" action="${v.action}" class="stack" novalidate>${v.member === undefined ? "" : openedBy(v.member)}
 ${textField(v.field ?? FIELDS.otp, v.otp ?? "", v.errors)}
 <button type="submit" class="btn">確認する</button>
 </form>
-${resendButton(v.resendAction, v.resendWait)}
+${resendButton(v.resendAction, v.resendWait, v.member)}
 ${mailHelp()}
 <p><a href="${v.backHref}">${v.backLabel ?? "戻る"}</a></p>
 ${v.foot ?? ""}`;
 }
 
-/** back は、やめたときに戻る画面（決めなければマイページ） */
+/**
+ * back は、やめたときに戻る画面（決めなければマイページ）。会員の情報を変えるなら、member は、一緒に送る、画面を開いた会員の番号、whose は、
+ * だれの会員情報を変えるのか
+ */
 export function confirmBody(v: {
   heading: string;
   notice?: string | null;
@@ -75,13 +89,17 @@ export function confirmBody(v: {
   version?: string;
   danger?: boolean;
   back?: string;
+  member?: string;
+  whose?: Html;
 }): Html {
+  const cls = v.danger ? "btn btn-danger" : "btn";
   return html`
 <h1>${v.heading}</h1>
 ${alert(v.notice)}
+${v.whose ?? ""}
 ${v.lines.map((l) => html`<p>${l}</p>`)}
 <div class="stack">
-${postButton(v.action, v.button, v.danger ? "btn btn-danger" : "btn", v.version)}
+${v.member === undefined ? postButton(v.action, v.button, cls, v.version) : memberButton(v.action, v.button, v.member, cls)}
 <a class="btn btn-plain" href="${v.back ?? "/mypage"}">やめる</a>
 </div>`;
 }

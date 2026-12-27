@@ -120,6 +120,9 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .error-summary ul{margin:0;padding-left:var(--s5)}
 .error-summary a{font-weight:700}
 .callout{margin:0 0 var(--s3);padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--round);background:var(--ground);font-size:var(--t2)}
+.whose{display:flex;align-items:center;gap:var(--s3);overflow-wrap:anywhere}
+.whose .icon{flex-shrink:0}
+.whose strong{font-size:var(--t3)}
 
 .hint,.small,.sub{font-size:var(--t2);color:var(--sub)}
 .help{margin:var(--s4) 0;font-size:var(--t2)}

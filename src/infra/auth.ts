@@ -46,6 +46,9 @@ const FRESH_ONLY_PATHS = new Set([
   "/email-otp/change-email",
 ]);
 
+/** 画面のスクリプト（src/client/passkey.client.js）が直接呼ぶ、パスキーの登録 */
+const PASSKEY_REGISTRATION = new Set(["/passkey/generate-register-options", "/passkey/verify-registration"]);
+
 /** 会員に知らせる、パスキーの変更 */
 const PASSKEY_CHANGES = new Set(["/passkey/verify-registration", "/passkey/delete-passkey"]);
 
@@ -108,6 +111,12 @@ function authHooks(
         if (current && !isFresh(current.session.createdAt)) {
           throw new APIError("FORBIDDEN", { code: "SESSION_NOT_FRESH", message: "Session is not fresh" });
         }
+      }
+      if (PASSKEY_REGISTRATION.has(ctx.path)) {
+        // 残っていた画面から、後でログインした会員のパスキーを作らせない（ほかの送信は src/http/opened-by.ts が確かめる）。番号が無くても断る
+        const current = await getSessionFromCtx(ctx);
+        if (current && current.user.id !== ctx.headers?.get("x-opened-by"))
+          throw new APIError("CONFLICT", { code: "MEMBER_SWITCHED", message: "Opened by another member" });
       }
       if (PASSKEY_CHANGES.has(ctx.path)) {
         const current = await getSessionFromCtx(ctx);

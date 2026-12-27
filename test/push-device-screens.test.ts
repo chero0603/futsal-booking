@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, NAMES, opened, waitOf } from "./entries.ts";
-import { rows, screen, signedIn, signIn, type Tab } from "./flows.ts";
+import { rows, screen, sentBy, signedIn, signIn, type Tab } from "./flows.ts";
 import { h, plain } from "./ledger.ts";
 import { book } from "./reserve.ts";
 
@@ -41,7 +41,8 @@ async function finished(t: TestContext) {
   const full = await add(app, { capacity: 1, minimum: null, times: [{ ...span(h(15), h(17)), detail: "" }] });
   fill(app.db, full, 1);
   const wait = async (who: Tab) => {
-    const { location } = await who.post(waitOf(full), NAMES);
+    const url = waitOf(full);
+    const { location } = await who.post(url, { ...NAMES, ...sentBy((await who.get(url)).text) });
     assert.equal(location, WAITING);
     return WAITING;
   };
@@ -108,7 +109,7 @@ test("アプリのマイページで、このスマホの通知を、受け取�
 test("入力の誤りを出したマイページには、通知の設定を出さない（押すと、打った内容が消えるため）", async (t) => {
   const { tab } = await signedIn(t);
   inApp(tab);
-  const page = await tab.post("/mypage/public-profile", { username: "" });
+  const page = await tab.post("/mypage/public-profile", { member: "u1", username: "" });
   assert.equal(page.status, 400);
   assert.doesNotMatch(page.text, /id="push"/);
 });

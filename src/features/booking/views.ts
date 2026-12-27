@@ -7,7 +7,7 @@ import { bookedHead, endGuest, facilityContact } from "../../http/views/booking.
 import { bar, type Fact, factRows, placeFact, whenFact } from "../../http/views/entry.ts";
 import { checkField, errorSummary, type Filled, lineField, textField, valueOf } from "../../http/views/fields.ts";
 import { icon, type IconName } from "../../http/views/icons.ts";
-import { alert, type Html } from "../../http/views/layout.ts";
+import { alert, type Html, openedBy } from "../../http/views/layout.ts";
 import { type Push, pushOffer } from "../../http/views/push.ts";
 
 /** 予約の内容。place は施設と、コートかイベント、memberNote は、メンバーの料金のこと */
@@ -54,7 +54,11 @@ ${
 type Contact = Parameters<typeof contactFields>[0] & {
   /** 会員でない人が確かめたアドレス（伏せ字）と、確かめ直す画面。会員なら null */
   guest: { email: string; change: string } | null;
+  /** 画面を開いた人の印 */
+  mark: string;
   action: string;
+  /** 使う人が替わったので、見せ直したわけ */
+  switched: string | null;
   notice: string | null;
   back: string;
 };
@@ -76,7 +80,7 @@ export const bookBody = (
     },
 ): Html => html`
 <h1>確かめて、確定する</h1>
-${errorSummary(v.errors)}${alert(v.notice)}
+${errorSummary(v.errors)}${alert(v.switched)}${alert(v.notice)}
 <section>${bookedHead(v)}
 ${mailNote(v, "確認のメール")}
 <form method="post" action="${v.action}" class="stack" novalidate>
@@ -84,7 +88,7 @@ ${contactFields(v)}
 ${teamFields(v)}
 <dl>${priceRows(v)}
 <dt>いま取り消すと</dt><dd>${v.cancel ?? "無料"}</dd></dl>
-<input type="hidden" name="terms" value="${v.terms}">
+<input type="hidden" name="terms" value="${v.terms}">${openedBy(v.mark)}
 <button type="submit" class="btn">予約を確定する</button>
 </form></section>
 <div class="stack"><a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.guest ? endGuest("court") : ""}</div>`;
@@ -149,12 +153,14 @@ type Words = {
 };
 /**
  * 1 つの画面で、内容を確かめ、人数を選んで、送る。「−」「＋」を押すと変わる所（data-live）は、/assets/entry.js が、画面を開き直さずに
- * 新しくする。ボタンは、いつも見える下の帯に置くので、form の外から送る。note は人数のそば、rest は連絡先の下に出すもの
+ * 新しくする。取ってくるのは、いま使っている人の画面なので、開いた人の印（mark）は、変わる所の外に置く（中に置くと、前の人の名前と
+ * 電話番号が残ったまま、いまの人の印に替わる）。ボタンは、いつも見える下の帯に置くので、form の外から送る。note は人数のそば、rest は
+ * 連絡先の下に出すもの
  */
 const askPage = (v: Ask, { heading, mail, total, button }: Words, { note, rest }: { note: Html; rest: Html }) => html`
 <nav class="crumb"><a href="${v.back}">${icon("left")}イベントに戻る</a></nav>
 <h1>${heading}</h1>
-${errorSummary(v.errors)}<div id="notice" data-live>${alert(v.notice)}</div>
+${errorSummary(v.errors)}${alert(v.switched)}<div id="notice" data-live>${alert(v.notice)}</div>
 <form method="post" action="${v.action}" id="entry" novalidate>
 <section><h2>${v.name}</h2>
 <dl class="facts" id="facts" data-live>${factRows([whenFact(v.when), placeFact(v.facility, v.courts), ...v.people.map(peopleFact)])}</dl></section>
@@ -162,6 +168,7 @@ ${errorSummary(v.errors)}<div id="notice" data-live>${alert(v.notice)}</div>
 ${contactPart(v)}
 <div id="mail" data-live>${mailNote(v, mail)}</div>
 ${rest}
+${openedBy(v.mark)}
 </form>
 ${v.guest ? endGuest() : ""}
 ${bar(html`<p class="total" id="total" role="status" data-live><span>${total.label}</span> <strong>${total.value}</strong></p>

@@ -178,7 +178,7 @@ test("マイページ: 最後のログイン方法は解除できない。メー
     false,
   );
   // 画面を通さずに送っても外せない
-  assert.equal((await tab.post("/unlink/line")).location, "/mypage");
+  assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage");
   assert.equal(rows(app, "account", "id").length, 1);
 });
 
@@ -227,9 +227,9 @@ test("マイページ: パスキー・ほかの端末・新しい端末の知ら
     "/sessions/revoke-others ほかの端末をログアウト",
     "/logout ログアウト",
   ]);
-  assert.equal((await app.browser().post("/sessions/revoke-others")).location, "/login");
+  assert.equal((await app.browser().post("/sessions/revoke-others", { member: "u1" })).location, "/login");
   assert.equal(rows(app, "session", "id").length, 2);
-  assert.equal((await tab.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
+  assert.equal((await tab.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
   assert.equal(rows(app, "session", "id").length, 1);
 });
 
@@ -288,7 +288,7 @@ test("ログイン方法の追加: 確かめの画面から LINE・Google の画
     );
     assert.match(page.text, new RegExp(`${name}の画面に移動します。登録すると、次回から${name}でもログインできます。`));
     answerAs(t, { sub: `${provider}-1`, name: "x", email: "taro@example.jp", email_verified: true });
-    const start = await tab.post(`/link/${provider}`);
+    const start = await tab.post(`/link/${provider}`, { member: "u1" });
     assert.equal((await comeBack(tab, provider, start.location)).location, "/mypage?done=linked");
   }
   assert.deepEqual(rows(app, "account", "providerId", "userId"), [
@@ -299,15 +299,15 @@ test("ログイン方法の追加: 確かめの画面から LINE・Google の画
 
 test("ログイン方法の追加: 止めている方法は始められない。始められなければ知らせ、途中でやめればマイページへ戻る", async (t) => {
   const { app, tab } = await signedIn(t);
-  const start = await tab.post("/link/line");
+  const start = await tab.post("/link/line", { member: "u1" });
   const state = new URL(start.location ?? "").searchParams.get("state");
   const back = await tab.get(`/api/auth/callback/line?error=access_denied&state=${state}`);
   assert.match(back.location ?? "", /^\/mypage\?error=access_denied/);
   app.bindings.secrets.line = undefined;
-  assert.equal((await tab.post("/link/line")).location, "/mypage?error=unable_to_link_account");
+  assert.equal((await tab.post("/link/line", { member: "u1" })).location, "/mypage?error=unable_to_link_account");
   app.bindings.config.providers = { line: false, google: false };
   assert.equal((await tab.get("/link/line")).location, "/mypage");
-  assert.equal((await tab.post("/link/line")).location, "/mypage");
+  assert.equal((await tab.post("/link/line", { member: "u1" })).location, "/mypage");
 });
 
 test("ログイン方法の解除: 選んだ方だけを外し、変えたことを知らせる。登録していなければ何もしない", async (t) => {
@@ -327,9 +327,9 @@ test("ログイン方法の解除: 選んだ方だけを外し、変えたこと
       new RegExp(`解除すると、${name}ではログインできなくなります。ほかの登録済みの方法でログインしてください。`),
     );
   }
-  assert.equal((await tab.post("/unlink/line")).location, "/mypage?done=unlinked");
+  assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage?done=unlinked");
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
-  assert.equal((await tab.post("/unlink/line")).location, "/mypage");
+  assert.equal((await tab.post("/unlink/line", { member: "u1" })).location, "/mypage");
   assert.deepEqual(rows(app, "account", "providerId"), [["google"]]);
   await app.settle();
   assert.deepEqual(changes(app), ["ログイン方法"]);
@@ -386,9 +386,9 @@ test("パスキーの削除とログイン方法の解除: 続けて 2 回押し
       const places: (string | null)[] = [];
       let count = 0;
       app.hook.before = async () => {
-        if (count++ === at) places.push((await tab.post(path)).location);
+        if (count++ === at) places.push((await tab.post(path, { member: "u1" })).location);
       };
-      places.push((await tab.post(path)).location);
+      places.push((await tab.post(path, { member: "u1" })).location);
       return places;
     };
     let at = 0;
@@ -965,24 +965,24 @@ test("公開プロフィールは、10分後でも本人だけが変更でき、
   );
   for (const name of ["猫", "星 ☆"]) {
     assert.equal(
-      (await tab.post(path, { username: "　" + name + " " })).location,
+      (await tab.post(path, { member: "u1", username: "　" + name + " " })).location,
       "/mypage?done=public-profile#public-profile",
     );
     assert.match((await tab.get("/mypage?done=public-profile#public-profile")).text, /公開プロフィールを更新しました/);
     assert.ok((await tab.get("/mypage")).text.includes('value="' + name + '"'));
     assert.partialDeepStrictEqual(JSON.parse((await tab.get("/api/me")).text), { username: name });
   }
-  const missing = screen(await tab.post(path));
+  const missing = screen(await tab.post(path, { member: "u1" }));
   assert.deepEqual([missing.status, missing.errors], [400, { username: "ユーザーネームを入力してください。" }]);
   for (const [username, message] of [
     ["<猫>", "ユーザーネームに「&lt;」「&gt;」や制御文字、文字の向きを変える文字は使えません。"],
     ["　", "ユーザーネームを入力してください。"],
   ] as const) {
-    const bad = screen(await tab.post(path, { username }));
+    const bad = screen(await tab.post(path, { member: "u1", username }));
     assert.deepEqual([bad.status, bad.errors], [400, { username: message }]);
   }
   assert.deepEqual(rows(app, "user", "username"), [["星 ☆"]]);
-  await tab.post(path, { username: "星 ☆" });
+  await tab.post(path, { member: "u1", username: "星 ☆" });
   await app.settle();
   assert.deepEqual(changes(app), ["公開プロフィール", "公開プロフィール"], "誤りがあるか、同じ名前なら知らせない");
 });
@@ -1000,9 +1000,9 @@ test("公開プロフィールの説明は、いま出る所のマイページ�
 test("同じユーザーネームを設定でき、変更は自分だけに反映する", async (t) => {
   const { app, tab } = await signedIn(t);
   addOther(app, { username: "猫" });
-  await tab.post("/mypage/public-profile", { username: "猫" });
+  await tab.post("/mypage/public-profile", { member: "u1", username: "猫" });
   assert.deepEqual(rows(app, "user", "username"), [["猫"], ["猫"]]);
-  await tab.post("/mypage/public-profile", { username: "犬" });
+  await tab.post("/mypage/public-profile", { member: "u1", username: "犬" });
   assert.deepEqual(rows(app, "user", "id", "username"), [
     ["u1", "犬"],
     ["u2", "猫"],
@@ -1012,12 +1012,12 @@ test("同じユーザーネームを設定でき、変更は自分だけに反�
 test("画面が送信時の判定に任せた名前（31文字、未割り当て文字だけ）は、欄のそばに理由を出し保存しない", async (t) => {
   const { tab } = await signedIn(t);
   const username = "👩‍👩‍👧‍👦".repeat(30);
-  assert.equal((await tab.post("/mypage/public-profile", { username })).status, 302);
+  assert.equal((await tab.post("/mypage/public-profile", { member: "u1", username })).status, 302);
   for (const [value, reason] of [
     [username + "猫", "ユーザーネームは30文字以内で入力してください。"],
     ["\u0378", "ユーザーネームに見える文字を入力してください。"],
   ] as const) {
-    const bad = await tab.post("/mypage/public-profile", { username: value });
+    const bad = await tab.post("/mypage/public-profile", { member: "u1", username: value });
     assert.equal(bad.status, 400);
     assert.ok(bad.text.includes(`id="username-error">${reason}`), value);
   }

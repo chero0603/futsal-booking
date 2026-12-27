@@ -35,8 +35,7 @@ const LOGIN = `${B}/login?next=%2Freservations`;
 /** client が、施設の date の start 時から 1 時間を予約する。予約の ID と、一覧に出る受付番号を返す */
 async function book(client, facility, date, start) {
   const path = `/f/${facility}/book?court=${facility}-A&date=${date}&start=${start * 60}&end=${start * 60 + 60}&kind=general`;
-  const [, terms] = /name="terms" value="([^"]*)"/.exec((await client.get(path)).text);
-  const { location } = await client.post(path, { name: "波戸 花子", phone: "09044440001", teamName: "", terms });
+  const { location } = await client.submit(path, { name: "波戸 花子", phone: "09044440001", teamName: "" });
   const [, id] = /^\/f\/[a-z]+\/booked\/(.+)$/.exec(location);
   const { code } = one('SELECT "code" FROM "booking" WHERE "id" = ?', id);
   return { id, code: `${code.slice(0, 4)} ${code.slice(4)}` };

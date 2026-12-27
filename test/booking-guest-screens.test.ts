@@ -15,6 +15,7 @@ import {
   pressLeave,
   rows,
   screen,
+  sentBy,
   signIn,
   signInWith,
   type Tab,
@@ -47,7 +48,7 @@ test("会員でない人は、メールのコードを確かめるだけで、�
   assert.deepEqual(screen(page).values, { name: "", phone: "", teamName: "" });
   assert.match(plain(page.text), /確認のメールは、ha\*+@example\.jp に送ります。 別のアドレスにする/);
   assert.ok(page.text.includes(`<a class="keep" href="${LOGIN}">別のアドレスにする</a>`));
-  assert.equal((await tab.post(BOOK, { ...FORM, name: "" })).status, 400);
+  assert.equal((await tab.post(BOOK, { ...FORM, ...sentBy(page.text), name: "" })).status, 400);
 
   const path = await book(tab);
   await app.settle();
@@ -232,7 +233,7 @@ for (const [way, login] of Object.entries(WAYS)) {
     const path = await book(tab);
     await login(app, tab, t, key);
     assert.equal((await tab.get("/mypage")).status, 200);
-    assert.equal((await phone.post("/sessions/revoke-others")).location, "/mypage?done=revoked");
+    assert.equal((await phone.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
     for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
     assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
     assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
@@ -313,11 +314,13 @@ test("アドレスを替えても、1 つの接続元から予約を確定でき
   await identify(app, other, "jiro@example.jp");
   addMember(app);
   await signIn(app, member);
+  /** 確かめる画面が開けないとき（枠が取れないとき）にも送る、その人の画面の値 */
+  const marks = new Map<Tab, Record<string, string>>();
+  for (const who of [tab, other, member]) marks.set(who, sentBy((await who.get(BOOK)).text));
   /** 金曜の start 時から 1 時間を、見せた金額のまま確定する */
   const confirm = async (who: Tab, start: number, over: Record<string, string> = {}) => {
     const url = at("/book", { start: String(h(start)), end: String(h(start + 1)) });
-    const seen = await who.get(url);
-    return who.post(url, { ...FORM, terms: seen.location ? "" : termsOf(seen.text), ...over });
+    return who.post(url, { ...FORM, ...marks.get(who), ...sentBy((await who.get(url)).text), ...over });
   };
   const booked = /^\/f\/umi\/booked\/[\w-]+$/;
   const { location: first } = await confirm(tab, 10);

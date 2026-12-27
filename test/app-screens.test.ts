@@ -18,6 +18,7 @@ import {
   OWNER,
   rows,
   screen,
+  sentBy,
   signedIn,
   signIn,
   staffTab,
@@ -113,7 +114,7 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   const guest = app.browser();
   await signIn(app, guest, "jiro@example.jp");
   for (const tab of [waiting, guest, member]) await choose(tab, { area: "13" });
-  await member.post("/email/change", { email: "saburo@example.jp" });
+  await member.post("/email/change", { member: "u1", email: "saburo@example.jp" });
   const opened = new Set<string>();
   const openAll = async (tab: Tab) => {
     for (const url of urls) {
@@ -214,9 +215,9 @@ test("入力を断られた画面からのログアウトと「この端末で�
   await signIn(app, member);
   const guest = inApp(app.browser());
   await signIn(app, guest, "jiro@example.jp");
-  const wrong = { name: "" };
+  const wrong = { name: "", ...sentBy((await guest.get(BOOK)).text) };
   for (const [tab, path, sent] of [
-    [member, "/mypage/public-profile", { username: "" }],
+    [member, "/mypage/public-profile", { member: "u1", username: "" }],
     [member, "/mypage/customer", {}],
     [guest, BOOK, wrong],
     [guest, entryOf(id), wrong],
@@ -269,17 +270,17 @@ test("アプリでお住まいの地域を登録すると、マイページに�
   for (const agent of [appTab("/mypage"), appTab("/"), APP]) {
     app.db.exec(`UPDATE "user" SET "homeArea" = NULL`);
     tab.headers.set("user-agent", agent);
-    const { location } = await tab.post("/mypage/area", { area: "13108" });
+    const { location } = await tab.post("/mypage/area", { member: "u1", area: "13108" });
     assert.match(location ?? "", /^\/mypage\?/, agent);
     const page = await tab.get(location ?? "");
     assert.deepEqual(screen(page).notices, ["info: お住まいの地域を登録しました。"], agent);
     assert.match(plain(page.text), /お住まいの地域（任意） 変更 東京都江東区/);
     // 会員登録の直後は、もともと行くはずだった画面へ進む
     const joining = `/mypage/area?${new URLSearchParams({ done: "registered", next: "/reservations" })}`;
-    assert.equal((await tab.post(joining, { area: "13" })).location, "/reservations", agent);
+    assert.equal((await tab.post(joining, { member: "u1", area: "13" })).location, "/reservations", agent);
   }
   tab.headers.set("user-agent", SAFARI);
-  assert.equal((await tab.post("/mypage/area", { area: "13108" })).location, "/?done=home-area");
+  assert.equal((await tab.post("/mypage/area", { member: "u1", area: "13108" })).location, "/?done=home-area");
 });
 
 test("アプリの場所を選ぶ画面には、ブラウザの設定で Cookie を使えるようにする案内が出ない", async (t) => {
@@ -563,7 +564,8 @@ test("アプリの予約の画面には、チーム名を表に出すかの欄�
   await signIn(app, tab, "jiro@example.jp");
   const opened = await both(tab, () => tab.get(BOOK));
   assert.equal(isChecked(opened.browser.text, "showName"), true, "施設の設定は「出す」");
-  const wrong = await tab.post(BOOK, { ...FORM, name: "", teamName: "みなとFC" });
+  const sent = { ...FORM, ...sentBy(opened.app.text) };
+  const wrong = await tab.post(BOOK, { ...sent, name: "", teamName: "みなとFC" });
   assert.deepEqual([opened.app.status, wrong.status], [200, 400]);
   for (const { text } of [opened.app, wrong])
     assert.doesNotMatch(text, /showName|スケジュール表に、チーム名を出す|外すと/);
@@ -576,7 +578,7 @@ test("アプリの予約の画面には、チーム名を表に出すかの欄�
   assert.deepEqual(rows(app, "booking", "teamName", "showName"), [["みなとFC", 0]]);
   assert.deepEqual(await taken(app.browser()), ["19時から21時まで、 予約済み"], "ブラウザの表にも出ない");
   // 同じものが二重に送られても、「後から入れた内容は、反映していません」とは出ない
-  assert.equal(await book(tab, { teamName: "みなとFC" }), booked);
+  assert.equal((await tab.post(BOOK, { ...sent, teamName: "みなとFC" })).location, booked);
   addStaff(app, "s1", OWNER, "t1", "owner");
   const staff = await staffTab(app, OWNER);
   const panel = plain((await staff.get(`/staff/t/t1/bookings/${booked.split("/").at(-1)}`)).text);
@@ -592,24 +594,21 @@ test("ブラウザで、チーム名を表に出すと決めた予約と、同�
   const team = { teamName: "みなとFC" };
   const booked = await book(tab, team);
   inApp(tab);
+  const NOON = at("/book", { start: "720", end: "780" });
+  const form = { ...FORM, ...sentBy((await tab.get(NOON)).text), ...team };
   // アプリの画面には欄が無いので、「出す」は送られない
   const send = async (over: Record<string, string>) =>
-    (await tab.post(BOOK, { ...FORM, showName: "", ...team, ...over })).location;
+    (await tab.post(BOOK, { ...form, showName: "", ...over })).location;
   assert.equal(await send({}), booked);
   for (const over of [{ name: "佐藤 花子" }, { phone: "0312345678" }, { teamName: "はとば" }])
     assert.equal(await send(over), `${booked}?again=1`, JSON.stringify(over));
-  assert.equal(
-    (await tab.post(BOOK.replace("general", "student"), { ...FORM, ...team })).location,
-    `${booked}?again=1`,
-    "料金の種類",
-  );
+  assert.equal((await tab.post(BOOK.replace("general", "student"), form)).location, `${booked}?again=1`, "料金の種類");
   assert.deepEqual(rows(app, "booking", "teamName", "showName"), [["みなとFC", 1]], "先の予約のまま");
   // アプリで入れた予約に、ブラウザから「出す」と送ったら、表には出ないので、反映していないと知らせる
-  const NOON = at("/book", { start: "720", end: "780" });
-  const terms = termsOf((await tab.get(NOON)).text);
+  const { terms } = form;
   const inside = await book(tab, { ...team, terms }, NOON);
   tab.headers.set("user-agent", SAFARI);
-  assert.equal((await tab.post(NOON, { ...FORM, ...team, terms })).location, `${inside}?again=1`);
+  assert.equal((await tab.post(NOON, form)).location, `${inside}?again=1`);
 });
 
 test("アプリでのログインは、端末の一覧・最近の操作・新しい端末のお知らせのメールに、「iPhone・アプリ」と出る", async (t) => {
