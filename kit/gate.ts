@@ -138,6 +138,53 @@ type Job = Result & { steps: (Result & { name: string })[] };
 export const succeeded = <T extends Result>(item: T | undefined): item is T =>
   item?.status === "completed" && item.conclusion === "success";
 
+/** 1 回の答えに入りきらないこともある、GitHub の API の一覧 */
+type Listed<T> = { total_count: number } & T;
+/** ワークフローの run。結果は、最後の回（run_attempt）のもの */
+type Run = Result & { run_attempt: number };
+type RunJobs = Listed<{ jobs: (Job & { name: string; started_at: string; completed_at: string })[] }>;
+
+/** ほかのジョブの合否をまとめるジョブ。run を取り消すと必ず失敗になるので、取り消しの中身は、まとめる前のジョブで見る */
+const SUMMARIES = ["ci", "e2e"];
+/**
+ * ジョブの時間切れも、GitHub は取り消しとして記録する。これだけ動いてから取り消されたジョブは、時間切れかもしれないとみなす。
+ * ci.yml の時間切れ（まとめのジョブのほかは 7 分から）より短く、取り消しを待つ上限（5 分）より長い
+ */
+const MAYBE_TIMED_OUT_MS = 6 * 60_000;
+
+/**
+ * 取り消されただけの run か。ジョブか工程に、失敗・時間切れ・分からないものがあれば違う（工程が失敗した後でも、後始末の途中で取り消すと、
+ * ジョブの結果は取り消しになる）。やり直した回なら、前の回の結果が分からないので違う
+ */
+const isOnlyCancelled = <T extends Run>(run: T, jobsOf: (run: T) => RunJobs): boolean => {
+  if (run.status !== "completed" || run.conclusion !== "cancelled" || run.run_attempt !== 1) return false;
+  const { jobs, total_count } = jobsOf(run);
+  const isFine = ({ conclusion }: Result) => conclusion === "success" || conclusion === "skipped";
+  const isHarmless = (job: RunJobs["jobs"][number]) =>
+    SUMMARIES.includes(job.name) ||
+    isFine(job) ||
+    (job.conclusion === "cancelled" &&
+      Date.parse(job.completed_at) - Date.parse(job.started_at) < MAYBE_TIMED_OUT_MS &&
+      job.steps.every((step) => isFine(step) || step.conclusion === "cancelled"));
+  return jobs.length === total_count && jobs.every(isHarmless);
+};
+
+/**
+ * 同じコミットの CI の run の一覧から、合否を見る run を選ぶ。ふつうは先頭（最新）。取り消されただけの run のほかが、どれも成功して
+ * いれば、その成功を見る。push の直後に PR の本文を直すと、CI が同じ秒に 2 つ始まって片方が取り消され、取り消された方が先頭に並ぶ
+ * ことがあるため（API の文書は並び順を決めていない。#194）。失敗・時間切れ・まだ終わっていないものなどが 1 つでもあるか、一覧が
+ * 全部そろっていなければ、先頭のまま。jobsOf は、run の 1 回目のジョブの一覧を読む
+ */
+export function runToJudge<T extends Run>(
+  { total_count, workflow_runs: runs }: Listed<{ workflow_runs: T[] }>,
+  jobsOf: (run: T) => RunJobs,
+): T | undefined {
+  const [first] = runs;
+  if (succeeded(first) || runs.length !== total_count) return first;
+  const success = runs.find(succeeded);
+  return success && runs.every((run) => succeeded(run) || isOnlyCancelled(run, jobsOf)) ? success : first;
+}
+
 /** 合格に要るジョブと工程。main では、PR で済ませた e2e と変異の計測の代わりに、マージの記録を照合する */
 const CHECKS = {
   check: ["Install dependencies", "Check code and kit tests", "Check secrets"],
