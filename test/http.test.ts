@@ -767,7 +767,7 @@ test("入口: 100 人が申し込んだイベントを中止すると、10 分�
   const told = app.mails().slice(before);
   assert.ok(told.every(({ subject }) => subject === "【テスト会員】イベントが中止になりました"));
   assert.deepEqual([told.length, new Set(told.map(({ to }) => to)).size], [100, 100]);
-  assert.equal(Math.max(...counts), 15, "1 分ごとに送るのは、15 通まで（docs/production.md）");
+  assert.equal(Math.max(...counts), 15, "1 分ごとに送るのは、15 通まで（docs/operations.md）");
 });
 
 test("入力欄の定義: ラベル・決まり・自動入力・キーボードの種類・長さと、書き方の例", async () => {

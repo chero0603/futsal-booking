@@ -6,7 +6,7 @@
 
 - 外部スタッフの画面には、お客さんの名前・電話番号・メールアドレスを、はじめから渡しません（`docs/security-staff.md`）。イベントでは、名簿とキャンセル待ちの人を読まず（`src/features/events/roster.ts` の `peopleOf`）、数だけを出します。
 - イベントとその申し込みは、使う面のふさがり・操作の記録・お客さんへのメールと、1 つのトランザクションで行います（`docs/security-staff.md`）。イベントの中止は、申し込んでいる全員の取り消しと、待っている人も含めた全員へのメールも、同じトランザクションです。空きの知らせは、空ける操作（取り消しと、定員か、過ぎた締め切りの変更）と、同じトランザクションです。
-- 前のイベントから作る画面と、終わったイベントの一覧は、施設の中の人だけが開けて、お客さんの名前と連絡先を読みません（`src/infra/db/events.ts` の `recent`・`ended`、`test/event-copy-screens.test.ts`）。さがす文字は、イベントの名前とだけ比べるので、URL で受け取ります。Cloudflare の呼び出しの記録には残ります（止め方は `docs/production.md`）。
+- 前のイベントから作る画面と、終わったイベントの一覧は、施設の中の人だけが開けて、お客さんの名前と連絡先を読みません（`src/infra/db/events.ts` の `recent`・`ended`、`test/event-copy-screens.test.ts`）。さがす文字は、イベントの名前とだけ比べるので、URL で受け取ります。Cloudflare の呼び出しの記録には残ります（止め方は `docs/release-check.md`）。
 
 ### ルートごとの値・メール・ログ・Cookie
 
