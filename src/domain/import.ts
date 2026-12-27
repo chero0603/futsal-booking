@@ -240,19 +240,18 @@ export type Refusal = { field: string; message: string };
 /** 日付と、始まりと終わり（0 時からの分） */
 export type Span = { date: string; start: number; end: number };
 
-const DAY = "(?<year>\\d{4})[/.年](?<month>\\d\\d?)[/.月](?<day>\\d\\d?)日?(?: ?\\([日月火水木金土祝・]+\\))?";
+const DAY = "(?<day>\\d{4}[/.年]\\d\\d?[/.月]\\d\\d?)日?(?: ?\\([日月火水木金土祝・]+\\))?";
 const CLOCK =
   "(?<noon>午前|午後|am|pm)? ?(?<hour>\\d\\d?)(?::(?<minute>\\d\\d)(?::00)?|時(?:(?<half>半)|(?<more>\\d\\d?)分?)?)";
 /** 日付か時刻か、その両方 */
 const MOMENT = new RegExp(`^(?:${DAY}(?:[t ]|(?<=[日)])|$))?(?:${CLOCK} ?(?<after>am|pm)?)?$`);
 type Moment = { date: string; time: number | null };
 
-/** 書いてある日付（無ければ空）。無い日（2027/2/30）なら null */
-function dayIn({ year, month = "", day = "" }: Partial<Record<string, string>>) {
-  if (!year) return "";
-  const date = [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
-  const real = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).toISOString();
-  return real.startsWith(date) ? date : null;
+/** 書いてある日付（無ければ空）。無い日なら null（Date は、2027-02-30 を 3 月 2 日にする） */
+function dayIn({ day }: Partial<Record<string, string>>) {
+  if (!day) return "";
+  const date = day.replace(/\D(\d)(?!\d)/g, "-0$1").replace(/\D/g, "-");
+  return JSON.stringify(new Date(date)).includes(date) ? date : null;
 }
 /** 書いてある時刻（0 時からの分。無ければ null）。12 時間の書き方は、表計算ソフトと同じに読む（午前 12:00 は 0:00）。無い時刻なら undefined */
 function clockIn({ noon, after, hour, minute, half, more }: Partial<Record<string, string>>) {
@@ -265,9 +264,10 @@ function clockIn({ noon, after, hour, minute, half, more }: Partial<Record<strin
   return isWrong ? undefined : time;
 }
 function readMoment(text: string): Moment | null {
-  const found = text ? text.match(MOMENT)?.groups : undefined;
-  const [date, time] = found ? [dayIn(found), clockIn(found)] : [];
-  return typeof date === "string" && time !== undefined ? { date, time } : null;
+  const found = text.match(MOMENT)?.groups;
+  if (!text || !found) return null;
+  const [date, time] = [dayIn(found), clockIn(found)];
+  return date !== null && time !== undefined ? { date, time } : null;
 }
 /** 始まりと終わりの間の記号で分ける（日付の「-」は除く） */
 const partsIn = (text: string) =>
@@ -276,7 +276,7 @@ const partsIn = (text: string) =>
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/(\d{4})-(\d\d?)-(\d\d?)/g, "$1/$2/$3")
+    .replace(/(\d)-(\d\d?)-(?=\d)/g, "$1/$2/")
     .split(/ ?[〜~ー‐–—−-] ?/);
 /** 欄に書いてある日時（空なら 0 個、始まりと終わりがあれば 2 個）。読めなければ null */
 function momentsIn(text: string) {
@@ -297,17 +297,16 @@ const ORDER = {
 };
 
 /** 「12/29〜1/3」のように、時刻が無く、日付から日付まで書いてあるか */
-function isDays(text: string) {
-  const [from = "", ...to] = partsIn(text);
-  return to.length > 0 && /^\d+[/.年月][\d/.月日]+(?: ?\(.\))?$/.test(from);
-}
+const isDays = (text: string) =>
+  partsIn(text).length > 1 && partsIn(text).every((part) => /^[\d/.年月日]+(?: ?\(.\))?$/.test(part));
 const isTimed = ({ time }: Moment) => time !== null;
 /** 日付の欄。時刻も書いてあれば、始まり（from）と終わり（to）に分ける */
 function readDay(text: string) {
-  const [first, ...to] = momentsIn(text) ?? [];
-  if (!first?.date || (to.length && ![first, ...to].every(isTimed))) return null;
+  const moments = momentsIn(text);
+  const first = moments?.[0];
+  if (!moments || !first?.date || (moments.length > 1 && !moments.every(isTimed))) return null;
   // 日付だけの欄でも、表計算ソフトが 0:00 を付けることがあるので、0:00 だけなら、時刻は無いものとする
-  return { date: first.date, from: to.length || first.time ? [first] : [], to };
+  return { date: first.date, from: moments.slice(0, moments.length > 1 || first.time ? 1 : 0), to: moments.slice(1) };
 }
 
 /**
@@ -325,7 +324,7 @@ export function readSpan(sent: Record<keyof Span, string>, canBeDay: boolean): S
 }
 /** 書いてあった始まりと終わりを、1 つずつにする。欄によって違えば、どちらかをだまって捨てずに、読めないとする */
 function joinSpan(date: string, from: Moment[], to: Moment[], canBeDay: boolean): Span | Refusal {
-  const starts = new Set(from.flatMap(({ time }) => time ?? []));
+  const starts = new Set(from.map(({ time }) => Number(time)));
   // 日付の無い 0:00 は、その日の終わり（表計算ソフトは、24:00 を 0:00 と出す）
   const ends = new Set(
     to.map(({ date: on, time }) =>
@@ -343,9 +342,9 @@ function joinSpan(date: string, from: Moment[], to: Moment[], canBeDay: boolean)
 /** 金額（8,000円・¥8,000 など）。空なら null、読めないか、上限を超えていれば undefined */
 export function readAmount(text: string) {
   const plain = text.normalize("NFKC").replace(/\s/g, "");
-  const [, digits] = plain.match(/^[¥\\]?(\d+|\d{1,3}(?:,\d{3})+)円?$/) ?? [];
-  const amount = digits && Number(digits.replaceAll(",", ""));
-  return plain ? (typeof amount === "number" && amount <= MAX_TOTAL ? amount : undefined) : null;
+  if (!plain) return null;
+  const amount = Number(plain.match(/^[¥\\]?(\d+|\d{1,3}(?:,\d{3})+)円?$/)?.[1]?.replaceAll(",", ""));
+  return amount <= MAX_TOTAL ? amount : undefined;
 }
 
 const plainName = (name: string) =>
@@ -360,7 +359,8 @@ const plainName = (name: string) =>
 export function matchName(name: string, choices: { id: string; name: string }[]) {
   const same = choices.filter((one) => one.name === name);
   const near = choices.filter((one) => plainName(name) && plainName(one.name) === plainName(name));
-  return [same, near].find((found) => found.length === 1)?.[0]?.id ?? "";
+  const [only, other] = same.length === 1 ? same : near;
+  return only && !other ? only.id : "";
 }
 
 /** もう終わったか（使っている最中は、終わっていない） */
@@ -412,11 +412,12 @@ export function closureChecker(courts: Court[], limits: Limits) {
  * その行を、無ければ null を返す（重なった行は入らないので、覚えない）
  */
 export function clashFinder<T extends Period & { on: string[] }>() {
-  const found: T[] = [];
+  const found = new Set<T>();
   return (one: T) => {
-    const isNear = ({ startAt, endAt }: T) => startAt < one.endAt && one.startAt < endAt;
-    const clash = found.find((other) => isNear(other) && other.on.some((id) => one.on.includes(id)));
-    if (!clash) found.push(one);
-    return clash ?? null;
+    for (const other of found)
+      if (other.startAt < one.endAt && one.startAt < other.endAt && other.on.some((id) => one.on.includes(id)))
+        return other;
+    found.add(one);
+    return null;
   };
 }
