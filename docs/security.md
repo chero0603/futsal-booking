@@ -18,13 +18,14 @@
 - 診断ログは固定イベントの JSON です。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。1 つの処理で、同じイベントは 1 回だけ記録します。決めた項目だけを選んで書き（`src/infra/log.ts`）、画像のキー（URL が分かる）、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。基盤側の付加情報・自動ログは別に公開前の確認が必要です
 - 会員本人の操作は、成功したときだけ操作の記録（`auditLog`）に端末名つきで残します（表の「ログ」の「記録」）。メールアドレス・電話番号の変更は画面が、ほかは `src/infra/member-audit.ts` が書きます。書けなくても操作は止めず `audit.write_failed` を出します。例外は 2 つです。退会は、会員を消すのと同じトランザクションで書きます。審査用の記録（下）は、書けなければ、ログインも会員登録も失敗にします。IP・連絡先・お名前・User-Agent は残しません
 - Cookie はすべて `HttpOnly`・`SameSite=Lax`、https では `Secure` です。画面をまたいで覚える値は暗号化し（`src/http/cookies.ts`。利用者にも読めない）、そのほかは乱数です。選んだ場所（`area`。地域の番号か、施設のページの名前）だけは、だれのものか分からないので、そのまま置きます。会員のセッションと端末は、延長時にも置きます
+- 画面を開いた後に使う人が替わったので、いまの人の画面を見せ直すときは、その画面のパスと、使っている人の印（だれかは読めない）を Cookie の `switched`（暗号化・10 分）に入れて移し、同じ人が開いたときに消して、わけを 1 回だけ出します（`src/http/opened-by.ts` の `reopen`）。URL に印を付けると、読み込み直しや「戻る」で、もう一度出るためです。お客さん・スタッフ・サービス管理者のどの画面でも同じなので、表の「置く Cookie」には書きません（`test/switched-once.test.ts`）
 - 接続元の IP アドレスから推定した都道府県（Cloudflare が付ける `cf.regionCode`）は、新しい端末からのログインの知らせのメールと、お客さんの画面のはじめの場所（`docs/booking.md`「場所を選ぶ」）にだけ使います。はじめの場所に使ったものは、D1・Cookie・ログに残しません
 - ストアの審査用のログインは、決めた 1 つのアドレスだけ、メールを送らずに、決めたコードと照合します。回数の制限と期限は、ほかと同じです。表の「審査用」は、このログインだけの動きで、「審査用の記録」は「審査用のコードで確認」です（守りと残る危険は `docs/store-review.md`）
 - `/login` で始まるルートと `/push`（`docs/security-booking.md`）は、URL の `next`（終わった後に戻る画面）も受け取ります。受け付けるのは、予約・イベントの申し込み・キャンセル待ちを確かめる画面（`/f/<名前>/book?…` など）・予約した後の画面（`/f/<名前>/booked/…`）・予約の一覧（`/reservations`）・店頭の QR で受付する画面（`/f/<名前>/in/…`）だけです（`src/http/session.ts` の `nextOf`）。`next` があれば、ログインの後も、会員でない人がメールのコードを確かめた後も、表の `/mypage` の代わりにそこへ送ります。LINE・Google から会員登録をする間は、登録の途中の情報（D1）に入れて持ちます
 
 | ルート | 受け取る値 | 返す値（画面・転送先） | 送るメール | ログ | 置く Cookie |
 | --- | --- | --- | --- | --- | --- |
-| `GET` `/login` | `?error`・`?done`（決まったコードだけを文に引く） | ログイン画面。ログイン中は `/mypage`（`?error=signup_busy` なら、登録が済んだか処理中かの案内の画面）、`?error=SIGNUP_REQUIRED` は `/signup` へ | なし | なし | なし |
+| `GET` `/login` | `?error`・`?done`（決まったコードだけを文に引く） | ログイン画面。ログイン中は `/mypage`（`?error=signup_busy` なら、登録が済んだか処理中かの案内の画面）、`?error=SIGNUP_REQUIRED` は `/signup` へ。`?error=state_mismatch`（LINE・Google から、続きに戻れなかった）は `next` を外し、ログイン中なら `/mypage` で知らせる | なし | なし | なし |
 | `POST` `/login/:provider{line\|google}` | なし | LINE・Google の認可の画面へ | なし | なし | Better Auth の state（OAuth の照合） |
 | `POST` `/logout` | なし（アプリでは、User-Agent の最後のタブの名前。付けない前のアプリでは、`court` かどうかだけを見る `from` と、`Referer` のパス） | `/` へ。アプリでは、4 つのタブのうち、開いているタブのはじめの画面へ（マイページと予約の一覧は、ログイン画面になる） | なし | 記録（ログアウト） | セッションと `signup` を消す |
 | `GET` `POST` `/login/email` | メールアドレス、Turnstile のトークン | コードの画面へ（会員の有無で変わらない）。誤りがあればログイン画面。`GET` は `/login` へ | 認証コード（会員の有無を問わず。回数制限。審査用は送らない） | なし | `otp_email`（暗号化・10 分） |
@@ -40,7 +41,7 @@
 | `POST` `/mypage/customer` | 姓・名・セイ・メイ・電話番号（どれも任意。空なら消す）・編集開始時の値のハッシュ | 本人確認後に一括更新し `/mypage?done=customer#customer` へ。入力不備・重複・回数超過・競合は更新せず 400 | 実際に変更した場合だけ会員情報変更通知を1通 | 電話番号を変えたら記録（電話番号の変更） | `reauth_intent` |
 | `POST` `/sessions/revoke-others` | なし | `/mypage?done=revoked` | なし | 記録（ほかの端末のログアウト） | なし |
 | `GET` `/reauth` | なし | 本人確認の画面（本人のログイン方法だけ） | なし | なし | なし |
-| `GET` `/reauth/cancel` | なし | 元の画面へ | なし | なし | `reauth_intent` を消す |
+| `GET` `/reauth/cancel` | なし | 元の画面へ | なし | なし | `reauth_intent`・`switched` を消す |
 | `POST` `/reauth/:provider{line\|google}` | なし | LINE・Google の認可の画面へ | なし | なし | Better Auth の state |
 | `POST` `/reauth/email` | なし | コードの画面（宛先は本人の確認済みのアドレスだけ） | 認証コード（審査用は送らない） | なし | なし |
 | `POST` `/reauth/email/verify` | 確認コード | `/reauth/done` | なし | 記録（ログイン）と審査用の記録 | 新しいセッション、`reauth_intent` を入れ直す |
@@ -54,9 +55,9 @@
 | `POST` `/email/change/verify` | 確認コード | `/mypage?done=email` | 前のアドレスに不正検知通知（新しいアドレスは伏せる）、新しいアドレスに変更完了通知 | 記録（メールアドレスの変更） | `change_email` を消す |
 | `GET` `POST` `/link/:provider{line\|google}` | なし | 確認の画面、LINE・Google の認可の画面へ | 連携成功後に会員情報変更通知 | なし | Better Auth の state、`reauth_intent` |
 | `GET` `POST` `/unlink/:provider{line\|google}` | なし | 確認の画面、`/mypage?done=unlinked` | 解除成功後に会員情報変更通知 | 記録（LINE・Google の解除） | `reauth_intent` |
-| `GET` `/passkeys/add` | なし | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
+| `GET` `/passkeys/add` | `?switched`（登録を断られたときに、スクリプトが付ける。外した URL で見せ直す） | パスキーの登録の画面（登録は `/api/auth/passkey/*`） | なし | なし | `reauth_intent` |
 | `GET` `POST` `/passkeys/:id{[A-Za-z0-9_-]+}/delete` | パスキーの id（本人のものだけ） | 確認の画面、`/mypage?done=passkey-deleted` | 削除成功後に会員情報変更通知 | 記録（パスキーの削除） | `reauth_intent` |
-| `GET` `POST` `/account/delete` | 確定するときは、見せた予約とキャンセル料の文と、開いた会員の番号 | 確認の画面（残っている予約と、キャンセル料の合計も）、`/login?done=deleted`。見せたものか会員が違えば、何も変えずに同じ画面（400 か `?switched`） | 退会成功後、削除前の確認済みアドレスへ、予約の取り消し（1 件に 1 通）と退会完了通知。イベントに空きが出れば、待っている全員へ知らせる | 記録（退会と、取り消した予約ごとのキャンセル料。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）を消す |
+| `GET` `POST` `/account/delete` | 確定するときは、見せた予約とキャンセル料の文と、開いた会員の番号 | 確認の画面（残っている予約と、キャンセル料の合計も）、`/login?done=deleted`。見せたものか会員が違えば、何も変えずに同じ画面（400 か、見せ直し） | 退会成功後、削除前の確認済みアドレスへ、予約の取り消し（1 件に 1 通）と退会完了通知。イベントに空きが出れば、待っている全員へ知らせる | 記録（退会と、取り消した予約ごとのキャンセル料。1 年残す） | セッション・端末（`mdev`）・登録の途中（`signup`）を消す |
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/help/delete-account` | なし | 退会の案内（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON。ID・登録した日時・ユーザーネーム・メールアドレスと、確認済みか・アイコンの URL・氏名とその読み・電話番号。未設定の項目は `null`）。未ログインは 401 | なし | なし | なし |
@@ -72,7 +73,7 @@
 | (3) Cookie の属性と中身 | `HttpOnly`・`SameSite=Lax`、https では `Secure`（端末と登録の途中は `__Host-` も）。アプリが置く Cookie の属性は 1 か所（`src/domain/session.ts` の `cookieOptions`）で決める。画面をまたぐ値は暗号化（AES-GCM。Cookie の名前を結び付け、付け替えを防ぐ）、そのほかは乱数（上の `area` を除く） | 単体テストのすべての応答の Cookie（`test/app.ts` の `assertSafe`。`Secure` は、https の設定で動かす `test/auth.test.ts`「LINE で新規登録する: …」「端末の Cookie: …」・`test/auth-common.test.ts`「https では、パスキーのチャレンジの Cookie にも…」）・`test/cookies.test.ts`・`test/seal.test.ts`・`test/signup.test.ts`・`test/session.test.ts` |
 | (4) 登録の途中の情報 | 32 バイトの乱数の Cookie で指し、D1 にはハッシュだけ。1 時間で無効。完了・取り消し・期限切れと、同じ端末での会員のログイン（`src/infra/auth.ts`）で消し（完了では、会員の情報を含まない受け付けた印だけを、Cookie が切れる 25 時間まで残す）、同じ Cookie では二度と完了できない。Cookie を持つブラウザだけが続けられる。会員登録をせずに予約する人の、確かめたアドレスも、これで持つ。使うたびに、期限と、同じアドレスの会員がいないことを確かめる（`src/http/signup.ts` の `guestEmail`） | `test/login.test.ts`「会員のいないアドレスのコードが合えば…」・`test/signup-race.test.ts`・`test/signup-screens.test.ts`・`test/booking-guest-screens.test.ts`、e2e「確かめた状態は 1 時間で切れ…」 |
 | (5) セッション | ログイン・登録の完了・本人確認で、Better Auth が新しいセッションを作る（前のものを引き継がず、別の会員のものは消す）。登録の途中の Cookie はセッションの代わりにならない（開けるのは、確かめたアドレスの予約だけ）。本人確認の続きは会員とセッションに、`change_email` は会員に結び付けて暗号化する。会員の情報を変える画面は、開いた会員の番号（`member`。パスキーは `x-opened-by`）も送り、ログイン中の会員と違えば、何も変えずに見せ直す | `test/opened-by.test.ts`・`test/login.test.ts`「会員のいないアドレスのコードが合えば…」「メールのコードでの本人確認: …」「本人確認が済んでいないうちは…」 |
-| (6) LINE・Google | state を Cookie と照合（Better Auth）。戻り先は、固定のパスか、上の `next` だけ。Google は信頼済みに含めず、メールアドレスが確認済み同士のときだけ自動で結び付く。識別子は確かめたトークンから取り、フォームや URL からは受け取らない。トークンと期限は、本人を確かめるときだけに使って残さず（`src/infra/auth.ts` の `withoutTokens`）、ID トークンを直接受け取るログインと追加は止める（漏れた ID トークンでは、ログインも、10分ルールを抜けることもできない） | `test/auth.test.ts`「LINE・Google の画面へ送るとき…」「Google 自動連携は…」「Google 新規登録は…」・`test/signup.test.ts`・`test/auth-api.test.ts`「ログインから 10 分を過ぎたら、認証の API と…」「… のトークンと期限を残さない: …」 |
+| (6) LINE・Google | 途中の情報（state・PKCE の値・戻り先。追加では会員の番号とメールアドレスも）は D1 に置かず、Better Auth が暗号化した 10 分の Cookie に置き、戻ったときに state を照合して消す。始めた方と違う方（LINE と Google）に戻れば、コードを送らずに断る。ID トークンは発行者・宛先・期限（時計のずれは 30 秒まで）を確かめ、Google はメールアドレスも要る（`src/infra/oidc-checks.ts`）。戻り先は、固定のパスか、上の `next` だけ。Google は信頼済みに含めず、メールアドレスが確認済み同士のときだけ自動で結び付く。識別子は確かめたトークンから取り、フォームや URL からは受け取らない。トークンと期限は、本人を確かめるときだけに使って残さず（`src/infra/auth.ts` の `withoutTokens`）、ID トークンを直接受け取るログインと追加は止める（漏れた ID トークンでは、ログインも、10分ルールを抜けることもできない） | `test/auth.test.ts`「LINE・Google の画面へ送るとき…」「Google 自動連携は…」「Google 新規登録は…」・`test/signup.test.ts`・`test/auth-api.test.ts`「ログインから 10 分を過ぎたら、認証の API と…」「… のトークンと期限を残さない: …」・`test/oidc.test.ts` |
 | (7) 確認コード | 6 桁・5 分・3 回まで（ハッシュで保存）。再送は間隔を延ばし、同じ宛先は 1 時間に 5 回、同じ IP は 30 回まで。ほかの会員のアドレスに作るコードは、本人の認証コードとは別の種類。予約の途中で送るコードも、制限と Turnstile（設定したとき）は同じで、利用を停止した会員は進めない | `test/auth.test.ts`「確認コード: 6 桁で…」・`test/http.test.ts`「確認コードは、3 回間違えるか…」・`test/send-code.test.ts`・`test/code-gap.test.ts`・`test/signup-screens.test.ts`「ほかの会員のメールアドレスを入力したとき: コードを間違えても…」（本人の認証コードは使える）・`test/login.test.ts`「メールアドレスでのログイン: Turnstile を通らなければ…」（予約の途中も同じ処理）、e2e「予約の途中で送るコードにも…」 |
 | (8) 回数制限の抜け道 | IP は Cloudflare が付ける `cf-connecting-ip` だけを使い、IPv6 は /64 で 1 つと数える（アドレスを変えてすり抜けられないように。Better Auth の制限と同じ）。送信は宛先ごと・IP ごと、ほかの会員のものかの確かめ（1 時間に 30 回）・予約の確定（1 日に 30 件）・Better Auth の API は IP ごと | `test/login.test.ts`「同時に送っても、送信の上限をすり抜けない: …」・`test/send-code.test.ts`・`test/throttle.test.ts`・`test/changes.test.ts`・`test/booking-guest-screens.test.ts`・`test/auth.test.ts`「認証の API の回数制限: …」 |
 | (9) 他サイトからの送信・オープンリダイレクト | `hono/csrf` と Better Auth の `trustedOrigins`。本人確認の戻り先は決まったパスだけで、ログインの後は、マイページか上の `next` だけ（`src/http/session.ts`）。戻り先を受け取る Better Auth の API は開けていない | `test/http.test.ts`「ほかのサイトからのフォームの送信は 403 にし…」・`test/auth.test.ts`「ほかのサイトからの要求と、ほかのサイトへの戻り先は…」・`test/login-next.test.ts` |
@@ -92,6 +93,8 @@
 | 登録の途中の Cookie を持つブラウザを、ほかの人が 1 時間のうちに使うと、登録を続けられる。登録なしで予約した人のものなら、その人として予約と取り消しができ、名前・電話番号も見える | 期限 1 時間。「登録をやめる」か「この端末での確認を終える」（予約の画面）で、すぐ消せる | 端末を直接触る前提で、期限が短い |
 | 他人が、ある宛先へのコードの送信を 1 時間の上限（5 回）まで使い切ると、その人はメールでのログイン・本人確認ができなくなる（middle） | 再送の間隔を延ばす。Turnstile（設定したとき）は最初の送信にかかる | 宛先ごとの上限は、他人のアドレスへの大量の送信（費用と迷惑）を止めるために要る。直すなら、ログイン中の本人の操作の枠を分ける、宛先と IP の組で数える、再送にも Turnstile をかける |
 | IPv6 の /64 を多く持つ人や、多くの IPv4 を使う人は、IP ごとの上限を超えて試せる（middle） | IPv6 は /64 で数える。送信は宛先ごとの上限もある | IP で数える限り避けられない。直すなら、`/signup` でメールアドレスを入力するときと `/email/change` に Turnstile をかけるか、Cloudflare の WAF で回数を制限する |
+| LINE・Google の途中の情報は、使い終わってもサーバー側で無効にできない。戻った URL と Cookie の両方の写しを持つ人が送ると、10 分のあいだは、もう一度受け付ける（low） | コードは 1 回しか使えず、LINE・Google が 2 回目を断る。戻ったブラウザの Cookie は消す | 写しを取れるのは、そのブラウザの中を見られる人だけ。D1 に置けば 1 回で無効にできるが、途中でやめた人の PKCE の値・会員の番号・メールアドレスが、次の掃除（1 日 1 回）まで平文で残る |
+| LINE・Google の画面に 10 分を超えていた人、ほかのブラウザに戻った人、2 つのタブで始めて先のタブに戻った人は、どの画面から始めたかと、選んだ枠（`next`）を忘れる（low） | 続きに戻れなかったことを知らせ、もう一度ログインできる。ほかのタブの枠へは送らない | 戻り先も途中の情報なので、10 分より長くは残さない（#197）。直すなら、戻り先だけを、より長い期限の暗号化した Cookie に、行き来ごとに分けて置く |
 | アイコンの URL を知る人は、ログインしていなくても画像を見られる（low） | URL は推測できない乱数で、会員の ID を含まず、登録のたびに変わる | ほかの会員に見せてよいと決めた画像で、本人が選んで登録する（docs/rules.md「ユーザーネームとアイコン」） |
 | アイコンの変更・退会のときに、R2 の障害で前の画像を消し損ねると、次の毎日の掃除までは、前の URL を知る人はその画像を見られる（low） | URL は推測できない乱数。削除の画面は、画像を消せなければアイコンを外さない | 変更・退会は、会員の情報を先に変えないと、新しいアイコンや退会を止めることになる |
 | Google・LINE が画像の配信元を変えると、新規登録でアイコンを取り込めなくなる（low） | 取り込めなくても登録は完了し、アイコンはあとで登録できる | 配信元を広く許すと、ほかの場所へ取りに行かせる余地が増える。配信元は ID トークンの `picture` から確かめて足す |
@@ -100,4 +103,4 @@
 | 確認コードをメールの件名に入れているので、ロック画面の通知などに出る（low） | コードは 5 分で無効、3 回まで | 入力しやすさのため（多くのサービスと同じ）。直すなら、件名からコードを外す |
 | 確認コードを塩なしの SHA-256 で D1 に置いている（6 桁なので、D1 の写しがあれば戻せる）（low） | コードは 5 分で無効。D1 は Cloudflare の中だけ | D1 の写しを持つ人には、ほかの情報も見える。直すなら、Better Auth の `storeOTP` を `"encrypted"` にする |
 | Google がメールアドレスを未確認と返すと、会員のアドレスなら「同じメールアドレスの会員情報がすでにあります」と出る（low・未確認） | Google のアカウント 1 つにつき 1 回しか試せない | Google が未確認と返すアカウントを作れるかは確かめていない。直すなら、汎用の文にする |
-| 画面をまたいで覚える Cookie（`otp_email`・`change_email`・`reauth_intent`・`here`）に `__Host-` を付けていない（low） | 暗号化しているので、差し込まれても読めず、書き換えも通らない | 同じドメインの別のサブドメインを使っていない。直すなら、https では `__Host-` を付ける |
+| 画面をまたいで覚える Cookie（`otp_email`・`change_email`・`reauth_intent`・`here`・`switched`）に `__Host-` を付けていない（low） | 暗号化しているので、差し込まれても読めず、書き換えも通らない | 同じドメインの別のサブドメインを使っていない。直すなら、https では `__Host-` を付ける |

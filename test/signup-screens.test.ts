@@ -82,7 +82,7 @@ test("入力の画面: メールアドレスを確かめてあれば、それを
   assert.deepEqual([page.status, page.title], [200, TITLE]);
   assert.deepEqual(page.values, { username: "" });
   assert.match(res.text, /メールアドレス<span class="tag">確認済み<\/span><\/dt><dd>new@example\.jp<\/dd>/);
-  assert.match(res.text, /src="\/assets\/form\.js"/);
+  assert.match(res.text, /src="\/assets\/form\.js\?/);
   assert.equal((await tab.post("/signup", { ...FORM, email: "ignored@example.jp" })).location, DONE);
   assert.deepEqual(rows(app, "user", "email", "emailVerified", "username", ...LATER), [[NEW, 1, "はなこ", ...NOT_YET]]);
   assert.deepEqual(rows(app, "account", "id"), []);
@@ -176,8 +176,8 @@ test("確認コードの画面: 誤りは欄に出し、正しいコードで会
   assert.match(res.text, /<a href="\/signup">入力した内容を直す<\/a>/);
   assert.match(res.text, /<p>n[^<]*@example\.jp に6桁のコード/);
   assert.doesNotMatch(res.text, /new@example/);
-  assert.match(res.text, /src="\/assets\/resend\.js"/);
-  assert.match(res.text, /src="\/assets\/form\.js"/);
+  assert.match(res.text, /src="\/assets\/resend\.js\?/);
+  assert.match(res.text, /src="\/assets\/form\.js\?/);
   const short = screen(await tab.post("/signup/verify", { otp: "1 2" }));
   assert.deepEqual([short.status, short.values], [400, { otp: "12" }]);
   assert.match(short.errors["otp"] ?? "", /6桁/);

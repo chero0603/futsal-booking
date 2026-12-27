@@ -21,7 +21,7 @@ export type Page = {
   /** 表や一覧のように、幅を広く使う画面 */
   wide?: boolean | undefined;
   body: Html;
-  /** 読み込むスクリプト（/assets/<名前>.js。http/render.ts が選ぶ） */
+  /** 読み込むスクリプトの URL（http/render.ts が選ぶ） */
   scripts?: string[];
   turnstile?: boolean | undefined;
 };
@@ -30,7 +30,7 @@ const menuLink = ({ href, label, icon: name, current }: MenuLink) =>
   html`<a href="${href}"${current ? raw(' aria-current="page"') : ""}>${name ? icon(name) : ""}${label}</a>`;
 
 export function pageHtml({
-  cssVersion,
+  css,
   title,
   app,
   frame,
@@ -38,15 +38,15 @@ export function pageHtml({
   body,
   scripts = [],
   turnstile,
-}: Page & { cssVersion: string }): Html {
+}: Page & { css: string }): Html {
   return html`<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}｜${app}</title>
-<link rel="stylesheet" href="/assets/app.css?v=${cssVersion}">
-${scripts.map((name) => html`<script src="/assets/${name}.js" defer></script>`)}
+<link rel="stylesheet" href="${css}">
+${scripts.map((url) => html`<script src="${url}" defer></script>`)}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
 <body>

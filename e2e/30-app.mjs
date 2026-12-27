@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 import { pushReply, TELL_EDITING } from "../app/src/bridge.ts";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { customerScreens } from "../test/routes.ts";
-import { openPage } from "./browser.mjs";
+import { openApp } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
 import { addFacility, filled, fits, fullDate, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { ageSessions, B, db, log, one, q, resetThrottle, userId } from "./harness.mjs";
@@ -28,14 +28,7 @@ const browser = await chromium.launch();
 /** 画面からアプリへの知らせ */
 const told = [];
 /** アプリの中の画面 */
-async function open() {
-  const page = await openPage(browser, { ...PHONE, userAgent: UA.app });
-  await page.exposeFunction("tellApp", (message) => told.push(JSON.parse(message)));
-  await page.addInitScript(() => {
-    globalThis.ReactNativeWebView = { postMessage: globalThis.tellApp };
-  });
-  return page;
-}
+const open = () => openApp(browser, { ...PHONE, userAgent: UA.app }, told);
 /** いまの画面に、左上の名前と共通のメニューが無く、横にはみ出さないこと */
 async function bare(page) {
   assert.equal(await page.locator("header, .brand, .menu").count(), 0, page.url());

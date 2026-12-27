@@ -6,7 +6,7 @@ import { areaOf, PREFECTURES, prefectureOf } from "../../domain/area.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { field, readForm } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
-import { isOtherMember, switchedNotice, switchedTo } from "../../http/opened-by.ts";
+import { isOtherMember, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { forgetPlace } from "../../http/place.ts";
 import { render } from "../../http/render.ts";
 import { getSession, nextOf, toLogin, withNext } from "../../http/session.ts";
@@ -15,8 +15,6 @@ import { areaBody } from "./views.ts";
 export const homeArea = new Hono<AppEnv>();
 
 const PATH = "/mypage/area";
-/** 画面を開いた会員と、ログイン中の会員が違ったときに、見せ直す画面 */
-const SWITCHED = switchedTo(PATH);
 const areaForm = z.object({ area: field });
 
 /** 会員登録を終えて、この画面に来たときの done（src/features/signup）。マイページの案内（routes.ts の NOTICES）にも、そのまま渡す */
@@ -28,14 +26,14 @@ function joinedOf(c: C) {
   return done ? { query: { done }, next, to: next ?? `/mypage?done=${done}` } : null;
 }
 
-function areaPage(c: C, { user }: Session, error?: string) {
+async function areaPage(c: C, { user }: Session, error?: string) {
   const joined = joinedOf(c);
   const link = (query: Record<string, string> = {}) => withNext(PATH, joined?.next, { ...joined?.query, ...query });
   const home = areaOf(user.homeArea ?? "");
   const prefecture = prefectureOf(c.req.query("pref"));
   const cleared = c.req.query("done") === "cleared" ? "お住まいの地域を消しました。" : null;
   const body = areaBody({
-    error: error ?? switchedNotice(c),
+    error: error ?? (await switchedNotice(c)),
     member: user.id,
     notice: joined ? "会員になりました。" : cleared,
     home: home?.label,
@@ -63,7 +61,7 @@ homeArea.get(PATH, async (c) => {
 homeArea.post(PATH, async (c) => {
   const s = await getSession(c);
   if (!s) return toLogin(c);
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, PATH);
   const area = areaOf((await readForm(c, areaForm)).area);
   if (!area) return areaPage(c, s, "地域を登録できませんでした。もう一度選んでください。");
   await c.var.store.users.saveHomeArea(s.user.id, area.code);
@@ -76,7 +74,7 @@ homeArea.post(PATH, async (c) => {
 homeArea.post(`${PATH}/delete`, async (c) => {
   const s = await getSession(c);
   if (!s) return toLogin(c);
-  if (await isOtherMember(c)) return c.redirect(SWITCHED);
+  if (await isOtherMember(c)) return reopen(c, PATH);
   await c.var.store.users.saveHomeArea(s.user.id, null);
   return c.redirect(`${PATH}?done=cleared`);
 });

@@ -50,11 +50,12 @@ const apiOf = (app: App, tab: Tab) => ({
 const setCookie = (res: { headers: Headers }, name: string) =>
   res.headers.getSetCookie().find((c) => c.startsWith(`${name}=`)) ?? assert.fail(`${name} の Cookie を置いていない`);
 
-test("LINE・Google の画面へ送るとき、LINE にはメールアドレスを求めず、Google ではアカウントを選ばせる", async (t) => {
+test("LINE・Google の画面へ送るとき、LINE にはメールアドレスを求めず、Google ではアカウントを選ばせ、前に許した権限は求めない", async (t) => {
   const tab = startApp(t).browser();
   const params = async (provider: Provider) => {
     const url = new URL((await tab.post(`/login/${provider}`)).location ?? "");
     const p = url.searchParams;
+    assert.equal(p.get("include_granted_scopes"), null, provider);
     return [url.origin, p.get("client_id"), p.get("redirect_uri"), p.get("scope"), p.get("prompt")];
   };
   assert.deepEqual(await params("line"), [

@@ -1,7 +1,10 @@
 // アプリの画面で、予約のお知らせを、このスマホの通知でも受け取るかを選ぶ（src/features/push・src/http/push.ts）。決まりは docs/booking.md
 // 「スマホの通知」。スマホが送る相手として残る間は test/push-device-db.test.ts、アプリが番号を渡すところは e2e/30-app.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
+import { pushReply } from "../app/src/bridge.ts";
 import { fill, span } from "./booking.ts";
 import { add, enter, entryOf, NAMES, opened, waitOf } from "./entries.ts";
 import { rows, screen, sentBy, signedIn, signIn, type Tab } from "./flows.ts";
@@ -112,6 +115,37 @@ test("入力の誤りを出したマイページには、通知の設定を出�
   const page = await tab.post("/mypage/public-profile", { member: "u1", username: "" });
   assert.equal(page.status, 400);
   assert.doesNotMatch(page.text, /id="push"/);
+});
+
+/** 画面（res）が、アプリからこのスマホの番号を渡されたときの動き（src/client/app.client.js） */
+function received({ text }: Res) {
+  const done: string[] = [];
+  const input = { value: "", form: { requestSubmit: () => done.push(`送る: ${input.value}`) } };
+  const page = {
+    document: {
+      addEventListener: () => {},
+      getElementById: (id: string) => (text.includes(` id="${id}"`) ? input : null),
+    },
+    navigator: {},
+    alert: (message: string) => done.push(`知らせる: ${message}`),
+  };
+  runInNewContext(
+    readFileSync(new URL("../src/client/app.client.js", import.meta.url), "utf8") + pushReply(TOKEN),
+    page,
+  );
+  return done;
+}
+
+test("アプリで、通知でも受け取るボタンを押して、番号を待つ間に、公開プロフィールを保存して断られたら、番号の届いた画面で、設定はまだだと知らせる", async (t) => {
+  const { tab } = await signedIn(t);
+  inApp(tab);
+  const asked = await tab.get("/mypage");
+  assert.deepEqual(received(asked), [`送る: ${TOKEN}`]);
+  const refused = await tab.post("/mypage/public-profile", { ...sentBy(asked.text), username: "" });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(received(refused), [
+    "知らせる: 通知を受け取る設定は、まだです。マイページの「このスマホの通知」で、もう一度押してください。",
+  ]);
 });
 
 test("受け取る設定にできるのは、ログインしている本人だけ。ログインしていなければ、ログインしてから、同じ画面に戻る", async (t) => {

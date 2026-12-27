@@ -8,7 +8,7 @@ import type { C } from "../../http/context.ts";
 import { type Facility, guestOf, memberOf, reviewOnlyPage, type Visitor, visitorOf } from "../../http/facility.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { customerName, customerPhone } from "../../http/forms.ts";
-import { isOtherVisitor, markOf, switchedTo, switchedVisitorNotice } from "../../http/opened-by.ts";
+import { isOtherVisitor, markOf, reopen, switchedVisitorNotice } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { clientIp } from "../../http/send-code.ts";
 import { withNext } from "../../http/session.ts";
@@ -32,9 +32,9 @@ export async function applicantOf(c: C, facility: Facility, path: string): Promi
   if (!facility.bookable) return reviewOnlyPage(c);
   const who = await visitorOf(c);
   if (!who) return c.redirect(withNext("/login", path));
-  if (c.req.method === "POST" && (await isOtherVisitor(c, who))) return c.redirect(switchedTo(path));
+  if (c.req.method === "POST" && (await isOtherVisitor(c, who))) return reopen(c, path);
   const member = await memberOf(c, facility, who);
-  return { ...who, member, mark: await markOf(c, who), switched: switchedVisitorNotice(c, who) };
+  return { ...who, member, mark: await markOf(c, who), switched: await switchedVisitorNotice(c, who) };
 }
 
 /** 名前と電話番号の欄。メンバーなら、施設に登録してあるものを使い、送られたものは使わない */

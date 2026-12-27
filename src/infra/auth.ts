@@ -33,6 +33,7 @@ import { throttleStore } from "./db/throttle.ts";
 import { iconStore } from "./icons.ts";
 import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
+import { oidcChecks } from "./oidc-checks.ts";
 import { reviewLogin } from "./review-login.ts";
 import { appTables } from "./schema.ts";
 import { SIGNUP_COMPLETE_PATH, signUpCompletion } from "./signup-completion.ts";
@@ -89,6 +90,8 @@ function socialProviders(secrets: Bindings["secrets"]) {
             disableImplicitSignUp: true,
             disableIdTokenSignIn: true,
             prompt: "select_account" as const,
+            // 同じ Google Cloud のプロジェクトの、ほかの機能で許した権限を、ログインのトークンに混ぜない
+            includeGrantedScopes: false,
             // 明示的な連携は Better Auth が元のログイン状態を確かめる。自動連携では
             // Google が現在の所有者を保証できる Gmail と Workspace だけを信用する。
             mapProfileToUser: async (profile) => ({
@@ -289,6 +292,9 @@ export function createAuth(
     socialProviders: socialProviders(secrets),
 
     account: {
+      // LINE・Google の画面にいる間の情報（state・PKCE の値・戻り先。追加では会員の番号とメールアドレスも）は、D1 に置かず、暗号化した
+      // 10 分の Cookie に置く。D1 では、相手の画面で閉じると、期限を過ぎても、次の掃除（1 日 1 回）まで平文で残る
+      storeStateStrategy: "cookie",
       accountLinking: {
         enabled: true,
         // Google は上の判定と既存会員側の確認が両方必要なため、信頼済みに含めない。
@@ -346,6 +352,7 @@ export function createAuth(
       // 直前で止まる（BANNED_USER）。停止・再開はサービス管理者の画面（src/features/admin/members.ts）から行う
       admin(),
       signUpCompletion(review.signedUp),
+      oidcChecks,
       memberAudit(DB, log.emit),
       review.plugin,
     ],

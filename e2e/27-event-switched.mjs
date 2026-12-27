@@ -42,9 +42,9 @@ await step(
     await becomes(bar, "当日、施設で払う 3,000円 申し込む");
     assert.equal(await page.inputValue("#name"), "先野 太郎", "「＋」では、打ったものは変わらない");
     await press(page, "申し込む");
-    await page.waitForURL(`${B}${pathOf(PICKUP, "entry", 2)}&switched=1`);
     const notice = handedOver("ka***********@example.com");
     assert.equal(await textOf(alert), notice);
+    assert.equal(page.url(), B + pathOf(PICKUP, "entry", 2));
     assert.deepEqual(await contact(), ["", ""]);
     assert.doesNotMatch(await page.content(), /先野|0011|kawase-(first|second)/);
     assert.deepEqual(entriesOf(PICKUP), []);
@@ -78,8 +78,8 @@ await step(
     await change("2人にする");
     await becomes(bar, "待つ人数 2人 空いたら知らせる");
     await press(page, "空いたら知らせる");
-    await page.waitForURL(`${B}${pathOf(FULL, "wait", 2)}&switched=1`);
     assert.equal(await textOf(alert), handedOver("ka**********@example.com"));
+    assert.equal(page.url(), B + pathOf(FULL, "wait", 2));
     assert.deepEqual([await contact(), waits()], [["", ""], []]);
     assert.doesNotMatch(await page.content(), /後藤|0012/);
     await page.fill("#name", "先野 太郎");
@@ -94,8 +94,8 @@ await step(
     assert.equal((await second.submit(pathOf(FULL, "wait", 1), names)).location, "/reservations?done=waiting");
     await handOver(page, SECOND);
     await press(page, "待つのをやめる");
-    await page.waitForURL(`${RESERVATIONS}?switched=1`);
     assert.equal(await textOf(alert), handedOver("ka***********@example.com"));
+    assert.equal(page.url(), RESERVATIONS);
     const both = [
       [FIRST, 2],
       [SECOND, 1],

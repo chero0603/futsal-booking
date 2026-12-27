@@ -87,7 +87,7 @@ test("コードを入れる画面を、ほかのタブで本人を確かめた�
     const page = await tab.get(code);
     assert.deepEqual([page.status, screen(page).heading], [200, "確認は済んでいます"], email);
     assert.ok(page.text.includes('<a class="btn" href="/reservations">次へ進む</a>'), email);
-    assert.ok(page.text.includes('<script src="/assets/confirmed.js'), email);
+    assert.ok(page.text.includes('<script src="/assets/confirmed.js?'), email);
     assert.equal((await tab.get("/reservations")).status, 200, email);
   }
 });

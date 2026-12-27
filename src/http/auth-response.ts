@@ -110,6 +110,8 @@ const LOGIN_ERRORS = new Map(
     account_not_linked: "同じメールアドレスの会員情報がすでにあります。前回と同じ方法でログインしてください。",
     account_already_linked_to_different_user: "このアカウントは、すでに別の会員情報で使われています。",
     unable_to_link_account: "ログイン方法を追加できませんでした。もう一度お試しください。",
+    // 時間がたった・ほかのブラウザに戻った・済んだ画面に戻ったのどれでも出る（ログインの後に「戻る」を押した会員も読む）
+    state_mismatch: "LINE・Google の画面から、続きに戻れませんでした。途中だったときは、もう一度お試しください。",
     // 新規登録の途中（src/features/signup）
     signup_expired: "会員登録の手続きの有効期限（1時間）が切れました。お手数ですが、もう一度はじめからお試しください。",
     signup_busy:

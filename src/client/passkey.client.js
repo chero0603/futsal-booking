@@ -109,7 +109,7 @@
       } catch (err) {
         // 利用を停止した会員は、ほかのログイン方法と同じ案内（ログイン画面）へ
         if (err.code === "BANNED_USER") return location.assign("/login?error=BANNED_USER");
-        // 画面を開いた後に、別の人がログインしていたら、その人の画面を見せ直す（src/http/opened-by.ts の switchedTo と同じ URL）
+        // 画面を開いた後に、別の人がログインしていたら、その人の画面を見せ直す（URL の switched は、src/http/opened-by.ts の isRefused が読む）
         if (err.code === "MEMBER_SWITCHED") return location.assign(location.pathname + "?switched=1");
         status.textContent = message(err, mode, failed);
         status.hidden = false;

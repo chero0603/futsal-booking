@@ -58,7 +58,7 @@ const isPage = ({ headers, location }: Res) =>
   location === null && (headers.get("content-type") ?? "").startsWith("text/html");
 /** 画面の上に、左上の名前か、共通のメニューがあるか */
 const hasFrame = ({ text }: Res) => /<header|class="(brand|menu)"/.test(text);
-const scripts = ({ text }: Res) => names(text, /<script src="([^"]+)"/g);
+const scripts = ({ text }: Res) => names(text, /<script src="([^"?]+)/g);
 /** アプリへの知らせと頼みのスクリプトと、開いた画面を知らせるスクリプト */
 const TELL = "/assets/app.js";
 const OPENED = "/assets/opened.js";
@@ -265,6 +265,27 @@ test("アプリでは、行き止まりの画面の「トップへ」で、開�
     assert.deepEqual(await tops(agent), new Set(["/"]), agent);
 });
 
+test("はじめの画面そのものが失敗したときは、「トップへ」ではなく、同じ画面を「もう一度開く」リンクになる。ほかの画面が失敗したときは、はじめの画面へ進める", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { app, tab } = await signedIn(t);
+  app.hook.before = () => {
+    throw new Error("D1 の障害");
+  };
+  for (const [agent, path, link] of [
+    [appTab("/mypage"), "/mypage", "/mypage もう一度開く"],
+    [appTab("/mypage"), "/mypage?edit=customer", "/mypage もう一度開く"],
+    [appTab("/mypage"), "/mypage/area", "/mypage トップへ"],
+    [appTab("/reservations"), "/reservations", "/reservations もう一度開く"],
+    [appTab("/reservations"), "/mypage", "/reservations トップへ"],
+    [SAFARI, "/", "/ もう一度開く"],
+    [SAFARI, "/mypage", "/ トップへ"],
+  ] as const) {
+    tab.headers.set("user-agent", agent);
+    const page = await tab.get(path);
+    assert.deepEqual([page.status, screen(page).links], [500, [link]], `${agent} ${path}`);
+  }
+});
+
 test("アプリでお住まいの地域を登録すると、マイページに戻り、登録したことが出る。ブラウザでは、その地域の近くのホームへ移る", async (t) => {
   const { app, tab } = await signedIn(t);
   for (const agent of [appTab("/mypage"), appTab("/"), APP]) {
@@ -295,12 +316,12 @@ test("アプリでは、無いページ・断った送信・思わぬ失敗の�
   t.mock.method(console, "error", () => {});
   const app = startApp(t);
   const tab = app.browser();
-  const check = async (status: number, act: () => Promise<Res>) => {
+  const check = async (status: number, act: () => Promise<Res>, link = "/ トップへ") => {
     const res = await both(tab, act);
     assert.deepEqual([res.browser.status, res.app.status], [status, status]);
     assert.deepEqual([hasFrame(res.browser), hasFrame(res.app)], [true, false], String(status));
     assert.doesNotMatch(res.browser.text, /class="menu"/);
-    assert.match(res.app.text, /<a class="btn" href="\/">トップへ</);
+    assert.deepEqual([screen(res.browser).links, screen(res.app).links], [[link], [link]]);
   };
   // staff という名前の施設も、staff で始まるほかの名前も、スタッフの画面（/staff）とは取り違えない
   for (const path of ["/none", "/f/staff", "/staffs"]) await check(404, () => tab.get(path));
@@ -309,7 +330,7 @@ test("アプリでは、無いページ・断った送信・思わぬ失敗の�
   app.hook.before = () => {
     throw new Error("D1 の障害");
   };
-  await check(500, () => tab.get("/"));
+  await check(500, () => tab.get("/"), "/ もう一度開く");
 });
 
 test("施設のスタッフとサービス管理者の画面は、アプリと名乗っても変わらない", async (t) => {

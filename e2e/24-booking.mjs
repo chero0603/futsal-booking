@@ -191,7 +191,7 @@ await step("共用の端末で「この端末での確認を終える」を押�
 });
 
 await step(
-  "確かめる画面を開いたまま、ほかのタブで使う人が替わったら、確定しない。前の人の名前と電話番号は残さずに、いまの人の画面を見せる",
+  "確かめる画面を開いたまま、ほかのタブで使う人が替わったら、確定しない。前の人の名前と電話番号は残さずに、いまの人の画面を見せる。わけは 1 回だけ出し、予約した後に「戻る」で戻ると、その予約が出る",
   async () => {
     const book = path("B", 10, 11);
     const first = new Client(UA.iphone);
@@ -203,8 +203,8 @@ await step(
     await page.fill("#teamName", "さきのFC");
     await handOver(page, "irie-second@example.com");
     await press(page, "予約を確定する");
-    await page.waitForURL(`${B}${book}&switched=1`);
     assert.equal(await textOf(page.getByRole("alert")), handedOver("ir*********@example.com"));
+    assert.equal(page.url(), B + book);
     for (const id of ["#name", "#phone", "#teamName"]) assert.equal(await page.inputValue(id), "", id);
     assert.doesNotMatch(await page.content(), /先野|0011|さきの|irie-(first|second)/);
     const customers = q(
@@ -212,6 +212,8 @@ await step(
     );
     assert.deepEqual(customers, []);
 
+    await page.reload();
+    assert.equal(await page.getByRole("alert").count(), 0);
     // いまの人の名前と電話番号を入れて、もう一度押せば、いまの人の予約になる
     await page.fill("#name", "後藤 花子");
     await page.fill("#phone", "090-3333-0012");
@@ -219,6 +221,9 @@ await step(
     await heading(page, "予約できました");
     const { name, email } = one(`SELECT "name", "email" FROM "customer" WHERE "phone" = '09033330012'`);
     assert.deepEqual([name, email], ["後藤 花子", "irie-second@example.com"]);
+    const back = await page.goBack();
+    assert.equal(back.request().redirectedFrom().url(), B + book);
+    await heading(page, "予約できました");
     await page.context().close();
   },
 );
@@ -360,18 +365,18 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
   await page.waitForURL(B + BOOK);
   await context.close();
 
-  // LINE・Google の画面はここでは開けないので、相手に送り出すときに、戻り先として枠を覚えることと、はじめての人が
-  // 会員登録を経て枠に戻ることを確かめる（相手から戻る所は test/login-next.test.ts）
+  // LINE・Google の画面はここでは開けないので、相手の画面でやめて戻っても、枠を覚えていることと、はじめての人が、会員登録を経て枠に
+  // 戻ることを確かめる（同意して戻る所は test/login-next.test.ts）
+  const loginFor = `/login?${nextOf(BOOK)}`;
   for (const provider of ["line", "google"]) {
     const visitor = new Client(UA.iphone);
     const sent = await visitor.post(`/login/${provider}?${nextOf(BOOK)}`);
     const state = new URL(sent.location).searchParams.get("state");
-    const { value } = one(`SELECT "value" FROM "verification" WHERE "value" LIKE '%' || ? || '%'`, state);
-    const saved = JSON.parse(value);
-    assert.deepEqual([saved.callbackURL, saved.errorURL], [BOOK, `/login?${nextOf(BOOK)}`]);
+    const quit = await visitor.get(`/api/auth/callback/${provider}?error=access_denied&state=${state}`);
+    assert.equal(quit.location, `${loginFor}&error=access_denied`);
     const address = `irie-${provider}@example.com`;
     plantSignUp(visitor, { account: { providerId: provider, accountId: `irie-${provider}` } });
-    const back = await visitor.get(`${saved.errorURL}&error=SIGNUP_REQUIRED`);
+    const back = await visitor.get(`${loginFor}&error=SIGNUP_REQUIRED`);
     assert.equal(back.location, "/signup");
     resetThrottle();
     const since = log.length;

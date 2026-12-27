@@ -14,6 +14,7 @@ import {
   lastCode,
   MINUTE,
   pressLeave,
+  reopens,
   rows,
   screen,
   sentBy,
@@ -341,7 +342,7 @@ test("パスキーの登録の画面: この端末の名前を、パスキーの
   const res = await tab.get("/passkeys/add");
   assert.equal(screen(res).title, "顔・指紋でログインできるようにする");
   assert.match(res.text, /data-name="iPhone[^"]*"/);
-  assert.match(res.text, /src="\/assets\/passkey\.js"/);
+  assert.match(res.text, /src="\/assets\/passkey\.js\?/);
 });
 
 test("パスキーの削除: 自分のパスキーだけを、確かめてから消す", async (t) => {
@@ -538,8 +539,6 @@ test("退会: ログインしていない人が、退会していない会員の
 // ---------- 退会の画面を開いたまま、同じブラウザで別の会員がログインしたとき（#177） ----------
 
 const JIRO = "jiro@example.jp";
-/** 会員が替わったので、退会せずに見せ直す画面 */
-const SWITCHED = `${LEAVE}?switched=1`;
 const SWITCHED_NOTICE =
   "error: 画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまログインしている方をマイページで確かめて、その方のまま続けるときだけ、もう一度押してください。";
 
@@ -585,8 +584,8 @@ for (const [who, booked] of [
     test(`退会の画面を開いたまま、${logsOut ? "ログアウトして、" : ""}別の会員がログインした後に、残っていた画面で押すと、何も消さずに、いまの会員の退会の画面を見せ直す（${who}）`, async (t) => {
       const { app, tab, sent, kept } = await switched(t, { booked: [...booked], logsOut });
       const before = kept();
-      assert.equal((await tab.post(LEAVE, sent)).location, SWITCHED);
-      const page = await tab.get(SWITCHED);
+      assert.equal(reopens(await tab.post(LEAVE, sent)), LEAVE);
+      const page = await tab.get(LEAVE);
       await app.settle();
       assert.deepEqual(kept(), before);
       const { status, heading, notices, actions } = screen(page);
@@ -608,17 +607,17 @@ for (const [who, booked] of [
 test("別の会員がログインして 10 分たった後に、残っていた退会の画面で押すと、本人確認の後も、何も消さずに、いまの会員の退会の画面を見せ直す", async (t) => {
   const { app, tab, sent } = await switched(t, { booked: [JIRO] });
   t.mock.timers.tick(10 * MINUTE);
-  assert.equal((await tab.post(LEAVE, sent)).location, SWITCHED);
-  assert.equal((await tab.get(SWITCHED)).location, "/reauth");
+  assert.equal(reopens(await tab.post(LEAVE, sent)), LEAVE);
+  assert.equal((await tab.get(LEAVE)).location, "/reauth");
   assert.match((await tab.get("/reauth")).text, /<p>「退会」の前に/);
   await tab.post("/reauth/email");
   assert.equal(app.mails().at(-1)?.to, JIRO);
   assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
-  assert.equal((await tab.get("/reauth/done")).location, SWITCHED);
-  const page = await tab.get(SWITCHED);
+  assert.equal((await tab.get("/reauth/done")).location, LEAVE);
+  const page = await tab.get(LEAVE);
   assert.deepEqual([screen(page).notices, leaving(page.text)], [[SWITCHED_NOTICE], [JIRO_BOOKED]]);
   // 本人確認を終えてから、残っていた画面で押しても同じ
-  assert.equal((await tab.post(LEAVE, sent)).location, SWITCHED);
+  assert.equal(reopens(await tab.post(LEAVE, sent)), LEAVE);
   assert.deepEqual(rows(app, "user", "id"), [["u1"], ["u2"]]);
   assert.deepEqual(rows(app, "booking", "status"), [["booked"]]);
 });
@@ -632,10 +631,12 @@ test("退会: ログイン中の会員のものでない番号は、いる会員
     const { text } = await tab.get(pressed.location ?? assert.fail("画面を見せ直さない"));
     await app.settle();
     assert.deepEqual(kept(), before);
-    return { ...pressed, cookies: headers.getSetCookie(), text };
+    // 見せ直す画面を覚える Cookie の値は、暗号化するたびに変わる
+    return { ...pressed, cookies: headers.getSetCookie().map((cookie) => cookie.replace(/=[^;]+/, "=…")), text };
   };
   const present = await answer(() => tab.post(LEAVE, sent));
-  assert.deepEqual([present.status, present.location, present.cookies], [302, SWITCHED, []]);
+  const cookies = ["switched=…; Max-Age=600; Path=/; HttpOnly; SameSite=Lax"];
+  assert.deepEqual([present.status, present.location, present.cookies], [302, LEAVE, cookies]);
   // 前の会員が、ほかの端末で退会した
   const phone = app.browser();
   t.mock.timers.tick(2 * MINUTE); // 次の確認コードを送れるようになるまで待つ

@@ -15,29 +15,47 @@ import passkeyScript from "../client/passkey.client.js";
 import resendScript from "../client/resend.client.js";
 import scheduleScript from "../client/schedule.client.js";
 import shareScript from "../client/share.client.js";
+import { sha256 } from "../domain/hash.ts";
 import { CSS } from "./views/css.ts";
 
 export const assets = new Hono();
 
-const JS = "text/javascript; charset=utf-8";
-// 入力欄の検査（form.js）は field-rules.js の規則を、アイコンの切り抜き（icon.js）は icon-rules.js の規則を使う
-for (const [path, type, source] of [
-  ["/assets/app.css", "text/css; charset=utf-8", CSS],
-  ["/assets/app.js", JS, appScript],
-  ["/assets/opened.js", JS, openedScript],
-  ["/assets/confirmed.js", JS, confirmedScript],
-  ["/assets/resend.js", JS, resendScript],
-  ["/assets/entry.js", JS, entryScript],
-  ["/assets/form.js", JS, formScript],
-  ["/assets/field-rules.js", JS, fieldRulesScript],
-  ["/assets/icon.js", JS, iconScript],
-  ["/assets/icon-rules.js", JS, iconRulesScript],
-  ["/assets/ledger.js", JS, ledgerScript],
-  ["/assets/ledger-drag.js", JS, ledgerDragScript],
-  ["/assets/location.js", JS, locationScript],
-  ["/assets/passkey.js", JS, passkeyScript],
-  ["/assets/schedule.js", JS, scheduleScript],
-  ["/assets/share.js", JS, shareScript],
-] as const) {
-  assets.get(path, (c) => c.body(source, 200, { "content-type": type, "cache-control": "public, max-age=3600" }));
+/**
+ * /assets/<名前> で配信する中身。入力欄の検査（form.js）は field-rules.js の規則を、アイコンの切り抜き（icon.js）は icon-rules.js の規則を
+ * 使う
+ */
+const SOURCES = {
+  "app.css": CSS,
+  "app.js": appScript,
+  "opened.js": openedScript,
+  "confirmed.js": confirmedScript,
+  "resend.js": resendScript,
+  "entry.js": entryScript,
+  "form.js": formScript,
+  "field-rules.js": fieldRulesScript,
+  "icon.js": iconScript,
+  "icon-rules.js": iconRulesScript,
+  "ledger.js": ledgerScript,
+  "ledger-drag.js": ledgerDragScript,
+  "location.js": locationScript,
+  "passkey.js": passkeyScript,
+  "schedule.js": scheduleScript,
+  "share.js": shareScript,
+};
+
+/**
+ * 画面が読み込む URL。中身ごとに決まる版（v）を付けるので、デプロイの前のものがブラウザに残っていても、画面と同じ版が動く。版の無い URL も
+ * 配信する（配ってあるアプリが、サーバーに届くかを確かめる。app/src/server.ts）
+ */
+export const assetUrl = async (name: keyof typeof SOURCES) => `/assets/${name}?v=${await sha256(SOURCES[name])}`;
+
+for (const [name, source] of Object.entries(SOURCES)) {
+  const type = name.endsWith(".css") ? "text/css" : "text/javascript";
+  assets.get(`/assets/${name}`, async (c) => {
+    const version = c.req.query("v");
+    // デプロイの入れ替わりの間は、違う版の画面から求められることがある。その版の URL で、いまの中身が 1 時間残らないようにする
+    const isOther = version !== undefined && version !== (await sha256(source));
+    const cache = isOther ? "no-store" : "public, max-age=3600";
+    return c.body(source, 200, { "content-type": `${type}; charset=utf-8`, "cache-control": cache });
+  });
 }
