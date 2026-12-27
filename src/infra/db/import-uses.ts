@@ -193,7 +193,7 @@ async function cancelBookings(db: D1Database, tenantId: string, id: string, acto
     db
       .prepare(
         `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0, "canceledAt" = ?1, "canceledBy" = 'staff', "version" = "version" + 1
-         WHERE changes() > 0 AND "importId" = ?2 AND +"tenantId" = ?3 AND ${AS_BOOKED}`,
+         WHERE "importId" = ?2 AND +"tenantId" = ?3 AND ${AS_BOOKED}`,
       )
       .bind(now.toISOString(), id, tenantId),
     db
@@ -216,9 +216,7 @@ async function cancelClosures(db: D1Database, tenantId: string, id: string, acto
         FROM (SELECT ? AS "run") CROSS JOIN "courtUse" WHERE ${closuresOf('"run"')})`,
     }),
     db
-      .prepare(
-        `DELETE FROM "courtUse" WHERE changes() > 0 AND ${closuresOf("?1")} AND "importId" = ?1 AND +"tenantId" = ?2`,
-      )
+      .prepare(`DELETE FROM "courtUse" WHERE ${closuresOf("?1")} AND "importId" = ?1 AND +"tenantId" = ?2`)
       .bind(id, tenantId),
   ]);
 }
