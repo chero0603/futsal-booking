@@ -1,4 +1,4 @@
-// 書き出す CSV の決まり（src/domain/csv.ts。docs/security-staff.md「施設のお客さんの情報を守る対策」）。
+// 書き出す CSV の決まり（src/domain/csv.ts。docs/security-staff.md「登録・認証の守り」）。
 // お客さんの書き出しは test/customer.test.ts、取り込みで読むところは test/import.test.ts
 import assert from "node:assert/strict";
 import { csvFile, plainCell, toCsv } from "../src/domain/csv.ts";
