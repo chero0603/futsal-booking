@@ -147,7 +147,9 @@ const LEFT = `${ACTIVE} AND EXISTS (SELECT 1 FROM "customer" p WHERE p."id" = "c
  * 減るか変わっているか、利用を停止されているか、確かめたアドレスが email から変わっていれば、何もせず false。確かめることと消すことを
  * 1 つの文で行い、間に予約が入ることも、停止の記録が付いた会員が消えることも、残していないアドレス（opened-turns.ts の link）が離れる
  * こともないようにする。取り消しは、会員を消せたときだけ行う（LEFT）。1 回の batch の文の数に、D1 の上限は無い（時間が、合わせて
- * 30 秒まで。https://developers.cloudflare.com/d1/platform/limits/）ので、予約が何件あってもまとめて流す
+ * 30 秒まで。https://developers.cloudflare.com/d1/platform/limits/）ので、予約が何件あってもまとめて流す。Worker の計算は、手元では 580 件で
+ * 約 10 ms だった（2026-12-27。D1 と、画面に共通の分は別）。無料プランでは 1 回 10 ms までだが、1 人がネットで持てる先の予約は 1 施設 10 件まで、
+ * スタッフが入れる毎週の予約も 1 回 12 件までなので、ふつうは届かない。本番で測るのは docs/production.md「公開前の判断と費用試算」
  */
 const leave =
   (db: D1Database) =>
