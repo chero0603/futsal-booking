@@ -298,13 +298,20 @@ signup.post("/signup/verify", async (c) => {
   const { otp } = await readForm(c, otpForm);
   const invalid = checkFields([signInOtp(c.env.config)], { otp });
   if (invalid.length) return verifyPage(c, s.entered, { errors: invalid, otp });
-  const verdict = await verifyCode(c, s.entered, otp);
-  if (verdict.kind === "error") return verifyPage(c, s.entered, { errors: errorOn("otp", verdict.message), otp });
-  if (verdict.kind === "registered") {
-    await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
-    return c.redirect(loginPath(s.data, { error: "signup_registered" }));
+  // コードが合うと、もう使えない。その後に失敗したときは、送った記録を外して戻し、続けるときに、新しいコードを送る（アドレスは欄に残す）
+  const retry: SignUpData = { ...s.data, entered: undefined, draftEmail: s.entered.email };
+  try {
+    const verdict = await verifyCode(c, s.entered, otp);
+    if (verdict.kind === "error") return verifyPage(c, s.entered, { errors: errorOn("otp", verdict.message), otp });
+    if (verdict.kind === "registered") {
+      await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
+      return c.redirect(loginPath(s.data, { error: "signup_registered" }));
+    }
+    return await complete(c, { ...s, data: retry }, s.entered.email, s.username);
+  } catch (error) {
+    await saveSignUp(c, s.tokenHash, retry).catch(() => {});
+    throw error;
   }
-  return complete(c, s, s.entered.email, s.username);
 });
 
 // 登録をやめる。登録の途中の情報を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を

@@ -86,9 +86,10 @@ export function inEachTimeZone<T>(run: () => T): [string, T][] {
 
 /**
  * 回数の記録（src/infra/db/throttle.ts）の代わり。D1 の代わりに Map に持ち、時刻は Date.now（テストで進める）。
- * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（最初に送ってから窓の長さがたっていれば数え直す）
+ * 制限をまとめて確かめ、どれも制限内なら、どの記録にも 1 回分を足す（最初に送ってから窓の長さがたっていれば数え直す）。unusedAt は、その
+ * 宛先の、まだ使っていないコードを送った時刻
  */
-export function memoryThrottle() {
+export function memoryThrottle(unusedAt: (email: string) => number = () => 0) {
   const rows = new Map<string, Parameters<typeof judge>[0]>();
   const check = (key: string, limit: Limit) => judge(rows.get(key) ?? null, limit, Date.now());
   return {
@@ -111,10 +112,10 @@ export function memoryThrottle() {
       const v = check(key, limit);
       return v.ok ? 0 : v.retryAfterSec;
     },
-    async endGap(key: string, limit: Limit, at: number) {
+    async endGap(key: string, limit: Limit, at: number, email: string) {
       const row = rows.get(key);
-      if (row && row.lastAt <= at)
-        rows.set(key, { ...row, lastAt: at - Math.max(0, ...(limit.minGapSec ?? [])) * 1000 });
+      const ended = Math.max(at - Math.max(0, ...(limit.minGapSec ?? [])) * 1000, unusedAt(email));
+      if (row && row.lastAt <= at) rows.set(key, { ...row, lastAt: Math.min(row.lastAt, ended) });
     },
   };
 }

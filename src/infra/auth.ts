@@ -185,6 +185,16 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
       create: actionHooks("create"),
       delete: actionHooks("delete"),
     },
+    verification: {
+      delete: {
+        /**
+         * メールアドレスの変更で、ほかの会員のアドレスを入れたとき、Better Auth は、送らないコードをすぐに消す。残しておき、会員のいない
+         * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）
+         */
+        before: async (_: unknown, context: { path?: string } | null) =>
+          context?.path !== "/email-otp/request-email-change",
+      },
+    },
   } satisfies NonNullable<BetterAuthOptions["databaseHooks"]>;
 }
 

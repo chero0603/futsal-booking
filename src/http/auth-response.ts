@@ -2,6 +2,7 @@
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
 import { isCodeUsed, verifyOutcome } from "../domain/code-outcome.ts";
+import type { SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
 import { codeUsed } from "./send-code.ts";
 
@@ -29,14 +30,16 @@ export const apiError = async (res: Response) => (await readJson(res.clone(), ap
 
 /**
  * 確認コードを Better Auth で確かめ（call）、結果を role（誰のコードか）ごとに数える。応答と、エラーの本文（確かめられたときは空）を返す。
- * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる。sentTo は、使い終わったら、次のコードをすぐ
- * 送れるようにする宛先。作るだけで送らなかったコードと、使えるアドレスかどうかを知らせないログイン（スタッフ・管理者）では null
+ * 応答の代わりに例外が出たとき（D1 の障害など）は、処理の障害として数えてから、そのまま投げる。code は、確かめるコード。使い終わったら、
+ * 次のコードをすぐ送れるようにする。作るだけで送らなかったコードと、使えるアドレスかどうかを知らせないログイン（スタッフ・管理者）では null
  */
-export async function checkCode(c: C, role: ActorType, sentTo: string | null, call: () => Promise<Response>) {
+export async function checkCode(c: C, role: ActorType, code: SentCode | null, call: () => Promise<Response>) {
   const count = c.var.countFor(role);
-  const checkedAt = Date.now();
   let res: Response;
+  let sentAt: number | null;
   try {
+    // 使うと消えるので、送った時刻は、確かめる前に読む
+    sentAt = code && (await c.var.store.codes.sentAt(code));
     res = await call();
   } catch (error) {
     count({ operation: "code.verify", outcome: "failed" });
@@ -44,13 +47,13 @@ export async function checkCode(c: C, role: ActorType, sentTo: string | null, ca
   }
   const err = res.ok ? {} : await apiError(res);
   count({ operation: "code.verify", outcome: verifyOutcome(res.status, err.code) });
-  if (sentTo !== null && isCodeUsed(res.status, err)) await codeUsed(c, sentTo, role, checkedAt);
+  if (code && sentAt !== null && isCodeUsed(res.status, err)) await codeUsed(c, code.email, sentAt);
   return { res, err };
 }
 
 /** 会員のコードを確かめ、通ればログインさせる（checkCode） */
 export const signInWithCode = (c: C, email: string, otp: string) =>
-  checkCode(c, "member", email, () =>
+  checkCode(c, "member", { email }, () =>
     c.var.auth.api.signInEmailOTP({ body: { email, otp }, headers: c.req.raw.headers, asResponse: true }),
   );
 

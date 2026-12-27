@@ -20,6 +20,7 @@ const at = (ms: number) => new Date(T0 + ms).toISOString();
 const DAY = 24 * 60 * 60 * 1000;
 const ONE = "09011112222";
 const TWO = "09033334444";
+const EMAIL = "taro@example.jp";
 
 /** 会員 u1（taro@example.jp）と u2（Hanako@Example.jp）がいる DB */
 function members() {
@@ -279,7 +280,7 @@ test("回数制限: 上限と間隔の中で 1 回分ずつ数え、窓が過ぎ
   assert.deepEqual(row(), ["k", 1, T0 + 3_600_000, T0 + 3_600_000]);
 });
 
-test("回数制限: コードを使い終わったら、間隔だけを解き、回数は残す（毎日の掃除でも消えない）。確かめ始めた後に送っていれば解かない", async (t) => {
+test("回数制限: コードを使い終わったら、間隔だけを解き、回数は残す（毎日の掃除でも消えない）。使ったコードより後に送っていれば解かない", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: T0 + 1000 });
   const { binding, rows } = members();
   const throttle = throttleStore(binding);
@@ -287,9 +288,9 @@ test("回数制限: コードを使い終わったら、間隔だけを解き、
   const take = (sec: number, key = "k") => throttle.take([{ key, limit }], T0 + sec * 1000);
   await take(0);
   await take(0, "other");
-  await throttle.endGap("k", limit, T0 - 1);
-  assert.equal((await take(1)).ok, false, "確かめ始めた後に送ったコードは、まだ使っていない");
-  await throttle.endGap("k", limit, T0 + 1000);
+  await throttle.endGap("k", limit, T0 - 1, EMAIL);
+  assert.equal((await take(1)).ok, false, "後に送ったコードは、まだ使っていない");
+  await throttle.endGap("k", limit, T0 + 1000, EMAIL);
   assert.equal(await throttle.waitSec("k", limit, T0 + 1000), 0);
   await cleanup(binding);
   assert.deepEqual(await take(1), { ok: true });
@@ -299,12 +300,12 @@ test("回数制限: コードを使い終わったら、間隔だけを解き、
     ["other", 1, T0, T0],
   ]);
   assert.equal(await throttle.waitSec("k", limit, T0 + 1000), 60, "次の間隔は、送った回数で延びる");
-  await throttle.endGap("k", limit, T0 + 1000);
+  await throttle.endGap("k", limit, T0 + 1000, EMAIL);
   assert.deepEqual(await take(1), { ok: true });
-  await throttle.endGap("k", limit, T0 + 1000);
+  await throttle.endGap("k", limit, T0 + 1000, EMAIL);
   assert.deepEqual(await take(1), { ok: false, reason: "max", retryAfterSec: 3599 }, "上限は解けない");
   // 記録の無い宛先では、何も作らない
-  await throttle.endGap("none", limit, T0);
+  await throttle.endGap("none", limit, T0, EMAIL);
   assert.equal(rows("throttle", "key").length, 2);
 });
 
