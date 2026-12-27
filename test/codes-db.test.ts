@@ -133,27 +133,38 @@ test("コードをためす: 合えば null。違えば、そのアドレスの�
   assert.equal(await refusal("sign-in", NEW, "123456"), "OTP_EXPIRED");
 });
 
-test("コードをためす: 同時に何度送っても、違うコードを 3 回数えたら、正しいコードも通さない。問い合わせは、いつも同じ 1 回", async (t) => {
+test("コードをためす: 同時に何度間違えても、数えるのは 3 回まで。その後は、正しいコードも通さず、合ったら消す", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
-  const { hook, count, refusal } = made();
+  const { count, refusal } = made();
+  const tried = await Promise.all(Array.from({ length: 8 }, () => refusal("sign-in", NEW, "000000")));
+  const times = (reason: string) => tried.filter((code) => code === reason).length;
+  assert.deepEqual([times("INVALID_OTP"), times("TOO_MANY_ATTEMPTS")], [3, 5]);
+  assert.deepEqual(count(), ["3", "0"]);
+  assert.equal(await refusal("sign-in", NEW, "123456"), "MATCHED_TOO_LATE");
+  assert.deepEqual(count(), ["0"], "使い終わったので、残さない。ほかの種類のコードは残す");
+  assert.equal(await refusal("sign-in", NEW, "123456"), "INVALID_OTP");
+});
+
+test("コードをためす: 間違えすぎた後に期限が切れたら、合っていても、期限切れのまま残す", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { count, refusal } = made();
+  for (let i = 0; i < 3; i++) await refusal("sign-in", NEW, "000000");
+  t.mock.timers.setTime(T0 + 5 * 60 * SEC + 1);
+  assert.equal(await refusal("sign-in", NEW, "123456"), "OTP_EXPIRED");
+  assert.deepEqual(count(), ["3", "0"]);
+});
+
+test("コードをためす: 問い合わせは、合う・違う・間違えすぎ・期限切れ・コードが無いのどれでも、同じ 1 回", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { hook, refusal } = made();
   const queries: string[] = [];
   hook.before = (sql, batch) => {
     queries.push(batch?.join(";") ?? sql);
   };
-  const tried = ["000000", "111111", "123456", "222222", "123456", "333333"].map((otp) => refusal("sign-in", NEW, otp));
-  assert.deepEqual(await Promise.all(tried), [
-    "INVALID_OTP",
-    "INVALID_OTP",
-    null,
-    "INVALID_OTP",
-    "TOO_MANY_ATTEMPTS",
-    "TOO_MANY_ATTEMPTS",
-  ]);
-  assert.deepEqual(count(), ["3", "0"]);
-  // コードが無いとき・期限切れ・お知らせのコードでも
+  for (const otp of ["123456", "000000", "000000", "000000", "000000", "123456", "123456"])
+    await refusal("sign-in", NEW, otp);
   await refusal("sign-in", TARO, "000000");
-  await refusal("email-verification", TARO, "000000");
   t.mock.timers.setTime(T0 + 6 * 60 * SEC);
-  await refusal("sign-in", NEW, "000000");
+  await refusal("email-verification", TARO, "123456");
   assert.deepEqual([queries.length, new Set(queries).size], [9, 1]);
 });

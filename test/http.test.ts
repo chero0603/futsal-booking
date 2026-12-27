@@ -443,8 +443,8 @@ for (const [name, send, verify, wrong, over, expired] of [
     await tab.post(send, { email: TARO });
     const missed = await Promise.all([1, 2, 3].map(() => shown(wrongCode(app))));
     assert.deepEqual(missed, Array(3).fill([400, wrong]));
-    assert.deepEqual(await shown(lastCode(app)), [400, over], "正しいコードでも");
     assert.deepEqual(await shown(wrongCode(app)), [400, over]);
+    assert.deepEqual(await shown(lastCode(app)), [400, over], "正しいコードでも");
 
     await at(21);
     await tab.post(send, { email: TARO });

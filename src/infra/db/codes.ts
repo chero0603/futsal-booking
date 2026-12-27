@@ -1,6 +1,7 @@
 // 会員に送った確認コードの、送った時刻を調べる（docs/rules.md「確認コードの再送」）のと、入れたコードが合うかを確かめる。コードは Better Auth が
 // verification テーブルに置き、使い終わると消す。期限が切れたものも残っていることがある。識別子と値の形は Better Auth の email-otp が決めている
 import { z } from "zod";
+import { MATCHED_TOO_LATE } from "../../domain/code-outcome.ts";
 import { CODE_TRIES } from "../../domain/fields.ts";
 import { BASE64URL } from "../../domain/hash.ts";
 import { date, one } from "./rows.ts";
@@ -45,11 +46,13 @@ export const codeStore = (db: D1Database) => ({
    * email に送った type のコードを、otp で 1 回ためす。合えば null。合わなければ、間違えた回数を数えて、Better Auth と同じ理由の code を返す。
    * 問い合わせは、コードが無い・期限切れ・間違えすぎのどれでも、同じ 1 回だけにする（Better Auth の照合は、コードの残り方で問い合わせの数が
    * 変わるので、応答の速さから、会員のアドレスか分かる）。確かめるのと数えるのは、まとめて流す（D1 のトランザクション）。同時に何度送っても、
-   * 数え漏れない。合ったコードは、ここでは使い終わらない。続けて Better Auth に渡すと、もう一度確かめて消し、1 人だけを通す
+   * 数え漏れない。合ったコードは、ここでは使い終わらない。続けて Better Auth に渡すと、もう一度確かめて消し、1 人だけを通す。ただし、
+   * 間違えすぎた後に合ったコードは、使い終わったことにして、ここで消し、MATCHED_TOO_LATE で断る（src/domain/code-outcome.ts の isCodeUsed）
    */
   refusal: async (type: CodeType, email: string, otp: string) => {
     const identifier = `${type}-otp-${email}`;
     const hash = await hashOf(otp);
+    const now = new Date();
     const [before] = await db.batch([
       db
         .prepare(
@@ -61,12 +64,17 @@ export const codeStore = (db: D1Database) => ({
           `UPDATE "verification" SET "value" = ${HASH} || (${TRIES} + 1) WHERE "identifier" = ? AND ${HASH} <> ? AND ${TRIES} < ?`,
         )
         .bind(identifier, `${hash}:`, CODE_TRIES),
+      db
+        .prepare(
+          `DELETE FROM "verification" WHERE "identifier" = ? AND ${HASH} = ? AND ${TRIES} >= ? AND "expiresAt" >= ?`,
+        )
+        .bind(identifier, `${hash}:`, CODE_TRIES, now.toISOString()),
     ]);
     const [sent] = z.array(code).parse(before?.results ?? []);
     if (!sent) return "INVALID_OTP";
-    if (sent.expiresAt.getTime() < Date.now()) return "OTP_EXPIRED";
+    if (sent.expiresAt < now) return "OTP_EXPIRED";
     const [right, tries] = sent.value.split(":");
-    if (Number(tries) >= CODE_TRIES) return "TOO_MANY_ATTEMPTS";
+    if (Number(tries) >= CODE_TRIES) return right === hash ? MATCHED_TOO_LATE : "TOO_MANY_ATTEMPTS";
     return right === hash ? null : "INVALID_OTP";
   },
 });

@@ -337,6 +337,26 @@ test("コードを使い終わっても、同じ送り先は 1 時間に 5 回�
   assert.equal(app.mails().length, sent);
 });
 
+test("間違えすぎて使えなくなったコードは、合っていても断る。持ち主だと分かったので、再送の間隔は解ける（会員・会員のいないアドレス）", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  for (const email of [TARO, "new@example.jp"]) {
+    const tab = app.browser();
+    await tab.post("/login/email", { email });
+    const otp = lastCode(app);
+    for (let i = 0; i < 3; i++) await tab.post("/login/email/verify", { otp: wrongCode(app) });
+    assert.equal(screen(await tab.get("/login/email/code")).wait, 30, email);
+    const late = screen(await tab.post("/login/email/verify", { otp }));
+    assert.deepEqual([late.status, late.errors, late.wait], [400, { otp: CODE_REFUSED }, 0], email);
+    assert.deepEqual(screen(await tab.post("/login/email/resend")).notices, ["info: コードを再送しました。"], email);
+    assert.equal((await tab.post("/login/email/verify", { otp })).status, 400, "前のコードは、もう使えない");
+    assert.equal(
+      (await tab.post("/login/email/verify", { otp: lastCode(app) })).location,
+      email === TARO ? "/mypage" : "/signup",
+    );
+  }
+});
+
 test("本人がコードを使い終わった後に、同じアドレスを入れただけの人に見えるものは、会員・利用を停止した会員・会員のいないアドレスで同じ（会員かどうかを知らせない）", async (t) => {
   const app = startAt(t);
   addMember(app);

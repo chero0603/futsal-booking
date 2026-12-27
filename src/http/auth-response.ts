@@ -1,7 +1,7 @@
 // 画面から Better Auth を呼ぶときの共通の処理（応答の読み取り、エラーの文言）
 import { z } from "zod";
 import type { ActorType } from "../domain/audit.ts";
-import { isCodeUsed, verifyOutcome } from "../domain/code-outcome.ts";
+import { isCodeUsed, MATCHED_TOO_LATE, verifyOutcome } from "../domain/code-outcome.ts";
 import type { CodeType, SentCode } from "../infra/db/codes.ts";
 import type { C } from "./context.ts";
 import { codeUsed, NOTICE_OTP_TYPE } from "./send-code.ts";
@@ -122,10 +122,12 @@ export const CODE_REFUSED =
   "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
 
 const INVALID_OTP = "コードが違います。もう一度入力してください。";
+const TOO_MANY = "3回間違えたため、このコードは使えなくなりました。コードを再送してください。";
 const OTP_ERRORS = new Map(
   Object.entries({
     INVALID_OTP,
-    TOO_MANY_ATTEMPTS: "3回間違えたため、このコードは使えなくなりました。コードを再送してください。",
+    TOO_MANY_ATTEMPTS: TOO_MANY,
+    [MATCHED_TOO_LATE]: TOO_MANY,
     OTP_EXPIRED: "コードの有効期限（5分）が切れました。コードを再送してください。",
   }),
 );

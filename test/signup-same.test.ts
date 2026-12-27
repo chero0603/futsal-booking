@@ -188,7 +188,8 @@ for (const [login, name] of [
 
 /**
  * 登録の画面とログインの画面の、操作の並び。「+31」は 31 秒進める（再送の間隔は、1 回目が 30 秒、2 回目が 60 秒。コードは 300 秒で切れる）。
- * owner は、本人が、最後に届いたログインのコードを、自分の端末で使う
+ * owner は、本人が、最後に届いたログインのコードを、自分の端末で使う。owner:late は、登録の画面で間違えすぎた後に使う（会員だけがログインでき、
+ * 会員のいないアドレスでは断られる）
  */
 const BOTH = {
   ログインの画面で送ったすぐ後: "login:enter enter open miss*4 open resend enter open",
@@ -206,6 +207,12 @@ const BOTH = {
   本人がコードを使った後: "login:enter enter miss owner open miss*4 login:enter login:miss",
   "登録の画面で送り直した後に、本人がコードを使う":
     "login:enter +31 enter miss owner open miss login:miss resend miss*4 login:miss",
+  "登録の画面で間違えすぎた後に、本人がコードを使う":
+    "login:enter enter miss*4 owner:late open login:open miss*2 login:miss enter login:enter login:miss",
+  "登録の画面で送り直して、間違えすぎた後に、本人がコードを使う":
+    "login:enter +31 enter miss*4 owner:late open login:open miss resend miss*4 login:miss",
+  "登録とログインの画面で、合わせて 3 回間違えた後に、本人がコードを使う":
+    "login:enter login:miss*2 enter miss owner:late open login:open login:miss*2 resend miss",
 };
 
 for (const [name, steps] of Object.entries(BOTH))
@@ -218,7 +225,10 @@ for (const [name, steps] of Object.entries(BOTH))
       const { seen, watch } = await visitor(t, app, email);
       for (const step of listed(steps)) {
         if (step.startsWith("+")) t.mock.timers.setTime(Date.now() + Number(step) * 1000);
-        else await (step === "owner" ? useCode(app, email) : watch(step));
+        else if (step.startsWith("owner")) {
+          const guestNext = step === "owner" ? "/signup" : null;
+          assert.equal(await useCode(app, email), email === TARO ? "/mypage" : guestNext, step);
+        } else await watch(step);
       }
       return seen;
     };
@@ -227,13 +237,13 @@ for (const [name, steps] of Object.entries(BOTH))
     assert.ok(JSON.stringify(guest).includes(CODE_REFUSED), "間違えていない");
   });
 
-/** 本人が、email に最後に届いたログインのコードを、自分の端末のログインの画面で使う */
+/** 本人が、email に最後に届いたログインのコードを、自分の端末のログインの画面で使う。移った先を返す（断られたら null） */
 async function useCode(app: App, email: string) {
   const code = app.mails().findLast(({ to, subject }) => to === email && subject.includes("コード"))?.subject;
   const owner = app.browser();
   await owner.post("/login/email", { email });
   const { location } = await owner.post("/login/email/verify", { otp: /\d{6}/.exec(code ?? "")?.[0] ?? "" });
-  assert.equal(location, email === TARO ? "/mypage" : "/signup");
+  return location;
 }
 
 test("ログインの画面で送ったコードは、登録の画面で同じアドレスを入れた人が、何度間違えて、送り直しても、会員本人が使える", async (t) => {
