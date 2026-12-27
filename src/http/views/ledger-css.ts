@@ -1,6 +1,6 @@
 // スタッフの台帳の見た目（src/features/ledger/views.ts）。表の並びは schedule-css.ts のまま、名前とチーム名を 2 行で出す。
-// 選んだものの欄（panel）は、幅の広い画面では表の右に、狭い画面では表の代わりに出す。取り消した予約（canceled）は、その日の表の下に、
-// 幅の広い画面ではコートの行と見出しをそろえて、横に並べる
+// 選んだものの欄（panel）は、幅の広い画面では表の右に、狭い画面では表の代わりに出す。取り消した予約と、中止したイベント（canceled）は、
+// その日の表の下に、幅の広い画面ではコートの行と見出しをそろえて、横に並べる
 export const LEDGER_CSS = `
 .panel{background:var(--paper);border:1px solid var(--ink);padding:var(--s4)}
 .panel h2{margin:0}

@@ -98,6 +98,25 @@ export const sentBy = (html: string) =>
 export const pressLeave = async (tab: Tab) =>
   tab.post("/account/delete", sentBy((await tab.get("/account/delete")).text));
 
+/** D1 の全部の表（認証の API を呼んだ回数を除く）・R2 の画像・送ったメール */
+const everything = (app: App) => ({
+  tables: app.db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'rateLimit' ORDER BY name")
+    .all()
+    .map(({ name }) => [name, app.db.prepare(`SELECT * FROM "${String(name)}"`).all()]),
+  icons: [...app.icons],
+  mails: app.mails(),
+});
+/** send が、何も変えず、メールも送らないことを確かめる */
+export async function keeps<T>(app: App, send: () => Promise<T>) {
+  await app.settle();
+  const before = everything(app);
+  const result = await send();
+  await app.settle();
+  assert.deepEqual(everything(app), before);
+  return result;
+}
+
 /** 時計を T0 で止めて、アプリを動かす */
 export function startAt(t: TestContext, over?: Parameters<typeof startApp>[1]) {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
@@ -177,6 +196,10 @@ export async function signedInStaff(t: TestContext, role = "owner") {
 /** スタッフ id の名前を決める */
 export const named = ({ db }: App, id: string, name: string) =>
   db.prepare('UPDATE "staffUser" SET "name" = ? WHERE "id" = ?').run(name, id);
+
+/** スタッフのアカウントの画面を開いて、その画面から action へ送る */
+export const sendOwn = async (tab: Tab, action: string, values: Record<string, string> = {}) =>
+  tab.post(action, { ...sentBy((await tab.get("/staff/account")).text), ...values });
 
 /** スタッフ s1 が、担当者として招待する */
 export const inviteStaff = ({ db }: App, id: string, tenantId: string, email: string) =>

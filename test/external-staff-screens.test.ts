@@ -9,10 +9,11 @@ import { waitStore } from "../src/infra/db/waits.ts";
 import type { App } from "./app.ts";
 import { fill, log, noMail } from "./booking.ts";
 import { EVENTS, make, seen } from "./events.ts";
-import { addStaff, OWNER, press, rows, screen, signedInStaff, staffTab, type Tab } from "./flows.ts";
+import { addStaff, OWNER, press, rows, screen, signedInStaff, staffTab, type Tab, sendOwn } from "./flows.ts";
 import {
   addCourts,
   book,
+  calledOffOn,
   canceledOn,
   cells,
   FORM,
@@ -345,6 +346,21 @@ test("台帳の取り消した予約は、外部スタッフには、時刻と�
   ]);
 });
 
+test("台帳の中止したイベントは、外部スタッフには、取り消した予約と同じく、時刻とコートだけが出る。名前・イベントの ID は出ず、押せない", async (t) => {
+  const { external, tab, paths } = await filled(t);
+  assert.equal(calledOffOn((await external.get(friday())).text), null);
+  await press(tab, `${paths.event}/cancel`, "中止する");
+  for (const query of ["", "&view=day"]) {
+    const { text } = await external.get(friday(query));
+    assert.deepEqual(calledOffOn(text), ["19:00〜21:00 Bコート"]);
+    assertHidden(text, `台帳${query}`);
+    assertReadOnly(text, `台帳${query}`);
+    assert.doesNotMatch(text, /エンジョイ個サル|キャンセル料|\d円/);
+    assert.ok(!text.includes(lastPart(paths.event)), "イベントの ID");
+  }
+  assert.deepEqual(calledOffOn((await tab.get(friday())).text), ["19:00〜21:00 Bコート エンジョイ個サル"]);
+});
+
 test("イベントは、一覧と内容を見られるが、作る・直す・複製する・中止するボタンは出ない", async (t) => {
   const { app, external, tab, paths } = await filled(t);
   const hidden = await make(tab, { name: "合宿の回", date: "2026-12-26", showName: "" });
@@ -401,7 +417,7 @@ async function join(app: App, email: string) {
   app.db.exec('DELETE FROM "throttle"');
   const tab = await staffTab(app, email);
   const [invitation] = names((await tab.get("/staff/account")).text, /formaction="([^"]*)"/g);
-  assert.equal((await tab.post(invitation ?? "", { name: "外の人" })).location, "/staff/account?done=joined");
+  assert.equal((await sendOwn(tab, invitation ?? "", { name: "外の人" })).location, "/staff/account?done=joined");
   return tab;
 }
 

@@ -17,6 +17,7 @@ import {
   press,
   rows,
   screen,
+  sendOwn,
   signIn,
   staffTab,
   type Tab,
@@ -193,7 +194,7 @@ test("スタッフと招待は、だれのことかが分かるように出す�
   ]);
 
   const ken = await staffTab(app, "ken@example.jp");
-  assert.match((await ken.post(`/staff/invitations/${invited()}/accept`)).location ?? "", /done=joined/);
+  assert.match((await sendOwn(ken, `/staff/invitations/${invited()}/accept`)).location ?? "", /done=joined/);
   assert.equal((await what())[0], "山田 花子 / スタッフを招待 / 鈴木 健（管理者）", "参加したら、名前で出す");
 
   // 解除された人が、いたときに行った操作

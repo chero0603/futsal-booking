@@ -1,5 +1,5 @@
 // e2e の項目: 開いたままの台帳が、予約を入れる・直す途中でも、1 分ごとに新しくなる。同じ所を選び直しても、入れた内容が残る。
-// 施設と予約は、23-ledger.mjs の続き。scripts/e2e.mjs が順に読む
+// 施設と予約は、23-ledger.mjs の続き。表の下に出るものは 23-ledger-canceled.mjs。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays } from "../src/domain/jst.ts";
@@ -114,41 +114,6 @@ await step(
     await (await answered).finished();
     await open.waitForTimeout(100);
     assert.equal(await free(open, "B", "13時").count(), 1);
-  },
-);
-
-await step(
-  "開いたままの台帳でも、ほかの人が取り消した予約が、その日の表の下に出る。先の時刻のものが増えても、見ている行は入れ替わらない",
-  async () => {
-    const { page: open } = await openAs(browser, MEMBER, WIDE);
-    await open.clock.install();
-    // ほかの項目の予約も休業も無い日
-    const quiet = addDays(day, 3);
-    const undo = [await interrupt("夕方の人", 16, quiet), await interrupt("朝の人", 10, quiet)];
-    /** お客さん name の予約を、キャンセル料 0 円で取り消す */
-    const cancel = (name) =>
-      db
-        .prepare(
-          `UPDATE "booking" SET "status" = 'canceled', "cancelFee" = 0
-             WHERE "status" = 'booked' AND "customerId" IN (SELECT "id" FROM "customer" WHERE "name" = ?)`,
-        )
-        .run(name);
-    await table(open);
-    const listed = open.locator(`#d-${quiet} .canceled`).getByRole("link");
-    assert.equal(await listed.count(), 0);
-    const row = (name) => listed.filter({ hasText: name });
-    cancel("夕方の人");
-    await wait(open, 60);
-    await row("夕方の人").waitFor();
-    await row("夕方の人").focus();
-    cancel("朝の人");
-    await wait(open, 60);
-    await row("朝の人").waitFor();
-    assert.equal(await listed.count(), 2);
-    assert.match(await textOf(open.locator(":focus")), /夕方の人/);
-    for (const run of undo) run();
-    await wait(open, 60);
-    await row("夕方の人").waitFor({ state: "detached" });
   },
 );
 
