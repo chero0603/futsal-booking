@@ -76,10 +76,8 @@ export const emailWait = (c: C, email: string, role: ActorType) =>
   emailWaitOf(c.var.store.throttle, limitName(email, role));
 
 /**
- * role のコードを使い終わった宛先に、次のコードを、間隔を待たずに送れるようにする（src/usecases/send-code.ts の codeUsed）。コードは
- * もう使い終わっているので、できなくても、ログインなどはそのまま進める
+ * sentAt に送ったコードを使い終わった会員の宛先に、次のコードを、間隔を待たずに送れるようにする（src/usecases/send-code.ts の
+ * codeUsed）。コードはもう使い終わっているので、できなくても、ログインなどはそのまま進める
  */
-export const codeUsed = (c: C, email: string, role: ActorType, checkedAt: number) =>
-  codeUsedOf(c.var.store.throttle, limitName(email, role), checkedAt).catch(() =>
-    c.var.emit({ event: "code.reset_failed" }),
-  );
+export const codeUsed = (c: C, email: string, sentAt: number) =>
+  codeUsedOf(c.var.store.throttle, email, sentAt).catch(() => c.var.emit({ event: "code.reset_failed" }));

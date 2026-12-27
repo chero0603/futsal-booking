@@ -207,7 +207,7 @@ test("コードを使い終わったら、間隔を待たずに次を送る。1 
   assert.equal(outbox.length, 5);
 });
 
-test("使い終わったコードを確かめ始めた後に、次のコードを送っていれば、その間隔は残す。ほかの宛先の間隔も残す", async (t) => {
+test("使い終わったコードより後に、次のコードを送っていれば、その間隔は残す。ほかの宛先の間隔も残す", async (t) => {
   const { store, send, at } = setup(t);
   const sendTo = (to: string) =>
     sendEmailCode(store, to, IP, send(to), createLogger("http").emit, "entered", uncounted);
@@ -215,9 +215,21 @@ test("使い終わったコードを確かめ始めた後に、次のコード�
   at(30);
   await sendTo(EMAIL);
   await sendTo("hanako@example.jp");
-  await codeUsed(store, EMAIL, T0 + 29_999);
+  await codeUsed(store, EMAIL, T0);
   assert.equal((await sendTo(EMAIL))?.kind, "recent");
   await codeUsed(store, EMAIL, T0 + 30_000);
   assert.equal(await emailWait(store, EMAIL), 0);
   assert.equal((await sendTo("hanako@example.jp"))?.kind, "recent");
+});
+
+test("ほかの用で送ったコードを、まだ使っていなければ、間隔は、それを送った時刻から数え直す", async (t) => {
+  const { send, at } = setup(t);
+  const store = memoryThrottle((email) => (email === EMAIL ? T0 : 0));
+  const sendNow = () => sendEmailCode(store, EMAIL, IP, send(EMAIL), createLogger("http").emit, "entered", uncounted);
+  await sendNow();
+  at(30);
+  await sendNow();
+  assert.equal(await emailWait(store, EMAIL), 60);
+  await codeUsed(store, EMAIL, T0 + 30_000);
+  assert.equal(await emailWait(store, EMAIL), 30);
 });

@@ -3,6 +3,8 @@ import { adminStore } from "./db/admins.ts";
 import { auditLogStore } from "./db/audit-log.ts";
 import { bookingStore } from "./db/bookings.ts";
 import { checkinStore } from "./db/checkins.ts";
+import { codeCheckStore } from "./db/code-checks.ts";
+import { codeStore } from "./db/codes.ts";
 import { courtStore } from "./db/courts.ts";
 import { courtUseStore } from "./db/court-uses.ts";
 import { customerStore } from "./db/customers.ts";
@@ -30,6 +32,8 @@ export const createStore = (db: D1Database) => ({
   sessions: sessionStore(db),
   pushDevices: pushDeviceStore(db),
   throttle: throttleStore(db),
+  codes: codeStore(db),
+  codeChecks: codeCheckStore(db),
   signUps: signUpStore(db),
   admins: adminStore(db),
   auditLog: auditLogStore(db),
