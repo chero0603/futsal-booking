@@ -10,7 +10,7 @@
   const isTabbed = (text) =>
     /^\n*[^\n]*\t/.test(
       text.replace(QUOTED, (value, at) =>
-        /^\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === "\n" ? value : "",
+        /^\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === "\n" ? value : value.charAt(0),
       ),
     );
   /** 2 人をつなげて読んだ行を、列の数を超えない所で分ける */

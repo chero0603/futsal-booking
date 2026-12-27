@@ -23,12 +23,13 @@ export const MAX_PARTS: Record<ImportKind, number> = { customers: 100, bookings:
 const QUOTED = /(?<![^,\t\n])"[^"]*(?:""[^"]*)*"(?=[,\t\n])/g;
 /**
  * 1 行目（空の行は除く）に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。行の始まりから、行の終わり
- * までを囲んだ値にタブがあれば、離れた 2 つの「"」とみる（CSV なら、ふつうは 2 列以上あるので、行の全体を囲むことは無い）
+ * までを囲んだ値にタブがあれば、離れた 2 つの「"」とみる（CSV なら、ふつうは 2 列以上あるので、行の全体を囲むことは無い）。ほかの囲んだ値は、
+ * 中のタブと改行を見ないように、始まりの「"」だけにしてから見る
  */
 const isTabbed = (text: string) =>
   /^\n*[^\n]*\t/.test(
     text.replace(QUOTED, (value: string, at: number) =>
-      /^\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === "\n" ? value : "",
+      /^\n?$/.test(text.charAt(at - 1)) && text.charAt(at + value.length) === "\n" ? value : value.charAt(0),
     ),
   );
 /**
