@@ -38,18 +38,21 @@ export async function readSource(c: C, o: OpenedFacility, from: string) {
   const items: Item[] = [
     ...alive.map(({ id, name, courtIds, startAt, endAt, prices }) => {
       const isPriced = kinds.some((kind) => prices[kind.id]);
-      return { kind: "event" as const, id, name, note: "", courtIds, startAt, endAt, isPriced };
+      const parts = [{ id, courtIds }];
+      return { kind: "event" as const, id, name, note: "", courtIds, parts, startAt, endAt, isPriced };
     }),
-    ...closures.map(({ note, ...closure }) => {
+    ...closures.map(({ uses, note, startAt, endAt }) => {
       const name = note ? `休業（${note}）` : "休業";
-      return { ...closure, kind: "closure" as const, name, note, isPriced: true };
+      const [[id = ""], courtIds] = [Object.keys(uses), Object.values(uses)];
+      const parts = Object.entries(uses).map(([use, courtId]) => ({ id: use, courtIds: [courtId] }));
+      return { kind: "closure" as const, id, name, note, courtIds, parts, startAt, endAt, isPriced: true };
     }),
   ];
   return { from, items, canceled: events.length - alive.length, bookings };
 }
 type Source = Awaited<ReturnType<typeof readSource>>;
 
-/** 作る 1 回。n は、はじめに付けた番号（残った回だけになっても、振り直さない）、id は、作るイベントの ID（休業では使わない） */
+/** 作る 1 回。n は、回の番号（week-copy.ts の copiesOf）、id は、作るイベントの ID（休業では使わない） */
 type Row = Copy & { n: number; id: string };
 const minutes = z.coerce.number().int().min(0).max(DAY_END);
 const isUnique = (keys: (string | number)[]) => new Set(keys).size === keys.length;
@@ -82,24 +85,24 @@ type Entry = { row: Row; mark: "on" | "off" | "none"; changed: boolean };
 /** 確かめている複製。from はもとの週の月曜、run は回の番号、rest は、1 度に出せないので、この後に続ける回 */
 export type Plan = { from: string; run: string; entries: Entry[]; rest: Rest };
 
+/** もう並べた行の番号を、アドレスで短く書く。どの番号（COPY_NUMBERS まで）も 8 文字にそろえて、続けて並べる */
+const packed = (numbers: number[]) => numbers.map((n) => n.toString(36).padStart(8, "0")).join("");
 const restForm = z.object({
   to: z.string(),
-  after: z.string(),
-  n: z.coerce
-    .number()
-    .int()
-    .min(0)
-    .max(COPY_NUMBERS - MAX_COPIES),
+  shown: z
+    .string()
+    .regex(/^(?:[\da-z]{8})*$/)
+    .transform((text) => (text.match(/.{8}/g) ?? []).map((one) => Number.parseInt(one, 36))),
 });
 /** 残りの回を、アドレスと画面の欄で持ち回る形 */
-export const restValues = ({ weeks, after, first }: Rest) => ({ to: weeks.join(","), after, n: String(first) });
+export const restValues = ({ weeks, shown }: Rest) => ({ to: weeks.join(","), shown: packed(shown) });
 /** 送られた残りの回（restValues）。週は、もとの週 from から選べるものだけにする。形が違えば null */
 export function restIn(from: string, sent: Record<string, string | undefined>): Rest | null {
   const { data } = restForm.safeParse(sent);
   if (!data) return null;
   const chosen = data.to.split(",");
   const weeks = targetWeeks(from, dateOf(new Date())).filter((week) => chosen.includes(week));
-  return { weeks, after: data.after, first: data.n };
+  return { weeks, shown: data.shown };
 }
 /** 送られた、もとの週。見られる週の月曜でなければ null */
 function sourceWeek(sent: string | undefined) {
@@ -211,7 +214,7 @@ const isAsSent = (row: Row, [own]: Own[]) =>
  */
 export async function check(c: C, o: OpenedFacility, { from, run, entries }: Plan) {
   const source = await readSource(c, o, from);
-  const items = new Map(source.items.map((item) => [`${item.kind} ${item.id}`, item]));
+  const items = new Map(source.items.flatMap((item) => item.parts.map(({ id }) => [`${item.kind} ${id}`, item])));
   const { courts } = placeFor(o);
   const now = new Date();
   const weeks = targetWeeks(from, dateOf(now));

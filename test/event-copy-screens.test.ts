@@ -838,6 +838,81 @@ test("1 週の途中で分けた続きを確かめる前に、もとの予定が
   assert.doesNotMatch(last.text, /残りの \d+ 回|残りの回に進む/);
 });
 
+/** ほかのスタッフが、イベントか休業（path）の、日時かコートを直す */
+async function moveTo(tab: Tab, path: string, over: Record<string, string>) {
+  const edit = `${TOP}/${path}/edit`;
+  const sent: Record<string, string> = { ...filled((await tab.get(edit)).text, edit), do: "save", ...over };
+  const { location } = await tab.post(edit, { ...sent, seen: (sent["seen"] ?? "").replaceAll("&quot;", '"') });
+  assert.match(location ?? "", /done=(?:saved|moved)/);
+}
+test("週の途中で分けた回を確かめている間に、もとのイベントの時間が分け目をまたいで変わっても、どの回も 1 回ずつ作れる", async (t) => {
+  const { app, tab } = await opened(t);
+  threeADay(app);
+  const first = await start(tab, [SECOND]);
+  assert.match(lines(first.text)[2] ?? "", /残りの 5 回（1月10日（日）から）は/);
+  // まだ出していない日曜 18 時の 1 つを、もう出した時刻より前に、もう出した日曜 10 時の 1 つを、分け目の後に動かす
+  await moveTo(tab, "events/6-E-18", { start: String(h(15)), end: String(h(17)), date: "2026-12-26" });
+  await moveTo(tab, "events/6-A-10", { start: String(h(20)), end: String(h(22)) });
+  const second = await tab.get((await push(tab, first, "create")).location ?? "");
+  assert.deepEqual(shown(second.text), {
+    bad: [],
+    good: [
+      "1月9日（土） 15:00〜17:00 個サル 6-E-18（Eコート）",
+      ...["A", "B", "C", "D"].map((court) => `1月10日（日） 18:00〜20:00 個サル 6-${court}-18（${court}コート）`),
+    ],
+    fixable: [],
+  });
+  // 続きを見ている間に動かしても、次に開いたときに、残りだけが出る。もう出した時刻に足した回も出る
+  await moveTo(tab, "events/6-A-13", { start: String(h(15)), end: String(h(17)) });
+  await make(tab, { name: "足した個サル", date: "2026-12-24", start: String(h(15)), end: String(h(17)) });
+  const again = await tab.get(skip(first));
+  assert.equal(listed(again.text).length, 6);
+  assert.equal(shown(again.text).good[0], "1月7日（木） 15:00〜17:00 足した個サル（Bコート）");
+  assert.equal(doneOf(await push(tab, again, "create")), "created");
+  const made = bookedIn(app, SECOND).map((row) => row.replace(/^.* (?=個サル|足した)/, ""));
+  const expected = Array.from({ length: 7 }, (_, day) =>
+    ["A", "B", "C", "D", "E"].flatMap((court) => [10, 13, 18].map((hour) => `個サル ${day}-${court}-${hour}`)),
+  );
+  assert.deepEqual(made.sort(), [...expected.flat(), "足した個サル"].sort());
+});
+
+test("週の途中で分けた回を確かめている間に、休業が 1 面だけ動いて組み合わせが変わっても、どの面も 1 回ずつ作れる", async (t) => {
+  const { app, tab } = await opened(t);
+  halfHours(app, 98, "2026-12-25");
+  await close(tab, { date: "2026-12-24", scope: "all", start: String(h(10)), end: String(h(11)), note: "朝の点検" });
+  await close(tab, { date: "2026-12-27", scope: "all", start: String(h(10)), end: String(h(11)), note: "床の整備" });
+  const sign = { start: String(h(14)), end: String(h(15)), note: "看板" };
+  await close(tab, { ...sign, date: "2026-12-24", court: "A" });
+  await close(tab, { ...sign, date: "2026-12-27", court: "B" });
+  const first = await start(tab, [NEXT]);
+  assert.match(lines(first.text)[2] ?? "", /残りの 2 回（1月3日（日）から）は/);
+  const { location } = await push(tab, first, "create");
+  const useOf = (note: string) =>
+    rows(app, "courtUse", "courtId", "note", "startAt", "id").flatMap(([court, text, at, id]) =>
+      court === "B" && text === note && String(at) < "2026-12-27T15" ? [`closures/${String(id)}`] : [],
+    )[0] ?? assert.fail(`${note}が無い`);
+  // もう出した休業の B 面を後に、まだの休業の B 面を前に動かす
+  await moveTo(tab, useOf("朝の点検"), { date: "2026-12-27", start: String(h(15)), end: String(h(16)) });
+  await moveTo(tab, useOf("床の整備"), { date: "2026-12-24", start: String(h(12)), end: String(h(13)) });
+  // もう出した A 面の休業と、同じ時間と理由になる
+  await moveTo(tab, useOf("看板"), { date: "2026-12-24" });
+  const rest = await tab.get(location ?? "");
+  assert.deepEqual(shown(rest.text).good, [
+    "12月31日（木） 12:00〜13:00 休業（床の整備）（Bコート）",
+    "12月31日（木） 14:00〜15:00 休業（看板）（Bコート）",
+    "1月3日（日） 10:00〜11:00 休業（床の整備）（Aコート）",
+  ]);
+
+  // はじめの 2 回だけを作り、もとが 1 つ無くなった後に、もう一度開いても、まだ作っていない回が残る
+  const made = await push(tab, rest, "create", { [`on-${numberOf(rest.text, "1月3日")}`]: null });
+  assert.equal(doneOf(made), "created");
+  assert.ok(booked(app).includes("B 2026-12-31 14:00 休業 看板"));
+  await press(tab, `${TOP}/${useOf("床の整備")}`, "この休業をやめる");
+  assert.deepEqual(shown((await tab.get(location ?? "")).text).good, [
+    "1月3日（日） 10:00〜11:00 休業（床の整備）（Aコート）",
+  ]);
+});
+
 test("分けて出した回は、作らずに次へ進める。どの回も入れられない分が続いても、残りの回に進める", async (t) => {
   const { app, tab } = await opened(t);
   await make(tab);
@@ -879,8 +954,8 @@ test("残りの回のアドレスが違えば、週を選ぶ画面を出す。�
     { to: "2027-01-05" },
     { to: "" },
     { run: "x" },
-    { n: "x" },
-    { n: "-1" },
+    { shown: "x" },
+    { shown: "0000000-" },
   ]) {
     const other = await rest(over);
     assert.deepEqual([other.status, screen(other).heading], [200, "1 週間分を複製する"], JSON.stringify(over));
@@ -1276,9 +1351,9 @@ test("送られた回の形が違うか、同じ番号か ID が 2 つあるか�
     { rows: over({ n: second.n }) },
     { rows: over({ id: second.id }) },
     { rows: over({ id: "x" }) },
-    { rows: over({ n: 1_000_000 }) },
-    { n: "x" },
-    { n: "999901" },
+    { rows: over({ n: 2 ** 40 }) },
+    { shown: "x" },
+    { shown: "0000000-" },
     { rows: over({ courtIds: ["B", "B"] }) },
     { rows: over({ date: "2027-02-30" }) },
     { rows: over({ start: -30 }) },

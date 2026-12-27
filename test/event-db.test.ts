@@ -1371,12 +1371,16 @@ test("もとの週の、イベント（中止したものも）と、同じ時�
     [f.from, ...Object.values(span(h(19), h(21))), { general: { visitor: 1500, member: 1300 } }],
   );
   assert.deepEqual(
-    closures.map(({ note, courtIds, startAt, endAt }) => [note, courtIds, startAt, endAt]),
+    closures.map(({ note, uses, startAt, endAt }) => [note, Object.values(uses).sort(), startAt, endAt]),
     [
       ["工事", ["C"], timeOf("2026-12-21", 0), timeOf("2026-12-22", 0)],
       ["清掃", ["A", "B"], timeOf("2026-12-21", 0), timeOf("2026-12-22", 0)],
     ],
   );
+  const ids = f
+    .rows("courtUse", "id", "note", "startAt")
+    .flatMap(([id, note, at]) => (note === "清掃" && at === timeOf("2026-12-21", 0).toISOString() ? [id] : []));
+  assert.deepEqual(new Set(Object.keys(closures[1]?.uses ?? {})), new Set(ids), "面ごとの行の ID");
   assert.equal(bookings, 2);
   assert.deepEqual(await f.weekCopies.source("t2", from, to), { events: [], closures: [], bookings: 0 }, "ほかの施設");
 });

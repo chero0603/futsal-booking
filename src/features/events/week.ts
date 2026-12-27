@@ -130,7 +130,7 @@ function begin(c: C, o: OpenedFacility, sent: Values) {
   const from = askedWeek(sent["from"]);
   const weeks = targetWeeks(from, dateOf(new Date())).filter((week) => sent[weekField(week)]);
   return weeks.length
-    ? propose(c, o, from, { weeks, after: "", first: 0 }, crypto.randomUUID())
+    ? propose(c, o, from, { weeks, shown: [] }, crypto.randomUUID())
     : weekPage(c, o, from, { sent, errors: errorOn("to", "作る週を、1 つ以上選んでください。") });
 }
 

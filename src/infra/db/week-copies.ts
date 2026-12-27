@@ -16,7 +16,13 @@ type NewCopy = ImportedClosure & { kind: "event" | "closure"; id: string; from: 
 const courtIds = json.pipe(z.array(z.string()));
 const placed = z.object({ courtIds, startAt: date, endAt: date });
 const eventRow = placed.extend({ id: z.string(), name: z.string(), prices: json.pipe(prices), canceled: flag });
-const closureRow = placed.extend({ id: z.string(), note: z.string() });
+/** 同じ時間と理由の休業。uses は、行の ID から、その面を引く */
+const closureRow = z.object({
+  uses: json.pipe(z.record(z.string(), z.string())),
+  startAt: date,
+  endAt: date,
+  note: z.string(),
+});
 
 // ---------- 作る ----------
 
@@ -98,7 +104,7 @@ async function source(db: D1Database, tenantId: string, from: Date, to: Date) {
       .bind(...week),
     db
       .prepare(
-        `SELECT min(u."id") AS "id", json_group_array(u."courtId") AS "courtIds", u."startAt", u."endAt", u."note"
+        `SELECT json_group_object(u."id", u."courtId") AS "uses", u."startAt", u."endAt", u."note"
          FROM "court" c CROSS JOIN "courtUse" u ON u."courtId" = c."id" AND u."startAt" >= ?2 AND u."startAt" < ?3
          WHERE c."tenantId" = ?1 AND u."note" IS NOT NULL GROUP BY u."startAt", u."endAt", u."note"`,
       )

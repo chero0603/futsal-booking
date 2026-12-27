@@ -9,8 +9,17 @@ import { longDate, type Period, WEEK, whenOf } from "./schedule.ts";
 const COPY_WEEKS = 8;
 /** 1 度に確かめて作る回の数。どの回も入れられず、直す欄が並んでも、台帳の画面と同じくらいの CPU で済むように（無料プランは 10 ms） */
 export const MAX_COPIES = 100;
-/** 回の番号の終わり。番号は、続けて確かめるたびに MAX_COPIES ずつ取る（copiesOf）。施設の予定の数では、届かない大きさにする */
-export const COPY_NUMBERS = 1_000_000;
+/** 回の番号の数。同じ番号がまず出ない大きさの、素数にする（numberOf） */
+export const COPY_NUMBERS = 2 ** 40 - 87;
+/**
+ * 回の番号。作る週（月曜）と、もとの行の ID だけから決める。もとの予定の時刻が変わっても、間にほかの予定が増えても減っても、同じ回は同じ番号に
+ * なるので、もう並べた回や、もう作った回を、取り違えない
+ */
+function numberOf(week: string, id: string) {
+  let number = 0;
+  for (const letter of `${week} ${id}`) number = (number * 8191 + letter.charCodeAt(0)) % COPY_NUMBERS;
+  return number;
+}
 
 /** 月曜から何日目か。月曜が 0 */
 const dayIn = (date: string) => (weekday(date) + 6) % WEEK;
@@ -33,22 +42,30 @@ export type Copy = {
   end: number;
   courtIds: string[];
 };
-/** もとの週の、イベント 1 つか、同じ時間と理由の休業（何面でも 1 つ）。isPriced は、いま使える料金の種類があるか（休業なら true） */
-export type CopySource = Period & Pick<Copy, "kind" | "courtIds"> & { id: string; isPriced: boolean };
+/**
+ * もとの週の、イベント 1 つか、同じ時間と理由の休業（何面でも 1 つ）。parts は、別々に直せる行（イベントは 1 つ、休業は面ごと）で、id は、その
+ * はじめの行の ID。isPriced は、いま使える料金の種類があるか（休業なら true）
+ */
+export type CopySource = Period &
+  Pick<Copy, "kind" | "courtIds"> & { id: string; parts: { id: string; courtIds: string[] }[]; isPriced: boolean };
 
 /**
- * まだ並べていない回。weeks は、残りの週（月曜）、after は、もう並べた最後の回（まだ無ければ空）、first は、次に付ける番号。after を、何回目か
- * でなく回そのもので持つので、間にもとの予定が増えても減っても、残りの回が抜けない
+ * まだ並べていない回。weeks は、残りの週（月曜）、shown は、はじめの週を途中で分けたときの、もう並べた行の番号（numberOf）。何回目までかや、どの
+ * 時刻までかでは持たない。続きを並べるまでに、もとの予定が増えるか、減るか、動くと、残りの回が抜けたり、同じ回が 2 度並んだりするため
  */
-export type Rest = { weeks: string[]; after: string; first: number };
-/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる。並べる所と、after より後かを見る所は、同じ比べ方にする */
-function waiting(sources: CopySource[], { weeks, after }: Rest) {
-  const sorted = sources
-    .map((source) => ({ source, key: `${source.startAt.toISOString()} ${source.id}` }))
-    .sort((a, b) => a.key.localeCompare(b.key));
-  return weeks
-    .flatMap((week) => sorted.map(({ source, key }) => ({ week, source, key: `${week} ${key}` })))
-    .filter(({ key }) => key.localeCompare(after) > 0);
+export type Rest = { weeks: string[]; shown: number[] };
+/** もとの予定から、もう並べた行（shown）を除く。残りの行が無ければ空。休業は、間に 1 面だけ直されて、組み合わせが変わることがある */
+function unshown(source: CopySource, week: string, shown: Set<number>): CopySource[] {
+  const parts = source.parts.filter(({ id }) => !shown.has(numberOf(week, id)));
+  return parts[0] ? [{ ...source, id: parts[0].id, courtIds: parts.flatMap(({ courtIds }) => courtIds), parts }] : [];
+}
+/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる */
+function waiting(sources: CopySource[], { weeks, shown }: Rest) {
+  const all = [...sources].sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.id.localeCompare(b.id));
+  const done = new Set(shown);
+  return weeks.flatMap((week, i) =>
+    (i || !done.size ? all : all.flatMap((source) => unshown(source, week, done))).map((source) => ({ week, source })),
+  );
 }
 const dateIn = (week: string, { startAt }: CopySource) => addDays(week, dayIn(dateOf(startAt)));
 
@@ -60,24 +77,25 @@ export function leftOf(sources: CopySource[], rest: Rest) {
 
 /**
  * 残りの回（from）のうち、次の MAX_COPIES 回まで（copies）を、もとと同じ曜日と時刻で並べる。入りきらない回（rest）は、その後に続ける。分けるのは
- * 週の区切りで、1 週だけで MAX_COPIES 回を超えるときは、週の途中でも分ける。番号（n）は、続けて作る回とも重ならない
+ * 週の区切りで、1 週だけで MAX_COPIES 回を超えるときは、週の途中でも分ける。n は、回の番号（numberOf）
  */
 export function copiesOf(sources: CopySource[], from: Rest): { copies: (Copy & { n: number })[]; rest: Rest } {
   const left = waiting(sources, from);
   const next = left[MAX_COPIES];
   const isWhole = sources.length <= MAX_COPIES;
   const taken = left.slice(0, MAX_COPIES).filter(({ week }) => !isWhole || week !== next?.week);
+  const weeks = [...new Set(left.slice(taken.length).map(({ week }) => week))];
+  const [cut] = weeks;
+  const shown = taken.flatMap(({ week, source }) =>
+    week === cut ? source.parts.map(({ id }) => numberOf(week, id)) : [],
+  );
   return {
-    copies: taken.map(({ week, source }, i) => {
+    copies: taken.map(({ week, source }) => {
       const { start, end } = whenOf(source);
       const { kind, id, courtIds } = source;
-      return { kind, from: id, date: dateIn(week, source), start, end, courtIds, n: from.first + i };
+      return { kind, from: id, date: dateIn(week, source), start, end, courtIds, n: numberOf(week, id) };
     }),
-    rest: {
-      weeks: [...new Set(left.slice(taken.length).map(({ week }) => week))],
-      after: taken.at(-1)?.key ?? from.after,
-      first: from.first + MAX_COPIES,
-    },
+    rest: { weeks, shown: cut === from.weeks[0] ? [...from.shown, ...shown] : shown },
   };
 }
 
