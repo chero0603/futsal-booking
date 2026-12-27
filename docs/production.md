@@ -143,7 +143,7 @@ npx wrangler secret put SMTP_PASSWORD
 npx wrangler secret put TURNSTILE_SECRET_KEY
 ```
 
-`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作った新しい値にし、ローカルの値を使い回さないでください。変えると全員がログアウトされ、保存済みの OAuth トークンも読めなくなります。
+`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作った新しい値にし、ローカルの値を使い回さないでください。変えると全員がログアウトされます。
 
 ### 4. 外部サービスの設定
 

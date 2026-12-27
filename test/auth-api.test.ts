@@ -1,0 +1,238 @@
+// 会員の認証の API（/api/auth）で開けているものと、LINE・Google のトークンを残さず、直接受け取りもしないこと
+// （docs/security.md「登録・認証の守り」。#196）
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import { APIError } from "better-auth/api";
+import { z } from "zod";
+import { createLogger } from "../src/infra/log.ts";
+import { type App, startApp } from "./app.ts";
+import {
+  addAccount,
+  addMember,
+  answerAs,
+  comeBack,
+  idToken,
+  lastCode,
+  MINUTE,
+  type Provider,
+  rows,
+  signedIn,
+  signInWith,
+  startAt,
+  type Tab,
+  TARO,
+} from "./flows.ts";
+import { T0 } from "./helpers.ts";
+
+const { createAuth } = await import("../src/infra/auth.ts");
+const authOf = (app: App) => createAuth(app.bindings, app.context, createLogger("http"));
+
+const endpointSchema = z.object({
+  path: z.string(),
+  options: z.object({ method: z.union([z.string(), z.array(z.string())]) }),
+});
+/** 会員の Better Auth の API のすべて（「メソッド パス」）。画面からだけ呼び、パスの無いものは除く */
+const everyApi = (app: App) => [
+  ...new Set(
+    Object.values(authOf(app).api).flatMap(({ path, options }) => {
+      const endpoint = endpointSchema.safeParse({ path, options });
+      if (!endpoint.success) return path === undefined ? [] : assert.fail(`API を読めない: ${String(path)}`);
+      return [endpoint.data.options.method].flat().map((method) => `${method} ${endpoint.data.path}`);
+    }),
+  ),
+];
+
+/** アプリの「ページが見つかりません」の画面（Better Auth に渡していない） */
+const isNoPage = ({ status, text }: { status: number; text: string }) =>
+  status === 404 && text.includes("<h1>ページが見つかりません</h1>");
+
+test("会員の認証の API で開けているのは、LINE・Google からの戻りと、パスキーの登録とログインだけ。ほかは、Better Auth のどの API も 404", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const call = (route: string) => {
+    const [method, path = ""] = route.split(" ");
+    const url = `/api/auth${path.replace("/callback/:id", "/callback/line").replaceAll(/:\w+/g, "x")}`;
+    return method === "GET" ? tab.get(url) : tab.json(url, {});
+  };
+  const apis = everyApi(app);
+  assert.ok(apis.length > 60 && apis.includes("POST /sign-in/social"), `API を読めていない: ${apis.join(", ")}`);
+  const open: string[] = [];
+  for (const route of apis) if (!isNoPage(await call(route))) open.push(route);
+  assert.deepEqual(open.sort(), [
+    "GET /callback/:id",
+    "GET /passkey/generate-authenticate-options",
+    "GET /passkey/generate-register-options",
+    "POST /passkey/verify-authentication",
+    "POST /passkey/verify-registration",
+  ]);
+  for (const path of ["", "/", "/callback/google/x", "/callback/github", "/passkey", "/passkey/", "/none"])
+    assert.ok(isNoPage(await call(`GET ${path}`)), path);
+  assert.deepEqual([rows(app, "session", "userId"), app.mails()], [[["u1"]], []]);
+});
+
+const PROFILE = { sub: "google-1", email: TARO, email_verified: true, hd: "example.jp" };
+
+/**
+ * Google が署名した ID トークン（RS256）を作る関数。Google と LINE の応答も差し替える: コードの引き換えには、answer の ID トークンを返し、
+ * 公開鍵の取得と、LINE での ID トークンの確かめにも答えるので、直接送られた ID トークンも、正しいものとして確かめられる
+ */
+function signedIdTokens(t: TestContext, answer: object) {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const key = { ...publicKey.export({ format: "jwk" }), kid: "test-key", alg: "RS256", use: "sig" };
+  const part = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  const json = (value: object) => part(new TextEncoder().encode(JSON.stringify(value)));
+  const token = (claims: object) => {
+    const now = Math.floor(Date.now() / 1000);
+    const head = json({ alg: "RS256", kid: "test-key", typ: "JWT" });
+    const body = json({ iss: "https://accounts.google.com", aud: "google-id", iat: now, exp: now + 3600, ...claims });
+    const signature = new Uint8Array(sign("sha256", new TextEncoder().encode(`${head}.${body}`), privateKey));
+    return `${head}.${body}.${part(signature)}`;
+  };
+  const issued = token(answer);
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith("/certs")) return Response.json({ keys: [key] });
+    if (url.endsWith("/verify")) return Response.json({ aud: "line-id" });
+    return Response.json({ access_token: "at", token_type: "Bearer", expires_in: 3600, id_token: issued });
+  });
+  return { token, issued };
+}
+
+test("ログインから 10 分を過ぎたら、認証の API と ID トークンを使っても、本人を確かめ直すまで、メールアドレスの変更にも退会にも進めない", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const app = startAt(t);
+  addMember(app);
+  addAccount(app, "google");
+  const { token, issued } = signedIdTokens(t, PROFILE);
+  const tab = app.browser();
+  assert.equal((await signInWith(tab, "google")).location, "/mypage");
+  const before = [rows(app, "session", "id"), rows(app, "account", "id")];
+
+  t.mock.timers.tick(30 * MINUTE);
+  assert.equal((await tab.get("/email/change")).location, "/reauth");
+  const read = await tab.json("/api/auth/get-access-token", { accountId: "a-google" });
+  const google = (sub?: string) => ({
+    provider: "google",
+    idToken: { token: sub ? token({ ...PROFILE, sub }) : issued },
+  });
+  const line = { provider: "line", idToken: { token: idToken({ sub: "line-1", name: "太郎" }) } };
+  const found = {
+    トークンを読む: read.status,
+    "ID トークンでログイン": (await tab.json("/api/auth/sign-in/social", google())).status,
+    "ほかの端末で、ID トークンでログイン": (await app.browser().json("/api/auth/sign-in/social", google())).status,
+    "ID トークンで Google を追加": (await tab.json("/api/auth/link-social", google("google-2"))).status,
+    "ID トークンで LINE を追加": (await tab.json("/api/auth/link-social", line)).status,
+    メールアドレスの変更: (await tab.get("/email/change")).location,
+    退会: (await tab.get("/account/delete")).location,
+    増えたもの: [rows(app, "session", "id"), rows(app, "account", "id")].map(
+      (now, i) => now.length - Number(before[i]?.length),
+    ),
+  };
+  assert.deepEqual(found, {
+    トークンを読む: 404,
+    "ID トークンでログイン": 404,
+    "ほかの端末で、ID トークンでログイン": 404,
+    "ID トークンで Google を追加": 404,
+    "ID トークンで LINE を追加": 404,
+    メールアドレスの変更: "/reauth",
+    退会: "/reauth",
+    増えたもの: [0, 0],
+  });
+});
+
+test("ID トークンを直接受け取るログインと追加は、API を開けても使えない（LINE・Google の設定でも止める）", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addAccount(app, "line");
+  addAccount(app, "google");
+  const { issued } = signedIdTokens(t, PROFILE);
+  const { api } = authOf(app);
+  const headers = new Headers({ cookie: [...tab.cookies].map(([k, v]) => `${k}=${v}`).join("; ") });
+  for (const body of [
+    { provider: "google", idToken: { token: issued } },
+    { provider: "line", idToken: { token: idToken({ sub: "line-1", name: "太郎" }) } },
+  ])
+    for (const call of [() => api.signInSocial({ body, headers }), () => api.linkSocialAccount({ body, headers })])
+      await assert.rejects(
+        call,
+        (e) => e instanceof APIError && e.body?.code === "ID_TOKEN_NOT_SUPPORTED",
+        body.provider,
+      );
+  assert.equal(rows(app, "session", "id").length, 1);
+});
+
+const TOKENS = ["accessToken", "refreshToken", "idToken", "accessTokenExpiresAt", "refreshTokenExpiresAt"];
+const EMPTY = [null, null, null, null, null];
+
+/** ログイン方法の行の、番号と、トークンと期限の 5 つの列 */
+const accounts = (app: App) => rows(app, "account", "providerId", "accountId", ...TOKENS);
+
+/** 前の版が残したトークンと期限を入れておく */
+const leaveTokens = (app: App) =>
+  app.db.exec(
+    `UPDATE "account" SET "accessToken" = 'old', "refreshToken" = 'old', "idToken" = 'old',
+       "accessTokenExpiresAt" = '${new Date(T0).toISOString()}', "refreshTokenExpiresAt" = '${new Date(T0).toISOString()}'`,
+  );
+
+/** D1 のどの表にも、答えたトークンが残っていない */
+function assertNoTokens(app: App, profile: object) {
+  const tables = app.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+  const all = JSON.stringify(tables.map(({ name }) => app.db.prepare(`SELECT * FROM "${String(name)}"`).all()));
+  for (const token of ["access-token", "refresh-token", idToken(profile)]) assert.ok(!all.includes(token), token);
+}
+
+/** 会員 u1 が、マイページから LINE・Google を追加する */
+const addFrom = async (tab: Tab, provider: Provider) =>
+  comeBack(tab, provider, (await tab.post(`/link/${provider}`, { member: "u1" })).location);
+
+for (const provider of ["line", "google"] as const) {
+  const profile = { sub: "S-1", name: "花子", email: "hanako@gmail.com", email_verified: true };
+
+  test(`${provider} のトークンと期限を残さない: 新規登録・ログイン・本人確認`, async (t) => {
+    const app = startApp(t);
+    const tab = app.browser();
+    answerAs(t, profile);
+    await signInWith(tab, provider);
+    assertNoTokens(app, profile);
+    await tab.post("/signup", { username: "はなこ", email: "hanako@example.jp" });
+    const done = await tab.post("/signup/verify", { otp: lastCode(app) });
+    assert.equal(done.location, "/mypage/area?done=registered");
+    assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]], "新規登録");
+
+    leaveTokens(app);
+    const other = app.browser();
+    assert.equal((await signInWith(other, provider)).location, "/mypage");
+    assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]], "ログイン");
+
+    leaveTokens(app);
+    app.db.exec(`UPDATE "session" SET "createdAt" = '${new Date(Date.now() - 11 * MINUTE).toISOString()}'`);
+    assert.equal((await other.get("/email/change")).location, "/reauth");
+    const back = await comeBack(other, provider, (await other.post(`/reauth/${provider}`)).location);
+    assert.equal(back.location, "/reauth/done");
+    assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]], "本人確認");
+    assertNoTokens(app, profile);
+  });
+
+  test(`${provider} のトークンと期限を残さない: マイページからの追加と、同じものをもう一度追加`, async (t) => {
+    const { app, tab } = await signedIn(t);
+    answerAs(t, profile);
+    assert.equal((await addFrom(tab, provider)).location, "/mypage?done=linked");
+    assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]]);
+    leaveTokens(app);
+    assert.equal((await addFrom(tab, provider)).location, "/mypage?done=linked");
+    assert.deepEqual(accounts(app), [[provider, "S-1", ...EMPTY]], "もう一度");
+    assertNoTokens(app, profile);
+  });
+}
+
+test("google のトークンと期限を残さない: ログインのときの自動のつなぎ込み", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  answerAs(t, PROFILE);
+  assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
+  assert.deepEqual(accounts(app), [["google", "google-1", ...EMPTY]]);
+  assertNoTokens(app, PROFILE);
+});
