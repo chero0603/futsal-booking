@@ -98,16 +98,21 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
   if (s instanceof Response) return s;
   const accounts = await loadAccounts(c);
-  const target = accounts.find((a) => a.providerId === provider);
-  if (!target || !canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
+  const targets = accounts.filter((a) => a.providerId === provider);
+  if (!targets.length || !canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
   const permission = await permissionOf(c, provider, s.user.id);
+  // 2 つ以上あれば、すべて外す。1 つずつ外すと、LINE の許可を取り消していない方だけが外れることがある
+  let isRemoved = false;
+  for (const { id } of targets) {
+    const res = await c.get("auth").api.unlinkAccount({
+      body: { accountId: id },
+      headers: c.req.raw.headers,
+      asResponse: true,
+    });
+    isRemoved ||= res.ok;
+  }
   // 続けて 2 回押すと、上で確かめた後に、先の要求が外していることがある
-  const res = await c.get("auth").api.unlinkAccount({
-    body: { accountId: target.id },
-    headers: c.req.raw.headers,
-    asResponse: true,
-  });
-  if (!res.ok) return c.redirect("/mypage");
+  if (!isRemoved) return c.redirect("/mypage");
   forgetRevoked(c);
   return c.redirect(`/mypage?done=${isLeft(permission) ? "unlinked-line" : "unlinked"}`);
 });

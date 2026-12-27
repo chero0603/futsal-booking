@@ -637,16 +637,17 @@ test("続けて 2 回押すか、同じ URL に 2 回戻っても、取り消せ
   }
 });
 
-test("LINE を 2 つ登録している会員は、片方を取り消すと、もう片方の許可が残っていることを知る。もう片方も取り消すと、どちらの許可も残さずに終えられる", async (t) => {
+test("LINE を 2 つ登録している会員は、片方を取り消すと、もう片方の許可が残っていることを知る。もう片方も取り消すと、どちらの許可も残さずに終えられる。どちらでも、両方の LINE が外れる", async (t) => {
   for (const at of SCREENS)
-    for (const order of [
-      ["line-1", "line-2"],
-      ["line-2", "line-1"],
-    ]) {
+    for (const [first, second, isLeaving] of [
+      ["line-1", "line-2", false],
+      ["line-2", "line-1", false],
+      ["line-1", "line-2", true],
+      ["line-2", "line-1", true],
+    ] as const) {
       const { app, tab } = await ready(t);
       app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
         VALUES ('second', 'line-2', 'line', 'u1', '${new Date(T0).toISOString()}', '${new Date(T0).toISOString()}')`);
-      const [first = "", second = ""] = order;
       const one = line(t, { sub: first });
       const more = `${at.path}?line=more`;
       assert.equal(await pass(app, tab, at), more);
@@ -656,6 +657,12 @@ test("LINE を 2 つ登録している会員は、片方を取り消すと、も
         [page.notices, page.actions],
         [[FAILURES.more], [`${at.path}/revoke?choose=1 ${GO}`, leaveAction(at)]],
       );
+      if (isLeaving) {
+        // 1 つだけ取り消したところで終えると、両方のログイン方法が外れ、許可が残っていると知らせる
+        assert.equal((await press(tab, more, `許可を残したまま、${at.button}`)).location, at.left[0]);
+        assert.deepEqual(rows(app, "account", "id"), []);
+        continue;
+      }
       const two = line(t, { sub: second });
       const { location } = await press(tab, more, GO);
       assert.equal(new URL(location ?? "").searchParams.get("disable_auto_login"), "true");
@@ -663,6 +670,8 @@ test("LINE を 2 つ登録している会員は、片方を取り消すと、も
       assert.equal(two.paths().at(-1), DEAUTHORIZE);
       const last = screen(await tab.get(at.path));
       assert.deepEqual([last.notices, last.actions], [[revoked(at)], [finishAction(at)]]);
+      assert.equal((await press(tab, at.path, at.button)).location, at.done[0]);
+      assert.deepEqual(rows(app, "account", "id"), []);
     }
 });
 
