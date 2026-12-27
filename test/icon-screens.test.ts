@@ -3,11 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
+import { createLogger } from "../src/infra/log.ts";
 import type { App } from "./app.ts";
 import { DAILY, runCron } from "./cron.ts";
 import { imagesError } from "./icons.ts";
 import { addOther, MINUTE, pressLeave, rows, signedIn, type Tab } from "./flows.ts";
 import { T0 } from "./helpers.ts";
+
+const { createAuth } = await import("../src/infra/auth.ts");
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>');
@@ -272,16 +275,21 @@ test("登録は同じ会員で1日20回まで（ほかの会員は数えない�
   assert.equal((await upload(tab, PNG)).status, 302);
 });
 
-test("使わない欄の image に値があっても、画面にも API にも出さない", async (t) => {
+test("使わない欄の image に値があっても、画面にも API にも出さず、画面の処理にも渡さない", async (t) => {
   const url = "https://profile.line-scdn.net/0h-example";
-  const { tab } = await signedIn(t, { image: url });
-  const session = await tab.get("/api/auth/get-session");
-  assert.equal(session.status, 200);
-  assert.partialDeepStrictEqual(JSON.parse(session.text), { user: { email: "taro@example.jp" } });
-  for (const path of ["/api/auth/get-session", "/api/me", "/mypage"]) {
-    const res = await tab.get(path);
-    assert.ok(!res.text.includes("line-scdn"), path);
-    assert.ok(!res.text.includes('"image"'), path);
+  const { app, tab } = await signedIn(t, { image: url });
+  // 画面の処理が使う、ログイン中の会員（src/http/session.ts の getSession）
+  const { api } = createAuth(app.bindings, app.context, createLogger("http"));
+  const cookie = [...tab.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+  const session = await api.getSession({ headers: new Headers({ cookie }) });
+  assert.partialDeepStrictEqual(session, { user: { email: "taro@example.jp" } });
+  for (const [from, text] of Object.entries({
+    session: JSON.stringify(session),
+    "/api/me": (await tab.get("/api/me")).text,
+    "/mypage": (await tab.get("/mypage")).text,
+  })) {
+    assert.match(text, /たろう/, from);
+    assert.doesNotMatch(text, /line-scdn|"image"/, from);
   }
 });
 

@@ -8,7 +8,7 @@ import type { OrganizationOptions } from "better-auth/plugins/organization";
 export const appTables = {
   id: "app-tables",
   schema: {
-    // 会員のユーザーネーム・アイコン・氏名・読み（カナ）・電話番号・お住まいの地域（本人の入力）。input: false なので /api/auth/update-user からは変えられず、
+    // 会員のユーザーネーム・アイコン・氏名・読み（カナ）・電話番号・お住まいの地域（本人の入力）。input: false なので Better Auth の update-user からは変えられず、
     // 画面（/signup・/mypage）からだけ登録・変更する
     user: {
       fields: {
@@ -18,7 +18,7 @@ export const appTables = {
         // アイコンの画像の R2 のキー（推測できない乱数。src/infra/icons.ts）。配信の URL は /icons/<キー>.webp
         iconKey: { type: "string", required: false, input: false, unique: true },
         // Better Auth の user が必ず持つ欄。アイコンは iconKey で持ち、image は使わないので、
-        // 同じ名前の欄を上書きして、Better Auth の応答（/api/auth/get-session など）から外す
+        // 同じ名前の欄を上書きして、Better Auth の応答（getSession など）から外す
         image: { type: "string", required: false, input: false, returned: false },
         familyName: { type: "string", required: false, input: false },
         givenName: { type: "string", required: false, input: false },
