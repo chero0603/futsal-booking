@@ -8,7 +8,7 @@ import type { Actor } from "../domain/audit.ts";
 import { isReviewCode } from "../domain/fields.ts";
 import { SIGNUP_REQUIRED } from "../domain/signup.ts";
 import { deviceLabel } from "../domain/ua.ts";
-import { confirmReviewer } from "./db/reviewers.ts";
+import { confirmReviewer, recordReviewerSignUp } from "./db/reviewers.ts";
 
 const signInBody = z.object({ email: z.string().toLowerCase(), otp: z.string() });
 
@@ -36,8 +36,14 @@ export function reviewLogin(DB: D1Database, review: Secrets["review"]) {
     await confirmReviewer(DB, email, actor);
   });
 
+  /** 会員登録を終えた人が、審査用のコードで確かめた人なら残す。設定とは比べない（値を消した後も、確かめてから 1 時間は登録に進めるため） */
+  const signedUp = async (user: { id: string; email: string }, userAgent: string | null | undefined) => {
+    await recordReviewerSignUp(DB, user.email, { type: "member", id: user.id, device: deviceLabel(userAgent) });
+  };
+
   return {
     codeFor,
+    signedUp,
     plugin: {
       id: "review-login",
       hooks: { after: [{ matcher: ({ path }) => path === "/sign-in/email-otp", handler: confirmed }] },

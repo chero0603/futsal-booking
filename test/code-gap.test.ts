@@ -1,0 +1,248 @@
+// 確認コードの再送の間隔（docs/rules.md「確認コードの再送」）が、まだ使っていないコードがある間だけ残ること。送信と照合が重なるときと、
+// 1 つのアドレスに 2 種類のコード（ログインと、メールアドレスの変更）が届いているとき。間隔の長さと上限は test/login.test.ts、
+// 送った時刻を調べる SQL は test/codes-db.test.ts
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { App } from "./app.ts";
+import {
+  addOther,
+  answerAs,
+  lastCode,
+  rows,
+  screen,
+  signedIn,
+  signInWith,
+  type Tab,
+  TARO,
+  wrongCode,
+} from "./flows.ts";
+import { T0 } from "./helpers.ts";
+
+const NEW = "new@example.jp";
+const JIRO = "jiro@example.jp";
+const SEC = 1000;
+
+/** 会員 u1（TARO）がログインしていて、ほかの会員 JIRO がいるところ。reset は、コードと回数の記録を消して、時計を戻す */
+async function people(t: TestContext, over: Parameters<typeof addOther>[1] = {}) {
+  const { app, tab } = await signedIn(t);
+  addOther(app, over);
+  const at = (sec: number) => t.mock.timers.setTime(T0 + sec * SEC);
+  const reset = () => {
+    app.hook.before = () => {};
+    for (const table of ["verification", "throttle"]) app.db.exec(`DELETE FROM "${table}"`);
+    app.db.prepare('UPDATE "user" SET "email" = ? WHERE "id" = ?').run(TARO, "u1");
+    at(0);
+  };
+  return { app, tab, at, reset };
+}
+
+/** ログインのコードと、メールアドレスの変更のコード。send は email に送り、use は code を入れて、進んだ先を返す */
+const KINDS = {
+  login: {
+    send: (tab: Tab, email: string) => tab.post("/login/email", { email }),
+    use: (tab: Tab, otp: string) => tab.post("/login/email/verify", { otp }),
+  },
+  change: {
+    send: (tab: Tab, email: string) => tab.post("/email/change", { email }),
+    use: (tab: Tab, otp: string) => tab.post("/email/change/verify", { otp }),
+  },
+} as const;
+type Kind = keyof typeof KINDS;
+
+/**
+ * email にコードを送ったすぐ後に、同じアドレスを入れただけの人。間隔の途中なので、コードは送られない。返す関数は、その人の画面に出る、
+ * 再送できるまでの秒数
+ */
+async function watcher(app: App, email: string) {
+  const tab = app.browser();
+  const sent = app.mails().length;
+  assert.equal((await tab.post("/login/email", { email })).location, "/login/email/code");
+  assert.equal(app.mails().length, sent);
+  return async () => screen(await tab.get("/login/email/code")).wait;
+}
+/** まだ使っていない、email へのコードの数 */
+const unused = (app: App, email: string) =>
+  rows(app, "verification", "identifier").filter(([name]) => new RegExp(`-otp-(.+:)?${email}$`).test(String(name)))
+    .length;
+
+for (const [kind, emails] of [
+  ["login", [TARO, JIRO, NEW]],
+  ["change", [NEW]],
+] as const)
+  test(`再送の間隔: 新しいコードの送信と、前のコードの照合が、どこで重なっても、使っていないコードがある間だけ残る（${kind}）`, async (t) => {
+    const { app, tab, at, reset } = await people(t, { banned: 1 });
+    const { send, use } = KINDS[kind];
+    /** 送信か照合の、place 番めの問い合わせの直前に、もう片方を終わりまで動かす。割り込めたかと、使っていないコードの数と、秒数を返す */
+    const overlap = async (email: string, sendsFirst: boolean, place: number) => {
+      reset();
+      // メールアドレスの変更は、ログイン中の会員だけができる
+      const [mine, other] = kind === "change" ? [tab, tab] : [app.browser(), app.browser()];
+      await send(mine, email);
+      const otp = lastCode(app);
+      const wait = await watcher(app, email);
+      at(30);
+      const both = [() => send(other, email), () => use(mine, otp)];
+      const [first, second] = sendsFirst ? both : both.toReversed();
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ === place) await second?.();
+      };
+      await first?.();
+      app.hook.before = () => {};
+      return { isIn: count > place, left: unused(app, email), wait: await wait() };
+    };
+    for (const email of emails)
+      for (const sendsFirst of [true, false]) {
+        let place = 0;
+        const seen = new Set<number>();
+        for (let r = await overlap(email, sendsFirst, 0); r.isIn; r = await overlap(email, sendsFirst, ++place)) {
+          // 変更が先に済み、今と同じアドレスになると、コードは送れない（送れなかったときも、間隔は空ける）
+          if (r.left || kind === "login") assert.equal(r.wait, r.left ? 60 : 0, `${email} ${sendsFirst} ${place}`);
+          seen.add(r.left);
+        }
+        assert.ok(place > 5, `${email} ${place}: 途中に割り込んでいない`);
+        assert.ok(seen.has(1), `${email}: 新しいコードが残っていない`);
+      }
+  });
+
+for (const kind of ["login", "change"] as const)
+  test(`再送: 間違えすぎて使えなくなったコードの照合が、どこで重なっても、送り直したと出たら、新しいコードが届いていて、使える（${kind}）`, async (t) => {
+    const { app, tab, at, reset } = await people(t);
+    const { send, use } = KINDS[kind];
+    let isHit = true;
+    let place = 0;
+    for (; isHit; place++) {
+      reset();
+      const mine = kind === "change" ? tab : app.browser();
+      await send(mine, NEW);
+      for (let i = 0; i < 3; i++) assert.equal((await use(mine, wrongCode(app))).status, 400);
+      at(31);
+      const sent = app.mails().length;
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ === place) await use(mine, wrongCode(app));
+      };
+      const res = await mine.post(kind === "change" ? "/email/change/resend" : "/login/email/resend");
+      app.hook.before = () => {};
+      isHit = count > place;
+      assert.deepEqual(screen(res).notices, ["info: コードを再送しました。"], String(place));
+      assert.equal(app.mails().length, sent + 1, `${place}: 届いていない`);
+      assert.equal((await use(mine, lastCode(app))).status, 302, String(place));
+    }
+    assert.ok(place > 5, String(place));
+  });
+
+for (const sent of [
+  ["change", "login"],
+  ["login", "change"],
+] as const)
+  for (const used of [sent, sent.toReversed()])
+    test(`再送の間隔: 同じアドレスの 2 種類のコードは、使っていないほうを送った時刻から数え、どちらも使えば待たない（送る順 ${sent.join("・")}、使う順 ${used.join("・")}）`, async (t) => {
+      const { app, tab, at } = await people(t);
+      const tabs = { change: tab, login: app.browser() };
+      const codes = new Map<Kind, { otp: string; at: number }>();
+      let wait = async () => 0;
+      for (const [i, kind] of sent.entries()) {
+        at(30 * i);
+        assert.equal((await KINDS[kind].send(tabs[kind], NEW)).status, 302);
+        codes.set(kind, { otp: lastCode(app), at: 30 * i });
+        wait = await watcher(app, NEW);
+      }
+      at(31);
+      assert.equal(await wait(), 59);
+      for (const kind of used) {
+        assert.equal((await KINDS[kind].use(tabs[kind], codes.get(kind)?.otp ?? "")).status, 302);
+        codes.delete(kind);
+        const [left] = codes.values();
+        assert.equal(await wait(), left ? 60 - (31 - left.at) : 0, kind);
+      }
+    });
+
+test("再送の間隔: ほかの会員が、そのアドレスへの変更のコードを使わずに残していても、見える秒数は、会員・利用を停止した会員・会員のいないアドレスで同じ", async (t) => {
+  const { app, tab, at, reset } = await people(t);
+  const seen = async (email: string, banned: number) => {
+    reset();
+    app.db.prepare('UPDATE "user" SET "banned" = ? WHERE "id" = ?').run(banned, "u2");
+    await KINDS.change.send(tab, email);
+    const wait = await watcher(app, email);
+    const waits = [await wait()];
+    at(30);
+    const own = app.browser();
+    await KINDS.login.send(own, email);
+    waits.push(await wait());
+    at(31);
+    assert.equal((await KINDS.login.use(own, lastCode(app))).status, 302);
+    waits.push(await wait(), screen(await tab.get("/email/change/code")).wait);
+    return waits;
+  };
+  assert.deepEqual(await seen("nobody@example.jp", 0), [30, 60, 29, 29]);
+  assert.deepEqual(await seen(JIRO, 0), [30, 60, 29, 29], "会員");
+  assert.deepEqual(await seen(JIRO, 1), [30, 60, 29, 29], "利用を停止した会員");
+});
+
+test("再送の間隔: ほかの人が、LINE での会員登録でそのアドレスを入れていても、持ち主がコードを使い終わった後に見える秒数は、会員・利用を停止した会員・会員のいないアドレスで同じ", async (t) => {
+  const { app, at, reset } = await people(t);
+  answerAs(t, { sub: "U-1", name: "はなこ" });
+  const seen = async (email: string, banned: number, ownerFirst: boolean) => {
+    reset();
+    app.db.prepare('UPDATE "user" SET "banned" = ? WHERE "id" = ?').run(banned, "u2");
+    const [own, other] = [app.browser(), app.browser()];
+    await signInWith(other, "line");
+    assert.ok(other.cookies.has("signup"));
+    const signUp = () => other.post("/signup", { username: "はなこ", email });
+    const steps = [() => KINDS.login.send(own, email), signUp];
+    if (!ownerFirst) steps.reverse();
+    await steps[0]?.();
+    at(30);
+    await steps[1]?.();
+    const wait = async () => screen(await other.get("/signup/verify")).wait;
+    const waits = [await wait()];
+    at(31);
+    // 会員なら自分で送ったコード、会員がいなければ、後から届いたほうのコードが使える
+    const otp = app.mails().findLast(({ to, subject }) => to === email && /コード/.test(subject))?.subject;
+    assert.equal((await KINDS.login.use(own, /コード (\d{6})/.exec(otp ?? "")?.[1] ?? "")).status, 302);
+    waits.push(await wait());
+    return waits;
+  };
+  for (const ownerFirst of [true, false]) {
+    assert.deepEqual(await seen("nobody@example.jp", 0, ownerFirst), [60, 0]);
+    assert.deepEqual(await seen(JIRO, 0, ownerFirst), [60, 0], `会員 ${ownerFirst}`);
+    assert.deepEqual(await seen(JIRO, 1, ownerFirst), [60, 0], `利用を停止した会員 ${ownerFirst}`);
+  }
+});
+
+test("メールアドレスの変更: ほかの会員のアドレスを入れても、間違え続けたとき・期限が切れたとき・再送したときの画面は、会員のいないアドレスと同じ", async (t) => {
+  const { app, tab, at, reset } = await people(t);
+  const seen = async (email: string, arrange: () => unknown, steps: ("wrong" | "resend" | "open")[]) => {
+    reset();
+    const pages = [await KINDS.change.send(tab, email)];
+    arrange();
+    for (const step of steps)
+      pages.push(
+        step === "open"
+          ? await tab.get("/email/change/code")
+          : step === "resend"
+            ? await tab.post("/email/change/resend")
+            : await KINDS.change.use(tab, "000000"),
+      );
+    return pages.map((res) => ({
+      ...screen(res),
+      location: res.location,
+      headers: [...res.headers.keys()],
+      text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
+    }));
+  };
+  for (const [name, arrange, steps] of [
+    ["間違える", () => {}, ["open", ...Array<"wrong">(5).fill("wrong"), "resend", "open"]],
+    ["期限が切れる", () => at(5 * 60 + 1), ["wrong", "wrong", "resend", "wrong", "open"]],
+    ["再送する", () => at(31), ["wrong", "resend", ...Array<"wrong">(5).fill("wrong"), "open"]],
+  ] as const) {
+    const free = await seen("nobody@example.jp", arrange, [...steps]);
+    assert.deepEqual(await seen(JIRO, arrange, [...steps]), free, name);
+  }
+  assert.deepEqual(
+    app.mails().filter(({ to }) => to === JIRO),
+    [],
+    "ほかの会員には、何も届かない",
+  );
+});

@@ -1,9 +1,10 @@
 // サービス管理者と施設のスタッフの認証にも付く、共通の守り（src/infra/auth-common.ts）。会員のものは test/auth.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { startApp } from "./app.ts";
+import { type App, startApp } from "./app.ts";
 import {
   addAdmin,
+  addAdminPasskey,
   addMember,
   addStaff,
   addTenant,
@@ -121,8 +122,10 @@ test("登録も招待もない人にも、コードを間違えたときに同�
       return pages.map((page) => ({ ...page, values: {} }));
     };
     const known = await shown(OWNER);
-    assert.match(known[1]?.errors["otp"] ?? "", /コードが違います/);
-    assert.match(known[4]?.errors["otp"] ?? "", /3回間違えた/);
+    // 違う・間違えすぎを分けて知らせると、本人がコードを使った後に、使えるアドレスだと分かる（下のテスト）
+    const refused =
+      "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
+    for (const page of known.slice(1)) assert.deepEqual([page.status, page.errors], [400, { otp: refused }]);
     for (const email of [invited, stranger]) assert.deepEqual(await shown(email), known, `${who} ${email}`);
     assert.deepEqual(
       app
@@ -135,6 +138,86 @@ test("登録も招待もない人にも、コードを間違えたときに同�
   }
   assert.deepEqual(rows(app, "staffUser", "email"), [[OWNER]], "スタッフのアカウントも作らない");
 });
+
+/**
+ * アドレスを入れただけの人が、コードを入れる画面で続けて行うこと: 開く（open）・違うコードを入れる（wrong）・再送を押す（resend）と、
+ * 時計を進める秒数。1 つ目のコードは間違えすぎ、2 つ目は途中で期限が切れ、3 つ目は間違える
+ */
+const STEPS = [
+  "open",
+  "wrong",
+  "wrong",
+  "wrong",
+  "wrong",
+  "wrong",
+  "resend",
+  31,
+  "resend",
+  "wrong",
+  301,
+  "wrong",
+].concat(["resend", "wrong", "open"]);
+/** アドレスを入れただけの人。操作をして、見えたもの（伏せたアドレスと、入れたコードを除く）を返す */
+function onlooker(app: App, who: (typeof WHO)[number], email: string) {
+  const tab = app.browser();
+  const login = `/${who}/login`;
+  const requests = new Map([
+    ["start", () => tab.post(login, { email })],
+    ["open", () => tab.get(`${login}/code`)],
+    ["resend", () => tab.post(`${login}/resend`)],
+    ["wrong", () => tab.post(`${login}/verify`, { otp: app.mails().length ? wrongCode(app) : "000000" })],
+  ]);
+  return async (step: string) => {
+    const res = await requests.get(step)?.();
+    await app.settle();
+    return (
+      res && {
+        status: res.status,
+        location: res.location,
+        headers: [...res.headers.keys()],
+        wait: screen(res).wait,
+        text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊").replaceAll(/ value="\d{6}"/g, ""),
+      }
+    );
+  };
+}
+
+const INVITED = "invited@example.jp";
+/** そのアドレスを使える人に、途中で起きること。use は、本人が別のブラウザで、いちばん新しいコードを使う。ほかは、使えない人になる SQL */
+for (const [name, who, email, happen] of [
+  ["スタッフがコードを使った", "staff", OWNER, "use"],
+  ["スタッフの招待が届いた人がコードを使った", "staff", INVITED, "use"],
+  ["スタッフの招待が取り消された", "staff", INVITED, 'DELETE FROM "tenantInvitation"'],
+  ["招待された管理者がコードを使った", "admin", OWNER, "use"],
+  ["管理者がパスキーを登録した", "admin", OWNER, "passkey"],
+  ["管理者の招待の期限が切れた", "admin", OWNER, `UPDATE "adminUser" SET "inviteExpiresAt" = '2026-01-01'`],
+] as const)
+  test(`${name}とき、それがいつでも、アドレスを入れただけの人に見えるものは、使えないアドレスと、初めから終わりまで同じ`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const stranger = "stranger@example.jp";
+    let logins = 0;
+    for (const at of STEPS.keys()) {
+      t.mock.timers.setTime(T0);
+      const { app } = start(t);
+      inviteStaff(app, "i1", "t1", INVITED);
+      const [known, unknown] = [onlooker(app, who, email), onlooker(app, who, stranger)];
+      assert.deepEqual(await known("start"), await unknown("start"));
+      for (const [i, step] of STEPS.entries()) {
+        if (i === at && happen === "use") {
+          // 使えないアドレスでも、だれかが、同じようにコードを頼む
+          const own = app.browser();
+          for (const address of [stranger, email]) await own.post(`/${who}/login`, { email: address });
+          await app.settle();
+          if ((await own.post(`/${who}/login/verify`, { otp: lastCode(app) })).status === 302) logins++;
+        } else if (i === at && happen === "passkey") addAdminPasskey(app);
+        else if (i === at) app.db.exec(happen);
+        if (typeof step === "number") t.mock.timers.tick(step * 1000);
+        else assert.deepEqual(await known(step), await unknown(step), `${at} の前に起きたとき、${i}: ${step}`);
+      }
+      assert.ok(app.mails().every(({ to }) => to === email));
+    }
+    if (happen === "use") assert.ok(logins > 5, `${logins}: 本人がログインできていない`);
+  });
 
 test("サービス管理者とスタッフには、コードを送れなくても画面では知らせず（登録のある人と分かるため）、ログに出す", async (t) => {
   for (const who of WHO) {
