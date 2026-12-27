@@ -362,6 +362,16 @@ test("本人がコードを使い終わった後に、同じアドレスを入�
   assert.deepEqual(await seen("jiro@example.jp", "/login?error=BANNED_USER"), stranger, "利用を停止した会員");
 });
 
+test("コードが合っても、障害でログインの状態を作れなかったときは、再送の間隔が残る", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const app = startAt(t);
+  addMember(app);
+  app.db.exec(`CREATE TRIGGER "broken" BEFORE INSERT ON "session" BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+  const tab = app.browser();
+  assert.equal((await signIn(app, tab)).status, 500);
+  assert.equal(screen(await tab.get("/login/email/code")).wait, 30);
+});
+
 test("再送の間隔を解けなくても、ログインは済み、ログに出す", async (t) => {
   const errors = t.mock.method(console, "error", () => {});
   const app = startAt(t);

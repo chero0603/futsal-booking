@@ -44,7 +44,7 @@ export async function checkCode(c: C, role: ActorType, sentTo: string | null, ca
   }
   const err = res.ok ? {} : await apiError(res);
   count({ operation: "code.verify", outcome: verifyOutcome(res.status, err.code) });
-  if (sentTo !== null && isCodeUsed(res.status, err.code)) await codeUsed(c, sentTo, role, checkedAt);
+  if (sentTo !== null && isCodeUsed(res.status, err)) await codeUsed(c, sentTo, role, checkedAt);
   return { res, err };
 }
 

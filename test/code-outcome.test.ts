@@ -27,16 +27,28 @@ test("分類できない結果は unknown（コードが無い・知らないコ
   assert.equal(verifyOutcome(300, undefined), "unknown");
 });
 
-test("使い終わったコードは、合ったものだけ（会員登録へ進むとき・利用を停止した会員なので断ったときも）。違う・期限切れ・間違えすぎ・障害は含まない", () => {
-  assert.equal(isCodeUsed(200, undefined), true);
-  assert.equal(isCodeUsed(400, "SIGNUP_REQUIRED"), true);
-  assert.equal(isCodeUsed(403, "BANNED_USER"), true);
-  for (const [status, code] of [
-    [400, "INVALID_OTP"],
-    [400, "OTP_EXPIRED"],
-    [403, "TOO_MANY_ATTEMPTS"],
-    [500, undefined],
-    [400, undefined],
+test("使い終わったコードは、合ったものだけ。合った後に断ったとき（会員登録へ進む、利用を停止した会員、アドレスの変更で、会員がいないか、アドレスが使われている）も含む", () => {
+  assert.equal(isCodeUsed(200, {}), true);
+  for (const [status, err] of [
+    [403, { code: "SIGNUP_REQUIRED", message: "SIGNUP_REQUIRED" }],
+    [403, { code: "BANNED_USER", message: "You have been banned" }],
+    [400, { code: "USER_NOT_FOUND", message: "User not found" }],
+    [400, { message: "Email already in use" }],
   ] as const)
-    assert.equal(isCodeUsed(status, code), false, code);
+    assert.equal(isCodeUsed(status, err), true, err.message);
+});
+
+test("コードが合っていない応答と、合ったかが分からない障害は、使い終わったとみなさない", () => {
+  for (const [status, err] of [
+    [400, { code: "INVALID_OTP", message: "Invalid OTP" }],
+    [400, { code: "OTP_EXPIRED", message: "OTP expired" }],
+    [403, { code: "TOO_MANY_ATTEMPTS", message: "Too many attempts" }],
+    [401, { code: "UNAUTHORIZED", message: "Unauthorized" }],
+    [403, { code: "SESSION_NOT_FRESH", message: "Session is not fresh" }],
+    [400, { code: "INVALID_EMAIL", message: "Invalid email" }],
+    [400, { message: "Email is the same" }],
+    [500, {}],
+    [400, {}],
+  ] as const)
+    assert.equal(isCodeUsed(status, err), false, `${status} ${JSON.stringify(err)}`);
 });

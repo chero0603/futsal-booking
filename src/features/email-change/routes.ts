@@ -1,5 +1,6 @@
 // メールアドレスの登録・変更
 import { Hono } from "hono";
+import { EMAIL_IN_USE } from "../../domain/code-outcome.ts";
 import { maskEmail } from "../../domain/email.ts";
 import { emailChangedMail } from "../../domain/mail.ts";
 import { canUseEmailLogin, mailEnabled } from "../../domain/member.ts";
@@ -91,9 +92,7 @@ emailChange.post("/email/change/verify", async (c) => {
   );
   if (!res.ok) {
     const message =
-      err.message === "Email already in use"
-        ? "このメールアドレスは、すでに別の会員情報で使われています。"
-        : otpError(err.code);
+      err.message === EMAIL_IN_USE ? "このメールアドレスは、すでに別の会員情報で使われています。" : otpError(err.code);
     return emailChangeCode(c, newEmail, { errors: errorOn("otp", message), otp });
   }
   clearCookie(c, CHANGE_COOKIE);
