@@ -1,9 +1,9 @@
 // 1 週間分のイベントと休業の複製（docs/booking-staff.md「イベント」）。もとの週と作る週の数え方、作る回の並べ方、入れられない理由
 import { DAY_END } from "./court-rate.ts";
 import { duration } from "./facility.ts";
-import { addDays, dateOf, minutesOf, timeOf, weekday } from "./jst.ts";
+import { addDays, dateOf, timeOf, weekday } from "./jst.ts";
 import { LEDGER_DAYS, lentChecker } from "./ledger.ts";
-import { longDate, type Period, WEEK } from "./schedule.ts";
+import { longDate, type Period, WEEK, whenOf } from "./schedule.ts";
 
 /** 選べる、作る週の数 */
 const COPY_WEEKS = 8;
@@ -35,11 +35,6 @@ export type Copy = {
 /** もとの週の、イベント 1 つか、同じ時間と理由の休業（何面でも 1 つ）。isPriced は、いま使える料金の種類があるか（休業なら true） */
 export type CopySource = Period & Pick<Copy, "kind" | "courtIds"> & { id: string; isPriced: boolean };
 
-/** もとの予定の、日付と時刻 */
-export function whenOf({ startAt, endAt }: Period) {
-  const date = dateOf(startAt);
-  return { date, start: minutesOf(date, startAt), end: minutesOf(date, endAt) };
-}
 /** 週（月曜）ごとに、同じ曜日と時刻の回を作り、始まる順に並べる */
 export const copiesOf = (sources: CopySource[], weeks: string[]): Copy[] =>
   weeks

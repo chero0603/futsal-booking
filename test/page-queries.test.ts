@@ -41,7 +41,11 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
     ["ログインしていない人", guest, { "/login": 0, "/staff/login": 0, "/admin/login": 0, "/f/umi": 4 }],
     ["会員", member, { "/mypage": 8, "/f/umi": 7, "/reservations": 5 }],
     ["スタッフ", staff, { [TOP]: 11, [`${TOP}/schedule`]: 8, [`${TOP}/customers`]: 6 }],
-    ["スタッフのイベント", staff, { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6 }],
+    [
+      "スタッフのイベント",
+      staff,
+      { [EVENTS]: 6, [`${EVENTS}/recent`]: 6, [`${EVENTS}/ended`]: 6, [`${EVENTS}/week`]: 9 },
+    ],
     ["サービス管理者", admin, { "/admin": 2, "/admin/tenants": 3 }],
     ["認証の API", guest, { [`/${PASSKEY}`]: 3, [`/staff/${PASSKEY}`]: 3, [`/admin/${PASSKEY}`]: 3 }],
   ] as const)

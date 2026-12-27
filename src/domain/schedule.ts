@@ -45,10 +45,15 @@ export const fullDate = (date: string) => `${dayText(date)}（${weekdayText(date
 export const longDate = (date: string) => `${date.slice(0, 4)}年${dayText(date)}`;
 /** 予約か休業の、始まりと終わり */
 export type Period = Pick<CourtUse, "startAt" | "endAt">;
+/** 日付と、始まりと終わり（0 時からの分） */
+export function whenOf({ startAt, endAt }: Period) {
+  const date = dateOf(startAt);
+  return { date, start: minutesOf(date, startAt), end: minutesOf(date, endAt) };
+}
 /** 画面に出す日付（例: 2026年12月25日（金））と時刻（例: 19:00〜21:00）。終わりが次の日の 0 時なら 24:00 と書く */
 export function periodParts({ startAt, endAt }: Period) {
-  const date = dateOf(startAt);
-  const hours = `${clock(minutesOf(date, startAt))}〜${clock(minutesOf(date, endAt))}`;
+  const { date, start, end } = whenOf({ startAt, endAt });
+  const hours = `${clock(start)}〜${clock(end)}`;
   return { day: `${longDate(date)}（${weekdayText(date)}）`, hours };
 }
 /** 日時（例: 2026年12月25日（金） 19:00〜21:00） */

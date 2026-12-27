@@ -1,0 +1,219 @@
+// 「1 週間分を複製する」で作る回（docs/booking-staff.md「イベント」）。もとの週を読み、確かめる画面から送られた回と直す欄を読んで、
+// 入れられない理由を付ける。画面の流れは week.ts
+import { z } from "zod";
+import type { Actor } from "../../domain/audit.ts";
+import { DAY_END } from "../../domain/court-rate.ts";
+import { clashFinder } from "../../domain/import.ts";
+import { addDays, timeOf } from "../../domain/jst.ts";
+import { type Copy, copyChecker, copiesOf, type CopySource, MAX_COPIES } from "../../domain/week-copy.ts";
+import { type Period, WEEK, whenOf } from "../../domain/schedule.ts";
+import type { C } from "../../http/context.ts";
+import { shownKinds } from "../../http/ledger.ts";
+import type { OpenedFacility } from "../../http/staff.ts";
+import { overlapText, takenText } from "../../http/taken.ts";
+import type { Values } from "./forms.ts";
+import { placeFor } from "./place.ts";
+
+/** もとの週の予定。name は画面に出す名前、note は休業の理由（イベントなら空） */
+type Item = CopySource & { name: string; note: string };
+/** もとの週（from は月曜）の予定。canceled は中止したイベント、bookings は予約の数（どちらも複製しない） */
+export async function readSource(c: C, o: OpenedFacility, from: string) {
+  const { events, closures, bookings } = await c.var.store.weekCopies.source(
+    o.tenant.id,
+    timeOf(from, 0),
+    timeOf(addDays(from, WEEK), 0),
+  );
+  const kinds = shownKinds(o);
+  const alive = events.filter((event) => !event.canceled);
+  const items: Item[] = [
+    ...alive.map(({ id, name, courtIds, startAt, endAt, prices }) => {
+      const isPriced = kinds.some((kind) => prices[kind.id]);
+      return { kind: "event" as const, id, name, note: "", courtIds, startAt, endAt, isPriced };
+    }),
+    ...closures.map(({ note, ...closure }) => {
+      const name = note ? `休業（${note}）` : "休業";
+      return { ...closure, kind: "closure" as const, name, note, isPriced: true };
+    }),
+  ];
+  return { from, items, canceled: events.length - alive.length, bookings };
+}
+type Source = Awaited<ReturnType<typeof readSource>>;
+
+/** 作る 1 回。n は、はじめに付けた番号（残った回だけになっても、振り直さない）、id は、作るイベントの ID（休業では使わない） */
+type Row = Copy & { n: number; id: string };
+const minutes = z.coerce.number().int().min(0).max(DAY_END);
+const isUnique = (keys: (string | number)[]) => new Set(keys).size === keys.length;
+const rowsForm = z
+  .array(
+    z.object({
+      n: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_COPIES - 1),
+      id: z.uuid(),
+      kind: z.enum(["event", "closure"]),
+      from: z.string(),
+      date: z.iso.date(),
+      start: minutes,
+      end: minutes,
+      courtIds: z.array(z.string()),
+    }),
+  )
+  .min(1)
+  .max(MAX_COPIES)
+  .refine((rows) => isUnique(rows.map(({ n }) => n)) && isUnique(rows.map(({ id }) => id)));
+
+/**
+ * 送られた回。mark は、印の欄（on は付いている、off は外した、none は、入れられない回だったので欄が無い）、changed は、直す欄を、この送信で
+ * 変えたか
+ */
+type Entry = { row: Row; mark: "on" | "off" | "none"; changed: boolean };
+/** 確かめている複製。from はもとの週の月曜、run は回の番号 */
+export type Plan = { from: string; run: string; entries: Entry[] };
+
+/** 欄の名前。画面（week-views.ts）と、読む所で同じものを使う */
+export const FIELDS = {
+  on: (n: number) => `on-${n}`,
+  start: (n: number) => `start-${n}`,
+  end: (n: number) => `end-${n}`,
+  court: (n: number, courtId: string) => `court-${n}-${courtId}`,
+};
+
+/** もとの週の予定を、選んだ週（weeks）に並べる。どの回にも、はじめから印を付けておく */
+export const newPlan = ({ from, items }: Source, weeks: string[]): Plan => ({
+  from,
+  run: crypto.randomUUID(),
+  entries: copiesOf(items, weeks).map((copy, n) => ({
+    row: { ...copy, n, id: crypto.randomUUID() },
+    mark: "on",
+    changed: false,
+  })),
+});
+
+const isSameSet = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+type Placed = Pick<Copy, "start" | "end" | "courtIds">;
+const isSamePlace = (a: Placed, b: Placed) =>
+  a.start === b.start && a.end === b.end && isSameSet(a.courtIds, b.courtIds);
+
+/** 直す欄があれば、その値にした回。欄の値が読めなければ null */
+function fixed(o: OpenedFacility, row: Row, sent: Values): Row | null {
+  if (sent[FIELDS.start(row.n)] === undefined) return row;
+  const start = minutes.safeParse(sent[FIELDS.start(row.n)]);
+  const end = minutes.safeParse(sent[FIELDS.end(row.n)]);
+  if (!start.success || !end.success) return null;
+  const courts = o.facility.courts.filter(({ id }) => sent[FIELDS.court(row.n, id)]);
+  const place = { start: start.data, end: end.data, courtIds: courts.map(({ id }) => id) };
+  return isSamePlace(row, place) ? row : { ...row, ...place };
+}
+/** 確かめる画面から送られたもの。形が違うか、同じ番号か ID の回が 2 つあれば null */
+export function readPlan(o: OpenedFacility, sent: Values): Plan | null {
+  const from = z.iso.date().safeParse(sent["from"]).data;
+  const run = z.uuid().safeParse(sent["run"]).data;
+  const rows = z.string().transform(parseJson).pipe(rowsForm).safeParse(sent["rows"]).data;
+  if (!from || !run || !rows) return null;
+  const entries = rows.flatMap((row): Entry[] => {
+    const next = fixed(o, row, sent);
+    const on = sent[FIELDS.on(row.n)];
+    return next ? [{ row: next, mark: on === undefined ? "off" : on ? "on" : "none", changed: next !== row }] : [];
+  });
+  return entries.length === rows.length ? { from, run, entries } : null;
+}
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 確かめた回。isEdited は、時間かコートが、もとの予定と違うか（続けて直せるように、直す欄を残す）。problem は、入れられない理由（入れ
+ * られるなら null）
+ */
+export type Checked = Entry & {
+  item: Item | null;
+  where: string;
+  isEdited: boolean;
+  problem: ReturnType<ReturnType<typeof copyChecker>>;
+};
+const spanOf = ({ date, start, end }: Row): Period => ({ startAt: timeOf(date, start), endAt: timeOf(date, end) });
+const placedOf = ({ row }: Entry) => ({ n: String(row.n), courtIds: row.courtIds, ...spanOf(row) });
+
+/**
+ * 一覧の中で、時間の重なる回。印を外した回は、作らないので見ない。直していない回を先に並べ、重なれば、直した回のほうに理由を付ける。もう
+ * 理由のある回も、作らないので見ない
+ */
+function withClashes(entries: Checked[]) {
+  const clashOf = clashFinder<Period & { on: string[]; entry: Checked }>([]);
+  const isMade = ({ mark, problem }: Checked) => mark !== "off" && !problem;
+  const problems = new Map<Checked, string>();
+  for (const isEdited of [false, true])
+    for (const entry of entries.filter((one) => one.isEdited === isEdited && isMade(one))) {
+      const other = clashOf({ ...spanOf(entry.row), on: entry.row.courtIds, entry });
+      if (other) problems.set(entry, overlapText(`この一覧の「${other.entry.item?.name}」`, other.entry.where, other));
+    }
+  return entries.map((entry) => {
+    const message = problems.get(entry);
+    return message ? { ...entry, problem: { message, canFix: true } } : entry;
+  });
+}
+
+type Own = Period & { courtIds: string[] };
+/** この回でもう入っているもの（own）が、送られた回のとおりか。面ごとに直した休業は、いくつかに分かれている */
+const isAsSent = (row: Row, [own, ...others]: Own[]) =>
+  Boolean(
+    own &&
+      !others.length &&
+      row.date === whenOf(own).date &&
+      isSamePlace(row, { ...whenOf(own), courtIds: own.courtIds }),
+  );
+
+/**
+ * もとの週といまの空きを読み、入れられない理由を付ける。run は、この回が取り消してあるか（まだ 1 つも入れていなければ null）、made は、
+ * この回でもう入れた数、known は、送られた回のうち、もう入っているもの（isAsSent は、送られたとおりか）。entries は、まだ入っていない回を、
+ * 始まる順に
+ */
+export async function check(c: C, o: OpenedFacility, { from, run, entries }: Plan) {
+  const source = await readSource(c, o, from);
+  const items = new Map(source.items.map((item) => [`${item.kind} ${item.id}`, item]));
+  const { courts } = placeFor(o);
+  const refuse = copyChecker({ courts, all: o.facility.courts, step: o.facility.step, now: new Date() });
+  const first = entries.map((entry): Checked => {
+    const { row } = entry;
+    const item = items.get(`${row.kind} ${row.from}`) ?? null;
+    const isEdited = Boolean(item && !isSamePlace(row, { ...whenOf(item), courtIds: item.courtIds }));
+    const names = o.facility.courts.flatMap(({ id, name }) => (row.courtIds.includes(id) ? [name] : []));
+    return { ...entry, item, where: names.join("・"), isEdited, problem: refuse(row, item) };
+  });
+  const found = await c.var.store.weekCopies.look(o.tenant.id, run, first.filter((v) => !v.problem).map(placedOf));
+  const [own, taken] = [Map.groupBy(found.own, ({ key }) => key), Map.groupBy(found.taken, ({ n }) => n)];
+  const ownOf = ({ row }: Entry) => own.get(row.kind === "event" ? row.id : String(row.n));
+  const rest = first
+    .filter((entry) => !ownOf(entry))
+    .map((entry) => {
+      const others = taken.get(String(entry.row.n));
+      return others ? { ...entry, problem: { message: takenText(o, others), canFix: true } } : entry;
+    });
+  const order = ({ row }: Entry) => `${row.date} ${String(row.start).padStart(4, "0")}`;
+  return {
+    source,
+    run: found.run,
+    made: own.size,
+    known: entries.flatMap((entry) => {
+      const mine = ownOf(entry);
+      return mine ? [{ ...entry, isAsSent: isAsSent(entry.row, mine) }] : [];
+    }),
+    entries: withClashes(rest).sort((a, b) => order(a).localeCompare(order(b))),
+  };
+}
+export type Found = Awaited<ReturnType<typeof check>>;
+
+/** 選んだ回（entries）のうち、いま空いているものを入れ、入った番号を返す */
+export async function add(c: C, o: OpenedFacility, run: string, entries: Checked[], actor: Actor) {
+  const copies = entries.flatMap((entry) => {
+    const { row, item } = entry;
+    return item ? [{ ...placedOf(entry), id: row.id, kind: row.kind, from: row.from, note: item.note }] : [];
+  });
+  return copies.length ? await c.var.store.weekCopies.add(o.tenant.id, run, copies, actor) : new Set<string>();
+}

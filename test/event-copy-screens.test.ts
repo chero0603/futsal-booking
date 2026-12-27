@@ -1,15 +1,17 @@
-// 前のイベントを選んで複製する画面（src/features/events/new.ts・routes.ts の終わったイベントの一覧）。作る画面の欄と誤りは
-// test/event-screens.test.ts、まとめ方の DB の読み取りは test/event-recent-db.test.ts、ブラウザでの流れは e2e/26-events.mjs と
+// 前のイベントを選んで複製する画面（src/features/events/new.ts・routes.ts の終わったイベントの一覧）と、1 週間分をまとめて複製する画面
+// （week.ts）。作る画面の欄と誤りは test/event-screens.test.ts、まとめ方の DB の読み取りは test/event-recent-db.test.ts、1 週間分の DB は
+// test/event-db.test.ts、入れられない理由の決まりは test/week-copy.test.ts、ブラウザでの流れは e2e/26-events.mjs と
 // e2e/26-events-copy.mjs。決まりは docs/booking-staff.md「イベント」
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import type { App } from "./app.ts";
 import { event, STAFF } from "./booking.ts";
 import { create, enter, EVENTS, filled, idOf, list, make, place } from "./events.ts";
-import { addTenant, press, rows, screen, type Tab } from "./flows.ts";
-import { FRIDAY, h, names, opened, plain } from "./ledger.ts";
+import { addTenant, isChecked, keeps, press, rows, screen, sentBy, type Tab } from "./flows.ts";
+import { beforeWrite, book, FRIDAY, h, names, opened, plain, send, TOP } from "./ledger.ts";
 import { facts } from "./reserve.ts";
 
 const NEW = `${EVENTS}/new`;
@@ -468,4 +470,613 @@ test("複製する画面では、日時とコートの欄がいちばん上に�
     assert.doesNotMatch(page.text, guide);
     assert.ok(!screen(page).links.includes(again));
   }
+});
+
+// ---------- 1 週間分の複製 ----------
+
+const WEEK = `${EVENTS}/week`;
+type Page = Awaited<ReturnType<Tab["get"]>>;
+/** 今日（2026-12-23）の入る週と、その後の週の月曜 */
+const [NEXT, SECOND, THIRD] = ["2026-12-28", "2027-01-04", "2027-01-11"] as const;
+const FULL = { showName: "1" };
+/** 休業を入れる */
+const close = async (tab: Tab, over: Parameters<typeof send>[1]) =>
+  assert.match((await send(tab, { do: "close", ...over })).location ?? "", /done=closed/);
+
+/** 画面のボタン（what）を押す。over は、変えた欄（null は、印を外した欄） */
+function push(tab: Tab, page: Page, what: "check" | "create", over: Record<string, string | null> = {}) {
+  assert.match(page.text, new RegExp(`name="do" value="${what}"`));
+  const sent = Object.entries({ ...filled(page.text, WEEK), ...sentBy(page.text), ...over, do: what });
+  return tab.post(WEEK, Object.fromEntries(sent.flatMap(([name, value]) => (value === null ? [] : [[name, value]]))));
+}
+/** もとの週（from）を開き、作る週（weeks の月曜）を選んで、確かめる画面へ進む */
+async function start(tab: Tab, weeks: string[], from = "2026-12-21") {
+  const page = await tab.get(`${WEEK}?from=${from}`);
+  const picked = Object.fromEntries(names(page.text, /id="(to-[\d-]+)"/g).map((name) => [name, null]));
+  return push(tab, page, "check", { ...picked, ...Object.fromEntries(weeks.map((week) => [`to-${week}`, "1"])) });
+}
+/** 確かめる画面の回。文と、番号と、入れられない理由（作る回なら null）と、直す欄があるか */
+const listed = (html: string) =>
+  names(html, /<li class="with-actions">(.*?)<\/li>/gs).map((row) => ({
+    text: plain(/ id="t-\d+">(.*?)<\/(?:div|label)>/s.exec(row)?.[1] ?? "").replace(" （", "（"),
+    n: / id="t-(\d+)"/.exec(row)?.[1] ?? assert.fail("番号が無い"),
+    reason: /<p class="field-error">(.*?)<\/p>/.exec(row)?.[1] ?? null,
+    canFix: row.includes("時間かコートを変える"),
+    isOff: row.includes('type="checkbox" id="on-') && !/id="on-\d+"[^>]* checked/.test(row),
+  }));
+/** 作る回と、入れられない回（文と理由）と、直す欄のある回 */
+const shown = (html: string) => ({
+  good: listed(html).flatMap(({ text, reason, isOff }) => (reason === null ? [`${isOff ? "× " : ""}${text}`] : [])),
+  bad: listed(html).flatMap(({ text, reason }) => (reason === null ? [] : [`${text}: ${reason}`])),
+  fixable: listed(html).flatMap(({ text, canFix }) => (canFix ? [text] : [])),
+});
+/** 日付（day）と名前の入る回の番号 */
+const numberOf = (html: string, day: string, name = "") =>
+  listed(html).find(({ text }) => text.startsWith(day) && text.includes(name))?.n ??
+  assert.fail(`${day} ${name}が無い`);
+/** 画面の本文の段落 */
+const lines = (html: string) => names(html, /<p>(.*?)<\/p>/gs).map(plain);
+/** 施設に入っているイベントと休業。始まる順に、面・日本時間の日時・名前か理由 */
+const booked = ({ db }: App) =>
+  db
+    .prepare(
+      `SELECT u."courtId" || ' ' || substr(datetime(u."startAt", '+9 hours'), 1, 16) || ' ' || coalesce(e."name", '休業 ' || u."note") AS "v"
+       FROM "courtUse" u LEFT JOIN "event" e ON e."id" = u."eventId" WHERE u."bookingId" IS NULL ORDER BY u."startAt", u."courtId"`,
+    )
+    .all()
+    .map(({ v }) => String(v));
+/** 作った後に移った先 */
+const RESULT = /^\/staff\/t\/t1\/events\/week\/([\w-]{36})\?done=(\w+)$/;
+const doneOf = ({ location }: Page) => RESULT.exec(location ?? "")?.[2] ?? assert.fail(`移らない: ${location}`);
+
+test("「1 週間分を複製する」を押すと、今週のイベントと休業の数と、先の 8 週が出る。前の週に移ると、その週から先になる", async (t) => {
+  const { app, tab } = await opened(t);
+  assert.ok(screen(await tab.get(EVENTS)).links.includes(`${WEEK} 1 週間分を複製する`));
+  await make(tab);
+  await make(tab, { ...CUP, date: "2026-12-27" });
+  const called = await make(tab, { name: "やめた回", date: "2026-12-24" });
+  await press(tab, `${called}/cancel`, "中止する");
+  await close(tab, { scope: "all", start: String(h(10)), end: String(h(12)), note: "清掃" });
+  // 次の週の月曜に始まるものは、入らない
+  await make(tab, { date: NEXT, start: String(h(10)), end: String(h(12)) });
+
+  const page = await tab.get(WEEK);
+  assert.deepEqual([page.status, screen(page).heading], [200, "1 週間分を複製する"]);
+  assert.match(page.text, /<strong>2026年12月21日（月）〜12月27日（日）（今週）<\/strong>/);
+  assert.match(page.text, /<strong>イベント 2 回・休業 1 回<\/strong><br>中止したイベント 1 回は、複製しません。/);
+  const weeks = (html: string) =>
+    [...html.matchAll(/<input type="checkbox" id="to-([\d-]+)"[^>]*>([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
+  assert.deepEqual(weeks(page.text), [
+    "2026-12-28 12月28日（月）〜1月3日（日）",
+    "2027-01-04 1月4日（月）〜1月10日（日）",
+    "2027-01-11 1月11日（月・祝）〜1月17日（日）",
+    "2027-01-18 1月18日（月）〜1月24日（日）",
+    "2027-01-25 1月25日（月）〜1月31日（日）",
+    "2027-02-01 2月1日（月）〜2月7日（日）",
+    "2027-02-08 2月8日（月）〜2月14日（日）",
+    "2027-02-15 2月15日（月）〜2月21日（日）",
+  ]);
+  assert.deepEqual([isChecked(page.text, `to-${NEXT}`), isChecked(page.text, `to-${SECOND}`)], [true, false]);
+  const moves = (html: string) => screen({ ...page, text: html }).links.filter((link) => /[前次]の週/.test(link));
+  assert.deepEqual(moves(page.text), [`${WEEK}?from=2026-12-14 前の週`, `${WEEK}?from=${NEXT} 次の週`]);
+
+  const before = await tab.get(`${WEEK}?from=2026-12-14`);
+  assert.match(before.text, /<strong>2026年12月14日（月）〜12月20日（日）<\/strong>/);
+  assert.match(before.text, /この週には、複製できるイベントと休業がありません。/);
+  assert.deepEqual(weeks(before.text), []);
+  app.db.exec(`UPDATE "event" SET "startAt" = '2026-12-16T10:00:00.000Z', "endAt" = '2026-12-16T12:00:00.000Z' WHERE "name" = 'やめた回';
+    UPDATE "event" SET "canceledAt" = NULL WHERE "name" = 'やめた回'`);
+  // もとの週がどれだけ前でも、作れるのは今週から
+  const last = weeks((await tab.get(`${WEEK}?from=2026-12-16`)).text);
+  assert.deepEqual([last.length, last[0]], [8, "2026-12-21 12月21日（月）〜12月27日（日）"]);
+  assert.deepEqual(weeks((await tab.get(`${WEEK}?from=x`)).text), weeks(page.text), "日付でなければ、今週を出す");
+});
+
+test("作る週をいくつか選ぶと、作る回と、入れられない回が、理由と一緒に、始まる順に出る。まだ何も入らない", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await make(tab, { ...CUP, ...FULL, date: "2026-12-24" });
+  await close(tab, { date: "2026-12-26", start: String(h(13)), end: String(h(15)), note: "清掃" });
+  await close(tab, { date: "2026-12-27", scope: "day", note: "" });
+  // 先の週の予約・休業・イベントと、祝日に B を貸さないこと
+  await book(tab, { date: "2026-12-31", start: String(h(11)), end: String(h(12)), price: "8000", quoted: "8000" });
+  await close(tab, { date: "2027-01-07", court: "B", start: String(h(15)), end: String(h(17)) });
+  await make(tab, { date: "2027-01-09", start: String(h(14)), end: String(h(16)), "court-B": "", "court-A": "1" });
+  app.db.exec(`UPDATE "courtRate" SET "days" = '[1,2,3,4,5,6,7]' WHERE "courtId" IN ('B', 'AB')`);
+
+  const page = await keeps(app, () => start(tab, [NEXT, SECOND, THIRD]));
+  assert.deepEqual([page.status, screen(page).heading, screen(page).notices], [200, "作る回を確かめる", []]);
+  assert.deepEqual(shown(page.text), {
+    bad: [
+      "12月31日（木） 10:00〜16:00 冬のカップ（Aコート・Bコート）: ほかの予約（Aコート 11:00〜12:00）と、時間が重なっています。",
+      "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Bコート）: この時間は、Bコートの営業時間の外です。",
+      "1月7日（木） 10:00〜16:00 冬のカップ（Aコート・Bコート）: 休業（Bコート 15:00〜17:00）と、時間が重なっています。",
+      "1月9日（土） 13:00〜15:00 休業（清掃）（Aコート）: イベント（Aコート 14:00〜16:00）と、時間が重なっています。",
+    ],
+    good: [
+      "1月2日（土） 13:00〜15:00 休業（清掃）（Aコート）",
+      "1月3日（日） 1 日 休業（Aコート・Bコート）",
+      "1月8日（金） 19:00〜21:00 エンジョイ個サル（Bコート）",
+      "1月10日（日） 1 日 休業（Aコート・Bコート）",
+      "1月14日（木） 10:00〜16:00 冬のカップ（Aコート・Bコート）",
+      "1月15日（金） 19:00〜21:00 エンジョイ個サル（Bコート）",
+      "1月16日（土） 13:00〜15:00 休業（清掃）（Aコート）",
+      "1月17日（日） 1 日 休業（Aコート・Bコート）",
+    ],
+    fixable: [
+      "12月31日（木） 10:00〜16:00 冬のカップ（Aコート・Bコート）",
+      "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Bコート）",
+      "1月7日（木） 10:00〜16:00 冬のカップ（Aコート・Bコート）",
+      "1月9日（土） 13:00〜15:00 休業（清掃）（Aコート）",
+    ],
+  });
+  assert.deepEqual(lines(page.text).slice(0, 2), [
+    "作る回 8 回（イベント 3 回・休業 5 回）・入れられない回 4 回",
+    "まだ、何も作っていません。",
+  ]);
+  assert.deepEqual(names(page.text, /<h[23]>(.*?)<\/h[23]>/g), [
+    "入れられない回（4 回）",
+    "作る回（8 回）",
+    "12月28日（月）〜1月3日（日）",
+    "1月4日（月）〜1月10日（日）",
+    "1月11日（月・祝）〜1月17日（日）",
+  ]);
+
+  // 直せない回（過ぎた日）には、直す欄を出さない。今週へ写すと、過ぎた日がある
+  app.db.exec(
+    `UPDATE "event" SET "startAt" = '2026-12-15T10:00:00.000Z', "endAt" = '2026-12-15T12:00:00.000Z' WHERE "name" = '冬のカップ'`,
+  );
+  const past = shown((await start(tab, ["2026-12-21"], "2026-12-14")).text);
+  assert.deepEqual(past, {
+    bad: ["12月22日（火） 19:00〜21:00 冬のカップ（Aコート・Bコート）: 過ぎた日です。"],
+    good: [],
+    fixable: [],
+  });
+});
+
+test("作る週を選ばないか、200 回を超えると、一覧を出さずに知らせる。1 年先の週をもとにすると、作れる週が無いと出る", async (t) => {
+  const { app, tab } = await opened(t);
+  await close(tab, { start: String(h(10)), end: String(h(10, 30)) });
+  const none = await start(tab, []);
+  const to = "作る週を、1 つ以上選んでください。";
+  assert.deepEqual([none.status, screen(none).errors, screen(none).heading], [400, { to }, "1 週間分を複製する"]);
+
+  for (let i = 1; i < 25; i += 1) await close(tab, { start: String(h(10, 30 * i)), end: String(h(10, 30 * i + 30)) });
+  const weeks = names((await tab.get(WEEK)).text, /id="to-([\d-]+)"/g);
+  assert.equal(listed((await start(tab, weeks)).text).length, 200, "ちょうど 200 回なら、確かめられる");
+  await close(tab, { start: String(h(22, 30)), end: String(h(23)) });
+  const many = await start(tab, weeks);
+  assert.deepEqual(
+    [many.status, screen(many).errors, weeks.map((week) => isChecked(many.text, `to-${week}`))],
+    [
+      400,
+      { to: "1 度に複製できるのは、200 回までです（いまは 208 回）。作る週を減らして、分けて複製してください。" },
+      weeks.map(() => true),
+    ],
+  );
+  assert.equal(listed((await start(tab, weeks.slice(0, 7))).text).length, 182);
+
+  await make(tab, { date: "2027-12-23" });
+  const far = await tab.get(`${WEEK}?from=2027-12-23`);
+  assert.match(far.text, /この週より後には、作れる週がありません（1 年先まで）。/);
+  assert.deepEqual(
+    [far.text.includes("<form"), screen(far).links.filter((link) => link.includes("次の週"))],
+    [false, []],
+  );
+  assert.equal(rows(app, "event").length, 1);
+});
+
+test("料金の種類をどれも隠していれば、イベントは入れられない回になり、料金を入れて 1 つずつ複製してもらう", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[0].hidden', json('true'))`);
+  assert.deepEqual(shown((await start(tab, [NEXT])).text), {
+    bad: [
+      "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Bコート）: いま使える料金の種類がありません。このイベントだけ「複製する」から開いて、料金を入れてください。",
+    ],
+    good: [],
+    fixable: [],
+  });
+});
+
+test("面を隠して、つなげて貸すコートだけを出していても、その面のイベントと休業を複製できる", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await close(tab, { scope: "all", start: String(h(10)), end: String(h(12)) });
+  app.db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" IN ('A', 'B')`);
+  const page = await start(tab, [NEXT]);
+  assert.deepEqual(shown(page.text), {
+    bad: [],
+    good: [
+      "1月1日（金・祝） 10:00〜12:00 休業（Aコート・Bコート）",
+      "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Bコート）",
+    ],
+    fixable: [],
+  });
+  app.db.exec(`UPDATE "court" SET "hidden" = "id" IN ('B', 'AB')`);
+  const hidden = await start(tab, [NEXT]);
+  const reason = "Bコートは、いま使えません。";
+  assert.deepEqual(
+    listed(hidden.text).map((row) => row.reason),
+    [reason, reason],
+  );
+  const n = numberOf(hidden.text, "1月1日", "個サル");
+  assert.match(hidden.text, new RegExp(`id="court-${n}-B"[^>]* checked>Bコート（隠しています）`));
+  const fixed = await push(tab, hidden, "check", { [`court-${n}-B`]: null, [`court-${n}-A`]: "1" });
+  assert.deepEqual(shown(fixed.text).good, ["1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Aコート）"]);
+  assert.ok(!fixed.text.includes(`id="court-${n}-B"`), "外した後は、使えないコートを選べない");
+});
+
+test("もとの週に予約があれば、件数と、毎週の予約の案内が出る。予約は 1 件も増えない。取り消した予約だけの週には、出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await book(tab);
+  const second = await book(tab, { start: String(h(21)), end: String(h(22)), price: "8000", quoted: "8000" });
+  const guide = (html: string) => plain(/<p class="callout">(.*?)<\/p>/s.exec(html)?.[1] ?? "");
+  const rest =
+    "予約は複製しません。毎週同じお客さんの予約は、台帳でその予約の「複製する」を押し、「毎週くり返す」で回数を選んでください。 台帳を開く";
+  const [page, check] = [await tab.get(WEEK), await start(tab, [NEXT])];
+  assert.equal(guide(page.text), `この週には、予約が 2 件あります。${rest}`);
+  assert.equal(guide(check.text), `もとの週（12月21日（月）〜12月27日（日））には、予約が 2 件あります。${rest}`);
+  assert.match(page.text, new RegExp(`href="${TOP}/schedule\\?date=2026-12-21">台帳を開く`));
+  assert.ok(!check.text.includes("山田"), "お客さんの名前は出さない");
+
+  assert.equal(doneOf(await push(tab, check, "create")), "created");
+  assert.equal(rows(app, "booking").length, 2);
+  app.db.exec(`UPDATE "booking" SET "status" = 'canceled' WHERE "id" = '${second.split("/").at(-1)}'`);
+  assert.match(guide((await tab.get(WEEK)).text), /予約が 1 件あります/);
+  app.db.exec(`UPDATE "booking" SET "status" = 'canceled'`);
+  assert.equal(guide((await tab.get(WEEK)).text), "");
+});
+
+test("1 回ずつ外して作れる。外した回は入らない。1 つも選ばなければ、作らずに知らせる", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await make(tab);
+  enter(app, path, 3);
+  await close(tab, { start: String(h(10)), end: String(h(12)), note: "清掃" });
+  const page = await start(tab, [NEXT, SECOND]);
+  const all = Object.fromEntries(listed(page.text).map(({ n }) => [`on-${n}`, null]));
+  const none = await keeps(app, () => push(tab, page, "create", all));
+  assert.deepEqual([none.status, screen(none).pageErrors], [400, ["作る回を、1 つ以上選んでください。"]]);
+  assert.deepEqual(
+    shown(none.text).good.map((text) => text.slice(0, 2)),
+    ["× ", "× ", "× ", "× "],
+  );
+  assert.match(none.text, /作る回（0 回。ほかに、外した回が 4 回）/);
+
+  const { length } = app.mails();
+  const made = await push(tab, page, "create", { [`on-${numberOf(page.text, "1月1日", "個サル")}`]: null });
+  assert.equal(doneOf(made), "created");
+  assert.deepEqual(booked(app), [
+    "A 2026-12-25 10:00 休業 清掃",
+    "B 2026-12-25 19:00 エンジョイ個サル",
+    "A 2027-01-01 10:00 休業 清掃",
+    "A 2027-01-08 10:00 休業 清掃",
+    "B 2027-01-08 19:00 エンジョイ個サル",
+  ]);
+  const result = await tab.get(made.location ?? "");
+  assert.deepEqual([screen(result).heading, screen(result).notices], ["1 週間分の複製", ["info: 作りました。"]]);
+  assert.deepEqual(lines(result.text).slice(0, 2), [
+    "2026年12月23日 14:30 に複製しました。",
+    "この複製で入っているのは、イベント 1 回と、休業 2 回です。",
+  ]);
+  assert.ok(screen(result).links.includes(`${TOP}/schedule?date=2027-01-01 台帳で見る`));
+  await app.settle();
+  assert.deepEqual(
+    [rows(app, "eventEntry").length, app.mails().length],
+    [1, length],
+    "申し込みは写さず、メールも送らない",
+  );
+});
+
+test("入れられない回は、その場で時間かコートを変えると、作る回に移る。変えた先もふさがっていれば、新しい理由が出る", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await make(tab, { ...CUP, ...FULL });
+  await make(tab, { name: "先の大会", date: "2027-01-01" });
+  await close(tab, { date: "2027-01-01", start: String(h(17)), end: String(h(21)) });
+  const page = await start(tab, [NEXT]);
+  const n = numberOf(page.text, "1月1日", "個サル");
+  const cup = numberOf(page.text, "1月1日", "冬のカップ");
+  const fix = (from: Page, over: Record<string, string | null>, off = {}) =>
+    push(tab, from, "check", { ...over, ...off });
+  assert.equal(
+    listed(page.text).find((row) => row.n === n)?.reason,
+    "イベント（Bコート 19:00〜21:00）と、時間が重なっています。",
+  );
+
+  // 外した印は、確かめ直しても外れたまま
+  const other = { [`court-${n}-A`]: "1", [`court-${n}-B`]: null };
+  const busy = await fix(page, other, { [`on-${cup}`]: null });
+  assert.deepEqual([busy.status, screen(busy).notices], [200, []]);
+  assert.deepEqual(shown(busy.text), {
+    bad: [
+      "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Aコート）: 休業（Aコート 17:00〜21:00）と、時間が重なっています。",
+    ],
+    good: ["× 1月1日（金・祝） 10:00〜16:00 冬のカップ（Aコート・Bコート）"],
+    fixable: ["1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Aコート）"],
+  });
+
+  const wrong = [
+    [{ [`end-${n}`]: String(h(19)) }, "おわりは、はじまりより後にしてください。"],
+    [{ [`court-${n}-A`]: null }, "コートを、1 つ以上選んでください。"],
+    [{ [`start-${n}`]: String(h(19, 15)) }, "時刻は、30分ごとにしてください。"],
+    [{ [`end-${n}`]: String(h(23, 30)) }, "この時間は、Aコートの営業時間の外です。"],
+  ] as const;
+  for (const [over, reason] of wrong)
+    assert.equal(listed((await fix(busy, over)).text).find((row) => row.n === n)?.reason, reason);
+
+  const free = await fix(busy, { [`start-${n}`]: String(h(21)), [`end-${n}`]: String(h(23)) });
+  assert.deepEqual([free.status, screen(free).notices], [200, ["info: 直した 1 回は、作る回に入りました。"]]);
+  // 続けて直せるように、直す欄は残る
+  const moved = "1月1日（金・祝） 21:00〜23:00 エンジョイ個サル（Aコート）";
+  assert.deepEqual(shown(free.text), {
+    bad: [],
+    good: ["× 1月1日（金・祝） 10:00〜16:00 冬のカップ（Aコート・Bコート）", moved],
+    fixable: [moved],
+  });
+  assert.equal(doneOf(await push(tab, free, "create")), "created");
+  assert.ok(booked(app).includes("A 2027-01-01 21:00 エンジョイ個サル"));
+  assert.ok(!booked(app).some((line) => line.includes("2027-01-01 10:00")), "外した回");
+});
+
+test("直したまま「選んだ回を作る」を押すと、作らずに確かめ直す。もう一度押すと、直した内容で入る", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await make(tab, { ...CUP, ...FULL });
+  await make(tab, { name: "先の大会", date: "2027-01-01" });
+  const page = await start(tab, [NEXT]);
+  const n = numberOf(page.text, "1月1日", "個サル");
+  const over = { [`court-${n}-A`]: "1", [`court-${n}-B`]: null };
+  const again = await keeps(app, () => push(tab, page, "create", over));
+  assert.deepEqual(
+    [again.status, screen(again).notices],
+    [400, ["error: 直した回があります。確かめて、もう一度「選んだ回を作る」を押してください。"]],
+  );
+  assert.deepEqual(shown(again.text).good, [
+    "1月1日（金・祝） 10:00〜16:00 冬のカップ（Aコート・Bコート）",
+    "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Aコート）",
+  ]);
+  assert.equal(doneOf(await push(tab, again, "create")), "created");
+  assert.ok(booked(app).includes("A 2027-01-01 19:00 エンジョイ個サル"));
+
+  // 入れられない回を直さずに作ると、その回だけを除いて作る
+  const left = await start(tab, [NEXT, SECOND]);
+  assert.equal(shown(left.text).bad.length, 2);
+  assert.equal(doneOf(await push(tab, left, "create")), "created");
+  assert.equal(booked(app).filter((line) => line.includes("2027-01-08")).length, 3);
+});
+
+test("印を外した回の時間へ、ほかの回を動かせる。印を付けた回どうしが重なると、直したほうに理由が出る", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await make(tab, { ...CUP, ...FULL, start: String(h(21)), end: String(h(23)), "court-B": "" });
+  await make(tab, { name: "先の大会", date: "2027-01-01" });
+  const page = await start(tab, [NEXT]);
+  const n = numberOf(page.text, "1月1日", "個サル");
+  const cup = numberOf(page.text, "1月1日", "冬のカップ");
+  const over = {
+    [`court-${n}-A`]: "1",
+    [`court-${n}-B`]: null,
+    [`start-${n}`]: String(h(20)),
+    [`end-${n}`]: String(h(22)),
+  };
+  const clash = await push(tab, page, "check", over);
+  assert.deepEqual(shown(clash.text), {
+    bad: [
+      "1月1日（金・祝） 20:00〜22:00 エンジョイ個サル（Aコート）: この一覧の「冬のカップ」（Aコート 21:00〜23:00）と、時間が重なっています。",
+    ],
+    good: ["1月1日（金・祝） 21:00〜23:00 冬のカップ（Aコート）"],
+    fixable: ["1月1日（金・祝） 20:00〜22:00 エンジョイ個サル（Aコート）"],
+  });
+  const free = await push(tab, clash, "check", { [`on-${cup}`]: null });
+  assert.deepEqual(shown(free.text).good, [
+    "1月1日（金・祝） 20:00〜22:00 エンジョイ個サル（Aコート）",
+    "× 1月1日（金・祝） 21:00〜23:00 冬のカップ（Aコート）",
+  ]);
+  // 外した印を戻して作ると、重なる回だけが残る
+  const both = await push(tab, free, "create", { [`on-${cup}`]: "1" });
+  assert.match(screen(both).notices[0] ?? "", /^error: 1 回作りました。1 回は、/);
+  assert.deepEqual(shown(both.text).bad, [
+    "1月1日（金・祝） 20:00〜22:00 エンジョイ個サル（Aコート）: イベント（Aコート 21:00〜23:00）と、時間が重なっています。",
+  ]);
+  assert.equal(booked(app).filter((line) => line.startsWith("A 2027-01-01")).length, 1);
+});
+
+test("確かめた後に埋まった回だけが残り、その場で直して作れる。残りを確かめ直しても、何も作っていないとは出ない", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await close(tab, { scope: "all", start: String(h(10)), end: String(h(12)), note: "清掃" });
+  const page = await start(tab, [NEXT, SECOND]);
+  // 予約が、書き込む直前に入った回と、確かめた後に入った休業の回
+  beforeWrite(app, () => book(tab, { date: "2027-01-01", court: "B", price: "18000", quoted: "18000" }));
+  await book(tab, { date: "2027-01-08", start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" });
+  const left = await push(tab, page, "create");
+  const why = "理由を見て、時間かコートを変えると、作れます。";
+  assert.deepEqual(
+    [left.status, screen(left).notices],
+    [400, [`error: 2 回作りました。2 回は、確かめた後に入れられなくなったので、作っていません。${why}`]],
+  );
+  const reason = (where: string) => `ほかの予約（${where}）と、時間が重なっています。`;
+  assert.deepEqual(shown(left.text), {
+    bad: [
+      `1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Bコート）: ${reason("Bコート 19:00〜21:00")}`,
+      `1月8日（金） 10:00〜12:00 休業（清掃）（Aコート・Bコート）: ${reason("Aコート 10:00〜11:00")}`,
+    ],
+    good: [],
+    fixable: [
+      "1月1日（金・祝） 19:00〜21:00 エンジョイ個サル（Bコート）",
+      "1月8日（金） 10:00〜12:00 休業（清掃）（Aコート・Bコート）",
+    ],
+  });
+  assert.equal(lines(left.text)[1], "まだ 2 回は、作っていません。");
+  assert.doesNotMatch(left.text, /選んだ回を作る<\/button>/);
+  assert.match(left.text, new RegExp(`<a href="${WEEK}/[\\w-]{36}">残りは作らずに、結果を見る</a>`));
+
+  const [event, closure] = [numberOf(left.text, "1月1日"), numberOf(left.text, "1月8日")];
+  const fixed = await push(tab, left, "check", { [`court-${event}-A`]: "1", [`court-${event}-B`]: null });
+  assert.equal(lines(fixed.text)[1], "まだ 2 回は、作っていません。");
+  assert.deepEqual([shown(fixed.text).good.length, numberOf(fixed.text, "1月8日")], [1, closure], "番号は変わらない");
+  const last = await push(tab, fixed, "check", {
+    [`start-${closure}`]: String(h(11)),
+    [`end-${closure}`]: String(h(13)),
+  });
+  assert.equal(doneOf(await push(tab, last, "create")), "created");
+  assert.deepEqual(booked(app).slice(3), [
+    "A 2027-01-01 10:00 休業 清掃",
+    "B 2027-01-01 10:00 休業 清掃",
+    "A 2027-01-01 19:00 エンジョイ個サル",
+    "A 2027-01-08 11:00 休業 清掃",
+    "B 2027-01-08 11:00 休業 清掃",
+    "B 2027-01-08 19:00 エンジョイ個サル",
+  ]);
+
+  // 1 回も入らなければ、そう出す
+  const all = await start(tab, [THIRD]);
+  await close(tab, { date: "2027-01-15", scope: "day" });
+  const nothing = await push(tab, all, "create");
+  assert.deepEqual(screen(nothing).notices, [
+    `error: 確かめた後に入れられなくなったので、1 回も作っていません。${why}`,
+  ]);
+  assert.equal(lines(nothing.text)[1], "まだ、何も作っていません。");
+});
+
+test("作った後に、前の画面で時間を直すか、印を外して送り直しても、もう作った回は変わらず、そのことを知らせる。同じ内容なら、作ったと出る", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await make(tab, { ...CUP, ...FULL });
+  await make(tab, { name: "先の大会", date: "2027-01-01" });
+  const page = await start(tab, [NEXT]);
+  const n = numberOf(page.text, "1月1日", "個サル");
+  const ready = await push(tab, page, "check", { [`court-${n}-A`]: "1", [`court-${n}-B`]: null });
+  const made = await push(tab, ready, "create");
+  const before = booked(app);
+  assert.equal(before.filter((line) => line.startsWith("A 2027-01-01")).length, 2);
+
+  const all = Object.fromEntries(listed(ready.text).map((row) => [`on-${row.n}`, null]));
+  const sent = [
+    ["created", {}],
+    ["known", { [`start-${n}`]: String(h(20)) }],
+    ["known", { [`on-${n}`]: null }],
+    ["known", all],
+  ] as const;
+  for (const [done, over] of sent) {
+    const again = await keeps(app, () => push(tab, ready, "create", over));
+    assert.equal(again.location, made.location?.replace("created", done));
+  }
+  assert.equal(doneOf(await push(tab, ready, "check", { [`start-${n}`]: String(h(20)) })), "known");
+  assert.deepEqual(screen(await tab.get(made.location?.replace("created", "known") ?? "")).notices, [
+    "info: もう作ってある回は、変えていません。直すか、やめるときは、その回を開いてください。",
+  ]);
+  assert.deepEqual(booked(app), before);
+});
+
+test("送られた回の形が違うか、同じ番号か ID が 2 つあるか、ほかの施設の予定と回をもとにしていたら、何も作らない", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await make(tab, { ...CUP, ...FULL });
+  await make(tab, { name: "先の大会", date: "2027-01-01" });
+  const page = await start(tab, [NEXT]);
+  const sent = sentBy(page.text);
+  const parsed = z.array(z.looseObject({ n: z.number(), id: z.string() })).parse(JSON.parse(sent["rows"] ?? ""));
+  const [first = assert.fail(), second = assert.fail()] = parsed;
+  const over = (one: object) => JSON.stringify([{ ...first, ...one }, second]);
+  const wrong = [
+    { rows: "x" },
+    { rows: "[]" },
+    { rows: over({ n: second.n }) },
+    { rows: over({ id: second.id }) },
+    { rows: over({ id: "x" }) },
+    { rows: over({ n: 200 }) },
+    { rows: over({ date: "2027-02-30" }) },
+    { rows: over({ start: -30 }) },
+    { rows: over({ kind: "booking" }) },
+    { rows: JSON.stringify(Array.from({ length: 201 }, (_, n) => ({ ...first, n, id: crypto.randomUUID() }))) },
+    { run: "x" },
+    { from: "x" },
+    { [`start-${first.n}`]: "x", [`end-${first.n}`]: "x" },
+  ];
+  for (const one of wrong) {
+    const refused = await keeps(app, () => push(tab, page, "create", one));
+    assert.deepEqual(
+      [refused.status, screen(refused).heading, screen(refused).notices],
+      [400, "1 週間分を複製する", ["error: 作る回を読み取れませんでした。もう一度、週を選んでください。"]],
+      JSON.stringify(one).slice(0, 80),
+    );
+  }
+
+  addTenant(app, "t2", "やま");
+  const other = event({
+    courtIds: [],
+    times: [{ startAt: timeOf(FRIDAY, h(15)), endAt: timeOf(FRIDAY, h(16)), detail: "" }],
+  });
+  const theirs = (await eventStore(app.bindings.DB).add("t2", other, STAFF)) ?? assert.fail();
+  const stolen = await keeps(app, () => push(tab, page, "check", { rows: over({ from: theirs }) }));
+  assert.match(shown(stolen.text).bad[0] ?? "", /もとの予定が、見ている間に無くなったか、中止になりました。$/);
+
+  // ほかの施設の回と、取り込みの回の番号には、足さない
+  const insert = app.db.prepare('INSERT INTO "importRun" ("id", "tenantId", "createdAt", "kind") VALUES (?, ?, ?, ?)');
+  const runs = [
+    ["22222222-2222-4222-8222-222222222222", "t2", "week"],
+    ["33333333-3333-4333-8333-333333333333", "t1", "bookings"],
+  ] as const;
+  for (const [run, tenantId, kind] of runs) {
+    insert.run(run, tenantId, new Date().toISOString(), kind);
+    assert.equal((await keeps(app, () => push(tab, page, "create", { run }))).status, 400);
+    assert.equal((await tab.get(`${WEEK}/${run}`)).status, 404);
+    assert.equal((await keeps(app, () => tab.post(`${WEEK}/${run}`))).status, 404);
+  }
+  for (const id of ["x", "44444444-4444-4444-8444-444444444444"]) {
+    assert.equal((await tab.get(`${WEEK}/${id}`)).status, 404);
+    assert.equal((await keeps(app, () => tab.post(`${WEEK}/${id}`))).status, 404);
+  }
+});
+
+test("作った後の画面と「これまでの複製」から、まとめて取り消せる。残す数が、先に出る。取り消した後は、前の画面からも入らない", async (t) => {
+  const { app, tab } = await opened(t);
+  await make(tab);
+  await close(tab, { scope: "all", start: String(h(10)), end: String(h(12)), note: "清掃" });
+  const page = await start(tab, [NEXT, SECOND]);
+  const { location } = await push(tab, page, "create");
+  const path = location?.split("?")[0] ?? "";
+  const runs = async () => names((await tab.get(WEEK)).text, /<li>(<a href="[^"]*\/week\/.*?)<\/li>/gs).map(plain);
+  assert.deepEqual(await runs(), ["2026年12月23日 14:30 イベント 2 回・休業 2 回"]);
+  assert.match((await tab.get(WEEK)).text, new RegExp(`<li><a href="${path}">`));
+  assert.deepEqual(lines((await tab.get(path)).text).slice(2), [
+    "取り消すと、イベント 2 回と、休業 2 回が消えて、コートが空きます。",
+    "お客さんにメールは送りません。元には戻せません。",
+  ]);
+
+  // 1 回に申し込みが入り、休業の 1 面を直した
+  const copied = rows(app, "event", "id", "startAt").find(([, at]) => String(at).startsWith("2027-01-08"))?.[0];
+  enter(app, `${EVENTS}/${String(copied)}`, 1);
+  app.db.exec(
+    `UPDATE "courtUse" SET "importId" = NULL, "note" = '工事' WHERE "courtId" = 'A' AND "note" = '清掃' AND "startAt" LIKE '2027-01-08%'`,
+  );
+  const before = await tab.get(path);
+  assert.deepEqual(lines(before.text).slice(2), [
+    "取り消すと、イベント 1 回と、休業 1 回が消えて、コートが空きます。申し込みかキャンセル待ちが入った回・後で直した回・終わったイベントの 2 回は、残します。休業は、直した面だけを残します。",
+    "お客さんにメールは送りません。元には戻せません。",
+  ]);
+  const { length } = app.mails();
+  assert.deepEqual(screen(before).actions, [`${path} この複製を取り消す`]);
+  const cancel = () => tab.post(path);
+  assert.equal((await cancel()).location, `${path}?done=canceled`);
+  assert.deepEqual(booked(app).slice(3), ["A 2027-01-08 10:00 休業 工事", "B 2027-01-08 19:00 エンジョイ個サル"]);
+
+  const after = await tab.get(`${path}?done=canceled`);
+  assert.deepEqual(screen(after).notices, ["info: 複製を取り消しました。"]);
+  assert.deepEqual(lines(after.text).slice(1), [
+    "この複製は、取り消してあります。もう一度作るときは、週を選び直してください。",
+    "申し込みかキャンセル待ちが入った回・後で直した回・終わったイベントの 2 回は、残っています。",
+  ]);
+  assert.ok(!after.text.includes("この複製を取り消す"));
+  assert.deepEqual(await runs(), ["2026年12月23日 14:30 取り消し済み"]);
+  await keeps(app, cancel);
+  assert.equal((await keeps(app, () => push(tab, page, "create"))).location, path);
+  await app.settle();
+  assert.equal(app.mails().length, length);
+
+  // 取り消した後は、同じ週を、もう一度複製できる
+  assert.equal(doneOf(await push(tab, await start(tab, [NEXT]), "create")), "created");
 });
