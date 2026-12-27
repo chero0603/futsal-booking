@@ -136,7 +136,7 @@ await step(
     await run();
     await heading(page, DONE);
     assert.deepEqual({ ...booked() }, { all: 536, quiet: 0 });
-    const memo = one(`SELECT "memo" FROM "booking" WHERE "code" IS NOT NULL AND "memo" <> ''`);
+    const memo = one(`SELECT "memo" FROM "booking" WHERE "tenantId" = 'torikomi' AND "memo" <> ''`);
     assert.equal(memo.memo.replaceAll("\r", ""), "1 行目\n2 行目");
     assert.equal(saved().length, 536);
     assert.equal(mails().length, mark, "お客さんにメールは送らない");
