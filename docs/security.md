@@ -11,6 +11,7 @@
 どのルートにも共通すること:
 
 - 表の「ログ」はルート固有の項目です。「なし」でも、5xx 応答は共通の `http.failed`（原因を記録済みなら重ねない）、通知と、端末の延長の失敗は、それぞれのイベントで記録します。`/api/auth/*` の例外は better-call の標準エラー出力に渡さず、API 固有の応答と転送は維持します。
+- `/api/auth` で開けているのは、LINE・Google からの戻りと、パスキーの登録とログインだけです（`src/features/api/routes.ts`）。ほかの Better Auth の API は 404 にし、回数制限・本人確認・開いた会員の確かめをする画面の処理からだけ呼びます。Better Auth の更新で API が増えても開きません（`test/auth-api.test.ts`）。開けている API には、Better Auth の回数制限（同じ IP は、API ごとに 1 分に 60 回）が付き、パスキーの応答の送信は、ほかのサイトからなら拒否します（`trustedOrigins`）
 - HTML と JSON の応答には `Cache-Control: no-store`、すべての応答にセキュリティのヘッダー（CSP・`X-Frame-Options`・`Referrer-Policy` など。`src/http/headers.ts`）を付けます
 - POST は、ほかのサイトからの送信を拒否します（`hono/csrf`。`src/app.ts`）
 - スマホのアプリの中かは、User-Agent の `FutsalApp/<版>` で見分けます（`src/http/in-app.ts`）。どのタブかも、その後ろに付きます。だれでも名乗れるので、お客さんの画面の見た目・ログイン方法（`docs/rules.md`「アプリでのログイン」）・アプリへの知らせ・チーム名を表に出すか・戻る先の画面の出し分けにだけ使い、権限の判断には使いません（`test/app-screens.test.ts`）
@@ -59,45 +60,8 @@
 | `GET` `/help/recovery` | なし | 案内のページ（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/help/delete-account` | なし | 退会の案内（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON。ID・登録した日時・ユーザーネーム・メールアドレスと、確認済みか・アイコンの URL・氏名とその読み・電話番号。未設定の項目は `null`）。未ログインは 401 | なし | なし | なし |
-| `GET` `POST` `/api/auth/*` | Better Auth の API（下の表） | Better Auth の応答 | 新しい端末の通知（ログインのとき） | 記録（下の表）。5xx は共通の診断ログ | セッション・端末・登録の途中・Better Auth の state など |
-
-### /api/auth で開いている API
-
-表示名と画像を検査なしで変更できる `/api/auth/update-user` は `disabledPaths` で閉じています。画面から呼ぶ API（メールのコードの送信と確かめ、メールアドレスの変更、新規登録の完了）は `disabledPaths` と `SERVER_ONLY` で、画面が使わない API（退会、セッションを 1 つ・すべて消す）は `disabledPaths` で閉じています（`src/infra/auth.ts`。`test/auth.test.ts`「画面から呼ぶだけの API は…」）。開いているものは次のとおりです。どれも Better Auth の回数制限（同じ IP は 1 分に 60 回）と、ほかのサイトからの呼び出しや戻り先を拒否する仕組み（`trustedOrigins`）が付きます。Better Auth の更新で API が増えると、`test/routes-doc.test.ts` が書き忘れを止めます。「使わない」は、画面から呼ばないものです。
-
-| API | 受け取る値 | 返す値 | 送るメール | ログ | 置く Cookie | 守り |
-| --- | --- | --- | --- | --- | --- | --- |
-| `GET` `POST` `/api/auth/callback/:id` | LINE・Google からの code・state | 会員なら戻り先（`/mypage` など）。新しい人は会員を作らず `/login?error=SIGNUP_REQUIRED`、失敗は `/login?error=…` | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法の追加完了通知 | 会員なら記録（ログイン・追加）。5xx は共通の診断ログ | セッション・端末（会員）、`signup`（新しい人）。state を消す | state を Cookie と照合する。新しい会員は作らない（`src/infra/social-signup.ts`） |
-| `POST` `/api/auth/sign-in/social` | provider・戻り先（`callbackURL` など）・ID トークン | LINE・Google の認可の画面の URL（ID トークンなら会員のセッション。新しい人は登録の途中） | 新しい端末の通知・追加したら会員情報変更通知（ID トークンで会員のとき） | ID トークンで会員なら記録（ログイン・追加） | state、セッション・端末、`signup` | 戻り先は同じオリジンだけ（`test/auth.test.ts`「ほかのサイトからの要求と、ほかのサイトへの戻り先は…」）。画面は `/login/:provider` から呼ぶ |
-| `GET` `/api/auth/passkey/generate-authenticate-options` | なし | パスキーでのログインのチャレンジ | なし | なし | チャレンジの Cookie | 会員の情報を返さない |
-| `POST` `/api/auth/passkey/verify-authentication` | パスキーの応答 | 会員のセッション（JSON） | 新しい端末の通知 | 記録（ログイン） | セッション・端末 | 署名を確かめる（Playwright の e2e「パスキーの登録・ログイン…」） |
-| `GET` `/api/auth/passkey/generate-register-options` | なし | 登録のチャレンジ | なし | なし | チャレンジの Cookie | ログイン中だけ |
-| `POST` `/api/auth/passkey/verify-registration` | パスキーの応答 | 登録する | 成功後に会員情報変更通知 | 記録（パスキーの追加） | なし | 本人確認（ログインから 10 分以内）が要る |
-| `GET` `/api/auth/passkey/list-user-passkeys` | なし | 本人のパスキー | なし | なし | なし | 本人のものだけ |
-| `POST` `/api/auth/passkey/update-passkey` | id・名前 | 名前を変える | なし | なし | なし | 本人のものだけ（使わない） |
-| `POST` `/api/auth/passkey/delete-passkey` | id | 削除する | 成功後に会員情報変更通知 | 記録（パスキーの削除） | なし | 本人のものだけ。本人確認が要る（`hooks.before`）（画面は `/passkeys/:id/delete` から呼ぶ） |
-| `GET` `POST` `/api/auth/get-session` | なし | 本人のセッションと会員の情報（JSON。使わない欄の `image` は返さない） | なし | なし | セッションと端末の延長 | 本人だけ。`no-store`（使わない。画面はサーバーの中で呼ぶ） |
-| `GET` `/api/auth/list-sessions` | なし | 本人のセッション | なし | なし | なし | ログインから 10 分以内だけ（使わない） |
-| `GET` `/api/auth/list-accounts` | なし | 本人のログイン方法 | なし | なし | なし | 本人だけ（使わない） |
-| `GET` `/api/auth/account-info` | accountId | 本人の LINE・Google のプロフィール | なし | なし | なし | 本人のアカウントだけ（使わない） |
-| `POST` `/api/auth/get-access-token` | accountId | 本人の LINE・Google のトークン | なし | なし | なし | 本人のものだけ（使わない） |
-| `POST` `/api/auth/refresh-token` | accountId | 本人の新しいトークン | なし | なし | なし | 本人のものだけ（使わない） |
-| `POST` `/api/auth/sign-out` | なし | ログアウトする | なし | 記録（ログアウト） | セッションを消す | 本人だけ（画面は `/logout` から呼ぶ） |
-| `POST` `/api/auth/revoke-other-sessions` | なし | ほかのセッションを消す | なし | 記録（ほかの端末のログアウト） | なし | 本人だけ（画面は `/sessions/revoke-others` から呼ぶ） |
-| `POST` `/api/auth/update-session` | 追加の項目 | 更新する | なし | なし | なし | 基本の項目は変えられない（使わない） |
-| `POST` `/api/auth/link-social` | provider・戻り先 | LINE・Google の認可の画面の URL | ID トークンなら会員情報変更通知 | ID トークンなら記録（追加） | state | 本人確認（10 分以内）が要る（`hooks.before`）。戻り先は同じオリジンだけ（画面は `/link/:provider` から呼ぶ） |
-| `POST` `/api/auth/unlink-account` | accountId | ログイン方法を外す | 成功後に会員情報変更通知 | 記録（LINE・Google の解除） | なし | 本人確認が要る。直接呼ぶと最後のログイン方法も外せる（下の「残る危険」）（画面は `/unlink/:provider` から呼ぶ） |
-| `POST` `/api/auth/sign-up/email` | メールアドレス・パスワード・表示名 | 断る | なし | なし（5xx は共通の診断ログ） | なし | パスワードを有効にしていない。会員の作成も止める（`test/auth.test.ts`「パスワードの API は使えず…」） |
-| `POST` `/api/auth/sign-in/email` | メールアドレス・パスワード | 断る | なし | なし（5xx は共通の診断ログ） | なし | パスワードを有効にしていない（同上） |
-| `POST` `/api/auth/request-password-reset` | メールアドレス | 断る | なし | なし（5xx は共通の診断ログ） | なし | パスワードの再設定のメールを設定していない（同上） |
-| `GET` `/api/auth/reset-password/:token` | トークン・戻り先 | 断る（403） | なし | なし | なし | 戻り先は同じオリジンだけ（`test/auth.test.ts`「ほかのサイトからの要求と、ほかのサイトへの戻り先は…」）。トークンができない |
-| `POST` `/api/auth/reset-password` | トークン・パスワード | 断る | なし | なし | なし | トークンができない |
-| `POST` `/api/auth/change-password` | 今と新しいパスワード | 断る | なし | なし | なし | パスワードのログイン方法を作らない |
-| `POST` `/api/auth/verify-password` | パスワード | 断る | なし | なし | なし | パスワードのログイン方法を作らない |
-| `POST` `/api/auth/send-verification-email` | メールアドレス | 断る | なし | なし（5xx は共通の診断ログ） | なし | 確認のメールを設定していない（`test/auth.test.ts`「パスワードの API は使えず…」） |
-| `GET` `/api/auth/verify-email` | トークン | 断る | なし | なし | なし | 確認のメールを送らないので、トークンができない（トークンは秘密の値で署名） |
-| `GET` `/api/auth/ok` | なし | `{ "ok": true }` | なし | なし | なし | 会員の情報を返さない |
-| `GET` `/api/auth/error` | `?error` | Better Auth の誤りの画面 | なし | なし | なし | 会員の情報を出さない（使わない。誤りは `/login` に回す） |
+| `GET` `/api/auth/callback/:provider{line\|google}` | LINE・Google からの code・state | 会員なら、始めたときに決めた画面（`/mypage` など）。新しい人は会員を作らず `/login?error=SIGNUP_REQUIRED`、失敗は `?error` を付けて、始めた画面（`/login` など） | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法を足したら会員情報変更通知 | 会員なら記録（ログイン・LINE と Google の追加） | セッション・端末（会員）、`signup`（新しい人）。Better Auth の state を消す |
+| `GET` `POST` `/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答、登録では画面を開いた会員の番号（`x-opened-by`） | Better Auth の応答。登録はログインから 10 分以内の本人だけ。ログインでは、本人のセッションと会員の情報（JSON） | ログインは新しい端末の通知、登録は会員情報変更通知 | 記録（ログイン・パスキーの追加） | チャレンジの Cookie、セッション・端末 |
 
 ### 観点ごとの守りとテスト
 
@@ -108,10 +72,10 @@
 | (3) Cookie の属性と中身 | `HttpOnly`・`SameSite=Lax`、https では `Secure`（端末と登録の途中は `__Host-` も）。アプリが置く Cookie の属性は 1 か所（`src/domain/session.ts` の `cookieOptions`）で決める。画面をまたぐ値は暗号化（AES-GCM。Cookie の名前を結び付け、付け替えを防ぐ）、そのほかは乱数（上の `area` を除く） | 単体テストのすべての応答の Cookie（`test/app.ts` の `assertSafe`。`Secure` は、https の設定で動かす `test/auth.test.ts`「LINE で新規登録する: …」「端末の Cookie: …」・`test/auth-common.test.ts`「https では、パスキーのチャレンジの Cookie にも…」）・`test/cookies.test.ts`・`test/seal.test.ts`・`test/signup.test.ts`・`test/session.test.ts` |
 | (4) 登録の途中の情報 | 32 バイトの乱数の Cookie で指し、D1 にはハッシュだけ。1 時間で無効。完了・取り消し・期限切れと、同じ端末での会員のログイン（`src/infra/auth.ts`）で消し（完了では、会員の情報を含まない受け付けた印だけを、Cookie が切れる 25 時間まで残す）、同じ Cookie では二度と完了できない。Cookie を持つブラウザだけが続けられる。会員登録をせずに予約する人の、確かめたアドレスも、これで持つ。使うたびに、期限と、同じアドレスの会員がいないことを確かめる（`src/http/signup.ts` の `guestEmail`） | `test/login.test.ts`「会員のいないアドレスのコードが合えば…」・`test/signup-race.test.ts`・`test/signup-screens.test.ts`・`test/booking-guest-screens.test.ts`、e2e「確かめた状態は 1 時間で切れ…」 |
 | (5) セッション | ログイン・登録の完了・本人確認で、Better Auth が新しいセッションを作る（前のものを引き継がず、別の会員のものは消す）。登録の途中の Cookie はセッションの代わりにならない（開けるのは、確かめたアドレスの予約だけ）。本人確認の続きは会員とセッションに、`change_email` は会員に結び付けて暗号化する。会員の情報を変える画面は、開いた会員の番号（`member`。パスキーは `x-opened-by`）も送り、ログイン中の会員と違えば、何も変えずに見せ直す | `test/opened-by.test.ts`・`test/login.test.ts`「会員のいないアドレスのコードが合えば…」「メールのコードでの本人確認: …」「本人確認が済んでいないうちは…」 |
-| (6) LINE・Google | state を Cookie と照合（Better Auth）。戻り先は、固定のパスか、上の `next` だけ。Google は信頼済みに含めず、メールアドレスが確認済み同士のときだけ自動で結び付く。識別子は確かめたトークンから取り、フォームや URL からは受け取らない | `test/auth.test.ts`「LINE・Google の画面へ送るとき…」「Google 自動連携は…」「Google 新規登録は…」・`test/signup.test.ts` |
+| (6) LINE・Google | state を Cookie と照合（Better Auth）。戻り先は、固定のパスか、上の `next` だけ。Google は信頼済みに含めず、メールアドレスが確認済み同士のときだけ自動で結び付く。識別子は確かめたトークンから取り、フォームや URL からは受け取らない。トークンと期限は、本人を確かめるときだけに使って残さず（`src/infra/auth.ts` の `withoutTokens`）、ID トークンを直接受け取るログインと追加は止める（漏れた ID トークンでは、ログインも、10分ルールを抜けることもできない） | `test/auth.test.ts`「LINE・Google の画面へ送るとき…」「Google 自動連携は…」「Google 新規登録は…」・`test/signup.test.ts`・`test/auth-api.test.ts`「ログインから 10 分を過ぎたら、認証の API と…」「… のトークンと期限を残さない: …」 |
 | (7) 確認コード | 6 桁・5 分・3 回まで（ハッシュで保存）。再送は間隔を延ばし、同じ宛先は 1 時間に 5 回、同じ IP は 30 回まで。ほかの会員のアドレスに作るコードは、本人の認証コードとは別の種類。予約の途中で送るコードも、制限と Turnstile（設定したとき）は同じで、利用を停止した会員は進めない | `test/auth.test.ts`「確認コード: 6 桁で…」・`test/http.test.ts`「確認コードは、3 回間違えるか…」・`test/send-code.test.ts`・`test/code-gap.test.ts`・`test/signup-screens.test.ts`「ほかの会員のメールアドレスを入力したとき: コードを間違えても…」（本人の認証コードは使える）・`test/login.test.ts`「メールアドレスでのログイン: Turnstile を通らなければ…」（予約の途中も同じ処理）、e2e「予約の途中で送るコードにも…」 |
 | (8) 回数制限の抜け道 | IP は Cloudflare が付ける `cf-connecting-ip` だけを使い、IPv6 は /64 で 1 つと数える（アドレスを変えてすり抜けられないように。Better Auth の制限と同じ）。送信は宛先ごと・IP ごと、ほかの会員のものかの確かめ（1 時間に 30 回）・予約の確定（1 日に 30 件）・Better Auth の API は IP ごと | `test/login.test.ts`「同時に送っても、送信の上限をすり抜けない: …」・`test/send-code.test.ts`・`test/throttle.test.ts`・`test/changes.test.ts`・`test/booking-guest-screens.test.ts`・`test/auth.test.ts`「認証の API の回数制限: …」 |
-| (9) 他サイトからの送信・オープンリダイレクト | `hono/csrf` と Better Auth の `trustedOrigins`。本人確認の戻り先は決まったパスだけで、ログインの後は、マイページか上の `next` だけ（`src/http/session.ts`）。Better Auth の API に渡す戻り先も同じオリジンだけ | `test/http.test.ts`「ほかのサイトからのフォームの送信は 403 にし…」・`test/auth.test.ts`「ほかのサイトからの要求と、ほかのサイトへの戻り先は…」・`test/login-next.test.ts` |
+| (9) 他サイトからの送信・オープンリダイレクト | `hono/csrf` と Better Auth の `trustedOrigins`。本人確認の戻り先は決まったパスだけで、ログインの後は、マイページか上の `next` だけ（`src/http/session.ts`）。戻り先を受け取る Better Auth の API は開けていない | `test/http.test.ts`「ほかのサイトからのフォームの送信は 403 にし…」・`test/auth.test.ts`「ほかのサイトからの要求と、ほかのサイトへの戻り先は…」・`test/login-next.test.ts` |
 | (10) キャッシュと `Referrer-Policy` | HTML と JSON に `no-store`。`Referrer-Policy: strict-origin-when-cross-origin`。URL に個人情報を入れない | 単体テストのすべての応答（`test/app.ts` の `assertSafe`）・`test/http.test.ts`「どの応答にも守りのヘッダーを付ける…」 |
 | (12) アイコンの画像 | 形式は拡張子ではなく中身で決め、JPEG・PNG・WebP・GIF だけを受け付ける（SVG は中にスクリプトを持てるので受け付けない）。10MB・縦横それぞれ 12,000 ピクセル・縦×横 1 億ピクセルまで。保存する前に必ず 512×512 の WebP に作り直し、EXIF（撮影場所など）と元の画像は残さない。配信は `image/webp` と `nosniff` で、キーは推測できない乱数（会員の ID を含まず、登録のたびに変える）。登録は同じ会員で 1 日 20 回まで（変換の費用を抑える）。変更・削除・退会で前の画像を消し（変換のあいだに退会したら、置いた画像も消す。消し損ねても、だれも使っていない画像は、毎日の掃除で消える。`src/infra/icons.ts` の `cleanupIcons`）、ブラウザーなどには使うたびに確かめ直させるので、消した画像は前の URL では見られない。Better Auth の `image` は応答から外す（`src/infra/schema.ts`） | `test/icon.test.ts`・`test/icon-screens.test.ts`、e2e「JavaScript なしでアイコンを登録すると…」「JavaScript があれば、丸い枠の中で…」 |
 | (13) LINE・Google の画像の取り込み（ほかの場所への接続） | 新規登録のために認証から戻ったときに、LINE・Google の ID トークンの `picture` を取りに行く。https で、LINE は `profile.line-scdn.net`、Google は `lh3`〜`lh6.googleusercontent.com` だけ（ポートの指定・利用者名つきは受け付けない。`src/domain/icon.ts` の `iconSourceUrl`）。転送は追わず、3 秒・10MB で打ち切る（大きさを申告しない応答も読んだ分で数える）。取れた画像も、自分で登録したときと同じに判定して作り直し、一時画像にする（`/signup` と `/signup/icon` の行）。配信元 URL は保存も表示もしない。取り込めなくても登録は完了する。取り込みの失敗は URL を含めずにログに出す | `test/icon.test.ts`・`test/signup.test.ts`・`test/social-icon.test.ts` |
@@ -128,7 +92,6 @@
 | 登録の途中の Cookie を持つブラウザを、ほかの人が 1 時間のうちに使うと、登録を続けられる。登録なしで予約した人のものなら、その人として予約と取り消しができ、名前・電話番号も見える | 期限 1 時間。「登録をやめる」か「この端末での確認を終える」（予約の画面）で、すぐ消せる | 端末を直接触る前提で、期限が短い |
 | 他人が、ある宛先へのコードの送信を 1 時間の上限（5 回）まで使い切ると、その人はメールでのログイン・本人確認ができなくなる（middle） | 再送の間隔を延ばす。Turnstile（設定したとき）は最初の送信にかかる | 宛先ごとの上限は、他人のアドレスへの大量の送信（費用と迷惑）を止めるために要る。直すなら、ログイン中の本人の操作の枠を分ける、宛先と IP の組で数える、再送にも Turnstile をかける |
 | IPv6 の /64 を多く持つ人や、多くの IPv4 を使う人は、IP ごとの上限を超えて試せる（middle） | IPv6 は /64 で数える。送信は宛先ごとの上限もある | IP で数える限り避けられない。直すなら、`/signup` でメールアドレスを入力するときと `/email/change` に Turnstile をかけるか、Cloudflare の WAF で回数を制限する |
-| `/api/auth/unlink-account` を直接呼ぶと、最後のログイン方法も外せる（low） | 本人確認（10 分以内）が要る | 本人の操作で本人が困るだけ（画面は `canRemove` で止める）。直すなら、`/unlink-account` を `disabledPaths` に入れる |
 | アイコンの URL を知る人は、ログインしていなくても画像を見られる（low） | URL は推測できない乱数で、会員の ID を含まず、登録のたびに変わる | ほかの会員に見せてよいと決めた画像で、本人が選んで登録する（docs/rules.md「ユーザーネームとアイコン」） |
 | アイコンの変更・退会のときに、R2 の障害で前の画像を消し損ねると、次の毎日の掃除までは、前の URL を知る人はその画像を見られる（low） | URL は推測できない乱数。削除の画面は、画像を消せなければアイコンを外さない | 変更・退会は、会員の情報を先に変えないと、新しいアイコンや退会を止めることになる |
 | Google・LINE が画像の配信元を変えると、新規登録でアイコンを取り込めなくなる（low） | 取り込めなくても登録は完了し、アイコンはあとで登録できる | 配信元を広く許すと、ほかの場所へ取りに行かせる余地が増える。配信元は ID トークンの `picture` から確かめて足す |

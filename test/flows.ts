@@ -275,7 +275,14 @@ export const idToken = (profile: object) => `${base64url({ alg: "none" })}.${bas
 /** LINE・Google が、この人だと返すようにする */
 export const answerAs = (t: TestContext, profile: object) =>
   t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ access_token: "at", token_type: "Bearer", expires_in: 3600, id_token: idToken(profile) }),
+    Response.json({
+      access_token: "access-token",
+      refresh_token: "refresh-token",
+      token_type: "Bearer",
+      expires_in: 3600,
+      refresh_token_expires_in: 7200,
+      id_token: idToken(profile),
+    }),
   );
 
 /** LINE・Google の画面へ送られたあと、同意して戻る */
