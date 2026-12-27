@@ -175,7 +175,7 @@ test("同じ内容のものが入っている所には、複製できない。�
 test("取り消した予約・来なかった予約・過ぎたものからも複製できる。1 週間後も過ぎていれば、今日から先の、はじめの同じ曜日の日にする", async (t) => {
   const { app, tab } = await opened(t);
   const canceled = await book(tab, GUEST);
-  await press(tab, canceled, "0円で取り消す");
+  await press(tab, canceled, "施設の都合で、0円で取り消す");
   const noShow = await book(tab, GUEST);
   const closure = await close(tab);
   t.mock.timers.setTime(timeOf(FRIDAY, h(21)).getTime());

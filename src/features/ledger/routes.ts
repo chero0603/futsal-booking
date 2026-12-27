@@ -111,11 +111,11 @@ async function cancel(c: C, o: OpenedFacility, booking: Booking, sent: string | 
   const chosen = chosenFee(booking, sent);
   if (!chosen) return bookingPage(c, o, booking, FEE_CHANGED);
 
-  const { fee, detail } = chosen;
+  const { fee, detail, canceledBy } = chosen;
   const place = { facility: o.tenant.name, phone: o.facility.phone, court: courtName(o, booking.courtId) };
   const mail = email ? canceledMail(c.env.config, { ...place, to: email }, booking, { fee, by: "facility" }) : null;
   const { bookings } = c.var.store;
-  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: staffActor(c, o), detail }, mail)) {
+  if (await bookings.cancel(o.tenant.id, booking, fee, { actor: staffActor(c, o), detail, canceledBy }, mail)) {
     c.var.sendQueuedMails();
     return show();
   }

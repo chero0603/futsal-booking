@@ -48,7 +48,7 @@ test("「今日」には、その日の予約が、時刻の順に、コート�
     { start: String(h(12)), end: String(h(13)), price: "8000", quoted: "8000" },
     { start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" },
   );
-  await press(tab, paths[3] ?? "", "0円で取り消す");
+  await press(tab, paths[3] ?? "", "施設の都合で、0円で取り消す");
   const codes = rows(app, "booking", "code").map(([code]) => String(code).replace(/^\d{4}/, "$& "));
   assert.equal(screen(await tab.get(TOP)).heading, "今日 12月25日（金）");
   assert.deepEqual(list(await html()), [
@@ -208,7 +208,7 @@ test("その日の予約とイベントの件数と、受付済みの件数が�
     await book(tab, { court: "B", price: "18000", quoted: "18000" }),
     await book(tab, { start: String(h(10)), end: String(h(11)), price: "8000", quoted: "8000" }),
   ];
-  await press(tab, second, "0円で取り消す");
+  await press(tab, second, "施設の都合で、0円で取り消す");
   enter(app, path, 3);
   enter(app, path, 2);
   enter(app, path, 1, "canceled");
@@ -324,7 +324,7 @@ test("画面に出ていない操作は、送られても何も変えない。�
   await sendVisit(tab, path, ARRIVE);
   assert.deepEqual(saved(app), [["booked", null]]);
   t.mock.timers.setTime(timeOf(FRIDAY, h(19)).getTime());
-  await press(tab, path, "0円で取り消す");
+  await press(tab, path, "施設の都合で、0円で取り消す");
   assert.equal((await sendVisit(tab, path, ARRIVE)).location, path);
   assert.deepEqual(saved(app), [["canceled", 0]]);
   assert.deepEqual(list(await html()), []);
@@ -368,13 +368,13 @@ test("受付済みの予約は、台帳から直せて、取り消せる。別�
   assert.doesNotMatch(plain(panelOf((await tab.get(path)).text)), /受付済み/);
   t.mock.timers.setTime(timeOf("2026-12-26", h(20)).getTime());
   await visit(tab, path, "受付");
-  await press(tab, path, "0円で取り消す");
+  await press(tab, path, "施設の都合で、0円で取り消す");
   assert.deepEqual(saved(app), [["canceled", 0]]);
 });
 
 test("来なかった予約の画面には、キャンセル料と、「今日」の画面へのリンクだけが出る。直すことも、取り消すこともできない", async (t) => {
   const { app, tab, path } = await onFriday(t, h(19), {});
-  const cancel = button(tab, (await tab.get(path)).text, "0円で取り消す");
+  const cancel = button(tab, (await tab.get(path)).text, "施設の都合で、0円で取り消す");
   await visit(tab, path, "来なかった");
   const page = await tab.get(path);
   assert.match(

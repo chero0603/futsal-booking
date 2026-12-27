@@ -108,7 +108,7 @@ const openedMails = async (app: App, run: () => Promise<unknown>) =>
   (await mailsOf(app, run)).filter(({ subject }) => subject === "【テスト会員】イベントに空きが出ました").length;
 const waits = (app: App) => rows(app, "eventWait", "eventId", "counts");
 const cancelEntry = (staff: Tab, id: string, held: string) =>
-  press(staff, `${EVENTS}/${id}/entries/${held}/cancel`, "取り消しを確定する");
+  press(staff, `${EVENTS}/${id}/entries/${held}/cancel`, "施設の都合で取り消す");
 /** 本人が取り消す。entered は、申し込んだ後の画面のパス（enter） */
 async function cancelOwn(tab: Tab, entered: string) {
   const path = `/reservations/${entered.split("/").at(-1)}/cancel`;
@@ -340,7 +340,7 @@ test("同じ人が、同じイベントで申し込みと取り消しをくり�
   );
   const first = await enter(tab, entryOf(id, { general: 2 }));
   const hanako = await joined(app, id, HANAKO, { general: 1 });
-  await press(staff, `${EVENTS}/${id}/entries/${first.split("/").at(-1)}/cancel`, "0円で取り消す");
+  await press(staff, `${EVENTS}/${id}/entries/${first.split("/").at(-1)}/cancel`, "施設の都合で、0円で取り消す");
   assert.deepEqual(
     [await again(tab), await again(tab), await again(tab), await again(tab), await again(tab)],
     [1, 1, 1, 0, 0],

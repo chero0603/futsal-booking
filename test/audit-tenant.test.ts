@@ -75,7 +75,7 @@ test("代表者と管理者が、いつ・だれが・何を・対象・端末�
     teamName: "はとば",
   });
   t.mock.timers.tick(MINUTE);
-  await press(tab, path, "0円で取り消す");
+  await press(tab, path, "施設の都合で、0円で取り消す");
   t.mock.timers.tick(MINUTE);
   await send(tab, { do: "close", start: String(h(10)), end: String(h(12)), note: "佐藤様の大会" });
   t.mock.timers.tick(MINUTE);
@@ -102,7 +102,7 @@ test("代表者と管理者が、いつ・だれが・何を・対象・端末�
         href: null,
       },
       {
-        text: `2026年12月23日 14:31 / 山田 花子 / 予約を取り消し / 予約 キャンセル料 8,000円 → 0円 / 端末 ${DEVICE}`,
+        text: `2026年12月23日 14:31 / 山田 花子 / 予約を取り消し / 予約 施設の都合、キャンセル料 8,000円 → 0円 / 端末 ${DEVICE}`,
         href: path,
       },
       {
@@ -129,11 +129,11 @@ test("イベントの申し込みを、受け付け、取り消した記録か�
   t.mock.timers.setTime(Date.parse("2026-12-25T10:30:00.000Z"));
   await press(tab, path, "受付");
   t.mock.timers.tick(MINUTE);
-  await press(tab, `${path}/entries/${id}/cancel`, "取り消しを確定する");
+  await press(tab, `${path}/entries/${id}/cancel`, "施設の都合で取り消す");
   const { text } = await tab.get(LOG);
   assert.deepEqual(shown(text).slice(0, 2), [
     {
-      text: `2026年12月25日 19:31 / 山田 花子 / 申し込みを取り消し / イベントの申し込み キャンセル料 0円 / 端末 ${DEVICE}`,
+      text: `2026年12月25日 19:31 / 山田 花子 / 申し込みを取り消し / イベントの申し込み 施設の都合、キャンセル料 0円 / 端末 ${DEVICE}`,
       href: `${path}#e-${id}`,
     },
     {
@@ -279,7 +279,7 @@ test("ほかの施設の記録と、会員がネットで行った操作は出�
   await reserve(member);
   assert.equal(rows(app, "booking", "id").length, 1);
   assert.deepEqual(await texts(tab), []);
-  await press(tab, `${TOP}/bookings/${String(rows(app, "booking", "id")[0]?.[0])}`, "0円で取り消す");
+  await press(tab, `${TOP}/bookings/${String(rows(app, "booking", "id")[0]?.[0])}`, "施設の都合で、0円で取り消す");
   assert.deepEqual(
     (await texts(tab)).map((text) => text.split(" / ").slice(1, 3)),
     [["山田 花子", "予約を取り消し"]],
