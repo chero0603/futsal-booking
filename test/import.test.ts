@@ -347,12 +347,28 @@ test("1 行目が見出しかを見分ける。迷えば 1 人目とする", () 
   assert.equal(hasHeadings(["山田 太郎", "info@hotel.example.jp"]), false, "アドレスに「tel」が入っていても");
   assert.equal(hasHeadings(["山田 太郎", "1234-5678"]), false, "短い番号でも");
   assert.equal(hasHeadings(["名前", "12345678"]), true);
+  // 列をはじめから選べなくても、見出しは見出し（1 人目と数えると、100 人の表が 101 人になる）
+  for (const headings of [
+    ["姓", "名", "名", "連絡先"],
+    ["電話番号", "電話番号"],
+    ["会員姓", "カナ"],
+    ["代表者名", "連絡先"],
+    ["保護者氏名", "カナ"],
+    ["保護者のお名前", "カナ"],
+    ["チーム", "代表者電話番号"],
+    ["Company Name", "Contact"],
+    ["Contact", "Parent Phone"],
+    ["Contact", "Company Email"],
+    ["チーム", "代表者メールアドレス"],
+  ])
+    assert.equal(hasHeadings(headings), true, headings.join());
   const people = [
     ["山田 太郎", "901234567", "期限"],
     ["山田 太郎", "090-1111-1111（携帯）"],
     ["山田 太郎", "TEL 03-1111-1111"],
     ["山田 太郎", "03-1111-1111 / 03-1111-1112", "電話は夜に"],
     ["山田 太郎", "", "期限切れ"],
+    ["春名 杏名", "", "名前の読みを確かめる"],
     ["山田 太郎", "taro＠example.jp", "メール"],
   ];
   for (const person of people) assert.equal(hasHeadings(person), false, person.join());

@@ -165,9 +165,18 @@ export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["
 
 /** 連絡先が入っている値（「090-1111-1111（携帯）」のように、ほかの文字が付いていても） */
 const hasContact = (value: string) => /[@＠]/.test(value) || /\d{9}/.test(normalizeField("phone", value));
-/** 1 行目が見出しか。連絡先が入っているか、知っている見出しが 1 つも無ければ、もう 1 人目とする（見落とさないように） */
+const HEADINGS = [...FULL_NAME, ...NAME, ...PHONE, ...EMAIL, ...MEMBER_UNTIL];
+/** 本人のものか分からず、はじめからは選ばない列の見出しの終わり（代表者名など） */
+const OTHER_HEADING = /(氏名|者名|名前|電話番号|アドレス|name|phone|email)$/;
+/**
+ * 1 行目が見出しか。連絡先が入っているか、見出しの言葉が 1 つも無ければ、もう 1 人目とする（見落とさないように）。列をはじめから選べたかでは
+ * 決めない
+ */
 export const hasHeadings = (first: string[]) =>
-  !first.some(hasContact) && Object.values(guessColumns(first)).some(Boolean);
+  !first.some(hasContact) &&
+  first
+    .map(plainHeading)
+    .some((text) => OTHER_HEADING.test(text) || givenNamesFor(text) || HEADINGS.some((words) => words.test(text)));
 
 // ---------- 値 ----------
 
