@@ -21,10 +21,18 @@ const READY = {
 };
 const STORE = { ...eas.build.production.env, ...READY };
 
-/** side 四方を 1 色で塗った PNG。color に透過の度合いが無ければ、透過を入れられない形にする */
-function paint(color: number[], side = 1024) {
-  const chunk = (type: string, data: Buffer) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
+/**
+ * 左半分と右半分を、1 色ずつで塗った PNG。type は色の種類（0 は白黒、2 は色、3 はパレットの番号、4 は白黒と透過、6 は色と透過）で、left と
+ * right は、その種類の 1 画素の並び。parts は、画素の前に置くもの（PLTE はパレット、tRNS は、透過を持たない種類で透かす色）
+ */
+function paint(
+  type: number,
+  left: number[],
+  right: number[],
+  { side = 1024, depth = 8, ...parts }: { side?: number; depth?: number; PLTE?: number[]; tRNS?: number[] } = {},
+) {
+  const chunk = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name), data]);
     const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
     length.writeUInt32BE(data.length);
     sum.writeUInt32BE(crc32(body));
@@ -33,17 +41,22 @@ function paint(color: number[], side = 1024) {
   const head = Buffer.alloc(13);
   head.writeUInt32BE(side, 0);
   head.writeUInt32BE(side, 4);
-  head.set([8, color.length === 4 ? 6 : 2], 8);
-  const row = Buffer.concat([Buffer.of(0), Buffer.alloc(side * color.length, Buffer.from(color))]);
+  head.set([depth, type], 8);
+  const half = (pixel: number[]) => Buffer.alloc((side / 2) * pixel.length, Buffer.from(pixel));
+  const row = Buffer.concat([Buffer.of(0), half(left), half(right)]);
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", head),
+    ...Object.entries(parts).map(([name, data]) => chunk(name, Buffer.from(data))),
     chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: side }, () => row)))),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
+const GREEN = [11, 93, 59];
+/** 透けた所のある絵 */
+const logoOf = (color: number[], side = 1024) => paint(6, [0, 0, 0, 0], [...color, 255], { side });
 /** 人が用意する画像の代わり */
-const IMAGES = { icon: paint([11, 93, 59]), logo: paint([200, 0, 0, 255]) };
+const IMAGES = { icon: paint(2, GREEN, GREEN), logo: logoOf([200, 0, 0]) };
 
 /** アプリの設定の写しに、images だけを置いたもの。手元で作った ios/ や、置いた画像に左右されないようにする */
 function copyApp(t: TestContext, images: { icon?: Buffer; logo?: Buffer }) {
@@ -228,7 +241,7 @@ test("ストア用の起動画面と Android のアイコンは、用意した�
   const splash = "ios/app/Images.xcassets/SplashScreenLogo.imageset";
 
   // 絵を変えると、すべての画像が変わる（ひな形のままなら、変わらない）
-  const other = prebuild(copyApp(t, { ...IMAGES, logo: paint([0, 0, 200, 255]) }), STORE);
+  const other = prebuild(copyApp(t, { ...IMAGES, logo: logoOf([0, 0, 200]) }), STORE);
   const drawn = globSync(
     [`${res}/drawable*/splashscreen_logo*`, `${res}/mipmap-*/ic_launcher_foreground.webp`, `${splash}/*.png`],
     { cwd: root },
@@ -292,11 +305,9 @@ test("ストア用は、名前・ID・色・画像・つなぎ先のどれかが
   for (const [name, image] of [
     ["icon", undefined],
     ["icon", Buffer.from("PNG ではないもの")],
-    ["icon", paint([11, 93, 59], 512)],
+    ["icon", paint(2, GREEN, GREEN, { side: 512 })],
     ["logo", undefined],
-    ["logo", paint([200, 0, 0, 255], 512)],
-    // 背景まで塗った、透過の無い画像（icon.png の写しなど）
-    ["logo", IMAGES.icon],
+    ["logo", logoOf([200, 0, 0], 512)],
   ] as const)
     assert.deepEqual(lacksOf({}, copyApp(t, { ...IMAGES, [name]: image })), [`app/assets/${name}.png`]);
   for (const [name, values] of [
@@ -310,4 +321,42 @@ test("ストア用は、名前・ID・色・画像・つなぎ先のどれかが
     ["EXPO_PUBLIC_SERVER_URL", ["", "http://booking.example.com", "http://localhost:8787", "booking.example.com"]],
   ] as const)
     for (const value of values) assert.deepEqual(lacksOf({ [name]: value }), [name], value);
+});
+
+test("icon.png は透けた所があると、logo.png は透けた所が無いと、作る前に止まる。同じ見た目なら、どの書き出し方でも答えは変わらない", (t) => {
+  /** image を両方に置いたときに、用意するものとして出たもの */
+  const lacksOf = (image: Buffer) => {
+    try {
+      readStore(READY, copyApp(t, { icon: image, logo: image }));
+      return [];
+    } catch (error) {
+      return ALL.filter((name) => String(error).includes(name));
+    }
+  };
+  const [black, red] = [
+    [0, 0, 0],
+    [200, 0, 0],
+  ];
+  const PLTE = [...black, ...red];
+  for (const [how, image] of Object.entries({
+    色と透過: paint(6, [...black, 0], [...red, 255]),
+    "色と透過（半分だけ透ける）": paint(6, [...black, 128], [...red, 255]),
+    "色と透過（16 ビット）": paint(6, Array<number>(8).fill(0), [200, 0, 0, 0, 0, 0, 255, 255], { depth: 16 }),
+    白黒と透過: paint(4, [0, 0], [200, 255]),
+    "パレットの 1 色を透かす": paint(3, [0], [1], { PLTE, tRNS: [0] }),
+    "色の 1 つを透かす": paint(2, black, red, { tRNS: [0, 0, 0, 0, 0, 0] }),
+    "白黒の 1 つを透かす": paint(0, [0], [200], { tRNS: [0, 0] }),
+  }))
+    assert.deepEqual(lacksOf(image), ["app/assets/icon.png"], how);
+  for (const [how, image] of Object.entries({
+    色: paint(2, black, red),
+    白黒: paint(0, [0], [200]),
+    パレット: paint(3, [0], [1], { PLTE }),
+    // 透過を持てる形でも、透けた所が無ければ、色だけの画像と同じ
+    "色と透過（透けた所は無い）": paint(6, [...black, 255], [...red, 255]),
+    "白黒と透過（透けた所は無い）": paint(4, [0, 255], [200, 255]),
+    "パレット（どの色も透かさない）": paint(3, [0], [1], { PLTE, tRNS: [255, 255] }),
+    "透かす色を、どこにも使っていない": paint(2, black, red, { tRNS: [0, 9, 0, 9, 0, 9] }),
+  }))
+    assert.deepEqual(lacksOf(image), ["app/assets/logo.png"], how);
 });

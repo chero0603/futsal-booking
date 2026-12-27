@@ -106,7 +106,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
    | 正式な ID（iPhone と Android で同じ。公開した後は変えられない。持っているドメインを逆に並べ、英字で始まる英数字だけを「.」でつなぐ。`-` は Android で、`_` は iPhone で使えない） | 同じ所に、`STORE_APP_ID` |
    | 本番のサーバーの https のアドレス | 同じ所に、`EXPO_PUBLIC_SERVER_URL` |
    | 背景の色（`#0b5d3b` のように、`#` と 6 桁）。起動画面と、Android のアイコンの背景になる | 同じ所に、`STORE_COLOR` |
-   | アイコン（1024x1024 の PNG。背景まで塗り、角丸と透過は付けない。角は丸く切られるので、絵は角に置かない） | `app/` の `assets/icon.png` |
+   | アイコン（1024x1024 の PNG。背景まで塗り、角丸と透過は付けない。透けた所は、iPhone で白くなる。角は丸く切られるので、絵は角に置かない） | `app/` の `assets/icon.png` |
    | 絵だけの画像（1024x1024 の PNG。背景は透過）。背景の色の上に置いて、起動画面と、Android のアイコンにする | `app/` の `assets/logo.png` |
 
    `logo.png` の絵は、端まで描けます。Android はアイコンと起動画面を丸などに切りますが、四隅まで残る大きさに縮めて置くためです（`app/app.config.ts`）。余白を付けると、その分だけ小さく出ます。背景の色を `icon.png` の背景とそろえると、iPhone と Android で同じ見た目になります
@@ -133,7 +133,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
    npm run store -- --platform android --auto-submit
    ```
 
-- 1 のものが足りないか、仮の値（`com.example` で始まる ID、開発用と同じ名前）か、片方の OS で使えない ID か、大きさか形の違う画像だと、作る前に止まり、用意するものが出ます。`npm run eas -- build --profile production` でも止まりますが、eas-cli は理由を出しません
+- 1 のものが足りないか、仮の値（`com.example` で始まる ID、開発用と同じ名前）か、片方の OS で使えない ID か、大きさの違う画像か、透けた所のある `icon.png` か、透けた所の無い `logo.png` だと、作る前に止まり、用意するものが出ます。`npm run eas -- build --profile production` でも止まりますが、eas-cli は理由を出しません
 - 上げるだけの `npm run eas -- submit` は使いません。`app/eas.json` の `env` を読まず、開発用の ID で上げようとするためです
 - 申請のたびに上げる番号（`buildNumber`・`versionCode`）は、Expo が持ち、作るたびに 1 つ上がります。お客さんに見える版は、`app/app.config.ts` の `version` を手で上げます
 - 上げた後に、Apple から `ITMS-90683` のメール（許可の文が無い）が届いたら、名指しされた文を `app/app.config.ts` に足して、作り直します。アプリが使わなくても、部品が許可を求める API を含むと、文を求められることがあるためです（[Apple の文書](https://developer.apple.com/documentation/uikit/requesting-access-to-protected-resources)）。カレンダー・リマインダー・マイクの文は、アプリが許可を求めないので入れていません（`calendarPermission`・`remindersPermission`・`microphonePermission` の `false`）
