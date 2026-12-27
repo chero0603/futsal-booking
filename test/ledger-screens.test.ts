@@ -189,6 +189,50 @@ test("台帳の表には、つかんで動かすのに使う、目盛りと、�
   assert.deepEqual(spans(day("2026-12-26")), ['0" data-end="1440', '0" data-end="1440']);
 });
 
+test("入れたメールアドレスの人が登録されていれば、番号が登録されていなくても、別の人のものでも、名前を知らせる。1 分たっても消えない", async (t) => {
+  const { app, tab } = await opened(t);
+  await book(tab, { email: "taro@example.jp" });
+  addMember(app, { id: "u9", name: "会員の人", email: "kaiin@example.jp", phoneNumber: "09077778888" });
+  addTenant(app, "t2", "やま");
+  app.db.exec(`INSERT INTO "customer" ("id", "tenantId", "name", "phone", "email", "byStaff", "createdAt")
+    VALUES ('yama', 't2', 'やまの人', '09055556666', 'yama@example.jp', 1, '')`);
+  const jiro = { name: "佐藤 次郎", phone: "0312345678", known: "0312345678" };
+  await book(tab, { ...jiro, start: String(h(13)), end: String(h(15)) });
+  const time = { start: String(h(10)), end: String(h(12)) };
+  const own = "同じメールアドレスで、山田 太郎 様が登録されています。";
+  const first = "はじめてのお客さんです。";
+  for (const [over, hint] of [
+    [{ ...jiro, known: "" }, own],
+    [{ ...jiro, name: "佐藤 三郎", known: "" }, own],
+    [{ phone: "09011112222", name: "山田 花子" }, own],
+    [{ phone: "09011112222", name: "山田太郎" }, "登録済みのお客さんです。"],
+    [{ phone: "09011112222", name: "山田 花子", email: "hanako@example.jp" }, first],
+    // ほかの施設のお客さんと、この施設ではまだ登録の無い会員のことは、出さない
+    [{ phone: "09011112222", name: "山田 花子", email: "yama@example.jp" }, first],
+    [{ phone: "09011112222", name: "山田 花子", email: "kaiin@example.jp" }, first],
+  ] as const) {
+    const drawn = await send(tab, { do: "draft", email: "taro@example.jp", ...time, ...over });
+    const later = await send(tab, { ...screen(drawn).values, do: "draft", ...time, refresh: "1" });
+    const shown = [drawn, later].map(({ text }) => /id="found"[^>]*>([^<]*)</.exec(text)?.[1]);
+    assert.deepEqual(shown, [hint, hint], JSON.stringify(over));
+    assert.doesNotMatch(drawn.text, /やまの人|会員の人/);
+  }
+
+  // メンバーなら、料金のことも一緒に出す
+  app.db.exec(`UPDATE "customer" SET "memberUntil" = '2027-03-31' WHERE "email" = 'taro@example.jp'`);
+  const other = { ...time, phone: "09011112222", name: "山田 花子", email: "taro@example.jp", price: "14000" };
+  const drawn = await send(tab, { ...other, do: "draft" });
+  const hint = /id="found"[^>]*>([^<]*)</.exec(drawn.text)?.[1];
+  assert.equal(hint, `${own}メンバーの料金です（期限は2027年3月31日）。`);
+  // 知らせるだけで、止めない。予約は、いままでどおり、アドレスの持ち主のものになる
+  await book(tab, { ...other, known: "09011112222", quoted: "14000" });
+  assert.deepEqual(rows(app, "customer", "tenantId", "name", "phone", "email"), [
+    ["t1", "山田 花子", "09011112222", "taro@example.jp"],
+    ["t2", "やまの人", "09055556666", "yama@example.jp"],
+    ["t1", "佐藤 次郎", "0312345678", null],
+  ]);
+});
+
 test("電話番号を入れると、前に予約した人の名前とチーム名が入る。先に入れた名前とチーム名は、変えずに残す", async (t) => {
   const { tab } = await opened(t);
   const customer = { name: "鈴木 花子", phone: "03-1234-5678", known: "0312345678", email: "hanako@example.jp" };
@@ -237,6 +281,7 @@ test("電話番号を入れると、前に予約した人の名前とチーム�
   assert.deepEqual(await draft({ ...retyped, name: "佐藤 次郎" }), {
     filled: ["佐藤 次郎", "", "hanako@example.jp", "09099999999"],
     ...unknown,
+    hint: "同じメールアドレスで、鈴木 花子 様が登録されています。",
   });
   const renamedTeam = await draft({ ...retyped, name: "佐藤 次郎", teamName: "さとうFC" });
   assert.deepEqual(renamedTeam.filled.slice(0, 2), ["佐藤 次郎", "さとうFC"]);
@@ -749,7 +794,7 @@ test("入れる日は、日付の欄で選び直せて、見出しと表も、�
 
   // 今日に同じ内容のものがあっても、それを、入れたものとして見せない
   for (const over of [{}, { do: "close", court: "B" }]) {
-    assert.match((await send(tab, { ...over, date: "2026-12-23" })).location ?? "", /\?done=(booked|closed)#/);
+    assert.match((await send(tab, { ...over, date: "2026-12-23" })).location ?? "", /\?done=(booked#|closed&)/);
     const refused = await send(tab, { ...over, date: "x" });
     assert.deepEqual([refused.status, screen(refused).errors["date"]], [400, NO_DATE], JSON.stringify(over));
   }
@@ -762,7 +807,7 @@ test("予約を入れられない時間でも、つなげて貸すコートを�
   assert.deepEqual([draft.status, screen(draft).errors], [200, {}], "どちらを入れるかは、まだ決まっていない");
   const booking = await send(tab);
   assert.deepEqual([booking.status, screen(booking).errors], [400, { start: NOT_LENT }]);
-  assert.match((await send(tab, { do: "close" })).location ?? "", /\?done=closed#/);
+  assert.match((await send(tab, { do: "close" })).location ?? "", /\?done=closed&date=/);
   assert.deepEqual(rows(app, "courtUse", "courtId"), [["A"]]);
   // 表の空きを押したときは、予約を入れられる時間を選んでおくので、押した時間から変えたことを知らせる
   const pressed = await tab.get(`${TOP}/schedule/new?court=A&date=2026-12-26&start=${h(19)}`);
@@ -798,7 +843,7 @@ test("休業を、1 面の選んだ時間、全コートの選んだ時間、全
   assert.equal(taken().length, 4);
 
   const { location } = await close({ scope: "day", date: "2026-12-26", note: "大会" });
-  assert.match(location ?? "", /^\/staff\/t\/t1\/closures\/[0-9a-f]+\?done=closed#d-2026-12-26$/);
+  assert.match(location ?? "", /^\/staff\/t\/t1\/closures\/[0-9a-f]+\?done=closed&date=2026-12-26#d-2026-12-26$/);
   assert.deepEqual(
     taken().filter((use) => use.includes("大会")),
     ["A 25T15-26T15 大会", "B 25T15-26T15 大会"],
@@ -828,14 +873,16 @@ test("休業を押すと、やめられる。まとめて入れた休業は、1 
   const back = `${TOP}/schedule?date=${FRIDAY}&done=reopened#d-${FRIDAY}`;
   assert.equal((await press(tab, path, "この休業をやめる")).location, back);
   assert.deepEqual(rows(app, "courtUse", "courtId"), [["B"]]);
-  assert.equal((await tab.get(path)).status, 404, "やめた休業");
+  assert.equal((await tab.get(path)).location, `${TOP}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`, "やめた休業");
   assert.equal((await tab.post(`${path}/remove`)).status, 404);
 
   const morning = { do: "close", start: String(h(10)), end: String(h(12)) };
   await send(tab, { ...morning, note: "大会" });
   await send(tab, { ...morning, scope: "all", date: "2026-12-26" });
   const next = await tab.get(`${TOP}/schedule?date=2026-12-26&view=day`);
-  const both = /href="(\/staff\/t\/t1\/closures\/[^"?#]*)\?view=day#/.exec(next.text)?.[1] ?? assert.fail("休業が無い");
+  const both =
+    /href="(\/staff\/t\/t1\/closures\/[^"?#]*)\?date=2026-12-26&amp;view=day#/.exec(next.text)?.[1] ??
+    assert.fail("休業が無い");
   await press(tab, both, "同じ時間の 2 面の休業をやめる");
   assert.deepEqual(rows(app, "courtUse", "courtId").flat().map(String).sort(), ["A", "B"], "ほかの日の休業は残る");
 });
