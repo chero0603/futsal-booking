@@ -1,5 +1,5 @@
 -- スタッフがお客さんについて書く、メモ（note）と、帯で出す注意（caution）（docs/booking-staff.md「お客さんの画面」）。予約のメモ
--- （booking の memo）とは別のもの。長さは、画面で確かめる（src/domain/customer.ts）。2 つの行がまとまると超えることがあるので、ここでは
+-- （booking の memo）とは別のもの。長さは、画面で確かめる（src/features/customers/）。2 つの行がまとまると超えることがあるので、ここでは
 -- 縛らない
 alter table "customer" add column "note" text not null default '';
 alter table "customer" add column "caution" text not null default '';
