@@ -215,8 +215,11 @@ async function cancelClosures(db: D1Database, tenantId: string, id: string, acto
       detailSql: `(SELECT count("importId") || ' 面をやめ、' || (count(*) - count("importId")) || ' 面を残した'
         FROM (SELECT ? AS "run") CROSS JOIN "courtUse" WHERE ${closuresOf('"run"')})`,
     }),
+    // 1 週間分の複製（week-copies.ts）も、同じ形の ID で休業を入れる。休業の回を閉じたときだけ、消す
     db
-      .prepare(`DELETE FROM "courtUse" WHERE ${closuresOf("?1")} AND "importId" = ?1 AND +"tenantId" = ?2`)
+      .prepare(
+        `DELETE FROM "courtUse" WHERE changes() > 0 AND ${closuresOf("?1")} AND "importId" = ?1 AND +"tenantId" = ?2`,
+      )
       .bind(id, tenantId),
   ]);
 }
