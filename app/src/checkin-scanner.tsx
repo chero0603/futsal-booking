@@ -40,6 +40,7 @@ export function CheckinScanner({ server, onRead, onClose }: Props) {
     <Modal animationType="slide" onShow={() => void request()} onRequestClose={onClose}>
       {isDenied ? (
         <Screen
+          isModal
           title="カメラを使えません"
           text={`${permission.canAskAgain ? "「許可する」を押すか、" : ""}スマホの設定で、カメラを許可してください。標準のカメラでも、店頭の QR を読めます。`}
         >
@@ -52,6 +53,7 @@ export function CheckinScanner({ server, onRead, onClose }: Props) {
         </Screen>
       ) : (
         <Screen
+          isModal
           title={isOther ? "受付の QR ではありません" : "店頭の QR で受付"}
           text="店頭に貼ってある、受付の QR を写してください。"
         >

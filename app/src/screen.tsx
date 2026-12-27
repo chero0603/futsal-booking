@@ -1,11 +1,21 @@
 // アプリだけで出す画面（通信できないとき、店頭の QR を読むとき）の、文とボタン。ほかの画面は、つなぎ先のものを映す
-import type { ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
+import { type ReactNode, useEffect, useRef } from "react";
+import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-/** title は今の状態、text は次にすること */
-export function Screen({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+/** title は今の状態、text は次にすること。isModal は、Modal の中に出すか、isSeen は、見ているタブか */
+type Props = { title: string; text: string; isModal?: boolean; isSeen?: boolean; children: ReactNode };
+
+export function Screen({ title, text, isModal = false, isSeen = true, children }: Props) {
   const { top, bottom } = useSafeAreaInsets();
+  // iPhone の VoiceOver に、題を 1 回だけ読ませる（accessibilityLiveRegion は、Android だけで効く）。Modal が開いたときは、自分で
+  // はじめの文（題）を読むので、頼まない。見ていないタブの題は、開いたときに読ませる
+  const told = useRef(isModal ? title : "");
+  useEffect(() => {
+    if (Platform.OS !== "ios" || !isSeen || told.current === title) return;
+    told.current = title;
+    AccessibilityInfo.announceForAccessibilityWithOptions(title, { queue: true });
+  }, [title, isSeen]);
   return (
     // スマホの文字を大きくしていて、画面に入りきらないときは、スクロールしてボタンを押せる
     <ScrollView
