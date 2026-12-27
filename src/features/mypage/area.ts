@@ -5,6 +5,7 @@ import { z } from "zod";
 import { areaOf, PREFECTURES, prefectureOf } from "../../domain/area.ts";
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { field, readForm } from "../../http/forms.ts";
+import { inApp } from "../../http/in-app.ts";
 import { forgetPlace } from "../../http/place.ts";
 import { render } from "../../http/render.ts";
 import { getSession, nextOf, toLogin, withNext } from "../../http/session.ts";
@@ -62,7 +63,9 @@ homeArea.post(PATH, async (c) => {
   if (!area) return areaPage(c, s, "地域を登録できませんでした。もう一度選んでください。");
   await c.var.store.users.saveHomeArea(s.user.id, area.code);
   forgetPlace(c); // 前に選んだ場所より、登録した地域を先に出す
-  return c.redirect(joinedOf(c)?.to ?? "/?done=home-area");
+  // アプリでは、ホームは別のタブなので、マイページに戻る
+  const saved = `${inApp(c) ? "/mypage" : "/"}?done=home-area`;
+  return c.redirect(joinedOf(c)?.to ?? saved);
 });
 
 homeArea.post(`${PATH}/delete`, async (c) => {
