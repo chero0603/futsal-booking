@@ -767,7 +767,7 @@ test("1 回ずつ外して作れる。外した回は入らない。1 つも選�
     "2026年12月23日 14:30 に複製しました。",
     "この複製で入っているのは、イベント 1 回と、休業 2 回です。",
   ]);
-  assert.ok(screen(result).links.includes(`${TOP}/schedule?date=2027-01-01 台帳で見る`));
+  assert.ok(screen(result).links.includes(`${TOP}/schedule?date=2027-01-01#d-2027-01-01 台帳で見る`));
   await app.settle();
   assert.deepEqual(
     [rows(app, "eventEntry").length, app.mails().length],

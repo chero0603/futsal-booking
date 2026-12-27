@@ -12,6 +12,7 @@ import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { sentValues } from "../../http/forms.ts";
 import { askedDate, isVisible, opened } from "../../http/ledger.ts";
 import { doneNotice, render } from "../../http/render.ts";
+import { dayId } from "../../http/schedule.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
 import type { Values } from "./forms.ts";
@@ -248,6 +249,7 @@ weekCopy.get(
   RUN,
   onRun((c, o, run) => {
     const { createdAt, canceled, kept, firstAt } = run;
+    const first = firstAt && dateOf(firstAt);
     const gone = { events: run.events - kept.events, closures: run.closures - kept.closures };
     const inside = total(run)
       ? [
@@ -268,7 +270,9 @@ weekCopy.get(
       notice: doneNotice(c, DONE_NOTICES).notice,
       lines: [`${formatJst(createdAt)} に複製しました。`, ...(canceled ? canceledLines : inside)],
       links: [
-        ...(firstAt ? [{ href: `/staff/t/${o.tenant.id}/schedule?date=${dateOf(firstAt)}`, label: "台帳で見る" }] : []),
+        ...(first
+          ? [{ href: `/staff/t/${o.tenant.id}/schedule?date=${first}#${dayId(first)}`, label: "台帳で見る" }]
+          : []),
         { href: listOf(o), label: "イベントの一覧に戻る" },
         { href: topOf(o), label: canceled ? "週を選び直す" : "ほかの週も複製する" },
       ],
