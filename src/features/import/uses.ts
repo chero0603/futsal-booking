@@ -7,6 +7,7 @@ import { longDate, type Period, periodParts, periodText } from "../../domain/sch
 import type { C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { courtName, shownKinds } from "../../http/ledger.ts";
+import { dayId } from "../../http/schedule.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { areaField, type Choice, choiceField, lineField } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
@@ -310,6 +311,9 @@ export function partOf<R extends UseRow, E extends Entry, O extends Own>(
       { id, label: `${label}を見る`, texts: list.map(v.lineOf) },
       { id: "over", label: `もう終わった${one}を見る`, texts: over.map((line) => overLine(line, v.nameOf(line.row))) },
     ],
-    back: { href: `/staff/t/${v.o.tenant.id}/schedule?date=${date}`, label: `台帳で見る（${longDate(date)}）` },
+    back: {
+      href: `/staff/t/${v.o.tenant.id}/schedule?date=${date}#${dayId(date)}`,
+      label: `台帳で見る（${longDate(date)}）`,
+    },
   };
 }

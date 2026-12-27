@@ -148,7 +148,10 @@ test("休業の表を取り込むと、時刻の無い行は 1 日の休業に�
   assert.deepEqual(sums(done.text), { total: 3, added: 2, bad: 1 });
   assert.deepEqual(uses(app), ["A 2027-01-01T00:00 00:00", "A 2027-01-02T13:00 15:00", "B 2027-01-02T13:00 15:00"]);
   assert.deepEqual(new Set(rows(app, "courtUse", "note").flat()), new Set(["正月", "大会の準備"]));
-  assert.match(done.text, /<a href="\/staff\/t\/t1\/schedule\?date=2027-01-01">台帳で見る（2027年1月1日）<\/a>/);
+  assert.match(
+    done.text,
+    /<a href="\/staff\/t\/t1\/schedule\?date=2027-01-01#d-2027-01-01">台帳で見る（2027年1月1日）<\/a>/,
+  );
 
   // 結果の画面で直して、同じ回に足す
   const more = await sendClosures(tab, done, "run", { "4-end": "16時" });

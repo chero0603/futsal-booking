@@ -236,7 +236,10 @@ await step("予約の確認と結果の画面が、390px と 320px でも、横�
     await fits(page);
     const { date: first } = slotOf(2);
     await page.getByRole("link", { name: /^台帳で見る/ }).click();
-    await page.waitForURL(`${B}/staff/t/torikomi/schedule?date=${first}`);
+    await page.waitForURL(`${B}/staff/t/torikomi/schedule?date=${first}#d-${first}`);
+    // スマホの台帳は、1 日ずつ横に並ぶ。入った予約の日が見えている
+    const day = await page.locator(`#d-${first}`).boundingBox();
+    assert.ok(day.x >= 0 && day.x < width, `${first} が見える`);
     assert.deepEqual({ ...booked() }, { all: 3, quiet: 3 });
   }
 });
