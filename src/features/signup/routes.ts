@@ -167,12 +167,15 @@ async function sendCode(c: C, s: Active, email: string, to: "entered" | "known")
   const result: SendResult = notified
     ? await sendSignUpTakenNotice(c, email, providerLabel(s.data), to)
     : await sendLoginCode(c, email, to);
+  if (result.kind === "sent") await c.var.store.codeChecks.clear(s.tokenHash, email);
   return { result, notified };
 }
 
-/** email に送ったコードが、確かめる途中の障害で、もう使えなくなっているか */
-const isCodeLost = async (c: C, { checking }: SignUpData, email: string) =>
-  checking === email && (await c.var.store.codes.sentAt({ email })) === null;
+/**
+ * email に送ったコードを確かめている途中で障害が起き、使えるか分からなくなっているか。コードが残っているかは調べない（会員のアドレスでは、
+ * 残り方が違うことがあり、画面の違いから会員だと分かるため）
+ */
+const isCodeUnsure = (c: C, { tokenHash }: Active, email: string) => c.var.store.codeChecks.isOpen(tokenHash, email);
 
 signup.get("/signup", async (c) => {
   const s = await activeSignUp(c);
@@ -216,8 +219,8 @@ signup.post(
 
     // メールアドレスをコードで確かめる（LINE・Google）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
     // 送り直さない
-    let { entered } = s.data;
-    if (entered?.email !== email || !isReusable(entered.sentAt) || (await isCodeLost(c, s.data, email))) {
+    let entered = s.data.entered;
+    if (entered?.email !== email || !isReusable(entered.sentAt) || (await isCodeUnsure(c, s, email))) {
       const { result, notified } = await sendCode(c, s, email, "entered");
       const error = sendError(result);
       if (error) return signUpPage(c, s.data, email, errorOn("email", error));
@@ -238,10 +241,11 @@ const CODE_VIEW = {
 };
 type Entered = Active & { entered: SignUpEntered; username: string };
 
-/** コードを入力する画面。前のコードが障害で使えなくなっていれば、送り直して続けることを案内する */
-async function verifyPage(c: C, { data, entered: { email } }: Entered, state?: CodeState) {
-  const notice = (await isCodeLost(c, data, email))
-    ? "前のコードは、もう使えません。再送ボタンが押せるようになってから、コードを再送してください。"
+/** コードを入力する画面。前のコードを使えるか分からなくなっていれば、送り直して続けられることを案内する */
+async function verifyPage(c: C, s: Entered, state?: CodeState) {
+  const { email } = s.entered;
+  const notice = (await isCodeUnsure(c, s, email))
+    ? "前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。"
     : state?.notice;
   return codePage(c, email, { ...CODE_VIEW, field: signInOtp(c.env.config) }, { ...state, notice: notice ?? null });
 }
@@ -281,6 +285,8 @@ async function verifyCode(c: C, entered: SignUpEntered, otp: string): Promise<Ve
   // お知らせを送った（ほかの会員のアドレス）ときは、送らずに作ったコードを確かめるだけにして、会員を作らず・ログインも
   // させず、会員のいないアドレスと同じ文（違う・間違えすぎ・期限切れ）を返す。正しくても違うと返す
   if (entered.notified) {
+    // 使わないが、下の signInWithCode と同じ数だけ問い合わせて、応答の速さもそろえる
+    await c.var.store.codes.sentAt({ email });
     const {
       res,
       err: { code },
@@ -310,20 +316,20 @@ signup.post("/signup/verify", async (c) => {
   const invalid = checkFields([signInOtp(c.env.config)], { otp });
   if (invalid.length) return verifyPage(c, s, { errors: invalid, otp });
   // コードは、合うと消える。その後に障害が起きたときに、消えたコードの画面へ案内なしで進ませないよう、確かめる前に印を付け、違っただけなら
-  // 元に戻す（障害が起きた後では、続いていて書けないことがある）
+  // 外す（障害が起きた後では、続いていて書けないことがある）
   const { email } = s.entered;
-  const { signUps } = c.var.store;
-  await signUps.setChecking(s.tokenHash, email);
+  const { codeChecks } = c.var.store;
+  const check = await codeChecks.begin(s.tokenHash, email, s.expiresAt);
   const verdict = await verifyCode(c, s.entered, otp);
   if (verdict.kind === "error") {
-    await signUps.setChecking(s.tokenHash, s.data.checking ?? null);
+    await codeChecks.end(check);
     return verifyPage(c, s, { errors: errorOn("otp", verdict.message), otp });
   }
   if (verdict.kind === "registered") {
     await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   }
-  return complete(c, { ...s, data: { ...s.data, checking: email } }, email, s.username);
+  return complete(c, s, email, s.username);
 });
 
 // 登録をやめる。登録の途中の情報を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を

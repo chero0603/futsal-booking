@@ -71,8 +71,6 @@ export const signUpDataSchema = z.object({
   socialIcon: z.literal(true).optional(),
   /** メールアドレスのコードを送ったときの宛先 */
   entered: enteredSchema.optional(),
-  /** 確かめている途中のコードの宛先。違っただけなら外す。残っていれば、途中で障害が起きたので、コードはもう消えているかもしれない */
-  checking: z.string().optional(),
   /** 入力を修正中。送信履歴を残し、前の入力での登録は止める */
   editing: z.boolean().optional(),
   /** 登録の後に戻る画面（予約や受付の途中で、LINE・Google から始めたとき。src/http/session.ts の nextOf で確かめたもの） */

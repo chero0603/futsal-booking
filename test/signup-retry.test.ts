@@ -1,22 +1,10 @@
 // 新規登録（LINE・Google）で、メールアドレスのコードが合った後に失敗しても、登録を続けられること。コードは使い終わっているので、新しいコードを
-// 送り直す。続けるときに、送り先が同じでコードがまだ使えるなら送り直さないこと（4 分以内）は test/signup-screens.test.ts
+// 送り直す。続けるときに、送り先が同じでコードがまだ使えるなら送り直さないこと（4 分以内）は test/signup-screens.test.ts、会員のアドレスでも画面が
+// 同じことは test/signup-same.test.ts
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { z } from "zod";
 import { type App, startApp } from "./app.ts";
-import {
-  addMember,
-  answerAs,
-  lastCode,
-  type Provider,
-  rows,
-  screen,
-  signIn,
-  signInWith,
-  type Tab,
-  TARO,
-  wrongCode,
-} from "./flows.ts";
+import { answerAs, lastCode, type Provider, rows, screen, signIn, signInWith, type Tab, wrongCode } from "./flows.ts";
 
 const EMAIL = "new@example.jp";
 const FORM = { username: "はなこ", email: EMAIL };
@@ -24,13 +12,12 @@ const DONE = "/mypage/area?done=registered";
 const BUSY = "/login?error=signup_busy";
 
 /** LINE か Google で本人を確かめ、メールアドレスを入れて、コードが届いたところ */
-async function toCode(t: TestContext, app: App, tab: Tab, provider: Provider, email = EMAIL) {
+async function toCode(t: TestContext, app: App, tab: Tab, provider: Provider) {
   const answer = answerAs(t, { sub: "U-1", name: "はなこ", email: "hana@gmail.com", email_verified: true });
   await signInWith(tab, provider);
   answer.mock.restore();
-  assert.equal((await tab.post("/signup", { ...FORM, email })).location, "/signup/verify");
-  // 会員のアドレスには、コードの代わりに、お知らせが届く
-  return email === EMAIL ? lastCode(app) : "";
+  assert.equal((await tab.post("/signup", FORM)).location, "/signup/verify");
+  return lastCode(app);
 }
 
 /**
@@ -56,7 +43,7 @@ async function isMember(app: App) {
   return true;
 }
 
-const LOST = "info: 前のコードは、もう使えません。再送ボタンが押せるようになってから、コードを再送してください。";
+const UNSURE = "info: 前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。";
 const WRONG = "コードが違います。もう一度入力してください。";
 
 /** まだ使えるコードがあるか */
@@ -79,9 +66,9 @@ async function again(app: App, tab: Tab) {
   };
   const { notices, wait } = await next();
   let how = isSent() ? "新しいコード" : "前のコード";
-  if (isUsable(app)) assert.deepEqual(notices, []);
-  else {
-    assert.deepEqual([isSent(), notices], [false, [LOST]], "使えるコードが無いのに、送り直しも、案内もしていない");
+  if (isSent()) assert.deepEqual(notices, []);
+  if (!isUsable(app)) {
+    assert.deepEqual([isSent(), notices], [false, [UNSURE]], "使えるコードが無いのに、送り直しも、案内もしていない");
     app.db.prepare('UPDATE "throttle" SET "lastAt" = "lastAt" - ?').run(wait * 1000);
     assert.deepEqual((await next()).notices, []);
     assert.ok(isSent(), "間隔が明けた後に進み直しても、送り直していない");
@@ -142,7 +129,7 @@ for (const provider of ["line", "google"] as const)
         if (res.location === DONE) return "前のコード";
         if (res.location) return res.location;
         const { status, errors, notices, wait } = screen(res);
-        assert.deepEqual([status, errors, notices], [400, { otp: WRONG }, [LOST]]);
+        assert.deepEqual([status, errors, notices], [400, { otp: WRONG }, [UNSURE]]);
         app.db.prepare('UPDATE "throttle" SET "lastAt" = "lastAt" - ?').run(wait * 1000);
         assert.deepEqual(screen(await tab.post("/signup/resend")).notices, ["info: コードを再送しました。"]);
         assert.equal((await tab.post("/signup/verify", { otp: lastCode(app) })).location, DONE);
@@ -152,67 +139,89 @@ for (const provider of ["line", "google"] as const)
     });
   }
 
-/** ログインの画面で email にコードを送ったすぐ後に、LINE で登録を始め、同じアドレスを入れて、コードの画面へ進んだところ */
-async function afterLogin(t: TestContext, app: App, email: string) {
-  app.db.exec('DELETE FROM "throttle"');
-  await app.browser().post("/login/email", { email });
-  const answer = answerAs(t, { sub: `U-${email}`, name: "はなこ" });
-  const tab = app.browser();
-  await signInWith(tab, "line");
-  answer.mock.restore();
-  assert.equal((await tab.post("/signup", { ...FORM, email })).location, "/signup/verify");
-  return tab;
-}
-
-test("間隔の途中なので送らなかったときも、前のコードがまだ使えるなら、送り直さずにそのまま使える（docs/rules.md「会員登録の流れ」「確認コードの再送」）。会員のアドレスでも、画面は同じ", async (t) => {
-  const app = startApp(t);
-  addMember(app);
-  for (const email of [TARO, EMAIL]) {
-    const tab = await afterLogin(t, app, email);
-    const sent = app.mails().length;
-    const otp = email === EMAIL ? lastCode(app) : null;
-    assert.deepEqual(screen(await tab.get("/signup/verify")).notices, [], email);
-    const early = screen(await tab.post("/signup/resend")).notices;
-    assert.deepEqual(early, [
-      "info: 少し前に送ったコードがまだ使えます。届いていなければ、再送ボタンが押せるようになってからお試しください。",
-    ]);
-    assert.deepEqual(screen(await tab.post("/signup/verify", { otp: "000000" })).notices, [], email);
-    // 間隔が明けた後に、入力を直して送り直す
-    app.db.exec('DELETE FROM "throttle"');
-    assert.equal((await tab.post("/signup", { username: "はな", email })).location, "/signup/verify");
-    assert.deepEqual(screen(await tab.get("/signup/verify")).notices, [], email);
-    assert.equal(app.mails().length, sent, email);
-    if (otp) assert.equal((await tab.post("/signup/verify", { otp })).location, DONE);
-  }
+test("コードを確かめる途中で障害が起きた後、ほかの宛先に変えてから戻っても、続け方が分かる。変えた宛先では、案内は出ない", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const ends = await failEverywhere(t, "line", true, async (app, tab) => {
+    const go = async (email: string) => {
+      const { location } = await tab.post("/signup", { ...FORM, email });
+      return location === "/signup/verify" ? screen(await tab.get("/signup/verify")).notices : location;
+    };
+    const other = await go("other@example.jp");
+    if (typeof other === "string") return other;
+    assert.deepEqual(other, []);
+    const notices = await go(EMAIL);
+    if (!isUsable(app)) assert.deepEqual(notices, [UNSURE]);
+    return isUsable(app) ? "使えるコード" : "案内";
+  });
+  assert.deepEqual(ends, new Set(["使えるコード", "案内", BUSY]));
 });
 
-test("コードを間違えたときに、どの問い合わせが失敗しても、前のコードが使えないという案内は、本当に使えなくなったときだけ出る。会員のアドレスでも同じ", async (t) => {
-  t.mock.method(console, "error", () => {});
-  for (const email of [TARO, EMAIL]) {
-    const seen = new Set<boolean>();
+test("コードを間違えただけなら、入力を直して進み直しても、送り直さず、前のコードが使える。案内も出ない", async (t) => {
+  const app = startApp(t);
+  const tab = app.browser();
+  const otp = await toCode(t, app, tab, "line");
+  const sent = app.mails().length;
+  assert.deepEqual(screen(await tab.post("/signup/verify", { otp: wrongCode(app) })).notices, []);
+  app.db.exec('DELETE FROM "throttle"');
+  assert.equal((await tab.post("/signup", { ...FORM, username: "はな" })).location, "/signup/verify");
+  assert.deepEqual(screen(await tab.get("/signup/verify")).notices, []);
+  assert.equal(app.mails().length, sent);
+  assert.equal((await tab.post("/signup/verify", { otp })).location, DONE);
+});
+
+test("ログインの画面で送ったすぐ後に会員登録を始めたときは、送り直さず、そのコードを、入力を直した後もそのまま使える（docs/rules.md「会員登録の流れ」「確認コードの再送」）", async (t) => {
+  const app = startApp(t);
+  const tab = app.browser();
+  await tab.post("/login/email", { email: EMAIL });
+  const otp = await toCode(t, app, tab, "line");
+  assert.equal(app.mails().length, 1);
+  assert.deepEqual(screen(await tab.get("/signup/verify")).notices, []);
+  assert.deepEqual(screen(await tab.post("/signup/resend")).notices, [
+    "info: 少し前に送ったコードがまだ使えます。届いていなければ、再送ボタンが押せるようになってからお試しください。",
+  ]);
+  app.db.exec('DELETE FROM "throttle"');
+  assert.equal((await tab.post("/signup", { ...FORM, username: "はな" })).location, "/signup/verify");
+  assert.deepEqual(screen(await tab.get("/signup/verify")).notices, []);
+  assert.equal(app.mails().length, 1);
+  assert.equal((await tab.post("/signup/verify", { otp })).location, DONE);
+});
+
+for (const isOutage of [false, true])
+  test(`正しいコードを続けて 2 回送り、先のほうが会員を作る前に失敗しても、続け方が分かる（${isOutage ? "その後も続けて失敗" : "1 回だけ失敗"}）`, async (t) => {
+    t.mock.method(console, "error", () => {});
     let isHit = true;
+    const ends = new Set<string>();
     for (let at = 0; isHit; at++) {
       const app = startApp(t);
-      addMember(app);
       const tab = app.browser();
-      await toCode(t, app, tab, "line", email);
-      ({ isHit } = await failing(app, at, true, () => tab.post("/signup/verify", { otp: "000000" })));
-      const isLost = !rows(app, "verification", "identifier").some(([name]) => String(name).endsWith(`-otp-${email}`));
-      seen.add(isLost);
-      const expected = isLost ? [LOST] : [];
-      assert.deepEqual(screen(await tab.get("/signup/verify")).notices, expected, `${email} ${at}`);
-      const { errors, notices } = screen(await tab.post("/signup/verify", { otp: "000000" }));
-      assert.deepEqual([errors, notices], [{ otp: WRONG }, expected], `${email} ${at}`);
+      const otp = await toCode(t, app, tab, "line");
+      let count = 0;
+      // 先のほうが、登録を受け付ける（claim）直前に、後のほうが終わりまで進む。その後、at 番めの問い合わせが失敗する
+      const failLater = () => {
+        const place = count++;
+        if (isOutage ? place >= at : place === at) throw new Error("D1 の失敗");
+      };
+      app.hook.before = async (_, batch = []) => {
+        if (!batch.some((sql) => sql.includes("strftime"))) return;
+        app.hook.before = () => {};
+        assert.deepEqual(screen(await tab.post("/signup/verify", { otp })).errors, { otp: WRONG });
+        app.hook.before = failLater;
+        failLater();
+      };
+      await tab.post("/signup/verify", { otp });
+      isHit = count > at;
+      app.hook.before = () => {};
+      if (await isMember(app)) continue;
+      ends.add(await again(app, tab));
     }
-    assert.deepEqual(seen, new Set([false, true]), email);
-  }
-});
+    assert.ok(ends.size > 0, "失敗していない");
+  });
 
-/** 登録の途中の情報。確かめている途中の印は、isChecking に分ける */
+/** 登録の途中の情報と、確かめている途中の印が残っているか */
 function draftOf(app: App) {
-  const [row] = rows(app, "verification", "identifier", "value").filter(([name]) => String(name).startsWith("signup:"));
-  const { checking, ...draft } = z.record(z.string(), z.unknown()).parse(JSON.parse(String(row?.[1])));
-  return { draft, isChecking: checking !== undefined };
+  const found = rows(app, "verification", "identifier", "value").map(([name, value]) => [String(name), value] as const);
+  const draft = found.find(([name]) => name.startsWith("signup:"))?.[1];
+  return { draft, isChecking: found.some(([name]) => name.startsWith("signup-check:")) };
 }
 
 for (const [name, path, form] of [

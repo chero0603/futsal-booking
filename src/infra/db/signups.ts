@@ -90,17 +90,6 @@ export const signUpStore = (db: D1Database) => ({
   },
 
   /**
-   * 確かめている途中のコードの宛先（signUpDataSchema の checking）だけを書き換える。email が null なら外す。ほかの画面での入力の直しや
-   * 再送と重なっても、それを戻さない
-   */
-  setChecking: async (tokenHash: string, email: string | null) => {
-    await db
-      .prepare('UPDATE "verification" SET "value" = json_patch("value", ?) WHERE "identifier" = ?')
-      .bind(JSON.stringify({ checking: email }), identifier(tokenHash))
-      .run();
-  },
-
-  /**
    * 登録を完了する前に受け取り、markExpiresAt まで残る印にする。受け取れるのは 1 回だけで、その後の cancel は効かない。
    * 期限が過ぎていれば受け取れない（文が届くまでに過ぎた分も断るよう、D1 の時計で比べる）
    */
