@@ -7,22 +7,42 @@ import type { C, Session } from "./context.ts";
 
 /**
  * ログイン中の会員。同じリクエストの中では1回だけ読む（画面の処理と、共通のメニュー（src/http/frame.ts）の両方で使うため）。
- * 読むと、1 日に 1 回、ログインの期限が延びる。D1 の期限だけでなく端末の Cookie も延ばすように、Better Auth が返す Cookie を応答に足す。
- * ログイン・ログアウトの Cookie も置く画面では、これを先に呼ぶ（後から足した Cookie が残る。redirectWithCookies）。延ばした Cookie が、別の会員の
- * ログインより後に届いても、前の会員には戻らない（ログインのときに、前の会員のログインを終わらせる。src/infra/auth.ts）
+ * 画面を開くか、フォームを送ると、1 日に 1 回、ログインの期限が延びる（extend）。ログイン・ログアウトの Cookie も置く画面では、これを先に
+ * 呼ぶ（後から足した Cookie が残る。redirectWithCookies）
  */
 export async function getSession(c: C): Promise<Session | null> {
   const cached = c.get("session");
   if (cached !== undefined) return cached;
-  const { response: s, headers } = await c
-    .get("auth")
-    .api.getSession({ headers: c.req.raw.headers, returnHeaders: true });
-  c.set("session", s);
   // ログインが無ければ、Better Auth は Cookie を消そうとするが、足さない。前の Cookie で送った要求が遅れて届くと、新しいログインを消すため
-  if (!s) return null;
-  addCookies(c, headers);
-  await endPrevious(c, s);
+  const found = await c.get("auth").api.getSession({ headers: c.req.raw.headers });
+  // needsRefresh は、延ばすときかどうか（前に延ばしてから 1 日たったか）。Better Auth の型には出ていない
+  const isDue = found !== null && "needsRefresh" in found && found.needsRefresh === true;
+  const s = isDue && isNavigation(c) ? await extend(c) : found;
+  c.set("session", s);
+  if (s) await endPrevious(c, s);
   return s;
+}
+
+/**
+ * 画面を開くか、フォームを送った要求か。スクリプトの fetch（スケジュール表の裏の取り直しなど）なら false。裏の要求の応答は、ログインと重なり
+ * やすく、延ばした Cookie が後に届くと、新しいログインの Cookie を置き換えてしまうので、期限を延ばさない。この印を付けない古いブラウザでは、
+ * 見分けられないので、延ばす（使っているのにログインが切れるより、よい）
+ */
+const isNavigation = (c: C) => (c.req.header("sec-fetch-mode") ?? "navigate") === "navigate";
+
+/**
+ * ログインの期限を延ばす。D1 の期限だけでなく端末の Cookie も延ばすように、Better Auth が返す Cookie を応答に足す。それが、別の会員のログイン
+ * より後に届いても、前の会員には戻らない（ログインのときに、前の会員のログインを終わらせる。src/infra/auth.ts）。読んだ後に、ほかのタブで
+ * ログアウトしていれば null
+ */
+async function extend(c: C): Promise<Session | null> {
+  const auth = c.get("auth");
+  const extended = await auth.whileSignedIn(() =>
+    auth.api.getSession({ method: "POST", headers: c.req.raw.headers, returnHeaders: true }),
+  );
+  if (!extended?.response) return null;
+  addCookies(c, extended.headers);
+  return extended.response;
 }
 
 // ---------- 本人を確かめた後に戻る画面（next） ----------

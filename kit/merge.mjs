@@ -7,6 +7,7 @@ import {
   closesBlocker,
   decisionsBlocker,
   requiredJobs,
+  runToJudge,
   staleBlocker,
   succeeded,
 } from "./gate.ts";
@@ -33,8 +34,10 @@ function evidence(repo, number, head, branch, base, tree, primary) {
   // 別のワークフローや手動実行、以前の成功、ジョブのスキップを合格として扱わない。
   // マージ後は run の pull_requests が空になる。対象変更前の成功を使わないよう、
   // ci.yml が実行時に記録した PR 番号・対象ブランチも照合する。
-  const query = `event=pull_request&branch=${encodeURIComponent(branch)}&head_sha=${head}&per_page=1`;
-  const [latest] = api(`actions/workflows/ci.yml/runs?${query}`).workflow_runs;
+  const query = `event=pull_request&branch=${encodeURIComponent(branch)}&head_sha=${head}&per_page=100`;
+  const latest = runToJudge(api(`actions/workflows/ci.yml/runs?${query}`), (cancelled) =>
+    api(`actions/runs/${cancelled.id}/attempts/1/jobs?per_page=100`),
+  );
   check(
     succeeded(latest) &&
       latest.display_title === `ci pull_request ${number} ${primary}` &&

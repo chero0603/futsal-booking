@@ -31,6 +31,7 @@ import {
   TARO,
 } from "./flows.ts";
 import { mailOnly, T0 } from "./helpers.ts";
+import { customerScreens } from "./routes.ts";
 import { authenticator, openedBy } from "./webauthn.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
@@ -398,8 +399,8 @@ test("変更の知らせを D1 に残せなければ、パスキーもログイ�
   addPasskey(app, "p1");
   const tab = app.browser();
   await signIn(app, tab);
-  app.hook.before = (sql) => {
-    if (sql.includes('INTO "mailOutbox"')) throw new Error("D1 の障害");
+  app.hook.before = (sql, batch = [sql]) => {
+    if (batch.some((each) => each.includes('INTO "mailOutbox"'))) throw new Error("D1 の障害");
   };
   t.mock.method(console, "error", () => {});
   for (const path of ["/passkeys/p1/delete", "/unlink/line"])
@@ -573,7 +574,7 @@ test("ログインの期限を延ばす要求で、ログインの状態が替�
   await t.test("別の会員でのログインの後に、延ばした Cookie が遅れて届いても、前の会員には戻らない", async (s) => {
     const { app, tab, old } = await start(s);
     s.mock.timers.setTime(T0 + 2 * DAY);
-    const late = await tab.get("/mypage"); // 裏で取り直している、ほかのタブの要求
+    const late = await tab.get("/mypage"); // ほかのタブで開いた画面
     await signIn(app, tab, "jiro@example.jp");
     assert.deepEqual([placed(late), users(app)], [[old], ["u2"]]);
     tab.cookies.set(TOKEN, old ?? "");
@@ -586,6 +587,113 @@ test("ログインの期限を延ばす要求で、ログインの状態が替�
     const res = await tab.get("/mypage");
     assert.deepEqual([res.location, res.headers.getSetCookie()], ["/login", []]);
   });
+});
+
+/** ブラウザが要求に付ける印。画面を開くかフォームを送ると navigate、スクリプトの fetch では cors */
+const FETCH_MODE = "sec-fetch-mode";
+/** 応答（res）が置いたログインの Cookie を、ブラウザが、いま受け取る（届くのが遅れたとき） */
+function arrive(tab: Tab, res: { headers: Headers }) {
+  for (const cookie of res.headers.getSetCookie()) {
+    const [, value] = /^better-auth\.session_token=([^;]*)/.exec(cookie) ?? [];
+    if (value) tab.cookies.set("better-auth.session_token", value);
+  }
+}
+
+test("裏で画面を取り直す要求と、スクリプトが呼ぶ API は、ログインの期限も Cookie も延ばさない。延ばすのは、次に画面を開いたとき", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = app.browser();
+  await signIn(app, tab);
+  t.mock.timers.setTime(T0 + 2 * DAY);
+  const expires = () => rows(app, "session", "expiresAt").flat();
+  tab.headers.set(FETCH_MODE, "cors");
+  for (const [path, open] of [
+    ["/", tab.get],
+    ["/mypage", tab.get],
+    ["/api/me", tab.get],
+    ["/sessions/revoke-others", (path: string) => tab.post(path, { member: "u1" })],
+    ["/api/auth/passkey/generate-register-options", tab.get],
+    ["/api/auth/passkey/generate-authenticate-options", tab.get],
+  ] as const) {
+    const res = await open(path);
+    assert.ok(res.status < 500, path);
+    assert.doesNotMatch(res.headers.getSetCookie().join("\n"), /session_token/, path);
+    assert.deepEqual(expires(), [at(60 * DAY)], path);
+  }
+  tab.headers.set(FETCH_MODE, "navigate");
+  assert.match(setCookie(await tab.get("/"), "better-auth.session_token"), /; Max-Age=5184000/);
+  assert.deepEqual(expires(), [at(62 * DAY)]);
+});
+
+test("裏で画面を取り直した応答が、別の会員のログインか、本人確認の応答より後に届いても、新しいログインが残る", async (t) => {
+  const start = async (s: TestContext) => {
+    const app = startAt(s);
+    addMember(app);
+    addOther(app);
+    const tab = app.browser();
+    await signIn(app, tab);
+    s.mock.timers.setTime(T0 + 2 * DAY);
+    /** その日のはじめの、裏の取り直し */
+    const refresh = async () => {
+      tab.headers.set(FETCH_MODE, "cors");
+      const late = await tab.get("/court");
+      tab.headers.delete(FETCH_MODE);
+      return late;
+    };
+    return { app, tab, refresh };
+  };
+  await t.test("別の会員のログイン", async (s) => {
+    const { app, tab, refresh } = await start(s);
+    const late = await refresh();
+    await signIn(app, tab, "jiro@example.jp");
+    arrive(tab, late);
+    assert.match((await tab.get("/api/me")).text, /"u2"/);
+  });
+  await t.test("本人確認", async (s) => {
+    const { app, tab, refresh } = await start(s);
+    const late = await refresh();
+    assert.equal((await tab.get("/email/change")).location, "/reauth");
+    await tab.post("/reauth/email");
+    assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
+    arrive(tab, late);
+    assert.equal((await tab.get("/reauth/done")).location, "/email/change");
+    assert.equal((await tab.get("/email/change")).status, 200);
+  });
+});
+
+test("本人確認の画面を開くと、そこで期限が延びるので、その後に開いた、ほかのタブの画面の応答は、ログインの Cookie を置かない", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  const tab = app.browser();
+  await signIn(app, tab);
+  t.mock.timers.setTime(T0 + 2 * DAY);
+  const res = await tab.get("/email/change");
+  assert.equal(res.location, "/reauth");
+  assert.match(setCookie(res, "better-auth.session_token"), /; Max-Age=5184000/);
+  t.mock.timers.setTime(T0 + 3 * DAY - 1);
+  assert.doesNotMatch((await tab.get("/mypage")).headers.getSetCookie().join("\n"), /session_token/);
+});
+
+test("ログインの期限を延ばす要求と、ほかのタブのログアウトが重なったら、どの画面でも、ログインしていないときの画面を出す", async (t) => {
+  const app = startAt(t);
+  addMember(app);
+  for (const path of await customerScreens({ provider: "line" })) {
+    const tab = app.browser();
+    app.db.exec('DELETE FROM "session"; DELETE FROM "throttle"');
+    await signIn(app, tab);
+    t.mock.timers.tick(2 * DAY);
+    let extended = false;
+    app.hook.before = (sql) => {
+      if (!sql.startsWith('update "session"')) return;
+      extended = true;
+      app.db.exec('DELETE FROM "session"');
+    };
+    const { status, location, text } = await tab.get(path);
+    app.hook.before = () => {};
+    const expected = await tab.get(path); // ログアウトした後に、開き直した画面
+    assert.deepEqual([status, location, text], [expected.status, expected.location, expected.text], path);
+    if (path === "/mypage") assert.deepEqual([extended, location], [true, "/login"]);
+  }
 });
 
 test("端末の記録: 最初の端末は知らせず、別の端末からのログインは、地域と端末の名前を入れて 1 度だけ知らせる", async (t) => {

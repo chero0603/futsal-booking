@@ -1,9 +1,12 @@
 // ログイン方法（LINE・Google）の追加・解除。LINE の解除では、先に、LINE に出した許可を取り消す（src/http/line-permission.ts）
 import { Hono } from "hono";
 import { isLeft } from "../../domain/line-permission.ts";
-import { canRemove, providerSchema } from "../../domain/member.ts";
+import { memberChangedMail } from "../../domain/mail.ts";
+import { canRemove, canUseEmailLogin, isGmail, providerSchema } from "../../domain/member.ts";
+import { formatJst } from "../../domain/ua.ts";
+import { recordOwnAction } from "../../http/actor.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
-import type { AppEnv, C } from "../../http/context.ts";
+import type { AppEnv, C, Session } from "../../http/context.ts";
 import { sentValues } from "../../http/forms.ts";
 import {
   forgetRevoked,
@@ -13,7 +16,6 @@ import {
   revokeAction,
   revokeFailure,
 } from "../../http/line-permission.ts";
-import { loadAccounts } from "../../http/member.ts";
 import { isOtherMember, isRefused, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
@@ -63,6 +65,20 @@ link.post("/link/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
+/**
+ * 解除の画面の文。会員のアドレスが Gmail なら、同じアドレスの Google でログインすると、自動でまたつながる。Google Workspace のアドレスでも
+ * つながるが、アドレスからは見分けられないので、ログインできなくなるとも、また登録されるとも書かない
+ */
+function unlinkLines(c: C, provider: "line" | "google", { user }: Session) {
+  const other = "ほかの登録済みの方法でログインしてください。";
+  if (provider === "line") return [`解除すると、LINEではログインできなくなります。${other}`];
+  const isRelinked = c.env.config.providers.google && user.emailVerified && isGmail(user.email);
+  return [
+    `解除すると、Googleの登録が外れます。${other}`,
+    ...(isRelinked ? ["ただし、会員情報と同じメールアドレスのGoogleでログインすると、自動でまた登録されます。"] : []),
+  ];
+}
+
 /** LINE に出した許可を、どうするか。Google は、いつも、このサービスの側だけを解除する */
 const permissionOf = async (c: C, provider: keyof typeof PROVIDER_NAME, userId: string) =>
   provider === "line" ? loadLinePermission(c, userId) : "none";
@@ -83,6 +99,7 @@ link.get("/unlink/:provider{line|google}", async (c) => {
     unlinkBody({
       name: PROVIDER_NAME[provider],
       notice: (await switchedNotice(c)) ?? revokeFailure(c, permission),
+      lines: unlinkLines(c, provider, s),
       permission,
       action: `/unlink/${provider}`,
       revokeAction: revokeAction(c, "/unlink/line"),
@@ -94,7 +111,7 @@ link.get("/unlink/:provider{line|google}", async (c) => {
 // 最後のログイン方法なら、解除できないので、許可も取り消さない
 link.post("/unlink/line/revoke", (c) =>
   goToLine(c, "/unlink/line", "LINEの解除", async ({ user }) =>
-    canRemove(c.env.config, user, await loadAccounts(c), "line"),
+    canRemove(c.env.config, user, await c.var.store.accounts.list(user.id), "line"),
   ),
 );
 
@@ -103,25 +120,19 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   if (await isOtherMember(c)) return reopen(c, `/unlink/${provider}`);
   const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
   if (s instanceof Response) return s;
-  const accounts = await loadAccounts(c);
-  const targets = accounts.filter((a) => a.providerId === provider);
-  const { line } = await sentValues(c);
-  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
-  const alreadyGone = () => c.redirect(isLeft(line) ? "/mypage?done=unlinked-line" : "/mypage");
-  if (!targets.length) return alreadyGone();
-  if (!canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
+  const { config } = c.env;
+  const { accounts } = c.var.store;
+  if (!canRemove(config, s.user, await accounts.list(s.user.id), provider)) return c.redirect("/mypage");
   const permission = await permissionOf(c, provider, s.user.id);
-  // 2 つ以上あれば、すべて外す。1 つずつ外すと、LINE の許可を取り消していない方だけが外れることがある
-  let isRemoved = false;
-  for (const { id } of targets) {
-    const res = await c.get("auth").api.unlinkAccount({
-      body: { accountId: id },
-      headers: c.req.raw.headers,
-      asResponse: true,
-    });
-    isRemoved ||= res.ok;
-  }
-  if (!isRemoved) return alreadyGone();
+  const now = new Date();
+  const mail = canUseEmailLogin(config, s.user)
+    ? memberChangedMail(config, s.user.email, formatJst(now), "ログイン方法")
+    : null;
+  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
+  if (!(await accounts.unlink(s.user.id, provider, mail, now)))
+    return c.redirect(isLeft((await sentValues(c))["line"]) ? "/mypage?done=unlinked-line" : "/mypage");
+  c.var.sendQueuedMails();
+  await recordOwnAction(c, `account.unlink_${provider}`, s.user.id);
   forgetRevoked(c);
   return c.redirect(`/mypage?done=${isLeft(permission) ? "unlinked-line" : "unlinked"}`);
 });

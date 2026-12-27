@@ -713,6 +713,67 @@ test("「許可を残したまま、解除する」を続けて 2 回押して�
   assert.equal((await tab.post("/unlink/line", sent)).location, "/mypage");
 });
 
+test("「許可を残したまま、解除する」を 2 回押した要求が、どこで重なっても、どちらの画面でも、許可が残っていることが分かる。外すのも知らせも 1 回だけ", async (t) => {
+  const { app, tab } = await ready(t);
+  let isHit = true;
+  for (let place = 0; isHit; place++) {
+    app.db.exec('DELETE FROM "account"');
+    addAccount(app, "line");
+    const leave = (await tab.get("/unlink/line")).text.split("LINEの画面を開けないとき")[1] ?? "";
+    await app.settle();
+    const before = [app.mails().length, rows(app, "auditLog", "id").length];
+    const places: (string | null)[] = [];
+    const push = async () => void places.push((await tab.post("/unlink/line", sentBy(leave))).location);
+    let count = 0;
+    app.hook.before = async () => {
+      if (count++ === place) await push();
+    };
+    await push();
+    isHit = count > place;
+    app.hook.before = () => {};
+    await app.settle();
+    assert.deepEqual(places, Array(isHit ? 2 : 1).fill("/mypage?done=unlinked-line"), `${place} 番めの問い合わせの前`);
+    assert.deepEqual(rows(app, "account", "id"), []);
+    const after = [app.mails().length, rows(app, "auditLog", "id").length];
+    assert.deepEqual(
+      after,
+      before.map((n) => n + 1),
+      `${place} 番めの問い合わせの前`,
+    );
+    if (!isHit) assert.ok(place > 3, "途中に割り込んでいない");
+  }
+});
+
+/** 会員 u1 に、2 つめの LINE を登録する */
+function addSecond(app: App) {
+  const now = new Date(T0).toISOString();
+  app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
+    VALUES ('second', 'line-2', 'line', 'u1', '${now}', '${now}')`);
+}
+
+test("LINE を 2 つ登録している会員が解除を押し、処理の途中でログインから 10 分を過ぎても、1 つだけ残して、解除したと知らせたりしない", async (t) => {
+  const { app, tab } = await ready(t);
+  const leave = (await tab.get("/unlink/line")).text.split("LINEの画面を開けないとき")[1] ?? "";
+  let isHit = true;
+  for (let place = 0; isHit; place++) {
+    app.db.exec('DELETE FROM "account"');
+    addAccount(app, "line");
+    addSecond(app);
+    t.mock.timers.setTime(T0 + 10 * MINUTE - 1000);
+    let count = 0;
+    app.hook.before = () => {
+      if (count++ === place) t.mock.timers.setTime(T0 + 10 * MINUTE + 1000);
+    };
+    const { location } = await tab.post("/unlink/line", sentBy(leave));
+    isHit = count > place;
+    app.hook.before = () => {};
+    await app.settle();
+    const isDone = location === "/mypage?done=unlinked-line";
+    assert.equal(rows(app, "account", "id").length, isDone ? 0 : 2, `${place} 番めの問い合わせの前`);
+    if (!isHit) assert.ok(isDone && place > 3, "途中で過ぎていない");
+  }
+});
+
 test("LINE を 2 つ登録している会員は、片方を取り消すと、もう片方の許可が残っていることを知る。もう片方も取り消すと、どちらの許可も残さずに終えられる。どちらでも、両方の LINE が外れる", async (t) => {
   for (const at of SCREENS)
     for (const [first, second, isLeaving] of [
@@ -722,8 +783,7 @@ test("LINE を 2 つ登録している会員は、片方を取り消すと、も
       ["line-2", "line-1", true],
     ] as const) {
       const { app, tab } = await ready(t);
-      app.db.exec(`INSERT INTO "account" ("id", "accountId", "providerId", "userId", "createdAt", "updatedAt")
-        VALUES ('second', 'line-2', 'line', 'u1', '${new Date(T0).toISOString()}', '${new Date(T0).toISOString()}')`);
+      addSecond(app);
       const one = line(t, { sub: first });
       const more = `${at.path}?line=more&choose=1`;
       assert.equal(await pass(app, tab, at), more);

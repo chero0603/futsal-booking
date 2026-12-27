@@ -16,7 +16,7 @@ import { importStore } from "./db/imports.ts";
 import { rateStore } from "./db/rates.ts";
 import { memberStore } from "./db/members.ts";
 import { shareStore } from "./db/shares.ts";
-import { lineStore, passkeyStore, sessionStore } from "./db/credentials.ts";
+import { accountStore, lineStore, passkeyStore, sessionStore } from "./db/credentials.ts";
 import { signUpStore } from "./db/signups.ts";
 import { openedTurnStore } from "./db/opened-turns.ts";
 import { ownBookingStore } from "./db/own-bookings.ts";
@@ -30,6 +30,7 @@ export const createStore = (db: D1Database) => ({
   users: userStore(db),
   devices: deviceStore(db),
   passkeys: passkeyStore(db),
+  accounts: accountStore(db),
   lines: lineStore(db),
   sessions: sessionStore(db),
   pushDevices: pushDeviceStore(db),

@@ -6,7 +6,6 @@ import { otpError, redirectUrl, redirectWithCookies, signInWithCode } from "../.
 import type { AppEnv, C, Session } from "../../http/context.ts";
 import { otpForm, readForm } from "../../http/forms.ts";
 import { inApp } from "../../http/in-app.ts";
-import { loadAccounts } from "../../http/member.ts";
 import { forgetReopened } from "../../http/opened-by.ts";
 import { codePage } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
@@ -24,7 +23,7 @@ async function reauthMethods(c: C, s: Session) {
   const email = canUseEmailLogin(c.env.config, s.user) ? s.user.email : null;
   if (inApp(c)) return { passkey: false, line: false, google: false, email };
   const enabled = c.env.config.providers;
-  const accounts = await loadAccounts(c);
+  const accounts = await c.var.store.accounts.list(s.user.id);
   return {
     passkey: (await c.var.store.passkeys.count(s.user.id)) > 0,
     line: enabled.line && accounts.some((a) => a.providerId === "line"),
