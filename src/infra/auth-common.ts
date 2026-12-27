@@ -5,9 +5,11 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, getSessionFromCtx } from "better-auth/api";
 import type { EmailOTPOptions } from "better-auth/plugins/email-otp";
 import { passkey } from "@better-auth/passkey";
+import { z } from "zod";
 import type { AppConfig, Bindings } from "../config.ts";
-import { CODE_LENGTH, CODE_TRIES } from "../domain/fields.ts";
+import { CODE_LENGTH, CODE_SEC, CODE_TRIES } from "../domain/fields.ts";
 import { otpMail } from "../domain/mail.ts";
+import { isCodeOf } from "./db/codes.ts";
 import type { Logger } from "./log.ts";
 import { sendCodeMail } from "./mail.ts";
 import { notificationQueue, pendingMailSender } from "./notification-outbox.ts";
@@ -59,10 +61,35 @@ export function mailQueues(
 /** 確認コードの決まり */
 export const CODE_RULES = {
   otpLength: CODE_LENGTH,
-  expiresIn: 300,
+  expiresIn: CODE_SEC,
   allowedAttempts: CODE_TRIES,
   storeOTP: "hashed",
 } as const;
+
+/** コードを確かめて使い終わる API */
+const USES = new Set(["/sign-in/email-otp", "/email-otp/change-email"]);
+/** コードを確かめるときに送るもの */
+const sentCode = z.object({ otp: z.string() });
+/** データベースの処理のもとになった、認証の API の呼び出し */
+export type CallContext = { path?: string; body?: unknown } | null;
+/** Better Auth が消そうとしている行 */
+export type CodeRow = { identifier: string; value: string; expiresAt: Date };
+
+/**
+ * コードを置く表（verification）の行を、Better Auth が消してよいか（databaseHooks の delete.before）。
+ *
+ * コードの照合は、いまあるコードを消してから比べ、違えば書き戻す。前のコードを確かめる途中に再送が重なり、書き戻す前に D1 が失敗すると、送った
+ * ばかりのコードが消えるので、違うコードは消させない。Better Auth は間違えた回数を数えられなくなるので、照合の前に、必ず src/infra/db/codes.ts の
+ * refusal で数える（数えずに照合の API を呼ぶと、3 回の制限が無くなる）。消すコードは行の番号で指すので、コードを作るたびに番号を替えないと、読んで
+ * から消すまでに再送が重なったときに、新しいコードが消える。
+ *
+ * 期限の切れた行は消させる。照合のはじめに、ほかの人の分もまとめて消すので、1 行でも止めると、すべて残る
+ */
+export const canDropCode = async ({ identifier, value, expiresAt }: CodeRow, context: CallContext) =>
+  !USES.has(context?.path ?? "") ||
+  !identifier.includes("-otp-") ||
+  expiresAt < new Date() ||
+  isCodeOf(value, sentCode.parse(context?.body).otp);
 
 /**
  * サービス管理者とスタッフへの、確認コードの送信。応答の後に行い、送れなくても画面には出さない。待つと、応答の速さと失敗の表示から、

@@ -1,16 +1,22 @@
-// 会員に送った確認コードの、送った時刻を調べる（docs/rules.md「確認コードの再送」）のと、入れたコードが合うかを確かめる。コードは Better Auth が
-// verification テーブルに置き、使い終わると消す。期限が切れたものも残っていることがある。識別子と値の形は Better Auth の email-otp が決めている
+// 送った確認コードの、時刻を調べる（docs/rules.md「確認コードの再送」。会員だけ）のと、入れたコードが合うかを確かめる。コードは、だれのコードかで
+// 違う表（TABLES）に置く。会員のは Better Auth が、スタッフとサービス管理者のは issue が作る。使い終わると、Better Auth が消す。期限が切れたものも
+// 残っていることがある。識別子と値の形は Better Auth の email-otp が決めている
+import { generateRandomString } from "better-auth/crypto";
 import { z } from "zod";
-import { MATCHED_TOO_LATE } from "../../domain/code-outcome.ts";
-import { CODE_TRIES, isReviewCode } from "../../domain/fields.ts";
+import { MATCHED_TOO_LATE, NO_CODE } from "../../domain/code-outcome.ts";
+import { CODE_LENGTH, CODE_SEC, CODE_TRIES, isReviewCode } from "../../domain/fields.ts";
 import { BASE64URL } from "../../domain/hash.ts";
 import { date, one } from "./rows.ts";
 
 /** 会員のアドレス email に送ったコード。ログイン・本人確認・会員登録のもの。changedBy があれば、その会員が、アドレスの変更で送ったもの */
 export type SentCode = { email: string; changedBy?: string };
 
-/** 会員のアドレスに、Better Auth で作るコードの種類。email-verification は、だれにも送らないコード（src/http/send-code.ts の NOTICE_OTP_TYPE） */
-export type CodeType = "sign-in" | "email-verification";
+/** コードの種類。email-verification は、だれにも送らないコード（src/http/send-code.ts の NOTICE_OTP_TYPE） */
+export type CodeType = "sign-in" | "email-verification" | "change-email";
+
+/** だれのコードかと、それを置く表（src/infra/schema.ts） */
+const TABLES = { member: "verification", staff: "staffVerification", admin: "adminVerification" } as const;
+export type CodeRole = keyof typeof TABLES;
 
 const latest = z.object({ at: z.string().nullable() });
 
@@ -24,9 +30,22 @@ export const isCodeOf = async (value: string, otp: string) => value.startsWith(`
 const HASH = `substr("value", 1, instr("value", ':'))`;
 const TRIES = `CAST(substr("value", instr("value", ':') + 1) AS INTEGER)`;
 /**
- * 間違えた回数を数える行が無いときに、代わりに書く行の "id"（refusal）。DB に 1 行だけで、増えない。だれが、どのアドレスで間違えたかは残さない
+ * 書く行（間違えた回数を数える行・消す行）が無いときに、代わりに書く行の "id"。書き込みは読み取りより遅いので、書かないと、応答の時間の差から、
+ * コードの残り方が分かる。表に 1 行だけで、増えない。だれが、どのアドレスで送ったか・間違えたかは残さない
  */
 const SPARE = "spare-code";
+/**
+ * table に、where に当たる行（?3 から後が values）が無ければ、代わりの行に書く文。同じ値で書き直すと、SQLite は書き込みを省くので、毎回 0 と 1 を
+ * 入れ替える。はじめの 1 回だけ、行を作る
+ */
+const writeSpare = (db: D1Database, table: string, now: Date, where: string, ...values: (string | number)[]) =>
+  db
+    .prepare(
+      `INSERT INTO "${table}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
+       SELECT ?1, ?1, '0', '9999-12-31T00:00:00.000Z', ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM "${table}" WHERE ${where})
+       ON CONFLICT ("id") DO UPDATE SET "value" = 1 - "value"`,
+    )
+    .bind(SPARE, now.toISOString(), ...values);
 
 export const codeStore = (db: D1Database) => ({
   /**
@@ -49,52 +68,68 @@ export const codeStore = (db: D1Database) => ({
   },
 
   /**
-   * email に送った type のコードを、otp で 1 回ためす。合えば null。合わなければ、間違えた回数を数えて、Better Auth と同じ理由の code を返す。
+   * role の email に送った type のコードを、otp で 1 回ためす（change-email なら、email は「会員の番号:アドレス」）。合えば null。合わなければ、
+   * 間違えた回数を数えて、Better Auth と同じ理由の code を返す。使えるコードが無ければ NO_CODE。
    * 問い合わせは、コードが無い・期限切れ・間違えすぎのどれでも、同じ 1 回だけにする（Better Auth の照合は、コードの残り方で問い合わせの数が
-   * 変わるので、応答の速さから、会員のアドレスか分かる）。書き込みは読み取りより遅いので、違うコードなら、数える行が無くても、必ず 1 行
-   * 書く（SPARE）。確かめるのと数えるのは、まとめて流す（D1 のトランザクション）。同時に何度送っても、数え漏れない。合ったコードは、ここでは
-   * 使い終わらない。続けて Better Auth に渡すと、もう一度確かめて消し、1 人だけを通す。ただし、間違えすぎた後に合ったコードは、使い終わった
-   * ことにして、ここで消し、MATCHED_TOO_LATE で断る（src/domain/code-outcome.ts の isCodeUsed）。審査用のコードは毎回同じなので、合ったと
-   * 分かると、3 回を超えて試して当てられる。違うコードと同じに断る
+   * 変わるので、応答の速さから、会員のアドレスか、コードを使えるアドレスか分かる）。違うコードなら、数える行が無くても、必ず 1 行書く（SPARE）。
+   * 確かめるのと数えるのは、まとめて流す（D1 のトランザクション）。同時に何度送っても、数え漏れない。合ったコードは、ここでは使い終わらない。
+   * 続けて Better Auth に渡すと、もう一度確かめて消し、1 人だけを通す。ただし、間違えすぎた後に合ったコードは、使い終わったことにして、ここで
+   * 消し、MATCHED_TOO_LATE で断る（src/domain/code-outcome.ts の isCodeUsed）。審査用のコードは毎回同じなので、合ったと分かると、3 回を
+   * 超えて試して当てられる。違うコードと同じに断る。アドレスの変更でも、使い終わったことにしない（再送の間隔を解かない。docs/rules.md）
    */
-  refusal: async (type: CodeType, email: string, otp: string) => {
+  refusal: async (type: CodeType, email: string, otp: string, role: CodeRole = "member") => {
+    const table = TABLES[role];
     const identifier = `${type}-otp-${email}`;
     const hash = await hashOf(otp);
-    /** 間違えすぎた後にも、使い終わったことにしてよいコードのハッシュ。審査用なら、どれにも合わない null */
-    const late = isReviewCode(otp) ? null : hash;
+    /** 間違えすぎた後にも、使い終わったことにしてよいコードのハッシュ。無ければ、どれにも合わない null */
+    const late = isReviewCode(otp) || type === "change-email" ? null : hash;
     const now = new Date();
     const [before] = await db.batch([
       db
-        .prepare(
-          'SELECT "value", "expiresAt" FROM "verification" WHERE "identifier" = ? ORDER BY "createdAt" DESC LIMIT 1',
-        )
+        .prepare(`SELECT "value", "expiresAt" FROM "${table}" WHERE "identifier" = ? ORDER BY "createdAt" DESC LIMIT 1`)
         .bind(identifier),
-      // 同じ値で書き直すと、SQLite は書き込みを省くので、毎回 0 と 1 を入れ替える。はじめの 1 回だけ、行を作る
+      writeSpare(db, table, now, `"identifier" = ?3 AND ${TRIES} < ?4`, identifier, CODE_TRIES),
       db
         .prepare(
-          `INSERT INTO "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
-           SELECT ?1, ?1, '0', '9999-12-31T00:00:00.000Z', ?2, ?2
-            WHERE NOT EXISTS (SELECT 1 FROM "verification" WHERE "identifier" = ?3 AND ${TRIES} < ?4)
-           ON CONFLICT ("id") DO UPDATE SET "value" = 1 - "value"`,
-        )
-        .bind(SPARE, now.toISOString(), identifier, CODE_TRIES),
-      db
-        .prepare(
-          `UPDATE "verification" SET "value" = ${HASH} || (${TRIES} + 1) WHERE "identifier" = ? AND ${HASH} <> ? AND ${TRIES} < ?`,
+          `UPDATE "${table}" SET "value" = ${HASH} || (${TRIES} + 1) WHERE "identifier" = ? AND ${HASH} <> ? AND ${TRIES} < ?`,
         )
         .bind(identifier, `${hash}:`, CODE_TRIES),
       db
-        .prepare(
-          `DELETE FROM "verification" WHERE "identifier" = ? AND ${HASH} = ? AND ${TRIES} >= ? AND "expiresAt" >= ?`,
-        )
+        .prepare(`DELETE FROM "${table}" WHERE "identifier" = ? AND ${HASH} = ? AND ${TRIES} >= ? AND "expiresAt" >= ?`)
         .bind(identifier, late && `${late}:`, CODE_TRIES, now.toISOString()),
     ]);
     const [sent] = z.array(code).parse(before?.results ?? []);
-    if (!sent) return "INVALID_OTP";
+    if (!sent) return NO_CODE;
     if (sent.expiresAt < now) return "OTP_EXPIRED";
     const [right, tries] = sent.value.split(":");
     if (Number(tries) >= CODE_TRIES) return right === late ? MATCHED_TOO_LATE : "TOO_MANY_ATTEMPTS";
     return right === hash ? null : "INVALID_OTP";
+  },
+
+  /**
+   * スタッフかサービス管理者の email に、type の新しいコードを置いて、そのコードを返す（送るのは呼び出し元）。前のコードは、どちらの種類（使える人の
+   * sign-in と、使えない人の email-verification）でも消し、無くても 1 行書く（SPARE）。Better Auth に任せると、前のコードがあるときだけ消すので、
+   * 問い合わせと書く行の数から、本人がコードを使ったと分かる。消すのと置くのは、まとめて流す（D1 のトランザクション）。途中で失敗しても、届いている
+   * コードが残る。行の番号は、前のコードを確かめる途中に重なっても、新しいコードが消えないように、毎回替える（src/infra/auth-common.ts）
+   */
+  issue: async (type: Exclude<CodeType, "change-email">, email: string, role: Exclude<CodeRole, "member">) => {
+    const table = TABLES[role];
+    const names = [`sign-in-otp-${email}`, `email-verification-otp-${email}`];
+    const otp = generateRandomString(CODE_LENGTH, "0-9");
+    const now = new Date();
+    const at = now.toISOString();
+    const expiresAt = new Date(now.getTime() + CODE_SEC * 1000).toISOString();
+    await db.batch([
+      writeSpare(db, table, now, '"identifier" IN (?3, ?4)', ...names),
+      db.prepare(`DELETE FROM "${table}" WHERE "identifier" IN (?, ?)`).bind(...names),
+      db
+        .prepare(
+          `INSERT INTO "${table}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
+           VALUES (?1, ?2, ?3, ?4, ?5, ?5)`,
+        )
+        .bind(crypto.randomUUID(), `${type}-otp-${email}`, `${await hashOf(otp)}:0`, expiresAt, at),
+    ]);
+    return otp;
   },
 });
 

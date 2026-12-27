@@ -125,6 +125,38 @@ test("メールアドレスの変更: コードを使い終わった後は、そ
   assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
 });
 
+test("メールアドレスの変更: 間違えすぎた後は、正しいコードを入れても断り、再送の間隔も残る（解くのは、ログイン・会員登録・本人確認だけ。docs/rules.md「確認コードの再送」）", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const send = () => tab.post("/email/change", { member: "u1", email: NEW });
+  const enter = async (otp: string) => screen(await tab.post("/email/change/verify", { member: "u1", otp }));
+  await send();
+  const otp = lastCode(app);
+  for (let i = 0; i < 3; i++) assert.equal((await enter(wrongCode(app))).status, 400);
+  for (let i = 0; i < 3; i++) {
+    const { status, wait } = await enter(otp);
+    assert.deepEqual([status, wait], [400, 30]);
+  }
+  await send();
+  assert.equal(app.mails().length, 1, "間隔の途中なので、送らない");
+  t.mock.timers.setTime(T0 + 30_000);
+  await send();
+  assert.equal(app.mails().length, 2);
+  assert.equal((await tab.post("/email/change/verify", { member: "u1", otp: lastCode(app) })).status, 302);
+});
+
+test("メールアドレスの変更: 変更のコードを送っていないときに、届いているログインのコードを入れても、使えるコードが無いことと、続け方が分かる。ログインのコードは、そのまま使える", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const other = app.browser();
+  await other.post("/login/email", { email: NEW });
+  assert.equal((await tab.post("/email/change", { member: "u1", email: NEW })).location, "/email/change/code");
+  assert.equal(app.mails().length, 1, "送ったすぐ後なので、変更のコードは送らない");
+  for (const otp of [lastCode(app), wrongCode(app)])
+    assert.deepEqual(screen(await tab.post("/email/change/verify", { member: "u1", otp })).errors, {
+      otp: "使えるコードがありません。コードを再送してください。",
+    });
+  assert.equal((await other.post("/login/email/verify", { otp: lastCode(app) })).location, "/signup");
+});
+
 test("メールアドレスの変更: コードが合った後に断られたとき（ほかの会員が使い始めた、会員がいなくなった）も、間隔を待たずに、次のコードが届く", async (t) => {
   for (const [name, arrange, next] of [
     ["使い始めた", (app: App) => addOther(app, { email: NEW }), "/mypage"],

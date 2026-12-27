@@ -9,6 +9,7 @@ import { adminStep } from "../domain/admin.ts";
 import { FRESH_AGE_SEC } from "../domain/session.ts";
 import {
   type AuthBindings,
+  canDropCode,
   CODE_RULES,
   commonOptions,
   createBetterAuth,
@@ -61,6 +62,7 @@ const passkeyGuards = (DB: D1Database) =>
       }),
     },
     databaseHooks: {
+      verification: { delete: { before: canDropCode } },
       session: {
         create: {
           // 確かめているあいだにパスキーが消されていれば、外部キーの制約でセッションを作れない
@@ -84,7 +86,8 @@ export function createAdminAuth(
   log: Logger,
 ) {
   const appName = `${config.appName} 管理画面`;
-  return createBetterAuth({
+  const sendCode = sendCodeQuietly({ config, secrets }, appName, log);
+  const auth = createBetterAuth({
     ...commonOptions({ DB, config, secrets }, executionCtx, "admin"),
     ...adminModels,
     appName,
@@ -100,13 +103,14 @@ export function createAdminAuth(
       emailOTP({
         ...CODE_RULES,
         disableSignUp: true,
-        sendVerificationOTP: sendCodeQuietly({ config, secrets }, appName, log),
+        sendVerificationOTP: sendCode,
       }),
       passkeyPlugin(config, appName),
       adminTables,
       loginAudit(DB, log.emit, "admin"),
     ],
   });
+  return { ...auth, sendCode };
 }
 
 export type AdminAuth = ReturnType<typeof createAdminAuth>;

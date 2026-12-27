@@ -47,8 +47,8 @@ const leaveMark = (db: D1Database, tokenHash: string) =>
   db
     .prepare('UPDATE "verification" SET "value" = ? WHERE "identifier" = ? AND "value" = ?')
     .bind(LEFT, claimed(tokenHash), PROCESSING);
-/** 消した行の中身が指していた一時画像。無ければ null */
-const draftIconOf = (value: string | null) => (value && parseData(value)?.draftIcon) || null;
+/** 消した行（消す行）の中身が指す一時画像。無ければ null */
+export const draftIconOf = (value: string | null) => (value && parseData(value)?.draftIcon) || null;
 
 /**
  * 途中の情報を取る文（UPDATE か DELETE。取った行の "value" を返す）を流し、取れたか（taken）と、その行の中身を返す。取れなかった理由も、
