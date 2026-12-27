@@ -311,21 +311,21 @@ test("顔・指紋の登録: 会員の番号が無い・書き換えられた要
 /** 開いた会員を確かめなくてよい会員の画面の送信と、その理由 */
 const UNCHECKED: [reason: string, routes: string[]][] = [
   [
-    "ログイン・会員登録・本人確認・ログアウト。だれになるかを決めるだけで、ログイン中の会員の情報は変えない",
+    "ログイン・本人確認・ログアウト。だれになるかを決めるだけで、ログイン中の会員の情報は変えない",
     [
       "POST /login/email",
       "POST /login/email/verify",
       "POST /login/email/resend",
       "POST /login/:provider{line|google}",
-      "POST /signup",
-      "POST /signup/verify",
-      "POST /signup/resend",
-      "POST /signup/cancel",
       "POST /reauth/email",
       "POST /reauth/email/verify",
       "POST /reauth/:provider{line|google}",
       "POST /logout",
     ],
+  ],
+  [
+    "会員登録の途中の人の印で確かめる（test/signup-switched.test.ts）",
+    ["POST /signup", "POST /signup/verify", "POST /signup/resend", "POST /signup/cancel"],
   ],
   ["画面を開いたときの内容の印（revision）に、会員の番号が入っている（下のテスト）", ["POST /mypage/customer"]],
   [

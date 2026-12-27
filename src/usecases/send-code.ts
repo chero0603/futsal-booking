@@ -29,18 +29,18 @@ type ThrottleStore = {
 /**
  * コード送信の結果
  *   sent:   送った
- *   recent: 少し前に送ったばかりなので送らなかった（前のコードがまだ使える）
+ *   recent: 少し前に送ったばかりなので送らなかった（間違えすぎていなければ、前のコードがまだ使える）
  *   error:  送れなかった（回数の上限・送信の失敗）。画面に出す文
  */
 export type SendResult = { kind: "sent" } | { kind: "recent" } | { kind: "error"; error: string };
 const SENT: SendResult = { kind: "sent" };
 export const sendError = (r: SendResult) => (r.kind === "error" ? r.error : null);
-/** 再送ボタンを押したあとの案内 */
+/** 再送ボタンを押したあとの案内。前のコードが使えるかは、会員のアドレスかで違うことがあるので、調べずに、どちらでも合う文にする */
 export const resendNotice = (r: SendResult) =>
   r.kind === "sent"
     ? "コードを再送しました。"
     : r.kind === "recent"
-      ? "少し前に送ったコードがまだ使えます。届いていなければ、再送ボタンが押せるようになってからお試しください。"
+      ? "3回間違えていなければ、少し前に送ったコードがまだ使えます。使えないときや、届いていないときは、再送ボタンが押せるようになってからお試しください。"
       : null;
 
 /** 送り先ごと・IPアドレスごとの回数制限をまとめて確かめ、送れるなら記録する */

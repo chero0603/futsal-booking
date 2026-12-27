@@ -28,7 +28,7 @@ import { loginError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { inApp } from "../../http/in-app.ts";
-import { isOtherMember, reopen, switchedNotice } from "../../http/opened-by.ts";
+import { isOtherMember, openerOf, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { currentDeviceHash, loadAccounts, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
 import { pushOf } from "../../http/push.ts";
 import { render } from "../../http/render.ts";
@@ -241,24 +241,6 @@ async function showPage(
 
 const iconError = (c: C, s: Session, message: string, status: 400 | 429 | 503, username = s.user.username) =>
   showPage(c, s, { username, errors: [{ field: "icon", message }] }, status);
-/** 画面を開いた会員の番号。views.ts の editor が、フォームのはじめの欄（openedBy）に入れる */
-const OPENER = /^--[^\r\n]+\r\nContent-Disposition: form-data; name="member"\r\n\r\n([^\r\n]*)\r\n/i;
-/**
- * 大きすぎて受け取らない送信の、画面を開いた会員の番号。はじめの 1KB ほどだけを読む。写しから読むのは、送られたものを途中まで読んでやめると、
- * 送り終わる前に接続が切れて、画面が出ないことがあるため。送る長さが分からず、もう途中まで読んだもの（ブラウザは送らない）は、null
- */
-async function openerOf(request: Request) {
-  if (request.body?.locked) return null;
-  const reader = request.clone().body?.pipeThrough(new TextDecoderStream()).getReader();
-  let head = "";
-  while (reader && head.length < 1024) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    head += value;
-  }
-  await reader?.cancel();
-  return head.match(OPENER)?.[1] ?? "";
-}
 mypage.post(
   "/mypage/public-profile",
   bodyLimit({

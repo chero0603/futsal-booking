@@ -3,6 +3,7 @@ import type { Logger } from "./log.ts";
 import { connect } from "cloudflare:sockets";
 import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx, isAPIError } from "better-auth/api";
+import { z } from "zod";
 import { admin } from "better-auth/plugins/admin";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import type { Bindings } from "../config.ts";
@@ -23,21 +24,21 @@ import {
   refuseSwitched,
 } from "./auth-common.ts";
 import { sessionStore } from "./db/credentials.ts";
+import { isCodeOf } from "./db/codes.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
 import { pushDeviceStore } from "./db/push-devices.ts";
-import { signUpStore } from "./db/signups.ts";
 import { userStore } from "./db/users.ts";
 import { type Notices, preparedNotices } from "./notification-outbox.ts";
 import { throttleStore } from "./db/throttle.ts";
-import { iconStore } from "./icons.ts";
+import { type IconStore, iconStore } from "./icons.ts";
 import { sendCodeMail } from "./mail.ts";
 import { isAccountChange, memberAudit } from "./member-audit.ts";
 import { oidcChecks } from "./oidc-checks.ts";
 import { reviewLogin } from "./review-login.ts";
 import { appTables } from "./schema.ts";
 import { SIGNUP_COMPLETE_PATH, signUpCompletion } from "./signup-completion.ts";
-import { startSocialSignUp } from "./social-signup.ts";
+import { dropSignUp, startSocialSignUp } from "./social-signup.ts";
 
 const DAY = 24 * 60 * 60;
 
@@ -110,6 +111,7 @@ function socialProviders(secrets: Bindings["secrets"]) {
 /** 認証の前後の処理: 重要な操作の前の確認（10分ルール）と通知。ログインしたときは、同じ端末の前の人の確認を切り、端末を記録する */
 function authHooks(
   { DB, config }: Pick<Bindings, "DB" | "config">,
+  icons: IconStore,
   queueMail: (mail: Mail) => Promise<void>,
   notices: Notices,
   cf: unknown,
@@ -149,12 +151,12 @@ function authHooks(
         return;
       }
 
-      // 共用の端末で、前の人が確かめた状態（登録の途中の情報）を切る。その人の登録を受け付けている間でも、失敗すれば途中の情報が戻るので、
+      // 共用の端末で、前の人が確かめた状態（登録の途中の情報と一時画像）を切る。その人の登録を受け付けている間でも、失敗すれば途中の情報が戻るので、
       // Cookie はいつも消す。登録の完了でのログインは、本人のものなので残す（二重に送ったときに、受け付けたと答える）
       const signUpCookie = signUpCookieName(config);
       const signUp = ctx.getCookie(signUpCookie);
       if (signUp && ctx.path !== SIGNUP_COMPLETE_PATH) {
-        await signUpStore(DB).cancel(await sha256(signUp));
+        await dropSignUp(DB, icons, signUp);
         ctx.setCookie(signUpCookie, "", cookieOptions(config, 0));
       }
 
@@ -209,6 +211,10 @@ async function trackDeviceLogin(
 }
 
 type Account = { providerId: string; userId: string };
+/** ログインのコードを確かめるときに送るもの */
+const sentCode = z.object({ otp: z.string() });
+/** データベースの処理のもとになった、認証の API の呼び出し */
+type CallContext = { path?: string; body?: unknown } | null;
 
 /**
  * LINE・Google のトークンと期限は、ログイン方法の行を作るときも、ログインや追加で書き直すときも、残さない（本人を確かめるときだけに使う）。
@@ -258,15 +264,28 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
     /**
      * メールアドレスの変更で、ほかの会員のアドレスを入れたとき、Better Auth は、作ったコードを、送らずにすぐ消す。残しておき、会員のいない
      * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）。作る前に、前のコードを
-     * 消すのは止めない（止めると、照合と重なったときに、新しいコードを作れない）
+     * 消すのは止めない（止めると、照合と重なったときに、新しいコードを作れない）。
+     *
+     * ログインのコードの照合は、いまあるコードを消してから比べ、違えば書き戻す。前のコードを確かめる途中に再送が重なり、書き戻す前に D1 が
+     * 失敗すると、送ったばかりのコードが消えるので、違うコードは消させない（違うと断る。間違えた回数は、先に src/infra/db/codes.ts の refusal が
+     * 数えている）。Better Auth は、消すコードを行の番号で指すが、番号は宛先ごとに同じなので、読んでから消すまでに再送が重なっても別の行に
+     * なるように、送るたびに番号を替える
      */
     verification: {
       create: {
-        before: async (_: unknown, context: { path?: string } | null) => {
+        before: async (_: unknown, context: CallContext) => {
           if (context?.path === "/email-otp/request-email-change") made.add(context);
+          return context?.path === "/email-otp/send-verification-otp"
+            ? { data: { id: crypto.randomUUID() } }
+            : undefined;
         },
       },
-      delete: { before: async (_: unknown, context: object | null) => !(context && made.has(context)) },
+      delete: {
+        before: async ({ value }: { value: string }, context: CallContext) => {
+          if (context && made.has(context)) return false;
+          return context?.path !== "/sign-in/email-otp" || isCodeOf(value, sentCode.parse(context.body).otp);
+        },
+      },
     },
   } satisfies NonNullable<BetterAuthOptions["databaseHooks"]>;
 }
@@ -285,6 +304,7 @@ export function createAuth(
   const notices = preparedNotices(DB, sendQueuedMails);
   const sending: Promise<void>[] = [];
   const review = reviewLogin(DB, secrets.review);
+  const icons = iconStore(ICONS, IMAGES, log);
 
   const auth = createBetterAuth({
     ...commonOptions({ DB, config, secrets }, executionCtx),
@@ -321,7 +341,7 @@ export function createAuth(
       validateUserInfo: async ({ user, source }, ctx) => {
         const verdict = signUpGate(source);
         if (verdict && source.method === "oauth" && source.oauth) {
-          await startSocialSignUp(DB, config, ctx, { user, oauth: source.oauth }, iconStore(ICONS, IMAGES, log));
+          await startSocialSignUp(DB, config, ctx, { user, oauth: source.oauth }, icons);
         }
         return verdict;
       },
@@ -332,7 +352,7 @@ export function createAuth(
 
     databaseHooks: accountDatabaseHooks(DB, config, notices),
 
-    hooks: authHooks({ DB, config }, queueMail, notices, cf, log.emit),
+    hooks: authHooks({ DB, config }, icons, queueMail, notices, cf, log.emit),
 
     plugins: [
       emailOTP({

@@ -380,10 +380,10 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
     assert.equal(back.location, "/signup");
     resetThrottle();
     const since = log.length;
-    assert.equal((await visitor.post("/signup", { username: "x", email: address })).location, "/signup/verify");
+    assert.equal((await visitor.submit("/signup", { username: "x", email: address })).location, "/signup/verify");
     const code = codeOf(await waitMail((m) => m.to === address, since));
     // 会員になった直後の、お住まいの地域の画面（22-home-area.mjs）をはさんで、枠に戻る
-    const area = (await visitor.post("/signup/verify", { otp: code })).location;
+    const area = (await visitor.submit("/signup/verify", { otp: code })).location;
     assert.equal(area, `/mypage/area?done=registered&${nextOf(BOOK)}`);
     assert.ok((await visitor.get(area)).text.includes(`href="${BOOK.replaceAll("&", "&amp;")}">あとで決める</a>`));
     const member = userId(address); // 画面を開いた会員の番号は、画面のフォームが一緒に送る

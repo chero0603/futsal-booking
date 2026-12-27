@@ -79,9 +79,9 @@ await step(
     plantSignUp(safari, { account: { providerId: "line", accountId: "U-takibi" } });
     resetThrottle();
     const mark = log.length;
-    await safari.post("/signup", { email: LINE, username: "ともしび" });
+    await safari.submit("/signup", { email: LINE, username: "ともしび" });
     const otp = codeOf(await waitMail((m) => m.to === LINE && /認証コード/.test(m.subject), mark));
-    assert.equal((await safari.post("/signup/verify", { otp })).location, "/mypage/area?done=registered");
+    assert.equal((await safari.submit("/signup/verify", { otp })).location, "/mypage/area?done=registered");
 
     await member.goto(`${B}/login`);
     await member.getByText("LINE・Google で会員登録した方も、登録したメールアドレスでログインできます。").waitFor();

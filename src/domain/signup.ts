@@ -3,7 +3,7 @@
 import { z } from "zod";
 import type { AppConfig } from "../config.ts";
 import { isEmail } from "./email.ts";
-import { lineUsername } from "./fields.ts";
+import { CODE_TRIES, lineUsername } from "./fields.ts";
 import { iconSourceUrl } from "./icon.ts";
 
 /** 登録の途中の情報を持つ時間（秒） */
@@ -50,6 +50,10 @@ const enteredSchema = z.object({
   sentAt: z.number(),
   /** コードの代わりにお知らせを送ったか（送った時点で、ほかの会員のアドレスだった） */
   notified: z.boolean(),
+  /** そのコードを、この登録の画面で間違えた回数。会員のアドレスかを画面の違いから知らせないため、コードそのものの残り方は見ない */
+  wrong: z.number().optional(),
+  /** 新しいコードを送らずに、前に送ったコードの画面へ進んだか */
+  reused: z.literal(true).optional(),
 });
 export type SignUpEntered = z.infer<typeof enteredSchema>;
 
@@ -109,8 +113,9 @@ export function socialSignUpData(v: {
  */
 const CODE_REUSE_MS = 4 * 60_000;
 
-/** sentAt に送ったコードを、送り直さずに使ってもらうか */
-export const isReusable = (sentAt: number, now = Date.now()) => now - sentAt <= CODE_REUSE_MS;
+/** 前に送ったコードを、送り直さずに使ってもらうか。この登録の画面で間違えすぎたコードは、もう使えない */
+export const isReusable = ({ sentAt, wrong = 0 }: Pick<SignUpEntered, "sentAt" | "wrong">, now = Date.now()) =>
+  now - sentAt <= CODE_REUSE_MS && wrong < CODE_TRIES;
 
 /** 登録の途中の情報の期限 */
 export const signUpExpiresAt = (now: Date) => new Date(now.getTime() + SIGNUP_TTL_SEC * 1000);

@@ -395,7 +395,8 @@ test("新規登録の途中の情報: 置いた中身を読み、書き換えて
   assert.equal(await signUps.find("h2"), null);
   const h2 = await started(signUps, NOW);
   const changed = { email: "jiro@example.jp" };
-  await signUps.save(h1, changed, new Date(T0 + 1000));
+  assert.equal(await signUps.save(h1, changed, new Date(T0 + 1000)), true);
+  assert.equal(await signUps.save("h3", changed, NOW), false, "もう無い");
   assert.deepEqual((await signUps.find(h1))?.data, changed);
   assert.deepEqual((await signUps.find(h2))?.data, DATA);
   assert.deepEqual(rows("verification", ...columns), [
@@ -427,14 +428,17 @@ test("新規登録を受け取る: 期限内の 1 回だけ。受け取ると中
   assert.equal(await signUps.claim("無い", mark), "gone");
   assert.equal(await signUps.claim(h1, mark), "done");
   assert.deepEqual(await signUps.find(h1), { claimed: true, done: false, data: null, expiresAt: mark });
-  assert.deepEqual([await signUps.claim(h1, mark), await signUps.cancel(h1)], ["busy", "busy"]);
+  assert.equal(await signUps.claim(h1, mark), "busy");
+  assert.deepEqual(await signUps.cancel(h1), { taken: "busy", draftIcon: null });
   assert.equal((await signUps.find(h2))?.claimed, false);
 
-  const changed = { email: "jiro@example.jp" };
+  const draftIcon = "a".repeat(43);
+  const changed = { email: "jiro@example.jp", draftIcon };
   await signUps.release(h1, changed, new Date(T0), expiresAt);
   assert.deepEqual(await signUps.find(h1), { claimed: false, done: false, data: changed, expiresAt });
   assert.equal(rows("verification", "identifier", "updatedAt").find(([i]) => i === `signup:${h1}`)?.[1], at(0));
-  assert.deepEqual([await signUps.cancel(h1), await signUps.cancel(h1)], ["done", "gone"]);
+  assert.deepEqual(await signUps.cancel(h1), { taken: "done", draftIcon }, "消した情報の一時画像も返す");
+  assert.deepEqual(await signUps.cancel(h1), { taken: "gone", draftIcon: null });
   assert.equal(await signUps.find(h1), null);
   assert.notEqual(await signUps.find(h2), null);
 });
@@ -449,7 +453,7 @@ test("新規登録を受け取った印: 済んだら done にし、続けられ
   await signUps.finish(h1);
   assert.deepEqual(await signUps.find(h1), { claimed: true, done: true, data: null, expiresAt: later });
   assert.equal((await signUps.find(h2))?.done, false);
-  assert.equal(await signUps.cancel(h1), "busy");
+  assert.equal((await signUps.cancel(h1)).taken, "busy");
   await signUps.discard(h2);
   assert.deepEqual(rows("verification", "identifier"), [[`signup-claimed:${h1}`]]);
 });
