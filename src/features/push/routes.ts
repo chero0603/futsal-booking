@@ -25,6 +25,6 @@ push.post("/push", async (c) => {
 push.post("/push/off", async (c) => {
   const s = await getSession(c);
   if (!s) return toLogin(c);
-  await c.var.store.pushDevices.remove(s.session.id);
+  await c.var.store.pushDevices.remove(s.session, await currentDeviceHash(c));
   return c.redirect(SETTING);
 });

@@ -243,15 +243,28 @@ test("ログインし直したスマホの設定は、新しいログインに�
   assert.deepEqual(devices(app), [[PHONE, "u1"]]);
 });
 
-test("本人確認が通った応答が届かず、前のログインのまま使っていても、受け取る設定は続く", async (t) => {
-  const { app, phone } = await leftBehind(t);
-  const name = "better-auth.session_token";
-  const login = phone.cookies.get(name) ?? assert.fail();
-  await askCode(t, phone);
-  assert.equal((await phone.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
-  phone.cookies.set(name, login);
-  await phone.post("/push/off");
-  assert.deepEqual(devices(app), [[TABLET, "u1"]], "前のログインの画面で、やめられる");
+test("本人確認かログインの応答が届かず、前のログインのまま使い続けても、届き続ける", async (t) => {
+  for (const [name, again] of [
+    [
+      "本人確認",
+      async (s: TestContext, app: App, phone: Tab) => {
+        await askCode(s, phone);
+        return phone.post("/reauth/email/verify", { otp: lastCode(app) });
+      },
+    ],
+    ["もう一度ログイン", (_: TestContext, app: App, phone: Tab) => signIn(app, phone)],
+  ] as const)
+    await t.test(name, async (s) => {
+      const { app, phone } = await leftBehind(s);
+      const login = phone.cookies.get("better-auth.session_token") ?? assert.fail();
+      assert.match((await again(s, app, phone)).location ?? "", /^\/(reauth\/done|mypage)$/);
+      phone.cookies.set("better-auth.session_token", login);
+      s.mock.timers.setTime(T0 + 30 * DAY);
+      await phone.get("/court");
+      s.mock.timers.setTime(T0 + 61 * DAY);
+      await cleanup(app.bindings.DB);
+      assert.deepEqual(devices(app), [[PHONE, "u1"]]);
+    });
 });
 
 /** スマホの前のログインに、設定がもう 1 つ残っているところ（ログインし直したときに移すようになる前からのもの） */

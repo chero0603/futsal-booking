@@ -1,6 +1,6 @@
 // ログイン中の会員と、重要操作の前の本人確認（docs/rules.md「10分ルール」）
 import { z } from "zod";
-import { cookieOptions, FRESH_AGE_SEC, INTENT_COOKIE, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
+import { cookieOptions, FRESH_AGE_SEC, isFresh, LOGIN_AGE_SEC } from "../domain/session.ts";
 import { addCookies } from "./auth-response.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
@@ -78,6 +78,7 @@ export const toLogin = (c: C) => c.redirect(withNext("/login", nextOf(c)));
 // 続きの操作（intent）で操作へ戻るのは本人確認の画面（src/features/reauth）だけだが、Cookie の形と戻り先の一覧は
 // 書く側の requireFresh（各機能から呼ぶ）と同じものでなければならないので、ここにまとめて置く
 
+const INTENT_COOKIE = "reauth_intent";
 const intentSchema = z.object({
   ret: z.string(),
   purpose: z.string(),

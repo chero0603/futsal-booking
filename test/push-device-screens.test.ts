@@ -113,7 +113,7 @@ test("ログインの Cookie だけが消えて、同じ会員がログインし
   const { app, tab } = await signedIn(t);
   await signIn(app, inApp(tab));
   await tab.post("/push", { token: TOKEN });
-  tab.cookies.delete("better-auth.session_token");
+  tab.cookies.delete(LOGIN);
   await signIn(app, tab);
   assert.match(sectionOf(await tab.get("/mypage")), /通知でも受け取っています。.* 通知を受け取るのをやめる$/);
   assert.equal((await tab.post("/push/off")).location, "/mypage#push");
@@ -121,15 +121,53 @@ test("ログインの Cookie だけが消えて、同じ会員がログインし
   assert.deepEqual(rows(app, "pushDevice", "token"), []);
 });
 
-test("ログインしたまま、開いたままだったログインの画面で、もう一度ログインしても、受け取っていることが分かり、やめられる", async (t) => {
+const LOGIN = "better-auth.session_token";
+/** 受け取る設定にしたスマホで、ログインしたまま、開いたままだったログインの画面で、もう一度ログインする。old は、前のログインの Cookie */
+async function signedInTwice(t: TestContext) {
   const { app, tab } = await signedIn(t);
   await signIn(app, inApp(tab));
   await tab.post("/push", { token: TOKEN });
+  const old = tab.cookies.get(LOGIN) ?? assert.fail();
   t.mock.timers.tick(2 * MINUTE);
   assert.equal((await signIn(app, tab)).location, "/mypage");
-  assert.equal(askOf(await tab.get("/mypage")), null);
-  await tab.post("/push/off");
-  assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  return { app, tab, old };
+}
+type Again = Awaited<ReturnType<typeof signedInTwice>>;
+/** 二度目のログインの後に起きること */
+const AFTER_AGAIN: Record<string, (at: Again, t: TestContext) => Promise<void>> = {
+  新しいログインで使う: async () => {},
+  "応答が届かず、前のログインのまま使う": async ({ tab, old }) => void tab.cookies.set(LOGIN, old),
+  "新しいログインの画面を開いた後に、前のログインの Cookie に戻る": async ({ tab, old }) => {
+    await tab.get("/mypage");
+    tab.cookies.set(LOGIN, old);
+  },
+  "本人確認を途中でやめて、さらに 2 回ログインする": async ({ app, tab }, t) => {
+    t.mock.timers.tick(10 * MINUTE);
+    assert.equal((await tab.get("/email/change")).location, "/reauth");
+    for (let i = 0; i < 2; i++) {
+      t.mock.timers.tick(2 * MINUTE);
+      await signIn(app, tab);
+      await tab.get("/court");
+    }
+  },
+};
+test("ログインしたまま、もう一度ログインしても、受け取っていることが分かり、やめられる", async (t) => {
+  for (const [name, after] of Object.entries(AFTER_AGAIN))
+    await t.test(name, async (s) => {
+      const at = await signedInTwice(s);
+      const { app, tab } = at;
+      await after(at, s);
+      assert.equal(askOf(await tab.get("/mypage")), null, "受け取っていると出る");
+      await tab.post("/sessions/revoke-others", { member: "u1" });
+      assert.deepEqual(rows(app, "pushDevice", "token"), [[TOKEN]], "ほかの端末をログアウトしても、このスマホには届く");
+      await tab.post("/push/off");
+      assert.deepEqual(rows(app, "pushDevice", "token"), []);
+    });
+  await t.test("前のログインで開いたマイページから、やめる", async (s) => {
+    const { app, tab } = await signedInTwice(s);
+    await tab.post("/push/off");
+    assert.deepEqual(rows(app, "pushDevice", "token"), []);
+  });
 });
 
 test("受け取っていると出るのは、本人が、いま使っているスマホで受け取っているときだけ。やめても、ほかのスマホと、ほかの会員の設定は残る", async (t) => {

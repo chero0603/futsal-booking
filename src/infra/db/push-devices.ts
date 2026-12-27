@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { changed } from "./rows.ts";
 
 // 予約のお知らせを、アプリの通知でも受け取るスマホ（pushDevice。docs/booking.md「スマホの通知」）。ログイン 1 つに、1 台
 export const pushDeviceStore = (db: D1Database) => ({
@@ -50,23 +51,34 @@ export const pushDeviceStore = (db: D1Database) => ({
   },
 
   /**
-   * 会員が、このスマホでログインし直したときに、前のログインに残っている、本人の設定（いちばん新しいもの）を、新しいログイン（to）に移す。
-   * 前のログインは、もう使わないので、残すと、期限が切れたときか「ほかの端末をログアウト」で、知らせずに届かなくなる。current（トークン）の
-   * ログインのものと、期限の切れたものは、移さない。新しいログインが先に消えていれば、何もしない
+   * このスマホの、本人の設定（いちばん新しいもの）を、ログイン to に移す。同じ会員がログインし直すと、設定は前のログインに付いたまま残り、
+   * 受け取っていると分からず、前のログインが終わったときに、知らせずに届かなくなるため。移したか、すでに to のものなら true。期限の切れた
+   * ものは移さない。
+   *
+   * ログインした時点では、新しい Cookie が端末に届くか分からないので、まだ使えるログイン（keep。トークン）のものは移さない。その分は、本人確認
+   * の後の sessions.replace か、いま使っているログインで設定を見せる画面（src/http/push.ts。keep は null）が移す
    */
-  follow: async (deviceIdHash: string, to: { id: string; userId: string }, current: string | null, now: Date) => {
+  follow: async (deviceIdHash: string, to: { id: string; userId: string }, keep: string | null, now: Date) =>
+    changed(
+      db
+        .prepare(
+          `UPDATE "pushDevice" SET "sessionId" = ?1
+           WHERE EXISTS (SELECT 1 FROM "session" WHERE "id" = ?1) AND "rowid" =
+           (SELECT max(d."rowid") FROM "pushDevice" d JOIN "session" s ON s."id" = d."sessionId"
+            WHERE d."deviceIdHash" = ?2 AND s."userId" = ?3 AND s."token" IS NOT ?4 AND s."expiresAt" > ?5)`,
+        )
+        .bind(to.id, deviceIdHash, to.userId, keep, now.toISOString()),
+    ),
+
+  /** このスマホで受け取るのをやめる。ログイン（of）のものと、同じスマホの、本人のほかのログインに残っているもの */
+  remove: async (of: { id: string; userId: string }, deviceIdHash: string | null) => {
     await db
       .prepare(
-        `UPDATE "pushDevice" SET "sessionId" = ?1 WHERE EXISTS (SELECT 1 FROM "session" WHERE "id" = ?1) AND "rowid" =
-         (SELECT max(d."rowid") FROM "pushDevice" d JOIN "session" s ON s."id" = d."sessionId"
-          WHERE d."deviceIdHash" = ?2 AND s."userId" = ?3 AND s."token" IS NOT ?4 AND s."expiresAt" > ?5)`,
+        `DELETE FROM "pushDevice" WHERE "sessionId" = ?1
+         OR ("deviceIdHash" = ?2 AND "sessionId" IN (SELECT "id" FROM "session" WHERE "userId" = ?3))`,
       )
-      .bind(to.id, deviceIdHash, to.userId, current, now.toISOString())
+      .bind(of.id, deviceIdHash, of.userId)
       .run();
-  },
-
-  remove: async (sessionId: string) => {
-    await db.prepare('DELETE FROM "pushDevice" WHERE "sessionId" = ?').bind(sessionId).run();
   },
 
   /** もう届かないスマホを、だれの設定からも外す */
