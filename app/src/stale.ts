@@ -1,20 +1,16 @@
-// 出ている画面の読み直し。ほかのタブで、予約・取り消し・ログインなどを終えた後と、日付が変わってからアプリに戻ったとき
+// 出ている画面の読み直しと、前の人の画面を残さないこと。ほかのタブで、予約・取り消し・ログインなどを終えた後と、日付が変わってからアプリに戻った
+// とき、ログインが切れるか、使う人が替わったとき
 /** at は、その時刻より前にサーバーに求めた画面が、古くなるもの。isLeaving は、本人でなくなったか（ログアウトなど） */
 export type Change = { at: number; isLeaving: boolean };
 
-/**
- * 送って、まだ済んでいないもの（at は、送った時刻）。from は、送ったときに開いていた画面で、page は、それを求めた時刻（結果の画面が出始め
- * たら、その画面のもの）。state は、どこまで進んだか
- * - opening: 結果の画面が出始めた
- * - loaded: それが読み終わった。済んだものは、その画面の知らせ（opened）で消えるので、残るのは、入力の誤りの画面のとき
- * - moved: そこから、直して送らずに、ほかの画面へ進んだ
- * - unknown: 結果の画面が読み終わる前に、ほかの画面へ進んだなどで、分からない
- */
-export type Sending = Change & {
-  from: string;
-  page: number;
-  state: "sent" | "opening" | "loaded" | "moved" | "unknown";
-};
+/** 画面を使っている人の印（src/http/opened-by.ts の appMarks）。1 つでも重なれば、同じ人。空なら、だれも本人を確かめていない */
+type Who = readonly string[];
+const isSame = (a: Who, b: Who) => a.some((mark) => b.includes(mark));
+/** いま使っている人と、それが分かった画面を、サーバーに求めた時刻 */
+let user: { who: Who; at: number } = { who: [], at: 0 };
+
+/** 開いた画面。who は、デプロイの前から開いていた画面なら、分からない（null）。isLoggingIn は、ログインの途中の画面か */
+type Shown = { startedAt: number; who: Who | null; isLoggingIn: boolean };
 
 /** 開いてあるタブ */
 export type Tab = {
@@ -25,13 +21,35 @@ export type Tab = {
   leftAt: number;
   /** 欄に打っている */
   isEditing: boolean;
+  /** 打ちかけたまま、ほかの画面へ進んだ。戻る履歴に、打ちかけの画面が残っている */
+  hasDraft: boolean;
   /** 送って、結果の画面を待っている */
   isWaiting: boolean;
   /** リンクなどで進もうとして、次の画面がまだ開いていない。at は進もうとした時刻、from は、そのとき出ていた画面の startedAt */
   going: { at: number; from: number } | null;
   /** 欄に打った回数と、ほかの画面へ進もうとした回数の合計 */
   uses: number;
+  /** 出ている画面の人と、それがログインの途中の画面か */
+  who: Who;
+  isLoggingIn: boolean;
+  /** 出ている画面と戻る履歴に残っている、本人を確かめた人 */
+  owner: Who;
 };
+/** 何も出していないタブ */
+export const newTab = (): Tab => ({ startedAt: 0, isEditing: false, uses: 0, ...EMPTY });
+/** 戻る履歴ごと画面を捨てたときに、忘れること。待っていた返事も、もう届かない */
+const EMPTY = {
+  changedAt: 0,
+  leftAt: 0,
+  hasDraft: false,
+  isWaiting: false,
+  going: null,
+  who: [],
+  isLoggingIn: false,
+  owner: [],
+} as const;
+export const emptied = (tab: Tab) => Object.assign(tab, EMPTY);
+
 const tabs = new Map<Tab, () => void>();
 
 /** タブを開いた。ほかのタブで何かを終えると、tab に時刻を入れて、hear を呼ぶ。タブが無くなるときに呼ぶものを返す */
@@ -64,37 +82,28 @@ export function resumed(tab: Tab, now: number) {
   if (tab.startedAt > 0) tab.changedAt = Math.max(tab.changedAt, midnight(now));
 }
 
-/** 画面 from から送った */
-export function sent(tab: Tab, from: string, isLeaving: boolean): Sending {
+/** 送った。返すのは、いまの時刻からの変化 */
+export function sent(tab: Tab, isLeaving: boolean): Change {
   tab.isWaiting = true;
-  const page = tab.startedAt;
-  return { at: Date.now(), isLeaving, from, page, state: page ? "sent" : "unknown" };
+  return { at: Date.now(), isLeaving };
 }
-/** 画面が出たときと、打つたびの知らせ（app/src/bridge.ts の TELL_EDITING）。送った後に出た別の画面が、送った結果 */
-export function appeared(tab: Tab, sending: Sending | null, startedAt: number, isEditing: boolean) {
-  if (sending?.state === "sent" && sending.page !== startedAt)
-    Object.assign(sending, { page: startedAt, state: "opening" });
+/** 画面が出たときと、打つたびの知らせ（app/src/bridge.ts の TELL_EDITING） */
+export function appeared(tab: Tab, startedAt: number, isEditing: boolean) {
+  // 打ったものを送った後の画面なら、もう打ちかけではない
+  if (tab.isEditing && !tab.isWaiting && tab.startedAt !== startedAt) tab.hasDraft = true;
   Object.assign(tab, { startedAt, isEditing });
   if (isEditing) tab.uses++;
 }
-/**
- * 画面が読み終わった。Android では、読み終わる前にほかの画面へ進んだときも届く。送った結果が出たら、入力の誤りの画面で直す内容が、それまでに
- * ほかのタブで終わったもののために、消えないようにする
- */
-export function loaded(tab: Tab, sending: Sending | null) {
-  if (sending?.state === "opening") sending.state = "loaded";
+/** 画面が読み終わった。送った結果が出たら、入力の誤りの画面で直す内容が、それまでにほかのタブで終わったもののために、消えないようにする */
+export function loaded(tab: Tab) {
   if (tab.isWaiting) Object.assign(tab, { isWaiting: false, changedAt: 0, going: null });
 }
-/** startedAt に求めた画面が、送った結果か。分からなければ、結果とみなす（本人でなくなったのを、見落とさないように） */
-export const isResult = ({ page, state }: Sending, startedAt: number) => state !== "moved" || page === startedAt;
 
 /** 次の画面を待つ長さ。届かなくても、いつまでも読み直せないことにならないように */
 const GOING_MS = 10_000;
 /** 画面 from から to へ進もうとした。「戻る」の先は、分からないので null。画面の中の # のリンクと、同じ画面の読み直しでは、待つ画面が無い */
-export function went(tab: Tab, sending: Sending | null, from: string, to: string | null) {
+export function went(tab: Tab, from: string, to: string | null) {
   tab.uses++;
-  if (sending?.state === "opening") sending.state = "unknown";
-  if (sending?.state === "loaded") sending.state = "moved";
   if (to?.split("#")[0] !== from.split("#")[0]) tab.going = { at: Date.now(), from: tab.startedAt };
 }
 /** 進もうとした先の画面を、待っているか。スマホの時計が戻っていたら、待っていないことにする */
@@ -131,6 +140,9 @@ export async function isReadyToRefresh(
   return (await isReachable()) && tab.uses === uses && isOld();
 }
 
+/** タブで見せないもの。back は、戻る履歴だけ、page は、出ている画面も */
+export type Hidden = "back" | "page" | null;
+
 /** タブを映しているもの（web.tsx） */
 type View = {
   /** いま見ているタブか */
@@ -139,26 +151,67 @@ type View = {
   isReachable: () => Promise<boolean>;
   /** 戻る履歴を残して、画面を読み直す */
   reload: () => void;
-  /** 戻る履歴ごと画面を捨てて、開き直す */
+  /** 戻る履歴ごと画面を捨てて、読み直すアドレスを開く */
   discard: () => void;
+  /** 戻る履歴ごと画面を捨てて、出ている画面と同じアドレスを開く（前の操作の知らせも、もう一度出す） */
+  restart: () => void;
+  hide: (hidden: Hidden) => void;
 };
+
+/** startedAt に求めた画面で、いま使っている人が分かった。返すのは、替わったか（だれもいないままのときも、替わったとみなす） */
+function met(who: Who, startedAt: number) {
+  // 前に求めた画面が、後から届いた。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
+  if (startedAt < user.at && user.at <= Date.now()) return false;
+  const isMoved = !isSame(user.who, who);
+  user = { who, at: startedAt };
+  return isMoved;
+}
 
 /**
  * タブの画面を、新しく保つ。見ていないタブは、次に開いたときに読み直す。本人でなくなったときだけは、見ていないタブも、サーバーに届くかに
  * よらず、すぐに捨てる。読み直すだけでは、iPhone で、画面の端からなぞって戻ると、前の人の画面の絵が見え、開いたタブにも、新しい画面が
  * 届くまで、前の人の画面が出るため
  */
-export function keepFresh(tab: Tab, { isSeen, reload, discard, ...view }: View) {
+export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ...view }: View) {
+  /** 戻る履歴ごと捨てて、開き直す */
+  const drop = (open: () => void) => {
+    emptied(tab);
+    open();
+  };
+  /**
+   * いま使っている人のものでない画面が、タブに残っていれば、見せない。返すのは、残っていたか。別の人になったら、捨てる。だれも本人を確かめて
+   * いない（ログインか、登録なしの確認が切れた）間は、同じ人がログインし直すと、打ちかけの画面に戻れるように、残したまま隠す
+   */
+  const guard = (isOpening: boolean) => {
+    if (!tab.owner.length || isSame(tab.owner, user.who)) {
+      hide(null);
+      return false;
+    }
+    if (user.who.length) drop(discard);
+    else if (!tab.who.length) {
+      // このタブで、ログイン画面か、だれでも開ける画面に進んだ。だれでも開ける画面では、「戻る」を使えるように、履歴を新しくする
+      if (tab.isLoggingIn || tab.hasDraft) hide("back");
+      else drop(restart);
+    } else if (!isSeen()) hide("page");
+    // 見ている間に、ほかのタブで分かった。欄に打っているなら、いまの人の画面なので、次に開いたときにする
+    else if (isOpening || !(tab.isEditing || view.isSending())) {
+      hide("page");
+      if (tab.hasDraft) reload();
+      else drop(discard);
+    }
+    return true;
+  };
   const refresh = async (isOpening: boolean) => {
+    if (!tab.leftAt && guard(isOpening)) return;
     const isTarget = () => tab.changedAt > 0 && (isSeen() || tab.leftAt > 0);
     // サーバーに届くかを待つ間に、ほかのタブへ移るか、もう一度開いて読み直していることがあるので、待った後にも見る
     if (!isTarget() || !(await isReadyToRefresh(tab, isOpening, view)) || !isTarget()) return;
-    const run = tab.leftAt > 0 ? discard : reload;
-    Object.assign(tab, { changedAt: 0, leftAt: 0 });
-    run();
+    if (tab.leftAt) return drop(discard);
+    tab.changedAt = 0;
+    reload();
   };
   return {
-    /** ほかのタブで、送ったものが終わった（watchChanges） */
+    /** ほかのタブで、送ったものが終わったか、使う人が替わった（watchChanges）。ほかのタブへ移った */
     heard: () => refresh(false),
     /** ほかのタブから移ってきた */
     opened: () => {
@@ -170,13 +223,25 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, ...view }: View) 
       resumed(tab, Date.now());
       return refresh(false);
     },
-    /** startedAt に求めた画面が開いた。進もうとした先の画面なら、待つ間に見送った読み直しを、もう一度決める */
-    arrived: async (startedAt: number) => {
-      if (!tab.going || !startedAt || tab.going.from === startedAt) return;
-      tab.going = null;
+    /**
+     * 画面が開いた。sending は、その前に送って、まだ済んでいなかったもの。本人を確かめた人の画面から送って、その人でなくなっていたら（退会か、
+     * ログインが切れていた）、ログアウトと同じにする。待つ間に見送った読み直しは、もう一度決める
+     */
+    arrived: async ({ startedAt, who, isLoggingIn }: Shown, sending: Change | null) => {
+      const isNew = tab.going !== null && startedAt > 0 && tab.going.from !== startedAt;
+      if (isNew) tab.going = null;
       // 打っているかの知らせは、これより後に届くことがある（Android）
-      if (tab.startedAt !== startedAt) Object.assign(tab, { startedAt, isEditing: false });
-      await refresh(false);
+      if (isNew && tab.startedAt !== startedAt) appeared(tab, startedAt, false);
+      const isGone = (person: Who) => who !== null && person.length > 0 && !isSame(person, who);
+      const isLeaving = sending !== null && (sending.isLeaving || isGone(tab.who));
+      const isMixed = who !== null && who.length > 0 && isGone(tab.owner);
+      const isMoved = who !== null && met(who, startedAt);
+      if (who) Object.assign(tab, { who, isLoggingIn, owner: who.length ? who : tab.owner });
+      // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
+      if (sending) changed(tab, { at: Math.max(sending.at, startedAt), isLeaving });
+      else if (isMoved) for (const hear of tabs.values()) hear();
+      if (isLeaving || isMixed) drop(restart);
+      else await refresh(false);
     },
   };
 }

@@ -10,9 +10,13 @@ function openTab(startedAt: number) {
     changedAt: 0,
     leftAt: 0,
     isEditing: false,
+    hasDraft: false,
     isWaiting: false,
     going: null,
     uses: 0,
+    who: [],
+    isLoggingIn: false,
+    owner: [],
   };
   watchChanges(tab, () => {});
   return tab;

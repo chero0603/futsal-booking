@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { addressToRefresh, answerPush, hasLeft, type Message, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
+import { addressToRefresh, answerPush, type Message, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
@@ -25,11 +25,12 @@ import { Button, Screen } from "./screen.tsx";
 import { appName, isReachable, readServer } from "./server.ts";
 import {
   appeared,
-  changed,
-  isResult,
+  type Change,
+  emptied,
+  type Hidden,
   keepFresh,
   loaded,
-  type Sending,
+  newTab,
   sent,
   type Tab,
   watchChanges,
@@ -46,27 +47,23 @@ const openOutside = (url: string) =>
 export function Web({ path }: { path: string }) {
   const { page = path, at } = useLocalSearchParams<{ page?: string; at?: string }>();
   /** 入力の誤りは、直して済むまで続く。通知を押して画面を作り直しても、忘れない */
-  const sending = useRef<Sending>(null);
+  const sending = useRef<Change>(null);
   return <Pages key={at} home={path} first={SERVER + page} sending={sending} />;
 }
 
-function Pages({ home, first, sending }: { home: string; first: string; sending: RefObject<Sending | null> }) {
+function Pages({ home, first, sending }: { home: string; first: string; sending: RefObject<Change | null> }) {
   const view = useRef<WebView<object>>(null);
   /** 開き直すときのアドレス（最後に開いた画面か、いま開こうとしている画面） */
   const page = useRef(first);
+  /** 最後に開いた画面の、開いたままのアドレス。前の操作の知らせ（?done=）が付いていることがある */
+  const address = useRef(first);
   /** 映しているもの。id を変えると、WebView を作り直して url を開く */
   const [shown, setShown] = useState({ id: 0, url: first });
   /** WebView を作り直した回数 */
   const remade = useRef(0);
-  const tab = useRef<Tab>({
-    startedAt: 0,
-    changedAt: 0,
-    leftAt: 0,
-    isEditing: false,
-    isWaiting: false,
-    going: null,
-    uses: 0,
-  });
+  const tab = useRef<Tab>(newTab());
+  /** ログインが切れた後の、前の人の画面 */
+  const [hidden, setHidden] = useState<Hidden>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
@@ -78,7 +75,8 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   const reopen = (url = page.current) => {
     page.current = url;
     remade.current++;
-    Object.assign(tab.current, { isWaiting: false, going: null });
+    emptied(tab.current);
+    setHidden(null);
     setCanGoBack(false);
     setShown(({ id }) => ({ id: id + 1, url }));
   };
@@ -116,12 +114,12 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           sending.current = null;
           reopen(addressToRefresh(page.current, SERVER));
         },
+        restart: () => reopen(address.current),
+        hide: setHidden,
       }),
     [sending, navigation],
   );
-  useEffect(() => {
-    if (isFocused) void fresh.opened();
-  }, [isFocused, fresh]);
+  useEffect(() => void (isFocused ? fresh.opened() : fresh.heard()), [isFocused, fresh]);
   useEffect(() => watchChanges(tab.current, () => void fresh.heard()), [fresh]);
   useEffect(() => {
     const listening = AppState.addEventListener("change", (state) => {
@@ -132,19 +130,20 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
 
   // Android の「戻る」。前の画面があるときだけ受け取り、無ければ「参加する」のタブに戻るか、アプリを閉じる（expo-router の動き）
   useEffect(() => {
-    if (!isFocused || !canGoBack) return;
+    if (!isFocused || !canGoBack || hidden) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      went(tab.current, sending.current, page.current, null);
+      went(tab.current, page.current, null);
       view.current?.goBack();
       return true;
     });
     return () => back.remove();
-  }, [isFocused, canGoBack, sending]);
+  }, [isFocused, canGoBack, hidden]);
 
   const [push] = useState(() =>
     answerPush({
       // WebView を作り直したら、同じ画面でも、渡す先はもう無い
       page: () => `${remade.current} ${page.current}`,
+      startedAt: () => tab.current.startedAt,
       isWaiting: () => tab.current.isWaiting,
       ask: askPushToken,
       reply: (token) => view.current?.injectJavaScript(pushReply(token)),
@@ -152,24 +151,19 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。"),
     }),
   );
-  const opened = ({ address, url, startedAt }: Extract<Message, { type: "opened" }>) => {
-    page.current = url;
-    push.opened();
-    void fresh.arrived(startedAt);
-    if (!sending.current) return;
-    const { at, from } = sending.current;
-    const isLeaving = sending.current.isLeaving || (isResult(sending.current, startedAt) && hasLeft(from, url));
+  const opened = (shown: Extract<Message, { type: "opened" }>) => {
+    page.current = shown.url;
+    address.current = shown.address;
+    push.opened(shown.startedAt);
+    const { current } = sending;
     sending.current = null;
-    // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
-    changed(tab.current, { at: Math.max(at, startedAt), isLeaving });
-    // このタブにも、前の人の画面へ戻る履歴を残さない。「退会しました」などの知らせは、もう一度出す
-    if (isLeaving) reopen(address);
+    void fresh.arrived(shown, current);
   };
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message);
-    if (message?.type === "editing") appeared(tab.current, sending.current, message.startedAt, message.isEditing);
-    if (message?.type === "sent") sending.current = sent(tab.current, page.current, message.isLeaving);
+    if (message?.type === "editing") appeared(tab.current, message.startedAt, message.isEditing);
+    if (message?.type === "sent") sending.current = sent(tab.current, message.isLeaving);
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
@@ -202,7 +196,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           // 画面の中の枠（Turnstile の確認）は、iPhone だけがここに届く
           if (isTopFrame === false) return true;
           if (isInside(url, SERVER)) {
-            went(tab.current, sending.current, page.current, url);
+            went(tab.current, page.current, url);
             return true;
           }
           // 断る返事を先に届ける。Android の WebView は、0.25 秒待って返事が無ければ、自分で開いてしまう
@@ -213,7 +207,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         injectedJavaScriptBeforeContentLoaded={TELL_EDITING}
         onMessage={receive}
         onLoad={() => setIsOffline(false)}
-        onLoadEnd={() => loaded(tab.current, sending.current)}
+        onLoadEnd={() => loaded(tab.current)}
         onError={(event) => {
           tab.current.going = null;
           if (shouldGoBack(event.nativeEvent, SERVER)) {
@@ -225,9 +219,9 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
           // 読み直しが終わる前に、店頭の QR を読む画面を開いていた
           setIsScanning(false);
         }}
-        // 通信できない画面の後ろに残るもの（Android では、英語の誤りの画面）は、読み上げない
-        importantForAccessibility={isOffline ? "no-hide-descendants" : "auto"}
-        accessibilityElementsHidden={isOffline}
+        // 通信できない画面の後ろに残るもの（Android では、英語の誤りの画面）と、前の人の画面は、読み上げない
+        importantForAccessibility={isOffline || hidden === "page" ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={isOffline || hidden === "page"}
         renderError={() => (
           <View style={StyleSheet.absoluteFill}>
             <Screen isSeen={isFocused} title="通信できません" text="電波の届く所で、もう一度読み込んでください。">
@@ -239,20 +233,23 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
         onRenderProcessGone={() => reopen()}
         onContentProcessDidTerminate={() => reopen()}
         startInLoadingState
-        renderLoading={() => <ActivityIndicator style={styles.loading} color="#111" />}
+        renderLoading={loading}
         setSupportMultipleWindows={false}
         geolocationEnabled
-        allowsBackForwardNavigationGestures
+        allowsBackForwardNavigationGestures={!hidden}
         allowsLinkPreview={false}
         overScrollMode="never"
         setBuiltInZoomControls={false}
         // この版の WebView は、指定しないと、iPhone で指を離した所で止まる
         decelerationRate={0.998}
       />
+      {hidden === "page" && !isOffline && loading()}
       {isScanning && <CheckinScanner server={SERVER} onRead={openCheckin} onClose={() => setIsScanning(false)} />}
     </KeyboardAvoidingView>
   );
 }
+
+const loading = () => <ActivityIndicator style={styles.loading} color="#111" />;
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: "#f4f4f4" },
