@@ -160,6 +160,10 @@ test("割合は整数にする。稼働率は、使った分を、休業を除�
   assert.deepEqual([rounded(616, 1000), rounded(574, 1000), rounded(57, 200)], [62, 57, 29]);
 });
 
+test("1 日だけの期間でも、数字を出す", () => {
+  assert.deepEqual(shown(FULL, { span: days("2026-12-14", "2026-12-14") }), shown(FULL));
+});
+
 test("数が 0 でも、数えられたものは 0 と出す", () => {
   const counts = {
     hours: [row("open", MONDAY, { 10: 60 })],
@@ -306,12 +310,23 @@ test("埋まり具合が 50% に届かなければ、空いている時間より
   assert.equal(events(495).label, "この時間でイベントを作る");
 });
 
+test("イベントが無い期間でも、1 日だけの期間でも、空いている時間を案内する", () => {
+  assert.equal(advice(monday(0, 0, 0, 0), { counts: { events: null } }).label, "この時間でイベントを作る");
+  const span = days("2026-12-14", "2026-12-14");
+  assert.equal(advice(monday(0, 0, 0, 0), { period: "days", span }).label, "この時間でイベントを作る");
+});
+
 test("いちばん空いている、続いた 2 時間を選び、その曜日と時間を入れて、イベントを作る画面へ進む", () => {
   assert.deepEqual(advice(monday(90, 20, 10, 60)), {
     text: "月曜の 11〜13 時が、いちばん空いています（稼働率 15%）。",
     label: "この時間でイベントを作る",
     to: "/events/new?date=2026-12-28&start=660&end=780",
   });
+  const days = [30, 10, 20].flatMap((used, i) => [
+    row("open", 1 + i, { 19: 100, 20: 100 }),
+    row("used", 1 + i, { 19: used, 20: used }),
+  ]);
+  assert.match(advice(days).text, /^火曜の 19〜21 時が、いちばん空いています（稼働率 10%）。$/);
   // 2 時間の合計で比べる。境は、画面に出す整数で決める（49.5% は 50%）
   assert.match(advice(monday(49, 49, 100, 100)).text, /^月曜の 10〜12 時が.*（稼働率 49%）。$/);
   assert.equal(advice(monday(50, 49, 100, 100)).label, "台帳を見る");
@@ -322,6 +337,10 @@ test("同じ稼働率なら、空きの多い・遅い・月曜に近い所を�
   const open = (weekday: number, from: number, minutes = 60) =>
     row("open", weekday, { [from]: minutes, [from + 1]: minutes });
   assert.match(textOf([open(MONDAY, 10), open(FRIDAY, 10, 120)]), /^金曜の 10〜12 時/, "2 面の空き");
+  // どちらも、画面では 10%。空きは、月曜が 896 分、金曜が 902 分
+  const near = [open(MONDAY, 10, 500), open(FRIDAY, 10, 499)];
+  const used = [row("used", MONDAY, { 10: 52, 11: 52 }), row("used", FRIDAY, { 10: 48, 11: 48 })];
+  assert.match(textOf([...near, ...used]), /^金曜の 10〜12 時が、いちばん空いています（稼働率 10%）。$/);
   assert.match(textOf([open(MONDAY, 10), open(FRIDAY, 19)]), /^金曜の 19〜21 時/, "遅い時刻");
   assert.match(textOf([open(0, 19), open(FRIDAY, 19), open(2, 19)]), /^火曜の 19〜21 時/, "月曜に近い日");
 });
@@ -351,6 +370,11 @@ test("いちばん空いていても、いまの料金表で 2 時間続けて�
   assert.equal(to([court(9.5, 23)]), "/events/new?date=2026-12-28&start=600&end=720", "9:30 に開く日の 9 時");
   assert.equal(to([court(10, 23, [5])]), "/events/new?date=2026-12-25&start=1140&end=1260", "もう貸していない曜日");
   assert.equal(to([court(10, 11), court(11, 12)]), "/schedule", "1 つのコートで、続けて借りられない");
+  assert.equal(
+    to([court(10, 11), court(9, 23)]),
+    "/events/new?date=2026-12-28&start=540&end=660",
+    "どれか 1 つのコート",
+  );
   assert.equal(to([court(19, 20.5)]), "/schedule", "2 時間めの途中で閉まる");
   assert.equal(to([{ rates: [] }]), "/schedule", "隠したコート");
   // 続いた 2 つの料金は、1 つの営業時間

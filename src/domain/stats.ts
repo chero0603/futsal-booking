@@ -44,8 +44,7 @@ function wholeOf(preset: Preset, today: string): Span {
 export function spansOf(asked: Preset | Span, now: Date): Spans {
   const today = dateOf(now);
   const whole = typeof asked === "string" ? wholeOf(asked, today) : asked;
-  const yesterday = addDays(today, -1);
-  const last = whole.last < yesterday ? whole.last : yesterday;
+  const last = whole.last < today ? whole.last : addDays(today, -1);
   const back = (date: string) => addDays(date, -daysIn(whole));
   return { now: { first: whole.first, last }, before: { first: back(whole.first), last: back(last) } };
 }
@@ -148,7 +147,8 @@ export const figureText = (value: number, unit: Unit) => UNITS[unit].text(value)
 export function comparedText(value: number, before: Figure, unit: Unit) {
   if (before.value === null) return "前の期間は、まだ出せません";
   const gap = value - before.value;
-  const gapText = gap ? `${gap > 0 ? "+" : ""}${UNITS[unit].gap(gap)}` : "同じ";
+  const text = UNITS[unit].gap(gap);
+  const gapText = gap > 0 ? `+${text}` : gap < 0 ? text : "同じ";
   return `前の期間は ${figureText(before.value, unit)}（${gapText}）`;
 }
 
@@ -190,14 +190,14 @@ type Lent = { rates: CourtRate[] };
 /** 続いた 2 時間のうち、半分より多く空いている所を、空いている順に。同じなら、空きの分が多い・遅い・月曜に近い順 */
 const emptySlots = (hours: HourCount[]) =>
   WEEKDAYS.flatMap((day, i) =>
-    HOURS.slice(0, -1).flatMap((hour) => {
+    HOURS.map((hour) => {
       const [a, b] = [minutesAt(hours, day, hour), minutesAt(hours, day, hour + 1)];
-      if (!a.open || !b.open) return [];
       const [used, open] = [a.used + b.used, a.open + b.open];
-      return [{ day, label: DAY_LABELS[i], hour, percent: rateOf(used, open), free: open - used }];
+      const isOpen = Boolean(a.open && b.open);
+      return { day, label: DAY_LABELS[i], hour, isOpen, percent: rateOf(used, open), free: open - used };
     }),
   )
-    .filter(({ percent }) => percent < HALF)
+    .filter(({ isOpen, percent }) => isOpen && percent < HALF)
     .sort((a, b) => a.percent - b.percent || b.free - a.free || b.hour - a.hour);
 
 /** 明日からの 7 日のうち、その曜日の日 */
