@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
 import type { App } from "./app.ts";
+import { beforeBatch } from "./d1.ts";
 import { make } from "./events.ts";
 import {
   addMember,
@@ -16,6 +17,7 @@ import {
   rows,
   screen,
   signedInStaff,
+  signIn,
   staffTab,
   type Tab,
 } from "./flows.ts";
@@ -32,7 +34,7 @@ import {
   unescape,
   type Values,
 } from "./importing.ts";
-import { addCourts, beforeWrite, book, h, names, NOW, opened, plain, send as enter, TOP } from "./ledger.ts";
+import { addCourts, book, h, names, NOW, opened, plain, send as enter, TOP } from "./ledger.ts";
 
 const BOOKINGS = `${TOP}/import/bookings`;
 const CLOSURES = `${TOP}/import/closures`;
@@ -335,6 +337,11 @@ test("料金の種類の列が無ければ、どの予約にも使う種類を 1
   assert.deepEqual(asked(noCourt.text)[label]?.options, ["選んでください", "Aコート", "Bコート", "A＋B"]);
   const wrong = await sendBookings(tab, noCourt, "check");
   assert.deepEqual(screen(wrong).errors, { "court-": "コートを選んでください。" });
+
+  const neither = await named(tab, BOOKINGS, "利用日\t利用時間\t名前\t電話\n2027/1/5\t10:00〜12:00\t山田\t09000000001");
+  const half = await sendBookings(tab, neither, "check", { "court-": "B" });
+  assert.deepEqual(screen(half).errors, { "kind-": "料金の種類を選んでください。" });
+  assert.equal(sentOf(half.text)["court-"], "B");
 });
 
 test("コートと料金の種類が 1 つだけなら、表に無くても、はじめから選んである。種類は聞かない", async (t) => {
@@ -387,7 +394,8 @@ test("コートか料金の無い施設では、先に足すように案内す�
     );
     assert.match(page.text, /<a class="btn" href="\/staff\/t\/t1\/settings\/courts">/);
     assert.doesNotMatch(page.text, /<textarea/);
-    assert.equal((await keeps(app, () => tab.post(path, { do: "columns", text: tableOf({}) }))).status, 200);
+    const sent = await keeps(app, () => tab.post(path, { do: "columns", text: tableOf({}) }));
+    assert.equal(screen(sent).heading, screen(page).heading, "開いたままの画面から送っても、案内だけ");
   }
   addCourts(app);
   app.db.exec(`DELETE FROM "courtRate"`);
@@ -497,6 +505,14 @@ test("予約の表を取り込むと、台帳に出る。確認の画面に、�
   const more = await sendBookings(tab, done, "run", { "7-start": "17:00", "7-end": "19:00" });
   assert.deepEqual([sums(more.text)["added"], sums(more.text)["bad"]], [4, 3]);
   assert.equal(runOf(more.text), runOf(done.text));
+});
+
+test("料金に 0 と書いてある予約は、料金表の金額にせず、0 円で入る", async (t) => {
+  const { app, tab } = await manager(t);
+  const confirm = await confirmed(tab, BOOKINGS, tableOf({ price: "0" }));
+  assert.match(listed(confirm.text, "fresh").join(), /　0円　/);
+  await sendBookings(tab, confirm, "run", AGREED);
+  assert.deepEqual(rows(app, "booking", "price"), [[0]]);
 });
 
 test("チーム名を表に出さない施設では、チーム名がスケジュール表に出るとは書かない", async (t) => {
@@ -642,13 +658,19 @@ test("もう終わった行は、直す欄を出さず、数と一覧だけを�
 test("確かめた後に枠が埋まったら、その行だけが、相手を出して残る。ほかは入る", async (t) => {
   const { app, tab } = await manager(t);
   const confirm = await confirmed(tab, BOOKINGS, tableOf({}, { date: "2027/1/6" }));
-  beforeWrite(app, () => book(tab, { date: "2027-01-05", name: "先の人" }));
+  // 空きを調べて、入れる直前に
+  beforeBatch(app, 'INSERT INTO "importRun"', () => book(tab, { date: "2027-01-05", name: "先の人" }));
   const done = await sendBookings(tab, confirm, "run", AGREED);
   assert.deepEqual(sums(done.text), { total: 2, added: 1, restored: 1, bad: 1 });
-  assert.deepEqual(screen(done).errors, {
-    "2-start": "2 行目：ほかの予約（Aコート 19:00〜21:00）と、時間が重なっています。",
-  });
+  const error = { "2-start": "2 行目：ほかの予約（Aコート 19:00〜21:00）と、時間が重なっています。" };
+  assert.deepEqual(screen(done).errors, error);
   assert.equal(rows(app, "booking").length, 2);
+
+  const days = await confirmed(tab, CLOSURES, `${CLOSED}2027/1/7\t\t\tAコート\t\n2027/1/8\t\t\tAコート\t`);
+  beforeBatch(app, 'INSERT INTO "importRun"', () => book(tab, { date: "2027-01-08", name: "先の人" }));
+  const closed = await sendClosures(tab, days, "run");
+  assert.deepEqual(sums(closed.text), { total: 2, added: 1, bad: 1 });
+  assert.match(screen(closed).errors["3-start"] ?? "", /^3 行目：ほかの予約（Aコート 19:00〜21:00）と、/);
 });
 
 test("前の日のお知らせは、はじめは送らない。印を付けて取り込んだときだけ、送る予約になる。確認のメールは、どちらでも送らない", async (t) => {
@@ -734,6 +756,10 @@ test("取り込んだ後に、コートを選び直して同じ表をもう一�
   const other = await sendBookings(tab, page, "check", { ...picks(page, { "表の「Aコート」": "B" }), earlier });
   assert.deepEqual(sums(other.text), { total: 2, fresh: 0, known: 2, changed: 2, bad: 0 });
   assert.match(main(other.text), /前に取り込んだときと内容の違う予約は、前の内容のままです。/);
+  // もう終わった日時に直した行は、入れないので、内容の違うものにも数えない
+  const past = await named(tab, BOOKINGS, tableOf({ date: "2026/12/1" }, { date: "2027/1/6" }));
+  const over = await sendBookings(tab, past, "check", { earlier });
+  assert.deepEqual(sums(over.text), { total: 2, fresh: 0, known: 2, bad: 0 });
   await tab.post(runOf(done.text));
   const again = await sendBookings(tab, other, "run", { ...AGREED, earlier });
   assert.deepEqual(sums(again.text), { total: 2, added: 2, restored: 2, bad: 0 });
@@ -858,6 +884,8 @@ test("ログインから 10 分を過ぎて送っても、合わせた名前と�
   const { app, tab } = await manager(t);
   const page = await named(tab, BOOKINGS, tableOf({ court: "全面" }));
   t.mock.timers.tick(10 * MINUTE + 1000);
+  for (const path of [BOOKINGS, CLOSURES])
+    assert.equal((await tab.get(path)).location, `/staff/login?next=${path}`, "同じ種類の画面に戻る");
   const stale = await keeps(app, () => sendBookings(tab, page, "check", picks(page, { "表の「全面」": "AB" })));
   assert.deepEqual([stale.status, screen(stale).heading], [403, "もう一度、本人の確認をしてください"]);
   const other = await staffTab(app, OWNER);
@@ -896,4 +924,7 @@ test("会員のお客さんの、取り込んだ予約は、本人の予約の�
   const confirm = await confirmed(tab, BOOKINGS, tableOf({ email: "taro@example.jp" }));
   await sendBookings(tab, confirm, "run", AGREED);
   assert.deepEqual(rows(app, "booking", "customerId"), [["mine"]]);
+  const mine = app.browser();
+  await signIn(app, mine);
+  assert.match(plain((await mine.get("/reservations")).text), /1月5日（火） 19:00〜21:00/);
 });

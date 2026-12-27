@@ -92,16 +92,15 @@ function checker(place: ReturnType<typeof placeOf>) {
     return { row, span, isOver, errors, shows: [], use: { entry, on: court.on, where: court.where } };
   };
 }
-/** 入っている休業（面ごとに直してあれば、いくつか）が、送られた内容と同じか */
-const isSame = ({ entry, on }: Use<Closure>, [own, ...others]: Own[]) =>
-  !others.length &&
+/** 入っている休業が、送られた内容と同じか。面ごとに直して、いくつかに分かれていれば、面の数が合わない */
+const isSame = ({ entry, on }: Use<Closure>, [own]: Own[]) =>
   own?.note === entry.note &&
   +own.startAt === +entry.startAt &&
   +own.endAt === +entry.endAt &&
   own.courtIds.length === on.length &&
   own.courtIds.every((id) => on.includes(id));
 
-const choicesIn = (o: OpenedFacility) => [...o.facility.courts.filter(({ hidden }) => !hidden), ALL];
+const choicesIn = (o: OpenedFacility) => [...placeOf(o).courts, ALL];
 
 export const closures: SheetOf<Row> = {
   path: "closures",

@@ -113,8 +113,8 @@ type Picker = (courtId: string) => { on: string[]; where: string } | null;
 export function tableClash<E extends Entry>(seen: string, pick: Picker, words: Words) {
   const before = seen.split("\n").flatMap((line) => {
     const [n = "", start = "", end = "", courtId = ""] = line.split("\t");
-    const [startAt, endAt, court] = [new Date(start), new Date(end), pick(courtId)];
-    return court && startAt < endAt ? [{ n, startAt, endAt, ...court }] : [];
+    const court = pick(courtId);
+    return court ? [{ n, startAt: new Date(start), endAt: new Date(end), ...court }] : [];
   });
   const clashOf = clashFinder<Entry & { on: string[]; where: string }>(before);
   return ({ entry: { n, startAt, endAt }, on, where }: Use<E>) => {
