@@ -272,16 +272,26 @@ const base64url = (v: object) =>
     .replace(/=+$/, "");
 export const idToken = (profile: object) => `${base64url({ alg: "none" })}.${base64url(profile)}.x`;
 
+/** コードをトークンに替える所（url）ごとに、LINE・Google が ID トークンに入れる、発行者・宛先（test/app.ts の設定）・期限 */
+export function claimsFrom(input: RequestInfo | URL) {
+  const url = input instanceof Request ? input.url : String(input);
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  if (url === "https://api.line.me/oauth2/v2.1/token") return { iss: "https://access.line.me", aud: "line-id", exp };
+  if (url === "https://oauth2.googleapis.com/token")
+    return { iss: "https://accounts.google.com", aud: "google-id", exp };
+  return assert.fail(`トークンに替える所ではない: ${url}`);
+}
+
 /** LINE・Google が、この人だと返すようにする */
 export const answerAs = (t: TestContext, profile: object) =>
-  t.mock.method(globalThis, "fetch", async () =>
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) =>
     Response.json({
       access_token: "access-token",
       refresh_token: "refresh-token",
       token_type: "Bearer",
       expires_in: 3600,
       refresh_token_expires_in: 7200,
-      id_token: idToken(profile),
+      id_token: idToken({ ...claimsFrom(input), ...profile }),
     }),
   );
 

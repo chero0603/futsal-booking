@@ -6,6 +6,7 @@ import { type App, startApp } from "./app.ts";
 import {
   addAccount,
   addMember,
+  claimsFrom,
   comeBack,
   idToken,
   lastCode,
@@ -51,7 +52,8 @@ function answerWith(t: TestContext, profile: object, image: (r: ImageRequest) =>
       images.push(request);
       return image(request);
     }
-    return Response.json({ access_token: "at", token_type: "Bearer", expires_in: 3600, id_token: idToken(profile) });
+    const id_token = idToken({ ...claimsFrom(input), ...profile });
+    return Response.json({ access_token: "at", token_type: "Bearer", expires_in: 3600, id_token });
   });
   return images;
 }

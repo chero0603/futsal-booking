@@ -365,18 +365,18 @@ await step("会員は、メール・LINE・Google・顔や指紋のどれでロ�
   await page.waitForURL(B + BOOK);
   await context.close();
 
-  // LINE・Google の画面はここでは開けないので、相手に送り出すときに、戻り先として枠を覚えることと、はじめての人が
-  // 会員登録を経て枠に戻ることを確かめる（相手から戻る所は test/login-next.test.ts）
+  // LINE・Google の画面はここでは開けないので、相手の画面でやめて戻っても、枠を覚えていることと、はじめての人が、会員登録を経て枠に
+  // 戻ることを確かめる（同意して戻る所は test/login-next.test.ts）
+  const loginFor = `/login?${nextOf(BOOK)}`;
   for (const provider of ["line", "google"]) {
     const visitor = new Client(UA.iphone);
     const sent = await visitor.post(`/login/${provider}?${nextOf(BOOK)}`);
     const state = new URL(sent.location).searchParams.get("state");
-    const { value } = one(`SELECT "value" FROM "verification" WHERE "value" LIKE '%' || ? || '%'`, state);
-    const saved = JSON.parse(value);
-    assert.deepEqual([saved.callbackURL, saved.errorURL], [BOOK, `/login?${nextOf(BOOK)}`]);
+    const quit = await visitor.get(`/api/auth/callback/${provider}?error=access_denied&state=${state}`);
+    assert.equal(quit.location, `${loginFor}&error=access_denied`);
     const address = `irie-${provider}@example.com`;
     plantSignUp(visitor, { account: { providerId: provider, accountId: `irie-${provider}` } });
-    const back = await visitor.get(`${saved.errorURL}&error=SIGNUP_REQUIRED`);
+    const back = await visitor.get(`${loginFor}&error=SIGNUP_REQUIRED`);
     assert.equal(back.location, "/signup");
     resetThrottle();
     const since = log.length;
