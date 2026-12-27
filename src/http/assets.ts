@@ -25,7 +25,7 @@ export const assets = new Hono();
 
 /**
  * /assets/<名前> で配信する中身。入力欄の検査（form.js）は field-rules.js の規則を、アイコンの切り抜き（icon.js）は icon-rules.js の規則を、
- * 名簿の取り込み（import.js）は import-rules.js の規則を使う
+ * 表の取り込み（import.js）は import-rules.js の規則を使う
  */
 const SOURCES = {
   "app.css": CSS,
