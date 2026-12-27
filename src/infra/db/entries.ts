@@ -2,7 +2,7 @@
 // 本人が見る申し込みは own-bookings.ts、イベントの中止は events.ts
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import { BOOKING_STATUSES, newCode } from "../../domain/booking.ts";
+import { BOOKING_STATUSES, newCode, sourceOf } from "../../domain/booking.ts";
 import type { Notice } from "../../domain/booking-mail.ts";
 import type { CancelFee } from "../../domain/cancel-fee.ts";
 import { ARRIVED_BY } from "../../domain/checkin.ts";
@@ -75,13 +75,14 @@ const insertEntry = (
   tenantId: string,
   v: NewEntry,
   { id, code }: { id: string; code: string },
+  actor: Actor,
   now: Date,
 ) =>
   db
     .prepare(
       `INSERT INTO "eventEntry" ("tenantId", "customerId", "eventId", "id", "counts", "people", "price", "fees", "code",
-         "createdAt")
-       SELECT ?1, ${SAME_CUSTOMER}, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14 WHERE changes() > 0`,
+         "createdAt", "source")
+       SELECT ?1, ${SAME_CUSTOMER}, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15 WHERE changes() > 0`,
     )
     .bind(
       ...customerKey(tenantId, v.customer),
@@ -93,6 +94,7 @@ const insertEntry = (
       JSON.stringify(v.fees),
       code,
       now.toISOString(),
+      sourceOf(actor.type),
     );
 
 /** イベントに、待っている人がいるか */
@@ -116,7 +118,14 @@ export const cancelEntry = (
   now: Date,
   when = ACTIVE,
 ) => [
-  updateUnchanged(db, "eventEntry", tenantId, before, { status: "canceled", cancelFee: fee }, when),
+  updateUnchanged(
+    db,
+    "eventEntry",
+    tenantId,
+    before,
+    { status: "canceled", cancelFee: fee, canceled: { at: now, actor } },
+    when,
+  ),
   recordIfChanged(db, "entry.cancel", actor, before.id, now, { detail }),
   ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
   ...(opened?.by ? [takeTurnIfChanged(db, before.eventId, opened.by, now, HAS_WAITS, [tenantId, before.eventId])] : []),
@@ -142,7 +151,7 @@ export const entryStore = (db: D1Database) => ({
       const asked = [id, startAt.toISOString(), endAt.toISOString(), JSON.stringify(courtIds), peopleOf(v.counts)];
       const saved = await db.batch([
         saveCustomer(db, tenantId, v.customer, now, CAN_ENTER, asked),
-        insertEntry(db, tenantId, v, row, now),
+        insertEntry(db, tenantId, v, row, actor, now),
         recordIfChanged(db, "entry.create", actor, row.id, now, { detail }),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
       ]);
