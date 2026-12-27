@@ -60,14 +60,17 @@ const KEPT = `((p."name" <> '' AND (p."asImported" = 0 OR p."emailUsed" = 1)) OR
   .map((table) => `EXISTS (SELECT 1 FROM "${table}" v WHERE v."customerId" = p."id" AND v."tenantId" = p."tenantId")`)
   .join(" OR ")})`;
 
-/** 取り込んだときのままの予約か（直す・受付・来なかった・取り消しのどれでも、版が進む）。回を取り消すと、取り消すもの */
-export const AS_BOOKED = '"version" = 1';
+/**
+ * 取り込んだときのままの予約か。回を取り消すと、取り消すもの。直す・受付・来なかった・取り消しのどれでも、版が進む。チーム名を出すか
+ * 出さないかを変えたときは、版は進まず、asImported が 0 になる（bookings.ts の showName）
+ */
+export const AS_BOOKED = '("version" = 1 AND "asImported")';
 /** 回 run で入れた休業の行（ID が「回-行目-面」のもの）か。直した休業も、同じ ID で残る（court-uses.ts の move） */
 export const closuresOf = (run: string, id = '"id"') => `${id} > ${run} || '-' AND ${id} < ${run} || '.'`;
 /** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか。取り消した予約は、どちらにも数えない */
 const countOf = (isKept: boolean) => `CASE i."kind"
   WHEN 'bookings' THEN (SELECT count(*) FROM "booking"
-    WHERE "importId" = i."id" AND "status" <> 'canceled'${isKept ? ` AND NOT (${AS_BOOKED})` : ""})
+    WHERE "importId" = i."id" AND "status" <> 'canceled'${isKept ? ` AND NOT ${AS_BOOKED}` : ""})
   WHEN 'closures' THEN (SELECT count(*) FROM "courtUse"
     WHERE ${closuresOf('i."id"')}${isKept ? ' AND "importId" IS NULL' : ""})
   ELSE (SELECT count(*) FROM "customer" p WHERE p."importId" = i."id"${isKept ? ` AND ${KEPT}` : ""}) END`;
