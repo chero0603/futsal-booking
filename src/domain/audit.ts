@@ -47,7 +47,7 @@ const TARGET_TYPES = {
   // 開くのは、イベントの画面の、名簿のその行（ID は「イベントの ID#e-申し込みの ID」。infra/db/audit-log.ts の ofTenant）
   entry: { label: "イベントの申し込み", path: "/events/" },
   customer: { label: "お客さん", path: "/customers/" },
-  import: { label: "名簿の取り込み", path: "/import/runs/" },
+  import: { label: "取り込み", path: "/import/runs/" },
 } as const satisfies Record<string, { label: string; path: string | null }>;
 export type TargetType = keyof typeof TARGET_TYPES;
 export const isTargetType = (type: string): type is TargetType => Object.hasOwn(TARGET_TYPES, type);
@@ -93,6 +93,10 @@ export const AUDIT_ACTIONS = {
   "customer.export": { label: "お客さんを CSV に書き出す", target: "tenant" },
   "customer.import": { label: "お客さんの名簿を取り込む", target: "import" },
   "customer.cancel_import": { label: "名簿の取り込みを取り消し", target: "import" },
+  "booking.import": { label: "予約を取り込む", target: "import" },
+  "booking.cancel_import": { label: "予約の取り込みを取り消し", target: "import" },
+  "closure.import": { label: "休業を取り込む", target: "import" },
+  "closure.cancel_import": { label: "休業の取り込みを取り消し", target: "import" },
   "closure.create": { label: "休業を入れる", target: "tenant" },
   "closure.change": { label: "休業を変更", target: "tenant" },
   "closure.remove": { label: "休業をやめる", target: "tenant" },
