@@ -94,13 +94,10 @@ const contactOf = (words: string) => [...ownOf(words), heading(`[おご]?(連絡
 const FULL_NAME = ownOf("氏名|姓名|fullname");
 const NAME = [heading(`${WHO}(名|名前|name)`), heading("お?(名前|name)")];
 /** 姓の列の見出しの終わりと、対になる名の列の見出しの終わり */
-const FAMILY_NAMES: [family: string, given: string[]][] = [
-  ["姓", ["名"]],
-  ["氏", ["名"]],
-  ["苗字", ["名", "名前"]],
-  ["名字", ["名", "名前"]],
-  ["lastname", ["firstname", "givenname"]],
-  ["familyname", ["firstname", "givenname"]],
+const FAMILY_NAMES = [
+  { family: ["姓", "氏"], given: ["名"] },
+  { family: ["苗字", "名字"], given: ["名", "名前"] },
+  { family: ["lastname", "familyname"], given: ["firstname", "givenname"] },
 ];
 /** 姓の列の見出しの始まり */
 const FAMILY_OWNER = new RegExp(`^(${WHO}|お?名前|氏名)?$`);
@@ -124,9 +121,10 @@ const plainHeading = (text: string) =>
 
 /** 姓の列なら、同じ書き方で対になる名の列の見出し（姓と名、お客様姓とお客様名、苗字と名前など） */
 function givenNamesFor(text: string) {
-  for (const [family, given] of FAMILY_NAMES) {
-    const owner = text.slice(0, -family.length);
-    if (text.endsWith(family) && FAMILY_OWNER.test(owner)) return given.map((name) => owner + name);
+  for (const { family, given } of FAMILY_NAMES) {
+    const end = family.find((name) => text.endsWith(name));
+    const owner = text.slice(0, -(end?.length ?? 0));
+    if (end && FAMILY_OWNER.test(owner)) return given.map((name) => owner + name);
   }
   return null;
 }
