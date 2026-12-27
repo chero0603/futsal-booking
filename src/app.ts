@@ -22,6 +22,7 @@ import { imports } from "./features/import/routes.ts";
 import { ledger } from "./features/ledger/routes.ts";
 import { link } from "./features/link/routes.ts";
 import { login } from "./features/login/routes.ts";
+import { more } from "./features/more/routes.ts";
 import { mypage } from "./features/mypage/routes.ts";
 import { passkeys } from "./features/passkeys/routes.ts";
 import { push } from "./features/push/routes.ts";
@@ -145,6 +146,7 @@ for (const feature of [
   events,
   customers,
   imports,
+  more,
 ]) {
   site.route("/", feature);
 }

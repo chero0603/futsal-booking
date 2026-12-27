@@ -57,7 +57,8 @@ await step("スタッフは、「今日」から名簿を開き、来た人を�
     addEntry(NOW, 1, { name: "来ない 人", phone: "09077770012", price: 1500 }),
   ].map((id) => ({ id }));
   await page.goto(TOP);
-  assert.deepEqual(await rows(".visits"), ["0:00〜24:00 Bコート 今日の個サル 3 / 15人 受付終了 名簿"]);
+  const event = "0:00〜24:00 Bコート 今日の個サル 3 / 15人 受付終了 名簿";
+  assert.deepEqual(await rows(".visits"), [`${event} 来た人の受付が、まだ 2 件`]);
   await page.getByRole("link", { name: "名簿" }).click();
   await page.waitForURL(`${LIST}/${NOW}#roster`);
   assert.match(

@@ -347,7 +347,7 @@ test("残りが 14 日を切った担当者がいると、代表者と管理者�
   named(app, "s2", "佐藤 次郎");
   addStaff(app, "s3", "admin@example.jp", "t1", "admin");
   const notice = async (tab: Tab) =>
-    /<p class="alert">(使い続けるかの確認.*?)<a href="([^"]*)">/s.exec((await tab.get(TENANT)).text)?.slice(1);
+    /<div>(使い続けるかの確認.*?)<\/div>\s*<a [^>]*href="([^"]*)">/s.exec((await tab.get(TENANT)).text)?.slice(1);
   assert.equal(await notice(await after(76)), undefined, "あと 14 日");
   const expected = [`使い続けるかの確認が要るスタッフがいます：佐藤 次郎（あと13日）。`, STAFFING];
   assert.deepEqual(await notice(await after(77)), expected);

@@ -279,20 +279,17 @@ await step(
   },
 );
 
-await step("開始の 3 日前から、最少の開催人数に足りない回が、「今日」の一番上に出て、押すと開ける", async () => {
+await step("開始の 3 日前から、最少の開催人数に足りない回が、「今日」の「やること」に出て、押すと開ける", async () => {
+  const text = `${fullDate(day)} 19:00〜21:00 の「毎週の個サル」は、あと 8 人で開催です（申し込み 0 / 15人）。`;
   for (const on of [page, staff.owner.page]) {
     await on.goto(TOP);
-    const alerts = on.locator("main .alert");
-    assert.deepEqual(await textsOf(alerts), [
-      `${longDate(day)} 19:00〜21:00 毎週の個サル は、あと 8 人で開催（申し込み 0 / 15人）`,
-    ]);
-    assert.ok((await alerts.boundingBox()).y < (await on.locator("h1").boundingBox()).y, "見出しより上");
+    assert.deepEqual(await textsOf(on.locator(".tasks li")), [`${text} イベントを開く`]);
   }
-  await page.getByRole("link", { name: "毎週の個サル" }).click();
+  await page.getByRole("link", { name: "イベントを開く" }).click();
   await heading(page, "毎週の個サル");
   enter("毎週の個サル", 8);
   await page.goto(TOP);
-  assert.equal(await page.locator("main .alert").count(), 0, "足りたら消える");
+  await page.getByText("今はありません。").waitFor();
 });
 
 await step("台帳にも、申し込みの数と一緒に出る。押すとイベントの画面が開き、つかんでも動かない", async () => {

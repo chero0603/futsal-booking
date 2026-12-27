@@ -4,6 +4,9 @@ import { type CancelFee, feeAt } from "./cancel-fee.ts";
 import { yen } from "./court-rate.ts";
 import { dateOf } from "./jst.ts";
 
+/** 受付の付け忘れを、スタッフに、何日前の分まで知らせるか */
+export const UNMARKED_DAYS = 7;
+
 /** 受付の操作。free は、キャンセル料を 0 円にして「来なかった」にする。booked は、受付の前に戻す */
 const VISITS = ["arrived", "noShow", "free", "booked"] as const;
 export type Visit = (typeof VISITS)[number];

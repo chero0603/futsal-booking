@@ -2,7 +2,7 @@
 // どの画面と操作も、ここを通ってから進む
 import type { Context } from "hono";
 import { isFresh } from "../domain/session.ts";
-import { isInsider, isManager, membershipState, type TenantRole } from "../domain/tenant.ts";
+import { isInsider, membershipState, type TenantRole } from "../domain/tenant.ts";
 import type { AppEnv, C } from "./context.ts";
 import { type Frame, menuOf, STAFF_ACCOUNT } from "./frame.ts";
 import { isOpenedByOther, reopen } from "./opened-by.ts";
@@ -103,19 +103,23 @@ export async function openFacility(
   return facility ? { ...opened, userId: s.user.id, fresh: isFresh(s.session.createdAt), facility } : c.notFound();
 }
 
+/** メニューの「その他」から開く画面（施設の画面からのパス） */
+const OTHERS = ["/more", "/settings", "/log", "/help"];
+
 /**
- * 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面（画面ができたら足す）。path は、メニューのどれを開いている
- * ことにするか
+ * 施設の画面の枠: 左上に施設名、メニューにその役割で使える画面。スマホの幅に入るように 5 つまでにし、増えた画面は「その他」
+ * （features/more）に足す。path は、メニューのどれを開いていることにするか
  */
-export function tenantFrame(c: C, { role, tenant }: Pick<OpenedFacility, "role" | "tenant">, path?: string): Frame {
+export function tenantFrame(c: C, { role, tenant }: Pick<OpenedFacility, "role" | "tenant">, path = c.req.path): Frame {
   const top = `/staff/t/${tenant.id}`;
+  const more = `${top}/more`;
+  const isOther = OTHERS.some((other) => `${path}/`.startsWith(`${top}${other}/`));
   const links = [
     { href: top, label: "今日" },
     { href: `${top}/schedule`, label: "台帳" },
     { href: `${top}/events`, label: "イベント" },
     ...(isInsider(role) ? [{ href: `${top}/customers`, label: "お客さん" }] : []),
-    ...(isManager(role) ? [{ href: `${top}/settings`, label: "設定" }] : []),
-    STAFF_ACCOUNT,
+    { href: more, label: "その他" },
   ];
-  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links, path) };
+  return { home: { name: tenant.name, href: top }, menu: menuOf(c, links, isOther ? more : path) };
 }

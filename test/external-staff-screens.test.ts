@@ -32,7 +32,7 @@ import { codeRoutes } from "./routes.ts";
 const EXTERNAL = "gaibu@example.jp";
 const REFUSED =
   "外部スタッフが使えるのは、「今日」・台帳・イベントを見る画面だけです。必要なときは、代表者か管理者に頼んでください。";
-const MENU = ["今日", "台帳", "イベント", "アカウント"];
+const MENU = ["今日", "台帳", "イベント", "その他"];
 
 /** 外部スタッフが開ける画面 */
 const OPEN = [
@@ -40,6 +40,8 @@ const OPEN = [
   "GET /staff/t/:id/schedule",
   "GET /staff/t/:id/events",
   "GET /staff/t/:id/events/:eventId",
+  "GET /staff/t/:id/more",
+  "GET /staff/t/:id/help",
 ];
 /** 外部スタッフが開けない画面と、できない操作。ルートを足したら、OPEN とこの一覧のどちらかに書き足す（書くまで落ちる） */
 const CLOSED = [
@@ -283,18 +285,19 @@ test("「今日」の予約には、時刻・コート・表に出している�
   for (const html of [text, await today(`?date=${FRIDAY}`), await today("?date=2026-12-26")]) {
     assertHidden(html, "今日");
     assertReadOnly(html, "今日");
+    // やることと、イベントの申し込みと受付の数は、施設の中の人にだけ出る
+    assert.doesNotMatch(html, /やること|今はありません|来た人の受付|申し込み \d+ 件/);
   }
   // 予約の番号・受付番号・料金も、渡さない
   for (const [id, code] of [...rows(app, "booking", "id", "code"), ...rows(app, "eventEntry", "id", "code")])
     for (const value of [String(id), String(code), codeText(String(code))])
       assert.ok(!text.includes(value), `「今日」に ${value} が出る`);
   assert.doesNotMatch(text, /受付番号|\d円|キャンセル料/);
-  assert.deepEqual(names(text, /<p class="alert">(.*?)<\/p>/g).map(plain), [
-    "2026年12月25日（金） 19:00〜21:00 エンジョイ個サル は、 あと 6 人で開催（申し込み 2 / 15人）",
-  ]);
+  assert.match(text, /<p class="count">予約 3 件（受付済み 2 件）・イベント 1 件<\/p>/);
   // 同じ日を、施設の中の人が見ると、これまでどおり名前とボタンが出る
   const inside = (await tab.get(TOP)).text;
-  assert.equal(visits(inside).at(-1), `${EVENT} 名簿`);
+  assert.match(inside, /やること 1 件/);
+  assert.equal(visits(inside).at(-1), `${EVENT} 名簿 来た人の受付が、まだ 1 件`);
   assert.match(
     visits(inside)[0] ?? "",
     /^10:00〜11:00 Aコート 山田 太郎 みなとFC 8,000円 受付番号 \d{4} \d{4} 受付済み 戻す$/,
