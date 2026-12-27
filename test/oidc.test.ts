@@ -111,6 +111,25 @@ test("LINE・Google の画面に 10 分いても戻れる。過ぎたら、Cooki
     }
 });
 
+test("ブラウザが途中の Cookie を捨てた後に戻っても、コードを送らずに断り、続きに戻れなかったと知らせる", async (t) => {
+  const lost = "error: LINE・Google の画面から、続きに戻れませんでした。途中だったときは、もう一度お試しください。";
+  for (const entry of STARTS) {
+    const { app, tab } = await ready(t, entry);
+    const calls = answerAs(t, profileOf("line")).mock;
+    const { location } = await entry.start(tab, "line");
+    t.mock.timers.tick(10 * MINUTE + 1000);
+    tab.cookies.delete(STATE);
+    let back = await keeps(app, () => comeBack(tab, "line", location));
+    assert.equal(back.location, "/login?error=state_mismatch", entry.name);
+    back = await tab.get(back.location ?? "");
+    if (entry.name !== "ログイン") {
+      assert.equal(back.location, "/mypage?error=state_mismatch", entry.name);
+      back = await tab.get(back.location ?? "");
+    }
+    assert.deepEqual([screen(back).notices, calls.callCount()], [[lost], 0], entry.name);
+  }
+});
+
 test("ほかのブラウザに戻ったとき・別の行き来の途中・書き換えた Cookie では、コードを送らずに断る。元のブラウザは、続きから戻れる", async (t) => {
   const { app, tab } = await signedIn(t);
   addAccount(app, "line");

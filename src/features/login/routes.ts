@@ -17,8 +17,12 @@ export const login = new Hono<AppEnv>();
 
 login.get("/login", async (c) => {
   const next = nextOf(c);
+  const error = c.req.query("error");
   if (await getSession(c)) {
-    if (c.req.query("error") !== "signup_busy") return c.redirect(next ?? "/mypage");
+    // LINE・Google の画面に長くいると、ブラウザが途中の Cookie（src/infra/auth.ts）を捨てるので、ログイン方法の追加や本人確認の
+    // 途中の会員も、始めた画面ではなくここに戻る。黙って移すと、続きに戻れなかったことが分からない
+    if (error === "state_mismatch" && !next) return c.redirect(`/mypage?error=${error}`);
+    if (error !== "signup_busy") return c.redirect(next ?? "/mypage");
     // 「登録をやめる」や送り直しを断った（src/features/signup）。マイページへ移す前に、理由をここで伝える
     const done = (await readSignUp(c)).kind === "done";
     return render(
@@ -33,7 +37,7 @@ login.get("/login", async (c) => {
     );
   }
   // LINE・Google で、まだ会員でない方が戻ってきた（会員は作らず、登録の途中の情報を作った。src/infra/social-signup.ts）
-  if (c.req.query("error") === SIGNUP_REQUIRED) {
+  if (error === SIGNUP_REQUIRED) {
     const s = next ? await readSignUp(c) : null;
     if (next && s?.kind === "active") await saveSignUp(c, s.tokenHash, { ...s.data, next });
     return c.redirect("/signup");
