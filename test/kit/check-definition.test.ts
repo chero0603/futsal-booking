@@ -66,6 +66,21 @@ test("CI は、手元の検査（commands.check）と同じ scripts を、2 つ�
   ]);
 });
 
+test("審査の前の関門（ready）は、PR の CI のうち手元で確かめられるもの（検査・秘密の値の検査・変異の計測）を、1 つも抜かさずに流す", () => {
+  const ready = record(record(config)["ready"])["commands"];
+  assert.ok(Array.isArray(ready));
+  const flat = (script: string): string[] => text(scripts[script], script).split(" && ");
+  const ci = [
+    ...flat("check:code"),
+    "npm run -s test:app",
+    `npm run -s ${secretsScript}`,
+    "node kit/run.mjs decisions",
+  ];
+  // package.json の scripts の中では、依存の実行ファイルを名前だけで呼べる
+  const asCommand = (part: string) => (part === "knip" ? "npx --no-install knip" : part);
+  assert.deepEqual(ready.map(String).sort(), ci.map(asCommand).sort());
+});
+
 test("2 つのジョブのどちらかが合格でなければ、ruleset が見る ci ジョブを落とす", () => {
   const all = job("ci");
   assert.match(all, /if: >-\n\s+always\(\) &&/, "どちらかが落ちても、飛ばさずに落とす");

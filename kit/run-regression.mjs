@@ -1,11 +1,12 @@
-// バグ修正の PR の再現テストを、修正後と修正前のコードで流す（kit/review-input.mjs が使う。判定は kit/regression.ts）。
+// バグ修正の PR の再現テストを、修正後と修正前のコードで流す（kit/ready.mjs が使う。判定は kit/regression.ts）。
 // PR のままの中身と、テスト以外のファイルを既定ブランチと分かれたところに戻した中身を、別々の一時の複製で流す（同じ複製で続けて
 // 流すと、先に流したテストが残したファイルで、後の合否が変わる）
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inClone } from "./clone.mjs";
-import { regressionBlocker, regressionPlan } from "./regression.ts";
+import { loadConfig } from "./load-config.mjs";
+import { regressionBlocker, regressionPlan, unloaded } from "./regression.ts";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 const list = (text) => text.split("\0").filter(Boolean);
@@ -42,9 +43,13 @@ export function runRegression(branch, tests, primary) {
   const text = [...before, ...after].map((r) => r.text).join("\n");
   // 複製に依存が足りないなど、修正と関係なく落ちるものを、再現と取り違えない
   if (after.some((r) => r.status !== 0)) throw new Error(`修正後のコードで、テストが落ちました。\n${text}`);
-  const blocker = regressionBlocker(before.map((r) => r.status));
+  const blocker = regressionBlocker(before);
   if (blocker) throw new Error(`${blocker}。\n${text}`);
-  return text;
+  // 新しいファイルの単体テストは、必ず読み込みで落ちる。止めずに、症状の再現に数えられないことだけを知らせる
+  const missed = unloaded([...targets], before.map((r) => r.text).join("\n"));
+  return missed.length
+    ? `知らせ: 修正前のコードでは読み込みの途中で落ち、症状を再現していないファイル（同じ症状を、ほかのテストで再現しているかを確かめる）: ${missed.join("、")}\n${text}`
+    : text;
 }
 
 function execute(runs, phase, cwd) {
@@ -58,4 +63,15 @@ function execute(runs, phase, cwd) {
     const title = `$ ${line} ${files.join(" ")}（${phase}のコード。終了コード ${r.status}）`;
     return { status: r.status, text: `${title}\n${r.stdout}${r.stderr}` };
   });
+}
+
+// kit/ready.mjs が、ほかの検査と並べて別のプロセスで流す。使い方: node kit/run-regression.mjs <ブランチ> <既定ブランチ>
+if (import.meta.main) {
+  const [branch = "", primary = ""] = process.argv.slice(2);
+  try {
+    console.log(runRegression(branch, loadConfig().regressionTests, primary) ?? "");
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  }
 }

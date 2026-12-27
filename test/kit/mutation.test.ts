@@ -188,6 +188,7 @@ function repo(t: { after: (fn: () => void) => void }, mutation: object | null = 
   const kitConfig: Record<string, unknown> = { ...config };
   delete kitConfig["mutation"];
   delete kitConfig["regressionTests"];
+  delete kitConfig["ready"];
   if (mutation) kitConfig["mutation"] = { ...mutation, command: "node fake-mutation.mjs" };
   commit(dir, {
     "kit.config.json": JSON.stringify(kitConfig),
@@ -639,8 +640,58 @@ test("合格の引き継ぎは、前のコミットの記録が無いか、審�
   commit(dir, { "kit/gate.ts": "export const a = 11;\n" });
   const changed = record(base, dir, ["--carry", reviewed]);
   assert.equal(changed.status, 1);
-  assert.match(changed.stderr, /引き継げません: 審査した後に PR の差分が変わっています/);
+  assert.match(changed.stderr, /引き継げません: 審査した後に手で変えたファイルがあります（kit\/gate\.ts）/);
   assert.equal(readFileSync(join(base, "posted.txt"), "utf8"), before);
+  // 記録した差分と、そのコミットの差分が違えば（別の差分の合格を写したなど）、手の編集が無くても引き継がない
+  git(dir, "reset", "-q", "--keep", reviewed);
+  git(dir, "commit", "-q", "--allow-empty", "-m", "差分は同じ");
+  writeFileSync(join(base, "posted.txt"), before.replace(/[0-9a-f]{64}/, "0".repeat(64)));
+  const forged = record(base, dir, ["--carry", reviewed]);
+  assert.equal(forged.status, 1);
+  assert.match(forged.stderr, /引き継げません: 審査した後に PR の差分が変わっています/);
+});
+
+test("合格の引き継ぎ: main を自動で取り込んだだけなら、PR と同じファイルが変わっていても引き継ぐ。手の編集や競合の手直しがあれば引き継がない", (t) => {
+  const lines = (changes: Record<number, string>) =>
+    Array.from({ length: 20 }, (_, i) => changes[i + 1] ?? `// ${i + 1} 行目`).join("\n");
+  /** 1 回目に合格した PR の後に、main が同じファイルの line 行目を変えた */
+  const passedThenMain = (line: number) => {
+    const { base, dir } = repo(t);
+    // 1 回目の PR の前から main にあるファイル
+    git(dir, "switch", "-q", "main");
+    commit(dir, { "kit/gate.ts": lines({}) });
+    git(dir, "push", "-q", "origin", "main");
+    git(dir, "switch", "-q", "-C", "fix/9-sample", "main");
+    const reviewed = commit(dir, { "kit/gate.ts": lines({ 1: "export const a = 1;" }) });
+    assert.equal(reviewInput(dir, ["9"]).status, 0);
+    assert.ok(record(base, dir).posted);
+    git(dir, "switch", "-q", "main");
+    commit(dir, { "kit/gate.ts": lines({ [line]: "export const z = 26;" }) });
+    git(dir, "push", "-q", "origin", "main");
+    git(dir, "switch", "-q", "fix/9-sample");
+    return { base, dir, reviewed, posted: () => readFileSync(join(base, "posted.txt"), "utf8") };
+  };
+
+  const auto = passedThenMain(20);
+  const first = auto.posted();
+  git(auto.dir, "merge", "-q", "--no-edit", "origin/main");
+  const carried = record(auto.base, auto.dir, ["--carry", auto.reviewed]);
+  assert.equal(carried.status, 0, carried.stderr);
+  assert.notEqual(auto.posted(), first, "マージの関門が今の差分と比べられるよう、今の差分の指紋で記録する");
+
+  const mixed = passedThenMain(20);
+  git(mixed.dir, "merge", "-q", "--no-commit", "--no-ff", "origin/main");
+  commit(mixed.dir, { "docs/a.md": "取り込みに混ぜた編集\n" });
+  const edited = record(mixed.base, mixed.dir, ["--carry", mixed.reviewed]);
+  assert.equal(edited.status, 1);
+  assert.match(edited.stderr, /手で変えたファイルがあります（docs\/a\.md）/);
+
+  const conflicted = passedThenMain(1);
+  assert.throws(() => git(conflicted.dir, "merge", "-q", "origin/main"));
+  commit(conflicted.dir, { "kit/gate.ts": lines({ 1: "export const a = 1;" }) });
+  const resolved = record(conflicted.base, conflicted.dir, ["--carry", conflicted.reviewed]);
+  assert.equal(resolved.status, 1);
+  assert.match(resolved.stderr, /手で変えたファイルがあります（kit\/gate\.ts）/);
 });
 
 test("合格の記録と引き継ぎは、前の記録か自分の名前を GitHub から読めなければ、記録が無い・審査の結果の誤りとみなさずに、読めなかったことを知らせて止まる", (t) => {

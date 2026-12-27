@@ -1,12 +1,17 @@
 // 審査の起動方法と、全 CLI で共通の合格条件。外部コマンドの終了コード 3 は利用不能を表す。
-export function reviewPlan(cli: string, codexAvailable: boolean) {
+// again は 2 回目以降か。2 回目以降の正しさの代替は、組み込みの審査だと PR の全体を読み直すので、手で変えたところだけを見る審査役にする
+export function reviewPlan(cli: string, codexAvailable: boolean, again: boolean) {
+  const second = "correctness-reviewer サブエージェント（pr-<PR>-correctness.md のパスだけを渡す）";
   switch (cli) {
     case "claude":
-      return { agent: "サブエージェント（Read・Grep・Glob）", fallback: "/code-review medium <PR>" };
+      return {
+        agent: "サブエージェント（Read・Grep・Glob）",
+        fallback: again ? second : "/code-review medium <PR>",
+      };
     case "copilot":
       return {
         agent: "サブエージェント（view・grep・glob）",
-        fallback: "code-review サブエージェント（読み取り専用）",
+        fallback: again ? second : "code-review サブエージェント（読み取り専用）",
       };
     case "codex":
       return codexAvailable
@@ -102,7 +107,7 @@ export function reviewProblem(body: string, current: Review): string | null {
   }
   const reports = lines.slice(start);
   const [, cli = "", method] = /^審査環境 (\S+) (設定|終了3|未設定)$/.exec(reports.shift() ?? "") ?? [];
-  const plan = reviewPlan(cli, current.codexAvailable);
+  const plan = reviewPlan(cli, current.codexAvailable, round > 1);
   if (!plan || !method || current.configured !== (method !== "未設定") || (method !== "設定" && !plan.fallback))
     return "独立審査の起動方法または代替手段を確認できません";
   const roles = ["要件", "正しさ"];

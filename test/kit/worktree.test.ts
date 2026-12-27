@@ -352,7 +352,12 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
   t.after(cleanup);
   git(worktree, "switch", "-q", "-c", "chore/9-sample");
   const config = readFileSync(join(worktree, "kit.config.json"), "utf8");
-  const reviewed = commit(worktree, { "kit.config.json": `${config}\n`, "a.txt": "1 回目に審査した変更\n" });
+  const ignored = readFileSync(join(worktree, ".gitignore"), "utf8");
+  const reviewed = commit(worktree, {
+    "kit.config.json": `${config}\n`,
+    ".gitignore": `${ignored}pr.txt\n`,
+    "a.txt": "1 回目に審査した変更\n",
+  });
   const noted = join(mkdtempSync(join(base, "scratch-")), "pr-9-blocking.md");
   writeFileSync(noted, "なし\n");
   const comment = (round: number, ...lines: string[]) => ({
@@ -360,7 +365,7 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
     body: [`## 審査の結果（${round} 回目）`, "要件 不合格", ...lines].join("\n"),
   });
   const at = `審査したコミット ${reviewed}`;
-  const passed = comment(1, "セキュリティ 合格 pr-9.diff 2件", "セキュリティ根拠 a.txt:1", at);
+  const passed = comment(1, "セキュリティ 合格 pr-9.diff 3件", "セキュリティ根拠 a.txt:1", at);
   const second = (headRefOid: string, comments = [passed]) => {
     const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9", comments };
     const r = runWithPr(worktree, pr, INPUT, "9", reviewed, noted);
@@ -375,10 +380,10 @@ test("審査の入力: 2 回目からは、合格した回の後にセキュリ�
       /できないので、やり直す（.*kit\.config\.json）/,
     );
 
-  // 取り込んだだけの main の変更は、この PR の修正ではない（PR も変えたファイルなら、混ざった結果を見る）
+  // 取り込んだだけの main の変更は、PR も変えたファイルでも、この PR の修正ではない（#212）
   const github = mkdtempSync(join(base, "github-"));
   git(base, "clone", "-q", origin, github);
-  commit(github, { "package.json": "{}\n" });
+  commit(github, { "package.json": "{}\n", ".gitignore": `main.txt\n${ignored}` });
   publish(github, "main");
   git(worktree, "fetch", "-q", "origin");
   git(worktree, "merge", "-q", "--no-edit", "origin/main");

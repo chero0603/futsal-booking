@@ -1,5 +1,5 @@
 // kit.config.json の形。このリポジトリに固有の値（Project、コマンド、依存のファイル、セキュリティの審査が要るパス、
-// 本番に出るファイル、文書、抑止の書き方、ミューテーションテスト、正しさの審査）を 1 か所に集め、kit/ のスクリプトとフックは
+// 本番に出るファイル、文書、抑止の書き方、ミューテーションテスト、審査の前の関門、正しさの審査）を 1 か所に集め、kit/ のスクリプトとフックは
 // ここからだけ読む（読み込みは kit/load-config.mjs）
 
 /** kit.config.json の中身 */
@@ -47,11 +47,18 @@ export type KitConfig = {
   mutation?: { paths: string[]; extensions: string[]; exclude?: string[]; command: string };
   /**
    * バグ修正（fix/）の PR で、足した・変えたテストが修正前のコードで落ちるかを、審査の前に確かめるときの、テストの場所
-   * （kit/review-input.mjs が行う。書かなければ行わない）。paths・extensions に当たるファイルを command（空白で区切ったコマンド。
+   * （kit/ready.mjs が行う。書かなければ行わない）。paths・extensions に当たるファイルを command（空白で区切ったコマンド。
    * シェルを通さない）の後ろに付けて実行し、0 以外の終了コードを落ちたと読む。support は、テストを読み込む・支えるファイル。
    * paths と support にあるものは、実行のあいだも PR のまま残す。support だけの変更は、テストの変更と数えない
    */
   regressionTests?: { paths: string[]; extensions: string[]; support?: string[]; command: string }[];
+  /**
+   * 審査の前の関門（kit/ready.mjs）で流すもの（書かなければ、再現テストだけを確かめる）。commands は、PR の CI のうち手元で
+   * 確かめられるもの（どれもシェルで実行する。同時に流すのは数本で、書いた順に始めるので、長いものを先に書く）。repeat は、PR で
+   * 足した・変えたテストを times 回ずつ流すときの、テストの場所と、ファイルを後ろに付けて実行するコマンド（空白で区切る。シェルを
+   * 通さない）
+   */
+  ready?: { commands: string[]; repeat?: { paths: string[]; extensions: string[]; command: string; times: number } };
   /**
    * 正しさの審査（/pr-merge の「2. 審査」）を行うコマンド。後ろに kit/review-input.mjs が出したパスを付けて実行する。0 で
    * 終われば標準出力が審査の結果、3 で終われば使えない（標準出力が理由）ので、CLI ごとの代わり（docs/dev-process.md の
@@ -103,10 +110,11 @@ const list =
       : [`${path}（1 つ以上の配列）`];
 
 const text = is(isText, "文字列");
+const number = is(isNumber, "正の整数");
 const texts = is(isTexts, "文字列の配列");
 /** kit.config.json の求める形 */
 const shape = object<KitConfig>({
-  project: optional(object({ owner: text, number: is(isNumber, "正の整数") })),
+  project: optional(object({ owner: text, number })),
   commands: object<KitConfig["commands"]>({
     install: text,
     ciInstall: optional(text),
@@ -147,6 +155,12 @@ const shape = object<KitConfig>({
         command: text,
       }),
     ),
+  ),
+  ready: optional(
+    object<NonNullable<KitConfig["ready"]>>({
+      commands: texts,
+      repeat: optional(object({ paths: texts, extensions: texts, command: text, times: number })),
+    }),
   ),
   codeReview: optional(text),
 });

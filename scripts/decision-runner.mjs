@@ -46,13 +46,13 @@ class DecisionRunner {
       for (const suite of suites[file]) {
         const cases = await collect(() => import(`../test/${suite}.test.ts${query}`));
         for (const item of cases) {
-          const failure = await evaluate([item], target + query);
+          const failure = await evaluate([item]);
           if (failure) failures.push(suite + ": " + failure);
         }
       }
       return failures;
     } catch (error) {
-      // 初期化時に対象の式自体が例外を投げる場合も、同じ変異による再現を要求する。
+      // 初期化時に対象の式自体が例外を投げる場合も、同じ変異による再現を要求する。テストの読み込みの失敗は、検出と数えない。
       if (error instanceof Error && error.stack?.includes(target + query)) return ["初期化: " + error.message];
       throw error;
     } finally {

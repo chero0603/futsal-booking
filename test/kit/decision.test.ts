@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { collect, decision, evaluate } from "../decision.ts";
 
-test("判定を毎回読み直し、期待値との違いと実行エラーを分ける", async () => {
+test("判定を毎回読み直し、判定が 1 つも無ければ、測れたと数えない", async () => {
   let input = 1;
   const load = () => {
     const captured = input;
@@ -17,33 +17,23 @@ test("判定を毎回読み直し、期待値との違いと実行エラーを�
   input++;
   assert.equal(await evaluate(await collect(load)), "読込時の値");
   await assert.rejects(
-    evaluate([
-      {
-        name: "異常",
-        check: () => {
-          throw new Error("異常");
-        },
-      },
-    ]),
-    /異常/,
-  );
-  await assert.rejects(
     collect(() => Promise.resolve()),
     /0 件/,
   );
 });
 
-test("変異した判定から出た例外だけを検出として扱う", async () => {
-  const cases = [
+test("期待値との違いでも例外でも、テストが落ちたことを、落ちた理由と返す", async () => {
+  const failing = (error: unknown) => [
     {
       name: "判定",
       check: () => {
-        throw new TypeError("null");
+        throw error;
       },
     },
   ];
-  assert.equal(await evaluate(cases, import.meta.url), "判定: null");
-  await assert.rejects(evaluate(cases, "別のモジュール"), /null/);
+  assert.equal(await evaluate(failing(new TypeError("null"))), "判定: null");
+  assert.equal(await evaluate(failing(new Error("テストの補助が投げた"))), "判定: テストの補助が投げた");
+  assert.equal(await evaluate(failing("文字列")), "判定: 文字列");
 });
 
 test("実際のランナーは読込時の変異を検出し、次回は元の値に戻す", (t) => {
@@ -58,17 +48,22 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
     const id = globalThis.__stryker__.activeMutant;
     if (id === "init") throw new RangeError("invalid");
     export const ttl = id === "ttl" ? 0 : 3600;
+    export const labels = id === "labels" ? undefined : { hour: "1 時間" };
   `,
   );
-  writeFileSync(join(cwd, "src/wrapper.ts"), 'export { ttl } from "./domain/ttl.ts";');
+  writeFileSync(join(cwd, "src/wrapper.ts"), 'export { labels, ttl } from "./domain/ttl.ts";');
   writeFileSync(
     join(cwd, "test/ttl.test.ts"),
     `
     import assert from "node:assert/strict";
     import { decision } from "./decision.ts";
-    import { ttl } from "../src/wrapper.ts";
+    import { labels, ttl } from "../src/wrapper.ts";
     decision("不安定", () => { if(globalThis.__stryker__.activeMutant === "flaky") assert.ok(globalThis.repeated++); });
     decision("期限", () => assert.equal(ttl, 3600));
+    // 変異した値を受け取ったテストの側で例外が出る（例外の stack に、判定のファイルは入らない）
+    decision("見出し", () => assert.equal(labels.hour, "1 時間"));
+    if (globalThis.__stryker__.activeMutant === "load") throw new Error("テストの読み込みの失敗");
+    if (globalThis.broken) decision("変異が無くても落ちる", () => { throw new Error("壊れたテスト"); });
   `,
   );
   const result = spawnSync(
@@ -78,6 +73,9 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
       "-e",
       `
     import assert from "node:assert/strict";
+    import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+    import { dirname } from "node:path";
+    import { pathToFileURL } from "node:url";
     import { strykerPlugins, suites } from "./scripts/decision-runner.mjs";
     const runner = new strykerPlugins[0].injectableClass();
     const fileName = "src/domain/ttl.ts";
@@ -87,8 +85,19 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
     assert.equal((await run("normal")).status, "survived");
     assert.equal((await run("ttl")).status, "killed");
     assert.equal((await run("init")).status, "killed");
+    assert.equal((await run("labels")).status, "killed");
+    assert.equal((await run("load")).status, "error", "テストを読み込めないことを、検出と数えない");
     assert.equal((await run("flaky")).status, "error");
     assert.equal((await run("normal")).status, "survived");
+    // dryRun は suites のすべてのテストを流すので、この小さなプロジェクトに無いものは、通るだけのテストを置く
+    for (const file of Object.values(suites).flat().map((name) => "test/" + name + ".test.ts")) {
+      if (existsSync(file)) continue;
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, 'import { decision } from "' + pathToFileURL("test/decision.ts") + '"; decision("通る", () => {});');
+    }
+    assert.equal((await runner.dryRun()).status, "complete");
+    globalThis.broken = true;
+    await assert.rejects(runner.dryRun(), /壊れたテスト/, "変異が無いときの失敗では、計測を始めない");
   `,
     ],
     { cwd, encoding: "utf8" },

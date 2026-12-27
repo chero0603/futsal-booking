@@ -63,6 +63,19 @@
       "command": "node --no-warnings scripts/e2e.mjs"
     }
   ],
+  "ready": {
+    "commands": [
+      "npm run -s test:app",
+      "npm run -s check:static",
+      "node kit/run.mjs decisions",
+      "npm run -s test:kit",
+      "npx --no-install knip",
+      "npm run -s check:secrets",
+      "node kit/check-bypass.mjs",
+      "node kit/check-docs.mjs"
+    ],
+    "repeat": { "paths": ["test/", "app/test/"], "extensions": [".test.ts"], "command": "node --test", "times": 3 }
+  },
   "codeReview": "node kit/codex-review.mjs",
   "docs": {
     "rules": "docs/rules.md",
