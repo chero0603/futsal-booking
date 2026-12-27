@@ -4,9 +4,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { codeStore } from "../src/infra/db/codes.ts";
+import { cleanup } from "../src/infra/db/cleanup.ts";
+import { type CodeType, codeStore } from "../src/infra/db/codes.ts";
 import { throttleStore } from "../src/infra/db/throttle.ts";
-import { memoryD1, rowsOf } from "./d1.ts";
+import { memoryD1, rowsOf, writtenRows } from "./d1.ts";
 import { TARO } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
@@ -102,7 +103,7 @@ test("使っていないコードは、索引で引く（ほかのアドレス�
   for (const step of read) assert.match(step, /^SEARCH .*verification_identifier_idx/);
 });
 
-/** ログインのコードが NEW に、お知らせのコードが TARO に、T0 に作られたところ。left は、間違えた回数（NEW、TARO） */
+/** ログインのコードが NEW に、お知らせのコードが TARO に、T0 に作られたところ。count は、間違えた回数（NEW、TARO） */
 function made() {
   const d1 = memoryD1();
   const add = d1.db.prepare(
@@ -112,7 +113,10 @@ function made() {
   const value = `${createHash("sha256").update("123456").digest("base64url")}:0`;
   for (const name of [`sign-in-otp-${NEW}`, `email-verification-otp-${TARO}`])
     add.run(name, name, value, new Date(T0 + 5 * 60 * SEC).toISOString(), now, now);
-  const count = () => rowsOf(d1, "verification", "value").map(([v]) => String(v).split(":")[1]);
+  const count = () =>
+    rowsOf(d1, "verification", "identifier", "value").flatMap(([name, v]) =>
+      String(name).includes("-otp-") ? [String(v).split(":")[1]] : [],
+    );
   return { ...d1, count, refusal: codeStore(d1.binding).refusal };
 }
 
@@ -152,6 +156,33 @@ test("コードをためす: 間違えすぎた後に期限が切れたら、合
   t.mock.timers.setTime(T0 + 5 * 60 * SEC + 1);
   assert.equal(await refusal("sign-in", NEW, "123456"), "OTP_EXPIRED");
   assert.deepEqual(count(), ["3", "0"]);
+});
+
+test("コードをためす: 違うコードなら、コードの残り方によらず、書くのは 1 行で、DB の中身が変わる。行は増え続けず、だれが試したかも残らない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const d1 = made();
+  const all = () => rowsOf(d1, "verification", "id", "identifier", "value", "expiresAt", "createdAt", "updatedAt");
+  /** 6 回続けて間違えたときの、1 回ごとの、書いた行の数 */
+  const miss = async (type: CodeType, email: string) => {
+    const written: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const [before, start] = [all(), writtenRows(d1.db)];
+      await d1.refusal(type, email, "000000");
+      written.push(writtenRows(d1.db) - start);
+      assert.notDeepEqual(all(), before, "同じ中身の書き直しは、SQLite が書き込みを省く");
+    }
+    return written;
+  };
+  const each = Array<number>(6).fill(1);
+  assert.deepEqual(await miss("sign-in", NEW), each, "3 回までと、間違えすぎた後");
+  assert.deepEqual(await miss("sign-in", JIRO), each, "コードが無い");
+  t.mock.timers.setTime(T0 + 6 * 60 * SEC);
+  assert.deepEqual(await miss("email-verification", TARO), each, "期限切れ");
+  assert.equal(all().length, 3, "コードの 2 行のほかは、1 行だけ");
+  assert.ok(!JSON.stringify(all()).includes(JIRO));
+  // 毎日の掃除で消えない（消えると、次に作り直すときだけ、索引も書くので重くなる）
+  await cleanup(d1.binding);
+  assert.equal(all().length, 1);
 });
 
 test("コードをためす: 問い合わせは、合う・違う・間違えすぎ・期限切れ・コードが無いのどれでも、同じ 1 回", async (t) => {
