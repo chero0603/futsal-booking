@@ -56,6 +56,8 @@ npm run dev
 
 アプリ（`app/`）の依存は、`app/` で `npx expo install <パッケージ>` を使って足す（Expo の SDK に合う版が選ばれる）。
 
+直下と `app/` の `package.json` の `overrides` は、`minimatch` を、脆弱性を直した 11 に上げるもの（2026-12-28、#243）。使うのは、変異の計測（Stryker）と、Expo のコマンド（`@expo/fingerprint`）だけで、どちらもまだ 10 を求めている。11 以上を求める版に上げたら、その側の `overrides` を消す。
+
 #### インストール時のスクリプトで止まったとき
 
 `package.json` の `allowScripts` に、許すとも断るとも書いていないパッケージがインストール時のスクリプト（`postinstall` など）を持つと、どのスクリプトも動かさずに止まります。`npm install`・`npm ci`（CI も）は `.npmrc` の `strict-allow-scripts=true`（npm の既定では、一覧を出すだけで動かすため。#160）で、`node kit/npm-install.mjs`（作業ツリーの準備と CI の check ジョブ）は、それ自身の確かめで止まります。`npm install <パッケージ>` は何も入れず、`package.json` も変えません。止まったら、次を行います（2026-12-14 に決定、#160）。

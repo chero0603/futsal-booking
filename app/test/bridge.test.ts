@@ -16,18 +16,18 @@ test("つなぎ先の画面からの、開いた・打っている・送った�
     assert.deepEqual(read(editing), editing);
   }
   const opened = { type: "opened", url: `${SERVER}/reservations`, startedAt: 1.5 };
-  assert.deepEqual(read(opened), opened);
+  assert.deepEqual(read(opened), { ...opened, address: opened.url });
   // Android では、送ってきた画面のアドレスが、オリジンだけで届く
   assert.deepEqual(read({ type: "scan" }, SERVER), { type: "scan" });
 });
 
-test("キャッシュに残った前の app.client.js からの、時刻などの無い知らせも読む", () => {
+test("デプロイの前から開いていた画面からの、時刻などの無い、前の形の知らせも読む", () => {
   assert.deepEqual(read({ type: "sent" }), { type: "sent", isLeaving: false });
   const url = `${SERVER}/reservations`;
-  assert.deepEqual(read({ type: "opened", url }), { type: "opened", url, startedAt: 0 });
+  assert.deepEqual(read({ type: "opened", url }), { type: "opened", address: url, url, startedAt: 0 });
 });
 
-test("開き直すアドレスから、前の操作の知らせ（?done=）を外す。会員登録の直後の地域の画面では、次に進む画面が決まるので、残す", () => {
+test("開き直すアドレスから、前の操作の知らせ（?done=）を外す。開いたままのアドレスも分かる。会員登録の直後の地域の画面では、次に進む画面が決まるので、残す", () => {
   const joined = "/mypage/area?done=registered&next=%2Freservations";
   for (const [shown, reopened] of [
     ["/reservations?done=canceled", "/reservations"],
@@ -35,7 +35,11 @@ test("開き直すアドレスから、前の操作の知らせ（?done=）を�
     ["/?done=home-area&date=2026-12-26&show=event", "/?date=2026-12-26&show=event"],
     [joined, joined],
   ] as const)
-    assert.deepEqual(open(shown), { type: "opened", url: SERVER + reopened, startedAt: 1 }, shown);
+    assert.deepEqual(
+      open(shown),
+      { type: "opened", address: SERVER + shown, url: SERVER + reopened, startedAt: 1 },
+      shown,
+    );
 });
 
 test("通信が切れた後にログイン画面を開き直すと、ログイン画面が出る（「別のアドレスにする」の後に、前のアドレスの一覧へ進まない）", () => {
@@ -43,7 +47,11 @@ test("通信が切れた後にログイン画面を開き直すと、ログイ�
     ["/login?next=%2Freservations", "/login?next=%2Freservations"],
     ["/login?done=deleted", "/login"],
   ] as const)
-    assert.deepEqual(open(shown), { type: "opened", url: SERVER + reopened, startedAt: 1 }, shown);
+    assert.deepEqual(
+      open(shown),
+      { type: "opened", address: SERVER + shown, url: SERVER + reopened, startedAt: 1 },
+      shown,
+    );
 });
 
 test("ほかのサイトの画面と、画面の中のほかのサイトの枠からの知らせは、読まない", () => {
@@ -84,8 +92,19 @@ test("通知を受け取る頼みには、このスマホの番号を画面に�
   const got: unknown[] = [];
   const token = 'ExponentPushToken[a"b]';
   runInNewContext(pushReply(token), { sendPushToken: (value: unknown) => got.push(value) });
-  runInNewContext(pushReply(token), {});
+  runInNewContext(pushReply(token), { addEventListener: () => {} });
   assert.deepEqual(got, [token]);
+});
+
+test("画面が開く途中で、番号を受け取るスクリプトがまだ動いていなければ、読み終わってから、1 回だけ渡す", () => {
+  const got: unknown[] = [];
+  const page = new EventTarget();
+  const opening: Record<string, unknown> = { addEventListener: page.addEventListener.bind(page) };
+  runInNewContext(pushReply("番号"), opening);
+  opening["sendPushToken"] = (value: unknown) => got.push(value);
+  assert.deepEqual(got, []);
+  page.dispatchEvent(new Event("load"));
+  assert.deepEqual(got, ["番号"]);
 });
 
 const EVENT = {

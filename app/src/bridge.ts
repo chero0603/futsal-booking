@@ -5,13 +5,13 @@ import { isInside } from "./links.ts";
 export type CalendarEvent = { title: string; place: string; note: string; startAt: Date; endAt: Date };
 
 /**
- * opened: 画面が開いた（url は、開き直すときのアドレス）。editing: 欄に打っているか（TELL_EDITING）。どちらの startedAt も、その画面を
- * サーバーに求めた時刻で、送った後に転送されたら、転送先を求めた時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り
+ * opened: 画面が開いた（address は、そのアドレス、url は、開き直すときのアドレス）。editing: 欄に打っているか（TELL_EDITING）。どちらの
+ * startedAt も、その画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り
  * 消し・ログインなどのフォームを送った（isLeaving は、ログアウト）。share: スマホの共有の画面を開く。calendar: スマホのカレンダーに
  * 入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
  */
 export type Message =
-  | { type: "opened"; url: string; startedAt: number }
+  | { type: "opened"; address: string; url: string; startedAt: number }
   | { type: "editing"; isEditing: boolean; startedAt: number }
   | { type: "sent"; isLeaving: boolean }
   | { type: "scan" | "push" }
@@ -27,7 +27,7 @@ type Raw = Partial<
 export function readMessage(data: string, from: string, server: string): Message | null {
   if (!isInside(from, server)) return null;
   const raw = parse(data);
-  // app.client.js は 1 時間キャッシュされるので、isLeaving と startedAt の無い、前のものから届くことがある
+  // デプロイの前から開いていた画面からは、isLeaving と startedAt の無い、前の形で届くことがある
   switch (raw.type) {
     case "sent":
       return { type: raw.type, isLeaving: raw.isLeaving === true };
@@ -36,7 +36,12 @@ export function readMessage(data: string, from: string, server: string): Message
       return { type: raw.type };
     case "opened":
       if (!isText(raw.url) || !isInside(raw.url, server)) return null;
-      return { type: raw.type, url: addressToReopen(raw.url), startedAt: Number(raw.startedAt) || 0 };
+      return {
+        type: raw.type,
+        address: raw.url,
+        url: addressToReopen(raw.url),
+        startedAt: Number(raw.startedAt) || 0,
+      };
     case "editing": {
       const { type, isEditing, startedAt } = raw;
       return typeof isEditing === "boolean" && typeof startedAt === "number" ? { type, isEditing, startedAt } : null;
@@ -71,8 +76,13 @@ export function addressToRefresh(url: string, server: string) {
   return isLogin(url) && isInside(next, server) ? next : url;
 }
 
-/** ログイン画面か。退会や登録の取り消しなどを終えて、ここに着いたら、もう本人ではない */
-export const isLogin = (url: string) => new URL(url).pathname === "/login";
+const isLogin = (url: string) => new URL(url).pathname === "/login";
+
+/**
+ * from の画面から送って、to の画面に着いたら、本人でなくなったか。退会や登録の取り消しを終えるか、ログインが切れていると、ログイン画面に
+ * 着く。ログインの途中の画面（/login の下）から着いたとき（コードを間違えた後の「戻る」など）は、まだだれも確かめていないので、変わらない
+ */
+export const hasLeft = (from: string, to: string) => isLogin(to) && !/^\/login(?:\/|$)/.test(new URL(from).pathname);
 
 /** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
 function oneAtATime(answer: () => Promise<void>) {
@@ -86,25 +96,29 @@ function oneAtATime(answer: () => Promise<void>) {
   };
 }
 
-/** page は、いま出ている画面。ask は、このスマホの番号を取る（取れなければ null）。reply は、番号を画面に渡す。moved は、まだだと知らせる */
+/**
+ * page は、いま出ている画面。isWaiting は、送ったものの返事を待っているか。ask は、このスマホの番号を取る（取れなければ null）。reply は、
+ * 番号を画面に渡す。moved は、まだだと知らせる
+ */
 type Push = {
   page: () => string;
+  isWaiting: () => boolean;
   ask: () => Promise<string | null>;
   reply: (token: string) => void;
   moved: () => void;
 };
 
 /**
- * 通知を受け取る頼み（press）に答える。番号を待つ間にほかの画面へ移っていたら、渡さずに、まだだと知らせる。渡したら、次の画面が開く
- * （opened）まで、答え終わらない。その間にもう一度押されたものに答えると、設定が済んだ後の画面で、まだだと知らせてしまうため
+ * 通知を受け取る頼み（press）に答える。番号を待つ間にほかの画面へ移っていたら、渡さずに、まだだと知らせる。ほかのフォームの返事を待って
+ * いるときも、渡すと、その返事の画面が開かなくなるので、同じにする。渡したら、次の画面が開く（opened）まで、答え終わらない。その間にもう一度押されたものに答えると、設定が済んだ後の画面で、まだだと知らせてしまうため
  */
-export function answerPush({ page, ask, reply, moved }: Push) {
+export function answerPush({ page, isWaiting, ask, reply, moved }: Push) {
   let arrive = () => {};
   const press = oneAtATime(async () => {
     const asked = page();
     const token = await ask();
     if (!token) return;
-    if (page() !== asked) return moved();
+    if (page() !== asked || isWaiting()) return moved();
     reply(token);
     await new Promise<void>((resolve) => {
       arrive = resolve;
@@ -139,8 +153,15 @@ export const TELL_EDITING = `{
   });
 } true;`;
 
-/** 画面に、このスマホの番号を渡す文（画面の中で動かす）。待つ間に開いた、受け取れない画面では、何もしない */
-export const pushReply = (token: string) => `globalThis.sendPushToken?.(${JSON.stringify(token)}); true;`;
+/**
+ * 画面に、このスマホの番号を渡す文（画面の中で動かす）。画面が開く途中で、受け取るスクリプト（src/client/app.client.js）がまだ動いて
+ * いなければ、読み終わってから渡す。待つ間に開いた、受け取れない画面では、何もしない
+ */
+export const pushReply = (token: string) => `{
+  const send = () => globalThis.sendPushToken?.(${JSON.stringify(token)});
+  if (globalThis.sendPushToken) send();
+  else addEventListener("load", send);
+} true;`;
 
 const isText = (value: unknown) => typeof value === "string";
 

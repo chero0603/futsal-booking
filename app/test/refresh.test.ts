@@ -1,7 +1,7 @@
 // ほかのタブで何かを終えた後に読み直すアドレスと、通知を受け取る頼みへの答え方
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressToRefresh, answerPush, isLogin } from "../src/bridge.ts";
+import { addressToRefresh, answerPush, hasLeft } from "../src/bridge.ts";
 
 const SERVER = "http://192.0.2.10:8787";
 
@@ -22,34 +22,48 @@ test("ほかのタブで本人を確かめた後は、ログイン画面の代�
     assert.equal(addressToRefresh(SERVER + shown, SERVER), SERVER + refreshed, shown);
 });
 
-test("送った後に、ログイン画面に着いたかを見分ける（退会・登録の取り消し・ログインが切れていたとき）", () => {
-  for (const [opened, is] of [
-    ["/login?done=deleted", true],
-    ["/login?done=signup_cancelled&next=%2Freservations", true],
-    ["/login/email/code?next=%2Freservations", false],
+test("送った後にログイン画面に着いたら、本人でなくなったとみなす。ログインの途中の画面から着いただけなら、みなさない", () => {
+  for (const [from, to, is] of [
+    ["/account/delete", "/login?done=deleted", true],
+    ["/signup", "/login?done=signup_cancelled&next=%2Freservations", true],
+    // ログインが切れていた
+    ["/reservations", "/login?next=%2Freservations", true],
+    // コードを間違えた後の「戻る」と、使えなくなったコード
+    ["/login/email/code?next=%2Freservations", "/login?next=%2Freservations", false],
+    ["/login?next=%2Freservations", "/login?error=suspended", false],
+    ["/login", "/login/email/code?next=%2Freservations", false],
     // 退会を断られたとき
-    ["/account/delete", false],
-    ["/reauth", false],
+    ["/account/delete", "/account/delete", false],
+    ["/mypage", "/reauth", false],
   ] as const)
-    assert.equal(isLogin(SERVER + opened), is, opened);
+    assert.equal(hasLeft(SERVER + from, SERVER + to), is, `${from} → ${to}`);
 });
 
-/** 通知のボタンのある画面 shown を出したスマホ。asked は、番号を頼んだところ、done は、画面に渡した番号と、出した知らせ */
+/**
+ * 通知のボタンのある画面 shown を出したスマホ。asked は、番号を頼んだところ、done は、画面に渡した番号と、出した知らせ。send で、別の
+ * フォームを送り、その返事を待つ
+ */
 function phone(shown: string) {
   const asked: { take: (token: string | null) => void; fail: (reason: Error) => void }[] = [];
   const done: string[] = [];
   let page = shown;
+  let isWaiting = false;
   const { press, opened } = answerPush({
     page: () => page,
+    isWaiting: () => isWaiting,
     ask: () => new Promise((take, fail) => void asked.push({ take, fail })),
     reply: (token) => void done.push(token),
     moved: () => void done.push("まだです"),
   });
   const open = (path: string) => {
     page = path;
+    isWaiting = false;
     opened();
   };
-  return { asked, done, press, open };
+  const send = () => {
+    isWaiting = true;
+  };
+  return { asked, done, press, open, send };
 }
 const settle = () => new Promise(setImmediate);
 
@@ -104,6 +118,20 @@ test("番号を待つ間に、ほかの画面へ移ったら、番号は渡さ�
   asked[0]?.take("番号");
   await settle();
   assert.deepEqual(done, ["まだです"]);
+  void press();
+  asked[1]?.take("番号");
+  await settle();
+  assert.deepEqual(done, ["まだです", "番号"]);
+});
+
+test("別のフォームを送って、返事を待つ間に番号が届いたら、渡さずに（渡すと、その返事の画面が開かない）、設定はまだだと知らせる。返事の後に押せば、また頼める", async () => {
+  const { asked, done, press, open, send } = phone("/mypage");
+  void press();
+  send();
+  asked[0]?.take("番号");
+  await settle();
+  assert.deepEqual(done, ["まだです"]);
+  open("/mypage");
   void press();
   asked[1]?.take("番号");
   await settle();
