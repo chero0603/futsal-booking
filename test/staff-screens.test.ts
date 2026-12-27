@@ -73,8 +73,11 @@ test("メニューは 5 つで、設定・使い方・アカウントは「そ�
       ["使い方", `${TENANT}/help`],
       ["アカウント", "/staff/account"],
     ];
-    const settings = ["設定", `${TENANT}/settings`];
-    assert.deepEqual(links(text.split("<main")[1] ?? ""), role === "member" ? others : [settings, ...others], role);
+    const managing = [
+      ["設定", `${TENANT}/settings`],
+      ["まとめて取り込む", `${TENANT}/import/customers`],
+    ];
+    assert.deepEqual(links(text.split("<main")[1] ?? ""), role === "member" ? others : [...managing, ...others], role);
     for (const path of [
       MORE,
       `${TENANT}/help`,

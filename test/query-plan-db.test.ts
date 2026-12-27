@@ -146,6 +146,35 @@ test("名簿を取り込んだ回を見て、取り消すときは、ほかの�
     await check(name, read, ["i|p|customer|importRun", "importId|tenantId|id"]);
 });
 
+test("予約と休業を取り込み、回を取り消すときは、ほかの予約・お客さん・ふさがりを読まない", async () => {
+  const { imports, importUses, check } = await opened();
+  const [slot, runs] = [span(h(19), h(21)), ["r1", "r2"]];
+  const person = { name: customer.name, phone: customer.phone, email: null };
+  const content = { kind: "general", price: 0, teamName: "みなと", memo: "" };
+  const linked = { customerId: null, who: "2", known: null, guestMark: 0, tie: "2" };
+  const booked = { n: "2", courtId: "A", ...slot, ...person, ...content, ...linked };
+  const closed = { n: "2", courtIds: ["A", "AB"], ...slot, note: "" };
+  const options = { fees: [], showTeam: true, noReminder: false };
+  const reads = {
+    lookBookings: () => importUses.lookBookings("t1", runs, ["2"], [{ ...booked, courtIds: ["A"] }], []),
+    addBookings: () => importUses.addBookings("t1", "r1", [booked], options, STAFF),
+    cancelBookings: () => importUses.cancelBookings("t1", "r1", STAFF),
+    list: () => imports.list("t1"),
+    find: () => imports.find("t1", "r1"),
+  };
+  const tables = "i|p|q|b|booking|customer|importRun";
+  for (const [name, read] of Object.entries(reads))
+    await check(name, read, [tables, "importId|tenantId|id|customerId|userId|email|phone"]);
+  // ふさがりは、面と日時か、ID の範囲で引く
+  const uses = {
+    lookClosures: () => importUses.lookClosures("t1", runs, ["2"], [closed]),
+    addClosures: () => importUses.addClosures("t1", "c1", [closed], STAFF),
+    cancelClosures: () => importUses.cancelClosures("t1", "c1", STAFF),
+  };
+  for (const [name, read] of Object.entries({ ...reads, ...uses }))
+    if (name !== "list") await check(name, read, ["u|courtUse", "startAt|id|bookingId"], "[<=>]");
+});
+
 test("毎晩の、営業時間の控えは、コートと日が増えても、流す文も、受け取る行も、渡す値も増えない。料金は、コートで引く", async () => {
   const { db, binding, hook } = facilityDb();
   const addRate = db.prepare(

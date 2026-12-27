@@ -10,6 +10,7 @@ import { firstPhoneStore } from "../src/infra/db/first-phones.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { eventStore } from "../src/infra/db/events.ts";
 import { importStore } from "../src/infra/db/imports.ts";
+import { importUseStore } from "../src/infra/db/import-uses.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
 import { shareStore } from "../src/infra/db/shares.ts";
@@ -134,6 +135,7 @@ export function facilityDb() {
     customers: customerStore(binding),
     firstPhones: firstPhoneStore(binding),
     imports: importStore(binding),
+    importUses: importUseStore(binding),
     members: memberStore(binding),
     shares: shareStore(binding),
     visits: visitStore(binding),

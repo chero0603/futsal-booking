@@ -132,6 +132,9 @@ export const CUSTOMER_NAME = { label: "名前", required: true, maxlength: 60 };
 export const CUSTOMER_PHONE = { label: "電話番号", required: true, type: "tel", inputmode: "tel" } as const;
 export const CUSTOMER_EMAIL = { label: "メールアドレス", inputmode: "email" } as const;
 export const TEAM_NAME = { label: "チーム名", maxlength: 30 };
+/** 予約のメモと、休業の理由の長さの上限 */
+export const MAX_MEMO = 200;
+export const MAX_NOTE = 30;
 
 /** 料金の欄。「1,000,000」のように区切っても入る */
 export const PRICE = {
