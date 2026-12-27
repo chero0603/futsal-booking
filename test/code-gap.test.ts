@@ -90,6 +90,8 @@ for (const [kind, emails] of [
         if (count++ === place) await second?.();
       };
       await first?.();
+      // 応答の後に続く処理（新しい端末のお知らせ）に割り込むこともある。割り込んだほうが終わるのを待つ
+      await app.settle();
       app.hook.before = () => {};
       return { isIn: count > place, left: unused(app, email), wait: await wait() };
     };
