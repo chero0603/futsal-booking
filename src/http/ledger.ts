@@ -104,8 +104,8 @@ type Charged = Parameters<typeof feeAt>[0] & { status: string; version?: number 
 /** スタッフが選ぶ、取り消した側の名前 */
 const SIDES: Record<Canceler, string> = { customer: "お客さんの連絡", staff: "施設の都合" };
 /**
- * 選べる、取り消した側（canceledBy）とキャンセル料の組と、操作の記録に残す文。施設の都合なら 0 円だけ。value は、ボタンの値。見ていた版・
- * 状態・規定の額（regular）も入れ、ほかの人が先に変えたか、次の段が始まったら、合わなくなるようにする
+ * 確定するボタンごとの、取り消した側（canceledBy）・キャンセル料と、操作の記録に残す文。施設の都合なら 0 円だけ。value は、ボタンの値。
+ * 見ていた版・状態・規定の額（regular）も入れ、ほかの人が先に変えたか、次の段が始まったら、合わなくなるようにする
  */
 function feeChoices(booking: Charged) {
   const { fee: regular } = feeAt(booking, new Date());

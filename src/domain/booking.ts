@@ -14,7 +14,7 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 export type Canceler = "customer" | "staff";
 /**
  * 予約と申し込みの入口（どこから入ったか）と、取り消した側。どちらも、操作した人の種類で決まり、後で集計に使う
- * （docs/booking-staff.md「数字」）。スタッフが取り消すときは、スタッフが選んだ側が先
+ * （docs/booking-staff.md「数字」）。スタッフの取り消しでは、スタッフが画面で選んだ側を残す
  */
 export const sourceOf = (actor: ActorType) => (actor === "staff" ? "staff" : "online");
 export const cancelerOf = (actor: ActorType): Canceler => (actor === "staff" ? "staff" : "customer");
