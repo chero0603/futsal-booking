@@ -9,6 +9,9 @@ import type { TestContext } from "node:test";
 import { format } from "node:util";
 import { z } from "zod";
 import type { AppConfig, Bindings, Secrets } from "../src/config.ts";
+import { sha256 } from "../src/domain/hash.ts";
+import { seal } from "../src/domain/seal.ts";
+import { signUpDataSchema } from "../src/domain/signup.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { memoryD1, rowsOf } from "./d1.ts";
 import { type FakeImages, fakeImages, memoryR2 } from "./icons.ts";
@@ -154,6 +157,17 @@ export function startApp(
     const lines = printed.filter((text) => !MAIL.test(text)).join("\n");
     assert.deepEqual(shownIn(lines, personal()), [], "ログに出ている");
   });
+  /** 会員登録の途中の人の印（src/http/opened-by.ts の signUpMark と同じもの）。登録の途中でなければ null。問い合わせとして数えない */
+  const signUpMark = async (cookies: Map<string, string>) => {
+    const token = cookies.get("signup") ?? cookies.get("__Host-signup") ?? "";
+    const row = db.prepare('SELECT "value" FROM "verification" WHERE "identifier" = ?');
+    const value = String(row.get(`signup:${await sha256(token)}`)?.["value"] ?? null);
+    const { data } = signUpDataSchema.safeParse(
+      value.startsWith("{") && value.endsWith("}") ? JSON.parse(value) : null,
+    );
+    const who = data?.email ?? (data?.account && `${data.account.providerId}:${data.account.accountId}`);
+    return who ? seal(bindings.secrets.authSecret, "opened_by", who) : null;
+  };
   const background: Promise<unknown>[] = [];
   const context = z.custom<ExecutionContext>().parse({
     waitUntil: (p: Promise<unknown>) => background.push(p),
@@ -184,20 +198,32 @@ export function startApp(
     },
     /** ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe で確かめる */
     browser: (origin = new URL(bindings.config.baseUrl).origin) =>
-      browser(origin, async (req) => {
-        personal();
-        const res = await handle(req, bindings, context, createLogger("http"));
-        assertSafe(res, bindings.config.secure, personal());
-        return res;
-      }),
+      browser(
+        origin,
+        async (req) => {
+          personal();
+          const res = await handle(req, bindings, context, createLogger("http"));
+          assertSafe(res, bindings.config.secure, personal());
+          return res;
+        },
+        signUpMark,
+      ),
   };
 }
 
 /** 画面のどのフォームにも付く、使う人の印（src/http/views/layout.ts の markForms） */
 const FORM_MARK = / name="(for-[\w-]{43})"><input type="hidden" name="\1" disabled>/g;
 
-/** Cookie を持つブラウザ（タブは同じ Cookie を使う）。headers に足したヘッダーと、Cloudflare の位置情報 cf を、要求のたびに付ける */
-function browser(origin: string, send: (req: Request) => Promise<Response>) {
+/**
+ * Cookie を持つブラウザ（タブは同じ Cookie を使う）。headers に足したヘッダーと、Cloudflare の位置情報 cf を、要求のたびに付ける。
+ * 会員登録の途中の画面の送信には、いまの人が開いた画面から押したことにして、その人の印（signUpMark）を付ける。前の人の画面から押すときは、
+ * その画面の印を member に入れる（test/signup-switched.test.ts。画面に印が入っていることも、そこで確かめる）
+ */
+function browser(
+  origin: string,
+  send: (req: Request) => Promise<Response>,
+  signUpMark: (cookies: Map<string, string>) => Promise<string | null>,
+) {
   const cookies = new Map<string, string>();
   const headers = new Map<string, string>();
   const from: { cf: unknown } = { cf: undefined };
@@ -231,6 +257,10 @@ function browser(origin: string, send: (req: Request) => Promise<Response>) {
     const { html, ...res } = await request(...args);
     return { ...res, text: html.replaceAll(FORM_MARK, ">") };
   };
+  const marked = async <T extends string | Blob>(path: string, form: Record<string, T>) => {
+    const mark = /^\/signup(\/|$)/.test(path) && !("member" in form) ? await signUpMark(cookies) : null;
+    return { ...(mark === null ? {} : { member: mark }), ...form };
+  };
   return {
     cookies,
     headers,
@@ -238,13 +268,14 @@ function browser(origin: string, send: (req: Request) => Promise<Response>) {
     get: (path: string) => read("GET", path),
     /** 画面を、フォームの印の付いたまま読む（test/back-forms.test.ts） */
     marked: async (path: string) => (await request("GET", path)).html,
-    post: (path: string, form: Record<string, string> = {}) => read("POST", path, new URLSearchParams(form)),
+    post: async (path: string, form: Record<string, string> = {}) =>
+      read("POST", path, new URLSearchParams(await marked(path, form))),
     /** 画面の JavaScript や外からの、JSON での呼び出し */
     json: (path: string, body: object) => read("POST", path, JSON.stringify(body)),
     /** ファイルを添えたフォームの送信（multipart/form-data） */
-    upload: (path: string, fields: Record<string, string | Blob>) => {
+    upload: async (path: string, fields: Record<string, string | Blob>) => {
       const form = new FormData();
-      for (const [name, value] of Object.entries(fields)) form.append(name, value);
+      for (const [name, value] of Object.entries(await marked(path, fields))) form.append(name, value);
       return read("POST", path, form);
     },
   };

@@ -218,10 +218,10 @@ export const waitBody = (v: Ask & { total: string }): Html =>
 
 // ---------- 予約か申し込みが入った後 ----------
 
-/** 登録なしで予約した人が、会員になる欄。アドレスは確かめてあるので、ユーザーネームだけで済む（続きは features/signup） */
-const joinForm = html`<section><h2>次から、もっと早く</h2>
+/** 登録なしで予約した人（mark は、その人の印）が、会員になる欄。アドレスは確かめてあるので、ユーザーネームだけで済む（続きは features/signup） */
+const joinForm = (mark: string) => html`<section><h2>次から、もっと早く</h2>
 <p>ユーザーネームを入れるだけで、会員になれます。いまの予約も引き継ぎます。登録しなくても、困ることはありません。</p>
-<form method="post" action="/signup" class="stack" novalidate>
+<form method="post" action="/signup" class="stack" novalidate>${openedBy(mark)}
 ${textField(FIELDS.username, "")}
 <button type="submit" class="btn btn-plain">会員になる</button>
 </form></section>`;
@@ -246,6 +246,8 @@ export const bookedBody = (
     /** 前の日のお知らせも届くか */
     reminds: boolean;
     isGuest: boolean;
+    /** 画面を開いた人の印（src/http/opened-by.ts の markOf） */
+    mark: string;
     /** コートの予約か（イベントの申し込みでなく） */
     isCourt: boolean;
     after: AfterBooking;
@@ -273,4 +275,4 @@ ${afterButtons(v.after, v.map)}
 ${pushOffer(v.push)}
 <div class="stack"><a class="btn btn-plain" href="${v.list}">${icon("booked")}予約の一覧を見る</a>
 <a class="btn btn-plain" href="${v.back}">スケジュールに戻る</a>${v.isGuest ? endGuest(v.isCourt ? "court" : undefined) : ""}</div>
-${v.isGuest ? joinForm : ""}`;
+${v.isGuest ? joinForm(v.mark) : ""}`;

@@ -4,9 +4,13 @@ import { publicFields } from "../../http/views/public-profile.ts";
 import { html } from "hono/html";
 import { type FieldError, FIELDS } from "../../http/fields.ts";
 import { errorSummary, textField, verifiedEmailField } from "../../http/views/fields.ts";
-import { type Html, postButton } from "../../http/views/layout.ts";
+import { alert, type Html, memberButton, openedBy } from "../../http/views/layout.ts";
 
 type SignUpView = {
+  /** 画面を開いた人の印（src/http/opened-by.ts） */
+  member: string;
+  /** 使う人が替わったことの知らせ */
+  switched: string | null;
   /** 本人を確かめたメールアドレス。無ければ入力してもらう */
   verifiedEmail: string | null;
   /** 入力してもらうメールアドレスの、初めの値 */
@@ -18,9 +22,9 @@ type SignUpView = {
   errors?: FieldError[];
 };
 
-export const cancelButton = html`
+export const cancelButton = (member: string) => html`
 <div class="stack">
-${postButton("/signup/cancel", "登録をやめる", "btn btn-plain")}
+${memberButton("/signup/cancel", "登録をやめる", member, "btn btn-plain")}
 </div>`;
 
 export function signUpBody(v: SignUpView): Html {
@@ -28,9 +32,10 @@ export function signUpBody(v: SignUpView): Html {
   const sendsCode = !v.verifiedEmail;
   return html`
 <h1>会員情報の登録</h1>
+${alert(v.switched)}
 <p>あと少しで登録が完了します。${sendsCode ? "入力したメールアドレスに、確認コードを送ります。" : "ユーザーネームを入力してください。"}</p>
 ${errorSummary(errors)}
-<form method="post" action="/signup" class="stack" enctype="multipart/form-data" data-icon-form novalidate>
+<form method="post" action="/signup" class="stack" enctype="multipart/form-data" data-icon-form novalidate>${openedBy(v.member)}
 ${v.iconVersion ? html`<input type="hidden" name="iconVersion" value="${v.iconVersion}">` : ""}
 ${v.verifiedEmail ? verifiedEmailField(v.verifiedEmail) : textField(FIELDS.email, v.email, errors)}
 <section class="stack editor">
@@ -41,5 +46,5 @@ ${publicFields({ username: v.username, draft: !!v.iconVersion, removable: !!v.ic
 </section>
 <button type="submit" class="btn">${sendsCode ? "確認コードを送る" : "登録する"}</button>
 </form>
-${cancelButton}`;
+${cancelButton(v.member)}`;
 }

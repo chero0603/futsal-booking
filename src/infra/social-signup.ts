@@ -4,6 +4,7 @@
 // （errorCallbackURL の ?error=SIGNUP_REQUIRED）に載る。続きは新規登録の画面（src/features/signup）
 import type { GenericEndpointContext } from "better-auth";
 import type { AppConfig } from "../config.ts";
+import { sha256 } from "../domain/hash.ts";
 import { cookieOptions } from "../domain/session.ts";
 import { SIGNUP_COOKIE_MAX_AGE_SEC, signUpCookieName, socialSignUpData } from "../domain/signup.ts";
 import type { IconStore } from "./icons.ts";
@@ -14,6 +15,15 @@ type Incoming = {
   user: { email?: unknown };
   oauth: { providerId: string; profile?: Record<string, unknown> | undefined };
 };
+
+/**
+ * 端末の Cookie（値が token）が指す、前の人の、登録の途中の情報と一時画像を消す。登録を完了する処理が先に受け取っていれば、
+ * その処理が使うので、どちらも残す
+ */
+export async function dropSignUp(db: D1Database, icons: IconStore, token: string) {
+  const { draftIcon } = await signUpStore(db).cancel(await sha256(token));
+  if (draftIcon) await icons.remove(draftIcon, true);
+}
 
 export async function startSocialSignUp(
   db: D1Database,
@@ -40,6 +50,8 @@ export async function startSocialSignUp(
     data.draftIcon = draftIcon;
     data.socialIcon = true;
   }
-  const token = await signUpStore(db).start(data);
-  ctx.setCookie(signUpCookieName(config), token, cookieOptions(config, SIGNUP_COOKIE_MAX_AGE_SEC));
+  const cookie = signUpCookieName(config);
+  const { token, draftIcon: unused } = await signUpStore(db).start(data, ctx.getCookie(cookie) ?? undefined);
+  ctx.setCookie(cookie, token, cookieOptions(config, SIGNUP_COOKIE_MAX_AGE_SEC));
+  if (unused) await icons.remove(unused, true);
 }

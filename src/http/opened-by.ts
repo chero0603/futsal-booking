@@ -1,10 +1,10 @@
 // 画面を開いた人と、押したときにログイン中の人が、同じかを確かめる。画面を残したまま、同じブラウザで別の人がログインすると、残っていた
 // 画面のボタンが、後の人の操作になるため。会員・スタッフ・サービス管理者は、ログインの仕組みごとの番号どうしを比べる。会員でない人も使う、
-// 予約の画面では、本人を確かめた人（Visitor）どうしを比べる
+// 予約の画面では、本人を確かめた人（Visitor）どうしを、会員登録の画面では、登録の途中の人（SignUpData）どうしを比べる
 import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
 import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
-import { signUpCookieName } from "../domain/signup.ts";
+import { type SignUpData, signUpCookieName } from "../domain/signup.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
@@ -24,7 +24,26 @@ export async function isOtherMember(c: C) {
   return s !== null && isOpenedByOther(c, s.user.id);
 }
 
-/** 登録なしの人の印を暗号化するときの名前（src/http/cookies.ts） */
+/** 画面を開いた人の番号か印。フォームのはじめの欄（openedBy）に入れる */
+const OPENER = /^--[^\r\n]+\r\nContent-Disposition: form-data; name="member"\r\n\r\n([^\r\n]*)\r\n/i;
+/**
+ * 大きすぎて受け取らない送信の、画面を開いた人の番号か印。はじめの 1KB ほどだけを読む。写しから読むのは、送られたものを途中まで読んで
+ * やめると、送り終わる前に接続が切れて、画面が出ないことがあるため。送る長さが分からず、もう途中まで読んだもの（ブラウザは送らない）は、null
+ */
+export async function openerOf(request: Request) {
+  if (request.body?.locked) return null;
+  const reader = request.clone().body?.pipeThrough(new TextDecoderStream()).getReader();
+  let head = "";
+  while (reader && head.length < 1024) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    head += value;
+  }
+  await reader?.cancel();
+  return head.match(OPENER)?.[1] ?? "";
+}
+
+/** 登録なしの人と、会員登録の途中の人の印を暗号化するときの名前（src/http/cookies.ts） */
 const MARK = "opened_by";
 /**
  * 画面を開いた人の印（src/http/views/layout.ts の openedBy に入れる）。会員なら、会員の番号。登録なしの人なら、確かめたアドレスを暗号化した
@@ -43,6 +62,20 @@ export async function isOtherVisitor(c: C, who: Visitor) {
   const email = await c.var.cookies.unseal(MARK, mark);
   return email === null || email !== who.email;
 }
+
+/** 会員登録の途中の人。確かめたアドレスか、まだ無ければ、始めた LINE・Google の識別子 */
+const signUpPerson = ({ email, account }: SignUpData) => email ?? `${account?.providerId}:${account?.accountId}`;
+/**
+ * 会員登録の画面を開いた人の印（src/http/views/layout.ts の openedBy に入れる）。確かめたアドレスのある人では、登録なしの人の印（markOf）と
+ * 同じなので、予約の後の「会員になる」からも、そのまま進める
+ */
+export const signUpMark = (c: C, data: SignUpData) => c.var.cookies.seal(MARK, signUpPerson(data));
+/**
+ * いま会員登録の途中の人（data）が、画面を開いた人（mark は、画面が送った印）と違うか。印が無いか、書き換えられたときも、違うとみなす。
+ * 始め直しても、同じアドレスか、同じ LINE・Google なら、同じ人
+ */
+export const isOtherSignUp = async (c: C, data: SignUpData, mark = "") =>
+  (await c.var.cookies.unseal(MARK, mark)) !== signUpPerson(data);
 
 /**
  * いまの画面を使っている人の印（src/http/views/layout.ts の markForms が、フォームに付ける）。人が替わると変わり、同じ人なら、ログインし
@@ -105,11 +138,16 @@ export const switchedStaffNotice = async (c: C, email: string) =>
   (await isFirstLook(c))
     ? `画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまは、${email} でログインしています。その方のまま続けるときだけ、もう一度操作してください。`
     : null;
-/** 会員でない人も使う画面で出す理由。登録なしの人には、マイページが無いので、確かめたアドレス（伏せ字）で、だれの画面かを知らせる */
+/** 会員でない人に出す理由。マイページが無いので、確かめたもの（proof）で、だれの画面かを知らせる */
+const switchedGuest = (proof: string) =>
+  `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${proof}方の画面です。その方のまま続けるときだけ、もう一度押してください。`;
+const byEmail = (email: string) => `${maskEmail(email)} を確かめた`;
+/** 会員でない人も使う画面で出す理由。登録なしの人には、確かめたアドレス（伏せ字）を出す */
 export const switchedVisitorNotice = async (c: C, who: Visitor) =>
-  who.userId === null && (await isFirstLook(c))
-    ? `画面を開いた後に、使っている方が替わったようなので、まだ何も変えていません。いまは、${maskEmail(who.email)} を確かめた方の画面です。その方のまま続けるときだけ、もう一度押してください。`
-    : switchedNotice(c);
+  who.userId === null && (await isFirstLook(c)) ? switchedGuest(byEmail(who.email)) : switchedNotice(c);
+/** 会員登録の画面で出す理由。provider は、登録を始めた LINE・Google の名前 */
+export const switchedSignUpNotice = async (c: C, { email }: SignUpData, provider: string) =>
+  (await isFirstLook(c)) ? switchedGuest(email ? byEmail(email) : `${provider} で本人を確かめた`) : null;
 
 /** だれの会員情報を変えるのか。ログイン方法を足す画面と、メールアドレスを変える画面に出す */
 export const whose = ({ username, iconKey, email }: Session["user"]) =>

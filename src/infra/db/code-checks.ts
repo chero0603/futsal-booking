@@ -3,6 +3,7 @@
 // して、重なったほかの確かめの印は外さない。
 // verification テーブルに期限つきで置き、期限の過ぎたものは毎日の掃除（cleanup.ts）が消す
 import { sha256 } from "../../domain/hash.ts";
+import { signUpKey } from "./signups.ts";
 
 /** どの登録（tokenHash）の、どの宛先のコードか。アドレスそのものは置かない */
 const identifier = async (tokenHash: string, email: string) => `signup-check:${await sha256(`${tokenHash}:${email}`)}`;
@@ -21,9 +22,21 @@ export const codeCheckStore = (db: D1Database) => ({
     return id;
   },
 
-  /** 確かめ終わったので、begin で付けた印を外す */
-  end: async (id: string) => {
-    await db.prepare('DELETE FROM "verification" WHERE "id" = ?').bind(id).run();
+  /**
+   * 違うと分かったので、begin で付けた印を外し、sentAt に送ったコードを間違えた回数（src/domain/signup.ts の wrong）を 1 つ増やす。その後に
+   * 送り直していれば、数えない
+   */
+  refuse: async (id: string, tokenHash: string, sentAt: number) => {
+    await db.batch([
+      db.prepare('DELETE FROM "verification" WHERE "id" = ?').bind(id),
+      db
+        .prepare(
+          `UPDATE "verification"
+              SET "value" = json_set("value", '$.entered.wrong', coalesce(json_extract("value", '$.entered.wrong'), 0) + 1)
+            WHERE "identifier" = ? AND json_extract("value", '$.entered.sentAt') = ?`,
+        )
+        .bind(signUpKey(tokenHash), sentAt),
+    ]);
   },
 
   /** 終わっていない確かめがあるか */
@@ -35,11 +48,11 @@ export const codeCheckStore = (db: D1Database) => ({
     return found !== null;
   },
 
-  /** 新しいコードを送ったので、前のコードの印をすべて外す */
-  clear: async (tokenHash: string, email: string) => {
+  /** 新しいコードを送ったので、前のコードの印をすべて外す。sendingAt（送り始めた時刻）より後に付いたものは、新しいコードの印なので残す */
+  clear: async (tokenHash: string, email: string, sendingAt: Date) => {
     await db
-      .prepare('DELETE FROM "verification" WHERE "identifier" = ?')
-      .bind(await identifier(tokenHash, email))
+      .prepare('DELETE FROM "verification" WHERE "identifier" = ? AND "createdAt" <= ?')
+      .bind(await identifier(tokenHash, email), sendingAt.toISOString())
       .run();
   },
 });
