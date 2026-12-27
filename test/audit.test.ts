@@ -76,6 +76,7 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["customer.create", "お客さんを追加", "customer"],
       ["customer.change", "お客さんの情報を変更", "customer"],
       ["customer.change_member", "メンバーの期限を変更", "customer"],
+      ["customer.merge", "お客さんを 1 人にまとめる", "customer"],
       ["customer.add_phone", "施設に電話番号を登録", "customer"],
       ["customer.export", "お客さんを CSV に書き出す", "tenant"],
       ["customer.import", "お客さんの名簿を取り込む", "import"],
