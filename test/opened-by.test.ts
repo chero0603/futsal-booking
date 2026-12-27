@@ -348,6 +348,10 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
     ["POST /f/:slug/book", "POST /f/:slug/events/:eventId/entry", "POST /f/:slug/events/:eventId/wait"],
   ],
   [
+    "名簿から移ってきた人の電話番号。施設と名簿が要るので、test/first-phone-screens.test.ts で確かめる",
+    ["POST /f/:slug/phone", "POST /f/:slug/phone/skip"],
+  ],
+  [
     "パスキーの登録とログイン。画面のスクリプトが呼ぶ（下のテスト）。登録は、上のテストで確かめる",
     [
       "POST /api/auth/passkey/:operation{generate-register-options|verify-registration|generate-authenticate-options|verify-authentication}",

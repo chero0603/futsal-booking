@@ -487,3 +487,133 @@ test("会員がアドレスを変えて、2 つの行が 1 つになるときは
     );
   }
 });
+
+// ---------- 名簿から移ってきた、電話番号の無い人が、本人で番号を入れる ----------
+
+const GUEST: Booker = { userId: null, email: EMAIL };
+const SELF = { type: "guest", id: "", device: "iPhone の Safari" } as const;
+/** 施設 t1 を公開して、電話番号の無いメンバー（山田 太郎）を取り込んだところ */
+async function imported() {
+  const db = facilityDb();
+  db.db.exec(`UPDATE "facility" SET "slug" = "tenantId", "publishedAt" = 'x'`);
+  await db.imports.add("t1", ["r"], [{ n: "2", ...MEMBER, phone: "" }], STAFF);
+  const contacts = () => db.rows("customer", "id", "phone");
+  /** who が、id の行に番号を入れる */
+  const enters = (phone: string, who = GUEST, id = "r-2") => db.firstPhones.add(id, who, phone, SELF, NOW);
+  return { ...db, contacts, enters };
+}
+
+test("本人が番号を入れられるのは、確かめたアドレスか会員の番号が同じ、番号が空の行だけ。もう番号のある行と、ほかの人の行は変わらない", async () => {
+  const db = await imported();
+  const { firstPhones, contacts, enters } = db;
+  await db.imports.add("t1", ["r"], [{ n: "3", ...TARO, email: "jiro@example.jp", memberUntil: null }], STAFF);
+  await db.imports.add(
+    "t1",
+    ["r"],
+    [{ n: "4", ...TARO, phone: "", email: "aki@example.jp", memberUntil: null }],
+    STAFF,
+  );
+  const before = contacts();
+  await enters("09000000009", GUEST, "r-3");
+  await enters("09000000009", GUEST, "r-4");
+  await enters("09000000009", { userId: null, email: "jiro@example.jp" });
+  await enters("09000000009", { userId: null, email: "jiro@example.jp" }, "r-3");
+  assert.deepEqual(contacts(), before);
+  assert.deepEqual(await firstPhones.find("t1", GUEST), { id: "r-2", skipped: false });
+  assert.equal(await firstPhones.find("t2", GUEST), null, "ほかの施設");
+
+  await enters("09000000002");
+  assert.deepEqual(contacts(), [["r-2", "09000000002"], ...before.slice(1)]);
+  assert.equal(await firstPhones.find("t1", GUEST), null);
+  assert.deepEqual(audit(db).at(-1), " / customer.add_phone / r-2 / null");
+  const records = audit(db).length;
+  await enters("09000000003");
+  assert.deepEqual(contacts()[0], ["r-2", "09000000002"], "2 回めは変えない");
+  assert.equal(audit(db).length, records, "変えなければ、記録も残さない");
+  // 会員の番号で結んだ行
+  const user = db.addUser("u1", "aki@example.jp");
+  db.db.exec(`UPDATE "customer" SET "userId" = 'u1' WHERE "id" = 'r-4'`);
+  await enters("09000000004", { ...user, email: null }, "r-4");
+  assert.deepEqual(contacts()[2], ["r-4", "09000000004"]);
+});
+
+test("本人が番号を入れるのと同時に、スタッフが番号を入れたら、スタッフの番号のまま。本人が先なら、スタッフは直せる", async () => {
+  const db = await imported();
+  const [first] = await db.customers.search("t1", { name: "山田", phone: null, email: "" });
+  const row = (await db.customers.find("t1", first?.id ?? "")) ?? assert.fail("お客さんがいない");
+  assert.equal(await db.customers.change("t1", row, { ...row, phone: "09000000001" }, STAFF), true);
+  await db.enters("09000000002");
+  assert.deepEqual(db.contacts(), [["r-2", "09000000001"]]);
+
+  const late = await imported();
+  const seen = (await late.customers.find("t1", "r-2")) ?? assert.fail("お客さんがいない");
+  await late.enters("09000000002");
+  assert.equal(
+    await late.customers.change("t1", seen, { ...seen, phone: "09000000001" }, STAFF),
+    false,
+    "見直してもらう",
+  );
+  assert.deepEqual(late.contacts(), [["r-2", "09000000002"]]);
+  const now = (await late.customers.find("t1", "r-2")) ?? assert.fail("お客さんがいない");
+  assert.equal(await late.customers.change("t1", now, { ...now, phone: "09000000001" }, STAFF), true);
+  assert.deepEqual(late.contacts(), [["r-2", "09000000001"]]);
+});
+
+test("本人が入れた番号と、登録してある名前で電話の予約をすると、メンバーの行に入る。ほかの人の番号を入れても、名前が違えば、その人の電話の予約は見えない", async () => {
+  const db = await imported();
+  await db.enters(TARO.phone);
+  assert.equal(await memberOf(db, { ...TARO, email: null }), UNTIL);
+  await enter(db, 10, { ...TARO, email: null });
+  assert.equal(await db.ownBookings.ahead("t1", GUEST, NOW), 1);
+
+  const other = await imported();
+  const JIRO = { name: "佐藤 次郎", phone: "09000000002" };
+  await other.enters(JIRO.phone);
+  await enter(other, 10, { ...JIRO, email: null });
+  assert.equal(await other.ownBookings.ahead("t1", GUEST, NOW), 0);
+});
+
+test("本人が入れた番号は、電話番号から名前を引くとき、スタッフが聞いた番号より後にする。次の予約の欄には、番号だけが入り、登録してある名前は入らない", async () => {
+  const db = await imported();
+  await add(db, { name: "佐藤 次郎", phone: "09000000002", email: null, memberUntil: null }, -10);
+  assert.equal(await db.ownBookings.contact(GUEST), null);
+  await db.enters("09000000002");
+  assert.equal((await db.customers.latest("t1", "09000000002"))?.name, "佐藤 次郎");
+  assert.deepEqual(await db.ownBookings.contact(GUEST), { name: "", phone: "09000000002" });
+  // 本人が名前と番号を入れた予約が、ほかの施設にあれば、そちらを使う
+  const own = { name: "たろう", phone: "09000000003" };
+  await db.bookings.reserve(
+    "t2",
+    { ...booking({ ...span(h(10), h(11)), courtId: "Z" }), customer: { ...own, ...GUEST } },
+    { actor: SELF },
+    noMail,
+    new Date(NOW.getTime() - 60_000),
+  );
+  assert.deepEqual(await db.ownBookings.contact(GUEST), own);
+  db.db.exec(`DELETE FROM "customer" WHERE "tenantId" = 't2'`);
+  // スタッフが直した番号は、本人が入れたものではないので、出さない
+  const row = (await db.customers.find("t1", "r-2")) ?? assert.fail("お客さんがいない");
+  assert.equal(await db.customers.change("t1", row, { ...row, phone: "09000000004" }, STAFF), true);
+  assert.equal(await db.ownBookings.contact(GUEST), null);
+});
+
+test("「この施設は使っていません」は、番号の無い自分の行にだけ付く。スタッフがアドレスを直すと消え、ほかの所を直しただけなら残る", async () => {
+  const db = await imported();
+  const skipped = async (email = EMAIL) => (await db.firstPhones.find("t1", { userId: null, email }))?.skipped;
+  await db.firstPhones.skip("r-2", { userId: null, email: "jiro@example.jp" });
+  assert.equal(await skipped(), false, "ほかの人には押せない");
+  assert.equal(await db.firstPhones.asked(GUEST, null), "t1");
+  await db.firstPhones.skip("r-2", GUEST);
+  assert.equal(await skipped(), true);
+  assert.equal(await db.firstPhones.asked(GUEST, null), null);
+  assert.equal(await db.firstPhones.asked(GUEST, "t1"), "t1", "その施設で予約するとき");
+  assert.equal(await db.firstPhones.asked(GUEST, "t2"), null, "ほかの施設で予約するとき");
+  for (const [over, isKept] of [
+    [{ name: "山田 次郎" }, true],
+    [{ email: "jiro@example.jp" }, false],
+  ] as const) {
+    const row = (await db.customers.find("t1", "r-2")) ?? assert.fail("お客さんがいない");
+    assert.equal(await db.customers.change("t1", row, { ...row, ...over }, STAFF), true);
+    assert.equal(await skipped("email" in over ? over.email : EMAIL), isKept);
+  }
+});

@@ -27,6 +27,8 @@ import { deviceLabel, formatJst } from "../../domain/ua.ts";
 import { loginError } from "../../http/auth-response.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import type { AppEnv } from "../../http/context.ts";
+import { memberVisitor } from "../../http/facility.ts";
+import { askPhone } from "../../http/first-phone.ts";
 import { inApp } from "../../http/in-app.ts";
 import { isOtherMember, openerOf, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { currentDeviceHash, notifyMemberChange, takenCheckLimit } from "../../http/member.ts";
@@ -91,6 +93,8 @@ function methodRows(config: AppConfig, user: Member, accounts: LinkedAccount[]):
 
 const customerEdit = "/mypage?edit=customer#customer";
 const freshCustomer = (c: C) => requireFresh(c, customerEdit, "お客様情報の変更");
+/** マイページを出す前に、電話番号を聞く人なら、その画面へ移す。聞かなくてよければ null */
+const askFirst = (c: C, s: Session) => askPhone(c, memberVisitor(s), "/mypage");
 /** お客様情報の項目（どれも任意） */
 const customerForm = z.object({
   familyName: normalized(FIELDS.familyName.rule),
@@ -116,6 +120,8 @@ const revisionOf = (user: Member) => sha256(JSON.stringify([user.id, customerVal
 mypage.post("/mypage/customer", async (c) => {
   const s = await freshCustomer(c);
   if (s instanceof Response) return s;
+  const asked = await askFirst(c, s);
+  if (asked) return asked;
   const sent = await sentValues(c);
   const revision = await revisionOf(s.user);
   if (sent["revision"] !== revision) {
@@ -153,6 +159,10 @@ mypage.post("/mypage/customer", async (c) => {
 });
 
 mypage.get("/mypage", async (c) => {
+  const member = await getSession(c);
+  if (!member) return toLogin(c);
+  const asked = await askFirst(c, member);
+  if (asked) return asked;
   if (c.req.query("edit") === "customer") {
     const s = await freshCustomer(c);
     if (s instanceof Response) return s;
@@ -163,9 +173,7 @@ mypage.get("/mypage", async (c) => {
       errors: [],
     });
   }
-  const s = await getSession(c);
-  if (!s) return toLogin(c);
-  return showPage(c, s);
+  return showPage(c, member);
 });
 async function showPage(
   c: C,
@@ -252,7 +260,7 @@ mypage.post(
       if (!s) return toLogin(c);
       const opener = await openerOf(c.req.raw);
       if (opener !== null && opener !== s.user.id) return reopen(c, "/mypage");
-      return iconError(c, s, ICON_TOO_BIG, 400);
+      return (await askFirst(c, s)) ?? iconError(c, s, ICON_TOO_BIG, 400);
     },
   }),
   async (c) => {
@@ -260,6 +268,8 @@ mypage.post(
     if (!s) return toLogin(c);
     // 画像を保存する前に確かめる
     if (await isOtherMember(c)) return reopen(c, "/mypage");
+    const asked = await askFirst(c, s);
+    if (asked) return asked;
     const form = publicForm.safeParse(await c.req.parseBody());
     if (!form.success) return iconError(c, s, "入力を確認してください。", 400);
     const { username, icon, removeIcon } = form.data;
