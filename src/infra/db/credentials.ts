@@ -1,4 +1,5 @@
-// パスキーとログイン中のセッション（Better Auth の passkey・session テーブル）を、マイページと本人確認のために読む
+// パスキー・ログイン中のセッション・LINE のログイン方法（Better Auth の passkey・session・account テーブル）を、マイページと本人確認と、LINE に出した
+// 許可の取り消しのために読む
 import { z } from "zod";
 import { all, count, flag, one } from "./rows.ts";
 
@@ -18,6 +19,15 @@ export const passkeyStore = (db: D1Database) => ({
     one(
       db.prepare('SELECT "name" FROM "passkey" WHERE "id" = ? AND "userId" = ?').bind(id, userId),
       z.object({ name: z.string().nullable() }),
+    ),
+});
+
+export const lineStore = (db: D1Database) => ({
+  /** 会員が登録している LINE。updatedAt は、最後にその LINE でログインしたか、登録した時刻 */
+  list: (userId: string) =>
+    all(
+      db.prepare(`SELECT "id", "updatedAt" FROM "account" WHERE "userId" = ? AND "providerId" = 'line'`).bind(userId),
+      z.object({ id: z.string(), updatedAt: z.string() }),
     ),
 });
 

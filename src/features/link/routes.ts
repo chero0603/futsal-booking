@@ -1,13 +1,16 @@
-// ログイン方法（LINE・Google）の追加・解除
+// ログイン方法（LINE・Google）の追加・解除。LINE の解除では、先に、LINE に出した許可を取り消す（src/http/line-permission.ts）
 import { Hono } from "hono";
+import { isLeft } from "../../domain/line-permission.ts";
 import { canRemove, providerSchema } from "../../domain/member.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
-import type { AppEnv } from "../../http/context.ts";
+import type { AppEnv, C } from "../../http/context.ts";
+import { forgetRevoked, goToLine, loadLinePermission, revokeFailure } from "../../http/line-permission.ts";
 import { loadAccounts } from "../../http/member.ts";
-import { isOtherMember, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
+import { isOtherMember, isRefused, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
 import { confirmBody } from "../../http/views/pages.ts";
+import { unlinkBody } from "./views.ts";
 
 export const link = new Hono<AppEnv>();
 
@@ -52,26 +55,35 @@ link.post("/link/:provider{line|google}", async (c) => {
   return redirectWithCookies(c, url, res.headers);
 });
 
+/** LINE に出した許可を、どうするか。Google は、いつも、このサービスの側だけを解除する */
+const permissionOf = async (c: C, provider: keyof typeof PROVIDER_NAME, userId: string) =>
+  provider === "line" ? loadLinePermission(c, userId) : "none";
+
 link.get("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
+  if (isRefused(c)) return reopen(c, `/unlink/${provider}`);
   const s = await requireFresh(c, `/unlink/${provider}`, `${PROVIDER_NAME[provider]}の解除`);
   if (s instanceof Response) return s;
+  const permission = await permissionOf(c, provider, s.user.id);
   return render(
     c,
     `${PROVIDER_NAME[provider]}を解除する`,
-    confirmBody({
-      heading: `${PROVIDER_NAME[provider]}を解除する`,
-      notice: await switchedNotice(c),
-      lines: [
-        `解除すると、${PROVIDER_NAME[provider]}ではログインできなくなります。ほかの登録済みの方法でログインしてください。`,
-      ],
+    unlinkBody({
+      name: PROVIDER_NAME[provider],
+      notice: (await switchedNotice(c)) ?? revokeFailure(c, permission),
+      permission,
       action: `/unlink/${provider}`,
       member: s.user.id,
-      button: "解除する",
-      danger: true,
     }),
   );
 });
+
+// 最後のログイン方法なら、解除できないので、許可も取り消さない
+link.post("/unlink/line/revoke", (c) =>
+  goToLine(c, "/unlink/line", "LINEの解除", async ({ user }) =>
+    canRemove(c.env.config, user, await loadAccounts(c), "line"),
+  ),
+);
 
 link.post("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
@@ -81,11 +93,14 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   const accounts = await loadAccounts(c);
   const target = accounts.find((a) => a.providerId === provider);
   if (!target || !canRemove(c.env.config, s.user, accounts, provider)) return c.redirect("/mypage");
+  const permission = await permissionOf(c, provider, s.user.id);
   // 続けて 2 回押すと、上で確かめた後に、先の要求が外していることがある
   const res = await c.get("auth").api.unlinkAccount({
     body: { accountId: target.id },
     headers: c.req.raw.headers,
     asResponse: true,
   });
-  return c.redirect(res.ok ? "/mypage?done=unlinked" : "/mypage");
+  if (!res.ok) return c.redirect("/mypage");
+  forgetRevoked(c);
+  return c.redirect(`/mypage?done=${isLeft(permission) ? "unlinked-line" : "unlinked"}`);
 });
