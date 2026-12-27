@@ -35,7 +35,8 @@ const EMAIL = emailOf("?5", "?2");
  * 電話番号と名前が同じ、アドレスを聞いていない行か、メンバーの行（いまアドレスを聞いていないときだけ）を使う。会員が自分で
  * 予約したときは、会員の行か、だれとも結んでいない同じアドレスの行だけを使う。ネットで名乗った電話番号と名前は、本人のものか
  * 確かめていないので、それだけを手がかりに、本人の予約にも、ほかの人の予約にもしない（予約が、別の人から見えてしまうため）。
- * メンバーの電話番号と名前は、施設が確かめて登録したもので、ネットでは変えられない（saveCustomer）ので、手がかりにする。
+ * メンバーの電話番号と名前は、施設が確かめて登録したもので、ネットでは変えられない（saveCustomer）ので、手がかりにする。番号の無い人だけは
+ * 本人がネットで番号を入れられる（first-phones.ts）が、名前は変えられないので、名前の違う人の予約は、本人のものにならない。
  * "tenantId" の + は、会員・アドレス・電話番号の索引で引かせるため（無いと、施設のお客さんを全員読む）
  */
 export const SAME_CUSTOMER = `(SELECT "id" FROM "customer" WHERE +"tenantId" = ?1
@@ -143,7 +144,7 @@ async function changeCustomer(
       .prepare(
         `UPDATE OR IGNORE "customer" SET "name" = ?1, "phone" = ?2, "email" = ?3, "memberUntil" = ?4, "byStaff" = 1,
            "bySelf" = "bySelf" AND "name" = ?1 AND "phone" = ?2 AND "email" IS ?3,
-           "emailUsed" = "emailUsed" AND "email" IS ?3
+           "emailUsed" = "emailUsed" AND "email" IS ?3, "phoneSkipped" = "phoneSkipped" AND "email" IS ?3
          WHERE "tenantId" = ?5 AND "id" = ?6 AND ("email" IS ?3 OR NOT ${OWNS_EMAIL})
            AND ${COLUMNS.map((column, i) => `"${column}" IS ?${i + 7}`).join(" AND ")}`,
       )
