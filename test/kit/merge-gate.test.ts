@@ -345,6 +345,7 @@ test("取り消された CI の中に、失敗・時間切れ・分からない�
   const hidden: Record<string, Jobs[number]> = {
     失敗: job("check", "failure"),
     時間切れ: job("check", "timed_out"),
+    工程が失敗した後の取り消し: job("check", "cancelled", 20, ["success", "failure", "cancelled"]),
     "時間切れ（GitHub は取り消しとして記録する）": job("decisions", "cancelled", 7 * 60),
     取り消しか時間切れか分からない長さ: job("decisions", "cancelled", 6 * 60),
     動いた時間が分からない: { ...job("check", "cancelled"), completed_at: "" },
