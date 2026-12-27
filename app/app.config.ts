@@ -123,6 +123,8 @@ const configOf = ({ name, id, look }: Identity, isStore: boolean): ExpoConfig =>
     googleServicesFile: process.env.GOOGLE_SERVICES_JSON,
   },
   plugins: [
+    // 開発用のパソコンからアプリを開く URL の形（exp+futsal-booking）は、ストア用に入れない
+    ["expo-dev-client", { addGeneratedScheme: !isStore }],
     // 画面の一覧（開発用）を、アプリに入れない
     ["expo-router", { sitemap: false }],
     // 起動画面。開発用は、白いだけにする。Android 12 からは直径 192dp の円に切られるので、絵の四隅まで入る大きさにする

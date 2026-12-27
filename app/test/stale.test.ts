@@ -1,15 +1,37 @@
 // ほかのタブで予約やログインなどを終えた後と、日付が変わってからアプリに戻ったときの、画面の読み直し
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { changed, isReadyToRefresh, resumed, shouldRefresh, watchChanges } from "../src/stale.ts";
+import {
+  appeared,
+  changed,
+  isReadyToRefresh,
+  isResult,
+  keepFresh,
+  loaded,
+  resumed,
+  sent,
+  shouldRefresh,
+  watchChanges,
+  went,
+} from "../src/stale.ts";
 
 const closers: (() => void)[] = [];
 afterEach(() => {
   for (const close of closers.splice(0)) close();
+  mock.timers.reset();
+});
+const newTab = () => ({
+  startedAt: 0,
+  changedAt: 0,
+  leftAt: 0,
+  isEditing: false,
+  isWaiting: false,
+  going: null,
+  uses: 0,
 });
 /** 開いてあるタブ。画面は時刻 0 に求めた */
 function openTab() {
-  const tab = { startedAt: 0, changedAt: 0, leftAt: 0, isEditing: false, isWaiting: false, uses: 0 };
+  const tab = newTab();
   const heard: number[] = [];
   const close = watchChanges(tab, () => heard.push(tab.changedAt));
   closers.push(close);
@@ -198,4 +220,228 @@ test("本人でなくなったら、サーバーに届くかを確かめずに�
   changed(openTab().tab, loggedOut(5));
   const leaving = asking(tab, false);
   assert.deepEqual([await leaving.answer(false), leaving.asked()], [true, 0]);
+});
+
+/**
+ * 画面を映しているタブ。画面は、時刻 startedAt に求めた。did は、したこと（reload は読み直し、discard は、戻る履歴ごと捨てて開き直す）、
+ * asked は、サーバーに届くかを確かめた回数。at で、見ているかと、サーバーに届くか（決まるまで待たせるなら Promise）を変える
+ */
+function show(startedAt: number, at: { isSeen: boolean; isReachable: boolean | Promise<boolean> }) {
+  const tab = { ...newTab(), startedAt };
+  const did: string[] = [];
+  const isReachable = mock.fn(() => Promise.resolve(at.isReachable));
+  const fresh = keepFresh(tab, {
+    isSeen: () => at.isSeen,
+    isSending: () => false,
+    isReachable,
+    reload: () => void did.push("reload"),
+    discard: () => void did.push("discard"),
+  });
+  closers.push(watchChanges(tab, () => void fresh.heard()));
+  return { tab, did, asked: () => isReachable.mock.callCount(), ...fresh };
+}
+const settle = () => new Promise(setImmediate);
+/** ほかのタブで、送ったものが終わった */
+async function finish(change: { at: number; isLeaving: boolean }) {
+  changed(openTab().tab, change);
+  await settle();
+}
+
+test("見ていないタブは、ほかのタブで終わっても、アプリに戻っても、読み直さない。次に開いたときに、1 回だけ読み直す。見ているタブは、すぐに読み直す", async () => {
+  const at = { isSeen: false, isReachable: true };
+  const hidden = show(1, at);
+  const looking = show(1, { isSeen: true, isReachable: true });
+  await finish(booked(5));
+  await hidden.returned();
+  assert.deepEqual([hidden.did, looking.did], [[], ["reload"]]);
+  assert.equal(hidden.asked(), 0, "サーバーにも聞かない");
+  at.isSeen = true;
+  // 届くかを待つ間に、もう一度開いた
+  await Promise.all([hidden.opened(), hidden.opened()]);
+  assert.deepEqual(hidden.did, ["reload"]);
+});
+
+test("サーバーに届くかを待つ間に、ほかのタブへ移ったら、読み直さない。次に開いたときに読み直す", async () => {
+  let reach: ((is: boolean) => void) | undefined;
+  const reachable = new Promise<boolean>((resolve) => {
+    reach = resolve;
+  });
+  const at = { isSeen: true, isReachable: reachable };
+  const { did, opened: open } = show(1, at);
+  await finish(booked(5));
+  at.isSeen = false;
+  reach?.(true);
+  await settle();
+  assert.deepEqual(did, []);
+  at.isSeen = true;
+  await open();
+  assert.deepEqual(did, ["reload"]);
+});
+
+test("ほかのタブで本人でなくなったら、見ていないタブも、圏外でも、打ちかけでも、送った結果やリンクの先を待っていても、すぐに、戻る履歴ごと 1 回だけ捨てる", async () => {
+  for (const isSeen of [true, false])
+    for (const isReachable of [true, false])
+      for (const doing of [{}, { isEditing: true }, { isWaiting: true }, { going: { at: Date.now(), from: 1 } }]) {
+        const { tab, did, opened: open, returned } = show(1, { isSeen, isReachable });
+        Object.assign(tab, doing);
+        await finish(loggedOut(5));
+        await Promise.all([open(), returned()]);
+        assert.deepEqual(did, ["discard"], JSON.stringify({ isSeen, isReachable, ...doing }));
+      }
+});
+
+test("本人でなくなった後に求めた画面が出ているタブも、その前の画面へ戻る履歴が残っているので、捨てる。開き直した後は、ほかのタブで終わっても、読み直すだけにする", async () => {
+  const { tab, did } = show(6, { isSeen: true, isReachable: true });
+  await finish(loggedOut(5));
+  assert.deepEqual(did, ["discard"]);
+  tab.startedAt = 7;
+  await finish(booked(8));
+  assert.deepEqual(did, ["discard", "reload"]);
+});
+
+const [LIST, EVENT] = ["https://example.com/?date=2026-12-26", "https://example.com/f/minato/events/1"];
+/** 見ているタブで、時刻 now に求めた一覧からイベントの札を押して、1 秒たったところ */
+function pressCard(now: number, to: string | null = EVENT) {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["Date"], now });
+  const card = show(now, { isSeen: true, isReachable: true });
+  went(card.tab, null, LIST, to);
+  mock.timers.tick(1000);
+  return card;
+}
+
+test("リンクを押した後に、ほかのタブで終わっても、読み直さない（押した画面が開く）。開いた画面を、終わる前に求めていたら、読み直す", async () => {
+  // 押した先と、「戻る」（先が分からない）
+  for (const to of [EVENT, null])
+    for (const [asked, did] of [
+      [1500, ["reload"]],
+      [2500, []],
+    ] as const) {
+      const card = pressCard(1000, to);
+      await finish(booked(2000));
+      assert.deepEqual(card.did, []);
+      // 前の画面からの知らせ（スクリプトがアドレスを変えたとき）。デプロイの前から開いていた画面なら、時刻が無い（0）
+      for (const before of [1000, 0]) await card.arrived(before);
+      assert.deepEqual(card.did, []);
+      await card.arrived(asked);
+      assert.deepEqual(card.did, did);
+      // 決め直すのは 1 回だけ
+      await card.arrived(asked);
+      assert.deepEqual(card.did, did);
+    }
+});
+
+test("前の画面で打ちかけたまま、リンクを押していても、開いた画面で打っていなければ、読み直す", async () => {
+  const card = pressCard(1000);
+  card.tab.isEditing = true;
+  await finish(booked(2000));
+  await card.arrived(1500);
+  assert.deepEqual(card.did, ["reload"]);
+});
+
+test("押した画面が届かなくても、10 秒たつか、スマホの時計が戻ったら、読み直せる。画面の中の # のリンクと、同じ画面の読み直しの後は、待たない", async () => {
+  const late = pressCard(1000);
+  await finish(booked(2000));
+  mock.timers.tick(8999);
+  await late.opened();
+  assert.deepEqual(late.did, []);
+  mock.timers.tick(1);
+  await late.opened();
+  assert.deepEqual(late.did, ["reload"]);
+
+  const back = pressCard(100_000);
+  mock.timers.setTime(50_000);
+  await finish(booked(50_000));
+  assert.deepEqual(back.did, ["reload"]);
+
+  for (const to of [`${LIST}#past`, LIST]) {
+    const staying = pressCard(1000, to);
+    await finish(booked(2000));
+    assert.deepEqual(staying.did, ["reload"], to);
+  }
+});
+
+test("アプリを開いたまま日付が変わった後に、ほかのタブから移ると、前の日に求めた画面を読み直す。同じ日の画面と、まだ何も出ていないタブは、読み直さない", async () => {
+  for (const [shown, did] of [
+    [inJapan(24, "23:50:00"), ["reload"]],
+    [inJapan(25, "00:00:00"), []],
+    [0, []],
+  ] as const) {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ["Date"], now: inJapan(25, "00:10:00") });
+    const { tab, did: done, opened: open } = show(shown, { isSeen: true, isReachable: true });
+    // 打ちかけの画面も、次に開いたときには読み直す
+    tab.isEditing = true;
+    await open();
+    assert.deepEqual(done, did, String(shown));
+  }
+});
+
+test("見ていないタブは、日付が変わってアプリに戻っても、読み直さない。見ているタブは、読み直す", async () => {
+  mock.timers.enable({ apis: ["Date"], now: inJapan(25, "00:10:00") });
+  for (const [isSeen, did] of [
+    [true, ["reload"]],
+    [false, []],
+  ] as const) {
+    const tab = show(inJapan(24, "23:50:00"), { isSeen, isReachable: true });
+    await tab.returned();
+    assert.deepEqual(tab.did, did);
+  }
+});
+
+/** 時刻 3 に求めた画面から送り、steps の順に知らせが届いた後の、送ったもの */
+function after(steps: (number | "読み終わる" | "進む")[], startedAt = 3) {
+  const { tab } = openTab();
+  tab.startedAt = startedAt;
+  const sending = sent(tab, LIST, false);
+  for (const step of steps) {
+    if (step === "読み終わる") loaded(tab, sending);
+    else if (step === "進む") went(tab, sending, LIST, null);
+    else appeared(tab, sending, step, false);
+  }
+  return sending;
+}
+
+test("入力の誤りの画面が読み終わった後に、直して送らずに、リンクか「戻る」で進んだら、着いた画面は、送った結果とみなさない", () => {
+  const sending = after([7, "読み終わる", "進む", 9, "読み終わる"]);
+  assert.equal(isResult(sending, 9), false);
+  // 読み終わった画面の、開いた知らせが、進んだ後に届いた。入力の誤りの画面ではなく、済んだ後の画面だった
+  assert.equal(isResult(sending, 7), true);
+});
+
+test("送った結果の画面が読み終わる前に、「戻る」などで進んだら、次に着いた画面も、送った結果とみなす（退会を見落とさないように）", () => {
+  for (const [steps, last] of [
+    // 転送されて、結果の画面が出た
+    [["進む", 7, "読み終わる"], 7],
+    // 送る前の画面の知らせが、送った後に届いた
+    [[3, "読み終わる", "進む", 7, "進む", 9], 9],
+    // Android は、中断した画面の、読み終わった知らせも届く。取り直した画面から、転送される
+    [["進む", 7, "進む", "読み終わる", "進む", 9, "読み終わる"], 9],
+  ] as const)
+    assert.equal(isResult(after([...steps]), last), true, steps.join(" → "));
+  assert.equal(isResult(after([7, "読み終わる", "進む", 9], 0), 9), true, "送った画面を求めた時刻が、分からない");
+});
+
+test("送った結果が出たら、待つのをやめ、それまでにほかのタブで終わったものでは読み直さない。その後に終わったものでは、読み直す。送っていなければ、前のものでも読み直す", () => {
+  for (const isSent of [true, false]) {
+    const { tab } = openTab();
+    tab.startedAt = 3;
+    const sending = isSent ? sent(tab, LIST, false) : null;
+    assert.equal(tab.isWaiting, isSent);
+    if (isSent) went(tab, sending, LIST, EVENT);
+    changed(openTab().tab, booked(5));
+    loaded(tab, sending);
+    assert.equal(tab.isWaiting, false);
+    assert.equal(shouldRefresh(tab, opened), !isSent);
+    changed(openTab().tab, booked(9));
+    assert.equal(shouldRefresh(tab, opened), true);
+  }
+});
+
+test("画面の知らせで、出ている画面を求めた時刻と、打ちかけかを覚える", () => {
+  const { tab } = openTab();
+  appeared(tab, null, 4, true);
+  assert.deepEqual([tab.startedAt, tab.isEditing, tab.uses], [4, true, 1]);
+  appeared(tab, null, 6, false);
+  assert.deepEqual([tab.startedAt, tab.isEditing, tab.uses], [6, false, 1]);
 });
