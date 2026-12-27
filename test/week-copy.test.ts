@@ -100,14 +100,15 @@ const many = (count: number) =>
   Array.from({ length: count }, (_, i) => source(String(i).padStart(3, "0"), "2026-12-23", h(9), h(10)));
 const WEEKS = targetWeeks("2026-12-21", "2026-12-23");
 const START: Rest = { weeks: WEEKS, shown: [] };
-/** 残りが無くなるまで続けて並べたときの、1 度ごとの回（週ともとの予定）と番号 */
-function parts(items: CopySource[], from = START): { copies: string[]; numbers: number[] }[] {
+/** 残りが無くなるまで続けて並べたときの、1 度ごとの回（週ともとの予定）と番号。limit は、続けてよい数 */
+function parts(items: CopySource[], from = START, limit = 60): { copies: string[]; numbers: number[] }[] {
+  assert.ok(limit, "いつまでも終わらない");
   const { copies, rest } = copiesOf(items, from);
   const part = {
     copies: copies.map((copy) => `${mondayOf(copy.date)} ${copy.from}`),
     numbers: copies.map(({ n }) => n),
   };
-  return rest.weeks.length ? [part, ...parts(items, rest)] : [part];
+  return rest.weeks.length ? [part, ...parts(items, rest, limit - 1)] : [part];
 }
 
 test("1 度に並べるのは 100 回まで。1 週が 100 回までなら週の区切りで分け、超えるなら週の途中でも分けて、すべての回を 1 回ずつ並べる", () => {

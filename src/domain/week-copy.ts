@@ -9,8 +9,8 @@ import { longDate, type Period, WEEK, whenOf } from "./schedule.ts";
 const COPY_WEEKS = 8;
 /** 1 度に確かめて作る回の数。どの回も入れられず、直す欄が並んでも、台帳の画面と同じくらいの CPU で済むように（無料プランは 10 ms） */
 export const MAX_COPIES = 100;
-/** 回の番号の数。同じ番号がまず出ない大きさの、素数にする（numberOf） */
-export const COPY_NUMBERS = 2 ** 40 - 87;
+/** 回の番号の数。同じ番号がまず出ない大きさの、素数にする（2 の 40 乗より小さい、いちばん大きいもの。numberOf） */
+export const COPY_NUMBERS = 1_099_511_627_689;
 /**
  * 回の番号。作る週（月曜）と、もとの行の ID だけから決める。もとの予定の時刻が変わっても、間にほかの予定が増えても減っても、同じ回は同じ番号に
  * なるので、もう並べた回や、もう作った回を、取り違えない
@@ -59,13 +59,15 @@ function unshown(source: CopySource, week: string, shown: Set<number>): CopySour
   const parts = source.parts.filter(({ id }) => !shown.has(numberOf(week, id)));
   return parts[0] ? [{ ...source, id: parts[0].id, courtIds: parts.flatMap(({ courtIds }) => courtIds), parts }] : [];
 }
-/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる */
+/** まだ並べていない回の、作る週と、もとの予定。始まる順に並べる。途中まで並べてあるのは、はじめの週だけ */
 function waiting(sources: CopySource[], { weeks, shown }: Rest) {
   const all = [...sources].sort((a, b) => a.startAt.getTime() - b.startAt.getTime() || a.id.localeCompare(b.id));
   const done = new Set(shown);
-  return weeks.flatMap((week, i) =>
-    (i || !done.size ? all : all.flatMap((source) => unshown(source, week, done))).map((source) => ({ week, source })),
-  );
+  const left = (week: string) => all.flatMap((source) => unshown(source, week, done));
+  return [
+    ...weeks.slice(0, 1).flatMap((week) => left(week).map((source) => ({ week, source }))),
+    ...weeks.slice(1).flatMap((week) => all.map((source) => ({ week, source }))),
+  ];
 }
 const dateIn = (week: string, { startAt }: CopySource) => addDays(week, dayIn(dateOf(startAt)));
 
