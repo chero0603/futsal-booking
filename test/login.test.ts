@@ -762,12 +762,15 @@ test("審査用のログイン: 使う間は、どのアドレスでも、応答
   /** 送り終えても（sent は、そこまでに届いたメールの数）、待つ時間が過ぎるまでは答えないこと */
   async function held(send: () => Promise<{ location: string | null }>, sent: number) {
     let done = false;
-    const response = send().finally(() => (done = true));
+    // 応答だけの終わりを見る。後に続く処理まで待つと、待つ時間を応答の後に回しても、見分けられない
+    const response = app.answerOnly(send).finally(() => (done = true));
     await until(() => done || (waiting.length > 0 && app.mails().length === sent));
     for (let i = 0; i < 50; i++) await idle();
-    assert.deepEqual([done, waiting.length], [false, 1]);
-    waiting.shift()?.();
+    const seen = [done, waiting.length];
+    for (const run of waiting.splice(0)) run();
+    assert.deepEqual(seen, [false, 1]);
     const { location } = await response;
+    await app.settle();
     assert.equal(app.mails().length, sent);
     return location;
   }
