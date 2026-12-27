@@ -43,7 +43,6 @@ test("入力を直して送り直したとき、前のコードを送ってか�
   assert.equal(isReusable(T0, T0 + 4 * MIN - 1), true, "4 分たつ前は、前のコードを使ってもらう");
   assert.equal(isReusable(T0, T0 + 4 * MIN), true, "4 分ちょうどは 4 分以内なので、前のコードを使ってもらう");
   assert.equal(isReusable(T0, T0 + 4 * MIN + 1), false, "4 分を過ぎたら送り直す");
-  assert.equal(isReusable(null, 0), false, "使えるコードが残っているか分からなければ、送り直す");
 });
 
 test("登録の途中を指す Cookie は、HTTPS で公開しているときは __Host- を付ける", () => {

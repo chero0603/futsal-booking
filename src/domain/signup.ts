@@ -46,11 +46,8 @@ const signUpProvider = z.enum(["google", "line"]);
 /** コードで確かめている途中のメールアドレス（LINE・Google で始めたとき） */
 const enteredSchema = z.object({
   email: z.string(),
-  /**
-   * コードを送った時刻（ミリ秒）。使えるコードが残っているか分からなければ null（間隔の途中なので送らなかったときと、コードを確かめて
-   * いる間。その途中で失敗すると、null のまま残る）
-   */
-  sentAt: z.number().nullable(),
+  /** コードを送った時刻（ミリ秒） */
+  sentAt: z.number(),
   /** コードの代わりにお知らせを送ったか（送った時点で、ほかの会員のアドレスだった） */
   notified: z.boolean(),
 });
@@ -74,6 +71,8 @@ export const signUpDataSchema = z.object({
   socialIcon: z.literal(true).optional(),
   /** メールアドレスのコードを送ったときの宛先 */
   entered: enteredSchema.optional(),
+  /** 確かめている途中のコードの宛先。違っただけなら外す。残っていれば、途中で障害が起きたので、コードはもう消えているかもしれない */
+  checking: z.string().optional(),
   /** 入力を修正中。送信履歴を残し、前の入力での登録は止める */
   editing: z.boolean().optional(),
   /** 登録の後に戻る画面（予約や受付の途中で、LINE・Google から始めたとき。src/http/session.ts の nextOf で確かめたもの） */
@@ -112,9 +111,8 @@ export function socialSignUpData(v: {
  */
 const CODE_REUSE_MS = 4 * 60_000;
 
-/** sentAt に送ったコードを、送り直さずに使ってもらうか。使えるか分からなければ（null）、送り直す */
-export const isReusable = (sentAt: number | null, now = Date.now()) =>
-  now - (sentAt ?? Number.NEGATIVE_INFINITY) <= CODE_REUSE_MS;
+/** sentAt に送ったコードを、送り直さずに使ってもらうか */
+export const isReusable = (sentAt: number, now = Date.now()) => now - sentAt <= CODE_REUSE_MS;
 
 /** 登録の途中の情報の期限 */
 export const signUpExpiresAt = (now: Date) => new Date(now.getTime() + SIGNUP_TTL_SEC * 1000);

@@ -170,6 +170,10 @@ async function sendCode(c: C, s: Active, email: string, to: "entered" | "known")
   return { result, notified };
 }
 
+/** email に送ったコードが、確かめる途中の障害で、もう使えなくなっているか */
+const isCodeLost = async (c: C, { checking }: SignUpData, email: string) =>
+  checking === email && (await c.var.store.codes.sentAt({ email })) === null;
+
 signup.get("/signup", async (c) => {
   const s = await activeSignUp(c);
   if (s instanceof Response) return s;
@@ -212,12 +216,12 @@ signup.post(
 
     // メールアドレスをコードで確かめる（LINE・Google）。入力を直して送り直したとき、送り先が同じで、前のコードがまだ使えるなら
     // 送り直さない
-    let entered = s.data.entered;
-    if (entered?.email !== email || !isReusable(entered.sentAt)) {
+    let { entered } = s.data;
+    if (entered?.email !== email || !isReusable(entered.sentAt) || (await isCodeLost(c, s.data, email))) {
       const { result, notified } = await sendCode(c, s, email, "entered");
       const error = sendError(result);
       if (error) return signUpPage(c, s.data, email, errorOn("email", error));
-      entered = { email, sentAt: result.kind === "sent" ? Date.now() : null, notified };
+      entered = { email, sentAt: Date.now(), notified };
     }
     await saveSignUp(c, s.tokenHash, { ...s.data, editing: undefined, entered });
     return c.redirect("/signup/verify");
@@ -232,19 +236,18 @@ const CODE_VIEW = {
   backLabel: "入力した内容を直す",
   foot: cancelButton,
 };
-/** 使えるコードが残っているか分からないときの案内。会員のアドレスかどうかでは変わらない */
-const UNSURE =
-  "新しいコードは送っていません。少し前に送ったコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。";
-const verifyPage = (c: C, { email, sentAt }: SignUpEntered, state?: CodeState) =>
-  codePage(
-    c,
-    email,
-    { ...CODE_VIEW, field: signInOtp(c.env.config) },
-    { ...state, notice: state?.notice ?? (sentAt === null ? UNSURE : null) },
-  );
+type Entered = Active & { entered: SignUpEntered; username: string };
+
+/** コードを入力する画面。前のコードが障害で使えなくなっていれば、送り直して続けることを案内する */
+async function verifyPage(c: C, { data, entered: { email } }: Entered, state?: CodeState) {
+  const notice = (await isCodeLost(c, data, email))
+    ? "前のコードは、もう使えません。再送ボタンが押せるようになってから、コードを再送してください。"
+    : state?.notice;
+  return codePage(c, email, { ...CODE_VIEW, field: signInOtp(c.env.config) }, { ...state, notice: notice ?? null });
+}
 
 /** コードを入力する段階の登録の途中の情報。無ければ入力の画面へ回す */
-async function enteredSignUp(c: C): Promise<(Active & { entered: SignUpEntered; username: string }) | Response> {
+async function enteredSignUp(c: C): Promise<Entered | Response> {
   const s = await activeSignUp(c);
   if (s instanceof Response) return s;
   const { entered, editing, username } = s.data;
@@ -254,7 +257,7 @@ async function enteredSignUp(c: C): Promise<(Active & { entered: SignUpEntered; 
 signup.get("/signup/verify", async (c) => {
   const s = await enteredSignUp(c);
   if (s instanceof Response) return s;
-  return verifyPage(c, s.entered);
+  return verifyPage(c, s);
 });
 
 signup.post("/signup/resend", async (c) => {
@@ -264,9 +267,7 @@ signup.post("/signup/resend", async (c) => {
   if (result.kind === "sent") {
     await saveSignUp(c, s.tokenHash, { ...s.data, entered: { ...s.entered, sentAt: Date.now(), notified } });
   }
-  const isUnsure = result.kind === "recent" && s.entered.sentAt === null;
-  const notice = isUnsure ? null : resendNotice(result);
-  return verifyPage(c, s.entered, { errors: errorOn("otp", sendError(result)), notice });
+  return verifyPage(c, s, { errors: errorOn("otp", sendError(result)), notice: resendNotice(result) });
 });
 
 /**
@@ -307,27 +308,22 @@ signup.post("/signup/verify", async (c) => {
   if (s instanceof Response) return s;
   const { otp } = await readForm(c, otpForm);
   const invalid = checkFields([signInOtp(c.env.config)], { otp });
-  if (invalid.length) return verifyPage(c, s.entered, { errors: invalid, otp });
-  // コードが合うと、もう使えない。その後に失敗したときに、使い終わったコードの画面へ案内なしで進ませないよう、確かめる前に、使えるか
-  // 分からないことにする（失敗した後では、D1 の障害が続いていて、書けないことがある）。通らなかっただけなら戻す
-  await saveSignUp(c, s.tokenHash, { ...s.data, entered: { ...s.entered, sentAt: null } });
-  // 失敗したときに書ければ、送った記録ごと外して、入力の画面に戻す（アドレスは欄に残す）
-  const retry: SignUpData = { ...s.data, entered: undefined, draftEmail: s.entered.email };
-  try {
-    const verdict = await verifyCode(c, s.entered, otp);
-    if (verdict.kind === "error") {
-      if (s.entered.sentAt !== null) await saveSignUp(c, s.tokenHash, s.data);
-      return verifyPage(c, s.entered, { errors: errorOn("otp", verdict.message), otp });
-    }
-    if (verdict.kind === "registered") {
-      await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
-      return c.redirect(loginPath(s.data, { error: "signup_registered" }));
-    }
-    return await complete(c, { ...s, data: retry }, s.entered.email, s.username);
-  } catch (error) {
-    await saveSignUp(c, s.tokenHash, retry).catch(() => {});
-    throw error;
+  if (invalid.length) return verifyPage(c, s, { errors: invalid, otp });
+  // コードは、合うと消える。その後に障害が起きたときに、消えたコードの画面へ案内なしで進ませないよう、確かめる前に印を付け、違っただけなら
+  // 元に戻す（障害が起きた後では、続いていて書けないことがある）
+  const { email } = s.entered;
+  const { signUps } = c.var.store;
+  await signUps.setChecking(s.tokenHash, email);
+  const verdict = await verifyCode(c, s.entered, otp);
+  if (verdict.kind === "error") {
+    await signUps.setChecking(s.tokenHash, s.data.checking ?? null);
+    return verifyPage(c, s, { errors: errorOn("otp", verdict.message), otp });
   }
+  if (verdict.kind === "registered") {
+    await cancelSignUp(c, s.tokenHash, s.data.draftIcon);
+    return c.redirect(loginPath(s.data, { error: "signup_registered" }));
+  }
+  return complete(c, { ...s, data: { ...s.data, checking: email } }, email, s.username);
 });
 
 // 登録をやめる。登録の途中の情報を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を
