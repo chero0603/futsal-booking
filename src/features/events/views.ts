@@ -28,42 +28,6 @@ export const MAX_COUNT = 999;
 /** お客さんをさがす欄に入れられる長さ */
 export const MAX_TEXT = 60;
 
-type Row = {
-  href: string;
-  day: string;
-  hours: string;
-  name: string;
-  /** 種類とコート */
-  place: string;
-  /** 申し込みの数と、最少の開催人数 */
-  count: string;
-  status: string;
-  /** 待っている組の数。無ければ空 */
-  waiting: string;
-  /** お客さんの表と一覧に出さないか */
-  hidden: boolean;
-};
-const row = (v: Row) => html`<li>
-<strong class="full">${v.day} <span class="keep">${v.hours}</span></strong>
-<div class="full"><a href="${v.href}">${v.name}</a>${v.hidden ? html` <span class="tag">表に出さない</span>` : ""}</div>
-<span class="full">${v.place}</span>
-<span>${v.count}</span>
-<span><span class="keep">${v.status}</span>${v.waiting ? html`　<span class="keep">待ち ${v.waiting}</span>` : ""}</span>
-</li>`;
-
-/** create は、イベントを作る画面（使えない役割なら null）。ledger は、終わったイベントをさがす台帳 */
-export const eventsBody = (v: {
-  create: string | null;
-  ledger: string;
-  notice: string | null;
-  rows: Row[];
-}): Html => html`
-<h1>イベント</h1>
-${alert(v.notice, "info")}
-${v.create ? html`<div class="actions"><a class="btn btn-small" href="${v.create}">イベントを作る</a></div>` : ""}
-<p>これからのイベントです。終わったものは、<a href="${v.ledger}">台帳</a>のその日の表から開けます。</p>
-${v.rows.length ? html`<ol class="entries events">${v.rows.map(row)}</ol>` : html`<p>これからのイベントは、ありません。</p>`}`;
-
 /** コートか料金がまだ無いとき。settings は、足す画面（使えない役割なら null） */
 export const noCourtBody = (settings: string | null): Html => html`<h1>イベントを作る</h1>
 <p>コートと料金を足すと、イベントを作れます。</p>
@@ -146,29 +110,41 @@ ${choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り
 ${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(v.values["showName"]) })}
 <p class="hint">外すと、表では「予約済み」になり、一覧にも出ません。リンクを知っている人だけが開けます。</p>`;
 
-/** 新しいイベントの欄。複製するときは、もとのイベント（from）も送る */
-export const newBody = (
+/**
+ * 新しいイベントの欄。複製するときは、もとのイベント（from）も送る。again は、複製するイベントを選び直す画面（はじめから作るなら null）。
+ * 複製するときに変えるのは、たいてい日付だけなので、日時とコートの欄を、いちばん上に出す
+ */
+export function newBody(
   v: Filled &
     PlaceChoices &
     ContentChoices & {
       action: string;
       back: string;
+      again: string | null;
       types: Choice[];
       kinds: { id: string; name: string }[];
     },
-): Html => html`
+): Html {
+  const what = html`<section><h2>内容</h2><div class="stack">
+${choiceField({ ...valueOf(v, "type"), label: "種類", choices: v.types })}
+${nameFields(v)}
+</div></section>`;
+  const when = html`<section><h2>日時とコート</h2><div class="stack">
+${placeFields(v)}
+</div></section>`;
+  return html`
 <h1>イベントを作る</h1>
+${
+  v.again
+    ? html`<p>もとのイベントの内容が入っています。日付を確かめて、いちばん下の「イベントを作る」を押してください。申し込んだ人は写りません。</p>
+<div class="actions"><a class="btn btn-small" href="${v.again}">ほかのイベントを選び直す</a></div>`
+    : ""
+}
 ${errorSummary(v.errors)}
 <form method="post" action="${v.action}" novalidate>
 ${v.values["from"] ? html`<input type="hidden" name="from" value="${v.values["from"]}">` : ""}
 <div class="guide">
-<section><h2>内容</h2><div class="stack">
-${choiceField({ ...valueOf(v, "type"), label: "種類", choices: v.types })}
-${nameFields(v)}
-</div></section>
-<section><h2>日時とコート</h2><div class="stack">
-${placeFields(v)}
-</div></section>
+${v.again ? [when, what] : [what, when]}
 <section><h2>定員と締め切り</h2><div class="stack">
 ${limitFields(v)}
 </div></section>
@@ -182,6 +158,7 @@ ${priceFields({ ...v, label: "の料金", missing: "申し込めません。" })
 <a class="btn btn-plain" href="${v.back}">やめる</a>
 </div>
 </form>`;
+}
 
 /** choices は、日時とコートの欄の選択肢（もう変えられなければ null）。version は、直す人が見ている版 */
 export const editBody = (

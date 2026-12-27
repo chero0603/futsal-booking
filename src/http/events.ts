@@ -16,7 +16,8 @@ export type Event = NonNullable<Awaited<ReturnType<C["var"]["store"]["events"]["
 export const lastTime = (now: Date) => timeOf(addDays(dateOf(now), LEDGER_DAYS + 1), 0);
 
 /** 種類とコート（例: 個人参加・Aコート・Bコート）。中止するとコートが空くので、種類だけになる */
-export const placeOf = ({ type, courts }: Event) => [EVENT_TYPES[type].label, ...courts].join("・");
+export const placeOf = ({ type, courts }: Pick<Event, "type" | "courts">) =>
+  [EVENT_TYPES[type].label, ...courts].join("・");
 
 /** 待っている組の数の文（例: 2 組）。だれも待っていないか、もう申し込めなければ空 */
 export const waitingText = (event: Event, now: Date) =>

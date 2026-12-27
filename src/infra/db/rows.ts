@@ -13,6 +13,13 @@ export async function all<T>(stmt: D1PreparedStatement, schema: z.ZodType<T>): P
   return z.array(schema).parse(results);
 }
 
+/** 新しい順の一覧の、1 ページの件数 */
+const PAGE_SIZE = 50;
+/** 1 件多く読んだ行を、1 ページ分と、続きがあるかに分ける */
+export const paged = <T>(rows: T[]) => ({ entries: rows.slice(0, PAGE_SIZE), hasNext: rows.length > PAGE_SIZE });
+/** page（1 から）を読む、LIMIT と OFFSET の値 */
+export const pageRange = (page: number) => [PAGE_SIZE + 1, (page - 1) * PAGE_SIZE];
+
 /** 数えた数（SELECT count(*) AS "n" …） */
 export const count = async (stmt: D1PreparedStatement) => z.object({ n: z.number() }).parse(await stmt.first()).n;
 

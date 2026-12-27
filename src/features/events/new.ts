@@ -1,22 +1,25 @@
 // イベントを作る・複製する（docs/booking-staff.md「イベント」）。毎週くり返すこともできる。複製は、もとの内容を入れた作る欄を開くだけで、
 // 作る経路は同じ。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
-import { countError, EVENT_TYPE_IDS, EVENT_TYPES } from "../../domain/event.ts";
-import { dateOf, timeOf } from "../../domain/jst.ts";
-import { copyDate, weeksFrom } from "../../domain/ledger.ts";
-import { placeText } from "../../domain/schedule.ts";
+import { z } from "zod";
+import { bareName } from "../../domain/customer.ts";
+import { countError, EVENT_TYPE_IDS, EVENT_TYPES, MAX_RECENT } from "../../domain/event.ts";
+import { addDays, dateOf, timeOf } from "../../domain/jst.ts";
+import { copyDate, LEDGER_DAYS, weeksFrom } from "../../domain/ledger.ts";
+import { periodText, placeText } from "../../domain/schedule.ts";
 import { isManager } from "../../domain/tenant.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import type { Event } from "../../http/events.ts";
+import { type Event, placeOf } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
-import { checkValues, readPrices, sentValues } from "../../http/forms.ts";
-import { eventLink, movedTo, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
+import { checkValues, field, readPrices, sentValues } from "../../http/forms.ts";
+import { courtName, eventLink, movedTo, onStaffEvent, opened, shownKinds } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { CHOICES, contentValues, errorList, isGone, limitForm, typeForm, type Values, WEEKS } from "./forms.ts";
 import { placeChoices, placeValues, readPlace, refusalsOf } from "./place.ts";
-import { newBody, noCourtBody } from "./views.ts";
+import { recentBody } from "./list-views.ts";
+import { MAX_NAME, newBody, noCourtBody } from "./views.ts";
 
 export const newEvent = new Hono<AppEnv>();
 
@@ -33,6 +36,7 @@ function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] =
         ...choices,
         action: `${listOf(o)}/new`,
         back: values["from"] ? eventLink(o, values["from"]) : listOf(o),
+        again: values["from"] ? `${listOf(o)}/recent` : null,
         values,
         errors,
         types: EVENT_TYPE_IDS.map((id) => ({ value: id, label: EVENT_TYPES[id].label })),
@@ -44,7 +48,7 @@ function newPage(c: C, o: OpenedFacility, values: Values, errors: FieldError[] =
   return render(c, "イベントを作る", body, { frame: tenantFrame(c, o), wide: true, form: true, status });
 }
 
-/** 送られた値を、すべて確かめる。誤りは、画面の順に並べる */
+/** 送られた値を、すべて確かめる。誤りは、画面の順（newBody）に並べる */
 function readNew(o: OpenedFacility, sent: Values, now: Date) {
   const kinds = shownKinds(o);
   const what = checkValues(typeForm, sent);
@@ -52,9 +56,10 @@ function readNew(o: OpenedFacility, sent: Values, now: Date) {
   const limit = checkValues(limitForm, sent);
   const { prices, errors: priceErrors } = readPrices(kinds, sent);
   const priceFields = kinds.flatMap(({ id }) => [`price-${id}-visitor`, `price-${id}-member`]);
+  const whatErrors = what.ok ? [] : what.errors;
+  const placeErrors = placed.ok ? [] : placed.errors;
   const errors: FieldError[] = [
-    ...(what.ok ? [] : what.errors),
-    ...(placed.ok ? [] : placed.errors),
+    ...(sent["from"] ? [...placeErrors, ...whatErrors] : [...whatErrors, ...placeErrors]),
     ...(limit.ok ? [] : limit.errors),
     ...(what.ok && limit.ok ? errorList(countError(what.data.type, limit.data, 0)) : []),
     ...(isGone(sent, "price-", priceFields)
@@ -103,6 +108,51 @@ newEvent.get(
       showName: o.facility.showEvent ? "1" : "",
     }),
   ),
+);
+
+// ---------- 前のイベントから作る ----------
+
+const searchForm = z.object({ q: field.transform((v) => v.trim().slice(0, MAX_NAME)) });
+
+/** 何を出しているか。count は、見つかった数 */
+function leadOf(text: string, count: number) {
+  const isCut = count > MAX_RECENT;
+  if (text) {
+    if (!count) return `「${text}」が入っているイベントは、この 1 年にはありません。`;
+    return isCut
+      ? `「${text}」が入っているイベントを、${MAX_RECENT} 件まで出しています。もっと長い文字でさがしてください。`
+      : `「${text}」が入っているイベントです。`;
+  }
+  return isCut
+    ? `新しい順に、${MAX_RECENT} 件まで出しています。ほかのイベントは、名前でさがしてください。`
+    : "新しい順です。同じ内容のイベントは、1 つにまとめて、いちばん後の日を出しています。";
+}
+
+/** 複製するイベントを選ぶ。出すのは、前の 1 年と、これからのイベント。1 つも無ければ、選ぶものが無いので、空の欄へ進む */
+newEvent.get(
+  "/staff/t/:id/events/recent",
+  opened(async (c, o) => {
+    const { q: text } = searchForm.parse(c.req.query());
+    const since = timeOf(addDays(dateOf(new Date()), -LEDGER_DAYS), 0);
+    const found = await c.var.store.events.recent(o.tenant.id, bareName(text), since);
+    const list = listOf(o);
+    if (!found.length && !text) return c.redirect(`${list}/new`);
+    const body = recentBody({
+      base: `${list}/recent`,
+      fresh: `${list}/new`,
+      ended: `${list}/ended`,
+      back: list,
+      text,
+      lead: leadOf(text, found.length),
+      cards: found.slice(0, MAX_RECENT).map(({ courtIds, ...event }) => ({
+        href: `${eventLink(o, event.id)}/copy`,
+        name: event.name,
+        period: periodText(event),
+        place: placeOf({ ...event, courts: courtIds.map((id) => courtName(o, id)) }),
+      })),
+    });
+    return render(c, "前のイベントから作る", body, { frame: tenantFrame(c, o), wide: true });
+  }),
 );
 
 /** もとのイベントを、作る欄の値にする。日時は、1 週間後の同じ時間か、台帳でつかんで動かした先（moved） */

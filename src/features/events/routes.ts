@@ -12,17 +12,18 @@ import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, factsOf, lastTime, placeOf, waitingText } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
-import { checkForm, sentValues } from "../../http/forms.ts";
-import { eventLink, movedTo, onOpenEvent, onViewedEvent, shownKinds, viewed } from "../../http/ledger.ts";
+import { checkForm, pageOf, sentValues } from "../../http/forms.ts";
+import { eventLink, movedTo, onOpenEvent, onViewedEvent, opened, shownKinds, viewed } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
 import { CHOICES, contentForm, contentValues, errorList, type Values } from "./forms.ts";
+import { endedBody, eventsBody } from "./list-views.ts";
 import { newEntry } from "./new-entry.ts";
 import { newEvent } from "./new.ts";
 import { type Placed, placeChoices, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf, peopleOf, roster } from "./roster.ts";
-import { editBody, eventBody, eventsBody } from "./views.ts";
+import { editBody, eventBody } from "./views.ts";
 
 export const events = new Hono<AppEnv>();
 events.route("/", newEvent);
@@ -43,8 +44,11 @@ const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ?? null;
 
 function rowOf(o: OpenedFacility, event: Event, now: Date) {
   const { id, name, minimum, showName } = event;
+  const href = eventLink(o, id);
   return {
-    href: eventLink(o, id),
+    id,
+    href,
+    copy: isInsider(o.role) ? `${href}/copy` : null,
     ...periodParts(event),
     name,
     place: placeOf(event),
@@ -62,12 +66,30 @@ events.get(
     const found = await c.var.store.events.between(o.tenant.id, now, lastTime(now));
     const top = `/staff/t/${o.tenant.id}`;
     const body = eventsBody({
-      create: isInsider(o.role) ? `${top}/events/new` : null,
+      links: isInsider(o.role) ? { create: `${top}/events/recent`, ended: `${top}/events/ended` } : null,
       ledger: `${top}/schedule`,
       notice: noticeOf(c),
       rows: found.map((event) => rowOf(o, event, now)),
     });
     return render(c, "イベント", body, { frame: tenantFrame(c, o), wide: true });
+  }),
+);
+
+/** 終わったイベント（EVENT のルートより前に置く） */
+events.get(
+  `${PATH}/ended`,
+  opened(async (c, o) => {
+    const now = new Date();
+    const page = pageOf(c);
+    const { entries, hasNext } = await c.var.store.events.ended(o.tenant.id, now, page);
+    const list = `/staff/t/${o.tenant.id}/events`;
+    const body = endedBody({
+      rows: entries.map((event) => rowOf(o, event, now)),
+      newer: page > 1 ? `${list}/ended?page=${page - 1}` : null,
+      older: hasNext ? `${list}/ended?page=${page + 1}` : null,
+      back: list,
+    });
+    return render(c, "終わったイベント", body, { frame: tenantFrame(c, o), wide: true });
   }),
 );
 

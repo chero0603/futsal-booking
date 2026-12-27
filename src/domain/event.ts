@@ -15,6 +15,9 @@ export const EVENT_TYPES = {
 export type EventType = keyof typeof EVENT_TYPES;
 export const EVENT_TYPE_IDS = ["pickup", "tournament", "school"] as const satisfies readonly EventType[];
 
+/** 前のイベントから作る画面に出す数。続きは、名前でさがしてもらう */
+export const MAX_RECENT = 20;
+
 /** 申し込んだイベントの名前と、人数（例: エンジョイ個サル（2人））。大会は、チームの数 */
 export const enteredText = ({ name, type, people }: { name: string; type: EventType; people: number }) =>
   `${name}（${people}${EVENT_TYPES[type].unit}）`;
