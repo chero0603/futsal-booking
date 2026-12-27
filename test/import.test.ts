@@ -364,7 +364,8 @@ test("CSV に書き出すと、式として動く文字で始まる値が、た�
 
 test("ひな形の見出しは、そのまま読める", () => {
   assert.equal(CUSTOMERS_CSV, '\uFEFF"名前","電話番号","メールアドレス","メンバーの期限"\r\n');
-  const [first = []] = readTable(CUSTOMERS_CSV.replace("\uFEFF", ""));
+  const first = ["名前", "電話番号", "メールアドレス", "メンバーの期限"];
+  assert.deepEqual(readTable(CUSTOMERS_CSV.replace("\uFEFF", "")), [first, [""]]);
   assert.equal(hasHeadings(first), true);
   assert.deepEqual(guessed(first), {
     name: "名前",
