@@ -395,6 +395,7 @@ test("申し込むと、お客さん・人数・料金・キャンセル料の�
     name: "山田 太郎",
     phone: "09000000001",
     email: "taro@example.jp",
+    caution: "",
     event: "エンジョイ個サル",
     type: "pickup",
     prices: { general: { visitor: 1500, member: 1300 } },

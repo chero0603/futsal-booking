@@ -1,7 +1,7 @@
 // 「今日」の画面（HTML）
 import { html } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
-import { visitForm, type Visits } from "../../http/views/visit.ts";
+import { cautionBand, visitForm, type Visits } from "../../http/views/visit.ts";
 
 /** 日時と場所と、予約した人かイベントの名前。href は、その予約かイベントの画面 */
 type Head = { hours: string; court: string; name: string; href: string };
@@ -64,11 +64,11 @@ ${b.roster ? html`<div class="do"><a class="btn btn-small" href="${b.roster}">�
 
 /** 受け付ける人に見せる、予約の行 */
 export const visitRow = (
-  b: Head & Visits & { teamName: string; price: string; code: string },
+  b: Head & Visits & { teamName: string; caution: string; price: string; code: string },
 ): Html => html`<li id="b-${b.id}"${b.state ? html` class="done"` : ""}>
 <strong>${b.hours}</strong>
 <span>${b.court}</span>
-<div class="full"><a href="${b.href}" id="n-${b.id}">${b.name}</a>${b.teamName ? html` <span>${b.teamName}</span>` : ""}</div>
+<div class="full"><a href="${b.href}" id="n-${b.id}">${b.name}</a>${b.teamName ? html` <span>${b.teamName}</span>` : ""}${cautionBand(b.caution)}</div>
 <span class="price">${b.price}</span>
 <span><small>受付番号</small> <span class="keep">${b.code}</span></span>
 ${visitForm(b)}

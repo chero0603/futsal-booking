@@ -663,7 +663,7 @@ test("退会すると、施設のお客さんの行から名前と連絡先が�
   const before = rows(app, "booking");
   assert.match(
     (await tab.get("/account/delete")).text,
-    /<li>予約とイベントの申し込みの記録（日時・コート・料金・[^<]*お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが書いたメモは、書かれたまま残ります。<\/li>/,
+    /<li>予約とイベントの申し込みの記録（日時・コート・料金・[^<]*お名前・電話番号・メールアドレスの欄は空になります。チーム名と、施設のスタッフが予約に書いたメモは、書かれたまま残ります。<\/li>/,
   );
   assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
   assert.deepEqual(rows(app, "customer", "userId", "email", "name", "phone"), [[null, null, "", ""]]);

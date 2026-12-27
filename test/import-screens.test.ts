@@ -160,10 +160,10 @@ test("取り込んだ回を選んで、消す人数と残す人数を確かめ�
     ["2 人"],
   );
   const customer = String(rows(app, "customer", "id")[0]?.[0]);
-  const own = await tab.get(`${LIST}/${customer}`);
+  const own = await tab.get(`${LIST}/${customer}/edit`);
   const seen = unescape(/name="seen" value="([^"]*)"/.exec(own.text)?.[1] ?? "");
   const change = { do: "save", seen, name: "山田 太郎", phone: "09012345678", email: "", memberUntil: "2028-03-31" };
-  assert.match((await tab.post(`${LIST}/${customer}`, change)).location ?? "", /done=saved/);
+  assert.match((await tab.post(`${LIST}/${customer}/edit`, change)).location ?? "", /done=saved/);
 
   const before = main((await tab.get(run)).text);
   assert.match(before, /この回で入ったのは、2 人です。取り消すと、1 人を消します。/);
@@ -546,7 +546,7 @@ test("電話番号の無い人は、お客さんの画面で、メールアド�
     "run",
     AGREED,
   );
-  const [noPhone = "", withPhone = ""] = rows(app, "customer", "id").map(([id]) => `${LIST}/${String(id)}`);
+  const [noPhone = "", withPhone = ""] = rows(app, "customer", "id").map(([id]) => `${LIST}/${String(id)}/edit`);
   const save = async (path: string, over: Values) => {
     const own = await tab.get(path);
     const seen = unescape(/name="seen" value="([^"]*)"/.exec(own.text)?.[1] ?? "");

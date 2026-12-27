@@ -36,11 +36,26 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
   addMember(app);
   await signIn(app, member);
   const admin = await adminTab(app);
+  const { location } = await staff.post(`${TOP}/customers/new`, { name: "佐藤 花子", phone: "0312345678" });
+  const customer = location?.split("?")[0] ?? "";
+  const picking = `${TOP}/schedule?customer=${customer.split("/").at(-1)}`;
   await make(staff);
   for (const [who, tab, pages] of [
     ["ログインしていない人", guest, { "/login": 0, "/staff/login": 0, "/admin/login": 0, "/f/umi": 4 }],
     ["会員", member, { "/mypage": 8, "/f/umi": 7, "/reservations": 5 }],
-    ["スタッフ", staff, { [TOP]: 11, [`${TOP}/schedule`]: 8, [`${TOP}/customers`]: 6 }],
+    [
+      "スタッフ",
+      staff,
+      {
+        [TOP]: 11,
+        [`${TOP}/schedule`]: 8,
+        [picking]: 9,
+        [`${TOP}/customers`]: 6,
+        [customer]: 8,
+        [`${customer}/edit`]: 6,
+        [`${customer}/note`]: 6,
+      },
+    ],
     [
       "スタッフのイベント",
       staff,

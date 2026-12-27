@@ -59,12 +59,13 @@ const bookingRow = z.object({
   name: z.string(),
   phone: z.string(),
   email: z.string().nullable(),
-  /** お客さんの、メンバーの期限 */
+  /** お客さんの、メンバーの期限と、スタッフが書いた注意（書いていなければ空）。本人と外部スタッフには見せない */
   memberUntil: z.string().nullable(),
+  caution: z.string(),
 });
 
 /** 予約とお客さんを読む文の、はじめ */
-const SELECT = `SELECT b.*, p."name", p."phone", p."email", p."memberUntil" FROM "booking" b
+const SELECT = `SELECT b.*, p."name", p."phone", p."email", p."memberUntil", p."caution" FROM "booking" b
   JOIN "customer" p ON p."tenantId" = b."tenantId" AND p."id" = b."customerId"`;
 
 /** from から to の前までに始まる予約を、時刻の順に、同じ時刻ならコートの並び順に読む文。is は、取り消した予約か（"="）、ほかか（"<>"） */

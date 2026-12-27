@@ -7,6 +7,9 @@ import { longDate } from "./schedule.ts";
 /** お客さんについて、スタッフが入れるもの。memberUntil は、メンバーの期限の日（メンバーでなければ null） */
 export type CustomerContent = { name: string; phone: string; email: string | null; memberUntil: string | null };
 
+/** お客さんについて、スタッフだけが見る、メモと、帯で出す注意（docs/booking-staff.md「お客さんの画面」）。書いていなければ空 */
+export type CustomerNote = { note: string; caution: string };
+
 /** 一覧に出す人数 */
 export const MAX_LISTED = 50;
 
@@ -74,4 +77,21 @@ export const contactChange = (before: CustomerContent, after: CustomerContent) =
 export function memberChange(before: string | null, after: string | null) {
   const text = (until: string | null) => (until === null ? "なし" : longDate(until));
   return before === after ? "" : `${text(before)} → ${text(after)}`;
+}
+
+const NOTE_FIELDS = ["note", "caution"] as const satisfies (keyof CustomerNote)[];
+
+/** メモと注意のうち、直した所の名前。操作の記録に残すので、書いた文は入れない。同じなら空 */
+export const noteChange = (before: CustomerNote, after: CustomerNote) =>
+  [...(before.note === after.note ? [] : ["メモ"]), ...(before.caution === after.caution ? [] : ["注意"])].join("、");
+
+/**
+ * 見ていた文（seen）を直して送ったもの（sent）と、いまの文（now）から、保存するメモと注意を決める。1 欄ごとに決め、送った人が直していない
+ * 欄は、いまの文のままにする（見ている間に、ほかの人が書いた注意を、古い文に戻さないため）。clashes は、2 人が別の文に直していた欄で、
+ * 保存せずに、残す文を選んでもらう。見ていた文が分からない欄は、いまの文と違えば、ぶつかったものとする
+ */
+export function mergeNote(seen: Record<keyof CustomerNote, string | undefined>, sent: CustomerNote, now: CustomerNote) {
+  const merged = (field: keyof CustomerNote) => (sent[field] === seen[field] ? now[field] : sent[field]);
+  const isClash = (field: keyof CustomerNote) => merged(field) !== now[field] && seen[field] !== now[field];
+  return { merged: { note: merged("note"), caution: merged("caution") }, clashes: NOTE_FIELDS.filter(isClash) };
 }

@@ -60,9 +60,12 @@ const CLOSED = [
   "POST /staff/t/:id/closures/:useId/remove",
   "GET /staff/t/:id/customers",
   "GET /staff/t/:id/customers/:customerId",
+  "GET /staff/t/:id/customers/:customerId/edit",
+  "GET /staff/t/:id/customers/:customerId/note",
   "GET /staff/t/:id/customers/new",
   "POST /staff/t/:id/customers",
-  "POST /staff/t/:id/customers/:customerId",
+  "POST /staff/t/:id/customers/:customerId/edit",
+  "POST /staff/t/:id/customers/:customerId/note",
   "POST /staff/t/:id/customers/new",
   "GET /staff/t/:id/events/:eventId/cancel",
   "GET /staff/t/:id/events/:eventId/copy",
@@ -124,9 +127,9 @@ const CLOSED = [
   "POST /staff/t/:id/settings/unpublish",
 ];
 
-/** 外部スタッフの画面の HTML に、1 つも出てはいけないもの（名前・電話番号・メールアドレス・表に出さないチーム名・自由に書いた文） */
+/** 外部スタッフの画面の HTML に、1 つも出てはいけないもの（名前・電話番号・メールアドレス・表に出さないチーム名・自由に書いた文・お客さんのメモと注意） */
 const SECRETS =
-  "山田 太郎 鈴木 花子 佐藤 次郎 高橋 三郎 田中 四葉 09000000001 09000000002 09000000003 09000000004 09000000005 taro-guest hanako-guest jiro-guest saburo-guest yotsuba-guest ないしょFC ビブス 工事".split(
+  "山田 太郎 鈴木 花子 佐藤 次郎 高橋 三郎 田中 四葉 09000000001 09000000002 09000000003 09000000004 09000000005 taro-guest hanako-guest jiro-guest saburo-guest yotsuba-guest ないしょFC ビブス 工事 角を好む 大声の苦情".split(
     " ",
   );
 const assertHidden = (html: string, label: string) => {
@@ -165,7 +168,7 @@ async function filled(t: TestContext) {
   assert.ok(await entryStore(app.bindings.DB).add("t1", entry, log(), noMail));
   const { location } = await send(tab, { do: "close", court: "B", ...hour(10), note: "鈴木さんの工事" });
   const closure = /^(\/staff\/t\/t1\/closures\/[^?#]*)\?done=closed/.exec(location ?? "")?.[1] ?? assert.fail("休業");
-  app.db.exec('DELETE FROM "throttle"');
+  app.db.exec(`UPDATE "customer" SET "note" = '角を好む', "caution" = '大声の苦情'; DELETE FROM "throttle"`);
   return { app, tab, external: await staffTab(app, EXTERNAL), paths: { shown, hidden, plainOne, event, closure } };
 }
 type Filled = Awaited<ReturnType<typeof filled>>;
@@ -234,6 +237,8 @@ test("外部スタッフは、見る画面のほかは、どのルートを開�
     role: "owner",
     q: "山田",
     email: "x@example.jp",
+    note: "x",
+    caution: "x",
   };
   for (const route of CLOSED) {
     const { method, path } = pathOf(app, made, route);
@@ -310,7 +315,7 @@ test("「今日」の予約には、時刻・コート・表に出している�
   assert.equal(visits(inside).at(-1), `${EVENT} 名簿 来た人の受付が、まだ 1 件`);
   assert.match(
     visits(inside)[0] ?? "",
-    /^10:00〜11:00 Aコート 山田 太郎 みなとFC 8,000円 受付番号 \d{4} \d{4} 受付済み 戻す$/,
+    /^10:00〜11:00 Aコート 山田 太郎 みなとFC 注意：大声の苦情 8,000円 受付番号 \d{4} \d{4} 受付済み 戻す$/,
   );
 });
 
@@ -346,6 +351,28 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
   assert.ok(cells(inside, 0).includes("10時から11時まで、 山田 太郎 みなとFC"));
   assert.match(inside, /aria-label="[^"]* 11時から、空き"[^>]*><\/a>/, "押せる空きは、名前だけで読み上げる");
   assert.match(plain(panelOf(inside)), /^使い方 空いている所を押すと/);
+});
+
+test("台帳の URL にお客さんの ID を付けても、外部スタッフには名前が出ない。その人の行も読まない", async (t) => {
+  const { app, tab, external } = await filled(t);
+  const id = String(rows(app, "customer", "id")[0]?.[0]);
+  /** 外部スタッフが url を開いた画面と、流れた文 */
+  const reads = async (url: string) => {
+    const sent: string[] = [];
+    app.hook.before = (sql, batch) => void sent.push(...(batch ?? [sql]));
+    const { text } = await external.get(url);
+    app.hook.before = () => {};
+    return { text, sent };
+  };
+  for (const query of ["", "&view=day"]) {
+    const url = friday(`${query}&customer=${id}`);
+    const { text, sent } = await reads(url);
+    assert.deepEqual(sent, (await reads(friday(query))).sent, "付けないときと、読むものが同じ");
+    assertHidden(text, url);
+    assertReadOnly(text.replaceAll(`customer=${id}`, ""), url);
+    assert.doesNotMatch(text, /予約を入れます|お客さんの画面/);
+    assert.match((await tab.get(url)).text, /山田 太郎 様の予約を入れます。/, "施設の中の人には出る");
+  }
 });
 
 test("台帳の取り消した予約は、外部スタッフには、時刻とコートだけが出る。名前・チーム名・キャンセル料・予約の ID は出ず、押せない", async (t) => {
@@ -427,7 +454,7 @@ test("イベントの名簿とキャンセル待ちの人は、外部スタッ�
   assertReadOnly(text, "満員のイベント");
   assert.doesNotMatch(text, /名簿|<h2>キャンセル待ち/);
   const inside = plain((await tab.get(paths.event)).text);
-  assert.match(inside, /名簿 .*高橋 三郎 09000000004 .*キャンセル待ち .*田中 四葉 09000000005 1人/);
+  assert.match(inside, /名簿 .*高橋 三郎 注意：大声の苦情 09000000004 .*キャンセル待ち .*田中 四葉 09000000005 1人/);
   // 中止した後の、電話で知らせる人の一覧も出ない
   app.db.exec(`UPDATE "customer" SET "email" = NULL WHERE "name" = '高橋 三郎'`);
   await press(tab, `${paths.event}/cancel`, "中止する");
