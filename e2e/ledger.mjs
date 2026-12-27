@@ -2,7 +2,7 @@
 // 23-ledger.mjs・23-ledger-refresh.mjs・23-ledger-weekly.mjs・23-ledger-drag.mjs・23-ledger-copy.mjs が使う
 import assert from "node:assert/strict";
 import { addDays, dateOf } from "../src/domain/jst.ts";
-import { addFacility, fullDate, KINDS, openCourts } from "./facility.mjs";
+import { addFacility, fullDate, KINDS, openCourts, textsOf } from "./facility.mjs";
 import { B, db } from "./harness.mjs";
 
 export const OWNER = "ledger-owner@example.com";
@@ -40,10 +40,8 @@ export async function follow(link) {
   await link.page().waitForLoadState();
 }
 /** 1 日の 1 面の、空きのほかのマスの文 */
-export const uses = async (page, court, date = day) => {
-  const cells = page.locator(`#d-${date} .court`, { hasText: `${court}コート` }).locator("li:not(.free)");
-  return (await cells.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
-};
+export const uses = (page, court, date = day) =>
+  textsOf(page.locator(`#d-${date} .court`, { hasText: `${court}コート` }).locator("li:not(.free)"));
 
 /** 予約か休業を入れる所 */
 export const NEW = "/staff/t/kawabe/schedule/new";

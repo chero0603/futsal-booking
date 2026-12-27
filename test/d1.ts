@@ -89,10 +89,22 @@ export function migrate(db: DatabaseSync, { from = "", to = "~" }: { from?: stri
     if (from <= file && file < to) db.exec(readFileSync(new URL(file, migrations), "utf8"));
 }
 
+/** 読み込んだときの setImmediate。テストが時計をすべて差し替えても、問い合わせが止まらないように使う */
+const immediate = setImmediate;
+/**
+ * D1 は外にあるので、どの問い合わせも、すぐには答えず、そのあいだに、ほかの処理が進む。待たずに答えると、応答の後に続く処理を待ち忘れた
+ * テストが、たまたま間に合って通り、混んだ機械でだけ落ちる（#224）
+ */
+const turn = () => new Promise<void>((resolve) => void immediate(resolve));
+
 /** 空の DB を作る。db で中身を直接見て、hook.before で問い合わせの前に割り込む。アプリには binding を渡す */
 export function memoryD1() {
   const db = new DatabaseSync(":memory:");
   migrate(db);
   const hook: { before: Before } = { before: () => {} };
-  return { db, hook, binding: z.custom<D1Database>().parse(d1(db, (...query) => hook.before(...query))) };
+  const before: Before = async (...query) => {
+    await turn();
+    await hook.before(...query);
+  };
+  return { db, hook, binding: z.custom<D1Database>().parse(d1(db, before)) };
 }

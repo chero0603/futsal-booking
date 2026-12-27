@@ -22,7 +22,7 @@ import {
   staffTab,
   wrongCode,
 } from "./flows.ts";
-import { T0 } from "./helpers.ts";
+import { T0, until } from "./helpers.ts";
 
 const WHO = ["admin", "staff"] as const;
 
@@ -333,6 +333,23 @@ test("登録も招待もないうちに頼んだ、だれにも届かないコ�
     else inviteStaff(app, "i1", "t1", INVITED);
     const refused = screen(await tab.post(`/${who}/login/verify`, { otp: "123456" }));
     assert.deepEqual([refused.status, refused.errors], [400, { otp: CODE_REFUSED }], who);
+  }
+});
+
+test("サービス管理者とスタッフには、コードを送り終えるのを待たずに応答する（待つと、応答の速さから、登録のあるアドレスだと分かる）", async (t) => {
+  for (const who of WHO) {
+    const { app } = start(t);
+    app.bindings.config.mail = { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" };
+    const order: string[] = [];
+    t.mock.method(globalThis, "fetch", async () => {
+      await until(() => order.length > 0);
+      order.push("送り終えた");
+      return new Response("{}");
+    });
+    const { location } = await app.answerOnly(() => app.browser().post(`/${who}/login`, { email: OWNER }));
+    order.push("答えた");
+    await app.settle();
+    assert.deepEqual([location, order], [`/${who}/login/code`, ["答えた", "送り終えた"]]);
   }
 });
 

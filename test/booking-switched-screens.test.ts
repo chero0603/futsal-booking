@@ -7,7 +7,7 @@ import { BASE64URL } from "../src/domain/hash.ts";
 import type { App } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, barOf, entryOf, waitOf } from "./entries.ts";
-import { addMember, MINUTE, reopens, rows, screen, sentBy, signIn, type Tab } from "./flows.ts";
+import { addMember, MINUTE, reopens, rows, screen, sentBy, signIn, type Tab, withoutRandom } from "./flows.ts";
 import { h, names, plain } from "./ledger.ts";
 import { BOOK, enter, umi } from "./reserve.ts";
 
@@ -76,7 +76,8 @@ async function kept(app: App) {
 }
 /** 画面に、who の名前・電話番号・アドレスが、伏せたものも出ていない */
 function assertHides({ text }: Page, { name, phone, email, hint }: Person) {
-  for (const personal of [name, phone, phone.slice(-4), email, hint]) assert.ok(!text.includes(personal), personal);
+  const shown = withoutRandom(text);
+  for (const personal of [name, phone, phone.slice(-4), email, hint]) assert.ok(!shown.includes(personal), personal);
 }
 /** 予約・申し込み・待ちの、持ち主のアドレスと名前と電話番号（前からあったものは除く） */
 const added = (app: App, table: "booking" | "eventEntry" | "eventWait", before: number) =>

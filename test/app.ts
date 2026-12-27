@@ -71,12 +71,25 @@ export function assertSafe({ headers }: Response, secure: boolean, personal: str
 }
 
 /**
+ * 本文 body に出ている、6 桁以上の数字。JSON の改行など（\n604800）と、アドレスの形（%2F604800。重ねて変えた %252F604800 も）は、
+ * 空白にして探す（名前などの自由な文に「100%ab」のような並びが入ると、元の文字に戻せないため）
+ */
+function digitsIn(body: string) {
+  const digits = new Set<string>();
+  let text = body.replace(/\\(?:[bfnrt]|u[\da-f]{4})/gi, " ");
+  for (let before = ""; text !== before; text = text.replaceAll("%25", "%")) {
+    for (const [run] of text.replace(/%[\da-f]{2}/gi, " ").matchAll(/\b\d{6,}\b/g)) digits.add(run);
+    before = text;
+  }
+  return digits;
+}
+
+/**
  * 応答の本文 body に、確認コード codes を出さない。断った画面が、打ったコードを欄に戻すのは正しい動きなので、その要求で送ったもの
- * （sent。アドレスと、フォームか JSON の中身）は除く。アドレスの形（%2F604800）の %xx は、空白にして探す（名前などの自由な文に
- * 「100%ab」のような並びが入ると、元の文字に戻せないため）。数字だけでないコード（審査用）は、そのまま探す
+ * （sent。アドレスと、フォームか JSON の中身）は除く。数字だけでないコード（審査用）は、そのまま探す
  */
 function assertNoCode(body: string, codes: string[], sent: string) {
-  const digits = new Set(body.replace(/%[\da-f]{2}/gi, " ").match(/\b\d{6,}\b/g));
+  const digits = digitsIn(body);
   const isShown = (code: string) => (/^\d+$/.test(code) ? digits.has(code) : body.includes(code));
   const leaked = codes.filter((code) => isShown(code) && !sent.includes(code));
   assert.deepEqual(leaked, [], "応答の本文に、その要求で送っていない確認コードが出ている");
@@ -103,6 +116,17 @@ globalThis.console = new Proxy(console, {
     };
   },
 });
+
+/** 応答の後に続く処理を later に控える、実行環境 */
+const contextOf = (later: Promise<unknown>[]) =>
+  z.custom<ExecutionContext>().parse({
+    waitUntil: (p: Promise<unknown>) => later.push(p),
+    passThroughOnException: () => {},
+  });
+/** 控えた処理が終わるまで待つ。その中から、さらに続けたもの（送信待ちに入れた後の送信）も待つ */
+async function finished(later: Promise<unknown>[]) {
+  while (later.length) await Promise.all(later.splice(0));
+}
 
 export type App = ReturnType<typeof startApp>;
 
@@ -149,22 +173,28 @@ export function startApp(
       return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
     });
   const known = new Set<string>();
+  /** 審査用のコード。途中で替えるか消しても、前のものが残る */
+  const reviewCodes = new Set<string>();
   /**
    * 会員と施設のお客さんの連絡先、メールの宛先と確認コード、通知を受け取るスマホの番号、ストアの審査用のアドレスとコード。変える前と
    * 消す前の値も残るように足していく
    */
   const personal = () => {
+    const { review } = bindings.secrets;
+    if (review) reviewCodes.add(review.code);
     const now = [
       ...rowsOf({ db }, "user", "email", "phoneNumber").flat(),
       ...rowsOf({ db }, "customer", "email", "phone").flat(),
       ...rowsOf({ db }, "pushDevice", "token").flat(),
       ...mails().flatMap(({ to, subject }) => [to, /\d{6}/.exec(subject)?.[0]]),
-      ...Object.values(bindings.secrets.review ?? {}),
+      ...Object.values(review ?? {}),
     ];
     for (const value of now) if (value) known.add(String(value).toLowerCase());
     return [...known];
   };
-  t.after(() => {
+  t.after(async () => {
+    // 残すと、続きが出すメールとログが、次のテストのアプリに入る
+    await settle();
     terminals.delete(printed);
     const lines = printed.filter((text) => !MAIL.test(text)).join("\n");
     assert.deepEqual(shownIn(lines, personal()), [], "ログに出ている");
@@ -180,11 +210,11 @@ export function startApp(
     const who = data?.email ?? (data?.account && `${data.account.providerId}:${data.account.accountId}`);
     return who ? seal(bindings.secrets.authSecret, "opened_by", who) : null;
   };
+  /** 終わりを待っていない、応答の後に続く処理（settle が待つ） */
   const background: Promise<unknown>[] = [];
-  const context = z.custom<ExecutionContext>().parse({
-    waitUntil: (p: Promise<unknown>) => background.push(p),
-    passThroughOnException: () => {},
-  });
+  const context = contextOf(background);
+  const settle = () => finished(background);
+  let isAnswerOnly = false;
   return {
     db,
     hook,
@@ -204,23 +234,39 @@ export function startApp(
     printed,
     /** 送ったメール（新しいものが後ろ） */
     mails,
-    /** 応答の後に続く処理（通知メールの送信など）が終わるまで待つ */
-    settle: async () => {
-      await Promise.all(background.splice(0));
+    /** context に渡した処理と、answerOnly の要求の、応答の後に続く処理が終わるまで待つ（ふつうの要求は、終わってから返る） */
+    settle,
+    /**
+     * run の中の要求は、応答だけを待って返す。後に続く処理は settle で待つ。後の処理が終わらない間（外の送り先が返事をしないときなど）の
+     * ことを確かめるときだけに使う
+     */
+    answerOnly: async <T>(run: () => Promise<T>) => {
+      isAnswerOnly = true;
+      try {
+        return await run();
+      } finally {
+        isAnswerOnly = false;
+      }
     },
-    /** ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe と assertNoCode で確かめる */
+    /**
+     * ブラウザ。origin は開いたアドレス（既定は BASE_URL）。どの応答も、assertSafe と assertNoCode で確かめる。応答の後に続く処理（通知メールの
+     * 送信など）も終わってから返すので、テストは、送ったメールや書いた行を、そのまま数えてよい
+     */
     browser: (origin = new URL(bindings.config.baseUrl).origin) =>
       browser(
         origin,
         async (req, sent) => {
           personal();
-          const res = await handle(req, bindings, context, createLogger("http"));
+          // 続く処理は、要求ごとに分けて待つ。まとめると、途中に割り込んだ要求が、割り込まれた要求の終わりを待ち合って、止まる
+          const later: Promise<unknown>[] = [];
+          const res = await handle(req, bindings, contextOf(later), createLogger("http"));
+          if (isAnswerOnly) background.push(finished(later));
+          else await finished(later);
           const body = await res.text();
           const known = personal();
           assertSafe(res, bindings.config.secure, known);
-          const { review } = bindings.secrets;
           const codes = known.filter((value) => /^\d{6}$/.test(value));
-          assertNoCode(body, review ? [...codes, review.code] : codes, sent);
+          assertNoCode(body, [...codes, ...reviewCodes], sent);
           return { res, body };
         },
         signUpMark,

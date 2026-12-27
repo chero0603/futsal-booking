@@ -88,7 +88,10 @@ const waitForDay = async (page, date) => {
   }
   assert.deepEqual(await shownDays(page), [`d-${date}`]);
 };
-/** 指で左右に払う（横の位置 from に触れ、to まで動かして離す） */
+/**
+ * 指で左右に払う（横の位置 from に触れ、to まで動かして離す）。混み合うと、ブラウザは指の動きを数回ぶん取りこぼし、ゆっくりの払いとみなす。
+ * そのとき、画面の動きが半分に足りなければ元の日に戻る（#251）ので、数回ぶんが届かなくても半分を超える幅で払う
+ */
 async function swipe(page, from, to) {
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
@@ -163,9 +166,9 @@ await step(
     await fits(phone);
     await staysOnTop(phone, phone.locator(".dates a, .court-names b"));
     for (const { from, to, date } of [
-      { from: 300, to: 80, date: week[3] },
-      { from: 80, to: 300, date: busy },
-      { from: 80, to: 300, date: week[1] },
+      { from: 350, to: 50, date: week[3] },
+      { from: 50, to: 350, date: busy },
+      { from: 50, to: 350, date: week[1] },
     ]) {
       await swipe(phone, from, to);
       await waitForDay(phone, date);

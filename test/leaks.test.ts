@@ -56,11 +56,31 @@ for (const code of [REVIEW.code, "Store-Review-Code"])
       app.db.prepare('UPDATE "user" SET "username" = ?').run(name);
       return tab.get("/mypage");
     };
-    for (const name of [lastCode(app), `%2F${lastCode(app)}`, code])
+    for (const name of [...["", "%2F", "%252F", "%25"].map((before) => before + lastCode(app)), code])
       await assert.rejects(show(name), /応答の本文に/, name);
+    // 途中で替えるか、使うのをやめても、前のコードを探す
+    for (const review of [{ email: REVIEW.email, code: "98765432109876543210" }, undefined]) {
+      app.bindings.secrets.review = review;
+      await assert.rejects(show(code), /応答の本文に/, review?.code);
+    }
     const { status, text } = await show("成功率100%ab");
     assert.deepEqual([status, text.includes("成功率100%ab")], [200, true]);
   });
+
+test("確認コードが、JSON の改行などのすぐ後に漏れても落ちる", async (t) => {
+  const { app, tab } = await signedIn(t);
+  await app.browser().post("/login/email", { email: TARO });
+  const code = lastCode(app);
+  tab.headers.set("x-opened-by", "u1");
+  /** 会員のアドレスを email にして、パスキーの登録の準備（JSON）を受け取る（わざと漏らす） */
+  const show = (email: string) => {
+    app.db.prepare('UPDATE "user" SET "email" = ?').run(email);
+    return tab.get("/api/auth/passkey/generate-register-options");
+  };
+  for (const before of ["\n", "\t", "\u0001"])
+    await assert.rejects(show(before + code), /応答の本文に/, JSON.stringify(before));
+  assert.match((await show("\n\u0001taro")).text, /"name":"\\n\\u0001taro"/);
+});
 
 test("断った画面が、利用者の送った確認コードを欄に戻しても、漏れたと取り違えない", async (t) => {
   const app = startAt(t);
