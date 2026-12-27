@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { addressToRefresh, isLogin, oneAtATime, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
+import { addressToRefresh, answerPush, isLogin, pushReply, readMessage, TELL_EDITING } from "./bridge.ts";
 import { CheckinScanner } from "./checkin-scanner.tsx";
 import { addToCalendar, share } from "./device.ts";
 import { isInside, shouldGoBack } from "./links.ts";
@@ -122,25 +122,24 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     return () => back.remove();
   }, [isFocused, canGoBack]);
 
+  const [push] = useState(() =>
+    answerPush({
+      page: () => page.current,
+      ask: askPushToken,
+      reply: (token) => view.current?.injectJavaScript(pushReply(token)),
+      moved: () =>
+        Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。"),
+    }),
+  );
   const opened = (url: string, startedAt: number) => {
     page.current = url;
+    push.opened();
     if (!sending.current) return;
     const { at, isLeaving } = sending.current;
     sending.current = null;
     // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
     changed(tab.current, { at: Math.max(at, startedAt), isLeaving: isLeaving || isLogin(url) });
   };
-  const [turnOnPush] = useState(() =>
-    oneAtATime(async () => {
-      const asked = page.current;
-      const token = await askPushToken();
-      if (!token) return;
-      if (page.current === asked) view.current?.injectJavaScript(pushReply(token));
-      // 番号が届くまでに、ほかの画面へ移った
-      else
-        Alert.alert("通知を受け取る設定は、まだです", "マイページの「このスマホの通知」で、もう一度押してください。");
-    }),
-  );
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message.url, message.startedAt);
@@ -156,7 +155,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);
     if (message?.type === "scan") setIsScanning(true);
-    if (message?.type === "push") void turnOnPush();
+    if (message?.type === "push") void push.press();
   };
   const openCheckin = (url: string) => {
     setIsScanning(false);

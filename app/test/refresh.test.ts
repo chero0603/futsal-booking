@@ -1,7 +1,7 @@
-// ほかのタブで何かを終えた後に読み直すアドレスと、続けて届いた頼みの扱い
+// ほかのタブで何かを終えた後に読み直すアドレスと、通知を受け取る頼みへの答え方
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressToRefresh, isLogin, oneAtATime } from "../src/bridge.ts";
+import { addressToRefresh, answerPush, isLogin } from "../src/bridge.ts";
 
 const SERVER = "http://192.0.2.10:8787";
 
@@ -34,18 +34,78 @@ test("送った後に、ログイン画面に着いたかを見分ける（退�
     assert.equal(isLogin(SERVER + opened), is, opened);
 });
 
-test("スマホの番号を待つ間に、通知のボタンをもう一度押しても、頼むのは 1 回。終わるか、失敗した後は、また頼める", async () => {
-  const waiting: { finish: () => void; fail: (reason: Error) => void }[] = [];
-  const press = oneAtATime(() => new Promise((finish, fail) => void waiting.push({ finish, fail })));
+/** 通知のボタンのある画面 shown を出したスマホ。asked は、番号を頼んだところ、done は、画面に渡した番号と、出した知らせ */
+function phone(shown: string) {
+  const asked: { take: (token: string | null) => void; fail: (reason: Error) => void }[] = [];
+  const done: string[] = [];
+  let page = shown;
+  const { press, opened } = answerPush({
+    page: () => page,
+    ask: () => new Promise((take, fail) => void asked.push({ take, fail })),
+    reply: (token) => void done.push(token),
+    moved: () => void done.push("まだです"),
+  });
+  const open = (path: string) => {
+    page = path;
+    opened();
+  };
+  return { asked, done, press, open };
+}
+const settle = () => new Promise(setImmediate);
+
+test("スマホの番号を待つ間に、通知のボタンをもう一度押しても、頼むのは 1 回。番号が取れないか、失敗した後は、また頼める", async () => {
+  const { asked, done, press } = phone("/mypage");
   const first = press();
   await press();
-  assert.equal(waiting.length, 1);
-  waiting[0]?.finish();
+  assert.equal(asked.length, 1);
+  asked[0]?.take(null);
   await first;
   const second = press();
-  assert.equal(waiting.length, 2);
-  waiting[1]?.fail(new Error("つながらない"));
+  assert.equal(asked.length, 2);
+  asked[1]?.fail(new Error("つながらない"));
   await assert.rejects(second);
   void press();
-  assert.equal(waiting.length, 3);
+  assert.equal(asked.length, 3);
+  assert.deepEqual(done, []);
+});
+
+test("番号を渡した後、設定した後の画面が開くまでに、もう一度押しても、頼まない（設定は済むのに、「まだです」と出さないため）。開いた後は、また頼める", async () => {
+  for (const [shown, next] of [
+    ["/mypage", "/mypage#push"],
+    ["/mypage?edit=customer#customer", "/mypage#push"],
+    ["/f/minato/booked/1", "/f/minato/booked/1"],
+  ] as const) {
+    const { asked, done, press, open } = phone(shown);
+    void press();
+    asked[0]?.take("番号");
+    await settle();
+    assert.deepEqual(done, ["番号"], shown);
+    // 電波の遅い所で、次の画面を待っている
+    void press();
+    open(next);
+    asked[1]?.take("番号");
+    await settle();
+    assert.deepEqual([asked.length, done], [1, ["番号"]], shown);
+    // 受け取るのをやめて、もう一度押した
+    open("/mypage#push");
+    void press();
+    asked[1]?.take("番号");
+    await settle();
+    assert.deepEqual(done, ["番号", "番号"], shown);
+  }
+});
+
+test("番号を待つ間に、ほかの画面へ移ったら、番号は渡さず、設定はまだだと知らせる。移った先で押せば、また頼める", async () => {
+  const { asked, done, press, open } = phone("/mypage");
+  void press();
+  open("/reservations?done=waiting");
+  void press();
+  assert.equal(asked.length, 1, "待つ間は、移った先で押しても、重ねて頼まない");
+  asked[0]?.take("番号");
+  await settle();
+  assert.deepEqual(done, ["まだです"]);
+  void press();
+  asked[1]?.take("番号");
+  await settle();
+  assert.deepEqual(done, ["まだです", "番号"]);
 });

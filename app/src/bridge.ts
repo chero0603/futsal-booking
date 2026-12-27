@@ -1,4 +1,4 @@
-// 画面（src/client/app.client.js）からアプリへの知らせと頼み、頼みへの返事
+// 画面（src/client/app.client.js・opened.client.js）からアプリへの知らせと頼み、頼みへの返事
 import { isInside } from "./links.ts";
 
 /** スマホのカレンダーに入れる予定 */
@@ -75,7 +75,7 @@ export function addressToRefresh(url: string, server: string) {
 export const isLogin = (url: string) => new URL(url).pathname === "/login";
 
 /** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
-export function oneAtATime(answer: () => Promise<void>) {
+function oneAtATime(answer: () => Promise<void>) {
   let isAnswering = false;
   return async () => {
     if (isAnswering) return;
@@ -86,12 +86,38 @@ export function oneAtATime(answer: () => Promise<void>) {
   };
 }
 
+/** page は、いま出ている画面。ask は、このスマホの番号を取る（取れなければ null）。reply は、番号を画面に渡す。moved は、まだだと知らせる */
+type Push = {
+  page: () => string;
+  ask: () => Promise<string | null>;
+  reply: (token: string) => void;
+  moved: () => void;
+};
+
+/**
+ * 通知を受け取る頼み（press）に答える。番号を待つ間にほかの画面へ移っていたら、渡さずに、まだだと知らせる。渡したら、次の画面が開く
+ * （opened）まで、答え終わらない。その間にもう一度押されたものに答えると、設定が済んだ後の画面で、まだだと知らせてしまうため
+ */
+export function answerPush({ page, ask, reply, moved }: Push) {
+  let arrive = () => {};
+  const press = oneAtATime(async () => {
+    const asked = page();
+    const token = await ask();
+    if (!token) return;
+    if (page() !== asked) return moved();
+    reply(token);
+    await new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+  });
+  return { press, opened: () => arrive() };
+}
+
 /**
  * 欄に打っているかを知らせる文（画面の中で動かす）。画面が開いたときと、打つたびに送る。送るフォームの無いもの（スケジュール表に出す
  * コートの組）は数えない。「戻る」で戻ると、前の画面がそのまま出るか（iPhone）、打った内容がブラウザの手で欄に戻る（Android）ことがあり、
  * どちらも打ったとは知らされないので、欄がはじめの値と違うかも見る。Android では、画面が開き終わった後に動くこともある。
- * アプリが、どの画面にも入れる（入力の誤りの画面には、app.client.js が無い）。WebView の onLoadStart は、画面の中の # のリンクでも
- * 起きる（Android）ので、使わない
+ * アプリが、どの画面にも入れる。WebView の onLoadStart は、画面の中の # のリンクでも起きる（Android）ので、使わない
  */
 export const TELL_EDITING = `{
   const startedAt = performance.timing.requestStart;

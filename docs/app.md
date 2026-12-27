@@ -12,8 +12,8 @@
 | タブ、戻る、外で開くもの、カレンダーと共有、QR を読むカメラ | `app/src/` | 開発用のアプリでは、PC の `npx expo start` から自動で入れ替わる |
 | 名前、ID、許可の文、ネイティブの部品 | 名前と ID は、開発用が `app/store.ts`、ストア用が `app/eas.json`。ほかは `app/app.config.ts`、`app/package.json` | 作り直して、入れ直す |
 
-- **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版> (<タブのはじめの画面のパス>)` を付けます（`app/src/server.ts` の `appName`）。権限の判断には使いません（使う所は `docs/security.md`）
-- **画面からアプリへの知らせと頼み**: `src/client/app.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです。スマホの機能を使うボタンには、頼みの中身を `data-app` に書きます
+- **サーバーからの見分け方**: アプリは、User-Agent の最後に `FutsalApp/<版> (<タブのはじめの画面のパス>)` を付けます（`app/src/server.ts` の `appName`）。ログアウトの後などに、ほかのタブの画面を出さないためです（`src/http/in-app.ts` の `tabHome`）。権限の判断には使いません（使う所は `docs/security.md`）
+- **画面からアプリへの知らせと頼み**: `src/client/app.client.js` と、開いた画面のアドレスを知らせる `opened.client.js` が送り、`app/src/bridge.ts` が読みます。読むのは、つなぎ先の画面からの、決まった形のものだけです。スマホの機能を使うボタンには、頼みの中身を `data-app` に書きます
 - **読み直し**: ほかのタブで予約やログインなどを終えた後と、日付（日本時間）が変わってからアプリに戻ったときは、前に出した画面を読み直します（前の日の画面には、当日の受付の入口が無いため）。打ちかけの画面は、次に開くまで待ちます（`app/src/stale.ts`）。読み直す前に、サーバーに届くかを 5 秒まで確かめます。届かないか、その間に打つか、ほかの画面へ進んだら、前に出した画面を残し、次に開いたときにまた試します（ログアウトした後だけは、前の人の内容を残さないように、いつでも読み直す）
 - **依存**: `app/` は、直下とは別の `package.json` を持ちます。直下の依存は増えません。検査は、直下の `npm run check` に入っています
 - **通知**: いつ、だれに、何を送るかは、サーバーが決めます（`src/infra/notification-outbox.ts`、`src/domain/push.ts`）。アプリは、スマホの許可を求めて、送り先の番号を画面に渡し（`app/src/push.ts`）、通知を押したときに、その画面をタブに開きます（`app/src/app/_layout.tsx`。アプリを閉じていたときは `app/src/app/+native-intent.ts`。開ける画面は `app/src/links.ts` の `linkOf`）
