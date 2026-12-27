@@ -1,10 +1,13 @@
 // 画面を開いた会員と、押したときにログイン中の会員が、同じかを確かめる。画面を残したまま、同じブラウザで別の会員がログインすると、
 // 残っていた画面のボタンが、後の会員の操作になるため。会員でない人も使う、予約の画面では、本人を確かめた人（Visitor）どうしを比べる
+import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
+import { signUpCookieName } from "../domain/signup.ts";
 import type { C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
 import { sentValues } from "./forms.ts";
 import { getSession } from "./session.ts";
+import { guestEmail } from "./signup.ts";
 import { memberBox } from "./views/pages.ts";
 
 /**
@@ -35,6 +38,16 @@ export async function isOtherVisitor(c: C, who: Visitor) {
   if (mark === who.userId) return false;
   const email = await c.var.cookies.unseal(MARK, mark);
   return email === null || email !== who.email;
+}
+
+/**
+ * いまの画面を使っている人の印（src/http/views/layout.ts の markForms が、フォームに付ける）。人が替わると変わり、同じ人なら、ログインし
+ * 直しても、確かめ直しても変わらない。だれも本人を確かめていなければ、いつも同じ。印から、だれかは読めない
+ */
+export async function readerMark(c: C) {
+  // 登録の途中で、確かめたアドレスがまだ無い人（LINE・Google から）は、登録ごとに決まる Cookie で見分ける
+  const signingUp = async () => (await guestEmail(c)) ?? getCookie(c, signUpCookieName(c.env.config)) ?? "";
+  return c.var.cookies.signOf(c.get("insider") ?? (await getSession(c))?.user.id ?? (await signingUp()));
 }
 
 /** 使う人が違ったときに、いまの人に見せ直す画面（path）。開くと、switchedNotice か switchedVisitorNotice が理由を出す */

@@ -1,20 +1,25 @@
 // Cookie に置く値の暗号化（AES-GCM）。中身は利用者にも読めず、書き換えると読めない。鍵は秘密の値から HKDF で作る。
-// name（Cookie の名前）を暗号文に結び付け、ある Cookie の値を別の Cookie に付け替えても読めないようにする
+// name（Cookie の名前）を暗号文に結び付け、ある Cookie の値を別の Cookie に付け替えても読めないようにする。
+// 読み戻さずに、同じ値かどうかだけを見分けるときは、signOf（HMAC）を使う
 import { BASE64URL } from "./hash.ts";
 
 const encoder = new TextEncoder();
 const IV_BYTES = 12;
 
-async function keyOf(secret: string): Promise<CryptoKey> {
+/** 秘密の値から作る鍵。use（使いみち）が違えば、別の鍵になる */
+async function deriveKey(
+  secret: string,
+  use: string,
+  algorithm: AesKeyGenParams | HmacKeyGenParams,
+  usages: KeyUsage[],
+): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode("futsal-booking sealed cookie") },
-    base,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
+  const info = encoder.encode(`futsal-booking ${use}`);
+  const params = { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info };
+  return crypto.subtle.deriveKey(params, base, algorithm, false, usages);
 }
+const keyOf = (secret: string) =>
+  deriveKey(secret, "sealed cookie", { name: "AES-GCM", length: 256 }, ["encrypt", "decrypt"]);
 
 /** value を暗号化した文字列（base64url。Cookie にそのまま置ける）。同じ値でも毎回違う */
 export async function seal(secret: string, name: string, value: string): Promise<string> {
@@ -43,4 +48,13 @@ export async function unseal(secret: string, name: string, sealed: string): Prom
   } catch {
     return null;
   }
+}
+
+/**
+ * value ごとに決まる文字列（base64url）。value が同じならいつも同じで、違えば違う。value は読めず、秘密を知らなければ、当て推量を
+ * 確かめることもできない
+ */
+export async function signOf(secret: string, value: string): Promise<string> {
+  const key = await deriveKey(secret, "sign", { name: "HMAC", hash: "SHA-256", length: 256 }, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value))).toBase64(BASE64URL);
 }

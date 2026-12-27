@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { CookieOptions } from "hono/utils/cookie";
-import { seal, unseal } from "../domain/seal.ts";
+import { seal, signOf, unseal } from "../domain/seal.ts";
 
 /**
  * 暗号化した Cookie の読み書き（src/domain/seal.ts。中身は利用者にも読めず、書き換えると読めない）。送り先のメールアドレスなど、
@@ -18,6 +18,8 @@ export const sealedCookies = (secret: string) => ({
     setCookie(c, name, await seal(secret, name, value), opts),
   seal: (name: string, value: string) => seal(secret, name, value),
   unseal: (name: string, sealed: string) => unseal(secret, name, sealed),
+  /** value ごとに決まる、value の読めない文字列（同じ値かどうかだけを見分ける） */
+  signOf: (value: string) => signOf(secret, value),
 });
 
 export type SealedCookies = ReturnType<typeof sealedCookies>;

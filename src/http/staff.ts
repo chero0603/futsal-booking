@@ -22,6 +22,7 @@ export async function requireStaff(
 ): Promise<StaffSession | Response> {
   const current = await staffSession(c);
   if (!current || (fresh && !isFresh(current.session.createdAt))) return c.redirect(`/staff/login?next=${next}`);
+  c.set("insider", current.user.id);
   return current;
 }
 

@@ -24,5 +24,6 @@ export async function requireAdmin(
   if (step === "passkey") return c.redirect("/admin/passkey");
   if (!current || step === "login" || (fresh && !isFresh(current.session.createdAt)))
     return c.redirect(`/admin/login?next=${next}`);
+  c.set("insider", current.user.id);
   return current;
 }

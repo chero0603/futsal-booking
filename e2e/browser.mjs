@@ -9,29 +9,50 @@ import { codeOf, waitMail, watch } from "./helpers.mjs";
  */
 export const STILL = { locale: "ja-JP", reducedMotion: "reduce" };
 
+const cookiesOf = (client) => [...client.cookies].map(([name, value]) => ({ name, value, url: B }));
 /** 新しいブラウザの画面。options は、STILL に足す設定。client（helpers.mjs の Client）を渡せば、その人のログイン状態で開く */
 export async function openPage(browser, options, client) {
   const context = await browser.newContext({ ...STILL, ...options });
-  if (client) await context.addCookies([...client.cookies].map(([name, value]) => ({ name, value, url: B })));
+  if (client) await context.addCookies(cookiesOf(client));
   return watch(await context.newPage());
 }
 
-/** page（会員でない人が、本人を確かめて開いた画面）を残したまま、ほかのタブで確認を終え、email の人が本人を確かめる */
-export async function handOver(page, email) {
-  const tab = watch(await page.context().newPage());
-  await tab.goto(`${B}/reservations`);
-  await tab.click("text=この端末での確認を終える");
-  await tab.waitForURL(`${B}/`);
-  await tab.goto(`${B}/login?next=%2Freservations`);
+/** 同じタブ（page）で、会員でない人が確認を終え、email の人が本人を確かめる。予約の一覧が開く */
+export async function takeOver(page, email) {
+  await page.goto(`${B}/reservations`);
+  await page.click("text=この端末での確認を終える");
+  await page.waitForURL(`${B}/`);
+  await page.goto(`${B}/login?next=%2Freservations`);
   resetThrottle();
   const mark = log.length;
-  await tab.fill("#email", email);
-  await tab.click("text=コードを送る");
-  await tab.waitForURL(`${B}/login/email/code?**`);
-  await tab.fill("#otp", codeOf(await waitMail((m) => m.to === email, mark)));
-  await tab.click("text=確認する");
-  await tab.waitForURL(`${B}/reservations`);
+  await page.fill("#email", email);
+  await page.click("text=コードを送る");
+  await page.waitForURL(`${B}/login/email/code?**`);
+  await page.fill("#otp", codeOf(await waitMail((m) => m.to === email, mark)));
+  await page.click("text=確認する");
+  await page.waitForURL(`${B}/reservations`);
+}
+/** page（会員でない人が、本人を確かめて開いた画面）を残したまま、ほかのタブで takeOver をする */
+export async function handOver(page, email) {
+  const tab = watch(await page.context().newPage());
+  await takeOver(tab, email);
   await tab.close();
+}
+/** page を開いているブラウザを、client（helpers.mjs の Client）の人のログイン状態に替える */
+export async function becomeClient(page, client) {
+  await page.context().clearCookies();
+  await page.context().addCookies(cookiesOf(client));
+}
+/** いま開いた画面（page）の、履歴の中の場所。backTo に渡す */
+export const placeOf = async (page) => ({ url: page.url(), position: await page.evaluate(() => history.length) });
+/**
+ * 「戻る」で、place の画面まで戻る。コードを入れる画面は、戻ってくると自分でもう 1 つ戻る（src/client/confirmed.client.js）ので、途中で
+ * 止まらずに戻る。ブラウザが欄に値を戻すのは、画面を読み終わった直後（load の後、pageshow の前）なので、それが済むまで待つ
+ */
+export async function backTo(page, { url, position }) {
+  await page.evaluate((to) => history.go(to - history.length), position);
+  await page.waitForURL(url);
+  await page.waitForFunction(() => performance.getEntriesByType("navigation")[0].loadEventEnd > 0);
 }
 /** 画面を開いた後に使う人が替わり、いまは伏せたアドレス masked の人の画面だという知らせ */
 export const handedOver = (masked) =>

@@ -32,7 +32,7 @@ export type Services = {
   sendQueuedMails: () => void;
   /** アイコンの画像の変換と、R2 の読み書き（src/infra/icons.ts） */
   icons: IconStore;
-  /** 暗号化した Cookie の読み書きと、画面の欄に入れる値の暗号化（鍵は中に閉じ込めてある） */
+  /** 暗号化した Cookie の読み書きと、画面に入れる値の暗号化と署名（鍵は中に閉じ込めてある） */
   cookies: SealedCookies;
   /** Turnstile（ボット対策）の確認。秘密鍵が無ければ常に通す */
   verifyTurnstile: (token: string) => Promise<boolean>;
@@ -50,6 +50,8 @@ type Vars = Services & {
   /** URL に合い言葉の入る画面か（src/http/headers.ts の SECRET_URL_HEADERS を付ける） */
   secretUrl: boolean;
   session: Session | null | undefined;
+  /** ログイン中のスタッフか、サービス管理者の番号。画面の入口（requireStaff・requireAdmin）が入れる */
+  insider: string | undefined;
 };
 
 export type AppEnv = { Bindings: { config: AppConfig }; Variables: Vars };
