@@ -1,4 +1,4 @@
-// e2e の項目: スタッフが、お客さんを探し、追加し、直し、メモと注意を書き、予約を入れ、メンバーの期限を付ける。メンバーは、電話でも、ネットでも、期限の日まで
+// e2e の項目: スタッフが、お客さんを探し、追加し、直し、メモと注意を書き、予約を入れ、メンバーの期限を付け、2 人に分かれた人を 1 人にまとめる。メンバーは、電話でも、ネットでも、期限の日まで
 // メンバーの料金で予約できる。scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/customer-screens.test.ts・
 // member-price-screens.test.ts、見分け方は test/customer-member-db.test.ts
 import assert from "node:assert/strict";
@@ -346,18 +346,70 @@ await step("ほかの施設のお客さんは、見えず、変えられない",
   assert.equal(customerOf("書き換え"), undefined);
 });
 
+await step("2 人に分かれたお客さんを見比べ、残すものを選んで、1 人にまとめられる", async () => {
+  // 電話の予約を、同じ番号の別の書き方の名前で入れて、2 人に分かれた
+  await page.goto(`${B}${TOP}/schedule?date=${last}`);
+  await free(page, last, 12).click();
+  await page.waitForLoadState();
+  await page.selectOption("#end", { label: "13:00（1時間）" });
+  await page.fill("#phone", HANAKO.phone);
+  await page.press("#phone", "Tab");
+  await filled(page, "#name", HANAKO.name);
+  await page.fill("#name", "渚 はなこ");
+  await page.press("#name", "Tab");
+  await filled(page, "#price", "8000");
+  await press(page, "予約を入れる");
+  await page.waitForURL(/\?done=booked#/);
+  const [hanako, twin, before] = [customerOf(HANAKO.name), customerOf("渚 はなこ"), prices()];
+  assert.notEqual(twin.id, hanako.id);
+  const client = new Client(UA.windows);
+  await client.loginByEmail(HANAKO.email);
+  const reserved = `${B}/reservations`;
+  const mine = await openPage(browser, PHONE, client);
+  await mine.goto(reserved);
+  assert.doesNotMatch(await textOf(mine.locator("main")), /12:00〜13:00/);
+
+  const phone = (await openAs(browser, me, PHONE)).page;
+  await phone.goto(`${B}${LIST}/${twin.id}`);
+  const found = phone.locator("section", { has: phone.getByRole("heading", { name: "同じ人かもしれません" }) });
+  assert.equal(await textOf(found.getByRole("listitem")), "渚 花子 様 電話番号が同じ 見比べる");
+  await found.getByRole("link", { name: "見比べる" }).click();
+  await heading(phone, "2 人を 1 人にまとめる");
+  await fits(phone);
+  const text = await textOf(phone.locator("main"));
+  assert.match(text, /まとめると、元に戻せません/);
+  assert.match(text, /2 人目は、ネットで会員登録をしている人です。1 人目の予約と申し込みも、この会員の画面に出て、/);
+  const names = phone.getByRole("group", { name: "名前" });
+  assert.equal(await names.getByRole("radio", { name: "渚 花子" }).isChecked(), true, "期限のある人の名前");
+  await names.getByText("渚 はなこ").click();
+  await press(phone, "1 人にまとめる");
+  await heading(phone, "渚 はなこ 様");
+  assert.match(await textOf(phone.getByRole("status")), /^1 人にまとめました。/);
+  assert.equal(await found.count(), 0);
+  assert.equal(phone.url(), `${B}${LIST}/${hanako.id}?done=merged`);
+  assert.deepEqual({ ...customerOf("渚 はなこ") }, { ...hanako, name: "渚 はなこ", bySelf: 0 });
+  assert.deepEqual([customerOf(HANAKO.name), prices()], [undefined, before], "料金は変わらない");
+  assert.equal(records(hanako).at(-1), `customer.merge ${me} 消えたほうの ID ${twin.id}`);
+  await mine.goto(reserved);
+  assert.match(await textOf(mine.locator("main")), /12:00〜13:00/, "会員の画面に、その予約が出る");
+});
+
 await step("お客さんの画面は、長い名前やメモでも、どの幅でも横にはみ出さない", async () => {
-  const { id } = customerOf(HANAKO.name);
+  const { id } = customerOf("渚 はなこ");
   db.prepare(
-    'UPDATE "customer" SET "name" = ?, "email" = NULL, "userId" = NULL, "note" = ?, "caution" = ? WHERE "id" = ?',
-  ).run("W".repeat(60), "M".repeat(500), "W".repeat(50), id);
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "email", "note", "createdAt")
+     VALUES ('twin', 'nagisa', ?, ?, ?, ?, '')`,
+  ).run("M".repeat(60), HANAKO.phone, `${"m".repeat(60)}@example.com`, "W".repeat(500));
+  db.prepare(
+    'UPDATE "customer" SET "name" = ?, "email" = ?, "userId" = NULL, "note" = ?, "caution" = ? WHERE "id" = ?',
+  ).run("W".repeat(60), `${"w".repeat(60)}@example.com`, "M".repeat(500), "W".repeat(50), id);
   db.prepare('UPDATE "booking" SET "memo" = ?, "teamName" = ? WHERE "customerId" = ?').run(
     "M".repeat(200),
     "T".repeat(30),
     id,
   );
   const booking = one('SELECT "id" FROM "booking" WHERE "customerId" = ?', id).id;
-  const own = [`${LIST}/${id}`, `${LIST}/${id}/edit`, `${LIST}/${id}/note`];
+  const own = [`${LIST}/${id}`, `${LIST}/${id}/edit`, `${LIST}/${id}/note`, `${LIST}/${id}/merge/twin`];
   const ledger = [`${TOP}/schedule?customer=${id}`, `${TOP}/bookings/${booking}`];
   for (const width of [320, 360, 720, 1199, 1200, 1920]) {
     await page.setViewportSize({ width, height: 780 });
