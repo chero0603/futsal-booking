@@ -1,6 +1,7 @@
 // e2e の項目: スタッフが、イベントを作り（前のイベントからも作れ、毎週くり返すこともできる）、直し、中止する。お客さんの表と一覧、
 // スタッフの「今日」と台帳に、申し込みの数から決まる状態が出る。複製する画面は 26-events-copy.mjs、日時とコートを変える所は
-// 26-events-move.mjs、申し込む所は 27-event-entry.mjs。scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/event-*screens.test.ts、コートの重なりは test/court-use-db.test.ts
+// 26-events-move.mjs、申し込む所は 27-event-entry.mjs。scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/event-*screens.test.ts、
+// コートの重なりは test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";

@@ -1,5 +1,5 @@
 // イベントを作る・複製する（docs/booking-staff.md「イベント」）。毎週くり返すこともできる。複製は、もとの内容を入れた作る欄を開くだけで、
-// 作る経路は同じ。使えるのは、代表者・管理者・担当者
+// 作る経路は同じ。複製するイベントは、前のイベントの一覧（recent）からも選べる。使えるのは、代表者・管理者・担当者
 import { Hono } from "hono";
 import { z } from "zod";
 import { bareName } from "../../domain/customer.ts";
