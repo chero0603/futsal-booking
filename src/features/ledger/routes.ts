@@ -26,14 +26,17 @@ import { closures } from "./closures.ts";
 import { editBooking } from "./edit.ts";
 import { teamNameForm } from "./forms.ts";
 import { copyPage, newEntry } from "./new.ts";
-import { kindName, ledgerPage, linkTo, noticeOf } from "./page.ts";
+import { kindName, ledgerPage, linkTo, noticeOf, pickedCustomer } from "./page.ts";
 import { bookingPanel } from "./views.ts";
 
 export const ledger = new Hono<AppEnv>();
 
 ledger.get(
   "/staff/t/:id/schedule",
-  viewed((c, o) => ledgerPage(c, o, { date: askedDate(c.req.query("date")), notice: noticeOf(c) })),
+  viewed(async (c, o) => {
+    const customer = await pickedCustomer(c, o);
+    return ledgerPage(c, o, { date: askedDate(c.req.query("date")), customer, notice: noticeOf(c) });
+  }),
 );
 ledger.route("/", newEntry);
 ledger.route("/", closures);

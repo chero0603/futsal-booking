@@ -20,7 +20,7 @@ import type { OpenedFacility } from "../../http/staff.ts";
 import { datesOf, dayOf, placeErrors, placeOf } from "./change.ts";
 import { choice, priced, readEntry, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { bookingForm, closeForm, customerForm, readPhone, readPrice } from "./forms.ts";
-import { ledgerPage, linkTo } from "./page.ts";
+import { ledgerPage, linkTo, pickedCustomer } from "./page.ts";
 import { newPanel, teamHint } from "./views.ts";
 
 export const newEntry = new Hono<AppEnv>();
@@ -132,21 +132,34 @@ async function named(c: C, o: OpenedFacility, sent: Values): Promise<Values> {
 }
 
 /**
+ * もとの人（own）から入れたアドレス（filledEmail）。手で直していなければ、電話番号と名前がもとの人と同じときだけ、いまのアドレスを入れる
+ * （別の人に残すと、予約がもとの人のものになり、知らせも届く）。もとの人に電話番号が無ければ、名前だけを比べる
+ */
+function ownEmail(sent: Values, values: Values, own: { name: string; phone: string; email: string | null } | null) {
+  if (sent["email"] !== sent["filledEmail"]) return {};
+  const isSame =
+    own && [values["phone"], ""].includes(own.phone) && bareName(values["name"] ?? "") === bareName(own.name);
+  const email = (isSame && own.email) || "";
+  return { email, filledEmail: email };
+}
+
+/**
  * 複製するなら、もとの予約（from）に合わせる。欄を開いた後に変わっていることがあるので、いつも引き直す。もとがチーム名を出さない予約なら、
  * 番号かチーム名がもとのままの間は、出さない（どちらも変えたら、別の人の予約）。もとが後から変わっても、開いたときに出さなかった名前
- * （fromTeam）は、出さないまま。filledEmail は、もとから入れたアドレスで、手で直していなければ、もとの人（電話番号と名前が同じ）の
- * ときだけ、いまのアドレスを入れる（別の人に残すと、予約がもとの人のものになり、知らせも届く）
+ * （fromTeam）は、出さないまま。複製でなく、お客さんを選んで開いた欄なら、その人のアドレスを入れる
  */
 async function copied(c: C, o: OpenedFacility, sent: Values, values: Values): Promise<Values> {
   const own = sent["from"] && (await c.var.store.bookings.find(o.tenant.id, sent["from"]));
-  if (!own) return { ...values, hideTeam: "" };
+  if (!own) {
+    const isPicked = !sent["from"] && c.req.query("customer");
+    return { ...values, ...(isPicked ? ownEmail(sent, values, await pickedCustomer(c, o)) : {}), hideTeam: "" };
+  }
   const { teamName = "", fromTeam } = values;
   const isSamePhone = values["phone"] === own.phone;
-  const email = (isSamePhone && bareName(values["name"] ?? "") === bareName(own.name) && own.email) || "";
   const hidden = [...(own.showName ? [] : [own.teamName]), ...(fromTeam ? [fromTeam] : [])];
   return {
     ...values,
-    ...(sent["email"] === sent["filledEmail"] ? { email, filledEmail: email } : {}),
+    ...ownEmail(sent, values, own),
     hideTeam: hidden.some((name) => isSamePhone || isSameText(name, teamName)) ? "1" : "",
   };
 }
@@ -197,10 +210,12 @@ const swapErrors = ({ filledCourt, fromKind, kind }: Values) => [
 /**
  * 電話番号から引いた結果。メンバーなら、date の料金のことも。スタッフが入れた名前が、同じ番号の人（matched）と違えば、そのことを知らせる
  */
-function foundText({ known, matched, name, member }: Values, date: string) {
+function foundText({ known, matched, name, member, email, filledEmail }: Values, date: string) {
   if (!known) return "";
   if (member) return memberText(member, date);
-  if (!matched) return "はじめてのお客さんです。";
+  // 電話番号の無い人を選んで、番号を入れたときは、番号からは見つからない
+  const isPicked = filledEmail && email === filledEmail;
+  if (!matched) return isPicked ? "登録済みのお客さんです。" : "はじめてのお客さんです。";
   return matched === name ? "登録済みのお客さんです。" : `同じ番号で、${matched} 様が登録されています。`;
 }
 
@@ -444,7 +459,9 @@ newEntry.get(
     const { data: pressed } = PRESSED.safeParse(c.req.query());
     const entry = pressed && (await open(c, o, pressed));
     if (!entry) return c.notFound();
-    const sent = { end: String(Number(pressed.start) + entry.rules.step), ...pressed };
+    // お客さんの画面から来たなら、その人の名前と電話番号を入れておく（アドレスは、copied が入れる）
+    const { name = "", phone = "" } = (await pickedCustomer(c, o)) ?? {};
+    const sent = { end: String(Number(pressed.start) + entry.rules.step), ...pressed, name, phone };
     // 押した空きから入れられる時間を選んでおく。先に埋まっていれば、次の空きにして知らせる（その日にもう空きが無ければ、押した所のまま）
     const slot = slotOf(entry, entry.court, askedOf(pressed));
     const time = slot && { start: String(slot.start), end: String(slot.end) };

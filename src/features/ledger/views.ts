@@ -97,10 +97,17 @@ export const ledgerBody = (v: {
   scale: { start: number; end: number; step: number; drops: string };
   settings: string | null;
   notice: string | null;
+  /** 予約を入れるお客さん（名前は敬称つき）と、その人の画面。空きを選ぶ間（表が見えていて、欄が無いとき）だけ、表の上に出す */
+  customer: { name: string; href: string } | null;
   panel: Html | null;
 }): Html => html`
 <h1>台帳</h1>
 ${alert(v.notice, "info")}
+${
+  v.customer && v.table && !v.panel
+    ? html`${alert(`${v.customer.name}の予約を入れます。空いている所を押してください。`, "info")}<p><a href="${v.customer.href}">お客さんの画面に戻る</a></p>`
+    : ""
+}
 ${
   v.table || v.panel
     ? html`<div class="ledger${v.panel ? " picked" : ""}">

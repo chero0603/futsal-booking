@@ -34,9 +34,28 @@ export const noticeOf = (c: C) => DONE_NOTICES.get(c.req.query("done") ?? "") ??
 /** 1 日の表を見ているか */
 const isDayView = (c: C) => c.req.query("view") === "day";
 
-/** 台帳の中のリンク。1 日の表を見ているときは、移った先でも 1 日の表を出す。date を渡すと、表のその日の所へ移る */
+/**
+ * URL の customer（予約を入れるお客さんの ID。お客さんの画面の「予約を入れる」が付ける）。リンクに付けると、移った先でも、その人のまま
+ */
+const pickedQuery = (c: C): Record<string, string> => {
+  const customer = c.req.query("customer");
+  return customer ? { customer } : {};
+};
+/** 予約を入れるお客さん。ほかの施設の人・退会した人・いない人の ID と、外部スタッフなら null（選んでいない、ふつうの台帳にする） */
+export async function pickedCustomer(c: C, o: OpenedFacility) {
+  const { customer } = pickedQuery(c);
+  return customer && isInsider(o.role) ? c.var.store.customers.find(o.tenant.id, customer) : null;
+}
+/** 空きを選ぶ画面と、予約を入れる画面。予約を入れるお客さんを、ここへのリンクには引き継ぐ */
+const PICKING = ["/schedule", "/schedule/new"];
+
+/**
+ * 台帳の中のリンク。1 日の表を見ているときは、移った先でも 1 日の表を出す。予約を入れるお客さんは、予約を入れ終わるまで引き継ぐ。date を
+ * 渡すと、表のその日の所へ移る
+ */
 export function linkTo(c: C, o: OpenedFacility, path: string, query: Record<string, string> = {}, date?: string) {
-  const params = new URLSearchParams({ ...query, ...(isDayView(c) ? { view: "day" } : {}) }).toString();
+  const kept = { ...(isDayView(c) ? { view: "day" } : {}), ...(PICKING.includes(path) ? pickedQuery(c) : {}) };
+  const params = new URLSearchParams({ ...query, ...kept }).toString();
   return `/staff/t/${o.tenant.id}${path}${params && `?${params}`}${date ? `#${dayId(date)}` : ""}`;
 }
 
@@ -83,7 +102,8 @@ function takenCell(
     ? {
         text: customerText(use.name),
         note: use.teamName,
-        href: linkTo(c, o, `/bookings/${bookingId}`, {}, date),
+        // 予約を入れるお客さんを選んでいる間に押しても、閉じれば、その人のまま表に戻る
+        href: linkTo(c, o, `/bookings/${bookingId}`, pickedQuery(c), date),
         current: bookingId === picked,
         span,
         court,
@@ -91,7 +111,7 @@ function takenCell(
     : {
         text: "休業",
         note: use.note,
-        href: linkTo(c, o, `/closures/${use.id}`, {}, date),
+        href: linkTo(c, o, `/closures/${use.id}`, pickedQuery(c), date),
         current: use.id === picked,
         span,
         court,
@@ -109,7 +129,7 @@ function canceledOn(c: C, o: OpenedFacility, canceled: Booking[], date: string, 
     id,
     name: customerText(name),
     fee: yen(cancelFee ?? 0),
-    href: linkTo(c, o, `/bookings/${id}`, {}, date),
+    href: linkTo(c, o, `/bookings/${id}`, pickedQuery(c), date),
     current: id === picked,
   });
   return canceledView(
@@ -140,11 +160,40 @@ function calledOffOn(o: OpenedFacility, events: Event[], date: string) {
   );
 }
 
-/** date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す。外部スタッフには、表だけを出す */
+/** 表の、from からの days 日間の名前と、前と次へ移るリンクと、週と日を切り替えるリンク。date は、いま見ている日 */
+function periodOf(c: C, o: OpenedFacility, v: { date: string; from: string; days: number; today: string }) {
+  const { date, from, days, today } = v;
+  const isDay = days === 1;
+  const goTo = (to: string) => (isVisible(to, today) ? linkTo(c, o, "/schedule", { date: to }) : null);
+  const viewLink = (view: Record<string, string>) =>
+    `/staff/t/${o.tenant.id}/schedule?${new URLSearchParams({ date, ...view, ...pickedQuery(c) })}`;
+  return {
+    period: isDay ? fullDate(from) : `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
+    unit: isDay ? ("日" as const) : ("週" as const),
+    previous: goTo(addDays(from, -days)),
+    next: goTo(addDays(from, days)),
+    views: [
+      { label: "週", href: viewLink({}), current: !isDay },
+      { label: "日", href: viewLink({ view: "day" }), current: isDay },
+    ],
+  };
+}
+
+/**
+ * date の入る 1 週間（か、その 1 日）の表と、panel（選んだものの欄）。panel が無ければ、使い方を出す。customer は、予約を入れるお客さん
+ * （pickedCustomer）。外部スタッフには、表だけを出す
+ */
 export async function ledgerPage(
   c: C,
   o: OpenedFacility,
-  v: { date: string; panel?: Html; picked?: Picked; notice?: string | null; status?: 200 | 400 },
+  v: {
+    date: string;
+    panel?: Html;
+    picked?: Picked;
+    customer?: Awaited<ReturnType<typeof pickedCustomer>>;
+    notice?: string | null;
+    status?: 200 | 400;
+  },
 ) {
   const now = new Date();
   const today = dateOf(now);
@@ -185,17 +234,9 @@ export async function ledgerPage(
     return use.eventId === null ? glanceCell(use) : eventCell(o, use.eventId, event);
   });
   const drops = Object.fromEntries(table.days.map(({ date }) => [dayId(date), dropsOn(courts, date, today)]));
-  const goTo = (date: string) => (isVisible(date, today) ? linkTo(c, o, "/schedule", { date }) : null);
   const top = `/staff/t/${o.tenant.id}`;
   const shown: Table = {
-    period: days === 1 ? fullDate(from) : `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
-    unit: days === 1 ? "日" : "週",
-    previous: goTo(addDays(from, -days)),
-    next: goTo(addDays(from, days)),
-    views: [
-      { label: "週", href: `${top}/schedule?date=${v.date}`, current: days > 1 },
-      { label: "日", href: `${top}/schedule?date=${v.date}&view=day`, current: days === 1 },
-    ],
+    ...periodOf(c, o, { date: v.date, from, days, today }),
     board: {
       ...board,
       days: shownDays.map((day, i) => ({ ...day, below: belowOf(addDays(from, i)) })),
@@ -209,6 +250,7 @@ export async function ledgerPage(
         scale: { start: table.start, end: table.end, step, drops: JSON.stringify(drops) },
         settings: isManager(o.role) ? `${top}/settings/courts` : null,
         notice: v.notice ?? null,
+        customer: v.customer ? { name: `${v.customer.name} 様`, href: `${top}/customers/${v.customer.id}` } : null,
         panel: v.panel ?? null,
       })
     : glanceBody(ready);

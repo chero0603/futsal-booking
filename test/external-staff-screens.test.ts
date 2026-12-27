@@ -343,6 +343,19 @@ test("台帳には、お客さんの表と同じものだけが出る。空き�
   assert.match(plain(panelOf(inside)), /^使い方 空いている所を押すと/);
 });
 
+test("台帳の URL にお客さんの ID を付けても、外部スタッフには名前が出ない", async (t) => {
+  const { app, tab, external } = await filled(t);
+  const id = String(rows(app, "customer", "id")[0]?.[0]);
+  for (const query of ["", "&view=day"]) {
+    const url = friday(`${query}&customer=${id}`);
+    const { text } = await external.get(url);
+    assertHidden(text, url);
+    assertReadOnly(text.replaceAll(`customer=${id}`, ""), url);
+    assert.doesNotMatch(text, /予約を入れます|お客さんの画面/);
+    assert.match((await tab.get(url)).text, /山田 太郎 様の予約を入れます。/, "施設の中の人には出る");
+  }
+});
+
 test("台帳の取り消した予約は、外部スタッフには、時刻とコートだけが出る。名前・チーム名・キャンセル料・予約の ID は出ず、押せない", async (t) => {
   const { external, tab, paths } = await filled(t);
   assert.equal(canceledOn((await external.get(friday())).text), null);
