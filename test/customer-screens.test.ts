@@ -148,7 +148,7 @@ test("名前と電話番号は必須。誤りがあれば、欄のそばに出�
     name: "名前を入力してください。",
     phone: "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。",
     email: "メールアドレスは、taro@example.com のような形で入力してください。",
-    memberUntil: "メンバーの期限を、日付で入力してください。",
+    memberUntil: "メンバーの期限は、2027/3/31 のような日付で入力してください。",
   };
   for (const res of [await tab.post(NEW, wrong), await save(tab, path, wrong)]) {
     const page = screen(res);

@@ -76,6 +76,8 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["customer.create", "お客さんを追加", "customer"],
       ["customer.change", "お客さんの情報を変更", "customer"],
       ["customer.change_member", "メンバーの期限を変更", "customer"],
+      ["customer.import", "お客さんの名簿を取り込む", "import"],
+      ["customer.cancel_import", "名簿の取り込みを取り消し", "import"],
       ["closure.create", "休業を入れる", "tenant"],
       ["closure.change", "休業を変更", "tenant"],
       ["closure.remove", "休業をやめる", "tenant"],

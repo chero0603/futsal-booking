@@ -43,11 +43,17 @@ export const checkForm = async <T>(c: C, schema: z.ZodType<T>) => checkValues(sc
 
 /** 制御文字と、文字の向きを変える文字（見た目と中身が食い違うのを防ぐ） */
 const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+const lineProblem = (label: string, max: number, v: string) =>
+  v.length > max
+    ? `${label}は${max}文字以内で入力してください。`
+    : UNSAFE.test(v.replaceAll("\n", ""))
+      ? `${label}に使えない文字が入っています。`
+      : null;
 const limited = (label: string, max: number) =>
-  z
-    .string()
-    .max(max, `${label}は${max}文字以内で入力してください。`)
-    .refine((v) => !UNSAFE.test(v.replaceAll("\n", "")), `${label}に使えない文字が入っています。`);
+  z.string().superRefine((v, ctx) => {
+    const message = lineProblem(label, max, v);
+    if (message) ctx.addIssue({ code: "custom", message });
+  });
 
 /** 1 行の文。省いてよい欄 */
 export const optionalLine = (label: string, max: number) =>
@@ -115,16 +121,46 @@ export const checked = field.transform((v) => v === "1");
 
 /** 固定電話も受け付ける電話番号の、誤りの文 */
 export const PHONE_ERROR = "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。";
-/** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う）。電話番号は、固定電話も受け付け、数字だけにそろえる */
-export const customerName = line(CUSTOMER_NAME.label, CUSTOMER_NAME.maxlength);
-export const customerPhone = normalized("phone").pipe(z.string().regex(/^0\d{9,10}$/, PHONE_ERROR));
+const DAY = z.iso.date();
+/**
+ * お客さんの欄の、整形と、整形した値を受け付けないわけ（受け付けるなら null）。電話番号は、固定電話も受け付け、数字だけにそろえる。
+ * フォームでは、下の customerName などで確かめる。名簿の取り込みでは、これをじかに使う（100 人分を zod に通すと、CPU の上限に近づくため）
+ */
+export const CUSTOMER_RULES = {
+  name: {
+    normalize: (v) => v.trim().replace(/\s+/g, " "),
+    problem: (v) =>
+      v ? lineProblem(CUSTOMER_NAME.label, CUSTOMER_NAME.maxlength, v) : `${CUSTOMER_NAME.label}を入力してください。`,
+  },
+  phone: {
+    normalize: (v) => normalizeField("phone", v),
+    problem: (v) => (/^0\d{9,10}$/.test(v) ? null : PHONE_ERROR),
+  },
+  /** 聞いていなければ空 */
+  email: {
+    normalize: (v) => normalizeField("email", v),
+    problem: (v) => (v && checkSendableEmail(v)[0]?.message) || null,
+  },
+  /** メンバーの期限の日。メンバーでなければ空 */
+  memberUntil: {
+    normalize: (v) => v,
+    problem: (v) =>
+      !v || DAY.safeParse(v).success ? null : "メンバーの期限は、2027/3/31 のような日付で入力してください。",
+  },
+} satisfies Record<string, { normalize: (value: string) => string; problem: (v: string) => string | null }>;
+const customerField = (id: keyof typeof CUSTOMER_RULES) =>
+  field.transform(CUSTOMER_RULES[id].normalize).superRefine((v, ctx) => {
+    const message = CUSTOMER_RULES[id].problem(v);
+    if (message) ctx.addIssue({ code: "custom", message });
+  });
+/** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う） */
+export const customerName = customerField("name");
+export const customerPhone = customerField("phone");
 export const teamName = optionalLine(TEAM_NAME.label, TEAM_NAME.maxlength);
 /** スタッフが入れる、お客さんのメールアドレス。聞いていなければ null */
-export const customerEmail = normalized("email")
-  .superRefine((v, ctx) => {
-    for (const { message } of v ? checkSendableEmail(v) : []) ctx.addIssue({ code: "custom", message });
-  })
-  .transform((v) => v || null);
+export const customerEmail = customerField("email").transform((v) => v || null);
+/** お客さんのメンバーの期限の日。メンバーでなければ null */
+export const memberUntil = customerField("memberUntil").transform((v) => v || null);
 
 /** ほかの会員が登録している電話番号（docs/rules.md「ほかの会員が登録している電話番号は受け付けない」） */
 const PHONE_TAKEN =

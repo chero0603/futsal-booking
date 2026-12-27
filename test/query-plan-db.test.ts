@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
-import { booking, facilityDb, h, log, noMail, span } from "./booking.ts";
+import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 
 const TARO = { userId: "u1", email: "taro@example.jp" };
 const customer = { name: "山田 太郎", phone: "09000000001", ...TARO };
@@ -14,8 +14,9 @@ async function opened() {
   assert.ok(await bookings.add("t1", booking({ customer }), log(), noMail));
   const check = async (name: string, read: () => Promise<unknown>, [tables, keys]: [string, string]) => {
     const plan: string[] = [];
-    hook.before = (sql) => {
-      for (const row of db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()) plan.push(String(row["detail"]));
+    hook.before = (sql, batch = []) => {
+      for (const each of sql === "BEGIN" ? batch : [sql])
+        for (const row of db.prepare(`EXPLAIN QUERY PLAN ${each}`).all()) plan.push(String(row["detail"]));
     };
     await read();
     // 予約と申し込みを合わせた後の b（CO-ROUTINE）は、もう本人のものだけなので、そのまま読む
@@ -53,7 +54,8 @@ test("本人の予約と、お客さんの予約を読むときは、ほかの�
 });
 
 test("お客さんを 1 人引くときは、施設のほかのお客さんを読まない", async () => {
-  const { customers, check, id } = await opened();
+  const { customers, imports, check, id } = await opened();
+  const people = [{ ...customer, n: "2", memberUntil: null }];
   const reads = {
     find: () => customers.find("t1", id),
     latest: () => customers.latest("t1", customer.phone),
@@ -61,6 +63,9 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     own: () => customers.match("t1", customer),
     byStaff: () => customers.match("t1", { name: customer.name, phone: customer.phone, email: null }),
     registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
+    // 名簿の取り込みでは、送られた人の数だけ引く
+    imported: () => imports.registered("t1", "r1", people),
+    add: () => imports.add("t1", "r1", people, STAFF),
   };
   for (const [name, read] of Object.entries(reads)) await check(name, read, ["p|customer", "id|userId|email|phone"]);
 });

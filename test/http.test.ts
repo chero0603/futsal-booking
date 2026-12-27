@@ -232,6 +232,8 @@ test("自前のスクリプトと CSS を、種類とキャッシュの期限を
     ["entry.js", "entry.client.js"],
     ["form.js", "form.client.js"],
     ["field-rules.js", "field-rules.client.js"],
+    ["import.js", "import.client.js"],
+    ["import-rules.js", "import-rules.client.js"],
     ["passkey.js", "passkey.client.js"],
     ["ledger.js", "ledger.client.js"],
     ["ledger-drag.js", "ledger-drag.client.js"],

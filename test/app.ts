@@ -45,12 +45,12 @@ function shownIn(text: string, personal: string[]) {
 }
 
 /**
- * どの応答でも守ること（docs/security.md「登録・認証の守り」）: 画面・JSON・カレンダーのファイルは、ブラウザに残さない。Cookie は、画面の
+ * どの応答でも守ること（docs/security.md「登録・認証の守り」）: 画面・JSON・カレンダーと CSV のファイルは、ブラウザに残さない。Cookie は、画面の
  * JavaScript から読めず、ほかのサイトからの送信に付かない。https なら Secure を付ける。転送先とほかのヘッダーに、personal（連絡先と
  * 確認コード、スマホの番号）を出さない
  */
 function assertSafe({ headers }: Response, secure: boolean, personal: string[]) {
-  if (/text\/(html|calendar)|application\/json/.test(headers.get("content-type") ?? ""))
+  if (/text\/(html|calendar|csv)|application\/json/.test(headers.get("content-type") ?? ""))
     assert.match(headers.get("cache-control") ?? "", /no-store/);
   const attributes = [/; HttpOnly/i, /; SameSite=(Lax|Strict)/i, ...(secure ? [/; Secure/i] : [])];
   for (const cookie of headers.getSetCookie()) for (const attribute of attributes) assert.match(cookie, attribute);

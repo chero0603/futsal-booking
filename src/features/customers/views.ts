@@ -33,22 +33,33 @@ const row = (v: Row) => html`<li>
 <span class="full memo">${v.memo ? html`<small>メモ</small> ${v.memo}` : ""}</span>
 </li>`;
 
-/** text は、さがした文字（さがしていなければ空）。lead は、何を出しているか */
-export const customersBody = (v: { base: string; text: string; lead: string; rows: Row[] }): Html => html`
+/** importing は、名簿の取り込みの画面（使えない人なら null）。text は、さがした文字（さがしていなければ空）。lead は、何を出しているか */
+export const customersBody = (v: {
+  base: string;
+  importing: string | null;
+  text: string;
+  lead: string;
+  rows: Row[];
+}): Html => html`
 <h1>お客さん</h1>
 <form method="post" action="${v.base}" class="find" role="search">
 ${searchField({ label: "名前・電話番号・メールアドレス", value: v.text, maxlength: MAX_TEXT })}
 </form>
-<div class="actions"><a class="btn btn-small" href="${v.base}/new">お客さんを追加する</a></div>
+<div class="actions"><a class="btn btn-small" href="${v.base}/new">お客さんを追加する</a>${v.importing ? html`<a class="btn btn-small" href="${v.importing}">名簿をまとめて取り込む</a>` : ""}</div>
 <p>${v.lead}${v.text ? html` <a class="keep" href="${v.base}">さがすのをやめる</a>` : ""}</p>
 ${v.rows.length ? html`<ol class="entries people">${v.rows.map(row)}</ol>` : ""}`;
 
 const EMAIL_HINT = "このアドレスの人は、このお客さんの予約を、予約の一覧で見て、取り消せます。";
 
-/** お客さんの欄。confirmed は、会員が確かめたアドレス（まだ確かめていなければ空、スタッフが変えられるなら null） */
-const contentFields = (v: Filled, confirmed: string | null) => html`
+/** 名簿から取り込んだ、電話番号の無い人の欄 */
+const NO_PHONE = { required: false, hint: "メールアドレスがあれば、空のままでも保存できます。" };
+/**
+ * お客さんの欄。confirmed は、会員が確かめたアドレス（まだ確かめていなければ空、スタッフが変えられるなら null）。phoneless は、電話番号の
+ * 無いまま登録されている人か
+ */
+const contentFields = (v: Filled, confirmed: string | null, phoneless = false) => html`
 ${lineField({ ...valueOf(v, "name"), ...CUSTOMER_NAME })}
-${lineField({ ...valueOf(v, "phone"), ...CUSTOMER_PHONE })}
+${lineField({ ...valueOf(v, "phone"), ...CUSTOMER_PHONE, ...(phoneless ? NO_PHONE : {}) })}
 ${
   confirmed === null
     ? lineField({
@@ -106,6 +117,7 @@ export const customerBody = (
     failed: boolean;
     seen: string;
     confirmed: string | null;
+    phoneless: boolean;
     /** メンバーの期限があるか */
     isMember: boolean;
     bookings: BookingRow[];
@@ -119,7 +131,7 @@ ${errorSummary(v.errors)}
 <section><h2>連絡先とメンバーの期限</h2>
 <form method="post" action="${v.action}" class="stack">
 <input type="hidden" name="seen" value="${v.seen}">
-${contentFields(v, v.confirmed)}
+${contentFields(v, v.confirmed, v.phoneless)}
 <button type="submit" name="do" value="save" class="btn">保存する</button>
 ${v.isMember ? html`<button type="submit" name="do" value="leave" class="btn btn-danger">メンバーから外す</button>` : ""}
 </form></section>

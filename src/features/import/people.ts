@@ -1,0 +1,130 @@
+// 名簿のうち、1 回に確かめる分（100 人まで）を読む。画面の欄で持ち回る値は、送られてくるたびに、ここで確かめ直す
+import { bareName } from "../../domain/customer.ts";
+import { normalizeField } from "../../domain/fields.ts";
+import { type Imported, isoDay, readTable, restoreZero, sameFinder } from "../../domain/import.ts";
+import type { C } from "../../http/context.ts";
+import { errorOn, type FieldError } from "../../http/fields.ts";
+import { CUSTOMER_RULES } from "../../http/forms.ts";
+
+const ITEMS = ["name", "phone", "email", "memberUntil"] as const;
+type Item = (typeof ITEMS)[number];
+/** 表の n 行目の人。値は、表に書いてあるまま */
+export type Row = { n: string } & Record<Item, string>;
+type Sent = Record<string, string>;
+
+/** 貼り付けた表の、選んだ列（sent の、列の番号）の値。見出しは skip 行、続きは、表の first 行目から。空の行は除く */
+function pickRows(sent: Sent): Row[] {
+  const first = Number(sent["first"]);
+  return readTable(sent["text"] ?? "")
+    .slice(Number(sent["skip"]))
+    .flatMap((cells, i) => {
+      const at = (id: string) => (sent[id] ? (cells[Number(sent[id])] ?? "") : "");
+      const name = [at("name"), at("givenName")].filter(Boolean).join(" ");
+      const row = { n: `${first + i}`, name, phone: at("phone"), email: at("email"), memberUntil: at("memberUntil") };
+      return cells.some(Boolean) ? [row] : [];
+    });
+}
+/** 確かめる画面の欄（rows。listOf で書いたもの）の行を、直す欄（id は「行目-項目」）の値で直したもの */
+const keptRows = (sent: Sent): Row[] =>
+  readTable(sent["rows"] ?? "").map(([n = "", ...cells]) => {
+    const of = (id: Item) => sent[`${n}-${id}`]?.trim() ?? cells[ITEMS.indexOf(id)] ?? "";
+    return { n, name: of("name"), phone: of("phone"), email: of("email"), memberUntil: of("memberUntil") };
+  });
+export const sentRows = (sent: Sent) =>
+  (sent["rows"] === undefined ? pickRows(sent) : keptRows(sent)).filter(({ n }) => /^\d+$/.test(n));
+export const listOf = (rows: Row[]) => rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])]);
+
+const NO_CONTACT = "電話番号かメールアドレスの、どちらかを入力してください。";
+
+/** 確かめた行。errors が無ければ、person を入れられる */
+export type Checked = { row: Row; person: Imported; errors: FieldError[] };
+
+/** 1 行を、お客さんの画面と同じ決まりで読む。電話番号だけは、メールアドレスがあれば、無くてもよい */
+function readRow(row: Row): Checked {
+  const read = (id: Item, value: string) => CUSTOMER_RULES[id].normalize(value);
+  const person = {
+    n: row.n,
+    name: read("name", row.name),
+    phone: read("phone", restoreZero(row.phone)),
+    email: read("email", row.email),
+    memberUntil: read("memberUntil", isoDay(row.memberUntil)),
+  };
+  const isLost = !person.phone && !person.email;
+  const errors = ITEMS.flatMap((id) => {
+    const problem = id === "phone" && !person.phone ? null : CUSTOMER_RULES[id].problem(person[id]);
+    const message = isLost && (id === "phone" || id === "email") ? NO_CONTACT : problem;
+    return errorOn(`${row.n}-${id}`, message && `${row.n} 行目：${message}`);
+  });
+  return { row, person: { ...person, email: person.email || null, memberUntil: person.memberUntil || null }, errors };
+}
+
+const ONE_ONLY = "同じ人なら、このままで、1 人だけ入ります。";
+/** その行が、表の前の方の at 行目の人と、id の欄（what）が同じだという誤り */
+const twinError = (n: string, id: Item, at: string, what: string) =>
+  errorOn(`${n}-${id}`, `${n} 行目：${at} 行目の人と、${what}が同じです。${ONE_ONLY}`);
+
+/** 行を 1 つずつ確かめる。seen は、いっしょに取り込む表の、前の方にいた人（seenOf で書いたもの） */
+export function checkRows(rows: Row[], seen = ""): Checked[] {
+  const twinOf = sameFinder();
+  for (const line of seen.split("\n")) {
+    const [n = "", phone = "", name = "", email = ""] = line.split("\t");
+    twinOf({ n, phone, name, email });
+  }
+  return rows.map((row) => {
+    const checked = readRow(row);
+    const { person, errors } = checked;
+    const email = person.email ?? "";
+    const twin = errors.length ? null : twinOf({ ...person, name: bareName(person.name), email });
+    if (!twin) return checked;
+    const [id, what] =
+      email && email === twin.email ? (["email", "メールアドレス"] as const) : (["phone", "名前と電話番号"] as const);
+    return { ...checked, errors: twinError(row.n, id, twin.n, what) };
+  });
+}
+export const peopleOf = (checked: Checked[]) => checked.flatMap((v) => (v.errors.length ? [] : [v.person]));
+/** 入れられる人を、表の次の分を確かめるときに渡す形にする（空白を除いた名前と連絡先には、タブも改行も入らない） */
+export const seenOf = (good: Imported[]) =>
+  good.map(({ n, phone, name, email }) => [n, phone, bareName(name), email ?? ""].join("\t")).join("\n");
+
+/** 表計算ソフトで消えた、電話番号の先頭の 0 を補ったか */
+export const isRestored = ({ row, person }: Checked) => person.phone !== normalizeField("phone", row.phone);
+
+type Registered = Awaited<ReturnType<C["var"]["store"]["imports"]["registered"]>>[number];
+/** 取り込んだ人の ID（回-行目）から、行目を引く。会員の行にまとまった人は、ほかの ID になっているので、null */
+const lineOf = ({ id, importId }: Registered) =>
+  importId && id.startsWith(`${importId}-`) ? id.slice(importId.length + 1) : null;
+
+/**
+ * 確かめた行を、もう登録されている人（found）と比べて分ける。run は、この回、earlier は、同じ表の前の方を取り込んだ回。
+ * - bad: 直しが要る。同じ表の別の行の人が、もう入っているときも含める
+ * - entered: この回で入った
+ * - known: ほかで、もう登録されている
+ * - fresh: まだ登録されていない
+ * - different: この回でもう入っていて、いま送られた内容と違う（返事が届かなかった後に、直して送り直したときなど）。id は、お客さんの ID
+ */
+export function sortOut(checked: Checked[], found: Registered[], run: string, earlier: string[]) {
+  const registered = new Map(found.map((v) => [v.n, v]));
+  const bad: Checked[] = [];
+  const entered: Checked[] = [];
+  const known: Checked[] = [];
+  const fresh: Checked[] = [];
+  const different: { n: string; id: string }[] = [];
+  for (const v of checked) {
+    const { row, person, errors } = v;
+    const own = registered.get(row.n);
+    const isHere = Boolean(own?.importId && [run, ...earlier].includes(own.importId));
+    const line = own && isHere ? lineOf(own) : null;
+    if (errors.length) bad.push(v);
+    else if (!own) fresh.push(v);
+    else if (line && line !== row.n)
+      bad.push({
+        ...v,
+        errors: twinError(row.n, person.email ? "email" : "phone", line, "メールアドレスか、名前と電話番号"),
+      });
+    else if (own.importId === run) {
+      entered.push(v);
+      if (line && !own.isSame) different.push({ n: row.n, id: own.id });
+    } else known.push(v);
+  }
+  return { bad, entered, known, fresh, different };
+}

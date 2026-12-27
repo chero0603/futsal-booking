@@ -175,6 +175,11 @@ details[open] .profile-row{display:none}
 .crop-area{width:100%;max-width:320px;aspect-ratio:1;border-radius:var(--round);background:var(--sub);touch-action:none;cursor:grab;align-self:center}
 .cropper input[type=range]{width:100%;min-height:var(--tap);accent-color:var(--ink)}
 input[type=checkbox]{accent-color:var(--ink)}
+[data-file] input{max-width:100%;min-height:var(--tap)}
+[data-file] input::file-selector-button{min-height:var(--tap);font:inherit}
+[data-import]>p,[data-part],[data-people] .rows{margin:0}
+[data-part]:not(:has(>:not([type=hidden]))){display:none}
+[data-people] summary{min-height:var(--tap);padding:var(--s3) 0;text-decoration:underline;cursor:pointer}
 .crop-result{display:flex;align-items:center;gap:var(--s3);margin:0}
 .crop-preview{width:96px;height:96px;border-radius:50%}
 ${SCHEDULE_CSS}
