@@ -1,7 +1,6 @@
 // 退会を確かめる画面（HTML）
 import { html } from "hono/html";
-import { openedBy } from "../../http/opened-by.ts";
-import { alert, type Html } from "../../http/views/layout.ts";
+import { alert, type Html, openedBy } from "../../http/views/layout.ts";
 import { ABOUT_DELETION, keptAfterLeaving } from "../../http/views/pages.ts";
 
 /** 残っている予約。place は、施設とコート（かイベントの名前と人数） */
