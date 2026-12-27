@@ -91,7 +91,7 @@ function columnsPage(c: C, o: OpenedFacility, sent: Sent, errors: FieldError[] =
     values: errors.length ? sent : guessColumns(isHeaded ? first : []),
     errors,
     sent: { text, skip: String(skip), first: String(skip + 1) },
-    columns: COLUMNS.map(({ id, label }) => ({ id, label })),
+    columns: [...COLUMNS],
     choices: [{ value: "", label: "この表には無い" }, ...labels],
   });
   return page(c, o, body, statusOf(errors));

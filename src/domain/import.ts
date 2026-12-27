@@ -72,69 +72,80 @@ export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールア�
 
 // ---------- 列 ----------
 
-/**
- * 見出しの全体が words のとき（後ろに番号や「（必須）」が付いてもよい）。一部だけで選ぶと、緊急連絡先・保護者の電話・ポイントの期限など、本人の
- * ものではない列を選び、ほかの人にメールを送ってしまう。知らない見出しは選ばず、画面で選んでもらう
- */
-const heading = (words: string) => new RegExp(`^(${words})\\d?(漢字|必須|任意)?$`);
-const WHO = "(お客様?|顧客|会員|メンバー|利用者|契約者|代表者|ご?本人|customer|member)の?";
-const OWN = `(${WHO})?[おご]?(連絡先|登録)?`;
-const NUMBER = "(番号|number|no)?";
-const FAMILY_NAME = heading(`(${WHO})?(姓|氏|苗字|名字|lastname|familyname)`);
-/**
- * 表から使う列。headings は、見出し（記号と空白、全角・半角の違いを除いたもの）がこれに当たれば、はじめから選んでおく。前のものほど先に選ぶ
- * （電話番号が 2 つあれば、携帯のほう）
- */
+/** 表から使う列 */
 export const COLUMNS = [
-  {
-    id: "name",
-    label: "名前",
-    headings: [heading(`${OWN}(氏名|姓名|fullname)`), FAMILY_NAME, heading(`${WHO}名|${OWN}(名前|name)`)],
-  },
-  {
-    id: "givenName",
-    label: "名（姓と名の列が分かれているとき）",
-    headings: [heading(`(${WHO})?(名|firstname|givenname)`), heading("お?名前")],
-  },
-  {
-    id: "phone",
-    label: "電話番号",
-    headings: [
-      heading(`${OWN}(携帯|mobile)(電話|phone)?${NUMBER}|${OWN}(電話|tel)${NUMBER}\\d?携帯`),
-      heading(`${OWN}(自宅)?(電話|tel|phone)${NUMBER}`),
-    ],
-  },
-  {
-    id: "email",
-    label: "メールアドレス",
-    headings: [heading(`${OWN}(携帯|pc)?(e?(メール|mail)(アドレス|address)?|メアド|アドレス)(携帯|pc)?`)],
-  },
-  {
-    id: "memberUntil",
-    label: "メンバーの期限",
-    headings: [
-      heading(`${OWN}(証|契約|利用)?の?(有効)?(期限|満了)(終了)?日?`),
-      heading(`${OWN}(契約|利用|有効)?(期間)?終了日`),
-    ],
-  },
+  { id: "name", label: "名前" },
+  { id: "givenName", label: "名（姓と名の列が分かれているとき）" },
+  { id: "phone", label: "電話番号" },
+  { id: "email", label: "メールアドレス" },
+  { id: "memberUntil", label: "メンバーの期限" },
 ] as const;
 
-/** 見出しから選んだ、COLUMNS の列の番号（0 から）。無ければ空 */
-export function guessColumns(first: string[]): Record<string, string> {
-  const texts = first.map((text) =>
-    text
-      .normalize("NFKC")
-      .toLowerCase()
-      .replace(/[^\p{L}\d]/gu, ""),
-  );
-  const chosen = COLUMNS.map(({ id, headings }) => {
-    const at = headings.map((words) => texts.findIndex((text) => words.test(text))).find((i) => i >= 0);
-    return [id, at === undefined ? "" : String(at)] as const;
-  });
-  const columns = Object.fromEntries(chosen);
-  // 名前の列に姓も入っていれば、名の列は足さない
-  const isFamilyName = texts.some((text, i) => columns["name"] === String(i) && FAMILY_NAME.test(text));
-  return isFamilyName ? columns : { ...columns, givenName: "" };
+/**
+ * 見出しの全体が words のとき（後ろに番号が付いてもよい）。一部だけで選ぶと、緊急連絡先・代表者の電話・ポイントの期限など、本人のものではない
+ * 列を選び、ほかの人にメールを送ってしまう。はっきりしない見出しは選ばず、画面で選んでもらう
+ */
+const heading = (words: string) => new RegExp(`^(${words})\\d?$`);
+const WHO = "(お客様?|顧客|会員|ご?本人|customer|member)の?[おご]?";
+/** 本人のものだと書いてある見出しを、先に選ぶ */
+const ownOf = (words: string) => [heading(`${WHO}(${words})`), heading(`[おご]?(${words})`)];
+const contactOf = (words: string) => [...ownOf(words), heading(`[おご]?(連絡先|登録)(${words})`)];
+
+const FULL_NAME = ownOf("氏名|姓名|fullname");
+const NAME = [heading(`${WHO}(名|名前|name)`), heading("お?(名前|name)")];
+const FAMILY_NAME = new RegExp(`^(${WHO}|お?名前|氏名)?(姓|氏|苗字|名字|lastname|familyname)$`);
+const NUMBER = "(番号|number|no)?";
+/** 電話番号が 2 つあれば、携帯のほう */
+const PHONE = [
+  ...contactOf(`(携帯|mobile)(電話|phone)?${NUMBER}|(電話|tel)${NUMBER}\\d?携帯`),
+  ...contactOf(`(自宅)?(電話|tel|phone)${NUMBER}(自宅)?`),
+];
+const EMAIL = contactOf("(携帯|pc)?(e?(メール|mail)(アドレス|address)?|メアド|アドレス)(携帯|pc)?");
+const UNTIL = "(契約|有効)?(期限|満了)(終了)?日?|(契約|有効)(期間)?終了日";
+const MEMBER_UNTIL = [heading(`(${WHO}|メンバーの?)(証の?)?(${UNTIL}|(期間)?終了日)`), heading(UNTIL)];
+
+/** 見出しから、記号と空白、全角・半角の違い、「（必須）」などを除く */
+const plainHeading = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\d]/gu, "")
+    .replace(/(漢字|必須|任意)$/, "");
+
+/** 姓の列と、同じ書き方で対になる名の列（姓と名、お客様姓とお客様名、苗字と名前など） */
+function namePair(texts: string[]) {
+  for (const family of texts) {
+    if (!FAMILY_NAME.test(family)) continue;
+    const given = [
+      family.replace(/(姓|氏|苗字|名字)$/, "名"),
+      family.replace(/(苗字|名字)$/, "名前"),
+      family.replace(/(last|family)name$/, "firstname"),
+      family.replace(/(last|family)name$/, "givenname"),
+    ].find((text) => text !== family && texts.includes(text));
+    if (given) return { family, given };
+  }
+  return null;
+}
+
+/** 見出しから選んだ、COLUMNS の列の番号（0 から）。無いか、はっきりしなければ空 */
+export function guessColumns(first: string[]): Record<(typeof COLUMNS)[number]["id"], string> {
+  const texts = first.map(plainHeading);
+  /** 同じ見出しが 2 つあれば、どちらか分からない */
+  const at = (text = "") =>
+    text && texts.indexOf(text) === texts.lastIndexOf(text) ? String(texts.indexOf(text)) : "";
+  const pick = (headings: RegExp[]) =>
+    at(headings.map((words) => texts.find((text) => words.test(text))).find((text) => text));
+  const full = pick(FULL_NAME);
+  const pair = full ? null : namePair(texts);
+  // 姓の列があるのに、対になる名の列が分からなければ、「名前」の列に姓が入っているか分からない
+  const isUnclear = texts.some((text) => FAMILY_NAME.test(text));
+  return {
+    name: full || at(pair?.family) || (isUnclear ? "" : pick(NAME)),
+    givenName: at(pair?.given),
+    phone: pick(PHONE),
+    email: pick(EMAIL),
+    memberUntil: pick(MEMBER_UNTIL),
+  };
 }
 
 /** 連絡先が入っている値（「090-1111-1111（携帯）」のように、ほかの文字が付いていても） */
