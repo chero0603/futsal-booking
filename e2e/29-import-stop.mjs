@@ -29,10 +29,10 @@ await step(
     await cutAt(3, "after");
     await run();
     await page.locator("[data-stop]").waitFor();
-    assert.match(
-      await textOf(page.locator("[data-stop]")),
-      /^通信が切れたか、.*ここまでに、199 人が入ったことを確かめました。/,
-    );
+    // 返事だけが届かなかった 100 人も数える
+    const least = page.locator("[data-least]");
+    await least.waitFor({ state: "hidden" });
+    assert.match(await textOf(page.locator("[data-stop]")), /^通信が切れたか、.*ここまでに、299 人が入りました。/);
     assert.equal(saved().length, 299);
     // 止まっている間は、欄を直せない（直した内容は、「続ける」では送られないので）
     assert.ok(await page.locator("form[data-import]").evaluate((form) => form.inert));
@@ -44,12 +44,15 @@ await step(
     assert.equal(saved().length, 349);
     await page.unroute(PATH);
 
-    // 直した人を取り込むときに止まっても、もう入っている人数を、少なく出さない
+    // 直した人を取り込むときに止まり、入った人数も聞けなければ、いま画面に出ている人数を「少なくとも」と出す
+    const RUNS = "**/import/runs/*";
+    await page.route(RUNS, (route) => route.abort("connectionreset"));
     await page.fill("[id='3-phone']", "08011112222");
     await cutAt(1, "before");
     await press(page, "直した人を取り込む");
     await page.locator("[data-stop]").waitFor();
-    assert.match(await textOf(page.locator("[data-stop]")), /ここまでに、349 人が入ったことを確かめました。/);
+    assert.match(await textOf(page.locator("[data-stop]")), /ここまでに、少なくとも 349 人が入りました。/);
+    await page.unroute(RUNS);
     await press(page, "続ける");
     await page.locator("[data-sum=added]:text-is('350')").waitFor();
     assert.equal(saved().length, 350);
@@ -106,8 +109,15 @@ await step(
 
 await step("途中でログインから 10 分を過ぎたら、新しいタブで本人を確かめ直して、続きから取り込める", async () => {
   clear();
-  await confirm(tableOf(150));
+  await confirm(tableOf(150, { 3: LOST }));
   ageSessions(ADMIN, "staffSession");
+  // CSV も書き出せない。画面と表は残る
+  await press(page, "直しが要る人を、CSV に書き出す");
+  const files = [];
+  page.on("download", (file) => files.push(file.suggestedFilename()));
+  const unsaved = page.locator("[data-unsaved]");
+  await unsaved.waitFor();
+  assert.match(await textOf(unsaved), /^書き出せませんでした。.*先に本人の確認をしてください/);
   await run();
   await page.locator("[data-stop]").waitFor();
   assert.match(await textOf(page.locator("[data-stop]")), /^ログインから 10 分を過ぎたので、途中で止まりました。/);
@@ -123,7 +133,10 @@ await step("途中でログインから 10 分を過ぎたら、新しいタブ�
   db.prepare('UPDATE "staffSession" SET "createdAt" = ? WHERE "userId" = ?').run(new Date().toISOString(), ADMIN);
   await press(page, "続ける");
   await heading(page, DONE);
-  assert.equal(saved().length, 150);
+  assert.equal(saved().length, 149);
+  await Promise.all([page.waitForEvent("download"), press(page, "直しが要る人を、CSV に書き出す")]);
+  assert.deepEqual(files, ["naosu.csv"], "書き出せなかったときは、何も保存しない");
+  assert.equal(await unsaved.isVisible(), false);
   assert.deepEqual(unexpected(/status of 403/), []);
 });
 

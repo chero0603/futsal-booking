@@ -188,6 +188,7 @@ async function partPage(c: C, o: OpenedFacility, sent: Sent) {
     part: {
       rows: toCsv(listOf(rows)),
       seen: seenOf(good),
+      known: seenOf(sorted.known.map((v) => v.person)),
       left: toCsv(bad.map(leftOf)),
       counts: countsOf(sorted, done),
       fixes: bad.map(fixOf),
@@ -212,8 +213,8 @@ imports.post(
   `${PATH}/customers`,
   managed(async (c, o) => {
     const sent = await sentValues(c);
-    if (sent["do"] === "left") return leftFile(c);
     if (!o.fresh) return page(c, o, againBody({ ...linksOf(o), sent }), 403);
+    if (sent["do"] === "left") return leftFile(c);
     if (sent["do"] === "columns") return columnsPage(c, o, sent);
     const errors = sent["rows"] === undefined ? columnErrors(sent) : [];
     if (errors.length) return columnsPage(c, o, sent, errors);
@@ -260,6 +261,7 @@ imports.get(
             `この回で入ったのは、${count} 人です。取り消すと、${count - kept} 人を消します。${keptText("残します")}元には戻せません。`,
             "この後に、ほかの表も取り込んでいると、その表で「もう登録されている人」としてとばした人も、この回で入っていれば消えます。取り消した後に、その表をもう一度取り込んでください。",
           ],
+      count,
       action: canceled ? null : `${topOf(o)}/import/runs/${id}`,
       back: `${topOf(o)}${NEXT}`,
     });

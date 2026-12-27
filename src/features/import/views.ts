@@ -30,7 +30,7 @@ const progress = (again: string, run?: string) => html`
 <div class="alert error" role="alert" data-stop hidden>
 <p data-why="offline">通信が切れたか、混み合っていて、途中で止まりました。電波の良い所で、「続ける」を押してください。</p>
 <p data-why="stale">ログインから 10 分を過ぎたので、途中で止まりました。先に<a href="${again}" target="_blank">本人の確認をして（新しいタブで開きます）</a>、この画面に戻り、「続ける」を押してください。</p>
-${run ? html`<p data-entered hidden>ここまでに、<b></b> 人が入ったことを確かめました。続けても、同じ人が 2 回入ることはありません。やめるときは、入った人を取り消せます。<br>${runLink(run)}</p>` : ""}
+${run ? html`<p data-entered hidden>ここまでに、<span data-least>少なくとも </span><b></b> 人が入りました。続けても、同じ人が 2 回入ることはありません。やめるときは、入った人を取り消せます。<br>${runLink(run)}</p>` : ""}
 <button type="button" class="btn" data-resume>続ける</button>
 </div>`;
 
@@ -86,10 +86,11 @@ ${v.columns.map(({ id, label }) => choiceField({ ...valueOf(v, id), label, choic
 
 /** 直しが要る行。who は、だれの行か（名前） */
 type Fix = { n: string; who: string; fields: { id: string; label: string; value: string }[]; errors: FieldError[] };
-/** 確かめた 100 人までの分。rows・seen・left は、一緒に送る値（確かめた行、入れられる人、書き出す CSV の行） */
+/** 確かめた 100 人までの分。rows・seen・known・left は、一緒に送る値（確かめた行、入れられる人、そのうち前から登録されている人、書き出す CSV の行） */
 export type Part = {
   rows: string;
   seen: string;
+  known: string;
   left: string;
   counts: { label: string; id: string; count: number }[];
   fixes: Fix[];
@@ -97,8 +98,8 @@ export type Part = {
   different: { n: string; href: string }[];
   people: string[];
 };
-const partSection = ({ rows, seen, left, fixes, different, people }: Part) => html`<div class="stack" data-part>
-${hidden("rows", rows)}<input type="hidden" data-seen value="${seen}">
+const partSection = ({ rows, seen, known, left, fixes, different, people }: Part) => html`<div class="stack" data-part>
+${hidden("rows", rows)}<input type="hidden" data-seen value="${seen}"><input type="hidden" data-known value="${known}">
 ${left ? html`<input type="hidden" form="left" name="left" value="${left}">` : ""}
 ${different.map(({ n, href }) => html`<p class="alert info">${n} 行目の人は、もう入っています。いま送った内容とは違うので、<a href="${href}" target="_blank">その人の画面（新しいタブで開きます）</a>で確かめて、直してください。</p>`)}
 ${fixes.map(({ n, who, fields, errors }) =>
@@ -153,7 +154,8 @@ ${groupField({
 <button type="submit" name="do" value="run" class="btn">取り込む</button>`
 }
 </form>
-<form method="post" action="${v.action}" id="left" ${when("bad")}><button type="submit" name="do" value="left" class="btn btn-plain">直しが要る人を、CSV に書き出す</button></form>
+<form method="post" action="${v.action}" id="left" ${when("bad")}><p class="alert error" role="alert" data-unsaved hidden>書き出せませんでした。電波の良い所で、もう一度押してください。ログインから 10 分を過ぎているときは、先に<a href="${v.again}" target="_blank">本人の確認をしてください（新しいタブで開きます）</a>。</p>
+<button type="submit" name="do" value="left" class="btn btn-plain">直しが要る人を、CSV に書き出す</button></form>
 ${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${v.back}">お客さんの一覧に戻る</a></p>` : html`<p><a href="${v.action}">はじめからやり直す</a></p>`}`;
 };
 
@@ -166,9 +168,15 @@ ${Object.entries(v.sent).map(([name, value]) => hidden(name, value))}
 <button type="submit" class="btn">続ける</button>
 </form>`;
 
-/** 取り込んだ回。action は、取り消せないなら null */
-export const runBody = (v: { heading: string; texts: string[]; action: string | null; back: string }): Html => html`
+/** 取り込んだ回。count は、入った人数（途中で止まった画面のスクリプトも読む）、action は、取り消せないなら null */
+export const runBody = (v: {
+  heading: string;
+  texts: string[];
+  count: number;
+  action: string | null;
+  back: string;
+}): Html => html`
 <h1>${v.heading}</h1>
-${v.texts.map((text) => html`<p>${text}</p>`)}
+${v.texts.map((text) => html`<p data-count="${v.count}">${text}</p>`)}
 ${v.action ? html`<form method="post" action="${v.action}"><button type="submit" class="btn btn-danger">この取り込みを取り消す</button></form>` : ""}
 <p><a href="${v.back}">名簿の取り込みに戻る</a></p>`;

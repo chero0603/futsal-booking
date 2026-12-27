@@ -75,10 +75,9 @@ export const CUSTOMERS_CSV = csvFile([["名前", "電話番号", "メールア�
 const MAIL = "(メール|メアド|携帯アドレス|mail)";
 /** 見出しの終わり（番号・かっこの中・記号）。「電話は夜に」のような値を、見出しと読まないように */
 const END = "\\d?(\\(.*\\)|\\))?[^\\p{L}\\d]*$";
-/** 本人のものではない連絡先 */
-const OTHERS = "緊急|保護者|家族|勤務先";
-const phoneHeading = (words: string) =>
-  new RegExp(`^(?!.*(${MAIL}|${OTHERS})).*(${words})(番号|number|no\\.?)?${END}`, "u");
+const phoneHeading = (words: string) => new RegExp(`^(?!.*${MAIL}).*(${words})(番号|number|no\\.?)?${END}`, "u");
+/** 本人ではない人の名前や連絡先の見出し。はじめから選ぶと、ほかの人にメールを送ってしまう */
+const OTHERS = /緊急|保護者|家族|勤務先|紹介|担当/;
 const FAMILY_NAME = /^(姓|氏|苗字|名字|lastname|familyname)(\(漢字\))?$/;
 /**
  * 表から使う列。headings は、見出し（空白と、全角・半角の違いを除いたもの）がこれに当たれば、はじめから選んでおく。前のものほど先に選ぶ
@@ -114,9 +113,10 @@ const MAX_HEADING = 40;
 /** 見出しから選んだ、COLUMNS の列の番号（0 から）。無ければ空 */
 export function guessColumns(first: string[]): Record<string, string> {
   const texts = first.map((heading) => bareName(heading.normalize("NFKC")).toLowerCase());
+  const isHeading = (text: string) => text.length <= MAX_HEADING && !OTHERS.test(text);
   const chosen = COLUMNS.map(({ id, headings }) => {
     const at = headings
-      .map((heading) => texts.findIndex((text) => text.length <= MAX_HEADING && heading.test(text)))
+      .map((heading) => texts.findIndex((text) => isHeading(text) && heading.test(text)))
       .find((i) => i >= 0);
     return [id, at === undefined ? "" : String(at)] as const;
   });

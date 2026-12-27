@@ -90,8 +90,8 @@ test("送り直すまでにスタッフが直していても、二重に入ら�
   await f.add(people(2, 3));
   assert.deepEqual(f.saved(), saved);
   assert.deepEqual(await f.imports.registered("t1", [RUN], people(2, 3)), [
-    { n: "2", id: "r1-2", importId: RUN, isSame: false },
-    { n: "3", id: "r1-3", importId: RUN, isSame: true },
+    { n: "2", id: "r1-2", importId: RUN, isSame: false, byEmail: false },
+    { n: "3", id: "r1-3", importId: RUN, isSame: true, byEmail: false },
   ]);
   // 名前・電話番号・アドレス・期限の、どれが違っても分かる
   const changes = [{ name: "別名" }, { phone: "0399999999" }, { email: "a@example.jp" }, { memberUntil: UNTIL }];
@@ -194,8 +194,8 @@ test("同じ表を前に取り込んだ回の、同じ行の人は、内容が�
   const list = [person(2, { name: "前田" }), person(3), person(4)];
   const runs = ["r2", RUN];
   assert.deepEqual(await f.imports.registered("t1", runs, list), [
-    { n: "2", id: "r1-2", importId: RUN, isSame: false },
-    { n: "3", id: "r1-3", importId: RUN, isSame: true },
+    { n: "2", id: "r1-2", importId: RUN, isSame: false, byEmail: false },
+    { n: "3", id: "r1-3", importId: RUN, isSame: true, byEmail: false },
   ]);
   await f.imports.add("t1", runs, list, STAFF);
   assert.deepEqual(f.rows("customer", "id", "name"), [

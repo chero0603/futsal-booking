@@ -41,20 +41,28 @@ const RUN = `i."id", i."createdAt", i."canceledAt" IS NOT NULL AS "canceled"`;
 /** count は、その回で入った、いまもいる人数 */
 const runRow = z.object({ id: z.string(), createdAt: date, canceled: flag, count: z.number() });
 
-/** 送られた人（n 行目）が、もう登録されていれば、その行。importId は、その人が入った回（取り込んだ人でなければ null） */
-const foundRow = z.object({ n: z.string(), id: z.string(), importId: z.string().nullable(), isSame: flag });
+/**
+ * 送られた人（n 行目）が、もう登録されていれば、その行。importId は、その人が入った回（取り込んだ人でなければ null）、isSame は、中身が、
+ * 送られたものと同じか、byEmail は、アドレスが同じか（違えば、名前と電話番号が同じ人）
+ */
+const foundRow = z.object({
+  n: z.string(),
+  id: z.string(),
+  importId: z.string().nullable(),
+  isSame: flag,
+  byEmail: flag,
+});
 
 export const importStore = (db: D1Database) => ({
-  /**
-   * people のうち、もう登録されている人。runs は、同じ表を取り込んだ回（この回が先頭）。isSame は、中身が、送られたものと同じか
-   */
+  /** people のうち、もう登録されている人。runs は、同じ表を取り込んだ回（この回が先頭） */
   registered: (tenantId: string, runs: string[], people: Imported[]) =>
     all(
       db
         .prepare(
           `SELECT ${of("n")} AS "n", p."id", p."importId",
              (p."name", p."phone", p."email", p."memberUntil")
-               IS (${of("name")}, ${of("phone")}, ${of("email")}, ${of("memberUntil")}) AS "isSame"
+               IS (${of("name")}, ${of("phone")}, ${of("email")}, ${of("memberUntil")}) AS "isSame",
+             coalesce(p."email" = ${of("email")}, 0) AS "byEmail"
            FROM json_each(?2) r JOIN "customer" p ON +p."tenantId" = ?1 AND p."id" = ${REGISTERED}`,
         )
         .bind(tenantId, JSON.stringify(people), JSON.stringify(runs)),

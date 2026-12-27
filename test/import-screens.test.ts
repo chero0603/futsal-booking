@@ -256,8 +256,7 @@ test("前の方の行に誤りがあれば、同じ人の後の行が入る。�
   const fixed = await send(tab, done, "run", { "2-memberUntil": "2027/3/31" });
   assert.deepEqual(sums(fixed.text), { total: 2, added: 1, restored: 0, known: 0, bad: 1 });
   assert.deepEqual(screen(fixed).errors, {
-    "2-phone":
-      "2 行目：3 行目の人と、メールアドレスか、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+    "2-phone": "2 行目：3 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
   });
   assert.equal(rows(app, "customer").length, 1);
 });
@@ -269,6 +268,22 @@ test("名前は 60 文字まで。絵文字も 1 文字と数える", async (t) 
   assert.deepEqual(screen(confirm).errors, { "3-name": "3 行目：名前は60文字以内で入力してください。" });
   await send(tab, confirm, "run", AGREED);
   assert.deepEqual(rows(app, "customer", "name").flat(), [name]);
+});
+
+test("前の 500 件に、もう登録されている人がいれば、後の行の同じ人は「直しが要る」になる", async (t) => {
+  const { tab } = await manager(t);
+  await send(tab, await checked(tab, `${HEADINGS}山田\t09000000001\t\t`), "run", AGREED);
+  const first = await checked(tab, `${HEADINGS}佐藤\t09000000002\t\n山田\t09000000001\t\t`);
+  // スクリプトは、もう登録されている人だけを、次の 500 件に渡す（取り込んだ人は、サーバーが見分ける）
+  const known = unescape(/data-known value="([^"]*)"/.exec(first.text)?.[1] ?? "");
+  assert.equal(known, "3\t09000000001\t山田\t");
+  const columns = await send(tab, await tab.get(PATH), "columns", {
+    text: `${HEADINGS}山田\t09000000001\ty@example.jp\t`,
+  });
+  const next = await send(tab, columns, "check", { first: "502", seen: known });
+  assert.deepEqual(screen(next).errors, {
+    "502-phone": "502 行目：3 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+  });
 });
 
 test("アドレスが後の行にだけある同じ人は、名前と電話番号が同じだと知らせる", async (t) => {
@@ -377,11 +392,15 @@ test("500 件ずつ取り込む表で、前の 500 件に同じ人がいれば�
   const more = await tab.post(PATH, { ...next, earlier });
   assert.deepEqual(sums(more.text), { ...COUNTS, total: 3, fresh: 1, restored: 0, bad: 2 });
   assert.deepEqual(screen(more).errors, {
-    "502-phone":
-      "502 行目：2 行目の人と、メールアドレスか、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
-    "503-email":
-      "503 行目：3 行目の人と、メールアドレスか、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+    "502-phone": "502 行目：2 行目の人と、名前と電話番号が同じです。同じ人なら、このままで、1 人だけ入ります。",
+    "503-email": "503 行目：3 行目の人と、メールアドレスが同じです。同じ人なら、このままで、1 人だけ入ります。",
   });
+  // アドレスが後の行にだけあっても、同じなのは電話番号なので、電話番号の欄で直せる
+  const mailed = await tab.post(PATH, { ...next, text: `${HEADINGS}山田\t09000000001\ty@example.jp\t`, earlier });
+  assert.deepEqual(Object.keys(screen(mailed).errors), ["502-phone"]);
+  const fixed = await send(tab, mailed, "check", { "502-phone": "09000000009", earlier });
+  assert.deepEqual(sums(fixed.text), { ...COUNTS, total: 1, fresh: 1, restored: 0, bad: 0 });
+
   await tab.post(PATH, { ...sentOf(more.text), ...AGREED, earlier, do: "run" });
   assert.deepEqual(rows(app, "customer", "name").flat(), ["山田", "佐藤", "田中"]);
   // 前の画面からやり直して、同じ行を送ったとき
@@ -416,8 +435,6 @@ test("直しが要る人を、理由の列を付けた CSV に書き出せる。
   );
   const left = [...confirm.text.matchAll(/form="left" name="left" value="([^"]*)"/g)].map(([, v = ""]) => unescape(v));
   assert.equal(left.length, 1);
-  // 10 分を過ぎていても、書き出せる
-  t.mock.timers.tick(11 * MINUTE);
   const file = await tab.post(PATH, { do: "left", left: left[0] ?? "" });
   assert.deepEqual(
     ["content-type", "content-disposition", "cache-control"].map((name) => file.headers.get(name)),
@@ -574,6 +591,11 @@ test("ログインから 10 分を過ぎたら、画面は開く前に、送っ�
   const done = await other.post(PATH, sentOf(stale.text));
   assert.deepEqual([screen(done).heading, sums(done.text)["added"]], ["取り込みました", 3]);
   assert.equal(rows(app, "customer").length, 3);
+
+  // CSV の書き出しも同じ。確かめれば、送られたものから書き出す
+  const late = await tab.post(PATH, { do: "left", left: '"4","鈴木 次郎"' });
+  assert.equal(late.status, 403);
+  assert.match((await other.post(PATH, sentOf(late.text))).text, /\r\n"4","鈴木 次郎"\r\n$/);
 });
 
 test("回の番号の形でない URL は 404。まだ 1 人も届いていない回は、0 人として取り消せて、遅れて届いても入らない", async (t) => {

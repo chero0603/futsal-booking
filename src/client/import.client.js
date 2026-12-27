@@ -23,13 +23,12 @@
    * 開いた画面と、そこまでに送ったもの。「戻る」で出し直せるように、欄に入れたものごと持つ。
    * - table: 貼り付けた表の行（rows）・合わせた列（columns）・取り込んだ回の番号（runs）
    * - at: この画面で扱っている 500 行が、表の何行目からか（見出しを除いて 0 から）
+   * - known: それより前の行のうち、取り込む前から登録されていた人（同じ人が、また出たら分かるように。取り込んだ人は、サーバーが見分ける）
    * - work: ここから送っているか、途中で止まったもの（bodies）と、返った画面（pages）、次の画面に渡すもの（next）
    */
-  const screens = [{ table: null, at: 0 }];
+  const screens = [{ table: null, at: 0, known: [] }];
   let step = 0;
   let isBusy = false;
-  /** CSV を書き出しているところ（ブラウザは画面を離れると数えるが、離れない） */
-  let isSaving = false;
 
   // ---------- 送るもの ----------
 
@@ -56,20 +55,21 @@
 
   /** 押したボタン（action）で、送るものと、次の画面に渡すもの */
   function workOf(form, action) {
-    const { table, at } = screens[step];
+    const { table, at, known } = screens[step];
     if (action === "columns") {
       const all = records(form.elements.text.value);
       const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
       const top = rows.findIndex(isFilled) + 1;
       const text = [...rows.slice(0, top), ...rows.slice(top).filter(isFilled).slice(0, SAMPLES)].join("");
-      return { bodies: [new URLSearchParams({ text })], next: { table: { rows, runs: new Set() }, at: 0 } };
+      return { bodies: [new URLSearchParams({ text })], next: { table: { rows, runs: new Set() }, at: 0, known: [] } };
     }
     if (action === "next") {
-      const next = { table, at: at + RUN };
+      const more = findAll("[data-known]", form).map(({ value }) => value);
+      const next = { table, at: at + RUN, known: [...known, ...more].filter(Boolean) };
       return { bodies: partsFrom(next), next };
     }
-    if (find("[data-part]", form)) return { bodies: partsIn(form), next: { table, at } };
-    const next = { table: { ...table, columns: new URLSearchParams(new FormData(form)) }, at: 0 };
+    if (find("[data-part]", form)) return { bodies: partsIn(form), next: { table, at, known } };
+    const next = { table: { ...table, columns: new URLSearchParams(new FormData(form)) }, at: 0, known: [] };
     return { bodies: partsFrom(next), next };
   }
 
@@ -156,26 +156,40 @@
   function stop(why, { pages, isRun }) {
     const box = find("[data-stop]");
     for (const text of findAll("[data-why]", box)) text.hidden = text.dataset.why !== why;
-    const entered = find("[data-entered]");
-    if (entered && isRun) {
-      const counts = pages.map((page) => Number(find("[data-sum=added]", page)?.textContent ?? 0));
-      // 結果の画面から送り直しているときは、もう入っている人数を下回らない
-      const already = Number(find("[data-sum=added]")?.textContent ?? 0);
-      find("b", entered).textContent = Math.max(
-        already,
-        counts.reduce((sum, n) => sum + n, 0),
-      );
-      entered.hidden = false;
-    }
+    if (isRun) void showEntered(pages);
     box.hidden = false;
     box.scrollIntoView({ block: "center" });
   }
 
+  /** ここまでに入った人数を出す。返事が届かずに入った人もいるので、回の画面に聞く。聞けなければ、返事（pages）で分かった人数を出す */
+  async function showEntered(pages) {
+    const entered = find("[data-entered]");
+    const [count, least] = [find("b", entered), find("[data-least]", entered)];
+    const counts = pages.map((page) => Number(find("[data-sum=added]", page)?.textContent ?? 0));
+    // 結果の画面から送り直しているときは、もう入っている人数を下回らない
+    const already = Number(find("[data-sum=added]")?.textContent ?? 0);
+    count.textContent = Math.max(
+      already,
+      counts.reduce((sum, n) => sum + n, 0),
+    );
+    least.hidden = false;
+    entered.hidden = false;
+    const run = await ask(find("a", entered).href).then(parse, () => null);
+    const exact = run && find("[data-count]", run)?.dataset.count;
+    if (!exact) return;
+    count.textContent = exact;
+    least.hidden = true;
+  }
+
+  /** 送る（body が無ければ、開く） */
+  const ask = (url, body) => fetch(url, { method: body ? "POST" : "GET", body, signal: AbortSignal.timeout(PATIENCE) });
+  const parse = async (response) => new DOMParser().parseFromString(await response.text(), "text/html");
+
   /** 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why） */
   async function send(body) {
-    const response = await fetch(location.pathname, { method: "POST", body, signal: AbortSignal.timeout(PATIENCE) });
+    const response = await ask(location.pathname, body);
     if (response.status >= 500) return { why: "offline" };
-    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    const page = await parse(response);
     if (find("[data-again]", page) || new URL(response.url).pathname === "/staff/login") return { why: "stale" };
     if (find("[data-import]", page)) return { page };
     // 使えなくなったか、その回をほかの画面で取り消した
@@ -196,7 +210,7 @@
       status.hidden = false;
       const body = bodies[pages.length];
       // 表の前の方にいた人と同じ人を、見つけられるように
-      body.set("seen", pages.map((page) => find("[data-seen]", page)?.value).join("\n"));
+      body.set("seen", [...next.known, ...pages.map((page) => find("[data-seen]", page)?.value)].join("\n"));
       last = await send(body).catch(() => ({ why: "offline" }));
       if (last.page) pages.push(last.page);
     }
@@ -210,6 +224,21 @@
     location.assign(last.moved);
   }
 
+  /** 直しが要る人の CSV を保存する。フォームで送ると、本人の確認が切れていたときに画面が替わり、表が消える */
+  async function save(form) {
+    const body = new URLSearchParams(new FormData(form));
+    body.set("do", "left");
+    const response = await ask(location.pathname, body).catch(() => null);
+    const isFile = response?.headers.get("content-type")?.startsWith("text/csv") ?? false;
+    find("[data-unsaved]", form).hidden = isFile;
+    if (!isFile) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = "naosu.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), PATIENCE);
+  }
+
   /** 欄を直したのに「続きを確かめる」が押されたら、1 回目は、まだ入っていないことを知らせて止める */
   function isUnsent(form) {
     const notice = find("[data-unsent]", form);
@@ -221,7 +250,10 @@
 
   document.addEventListener("submit", (event) => {
     const { target: form, submitter } = event;
-    isSaving = form.id === "left";
+    if (form.id === "left") {
+      event.preventDefault();
+      void save(form);
+    }
     if (!form.matches("[data-import]")) return;
     const action = submitter.value;
     // このスクリプトが動く前に、フォームで送られていれば（表を持っていない）、そのままフォームで送り合う
@@ -259,10 +291,6 @@
   document.addEventListener("change", (event) => void readFile(event));
   // 送っている間と、途中で止まったときと、取り込んだ後に表の行が残っているときは、画面を離れる前に確かめる
   addEventListener("beforeunload", (event) => {
-    if (isSaving) {
-      isSaving = false;
-      return;
-    }
     if (screens[step].work || (find("[data-next]") && restOf(screens[step]) > 0)) event.preventDefault();
   });
   history.replaceState({ step }, "");

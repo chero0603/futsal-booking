@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { openPage } from "./browser.mjs";
-import { becomes, fits, heading, PHONE, press, textOf } from "./facility.mjs";
-import { B, one } from "./harness.mjs";
+import { fits, heading, PHONE, press, textOf } from "./facility.mjs";
+import { B, db, one } from "./harness.mjs";
 import { mails, step } from "./helpers.mjs";
 import {
   clear,
@@ -219,13 +219,20 @@ await step(
   async () => {
     clear();
     const rest = () => textOf(page.locator("[data-rest]"));
-    await confirm(tableOf(730));
+    // 前から登録されている人が、500 行をまたいで 2 回出る
+    db.exec(`INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt")
+      VALUES ('mae', 'torikomi', '名簿 10', '09000000010', '')`);
+    await confirm(tableOf(730, { 510: rowOf(10) }));
     await run();
     await heading(page, DONE);
     assert.match(await rest(), /あと 230 行あります/);
     await press(page, "続きを確かめる");
     await heading(page, CONFIRM);
-    assert.equal((await sums()).total, 230);
+    assert.deepEqual(await sums(), { total: 230, fresh: 229, restored: 229, known: 0, bad: 1 });
+    assert.match(
+      await textOf(page.locator("[data-error-summary] li")),
+      /^510 行目：10 行目の人と、名前と電話番号が同じ/,
+    );
     for (const name of [DONE, CONFIRM, COLUMNS]) {
       await page.goBack();
       await heading(page, name);
@@ -287,8 +294,9 @@ await step(
     assert.equal(await page.inputValue("#file"), "");
     const buffer = Buffer.from("504b0304140006000800", "hex");
     await page.setInputFiles("#file", { name: "meibo.xlsx", mimeType: "application/octet-stream", buffer });
-    await becomes(
-      error,
+    await error.waitFor();
+    assert.equal(
+      await textOf(error),
       "このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。",
     );
     assert.equal(await page.inputValue("#text"), "", "前のファイルの中身は、残さない");

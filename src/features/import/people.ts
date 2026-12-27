@@ -60,11 +60,17 @@ function readRow(row: Row): Checked {
 }
 
 const ONE_ONLY = "同じ人なら、このままで、1 人だけ入ります。";
-/** その行が、表の前の方の at 行目の人と、id の欄（what）が同じだという誤り */
-const twinError = (n: string, id: Item, at: string, what: string) =>
-  errorOn(`${n}-${id}`, `${n} 行目：${at} 行目の人と、${what}が同じです。${ONE_ONLY}`);
+/** その行が、同じ表の at 行目の人と同じだという誤り。byEmail は、アドレスが同じか（違えば、名前と電話番号が同じ） */
+const twinError = (n: string, at: string, byEmail: boolean) =>
+  errorOn(
+    `${n}-${byEmail ? "email" : "phone"}`,
+    `${n} 行目：${at} 行目の人と、${byEmail ? "メールアドレス" : "名前と電話番号"}が同じです。${ONE_ONLY}`,
+  );
 
-/** 行を 1 つずつ確かめる。seen は、いっしょに取り込む表の、前の方にいた人（seenOf で書いたもの） */
+/**
+ * 行を 1 つずつ確かめる。seen は、表の前の方にいた人（seenOf で書いたもの）。同じ 500 行の人と、それより前の、取り込む前から登録されていた人
+ * （前の回で入った人は、DB で分かる）
+ */
 export function checkRows(rows: Row[], seen = ""): Checked[] {
   const twinOf = sameFinder();
   for (const line of seen.split("\n")) {
@@ -77,9 +83,7 @@ export function checkRows(rows: Row[], seen = ""): Checked[] {
     const email = person.email ?? "";
     const twin = errors.length ? null : twinOf({ ...person, name: bareName(person.name), email });
     if (!twin) return checked;
-    const [id, what] =
-      email && email === twin.email ? (["email", "メールアドレス"] as const) : (["phone", "名前と電話番号"] as const);
-    return { ...checked, errors: twinError(row.n, id, twin.n, what), isTwin: true };
+    return { ...checked, errors: twinError(row.n, twin.n, email !== "" && email === twin.email), isTwin: true };
   });
 }
 /** 入れられる人 */
@@ -130,9 +134,9 @@ export function sortOut(checked: Checked[], found: Registered[], runs: string[])
   let changed = 0;
   for (const v of checked) {
     const { n } = v.row;
-    const { place, line, staleId } = placeOf(v, registered.get(n), runs);
-    const id = v.person.email ? "email" : "phone";
-    sorted[place].push(line ? { ...v, errors: twinError(n, id, line, "メールアドレスか、名前と電話番号") } : v);
+    const own = registered.get(n);
+    const { place, line, staleId } = placeOf(v, own, runs);
+    sorted[place].push(line ? { ...v, errors: twinError(n, line, own?.byEmail ?? false) } : v);
     if (staleId && place === "entered") different.push({ n, id: staleId });
     if (staleId && place === "known") changed += 1;
   }
