@@ -9,6 +9,7 @@ import {
   addStaff,
   addTenant,
   adminTab,
+  CODE_REFUSED,
   inviteStaff,
   lastCode,
   OWNER,
@@ -123,9 +124,7 @@ test("登録も招待もない人にも、コードを間違えたときに同�
     };
     const known = await shown(OWNER);
     // 違う・間違えすぎを分けて知らせると、本人がコードを使った後に、使えるアドレスだと分かる（下のテスト）
-    const refused =
-      "コードが違うか、使えなくなっています。入れ直しても進めないときは、コードを再送してください。使えるのは5分以内で、3回間違えると使えなくなります。";
-    for (const page of known.slice(1)) assert.deepEqual([page.status, page.errors], [400, { otp: refused }]);
+    for (const page of known.slice(1)) assert.deepEqual([page.status, page.errors], [400, { otp: CODE_REFUSED }]);
     for (const email of [invited, stranger]) assert.deepEqual(await shown(email), known, `${who} ${email}`);
     assert.deepEqual(
       app

@@ -4,7 +4,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { answerAs, lastCode, type Provider, rows, screen, signIn, signInWith, type Tab, wrongCode } from "./flows.ts";
+import {
+  answerAs,
+  CODE_REFUSED,
+  lastCode,
+  type Provider,
+  rows,
+  screen,
+  signIn,
+  signInWith,
+  type Tab,
+  wrongCode,
+} from "./flows.ts";
 
 const EMAIL = "new@example.jp";
 const FORM = { username: "はなこ", email: EMAIL };
@@ -44,7 +55,6 @@ async function isMember(app: App) {
 }
 
 const UNSURE = "info: 前のコードで進めないときは、再送ボタンが押せるようになってから、コードを再送してください。";
-const WRONG = "コードが違います。もう一度入力してください。";
 
 /** まだ使えるコードがあるか */
 const isUsable = (app: App) =>
@@ -129,7 +139,7 @@ for (const provider of ["line", "google"] as const)
         if (res.location === DONE) return "前のコード";
         if (res.location) return res.location;
         const { status, errors, notices, wait } = screen(res);
-        assert.deepEqual([status, errors, notices], [400, { otp: WRONG }, [UNSURE]]);
+        assert.deepEqual([status, errors, notices], [400, { otp: CODE_REFUSED }, [UNSURE]]);
         app.db.prepare('UPDATE "throttle" SET "lastAt" = "lastAt" - ?').run(wait * 1000);
         assert.deepEqual(screen(await tab.post("/signup/resend")).notices, ["info: コードを再送しました。"]);
         assert.equal((await tab.post("/signup/verify", { otp: lastCode(app) })).location, DONE);
@@ -204,7 +214,7 @@ for (const isOutage of [false, true])
       app.hook.before = async (_, batch = []) => {
         if (!batch.some((sql) => sql.includes("strftime"))) return;
         app.hook.before = () => {};
-        assert.deepEqual(screen(await tab.post("/signup/verify", { otp })).errors, { otp: WRONG });
+        assert.deepEqual(screen(await tab.post("/signup/verify", { otp })).errors, { otp: CODE_REFUSED });
         app.hook.before = failLater;
         failLater();
       };

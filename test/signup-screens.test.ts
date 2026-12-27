@@ -9,6 +9,7 @@ import { type App, startApp } from "./app.ts";
 import {
   addAccount,
   addMember,
+  CODE_REFUSED,
   IPHONE,
   lastCode,
   MINUTE,
@@ -181,10 +182,7 @@ test("確認コードの画面: 誤りは欄に出し、正しいコードで会
   assert.deepEqual([short.status, short.values], [400, { otp: "12" }]);
   assert.match(short.errors["otp"] ?? "", /6桁/);
   const wrong = screen(await tab.post("/signup/verify", { otp: wrongCode(app) }));
-  assert.deepEqual(
-    [wrong.status, wrong.errors, wrong.values],
-    [400, { otp: "コードが違います。もう一度入力してください。" }, { otp: wrongCode(app) }],
-  );
+  assert.deepEqual([wrong.status, wrong.errors, wrong.values], [400, { otp: CODE_REFUSED }, { otp: wrongCode(app) }]);
   assert.deepEqual(rows(app, "user", "id"), []);
   assert.equal((await tab.post("/signup/verify", { otp: lastCode(app) })).location, DONE);
   assert.deepEqual(rows(app, "user", "email", "username"), [[NEW, "はなこ"]]);
@@ -275,9 +273,7 @@ test("ほかの会員のメールアドレスを入力したとき: 画面は同
     const page = screen(await tab.get("/signup/verify"));
     assert.deepEqual([page.status, page.title, page.wait], [200, "確認コードの入力", 30]);
     const shown = async (otp: string) => screen(await tab.post("/signup/verify", { otp })).errors["otp"];
-    const wrong = "コードが違います。もう一度入力してください。";
-    for (let i = 0; i < 3; i++) assert.equal(await shown("000000"), wrong);
-    assert.equal(await shown("000000"), "3回間違えたため、このコードは使えなくなりました。コードを再送してください。");
+    for (let i = 0; i < 4; i++) assert.equal(await shown("000000"), CODE_REFUSED);
     tick(MINUTE);
     assert.deepEqual(screen(await tab.post("/signup/resend")).notices, ["info: コードを再送しました。"]);
     assert.equal(app.mails().length, 2);
@@ -345,7 +341,7 @@ test("ほかの会員のメールアドレスを入力したとき: お知らせ
   const known = createHash("sha256").update("123456").digest("base64url");
   app.db.prepare('UPDATE "verification" SET "value" = ? WHERE "identifier" = ?').run(`${known}:0`, identifier);
   const page = screen(await tab.post("/signup/verify", { otp: "123456" }));
-  assert.deepEqual([page.status, page.errors], [400, { otp: "コードが違います。もう一度入力してください。" }]);
+  assert.deepEqual([page.status, page.errors], [400, { otp: CODE_REFUSED }]);
   assert.deepEqual([rows(app, "user", "id"), rows(app, "session", "id")], [[["u1"]], []]);
 });
 
