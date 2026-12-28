@@ -105,6 +105,29 @@ const nameOf = (word) => word.split("/").at(-1);
 const isRead = (word) =>
   isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
 
+/** words の先頭のオプションを飛ばした残り。値を取るオプションかは読み分けず、値があるときと無いときの、両方の残りを返す */
+function afterOptions(words) {
+  const starts = new Set([0]);
+  for (const i of starts) if (words[i]?.startsWith("-")) starts.add(i + 1).add(i + 2);
+  return [...starts].filter((i) => i < words.length && !words[i].startsWith("-")).map((i) => words.slice(i));
+}
+/**
+ * 単純コマンドが、拒否の規則に当たるか。規則は先頭から照合するので、書いたままのほかに、版（wrangler@4）と、wrangler のサブコマンドの前・npm の
+ * run の前後のオプションを除いた形でも当てる（余分に当たっても、断るだけですむ。#245）
+ */
+function isDeniedCommand([first, ...rest]) {
+  const cmd = first.replace(/^(wrangler2?|cf)@.*$/, "$1");
+  const forms = [
+    [first, ...rest],
+    [cmd, ...rest],
+  ];
+  if (cmd === "wrangler") forms.push(...afterOptions(rest).map((left) => [cmd, ...left]));
+  if (cmd === "npm")
+    for (const [run, ...left] of afterOptions(rest))
+      if (/^run(?:-script)?$/.test(run)) forms.push(...afterOptions(left).map((script) => ["npm", "run", ...script]));
+  return [...new Set(forms.map((words) => words.join(" ")))].some((plain) => isDenied(plain));
+}
+
 /** 次の語が、テストの名前に当てる文になるオプション（node --test） */
 const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
 /** 値をつないだオプションの読み分けを、何回までするか（並べると、掛け算で増える） */
@@ -121,7 +144,7 @@ function check(words, files) {
     }
     words[0] = nameOf(words[0]);
     // 包むコマンド（npx など）は、下で外す前に、自身のオプションも規則に当てる
-    if (isDenied(words.join(" "))) block("拒否設定に該当するコマンドです。");
+    if (isDeniedCommand(words)) block("拒否設定に該当するコマンドです。");
     if (
       !/^(?:if|then|else|elif|while|until|do|!|\{|function|env|command|exec|sudo|time|nice|nohup|npx|timeout|xargs)$/.test(
         words[0],
@@ -136,7 +159,7 @@ function check(words, files) {
     const skipped = words.slice(0, next < 0 ? words.length : next);
     const node = skipped.findIndex((word) => nameOf(word) === "node");
     const isTestName = (i) => node >= 0 && node < i - 1 && TEST_NAME.test(skipped[i - 1]);
-    if (skipped.some((word, i) => !isTestName(i) && isDenied([nameOf(word), ...words.slice(i + 1)].join(" "))))
+    if (skipped.some((word, i) => !isTestName(i) && isDeniedCommand([nameOf(word), ...words.slice(i + 1)])))
       block("拒否設定に該当するコマンドです。");
     if (next < 0) break;
     words.splice(0, next).forEach(checkPath);
@@ -201,7 +224,7 @@ function check(words, files) {
     if (pushed.some((w) => /(?:^|:)(?:refs\/heads\/)?(?:main|master)$/.test(w)))
       block("main・master への直接 push やフックの迂回はできません。");
   }
-  if (isDenied(plain)) block("拒否設定に該当するコマンドです。");
+  if (isDeniedCommand(words)) block("拒否設定に該当するコマンドです。");
   return shellInFind || isShell(cmd);
 }
 inspectShell(command, check);

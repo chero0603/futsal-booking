@@ -185,6 +185,28 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     "xargs -I {} timeout 60 bash <<'EOF'\nwrangler deploy\nEOF",
     "cat <<'EOF' | nice -n 10 bash\nwrangler deploy\nEOF",
     "sudo -u deploy bash <<< 'wrangler deploy'",
+    // 版の付いた wrangler と cf（#245）
+    "npx wrangler@latest deploy",
+    "npx --yes wrangler@4 dev",
+    "npm exec -- wrangler@latest secret put X",
+    "timeout 60 npx wrangler@latest d1 execute DB --remote",
+    "npx wrangler2@latest deploy",
+    "npx cf@latest deploy",
+    // サブコマンドの前に、値のあるオプションと無いオプション
+    "npx wrangler --env production deploy",
+    "npx wrangler --env=production -c wrangler.jsonc deploy",
+    "wrangler --cwd . dev",
+    "npx wrangler@latest -e production secret put X",
+    "npx wrangler -c wrangler.jsonc d1 delete DB",
+    // npm の run の前後のオプションと、run の別の名前
+    "npm run -s deploy",
+    "npm run --prefix . deploy",
+    "npm run --silent dev",
+    "npm run -s dev:nodocker",
+    "npm -s run deploy",
+    "npm --prefix . run -s dev -- x",
+    "npm run-script deploy",
+    "sudo npm --silent run-script deploy",
   ])
     check("deny", shell(cmd));
   // 変数が空だと / やその直下を消す rm は、安全な書き方を案内する
@@ -258,6 +280,18 @@ test("AI のフックは直接マージ・合格の手書き・本番操作を�
     'rm -rf "$DIR"/{a/cache,b/cache}',
     'for d in a b; do echo rm -rf "$DIR/$d"; done',
     "nice -n 10 npm run check",
+    // 断る形と同じ書き方でも、本番にも秘密の値にも届かないもの（#245）
+    "npx wrangler@4 types",
+    "npx wrangler -c wrangler.jsonc types",
+    "npx wrangler@latest --version",
+    "npx wrangler@latest d1 execute DB --local --command 'delete from x'",
+    "npm install --save-dev wrangler@latest",
+    "npm run -s check",
+    "npm run --silent format",
+    "npm -s run check -- deploy",
+    "npm run -s dev:isolated",
+    "npm run -s dev:isolated -- --stop",
+    "npm --prefix app update",
     'find . -exec rm {} \\; -exec echo "$DIR/x" \\;',
     'find . -type f -exec rm {} + -exec echo "$DIR/x" \\;',
     // 包んだテストの、テストの名前に当てる文は、コマンドではない
