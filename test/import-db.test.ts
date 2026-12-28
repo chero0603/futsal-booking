@@ -1557,6 +1557,7 @@ test("イベントの表を取り込むと、内容がすべて入り、使う�
     decidedAt: null,
     canceledAt: null,
     version: 1,
+    seriesId: null,
     entered: 0,
     hasEntries: false,
     waiting: 0,

@@ -91,7 +91,8 @@ export function countError(
   return null;
 }
 
-const LABELS: readonly (readonly [keyof EventContent, string])[] = [
+/** 内容の欄と、その名前。操作の記録と、まとめて直すとき（event-series.ts）に使う */
+export const LABELS: readonly (readonly [keyof EventContent, string])[] = [
   ["name", "名前"],
   ["about", "説明"],
   ["level", "レベル"],
