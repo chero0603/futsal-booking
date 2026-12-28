@@ -610,6 +610,25 @@ test("退会すると、どの施設のお客さんの行からも、スタッ�
   }
 });
 
+test("退会すると、だれか分かる値とキャンセル待ちが、まとめて消える。お客さんの行のほかの列と、ほかの人の行とキャンセル待ちは変わらない", async () => {
+  const db = facilityDb();
+  db.addUser("u1", "taro@example.jp");
+  const id = await open(db, 19);
+  const known = { memberUntil: "2027-03-31", note: "角を好む", caution: "大声", bySelf: 1, emailUsed: 1 };
+  putCustomer(db.db, "mine", { ...known, userId: "u1", email: "taro@example.jp" });
+  putCustomer(db.db, "other", { ...known, email: "jiro@example.jp" });
+  for (const customerId of ["mine", "other"]) putWait(db.db, id, customerId);
+  const all = () => db.db.prepare('SELECT * FROM "customer" ORDER BY "id"').all();
+  const [mine, other] = all();
+  db.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  const gone = { userId: null, email: null, name: "", phone: "", memberUntil: null, note: "", caution: "" };
+  assert.deepEqual(
+    all().map((row) => ({ ...row })),
+    [{ ...mine, ...gone }, { ...other }],
+  );
+  assert.deepEqual(db.rows("eventWait", "customerId"), [["other"]]);
+});
+
 test("確かめていないアドレスの会員が退会しても、同じアドレスのほかの行は消さない", async () => {
   const db = facilityDb();
   db.addUser("u1", "taro@example.jp");

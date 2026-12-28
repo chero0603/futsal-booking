@@ -277,7 +277,7 @@ export const customerStore = (db: D1Database) => ({
   search: (tenantId: string, keys: Keys, narrow: Narrowed | null = null, page = 1) =>
     search(db, tenantId, { keys, narrow }, page),
 
-  /** 同じ人を、いくつかのファイルに分けて書き出すときの、2 つめからのはじめの位置 */
+  /** 同じ人を、いくつかのファイルに分けて書き出すときの、人数と、2 つめからのはじめの位置 */
   fileStarts: (tenantId: string, wanted: Wanted) => fileStarts(db, tenantId, wanted),
 
   /** 同じ人のうち、1 つのファイルの分を書き出す。だれが、何人を書き出したかを記録してから返す。1 つに入らない人数なら null */
