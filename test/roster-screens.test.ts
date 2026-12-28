@@ -829,6 +829,7 @@ test("メールアドレスの無い人は、書く画面と送った画面に�
 test("全員にメールアドレスが無ければ、書く欄を出さず、電話番号の一覧だけを出す。送ろうとしても、送らない", async (t) => {
   const { app, tab, path } = await withEntries(t);
   app.db.exec(`UPDATE "customer" SET "email" = NULL`);
+  assert.ok(screen(await tab.get(path)).links.includes(`${path}/message 申し込んだ人に連絡する`), "電話の一覧へ進める");
   for (const [page, status] of [
     [await tab.get(`${path}/message`), 200],
     [await ask(tab, path), 400],

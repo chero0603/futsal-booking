@@ -86,11 +86,10 @@ async function callsOf(c: C, o: OpenedFacility, event: Event, entries: Entry[]) 
 /** 申し込んだ人と、待っている人。お客さんの名前と電話番号が入るので、施設の中の人（domain/tenant.ts の isInsider）にだけ見せる */
 export async function peopleOf(c: C, o: OpenedFacility, event: Event, now: Date) {
   const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
-  const isOpen = canChange(event, now);
   const { mailed, unmailed } = audienceOf(entries);
   return {
-    add: isOpen ? newEntryPath(o, event) : null,
-    message: isOpen && mailed + unmailed.length ? messagePath(o, event) : null,
+    add: canChange(event, now) ? newEntryPath(o, event) : null,
+    message: mailed + unmailed.length ? messagePath(o, event) : null,
     calls: await callsOf(c, o, event, entries),
     roster: rosterOf(o, event, entries, now),
     waiters: await waitersOf(c, o, event),

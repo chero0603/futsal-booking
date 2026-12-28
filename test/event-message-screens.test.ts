@@ -220,7 +220,7 @@ test("書き直すと、書いた文が残る。書き直した後は、新し�
 });
 
 test("もう送った日は、確かめる画面にも、送った回数と最後の時刻を出す", async (t) => {
-  const { tab, path } = await withPeople(t);
+  const { tab, path, message } = await withPeople(t);
   await sendMessage(tab, path, 2);
   t.mock.timers.setTime(timeOf("2026-12-23", h(18, 5) + 0.9).getTime());
   assert.match(plain((await ask(tab, path)).text), /今日は 1 回送りました（最後は 14:30）。/);
@@ -228,6 +228,7 @@ test("もう送った日は、確かめる画面にも、送った回数と最�
   assert.match(plain((await ask(tab, path)).text), /今日は 2 回送りました（最後は 18:05）。/);
   t.mock.timers.setTime(timeOf("2026-12-24", 0).getTime());
   assert.doesNotMatch(plain((await ask(tab, path)).text), /今日は/);
+  assert.match(plain((await tab.get(message)).text), /自動で入ります。 1 日に 3 回まで送れます。/);
 });
 
 test("hidden の件名か本文を書き換えて送っても、送らずに、その内容を見せ直す。番号か印が無ければ、確かめる画面を出す", async (t) => {

@@ -229,8 +229,8 @@ export const callsView = (hint: string, calls: Person[]) =>
     : "";
 
 /**
- * 申し込んだ人と、待っている人。add は、申し込みを足す画面、message は、申し込んだ人に連絡する画面（どちらも、できなければ null）、calls は、
- * 中止を電話で知らせる人、waitNote は、待っている人の欄の案内
+ * 申し込んだ人と、待っている人。add は、申し込みを足す画面（足せなければ null）、message は、申し込んだ人に連絡する画面（申し込んだ人が
+ * いなければ null。add と同じく、中止した後と終わった後には出さない）、calls は、中止を電話で知らせる人、waitNote は、待っている人の欄の案内
  */
 type People = {
   add: string | null;
