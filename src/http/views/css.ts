@@ -80,7 +80,7 @@ body:has(.menu){padding-bottom:var(--bar)}
 .or{margin:0;text-align:center;color:var(--sub)}
 .resend-wait{margin:var(--s1) 0 0;text-align:center}
 .actions{display:flex;flex-wrap:wrap;gap:var(--s2)}
-.big+.actions{margin-bottom:var(--s4)}
+.big+.actions,.big~nav.actions,.big~nav+.actions{margin-bottom:var(--s4)}
 .actions form{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 
 label{font-weight:700}
@@ -136,6 +136,7 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .rows li:last-child{border-bottom:0}
 .rows li>div,.rows .check>span{min-width:0;overflow-wrap:anywhere}
 .rows li>form{flex:none}
+#calls li{flex-wrap:wrap}
 .rows li.with-actions{display:block}
 .rows .hint{margin:0}
 .rows div+.actions{margin-top:var(--s2)}

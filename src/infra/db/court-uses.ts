@@ -83,7 +83,7 @@ const during = (db: D1Database, tenantId: string, courtIds: string[], times: Per
   all(
     db
       .prepare(
-        `SELECT u."courtId", u."startAt", u."endAt", u."note" IS NOT NULL AS "closed"
+        `SELECT u."courtId", u."startAt", u."endAt", u."note" IS NOT NULL AS "closed", u."eventId"
          FROM json_each(?) time CROSS JOIN json_each(?) court CROSS JOIN "courtUse" u ON u."courtId" = court."value"
            AND u."startAt" > time."value" ->> 'after' AND u."startAt" < time."value" ->> 'endAt'
          WHERE u."tenantId" = ? AND u."endAt" > time."value" ->> 'startAt'`,
@@ -93,7 +93,7 @@ const during = (db: D1Database, tenantId: string, courtIds: string[], times: Per
         JSON.stringify(courtIds),
         tenantId,
       ),
-    useRow,
+    useRow.extend({ eventId: z.string().nullable() }),
   );
 
 /** 休業の中身。courtId は 1 面のコート */

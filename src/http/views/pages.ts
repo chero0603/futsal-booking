@@ -82,7 +82,7 @@ ${v.foot ?? ""}`;
 }
 
 /**
- * back は、やめたときに戻る画面（決めなければマイページ）。会員の情報を変えるなら、member は、一緒に送る、画面を開いた会員の番号、whose は、
+ * other は、ボタンのすぐ下に置く、ほかの操作へのリンク。back は、やめたときに戻る画面（決めなければマイページ）。会員の情報を変えるなら、member は、一緒に送る、画面を開いた会員の番号、whose は、
  * だれの会員情報を変えるのか
  */
 export function confirmBody(v: {
@@ -93,6 +93,7 @@ export function confirmBody(v: {
   button: string;
   version?: string;
   danger?: boolean;
+  other?: { href: string; label: string } | null;
   back?: string;
   member?: string;
   whose?: Html;
@@ -105,6 +106,7 @@ ${v.whose ?? ""}
 ${v.lines.map((l) => html`<p>${l}</p>`)}
 <div class="stack">
 ${v.member === undefined ? postButton(v.action, v.button, cls, v.version) : memberButton(v.action, v.button, v.member, cls)}
+${v.other ? html`<a class="btn btn-line" href="${v.other.href}">${v.other.label}</a>` : ""}
 <a class="btn btn-plain" href="${v.back ?? "/mypage"}">やめる</a>
 </div>`;
 }

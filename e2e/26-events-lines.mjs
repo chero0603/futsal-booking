@@ -66,6 +66,8 @@ const year = Number(today.slice(0, 4));
 const holiday =
   [year, year + 1].map((y) => `${y}-11-23`).find((date) => date >= tomorrow && date <= addDays(today, 365)) ?? tomorrow;
 const HOLIDAY = addEvent("kobushi", "holiday", at(holiday, 10, 12), { ...pickup, title: "祝日の個サル" });
+// 毎週まとめて作ったことにして、「この回から後」の一覧に並べる
+db.prepare(`UPDATE "event" SET "seriesId" = 'kobushi-series' WHERE "id" IN (?, ?, ?)`).run(BIG, FREED, HOLIDAY);
 
 // ---------- 会員の予約と、休業 ----------
 
@@ -218,10 +220,11 @@ await step("台帳は、予約と休業の欄の日時と、月をまたぐ週�
 });
 
 await step(
-  "お客さん 1 人の画面・料金の設定・1 週間分の複製は、日時・金額が途中で折れない。文字を 1.3 倍にしても、お客さん 1 人の画面は横にはみ出さない",
+  "お客さん 1 人の画面・料金の設定・1 週間分の複製・「この回から後」の中止は、日時・人数・金額が途中で折れない。文字を 1.3 倍にしても、お客さん 1 人の画面は横にはみ出さない",
   async () => {
     await whole(owner, `${TOP}/settings/courts/kobushi-A/rates`, "main .rows", "10:00〜23:00");
     await whole(owner, `${TOP}/events/week?from=${holiday}`, "main strong, fieldset", /\d日（.・?祝?）〜/);
+    await whole(owner, `${TOP}/events/${BIG}/cancel?scope=after`, "main .rows", "100 / 999チーム・開催決定");
     await whole(owner, `${TOP}/customers/kobushi-customer`, "main p, main .rows", "キャンセル料 8,000円");
     await owner.setViewportSize({ width: 320, height: 780 });
     await owner.evaluate(() => {

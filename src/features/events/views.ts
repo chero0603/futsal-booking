@@ -1,4 +1,4 @@
-// スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts が決める
+// スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts・edit.ts が決める
 import { html } from "hono/html";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { type EventDetails, eventDetails } from "../../http/views/event.ts";
@@ -162,7 +162,7 @@ ${priceFields({ ...v, label: "の料金", missing: "申し込めません。" })
 </form>`;
 }
 
-/** choices は、日時とコートの欄の選択肢（もう変えられなければ null）。version は、直す人が見ている版 */
+/** choices は、日時とコートの欄の選択肢（もう変えられなければ null）。version は、直す人が見ている版。scope は、どの回を直すかの欄（無ければ空） */
 export const editBody = (
   v: Filled &
     ContentChoices & {
@@ -174,6 +174,7 @@ export const editBody = (
       choices: PlaceChoices | null;
       version: string;
       notice: string | null;
+      scope: Html | "";
     },
 ): Html => html`
 <h1>イベントを直す</h1>
@@ -186,6 +187,7 @@ ${errorSummary(v.errors)}
 ${v.choices ? placeFields({ ...v, ...v.choices }) : ""}
 ${nameFields(v)}
 ${limitFields(v)}
+${v.scope}
 <button type="submit" class="btn">保存する</button>
 <a class="btn btn-plain" href="${v.back}">やめる</a>
 </form>`;
@@ -209,6 +211,7 @@ const entryRow = (v: Entry) => html`<li id="e-${v.id}"${v.state ? html` class="d
 ${visitForm(v, v.cancel)}
 </li>`;
 
+/** people は、人数。まとめて中止した分は、回ごとの日付と人数 */
 type Person = { name: string; phone: string; people: string };
 const personRow = ({ name, phone, people }: Person) =>
   html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`;
@@ -236,14 +239,15 @@ ${
 }`;
 
 /**
- * publicUrl は、お客さんのページ（施設を公開していなければ null）。path（このイベントの画面）と people は、見るだけの役割なら
- * null。canChange は、直すことと、中止することができるか
+ * series は、毎週まとめて作ったものなら、何回めかと前後の回へのリンク。publicUrl は、お客さんのページ（施設を公開していなければ null）。
+ * path（このイベントの画面）と people は、見るだけの役割なら null。canChange は、直すことと、中止することができるか
  */
 export const eventBody = (
   v: EventDetails & {
     name: string;
     status: string;
     notice: string | null;
+    series: Html | "";
     publicUrl: string | null;
     path: string | null;
     canChange: boolean;
@@ -254,6 +258,7 @@ export const eventBody = (
 <h1>${v.name}</h1>
 ${alert(v.notice, "info")}
 <p class="big">${v.status}</p>
+${v.series}
 ${
   v.path
     ? html`<div class="actions">${v.canChange ? html`<a class="btn btn-small" href="${v.path}/edit">直す</a>` : ""}<a class="btn btn-small" href="${v.path}/copy">複製する</a>${v.canChange ? html`<a class="btn btn-small btn-danger-outline" href="${v.path}/cancel">中止する</a>` : ""}</div>`

@@ -23,6 +23,7 @@ import {
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { whenText } from "../../http/views/whole.ts";
+import { dayOf } from "./series.ts";
 import { cancelEntryBody } from "./views.ts";
 
 export const roster = new Hono<AppEnv>();
@@ -60,18 +61,33 @@ const waitersOf = async (c: C, o: OpenedFacility, event: Event) =>
     people: countsText(event, o.facility.kinds, counts),
   }));
 
-/** 中止を、メールで知らせられなかった人（退会した人は除く） */
-const callsOf = (o: OpenedFacility, event: Event, entries: Entry[]) =>
-  entries
-    .filter(({ unreached, name }) => unreached && name)
-    .map(({ name, phone, counts }) => ({ name, phone, people: countsText(event, o.facility.kinds, counts) }));
+/**
+ * 中止を、メールで知らせられなかった人（退会した人は除く）。毎週まとめて作ったものなら、一緒に中止したほかの回の分も、1 人 1 行にまとめ、
+ * 回の日付も書く
+ */
+async function callsOf(c: C, o: OpenedFacility, event: Event, entries: Entry[]) {
+  const peopleText = (counts: Entry["counts"]) => countsText(event, o.facility.kinds, counts);
+  if (!event.seriesId || !event.canceledAt)
+    return entries
+      .filter(({ unreached, name }) => unreached && name)
+      .map(({ name, phone, counts }) => ({ name, phone, people: peopleText(counts) }));
+  const found = await c.var.store.eventSeries.calls(o.tenant.id, event.seriesId, event.canceledAt);
+  const byCustomer = Map.groupBy(found, ({ customerId }) => customerId);
+  return [...byCustomer.values()].flatMap((list) =>
+    list.slice(0, 1).map(({ name, phone }) => ({
+      name,
+      phone,
+      people: list.map((entry) => `${dayOf(entry)} ${peopleText(entry.counts)}`).join("、"),
+    })),
+  );
+}
 
 /** 申し込んだ人と、待っている人。お客さんの名前と電話番号が入るので、施設の中の人（domain/tenant.ts の isInsider）にだけ見せる */
 export async function peopleOf(c: C, o: OpenedFacility, event: Event, now: Date) {
   const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
   return {
     add: canChange(event, now) ? newEntryPath(o, event) : null,
-    calls: callsOf(o, event, entries),
+    calls: await callsOf(c, o, event, entries),
     roster: rosterOf(o, event, entries, now),
     waiters: await waitersOf(c, o, event),
     waitNote: isAccepting(event, now)

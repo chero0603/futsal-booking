@@ -8,7 +8,7 @@ import { entryStore } from "../src/infra/db/entries.ts";
 import { waitStore } from "../src/infra/db/waits.ts";
 import type { App } from "./app.ts";
 import { fill, log, noMail } from "./booking.ts";
-import { EVENTS, make, seen } from "./events.ts";
+import { create, EVENTS, make, seen } from "./events.ts";
 import { addStaff, OWNER, press, rows, screen, signedInStaff, staffTab, type Tab, sendOwn } from "./flows.ts";
 import {
   addCourts,
@@ -461,6 +461,23 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
     `${paths.event}/entries/new 申し込みを足す`,
     `${paths.event}/entries/${String(rows(app, "eventEntry", "id")[0]?.[0])}/cancel 取り消す`,
   ]);
+});
+
+test("毎週まとめて作ったイベントでは、外部スタッフにも、前と次の回へのリンクが出る。直すことも中止することもできない", async (t) => {
+  const { app, external, tab } = await filled(t);
+  await create(tab, { date: "2026-12-26", weeks: "2" });
+  const ids = rows(app, "event", "id", "seriesId").flatMap(([id, seriesId]) => (seriesId ? [String(id)] : []));
+  const [first, second] = ids.map((id) => `${EVENTS}/${id}`);
+  const page = await external.get(first ?? "");
+  assert.match(page.text, /<p>毎週のイベント（全 2 回の 1 回め）<\/p>/);
+  assert.deepEqual(screen(page).links, [`${second} 次の回 1月2日（土）`]);
+  assertHidden(page.text, "毎週のイベント");
+  assertReadOnly(page.text, "毎週のイベント");
+  for (const action of ["edit", "cancel"]) {
+    assert.equal((await external.get(`${first}/${action}?scope=after`)).status, 403);
+    assert.equal((await external.post(`${first}/${action}`, { scope: "after", seen: "" })).status, 403);
+  }
+  assert.deepEqual(rows(app, "event", "canceledAt").flat(), [null, null, null]);
 });
 
 test("イベントの名簿とキャンセル待ちの人は、外部スタッフには出ない。申し込みの数と、待っている組の数だけが見える", async (t) => {
