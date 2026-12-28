@@ -2,7 +2,7 @@
 // 確かめている間の表は、画面の欄で持ち回り、DB・URL・ログ・画面の題名には出さない
 import { z } from "zod";
 import { csvFile } from "../../domain/csv.ts";
-import { MAX_PARTS, readTable } from "../../domain/import.ts";
+import { isFilled, MAX_PARTS } from "../../domain/import.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { sendCsv } from "../../http/csv.ts";
@@ -13,7 +13,7 @@ import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { nameFields } from "./names.ts";
 import { RUN_KINDS, runPath } from "./runs.ts";
-import type { Sent, Sheet, SheetOf } from "./sheet.ts";
+import { type Sent, type Sheet, type SheetOf, tableOf } from "./sheet.ts";
 import { againBody, columnsBody, dataBody, namesBody, partBody } from "./views.ts";
 
 export const topOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}`;
@@ -28,7 +28,24 @@ const statusOf = (errors: FieldError[]) => (errors.length ? 400 : 200);
 
 // ---------- データを渡す ----------
 
+/** 列を合わせる画面に送る表の文字数。スクリプトは、見出しと 5 行だけを送る */
 const MAX_TEXT = 200_000;
+/** 1 回に確かめる分の文字数。100 行なら、1 行の平均が 1 万文字まで */
+const MAX_LINES = 1_000_000;
+/** 確かめた行（rows）の文字数。囲みの引用符が付き、値の中の引用符は 2 つになるので、MAX_LINES の 2 倍より大きくする */
+const MAX_ROWS = 2_100_000;
+/** 同じ表を前に取り込んだ回の番号の数。1 回が 500 行なので、50 万行分 */
+const MAX_RUNS = 1000;
+/** 送られる本文のバイト数。日本語は 1 文字が 9 バイトになるので、MAX_ROWS いっぱいの日本語と、ほかの欄が入る大きさにする */
+export const MAX_BODY = 20_000_000;
+const TOO_LONG = "表の文字が多すぎます。長い文の入った列（備考など）を除いて、貼り付け直してください。";
+const MANY_RUNS = "取り込んだ回が多すぎます。まだ取り込んでいない行だけを、貼り付け直してください。";
+/** 送られたものが多すぎて、読まずに断るわけ。読めるなら null */
+function refusalOf({ text = "", rows = "", earlier = "" }: Sent) {
+  if (text.length > MAX_LINES || rows.length > MAX_ROWS) return TOO_LONG;
+  return earlier.split(",", MAX_RUNS + 1).length > MAX_RUNS ? MANY_RUNS : null;
+}
+
 const nothing = ({ nothing: none, table }: Sheet["words"]) =>
   `${none}${table}を、見出しの行から最後の行まで選んで、貼り付け直してください。`;
 const tooMany = ({ words, path }: Sheet) =>
@@ -56,22 +73,33 @@ export async function dataPage(c: C, o: OpenedFacility, sheet: Sheet, text = "",
   return page(c, o, sheet, body, statusOf(errors));
 }
 
+/** 本文が大きすぎて（MAX_BODY）、読んでいないとき */
+export const tooLongPage = (c: C, o: OpenedFacility, sheet: Sheet) =>
+  dataPage(c, o, sheet, "", errorOn("text", TOO_LONG));
+
 // ---------- 列を合わせる ----------
 
-/** 貼り付けた表の、1 行目が見出しかと、どの列を使うかを聞く。errors が無ければ、見出しから選んでおく */
-function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: FieldError[] = []) {
-  const { words, columns, guess, isHeading } = sheet;
-  const text = sent["text"] ?? "";
-  const table = text.length > MAX_TEXT ? [] : readTable(text);
-  // 先頭の空の行は、とばす（何行目かは、空の行も数える）
-  const top = table.findIndex((cells) => cells.some(Boolean));
+/** 表の 1 行目（top 行目の後。先頭の空の行は、とばす）と、見出しを除いた行。sent の skip は、見出しかを選んだ後なら、見出しまでの行の数 */
+function firstOf(table: string[][], { isHeading }: Sheet, { skip }: Sent) {
+  const top = table.findIndex(isFilled);
   const first = table[top] ?? [];
+  const after = table.slice(top + 1).filter(isFilled);
+  const isHeaded = skip ? skip === String(top + 1) : isHeading(first);
+  return { top, first, after, isHeaded, rows: isHeaded ? after : [first, ...after] };
+}
+
+/**
+ * 貼り付けた表の、1 行目が見出しかと、どの列を使うかを聞く。errors が無ければ、見出しから選んでおく。長さは、はじめに聞くときだけ
+ * 見る（確かめるときに列の誤りがあれば、表の行がすべての列ごと送られていて、長さは refusalOf で見てある）
+ */
+function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: FieldError[] = []) {
+  const { words, columns, guess } = sheet;
+  const text = sent["text"] ?? "";
+  const isLong = sent["do"] === "columns" && text.length > MAX_TEXT;
+  const { top, first, after, isHeaded, rows } = firstOf(isLong ? [] : tableOf(sent), sheet, sent);
   const headed = String(top + 1);
-  const isHeaded = sent["skip"] ? sent["skip"] === headed : isHeading(first);
-  const after = table.slice(top + 1).filter((cells) => cells.some(Boolean));
-  const rows = isHeaded ? after : [first, ...after];
   // 見出しかどうかは、次の画面で選べるので、その後の行だけを数える
-  if (text.length > MAX_TEXT || after.length > MAX_PARTS[sheet.path])
+  if (isLong || after.length > MAX_PARTS[sheet.path])
     return dataPage(c, o, sheet, text, errorOn("text", tooMany(sheet)));
   if (top < 0 || !rows.length) return dataPage(c, o, sheet, text, errorOn("text", nothing(words)));
   const labels = first.map((heading, i) => {
@@ -136,9 +164,10 @@ const nameErrors = (o: OpenedFacility, sheet: Sheet, sent: Sent) =>
 
 // ---------- 確認と結果 ----------
 
+const RUN = z.uuid();
 /** 送られた回の番号。形が違うか、確かめている間に取り消されていれば（その回には、もう入らない）、新しい番号 */
 async function runOf(c: C, o: OpenedFacility, sent: Sent) {
-  const run = z.uuid().safeParse(sent["run"]).data;
+  const run = RUN.safeParse(sent["run"]).data;
   const isUsable = run && (sent["do"] === "run" || !(await c.var.store.imports.isCanceled(o.tenant.id, run)));
   return isUsable ? run : crypto.randomUUID();
 }
@@ -155,7 +184,8 @@ async function partPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent:
   const errors = errorOn("agree", isRun && words.consent && !agreed ? notAgreed : null);
   const done = isRun && !errors.length;
   const run = await runOf(c, o, sent);
-  const runs = [run, ...(sent["earlier"] ?? "").split(",").filter((id) => id !== run)];
+  const earlier = (sent["earlier"] ?? "").split(",").filter((id) => id !== run && RUN.safeParse(id).success);
+  const runs = [run, ...earlier];
   const href = runPath(o.tenant.id, sheet.path, run);
   const part = await sheet.partOf(c, o, { rows, sent, runs, done });
   if (!part) return c.redirect(href);
@@ -177,6 +207,8 @@ export async function receive<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>)
   if (sent["do"] === "left") return leftFile(c, sheet);
   if (sheet.lacks(o)) return dataPage(c, o, sheet);
   if (sent["do"] === "columns") return columnsPage(c, o, sheet, sent);
+  const refusal = refusalOf(sent);
+  if (refusal) return dataPage(c, o, sheet, "", errorOn("text", refusal));
   // 確かめる画面からは、読み取った行が送られる
   if (sent["rows"] !== undefined) return partPage(c, o, sheet, sent);
   const errors = sheet.columnErrors(sent);
