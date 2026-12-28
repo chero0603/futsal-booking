@@ -16,15 +16,24 @@ test("つなぎ先の画面からの、開いた・打っている・送った�
     assert.deepEqual(read(editing), editing);
   }
   const opened = { type: "opened", url: `${SERVER}/reservations`, startedAt: 1.5 };
-  assert.deepEqual(read(opened), { ...opened, address: opened.url });
+  const shown = { ...opened, address: opened.url, isLoggingIn: false };
+  assert.deepEqual(read({ ...opened, who: "a-1 b_2" }), { ...shown, who: ["a-1", "b_2"] });
+  assert.deepEqual(read({ ...opened, who: "" }), { ...shown, who: [] }, "だれも本人を確かめていない");
   // Android では、送ってきた画面のアドレスが、オリジンだけで届く
   assert.deepEqual(read({ type: "scan" }, SERVER), { type: "scan" });
 });
 
-test("デプロイの前から開いていた画面からの、時刻などの無い、前の形の知らせも読む", () => {
+test("デプロイの前から開いていた画面からの、時刻や使っている人の印などの無い、前の形の知らせも読む", () => {
   assert.deepEqual(read({ type: "sent" }), { type: "sent", isLeaving: false });
   const url = `${SERVER}/reservations`;
-  assert.deepEqual(read({ type: "opened", url }), { type: "opened", address: url, url, startedAt: 0 });
+  assert.deepEqual(read({ type: "opened", url }), {
+    type: "opened",
+    address: url,
+    url,
+    isLoggingIn: false,
+    startedAt: 0,
+    who: null,
+  });
 });
 
 test("開き直すアドレスから、前の操作の知らせ（?done=）を外す。開いたままのアドレスも分かる。会員登録の直後の地域の画面では、次に進む画面が決まるので、残す", () => {
@@ -37,7 +46,7 @@ test("開き直すアドレスから、前の操作の知らせ（?done=）を�
   ] as const)
     assert.deepEqual(
       open(shown),
-      { type: "opened", address: SERVER + shown, url: SERVER + reopened, startedAt: 1 },
+      { type: "opened", address: SERVER + shown, url: SERVER + reopened, isLoggingIn: false, startedAt: 1, who: null },
       shown,
     );
 });
@@ -49,9 +58,24 @@ test("通信が切れた後にログイン画面を開き直すと、ログイ�
   ] as const)
     assert.deepEqual(
       open(shown),
-      { type: "opened", address: SERVER + shown, url: SERVER + reopened, startedAt: 1 },
+      { type: "opened", address: SERVER + shown, url: SERVER + reopened, isLoggingIn: true, startedAt: 1, who: null },
       shown,
     );
+});
+
+test("開いた画面が、ログインの途中の画面かを見分ける", () => {
+  for (const [path, is] of [
+    ["/login", true],
+    ["/login?done=deleted", true],
+    ["/login/email/code?next=%2Freservations", true],
+    ["/", false],
+    ["/logins", false],
+    ["/reservations?next=/login", false],
+    ["/f/login/book", false],
+  ] as const) {
+    const message = open(path);
+    assert.equal(message?.type === "opened" && message.isLoggingIn, is, path);
+  }
 });
 
 test("ほかのサイトの画面と、画面の中のほかのサイトの枠からの知らせは、読まない", () => {

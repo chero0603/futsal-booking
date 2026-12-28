@@ -3,7 +3,7 @@ import type { C } from "./context.ts";
 import { defaultFrame, type Frame } from "./frame.ts";
 import { CSP_FETCH, CSP_PASSKEY_TURNSTILE, CSP_SCRIPT, CSP_TURNSTILE } from "./headers.ts";
 import { inApp } from "./in-app.ts";
-import { readerMark } from "./opened-by.ts";
+import { appMarks, readerMark } from "./opened-by.ts";
 import { getSession } from "./session.ts";
 import { markForms, pageHtml, type Page } from "./views/layout.ts";
 
@@ -75,6 +75,7 @@ export async function render(
       body: await markForms(body, () => readerMark(c)),
       scripts: await Promise.all(used.flatMap(({ files }) => files.map((file) => assetUrl(`${file}.js`)))),
       turnstile: opts.turnstile,
+      who: uses.opened ? await appMarks(c) : undefined,
     }),
     opts.status ?? 200,
   );
