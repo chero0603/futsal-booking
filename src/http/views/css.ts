@@ -132,7 +132,7 @@ p.alert.error::before,.field-error::before,.error-summary-title::before{content:
 .rows{list-style:none;margin:0 0 var(--s4);padding:0}
 .rows li{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
 .rows li:last-child{border-bottom:0}
-.rows li>div{min-width:0;overflow-wrap:anywhere}
+.rows li>div,.rows .check>span{min-width:0;overflow-wrap:anywhere}
 .rows li>form{flex:none}
 .rows li.with-actions{display:block}
 .rows .hint{margin:0}
