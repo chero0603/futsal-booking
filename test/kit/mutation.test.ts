@@ -278,6 +278,33 @@ test("変異の計測（--changed）は、変えたファイルと、同じ名�
   assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2","kit/third.ts:1-2"]');
 });
 
+test("変異の計測（--changed・--diff）は、型とコメントだけのファイルには変異を当てず、それだけを変えたなら通る。実行するものが少しでもあれば当て、--all では今までどおり全部に当てる", (t) => {
+  const { dir } = repo(t);
+  const ranges = (...args: string[]) => {
+    const r = analyze(dir, "none", ...args);
+    assert.equal(r.status, 0, r.stderr);
+    return { sent: /^\[.*\]$/m.exec(r.stderr)?.[0], stdout: r.stdout };
+  };
+  const types =
+    '/** 型だけ */\nimport type { A } from "./gate.ts";\nexport type { A };\nexport type B = { a: A } // 右の説明\n  | "x";\nexport interface C {\n  b: B;\n}\n';
+  commit(dir, { "kit/types.ts": types });
+  for (const args of [["--changed"], []]) {
+    const { sent, stdout } = ranges(...args);
+    assert.equal(sent, undefined, "変異を当てるコマンドを動かさない");
+    assert.match(stdout, /型だけのファイルなので、変異を当てません: kit\/types\.ts:1-\d+\n/);
+    assert.match(stdout, /変異の対象となる変更はありません/);
+  }
+  assert.equal(ranges("--all").sent, '["kit/gate.ts:1-4","kit/types.ts:1-9"]');
+  commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+  assert.equal(ranges("--changed").sent, '["kit/gate.ts:1-2"]', "判定のファイルも変えたら、そこには当てる");
+  // 変異が 1 つも作れなくても、実行するものがあれば当てて、0 件の失敗（kit/node/mutate.mjs）に任せる
+  const codes = ['export { a } from "./gate.ts";', 'import "./gate.ts";', "const a = '/*'; // */", "export {};"];
+  for (const code of codes) {
+    commit(dir, { "kit/types.ts": `${types}${code}\n` });
+    assert.equal(ranges("--changed").sent, '["kit/gate.ts:1-2","kit/types.ts:1-10"]', code);
+  }
+});
+
 test("対象の全部の計測（--all）は、既定ブランチを調べられない所（CI の decisions）でも動く", (t) => {
   const { base, dir } = repo(t);
   git(dir, "remote", "set-url", "origin", join(base, "無い場所"));
@@ -806,16 +833,31 @@ test("合格の引き継ぎは、前から対象だったファイルでも、ma
   }
 });
 
-test("2 回目の審査は、1 回目の後に、PR のファイルが新しく依存のファイルになっていれば、依存の観点で見ていないので、要件の合格を引き継がない", (t) => {
-  /** 1 回目の後の変更と、要件の合格を引き継げるか */
-  const changes: [string, (dir: string) => void, boolean][] = [
+test("2 回目の審査は、1 回目の後に、PR のファイルが新しく依存のファイルになるか、依存のファイルを手で変えていれば、依存の観点で見ていないので、要件の合格を引き継がない", (t) => {
+  /** 離れた行の変更は、git が自動で取り込める package.json。changes は、行ごとの版 */
+  const manifest = (changes: Record<string, number> = {}) => ({
+    "package.json": JSON.stringify({ a: 1, b: 1, c: 1, d: 1, e: 1, ...changes }, null, 2),
+  });
+  const own = manifest({ a: 2 });
+  const docs = { "docs/a.md": "2 回目\n" };
+  /** 1 回目の後の変更と、要件の合格を引き継げるか。more は、PR が 1 回目に変えたファイル */
+  const changes: [string, (dir: string) => void, boolean, more?: Record<string, string>][] = [
     ["main が一覧に足した", (dir) => advanceMain(dir, depended(dir, "kit/gate.ts")), false],
-    ["直しで依存を変えた", (dir) => commit(dir, { "package.json": "{}\n" }), false],
-    ["依存は変わらない", (dir) => commit(dir, { "docs/a.md": "2 回目\n" }), true],
+    ["直しで依存を変えた", (dir) => commit(dir, own), false],
+    ["依存は変わらない", (dir) => commit(dir, docs), true],
+    ["1 回目に変えた依存を、手でまた変えた", (dir) => commit(dir, manifest({ a: 3 })), false, own],
+    ["1 回目に変えた依存は、変わらない", (dir) => commit(dir, docs), true, own],
+    [
+      "1 回目に変えた依存を、main も変え、自動で取り込んだだけ",
+      (dir) => advanceMain(dir, manifest({ e: 2 })),
+      true,
+      own,
+    ],
   ];
-  for (const [name, change, canCarry] of changes) {
+  for (const [name, change, canCarry, more = {}] of changes) {
     const { base, dir } = repo(t);
-    const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+    advanceMain(dir, manifest());
+    const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n", ...more });
     const noted = join(base, "pr-9-blocking.md");
     writeFileSync(noted, "- kit/gate.ts:1 止める指摘\n");
     const comment = (...lines: string[]) => ({ author: { login: "reviewer" }, body: lines.join("\n") });

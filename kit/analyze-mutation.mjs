@@ -2,6 +2,7 @@
 // ファイルの全体（審査の前の関門が使う）。--all は対象の全体で、どの生き残りにも当たらない古い記録も知らせる（CI が使う）
 import { defaultBranch } from "./default-branch.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
+import { stripTypeScriptTypes } from "node:module";
 import { inClone } from "./clone.mjs";
 import { loadAllowed, loadConfig } from "./load-config.mjs";
 import {
@@ -51,7 +52,7 @@ const names = (...args) =>
 /** 既定ブランチとの分岐点から変えたところ。--all では調べない（CI の decisions は、GitHub の認証を持たないため） */
 const fork = () => `origin/${defaultBranch()}...${head}`;
 const files = mode === "--diff" ? [] : names("ls-tree", "-r", "--name-only", "-z", head);
-const ranges = {
+const found = {
   "--all": () => wholeRanges(files, mutation, read),
   "--changed": () => {
     const changed = names("diff", "--name-only", "-z", "--no-renames", fork());
@@ -74,6 +75,19 @@ const ranges = {
       mutation,
     ),
 }[mode]();
+/**
+ * 範囲（「ファイル:始めの行-終わりの行」）のファイルが、型とコメントだけの TypeScript か。実行するものが無く、変異を作れない。
+ * 文字列の中のコメントの記号を取り違えても、その前にある式は残るので、実行するもののあるファイルを、型だけとはみなさない
+ */
+const isTypeOnly = (range) => {
+  const file = range.replace(/:\d+-\d+$/, "");
+  return file.endsWith(".ts") && !stripTypeScriptTypes(read(file)).replace(/\/\*[^]*?\*\/|\/\/.*|[\s;]/g, "");
+};
+// 型だけのファイルだけに当てると、範囲の書き間違いなどと同じ「1 つもない」の失敗（kit/node/mutate.mjs）になるので、先に除く（#288）。
+// --all は、いつもほかの対象と一緒に測るので、範囲を変えない
+const typeOnly = mode === "--all" ? [] : found.filter(isTypeOnly);
+const ranges = found.filter((range) => !typeOnly.includes(range));
+if (typeOnly.length) console.log("型だけのファイルなので、変異を当てません:", typeOnly.join(" "));
 if (!ranges.length) {
   console.log("変異の対象となる変更はありません");
   if (mode === "--all") reportStale(allowed);

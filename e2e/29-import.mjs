@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { openPage } from "./browser.mjs";
 import { fits, heading, PHONE, press, textOf } from "./facility.mjs";
-import { B, db, one } from "./harness.mjs";
+import { B, db, q } from "./harness.mjs";
 import { mails, step } from "./helpers.mjs";
 import {
   clear,
@@ -26,6 +26,8 @@ import {
 
 const browser = await chromium.launch();
 const { client, page, doing, sums, paste, choose, errors, confirm, run, asking } = await openImport(browser);
+/** この施設の、取り込みの回の数。同じ表に、ほかの施設の分も入る（1 週間分のイベントの複製も、1 回と数える） */
+const runCount = () => q(`SELECT 1 FROM "importRun" WHERE "tenantId" = 'torikomi'`).length;
 
 await step(
   "540 人の表を貼り付けると、500 行ずつ、裏では 100 行ずつ送って確かめ、直しが要る人をその場で直して、続きまで取り込める。お客さんにメールは送らない",
@@ -97,7 +99,7 @@ await step(
     assert.deepEqual(people[0], { name: "名簿 2", phone: "09000000002", email: null });
     assert.deepEqual(people.at(-1), { name: "名簿 541", phone: "09000000541", email: null });
     assert.ok(people.some(({ phone, email }) => phone === "" && email === "sugu@example.com"));
-    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 2, "500 行ごとに 1 回");
+    assert.equal(runCount(), 2, "500 行ごとに 1 回");
     assert.equal(mails().length, mark);
   },
 );
@@ -192,7 +194,7 @@ await step(
     }
     assert.equal(await page.locator("[data-next]").isVisible(), false);
     assert.equal(saved().length, 1019);
-    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 3);
+    assert.equal(runCount(), 3);
   },
 );
 
@@ -299,7 +301,7 @@ await step(
     await heading(page, DONE);
     assert.equal(await page.locator("[data-next]").isVisible(), false);
     assert.deepEqual(names(), ["名簿 2", "名簿 3", "名簿 624"]);
-    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 2);
+    assert.equal(runCount(), 2);
   },
 );
 

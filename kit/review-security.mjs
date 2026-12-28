@@ -109,13 +109,14 @@ function configsAt(primary, since) {
 }
 
 /**
- * 今の PR の依存のファイルのうち、since（合格した回のコミット）ではそうでなかったもの（既定ブランチが一覧に足したか、PR が後から
- * 変えた）。その回は、依存の観点で見ていない。比べられなければ全部
+ * 今の PR の依存のファイルのうち、since（合格した回のコミット）の後に、依存の観点で見ていない変更のあるもの: since ではそうでなかった
+ * もの（既定ブランチが一覧に足したか、PR が後から変えた。#245）と、手で変えたもの（#288）。比べられなければ全部
  */
 export function dependenciesSince(primary, since) {
+  const edits = handEdits(primary, since);
   const configs = configsAt(primary, since);
-  const before = configs ? dependenciesAt(primary, since, configs) : [];
-  return dependencies(primary).filter((file) => !before.includes(file));
+  const before = edits && configs ? dependenciesAt(primary, since, configs) : [];
+  return dependencies(primary).filter((file) => !before.includes(file) || edits.files.includes(file));
 }
 
 /**
