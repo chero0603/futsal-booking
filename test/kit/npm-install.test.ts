@@ -7,7 +7,7 @@ import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../../kit/config.ts";
 import { cleanInstall, type Npm } from "../../kit/npm.ts";
@@ -281,51 +281,85 @@ test("npm が 11.16.0 より古いか版を読めなければ、何も入れず�
   assert.match(cleanInstall(fakeNpm(null).npm) ?? "", /この npm（版を読めません）は/);
 });
 
-test("node_modules からパッケージのフォルダだけが消えていれば、入れ直す。欠けていなければ、入れ直さない", () => {
+const PATHS = ["node_modules/a", "node_modules/a/node_modules/b", "node_modules/@scope/c"];
+
+/**
+ * 本物の kit/npm-install.mjs を、偽の npm で動かす一時のプロジェクト。over は package-lock.json のパッケージ a の項目の差し替え、
+ * failing は失敗させる npm の手順。run は、動かした結果と、npm を動かした手順
+ */
+function withScript(
+  t: TestContext,
+  { over = {}, failing = "" }: { over?: Record<string, string>; failing?: string } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "kit-npm-install-"));
-  try {
-    const paths = ["node_modules/a", "node_modules/a/node_modules/b", "node_modules/@scope/c"];
-    const integrity = `sha512-${"a".repeat(86)}==`;
-    const locked = paths.map((path): [string, object] => {
-      const name = path.split("node_modules/").at(-1);
-      const file = `${name?.split("/").at(-1)}-${VERSION}.tgz`;
-      return [path, { version: VERSION, resolved: `https://registry.npmjs.org/${name}/-/${file}`, integrity }];
-    });
-    const packages = Object.fromEntries(locked);
-    writeFileSync(join(dir, "package.json"), "{}");
-    writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: { "": {}, ...packages } }));
-    const config: unknown = JSON.parse(readFileSync(new URL("../../kit.config.json", import.meta.url), "utf8"));
-    assert.ok(isRecord(config));
-    const dependencyFiles = ["package.json", "package-lock.json"];
-    writeFileSync(join(dir, "kit.config.json"), JSON.stringify({ ...config, dependencyFiles }));
-    // 偽の npm。npm ci のときだけ、本物と同じ所にフォルダと一覧を置く
-    const list = JSON.stringify({ packages });
-    const fake = `#!/bin/sh
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const integrity = `sha512-${"a".repeat(86)}==`;
+  const locked = PATHS.map((path): [string, object] => {
+    const name = path.split("node_modules/").at(-1);
+    const file = `${name?.split("/").at(-1)}-${VERSION}.tgz`;
+    const resolved = `https://registry.npmjs.org/${name}/-/${file}`;
+    return [path, { version: VERSION, resolved, integrity, ...(path === PATHS[0] ? over : {}) }];
+  });
+  const packages = Object.fromEntries(locked);
+  writeFileSync(join(dir, "package.json"), "{}");
+  writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: { "": {}, ...packages } }));
+  const config: unknown = JSON.parse(readFileSync(new URL("../../kit.config.json", import.meta.url), "utf8"));
+  assert.ok(isRecord(config));
+  const dependencyFiles = ["package.json", "package-lock.json"];
+  writeFileSync(join(dir, "kit.config.json"), JSON.stringify({ ...config, dependencyFiles }));
+  // 偽の npm。npm ci のときだけ、本物と同じ所にフォルダと一覧を置く
+  const list = JSON.stringify({ packages });
+  const fake = `#!/bin/sh
 echo "$1" >> calls
 case "$1" in
 --version) echo 11.21.3 ;;
-ci) mkdir -p ${paths.join(" ")} && echo '${list}' > node_modules/.package-lock.json ;;
+ci) mkdir -p ${PATHS.join(" ")} && echo '${list}' > node_modules/.package-lock.json ;;
 esac
+[ "$1" != "${failing}" ]
 `;
-    writeFileSync(join(dir, "npm"), fake, { mode: 0o755 });
-    // git のフックも設定するので、git のリポジトリにする
-    git(dir, "init", "-q");
-    const script = fileURLToPath(new URL("../../kit/npm-install.mjs", import.meta.url));
-    /** 動かして、npm ci で入れ直したかを返す */
-    const reinstalled = () => {
-      writeFileSync(join(dir, "calls"), "");
-      const PATH = `${dir}${delimiter}${env["PATH"] ?? ""}`;
-      const r = spawnSync(execPath, [script], { cwd: dir, env: { ...env, PATH }, encoding: "utf8" });
-      assert.equal(r.status, 0, r.stderr);
-      return readFileSync(join(dir, "calls"), "utf8").split("\n").includes("ci");
-    };
-    assert.deepEqual([reinstalled(), reinstalled()], [true, false]);
-    for (const path of paths) {
-      rmSync(join(dir, path), { recursive: true });
-      assert.deepEqual([reinstalled(), reinstalled()], [true, false], path);
-      assert.ok(existsSync(join(dir, path)));
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  writeFileSync(join(dir, "npm"), fake, { mode: 0o755 });
+  // git のフックも設定するので、git のリポジトリにする
+  git(dir, "init", "-q");
+  const script = fileURLToPath(new URL("../../kit/npm-install.mjs", import.meta.url));
+  const run = () => {
+    writeFileSync(join(dir, "calls"), "");
+    const PATH = `${dir}${delimiter}${env["PATH"] ?? ""}`;
+    const { status, stderr } = spawnSync(execPath, [script], { cwd: dir, env: { ...env, PATH }, encoding: "utf8" });
+    return { status, stderr, calls: readFileSync(join(dir, "calls"), "utf8").split("\n").filter(Boolean) };
+  };
+  return { dir, run };
+}
+
+test("node_modules からパッケージのフォルダだけが消えていれば、入れ直す。欠けていなければ、入れ直さない", (t) => {
+  const { dir, run } = withScript(t);
+  /** 動かして、npm ci で入れ直したかを返す */
+  const reinstalled = () => {
+    const { status, stderr, calls } = run();
+    assert.equal(status, 0, stderr);
+    return calls.includes("ci");
+  };
+  assert.deepEqual([reinstalled(), reinstalled()], [true, false]);
+  for (const path of PATHS) {
+    rmSync(join(dir, path), { recursive: true });
+    assert.deepEqual([reinstalled(), reinstalled()], [true, false], path);
+    assert.ok(existsSync(join(dir, path)));
+  }
+});
+
+test("package-lock.json に、レジストリの決まった形でないパッケージがあれば、npm を動かさずに、理由を出して 1 で終わる", (t) => {
+  const { dir, run } = withScript(t, { over: { resolved: "https://example.com/a-1.0.0.tgz" } });
+  const { status, stderr, calls } = run();
+  assert.deepEqual([status, calls], [1, []]);
+  assert.match(stderr, /package-lock\.json に、レジストリの決まった形でないパッケージがあります[^]*node_modules\/a/);
+  assert.ok(!existsSync(join(dir, "node_modules")));
+});
+
+test("署名の確かめが失敗したら、入れたことを控えず、スクリプトも動かさずに、1 で終わる。次も、控えが無いので、入れ直しからやり直す", (t) => {
+  const { dir, run } = withScript(t, { failing: "audit" });
+  for (const time of ["1 回目", "2 回目"]) {
+    const { status, stderr, calls } = run();
+    assert.deepEqual([status, calls], [1, ["--version", "ci", "audit"]], time);
+    assert.match(stderr, /npm audit signatures が失敗しました/, time);
+    assert.ok(!existsSync(join(dir, "node_modules/.verify-install.json")), time);
   }
 });
