@@ -43,8 +43,8 @@ export function spotOf(value: string, facilities: Facility[]): Spot | undefined 
 export const chosenSpots = async (c: C, facilities: Facility[]) =>
   (await chosenPlace(c)).areas.flatMap((value) => spotOf(value, facilities) ?? []);
 
-/** 画面の上に出す場所。reason は、何から決めたか */
-type Where = Pick<Spot, "name" | "from" | "facility"> & { reason: string };
+/** 画面の上に出す場所。reason は、何から決めたか。estimated は、接続元から推定しただけで、本人が決めたものではないとき */
+type Where = Pick<Spot, "name" | "from" | "facility"> & { reason: string; estimated?: true };
 const whereIn = ({ name, from, facility }: Omit<Spot, "value">, reason: string): Where => ({
   name: "cities" in from ? name : `${name}の近く`,
   reason,
@@ -72,9 +72,9 @@ function whereOf(c: C, here: Point | null, last: Spot | undefined, home: Spot | 
   if (last) return whereIn(last, "前に選んだ場所です。");
   if (home) return whereIn(home, "お住まいの地域です。");
   const estimated = estimatedPrefecture(c.req.raw.cf);
-  return estimated
-    ? whereIn({ name: estimated.name, from: estimated }, "いまの接続元から推定した都道府県です。")
-    : null;
+  if (!estimated) return null;
+  const where = whereIn({ name: estimated.name, from: estimated }, "いまの接続元から推定した都道府県です。");
+  return { ...where, estimated: true };
 }
 
 /** 画面に並べる施設。km は、距離を出すときだけ */

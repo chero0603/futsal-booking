@@ -3,6 +3,7 @@ import { decision as test } from "./decision.ts";
 import {
   canRemove,
   otherLoginsPhrase,
+  othersToKeep,
   recommendsOtherLogins,
   canUseEmailLogin,
   fullName,
@@ -60,6 +61,15 @@ test("最後のログイン方法は外せない", () => {
     false,
     "設定から外した Google は、残るログイン方法に数えない",
   );
+});
+
+test("外すときに残っていなければならないのは、使えるほかの提供元。メールのコードでログインできれば、残っていなくてよい", () => {
+  const lineOnly = member({ emailVerified: false });
+  assert.deepEqual(othersToKeep(appConfig(), lineOnly, "line"), ["google"]);
+  assert.deepEqual(othersToKeep(appConfig(), lineOnly, "google"), ["line"]);
+  const noGoogle = appConfig({ providers: { line: true, google: false } });
+  assert.deepEqual(othersToKeep(noGoogle, lineOnly, "line"), [], "止めている Google は、残る方法に数えない");
+  assert.equal(othersToKeep(appConfig(), member(), "line"), null);
 });
 
 test("ログイン方法がメールアドレスだけの会員にだけ、ほかのログイン方法の登録を勧める", () => {

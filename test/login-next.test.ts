@@ -95,7 +95,7 @@ test("コードを入れる画面を、ほかのタブで本人を確かめた�
   }
 });
 
-test("本人を確かめた直後に「戻る」を押すと、1 回で、アドレスを入れる画面まで戻る。もう一度、選んだ枠の画面には進まない", async (t) => {
+test("本人を確かめた直後に「戻る」を押すと、1 回で、アドレスを入れる画面まで戻る。「進む」なら、選んだ枠の画面に進み、また「戻る」で戻れる", async (t) => {
   const app = startApp(t);
   const tab = app.browser();
   await signIn(app, tab, "guest@example.jp", `?${NEXT}`);
@@ -103,18 +103,54 @@ test("本人を確かめた直後に「戻る」を押すと、1 回で、アド
   const page = await tab.get(`/login/email/code?${NEXT}`);
   assert.equal(page.location, null, "選んだ枠の画面へ進ませない");
   const link = /<a class="btn" href="([^"]+)">次へ進む/.exec(page.text)?.[1]?.replaceAll("&amp;", "&");
-  /** ブラウザでの、その画面のスクリプトの動き。type は、画面の開き方 */
-  const moves = (type: string) => {
+  const source = readFileSync(new URL("../src/client/confirmed.client.js", import.meta.url), "utf8");
+  /** ブラウザの、履歴の中のこの画面。印（state）は、読み直しても残る */
+  const entry = () => {
     const done: string[] = [];
-    runInNewContext(readFileSync(new URL("../src/client/confirmed.client.js", import.meta.url), "utf8"), {
-      performance: { getEntriesByType: () => [{ type }] },
-      history: { back: () => done.push("前の画面") },
-      location: { replace: (to: string) => done.push(to) },
-      document: { querySelector: () => ({ href: link }) },
-    });
-    return done;
+    const history: { state: unknown; [name: string]: unknown } = {
+      state: null,
+      replaceState: (state: unknown) => {
+        history.state = state;
+      },
+      back: () => done.push("前の画面"),
+      forward: () => done.push("次の画面"),
+    };
+    let show: (event: { persisted: boolean }) => void = () => {};
+    return {
+      done,
+      /** 画面を読み込む。type は、開き方。スクリプトの後に、ブラウザが画面を出す */
+      load: (type: string) => {
+        runInNewContext(source, {
+          performance: { getEntriesByType: () => [{ type }] },
+          history,
+          location: { replace: (to: string) => done.push(to) },
+          document: { querySelector: () => ({ href: link }) },
+          addEventListener: (name: string, listener: typeof show) => {
+            assert.equal(name, "pageshow");
+            show = listener;
+          },
+        });
+        show({ persisted: false });
+      },
+      /** 読み込まずに、前に開いた画面をそのまま出す（bfcache） */
+      restore: () => show({ persisted: true }),
+    };
   };
-  assert.deepEqual([moves("back_forward"), moves("navigate"), moves("reload")], [["前の画面"], [BOOK], [BOOK]]);
+  for (const type of ["navigate", "reload"]) {
+    const { done, load } = entry();
+    load(type);
+    assert.deepEqual(done, [BOOK], type);
+  }
+  // 「戻る」「進む」「戻る」の順。どちらで来たかを、ブラウザは教えない
+  const ways = ["前の画面", "次の画面", "前の画面"];
+  const loaded = entry();
+  for (const _ of ways) loaded.load("back_forward");
+  assert.deepEqual(loaded.done, ways);
+  const kept = entry();
+  kept.load("back_forward");
+  kept.restore();
+  kept.restore();
+  assert.deepEqual(kept.done, ways, "ブラウザが、画面を残していたとき");
 });
 
 test("本人を確かめた後に、別のアドレスにコードを送り、入れないまま 10 分を過ぎたら、ログイン画面からやり直す。前のアドレスのままは進まない", async (t) => {

@@ -77,12 +77,15 @@ export async function registerPasskey(tab: Tab, key: Key, side: Side = "") {
     return (await tab.json(`${api}/verify-registration`, { response: key.register(options) })).status;
   });
 }
-/** パスキーでログインしたときの、応答の状態 */
-export async function passkeySignIn(tab: Tab, key: Key, side: Side = "") {
+/** パスキーでログインしたときの応答 */
+export async function answerToPasskey(tab: Tab, key: Key, side: Side = "") {
   const api = `${side}/api/auth/passkey`;
   const options: unknown = JSON.parse((await tab.get(`${api}/generate-authenticate-options`)).text);
-  return (await tab.json(`${api}/verify-authentication`, { response: key.authenticate(options) })).status;
+  return tab.json(`${api}/verify-authentication`, { response: key.authenticate(options) });
 }
+/** パスキーでログインしたときの、応答の状態 */
+export const passkeySignIn = async (...args: Parameters<typeof answerToPasskey>) =>
+  (await answerToPasskey(...args)).status;
 
 /** 1 つのパスキーを持つ認証器。origin は、開いている画面のオリジン */
 export function authenticator(origin = ORIGIN) {

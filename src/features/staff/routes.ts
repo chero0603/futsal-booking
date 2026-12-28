@@ -9,7 +9,7 @@ import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import type { FieldError } from "../../http/fields.ts";
 import { checkForm, line } from "../../http/forms.ts";
-import { isRefused, reopen, switchedStaffNotice } from "../../http/opened-by.ts";
+import { switchedStaffNotice } from "../../http/opened-by.ts";
 import { doneNotice, render } from "../../http/render.ts";
 import { requireStaff, staffReturnPath, staffSession } from "../../http/staff.ts";
 import type { CodeRequest } from "../../http/views/pages.ts";
@@ -110,6 +110,10 @@ staff.get("/staff/account", async (c) => {
   return s instanceof Response ? s : accountPage(c, s);
 });
 
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき
+for (const path of ["/staff/name", "/staff/invitations/:id/accept"])
+  staff.get(path, (c) => c.redirect("/staff/account"));
+
 staff.post("/staff/name", async (c) => {
   const s = await requireStaff(c, { next: "/staff/account", own: true });
   if (s instanceof Response) return s;
@@ -143,7 +147,6 @@ staff.post("/staff/invitations/:id/accept", async (c) => {
 });
 
 staff.get("/staff/passkey", async (c) => {
-  if (isRefused(c) && (await staffSession(c))) return reopen(c, "/staff/passkey");
   const s = await requireStaff(c, { fresh: true, next: "/staff/passkey" });
   if (s instanceof Response) return s;
   const { id, email } = s.user;

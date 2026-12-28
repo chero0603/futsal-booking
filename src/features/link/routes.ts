@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { isLeft } from "../../domain/line-permission.ts";
 import { memberChangedMail } from "../../domain/mail.ts";
-import { canRemove, canUseEmailLogin, isGmail, providerSchema } from "../../domain/member.ts";
+import { canRemove, canUseEmailLogin, isGmail, othersToKeep, providerSchema } from "../../domain/member.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { recordOwnAction } from "../../http/actor.ts";
 import { redirectUrl, redirectWithCookies } from "../../http/auth-response.ts";
@@ -16,7 +16,7 @@ import {
   revokeAction,
   revokeFailure,
 } from "../../http/line-permission.ts";
-import { isOtherMember, isRefused, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
+import { isOtherMember, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
 import { confirmBody } from "../../http/views/pages.ts";
@@ -85,7 +85,6 @@ const permissionOf = async (c: C, provider: keyof typeof PROVIDER_NAME, userId: 
 
 link.get("/unlink/:provider{line|google}", async (c) => {
   const provider = providerSchema.parse(c.req.param("provider"));
-  if (isRefused(c)) return reopen(c, `/unlink/${provider}`);
   const s = await requireFresh(
     c,
     provider === "line" ? returnTo(c, "/unlink/line") : "/unlink/google",
@@ -128,9 +127,13 @@ link.post("/unlink/:provider{line|google}", async (c) => {
   const mail = canUseEmailLogin(config, s.user)
     ? memberChangedMail(config, s.user.email, formatJst(now), "ログイン方法")
     : null;
-  // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る
-  if (!(await accounts.unlink(s.user.id, provider, mail, now)))
-    return c.redirect(isLeft((await sentValues(c))["line"]) ? "/mypage?done=unlinked-line" : "/mypage");
+  if (!(await accounts.unlink(s.user.id, provider, othersToKeep(config, s.user, provider), mail, now))) {
+    // 続けて 2 回押すと、先の要求が外していることがある。画面に出るのは後の応答だけなので、LINE に許可が残ることは、画面からも送る。まだ残って
+    // いれば、ほかのログイン方法の解除が先に済み、これが最後の 1 つになったので、外していない（解除したとは知らせない）
+    const isLinked = (await accounts.list(s.user.id)).some(({ providerId }) => providerId === provider);
+    const isLineLeft = !isLinked && isLeft((await sentValues(c))["line"]);
+    return c.redirect(isLineLeft ? "/mypage?done=unlinked-line" : "/mypage");
+  }
   c.var.sendQueuedMails();
   await recordOwnAction(c, `account.unlink_${provider}`, s.user.id);
   forgetRevoked(c);

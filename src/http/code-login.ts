@@ -9,7 +9,7 @@ import type { AppEnv, C, Services } from "./context.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, pageError } from "./fields.ts";
 import { emailLoginForm, otpForm, readForm } from "./forms.ts";
 import { codePage, codePath } from "./pages.ts";
-import { PASSKEY_API } from "./passkey-api.ts";
+import { PASSKEY_API, passkeyResponse } from "./passkey-api.ts";
 import { render } from "./render.ts";
 import { NOTICE_OTP_TYPE, sendCodeTo } from "./send-code.ts";
 import type { Html } from "./views/layout.ts";
@@ -112,6 +112,9 @@ export function codeLogin(o: CodeLogin) {
     return email ? loginCodePage(c, email) : c.redirect(linkTo(c, ""));
   });
 
+  // 結果を出した画面（アドレスは送り先のまま）を開き直したとき。コードは送らず、使えるアドレスかどうかで行き先を変えない
+  for (const path of ["/resend", "/verify"]) routes.get(login + path, (c) => c.redirect(linkTo(c, "/code")));
+
   routes.post(`${login}/resend`, async (c) => {
     const email = await cookieEmail(c, cookie);
     if (!email) return c.redirect(linkTo(c, ""));
@@ -134,7 +137,9 @@ export function codeLogin(o: CodeLogin) {
   });
 
   // 開けるのは、パスキーの登録とログインに使う API だけ。ほかの Better Auth の API は、画面の処理からだけ呼ぶ
-  routes.on(["GET", "POST"], `/${o.role}${PASSKEY_API}`, (c) => o.auth(c).handler(c.req.raw));
+  routes.on(["GET", "POST"], `/${o.role}${PASSKEY_API}`, async (c) =>
+    passkeyResponse(c, await o.auth(c).handler(c.req.raw)),
+  );
 
   routes.post(`/${o.role}/logout`, async (c) => {
     const res = await o.auth(c).api.signOut({ headers: c.req.raw.headers, asResponse: true });

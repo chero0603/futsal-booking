@@ -362,7 +362,7 @@ test("10 分ルール: 10 分を過ぎた重要な操作は、続きを Cookie �
     t.mock.timers.reset();
     const { app, tab, res } = await askedAgain(t, path);
     const cookie = res.headers.getSetCookie().find((c) => c.startsWith("reauth_intent=")) ?? "";
-    assert.match(cookie, /; Max-Age=600; Path=\/; HttpOnly; SameSite=Lax$/);
+    assert.match(cookie, /; Max-Age=5184000; Path=\/; HttpOnly; SameSite=Lax$/);
     assert.equal((await tab.get("/reauth")).status, 200);
     await tab.post("/reauth/email");
     assert.equal((await tab.post("/reauth/email/verify", { otp: lastCode(app) })).location, "/reauth/done");
@@ -943,6 +943,54 @@ test("フォームの送信は、BASE_URL の Origin からだけ受け付ける
   const app = startApp(t);
   assert.equal((await app.browser("http://127.0.0.1:8787").post("/login/email", { email: TARO })).status, 403);
   assert.equal((await app.browser().post("/login/email", { email: TARO })).location, "/login/email/code");
+});
+
+/** 自前の上限と文を持つ送り先（画像 10MB・名簿 20MB）。大きすぎても、欄のそばに理由を出す */
+const OWN_LIMITS = [
+  "/signup",
+  "/mypage/public-profile",
+  "/staff/t/:id/import/customers",
+  "/staff/t/:id/import/bookings",
+  "/staff/t/:id/import/closures",
+];
+test("10MB を超える送信は、どの送り先でも、だれが送っても、D1 を読む前に 413 で断る。自前の上限のある送り先だけは、その文を出す", async (t) => {
+  const { app, tab } = await signedIn(t);
+  let queries = 0;
+  app.hook.before = () => {
+    queries++;
+  };
+  const paths = [...new Set((await codeRoutes()).flatMap(({ method, path }) => (method === "POST" ? [path] : [])))];
+  assert.ok(paths.length > 60 && OWN_LIMITS.every((path) => paths.includes(path)), paths.join());
+  const send = async (path: string, who: Tab, bytes: number) => {
+    queries = 0;
+    who.headers.set("content-length", String(bytes));
+    const { status, text } = await who.post(path.replaceAll(/:\w+\{(\w+)[^}]*\}/g, "$1").replaceAll(/:\w+/g, "none"), {
+      member: "u1",
+    });
+    return { status, text, queries };
+  };
+  for (const who of [tab, app.browser()])
+    for (const path of paths) {
+      const over = await send(path, who, 10 * 1024 * 1024 + 1);
+      if (OWN_LIMITS.includes(path)) assert.notEqual(over.status, 413, path);
+      else {
+        assert.deepEqual([over.status, over.queries], [413, 0], path);
+        assert.match(over.text, /<h1>受け付けられませんでした<\/h1>/);
+      }
+      assert.notEqual((await send(path, who, 10 * 1024 * 1024)).status, 413, path);
+    }
+});
+
+test("長さを名乗らない送信も、10MB を超えた所で断る", async (t) => {
+  const { app, tab } = await signedIn(t);
+  let queries = 0;
+  app.hook.before = () => {
+    queries++;
+  };
+  for (const who of [tab, app.browser()]) {
+    const over = await who.post("/login/email", { email: "x".repeat(15_000_000) });
+    assert.deepEqual([over.status, queries], [413, 0]);
+  }
 });
 
 test("Turnstile には、Cloudflare が付けた送り元の IP アドレスを添えて問い合わせる", async (t) => {

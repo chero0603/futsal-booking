@@ -28,12 +28,14 @@ import {
   signIn,
   signInWith,
   startAt,
+  type Tab,
   TARO,
   wrongCode,
 } from "./flows.ts";
 import { T0, until } from "./helpers.ts";
 import { addCourts } from "./ledger.ts";
 import { forReview, REVIEW, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
+import { authenticator, type Key, passkeySignIn, registerPasskey } from "./webauthn.ts";
 
 const BAD_EMAIL = "メールアドレスは、taro@example.com のような形で入力してください。";
 const WRONG = "コードが違います。もう一度入力してください。";
@@ -935,6 +937,70 @@ test("メールのコードでの本人確認: 誤りは欄に出し、済んだ
   assert.equal(after.length, 1);
   assert.notDeepEqual(after, before);
   assert.equal(tab.cookies.has("reauth_intent"), false);
+});
+
+/** 続きの操作の Cookie を、ブラウザが残す時間（ミリ秒）。test/app.ts のブラウザは、時間では Cookie を捨てない */
+const keptFor = ({ headers }: { headers: Headers }) =>
+  Number(/^reauth_intent=.*; Max-Age=(\d+)/m.exec(headers.getSetCookie().join("\n"))?.[1]) * 1000;
+/** 会員 u1（LINE は line-1、パスキーは key）の、ほかのサイトか認証器での本人確認 */
+const CONFIRMS: Record<string, (t: TestContext, tab: Tab, key: Key) => Promise<unknown>> = {
+  LINE: async (t, tab) => {
+    answerAs(t, { sub: "line-1", name: "太郎" });
+    const { location } = await comeBack(tab, "line", (await tab.post("/reauth/line")).location);
+    assert.equal(location, "/reauth/done");
+  },
+  パスキー: async (_t, tab, key) => assert.equal(await passkeySignIn(tab, key), 200),
+};
+for (const [way, confirm] of Object.entries(CONFIRMS)) {
+  test(`本人確認: ${way}で確かめた後、終わりの画面を開かずに 11 分たっても、次に開いた画面で、ログインは 1 つになり、通知の設定も移る。続きの操作は使えない`, async (t) => {
+    const { app, tab } = await signedIn(t);
+    addAccount(app, "line");
+    const key = authenticator();
+    assert.equal(await registerPasskey(tab, key), 200);
+    const [[previous] = []] = rows(app, "session", "id");
+    app.db
+      .prepare('INSERT INTO "pushDevice" ("sessionId", "token") VALUES (?, ?)')
+      .run(String(previous), "ExponentPushToken[phone]");
+    t.mock.timers.setTime(T0 + 10 * MINUTE);
+    const asked = await tab.get(EDIT);
+    assert.equal(asked.location, "/reauth");
+    await confirm(t, tab, key);
+    assert.equal(rows(app, "session").length, 2);
+
+    t.mock.timers.tick(11 * MINUTE);
+    if (keptFor(asked) <= 11 * MINUTE) tab.cookies.delete("reauth_intent");
+    assert.equal((await tab.get("/mypage")).status, 200);
+    const sessions = rows(app, "session", "id").flat();
+    assert.equal(sessions.length, 1);
+    assert.notEqual(sessions[0], previous);
+    assert.deepEqual(rows(app, "pushDevice", "sessionId", "token"), [[sessions[0], "ExponentPushToken[phone]"]]);
+    for (const path of ["/reauth", "/reauth/done"]) assert.equal((await tab.get(path)).location, "/mypage", path);
+  });
+}
+
+test("本人確認をやめたまま使い続けても、同じ端末で別の会員がログインしても、ほかの端末のログインは消えない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addOther(app);
+  const elsewhere = app.browser();
+  await signIn(app, elsewhere);
+  await app.settle();
+  t.mock.timers.setTime(T0 + 10 * MINUTE);
+  assert.equal((await tab.get(EDIT)).location, "/reauth");
+  const sessions = () => rows(app, "session", "id", "userId");
+  const before = sessions();
+  assert.equal(before.length, 2);
+  for (let days = 0; days < 3; days++) {
+    t.mock.timers.tick(24 * 60 * MINUTE);
+    assert.equal((await tab.get("/mypage")).status, 200);
+    assert.deepEqual(sessions(), before);
+  }
+  await signIn(app, tab, "jiro@example.jp");
+  assert.equal((await tab.get("/mypage")).status, 200);
+  assert.equal((await elsewhere.get("/mypage")).status, 200);
+  assert.deepEqual(
+    sessions().map(([, userId]) => userId),
+    ["u1", "u2"],
+  );
 });
 
 test("本人確認のメールを送れなければ、時間をおいてもらう", async (t) => {

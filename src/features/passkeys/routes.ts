@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { deviceLabel } from "../../domain/ua.ts";
 import type { AppEnv } from "../../http/context.ts";
-import { isRefused, reopen, switchedNotice, whose } from "../../http/opened-by.ts";
+import { switchedNotice, whose } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
 import { confirmBody } from "../../http/views/pages.ts";
@@ -11,7 +11,6 @@ import { passkeyAddBody } from "./views.ts";
 export const passkeys = new Hono<AppEnv>();
 
 passkeys.get("/passkeys/add", async (c) => {
-  if (isRefused(c)) return reopen(c, "/passkeys/add");
   const s = await requireFresh(c, "/passkeys/add", "顔・指紋でのログインの登録");
   if (s instanceof Response) return s;
   const body = passkeyAddBody({

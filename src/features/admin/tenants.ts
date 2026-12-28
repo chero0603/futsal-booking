@@ -94,6 +94,13 @@ tenants.get(`${TENANTS}/:id`, async (c) => {
   return s instanceof Response ? s : tenantPage(c, id);
 });
 
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき
+tenants.get(`${TENANTS}/:id/invite`, async (c) => {
+  const page = `${TENANTS}/${c.req.param("id")}`;
+  const s = await guard(c, page);
+  return s instanceof Response ? s : c.redirect(page);
+});
+
 tenants.post(`${TENANTS}/:id/invite`, async (c) => {
   const id = c.req.param("id");
   const s = await guard(c, `${TENANTS}/${id}`);

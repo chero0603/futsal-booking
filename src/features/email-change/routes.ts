@@ -96,6 +96,10 @@ emailChange.get("/email/change/code", async (c) => {
   return emailChangeCode(c, s, email);
 });
 
+// 結果を出した画面（アドレスは送り先のまま）を開き直したとき。コードは送らない
+for (const path of ["/email/change/resend", "/email/change/verify"])
+  emailChange.get(path, (c) => c.redirect("/email/change/code"));
+
 emailChange.post("/email/change/resend", async (c) => {
   if (await isOtherMember(c)) return reopen(c, CHANGE);
   const s = await requireFresh(c, CHANGE, PURPOSE);
