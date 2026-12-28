@@ -92,9 +92,9 @@ ${groupField({
   )}</div>`,
 })}`;
 const nameFields = (v: Filled & ContentChoices) => html`
-${lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: MAX_NAME })}
+${lineField({ ...valueOf(v, "name"), label: "名前", required: true, hint: `${MAX_NAME}文字まで。` })}
 ${signFields(v)}
-${areaField({ ...valueOf(v, "about"), label: "説明", hint: "対象や持ち物など。お客さんに見えます。", maxlength: MAX_ABOUT })}`;
+${areaField({ ...valueOf(v, "about"), label: "説明", hint: `対象や持ち物など。お客さんに見えます。${MAX_ABOUT}文字まで。` })}`;
 
 /** 人数かチームの数を入れる欄 */
 const COUNT = { inputmode: "numeric", maxlength: String(MAX_COUNT).length } as const;

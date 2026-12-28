@@ -47,7 +47,6 @@ const nameField = ({ value, errors }: AccountName) =>
     errors,
     required: true,
     autocomplete: "name",
-    maxlength: MAX_NAME,
   });
 
 const SAVE_NAME = html`<button type="submit" formaction="/staff/name" class="btn btn-plain">名前を保存する</button>`;
