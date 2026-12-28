@@ -251,14 +251,14 @@ async function hideAt(on, path, n) {
   });
 }
 /**
- * コートが無くなって止まった画面。残った行（1 行目は見出し）が rest で、コートを出すまでは、押しても進まない。取り込んでいる途中（isRun）なら、
- * 直したところが戻っていることも知らせる
+ * コートが無くなって止まった画面。残った行（1 行目は見出し）が rest で、コートを出すまでは、押しても進まない。直す欄のある画面から送った
+ * （hasFixes）なら、直したところが戻っていることも知らせる
  */
-async function stopped(on, path, rest, isRun = true) {
+async function stopped(on, path, rest, hasFixes = true) {
   const kept = on.page.locator("[data-kept]");
   await kept.waitFor();
   const isTold = () => on.page.locator("[data-fixed]").isVisible();
-  assert.equal(await isTold(), isRun);
+  assert.equal(await isTold(), hasFixes);
   assert.match(
     await textOf(on.page.locator("main .alert.error:visible")),
     /^使えるコート(か料金)?が無くなったので、取り込みを止めました。先に、コート(と料金)?を足してください。$/,
@@ -268,7 +268,7 @@ async function stopped(on, path, rest, isRun = true) {
   await press(on.page, "次へ");
   await on.page.waitForFunction(() => !document.querySelector("form").inert);
   await kept.waitFor();
-  assert.deepEqual([await on.page.inputValue("#text"), await isTold()], [rest.join(""), isRun]);
+  assert.deepEqual([await on.page.inputValue("#text"), await isTold()], [rest.join(""), hasFixes]);
   hideCourts(0);
 }
 const DAYS = Array.from({ length: 60 }, (_, i) => addDays(dateOf(new Date()), i + 2));
@@ -339,6 +339,19 @@ await step(
     await heading(on.page, DONE);
     assert.deepEqual([all(), booked()], [499, 499]);
     assert.equal(q(`SELECT 1 FROM "booking" WHERE "tenantId" = 'torikomi' AND "memo" = '直した'`).length, 1);
+
+    // 直した内容を、もう一度確かめるときも同じ
+    await start();
+    await on.page.fill("[id='120-memo']", "直した");
+    await hideAt(on, path, 1);
+    await press(on.page, "直した内容で、もう一度確かめる");
+    await stopped(on, path, [HEAD, ...lines]);
+    await on.page.goBack();
+    await heading(on.page, CONFIRM);
+    await press(on.page, "直した内容で、もう一度確かめる");
+    await on.page.locator("[id='120-memo']").waitFor({ state: "detached" });
+    const { total, fresh, bad } = await on.sums();
+    assert.deepEqual({ total, fresh, bad }, { total: 500, fresh: 499, bad: 1 });
 
     // 次の 500 行の 2 つめの分（552 行目から）。はじめの 500 行で入れずに進んだ行は、残らない
     await start();
