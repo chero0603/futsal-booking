@@ -786,6 +786,29 @@ test("入口: 月曜の 7 時を過ぎると、1 分ごとの処理が、週の�
   assert.equal(errors.mock.callCount(), 1);
 });
 
+test("入口: 月曜の 23 時 59 分にはじめて動いても、週のまとめは、ほかのメールの後に、その回で届く。日付が変わってからは、何も出ない", async (t) => {
+  const { app } = await opened(t, "owner");
+  await weeklyMailStore(app.bindings.DB).start("t1", "s1", NOW);
+  const cron = async (date: string, minute: number) => {
+    const now = timeOf(date, minute).getTime();
+    t.mock.timers.setTime(now);
+    await runCron(app, MAILING, now);
+  };
+  t.mock.timers.setTime(timeOf("2026-12-28", h(23, 58)).getTime());
+  await mailOutboxStore(app.bindings.DB).enqueue({ to: TARO, subject: "予約の確認", text: "" }, new Date());
+  const before = app.mails().length;
+  const subjects = () =>
+    app
+      .mails()
+      .slice(before)
+      .map(({ subject }) => subject);
+  await cron("2026-12-28", h(23, 59));
+  const both = ["予約の確認", "【テスト会員】うみの週のまとめ（12月21日〜12月27日）"];
+  assert.deepEqual(subjects(), both);
+  for (const minute of [0, 1, h(7), h(7, 1)]) await cron("2026-12-29", minute);
+  assert.deepEqual(subjects(), both);
+});
+
 test("入口: 100 人が申し込んだイベントを中止すると、10 分以内に、全員に知らせが届く", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab, { capacity: "100" });

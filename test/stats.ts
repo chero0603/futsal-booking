@@ -190,8 +190,14 @@ export function weeklyDb(timers: Pick<MockTimers, "setTime">) {
     timers.setTime(now.getTime());
     return now;
   };
-  const enqueue = (now: Date) => enqueueWeeklyMails(binding, appConfig(), now);
-  const deliver = (reminders = true) => dispatch(binding, mailOnly(send), quiet, { limit: 15, reminders });
+  let failures = 0;
+  const deliver = (reminders = true, limit = 15) => dispatch(binding, mailOnly(send), quiet, { limit, reminders });
+  const enqueue = (now: Date, rest = 15) =>
+    enqueueWeeklyMails(binding, appConfig(), now, {
+      rest,
+      send: (limit) => deliver(true, limit),
+      failed: () => failures++,
+    });
   return {
     ...facility,
     seed,
@@ -201,11 +207,12 @@ export function weeklyDb(timers: Pick<MockTimers, "setTime">) {
     at,
     enqueue,
     deliver,
+    /** 数えられずに、次の施設へ進んだ数 */
+    failures: () => failures,
     /** 月曜（date を渡せばその日）の hour 時 minute 分の、1 分ごとの処理 */
     async cron(hour: number, minute = 0, date = SENT_ON) {
       const now = at(hour, minute, date);
-      await deliver();
-      await enqueue(now);
+      await enqueue(now, await deliver());
     },
     /** スタッフ userId を、施設に所属させる。所属の ID を返す */
     staff(userId: string, tenantId = "t1", role = "owner") {

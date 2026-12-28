@@ -67,12 +67,15 @@ export function preparedNotices(db: D1Database, sendQueuedMails: () => void) {
 }
 export type Notices = ReturnType<typeof preparedNotices>;
 
-/** 送信待ちのメールを送る。失敗は記録するだけで、呼んだ側には伝えない */
+/**
+ * 送信待ちのメールを送り、同じ回に、まだ送れる数を返す。失敗は記録するだけで、呼んだ側には伝えない（続けて送らないように、0 を返す）
+ */
 export async function dispatch(db: D1Database, sender: Sender, log: Logger, run = AFTER_REQUEST) {
   try {
-    await sendPendingMails(db, sender, log, run);
+    return await sendPendingMails(db, sender, log, run);
   } catch {
     log.emit({ event: "notification.dispatch_failed" });
+    return 0;
   }
 }
 
@@ -123,7 +126,7 @@ async function notify(db: D1Database, send: Sender["push"], { message }: Claimed
  * こともすぐに記録する（記録の前に処理が落ちると、メールが 2 通になるため）。通知をためずに並べて送ると、返事を待つ接続は 6 本までなので、
  * メールも待たされる（https://developers.cloudflare.com/workers/platform/limits/#simultaneous-open-connections）。
  * 送り先から返事が来なければ、残りは次の処理に回す。つながらないだけのときに、続けて送ろうとして、送り直さないお知らせをまとめて失わない
- * ようにするため
+ * ようにするため。返すのは、同じ回に、まだ送れる数
  */
 async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { limit, reminders }: Run) {
   const gone: string[] = [];
@@ -144,11 +147,12 @@ async function sendPendingMails(db: D1Database, sender: Sender, log: Logger, { l
       const now = new Date();
       const lockedUntil = new Date(now.getTime() + LEASE_MS);
       const message = await mailOutboxStore(db).claimNext(now, lockedUntil, reminders);
-      if (!message) return;
+      if (!message) return limit - count;
       const claimed = { message, now, lockedUntil };
       notices = notices.then(() => tell(claimed));
-      if (!(await deliver(db, sender.mail, claimed, log))) return;
+      if (!(await deliver(db, sender.mail, claimed, log))) return 0;
     }
+    return 0;
   } finally {
     await notices;
     if (gone.length) await pushDeviceStore(db).forget(gone);

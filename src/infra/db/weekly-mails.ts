@@ -45,17 +45,14 @@ export const weeklyMailStore = (db: D1Database) => ({
   },
 });
 
-/** 数え始めてから、落ちたとみなして、もう一度数えるまで */
-const RETRY_MS = 60 * 60_000;
-
 /** 1 分ごとの処理だけが使う、すべての施設の分の読み書き */
 export const weeklyMailQueue = (db: D1Database) => ({
   /**
-   * 月曜 monday の分がまだの施設を 1 つ、数え始めたことにして、その ID を返す。無ければ null。選ぶのと印を付けるのが 1 つの文なので、処理が
-   * 重なっても、同じ施設は取らない。長く待っている施設を先にする（落ち続ける施設があっても、ほかを待たせない）。CROSS JOIN は、受け取る
-   * 人のいる施設だけを引かせるため
+   * 月曜 monday の分がまだの施設を 1 つ、数え始めたことにして、その ID を返す。無ければ null。triedBefore より後に数え始めた施設は、まだ
+   * 数えている途中とみなして取らない。選ぶのと印を付けるのが 1 つの文なので、処理が重なっても、同じ施設は取らない。長く待っている施設を
+   * 先にする（落ち続ける施設があっても、ほかを待たせない）。CROSS JOIN は、受け取る人のいる施設だけを引かせるため
    */
-  claim: async (monday: string, now: Date) => {
+  claim: async (monday: string, now: Date, triedBefore: Date) => {
     const found = await one(
       db
         .prepare(
@@ -70,7 +67,7 @@ export const weeklyMailQueue = (db: D1Database) => ({
            )
            RETURNING (SELECT "organizationId" FROM "tenantMember" WHERE "id" = "memberId") AS "tenantId"`,
         )
-        .bind(monday, now.toISOString(), new Date(now.getTime() - RETRY_MS).toISOString()),
+        .bind(monday, now.toISOString(), triedBefore.toISOString()),
       z.object({ tenantId: z.string() }),
     );
     return found?.tenantId ?? null;

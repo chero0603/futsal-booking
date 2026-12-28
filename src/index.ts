@@ -51,12 +51,13 @@ export default {
       const { config, secrets } = bindings;
       const now = new Date(controller.scheduledTime);
       const failed = () => log.emit({ event: "notification.enqueue_failed" });
+      const send = (limit: number) => dispatch(env.DB, senderOf(config, secrets), log, { ...EVERY_MINUTE, limit });
       // お知らせを入れられなくても、ほかのメールは送る。週のまとめは、数えるのが重く、途中で止められることがあるので、送り終えてから入れる
       ctx.waitUntil(
         enqueueReminders(env.DB, config, now)
           .catch(failed)
-          .then(() => dispatch(env.DB, senderOf(config, secrets), log, EVERY_MINUTE))
-          .then(() => enqueueWeeklyMails(env.DB, config, now))
+          .then(() => send(EVERY_MINUTE.limit))
+          .then((rest) => enqueueWeeklyMails(env.DB, config, now, { rest, send, failed }))
           .catch(failed),
       );
     }
