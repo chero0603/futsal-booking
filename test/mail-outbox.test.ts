@@ -111,14 +111,21 @@ test("画面の操作の後の処理は、お知らせを送らない（応答�
   assert.deepEqual(o.sent.slice(12), times(5));
 });
 
-/** 100 人が申し込んだイベントを、中止したところ */
-async function canceled() {
+/** 100 人が申し込んだイベントを、中止したところ。messages は、その直前に、全員へ続けて送った連絡の数 */
+async function canceled(messages = 0) {
   const o = await piled(0);
   const id =
     (await o.events.add("t1", event({ capacity: 100 }), STAFF, timeOf("2026-12-18", 0))) ??
     assert.fail("イベントができない");
   for (let i = 0; i < 100; i++) fill(o.db, id, 1);
   o.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
+  for (let i = 1; i <= messages; i++) {
+    const since = timeOf("2026-12-24", 0);
+    const mark = (await o.eventMessages.mark("t1", id, since)) ?? assert.fail();
+    const message = { ...mark, id: `m${i}`, people: 100, notice: mail("連絡"), since };
+    assert.equal(await o.eventMessages.send("t1", { id, version: 1 }, message, log(), at(0)), true);
+    await o.deliver(false, 0);
+  }
   await o.events.cancel(
     "t1",
     { id, version: 1, decidedAt: at(0) },
@@ -138,6 +145,19 @@ test("イベントの中止の後の送信が、途中で止められても（�
   });
   o.mailer.after = async () => {};
   for (let minute = 1; minute <= 10; minute++) await o.deliver(true, minute);
+  assert.deepEqual(o.db.prepare('SELECT "to" FROM "mailOutbox"').all(), []);
+});
+
+test("全員への連絡を 3 回送った直後に中止しても、中止の知らせが先に出て、10 分以内に、100 人の全員に届く。連絡も、その後に、1 通も欠けずに届く", async () => {
+  const o = await canceled(3);
+  const isCanceled = (subject: string) => subject === "中止";
+  assert.equal(o.sent.length, 30, "連絡を送った操作の後に、10 通ずつ出ている");
+  await o.deliver(false, 0);
+  for (let minute = 1; minute <= 10; minute++) await o.deliver(true, minute);
+  assert.equal(o.sent.filter(isCanceled).length, 100);
+  assert.deepEqual(o.sent.slice(30, 130), times(100, "中止"));
+  for (let minute = 11; minute <= 24; minute++) await o.deliver(true, minute);
+  assert.deepEqual(o.sent.slice(130), times(270, "（中止になる前の連絡）連絡"));
   assert.deepEqual(o.db.prepare('SELECT "to" FROM "mailOutbox"').all(), []);
 });
 
@@ -204,6 +224,7 @@ test("同じイベントから送れるのは、日本時間の 1 日に 3 回�
   assert.equal(await send("m5", new Date(timeOf("2026-12-25", 0).getTime() - 1)), false, "その日の終わり");
   assert.equal(o.waiting(), 2 * 4);
   assert.equal(await send("m5", timeOf("2026-12-25", 0)), true);
+  assert.equal(await midnight.send(), false, "今日の回数が同じでも、見た後にほかの人が送っていれば、送らない");
 });
 
 test("イベントの連絡がたまっていても、後から入った予約の確認は、先に出る。前の日のお知らせよりは、連絡が先に出る", async () => {

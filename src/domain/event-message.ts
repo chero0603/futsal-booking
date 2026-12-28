@@ -43,10 +43,13 @@ export function audienceOf(entries: Entry[]) {
 }
 
 /**
- * 確かめる画面で見せたものの印。申し込んでいる人（src/infra/db/events.ts の ENTRANTS）か、今日送った回数か、送る文のどれかが変われば、変わる
+ * 確かめる画面で見せたものの印。申し込んでいる人（src/infra/db/events.ts の ENTRANTS）か、イベントの版か、このイベントからこれまでに送った数
+ * （total）か、送る文のどれかが変われば、変わる。今日の回数では比べない。日付が変わると 0 に戻り、ほかの人が送ったことが分からなくなるため
  */
-export const messageSeenOf = (entrants: string, today: number, { subject, text }: Notice) =>
-  sha256(JSON.stringify([entrants, today, subject, text]));
+export const messageSeenOf = (
+  { entrants, version, total }: { entrants: string; version: number; total: number },
+  { subject, text }: Notice,
+) => sha256(JSON.stringify([entrants, version, total, subject, text]));
 
 /** 操作の記録に残す文。件名と本文は残さない */
 export const sentText = (mailed: number, unmailed: number) =>

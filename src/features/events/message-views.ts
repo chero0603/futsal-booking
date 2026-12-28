@@ -9,12 +9,14 @@ import { callsView, type Person } from "./views.ts";
 const calls = (people: Person[]) => callsView("メールアドレスが無いので、メールは届きません。", people);
 
 /**
- * 件名と本文を書く画面。lines は、だれに届くかと、今日の回数。form は、書く欄（送れないときは null）。calls は、電話で知らせる人
+ * 件名と本文を書く画面。lines は、だれに届くかと、今日の回数か、送れないわけ。settings は、電話番号を登録する画面（要るときだけ）。form は、書く欄
+ * （送れないときは null）。calls は、電話で知らせる人
  */
 export const writeBody = (v: {
   event: string;
   when: Html;
   lines: string[];
+  settings: string | null;
   form: (Filled & { action: string }) | null;
   calls: Person[];
   back: string;
@@ -23,6 +25,7 @@ export const writeBody = (v: {
 ${errorSummary(v.form?.errors ?? [])}
 <p>${v.event}<br>${v.when}</p>
 ${v.lines.map((line) => html`<p>${line}</p>`)}
+${v.settings ? html`<a class="btn" href="${v.settings}">施設の電話番号を登録する</a>` : ""}
 ${
   v.form
     ? html`<form method="post" action="${v.form.action}" class="stack" novalidate>

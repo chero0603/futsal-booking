@@ -349,6 +349,8 @@ test("毎週のまとまりを読み、まとめて直し、中止するとき�
     await check(name, reads[name], ["e|event", "id"]);
     await check(name, reads[name], ["u|courtUse", "eventId|startAt|id"], "[<=>]");
   }
+  // 中止するときに、まだ送っていない連絡を探すのは、送信待ちの中だけ
+  await check("cancel", reads.cancel, ["mailOutbox", "state"]);
   // 申し込みと待ちは、イベントで引く。申し込んだ人は、ID で引く
   for (const name of ["after", "calls", "audience", "change", "cancel"] as const)
     await check(name, reads[name], ["n|w|v|eventEntry|eventWait", "eventId"]);
@@ -359,7 +361,7 @@ test("毎週のまとまりを読み、まとめて直し、中止するとき�
 test("申し込んだ人に連絡するときは、そのイベントと、その申し込みと、送った回だけを読む。ほかのイベントと、ほかの施設は読まない", async () => {
   const { eventMessages, check } = await opened();
   const at = new Date("2026-12-23T00:00:00Z");
-  const message = { id: "m1", people: 1, notice: { subject: "", text: "" }, entrants: "", today: 0, since: at };
+  const message = { id: "m1", people: 1, notice: { subject: "", text: "" }, entrants: "", total: 0, since: at };
   const reads = {
     mark: () => eventMessages.mark("t1", "e1", at),
     send: () => eventMessages.send("t1", { id: "e1", version: 1 }, message, log()),

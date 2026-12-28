@@ -9,3 +9,7 @@ create table "eventMessage" (
   foreign key ("tenantId", "eventId") references "event" ("tenantId", "id") on delete cascade
 );
 create index "eventMessage_event" on "eventMessage" ("tenantId", "eventId", "sentAt");
+
+-- 施設が書いた連絡なら、そのイベント。ほかのメールと、中止になったことを書き足した後（src/infra/db/events.ts の MARK_MESSAGES）は null。
+-- 連絡の "bulk" は 2 にして、中止の知らせなど（1）の後に送る
+alter table "mailOutbox" add column "eventId" text;

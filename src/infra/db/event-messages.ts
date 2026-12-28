@@ -8,18 +8,18 @@ import { ENTRANTS } from "./events.ts";
 import { enqueueBulk } from "./mail-outbox.ts";
 import { changes, date, nullableDate, one } from "./rows.ts";
 
-/** イベント e から、since（SQL の値）の後に送った数 */
-const sentSince = (since: string) => `(SELECT count(*) FROM "eventMessage" s
+/** イベント e から送った数。since（SQL の値）を渡せば、その後に送った数 */
+const sentCount = (since = "''") => `(SELECT count(*) FROM "eventMessage" s
   WHERE s."tenantId" = e."tenantId" AND s."eventId" = e."id" AND s."sentAt" >= ${since})`;
 
 /**
- * 送信の行を入れる文。見せたとき（申し込んでいる人・今日の回数・版）のままで、今日の回数が上限より少なく、まだ中止も終わりもしていないとき
- * だけ入る。同じ番号の行があれば入れない（2 回届いた、同じ送信）。tenantId の + は、施設の索引でなく、ID で引くため
+ * 送信の行を入れる文。見せたとき（申し込んでいる人・これまでに送った数・版）のままで、今日の回数が上限より少なく、まだ中止も終わりもして
+ * いないときだけ入る。同じ番号の行があれば入れない（2 回届いた、同じ送信）。tenantId の + は、施設の索引でなく、ID で引くため
  */
 const ADD = `INSERT INTO "eventMessage" ("id", "tenantId", "eventId", "sentAt", "people")
   SELECT ?1, e."tenantId", e."id", ?2, ?3 FROM "event" e
   WHERE e."id" = ?4 AND +e."tenantId" = ?5 AND e."version" = ?6 AND e."canceledAt" IS NULL AND e."endAt" > ?2
-    AND ${ENTRANTS} = ?7 AND ${sentSince("?8")} = ?9 AND ?9 < ${MAX_DAILY}
+    AND ${ENTRANTS} = ?7 AND ${sentCount("?8")} < ${MAX_DAILY} AND ${sentCount()} = ?9
   ON CONFLICT DO NOTHING`;
 /** 直前の文が行を入れたときだけ、届く人（1 人が 2 件を持っていても、1 通）を選ぶ文。数え方は、src/domain/event-message.ts の audienceOf と同じ */
 const MAILED = `SELECT p."email" AS "to", ?3 AS "subject", ?4 AS "text", NULL AS "push"
@@ -28,8 +28,11 @@ const MAILED = `SELECT p."email" AS "to", ?3 AS "subject", ?4 AS "text", NULL AS
     AND p."name" <> '' AND p."email" IS NOT NULL
   GROUP BY p."id"`;
 
-/** 送る連絡。id は送信の番号、people は届く人数。entrants と today は、見せたときの、申し込んでいる人と、since から後に送った数 */
-type Message = { id: string; people: number; notice: Notice; entrants: string; today: number; since: Date };
+/**
+ * 送る連絡。id は送信の番号、people は届く人数。entrants と total は、見せたときの、申し込んでいる人と、このイベントからこれまでに送った数。since は、
+ * 今日の始まり
+ */
+type Message = { id: string; people: number; notice: Notice; entrants: string; total: number; since: Date };
 
 export const eventMessageStore = (db: D1Database) => ({
   /** 送った時刻と、人数。このイベントから送ったものでなければ null */
@@ -41,17 +44,17 @@ export const eventMessageStore = (db: D1Database) => ({
       z.object({ sentAt: date, people: z.number() }),
     ),
 
-  /** 申し込んでいる人を並べた文字（events.ts の ENTRANTS）と、since から後に送った数と、最後に送った時刻。無いイベントなら null */
+  /** 申し込んでいる人を並べた文字（events.ts の ENTRANTS）と、これまでと since から後に送った数と、最後に送った時刻。無いイベントなら null */
   mark: (tenantId: string, eventId: string, since: Date) =>
     one(
       db
         .prepare(
-          `SELECT ${ENTRANTS} AS "entrants", ${sentSince("?1")} AS "today",
+          `SELECT ${ENTRANTS} AS "entrants", ${sentCount()} AS "total", ${sentCount("?1")} AS "today",
              (SELECT max(s."sentAt") FROM "eventMessage" s WHERE s."tenantId" = e."tenantId" AND s."eventId" = e."id") AS "last"
            FROM "event" e WHERE e."id" = ?2 AND +e."tenantId" = ?3`,
         )
         .bind(since.toISOString(), eventId, tenantId),
-      z.object({ entrants: z.string(), today: z.number(), last: nullableDate }),
+      z.object({ entrants: z.string(), total: z.number(), today: z.number(), last: nullableDate }),
     ),
 
   /**
@@ -61,7 +64,7 @@ export const eventMessageStore = (db: D1Database) => ({
   send: async (
     tenantId: string,
     event: { id: string; version: number },
-    { id, people, notice, entrants, today, since }: Message,
+    { id, people, notice, entrants, total, since }: Message,
     { actor, detail }: Log,
     now = new Date(),
   ) =>
@@ -69,9 +72,9 @@ export const eventMessageStore = (db: D1Database) => ({
       await db.batch([
         db
           .prepare(ADD)
-          .bind(id, now.toISOString(), people, event.id, tenantId, event.version, entrants, since.toISOString(), today),
+          .bind(id, now.toISOString(), people, event.id, tenantId, event.version, entrants, since.toISOString(), total),
         recordIfChanged(db, "event.message", actor, event.id, now, { detail }),
-        enqueueBulk(db, MAILED, now, [notice.subject, notice.text, tenantId, event.id]),
+        enqueueBulk(db, MAILED, now, [notice.subject, notice.text, tenantId, event.id], event.id),
       ]),
     ),
 });

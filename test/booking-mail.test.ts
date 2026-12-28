@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BookingContent } from "../src/domain/booking.ts";
 import {
+  BEFORE_CANCEL,
   bookedMail,
   canceledMail,
   changedMail,
@@ -133,16 +134,21 @@ test("イベントを中止したときのメール: 中止したイベントと
 
 test("イベントに申し込んだ人への連絡のメール: 書いた件名と本文に、施設・日時・イベントと連絡先を付ける。{回} と {残り} は、そのまま届く", () => {
   const written = { subject: "開始が 30 分遅れます", body: "駐車場の工事のためです。\n\n1.受付は {回} 番です。{残り}" };
-  const mail = (phone: string) =>
-    shaped(MAIL.omit({ to: true }), eventMessageMail(config, { ...EVENT, phone }, FRIDAY, written));
-  const text = (contact: string) =>
-    "みなとフットサルから、次のイベントに申し込んだ方への連絡です。\n\n" +
-    "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n" +
-    "駐車場の工事のためです。\n\n1. 受付は {回} 番です。{残り}\n\n" +
-    `ご不明な点は、${contact}へご連絡ください。${FOOTER}`;
-  const subject = "【テスト会員】開始が 30 分遅れます";
-  assert.deepEqual(mail("03-0000-0000"), { subject, text: text("施設（電話 03-0000-0000）") });
-  assert.deepEqual(mail(""), { subject, text: text("施設") });
+  assert.deepEqual(shaped(MAIL.omit({ to: true }), eventMessageMail(config, EVENT, FRIDAY, written)), {
+    subject: "【テスト会員】開始が 30 分遅れます",
+    text:
+      "みなとフットサルから、次のイベントに申し込んだ方への連絡です。\n\n" +
+      "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n" +
+      "駐車場の工事のためです。\n\n1. 受付は {回} 番です。{残り}\n\n" +
+      `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`,
+  });
+});
+
+test("送り終える前に中止したイベントの連絡には、件名にも本文にも、中止になる前のものだと書き足す", () => {
+  assert.deepEqual(BEFORE_CANCEL, {
+    subject: "（中止になる前の連絡）",
+    text: "このイベントは、中止になりました。次の文は、中止になる前に、施設が書いた連絡です。\n\n",
+  });
 });
 
 /** まとめて中止した回（金曜から毎週）の、送信待ちに入れるときに、その人の回（回の番号と、待っていたか）を並べた後のメール */

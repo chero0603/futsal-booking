@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
+import { MAILING, runCron } from "./cron.ts";
 import { beforeBatch } from "./d1.ts";
 import { filled, make } from "./events.ts";
 import { button, press, rows, screen, sentBy } from "./flows.ts";
@@ -143,11 +144,13 @@ test("アドレスが別のアドレスに変わっただけなら、そのま�
   assert.deepEqual(await messaged(app), ["a@example.jp", "new@example.jp"]);
 });
 
-test("確かめている間に、イベントの名前か日時か、施設の電話番号が変わったら、送らずに見せ直す", async (t) => {
+test("確かめている間に、イベントの名前か日時か説明か、施設の電話番号が変わったら、送らずに見せ直す", async (t) => {
   const { app, tab, path } = await withPeople(t);
   for (const [sql, part] of [
     [`UPDATE "event" SET "name" = '夜サル', "version" = "version" + 1`, "イベント：夜サル"],
     [`UPDATE "event" SET "endAt" = '2026-12-25T13:00:00.000Z', "version" = "version" + 1`, "19:00〜22:00"],
+    // メールには出ないが、書いた文と食い違うことがある
+    [`UPDATE "event" SET "about" = '持ち物は水', "version" = "version" + 1`, "19:00〜22:00"],
     [`UPDATE "facility" SET "phone" = '03-9999-9999'`, "施設（電話 03-9999-9999）"],
     [`UPDATE "tenant" SET "name" = 'やま'`, "やまから、"],
   ] as const) {
@@ -158,10 +161,6 @@ test("確かめている間に、イベントの名前か日時か、施設の�
     assert.ok(shown(again.text)[1]?.includes(part), part);
   }
   assert.equal(count(app), 0);
-  // メールに出ない説明だけなら、そのまま送れる
-  const page = (await ask(tab, path)).text;
-  app.db.exec(`UPDATE "event" SET "about" = '持ち物は水', "version" = "version" + 1`);
-  assert.match((await button(tab, page, "2人に送る")()).location ?? "", SENT);
 });
 
 test("確かめてから書き込むまでの間に、申し込みが入るか、イベントが直されるか、ほかの人が送っても、送らずに見せ直す。中止されたら、イベントの画面で知らせる", async (t) => {
@@ -239,8 +238,27 @@ test("もう送った日は、確かめる画面にも、送った回数と最�
   await sendMessage(tab, path, 2);
   assert.match(plain((await ask(tab, path)).text), /今日は 2 回送りました（最後は 18:05）。/);
   t.mock.timers.setTime(timeOf("2026-12-24", 0).getTime());
-  assert.doesNotMatch(plain((await ask(tab, path)).text), /今日は/);
+  assert.doesNotMatch(plain((await ask(tab, path)).text), /今日は|最後に/);
   assert.match(plain((await tab.get(message)).text), /自動で入ります。 1 日に 3 回まで送れます。/);
+});
+
+test("確かめている間に、ほかの人が送ったら、日付が変わって今日の回数が 0 に戻っても、送らずに、最後に送った時刻を見せ直す。だれも送っていなければ、日付が変わっても、そのまま送れる", async (t) => {
+  const { app, tab, path } = await withPeople(t);
+  const at = (day: string, minute: number) => t.mock.timers.setTime(timeOf(day, minute).getTime());
+  at("2026-12-23", h(23, 50));
+  const mine = (await ask(tab, path)).text;
+  await sendMessage(tab, path, 2, { subject: "ほかの人の連絡" });
+  at("2026-12-24", 1);
+  const late = await button(tab, mine, "2人に送る")();
+  assert.deepEqual([late.status, screen(late).notices, count(app)], [400, [CHANGED], 1]);
+  assert.match(plain(late.text), /最後に送ったのは、2026年12月23日 23:50 です。/);
+  assert.match((await button(tab, late.text, "2人に送る")()).location ?? "", SENT);
+  // 1 回送った日に開き、だれも送らないまま、次の日になった
+  const next = (await ask(tab, path)).text;
+  assert.match(plain(next), /今日は 1 回送りました（最後は 0:01）。/);
+  at("2026-12-25", 1);
+  assert.match((await button(tab, next, "2人に送る")()).location ?? "", SENT);
+  assert.equal(count(app), 3);
 });
 
 test("hidden の件名か本文を書き換えて送っても、送らずに、その内容を見せ直す。番号か印が無ければ、確かめる画面を出す", async (t) => {
@@ -300,19 +318,69 @@ test("送った直後に、イベントが中止されても終わっても、�
   assert.match(plain(sent.text), /2人に、メールで送りました（2026年12月23日 14:30）。/);
 });
 
-test("施設の電話番号が未登録なら、書く画面でそのことを知らせ、メールには「施設」とだけ書く。申し込みが 1 件も無ければ、そのことを出す", async (t) => {
+test("施設の電話番号が未登録なら、メールに連絡先が入らないので、登録するまで送れない。登録する画面へは、代表者と管理者だけが進める", async (t) => {
   const { app, tab, path, message } = await withPeople(t);
+  put(app, path, "c", { email: null });
+  const page = (await ask(tab, path)).text;
   app.db.exec(`UPDATE "facility" SET "phone" = ''`);
-  assert.match(
-    plain((await tab.get(message)).text),
-    /施設・イベント・日時は、自動で入ります。施設の電話番号が未登録なので、電話番号は入りません。/,
-  );
+  const WHY =
+    /施設の電話番号が、まだ登録されていないので、送れません。お客さんの問い合わせ先として、メールに入れるためです。急ぐときは、イベントの画面の名簿にある電話番号へ、かけてください。/;
+  const settings = `${TOP}/settings 施設の電話番号を登録する`;
+  for (const [role, isLinked] of [
+    ["member", false],
+    ["admin", true],
+    ["owner", true],
+  ] as const) {
+    app.db.prepare(`UPDATE "tenantMember" SET "role" = ? WHERE "userId" = 's1'`).run(role);
+    for (const [refused, status] of [
+      [await tab.get(message), 200],
+      [await ask(tab, path), 400],
+      [await button(tab, page, "2人に送る")(), 400],
+    ] as const) {
+      assert.equal(refused.status, status, role);
+      assert.match(plain(refused.text), WHY);
+      assert.doesNotMatch(refused.text, /<form/);
+      assert.equal(screen(refused).links.includes(settings), isLinked, role);
+      assert.equal(plain(refused.text).includes("代表者か管理者に、登録を頼んでください。"), !isLinked, role);
+      assert.deepEqual(callsOf(refused.text), ["c さん 09000000009 1人"]);
+    }
+  }
+  assert.equal(count(app), 0);
+  app.db.exec(`UPDATE "facility" SET "phone" = '03-1111-2222'`);
   await sendMessage(tab, path, 2);
-  assert.match((await messagesTo(app))[0]?.text ?? "", /ご不明な点は、施設へご連絡ください。/);
+  assert.match((await messagesTo(app))[0]?.text ?? "", /ご不明な点は、施設（電話 03-1111-2222）へご連絡ください。/);
+});
+
+test("申し込みが 1 件も無ければ、そのことを出す", async (t) => {
+  const { app, tab, message } = await withPeople(t);
   app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled'`);
   const nobody = await tab.get(message);
   assert.match(plain(nobody.text), /申し込んでいる人が、いません。/);
   assert.doesNotMatch(nobody.text, /<form|電話で知らせ/);
+});
+
+test("全員に送り終える前に中止すると、中止の知らせが先に届き、残りの連絡は、中止になる前のものだと分かる形で届く", async (t) => {
+  const { app, tab, path } = await withPeople(t);
+  for (let i = 0; i < 10; i++) put(app, path, `more${i}`);
+  const before = (await messagesTo(app)).length;
+  await sendMessage(tab, path, 12);
+  assert.equal((await messagesTo(app)).length - before, 10, "操作の後に送るのは、10 通まで");
+  await press(tab, `${path}/cancel`, "中止する");
+  await app.settle();
+  for (const minute of [1, 2]) {
+    t.mock.timers.setTime(NOW.getTime() + minute * 60_000);
+    await runCron(app, MAILING, NOW.getTime() + minute * 60_000);
+  }
+  const mails = app.mails().map(({ subject }) => subject);
+  const [canceled, message] = ["【テスト会員】イベントが中止になりました", `【テスト会員】${MESSAGE.subject}`];
+  assert.deepEqual(mails.slice(-14), [
+    ...Array.from({ length: 12 }, () => canceled),
+    ...Array.from({ length: 2 }, () => `（中止になる前の連絡）${message}`),
+  ]);
+  assert.match(
+    app.mails().at(-1)?.text ?? "",
+    /^このイベントは、中止になりました。次の文は、中止になる前に、施設が書いた連絡です。\n\nうみから、次のイベントに申し込んだ方への連絡です。/,
+  );
 });
 
 test("ほかの施設のイベントと、無いイベントは 404", async (t) => {

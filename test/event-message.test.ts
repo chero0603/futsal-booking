@@ -87,18 +87,20 @@ test("2 件を持つ人は、1 人と数える。取り消した方の人数は�
   });
 });
 
-test("確かめる画面で見せたものの印は、申し込んでいる人・今日の回数・件名・本文のどれが変わっても変わり、中身は読み取れない", async () => {
+test("確かめる画面で見せたものの印は、申し込んでいる人・イベントの版・送った数・件名・本文のどれが変わっても変わり、中身は読み取れない", async () => {
   const mail = { subject: "件名", text: "本文" };
-  const seen = await messageSeenOf("c1 {} 0", 0, mail);
-  assert.equal(await messageSeenOf("c1 {} 0", 0, { ...mail }), seen);
+  const shown = { entrants: "c1 {} 0", version: 1, total: 0 };
+  const seen = await messageSeenOf(shown, mail);
+  assert.equal(await messageSeenOf({ ...shown }, { ...mail }), seen);
   assert.match(seen, /^[0-9a-f]{64}$/);
   const others = await Promise.all([
-    messageSeenOf("c2 {} 0", 0, mail),
-    messageSeenOf("c1 {} 0", 1, mail),
-    messageSeenOf("c1 {} 0", 0, { ...mail, subject: "件名 2" }),
-    messageSeenOf("c1 {} 0", 0, { ...mail, text: "本文 2" }),
+    messageSeenOf({ ...shown, entrants: "c2 {} 0" }, mail),
+    messageSeenOf({ ...shown, version: 2 }, mail),
+    messageSeenOf({ ...shown, total: 1 }, mail),
+    messageSeenOf(shown, { ...mail, subject: "件名 2" }),
+    messageSeenOf(shown, { ...mail, text: "本文 2" }),
   ]);
-  assert.equal(new Set([seen, ...others]).size, 5);
+  assert.equal(new Set([seen, ...others]).size, 6);
 });
 
 test("操作の記録には、届いた人数と、届かない人がいればその人数を残す", () => {

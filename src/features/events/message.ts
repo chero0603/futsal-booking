@@ -18,6 +18,7 @@ import {
 import { canChange } from "../../domain/event-status.ts";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import { periodParts } from "../../domain/schedule.ts";
+import { isManager } from "../../domain/tenant.ts";
 import { formatJst } from "../../domain/ua.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -52,7 +53,7 @@ async function readNow(c: C, o: OpenedFacility, event: Event, now: Date) {
   const { entries, eventMessages } = c.var.store;
   const mark = await eventMessages.mark(o.tenant.id, event.id, sinceOf(now));
   const audience = audienceOf(await entries.ofEvent(o.tenant.id, event.id));
-  return { ...(mark ?? { entrants: "", today: 0, last: null }), ...audience };
+  return { ...(mark ?? { entrants: "", total: 0, today: 0, last: null }), ...audience };
 }
 type Now = Awaited<ReturnType<typeof readNow>>;
 
@@ -60,13 +61,23 @@ type Now = Awaited<ReturnType<typeof readNow>>;
 const todayText = ({ today, last }: Pick<Now, "today" | "last">) =>
   today && last ? `今日は ${today} 回送りました（最後は ${clock(Math.floor(minutesOf(dateOf(last), last)))}）。` : "";
 
-/** 送れないわけ。送れるなら null */
-function refusal(event: Event, { mailed, unmailed, today }: Now) {
+const CALL = "急ぐときは、イベントの画面の名簿にある電話番号へ、かけてください。";
+/** 送れないわけと、送れるようにする画面（無いか、使えない役割なら null）。送れるなら null */
+function refusal(o: OpenedFacility, event: Event, { mailed, unmailed, today }: Now) {
+  const only = (line: string) => ({ lines: [line], settings: null });
   if (!mailed)
-    return unmailed.length ? "メールが届く人は、いません。電話で知らせてください。" : "申し込んでいる人が、いません。";
+    return only(
+      unmailed.length ? "メールが届く人は、いません。電話で知らせてください。" : "申し込んでいる人が、いません。",
+    );
+  if (!o.facility.phone) {
+    const why = `施設の電話番号が、まだ登録されていないので、送れません。お客さんの問い合わせ先として、メールに入れるためです。${CALL}`;
+    return isManager(o.role)
+      ? { lines: [why], settings: `/staff/t/${o.tenant.id}/settings` }
+      : { lines: [why, "代表者か管理者に、登録を頼んでください。"], settings: null };
+  }
   if (today < MAX_DAILY) return null;
   const tomorrow = isOpenTomorrow(event, new Date()) ? "明日また送れます。" : "";
-  return `今日は、もう ${MAX_DAILY} 回送りました。${tomorrow}急ぐときは、イベントの画面の名簿にある電話番号へ、かけてください。`;
+  return only(`今日は、もう ${MAX_DAILY} 回送りました。${tomorrow}${CALL}`);
 }
 
 const frame = (c: C, o: OpenedFacility) => ({ frame: tenantFrame(c, o) });
@@ -90,19 +101,17 @@ function writePage(
     status = 200,
   }: { values?: Record<string, string>; errors?: FieldError[]; status?: 200 | 400 } = {},
 ) {
-  const refused = refusal(event, v);
-  const { phone } = o.facility;
+  const refused = refusal(o, event, v);
   const lines = [
     `申し込んだ ${v.mailed}人に、メールで送ります。いっしょに来る人と、キャンセル待ちの人と、この後で申し込む人には、届きません。`,
-    phone
-      ? "施設・イベント・日時・電話番号は、自動で入ります。"
-      : "施設・イベント・日時は、自動で入ります。施設の電話番号が未登録なので、電話番号は入りません。",
+    "施設・イベント・日時・電話番号は、自動で入ります。",
     v.today ? `${todayText(v)}あと ${MAX_DAILY - v.today} 回送れます。` : `1 日に ${MAX_DAILY} 回まで送れます。`,
   ];
   const body = writeBody({
     event: event.name,
     when: whenText(periodParts(event)),
-    lines: refused ? [refused] : lines,
+    lines: refused?.lines ?? lines,
+    settings: refused?.settings ?? null,
     form: refused ? null : { action: messagePath(o, event), values, errors },
     calls: callsOf(o, event, v),
     back: eventLink(o, event.id),
@@ -129,7 +138,9 @@ async function checkPage(
   },
 ) {
   const isSpaced = !mail.subject.includes(written.subject) || !mail.text.includes(written.body);
-  const today = todayText(v);
+  // 日付が変わる前にほかの人が送ったときは、今日の回数に出ない
+  const before = isChanged && v.last ? `最後に送ったのは、${formatJst(v.last)} です。` : "";
+  const today = todayText(v) || before;
   const body = checkBody({
     notice: isChanged ? CHANGED : null,
     lines: [
@@ -144,7 +155,7 @@ async function checkPage(
     action: messagePath(o, event),
     written,
     key: crypto.randomUUID(),
-    seen: await messageSeenOf(v.entrants, v.today, mail),
+    seen: await messageSeenOf({ ...v, version: event.version }, mail),
     button: `${v.mailed}人に送る`,
     back: eventLink(o, event.id),
   });
@@ -171,16 +182,16 @@ async function send(
   const v = await readNow(c, o, event, now);
   const form = checkValues(FORM, sent);
   if (!form.ok) return writePage(c, o, event, v, { values: sent, errors: form.errors, status: 400 });
-  if (refusal(event, v)) return writePage(c, o, event, v, { status: 400 });
+  if (refusal(o, event, v)) return writePage(c, o, event, v, { status: 400 });
 
   const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
   const mail = eventMessageMail(c.env.config, place, event, form.data);
   const isPressed = z.uuid().safeParse(id).success && Boolean(seen);
-  const isAsSeen = canWrite && seen === (await messageSeenOf(v.entrants, v.today, mail));
+  const isAsSeen = canWrite && seen === (await messageSeenOf({ ...v, version: event.version }, mail));
   if (!isPressed || !isAsSeen) return checkPage(c, o, event, v, { written: form.data, mail, isChanged: isPressed });
 
   const log = { actor: staffActor(c, o), detail: sentText(v.mailed, v.unmailed.length) };
-  const message = { id, people: v.mailed, notice: mail, entrants: v.entrants, today: v.today, since: sinceOf(now) };
+  const message = { id, people: v.mailed, notice: mail, entrants: v.entrants, total: v.total, since: sinceOf(now) };
   if (await eventMessages.send(o.tenant.id, event, message, log, now)) {
     c.var.sendQueuedMails();
     return c.redirect(sentLink);

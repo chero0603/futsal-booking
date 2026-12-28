@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { z } from "zod";
-import { LEFT, WEEKS } from "../src/domain/booking-mail.ts";
+import { BEFORE_CANCEL, LEFT, WEEKS } from "../src/domain/booking-mail.ts";
 import { contentChange } from "../src/domain/event.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
@@ -2153,13 +2153,13 @@ const WRITTEN = { subject: "開始が 30 分遅れます", text: "駐車場の�
 const TODAY = timeOf("2026-12-23", 0);
 /** 見たときのまま、申し込んだ人に送る。over は、見せたものから変わった所 */
 async function sendMessage(
-  db: Awaited<ReturnType<typeof setUp>>,
+  db: Pick<Db, "events" | "eventMessages"> & { id: string },
   id: string,
   { tenantId = "t1", ...over }: Partial<Parameters<typeof db.eventMessages.send>[2]> & { tenantId?: string } = {},
 ) {
   const { version } = (await db.events.find("t1", db.id)) ?? assert.fail();
-  const { entrants, today } = (await db.eventMessages.mark("t1", db.id, TODAY)) ?? assert.fail();
-  const v = { id, people: 2, notice: WRITTEN, entrants, today, since: TODAY, ...over };
+  const { entrants, total } = (await db.eventMessages.mark("t1", db.id, TODAY)) ?? assert.fail();
+  const v = { id, people: 2, notice: WRITTEN, entrants, total, since: TODAY, ...over };
   return db.eventMessages.send(tenantId, { id: db.id, version }, v, log("2人にメール"), NOW);
 }
 /** 送信の行・操作の記録・送信待ちのメールの、それぞれの数 */
@@ -2197,9 +2197,12 @@ test("申し込んだ人への連絡は、送ったことと人数を操作の�
   assert.deepEqual(await db.eventMessages.find("t1", db.id, "m1"), { sentAt: NOW, people: 2 });
   assert.deepEqual(await db.eventMessages.mark("t1", db.id, TODAY), {
     ...(await db.eventMessages.mark("t1", db.id, NOW)),
+    total: 1,
     today: 1,
     last: NOW,
   });
+  const tomorrow = await db.eventMessages.mark("t1", db.id, timeOf("2026-12-24", 0));
+  assert.deepEqual([tomorrow?.total, tomorrow?.today, tomorrow?.last], [1, 0, NOW]);
 });
 
 test("申し込んだ人への連絡は、来なかった人と受付済みの人にも届き、2 件を持つ人にも 1 通だけ。取り消した人・退会した人・アドレスの無い人・待っている人・ほかのイベントの人には入れない", async () => {
@@ -2250,7 +2253,7 @@ test("申し込んだ人への連絡は、来なかった人と受付済みの�
   );
 });
 
-test("見せたときから、申し込んだ人か、宛先の有無か、今日の回数か、イベントの内容が変わっていれば、1 通も送らない", async () => {
+test("見せたときから、申し込んだ人か、宛先の有無か、送った数か、イベントの内容が変わっていれば、1 通も送らない", async () => {
   const db = await setUp();
   const taro = (await enter(db, db.id, TARO)) ?? assert.fail();
   await enter(db, db.id, HANAKO, { name: "鈴木 花子" });
@@ -2260,7 +2263,7 @@ test("見せたときから、申し込んだ人か、宛先の有無か、今�
     assert.equal(await sendMessage(db, name, over), false, name);
     assert.deepEqual(messageRows(db), before, name);
   };
-  await stays("今日の回数", { today: 1 });
+  await stays("送った数", { total: 1 });
   db.db.exec(`UPDATE "customer" SET "email" = NULL WHERE "email" = '${HANAKO.email}'`);
   await stays("宛先の有無", { entrants });
   db.db.exec(`UPDATE "customer" SET "email" = '${HANAKO.email}' WHERE "email" IS NULL`);
@@ -2272,7 +2275,7 @@ test("見せたときから、申し込んだ人か、宛先の有無か、今�
   assert.equal(await sendMessage(db, "m1"), true);
   assert.deepEqual(messageRows(db), [1, 1, 2]);
   db.db.exec(`UPDATE "event" SET "version" = 2`);
-  const old = { entrants: (await db.eventMessages.mark("t1", db.id, TODAY))?.entrants ?? "", today: 1 };
+  const old = { entrants: (await db.eventMessages.mark("t1", db.id, TODAY))?.entrants ?? "", total: 1 };
   assert.equal(
     await db.eventMessages.send(
       "t1",
@@ -2285,6 +2288,31 @@ test("見せたときから、申し込んだ人か、宛先の有無か、今�
     "見ていた版",
   );
   assert.deepEqual(messageRows(db), [1, 1, 2]);
+});
+
+test("連絡を送り終える前に中止すると、まだ送っていない分にだけ、中止になる前のものだと 1 度だけ書き足す。中止しなかった回の連絡は、変わらない", async () => {
+  const db = await setUpWeekly(3);
+  for (const at of [0, 1, 2]) assert.ok(await enter(db, db.idOf(at), at === 2 ? JIRO : HANAKO));
+  for (const at of [0, 1]) assert.equal(await sendMessage({ ...db, id: db.idOf(at) }, `m${at}`, { people: 1 }), true);
+  const messages = () => db.rows("mailOutbox", "subject", "text").filter(([subject]) => subject !== "中止");
+  const written = [WRITTEN.subject, WRITTEN.text];
+  const weeks = await db.after(1);
+  assert.equal(await cancelAll(db, weeks, "", "t2"), false, "ほかの施設");
+  assert.equal(
+    await cancelAll(
+      db,
+      weeks.map((week) => ({ ...week, version: 9 })),
+    ),
+    false,
+    "先に直された",
+  );
+  assert.deepEqual(messages(), [written, written]);
+  assert.equal(await cancelAll(db, weeks), true);
+  const marked = [BEFORE_CANCEL.subject + WRITTEN.subject, BEFORE_CANCEL.text + WRITTEN.text];
+  assert.deepEqual(messages(), [written, marked]);
+  assert.equal(await cancelAll(db, weeks), false, "2 回めは、何もしない");
+  assert.deepEqual(messages(), [written, marked]);
+  assert.deepEqual(db.rows("mailOutbox", "bulk").flat(), [2, 2, 1, 1], "中止の知らせより後に送る");
 });
 
 test("中止したイベントと、終わったイベントからは送れない", async () => {
