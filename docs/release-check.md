@@ -18,11 +18,11 @@
 
 残す割合（`head_sampling_rate`）は書かず、既定の 1（すべて）のままです。
 
-URL に入る秘密のうち、LINE・Google からの戻りの `code`・`state` と、ログイン画面などの `next` は、クエリです。共有のリンク（`/r/:key`）と店頭の QR（`/f/:slug/in/:key`）の合い言葉は、パスなので、`redact_query_string` では守れません。店頭の QR の画面と、`next` の付いたログイン画面から、このサイトの別の画面へ進んだ要求では、`Referer` ヘッダーにも、前の画面の URL が丸ごと入ります（共有のリンクの画面は、`Referer` を送らせない）。
+URL に入る秘密のうち、LINE・Google からの戻りの `code`・`state` と、ログイン画面などの `next` は、クエリです。共有のリンク（`/r/:key`）と店頭の QR（`/f/:slug/in/:key`）の合い言葉は、パスなので、`redact_query_string` では守れません。`Referer` ヘッダーには、どちらの合い言葉も入りません（`docs/security-booking.md`）。
 
 文書に無く、未確認のこと:
 
-- アプリのログと例外に、要求の URL やヘッダーが付くか。付けば、パスと `Referer` の合い言葉も残ります。Cloudflare が URL の中の秘密と見なして伏せるのは、16 進なら 32 文字以上なので（[Tail Workers](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/#tailrequest) と同じ規則）、共有の合い言葉（32 文字）は伏せられ、QR の合い言葉（20 文字）は伏せられません。
+- アプリのログと例外に、要求の URL やヘッダーが付くか。付けば、パスの合い言葉も残ります。Cloudflare が URL の中の秘密と見なして伏せるのは、16 進なら 32 文字以上なので（[Tail Workers](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/#tailrequest) と同じ規則）、共有の合い言葉（32 文字）は伏せられ、QR の合い言葉（20 文字）は伏せられません。
 - 呼び出しごとの自動のログを止めても、捕まえていない例外と、CPU 時間の超過など、アプリがログを出せずに止まったことが残るか。残らないものは、[Metrics](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/) の Errors by outcome で件数だけを見ます。
 - リアルタイムのログ（ダッシュボードの Live と `wrangler tail`。保存はされない）にも、これらの設定が効くか。
 

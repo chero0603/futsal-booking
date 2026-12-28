@@ -275,8 +275,7 @@ test("顔・指紋の登録: 画面を開いたまま、別の会員がログイ
   const late = () => openedBy(tab, member, () => tab.json(VERIFY, { response: key.register(options) }));
   assert.deepEqual(answer(await keeps(app, late)), REFUSED);
 
-  // 断られたら、画面のスクリプトが、この URL を開く
-  assert.equal(reopens(await tab.get("/passkeys/add?switched=1")), "/passkeys/add");
+  // 断られたら、画面のスクリプトが、登録の画面を開き直す
   const shown = await tab.get("/passkeys/add");
   assert.deepEqual([shown.status, screen(shown).notices, whose(shown.text)], [200, [NOTICE], JIRO_SHOWN]);
   const own = openerOf(shown.text);

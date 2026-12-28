@@ -97,6 +97,11 @@ function staffPage(
 const done = (c: C, o: Opened, code: string) => finish(c, o, TAB, code);
 
 staffing.get(`${SETTINGS}${TAB}`, managed(withStaff((c, o) => staffPage(c, o))));
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき
+staffing.get(
+  `${SETTINGS}${TAB}/invite`,
+  managed((c, o) => c.redirect(o.base + TAB)),
+);
 
 staffing.post(
   `${SETTINGS}${TAB}/invite`,

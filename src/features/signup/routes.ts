@@ -353,6 +353,9 @@ signup.get("/signup/verify", async (c) => {
   return verifyPage(c, s);
 });
 
+// 結果を出した画面（アドレスは送り先のまま）を開き直したとき。コードは送らない
+signup.get("/signup/resend", (c) => c.redirect("/signup/verify"));
+
 signup.post("/signup/resend", async (c) => {
   const s = enteredOf(c, await sentSignUp(c));
   if (s instanceof Response) return s;

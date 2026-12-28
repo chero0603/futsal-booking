@@ -49,6 +49,11 @@ const loginCodePage = (c: C, email: string, state?: CodeState) => {
   return codePage(c, email, { heading: "認証コードの入力", field: signInOtp(c.env.config), ...paths }, state);
 };
 
+// 結果を出した画面（アドレスは送り先のまま）を開き直したとき。コードは送らない。行き先は、会員のアドレスかどうかでも、アドレスを覚えているか
+// でも変えず、移った先の画面に任せる
+for (const path of ["/login/email/resend", "/login/email/verify"])
+  emailLogin.get(path, (c) => c.redirect(withNext("/login/email/code", nextOf(c))));
+
 emailLogin.get("/login/email/code", async (c) => {
   const email = await cookieEmail(c, OTP_COOKIE);
   if (email) return loginCodePage(c, email);

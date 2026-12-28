@@ -4,7 +4,7 @@ import { adminStep, canRegisterAsAdmin } from "../../domain/admin.ts";
 import { deviceLabel } from "../../domain/ua.ts";
 import { codeLogin } from "../../http/code-login.ts";
 import type { AppEnv, C } from "../../http/context.ts";
-import { isRefused, moveOn, reopen, switchedStaffNotice } from "../../http/opened-by.ts";
+import { moveOn, switchedStaffNotice } from "../../http/opened-by.ts";
 import { render } from "../../http/render.ts";
 import type { CodeRequest } from "../../http/views/pages.ts";
 import { adminReturnPath, adminSession } from "./session.ts";
@@ -38,7 +38,6 @@ adminLogin.route(
 
 adminLogin.get("/admin/passkey", async (c) => {
   const current = await adminSession(c);
-  if (isRefused(c)) return reopen(c, "/admin/passkey");
   if (!current || adminStep(current) !== "passkey") return moveOn(c, "/admin/login");
   const { id, email } = current.user;
   if (await c.var.store.admins.hasPasskey(id)) return moveOn(c, "/admin/login");

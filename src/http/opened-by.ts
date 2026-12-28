@@ -6,6 +6,7 @@ import { getCookie } from "hono/cookie";
 import { maskEmail } from "../domain/email.ts";
 import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
 import { type SignUpData, signUpCookieName } from "../domain/signup.ts";
+import { insiderPerson, memberPerson, SWITCHED, switchedValue } from "../domain/switched.ts";
 import { clearCookie } from "./code-cookies.ts";
 import type { AppEnv, C, Session } from "./context.ts";
 import type { Visitor } from "./facility.ts";
@@ -87,9 +88,9 @@ export const isOtherSignUp = async (c: C, data: SignUpData, mark = "") =>
 export async function readerMark(c: C) {
   const { signOf } = c.var.cookies;
   const insider = c.get("insider");
-  if (insider) return signOf(`insider:${insider}`);
+  if (insider) return signOf(insiderPerson(insider));
   const s = await getSession(c);
-  if (s) return signOf(`member:${s.user.id}`);
+  if (s) return signOf(memberPerson(s.user.id));
   const email = await guestEmail(c);
   if (email) return signOf(`guest:${email}`);
   // 登録の途中で、確かめたアドレスがまだ無い人（LINE・Google から）は、登録ごとに決まる Cookie で見分ける
@@ -105,7 +106,7 @@ export async function readerMark(c: C) {
 export async function appMarks(c: C) {
   const s = await getSession(c);
   const email = s ? s.user.email : await guestEmail(c);
-  const people = [...(s ? [`member:${s.user.id}`] : []), ...(email ? [`guest:${email}`] : [])];
+  const people = [...(s ? [memberPerson(s.user.id)] : []), ...(email ? [`guest:${email}`] : [])];
   return (await Promise.all(people.map(c.var.cookies.signOf))).join(" ");
 }
 
@@ -114,8 +115,7 @@ export async function appMarks(c: C) {
  * 直しで、同じ知らせがもう一度出るため。本人の確認（requireFresh）を挟んでも残るように、それと同じ長さだけ置く。開かないままログアウト
  * して、次にログインした人には、知らせを出さないように、人の印も比べる
  */
-const SWITCHED = "switched";
-const reopenedAt = async (c: C, pathname: string) => `${await readerMark(c)} ${pathname}`;
+const reopenedAt = async (c: C, pathname: string) => switchedValue(await readerMark(c), pathname);
 /**
  * 使う人が違ったときに、いまの人の画面（path）を見せ直す。開いた画面は、switchedNotice などで、1 回だけ理由を出す。スタッフとサービス
  * 管理者の画面では、先にログインを読む（readerMark が、だれかを見分けられるように）
@@ -148,9 +148,6 @@ export const endReopened: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
   if (c.get("told") && !c.error) forgetReopened(c);
 };
-/** パスキーの登録の画面のスクリプト（src/client/passkey.client.js）が、使う人が違って断られたときに開く URL か */
-export const isRefused = (c: C) => c.req.query("switched") === "1";
-
 export const switchedNotice = async (c: C) =>
   (await isFirstLook(c))
     ? "画面を開いた後に、ログインしている方が替わったようなので、まだ何も変えていません。いまログインしている方をマイページで確かめて、その方のまま続けるときだけ、もう一度押してください。"
