@@ -1,6 +1,7 @@
 // 公開するまでの一覧（docs/booking-staff.md「公開するまでの一覧」）で、施設の設定（facilities.ts の find）から分からないものの読み書き:
 // 取り込みで入ったものがあるか、いまの受付の QR の紙を出したか、「使わない」と決めた作業。どの文も tenantId で絞る
 import { z } from "zod";
+import { IMPORT_KINDS } from "../../domain/import.ts";
 import type { OptionalStep } from "../../domain/setup.ts";
 import { closuresOf } from "./imports.ts";
 import { changed, flag, json, one } from "./rows.ts";
@@ -20,7 +21,7 @@ const setupRow = z.object({
   /** 作業を減らしても読めるように、ID の一覧には絞らない（domain/setup.ts が、知っているものだけを見る） */
   unused: json.pipe(z.array(z.string())),
   hasPoster: flag,
-  imported: json.pipe(z.array(z.enum(["customers", "closures", "bookings", "events"]))),
+  imported: json.pipe(z.array(z.enum(IMPORT_KINDS))),
 });
 
 export const setupStore = (db: D1Database) => ({

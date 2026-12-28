@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
 import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
-import { enter, make } from "./events.ts";
+import { enter, EVENTS, filled, make } from "./events.ts";
 import {
   addStaff,
   addTenant,
@@ -19,7 +19,18 @@ import {
   staffTab,
   type Tab,
 } from "./flows.ts";
-import { book, type Form, FRIDAY, h, names, NOW, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
+import {
+  AGREED,
+  confirmed,
+  confirmedEvents,
+  DONE,
+  EVENT_IMPORT,
+  eventTable,
+  pasted,
+  runOf,
+  sender,
+} from "./importing.ts";
+import { book, type Form, FRIDAY, h, names, NOW, opened, panelOf, PHONE, plain, SAME, send, TOP } from "./ledger.ts";
 
 const HANAKO = { phone: "09000000002", known: "09000000002", name: "鈴木 花子" };
 /** 予約の画面のパスから、「今日」の画面の行の印 */
@@ -619,6 +630,73 @@ test("作ったままの施設では、どれも「残り」。案内を保存�
   assert.deepEqual(await courts(), without("Aコート", "Aコートなど、2 面の料金が"));
   app.db.exec(`UPDATE "court" SET "hidden" = 1`);
   assert.deepEqual(await courts(), first, "出しているコートが無い");
+});
+
+/** 表 1 行ずつの取り込み。どれも、取り込んだ後の画面を返す */
+const IMPORTS = {
+  customers: async (tab: Tab, name = "取込 一郎") => {
+    const [path, text] = [`${IMPORT}/customers`, `お客様名\tTEL\n${name}\t${PHONE}`];
+    return sender(path)(tab, await sender(path)(tab, await pasted(tab, path, text), "check"), "run", AGREED);
+  },
+  closures: async (tab: Tab) => {
+    const path = `${IMPORT}/closures`;
+    return sender(path)(tab, await confirmed(tab, path, "日付\tコート\n2027/1/5\tBコート"), "run");
+  },
+  bookings: async (tab: Tab) => {
+    const path = `${IMPORT}/bookings`;
+    const text = `利用日\t開始時刻\t終了時刻\tコート\tお名前\t電話番号\t料金の種類\n2027/1/6\t19:00\t21:00\tAコート\t取込 二郎\t09000000008\t一般`;
+    return sender(path)(tab, await confirmed(tab, path, text), "run", AGREED);
+  },
+  events: async (tab: Tab) => sender(EVENT_IMPORT)(tab, await confirmedEvents(tab, eventTable({})), "run"),
+};
+
+test("取り込みは、入ったものが 1 つでもあれば「済み」。手で入れた 1 件・1 週間分の複製・1 人も入らなかった回・取り消した回では、「済み」にしない", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  /** 4 つの取り込みの状態 */
+  const states = async () => (await statesOf(tab)).split("・").slice(2, 6).join("・");
+  const LEFT = "残り・残り・残り・残り";
+  await book(tab, { name: "手入 太郎" });
+  await make(tab);
+  await send(tab, { do: "close", start: String(h(10)), end: String(h(12)) });
+  const week = `${EVENTS}/week`;
+  const push = (page: { text: string }, action: string) =>
+    tab.post(week, { ...filled(page.text, week), ...sentBy(page.text), do: action });
+  await push(await push(await tab.get(`${week}?from=2026-12-21`), "check"), "create");
+  assert.ok(rows(app, "event", "id").length > 1, "複製できた");
+  assert.equal(await states(), LEFT, "手で入れたものと、複製したもの");
+  await IMPORTS.customers(tab, "手入 太郎");
+  assert.equal(rows(app, "importRun", "kind").filter(([kind]) => kind === "customers").length, 1);
+  assert.equal(await states(), LEFT, "もう登録されている人だけの表");
+  const runs = [];
+  for (const [enterOne, expected] of [
+    [IMPORTS.customers, "済み・残り・残り・残り"],
+    [IMPORTS.closures, "済み・済み・残り・残り"],
+    [IMPORTS.bookings, "済み・済み・済み・残り"],
+    [IMPORTS.events, "済み・済み・済み・済み"],
+  ] as const) {
+    const done = await enterOne(tab);
+    assert.equal(screen(done).heading, DONE);
+    runs.push(runOf(done.text));
+    assert.equal(await states(), expected);
+  }
+  const { next, notice, rows: listed } = await shownAt(tab);
+  assert.deepEqual([next, notice], ["次はこれ：受付の QR", ""], "取り込みが、どれも済んだ");
+  assert.deepEqual(listed[2], ["お客さん 済み", `${IMPORT}/customers`], "続きを取り込める");
+  for (const run of runs) await press(tab, run, "この取り込みを取り消す");
+  assert.equal(await states(), LEFT, "取り消した");
+});
+
+test("「使わない」にした後で取り込めば、「済み」になる。その回を取り消すと、「使わない」に戻る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  await press(tab, TOP, "使わない");
+  const customers = async () => (await shownAt(tab)).rows[2];
+  assert.deepEqual(await customers(), ["お客さん 使わない", "やっぱり使う"]);
+  const done = await IMPORTS.customers(tab);
+  assert.deepEqual(await customers(), ["お客さん 済み", `${IMPORT}/customers`]);
+  await press(tab, runOf(done.text), "この取り込みを取り消す");
+  assert.deepEqual(await customers(), ["お客さん 使わない", "やっぱり使う"]);
 });
 
 test("受付の QR は、いまの紙を開くと「済み」。QR を作り直すか、公開ページのアドレスを変えると、また「残り」になる", async (t) => {

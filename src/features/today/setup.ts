@@ -2,6 +2,7 @@
 // 出すのは、公開していない施設の、代表者と管理者にだけ（ほかの人と、公開した施設では、D1 を読まない）
 import { Hono } from "hono";
 import { offered } from "../../domain/court-rate.ts";
+import { IMPORT_KINDS } from "../../domain/import.ts";
 import { isOptional, setupOf, type SetupStep } from "../../domain/setup.ts";
 import { isManager } from "../../domain/tenant.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -59,7 +60,6 @@ const STEPS: Record<SetupStep, { name: string; path: string; about: string; labe
     label: "受付の QR を開く",
   },
 };
-const IMPORTS: readonly SetupStep[] = ["customers", "closures", "bookings", "events"];
 
 /** 出しているのに、出している種類の料金が無いコート */
 const unpricedOf = (o: OpenedFacility) =>
@@ -96,7 +96,7 @@ export async function setupFor(c: C, o: OpenedFacility): Promise<Html | null> {
     top: `/staff/t/${o.tenant.id}`,
     left,
     next: next && { ...nextOf(next, unpriced), isOptional: isOptional(next) },
-    isMoving: steps.some(({ id, state }) => state === "left" && IMPORTS.includes(id)),
+    isMoving: steps.some(({ id, state }) => state === "left" && IMPORT_KINDS.some((kind) => kind === id)),
     steps: steps.map(({ id, state }) => ({ id, state, name: STEPS[id].name, path: STEPS[id].path })),
   });
 }
