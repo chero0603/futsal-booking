@@ -7,6 +7,7 @@ import { clock } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
 import {
   audienceOf,
+  isOpenTomorrow,
   MAX_BODY,
   MAX_DAILY,
   MAX_SUBJECT,
@@ -59,12 +60,12 @@ const todayText = ({ today, last }: Pick<Now, "today" | "last">) =>
   today && last ? `今日は ${today} 回送りました（最後は ${clock(Math.floor(minutesOf(dateOf(last), last)))}）。` : "";
 
 /** 送れないわけ。送れるなら null */
-function refusal({ mailed, unmailed, today }: Now) {
+function refusal(event: Event, { mailed, unmailed, today }: Now) {
   if (!mailed)
     return unmailed.length ? "メールが届く人は、いません。電話で知らせてください。" : "申し込んでいる人が、いません。";
-  return today < MAX_DAILY
-    ? null
-    : `今日は、もう ${MAX_DAILY} 回送りました。明日また送れます。急ぐときは、イベントの画面の名簿にある電話番号へ、かけてください。`;
+  if (today < MAX_DAILY) return null;
+  const tomorrow = isOpenTomorrow(event, new Date()) ? "明日また送れます。" : "";
+  return `今日は、もう ${MAX_DAILY} 回送りました。${tomorrow}急ぐときは、イベントの画面の名簿にある電話番号へ、かけてください。`;
 }
 
 const frame = (c: C, o: OpenedFacility) => ({ frame: tenantFrame(c, o) });
@@ -88,7 +89,7 @@ function writePage(
     status = 200,
   }: { values?: Record<string, string>; errors?: FieldError[]; status?: 200 | 400 } = {},
 ) {
-  const refused = refusal(v);
+  const refused = refusal(event, v);
   const { phone } = o.facility;
   const lines = [
     `申し込んだ ${v.mailed}人に、メールで送ります。いっしょに来る人と、キャンセル待ちの人と、この後で申し込む人には、届きません。`,
@@ -169,7 +170,7 @@ async function send(
   const v = await readNow(c, o, event, now);
   const form = checkValues(FORM, sent);
   if (!form.ok) return writePage(c, o, event, v, { values: sent, errors: form.errors, status: 400 });
-  if (refusal(v)) return writePage(c, o, event, v, { status: 400 });
+  if (refusal(event, v)) return writePage(c, o, event, v, { status: 400 });
 
   const place = { facility: o.tenant.name, phone: o.facility.phone, event: event.name };
   const mail = eventMessageMail(c.env.config, place, event, form.data);

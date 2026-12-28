@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import {
   audienceOf,
+  isOpenTomorrow,
   MAX_BODY,
   MAX_DAILY,
   MAX_SUBJECT,
@@ -22,6 +23,15 @@ test("今日の回数は、日本時間の 0 時から数える", () => {
   assert.equal(sinceOf(new Date("2026-12-23T14:59:59.999Z")).toISOString(), "2026-12-22T15:00:00.000Z");
   assert.equal(sinceOf(new Date(midnight)).toISOString(), midnight);
   assert.equal(sinceOf(new Date("2026-12-24T14:59:00.000Z")).toISOString(), midnight);
+});
+
+test("明日また送れるのは、日本時間の明日の 0 時より後に終わるイベントだけ", () => {
+  const now = new Date("2026-12-23T05:30:00.000Z");
+  const isOpen = (endAt: string) => isOpenTomorrow({ endAt: new Date(endAt) }, now);
+  assert.equal(isOpen("2026-12-23T12:00:00.000Z"), false, "今日の 21 時");
+  assert.equal(isOpen("2026-12-23T15:00:00.000Z"), false, "今日の 24 時");
+  assert.equal(isOpen("2026-12-23T15:01:00.000Z"), true, "0 時をまたぐ");
+  assert.equal(isOpen("2026-12-25T12:00:00.000Z"), true);
 });
 
 type Entry = Parameters<typeof audienceOf>[0][number];

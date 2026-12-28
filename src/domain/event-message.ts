@@ -3,7 +3,7 @@ import type { BookingStatus } from "./booking.ts";
 import type { Notice } from "./booking-mail.ts";
 import type { Counts } from "./event-price.ts";
 import { sha256 } from "./hash.ts";
-import { dateOf, timeOf } from "./jst.ts";
+import { addDays, dateOf, timeOf } from "./jst.ts";
 
 /** 件名と本文の長さの上限 */
 export const MAX_SUBJECT = 50;
@@ -12,6 +12,8 @@ export const MAX_BODY = 500;
 export const MAX_DAILY = 3;
 /** 今日の始まり（日本時間の 0 時）。ここから後に送った数を、今日の回数にする */
 export const sinceOf = (now: Date) => timeOf(dateOf(now), 0);
+/** 今日の回数を使い切っても、明日また送れるか。今日のうちに終わるイベントは、明日には送れない */
+export const isOpenTomorrow = ({ endAt }: { endAt: Date }, now: Date) => endAt > timeOf(addDays(dateOf(now), 1), 0);
 
 /** 1 件の申し込みと、そのお客さん。退会した人は、名前が空 */
 type Entry = {

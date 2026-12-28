@@ -202,6 +202,18 @@ test("3 回めを 2 人が同時に送ったら、先の 1 人だけが送れる
   assert.deepEqual([count(app), (await messaged(app)).length], [3, 6]);
 });
 
+test("イベントの当日に 3 回送ったら、明日また送れるとは出さない", async (t) => {
+  const { tab, path, message } = await withPeople(t);
+  t.mock.timers.setTime(timeOf(FRIDAY, h(9)).getTime());
+  for (let i = 0; i < 3; i++) await sendMessage(tab, path, 2);
+  const { text } = await tab.get(message);
+  assert.match(
+    plain(text),
+    /今日は、もう 3 回送りました。急ぐときは、イベントの画面の名簿にある電話番号へ、かけてください。/,
+  );
+  assert.doesNotMatch(plain(text), /明日/);
+});
+
 test("書き直すと、書いた文が残る。書き直した後は、新しい番号で送れる。送った後に、前の確かめる画面から「書き直す」を押しても、書く画面が出る", async (t) => {
   const { app, tab, path, message } = await withPeople(t);
   const page = (await ask(tab, path)).text;

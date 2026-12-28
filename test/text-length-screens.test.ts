@@ -44,8 +44,9 @@ test("スタッフの画面の、文を入れる欄には、maxlength を付け�
   ]);
   assert.deepEqual(wrong, []);
   // 確かめたい欄のある画面が、開けている
-  for (const id of "memo note teamName name about address access caution kind-general-note subject body".split(" "))
+  for (const id of ["memo", "note", "teamName", "name", "about", "address", "access", "caution", "kind-general-note"])
     assert.ok(all.has(id), id);
+  for (const id of ["subject", "body"]) assert.ok(all.has(id), id);
 });
 
 test("お客さんが予約する画面と、イベントに申し込む画面の、名前とチーム名の欄にも、maxlength を付けない", async (t) => {
