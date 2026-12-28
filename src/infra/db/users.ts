@@ -32,13 +32,16 @@ export const userStore = (db: D1Database) => ({
       db.prepare('SELECT "iconKey" FROM "user" WHERE "iconKey" IS NOT NULL'),
       z.object({ iconKey: z.string() }).transform(({ iconKey }) => iconKey),
     ),
-  /** 登録を終えた会員にアイコンを付ける。会員がもういないか、ほかの端末で先に付けていれば、何もせず false */
-  addIcon: (userId: string, key: string) =>
-    changed(
+  /** 登録を終えた会員にアイコンを付け、いま付いているものを返す。ほかの端末で先に付けていれば、それを残す。会員がもういなければ null */
+  addIcon: async (userId: string, key: string) => {
+    const [, now] = await db.batch([
       db
         .prepare('UPDATE "user" SET "iconKey" = ?, "updatedAt" = ? WHERE "id" = ? AND "iconKey" IS NULL')
         .bind(key, new Date().toISOString(), userId),
-    ),
+      db.prepare('SELECT "iconKey" FROM "user" WHERE "id" = ?').bind(userId),
+    ]);
+    return z.array(z.object({ iconKey: z.string().nullable() })).parse(now?.results ?? [])[0]?.iconKey ?? null;
+  },
   /**
    * アイコンの画像のキー（null なら外す）と公開名を入れ替え、前のものを返す。会員がもういない（変換のあいだに
    * 退会したなど）ときは null を返す。前のキーを読むのと入れ替えを 1 つのバッチ（D1 のトランザクション）で行うので、
@@ -83,6 +86,15 @@ export const userStore = (db: D1Database) => ({
       // 会員の id は空にならないので、省いたときは誰も除かない
       .bind(email, userId ?? "")
       .first()) !== null,
+
+  /** そのメールアドレスの会員の番号。いなければ null */
+  idOf: async (email: string) =>
+    (
+      await one(
+        db.prepare('SELECT "id" FROM "user" WHERE lower("email") = ?').bind(email),
+        z.object({ id: z.string() }),
+      )
+    )?.id ?? null,
 
   saveCustomer: saveCustomer(db),
 });

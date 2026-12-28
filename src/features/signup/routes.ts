@@ -18,6 +18,7 @@ import {
   SIGNUP_REQUIRED,
   type SignUpData,
   type SignUpEntered,
+  readySignUp,
   signUpMarkExpiresAt,
 } from "../../domain/signup.ts";
 import { formatJst } from "../../domain/ua.ts";
@@ -37,7 +38,7 @@ import { codePage, NOT_SENT } from "../../http/pages.ts";
 import { render } from "../../http/render.ts";
 import { sendLoginCode, sendSignUpTakenNotice } from "../../http/send-code.ts";
 import { getSession, withNext } from "../../http/session.ts";
-import { cancelSignUp, discardSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
+import { cancelSignUp, readSignUp, saveSignUp } from "../../http/signup.ts";
 import { checkFields, errorOn, type FieldError, FIELDS, signInOtp } from "../../http/fields.ts";
 import { type CodeState, messageBody } from "../../http/views/pages.ts";
 import { resendNotice, sendError, type SendResult } from "../../usecases/send-code.ts";
@@ -118,7 +119,7 @@ async function signUpPage(
 const initialEmail = (data: SignUpData) => data.entered?.email ?? data.draftEmail ?? "";
 
 /**
- * 登録の処理が進んでいる間に、この端末が離れた（始め直し・会員のログイン・ログアウト）か。unknown は、D1 の障害などで、確かめられなかった。
+ * 登録の処理が進んでいる間に、この端末が離れた（始め直し・会員のログイン・ログアウト・退会）か。unknown は、D1 の障害などで、確かめられなかった。
  * ログインの Cookie を渡すのは、離れていない（stayed）と確かめられたときだけ
  */
 type Leaving = "stayed" | "left" | "unknown";
@@ -128,8 +129,8 @@ const NOT_SIGNED_IN: Record<Exclude<Leaving, "stayed">, string> = {
 };
 /**
  * 会員はできたが、この端末が離れたか、離れたか分からないとき。いまのログインを置き換えず、登録した人に、ログインしてもらう。いまログイン
- * している人の画面へ移らないよう、転送せずに、ここで知らせる。ログイン中の人がいると、ログイン画面の URL は、離れていれば、その人がログアウト
- * できるマイページを開く。離れたか分からないだけなら、もともと行くはずだった画面へ進めるようにする
+ * している人の画面へ移らないよう、転送せずに、ここで知らせる。リンクは、ログイン中の人がいれば、その人がログアウトできるマイページを開き（結果の
+ * 付いたログイン画面なので。src/features/login/routes.ts の signedInPath）、いなければ、登録した人が、もともと行くはずだった画面へ進める
  */
 const notSignedInPage = (c: C, why: keyof typeof NOT_SIGNED_IN, data: SignUpData) =>
   render(
@@ -138,19 +139,28 @@ const notSignedInPage = (c: C, why: keyof typeof NOT_SIGNED_IN, data: SignUpData
     messageBody({
       heading: "会員登録は完了しました",
       text: `${NOT_SIGNED_IN[why]}会員の画面を使うときは、確かめたメールアドレスで、ログインしてください。この端末でほかの人がログインしているときは、先に、マイページでログアウトしてください。`,
-      href: why === "left" ? "/login" : loginPath(data, {}),
+      href: loginPath(data, { error: "signup_registered" }),
       link: "ログイン画面へ",
     }),
   );
 
 /**
- * 会員・ログイン方法・ログイン状態を作る。ほかの会員と重なったときは、作らずに知らせる。作る前に途中の情報を受け取り、
- * 「登録をやめる」や期限切れ、ほかの画面からの完了が先なら作らない（先に受け付けた方だけを有効にする）
+ * 会員を作る前に、途中の情報を受け取る。「登録をやめる」や期限切れ、ほかの画面からの完了が先なら受け取れない（先に受け付けた方だけを有効にする）。
+ * いまの内容で登録できなければ（readySignUp）、受け取らずに、入力の画面で続けてもらう
  */
-async function complete(c: C, s: Active, email: string, username: string) {
+async function receive(c: C, sent: Active, email: string) {
+  const { taken, data } = await c.var.store.signUps.claim(sent.tokenHash, signUpMarkExpiresAt(new Date()), (current) =>
+    readySignUp(sent.data, current, email),
+  );
+  if (taken === "done") return { ...sent, data };
+  return c.redirect({ busy: BUSY, gone: "/login?error=signup_expired", unready: SIGNUP }[taken]);
+}
+
+/** 会員・ログイン方法・ログイン状態を作る。ほかの会員と重なったときは、作らずに知らせる */
+async function complete(c: C, sent: Active, email: string) {
+  const s = await receive(c, sent, email);
+  if (s instanceof Response) return s;
   const { signUps } = c.var.store;
-  const taken = await signUps.claim(s.tokenHash, signUpMarkExpiresAt(new Date()));
-  if (taken !== "done") return c.redirect(taken === "busy" ? BUSY : "/login?error=signup_expired");
   /**
    * 受け取った印を済んだ印にし、処理の間に、この端末が離れていたかを返す。離れていれば、作ったログイン（session）は消える。会員はもうできている
    * ので、書き換えられなくても登録は完了とし（印は処理中のまま残る）、渡さないログインを消す（消せなくても、だれにも渡らない）
@@ -164,17 +174,25 @@ async function complete(c: C, s: Active, email: string, username: string) {
       return "unknown";
     }
   };
+  /** 会員 userId ができた後の仕上げ: 選んだ画像を付け、登録の完了を、確認済みメールアドレスに知らせる。画像を付けられなければ true */
+  const settle = async (userId: string | null) => {
+    const iconFailed = await finishIcon(c, s, userId);
+    sendLater(c, accountRegisteredMail(c.env.config, email, formatJst(new Date())));
+    return iconFailed;
+  };
   /**
    * 思いがけない失敗。会員ができていない（調べて確かめられた）ときだけ、送り直せるよう途中の情報を戻す。この端末が離れていれば戻さず、一時画像も
-   * 消す。会員ができた後の失敗（ログイン状態を作れなかったなど）なら、登録は済んでいるので、ログインしてもらう
+   * 消す。会員ができた後の失敗（ログイン状態を作れなかったなど）なら、登録は済んでいるので、仕上げてから、ログインしてもらう
    */
   const failed = async (error: unknown) => {
-    if (!(await c.var.store.users.emailTaken(email))) {
+    const userId = await c.var.store.users.idOf(email);
+    if (!userId) {
       const isBack = await signUps.release(s.tokenHash, s.data, new Date(), s.expiresAt);
       if (!isBack && s.data.draftIcon) await c.var.icons.remove(s.data.draftIcon, true);
       throw error;
     }
     c.var.emit({ event: "signup.complete_failed" });
+    await settle(userId);
     const leaving = await finish(null);
     if (leaving !== "stayed") return notSignedInPage(c, leaving, s.data);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
@@ -182,7 +200,7 @@ async function complete(c: C, s: Active, email: string, username: string) {
   let res: Response;
   try {
     res = await c.get("auth").api.completeSignUp({
-      body: { email, username, ...(s.data.account ? { account: s.data.account } : {}) },
+      body: { email, username: s.data.username, ...(s.data.account ? { account: s.data.account } : {}) },
       headers: c.req.raw.headers,
       asResponse: true,
     });
@@ -193,16 +211,21 @@ async function complete(c: C, s: Active, email: string, username: string) {
     const { code } = await apiError(res);
     // ほかの端末などで、先に同じメールアドレス・同じ LINE・Google のアカウントの登録が済んだ。この登録の途中の情報は使えない
     if (code === SIGNUP_EMAIL_TAKEN || code === SIGNUP_ACCOUNT_TAKEN) {
-      await discardSignUp(c, s.tokenHash);
+      await signUps.discard(s.tokenHash);
       if (s.data.draftIcon) await c.var.icons.remove(s.data.draftIcon, true);
       const error = code === SIGNUP_EMAIL_TAKEN ? "signup_registered" : "signup_account_registered";
       return c.redirect(loginPath(s.data, { error }));
     }
     return failed(new Error(`新規登録を完了できませんでした（${res.status}）`));
   }
-  const iconFailed = await finishIcon(c, s, res);
-  // 登録の完了を、確認済みメールアドレスに知らせる
-  sendLater(c, accountRegisteredMail(c.env.config, email, formatJst(new Date())));
+  // 会員はもうできているので、応答から会員の番号を読めなくても、完了の画面へ進む
+  const made = completed.safeParse(
+    await res
+      .clone()
+      .json()
+      .catch(() => null),
+  );
+  const iconFailed = await settle(made.data?.userId ?? null);
   // 離れたかは、ログインの Cookie を渡す直前に確かめる
   const leaving = await finish(await sessionToken(res));
   if (leaving !== "stayed") return notSignedInPage(c, leaving, s.data);
@@ -271,7 +294,7 @@ signup.post(
     const failure = await changeDraft(c, s, nameErrors.length ? null : username, icon, removeIcon, raw["iconVersion"]);
     if (failure) errors.push(...errorOn("icon", failure.message));
     if (errors.length) return signUpPage(c, { ...s.data, username }, email, errors, failure?.status);
-    if (s.data.email) return complete(c, s, s.data.email, username);
+    if (s.data.email) return complete(c, s, s.data.email);
 
     const entered = await enterEmail(c, s, email);
     if (typeof entered === "string") return signUpPage(c, s.data, email, errorOn("email", entered));
@@ -388,7 +411,7 @@ signup.post("/signup/verify", async (c) => {
     await cancelSignUp(c, s.tokenHash);
     return c.redirect(loginPath(s.data, { error: "signup_registered" }));
   }
-  return complete(c, s, email, s.username);
+  return complete(c, s, email);
 });
 
 // 登録をやめる。登録の途中の情報と一時画像を消し、ログイン画面に戻る（会員はまだ作られていない）。やめたと答えるのは、その登録から会員を
@@ -405,22 +428,16 @@ signup.post("/signup/cancel", async (c) => {
 });
 
 /** 登録画面の一時画像を公開して、できた会員のアイコンにする。できなかったら true（登録は終わっているので、あとで登録してもらう） */
-async function finishIcon(c: C, s: Active, res: Response) {
+async function finishIcon(c: C, s: Active, userId: string | null) {
   const draft = s.data.draftIcon;
   if (!draft) return false;
-  // 会員はもうできているので、応答から会員の ID を読めなくても、完了の画面へ進む
-  const done = completed.safeParse(
-    await res
-      .clone()
-      .json()
-      .catch(() => null),
-  );
   let attached = false;
   try {
-    const key = done.success ? await c.var.icons.publish(draft) : null;
-    if (done.success && key) {
-      attached = await c.var.store.users.addIcon(done.data.userId, key).catch(() => false);
-      if (!attached) await c.var.icons.remove(key);
+    const key = userId && (await c.var.icons.publish(draft));
+    if (userId && key) {
+      const kept = await c.var.store.users.addIcon(userId, key).catch(() => null);
+      attached = kept !== null;
+      if (kept !== key) await c.var.icons.remove(key);
     }
   } catch {
     c.var.emit({ event: "icon.publish_failed" });
@@ -448,7 +465,6 @@ async function changeDraft(
   const previous = s.data.username;
   if (username) s.data.username = username;
   if (keepIcon && previous === s.data.username) return null;
-  const old = s.data.draftIcon;
   const saved = icon ? await uploadIcon(c, icon, "signup-icon:" + s.tokenHash, true) : null;
   if (saved && "message" in saved) return saved;
   if (!keepIcon) {
@@ -457,14 +473,15 @@ async function changeDraft(
   }
   // 入力を直している間は公開名と画像を一緒に保持し、前の確認画面からの登録を止める。
   // 同じ宛先に4分以内なら再送しないよう、前回の入力と送信時刻は残す。
-  await saveDraft(c, s, keepIcon ? undefined : old, saved?.key);
+  await saveDraft(c, s, saved?.key);
   return null;
 }
 
-/** 直した途中の情報を残し、使わなくなった一時画像を消す。old は、入れ替えた前の画像、placed は、いま置いた画像 */
-async function saveDraft(c: C, s: Active, old: string | undefined, placed: string | undefined) {
-  const isSaved = await saveSignUp(c, s.tokenHash, { ...s.data, editing: true });
-  // 画像を置いている間に、取り消されたか、登録を完了する処理が受け取っていれば、置いた画像は、だれも使わない
-  const unused = isSaved ? old : placed;
-  if (unused) await c.var.icons.remove(unused, true);
+/** 直した途中の情報を残し、使わなくなった一時画像を消す。placed は、いま置いた画像 */
+async function saveDraft(c: C, s: Active, placed: string | undefined) {
+  const before = await saveSignUp(c, s.tokenHash, { ...s.data, editing: true });
+  // 消すのは、書き換える直前に置いてあった画像（この送信が読んだ後に、別の送信が置いたものかもしれない）。画像を置いている間に、取り消されたか、
+  // 登録を完了する処理が受け取っていれば、置いた画像を、だれも使わない
+  const unused = before ? before.draftIcon : placed;
+  if (unused && (!before || unused !== s.data.draftIcon)) await c.var.icons.remove(unused, true);
 }
