@@ -1,7 +1,10 @@
 // メールの文面（送信は src/infra/mail.ts）
 import type { AppConfig } from "../config.ts";
 import { ADMIN_INVITE_DAYS } from "./admin.ts";
+import { dateOf } from "./jst.ts";
 import type { PushMessage } from "./push.ts";
+import { dayText } from "./schedule.ts";
+import { FIGURES, figureLines, spanText, type Summary } from "./stats.ts";
 import { TENANT_INVITE_DAYS, TENANT_ROLES, type TenantRole } from "./tenant.ts";
 import { otherLoginsPhrase } from "./member.ts";
 
@@ -14,6 +17,12 @@ export const framed = ({ appName }: AppConfig, subject: string, text: string) =>
   subject: `【${appName}】${subject}`,
   text: `${text}\n\n――\n${appName}\n${appName}からのメールにリンクは入っていません。リンク付きのメールは開かずに削除してください。`,
 });
+/**
+ * 施設やお客さんが書いた名前などを、メールに入れるときの形。メールにリンクは入れない（framed が本文の終わりに付ける文にも、そう書いている）
+ * ので、開けない形にする。URL は除き、「example.jp」や「Mr.」のような点の後ろには空白を入れる（名前は、読めるまま残す）
+ */
+export const unlinked = (text: string) =>
+  text.replace(/[!-~]*:\/\/[!-~]*/g, "（リンクは省略）").replace(/\.(?=\p{L})/gu, ". ");
 const compose = (config: AppConfig, to: string, subject: string, text: string): Mail => ({
   to,
   ...framed(config, subject, text),
@@ -194,3 +203,25 @@ export const tenantInviteMail = (config: AppConfig, to: string, tenantName: stri
       `${TENANT_INVITE_DAYS}日以内に、招待した方から伝えられた施設の画面のアドレスを開き、このメールアドレスに届く認証コードでログインして「参加する」を押してください。\n` +
       `心当たりがない場合は、このメールを削除してください。`,
   );
+
+/**
+ * 週のまとめ（docs/booking-staff.md「数字」）。宛先は、送信待ちに入れるときに決まる（src/infra/db/weekly-mails.ts）。転送されることがあるので、
+ * 売上の見込みと、お客さん・チーム・イベントの名前は書かない。リンクは入れないので、画面の言葉で、開く順を書く
+ */
+export function weeklyMail(config: AppConfig, facility: string, summary: Summary, now: Date): Omit<Mail, "to"> {
+  const name = unlinked(facility);
+  const { spans, advice } = summary;
+  const [span, before] = [spans.now, spans.before].map((days) => spanText(days, dateOf(now)));
+  const figures = FIGURES.filter(({ id }) => id !== "sales").map((figure) => {
+    const { value, note } = figureLines(figure, summary);
+    return `・${figure.label}：${value}\n　${note}\n`;
+  });
+  return framed(
+    config,
+    `${name}の週のまとめ（${dayText(spans.now.first)}〜${dayText(spans.now.last)}）`,
+    `${name}の、先週の数字です。\n\n期間：${span}\n前の期間：${before}\n\n${figures.join("")}\n` +
+      `いちばん見てほしいこと\n${advice.text}\n` +
+      `進めるときは、施設の画面にログインし、「その他」の「数字」を開いて、「${advice.label}」を押してください。\n\n` +
+      "受け取りをやめるときは、施設の画面にログインし、「その他」の「数字」のいちばん下の「受け取るかを選ぶ」を開いて、「受け取りをやめる」を押してください。",
+  );
+}

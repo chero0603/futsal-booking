@@ -6,16 +6,21 @@ import {
   comparedText,
   type Counted,
   daysErrors,
+  FIGURES,
+  figureLines,
   figuresOf,
   figureText,
   gridOf,
   type HourCount,
   isPeriod,
+  nextWeekly,
   PERIODS,
   type Preset,
   type Span,
   spansOf,
   spanText,
+  summaryOf,
+  weeklyDay,
 } from "../src/domain/stats.ts";
 import { decision as test } from "./decision.ts";
 
@@ -438,4 +443,102 @@ test("稼働率を出せなければ、受付を付けることか、台帳を�
     label: "台帳を見る",
     to: "/schedule",
   });
+});
+
+// ---------- 画面と、週のまとめのメールで、同じものを使う所 ----------
+
+const KIND = { id: "general", name: "一般", note: "", hidden: false };
+type Facility = Parameters<typeof summaryOf>[0]["facility"];
+const lentCourt = (over: Partial<Facility["courts"][number]> = {}) => ({
+  id: "A",
+  name: "A",
+  parts: null,
+  hidden: false,
+  ...court(10, 23),
+  ...over,
+});
+/** 控えが先週の月曜から始まった施設の、先週のまとめ */
+const summary = (facility: Partial<Facility> = {}) =>
+  summaryOf({
+    period: "last-week",
+    spans: spansOf("last-week", NOW),
+    counted: {
+      now: { ...FULL, hours: monday(90, 20, 10, 60) },
+      before: { ...NONE, uses: { ...USES, newcomers: 1 } },
+      recorded: days("2026-12-14", "2026-12-22"),
+    },
+    facility: { courts: [lentCourt()], kinds: [KIND], ...facility },
+    now: NOW,
+  });
+const valuesOf = (figures: ReturnType<typeof figuresOf>) =>
+  Object.fromEntries(Object.entries(figures).map(([key, { value }]) => [key, value]));
+
+test("まとめは、期間の数字・前の期間の数字・次の手を、1 回で決める。前の期間の控えが無ければ、前の稼働率だけが出ない", () => {
+  const { figures, before, advice, spans } = summary();
+  assert.deepEqual(valuesOf(figures), { usage: 45, filled: 70, newcomers: 3, noShow: 20, sales: 27500 });
+  assert.deepEqual(valuesOf(before), { usage: null, filled: null, newcomers: 1, noShow: 20, sales: 27500 });
+  assert.equal(before.usage.why, "営業時間の記録があるのは、12月14日（月）〜12月22日（火）です。");
+  assert.deepEqual(advice, {
+    text: "月曜の 11〜13 時が、いちばん空いています（稼働率 15%）。",
+    label: "この時間でイベントを作る",
+    to: "/events/new?date=2026-12-28&start=660&end=780",
+  });
+  assert.deepEqual(spans, spansOf("last-week", NOW));
+});
+
+test("まとめの次の手は、隠したコートと、隠した料金の種類しか無い時間を、勧めない", () => {
+  assert.equal(summary({ courts: [lentCourt({ hidden: true })] }).advice.label, "台帳を見る");
+  assert.equal(summary({ kinds: [{ ...KIND, hidden: true }] }).advice.label, "台帳を見る");
+  const student = { ...KIND, id: "student" };
+  assert.equal(summary({ kinds: [{ ...KIND, hidden: true }, student] }).advice.label, "台帳を見る");
+  assert.equal(summary({ kinds: [KIND, { ...student, hidden: true }] }).advice.label, "この時間でイベントを作る");
+});
+
+test("数字は、稼働率・埋まり具合・はじめての人・来なかった割合・売上の見込みの順。下の文は、差か、出せないわけ", () => {
+  const { figures, before } = summary();
+  const lines = FIGURES.map((figure) => [figure.label, ...Object.values(figureLines(figure, { figures, before }))]);
+  assert.deepEqual(lines, [
+    ["稼働率", "45%", "前の期間は、まだ出せません"],
+    ["イベントの埋まり具合", "70%", "前の期間は、まだ出せません"],
+    ["はじめての人", "3 人", "前の期間は 1 人（+2 人）"],
+    ["来なかった割合", "20%", "前の期間は 20%（同じ）"],
+    ["売上の見込み", "27,500円", "前の期間は 27,500円（同じ）"],
+  ]);
+  const missing = figureLines(FIGURES[1], { figures: before, before: figures });
+  assert.deepEqual(missing, { value: "まだ出せません", note: "この期間に、イベントがありません。" });
+});
+
+// ---------- 週のまとめのメール ----------
+
+test("週のまとめは、月曜の 7 時（日本時間）から、その日の終わりまでに送る。ほかの時刻と曜日には送らない", () => {
+  const sentOn = (date: string, hour: number, minute = 0) => {
+    const day = weeklyDay(at(date, hour, minute));
+    return day && [day.monday, day.until.toISOString()];
+  };
+  const THAT_DAY = ["2026-12-21", "2026-12-21T15:00:00.000Z"];
+  assert.deepEqual(sentOn("2026-12-21", 7), THAT_DAY);
+  assert.deepEqual(sentOn("2026-12-21", 23, 59), THAT_DAY);
+  assert.deepEqual(sentOn("2026-12-28", 9), ["2026-12-28", "2026-12-28T15:00:00.000Z"], "年をまたぐ週の月曜");
+  assert.deepEqual(sentOn("2027-01-04", 7), ["2027-01-04", "2027-01-04T15:00:00.000Z"]);
+  for (const [date, hour, minute] of [
+    ["2026-12-21", 6, 59],
+    ["2026-12-21", 0, 0],
+    ["2026-12-20", 12, 0],
+    ["2026-12-20", 23, 59],
+    ["2026-12-22", 0, 0],
+    ["2026-12-22", 7, 0],
+    ["2026-12-26", 7, 0],
+  ] as const)
+    assert.equal(sentOn(date, hour, minute), null, `${date} ${hour}:${minute}`);
+});
+
+test("次に届く日は、次の月曜。今週の月曜の分がまだで、今日が月曜なら、今日", () => {
+  const next = (doneOn: string, today: string, hour = 9) => nextWeekly(doneOn, at(today, hour, 0));
+  // 水曜に受け取ると決めた
+  assert.equal(next("2026-12-21", "2026-12-23"), "2026-12-28");
+  assert.equal(next("2026-12-21", "2026-12-27"), "2026-12-28");
+  assert.equal(next("2026-12-21", "2026-12-28", 6), "2026-12-28", "届く前の月曜");
+  assert.equal(next("2026-12-28", "2026-12-28"), "2027-01-04", "届いた後の月曜");
+  // 月曜に送れないまま、火曜になった
+  assert.equal(next("2026-12-14", "2026-12-22"), "2026-12-28");
 });

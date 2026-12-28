@@ -4,8 +4,7 @@
 import assert from "node:assert/strict";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { addFacility, fullDate, openCourts } from "./facility.mjs";
-import { B, log } from "./harness.mjs";
-import { Client, mails, plantSignUp, step, UA } from "./helpers.mjs";
+import { Client, cronAt, plantSignUp, step, UA } from "./helpers.mjs";
 
 const GUEST = "tsukimi-guest@example.com";
 addFacility("tsukimi", "つきみフットサル");
@@ -15,14 +14,8 @@ const day = addDays(dateOf(new Date()), 41);
 
 /** 1 分ごとの処理を、前の日の 18 時 minute 分に動かし、終わるまで待つ。その間に届いた、お客さんへのメールの題名を返す */
 async function cron(minute) {
-  const mark = log.length;
-  const time = timeOf(addDays(day, -1), 18 * 60 + minute).getTime();
-  const query = new URLSearchParams({ cron: "* * * * *", time: String(time) });
-  const res = await fetch(`${B}/cdn-cgi/local/scheduled?${query}`);
-  assert.equal(res.status, 200, await res.text());
-  // メールは、処理が終わった後に、少し遅れてログに出ることがある
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  return mails(mark).flatMap((mail) => (mail.to === GUEST ? [mail.subject] : []));
+  const sent = await cronAt(timeOf(addDays(day, -1), 18 * 60 + minute));
+  return sent.flatMap((mail) => (mail.to === GUEST ? [mail.subject] : []));
 }
 
 await step("次の日に予約がある人に、前の日の 18 時の処理で、お知らせが 1 通だけ届く", async () => {

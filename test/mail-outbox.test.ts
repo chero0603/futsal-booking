@@ -1,15 +1,19 @@
 // 送信待ちのメールを送る順番（src/infra/notification-outbox.ts・db/mail-outbox.ts）。予約の確認や取り消しは、前の日のお知らせ・
-// 一斉のメール・断られ続けるメールがいくつたまっていても、先に出る。お知らせが 2 通にならないことは test/reminder-db.test.ts、
-// 送り直しは test/notification-outbox.test.ts。確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の
-// sendLoginCode・sendChangeCode）
+// 一斉のメール・断られ続けるメールがいくつたまっていても、先に出る。週のまとめのメールは、いちばん後で、同じ週に 1 人 1 通だけ。
+// お知らせが 2 通にならないことは test/reminder-db.test.ts、送り直しは test/notification-outbox.test.ts、まとめの中身と、だれに届くかは
+// test/stats-db.test.ts。確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の sendLoginCode・
+// sendChangeCode）
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { enqueueIfChanged, mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
+import { MaybeSent } from "../src/infra/maybe-sent.ts";
 import { dispatch } from "../src/infra/notification-outbox.ts";
 import { booked, booking, event, facilityDb, fill, FRIDAY, h, log, span, STAFF, time } from "./booking.ts";
+import { beforeBatch } from "./d1.ts";
 import { mailOnly } from "./helpers.ts";
+import { weeklyDb } from "./stats.ts";
 
 /** 前の日の 18 時から、minute 分たったとき */
 const at = (minute: number) => new Date(timeOf("2026-12-24", h(18)).getTime() + minute * 60_000);
@@ -209,4 +213,232 @@ test("断られ続けるメールが、きのうまでに何通たまってい�
   for (let i = 0; i < 40; i++) await o.outbox.enqueue(mail("断られる"), timeOf("2026-12-23", h(12)));
   await o.deliver(true);
   assert.deepEqual(o.sent, times(5));
+});
+
+// ---------- 週のまとめのメール ----------
+
+/** t1 に 2 人、t2 に 1 人、週のまとめを受け取る人がいるところ */
+async function weekly() {
+  const o = weeklyDb(mock.timers);
+  await o.receive("umi-a");
+  await o.receive("umi-b", "t1", "admin");
+  await o.receive("yama", "t2");
+  return o;
+}
+const ALL = ["umi-a", "umi-b", "yama"];
+
+test("同じ週のまとめは、処理が何回動いても、いくつ同時に動いても、1 人に 1 通。数えるのは、1 回に 1 つの施設ずつ", async () => {
+  const o = await weekly();
+  await o.cron(7);
+  assert.deepEqual(o.waiting().sort(), ["umi-a", "umi-b"], "はじめの 1 回で数えるのは、1 つの施設だけ");
+  for (const minute of [1, 2, 3, 60, 61, 62, 200]) await o.cron(7, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [ALL, []]);
+
+  const raced = await weekly();
+  const now = raced.at(7);
+  await Promise.all([raced.enqueue(now), raced.enqueue(now), raced.enqueue(now), raced.enqueue(now)]);
+  assert.deepEqual(raced.waiting().sort(), ALL, "同時に動いたら、別々の施設を取る");
+  raced.at(7, 1);
+  await Promise.all([raced.deliver(), raced.deliver(), raced.cron(7, 1), raced.cron(7, 1)]);
+  assert.deepEqual([raced.receivers(), raced.waiting()], [ALL, []]);
+});
+
+test("数える途中で落ちたら、1 時間たってから数え直し、1 通だけ届く。その間に、ほかの施設の分は進む", async () => {
+  const o = await weekly();
+  o.hook.before = (_, batch = []) => {
+    if (batch.some((sql) => sql.includes('"courtDay"'))) throw new Error("D1");
+  };
+  await assert.rejects(o.cron(7), /D1/);
+  o.hook.before = () => {};
+  for (const minute of [1, 2, 3, 30, 59]) await o.cron(7, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [["yama"], []]);
+  for (const minute of [0, 1]) await o.cron(8, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [ALL, []]);
+});
+
+test("数えるのは、まだ数えていない施設が先。落ちた施設と、利用を停止した施設は、ほかの施設を待たせない", async () => {
+  const o = await weekly();
+  o.hook.before = (_, batch = []) => {
+    if (batch.length) throw new Error("D1");
+  };
+  await assert.rejects(o.enqueue(o.at(7)), /D1/);
+  o.hook.before = () => {};
+  await o.enqueue(o.at(9));
+  assert.deepEqual(o.waiting(), ["yama"], "落ちた施設も数え直せる時刻だが、後にする");
+  await o.enqueue(o.at(9, 1));
+  assert.deepEqual(o.waiting().sort(), ALL);
+
+  const stopped = await weekly();
+  stopped.db.exec(`UPDATE "tenant" SET "disabledAt" = 'x' WHERE "id" = 't1'`);
+  await stopped.enqueue(stopped.at(7));
+  assert.deepEqual(stopped.waiting(), ["yama"]);
+});
+
+test("数えるのが 1 時間より長くかかり、ほかの処理が先に入れていれば、後からは入れない", async () => {
+  const o = await weekly();
+  beforeBatch(o, "mailOutbox", async () => {
+    for (const minute of [1, 2]) await o.enqueue(o.at(8, minute));
+    await o.deliver();
+  });
+  await o.enqueue(o.at(7));
+  for (const minute of [3, 4, 5]) await o.cron(8, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [ALL, []]);
+});
+
+test("まとめを送信待ちに入れた直後に落ちても、次の処理で届く。送った直後に落ちたら、もう送らない", async () => {
+  const o = await weekly();
+  await o.enqueue(o.at(7));
+  o.hook.before = (sql) => {
+    if (sql.startsWith('DELETE FROM "mailOutbox"')) throw new Error("D1");
+  };
+  await o.cron(7, 1);
+  assert.equal(o.sent.length, 1, "1 通めを送ったところで落ちた");
+  o.hook.before = () => {};
+  for (const minute of [2, 3, 4, 10, 60, 120]) await o.cron(7, minute);
+  assert.deepEqual(o.receivers(), ALL);
+});
+
+test("月曜の夜に動き始めても、その日のうちに届く。日付が変わったら、送信待ちの分も、断られた分も送らず、次の月曜に、その週の分だけが届く", async () => {
+  const o = await weekly();
+  o.mailer.before = ({ to }) => {
+    if (to === "umi-b@example.jp") throw new Error("断られた");
+  };
+  for (const minute of [57, 58]) await o.cron(23, minute);
+  assert.deepEqual([o.receivers(), o.waiting().sort()], [["umi-a"], ["umi-b", "yama"]]);
+  o.mailer.before = () => {};
+  for (const minute of [0, 1, 30, 7 * 60, 7 * 60 + 1]) await o.cron(0, minute, "2026-12-22");
+  assert.deepEqual(o.receivers(), ["umi-a"]);
+  for (const minute of [0, 1, 2]) await o.cron(7, minute, "2026-12-28");
+  assert.deepEqual(
+    o.sent.slice(1).map(({ subject }) => /（.*）/.exec(subject)?.[0]),
+    ALL.map(() => "（12月21日〜12月27日）"),
+  );
+  assert.deepEqual(o.receivers(), ["umi-a", ...ALL]);
+});
+
+test("その日の最後の回（23 時 59 分）は、残りの施設を続けて数え、その回で届ける。前の回で落ちた施設も、前の回がまだ数えている施設も、1 通だけ", async () => {
+  const first = await weekly();
+  await first.cron(23, 59);
+  assert.deepEqual([first.receivers(), first.waiting()], [ALL, []]);
+  for (const minute of [0, 1, 7 * 60, 7 * 60 + 1]) await first.cron(0, minute, "2026-12-22");
+  assert.deepEqual(first.receivers(), ALL);
+
+  const failed = await weekly();
+  failed.hook.before = (_, batch = []) => {
+    if (batch.length) throw new Error("D1");
+  };
+  await assert.rejects(failed.cron(23, 58), /D1/);
+  failed.hook.before = () => {};
+  await failed.cron(23, 59);
+  assert.deepEqual([failed.receivers(), failed.waiting()], [ALL, []]);
+
+  const slow = await weekly();
+  beforeBatch(slow, "mailOutbox", () => slow.cron(23, 59));
+  await slow.cron(23, 58);
+  assert.deepEqual([slow.receivers(), slow.waiting()], [ALL, []]);
+});
+
+test("最後の回は、1 つの施設を入れるたびに送る。落ちる施設は、ほかの施設を待たせない", async () => {
+  const o = await weekly();
+  const before: string[][] = [];
+  o.hook.before = (_, batch = []) => {
+    if (batch.some((sql) => sql.includes('"courtDay"'))) before.push(o.receivers());
+  };
+  await o.cron(23, 59);
+  assert.deepEqual(before, [[], ["umi-a", "umi-b"]], "数え始めるときに、先の施設の分は届いている");
+
+  const broken = await weekly();
+  let counted = 0;
+  broken.hook.before = (_, batch = []) => {
+    if (batch.some((sql) => sql.includes('"courtDay"')) && ++counted === 1) throw new Error("D1");
+  };
+  await broken.cron(23, 59);
+  assert.deepEqual([broken.receivers(), broken.waiting(), counted, broken.failures()], [["yama"], [], 2, 1]);
+});
+
+test("最後の回も、送るのは、ほかのメールが先で、合わせて 15 通まで。送り先から返事が来なければ、続けない", async () => {
+  const o = await weekly();
+  const outbox = mailOutboxStore(o.binding);
+  for (let i = 0; i < 14; i++) await outbox.enqueue(mail("予約の確認"), o.at(23, 58));
+  await o.cron(23, 59);
+  assert.deepEqual(
+    o.sent.slice(0, 14).map(({ subject }) => subject),
+    times(14, "予約の確認"),
+  );
+  assert.equal(o.sent.length, 15);
+  const [last = ""] = o.receivers().slice(14);
+  assert.deepEqual([last, ...o.waiting()].sort(), ["umi-a", "umi-b"], "もう送れないので、次の施設は数えない");
+
+  const silent = await weekly();
+  await mailOutboxStore(silent.binding).enqueue(mail("予約の確認"), silent.at(23, 58));
+  const tried: string[] = [];
+  silent.mailer.before = ({ to }) => {
+    tried.push(to);
+    throw new MaybeSent("返事が無い");
+  };
+  await silent.cron(23, 59);
+  assert.deepEqual(tried, ["taro@example.jp"]);
+});
+
+test("月曜に 1 回も動かなければ、火曜からは送らない", async () => {
+  const o = await weekly();
+  for (const minute of [0, 1, 7 * 60, 7 * 60 + 1]) await o.cron(0, minute, "2026-12-22");
+  assert.deepEqual([o.receivers(), o.waiting()], [[], []]);
+});
+
+test("まとめも、送り先から返事が来なければ、送り直さない。断られたら、その日のうちに送り直す", async () => {
+  const o = await weekly();
+  const tried: string[] = [];
+  o.mailer.before = ({ to }) => {
+    tried.push(to);
+    if (tried.length > 2) return;
+    throw to === "umi-a@example.jp" ? new MaybeSent("返事が無い") : new Error("断られた");
+  };
+  for (let minute = 0; minute <= 30; minute++) await o.cron(7, minute);
+  assert.deepEqual([o.receivers(), o.waiting()], [["umi-b", "yama"], []]);
+  assert.equal(tried.filter((to) => to === "umi-a@example.jp").length, 1);
+});
+
+test("受け取りをやめて、同じ月曜に選び直しても、2 通めは届かない。次の週は届く", async () => {
+  const o = await weekly();
+  for (const minute of [0, 1, 2]) await o.cron(7, minute);
+  await o.weeklyMails.stop("t1", "umi-a");
+  await o.weeklyMails.start("t1", "umi-a", o.at(9));
+  for (const minute of [1, 2, 3]) await o.cron(9, minute);
+  assert.deepEqual(o.receivers(), ALL);
+  for (const minute of [0, 1, 2]) await o.cron(7, minute, "2026-12-28");
+  assert.deepEqual(o.receivers(), [...ALL, ...ALL].sort());
+});
+
+test("週のまとめは、1 人ずつのメール・一斉のメール・前の日のお知らせの、どれよりも後に出る。先に入っていても、送り直しでも同じ", async () => {
+  const o = await weekly();
+  const outbox = mailOutboxStore(o.binding);
+  await o.enqueue(o.at(18));
+  const later = o.at(18, 1);
+  const touch = o.binding.prepare('UPDATE "tenant" SET "name" = "name"');
+  const put = (queued: Parameters<typeof enqueueIfChanged>[1], reminder?: Parameters<typeof enqueueIfChanged>[3]) =>
+    o.binding.batch([touch, enqueueIfChanged(o.binding, queued, later, reminder)]);
+  await put(mail("前の日のお知らせ"), { id: "b1", expiresAt: timeOf("2026-12-22", 0) });
+  await put({ ...mail("一斉"), bulk: true });
+  await outbox.enqueue(mail("予約の確認"), later);
+  const tried: string[] = [];
+  o.mailer.before = ({ subject }) => {
+    tried.push(subject.replace(/^.*の週のまとめ.*$/, "週のまとめ"));
+    if (tried.length <= 5) throw new Error("断られた");
+  };
+  const order = ["予約の確認", "一斉", "前の日のお知らせ", "週のまとめ", "週のまとめ"];
+  await o.deliver();
+  assert.deepEqual(tried, order);
+  o.at(18, 10);
+  await o.deliver();
+  assert.deepEqual(tried.slice(5), order);
+});
+
+test("画面の操作の後の処理は、週のまとめを送らない", async () => {
+  const o = await weekly();
+  await o.enqueue(o.at(7));
+  await o.deliver(false);
+  assert.deepEqual(o.sent, []);
+  await o.deliver();
+  assert.deepEqual(o.receivers(), ["umi-a", "umi-b"]);
 });

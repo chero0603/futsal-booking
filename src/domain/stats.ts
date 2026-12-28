@@ -1,7 +1,8 @@
-// 「数字」の画面の決まり（docs/booking-staff.md「数字」）。期間の決め方、割合と「まだ出せません」のわけ、曜日と時間の表、次の手。
-// 日ごとの分と人数は、DB の中で数える（src/infra/db/stats.ts）
-import { type CourtRate, DAY_LABELS, openHours, yen } from "./court-rate.ts";
-import { addDays, dateOf, daysBetween, monthEnd, timeOf, weekday } from "./jst.ts";
+// 「数字」の画面と、週のまとめのメールの決まり（docs/booking-staff.md「数字」）。期間の決め方、割合と「まだ出せません」のわけ、曜日と時間の表、
+// 次の手、メールを送る時。日ごとの分と人数は、DB の中で数える（src/infra/db/stats.ts）
+import { type CourtRate, DAY_LABELS, openHours, type RateKind, yen } from "./court-rate.ts";
+import { addDays, dateOf, daysBetween, minutesOf, monthEnd, timeOf, weekday } from "./jst.ts";
+import { ledgerCourts } from "./ledger.ts";
 import { fullDate, longDate, weekdayText } from "./schedule.ts";
 
 // ---------- 期間 ----------
@@ -25,8 +26,11 @@ export type Spans = { now: Span; before: Span };
 
 const daysIn = ({ first, last }: Span) => daysBetween(timeOf(first, 0), timeOf(last, 0)) + 1;
 
+/** date の週の月曜 */
+export const mondayOf = (date: string) => addDays(date, -((weekday(date) + 6) % 7));
+
 function wholeOf(preset: Preset, today: string): Span {
-  const monday = addDays(today, -((weekday(today) + 6) % 7));
+  const monday = mondayOf(today);
   const firstOf = (date: string) => `${date.slice(0, 7)}-01`;
   const lastMonth = addDays(firstOf(today), -1);
   return {
@@ -165,7 +169,7 @@ const UNITS = {
   people: { text: (n: number) => `${n} 人`, gap: (n: number) => `${n} 人` },
   yen: { text: yen, gap: yen },
 };
-export type Unit = keyof typeof UNITS;
+type Unit = keyof typeof UNITS;
 export const figureText = (value: number, unit: Unit) => UNITS[unit].text(value);
 /** 前の期間の数と、そこからの差（例: 前の期間は 57%（+5 ポイント）） */
 export function comparedText(value: number, before: Figure, unit: Unit) {
@@ -174,6 +178,23 @@ export function comparedText(value: number, before: Figure, unit: Unit) {
   const text = UNITS[unit].gap(gap);
   const gapText = gap > 0 ? `+${text}` : gap < 0 ? text : "同じ";
   return `前の期間は ${figureText(before.value, unit)}（${gapText}）`;
+}
+
+type FigureName = { id: keyof Figures; label: string; unit: Unit };
+/** 数字の名前と書き方。出す順。売上の見込みは、代表者と管理者にだけ見せ、メールには書かない */
+export const FIGURES = [
+  { id: "usage", label: "稼働率", unit: "percent" },
+  { id: "filled", label: "イベントの埋まり具合", unit: "percent" },
+  { id: "newcomers", label: "はじめての人", unit: "people" },
+  { id: "noShow", label: "来なかった割合", unit: "percent" },
+  { id: "sales", label: "売上の見込み", unit: "yen" },
+] as const satisfies FigureName[];
+/** 1 つの数字の値と、その下の文（前の期間との差か、出せないわけ） */
+export function figureLines({ id, unit }: FigureName, { figures, before }: Record<"figures" | "before", Figures>) {
+  const { value, why } = figures[id];
+  return value === null
+    ? { value: NOT_YET, note: why }
+    : { value: figureText(value, unit), note: comparedText(value, before[id], unit) };
 }
 
 // ---------- 曜日と時間の表 ----------
@@ -292,4 +313,45 @@ export function adviceOf(v: {
       to: "",
     };
   return { text: "この期間の混み具合は、まだ出せません。先の空きは、台帳で確かめられます。", ...LEDGER };
+}
+
+// ---------- 画面と、週のまとめのメールで、同じものを使う所 ----------
+
+/** 数えたものと、施設のコートと料金の種類（隠したものも）から決める、期間の数字・前の期間の数字・いちばん見てほしいこと */
+export function summaryOf(v: {
+  period: Period;
+  spans: Spans;
+  counted: Record<keyof Spans, Counted> & { recorded: Span | null };
+  facility: { courts: Parameters<typeof ledgerCourts>[0]; kinds: RateKind[] };
+  now: Date;
+}) {
+  const { period, spans, counted, facility, now } = v;
+  const { recorded } = counted;
+  const figuresIn = (which: keyof Spans) =>
+    figuresOf(counted[which], { span: spans[which], recorded, today: dateOf(now) });
+  const [figures, before] = [figuresIn("now"), figuresIn("before")];
+  const kinds = facility.kinds.filter((kind) => !kind.hidden);
+  const courts = ledgerCourts(facility.courts, kinds, []);
+  const { hours } = counted.now;
+  return { spans, figures, before, advice: adviceOf({ period, span: spans.now, hours, figures, courts, now }) };
+}
+export type Summary = ReturnType<typeof summaryOf>;
+
+// ---------- 週のまとめのメールを送る時 ----------
+
+/** 送り始める時刻（日本時間の 7 時。0 時からの分） */
+const WEEKLY_FROM = 7 * 60;
+/** 週のまとめを送る月曜と、送るのをやめる時（日付が変わる時） */
+export type WeeklyDay = { monday: string; until: Date };
+/** now に送る、週のまとめの日。月曜の 7 時からその日の終わりまででなければ、送らないので null */
+export function weeklyDay(now: Date): WeeklyDay | null {
+  const today = dateOf(now);
+  if (today !== mondayOf(today) || minutesOf(today, now) < WEEKLY_FROM) return null;
+  return { monday: today, until: timeOf(addDays(today, 1), 0) };
+}
+/** 受け取っている人に、次に届く日。doneOn は、最後に済ませた月曜 */
+export function nextWeekly(doneOn: string, now: Date) {
+  const today = dateOf(now);
+  const monday = mondayOf(today);
+  return today === monday && doneOn < monday ? monday : addDays(monday, 7);
 }
