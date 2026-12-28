@@ -7,7 +7,7 @@ export type CalendarEvent = { title: string; place: string; note: string; startA
 /**
  * opened: 画面が開いた（address は、そのアドレス、url は、開き直すときのアドレス。isLoggingIn と who は、app/src/stale.ts の Shown）。
  * editing: 欄に打っているか（TELL_EDITING）。どちらの startedAt も、その画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた
- * 時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り消し・ログインなどのフォームを送った（isLeaving は、ログアウト）。
+ * 時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り消し・ログインなどのフォームを送った（isLeaving は、本人でなくなるもの）。
  * share: スマホの共有の画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は
  * pushReply）
  */
@@ -94,12 +94,14 @@ function oneAtATime(answer: () => Promise<void>) {
 }
 
 /**
- * page は、いま出ている画面で、startedAt は、それをサーバーに求めた時刻。isWaiting は、送ったものの返事を待っているか。ask は、このスマホの
- * 番号を取る（取れなければ null）。reply は、番号を画面に渡す。moved は、まだだと知らせる
+ * page は、いま出ている画面で、startedAt は、それをサーバーに求めた時刻。sentAt は、終わったとまだ分からないものを、送った時刻（無ければ 0）。
+ * isWaiting は、送ったものの返事を待っているか。ask は、このスマホの番号を取る（取れなければ null）。reply は、番号を画面に渡す。moved は、
+ * まだだと知らせる
  */
 type Push = {
   page: () => string;
   startedAt: () => number;
+  sentAt: () => number;
   isWaiting: () => boolean;
   ask: () => Promise<string | null>;
   reply: (token: string) => void;
@@ -110,20 +112,20 @@ type Push = {
  * 通知を受け取る頼み（press）に答える。番号を待つ間にほかの画面へ移っていたら、渡さずに、まだだと知らせる。ほかのフォームの返事を待って
  * いるときも、渡すと、その返事の画面が開かなくなるので、同じにする。渡したら、次の画面が開く（opened）まで、答え終わらない。その間にもう一度
  * 押されたものに答えると、設定が済んだ後の画面で、まだだと知らせてしまうため。開く途中の画面に渡したときは、その画面が開いた知らせが
- * 先に届くので、求めた時刻で、次の画面と見分ける
+ * 先に届くので、番号を送る前なら、求めた時刻で、次の画面と見分ける（送った後は、「戻る」で同じ画面が出たときも、答え終わる）
  */
-export function answerPush({ page, startedAt, isWaiting, ask, reply, moved }: Push) {
+export function answerPush({ page, startedAt, sentAt, isWaiting, ask, reply, moved }: Push) {
   let arrive = (_startedAt: number) => {};
   const press = oneAtATime(async () => {
     const asked = page();
     const token = await ask();
     if (!token) return;
     if (page() !== asked || isWaiting()) return moved();
-    const given = startedAt();
+    const given = [startedAt(), sentAt()];
     reply(token);
     await new Promise<void>((resolve) => {
       arrive = (next) => {
-        if (next !== given) resolve();
+        if (next !== given[0] || sentAt() !== given[1]) resolve();
       };
     });
   });

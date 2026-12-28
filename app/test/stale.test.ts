@@ -31,6 +31,7 @@ const newTab = () => ({
   who: [],
   isLoggingIn: false,
   owner: [],
+  coveredAt: 0,
 });
 /** 開いてあるタブ。画面は時刻 0 に求めた */
 function openTab() {

@@ -24,7 +24,6 @@ import { askPushToken } from "./push.ts";
 import { Button, Screen } from "./screen.tsx";
 import { appName, isReachable, readServer } from "./server.ts";
 import {
-  appeared,
   type Change,
   emptied,
   type Hidden,
@@ -144,6 +143,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
       // WebView を作り直したら、同じ画面でも、渡す先はもう無い
       page: () => `${remade.current} ${page.current}`,
       startedAt: () => tab.current.startedAt,
+      sentAt: () => sending.current?.at ?? 0,
       isWaiting: () => tab.current.isWaiting,
       ask: askPushToken,
       reply: (token) => view.current?.injectJavaScript(pushReply(token)),
@@ -162,7 +162,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
     if (message?.type === "opened") opened(message);
-    if (message?.type === "editing") appeared(tab.current, message.startedAt, message.isEditing);
+    if (message?.type === "editing") fresh.edited(message.startedAt, message.isEditing);
     if (message?.type === "sent") sending.current = sent(tab.current, message.isLeaving);
     if (message?.type === "share") void share(message.text);
     if (message?.type === "calendar") void addToCalendar(message.event);

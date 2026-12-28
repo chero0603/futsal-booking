@@ -17,6 +17,7 @@ function openTab(startedAt: number) {
     who: [],
     isLoggingIn: false,
     owner: [],
+    coveredAt: 0,
   };
   watchChanges(tab, () => {});
   return tab;

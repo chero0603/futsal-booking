@@ -31,16 +31,21 @@ function phone(shown: string) {
   const done: string[] = [];
   let page = shown;
   let startedAt = 1;
+  let sentAt = 0;
   let isWaiting = false;
   const { press, opened } = answerPush({
     page: () => page,
     startedAt: () => startedAt,
+    sentAt: () => sentAt,
     isWaiting: () => isWaiting,
     ask: () => new Promise((take, fail) => void asked.push({ take, fail })),
     reply: (token) => void done.push(token),
     moved: () => void done.push("まだです"),
   });
-  const show = () => opened(startedAt);
+  const show = () => {
+    opened(startedAt);
+    sentAt = 0;
+  };
   const open = (path: string) => {
     page = path;
     startedAt++;
@@ -49,6 +54,7 @@ function phone(shown: string) {
   };
   const send = () => {
     isWaiting = true;
+    sentAt = Date.now();
   };
   return { asked, done, press, open, show, send };
 }
@@ -115,6 +121,19 @@ test("画面が開く途中で番号を渡した後、設定した後の画面�
   asked[1]?.take("番号");
   await settle();
   assert.deepEqual(done, ["番号", "番号"]);
+});
+
+test("番号を送った返事が、開いたと知らせない画面（サーバーの誤り）で、「戻る」で前の画面がそのまま出たら、また頼める", async () => {
+  const { asked, done, press, show, send } = phone("/mypage");
+  void press();
+  asked[0]?.take("番号");
+  await settle();
+  show();
+  send();
+  show();
+  await settle();
+  void press();
+  assert.deepEqual([asked.length, done], [2, ["番号"]]);
 });
 
 test("番号を待つ間に、ほかの画面へ移ったら、番号は渡さず、設定はまだだと知らせる。移った先で押せば、また頼める", async () => {

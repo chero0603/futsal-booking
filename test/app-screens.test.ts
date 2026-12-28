@@ -239,7 +239,7 @@ test("入力を断られた画面からのログアウトと「この端末で�
     const [, action = ""] = /<form method="post" action="(\/logout[^"]*)">/.exec(page.text) ?? [];
     assert.deepEqual([page.status, action !== ""], [400, true], path);
     assert.deepEqual(await toldBy(tab, page, action), [{ type: "sent", isLeaving: true }], path);
-    // 直して送り直すのは、ログアウトではない
+    // 直して送り直すのは、本人でなくなるものではない
     assert.deepEqual(await toldBy(tab, page, path), [{ type: "sent", isLeaving: false }], path);
     tab.headers.set("user-agent", SAFARI);
     assert.deepEqual(await toldBy(tab, await tab.post(path, sent), action), [], `ブラウザの ${path}`);
@@ -250,9 +250,18 @@ test("入力を断られた画面からのログアウトと「この端末で�
     { type: "opened", url: `${SITE}/shown`, startedAt: 1, who: whoOf(mypage) },
     { type: "sent", isLeaving: true },
   ]);
+  // 退会と、登録をやめるのも、本人でなくなる
+  for (const [tab, path, action] of [
+    [member, "/account/delete", "/account/delete"],
+    [guest, "/signup", "/signup/cancel"],
+  ] as const) {
+    const page = await tab.get(path);
+    assert.ok(page.text.includes(`action="${action}"`), path);
+    assert.deepEqual((await toldBy(tab, page, action)).at(-1), { type: "sent", isLeaving: true }, action);
+  }
 });
 
-test("アプリに渡す、使っている人の印は、同じ人なら重なり、別の人なら重ならない。ログインか、登録なしの確認が切れると、ログイン画面でも、だれでも開ける画面でも、空になる", async (t) => {
+test("アプリに渡す、使っている人の印は、同じ人なら、前のはじめの印がある。別の人なら無い。ログインか、登録なしの確認が切れると、ログイン画面でも、だれでも開ける画面でも、空になる", async (t) => {
   // 会員登録の途中の情報の期限は、データベースの時計で見るので、いまの時刻にする
   const app = umi(t, Date.now());
   addMember(app);
@@ -264,7 +273,8 @@ test("アプリに渡す、使っている人の印は、同じ人なら重な�
     assert.equal(new Set(found).size, 1, paths.join(" "));
     return (found[0] ?? "無い").split(" ").filter(Boolean);
   };
-  const overlaps = (a: string[], b: string[]) => a.some((mark) => b.includes(mark));
+  /** アプリが、前の人 before と、いまの人 now を、同じ人とみなすか */
+  const isSame = ([before = "無い"]: string[], now: string[]) => now.includes(before);
   const nobody = () => marks("/f/umi", "/login");
   const logIn = async (email: string) => {
     app.db.exec('DELETE FROM "throttle"');
@@ -278,7 +288,7 @@ test("アプリに渡す、使っている人の印は、同じ人なら重な�
   assert.deepEqual(await marks("/login"), guest);
   await logIn(TARO);
   const taro = await marks("/f/umi", "/reservations", "/mypage");
-  assert.deepEqual([guest.length, taro.length, overlaps(guest, taro)], [1, 2, false]);
+  assert.deepEqual([guest.length, taro.length, isSame(guest, taro), isSame(taro, guest)], [1, 2, false, false]);
   assert.ok(![...guest, ...taro].some((mark) => /taro|jiro|u1/.test(mark)), "だれかは読めない");
 
   // 期限が切れるか、ほかの端末からログアウトされる
@@ -289,7 +299,7 @@ test("アプリに渡す、使っている人の印は、同じ人なら重な�
   // アドレスを変えても、同じ人
   app.db.exec(`UPDATE "user" SET "email" = 'new@example.jp'`);
   const moved = await marks("/f/umi");
-  assert.ok(overlaps(moved, taro) && moved.join() !== taro.join());
+  assert.deepEqual([moved[0], isSame(taro, moved), moved[1] === taro[1]], [taro[0], true, false]);
 
   await tab.post("/logout");
   await logIn("jiro@example.jp");
@@ -299,7 +309,7 @@ test("アプリに渡す、使っている人の印は、同じ人なら重な�
   await logIn("jiro@example.jp");
   await tab.post("/signup", { username: "じろう" });
   const joined = await marks("/f/umi", "/mypage");
-  assert.deepEqual([joined.length, overlaps(joined, guest)], [2, true]);
+  assert.deepEqual([joined.length, isSame(guest, joined), isSame(taro, joined)], [2, true, false]);
 });
 
 test("アプリでは、行き止まりの画面の「トップへ」で、開いているタブのはじめの画面に戻る。どのタブかを名乗らない前のアプリとブラウザでは、ホームに戻る", async (t) => {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { appeared, type Change, type Hidden, keepFresh, loaded, sent, type Tab, watchChanges } from "../src/stale.ts";
 
+/** 会員の印は、会員の番号のものと、アドレスのもの */
 const [A, B] = [
   ["会員 A", "a@"],
   ["会員 B", "b@"],
@@ -39,6 +40,7 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     who: [],
     isLoggingIn: false,
     owner: [],
+    coveredAt: 0,
   };
   const did: string[] = [];
   let hidden: Hidden = null;
@@ -87,6 +89,7 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
       return fresh.heard();
     },
     returned: fresh.returned,
+    edited: fresh.edited,
   };
 }
 type Phone = Record<"mypage" | "booked", ReturnType<typeof openTab>>;
@@ -95,7 +98,7 @@ const both = ({ mypage, booked }: Phone) => ({
   hidden: [mypage.hidden(), booked.hidden()],
 });
 /** 「マイページ」と「予約」のタブに、who の画面が出ている */
-async function using(who: string[], at?: { isSeen: boolean; isReachable?: boolean }): Promise<Phone> {
+async function using(who: string[] | null, at?: { isSeen: boolean; isReachable?: boolean }): Promise<Phone> {
   const phone = { mypage: openTab({ isSeen: true }), booked: openTab(at) };
   await phone.booked.show(who);
   await phone.mypage.show(who);
@@ -122,6 +125,9 @@ test("ログインが切れた後は、開いたログイン画面から戻れ�
     [A, B],
     [GUEST, B],
     [A, GUEST],
+    // A がアドレスを変えた後に、前のアドレスを使う人
+    [A, ["会員 B", "a@"]],
+    [A, ["a@"]],
   ] as const)
     for (const isReachable of [true, false]) {
       const phone = await expired([...who], { isSeen: false, isReachable });
@@ -186,6 +192,8 @@ test("ログインが切れた後に、だれでも開ける画面が開いた�
   const done = await using(GUEST);
   done.mypage.type();
   done.mypage.send();
+  // 読み終わった知らせが、画面が出た知らせより先に届くことがある（Android）
+  loaded(done.mypage.tab);
   await done.mypage.show(GUEST);
   await done.mypage.show(NOBODY);
   assert.deepEqual(done.mypage.did, ["restart"]);
@@ -225,25 +233,40 @@ test("だれも本人を確かめていなければ、ログイン画面が開�
   assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] });
 });
 
-test("本人の画面から送って、その人でなくなっていたら（退会・ログイン切れ）、どのタブも、すぐに戻る履歴ごと捨てる。ログアウトは、だれの画面か分からなくても捨てる", async () => {
-  for (const [isLeaving, who] of [
-    [false, NOBODY],
-    [false, B],
-    [true, NOBODY],
-    [true, null],
-  ] as const) {
+test("ログアウト・退会・登録をやめるを送って、本人でなくなったら、どのタブも、打ちかけでも、すぐに戻る履歴ごと捨てる。断られて、本人のままなら、そのまま", async () => {
+  for (const who of [NOBODY, B, null]) {
     const phone = await using(A);
     phone.booked.type();
-    phone.mypage.send(isLeaving);
-    await phone.mypage.show(who && [...who], LOGIN);
-    assert.deepEqual(both(phone).did, [["restart"], ["discard"]], JSON.stringify({ isLeaving, who }));
+    phone.mypage.send(true);
+    await phone.mypage.show(who, LOGIN);
+    assert.deepEqual(both(phone).did, [["restart"], ["discard"]], String(who));
+    // 捨てたタブに、打ちかけの画面へ戻る履歴は無い
+    await phone.booked.show(B);
+    await phone.booked.show(NOBODY);
+    assert.deepEqual(phone.booked.did, ["discard", "restart"]);
   }
   const phone = await using(A);
-  for (const who of [A, null]) {
-    phone.mypage.send();
-    await phone.mypage.show(who);
-  }
-  assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] }, "本人のまま");
+  phone.booked.type();
+  phone.mypage.send(true);
+  phone.mypage.refuse(false);
+  await phone.mypage.show(A);
+  assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] });
+});
+
+test("送ったときと、入力の誤りの画面からリンクで進んだときに、ログインが切れていても、隠すだけで、捨てない。同じ人がログインし直したら、打ちかけも戻る履歴も残っている", async () => {
+  for (const isRefused of [false, true])
+    for (const isLoadedFirst of [false, true]) {
+      const phone = await using(A);
+      phone.booked.type();
+      await phone.booked.show(A);
+      phone.mypage.type();
+      phone.mypage.send();
+      if (isRefused) phone.mypage.refuse(isLoadedFirst);
+      await phone.mypage.show(NOBODY, LOGIN);
+      assert.deepEqual(both(phone), { did: [[], []], hidden: ["back", "page"] }, JSON.stringify({ isRefused }));
+      await logIn(phone, A);
+      assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] });
+    }
 });
 
 test("入力の誤りの画面から、「別のアドレスにする」でログイン画面に進んでも、ほかのタブはそのまま。読み終わった知らせが、画面が出た知らせより先に届いても（Android）同じ。別の人が確かめたら捨てる", async () => {
@@ -261,6 +284,52 @@ test("入力の誤りの画面から、「別のアドレスにする」でロ�
   }
 });
 
+test("隠したタブを読み直して、サーバーの誤りの画面が出たら（開いたとは知らせてこない）、それを見せる。読み直す前に求めた画面なら、隠したまま。もう一度開いたら、また読み直す", async () => {
+  // 見ているタブでも、打っていなければ、すぐに読み直す
+  for (const isSeen of [false, true]) {
+    const phone = await using(A, { isSeen });
+    const { mypage, booked } = phone;
+    booked.edited(later(), true);
+    await booked.show(A);
+    assert.equal(booked.hidden(), null);
+    await mypage.show(NOBODY, LOGIN);
+    if (!isSeen) await booked.look();
+    assert.deepEqual([booked.did, booked.hidden()], [["reload"], "page"]);
+    booked.edited(later(), false);
+    assert.equal(booked.hidden(), "page");
+    booked.edited(Date.now(), false);
+    assert.equal(booked.hidden(), "back");
+    await booked.leave();
+    assert.equal(booked.hidden(), "page");
+    await booked.look();
+    assert.deepEqual([booked.did, booked.hidden()], [["reload", "reload"], "page"]);
+    // 同じ人が戻った後は、打っても隠さない
+    booked.edited(Date.now(), false);
+    await logIn(phone, A);
+    await booked.show(A);
+    booked.edited(Date.now(), true);
+    assert.equal(booked.hidden(), null);
+  }
+});
+
+test("印の無い画面（デプロイの前から開いていた）は、だれのものか分からないので、印のある画面が開いたら、隠すか捨てる。サーバーが印を渡さない間は、何もしない", async () => {
+  const phone = await using(null);
+  for (const isLogin of [OTHER, LOGIN]) {
+    phone.mypage.send();
+    await phone.mypage.show(null, isLogin);
+  }
+  assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] });
+  await phone.mypage.show(NOBODY, LOGIN);
+  assert.deepEqual(both(phone), { did: [[], []], hidden: ["back", "page"] });
+  await phone.mypage.show(A);
+  assert.deepEqual(both(phone).did, [["restart"], ["discard"]]);
+  // ログアウトだけは、印が無くても、いつでも分かる
+  const left = await using(null);
+  left.mypage.send(true);
+  await left.mypage.show(null, LOGIN);
+  assert.deepEqual(both(left).did, [["restart"], ["discard"]]);
+});
+
 test("使う人が替わる前に求めた画面が、後から届いても、替わったことは忘れない。届いた画面が前の人のものなら、隠すか捨てる", async () => {
   const before = later();
   const phone = await expired(A);
@@ -271,7 +340,7 @@ test("使う人が替わる前に求めた画面が、後から届いても、�
 
   for (const [isSeen, did, hidden] of [
     [false, [], "page"],
-    [true, ["discard"], "page"],
+    [true, ["discard"], null],
   ] as const) {
     const [mypage, late] = [openTab({ isSeen: true }), openTab({ isSeen })];
     await mypage.show(A);
