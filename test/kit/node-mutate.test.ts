@@ -245,7 +245,7 @@ test("変異が 1 つも無ければ、何も確かめていないので、--plu
   `,
   );
   const script = fileURLToPath(new URL("../../kit/node/mutate.mjs", import.meta.url));
-  for (const args of [["--plugin", plugin], []]) {
+  for (const args of [[], ["--plugin", plugin]]) {
     const r = spawnSync("node", [script, ...args, "a.ts:1-1"], { cwd, encoding: "utf8" });
     assert.deepEqual([r.status, r.stdout], [1, ""], args.join(" "));
     assert.match(r.stderr, /変異が 1 つもありません/, args.join(" "));
