@@ -1,8 +1,8 @@
 // 公開するまでの一覧の、状態と、次の作業の決め方（src/domain/setup.ts）。画面は test/today-screens.test.ts。決まりは
 // docs/booking-staff.md「公開するまでの一覧」
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { isOptional, setupOf, type SetupStep } from "../src/domain/setup.ts";
+import { decision as test } from "./decision.ts";
 
 /** 済んだ作業（done）と、「使わない」と決めた作業（unused）から、行ごとの状態（1 行の文）と、次の作業と、残りの数 */
 const seen = (done: SetupStep[], unused: string[] = []) => {
