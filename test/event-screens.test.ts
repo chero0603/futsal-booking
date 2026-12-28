@@ -1028,7 +1028,7 @@ test("この回から後を直すと、保存する前に、変わる回と、�
     "12月25日（金） 20:00〜22:00 Bコート",
     "2月12日（金） 20:00〜22:00 Bコート いまは 定員 20人",
   ]);
-  assert.match(page.text, /<p>前の回と、終わった回は、変わりません。<\/p>/);
+  assert.match(page.text, /<p>前の回と、終わった回と、もう中止した回は、変わりません。<\/p>/);
   assert.doesNotMatch(page.text, /空きのお知らせ/);
   assert.deepEqual([contentsOf({ app }), audit(app).length], [before, records], "見せただけ");
 
@@ -1224,7 +1224,7 @@ test("確かめている間に、この回だけが中止されたら、直す�
   assert.equal(rows(app, "courtUse").length, 1);
 });
 
-test("この回から後の定員を増やすと、待っている人のいる回の数と、お知らせのメールが届くことを、先に出す", async (t) => {
+test("この回から後の定員を増やすと、待っている人のいる回の数と、お知らせのメールが届くことを、先に出す。見せた後に、届く回が変わったら、見せ直す", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 4, { capacity: "2", minimum: "" });
   for (const id of ["ichiro", "jiro", "saburo"]) addCustomer(app, id);
   for (const at of [0, 1, 2]) enterAs(app, path(at), "ichiro", at === 2 ? 1 : 2);
@@ -1235,15 +1235,23 @@ test("この回から後の定員を増やすと、待っている人のいる�
   assert.doesNotMatch(less.text, /空きのお知らせ/, "空きは増えない");
   const page = await editAfter(tab, path(0), { capacity: "3" });
   assert.match(page.text, /<p>待っている人がいる 2 回では、空きのお知らせのメールが届きます。<\/p>/);
-  await button(tab, page.text, "4 回を保存する")();
+  // 見せた後に、待つ人のいる回が増えたら、保存せずに見せ直す（同じ回で待つ人が増えただけなら、そのまま保存する）
+  waitAs(app, path(3), "saburo");
+  const again = await button(tab, page.text, "4 回を保存する")();
+  assert.deepEqual([again.status, screen(again).notices], [400, [AFTER_CHANGED]]);
+  assert.match(again.text, /<p>待っている人がいる 3 回では、空きのお知らせのメールが届きます。<\/p>/);
+  assert.deepEqual(rows(app, "event", "capacity").flat(), [2, 2, 2, 2]);
+  app.db.prepare('DELETE FROM "eventWait" WHERE "eventId" = ?').run(idOf(path(3)));
+  waitAs(app, path(0), "saburo");
+  assert.equal((await button(tab, page.text, "4 回を保存する")()).location, `${path(0)}?done=series-saved`);
   await app.settle();
   assert.deepEqual(
     app
       .mails()
-      .slice(-3)
+      .slice(-4)
       .map(({ to, subject }) => `${to} ${subject}`)
       .sort(),
-    ["jiro", "jiro", "saburo"].map((id) => `${id}@example.jp 【テスト会員】イベントに空きが出ました`),
+    ["jiro", "jiro", "saburo", "saburo"].map((id) => `${id}@example.jp 【テスト会員】イベントに空きが出ました`),
   );
 });
 

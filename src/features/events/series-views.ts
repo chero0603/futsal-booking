@@ -61,7 +61,7 @@ ${alert(v.notice)}
 ${rowsOf("変わらない所がある回", v.kept)}
 ${rowsOf("変わる回", v.changing)}
 ${v.mail ? html`<p>${v.mail}</p>` : ""}
-<p>前の回と、終わった回は、変わりません。</p>
+<p>前の回と、終わった回と、もう中止した回は、変わりません。</p>
 <form method="post" action="${v.action}" class="stack">
 ${Object.entries(v.hidden).map(([name, value]) => html`<input type="hidden" name="${name}" value="${value}">`)}
 <button type="submit" name="seen" value="${v.seen}" class="btn">${v.count} 回を保存する</button>

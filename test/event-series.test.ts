@@ -448,19 +448,20 @@ test("営業時間の中かは、1 回ずつの直し（unavailable）と、い�
   assert.ok(count > 300);
 });
 
-test("見せた結果の文字は、回・版・変わるか・元のままの組の、どれが違っても変わる", () => {
+test("見せた結果の文字は、回・版・変わるか・元のままの組・空きのお知らせが届くかの、どれが違っても変わる", () => {
   const plan = planned({ capacity: 12, start: h(20), end: h(22) }, [
     week({ date: "2027-01-01" }),
     week({ date: "2027-01-08", version: 3, hasEntries: true }),
     week({ date: "2027-01-15", entered: 13 }),
   ]);
-  assert.equal(seenOf(plan), "w1:1:100,w2:1:100,w3:3:110,w4:1:101");
+  assert.equal(seenOf(plan, []), "w1:1:1000,w2:1:1000,w3:3:1100,w4:1:1010");
+  assert.equal(seenOf(plan, plan.slice(1, 3)), "w1:1:1000,w2:1:1001,w3:3:1101,w4:1:1010");
   const none = planned({ capacity: 12 }, [week({ date: "2027-01-01", capacity: 12 })]);
-  assert.equal(seenOf(none), "w1:1:100,w2:1:000");
+  assert.equal(seenOf(none, []), "w1:1:1000,w2:1:0000");
 });
 
 test("見せた結果のとおりに保存してあれば、二重の送信だと分かる。変わらない所が残ったかも分かる", () => {
-  const seen = "w1:1:100,w2:3:110,w3:2:000";
+  const seen = "w1:1:1000,w2:3:1101,w3:2:0000";
   const weeks = (...versions: number[]) => versions.map((version, i) => ({ id: `w${i + 1}`, version }));
   assert.equal(savedAs(seen, weeks(2, 4, 2)), "partly");
   assert.equal(savedAs(seen, weeks(1, 3, 2)), null, "まだ保存していない");
@@ -468,10 +469,10 @@ test("見せた結果のとおりに保存してあれば、二重の送信だ�
   assert.equal(savedAs(seen, weeks(2, 4, 3)), null, "変えない回を、ほかの人が直した");
   assert.equal(savedAs(seen, weeks(2, 5, 2)), null, "その後に、ほかの人が直した");
   assert.equal(savedAs(seen, weeks(2, 4)), null, "回が無い");
-  assert.equal(savedAs("w1:9:100,w2:1:000", weeks(10, 1)), "saved");
-  assert.equal(savedAs("w1:10:101", weeks(11)), "partly");
-  assert.equal(savedAs("w1:10:001", weeks(10)), "partly");
-  for (const broken of ["", "w1", "w1:1", "w1:x:100", "w1:1:1"]) assert.equal(savedAs(broken, weeks(2)), null, broken);
+  assert.equal(savedAs("w1:9:1001,w2:1:0000", weeks(10, 1)), "saved");
+  assert.equal(savedAs("w1:10:1010", weeks(11)), "partly");
+  assert.equal(savedAs("w1:10:0010", weeks(10)), "partly");
+  for (const broken of ["", "w1", "w1:1", "w1:x:1000", "w1:1:1"]) assert.equal(savedAs(broken, weeks(2)), null, broken);
 });
 
 test("まとめて直した記録は、変わる回の数と期間、この回の直した所、元のままの所がある回の数。名前と説明の中身は残さない", () => {

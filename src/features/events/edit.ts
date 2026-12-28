@@ -156,8 +156,12 @@ type Plan = Awaited<ReturnType<typeof planOf>>;
 /** 変えられない所があって、元のまま残すか */
 const isKept = ({ kept }: Plan[number]) => kept.place !== null || kept.limit !== null;
 
-/** 保存する前に、変わる回と、変わらない所がある回を見せる */
-function planPage(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: Plan; sent: Values; now: Date }) {
+/** 保存すると、空きのお知らせのメールが届く回（待っている人がいて、直した後に空く回） */
+const mailedIn = (c: C, o: OpenedFacility, plan: Plan, now: Date) =>
+  plan.filter(({ week, after }) => week.waiting && leftOf(after) > 0 && openedBy(c, o, week, after, now));
+
+/** 保存する前に、変わる回と、変わらない所がある回と、空きのお知らせのメールが届く回の数を見せる */
+function planPage(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: Plan; mailed: Plan; sent: Values }) {
   const { sent } = v;
   const rowOf = (planned: Plan[number]) => {
     const rest = planned.isChanged ? "ほかの所は変わります。" : "";
@@ -166,9 +170,6 @@ function planPage(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: P
     const notes = [...(isKept(planned) ? reasons : [same]), planned.now];
     return { title: titleOf(planned.after), notes: notes.flatMap((text) => text || []) };
   };
-  const mailed = v.plan.filter(
-    ({ week, after }) => week.waiting && leftOf(after) > 0 && openedBy(c, o, week, after, v.now),
-  );
   const back = eventLink(o, event.id);
   const body = editAfterBody({
     action: `${back}/edit`,
@@ -181,9 +182,9 @@ function planPage(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: P
     kept: v.plan.filter((planned) => isKept(planned) || !planned.isChanged).map(rowOf),
     changing: v.plan.filter((planned) => !isKept(planned) && planned.isChanged).map(rowOf),
     count: v.plan.filter(({ isChanged }) => isChanged).length,
-    mail: mailed.length ? `待っている人がいる ${mailed.length} 回では、空きのお知らせのメールが届きます。` : "",
+    mail: v.mailed.length ? `待っている人がいる ${v.mailed.length} 回では、空きのお知らせのメールが届きます。` : "",
     hidden: Object.fromEntries(Object.entries(sent).filter(([name]) => name !== "seen" && name !== "do")),
-    seen: seenOf(v.plan),
+    seen: seenOf(v.plan, v.mailed),
   });
   const status = sent["seen"] ? 400 : 200;
   return render(c, "この回から後を直す", body, { frame: tenantFrame(c, o), status });
@@ -246,7 +247,8 @@ async function editAfter(
 
   const { to } = own;
   const plan = await planOf(c, o, event, { to, isMoving: read.move !== null });
-  if (!canWrite || sent["seen"] !== seenOf(plan)) return planPage(c, o, event, { to, plan, sent, now });
+  const mailed = mailedIn(c, o, plan, now);
+  if (!canWrite || sent["seen"] !== seenOf(plan, mailed)) return planPage(c, o, event, { to, plan, mailed, sent });
   if (await saveAfter(c, o, event, { to, plan, now }))
     return c.redirect(doneLink(o, event, plan.some(isKept) ? "series-partly" : "series-saved"));
   const latest = await c.var.store.events.find(o.tenant.id, event.id);

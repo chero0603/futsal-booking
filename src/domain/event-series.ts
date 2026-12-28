@@ -193,11 +193,16 @@ export function planAfter<W extends Target>(edited: Edited<W>, hall: Hall): Plan
   });
 }
 
-/** 見せた結果を、送るときに持ち回る文字。回ごとの、見た版と、変わるかと、元のままにする組。版が同じなら、中身も同じ */
-export const seenOf = (plan: Omit<Planned<Target>, "after" | "now">[]) =>
+type Shown = Omit<Planned<Target>, "after" | "now">;
+/**
+ * 見せた結果を、送るときに持ち回る文字。回ごとの、見た版と、変わるかと、元のままにする組と、空きのお知らせのメールが届くか（mailed の回）。
+ * 版が同じなら、中身も同じ
+ */
+export const seenOf = (plan: Shown[], mailed: Shown[]) =>
   plan
-    .map(({ week, isChanged, kept }) => {
-      const marks = [isChanged, kept.place, kept.limit].map((mark) => (mark ? "1" : "0"));
+    .map((shown) => {
+      const { week, isChanged, kept } = shown;
+      const marks = [isChanged, kept.place, kept.limit, mailed.includes(shown)].map((mark) => (mark ? "1" : "0"));
       return `${week.id}:${week.version}:${marks.join("")}`;
     })
     .join(",");
@@ -206,7 +211,7 @@ export const seenOf = (plan: Omit<Planned<Target>, "after" | "now">[]) =>
  * 変わったか（saved）。してなければ null
  */
 export function savedAs(seen: string, weeks: Pick<Week, "id" | "version">[]) {
-  const shown = [...seen.matchAll(/([\w-]+):(\d+):([01])([01]{2})/g)];
+  const shown = [...seen.matchAll(/([\w-]+):(\d+):([01])([01]{2})[01]/g)];
   const isSaved = shown.every(([, id, version, isChanged]) =>
     weeks.some((week) => week.id === id && week.version === Number(version) + Number(isChanged)),
   );

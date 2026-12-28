@@ -1,4 +1,4 @@
-// スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts が決める
+// スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts・edit.ts が決める
 import { html } from "hono/html";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { type EventDetails, eventDetails } from "../../http/views/event.ts";
