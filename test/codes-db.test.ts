@@ -213,6 +213,33 @@ test("コードをためす: アドレスの変更のコードは、間違えす
   assert.deepEqual(count(), ["3", "0"]);
 });
 
+test("コードを作る: 会員では、同じ種類の前のコードだけが使えなくなる（登録の画面でアドレスを入れられても、本人のログインのコードは残る）。問い合わせは 1 回で、書くのは 2 行", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { db, hook, issue, refusal } = made();
+  let queries = 0;
+  hook.before = () => {
+    queries++;
+  };
+  const make = async (type: CodeType, email: string, fixed?: string) => {
+    const start = [queries, writtenRows(db)] as const;
+    const otp = await issue(type, email, "member", fixed);
+    assert.deepEqual([queries - start[0], writtenRows(db) - start[1]], [1, 2], `${type} ${email}`);
+    return otp;
+  };
+  const notice = await make("email-verification", NEW);
+  const change = await make("change-email", `u1:${NEW}`);
+  assert.equal(await refusal("sign-in", NEW, "123456"), null, "本人のログインのコード");
+  const [first, second] = [await make("sign-in", NEW), await make("sign-in", NEW)];
+  assert.match(second, /^\d{6}$/);
+  if (first !== second) assert.equal(await refusal("sign-in", NEW, first), "INVALID_OTP");
+  assert.equal(await refusal("sign-in", NEW, second), null);
+  assert.equal(await refusal("email-verification", NEW, notice), null);
+  assert.equal(await refusal("change-email", `u1:${NEW}`, change), null);
+  const review = "01234567890123456789";
+  assert.equal(await make("sign-in", NEW, review), review, "審査用のコード");
+  assert.equal(await refusal("sign-in", NEW, review), null);
+});
+
 for (const [role, table] of [
   ["staff", "staffVerification"],
   ["admin", "adminVerification"],

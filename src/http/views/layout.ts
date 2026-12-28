@@ -24,6 +24,8 @@ export type Page = {
   /** 読み込むスクリプトの URL（http/render.ts が選ぶ） */
   scripts?: string[];
   turnstile?: boolean | undefined;
+  /** アプリに渡す、画面を使っている人の印（http/opened-by.ts の appMarks）。アプリの外では付けない */
+  who?: string | undefined;
 };
 
 const menuLink = ({ href, label, icon: name, current }: MenuLink) =>
@@ -38,6 +40,7 @@ export function pageHtml({
   body,
   scripts = [],
   turnstile,
+  who,
 }: Page & { css: string }): Html {
   return html`<!doctype html>
 <html lang="ja">
@@ -49,7 +52,7 @@ export function pageHtml({
 ${scripts.map((url) => html`<script src="${url}" defer></script>`)}
 ${turnstile ? raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>') : ""}
 </head>
-<body>
+<body${who === undefined ? "" : html` data-who="${who}"`}>
 ${
   frame
     ? html`<header class="head">
