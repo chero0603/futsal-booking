@@ -24,3 +24,13 @@ for (const button of document.querySelectorAll("button[data-wait]")) {
   };
   tick();
 }
+// 送り直した後に「戻る」で戻っても、送らずに進んだときの案内（?sent=recent。src/http/pages.ts の codePath）を、もう一度出さない。戻ると、
+// アドレスから開き直すブラウザと、離れたときの画面をそのまま出すブラウザがあるので、アドレスと画面の両方から外す。本人確認の画面は、送り先が
+// 違い、この案内も無い
+document.querySelector('form[action*="/resend"]')?.addEventListener("submit", () => {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("sent")) return;
+  url.searchParams.delete("sent");
+  history.replaceState(history.state, "", url);
+  addEventListener("pagehide", () => document.querySelector(".alert.info")?.remove());
+});

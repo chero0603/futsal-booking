@@ -377,7 +377,19 @@
             "property": "secrets",
             "message": "画面の処理では秘密を読まない（秘密は src/app.ts が、それを閉じ込めた関数にして c.var に入れる）"
           },
-          { "property": "DB", "message": "D1 は c.var.store を通して使う（SQL は src/infra/db/ にだけ書く）" }
+          { "property": "DB", "message": "D1 は c.var.store を通して使う（SQL は src/infra/db/ にだけ書く）" },
+          {
+            "property": "sendVerificationOTP",
+            "message": "確認コードは c.var.store.codes.issue で作る。Better Auth に頼むと、途中で D1 が失敗したときに、届いているコードも使えなくなる"
+          },
+          {
+            "property": "createVerificationOTP",
+            "message": "確認コードは c.var.store.codes.issue で作る。Better Auth に頼むと、途中で D1 が失敗したときに、届いているコードも使えなくなる"
+          },
+          {
+            "property": "requestEmailChangeEmailOTP",
+            "message": "確認コードは c.var.store.codes.issue で作る。Better Auth に頼むと、途中で D1 が失敗したときに、届いているコードも使えなくなる"
+          }
         ]
       }
     },

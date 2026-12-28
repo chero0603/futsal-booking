@@ -81,7 +81,7 @@ emailChange.post(CHANGE, async (c) => {
   if (newEmail === s.user.email.toLowerCase()) {
     return emailChangeEntry(c, s, errorOn("email", "今と同じメールアドレスです。"), newEmail);
   }
-  const result = await sendChangeCode(c, newEmail, "entered");
+  const result = await sendChangeCode(c, s.user, newEmail, "entered");
   const error = sendError(result);
   if (error) return emailChangeEntry(c, s, errorOn("email", error), newEmail);
   await keepDestination(c, { member: s.user.id, email: newEmail });
@@ -102,7 +102,7 @@ emailChange.post("/email/change/resend", async (c) => {
   if (s instanceof Response) return s;
   const email = await destinationOf(c, s);
   if (email instanceof Response) return email;
-  const r = await sendChangeCode(c, email, "known");
+  const r = await sendChangeCode(c, s.user, email, "known");
   return emailChangeCode(c, s, email, { errors: pageError(sendError(r)), notice: resendNotice(r) });
 });
 

@@ -1,6 +1,7 @@
 // 送信待ちのメールを送る順番（src/infra/notification-outbox.ts・db/mail-outbox.ts）。予約の確認や取り消しは、前の日のお知らせ・
 // 一斉のメール・断られ続けるメールがいくつたまっていても、先に出る。お知らせが 2 通にならないことは test/reminder-db.test.ts、
-// 送り直しは test/notification-outbox.test.ts。確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の sendCode）
+// 送り直しは test/notification-outbox.test.ts。確認コードのメールは、送信待ちを通さず、その場で送る（src/infra/auth.ts の
+// sendLoginCode・sendChangeCode）
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { addDays, timeOf } from "../src/domain/jst.ts";

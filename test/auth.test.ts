@@ -21,6 +21,7 @@ import {
   iphone,
   lastCode,
   MINUTE,
+  pendingRows,
   type Provider,
   rows,
   signedIn,
@@ -934,39 +935,54 @@ test("確認コード: 6 桁で、ハッシュだけを 5 分の期限で置き�
   await tab.post("/login/email", { email: TARO });
   const first = lastCode(app);
   assert.match(first, /^\d{6}$/);
-  assert.deepEqual(rows(app, "verification", "expiresAt"), [[at(5 * MINUTE)]]);
+  assert.deepEqual(pendingRows(app, "expiresAt"), [[at(5 * MINUTE)]]);
   assert.equal(rows(app, "verification", "value").flat().join().includes(first), false);
   for (let i = 0; i < 2; i++) assert.notEqual(await verify(wrong(first)), "/mypage");
   assert.equal(await verify(first), "/mypage");
 });
 
-test("確認コードを送る関数は、送信の終わりを待ち、送れなければ例外にする。前に控えた送信の失敗は引きずらない", async (t) => {
+test("確認コードを送る関数は、送信の終わりを待ち、送れなければ例外にする", async (t) => {
   t.mock.method(console, "error", () => {});
   const app = startApp(t, { config: { mail: { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" } } });
   const sent: string[] = [];
   const respond = (res: () => Promise<Response>) => t.mock.method(globalThis, "fetch", res);
   const auth = createAuth(app.bindings, app.context, createLogger("http"));
-  const send = () => auth.api.sendVerificationOTP({ body: { email: TARO, type: "sign-in" } });
   respond(async () => {
     await new Promise((resolve) => setImmediate(resolve));
     sent.push("送った");
     return new Response("{}");
   });
-  await auth.sendCode(send);
-  assert.deepEqual(sent, ["送った"]);
+  const user = { id: "u1", email: TARO };
+  const sends = [() => auth.sendLoginCode(TARO), () => auth.sendChangeCode(user, "new@example.jp")];
+  for (const send of sends) await send();
+  assert.deepEqual(sent, ["送った", "送った"]);
 
   respond(async () => new Response("", { status: 500 }));
-  await assert.rejects(auth.sendCode(send), /Mailpit への送信に失敗しました（500）/);
-  await assert.rejects(
-    auth.sendCode(async () => {
-      await send();
-      throw new Error("API の失敗");
-    }),
-    /API の失敗/,
-  );
-  respond(async () => new Response("{}"));
-  await auth.sendCode(send);
-  await auth.sendCode(async () => {});
+  for (const send of sends) await assert.rejects(send(), /Mailpit への送信に失敗しました（500）/);
+  // 応答の後に続く処理は、送れなくても、例外にしない（画面には、もう知らせている）
+  await app.settle();
+});
+
+test("Better Auth の送る API が断るアドレスには、コードを作らず、送らない。アドレスの変更では、今と同じアドレスにも", async (t) => {
+  const app = startApp(t);
+  const auth = createAuth(app.bindings, app.context, createLogger("http"));
+  const user = { id: "u1", email: "Taro@example.jp" };
+  const isSent = (sent: Promise<unknown>) =>
+    sent.then(
+      () => true,
+      () => false,
+    );
+  const seen = new Set<boolean>();
+  for (const email of ["new@example.jp", "a+b@example.jp", "a..b@example.jp", ".a@example.jp", "日本語@example.jp"]) {
+    const byLibrary = await isSent(auth.api.sendVerificationOTP({ body: { email, type: "sign-in" } }));
+    seen.add(byLibrary);
+    app.db.exec('DELETE FROM "verification"');
+    const own = [await isSent(auth.sendLoginCode(email)), await isSent(auth.sendChangeCode(user, email))];
+    assert.deepEqual([own, pendingRows(app).length], [[byLibrary, byLibrary], byLibrary ? 2 : 0], email);
+  }
+  assert.equal(seen.size, 2, "断るものと断らないものの、どちらも試す");
+  app.db.exec('DELETE FROM "verification"');
+  assert.deepEqual([await isSent(auth.sendChangeCode(user, TARO)), pendingRows(app)], [false, []]);
 });
 
 test("認証の API の回数制限: 同じ IP アドレスから 1 分に 60 回まで（記録は DB に置く）。ほかの IP アドレスには影響しない", async (t) => {
@@ -1075,13 +1091,20 @@ test("確認コードと通知のメールは、応答の後も送り終わる�
     arrived.push(z.object({ Subject: z.string() }).parse(JSON.parse(init.body)).Subject);
     return new Response("{}");
   });
-  const { api } = createAuth(app.bindings, app.context, createLogger("http"));
-  await api.sendVerificationOTP({ body: { email: TARO, type: "sign-in" } });
+  const handed = Promise.withResolvers<void>();
+  const waitUntil = (task: Promise<unknown>) => {
+    app.context.waitUntil(task);
+    handed.resolve();
+  };
+  const auth = createAuth(app.bindings, { waitUntil }, createLogger("http"));
+  // 画面を閉じられて、送り終わるのを待つ人がいなくなっても
+  void auth.sendLoginCode(TARO);
+  await handed.promise;
   assert.deepEqual(arrived, []);
   await app.settle();
   const otp = /\d{6}/.exec(arrived[0] ?? "")?.[0] ?? assert.fail("コードが届かない");
   // 要求の情報（ヘッダー）が無い呼び出しでも、端末を記録して知らせる
-  await api.signInEmailOTP({ body: { email: TARO, otp } });
+  await auth.api.signInEmailOTP({ body: { email: TARO, otp } });
   assert.equal(arrived.length, 1);
   await app.settle();
   assert.match(arrived[1] ?? "", /新しい端末/);
