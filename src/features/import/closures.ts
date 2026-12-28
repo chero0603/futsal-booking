@@ -1,6 +1,7 @@
 // 休業の取り込み（docs/booking-staff.md「取り込み」）。予約と同じところは uses.ts
 import { toCsv } from "../../domain/csv.ts";
 import { CLOSURE_COLUMNS, closureChecker, guessClosureColumns, hasUseHeadings } from "../../domain/import.ts";
+import { dateOf } from "../../domain/jst.ts";
 import { periodText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { C } from "../../http/context.ts";
@@ -170,9 +171,9 @@ export const closures: SheetOf<Row> = {
         ]),
       ),
       // 日付は、開いている間にほかの人がやめたときに、その日の表へ移るため（ledger/page.ts の closureLink）
-      different: part.different.map(({ n, id, date }) => ({
+      different: part.different.map(({ n, own }) => ({
         n,
-        href: `/staff/t/${tenantId}/closures/${id}?date=${date}`,
+        href: `/staff/t/${tenantId}/closures/${own.id}?date=${dateOf(own.startAt)}`,
       })),
       notes: [],
       options: "",

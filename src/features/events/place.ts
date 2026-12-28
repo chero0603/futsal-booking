@@ -2,13 +2,13 @@
 import { clock } from "../../domain/court-rate.ts";
 import { timeError, timesOpen, unavailable } from "../../domain/event.ts";
 import { addDays, dateOf } from "../../domain/jst.ts";
-import { LEDGER_DAYS, ledgerCourts, staffRules } from "../../domain/ledger.ts";
+import { LEDGER_DAYS, staffRules } from "../../domain/ledger.ts";
 import { fullDate, whenOf } from "../../domain/schedule.ts";
 import type { C } from "../../http/context.ts";
 import type { Event } from "../../http/events.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import { checkValues } from "../../http/forms.ts";
-import { type movedTo, shownKinds, usesOn } from "../../http/ledger.ts";
+import { eventCourts, type movedTo, usesOn } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
 import { errorList, isGone, type Values, whenForm } from "./forms.ts";
 
@@ -18,10 +18,8 @@ const fieldOf = (courtId: string) => `${COURT}${courtId}`;
 
 /** 選べる面（1 面のコート）と時刻。courts は、台帳の行のコート（つなげて貸すコートも入る） */
 export function placeFor(o: OpenedFacility) {
-  const kinds = shownKinds(o);
-  const courts = ledgerCourts(o.facility.courts, kinds, []);
-  const surfaces = courts.filter(({ parts }) => !parts);
-  return { kinds, courts, surfaces, times: timesOpen(courts, o.facility.step) };
+  const place = eventCourts(o);
+  return { ...place, times: timesOpen(place.courts, o.facility.step) };
 }
 
 /** 欄の選択肢。直すイベント（own）がいま使っている時刻とコートは、もう選べないもの（隠したコートなど）でも出す */

@@ -1,4 +1,4 @@
-// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts）。何人でも 1 つの文で行い、
+// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts、イベントは import-events.ts）。何人でも 1 つの文で行い、
 // 行を Worker に読み込まない（無料プランの CPU に収めるため）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
@@ -69,6 +69,25 @@ const KEPT = `((p."name" <> '' AND (p."asImported" = 0 OR p."emailUsed" = 1)) OR
 export const AS_BOOKED = '("version" = 1 AND "asImported")';
 /** 回 run で入れた休業の行（ID が「回-行目-面」のもの）か。直した休業も、同じ ID で残る（court-uses.ts の move） */
 export const closuresOf = (run: string, id = '"id"') => `${id} > ${run} || '-' AND ${id} < ${run} || '.'`;
+/**
+ * まとめて作ったイベント e を、回を取り消すときに消してよいか。直しておらず、申し込み（取り消したものも）もキャンセル待ちも無く、まだ
+ * 終わっていないもの。now は、いまの時刻の式
+ */
+export const untouched = (now: string) => `e."version" = 1 AND e."canceledAt" IS NULL AND e."endAt" > ${now}
+  AND NOT EXISTS (SELECT 1 FROM "eventEntry" n WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id")
+  AND NOT EXISTS (SELECT 1 FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id")`;
+/** 回 i で入って、いまもあるイベントの数。中止したものは数えない */
+export const eventsIn = (when = "") =>
+  `(SELECT count(*) FROM "event" e WHERE e."importId" = i."id" AND e."canceledAt" IS NULL${when})`;
+/** 回（?1）を、いま（?3）取り消したところか。もう一度取り消しても、残したものを消さないため */
+export const JUST_CANCELED = `EXISTS (SELECT 1 FROM "importRun" i WHERE i."id" = ?1 AND i."tenantId" = ?2 AND i."canceledAt" = ?3)`;
+/** 回 id を、いま（now）取り消したところなら、だれも申し込んでいない（untouched）イベントを消して、コートを空ける文 */
+export const deleteEvents = (db: D1Database, tenantId: string, id: string, now: Date) =>
+  db
+    .prepare(
+      `DELETE FROM "event" AS e WHERE e."importId" = ?1 AND +e."tenantId" = ?2 AND ${JUST_CANCELED} AND ${untouched("?3")}`,
+    )
+    .bind(id, tenantId, now.toISOString());
 /** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか。取り消した予約は、どちらにも数えない */
 const countOf = (isKept: boolean) => `CASE i."kind"
   WHEN 'bookings' THEN (SELECT count(*) FROM "booking"

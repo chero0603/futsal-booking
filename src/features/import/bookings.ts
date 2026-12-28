@@ -326,7 +326,7 @@ export const bookings: SheetOf<Row> = {
       known: guests,
       rows: toCsv(rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])])),
       left: toCsv(sorted.bad.map(({ row, errors }) => [row.n, ...WRITTEN.map((id) => row[id]), reasonOf(errors)])),
-      different: part.different.map(({ n, id }) => ({ n, href: `/staff/t/${tenantId}/bookings/${id}` })),
+      different: part.different.map(({ n, own }) => ({ n, href: `/staff/t/${tenantId}/bookings/${own.id}` })),
       notes: [{ id: "", text: PERSON_NOTE }, ...(showTeam ? [{ id: "team", text: TEAM_NOTE }] : [])],
       options: remindField(remind, done),
     };

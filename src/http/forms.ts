@@ -52,6 +52,39 @@ export function checkValues<T>(schema: z.ZodType<T>, sent: Record<string, string
 /** 送られた値を schema で確かめる（checkValues） */
 export const checkForm = async <T>(c: C, schema: z.ZodType<T>) => checkValues(schema, await sentValues(c));
 
+/** 送られた欄の値を読む。受け付けなければ、そのわけ（message） */
+export type Read<T> = (sent: string) => { value: T } | { message: string };
+/**
+ * 読む関数を、フォームの欄にする。決まりは読む関数に 1 回だけ書き、表の取り込みでは、それをじかに使う（行ごとにフォームを作ると、CPU の
+ * 上限に近づくため）
+ */
+export const readField = <T>(read: Read<T>) =>
+  field.transform((sent, ctx) => {
+    const found = read(sent);
+    if ("value" in found) return found.value;
+    ctx.addIssue({ code: "custom", message: found.message });
+    return z.NEVER;
+  });
+/** 省いてよい欄。空なら null */
+export const optional =
+  <T>(read: Read<T>): Read<T | null> =>
+  (sent) =>
+    sent.trim() ? read(sent) : { value: null };
+const pickIn = <T>(values: readonly T[], picked: string | number): ReturnType<Read<T>> => {
+  const value = values.find((one) => one === picked);
+  return value === undefined ? { message: "一覧から選んでください。" } : { value };
+};
+/** 一覧（values）から選ぶ欄 */
+export const readOne =
+  <T extends string>(values: readonly T[]): Read<T> =>
+  (sent) =>
+    pickIn(values, sent);
+/** 一覧（values）から選ぶ数の欄 */
+export const readOneOf =
+  <T extends number>(values: readonly T[]): Read<T> =>
+  (sent) =>
+    pickIn(values, Number(sent));
+
 /** 制御文字と、文字の向きを変える文字（見た目と中身が食い違うのを防ぐ） */
 const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 /** 長さは、画面に出る文字の数（絵文字も 1 文字）で数える */
@@ -74,49 +107,60 @@ export const optionalLine = (label: string, max: number, kept?: string) =>
   field.transform(oneLine).pipe(limited(label, max, kept));
 
 /** 1 行の文。必ず入れる欄 */
-export const line = (label: string, max: number) =>
-  optionalLine(label, max).pipe(z.string().min(1, `${label}を入力してください。`));
+export const readLine =
+  (label: string, max: number): Read<string> =>
+  (sent) => {
+    const value = oneLine(sent);
+    const message = value ? lineProblem(label, max, value) : `${label}を入力してください。`;
+    return message ? { message } : { value };
+  };
+export const line = (label: string, max: number) => readField(readLine(label, max));
 
 const lines = (v: string) => v.replace(/\r\n?/g, "\n").trim();
 /** 改行を含む文章。省いてよい欄 */
+export const readLines =
+  (label: string, max: number): Read<string> =>
+  (sent) => {
+    const value = lines(sent);
+    const message = lineProblem(label, max, value);
+    return message ? { message } : { value };
+  };
 export const paragraph = (label: string, max: number, kept?: string) =>
   field.transform(lines).pipe(limited(label, max, kept));
 
-/** 整数。全角の数字も受け取る */
-export const integer = (label: string, min: number, max: number) =>
-  field
-    .transform((v) => v.normalize("NFKC").trim())
-    .pipe(
-      z.string().regex(/^\d{1,9}$/, `${label}を、${min}〜${max.toLocaleString("ja-JP")} の数字で入力してください。`),
-    )
-    .transform(Number)
-    .pipe(
-      z
-        .number()
-        .min(min, `${label}は、${min} 以上にしてください。`)
-        .max(max, `${label}は、${max.toLocaleString("ja-JP")} 以下にしてください。`),
-    );
-
-/** 整数。空なら null（省いてよい欄） */
-export const optionalInteger = (label: string, min: number, max: number) =>
-  field.transform((v) => v.trim() || null).pipe(integer(label, min, max).nullable());
+/** 整数。全角の数字も受け取る。断る文は、断るときだけ作る（桁を区切るのに時間がかかり、行の多い表では積み重なるため） */
+export const readInteger =
+  (label: string, min: number, max: number): Read<number> =>
+  (sent) => {
+    const text = sent.normalize("NFKC").trim();
+    const top = () => max.toLocaleString("ja-JP");
+    if (!/^\d{1,9}$/.test(text)) return { message: `${label}を、${min}〜${top()} の数字で入力してください。` };
+    const value = Number(text);
+    if (value < min) return { message: `${label}は、${min} 以上にしてください。` };
+    return value > max ? { message: `${label}は、${top()} 以下にしてください。` } : { value };
+  };
 
 /** 一覧から選ぶ数 */
-export const oneOf = <T extends number>(values: readonly T[]) =>
-  field.transform(Number).pipe(z.literal(values, "一覧から選んでください。"));
+export const oneOf = <T extends number>(values: readonly T[]) => readField(readOneOf(values));
+
+export const integer = (label: string, min: number, max: number) => readField(readInteger(label, min, max));
 
 /** 円。「8,000」のような区切りも受け取る */
-export const yen = (label: string, max: number) =>
-  field.transform((v) => v.normalize("NFKC").replaceAll(",", "")).pipe(integer(label, 0, max));
+const readYen =
+  (label: string, max: number): Read<number> =>
+  (sent) =>
+    readInteger(label, 0, max)(sent.normalize("NFKC").replaceAll(",", ""));
+export const yen = (label: string, max: number) => readField(readYen(label, max));
 
 /** 種類ごとの料金を読む（欄は views/fields.ts の priceFields）。金額を入れていない種類は、選べなくなる */
 export function readPrices(kinds: Pick<RateKind, "id" | "name">[], sent: Record<string, string>) {
   const errors: FieldError[] = [];
   const filled = (id: string) => Boolean(sent[id]?.trim());
   const read = (id: string, label: string) => {
-    const amount = yen(label, MAX_PRICE).safeParse(sent[id]);
-    if (!amount.success) errors.push(...errorOn(id, amount.error.issues[0]?.message ?? ""));
-    return amount.data;
+    const amount = readYen(label, MAX_PRICE)(sent[id] ?? "");
+    if ("value" in amount) return amount.value;
+    errors.push(...errorOn(id, amount.message));
+    return undefined;
   };
   const prices: CourtRate["prices"] = {};
   const priced = kinds.filter(({ id }) => filled(`price-${id}-visitor`) || filled(`price-${id}-member`));
