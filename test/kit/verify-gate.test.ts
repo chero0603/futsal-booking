@@ -62,6 +62,7 @@ test("このリポジトリでは、AI エージェントへの指示とガー�
     ".github/workflows/ci.yml",
     ".github/pull_request_template.md",
     "docs/dev-process.md",
+    "docs/dependency-review.md",
     "kit/codex-review.mjs",
     "kit/merge.mjs",
     "kit/npm-install.mjs",

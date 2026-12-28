@@ -60,7 +60,11 @@
       {
         "matcher": "Bash|mcp__.*github.*",
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/merge-gate.mjs\"", "timeout": 30 }
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/merge-gate.mjs\" || exit 2",
+            "timeout": 30
+          }
         ]
       },
       {
@@ -68,7 +72,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/private-files.mjs\"",
+            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/private-files.mjs\" || exit 2",
             "timeout": 30
           }
         ]

@@ -37,6 +37,9 @@ test("確認コードが、応答のヘッダーのどこに漏れても落ち�
     "Cookie の名前": ["set-cookie", `${CODE}=x; Max-Age=${CODE}; ${ATTRIBUTES}`],
     "Cookie のほかの属性": ["set-cookie", `otp=x; Max-Age=${CODE}; Path=/verify/${CODE}; HttpOnly; SameSite=Lax`],
     ほかのヘッダー: ["x-code", CODE],
+    "アドレスの形を、重ねて変えたもの": ["location", `/login?next=%252Fverify%253Fotp%253D${CODE}`],
+    "JSON の改行のすぐ後": ["x-data", `{"text":"\\n${CODE}"}`],
+    数字もアドレスの形: ["location", `/verify/${CODE.replace(/\d/g, "%3$&")}`],
   };
   for (const [where, header] of Object.entries(leaks))
     assert.throws(

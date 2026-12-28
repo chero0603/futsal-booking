@@ -194,14 +194,22 @@ test("PR で足した・変えたテストだけを、決めた回数だけ繰�
   const { dir, run, lines } = repo(t, { commands: ["node --version"], repeat });
   assert.equal(run().status, 0, "変えたテストが無ければ流さない");
   assert.deepEqual(lines(), []);
-  const count = `import { appendFileSync, readFileSync } from "node:fs";
+  const count = `import { appendFileSync } from "node:fs";
 appendFileSync(process.env.READY_LOG, "新しいテスト\\n");
 `;
   commit(dir, { "test/new.mjs": count, "test/old.mjs": null });
   assert.equal(run().status, 0);
   assert.equal(lines().length, 3);
   // 3 回のうちどれか 1 回だけ落ちる
-  const flaky = `${count}if (readFileSync(process.env.READY_LOG, "utf8").split("\\n").length === 6) process.exit(1);\n`;
+  const flaky = `import { mkdirSync } from "node:fs";
+try {
+  // 同時に流れるので、印を置けた 1 回だけが落ちる（log の行数で決めると、2 回が同じ行数を見ることがある）
+  mkdirSync(process.env.READY_LOG + ".failed");
+} catch {
+  process.exit(0);
+}
+process.exit(1);
+`;
   commit(dir, { "test/new.mjs": flaky });
   const r = run();
   assert.equal(r.status, 1, r.stderr);

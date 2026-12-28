@@ -21,11 +21,32 @@ export const rulesOf = (list, ...tools) =>
     .map((rule) => new RegExp(`^(?:${tools.join("|")})\\((.+)\\)$`).exec(rule)?.[1])
     .filter((pattern) => pattern !== undefined);
 
-/** Bash の規則（* はどの文字列にも当たる）を、コマンドの全体に当てる正規表現にする */
-const shellRule = (pattern) => new RegExp(`^(?:${pattern.split("*").map(RegExp.escape).join(".*")})$`);
+/** 規則の語のうち、ほかの書き方もあるもの（版の付いた wrangler@4 と、npm の run の別名） */
+const SPELLINGS = new Map([
+  ...["wrangler", "wrangler2", "cf"].map((name) => [name, `${name}(?:@\\S*)?`]),
+  ["run", "(?:run(?:-script)?|rum|urn)"],
+]);
+/** サブコマンドの前に書けるオプション。次の語が値かは読み分けず、値でもサブコマンドでも当てる（余分に当たっても、断るだけですむ） */
+const OPTIONS = String.raw`(?: -\S*(?: [^-\s]\S*)?)*`;
+/**
+ * Bash の規則（* はどの文字列にも当たる）を、コマンドの全体に当てる正規表現にする。wrangler・cf と npm run の規則は、SPELLINGS の書き方と、
+ * サブコマンドの前にオプションのある形（npm run -s deploy など）にも当てる。形を 1 つずつ作って当てると、オプションを並べたときに
+ * 掛け算で増え、フックの時間切れで操作が進むので、1 つの正規表現にする（#245）
+ */
+const shellRule = (pattern) => {
+  const source = (text) => text.split("*").map(RegExp.escape).join(".*");
+  if (!/^(?:wrangler2?|cf|npm run)\b/.test(pattern)) return new RegExp(`^(?:${source(pattern)})$`);
+  const [command, ...words] = pattern.split(" ").map((word) => {
+    const before = /^[a-z]/.test(word) ? OPTIONS : "";
+    return { before, text: SPELLINGS.get(word) ?? source(word) };
+  });
+  return new RegExp(`^${command.text}${words.map(({ before, text }) => `${before} ${text}`).join("")}$`);
+};
 
+let shellRules;
 /** 単純コマンド（引数を空白でつないだもの）が、拒否の規則に当たるか */
-export const isDenied = (plain) => rulesOf(denyRules(), "Bash").some((pattern) => shellRule(pattern).test(plain));
+export const isDenied = (plain) =>
+  (shellRules ??= rulesOf(denyRules(), "Bash").map(shellRule)).some((rule) => rule.test(plain));
 
 /** 終了時の検査を、続けて失敗させて止める回数の上限 */
 export const MAX_STOP_BLOCKS = 3;

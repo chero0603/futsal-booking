@@ -48,6 +48,12 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
     `
     const id = globalThis.__stryker__.activeMutant;
     if (id === "init") throw new RangeError("invalid");
+    if (id === "random init") {
+      // 読み込みを繰り返して終わらないことを、時間切れを待たずに見つける
+      if (++globalThis.loads > 10) process.exit(9);
+      throw new RangeError("invalid " + globalThis.loads);
+    }
+    if (id === "init once" && ++globalThis.loads === 1) throw new RangeError("invalid");
     export const ttl = id === "ttl" ? 0 : 3600;
     export const labels = id === "labels" ? undefined : { hour: "1 時間" };
   `,
@@ -82,11 +88,17 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
     const fileName = "src/domain/ttl.ts";
     assert.deepEqual(suites[fileName], ["test/ttl.test.ts"]);
     assert.deepEqual(suites["kit/gate.ts"], ["test/kit/verify-gate.test.ts", "test/kit/merge-gate.test.ts"]);
-    globalThis.repeated = 0;
+    Object.assign(globalThis, { repeated: 0, loads: 0 });
     const run = id => runner.mutantRun({ activeMutant: { id, fileName } });
     assert.equal((await run("normal")).status, "survived");
     assert.equal((await run("ttl")).status, "killed");
     assert.equal((await run("init")).status, "killed");
+    const random = await run("random init");
+    assert.equal(random.status, "error", "毎回違う理由で読み込めないものを、検出とも見逃しとも数えない");
+    assert.match(random.errorMessage, /再現しない失敗: 初期化: invalid 1/);
+    globalThis.loads = 0;
+    assert.equal((await run("init once")).status, "error");
+    assert.ok(globalThis.loads > 2, "読み込めたら、残りのテストを流す");
     assert.equal((await run("labels")).status, "killed");
     assert.equal((await run("load")).status, "error", "テストを読み込めないことを、検出と数えない");
     assert.equal((await run("flaky")).status, "error");
