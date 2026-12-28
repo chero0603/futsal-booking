@@ -21,7 +21,7 @@
 
   /**
    * 開いた画面と、そこまでに送ったもの。「戻る」で出し直せるように、欄に入れたものごと持つ。
-   * - table: 貼り付けた表の行（rows）・合わせた列（columns）・取り込んだ回の番号（runs）
+   * - table: 貼り付けた表の行（rows）と列の数（width）・合わせた列（columns）・取り込んだ回の番号（runs）
    * - at: この画面で扱っている 500 行が、表の何行目からか（見出しを除いて 0 から）
    * - known: それより前の行のうち、後の行と比べるもの（取り込む前から登録されていた人など。取り込んだものは、サーバーが見分ける）
    * - work: ここから送っているか、途中で止まったもの（bodies）と、返った画面（pages）、次の画面に渡すもの（next）
@@ -42,7 +42,7 @@
    * 表の at 行目からの count 行を、size 行ずつに分けたもの。空の行だけの分は除く。はじめの 1 つは、空でも残す（サーバーが、貼り付け直す
    * 画面を返す）
    */
-  function partsFrom({ table: { rows, columns }, at }, count, size) {
+  function partsFrom({ table: { rows, width, columns }, at }, count, size) {
     const skip = Number(columns.get("skip"));
     const lines = rows.slice(skip + at, skip + at + count);
     const starts = Array.from({ length: Math.ceil(lines.length / size) || 1 }, (_, i) => i * size);
@@ -51,6 +51,8 @@
       const body = new URLSearchParams(columns);
       body.set("text", [...rows.slice(0, skip), ...lines.slice(from, from + size)].join(""));
       body.set("first", skip + at + from + 1);
+      // 分けた行だけでは、どこで行と列を分けるかが、分からないことがある
+      body.set("width", width);
       return body;
     });
   }
@@ -69,11 +71,12 @@
     const { table, at, known } = screens[step];
     const size = Number(form.dataset.max);
     if (action === "columns") {
-      const all = records(form.elements.text.value);
+      const { rows: all, width } = records(form.elements.text.value);
       const rows = all.slice(0, all.findLastIndex(isFilled) + 1);
       const top = rows.findIndex(isFilled) + 1;
       const text = [...rows.slice(0, top), ...rows.slice(top).filter(isFilled).slice(0, SAMPLES)].join("");
-      return { bodies: [new URLSearchParams({ text })], next: { table: { rows, runs: new Set() }, at: 0, known: [] } };
+      const next = { table: { rows, width, runs: new Set() }, at: 0, known: [] };
+      return { bodies: [new URLSearchParams({ text, width })], next };
     }
     if (action === "next") {
       const more = findAll("[data-known]", form).map(({ value }) => value);
@@ -92,6 +95,15 @@
   /** 表の残りの行。まだ列を合わせていなければ 0 */
   function restOf({ table, at }) {
     return table?.columns ? table.rows.length - Number(table.columns.get("skip")) - at - RUN : 0;
+  }
+
+  /**
+   * 断られたときに、貼り付けの欄に戻す表。見出しと、まだ取り込んでいない行（1 回も取り込んでいなければ、表の全体）。行の番号が変わるので、
+   * 次は新しい表として送る（前の回の番号を付けると、同じ番号の、もう入った行と取り違えられて、入らない）
+   */
+  function leftOf({ table: { rows, columns, runs }, at }) {
+    const skip = Number(columns.get("skip"));
+    return (runs.size ? [...rows.slice(0, skip), ...rows.slice(skip + at)] : rows).join("");
   }
 
   /** スクリプトが動くときだけのものを出す */
@@ -168,9 +180,9 @@
   /** 返った画面を出す。見出しが変われば、次の画面に進んだことにする */
   function show(pages, next) {
     const page = gather(pages);
-    // 貼り付けの欄に戻るときは、入れてあったものを残す（送ったのは、はじめの数行だけなので）
+    // 貼り付けの欄に戻るときは、入れてあったものを残す（送ったのは、表の一部だけなので）
     const [pasted, sent] = [find("#text"), find("#text", page)];
-    if (pasted && sent) sent.value = pasted.value;
+    if (sent) sent.value = pasted?.value ?? leftOf(next);
     const isNext = find("h1", page).textContent !== find("h1").textContent;
     swap(find("main", page).childNodes);
     if (isNext) {
@@ -226,13 +238,16 @@
   const ask = (url, body) => fetch(url, { method: body ? "POST" : "GET", body, signal: AbortSignal.timeout(PATIENCE) });
   const parse = async (response) => new DOMParser().parseFromString(await response.text(), "text/html");
 
-  /** 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why） */
+  /**
+   * 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why）。貼り付けか、列を合わせる画面が返れば（この分を断られたか、列に誤りが
+   * ある）、後の分は送らずに、その画面だけを出す（isOnly）
+   */
   async function send(body) {
     const response = await ask(location.pathname, body);
     if (response.status >= 500) return { why: "offline" };
     const page = await parse(response);
     if (find("[data-again]", page) || new URL(response.url).pathname === "/staff/login") return { why: "stale" };
-    if (find("[data-import]", page)) return { page };
+    if (find("[data-import]", page)) return { page, isOnly: !find("[data-part], [data-names]", page) };
     // 使えなくなったか、その回をほかの画面で取り消した
     return { moved: response.url };
   }
@@ -246,7 +261,7 @@
     box.hidden = true;
     for (const form of findAll("form")) form.inert = true;
     let last = {};
-    while (!last.why && !last.moved && pages.length < bodies.length) {
+    while (!last.why && !last.moved && !last.isOnly && pages.length < bodies.length) {
       status.textContent = `${Math.round((pages.length / bodies.length) * 100)}% まで終わりました。この画面を開いたまま、お待ちください。`;
       status.hidden = false;
       const body = bodies[pages.length];
@@ -260,7 +275,7 @@
     if (last.why) return stop(last.why, work);
     for (const form of findAll("form")) form.inert = false;
     screens[step].work = null;
-    if (!last.moved) return show(pages, next);
+    if (!last.moved) return show(last.isOnly ? [last.page] : pages, next);
     screens[step].table = null;
     location.assign(last.moved);
   }

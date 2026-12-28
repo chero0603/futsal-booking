@@ -43,6 +43,21 @@ export const sender =
     assert.match(page.text, new RegExp(`name="do" value="${action}"`));
     return tab.post(path, { ...sentOf(page.text), ...over, do: action });
   };
+/**
+ * 画面のスクリプト（src/client/import.client.js の partsFrom）と同じに、表を size 行ずつに分けた、確かめるときに送るもの。rows は表の行、columns は
+ * 選んだ列（skip は見出しまでの行の数）、width は列の数（CSV なら 0）。スクリプトが本当にこう送ることは e2e/29-import-parts.mjs が確かめる
+ */
+export function partsOf(rows: string[], columns: Values, width: number, size: number): Values[] {
+  const skip = Number(columns["skip"]);
+  const people = rows.slice(skip);
+  return Array.from({ length: Math.ceil(people.length / size) }, (_, i) => ({
+    ...columns,
+    text: [...rows.slice(0, skip), ...people.slice(i * size, (i + 1) * size)].join(""),
+    first: String(skip + i * size + 1),
+    width: String(width),
+    do: "check",
+  }));
+}
 export const AGREED = { agreed: "1" };
 /** 確認か結果の画面に出ている数 */
 export const sums = (html: string) =>

@@ -13,11 +13,9 @@
 
   function normalizePhone(value) {
     const digits = value
-      .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
+      .replace(/[０-９＋]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
       .replace(/[\s\-‐－ー−()（）]/g, "");
-    if (digits.startsWith("+81")) return `0${digits.slice(3)}`;
-    if (digits.startsWith("81") && digits.length === 12) return `0${digits.slice(2)}`;
-    return digits;
+    return digits.replace(/^(?:\+81|81(?=0?\d{10}$))0?/, "0");
   }
 
   const normalizeCode = (value) => value.normalize("NFKC").replace(/\s+/g, "");
