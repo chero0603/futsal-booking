@@ -93,13 +93,13 @@ entry.get(
 
 /**
  * もう申し込んでいれば（二重に送られたか、申し込んだ後で前の画面に戻った）、それを見せる。後から送られた内容 v が違えば、反映していない
- * ことも知らせる。申し込んでいなければ null
+ * ことも知らせる。スタッフが入れたか直した申し込みでは、内容が同じでも違っても、いつも知らせる。申し込んでいなければ null
  */
 async function enteredPage(c: C, o: Opened, who: Applicant, v: Checked<z.infer<typeof contactForm>>) {
   const mine = await entered(c, o, who);
   if (!mine) return null;
   const isSamePeople = isSameCounts(o.event.prices, o.asked, mine.counts);
-  const isSame = v.ok && v.data.name === mine.name && v.data.phone === mine.phone && isSamePeople;
+  const isSame = mine.isOwn && v.ok && v.data.name === mine.name && v.data.phone === mine.phone && isSamePeople;
   return c.redirect(bookedPath(o.facility, mine.id, isSame));
 }
 

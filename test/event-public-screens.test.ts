@@ -84,9 +84,15 @@ test("イベントの一覧には、これからのイベントが日付の順�
   const filter = async (query: string) => {
     const { text } = await guest.get(`${LIST}${query}`);
     const nav = /<nav aria-label="イベントの種類">(.*?)<\/nav>/s.exec(text)?.[1] ?? "";
-    return { cards: cards(text), current: names(nav, /<a href="([^"]*)" aria-current="true">/g), text };
+    return {
+      cards: cards(text),
+      types: names(nav, /<a [^>]*>(.*?)<\/a>/g),
+      current: names(nav, /<a href="([^"]*)" aria-current="true">/g),
+      text,
+    };
   };
-  assert.deepEqual((await filter("")).current, [LIST]);
+  const all = await filter("");
+  assert.deepEqual([all.current, all.types], [[LIST], ["すべて", "個人参加", "スクール", "大会"]], "ホームと同じ順");
   const tournament = await filter("?type=tournament");
   assert.deepEqual([tournament.cards, tournament.current], [[weekend], [`${LIST}?type=tournament`]]);
   assert.deepEqual((await filter("?type=pickup")).cards, [morning, friday]);

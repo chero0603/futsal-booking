@@ -164,6 +164,39 @@ test("隠したコートや、いまは選べない時刻のイベントも、�
   assert.deepEqual(rows(app, "courtUse", "courtId", "startAt", "endAt"), [["A", ...span(SATURDAY, h(19), h(21))]]);
 });
 
+test("いまの時刻が、もう選べない時刻のまま日付だけを変えると、その欄のそばで、選び直すように知らせる。イベントは動かない。一覧に無い値なら、一覧から選ぶように知らせる", async (t) => {
+  const GONE = "この時刻は、いまは選べません。ほかの時刻を選んでください。";
+  const UNKNOWN = "一覧から選んでください。";
+  const HOURLY = `UPDATE "facility" SET "step" = 60`;
+  for (const [name, own, change, errors] of [
+    ["刻みを変えて、はじまりが外れた", [h(19, 30), h(21)], HOURLY, { start: GONE }],
+    ["刻みを変えて、おわりだけが外れた", [h(19), h(21, 30)], HOURLY, { end: GONE }],
+    ["刻みを変えて、どちらも外れた", [h(19, 30), h(21, 30)], HOURLY, { start: GONE, end: GONE }],
+    [
+      "営業時間を短くした",
+      [h(19), h(21)],
+      `UPDATE "courtRate" SET "end" = ${h(20)} WHERE "end" > ${h(20)}`,
+      { end: GONE },
+    ],
+  ] as const)
+    await t.test(name, async (s) => {
+      const { app, tab } = await opened(s);
+      const [start, end] = own;
+      const path = await make(tab, { start: String(start), end: String(end) });
+      app.db.exec(change);
+      const kept = state(app);
+      const page = await save(tab, path, { date: SATURDAY });
+      assert.deepEqual([page.status, screen(page).errors], [400, errors]);
+      assert.deepEqual(placeIn(page.text, path), [SATURDAY, String(start), String(end), "court-B"], "送った値のまま");
+      const unknown = await save(tab, path, { start: String(h(19, 15)), end: "x" });
+      assert.deepEqual([unknown.status, screen(unknown).errors], [400, { start: UNKNOWN, end: UNKNOWN }]);
+      assert.deepEqual(state(app), kept);
+      const to = { date: SATURDAY, start: String(h(18)), end: String(h(20)) };
+      assert.equal((await save(tab, path, to)).location, `${path}?done=saved`);
+      assert.deepEqual(rows(app, "event", "startAt", "endAt"), [span(SATURDAY, h(18), h(20))]);
+    });
+});
+
 test("台帳でつかんで動かすと、動かした先の日時とコートを入れて開く。いまの日時とコートも出て、保存するまでは変わらない", async (t) => {
   const { app, tab } = await opened(t);
   const path = await make(tab);

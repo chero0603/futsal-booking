@@ -72,16 +72,24 @@ const ownRow = place
     const { people, ...shown } = event;
     return { ...row, event: shown, what: enteredText({ name: what, type: event.type, people }) };
   });
-/** 予約の ID と、確かめる画面で入れた内容 */
+/**
+ * 予約か申し込みの行 v が、お客さん p が自分で入れたままのものか。スタッフが入れたもの、取り込んだもの、入口を残す前のもの（source が
+ * null）と、スタッフが後から名前か番号を直したもの（bySelf が 0 に戻る）は、違う。施設のメンバーは、施設が登録した名前と番号のまま予約
+ * するので、bySelf が 0 でも、自分で入れたもの
+ */
+const isOwn = (v: string) =>
+  `(${v}."source" IS 'online' AND (p."bySelf" = 1 OR p."memberUntil" IS NOT NULL)) AS "isOwn"`;
+/** 予約の ID と、本人が入れたままのものか（isOwn）と、確かめる画面で入れた内容 */
 const twinRow = z.object({
   id: z.string(),
+  isOwn: flag,
   kind: z.string(),
   name: z.string(),
   phone: z.string(),
   teamName: z.string(),
   showName: flag,
 });
-const enteredRow = z.object({ id: z.string(), counts, name: z.string(), phone: z.string() });
+const enteredRow = z.object({ id: z.string(), isOwn: flag, counts, name: z.string(), phone: z.string() });
 
 const COLUMNS = ["id", "tenantId", "price", "fees", "code", "status", "cancelFee", "createdAt", "remindedAt"];
 /** 予約か申し込みの表 table の、本人の行を、列をそろえて読む文 */
@@ -231,7 +239,7 @@ export const ownBookingStore = (db: D1Database) => ({
     one(
       db
         .prepare(
-          `SELECT b."id", b."kind", p."name", p."phone", b."teamName", b."showName" FROM "customer" p
+          `SELECT b."id", b."kind", p."name", p."phone", b."teamName", b."showName", ${isOwn("b")} FROM "customer" p
              JOIN "booking" b ON b."tenantId" = p."tenantId" AND b."customerId" = p."id"
              WHERE p."id" IN ${OWN_ROWS} AND p."tenantId" = ? AND b."courtId" = ? AND b."startAt" = ? AND b."endAt" = ?
                AND b."status" <> 'canceled'`,
@@ -245,7 +253,7 @@ export const ownBookingStore = (db: D1Database) => ({
     one(
       db
         .prepare(
-          `SELECT n."id", n."counts", p."name", p."phone" FROM "customer" p
+          `SELECT n."id", n."counts", p."name", p."phone", ${isOwn("n")} FROM "customer" p
              JOIN "eventEntry" n ON n."tenantId" = p."tenantId" AND n."customerId" = p."id"
              WHERE p."id" IN ${OWN_ROWS} AND p."tenantId" = ? AND n."eventId" = ? AND n."status" <> 'canceled'`,
         )
