@@ -149,7 +149,22 @@ test("アプリで開くと、お客さんのどの画面にも、左上の名�
   await openAll(member);
   assert.deepEqual(
     urls.filter((url) => !opened.has(url)).map((url) => url.split("?")[0]),
-    [`${eventPage(eventId)}/wait`, "/login/email", "/reauth/cancel", "/reauth/done", "/signup/verify"],
+    [
+      `${eventPage(eventId)}/wait`,
+      "/email/change/resend",
+      "/email/change/verify",
+      "/login/email",
+      "/login/email/resend",
+      "/login/email/verify",
+      "/mypage/customer",
+      "/mypage/public-profile",
+      "/reauth/cancel",
+      "/reauth/email",
+      "/reauth/email/verify",
+      "/reauth/done",
+      "/signup/verify",
+      "/signup/resend",
+    ],
     "開けないのは、空きのあるイベントのキャンセル待ち、ほかの画面へ移すだけのもの、LINE・Google での会員登録の途中の画面だけ",
   );
 });

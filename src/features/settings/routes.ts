@@ -139,6 +139,12 @@ settings.post(
   }),
 );
 
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき。下の `/courts/:courtId` より先に書く（後だと、コートの番号として 404 になる）
+settings.get(
+  `${SETTINGS}/courts/joined`,
+  managed((c, o) => c.redirect(`${o.base}/courts`)),
+);
+
 settings.post(
   `${SETTINGS}/courts/joined`,
   managed(async (c, o) => {

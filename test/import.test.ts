@@ -1,9 +1,10 @@
-// お客さんの名簿と、先の予約と休業の表の読み方（src/domain/import.ts）。同じ決まりで行を分ける、画面のスクリプト（src/client/import-rules.client.js）も確かめる。
+// お客さんの名簿と、先の予約と休業の表の読み方（src/domain/import.ts）と、イベントの表の読み方（src/domain/import-events.ts）。同じ決まりで行を分ける、画面のスクリプト（src/client/import-rules.client.js）も確かめる。
 // 決まりは docs/booking-staff.md「取り込み」。数の多い表は test/import-tables.test.ts、DB は test/import-db.test.ts、画面は test/import-screens.test.ts
 import assert from "node:assert/strict";
 import type { CourtRate } from "../src/domain/court-rate.ts";
 import { toCsv } from "../src/domain/csv.ts";
 import { customersCsv } from "../src/domain/customer.ts";
+import { CLOSE_HOURS, closeText } from "../src/domain/event.ts";
 import {
   BOOKING_COLUMNS,
   bookingRefusal,
@@ -32,6 +33,17 @@ import {
   sameFinder,
   tieFinder,
 } from "../src/domain/import.ts";
+import {
+  courtSets,
+  EVENT_COLUMNS,
+  headingOf,
+  eventChecker,
+  guessEventColumns,
+  hasEventHeadings,
+  plainCount,
+  plainFee,
+  readClose,
+} from "../src/domain/import-events.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { decision as test } from "./decision.ts";
 import { client, halvesOf } from "./import-client.ts";
@@ -839,7 +851,7 @@ test("ひな形の見出しは、そのまま読める", () => {
     email: "メールアドレス",
     memberUntil: "メンバーの期限",
   });
-  assert.deepEqual(MAX_PARTS, { customers: 100, bookings: 50, closures: 50 });
+  assert.deepEqual(MAX_PARTS, { customers: 100, bookings: 50, closures: 50, events: 50 });
 });
 
 // ---------- 予約と休業 ----------
@@ -1355,4 +1367,208 @@ test("表の中で、同じ面の、時間の重なる行を見つける。前�
       );
     }
   }
+});
+
+// ---------- イベント ----------
+
+test("イベントの表の見出しから、日付・時刻・コート・種類・名前・説明・定員・最少の開催人数・料金・締め切りの列を選ぶ。備考とメモは、お客さんに見える説明には選ばない", () => {
+  assert.deepEqual(
+    EVENT_COLUMNS.map(({ label }) => label),
+    [
+      "日付",
+      "始まりの時刻",
+      "終わりの時刻",
+      "コート",
+      "種類",
+      "イベントの名前",
+      "説明（お客さんに見えます）",
+      "定員",
+      "最少の開催人数",
+      "料金（1 人。大会は 1 チーム）",
+      "メンバーの料金",
+      "申し込みの締め切り",
+    ],
+  );
+  const headings: Record<string, string[]> = {
+    date: ["日付", "開催日", "利用日", "開催日時"],
+    start: ["開始時刻", "開始", "時間", "開催時間"],
+    type: ["種類", "イベントの種類", "イベント種別", "種別"],
+    title: ["イベント名", "イベントの名前", "大会名", "タイトル", "名称", "名前"],
+    note: ["説明", "イベントの説明", "内容", "詳細"],
+    max: ["定員", "募集人数"],
+    min: ["最少の開催人数", "最少開催人数", "最低開催人数", "最小開催人数", "最少人数", "最低人数"],
+    fee: ["料金", "参加費", "参加料", "ビジター料金"],
+    memberFee: ["メンバーの料金", "メンバー料金", "会員料金"],
+    deadline: ["申し込みの締め切り", "締め切り", "締切", "申込締切", "申込期限"],
+  };
+  for (const [id, texts] of Object.entries(headings))
+    for (const text of texts) assert.deepEqual(guessedUse(guessEventColumns, ["番号", text]), { [id]: text });
+  const all = {
+    ...Object.fromEntries(Object.entries(headings).map(([id, [text]]) => [id, text])),
+    end: "終了",
+    court: "コート",
+  };
+  assert.deepEqual(guessedUse(guessEventColumns, Object.values(all)), all);
+  assert.deepEqual(
+    guessedUse(guessEventColumns, ["開催日", "開催日時", "開始", "開催時間"]),
+    { date: "開催日", start: "開始" },
+    "予約の表と同じ見出しを、先に選ぶ",
+  );
+  assert.deepEqual(guessedUse(guessEventColumns, ["備考", "メモ", "申込日", "参加人数", "電話番号"]), {});
+  // 予約と休業の表では、はっきりしないので選ばない
+  assert.deepEqual(guessedUse(guessBookingColumns, ["開催日時", "開催時間"]), {});
+});
+
+test("書き出す CSV の見出しは、イベントの表の見出しとして、同じ列に選ばれる", () => {
+  const headings = EVENT_COLUMNS.map(headingOf);
+  assert.deepEqual(
+    guessedUse(guessEventColumns, headings),
+    Object.fromEntries(EVENT_COLUMNS.map((column) => [column.id, headingOf(column)])),
+  );
+  assert.equal(hasEventHeadings(headings), true);
+});
+
+test("イベントの表は、日時か、名前か、種類の見出しがあれば、1 行目を見出しとする", () => {
+  for (const headings of [["日付"], ["開催日時"], ["開催時間"], ["番号", "大会名"], ["種別"]])
+    assert.equal(hasEventHeadings(headings), true, headings.join());
+  for (const cells of [["2027/1/5", "19:00", "個人参加", "定員"], ["備考"], []])
+    assert.equal(hasEventHeadings(cells), false, cells.join());
+  assert.equal(hasUseHeadings(["開催日時", "大会名"]), false, "予約と休業の表では、見出しとしない");
+});
+
+test("定員・料金・締め切りを、単位の付いた書き方から読む。「前日」や「10〜15名」は、読み違えずに、読めないとする", () => {
+  const counts = { "15": "15", "15名": "15", "15人": "15", "8チーム": "8", "８ 組": "8", " 15 ": "15", "": "" };
+  for (const [text, count] of Object.entries(counts)) assert.equal(plainCount(text), count, text);
+  for (const text of ["10〜15名", "約15名", "15名以上", "1組2名", "15円"]) assert.equal(plainCount(text), text, text);
+
+  const fees = {
+    "1500": "1500",
+    "1,500円": "1500",
+    "¥1,500": "1500",
+    "１，５００円": "1500",
+    無料: "0",
+    " 無料 ": "0",
+    "0円": "0",
+    "": "",
+  };
+  for (const [text, fee] of Object.entries(fees)) assert.equal(plainFee(text), fee, text);
+  for (const text of ["一般1500円/学生1000円", "1500円〜", "無料(要予約)", "1,50円"])
+    assert.equal(plainFee(text), text, text);
+
+  const start = timeOf(FIFTH, h(19));
+  const closes = {
+    "3時間前": 3,
+    開始の3時間前まで: 3,
+    "開始 ３時間前": 3,
+    "0時間前": 0,
+    開始時刻まで: 0,
+    "2日前": 48,
+    "２日前まで": 48,
+    " 3時間前まで ": 3,
+    "1週間前": 168,
+    "2027/1/5 18:00": 1,
+    "2027年1月5日(火) 18:00まで": 1,
+    "2027/1/5  PM6:00": 1,
+    "2027/1/5 19:00": 0,
+    "2027/1/4 19:00": 24,
+  };
+  for (const [text, hours] of Object.entries(closes)) assert.equal(readClose(text, start), hours, text);
+  const unread = [
+    "前日",
+    "前日まで",
+    "当日",
+    "4時間前",
+    "4日前",
+    "3週間前",
+    "3時間前の同じ時刻まで",
+    "1週間前までの同じ時刻",
+    "3時間後",
+    "約3時間前",
+    "約開始時刻",
+    "開始時刻の後",
+    "3時間前（電話）",
+    "2027/1/5",
+    "18:00",
+    "1/5 18:00",
+    "2027/1/5 15:00",
+    "2027/1/5 20:00",
+    "2027/1/5 17:00〜18:00",
+    "2027/1/5 18:00 2027/1/5 17:00",
+    "まで",
+    " まで ",
+    "まで まで",
+    "開始の",
+    "前",
+    "-",
+  ];
+  for (const text of unread) assert.equal(readClose(text, start), undefined, text);
+  assert.equal(readClose("2027/1/5", timeOf(FIFTH, 0)), undefined, "日付だけなら、0 時とは読まない");
+  for (const text of ["", " "]) assert.equal(readClose(text, start), undefined, "書いていないだけでは、決めない");
+  assert.equal(readClose("2027/1/5 18:00", null), null, "始まりが読めなければ、まだ比べない");
+  assert.equal(readClose("3時間前", null), 3);
+  assert.equal(readClose("前日", null), undefined);
+});
+
+test("締め切りは、作る画面の選択肢の文を、どれも読める", () => {
+  for (const hours of CLOSE_HOURS) assert.equal(readClose(closeText(hours), null), hours, closeText(hours));
+});
+
+/** 1 面のコート（parts は null）か、つなげて貸すコート */
+const place = (id: string, parts: string[] | null = null) => ({ id, name: `${id}面`, parts });
+const setsOf = (...courts: ReturnType<typeof place>[]) =>
+  courtSets(courts).map(({ id, name, on }) => `${id} ${name} ${on.join()}`);
+
+test("使う面の組み合わせは、1 面のコートが 4 つまでなら、すべて選べる。5 つからは、1 面ずつと、つなげて貸すコートと、すべてのコートだけ。どれも、コートの並び順", () => {
+  assert.deepEqual(setsOf(place("A")), ["A A面 A"]);
+  assert.deepEqual(setsOf(place("A"), place("B"), place("AB", ["B", "A"])), [
+    "A A面 A",
+    "B B面 B",
+    "AB AB面 A,B",
+    "A+B A面・B面 A,B",
+  ]);
+  const four = ["A", "B", "C", "D"].map((id) => place(id));
+  assert.deepEqual(
+    courtSets(four).map(({ on }) => on.join("")),
+    ["A", "B", "C", "D", "AB", "AC", "AD", "BC", "BD", "CD", "ABC", "ABD", "ACD", "BCD", "ABCD"],
+  );
+  assert.deepEqual(setsOf(...four, place("E"), place("ED", ["E", "D"])).slice(-3), [
+    "E E面 E",
+    "ED ED面 D,E",
+    "A+B+C+D+E すべてのコート A,B,C,D,E",
+  ]);
+  assert.equal(courtSets([...four, place("E")]).length, 6);
+});
+
+test("イベントの行は、作る画面と同じ日時の決まりで確かめる。過ぎた時刻・1 年より先・刻みに合わない時刻・使う面のどれかが営業時間の外なら、わけが付く。つなげて貸すコートでだけ開いている時間も入る", () => {
+  const court = (id: string, parts: string[] | null, start: number, end: number) => ({
+    ...place(id, parts),
+    rates: [{ days: [2, 3], start, end, prices: { general: PRICE } }],
+  });
+  const courts = [
+    court("A", null, h(10), h(14)),
+    court("B", null, h(12), h(16)),
+    court("AB", ["A", "B"], h(18), h(23)),
+  ];
+  const refuse = eventChecker(courts, { step: 30, now: timeOf(TODAY, h(12, 10)) });
+  const at = (on: string[], start: number, end: number, date = FIFTH) => refuse(on, { date, start, end });
+  const closed = (names: string) => ({ field: "start", message: `この時間は、${names}の営業時間の外です。` });
+  assert.equal(at(["A"], h(10), h(14)), null);
+  assert.equal(at(["A", "B"], h(12), h(14)), null);
+  assert.equal(at(["A"], h(18), h(20)), null, "A＋B だけが開いている時間");
+  assert.equal(at(["A", "B"], h(18), h(23)), null);
+  assert.deepEqual(at(["A", "B"], h(10), h(12)), closed("B面"));
+  assert.deepEqual(at(["A", "B"], h(8), h(9)), closed("A面・B面"));
+  assert.deepEqual(at(["B"], h(15), h(17)), closed("B面"), "途中で閉まる");
+  assert.deepEqual(at(["A"], h(10), h(12), "2027-01-07"), closed("A面"), "定休日");
+
+  // 2026-12-23 は水曜
+  const past = { field: "start", message: "過ぎた時刻です。これからの時刻を選んでください。" };
+  assert.deepEqual(at(["A"], h(12), h(14), TODAY), past, "始まっている");
+  assert.equal(at(["A"], h(12, 30), h(14), TODAY), null);
+  const year = { field: "date", message: "日付は、今日から 1 年先までのあいだで入力してください。" };
+  assert.deepEqual(at(["A"], h(10), h(12), "2026-12-22"), year);
+  assert.deepEqual(at(["A"], h(10), h(12), "2027-12-24"), year);
+  assert.deepEqual(at(["A"], h(10), h(12), LAST), closed("A面"), "ちょうど 1 年先の日付は選べる（木曜は定休日）");
+  assert.deepEqual(at(["A"], h(10, 15), h(12)), { field: "start", message: STEP });
+  assert.deepEqual(at(["A"], h(9, 15), h(12)), { field: "start", message: STEP }, "営業時間より先に見る");
 });

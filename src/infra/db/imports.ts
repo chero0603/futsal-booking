@@ -1,4 +1,4 @@
-// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts）。何人でも 1 つの文で行い、
+// お客さんの名簿の取り込みと、その回の取り消し（docs/booking-staff.md「取り込み」。予約と休業は import-uses.ts、イベントは import-events.ts）。何人でも 1 つの文で行い、
 // 行を Worker に読み込まない（無料プランの CPU に収めるため）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
@@ -69,12 +69,32 @@ const KEPT = `((p."name" <> '' AND (p."asImported" = 0 OR p."emailUsed" = 1)) OR
 export const AS_BOOKED = '("version" = 1 AND "asImported")';
 /** 回 run で入れた休業の行（ID が「回-行目-面」のもの）か。直した休業も、同じ ID で残る（court-uses.ts の move） */
 export const closuresOf = (run: string, id = '"id"') => `${id} > ${run} || '-' AND ${id} < ${run} || '.'`;
-/** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか。取り消した予約は、どちらにも数えない */
+/**
+ * まとめて作ったイベント e を、回を取り消すときに消してよいか。直しておらず、申し込み（取り消したものも）もキャンセル待ちも無く、まだ
+ * 終わっていないもの。now は、いまの時刻の式
+ */
+export const untouched = (now: string) => `e."version" = 1 AND e."canceledAt" IS NULL AND e."endAt" > ${now}
+  AND NOT EXISTS (SELECT 1 FROM "eventEntry" n WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id")
+  AND NOT EXISTS (SELECT 1 FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id")`;
+/** 回 i で入って、いまもあるイベントの数。中止したものは数えない */
+export const eventsIn = (when = "") =>
+  `(SELECT count(*) FROM "event" e WHERE e."importId" = i."id" AND e."canceledAt" IS NULL${when})`;
+/** 回（?1）を、いま（?3）取り消したところか。もう一度取り消しても、残したものを消さないため */
+export const JUST_CANCELED = `EXISTS (SELECT 1 FROM "importRun" i WHERE i."id" = ?1 AND i."tenantId" = ?2 AND i."canceledAt" = ?3)`;
+/** 回 id を、いま（now）取り消したところなら、だれも申し込んでいない（untouched）イベントを消して、コートを空ける文 */
+export const deleteEvents = (db: D1Database, tenantId: string, id: string, now: Date) =>
+  db
+    .prepare(
+      `DELETE FROM "event" AS e WHERE e."importId" = ?1 AND +e."tenantId" = ?2 AND ${JUST_CANCELED} AND ${untouched("?3")}`,
+    )
+    .bind(id, tenantId, now.toISOString());
+/** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか（?3 が、いまの時刻）。取り消した予約と、中止したイベントは、どちらにも数えない */
 const countOf = (isKept: boolean) => `CASE i."kind"
   WHEN 'bookings' THEN (SELECT count(*) FROM "booking"
     WHERE "importId" = i."id" AND "status" <> 'canceled'${isKept ? ` AND NOT ${AS_BOOKED}` : ""})
   WHEN 'closures' THEN (SELECT count(*) FROM "courtUse"
     WHERE ${closuresOf('i."id"')}${isKept ? ' AND "importId" IS NULL' : ""})
+  WHEN 'events' THEN ${eventsIn(isKept ? ` AND NOT (${untouched("?3")})` : "")}
   ELSE (SELECT count(*) FROM "customer" p WHERE p."importId" = i."id"${isKept ? ` AND ${KEPT}` : ""}) END`;
 const RUN = `i."id", i."kind", i."createdAt", i."canceledAt" IS NOT NULL AS "canceled", ${countOf(false)} AS "count"`;
 /** 回の行の数。休業は、面の数でなく、表の行（ID の行目）の数。途中で止まった画面が、ここまでに入った数を出すのに使う */
@@ -82,7 +102,7 @@ const LINES = `iif(i."kind" = 'closures', (SELECT count(DISTINCT CAST(substr("id
   FROM "courtUse" WHERE ${closuresOf('i."id"')}), ${countOf(false)})`;
 /** 回 i が、取り込みの回か（1 週間分の複製の回は、week-copies.ts で見る） */
 const IS_IMPORT = `i."kind" <> 'week'`;
-/** count は、その回で入って、いまもある、お客さんの人数か、予約の件数か、休業の面の数 */
+/** count は、その回で入って、いまもある、お客さんの人数か、予約かイベントの件数か、休業の面の数 */
 const runRow = z.object({
   id: z.string(),
   kind: z.enum(IMPORT_KINDS),
@@ -144,13 +164,13 @@ export const importStore = (db: D1Database) => ({
   },
 
   /** 回 id と、そのうち、取り消しても残す数（kept）、入った行の数（lines）。まだ 1 つも届いていないか、ほかの施設の回なら null */
-  find: (tenantId: string, id: string) =>
+  find: (tenantId: string, id: string, now = new Date()) =>
     one(
       db
         .prepare(
-          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ? AND i."id" = ? AND ${IS_IMPORT}`,
+          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ?1 AND i."id" = ?2 AND ${IS_IMPORT}`,
         )
-        .bind(tenantId, id),
+        .bind(tenantId, id, now.toISOString()),
       runRow.extend({ kept: z.number(), lines: z.number() }),
     ),
 

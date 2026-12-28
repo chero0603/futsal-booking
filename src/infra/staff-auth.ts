@@ -81,7 +81,7 @@ export function createStaffAuth(
     // 使い続けても延ばさない（辞めた人の端末に、ログインが残り続けないようにする）
     session: { ...staffModels.session, expiresIn: SESSION_SEC, disableSessionRefresh: true, freshAge: FRESH_AGE_SEC },
     hooks: {
-      before: createAuthMiddleware(refuseSwitched),
+      before: createAuthMiddleware((ctx) => refuseSwitched(ctx, { config, secrets }, "/staff/passkey")),
       after: passkeyNotice({ ...config, appName }, queueMail),
     },
     databaseHooks,

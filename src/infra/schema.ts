@@ -18,7 +18,8 @@ export const appTables = {
         // アイコンの画像の R2 のキー（推測できない乱数。src/infra/icons.ts）。配信の URL は /icons/<キー>.webp
         iconKey: { type: "string", required: false, input: false, unique: true },
         // Better Auth の user が必ず持つ欄。アイコンは iconKey で持ち、image は使わないので、
-        // 同じ名前の欄を上書きして、Better Auth の応答（getSession など）から外す
+        // 同じ名前の欄を上書きして、Better Auth の応答（getSession など）から外す。パスキーのログインの応答にはこの設定が効かないので、
+        // 会員の情報ごと、画面に返さない（src/http/passkey-api.ts）
         image: { type: "string", required: false, input: false, returned: false },
         familyName: { type: "string", required: false, input: false },
         givenName: { type: "string", required: false, input: false },

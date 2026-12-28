@@ -1,5 +1,5 @@
-// 代表者と管理者が、他社から移すお客さんの名簿・先の予約・休業を取り込み、回ごとに取り消す（docs/booking-staff.md「取り込み」）。画面の
-// 流れは pages.ts、表の種類ごとに違うところは customers.ts・bookings.ts・closures.ts、回の文と取り消し方は runs.ts
+// 代表者と管理者が、他社から移すお客さんの名簿・先の予約・休業・イベントを取り込み、回ごとに取り消す（docs/booking-staff.md「取り込み」）。画面の
+// 流れは pages.ts、表の種類ごとに違うところは customers.ts・bookings.ts・closures.ts・events.ts、回の文と取り消し方は runs.ts
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { messageBody } from "../../http/views/pages.ts";
 import { bookings } from "./bookings.ts";
 import { closures } from "./closures.ts";
 import { customers } from "./customers.ts";
+import { events } from "./events.ts";
 import { dataPage, MAX_BODY, page, receive, tooLongPage, topOf } from "./pages.ts";
 import { RUN_KINDS, runPath } from "./runs.ts";
 import type { Sheet, SheetOf } from "./sheet.ts";
@@ -41,7 +42,8 @@ function serve<Row>(sheet: SheetOf<Row>) {
 serve(customers);
 serve(bookings);
 serve(closures);
-const SHEETS: Record<ImportKind, Sheet> = { customers, bookings, closures };
+serve(events);
+const SHEETS: Record<ImportKind, Sheet> = { customers, bookings, closures, events };
 
 /** 取り込みの途中で、新しいタブで本人を確かめ直した人を、元のタブに戻す */
 imports.get(

@@ -31,15 +31,16 @@ import {
 } from "./flows.ts";
 import { h } from "./ledger.ts";
 import { BOOK, enter, FORM } from "./reserve.ts";
+import { openedBy } from "./webauthn.ts";
 
 type Res = Awaited<ReturnType<Tab["get"]>>;
 /** 画面に出ている、使う人が替わったという知らせの数 */
 const told = (page: Res) => screen(page).notices.filter((notice) => notice.includes("替わったようなので")).length;
 
-/** ブラウザと同じに、転送をたどって開いた画面と、そのアドレス（読み込み直すと、これを開く） */
-async function land(tab: Tab, sent: Res) {
+/** ブラウザと同じに、転送をたどって開いた画面と、そのアドレス（読み込み直すと、これを開く）。from は、転送が無いときのアドレス */
+async function land(tab: Tab, sent: Res, from = "") {
   let page = sent;
-  let url = "";
+  let url = from;
   for (let i = 0; page.location !== null && i < 5; i++) {
     url = page.location;
     page = await tab.get(url);
@@ -59,9 +60,9 @@ const REOPENS: [how: string, address: (url: string) => string][] = [
   ],
 ];
 /** 残っていた画面から送る（send）たびに、いまの人の画面で 1 回だけ知らせ、開き直すと出さない。スタッフと管理者の画面は、アプリに出ない */
-async function onlyOnce(tab: Tab, name: string, send: () => Promise<Res>, reopens = REOPENS) {
+async function onlyOnce(tab: Tab, name: string, send: () => Promise<Res>, reopens = REOPENS, from = "") {
   for (const [how, address] of reopens) {
-    const { page, url } = await land(tab, await send());
+    const { page, url } = await land(tab, await send(), from);
     assert.equal(told(page), 1, `${name}: 見せ直した画面`);
     const again = await land(tab, await tab.get(address(url)));
     assert.equal(told(again.page), 0, `${name}: ${how}`);
@@ -69,8 +70,13 @@ async function onlyOnce(tab: Tab, name: string, send: () => Promise<Res>, reopen
   }
 }
 
-/** 画面のスクリプト（src/client/passkey.client.js）が、登録を断られたときに開くアドレス */
-const refused = (path: string) => `${path}?switched=1`;
+/** パスキーの登録の画面 path を開いた人（u9）が、替わった後に登録を始めて断られ、画面のスクリプト（src/client/passkey.client.js）が、画面を開き直したところ */
+async function refused(tab: Tab, path: string) {
+  const api = `${path.replace(/\/passkeys?(\/add)?$/, "")}/api/auth/passkey`;
+  const { status } = await openedBy(tab, "u9", () => tab.get(`${api}/generate-register-options?name=x`));
+  assert.equal(status, 409);
+  return tab.get(path);
+}
 
 test("会員の画面: 替わったという知らせは、読み込み直しても、アプリで開き直しても、もう一度は出ない", async (t) => {
   const { app, tab } = await signedIn(t);
@@ -85,7 +91,7 @@ test("会員の画面: 替わったという知らせは、読み込み直して
     "/unlink/line",
   ])
     await onlyOnce(tab, path, () => tab.post(path, { member: "u2" }));
-  await onlyOnce(tab, "/passkeys/add", () => tab.get(refused("/passkeys/add")));
+  await onlyOnce(tab, "/passkeys/add", () => refused(tab, "/passkeys/add"), REOPENS, "/passkeys/add");
 });
 
 test("替わったという知らせは、見せ直した画面を開いたときに出す。先に開いたほかの画面と、入力の誤りを出した画面には出ない", async (t) => {
@@ -133,7 +139,8 @@ test("会員の画面: 替わったという知らせは、見せ直した画面
 test("スタッフの画面: 替わったという知らせは、見せ直した画面を開かないままログアウトして、次にログインした人には出ない", async (t) => {
   const { app, tab: staff } = await signedInStaff(t);
   addStaff(app, "s2", "next@example.jp", "t1", "owner");
-  await staff.get(refused("/staff/passkey"));
+  // 断られた後に、画面を開き直さなかった
+  await openedBy(staff, "s9", () => staff.get("/staff/api/auth/passkey/generate-register-options?name=x"));
   await staff.post("/staff/logout");
   await staff.post("/staff/login", { email: "next@example.jp" });
   await app.settle();
@@ -162,17 +169,17 @@ test("スタッフとサービス管理者の画面: 替わったという知ら
   const staff = await staffTab(app, OWNER);
   const inBrowser = REOPENS.slice(0, 1);
   await onlyOnce(staff, "/staff/name", () => staff.post("/staff/name", { member: "s2", name: "佐藤" }), inBrowser);
-  await onlyOnce(staff, "/staff/passkey", () => staff.get(refused("/staff/passkey")), inBrowser);
+  await onlyOnce(staff, "/staff/passkey", () => refused(staff, "/staff/passkey"), inBrowser, "/staff/passkey");
 
   addAdmin(app);
   const admin = app.browser();
   await admin.post("/admin/login", { email: "boss@example.jp" });
   await app.settle();
   await admin.post("/admin/login/verify", { otp: lastCode(app) });
-  await onlyOnce(admin, "/admin/passkey", () => admin.get(refused("/admin/passkey")), inBrowser);
+  await onlyOnce(admin, "/admin/passkey", () => refused(admin, "/admin/passkey"), inBrowser, "/admin/passkey");
   // もう登録を済ませていて、ログインの画面へ移ったとき
   addAdminPasskey(app);
-  await onlyOnce(admin, "/admin/login", () => admin.get(refused("/admin/passkey")), inBrowser);
+  await onlyOnce(admin, "/admin/login", () => refused(admin, "/admin/passkey"), inBrowser);
 });
 
 /** 知らせを、どの問い合わせが失敗しても残す画面。D1 を読んでから出すもの */
@@ -295,4 +302,38 @@ test("見せ直された画面から自分で予約した後に「戻る」で�
   const back = await land(tab, await tab.get(url));
   assert.deepEqual([screen(back.page).heading, back.url], ["予約できました", booked.url]);
   assert.equal(rows(app, "booking").length, 1);
+});
+
+test("ほかの人から届いたリンク（?switched=1 の付いた画面と、登録の API）を開いても、替わったという知らせは出ない", async (t) => {
+  const { app } = await opened(t);
+  const tab = app.browser();
+  await signIn(app, tab);
+  for (const provider of ["line", "google"]) addAccount(app, provider);
+  addStaff(app, "s1", OWNER, "t1", "owner");
+  const staff = await staffTab(app, OWNER);
+  addAdmin(app);
+  const admin = app.browser();
+  await admin.post("/admin/login", { email: "boss@example.jp" });
+  await app.settle();
+  await admin.post("/admin/login/verify", { otp: lastCode(app) });
+  for (const [who, path] of [
+    [tab, "/passkeys/add"],
+    [tab, "/unlink/line"],
+    [tab, "/unlink/google"],
+    [tab, "/account/delete"],
+    [staff, "/staff/passkey"],
+    [admin, "/admin/passkey"],
+  ] as const) {
+    const { page } = await land(who, await who.get(`${path}?switched=1`));
+    assert.equal(told(page), 0, path);
+  }
+  // 登録の API そのものを、リンクから開かれても同じ
+  for (const [who, side, path] of [
+    [tab, "", "/passkeys/add"],
+    [staff, "/staff", "/staff/passkey"],
+    [admin, "/admin", "/admin/passkey"],
+  ] as const) {
+    const { status } = await who.get(`${side}/api/auth/passkey/generate-register-options?name=x`);
+    assert.deepEqual([status, told(await who.get(path))], [409, 0], path);
+  }
 });

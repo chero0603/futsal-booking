@@ -40,11 +40,11 @@ async function currentSession(ctx: AuthContext) {
 }
 
 /** パスキーの登録はメールのコードで確かめた本人だけに開き、ログインは使ったパスキーに結び付ける */
-const passkeyGuards = (DB: D1Database) =>
+const passkeyGuards = ({ DB, config, secrets }: AuthBindings) =>
   ({
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        await refuseSwitched(ctx);
+        await refuseSwitched(ctx, { config, secrets }, "/admin/passkey");
         if (ctx.path !== "/passkey/generate-register-options" && ctx.path !== VERIFY_REGISTRATION) return;
         const current = await currentSession(ctx);
         if (!current || adminStep(current) !== "passkey") throw new APIError("UNAUTHORIZED");
@@ -98,7 +98,7 @@ export function createAdminAuth(
       disableSessionRefresh: true,
       freshAge: FRESH_AGE_SEC,
     },
-    ...passkeyGuards(DB),
+    ...passkeyGuards({ DB, config, secrets }),
     plugins: [
       emailOTP({
         ...CODE_RULES,

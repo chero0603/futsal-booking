@@ -1,4 +1,4 @@
-// 取り込みの画面の流れ（データを渡す・列を合わせる・名前を合わせる・確認・結果）。表の種類（sheet.ts の Sheet）によらず、同じ順に進む。
+// 取り込みの画面の流れ（データを渡す・列を合わせる・名前を合わせる・どの行にも使うことを決める・確認・結果）。表の種類（sheet.ts の Sheet）によらず、同じ順に進む。
 // 確かめている間の表は、画面の欄で持ち回り、DB・URL・ログ・画面の題名には出さない
 import { z } from "zod";
 import { csvFile } from "../../domain/csv.ts";
@@ -6,15 +6,15 @@ import { isFilled, MAX_PARTS } from "../../domain/import.ts";
 import { formatJst } from "../../domain/ua.ts";
 import type { C } from "../../http/context.ts";
 import { sendCsv } from "../../http/csv.ts";
-import { errorOn, type FieldError } from "../../http/fields.ts";
+import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { nameFields } from "./names.ts";
 import { RUN_KINDS, runPath } from "./runs.ts";
-import { type Sent, type Sheet, type SheetOf, tableOf } from "./sheet.ts";
-import { againBody, columnsBody, dataBody, namesBody, partBody } from "./views.ts";
+import { type Common, type Sent, type Sheet, type SheetOf, tableOf } from "./sheet.ts";
+import { againBody, columnsBody, commonBody, dataBody, namesBody, partBody } from "./views.ts";
 
 export const topOf = (o: OpenedFacility) => `/staff/t/${o.tenant.id}`;
 const linksOf = (o: OpenedFacility, { path }: Sheet) => ({
@@ -140,9 +140,12 @@ function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: 
 
 /** 名前が、これより多ければ、列が違っているかもしれないと知らせる */
 const MANY_NAMES = 30;
-/** 表にあるコートと料金の種類の名前を、施設のものに合わせる。errors があれば、選んであったもの（sent の欄）を出し直す */
+/** 表とその選んだ列を、次の画面に渡す欄 */
+const chosenIn = ({ columns }: Sheet, sent: Sent) =>
+  ["text", "skip", ...columns.map(({ id }) => id)].map((id) => [id, sent[id] ?? ""]);
+/** 表にあるコートなどの名前を、施設のものに合わせる。errors があれば、選んであったもの（sent の欄）を出し直す */
 function namesPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent: Sent, errors: FieldError[] = []) {
-  const { words, columns } = sheet;
+  const { words } = sheet;
   const rows = sheet.rowsOf(sent);
   if (!rows.length) return dataPage(c, o, sheet, sent["text"], errorOn("text", nothing(words)));
   const [first, ...others] = sheet.groupsOf(o);
@@ -150,17 +153,17 @@ function namesPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent: Sent
   const isAsked = ({ id, choices }: (typeof others)[number]) => Boolean(sent[id]) || choices.length !== 1;
   const asked = [first, ...others.filter(isAsked)].flatMap((group) => group ?? []);
   const only = others.filter((group) => !isAsked(group)).map(({ id, choices }) => [`${id}-`, choices[0]?.id ?? ""]);
-  const chosen = ["text", "skip", ...columns.map(({ id }) => id)].map((id) => [id, sent[id] ?? ""]);
   const body = namesBody({
     ...linksOf(o, sheet),
     words,
     errors,
     many: MANY_NAMES,
-    kept: [...chosen, ...only],
+    kept: [...chosenIn(sheet, sent), ...only],
     groups: asked.map((group) => {
       const names = rows.map((row) => sheet.nameIn(row, group.id));
       return { ...group, fields: nameFields(group, sent, errors.length ? null : names, words) };
     }),
+    next: sheet.common ? "common" : "check",
   });
   return page(c, o, sheet, body, statusOf(errors));
 }
@@ -169,6 +172,22 @@ const nameErrors = (o: OpenedFacility, sheet: Sheet, sent: Sent) =>
   sheet
     .groupsOf(o)
     .flatMap(({ id, label }) => errorOn(`${id}-`, sent[id] || sent[`${id}-`] ? null : `${label}を選んでください。`));
+
+// ---------- どの行にも使うことを決める ----------
+
+/** 表に無いことを、1 回で決める。選んだ列と、合わせた名前は、そのまま次に渡す */
+function commonPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, common: Common, errors: FieldError[] = []) {
+  const prefixes = sheet.groupsOf(o).map(({ id }) => `${id}-`);
+  const named = Object.entries(sent).filter(([name]) => prefixes.some((prefix) => name.startsWith(prefix)));
+  const body = commonBody({
+    ...linksOf(o, sheet),
+    words: sheet.words,
+    errors,
+    kept: [...chosenIn(sheet, sent), ...named],
+    fields: common.fields(o, sent, errors),
+  });
+  return page(c, o, sheet, body, statusOf(errors));
+}
 
 // ---------- 確認と結果 ----------
 
@@ -189,7 +208,12 @@ async function partPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent:
   const isRun = sent["do"] === "run";
   const agreed = sent["agreed"] === "1";
   const notAgreed = `${words.table}を使う権限があることを確かめて、印を付けてください。`;
-  const errors = errorOn("agree", isRun && words.consent && !agreed ? notAgreed : null);
+  // まとめて決めたものが、確かめている間に使えなくなった（はじめて確かめるときは、receive で見てある）
+  const isGone = sent["rows"] !== undefined && Boolean(sheet.common?.errors(o, sent).length);
+  const errors = [
+    ...errorOn("agree", isRun && words.consent && !agreed ? notAgreed : null),
+    ...pageError(isGone ? (sheet.common?.gone ?? null) : null),
+  ];
   const done = isRun && !errors.length;
   const run = await runOf(c, o, sent);
   const earlier = (sent["earlier"] ?? "").split(",").filter((id) => id !== run && RUN.safeParse(id).success);
@@ -202,17 +226,17 @@ async function partPage<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>, sent:
 }
 
 /** 確かめる画面が持っている、直しが要る行を、1 つの CSV にして返す */
-async function leftFile(c: C, { headings }: Sheet) {
+async function leftFile(c: C, { headings }: Sheet, sent: Sent) {
   const { left } = await c.req.parseBody({ all: true });
   const rows = z.array(z.string()).catch([]).parse([left].flat());
-  return sendCsv(c, "naosu.csv", `${csvFile([["行", ...headings]])}${rows.join("\r\n")}\r\n`);
+  return sendCsv(c, "naosu.csv", `${csvFile([["行", ...headings(sent)]])}${rows.join("\r\n")}\r\n`);
 }
 
 /** 画面から送られたもの（押したボタンは do）を受け取る */
 export async function receive<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>) {
   const sent = await sentValues(c);
   if (!o.fresh) return page(c, o, sheet, againBody({ ...linksOf(o, sheet), sent }), 403);
-  if (sent["do"] === "left") return leftFile(c, sheet);
+  if (sent["do"] === "left") return leftFile(c, sheet, sent);
   if (sheet.lacks(o)) return dataPage(c, o, sheet);
   if (sent["do"] === "columns") return columnsPage(c, o, sheet, sent);
   const refusal = refusalOf(sent);
@@ -223,5 +247,10 @@ export async function receive<Row>(c: C, o: OpenedFacility, sheet: SheetOf<Row>)
   if (errors.length) return columnsPage(c, o, sheet, sent, errors);
   if (sent["do"] === "names") return namesPage(c, o, sheet, sent);
   const unnamed = nameErrors(o, sheet, sent);
-  return unnamed.length ? namesPage(c, o, sheet, sent, unnamed) : partPage(c, o, sheet, sent);
+  if (unnamed.length) return namesPage(c, o, sheet, sent, unnamed);
+  const { common } = sheet;
+  if (!common) return partPage(c, o, sheet, sent);
+  if (sent["do"] === "common") return commonPage(c, o, sheet, sent, common);
+  const wrong = common.errors(o, sent);
+  return wrong.length ? commonPage(c, o, sheet, sent, common, wrong) : partPage(c, o, sheet, sent);
 }

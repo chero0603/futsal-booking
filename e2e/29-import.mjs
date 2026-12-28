@@ -1,13 +1,14 @@
-// e2e の項目: お客さんの名簿の取り込みを、画面のスクリプト（src/client/import.client.js）で進めるとき。500 行ずつ・裏で 100 行ずつ送ること、
-// 「戻る」、ファイルの文字コード。途中で止まったときは 29-import-stop.mjs、1 回分の中身と、スクリプトが動かないときは
-// test/import-screens.test.ts。scripts/e2e.mjs が順に読む
+// e2e の項目: お客さんの名簿と、イベントの取り込みを、画面のスクリプト（src/client/import.client.js）で進めるとき。500 行ずつ・裏で決まった
+// 行数ずつ送ること、「戻る」、表に無いことをまとめて決めること。分けた分の読み方とファイルの文字コードは 29-import-parts.mjs、途中で止まった
+// ときは 29-import-stop.mjs、1 回分の中身と、スクリプトが動かないときは test/import-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { addDays, dateOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
-import { fits, heading, PHONE, press, textOf } from "./facility.mjs";
+import { fits, heading, PHONE, press, textOf, WIDE } from "./facility.mjs";
 import { B, db, q } from "./harness.mjs";
-import { mails, step } from "./helpers.mjs";
+import { Client, mails, step, UA } from "./helpers.mjs";
 import {
   clear,
   COLUMNS,
@@ -19,15 +20,15 @@ import {
   openImport,
   PATH,
   rowOf,
+  runCount,
   saved,
   START,
   tableOf,
+  TOP,
 } from "./import.mjs";
 
 const browser = await chromium.launch();
 const { client, page, doing, sums, paste, choose, errors, confirm, run, asking } = await openImport(browser);
-/** この施設の、取り込みの回の数。同じ表に、ほかの施設の分も入る（1 週間分のイベントの複製も、1 回と数える） */
-const runCount = () => q(`SELECT 1 FROM "importRun" WHERE "tenantId" = 'torikomi'`).length;
 
 await step(
   "540 人の表を貼り付けると、500 行ずつ、裏では 100 行ずつ送って確かめ、直しが要る人をその場で直して、続きまで取り込める。お客さんにメールは送らない",
@@ -258,54 +259,6 @@ await step(
 );
 
 await step(
-  "空の行が 100 行を超えて続く表で列を選び忘れても、列の誤りだけが出る。選び直せば、人のいる行だけを、行の番号のとおりに取り込める",
-  async () => {
-    clear();
-    const unknown = HEADINGS.replace("お名前", "代表者名");
-    const blank = (count) => "\t\t\t\n".repeat(count);
-    /** 列を選ばずに進んで、誤りを確かめてから、選び直して進む。確かめる画面までに送ったものを返す */
-    const forget = async (text) => {
-      await paste(text);
-      await page.selectOption("#skip", "1");
-      await press(page, "次へ");
-      await page.locator("[data-error-summary]").waitFor();
-      await heading(page, COLUMNS);
-      assert.deepEqual(await errors(), [
-        "名前の列を選んでください。",
-        "電話番号かメールアドレスの、どちらかの列を選んでください。",
-      ]);
-      await choose();
-      doing();
-      await press(page, "次へ");
-      await heading(page, CONFIRM);
-      return doing();
-    };
-    // 人の後に続くときは、空の行だけの 100 行は送らない
-    const people = Array.from({ length: 100 }, (_, i) => rowOf(i + 2)).join("");
-    assert.deepEqual(await forget(`${unknown}${people}${blank(220)}${rowOf(322)}`), ["check", "check"]);
-    assert.deepEqual(await sums(), { total: 101, fresh: 101, restored: 101, known: 0, bad: 0 });
-    // 見出しの後に続くときは、人のいる行から始める。連絡先の無い人の、行の番号も合う
-    assert.deepEqual(await forget(`${unknown}${blank(620)}${LOST}`), ["check"]);
-    assert.deepEqual(await sums(), { total: 1, fresh: 0, restored: 0, known: 0, bad: 1 });
-    assert.match((await errors())[0], /^622 行目：/);
-
-    // 500 行の後に続くときも、人のいる行から続ける。0 人の確認の画面は、はさまない
-    await forget(`${unknown}${rowOf(2)}${rowOf(3)}${blank(620)}${rowOf(624)}${LOST}`);
-    await run();
-    await heading(page, DONE);
-    await press(page, "続きを確かめる");
-    await heading(page, CONFIRM);
-    assert.deepEqual(await sums(), { total: 2, fresh: 1, restored: 1, known: 0, bad: 1 });
-    assert.match((await errors())[0], /^625 行目：/);
-    await run();
-    await heading(page, DONE);
-    assert.equal(await page.locator("[data-next]").isVisible(), false);
-    assert.deepEqual(names(), ["名簿 2", "名簿 3", "名簿 624"]);
-    assert.equal(runCount(), 2);
-  },
-);
-
-await step(
   "500 行を超える表を取り込んでから「戻る」で列まで戻っても、残りの行の数が合う。残りがあるまま離れようとすると、ブラウザが確かめる",
   async () => {
     clear();
@@ -339,58 +292,6 @@ await step(
     assert.deepEqual(stop(), ["beforeunload"]);
     await heading(page, DONE);
     assert.equal(saved().length, 500);
-  },
-);
-
-const TEXT = "氏名,携帯電話,メールアドレス,有効期限\r\n髙橋 花子,9012345678,,2027年3月31日\r\n";
-const utf16 = Buffer.from(`\uFEFF${TEXT}`, "utf16le");
-// Shift_JIS（Windows の日本語。髙は fb fc）
-const SJIS = Buffer.from(
-  "8e8196bc2c8c6791d1936498622c8381815b838b83418368838c83582c974c8cf88afa8cc00d0afbfc8bb42089d48e712c393031323334353637382c2c3230323794" +
-    "4e338c8e333193fa0d0a",
-  "hex",
-);
-
-await step(
-  "UTF-8・Shift_JIS・UTF-16 の CSV が、文字化けせずに読める。読めないファイルは、貼り付けてもらう",
-  async () => {
-    const files = {
-      "utf8.csv": Buffer.from(TEXT),
-      "bom.csv": Buffer.from(`\uFEFF${TEXT}`),
-      "sjis.csv": SJIS,
-      "utf16.csv": utf16,
-    };
-    for (const [name, buffer] of Object.entries(files)) {
-      clear();
-      await page.goto(PATH);
-      await page.setInputFiles("#file", { name, mimeType: "text/csv", buffer });
-      await page.waitForFunction(() => document.getElementById("text").value);
-      await press(page, "次へ");
-      await heading(page, COLUMNS);
-      await press(page, "次へ");
-      await heading(page, CONFIRM);
-      assert.equal(
-        (await page.locator("[data-people] li").textContent()).trim(),
-        "髙橋 花子　09012345678　メンバー（2027年3月31日まで）",
-        name,
-      );
-    }
-    await page.goto(PATH);
-    const error = page.locator("#file-error");
-    assert.equal(await error.isVisible(), false);
-    await page.setInputFiles("#file", { name: "meibo.csv", mimeType: "text/csv", buffer: files["utf8.csv"] });
-    await page.waitForFunction(() => document.getElementById("text").value);
-    // 同じ名前のファイルを直して選び直しても読み直せるように、選ぶ前に空にする
-    await Promise.all([page.waitForEvent("filechooser"), page.click("#file")]);
-    assert.equal(await page.inputValue("#file"), "");
-    const buffer = Buffer.from("504b0304140006000800", "hex");
-    await page.setInputFiles("#file", { name: "meibo.xlsx", mimeType: "application/octet-stream", buffer });
-    await error.waitFor();
-    assert.equal(
-      await textOf(error),
-      "このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。",
-    );
-    assert.equal(await page.inputValue("#text"), "", "前のファイルの中身は、残さない");
   },
 );
 
@@ -432,6 +333,98 @@ await step(
     await fits(phone);
     assert.equal(saved().length, 148);
     await phone.context().close();
+  },
+);
+
+const EVENTS = `${TOP}/import/events`;
+const today = dateOf(new Date());
+/** 表の n 行目の枠。あさってから、10〜23 時の 1 時間ずつを、2 面に順に入れる */
+const slotOf = (n) => {
+  const hour = 10 + (Math.floor(n / 2) % 13);
+  return `${addDays(today, 2 + Math.floor(n / 26))}\t${hour}:00〜${hour + 1}:00\t${n % 2 ? "Bコート" : "第1"}`;
+};
+/** 1 時間のイベントを、2 行目から 510 件。60 行目は 10 行目（別の 50 件）、505 行目は 20 行目（前の 500 件）と、枠が重なる */
+const EVENT_TABLE = `開催日\t時間\tコート\tイベント名\n${Array.from({ length: 510 }, (_, i) => {
+  const n = i + 2;
+  return `${slotOf({ 60: 10, 505: 20 }[n] ?? n)}\t個サル ${n}\n`;
+}).join("")}`;
+
+await step(
+  "イベントの表を貼り付け、コートと種類を合わせ、表に無いことを 1 回だけ決めて取り込むと、お客さんのイベントの一覧に出る。50 件ずつ送っても、離れた行との重なりが分かり、次の 500 件にも、決めたことを使う。スマホの幅でも、はみ出さない",
+  async () => {
+    const on = await openImport(browser, EVENTS);
+    const mark = mails().length;
+    const narrow = async () => {
+      for (const width of [390, 320]) {
+        await on.page.setViewportSize({ width, height: 844 });
+        await fits(on.page);
+      }
+      await on.page.setViewportSize(WIDE.viewport);
+    };
+    await on.paste(EVENT_TABLE);
+    on.doing();
+    await press(on.page, "次へ");
+    await heading(on.page, "コートと種類を合わせてください");
+    assert.deepEqual(on.doing(), Array(11).fill("names"), "50 行ずつ、表の最後の行まで送る");
+    await on.page.getByLabel("表の「第1」").selectOption({ label: "Aコート" });
+    await on.page.getByLabel("表に無いので、どのイベントにも使います").selectOption({ label: "個人参加" });
+    await press(on.page, "次へ");
+    await heading(on.page, "どのイベントにも使うことを、選んでください");
+    assert.deepEqual(on.doing(), ["common"], "決める前は、1 回しか送らない");
+    await narrow();
+    await on.page.getByText("はじめて歓迎").click();
+    await press(on.page, "次へ");
+    await on.page.locator("[data-error-summary]").waitFor();
+    assert.deepEqual(on.doing(), ["check"], "誤りがあれば、後の分は送らない");
+    assert.deepEqual(await on.errors(), [
+      "定員を、1〜999 の数字で入力してください。",
+      "どれか 1 つの種類に、料金を入力してください。",
+    ]);
+    await on.page.fill("#capacity", "15");
+    await on.page.fill("#minimum", "8");
+    await on.page.fill("#price-general-visitor", "1,500");
+    await press(on.page, "次へ");
+    await heading(on.page, CONFIRM);
+    assert.deepEqual(on.doing(), Array(10).fill("check"), "50 件ずつ、500 件まで");
+    assert.deepEqual(await on.sums(), { total: 500, fresh: 499, bad: 1 });
+    const twin = "と、時間が重なっています。同じイベントなら、このままでかまいません。";
+    assert.deepEqual(await on.errors(), [`60 行目：表の 10 行目（Aコート 15:00〜16:00）${twin}`]);
+    await narrow();
+
+    await press(on.page, "取り込む");
+    await heading(on.page, DONE);
+    assert.deepEqual(await on.sums(), { total: 500, added: 499, bad: 1 });
+    await press(on.page, "続きを確かめる");
+    await heading(on.page, CONFIRM);
+    assert.deepEqual(await on.sums(), { total: 10, fresh: 9, bad: 1 });
+    assert.deepEqual(await on.errors(), [`505 行目：表の 20 行目（Aコート 20:00〜21:00）${twin}`]);
+    await press(on.page, "取り込む");
+    await heading(on.page, DONE);
+    const kinds = `SELECT count(*) AS "n", "type", "capacity", "minimum", "prices", "level", "showName" FROM "event"
+      WHERE "tenantId" = 'torikomi' GROUP BY "type", "capacity", "minimum", "prices", "level", "showName"`;
+    assert.deepEqual(
+      q(kinds).map((row) => ({ ...row })),
+      [
+        {
+          n: 508,
+          type: "pickup",
+          capacity: 15,
+          minimum: 8,
+          prices: '{"general":{"visitor":1500,"member":1500}}',
+          level: "first",
+          showName: 1,
+        },
+      ],
+    );
+    assert.equal(mails().length, mark);
+
+    // 一覧と、お客さんのページに出る
+    await on.page.click("text=イベントの一覧を見る");
+    await heading(on.page, "イベント");
+    const guest = await new Client(UA.windows).get("/f/torikomi/events");
+    assert.match(guest.text, /個サル 2<.*あと 8 人で開催/s);
+    clear();
+    await on.page.context().close();
   },
 );
 

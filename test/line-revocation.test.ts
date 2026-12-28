@@ -469,9 +469,8 @@ test("LINE の画面にいる間に会員が替わったら、LINE に何も送�
         await signIn(app, tab, "jiro@example.jp");
         tab.cookies.set("line_revoked", "before");
         const back = await keeps(app, () => agree(tab, location));
-        assert.deepEqual([back.location, calls], [`${at.path}?switched=1`, []]);
+        assert.deepEqual([reopens(back), calls], [at.path, []]);
         assert.equal(tab.cookies.has("line_revoked"), false, "許可がまた付いたので、印を消す");
-        assert.equal(reopens(await tab.get(back.location ?? "")), at.path);
         const shown = screen(await tab.get(at.path));
         assert.deepEqual([shown.notices, shown.actions], [[SWITCHED], [goAction(at), leaveAction(at)]]);
         // いまの会員は、自分の LINE で続けられる
@@ -501,8 +500,9 @@ test("LINE の画面にいる間にログアウトしていたら、LINE に何�
     const { calls } = line(t);
     const location = await goFrom(tab, at);
     await tab.post("/logout");
-    let { location: to } = await keeps(app, () => agree(tab, location));
-    for (let i = 0; i < 2; i++) ({ location: to } = await tab.get(to ?? ""));
+    const back = await keeps(app, () => agree(tab, location));
+    assert.deepEqual([back.location, reopens(back)], [at.path, null]);
+    const { location: to } = await tab.get(at.path);
     assert.deepEqual([to, calls], ["/login", []]);
   }
 });
