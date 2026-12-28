@@ -82,6 +82,7 @@ export const AUDIT_ACTIONS = {
   "event.create": { label: "イベントを作成", target: "event" },
   "event.change": { label: "イベントを変更", target: "event" },
   "event.cancel": { label: "イベントを中止", target: "event" },
+  "event.message": { label: "申し込んだ人に連絡", target: "event" },
   "week.copy": { label: "1 週間分を複製", target: "weekCopy" },
   "week.cancel_copy": { label: "1 週間分の複製を取り消し", target: "weekCopy" },
   "event.wait": { label: "キャンセル待ちに登録", target: "event" },
