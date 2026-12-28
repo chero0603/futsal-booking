@@ -220,6 +220,14 @@ test("ログアウトせずに使い終えたスマホで、別の会員がロ�
     });
 });
 
+/** スマホのログインの期限が切れる（Cookie は残る） */
+const expireLogin = (_: Tab, app: App) =>
+  app.db
+    .prepare(
+      `UPDATE "session" SET "expiresAt" = ? WHERE "id" = (SELECT "sessionId" FROM "pushDevice" WHERE "token" = ?)`,
+    )
+    .run(new Date(T0).toISOString(), PHONE);
+
 /** ログインしていない人が、本人を確かめる。新しい人なので、会員にはならない */
 const IDENTIFY = {
   "登録なしの予約のために、メールのコードで": (app: App, tab: Tab) =>
@@ -230,13 +238,17 @@ const IDENTIFY = {
   },
 };
 for (const [how, identify] of Object.entries(IDENTIFY)) {
-  test(`ログインの Cookie だけが消えたスマホで、会員でない人が、${how}本人を確かめると、前の会員のスマホは外れる`, async (t) => {
-    const { app, phone } = await leftBehind(t);
-    loseLogin(phone);
-    await identify(app, phone, t);
-    assert.ok(phone.cookies.has("signup"));
-    assert.deepEqual(devices(app), [[TABLET, "u1"]]);
-  });
+  for (const [name, lose] of [
+    ["ログインの Cookie だけが消えた", loseLogin],
+    ["ログインの期限が切れた", expireLogin],
+  ] as const)
+    test(`${name}スマホで、会員でない人が、${how}本人を確かめると、前の会員のスマホは外れる`, async (t) => {
+      const { app, phone } = await leftBehind(t);
+      lose(phone, app);
+      await identify(app, phone, t);
+      assert.ok(phone.cookies.has("signup"));
+      assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+    });
 
   test(`会員がログインしているスマホで、会員でない人が、${how}本人を確かめても、会員は受け取り続ける`, async (t) => {
     const { app, phone } = await leftBehind(t);

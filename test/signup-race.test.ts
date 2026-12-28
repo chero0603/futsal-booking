@@ -422,6 +422,7 @@ const CHANGES: [string, (tab: Tab) => Promise<unknown>][] = [
     "画像を選び直したが、名前に誤りがある",
     (tab) => tab.upload("/signup", { username: "", email: EMAIL, icon: photo() }),
   ],
+  ["名前を直したが、アドレスに誤りがある", (tab) => tab.post("/signup", { username: "はなこ2", email: "hanako" })],
   ["アドレスを変える", (tab) => tab.post("/signup", { username: "はなこ2", email: "jiro@example.jp" })],
 ];
 test("届いたコードを確かめている間の、どの問い合わせの直前に、別のタブで入力を直しても、直した内容で登録するか、入力の画面に戻る", async (t) => {

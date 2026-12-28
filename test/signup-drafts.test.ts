@@ -301,23 +301,30 @@ test("予約の一覧から LINE で始めた登録の完了の途中で、会�
   }
 });
 
-test("登録の完了の途中で離れた会員の、はじめてのログインは、新しい端末として知らせない。その次に、ほかの端末でログインしたら知らせる", async (t) => {
-  const app = startApp(t);
-  addMember(app);
-  const tab = app.browser();
-  await signIn(app, tab, NEW);
-  app.hook.before = async (sql) => {
-    if (!CREATE_USER.test(sql)) return;
+test("登録の完了の途中で離れた会員の、はじめてのログインは、新しい端末として知らせない。その次に、ほかの端末でログインしたら知らせる。離れなければ、登録した端末が最初の端末", async (t) => {
+  for (const [isLeft, counts] of [
+    [true, [0, 1]],
+    [false, [1, 2]],
+  ] as const) {
+    const app = startApp(t);
+    addMember(app);
+    const tab = app.browser();
+    await signIn(app, tab, NEW);
+    app.hook.before = async (sql) => {
+      if (!isLeft || !CREATE_USER.test(sql)) return;
+      app.hook.before = () => {};
+      await signIn(app, tab);
+    };
+    const { status } = await tab.post("/signup", { username: "はなこ" });
     app.hook.before = () => {};
-    await signIn(app, tab);
-  };
-  assert.equal(screen(await tab.post("/signup", { username: "はなこ" })).heading, "会員登録は完了しました");
-  await app.settle();
-  const told = () => app.mails().filter(({ to, subject }) => to === NEW && subject.includes("新しい端末")).length;
-  for (const expected of [0, 1]) {
-    assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
+    assert.equal(status, isLeft ? 200 : 302);
     await app.settle();
-    assert.equal(told(), expected);
+    const told = () => app.mails().filter(({ to, subject }) => to === NEW && subject.includes("新しい端末")).length;
+    for (const expected of counts) {
+      assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
+      await app.settle();
+      assert.equal(told(), expected, `離れた: ${isLeft}`);
+    }
   }
 });
 

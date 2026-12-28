@@ -474,7 +474,9 @@ test("新規登録を受け取った後に端末が離れると、途中の情�
   assert.deepEqual(rows("session", "token"), [["other"]]);
   assert.deepEqual(rows("knownDevice", "deviceIdHash"), [["その間にログインした端末"]]);
   assert.equal((await signUps.find(h3))?.done, true, "離れても、登録が済んだと答えられる");
+  await devices.add("u1", "済んだ後の端末", "iPhone", start, false);
   assert.equal(await signUps.finish(h3, "other"), false, "済んだ後に離れても、消さない");
+  assert.equal(rows("knownDevice").length, 2);
   await signUps.leave(h3);
   assert.equal((await signUps.find(h3))?.done, true);
   assert.deepEqual(rows("session", "token"), [["other"]]);
