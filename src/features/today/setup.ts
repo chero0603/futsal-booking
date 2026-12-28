@@ -9,7 +9,8 @@ import { sentValues } from "../../http/forms.ts";
 import { shownKinds } from "../../http/ledger.ts";
 import { managed } from "../../http/settings.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
-import type { SetupView } from "./setup-views.ts";
+import type { Html } from "../../http/views/layout.ts";
+import { setupList } from "./setup-views.ts";
 
 const HIDE_COURTS = "貸さないコートは、「コートと料金」で隠してください。";
 const OR_UNUSED = "移すものが無いか、手で入れるなら「使わない」を選びます。";
@@ -80,7 +81,7 @@ function nextOf(id: SetupStep, unpriced: ReturnType<typeof unpricedOf>) {
 }
 
 /** 残りの作業の一覧。出さないなら null */
-export async function setupFor(c: C, o: OpenedFacility): Promise<SetupView | null> {
+export async function setupFor(c: C, o: OpenedFacility): Promise<Html | null> {
   const { slug, courts, publishedAt } = o.facility;
   if (publishedAt || !isManager(o.role)) return null;
   const found = await c.var.store.setup.find(o.tenant.id);
@@ -91,13 +92,13 @@ export async function setupFor(c: C, o: OpenedFacility): Promise<SetupView | nul
   if (courts.some((court) => !court.hidden) && !unpriced.length) done.add("courts");
   if (found.hasPoster) done.add("poster");
   const { steps, next, left } = setupOf({ done, unused: found.unused });
-  return {
+  return setupList({
     top: `/staff/t/${o.tenant.id}`,
     left,
     next: next && { ...nextOf(next, unpriced), isOptional: isOptional(next) },
     isMoving: steps.some(({ id, state }) => state === "left" && IMPORTS.includes(id)),
     steps: steps.map(({ id, state }) => ({ id, state, name: STEPS[id].name, path: STEPS[id].path })),
-  };
+  });
 }
 
 export const setup = new Hono<AppEnv>();
