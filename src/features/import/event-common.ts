@@ -80,12 +80,14 @@ ${sent["note"] ? "" : aboutField(v)}
 ${sent["max"] ? "" : capacityField(v)}
 ${sent["min"] ? "" : minimumField(v)}
 ${deadlineField({ ...v, hint: sent["deadline"] ? "表に書いていないイベントに使います。" : undefined })}
-<div>${showField(v)}</div>
+${showField(v)}
 ${
   sent["fee"]
     ? paysField(prices)
-    : html`<p class="hint">料金は、1 人の金額です。大会は、1 チームの金額です。後から変えられません。</p>
-${priceFields(prices)}`
+    : html`<section><h2>料金</h2><div class="stack">
+<p class="hint">1 人の料金です。大会は、1 チームの料金です。後から変えられません。</p>
+${priceFields(prices)}
+</div></section>`
 }`;
 }
 
