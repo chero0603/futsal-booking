@@ -127,7 +127,7 @@ function readRow(row: Row, startAt: Date | null, signs: Signs) {
   const { n, title, note, max, min, deadline } = row;
   const hours = row.closeHours || readClose(deadline, startAt);
   // 日時で書いた締め切りは、始まりが読めるまで、確かめられない
-  const isUnread = hours === undefined || (hours === null && !deadline.trim());
+  const isUnread = hours === undefined;
   const { content, errors } = readContent({
     name: title,
     about: note,
@@ -284,7 +284,7 @@ export const events: SheetOf<Row> = {
         tenantId,
         runs,
         list.map(({ row }) => row.n),
-        list.flatMap(({ use, isOver }) => (use && !isOver ? [use.entry] : [])),
+        list.flatMap(({ use }) => use?.entry ?? []),
       );
     const clash = tableClash<Entry>(sent["seen"] ?? "", places, WORDS);
     const rules = { o, words: WORDS, runs, isSame, clash };

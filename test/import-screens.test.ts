@@ -913,6 +913,8 @@ test("イベントの表に無いこと（レベルと印・締め切り・表�
   const made = filled((await tab.get(`${EVENTS}/new`)).text);
   assert.deepEqual([level, closeHours, showName], [made["level"], made["closeHours"], made["showName"]]);
   assert.deepEqual([level, closeHours, showName], ["", "1", "1"], "はじめの値は、イベントを作る画面と同じ");
+  app.db.exec('UPDATE "facility" SET "showEvent" = 0');
+  assert.equal(sentOf((await shared(tab, eventTable({}))).text)["showName"], undefined, "表に出さない設定の施設");
   const confirm = await sendEvents(tab, page, "check", {
     name: "  平日  スクール ",
     level: "first",
@@ -1019,6 +1021,12 @@ test("まとめて決めるところに誤りがあれば、進まずにわけ�
   assert.deepEqual(screen(more).errors, { minimum: "最少の開催人数は、定員（4チーム）以下にしてください。" });
   const confirm = await sendEvents(tab, more, "check", { minimum: "4" });
   assert.deepEqual(sums(confirm.text), { total: 2, fresh: 2, bad: 0 });
+
+  // 定員が表にあれば、まとめて決めた最少の開催人数とは、行ごとに比べる
+  const columns = "日付\t開始\t終了\tコート\t種類\t名前\t定員\t料金";
+  const counted = await shared(tab, `${columns}\n2027/1/5\t19:00\t21:00\tAコート\t個人参加\t個サル\t4\t1000`, {});
+  const few = await sendEvents(tab, counted, "check", { ...PAYS, minimum: "5" });
+  assert.deepEqual(screen(few).errors, { "2-min": "2 行目：最少の開催人数は、定員（4人）以下にしてください。" });
 
   // 選ばずに、確認へ直に送る
   const skipped = await tab.post(EVENT_IMPORT, { ...sentOf(page.text), do: "check" });

@@ -19,7 +19,7 @@ export type ImportedEvent = Period &
 /** 送られた行（json_each の r）の値を引く式 */
 const of = (name: keyof ImportedEvent | "id") => `(r."value" ->> '${name}')`;
 const LINE = `CAST(${of("n")} AS INTEGER)`;
-/** 空いていない行と、この回で、もう入っている行は、とばす（1 度に同じ行目が 2 つ届いても、後のものを入れない） */
+/** 空いていない行と、この回で、もう入っている行（importLine が同じもの）は、とばす */
 const ADD = `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "courtIds", "startAt", "endAt", "capacity",
     "minimum", "prices", "closeHours", "showName", "level", "alone", "ball", "bib", "shoes", "importId", "importLine")
   SELECT ${of("id")}, ?1, ${of("type")}, ${of("name")}, ${of("about")}, r."value" -> 'courtIds', ${of("startAt")}, ${of("endAt")},
@@ -27,7 +27,7 @@ const ADD = `INSERT INTO "event" ("id", "tenantId", "type", "name", "about", "co
     ${of("alone")}, ${of("ball")}, ${of("bib")}, ${of("shoes")}, ?3, ${LINE}
   FROM json_each(?2) r
   WHERE ${isOpen("events", "?3")}
-    AND NOT EXISTS (SELECT 1 FROM "event" WHERE "importId" = ?3 AND "importLine" = ${LINE}) AND ${isFree(`IN ${COURTS}`)}
+    AND ${isFree(`IN ${COURTS}`)}
   ON CONFLICT DO NOTHING RETURNING "importLine" AS "n"`;
 
 /**

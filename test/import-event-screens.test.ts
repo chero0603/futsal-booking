@@ -149,6 +149,17 @@ test("同じ内容を、作る画面と取り込みの両方に送ると、ど�
   assert.deepEqual(byStart(events(app).filter(({ n }) => n === null)), byStart(imported));
 });
 
+test("日付の列か、メンバーの料金だけを選んで料金の列を選び忘れたら、列の画面で知らせる", async (t) => {
+  const { tab } = await manager(t);
+  const columns = await send(tab, await tab.get(EVENT_IMPORT), "columns", { text: eventTable({}) });
+  const refused = await send(tab, columns, "names", { date: "", fee: "" });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(screen(refused).errors, {
+    date: "日付の列を選んでください。",
+    fee: "料金の列も選んでください。",
+  });
+});
+
 test("直しが要る行に、行の番号とわけが出て、その場で直すと入る。確かめている間に隠したコートは、受け付けない", async (t) => {
   const { app, tab } = await manager(t);
   const table = eventTable(
@@ -349,6 +360,7 @@ test("もう入っているイベントの行は、変えずにとばす。直�
   assert.deepEqual(sums(again.text), { total: 3, added: 3, bad: 0 });
   const links = (html: string) => names(html, /行目のイベントは、もう入っています。.*?<a href="([^"]*)"/g);
   assert.deepEqual(links(again.text), [second, third]);
+  assert.match(listed(again.text, "added")[1] ?? "", /台帳で直した/, "一覧には、いま入っている内容が出る");
   assert.equal(events(app).length, 3);
 
   // 内容の欄ごとに、違いが分かる
