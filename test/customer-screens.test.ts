@@ -566,6 +566,45 @@ test("1,000 人を超えたら、ファイルを分ける。合わせると、�
   assert.deepEqual(exports(app), [`${BY} / 全員、1,000 人`, `${BY} / 全員、1 人`]);
 });
 
+test("一覧の人数を数えた直後に、人が増えても減っても、ボタンには、そのファイルに入る人数が出る", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  const insert = crowdOf(app);
+  let size = 0;
+  const resize = (to: number) => {
+    app.db.exec("BEGIN");
+    for (let i = size; i < to; i++) insert.run(`c${i}`, `客${i}`, `${10_000 + i}`);
+    app.db.prepare('DELETE FROM "customer" WHERE "createdAt" >= ?').run(`${10_000 + to}`);
+    app.db.exec("COMMIT");
+    size = to;
+  };
+  for (const [from, to, expected] of [
+    [1950, 2050, [1000, 1000, 50]],
+    [2050, 2000, [1000, 1000]],
+    [2000, 2001, [1000, 1000, 1]],
+    [2001, 1000, [1000]],
+    [1001, 0, []],
+  ] as const) {
+    const name = `${from} 人から、${to} 人`;
+    resize(from);
+    // 人数を数えた後、ファイルの境目を決める直前に、割り込む
+    app.hook.before = (sql) => {
+      if (!sql.includes("row_number()")) return;
+      app.hook.before = () => {};
+      resize(to);
+    };
+    const { text } = await tab.get(LIST);
+    const labels = csvButtons(text);
+    assert.deepEqual(
+      labels.map((label) => /（(.*?) 人）/.exec(label)?.[1]),
+      expected.map((count) => count.toLocaleString("ja-JP")),
+      name,
+    );
+    const files = [];
+    for (const label of labels) files.push(fileOf(await button(tab, text, label)()).lines.length - 1);
+    assert.deepEqual(files, expected, name);
+  }
+});
+
 test("分けたファイルを順に書き出す間に、人が減っても増えても、残っている人は、どれか 1 つのファイルに必ず出る", async (t) => {
   const { app, tab } = await opened(t, "owner");
   addMember(app);
