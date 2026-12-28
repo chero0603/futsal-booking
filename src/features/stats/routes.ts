@@ -5,14 +5,11 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { DAY_LABELS } from "../../domain/court-rate.ts";
 import { addDays, dateOf } from "../../domain/jst.ts";
-import { ledgerCourts } from "../../domain/ledger.ts";
 import {
-  adviceOf,
-  comparedText,
   daysErrors,
+  FIGURES,
+  figureLines,
   type Figures,
-  figuresOf,
-  figureText,
   gridOf,
   isPeriod,
   NOT_YET,
@@ -23,29 +20,31 @@ import {
   type Spans,
   spansOf,
   spanText,
-  type Unit,
+  summaryOf,
 } from "../../domain/stats.ts";
 import type { Detail } from "../../domain/stats-details.ts";
 import { isManager } from "../../domain/tenant.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { checkValues, field } from "../../http/forms.ts";
-import { opened, shownKinds } from "../../http/ledger.ts";
+import { opened } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { detailPath, statsDetails } from "./details.ts";
+import { MAIL_PATH, statsMail } from "./mail.ts";
 import { statsBody } from "./views.ts";
 
 export const stats = new Hono<AppEnv>();
 stats.route("/", statsDetails);
+stats.route("/", statsMail);
 
-/** 札に出す順と、書き方と、押すと開く内訳（at は、その画面の中の場所）と、その文 */
-const CARDS: readonly { id: keyof Figures; unit: Unit; detail: Detail; at?: string; label: string }[] = [
-  { id: "usage", unit: "percent", detail: "courts", label: "コート別に見る" },
-  { id: "filled", unit: "percent", detail: "events", label: "イベント別に見る" },
-  { id: "newcomers", unit: "people", detail: "away", label: "足が遠のいた人を見る" },
-  { id: "noShow", unit: "percent", detail: "cancels", label: "取り消しと来なかった予約を見る" },
-  { id: "sales", unit: "yen", detail: "courts", at: "#sales", label: "コート別に見る" },
-];
+/** 札を押すと開く内訳（at は、その画面の中の場所）と、その文 */
+const LINKS: Record<keyof Figures, { detail: Detail; at?: string; label: string }> = {
+  usage: { detail: "courts", label: "コート別に見る" },
+  filled: { detail: "events", label: "イベント別に見る" },
+  newcomers: { detail: "away", label: "足が遠のいた人を見る" },
+  noShow: { detail: "cancels", label: "取り消しと来なかった予約を見る" },
+  sales: { detail: "courts", at: "#sales", label: "コート別に見る" },
+};
 
 const date = field.pipe(z.iso.date("日付を入力してください。"));
 const daysForm = z.object({ from: date, to: date });
@@ -71,29 +70,22 @@ function leadOf({ now, before }: Spans, period: Period, today: string) {
 
 /** 期間の数字と、いちばん見てほしいこと */
 async function shownOf(c: C, o: OpenedFacility, period: Period, spans: Spans, now: Date) {
-  const { recorded, ...counts } = await c.var.store.stats.read(o.tenant.id, spans);
-  const today = dateOf(now);
-  const figuresIn = (which: keyof Spans) => figuresOf(counts[which], { span: spans[which], recorded, today });
-  const [figures, before] = [figuresIn("now"), figuresIn("before")];
-  const { hours } = counts.now;
-  const courts = ledgerCourts(o.facility.courts, shownKinds(o), []);
-  const { text, label, to } = adviceOf({ period, span: spans.now, hours, figures, courts, now });
+  const counted = await c.var.store.stats.read(o.tenant.id, spans);
+  const { figures, before, advice } = summaryOf({ period, spans, counted, facility: o.facility, now });
   const top = `/staff/t/${o.tenant.id}`;
-  const shown = CARDS.filter(({ id }) => id !== "sales" || isManager(o.role));
+  const shown = FIGURES.filter(({ id }) => id !== "sales" || isManager(o.role));
   return {
-    lead: leadOf(spans, period, today),
-    advice: { text, label, href: `${top}${to}` },
-    cards: shown.map(({ id, unit, detail, at = "", label }) => {
-      const { value, why } = figures[id];
+    lead: leadOf(spans, period, dateOf(now)),
+    advice: { text: advice.text, label: advice.label, href: `${top}${advice.to}` },
+    cards: shown.map((figure) => {
+      const { detail, at = "", label } = LINKS[figure.id];
       // 終わった日が 1 日も無ければ、開く内訳も無い
       const link =
         spans.now.first <= spans.now.last ? { href: `${top}${detailPath(detail, spans.now)}${at}`, label } : null;
-      return value === null
-        ? { id, link, value: NOT_YET, note: why }
-        : { id, link, value: figureText(value, unit), note: comparedText(value, before[id], unit) };
+      return { id: figure.id, label: figure.label, link, ...figureLines(figure, { figures, before }) };
     }),
     // 稼働率を出せないときは、表も、同じわけで出せない
-    grid: figures.usage.value === null ? null : { days: DAY_LABELS.slice(0, 7), rows: gridOf(hours) },
+    grid: figures.usage.value === null ? null : { days: DAY_LABELS.slice(0, 7), rows: gridOf(counted.now.hours) },
     noGrid: `${NOT_YET}。${figures.usage.why ?? ""}`,
   };
 }
@@ -116,6 +108,7 @@ stats.get(
       })),
       days: days && { ...days, min: OLDEST, max: addDays(dateOf(now), -1) },
       shown: asked ? await shownOf(c, o, period, spansOf(asked, now), now) : null,
+      mail: isManager(o.role) ? `/staff/t/${o.tenant.id}${MAIL_PATH}` : null,
     });
     const status = asked ? 200 : 400;
     return render(c, "数字", body, { frame: tenantFrame(c, o), wide: true, form: Boolean(days), status });

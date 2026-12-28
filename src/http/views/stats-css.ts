@@ -1,12 +1,15 @@
-// 「数字」の画面と、その内訳（features/stats/ の views.ts・details-views.ts）の見た目。span-of は、はじめの日と終わりの日の欄（幅 320px で
-// 2 つ並べると、年の終わりが切れるので、狭ければ縦に並べる）、figures は、数字の札の並び、advice は、いちばん見てほしいこと、heat は、曜日と
-// 時間の表。マスの濃さ（rate-1〜rate-5）は、いまの色の変数だけで付ける。濃い 2 つは、字を白くする。whole は、内訳の合計とその説明、ranks は、
-// 内訳の並び（名前のリンクは、押せる高さを保つ）、sums は、件数の表（数の列を同じ幅にして、狭くてもはみ出させない）、how は、数え方
+// 「数字」の画面と、その内訳と、週のまとめのメール（features/stats/ の views.ts・details-views.ts・mail-views.ts）の見た目。
+// span-of は、はじめの日と終わりの日の欄（幅 320px で 2 つ並べると、年の終わりが切れるので、狭ければ縦に並べる）、figures は、数字の札の
+// 並び、advice は、いちばん見てほしいこと、digest は、週のまとめのメールの枠、heat は、曜日と時間の表。マスの濃さ（rate-1〜rate-5）は、
+// いまの色の変数だけで付ける。濃い 2 つは、字を白くする。whole は、内訳の合計とその説明、ranks は、内訳の並び（名前のリンクは、押せる高さを
+// 保つ）、sums は、件数の表（数の列を同じ幅にして、狭くてもはみ出させない）、how は、数え方
 export const STATS_CSS = `
 .span-of{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:var(--s3)}
 .span-of input{margin-top:auto}
-.advice{max-width:var(--read);border:2px solid var(--ink)}
-.advice p{margin:0 0 var(--s4)}
+.advice,.digest{max-width:var(--read)}
+.advice{border:2px solid var(--ink)}
+.advice p,.digest p{margin:0 0 var(--s4)}
+.digest .hint{margin:var(--s4) 0 0}
 .figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:var(--s3);margin:var(--s5) 0}
 .figures section{margin:0}
 .figures h2{margin:0;font-size:var(--t3)}

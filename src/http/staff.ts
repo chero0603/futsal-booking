@@ -54,7 +54,7 @@ const refusedText = (role: TenantRole) =>
  * ログイン中のスタッフとして、施設を開く。所属していないか停止中の施設なら 404 の画面を、
  * 使い続けるかの確認がまだの人と、allowed に当たらない役割なら 403 の画面を返す。allowed を渡さなければ、外部スタッフは通さない
  * （外部スタッフに見せる画面だけが、はっきり許す。http/ledger.ts の viewed）。
- * fresh なら、ログインから 10 分以内であることも求める。
+ * fresh なら、ログインから 10 分以内であることも求める。own は、自分のアカウントか所属を変える送信（requireStaff と同じ）。
  * next は、ログインの後に戻る画面（施設の画面からのパス）
  */
 export async function openFacility(
@@ -62,11 +62,12 @@ export async function openFacility(
   {
     allowed = isInsider,
     fresh = false,
+    own = false,
     next = "",
-  }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean; next?: string } = {},
+  }: { allowed?: (role: TenantRole) => boolean; fresh?: boolean; own?: boolean; next?: string } = {},
 ): Promise<OpenedFacility | Response> {
   const id = c.req.param("id") ?? "";
-  const s = await requireStaff(c, { fresh, next: `/staff/t/${id}${next}` });
+  const s = await requireStaff(c, { fresh, own, next: `/staff/t/${id}${next}` });
   if (s instanceof Response) return s;
   const found = await c.var.store.memberships.membership(s.user.id, id);
   const state = found && membershipState(found, new Date());

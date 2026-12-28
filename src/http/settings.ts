@@ -38,9 +38,12 @@ const FAILURES = ["failed", "refused", "last"];
 /** 代表者か管理者として開いた施設。base は、設定の画面のパス */
 export type OpenedSettings = OpenedFacility & { base: string };
 
-/** 代表者か管理者のときだけ、run に進む。options の fresh と next は、openFacility と同じ */
+/** 代表者か管理者のときだけ、run に進む。options は、openFacility と同じ */
 export const managed =
-  (run: (c: C, o: OpenedSettings) => Response | Promise<Response>, options?: { fresh: true; next: string }) =>
+  (
+    run: (c: C, o: OpenedSettings) => Response | Promise<Response>,
+    options?: { fresh?: true; own?: true; next: string },
+  ) =>
   async (c: C): Promise<Response> => {
     const o = await openFacility(c, { ...options, allowed: isManager });
     return o instanceof Response ? o : run(c, { ...o, base: `/staff/t/${o.tenant.id}/settings` });

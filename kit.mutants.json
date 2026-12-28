@@ -94,5 +94,13 @@
     "at": 1,
     "change": "lent.set(key, hours); → ;",
     "reason": "続けて何十件も確かめる間、同じコートと日の区分の時間を数え直さないための覚え書き。覚えなくても、毎回数え直すだけで、答えは同じ"
+  },
+  {
+    "file": "src/domain/stats.ts",
+    "code": "const courts = ledgerCourts(facility.courts, kinds, []);",
+    "nth": "1/1",
+    "at": 53,
+    "change": "[] → [\"Stryker was here\"]",
+    "reason": "文字列には courtId が無く、どのコートの ID とも一致しないので、予約や休業を渡さないのと同じ（隠したコートの行は増えない）"
   }
 ]

@@ -132,6 +132,8 @@ const CLOSED = [
   "POST /staff/t/:id/settings/staff/members/:memberId/renew",
   "POST /staff/t/:id/settings/unpublish",
   "GET /staff/t/:id/stats",
+  "GET /staff/t/:id/stats/mail",
+  "POST /staff/t/:id/stats/mail",
   "GET /staff/t/:id/stats/:kind{courts|events|cancels|away}/:from/:to",
   "POST /staff/t/:id/stats/:kind{courts|events|cancels|away}/:from/:to",
 ];
@@ -218,7 +220,7 @@ function pathOf(app: App, { paths }: Pick<Filled, "paths">, route: string) {
 }
 /** 外部スタッフが触れてはいけない表の、すべての行 */
 const everything = ({ db }: App) =>
-  "booking courtUse customer event eventEntry eventWait importRun facility court courtRate tenant tenantMember tenantInvitation auditLog mailOutbox"
+  "booking courtUse customer event eventEntry eventWait importRun facility court courtRate tenant tenantMember tenantInvitation auditLog mailOutbox weeklyMail"
     .split(" ")
     .map((name) => db.prepare(`SELECT * FROM "${name}"`).all());
 
@@ -252,6 +254,9 @@ test("外部スタッフは、見る画面のほかは、どのルートを開�
     email: "x@example.jp",
     note: "x",
     caution: "x",
+    receive: "1",
+    // 自分の設定の画面（stats/mail）が、開いた人を確かめるため
+    member: "s2",
   };
   for (const route of CLOSED) {
     const { method, path } = pathOf(app, made, route);

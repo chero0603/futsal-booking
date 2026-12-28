@@ -6,6 +6,7 @@ import { awayDays } from "../src/domain/stats-details.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { weeklyDb } from "./stats.ts";
 import { putCustomer } from "./twins.ts";
 
 const TARO = { userId: "u1", email: "taro@example.jp" };
@@ -365,4 +366,33 @@ test("毎晩の、営業時間の控えは、コートと日が増えても、�
   const rates = plan.filter((step) => /\br\b/.test(step));
   assert.ok(rates.length);
   for (const step of rates) assert.match(step, /^SEARCH r USING INDEX courtRate_court \(courtId=\?\)/);
+});
+
+test("週のまとめを受け取る人を選ぶときと、送信待ちに入れるときは、受け取る人と、その施設の所属だけを引く。人が増えても、流す文は増えない", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const statements = async (count: number) => {
+    const o = weeklyDb(t.mock.timers);
+    for (let i = 0; i < count; i++) await o.receive(`s${i}`);
+    const plan: string[] = [];
+    let queries = 0;
+    o.hook.before = (sql, batch = []) => {
+      for (const each of sql === "BEGIN" ? batch : [sql]) {
+        queries++;
+        if (each.includes('"weeklyMail"'))
+          for (const row of o.db.prepare(`EXPLAIN QUERY PLAN ${each}`).all()) plan.push(String(row["detail"]));
+      }
+    };
+    await o.weeklyMails.find("t1", "s0");
+    await o.enqueue(o.at(7));
+    await o.weeklyMails.stop("t1", "s0");
+    await o.weeklyMails.start("t1", "s0", o.at(8));
+    assert.deepEqual(
+      plan.filter((step) => step.startsWith("SCAN")),
+      [],
+    );
+    assert.ok(plan.some((step) => /weeklyMail_doneOn \(doneOn<\?\)/.test(step)));
+    return queries;
+  };
+  // 開く 1・数える施設を決める 1・施設とコート 2・集計 4・入れる 2・やめる 1・受け取る 1
+  assert.deepEqual([await statements(1), await statements(20)], [12, 12]);
 });
