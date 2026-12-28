@@ -1254,17 +1254,18 @@ test("同じユーザーネームを設定でき、変更は自分だけに反�
   ]);
 });
 
-test("画面が送信時の判定に任せた名前（31文字、未割り当て文字だけ）は、欄のそばに理由を出し保存しない", async (t) => {
+test("画面が送信時の判定に任せた名前（31文字、記号を 20 万個重ねた 1 文字、未割り当て文字だけ）は、欄のそばに理由を出し保存しない", async (t) => {
   const { tab } = await signedIn(t);
   const username = "👩‍👩‍👧‍👦".repeat(30);
   assert.equal((await tab.post("/mypage/public-profile", { member: "u1", username })).status, 302);
   for (const [value, reason] of [
     [username + "猫", "ユーザーネームは30文字以内で入力してください。"],
+    [`あ${"\u0301".repeat(200_000)}`, "ユーザーネームは30文字以内で入力してください。"],
     ["\u0378", "ユーザーネームに見える文字を入力してください。"],
   ] as const) {
     const bad = await tab.post("/mypage/public-profile", { member: "u1", username: value });
     assert.equal(bad.status, 400);
-    assert.ok(bad.text.includes(`id="username-error">${reason}`), value);
+    assert.ok(bad.text.includes(`id="username-error">${reason}`), value.slice(0, 40));
   }
   assert.partialDeepStrictEqual(JSON.parse((await tab.get("/api/me")).text), { username });
 });

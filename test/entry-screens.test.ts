@@ -580,6 +580,26 @@ test("施設のメンバーは、本人の 1 人分だけが、いちばん安�
   assert.equal(await again({ general: 1 }), `${booked}?again=1`);
 });
 
+test("施設のメンバーが自分で申し込んだ後に、スタッフがアドレスを別の人のものに変えたら、その人が同じ内容で申し込んでも、反映していないと知らせる", async (t) => {
+  const { app, guest, id } = await opened(t);
+  const other = await add(app, { times: [{ ...span(h(10), h(12)), detail: "" }] });
+  const customers = customerStore(app.bindings.DB);
+  const jiro = { name: "佐藤 次郎", phone: "09000000002", email: "jiro@example.jp", memberUntil: "2027-03-31" };
+  const row = (await customers.add("t1", jiro, STAFF)) ?? assert.fail("足せない");
+  await signIn(app, guest, jiro.email);
+  const booked = await enter(guest, entryOf(id));
+  const again = async (tab: Tab) =>
+    (await tab.post(entryOf(id), sentBy((await tab.get(entryOf(other))).text))).location;
+  assert.equal(await again(guest), booked, "持ち主が二重に送ったとき");
+
+  const before = (await customers.find("t1", row)) ?? assert.fail("いない");
+  assert.ok(await customers.change("t1", before, { ...jiro, email: "hanako@example.jp" }, STAFF));
+  const hanako = app.browser();
+  await signIn(app, hanako, "hanako@example.jp");
+  assert.equal(await again(hanako), `${booked}?again=1`);
+  assert.equal(entries(app).length, 1);
+});
+
 test("予約の一覧から取り消すと、キャンセル料が残り、空いた人数に、もう一度申し込める", async (t) => {
   const { app, tab, id } = await opened(t);
   const url = entryOf(id, { general: 2 });

@@ -326,7 +326,7 @@ test("スタッフが入れただけの名前と電話番号は、そのアド�
     assert.deepEqual(await contact(), hanako);
   }
   // お客さんの画面で、施設が書き足した名前も、ほかの施設の予約の画面には出さない
-  const seen = (await db.customers.match("t1", { ...HANAKO, ...hanako })) ?? assert.fail();
+  const seen = (await db.customers.own("t1", HANAKO)) ?? assert.fail();
   for (const wrong of [{ name: "鈴木 花子（要注意）" }, { phone: TARO.phone }]) {
     assert.equal(await db.customers.change("t1", seen, { ...seen, ...wrong }, STAFF), true);
     assert.equal(await contact(), null, JSON.stringify(wrong));

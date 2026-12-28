@@ -119,6 +119,12 @@
     if (!summary?.querySelector("li")) summary?.remove();
   }
 
+  /**
+   * 直している休業を、ほかの人がやめたか。欄の無い、もうないと知らせる台帳（closures.ts の toTable）に移されている。欄の URL を開き直しても、
+   * 同じ台帳が開く
+   */
+  const isGone = ({ url }) => new URL(url).searchParams.get("done") === "gone";
+
   /** いまの URL の画面を取り直して、出す。台帳の欄があれば、その内容（draftOf）を送り、欄も直す */
   async function load() {
     const turn = ++latest;
@@ -139,7 +145,13 @@
         return load();
       }
       // 台帳の表をつかんで動かしている間（ledger-drag.client.js）は、置く先が分からなくならないように、表はそのままにする
-      if (!document.querySelector(".dragging")) show(page);
+      const isDragging = document.querySelector(".dragging") !== null;
+      if (form && isGone(response)) {
+        // 「戻る」で、もう使えない欄に戻らないように、置き換える
+        if (!isDragging) location.replace(form.action);
+        return;
+      }
+      if (!isDragging) show(page);
       if (form) fill(page, sent);
       changed = null;
     } catch (error) {

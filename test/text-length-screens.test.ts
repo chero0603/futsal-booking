@@ -72,7 +72,11 @@ test("管理画面の、施設の名前と理由の欄にも、maxlength を付�
     const refused = await tab.post(path, { [id]: long });
     assert.deepEqual(screen(refused).errors, { [id]: `${label}は30文字以内で入力してください。` });
     assert.ok(refused.text.includes(`value="${long}"`), path);
+    // 1 文字に、記号をいくつも重ねた文
+    const piled = await tab.post(path, { [id]: `あ${"\u0301".repeat(200_000)}` });
+    assert.deepEqual(screen(piled).errors, { [id]: `${label}は30文字以内で入力してください。` });
   }
+  assert.equal(rows(app, "tenant", "id").length, 1);
 });
 
 test("絵文字も 1 文字と数えて、上限まで保存する。1 文字でも多ければ、欄のそばで知らせ、入れた文を残す", async (t) => {

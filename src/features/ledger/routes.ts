@@ -103,8 +103,9 @@ ledger.get(
   onBooking((c, o, booking) => {
     const { name, phone, teamName, showName, kind, memo } = booking;
     // もとのお客さんのまま開くように、電話番号から引いた後の値（customer.ts の named）にする
-    const found = { known: phone, matched: name, filledTeam: teamName, fromTeam: showName ? "" : teamName };
-    return copyPage(c, o, booking, { name, phone, teamName, ...found, kind, memo });
+    const found = { known: phone, matched: name, filledTeam: teamName, copiedTeam: phone || !name ? "" : teamName };
+    const fromTeam = showName ? "" : teamName;
+    return copyPage(c, o, booking, { name, phone, teamName, ...found, fromTeam, kind, memo });
   }),
 );
 

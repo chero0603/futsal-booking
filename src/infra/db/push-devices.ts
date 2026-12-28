@@ -83,8 +83,8 @@ export const pushDeviceStore = (db: D1Database) => ({
    * ものは移さない。
    *
    * ログインした時点では、新しい Cookie が端末に届くか分からないので、いちばん新しいものが、まだ使えるログイン（keep。トークン）のものなら、何も
-   * 移さない（もっと古い番号も）。その分は、本人確認の後の sessions.replace か、いま使っているログインで設定を見せる画面（src/http/push.ts。
-   * keep は null）が移す
+   * 移さない（もっと古い番号も）。その分は、本人確認の後の sessions.replace か、いま使っているログインへ、keep を null にして呼ぶ所が移す。
+   * 設定を見せる画面（src/http/push.ts）と、ログインの期限を延ばすとき（1 日 1 回まで。src/infra/auth.ts の touchDevice）
    */
   follow: async (deviceIdHash: string, to: Login, keep: string | null, now: Date) =>
     changed(

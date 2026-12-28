@@ -75,10 +75,13 @@ const ownRow = place
 /**
  * 予約か申し込みの行 v が、お客さん p が自分で入れたままのものか。スタッフが入れたもの、取り込んだもの、入口を残す前のもの（source が
  * null）と、スタッフが後から名前か番号を直したもの（bySelf が 0 に戻る）は、違う。施設のメンバーは、施設が登録した名前と番号のまま予約
- * するので、bySelf が 0 でも、自分で入れたもの
+ * するので、bySelf が 0 でも、自分で入れたもの。ただし、スタッフがアドレスを別の人のものに変えたら（emailUsed が 0 に戻る。会員と結んだ
+ * 行のアドレスは、スタッフには変えられない）、新しい持ち主が入れたものではない。その人がこの施設でほかにも予約した後は、行からは見分け
+ * られず、自分で入れたものになる（メンバーの名前と番号は比べないので、送っても、それが合っているかは分からない）
  */
 const isOwn = (v: string) =>
-  `(${v}."source" IS 'online' AND (p."bySelf" = 1 OR p."memberUntil" IS NOT NULL)) AS "isOwn"`;
+  `(${v}."source" IS 'online' AND (p."bySelf" = 1
+     OR (p."memberUntil" IS NOT NULL AND (p."userId" IS NOT NULL OR p."emailUsed" = 1)))) AS "isOwn"`;
 /** 予約の ID と、本人が入れたままのものか（isOwn）と、確かめる画面で入れた内容 */
 const twinRow = z.object({
   id: z.string(),

@@ -265,7 +265,7 @@ Please use the sample facility "<facility name>". Only people signed in with the
 | 店頭の QR を読むと「受付の QR ではありません」と出る | 手元のサーバーでは、スタッフの画面を開いたアドレスが QR に入る。「受付の QR」を、アプリのつなぎ先と同じアドレスで開く |
 | マイページや予約でエラーになり、サーバーのターミナルに `no such table` か `no such column`・`has no column named` と出る | 手元のデータベースが、前の版で作ったもの。サーバーを止め、リポジトリの直下の `.wrangler/state`（`npm run dev:isolated` なら `.wrangler/isolated`）を消して、起動し直す（手元のデータは消える） |
 | 「通知を受け取れるようにできませんでした」と出る | 通信できないか、Android なら「Android で通知を受け取る」の設定が入っていない。iPhone は、会社や学校の Wi-Fi が通知の通信を止めていることもあるので、携帯の回線でも試す。何度押しても出るなら、アプリを終了し、開き直してから押す（返事の来ない頼みは、アプリを終了するまで使い回される） |
-| 通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った（アクセストークンを必須にしていれば、`EXPO_ACCESS_TOKEN` が無いか、誤っているときも）。どちらも出なければ、`PUSH_TRANSPORT` が空でないか、通知の鍵（Android は「Android で通知を受け取る」の 2、iPhone は「ストア用のアプリを作る」の 3）、スマホの設定の、このアプリの通知を確かめる |
+| 通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った（アクセストークンを必須にしていれば、`EXPO_ACCESS_TOKEN` が無いか、誤っているときも）。`push.read_failed` が出ていれば、送り先のスマホを、データベース（D1）から読めなかった（Expo には頼んでいない。その通知は送り直さないので、もう一度、予約を直すなどして試す）。どれも出なければ、`PUSH_TRANSPORT` が空でないか、通知の鍵（Android は「Android で通知を受け取る」の 2、iPhone は「ストア用のアプリを作る」の 3）、スマホの設定の、このアプリの通知を確かめる |
 | Android で、アイコンの画像を選ぶときに「カメラ」が出ない | カメラを許可する前は、画像の一覧からだけ選べる（WebView の決まり）。店頭の QR を読む画面（ホームか予約の一覧の「受付」）で、カメラを許可すると出る |
 | Android で、許可したのに現在地が使えない、許可の窓が出ない | 「おおよその位置情報」では使えない（WebView の決まり）。スマホの設定で「正確な位置情報」をオンにする |
 | iPhone の iOS 16 で「このスマホのカレンダー」が開かない | iOS 17 から使える。「Google カレンダー」を選ぶ |

@@ -48,7 +48,10 @@ const reserve = (
   );
 const audit = ({ rows }: Db) =>
   rows("auditLog", "actorId", "action", "targetId", "detail").map((row) => row.map(String).join(" / "));
-const memberOf = async ({ customers }: Db, v: Customer) => (await customers.match("t1", v))?.memberUntil;
+/** スタッフが v の人の予約を入れるときか、会員の番号（userId。会員でなければ null）があれば、本人がネットで予約するときの、メンバーの期限 */
+const memberOf = async ({ customers }: Db, { userId, ...v }: Customer) =>
+  (await (userId === undefined ? customers.match("t1", v) : customers.own("t1", { userId, email: v.email })))
+    ?.memberUntil;
 
 test("窓口で登録したメンバーの予約は、電話でも、登録なしでも、会員でも、同じ人の行に入り、メンバーの期限が分かる", async () => {
   const db = facilityDb();
@@ -427,7 +430,7 @@ test("登録なしで予約した人が会員になったら、そのアドレ�
   const db = facilityDb();
   const GUEST = { ...TARO, email: EMAIL, userId: null };
   assert.ok(await reserve(db, 10, GUEST));
-  const id = (await db.customers.match("t1", GUEST))?.id ?? assert.fail();
+  const id = (await db.customers.own("t1", GUEST))?.id ?? assert.fail();
   const now = async () => (await db.customers.find("t1", id)) ?? assert.fail();
   const change = async (over: Partial<CustomerContent>, seen?: Awaited<ReturnType<typeof now>>) => {
     const before = seen ?? (await now());
@@ -456,7 +459,7 @@ test("登録なしで予約した後に会員になった人のアドレスは�
   assert.ok(await reserve(db, 10, GUEST));
   db.addUser("u1", EMAIL);
   await enter(db, 12, { ...TARO, name: "山田太郎", email: EMAIL });
-  const seen = (await db.customers.match("t1", GUEST)) ?? assert.fail();
+  const seen = (await db.customers.own("t1", GUEST)) ?? assert.fail();
   assert.equal(seen.name, "山田太郎");
   assert.equal((await db.customers.find("t1", seen.id))?.ownsEmail, true);
   assert.equal(await db.customers.change("t1", seen, { ...seen, email: "other@example.jp" }, STAFF), false);
@@ -525,6 +528,30 @@ test("会員がアドレスを変えて、2 つの行が 1 つになるときは
       `${mine} と ${other}`,
     );
   }
+});
+
+test("メンバーが登録なしで入れた予約は、会員になって、そのアドレスに変えた後も、自分で入れたもの。スタッフがアドレスを変えたら、新しい持ち主が入れたものではない", async () => {
+  const db = facilityDb();
+  const slot = { courtId: "A", ...span(h(10), h(11)) };
+  const isOwn = async (who: Booker) => (await db.ownBookings.twin("t1", slot, who))?.isOwn;
+  const guest = { userId: null, email: "new@example.jp" };
+  // 窓口で、会員のアドレスで登録した行に、本人が登録なしで（別のアドレスで）入れた予約が、まとまる
+  await added(db, { email: "old@example.jp" });
+  await added(db, { email: guest.email });
+  assert.ok(await reserve(db, 10, { ...TARO, ...guest }));
+  assert.equal(await isOwn(guest), true);
+  const user = db.addUser("u1", "old@example.jp");
+  db.db.prepare(`UPDATE "user" SET "email" = ?`).run(guest.email);
+  assert.deepEqual(db.rows("customer", "userId", "email", "emailUsed"), [["u1", guest.email, 0]]);
+  assert.equal(await isOwn({ ...user, email: guest.email }), true);
+
+  const other = facilityDb();
+  const id = await added(other);
+  assert.ok(await reserve(other, 10, { ...TARO, email: EMAIL, userId: null }));
+  const before = (await other.customers.find("t1", id)) ?? assert.fail();
+  assert.ok(await other.customers.change("t1", before, { ...before, email: "hanako@example.jp" }, STAFF));
+  const hanako = { userId: null, email: "hanako@example.jp" };
+  assert.equal((await other.ownBookings.twin("t1", slot, hanako))?.isOwn, false);
 });
 
 // ---------- 名簿から移ってきた、電話番号の無い人が、本人で番号を入れる ----------
