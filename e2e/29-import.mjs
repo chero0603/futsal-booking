@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { openPage } from "./browser.mjs";
 import { fits, heading, PHONE, press, textOf, WIDE } from "./facility.mjs";
-import { B, db, one, q } from "./harness.mjs";
+import { B, db, q } from "./harness.mjs";
 import { Client, mails, step, UA } from "./helpers.mjs";
 import {
   clear,
@@ -20,6 +20,7 @@ import {
   openImport,
   PATH,
   rowOf,
+  runCount,
   saved,
   START,
   tableOf,
@@ -99,7 +100,7 @@ await step(
     assert.deepEqual(people[0], { name: "名簿 2", phone: "09000000002", email: null });
     assert.deepEqual(people.at(-1), { name: "名簿 541", phone: "09000000541", email: null });
     assert.ok(people.some(({ phone, email }) => phone === "" && email === "sugu@example.com"));
-    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 2, "500 行ごとに 1 回");
+    assert.equal(runCount(), 2, "500 行ごとに 1 回");
     assert.equal(mails().length, mark);
   },
 );
@@ -194,7 +195,7 @@ await step(
     }
     assert.equal(await page.locator("[data-next]").isVisible(), false);
     assert.equal(saved().length, 1019);
-    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 3);
+    assert.equal(runCount(), 3);
   },
 );
 

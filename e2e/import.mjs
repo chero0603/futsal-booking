@@ -34,6 +34,8 @@ export const saved = () =>
   q(`SELECT "name", "phone", "email" FROM "customer" WHERE "tenantId" = 'torikomi' ORDER BY "createdAt", rowid`);
 /** 入った人の名前 */
 export const names = () => saved().map(({ name }) => name);
+/** 取り込んだ回の数。ほかの施設の回（ほかのファイルで足したもの）は数えない */
+export const runCount = () => q(`SELECT 1 FROM "importRun" WHERE "tenantId" = 'torikomi'`).length;
 /** 取り込んだものを消す（枠・予約・イベント・お客さん・回の順。前のものが、後のものを指している） */
 export const clear = () => {
   for (const table of ["courtUse", "booking", "event", "customer", "importRun"])

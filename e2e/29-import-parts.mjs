@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { heading, press, textOf } from "./facility.mjs";
-import { one } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 import {
   clear,
@@ -16,6 +15,7 @@ import {
   openImport,
   PATH,
   rowOf,
+  runCount,
   saved,
   START,
   tableOf,
@@ -110,7 +110,7 @@ await step(
     await heading(page, DONE);
     assert.equal(await page.locator("[data-next]").isVisible(), false);
     assert.deepEqual(names(), ["名簿 2", "名簿 3", "名簿 624"]);
-    assert.equal(one(`SELECT count(*) AS "n" FROM "importRun"`).n, 2);
+    assert.equal(runCount(), 2);
   },
 );
 
