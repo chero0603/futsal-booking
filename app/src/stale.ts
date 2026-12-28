@@ -252,7 +252,9 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
     /**
      * 画面のスクリプトが動いた。画面が開いた知らせ（arrived）より先に届き、読み終わる前にほかの画面へ進んだときと、フォームを送った結果の画面
      * （isAnswer）では、これしか届かない。その画面も戻る履歴に残るので、だれのものかを覚える。前の画面と別の人なら、戻る先を隠し、どちらの人が
-     * 戻っても捨てる。退会などを送ったのに、結果の画面が本人のままなら、断られて、何も終わっていない。返すのは、送って、まだ済んでいないもの
+     * 戻っても捨てる。使う人が替わったと分かったら、ほかのタブにも、読み終わるのを待たずに見直させる（待つと、その間に読み終わったタブが、
+     * 前の人の画面を残したまま、いまの人のものになる）。退会などを送ったのに、結果の画面が本人のままなら、断られて、何も終わっていない。返すのは、
+     * 送って、まだ済んでいないもの
      */
     told: (page: { startedAt: number; who: Who; isAnswer: boolean }, sending: Change | null) => {
       const { who } = page;
@@ -261,6 +263,7 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       const isMixed = tab.owner.length > 0 && !isSame(tab.owner, who);
       Object.assign(tab, { who, owner: isMixed ? UNKNOWN : who });
       if (isMixed && isSeen() && !tab.coveredAt) cover("back");
+      for (const [other, hear] of tabs) if (other !== tab) hear();
       return page.isAnswer && sending?.isLeaving && isSame(tab.sentBy, who) ? null : sending;
     },
     /**

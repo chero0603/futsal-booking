@@ -156,6 +156,7 @@ test("ログインが切れた後は、開いたログイン画面から戻れ�
       assert.deepEqual(both(phone).did, [["restart"], ["discard"]], `${who.join()} → ${next.join()}`);
       // 捨てた後は、いまの人の画面
       await phone.mypage.show([...next]);
+      await phone.booked.show([...next]);
       await phone.booked.look();
       assert.deepEqual(both(phone), { did: [["restart"], ["discard"]], hidden: [null, null] });
     }
@@ -273,11 +274,13 @@ test("ログアウト・退会・登録をやめるを送って、本人でな�
     phone.booked.type();
     phone.mypage.send(true);
     await phone.mypage.show(who, LOGIN);
-    assert.deepEqual(both(phone).did, [["restart"], ["discard"]], String(who));
+    // 別の人の画面なら、読み終わる前にも捨てる
+    const dropped = who === B ? ["discard", "discard"] : ["discard"];
+    assert.deepEqual(both(phone).did, [["restart"], dropped], String(who));
     // 捨てたタブに、打ちかけの画面へ戻る履歴は無い
     await phone.booked.show(B);
     await phone.booked.show(NOBODY);
-    assert.deepEqual(phone.booked.did, ["discard", "restart"]);
+    assert.deepEqual(phone.booked.did, [...dropped, "restart"]);
   }
   // 結果の画面が開く前に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、まだ本人かは分からない
   const back = await using(A);
@@ -334,8 +337,14 @@ test("退会などを断った画面が、別の人のものか、だれのも�
     phone.mypage.send(true);
     if (isAnswer) phone.mypage.refuse(false, [...who]);
     else phone.mypage.pass([...who]);
+    // 別の人の画面が出たら、次の画面を待たずに捨てる
+    assert.deepEqual(phone.booked.did, who === B ? ["discard"] : [], who.join());
     await phone.mypage.show(A, OTHER, startedAt);
-    assert.deepEqual(both(phone).did, [["restart"], ["discard"]], `${who.join()} ${isAnswer}`);
+    assert.deepEqual(
+      [phone.mypage.did, phone.booked.did.at(-1)],
+      [["restart"], "discard"],
+      `${who.join()} ${isAnswer}`,
+    );
   }
 });
 
@@ -378,6 +387,23 @@ test("画面が読み終わる前にほかの画面へ進み、その間にロ�
   mypage.pass(B);
   await booked.look();
   assert.deepEqual(booked.did, ["discard"]);
+});
+
+test("別の人がログインした後に、2 つのタブの画面が、同時に読み込まれて、求めた順と違う順に読み終わっても、前の人の画面へ戻る履歴は残らない", async () => {
+  // A のログインが切れた。B は「マイページ」でログインを送り、結果が出る前に「予約」へ移る
+  const { mypage, booked } = await expired(A);
+  mypage.send();
+  await mypage.leave();
+  await booked.look();
+  assert.deepEqual(booked.did, ["discard"]);
+  mypage.pass(B);
+  const { startedAt } = mypage.tab;
+  booked.pass(B);
+  // もう捨てていれば、画面の知らせは届かない
+  if (!mypage.did.length) await mypage.show(B, OTHER, startedAt);
+  await booked.show(B);
+  assert.equal(mypage.did.length, 1);
+  assert.deepEqual([booked.did, mypage.hidden(), booked.hidden()], [["discard"], null, null]);
 });
 
 test("送ったときと、入力の誤りの画面からリンクで進んだときに、ログインが切れていても、隠すだけで、捨てない。同じ人がログインし直したら、打ちかけも戻る履歴も残っている", async () => {
