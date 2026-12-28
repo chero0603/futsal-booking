@@ -1673,7 +1673,8 @@ async function setUpWeekly(count = 4, over: Parameters<typeof event>[0] = {}) {
   };
 }
 type Weekly = Awaited<ReturnType<typeof setUpWeekly>>;
-type Week = Awaited<ReturnType<Weekly["week"]>>;
+/** 見ていた回。entrants（申し込んでいる人）と waiters（待っている人）は、after で読んだときだけある */
+type Week = Awaited<ReturnType<Weekly["week"]>> & { entrants?: string; waiters?: string };
 /** はじめの回を開いて、見ていた回（weeks）を、to のとおりに直す */
 const changeAll = async (
   db: Weekly,
@@ -1685,7 +1686,7 @@ const changeAll = async (
   db.events.changeAfter(
     tenantId,
     db.idOf(0),
-    weeks.map((week, i) => ({ opened: null, ...week, ...to(week, i) })),
+    weeks.map((week, i) => ({ opened: null, entrants: null, waiters: null, ...week, ...to(week, i) })),
     log(detail),
     NOW,
   );
@@ -1758,7 +1759,7 @@ test("この回から後として読むのは、この回と、その後の、�
   assert.deepEqual(await read(1, new Date(endAt.getTime() - 1)), [1, 3], "開いている最中");
   assert.deepEqual(await read(1, endAt), [3], "終わった回");
   const [, second] = await db.after(0);
-  assert.deepEqual(second, await db.week(1), "中身は、1 回ずつ読むときと同じ");
+  assert.deepEqual(second, { ...(await db.week(1)), entrants: "", waiters: "" }, "中身は、1 回ずつ読むときと同じ");
   assert.deepEqual(await db.eventSeries.after("t2", db.seriesId, NOW, NOW), [], "ほかの施設");
 });
 
@@ -1824,10 +1825,21 @@ test("申し込みのある回（取り消したものも）は、時間とコ�
   }
 });
 
-test("1 回でも、見ていた版と違うか、申し込みが定員を超えるか、中止されていれば、どの回も変わらない。記録も、空きの知らせも残らない", async () => {
+/** 申し込んでいる人と、待っている人が、同じ数のまま、ほかの人に替わる */
+const swapEntry = ({ db }: Weekly) =>
+  db.exec('UPDATE "eventEntry" SET "customerId" = (SELECT "customerId" FROM "eventWait")');
+const swapWait = ({ db }: Weekly) =>
+  db.exec('UPDATE "eventWait" SET "customerId" = (SELECT "customerId" FROM "eventEntry")');
+const updateCustomer = ({ db }: Weekly, { email }: { email: string }, set: string) =>
+  db.prepare(`UPDATE "customer" SET ${set} WHERE "email" = ?`).run(email);
+
+test("1 回でも、見ていた版か、申し込んだ人か、待っている人と違うか、申し込みが定員を超えるか、中止されていれば、どの回も変わらない。記録も、空きの知らせも残らない", async () => {
   for (const [why, meanwhile] of [
     ["先に直した", async (db: Weekly) => changeAll(db, [await db.week(2)], () => ({ name: "先に直した" }))],
-    ["申し込みが入った", async (db: Weekly) => fill(db.db, db.idOf(2), 21)],
+    ["定員を超える申し込みが入った", async (db: Weekly) => fill(db.db, db.idOf(2), 21)],
+    ["定員までの申し込みが入った", async (db: Weekly) => fill(db.db, db.idOf(2), 1)],
+    ["申し込んだ人が入れ替わった", swapEntry],
+    ["待っている人が入れ替わった", swapWait],
     ["中止した", async (db: Weekly) => db.events.cancel("t1", await db.week(2), log(), NOTICE, NOW)],
   ] as const) {
     const db = await setUpWeekly(3);
@@ -1918,21 +1930,21 @@ const noticeFor = (who: string) => ({
   push: { title: "中止", body: WEEKS, path: "/reservations" },
 });
 const WEEKS_NOTICE = { entered: noticeFor("申し込み"), waiting: noticeFor("待ち"), both: noticeFor("両方") };
-/** はじめの回を開いて、見ていた回（weeks）を中止する。over は、見ていた数などの違い */
+/** はじめの回を開いて、見ていた回（weeks）を中止する。over は、見ていたものとの違い */
 const cancelAll = async (
   db: Weekly,
   weeks: Week[],
   detail = "",
   tenantId = "t1",
-  over: (at: number) => { waits?: boolean; entered?: number } = () => ({}),
+  over: (at: number) => { waits?: boolean } = () => ({}),
 ) =>
   db.events.cancelAfter(
     tenantId,
     db.idOf(0),
-    weeks.map(({ id, version, decidedAt, entered: people, waiting }, i) => {
+    weeks.map(({ id, version, decidedAt, entrants = null, waiters = null }, i) => {
       const line = `${db.ids.indexOf(id) + 1} 回め`;
       const text = { line, waitLine: `${line}（待ち）`, head: `${line}の通知` };
-      return { id, version, decidedAt, entered: people, waiting, waits: true, ...text, ...over(i) };
+      return { id, version, decidedAt, entrants, waiters, waits: true, ...text, ...over(i) };
     }),
     log(detail),
     WEEKS_NOTICE,
@@ -2005,16 +2017,23 @@ test("まとめて中止すると、どの回も、申し込みはキャンセ�
   assert.deepEqual([...mailsTo(db).keys()], [JIRO.email, TARO.email], "先に取り消した人には、届かない");
 });
 
-test("見せた後に、1 回でも申し込みか待ちが増えたか、開催が決まったか、直されたか、中止されていたら、どの回も中止せず、だれにも知らせない", async () => {
+test("見せた後に、1 回でも申し込みか待ちが増えるか、同じ数のまま人か宛先が変わるか、開催が決まったか、直されたか、中止されていたら、どの回も中止せず、だれにも知らせない", async () => {
   for (const [why, meanwhile] of [
     ["申し込み", async (db: Weekly) => enter(db, db.idOf(1), JIRO)],
     ["申し込みの取り消し", async (db: Weekly) => db.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled'`)],
     ["待ち", async (db: Weekly) => wait(db, db.idOf(2), JIRO)],
+    ["申し込んだ人の入れ替わり", swapEntry],
+    ["待っている人の入れ替わり", swapWait],
+    ["同じ人の人数", (db: Weekly) => db.db.exec(`UPDATE "eventEntry" SET "people" = 1, "counts" = '{"general":1}'`)],
+    ["申し込んだ人の宛先", (db: Weekly) => updateCustomer(db, HANAKO, '"email" = NULL')],
+    ["待っている人の宛先", (db: Weekly) => updateCustomer(db, TARO, '"email" = NULL')],
+    ["申し込んだ人の退会", (db: Weekly) => updateCustomer(db, HANAKO, `"name" = ''`)],
     ["直した", async (db: Weekly) => changeAll(db, [await db.week(1)], () => ({ about: "" }))],
     ["中止", async (db: Weekly) => db.events.cancel("t1", await db.week(1), log(), NOTICE, NOW)],
   ] as const) {
     const db = await setUpWeekly(3, { capacity: 2, minimum: 2 });
-    fill(db.db, db.idOf(2), 2);
+    assert.ok(await enter(db, db.idOf(2), HANAKO, { counts: { general: 2 } }));
+    assert.equal(await wait(db, db.idOf(2)), true);
     const seen = await db.after();
     await meanwhile(db);
     const before = await stateOfAll(db);

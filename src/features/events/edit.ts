@@ -3,8 +3,8 @@
 import { Hono } from "hono";
 import { changedText, changesOf, placesAfter, planAfter, savedAs, seenOf } from "../../domain/event-series.ts";
 import { contentChange, countError, type EventContent } from "../../domain/event.ts";
-import { canChange, canMove, isAccepting, leftOf } from "../../domain/event-status.ts";
-import { timeOf } from "../../domain/jst.ts";
+import { canChange, canMove, countText, isAccepting, leftOf } from "../../domain/event-status.ts";
+import { dateOf, timeOf } from "../../domain/jst.ts";
 import { periodText, whenOf } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -18,7 +18,7 @@ import { CHOICES, contentForm, contentValues, errorList, type Values } from "./f
 import { type Placed, placeChoices, placeFor, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf } from "./roster.ts";
 import { editAfterBody, scopeField } from "./series-views.ts";
-import { dayOf, laterOf, titleOf, weeksOf } from "./series.ts";
+import { dayOf, laterOf, titleOf } from "./series.ts";
 import { editBody } from "./views.ts";
 
 export const editEvent = new Hono<AppEnv>();
@@ -161,13 +161,19 @@ const mailedIn = (c: C, o: OpenedFacility, plan: Plan, now: Date) =>
   plan.filter(({ week, after }) => week.waiting && leftOf(after) > 0 && openedBy(c, o, week, after, now));
 
 /** 保存する前に、変わる回と、変わらない所がある回と、空きのお知らせのメールが届く回の数を見せる */
-function planPage(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: Plan; mailed: Plan; sent: Values }) {
+async function planPage(
+  c: C,
+  o: OpenedFacility,
+  event: Event,
+  v: { to: Event; plan: Plan; mailed: Plan; sent: Values },
+) {
   const { sent } = v;
   const rowOf = (planned: Plan[number]) => {
     const rest = planned.isChanged ? "ほかの所は変わります。" : "";
     const reasons = [planned.kept.place, planned.kept.limit, rest];
     const same = planned.isChanged ? "" : "もう、同じ内容になっています。";
-    const notes = [...(isKept(planned) ? reasons : [same]), planned.now];
+    const count = `申し込み ${countText(planned.after)}`;
+    const notes = [count, ...(isKept(planned) ? reasons : [same]), planned.now];
     return { title: titleOf(planned.after), notes: notes.flatMap((text) => text || []) };
   };
   const back = eventLink(o, event.id);
@@ -184,21 +190,31 @@ function planPage(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: P
     count: v.plan.filter(({ isChanged }) => isChanged).length,
     mail: v.mailed.length ? `待っている人がいる ${v.mailed.length} 回では、空きのお知らせのメールが届きます。` : "",
     hidden: Object.fromEntries(Object.entries(sent).filter(([name]) => name !== "seen" && name !== "do")),
-    seen: seenOf(v.plan, v.mailed),
+    seen: await seenOf(v.plan, v.mailed),
   });
   const status = sent["seen"] ? 400 : 200;
   return render(c, "この回から後を直す", body, { frame: tenantFrame(c, o), status });
 }
 
-/** 見せたとおりの plan で、まとめて保存する。書けたら true */
+/** 見せたとおりの plan で、まとめて保存する。書けたら true。待っている人は、空きを知らせる回だけ、見たままかを確かめる */
 async function saveAfter(c: C, o: OpenedFacility, event: Event, v: { to: Event; plan: Plan; now: Date }) {
-  const weeks = v.plan.flatMap(({ week, after, isChanged }) =>
-    isChanged ? [{ ...after, opened: openedBy(c, o, week, after, v.now) }] : [],
-  );
+  const weeks = v.plan.flatMap(({ week, after, isChanged }) => {
+    const opened = openedBy(c, o, week, after, v.now);
+    return isChanged ? [{ ...after, opened, waiters: opened && week.waiters }] : [];
+  });
   const log = { actor: staffActor(c, o), detail: changedText(v.plan, event, v.to) };
   const result = await c.var.store.events.changeAfter(o.tenant.id, event.id, weeks, log, v.now);
   if (result === "changed") c.var.sendQueuedMails();
   return result === "changed";
+}
+
+/**
+ * 見せた結果（seen）のとおりに、もう保存してあるか（savedAs）。この回を後の時刻に動かした後でも、同じ日のほかの回を見落とさないように、その日の
+ * はじめから読む
+ */
+async function savedBefore(c: C, o: OpenedFacility, event: Event, seen: string, now: Date) {
+  const from = timeOf(dateOf(event.startAt), 0);
+  return savedAs(seen, await c.var.store.eventSeries.after(o.tenant.id, event.seriesId ?? "", from, now));
 }
 
 /** まとめて直す前に、この回を確かめる。直した後（to）か、直す画面に戻って出すもの（outcome） */
@@ -240,7 +256,7 @@ async function editAfter(
   const { sent } = v;
   const read = readEdit(o, event, v, now);
   // 二重に送られたときの 2 回め
-  const saved = read.isSame ? savedAs(sent["seen"] ?? "", await weeksOf(c, o, event)) : null;
+  const saved = read.isSame && sent["seen"] ? await savedBefore(c, o, event, sent["seen"], now) : null;
   if (saved) return c.redirect(doneLink(o, event, `series-${saved}`));
   const own = await checkOwn(c, o, event, { ...read, sent });
   if (!own.to) return editPage(c, o, event, own.outcome);
@@ -248,7 +264,8 @@ async function editAfter(
   const { to } = own;
   const plan = await planOf(c, o, event, { to, isMoving: read.move !== null });
   const mailed = mailedIn(c, o, plan, now);
-  if (!canWrite || sent["seen"] !== seenOf(plan, mailed)) return planPage(c, o, event, { to, plan, mailed, sent });
+  const isAsSeen = canWrite && sent["seen"] === (await seenOf(plan, mailed));
+  if (!isAsSeen) return planPage(c, o, event, { to, plan, mailed, sent });
   if (await saveAfter(c, o, event, { to, plan, now }))
     return c.redirect(doneLink(o, event, plan.some(isKept) ? "series-partly" : "series-saved"));
   const latest = await c.var.store.events.find(o.tenant.id, event.id);

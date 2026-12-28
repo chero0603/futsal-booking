@@ -22,7 +22,7 @@ const NOW = at(TODAY, h(14, 30));
 /** 金曜から、毎週 */
 const DATES = ["2026-12-25", "2027-01-01", "2027-01-08", "2027-01-15"];
 
-type Week = Parameters<typeof planAfter>[0]["event"];
+type Week = Parameters<typeof planAfter>[0]["weeks"][number];
 /** 金曜の 19〜21 時に、B コートで開く個人参加。定員は 15 人、最少は 8 人。date・start・end は、日時 */
 const week = ({
   date = FRIDAY,
@@ -50,6 +50,7 @@ const week = ({
   courts: (over.courtIds ?? ["B"]).map((id) => `${id}コート`),
   entered: 0,
   hasEntries: false,
+  entrants: "",
   ...over,
 });
 type Hall = Parameters<typeof planAfter>[1];
@@ -448,86 +449,176 @@ test("営業時間の中かは、1 回ずつの直し（unavailable）と、い�
   assert.ok(count > 300);
 });
 
-test("見せた結果の文字は、回・版・変わるか・元のままの組・空きのお知らせが届くかの、どれが違っても変わる", () => {
-  const plan = planned({ capacity: 12, start: h(20), end: h(22) }, [
-    week({ date: "2027-01-01" }),
-    week({ date: "2027-01-08", version: 3, hasEntries: true }),
-    week({ date: "2027-01-15", entered: 13 }),
-  ]);
-  assert.equal(seenOf(plan, []), "w1:1:1000,w2:1:1000,w3:3:1100,w4:1:1010");
-  assert.equal(seenOf(plan, plan.slice(1, 3)), "w1:1:1000,w2:1:1001,w3:3:1101,w4:1:1010");
-  const none = planned({ capacity: 12 }, [week({ date: "2027-01-01", capacity: 12 })]);
-  assert.equal(seenOf(none, []), "w1:1:1000,w2:1:0000");
+test("見せた結果の文字は、回・版・申し込んでいる人・申し込みが入ったことがあるか・元のままにする理由・いまの値・直した後の中身・空きのお知らせが届くかの、どれが違っても変わる", async () => {
+  const to = { capacity: 12 };
+  const seen = (over: Parameters<typeof week>[0] = {}, more: Parameters<typeof week>[0] = to, mailed = 0) => {
+    const plan = planned(more, [week({ date: "2027-01-01", ...over })]);
+    return seenOf(plan, plan.slice(0, mailed));
+  };
+  const move = { ...to, start: h(20), end: h(22) };
+  const found = [
+    await seen(),
+    await seen({ id: "w9" }),
+    await seen({ version: 2 }),
+    await seen({ entrants: "taro" }),
+    await seen({ entrants: "jiro" }),
+    await seen({ hasEntries: true }),
+    await seen({ capacity: 12 }),
+    await seen({ capacity: 10 }),
+    await seen({ entered: 13 }),
+    await seen({ name: "年末の回" }),
+    await seen({}, { capacity: 13 }),
+    await seen({}, move),
+    await seen({ hasEntries: true }, move),
+    await seen({ courtIds: ["Z"] }, move),
+    await seen({}, to, 1),
+    await seen({}, to, 2),
+  ];
+  assert.equal(new Set(found).size, found.length);
+  assert.equal(await seen(), found[0], "同じなら、同じ文字");
+  assert.ok(
+    found.every((text) => /^[\w:,]{0,120}$/.test(text)),
+    "2 回で 120 文字まで",
+  );
 });
 
-test("見せた結果のとおりに保存してあれば、二重の送信だと分かる。変わらない所が残ったかも分かる", () => {
-  const seen = "w1:1:1000,w2:3:1101,w3:2:0000";
-  const weeks = (...versions: number[]) => versions.map((version, i) => ({ id: `w${i + 1}`, version }));
-  assert.equal(savedAs(seen, weeks(2, 4, 2)), "partly");
-  assert.equal(savedAs(seen, weeks(1, 3, 2)), null, "まだ保存していない");
-  assert.equal(savedAs(seen, weeks(2, 3, 2)), null, "1 回だけ違う");
-  assert.equal(savedAs(seen, weeks(2, 4, 3)), null, "変えない回を、ほかの人が直した");
-  assert.equal(savedAs(seen, weeks(2, 5, 2)), null, "その後に、ほかの人が直した");
-  assert.equal(savedAs(seen, weeks(2, 4)), null, "回が無い");
-  assert.equal(savedAs("w1:9:1001,w2:1:0000", weeks(10, 1)), "saved");
-  assert.equal(savedAs("w1:10:1010", weeks(11)), "partly");
-  assert.equal(savedAs("w1:10:0010", weeks(10)), "partly");
-  for (const broken of ["", "w1", "w1:1", "w1:x:1000", "w1:1:1"]) assert.equal(savedAs(broken, weeks(2)), null, broken);
+/** 直して、書き込んだ後の回。変わった回だけ、版が 1 つ進む */
+const saved = (plan: ReturnType<typeof planned>) =>
+  plan.map(({ after, isChanged }) => ({ ...after, version: after.version + Number(isChanged) }));
+
+test("見せた結果のとおりに保存してあれば、二重の送信だと分かる。変わらない所が残ったかも分かる", async () => {
+  const later = [week({ date: "2027-01-01", version: 3 }), week({ date: "2027-01-08", capacity: 12 })];
+  const plan = planned({ capacity: 12 }, later);
+  const seen = await seenOf(plan, plan);
+  assert.equal(await savedAs(seen, saved(plan)), "saved");
+  assert.equal(await savedAs(seen, [week({ id: "x" }), ...saved(plan)]), "saved", "見せていない回があってもよい");
+  const move = { start: h(20), end: h(22), capacity: 12 };
+  for (const over of [{ hasEntries: true }, { entered: 13 }, { hasEntries: true, entered: 13 }]) {
+    const kept = planned(move, [week({ date: "2027-01-01", ...over })]);
+    assert.equal(await savedAs(await seenOf(kept, []), saved(kept)), "partly");
+  }
+  for (const broken of ["", "w1", "w1:1", "w1:x:1000", "w1:1:1", `${seen},`, seen.replaceAll(":", "")])
+    assert.equal(await savedAs(broken, saved(plan)), null, broken);
 });
 
-test("まとめて直した記録は、変わる回の数と期間、この回の直した所、元のままの所がある回の数。名前と説明の中身は残さない", () => {
-  const to = week({ start: h(20), end: h(22), capacity: 12, name: "ナイト個サル", about: "ひみつ" });
-  const text = (later: ReturnType<typeof week>[]) =>
-    changedText(planAfter({ event: week(), to, weeks: [week(), ...later] }, hall()), week(), to);
-  const change = "Bコート 2026-12-25 19:00〜21:00 → Bコート 2026-12-25 20:00〜22:00、名前、説明、定員";
-  assert.equal(text([week({ date: "2027-01-01" })]), `この回から後の 2 回（2026-12-25〜2027-01-01）、${change}`);
+test("見せた結果のとおりに保存していなければ、版が同じだけ進んでいても、二重の送信とは数えない", async () => {
+  const later = [week({ date: "2027-01-01" }), week({ date: "2027-01-08", capacity: 12 })];
+  const plan = planned({ capacity: 12 }, later);
+  const seen = await seenOf(plan, []);
+  const weeks = saved(plan);
+  /** 3 回のうち、n 回めだけが、見せた結果と違う */
+  const but = (n: number, over: Parameters<typeof week>[0]) =>
+    savedAs(
+      seen,
+      weeks.map((v, i) => (i === n ? { ...v, ...over } : v)),
+    );
+  assert.equal(await but(1, {}), "saved");
+  assert.equal(await savedAs(seen, [week(), ...later]), null, "まだ保存していない");
+  assert.equal(await but(1, { version: 1 }), null, "1 回だけ、まだ");
+  assert.equal(await but(1, { version: 3 }), null, "その後に、ほかの人が直した");
+  assert.equal(await but(2, { version: 2 }), null, "変えない回を、ほかの人が直した");
+  assert.equal(await savedAs(seen, weeks.slice(0, 2)), null, "回が無い");
+  for (const over of [
+    { capacity: 15 },
+    { name: "年末の回" },
+    { about: "" },
+    { level: "first" as const },
+    { ball: true },
+    { minimum: null },
+    { closeHours: 2 },
+    { showName: false },
+    { courtIds: ["A"] },
+    { startAt: at("2027-01-01", h(18)) },
+    { endAt: at("2027-01-01", h(22)) },
+  ])
+    assert.equal(await but(1, over), null, JSON.stringify(over));
+});
+
+test("まとめて直した記録は、変わる回の数と期間、回ごとのコートと時間の前と後、ほかの直した所、元のままの所がある回の数。名前と説明の中身は残さない", () => {
+  const text = (to: Parameters<typeof week>[0], later: ReturnType<typeof week>[]) =>
+    changedText(planAfter({ event: week(), to: week(to), weeks: [week(), ...later] }, hall()), week(), week(to));
+  const to = { start: h(20), end: h(22), capacity: 12, name: "ナイト個サル", about: "ひみつ" };
+  const move = "Bコート 19:00〜21:00 → Bコート 20:00〜22:00";
   assert.equal(
-    text([
+    text(to, [week({ date: "2027-01-01" })]),
+    `この回から後の 2 回（2026-12-25〜2027-01-01）、${move}（2026-12-25・2027-01-01）、名前、説明、定員`,
+  );
+  assert.equal(
+    text(to, [
       week({ date: "2027-01-01", hasEntries: true, entered: 13 }),
       week({ date: "2027-01-08", hasEntries: true }),
       week({ date: "2027-01-15" }),
     ]),
-    `この回から後の 4 回（2026-12-25〜2027-01-15）、${change}、時間とコートが変わらない回 2、定員が変わらない回 1`,
+    `この回から後の 4 回（2026-12-25〜2027-01-15）、${move}（2026-12-25・2027-01-15）、名前、説明、定員、時間とコートが変わらない回 2、定員が変わらない回 1`,
   );
-  // 変わらない回は、数えない
-  const moved = week({ start: h(20), end: h(22) });
-  const kept = week({ date: "2027-01-01", hasEntries: true });
+  // 後の回だけを、別のコートか時間にしてあれば、その回の前と後も残す
+  const others = [
+    week({ date: "2027-01-01", courtIds: ["A", "C"] }),
+    week({ date: "2027-01-08", start: h(10), end: h(12) }),
+    week({ date: "2027-01-15", start: h(20), end: h(22) }),
+  ];
   assert.equal(
-    changedText(planAfter({ event: week(), to: moved, weeks: [week(), kept] }, hall()), week(), moved),
-    "この回から後の 1 回（2026-12-25〜2026-12-25）、Bコート 2026-12-25 19:00〜21:00 → Bコート 2026-12-25 20:00〜22:00、時間とコートが変わらない回 1",
+    text({ start: h(20), end: h(22) }, others),
+    `この回から後の 3 回（2026-12-25〜2027-01-08）、${move}（2026-12-25）、Aコート・Cコート 19:00〜21:00 → Aコート・Cコート 20:00〜22:00（2027-01-01）、Bコート 10:00〜12:00 → Bコート 20:00〜22:00（2027-01-08）`,
   );
+  assert.equal(
+    text({ courtIds: ["C"], capacity: 12 }, others.slice(1)),
+    "この回から後の 3 回（2026-12-25〜2027-01-15）、Bコート 19:00〜21:00 → Cコート 19:00〜21:00（2026-12-25）、Bコート 10:00〜12:00 → Cコート 10:00〜12:00（2027-01-08）、Bコート 20:00〜22:00 → Cコート 20:00〜22:00（2027-01-15）、定員",
+  );
+  // 変わらない回は、数えない。時間とコートを変えていなければ、日時とコートは書かない
+  assert.equal(
+    text({ start: h(20), end: h(22) }, [week({ date: "2027-01-01", hasEntries: true })]),
+    `この回から後の 1 回（2026-12-25〜2026-12-25）、${move}（2026-12-25）、時間とコートが変わらない回 1`,
+  );
+  assert.equal(text({ capacity: 12 }, others), "この回から後の 4 回（2026-12-25〜2027-01-15）、定員");
 });
 
-test("見せた、中止する回の文字は、版・開催が決まったか・申し込みの数・待ちの数の、どれが違っても変わる。待ちは、受付中の回だけを数える", () => {
-  const ending = (over: Partial<Parameters<typeof cancelSeenOf>[0][number]> = {}) => ({
+test("見せた、中止する回の文字は、回・版・開催が決まったか・申し込んでいる人・待っている人の、どれが違っても変わる。待っている人は、受付中の回だけを見る", async () => {
+  type Ending = Parameters<typeof cancelSeenOf>[0][number];
+  const ending = (over: Partial<Ending> = {}) => ({
     ...week(),
     canceledAt: null,
     decidedAt: null,
-    waiting: 0,
+    waiters: "",
     ...over,
   });
-  assert.equal(cancelSeenOf([ending(), ending({ id: "w2", version: 2 })], NOW), "w1:1:0:0:0,w2:2:0:0:0");
-  assert.equal(cancelSeenOf([ending({ entered: 15, decidedAt: NOW, waiting: 2 })], NOW), "w1:1:1:15:2");
-  assert.equal(
-    cancelSeenOf([ending({ entered: 15, waiting: 2 })], at(FRIDAY, h(18, 1))),
-    "w1:1:1:15:0",
-    "締め切った後",
+  const seen = (over: Partial<Ending> = {}, now = NOW) => cancelSeenOf([ending(over), ending({ id: "w2" })], now);
+  const found = [
+    await seen(),
+    await seen({ id: "w9" }),
+    await seen({ version: 2 }),
+    await seen({ decidedAt: NOW }),
+    await seen({ entrants: "taro" }),
+    await seen({ entrants: "jiro" }),
+    await seen({ waiters: "taro" }),
+    await seen({ waiters: "jiro" }),
+  ];
+  assert.equal(new Set(found).size, found.length);
+  assert.equal(await seen(), found[0], "同じなら、同じ文字");
+  assert.ok(
+    found.every((text) => /^[\w:,]{0,80}$/.test(text)),
+    "2 回で 80 文字まで",
   );
+  const closed = at(FRIDAY, h(18, 1));
+  assert.equal(await seen({ waiters: "taro" }, closed), await seen({}, closed), "締め切った後");
+  assert.equal(await seen({}, closed), found[0], "待っている人がいなければ、締め切りをまたいでも同じ");
+  assert.notEqual(await seen({ entrants: "taro" }, closed), await seen({}, closed));
 });
 
-test("見せた回が、すべて中止してあれば、二重の送信だと分かる", () => {
+test("見せた回が、すべて中止してあれば、二重の送信だと分かる", async () => {
   const weeks = (...canceled: boolean[]) => canceled.map((is, i) => ({ id: `w${i + 1}`, canceledAt: is ? NOW : null }));
-  const seen = "w1:1:0:0:0,w2:2:0:0:0";
+  const ending = { ...week(), canceledAt: null, decidedAt: null, waiters: "" };
+  const seen = await cancelSeenOf([ending, { ...ending, id: "w2" }], NOW);
   assert.equal(isCanceledAs(seen, weeks(true, true, false)), true);
   assert.equal(isCanceledAs(seen, weeks(true, false)), false);
   assert.equal(isCanceledAs(seen, weeks(true)), false, "回が無い");
   assert.equal(isCanceledAs("", weeks(true, true)), false);
 });
 
-test("まとめて中止した記録は、回の数と期間と、この回のコートと時間", () => {
-  const weeks = DATES.map((date) => week({ date }));
+test("まとめて中止した記録は、回の数と期間と、回ごとのコートと時間", () => {
+  const weeks = DATES.map((date, i) => week({ date, courtIds: i === 2 ? ["C"] : ["A", "B"] }));
   assert.equal(
-    canceledText(weeks, week({ courtIds: ["A", "B"] })),
-    "この回から後の 4 回（2026-12-25〜2027-01-15）、Aコート・Bコート 19:00〜21:00",
+    canceledText(weeks),
+    "この回から後の 4 回（2026-12-25〜2027-01-15）、Aコート・Bコート 19:00〜21:00（2026-12-25・2027-01-01・2027-01-15）、Cコート 19:00〜21:00（2027-01-08）",
   );
 });

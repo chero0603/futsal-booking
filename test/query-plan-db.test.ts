@@ -305,8 +305,9 @@ test("毎週のまとまりを読み、まとめて直し、中止するとき�
   const at = new Date("2026-12-23T00:00:00Z");
   const content = { ...event(), id: "e1", version: 1, courtIds: ["A"], ...span(h(19), h(21)) };
   const [subject, text, push] = ["", "", { title: "", body: "", path: "/" }];
-  const changing = [{ ...content, opened: { subject, text, push } }];
-  const week = { id: "e1", version: 1, decidedAt: null, entered: 0, waiting: 0, waits: true };
+  const people = { entrants: "", waiters: "" };
+  const changing = [{ ...content, ...people, opened: { subject, text, push } }];
+  const week = { id: "e1", version: 1, decidedAt: null, ...people, waits: true };
   const canceling = [{ ...week, line: "", waitLine: "", head: "" }];
   const mail = { subject, text, push };
   const notices = { entered: mail, waiting: mail, both: mail };
@@ -330,7 +331,7 @@ test("毎週のまとまりを読み、まとめて直し、中止するとき�
   // 申し込みと待ちは、イベントで引く。申し込んだ人は、ID で引く
   for (const name of ["after", "calls", "audience", "change", "cancel"] as const)
     await check(name, reads[name], ["n|w|v|eventEntry|eventWait", "eventId"]);
-  for (const name of ["calls", "audience", "change", "cancel"] as const)
+  for (const name of ["after", "calls", "audience", "change", "cancel"] as const)
     await check(name, reads[name], ["p|customer", "id"]);
 });
 

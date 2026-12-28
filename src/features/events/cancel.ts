@@ -128,7 +128,7 @@ async function weeksPage(c: C, o: OpenedFacility, event: Event, v: { weeks: Week
       return { title: titleOf(week), notes: [week.name, state.join("・")] };
     }),
     lines: await linesOf(c, o, v.weeks, v.now),
-    seen: cancelSeenOf(v.weeks, v.now),
+    seen: await cancelSeenOf(v.weeks, v.now),
   });
   return render(c, "イベントを中止する", body, { frame: tenantFrame(c, o), status: v.isChanged ? 400 : 200 });
 }
@@ -145,16 +145,17 @@ async function cancelAfter(c: C, o: OpenedFacility, event: Event, seen: string, 
     return c.redirect(doneLink(isDone ? "series-canceled" : "series-stopped"));
   }
   const weeks = await cancelingOf(c, o, event, now);
-  if (!canWrite || seen !== cancelSeenOf(weeks, now)) return weeksPage(c, o, event, { weeks, now, isChanged: true });
+  const isAsSeen = canWrite && seen === (await cancelSeenOf(weeks, now));
+  if (!isAsSeen) return weeksPage(c, o, event, { weeks, now, isChanged: true });
 
   const place = { facility: o.tenant.name, phone: o.facility.phone };
   const { notices, weeks: lines } = eventCanceledMails(c.env.config, place, weeks);
-  const canceling = weeks.flatMap(({ id, version, decidedAt, entered, waiting, ...week }, i) => {
-    const waits = isAccepting({ ...week, entered }, now);
+  const canceling = weeks.flatMap((week, i) => {
+    const { id, version, decidedAt, entrants, waiters } = week;
     const text = lines[i];
-    return text ? [{ id, version, decidedAt, entered, waiting: waits ? waiting : null, waits, ...text }] : [];
+    return text ? [{ id, version, decidedAt, entrants, waiters, waits: isAccepting(week, now), ...text }] : [];
   });
-  const log = { actor: staffActor(c, o), detail: canceledText(weeks, event) };
+  const log = { actor: staffActor(c, o), detail: canceledText(weeks) };
   const { events: store } = c.var.store;
   if (await store.cancelAfter(o.tenant.id, event.id, canceling, log, notices, now)) {
     c.var.sendQueuedMails();

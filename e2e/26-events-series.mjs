@@ -75,11 +75,11 @@ await step(
     await press(page, "保存する");
     await heading(page, "この回から後を直す");
     assert.deepEqual(await rowsUnder("変わらない所がある回"), [
-      `${fullDate(day(2))} 19:00〜21:00 Aコート 申し込みが入ったことがあるので、時間とコートは変わりません。 ほかの所は変わります。`,
+      `${fullDate(day(2))} 19:00〜21:00 Aコート 申し込み 2 / 12人 申し込みが入ったことがあるので、時間とコートは変わりません。 ほかの所は変わります。`,
     ]);
     assert.deepEqual(
       await rowsUnder("変わる回"),
-      [1, 3, 4].map((at) => `${fullDate(day(at))} 20:00〜22:00 Aコート`),
+      [1, 3, 4].map((at) => `${fullDate(day(at))} 20:00〜22:00 Aコート 申し込み 0 / 12人`),
     );
     await fitsAll();
     assert.deepEqual(new Set(events().map(({ capacity }) => capacity)), new Set([15]), "まだ、保存していない");

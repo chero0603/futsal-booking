@@ -1,10 +1,12 @@
 // 毎週まとめて作ったイベントの、まとまりの読み出し（docs/booking-staff.md「イベント」）。まとめて直すことと、中止することは events.ts。どの文も
 // tenantId で絞り、ほかの施設の行には触れない。tenantId の + は、施設の索引でなく、まとまりの印（seriesId）で引くため
 import { z } from "zod";
-import { eventRow, peopleOf, SELECT } from "./events.ts";
+import { COLUMNS, ENTRANTS, eventRow, peopleOf, WAITERS } from "./events.ts";
 import { all, counts, date, nullableDate, one } from "./rows.ts";
 
 const weekRow = z.object({ id: z.string(), startAt: date, endAt: date, canceledAt: nullableDate, version: z.number() });
+/** まとめて直すか中止する回。entrants と waiters は、申し込んでいる人と、待っている人を並べた文字（events.ts の ENTRANTS・WAITERS） */
+const targetRow = eventRow.extend({ entrants: z.string(), waiters: z.string() });
 const audienceRow = z.object({ mailed: z.number(), unmailed: z.number() });
 const callRow = z.object({ customerId: z.string(), name: z.string(), phone: z.string(), counts, startAt: date });
 
@@ -26,11 +28,12 @@ export const eventSeriesStore = (db: D1Database) => ({
     all(
       db
         .prepare(
-          `${SELECT} WHERE e."seriesId" = ? AND +e."tenantId" = ? AND e."startAt" >= ? AND e."canceledAt" IS NULL AND e."endAt" > ?
+          `SELECT ${COLUMNS}, ${ENTRANTS} AS "entrants", ${WAITERS} AS "waiters" FROM "event" e
+           WHERE e."seriesId" = ? AND +e."tenantId" = ? AND e."startAt" >= ? AND e."canceledAt" IS NULL AND e."endAt" > ?
            ORDER BY e."startAt", e."id"`,
         )
         .bind(seriesId, tenantId, startAt.toISOString(), now.toISOString()),
-      eventRow,
+      targetRow,
     ),
 
   /**

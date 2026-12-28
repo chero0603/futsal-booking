@@ -883,6 +883,9 @@ const waitAs = ({ db }: App, path: string, customerId: string) =>
     .run(idOf(path), customerId);
 const AFTER_CHANGED =
   "error: 見ている間に、回の内容か、申し込みか、コートの空きが変わりました。いまの内容を出したので、確かめて、もう一度押してください。";
+const STALE = "error: 見ている間に、内容か申し込みが変わりました。いまの内容を出したので、もう一度直してください。";
+const CANCEL_CHANGED =
+  "error: 見ている間に、中止する回の内容か、申し込みが変わりました。いまの内容を確かめて、もう一度押してください。";
 const STOPPED =
   "info: この回は、先に中止されたか、終わったので、後の回は変えていません。後の回を直すか中止するときは、「次の回」を開いてください。";
 
@@ -1016,17 +1019,17 @@ test("この回から後を直すと、保存する前に、変わる回と、�
   assert.equal(screen(page).heading, "この回から後を直す");
   assert.deepEqual(facts(page.text), ["時間: 19:00〜21:00 → 20:00〜22:00", "定員: 15人 → 12人"]);
   assert.deepEqual(weeksIn(page.text, "変わらない所がある回"), [
-    "1月1日（金・祝） 19:00〜21:00 Bコート Bコートの営業時間の外なので、時間とコートは変わりません。 ほかの所は変わります。",
-    "1月8日（金） 19:00〜21:00 Bコート 申し込みが入ったことがあるので、時間とコートは変わりません。 ほかの所は変わります。",
-    "1月15日（金） 19:00〜21:00 Bコート 申し込みが入ったことがあるので、時間とコートは変わりません。 もう 14人の申し込みがあるので、定員と最少の開催人数は変わりません（いまの定員 15人）。",
-    "1月22日（金） 20:00〜22:00 Bコート 定員（12人）より、最少の開催人数（13人）が多くなるので、定員と最少の開催人数は変わりません。 ほかの所は変わります。",
-    "1月29日（金） 19:00〜21:00 Bコート Bコートがふさがっているので、時間とコートは変わりません。 ほかの所は変わります。",
-    "2月5日（金） 19:00〜21:00 Aコート Aコートは、いま使えないので、時間とコートは変わりません。 ほかの所は変わります。",
-    "2月19日（金） 20:00〜22:00 Bコート もう、同じ内容になっています。",
+    "1月1日（金・祝） 19:00〜21:00 Bコート 申し込み 0 / 12人 Bコートの営業時間の外なので、時間とコートは変わりません。 ほかの所は変わります。",
+    "1月8日（金） 19:00〜21:00 Bコート 申し込み 0 / 12人 申し込みが入ったことがあるので、時間とコートは変わりません。 ほかの所は変わります。",
+    "1月15日（金） 19:00〜21:00 Bコート 申し込み 14 / 15人 申し込みが入ったことがあるので、時間とコートは変わりません。 もう 14人の申し込みがあるので、定員と最少の開催人数は変わりません（いまの定員 15人）。",
+    "1月22日（金） 20:00〜22:00 Bコート 申し込み 0 / 15人 定員（12人）より、最少の開催人数（13人）が多くなるので、定員と最少の開催人数は変わりません。 ほかの所は変わります。",
+    "1月29日（金） 19:00〜21:00 Bコート 申し込み 0 / 12人 Bコートがふさがっているので、時間とコートは変わりません。 ほかの所は変わります。",
+    "2月5日（金） 19:00〜21:00 Aコート 申し込み 0 / 12人 Aコートは、いま使えないので、時間とコートは変わりません。 ほかの所は変わります。",
+    "2月19日（金） 20:00〜22:00 Bコート 申し込み 0 / 12人 もう、同じ内容になっています。",
   ]);
   assert.deepEqual(weeksIn(page.text, "変わる回"), [
-    "12月25日（金） 20:00〜22:00 Bコート",
-    "2月12日（金） 20:00〜22:00 Bコート いまは 定員 20人",
+    "12月25日（金） 20:00〜22:00 Bコート 申し込み 0 / 12人",
+    "2月12日（金） 20:00〜22:00 Bコート 申し込み 0 / 12人 いまは 定員 20人",
   ]);
   assert.match(page.text, /<p>前の回と、終わった回と、もう中止した回は、変わりません。<\/p>/);
   assert.doesNotMatch(page.text, /空きのお知らせ/);
@@ -1057,7 +1060,7 @@ test("この回から後を直すと、保存する前に、変わる回と、�
     "20 Bコート 12 8 2",
   ]);
   assert.deepEqual(audit(app).slice(records), [
-    "event.change / s1 / この回から後の 7 回（2026-12-25〜2027-02-12）、Bコート 2026-12-25 19:00〜21:00 → Bコート 2026-12-25 20:00〜22:00、定員、時間とコートが変わらない回 5、定員が変わらない回 2",
+    "event.change / s1 / この回から後の 7 回（2026-12-25〜2027-02-12）、Bコート 19:00〜21:00 → Bコート 20:00〜22:00（2026-12-25・2027-01-22・2027-02-12）、定員、時間とコートが変わらない回 5、定員が変わらない回 2",
   ]);
 });
 
@@ -1152,10 +1155,94 @@ test("見せた後に、後の回に申し込みが入るか、ほかの人が�
   const again = await button(tab, page.text, "10 回を保存する")();
   assert.equal((await button(tab, again.text, "10 回を保存する")()).location, `${path(0)}?done=series-saved`);
   assert.equal((await seen(app, idOf(path(1)))).name, "先に直した名前", "変えていない項目は残る");
-  // 結果の変わらない申し込みなら、そのまま保存する
-  const more = await editAfter(tab, path(0), { capacity: "25" });
-  enter(app, path(1), 1);
-  assert.equal((await button(tab, more.text, "10 回を保存する")()).location, `${path(0)}?done=series-saved`);
+});
+
+test("見せた後に、後の回の申し込みが、入るか、別の人に入れ替わるか、取り消されたら、変える所に関わらなくても、保存せずに、いまの数を見せ直す。書き込む直前でも同じ", async (t) => {
+  const { app, tab, path } = await weeklyOpened(t, 3);
+  for (const id of ["ichiro", "jiro"]) addCustomer(app, id);
+  const leave = () =>
+    app.db.prepare(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "eventId" = ?`).run(idOf(path(1)));
+  const swap = () => {
+    leave();
+    enterAs(app, path(1), "jiro", 2);
+  };
+  const records = audit(app).length;
+  for (const isLate of [false, true])
+    for (const [why, meanwhile, count] of [
+      ["入った", () => enterAs(app, path(1), "ichiro", 2), 2],
+      ["入れ替わった", swap, 2],
+      ["取り消された", leave, 0],
+    ] as const) {
+      const label = `${why}${isLate ? "（直前）" : ""}`;
+      const page = await editAfter(tab, path(0), { name: "朝サル" });
+      if (isLate) beforeBatch(app, 'UPDATE "event"', meanwhile);
+      else meanwhile();
+      const again = await button(tab, page.text, "3 回を保存する")();
+      assert.deepEqual([again.status, screen(again).notices], [400, [AFTER_CHANGED]], label);
+      assert.deepEqual(
+        weeksIn(again.text, "変わる回"),
+        ["12月25日（金）", "1月1日（金・祝）", "1月8日（金）"].map(
+          (day, i) => `${day} 19:00〜21:00 Bコート 申し込み ${i === 1 ? count : 0} / 15人`,
+        ),
+        label,
+      );
+      assert.deepEqual(rows(app, "event", "version").flat(), [1, 1, 1], label);
+    }
+  // 見せた後に、入ってすぐ取り消された申し込みも、入ったことがあると、時間とコートを変えられなくなるので、見せ直す
+  const page = await editAfter(tab, path(0), { name: "朝サル" });
+  enterAs(app, path(2), "ichiro");
+  app.db.exec(`UPDATE "eventEntry" SET "status" = 'canceled'`);
+  const again = await button(tab, page.text, "3 回を保存する")();
+  assert.deepEqual([again.status, screen(again).notices], [400, [AFTER_CHANGED]]);
+  assert.equal(audit(app).length, records);
+  // 出し直した画面からは、そのまま保存できる
+  assert.equal((await button(tab, again.text, "3 回を保存する")()).location, `${path(0)}?done=series-saved`);
+});
+
+test("この回を、同じ日の変わらない回より後の時刻に動かしても、続けて 2 回送られた 2 回めは、もう保存したと分かる", async (t) => {
+  const { app, tab, path } = await weeklyOpened(t, 2, { start: String(h(10)), end: String(h(12)) });
+  const form = filled((await tab.get(`${path(1)}/edit`)).text, `${path(1)}/edit`);
+  const sameDay = { date: FRIDAY, start: String(h(16)), end: String(h(18)) };
+  assert.equal((await tab.post(`${path(1)}/edit`, { ...form, ...sameDay })).location, `${path(1)}?done=saved`);
+  const page = await editAfter(tab, path(0), { start: String(h(20)), end: String(h(22)) });
+  const save = button(tab, page.text, "1 回を保存する");
+  const locations = [(await save()).location, (await save()).location];
+  assert.deepEqual(
+    locations,
+    Array.from({ length: 2 }, () => `${path(0)}?done=series-partly`),
+  );
+  assert.deepEqual(rows(app, "event", "version").flat(), [2, 2]);
+});
+
+test("見せた後に、ほかの人が、この回を同じ内容に、後の回を違う内容に直していたら、保存したことにせず、いまの内容を出す", async (t) => {
+  const { app, tab, path } = await weeklyOpened(t, 2);
+  const changeOne = async (at: number, over: Record<string, string>) => {
+    const form = filled((await tab.get(`${path(at)}/edit`)).text, `${path(at)}/edit`);
+    assert.equal((await tab.post(`${path(at)}/edit`, { ...form, ...over })).location, `${path(at)}?done=saved`);
+  };
+  const page = await editAfter(tab, path(0), { name: "朝サル" });
+  await changeOne(0, { name: "朝サル" });
+  await changeOne(1, { capacity: "20" });
+  const before = contentsOf({ app });
+  const again = await button(tab, page.text, "2 回を保存する")();
+  assert.deepEqual([again.status, screen(again).notices], [400, [STALE]]);
+  assert.deepEqual(contentsOf({ app }), before);
+});
+
+test("後の回だけが別のコートと時間でも、まとめて直した記録と、まとめて中止した記録に、どの回の日時とコートも残る", async (t) => {
+  const { app, tab, path } = await weeklyOpened(t, 5);
+  const form = filled((await tab.get(`${path(2)}/edit`)).text, `${path(2)}/edit`);
+  const other = { start: String(h(18)), end: String(h(20)), "court-B": "", "court-A": "1" };
+  assert.equal((await tab.post(`${path(2)}/edit`, { ...form, ...other })).location, `${path(2)}?done=saved`);
+  await press(tab, `${path(3)}/cancel`, "この回だけを中止する");
+  const records = audit(app).length;
+  const page = await editAfter(tab, path(0), { start: String(h(20)), end: String(h(22)), capacity: "12" });
+  assert.equal((await button(tab, page.text, "4 回を保存する")()).location, `${path(0)}?done=series-saved`);
+  await press(tab, `${path(1)}/cancel?scope=after`, "3 回を中止する");
+  assert.deepEqual(audit(app).slice(records), [
+    "event.change / s1 / この回から後の 4 回（2026-12-25〜2027-01-22）、Bコート 19:00〜21:00 → Bコート 20:00〜22:00（2026-12-25・2027-01-01・2027-01-22）、Aコート 18:00〜20:00 → Aコート 20:00〜22:00（2027-01-08）、定員",
+    "event.cancel / s1 / この回から後の 3 回（2027-01-01〜2027-01-22）、Bコート 20:00〜22:00（2027-01-01・2027-01-22）、Aコート 20:00〜22:00（2027-01-08）",
+  ]);
 });
 
 test("変えた所が無ければ、この回から後を選んでも保存せず、次の回から直せることを知らせる", async (t) => {
@@ -1176,7 +1263,6 @@ test("変えた所が無ければ、この回から後を選んでも保存せ�
 
 test("確かめた後、直す画面に戻ると、入れた値と「この回から後」が残っている。ほかの人がこの回を直していたら、戻らずに、いまの内容を出す", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 2);
-  const STALE = "error: 見ている間に、内容か申し込みが変わりました。いまの内容を出したので、もう一度直してください。";
   const over = { name: "朝サル", start: String(h(10)), end: String(h(12)), showName: "" };
   const page = await editAfter(tab, path(0), over);
   const back = button(tab, page.text, "直す画面に戻る");
@@ -1236,12 +1322,16 @@ test("この回から後の定員を増やすと、待っている人のいる�
   const page = await editAfter(tab, path(0), { capacity: "3" });
   assert.match(page.text, /<p>待っている人がいる 2 回では、空きのお知らせのメールが届きます。<\/p>/);
   // 見せた後に、待つ人のいる回が増えたら、保存せずに見せ直す（同じ回で待つ人が増えただけなら、そのまま保存する）
-  waitAs(app, path(3), "saburo");
-  const again = await button(tab, page.text, "4 回を保存する")();
-  assert.deepEqual([again.status, screen(again).notices], [400, [AFTER_CHANGED]]);
-  assert.match(again.text, /<p>待っている人がいる 3 回では、空きのお知らせのメールが届きます。<\/p>/);
-  assert.deepEqual(rows(app, "event", "capacity").flat(), [2, 2, 2, 2]);
-  app.db.prepare('DELETE FROM "eventWait" WHERE "eventId" = ?').run(idOf(path(3)));
+  const waitMore = () => waitAs(app, path(3), "saburo");
+  for (const isLate of [false, true]) {
+    if (isLate) beforeBatch(app, 'UPDATE "event"', waitMore);
+    else waitMore();
+    const again = await button(tab, page.text, "4 回を保存する")();
+    assert.deepEqual([again.status, screen(again).notices], [400, [AFTER_CHANGED]]);
+    assert.match(again.text, /<p>待っている人がいる 3 回では、空きのお知らせのメールが届きます。<\/p>/);
+    assert.deepEqual(rows(app, "event", "capacity").flat(), [2, 2, 2, 2]);
+    app.db.prepare('DELETE FROM "eventWait" WHERE "eventId" = ?').run(idOf(path(3)));
+  }
   waitAs(app, path(0), "saburo");
   assert.equal((await button(tab, page.text, "4 回を保存する")()).location, `${path(0)}?done=series-saved`);
   await app.settle();
@@ -1363,14 +1453,12 @@ test("まとめて中止する画面には、中止する回と、メールが�
   );
   assert.deepEqual(rows(app, "courtUse").length, 1, "前の回だけが残る");
   assert.deepEqual(audit(app).slice(-1), [
-    "event.cancel / s1 / この回から後の 3 回（2027-01-01〜2027-01-22）、Bコート 19:00〜21:00",
+    "event.cancel / s1 / この回から後の 3 回（2027-01-01〜2027-01-22）、Bコート 19:00〜21:00（2027-01-01・2027-01-08・2027-01-22）",
   ]);
 });
 
 test("まとめて中止する画面を見ている間に、申し込みが入るか、ほかの人が直すか、中止したら、1 つも中止せずに見せ直す。書き込む直前でも同じ", async (t) => {
   const { app, tab, path } = await weeklyOpened(t, 4);
-  const CHANGED =
-    "error: 見ている間に、中止する回の内容か、申し込みが変わりました。いまの内容を確かめて、もう一度押してください。";
   for (const isLate of [false, true])
     for (const [why, meanwhile] of [
       ["申し込み", () => enter(app, path(1), 1)],
@@ -1381,7 +1469,7 @@ test("まとめて中止する画面を見ている間に、申し込みが入�
       if (isLate) beforeBatch(app, 'SET "canceledAt"', meanwhile);
       else meanwhile();
       const again = await cancel();
-      assert.deepEqual([again.status, screen(again).notices], [400, [CHANGED]], why);
+      assert.deepEqual([again.status, screen(again).notices], [400, [CANCEL_CHANGED]], why);
       assert.deepEqual(rows(app, "event", "canceledAt").flat(), [null, null, null, null]);
     }
   assert.deepEqual([rows(app, "courtUse").length, audit(app).length], [4, 4], "作った記録だけ");
@@ -1396,6 +1484,58 @@ test("まとめて中止する画面を見ている間に、申し込みが入�
   await press(tab, `${next(1)}/cancel`, "中止する");
   const alone = await both();
   assert.deepEqual([alone.status, screen(alone).actions], [400, [`${next(0)}/cancel 中止する`]]);
+});
+
+test("まとめて中止する画面を見せた後に、申し込んだ人か、待っている人が、同じ数のまま入れ替わるか、宛先が変わったら、1 つも中止せずに、届く人数を見せ直す。書き込む直前でも同じ", async (t) => {
+  const { app, tab, path } = await weeklyOpened(t, 2, { capacity: "2", minimum: "" });
+  for (const id of ["ichiro", "jiro", "saburo"]) addCustomer(app, id);
+  const swapEntry = (id: string) => {
+    app.db.prepare(`UPDATE "eventEntry" SET "status" = 'canceled' WHERE "eventId" = ?`).run(idOf(path(1)));
+    enterAs(app, path(1), id, 2);
+  };
+  const swapWait = (id: string) => {
+    app.db.prepare('DELETE FROM "eventWait" WHERE "eventId" = ?').run(idOf(path(1)));
+    waitAs(app, path(1), id);
+  };
+  const setEmail = (email: string | null) =>
+    app.db.prepare('UPDATE "customer" SET "email" = ? WHERE "id" = ?').run(email, "jiro");
+  enterAs(app, path(0), "ichiro", 2);
+  swapEntry("ichiro");
+  waitAs(app, path(0), "jiro");
+  swapWait("jiro");
+  const mails = app.mails().length;
+  const reached = (html: string) => /合わせて (\d+人)にメールが届きます/.exec(plain(html))?.[1];
+  /** 2 人に届く画面を見せた後に、meanwhile が起きると、count を見せ直す */
+  const check = async (label: string, count: string, meanwhile: () => unknown, isLate: boolean) => {
+    const page = await tab.get(`${path(0)}/cancel?scope=after`);
+    if (isLate) beforeBatch(app, 'SET "canceledAt"', meanwhile);
+    else meanwhile();
+    const again = await button(tab, page.text, "2 回を中止する")();
+    assert.deepEqual([again.status, screen(again).notices], [400, [CANCEL_CHANGED]], label);
+    assert.equal(reached(again.text), count, label);
+    assert.deepEqual(rows(app, "event", "canceledAt").flat(), [null, null], label);
+  };
+  for (const isLate of [false, true])
+    for (const [why, count, meanwhile, undo] of [
+      ["申し込んだ人", "3人", () => swapEntry("saburo"), () => swapEntry("ichiro")],
+      ["待っている人", "3人", () => swapWait("saburo"), () => swapWait("jiro")],
+      ["宛先", "1人", () => setEmail(null), () => setEmail("jiro@example.jp")],
+    ] as const) {
+      await check(`${why} ${isLate}`, count, meanwhile, isLate);
+      await check(`${why}が元に戻った ${isLate}`, "2人", undo, isLate);
+    }
+  await app.settle();
+  assert.equal(app.mails().length, mails);
+  await press(tab, `${path(0)}/cancel?scope=after`, "2 回を中止する");
+  await app.settle();
+  assert.deepEqual(
+    app
+      .mails()
+      .slice(mails)
+      .map(({ to }) => to)
+      .sort(),
+    ["ichiro@example.jp", "jiro@example.jp"],
+  );
 });
 
 test("まとめて中止した後の、どの回の画面にも、電話で知らせる人が、全部の回の分、日付と一緒に、1 人 1 行で出る。1 回だけ先に中止した分と、外部スタッフには出ない", async (t) => {

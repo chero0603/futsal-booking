@@ -24,20 +24,17 @@ type NewEvent = EventContent & {
 };
 /** 直すイベントと、直す人が見ていた版 */
 type Version = { id: string; version: number };
+/** まとめて直すか中止する回の、見ていた版と、申し込んでいる人と、待っている人（ENTRANTS・WAITERS の文字。null なら確かめない） */
+type Seen = Version & { entrants: string | null; waiters: string | null };
 /** 直した後のイベント */
 type Changed = EventContent & Period & { courtIds: string[] };
-/** まとめて直す回の、見ていた版と、直した後。opened は、これで空くことを、待っている全員に知らせる文（空かないなら null） */
-type Change = Version & Changed & { opened: Notice | null };
+/** まとめて直す回の、見ていたものと、直した後。opened は、これで空くことを、待っている全員に知らせる文（空かないなら null） */
+type Change = Seen & Changed & { opened: Notice | null };
 /**
- * まとめて中止する回の、見ていた版と、開催が決まった時刻。entered（申し込みの数）と waiting（待ちの組の数）は、見ていた数（null なら確かめない）。
- * waits は、待っている人にも知らせるか。ほかは、メールに書く、この回の文（booking-mail.ts の eventCanceledMails）
+ * まとめて中止する回の、見ていたものと、開催が決まった時刻。waits は、待っている人にも知らせるか。ほかは、メールに書く、この回の文
+ * （booking-mail.ts の eventCanceledMails）
  */
-type Cancel = Version & {
-  decidedAt: Date | null;
-  entered: number | null;
-  waiting: number | null;
-  waits: boolean;
-} & Mails["weeks"][number];
+type Cancel = Seen & { decidedAt: Date | null; waits: boolean } & Mails["weeks"][number];
 type Mails = ReturnType<typeof eventCanceledMails>;
 
 export const eventRow = z.object({
@@ -105,8 +102,21 @@ export const COURTS = `(SELECT json_group_array(c."name" ORDER BY c."position", 
 
 /** イベント e を待っている組の数 */
 const WAITING = `(SELECT count(*) FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id")`;
-export const SELECT = `SELECT e.*, ${ENTERED} AS "entered", ${HAS_ENTRIES} AS "hasEntries", ${WAITING} AS "waiting",
-  ${COURTS} AS "courts" FROM "event" e`;
+export const COLUMNS = `e.*, ${ENTERED} AS "entered", ${HAS_ENTRIES} AS "hasEntries", ${WAITING} AS "waiting",
+  ${COURTS} AS "courts"`;
+const SELECT = `SELECT ${COLUMNS} FROM "event" e`;
+
+/**
+ * イベント e の、表（table）の人を並べた文字。人が入れ替わっても、人数か、メールの宛先の有無が変わっても、変わる。見せた後に変わっていないかを、書き込む
+ * 文の中で確かめるのに使う（数だけでは、同じ数の入れ替わりを見落とす）
+ */
+const peopleIn = (table: "eventEntry" | "eventWait", only = "") => `(SELECT coalesce(group_concat(
+      v."customerId" || ' ' || v."counts" || ' ' || (p."email" IS NULL) || (p."name" = ''), ',' ORDER BY v."customerId", v."counts"), '')
+    FROM "${table}" v CROSS JOIN "customer" p ON p."tenantId" = v."tenantId" AND p."id" = v."customerId"
+    WHERE v."tenantId" = e."tenantId" AND v."eventId" = e."id"${only})`;
+/** イベント e に申し込んでいる人（取り消した申し込みは除く）と、待っている人 */
+export const ENTRANTS = peopleIn("eventEntry", ` AND v."status" <> 'canceled'`);
+export const WAITERS = peopleIn("eventWait");
 
 /** from から to までのどこかにかかるイベント。時刻の順。1 つは 24 時間までなので、始まりが from の 24 時間前より後だけを見る */
 const within = (db: D1Database, tenantId: string, from: Date, to: Date, shown = "") =>
@@ -252,13 +262,16 @@ const reoccupy = (db: D1Database, tenantId: string, list: Version[]) => {
   ];
 };
 
+/** 送った回 r の name が、いま（now）のままか。null なら確かめない */
+const isSeen = (name: string, now: string) => `(${sent(name)} IS NULL OR ${sent(name)} = ${now})`;
 /**
- * 渡した回（?1）のどれもが、見ていた版のまま、中止していなくて、can（回 r と、いまの行 e の条件）に合うか。1 回でも合わなければ、どの回も
- * 変えない。外の行によらないので、1 度だけ数える。tenantId の + は、施設の索引でなく、ID で引くため
+ * 渡した回（?1）のどれもが、見ていた版と、申し込んでいる人と、待っている人のまま、中止していなくて、can（回 r と、いまの行 e の条件）に合うか。
+ * 1 回でも合わなければ、どの回も変えない。外の行によらないので、1 度だけ数える。tenantId の + は、施設の索引でなく、ID で引くため
  */
 const allAre = (can: string) => `json_array_length(?1) = (
     SELECT count(*) FROM json_each(?1) r CROSS JOIN "event" e ON e."id" = ${sent("id")} AND +e."tenantId" = ?2
-    WHERE e."version" = ${sent("version")} AND e."canceledAt" IS NULL AND ${can})`;
+    WHERE e."version" = ${sent("version")} AND e."canceledAt" IS NULL AND ${can}
+      AND ${isSeen("entrants", ENTRANTS)} AND ${isSeen("waiters", WAITERS)})`;
 /** 日時とコートは、申し込みが入ったことがあれば、変えられない */
 const CHANGE = `UPDATE "event" SET "name" = ${sent("name")}, "about" = ${sent("about")}, "capacity" = ${sent("capacity")},
     "minimum" = ${sent("minimum")}, "closeHours" = ${sent("closeHours")}, "showName" = ${sent("showName")},
@@ -272,8 +285,8 @@ const CHANGE = `UPDATE "event" SET "name" = ${sent("name")}, "about" = ${sent("a
 /**
  * 1 つか、いくつもの回（weeks）の、内容と、日時とコートを直す。version は、直す人が見ていた版。動かす先が 1 面でもふさがっていれば "taken"、
  * ほかの人が 1 回でも先に直したか中止していれば "stale" を返し、どちらも、どの回も、元のイベントとふさがりのまま残す。確かめてから書き込む
- * までのあいだに申し込みが入り、日時かコートを変えられなくなったか、定員が申し込み済みの数より少なくなるときも "stale"。操作の記録は、target
- * （直す人が開いていたイベント）に 1 つ残す
+ * までのあいだに申し込みが入り、日時かコートを変えられなくなったか、定員が申し込み済みの数より少なくなるときも "stale"（見ていた人（Seen）を渡せば、
+ * 申し込んでいる人が変わっただけでも）。操作の記録は、target（直す人が開いていたイベント）に 1 つ残す
  */
 async function changeEvents(
   db: D1Database,
@@ -287,6 +300,8 @@ async function changeEvents(
   const rows = weeks.map((v) => ({
     id: v.id,
     version: v.version,
+    entrants: v.entrants,
+    waiters: v.waiters,
     name: v.name,
     about: v.about,
     capacity: v.capacity,
@@ -314,8 +329,7 @@ async function changeEvents(
 
 const SENT_IDS = `(SELECT ${sent("id")} FROM json_each(?1) r)`;
 const CANCEL = `UPDATE "event" SET "canceledAt" = ?3 WHERE "id" IN ${SENT_IDS} AND +"tenantId" = ?2 AND ${allAre(
-  `(${sent("decidedAt")} IS NOT NULL OR e."decidedAt" IS NULL) AND ${ENTERED} = coalesce(${sent("entered")}, ${ENTERED})
-    AND ${WAITING} = coalesce(${sent("waiting")}, ${WAITING})`,
+  `(${sent("decidedAt")} IS NOT NULL OR e."decidedAt" IS NULL)`,
 )}`;
 /** 申し込みか待ちの行のイベントを、中止しているか */
 const IS_CANCELED = `EXISTS (SELECT 1 FROM "event" WHERE "event"."id" = "eventId" AND "canceledAt" IS NOT NULL)`;
@@ -349,7 +363,7 @@ const CANCELED = `SELECT p."email" AS "to", ${mailOf("subject")} AS "subject",
 /**
  * 1 つか、いくつもの回（weeks）を中止して、コートを空ける。申し込んでいる人と、待っている人に、1 人に 1 通で知らせ、申し込みを、キャンセル料
  * 0 円で取り消し（アドレスが無くて知らせられなかったかも残す）、キャンセル待ちを終わらせる。1 回でも、見ていたものから変わっていれば（版・中止・
- * 決まっていないと見ていて、もう決まった・申し込みか待ちの数）、どの回も中止せず false。操作の記録は、target に 1 つ残す
+ * 決まっていないと見ていて、もう決まった・申し込んでいる人か待っている人）、どの回も中止せず false。操作の記録は、target に 1 つ残す
  */
 async function cancelEvents(
   db: D1Database,
@@ -360,10 +374,20 @@ async function cancelEvents(
   notices: Mails["notices"],
   now: Date,
 ) {
-  const rows = JSON.stringify(weeks);
+  const seen = weeks.map(({ id, version, entrants, waiters, decidedAt }) => ({
+    id,
+    version,
+    entrants,
+    waiters,
+    decidedAt,
+  }));
+  // 見ていた人（長い）は、確かめる文にだけ渡す。ほかの文は、回の中身を、人の数だけ写すため
+  const rows = JSON.stringify(
+    weeks.map(({ id, waits, line, waitLine, head }) => ({ id, waits, line, waitLine, head })),
+  );
   return changes(
     await db.batch([
-      db.prepare(CANCEL).bind(rows, tenantId, now.toISOString()),
+      db.prepare(CANCEL).bind(JSON.stringify(seen), tenantId, now.toISOString()),
       recordIfChanged(db, "event.cancel", actor, target, now, { detail }),
       enqueueBulk(db, CANCELED, now, [tenantId, rows, JSON.stringify(notices)]),
       db
@@ -422,12 +446,19 @@ export const eventStore = (db: D1Database) => ({
   countDays: (tenantIds: string[], asked: Asked) => countDays(db, tenantIds, asked),
 
   change: (tenantId: string, id: Version, v: Changed, log: Log, opened: Notice | null, now = new Date()) =>
-    changeEvents(db, tenantId, id.id, [{ ...v, id: id.id, version: id.version, opened }], log, now),
+    changeEvents(
+      db,
+      tenantId,
+      id.id,
+      [{ ...v, id: id.id, version: id.version, entrants: null, waiters: null, opened }],
+      log,
+      now,
+    ),
   /** まとまりの、いくつもの回を直す（changeEvents） */
   changeAfter: (tenantId: string, target: string, weeks: Change[], log: Log, now = new Date()) =>
     changeEvents(db, tenantId, target, weeks, log, now),
 
-  /** 1 回だけ中止する（cancelEvents）。waiting は、もう締め切ったなら null にして、待っている人に知らせない。申し込みの数は、確かめない */
+  /** 1 回だけ中止する（cancelEvents）。waiting は、もう締め切ったなら null にして、待っている人に知らせない。申し込んだ人は、確かめない */
   cancel: (
     tenantId: string,
     { id, version, decidedAt }: Version & { decidedAt: Date | null },
@@ -437,7 +468,7 @@ export const eventStore = (db: D1Database) => ({
   ) => {
     // 文には、この回がもう書いてあるので、回を書く所があっても、そのまま残す
     const text = { line: WEEKS, waitLine: WEEKS, head: WEEKS };
-    const week = { id, version, decidedAt, entered: null, waiting: null, waits: waiting !== null, ...text };
+    const week = { id, version, decidedAt, entrants: null, waiters: null, waits: waiting !== null, ...text };
     const notices = { entered, waiting: waiting ?? entered, both: entered };
     return cancelEvents(db, tenantId, id, [week], log, notices, now);
   },

@@ -10,6 +10,7 @@ import {
 } from "./event.ts";
 import { LEVELS } from "./event-signs.ts";
 import { canChange, isAccepting, isDecided } from "./event-status.ts";
+import { sha256 } from "./hash.ts";
 import { dateOf, timeOf } from "./jst.ts";
 import { lentChecker } from "./ledger.ts";
 import { type CourtUse, type Period, periodParts, whenOf } from "./schedule.ts";
@@ -30,8 +31,11 @@ export const weeksAfter = <T extends Week>(weeks: T[], { startAt }: Pick<Week, "
 
 /** 直す前か後の、1 回の中身。courts は、使う面の名前 */
 type Content = EventContent & Period & { type: EventType; courtIds: string[]; courts: string[] };
-/** 直す回。entered は申し込みのある人数、hasEntries は、申し込みが 1 件でも入ったか（取り消したものも） */
-type Target = Content & { id: string; version: number; entered: number; hasEntries: boolean };
+/**
+ * 直す回。entered は申し込みのある人数、hasEntries は、申し込みが 1 件でも入ったか（取り消したものも）、entrants は、申し込んでいる人を並べた文字
+ * （src/infra/db/events.ts の ENTRANTS）
+ */
+type Target = Content & { id: string; version: number; entered: number; hasEntries: boolean; entrants: string };
 
 const isSameSet = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
 const hoursOf = (v: Period) => periodParts(v).hours;
@@ -129,7 +133,7 @@ function nowText(items: Item[], event: Content, week: Content, after: Content) {
   ].join("。");
 }
 
-type Edited<W> = { event: W; to: W; weeks: W[] };
+type Edited<W> = { event: Content & { id: string }; to: Content; weeks: W[] };
 /**
  * この回（event）で変えた時間とコートを、後の回に写した先（weeks の順）。日付は、回ごとのまま。コートは、この回で変えていなければ、回ごとの
  * ものを残す（後の回だけ、別のコートにしてあることがある）
@@ -193,30 +197,37 @@ export function planAfter<W extends Target>(edited: Edited<W>, hall: Hall): Plan
   });
 }
 
-type Shown = Omit<Planned<Target>, "after" | "now">;
+/** 長い中身を、画面で持ち回れる長さに縮めたもの。中身が違えば、違う文字になる */
+const digest = async (value: unknown) => (await sha256(JSON.stringify(value))).slice(0, 16);
+/** 回の内容と、日時と、使う面を縮めたもの */
+const contentDigest = (v: Content) => digest([v.startAt, v.endAt, v.courtIds, ...LABELS.map(([key]) => v[key])]);
+
 /**
- * 見せた結果を、送るときに持ち回る文字。回ごとの、見た版と、変わるかと、元のままにする組と、空きのお知らせのメールが届くか（mailed の回）。
- * 版が同じなら、中身も同じ
+ * 見せた結果を、送るときに持ち回る文字。回ごとの、見た版と、変わるかと、元のままの所があるかと、見せたもの（申し込み・理由・いまの値・
+ * 空きのお知らせのメールが届く回（mailed）か）と、直した後の中身。版が同じなら、直す前の中身も同じ
  */
-export const seenOf = (plan: Shown[], mailed: Shown[]) =>
-  plan
-    .map((shown) => {
-      const { week, isChanged, kept } = shown;
-      const marks = [isChanged, kept.place, kept.limit, mailed.includes(shown)].map((mark) => (mark ? "1" : "0"));
-      return `${week.id}:${week.version}:${marks.join("")}`;
-    })
-    .join(",");
+export async function seenOf<W extends Target>(plan: Planned<W>[], mailed: Planned<W>[]) {
+  const shown = plan.map(async (planned) => {
+    const { week, after, isChanged, kept, now } = planned;
+    const marks = [isChanged, kept.place !== null || kept.limit !== null].map(Number);
+    const state = await digest([week.entrants, week.hasEntries, kept, now, mailed.includes(planned)]);
+    return [week.id, week.version, ...marks, state, await contentDigest(after)].join(":");
+  });
+  return (await Promise.all(shown)).join(",");
+}
 /**
  * 見せた結果（seen）のとおりに、もう保存してあるか（同じ送信が、2 回届いたとき）。してあれば、変わらない所が残ったか（partly）、すべて
- * 変わったか（saved）。してなければ null
+ * 変わったか（saved）。してなければ null。版だけでは、ほかの人が、違う内容に直したときと見分けられないので、いまの中身（weeks）も比べる
  */
-export function savedAs(seen: string, weeks: Pick<Week, "id" | "version">[]) {
-  const shown = [...seen.matchAll(/([\w-]+):(\d+):([01])([01]{2})[01]/g)];
-  const isSaved = shown.every(([, id, version, isChanged]) =>
-    weeks.some((week) => week.id === id && week.version === Number(version) + Number(isChanged)),
+export async function savedAs(seen: string, weeks: (Content & Pick<Week, "id" | "version">)[]) {
+  const states = weeks.map(async (week) => `${week.id}:${week.version}:${await contentDigest(week)}`);
+  const current = new Set(await Promise.all(states));
+  const shown = seen.split(",").map((text) => text.split(":"));
+  const isSaved = shown.every(([id, version, isChanged, , , content]) =>
+    current.has(`${id}:${Number(version) + Number(isChanged)}:${content}`),
   );
-  if (!shown.length || !isSaved) return null;
-  return shown.some(([, , , , kept]) => kept !== "00") ? "partly" : "saved";
+  if (!isSaved) return null;
+  return shown.some(([, , , isKept]) => isKept === "1") ? "partly" : "saved";
 }
 
 /** 操作の記録に残す、回の数と期間（例: この回から後の 10 回（2027-01-08〜2027-03-12）） */
@@ -224,13 +235,27 @@ const rangeText = (weeks: Period[]) => {
   const dates = weeks.map(({ startAt }) => dateOf(startAt));
   return `この回から後の ${weeks.length} 回（${dates[0]}〜${dates.at(-1)}）`;
 };
-/** まとめて直したことの記録。この回の、直した所と、元のままの所がある回の数。名前と説明の中身は残さない */
+/** 使う面と時間（例: Bコート 19:00〜21:00） */
+const spotOf = (v: Pick<Content, "courts"> & Period) => `${v.courts.join("・")} ${hoursOf(v)}`;
+/** 使う面と時間が、ほかと違う回もあるので、文（text）が同じ回ごとに、日付を並べる（例: Bコート 19:00〜21:00（2027-01-01・2027-01-08）） */
+const byText = (weeks: { text: string; startAt: Date }[]) =>
+  [...Map.groupBy(weeks, ({ text }) => text)].map(
+    ([text, same]) => `${text}（${same.map(({ startAt }) => dateOf(startAt)).join("・")}）`,
+  );
+/** まとめて直したことの記録。コートと時間の、回ごとの前と後と、ほかの直した所と、元のままの所がある回の数。名前と説明の中身は残さない */
 export function changedText(plan: Planned<Target>[], event: Content, to: Content) {
   const keptIn = (part: "place" | "limit") => plan.filter(({ kept }) => kept[part]).length;
   const [place, limit] = [keptIn("place"), keptIn("limit")];
+  const moves = plan.flatMap(({ week, after }) => {
+    const [from, spot] = [spotOf(week), spotOf(after)];
+    return from === spot ? [] : [{ text: `${from} → ${spot}`, startAt: week.startAt }];
+  });
+  const { startAt, endAt, courts } = event;
+  const labels = contentChange(event, { ...to, startAt, endAt, courts });
   return [
     rangeText(plan.flatMap(({ week, isChanged }) => (isChanged ? [week] : []))),
-    contentChange(event, to),
+    ...byText(moves),
+    ...(labels ? [labels] : []),
     ...(place ? [`時間とコートが変わらない回 ${place}`] : []),
     ...(limit ? [`定員が変わらない回 ${limit}`] : []),
   ].join("、");
@@ -241,19 +266,23 @@ export function changedText(plan: Planned<Target>[], event: Content, to: Content
 /** 中止する回 */
 type Ending = Parameters<typeof isDecided>[0] &
   Parameters<typeof isAccepting>[0] & { id: string; version: number } & {
-    waiting: number;
+    entrants: string;
+    waiters: string;
   };
-/** 見せた、中止する回（seenOf と同じ使い方）。待っている組は、知らせの届く、受付中の回の分だけ */
-export const cancelSeenOf = (weeks: Ending[], now: Date) =>
-  weeks
-    .map((week) => {
-      const waiting = isAccepting(week, now) ? week.waiting : 0;
-      return [week.id, week.version, Number(isDecided(week)), week.entered, waiting].join(":");
-    })
-    .join(",");
+/**
+ * 見せた、中止する回（seenOf と同じ使い方）。申し込んでいる人（entrants）と待っている人（waiters）は、メールが届く人が変わるので、数でなく、だれか
+ * で見分ける。待っている人は、知らせの届く、受付中の回の分だけ
+ */
+export async function cancelSeenOf(weeks: Ending[], now: Date) {
+  const shown = weeks.map(async (week) => {
+    const people = await digest([week.entrants, isAccepting(week, now) ? week.waiters : ""]);
+    return [week.id, week.version, Number(isDecided(week)), people].join(":");
+  });
+  return (await Promise.all(shown)).join(",");
+}
 /** 見せた回（seen）を、もうすべて中止してあるか */
 export const isCanceledAs = (seen: string, weeks: Pick<Week, "id" | "canceledAt">[]) =>
   seen.split(",").every((shown) => weeks.some((week) => week.canceledAt && week.id === shown.split(":")[0]));
-/** まとめて中止したことの記録。コートと時刻は、この回のもの */
-export const canceledText = (weeks: Period[], event: Pick<Content, "courts"> & Period) =>
-  `${rangeText(weeks)}、${event.courts.join("・")} ${hoursOf(event)}`;
+/** まとめて中止したことの記録。コートと時間は、回ごとのもの */
+export const canceledText = (weeks: (Pick<Content, "courts"> & Period)[]) =>
+  [rangeText(weeks), ...byText(weeks.map((week) => ({ text: spotOf(week), startAt: week.startAt })))].join("、");
