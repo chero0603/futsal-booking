@@ -22,6 +22,7 @@ import { rateStore } from "./db/rates.ts";
 import { memberStore } from "./db/members.ts";
 import { shareStore } from "./db/shares.ts";
 import { accountStore, lineStore, passkeyStore, sessionStore } from "./db/credentials.ts";
+import { setupStore } from "./db/setup.ts";
 import { signUpStore } from "./db/signups.ts";
 import { statsStore } from "./db/stats.ts";
 import { statsDetailStore } from "./db/stats-details.ts";
@@ -54,6 +55,7 @@ export const createStore = (db: D1Database) => ({
   memberships: membershipStore(db),
   members: memberStore(db),
   facilities: facilityStore(db),
+  setup: setupStore(db),
   courts: courtStore(db),
   rates: rateStore(db),
   courtUses: courtUseStore(db),

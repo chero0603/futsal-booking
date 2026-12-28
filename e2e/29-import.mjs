@@ -1,6 +1,7 @@
 // e2e の項目: お客さんの名簿と、イベントの取り込みを、画面のスクリプト（src/client/import.client.js）で進めるとき。500 行ずつ・裏で決まった
 // 行数ずつ送ること、「戻る」、表に無いことをまとめて決めること。分けた分の読み方とファイルの文字コードは 29-import-parts.mjs、途中で止まった
-// ときは 29-import-stop.mjs、1 回分の中身と、スクリプトが動かないときは test/import-screens.test.ts。scripts/e2e.mjs が順に読む
+// ときは 29-import-stop.mjs、新しい施設が、公開するまでの一覧から取り込むのは 29-import-setup.mjs、1 回分の中身と、スクリプトが動かない
+// ときは test/import-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";

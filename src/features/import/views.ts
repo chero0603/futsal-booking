@@ -40,8 +40,12 @@ export type NameGroup = { id: "court" | "kind" | "type"; label: string; choices:
 export type NameField = { id: string; label: string; count: number | null; value: string; none: string };
 
 const hidden = (name: string, value: string) => html`<input type="hidden" name="${name}" value="${value}">`;
-/** max は、1 回に送れる行の数、action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文 */
-type Links = { max: number; action: string; again: string; words: Words };
+/**
+ * max は、1 回に送れる行の数、action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文。setup は、残りの作業の一覧に戻る
+ * リンク（公開した施設なら null）。出すのは、はじめの画面と、取り込んだ後だけ（途中で離れると、登録する前の表が消えるため）。取り込んだ後も、
+ * 直しや続きが残ることがあるので、目立たせない
+ */
+type Links = { max: number; action: string; again: string; words: Words; setup: Html | null };
 
 /** 回を取り消す画面。開いている名簿が消えないように、新しいタブで開く */
 const runLink = (run: string) =>
@@ -108,7 +112,8 @@ ${
         (run) => html`<li><a href="${run.href}">${run.at}</a><span>${run.text}</span></li>`,
       )}</ul></section>`
     : ""
-}`;
+}
+${v.setup}`;
 
 /** 1 行目が見出しかと、列を合わせる。isHeaded は、見出しの行があるか、text は、貼り付けた表、next は、次に進むボタンの値 */
 export const columnsBody = (
@@ -274,7 +279,7 @@ ${consent ? groupField({ id: "agree", label: "取り込む前の確認", errors:
 </form>
 <form method="post" action="${v.action}" id="left" ${when("bad")}><p class="alert error" role="alert" data-unsaved hidden>書き出せませんでした。電波の良い所で、もう一度押してください。ログインから 10 分を過ぎているときは、先に<a href="${v.again}" target="_blank">本人の確認をしてください（新しいタブで開きます）</a>。</p>
 <button type="submit" name="do" value="left" class="btn btn-plain">直しが要る${one}を、CSV に書き出す</button></form>
-${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${back.href}">${back.label}</a></p>` : restart(v)}`;
+${v.done ? html`<p>${runLink(v.run.href)}</p><p><a href="${back.href}">${back.label}</a></p>${v.setup}` : restart(v)}`;
 };
 
 /** ログインから 10 分を過ぎて送られたとき。送られた値（sent）を持ったまま、確かめ直してもらう */

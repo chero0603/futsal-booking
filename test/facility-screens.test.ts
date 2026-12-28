@@ -60,6 +60,41 @@ test("はじめの値は、刻み 30 分・いちばん短い時間 1 時間・�
   assert.match(text, /お客さん個人の名前は、どの設定でも出ません/);
 });
 
+test("公開するまで、設定のどの画面からも、残りの作業の一覧に戻れる。保存した後は、知らせのすぐ下に、目立つボタンで出る。公開すると、リンクは消える", async (t) => {
+  const { app, tab } = await prepared(t);
+  const paths = ["", "/booking", "/courts", "/cancel-fees", "/checkin", "/staff"].map((path) => TOP + path);
+  paths.push("/staff/t/t1/log", `${TOP}/courts/${idOf(app, "Aコート")}/rates`);
+  /** 戻るリンクの、見た目と行き先 */
+  const linksAt = async (path: string) =>
+    [...(await tab.get(path)).text.matchAll(/<a class="([^"]*)" href="([^"]*)">残りの作業の一覧に戻る<\/a>/g)].map(
+      ([, cls, href]) => [cls, href],
+    );
+  const all = async () => {
+    const found = [];
+    for (const path of paths) found.push(await linksAt(path));
+    return found;
+  };
+  assert.deepEqual(await all(), Array(8).fill([["btn btn-line setup-link", "/staff/t/t1"]]));
+  assert.deepEqual(await linksAt(`${TOP}?done=saved`), [["btn setup-link", "/staff/t/t1"]]);
+  assert.deepEqual(await linksAt(`${TOP}?done=failed`), [["btn btn-line setup-link", "/staff/t/t1"]]);
+  const { text } = await tab.get(`${TOP}?done=saved`);
+  const at = ["保存しました。", "残りの作業の一覧に戻る", "公開する</button>", 'id="slug"'].map((part) =>
+    text.indexOf(part),
+  );
+  assert.ok(at.every((i) => i > 0));
+  assert.deepEqual(
+    at,
+    at.toSorted((a, b) => a - b),
+  );
+  // 足りないものがあって、まだ公開できないときも、戻れる
+  app.db.exec(`UPDATE "facility" SET "slug" = NULL`);
+  assert.match((await tab.get(TOP)).text, /公開する前に、次のものを入れてください。/);
+  assert.deepEqual(await all(), Array(8).fill([["btn btn-line setup-link", "/staff/t/t1"]]));
+  app.db.prepare(`UPDATE "facility" SET "slug" = ?`).run(GUIDE.slug);
+  await tab.post(`${TOP}/publish`);
+  assert.deepEqual(await all(), Array(8).fill([]));
+});
+
 test("予約の受け方を保存すると、次に開いたときも同じ値が出る", async (t) => {
   const { app, tab } = await signedInStaff(t);
   const sent = { step: "15", minMinutes: "45", maxMinutes: "90", openDays: "９０", closeHours: "0", showEvent: "1" };

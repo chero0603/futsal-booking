@@ -11,6 +11,7 @@ import { sentValues } from "../../http/forms.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
+import { setupLink } from "../../http/views/setup.ts";
 import { nameFields } from "./names.ts";
 import { RUN_KINDS, runPath } from "./runs.ts";
 import { type Common, type Sent, type Sheet, type SheetOf, tableOf } from "./sheet.ts";
@@ -21,6 +22,7 @@ const linksOf = (o: OpenedFacility, { path }: Sheet) => ({
   max: MAX_PARTS[path],
   action: `${topOf(o)}/import/${path}`,
   again: `/staff/login?next=${topOf(o)}/import/confirmed`,
+  setup: o.facility.publishedAt ? null : setupLink(topOf(o), false),
 });
 export const page = (c: C, o: OpenedFacility, { words, menu }: Sheet, body: Html, status: 200 | 400 | 403 = 200) =>
   render(c, words.title, body, { frame: tenantFrame(c, o, `${topOf(o)}${menu}`), import: true, status });
