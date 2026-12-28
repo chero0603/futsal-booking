@@ -93,7 +93,7 @@ ${v.shown.grid ? heatTable(v.shown.grid) : html`<p>${v.shown.noGrid}</p>`}</sect
 }
 ${
   v.mail
-    ? html`<section><h2>週のまとめのメール</h2>
+    ? html`<section class="weekly"><h2>週のまとめのメール</h2>
 <p>月曜の朝に、先週の数字と、いちばん見てほしいことを、メールで受け取れます。</p>
 <a class="btn btn-plain" href="${v.mail}">受け取るかを選ぶ</a></section>`
     : ""

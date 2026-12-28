@@ -15,7 +15,7 @@ export const mailBody = (v: {
 <h1>週のまとめのメール</h1>
 ${alert(v.notice, "info")}
 <p>月曜の朝に、先週の 4 つの数字と、その前の週との差と、いちばん見てほしいことを、メールでお送りします。</p>
-<section>
+<section class="weekly">
 <p>${v.next ? `いまは、受け取っています。次は、${v.next}に届きます。` : "いまは、受け取っていません。"}<br>送り先：${v.email}</p>
 <form method="post" action="${v.action}">${openedBy(v.member)}<input type="hidden" name="receive" value="${v.next ? "0" : "1"}">
 <button type="submit" class="btn${v.next ? " btn-plain" : ""}">${v.next ? "受け取りをやめる" : "メールで受け取る"}</button>
