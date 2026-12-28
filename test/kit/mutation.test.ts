@@ -736,6 +736,47 @@ test("2 回目の記録は、前の回に審査したコミットからの修正
   assert.match(widened.stderr, /docs\/b\.md .*セキュリティの合格を引き継げません/);
 });
 
+test("合格した回の後に、変えた対象のファイルの片方だけを main の中身に戻したら、セキュリティの合格を引き継がない。すべて戻したら審査は要らず、手で変えていなければ引き継ぐ", (t) => {
+  const [gate, more] = ["export const a = 10;\nexport const b = 2;\nexport const c = 3;\n", "export const d = 4;\n"];
+  const back = { "kit/gate.ts": gate.replace("10", "1") };
+  /** 1 回目の後の変更と、2 回目の入力の知らせ */
+  const changes: [string, (dir: string) => void, RegExp][] = [
+    ["片方だけを戻した", (dir) => commit(dir, back), /できないので、やり直す（.*: kit\/gate\.ts）/],
+    ["すべて戻した", (dir) => commit(dir, { ...back, "kit/more.ts": null }), /セキュリティの審査: 要らない/],
+    ["手を加えていない", (dir) => commit(dir, { "docs/a.md": "2 回目\n" }), /できるので、やり直さない/],
+    [
+      "main も同じファイルを変え、取り込んだだけ",
+      (dir) => advanceMain(dir, { "kit/gate.ts": back["kit/gate.ts"].replace("3", "30") }),
+      /できるので、やり直さない/,
+    ],
+    [
+      "main に同じ変更が入って、差分から消えた",
+      (dir) => advanceMain(dir, { "kit/more.ts": more }),
+      /できるので、やり直さない/,
+    ],
+  ];
+  for (const [name, change, expected] of changes) {
+    const { base, dir } = repo(t);
+    const reviewed = commit(dir, { "kit/gate.ts": gate, "kit/more.ts": more, "docs/a.md": "1 回目\n" });
+    const noted = join(base, "pr-9-blocking.md");
+    writeFileSync(noted, "- docs/a.md:1 止める指摘\n");
+    const comment = (...lines: string[]) => ({ author: { login: "reviewer" }, body: lines.join("\n") });
+    const security = ["セキュリティ 合格 pr-9.diff 3件", "セキュリティ根拠 kit/gate.ts:1"];
+    const first = comment("## 審査の結果（1 回目）", "正しさ 不合格", ...security, `審査したコミット ${reviewed}`);
+    change(dir);
+    const input = reviewInput(dir, ["9", reviewed, noted], { comments: [first] });
+    assert.equal(input.status, 0, input.stderr);
+    assert.match(input.stderr, expected, name);
+    if (!input.stderr.includes("セキュリティの審査: 要る")) continue;
+    const verdict = readFileSync(join(dir, ".git", "agent-review", "pr-9-head.txt"), "utf8");
+    const roles = ["要件 合格", "要件根拠 docs/a.md:1", "正しさ 合格", "正しさ根拠 docs/a.md:1"];
+    const body = ["審査環境 claude 設定", ...roles, "セキュリティ 合格（前の回）", verdict];
+    const comments = [first, comment("## 審査の結果（2 回目）", ...body)];
+    const { posted, stderr } = record(base, dir, [], true, true, { comments });
+    assert.equal(posted, !input.stderr.includes("やり直す（"), `${name}: ${stderr}`);
+  }
+});
+
 test("名前に日本語や空白を含むファイルも、置いたディレクトリがセキュリティの審査の対象なら、審査を求める", (t) => {
   const { base, dir } = repo(t);
   const reviewed = commit(dir, { "docs/a.md": "1 回目\n" });

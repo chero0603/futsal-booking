@@ -124,17 +124,22 @@ export function dependenciesSince(primary, since) {
 }
 
 /**
- * sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたものと、since では対象でなかったもの（手を加えて
- * いなくても、既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）。
- * 依存の観点で見ていない変更のある依存のファイル（dependenciesSince）も足す。比べられなければ全部
+ * sensitive（sensitiveFiles）と、since（合格した回のコミット）で対象だったもののうち、since の後に手で変えたもの（既定ブランチの中身に
+ * 戻して、差分から消えたものも。残したファイルの守りが崩れることがある。#288）と、since では対象でなかったもの（手を加えていなくても、
+ * 既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）と、新しく依存の
+ * ファイルになったもの（前から対象でも、依存の観点では見ていない。#245）。sensitive が空なら、見るものが無いので空。比べられなければ
+ * sensitive の全部
  */
 export function sensitiveSince(primary, sensitive, since) {
+  if (!sensitive.length) return [];
   const edits = handEdits(primary, since);
   const configs = configsAt(primary, since);
   if (!edits || !configs) return sensitive;
   const before = sensitiveAt(primary, since, configs);
-  const changed = sensitive.filter((file) => edits.files.includes(file) || !before.includes(file));
-  return [...new Set([...changed, ...dependenciesSince(primary, since)])];
+  const added = dependenciesSince(primary, since);
+  return [...new Set([...sensitive, ...before])].filter(
+    (file) => edits.files.includes(file) || !before.includes(file) || added.includes(file),
+  );
 }
 
 /**

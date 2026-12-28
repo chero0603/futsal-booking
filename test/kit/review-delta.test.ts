@@ -186,15 +186,6 @@ test("合格した回の後に、main での移動か、main が一覧に足し�
   }
 });
 
-test("合格した回の後に、変えた依存のファイルの片方だけを main の中身に戻したら、残した依存と食い違うことがあるので、セキュリティの審査をやり直す", (t) => {
-  const { dir, input } = reviewedPr(t, { "package.json": "{}\n", "package-lock.json": "{}\n" });
-  commit(dir, { "package.json": null });
-  assert.match(
-    input(passed(3).replace("src/b.txt", "package.json")).stderr,
-    /できないので、やり直す（.*: package\.json）/,
-  );
-});
-
 test("分岐点の設定が読めなくても、合格した回に対象だったとはみなさず、main が一覧に足したパスのファイルの審査をやり直す", (t) => {
   const pretty = (files: Record<string, string>) => JSON.stringify(JSON.parse(files["kit.config.json"] ?? ""), null, 2);
   const fixed = pretty({ "kit.config.json": config });
