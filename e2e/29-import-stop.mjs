@@ -1,11 +1,12 @@
 // e2e の項目: お客さんの名簿の取り込みが、途中で止まったとき（通信が切れた、混み合っていた、本人の確認が切れた、ログアウトしていた）と、
-// 取り込んだ回を取り消したとき。scripts/e2e.mjs が順に読む
+// 取り込んだ回を取り消したときと、イベントの取り込みの途中で、料金の種類が使えなくなったとき。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { heading, press, textOf } from "./facility.mjs";
-import { ageSessions, db, one } from "./harness.mjs";
+import { addDays, dateOf } from "../src/domain/jst.ts";
+import { heading, KINDS, press, textOf } from "./facility.mjs";
+import { ageSessions, db, one, q } from "./harness.mjs";
 import { step, unexpected } from "./helpers.mjs";
-import { ADMIN, clear, CONFIRM, DONE, LOST, openImport, PATH, saved, tableOf } from "./import.mjs";
+import { ADMIN, clear, CONFIRM, DONE, LOST, openImport, PATH, saved, tableOf, TOP } from "./import.mjs";
 
 const browser = await chromium.launch();
 const { page, doing, sums, confirm, run, cancelInTab, asking } = await openImport(browser);
@@ -166,6 +167,72 @@ await step(
     await heading(page, DONE);
     assert.equal(saved().length, 3);
     assert.deepEqual(unexpected(/status of 503/), []);
+  },
+);
+
+await step(
+  "イベントを取り込んでいる途中で、料金の種類が隠されたら、わけと、ここまでに入った件数を出して止まる。種類を戻して続ければ、残りだけが入る。はじめの 50 件が断られたときは、途中で種類が戻っても、1 件も入らない",
+  async () => {
+    const path = `${TOP}/import/events`;
+    const on = await openImport(browser, path);
+    const kinds = (hidden) =>
+      db
+        .prepare(`UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = 'torikomi'`)
+        .run(JSON.stringify(KINDS.map((kind) => ({ ...kind, hidden: hidden && kind.id === "student" }))));
+    kinds(false);
+    const rows = Array.from({ length: 110 }, (_, i) => `${addDays(dateOf(new Date()), i + 2)}\t19:00\t21:00\n`);
+    await on.paste(`日付\t開始\t終了\n${rows.join("")}`);
+    await press(on.page, "次へ");
+    await on.page.locator("#names-court select").selectOption({ label: "Aコート" });
+    await on.page.locator("#names-type select").selectOption({ label: "個人参加" });
+    await press(on.page, "次へ");
+    await on.page.fill("#name", "個サル");
+    await on.page.fill("#capacity", "15");
+    await on.page.fill("#price-general-visitor", "1500");
+    await on.page.fill("#price-student-visitor", "1000");
+    await press(on.page, "次へ");
+    await heading(on.page, CONFIRM);
+    const held = () => q(`SELECT 1 FROM "event" WHERE "tenantId" = 'torikomi'`).length;
+    /** 「取り込む」を押し、2 つめの 50 件を送る直前に、学生の種類を隠すか、戻す */
+    const runWith = async (hidden) => {
+      let count = 0;
+      await on.page.route(path, async (route) => {
+        if (route.request().method() === "POST" && ++count === 2) kinds(hidden);
+        await route.fallback();
+      });
+      on.doing();
+      await press(on.page, "取り込む");
+    };
+    kinds(true);
+    await runWith(false);
+    await on.page.locator("[data-error-summary]").waitFor();
+    assert.deepEqual(await on.errors(), [
+      "料金を入れた種類に、使えなくなったものがあります。「はじめからやり直す」を押して、決め直してください。",
+    ]);
+    assert.deepEqual([on.doing(), held()], [["run", "check", "check"], 0]);
+    await on.page.unroute(path);
+
+    await runWith(true);
+    const stop = on.page.locator("[data-stop]");
+    await stop.waitFor();
+    assert.match(
+      await textOf(stop),
+      /^料金を入れた種類に、使えなくなったものがあります。.*ここまでに、50 件が入りました。/,
+    );
+    assert.deepEqual(on.doing(), ["run", "run"], "後の分は送らない");
+    assert.equal(held(), 50);
+    // 戻さずに続けても、止まったまま
+    await press(on.page, "続ける");
+    await stop.waitFor();
+    assert.equal(held(), 50);
+    kinds(false);
+    await press(on.page, "続ける");
+    await heading(on.page, DONE);
+    assert.deepEqual(await on.sums(), { total: 110, added: 110, bad: 0 });
+    assert.equal(held(), 110);
+    clear();
+    await on.page.context().close();
+    assert.deepEqual(unexpected(/status of 400/), []);
   },
 );
 
