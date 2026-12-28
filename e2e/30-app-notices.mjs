@@ -20,6 +20,11 @@ await client.signUpByEmail(EMAIL, "しらせ");
 /** 画面からアプリへの知らせ */
 const told = [];
 const page = await openApp(browser, { ...PHONE, userAgent: UA.app }, told, client);
+/** 画面 path が開いたという知らせを待つ。読み終わった後に届く */
+async function openedAt(path) {
+  const isOpened = ({ type, url }) => type === "opened" && url === B + path;
+  for (let i = 0; i < 50 && !told.some(isOpened); i++) await page.waitForTimeout(100);
+}
 
 await step(
   "開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、だれの画面かだけを知らせる",
@@ -27,7 +32,7 @@ await step(
     const guest = await openApp(browser, { ...PHONE, userAgent: UA.app }, told);
     const requestedAt = () => guest.evaluate(() => performance.timing.requestStart);
     await guest.goto(`${B}/login`);
-    await guest.waitForLoadState();
+    await openedAt("/login");
     told.length = 0;
     await guest.fill("#email", "app-notices");
     await guest.locator("#email").blur();
@@ -35,7 +40,7 @@ await step(
     await guest.locator("[data-error-summary]").waitFor();
     const answeredAt = await requestedAt();
     await guest.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
-    await guest.waitForURL(`${B}/help/recovery`);
+    await openedAt("/help/recovery");
     const startedAt = await requestedAt();
     assert.deepEqual(told, [
       { type: "sent", isLeaving: false },

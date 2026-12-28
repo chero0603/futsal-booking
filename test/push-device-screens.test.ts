@@ -244,10 +244,12 @@ function received({ text }: Res) {
   const input = { value: "", form: { requestSubmit: () => done.push(`送る: ${input.value}`) } };
   const page = {
     document: {
+      body: { dataset: {} },
       addEventListener: () => {},
       getElementById: (id: string) => (text.includes(` id="${id}"`) ? input : null),
     },
     navigator: {},
+    performance: { timing: {} },
     alert: (message: string) => done.push(`知らせる: ${message}`),
   };
   runInNewContext(
