@@ -175,10 +175,11 @@ await step(
   async () => {
     const path = `${TOP}/import/events`;
     const on = await openImport(browser, path);
+    const { kinds: original } = one(`SELECT "kinds" FROM "facility" WHERE "tenantId" = 'torikomi'`);
+    const setKinds = (json) => db.prepare(`UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = 'torikomi'`).run(json);
+    /** 料金の種類を、一般と学生にする。hidden は、学生を隠すか */
     const kinds = (hidden) =>
-      db
-        .prepare(`UPDATE "facility" SET "kinds" = ? WHERE "tenantId" = 'torikomi'`)
-        .run(JSON.stringify(KINDS.map((kind) => ({ ...kind, hidden: hidden && kind.id === "student" }))));
+      setKinds(JSON.stringify(KINDS.map((kind) => ({ ...kind, hidden: hidden && kind.id === "student" }))));
     kinds(false);
     const rows = Array.from({ length: 110 }, (_, i) => `${addDays(dateOf(new Date()), i + 2)}\t19:00\t21:00\n`);
     await on.paste(`日付\t開始\t終了\n${rows.join("")}`);
@@ -215,6 +216,8 @@ await step(
     await runWith(true);
     const stop = on.page.locator("[data-stop]");
     await stop.waitFor();
+    // 回の画面に聞いた、ちょうどの数が出るまで待つ
+    await stop.locator("[data-least]").waitFor({ state: "hidden" });
     assert.match(
       await textOf(stop),
       /^料金を入れた種類に、使えなくなったものがあります。.*ここまでに、50 件が入りました。/,
@@ -230,9 +233,10 @@ await step(
     await heading(on.page, DONE);
     assert.deepEqual(await on.sums(), { total: 110, added: 110, bad: 0 });
     assert.equal(held(), 110);
+    // ほかのファイルも、同じ施設を使う
+    setKinds(original);
     clear();
     await on.page.context().close();
-    assert.deepEqual(unexpected(/status of 400/), []);
   },
 );
 

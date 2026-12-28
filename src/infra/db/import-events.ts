@@ -43,14 +43,24 @@ const OWN = `SELECT r."value" AS "n", i."id" || '-' || e."importLine" AS "id", e
   CROSS JOIN "event" e ON e."importId" = i."id" AND e."importLine" = CAST(r."value" AS INTEGER) AND +e."tenantId" = ?1
   WHERE i."canceledAt" IS NULL OR e."canceledAt" IS NULL`;
 const ownRow = eventRow
-  .omit({
-    decidedAt: true,
-    canceledAt: true,
-    version: true,
-    entered: true,
-    hasEntries: true,
-    waiting: true,
-    courts: true,
+  .pick({
+    id: true,
+    type: true,
+    name: true,
+    about: true,
+    level: true,
+    alone: true,
+    ball: true,
+    bib: true,
+    shoes: true,
+    courtIds: true,
+    startAt: true,
+    endAt: true,
+    capacity: true,
+    minimum: true,
+    prices: true,
+    closeHours: true,
+    showName: true,
   })
   .extend({ n: z.string(), eventId: z.string(), canceled: flag });
 
