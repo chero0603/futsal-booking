@@ -203,18 +203,20 @@ test("スタッフの招待・取り消し・続ける・役割の変更・解�
     rows(app, "tenantMember", "userId", "role", "renewedAt"),
   ];
   const member = `${STAFFING}/members/s2-t1`;
+  /** 公開するまで、設定のどの画面にも出る */
+  const back = "/staff/t/t1 残りの作業の一覧に戻る";
   const buttons = async () => {
     const { actions, links } = screen(await tab.get(STAFFING));
     return [...actions.map((action) => action.split(" ")[1]), ...links];
   };
   const before = state();
-  assert.deepEqual(await buttons(), ["続ける", "招待を取り消す", "招待する", `${member} 変更`]);
+  assert.deepEqual(await buttons(), ["続ける", "招待を取り消す", "招待する", back, `${member} 変更`]);
   t.mock.timers.setTime(T0 + 10 * MINUTE);
   for (const { path, form } of operations) assert.equal((await tab.post(path, form)).location, confirmPath, path);
   assert.equal((await tab.get(member)).location, confirmPath, "変更の画面");
   assert.deepEqual(state(), before);
   // 一覧は見られる。ボタンの代わりに、本人の確認へのリンクが出る
-  assert.deepEqual(await buttons(), [`${confirmPath} 本人の確認をする`]);
+  assert.deepEqual(await buttons(), [back, `${confirmPath} 本人の確認をする`]);
   assert.match((await tab.get(STAFFING)).text, /member@example\.jp/);
 
   // 自分のアドレスが入った画面から、コードで確かめると、元の画面に戻って操作できる
@@ -231,7 +233,7 @@ test("スタッフの招待・取り消し・続ける・役割の変更・解�
   ]);
   await app.settle();
   assert.equal((await tab.post(`/staff/login/verify?next=${STAFFING}`, { otp: lastCode(app) })).location, STAFFING);
-  assert.deepEqual(await buttons(), ["続ける", "招待を取り消す", "招待する", `${member} 変更`]);
+  assert.deepEqual(await buttons(), ["続ける", "招待を取り消す", "招待する", back, `${member} 変更`]);
   assert.equal((await tab.get(member)).status, 200);
   for (const { path, form } of operations)
     assert.match(
