@@ -25,7 +25,7 @@ const pushJson = ({ push }: Notice) => (push ? JSON.stringify(push) : null);
 /** 前の日のお知らせ。id は、知らせる予約か申し込み。expiresAt を過ぎたら送らない */
 type Reminder = { id: string; expiresAt: Date };
 
-/** 送信待ちに入れる 1 通。1 回の操作で、いくつも入れるもの（bulk。イベントの中止、退会の取り消し）は、ほかのメールの後に送る */
+/** 送信待ちに入れる 1 通。1 回の操作で、いくつも入れるもの（bulk。イベントの中止、退会の取り消しなど）は、ほかのメールの後に送る */
 export type Queued = Mail & { bulk?: boolean };
 /**
  * 直前の文が行を変えたときだけ、メールを送信待ちに入れる文。操作と同じトランザクション（batch）の、操作のすぐ後に置く。
@@ -51,15 +51,23 @@ export const enqueueIfChanged = (db: D1Database, mail: Queued, now: Date, remind
 
 /**
  * 1 回の操作で、何人にも送るメールを、一斉のメールとして入れる文。select は、宛先ごとに "to"・"subject"・"text"・"push"（知らせないなら
- * null）の 1 行を返す文で、values は、その ?3 から後の値
+ * null）の 1 行を返す文で、values は、その ?3 から後の値。messageOf は、施設が書いた連絡なら、そのイベント。ほかの一斉のメールの後に送る
+ * （すぐ後にイベントを中止したとき、中止の知らせを待たせないように）
  */
-export const enqueueBulk = (db: D1Database, select: string, now: Date, values: string[]) =>
+export const enqueueBulk = (
+  db: D1Database,
+  select: string,
+  now: Date,
+  values: string[],
+  messageOf: string | null = null,
+) =>
   db
     .prepare(
-      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "bulk", "expiresAt")
-       SELECT lower(hex(randomblob(16))), m."to", m."subject", m."text", m."push", 0, 'ready', ?1, 1, ?2 FROM (${select}) m`,
+      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "bulk", "eventId", "expiresAt")
+       SELECT lower(hex(randomblob(16))), m."to", m."subject", m."text", m."push", 0, 'ready', ?1, ${messageOf ? 2 : 1},
+         ?${values.length + 3}, ?2 FROM (${select}) m`,
     )
-    .bind(now.toISOString(), expiryOf(now), ...values);
+    .bind(now.toISOString(), expiryOf(now), ...values, messageOf);
 
 export const mailOutboxStore = (db: D1Database) => ({
   enqueue: async (mail: Mail, now: Date, state: "ready" | "prepared" = "ready") => {
@@ -81,9 +89,10 @@ export const mailOutboxStore = (db: D1Database) => ({
   },
 
   /**
-   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、1 回の操作でいくつも送るメール（bulk）、前の日の
-   * お知らせ（remindId がある）、週のまとめ（remindId があり、bulk。weekly-mails.ts）の順に取る。後の 2 つは、reminders が true のときだけ
-   * 取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールがたまっていても、新しいメールを待たせないように）。
+   * 次に送る 1 通を、lockedUntil まで確保する。無ければ null。1 人ずつに送るメール、1 回の操作でいくつも送るメール（bulk が 1）、
+   * 施設が書いた連絡（bulk が 2）、前の日のお知らせ（remindId がある）、週のまとめ（remindId があり、bulk が 1。weekly-mails.ts）の順に
+   * 取る。後の 2 つは、reminders が true のときだけ取る。同じ種類の中では、送ろうとした回数の少ないものを先にする（断られ続けるメールが
+   * たまっていても、新しいメールを待たせないように）。
    * 確保したまま終わらなかったもの（送る途中で処理が落ちた）は、lockedUntil が過ぎたら取り直す。届いたか分からないので、remindId のある
    * ものは取り直さない
    */
