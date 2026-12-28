@@ -103,13 +103,19 @@ export async function setupFor(c: C, o: OpenedFacility): Promise<Html | null> {
 
 export const setup = new Hono<AppEnv>();
 
-/** 作業を「使わない」にするか（unused）、戻す（used）。選べない作業なら、何もしない */
+/**
+ * 作業を「使わない」にするか（unused）、戻す（used）。選べない作業なら、何もしない。「使わない」にしたら、次の作業の出る一番上へ、戻したら、
+ * 押した行へ移る
+ */
 setup.post(
   "/staff/t/:id/setup",
   managed(async (c, o) => {
     const { unused, used } = await sentValues(c);
     const step = unused ?? used ?? "";
-    if (isOptional(step)) await c.var.store.setup.choose(o.tenant.id, step, unused !== undefined);
-    return c.redirect(`/staff/t/${o.tenant.id}`);
+    const top = `/staff/t/${o.tenant.id}`;
+    if (!isOptional(step)) return c.redirect(top);
+    const isUnused = unused !== undefined;
+    await c.var.store.setup.choose(o.tenant.id, step, isUnused);
+    return c.redirect(isUnused ? top : `${top}#s-${step}`);
   }),
 );

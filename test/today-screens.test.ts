@@ -769,8 +769,8 @@ test("取り込みと QR は「使わない」を選ぶと残りから外れ、�
     names(text, /<button [^>]*aria-label="([^"]*)"[^>]*>やっぱり使う/g),
     UNUSED.map((name) => `${name}を、やっぱり使う`),
   );
-  // 上から 1 つめの「やっぱり使う」は、お客さん
-  assert.equal((await press(tab, TOP, "やっぱり使う")).location, TOP);
+  // 上から 1 つめの「やっぱり使う」は、お客さん。スマホでは一覧の下のほうにあるので、押した行に戻って、変わったことを見せる
+  assert.equal((await press(tab, TOP, "やっぱり使う")).location, `${TOP}#s-customers`);
   const { next, heading, rows: listed } = await shownAt(tab);
   assert.deepEqual([heading, next, listed[2]], ["公開するまでの作業 残り 2 つ", "次はこれ：お客さん", ROWS[2]]);
 });
@@ -823,6 +823,7 @@ test("担当者は「使わない」を送れず（403）、ほかの施設の�
     { unused: "courts" },
     { unused: "publish" },
     { unused: "x" },
+    { used: "guide" },
     { x: "events" },
     {},
   ])

@@ -10,7 +10,7 @@ export const LIST_CSS = `
 .entries li:last-child{border-bottom:0}
 .entries .full,.entries .do{grid-column:1/-1}
 .entries .do{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:var(--s2)}
-.visits li{scroll-margin-top:40vh}
+:is(.visits,.setup) li{scroll-margin-top:40vh}
 .visits .do span{font-weight:700}
 .count{font-size:var(--t2)}
 .tasks{max-width:960px;margin:0 0 var(--s5);border-color:var(--ink)}

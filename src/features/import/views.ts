@@ -42,7 +42,8 @@ export type NameField = { id: string; label: string; count: number | null; value
 const hidden = (name: string, value: string) => html`<input type="hidden" name="${name}" value="${value}">`;
 /**
  * max は、1 回に送れる行の数、action は送る先、again は、本人を確かめ直す画面、words は、表の種類ごとに違う文。setup は、残りの作業の一覧に戻る
- * リンク（公開した施設なら null）。出すのは、はじめの画面と、取り込んだ後だけ（途中で離れると、登録する前の表が消えるため）
+ * リンク（公開した施設なら null）。出すのは、はじめの画面と、取り込んだ後だけ（途中で離れると、登録する前の表が消えるため）。取り込んだ後も、
+ * 直しや続きが残ることがあるので、目立たせない
  */
 type Links = { max: number; action: string; again: string; words: Words; setup: Html | null };
 
