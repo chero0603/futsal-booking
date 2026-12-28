@@ -168,9 +168,10 @@ test("直しが要る行に、行の番号とわけが出て、その場で直�
     { date: "2027/1/7", deadline: "前日" },
     { date: "2027/1/8", court: "Bコート" },
     { date: "1月9日", deadline: "2027/1/9 18:00" },
+    { date: "2027/1/10", deadline: "まで" },
   );
-  const confirm = await confirmedEvents(tab, table);
-  assert.deepEqual(sums(confirm.text), { total: 5, fresh: 1, bad: 4 });
+  const confirm = await confirmedEvents(tab, table, { ...PAYS, closeHours: "24" });
+  assert.deepEqual(sums(confirm.text), { total: 6, fresh: 1, bad: 5 });
   const UNREAD =
     "申し込みの締め切りを、一覧から選んでください。どの行も同じなら、列を合わせる画面で「この表には無い」にすると、1 回で選べます。";
   assert.deepEqual(screen(confirm).errors, {
@@ -179,19 +180,27 @@ test("直しが要る行に、行の番号とわけが出て、その場で直�
     "3-max": "3 行目：定員を、1〜999 の数字で入力してください。",
     "4-closeHours": `4 行目：${UNREAD}`,
     "6-date": "6 行目：日付は、2027/1/5 のように、年から書いてください。",
+    "7-closeHours": `7 行目：${UNREAD}`,
   });
   assert.deepEqual(fixing(confirm.text, 3), { "種類（表では「ソサイチ」）": "", 定員: "10〜15名" });
   assert.deepEqual(fixing(confirm.text, 4), { "申し込みの締め切り（表では「前日」）": "" });
   assert.deepEqual(fixing(confirm.text, 6), { 日付: "1月9日", 始まり: "19:00", 終わり: "21:00" });
   assert.match(main(confirm.text), /3 行目 2027\/1\/6 19:00 Aコート エンジョイ個サル/);
 
-  const fixes = { "2-title": "平日個サル", "3-max": "15", "3-typeId": "school", "4-closeHours": "24" };
+  assert.deepEqual(fixing(confirm.text, 7), { "申し込みの締め切り（表では「まで」）": "" });
+  const fixes = {
+    "2-title": "平日個サル",
+    "3-max": "15",
+    "3-typeId": "school",
+    "4-closeHours": "24",
+    "7-closeHours": "48",
+  };
   app.db.exec(`UPDATE "court" SET "hidden" = 1 WHERE "id" IN ('B', 'AB')`);
   const again = await send(tab, confirm, "check", { ...fixes, "6-date": "2027/1/9" });
   assert.deepEqual(screen(again).errors, { "5-courtId": "5 行目：コートを選んでください。" });
   assert.deepEqual(fixing(again.text, 5), { "コート（表では「Bコート」）": "" });
   const done = await send(tab, again, "run", { "5-courtId": "A" });
-  assert.deepEqual(sums(done.text), { total: 5, added: 5, bad: 0 });
+  assert.deepEqual(sums(done.text), { total: 6, added: 6, bad: 0 });
   assert.deepEqual(
     events(app).map(({ n, type, name, capacity, close, courts }) => [n, type, name, capacity, close, courts]),
     [
@@ -200,6 +209,7 @@ test("直しが要る行に、行の番号とわけが出て、その場で直�
       [4, "pickup", "エンジョイ個サル", 15, 24, ["A"]],
       [5, "pickup", "エンジョイ個サル", 15, 3, ["A"]],
       [6, "pickup", "エンジョイ個サル", 15, 1, ["A"]],
+      [7, "pickup", "エンジョイ個サル", 15, 48, ["A"]],
     ],
   );
 });
@@ -227,6 +237,67 @@ test("使う面は、つなげて貸すコートの名前からも、「Aコー�
     "B 2027-01-06T19:00 21:00",
     "B 2027-01-07T19:00 21:00",
   ]);
+});
+
+/** C〜F の 4 面を足して、6 面にする */
+function sixCourts({ db }: Parameters<typeof rows>[0]) {
+  for (const [i, id] of ["C", "D", "E", "F"].entries()) {
+    db.prepare(`INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES (?1, 't1', ?1 || 'コート', ?2)`).run(
+      id,
+      3 + i,
+    );
+    db.prepare(
+      `INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices")
+       SELECT ?1 || "id", 't1', ?1, "days", "start", "end", "prices" FROM "courtRate" WHERE "courtId" = 'B'`,
+    ).run(id);
+  }
+}
+
+test("「すべてのコート」で確かめた後に、コートを隠すか、また出すと、確かめたときと違う面では入れずに、その行だけが残る。選び直すと、いまの面で入る", async (t) => {
+  const { app, tab } = await manager(t);
+  sixCourts(app);
+  const hide = (hidden: number) => app.db.exec(`UPDATE "court" SET "hidden" = ${hidden} WHERE "id" = 'F'`);
+  /** 選ぶ欄の「すべてのコート」の値 */
+  const allIn = (html: string) =>
+    /<option value="([^"]*)"[^>]*>すべてのコート</.exec(html)?.[1] ?? assert.fail("「すべてのコート」が無い");
+  const surfaces = ["A", "B", "C", "D", "E", "F"];
+  const months = [
+    { month: 1, before: 0, after: 1, shown: 6, left: 5 },
+    { month: 2, before: 1, after: 0, shown: 5, left: 6 },
+  ];
+  for (const { month, before, after, shown, left } of months) {
+    hide(before);
+    const table = eventTable({ court: "全面", date: `2027/${month}/5` }, { date: `2027/${month}/6` });
+    const page = await named(tab, EVENT_IMPORT, table);
+    const court = { "表の「全面」": allIn(page.text) };
+    const common = await send(tab, page, "common", picks(page, { ...PICKUP, ...court }));
+    const confirm = await send(tab, common, "check", PAYS);
+    assert.deepEqual(sums(confirm.text), { total: 2, fresh: 2, bad: 0 });
+    const where = surfaces.slice(0, shown).map((id) => `${id}コート`);
+    assert.equal(listed(confirm.text, "fresh")[0]?.split("　")[1], where.join("・"), "確かめる画面に、使う面が出る");
+    // 分けて送った、次の分（502 行目）とも、重なりを見つける
+    const seen = unescape(/data-seen value="([^"]*)"/.exec(confirm.text)?.[1] ?? "");
+    const text = eventTable({ court: "全面", date: `2027/${month}/5`, start: "20:00", end: "22:00" });
+    const next = await send(tab, common, "check", { ...PAYS, text, first: "502", seen });
+    assert.match(
+      screen(next).errors["502-start"] ?? "",
+      /表の 2 行目（すべてのコート 19:00〜21:00）と、時間が重なっています。/,
+    );
+
+    hide(after);
+    const done = await send(tab, confirm, "run");
+    assert.deepEqual(sums(done.text), { total: 2, added: 1, bad: 1 });
+    assert.deepEqual(screen(done).errors, { "2-courtId": "2 行目：コートを選んでください。" });
+    assert.deepEqual(fixing(done.text, 2), { "コート（表では「全面」）": "" });
+    const own = () => events(app).filter(({ start }) => start.startsWith(`2027-0${month}`));
+    assert.deepEqual(
+      own().map(({ n, courts }) => [n, courts]),
+      [[3, ["A"]]],
+    );
+    const fixed = await send(tab, done, "run", { "2-courtId": allIn(done.text) });
+    assert.deepEqual(sums(fixed.text), { total: 2, added: 2, bad: 0 });
+    assert.deepEqual(own()[0]?.courts, surfaces.slice(0, left));
+  }
 });
 
 test("もう終わったイベントは、数と一覧だけ。始まっているイベントは、直しが要る", async (t) => {

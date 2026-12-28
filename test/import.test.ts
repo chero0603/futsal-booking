@@ -1464,6 +1464,7 @@ test("定員・料金・締め切りを、単位の付いた書き方から読�
     開始時刻まで: 0,
     "2日前": 48,
     "２日前まで": 48,
+    " 3時間前まで ": 3,
     "1週間前": 168,
     "2027/1/5 18:00": 1,
     "2027年1月5日(火) 18:00まで": 1,
@@ -1493,10 +1494,16 @@ test("定員・料金・締め切りを、単位の付いた書き方から読�
     "2027/1/5 20:00",
     "2027/1/5 17:00〜18:00",
     "2027/1/5 18:00 2027/1/5 17:00",
+    "まで",
+    " まで ",
+    "まで まで",
+    "開始の",
+    "前",
+    "-",
   ];
   for (const text of unread) assert.equal(readClose(text, start), undefined, text);
   assert.equal(readClose("2027/1/5", timeOf(FIFTH, 0)), undefined, "日付だけなら、0 時とは読まない");
-  assert.equal(readClose(" ", start), null, "書いていない");
+  for (const text of ["", " "]) assert.equal(readClose(text, start), undefined, "書いていないだけでは、決めない");
   assert.equal(readClose("2027/1/5 18:00", null), null, "始まりが読めなければ、まだ比べない");
   assert.equal(readClose("3時間前", null), 3);
   assert.equal(readClose("前日", null), undefined);
@@ -1527,7 +1534,7 @@ test("使う面の組み合わせは、1 面のコートが 4 つまでなら、
   assert.deepEqual(setsOf(...four, place("E"), place("ED", ["E", "D"])).slice(-3), [
     "E E面 E",
     "ED ED面 D,E",
-    "all すべてのコート A,B,C,D,E",
+    "A+B+C+D+E すべてのコート A,B,C,D,E",
   ]);
   assert.equal(courtSets([...four, place("E")]).length, 6);
 });

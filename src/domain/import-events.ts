@@ -93,8 +93,9 @@ function hoursBefore(text: string) {
   return count ? Number(count) * (unit === "日" ? 24 : 168) : hours && Number(hours);
 }
 /**
- * 締め切りを、開始の何時間前か（CLOSE_HOURS のどれか）で読む。空なら null。読めないか、選べるものと違えば undefined。年のある日時なら、始まり
- * （startAt）と比べる（始まりがまだ読めていなければ null）。「前日」は、同じ時刻までか、その日いっぱいか分からないので、読まない
+ * 締め切りを、開始の何時間前か（CLOSE_HOURS のどれか）で読む。読めないか、選べるものと違えば undefined（空や、「まで」だけのときも。開始の
+ * 時刻までとは決めつけない）。年のある日時なら、始まり（startAt）と比べる（始まりがまだ読めていなければ null）。「前日」は、同じ時刻までか、
+ * その日いっぱいか分からないので、読まない
  */
 export function readClose(text: string, startAt: Date | null) {
   const plain = text
@@ -103,7 +104,6 @@ export function readClose(text: string, startAt: Date | null) {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/ ?まで$/, "");
-  if (!plain) return null;
   const moment = readMoment(plain);
   if (!moment?.date || moment.time === null) {
     const hours = hoursBefore(plain.replaceAll(" ", ""));
@@ -124,7 +124,8 @@ const pick = <T>(list: T[], count: number): T[][] =>
   count ? list.flatMap((one, i) => pick(list.slice(i + 1), count - 1).map((rest) => [one, ...rest])) : [[]];
 /**
  * イベントに選べる、使う面（on）。1 面のコートと、つなげて貸すコートと、面の組み合わせ（1 面のコートが多ければ、すべてのコートだけ）。on は、
- * どれを選んでも、コートの並び順にする（作る画面で入れたものと同じ順。順が違うと、違う内容になる）
+ * どれを選んでも、コートの並び順にする（作る画面で入れたものと同じ順。順が違うと、違う内容になる）。組み合わせの id は、使う面をつないだもの。
+ * 確かめた後にコートを隠すか足すと、同じ id が無くなり、確かめたときと違う面では入らない（つなげて貸すコートの面は、後から変えられない）
  */
 export function courtSets(courts: Court[]) {
   const surfaces = courts.filter(({ parts }) => !parts);
@@ -134,12 +135,10 @@ export function courtSets(courts: Court[]) {
     name,
     on: parts ? idsOf(surfaces).filter((one) => parts.includes(one)) : [id],
   }));
-  if (surfaces.length > MAX_SETS) return [...own, { id: "all", name: "すべてのコート", on: idsOf(surfaces) }];
+  const setOf = (set: Court[], name: string) => ({ id: idsOf(set).join("+"), name, on: idsOf(set) });
+  if (surfaces.length > MAX_SETS) return [...own, setOf(surfaces, "すべてのコート")];
   const sets = surfaces.flatMap((_, i) => (i ? pick(surfaces, i + 1) : []));
-  return [
-    ...own,
-    ...sets.map((set) => ({ id: idsOf(set).join("+"), name: set.map(({ name }) => name).join("・"), on: idsOf(set) })),
-  ];
+  return [...own, ...sets.map((set) => setOf(set, set.map(({ name }) => name).join("・")))];
 }
 
 /**
