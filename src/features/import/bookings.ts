@@ -253,9 +253,9 @@ export const bookings: SheetOf<Row> = {
     ...errorOn("date", sent["date"] ? null : "日付の列を選んでください。"),
     ...contactColumns(sent),
   ],
-  headings: [...BOOKING_COLUMNS.filter(({ id }) => id !== "givenName").map(({ label }) => label), "理由"],
+  headings: () => [...BOOKING_COLUMNS.filter(({ id }) => id !== "givenName").map(({ label }) => label), "理由"],
   rowsOf,
-  nameIn: (row, id) => row[id],
+  nameIn: (row, id) => (id === "kind" ? row.kind : row.court),
   async partOf(c, o, { rows, sent, runs, done }) {
     const store = c.var.store.importUses;
     const { id: tenantId } = o.tenant;
@@ -326,7 +326,7 @@ export const bookings: SheetOf<Row> = {
       known: guests,
       rows: toCsv(rows.map((row) => [row.n, ...ITEMS.map((id) => row[id])])),
       left: toCsv(sorted.bad.map(({ row, errors }) => [row.n, ...WRITTEN.map((id) => row[id]), reasonOf(errors)])),
-      different: part.different.map(({ n, id }) => ({ n, href: `/staff/t/${tenantId}/bookings/${id}` })),
+      different: part.different.map(({ n, own }) => ({ n, href: `/staff/t/${tenantId}/bookings/${own.id}` })),
       notes: [{ id: "", text: PERSON_NOTE }, ...(showTeam ? [{ id: "team", text: TEAM_NOTE }] : [])],
       options: remindField(remind, done),
     };
