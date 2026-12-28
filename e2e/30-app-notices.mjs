@@ -1,6 +1,6 @@
-// e2e の項目: アプリで開いた画面の知らせ。通知を受け取るボタンを押した後に、ほかの画面へ移ったときと、リンクで移る途中か、画面が開く途中で番号が
-// 届いたときと、使う人が替わったので見せ直した画面を、アプリが開き直したとき。scripts/e2e.mjs が順に読む。アプリの側の動きは app/test/bridge.test.ts、使う人が替わったときに見せ直す画面の
-// すべては test/switched-once.test.ts
+// e2e の項目: アプリで開いた画面の知らせ。開いた画面と、送った後の画面がだれのものか。通知を受け取るボタンを押した後に、ほかの画面へ移ったときと、
+// リンクで移る途中か、画面が開く途中で番号が届いたとき。使う人が替わったので見せ直した画面を、アプリが開き直したとき。scripts/e2e.mjs が順に読む。
+// アプリの側の動きは app/test/bridge.test.ts・person.test.ts、使う人が替わったときに見せ直す画面のすべては test/switched-once.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { pushReply, readMessage } from "../app/src/bridge.ts";
@@ -20,6 +20,33 @@ await client.signUpByEmail(EMAIL, "しらせ");
 /** 画面からアプリへの知らせ */
 const told = [];
 const page = await openApp(browser, { ...PHONE, userAgent: UA.app }, told, client);
+
+await step(
+  "開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、だれの画面かだけを知らせる",
+  async () => {
+    const guest = await openApp(browser, { ...PHONE, userAgent: UA.app }, told);
+    const requestedAt = () => guest.evaluate(() => performance.timing.requestStart);
+    await guest.goto(`${B}/login`);
+    await guest.waitForLoadState();
+    told.length = 0;
+    await guest.fill("#email", "app-notices");
+    await guest.locator("#email").blur();
+    await press(guest, "コードを送る");
+    await guest.locator("[data-error-summary]").waitFor();
+    const answeredAt = await requestedAt();
+    await guest.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
+    await guest.waitForURL(`${B}/help/recovery`);
+    const startedAt = await requestedAt();
+    assert.deepEqual(told, [
+      { type: "sent", isLeaving: false },
+      // だれも本人を確かめていないので、使っている人の印は空
+      { type: "who", who: "", isAnswer: true, startedAt: answeredAt },
+      { type: "who", who: "", isAnswer: false, startedAt },
+      { type: "opened", url: `${B}/help/recovery`, startedAt, who: "" },
+    ]);
+    await guest.context().close();
+  },
+);
 
 await step(
   "通知でも受け取るボタンを押して、番号を待つ間に、公開プロフィールの保存を断られたら、設定はまだだと知らせる",
@@ -102,10 +129,11 @@ await step(
       await answered;
       await slow.waitForLoadState();
       assert.deepEqual(messages, [NOT_YET], path);
-      // 送ったという知らせは、送る前の画面が開いた知らせの後に届く（先だと、送った結果が出たように見える）
+      // 使っている人の印は、スクリプトが動いたらすぐに届く。送ったという知らせは、送る前の画面が開いた知らせの後に届く（先だと、送った結果が
+      // 出たように見える）
       assert.deepEqual(
-        told.slice(0, 2).map(({ type }) => type),
-        path === "/mypage" ? ["opened", "sent"] : ["opened"],
+        told.slice(0, 3).map(({ type }) => type),
+        path === "/mypage" ? ["who", "opened", "sent"] : ["who", "opened"],
       );
     }
     assert.equal(q(PHONES, userId(EMAIL)).length, 1);
