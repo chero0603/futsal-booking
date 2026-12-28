@@ -41,6 +41,7 @@ import {
   reviewScope,
   sensitiveFiles,
   sensitiveSince,
+  unmergedFiles,
 } from "./review-security.mjs";
 
 const run = (command, args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -110,7 +111,7 @@ if (!diff.trim())
   stop(`PR の差分が空です（${primary} との違いがありません）。審査する中身が無いので、合格にはできません。`);
 // 審査した対象は、後からは、そのコミットと分岐点の一覧でしか分からない（sensitiveSince）。既定ブランチが一覧に足したパスを取り込まない
 // まま審査すると、取り込んだ後に、審査の後に対象が増えたものと見分けられない
-const unmerged = sensitiveSince(primary, sensitiveFiles(primary), head);
+const unmerged = unmergedFiles(primary);
 if (unmerged.length)
   stop(
     `${primary} が、セキュリティの審査の対象の一覧（kit.config.json）に、この PR のファイルが入るパスを足しています（${unmerged.join("、")}）。${primary} を取り込んで push してから、もう一度実行してください。`,
@@ -167,6 +168,13 @@ else {
   write(`issue-${issue}.md`, `${body}\n## コメント\n\n${note}${text.join("")}`);
 }
 const configs = reviewConfigs(primary);
+/** 要件の審査役が前に見た後に、新しく依存のファイルになったもの（手で変えていなくても、差分の全体を依存の観点で見る） */
+const added = since ? dependenciesSince(primary, fulfilled ?? before) : [];
+if (added.length)
+  write(
+    `pr-${number}-dependencies.md`,
+    `前に要件を審査した後に、新しく依存のファイルになったもの。前の回からの差分に無くても、PR の全体の差分（pr-${number}.diff）を、依存の観点で審査する。\n\n${added.map((file) => `- ${file}\n`).join("")}`,
+  );
 if (dependabot || dependencies(primary, configs).length) {
   paths.push(resolve(".agents/skills/pr-merge/dependency-review.md"));
   const own = config.docs.dependencyReview;
@@ -188,13 +196,10 @@ if (since && sensitive.length) {
       : "セキュリティの合格の引き継ぎ: できるので、やり直さない（合格した回の後に、対象のファイルは変わらず、増えてもいない）",
   );
 }
-if (since && fulfilled) {
-  const added = dependenciesSince(primary, fulfilled);
-  if (added.length)
-    console.error(
-      `要件の合格の引き継ぎ: できないので、やり直す（新しく依存のファイルになり、依存の観点で見ていないファイル: ${added.join("、")}）`,
-    );
-}
+if (fulfilled && added.length)
+  console.error(
+    `要件の合格の引き継ぎ: できないので、やり直す（新しく依存のファイルになり、依存の観点で見ていないファイル: ${added.join("、")}）`,
+  );
 const fingerprint = diffFingerprint(`origin/${primary}`, head);
 if (!fingerprint) stop("審査する差分の指紋を作れません。");
 const verdict = reviewVerdict({ head, fingerprint, security: sensitive.length > 0 });

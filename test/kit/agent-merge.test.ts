@@ -434,7 +434,7 @@ test("AI のフックは、オプションを付けた形を長く並べても�
     ["wrangler ", "-a x ", "deploy"],
     ["wrangler ", "-a x ", "types; git push origin main"],
     ["wrangler d1 ", "-a x ", "delete DB"],
-    ["sudo ", "wrangler -a ", "types; git push origin main"],
+    ["sudo ", "wrangler -a d1 -a ", "types; git push origin main"],
     ["npm ", "-a run ", "check; git push origin main"],
     ["npm run ", "-a x ", "deploy"],
   ] as const)
@@ -442,6 +442,11 @@ test("AI のフックは、オプションを付けた形を長く並べても�
       check(`deny: ${before}(${repeated})x${count} ${after}`, before + repeated.repeat(count) + after, "deny");
   for (const usual of ["npm exec -- tsc", "npx tsc", "npm x -- biome check", "npm run -s check"])
     check(`allow: ${usual} x50`, Array.from({ length: 50 }, () => usual).join(" && "), "allow");
+  const files = Array.from({ length: 500 }, (_, i) => `test/kit/some-${i}.test.ts`).join(" ");
+  for (const before of ["git add", "rm -f", "node --test", "npx prettier --check", "npm run -s format --"])
+    check(`allow: ${before} とファイル 500 個`, `${before} ${files}`, "allow");
+  const body = "- npm run -s check の -s は出力を減らす\n".repeat(500);
+  check("allow: 長いヒアドキュメント", `cat > note.md <<'EOF'\n${body}EOF`, "allow");
 });
 
 test("フックが無くても最新の審査・検査・PR CI が揃うまでマージせず、main でも照合する", { concurrency: true }, (t) => {

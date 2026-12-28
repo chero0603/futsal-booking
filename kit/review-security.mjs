@@ -51,16 +51,16 @@ function listsAt(commit) {
   }
 }
 
-/** 既定ブランチの commit の一覧。読めなければ、head までに PR で変えたファイルを、すべて対象にする */
-function primaryLists(primary, commit, head) {
-  const lists = listsAt(commit);
-  if (lists) return lists;
-  const all = changedFiles(`origin/${primary}...${head}`);
-  return { securityReviewPaths: all, dependencyFiles: all };
+/**
+ * 審査する PR の kit.config.json と、既定ブランチの一覧（PR が一覧からパスを消して外れないように、両方を合わせる）。既定ブランチの一覧を
+ * 読めなければ、PR で変えたファイルを、すべて対象にする
+ */
+export function reviewConfigs(primary) {
+  const lists = listsAt(`origin/${primary}`);
+  if (lists) return [loadConfig(), lists];
+  const all = changedFiles(`origin/${primary}...HEAD`);
+  return [loadConfig(), { securityReviewPaths: all, dependencyFiles: all }];
 }
-
-/** 審査する PR の kit.config.json と、既定ブランチの一覧（PR が一覧からパスを消して外れないように、両方を合わせる） */
-export const reviewConfigs = (primary) => [loadConfig(), primaryLists(primary, `origin/${primary}`, "HEAD")];
 
 /** commit までに PR の全体で変えた、configs のどれかで、依存のファイル（依存の観点でも審査する） */
 const dependenciesAt = (primary, commit, configs) =>
@@ -100,13 +100,12 @@ export function handEdits(primary, since) {
 
 /**
  * since（合格した回のコミット）を審査したときの一覧。since と、その分岐点のものを合わせる（分岐点の後に既定ブランチが足したパスは、
- * 取り込むまで審査を始めないので、審査したときの対象と同じ。kit/review-input.mjs）。分岐点が分からなければ null
+ * 取り込むまで審査を始めないので、審査したときの対象と同じ。kit/review-input.mjs）。読めない一覧は除く（「すべて対象だった」とみなすと、
+ * 見ていないファイルの合格を引き継いでしまう）。分岐点が分からなければ null
  */
 function configsAt(primary, since) {
   const base = git("merge-base", `origin/${primary}`, since);
-  if (!base.ok) return null;
-  // PR の側は、読めなくても「すべて」とみなさない（前から審査していたことになり、引き継げない合格を引き継いでしまう）
-  return [listsAt(since), primaryLists(primary, base.out, since)].filter((lists) => lists !== null);
+  return base.ok ? [listsAt(since), listsAt(base.out)].filter((lists) => lists !== null) : null;
 }
 
 /**
@@ -132,3 +131,10 @@ export function sensitiveSince(primary, sensitive, since) {
   const added = dependenciesSince(primary, since);
   return sensitive.filter((file) => edits.files.includes(file) || !before.includes(file) || added.includes(file));
 }
+
+/**
+ * 既定ブランチが一覧に足したパスに入る、PR のファイル（PR が、まだその一覧を取り込んでいない）。既定ブランチの一覧を読めなければ、足した
+ * パスも分からないので、その設定を直す PR を止めないように、空にする
+ */
+export const unmergedFiles = (primary) =>
+  listsAt(`origin/${primary}`) ? sensitiveSince(primary, sensitiveFiles(primary), "HEAD") : [];

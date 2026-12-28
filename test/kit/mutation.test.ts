@@ -835,6 +835,11 @@ test("2 回目の審査は、1 回目の後に、PR のファイルが新しく�
     assert.equal(carried.posted, canCarry, `${name}: ${carried.stderr}`);
     if (!canCarry) assert.match(carried.stderr, /依存のファイル.*要件の合格を引き継げません/, name);
     assert.equal(/^要件の合格の引き継ぎ: できないので、やり直す/m.test(input.stderr), !canCarry, name);
+    // 手で変えたところに無くても、審査役が依存の観点で見るように、名前を渡す
+    const told = input.stdout.split("\n").find((path) => path.endsWith("pr-9-dependencies.md"));
+    assert.equal(told !== undefined, !canCarry, name);
+    if (told)
+      assert.match(readFileSync(told, "utf8"), /依存の観点で審査する。\n\n- (?:kit\/gate\.ts|package\.json)\n$/, name);
     assert.ok(second(...passed).posted, `${name}: 要件をやり直せば記録できる`);
   }
 });

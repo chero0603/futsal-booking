@@ -186,6 +186,25 @@ test("合格した回の後に、main での移動か、main が一覧に足し�
   }
 });
 
+test("分岐点の設定が読めなくても、合格した回に対象だったとはみなさず、main が一覧に足したパスのファイルの審査をやり直す", (t) => {
+  const pretty = (files: Record<string, string>) => JSON.stringify(JSON.parse(files["kit.config.json"] ?? ""), null, 2);
+  const fixed = pretty({ "kit.config.json": config });
+  // 審査の前に、main と PR が同じに直した。PR は、直した main をまだ取り込んでいない
+  const { dir, advance, input } = reviewedPr(
+    t,
+    { "kit.config.json": fixed, "src/b.txt": "PR の中身\n" },
+    `${fixed}\n壊れた`,
+  );
+  advance({ "kit.config.json": fixed });
+  for (const list of ["securityReviewPaths", "dependencyFiles"] as const) {
+    advance({ "kit.config.json": pretty(withList(config, list, (paths) => [...paths, "a.txt"])) });
+    git(dir, "merge", "-q", "--no-edit", "origin/main");
+    const r = input(passed(3));
+    assert.deepEqual(edits(deltaOf(r)), [], "手では何も変えていない");
+    assert.match(r.stderr, /セキュリティの合格の引き継ぎ: できないので、やり直す（.*: a\.txt）/, list);
+  }
+});
+
 test("PR が自分で一覧にパスを足しても、一覧から消しても、合格した回と対象が同じなら、セキュリティの審査をやり直さない", (t) => {
   for (const change of [
     (paths: unknown[]) => [...paths, "a.txt"],

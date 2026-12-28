@@ -105,10 +105,6 @@ const nameOf = (word) => word.split("/").at(-1);
 const isRead = (word) =>
   isShell(word) || /^(?:echo|printf|rm|rmdir|git|gh|np[mx]|find|trap|eval|[ef]?grep|rg)$/.test(nameOf(word));
 
-/** 単純コマンドが、拒否の規則に当たるか。空白や改行のある引数（複数行の SQL など）も 1 語と読めるように、それを除いた形でも当てる */
-const isDeniedCommand = (words) =>
-  isDenied(words.join(" ")) || isDenied(words.map((word) => word.replace(/\s/g, "_") || "_").join(" "));
-
 /** npm などの exec（npm では x とも書ける）の位置。無いか、前にオプションとその値のほかの語があれば 0 */
 function execAt(words) {
   const at = /^(?:npm|pnpm|yarn)$/.test(words[0]) ? words.findIndex((word) => word === "exec" || word === "x") : 0;
@@ -118,12 +114,21 @@ function execAt(words) {
 
 /** 次の語が、テストの名前に当てる文になるオプション（node --test） */
 const TEST_NAME = /^--test-(?:name|skip)-pattern$/;
-/** 値をつないだオプションの読み分けと、オプションの後の npm の exec の先を読むことを、合わせて何回までするか（並べると、重くなる） */
+/**
+ * 読み分けを、何回までするか（並べると重くなり、時間切れで操作が進む）。値をつないだオプションと、オプションの後の npm の exec の先は、
+ * コマンドの全体で数える。間のオプションも読む規則（agent-policy.mjs）に当てる npm・wrangler・cf は、1 つのコマンドのオプションの数で決める
+ */
 const MAX_READINGS = 100;
 let readings = 0;
-const countReading = () => {
-  if (++readings > MAX_READINGS) block("コマンドが長く、確かめきれません。分けて書いてください。");
-};
+const tooLong = () => block("コマンドが長く、確かめきれません。分けて書いてください。");
+const countReading = () => ++readings > MAX_READINGS && tooLong();
+
+/** 単純コマンドが、拒否の規則に当たるか。空白や改行のある引数（複数行の SQL など）も 1 語と読めるように、それを除いた形でも当てる */
+function isDeniedCommand(words) {
+  const hasOptionRules = /^(?:npm|wrangler2?|cf)(?:@|$)/.test(words[0]);
+  if (hasOptionRules && words.filter((word) => word.startsWith("-")).length > MAX_READINGS) tooLong();
+  return isDenied(words.join(" ")) || isDenied(words.map((word) => word.replace(/\s/g, "_") || "_").join(" "));
+}
 
 function check(words, files) {
   files.forEach(checkPath);
