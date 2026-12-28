@@ -1,7 +1,7 @@
 // 他社から移す、先のイベントの表の読み方と、日時とコートの確かめ方（docs/booking-staff.md「取り込み」）。日時の読み方と、行の分け方は
 // import.ts、内容の決まりは src/http/event-form.ts。テストは test/import.test.ts
 import type { CourtRate } from "./court-rate.ts";
-import { CLOSE_HOURS, timeError } from "./event.ts";
+import { CLOSE_HOURS, dayError } from "./event.ts";
 import {
   columnFinder,
   guessPlace,
@@ -143,13 +143,13 @@ export function courtSets(courts: Court[]) {
 }
 
 /**
- * イベントを入れられない日時のわけを返す関数を作る。決まりは、作る画面と同じ（日付と時刻は timeError、刻みは、選べる時刻、営業時間は、使う面の
+ * イベントを入れられない日時のわけを返す関数を作る。決まりは、作る画面と同じ（日付と時刻は dayError、刻みは、選べる時刻、営業時間は、使う面の
  * どれもが、貸している時間）。courts は、台帳のコート（ledger.ts の ledgerCourts）、on は、使う面
  */
 export function eventChecker(courts: (Court & { rates: CourtRate[] })[], { step, now }: { step: number; now: Date }) {
   const isLent = lentChecker(courts);
   return (on: string[], span: Span): Refusal | null => {
-    const refusal = timeError({ ...span, weeks: 1 }, now) ?? stepRefusal(span, step);
+    const refusal = dayError(span, now) ?? stepRefusal(span, step);
     if (refusal) return refusal;
     const closed = courts.filter(({ id }) => on.includes(id) && !isLent({ id, parts: null }, span));
     if (!closed.length) return null;
