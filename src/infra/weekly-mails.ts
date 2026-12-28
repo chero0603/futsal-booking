@@ -24,5 +24,5 @@ export async function enqueueWeeklyMails(db: D1Database, config: AppConfig, now:
   ]);
   if (!facility) return;
   const summary = summaryOf({ period: "last-week", spans, counted, facility, now });
-  await queue.enqueue(tenantId, weeklyMail(config, facility.name, summary, now), day, now);
+  await queue.enqueue(tenantId, weeklyMail(config, facility.name, summary, now), day);
 }

@@ -80,7 +80,7 @@ export const weeklyMailQueue = (db: D1Database) => ({
    * 施設の、受け取る人の全員分を送信待ちに入れ、同じトランザクションで、済んだ印を付ける。数えている間に、やめた人・届かなくなった人と、ほかの
    * 処理が先に入れた分は、入れない。前の日のお知らせと同じ扱い（remindId）で、その中でも後に送り（bulk）、日付が変わったら送らない
    */
-  enqueue: async (tenantId: string, mail: Omit<Mail, "to">, { monday, until }: WeeklyDay, now: Date) => {
+  enqueue: async (tenantId: string, mail: Omit<Mail, "to">, { monday, until }: WeeklyDay) => {
     await db.batch([
       db
         .prepare(
@@ -90,7 +90,7 @@ export const weeklyMailQueue = (db: D1Database) => ({
            CROSS JOIN "staffUser" u ON u."id" = m."userId" CROSS JOIN "tenant" t ON t."id" = m."organizationId"
            WHERE m."organizationId" = ?1 AND w."doneOn" < ?2 AND t."disabledAt" IS NULL`,
         )
-        .bind(tenantId, monday, mail.subject, mail.text, now.toISOString(), until.toISOString()),
+        .bind(tenantId, monday, mail.subject, mail.text, new Date().toISOString(), until.toISOString()),
       db
         .prepare(
           `UPDATE "weeklyMail" SET "doneOn" = ?2

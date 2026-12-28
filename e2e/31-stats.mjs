@@ -1,6 +1,7 @@
 // e2e の項目: スタッフが、「その他」から「数字」を開き、期間を変えて、いちばん空いている時間から、イベントを作る画面へ進む。数字を押して、内訳の
-// 4 つの画面を開き、イベントとお客さんの画面へ進み、CSV に書き出す。週のまとめのメールを受け取るかを選ぶ。scripts/e2e.mjs が順に読む。数え方は test/stats.test.ts・
-// test/stats-details.test.ts・test/stats-db.test.ts、画面の細かい場合分けは test/stats-screens.test.ts
+// 4 つの画面を開き、イベントとお客さんの画面へ進み、CSV に書き出す。週のまとめのメールを受け取り、やめる。
+// scripts/e2e.mjs が順に読む。数え方は test/stats.test.ts・test/stats-details.test.ts・test/stats-db.test.ts、画面の細かい場合分けは
+// test/stats-screens.test.ts
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
@@ -9,7 +10,7 @@ import { spanText } from "../src/domain/stats.ts";
 import { addEntry, addEvent } from "./events.mjs";
 import { addFacility, fits, fullDate, heading, openAs, openCourts, press, textOf, weekdayOf } from "./facility.mjs";
 import { B, db, q } from "./harness.mjs";
-import { step } from "./helpers.mjs";
+import { cronAt, step } from "./helpers.mjs";
 
 const OWNER = "isonami-owner@example.com";
 const MEMBER = "isonami-member@example.com";
@@ -185,6 +186,36 @@ await step(
     await member.goto(STATS);
     await heading(member, "数字");
     assert.equal(await member.getByRole("link", { name: "受け取るかを選ぶ", exact: true }).count(), 0);
+  },
+);
+
+await step(
+  "週のまとめは、次の月曜の 7 時の、1 分ごとの処理で送信待ちに入り、次の回に 1 通だけ届く。やめると、送信を待っている分も消える",
+  async () => {
+    // 数えるのは、いまの週。時計は進めないので、決まった時刻だけが先になる
+    const at = (minute) => cronAt(timeOf(addDays(monday, 14), 7 * 60 + minute));
+    const waiting = () => q(`SELECT "to" FROM "mailOutbox" WHERE "remindId" = 'isonami-${OWNER}'`).length;
+    await page.goto(`${STATS}/mail`);
+    await press(page, "メールで受け取る");
+    await page.getByText("受け取るようにしました。").waitFor();
+    assert.deepEqual([await at(-1), waiting()], [[], 0], "7 時より前");
+    assert.deepEqual([await at(0), waiting()], [[], 1]);
+    await press(page, "受け取りをやめる");
+    await page.getByText("受け取りをやめました。もう届きません。").waitFor();
+    assert.deepEqual([await at(1), waiting()], [[], 0]);
+
+    await press(page, "メールで受け取る");
+    await page.getByText("受け取るようにしました。").waitFor();
+    assert.deepEqual([await at(2), waiting()], [[], 1]);
+    const sent = [...(await at(3)), ...(await at(4))];
+    const [first, last] = [7, 13].map((days) => fullDate(addDays(monday, days)).replace(/（.*/, ""));
+    assert.deepEqual(
+      sent.map(({ to, subject }) => [to, subject]),
+      [[OWNER, `【フットサル予約】いそなみフットサルの週のまとめ（${first}〜${last}）`]],
+    );
+    assert.match(sent[0].body, /・稼働率：.*\n　.*\n・イベントの埋まり具合：/);
+    await press(page, "受け取りをやめる");
+    await page.getByText("受け取りをやめました。もう届きません。").waitFor();
   },
 );
 
