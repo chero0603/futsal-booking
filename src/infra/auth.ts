@@ -300,11 +300,12 @@ function stopSignUp(
   DB: D1Database,
   config: Bindings["config"],
   icons: IconStore,
+  emit: Emit,
 ): NonNullable<NonNullable<BetterAuthOptions["user"]>["validateUserInfo"]> {
   return async ({ user, source }, ctx) => {
     const verdict = signUpGate(source);
     if (verdict && source.method === "oauth" && source.oauth) {
-      await startSocialSignUp(DB, config, ctx, { user, oauth: source.oauth }, icons);
+      await startSocialSignUp(DB, config, ctx, { user, oauth: source.oauth }, icons, emit);
     }
     return verdict;
   };
@@ -364,7 +365,7 @@ export function createAuth(
       deferSessionRefresh: true,
     },
 
-    user: { validateUserInfo: stopSignUp(DB, config, icons) },
+    user: { validateUserInfo: stopSignUp(DB, config, icons, log.emit) },
 
     // OAuth の途中で失敗したときの戻り先（errorCallbackURL がない場合）
     onAPIError: { throw: true, errorURL: `${config.baseUrl}/login` },

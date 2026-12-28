@@ -64,6 +64,20 @@ export const pushDeviceStore = (db: D1Database) => ({
   },
 
   /**
+   * このスマホに残っている設定を、使えるログイン（token。このブラウザの Cookie のもの）が無いときだけ外す。会員でない人が、本人を確かめたときに
+   * 使う。ログイン中の会員がいれば、その人の通知を、知らせずに止めない
+   */
+  leaveUnused: async (deviceIdHash: string, token: string | null, now: Date) => {
+    await db
+      .prepare(
+        `DELETE FROM "pushDevice" WHERE "deviceIdHash" = ?
+         AND NOT EXISTS (SELECT 1 FROM "session" WHERE "token" = ? AND "expiresAt" > ?)`,
+      )
+      .bind(deviceIdHash, token, now.toISOString())
+      .run();
+  },
+
+  /**
    * このスマホの、本人の設定（いちばん新しいもの）を、ログイン to に移す。同じ会員がログインし直すと、設定は前のログインに付いたまま残り、
    * 受け取っていると分からず、前のログインが終わったときに、知らせずに届かなくなるため。移したか、すでに to のものなら true。期限の切れた
    * ものは移さない。

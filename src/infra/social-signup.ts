@@ -5,8 +5,10 @@
 import type { GenericEndpointContext } from "better-auth";
 import type { AppConfig } from "../config.ts";
 import { sha256 } from "../domain/hash.ts";
-import { cookieOptions } from "../domain/session.ts";
+import type { Emit } from "../domain/log.ts";
+import { cookieOptions, deviceCookieName } from "../domain/session.ts";
 import { SIGNUP_COOKIE_MAX_AGE_SEC, signUpCookieName, socialSignUpData } from "../domain/signup.ts";
+import { pushDeviceStore } from "./db/push-devices.ts";
 import type { IconStore } from "./icons.ts";
 import { signUpStore } from "./db/signups.ts";
 
@@ -25,12 +27,23 @@ export async function dropSignUp(db: D1Database, icons: IconStore, token: string
   if (draftIcon) await icons.remove(draftIcon, true);
 }
 
+/** だれもログインしていない端末なら、前の会員の、通知を受け取る設定を外す（src/http/signup.ts の leavePush と同じ）。外せなくても、登録は止めない */
+async function leavePush(db: D1Database, config: AppConfig, ctx: GenericEndpointContext, emit: Emit) {
+  const device = ctx.getCookie(deviceCookieName(config));
+  if (!device) return;
+  const login = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+  await pushDeviceStore(db)
+    .leaveUnused(await sha256(device), login || null, new Date())
+    .catch(() => emit({ event: "push.leave_failed" }));
+}
+
 export async function startSocialSignUp(
   db: D1Database,
   config: AppConfig,
   ctx: GenericEndpointContext,
   v: Incoming,
   icons: IconStore,
+  emit: Emit,
 ) {
   const provider = ctx.context.socialProviders.find((p) => p.id === v.oauth.providerId);
   if (!provider || !v.oauth.profile) return;
@@ -52,6 +65,7 @@ export async function startSocialSignUp(
   }
   const cookie = signUpCookieName(config);
   const { token, draftIcon: unused } = await signUpStore(db).start(data, ctx.getCookie(cookie) ?? undefined);
+  await leavePush(db, config, ctx, emit);
   ctx.setCookie(cookie, token, cookieOptions(config, SIGNUP_COOKIE_MAX_AGE_SEC));
   if (unused) await icons.remove(unused, true);
 }
