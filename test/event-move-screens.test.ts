@@ -1,4 +1,4 @@
-// 申し込みの無いイベントの日時とコートを、直す画面で変える（src/features/events の routes.ts・place.ts）。台帳の表で、つかんで動かせるかの
+// 申し込みの無いイベントの日時とコートを、直す画面で変える（src/features/events の edit.ts・place.ts）。台帳の表で、つかんで動かせるかの
 // 印も。ほかの所を直すのは test/event-screens.test.ts、DB は test/event-db.test.ts、ブラウザでの流れは e2e/26-events-move.mjs と
 // e2e/23-ledger-drag.mjs。決まりは docs/booking-staff.md「イベント」「台帳」
 import assert from "node:assert/strict";

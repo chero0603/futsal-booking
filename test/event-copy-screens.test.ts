@@ -203,6 +203,22 @@ test("同じ内容のイベントがある日時には、複製できない。�
   assert.deepEqual(rows(app, "event", "startAt")[0], rows(app, "event", "startAt")[2]);
 });
 
+test("毎週まとめて作ったイベントの 1 回を複製しても、もとのまとまりには入らない。複製する画面で毎週くり返すと、新しいまとまりになる", async (t) => {
+  const { app, tab } = await opened(t);
+  await create(tab, { weeks: "2" });
+  const path = `${EVENTS}/${String(rows(app, "event", "id")[0]?.[0])}`;
+  const { text } = await copy(tab, path);
+  assert.match((await tab.post(NEW, { ...filled(text), date: "2027-02-05" })).location ?? "", /\?done=created$/);
+  assert.match(
+    (await tab.post(NEW, { ...filled(text), date: "2027-02-12", weeks: "3" })).location ?? "",
+    /\?done=weekly$/,
+  );
+  const marks = rows(app, "event", "seriesId").flat();
+  const [first, , , again] = marks;
+  assert.deepEqual(marks, [first, first, null, again, again, again]);
+  assert.ok(first && again && first !== again);
+});
+
 test("複製をやめると、もとのイベントに戻る。誤りを知らせて出し直した後も同じ。ふつうに作るときは、一覧に戻る", async (t) => {
   const { tab } = await opened(t);
   const path = await make(tab);
