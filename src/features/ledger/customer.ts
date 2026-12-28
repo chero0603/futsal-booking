@@ -20,23 +20,25 @@ const isFirstPhone = (name: string | undefined, own: Own) => !own.phone && own.n
 
 /**
  * 番号を変えたときに消す欄。前の番号で入った名前とチーム名、その人に聞いたアドレスは、別の人のもの。名前だけ先に直していても、チーム名は
- * 残さない。番号の無いもとの人（own）に、番号を入れるか、入れ直しただけなら、もとの予約から入れたものは残す
+ * 残さない。番号の無いもとの人（own）に、番号を入れるか、入れ直しただけなら、もとの予約から入れたもの（copiedTeam）は残す
  */
-function withoutStale({ name, matched, teamName, filledTeam }: Values, own: Origin): Values {
+function withoutStale({ name, matched, teamName, filledTeam, copiedTeam }: Values, own: Origin): Values {
   const isOwn = own !== null && isFirstPhone(name, own);
-  if (isOwn && teamName === own.teamName) return {};
+  if (isOwn && teamName === copiedTeam) return {};
   if (!isOwn && matched && matched === name) return { name: "", email: "", teamName: "" };
   return filledTeam && filledTeam === teamName ? { teamName: "" } : {};
 }
 
 /**
  * 番号の無い人の予約の複製で、名前を別の人に直したときに、もとの人のチーム名を消す。番号からは、もとの人のものと分からないので、番号が
- * 空のときも、読めないときも、ここを通す。filledEmail は、前の画面で、まだもとの人だった印（消すのは 1 回だけで、入れ直したものは残す）
+ * 空のときも、読めないときも、ここを通す。copiedTeam は、開いたときに、もとの予約から入れたチーム名（もとの人に番号があるか、退会
+ * していれば空）。もとの予約のいまのチーム名とは比べない（開いた後に、ほかの人が変えていることがある）。消すのは 1 回だけで、入れ直した
+ * ものは残す
  */
 function withoutOwn(sent: Values, own: Origin): Values {
-  const { name, teamName, filledEmail } = sent;
-  if (!own || own.phone || !filledEmail || isSameName(name, own)) return sent;
-  return { ...sent, filledEmail: "", ...(teamName === own.teamName ? { teamName: "", filledTeam: "" } : {}) };
+  const { name, teamName, copiedTeam } = sent;
+  if (!own || !copiedTeam || isSameName(name, own)) return sent;
+  return { ...sent, copiedTeam: "", ...(teamName === copiedTeam ? { teamName: "", filledTeam: "" } : {}) };
 }
 
 /**

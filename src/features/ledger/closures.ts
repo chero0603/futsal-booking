@@ -28,7 +28,7 @@ type Closure = NonNullable<Awaited<ReturnType<C["var"]["store"]["courtUses"]["cl
 const seen = ({ courtId, startAt, endAt, note }: Closure) => JSON.stringify([courtId, startAt, endAt, note]);
 
 type Run = (c: C, o: OpenedFacility, closure: Closure) => Response | Promise<Response>;
-/** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404（見る画面だけは toTable） */
+/** URL の休業を開いて、run に進む。ほかの施設の休業と、無い休業は 404（見る画面と直す画面は toTable） */
 const onClosure = (
   run: Run,
   onMissing: (c: C, o: OpenedFacility) => Response | Promise<Response> = (c) => c.notFound(),
@@ -37,15 +37,18 @@ const onClosure = (
     const closure = await c.var.store.courtUses.closure(o.tenant.id, c.req.param("useId") ?? "");
     return closure ? run(c, o, closure) : onMissing(c, o);
   });
+/** もう無い休業だと知らせて、sent の日の台帳の表へ移る */
+function goneFrom(c: C, o: OpenedFacility, sent: string) {
+  const date = askedDate(sent);
+  return c.redirect(linkTo(c, o, "/schedule", { date, done: "gone" }, date));
+}
 /**
- * 休業を見る画面を開いている間に、ほかの人がその休業をやめたとき。読み直しても、1 分ごとの取り直し（schedule.client.js）でも、URL の
- * 日付（closureLink）の表へ移る。日付が無ければ、どの日の表を出すか分からないので、404
+ * 休業を見る画面か、直す画面を開いている間に、ほかの人がその休業をやめたとき。読み直しても、1 分ごとの取り直し（schedule.client.js）でも、
+ * 直したものを送っても、URL の日付（closureLink）の表へ移る。日付が無ければ、どの日の表を出すか分からないので、404
  */
 function toTable(c: C, o: OpenedFacility) {
   const sent = c.req.query("date");
-  if (!sent) return c.notFound();
-  const date = askedDate(sent);
-  return c.redirect(linkTo(c, o, "/schedule", { date, done: "gone" }, date));
+  return sent ? goneFrom(c, o, sent) : c.notFound();
 }
 
 // ---------- 見る・やめる ----------
@@ -72,7 +75,7 @@ function closurePage(c: C, o: OpenedFacility, closure: Closure, error: string | 
       { label: "コート", value: courtName(o, courtId) },
       ...(note ? [{ label: "理由", value: note }] : []),
     ],
-    edit: linkTo(c, o, `/closures/${id}/edit`),
+    edit: linkTo(c, o, `/closures/${id}/edit`, { date }),
     copy: linkTo(c, o, `/closures/${id}/copy`),
     action: linkTo(c, o, `/closures/${id}/remove`, { date }),
     removals: removals(closure),
@@ -142,7 +145,7 @@ function page(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sent: Val
   const { date, courts, court } = entry;
   const panel = moveClosurePanel({
     close: closureLink(c, o, id, dateOf(closure.startAt)),
-    action: linkTo(c, o, `/closures/${id}/edit`),
+    action: linkTo(c, o, `/closures/${id}/edit`, { date: dateOf(closure.startAt) }),
     before: placeLines(o, closure),
     after: refused.length ? null : placeLines(o, to),
     values: sent,
@@ -191,7 +194,7 @@ async function save(c: C, o: OpenedFacility, closure: Closure, entry: Entry, sen
   const result = await courtUses.move(o.tenant.id, closure, { ...to, note }, log);
   if (result === "changed") return saved();
   const latest = await courtUses.closure(o.tenant.id, closure.id);
-  if (!latest) return c.notFound();
+  if (!latest) return goneFrom(c, o, dateOf(closure.startAt));
   if (result === "stale") return current(c, o, latest, stale);
   const again = await open(c, o, latest, sent);
   return again ? page(c, o, latest, again, sent, { errors: errorOn("start", TAKEN), status: 400 }) : c.notFound();
@@ -202,7 +205,7 @@ closures.get(
   onClosure((c, o, closure) => {
     const moved = movedTo(c);
     return current(c, o, closure, moved ? { moved, folded: true } : {});
-  }),
+  }, toTable),
 );
 
 closures.post(
@@ -212,5 +215,5 @@ closures.post(
     const entry = await open(c, o, closure, sent);
     if (!entry) return c.notFound();
     return sent["do"] === "save" ? save(c, o, closure, entry, sent) : page(c, o, closure, entry, sent);
-  }),
+  }, toTable),
 );

@@ -56,7 +56,10 @@ const BEFORE = ["A 12-25T10:00 12-25T12:00 点検"];
 test("休業の画面から、日付・時間・コート・理由を直せる。保存するまでは変わらない", async (t) => {
   const { app, tab, path, edit } = await closed(t);
   const ids = rows(app, "courtUse", "id");
-  assert.match(panelOf((await tab.get(path)).text), new RegExp(`<a class="btn" href="${path}/edit">休業を直す</a>`));
+  assert.match(
+    panelOf((await tab.get(path)).text),
+    new RegExp(`<a class="btn" href="${path}/edit\\?date=${FRIDAY}">休業を直す</a>`),
+  );
 
   const open = await tab.get(`${path}/edit`);
   const form = panelOf(open.text);
@@ -159,7 +162,7 @@ test("表でつかんで動かした先（URL の日時とコート）で開く�
   assert.equal((await tab.get(`${path}/edit?date=${SATURDAY}&start=600&end=720&court=Z`)).status, 404);
 });
 
-test("二重に送ったときは、直した休業を見せる。直しているあいだにやめていれば 404", async (t) => {
+test("二重に送ったときは、直した休業を見せる。書き込む直前にやめていれば、もうないと知らせる", async (t) => {
   const { app, tab, path, edit } = await closed(t);
   const moved = { start: String(h(14)), end: String(h(16)) };
   const first = await edit(moved);
@@ -167,9 +170,41 @@ test("二重に送ったときは、直した休業を見せる。直してい�
   assert.deepEqual(operations(app, "action").flat(), ["closure.create", "closure.change"]);
 
   beforeWrite(app, () => press(tab, path, "この休業をやめる"));
-  assert.equal((await edit()).status, 404);
+  assert.equal((await edit()).location, `${TOP}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`);
   assert.deepEqual(closures(app), [], "やめた休業が、もう一度入ることはない");
-  assert.equal((await tab.get(`${path}/edit`)).status, 404);
+  assert.equal((await tab.get(`${path}/edit`)).status, 404, "日付の無い URL");
+});
+
+test("休業を直す欄を開いている間に、ほかの人がその休業をやめたら、日付を変えても、保存しても、1 分ごとの取り直しでも、読み直しでも、その休業の日の台帳の表が、もうないという知らせと一緒に出る", async (t) => {
+  // いまの 1 週間には出ない日
+  const date = "2027-01-15";
+  for (const view of ["", "&view=day"]) {
+    const { app, tab, path } = await closed(t, { date });
+    addStaff(app, "s2", "jiro@example.jp", "t1", "member");
+    const jiro = await staffTab(app, "jiro@example.jp");
+    const panel = panelOf((await tab.get(`${path}?date=${date}${view}`)).text);
+    const [link = ""] = names(panel, /href="([^"]*)">休業を直す</g).map((href) => href.replaceAll("&amp;", "&"));
+    const open = await tab.get(link);
+    const [action = ""] = names(open.text, /action="([^"]*)"[^>]* data-draft/g).map((v) => v.replaceAll("&amp;", "&"));
+    const sent = { ...SAME, date, seen: screen(open).values["seen"] ?? "" };
+
+    await press(jiro, path, "この休業をやめる");
+    const done = operations(app, "action").length;
+    const table = `${TOP}/schedule?date=${date}&done=gone${view}#d-${date}`;
+    for (const change of [
+      { do: "draft" },
+      { do: "draft", date: "2027-02-01" },
+      { do: "save" },
+      { do: "save", date: "2027-02-01", note: "床の整備" },
+    ])
+      assert.equal((await tab.post(action, { ...sent, ...change })).location, table, JSON.stringify(change));
+    assert.equal((await tab.get(link)).location, table, "読み直し");
+    const shown = await tab.get(table);
+    assert.deepEqual(screen(shown).notices, ["info: この休業は、もうありません。"]);
+    assert.doesNotMatch(shown.text, /data-draft/, "欄が無いことで、スクリプト（schedule.client.js）が見分ける");
+    assert.deepEqual([closures(app), operations(app, "action").length], [[], done]);
+    t.mock.timers.reset();
+  }
 });
 
 test("ほかの人が先に直していたら、上書きせずに、いまの内容を出す", async (t) => {
@@ -295,9 +330,11 @@ test("ほかの施設の休業の番号を、自分の施設の URL に入れて
   const other = await staffTab(app, "other@example.jp");
   const top = "/staff/t/t2";
   for (const id of [path.split("/").at(-1), "none"])
-    for (const sub of ["", "/remove"]) {
-      const { location } = await other.get(`${top}/closures/${id}${sub}?date=${FRIDAY}`);
-      assert.equal(location, `${top}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`);
+    for (const sub of ["", "/remove", "/edit"]) {
+      const url = `${top}/closures/${id}${sub}?date=${FRIDAY}`;
+      const gone = `${top}/schedule?date=${FRIDAY}&done=gone#d-${FRIDAY}`;
+      assert.equal((await other.get(url)).location, gone, url);
+      if (sub === "/edit") assert.equal((await other.post(url, SAME)).location, gone, `送る ${url}`);
     }
   // 日付でない値と、見られない日なら、今日の表
   for (const date of ["x", "2099-01-01"]) {

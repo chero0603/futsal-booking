@@ -11,6 +11,7 @@ export type LogEvent =
         | "notification.enqueue_failed"
         | "notification.send_failed"
         | "notification.push_failed"
+        | "push.read_failed"
         | "push.leave_failed"
         | "code.send_failed"
         | "code.reset_failed"
