@@ -1,16 +1,18 @@
 // 取り込みと、その回の取り消しの DB。順に、お客さんの名簿（src/infra/db/imports.ts、migrations/0013_import.sql）、先の予約と休業
-// （src/infra/db/import-uses.ts、migrations/0017_import_uses.sql）、イベント（src/infra/db/import-events.ts、
-// migrations/0021_event_import_line.sql）。
+// （src/infra/db/import-uses.ts、migrations/0017_import_uses.sql・0021_forget_import_mark.sql）、イベント
+// （src/infra/db/import-events.ts、migrations/0024_event_import_line.sql）。
 // 決まりは docs/booking-staff.md「取り込み」。表の読み方は test/import.test.ts、画面は test/import-screens.test.ts
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { quote } from "../src/domain/court-rate.ts";
 import { bareName } from "../src/domain/customer.ts";
+import { mergedBy } from "../src/domain/customer-merge.ts";
 import { guestLinker, tieFinder, type Imported, type ImportKind, sameFinder } from "../src/domain/import.ts";
 import type { importEventStore } from "../src/infra/db/import-events.ts";
 import type { importUseStore } from "../src/infra/db/import-uses.ts";
 import { booked, booking, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
-import { beforeBatch } from "./d1.ts";
+import { beforeBatch, migrate } from "./d1.ts";
 
 const UNTIL = "2027-03-31";
 const RUN = "r1";
@@ -1447,6 +1449,79 @@ test("予約と休業の、取り込みと取り消しの記録は、件数と�
   assert.deepEqual(f.rows("mailOutbox"), []);
   const audit = JSON.stringify(f.db.prepare('SELECT * FROM "auditLog"').all());
   assert.doesNotMatch(audit, /山田|太郎|0900000|taro|みなと|ビブス|工事/);
+});
+
+test("会員が退会すると、その人の取り込んだ予約から、名前と連絡先の要約も消える。スタッフがまとめた人の予約も同じ。ほかの人の予約の要約は残る", async () => {
+  const f = openUses();
+  const email = "taro@example.jp";
+  f.addUser("u1", email);
+  f.db.exec(`INSERT INTO "customer" ("id", "tenantId", "userId", "email", "name", "phone", "createdAt")
+    VALUES ('mine', 't1', 'u1', '${email}', '山田 太郎', '09012345678', '')`);
+  const hour = (n: number) => span(h(8 + n), h(9 + n));
+  // 会員と結んだ人・ほかの人・番号だけが会員と同じ人
+  await f.enter([
+    slot(2, { ...hour(2), email, guestMark: 7 }),
+    slot(3, { ...hour(3), guestMark: 8 }),
+    slot(4, { ...hour(4), phone: "09012345678", guestMark: 9 }),
+  ]);
+  // ほかの施設で、スタッフが同じアドレスで入れただけの人
+  await f.enter([slot(2, { courtId: "Z", email, guestMark: 10 })], { run: "r2", tenantId: "t2" });
+  const [a, b] = await f.customers.pair("t1", "mine", "r1-4");
+  const picks = { name: "1", phone: "1", memberUntil: "1", note: "both" };
+  const merged = a && b && mergedBy([a, b], picks);
+  assert.ok(merged && (await f.customers.merge("t1", merged, STAFF)));
+  const marks = () => f.rows("booking", "id", "customerId", "guestMark");
+  const before = [
+    ["r1-2", "mine", 7],
+    ["r1-3", "r1-3", 8],
+    ["r1-4", "mine", 9],
+    ["r2-2", "r2-2", 10],
+  ];
+  assert.deepEqual(marks(), before);
+  f.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  assert.deepEqual(
+    marks(),
+    before.map(([id, customerId, mark]) => [id, customerId, id === "r1-3" ? mark : null]),
+  );
+});
+
+test("前に退会した人の予約に残っていた要約は、マイグレーションで消す。ほかの人の要約と、予約のほかの列は変えない", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db, { to: "0021" });
+  db.exec(`INSERT INTO "user" ("id", "name", "email", "emailVerified", "username", "createdAt", "updatedAt")
+    VALUES ('u1', '', 'taro@example.jp', 1, 'たろう', '', ''), ('u2', '', 'jiro@example.jp', 1, 'じろう', '', '')`);
+  for (const id of ["t1", "t2"])
+    db.exec(`INSERT INTO "tenant" ("id", "name", "slug", "createdAt") VALUES ('${id}', '', '${id}', '');
+      INSERT INTO "court" ("id", "tenantId", "name", "position") VALUES ('A-${id}', '${id}', 'A', 1)`);
+  const customer = db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "userId", "email", "name", "phone", "createdAt") VALUES (?, ?, ?, ?, ?, '', '')`,
+  );
+  const add = db.prepare(
+    `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName",
+       "showName", "code", "createdAt", "guestMark") VALUES (?1, ?2, 'A-' || ?2, ?3, '1', '2', '', 0, '[]', 'みなと', 1, ?1, '', ?4)`,
+  );
+  for (const [id, tenantId, userId, email] of [
+    ["退会する人", "t1", "u1", "taro@example.jp"],
+    ["ほかの施設の、退会する人", "t2", null, "taro@example.jp"],
+    ["会員のまま", "t1", "u2", "jiro@example.jp"],
+    ["会員でない人", "t1", null, null],
+  ] as const) {
+    customer.run(id, tenantId, userId, email, id);
+    add.run(id, tenantId, id, 5);
+    add.run(`${id}（取り込みでない）`, tenantId, id, null);
+  }
+  db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  const all = () => db.prepare('SELECT * FROM "booking" ORDER BY "id"').all();
+  const before = all();
+  assert.equal(before.filter(({ guestMark }) => guestMark === 5).length, 4, "いまは、退会しても残っている");
+  migrate(db, { from: "0021" });
+  assert.deepEqual(
+    all().map((row) => ({ ...row })),
+    before.map((row) => ({
+      ...row,
+      guestMark: String(row["customerId"]).endsWith("退会する人") ? null : row["guestMark"],
+    })),
+  );
 });
 
 // ---------- イベントだけ ----------

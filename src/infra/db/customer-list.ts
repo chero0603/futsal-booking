@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
 import { exportDetail, MAX_EXPORTED, MAX_LISTED, type Narrowed, type searchKeys } from "../../domain/customer.ts";
 import { recordAlways } from "./audit-log.ts";
-import { all, one } from "./rows.ts";
+import { all, json, one } from "./rows.ts";
 
 /** さがす文字（searchKeys の形。空なら全員）と、絞り込み（無ければ null） */
 export type Wanted = { keys: ReturnType<typeof searchKeys>; narrow: Narrowed | null };
@@ -101,22 +101,25 @@ export async function search(db: D1Database, tenantId: string, v: Wanted, page: 
 const PLACE = `(p."createdAt" || ' ' || p."id")`;
 
 /**
- * MAX_EXPORTED 人ずつに分けて書き出すときの、2 つめからのファイルの、はじめの人の位置。「1,001 人目から」と人数で分けると、順に書き出す間に
- * 前の人が退会したときに、後ろの人が抜ける。一覧を出したときに決めた、この境目で、どのファイルも書き出す
+ * MAX_EXPORTED 人ずつに分けて書き出すときの、2 つめからのファイルの、はじめの人の位置（starts）。「1,001 人目から」と人数で分けると、順に
+ * 書き出す間に前の人が退会したときに、後ろの人が抜ける。一覧を出したときに決めた、この境目で、どのファイルも書き出す。total は、境目と同じ文で
+ * 数えた人数（一覧の人数を数えた後に増えるか減ると、境目と合わないため）。count(*) OVER () で数えると、読む行が 1.5 倍になる
  */
 export async function fileStarts(db: D1Database, tenantId: string, v: Wanted) {
   const { where, values } = chosen(tenantId, v);
-  const found = await all(
+  const found = await one(
     db
       .prepare(
-        `SELECT "place" FROM (
+        `SELECT count(*) AS "total",
+           json_group_array("place" ORDER BY "n") FILTER (WHERE "n" > 1 AND "n" % ${MAX_EXPORTED} = 1) AS "starts"
+         FROM (
            SELECT ${PLACE} AS "place", row_number() OVER (ORDER BY ${PLACE}) AS "n" FROM "customer" p WHERE ${where}
-         ) WHERE "n" > 1 AND "n" % ${MAX_EXPORTED} = 1 ORDER BY "n"`,
+         )`,
       )
       .bind(...values),
-    z.object({ place: z.string() }),
+    z.object({ total: z.number(), starts: json.pipe(z.array(z.string())) }),
   );
-  return found.map(({ place }) => place);
+  return found ?? { total: 0, starts: [] };
 }
 
 /**
