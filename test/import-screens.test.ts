@@ -613,6 +613,31 @@ test("電話番号の無い人は、お客さんの画面で、メールアド�
   assert.deepEqual(screen(await save(noPhone, { phone: "" })).errors, required);
 });
 
+test("公開するまで、取り込みのはじめの画面と、取り込んだ後の画面に、残りの作業の一覧に戻るリンクが出る。まだ登録していない途中の画面・本人の確認の画面・取り消しの画面・公開した施設には出ない", async (t) => {
+  const { app, tab } = await manager(t);
+  const links = ({ text }: { text: string }) =>
+    names(text, /<a class="btn btn-line setup-link" href="([^"]*)">残りの作業の一覧に戻る<\/a>/g);
+  /** はじめ・列・確認・印を付け忘れた確認・結果・もう一度・回の取り消し */
+  const pages = async (name: string) => {
+    const start = await tab.get(PATH);
+    const columns = await send(tab, start, "columns", { text: `お客様名\tTEL\n${name}\t09012345678` });
+    const confirm = await send(tab, columns, "check");
+    const unsure = await send(tab, confirm, "run");
+    const done = await send(tab, confirm, "run", AGREED);
+    assert.equal(screen(done).heading, "取り込みました");
+    const all = [start, columns, confirm, unsure, done, await tab.get(runOf(done.text))];
+    return all.map(links);
+  };
+  assert.deepEqual(await pages("山田 太郎"), Array(6).fill([]), "公開した施設");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  assert.deepEqual(await pages("鈴木 花子"), [[TOP], [], [], [], [TOP], []]);
+  assert.deepEqual(links(await tab.get(`${TOP}/import/confirmed`)), []);
+  const start = await tab.get(PATH);
+  t.mock.timers.tick(10 * MINUTE + 1000);
+  const again = await send(tab, start, "columns", { text: TABLE });
+  assert.deepEqual([again.status, links(again)], [403, []]);
+});
+
 test("使えるのは、代表者と管理者だけ。担当者には、入口も出さない", async (t) => {
   const { app, tab } = await manager(t, "owner");
   const entry = `<a class="btn btn-small" href="${PATH}">名簿をまとめて取り込む</a>`;
