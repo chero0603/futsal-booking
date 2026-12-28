@@ -1,15 +1,18 @@
 // Better Auth が求める表の形（ライブラリとプラグインの分と、アプリが足す列の定義 src/infra/schema.ts）。画面を開くたびの確かめは切ってある
 // ので（src/infra/auth-common.ts）、マイグレーションを当てた本番の表が、求める形と同じかは、ここで確かめる
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { BetterAuthOptions } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { getMigrations } from "better-auth/db/migration";
 import { z } from "zod";
+import { codeStore } from "../src/infra/db/codes.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { startApp } from "./app.ts";
 import { memoryD1, migrate, rowsOf } from "./d1.ts";
+import { T0 } from "./helpers.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 const { createStaffAuth } = await import("../src/infra/staff-auth.ts");
@@ -61,6 +64,40 @@ test("マイグレーションを当てた表は、会員・スタッフ・サ�
     );
     assert.ok(tables.includes(user) && tables.includes("rateLimit"), tables.join(", "));
     for (const table of tables) assert.deepEqual(shape(migrated, table), shape(required, table), table);
+  }
+});
+
+// 落ちたら、src/infra/db/codes.ts の issue を、Better Auth の作り方（email-otp の otp-token）に合わせる
+test("置く確認コードの行は、会員・スタッフ・サービス管理者のどれでも、Better Auth が作るものと、番号のほかは同じ", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const { bindings, context, db } = startApp(t);
+  const log = createLogger("http");
+  const codes = codeStore(bindings.DB);
+  for (const [role, table, { api }] of [
+    ["member", "verification", createAuth(bindings, context, log)],
+    ["staff", "staffVerification", createStaffAuth(bindings, context, log)],
+    ["admin", "adminVerification", createAdminAuth(bindings, context, log)],
+  ] as const) {
+    /** make で作ったコードの行。コードは毎回違うので、ハッシュを伏せる */
+    const rowOf = async (make: () => Promise<string>) => {
+      db.exec(`DELETE FROM "${table}"`);
+      const otp = await make();
+      assert.match(otp, /^\d{6}$/);
+      const hash = createHash("sha256").update(otp).digest("base64url");
+      const [row, ...others] = db.prepare(`SELECT * FROM "${table}" WHERE "id" <> 'spare-code'`).all();
+      assert.deepEqual(others, []);
+      return { ...row, id: "", value: String(row?.["value"]).replace(hash, "ハッシュ") };
+    };
+    for (const [type, email] of [
+      ["sign-in", "new@example.jp"],
+      ["email-verification", "new@example.jp"],
+      ["change-email", "u1:new@example.jp"],
+    ] as const)
+      assert.deepEqual(
+        await rowOf(() => codes.issue(type, email, role)),
+        await rowOf(() => api.createVerificationOTP({ body: { email, type } })),
+        `${role} ${type}`,
+      );
   }
 });
 

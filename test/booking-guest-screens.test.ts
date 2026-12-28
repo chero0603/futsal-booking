@@ -12,6 +12,7 @@ import {
   comeBack,
   lastCode,
   MINUTE,
+  pendingRows,
   pressLeave,
   rows,
   screen,
@@ -164,7 +165,7 @@ test("予約の画面と予約の一覧から、この端末での確認を終�
     assert.ok(screen(await tab.get(page)).actions.includes(end), `${page} に、終わらせるボタンが無い`);
 
   assert.equal((await tab.post("/logout")).location, "/");
-  assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
+  assert.deepEqual([tab.cookies.has("signup"), pendingRows(app)], [false, []]);
   assert.deepEqual(rows(app, "auditLog", "action"), [["booking.create"]], "会員でないので、ログアウトの記録は残さない");
   for (const page of [NOON, path, "/reservations"]) assert.equal((await tab.get(page)).location, loginTo(page));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
@@ -194,7 +195,7 @@ test("ログアウトすると、ログイン中に登録なしで確かめた�
   assert.equal((await tab.post("/logout")).location, "/");
   assert.equal((await tab.get(path)).location, loginTo(path));
   assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
-  assert.deepEqual(rows(app, "verification"), []);
+  assert.deepEqual(pendingRows(app), []);
 });
 
 test("退会しても、ログイン中に登録なしで確かめた人の画面には戻らない（共用の端末）", async (t) => {
@@ -236,7 +237,7 @@ for (const [way, login] of Object.entries(WAYS)) {
     assert.equal((await phone.post("/sessions/revoke-others", { member: "u1" })).location, "/mypage?done=revoked");
     for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
     assert.deepEqual(await taken(tab), ["19時から21時まで、 予約済み"]);
-    assert.deepEqual([tab.cookies.has("signup"), rows(app, "verification")], [false, []]);
+    assert.deepEqual([tab.cookies.has("signup"), pendingRows(app)], [false, []]);
   });
 }
 
@@ -266,7 +267,7 @@ test("前の人の会員登録の処理の途中で、確認を終えるか、�
     app.db.exec('DELETE FROM "session"'); // ログインが、ほかの端末から切られる
     for (const page of ["/reservations", path]) assert.equal((await tab.get(page)).location, loginTo(page));
     assert.match((await tab.get("/signup")).location ?? "", /^\/login/);
-    assert.deepEqual(rows(app, "verification"), []);
+    assert.deepEqual(pendingRows(app), []);
   }
 });
 

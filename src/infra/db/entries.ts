@@ -14,23 +14,31 @@ import type { Visited } from "../../domain/visit.ts";
 import { recordIfChanged } from "./audit-log.ts";
 import { ACTIVE, type Before, type CancelLog, HAS_ROOM, updateUnchanged, visitRow, withNewCode } from "./bookings.ts";
 import type { Log } from "./court-uses.ts";
-import { type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
+import { type Booker, type Customer, customerKey, SAME_CUSTOMER, saveCustomer } from "./customers.ts";
 import { ENTERED, enqueueOpenedIfChanged } from "./events.ts";
 import { enqueueIfChanged, type Queued } from "./mail-outbox.ts";
 import { all, changes, counts, date, fees, flag, json, one, prices } from "./rows.ts";
 import { takeTurnIfChanged, type TurnLimit } from "./opened-turns.ts";
 
-type NewEntry = {
+/** 申し込みの中身 */
+type EntryContent = {
   /** 申し込むイベントと、確かめたときの日時とコート */
   event: Period & { id: string; courtIds: string[] };
-  /** 名前と連絡先（お客さんの行を直すか、作る）か、スタッフが選んだお客さんの行（行は変えない） */
-  customer: Customer | { id: string };
-  /** スタッフが足すときの、宛先と料金を決めた、お客さんの行の中身（行がまだ無ければ null）。入れるときに変わっていれば、入れない */
-  seen?: { email: string | null; memberUntil: string | null } | null;
   counts: Counts;
   price: number;
   fees: CancelFee[];
 };
+/** 本人が申し込むときは会員の番号（会員でなければ null）が、スタッフが足すときは seen が、必ず要る */
+type NewEntry = EntryContent &
+  (
+    | { customer: Customer & Booker; seen?: undefined }
+    | {
+        /** 名前と連絡先（お客さんの行を直すか、作る）か、選んだお客さんの行（行は変えない） */
+        customer: Customer | { id: string };
+        /** 宛先と料金を決めた、お客さんの行の中身（行がまだ無ければ null）。入れるときに変わっていれば、入れない */
+        seen: { email: string | null; memberUntil: string | null } | null;
+      }
+  );
 
 const entryRow = z.object({
   id: z.string(),
@@ -81,7 +89,7 @@ const CAN_ENTER = `EXISTS (
 const insertEntry = (
   db: D1Database,
   tenantId: string,
-  v: NewEntry & { customer: Customer },
+  v: EntryContent & { customer: Customer },
   { id, code }: { id: string; code: string },
   actor: Actor,
   now: Date,
@@ -109,7 +117,7 @@ const insertEntry = (
 const insertChosen = (
   db: D1Database,
   tenantId: string,
-  v: NewEntry & { customer: { id: string } },
+  v: EntryContent & { customer: { id: string } },
   { id, code }: { id: string; code: string },
   actor: Actor,
   now: Date,

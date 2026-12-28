@@ -5,13 +5,14 @@ import { isInside } from "./links.ts";
 export type CalendarEvent = { title: string; place: string; note: string; startAt: Date; endAt: Date };
 
 /**
- * opened: 画面が開いた（address は、そのアドレス、url は、開き直すときのアドレス）。editing: 欄に打っているか（TELL_EDITING）。どちらの
- * startedAt も、その画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り
- * 消し・ログインなどのフォームを送った（isLeaving は、ログアウト）。share: スマホの共有の画面を開く。calendar: スマホのカレンダーに
- * 入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
+ * opened: 画面が開いた（address は、そのアドレス、url は、開き直すときのアドレス。isLoggingIn と who は、app/src/stale.ts の Shown）。
+ * editing: 欄に打っているか（TELL_EDITING）。どちらの startedAt も、その画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた
+ * 時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り消し・ログインなどのフォームを送った（isLeaving は、本人でなくなるもの）。
+ * share: スマホの共有の画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は
+ * pushReply）
  */
 export type Message =
-  | { type: "opened"; address: string; url: string; startedAt: number }
+  | { type: "opened"; address: string; url: string; isLoggingIn: boolean; startedAt: number; who: string[] | null }
   | { type: "editing"; isEditing: boolean; startedAt: number }
   | { type: "sent"; isLeaving: boolean }
   | { type: "scan" | "push" }
@@ -20,14 +21,14 @@ export type Message =
 
 /** 読む前の値。中身は、まだ分からない */
 type Raw = Partial<
-  Record<"type" | "url" | "isEditing" | "startedAt" | "isLeaving" | "text" | keyof CalendarEvent, unknown>
+  Record<"type" | "url" | "isEditing" | "startedAt" | "who" | "isLeaving" | "text" | keyof CalendarEvent, unknown>
 >;
 
 /** つなぎ先の画面からの、決まった形のものだけを読む。from は、送ってきた画面のアドレス（Android では、オリジンだけ） */
 export function readMessage(data: string, from: string, server: string): Message | null {
   if (!isInside(from, server)) return null;
   const raw = parse(data);
-  // デプロイの前から開いていた画面からは、isLeaving と startedAt の無い、前の形で届くことがある
+  // デプロイの前から開いていた画面からは、isLeaving・startedAt・who の無い、前の形で届くことがある
   switch (raw.type) {
     case "sent":
       return { type: raw.type, isLeaving: raw.isLeaving === true };
@@ -40,7 +41,9 @@ export function readMessage(data: string, from: string, server: string): Message
         type: raw.type,
         address: raw.url,
         url: addressToReopen(raw.url),
+        isLoggingIn: /^\/login(?:\/|$)/.test(new URL(raw.url).pathname),
         startedAt: Number(raw.startedAt) || 0,
+        who: isText(raw.who) ? raw.who.split(" ").filter(Boolean) : null,
       };
     case "editing": {
       const { type, isEditing, startedAt } = raw;
@@ -78,12 +81,6 @@ export function addressToRefresh(url: string, server: string) {
 
 const isLogin = (url: string) => new URL(url).pathname === "/login";
 
-/**
- * from の画面から送って、to の画面に着いたら、本人でなくなったか。退会や登録の取り消しを終えるか、ログインが切れていると、ログイン画面に
- * 着く。ログインの途中の画面（/login の下）から着いたとき（コードを間違えた後の「戻る」など）は、まだだれも確かめていないので、変わらない
- */
-export const hasLeft = (from: string, to: string) => isLogin(to) && !/^\/login(?:\/|$)/.test(new URL(from).pathname);
-
 /** 頼みに答え終わるまで、同じ頼みが届いても、重ねて始めない（ボタンを続けて押したとき） */
 function oneAtATime(answer: () => Promise<void>) {
   let isAnswering = false;
@@ -97,11 +94,14 @@ function oneAtATime(answer: () => Promise<void>) {
 }
 
 /**
- * page は、いま出ている画面。isWaiting は、送ったものの返事を待っているか。ask は、このスマホの番号を取る（取れなければ null）。reply は、
- * 番号を画面に渡す。moved は、まだだと知らせる
+ * page は、いま出ている画面で、startedAt は、それをサーバーに求めた時刻。sentAt は、終わったとまだ分からないものを、送った時刻（無ければ 0）。
+ * isWaiting は、送ったものの返事を待っているか。ask は、このスマホの番号を取る（取れなければ null）。reply は、番号を画面に渡す。moved は、
+ * まだだと知らせる
  */
 type Push = {
   page: () => string;
+  startedAt: () => number;
+  sentAt: () => number;
   isWaiting: () => boolean;
   ask: () => Promise<string | null>;
   reply: (token: string) => void;
@@ -110,21 +110,26 @@ type Push = {
 
 /**
  * 通知を受け取る頼み（press）に答える。番号を待つ間にほかの画面へ移っていたら、渡さずに、まだだと知らせる。ほかのフォームの返事を待って
- * いるときも、渡すと、その返事の画面が開かなくなるので、同じにする。渡したら、次の画面が開く（opened）まで、答え終わらない。その間にもう一度押されたものに答えると、設定が済んだ後の画面で、まだだと知らせてしまうため
+ * いるときも、渡すと、その返事の画面が開かなくなるので、同じにする。渡したら、次の画面が開く（opened）まで、答え終わらない。その間にもう一度
+ * 押されたものに答えると、設定が済んだ後の画面で、まだだと知らせてしまうため。開く途中の画面に渡したときは、その画面が開いた知らせが
+ * 先に届くので、番号を送る前なら、求めた時刻で、次の画面と見分ける（送った後は、「戻る」で同じ画面が出たときも、答え終わる）
  */
-export function answerPush({ page, isWaiting, ask, reply, moved }: Push) {
-  let arrive = () => {};
+export function answerPush({ page, startedAt, sentAt, isWaiting, ask, reply, moved }: Push) {
+  let arrive = (_startedAt: number) => {};
   const press = oneAtATime(async () => {
     const asked = page();
     const token = await ask();
     if (!token) return;
     if (page() !== asked || isWaiting()) return moved();
+    const given = [startedAt(), sentAt()];
     reply(token);
     await new Promise<void>((resolve) => {
-      arrive = resolve;
+      arrive = (next) => {
+        if (next !== given[0] || sentAt() !== given[1]) resolve();
+      };
     });
   });
-  return { press, opened: () => arrive() };
+  return { press, opened: (next: number) => arrive(next) };
 }
 
 /**

@@ -1,6 +1,7 @@
 // 操作の記録（監査ログ）の規則（docs/rules.md「サービス管理者」の「操作の記録を残す。」と、
 // 「設計書からの変更点・実装で決めたこと」の「会員の操作を記録し、マイページで見せる。」、「施設とスタッフ」の「操作の記録を残す。」）。
 // 誰が（会員・管理者・スタッフの別と ID）・いつ・何を・対象の ID・端末の種類を残す。IP アドレスと、名前・連絡先は残さない
+import { customerText } from "./booking.ts";
 import { TENANT_ROLES, type TenantRole } from "./tenant.ts";
 
 /** 操作の記録を残す日数（退会した会員の記録も同じ） */
@@ -153,8 +154,21 @@ export const tenantOf = (action: AuditAction, actor: { tenantId?: string | undef
 export const shownActor = (type: ActorType, name: string | null) =>
   type === "admin" ? "運営" : name || TARGET_TYPES.staff.label;
 
-/** 施設の画面に出す、対象。name はスタッフか、招待した人の名前（ほかは null）、role は招待した役割 */
-export const shownTarget = (type: TargetType, id: string, name: string | null, role: TenantRole | null) => {
+/**
+ * もう開けないお客さん。left は、退会した人。gone は、行が無くなった人（ほかの行とまとまった、取り込みを取り消したなど。退会したとは
+ * 限らない）
+ */
+export const LOST_CUSTOMER_IDS = ["left", "gone"] as const;
+
+/** 施設の画面に出す、対象。name はスタッフか、招待した人の名前（ほかは null）、role は招待した役割。開けないお客さんは、リンクにしない */
+export const shownTarget = (
+  type: TargetType,
+  id: string,
+  name: string | null,
+  role: TenantRole | null,
+  lost: (typeof LOST_CUSTOMER_IDS)[number] | null = null,
+) => {
   const { label, path } = TARGET_TYPES[type];
+  if (lost) return { text: lost === "left" ? customerText("") : label, path: null };
   return { text: `${name || label}${role ? `（${TENANT_ROLES[role]}）` : ""}`, path: path && path + id };
 };

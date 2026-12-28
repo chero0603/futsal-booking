@@ -22,17 +22,22 @@ export function placeFor(o: OpenedFacility) {
   return { ...place, times: timesOpen(place.courts, o.facility.step) };
 }
 
+/** 直すイベント（own）のはじまりとおわりのうち、もう選べない時刻（時刻の刻みか、営業時間を変えたとき） */
+function goneTimes(times: number[], own?: Event) {
+  if (!own) return [];
+  const { start, end } = whenOf(own);
+  return [start, end].filter((at) => !times.includes(at));
+}
+
 /** 欄の選択肢。直すイベント（own）がいま使っている時刻とコートは、もう選べないもの（隠したコートなど）でも出す */
 export function placeChoices(o: OpenedFacility, own?: Event) {
   const { surfaces, times } = placeFor(o);
-  const { start, end } = own ? whenOf(own) : {};
   const today = dateOf(new Date());
   const isUsable = (courtId: string) => surfaces.some(({ id }) => id === courtId);
   return {
     min: today,
     max: addDays(today, LEDGER_DAYS),
-    times: [...new Set([...times, start, end])]
-      .filter((at) => at !== undefined)
+    times: [...times, ...goneTimes(times, own)]
       .sort((a, b) => a - b)
       .map((at) => ({ value: String(at), label: clock(at) })),
     courts: o.facility.courts
@@ -55,10 +60,10 @@ export function placeValues(event: Event, moved: Partial<NonNullable<ReturnType<
   };
 }
 
-/** 送られた日時とコートを確かめる。誤りは、画面の順に並べる */
-export function readPlace(o: OpenedFacility, sent: Values, now: Date) {
+/** 送られた日時とコートを確かめる。誤りは、画面の順に並べる。own は、直すイベント */
+export function readPlace(o: OpenedFacility, sent: Values, now: Date, own?: Event) {
   const { surfaces, times } = placeFor(o);
-  const when = checkValues(whenForm(times), sent);
+  const when = checkValues(whenForm(times, goneTimes(times, own)), sent);
   const chosen = surfaces.filter(({ id }) => sent[fieldOf(id)]);
   const isCourtGone = isGone(
     sent,
@@ -83,7 +88,7 @@ export function readMove(o: OpenedFacility, event: Event, sent: Values, now: Dat
   const isMoved = ["date", "start", "end", ...courts].some((name) => (sent[name] ?? "") !== (own[name] ?? ""));
   if (sent["date"] === undefined || !isMoved) return null;
   // 直す画面には、毎週くり返す欄が無い
-  return readPlace(o, { ...sent, weeks: "1" }, now);
+  return readPlace(o, { ...sent, weeks: "1" }, now, event);
 }
 
 /** dates のうち、コートに入れられない日と、そのわけの文。動かすイベント（own）が、いまふさいでいる所は、空きと数える */

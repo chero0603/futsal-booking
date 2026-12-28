@@ -335,6 +335,9 @@ export const signInWith = async (tab: Tab, provider: Provider) =>
   comeBack(tab, provider, (await tab.post(`/login/${provider}`)).location);
 
 export const rows = (app: App, table: string, ...columns: string[]) => rowsOf(app, table, ...columns);
+/** 残っている、会員の確認コードと登録の途中の情報（代わりに書く行を除く。src/infra/db/codes.ts の SPARE） */
+export const pendingRows = (app: App, ...columns: string[]) =>
+  rows(app, "verification", "id", ...columns).flatMap(([id, ...row]) => (id === "spare-code" ? [] : [row]));
 
 /** 施設の記録になる操作だけの、操作の記録（スタッフのログインなど、どの施設のものでもない記録は除く） */
 export const operations = (app: App, ...columns: string[]) =>

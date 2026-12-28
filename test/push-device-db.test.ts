@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { cleanup } from "../src/infra/db/cleanup.ts";
 import { memberStore } from "../src/infra/db/members.ts";
+import { pushDeviceStore } from "../src/infra/db/push-devices.ts";
 import type { App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import {
@@ -17,6 +18,7 @@ import {
   signIn,
   startAt,
   type Tab,
+  TARO,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
 
@@ -267,6 +269,62 @@ test("本人確認かログインの応答が届かず、前のログインの�
     });
 });
 
+/** 期限の切れていないログインに付いていて、通知を送る相手になる、会員 u1 のスマホ */
+const live = ({ bindings }: App) => pushDeviceStore(bindings.DB).of(TARO);
+
+test("ログインしたまま、もう一度ログインした後に、予約の一覧だけを開き続けても、前のログインの期限が過ぎた後まで届く", async (t) => {
+  const { app, phone } = await leftBehind(t);
+  assert.equal((await signIn(app, phone)).location, "/mypage");
+  for (let day = 5; day <= 65; day += 5) {
+    t.mock.timers.setTime(T0 + day * DAY);
+    assert.equal((await phone.get("/reservations")).status, 200, `${day} 日目`);
+    assert.ok((await live(app)).includes(PHONE), `${day} 日目`);
+  }
+  await cleanup(app.bindings.DB);
+  assert.deepEqual([devices(app), await live(app)], [[[PHONE, "u1"]], [PHONE]]);
+  await phone.post("/logout");
+  assert.deepEqual(devices(app), []);
+});
+
+test("受け取るのをやめたスマホは、もう一度ログインして使い続けても、受け取る設定に戻らない", async (t) => {
+  const { app, phone } = await leftBehind(t);
+  await signIn(app, phone);
+  await phone.post("/push/off");
+  t.mock.timers.setTime(T0 + 5 * DAY);
+  await phone.get("/reservations");
+  assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+});
+
+test("ログインの期限を延ばすときに、受け取る設定を移せなくても、画面は開き、端末の記録は延びる。診断ログに残し、次に延ばす日に移す", async (t) => {
+  const { app, phone } = await leftBehind(t);
+  await signIn(app, phone);
+  /** 設定が、いちばん新しいログインに付いているか */
+  const isMoved = () => {
+    const [sessions, [[owner] = []]] = [
+      rows(app, "session", "id").flat(),
+      rows(app, "pushDevice", "sessionId", "token").filter(([, token]) => token === PHONE),
+    ];
+    return owner === sessions.at(-1);
+  };
+  const seenAt = () => rows(app, "knownDevice", "lastSeenAt").flat().map(String).toSorted().at(-1);
+  const errors = t.mock.method(console, "error", () => {});
+  app.hook.before = (sql) => {
+    if (sql.startsWith('UPDATE "pushDevice"')) throw new Error("D1 の障害");
+  };
+  t.mock.timers.setTime(T0 + 5 * DAY);
+  assert.equal((await phone.get("/reservations")).status, 200);
+  assert.equal(isMoved(), false);
+  assert.deepEqual(
+    errors.mock.calls.map(({ arguments: [line] }) => /"event":"([^"]*)"/.exec(String(line))?.[1]),
+    ["device.touch_failed"],
+  );
+  assert.equal(seenAt(), new Date(T0 + 5 * DAY).toISOString());
+  app.hook.before = () => {};
+  t.mock.timers.setTime(T0 + 7 * DAY);
+  assert.equal((await phone.get("/reservations")).status, 200);
+  assert.deepEqual([isMoved(), errors.mock.callCount()], [true, 1]);
+});
+
 /** スマホの前のログインに、設定がもう 1 つ残っているところ（ログインし直したときに移すようになる前からのもの） */
 async function leftTwice(t: TestContext) {
   const { app, phone } = await leftBehind(t);
@@ -285,6 +343,20 @@ test("前のログインに残った設定と、いまのログインの設定�
   assert.deepEqual(devices(app), [[PHONE, "u1"]]);
   await phone.post("/logout");
   assert.deepEqual(devices(app), []);
+});
+
+test("前のログインの設定といまのログインの設定が、同じスマホに 1 つずつあっても、ログインの期限を延ばすたびに失敗を残さず、いまの設定が続く", async (t) => {
+  const { app, phone } = await leftTwice(t);
+  const errors = t.mock.method(console, "error", () => {});
+  for (const day of [5, 10]) {
+    t.mock.timers.setTime(T0 + day * DAY);
+    assert.equal((await phone.get("/reservations")).status, 200);
+  }
+  assert.equal(errors.mock.callCount(), 0);
+  assert.deepEqual(devices(app), [
+    [PHONE, "u1"],
+    [TABLET, "u1"],
+  ]);
 });
 
 test("前のログインの設定が 2 つ残っていたら、ログインし直したときに、新しい方が移る", async (t) => {

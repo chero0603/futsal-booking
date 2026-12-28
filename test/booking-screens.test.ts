@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { timeOf } from "../src/domain/jst.ts";
+import { customerStore } from "../src/infra/db/customers.ts";
 import type { App } from "./app.ts";
+import { STAFF } from "./booking.ts";
 import { addMember, addTenant, rows, screen, sentBy, signIn, type Tab, TARO } from "./flows.ts";
 import { beforeWrite, FRIDAY, h, names, NOW, plain } from "./ledger.ts";
 import {
@@ -506,6 +508,58 @@ test("同じ枠に、違う内容でもう一度送られたら、先の予約�
   await app.settle();
   assert.deepEqual([saved(), app.mails().length], [before, mails]);
 });
+
+test("スタッフが入れたか、後から名前か番号を直した予約の枠を送ると、内容が登録と同じでも違っても、同じ知らせを出す", async (t) => {
+  const entered = { name: "山田 太郎", phone: "09011112222", email: TARO };
+  const cases: Record<string, (o: Awaited<ReturnType<typeof opened>>) => Promise<unknown>> = {
+    スタッフが入れた: ({ app }) => enter(app, 19, 21, { customer: entered, teamName: "はとば" }),
+    "本人が前に予約していて、同じ名前と番号でスタッフが入れた": async ({ app, tab }) => {
+      await book(tab, {}, at("/book", { start: "600", end: "720" }));
+      await enter(app, 19, 21, { customer: entered, teamName: "はとば" });
+    },
+    名簿などから取り込んだ: async ({ app }) => {
+      await enter(app, 19, 21, { customer: entered, teamName: "はとば" });
+      app.db.exec(`UPDATE "booking" SET "source" = 'import'`);
+    },
+    "前からあって、だれが入れたか残っていない": async ({ app, tab }) => {
+      await book(tab, { teamName: "はとば" });
+      app.db.exec(`UPDATE "booking" SET "source" = NULL`);
+    },
+    "本人がネットで入れて、スタッフが後から名前を直した": async ({ app, tab }) => {
+      await book(tab, { name: "山田", teamName: "はとば" });
+      await fix(app, { name: entered.name });
+    },
+    "本人がネットで入れて、スタッフが後から番号を直した": async ({ app, tab }) => {
+      await book(tab, { phone: "0312345678", teamName: "はとば" });
+      await fix(app, { phone: entered.phone });
+    },
+  };
+  for (const [name, prepare] of Object.entries(cases))
+    await t.test(name, async (s) => {
+      const o = await opened(s);
+      const { app, tab } = o;
+      await prepare(o);
+      const id = String(rows(app, "booking", "startAt", "id").find(([at]) => at === "2026-12-25T10:00:00.000Z")?.[1]);
+      const saved = () => [rows(app, "booking", "teamName", "kind"), rows(app, "customer", "name", "phone")];
+      const before = saved();
+      const answers = [];
+      for (const over of [{}, { name: "佐藤 花子" }, { phone: "0399998888" }, { teamName: "みなとFC" }, { name: "" }])
+        answers.push((await tab.post(BOOK, { ...FORM, teamName: "はとば", ...over })).location);
+      assert.deepEqual(new Set(answers), new Set([`/f/umi/booked/${id}?again=1`]));
+      const page = await tab.get(answers[0] ?? "");
+      assert.deepEqual(screen(page).notices, ["error: 先に確定した予約です。後から入れた内容は、反映していません。"]);
+      assert.equal((await tab.get(BOOK)).location, `/f/umi/booked/${id}`, "開いただけなら、知らせない");
+      assert.deepEqual(saved(), before);
+    });
+});
+/** スタッフが、お客さん（1 人だけ）を直す */
+async function fix({ bindings, db }: App, over: { name?: string; phone?: string }) {
+  const customers = customerStore(bindings.DB);
+  const id = String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]);
+  const { name, phone, email, memberUntil, ...before } = (await customers.find("t1", id)) ?? assert.fail("いない");
+  const kept = { name, phone, email, memberUntil };
+  assert.ok(await customers.change("t1", { ...before, ...kept }, { ...kept, ...over }, STAFF));
+}
 
 /** 先の予約を 9 件にする（スタッフが B コートに入れる） */
 async function nearLimit(app: App) {

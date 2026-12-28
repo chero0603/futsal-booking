@@ -29,6 +29,6 @@ python3 monitor/test_login.py
 
 管理者は同じ遷移を検証用固定ページと実際の通知経路でも試し、警報と復旧の受信回数・時刻、他ジョブの実行と通知先が変わらないことを前後で照合する。配達確認ができなければ導入を保留する。
 
-- `http` は 200 以外、`title` は文言変更や WAF のチャレンジ、`timeout`・`tls`・`transport` は遅延、証明書、DNS・監視側の通信や本文上限（256 KiB）などを疑う。別回線、Security Events、Workers Logs と照合する。画面が開けても D1 更新、認証、メール到達は保証しない。
+- `http` は 200 以外、`title` は文言変更や WAF のチャレンジ、`timeout`・`tls`・`transport` は遅延、証明書、DNS・監視側の通信や本文上限（256 KiB）などを疑う。別回線、Security Events、Workers Logs と照合する。Workers Logs に残るのは、アプリのログと捕まえていない例外だけなので、記録が無いことは、届いていない証拠にならない。Worker に届いた数は、[Metrics](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/) の Invocations で見る（WAF などが止めた要求は入らない）。画面が開けても D1 更新、認証、メール到達は保証しない。
 - 週 1 回、確認時刻から数分ずらして同じコマンドに `--heartbeat` を付けたジョブで結果通知を確認する。追加の GET はない。`active` は 25 分以内に実行、`stale` は記録なし・古い時刻などを示す。警報中でも実行していれば active になる。週次通知自体が来なければ別経路で Cron の状態と配送経路を確認する。
 - 停止試験は検証用の 10 分ジョブだけを無効化し、25 分を過ぎて状態の時刻が進まず、手動の `--heartbeat` で stale になることを確認する。再開後は時刻の更新と active を確認する。撤去時は今回追加した 10 分ジョブと週次ジョブだけを停止し、他ジョブと共通通知設定を維持する。

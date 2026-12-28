@@ -9,11 +9,12 @@ import { fullDate, isTaken, type Period, placeText, TIMES } from "./schedule.ts"
 /** イベントの種類と、申し込みを数える単位 */
 export const EVENT_TYPES = {
   pickup: { label: "個人参加", unit: "人" },
-  tournament: { label: "大会", unit: "チーム" },
   school: { label: "スクール", unit: "人" },
+  tournament: { label: "大会", unit: "チーム" },
 } as const;
 export type EventType = keyof typeof EVENT_TYPES;
-export const EVENT_TYPE_IDS = ["pickup", "tournament", "school"] as const satisfies readonly EventType[];
+/** 種類の並び。どの画面でも、この順に出す */
+export const EVENT_TYPE_IDS = ["pickup", "school", "tournament"] as const satisfies readonly EventType[];
 
 /** 前のイベントから作る画面に出す数。続きは、名前でさがしてもらう */
 export const MAX_RECENT = 20;

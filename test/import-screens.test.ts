@@ -984,7 +984,7 @@ test("表に種類の列が無ければ、どのイベントにも使う種類�
   const page = await named(tab, EVENT_IMPORT, SLOTS);
   assert.equal(screen(page).heading, "コートと種類を合わせてください");
   const label = "表に無いので、どのイベントにも使います";
-  assert.deepEqual(asked(page.text)[label]?.options, ["選んでください", "個人参加", "大会", "スクール"]);
+  assert.deepEqual(asked(page.text)[label]?.options, ["選んでください", "個人参加", "スクール", "大会"]);
   for (const action of ["common", "check"]) {
     const refused = await keeps(app, () => tab.post(EVENT_IMPORT, { ...sentOf(page.text), do: action }));
     assert.deepEqual([refused.status, screen(refused).heading], [400, "コートと種類を合わせてください"], action);

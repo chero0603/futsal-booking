@@ -207,5 +207,7 @@ test("施設の画面では、対象を呼び名か名前で出し、予約・�
   assert.deepEqual(shownTarget("staff", "s1", "鈴木 健", null), { text: "鈴木 健", path: null });
   assert.deepEqual(shownTarget("invitation", "i1", "鈴木 健", "admin"), { text: "鈴木 健（管理者）", path: null });
   assert.deepEqual(shownTarget("invitation", "i1", null, "member"), { text: "招待（担当者）", path: null });
+  assert.deepEqual(shownTarget("customer", "x1", null, null, "left"), { text: "退会したお客さん", path: null });
+  assert.deepEqual(shownTarget("customer", "x1", null, null, "gone"), { text: "お客さん", path: null });
   assert.deepEqual([...types, "unknown", ""].filter(isTargetType), [...types], "知らない種類は受け付けない");
 });

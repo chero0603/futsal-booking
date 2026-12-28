@@ -5,7 +5,6 @@ import {
   appeared,
   changed,
   isReadyToRefresh,
-  isResult,
   keepFresh,
   loaded,
   resumed,
@@ -25,9 +24,14 @@ const newTab = () => ({
   changedAt: 0,
   leftAt: 0,
   isEditing: false,
+  hasDraft: false,
   isWaiting: false,
   going: null,
   uses: 0,
+  who: [],
+  isLoggingIn: false,
+  owner: [],
+  coveredAt: 0,
 });
 /** 開いてあるタブ。画面は時刻 0 に求めた */
 function openTab() {
@@ -236,9 +240,13 @@ function show(startedAt: number, at: { isSeen: boolean; isReachable: boolean | P
     isReachable,
     reload: () => void did.push("reload"),
     discard: () => void did.push("discard"),
+    restart: () => void did.push("restart"),
+    hide: () => {},
   });
   closers.push(watchChanges(tab, () => void fresh.heard()));
-  return { tab, did, asked: () => isReachable.mock.callCount(), ...fresh };
+  /** startedAt に求めた画面が開いた。使っている人が替わったときは person.test.ts */
+  const arrived = (at: number) => fresh.arrived({ startedAt: at, who: null, isLoggingIn: false }, null);
+  return { tab, did, asked: () => isReachable.mock.callCount(), ...fresh, arrived };
 }
 const settle = () => new Promise(setImmediate);
 /** ほかのタブで、送ったものが終わった */
@@ -305,7 +313,7 @@ function pressCard(now: number, to: string | null = EVENT) {
   mock.timers.reset();
   mock.timers.enable({ apis: ["Date"], now });
   const card = show(now, { isSeen: true, isReachable: true });
-  went(card.tab, null, LIST, to);
+  went(card.tab, LIST, to);
   mock.timers.tick(1000);
   return card;
 }
@@ -389,48 +397,15 @@ test("見ていないタブは、日付が変わってアプリに戻っても�
   }
 });
 
-/** 時刻 3 に求めた画面から送り、steps の順に知らせが届いた後の、送ったもの */
-function after(steps: (number | "読み終わる" | "進む")[], startedAt = 3) {
-  const { tab } = openTab();
-  tab.startedAt = startedAt;
-  const sending = sent(tab, LIST, false);
-  for (const step of steps) {
-    if (step === "読み終わる") loaded(tab, sending);
-    else if (step === "進む") went(tab, sending, LIST, null);
-    else appeared(tab, sending, step, false);
-  }
-  return sending;
-}
-
-test("入力の誤りの画面が読み終わった後に、直して送らずに、リンクか「戻る」で進んだら、着いた画面は、送った結果とみなさない", () => {
-  const sending = after([7, "読み終わる", "進む", 9, "読み終わる"]);
-  assert.equal(isResult(sending, 9), false);
-  // 読み終わった画面の、開いた知らせが、進んだ後に届いた。入力の誤りの画面ではなく、済んだ後の画面だった
-  assert.equal(isResult(sending, 7), true);
-});
-
-test("送った結果の画面が読み終わる前に、「戻る」などで進んだら、次に着いた画面も、送った結果とみなす（退会を見落とさないように）", () => {
-  for (const [steps, last] of [
-    // 転送されて、結果の画面が出た
-    [["進む", 7, "読み終わる"], 7],
-    // 送る前の画面の知らせが、送った後に届いた
-    [[3, "読み終わる", "進む", 7, "進む", 9], 9],
-    // Android は、中断した画面の、読み終わった知らせも届く。取り直した画面から、転送される
-    [["進む", 7, "進む", "読み終わる", "進む", 9, "読み終わる"], 9],
-  ] as const)
-    assert.equal(isResult(after([...steps]), last), true, steps.join(" → "));
-  assert.equal(isResult(after([7, "読み終わる", "進む", 9], 0), 9), true, "送った画面を求めた時刻が、分からない");
-});
-
 test("送った結果が出たら、待つのをやめ、それまでにほかのタブで終わったものでは読み直さない。その後に終わったものでは、読み直す。送っていなければ、前のものでも読み直す", () => {
   for (const isSent of [true, false]) {
     const { tab } = openTab();
     tab.startedAt = 3;
-    const sending = isSent ? sent(tab, LIST, false) : null;
+    if (isSent) sent(tab, false);
     assert.equal(tab.isWaiting, isSent);
-    if (isSent) went(tab, sending, LIST, EVENT);
+    if (isSent) went(tab, LIST, EVENT);
     changed(openTab().tab, booked(5));
-    loaded(tab, sending);
+    loaded(tab);
     assert.equal(tab.isWaiting, false);
     assert.equal(shouldRefresh(tab, opened), !isSent);
     changed(openTab().tab, booked(9));
@@ -440,8 +415,8 @@ test("送った結果が出たら、待つのをやめ、それまでにほか�
 
 test("画面の知らせで、出ている画面を求めた時刻と、打ちかけかを覚える", () => {
   const { tab } = openTab();
-  appeared(tab, null, 4, true);
+  appeared(tab, 4, true);
   assert.deepEqual([tab.startedAt, tab.isEditing, tab.uses], [4, true, 1]);
-  appeared(tab, null, 6, false);
+  appeared(tab, 6, false);
   assert.deepEqual([tab.startedAt, tab.isEditing, tab.uses], [6, false, 1]);
 });
