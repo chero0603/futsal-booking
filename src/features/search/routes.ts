@@ -2,7 +2,7 @@
 // 画面は place.ts。ログインは要らない
 import { Hono } from "hono";
 import { areaOf } from "../../domain/area.ts";
-import { EVENT_TYPES } from "../../domain/event.ts";
+import { EVENT_TYPE_IDS, EVENT_TYPES } from "../../domain/event.ts";
 import { fullDate } from "../../domain/schedule.ts";
 import { arrivalOf } from "../../http/checkin.ts";
 import type { AppEnv, C } from "../../http/context.ts";
@@ -22,12 +22,8 @@ search.route("/", court);
 search.route("/", place);
 search.route("/", sitemap);
 
-/** 種類の並びと、アイコン */
-const TYPES = [
-  { type: "pickup", icon: "ball" },
-  { type: "school", icon: "school" },
-  { type: "tournament", icon: "tournament" },
-] as const;
+/** 種類のアイコン */
+const TYPE_ICONS = { pickup: "ball", school: "school", tournament: "tournament" } as const;
 /** ホームに並べる、今日からの日にちの数 */
 const NEAR_DAYS = 6;
 
@@ -86,11 +82,11 @@ search.get("/", async (c) => {
     arrival: await arrivalOf(c),
     notice: await savedNotice(c),
     place: { name: where.name, href: placePath(chosen) },
-    types: TYPES.map((v) => ({
-      icon: v.icon,
-      label: EVENT_TYPES[v.type].label,
-      href: homePath({ type: v.type, date }),
-      current: v.type === type,
+    types: EVENT_TYPE_IDS.map((id) => ({
+      icon: TYPE_ICONS[id],
+      label: EVENT_TYPES[id].label,
+      href: homePath({ type: id, date }),
+      current: id === type,
     })),
     ...(await listOf(c, chosen, places)),
     none: `${fullDate(first)}から${fullDate(last)}までの${EVENT_TYPES[type].label}は、近くにありません。`,

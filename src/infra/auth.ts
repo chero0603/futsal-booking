@@ -150,7 +150,8 @@ function authHooks(
       // ログインの期限を延ばしただけのときは、この端末の Cookie と記録も延ばす。使い続けているのに 400 日で消えると、次にほかの端末から
       // ログインされたときに、最初の端末と取り違えて知らせないため
       if (Date.now() - new Date(created.session.createdAt).getTime() > 60_000) {
-        if (deviceId && (await touchDevice(DB, emit, user.id, await sha256(deviceId), label))) keepDevice(deviceId);
+        if (deviceId && (await touchDevice(DB, emit, created.session, await sha256(deviceId), label)))
+          keepDevice(deviceId);
         return;
       }
 
@@ -181,19 +182,29 @@ function authHooks(
 }
 
 /**
- * ログインの期限を延ばしたときに、その端末の記録も延ばす。延ばせたら true（記録の無い端末では、何もしない）。ログインは続いているので、
- * D1 の障害で延ばせなくても例外は出さず（開いた画面を止めない）、診断ログに device.touch_failed を出す。次に延ばす日に、もう一度行う
+ * ログインの期限を延ばしたときに、その端末の記録も延ばす。延ばせたら true（記録の無い端末では、何もしない）。通知を受け取る設定も、延ばした
+ * ログインに移す。もう一度ログインした時点では、前のログインに残すことがあり（push-devices.ts の follow）、そのままでは、前のログインの期限が
+ * 切れたときに届かなくなるため。ログインは続いているので、D1 の障害でどちらかができなくても、もう一方は行い、例外は出さず（開いた画面を
+ * 止めない）、診断ログに device.touch_failed を出す。次に延ばす日に、もう一度行う
  */
-async function touchDevice(DB: D1Database, emit: Emit, userId: string, hash: string, label: string) {
-  const devices = deviceStore(DB);
-  try {
-    const known = await devices.find(userId, hash);
-    if (known) await devices.touch(known, label, new Date());
+async function touchDevice(
+  DB: D1Database,
+  emit: Emit,
+  login: { id: string; userId: string },
+  hash: string,
+  label: string,
+) {
+  const [devices, phones, now] = [deviceStore(DB), pushDeviceStore(DB), new Date()];
+  const touch = async () => {
+    const known = await devices.find(login.userId, hash);
+    if (known) await devices.touch(known, label, now);
     return known !== null;
-  } catch {
-    emit({ event: "device.touch_failed" });
-    return false;
-  }
+  };
+  // このログインの設定がもうあれば、移さない（設定は、ログイン 1 つに 1 台）
+  const movePush = async () => (await phones.has(login.id)) || phones.follow(hash, login, null, now);
+  const [touched, moved] = await Promise.allSettled([touch(), movePush()]);
+  if (touched.status === "rejected" || moved.status === "rejected") emit({ event: "device.touch_failed" });
+  return touched.status === "fulfilled" && touched.value;
 }
 
 /** 新しい端末を記録し、初回以外は、確認済みのメールアドレスに知らせる（会員ごとに1時間3通まで） */

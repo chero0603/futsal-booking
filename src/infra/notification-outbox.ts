@@ -104,8 +104,12 @@ async function notify(db: D1Database, send: Sender["push"], { message }: Claimed
   const { push, to, attempts, expiresAt } = message;
   const ttl = Math.floor((expiresAt.getTime() - Date.now()) / 1000);
   if (!push || attempts > 1 || ttl <= 0) return [];
-  const devices = await pushDeviceStore(db).of(to);
-  if (!devices.length) return [];
+  // 1 人のスマホを読めないだけなら、Expo は答えているので、ほかの会員の通知を続ける
+  const devices = await pushDeviceStore(db)
+    .of(to)
+    .catch(() => null);
+  if (!devices) log.emit({ event: "notification.push_failed" });
+  if (!devices?.length) return [];
   const { gone, isRefused } = await send(push, devices, ttl);
   if (isRefused) log.emit({ event: "notification.push_failed" });
   return gone;
