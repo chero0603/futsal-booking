@@ -116,9 +116,14 @@ export const beforeWrite = (app: App, run: () => Promise<unknown>) => beforeBatc
 
 /** pattern の 1 つめの組に当たるものを、すべて取り出す */
 export const names = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => m[1] ?? "");
+/** 折る所を決めるだけのタグ（css.ts の keep と unit。重ねて 2 つまで）を外す。画面では、前後の文とのあいだに空白が入らないため */
+export function joined(html: string) {
+  const inner = /<span class="(?:keep|unit)">([^<]*)<\/span>/g;
+  return html.replace(inner, "$1").replace(inner, "$1");
+}
 /** タグを除いた文 */
 export const plain = (html: string) =>
-  html
+  joined(html)
     .replace(/<[^>]*>/g, " ")
     .replace(/\s+/g, " ")
     .trim();

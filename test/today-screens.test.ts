@@ -7,7 +7,7 @@ import { type App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import { enter, make } from "./events.ts";
 import { addStaff, addTenant, button, named, press, rows, screen, sentBy, staffTab, type Tab } from "./flows.ts";
-import { book, type Form, FRIDAY, h, names, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
+import { book, type Form, FRIDAY, h, joined, names, opened, panelOf, plain, SAME, TOP } from "./ledger.ts";
 
 const HANAKO = { phone: "09000000002", known: "09000000002", name: "鈴木 花子" };
 /** 予約の画面のパスから、「今日」の画面の行の印 */
@@ -17,7 +17,7 @@ const list = (html: string) => names(html, /<li id="b-[^>]*>(.*?)<\/li>/gs).map(
 /** 1 件の行の、状態の文と、押せるボタン */
 function rowOf(html: string, path: string) {
   const row = new RegExp(`<li id="${rowId(path)}"[^>]*>(.*?)</li>`, "s").exec(html)?.[1] ?? assert.fail("行が無い");
-  const [state = null] = names(row, /<form [^>]*><strong>([^<]*)</g);
+  const [state = null] = names(joined(row), /<form [^>]*><strong>([^<]*)</g);
   return { state, buttons: names(row, /<button [^>]*>([^<]*)</g) };
 }
 const saved = (app: App) => rows(app, "booking", "status", "cancelFee");

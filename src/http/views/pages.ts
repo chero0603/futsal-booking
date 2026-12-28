@@ -88,7 +88,7 @@ ${v.foot ?? ""}`;
 export function confirmBody(v: {
   heading: string;
   notice?: string | null;
-  lines: string[];
+  lines: (Html | string)[];
   action: string;
   button: string;
   version?: string;

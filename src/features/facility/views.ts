@@ -9,6 +9,7 @@ import { alert, type Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 import { type Board, boardView, MARK_TEXT } from "../../http/views/schedule.ts";
 import { type Sign, signList } from "../../http/views/signs.ts";
+import { amountNote } from "../../http/views/whole.ts";
 
 type Head = {
   name: string;
@@ -87,7 +88,7 @@ export const scheduleBody = (
     /** 無ければ null */
     again: Again | null;
     /** 表に出している期間（例: 12月23日〜12月29日） */
-    period: string;
+    period: Html;
     /** 前の週と次の週へのリンク。無ければ null */
     previous: string | null;
     next: string | null;
@@ -145,7 +146,7 @@ const eventPrices = (unit: string, prices: EventPrice[]) =>
   prices.length
     ? html`${prices.map(
         ({ kind, visitor, member }) =>
-          html`<strong>${kind && `${kind} `}${visitor}</strong>${member === visitor ? "" : `（メンバー ${member}）`}<br>`,
+          html`<strong>${kind && `${kind} `}<span class="keep">${visitor}</span></strong>${member === visitor ? "" : amountNote("メンバー", member)}<br>`,
       )}<span class="sub">${unit}分。当日、施設で払います</span>`
     : "準備しています";
 
@@ -162,7 +163,7 @@ export const eventBody = (v: {
   state: { icon: IconName; text: string; count: string; heads: Heads };
   signs: Sign[];
   about: string;
-  facts: { label: string; value: string }[];
+  facts: { label: string; value: Html | string }[];
   lost: string | null;
   join: Join;
   phone: string;
@@ -182,7 +183,7 @@ ${alert(v.lost)}
   {
     icon: v.state.icon,
     label: "いまの状態",
-    content: html`<strong>${v.state.text}</strong> <span class="sub">${v.state.count}</span>${heads(v.state.heads)}`,
+    content: html`<strong>${v.state.text}</strong> <span class="sub keep">${v.state.count}</span>${heads(v.state.heads)}`,
   },
 ])}</dl></section>
 ${signList(v.signs)}

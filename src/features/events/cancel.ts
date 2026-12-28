@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { eventCanceledMail, eventCanceledMails } from "../../domain/booking-mail.ts";
 import { canceledText, cancelSeenOf, isCanceledAs } from "../../domain/event-series.ts";
 import { canChange, countText, isAccepting, isDecided } from "../../domain/event-status.ts";
-import { periodText, placeText } from "../../domain/schedule.ts";
+import { periodParts, placeText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, placeOf, waitingText } from "../../http/events.ts";
@@ -12,6 +12,7 @@ import { eventLink, onOpenEvent, onStaffEvent } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { confirmBody } from "../../http/views/pages.ts";
+import { dotted, whenText } from "../../http/views/whole.ts";
 import { cancelAfterBody } from "./series-views.ts";
 import { laterOf, titleOf, weeksOf } from "./series.ts";
 
@@ -38,7 +39,7 @@ async function cancelPage(c: C, o: OpenedFacility, event: Event, isChanged = fal
     notice: isChanged ? changedText(button) : null,
     lines: [
       ...(later ? ["中止するのは、この回だけです。"] : []),
-      periodText(event),
+      whenText(periodParts(event)),
       placeOf(event),
       ...(isDecided(event) ? [`${DECIDED}。`] : []),
       `中止すると、申し込んだ全員${waitingText(event, now) && "と、待っている全員"}にメールが届き、キャンセル料は 0円になります。`,
@@ -125,7 +126,7 @@ async function weeksPage(c: C, o: OpenedFacility, event: Event, v: { weeks: Week
         ...(waiting ? [`キャンセル待ち ${waiting}`] : []),
         ...(isDecided(week) ? [DECIDED] : []),
       ];
-      return { title: titleOf(week), notes: [week.name, state.join("・")] };
+      return { title: titleOf(week), notes: [week.name, dotted(state.join("・"))] };
     }),
     lines: await linesOf(c, o, v.weeks, v.now),
     seen: await cancelSeenOf(v.weeks, v.now),

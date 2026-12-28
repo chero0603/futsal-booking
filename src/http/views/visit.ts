@@ -1,6 +1,7 @@
 // スタッフが、予約とイベントの申し込みを、受け付けるボタンと、取り消すボタンと、お客さんの注意の帯（「今日」・台帳・イベントの名簿・
 // お客さんの画面で、いっしょに使う）
 import { html } from "hono/html";
+import type { Html } from "./layout.ts";
 
 /** スタッフがお客さんについて書いた注意の帯。書いていなければ、何も出さない。本人と外部スタッフの画面には出さない */
 export const cautionBand = (caution: string) => (caution ? html`<p class="caution">注意：${caution}</p>` : "");
@@ -9,7 +10,7 @@ export type Visits = {
   id: string;
   action: string;
   /** 受付した後の状態。受付の前なら null */
-  state: string | null;
+  state: Html | string | null;
   visits: { value: string; label: string }[];
 };
 /**

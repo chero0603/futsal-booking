@@ -64,7 +64,7 @@ ${settings ? html`<a class="btn" href="${settings}">コートと料金を足す<
 /** 表と、表の期間を変えるリンク */
 export type Table = {
   /** 表に出している期間（例: 12月23日〜12月29日） */
-  period: string;
+  period: Html | string;
   /** 前と次へ移る単位と、リンク。移れなければ null */
   unit: "週" | "日";
   previous: string | null;
@@ -287,7 +287,7 @@ export const moveClosurePanel = (v: Change & { together: number }): Html =>
     note: v.together > 1 ? html`<p class="hint">同じ時間の、ほかの面の休業は、そのまま残ります。</p>` : "",
   });
 
-type Facts = { label: string; value: string; tel?: boolean }[];
+type Facts = { label: string; value: Html | string; tel?: boolean }[];
 const factList = (facts: Facts) =>
   html`<dl>${facts.map(
     ({ label, value, tel }) =>
@@ -309,7 +309,7 @@ export const bookingPanel = (v: {
   /** お客さんの表にチーム名を出すか。チーム名が無ければ null */
   team: { shown: string; action: string; next: { label: string; value: string } } | null;
   /** 取り消したか、来なかった予約なら、その文。visit は、受付の前に戻せるときの、「今日」の画面へのリンク */
-  closed: { text: string; visit: string | null } | null;
+  closed: { text: Html; visit: string | null } | null;
   cancel: {
     action: string;
     /** 規定のキャンセル料の文と、確定するボタン */
