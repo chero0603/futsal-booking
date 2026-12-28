@@ -16,12 +16,7 @@ export { EVENT_CHOICES as CHOICES } from "../../http/event-form.ts";
 export const errorList = (error: FieldError | null) => (error ? [error] : []);
 /** 欄の値（欄の id から引く） */
 export type Values = Record<string, string>;
-/**
- * prefix で始まる欄のうち、いまの画面の欄（fields）に無いものに、値が入っているか（画面を開いている間か、もとのイベントを作った後に、
- * 隠されたとき）
- */
-export const isGone = (sent: Values, prefix: string, fields: string[]) =>
-  Object.entries(sent).some(([name, value]) => name.startsWith(prefix) && value.trim() && !fields.includes(name));
+export { isGone } from "../../http/forms.ts";
 
 const { name, about, level, alone, ball, bib, shoes, capacity, minimum, closeHours, showName } = EVENT_READS;
 const nameForm = z.object({

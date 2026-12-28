@@ -49,6 +49,13 @@ export function checkValues<T>(schema: z.ZodType<T>, sent: Record<string, string
   return { ok: false, errors: errors.filter((e, i) => errors.findIndex((f) => f.field === e.field) === i), sent };
 }
 
+/**
+ * prefix で始まる欄のうち、いまの画面の欄（fields）に無いものに、値が入っているか（画面を開いている間か、もとのイベントを作った後に、
+ * 隠されたとき）
+ */
+export const isGone = (sent: Record<string, string>, prefix: string, fields: string[]) =>
+  Object.entries(sent).some(([name, value]) => name.startsWith(prefix) && value.trim() && !fields.includes(name));
+
 /** 送られた値を schema で確かめる（checkValues） */
 export const checkForm = async <T>(c: C, schema: z.ZodType<T>) => checkValues(schema, await sentValues(c));
 

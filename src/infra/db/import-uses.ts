@@ -59,7 +59,8 @@ const MAX_TAKEN = 3;
 const courtIds = json.pipe(z.array(z.string()));
 /**
  * n 行目と、時間の重なる相手。2 面以上を使う予約とイベントと、同じ時間の休業は、1 つに数える。courtIds は、予約なら借りているコート、
- * ほかは、行のコートと重なる面。count は、相手の数（返すのは、早いものから MAX_TAKEN まで）。だれの予約かは読まない
+ * ほかは、行のコートと重なる面。id は、表から取り込んだものなら「回-行目」で始まる。count は、相手の数（返すのは、早いものから MAX_TAKEN
+ * まで）。だれの予約かは読まない
  */
 export const takenRow = z.object({
   n: z.string(),
@@ -75,12 +76,12 @@ const TAKEN = `SELECT * FROM (
     count(*) OVER (PARTITION BY g."n") AS "count"
   FROM (
     SELECT ${of("n")} AS "n", coalesce(u."bookingId", u."eventId", '') AS "key",
-      min(coalesce(u."bookingId", u."eventId", u."id")) AS "id",
+      min(coalesce(u."bookingId", e."importId" || '-' || e."importLine", u."eventId", u."id")) AS "id",
       iif(u."bookingId" IS NOT NULL, 'booking', iif(u."eventId" IS NOT NULL, 'event', 'closure')) AS "what",
       json_group_array(DISTINCT coalesce(b."courtId", u."courtId")) AS "courtIds", u."startAt", u."endAt"
     FROM json_each(?2) r CROSS JOIN "court" c ON c."tenantId" = ?1 AND c."id" IN ${COURTS} CROSS JOIN ${PARTS}
     CROSS JOIN "courtUse" u ON u."courtId" = part."value" AND u."startAt" > ${of("after")} AND u."startAt" < ${of("endAt")}
-    LEFT JOIN "booking" b ON b."id" = u."bookingId"
+    LEFT JOIN "booking" b ON b."id" = u."bookingId" LEFT JOIN "event" e ON e."id" = u."eventId"
     WHERE u."endAt" > ${of("startAt")} GROUP BY 1, 2, u."startAt", u."endAt"
   ) g
 ) WHERE "rank" <= ${MAX_TAKEN} ORDER BY "n", "rank"`;

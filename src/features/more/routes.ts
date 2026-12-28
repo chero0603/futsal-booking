@@ -27,7 +27,7 @@ more.get(
     const importing = {
       href: `${top}/import/customers`,
       label: "まとめて取り込む",
-      about: "お客さんの名簿・先の予約・休業を、表から入れる",
+      about: "お客さんの名簿・先の予約・休業・イベントを、表から入れる",
     };
     const body = moreBody([
       ...(isInsider(o.role) ? [numbers] : []),

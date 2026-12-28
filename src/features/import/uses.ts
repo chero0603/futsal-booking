@@ -1,5 +1,5 @@
-// 予約と休業の表で、同じところ（docs/booking-staff.md「取り込み」）: 日時とコートの読み方、重なる相手の文、行の分け方、直す欄。違うところは
-// bookings.ts・closures.ts
+// 予約・休業・イベントの表で、同じところ（docs/booking-staff.md「取り込み」）: 日時とコートの読み方、重なる相手の文、行の分け方、直す欄。違うところは
+// bookings.ts・closures.ts・events.ts
 import { clock, DAY_END, offered } from "../../domain/court-rate.ts";
 import { clashFinder, isOver, readSpan, type Refusal, type Span } from "../../domain/import.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
@@ -227,7 +227,13 @@ const timesOf = ({ row, span }: Checked<UseRow, unknown>): Record<string, string
   return { date: slashed(span.date), start, end };
 };
 /** 直す欄。choices があれば選ぶ欄で、written は、表に書いてあった名前の項目。isLong は、改行のある文 */
-export type Column = { id: string; label: string; written?: "court" | "kind"; choices?: Choice[]; isLong?: boolean };
+export type Column = {
+  id: string;
+  label: string;
+  written?: "court" | "kind" | "type" | "deadline";
+  choices?: Choice[];
+  isLong?: boolean;
+};
 export const TIME_COLUMNS: Column[] = [
   { id: "date", label: "日付" },
   { id: "start", label: "始まり" },
@@ -266,7 +272,7 @@ const overLine = ({ row, span }: Checked<UseRow, unknown>, name: string) =>
 
 type Count = Part["counts"][number];
 /**
- * 画面に出す 1 回分のうち、予約と休業で同じところ。done は、取り込んだ後か（後なら、入った行を数えて並べる）。nameOf は、行のお客さんの
+ * 画面に出す 1 回分のうち、予約・休業・イベントで同じところ。done は、取り込んだ後か（後なら、入った行を数えて並べる）。nameOf は、行のお客さんの
  * 名前、lineOf は、入る（入った）行の一覧の文、more は、そのうちの数の内訳
  */
 export function partOf<R extends UseRow, E extends Entry, O extends Own>(

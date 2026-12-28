@@ -28,6 +28,7 @@ import {
   CONFIRM,
   confirmed,
   DONE,
+  EVENT_IMPORT,
   fixing,
   listed,
   main,
@@ -1416,14 +1417,15 @@ test("ログインから 10 分を過ぎて送っても、合わせた名前と�
   assert.match(listed(confirm.text, "fresh").join(), /A＋B/);
 });
 
-test("予約と休業を取り込めるのは、代表者と管理者だけ。「その他」に入口があり、お客さん・予約・休業を切り替えられる", async (t) => {
+test("予約と休業を取り込めるのは、代表者と管理者だけ。「その他」に入口があり、お客さん・予約・休業・イベントを切り替えられる", async (t) => {
   const { app, tab } = await manager(t, "owner");
   const customers = `${TOP}/import/customers`;
-  const entry = `<a class="btn btn-plain" href="${customers}">まとめて取り込む</a><p class="hint">お客さんの名簿・先の予約・休業を、表から入れる</p>`;
+  const entry = `<a class="btn btn-plain" href="${customers}">まとめて取り込む</a><p class="hint">お客さんの名簿・先の予約・休業・イベントを、表から入れる</p>`;
   assert.ok((await tab.get(`${TOP}/more`)).text.includes(entry));
-  for (const path of [customers, BOOKINGS, CLOSURES]) {
+  const all = [customers, BOOKINGS, CLOSURES, EVENT_IMPORT];
+  for (const path of all) {
     const [nav = ""] = /<nav class="tabs" aria-label="取り込むもの">.*?<\/nav>/s.exec((await tab.get(path)).text) ?? [];
-    assert.deepEqual(names(nav, /<a href="([^"]*)"/g), [customers, BOOKINGS, CLOSURES]);
+    assert.deepEqual(names(nav, /<a href="([^"]*)"/g), all);
     assert.deepEqual(names(nav, /<a href="([^"]*)" aria-current="page"/g), [path]);
   }
   addStaff(app, "s2", "t1-member@example.jp", "t1", "member");

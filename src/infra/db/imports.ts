@@ -88,12 +88,13 @@ export const deleteEvents = (db: D1Database, tenantId: string, id: string, now: 
       `DELETE FROM "event" AS e WHERE e."importId" = ?1 AND +e."tenantId" = ?2 AND ${JUST_CANCELED} AND ${untouched("?3")}`,
     )
     .bind(id, tenantId, now.toISOString());
-/** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか。取り消した予約は、どちらにも数えない */
+/** 回で入って、いまもあるものの数。isKept は、取り消しても残すものだけか（?3 が、いまの時刻）。取り消した予約と、中止したイベントは、どちらにも数えない */
 const countOf = (isKept: boolean) => `CASE i."kind"
   WHEN 'bookings' THEN (SELECT count(*) FROM "booking"
     WHERE "importId" = i."id" AND "status" <> 'canceled'${isKept ? ` AND NOT ${AS_BOOKED}` : ""})
   WHEN 'closures' THEN (SELECT count(*) FROM "courtUse"
     WHERE ${closuresOf('i."id"')}${isKept ? ' AND "importId" IS NULL' : ""})
+  WHEN 'events' THEN ${eventsIn(isKept ? ` AND NOT (${untouched("?3")})` : "")}
   ELSE (SELECT count(*) FROM "customer" p WHERE p."importId" = i."id"${isKept ? ` AND ${KEPT}` : ""}) END`;
 const RUN = `i."id", i."kind", i."createdAt", i."canceledAt" IS NOT NULL AS "canceled", ${countOf(false)} AS "count"`;
 /** 回の行の数。休業は、面の数でなく、表の行（ID の行目）の数。途中で止まった画面が、ここまでに入った数を出すのに使う */
@@ -101,7 +102,7 @@ const LINES = `iif(i."kind" = 'closures', (SELECT count(DISTINCT CAST(substr("id
   FROM "courtUse" WHERE ${closuresOf('i."id"')}), ${countOf(false)})`;
 /** 回 i が、取り込みの回か（1 週間分の複製の回は、week-copies.ts で見る） */
 const IS_IMPORT = `i."kind" <> 'week'`;
-/** count は、その回で入って、いまもある、お客さんの人数か、予約の件数か、休業の面の数 */
+/** count は、その回で入って、いまもある、お客さんの人数か、予約かイベントの件数か、休業の面の数 */
 const runRow = z.object({
   id: z.string(),
   kind: z.enum(IMPORT_KINDS),
@@ -163,13 +164,13 @@ export const importStore = (db: D1Database) => ({
   },
 
   /** 回 id と、そのうち、取り消しても残す数（kept）、入った行の数（lines）。まだ 1 つも届いていないか、ほかの施設の回なら null */
-  find: (tenantId: string, id: string) =>
+  find: (tenantId: string, id: string, now = new Date()) =>
     one(
       db
         .prepare(
-          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ? AND i."id" = ? AND ${IS_IMPORT}`,
+          `SELECT ${RUN}, ${countOf(true)} AS "kept", ${LINES} AS "lines" FROM "importRun" i WHERE i."tenantId" = ?1 AND i."id" = ?2 AND ${IS_IMPORT}`,
         )
-        .bind(tenantId, id),
+        .bind(tenantId, id, now.toISOString()),
       runRow.extend({ kept: z.number(), lines: z.number() }),
     ),
 

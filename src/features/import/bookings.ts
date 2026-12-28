@@ -253,9 +253,9 @@ export const bookings: SheetOf<Row> = {
     ...errorOn("date", sent["date"] ? null : "日付の列を選んでください。"),
     ...contactColumns(sent),
   ],
-  headings: [...BOOKING_COLUMNS.filter(({ id }) => id !== "givenName").map(({ label }) => label), "理由"],
+  headings: () => [...BOOKING_COLUMNS.filter(({ id }) => id !== "givenName").map(({ label }) => label), "理由"],
   rowsOf,
-  nameIn: (row, id) => row[id],
+  nameIn: (row, id) => (id === "kind" ? row.kind : row.court),
   async partOf(c, o, { rows, sent, runs, done }) {
     const store = c.var.store.importUses;
     const { id: tenantId } = o.tenant;

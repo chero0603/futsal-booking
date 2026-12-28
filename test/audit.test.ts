@@ -88,6 +88,8 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["booking.cancel_import", "予約の取り込みを取り消し", "import"],
       ["closure.import", "休業を取り込む", "import"],
       ["closure.cancel_import", "休業の取り込みを取り消し", "import"],
+      ["event.import", "イベントを取り込む", "import"],
+      ["event.cancel_import", "イベントの取り込みを取り消し", "import"],
       ["closure.create", "休業を入れる", "tenant"],
       ["closure.change", "休業を変更", "tenant"],
       ["closure.remove", "休業をやめる", "tenant"],

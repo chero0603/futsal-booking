@@ -74,8 +74,8 @@ export const minimumField = (v: Filled) =>
     label: "最少の開催人数",
     hint: "この人数に届くと「開催決定」と出し、後で減っても変えません。足りない回は、開始の 3 日前から「今日」の画面で知らせます（中止するかは、スタッフが決めます）。空なら、はじめから「開催決定」と出します。",
   });
-export const deadlineField = (v: Filled & Pick<ContentChoices, "deadlines">) =>
-  choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り", choices: v.deadlines });
+export const deadlineField = (v: Filled & Pick<ContentChoices, "deadlines"> & { hint?: string | undefined }) =>
+  choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り", hint: v.hint, choices: v.deadlines });
 export const showField = ({ values }: Filled) => html`
 ${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(values["showName"]) })}
 <p class="hint">外すと、表では「予約済み」になり、一覧にも出ません。リンクを知っている人だけが開けます。</p>`;

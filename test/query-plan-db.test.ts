@@ -5,7 +5,7 @@ import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
 import { awayDays } from "../src/domain/stats-details.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
-import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
+import { booking, event, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
 import { putCustomer } from "./twins.ts";
 
 const TARO = { userId: "u1", email: "taro@example.jp" };
@@ -272,6 +272,26 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
   };
   for (const [name, read] of Object.entries({ ...reads, ...uses }))
     if (name !== "list") await check(name, read, ["u|courtUse", "startAt|id|bookingId"], "[<=>]");
+});
+
+test("イベントを取り込み、回を取り消すときは、送られた行と、その回で入れたイベントだけを読む。施設のほかの回・イベント・ふさがりは読まない", async () => {
+  const { imports, importEvents, check } = await opened();
+  const row = { ...event(), ...span(h(19), h(21)), n: "2", courtIds: ["A", "B"] };
+  const reads = {
+    look: () => importEvents.look("t1", ["r1", "r2"], ["2"], [row]),
+    add: () => importEvents.add("t1", "r1", [row], STAFF),
+    find: () => imports.find("t1", "r1"),
+    cancel: () => importEvents.cancel("t1", "r1", STAFF),
+  };
+  for (const [name, read] of Object.entries(reads))
+    await check(name, read, ["e|i|event|importRun", "importId|id|importLine"]);
+  // 送り直しは、回と行目で見分ける
+  for (const name of ["look", "add"] as const)
+    await check(name, reads[name], ["e|event", "importId|id|importLine"], "=");
+  for (const name of ["find", "cancel"] as const) await check(name, reads[name], ["n|w", "eventId"]);
+  // ふさがりは、面と日時か、ID の範囲か、予約かイベントで引く
+  for (const [name, read] of Object.entries(reads))
+    await check(name, read, ["u|courtUse", "startAt|id|eventId|bookingId"], "[<=>]");
 });
 
 test("1 週間分の複製と取り消しは、もとの週と、送られた回と、その回で入れたものだけを読む。ほかの回と、ほかの施設は読まない", async () => {

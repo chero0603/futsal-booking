@@ -27,7 +27,7 @@ type Version = { id: string; version: number };
 /** 直した後のイベント */
 type Changed = EventContent & Period & { courtIds: string[] };
 
-const eventRow = z.object({
+export const eventRow = z.object({
   id: z.string(),
   type: z.enum(EVENT_TYPE_IDS),
   name: z.string(),

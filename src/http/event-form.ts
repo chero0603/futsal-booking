@@ -2,6 +2,7 @@
 // （features/events/forms.ts）と、表からの取り込み（features/import/events.ts）で、同じものを使う
 import { CLOSE_HOURS, closeText, EVENT_TYPE_IDS, type EventContent } from "../domain/event.ts";
 import { LEVEL_IDS, LEVELS, MARK_IDS, MARKS } from "../domain/event-signs.ts";
+import { errorOn, type FieldError } from "./fields.ts";
 import { optional, type Read, readInteger, readLine, readLines, readOne, readOneOf } from "./forms.ts";
 import { MAX_ABOUT, MAX_COUNT, MAX_NAME } from "./views/event-fields.ts";
 
@@ -34,3 +35,28 @@ export const EVENT_READS: { [K in keyof EventContent]: Read<EventContent[K]> } =
   showName: readMark,
 };
 export const readType = readOne(EVENT_TYPE_IDS);
+
+/** 内容の欄（id は EVENT_READS の名前）を、すべて読む。誤りがあれば、content は使わない（誤りのある欄は、仮の値） */
+export function readContent(sent: Partial<Record<keyof EventContent, string>>) {
+  const errors: FieldError[] = [];
+  const read = <K extends keyof EventContent>(id: K, empty: EventContent[K]) => {
+    const found = EVENT_READS[id](sent[id] ?? "");
+    if ("value" in found) return found.value;
+    errors.push(...errorOn(id, found.message));
+    return empty;
+  };
+  const content: EventContent = {
+    name: read("name", ""),
+    level: read("level", null),
+    alone: read("alone", false),
+    ball: read("ball", false),
+    bib: read("bib", false),
+    shoes: read("shoes", false),
+    about: read("about", ""),
+    capacity: read("capacity", 0),
+    minimum: read("minimum", null),
+    closeHours: read("closeHours", 0),
+    showName: read("showName", false),
+  };
+  return { content, errors };
+}

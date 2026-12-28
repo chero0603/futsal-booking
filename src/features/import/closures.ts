@@ -111,7 +111,7 @@ export const closures: SheetOf<Row> = {
   isHeading: hasUseHeadings,
   columnErrors: (sent) => errorOn("date", sent["date"] ? null : "日付の列を選んでください。"),
   // 休業の理由と取り違えないように、入らないわけの見出しは変える。直した表を、そのまま取り込めるように
-  headings: [...CLOSURE_COLUMNS.map(({ label }) => label), "直すところ"],
+  headings: () => [...CLOSURE_COLUMNS.map(({ label }) => label), "直すところ"],
   rowsOf,
   nameIn: ({ court }) => court,
   async partOf(c, o, { rows, sent, runs, done }) {

@@ -35,7 +35,7 @@ export type Words = {
   consent: boolean;
 };
 /** 表にある名前を、施設のものに合わせる、欄のまとまり。id は表の列、choices は選べるもの */
-export type NameGroup = { id: "court" | "kind"; label: string; choices: { id: string; name: string }[] };
+export type NameGroup = { id: "court" | "kind" | "type"; label: string; choices: { id: string; name: string }[] };
 /** そのまとまりの、欄 1 つ。value は、選んであるもの、none は、選ばないときの文、count は、その名前の行の数（分からなければ null） */
 export type NameField = { id: string; label: string; count: number | null; value: string; none: string };
 
@@ -61,6 +61,7 @@ const KINDS = [
   { path: "customers", label: "お客さん" },
   { path: "bookings", label: "予約" },
   { path: "closures", label: "休業" },
+  { path: "events", label: "イベント" },
 ];
 const TEMPLATE = html`<p>名簿がまだ無ければ、<a href="/assets/customers.csv" download="名簿のひな形.csv">ひな形をダウンロード</a>して、名前などを入れてから、貼り付けてください。</p>`;
 
@@ -132,7 +133,8 @@ ${restart(v)}`;
 
 /**
  * 表にある名前を、施設のものに合わせる。kept は、次に渡す表と、選んだ列。分けて送ったときは、スクリプトが data-names のまとまりごとに、
- * data-name の欄を、同じ名前は 1 つにして集め、行の数（data-rows）を足す。many は、名前がこれより多ければ、列が違うかもしれないと知らせる数
+ * data-name の欄を、同じ名前は 1 つにして集め、行の数（data-rows）を足す。many は、名前がこれより多ければ、列が違うかもしれないと知らせる数、
+ * next は、次に進むボタンの値
  */
 export const namesBody = (
   v: Links & {
@@ -140,6 +142,7 @@ export const namesBody = (
     kept: string[][];
     many: number;
     groups: (NameGroup & { fields: NameField[] })[];
+    next: "common" | "check";
   },
 ): Html => {
   const count = v.groups.reduce((sum, { fields }) => sum + fields.length, 0);
@@ -167,10 +170,23 @@ ${v.groups.map((group) =>
     content: html`<div class="stack" data-names="${group.id}">${group.fields.map((field) => nameField(group, field))}</div>`,
   }),
 )}
-<button type="submit" name="do" value="check" class="btn">次へ</button>
+<button type="submit" name="do" value="${v.next}" class="btn">次へ</button>
 </form>
 ${restart(v)}`;
 };
+
+/** 表に無いことを、どの行にも同じに決める。kept は、次に渡す表と、選んだ列と名前、fields は、決める欄 */
+export const commonBody = (v: Links & { errors: FieldError[]; kept: string[][]; fields: Html }): Html => html`
+<h1>どの${v.words.one}にも使うことを、選んでください</h1>
+<p>表に無いことを、1 回で決めます。どの${v.words.one}にも、同じように付きます。</p>
+${errorSummary(v.errors)}
+${progress(v)}
+<form method="post" action="${v.action}" class="stack" autocomplete="off" data-max="${v.max}" data-import>
+${v.kept.map(([name = "", value = ""]) => hidden(name, value))}
+${v.fields}
+<button type="submit" name="do" value="check" class="btn">次へ</button>
+</form>
+${restart(v)}`;
 
 /** 直しが要る行。who は、だれの行か（名前） */
 type Fix = { n: string; who: string; fields: Html[]; errors: FieldError[] };

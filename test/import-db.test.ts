@@ -1,11 +1,13 @@
-// 取り込みと、その回の取り消しの DB。前の半分はお客さんの名簿（src/infra/db/imports.ts、migrations/0013_import.sql）、後の半分は
-// 先の予約と休業（src/infra/db/import-uses.ts、migrations/0017_import_uses.sql）。
+// 取り込みと、その回の取り消しの DB。順に、お客さんの名簿（src/infra/db/imports.ts、migrations/0013_import.sql）、先の予約と休業
+// （src/infra/db/import-uses.ts、migrations/0017_import_uses.sql）、イベント（src/infra/db/import-events.ts、
+// migrations/0021_event_import_line.sql）。
 // 決まりは docs/booking-staff.md「取り込み」。表の読み方は test/import.test.ts、画面は test/import-screens.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { quote } from "../src/domain/court-rate.ts";
 import { bareName } from "../src/domain/customer.ts";
 import { guestLinker, tieFinder, type Imported, type ImportKind, sameFinder } from "../src/domain/import.ts";
+import type { importEventStore } from "../src/infra/db/import-events.ts";
 import type { importUseStore } from "../src/infra/db/import-uses.ts";
 import { booked, booking, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
 import { beforeBatch } from "./d1.ts";
@@ -482,23 +484,25 @@ test("取り込んでも、取り消しても、メールも通知も送らず�
   assert.doesNotMatch(audit, /山田|太郎|0900000|taro/);
 });
 
-test("施設を消すと、取り込んだ人・予約・休業と、回も消える", async () => {
+test("施設を消すと、取り込んだ人・予約・休業・イベントと、回も消える", async () => {
   const f = openUses();
   await f.add(people(2, 3));
   await f.add(people(2, 3), "r2", "t2");
   await f.enter([slot(4)], { run: "r3" });
   await f.shut([closed(4, { courtIds: ["C"] })], { run: "r4" });
+  await f.hold([held(5)], { run: "r5" });
   f.db.exec(`DELETE FROM "tenant" WHERE "id" = 't1'`);
   assert.deepEqual([f.rows("importRun", "id"), f.rows("customer", "id").flat()], [[["r2"]], ["r2-2", "r2-3"]]);
-  assert.deepEqual([f.booked(), f.used()], [[], []]);
+  assert.deepEqual([f.booked(), f.used(), f.held()], [[], [], []]);
 });
 
-// ---------- 予約と休業 ----------
+// ---------- 予約と休業とイベント ----------
 
 type Uses = ReturnType<typeof importUseStore>;
 /** お客さんと結ぶ前の予約（結ぶのは enter） */
 type NewBooking = Omit<Parameters<Uses["addBookings"]>[2][number], "customerId" | "who" | "known" | "tie">;
 type NewClosure = Parameters<Uses["addClosures"]>[2][number];
+type NewEvent = Parameters<ReturnType<typeof importEventStore>["add"]>[2][number];
 const FEES = [{ unit: "day" as const, before: 0, percent: 100 }];
 /** 表の n 行目の予約。A コートの 19〜21 時 */
 const slot = (n: number, over: Partial<NewBooking> = {}): NewBooking => ({
@@ -517,6 +521,17 @@ const slot = (n: number, over: Partial<NewBooking> = {}): NewBooking => ({
 });
 /** 1 時間ずつの、重ならない予約 */
 const slots = (...rows: number[]) => rows.map((n) => slot(n, span(h(8 + n), h(9 + n))));
+/** 取り込んだ時刻。どのイベントも、まだ終わっていない（金曜は 2026-12-25） */
+const BEFORE = new Date("2026-12-24T00:00:00Z");
+const { times: _, ...CONTENT } = event();
+/** 表の n 行目のイベント。A コートの、金曜の (n + 8) 時から 1 時間 */
+const held = (n: number, over: Partial<NewEvent> = {}): NewEvent => ({
+  ...CONTENT,
+  n: `${n}`,
+  courtIds: ["A"],
+  ...span(h(8 + n), h(9 + n)),
+  ...over,
+});
 /** 表の n 行目の休業。A コートの 1 日 */
 const closed = (n: number, over: Partial<NewClosure> = {}): NewClosure => ({
   n: `${n}`,
@@ -560,10 +575,25 @@ function openUses() {
     lookBookings: (rows: NewBooking[], runs = [RUN], tenantId = "t1") =>
       f.importUses.lookBookings(tenantId, runs, rowsOf(rows), rows.map(placed), []),
     lookClosures: (rows: NewClosure[], runs = [RUN]) => f.importUses.lookClosures("t1", runs, rowsOf(rows), rows),
+    /** 表の行のイベントを入れる。入った行目を返す */
+    hold: async (rows: NewEvent[], { run = RUN, tenantId = "t1" }: Where = {}) => [
+      ...(await f.importEvents.add(tenantId, run, rows, STAFF, BEFORE)),
+    ],
+    lookEvents: (rows: NewEvent[], runs = [RUN], tenantId = "t1") =>
+      f.importEvents.look(tenantId, runs, rowsOf(rows), rows),
     undo: (kind: Exclude<ImportKind, "customers">, { run = RUN, tenantId = "t1" }: Where = {}) =>
-      kind === "bookings"
-        ? f.importUses.cancelBookings(tenantId, run, STAFF)
-        : f.importUses.cancelClosures(tenantId, run, STAFF),
+      ({
+        bookings: () => f.importUses.cancelBookings(tenantId, run, STAFF),
+        closures: () => f.importUses.cancelClosures(tenantId, run, STAFF),
+        events: () => f.importEvents.cancel(tenantId, run, STAFF, BEFORE),
+      })[kind](),
+    /** イベントの行（行目・回・名前） */
+    held: () => f.rows("event", "importLine", "importId", "name").toSorted(byText),
+    /** n 行目で入ったイベント */
+    eventAt: async (n: number, run = RUN) => {
+      const row = f.db.prepare('SELECT "id" FROM "event" WHERE "importId" = ? AND "importLine" = ?').get(run, n);
+      return (await f.events.find("t1", String(row?.["id"]))) ?? assert.fail(`${n} 行目が無い`);
+    },
     /** 予約の行（ID・コート・状態） */
     booked: () => f.rows("booking", "id", "courtId", "status").toSorted(byText),
     /** ふさいでいる面 */
@@ -1309,28 +1339,39 @@ test("違う種類の回としては、足せず、取り消せない", async ()
   await f.add(people(2));
   await f.enter([slot(2)], { run: "b1" });
   await f.shut([closed(2, { courtIds: ["C"] })], { run: "c1" });
-  const before = [f.names(), f.booked(), f.used(), f.rows("importRun", "id", "kind", "canceledAt"), f.audit()];
+  await f.hold([held(5)], { run: "e1" });
+  const state = () => [
+    f.names(),
+    f.booked(),
+    f.used(),
+    f.held(),
+    f.rows("importRun", "id", "kind", "canceledAt"),
+    f.audit(),
+  ];
+  const before = state();
   assert.deepEqual(f.rows("importRun", "id", "kind"), [
     [RUN, "customers"],
     ["b1", "bookings"],
     ["c1", "closures"],
+    ["e1", "events"],
   ]);
-  for (const run of [RUN, "c1"]) {
+  for (const run of [RUN, "b1", "c1"]) {
+    assert.deepEqual(await f.hold([held(6)], { run }), [], run);
+    await f.undo("events", { run });
+  }
+  for (const run of [RUN, "c1", "e1"]) {
     assert.deepEqual(await f.enter([slot(3, { courtId: "B" })], { run }), [], run);
     await f.undo("bookings", { run });
   }
-  for (const run of [RUN, "b1"]) {
+  for (const run of [RUN, "b1", "e1"]) {
     assert.deepEqual(await f.shut([closed(3, { courtIds: ["B"] })], { run }), [], run);
     await f.undo("closures", { run });
   }
-  for (const run of ["b1", "c1"]) {
+  for (const run of ["b1", "c1", "e1"]) {
     await f.add(people(3), run);
     await f.cancel(run);
   }
-  assert.deepEqual(
-    [f.names(), f.booked(), f.used(), f.rows("importRun", "id", "kind", "canceledAt"), f.audit()],
-    before,
-  );
+  assert.deepEqual(state(), before);
 });
 
 test("1 週間分の複製は、取り込みの一覧に出ず、取り込みとしては、開けず、足せず、取り消せない", async () => {
@@ -1340,44 +1381,54 @@ test("1 週間分の複製は、取り込みの一覧に出ず、取り込みと
   const before = [f.used(), f.rows("importRun", "id", "kind", "canceledAt"), f.audit()];
   assert.deepEqual([await f.imports.list("t1"), await f.imports.find("t1", RUN)], [[], null]);
   assert.deepEqual(await f.shut([closed(3, { courtIds: ["B"] })]), []);
+  assert.deepEqual(await f.hold([held(3)]), []);
   await f.undo("closures");
+  await f.undo("events");
   assert.deepEqual([f.used(), f.rows("importRun", "id", "kind", "canceledAt"), f.audit()], before);
 });
 
-test("取り消した回には、遅れて届いた予約も休業も入らない。ほかの施設の回は、見えず、足せず、取り消せない", async () => {
+test("取り消した回には、遅れて届いた予約も休業もイベントも入らない。ほかの施設の回は、見えず、足せず、取り消せない", async () => {
   const f = openUses();
-  for (const kind of ["bookings", "closures"] as const) await f.undo(kind, { run: kind });
+  for (const kind of ["bookings", "closures", "events"] as const) await f.undo(kind, { run: kind });
   assert.deepEqual(await f.enter([slot(2)], { run: "bookings" }), []);
   assert.deepEqual(await f.shut([closed(2)], { run: "closures" }), []);
-  assert.deepEqual([f.used(), f.names()], [[], []]);
+  assert.deepEqual(await f.hold([held(2)], { run: "events" }), []);
+  assert.deepEqual([f.used(), f.names(), f.held()], [[], [], []]);
   await f.enter([slot(2)]);
   await f.shut([closed(3, { courtIds: ["C"] })], { run: "r2" });
-  const before = [f.booked(), f.used(), f.names(), f.audit()];
+  await f.hold([held(4)], { run: "r3" });
+  const before = [f.booked(), f.used(), f.held(), f.names(), f.audit()];
   const other = { tenantId: "t2" };
   assert.deepEqual(await f.enter([slot(3, { courtId: "Z" })], { ...other, run: RUN }), []);
   assert.deepEqual(await f.shut([closed(3, { courtIds: ["Z"] })], { ...other, run: "r2" }), []);
   await f.undo("bookings", other);
   await f.undo("closures", { ...other, run: "r2" });
+  assert.deepEqual(await f.hold([held(5, { courtIds: ["Z"] })], { ...other, run: "r3" }), []);
+  await f.undo("events", { ...other, run: "r3" });
+  assert.deepEqual((await f.lookEvents([held(4)], ["r3"], "t2")).own, []);
   // ほかの施設のコートは、選べない
   await assert.rejects(f.enter([slot(3, { courtId: "Z" })]), /FOREIGN KEY/);
+  await assert.rejects(f.hold([held(5, { courtIds: ["Z"] })], { run: "r3" }), /FOREIGN KEY/);
   assert.deepEqual(await f.shut([closed(4, { courtIds: ["Z"] })], { run: "r2" }), []);
-  assert.deepEqual([f.booked(), f.used(), f.names(), f.audit()], before);
+  assert.deepEqual([f.booked(), f.used(), f.held(), f.names(), f.audit()], before);
   assert.equal(await f.imports.find("t2", RUN), null);
   assert.deepEqual(await f.imports.list("t2"), []);
 });
 
-test("回の一覧に、予約の件数と、休業の面の数が出る", async () => {
+test("回の一覧に、予約の件数と、休業の面の数と、イベントの件数が出る", async () => {
   const f = openUses();
   const at = (minute: number) => new Date(Date.UTC(2026, 11, 27, 0, minute));
   const options = { fees: FEES, showTeam: true, noReminder: false };
   await f.imports.add("t1", ["r1"], people(2), STAFF, at(1));
   await f.importUses.addBookings("t1", "r2", await f.linked(slots(2, 3)), options, STAFF, at(2));
   await f.importUses.addClosures("t1", "r3", [closed(2, { courtIds: ["B", "C"] })], STAFF, at(3));
+  await f.importEvents.add("t1", "r4", [held(7), held(8)], STAFF, at(4));
   const own = (await f.bookings.find("t1", "r2-3")) ?? assert.fail();
   await f.bookings.cancel("t1", own, 0, log(), null);
   assert.deepEqual(
     (await f.imports.list("t1")).map(({ id, kind, count }) => [id, kind, count]),
     [
+      ["r4", "events", 2],
       ["r3", "closures", 2],
       ["r2", "bookings", 1],
       ["r1", "customers", 1],
@@ -1396,4 +1447,245 @@ test("予約と休業の、取り込みと取り消しの記録は、件数と�
   assert.deepEqual(f.rows("mailOutbox"), []);
   const audit = JSON.stringify(f.db.prepare('SELECT * FROM "auditLog"').all());
   assert.doesNotMatch(audit, /山田|太郎|0900000|taro|みなと|ビブス|工事/);
+});
+
+// ---------- イベントだけ ----------
+
+/** 中止のメール（だれも申し込んでいないので、送らない） */
+const NO_NOTICE = { entered: { subject: "", text: "" }, waiting: null };
+
+test("イベントの表を取り込むと、内容がすべて入り、使う面がどれもふさがり、お客さんの一覧に出る。「表に出す」を外したものは出ない。最少の開催人数があれば、まだ開催は決まらず、無ければ、はじめから決まる", async () => {
+  const f = openUses();
+  const row = held(2, {
+    type: "tournament",
+    name: "ビギナー大会",
+    about: "はじめての人も\nどうぞ",
+    courtIds: ["A", "B"],
+    ...span(h(10), h(12)),
+    capacity: 8,
+    minimum: 4,
+    prices: { general: { visitor: 16000, member: 0 }, student: { visitor: 9000, member: 9000 } },
+    closeHours: 24,
+    level: "first",
+    alone: true,
+    ball: false,
+    bib: true,
+    shoes: false,
+  });
+  const secret = held(5, { minimum: null, showName: false, alone: false, ball: true, bib: false, shoes: true });
+  assert.deepEqual(await f.hold([row, secret]), ["2", "5"]);
+  const { n: _n, ...content } = row;
+  const { id, ...own } = await f.eventAt(2);
+  assert.deepEqual(own, {
+    ...content,
+    courts: ["A", "B"],
+    decidedAt: null,
+    canceledAt: null,
+    version: 1,
+    entered: 0,
+    hasEntries: false,
+    waiting: 0,
+  });
+  // 表に出さないイベントの画面のアドレスが、ほかの行のアドレスから分からないように、回と行目を入れない
+  assert.match(id, /^[\da-f]{8}-[\da-f-]{27}$/);
+  const other = await f.eventAt(5);
+  assert.deepEqual([other.minimum, other.ball, other.shoes, other.alone, other.bib], [null, true, true, false, false]);
+  assert.notEqual(other.decidedAt, null);
+  assert.deepEqual(f.taken(), ["A 01:00-03:00", "A 04:00-05:00", "B 01:00-03:00"]);
+  const day = span(0, h(24));
+  const shown = await f.events.shown("t1", day.startAt, day.endAt);
+  assert.deepEqual(
+    shown.map(({ name }) => name),
+    ["ビギナー大会"],
+  );
+  assert.deepEqual(f.audit(), [["event.import", "import", RUN, "t1", "s1", "2 件"]]);
+});
+
+test("同じイベントの表を送り直しても、二重に入らず、記録も増えない。間にスタッフが直したか、中止したイベントも、入れ直さない", async () => {
+  const f = openUses();
+  // 1 回に送れるだけの行。1 面に 25 件ずつ
+  const list = Array.from({ length: 50 }, (_row, i) =>
+    held(i + 2, {
+      courtIds: [i < 25 ? "A" : "B"],
+      ...span(h(9 + (i % 5)), h(10 + (i % 5)), `2026-12-${26 + Math.floor((i % 25) / 5)}`),
+    }),
+  );
+  assert.equal((await f.hold(list)).length, 50);
+  const before = [f.held(), f.used(), f.audit()];
+  assert.deepEqual(await f.hold(list), []);
+  assert.deepEqual([f.held(), f.used(), f.audit()], before);
+  assert.deepEqual(f.audit().at(-1)?.at(-1), "50 件");
+
+  const [moved, stopped] = [await f.eventAt(2), await f.eventAt(3)];
+  await f.events.change("t1", moved, { ...moved, name: "直した", ...span(h(20), h(21), "2026-12-26") }, log(), null);
+  assert.equal(await f.events.cancel("t1", stopped, log(), NO_NOTICE), true);
+  const own = (await f.lookEvents(list.slice(0, 3))).own;
+  assert.deepEqual(
+    own.map((one) => [one.n, one.id, one.eventId, one.name, one.canceled]),
+    [
+      ["2", "r1-2", moved.id, "直した", false],
+      ["3", "r1-3", stopped.id, CONTENT.name, true],
+      ["4", "r1-4", (await f.eventAt(4)).id, CONTENT.name, false],
+    ],
+  );
+  assert.deepEqual(own[2] && { ...own[2], id: "", eventId: "" }, { ...list[2], id: "", eventId: "", canceled: false });
+  // 元の枠は空いているが、入れ直さない
+  assert.deepEqual(await f.hold(list), []);
+  assert.equal(f.held().length, 50);
+
+  // 同じ行目が 2 つ送られても、後のものは入れない
+  assert.deepEqual(await f.hold([held(60, { courtIds: ["C"] }), held(61, { n: "060", courtIds: ["C"] })]), ["60"]);
+  assert.equal(f.held().length, 51);
+});
+
+test("コートがふさがっている行だけが残り、ほかのイベントは入る。2 面を使うイベントは、1 面だけふさがっていても入らない。確かめた後に埋まったときも同じ", async () => {
+  const f = openUses();
+  await f.bookings.add("t1", booking({ courtId: "B" }), log(), noMail);
+  await f.shut([closed(9, { courtIds: ["C"] })], { run: "c1" });
+  await f.hold([held(9, span(h(9), h(10)))], { run: "e1" });
+  const rows = [
+    held(2, { courtIds: ["B"], ...span(h(20), h(22)) }),
+    held(3, { courtIds: ["A", "B"], ...span(h(18), h(20)) }),
+    held(4, { courtIds: ["B", "C"], ...span(h(10), h(11)) }),
+    held(5, { courtIds: ["A", "B"], ...span(h(21), h(22)) }),
+    held(6, span(h(9), h(11))),
+    held(7, span(h(10), h(11))),
+  ];
+  const { taken } = await f.lookEvents(rows);
+  assert.deepEqual(takenBy({ taken }), [
+    ["2", "booking", "B", 1],
+    ["3", "booking", "B", 1],
+    ["4", "closure", "C", 1],
+    ["6", "event", "A", 1],
+  ]);
+  // 取り込んだイベントは、表の何行目かが分かる
+  assert.equal(taken.find(({ n }) => n === "6")?.id, "e1-9");
+  assert.deepEqual(await f.hold(rows), ["5", "7"]);
+
+  // 書く直前に、ほかの予約が枠を取る
+  const g = openUses();
+  beforeBatch(g, 'INSERT INTO "event"', () => g.bookings.add("t1", booking({ courtId: "B" }), log(), noMail));
+  const later = [held(2, { courtIds: ["A", "B"], ...span(h(20), h(22)) }), held(3, span(h(20), h(22)))];
+  assert.deepEqual(await g.hold(later), ["3"]);
+  assert.deepEqual(g.taken(), ["A 11:00-13:00", "B 10:00-12:00"]);
+  assert.deepEqual(g.audit(), [["event.import", "import", RUN, "t1", "s1", "1 件"]]);
+});
+
+test("表の中の重なりが混ざったまま渡されたら、イベントは 1 件も入らない", async () => {
+  const f = openUses();
+  const rows = [held(2), held(3), held(4, { courtIds: ["A", "B"], ...span(h(11, 30), h(13)) })];
+  assert.deepEqual(await f.hold(rows), []);
+  assert.deepEqual([f.held(), f.used(), f.audit(), f.rows("importRun")], [[], [], [], []]);
+  assert.deepEqual(await f.hold(rows.slice(0, 2)), ["2", "3"]);
+});
+
+/** 取り込んだイベント（id）に、後から起きたこと。どれも、回を取り消しても残す */
+const AFTER: Record<string, (f: ReturnType<typeof openUses>, id: string) => unknown> = {
+  申し込み: (f, id) => fill(f.db, id, 1),
+  取り消した申し込み: (f, id) => fill(f.db, id, 1, "canceled"),
+  キャンセル待ち: (f, id) => {
+    f.db.exec(`INSERT INTO "customer" ("id", "tenantId", "phone", "name", "createdAt") VALUES ('w1', 't1', '', '待つ人', '');
+      INSERT INTO "eventWait" ("tenantId", "eventId", "customerId", "counts", "createdAt") VALUES ('t1', '${id}', 'w1', '{}', '')`);
+  },
+  直した: async (f, id) => {
+    const own = (await f.events.find("t1", id)) ?? assert.fail();
+    assert.equal(await f.events.change("t1", own, { ...own, name: "直した" }, log(), null), "changed");
+  },
+};
+
+test("イベントの回を取り消すと、イベントが消えて、コートが空く。申し込み（取り消したものも）かキャンセル待ちが入ったもの、直したもの、終わったものは残り、その数を先に出す。先に中止したものは、中止のまま残る", async () => {
+  const f = openUses();
+  const stays = Object.keys(AFTER);
+  const [ended, stopped, gone] = [stays.length + 2, stays.length + 3, stays.length + 4];
+  const rows = Array.from({ length: gone - 1 }, (_row, i) => held(i + 2));
+  await f.hold([...rows.filter(({ n }) => n !== `${ended}`), held(ended, span(h(8), h(9), "2026-12-24"))]);
+  // ほかの回のイベント
+  await f.hold([held(2, { courtIds: ["C"] })], { run: "r2" });
+  for (const [i, name] of stays.entries()) await AFTER[name]?.(f, (await f.eventAt(i + 2)).id);
+  const own = await f.eventAt(stopped);
+  await f.events.cancel("t1", own, log(), NO_NOTICE);
+
+  // 終わりの時刻（12 月 24 日の 9 時 = BEFORE）ちょうどなら、終わったもの
+  const count = async (now: Date) => {
+    const run = await f.imports.find("t1", RUN, now);
+    return [run?.kind, run?.count, run?.kept, run?.lines, run?.canceled];
+  };
+  const [all, kept] = [rows.length - 1, stays.length + 1];
+  assert.deepEqual(await count(BEFORE), ["events", all, kept, all, false]);
+  assert.deepEqual(await count(new Date(BEFORE.getTime() - 1)), ["events", all, kept - 1, all, false]);
+  await f.undo("events");
+  const left = [...stays.map((_name, i) => i + 2), ended, stopped];
+  assert.deepEqual(
+    f
+      .held()
+      .filter(([, run]) => run === RUN)
+      .map(([n]) => n),
+    left,
+  );
+  assert.equal(f.held().length, left.length + 1, "ほかの回のイベントは残る");
+  assert.equal(f.used().length, kept + 1, "消したイベントのコートは空く");
+  assert.notEqual((await f.eventAt(stopped)).canceledAt, null);
+  assert.deepEqual(await count(BEFORE), ["events", kept, kept, kept, true]);
+  assert.deepEqual(f.audit().at(-1), [
+    "event.cancel_import",
+    "import",
+    RUN,
+    "t1",
+    "s1",
+    `1 件を消し、${kept} 件を残した`,
+  ]);
+
+  // もう一度取り消しても、残したものは消えず、記録も増えない
+  f.db.exec('DELETE FROM "eventEntry"');
+  const before = [f.held(), f.audit()];
+  await f.importEvents.cancel("t1", RUN, STAFF, new Date(BEFORE.getTime() + 1));
+  assert.deepEqual([f.held(), f.audit()], before);
+});
+
+test("取り消す直前に、申し込みかキャンセル待ちが入ったか、直したイベントは残る", async () => {
+  for (const [name, happen] of Object.entries(AFTER)) {
+    const f = openUses();
+    await f.hold([held(2), held(3)]);
+    const { id } = await f.eventAt(2);
+    beforeBatch(f, 'DELETE FROM "event"', () => happen(f, id));
+    await f.undo("events");
+    assert.deepEqual(
+      f.held().map(([n]) => n),
+      [2],
+      name,
+    );
+  }
+});
+
+test("回を取り消した後に、同じイベントの表をもう一度取り込むと、入り直す（取り消す前に中止していた行も）。残したイベントの行は、二重に入らない", async () => {
+  const f = openUses();
+  const rows = [held(2), held(3), held(4)];
+  await f.hold(rows);
+  fill(f.db, (await f.eventAt(3)).id, 1);
+  const own = await f.eventAt(4);
+  await f.events.cancel("t1", own, log(), NO_NOTICE);
+  const runs = ["r2", RUN];
+  // 取り消していない回の、中止したイベントは、もう入っているとする
+  assert.deepEqual(rowsOf((await f.lookEvents(rows, runs)).own).toSorted(), ["2", "3", "4"]);
+  await f.undo("events");
+  assert.deepEqual(rowsOf((await f.lookEvents(rows, runs)).own), ["3"]);
+  // 残したイベントの行は、コートがふさがっているので入らない
+  assert.deepEqual(await f.hold(rows, { run: "r2" }), ["2", "4"]);
+  assert.deepEqual((await f.lookEvents(rows, runs)).own.map(({ id }) => id).toSorted(), ["r1-3", "r2-2", "r2-4"]);
+});
+
+test("イベントの取り込みと取り消しの記録は、件数とスタッフだけで、名前と説明を残さない。メールも通知も送らない", async () => {
+  const f = openUses();
+  await f.hold([held(2, { name: "山田の会", about: "山田まで電話" }), held(3)]);
+  await f.undo("events");
+  const details = [
+    ["event.import", "2 件"],
+    ["event.cancel_import", "2 件を消し、0 件を残した"],
+  ];
+  assert.deepEqual(
+    f.audit().map(([action, , , , , detail]) => [action, detail]),
+    details,
+  );
+  assert.deepEqual([f.rows("mailOutbox"), f.held(), f.used()], [[], [], []]);
+  assert.doesNotMatch(JSON.stringify(f.db.prepare('SELECT * FROM "auditLog"').all()), /山田|電話|個サル/);
 });
