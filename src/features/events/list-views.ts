@@ -34,11 +34,11 @@ const listOf = (rows: Row[], none: string) =>
   rows.length ? html`<ol class="entries events">${rows.map(row)}</ol>` : html`<p>${none}</p>`;
 
 /**
- * これからのイベント。links は、イベントを作る画面と、終わったイベントの一覧（使えない役割なら null。そのときは、終わったイベントを
+ * これからのイベント。links は、イベントを作る画面と、1 週間分を複製する画面と、終わったイベントの一覧（使えない役割なら null。そのときは、終わったイベントを
  * 見られる台帳 ledger を案内する）
  */
 export const eventsBody = (v: {
-  links: { create: string; ended: string } | null;
+  links: { create: string; week: string; ended: string } | null;
   ledger: string;
   notice: string | null;
   rows: Row[];
@@ -47,7 +47,7 @@ export const eventsBody = (v: {
 ${alert(v.notice, "info")}
 ${
   v.links
-    ? html`<div class="actions"><a class="btn btn-small" href="${v.links.create}">イベントを作る</a><a class="btn btn-small" href="${v.links.ended}">終わったイベントを見る</a></div>
+    ? html`<div class="actions"><a class="btn btn-small" href="${v.links.create}">イベントを作る</a><a class="btn btn-small" href="${v.links.week}">1 週間分を複製する</a><a class="btn btn-small" href="${v.links.ended}">終わったイベントを見る</a></div>
 <p>これからのイベントです。</p>`
     : html`<p>これからのイベントです。終わったものは、<a href="${v.ledger}">台帳</a>のその日の表から開けます。</p>`
 }

@@ -10,6 +10,7 @@ import {
   copyDate,
   dropsOn,
   ledgerCourts,
+  lentChecker,
   staffRules,
   timesOn,
   weeklySlots,
@@ -152,6 +153,24 @@ test("つなげて貸すコートを休業にできるのは、使う面がど�
     const uses = [use(id, h(20), h(21))];
     assert.deepEqual([at(h(19), h(21), uses), at(0, h(24), uses)], [false, false], id);
   }
+});
+
+test("貸している時間かは、その面をすべて使う、どれか 1 つのコートで決まる。日の区分（祝日も）ごとに違う", () => {
+  const weekdays = rate(h(10), h(23), [1, 2, 3, 4, 5, 6, 7]);
+  const [a, b] = [court("A", { rates: [weekdays, rate(h(10), h(17), [8])] }), court("B", { rates: [] })];
+  const joined = court("AB", { parts: ["A", "B"], rates: [rate(h(6), h(9), [5])] });
+  const isLent = lentChecker([a, b, joined]);
+  const at = (target: Court, start: number, end: number, date = FRIDAY) => isLent(target, { date, start, end });
+  assert.deepEqual(
+    [at(a, h(10), h(23)), at(a, h(10), h(23)), at(a, h(9), h(11)), at(a, h(22), h(24))],
+    [true, true, false, false],
+  );
+  assert.deepEqual([at(b, h(6), h(9)), at(b, h(10), h(12))], [true, false], "つなげて貸すコートだけが開いている");
+  assert.deepEqual([at(joined, h(6), h(9)), at(joined, h(10), h(12))], [true, false], "つなげては、貸していない時間");
+  assert.equal(at(b, h(6), h(9), "2026-12-24"), false, "ほかの曜日");
+  // 2027-01-11 は、月曜で成人の日
+  assert.deepEqual([at(a, h(19), h(21), "2027-01-11"), at(a, h(19), h(21), "2027-01-18")], [false, true], "祝日");
+  assert.equal(at(a, h(15), h(17), "2027-01-11"), true);
 });
 
 test("複製するときは、1 週間後の同じ曜日の日を入れておく。それも過ぎていれば、今日から先の、はじめの同じ曜日の日にする", () => {
