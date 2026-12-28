@@ -64,6 +64,8 @@ const entryRow = z.object({
   startAt: date,
   endAt: date,
 });
+/** 名簿の 1 行。1 人が 2 件を持つことがあるので、だれかも読む */
+const rosterRow = entryRow.extend({ customerId: z.string() });
 /** 申し込みと、お客さんと、イベントを読む文の、はじめ */
 const SELECT = `SELECT n.*, p."name", p."phone", p."email", p."caution", e."name" AS "event", e."type", e."prices", e."startAt", e."endAt"
   FROM "eventEntry" n
@@ -246,7 +248,7 @@ export const entryStore = (db: D1Database) => ({
           `${SELECT} WHERE n."tenantId" = ? AND n."eventId" = ? ORDER BY n."status" = 'canceled', n."createdAt", n."id"`,
         )
         .bind(tenantId, eventId),
-      entryRow,
+      rosterRow,
     ),
 
   /** 1 人のお客さんの、すべての申し込み（取り消したものも） */

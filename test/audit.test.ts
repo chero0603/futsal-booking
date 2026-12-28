@@ -67,6 +67,7 @@ test("操作ごとに、画面での呼び名と対象の種類を決める（�
       ["event.create", "イベントを作成", "event"],
       ["event.change", "イベントを変更", "event"],
       ["event.cancel", "イベントを中止", "event"],
+      ["event.message", "申し込んだ人に連絡", "event"],
       ["week.copy", "1 週間分を複製", "weekCopy"],
       ["week.cancel_copy", "1 週間分の複製を取り消し", "weekCopy"],
       ["event.wait", "キャンセル待ちに登録", "event"],

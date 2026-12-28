@@ -4,6 +4,7 @@ import { codeText, customerText, isActive } from "../../domain/booking.ts";
 import { canceledMail } from "../../domain/booking-mail.ts";
 import { yen } from "../../domain/court-rate.ts";
 import { countsText } from "../../domain/entry.ts";
+import { audienceOf } from "../../domain/event-message.ts";
 import { canChange, isAccepting } from "../../domain/event-status.ts";
 import { periodText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
@@ -22,6 +23,7 @@ import {
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { messagePath } from "./message.ts";
 import { dayOf } from "./series.ts";
 import { cancelEntryBody } from "./views.ts";
 
@@ -84,8 +86,11 @@ async function callsOf(c: C, o: OpenedFacility, event: Event, entries: Entry[]) 
 /** 申し込んだ人と、待っている人。お客さんの名前と電話番号が入るので、施設の中の人（domain/tenant.ts の isInsider）にだけ見せる */
 export async function peopleOf(c: C, o: OpenedFacility, event: Event, now: Date) {
   const entries = await c.var.store.entries.ofEvent(o.tenant.id, event.id);
+  const isOpen = canChange(event, now);
+  const { mailed, unmailed } = audienceOf(entries);
   return {
-    add: canChange(event, now) ? newEntryPath(o, event) : null,
+    add: isOpen ? newEntryPath(o, event) : null,
+    message: isOpen && mailed + unmailed.length ? messagePath(o, event) : null,
     calls: await callsOf(c, o, event, entries),
     roster: rosterOf(o, event, entries, now),
     waiters: await waitersOf(c, o, event),

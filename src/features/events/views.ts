@@ -1,6 +1,7 @@
 // スタッフの、イベントの画面（HTML）。文と金額は routes.ts・new.ts・edit.ts が決める
 import { html } from "hono/html";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
+import { telHref } from "../../http/views/booking.ts";
 import { type EventDetails, eventDetails } from "../../http/views/event.ts";
 import {
   areaField,
@@ -212,23 +213,42 @@ ${visitForm(v, v.cancel)}
 </li>`;
 
 /** people は、人数。まとめて中止した分は、回ごとの日付と人数 */
-type Person = { name: string; phone: string; people: string };
+export type Person = { name: string; phone: string | Html; people: string };
 const personRow = ({ name, phone, people }: Person) =>
   html`<li><div><strong>${name}</strong><br><span class="sub">${phone}</span></div><span>${people}</span></li>`;
 
-/**
- * 申し込んだ人と、待っている人。add は、申し込みを足す画面（足せなければ null）、calls は、中止を電話で知らせる人、waitNote は、
- * 待っている人の欄の案内
- */
-type People = { add: string | null; calls: Person[]; roster: Entry[]; waiters: Person[]; waitNote: string };
-const peopleView = ({ add, calls, roster, waiters, waitNote }: People) => html`${
+/** 押すと電話をかけられる電話番号。名簿から取り込んだ人には、番号も無い人がいる */
+export const phoneLink = (phone: string) =>
+  phone ? html`<a class="btn btn-small" href="${telHref(phone)}">${phone}</a>` : "電話番号なし";
+/** メールが届かないので、電話で知らせる人（1 人もいなければ、出さない）。hint は、何が届かないか */
+export const callsView = (hint: string, calls: Person[]) =>
   calls.length
     ? html`<section id="calls"><h2>電話で知らせる人</h2>
-<p class="hint">メールアドレスが無いので、中止のメールは届いていません。</p>
+<p class="hint">${hint}</p>
 <ol class="rows">${calls.map(personRow)}</ol></section>`
+    : "";
+
+/**
+ * 申し込んだ人と、待っている人。add は、申し込みを足す画面、message は、申し込んだ人に連絡する画面（どちらも、できなければ null）、calls は、
+ * 中止を電話で知らせる人、waitNote は、待っている人の欄の案内
+ */
+type People = {
+  add: string | null;
+  message: string | null;
+  calls: Person[];
+  roster: Entry[];
+  waiters: Person[];
+  waitNote: string;
+};
+const peopleView = ({ add, message, calls, roster, waiters, waitNote }: People) => html`${callsView(
+  "メールアドレスが無いので、中止のメールは届いていません。",
+  calls,
+)}<div class="broad" id="roster"><h2>名簿</h2>
+${
+  add
+    ? html`<div class="actions"><a class="btn btn-small" href="${add}">申し込みを足す</a>${message ? html`<a class="btn btn-small" href="${message}">申し込んだ人に連絡する</a>` : ""}</div>`
     : ""
-}<div class="broad" id="roster"><h2>名簿</h2>
-${add ? html`<div class="actions"><a class="btn btn-small" href="${add}">申し込みを足す</a></div>` : ""}
+}
 ${roster.length ? html`<ol class="entries visits roster">${roster.map(entryRow)}</ol>` : html`<p>申し込みは、まだありません。</p>`}</div>
 ${
   waiters.length

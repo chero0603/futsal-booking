@@ -9,6 +9,7 @@ import {
   changedMail,
   eventCanceledMail,
   eventCanceledMails,
+  eventMessageMail,
   type Notice,
   openedMail,
   remindMail,
@@ -128,6 +129,20 @@ test("イベントを中止したときのメール: 中止したイベントと
     subject,
     text: text("キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。"),
   });
+});
+
+test("イベントに申し込んだ人への連絡のメール: 書いた件名と本文に、施設・日時・イベントと連絡先を付ける。{回} と {残り} は、そのまま届く", () => {
+  const written = { subject: "開始が 30 分遅れます", body: "駐車場の工事のためです。\n\n1.受付は {回} 番です。{残り}" };
+  const mail = (phone: string) =>
+    shaped(MAIL.omit({ to: true }), eventMessageMail(config, { ...EVENT, phone }, FRIDAY, written));
+  const text = (contact: string) =>
+    "みなとフットサルから、次のイベントに申し込んだ方への連絡です。\n\n" +
+    "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n" +
+    "駐車場の工事のためです。\n\n1. 受付は {回} 番です。{残り}\n\n" +
+    `ご不明な点は、${contact}へご連絡ください。${FOOTER}`;
+  const subject = "【テスト会員】開始が 30 分遅れます";
+  assert.deepEqual(mail("03-0000-0000"), { subject, text: text("施設（電話 03-0000-0000）") });
+  assert.deepEqual(mail(""), { subject, text: text("施設") });
 });
 
 /** まとめて中止した回（金曜から毎週）の、送信待ちに入れるときに、その人の回（回の番号と、待っていたか）を並べた後のメール */
@@ -308,6 +323,8 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
     eventCanceledMail(config, event, FRIDAY, "entered"),
     eventCanceledMail(config, event, FRIDAY, "waiting"),
+    eventMessageMail(config, event, FRIDAY, { subject: "", body: "" }),
+    eventMessageMail(config, EVENT, FRIDAY, { subject: "", body: LINKED }),
     canceledFor("entered", [[0, "line"]], LINKED),
     canceledFor("both", [[1, "waitLine"]], LINKED),
     openedMail(config, event, { ...FRIDAY, type: "pickup" }),
@@ -319,6 +336,11 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     assert.ok(text.includes("A面 （リンクは省略） と www. example. jp"), text);
     assert.doesNotMatch(text, /:\/\/|\.[a-z]/);
   }
+  // 件名を施設が書くのは、申し込んだ人への連絡だけ
+  assert.equal(
+    eventMessageMail(config, EVENT, FRIDAY, { subject: LINKED, body: "" }).subject,
+    "【テスト会員】A面 （リンクは省略） と www. example. jp",
+  );
 });
 
 test("メールの中の名前は、URL を除き、点の後ろに空白を入れて、読めるまま残す", () => {
