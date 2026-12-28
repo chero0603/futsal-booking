@@ -242,7 +242,7 @@ test("合格した回の後にセキュリティの審査の対象のファイ�
   assert.equal(reviewProblem(fresh, again), null);
 });
 
-test("合格した回の後に、新しく依存のファイルになったものがあれば、要件の合格を引き継がず、審査をやり直す。ほかの役は、それだけではやり直さない", () => {
+test("合格した回の後に、新しく依存のファイルになったか、手で変えた依存のファイルがあれば、要件の合格を引き継がず、審査をやり直す。ほかの役は、それだけではやり直さない", () => {
   const asked: string[] = [];
   const dependenciesAdded = (since: string) => {
     asked.push(since);
@@ -251,7 +251,7 @@ test("合格した回の後に、新しく依存のファイルになったも�
   const again = { ...current, dependenciesAdded, previous: [first] };
   assert.match(
     reviewProblem(second, again) ?? "",
-    /package\.json が新しく依存のファイルになり、.*要件の合格を引き継げません/,
+    /package\.json が新しく依存のファイルになったか、手で変わり、.*要件の合格を引き継げません/,
   );
   assert.deepEqual(asked, [one], "合格した 1 回目からの変化を見る");
   const fresh = second.replace("要件 合格（前の回）", "要件 合格\n要件根拠 kit/check.ts:1");

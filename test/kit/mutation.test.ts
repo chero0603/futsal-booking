@@ -278,6 +278,33 @@ test("変異の計測（--changed）は、変えたファイルと、同じ名�
   assert.equal(ranges(), '["kit/gate.ts:1-3","kit/other.ts:1-2","kit/third.ts:1-2"]');
 });
 
+test("変異の計測（--changed・--diff）は、型とコメントだけのファイルには変異を当てず、それだけを変えたなら通る。実行するものが少しでもあれば当て、--all では今までどおり全部に当てる", (t) => {
+  const { dir } = repo(t);
+  const ranges = (...args: string[]) => {
+    const r = analyze(dir, "none", ...args);
+    assert.equal(r.status, 0, r.stderr);
+    return { sent: /^\[.*\]$/m.exec(r.stderr)?.[0], stdout: r.stdout };
+  };
+  const types =
+    '/** 型だけ */\nimport type { A } from "./gate.ts";\nexport type { A };\nexport type B = { a: A } // 右の説明\n  | "x";\nexport interface C {\n  b: B;\n}\n';
+  commit(dir, { "kit/types.ts": types });
+  for (const args of [["--changed"], []]) {
+    const { sent, stdout } = ranges(...args);
+    assert.equal(sent, undefined, "変異を当てるコマンドを動かさない");
+    assert.match(stdout, /型だけのファイルなので、変異を当てません: kit\/types\.ts:1-\d+\n/);
+    assert.match(stdout, /変異の対象となる変更はありません/);
+  }
+  assert.equal(ranges("--all").sent, '["kit/gate.ts:1-4","kit/types.ts:1-9"]');
+  commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+  assert.equal(ranges("--changed").sent, '["kit/gate.ts:1-2"]', "判定のファイルも変えたら、そこには当てる");
+  // 変異が 1 つも作れなくても、実行するものがあれば当てて、0 件の失敗（kit/node/mutate.mjs）に任せる
+  const codes = ['export { a } from "./gate.ts";', 'import "./gate.ts";', "const a = '/*'; // */", "export {};"];
+  for (const code of codes) {
+    commit(dir, { "kit/types.ts": `${types}${code}\n` });
+    assert.equal(ranges("--changed").sent, '["kit/gate.ts:1-2","kit/types.ts:1-10"]', code);
+  }
+});
+
 test("対象の全部の計測（--all）は、既定ブランチを調べられない所（CI の decisions）でも動く", (t) => {
   const { base, dir } = repo(t);
   git(dir, "remote", "set-url", "origin", join(base, "無い場所"));
@@ -709,6 +736,47 @@ test("2 回目の記録は、前の回に審査したコミットからの修正
   assert.match(widened.stderr, /docs\/b\.md .*セキュリティの合格を引き継げません/);
 });
 
+test("合格した回の後に、変えた対象のファイルの片方だけを main の中身に戻したら、セキュリティの合格を引き継がない。すべて戻したら審査は要らず、手で変えていなければ引き継ぐ", (t) => {
+  const [gate, more] = ["export const a = 10;\nexport const b = 2;\nexport const c = 3;\n", "export const d = 4;\n"];
+  const back = { "kit/gate.ts": gate.replace("10", "1") };
+  /** 1 回目の後の変更と、2 回目の入力の知らせ */
+  const changes: [string, (dir: string) => void, RegExp][] = [
+    ["片方だけを戻した", (dir) => commit(dir, back), /できないので、やり直す（.*: kit\/gate\.ts）/],
+    ["すべて戻した", (dir) => commit(dir, { ...back, "kit/more.ts": null }), /セキュリティの審査: 要らない/],
+    ["手を加えていない", (dir) => commit(dir, { "docs/a.md": "2 回目\n" }), /できるので、やり直さない/],
+    [
+      "main も同じファイルを変え、取り込んだだけ",
+      (dir) => advanceMain(dir, { "kit/gate.ts": back["kit/gate.ts"].replace("3", "30") }),
+      /できるので、やり直さない/,
+    ],
+    [
+      "main に同じ変更が入って、差分から消えた",
+      (dir) => advanceMain(dir, { "kit/more.ts": more }),
+      /できるので、やり直さない/,
+    ],
+  ];
+  for (const [name, change, expected] of changes) {
+    const { base, dir } = repo(t);
+    const reviewed = commit(dir, { "kit/gate.ts": gate, "kit/more.ts": more, "docs/a.md": "1 回目\n" });
+    const noted = join(base, "pr-9-blocking.md");
+    writeFileSync(noted, "- docs/a.md:1 止める指摘\n");
+    const comment = (...lines: string[]) => ({ author: { login: "reviewer" }, body: lines.join("\n") });
+    const security = ["セキュリティ 合格 pr-9.diff 3件", "セキュリティ根拠 kit/gate.ts:1"];
+    const first = comment("## 審査の結果（1 回目）", "正しさ 不合格", ...security, `審査したコミット ${reviewed}`);
+    change(dir);
+    const input = reviewInput(dir, ["9", reviewed, noted], { comments: [first] });
+    assert.equal(input.status, 0, input.stderr);
+    assert.match(input.stderr, expected, name);
+    if (!input.stderr.includes("セキュリティの審査: 要る")) continue;
+    const verdict = readFileSync(join(dir, ".git", "agent-review", "pr-9-head.txt"), "utf8");
+    const roles = ["要件 合格", "要件根拠 docs/a.md:1", "正しさ 合格", "正しさ根拠 docs/a.md:1"];
+    const body = ["審査環境 claude 設定", ...roles, "セキュリティ 合格（前の回）", verdict];
+    const comments = [first, comment("## 審査の結果（2 回目）", ...body)];
+    const { posted, stderr } = record(base, dir, [], true, true, { comments });
+    assert.equal(posted, !input.stderr.includes("やり直す（"), `${name}: ${stderr}`);
+  }
+});
+
 test("名前に日本語や空白を含むファイルも、置いたディレクトリがセキュリティの審査の対象なら、審査を求める", (t) => {
   const { base, dir } = repo(t);
   const reviewed = commit(dir, { "docs/a.md": "1 回目\n" });
@@ -806,16 +874,35 @@ test("合格の引き継ぎは、前から対象だったファイルでも、ma
   }
 });
 
-test("2 回目の審査は、1 回目の後に、PR のファイルが新しく依存のファイルになっていれば、依存の観点で見ていないので、要件の合格を引き継がない", (t) => {
-  /** 1 回目の後の変更と、要件の合格を引き継げるか */
-  const changes: [string, (dir: string) => void, boolean][] = [
-    ["main が一覧に足した", (dir) => advanceMain(dir, depended(dir, "kit/gate.ts")), false],
-    ["直しで依存を変えた", (dir) => commit(dir, { "package.json": "{}\n" }), false],
-    ["依存は変わらない", (dir) => commit(dir, { "docs/a.md": "2 回目\n" }), true],
+test("2 回目の審査は、1 回目の後に、PR のファイルが新しく依存のファイルになるか、依存のファイルを手で変えていれば、依存の観点で見ていないので、要件の合格を引き継がない", (t) => {
+  /** 離れた行の変更は、git が自動で取り込める package.json。changes は、行ごとの版 */
+  const manifest = (changes: Record<string, number> = {}) => ({
+    "package.json": JSON.stringify({ a: 1, b: 1, c: 1, d: 1, e: 1, ...changes }, null, 2),
+  });
+  const own = manifest({ a: 2 });
+  const docs = { "docs/a.md": "2 回目\n" };
+  const lock = { "package-lock.json": "{}\n" };
+  /** 1 回目の後の変更と、依存の観点で見直すファイル（無ければ、要件の合格を引き継ぐ）。more は、PR が 1 回目に変えたファイル */
+  const changes: [string, (dir: string) => void, again: string[], more?: Record<string, string>][] = [
+    ["main が一覧に足した", (dir) => advanceMain(dir, depended(dir, "kit/gate.ts")), ["kit/gate.ts"]],
+    ["直しで依存を変えた", (dir) => commit(dir, own), ["package.json"]],
+    ["依存は変わらない", (dir) => commit(dir, docs), []],
+    ["1 回目に変えた依存を、手でまた変えた", (dir) => commit(dir, manifest({ a: 3 })), ["package.json"], own],
+    [
+      "1 回目に変えた依存の片方を、main の中身に戻した",
+      (dir) => commit(dir, manifest()),
+      ["package.json"],
+      { ...own, ...lock },
+    ],
+    ["1 回目に変えた依存を戻して、依存を変えない PR になった", (dir) => commit(dir, manifest()), [], own],
+    ["1 回目に変えた依存は、変わらない", (dir) => commit(dir, docs), [], own],
+    ["1 回目に変えた依存を、main も変え、自動で取り込んだだけ", (dir) => advanceMain(dir, manifest({ e: 2 })), [], own],
   ];
-  for (const [name, change, canCarry] of changes) {
+  for (const [name, change, again, more = {}] of changes) {
+    const canCarry = !again.length;
     const { base, dir } = repo(t);
-    const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n" });
+    advanceMain(dir, manifest());
+    const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n", ...more });
     const noted = join(base, "pr-9-blocking.md");
     writeFileSync(noted, "- kit/gate.ts:1 止める指摘\n");
     const comment = (...lines: string[]) => ({ author: { login: "reviewer" }, body: lines.join("\n") });
@@ -838,8 +925,10 @@ test("2 回目の審査は、1 回目の後に、PR のファイルが新しく�
     // 手で変えたところに無くても、審査役が依存の観点で見るように、名前を渡す
     const told = input.stdout.split("\n").find((path) => path.endsWith("pr-9-dependencies.md"));
     assert.equal(told !== undefined, !canCarry, name);
-    if (told)
-      assert.match(readFileSync(told, "utf8"), /依存の観点で審査する。\n\n- (?:kit\/gate\.ts|package\.json)\n$/, name);
+    if (told) {
+      const [, list] = readFileSync(told, "utf8").split("依存の観点で審査する。\n\n");
+      assert.equal(list, again.map((file) => `- ${file}\n`).join(""), name);
+    }
     assert.ok(second(...passed).posted, `${name}: 要件をやり直せば記録できる`);
   }
 });

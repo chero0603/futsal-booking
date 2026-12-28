@@ -279,7 +279,9 @@ test("入力を断られた画面からのログアウトと「この端末で�
 test("アプリに渡す、使っている人の印は、同じ人なら、前のはじめの印がある。別の人なら無い。ログインか、登録なしの確認が切れると、ログイン画面でも、だれでも開ける画面でも、空になる", async (t) => {
   // 会員登録の途中の情報の期限は、データベースの時計で見るので、いまの時刻にする
   const app = umi(t, Date.now());
-  addMember(app);
+  // 印（乱数に見える文字列）に、偶然には並ばない長さの番号にする。u1 だと、漏れていなくても、まれに並ぶ
+  const memberId = "member-0123456789";
+  addMember(app, { id: memberId });
   const tab = inApp(app.browser());
   /** 画面の印。どの画面でも同じ */
   const marks = async (...paths: string[]) => {
@@ -304,7 +306,8 @@ test("アプリに渡す、使っている人の印は、同じ人なら、前�
   await logIn(TARO);
   const taro = await marks("/f/umi", "/reservations", "/mypage");
   assert.deepEqual([guest.length, taro.length, isSame(guest, taro), isSame(taro, guest)], [1, 2, false, false]);
-  assert.ok(![...guest, ...taro].some((mark) => /taro|jiro|u1/.test(mark)), "だれかは読めない");
+  for (const known of ["taro", "jiro", memberId])
+    assert.ok(![...guest, ...taro].some((mark) => mark.includes(known)), `だれかは読めない: ${known}`);
 
   // 期限が切れるか、ほかの端末からログアウトされる
   app.db.exec('DELETE FROM "session"');
