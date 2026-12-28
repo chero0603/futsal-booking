@@ -732,8 +732,12 @@ test("LINE で始めた登録で、送った内容を残す直前に、別のタ
   );
   const message = "別の画面でアイコンが変更されました。画像を確認してもう一度送信してください。";
   assert.deepEqual([refused.status, screen(refused).errors], [400, { icon: message }]);
+  // 断った画面に、いまの画像が出るので、そのまま送り直せば進む
+  const iconVersion = /name="iconVersion" value="([a-f0-9]{64})"/.exec(refused.text)?.[1] ?? assert.fail("画像が無い");
+  const again = await tab.post("/signup", { username: "はなこ2", email: EMAIL, iconVersion });
+  assert.equal(again.location, "/signup/verify");
   await finishShown(app, tab, "画像が替わった");
-  assert.deepEqual([registered(app), drafts(app)], [[[EMAIL, "はなこ", true]], 0]);
+  assert.deepEqual([registered(app), drafts(app)], [[[EMAIL, "はなこ2", true]], 0]);
 });
 
 test("LINE で始めた登録で、別のアドレスにコードを送っている間に、別のタブで前のアドレスに戻したら、戻したアドレスで登録される。名前を直してアドレスを誤ったときは、入力の画面からの続きになり、4 分以内に送り直しても、コードは 1 通だけ", async (t) => {

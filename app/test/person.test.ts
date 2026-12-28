@@ -68,10 +68,10 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     },
   });
   closers.push(watchChanges(tab, () => void fresh.heard()));
-  /** 画面のスクリプトが動いた */
+  /** 画面のスクリプトが動いた。前の版のアプリは、この知らせを読まずに捨てる（直す前のコードでも、下の確かめまで進むように） */
   const tell = (who: string[], startedAt: number, isAnswer: boolean) => {
     appeared(tab, startedAt, false);
-    sending = fresh.told({ startedAt, who, isAnswer }, sending);
+    if ("told" in fresh) sending = fresh.told({ startedAt, who, isAnswer }, sending);
   };
   return {
     tab,

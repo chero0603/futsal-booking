@@ -499,8 +499,9 @@ async function saveDraft(c: C, s: Active, edit: SignUpEdit) {
   const seen = s.data;
   const saved = await saveSignUp(c, s.tokenHash, (current) => editSignUp(seen, current, edit));
   const after = saved ? saved.after : editSignUp(seen, seen, edit);
+  // 残さなかったときも、いまの中身にする（断った画面で、替わった画像を確かめられるように）
+  s.data = after ?? saved?.before ?? seen;
   if (!after) return false;
-  s.data = after;
   // 消すのは、書き換える直前に置いてあった画像（この送信が読んだ後に、別の送信が置いたものかもしれない）。画像を置いている間に、取り消されたか、
   // 登録を完了する処理が受け取っていれば、置いた画像を、だれも使わない
   const unused = saved ? saved.before.draftIcon : edit.icon?.key;
