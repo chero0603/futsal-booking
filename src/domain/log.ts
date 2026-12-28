@@ -21,6 +21,7 @@ export type LogEvent =
         | "line.revoke_failed"
         | "signup.finish_failed"
         | "signup.complete_failed"
+        | "signup.leave_failed"
         | "icon.read_failed"
         | "icon.convert_failed"
         | "icon.download_failed"

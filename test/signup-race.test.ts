@@ -1,11 +1,12 @@
 // 新規登録の完了と「登録をやめる」が重なったとき、先に受け付けた方だけが有効になるか（docs/rules.md「会員は、必須の情報が
 // そろって確かめられた時点で作る」）。実物の画面の処理を、会員を作る問い合わせの直前で止めて、別のタブの操作を割り込ませる
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
-import { pendingRows, screen, signIn } from "./flows.ts";
+import { answerAs, lastCode, pendingRows, rows, screen, signIn, signInWith, type Tab } from "./flows.ts";
 
 const EMAIL = "hanako@example.jp";
 const FORM = { username: "はなこ" };
@@ -31,10 +32,10 @@ const pending = (app: App) => pendingRows(app, "value").filter(([value]) => valu
 const sweep = (app: App, at: number) =>
   app.db.prepare('DELETE FROM "verification" WHERE "expiresAt" < ?').run(new Date(at).toISOString());
 
-/** 問い合わせ sql に当たる最初の 1 回の直前に、work を割り込ませる */
+/** 問い合わせ sql（まとめて流すものは、その中の文も）に当たる最初の 1 回の直前に、work を割り込ませる */
 function interrupt(app: App, sql: RegExp, work: () => Promise<void> | void) {
-  app.hook.before = async (text) => {
-    if (!sql.test(text)) return;
+  app.hook.before = async (text, batch = []) => {
+    if (![text, ...batch].some((each) => sql.test(each))) return;
     app.hook.before = () => {};
     await work();
   };
@@ -148,8 +149,8 @@ test("登録をやめて、すでにある会員でログインした後に、�
   assert.equal((await member.post("/signup", FORM)).location, "/mypage/area?done=registered");
   assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
   for (const [name, value] of member.cookies) if (name !== "signup") tab.cookies.set(name, value);
-  assert.equal((await tab.post("/signup/cancel")).location, "/login");
-  assert.equal((await tab.get("/login")).location, "/mypage");
+  assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
+  assert.equal((await tab.get("/login?done=signup_cancelled")).location, "/mypage");
 });
 
 test("登録の処理が動いているあいだに、ほかの会員でログインしていても、まだ済んでいない登録を済んだとは伝えない", async (t) => {
@@ -272,8 +273,8 @@ test("2 回の送信が、どちらも途中の情報を読んだ後で重なっ
 test("登録を受け取る文が届くまでのあいだに期限が切れると、会員はできない", async (t) => {
   const { app, tab } = await signingUp(t);
   interrupt(app, SAVE, () => {
-    // 次の BEGIN は、途中の情報を受け取る文（画面の処理は、もう送り出している）
-    interrupt(app, /^BEGIN$/, async () => {
+    // 途中の情報を受け取る文（使えるかを確かめて、もう送り出している）
+    interrupt(app, /^UPDATE "verification" SET "identifier"/, async () => {
       await setTimeout(5);
       app.db.prepare('UPDATE "verification" SET "expiresAt" = ?').run(new Date(Date.now() - 1).toISOString());
     });
@@ -378,7 +379,7 @@ test("会員を作れずに途中の情報を戻すあいだに、別のタブ�
   assert.equal((await tab.post("/signup", FORM)).location, "/mypage/area?done=registered");
 });
 
-test("登録の途中の情報は、期限の時刻になったら使えず、開くと期限切れを知らせて、情報と Cookie を消す", async (t) => {
+test("登録の途中の情報は、期限の時刻になったら使えず、開くと期限切れを知らせて、情報を消す", async (t) => {
   const now = Date.now();
   t.mock.timers.enable({ apis: ["Date"], now });
   const { app, tab } = await signingUp(t);
@@ -390,14 +391,14 @@ test("登録の途中の情報は、期限の時刻になったら使えず、�
   assert.equal((await tab.get("/signup")).status, 200);
   t.mock.timers.setTime(expiresAt.getTime());
   assert.equal((await tab.get("/signup")).location, "/login?error=signup_expired");
-  assert.deepEqual([pending(app), tab.cookies.has("signup")], [0, false]);
+  assert.equal(pending(app), 0);
 });
 
-test("Cookie の指す途中の情報がもう無ければ、期限切れを知らせて Cookie を消す", async (t) => {
+test("Cookie の指す途中の情報がもう無ければ、期限切れを知らせる（Cookie は、同じ端末で始め直した人のものかもしれないので、消さない）", async (t) => {
   const { app, tab } = await signingUp(t);
   app.db.prepare('DELETE FROM "verification" WHERE "identifier" LIKE ?').run("signup:%");
-  assert.equal((await tab.get("/signup")).location, "/login?error=signup_expired");
-  assert.equal(tab.cookies.has("signup"), false);
+  const page = await tab.get("/signup");
+  assert.deepEqual([page.location, page.headers.getSetCookie()], ["/login?error=signup_expired", []]);
 });
 
 test("期限の直前に登録が受け付けられたら、期限をまたいで開いた画面にも、処理が進んでいると伝える", async (t) => {
@@ -412,7 +413,170 @@ test("期限の直前に登録が受け付けられたら、期限をまたい�
   assert.equal(done, "/mypage/area?done=registered");
 });
 
-test("登録の完了の前に、同じメールアドレスの会員がほかで先にできていたら、会員を作らずに知らせ、途中の情報と Cookie を消す", async (t) => {
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
+const photo = () => new File([PNG], "a.png");
+const DRAFT = /^drafts\//;
+const DONE = "/mypage/area?done=registered";
+const CHANGES: [string, (tab: Tab) => Promise<unknown>][] = [
+  ["名前と画像を直し終わる", (tab) => tab.upload("/signup", { username: "はなこ2", email: EMAIL, icon: photo() })],
+  [
+    "画像を選び直したが、名前に誤りがある",
+    (tab) => tab.upload("/signup", { username: "", email: EMAIL, icon: photo() }),
+  ],
+  ["名前を直したが、アドレスに誤りがある", (tab) => tab.post("/signup", { username: "はなこ2", email: "hanako" })],
+  ["アドレスを変える", (tab) => tab.post("/signup", { username: "はなこ2", email: "jiro@example.jp" })],
+];
+/** 入力の画面に戻った人が、直した内容（画像か、名前）を見て、もう一度送り、登録を終える。画像は、使うものだけが残る */
+async function finishAgain(app: App, tab: Tab, isPhoto: boolean, at: string) {
+  const drafts = [...app.icons.keys()].filter((key) => DRAFT.test(key)).length;
+  const form = (await tab.get("/signup")).text;
+  const iconVersion = /name="iconVersion" value="([a-f0-9]{64})"/.exec(form)?.[1];
+  const username = /<input[^>]* name="username"[^>]*>/.exec(form)?.[0] ?? "";
+  assert.match(username, isPhoto ? /value="はなこ"/ : /value="はなこ2"/, at);
+  assert.deepEqual([drafts, iconVersion !== undefined], isPhoto ? [1, true] : [0, false], at);
+  // 前のコードを使い終わっていれば、新しいコードが届く
+  const again = { username: "はなこ3", email: EMAIL, ...(iconVersion ? { iconVersion } : {}) };
+  assert.equal((await tab.post("/signup", again)).location, "/signup/verify", at);
+  const arrived = app.mails().findLast(({ to }) => to === EMAIL)?.subject;
+  const otp = /\d{6}/.exec(arrived ?? "")?.[0] ?? assert.fail("コードが届かない");
+  assert.equal((await tab.post("/signup/verify", { otp })).location, DONE, at);
+  await app.settle();
+  assert.deepEqual(rows(app, "user", "email", "username"), [[EMAIL, "はなこ3"]], at);
+  const icons = rows(app, "user", "iconKey").flatMap(([key]) => (key ? [`icons/${String(key)}.webp`] : []));
+  assert.deepEqual([[...app.icons.keys()], icons.length], [icons, isPhoto ? 1 : 0], at);
+}
+
+test("届いたコードを確かめている間の、どの問い合わせの直前に、別のタブで入力を直しても、直した内容で登録するか、入力の画面に戻る", async (t) => {
+  for (const [name, change] of CHANGES) {
+    let [place, isHit, made, back] = [0, true, 0, 0];
+    for (; isHit; place++) {
+      const app = startApp(t);
+      const tab = app.browser();
+      const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
+      await signInWith(tab, "line");
+      answer.mock.restore();
+      await tab.post("/signup", { username: "はなこ", email: EMAIL });
+      const otp = lastCode(app);
+      await app.settle();
+      let [count, isPlaced] = [0, false];
+      isHit = false;
+      const before = async (sql: string, batch: string[] = []) => {
+        if (batch.concat(sql).some((text) => text.includes('"mailOutbox"')) || count++ !== place) return;
+        isHit = true;
+        app.hook.before = () => {};
+        await change(tab);
+        // 受け取った後の変更は断るので、置いた画像も残らない
+        isPlaced = [...app.icons.keys()].some((key) => DRAFT.test(key));
+      };
+      app.hook.before = before;
+      const { location } = await tab.post("/signup/verify", { otp });
+      app.hook.before = () => {};
+      await app.settle();
+      if (!isHit) break;
+      const at = `${name}（${place} 番め）`;
+      const [user] = app.db.prepare('SELECT "email", "username", "iconKey" FROM "user"').all();
+      const drafts = [...app.icons.keys()].filter((key) => DRAFT.test(key)).length;
+      if (user) {
+        made++;
+        const isChanged = isPlaced || user["username"] === "はなこ2";
+        assert.deepEqual([user["email"], drafts], [EMAIL, 0], at);
+        assert.deepEqual([user["username"] === "はなこ2", user["iconKey"] !== null], [isChanged, isChanged], at);
+      } else {
+        back++;
+        // はじめの読み取りの前にアドレスを変えたときだけは、前のアドレスのコードなので、違うコードとして断る
+        assert.equal(location, place === 0 && name === "アドレスを変える" ? null : "/signup", at);
+        await finishAgain(app, tab, name.startsWith("画像"), at);
+      }
+    }
+    assert.ok(made > 3 && place > 5, `${name}: ${place} か所のうち ${made} か所で登録、${back} か所で戻る`);
+    assert.equal(back > 0, name !== "名前と画像を直し終わる", `${name}: ${back}`);
+  }
+});
+
+test("届いたコードを確かめている間の、どの問い合わせの直前に、同じコードをもう一度送っても、会員は 1 人だけできる", async (t) => {
+  let place = 0;
+  for (let isHit = true; isHit; place++) {
+    const app = startApp(t);
+    const tab = app.browser();
+    const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
+    await signInWith(tab, "line");
+    answer.mock.restore();
+    await tab.post("/signup", { username: "はなこ", email: EMAIL });
+    const send = () => tab.post("/signup/verify", { otp: lastCode(app) });
+    let count = 0;
+    let second: string | null = null;
+    app.hook.before = async () => {
+      if (count++ !== place) return;
+      app.hook.before = () => {};
+      second = (await send()).location;
+    };
+    const first = (await send()).location;
+    isHit = count > place;
+    assert.equal([first, second].filter((location) => location === DONE).length, 1, `${place} 番め`);
+    assert.deepEqual(rows(app, "user", "email", "username"), [[EMAIL, "はなこ"]], `${place} 番め`);
+  }
+  assert.ok(place > 8, String(place));
+});
+
+/**
+ * 2 つの要求の問い合わせを、片方ずつ進める。turns は、交代するまでに進める問い合わせの数（1 つ目の要求から始める。使い切ったら、終わるまで進める）。
+ * どちらかが終われば、残りを進める
+ */
+async function takingTurns<T>(app: App, turns: number[], runs: [() => Promise<T>, () => Promise<T>]) {
+  const who = new AsyncLocalStorage<number>();
+  const rest = [...turns];
+  const isDone = [false, false];
+  let [current, left, wake] = [0, rest.shift() ?? Infinity, Promise.withResolvers<void>()];
+  const wakeAll = () => {
+    wake.resolve();
+    wake = Promise.withResolvers<void>();
+  };
+  app.hook.before = async () => {
+    const me = who.getStore();
+    if (me === undefined) return;
+    if (me === current && left === 0 && !isDone[1 - me]) {
+      [current, left] = [1 - me, rest.shift() ?? Infinity];
+      wakeAll();
+    }
+    while (me !== current && !isDone[1 - me]) await wake.promise;
+    left--;
+  };
+  const results = await Promise.all(
+    runs.map((run, me) =>
+      who.run(me, async () => {
+        const result = await run();
+        isDone[me] = true;
+        wakeAll();
+        return result;
+      }),
+    ),
+  );
+  app.hook.before = () => {};
+  return results;
+}
+
+test("画像を選んだ登録を 2 回続けて送っても、2 つの処理がどう重なっても、会員が 1 人でき、使わない一時画像は残らない", async (t) => {
+  for (let first = 1; first <= 8; first++)
+    for (let second = 1; second <= 8; second++)
+      for (const third of [1, 2, 3]) {
+        const app = startApp(t);
+        const tab = app.browser();
+        await signIn(app, tab, EMAIL);
+        const send = () => tab.upload("/signup", { username: "はなこ", icon: photo() });
+        const results = await takingTurns(app, [first, second, third], [send, send]);
+        await app.settle();
+        const at = `${first}・${second}・${third}: ${results.map(({ location }) => location).join(" と ")}`;
+        const users = rows(app, "user", "email", "username", "iconKey");
+        assert.deepEqual(
+          users.map(([email, username, icon]) => [email, username, icon !== null]),
+          [[EMAIL, "はなこ", true]],
+          at,
+        );
+        assert.equal([...app.icons.keys()].filter((key) => DRAFT.test(key)).length, 0, at);
+      }
+});
+
+test("登録の完了の前に、同じメールアドレスの会員がほかで先にできていたら、会員を作らずに知らせ、途中の情報を消す", async (t) => {
   const { app, tab } = await signingUp(t);
   app.db
     .prepare(
@@ -422,5 +586,4 @@ test("登録の完了の前に、同じメールアドレスの会員がほか�
   assert.equal((await tab.post("/signup", FORM)).location, "/login?error=signup_registered");
   assert.equal(count(app, "user"), 1);
   assert.deepEqual(app.db.prepare('SELECT 1 FROM "verification" WHERE "identifier" LIKE ?').all("signup%"), []);
-  assert.equal(tab.cookies.has("signup"), false);
 });

@@ -10,12 +10,14 @@ import { beforeBatch } from "./d1.ts";
 import {
   addMember,
   addOther,
+  answerAs,
   lastCode,
   MINUTE,
   pressLeave,
   rows,
   signedIn,
   signIn,
+  signInWith,
   startAt,
   type Tab,
   TARO,
@@ -217,6 +219,62 @@ test("ログアウトせずに使い終えたスマホで、別の会員がロ�
       assert.deepEqual(devices(app), [[TABLET, "u1"]]);
     });
 });
+
+/** スマホのログインの期限が切れる（Cookie は残る） */
+const expireLogin = (_: Tab, app: App) =>
+  app.db
+    .prepare(
+      `UPDATE "session" SET "expiresAt" = ? WHERE "id" = (SELECT "sessionId" FROM "pushDevice" WHERE "token" = ?)`,
+    )
+    .run(new Date(T0).toISOString(), PHONE);
+
+/** ログインしていない人が、本人を確かめる。新しい人なので、会員にはならない */
+const IDENTIFY = {
+  "登録なしの予約のために、メールのコードで": (app: App, tab: Tab) =>
+    signIn(app, tab, "guest@example.jp", "?next=%2Freservations"),
+  "会員登録のために、LINE で": (_: App, tab: Tab, t: TestContext) => {
+    answerAs(t, { sub: "U-9", name: "はなこ" });
+    return signInWith(tab, "line");
+  },
+};
+for (const [how, identify] of Object.entries(IDENTIFY)) {
+  for (const [name, lose] of [
+    ["ログインの Cookie だけが消えた", loseLogin],
+    ["ログインの期限が切れた", expireLogin],
+  ] as const)
+    test(`${name}スマホで、会員でない人が、${how}本人を確かめると、前の会員のスマホは外れる`, async (t) => {
+      const { app, phone } = await leftBehind(t);
+      lose(phone, app);
+      await identify(app, phone, t);
+      assert.ok(phone.cookies.has("signup"));
+      assert.deepEqual(devices(app), [[TABLET, "u1"]]);
+    });
+
+  test(`会員がログインしているスマホで、会員でない人が、${how}本人を確かめても、会員は受け取り続ける`, async (t) => {
+    const { app, phone } = await leftBehind(t);
+    await identify(app, phone, t);
+    assert.ok(phone.cookies.has("signup"));
+    assert.equal((await phone.get("/mypage")).status, 200);
+    assert.deepEqual(devices(app), [
+      [PHONE, "u1"],
+      [TABLET, "u1"],
+    ]);
+  });
+
+  test(`前の会員のスマホを外せなくても、${how}本人を確かめられ、診断ログに残す`, async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const { app, phone } = await leftBehind(t);
+    loseLogin(phone);
+    // ログインが使えるかを読むときの失敗も、同じ
+    app.hook.before = (sql) => {
+      if (/^DELETE FROM "pushDevice"|^select .* from "session"/.test(sql)) throw new Error("D1 の障害");
+    };
+    await identify(app, phone, t);
+    app.hook.before = () => {};
+    assert.equal((await phone.get("/signup")).status, 200);
+    assert.match(String(errors.mock.calls[0]?.arguments[0]), /"event":"push\.leave_failed"/);
+  });
+}
 
 test("ログインの Cookie だけが消えたスマホで、同じ会員がログインし直すと、受け取る設定は続き、ログアウトすると外れる", async (t) => {
   const { app, phone } = await leftBehind(t);
