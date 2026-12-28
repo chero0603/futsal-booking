@@ -205,9 +205,13 @@
 
   // ---------- 送る ----------
 
-  /** 途中で止まったことを知らせる。why は、わけ（data-why）。直した内容が送られないまま進まないよう、欄は「続ける」まで使えなくしておく */
-  function stop(why, { pages, isRun }) {
+  /**
+   * 途中で止まったことを知らせる。why は、わけ（data-why）、text は、サーバーが断ったわけの文。直した内容が送られないまま進まないよう、欄は
+   * 「続ける」まで使えなくしておく
+   */
+  function stop({ why, text: refusal }, { pages, isRun }) {
     const box = find("[data-stop]");
+    if (refusal) find("[data-why=refused]", box).textContent = refusal;
     for (const text of findAll("[data-why]", box)) text.hidden = text.dataset.why !== why;
     if (isRun) void showEntered(pages);
     box.hidden = false;
@@ -237,17 +241,25 @@
   /** 送る（body が無ければ、開く） */
   const ask = (url, body) => fetch(url, { method: body ? "POST" : "GET", body, signal: AbortSignal.timeout(PATIENCE) });
   const parse = async (response) => new DOMParser().parseFromString(await response.text(), "text/html");
+  /** 取り込んだ後の画面か */
+  const isDone = (page) => Boolean(find("[data-sum=added]", page));
 
   /**
-   * 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why）。貼り付けか、列を合わせる画面が返れば（この分を断られたか、列に誤りが
-   * ある）、後の分は送らずに、その画面だけを出す（isOnly）
+   * 1 つ送って、返った画面を受け取る。進めなければ、そのわけ（why）。貼り付けか、列を合わせるか、表に無いことをまとめて決める画面が返れば
+   * （この分を断られたか、選んだものに誤りがあるか、これから決める）、後の分は送らずに、その画面だけを出す（isOnly）。first は、はじめの分の
+   * 画面。取り込むのを断られていれば、後の分も入れずに、確かめるだけにする。入っていれば、この分が断られたところで止まる（まとめて決めた料金の
+   * 種類が、途中で隠されたとき）
    */
-  async function send(body) {
+  async function send(body, [first]) {
+    if (first && !isDone(first) && body.get("do") === "run") body.set("do", "check");
     const response = await ask(location.pathname, body);
     if (response.status >= 500) return { why: "offline" };
     const page = await parse(response);
     if (find("[data-again]", page) || new URL(response.url).pathname === "/staff/login") return { why: "stale" };
-    if (find("[data-import]", page)) return { page, isOnly: !find("[data-part], [data-names]", page) };
+    const isOnly = !find("[data-part], [data-names]", page);
+    if (first && !isOnly && isDone(first) && !isDone(page))
+      return { why: "refused", text: find("[data-error-summary] li:not(:has(a))", page).textContent };
+    if (find("[data-import]", page)) return { page, isOnly };
     // 使えなくなったか、その回をほかの画面で取り消した
     return { moved: response.url };
   }
@@ -267,12 +279,12 @@
       const body = bodies[pages.length];
       // 表の前の方の行と、同じ人や、重なる時間を、見つけられるように
       body.set("seen", [...next.known, ...pages.map((page) => find("[data-seen]", page)?.value)].join("\n"));
-      last = await send(body).catch(() => ({ why: "offline" }));
+      last = await send(body, pages).catch(() => ({ why: "offline" }));
       if (last.page) pages.push(last.page);
     }
     isBusy = false;
     status.hidden = true;
-    if (last.why) return stop(last.why, work);
+    if (last.why) return stop(last, work);
     for (const form of findAll("form")) form.inert = false;
     screens[step].work = null;
     if (!last.moved) return show(last.isOnly ? [last.page] : pages, next);

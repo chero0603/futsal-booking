@@ -91,7 +91,7 @@ npx wrangler d1 create futsal-booking
 
 1 の `database_id` とここで直した `wrangler.jsonc` は、AI エージェントに PR にしてもらい、マージして `main` の ci が成功してから 5 のデプロイに進みます（未コミットのままや `main` に無い変更では、デプロイの前の確かめが止める）。
 
-`APP_NAME`・`BASE_URL`・`BETTER_AUTH_SECRET`（手順 3）が無いか誤っていると、すべての画面がエラー（500）になり、ログに `config.invalid` が出ます（`src/config.ts`）。ほかの項目は、空や文字列以外の値なら設定なしとして扱います。
+`APP_NAME`・`BASE_URL`・`BETTER_AUTH_SECRET`（手順 3。32 文字以上）が無いか誤っていると、すべての画面がエラー（500）になり、ログに `config.invalid` が出ます（`src/config.ts`）。ほかの項目は、空や文字列以外の値なら設定なしとして扱います。
 
 独自ドメインで公開する場合は、`wrangler.jsonc` に `"routes": [{ "pattern": "member.example.jp", "custom_domain": true }]` を足します。パスキーは `BASE_URL` のホスト名に結び付くため、公開後にドメインを変えると登録済みのパスキーが使えなくなります。
 
@@ -149,7 +149,15 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put EXPO_ACCESS_TOKEN
 ```
 
-`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作った新しい値にし、ローカルの値を使い回さないでください。変えると全員がログアウトされます。
+`BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作った新しい値（44 文字）にし、ローカルの値を使い回さないでください。変えると全員がログアウトされます。32 文字に足りないと、短い鍵は当て推量で割り出せるので、起動しません（すべての画面が 500 になり、ログに `config.invalid`。値も長さも出ない）。
+
+登録した値は、後から読み出せません。前に登録した値の長さは、次のように、値を画面やログに出さずに確かめます（AI エージェントには頼まず、人が行う）。
+
+1. 値の控え（パスワード管理のアプリなど）から、値をコピーします。ターミナルには貼り付けません。
+2. `pbpaste | tr -d '\n' | wc -c` を実行します。出るのは文字数だけです。32 以上なら、そのままで使えます。
+3. `pbcopy < /dev/null` で、クリップボードを空にします。
+
+控えが無いか、32 に足りなければ、デプロイの前に、新しい値を登録し直します。`openssl rand -base64 32 | pbcopy` で作ってコピーし、画面に出さずに、上のコマンドに貼り付けます。控えを取ったら、3 を行います。
 
 ### 4. 外部サービスの設定
 

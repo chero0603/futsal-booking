@@ -24,79 +24,37 @@ import {
 } from "./flows.ts";
 import {
   AGREED,
+  asked,
+  CONFIRM,
+  confirmed,
+  DONE,
+  EVENT_IMPORT,
+  fixing,
+  listed,
   main,
+  named,
   partsOf,
   pasted,
+  picks,
   type Res,
   runOf,
   RUNS,
   sender,
   sentOf,
   sums,
+  time,
   unescape,
+  uses,
   type Values,
 } from "./importing.ts";
 import { addCourts, book, h, names, NOW, opened, plain, send as enter, TOP } from "./ledger.ts";
 
 const BOOKINGS = `${TOP}/import/bookings`;
 const CLOSURES = `${TOP}/import/closures`;
-const CONFIRM = "この内容で取り込みますか";
-const DONE = "取り込みました";
 const sendBookings = sender(BOOKINGS);
 const sendClosures = sender(CLOSURES);
 const manager = (t: TestContext, role = "admin") => opened(t, role);
 
-/** 名前を合わせる画面の欄を、欄の文から引く。of は行の数 */
-function asked(html: string) {
-  const fields = html.matchAll(/<div data-name="([\w-]+)" data-rows="(\d*)">(.*?)<\/select>/gs);
-  return Object.fromEntries(
-    [...fields].map(([, id = "", count = "", field = ""]) => {
-      const label = plain(/<label [^>]*>(.*?)<\/label>/s.exec(field)?.[1] ?? "");
-      const value = /<option value="([^"]*)" selected/.exec(field)?.[1] ?? "";
-      return [label, { id, count, value, options: names(field, /<option [^>]*>([^<]*)</g) }] as const;
-    }),
-  );
-}
-/** 名前を合わせる画面で、欄の文（label）ごとに選ぶもの */
-const picks = (page: Res, choices: Values) =>
-  Object.fromEntries(
-    Object.entries(choices).map(([label, value]) => [
-      asked(page.text)[label]?.id ?? assert.fail(`「${label}」が無い`),
-      value,
-    ]),
-  );
-/** 表を貼り付けて、名前を合わせる画面まで進む */
-const named = async (tab: Tab, path: string, text: string) => sender(path)(tab, await pasted(tab, path, text), "names");
-/** 表を貼り付けて、choices のとおりに名前を合わせて、確認の画面まで進む */
-async function confirmed(tab: Tab, path: string, text: string, choices: Values = {}) {
-  const page = await named(tab, path, text);
-  const confirm = await sender(path)(tab, page, "check", picks(page, choices));
-  assert.equal(screen(confirm).heading, CONFIRM);
-  return confirm;
-}
-/** 開いて見る一覧（id は data-people の値）の文 */
-const listed = (html: string, id: string) =>
-  names(new RegExp(`<details data-people="${id}">.*?</details>`, "s").exec(html)?.[0] ?? "", /<li>(.*?)<\/li>/g).map(
-    unescape,
-  );
-/** n 行目の、直す欄（ラベルから、いまの値） */
-function fixing(html: string, n: number) {
-  const group = new RegExp(`<fieldset id="row-${n}">(.*?)</fieldset>`, "s").exec(html)?.[1];
-  if (group === undefined) return null;
-  const sent = sentOf(`<form data-import>${group}</form>`);
-  return Object.fromEntries(
-    [...group.matchAll(/<label for="([\w-]+)">(.*?)<\/label>/g)].map(([, id = "", label = ""]) => [
-      unescape(label),
-      sent[id],
-    ]),
-  );
-}
-const time = (at: unknown) => new Date(Date.parse(String(at)) + 9 * 36e5).toISOString().slice(0, 16);
-/** 台帳のふさがり（面・始まり・終わりの日本時間） */
-const uses = (app: App) =>
-  rows(app, "courtUse", "courtId", "startAt", "endAt")
-    .map(([court, start, end]) => `${String(court)} ${time(start)} ${time(end).slice(11)}`)
-    .sort((a, b) => a.localeCompare(b));
 const bookings = (app: App) =>
   rows(app, "booking", "courtId", "startAt", "endAt", "kind", "price", "teamName", "memo", "status").map(
     ([court, start, end, ...rest]) => [court, time(start), time(end).slice(11), ...rest],
@@ -1459,14 +1417,15 @@ test("ログインから 10 分を過ぎて送っても、合わせた名前と�
   assert.match(listed(confirm.text, "fresh").join(), /A＋B/);
 });
 
-test("予約と休業を取り込めるのは、代表者と管理者だけ。「その他」に入口があり、お客さん・予約・休業を切り替えられる", async (t) => {
+test("予約と休業を取り込めるのは、代表者と管理者だけ。「その他」に入口があり、お客さん・予約・休業・イベントを切り替えられる", async (t) => {
   const { app, tab } = await manager(t, "owner");
   const customers = `${TOP}/import/customers`;
-  const entry = `<a class="btn btn-plain" href="${customers}">まとめて取り込む</a><p class="hint">お客さんの名簿・先の予約・休業を、表から入れる</p>`;
+  const entry = `<a class="btn btn-plain" href="${customers}">まとめて取り込む</a><p class="hint">お客さんの名簿・先の予約・休業・イベントを、表から入れる</p>`;
   assert.ok((await tab.get(`${TOP}/more`)).text.includes(entry));
-  for (const path of [customers, BOOKINGS, CLOSURES]) {
+  const all = [customers, BOOKINGS, CLOSURES, EVENT_IMPORT];
+  for (const path of all) {
     const [nav = ""] = /<nav class="tabs" aria-label="取り込むもの">.*?<\/nav>/s.exec((await tab.get(path)).text) ?? [];
-    assert.deepEqual(names(nav, /<a href="([^"]*)"/g), [customers, BOOKINGS, CLOSURES]);
+    assert.deepEqual(names(nav, /<a href="([^"]*)"/g), all);
     assert.deepEqual(names(nav, /<a href="([^"]*)" aria-current="page"/g), [path]);
   }
   addStaff(app, "s2", "t1-member@example.jp", "t1", "member");

@@ -6,7 +6,7 @@ import { feeAt } from "../domain/cancel-fee.ts";
 import { DAY_END, yen } from "../domain/court-rate.ts";
 import { canChange } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
-import { LEDGER_DAYS } from "../domain/ledger.ts";
+import { LEDGER_DAYS, ledgerCourts } from "../domain/ledger.ts";
 import { noShowFee, type Visit, visited, visitsOf } from "../domain/visit.ts";
 import type { C } from "./context.ts";
 import type { Event } from "./events.ts";
@@ -59,6 +59,12 @@ export const courtName = (o: OpenedFacility, id: string) =>
   o.facility.courts.find((court) => court.id === id)?.name ?? "";
 /** 隠していない料金の種類 */
 export const shownKinds = (o: OpenedFacility) => o.facility.kinds.filter((kind) => !kind.hidden);
+/** 台帳の行のコート（つなげて貸すコートも入る）と、そのうち、イベントに選べる面（1 面のコート） */
+export function eventCourts(o: OpenedFacility) {
+  const kinds = shownKinds(o);
+  const courts = ledgerCourts(o.facility.courts, kinds, []);
+  return { kinds, courts, surfaces: courts.filter(({ parts }) => !parts) };
+}
 /** その日の、全コートのふさがり */
 export const usesOn = (c: C, o: OpenedFacility, date: string) =>
   c.var.store.courtUses.ledger(o.tenant.id, timeOf(date, 0), timeOf(date, DAY_END));

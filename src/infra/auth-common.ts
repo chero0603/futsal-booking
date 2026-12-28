@@ -9,6 +9,9 @@ import { z } from "zod";
 import type { AppConfig, Bindings } from "../config.ts";
 import { CODE_LENGTH, CODE_SEC, CODE_TRIES } from "../domain/fields.ts";
 import { otpMail } from "../domain/mail.ts";
+import { seal, signOf } from "../domain/seal.ts";
+import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
+import { insiderPerson, memberPerson, SWITCHED, switchedValue } from "../domain/switched.ts";
 import { isCodeOf } from "./db/codes.ts";
 import type { Logger } from "./log.ts";
 import { sendCodeMail } from "./mail.ts";
@@ -118,15 +121,39 @@ export const passkeyPlugin = ({ baseUrl }: AppConfig, rpName: string) =>
 /** 画面のスクリプト（src/client/passkey.client.js）が直接呼ぶ、パスキーの登録 */
 const PASSKEY_REGISTRATION = new Set(["/passkey/generate-register-options", "/passkey/verify-registration"]);
 
+/** Better Auth の、処理の途中で呼ぶ関数が受け取るもの */
+type AuthContext = Parameters<typeof getSessionFromCtx>[0];
+
 /**
  * 残っていた画面から、後でログインした人のパスキーを作らせない（ほかの送信は src/http/opened-by.ts が確かめる）。スクリプトが送る、画面を
- * 開いた人の番号を、ログイン中の人と比べ、番号が無くても断る
+ * 開いた人の番号を、ログイン中の人と比べ、番号が無くても断る。page は、断られたスクリプトが開き直す、登録の画面
  */
-export async function refuseSwitched(ctx: Parameters<typeof getSessionFromCtx>[0]) {
+export async function refuseSwitched(
+  ctx: AuthContext,
+  auth: Pick<AuthBindings, "config" | "secrets">,
+  page: "/passkeys/add" | "/staff/passkey" | "/admin/passkey",
+) {
   if (!PASSKEY_REGISTRATION.has(ctx.path)) return;
   const current = await getSessionFromCtx(ctx);
-  if (current && current.user.id !== ctx.headers?.get("x-opened-by"))
-    throw new APIError("CONFLICT", { code: "MEMBER_SWITCHED", message: "Opened by another member" });
+  const opener = ctx.headers?.get("x-opened-by") ?? null;
+  if (!current || current.user.id === opener) return;
+  const person = page === "/passkeys/add" ? memberPerson : insiderPerson;
+  // 番号を送るのは画面のスクリプトだけなので、ほかのサイトのリンクから API を開いた人には、わけを出さない
+  if (opener !== null) await leaveSwitched(ctx, auth, person(current.user.id), page);
+  // ここで置いた Cookie は、エラーに添えないと応答に残らない
+  const body = { code: "MEMBER_SWITCHED", message: "Opened by another member" };
+  throw new APIError("CONFLICT", body, ctx.responseHeaders);
+}
+
+/** 次に画面 pathname を開いたいまの人（person）に、使う人が替わったわけを 1 回だけ出す（src/http/opened-by.ts の reopen と同じ印を置く） */
+export async function leaveSwitched(
+  ctx: Pick<AuthContext, "setCookie">,
+  { config, secrets }: Pick<AuthBindings, "config" | "secrets">,
+  person: string,
+  pathname: string,
+) {
+  const value = switchedValue(await signOf(secrets.authSecret, person), pathname);
+  ctx.setCookie(SWITCHED, await seal(secrets.authSecret, SWITCHED, value), cookieOptions(config, FRESH_AGE_SEC));
 }
 
 /**

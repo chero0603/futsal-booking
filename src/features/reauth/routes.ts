@@ -103,6 +103,9 @@ const CODE_VIEW = {
 const reauthCodePage = (c: C, email: string, state: CodeState) =>
   codePage(c, email, { ...CODE_VIEW, field: signInOtp(c.env.config) }, state);
 
+// 結果を出した画面（アドレスは送り先のまま）を開き直したとき。コードは送らない
+for (const path of ["/reauth/email", "/reauth/email/verify"]) reauth.get(path, (c) => c.redirect("/reauth"));
+
 reauth.post("/reauth/email", async (c) => {
   const s = await getSession(c);
   if (!s || !(await readIntent(c))) return c.redirect("/mypage");

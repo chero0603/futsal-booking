@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf } from "../src/domain/jst.ts";
-import { fits, heading, openCourts, press, textOf } from "./facility.mjs";
+import { fits, heading, press, textOf } from "./facility.mjs";
 import { B, db, one, q } from "./harness.mjs";
 import { Client, mails, step, UA, unexpected } from "./helpers.mjs";
 import { clear, COLUMNS, CONFIRM, DONE, openImport, saved, TOP } from "./import.mjs";
@@ -12,12 +12,6 @@ import { clear, COLUMNS, CONFIRM, DONE, openImport, saved, TOP } from "./import.
 const BOOKINGS = `${TOP}/import/bookings`;
 const CLOSURES = `${TOP}/import/closures`;
 const NAMES = "コートを合わせてください";
-openCourts("torikomi", ["A", "B"]);
-db.prepare(
-  `INSERT INTO "court" ("id", "tenantId", "name", "position", "parts") VALUES ('torikomi-AB', 'torikomi', '全面', 9, ?)`,
-).run(JSON.stringify(["torikomi-A", "torikomi-B"]));
-db.exec(`INSERT INTO "courtRate" ("id", "tenantId", "courtId", "days", "start", "end", "prices")
-  SELECT 'torikomi-AB', "tenantId", 'torikomi-AB', "days", "start", "end", "prices" FROM "courtRate" WHERE "id" = 'torikomi-A'`);
 
 const today = dateOf(new Date());
 /** 表の n 行目の枠。あさってから、10〜23 時の 1 時間ずつを、2 面に順に入れる */

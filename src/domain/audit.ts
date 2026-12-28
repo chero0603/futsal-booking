@@ -104,6 +104,8 @@ export const AUDIT_ACTIONS = {
   "booking.cancel_import": { label: "予約の取り込みを取り消し", target: "import" },
   "closure.import": { label: "休業を取り込む", target: "import" },
   "closure.cancel_import": { label: "休業の取り込みを取り消し", target: "import" },
+  "event.import": { label: "イベントを取り込む", target: "import" },
+  "event.cancel_import": { label: "イベントの取り込みを取り消し", target: "import" },
   "closure.create": { label: "休業を入れる", target: "tenant" },
   "closure.change": { label: "休業を変更", target: "tenant" },
   "closure.remove": { label: "休業をやめる", target: "tenant" },

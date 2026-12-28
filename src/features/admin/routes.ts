@@ -69,6 +69,12 @@ admin.get(ADMINS, async (c) => {
   return s instanceof Response ? s : adminsPage(c, s.user.id);
 });
 
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき
+admin.get(`${ADMINS}/invite`, async (c) => {
+  const s = await requireAdmin(c, { fresh: true, next: ADMINS });
+  return s instanceof Response ? s : c.redirect(ADMINS);
+});
+
 admin.post(`${ADMINS}/invite`, async (c) => {
   const s = await requireAdmin(c, { fresh: true, next: ADMINS });
   if (s instanceof Response) return s;

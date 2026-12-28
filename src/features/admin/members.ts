@@ -84,6 +84,14 @@ members.get(`${MEMBERS}/:id`, async (c) => {
   return s instanceof Response ? s : memberPage(c, id);
 });
 
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき
+for (const operation of ["email", "phone/remove", "suspend", "resume"])
+  members.get(`${MEMBERS}/:id/${operation}`, async (c) => {
+    const page = `${MEMBERS}/${c.req.param("id")}`;
+    const s = await guard(c, page);
+    return s instanceof Response ? s : c.redirect(page);
+  });
+
 members.post(`${MEMBERS}/:id/email`, async (c) => {
   const id = c.req.param("id");
   const s = await guard(c, `${MEMBERS}/${id}`);

@@ -117,6 +117,10 @@ function customerValues(user: Member) {
 // 別の画面からの変更を、古い入力で上書きしない。本人確認にはセッションを使う。
 const revisionOf = (user: Member) => sha256(JSON.stringify([user.id, customerValues(user)]));
 
+// 誤りを出した画面（アドレスは送り先のまま）を開き直したとき
+mypage.get("/mypage/customer", (c) => c.redirect(customerEdit));
+mypage.get("/mypage/public-profile", (c) => c.redirect("/mypage"));
+
 mypage.post("/mypage/customer", async (c) => {
   const s = await freshCustomer(c);
   if (s instanceof Response) return s;

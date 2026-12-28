@@ -7,7 +7,7 @@ import { recordIfChanged } from "./audit-log.ts";
 import { unlessTaken } from "./court-uses.ts";
 import { occupy } from "./events.ts";
 import { COURTS, enteredIn, type ImportedClosure, insertClosures, isFree, takenBy, takenRow } from "./import-uses.ts";
-import { closeRun, closuresOf, isOpen, startRun } from "./imports.ts";
+import { closeRun, closuresOf, deleteEvents, eventsIn, isOpen, JUST_CANCELED, startRun, untouched } from "./imports.ts";
 import { all, date, flag, json, one, prices } from "./rows.ts";
 
 /** 作る 1 回。n は、確かめる画面で付けた番号。イベントなら、もとの ID が from で、作る ID が id。休業なら、理由が note */
@@ -53,16 +53,6 @@ const OWN = `SELECT e."id" AS "key", e."courtIds", e."startAt", e."endAt"
     WHERE i."id" = ?2 AND ${OWN_RUN} GROUP BY ${NUMBER}, u."startAt", u."endAt", u."note"`;
 const ownRow = placed.extend({ key: z.string() });
 
-/**
- * まとめて作ったイベント e を、回を取り消すときに消してよいか。直しておらず、申し込み（取り消したものも）もキャンセル待ちも無く、まだ
- * 終わっていないもの。now は、いまの時刻の式
- */
-const untouched = (now: string) => `e."version" = 1 AND e."canceledAt" IS NULL AND e."endAt" > ${now}
-  AND NOT EXISTS (SELECT 1 FROM "eventEntry" n WHERE n."tenantId" = e."tenantId" AND n."eventId" = e."id")
-  AND NOT EXISTS (SELECT 1 FROM "eventWait" w WHERE w."tenantId" = e."tenantId" AND w."eventId" = e."id")`;
-/** 回 i で入って、いまもあるイベントの数。中止したものは数えない */
-const eventsIn = (when = "") =>
-  `(SELECT count(*) FROM "event" e WHERE e."importId" = i."id" AND e."canceledAt" IS NULL${when})`;
 /** 回 i で入れた休業の、数え方（what）ごとの数。直した休業は、"importId" が無い */
 const closuresIn = (what: string, when = "") =>
   `(SELECT count(${what}) FROM "courtUse" u WHERE ${closuresOf('i."id"', 'u."id"')}${when})`;
@@ -89,9 +79,6 @@ const CANCELED_COUNTS = `(SELECT 'イベント ' || ${eventsIn(` AND ${untouched
     || ' 回・休業 ' || ${closuresIn('u."importId"')} || ' 面を消し、イベント '
     || ${eventsIn(` AND NOT (${untouched('i."canceledAt"')})`)} || ' 回・休業 ' || ${closuresIn("*", EDITED)} || ' 面を残した'
   FROM "importRun" i WHERE i."id" = ?)`;
-/** 回（?1）を、いま（?3）取り消したところか。もう一度取り消しても、残したものを消さないため */
-const JUST_CANCELED = `EXISTS (SELECT 1 FROM "importRun" i WHERE i."id" = ?1 AND i."tenantId" = ?2 AND i."canceledAt" = ?3)`;
-
 /** もとの週（from から to まで）に始まる、イベント（中止したものも）と休業と、取り消していない予約の件数 */
 async function source(db: D1Database, tenantId: string, from: Date, to: Date) {
   const week = [tenantId, from.toISOString(), to.toISOString()];
@@ -205,11 +192,7 @@ export const weekCopyStore = (db: D1Database) => ({
       closeRun(db, "week", tenantId, id, now),
       // 消す前に、件数を残す
       recordIfChanged(db, "week.cancel_copy", actor, id, now, { detail: id, detailSql: CANCELED_COUNTS }),
-      db
-        .prepare(
-          `DELETE FROM "event" AS e WHERE e."importId" = ?1 AND +e."tenantId" = ?2 AND ${JUST_CANCELED} AND ${untouched("?3")}`,
-        )
-        .bind(...run),
+      deleteEvents(db, tenantId, id, now),
       db
         .prepare(
           `DELETE FROM "courtUse" WHERE ${closuresOf("?1")} AND "importId" = ?1 AND +"tenantId" = ?2 AND ${JUST_CANCELED}`,

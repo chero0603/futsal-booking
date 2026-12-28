@@ -209,8 +209,7 @@ for (const { who, side, table, ids, emails, setUp, saved } of [
     assert.deepEqual(answer(await keeps(app, () => finish(opened.opener, key.register(opened.options)))), REFUSED);
 
     assert.deepEqual([opened.to, opened.opener], [emails[0], ids[0]]);
-    // 断られたら、画面のスクリプトが、この URL を開く
-    assert.equal(reopens(await tab.get(`/${side}/passkey?switched=1`)), `/${side}/passkey`);
+    // 断られたら、画面のスクリプトが、登録の画面を開き直す
     const shown = await tab.get(`/${side}/passkey`);
     assert.deepEqual([shown.status, screen(shown).notices], [200, [noticeFor(emails[1])]]);
     assert.deepEqual([whose(shown.text), openerOf(shown.text)], [emails[1], ids[1]]);
@@ -245,7 +244,7 @@ test("スタッフのパスキーの登録: 見せ直す画面で、本人の確
   const { app, tab } = await switched(t, async () => null);
   const path = "/staff/passkey";
   t.mock.timers.tick(11 * MINUTE);
-  assert.equal(reopens(await tab.get(`${path}?switched=1`)), path);
+  assert.deepEqual(answer(await registration(tab, "staff").start("s1")), REFUSED);
   const { location } = await tab.get(path);
   assert.equal(location, `/staff/login?next=${path}`);
   assert.equal(screen(await tab.get(location ?? "")).values["email"], TANAKA);
@@ -262,11 +261,10 @@ test("サービス管理者のパスキーの登録: 見せ直すときに、い
   const { app, tab } = await switchedAdmin(t, async () => null);
   addAdminPasskey(app, "a2");
   const login = "/admin/login";
-  /** 断られたときに、画面のスクリプトが開く URL から、転送をたどる */
+  /** 断られたときに、画面のスクリプトが、登録の画面を開き直した先 */
   const refused = async (tab: Tab) => {
-    const passkey = (await tab.get("/admin/passkey?switched=1")).location;
-    assert.equal(passkey, "/admin/passkey");
-    return (await tab.get(passkey)).location;
+    await registration(tab, "admin").start("a1");
+    return (await tab.get("/admin/passkey")).location;
   };
   assert.equal(await refused(tab), login);
   assert.deepEqual(screen(await tab.get(login)).notices, [noticeFor(BABA)]);
@@ -347,6 +345,7 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "import/bookings",
       "import/closures",
       "import/customers",
+      "import/events",
       "import/runs/:runId",
       "stats/:kind{courts|events|cancels|away}/:from/:to",
     ]),
