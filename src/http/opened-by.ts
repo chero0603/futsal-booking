@@ -97,6 +97,19 @@ export async function readerMark(c: C) {
 }
 
 /**
+ * アプリに渡す、いまの画面を使っている人の印（空白区切り。だれも本人を確かめていなければ、空）。アプリは、前の画面のはじめの印が無ければ、
+ * 人が替わったとみなして、前の人の画面を残さない（app/src/stale.ts の isSame）。readerMark と違い、会員には、2 つめに、アドレスの印も
+ * 渡す。登録なしで使っていた人が会員になっても、同じ人だと分かるように（会員登録のたびに、画面を捨てて開き直さない）。LINE・Google での登録の途中は、アプリには
+ * 無いので、見分けない
+ */
+export async function appMarks(c: C) {
+  const s = await getSession(c);
+  const email = s ? s.user.email : await guestEmail(c);
+  const people = [...(s ? [`member:${s.user.id}`] : []), ...(email ? [`guest:${email}`] : [])];
+  return (await Promise.all(people.map(c.var.cookies.signOf))).join(" ");
+}
+
+/**
  * 見せ直す画面のパスと、そのとき使っていた人の印を、開くまで覚えておく Cookie。URL に印を付けると、読み込み直し・「戻る」・アプリの開き
  * 直しで、同じ知らせがもう一度出るため。本人の確認（requireFresh）を挟んでも残るように、それと同じ長さだけ置く。開かないままログアウト
  * して、次にログインした人には、知らせを出さないように、人の印も比べる

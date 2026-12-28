@@ -219,7 +219,8 @@ await step("開いた画面と、フォームを送ったことを、アプリ�
   const startedAt = await page.evaluate(() => performance.timing.requestStart);
   assert.deepEqual(told, [
     { type: "sent", isLeaving: false },
-    { type: "opened", url: `${B}/help/recovery`, startedAt },
+    // だれも本人を確かめていないので、使っている人の印は空
+    { type: "opened", url: `${B}/help/recovery`, startedAt, who: "" },
   ]);
 });
 
