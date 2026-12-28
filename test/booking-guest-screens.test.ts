@@ -198,6 +198,30 @@ test("ログアウトすると、ログイン中に登録なしで確かめた�
   assert.deepEqual(pendingRows(app), []);
 });
 
+test("登録なしで確かめた人の状態を消せなくても、ログアウトは終わり、その人の画面には戻らない。消せなかったことは、中身を入れずに記録する（共用の端末）", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const { app, tab, path } = await identifiedAgain(t);
+  app.hook.before = (sql, batch = []) => {
+    if (
+      batch.concat(sql).some((text) => text.startsWith('DELETE FROM "verification" WHERE "identifier" = ? RETURNING'))
+    )
+      throw new Error("D1 の障害");
+  };
+  assert.equal((await tab.post("/logout")).location, "/");
+  app.hook.before = () => {};
+  assert.deepEqual(
+    [tab.cookies.has("signup"), [...tab.cookies.keys()].filter((name) => name.endsWith("session_token"))],
+    [false, []],
+  );
+  assert.equal((await tab.get("/reservations")).location, "/login?next=%2Freservations");
+  assert.equal((await tab.get(path)).location, loginTo(path));
+  assert.equal(pendingRows(app).length, 1, "途中の情報は残っている");
+  const [record, ...others] = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.match(record ?? "", /"event":"signup\.leave_failed"/);
+  assert.doesNotMatch(record ?? "", /D1 の障害/);
+  assert.deepEqual(others, []);
+});
+
 test("退会しても、ログイン中に登録なしで確かめた人の画面には戻らず、確かめたアドレスも残らない（共用の端末）", async (t) => {
   const { app, tab, path } = await identifiedAgain(t);
   assert.equal((await pressLeave(tab)).location, "/login?done=deleted");

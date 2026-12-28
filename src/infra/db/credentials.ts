@@ -34,12 +34,19 @@ export const accountStore = (db: D1Database) => ({
 
   /**
    * 提供元 provider のものを、いくつあってもすべて外し、本人への知らせ（mail）を送信待ちに入れる。1 つのトランザクションなので、失敗すれば、
-   * 1 つも外れない。もう無ければ（続けて 2 回押したとき）、何もせずに false
+   * 1 つも外れない。もう無いか（続けて 2 回押したとき）、others（src/domain/member.ts の othersToKeep）のどれも登録が残っていなければ
+   * （ほかの提供元の解除が、読んだ後に済んだとき）、何もせずに false
    */
-  unlink: async (userId: string, provider: string, mail: Mail | null, now: Date) =>
+  unlink: async (userId: string, provider: string, others: string[] | null, mail: Mail | null, now: Date) =>
     changes(
       await db.batch([
-        db.prepare('DELETE FROM "account" WHERE "userId" = ? AND "providerId" = ?').bind(userId, provider),
+        db
+          .prepare(
+            `DELETE FROM "account" WHERE "userId" = ?1 AND "providerId" = ?2 AND (?3 IS NULL OR EXISTS (
+               SELECT 1 FROM "account" AS "other"
+               WHERE "other"."userId" = ?1 AND "other"."providerId" IN (SELECT "value" FROM json_each(?3))))`,
+          )
+          .bind(userId, provider, others && JSON.stringify(others)),
         ...(mail ? [enqueueIfChanged(db, mail, now)] : []),
       ]),
     ),

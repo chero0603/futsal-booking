@@ -26,26 +26,26 @@
 | `GET` `/admin/login` | `?next`（`/admin` の下のパスだけ） | パスキーでのログインと、登録のためのメールアドレスの入力画面。ログイン中なら本人確認の画面。人が替わったことの知らせには、ログイン中の人のアドレス | なし | なし | なし |
 | `POST` `/admin/login` | メールアドレス、Turnstile のトークン | `/admin/login/code` へ（管理者でないアドレスでも同じ） | 認証コード（登録の期限内で、パスキーが無い人だけ） | `code.send_failed`（画面には出さない） | `admin_otp_email`（暗号化） |
 | `GET` `/admin/login/code` | `?sent`（`recent` なら、続け方の案内） | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
-| `POST` `/admin/login/resend` | なし | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
-| `POST` `/admin/login/verify` | コード | `/admin/passkey` へ。誤りはコードの入力画面（管理者でないアドレスでも同じ応答） | なし | なし | 管理者のセッション（パスキーの登録にだけ使える。10 分）。`admin_otp_email` を消す |
-| `GET` `/admin/passkey` | `?switched`（`/passkeys/add` と同じ） | パスキーの登録の画面（自分の番号とアドレス）。登録済みなら `/admin/login` へ | なし | なし | なし |
-| `GET` `POST` `/admin/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答。登録はメールのコードで確かめた本人だけ（ほかは 401。開いた人が違うか、番号が無ければ 409）で、パスキーが無いときだけ（あれば 403）。ログインは有効な管理者のパスキーだけ（ほかは 401） | なし | 操作の記録（パスキーの登録・ログイン。5xx は共通の診断ログ） | チャレンジの Cookie、管理者のセッション（前のものは消す） |
+| `GET` `POST` `/admin/login/resend` | なし | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
+| `GET` `POST` `/admin/login/verify` | コード | `/admin/passkey` へ。誤りはコードの入力画面（管理者でないアドレスでも同じ応答） | なし | なし | 管理者のセッション（パスキーの登録にだけ使える。10 分）。`admin_otp_email` を消す |
+| `GET` `/admin/passkey` | なし | パスキーの登録の画面（自分の番号とアドレス）。登録済みなら `/admin/login` へ | なし | なし | なし |
+| `GET` `POST` `/admin/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答（ログインの本文は、会員と同じで `{"ok":true}` だけ）。登録はメールのコードで確かめた本人だけ（ほかは 401。開いた人が違うか、番号が無ければ 409）で、パスキーが無いときだけ（あれば 403）。ログインは有効な管理者のパスキーだけ（ほかは 401） | なし | 操作の記録（パスキーの登録・ログイン。5xx は共通の診断ログ） | チャレンジの Cookie、管理者のセッション（前のものは消す） |
 | `POST` `/admin/logout` | なし | `/admin/login` へ | なし | 操作の記録（ログアウト） | 管理者のセッションを消す |
 | `GET` `/admin` | なし | 管理画面の入口（自分のアドレス） | なし | なし | なし |
 | `GET` `/admin/admins` | `?done`（決まったコードだけを文に引く） | 管理者の一覧（メールアドレス・状態・ID）。本人確認つき | なし | なし | なし |
-| `POST` `/admin/admins/invite` | メールアドレス | `/admin/admins` へ | 招待（リンクなし） | 通知の失敗は共通のイベント | なし |
+| `GET` `POST` `/admin/admins/invite` | メールアドレス | `/admin/admins` へ | 招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/admins/:id/:operation{cancel\|disable\|reset-passkey}` | 対象の ID | `/admin/admins` へ | なし | なし | なし |
 | `GET` `/admin/tenants` | なし | 施設の一覧（名前・状態・ストアの審査用か）と作成の画面。本人確認つき | なし | なし | なし |
 | `POST` `/admin/tenants` | 施設名、ストアの審査用の施設にするか | `/admin/tenants/:id` へ | なし | なし | なし |
 | `GET` `/admin/tenants/:id` | `?done`（決まったコードだけを文に引く） | 施設の状態、ストアの審査用か、スタッフ（メールアドレス・役割）、招待（メールアドレス・役割・状態・期限。スタッフが送った招待も含む）。本人確認つき | なし | なし | なし |
-| `POST` `/admin/tenants/:id/invite` | メールアドレス | `/admin/tenants/:id` へ（停止中と所属済みは断る） | 代表者への招待（リンクなし） | 通知の失敗は共通のイベント | なし |
+| `GET` `POST` `/admin/tenants/:id/invite` | メールアドレス | `/admin/tenants/:id` へ（停止中と所属済みは断る） | 代表者への招待（リンクなし） | 通知の失敗は共通のイベント | なし |
 | `POST` `/admin/tenants/:id/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/admin/tenants/:id` へ | なし | なし | なし |
 | `POST` `/admin/tenants/:id/:operation{disable\|enable}` | なし | `/admin/tenants/:id` へ | なし | なし | なし |
 | `GET` `/admin/members` | なし | 会員の検索の画面。本人確認つき | なし | なし | なし |
 | `POST` `/admin/members` | 探す値（メールアドレス・携帯電話番号・会員の ID。完全一致だけ。URL に載せず、画面にも戻さない） | 会員の一覧（ユーザーネーム・お名前・伏せた連絡先・ID）。本人確認つき | なし | なし | なし |
 | `GET` `/admin/members/:id` | `?done`（決まったコードだけを文に引く） | 会員のユーザーネーム・お名前・伏せた連絡先・登録日時と、書き換え・解除のフォーム。本人確認つき | なし | なし | なし |
-| `POST` `/admin/members/:id/email` | 新しいメールアドレス、理由 | `/admin/members/:id` へ（ほかの会員のアドレスは断る） | 前（確認済みのとき）と新しいアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | 会員のセッションをすべて消す |
-| `POST` `/admin/members/:id/phone/remove` | 理由 | `/admin/members/:id` へ | 確認済みのアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | なし |
-| `POST` `/admin/members/:id/suspend` | 理由 | `/admin/members/:id` へ（すでに停止中なら何もしない） | 確認済みのアドレスへの通知（理由・リンクなし） | 通知の失敗は共通のイベント | 会員のセッションをすべて消す |
-| `POST` `/admin/members/:id/resume` | 理由 | `/admin/members/:id` へ（停止中でなければ何もしない） | 確認済みのアドレスへの通知（理由・リンクなし） | 通知の失敗は共通のイベント | なし |
+| `GET` `POST` `/admin/members/:id/email` | 新しいメールアドレス、理由 | `/admin/members/:id` へ（ほかの会員のアドレスは断る） | 前（確認済みのとき）と新しいアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | 会員のセッションをすべて消す |
+| `GET` `POST` `/admin/members/:id/phone/remove` | 理由 | `/admin/members/:id` へ | 確認済みのアドレスへの通知（リンクなし） | 通知の失敗は共通のイベント | なし |
+| `GET` `POST` `/admin/members/:id/suspend` | 理由 | `/admin/members/:id` へ（すでに停止中なら何もしない） | 確認済みのアドレスへの通知（理由・リンクなし） | 通知の失敗は共通のイベント | 会員のセッションをすべて消す |
+| `GET` `POST` `/admin/members/:id/resume` | 理由 | `/admin/members/:id` へ（停止中でなければ何もしない） | 確認済みのアドレスへの通知（理由・リンクなし） | 通知の失敗は共通のイベント | なし |
 | `GET` `/admin/log` | `?page`、`?role`（操作した人の種類。決まった値だけ）、`?user`（操作した人か対象の ID。完全一致） | すべての施設の操作の記録と、会員・スタッフ・管理者のログインなどの記録（操作・日時・操作した人（種類と、管理者・スタッフはメールアドレス、会員は ID）・端末の種類・対象の ID・理由・台帳の操作の内容（コートと日時、直したときは前と後のコート・日時・種類・金額）） | なし | なし | なし |

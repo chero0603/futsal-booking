@@ -3,7 +3,16 @@ import { html } from "hono/html";
 import { CUSTOMER_EMAIL, CUSTOMER_NAME, CUSTOMER_PHONE } from "../../http/fields.ts";
 import { type EventDetails, eventDetails } from "../../http/views/event.ts";
 import {
-  areaField,
+  aboutField,
+  capacityField,
+  type ContentChoices,
+  deadlineField,
+  minimumField,
+  nameField,
+  showField,
+  signFields,
+} from "../../http/views/event-fields.ts";
+import {
   checkField,
   type Choice,
   choiceField,
@@ -17,14 +26,9 @@ import {
   valueOf,
 } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
-import { type Sign, signIcon } from "../../http/views/signs.ts";
 import { cautionBand, feeForm, visitForm, type Visits } from "../../http/views/visit.ts";
 
-/** 名前と説明の長さの上限 */
-export const MAX_NAME = 30;
-export const MAX_ABOUT = 1000;
-/** 定員の上限（桁の打ち間違いを止める） */
-export const MAX_COUNT = 999;
+export { MAX_NAME } from "../../http/views/event-fields.ts";
 /** お客さんをさがす欄に入れられる長さ */
 export const MAX_TEXT = 60;
 
@@ -58,57 +62,15 @@ ${groupField({
   content: html`<div class="choices">${v.courts.map(({ id, name }) => checkField({ id, label: name, checked: Boolean(v.values[id]) }))}</div>`,
 })}`;
 
-/** 作るときも、直すときも選べるもの（forms.ts の CHOICES） */
-type ContentChoices = { levels: (Sign & { value: string })[]; marks: Sign[]; deadlines: Choice[] };
-
-/** レベルか印の札 1 つ。押して選ぶ */
-const signPick = (
-  type: "radio" | "checkbox",
-  v: { id: string; name: string; value: string; checked: boolean; sign: Sign },
-) =>
-  html`<label><input type="${type}" id="${v.id}" name="${v.name}" value="${v.value}"${v.checked ? html` checked` : ""}>${signIcon(v.sign.id)}${v.sign.label}</label>`;
-/** レベル（1 つ）と、印（いくつでも） */
-const signFields = ({ values, errors, levels, marks }: Filled & ContentChoices) => html`
-${groupField({
-  id: "level",
-  label: "レベル",
-  errors,
-  content: html`<div class="sign-picks">${levels.map((sign) =>
-    signPick("radio", {
-      id: `level-${sign.id}`,
-      name: "level",
-      value: sign.value,
-      checked: values["level"] === sign.value,
-      sign,
-    }),
-  )}</div>`,
-})}
-${groupField({
-  id: "marks",
-  label: "印",
-  hint: "あてはまるものを、いくつでも選べます。お客さんの一覧に、アイコンと一緒に出ます。",
-  content: html`<div class="sign-picks">${marks.map((sign) =>
-    signPick("checkbox", { id: sign.id, name: sign.id, value: "1", checked: Boolean(values[sign.id]), sign }),
-  )}</div>`,
-})}`;
 const nameFields = (v: Filled & ContentChoices) => html`
-${lineField({ ...valueOf(v, "name"), label: "名前", required: true, hint: `${MAX_NAME}文字まで。` })}
+${nameField(v)}
 ${signFields(v)}
-${areaField({ ...valueOf(v, "about"), label: "説明", hint: `対象や持ち物など。お客さんに見えます。${MAX_ABOUT}文字まで。` })}`;
-
-/** 人数かチームの数を入れる欄 */
-const COUNT = { inputmode: "numeric", maxlength: String(MAX_COUNT).length } as const;
+${aboutField(v)}`;
 const limitFields = (v: Filled & ContentChoices) => html`
-${lineField({ ...valueOf(v, "capacity"), ...COUNT, label: "定員", hint: "大会は、チームの数です。", required: true })}
-${lineField({
-  ...valueOf(v, "minimum"),
-  ...COUNT,
-  label: "最少の開催人数",
-  hint: "この人数に届くと「開催決定」と出し、後で減っても変えません。足りない回は、開始の 3 日前から「今日」の画面で知らせます（中止するかは、スタッフが決めます）。空なら、はじめから「開催決定」と出します。",
-})}
-${choiceField({ ...valueOf(v, "closeHours"), label: "申し込みの締め切り", choices: v.deadlines })}
-${checkField({ id: "showName", label: "スケジュール表とイベントの一覧に出す", checked: Boolean(v.values["showName"]) })}
-<p class="hint">外すと、表では「予約済み」になり、一覧にも出ません。リンクを知っている人だけが開けます。</p>`;
+${capacityField(v)}
+${minimumField(v)}
+${deadlineField(v)}
+${showField(v)}`;
 
 /**
  * 新しいイベントの欄。複製するときは、もとのイベント（from）も送る。again は、複製するイベントを選び直す画面（はじめから作るなら null）。

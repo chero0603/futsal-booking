@@ -118,21 +118,20 @@ export async function readIntent(c: C): Promise<Intent | null> {
   return intent && intent.exp >= Date.now() && RETURN_PATHS.some((r) => r.test(intent.ret)) ? intent : null;
 }
 
-/** 続きの操作を、いまから 10 分のあいだ続けられるように覚える。maxAge は、Cookie を残す時間（秒） */
-const saveIntent = (c: C, intent: Omit<Intent, "exp">, maxAge: number) =>
+/**
+ * 続きの操作を、いまから 10 分のあいだ続けられるように覚える。続けられる時間は、中の exp で決まる。Cookie は、ログインが続くあいだ残す。本人を
+ * 確かめた後に通信が切れて、次に開くのが何日後でも、確かめる前のログインを終わらせられるように（endPrevious）
+ */
+const saveIntent = (c: C, intent: Omit<Intent, "exp">) =>
   c.var.cookies.set(
     c,
     INTENT_COOKIE,
     JSON.stringify({ ...intent, exp: Date.now() + FRESH_AGE_SEC * 1000 }),
-    cookieOptions(c.env.config, maxAge),
+    cookieOptions(c.env.config, LOGIN_AGE_SEC),
   );
 
-/**
- * コードが通り、いまのログイン（s）が新しいものに替わるとき、続きの操作を覚え直す。通信が切れて、次に開くのが何日後でも、いまの
- * ログインを終わらせられるように（endPrevious）、Cookie はログインが続くあいだ残す
- */
-export const keepIntent = (c: C, intent: Intent, s: Session) =>
-  saveIntent(c, { ...intent, sid: s.session.id }, LOGIN_AGE_SEC);
+/** コードが通り、いまのログイン（s）が新しいものに替わるとき、続きの操作を覚え直す */
+export const keepIntent = (c: C, intent: Intent, s: Session) => saveIntent(c, { ...intent, sid: s.session.id });
 
 /**
  * 本人確認で新しいログインに替わっていたら、前のログインを終わらせる（端末の一覧に、同じ端末を 2 つ並べない。通知を受け取る設定は
@@ -154,7 +153,7 @@ export async function requireFresh(c: C, ret: string, purpose: string): Promise<
   const s = await getSession(c);
   if (!s) return toLogin(c);
   if (isFresh(s.session.createdAt)) return s;
-  await saveIntent(c, { ret, purpose, uid: s.user.id, sid: s.session.id }, FRESH_AGE_SEC);
+  await saveIntent(c, { ret, purpose, uid: s.user.id, sid: s.session.id });
   return c.redirect("/reauth");
 }
 

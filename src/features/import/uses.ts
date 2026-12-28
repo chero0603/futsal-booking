@@ -1,5 +1,5 @@
-// 予約と休業の表で、同じところ（docs/booking-staff.md「取り込み」）: 日時とコートの読み方、重なる相手の文、行の分け方、直す欄。違うところは
-// bookings.ts・closures.ts
+// 予約・休業・イベントの表で、同じところ（docs/booking-staff.md「取り込み」）: 日時とコートの読み方、重なる相手の文、行の分け方、直す欄。違うところは
+// bookings.ts・closures.ts・events.ts
 import { clock, DAY_END, offered } from "../../domain/court-rate.ts";
 import { clashFinder, isOver, readSpan, type Refusal, type Span } from "../../domain/import.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
@@ -70,8 +70,8 @@ export type Found<O> = { own: O[]; taken: Taken[] };
 /** もう入っている行は、own が付く（この回で入ったばかりの行には、付かない） */
 type Placed<R, E, O> = Checked<R, E> & { own?: O };
 type Sorted<R, E, O> = Record<"entered" | "known" | "over" | "bad" | "fresh", Placed<R, E, O>[]> & {
-  /** この回でもう入っていて、いま送られた内容と違う行と、入っているものの ID と日付 */
-  different: { n: string; id: string; date: string }[];
+  /** この回でもう入っていて、いま送られた内容と違う行と、入っているもの */
+  different: { n: string; own: O }[];
   /** 前の回でもう入っていて、内容の違う行の数 */
   changed: number;
 };
@@ -162,7 +162,7 @@ export function sortUses<R extends UseRow, E extends Entry, O extends Own>(
       // もう終わった行は、確かめていないので、比べない
       const isChanged = !v.isOver && !(v.use && isSame(v.use, mine));
       sorted[isEntered ? "entered" : "known"].push({ ...v, own: first });
-      if (isChanged && isEntered) sorted.different.push({ n, id: first.id, date: dateOf(first.startAt) });
+      if (isChanged && isEntered) sorted.different.push({ n, own: first });
       if (isChanged && !isEntered) sorted.changed += 1;
     } else if (v.isOver) sorted.over.push(v);
     else if (!v.use) sorted.bad.push(v);
@@ -227,7 +227,13 @@ const timesOf = ({ row, span }: Checked<UseRow, unknown>): Record<string, string
   return { date: slashed(span.date), start, end };
 };
 /** 直す欄。choices があれば選ぶ欄で、written は、表に書いてあった名前の項目。isLong は、改行のある文 */
-export type Column = { id: string; label: string; written?: "court" | "kind"; choices?: Choice[]; isLong?: boolean };
+export type Column = {
+  id: string;
+  label: string;
+  written?: "court" | "kind" | "type" | "deadline";
+  choices?: Choice[];
+  isLong?: boolean;
+};
 export const TIME_COLUMNS: Column[] = [
   { id: "date", label: "日付" },
   { id: "start", label: "始まり" },
@@ -266,7 +272,7 @@ const overLine = ({ row, span }: Checked<UseRow, unknown>, name: string) =>
 
 type Count = Part["counts"][number];
 /**
- * 画面に出す 1 回分のうち、予約と休業で同じところ。done は、取り込んだ後か（後なら、入った行を数えて並べる）。nameOf は、行のお客さんの
+ * 画面に出す 1 回分のうち、予約・休業・イベントで同じところ。done は、取り込んだ後か（後なら、入った行を数えて並べる）。nameOf は、行のお客さんの
  * 名前、lineOf は、入る（入った）行の一覧の文、more は、そのうちの数の内訳
  */
 export function partOf<R extends UseRow, E extends Entry, O extends Own>(

@@ -25,7 +25,7 @@ import {
   revokeAction,
   revokeFailure,
 } from "../../http/line-permission.ts";
-import { isOtherMember, isRefused, reopen, switchedNotice } from "../../http/opened-by.ts";
+import { isOtherMember, reopen, switchedNotice } from "../../http/opened-by.ts";
 import { cancelOf, type Own } from "../../http/own-booking.ts";
 import { render } from "../../http/render.ts";
 import { requireFresh } from "../../http/session.ts";
@@ -67,9 +67,8 @@ async function leavePage(
 async function farewell(c: C, leftLine: boolean) {
   const { config } = c.env;
   clearCookie(c, deviceCookieName(config));
-  // ログイン中に、この端末で登録なしでアドレスを確かめた人がいても、その人の画面に戻らず、アドレスも残さない（共用の端末）。退会は済んでいるので、
-  // 消せなくても止めない（残った情報は 1 時間で切れ、毎日の掃除が消す）
-  await leaveSignUp(c).catch(() => c.var.emit({ event: "signup.leave_failed" }));
+  // ログイン中に、この端末で登録なしでアドレスを確かめた人がいても、その人の画面に戻らず、アドレスも残さない（共用の端末）
+  await leaveSignUp(c);
   clearCookie(c, signUpCookieName(config));
   forgetRevoked(c);
   const { headers } = await c.get("auth").api.signOut({ headers: c.req.raw.headers, asResponse: true });
@@ -77,7 +76,6 @@ async function farewell(c: C, leftLine: boolean) {
 }
 
 account.get(LEAVE, async (c) => {
-  if (isRefused(c)) return reopen(c, LEAVE);
   const s = await requireFresh(c, returnTo(c, LEAVE), "退会");
   if (s instanceof Response) return s;
   const now = new Date();

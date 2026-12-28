@@ -25,6 +25,8 @@ import {
 import type { Emit } from "../domain/log.ts";
 import { seal, unseal } from "../domain/seal.ts";
 import { cookieOptions, FRESH_AGE_SEC } from "../domain/session.ts";
+import { memberPerson } from "../domain/switched.ts";
+import { leaveSwitched } from "./auth-common.ts";
 
 /** LINE の画面にいる間の情報の Cookie。ログインや追加の途中のもの（oauth_state）と分けて、取り違えない */
 const STATE = { cookieName: "line_revoke" };
@@ -118,10 +120,13 @@ async function comeBack(
   /** わけを付けて戻す。違う LINE でやり直すとき（isChoosing）は、その途中でやめても、次も LINE を選び直せるように引き継ぐ */
   const backWith = (line: RevokeFailure, isChoosing = choose) =>
     ctx.redirect(`${callbackURL}?line=${line}${isChoosing ? "&choose=1" : ""}`);
-  // LINE の画面にいる間に、同じブラウザで会員が替わっていたら、何も送らずに、いまの会員の画面を見せ直す
-  if ((await getSessionFromCtx(ctx))?.user.id !== member) {
+  // LINE の画面にいる間に、同じブラウザで会員が替わっていたら、何も送らずに、いまの会員の画面を見せ直す。ログアウトしていれば、わけを出す
+  // 相手がいないので、画面を開くだけ
+  const current = (await getSessionFromCtx(ctx))?.user.id;
+  if (current !== member) {
     forget();
-    throw ctx.redirect(`${callbackURL}?switched=1`);
+    if (current) await leaveSwitched(ctx, { config, secrets }, memberPerson(current), callbackURL);
+    throw ctx.redirect(callbackURL);
   }
   if (!code) throw backWith("cancelled");
   let done: Awaited<ReturnType<typeof revoke>>;

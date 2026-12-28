@@ -15,9 +15,9 @@ const HALF_HOUR = 30 * 60;
 /** いまの場所と、お住まいの地域と、そのどちらとも違う「前にさがした場所」が残る数 */
 const KEPT = 3;
 
-/** 選んだもの。中身を使えるかは、読む側で確かめる */
+/** 選んだもの。中身を使えるかは、読む側で確かめる。Cookie は利用者が書き換えられるので、置く数（KEPT）より後は読まない */
 export const chosenPlace = async (c: C) => ({
-  areas: (getCookie(c, AREA) ?? "").split("."),
+  areas: (getCookie(c, AREA) ?? "").split(".", KEPT),
   here: (await c.var.cookies.get(c, HERE)) ?? "",
 });
 

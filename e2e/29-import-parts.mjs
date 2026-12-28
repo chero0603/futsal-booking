@@ -1,8 +1,8 @@
-// e2e の項目: 名簿の取り込みで、画面のスクリプト（src/client/import.client.js）が表を分けて送るとき。分けた行だけでは読み方が決まらない表と、
-// 多すぎて断られたとき。1 回分の読み方は test/import-screens.test.ts。scripts/e2e.mjs が順に読む
+// e2e の項目: 名簿の取り込みで、画面のスクリプト（src/client/import.client.js）が表を分けて送るとき。分けた行だけでは読み方が決まらない表、空の行、
+// 多すぎて断られたとき、ファイルの文字コード。1 回分の読み方は test/import-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { heading, press } from "./facility.mjs";
+import { heading, press, textOf } from "./facility.mjs";
 import { step } from "./helpers.mjs";
 import {
   clear,
@@ -13,7 +13,9 @@ import {
   LOST,
   names,
   openImport,
+  PATH,
   rowOf,
+  runCount,
   saved,
   START,
   tableOf,
@@ -63,6 +65,54 @@ await step("引用符だけの行が、表の途中に 100 行を超えて続い
   assert.deepEqual(await sums(), { total: 3, fresh: 2, restored: 2, known: 0, bad: 1 });
   assert.match((await errors())[0], /^125 行目：/);
 });
+
+await step(
+  "空の行が 100 行を超えて続く表で列を選び忘れても、列の誤りだけが出る。選び直せば、人のいる行だけを、行の番号のとおりに取り込める",
+  async () => {
+    clear();
+    const unknown = HEADINGS.replace("お名前", "代表者名");
+    const blank = (count) => "\t\t\t\n".repeat(count);
+    /** 列を選ばずに進んで、誤りを確かめてから、選び直して進む。確かめる画面までに送ったものを返す */
+    const forget = async (text) => {
+      await paste(text);
+      await page.selectOption("#skip", "1");
+      await press(page, "次へ");
+      await page.locator("[data-error-summary]").waitFor();
+      await heading(page, COLUMNS);
+      assert.deepEqual(await errors(), [
+        "名前の列を選んでください。",
+        "電話番号かメールアドレスの、どちらかの列を選んでください。",
+      ]);
+      await choose();
+      doing();
+      await press(page, "次へ");
+      await heading(page, CONFIRM);
+      return doing();
+    };
+    // 人の後に続くときは、空の行だけの 100 行は送らない
+    const people = Array.from({ length: 100 }, (_, i) => rowOf(i + 2)).join("");
+    assert.deepEqual(await forget(`${unknown}${people}${blank(220)}${rowOf(322)}`), ["check", "check"]);
+    assert.deepEqual(await sums(), { total: 101, fresh: 101, restored: 101, known: 0, bad: 0 });
+    // 見出しの後に続くときは、人のいる行から始める。連絡先の無い人の、行の番号も合う
+    assert.deepEqual(await forget(`${unknown}${blank(620)}${LOST}`), ["check"]);
+    assert.deepEqual(await sums(), { total: 1, fresh: 0, restored: 0, known: 0, bad: 1 });
+    assert.match((await errors())[0], /^622 行目：/);
+
+    // 500 行の後に続くときも、人のいる行から続ける。0 人の確認の画面は、はさまない
+    await forget(`${unknown}${rowOf(2)}${rowOf(3)}${blank(620)}${rowOf(624)}${LOST}`);
+    await run();
+    await heading(page, DONE);
+    await press(page, "続きを確かめる");
+    await heading(page, CONFIRM);
+    assert.deepEqual(await sums(), { total: 2, fresh: 1, restored: 1, known: 0, bad: 1 });
+    assert.match((await errors())[0], /^625 行目：/);
+    await run();
+    await heading(page, DONE);
+    assert.equal(await page.locator("[data-next]").isVisible(), false);
+    assert.deepEqual(names(), ["名簿 2", "名簿 3", "名簿 624"]);
+    assert.equal(runCount(), 2);
+  },
+);
 
 const TOO_LONG = "表の文字が多すぎます。長い文の入った列（備考など）を除いて、貼り付け直してください。";
 
@@ -145,5 +195,57 @@ await step("本文が大きすぎて、読まずに断られたときも、接�
   assert.deepEqual(await errors(), [TOO_LONG]);
   assert.deepEqual(saved(), []);
 });
+
+const TEXT = "氏名,携帯電話,メールアドレス,有効期限\r\n髙橋 花子,9012345678,,2027年3月31日\r\n";
+const utf16 = Buffer.from(`\uFEFF${TEXT}`, "utf16le");
+// Shift_JIS（Windows の日本語。髙は fb fc）
+const SJIS = Buffer.from(
+  "8e8196bc2c8c6791d1936498622c8381815b838b83418368838c83582c974c8cf88afa8cc00d0afbfc8bb42089d48e712c393031323334353637382c2c3230323794" +
+    "4e338c8e333193fa0d0a",
+  "hex",
+);
+
+await step(
+  "UTF-8・Shift_JIS・UTF-16 の CSV が、文字化けせずに読める。読めないファイルは、貼り付けてもらう",
+  async () => {
+    const files = {
+      "utf8.csv": Buffer.from(TEXT),
+      "bom.csv": Buffer.from(`\uFEFF${TEXT}`),
+      "sjis.csv": SJIS,
+      "utf16.csv": utf16,
+    };
+    for (const [name, buffer] of Object.entries(files)) {
+      clear();
+      await page.goto(PATH);
+      await page.setInputFiles("#file", { name, mimeType: "text/csv", buffer });
+      await page.waitForFunction(() => document.getElementById("text").value);
+      await press(page, "次へ");
+      await heading(page, COLUMNS);
+      await press(page, "次へ");
+      await heading(page, CONFIRM);
+      assert.equal(
+        (await page.locator("[data-people] li").textContent()).trim(),
+        "髙橋 花子　09012345678　メンバー（2027年3月31日まで）",
+        name,
+      );
+    }
+    await page.goto(PATH);
+    const error = page.locator("#file-error");
+    assert.equal(await error.isVisible(), false);
+    await page.setInputFiles("#file", { name: "meibo.csv", mimeType: "text/csv", buffer: files["utf8.csv"] });
+    await page.waitForFunction(() => document.getElementById("text").value);
+    // 同じ名前のファイルを直して選び直しても読み直せるように、選ぶ前に空にする
+    await Promise.all([page.waitForEvent("filechooser"), page.click("#file")]);
+    assert.equal(await page.inputValue("#file"), "");
+    const buffer = Buffer.from("504b0304140006000800", "hex");
+    await page.setInputFiles("#file", { name: "meibo.xlsx", mimeType: "application/octet-stream", buffer });
+    await error.waitFor();
+    assert.equal(
+      await textOf(error),
+      "このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。",
+    );
+    assert.equal(await page.inputValue("#text"), "", "前のファイルの中身は、残さない");
+  },
+);
 
 await browser.close();

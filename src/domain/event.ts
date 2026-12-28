@@ -57,14 +57,20 @@ export type EventContent = EventSigns & {
   showName: boolean;
 };
 
-/** これから入れる日時（時刻は、0 時からの分）と、毎週くり返す回数の誤り（欄と文） */
-export function timeError(v: { date: string; start: number; end: number; weeks: number }, now: Date) {
+/** これから入れる日時（時刻は、0 時からの分）の誤り（欄と文） */
+export function dayError(v: { date: string; start: number; end: number }, now: Date) {
   const today = dateOf(now);
   if (v.date < today || v.date > addDays(today, LEDGER_DAYS))
     return { field: "date", message: "日付は、今日から 1 年先までのあいだで入力してください。" };
   if (v.end <= v.start) return { field: "end", message: "おわりは、はじまりより後にしてください。" };
   if (timeOf(v.date, v.start) < now)
     return { field: "start", message: "過ぎた時刻です。これからの時刻を選んでください。" };
+  return null;
+}
+/** これから入れる日時（dayError）と、毎週くり返す回数の誤り */
+export function timeError(v: Parameters<typeof dayError>[0] & { weeks: number }, now: Date) {
+  const error = dayError(v, now);
+  if (error) return error;
   const { length } = weeksFrom(v.date, now);
   if (v.weeks > length)
     return { field: "weeks", message: `台帳に入れられるのは 1 年先までなので、${length} 回までにしてください。` };

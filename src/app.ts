@@ -3,6 +3,7 @@
 import type { Logger } from "./infra/log.ts";
 import { connect } from "cloudflare:sockets";
 import { Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { csrf } from "hono/csrf";
 import { HTTPException } from "hono/http-exception";
 import type { AppConfig, Bindings } from "./config.ts";
@@ -39,10 +40,17 @@ import { today } from "./features/today/routes.ts";
 import { assets } from "./http/assets.ts";
 import type { AppEnv, C, Services } from "./http/context.ts";
 import { sealedCookies } from "./http/cookies.ts";
-import { CSP_BASE, PERMISSIONS_LOCATION, SECRET_URL_HEADERS, SECURITY_HEADERS } from "./http/headers.ts";
+import {
+  CHECKIN_REFERRER,
+  CSP_BASE,
+  PERMISSIONS_LOCATION,
+  SECRET_URL_HEADERS,
+  SECURITY_HEADERS,
+} from "./http/headers.ts";
 import { inApp, topLink } from "./http/in-app.ts";
 import { endReopened } from "./http/opened-by.ts";
 import { layout } from "./http/render.ts";
+import { isCheckin } from "./http/session.ts";
 import { messageBody } from "./http/views/pages.ts";
 import { createAdminAuth } from "./infra/admin-auth.ts";
 import { createAuth } from "./infra/auth.ts";
@@ -104,6 +112,8 @@ app.use("*", async (c, next) => {
   c.header("Content-Security-Policy", c.get("csp"));
   const headers = { ...SECURITY_HEADERS, ...(c.get("secretUrl") ? SECRET_URL_HEADERS : {}) };
   for (const [name, value] of Object.entries(headers)) c.header(name, value);
+  // 受付の画面と、本人を確かめて受付に戻る途中の画面（ログイン画面など）
+  if ([c.req.path, c.req.query("next") ?? ""].some(isCheckin)) c.header("Referrer-Policy", CHECKIN_REFERRER);
   if (c.get("location")) c.header("Permissions-Policy", PERMISSIONS_LOCATION);
   if (config.secure) c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   // 画面と、会員の情報を返す JSON、予約の入ったカレンダーのファイルは、ブラウザや途中のキャッシュに残さない
@@ -117,6 +127,15 @@ const site = new Hono<AppEnv>();
 // 他サイトからのフォーム送信を拒否（403）。受け付けるのは BASE_URL（ローカル開発では LAN のアドレス）の Origin だけ
 const sameOrigin: MiddlewareHandler<AppEnv> = (c, next) => csrf({ origin: c.env.config.baseUrl })(c, next);
 site.use("*", sameOrigin);
+
+/** 送られた本文の大きさの上限。これを超えるのは、画像と名簿の送信だけ */
+const MAX_BODY = 10 * 1024 * 1024;
+/** 自前の上限と、欄のそばに出す文のある送り先（画像は src/http/public-profile.ts、名簿は src/features/import） */
+const OWN_LIMIT = /^\/(signup|mypage\/public-profile|staff\/t\/[^/]+\/import\/(customers|bookings|closures))$/;
+const limitBody = bodyLimit({ maxSize: MAX_BODY });
+/** 大きすぎる送信を、だれが送っても、ログインを読む前に断る（413）。溜めて読むと、ログインしていない人にも、メモリと時間を使われるため */
+const withinLimit: MiddlewareHandler<AppEnv> = (c, next) => (OWN_LIMIT.test(c.req.path) ? next() : limitBody(c, next));
+site.use("*", withinLimit);
 site.use("*", endReopened);
 
 site.route("/", assets);

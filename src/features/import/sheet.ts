@@ -3,6 +3,7 @@ import { type ImportKind, isFilled, readTable } from "../../domain/import.ts";
 import type { C } from "../../http/context.ts";
 import { errorOn, type FieldError } from "../../http/fields.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
+import type { Html } from "../../http/views/layout.ts";
 import type { NameGroup, Part, Words } from "./views.ts";
 
 /** 送られた値 */
@@ -46,8 +47,19 @@ export type Sheet = {
   /** 1 行目が見出しらしいか */
   isHeading: (first: string[]) => boolean;
   columnErrors: (sent: Sent) => FieldError[];
+  /** 名前の後で、表に無いことを、どの行にも同じに決める画面。無ければ、その画面をとばす */
+  common?: Common;
   /** 書き出す CSV の、行の番号の後の見出し */
-  headings: string[];
+  headings: (sent: Sent) => string[];
+};
+/** どの行にも使うこと。決めたものは、確認と結果の画面でも、隠した欄で持ち回る（Part の options） */
+export type Common = {
+  /** 欄。errors が無ければ、はじめの値を入れておく */
+  fields: (o: OpenedFacility, sent: Sent, errors: FieldError[]) => Html;
+  /** 受け付けない値。確認の画面から送られたとき（sent に rows があるとき）は、持ち回っている欄だけを見る */
+  errors: (o: OpenedFacility, sent: Sent) => FieldError[];
+  /** 確認の画面から先で、受け付けない値があるときの文。行の欄では直せないので、画面の上に 1 つだけ出す */
+  gone: string;
 };
 
 /** 確かめるか、取り込む（done）1 回分。runs は、同じ表を取り込んだ回の番号で、この回が先頭 */

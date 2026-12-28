@@ -1,21 +1,35 @@
-// お客さんの名簿を取り込む画面（src/features/import）。画面のフォームをそのまま送るので、どれも JavaScript が使えないときの動き。分けて
-// 送る動きとファイルの読み取りは e2e/29-import.mjs・29-import-stop.mjs、表の読み方は test/import.test.ts、DB は test/import-db.test.ts。
+// お客さんの名簿を取り込む画面（src/features/import）と、イベントの表に無いことを、まとめて選ぶ画面。画面のフォームをそのまま送るので、どれも JavaScript が使えないときの動き。分けて
+// 送る動きとファイルの読み取りは e2e/29-import.mjs・29-import-stop.mjs、表の読み方は test/import.test.ts、DB は test/import-db.test.ts、イベントの
+// ほかの所は test/import-event-screens.test.ts。
 // 決まりは docs/booking-staff.md「取り込み」
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
 import type { App } from "./app.ts";
+import { EVENTS, filled } from "./events.ts";
 import { addStaff, keeps, MINUTE, OWNER, rows, screen, staffTab, type Tab } from "./flows.ts";
 import {
   AGREED,
+  asked,
   COLUMNS_HEADING,
+  COMMON,
+  confirmedEvents,
+  EVENT_IMPORT,
+  events,
+  eventTable,
+  listed,
   main,
+  named,
   partsOf,
   pasted,
+  PAYS,
+  PICKUP,
+  picks,
   runOf,
   RUNS,
   sender,
   sentOf,
+  shared,
   sums,
   unescape,
   type Values,
@@ -898,4 +912,276 @@ test("ひな形の CSV を配る", async (t) => {
   const file = await tab.get("/assets/customers.csv");
   assert.deepEqual([file.status, file.headers.get("content-type")], [200, "text/csv; charset=utf-8"]);
   assert.match(file.text, /"名前","電話番号","メールアドレス","メンバーの期限"\r\n$/);
+});
+
+// ---------- イベントの表に無いことを、まとめて選ぶ ----------
+
+const sendEvents = sender(EVENT_IMPORT);
+/** 画面で選ぶか入れる欄（隠した欄は除く） */
+const fieldsOf = (html: string) =>
+  names(/<form [^>]*data-import>(.*?)<\/form>/s.exec(html)?.[1] ?? "", /<(?:input|select|textarea) ([^>]*)>/g)
+    .filter((tag) => !tag.includes('type="hidden"'))
+    .flatMap((tag) => / ?\bid="([^"]*)"/.exec(tag)?.[1] ?? []);
+const SIGNS = ["level-first", "level-middle", "level-expert", "level-none", "alone", "ball", "bib", "shoes"];
+const PRICES = ["price-general-visitor", "price-general-member", "price-student-visitor", "price-student-member"];
+/** 日時とコートだけの表 */
+const SLOTS = "日付\t開始\t終了\tコート\n2027/1/5\t19:00\t21:00\tAコート\n2027/1/6\t19:00\t21:00\tBコート";
+
+test("イベントの表に無いこと（レベルと印・締め切り・表に出すかと、列の無い定員や料金）は、1 つの画面で 1 回だけ選び、どのイベントにも付く。表にある列は聞かない", async (t) => {
+  const { app, tab } = await manager(t);
+  const every = await shared(tab, eventTable({}));
+  assert.deepEqual(fieldsOf(every.text), [...SIGNS, "closeHours", "showName", "pays-general", "pays-student"]);
+  assert.match(main(every.text), /表に書いていないイベントに使います。/);
+
+  const page = await shared(tab, SLOTS, { "表に無いので、どのイベントにも使います": "school" });
+  assert.deepEqual(fieldsOf(page.text), [
+    "name",
+    ...SIGNS,
+    "about",
+    "capacity",
+    "minimum",
+    "closeHours",
+    "showName",
+    ...PRICES,
+  ]);
+  const { level, closeHours, showName } = sentOf(page.text);
+  const made = filled((await tab.get(`${EVENTS}/new`)).text);
+  assert.deepEqual([level, closeHours, showName], [made["level"], made["closeHours"], made["showName"]]);
+  assert.deepEqual([level, closeHours, showName], ["", "1", "1"], "はじめの値は、イベントを作る画面と同じ");
+  app.db.exec('UPDATE "facility" SET "showEvent" = 0');
+  assert.equal(sentOf((await shared(tab, eventTable({}))).text)["showName"], undefined, "表に出さない設定の施設");
+  const confirm = await sendEvents(tab, page, "check", {
+    name: "  平日  スクール ",
+    level: "first",
+    alone: "1",
+    ball: "1",
+    about: "持ち物は、\r\nシューズ",
+    capacity: "１２",
+    minimum: "4",
+    closeHours: "24",
+    "price-general-visitor": "2,000",
+    "price-student-visitor": "1000",
+    "price-student-member": "0",
+  });
+  assert.deepEqual([screen(confirm).errors, sums(confirm.text)], [{}, { total: 2, fresh: 2, bad: 0 }]);
+  assert.match(main(confirm.text), /どのイベントにも：はじめて歓迎・1人でもOK・ボールあり/);
+  assert.deepEqual(events(app), []);
+  const done = await sendEvents(tab, confirm, "run");
+  assert.deepEqual(sums(done.text), { total: 2, added: 2, bad: 0 });
+  const content = {
+    type: "school",
+    name: "平日 スクール",
+    about: "持ち物は、\nシューズ",
+    capacity: 12,
+    minimum: 4,
+    prices: { general: { visitor: 2000, member: 2000 }, student: { visitor: 1000, member: 0 } },
+    close: 24,
+    isShown: 1,
+    level: "first",
+    marks: "1100",
+  };
+  assert.deepEqual(events(app), [
+    { n: 2, courts: ["A"], start: "2027-01-05T19:00", ...content },
+    { n: 3, courts: ["B"], start: "2027-01-06T19:00", ...content },
+  ]);
+});
+
+test("表にある列が空の行は、締め切りだけ、まとめて選んだものを使う。表に出さないことも選べる。何も付けなければ、付けたものの文は出ない", async (t) => {
+  const { app, tab } = await manager(t);
+  const table = eventTable(
+    { deadline: "" },
+    { date: "2027/1/6", min: "", note: "" },
+    { date: "2027/1/7", memberFee: "", fee: "無料" },
+  );
+  const confirm = await confirmedEvents(tab, table, { ...PAYS, closeHours: "48", showName: "" });
+  assert.doesNotMatch(main(confirm.text), /どのイベントにも：|すぐに申し込めます/);
+  await sendEvents(tab, confirm, "run");
+  assert.deepEqual(
+    events(app).map(({ close, minimum, about, prices, isShown, level, marks }) => [
+      close,
+      minimum,
+      about,
+      prices["general"],
+      isShown,
+      level,
+      marks,
+    ]),
+    [
+      [48, 8, "はじめての人も、どうぞ", { visitor: 1500, member: 1300 }, 0, null, "0000"],
+      [3, null, "", { visitor: 1500, member: 1300 }, 0, null, "0000"],
+      [3, 8, "はじめての人も、どうぞ", { visitor: 0, member: 0 }, 0, null, "0000"],
+    ],
+  );
+});
+
+test("表に種類の列が無ければ、どのイベントにも使う種類を 1 つ選ぶ", async (t) => {
+  const { app, tab } = await manager(t);
+  const page = await named(tab, EVENT_IMPORT, SLOTS);
+  assert.equal(screen(page).heading, "コートと種類を合わせてください");
+  const label = "表に無いので、どのイベントにも使います";
+  assert.deepEqual(asked(page.text)[label]?.options, ["選んでください", "個人参加", "スクール", "大会"]);
+  for (const action of ["common", "check"]) {
+    const refused = await keeps(app, () => tab.post(EVENT_IMPORT, { ...sentOf(page.text), do: action }));
+    assert.deepEqual([refused.status, screen(refused).heading], [400, "コートと種類を合わせてください"], action);
+    assert.deepEqual(screen(refused).errors, { "type-": "種類を選んでください。" });
+  }
+  // 表に種類があれば、名前の同じものが、はじめから選ばれる
+  const typed = await named(tab, EVENT_IMPORT, eventTable({ type: "大会" }, { type: "個サル" }));
+  assert.deepEqual(
+    ["表の「大会」", "表の「個サル」"].map((name) => asked(typed.text)[name]?.value),
+    ["tournament", ""],
+  );
+});
+
+test("まとめて決めるところに誤りがあれば、進まずにわけを出し、入れたものは残る。画面を書き換えて、確認へ直に送っても同じ", async (t) => {
+  const { app, tab } = await manager(t);
+  const page = await shared(tab, SLOTS, { "表に無いので、どのイベントにも使います": "tournament" });
+  const wrong = { name: "", about: "あ".repeat(1001), capacity: "0", minimum: "x", closeHours: "5", level: "x" };
+  const refused = await keeps(app, () => sendEvents(tab, page, "check", { ...wrong, bib: "1" }));
+  assert.deepEqual([refused.status, screen(refused).heading], [400, COMMON]);
+  assert.deepEqual(screen(refused).errors, {
+    name: "名前を入力してください。",
+    level: "一覧から選んでください。",
+    about: "説明は1000文字以内で入力してください。",
+    capacity: "定員は、1 以上にしてください。",
+    minimum: "最少の開催人数を、1〜999 の数字で入力してください。",
+    closeHours: "一覧から選んでください。",
+    "price-general-visitor": "どれか 1 つの種類に、料金を入力してください。",
+  });
+  const { about, capacity, minimum, bib } = sentOf(refused.text);
+  assert.deepEqual([about, capacity, minimum, bib], [wrong.about, "0", "x", "1"]);
+  // 直せば、選んだ列と名前を持ったまま進める
+  const right = { name: "大会", about: "", level: "", closeHours: "1", "price-general-visitor": "8000" };
+  const more = await sendEvents(tab, refused, "check", { ...right, capacity: "4", minimum: "5" });
+  assert.deepEqual(screen(more).errors, { minimum: "最少の開催人数は、定員（4チーム）以下にしてください。" });
+  const confirm = await sendEvents(tab, more, "check", { minimum: "4" });
+  assert.deepEqual(sums(confirm.text), { total: 2, fresh: 2, bad: 0 });
+
+  // 定員が表にあれば、まとめて決めた最少の開催人数とは、行ごとに比べる
+  const columns = "日付\t開始\t終了\tコート\t種類\t名前\t定員\t料金";
+  const counted = await shared(tab, `${columns}\n2027/1/5\t19:00\t21:00\tAコート\t個人参加\t個サル\t4\t1000`, {});
+  const few = await sendEvents(tab, counted, "check", { ...PAYS, minimum: "5" });
+  assert.deepEqual(screen(few).errors, { "2-min": "2 行目：最少の開催人数は、定員（4人）以下にしてください。" });
+
+  // 選ばずに、確認へ直に送る
+  const skipped = await tab.post(EVENT_IMPORT, { ...sentOf(page.text), do: "check" });
+  assert.deepEqual([skipped.status, screen(skipped).heading], [400, COMMON]);
+});
+
+test("料金の種類が 2 つ以上なら、表の料金で申し込める人を選ぶ。選ばなかった種類の料金は入らない。1 つだけなら聞かない", async (t) => {
+  const { app, tab } = await manager(t);
+  const page = await shared(tab, eventTable({}));
+  assert.match(
+    main(page.text),
+    /印を付けた種類の人が、表に書いてある料金で申し込めます。付けない種類の人は、申し込めません。料金は、後から変えられません。/,
+  );
+  const refused = await sendEvents(tab, page, "check");
+  assert.deepEqual(screen(refused).errors, { pays: "表の料金で申し込める人を、1 つ以上選んでください。" });
+  const student = await sendEvents(tab, refused, "check", { "pays-student": "1" });
+  assert.match(listed(student.text, "fresh").join(), /学生 1,500円（メンバー 1,300円）/);
+  await sendEvents(tab, student, "run");
+  const price = { visitor: 1500, member: 1300 };
+  assert.deepEqual(events(app).at(-1)?.prices, { student: price });
+
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('true'))`);
+  const only = await shared(tab, eventTable({ date: "2027/1/6" }));
+  assert.ok(!fieldsOf(only.text).some((id) => id.startsWith("pays")));
+  const confirm = await sendEvents(tab, only, "check");
+  // 確かめている間に種類が増えても、決めたとおりに入る
+  app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('false'))`);
+  await sendEvents(tab, confirm, "run");
+  assert.deepEqual(events(app).at(-1)?.prices, { general: price });
+});
+
+test("料金をまとめて決めた後に、その種類の 1 つを隠すと、1 件も入れずに、やり直すわけを 1 つだけ出す", async (t) => {
+  const { app, tab } = await manager(t);
+  const hide = (hidden: boolean) =>
+    app.db.exec(`UPDATE "facility" SET "kinds" = json_set("kinds", '$[1].hidden', json('${hidden}'))`);
+  const priced = { name: "個サル", capacity: "15", "price-general-visitor": "1500", "price-student-visitor": "1000" };
+  const type = { "表に無いので、どのイベントにも使います": "pickup" };
+  for (const [name, table, over, choices] of [
+    ["まとめて決めた料金", SLOTS, priced, type],
+    ["表の料金", eventTable({}, { date: "2027/1/6" }), { ...PAYS, "pays-student": "1" }, PICKUP],
+  ] as const) {
+    hide(false);
+    const confirm = await confirmedEvents(tab, table, over, choices);
+    hide(true);
+    const refused = await keeps(app, () => sendEvents(tab, confirm, "run"));
+    assert.equal(refused.status, 400, name);
+    const why =
+      "料金を入れた種類に、使えなくなったものがあります。「はじめからやり直す」を押して、決め直してください。";
+    assert.deepEqual([screen(refused).errors, screen(refused).pageErrors], [{}, [why]], name);
+    assert.deepEqual(sums(refused.text), { total: 2, fresh: 2, bad: 0 }, name);
+    hide(false);
+    assert.equal(screen(await sendEvents(tab, refused, "check")).status, 200, "元に戻せば、続けられる");
+  }
+  // 決めたことを書き換えて送っても、入らない
+  const confirm = await confirmedEvents(tab, eventTable({}));
+  for (const over of [{ level: "x" }, { "pays-general": "" }]) {
+    const refused = await keeps(app, () => sendEvents(tab, confirm, "run", over));
+    assert.equal(refused.status, 400, JSON.stringify(over));
+  }
+});
+
+test("直しが要るイベントを書き出した CSV は、直して、そのまま取り込める。料金をまとめて決めた表では、料金の列が入らない", async (t) => {
+  const { app, tab } = await manager(t);
+  const save = async (html: string) => {
+    const form = /<form [^>]*id="left".*?<\/form>/s.exec(html)?.[0] ?? "";
+    assert.match(form, /直しが要るイベントを、CSV に書き出す/);
+    const left = [...html.matchAll(/<input type="hidden" form="left" name="(\w+)" value="([^"]*)">/g)];
+    const sent = Object.fromEntries(left.map(([, name = "", value = ""]) => [name, unescape(value)]));
+    const file = await tab.post(EVENT_IMPORT, { ...sent, do: "left" });
+    return file.text.replace("\uFEFF", "");
+  };
+  const table = eventTable({ start: "9:00", end: "11:00", deadline: "" }, { max: "10〜15名", deadline: "前日" });
+  const confirm = await confirmedEvents(tab, table, { ...PAYS, closeHours: "168" });
+  const file = await save(confirm.text);
+  const headings = readTable(file)[0] ?? [];
+  assert.deepEqual(headings, [
+    "行",
+    "日付",
+    "始まりの時刻",
+    "終わりの時刻",
+    "コート",
+    "種類",
+    "イベントの名前",
+    "説明",
+    "定員",
+    "最少の開催人数",
+    "料金",
+    "メンバーの料金",
+    "申し込みの締め切り",
+    "理由",
+  ]);
+  const cells = readTable(file).slice(1, 3);
+  assert.deepEqual(
+    cells.map((row) => [row[0], row[2], row[8], row[10], row[12]]),
+    [
+      ["2", "9:00", "15名", "1,500円", "7日前の同じ時刻まで"],
+      ["3", "19:00", "10〜15名", "1,500円", "前日"],
+    ],
+  );
+  const fixed = file.replace('"9:00","11:00"', '"10:00","12:00"').replace("10〜15名", "15").replace("前日", "1日前");
+  const again = await confirmedEvents(tab, fixed);
+  assert.deepEqual([screen(again).errors, sums(again.text)], [{}, { total: 2, fresh: 2, bad: 0 }]);
+  await sendEvents(tab, again, "run");
+  assert.deepEqual(
+    events(app).map(({ close, capacity }) => [close, capacity]),
+    [
+      [168, 15],
+      [24, 15],
+    ],
+  );
+
+  const priced = { name: "個サル", capacity: "15", "price-general-visitor": "1500" };
+  const type = { "表に無いので、どのイベントにも使います": "pickup" };
+  const early = SLOTS.replaceAll("\t19:00", "\t9:00").replaceAll("2027/1", "2027/2");
+  const common = await save((await confirmedEvents(tab, early, priced, type)).text);
+  assert.ok(!readTable(common)[0]?.some((heading) => heading.includes("料金")));
+  const page = await named(tab, EVENT_IMPORT, common.replaceAll('"9:00"', '"19:00"'));
+  const next = await sendEvents(tab, page, "common", picks(page, { 種類が書いていない行: "pickup" }));
+  const { capacity, name, ...asks } = sentOf(next.text);
+  assert.deepEqual([capacity, name, asks["price-general-visitor"]], [undefined, undefined, ""]);
+  const last = await sendEvents(tab, next, "check", { "price-general-visitor": "1500" });
+  assert.deepEqual(sums(last.text), { total: 2, fresh: 2, bad: 0 });
 });

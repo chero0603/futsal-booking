@@ -22,8 +22,15 @@ import {
   startAt,
   type Tab,
   TARO,
+  addAdmin,
+  addStaff,
+  addTenant,
+  ADMIN,
+  OWNER,
+  staffTab,
 } from "./flows.ts";
 import { T0 } from "./helpers.ts";
+import { answerToPasskey, authenticator, registerPasskey } from "./webauthn.ts";
 
 const { createAuth } = await import("../src/infra/auth.ts");
 const authOf = (app: App) => createAuth(app.bindings, app.context, createLogger("http"));
@@ -269,4 +276,42 @@ test("google のトークンと期限を残さない: ログインのときの�
   assert.equal((await signInWith(app.browser(), "google")).location, "/mypage");
   assert.deepEqual(accounts(app), [["google", "google-1", ...EMPTY]]);
   assertNoTokens(app);
+});
+
+test("パスキーでログインした応答の本文には、会員・スタッフ・サービス管理者のどれでも、ログインの記録も、その人の情報も入れない。ログインはできて、使えない人への応答は変わらない", async (t) => {
+  const { app, tab } = await signedIn(t);
+  addTenant(app, "t1", "うみ");
+  addStaff(app, "s1", OWNER, "t1", "owner");
+  addAdmin(app);
+  const admin = app.browser();
+  await admin.post("/admin/login", { email: ADMIN });
+  await app.settle();
+  await admin.post("/admin/login/verify", { otp: lastCode(app) });
+  for (const [side, opened, home] of [
+    ["", tab, "/mypage"],
+    ["/staff", await staffTab(app, OWNER), "/staff/account"],
+    ["/admin", admin, "/admin"],
+  ] as const) {
+    const key = authenticator();
+    assert.equal(await registerPasskey(opened, key, side), 200, side);
+    const phone = app.browser();
+    const answer = await answerToPasskey(phone, key, side);
+    assert.equal(answer.status, 200, side);
+    const body: unknown = JSON.parse(answer.text);
+    assert.deepEqual(body, { ok: true }, `${side}: session と user を入れない`);
+    assert.equal((await phone.get(home)).status, 200, `${side}: ログインしている`);
+    const stranger = await answerToPasskey(app.browser(), authenticator(), side);
+    assert.notEqual(stranger.status, 200, `${side}: 登録していないパスキー`);
+    assert.match(stranger.text, /"code":"PASSKEY_NOT_FOUND"/);
+  }
+});
+
+test("利用を停止した会員がパスキーでログインしようとしたときは、停止していると分かる応答のまま", async (t) => {
+  const { app, tab } = await signedIn(t);
+  const key = authenticator();
+  assert.equal(await registerPasskey(tab, key), 200);
+  app.db.exec(`UPDATE "user" SET "banned" = 1 WHERE "id" = 'u1'`);
+  const refused = await answerToPasskey(app.browser(), key);
+  assert.equal(refused.status, 403);
+  assert.match(refused.text, /"code":"BANNED_USER"/);
 });
