@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { SIGNUP_COOKIE_MAX_AGE_SEC } from "../src/domain/signup.ts";
 import { type App, startApp } from "./app.ts";
-import { screen, signIn } from "./flows.ts";
+import { pendingRows, screen, signIn } from "./flows.ts";
 
 const EMAIL = "hanako@example.jp";
 const FORM = { username: "はなこ" };
@@ -25,7 +25,7 @@ async function signingUp(t: TestContext) {
 
 const count = (app: App, table: "user" | "session") => app.db.prepare(`SELECT 1 FROM "${table}"`).all().length;
 /** 残っている途中の情報（中身のあるもの）の数 */
-const pending = (app: App) => app.db.prepare('SELECT 1 FROM "verification" WHERE "value" != \'\'').all().length;
+const pending = (app: App) => pendingRows(app, "value").filter(([value]) => value !== "").length;
 
 /** at の時刻の毎日の掃除（src/infra/db/cleanup.ts と同じ条件） */
 const sweep = (app: App, at: number) =>

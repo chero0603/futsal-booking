@@ -15,9 +15,8 @@ const signInBody = z.object({ email: z.string().toLowerCase(), otp: z.string() }
 
 /** review が無ければ、何もしない */
 export function reviewLogin(DB: D1Database, review: Secrets["review"]) {
-  /** 審査用のアドレスに使うコード。ほかのアドレスと、ログイン（登録の確認と本人確認も同じ種類）のほかでは undefined */
-  const codeFor = ({ email, type }: { email: string; type: string }) =>
-    review && type === "sign-in" && email === review.email ? review.code : undefined;
+  /** 審査用のアドレスの、ログイン（登録の確認と本人確認も同じ種類）に使うコード。ほかのアドレスでは undefined */
+  const codeFor = (email: string) => (email === review?.email ? review.code : undefined);
 
   /**
    * 審査用のコードで確かめたことを残す。残せなければ、例外でログインも止める（ふつうの会員として予約できてしまうため）。設定のアドレスとは

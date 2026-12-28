@@ -1,6 +1,6 @@
 // 送った確認コードの、時刻を調べる（docs/rules.md「確認コードの再送」。会員だけ）のと、入れたコードが合うかを確かめる。コードは、だれのコードかで
-// 違う表（TABLES）に置く。会員のは Better Auth が、スタッフとサービス管理者のは issue が作る。使い終わると、Better Auth が消す。期限が切れたものも
-// 残っていることがある。識別子と値の形は Better Auth の email-otp が決めている
+// 違う表（TABLES）に置く。作るのは issue、照合して使い終わる（消す）のは Better Auth。期限が切れたものも残っていることがある。識別子と値の形は
+// Better Auth の email-otp が決めていて、issue の行が同じ形かは test/schema.test.ts が確かめる
 import { generateRandomString } from "better-auth/crypto";
 import { z } from "zod";
 import { MATCHED_TOO_LATE, NO_CODE } from "../../domain/code-outcome.ts";
@@ -24,7 +24,7 @@ const latest = z.object({ at: z.string().nullable() });
 const code = z.object({ value: z.string().regex(/^[\w-]+:\d+$/), expiresAt: date });
 const hashOf = async (otp: string) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(otp))).toBase64(BASE64URL);
-/** Better Auth が置いた値 value が、otp のものか（間違えた回数は見ない） */
+/** 置いた値 value が、otp のものか（間違えた回数は見ない） */
 export const isCodeOf = async (value: string, otp: string) => value.startsWith(`${await hashOf(otp)}:`);
 /** 値のうち、ハッシュ（「:」まで）と、間違えた回数を表す SQL の式 */
 const HASH = `substr("value", 1, instr("value", ':'))`;
@@ -107,15 +107,21 @@ export const codeStore = (db: D1Database) => ({
   },
 
   /**
-   * スタッフかサービス管理者の email に、type の新しいコードを置いて、そのコードを返す（送るのは呼び出し元）。前のコードは、どちらの種類（使える人の
-   * sign-in と、使えない人の email-verification）でも消し、無くても 1 行書く（SPARE）。Better Auth に任せると、前のコードがあるときだけ消すので、
-   * 問い合わせと書く行の数から、本人がコードを使ったと分かる。消すのと置くのは、まとめて流す（D1 のトランザクション）。途中で失敗しても、届いている
-   * コードが残る。行の番号は、前のコードを確かめる途中に重なっても、新しいコードが消えないように、毎回替える（src/infra/auth-common.ts）
+   * role の email に、type の新しいコードを置いて、そのコードを返す（change-email なら、email は「会員の番号:アドレス」）。送るのは呼び出し元で、
+   * 送るまでに、ほかの問い合わせをはさまない（失敗すると、届いているコードも、送っていない新しいコードも使えない）。コードは、fixed（審査用の
+   * コード）があれば、それにする。
+   * 前のコードを消し、無くても 1 行書く（SPARE）。Better Auth に任せると、前のコードがあるときだけ消すので、問い合わせと書く行の数から、本人が
+   * コードを使ったと分かる。スタッフとサービス管理者では、どちらの種類（使える人の sign-in と、使えない人の email-verification）でも消す。会員では、
+   * 同じ種類だけを消す（登録の画面でアドレスを入れられても、会員本人のログインのコードは残す）。
+   * 消すのと置くのは、まとめて流す（D1 のトランザクション）。途中で失敗しても、届いているコードが残る。行の番号は、前のコードを確かめる途中に
+   * 重なっても、新しいコードが消えないように、毎回替える（src/infra/auth-common.ts）
    */
-  issue: async (type: Exclude<CodeType, "change-email">, email: string, role: Exclude<CodeRole, "member">) => {
+  issue: async (type: CodeType, email: string, role: CodeRole = "member", fixed?: string) => {
     const table = TABLES[role];
-    const names = [`sign-in-otp-${email}`, `email-verification-otp-${email}`];
-    const otp = generateRandomString(CODE_LENGTH, "0-9");
+    const identifier = `${type}-otp-${email}`;
+    const names =
+      role === "member" ? [identifier, identifier] : [`sign-in-otp-${email}`, `email-verification-otp-${email}`];
+    const otp = fixed ?? generateRandomString(CODE_LENGTH, "0-9");
     const now = new Date();
     const at = now.toISOString();
     const expiresAt = new Date(now.getTime() + CODE_SEC * 1000).toISOString();
@@ -127,7 +133,7 @@ export const codeStore = (db: D1Database) => ({
           `INSERT INTO "${table}" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
            VALUES (?1, ?2, ?3, ?4, ?5, ?5)`,
         )
-        .bind(crypto.randomUUID(), `${type}-otp-${email}`, `${await hashOf(otp)}:0`, expiresAt, at),
+        .bind(crypto.randomUUID(), identifier, `${await hashOf(otp)}:0`, expiresAt, at),
     ]);
     return otp;
   },
