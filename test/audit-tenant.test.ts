@@ -7,7 +7,7 @@ import { auditLogStore } from "../src/infra/db/audit-log.ts";
 import { entryStore } from "../src/infra/db/entries.ts";
 import { tenantStore } from "../src/infra/db/tenants.ts";
 import type { App } from "./app.ts";
-import { create, idOf, make, seen } from "./events.ts";
+import { create, filled, idOf, make, seen } from "./events.ts";
 import {
   addMember,
   addStaff,
@@ -15,15 +15,19 @@ import {
   MINUTE,
   named,
   press,
+  pressLeave,
   rows,
   screen,
   sendOwn,
+  sentBy,
   signIn,
   staffTab,
   type Tab,
+  TARO,
 } from "./flows.ts";
 import { book, h, opened, plain, send, TOP } from "./ledger.ts";
 import { book as reserve } from "./reserve.ts";
+import { putCustomer } from "./twins.ts";
 
 const LOG = `${TOP}/log`;
 const STAFFING = `${TOP}/settings/staff`;
@@ -228,6 +232,55 @@ test("招待したアドレスの人が、ほかの施設のスタッフでも�
     "スタッフの招待を取り消し yama@example.jp（担当者）",
     "スタッフを招待 yama@example.jp（担当者）",
   ]);
+});
+
+test("お客さんが退会したか、ほかの行とまとまって行が無くなると、その人の記録はリンクにならない。「退会したお客さん」と書くのは、退会したときだけ", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  named(app, "s1", "山田 花子");
+  const add = async (name: string, email = "") => {
+    t.mock.timers.tick(MINUTE);
+    const { location } = await tab.post(`${TOP}/customers/new`, { name, phone: "09000000003", email });
+    return location?.split("?")[0] ?? assert.fail(name);
+  };
+  addMember(app);
+  const other = "jiro@example.jp";
+  addMember(app, { id: "u2", email: other, phoneNumber: null });
+  /** 会員 u2 の行。u2 がアドレスを変えると、変えた先のアドレスの行がここにまとまる */
+  putCustomer(app.db, "二郎の行", { userId: "u2", email: other, phone: "" });
+
+  const kept = await add("鈴木 残る");
+  await add("鈴木 退会", TARO);
+  const twin = await add("鈴木 重複");
+  await add("鈴木 移る", "moved@example.jp");
+  /** お客さんを足した記録の、対象とリンク（新しい順） */
+  const added = async () => {
+    const { text } = await tab.get(LOG);
+    assert.doesNotMatch(text, /鈴木|0900000|@example/);
+    return shown(text)
+      .filter((row) => row.text.includes("お客さんを追加"))
+      .map((row) => [row.text.split(" / ")[3], row.href]);
+  };
+  const before = await added();
+  assert.deepEqual(
+    before.map(([target, href]) => [target, typeof href]),
+    Array.from({ length: 4 }, () => ["お客さん", "string"]),
+  );
+
+  const member = app.browser();
+  await signIn(app, member);
+  assert.equal((await pressLeave(member)).location, "/login?done=deleted");
+  const merge = `${kept}/merge/${idOf(twin)}`;
+  const { text: pair } = await tab.get(merge);
+  assert.equal((await tab.post(merge, { ...filled(pair, merge), ...sentBy(pair) })).location, `${kept}?done=merged`);
+  app.db.exec(`UPDATE "user" SET "email" = 'moved@example.jp' WHERE "id" = 'u2'`);
+  assert.deepEqual(await added(), [
+    ["お客さん", null],
+    ["お客さん", null],
+    ["退会したお客さん", null],
+    ["お客さん", kept],
+  ]);
+  for (const { href } of shown((await tab.get(LOG)).text))
+    if (href !== null) assert.equal((await tab.get(href)).status, 200, href);
 });
 
 test("サービス管理者がその施設に行った操作は、「運営」として出る。だれかと、理由は、HTML にも入れない", async (t) => {

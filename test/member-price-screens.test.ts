@@ -7,7 +7,7 @@ import type { App } from "./app.ts";
 import { STAFF } from "./booking.ts";
 import { addMember, addTenant, lastCode, rows, screen, sentBy, signIn, type Tab, TARO as EMAIL } from "./flows.ts";
 import { book, changeOf, type Form, FRIDAY, h, names, opened, PHONE, plain, SAME, send } from "./ledger.ts";
-import { at, book as reserve, BOOK, FORM, termsOf, umi } from "./reserve.ts";
+import { at, book as reserve, BOOK, enter, FORM, termsOf, umi } from "./reserve.ts";
 
 const SATURDAY = "2026-12-26";
 const TARO = { name: "山田 太郎", phone: PHONE, email: null, memberUntil: FRIDAY };
@@ -276,6 +276,20 @@ for (const who of ["guest", "member"] as const) {
     await reserve(tab, { terms: termsOf(later.text) }, at("/book", { date: SATURDAY }));
     assert.deepEqual(prices(app), [14000, 16000]);
     assert.equal(rows(app, "customer").length, 1, "窓口で登録した行に入る");
+  });
+
+  test(`${name}が、施設のメンバーなら、自分で入れた予約を二重に送っても、反映していないとは知らせない。スタッフが入れた予約なら、いつも知らせる`, async (t) => {
+    const { app, tab } = await identified(t, who, FRIDAY);
+    const sent = { teamName: "うみFC", showName: "1", ...sentBy((await tab.get(BOOK)).text) };
+    const { location: booked } = await tab.post(BOOK, sent);
+    assert.match(booked ?? "", /^\/f\/umi\/booked\/[\w-]+$/);
+    assert.equal((await tab.post(BOOK, sent)).location, booked);
+    assert.equal((await tab.post(BOOK, { ...sent, teamName: "はとば" })).location, `${booked}?again=1`);
+    assert.deepEqual(rows(app, "customer", "bySelf"), [[0]], "名前と番号は、施設が登録したもののまま");
+
+    await enter(app, 10, 12, { customer: { name: TARO.name, phone: TARO.phone, email: EMAIL }, teamName: "うみFC" });
+    const { location } = await tab.post(at("/book", { start: "600", end: "720" }), sent);
+    assert.match(location ?? "", /^\/f\/umi\/booked\/[\w-]+\?again=1$/);
   });
 
   test(`${name}が、施設のメンバーでなければ、ビジターの料金だけを出し、メンバーのことは書かない`, async (t) => {

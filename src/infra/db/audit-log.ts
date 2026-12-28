@@ -8,6 +8,7 @@ import {
   type AuditAction,
   type AuditFilter,
   isTargetType,
+  LOST_CUSTOMER_IDS,
   MEMBER_HISTORY_SIZE,
   type OwnAction,
   type TargetType,
@@ -110,6 +111,7 @@ const tenantRow = historyRow.extend({
   targetId: z.string(),
   target: z.string().nullable(),
   role: z.enum(TENANT_ROLE_IDS).nullable(),
+  lost: z.enum(LOST_CUSTOMER_IDS).nullable(),
   detail: z.string().nullable(),
 });
 
@@ -178,7 +180,8 @@ export const auditLogStore = (db: D1Database) => ({
    * 1 つの施設の記録を、新しい順に 1 ページ分返す（同じ時刻なら、後に書いたものが先）。page は 1 から。actor はスタッフの名前、
    * target は対象がスタッフか招待のときの名前（まだ参加していない人の招待なら、招待したアドレス。ほかの施設のスタッフだと
    * 分からないように、名前は引かない）で、分からなければ null。
-   * サービス管理者がだれかと、その理由は読まない。申し込みの targetId には、開く画面のイベントの ID を付ける
+   * サービス管理者がだれかと、その理由は読まない。申し込みの targetId には、開く画面のイベントの ID を付ける。
+   * lost は、対象のお客さんをもう開けないとき（退会すると、行の名前が空になる）。お客さんの名前と連絡先は返さない
    */
   ofTenant: async (tenantId: string, page: number) =>
     paged(
@@ -187,13 +190,15 @@ export const auditLogStore = (db: D1Database) => ({
           .prepare(
             `SELECT l."action", l."actorType", a."name" AS "actor", l."targetType",
                coalesce(n."eventId" || '#e-', '') || l."targetId" AS "targetId",
-               coalesce(t."name", nullif(u."name", ''), i."email") AS "target", i."role", l."device", l."detail", l."createdAt"
+               coalesce(t."name", nullif(u."name", ''), i."email") AS "target", i."role", l."device", l."detail", l."createdAt",
+               CASE WHEN l."targetType" <> 'customer' THEN NULL WHEN p."id" IS NULL THEN 'gone' WHEN p."name" = '' THEN 'left' END AS "lost"
              FROM "auditLog" l
              LEFT JOIN "staffUser" a ON l."actorType" = 'staff' AND a."id" = l."actorId"
              LEFT JOIN "staffUser" t ON l."targetType" = 'staff' AND t."id" = l."targetId"
              LEFT JOIN "eventEntry" n ON l."targetType" = 'entry' AND n."id" = l."targetId"
              LEFT JOIN "tenantInvitation" i ON l."targetType" = 'invitation' AND i."id" = l."targetId"
              LEFT JOIN "staffUser" u ON i."status" = 'accepted' AND u."email" = i."email"
+             LEFT JOIN "customer" p ON l."targetType" = 'customer' AND p."id" = l."targetId"
              WHERE l."tenantId" = ? ORDER BY l."createdAt" DESC, l.rowid DESC LIMIT ? OFFSET ?`,
           )
           .bind(tenantId, ...pageRange(page)),

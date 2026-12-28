@@ -417,8 +417,10 @@ test("前の通知の返事を待つ間に日付が変わったら、前の日�
   assert.equal(new Set(out.sent.map(({ to }) => to === OTHER)).size, 1, "通知は、先の 1 人だけ");
 });
 
-test("ある会員の通知が、まとめて断られても、ほかの会員の通知は送る", async (t) => {
-  const { app, tab, staff, id, out } = await receiving(t);
+/** 会員 u1（tab）と、もう 1 人の会員 b@example.jp（phone。1 台で受け取る）が、イベントに申し込んだところ */
+async function twoEntered(t: TestContext) {
+  const o = await receiving(t);
+  const { app, tab, id } = o;
   await enter(tab, entryOf(id));
   addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
   const phone = app.browser();
@@ -426,6 +428,35 @@ test("ある会員の通知が、まとめて断られても、ほかの会員�
   await phone.post("/push", { token: OTHER });
   await enter(phone, entryOf(id));
   await app.settle();
+  return { ...o, phone };
+}
+
+test("ある会員のスマホを読めなくても、ほかの会員の通知は送り、メールは 2 人に届く。読めなかった会員の通知は、送り直さない", async (t) => {
+  const { app, staff, id, out } = await twoEntered(t);
+  const errors = t.mock.method(console, "error", () => {});
+  const mails = app.mails().length;
+  let failed = "";
+  app.hook.before = (sql) => {
+    if (failed || !sql.includes('JOIN "pushDevice"')) return;
+    failed = sql;
+    throw new Error("D1_ERROR: Network connection lost.");
+  };
+  await press(staff, `${EVENTS}/${id}/cancel`, "中止する");
+  await app.settle();
+  assert.ok(failed);
+  // どちらの会員が先かは、決まっていない
+  const sent = out.sent.map(({ to }) => to).toSorted();
+  assert.deepEqual(sent, sent.includes(OTHER) ? [OTHER] : [PHONE, TABLET]);
+  assert.equal(app.mails().length - mails, 2);
+  assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
+  assert.doesNotMatch(linesOf(errors).join(), /ExponentPushToken|D1_ERROR/);
+  t.mock.timers.tick(MINUTE);
+  await everyMinute(app);
+  assert.equal(out.sent.length, sent.length);
+});
+
+test("ある会員の通知が、まとめて断られても、ほかの会員の通知は送る", async (t) => {
+  const { app, staff, id, out } = await twoEntered(t);
   const errors = t.mock.method(console, "error", () => {});
   // ほかのアプリの番号が混じっているときなどの、Expo の返事
   out.expo = async () => Response.json({ errors: [{ code: "PUSH_TOO_MANY_EXPERIENCE_IDS" }] }, { status: 400 });
@@ -438,14 +469,7 @@ test("ある会員の通知が、まとめて断られても、ほかの会員�
 test("前の通知の返事を待つ間に、同じスマホを別の会員が使い始めたら、前の会員の通知は届かない", {
   timeout: 20_000,
 }, async (t) => {
-  const { app, tab, staff, id, out } = await receiving(t);
-  await enter(tab, entryOf(id));
-  addMember(app, { id: "m1", email: "b@example.jp", phoneNumber: null });
-  const phone = app.browser();
-  await signIn(app, phone, "b@example.jp");
-  await phone.post("/push", { token: OTHER });
-  await enter(phone, entryOf(id));
-  await app.settle();
+  const { app, tab, phone, staff, id, out } = await twoEntered(t);
   const answered = Promise.withResolvers<void>();
   out.expo = async (messages) => {
     await answered.promise;
