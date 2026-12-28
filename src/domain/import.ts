@@ -1,13 +1,13 @@
 // 他社から移すお客さんの名簿と、先の予約と休業の表の読み方（docs/booking-staff.md「取り込み」）。表の行の分け方は、画面のスクリプト
 // （src/client/import-rules.client.js）も同じ。両者が同じ結果になることは test/import.test.ts が確かめる
-import { type CourtRate, DAY_END, dayType, MAX_TOTAL, quote } from "./court-rate.ts";
+import { type CourtRate, DAY_END, MAX_TOTAL, quote } from "./court-rate.ts";
 import { plainCell } from "./csv.ts";
 import { bareName, type CustomerContent, customersCsv } from "./customer.ts";
 import { duration } from "./facility.ts";
 import { normalizeField } from "./fields.ts";
 import { addDays, daysBetween, timeOf } from "./jst.ts";
-import { canEnter, LEDGER_DAYS } from "./ledger.ts";
-import { lentHours, longDate } from "./schedule.ts";
+import { canEnter, LEDGER_DAYS, lentChecker } from "./ledger.ts";
+import { longDate } from "./schedule.ts";
 
 /** 取り込めるもの（"importRun" の "kind"）。お客さんの名簿・予約・休業 */
 export const IMPORT_KINDS = ["customers", "bookings", "closures"] as const;
@@ -503,21 +503,10 @@ const NOT_LENT = "この時間は、もともと貸していません。時刻�
 type Court = { id: string; parts: string[] | null; rates: CourtRate[] };
 /**
  * 休業を入れられないわけを返す関数を作る。targets は休むコートで、どれか 1 つでも、使う面をすべて使うコートを、その時間に貸していれば
- * よい（docs/booking-staff.md「休業」）。1 日の休業は、いつでもよい。貸している時間は、コートと日の区分ごとに 1 回だけ数える
+ * よい（docs/booking-staff.md「休業」）。1 日の休業は、いつでもよい
  */
 export function closureChecker(courts: Court[], limits: Limits) {
-  const lent = new Map<string, { start: number; end: number }[]>();
-  const hoursOf = ({ id, rates }: Court, date: string) => {
-    const key = `${id} ${dayType(date)}`;
-    const hours = lent.get(key) ?? lentHours(rates, date);
-    lent.set(key, hours);
-    return hours;
-  };
-  const partsOf = ({ id, parts }: Court) => parts ?? [id];
-  const isLent = (target: Court, { date, start, end }: Span) =>
-    courts
-      .filter((court) => partsOf(target).every((id) => partsOf(court).includes(id)))
-      .some((court) => hoursOf(court, date).some((hours) => hours.start <= start && end <= hours.end));
+  const isLent = lentChecker(courts);
   return (targets: Court[], span: Span) => {
     const isDay = span.start === 0 && span.end === DAY_END;
     const isOpen = isDay || targets.some((target) => isLent(target, span));

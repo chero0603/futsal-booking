@@ -3,12 +3,12 @@
 import { clock, DAY_END, offered } from "../../domain/court-rate.ts";
 import { clashFinder, isOver, readSpan, type Refusal, type Span } from "../../domain/import.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
-import { longDate, type Period, periodParts, periodText } from "../../domain/schedule.ts";
-import type { C } from "../../http/context.ts";
+import { longDate, type Period, periodText } from "../../domain/schedule.ts";
 import type { FieldError } from "../../http/fields.ts";
-import { courtName, shownKinds } from "../../http/ledger.ts";
+import { shownKinds } from "../../http/ledger.ts";
 import { dayId } from "../../http/schedule.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
+import { overlapText, type Taken, takenText } from "../../http/taken.ts";
 import { areaField, type Choice, choiceField, lineField } from "../../http/views/fields.ts";
 import type { Html } from "../../http/views/layout.ts";
 import { lineError } from "./sheet.ts";
@@ -65,7 +65,6 @@ export const courtError = (n: string, court: object | undefined) =>
 // ---------- 分ける ----------
 
 /** DB で見つけたもの。own は、同じ表を取り込んだ回でもう入っている行、taken は、時間の重なる相手 */
-type Taken = Awaited<ReturnType<C["var"]["store"]["importUses"]["lookClosures"]>>["taken"][number];
 type Own = Period & { n: string; id: string };
 export type Found<O> = { own: O[]; taken: Taken[] };
 /** もう入っている行は、own が付く（この回で入ったばかりの行には、付かない） */
@@ -88,21 +87,15 @@ type Rules<E, O> = {
   clash: (use: Use<E>) => string | null;
 };
 
-const WHAT = { booking: "ほかの予約", event: "イベント", closure: "休業" };
-const OVERLAPS = "と、時間が重なっています。";
 const twinText = ({ one }: Words) => `同じ${one}なら、このままでかまいません。`;
-const at = (where: string, period: Period) => `（${where} ${periodParts(period).hours}）`;
 /** 重なる相手の文。同じ表の回（runs）で入ったもの（ID が「回-行目」で始まる）は、表の行目で書く */
-function takenText(taken: Taken[], { o, runs, words }: Pick<Rules<never, never>, "o" | "runs" | "words">) {
+function rivalText(taken: Taken[], { o, runs, words }: Pick<Rules<never, never>, "o" | "runs" | "words">) {
   const lineOf = (id: string) => {
     const run = runs.find((one) => id.startsWith(`${one}-`));
     return run && id.slice(run.length + 1).split("-")[0];
   };
-  const whoOf = ({ id, what }: Taken) => (lineOf(id) ? `表の ${lineOf(id)} 行目` : WHAT[what]);
-  const whereOf = ({ courtIds }: Taken) => courtIds.map((id) => courtName(o, id)).join("・");
-  const rest = (taken[0]?.count ?? 0) - taken.length;
-  const all = [...taken.map((one) => whoOf(one) + at(whereOf(one), one)), ...(rest ? [`ほか ${rest} 件`] : [])];
-  return `${all.join("・")}${OVERLAPS}${taken.some(({ id }) => lineOf(id)) ? twinText(words) : ""}`;
+  const text = takenText(o, taken, ({ id }) => (lineOf(id) ? `表の ${lineOf(id)} 行目` : null));
+  return text + (taken.some(({ id }) => lineOf(id)) ? twinText(words) : "");
 }
 
 /** 選べるもの（コートの ID か、すべてのコート）ごとの、使う面と名前 */
@@ -123,7 +116,7 @@ export function tableClash<E extends Entry>(seen: string, places: Places, words:
     const other = clashOf({ n, from: startAt.getTime(), to: endAt.getTime(), on, where });
     if (!other) return null;
     const period = { startAt: new Date(other.from), endAt: new Date(other.to) };
-    return `表の ${other.n} 行目${at(other.where, period)}${OVERLAPS}${twinText(words)}`;
+    return overlapText(`表の ${other.n} 行目`, other.where, period) + twinText(words);
   };
 }
 /** 入れられる行を、表の次の分を確かめるときに渡す形にする。日時は、続きのたびに 500 行までを読み直すので、数で書く */
@@ -174,7 +167,7 @@ export function sortUses<R extends UseRow, E extends Entry, O extends Own>(
     } else if (v.isOver) sorted.over.push(v);
     else if (!v.use) sorted.bad.push(v);
     else {
-      const problem = others ? takenText(others, rules) : clash(v.use);
+      const problem = others ? rivalText(others, rules) : clash(v.use);
       if (problem) sorted.bad.push(refused(v, problem));
       else sorted.fresh.push(v);
     }
