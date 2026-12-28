@@ -15,6 +15,11 @@ test("つなぎ先の画面からの、開いた・打っている・送った�
     const editing = { type: "editing", isEditing: is, startedAt: 1.5 };
     assert.deepEqual(read(editing), editing);
   }
+  for (const isAnswer of [true, false]) {
+    const who = { type: "who", isAnswer, startedAt: 1.5 };
+    assert.deepEqual(read({ ...who, who: "a-1 b_2" }), { ...who, who: ["a-1", "b_2"] });
+    assert.deepEqual(read({ ...who, who: "" }), { ...who, who: [] });
+  }
   const opened = { type: "opened", url: `${SERVER}/reservations`, startedAt: 1.5 };
   const shown = { ...opened, address: opened.url, isLoggingIn: false };
   assert.deepEqual(read({ ...opened, who: "a-1 b_2" }), { ...shown, who: ["a-1", "b_2"] });
@@ -95,6 +100,8 @@ test("決まった形でないものは、読まない", () => {
     { type: "editing", isEditing: true },
     { type: "editing", startedAt: 1 },
     { type: "editing", isEditing: true, startedAt: "1" },
+    { type: "who", isAnswer: true, startedAt: 1 },
+    { type: "who", who: "a-1", isAnswer: true },
   ])
     assert.equal(read(part), null, JSON.stringify(part));
 });

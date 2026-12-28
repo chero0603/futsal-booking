@@ -119,7 +119,8 @@ export const passkeyPlugin = ({ baseUrl }: AppConfig, rpName: string) =>
   });
 
 /** 画面のスクリプト（src/client/passkey.client.js）が直接呼ぶ、パスキーの登録 */
-const PASSKEY_REGISTRATION = new Set(["/passkey/generate-register-options", "/passkey/verify-registration"]);
+export const VERIFY_REGISTRATION = "/passkey/verify-registration";
+const PASSKEY_REGISTRATION = new Set(["/passkey/generate-register-options", VERIFY_REGISTRATION]);
 
 /** Better Auth の、処理の途中で呼ぶ関数が受け取るもの */
 type AuthContext = Parameters<typeof getSessionFromCtx>[0];
@@ -143,6 +144,15 @@ export async function refuseSwitched(
   // ここで置いた Cookie は、エラーに添えないと応答に残らない
   const body = { code: "MEMBER_SWITCHED", message: "Opened by another member" };
   throw new APIError("CONFLICT", body, ctx.responseHeaders);
+}
+
+/**
+ * パスキーの登録と同時に、ログインさせない（画面のスクリプトは頼まない）。応答の本文にログインのトークンと会員の情報が入り、サービス管理者では、
+ * 新しいログインで登録の後の確かめをすり抜けるため
+ */
+export function refuseRegistrationSession(ctx: Pick<AuthContext, "path" | "body">) {
+  if (ctx.path !== VERIFY_REGISTRATION) return;
+  if (z.object({ createSession: z.unknown() }).safeParse(ctx.body).data?.createSession) throw new APIError("FORBIDDEN");
 }
 
 /** 次に画面 pathname を開いたいまの人（person）に、使う人が替わったわけを 1 回だけ出す（src/http/opened-by.ts の reopen と同じ印を置く） */

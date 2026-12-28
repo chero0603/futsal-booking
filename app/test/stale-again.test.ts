@@ -16,6 +16,7 @@ function openTab(startedAt: number) {
     uses: 0,
     who: [],
     isLoggingIn: false,
+    sentBy: [],
     owner: [],
     coveredAt: 0,
   };

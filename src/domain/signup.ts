@@ -77,6 +77,8 @@ export const signUpDataSchema = z.object({
   entered: enteredSchema.optional(),
   /** 入力を修正中。送信履歴を残し、前の入力での登録は止める */
   editing: z.boolean().optional(),
+  /** 最後に入力を直し始めた送信の番号。コードを送っている間に、別のタブで直されたかを見分ける */
+  revision: z.string().optional(),
   /** 登録の後に戻る画面（予約や受付の途中で、LINE・Google から始めたとき。src/http/session.ts の nextOf で確かめたもの） */
   next: z.string().optional(),
 });
@@ -116,6 +118,41 @@ const CODE_REUSE_MS = 4 * 60_000;
 /** 前に送ったコードを、送り直さずに使ってもらうか。この登録の画面で間違えすぎたコードは、もう使えない */
 export const isReusable = ({ sentAt, wrong = 0 }: Pick<SignUpEntered, "sentAt" | "wrong">, now = Date.now()) =>
   now - sentAt <= CODE_REUSE_MS && wrong < CODE_TRIES;
+
+/**
+ * 入力の画面から送った、途中の情報の直し。username は、変えないなら null。icon は、画像を選んだか外したときだけ（key は、置いた一時画像。外したなら
+ * undefined）
+ */
+export type SignUpEdit = { revision: string; username: string | null; icon: { key: string | undefined } | null };
+
+/**
+ * いまの中身 current に、直したもの edit だけを重ね、直し始めたことを残す。seen は、この送信が読んだもの。その後に、別のタブで画像が替わっていれば、
+ * 見ていない画像で登録しないよう、重ねずに null を返す（この送信で画像を選んだか外したときを除く）
+ */
+export function editSignUp(seen: SignUpData, current: SignUpData, edit: SignUpEdit): SignUpData | null {
+  const { revision, username, icon } = edit;
+  if (!icon && current.draftIcon !== seen.draftIcon) return null;
+  return {
+    ...current,
+    ...(username === null ? {} : { username }),
+    ...(icon ? { draftIcon: icon.key, socialIcon: undefined } : {}),
+    editing: true,
+    revision,
+  };
+}
+
+/**
+ * revision の送信が、入力したアドレスにコードを送り終えた（entered）ので、コードの画面へ進める。送っている間に、別のタブで直し始めていれば、直した
+ * 内容で続けてもらうので、送ったことだけを残す。直し終わっていれば、何も変えない
+ */
+export function enterSignUp(current: SignUpData, revision: string | undefined, entered: SignUpEntered): SignUpData {
+  if (current.revision === revision) return { ...current, editing: undefined, entered };
+  return current.editing ? { ...current, entered } : current;
+}
+
+/** コードを送り直した（entered）ことを残す。送っている間に、別のタブでアドレスを変え終わっていれば、何も変えない */
+export const resendSignUp = (current: SignUpData, entered: SignUpEntered): SignUpData =>
+  current.entered?.email === entered.email ? { ...current, entered } : current;
 
 /** 登録に使える途中の情報 */
 export type ReadySignUp = SignUpData & { username: string };

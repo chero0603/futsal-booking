@@ -397,8 +397,9 @@ test("新規登録の途中の情報: 置いた中身を読み、書き換えて
   assert.equal(await signUps.find("h2"), null);
   const h2 = await started(signUps, NOW);
   const changed = { email: "jiro@example.jp" };
-  assert.deepEqual(await signUps.save(h1, changed, new Date(T0 + 1000)), { draftIcon: null });
-  assert.equal(await signUps.save("h3", changed, NOW), null, "もう無い");
+  assert.deepEqual(await signUps.save(h1, () => changed, new Date(T0 + 1000)), { before: DATA, after: changed });
+  assert.deepEqual(await signUps.save(h1, () => null, new Date(T0 + 2000)), { before: changed, after: null });
+  assert.equal(await signUps.save("h3", () => changed, NOW), null, "もう無い");
   assert.deepEqual((await signUps.find(h1))?.data, changed);
   assert.deepEqual((await signUps.find(h2))?.data, DATA);
   assert.deepEqual(rows("verification", ...columns), [
@@ -420,6 +421,40 @@ test("新規登録の途中の情報: 壊れた中身は null にする", async 
 /** いまの中身のまま受け取る */
 const asIs = (data: SignUpData) => data;
 
+test("新規登録の途中の情報を書き換えるときに、読んでから書くまでの間に、別の送信が書き換えたら、その中身に重ね直す。受け取られたか、取り消されたら、書かない", async () => {
+  const { binding, hook, rows } = members();
+  const signUps = signUpStore(binding);
+  const start = new Date();
+  const mark = new Date(start.getTime() + DAY);
+  /** 読んだ後、書く直前に work を済ませる */
+  const during = (hash: string, work: () => Promise<unknown>) =>
+    signUps.save(
+      hash,
+      (data) => {
+        hook.before = async () => {
+          hook.before = () => {};
+          await work();
+        };
+        return { ...data, next: "/reservations" };
+      },
+      start,
+    );
+  const h1 = await started(signUps, start);
+  const rename = () => signUps.save(h1, (current) => ({ ...current, username: "はなこ" }), start);
+  const result = await during(h1, rename);
+  const named = { ...DATA, username: "はなこ" };
+  assert.deepEqual(result, { before: named, after: { ...named, next: "/reservations" } });
+  assert.deepEqual((await signUps.find(h1))?.data, { ...named, next: "/reservations" });
+
+  const h2 = await started(signUps, start);
+  assert.equal(await during(h2, () => signUps.claim(h2, mark, asIs)), null, "受け取られた");
+  const claimed = await signUps.find(h2);
+  assert.deepEqual([claimed?.claimed, claimed?.data], [true, null]);
+  const h3 = await started(signUps, start);
+  assert.equal(await during(h3, () => signUps.cancel(h3)), null, "取り消された");
+  assert.ok(!rows("verification", "identifier").flat().includes(`signup:${h3}`));
+});
+
 test("新規登録を受け取るときに選ぶ: いまの中身から選んだものを返す。選べなければ受け取らない。選んでいる間に書き換わったら、選び直す", async () => {
   const { binding, hook, rows } = members();
   const signUps = signUpStore(binding);
@@ -436,7 +471,7 @@ test("新規登録を受け取るときに選ぶ: いまの中身から選んだ
     if (!seen.length)
       hook.before = async () => {
         hook.before = () => {};
-        await signUps.save(h1, changed, start);
+        await signUps.save(h1, () => changed, start);
       };
     seen.push(data);
     return { ...data, editing: true };

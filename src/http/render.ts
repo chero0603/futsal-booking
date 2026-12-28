@@ -61,7 +61,8 @@ export async function render(
   // アプリでは共通のメニューを出さないので、ここで読む。フォームの無い画面を開いたときも、ログインの期限を延ばし、本人確認の前のログインを終わらせる
   if (app) await getSession(c);
   // アプリは、知らせてきた画面を、アドレスだけで開き直すことがある（送った後の画面は、送り直さないと開けない）
-  const uses = { ...opts, app, opened: app && c.req.method === "GET" };
+  const isAnswer = app && c.req.method !== "GET";
+  const uses = { ...opts, app, opened: app && !isAnswer };
   const used = SCRIPTS.filter(({ use }) => uses[use]);
   if (used.length) c.set("csp", used.some(({ fetches }) => fetches) ? CSP_FETCH : CSP_SCRIPT);
   if (opts.location) c.set("location", true);
@@ -75,7 +76,8 @@ export async function render(
       body: await markForms(body, () => readerMark(c)),
       scripts: await Promise.all(used.flatMap(({ files }) => files.map((file) => assetUrl(`${file}.js`)))),
       turnstile: opts.turnstile,
-      who: uses.opened ? await appMarks(c) : undefined,
+      who: app ? await appMarks(c) : undefined,
+      isAnswer,
     }),
     opts.status ?? 200,
   );

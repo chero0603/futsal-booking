@@ -47,7 +47,7 @@ login.get("/login", async (c) => {
   // LINE・Google で、まだ会員でない方が戻ってきた（会員は作らず、登録の途中の情報を作った。src/infra/social-signup.ts）
   if (error === SIGNUP_REQUIRED) {
     const s = next ? await readSignUp(c) : null;
-    if (next && s?.kind === "active") await saveSignUp(c, s.tokenHash, { ...s.data, next });
+    if (next && s?.kind === "active") await saveSignUp(c, s.tokenHash, (current) => ({ ...current, next }));
     return c.redirect("/signup");
   }
   return loginPage(c);

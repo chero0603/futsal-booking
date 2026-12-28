@@ -118,6 +118,33 @@ async function claim<T extends SignUpData>(
   return meta.changes > 0 ? { taken: "done", data } : claim(db, tokenHash, markExpiresAt, choose);
 }
 
+/**
+ * 途中の情報を、いまの中身から change で作ったものに書き換え（期限はそのまま）、前と後の中身を返す。画面が読んだものをまるごと書くと、その間に別の
+ * 送信が直した内容が消えるため。change が null なら、書き換えない（after も null）。取り消されたか、登録を完了する処理が受け取っていて、もう無ければ null
+ */
+async function save(
+  db: D1Database,
+  tokenHash: string,
+  change: (current: SignUpData) => SignUpData | null,
+  now: Date,
+): Promise<{ before: SignUpData; after: SignUpData | null } | null> {
+  const key = signUpKey(tokenHash);
+  const found = await one(
+    db.prepare('SELECT "value" FROM "verification" WHERE "identifier" = ?').bind(key),
+    z.object({ value: z.string() }),
+  );
+  const before = found && parseData(found.value);
+  if (!before) return null;
+  const after = change(before);
+  if (!after) return { before, after };
+  const { meta } = await db
+    .prepare('UPDATE "verification" SET "value" = ?, "updatedAt" = ? WHERE "identifier" = ? AND "value" = ?')
+    .bind(JSON.stringify(after), now.toISOString(), key, found.value)
+    .run();
+  // 読んだ後に、直されたか、受け取られたか、消えたら、読み直す
+  return meta.changes > 0 ? { before, after } : save(db, tokenHash, change, now);
+}
+
 export const signUpStore = (db: D1Database) => ({
   start: (data: SignUpData, previous?: string, now = new Date()) => start(db, data, previous, now),
 
@@ -142,21 +169,9 @@ export const signUpStore = (db: D1Database) => ({
     );
   },
 
-  /**
-   * 登録の途中の情報を書き換え（期限はそのまま）、直前の中身が指していた一時画像（draftIcon。無ければ null）を返す。取り消されたか、登録を完了
-   * する処理が受け取っていて、もう無ければ null
-   */
-  save: async (tokenHash: string, data: SignUpData, now: Date) => {
-    const key = signUpKey(tokenHash);
-    const [before] = await db.batch([
-      db.prepare('SELECT "value" FROM "verification" WHERE "identifier" = ?').bind(key),
-      db
-        .prepare('UPDATE "verification" SET "value" = ?, "updatedAt" = ? WHERE "identifier" = ?')
-        .bind(JSON.stringify(data), now.toISOString(), key),
-    ]);
-    const value = takenValue(before);
-    return value === null ? null : { draftIcon: draftIconOf(value) };
-  },
+  /** 途中の情報を、いまの中身から change で作ったものに書き換える（save） */
+  save: (tokenHash: string, change: (current: SignUpData) => SignUpData | null, now: Date) =>
+    save(db, tokenHash, change, now),
 
   claim: <T extends SignUpData>(tokenHash: string, markExpiresAt: Date, choose: (data: SignUpData) => T | null) =>
     claim(db, tokenHash, markExpiresAt, choose),
@@ -188,12 +203,15 @@ export const signUpStore = (db: D1Database) => ({
     const [found] = await db.batch([
       db.prepare(left).bind(mark, LEFT),
       // 登録で作った端末の記録。その間に、本人が別のタブかほかの端末でログインしていれば、残す（同じ端末なら、同じ記録を使っている。消すと、次に
-      // 新しい端末でログインされたときに、最初の端末と取り違えて知らせない）。ほかの端末でログインして知らせた分（notifiedAt）も残す
+      // 新しい端末でログインされたときに、最初の端末と取り違えて知らせない）。もうログアウトしていても分かるように、操作の記録に残った、ログインの
+      // 数も見る（登録そのものの分が 1 つある）。ほかの端末でログインして知らせた分（notifiedAt）も残す
       db
         .prepare(
           `DELETE FROM "knownDevice" WHERE "userId" = (SELECT "userId" FROM "session" WHERE "token" = ?1)
             AND "notifiedAt" IS NULL
             AND NOT EXISTS (SELECT 1 FROM "session" WHERE "userId" = "knownDevice"."userId" AND "token" <> ?1)
+            AND (SELECT count(*) FROM "auditLog"
+                  WHERE "actorId" = "knownDevice"."userId" AND "action" = 'account.sign_in') <= 1
             AND EXISTS (SELECT 1 FROM "verification" WHERE "identifier" = ?2 AND "value" = ?3)`,
         )
         .bind(session, mark, LEFT),

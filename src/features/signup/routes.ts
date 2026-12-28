@@ -12,11 +12,15 @@ import { sha256 } from "../../domain/hash.ts";
 import { ICON_TOO_BIG } from "../../domain/icon.ts";
 import { accountRegisteredMail } from "../../domain/mail.ts";
 import {
+  editSignUp,
+  enterSignUp,
   isReusable,
+  resendSignUp,
   SIGNUP_ACCOUNT_TAKEN,
   SIGNUP_EMAIL_TAKEN,
   SIGNUP_REQUIRED,
   type SignUpData,
+  type SignUpEdit,
   type SignUpEntered,
   readySignUp,
   signUpMarkExpiresAt,
@@ -291,14 +295,20 @@ signup.post(
     // 入力の誤りは、まとめて1回で知らせる。メールアドレスがほかの会員のものかは、画面では知らせない（会員かどうかを
     // 分からないようにするため。お知らせのメールを送る）
     const errors = [...(s.data.email ? [] : checkFields([FIELDS.email], { email })), ...nameErrors];
-    const failure = await changeDraft(c, s, nameErrors.length ? null : username, icon, removeIcon, raw["iconVersion"]);
+    const failure = await changeDraft(c, s, {
+      username: nameErrors.length ? null : username,
+      email: errors.length || s.data.email ? null : email,
+      icon,
+      removeIcon,
+      shownIcon: raw["iconVersion"],
+    });
     if (failure) errors.push(...errorOn("icon", failure.message));
     if (errors.length) return signUpPage(c, { ...s.data, username }, email, errors, failure?.status);
     if (s.data.email) return complete(c, s, s.data.email);
 
     const entered = await enterEmail(c, s, email);
     if (typeof entered === "string") return signUpPage(c, s.data, email, errorOn("email", entered));
-    await saveSignUp(c, s.tokenHash, { ...s.data, editing: undefined, entered });
+    await saveSignUp(c, s.tokenHash, (current) => enterSignUp(current, s.data.revision, entered));
     return c.redirect("/signup/verify");
   },
 );
@@ -362,7 +372,8 @@ signup.post("/signup/resend", async (c) => {
   const { email } = s.entered;
   const { result, notified } = await sendCode(c, s, email, "known");
   if (result.kind === "sent") {
-    await saveSignUp(c, s.tokenHash, { ...s.data, entered: { email, sentAt: Date.now(), notified } });
+    const entered = { email, sentAt: Date.now(), notified };
+    await saveSignUp(c, s.tokenHash, (current) => resendSignUp(current, entered));
   }
   return verifyPage(c, s, { errors: errorOn("otp", sendError(result)), notice: resendNotice(result) });
 });
@@ -449,42 +460,51 @@ async function finishIcon(c: C, s: Active, userId: string | null) {
   return !attached;
 }
 
-/** 登録の途中のユーザーネーム（誤りがあって変えないなら null）とアイコンを入れ替える。できなければ、画面に出す文を返す */
-async function changeDraft(
-  c: C,
-  s: Active,
-  username: string | null,
-  icon: File | undefined,
-  removeIcon: string | undefined,
-  shownIcon: unknown,
-) {
+const ICON_CHANGED = {
+  message: "別の画面でアイコンが変更されました。画像を確認してもう一度送信してください。",
+  status: 400 as const,
+};
+/** 入力の画面から送ったもの。username と email は、誤りがあって変えないなら null（email は、確かめ終えていて、入力しないときも） */
+type Sent = {
+  username: string | null;
+  email: string | null;
+  icon: File | undefined;
+  removeIcon: string | undefined;
+  shownIcon: unknown;
+};
+
+/** これから、前に確かめ始めたのとは別のアドレスにコードを送るか。別のタブで直している途中なら、そのタブのアドレスが分からないので、別とみなす */
+const isMoving = ({ editing, entered }: SignUpData, email: string | null) =>
+  email !== null && (editing === true || email !== entered?.email);
+
+/**
+ * 登録の途中のユーザーネームとアイコンを入れ替える。できなければ、画面に出す文を返す。入力を直している間は公開名と画像を一緒に保持し、前の確認画面
+ * からの登録を止める。同じ宛先に4分以内なら再送しないよう、前回の入力と送信時刻は残す。アドレスだけを変えるときも、これからコードを送る間に、別の
+ * タブで直されたと分かるように、直し始めたことを残す
+ */
+async function changeDraft(c: C, s: Active, { username, email, icon, removeIcon, shownIcon }: Sent) {
   // 選択・解除がなければ、その画面で確認した一時画像だけを引き継ぐ。
   const keepIcon = !icon && !removeIcon;
-  if (keepIcon && shownIcon !== (await iconVersion(s.data)))
-    return {
-      message: "別の画面でアイコンが変更されました。画像を確認してもう一度送信してください。",
-      status: 400 as const,
-    };
-  const previous = s.data.username;
-  if (username) s.data.username = username;
-  if (keepIcon && previous === s.data.username) return null;
+  if (keepIcon && shownIcon !== (await iconVersion(s.data))) return ICON_CHANGED;
+  const renamed = username === s.data.username ? null : username;
+  if (keepIcon && renamed === null && !isMoving(s.data, email)) return null;
   const saved = icon ? await uploadIcon(c, icon, "signup-icon:" + s.tokenHash, true) : null;
   if (saved && "message" in saved) return saved;
-  if (!keepIcon) {
-    delete s.data.socialIcon;
-    s.data.draftIcon = saved?.key;
-  }
-  // 入力を直している間は公開名と画像を一緒に保持し、前の確認画面からの登録を止める。
-  // 同じ宛先に4分以内なら再送しないよう、前回の入力と送信時刻は残す。
-  await saveDraft(c, s, saved?.key);
-  return null;
+  const edit = { revision: crypto.randomUUID(), username: renamed, icon: keepIcon ? null : { key: saved?.key } };
+  return (await saveDraft(c, s, edit)) ? null : ICON_CHANGED;
 }
 
-/** 直した途中の情報を残し、使わなくなった一時画像を消す。placed は、いま置いた画像 */
-async function saveDraft(c: C, s: Active, placed: string | undefined) {
-  const before = await saveSignUp(c, s.tokenHash, { ...s.data, editing: true });
+/** 直した途中の情報を残し、使わなくなった一時画像を消す。その前に、別のタブで画像が替わっていて、残さなかったときだけ false */
+async function saveDraft(c: C, s: Active, edit: SignUpEdit) {
+  const seen = s.data;
+  const saved = await saveSignUp(c, s.tokenHash, (current) => editSignUp(seen, current, edit));
+  const after = saved ? saved.after : editSignUp(seen, seen, edit);
+  // 残さなかったときも、いまの中身にする（断った画面で、替わった画像を確かめられるように）
+  s.data = after ?? saved?.before ?? seen;
+  if (!after) return false;
   // 消すのは、書き換える直前に置いてあった画像（この送信が読んだ後に、別の送信が置いたものかもしれない）。画像を置いている間に、取り消されたか、
   // 登録を完了する処理が受け取っていれば、置いた画像を、だれも使わない
-  const unused = before ? before.draftIcon : placed;
-  if (unused && (!before || unused !== s.data.draftIcon)) await c.var.icons.remove(unused, true);
+  const unused = saved ? saved.before.draftIcon : edit.icon?.key;
+  if (unused && (!saved || unused !== after.draftIcon)) await c.var.icons.remove(unused, true);
+  return true;
 }
