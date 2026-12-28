@@ -716,7 +716,10 @@ test("取り込んだ後に直したものは、回を取り消しても残る�
   ).entries()) {
     const run = runOf((await IMPORTS[kind](tab)).text);
     const edit = `${TOP}/${kind}/${String(rows(app, table, "id").flat()[0])}/edit`;
-    const own = Object.entries(filled((await tab.get(edit)).text, edit)).map(([k, v]) => [k, unescape(v)] as const);
+    // 休業の欄の送り先には、日付（?date=）が付く
+    const own = Object.entries(filled((await tab.get(edit)).text, `${edit}[^"]*`)).map(
+      ([k, v]) => [k, unescape(v)] as const,
+    );
     const saved = await tab.post(edit, { ...Object.fromEntries(own), ...change, do: "save" });
     assert.match(saved.location ?? "", /done=/, kind);
     await press(tab, run, "この取り込みを取り消す");
