@@ -3,13 +3,14 @@
 import { Hono } from "hono";
 import { dateOf, minutesOf } from "../../domain/jst.ts";
 import { canClose, ledgerCourts } from "../../domain/ledger.ts";
-import { periodText, placeText } from "../../domain/schedule.ts";
+import { periodParts, placeText } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { errorOn, type FieldError, pageError } from "../../http/fields.ts";
 import { checkValues, sentValues } from "../../http/forms.ts";
 import { askedDate, courtName, movedTo, opened, shownKinds } from "../../http/ledger.ts";
 import type { OpenedFacility } from "../../http/staff.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { datesOf, dayOf, isUnmoved, placeErrors, placeLines, placeOf } from "./change.ts";
 import { readDay, readTime, spanOf, TAKEN, type Values } from "./entry.ts";
 import { moveForm } from "./forms.ts";
@@ -67,7 +68,7 @@ function closurePage(c: C, o: OpenedFacility, closure: Closure, error: string | 
     notice: noticeOf(c),
     error,
     facts: [
-      { label: "日時", value: periodText(closure) },
+      { label: "日時", value: whenText(periodParts(closure)) },
       { label: "コート", value: courtName(o, courtId) },
       ...(note ? [{ label: "理由", value: note }] : []),
     ],

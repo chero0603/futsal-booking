@@ -7,7 +7,7 @@ import { isUniform } from "../../domain/event-price.ts";
 import { signsOf } from "../../domain/event-signs.ts";
 import { countText, isDecided, stateOf, statusText } from "../../domain/event-status.ts";
 import { mapUrl } from "../../domain/place.ts";
-import { periodParts, periodText } from "../../domain/schedule.ts";
+import { periodParts } from "../../domain/schedule.ts";
 import type { AppEnv } from "../../http/context.ts";
 import { cardOf, type Event, factsOf, headsOf, lastTime, placeOf } from "../../http/events.ts";
 import { type Facility, onFacility } from "../../http/facility.ts";
@@ -40,7 +40,7 @@ events.get(
       types: [null, ...EVENT_TYPE_IDS].map((id) => typePick(found, id, type)),
       cards: shown
         .filter((event) => !type || event.type === type)
-        .map((event) => ({ ...cardOf(found, event, now), period: periodText(event), place: placeOf(event) })),
+        .map((event) => ({ ...cardOf(found, event, now), ...periodParts(event), place: placeOf(event) })),
       none: `これからの${type ? EVENT_TYPES[type].label : "イベント"}は、ありません。`,
     });
     return render(c, `イベント（${found.name}）`, body, { wide: true });

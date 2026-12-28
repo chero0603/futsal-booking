@@ -8,7 +8,7 @@ import type { App } from "./app.ts";
 import { fill, span } from "./booking.ts";
 import { add, barOf, entryOf, waitOf } from "./entries.ts";
 import { addMember, MINUTE, reopens, rows, screen, sentBy, signIn, type Tab, withoutRandom } from "./flows.ts";
-import { h, names, plain } from "./ledger.ts";
+import { h, joined, names, plain } from "./ledger.ts";
 import { BOOK, enter, umi } from "./reserve.ts";
 
 type Page = Awaited<ReturnType<Tab["get"]>>;
@@ -344,7 +344,7 @@ test("施設のメンバーに替わったときも、登録してある名前�
 // ---------- 待つのをやめる ----------
 
 /** 予約の一覧で待っているイベントの、人数 */
-const waiting = ({ text }: Page) => names(text, /エンジョイ個サル（(\d+人)）/g);
+const waiting = ({ text }: Page) => names(joined(text), /エンジョイ個サル（(\d+人)）/g);
 
 for (const [how, from, to] of SWITCHES)
   test(`待つのをやめる: 一覧を開いたまま、使う人が替わった後に押すと、2 人とも待ったままで、いまの人の一覧を見せ直す（${how}）`, async (t) => {

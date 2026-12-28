@@ -1,5 +1,7 @@
 // 画面の見た目。色・角丸・文字の大きさ・余白は、先頭の :root の変数だけで決める（test/css.test.ts が確かめる）。
-// トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す
+// トンマナを当てるまでは白・黒・灰色だけで描き、当てるときは変数を差し替える。色だけで意味を伝えず、誤りは「！」と太い枠で示す。
+// 時刻・人数・金額は、数と単位のあいだで折らない。短いものは keep（折らない）、長いものは unit（まるごと次の行へ送り、1 行に
+// 入らないときだけ中で折る。リンクの下線は、自分で引き継ぐ）。金額と時刻に word-break:keep-all は使わない（Safari は「8,」「19:」の後ろで折る）
 import { AFTER_CSS } from "./after-css.ts";
 import { ENTRY_CSS } from "./entry-css.ts";
 import { LEDGER_CSS } from "./ledger-css.ts";
@@ -142,6 +144,7 @@ dl{margin:0}dt{font-size:var(--t2);color:var(--sub)}dd{margin:0 0 var(--s3)}
 dd,.alert,p{overflow-wrap:anywhere}
 .lines{white-space:pre-line}
 .keep{white-space:nowrap}
+.unit{display:inline-block;text-decoration:inherit}
 .rates{width:100%;border-collapse:collapse;font-size:var(--t2);overflow-wrap:anywhere}
 .rates th,.rates td{padding:var(--s2);border:1px solid var(--line);text-align:left}
 .rates tbody th[scope=row]{font-weight:400}

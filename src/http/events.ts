@@ -5,10 +5,11 @@ import { signsOf } from "../domain/event-signs.ts";
 import { countText, headsText, isAccepting, stateOf, statusText } from "../domain/event-status.ts";
 import { addDays, dateOf, timeOf } from "../domain/jst.ts";
 import { LEDGER_DAYS } from "../domain/ledger.ts";
-import { periodText } from "../domain/schedule.ts";
+import { periodParts } from "../domain/schedule.ts";
 import type { C } from "./context.ts";
 import { eventPath } from "./entry.ts";
 import type { Facility } from "./facility.ts";
+import { whenText } from "./views/whole.ts";
 
 export type Event = NonNullable<Awaited<ReturnType<C["var"]["store"]["events"]["find"]>>>;
 
@@ -57,7 +58,7 @@ export function factsOf(event: Event, now: Date) {
   const { label, unit } = EVENT_TYPES[event.type];
   const waiting = waitingText(event, now);
   return [
-    { label: "日時", value: periodText(event) },
+    { label: "日時", value: whenText(periodParts(event)) },
     { label: "種類", value: label },
     ...(event.courts.length ? [{ label: "コート", value: event.courts.join("・") }] : []),
     { label: "申し込み", value: countText(event) },

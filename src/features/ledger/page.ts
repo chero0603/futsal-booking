@@ -5,7 +5,7 @@ import { DAY_END, yen } from "../../domain/court-rate.ts";
 import { canMove, countText } from "../../domain/event-status.ts";
 import { addDays, dateOf, minutesOf, timeOf } from "../../domain/jst.ts";
 import { dropsOn, ledgerCourts, staffRules } from "../../domain/ledger.ts";
-import { dayText, fullDate, periodParts, schedule, WEEK, weekOf } from "../../domain/schedule.ts";
+import { dayText, periodParts, schedule, WEEK, weekdayText, weekOf } from "../../domain/schedule.ts";
 import { isInsider, isManager } from "../../domain/tenant.ts";
 import type { C } from "../../http/context.ts";
 import { type Booking, courtName, eventLink, isVisible, shownKinds } from "../../http/ledger.ts";
@@ -13,6 +13,7 @@ import { render } from "../../http/render.ts";
 import { boardOf, dayId } from "../../http/schedule.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import type { Html } from "../../http/views/layout.ts";
+import { datesText } from "../../http/views/whole.ts";
 import { canceledView, glanceBody, ledgerBody, type Table } from "./views.ts";
 
 export const kindName = (o: OpenedFacility, id: string) => o.facility.kinds.find((kind) => kind.id === id)?.name ?? "";
@@ -176,7 +177,9 @@ function periodOf(c: C, o: OpenedFacility, v: { date: string; from: string; days
   const viewLink = (view: Record<string, string>) =>
     `/staff/t/${o.tenant.id}/schedule?${new URLSearchParams({ date, ...view, ...pickedQuery(c) })}`;
   return {
-    period: isDay ? fullDate(from) : `${dayText(from)}〜${dayText(addDays(from, WEEK - 1))}`,
+    period: isDay
+      ? html`${dayText(from)}<span class="unit">（${weekdayText(from)}）</span>`
+      : datesText(dayText(from), dayText(addDays(from, WEEK - 1))),
     unit: isDay ? ("日" as const) : ("週" as const),
     previous: goTo(addDays(from, -days)),
     next: goTo(addDays(from, days)),

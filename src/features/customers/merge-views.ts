@@ -77,7 +77,7 @@ ${typed.map(
 )}`;
 
 /** 2 人とも申し込んでいるイベント。links は、2 人の申し込み */
-type Shared = { name: string; when: string; links: { href: string; label: string }[] };
+type Shared = { name: string; when: Html; links: { href: string; label: string }[] };
 const sharedPart = (events: Shared[]) =>
   html`${alert("同じイベントに、2 人とも申し込んでいます。先に、どちらかの申し込みを取り消してください。")}
 ${events.map(

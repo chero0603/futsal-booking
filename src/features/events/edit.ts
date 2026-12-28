@@ -5,7 +5,7 @@ import { changedText, changesOf, placesAfter, planAfter, savedAs, seenOf } from 
 import { contentChange, countError, type EventContent } from "../../domain/event.ts";
 import { canChange, canMove, countText, isAccepting, leftOf } from "../../domain/event-status.ts";
 import { dateOf, timeOf } from "../../domain/jst.ts";
-import { periodText, whenOf } from "../../domain/schedule.ts";
+import { periodParts, whenOf } from "../../domain/schedule.ts";
 import { staffActor } from "../../http/actor.ts";
 import type { AppEnv, C } from "../../http/context.ts";
 import { type Event, placeOf } from "../../http/events.ts";
@@ -14,6 +14,7 @@ import { checkForm } from "../../http/forms.ts";
 import { eventLink, movedTo, onOpenEvent, onStaffEvent } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { whenText } from "../../http/views/whole.ts";
 import { CHOICES, contentForm, contentValues, errorList, type Values } from "./forms.ts";
 import { type Placed, placeChoices, placeFor, placeValues, readMove, refusalsOf } from "./place.ts";
 import { openedOf } from "./roster.ts";
@@ -37,7 +38,7 @@ async function editPage(c: C, o: OpenedFacility, event: Event, v: Outcome) {
   const body = editBody({
     action: `${eventLink(o, event.id)}/edit`,
     back: eventLink(o, event.id),
-    when: periodText(event),
+    when: whenText(periodParts(event)),
     place: placeOf(event),
     choices: isMovable ? placeChoices(o, event) : null,
     version: String(event.version),
