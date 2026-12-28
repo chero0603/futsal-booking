@@ -86,13 +86,13 @@ function digitsIn(body: string) {
 
 /**
  * 応答の本文 body に、確認コード codes を出さない。断った画面が、打ったコードを欄に戻すのは正しい動きなので、その要求で送ったもの
- * （sent。アドレスと、フォームか JSON の中身）は除く。数字だけでないコード（審査用）は、そのまま探す
+ * （sent。アドレスと、フォームか JSON の中身）は除く。数字だけでないもの（審査用のコード、Expo のアクセストークン）は、そのまま探す
  */
 function assertNoCode(body: string, codes: string[], sent: string) {
   const digits = digitsIn(body);
   const isShown = (code: string) => (/^\d+$/.test(code) ? digits.has(code) : body.includes(code));
   const leaked = codes.filter((code) => isShown(code) && !sent.includes(code));
-  assert.deepEqual(leaked, [], "応答の本文に、その要求で送っていない確認コードが出ている");
+  assert.deepEqual(leaked, [], "応答の本文に、その要求で送っていない確認コードか、秘密の値が出ている");
 }
 
 /** 送信方法 console が出すメール */
@@ -132,7 +132,7 @@ export type App = ReturnType<typeof startApp>;
 
 /**
  * アプリを動かす。会員・セッションなどは db で、置いたアイコンは icons で直接見る。設定と秘密、画像の変換の振る舞いは、
- * 変えたい項目だけ渡す。テストの終わりに、ログ（メールのほかの行）に連絡先と確認コード、スマホの番号が出ていないことを確かめる
+ * 変えたい項目だけ渡す。テストの終わりに、ログ（メールのほかの行）に連絡先と確認コード、スマホの番号、Expo のアクセストークンが出ていないことを確かめる
  */
 export function startApp(
   t: TestContext,
@@ -163,6 +163,7 @@ export function startApp(
       ses: undefined,
       smtp: undefined,
       turnstileSecretKey: undefined,
+      expoAccessToken: undefined,
       review: undefined,
       ...over.secrets,
     },
@@ -173,21 +174,22 @@ export function startApp(
       return m ? [{ to: m[1] ?? "", subject: m[2] ?? "", text: m[3] ?? "" }] : [];
     });
   const known = new Set<string>();
-  /** 審査用のコード。途中で替えるか消しても、前のものが残る */
-  const reviewCodes = new Set<string>();
+  /** 審査用のコードと、Expo のアクセストークン。途中で替えるか消しても、前のものが残る */
+  const hidden = new Set<string>();
   /**
-   * 会員と施設のお客さんの連絡先、メールの宛先と確認コード、通知を受け取るスマホの番号、ストアの審査用のアドレスとコード。変える前と
-   * 消す前の値も残るように足していく
+   * 会員と施設のお客さんの連絡先、メールの宛先と確認コード、通知を受け取るスマホの番号、ストアの審査用のアドレスとコード、Expo の
+   * アクセストークン。変える前と消す前の値も残るように足していく
    */
   const personal = () => {
-    const { review } = bindings.secrets;
-    if (review) reviewCodes.add(review.code);
+    const { review, expoAccessToken } = bindings.secrets;
+    for (const value of [review?.code, expoAccessToken]) if (value) hidden.add(value);
     const now = [
       ...rowsOf({ db }, "user", "email", "phoneNumber").flat(),
       ...rowsOf({ db }, "customer", "email", "phone").flat(),
       ...rowsOf({ db }, "pushDevice", "token").flat(),
       ...mails().flatMap(({ to, subject }) => [to, /\d{6}/.exec(subject)?.[0]]),
-      ...Object.values(review ?? {}),
+      review?.email,
+      ...hidden,
     ];
     for (const value of now) if (value) known.add(String(value).toLowerCase());
     return [...known];
@@ -266,7 +268,7 @@ export function startApp(
           const known = personal();
           assertSafe(res, bindings.config.secure, known);
           const codes = known.filter((value) => /^\d{6}$/.test(value));
-          assertNoCode(body, [...codes, ...reviewCodes], sent);
+          assertNoCode(body, [...codes, ...hidden], sent);
           return { res, body };
         },
         signUpMark,

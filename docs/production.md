@@ -78,7 +78,7 @@ npx wrangler d1 create futsal-booking
 | `APP_NAME` | 画面とメールに出すサービス名 |
 | `BASE_URL` | 公開する URL の Origin（例 `https://member.example.jp`）。大文字や末尾の `/` は直して使う。パス・クエリ・`#` を付けると設定の誤り（下のとおり 500 になる） |
 | `MAIL_TRANSPORT` | `ses`（Amazon SES）か `smtp`（レンタルサーバーのメールアカウントなど）。空にするとメール機能（メールでのログイン・通知）を止める。必要な値（SES は `SES_REGION` と鍵、SMTP は `SMTP_HOST`・`SMTP_PORT`・`SMTP_USER`・`SMTP_PASSWORD`）が欠けたときも止める。SMTP では、`MAIL_FROM` がアドレスだけの形でない（表示名つきなど）ときや、`SMTP_HOST` がホスト名の形でない（`https://` やポートつきなど）ときも止める |
-| `PUSH_TRANSPORT` | スマホの通知（`docs/booking.md`）の送り方。`expo` なら Expo に頼む（鍵の準備は `docs/app.md`）。空（はじめの値）なら送らないので、アプリを公開するときに `expo` にする。どちらでも、メールは届く |
+| `PUSH_TRANSPORT` | スマホの通知（`docs/booking.md`）の送り方。`expo` なら Expo に頼む（鍵の準備は `docs/app.md`）。空（はじめの値）なら送らないので、アプリを公開するときに `expo` にして、下の「スマホの通知を、このアプリからしか送れないようにする」を行う。どちらでも、メールは届く |
 | `MAIL_FROM` | 送信元アドレス（SES は認証済みのドメインのアドレス、SMTP は送るメールアカウントのアドレス）。SMTP では、差出人の名前に `APP_NAME` を付ける |
 | `SES_REGION` | SES のリージョン（既定 `ap-northeast-1`）。`ses` のときだけ使う |
 | `SMTP_HOST` | SMTP サーバーのホスト名（`smtp` のときだけ使う）。サーバーの証明書に載っている名前にする（下の「4. 外部サービスの設定」） |
@@ -143,6 +143,12 @@ npx wrangler secret put SMTP_PASSWORD
 npx wrangler secret put TURNSTILE_SECRET_KEY
 ```
 
+アプリを公開するときは、次も登録します（作り方と、前後に行うことは、下の「スマホの通知を、このアプリからしか送れないようにする」）。
+
+```bash
+npx wrangler secret put EXPO_ACCESS_TOKEN
+```
+
 `BETTER_AUTH_SECRET` は `openssl rand -base64 32` で作った新しい値にし、ローカルの値を使い回さないでください。変えると全員がログアウトされます。
 
 ### 4. 外部サービスの設定
@@ -201,3 +207,32 @@ npx wrangler whoami
 
 - 環境変数か `.env` の類（`.env`・`.env.local`・`.env.<env>`・`.env.<env>.local`）に API トークン（`CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_API_KEY` と `CLOUDFLARE_EMAIL`・旧い名前の `CF_API_TOKEN`・`CF_API_KEY`・`CF_EMAIL`）がある。`logout` はこれを消さず、トークンがあるあいだは保存済みのログインも消さない。ファイルなら消し、シェルの設定なら消して端末を開き直してから、もう一度 `logout` と `whoami` を行う
 - `logout` がネットワークの誤りなどで途中で失敗した（画面に誤りが出る）。もう一度 `npx wrangler logout` する。何度やっても失敗するときは、`whoami` が表示する認証情報の場所（`Credentials are stored in: …`。Mac・WSL2 や設定で場所が違う）のファイルを人が消す。OS のキーチェーンに置く設定（`npx wrangler auth keyring`）なら、キーチェーンの wrangler の項目も消す。そのあと 3 と 4 で確かめる
+
+## スマホの通知を、このアプリからしか送れないようにする
+
+スマホの通知は、Expo に頼んで送ります。はじめの設定では、送り先の番号を知った人なら、だれでも、そのスマホに通知を送れます。Expo のアクセストークン（`EXPO_ACCESS_TOKEN`）を必須にすると、正しいトークンの無い要求を、Expo が断ります。アプリを公開する前に、人が 1 回だけ行います。
+
+**順番を守ります。** 本番のアプリがトークンを付けて送る前に、Expo の画面で必須にすると、アプリからの通知もすべて断られて、止まります。メールは今までどおり届きますが、断られた通知は、後から送り直しません。
+
+1. **トークンを作る**: [Expo の Access tokens の画面](https://expo.dev/settings/access-tokens)で、この用途だけのトークンを作ります。チャットや Issue に貼りません
+   - 通知を送るだけの権限は、[Expo の文書](https://docs.expo.dev/accounts/programmatic-access/)に書かれていません。ふつうに作った個人のトークンでは、それを持つ人が、自分に代わって、自分のアカウントを操作できます
+   - 漏れたときの害を小さくするため、ロボットのユーザー（robot user）を作り、いちばん弱い役割（Viewer）を付けて、そのトークンを使います。個人のトークンにするなら、「Limit access」で、役割とアカウントを絞ります
+   - 通知を送るのに要る役割は、文書に書かれていません（未確認）。6 で届かなければ、[役割](https://docs.expo.dev/accounts/account-types/#manage-access)を 1 つずつ強くします
+2. **本番に登録する**: `npx wrangler login` して、上の「3. 秘密の値を登録する」のコマンドで、`EXPO_ACCESS_TOKEN` に入れます
+3. **デプロイする**: `PUSH_TRANSPORT` が `expo` になっていることを確かめて、`npm run deploy` を行います
+4. **通知が届くことを見る**: アプリのマイページで受け取る設定にしてから、ブラウザで施設のスタッフとしてログインし、その会員の予約を直します。届かなければ、[アプリの手順](app.md#うまくいかないとき)の「通知が届かない」を見て、直してから進みます。ここで届いても、トークンが正しいとは限りません（必須にする前に、Expo が誤ったトークンを断るかは、文書に書かれていない。未確認）
+5. **Expo の画面で必須にする**: 1 と同じ画面で、通知を送るのにアクセストークンが要る設定（enhanced push security）を入れます。この設定が、同じアカウントのほかのアプリにも効くかは、文書に書かれていません（未確認）
+6. **もう一度、届くことを見る**: 4 と同じに確かめます。届かず、ログに `notification.push_failed` が出ていれば、すぐに 5 の設定を外し（通知は、トークンが無くても届くようになる）、トークンを入れ直すか（2）、役割を強くして（1）から、5 をやり直します
+
+終わったら、「7. ログアウトする」を行い、Expo の画面からもログアウトします。
+
+以上の Expo の動きは、[通知の文書](https://docs.expo.dev/push-notifications/sending-notifications/#additional-security)と[トークンの文書](https://docs.expo.dev/accounts/programmatic-access/)で 2026-12-28 に確かめたものです。実際のトークンでは、まだ試していません。
+
+### トークンが漏れたとき
+
+漏れたトークンでは、通知のほかに、その役割でできることもできます。次の順で、すぐに取り替えます。1 から 3 が終わるまでの通知は、断られて止まります（メールは届く）。
+
+1. Expo の Access tokens の画面で、漏れたトークンを消します。必須の設定は、外しません（外すと、番号を知った人が送れるようになる）
+2. 上の 1 と同じに、新しいトークンを作ります
+3. `npx wrangler login` して、`npx wrangler secret put EXPO_ACCESS_TOKEN` で入れ直します。[登録するとすぐに本番で使われる](https://developers.cloudflare.com/workers/configuration/secrets/)ので、デプロイは要りません
+4. 上の 4 と同じに、通知が届くことを見て、「7. ログアウトする」を行います

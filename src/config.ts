@@ -68,6 +68,8 @@ export type Secrets = {
   /** メールの送信方法が smtp のときのユーザーとパスワード */
   smtp: { user: string; password: string } | undefined;
   turnstileSecretKey: string | undefined;
+  /** スマホの通知を Expo に頼むときに付けるアクセストークン（src/infra/push.ts）。無ければ、付けずに頼む */
+  expoAccessToken: string | undefined;
   /** ストアの審査用のログイン（docs/rules.md）の、アドレスとコード。画面の欄と同じ形に直してある */
   review: { email: string; code: string } | undefined;
 };
@@ -117,6 +119,14 @@ const envSchema = z.object({
   SMTP_PASSWORD: text,
   // 空や未知の値なら、スマホの通知を使わない
   PUSH_TRANSPORT: z.enum(["expo", "console", "off"]).catch("off"),
+  // 写すときに前後に付いた空白と改行は除く。途中に空白や改行があるか、英数字と記号のほかの文字があれば、写し間違いなので、設定なしに
+  // する（改行や全角の文字は、ヘッダーに付けると、送る前に例外になる。その文には、値が入りうる）
+  EXPO_ACCESS_TOKEN: z
+    .string()
+    .trim()
+    .regex(/^[\x21-\x7e]+$/)
+    .optional()
+    .catch(undefined),
   TURNSTILE_SITE_KEY: text,
   TURNSTILE_SECRET_KEY: text,
   TERMS_URL: text,
@@ -220,6 +230,15 @@ export function loadBindings({ DB, ICONS, IMAGES, METRICS, ...vars }: Env, req?:
       providers: { line: Boolean(line), google: Boolean(google) },
       reviewLogin: Boolean(review),
     },
-    secrets: { authSecret: e.BETTER_AUTH_SECRET, line, google, ses, smtp, turnstileSecretKey: turnstile, review },
+    secrets: {
+      authSecret: e.BETTER_AUTH_SECRET,
+      line,
+      google,
+      ses,
+      smtp,
+      turnstileSecretKey: turnstile,
+      expoAccessToken: e.EXPO_ACCESS_TOKEN,
+      review,
+    },
   };
 }
