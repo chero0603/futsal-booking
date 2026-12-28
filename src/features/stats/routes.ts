@@ -30,10 +30,12 @@ import { opened } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { detailPath, statsDetails } from "./details.ts";
+import { MAIL_PATH, statsMail } from "./mail.ts";
 import { statsBody } from "./views.ts";
 
 export const stats = new Hono<AppEnv>();
 stats.route("/", statsDetails);
+stats.route("/", statsMail);
 
 /** 札を押すと開く内訳（at は、その画面の中の場所）と、その文 */
 const LINKS: Record<keyof Figures, { detail: Detail; at?: string; label: string }> = {
@@ -106,6 +108,7 @@ stats.get(
       })),
       days: days && { ...days, min: OLDEST, max: addDays(dateOf(now), -1) },
       shown: asked ? await shownOf(c, o, period, spansOf(asked, now), now) : null,
+      mail: isManager(o.role) ? `/staff/t/${o.tenant.id}${MAIL_PATH}` : null,
     });
     const status = asked ? 200 : 400;
     return render(c, "数字", body, { frame: tenantFrame(c, o), wide: true, form: Boolean(days), status });

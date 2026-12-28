@@ -58,7 +58,10 @@ ${dateField({ ...valueOf(v, "to"), label: "終わりの日", min: v.min, max: v.
 <button type="submit" class="btn">この期間を見る</button>
 </form>`;
 
-/** days は、日付を選ぶときの欄（ほかの期間なら null）。shown は、期間の数字（日付に誤りがあれば null） */
+/**
+ * days は、日付を選ぶときの欄（ほかの期間なら null）。shown は、期間の数字（日付に誤りがあれば null）。mail は、週のまとめを受け取るかを選ぶ
+ * 画面（選べない人なら null）
+ */
 export const statsBody = (v: {
   base: string;
   picks: PickOption[];
@@ -72,6 +75,7 @@ export const statsBody = (v: {
     /** 表を出せないわけ */
     noGrid: string;
   } | null;
+  mail: string | null;
 }): Html => html`
 <h1>数字</h1>
 <nav aria-label="期間"><ul class="picks">${v.picks.map(pickItem)}</ul></nav>
@@ -85,5 +89,12 @@ ${
 <div class="figures">${v.shown.cards.map(card)}</div>
 <section><h2 id="heat">曜日と時間ごとの稼働率（%）</h2>
 ${v.shown.grid ? heatTable(v.shown.grid) : html`<p>${v.shown.noGrid}</p>`}</section>`
+    : ""
+}
+${
+  v.mail
+    ? html`<section><h2>週のまとめのメール</h2>
+<p>月曜の朝に、先週の数字と、いちばん見てほしいことを、メールで受け取れます。</p>
+<a class="btn btn-plain" href="${v.mail}">受け取るかを選ぶ</a></section>`
     : ""
 }`;
