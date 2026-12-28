@@ -1,6 +1,6 @@
 # 公開前の確かめ
 
-公開する前に、管理者が確かめて決めることです（索引は `README.md`）。本番環境に出す手順は `docs/production.md` にあります。
+公開する前に、管理者が確かめて決めることです（索引は `README.md`）。本番環境に出す手順は `docs/production.md` にあります。Cloudflare（wrangler と、ブラウザのダッシュボード）にログインする前に AI エージェントを止めることと、終わったらログアウトすることは、そこの「本番環境に出す」のとおりに、ここの確かめでも行います。
 
 ## 公開前に Cloudflare の防御を確かめる
 
@@ -8,20 +8,31 @@
 
 ### 1. Workers Logs に残る情報を調べる
 
-現行の `wrangler.jsonc` は `observability.enabled` だけを指定しています。検証用の設定では [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) の該当部分を次のように置き換えます。
+`wrangler.jsonc` の `observability` には、はじめから次の設定が入っています（外れると `test/wrangler-config.test.ts` が落ちます）。検証用の Worker でも、上書きせずに、同じ設定で確かめます。名前と意味は、Cloudflare の文書（[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)、[Wrangler の設定](https://developers.cloudflare.com/workers/wrangler/configuration/#observability)、[トレース](https://developers.cloudflare.com/workers/observability/traces/)）で確かめました（2026-12-28）。
 
-```json
-{
-  "observability": {
-    "enabled": true,
-    "redact_query_string": true,
-    "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 1 }
-  }
-}
-```
+| 設定 | 意味 |
+| --- | --- |
+| `logs.invocation_logs` が `false` | 呼び出し（要求と cron）ごとに 1 件の自動のログ（URL・ヘッダー・IP アドレスなど）を残さない |
+| `redact_query_string` が `true` | ログとトレースで、要求の URL からクエリを除く。パスとヘッダーには効かない |
+| `traces.enabled` が `false` | トレース（URL のパスも入る）を残さない。今の既定も `false` だが、Cloudflare は、`observability.enabled` だけでトレースも残すように変える予定（`compatibility_date` を新しくしたときから） |
 
-- 正常な画面表示と、ダミーの `code`・`state` を付けた OAuth の戻りを試します。検証専用の処理でも、目印をクエリ、パス、Cookie、認証ヘッダー、本文に分けて入れ、固定文のログと未捕捉例外をそれぞれ発生させます。実際の秘密は使いません。
-- 保存後の Logs で時刻を絞り、通常の呼び出しごとの自動ログがなく、試験用のログと例外が届いたことを確認します。各レコードを開き、基盤が付けたリクエスト情報や例外の詳細も含めて全項目を調べます。クエリ値の秘匿だけではパスやヘッダーは守れません。目印、IP、会員情報、認証情報が残らないことを確認します。ログ未着なら判定を保留します。
+残す割合（`head_sampling_rate`）は書かず、既定の 1（すべて）のままです。
+
+URL に入る秘密のうち、LINE・Google からの戻りの `code`・`state` と、ログイン画面などの `next` は、クエリです。共有のリンク（`/r/:key`）と店頭の QR（`/f/:slug/in/:key`）の合い言葉は、パスなので、`redact_query_string` では守れません。店頭の QR の画面と、`next` の付いたログイン画面から、このサイトの別の画面へ進んだ要求では、`Referer` ヘッダーにも、前の画面の URL が丸ごと入ります（共有のリンクの画面は、`Referer` を送らせない）。
+
+文書に無く、未確認のこと:
+
+- アプリのログと例外に、要求の URL やヘッダーが付くか。付けば、パスと `Referer` の合い言葉も残ります。Cloudflare が URL の中の秘密と見なして伏せるのは、16 進なら 32 文字以上なので（[Tail Workers](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/#tailrequest) と同じ規則）、共有の合い言葉（32 文字）は伏せられ、QR の合い言葉（20 文字）は伏せられません。
+- 呼び出しごとの自動のログを止めても、捕まえていない例外と、CPU 時間の超過など、アプリがログを出せずに止まったことが残るか。残らないものは、[Metrics](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/) の Errors by outcome で件数だけを見ます。
+- リアルタイムのログ（ダッシュボードの Live と `wrangler tail`。保存はされない）にも、これらの設定が効くか。
+
+この設定が効くのは、Worker のログとトレースだけです。ゾーンの [Security Events](https://developers.cloudflare.com/waf/analytics/security-events/) には防御が働いた要求のパスが、Pro 以上のプランの [HTTP Traffic](https://developers.cloudflare.com/analytics/account-and-zone-analytics/zone-analytics/) には要求のパスとクエリが出ます。
+
+確かめ方:
+
+- 正常な画面表示、ダミーの `code`・`state` を付けた OAuth の戻り、共有のリンク、店頭の QR のリンク（ログインしていない端末でも開き、`next` の付いたログイン画面を通す。開いた後は、予約の一覧へも進む）を試します。検証専用の処理でも、目印をクエリ、パス（16 進の 20 文字と 32 文字）、Cookie、認証ヘッダー、`Referer`、本文に分けて入れ、固定文のログと未捕捉例外をそれぞれ発生させます。実際の秘密は使いません。
+- 保存後の Logs で時刻を絞り、呼び出しごとの自動ログがなく（1 分ごとの cron のものも）、試験用のログと例外が届いたことを確認します。各レコードを開き、基盤が付けたリクエスト情報や例外の詳細も含めて全項目を調べます。目印、共有と QR の合い言葉、IP、会員情報、認証情報が残らないことを確認します。ログ未着なら判定を保留します。
+- ダッシュボードの Live を開いて同じ要求を送り、URL が見えるか（見えるのは、開いている間だけ）を控えます。
 - 漏れがあれば公開を止め、該当の出力・収集を止めて閲覧を制限し、影響範囲と秘密の失効の要否を調べます。修正後に再試験し、検証専用の処理は取り除きます。
 
 ### 2. 公開経路を絞る
