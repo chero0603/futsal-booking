@@ -91,9 +91,16 @@ test("kit/run.mjs は、ciInstall を書いていなければ install を、fast
   });
 });
 
-/** withRepository のリポジトリを、フックの設定が無い新しいクローンと同じにして、依存を入れるコマンドを渡す */
+/**
+ * withRepository のリポジトリを、フックの設定が無い新しいクローンと同じにして、依存を入れるコマンド（install）と、それを同時に count 個
+ * 動かして、終わりの理由と、それぞれの終了コードを返すもの（installAtOnce）を渡す
+ */
 const withFreshClone = (
-  fn: (dir: string, install: () => { status: number | null; stderr: string; reinstalled: boolean }) => void,
+  fn: (
+    dir: string,
+    install: () => { status: number | null; stderr: string; reinstalled: boolean },
+    installAtOnce: (count: number) => { stderr: string; statuses: string[] },
+  ) => void,
 ) =>
   withRepository((dir) => {
     git(dir, "config", "--unset", "core.hooksPath");
@@ -118,13 +125,20 @@ esac
 `,
       { mode: 0o755 },
     );
-    fn(dir, () => {
+    const PATH = `${join(dir, "bin")}${delimiter}${env["PATH"] ?? ""}`;
+    const options = { cwd: dir, encoding: "utf8", env: { ...env, PATH } } as const;
+    const install = () => {
       writeFileSync(calls, "");
-      const PATH = `${join(dir, "bin")}${delimiter}${env["PATH"] ?? ""}`;
-      const r = spawnSync(execPath, ["kit/npm-install.mjs"], { cwd: dir, encoding: "utf8", env: { ...env, PATH } });
+      const r = spawnSync(execPath, ["kit/npm-install.mjs"], options);
       const reinstalled = readFileSync(calls, "utf8").split("\n").includes("ci");
       return { status: r.status, stderr: r.stderr, reinstalled };
-    });
+    };
+    const installAtOnce = (count: number) => {
+      const one = `("$0" kit/npm-install.mjs; echo $?) &`;
+      const r = spawnSync("sh", ["-c", `${one.repeat(count)} wait`, execPath], options);
+      return { stderr: r.stderr, statuses: r.stdout.split("\n").filter(Boolean) };
+    };
+    fn(dir, install, installAtOnce);
   });
 
 /** 検査が落ちるコミットを試し、できたかを返す（できなかったときは、先頭が動いていないことも確かめる） */
@@ -183,6 +197,34 @@ test("kit/npm-install.mjs は、フックを設定できなければ、理由を
     writeFileSync(lock, "");
     assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: false });
     assert.ok(existsSync(lock));
+  });
+});
+
+test("kit/npm-install.mjs は、書き込めても、worktree だけの設定に別の置き場所があってフックが効かなければ、理由を出して 1 で終わる", () => {
+  withFreshClone((dir, install) => {
+    commit(dir);
+    git(dir, "config", "extensions.worktreeConfig", "true");
+    git(dir, "config", "--worktree", "core.hooksPath", ".husky");
+    const { status, stderr, reinstalled } = install();
+    assert.equal(commitsBroken(dir, "1"), true, "worktree の設定が優先されるので、フックは効いていない");
+    assert.deepEqual([status, reinstalled], [1, false]);
+    assert.match(stderr, /コミット前の検査.*効きません[^]*優先される設定[^]*config\.worktree\s+\.husky/);
+    // 人が決めた設定は、書き換えない
+    assert.equal(git(dir, "config", "--worktree", "core.hooksPath"), ".husky");
+    git(dir, "config", "--worktree", "core.hooksPath", ".githooks");
+    assert.deepEqual(install(), { status: 0, stderr: "", reinstalled: true });
+    assert.equal(commitsBroken(dir, "2"), false);
+  });
+});
+
+test("kit/npm-install.mjs は、同時に 6 つ動いても、どれも止まらずに、フックを設定する", () => {
+  withFreshClone((dir, install, installAtOnce) => {
+    commit(dir);
+    // 依存の入れ直しは重ねない
+    assert.equal(install().status, 0);
+    git(dir, "config", "--unset", "core.hooksPath");
+    assert.deepEqual(installAtOnce(6), { stderr: "", statuses: Array.from({ length: 6 }, () => "0") });
+    assert.equal(commitsBroken(dir, "1"), false);
   });
 });
 

@@ -1,7 +1,6 @@
 // 審査の対象の差分と、そのうちセキュリティの審査が要るファイル（kit/review-input.mjs が審査を求め、kit/review-record.mjs が
 // 記録と引き継ぎを照合する）
 import { git, stop } from "./command.mjs";
-import { parseKitConfig } from "./config.ts";
 import { securityReviewFiles } from "./gate.ts";
 import { loadConfig } from "./load-config.mjs";
 
@@ -36,20 +35,39 @@ export function reviewScope(primary, commit) {
   };
 }
 
-/** commit の kit.config.json を 1 つの配列で返す。読めないか形が違えば空 */
-function configAt(commit) {
+/**
+ * commit の kit.config.json の、審査の対象を決める 2 つの一覧。読めないか、一覧の形が違えば null。全体の形は確かめない（PR の版の
+ * kit が必須とする項目が、既定ブランチの設定にまだ無くても、一覧を読めるように）
+ */
+function listsAt(commit) {
   const file = git("show", `${commit}:kit.config.json`);
-  if (!file.ok) return [];
+  if (!file.ok) return null;
   try {
-    const parsed = parseKitConfig(JSON.parse(file.out));
-    return "config" in parsed ? [parsed.config] : [];
+    const { securityReviewPaths, dependencyFiles } = JSON.parse(file.out);
+    const isList = (list) => Array.isArray(list) && list.length > 0 && list.every((p) => typeof p === "string" && p);
+    return isList(securityReviewPaths) && isList(dependencyFiles) ? { securityReviewPaths, dependencyFiles } : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-/** 審査する PR の kit.config.json と、既定ブランチのもの（PR が一覧からパスを消して外れないように、両方を合わせる） */
-export const reviewConfigs = (primary) => [loadConfig(), ...configAt(`origin/${primary}`)];
+/**
+ * 審査する PR の kit.config.json と、既定ブランチの一覧（PR が一覧からパスを消して外れないように、両方を合わせる）。既定ブランチの一覧を
+ * 読めなければ、PR で変えたファイルを、すべて対象にする
+ */
+export function reviewConfigs(primary) {
+  const lists = listsAt(`origin/${primary}`);
+  if (lists) return [loadConfig(), lists];
+  const all = changedFiles(`origin/${primary}...HEAD`);
+  return [loadConfig(), { securityReviewPaths: all, dependencyFiles: all }];
+}
+
+/** commit までに PR の全体で変えた、configs のどれかで、依存のファイル（依存の観点でも審査する） */
+const dependenciesAt = (primary, commit, configs) =>
+  changedFiles(`origin/${primary}...${commit}`).filter((file) => configs.some((c) => c.dependencyFiles.includes(file)));
+
+/** 今の PR の全体で変えた依存のファイル */
+export const dependencies = (primary, configs = reviewConfigs(primary)) => dependenciesAt(primary, "HEAD", configs);
 
 /** commit までに PR の全体（既定ブランチと分かれたところから）で変えた、configs のどれかで、セキュリティの審査の対象のファイル */
 const sensitiveAt = (primary, commit, configs) =>
@@ -81,15 +99,42 @@ export function handEdits(primary, since) {
 }
 
 /**
+ * since（合格した回のコミット）を審査したときの一覧。since と、その分岐点のものを合わせる（分岐点の後に既定ブランチが足したパスは、
+ * 取り込むまで審査を始めないので、審査したときの対象と同じ。kit/review-input.mjs）。読めない一覧は除く（「すべて対象だった」とみなすと、
+ * 見ていないファイルの合格を引き継いでしまう）。分岐点が分からなければ null
+ */
+function configsAt(primary, since) {
+  const base = git("merge-base", `origin/${primary}`, since);
+  return base.ok ? [listsAt(since), listsAt(base.out)].filter((lists) => lists !== null) : null;
+}
+
+/**
+ * 今の PR の依存のファイルのうち、since（合格した回のコミット）ではそうでなかったもの（既定ブランチが一覧に足したか、PR が後から
+ * 変えた）。その回は、依存の観点で見ていない。比べられなければ全部
+ */
+export function dependenciesSince(primary, since) {
+  const configs = configsAt(primary, since);
+  const before = configs ? dependenciesAt(primary, since, configs) : [];
+  return dependencies(primary).filter((file) => !before.includes(file));
+}
+
+/**
  * sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたものと、since では対象でなかったもの（手を加えて
- * いなくても、既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）。
- * since での対象は、since と、その分岐点の一覧で決める（分岐点の後に既定ブランチが足したパスは、取り込むまで審査を始めないので、
- * 審査したときの対象と同じ。kit/review-input.mjs）。比べられなければ全部
+ * いなくても、既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）と、
+ * 新しく依存のファイルになったもの（前から対象でも、依存の観点では見ていない。#245）。比べられなければ全部
  */
 export function sensitiveSince(primary, sensitive, since) {
   const edits = handEdits(primary, since);
-  const base = git("merge-base", `origin/${primary}`, since);
-  if (!edits || !base.ok) return sensitive;
-  const before = sensitiveAt(primary, since, [...configAt(since), ...configAt(base.out)]);
-  return sensitive.filter((file) => edits.files.includes(file) || !before.includes(file));
+  const configs = configsAt(primary, since);
+  if (!edits || !configs) return sensitive;
+  const before = sensitiveAt(primary, since, configs);
+  const added = dependenciesSince(primary, since);
+  return sensitive.filter((file) => edits.files.includes(file) || !before.includes(file) || added.includes(file));
 }
+
+/**
+ * 既定ブランチが一覧に足したパスに入る、PR のファイル（PR が、まだその一覧を取り込んでいない）。既定ブランチの一覧を読めなければ、足した
+ * パスも分からないので、その設定を直す PR を止めないように、空にする
+ */
+export const unmergedFiles = (primary) =>
+  listsAt(`origin/${primary}`) ? sensitiveSince(primary, sensitiveFiles(primary), "HEAD") : [];

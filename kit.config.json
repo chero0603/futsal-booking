@@ -25,6 +25,7 @@
     "kit/",
     "kit.config.json",
     "docs/dev-process.md",
+    "docs/dependency-review.md",
     ".nvmrc",
     ".npmrc",
     "tsconfig.json",
