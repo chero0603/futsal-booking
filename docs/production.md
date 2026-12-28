@@ -176,7 +176,7 @@ npm run deploy
 
 ### 6. 本番で確かめる
 
-LINE・Google・メールアドレスでそれぞれ会員登録・ログインできること、マイページでパスキーを登録できること、[LINE の許可を取り消せること](setup.md#line-の許可の取り消しを試す)を確かめます。ログは Cloudflare のダッシュボード（Workers & Pages → futsal-booking → Logs）で見られます。
+LINE・Google・メールアドレスでそれぞれ会員登録・ログインできること、マイページでパスキーを登録できること、[LINE の許可を取り消せること](setup.md#line-の許可の取り消しを試す)を確かめます。ログは Cloudflare のダッシュボード（Workers & Pages → futsal-booking → Observability）で見られます。残るのは、失敗したときなどにアプリが出すログと、捕まえていない例外だけで、成功した要求は残りません（`docs/release-check.md`「1. Workers Logs に残る情報を調べる」）。
 
 ### 7. ログアウトする
 
