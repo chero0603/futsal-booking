@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type App, startApp } from "./app.ts";
-import { screen, type Tab } from "./flows.ts";
+import { addMember, screen, signIn, type Tab } from "./flows.ts";
 import { names, plain } from "./ledger.ts";
 import { forReview, REVIEW_ON, signInAsReviewer, skipWaits } from "./review.ts";
 import { choose, HERE, hold, mainOf, open, waysOf } from "./search.ts";
@@ -37,6 +37,9 @@ async function seen(tab: Tab) {
   return [names(html, /<p class="place">.*?<b>(.*?)<\/b>/gs)[0], ...names(html, /<strong>(.*?)<\/strong>/g)].join(" ");
 }
 
+/** アプリの User-Agent */
+const APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 FutsalApp/1.0.0";
+
 /** いつも出る 2 つの選び方。query は、引き継ぐ値 */
 const OTHERS = (query = "") => [
   `search /place/name${query} 名前を入れる 駅・市区町村・施設の名前`,
@@ -66,15 +69,41 @@ test("はじめて来て場所が分からなければ、どの画面の代わ�
   assert.doesNotMatch(html, /<input type="text"|<small>施設 \d/, "文字の欄と一覧は、次の画面");
 });
 
-test("Cookie を止めた人には、場所を選んでも進めないわけが、選び方の画面に出る。場所が分かる人には出さない", async (t) => {
-  const tab = opened(t).browser();
-  const NOTE = /選んだ後に、またこの画面が出るときは、ブラウザの設定で、Cookie を使えるようにしてください。/;
-  assert.equal((await tab.post("/place", { area: "13" })).location, "/");
-  tab.cookies.clear();
-  assert.equal((await tab.get("/")).location, "/place", "選んだ場所を覚えていない");
-  assert.match(plain(await mainOf(tab, "/place")), NOTE);
-  await choose(tab, { area: "13" });
-  assert.doesNotMatch(plain(await mainOf(tab, "/place")), NOTE);
+test("Cookie を止めた人には、場所を選んでも変わらないわけが、選び方の画面に出る。場所が接続元からの推定だけの人にも出す。選んだ場所・お住まいの地域・現在地のある人と、アプリには出さない", async (t) => {
+  const app = opened(t);
+  const NOTE = "選んでも場所が変わらないときは、ブラウザの設定で、Cookie を使えるようにしてください。";
+  const isTold = async (tab: Tab) => plain(await mainOf(tab, "/place")).includes(NOTE);
+  /** 接続元から、東京都だと推定できるようにする */
+  const inTokyo = (tab: Tab) => {
+    tab.from.cf = { country: "JP", regionCode: "13" };
+    return tab;
+  };
+  const unknown = app.browser();
+  assert.equal((await unknown.post("/place", { area: "14" })).location, "/");
+  unknown.cookies.clear();
+  assert.equal((await unknown.get("/")).location, "/place", "選んだ場所を覚えていない");
+  assert.equal(await isTold(unknown), true);
+
+  const estimated = inTokyo(app.browser());
+  await estimated.post("/place", { area: "14" });
+  estimated.cookies.clear();
+  assert.match((await seen(estimated)) ?? "", /^東京都 /, "選んだ場所ではなく、推定した都道府県に戻る");
+  assert.equal(await isTold(estimated), true);
+
+  await choose(estimated, { area: "14" });
+  assert.equal(await isTold(estimated), false, "選んだ場所がある");
+  await choose(estimated, { here: HERE });
+  assert.equal(await isTold(estimated), false, "現在地がある");
+
+  addMember(app, { homeArea: "14100" });
+  const resident = inTokyo(app.browser());
+  await signIn(app, resident);
+  assert.match((await seen(resident)) ?? "", /^横浜市/);
+  assert.equal(await isTold(resident), false, "お住まいの地域がある");
+
+  const phone = inTokyo(app.browser());
+  phone.headers.set("user-agent", APP);
+  assert.equal(await isTold(phone), false, "アプリには、ブラウザの設定が無い");
 });
 
 test("検索サイトは、場所を選ばなくても、公開している施設のページに届く。公開していない施設と停止中の施設は渡さない", async (t) => {
@@ -117,8 +146,19 @@ test("前にさがした場所が 1 つ出て、押すと戻れる。いまの�
   assert.deepEqual(await before(), ["past f:umi うみ 前にさがした場所"], "施設も出る");
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL WHERE "tenantId" = 'umi'`);
   assert.deepEqual(await before(), ["past 13 東京都 前にさがした場所"], "公開をやめたら、その前のもの");
-  tab.cookies.set("area", "14.99.<script>.13108");
-  assert.deepEqual(await before(), ["past 13108 江東区 前にさがした場所"]);
+  for (const kept of ["14.99.13108", "14.<script>.13108"]) {
+    tab.cookies.set("area", kept);
+    assert.deepEqual(await before(), ["past 13108 江東区 前にさがした場所"], `使えない場所を飛ばす: ${kept}`);
+  }
+});
+
+test("覚えている場所が 3 つを超えていても、4 つ目から後は使わない", async (t) => {
+  const tab = opened(t).browser();
+  const past = async () => waysOf(await mainOf(tab, "/place")).slice(0, -2);
+  tab.cookies.set("area", `${"99.".repeat(3)}13108`);
+  assert.deepEqual([(await tab.get("/")).location, await past()], ["/place", []]);
+  tab.cookies.set("area", `14.99.99.13108.${"13108.".repeat(500)}`);
+  assert.deepEqual(await past(), []);
 });
 
 test("都道府県から選ぶ画面には、施設の数のついた都道府県が出る。施設の無い都道府県は、たたんでおく", async (t) => {

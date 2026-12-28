@@ -11,15 +11,15 @@
 | `GET` `/staff/login` | `?next`（`/staff` の下のパスだけ） | パスキーでのログインと、メールアドレスの入力画面。`?next` があり、ログイン中なら、自分のアドレスの入った本人の確認の画面 | なし | なし | なし |
 | `POST` `/staff/login` | メールアドレス、Turnstile のトークン、`?next`（同上。コードの入力まで引き継ぐ） | `/staff/login/code` へ（コードを使えないアドレスでも同じ） | 認証コード（アカウントか使える招待がある人だけ） | `code.send_failed`（画面には出さない） | `staff_otp_email`（暗号化） |
 | `GET` `/staff/login/code` | `?next`（同上）、`?sent`（会員と同じ） | コードの入力画面（アドレスは伏せ字） | なし | なし | なし |
-| `POST` `/staff/login/resend` | `?next`（同上） | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
-| `POST` `/staff/login/verify` | コード、`?next`（同上） | `?next` の画面へ。無ければ `/staff` へ（はじめての人はアカウントができる）。誤りはコードの入力画面（コードを使えないアドレスでも同じ応答） | なし | 操作の記録（ログイン） | スタッフのセッション。`staff_otp_email` を消す |
-| `GET` `POST` `/staff/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答。登録はログインから 10 分以内の本人だけで、開いた人が違うか、番号が無ければ 409 | パスキーの登録の知らせ | 操作の記録（パスキーの登録・ログイン）。通知の失敗は共通のイベント（5xx は共通の診断ログ） | チャレンジの Cookie、スタッフのセッション |
+| `GET` `POST` `/staff/login/resend` | `?next`（同上） | コードの入力画面 | 認証コード（同上） | `code.send_failed`（画面には出さない） | なし |
+| `GET` `POST` `/staff/login/verify` | コード、`?next`（同上） | `?next` の画面へ。無ければ `/staff` へ（はじめての人はアカウントができる）。誤りはコードの入力画面（コードを使えないアドレスでも同じ応答） | なし | 操作の記録（ログイン） | スタッフのセッション。`staff_otp_email` を消す |
+| `GET` `POST` `/staff/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答と、開いた人の番号（ヘッダーの `x-opened-by`。登録だけ） | Better Auth の応答（ログインの本文は、会員と同じで `{"ok":true}` だけ）。登録はログインから 10 分以内の本人だけで、開いた人が違うか、番号が無ければ 409 | パスキーの登録の知らせ | 操作の記録（パスキーの登録・ログイン）。通知の失敗は共通のイベント（5xx は共通の診断ログ） | チャレンジの Cookie、スタッフのセッション |
 | `POST` `/staff/logout` | なし | `/staff/login` へ | なし | 操作の記録（ログアウト） | スタッフのセッションを消す |
 | `POST` `/staff/sessions/revoke-others` | 開いた人の番号 | `/staff/account` へ（人が違えば、何も消さずに見せ直す）。同じアカウントの、ほかのセッションと、すべてのパスキーを消す。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | 操作の記録（ほかの端末をログアウト） | なし |
 | `GET` `/staff` | なし | 所属が 1 つで、招待も届いていなければ `/staff/t/:id` へ。ほかは `/staff/account` へ | なし | なし | なし |
 | `GET` `/staff/account` | `?done`（決まったコードだけを文に引く） | 自分の番号とアドレスと名前、所属している施設（役割・停止中・確認待ち）、参加できる招待 | なし | なし | なし |
-| `POST` `/staff/name` | 名前と、開いた人の番号 | `/staff/account` へ（人が違えば、何も変えずに見せ直す）。誤りがあれば 400 で同じ画面 | なし | なし | なし |
-| `POST` `/staff/invitations/:id/accept` | 招待の ID と、開いた人の番号。名前がまだ無い人は、名前 | `/staff/account` へ（使えない招待は失敗の案内。人が違えば、何も変えずに見せ直す）。名前の誤りは 400 で同じ画面 | なし | なし | なし |
+| `GET` `POST` `/staff/name` | 名前と、開いた人の番号 | `/staff/account` へ（人が違えば、何も変えずに見せ直す）。誤りがあれば 400 で同じ画面 | なし | なし | なし |
+| `GET` `POST` `/staff/invitations/:id/accept` | 招待の ID と、開いた人の番号。名前がまだ無い人は、名前 | `/staff/account` へ（使えない招待は失敗の案内。人が違えば、何も変えずに見せ直す）。名前の誤りは 400 で同じ画面 | なし | なし | なし |
 | `GET` `/staff/t/:id` | 施設の ID、`?date`（見る日。見られる期間の外と、日付でない値では今日） | その日の予約（お客さんの名前・チーム名・コート・時間・料金・受付番号・受付の状態、お客さんの注意）と、その日のイベント（名前・時間・コート・申し込みと受付の数）、やること（人数の足りないイベント、受付の付け忘れと期限の近いメンバーの数。代表者・管理者には、使い続けるかの確認が要るスタッフの名前と残りの日数も）。外部スタッフには、イベントと、予約のコート・時間・お客さんの表に出しているチーム名・受付の状態だけ。所属していないか停止中なら 404、使い続けるかの確認がまだの担当者と外部スタッフには 403（`/staff/t/:id` の下のすべてで同じ） | なし | なし | なし |
 | `POST` `/staff/t/:id/bookings/:bookingId/visit` | 予約の ID、押したボタンの値（受付の操作と、見ていた状態） | 「今日」の画面の、その予約の行へ。取り消した予約なら予約の画面へ | なし | 操作の記録（受付の後の状態とキャンセル料） | なし |
 | `GET` `/staff/t/:id/schedule` | 施設の ID。URL の `date`（表に入れる日。見られる期間の外と、日付でない値では今日）・`view`（`day` なら 1 日）・`customer`（予約を入れるお客さんの ID。外部スタッフと、この施設にいない ID では無視）・`?done`（決まったコードだけを文に引く） | 1 週間か 1 日の台帳（予約を入れるお客さんの名前・お客さんの名前・チーム名・イベントの名前と申し込みの数・休業の理由と、取り消した予約の時刻・コート・お客さんの名前・キャンセル料と、中止したイベントの時刻・コート・名前）。外部スタッフには、お客さんの表に出しているチーム名と、イベントの名前と申し込みの数と、取り消した予約と中止したイベントの時刻・コートだけ。所属していないか停止中なら 404（台帳のすべてで同じ） | なし | なし | なし |
@@ -40,14 +40,14 @@
 | `GET` `POST` `/staff/t/:id/import/runs/:runId` | 回の番号（この施設のものだけ。形が違えば 404）、`?kind`（まだ何も届いていない回の種類。決まった 3 つだけ） | その回で入った数と、取り消すと消す（予約と休業は取り消す）数・残す数。取り消したら同じ画面へ。ログインから 10 分を過ぎていれば `/staff/login` へ。代表者・管理者でなければ 403 | なし | 操作の記録（取り消しと、その数・残した数） | なし |
 | `GET` `POST` `/staff/t/:id/settings` | 施設の ID、`?done`（決まったコードだけを文に引く）。保存は、ページのアドレス・紹介文・市区町村（名前か読み。選択肢から選んだときは番号）・住所・行き方・施設の位置（緯度と経度）・電話番号 | 施設の案内と公開の状態。保存したら同じ画面へ。誤りがあれば 400 で同じ画面（この下の設定も同じ）。代表者・管理者でなければ 403、所属していないか停止中なら 404（この下のすべてで同じ） | なし | なし | なし |
 | `GET` `/staff/t/:id/settings/staff` | `?done`（同上） | スタッフ（名前・メールアドレス・役割・残りの日数・最後にログインした日）と参加待ちの招待 | なし | なし | なし |
-| `POST` `/staff/t/:id/settings/staff/invite` | メールアドレス、役割 | `/staff/t/:id/settings/staff` へ。ログインから 10 分を過ぎていれば `/staff/login` へ（取り消し・続ける・役割の変更・解除も同じ） | スタッフへの招待（リンクなし） | 操作の記録（招待）。通知の失敗は共通のイベント | なし |
+| `GET` `POST` `/staff/t/:id/settings/staff/invite` | メールアドレス、役割 | `/staff/t/:id/settings/staff` へ。ログインから 10 分を過ぎていれば `/staff/login` へ（取り消し・続ける・役割の変更・解除も同じ） | スタッフへの招待（リンクなし） | 操作の記録（招待）。通知の失敗は共通のイベント | なし |
 | `POST` `/staff/t/:id/settings/staff/invitations/:invitationId/cancel` | 招待の ID（その施設の参加待ちだけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（招待の取り消し） | なし |
 | `GET` `/staff/t/:id/settings/staff/members/:memberId` | 所属の ID（その施設のものだけ） | 役割の変更と解除の画面（名前・メールアドレス・役割）。変えられない人なら `/staff/t/:id/settings/staff` へ | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/staff/members/:memberId/renew` | 所属の ID（その施設の担当者と外部スタッフだけ） | `/staff/t/:id/settings/staff` へ | なし | 操作の記録（続ける） | なし |
 | `POST` `/staff/t/:id/settings/staff/members/:memberId/:operation{role\|remove}` | 所属の ID（その施設のものだけ）、役割（変更のとき） | `/staff/t/:id/settings/staff` へ。自分を担当者にするか解除したら `/staff/account` へ | なし | 操作の記録（役割の変更・解除） | なし |
 | `GET` `POST` `/staff/t/:id/settings/booking` | 予約の受け方（刻み・長さ・期間・締め切り・名前を出すか） | 予約の受け方 | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/courts` | コートの名前と説明 | コートの一覧。`POST` はコートを足す | なし | なし | なし |
-| `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |
+| `GET` `POST` `/staff/t/:id/settings/courts/joined` | 名前と説明、使う面（この施設の 1 面のコートだけ） | コートの一覧へ | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/courts/:courtId` | コートの ID、名前と説明 | コートを直す画面。保存したら一覧へ | なし | なし | なし |
 | `POST` `/staff/t/:id/settings/courts/:courtId/:operation{up\|down\|hide\|show}` | コートの ID | コートの一覧へ | なし | なし | なし |
 | `GET` `POST` `/staff/t/:id/settings/kinds` | 料金の種類の名前・注意書き・隠すか、画面を開いたときの一覧 | 料金の種類。見ている間にほかの人が変えていれば、保存せずに知らせる | なし | なし | なし |
@@ -62,4 +62,4 @@
 | `GET` `/staff/t/:id/log` | `?page` | 施設の操作の記録（日時・スタッフの名前か「運営」・操作・対象と内容・端末の種類。招待した人は、参加していれば名前、まだなら招待したアドレス）。予約・イベント・申し込み・お客さんは、その画面へのリンク | なし | なし | なし |
 | `GET` `/staff/t/:id/more` | 施設の ID | 数字（外部スタッフのほか）・設定とまとめて取り込む画面（代表者・管理者だけ）・使い方・アカウントへのリンク | なし | なし | なし |
 | `GET` `/staff/t/:id/help` | 施設の ID | 使い方（役割で使えるものだけ） | なし | なし | なし |
-| `GET` `/staff/passkey` | `?switched`（`/passkeys/add` と同じ） | パスキーの登録の画面（自分の番号とアドレス）。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |
+| `GET` `/staff/passkey` | なし | パスキーの登録の画面（自分の番号とアドレス）。ログインから 10 分を過ぎていれば `/staff/login` へ | なし | なし | なし |

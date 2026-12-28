@@ -178,8 +178,8 @@ export const placeBody = (v: {
   /** 当日の受付の知らせ。無ければ null */
   arrival: Arrival | null;
   error: string | undefined;
-  /** いまの場所と、何から決めたか。分からなければ null */
-  now: { name: string; reason: string } | null;
+  /** いまの場所と、何から決めたか。分からなければ null。estimated は、接続元から推定しただけのとき */
+  now: { name: string; reason: string; estimated?: true } | null;
   /** 元の画面 */
   back: string;
   /** 選んだ場所の送り先 */
@@ -205,7 +205,7 @@ ${locateButton({
 })}
 ${wayList(v.ways)}
 </form>
-${v.now || v.app ? "" : html`<p class="hint">選んだ後に、またこの画面が出るときは、ブラウザの設定で、Cookie を使えるようにしてください。</p>`}`;
+${(v.now && !v.now.estimated) || v.app ? "" : html`<p class="hint">選んでも場所が変わらないときは、ブラウザの設定で、Cookie を使えるようにしてください。</p>`}`;
 
 /** 市区町村のデータの出どころ。市区町村の名前を出す画面に付ける */
 const SOURCE = html`<p class="hint">市区町村の一覧と位置は、「アドレス・ベース・レジストリ」（デジタル庁）をもとに株式会社 Geolonia が作った<a href="https://github.com/geolonia/japanese-addresses-v2">データ</a>（<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）を加工したものです。</p>`;

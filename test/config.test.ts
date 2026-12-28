@@ -21,7 +21,7 @@ const REQUIRED = {
   METRICS,
   APP_NAME: "テスト会員",
   BASE_URL: PROD,
-  BETTER_AUTH_SECRET: "auth-secret-value",
+  BETTER_AUTH_SECRET: "auth-secret-value-0123456789abcd",
 };
 
 /** 必須の項目に env を足して読む。url はリクエストの URL（既定は、リクエストの無い定期処理と同じ） */
@@ -59,7 +59,7 @@ test("必須の項目だけなら、送信方法・スマホの通知・LINE・G
     reviewLogin: false,
   });
   assert.deepEqual(b.secrets, {
-    authSecret: "auth-secret-value",
+    authSecret: REQUIRED.BETTER_AUTH_SECRET,
     line: undefined,
     google: undefined,
     ses: undefined,
@@ -322,6 +322,11 @@ test("必須の項目が無いか誤っていれば、設定の誤りにする",
     for (const value of ["", undefined, 1]) assert.ok(invalid({ [key]: value }), `${key}: ${value}`);
   }
   for (const BASE_URL of ["ftp://member.example.jp", "member example jp"]) assert.ok(invalid({ BASE_URL }), BASE_URL);
+});
+
+test("BETTER_AUTH_SECRET は、32 文字に足りなければ、設定の誤りにする", () => {
+  assert.ok(invalid({ BETTER_AUTH_SECRET: "a".repeat(31) }));
+  assert.equal(load({ BETTER_AUTH_SECRET: "a".repeat(32) }).secrets.authSecret, "a".repeat(32));
 });
 
 test("BASE_URL は Origin にそろえる（スキーム・ホストの大文字と末尾の / は直す）。Secure の判定も、そろえた値で行う", () => {

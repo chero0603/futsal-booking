@@ -3,8 +3,8 @@
 // 合成（src/app.ts）、src/infra/ だけ。src/app.ts は、秘密と D1 を閉じ込めた関数（認証、D1 の読み書き、署名付き Cookie
 // （src/http/cookies.ts）、送信、Turnstile）を c.var に入れる。画面の処理（src/features/・src/http/）の型には AppConfig しかなく
 // （src/http/context.ts）、.secrets・.DB の読み出しは lint で止める。秘密の値と D1 そのものは、実行時にも Hono に渡さない。
-// 必須（APP_NAME・BASE_URL・BETTER_AUTH_SECRET）が満たされないときだけ誤りにする。BETTER_AUTH_SECRET が空だと、
-// Better Auth は公開されている既定の鍵で動いてしまうため。
+// 必須（APP_NAME・BASE_URL・BETTER_AUTH_SECRET）が満たされないときだけ誤りにする。BETTER_AUTH_SECRET は、空だと Better Auth が
+// 公開されている既定の鍵で動き、短いと、応答に渡す署名から当て推量で割り出せるので、32 文字に足りなければ起動しない。
 // 任意の項目は、空文字や文字列以外なら「設定なし」とする。送信方法・ログイン方法・Turnstile は、必要な値がそろったときだけ使う。
 import { z } from "zod";
 import { baseUrlForRequest, isLocalBaseUrl } from "./dev-origin.ts";
@@ -101,7 +101,7 @@ const envSchema = z.object({
       return u.pathname === "/" && !u.search && !u.hash;
     })
     .transform((v) => new URL(v).origin),
-  BETTER_AUTH_SECRET: z.string().min(1),
+  BETTER_AUTH_SECRET: z.string().min(32),
   LINE_CHANNEL_ID: text,
   LINE_CHANNEL_SECRET: text,
   GOOGLE_CLIENT_ID: text,

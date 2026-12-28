@@ -558,3 +558,42 @@ for (const [who, isMember] of VISITORS)
       ["arrived", "customer"],
     ]);
   });
+
+test("合い言葉の入った URL の画面（使える QR・使えない QR・使えない人・確かめる途中のログイン画面・エラー）は、次に開く画面へ、その URL を渡さない", async (t) => {
+  const app = onFriday(t);
+  await book(app, 19, 21);
+  const tab = app.browser();
+  const policy = async (path: string) => (await tab.get(path)).headers.get("referrer-policy");
+  const own = pathOf(app);
+  const query = `?${new URLSearchParams({ next: own })}`;
+  // 送信元のドメインだけは渡す（渡さないと、フォームの Origin が null になり、送信を断るブラウザがある。src/http/headers.ts）
+  const HIDDEN = "strict-origin";
+  assert.equal(await policy(own), HIDDEN, "ログイン画面へ移る");
+  for (const path of [loginOf(own), `/f/umi/in/${"0".repeat(20)}`, `/f/umi/phone${query}`, `/push${query}`])
+    assert.equal(await policy(path), HIDDEN, path);
+  assert.equal((await tab.post(`/login/email${query}`, { email: HANAKO })).headers.get("referrer-policy"), HIDDEN);
+  assert.equal(await policy(`/login/email/code${query}`), HIDDEN);
+  const wrong = await tab.post(`/login/email/verify${query}`, { otp: "1" });
+  assert.deepEqual([wrong.status, wrong.headers.get("referrer-policy")], [400, HIDDEN]);
+  await tab.post(`/login/email/verify${query}`, { otp: lastCode(app) });
+  assert.deepEqual([(await tab.get(own)).status, await policy(own)], [200, HIDDEN]);
+  assert.equal((await tab.post(own, { booking: "none" })).headers.get("referrer-policy"), HIDDEN);
+
+  t.mock.method(console, "error", () => {});
+  app.hook.before = () => {
+    throw new Error("D1 の障害");
+  };
+  const broken = await tab.get(own);
+  assert.deepEqual([broken.status, broken.headers.get("referrer-policy")], [500, HIDDEN]);
+  app.hook.before = () => {};
+
+  for (const path of ["/login", "/login?next=%2Freservations", "/f/umi", "/reservations", `/login${query}x`])
+    assert.equal(await policy(path), "strict-origin-when-cross-origin", path);
+});
+
+test("審査用の施設の QR を、ほかの人が読んだ画面も、その URL を次の画面へ渡さない", async (t) => {
+  const app = umi(t, timeOf(FRIDAY, h(18, 30)), REVIEW_ON);
+  forReview(app);
+  const page = await app.browser().get(pathOf(app));
+  assert.equal(page.headers.get("referrer-policy"), "strict-origin");
+});

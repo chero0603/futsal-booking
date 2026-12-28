@@ -22,3 +22,9 @@ export const SECURITY_HEADERS = {
 };
 /** URL に合い言葉の入る画面（予約の共有のリンク）で、上のものに代えて付けるヘッダー。ほかのサイトに URL を渡さず、検索サイトに載せない */
 export const SECRET_URL_HEADERS = { "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
+/**
+ * URL に店頭の QR の合い言葉の入る画面で付けるもの。次に開く画面に、このサイトの中でも、URL のパスとクエリを渡さない。フォームのある画面なので、
+ * no-referrer にはしない（ブラウザが、フォームの送信の Origin も null にするので、Sec-Fetch-Site を送らないブラウザの送信を、ほかのサイトからの
+ * ものと見分けられず、断ってしまう）
+ */
+export const CHECKIN_REFERRER = "strict-origin";

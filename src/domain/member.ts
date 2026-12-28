@@ -18,6 +18,7 @@ export type Member = {
 
 /** LINE・Google（ルートの :provider{line|google}） */
 export const providerSchema = z.enum(["line", "google"]);
+type Provider = z.infer<typeof providerSchema>;
 
 /** LINE・Google のログイン方法。Google は、自動のつなぎ込みで、2 つ以上あることがある */
 export type LinkedAccount = { providerId: string };
@@ -61,9 +62,20 @@ export const otherLoginsPhrase = ({ providers }: AppConfig) => {
   return labels.join("、") + (labels.length > 1 ? " のどれか" : "");
 };
 
-/** その会員がほかのログイン方法を残せるか（最後のログイン方法は外せない） */
-export const canRemove = (config: AppConfig, user: Member, accounts: LinkedAccount[], providerId: string) =>
-  canUseEmailLogin(config, user) || accounts.some((a) => a.providerId !== providerId && canUse(config, a));
+/**
+ * 提供元 provider を外すときに、どれか 1 つは登録が残っていなければならない提供元（最後のログイン方法は外せない）。メールのコードでログイン
+ * できる会員なら、残っていなくてよいので null。止めている提供元とパスキーは、残る方法に数えない
+ */
+export const othersToKeep = (config: AppConfig, user: Member, provider: Provider) =>
+  canUseEmailLogin(config, user)
+    ? null
+    : providerSchema.options.filter((other) => other !== provider && config.providers[other]);
+
+/** その会員がほかのログイン方法を残せるか。外すときは、重なったほかの解除にも負けないように、消す文でも確かめる（src/infra/db/credentials.ts） */
+export const canRemove = (config: AppConfig, user: Member, accounts: LinkedAccount[], provider: Provider) => {
+  const others = othersToKeep(config, user, provider);
+  return others === null || others.some((other) => accounts.some(({ providerId }) => providerId === other));
+};
 
 /** 利用を停止した会員が、本人を確かめた後にログインしようとした（Better Auth の admin プラグインのコード。docs/rules.md「会員の利用停止」） */
 export const SUSPENDED = "BANNED_USER";

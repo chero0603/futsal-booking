@@ -518,6 +518,8 @@ const paths = [...settings.routes, ...rates.routes, ...poster.routes, ...staffin
 );
 const visit = (tab: Tab, { method, path }: { method: string; path: string }) =>
   method === "GET" ? tab.get(path) : tab.post(path, { ...GUIDE, ...RULES, slug: "changed", name: "変更" });
+/** 誤りを出した画面を開き直すと、元の画面に移るもの（test/reopen-screens.test.ts） */
+const MOVES = ["/staff/t/t1/settings/courts/joined", "/staff/t/t1/settings/staff/invite"];
 
 test("担当者は、設定のどの画面も開けず、保存もできない。管理者は使える", async (t) => {
   assert.ok(paths.length >= 25, "ルートを読めている");
@@ -547,7 +549,8 @@ test("担当者は、設定のどの画面も開けず、保存もできない�
       if (role === "member") {
         assert.equal(res.status, expected, `${route.method} ${route.path}`);
         assert.match(res.text, /代表者と管理者だけが使えます/);
-      } else if (route.method === "GET") assert.equal(res.status, expected, route.path);
+      } else if (route.method === "GET")
+        assert.equal(res.status, MOVES.includes(route.path) ? 302 : expected, route.path);
       else assert.notEqual(res.status, 403, route.path);
     }
     if (role === "member") assert.deepEqual(state(), before, "何も変わらない");
