@@ -6,6 +6,7 @@ import { entryOf, opened } from "./entries.ts";
 import { create, make } from "./events.ts";
 import { addMember, rows, screen, signedInAdmin, type Tab } from "./flows.ts";
 import { FRIDAY, book, h, names, opened as openedLedger, send, TOP } from "./ledger.ts";
+import { put } from "./messages.ts";
 import { BOOK } from "./reserve.ts";
 import { tenantRoutes } from "./routes.ts";
 
@@ -25,6 +26,7 @@ test("スタッフの画面の、文を入れる欄には、maxlength を付け�
   const booking = await book(tab);
   await send(tab, { do: "close", court: "B", note: "清掃" });
   const event = await make(tab, { start: String(h(12)), end: String(h(14)) });
+  put(app, event, "c1");
   const [closure] = rows(app, "courtUse", "id", "bookingId", "eventId").filter(([, b, e]) => b === null && e === null);
   const customer = String(rows(app, "customer", "id")[0]?.[0]);
   const { all, wrong } = await fieldsOf(tab, [
@@ -38,11 +40,13 @@ test("スタッフの画面の、文を入れる欄には、maxlength を付け�
     `${TOP}/settings/courts/A`,
     `${event}/edit`,
     `${event}/entries/new?customer=new`,
+    `${event}/message`,
   ]);
   assert.deepEqual(wrong, []);
   // 確かめたい欄のある画面が、開けている
   for (const id of ["memo", "note", "teamName", "name", "about", "address", "access", "caution", "kind-general-note"])
     assert.ok(all.has(id), id);
+  for (const id of ["subject", "body"]) assert.ok(all.has(id), id);
 });
 
 test("お客さんが予約する画面と、イベントに申し込む画面の、名前とチーム名の欄にも、maxlength を付けない", async (t) => {

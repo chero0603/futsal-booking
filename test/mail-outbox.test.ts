@@ -5,7 +5,7 @@
 // sendChangeCode）
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { addDays, timeOf } from "../src/domain/jst.ts";
+import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { enqueueIfChanged, mailOutboxStore } from "../src/infra/db/mail-outbox.ts";
 import { createLogger } from "../src/infra/log.ts";
 import { MaybeSent } from "../src/infra/maybe-sent.ts";
@@ -25,7 +25,7 @@ const EVERY_MINUTE = { limit: 15, reminders: true };
 mock.timers.enable({ apis: ["Date"], now: at(0) });
 /** 予約が 1 つあり、その後の 18 時に、お知らせが count 通たまったところ */
 async function piled(count: number) {
-  const { db, binding, addUser, bookings, entries, events, ownBookings } = facilityDb();
+  const { db, binding, addUser, bookings, entries, events, eventMessages, ownBookings } = facilityDb();
   const id =
     (await bookings.add("t1", booking(), log(), () => null, timeOf("2026-12-18", 0))) ?? assert.fail("予約が入らない");
   const touch = binding.prepare('UPDATE "booking" SET "remindedAt" = "remindedAt"');
@@ -48,6 +48,7 @@ async function piled(count: number) {
     bookings,
     entries,
     events,
+    eventMessages,
     ownBookings,
     outbox: mailOutboxStore(binding),
     sent,
@@ -110,14 +111,21 @@ test("画面の操作の後の処理は、お知らせを送らない（応答�
   assert.deepEqual(o.sent.slice(12), times(5));
 });
 
-/** 100 人が申し込んだイベントを、中止したところ */
-async function canceled() {
+/** 100 人が申し込んだイベントを、中止したところ。messages は、その直前に、全員へ続けて送った連絡の数 */
+async function canceled(messages = 0) {
   const o = await piled(0);
   const id =
     (await o.events.add("t1", event({ capacity: 100 }), STAFF, timeOf("2026-12-18", 0))) ??
     assert.fail("イベントができない");
   for (let i = 0; i < 100; i++) fill(o.db, id, 1);
   o.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com'`);
+  for (let i = 1; i <= messages; i++) {
+    const since = timeOf("2026-12-24", 0);
+    const mark = (await o.eventMessages.mark("t1", id, since)) ?? assert.fail();
+    const message = { ...mark, id: `m${i}`, people: 100, notice: mail("連絡"), since };
+    assert.equal(await o.eventMessages.send("t1", { id, version: 1 }, message, log(), at(0)), true);
+    await o.deliver(false, 0);
+  }
   await o.events.cancel(
     "t1",
     { id, version: 1, decidedAt: at(0) },
@@ -140,6 +148,19 @@ test("イベントの中止の後の送信が、途中で止められても（�
   assert.deepEqual(o.db.prepare('SELECT "to" FROM "mailOutbox"').all(), []);
 });
 
+test("全員への連絡を 3 回送った直後に中止しても、中止の知らせが先に出て、10 分以内に、100 人の全員に届く。連絡も、その後に、1 通も欠けずに届く", async () => {
+  const o = await canceled(3);
+  const isCanceled = (subject: string) => subject === "中止";
+  assert.equal(o.sent.length, 30, "連絡を送った操作の後に、10 通ずつ出ている");
+  await o.deliver(false, 0);
+  for (let minute = 1; minute <= 10; minute++) await o.deliver(true, minute);
+  assert.equal(o.sent.filter(isCanceled).length, 100);
+  assert.deepEqual(o.sent.slice(30, 130), times(100, "中止"));
+  for (let minute = 11; minute <= 24; minute++) await o.deliver(true, minute);
+  assert.deepEqual(o.sent.slice(130), times(270, "（中止になる前の連絡）連絡"));
+  assert.deepEqual(o.db.prepare('SELECT "to" FROM "mailOutbox"').all(), []);
+});
+
 test("申し込みの多いイベントの中止の知らせがたまっていても、後から入ったほかの施設の予約の確認が、操作の直後に、最初に出る。送り直すときも同じ", async () => {
   const o = await canceled();
   const byGuest = { actor: { type: "guest", id: "", device: "" }, detail: "" } as const;
@@ -151,6 +172,70 @@ test("申し込みの多いイベントの中止の知らせがたまってい�
   assert.deepEqual(o.sent, ["予約の確認", ...times(9, "中止")]);
   await o.deliver(false, 2);
   assert.deepEqual(o.sent.slice(10), ["予約の確認", ...times(9, "中止")]);
+});
+
+/** 2 人（アドレスのある人と、2 件を持つ人）が申し込んだイベントから、連絡を送れるところ */
+async function messaging() {
+  const o = await piled(0);
+  const id = (await o.events.add("t1", event(), STAFF, timeOf("2026-12-18", 0))) ?? assert.fail("イベントができない");
+  for (let i = 0; i < 3; i++) fill(o.db, id, 1);
+  o.db.exec(`UPDATE "customer" SET "email" = "id" || '@example.com' WHERE "name" = '申し込んだ人';
+    UPDATE "eventEntry" SET "customerId" = (SELECT max("customerId") FROM "eventEntry")
+      WHERE "customerId" > (SELECT min("customerId") FROM "eventEntry")`);
+  const { eventMessages } = o;
+  /** 今日の回数を見てから、すぐには送らず、送る関数を返す */
+  const look = async (key: string, now = at(0)) => {
+    const since = timeOf(dateOf(now), 0);
+    const mark = (await eventMessages.mark("t1", id, since)) ?? assert.fail();
+    const v = { ...mark, id: key, people: 2, notice: { subject: "連絡", text: "" }, since };
+    return { today: mark.today, send: () => eventMessages.send("t1", { id, version: 1 }, v, log(), now) };
+  };
+  return { ...o, look, waiting: () => o.db.prepare('SELECT count(*) AS "n" FROM "mailOutbox"').get()?.["n"] };
+}
+
+/** 送れた数 */
+const doneIn = (results: boolean[]) => results.filter(Boolean).length;
+test("イベントの連絡は、同じ番号で 2 回送っても、1 人に 1 通だけ届く。同時に届いても、メールサーバーに断られて送り直しても同じ", async () => {
+  const o = await messaging();
+  const { send } = await o.look("m1");
+  assert.equal(doneIn(await Promise.all([send(), send()])), 1);
+  assert.equal(await (await o.look("m1")).send(), false, "新しく見直した後でも、同じ番号なら送らない");
+  assert.equal(o.waiting(), 2);
+  o.mailer.after = async () => {
+    throw new Error("つながらない");
+  };
+  await o.deliver(false);
+  assert.deepEqual([o.sent.length, o.waiting()], [2, 2]);
+  o.mailer.after = async () => {};
+  await o.deliver(true, 2);
+  assert.deepEqual([o.sent, o.waiting()], [times(4, "連絡"), 0]);
+  assert.equal((await o.look("m2")).today, 1, "送り直しは、回数に数えない");
+});
+
+test("同じイベントから送れるのは、日本時間の 1 日に 3 回まで。2 人が同時に 3 回めを送っても、1 つだけ。次の日の 0 時から、また送れる", async () => {
+  const o = await messaging();
+  const send = async (key: string, now?: Date) => (await o.look(key, now)).send();
+  assert.equal(await send("前の日", new Date(timeOf("2026-12-24", 0).getTime() - 1)), true);
+  const midnight = await o.look("m1", timeOf("2026-12-24", 0));
+  assert.deepEqual([midnight.today, await midnight.send(), await send("m2")], [0, true, true]);
+  const [third, other] = [await o.look("m3"), await o.look("m4")];
+  assert.equal(doneIn(await Promise.all([third.send(), other.send()])), 1);
+  assert.equal(await send("m5"), false, "4 回め");
+  assert.equal(await send("m5", new Date(timeOf("2026-12-25", 0).getTime() - 1)), false, "その日の終わり");
+  assert.equal(o.waiting(), 2 * 4);
+  assert.equal(await send("m5", timeOf("2026-12-25", 0)), true);
+  assert.equal(await midnight.send(), false, "今日の回数が同じでも、見た後にほかの人が送っていれば、送らない");
+});
+
+test("イベントの連絡がたまっていても、後から入った予約の確認は、先に出る。前の日のお知らせよりは、連絡が先に出る", async () => {
+  const o = await messaging();
+  assert.equal(await (await o.look("m1")).send(), true);
+  const touch = o.binding.prepare('UPDATE "booking" SET "remindedAt" = "remindedAt"');
+  const reminder = { id: "b1", expiresAt: timeOf("2026-12-25", 0) };
+  await o.binding.batch([touch, enqueueIfChanged(o.binding, mail("お知らせ"), at(0), reminder)]);
+  await o.outbox.enqueue(mail("予約の確認"), o.later);
+  await o.deliver(true);
+  assert.deepEqual(o.sent, ["予約の確認", "連絡", "連絡", "お知らせ"]);
 });
 
 /** 毎週の予約が 208 件ある会員が、まとめて取り消して退会したところ */

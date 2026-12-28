@@ -1,7 +1,7 @@
 // イベントの読み書き（docs/booking-staff.md「イベント」）。どの文も tenantId で絞り、ほかの施設の行には触れない
 import { z } from "zod";
 import type { Actor } from "../../domain/audit.ts";
-import { type eventCanceledMails, LEFT, type Notice, WEEKS } from "../../domain/booking-mail.ts";
+import { BEFORE_CANCEL, type eventCanceledMails, LEFT, type Notice, WEEKS } from "../../domain/booking-mail.ts";
 import type { CourtRate } from "../../domain/court-rate.ts";
 import { EVENT_TYPE_IDS, type EventContent, type EventType, MAX_RECENT } from "../../domain/event.ts";
 import { type EventSigns, LEVEL_IDS } from "../../domain/event-signs.ts";
@@ -368,6 +368,13 @@ const CANCELED = `SELECT p."email" AS "to", ${mailOf("subject")} AS "subject",
   ) g CROSS JOIN "customer" p ON p."tenantId" = ?3 AND p."id" = g."customerId"
   WHERE changes() > 0 AND p."email" IS NOT NULL ORDER BY g."who", g."at"`;
 /**
+ * 中止した回の、まだ送っていない連絡（event-messages.ts）に、中止になる前のものだと書き足す文。中止の知らせより後に届くため。同じ回を 2 度中止
+ * しようとしても、書き足すのは 1 度だけになるように、どの回の連絡かの印（eventId）を外す
+ */
+const MARK_MESSAGES = `UPDATE "mailOutbox" SET "subject" = ?3 || "subject", "text" = ?4 || "text", "eventId" = NULL
+  WHERE "state" = 'ready' AND "eventId" IN (
+    SELECT e."id" FROM "event" e WHERE e."id" IN ${SENT_IDS} AND +e."tenantId" = ?2 AND e."canceledAt" IS NOT NULL)`;
+/**
  * 1 つか、いくつもの回（weeks）を中止して、コートを空ける。申し込んでいる人と、待っている人に、1 人に 1 通で知らせ、申し込みを、キャンセル料
  * 0 円で取り消し（アドレスが無くて知らせられなかったかも残す）、キャンセル待ちを終わらせる。1 回でも、見ていたものから変わっていれば（版・中止・
  * 決まっていないと見ていて、もう決まった・申し込んでいる人か待っている人）、どの回も中止せず false。操作の記録は、target に 1 つ残す
@@ -408,6 +415,7 @@ async function cancelEvents(
       db
         .prepare(`DELETE FROM "eventWait" WHERE "tenantId" = ?2 AND "eventId" IN ${SENT_IDS} AND ${IS_CANCELED}`)
         .bind(rows, tenantId),
+      db.prepare(MARK_MESSAGES).bind(rows, tenantId, BEFORE_CANCEL.subject, BEFORE_CANCEL.text),
       ...reoccupy(db, tenantId, weeks),
     ]),
   );

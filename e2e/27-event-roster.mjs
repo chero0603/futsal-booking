@@ -1,4 +1,4 @@
-// e2e の項目: スタッフが、イベントの名簿を見て、来た人を受け付け、申し込みを足し、取り消し、イベントを中止する。申し込む側は
+// e2e の項目: スタッフが、イベントの名簿を見て、来た人を受け付け、申し込みを足し、取り消し、申し込んだ人に連絡し、中止する。申し込む側は
 // 27-event-entry.mjs。scripts/e2e.mjs が順に読む。受付の操作の決まりは test/visit.test.ts、画面の細かい場合分けは
 // test/roster-screens.test.ts
 import assert from "node:assert/strict";
@@ -166,9 +166,55 @@ await step(
   },
 );
 
+await step(
+  "スタッフは、申し込んだ人にまとめて連絡できる。取り消した人には届かず、電話で知らせる人は、押すとかけられる",
+  async () => {
+    addEntry(PICKUP, 1, { name: "電話で 知らせる人", phone: "09077770031", price: 1500 });
+    await page.goto(`${LIST}/${PICKUP}`);
+    await page.getByRole("link", { name: "申し込んだ人に連絡する" }).click();
+    await heading(page, "申し込んだ人に連絡する");
+    const call = page.locator("#calls").getByRole("link", { name: "09077770031" });
+    assert.equal(await call.getAttribute("href"), "tel:09077770031");
+    await press(page, "届く内容を確かめる");
+    await page.locator("#subject-error").getByText("件名を入力してください。").waitFor();
+    await page.fill("#subject", "開始が 30 分遅れます");
+    await page.fill("#body", "駐車場の工事のためです。\n受付は 19:30 からです。");
+    await press(page, "届く内容を確かめる");
+    await heading(page, "この内容を送りますか？");
+    await page.getByText("まだ送っていません。2人に届きます。送った後は、取り消せません。").waitFor();
+    // 書き直しても、書いた文が残る
+    await press(page, "書き直す");
+    await heading(page, "申し込んだ人に連絡する");
+    assert.equal(await page.inputValue("#body"), "駐車場の工事のためです。\n受付は 19:30 からです。");
+    await page.fill("#subject", "開始が 1 時間遅れます");
+    await press(page, "届く内容を確かめる");
+    await heading(page, "この内容を送りますか？");
+    const mark = log.length;
+    await press(page, "2人に送る");
+    await heading(page, "連絡を送りました");
+    assert.equal(await call.getAttribute("href"), "tel:09077770031");
+    const isMessage = ({ subject }) => subject.endsWith("】開始が 1 時間遅れます");
+    for (const to of [MEMBER, people.jiro.email]) {
+      const mail = await waitMail((m) => m.to === to && isMessage(m), mark);
+      for (const line of [
+        `${NAME}から、次のイベントに申し込んだ方への連絡です。`,
+        `日時：${dated} 19:00〜21:00`,
+        "イベント：エンジョイ個サル",
+        "駐車場の工事のためです。\n受付は 19:30 からです。",
+      ])
+        assert.ok(mail.body.includes(line), `${line}\n${mail.body}`);
+    }
+    assert.equal(mails(mark).filter(isMessage).length, 2, "先に取り消した人には、送らない");
+    await page.reload();
+    await heading(page, "連絡を送りました");
+    await page.getByRole("link", { name: "イベントに戻る" }).click();
+    await page.waitForURL(`${LIST}/${PICKUP}`);
+    assert.equal(mails(mark).filter(isMessage).length, 2, "読み直しても、もう一度は送らない");
+  },
+);
+
 await step("イベントを中止すると、申し込んでいる全員にメールが届き、キャンセル料は 0 円になる", async () => {
-  // アドレスの無い人は、中止した後に、電話番号の一覧で分かる
-  addEntry(PICKUP, 1, { name: "電話で 知らせる人", phone: "09077770031", price: 1500 });
+  // アドレスの無い人（前の項目で足した）は、中止した後に、電話番号の一覧で分かる
   await page.goto(`${LIST}/${PICKUP}`);
   await page.getByRole("link", { name: "中止する" }).click();
   await page.getByText("中止すると、申し込んだ全員にメールが届き、キャンセル料は 0円になります。").waitFor();
@@ -202,6 +248,14 @@ await step("名簿の画面は、長い名前でも、どの幅でも横には�
       await page.goto(TOP + path);
       await fits(page);
     }
+    // 書く画面と、長い件名と、切れ目の無い本文を確かめる画面
+    await page.goto(`${LIST}/${NOW}/message`);
+    await fits(page);
+    await page.fill("#subject", "W".repeat(50));
+    await page.fill("#body", "W".repeat(500));
+    await press(page, "届く内容を確かめる");
+    await heading(page, "この内容を送りますか？");
+    await fits(page);
   }
 });
 

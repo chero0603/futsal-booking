@@ -4,11 +4,13 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BookingContent } from "../src/domain/booking.ts";
 import {
+  BEFORE_CANCEL,
   bookedMail,
   canceledMail,
   changedMail,
   eventCanceledMail,
   eventCanceledMails,
+  eventMessageMail,
   type Notice,
   openedMail,
   remindMail,
@@ -127,6 +129,25 @@ test("イベントを中止したときのメール: 中止したイベントと
   assert.deepEqual(mail("waiting"), {
     subject,
     text: text("キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。"),
+  });
+});
+
+test("イベントに申し込んだ人への連絡のメール: 書いた件名と本文に、施設・日時・イベントと連絡先を付ける。{回} と {残り} は、そのまま届く", () => {
+  const written = { subject: "開始が 30 分遅れます", body: "駐車場の工事のためです。\n\n1.受付は {回} 番です。{残り}" };
+  assert.deepEqual(shaped(MAIL.omit({ to: true }), eventMessageMail(config, EVENT, FRIDAY, written)), {
+    subject: "【テスト会員】開始が 30 分遅れます",
+    text:
+      "みなとフットサルから、次のイベントに申し込んだ方への連絡です。\n\n" +
+      "日時：2026年12月25日（金） 19:00〜21:00\nイベント：エンジョイ個サル\n\n" +
+      "駐車場の工事のためです。\n\n1. 受付は {回} 番です。{残り}\n\n" +
+      `ご不明な点は、施設（電話 03-0000-0000）へご連絡ください。${FOOTER}`,
+  });
+});
+
+test("送り終える前に中止したイベントの連絡には、件名にも本文にも、中止になる前のものだと書き足す", () => {
+  assert.deepEqual(BEFORE_CANCEL, {
+    subject: "（中止になる前の連絡）",
+    text: "このイベントは、中止になりました。次の文は、中止になる前に、施設が書いた連絡です。\n\n",
   });
 });
 
@@ -308,6 +329,8 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     canceledMail(config, booking({ court: LINKED }), FRIDAY, { fee: 0, by: "facility" }),
     eventCanceledMail(config, event, FRIDAY, "entered"),
     eventCanceledMail(config, event, FRIDAY, "waiting"),
+    eventMessageMail(config, event, FRIDAY, { subject: "", body: "" }),
+    eventMessageMail(config, EVENT, FRIDAY, { subject: "", body: LINKED }),
     canceledFor("entered", [[0, "line"]], LINKED),
     canceledFor("both", [[1, "waitLine"]], LINKED),
     openedMail(config, event, { ...FRIDAY, type: "pickup" }),
@@ -319,6 +342,11 @@ test("施設やお客さんがリンクを書いていても、どのメール�
     assert.ok(text.includes("A面 （リンクは省略） と www. example. jp"), text);
     assert.doesNotMatch(text, /:\/\/|\.[a-z]/);
   }
+  // 件名を施設が書くのは、申し込んだ人への連絡だけ
+  assert.equal(
+    eventMessageMail(config, EVENT, FRIDAY, { subject: LINKED, body: "" }).subject,
+    "【テスト会員】A面 （リンクは省略） と www. example. jp",
+  );
 });
 
 test("メールの中の名前は、URL を除き、点の後ろに空白を入れて、読めるまま残す", () => {

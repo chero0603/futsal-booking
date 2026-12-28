@@ -101,12 +101,20 @@ export async function signIn(app: App, tab: Tab, email = TARO, next = "") {
 /** 使う人が替わったので、いまの人に見せ直す画面のパス（src/http/opened-by.ts）。ほかの理由で移るだけなら null */
 export const reopens = ({ status, location, headers }: Res) =>
   status === 302 && headers.getSetCookie().some((cookie) => cookie.startsWith("switched=")) ? location : null;
+/** 欄の値を、ブラウザが読むとおりに戻す（html の逆） */
+const unescaped = (value: string) =>
+  value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&amp;", "&");
 /** 画面（html）のフォームが、見えている欄のほかに送る値（見せた内容と、開いた人の印） */
 export const sentBy = (html: string) =>
   Object.fromEntries(
     [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map(([, name = "", value = ""]) => [
       name,
-      value.replaceAll("&quot;", '"'),
+      unescaped(value),
     ]),
   );
 /** 画面（html）の、開いた人の印を伏せる。印は開くたびに変わるので、2 つの画面を見比べるときに使う */
