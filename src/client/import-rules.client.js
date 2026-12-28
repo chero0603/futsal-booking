@@ -15,8 +15,7 @@
     if (TAB_FIRST.test(bare)) return true;
     if (!/^\n*"\n/.test(bare) || !TAB_FIRST.test(text)) return false;
     if (!bare.includes(",")) return true;
-    const rows = text.match(TABBED).filter((row) => /[\t,]/.test(row));
-    return bare.includes("\t") && rows[1]?.includes("\t") !== false;
+    return bare.includes("\t") && text.match(TABBED).every((row) => row.includes("\t") || !row.includes(","));
   }
   /** 2 人をつなげて読んだ行を、列の数を超えない所で分ける */
   function split(record, width) {

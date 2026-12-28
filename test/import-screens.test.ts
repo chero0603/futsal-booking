@@ -552,6 +552,7 @@ test("貼り付けた表が空のときと、100 人を超えるときは、欄�
     [list(101), many],
     // 文字が多すぎて、列を合わせる画面には出せなくても、行が多ければ、行の数を知らせる
     [list(12_000), many],
+    [`名前,電話\n${'"山田","09000000000"\n'.repeat(12_000)}`, many],
   ] as const) {
     const res = await send(tab, start, "columns", { text });
     assert.deepEqual([res.status, screen(res).errors], [400, { text: error }]);
@@ -810,6 +811,8 @@ test("見出しと 5 行だけで 20 万字を超える表は、行の数でな�
   for (const [text, width] of [
     [sized(200_001), undefined],
     [memo(42_000), undefined],
+    // 長い値の途中で、読むのをやめても、値の中の改行を行と数えない
+    [memo(400_000), undefined],
     // 画面のスクリプトは、列の数を一緒に送る
     [memo(42_000), "4"],
     [memo(400_000), "4"],

@@ -42,8 +42,7 @@ const COMMAS = {
 /**
  * 1 行目に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。1 行目の全体を囲んだ値にタブがあれば、題名だけ
  * の行のある CSV か、離れた 2 つの「"」のある貼り付けた表なので、囲んだ値の外で決める（タブが無く、カンマがあれば CSV）。どちらもあれば、
- * 次の行で決める（貼り付けた表なら、どの行にもタブがある。CSV なら、値の中に、囲んでいないタブがあるだけのことがある）。貼り付けた表の行と
- * して読んで、次の行が無ければ、1 行だけの貼り付けた表
+ * 後の行で決める（貼り付けた表なら、どの行にもタブがある。CSV なら、値の中に、囲んでいないタブがあるだけなので、無い行がある）
  */
 function isTabbed(text: string) {
   // 囲んだ値は、中のタブと改行を見ないように、始まりの「"」だけにする
@@ -51,8 +50,8 @@ function isTabbed(text: string) {
   if (TAB_FIRST.test(bare)) return true;
   if (!/^\n*"\n/.test(bare) || !TAB_FIRST.test(text)) return false;
   if (!bare.includes(",")) return true;
-  const rows = Array.from(text.matchAll(TABBED.records), ([row]) => row).filter((row) => /[\t,]/.test(row));
-  return bare.includes("\t") && rows[1]?.includes("\t") !== false;
+  const rows = Array.from(text.matchAll(TABBED.records), ([row]) => row);
+  return bare.includes("\t") && rows.every((row) => row.includes("\t") || !row.includes(","));
 }
 
 const LINES = /(?<=\n)/;

@@ -213,6 +213,9 @@
     // 貼り付けの欄に戻るときは、入れてあったものを残す（送ったのは、表の一部だけなので）
     const [pasted, sent] = [find("#text"), find("#text", page)];
     if (sent) sent.value = pasted?.value ?? leftOf(next, work);
+    // 欄に残すのは、貼り付けたままの行なので、取り込む画面で直したところは、戻って送り直してもらう。コートを戻す前に「次へ」を押しても残す
+    const fixed = find("[data-fixed]", page);
+    if (fixed) fixed.hidden = !work.isRun && !find("[data-fixed]:not([hidden])");
     const isNext = find("h1", page).textContent !== find("h1").textContent;
     swap(find("main", page).childNodes);
     if (isNext) {

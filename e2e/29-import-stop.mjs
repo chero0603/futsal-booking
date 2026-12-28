@@ -250,10 +250,15 @@ async function hideAt(on, path, n) {
     await route.fallback();
   });
 }
-/** コートが無くなって止まった画面。残った行（1 行目は見出し）が rest で、コートを出すまでは、押しても進まない */
-async function stopped(on, path, rest) {
+/**
+ * コートが無くなって止まった画面。残った行（1 行目は見出し）が rest で、コートを出すまでは、押しても進まない。取り込んでいる途中（isRun）なら、
+ * 直したところが戻っていることも知らせる
+ */
+async function stopped(on, path, rest, isRun = true) {
   const kept = on.page.locator("[data-kept]");
   await kept.waitFor();
+  const isTold = () => on.page.locator("[data-fixed]").isVisible();
+  assert.equal(await isTold(), isRun);
   assert.match(
     await textOf(on.page.locator("main .alert.error:visible")),
     /^使えるコート(か料金)?が無くなったので、取り込みを止めました。先に、コート(と料金)?を足してください。$/,
@@ -263,7 +268,7 @@ async function stopped(on, path, rest) {
   await press(on.page, "次へ");
   await on.page.waitForFunction(() => !document.querySelector("form").inert);
   await kept.waitFor();
-  assert.equal(await on.page.inputValue("#text"), rest.join(""));
+  assert.deepEqual([await on.page.inputValue("#text"), await isTold()], [rest.join(""), isRun]);
   hideCourts(0);
 }
 const DAYS = Array.from({ length: 60 }, (_, i) => addDays(dateOf(new Date()), i + 2));
@@ -322,6 +327,19 @@ await step(
     assert.equal(all(), 99);
     await finish({ total: 461, fresh: 458, bad: 3 });
 
+    // 確認の画面で直したところは、欄では直す前のまま。「戻る」と残っていて、そのまま取り込める。もう入った行は、二重に入らない
+    await start();
+    await on.page.fill("[id='120-memo']", "直した");
+    await hideAt(on, path, 3);
+    await on.run();
+    await stopped(on, path, [HEAD, ...from(5, 5), ...from(102)]);
+    await on.page.goBack();
+    await heading(on.page, CONFIRM);
+    await on.run();
+    await heading(on.page, DONE);
+    assert.deepEqual([all(), booked()], [499, 499]);
+    assert.equal(q(`SELECT 1 FROM "booking" WHERE "tenantId" = 'torikomi' AND "memo" = '直した'`).length, 1);
+
     // 次の 500 行の 2 つめの分（552 行目から）。はじめの 500 行で入れずに進んだ行は、残らない
     await start();
     await on.run();
@@ -348,7 +366,7 @@ await step(
     await press(on.page, "続きを確かめる");
     await on.page.locator("[data-unsent]").waitFor();
     await press(on.page, "続きを確かめる");
-    await stopped(on, path, [HEAD, ...from(502)]);
+    await stopped(on, path, [HEAD, ...from(502)], false);
     await finish({ total: 60, fresh: 59, bad: 1 });
     clear();
     await on.page.context().close();

@@ -102,12 +102,13 @@ function firstOf(table: string[][], { isHeading }: Sheet, { skip }: Sent) {
 
 /**
  * 長すぎて（MAX_TEXT）、列を合わせる画面に出せない表を断るわけ。行も多ければ、行の数を知らせる。スクリプトは、見出しと 5 行だけを、列の数
- * （width）と一緒に送るので、行は多くない
+ * （width）と一緒に送るので、行は多くない。わけを選ぶだけなので、表としては読まずに（計算の時間を使う）、はじめの MAX_TEXT 字の、引用符の外の
+ * 行を数える。切ったところで閉じていない引用符は、その後ろごと 1 つの値とする
  */
 function longError(sheet: Sheet, { text = "", width }: Sent) {
-  if (width !== undefined) return TOO_LONG;
-  const rows = tableOf({ text: text.slice(0, MAX_LINES) }).filter(isFilled);
-  return rows.length > MAX_PARTS[sheet.path] + 1 ? tooMany(sheet) : TOO_LONG;
+  const bare = text.slice(0, MAX_TEXT).replace(/"[^"]*(?:"|$)/g, "-");
+  const count = bare.split(/[\r\n]+/).filter((row) => /[^\s,]/.test(row)).length;
+  return width === undefined && count > MAX_PARTS[sheet.path] + 1 ? tooMany(sheet) : TOO_LONG;
 }
 
 /**

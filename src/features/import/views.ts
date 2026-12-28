@@ -95,6 +95,7 @@ function lackNote({ path, lack, isPaused }: { path: string; lack: Lack; isPaused
   const what = path === "closures" ? "コート" : "コートか料金";
   return html`${alert(`使える${what}が無くなったので、取り込みを止めました。${lack.text}`)}
 <p data-kept hidden>まだ入っていない行だけを、下の欄に残してあります。${what}を足すか、隠したものを出してから、「次へ」を押してください。</p>
+<p data-fixed hidden>確認の画面で直したところは、下の欄では、直す前のままです。直したものを使うときは、${what}を戻してから、ブラウザの「戻る」で前の画面に戻り、もう一度取り込んでください。もう入った行は、二重に入りません。</p>
 <p><a class="btn" href="${lack.href}" target="_blank">設定の「コートと料金」を開く（新しいタブで開きます）</a></p>`;
 }
 
