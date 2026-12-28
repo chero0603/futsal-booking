@@ -4,38 +4,33 @@ import { dateField, errorSummary, type Filled, valueOf } from "../../http/views/
 import type { Html } from "../../http/views/layout.ts";
 import { pickItem, type PickOption } from "../../http/views/picks.ts";
 
-/** 札の名前と、数え方の説明（決まりは docs/booking-staff.md「数字」） */
-const ABOUT = {
-  usage: {
-    label: "稼働率",
-    how: "予約とイベントで使った時間を、営業時間から休業の時間を引いた時間で割ります。コート 1 面ずつ数えます。来なかった予約の時間も、使った時間に入ります。",
-  },
-  filled: {
-    label: "イベントの埋まり具合",
-    how: "イベントに申し込んだ人数を、定員で割ります。中止した回は除きます。大会は、チームの数で数えます。",
-  },
-  newcomers: {
-    label: "はじめての人",
-    how: "この施設で、はじめて受付済みになった人の数です。まとめて取り込んだお客さんと、取り込んだ予約のある人は、数えません。",
-  },
-  noShow: {
-    label: "来なかった割合",
-    how: "「来なかった」を付けた件数を、「受付」と「来なかった」を付けた件数の合計で割ります。イベントの申し込みも、1 件と数えます。どちらも付けていないものは、数えません。",
-  },
-  sales: {
-    label: "売上の見込み",
-    how: "予約とイベントの申し込みの料金の合計です。取り消した分と来なかった分は、料金の代わりに、決めたキャンセル料を足します。実際に受け取った金額ではありません。",
-  },
+/** 数え方の説明（決まりは docs/booking-staff.md「数字」） */
+const HOW = {
+  usage:
+    "予約とイベントで使った時間を、営業時間から休業の時間を引いた時間で割ります。コート 1 面ずつ数えます。来なかった予約の時間も、使った時間に入ります。",
+  filled: "イベントに申し込んだ人数を、定員で割ります。中止した回は除きます。大会は、チームの数で数えます。",
+  newcomers:
+    "この施設で、はじめて受付済みになった人の数です。まとめて取り込んだお客さんと、取り込んだ予約のある人は、数えません。",
+  noShow:
+    "「来なかった」を付けた件数を、「受付」と「来なかった」を付けた件数の合計で割ります。イベントの申し込みも、1 件と数えます。どちらも付けていないものは、数えません。",
+  sales:
+    "予約とイベントの申し込みの料金の合計です。取り消した分と来なかった分は、料金の代わりに、決めたキャンセル料を足します。実際に受け取った金額ではありません。",
 };
 
 /** link は、押すと開く内訳（開けないなら null） */
-type Card = { id: keyof typeof ABOUT; value: string; note: string; link: { href: string; label: string } | null };
+type Card = {
+  id: keyof typeof HOW;
+  label: string;
+  value: string;
+  note: string;
+  link: { href: string; label: string } | null;
+};
 const figure = ({ value, note }: Pick<Card, "value" | "note">) => html`<p class="big">${value}</p>
 <p class="hint">${note}</p>`;
-const card = ({ id, link, ...v }: Card) => html`<section>
-<h2 id="${id}">${ABOUT[id].label}</h2>
+const card = ({ id, label, link, ...v }: Card) => html`<section>
+<h2 id="${id}">${label}</h2>
 ${link ? html`<a href="${link.href}">${figure(v)}<span>${link.label}</span></a>` : figure(v)}
-<details><summary aria-describedby="${id}">数え方を見る</summary><p>${ABOUT[id].how}</p></details>
+<details><summary aria-describedby="${id}">数え方を見る</summary><p>${HOW[id]}</p></details>
 </section>`;
 
 /** 曜日と時間の表。営業していないマスは null。step は、濃さの段（1〜5） */
@@ -63,7 +58,10 @@ ${dateField({ ...valueOf(v, "to"), label: "終わりの日", min: v.min, max: v.
 <button type="submit" class="btn">この期間を見る</button>
 </form>`;
 
-/** days は、日付を選ぶときの欄（ほかの期間なら null）。shown は、期間の数字（日付に誤りがあれば null） */
+/**
+ * days は、日付を選ぶときの欄（ほかの期間なら null）。shown は、期間の数字（日付に誤りがあれば null）。mail は、週のまとめを受け取るかを選ぶ
+ * 画面（選べない人なら null）
+ */
 export const statsBody = (v: {
   base: string;
   picks: PickOption[];
@@ -77,6 +75,7 @@ export const statsBody = (v: {
     /** 表を出せないわけ */
     noGrid: string;
   } | null;
+  mail: string | null;
 }): Html => html`
 <h1>数字</h1>
 <nav aria-label="期間"><ul class="picks">${v.picks.map(pickItem)}</ul></nav>
@@ -90,5 +89,12 @@ ${
 <div class="figures">${v.shown.cards.map(card)}</div>
 <section><h2 id="heat">曜日と時間ごとの稼働率（%）</h2>
 ${v.shown.grid ? heatTable(v.shown.grid) : html`<p>${v.shown.noGrid}</p>`}</section>`
+    : ""
+}
+${
+  v.mail
+    ? html`<section class="digest"><h2>週のまとめのメール</h2>
+<p>月曜の朝に、先週の数字と、いちばん見てほしいことを、メールで受け取れます。</p>
+<a class="btn btn-plain" href="${v.mail}">受け取るかを選ぶ</a></section>`
     : ""
 }`;
