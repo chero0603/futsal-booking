@@ -248,6 +248,39 @@ test("本人を確かめる前は、ビジターの料金と、メンバーな�
   assert.deepEqual(table(guide.text), [["種類", "ビジター", "メンバー"], ["8,000円", "7,000円"], "3"]);
 });
 
+/** スタッフが、お客さん（1 人だけ）を直す */
+async function fix({ bindings, db }: App, over: Partial<Pick<typeof TARO, "name" | "phone">> & { email?: string }) {
+  const customers = customerStore(bindings.DB);
+  const before = await customers.find("t1", String(db.prepare('SELECT "id" FROM "customer"').get()?.["id"]));
+  assert.ok(before && (await customers.change("t1", before, { ...before, ...over }, STAFF)));
+}
+test("施設のメンバーが自分で入れた予約の持ち主のアドレスを、スタッフが別の人のものに変えたら、その人が同じ枠を送ると、内容が同じでも違っても、反映していないと知らせる", async (t) => {
+  for (const [name, isMember] of [
+    ["登録なしの人", false],
+    ["会員", true],
+  ] as const)
+    await t.test(name, async (s) => {
+      const { app, tab } = await identified(s, "guest", FRIDAY);
+      const sent = { teamName: "うみFC", showName: "1", ...sentBy((await tab.get(BOOK)).text) };
+      const { location: booked } = await tab.post(BOOK, sent);
+      // 名前と電話番号を直しただけなら、持ち主は変わらない
+      await fix(app, { name: "山田 太朗", phone: "09000000003" });
+      assert.equal((await tab.post(BOOK, sent)).location, booked, "持ち主が二重に送ったとき");
+
+      const email = "hanako@example.jp";
+      await fix(app, { email });
+      if (isMember) addMember(app, { id: "u2", email });
+      const hanako = app.browser();
+      await signIn(app, hanako, email);
+      const mark = sentBy((await hanako.get(at("/book", { start: "600", end: "720" }))).text);
+      for (const over of [{}, { teamName: "はとば" }, { name: "佐藤 花子", phone: "0300000000" }]) {
+        const { location } = await hanako.post(BOOK, { ...sent, ...mark, ...over });
+        assert.equal(location, `${booked}?again=1`, JSON.stringify(over));
+      }
+      assert.equal(rows(app, "booking").length, 1);
+    });
+});
+
 for (const who of ["guest", "member"] as const) {
   const name = who === "guest" ? "登録なしで、メールのコードを確かめた人" : "ログインした会員";
   test(`${name}には、その人の料金だけを出す。施設のメンバーなら、期限の日まで、メンバーの料金で予約できる`, async (t) => {

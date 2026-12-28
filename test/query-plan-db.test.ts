@@ -114,7 +114,7 @@ test("お客さんを 1 人引くときは、施設のほかのお客さんを�
     find: () => customers.find("t1", id),
     latest: () => customers.latest("t1", customer.phone),
     hidesTeam: () => customers.hidesTeam("t1", { ...customer, teamName: "みなと" }),
-    own: () => customers.match("t1", customer),
+    own: () => customers.own("t1", customer),
     byStaff: () => customers.match("t1", { name: customer.name, phone: customer.phone, email: null }),
     registered: () => customers.registered("t1", { ...customer, memberUntil: null }),
     changeNote: () => customers.changeNote("t1", { id, note: "", caution: "" }, { note: "x", caution: "" }, STAFF),

@@ -120,34 +120,40 @@ await step(
   },
 );
 
-await step("休業の画面を開いている間に、ほかの人がその休業をやめても、1 分以内に、その日の表が新しくなる", async () => {
-  // いまの 1 週間には出ない日
-  const date = addDays(day, 14);
-  const { location } = await owner.client.post(NEW, {
-    do: "close",
-    scope: "one",
-    date,
-    court: "kawabe-B",
-    start: String(10 * 60),
-    end: String(12 * 60),
-    note: "清掃",
-  });
-  const id = location.match(/closures\/([^?]+)/)[1];
-  const { page: open } = await openAs(browser, MEMBER, WIDE);
-  await open.clock.install();
-  await table(open, date);
-  const closure = open.locator(`#d-${date}`).getByRole("link", { name: "休業" });
-  await follow(closure);
-  await panel(open).getByRole("heading", { name: "休業", exact: true }).waitFor();
-  db.prepare('DELETE FROM "courtUse" WHERE "id" = ?').run(id);
-  await wait(open, 60);
-  await closure.waitFor({ state: "detached" });
-  await free(open, "B", "10時", date).waitFor();
-  // 読み直しても、同じ日の表が出る
-  await open.reload();
-  await open.getByText("この休業は、もうありません。").waitFor();
-  await free(open, "B", "10時", date).waitFor();
-});
+await step(
+  "休業の画面か、直す欄を開いている間に、ほかの人がその休業をやめても、1 分以内に、その日の表が新しくなる。直す欄では、日付を変えるか、保存を押したときも、もうないと分かる",
+  async () => {
+    // いまの 1 週間には出ない日
+    const date = addDays(day, 14);
+    const { page: open } = await openAs(browser, MEMBER, WIDE);
+    await open.clock.install();
+    const closure = open.locator(`#d-${date}`).getByRole("link", { name: "休業" });
+    // 10 時から 12 時まで
+    const sent = { do: "close", scope: "one", date, court: "kawabe-B", start: "600", end: "720", note: "清掃" };
+    const minute = () => wait(open, 60);
+    for (const [isEditing, act] of [
+      [false, minute],
+      [true, minute],
+      [true, () => open.fill("#date", addDays(day, 21))],
+      [true, () => press(open, "保存する")],
+    ]) {
+      const { location } = await owner.client.post(NEW, sent);
+      await table(open, date);
+      await follow(closure);
+      await panel(open).getByRole("heading", { name: "休業", exact: true }).waitFor();
+      if (isEditing) await follow(panel(open).getByRole("link", { name: "休業を直す" }));
+      db.prepare('DELETE FROM "courtUse" WHERE "id" = ?').run(location.match(/closures\/([^?]+)/)[1]);
+      await act();
+      await closure.waitFor({ state: "detached" });
+      await free(open, "B", "10時", date).waitFor();
+      // 見る画面は、読み直しても、同じ日の表が出る
+      if (!isEditing) await open.reload();
+      await open.getByText("この休業は、もうありません。").waitFor();
+      await free(open, "B", "10時", date).waitFor();
+      assert.equal(await open.locator("#date").count(), 0);
+    }
+  },
+);
 
 await step(
   "予約を入れる途中で、選んだ時間をほかの人が埋めると、選んだ時間はそのままで、ボタンを押す前に分かる",

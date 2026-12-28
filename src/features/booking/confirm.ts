@@ -73,7 +73,10 @@ export const contactOf = (
   notice,
 });
 
-/** 確定した後の画面。isSame は、もう確定していたものと、後から送られた内容が同じか（違えば、反映していないと知らせる） */
+/**
+ * 確定した後の画面。isSame は、もう確定していたものと、後から送られた内容が同じか（違えば、反映していないと知らせる）。スタッフが入れたか
+ * 直した予約と申し込みなら、内容が同じでも、呼ぶ側がいつも違う（false）とする（docs/booking.md「ネットの予約」）
+ */
 export const bookedPath = ({ path }: Facility, id: string, isSame = true) =>
   `${path}/booked/${id}${isSame ? "" : "?again=1"}`;
 
