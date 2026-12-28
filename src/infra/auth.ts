@@ -117,7 +117,7 @@ function socialProviders(secrets: Bindings["secrets"]) {
 
 /** 認証の前後の処理: 重要な操作の前の確認（10分ルール）と通知。ログインしたときは、同じ端末の前の人の確認を切り、端末を記録する */
 function authHooks(
-  { DB, config }: Pick<Bindings, "DB" | "config">,
+  { DB, config, secrets }: Pick<Bindings, "DB" | "config" | "secrets">,
   icons: IconStore,
   queueMail: (mail: Mail) => Promise<void>,
   notices: Notices,
@@ -132,7 +132,7 @@ function authHooks(
           throw new APIError("FORBIDDEN", { code: "SESSION_NOT_FRESH", message: "Session is not fresh" });
         }
       }
-      await refuseSwitched(ctx);
+      await refuseSwitched(ctx, { config, secrets }, "/passkeys/add");
       if (PASSKEY_CHANGES.has(ctx.path)) {
         const current = await getSessionFromCtx(ctx);
         if (current && canUseEmailLogin(config, current.user)) {
@@ -372,7 +372,7 @@ export function createAuth(
 
     databaseHooks: accountDatabaseHooks(DB, config, notices, icons),
 
-    hooks: authHooks({ DB, config }, icons, queueMail, notices, cf, log.emit),
+    hooks: authHooks({ DB, config, secrets }, icons, queueMail, notices, cf, log.emit),
 
     plugins: [
       emailOTP({

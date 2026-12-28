@@ -90,12 +90,19 @@ export async function cancelSignUp(c: C, tokenHash: string): Promise<boolean> {
 
 /**
  * この端末での確認を終える（ログアウト・退会）。登録の途中の情報と一時画像と Cookie を消す。登録を完了する処理が先に受け付けていれば、Cookie は
- * 残し（登録が済んだかを答えるため）、離れたことをその処理に知らせる
+ * 残し（登録が済んだかを答えるため）、離れたことをその処理に知らせる。消せなくても、ログアウトと退会は止めずに、Cookie を消す（残った情報は
+ * 1 時間で切れ、毎日の掃除が消す）
  */
 export async function leaveSignUp(c: C) {
-  const token = getCookie(c, signUpCookieName(c.env.config));
+  const cookie = signUpCookieName(c.env.config);
+  const token = getCookie(c, cookie);
   if (!token) return;
-  const { taken, draftIcon } = await c.var.store.signUps.leave(await sha256(token));
-  if (draftIcon) await c.var.icons.remove(draftIcon, true);
-  if (taken !== "busy") clearCookie(c, signUpCookieName(c.env.config));
+  try {
+    const { taken, draftIcon } = await c.var.store.signUps.leave(await sha256(token));
+    if (draftIcon) await c.var.icons.remove(draftIcon, true);
+    if (taken === "busy") return;
+  } catch {
+    c.var.emit({ event: "signup.leave_failed" });
+  }
+  clearCookie(c, cookie);
 }

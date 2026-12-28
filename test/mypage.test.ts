@@ -34,6 +34,8 @@ import { FRIDAY, h, names, plain } from "./ledger.ts";
 import { enter, termsOf, umi } from "./reserve.ts";
 
 const DAY = 24 * 60 * MINUTE;
+/** メールを送れない（メールのコードでログインできない）設定 */
+const MAIL_OFF = { config: { mail: { transport: "off" } } } as const;
 /** マイページの定義の一覧（お客様情報） */
 const details = (html: string) =>
   table(
@@ -572,6 +574,64 @@ test("パスキーの削除とログイン方法の解除: 続けて 2 回押し
     }
     assert.ok(at > 3, `${path} ${at}: 途中に割り込んでいない`);
   }
+});
+
+/** LINE と Google を登録した会員が、2 つの解除を重ねて押したとき。over はアプリの設定、left は残るもの */
+const OVERLAPS: { name: string; over: Parameters<typeof signedIn>[2]; left: string[][] }[] = [
+  { name: "メールを送れない設定なら、どちらか 1 つが残る", over: MAIL_OFF, left: [["line"], ["google"]] },
+  {
+    name: "メールを送れない設定で、Google でのログインを止めていれば、LINE が残る",
+    over: { config: { ...MAIL_OFF.config, providers: { line: true, google: false } } },
+    left: [["line"]],
+  },
+  { name: "メールでログインできれば、どちらも外せる", over: {}, left: [[]] },
+];
+for (const { name, over, left } of OVERLAPS)
+  for (const [first, second] of [
+    ["line", "google"],
+    ["google", "line"],
+  ] as const)
+    test(`ログイン方法の解除: ${first} の解除の途中で ${second} の解除が済んだとき、${name}。外れていない方は、解除したと知らせない`, async (t) => {
+      let at = 0;
+      for (let isHit = true; isHit; at++) {
+        t.mock.timers.reset();
+        const { app, tab } = await signedIn(t, {}, over);
+        for (const provider of ["line", "google"]) addAccount(app, provider);
+        const unlink = async (provider: string) =>
+          (await tab.post(`/unlink/${provider}`, { member: "u1", ...(provider === "line" ? { line: "ask" } : {}) }))
+            .location ?? "";
+        const places: Record<string, string> = {};
+        isHit = false;
+        let count = 0;
+        app.hook.before = async () => {
+          if (count++ !== at) return;
+          isHit = true;
+          places[second] = await unlink(second);
+        };
+        places[first] = await unlink(first);
+        app.hook.before = () => {};
+        if (!isHit) places[second] = await unlink(second);
+        const linked = rows(app, "account", "providerId").flat().map(String);
+        assert.ok(
+          left.some((expected) => expected.join() === linked.join()),
+          `${at} 番め: ${linked.join()} が残った`,
+        );
+        for (const [provider, place] of Object.entries(places))
+          assert.match(
+            place,
+            linked.includes(provider) ? /^\/mypage$/ : /^\/mypage\?done=unlinked/,
+            `${at} 番め: ${provider}`,
+          );
+      }
+      assert.ok(at > 3, `${at}: 途中に割り込んでいない`);
+    });
+
+test("ログイン方法の解除: 残るのがパスキーだけなら、メールを送れない設定では外せない", async (t) => {
+  const { app, tab } = await signedIn(t, {}, MAIL_OFF);
+  addAccount(app, "line");
+  addPasskey(app, "p1");
+  assert.equal((await tab.post("/unlink/line", { member: "u1", line: "ask" })).location, "/mypage");
+  assert.deepEqual(rows(app, "account", "providerId"), [["line"]]);
 });
 
 test("退会: 会員の情報をすべて消し、ログインと端末の Cookie も消す", async (t) => {

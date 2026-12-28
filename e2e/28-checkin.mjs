@@ -7,8 +7,8 @@ import { cellsOf, readQr } from "../test/qr.ts";
 import { openPage } from "./browser.mjs";
 import { addEntry, addEvent } from "./events.mjs";
 import { addFacility, fits, heading, openAs, openCourts, PHONE, press, textOf, WIDE } from "./facility.mjs";
-import { B, db, one } from "./harness.mjs";
-import { Client, plantSignUp, step, UA } from "./helpers.mjs";
+import { B, db, log, one, resetThrottle } from "./harness.mjs";
+import { Client, codeOf, plantSignUp, step, UA, waitMail } from "./helpers.mjs";
 
 const OWNER = "kohan-owner@example.com";
 const GUEST = "kohan-guest@example.com";
@@ -92,5 +92,45 @@ await step("お客さんが、スマホで QR を読むと、きょうの自分�
   await phone.locator(".tickets").getByText("受付済み").waitFor();
   assert.equal(await phone.locator(".tickets").getByRole("link", { name: "受付" }).count(), 0);
 });
+
+await step(
+  "本人を確かめていない人が QR を読んで、確かめて受付に戻るまで、どの要求の Referer にも、QR の合い言葉が入らない",
+  async () => {
+    const page = await openPage(browser, PHONE);
+    const requests = [];
+    page.on("request", (request) => requests.push(request));
+    await page.goto(address);
+    await page.waitForURL(`${B}/login?next=*`);
+    resetThrottle();
+    const mark = log.length;
+    await page.fill("#email", GUEST);
+    await press(page, "コードを送る");
+    await page.waitForURL(`${B}/login/email/code?next=*`);
+    await page.fill("#otp", codeOf(await waitMail((m) => m.to === GUEST, mark)));
+    await press(page, "確認する");
+    await page.waitForURL(address);
+    await page.getByText("エンジョイ個サル（2人）").waitFor();
+    await page.getByRole("link", { name: "予約の一覧" }).last().tap();
+    await page.waitForURL(`${B}/reservations`);
+    const sent = await Promise.all(
+      requests.map(async (request) => ({ method: request.method(), ...(await request.allHeaders()) })),
+    );
+    const key = address.split("/").at(-1);
+    assert.deepEqual(
+      sent.flatMap(({ referer }) => (referer?.includes(key) ? [referer] : [])),
+      [],
+    );
+    assert.ok(
+      sent.some(({ referer }) => referer === `${B}/`),
+      "ドメインは伝わる",
+    );
+    const posts = sent.filter(({ method }) => method === "POST");
+    assert.deepEqual(
+      [...new Set(posts.map(({ origin }) => origin))],
+      [B],
+      "送信元の確かめに使う Origin は、今までどおり",
+    );
+  },
+);
 
 await browser.close();
