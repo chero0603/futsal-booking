@@ -20,6 +20,7 @@ import {
   MINUTE,
   NOT_SENT,
   QUIT,
+  pendingRows,
   rows,
   screen,
   sentBy,
@@ -517,7 +518,7 @@ test("会員のいないアドレスのコードが合えば、会員を作ら�
     /^signup=[\w-]{43}; Max-Age=90000; Path=\/; HttpOnly; SameSite=Lax$/,
     "32 バイトの乱数",
   );
-  assert.deepEqual(rows(app, "verification", "value", "expiresAt"), [
+  assert.deepEqual(pendingRows(app, "value", "expiresAt"), [
     ['{"email":"new@example.jp"}', new Date(T0 + 60 * MINUTE).toISOString()],
   ]);
   assert.doesNotMatch(String(rows(app, "verification", "identifier")), new RegExp(tab.cookies.get("signup") ?? ""));

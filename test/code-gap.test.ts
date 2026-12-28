@@ -2,12 +2,14 @@
 // 1 つのアドレスに 2 種類のコード（ログインと、メールアドレスの変更）が届いているとき。間隔の長さと上限は test/login.test.ts、
 // 送った時刻を調べる SQL は test/codes-db.test.ts。
 // 終わりに、コードを使う 4 つの画面（会員・スタッフ・サービス管理者のログインと、メールアドレスの変更）で、届いたコードが障害で消えないことと、
-// 3 回間違えたコードが通らないこと
+// 3 回間違えたコードが通らないこと。再送の途中の障害は、会員登録と本人確認でも
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { App } from "./app.ts";
+import { type App, startApp } from "./app.ts";
+import { writtenRows } from "./d1.ts";
 import {
   addAdmin,
+  addMember,
   addOther,
   addStaff,
   addTenant,
@@ -18,6 +20,7 @@ import {
   rows,
   screen,
   signedIn,
+  signIn,
   signInWith,
   type Tab,
   TARO,
@@ -120,7 +123,7 @@ for (const [kind, emails] of [
           if (r.left || kind === "login") assert.equal(r.wait, r.left ? 60 : 0, `${email} ${sendsFirst} ${place}`);
           seen.add(r.left);
         }
-        assert.ok(place > 3, `${email} ${place}: 途中に割り込んでいない`);
+        assert.ok(place > 1, `${email} ${place}: 途中に割り込んでいない`);
         assert.ok(seen.has(1), `${email}: 新しいコードが残っていない`);
       }
   });
@@ -149,7 +152,7 @@ for (const kind of ["login", "change"] as const)
       assert.equal(app.mails().length, sent + 1, `${place}: 届いていない`);
       assert.equal((await use(mine, lastCode(app))).status, 302, String(place));
     }
-    assert.ok(place > 5, String(place));
+    assert.ok(place > 3, String(place));
   });
 
 for (const sent of [
@@ -231,10 +234,14 @@ test("再送の間隔: ほかの人が、LINE での会員登録でそのアド�
   }
 });
 
-test("メールアドレスの変更: ほかの会員のアドレスを入れても、間違え続けたとき・期限が切れたとき・再送したときの画面は、会員のいないアドレスと同じ", async (t) => {
+test("メールアドレスの変更: ほかの会員のアドレスを入れても、間違え続けたとき・期限が切れたとき・再送したときの画面と、D1 への問い合わせは、会員のいないアドレスと同じ", async (t) => {
   const { app, tab, at, reset } = await people(t);
   const seen = async (email: string, arrange: () => unknown, steps: ("wrong" | "resend" | "open")[]) => {
     reset();
+    const queries: { sql: string; start: number }[] = [];
+    app.hook.before = (sql, batch) => {
+      queries.push({ sql: batch?.join(";") ?? sql, start: writtenRows(app.db) });
+    };
     const pages = [await KINDS.change.send(tab, email)];
     arrange();
     for (const step of steps)
@@ -245,12 +252,17 @@ test("メールアドレスの変更: ほかの会員のアドレスを入れて
             ? await KINDS.change.resend(tab)
             : await KINDS.change.use(tab, "000000"),
       );
-    return pages.map((res) => ({
-      ...screen(res),
-      location: res.location,
-      headers: [...res.headers.keys()],
-      text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
-    }));
+    app.hook.before = () => {};
+    const end = writtenRows(app.db);
+    return {
+      pages: pages.map((res) => ({
+        ...screen(res),
+        location: res.location,
+        headers: [...res.headers.keys()],
+        text: res.text.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
+      })),
+      queries: queries.map(({ sql, start }, i) => ({ sql, written: (queries[i + 1]?.start ?? end) - start })),
+    };
   };
   for (const [name, arrange, steps] of [
     ["間違える", () => {}, ["open", ...Array<"wrong">(5).fill("wrong"), "resend", "open"]],
@@ -370,33 +382,83 @@ for (const kind of ["login", "change", "staff", "admin"] as const) {
   });
 }
 
-// 会員のログインと変更は、Better Auth が前のコードを消してから新しいコードを作るので、その間に失敗すると、どちらも使えない
-for (const kind of ["staff", "admin"] as const)
-  test(`再送の途中の、どこで D1 が失敗しても、届いているコードか、送り直したコードが使える（${kind}）`, async (t) => {
+/** 会員登録（LINE）と本人確認で、コードが届いて、もう一度送れるようになった（at 秒たった）ところ。使い終わると会員やログインが替わるので、毎回はじめから行う */
+const FROM_START = {
+  signup: async (tab: Tab, at: (sec: number) => void) => {
+    await signInWith(tab, "line");
+    assert.equal((await tab.post("/signup", { username: "はなこ", email: NEW })).location, "/signup/verify");
+    at(31);
+    return {
+      resend: () => tab.post("/signup/resend"),
+      use: (otp: string) => tab.post("/signup/verify", { otp }),
+      done: "/mypage/area?done=registered",
+    };
+  },
+  reauth: async (tab: Tab, at: (sec: number) => void, app: App) => {
+    await signIn(app, tab);
+    at(11 * 60);
+    assert.match((await tab.get("/email/change")).location ?? "", /^\/reauth/);
+    assert.deepEqual(screen(await tab.post("/reauth/email")).notices, ["info: コードを送りました。"]);
+    // ログインのコードも、同じ宛先への 1 回と数える（2 回めの後の間隔は 60 秒）
+    at(11 * 60 + 61);
+    return {
+      resend: () => tab.post("/reauth/email"),
+      use: (otp: string) => tab.post("/reauth/email/verify", { otp }),
+      done: "/reauth/done",
+    };
+  },
+} as const;
+
+/** kind のコードが届いて、もう一度送れるようになったところ（返す関数を呼ぶたびに、はじめから行う） */
+async function resendable(t: TestContext, kind: Kind | keyof typeof FROM_START) {
+  if (kind !== "signup" && kind !== "reauth") {
     const { app, at, start } = await owner(t, kind);
+    return async () => {
+      const code = await start();
+      at(31);
+      return { app, ...code };
+    };
+  }
+  t.mock.method(console, "error", () => {});
+  // 登録を終えるときは、途中の情報の期限を、D1 の時計（実際の時刻）でも確かめる
+  const base = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: base });
+  answerAs(t, { sub: "U-1", name: "はなこ" });
+  return async () => {
+    const at = (sec: number) => t.mock.timers.setTime(base + sec * SEC);
+    at(0);
+    const app = startApp(t);
+    addMember(app);
+    const { resend, use, done } = await FROM_START[kind](app.browser(), at, app);
+    return { app, code: lastCode(app), resend, works: async (otp: string) => (await use(otp)).location === done };
+  };
+}
+
+for (const kind of ["login", "signup", "reauth", "change", "staff", "admin"] as const)
+  test(`再送の途中の、どこで D1 が失敗しても、届いているコードか、送り直したコードが使える（${kind}）`, async (t) => {
+    const start = await resendable(t, kind);
+    /** どちらのコードも使えなくなる位置 */
+    const lost: string[] = [];
     for (const isLasting of [false, true]) {
       let place = 0;
       const works = { 前: 0, 新: 0 };
       for (let isHit = true; isHit; place++) {
-        const code = await start();
+        const { app, code, resend, works: isUsable } = await start();
         const sent = app.mails().length;
-        at(31);
         let count = 0;
         app.hook.before = () => {
           const now = count++;
           if (isLasting ? now >= place : now === place) throw new Error("D1 の失敗");
         };
-        await code.resend();
+        await resend();
         app.hook.before = () => {};
-        await app.settle();
         isHit = count > place;
         const isSent = app.mails().length > sent;
         works[isSent ? "新" : "前"]++;
-        assert.ok(
-          await code.works(isSent ? lastCode(app) : code.code),
-          `${place} 番め${isLasting ? "から" : "だけ"}失敗`,
-        );
+        if (!(await isUsable(isSent ? lastCode(app) : code)))
+          lost.push(`${place} 番め${isLasting ? "から" : "だけ"}失敗`);
       }
       assert.ok(works.前 > 0 && works.新 > 0, JSON.stringify(works));
     }
+    assert.deepEqual(lost, []);
   });

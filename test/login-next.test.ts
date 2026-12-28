@@ -14,6 +14,7 @@ import {
   failAt,
   lastCode,
   QUIT,
+  pendingRows,
   rows,
   screen,
   signedIn,
@@ -160,7 +161,7 @@ test("会員でない人は、メールのコードを確かめると、会員�
   await tab.post(`/login/email?${NEXT}`, { email: "mail@example.jp" });
   assert.equal((await tab.post(`/login/email/verify?${NEXT}`, { otp: lastCode(app) })).location, BOOK);
   assert.deepEqual([rows(app, "user"), rows(app, "session")], [[], []]);
-  assert.deepEqual(rows(app, "verification", "value"), [['{"email":"mail@example.jp"}']]);
+  assert.deepEqual(pendingRows(app, "value"), [['{"email":"mail@example.jp"}']]);
   // 後から会員登録をしても、途中で始めた予約には戻らない
   assert.equal((await tab.post("/signup", { username: "はなこ" })).location, "/mypage/area?done=registered");
 });

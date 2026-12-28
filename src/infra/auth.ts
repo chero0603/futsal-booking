@@ -4,7 +4,8 @@ import { connect } from "cloudflare:sockets";
 import type { BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware, getOAuthState, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { admin } from "better-auth/plugins/admin";
-import { emailOTP } from "better-auth/plugins/email-otp";
+import { emailOTP, type EmailOTPOptions } from "better-auth/plugins/email-otp";
+import { z } from "zod";
 import type { Bindings } from "../config.ts";
 import { regionLabel } from "../domain/area.ts";
 import { randomToken, sha256 } from "../domain/hash.ts";
@@ -25,6 +26,7 @@ import {
   passkeyPlugin,
   refuseSwitched,
 } from "./auth-common.ts";
+import { codeStore } from "./db/codes.ts";
 import { sessionStore } from "./db/credentials.ts";
 import { deviceStore } from "./db/devices.ts";
 import { memberStore } from "./db/members.ts";
@@ -44,6 +46,8 @@ import { SIGNUP_COMPLETE_PATH, signUpCompletion } from "./signup-completion.ts";
 import { dropSignUp, startSocialSignUp } from "./social-signup.ts";
 
 const DAY = 24 * 60 * 60;
+/** コードを送るアドレスの形。Better Auth の、送る API と、アドレスを変える API と同じ（記号が続くものなどを断る） */
+const sendable = z.email();
 
 /**
  * Better Auth 自身は「ログイン直後」を確かめない API のうち、再認証の対象にするもの。
@@ -217,8 +221,6 @@ async function trackDeviceLogin(
 }
 
 type Account = { providerId: string; userId: string };
-/** 会員にコードを送る API */
-const SENDS = new Set(["/email-otp/send-verification-otp", "/email-otp/request-email-change"]);
 
 /**
  * LINE・Google のトークンと期限は、ログイン方法の行を作るときも、ログインや追加で書き直すときも、残さない（本人を確かめるときだけに使う）。
@@ -251,8 +253,6 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
     },
     after: (account: Account) => notices.send(`add:${account.providerId}`),
   };
-  /** コードを作り終えた要求 */
-  const made = new WeakSet<object>();
   return {
     account: {
       create: {
@@ -265,23 +265,12 @@ function accountDatabaseHooks(DB: D1Database, config: Bindings["config"], notice
       update: { before: withoutTokens },
     },
     /**
-     * メールアドレスの変更で、ほかの会員のアドレスを入れたとき、Better Auth は、作ったコードを、送らずにすぐ消す。残しておき、会員のいない
-     * アドレスと同じに、間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）。作る前に、前のコードを
-     * 消すのは止めない（止めると、照合と重なったときに、新しいコードを作れない）。
-     *
-     * ほかの消してよいかは、スタッフ・サービス管理者と同じ（canDropCode）。コードを送る API（SENDS）では、行の番号を毎回替える（同じ所）。
-     * 期限の切れた登録の途中の情報が消えるときは、それだけが知っている一時画像も消す
+     * 消してよいかは、スタッフ・サービス管理者と同じ（canDropCode）。期限の切れた登録の途中の情報が消えるときは、それだけが知っている一時画像も
+     * 消す
      */
     verification: {
-      create: {
-        before: async (_: unknown, context: CallContext) => {
-          if (context?.path === "/email-otp/request-email-change") made.add(context);
-          return SENDS.has(context?.path ?? "") ? { data: { id: crypto.randomUUID() } } : undefined;
-        },
-      },
       delete: {
         before: async (row: CodeRow, context: CallContext) => {
-          if (context && made.has(context)) return false;
           if (!(await canDropCode(row, context))) return false;
           const icon = draftIconOf(row.value);
           if (icon) await icons.remove(icon, true);
@@ -311,8 +300,8 @@ function stopSignUp(
 }
 
 /**
- * 画面の処理に渡す Better Auth。API とリクエストの処理と、確認コードの送信を待つ関数（sendCode）だけを返す。cf は、Cloudflare が要求に
- * 付ける位置情報
+ * 画面の処理に渡す Better Auth。API とリクエストの処理と、確認コードを送る関数（sendLoginCode・sendChangeCode）などだけを返す。cf は、
+ * Cloudflare が要求に付ける位置情報
  */
 export function createAuth(
   { DB, ICONS, IMAGES, config, secrets }: Omit<Bindings, "METRICS">,
@@ -322,7 +311,13 @@ export function createAuth(
 ) {
   const { queueMail, sendQueuedMails } = mailQueues({ DB, config, secrets }, executionCtx, log);
   const notices = preparedNotices(DB, sendQueuedMails);
-  const sending: Promise<void>[] = [];
+  const codes = codeStore(DB);
+  /** コードを送り、終わりを待つ。画面を閉じられても、送り終わるまで続ける。送れなければ、例外にする（画面で知らせるため） */
+  const sendCode: EmailOTPOptions["sendVerificationOTP"] = ({ email, otp, type }) => {
+    const sent = sendCodeMail(config, secrets, otpMail(config, email, otp, type), connect);
+    executionCtx.waitUntil(sent.catch(() => {}));
+    return sent;
+  };
   const review = reviewLogin(DB, secrets.review);
   const icons = iconStore(ICONS, IMAGES, log);
 
@@ -371,13 +366,7 @@ export function createAuth(
       emailOTP({
         ...CODE_RULES,
         changeEmail: { enabled: true },
-        generateOTP: review.codeFor,
-        async sendVerificationOTP({ email, otp, type }) {
-          if (review.codeFor({ email, type })) return;
-          const sent = sendCodeMail(config, secrets, otpMail(config, email, otp, type), connect);
-          sending.push(sent);
-          await sent;
-        },
+        sendVerificationOTP: sendCode,
       }),
       passkeyPlugin(config, config.appName),
       appTables,
@@ -394,18 +383,25 @@ export function createAuth(
   return {
     ...auth,
     /**
-     * 確認コードを送る API（sendVerificationOTP・requestEmailChangeEmailOTP）を call で呼び、
-     * コードの送信が終わるまで待つ。送れなければ、送信の例外を投げる。
-     * Better Auth は送信をバックグラウンド（backgroundTasks）で動かし、失敗してもログに出すだけで、API の
-     * 呼び出し元に返さない。
-     * 送れなかったことを画面で知らせるため、送信の Promise を控えて待つ。送らない場合（ほかの会員が使っている
-     * アドレスへの変更など）は、待たずに返る。この関数を通さずに API を呼ぶと、送れなかったことは呼び出し元に届かない
+     * ログイン・本人確認のコードを email に送る（会員がいるかは調べない）。Better Auth の送る API には頼まない。前のコードを消してから新しい
+     * コードを置くので、途中で D1 が失敗すると、どちらのコードも使えなくなる（src/infra/db/codes.ts の issue）
      */
-    async sendCode(call: () => Promise<unknown>): Promise<void> {
-      // 前の呼び出しで控えたまま残ったもの（call が例外を投げたとき、この関数を通さずに送ったとき）は待たない
-      sending.length = 0;
-      await call();
-      await Promise.all(sending.splice(0));
+    async sendLoginCode(email: string): Promise<void> {
+      const type = "sign-in";
+      const fixed = review.codeFor(email);
+      const otp = await codes.issue(type, sendable.parse(email), "member", fixed);
+      if (!fixed) await sendCode({ email, otp, type });
+    },
+    /**
+     * 会員 user がアドレスを email に変えるコードを送る。ほかの会員のアドレスなら、コードは作るが、送らない。会員のいないアドレスと同じに、
+     * 間違えすぎ・期限切れの文と、再送の間隔が出るようにする（会員かどうかを画面で知らせない）
+     */
+    async sendChangeCode(user: { id: string; email: string }, email: string): Promise<void> {
+      const type = "change-email";
+      if (email === user.email.toLowerCase()) throw new Error("今と同じメールアドレスです");
+      const taken = await userStore(DB).emailTaken(email);
+      const otp = await codes.issue(type, `${user.id}:${sendable.parse(email)}`);
+      if (!taken) await sendCode({ email, otp, type });
     },
     /**
      * ログイン中の会員の API を call で呼ぶ。ログインを確かめた後に、ほかのタブでログアウトしていれば null（Better Auth は、消えたログインを

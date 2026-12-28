@@ -61,8 +61,7 @@ const wrongFor = (app: App) => (app.mails().some(({ subject }) => subject.includ
 
 /**
  * LINE で会員登録を始めた人。登録の画面と、ログインの画面に、email を入れる。見えた応答（アドレスと、入れた違うコードは伏せる）と、届いた
- * メールの数、メールを送らなかったときの問い合わせと、それぞれで書いた行の数を残す（送ったときは、送る時間のほうがずっと長いので、応答の
- * 速さでは比べられない）
+ * メールの数、問い合わせと、それぞれで書いた行の数を残す
  */
 async function visitor(t: TestContext, app: App, email: string) {
   const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
@@ -72,12 +71,13 @@ async function visitor(t: TestContext, app: App, email: string) {
   const before = app.mails().length;
   const seen: object[] = [];
   const miss = () => tab.post("/signup/verify", { otp: wrongFor(app) });
+  const resend = () => tab.post("/signup/resend");
   /** ログインの画面でアドレスを入れて、進んだ先 */
   let loginCode = "/login/email/code";
   const steps: Record<string, () => ReturnType<typeof tab.get>> = {
     enter: () => tab.post("/signup", { username: "はなこ", email }),
     open: () => tab.get("/signup/verify"),
-    resend: () => tab.post("/signup/resend"),
+    resend,
     miss,
     "login:enter": () => tab.post("/login/email", { email }),
     "login:open": () => tab.get(loginCode),
@@ -87,7 +87,6 @@ async function visitor(t: TestContext, app: App, email: string) {
   /** names（空白で区切り、「*4」なら 4 回）の操作を、順に行う */
   const watch = async (names: string) => {
     for (const step of listed(names)) {
-      const sent = app.mails().length;
       const queries: { sql: string; start: number }[] = [];
       app.hook.before = (sql, batch) => {
         queries.push({ sql: batch?.join(";") ?? sql, start: writtenRows(app.db) });
@@ -105,14 +104,11 @@ async function visitor(t: TestContext, app: App, email: string) {
         headers: [...headers.keys()],
         text: shown.replace(/<p>[^<]*(?=@example\.jp に6桁)/, "<p>＊"),
         mails: app.mails().length - before,
-        queries:
-          app.mails().length > sent
-            ? "送った"
-            : queries.map(({ sql, start }, i) => ({ sql, written: (queries[i + 1]?.start ?? end) - start })),
+        queries: queries.map(({ sql, start }, i) => ({ sql, written: (queries[i + 1]?.start ?? end) - start })),
       });
     }
   };
-  return { seen, watch, miss };
+  return { seen, watch, miss, resend };
 }
 /** 空白で区切った操作の名前。「miss*4」は、4 つ並べる */
 const listed = (names: string) =>
@@ -313,4 +309,29 @@ test("ログインの画面で送ったコードは、登録の画面で同じ�
   await watch("resend miss*4");
   assert.equal((await owner.post("/login/email/verify", { otp })).location, "/mypage");
   assert.deepEqual(rows(app, "session", "userId"), [["u1"]]);
+});
+
+test("会員登録: コードの再送の途中の、どこから障害が起きても、その後の画面と、届くメールの数は、会員のアドレスでも同じ", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["Date"], now: T0 });
+  const views = async (email: string) => {
+    const all: object[][] = [];
+    for (let isHit = true; isHit; ) {
+      t.mock.timers.setTime(T0);
+      const app = startApp(t);
+      addMember(app);
+      const { seen, watch, resend } = await visitor(t, app, email);
+      await watch("enter");
+      t.mock.timers.setTime(T0 + MINUTE);
+      isHit = await failFrom(app, all.length, resend);
+      await watch("open miss*4 open");
+      t.mock.timers.setTime(T0 + 3 * MINUTE);
+      await watch("resend miss");
+      all.push(seen);
+    }
+    return all;
+  };
+  const guest = await views(GUEST);
+  assert.ok(guest.length > 5, `${guest.length}: 途中で失敗させていない`);
+  assert.deepEqual(await views(TARO), guest);
 });
