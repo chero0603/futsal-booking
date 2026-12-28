@@ -244,8 +244,8 @@ export function startApp(
     /** context に渡した処理と、answerOnly の要求の、応答の後に続く処理が終わるまで待つ（ふつうの要求は、終わってから返る） */
     settle,
     /**
-     * run の中の要求は、応答だけを待って返す。後に続く処理は settle で待つ。後の処理が終わらない間（外の送り先が返事をしないときなど）の
-     * ことを確かめるときだけに使う
+     * run の中の要求は、応答だけを待って返す。後に続く処理は settle で待つ（応答の前からでも待てる。画面を閉じられても続くものが分かる）。後の
+     * 処理が終わらない間（外の送り先が返事をしないときなど）のことを確かめるときだけに使う
      */
     answerOnly: async <T>(run: () => Promise<T>) => {
       isAnswerOnly = true;
@@ -265,10 +265,9 @@ export function startApp(
         async (req, sent) => {
           personal();
           // 続く処理は、要求ごとに分けて待つ。まとめると、途中に割り込んだ要求が、割り込まれた要求の終わりを待ち合って、止まる
-          const later: Promise<unknown>[] = [];
+          const later = isAnswerOnly ? background : [];
           const res = await handle(req, bindings, contextOf(later), createLogger("http"));
-          if (isAnswerOnly) background.push(finished(later));
-          else await finished(later);
+          if (later !== background) await finished(later);
           const body = await res.text();
           const known = personal();
           assertSafe(res, bindings.config.secure, known);

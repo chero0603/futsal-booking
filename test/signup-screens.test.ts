@@ -365,7 +365,8 @@ test("入力のあとに、同じメールアドレスの会員ができたと�
     assert.equal(res.location, "/login?error=signup_registered", `同じアカウント: ${sameAccount}`);
     assert.deepEqual(rows(app, "session", "id"), []);
     assert.deepEqual(rows(app, "account", "id").length, sameAccount ? 1 : 0);
-    assert.deepEqual([tab.cookies.has("signup"), draft(app)], [false, null]);
+    assert.equal(draft(app), null);
+    assert.equal((await tab.get("/signup")).location, "/login?error=signup_expired", "続けられない");
     assert.equal(tab.cookies.has("better-auth.session_token"), false);
   }
 });
@@ -384,14 +385,17 @@ test("会員を作るところで、同じメールアドレスかアカウン�
   ] as const) {
     t.mock.timers.reset();
     const { app, tab } = await signingUp(t, { ...LINE, email: NEW });
-    app.hook.before = (sql) => {
+    let isTaken = false;
+    app.hook.before = (sql, batch = []) => {
       // 入力を確かめて、会員を作り始める前
-      if (!sql.startsWith('UPDATE "verification" SET "value"')) return;
+      if (![sql, ...batch].some((text) => text.startsWith('UPDATE "verification" SET "value"'))) return;
+      isTaken = true;
       app.hook.before = () => {};
       take(app);
     };
     assert.equal((await tab.post("/signup", FORM)).location, location);
-    assert.deepEqual([tab.cookies.has("signup"), draft(app)], [false, null]);
+    assert.equal(isTaken, true);
+    assert.equal(draft(app), null);
     assert.equal(rows(app, "user", "id").length, 1);
   }
 });
@@ -423,14 +427,13 @@ test("登録の途中の情報が読めないときは、期限切れと同じ�
   const { app, tab } = await signingUp(t, LINE);
   app.db.exec(`UPDATE "verification" SET "value" = '{'`);
   assert.equal((await tab.get("/signup")).location, "/login?error=signup_expired");
-  assert.equal(tab.cookies.has("signup"), false);
 });
 
-test("登録をやめると、途中の情報と Cookie が消える。ログイン中に新規登録の画面を開けば、マイページへ", async (t) => {
+test("登録をやめると、途中の情報が消える。ログイン中に新規登録の画面を開けば、マイページへ", async (t) => {
   const { app, tab } = await signingUp(t, LINE);
   assert.deepEqual(screen(await tab.get("/signup")).actions.at(-1), "/signup/cancel 登録をやめる");
   assert.equal((await tab.post("/signup/cancel")).location, "/login?done=signup_cancelled");
-  assert.deepEqual([tab.cookies.has("signup"), draft(app)], [false, null]);
+  assert.equal(draft(app), null);
   addMember(app);
   await signIn(app, tab);
   assert.equal((await tab.get("/signup")).location, "/mypage");
@@ -581,7 +584,8 @@ for (const [what, change, expected] of [
     app.hook.before = async (sql, batch = [sql]) => {
       if (batch.some((text) => text.includes('SET "iconKey"'))) app.db.exec(`UPDATE "user" SET ${change}`);
     };
-    await tab.upload("/signup", { ...FORM, icon: photo });
+    const done = await tab.upload("/signup", { ...FORM, icon: photo });
+    assert.equal(done.location, "/mypage/area?done=registered", "画像は付いているので、失敗とは伝えない");
     const [[username, iconKey] = []] = rows(app, "user", "username", "iconKey");
     assert.deepEqual({ username, isOther: iconKey === "other", icons: app.icons.size }, expected);
   });

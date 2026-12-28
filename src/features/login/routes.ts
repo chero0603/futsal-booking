@@ -15,6 +15,12 @@ import { loginPage } from "./page.ts";
 
 export const login = new Hono<AppEnv>();
 
+/**
+ * ログイン中の人を、ログイン画面から移す画面。結果（error・done）を受け取る人は、まだログインしていない。いまログインしているのは別の人かもしれ
+ * ないので、受け取る人の行き先（next）は開かずに、ログアウトできるマイページへ移す
+ */
+const signedInPath = (c: C) => (c.req.query("error") || c.req.query("done") ? null : nextOf(c)) ?? "/mypage";
+
 login.get("/login", async (c) => {
   const next = nextOf(c);
   const error = c.req.query("error");
@@ -24,7 +30,7 @@ login.get("/login", async (c) => {
     // 長くいるとブラウザが途中の Cookie を捨てるので、ログイン方法の追加や本人確認の途中の会員も、始めた画面ではなくここに戻る。
     // 黙って移すと、続きに戻れなかったことが分からない
     if (error === "state_mismatch") return c.redirect(`/mypage?error=${error}`);
-    if (error !== "signup_busy") return c.redirect(next ?? "/mypage");
+    if (error !== "signup_busy") return c.redirect(signedInPath(c));
     // 「登録をやめる」や送り直しを断った（src/features/signup）。マイページへ移す前に、理由をここで伝える
     const done = (await readSignUp(c)).kind === "done";
     return render(
