@@ -3,7 +3,7 @@
 // - テストは kit/node/stryker-runner.mjs（Stryker の test runner のプラグイン）で流す。最初にすべてのテストを 1 回ずつ流して、
 //   テストのファイルごとに通った変異を数え、変異ごとに、それを通ったテストだけを流す（通らないテストは、その変異に気づけない）。
 //   どのテストも通らない変異は、NoCoverage（見逃し）になる。時間の上限は、変異ごとに、流すテストの時間から決まる（#218）
-// - 同時に当てる変異は CPU の数の半分、最大 4（kit/node/mutate.ts の workers）
+// - 同時に当てる変異は CPU の数の半分、最大 4。--plugin のときは半分にしない（kit/node/mutate.ts の workers）
 // - 時間切れは、変異で終わらなくなったのか、負荷で遅れただけかを見分けられない。時間切れの変異だけを、ほかと並べずに長い上限で
 //   当て直し、それでも終わらないものを、未完了として標準エラー出力に挙げる（#218）
 // - inPlace: 一時コピーのファイルを、その場で変異を埋め込んだ中身に書き換え、終わったら戻す。TypeScript 7 では、作業ツリーを
@@ -13,6 +13,8 @@
 //   検査せずに読むので要らず、その場で書き換えるファイルを、変異を当てるファイルだけにする
 // - 範囲の前に --plugin <ファイル> を付けると、テストをその test runner のプラグインで流す（どの変異にも同じ流し方をするので、通った
 //   変異は数えない）。変異が 1 つも無いことと、気づいたか見逃したかのどちらでもない結果は、当て直さずに未完了とする
+// - --plugin のプロセスは、REUSE 件ごとに作り直す。変異ごとにモジュールを読み直し、Node は読んだモジュールを手放さないので、使い続けると
+//   メモリが数 GB まで増え、片付け（GC）だけで 1 件に何秒もかかるようになる（#273）
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { relative, sep } from "node:path";
@@ -27,8 +29,10 @@ if (!mutate.length) {
   process.exit(1);
 }
 const RUNNER = fileURLToPath(new URL("./stryker-runner.mjs", import.meta.url));
+/** --plugin のプロセス 1 つで当てる変異の数。作り直すのは 1 秒もかからない */
+const REUSE = 300;
 /** 上限は「timeoutFactor × 流すテストの時間（最初の実行で測った分）+ timeoutMS」 */
-const FIRST = { concurrency: workers(availableParallelism()), timeoutMS: 40000, timeoutFactor: 1.5 };
+const FIRST = { concurrency: workers(availableParallelism(), Boolean(plugin)), timeoutMS: 40000, timeoutFactor: 1.5 };
 const RETRY = { concurrency: 1, timeoutMS: 60000, timeoutFactor: 5 };
 
 /** ranges に変異を当てた結果 */
@@ -43,6 +47,7 @@ const run = (ranges, { concurrency, timeoutMS, timeoutFactor }) =>
     concurrency,
     timeoutMS,
     timeoutFactor,
+    maxTestRunnerReuse: plugin ? REUSE : 0,
     reporters: [],
     logLevel: "error",
   }).runMutationTest();

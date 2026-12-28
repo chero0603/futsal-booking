@@ -107,6 +107,71 @@ test("実際のランナーは読込時の変異を検出し、次回は元の�
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("実際のランナーは、落ちたところで止め、落ちたテストだけを読み直してもう一度流す。再現しなければ、次のテストから続ける", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "decision-order-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const dir of ["scripts", "test", "src", "src/domain"]) mkdirSync(join(cwd, dir));
+  for (const file of ["scripts/decision-runner.mjs", "test/decision.ts"]) copyFileSync(file, join(cwd, file));
+  writeFileSync(
+    join(cwd, "kit.config.json"),
+    JSON.stringify({ mutation: { tests: { "src/domain/a.ts": ["test/a.test.ts", "test/b.test.ts"] } } }),
+  );
+  // 変異の id に入っている名前のテストが落ちる（「名前?」は、1 回目だけ落ちる）。流したテストは、読み込みの番号と合わせて ran に残す
+  writeFileSync(
+    join(cwd, "src/domain/a.ts"),
+    `
+    const load = ++globalThis.loads;
+    const ids = globalThis.__stryker__.activeMutant.split(" ");
+    if (ids.includes("load")) globalThis.broken = true;
+    export function check(name) {
+      const first = !globalThis.ran.some((r) => r.endsWith(name));
+      globalThis.ran.push(load + name);
+      return !ids.includes(name) && !(first && ids.includes(name + "?"));
+    }
+  `,
+  );
+  for (const [file, names] of [
+    ["a", ["A", "B", "C"]],
+    ["b", ["D", "E"]],
+  ] as const)
+    writeFileSync(
+      join(cwd, `test/${file}.test.ts`),
+      `
+      import assert from "node:assert/strict";
+      import { decision } from "./decision.ts";
+      import { check } from "../src/domain/a.ts";
+      ${names.map((name) => `decision("${name}", () => assert.ok(check("${name}")));`).join("\n")}
+      ${file === "b" ? 'if (globalThis.broken) throw new Error("テストの読み込みの失敗");' : ""}
+    `,
+    );
+  const result = spawnSync(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict";
+    import { strykerPlugins } from "./scripts/decision-runner.mjs";
+    const runner = new strykerPlugins[0].injectableClass();
+    const run = async (id) => {
+      Object.assign(globalThis, { loads: 0, ran: [], broken: false });
+      const { status } = await runner.mutantRun({ activeMutant: { id, fileName: "src/domain/a.ts" } });
+      return [status, globalThis.ran.join(" ")];
+    };
+    assert.deepEqual(await run("-"), ["survived", "1A 1B 1C 1D 1E"], "気づかなければ、全部を 1 回ずつ流す");
+    assert.deepEqual(await run("B D"), ["killed", "1A 1B 2B"], "気づいたら、残りは流さない");
+    assert.deepEqual(await run("D"), ["killed", "1A 1B 1C 1D 2D"], "2 つ目のファイルのテスト");
+    assert.deepEqual(await run("B? D"), ["killed", "1A 1B 2B 3C 3D 4D"], "再現しなければ、次のテストから続ける");
+    assert.deepEqual(await run("B?"), ["error", "1A 1B 2B 3C 3D 3E"], "再現しない失敗だけなら、検出とも見逃しとも数えない");
+    assert.deepEqual(await run("E?"), ["error", "1A 1B 1C 1D 1E 2E"], "最後のテストの、再現しない失敗");
+    assert.deepEqual(await run("A load"), ["error", ""], "先のファイルのテストで落ちる変異でも、後のファイルの読み込みの失敗を見落とさない");
+  `,
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("判定が失敗しても、次のテストに時計やメソッドの差し替えを残さない", async () => {
   const original = Date;
   const object = { value: () => 1 };
