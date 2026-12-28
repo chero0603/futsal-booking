@@ -862,7 +862,9 @@ test("1 週の途中で分けた続きを確かめる前に、もとの予定が
 /** ほかのスタッフが、イベントか休業（path）の、日時かコートを直す */
 async function moveTo(tab: Tab, path: string, over: Record<string, string>) {
   const edit = `${TOP}/${path}/edit`;
-  const sent: Record<string, string> = { ...filled((await tab.get(edit)).text, edit), do: "save", ...over };
+  // 休業の欄の送り先には、休業の日（?date=）が付く
+  const action = `${edit}(?:\\?date=[\\d-]+)?`;
+  const sent: Record<string, string> = { ...filled((await tab.get(edit)).text, action), do: "save", ...over };
   const { location } = await tab.post(edit, { ...sent, seen: (sent["seen"] ?? "").replaceAll("&quot;", '"') });
   assert.match(location ?? "", /done=(?:saved|moved)/);
 }

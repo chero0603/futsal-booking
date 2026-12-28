@@ -388,6 +388,49 @@ test("電話番号の無い人の予約を複製して番号を入れると、�
   );
 });
 
+test("電話番号の無い人の予約を複製している間に、ほかの人が、もとの予約のチーム名を変えても、名前を別の人に直せば、開いたときのチーム名は残らない。その人のままなら、番号を直しても残る", async (t) => {
+  const { app, tab } = await opened(t);
+  const path = await book(tab, GUEST);
+  forgetPhone(app);
+  const [name, phone, other] = [{ name: "鈴木 花子" }, { phone: "09000000002" }, { phone: "09000000003" }];
+  const flow = async (from: Res, ...steps: Form[]) => {
+    let moved = from;
+    for (const step of steps) moved = await submit(tab, moved, { do: "draft", ...step });
+    return moved;
+  };
+  const kept = (res: Res) => [customerOf(res).teamName, customerOf(res).email];
+  /** 名前を別の人に直す順番 */
+  const turns = [[name], [name, phone], [phone, name], [{ ...name, ...phone }], [phone, other, name]];
+  const change = (teamName: string) => app.db.prepare(`UPDATE "booking" SET "teamName" = ?`).run(teamName);
+  for (const changed of ["うみかぜ", ""]) {
+    change(GUEST.teamName);
+    const page = await copy(tab, path);
+    change(changed);
+    for (const steps of turns) {
+      const moved = await flow(page, ...steps);
+      assert.deepEqual(kept(moved), ["", ""], JSON.stringify([changed, steps]));
+      // 消すのは 1 回だけ。入れ直したものは残る
+      const typed = await flow(moved, { teamName: GUEST.teamName }, { name: "佐藤 次郎" });
+      assert.equal(customerOf(typed).teamName, GUEST.teamName, JSON.stringify([changed, steps]));
+    }
+    for (const steps of [[], [phone], [phone, other], [phone, { phone: "" }, other]])
+      assert.deepEqual(kept(await flow(page, ...steps)), [GUEST.teamName, GUEST.email], JSON.stringify(steps));
+    // 名前を直して、すぐ「予約を入れる」を押しても、入れずに見せる
+    const pressed = await submit(tab, page, { do: "book", ...name, ...phone, email: "hanako@example.jp" });
+    assert.deepEqual([pressed.status, customerOf(pressed).teamName], [200, ""], changed);
+  }
+  assert.equal(rows(app, "booking").length, 1);
+
+  // もとの人に、アドレスも無いときと、番号を入れた後に、ほかの人が別の番号を登録したときも同じ
+  change(GUEST.teamName);
+  const typed = await flow(await copy(tab, path), phone);
+  app.db.exec(`UPDATE "customer" SET "email" = NULL`);
+  const page = await copy(tab, path);
+  for (const steps of turns) assert.deepEqual(kept(await flow(page, ...steps)), ["", ""], JSON.stringify(steps));
+  app.db.exec(`UPDATE "customer" SET "phone" = '0312345678'`);
+  assert.deepEqual(kept(await flow(typed, name)), ["", ""]);
+});
+
 test("電話番号の無い人の、チーム名を出さない予約を複製すると、番号を入れてチーム名を変えても、出さない。入れた番号が別の人のものなら、知らせる", async (t) => {
   const { app, tab } = await opened(t);
   const path = await book(tab, GUEST);

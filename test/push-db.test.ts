@@ -448,8 +448,8 @@ test("ある会員のスマホを読めなくても、ほかの会員の通知�
   const sent = out.sent.map(({ to }) => to).toSorted();
   assert.deepEqual(sent, sent.includes(OTHER) ? [OTHER] : [PHONE, TABLET]);
   assert.equal(app.mails().length - mails, 2);
-  assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
-  assert.doesNotMatch(linesOf(errors).join(), /ExponentPushToken|D1_ERROR/);
+  assert.deepEqual(eventsOf(errors), ["push.read_failed"], "Expo の失敗（notification.push_failed）と見分けられる");
+  assert.doesNotMatch(linesOf(errors).join(), /ExponentPushToken|D1_ERROR|u1|m1|@/, "だれの、どの誤りかは残さない");
   t.mock.timers.tick(MINUTE);
   await everyMinute(app);
   assert.equal(out.sent.length, sent.length);
