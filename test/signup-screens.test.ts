@@ -386,9 +386,9 @@ test("会員を作るところで、同じメールアドレスかアカウン�
     t.mock.timers.reset();
     const { app, tab } = await signingUp(t, { ...LINE, email: NEW });
     let isTaken = false;
-    app.hook.before = (_, batch = []) => {
+    app.hook.before = (sql, batch = []) => {
       // 入力を確かめて、会員を作り始める前
-      if (!batch.some((sql) => sql.startsWith('UPDATE "verification" SET "value"'))) return;
+      if (![sql, ...batch].some((text) => text.startsWith('UPDATE "verification" SET "value"'))) return;
       isTaken = true;
       app.hook.before = () => {};
       take(app);

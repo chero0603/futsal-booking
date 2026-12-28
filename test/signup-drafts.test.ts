@@ -431,9 +431,9 @@ test("画像を送っている途中に「登録をやめる」を押しても�
     const tab = app.browser();
     await signIn(app, tab, NEW);
     let other: string | null = null;
-    app.hook.before = async (_, batch = []) => {
+    app.hook.before = async (sql, batch = []) => {
       // 画像を置いた後、途中の情報に書く前
-      if (!batch.some(isSave)) return;
+      if (![sql, ...batch].some(isSave)) return;
       app.hook.before = () => {};
       const send = isCancel ? tab.post("/signup/cancel") : tab.post("/signup", { username: "はなこ" });
       other = (await send).location;
@@ -461,7 +461,7 @@ test("画像を外す送信が、登録の完了と重なっても、先に受�
       received.resolve();
       return removed.promise;
     }
-    if (done.length || !batch.some(isSave)) return;
+    if (done.length || ![sql, ...batch].some(isSave)) return;
     done.push(tab.post("/signup", { username: "はなこ", iconVersion }));
     await received.promise;
   };
