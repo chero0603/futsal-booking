@@ -1,6 +1,7 @@
 // e2e の項目: 名簿の取り込みで、画面のスクリプト（src/client/import.client.js）が表を分けて送るとき。分けた行だけでは読み方が決まらない表、空の行、
-// 多すぎて断られたとき、ファイルの文字コード。1 回分の読み方は test/import-screens.test.ts。scripts/e2e.mjs が順に読む
+// 多すぎて断られたとき、直しが要る行の書き出し、ファイルの文字コード。1 回分の読み方は test/import-screens.test.ts。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { heading, press, textOf } from "./facility.mjs";
 import { step } from "./helpers.mjs";
@@ -195,6 +196,84 @@ await step("本文が大きすぎて、読まずに断られたときも、接�
   assert.deepEqual(await errors(), [TOO_LONG]);
   assert.deepEqual(saved(), []);
 });
+
+await step(
+  "閉じていない引用符のある CSV か、1 行が、ブラウザが読み切れないほど大きいと、送らずに、文字が多いことを知らせる。同じ大きさでも、読める表は進める",
+  async () => {
+    clear();
+    await page.goto(PATH);
+    const csv = (first) => `名前,電話\n${first}${"山田 太郎,09011110001\n".repeat(500_000)}`;
+    const large = page.locator("[data-large]");
+    const next = async (text) => {
+      await page.evaluate((value) => {
+        document.getElementById("text").value = value;
+      }, text);
+      await press(page, "次へ");
+    };
+    assert.equal(await large.isVisible(), false);
+    doing();
+    for (const text of [
+      csv('"山田,090\n'),
+      `名前\t電話\t備考\n山田\t09011110001\t${"あ".repeat(10_000_000)}\n`,
+      `名前,電話,備考\n山田,09011110001,${"あ".repeat(10_000_000)}\n`,
+    ]) {
+      await next("");
+      await page.locator("[data-error-summary]").waitFor();
+      assert.equal(await large.isVisible(), false);
+      doing();
+      await next(text);
+      await large.waitFor();
+      assert.equal(await textOf(large), TOO_LONG);
+      await heading(page, START);
+      assert.deepEqual(doing(), []);
+      assert.ok(await page.evaluate((length) => document.getElementById("text").value.length === length, text.length));
+    }
+    await next(csv(""));
+    await heading(page, COLUMNS);
+    assert.deepEqual(doing(), ["columns"]);
+  },
+);
+
+await step(
+  "直しが要る 500 行の、長い値の入った表も、CSV に書き出せる。中身は、スクリプトが動かずに、フォームで送ったときと同じ",
+  async () => {
+    clear();
+    /** 「CSV に書き出す」で保存したファイルの中身 */
+    const written = async () => {
+      const [file] = await Promise.all([page.waitForEvent("download"), press(page, "直しが要る人を、CSV に書き出す")]);
+      assert.equal(await page.locator("[data-unsaved]").isVisible(), false);
+      return readFileSync(await file.path(), "utf8");
+    };
+    const confirm = async (text) => {
+      await paste(text);
+      await press(page, "次へ");
+      await heading(page, CONFIRM);
+    };
+    // 1 行が 4,600 字
+    const long = (n) => `${"あ".repeat(4_600)}${n}\t\t\t\n`;
+    await confirm(HEADINGS + Array.from({ length: 500 }, (_, i) => long(i + 2)).join(""));
+    assert.equal((await sums()).bad, 500);
+    const [head, ...lines] = (await written()).split("\r\n").flatMap((line) => line.split("\n"));
+    assert.equal(head, '\uFEFF"行","名前","電話番号","メールアドレス","メンバーの期限","理由"');
+    assert.equal(lines.pop(), "", "終わりは改行");
+    assert.deepEqual(
+      lines.map((line) => /^"(\d+)","あ{4600}(\d+)","","","","\1 行目：/.exec(line)?.slice(1)),
+      Array.from({ length: 500 }, (_, i) => [`${i + 2}`, `${i + 2}`]),
+    );
+
+    // 101 行目からの分にも、改行と引用符の入った値と、式として動く文字で始まる値の行がある
+    const lost = ['"改行\n""あり"""\t\t\t\n', "=1+1\t\t\t\n", "山田\t090\t\t\n"];
+    await confirm(HEADINGS + [...lost, ...Array.from({ length: 100 }, (_, i) => rowOf(i + 5)), ...lost].join(""));
+    const sent = await page.evaluate(async () => {
+      const body = new URLSearchParams(new FormData(document.getElementById("left")));
+      body.set("do", "left");
+      const bytes = await (await fetch(location.pathname, { method: "POST", body })).arrayBuffer();
+      return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+    });
+    assert.equal(sent.match(/^"\d+",/gm).length, 6);
+    assert.equal(await written(), sent);
+  },
+);
 
 const TEXT = "氏名,携帯電話,メールアドレス,有効期限\r\n髙橋 花子,9012345678,,2027年3月31日\r\n";
 const utf16 = Buffer.from(`\uFEFF${TEXT}`, "utf16le");

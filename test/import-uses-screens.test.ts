@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readTable } from "../src/domain/import.ts";
+import { timeOf } from "../src/domain/jst.ts";
 import type { App } from "./app.ts";
 import { beforeBatch } from "./d1.ts";
 import { make } from "./events.ts";
@@ -356,7 +357,7 @@ test("表のコートの名前が 30 を超えるときは、列が違ってい�
   assert.match((await page(30)).text, new RegExp(`data-many="30">${many}`));
 });
 
-test("コートか料金の無い施設では、先に足すように案内する。そのほかの欄は出さない", async (t) => {
+test("コートか料金の無い施設では、先に足すように案内する。開くだけなら、そのほかの欄は出さない", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { app, tab } = await signedInStaff(t, "admin");
   for (const path of [BOOKINGS, CLOSURES]) {
@@ -367,8 +368,17 @@ test("コートか料金の無い施設では、先に足すように案内す�
     );
     assert.match(page.text, /<a class="btn" href="\/staff\/t\/t1\/settings\/courts">/);
     assert.doesNotMatch(page.text, /<textarea/);
+    // 開いたままの画面から送っても、進まない。送った表は、欄に残る
     const sent = await keeps(app, () => tab.post(path, { do: "columns", text: tableOf({}) }));
-    assert.equal(screen(sent).heading, screen(page).heading, "開いたままの画面から送っても、案内だけ");
+    assert.equal(screen(sent).heading, screen(page).heading);
+    assert.match(
+      main(sent.text),
+      path === BOOKINGS
+        ? /使えるコートか料金が無くなったので、取り込みを止めました。先に、コートと料金を足してください。/
+        : /使えるコートが無くなったので、取り込みを止めました。先に、コートを足してください。/,
+    );
+    assert.match(sent.text, /<a class="btn" href="\/staff\/t\/t1\/settings\/courts" target="_blank">/);
+    assert.equal(sentOf(sent.text)["text"], tableOf({}).replaceAll("\n", "\r\n"));
   }
   addCourts(app);
   app.db.exec(`DELETE FROM "courtRate"`);
@@ -1452,4 +1462,42 @@ test("会員のお客さんの、取り込んだ予約は、本人の予約の�
   const mine = app.browser();
   await signIn(app, mine);
   assert.match(plain((await mine.get("/reservations")).text), /1月5日（火） 19:00〜21:00/);
+});
+
+test("使っている最中に会員が退会した予約は、同じ表をもう一度送っても、内容が違うと知らせない。日時・コート・料金・チーム名・メモのどれかが違えば、今までどおり知らせる", async (t) => {
+  const { app, tab } = await manager(t);
+  addMember(app, { email: "taro@example.jp" });
+  const own = { name: "山田 太郎", phone: "0311112222", email: "taro@example.jp", team: "海", price: "8,000円" };
+  const list = [
+    { ...own, memo: "常連" },
+    { date: "2027/1/6", name: "佐藤 花子", phone: "0355556666", email: "" },
+  ];
+  const done = await sendBookings(tab, await confirmed(tab, BOOKINGS, tableOf(...list)), "run", AGREED);
+  assert.equal(sums(done.text)["added"], 2);
+  const earlier = runOf(done.text).slice(RUNS.length).replace(/\?.*/, "");
+  // 1 件目の途中で退会する。終わるまでに、同じ表をもう一度送る
+  t.mock.timers.setTime(timeOf("2027-01-05", h(19, 30)).getTime());
+  const other = await staffTab(app, OWNER);
+  /** n 番目の行を over のとおりにした表を、もう一度確かめたときの、内容の違う件数と、同じ回に送ったときの、違うと知らせる行 */
+  const told = async (over: Partial<typeof BOOKING> = {}, n = 0) => {
+    const page = await named(other, BOOKINGS, tableOf(...list.map((one, i) => (i === n ? { ...one, ...over } : one))));
+    const again = await sendBookings(other, page, "check", { earlier });
+    assert.equal(sums(again.text)["known"], 2);
+    const sent = await sendBookings(other, again, "run", { ...AGREED, run: earlier });
+    return [sums(again.text)["changed"] ?? 0, names(sent.text, /(\d) 行目の予約は、もう入っています。/g)];
+  };
+  assert.deepEqual(await told(), [0, []], "退会する前");
+  app.db.exec(`DELETE FROM "user" WHERE "id" = 'u1'`);
+  assert.ok(rows(app, "customer", "name").flat().includes(""), "お客さんの行から、名前が消えている");
+  assert.deepEqual(await told(), [0, []], "同じ内容");
+  for (const over of [
+    { start: "18:00" },
+    { court: "Bコート" },
+    { price: "7,000円" },
+    { team: "山" },
+    { memo: "はじめて" },
+  ])
+    assert.deepEqual(await told(over), [1, ["2"]], JSON.stringify(over));
+  // 退会していない人の予約は、お客さんが違えば知らせる
+  assert.deepEqual(await told({ name: "鈴木 一郎" }, 1), [1, ["3"]]);
 });

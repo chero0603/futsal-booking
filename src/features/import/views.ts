@@ -57,6 +57,8 @@ ${run ? html`<p data-why="refused"></p><p data-entered hidden>ここまでに、
 <button type="button" class="btn" data-resume>続ける</button>
 </div>`;
 
+/** 表の文字が多すぎるときの文。読む前にサーバーが断るときと、ブラウザが読み切れないときに出す */
+export const TOO_LONG = "表の文字が多すぎます。長い文の入った列（備考など）を除いて、貼り付け直してください。";
 const KINDS = [
   { path: "customers", label: "お客さん" },
   { path: "bookings", label: "予約" },
@@ -65,7 +67,7 @@ const KINDS = [
 ];
 const TEMPLATE = html`<p>名簿がまだ無ければ、<a href="/assets/customers.csv" download="名簿のひな形.csv">ひな形をダウンロード</a>して、名前などを入れてから、貼り付けてください。</p>`;
 
-/** 表を貼り付ける欄と、CSV を選ぶ欄 */
+/** 表を貼り付ける欄と、CSV を選ぶ欄。スクリプトは、大きすぎて読めない表なら data-large を出す */
 const pasteForm = (v: Filled & Links) => html`
 ${errorSummary(v.errors)}
 ${progress(v)}
@@ -79,18 +81,31 @@ ${areaField({
 <p class="field-error" id="file-error" hidden>このファイルは読めませんでした。エクセルなどで開いて、表をコピーし、上の欄に貼り付けてください。</p>
 <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" aria-describedby="file-error"></div>
 <noscript><p class="hint">一度に ${v.max} ${v.words.unit}まで取り込めます。多いときは、分けて貼り付けてください。</p></noscript>
+<p class="alert error" role="alert" data-large hidden>${TOO_LONG}</p>
 <button type="submit" name="do" value="columns" class="btn">次へ</button>
 </form>`;
 
 const restart = ({ action }: Pick<Links, "action">) => html`<p><a href="${action}">はじめからやり直す</a></p>`;
 
-/** データを渡す。top は施設の画面のパス、path は取り込むもの、lack は、先に設定で足すもの（あれば、欄の代わりに出す） */
+/** 先に設定で足すものの案内。開くだけならこれだけ、取り込んでいる途中（isPaused）なら、貼り付けの欄と一緒に出す */
+type Lack = { text: string; href: string };
+function lackNote({ path, lack, isPaused }: { path: string; lack: Lack; isPaused: boolean }) {
+  if (!isPaused)
+    return html`${alert(lack.text, "info")}<p><a class="btn" href="${lack.href}">設定の「コートと料金」を開く</a></p>`;
+  const what = path === "closures" ? "コート" : "コートか料金";
+  return html`${alert(`使える${what}が無くなったので、取り込みを止めました。${lack.text}`)}
+<p data-kept hidden>まだ入っていない行だけを、下の欄に残してあります。${what}を足すか、隠したものを出してから、「次へ」を押してください。</p>
+<p><a class="btn" href="${lack.href}" target="_blank">設定の「コートと料金」を開く（新しいタブで開きます）</a></p>`;
+}
+
+/** データを渡す。top は施設の画面のパス、path は取り込むもの、lack は、先に設定で足すもの、isPaused は、取り込んでいる途中か */
 export const dataBody = (
   v: Filled &
     Links & {
       top: string;
       path: string;
-      lack: { text: string; href: string } | null;
+      lack: Lack | null;
+      isPaused: boolean;
       runs: { href: string; at: string; text: string }[];
     },
 ): Html => html`
@@ -100,7 +115,8 @@ export const dataBody = (
     html`<a href="${v.top}/import/${path}"${path === v.path ? html` aria-current="page"` : ""}>${label}</a>`,
 )}</nav>
 ${v.words.intro ? html`<p>${v.words.intro}</p>` : ""}
-${v.lack ? html`${alert(v.lack.text, "info")}<p><a class="btn" href="${v.lack.href}">設定の「コートと料金」を開く</a></p>` : pasteForm(v)}
+${v.lack ? lackNote({ ...v, lack: v.lack }) : ""}
+${v.lack && !v.isPaused ? "" : pasteForm(v)}
 ${v.path === "customers" ? TEMPLATE : ""}
 ${
   v.runs.length

@@ -24,16 +24,6 @@ const QUOTED = /(?<![^,\t\n])"[^"]*(?:""[^"]*)*"(?=[,\t\n])/g;
 /** 1 行目（空の行は除く）に、タブがあるか */
 const TAB_FIRST = /^\n*[^\n]*\t/;
 /**
- * 1 行目に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。1 行目の全体を囲んだ値にタブがあれば、題名だけ
- * の行のある CSV か、離れた 2 つの「"」のある貼り付けた表なので、囲んだ値の外で決める（タブが無く、カンマがあれば CSV）
- */
-function isTabbed(text: string) {
-  // 囲んだ値は、中のタブと改行を見ないように、始まりの「"」だけにする
-  const bare = text.replace(QUOTED, (value) => value.charAt(0));
-  if (TAB_FIRST.test(bare)) return true;
-  return /^\n*"\n/.test(bare) && TAB_FIRST.test(text) && (bare.includes("\t") || !bare.includes(","));
-}
-/**
  * 行と値の分け方。引用符で囲んだ値の中の改行では、行を分けない。閉じていない引用符は、ただの文字とする。貼り付けたものは、値に「"」が
  * 1 つだけ入っていてもそのまま出てくる（「同上」の意味など）。離れた行の「"」までを 1 つの値と読むと、間の人が消えるので、囲みの中に
  * タブを許さず、recordsOf でも確かめる
@@ -48,6 +38,22 @@ const COMMAS = {
   records: /(?:(?<![^,\n])"(?:[^"]|"")*"(?=[,\n])|[^\n])*\n/g,
   cells: /,(?:"((?:[^"]|"")*)"(?=,|$)|([^,]*))/g,
 };
+
+/**
+ * 1 行目に、引用符で囲んでいないタブがあれば、表計算ソフトから貼り付けたもの。無ければ CSV。1 行目の全体を囲んだ値にタブがあれば、題名だけ
+ * の行のある CSV か、離れた 2 つの「"」のある貼り付けた表なので、囲んだ値の外で決める（タブが無く、カンマがあれば CSV）。どちらもあれば、
+ * 次の行で決める（貼り付けた表なら、どの行にもタブがある。CSV なら、値の中に、囲んでいないタブがあるだけのことがある）。貼り付けた表の行と
+ * して読んで、次の行が無ければ、1 行だけの貼り付けた表
+ */
+function isTabbed(text: string) {
+  // 囲んだ値は、中のタブと改行を見ないように、始まりの「"」だけにする
+  const bare = text.replace(QUOTED, (value) => value.charAt(0));
+  if (TAB_FIRST.test(bare)) return true;
+  if (!/^\n*"\n/.test(bare) || !TAB_FIRST.test(text)) return false;
+  if (!bare.includes(",")) return true;
+  const rows = Array.from(text.matchAll(TABBED.records), ([row]) => row).filter((row) => /[\t,]/.test(row));
+  return bare.includes("\t") && rows[1]?.includes("\t") !== false;
+}
 
 const LINES = /(?<=\n)/;
 const widthOf = (row: string) => row.split("\t").length;
@@ -66,14 +72,15 @@ function split(record: string, width: number) {
   }
   return [...rows, record.slice(from)];
 }
+/** 途中に改行の無い、タブのある行 */
+const PLAIN = /^[^\t\n]*\t[^\n]*\n$/;
 /** 表の行（改行も付いたまま）。sent は、送られた列の数（無ければ 0） */
 function recordsOf(text: string, { mark, records }: typeof TABBED, sent: number) {
   const all = Array.from(text.matchAll(records), ([record]) => record);
   if (mark === ",") return all;
   // 貼り付けた表は、どの行も列の数が同じ。それより多い行は、行の終わりの「"」と次の行の始まりの「"」を囲みと読んで、2 人をつなげて
   // いるので、分け直す。列の数は、途中に改行の無い行で数える（無ければ、分けない）
-  const width =
-    sent || all.reduce((max, record) => (/^.*\t.*\n$/.test(record) ? Math.max(max, widthOf(record)) : max), 0);
+  const width = sent || all.reduce((max, record) => (PLAIN.test(record) ? Math.max(max, widthOf(record)) : max), 0);
   return width > 1 ? all.flatMap((record) => split(record, width)) : all;
 }
 

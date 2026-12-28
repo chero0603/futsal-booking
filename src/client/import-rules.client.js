@@ -8,10 +8,15 @@
   const LINES = /(?<=\n)/;
   const widthOf = (row) => row.split("\t").length;
   const TAB_FIRST = /^\n*[^\n]*\t/;
+  /** 途中に改行の無い、タブのある行 */
+  const PLAIN = /^[^\t\n]*\t[^\n]*\n$/;
   function isTabbed(text) {
     const bare = text.replace(QUOTED, (value) => value.charAt(0));
     if (TAB_FIRST.test(bare)) return true;
-    return /^\n*"\n/.test(bare) && TAB_FIRST.test(text) && (bare.includes("\t") || !bare.includes(","));
+    if (!/^\n*"\n/.test(bare) || !TAB_FIRST.test(text)) return false;
+    if (!bare.includes(",")) return true;
+    const rows = text.match(TABBED).filter((row) => /[\t,]/.test(row));
+    return bare.includes("\t") && rows[1]?.includes("\t") !== false;
   }
   /** 2 人をつなげて読んだ行を、列の数を超えない所で分ける */
   function split(record, width) {
@@ -43,12 +48,18 @@
         }
       return null;
     },
-    /** 表の行（改行も付いたまま）と、列の数（CSV なら 0、貼り付けた表で数えられなければ 1）。分けて送るときに、一緒に送る */
+    /**
+     * 表の行（改行も付いたまま）と、列の数（CSV なら 0、貼り付けた表で数えられなければ 1）。分けて送るときに、一緒に送る。1 行が大きすぎると、
+     * 正規表現が途中で止まる。Chrome は例外にし、Safari は、例外にせずに、その行をとばすので、行が抜けていれば、ここで例外にする
+     */
     records(sent) {
       const text = `${sent.replace(/\r\n?/g, "\n")}\n`;
-      if (!isTabbed(text)) return { rows: text.match(COMMAS), width: 0 };
-      const all = text.match(TABBED);
-      const width = all.reduce((max, record) => (/^.*\t.*\n$/.test(record) ? Math.max(max, widthOf(record)) : max), 1);
+      const isTab = isTabbed(text);
+      const all = text.match(isTab ? TABBED : COMMAS) ?? [];
+      if (all.reduce((sum, { length }) => sum + length, 0) !== text.length)
+        throw new RangeError("大きすぎて読めない行がある");
+      if (!isTab) return { rows: all, width: 0 };
+      const width = all.reduce((max, record) => (PLAIN.test(record) ? Math.max(max, widthOf(record)) : max), 1);
       return { rows: width > 1 ? all.flatMap((record) => split(record, width)) : all, width };
     },
   };

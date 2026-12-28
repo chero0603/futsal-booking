@@ -1,12 +1,12 @@
 // e2e の項目: お客さんの名簿の取り込みが、途中で止まったとき（通信が切れた、混み合っていた、本人の確認が切れた、ログアウトしていた）と、
-// 取り込んだ回を取り消したときと、イベントの取り込みの途中で、料金の種類が使えなくなったとき。scripts/e2e.mjs が順に読む
+// 取り込んだ回を取り消したときと、取り込みの途中で、コートか、イベントの料金の種類が使えなくなったとき。scripts/e2e.mjs が順に読む
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { addDays, dateOf } from "../src/domain/jst.ts";
 import { heading, KINDS, press, textOf } from "./facility.mjs";
 import { ageSessions, db, one, q } from "./harness.mjs";
 import { step, unexpected } from "./helpers.mjs";
-import { ADMIN, clear, CONFIRM, DONE, LOST, openImport, PATH, saved, tableOf, TOP } from "./import.mjs";
+import { ADMIN, clear, COLUMNS, CONFIRM, DONE, LOST, openImport, PATH, saved, tableOf, TOP } from "./import.mjs";
 
 const browser = await chromium.launch();
 const { page, doing, sums, confirm, run, cancelInTab, asking } = await openImport(browser);
@@ -237,6 +237,177 @@ await step(
     setKinds(original);
     clear();
     await on.page.context().close();
+  },
+);
+
+/** コートを、すべて隠すか（1）、また出す（0） */
+const hideCourts = (hidden) => db.prepare(`UPDATE "court" SET "hidden" = ? WHERE "tenantId" = 'torikomi'`).run(hidden);
+/** n 回目に送るときに、サーバーに届く直前にコートをすべて隠す */
+async function hideAt(on, path, n) {
+  let count = 0;
+  await on.page.route(path, async (route) => {
+    if (route.request().method() === "POST" && ++count === n) hideCourts(1);
+    await route.fallback();
+  });
+}
+/** コートが無くなって止まった画面。残った行（1 行目は見出し）が rest で、コートを出すまでは、押しても進まない */
+async function stopped(on, path, rest) {
+  const kept = on.page.locator("[data-kept]");
+  await kept.waitFor();
+  assert.match(
+    await textOf(on.page.locator("main .alert.error:visible")),
+    /^使えるコート(か料金)?が無くなったので、取り込みを止めました。先に、コート(と料金)?を足してください。$/,
+  );
+  assert.equal(await on.page.inputValue("#text"), rest.join(""));
+  await on.page.unroute(path);
+  await press(on.page, "次へ");
+  await on.page.waitForFunction(() => !document.querySelector("form").inert);
+  await kept.waitFor();
+  assert.equal(await on.page.inputValue("#text"), rest.join(""));
+  hideCourts(0);
+}
+const DAYS = Array.from({ length: 60 }, (_, i) => addDays(dateOf(new Date()), i + 2));
+
+await step(
+  "予約を取り込んでいる途中で、コートがすべて隠されたら、わけを知らせ、まだ入っていない行だけが貼り付けの欄に残る。500 行の区切りの前でも後でも、もう入った行は残らず、残りだけが 1 回ずつ入る",
+  async () => {
+    const path = `${TOP}/import/bookings`;
+    const on = await openImport(browser, path);
+    const HEAD = "利用日\t時間\tコート\tお名前\t電話番号\t備考\n";
+    // 5・120・530 行目は、備考が長くて直しが要る。1 日に、2 面で 26 件ずつ
+    const lines = Array.from({ length: 560 }, (_, i) => {
+      const hour = 10 + (Math.floor(i / 2) % 13);
+      const memo = [5, 120, 530].includes(i + 2) ? "あ".repeat(201) : "";
+      return `${DAYS[Math.floor(i / 26)]}\t${hour}:00〜${hour + 1}:00\t${i % 2 ? "B" : "A"}コート\t予約 ${i + 2}\t0312345678\t${memo}\n`;
+    });
+    /** 表の n 行目から後（to 行目まで） */
+    const from = (n, to = 561) => lines.slice(n - 2, to - 1);
+    const booked = () => q(`SELECT DISTINCT "courtId", "startAt" FROM "booking" WHERE "tenantId" = 'torikomi'`).length;
+    const all = () => q(`SELECT 1 FROM "booking" WHERE "tenantId" = 'torikomi'`).length;
+    /** 貼り付けの欄から、確かめる画面まで進む */
+    const toConfirm = async () => {
+      for (const name of [COLUMNS, "コートを合わせてください", CONFIRM]) {
+        await press(on.page, "次へ");
+        await heading(on.page, name);
+      }
+    };
+    const start = async () => {
+      clear();
+      await on.page.goto(path);
+      await on.page.fill("#text", HEAD + lines.join(""));
+      await toConfirm();
+    };
+    /** 残りを取り込む。表の全体で、直しが要る 3 件のほかは、1 回ずつ入っている */
+    const finish = async (expected) => {
+      await toConfirm();
+      const { total, fresh, bad } = await on.sums();
+      assert.deepEqual({ total, fresh, bad }, expected);
+      await on.run();
+      await heading(on.page, DONE);
+      assert.deepEqual([all(), booked()], [557, 557]);
+    };
+
+    // 確認欄に印を付け忘れて、どの分も入っていないときは、すべて残る
+    await start();
+    await hideAt(on, path, 3);
+    await press(on.page, "取り込む");
+    await stopped(on, path, [HEAD, ...lines]);
+    assert.equal(all(), 0);
+
+    // はじめの 500 行の 3 つめの分（102 行目から）。入った分からは、直しが要る 5 行目だけが残る
+    await toConfirm();
+    await hideAt(on, path, 3);
+    await on.run();
+    await stopped(on, path, [HEAD, ...from(5, 5), ...from(102)]);
+    assert.equal(all(), 99);
+    await finish({ total: 461, fresh: 458, bad: 3 });
+
+    // 次の 500 行の 2 つめの分（552 行目から）。はじめの 500 行で入れずに進んだ行は、残らない
+    await start();
+    await on.run();
+    await heading(on.page, DONE);
+    await press(on.page, "続きを確かめる");
+    await heading(on.page, CONFIRM);
+    await hideAt(on, path, 2);
+    await on.run();
+    await stopped(on, path, [HEAD, ...from(530, 530), ...from(552)]);
+    await finish({ total: 11, fresh: 10, bad: 1 });
+
+    // 次の 500 行を確かめているとき
+    await start();
+    await on.run();
+    await heading(on.page, DONE);
+    // 結果の画面から、直した分を送り直したとき。続きの行も残る
+    await on.page.fill("[id='5-memo']", "直した");
+    await hideAt(on, path, 1);
+    await press(on.page, "直した予約を取り込む");
+    await stopped(on, path, [HEAD, ...from(5, 5), ...from(120, 120), ...from(502)]);
+    await on.page.goBack();
+    await heading(on.page, DONE);
+    await hideAt(on, path, 2);
+    await press(on.page, "続きを確かめる");
+    await on.page.locator("[data-unsent]").waitFor();
+    await press(on.page, "続きを確かめる");
+    await stopped(on, path, [HEAD, ...from(502)]);
+    await finish({ total: 60, fresh: 59, bad: 1 });
+    clear();
+    await on.page.context().close();
+  },
+);
+
+await step(
+  "休業とイベントも同じ。返事だけが届かなかった分は、欄に残っても、入っているものと重なると分かり、二重に入らない",
+  async () => {
+    const closures = `${TOP}/import/closures`;
+    const on = await openImport(browser, closures);
+    const lines = DAYS.map((day) => `${day}\tAコート\t改修\n`);
+    const closed = () => q(`SELECT 1 FROM "courtUse" WHERE "tenantId" = 'torikomi'`).length;
+    const toConfirm = async () => {
+      for (const name of [COLUMNS, "コートを合わせてください", CONFIRM]) {
+        await press(on.page, "次へ");
+        await heading(on.page, name);
+      }
+    };
+    await on.page.goto(closures);
+    await on.page.fill("#text", `日付\tコート\t理由\n${lines.join("")}`);
+    await toConfirm();
+    let count = 0;
+    await on.page.route(closures, async (route) => {
+      if (route.request().method() !== "POST" || ++count !== 2) return route.fallback();
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await press(on.page, "取り込む");
+    await on.page.locator("[data-stop]").waitFor();
+    assert.equal(closed(), 60);
+    hideCourts(1);
+    await press(on.page, "続ける");
+    await stopped(on, closures, ["日付\tコート\t理由\n", ...lines.slice(50)]);
+    await toConfirm();
+    assert.deepEqual(await on.sums(), { total: 10, fresh: 0, bad: 10 });
+    await press(on.page, "取り込む");
+    await heading(on.page, DONE);
+    assert.equal(closed(), 60);
+    assert.deepEqual(unexpected(/ERR_CONNECTION_RESET/), []);
+    await on.page.context().close();
+
+    const events = `${TOP}/import/events`;
+    const other = await openImport(browser, events);
+    const rows = DAYS.map((day) => `${day}\t19:00\t21:00\tAコート\t個人参加\n`);
+    await other.paste(`日付\t開始\t終了\tコート\t種類\n${rows.join("")}`);
+    await press(other.page, "次へ");
+    await press(other.page, "次へ");
+    await other.page.fill("#name", "個サル");
+    await other.page.fill("#capacity", "15");
+    await other.page.fill("#price-general-visitor", "1500");
+    await press(other.page, "次へ");
+    await heading(other.page, CONFIRM);
+    await hideAt(other, events, 2);
+    await press(other.page, "取り込む");
+    await stopped(other, events, ["日付\t開始\t終了\tコート\t種類\n", ...rows.slice(50)]);
+    assert.equal(q(`SELECT 1 FROM "event" WHERE "tenantId" = 'torikomi'`).length, 50);
+    clear();
+    await other.page.context().close();
   },
 );
 
