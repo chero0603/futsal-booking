@@ -425,11 +425,11 @@ test("新規登録を受け取る: 期限内の 1 回だけ。受け取ると中
   const mark = new Date(start.getTime() + DAY);
   const [h1, h2] = [await started(signUps, start), await started(signUps, start)];
   const old = await started(signUps, new Date(start.getTime() - HOUR - 1000));
-  assert.equal(await signUps.claim(old, mark), "gone");
-  assert.equal(await signUps.claim("無い", mark), "gone");
-  assert.equal(await signUps.claim(h1, mark), "done");
+  assert.deepEqual(await signUps.claim(old, mark), { taken: "gone", data: null });
+  assert.deepEqual(await signUps.claim("無い", mark), { taken: "gone", data: null });
+  assert.deepEqual(await signUps.claim(h1, mark), { taken: "done", data: DATA });
   assert.deepEqual(await signUps.find(h1), { claimed: true, done: false, data: null, expiresAt: mark });
-  assert.equal(await signUps.claim(h1, mark), "busy");
+  assert.deepEqual(await signUps.claim(h1, mark), { taken: "busy", data: null });
   assert.deepEqual(await signUps.cancel(h1), { taken: "busy", draftIcon: null });
   assert.equal((await signUps.find(h2))?.claimed, false);
 
@@ -467,8 +467,12 @@ test("新規登録を受け取った後に端末が離れると、途中の情�
   const h3 = await started(signUps, start);
   await signUps.claim(h3, mark);
   await signUps.leave(h3);
+  const devices = deviceStore(binding);
+  await devices.add("u1", "登録した端末", "iPhone", start, false);
+  await devices.add("u1", "その間にログインした端末", "Mac", start, true);
   assert.equal(await signUps.finish(h3, "made"), true);
   assert.deepEqual(rows("session", "token"), [["other"]]);
+  assert.deepEqual(rows("knownDevice", "deviceIdHash"), [["その間にログインした端末"]]);
   assert.equal((await signUps.find(h3))?.done, true, "離れても、登録が済んだと答えられる");
   assert.equal(await signUps.finish(h3, "other"), false, "済んだ後に離れても、消さない");
   await signUps.leave(h3);
@@ -482,7 +486,7 @@ test("新規登録を受け取った印: 済んだら done にし、続けられ
   const start = new Date();
   const later = new Date(start.getTime() + DAY);
   const [h1, h2] = [await started(signUps, start), await started(signUps, start)];
-  for (const hash of [h1, h2]) assert.equal(await signUps.claim(hash, later), "done");
+  for (const hash of [h1, h2]) assert.equal((await signUps.claim(hash, later)).taken, "done");
   assert.equal(await signUps.finish(h1, null), false);
   assert.deepEqual(await signUps.find(h1), { claimed: true, done: true, data: null, expiresAt: later });
   assert.equal((await signUps.find(h2))?.done, false);

@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { z } from "zod";
 import { type App, startApp } from "./app.ts";
 import { writtenRows } from "./d1.ts";
 import { addMember, answerAs, CODE_REFUSED, hideMarks, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
@@ -72,6 +74,8 @@ async function visitor(t: TestContext, app: App, email: string) {
   const seen: object[] = [];
   const miss = () => tab.post("/signup/verify", { otp: wrongFor(app) });
   const resend = () => tab.post("/signup/resend");
+  /** 別のタブで、名前を直して送り直す */
+  const edit = () => tab.post("/signup", { username: "はなこ2", email });
   /** ログインの画面でアドレスを入れて、進んだ先 */
   let loginCode = "/login/email/code";
   const steps: Record<string, () => ReturnType<typeof tab.get>> = {
@@ -79,6 +83,8 @@ async function visitor(t: TestContext, app: App, email: string) {
     open: () => tab.get("/signup/verify"),
     resend,
     miss,
+    cancel: () => tab.post("/signup/cancel"),
+    "open:canceled": () => tab.get("/signup"),
     "login:enter": () => tab.post("/login/email", { email }),
     "login:open": () => tab.get(loginCode),
     "login:resend": () => tab.post("/login/email/resend"),
@@ -94,7 +100,8 @@ async function visitor(t: TestContext, app: App, email: string) {
       const { status, location, headers, text } = await (steps[step] ?? assert.fail(step))();
       app.hook.before = () => {};
       const end = writtenRows(app.db);
-      assert.ok(!location?.startsWith("/login?"), "登録の途中でなくなっている");
+      const isOver = location?.startsWith("/login?") ?? false;
+      assert.equal(isOver, step.startsWith("cancel") || step.endsWith(":canceled"), "登録の途中でなくなっている");
       if (step === "login:enter" && location) loginCode = location;
       const shown = hideMarks(text).replaceAll(email, "＊").replaceAll(wrongFor(app), "違うコード");
       seen.push({
@@ -108,7 +115,7 @@ async function visitor(t: TestContext, app: App, email: string) {
       });
     }
   };
-  return { seen, watch, miss, resend };
+  return { seen, watch, miss, resend, edit };
 }
 /** 空白で区切った操作の名前。「miss*4」は、4 つ並べる */
 const listed = (names: string) =>
@@ -126,15 +133,15 @@ async function journey(
   app: App,
   email: string,
   login: Login,
-  disturb: (miss: () => Promise<unknown>) => Promise<unknown>,
+  disturb: (miss: () => Promise<unknown>, edit: () => Promise<unknown>) => Promise<unknown>,
 ) {
   for (const table of ["verification", "throttle"]) app.db.exec(`DELETE FROM "${table}"`);
   t.mock.timers.setTime(T0);
   await app.browser().post("/login/email", { email });
   if (login === "unused") t.mock.timers.setTime(T0 + MINUTE);
-  const { seen, watch, miss } = await visitor(t, app, email);
+  const { seen, watch, miss, edit } = await visitor(t, app, email);
   await watch("enter");
-  await disturb(miss);
+  await disturb(miss, edit);
   await watch("open miss*4");
   // 使えなくなった後。間隔の途中と、明けた後
   await watch("open miss resend enter open");
@@ -153,7 +160,7 @@ async function journey(
 async function same(
   t: TestContext,
   login: Login,
-  disturb: (app: App, place: number, miss: () => Promise<unknown>) => Promise<boolean>,
+  disturb: (app: App, place: number, miss: () => Promise<unknown>, edit: () => Promise<unknown>) => Promise<boolean>,
 ) {
   t.mock.timers.enable({ apis: ["Date"], now: T0 });
   const possible = async (email: string) => {
@@ -162,8 +169,8 @@ async function same(
     for (let isHit = true; isHit; place++) {
       const app = startApp(t);
       addMember(app);
-      const seen = await journey(t, app, email, login, async (miss) => {
-        isHit = await disturb(app, place, miss);
+      const seen = await journey(t, app, email, login, async (...run) => {
+        isHit = await disturb(app, place, ...run);
       });
       views.set(JSON.stringify(seen), seen);
     }
@@ -190,6 +197,20 @@ for (const [login, name] of [
       });
       assert.ok(isHeld, "後のほうを、途中で待たせていない");
     });
+
+  test(`会員登録: コードの確かめの途中の、どこで、別のタブで入力を直しても、その後の画面は、会員のアドレスでも同じ（${name}）`, async (t) => {
+    await same(t, login, async (app, place, miss, edit) => {
+      let count = 0;
+      app.hook.before = async () => {
+        if (count++ !== place) return;
+        app.hook.before = () => {};
+        await edit();
+      };
+      await miss();
+      app.hook.before = () => {};
+      return count > place;
+    });
+  });
 
   test(`会員登録: コードの確かめの途中で、どこから障害が起きても、その後の画面は、会員のアドレスでも同じ（${name}）`, async (t) => {
     t.mock.method(console, "error", () => {});
@@ -221,6 +242,7 @@ const BOTH = {
     "login:enter enter +31 resend login:open +270 login:miss miss +31 login:miss miss",
   "登録の画面で間違えすぎてから、入力を直して、間隔の途中と、明けた後に進み直す":
     "login:enter +31 enter miss*3 enter open +61 enter open miss*3 enter open resend",
+  登録の画面で間違えてから登録をやめて開き直す: "enter miss resend cancel open:canceled",
   本人がコードを使った後: "login:enter enter miss owner open miss*4 login:enter login:open login:miss",
   "本人がコードを使う前と後に、ログインの画面に入れ直す":
     "login:enter login:enter login:open owner login:open login:enter login:open login:enter login:open login:miss*4",
@@ -309,6 +331,37 @@ test("ログインの画面で送ったコードは、登録の画面で同じ�
   await watch("resend miss*4");
   assert.equal((await owner.post("/login/email/verify", { otp })).location, "/mypage");
   assert.deepEqual(rows(app, "session", "userId"), [["u1"]]);
+});
+
+test("会員登録: アドレスを入れた後に画面が閉じられても、コードも、会員に送るお知らせも、送り終える", async (t) => {
+  for (const [email, subject] of [
+    [GUEST, /認証コード/],
+    [TARO, /会員登録についてのお知らせ/],
+  ] as const) {
+    const app = startApp(t);
+    addMember(app);
+    app.bindings.config.mail = { transport: "mailpit", url: "http://localhost:8025", from: "a@b.jp" };
+    const answer = answerAs(t, { sub: "U-1", name: "はなこ" });
+    const tab = app.browser();
+    await signInWith(tab, "line");
+    answer.mock.restore();
+    const [started, arrived] = [Promise.withResolvers<void>(), Array<string>()];
+    const mail = t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+      started.resolve();
+      await setTimeout(20);
+      assert.ok(typeof init.body === "string");
+      arrived.push(z.object({ Subject: z.string() }).parse(JSON.parse(init.body)).Subject);
+      return new Response("{}");
+    });
+    // 応答は、だれも待っていない。応答の後の処理だけを待つ
+    const response = app.answerOnly(() => tab.post("/signup", { username: "はなこ", email }));
+    await started.promise;
+    await app.settle();
+    assert.equal(arrived.length, 1, email);
+    assert.match(arrived[0] ?? "", subject);
+    assert.equal((await response).location, "/signup/verify");
+    mail.mock.restore();
+  }
 });
 
 test("会員登録: コードの再送の途中の、どこから障害が起きても、その後の画面と、届くメールの数は、会員のアドレスでも同じ", async (t) => {

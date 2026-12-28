@@ -35,11 +35,14 @@ function parseData(value: string): SignUpData | null {
 /** 文が取った行（RETURNING "value"）の中身。取れなければ null */
 const takenValue = (result?: D1Result) =>
   z.array(z.object({ value: z.string() })).parse(result?.results ?? [])[0]?.value ?? null;
+/** 登録を完了する処理が受け取っていれば、1 行を返す文 */
+const isClaimed = (db: D1Database, tokenHash: string) =>
+  db.prepare('SELECT 1 FROM "verification" WHERE "identifier" = ?').bind(claimed(tokenHash));
 /** 途中の情報を消す文。登録を完了する処理が受け取った印は、消さない */
 const drop = (db: D1Database, tokenHash: string) =>
   db.prepare('DELETE FROM "verification" WHERE "identifier" = ? RETURNING "value"').bind(signUpKey(tokenHash));
 /**
- * 登録を完了する処理が受け取っていれば、この端末がこの登録から離れた（始め直し・会員のログイン・ログアウト）ことを、印に残す文。会員を作れ
+ * 登録を完了する処理が受け取っていれば、この端末がこの登録から離れた（始め直し・会員のログイン・ログアウト・退会）ことを、印に残す文。会員を作れ
  * なくても、途中の情報を戻さず（指す Cookie が無く、だれも消せない）、会員ができても、この端末ではログインさせない（後から使う人のログインを
  * 置き換えない）
  */
@@ -55,11 +58,7 @@ export const draftIconOf = (value: string | null) => (value && parseData(value)?
  * 割り込まれないよう一緒に調べる。rest は、続けて流す文
  */
 async function take(db: D1Database, tokenHash: string, statement: D1PreparedStatement, ...rest: D1PreparedStatement[]) {
-  const [found, busy] = await db.batch([
-    statement,
-    db.prepare('SELECT 1 FROM "verification" WHERE "identifier" = ?').bind(claimed(tokenHash)),
-    ...rest,
-  ]);
+  const [found, busy] = await db.batch([statement, isClaimed(db, tokenHash), ...rest]);
   const value = takenValue(found);
   const taken: Taken = value === null ? (busy?.results.length ? "busy" : "gone") : "done";
   return { taken, value };
@@ -124,7 +123,8 @@ export const signUpStore = (db: D1Database) => ({
 
   /**
    * 登録を完了する前に受け取り、markExpiresAt まで残る印にする。受け取れるのは 1 回だけで、その後の cancel は効かない。
-   * 期限が過ぎていれば受け取れない（文が届くまでに過ぎた分も断るよう、D1 の時計で比べる）
+   * 期限が過ぎていれば受け取れない（文が届くまでに過ぎた分も断るよう、D1 の時計で比べる）。data は、受け取った時点の中身（画面が読んだ後に、
+   * 別のタブで直されていることがある。UPDATE の RETURNING は、書き換えた後の値しか返さないので、先に読む）
    */
   claim: async (tokenHash: string, markExpiresAt: Date) => {
     const claim = db
@@ -133,7 +133,11 @@ export const signUpStore = (db: D1Database) => ({
           WHERE "identifier" = ? AND "expiresAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') RETURNING "value"`,
       )
       .bind(claimed(tokenHash), PROCESSING, markExpiresAt.toISOString(), signUpKey(tokenHash));
-    return (await take(db, tokenHash, claim)).taken;
+    const read = db.prepare('SELECT "value" FROM "verification" WHERE "identifier" = ?').bind(signUpKey(tokenHash));
+    const [before, claimedRow, busy] = await db.batch([read, claim, isClaimed(db, tokenHash)]);
+    const taken: Taken = claimedRow?.results.length ? "done" : busy?.results.length ? "busy" : "gone";
+    const value = takenValue(before);
+    return { taken, data: taken === "done" && value !== null ? parseData(value) : null };
   },
 
   /**
@@ -154,14 +158,21 @@ export const signUpStore = (db: D1Database) => ({
   },
 
   /**
-   * 受け取った印を、登録が済んだ印にする。その間に端末が離れていれば（leaveMark）、登録で作ったログイン（session。トークン。作れなければ null）を
-   * 消して true。その Cookie は、端末に渡さない
+   * 受け取った印を、登録が済んだ印にする。その間に端末が離れていれば（leaveMark）、登録で作ったログイン（session。トークン。作れなければ null）と
+   * 端末の記録を消して true。その Cookie は、端末に渡さない。端末の記録を残すと、次のログインが、はじめてなのに「新しい端末」になる
    */
   finish: async (tokenHash: string, session: string | null) => {
     const mark = claimed(tokenHash);
     const left = 'SELECT 1 FROM "verification" WHERE "identifier" = ? AND "value" = ?';
     const [found] = await db.batch([
       db.prepare(left).bind(mark, LEFT),
+      // 登録で作った端末の記録は、知らせていない（notifiedAt が無い）。その間に、ほかの端末でログインした分は残す
+      db
+        .prepare(
+          `DELETE FROM "knownDevice" WHERE "userId" = (SELECT "userId" FROM "session" WHERE "token" = ?)
+            AND "notifiedAt" IS NULL AND EXISTS (${left})`,
+        )
+        .bind(session, mark, LEFT),
       db.prepare(`DELETE FROM "session" WHERE "token" = ? AND EXISTS (${left})`).bind(session, mark, LEFT),
       db.prepare('UPDATE "verification" SET "value" = ? WHERE "identifier" = ?').bind(DONE, mark),
     ]);
@@ -182,7 +193,7 @@ export const signUpStore = (db: D1Database) => ({
     return { taken, draftIcon: draftIconOf(value) };
   },
 
-  /** この端末が離れたとき（会員のログイン・ログアウト）に、途中の情報を消す（cancel）。busy なら、離れたことを印に残す（leaveMark） */
+  /** この端末が離れたとき（会員のログイン・ログアウト・退会）に、途中の情報を消す（cancel）。busy なら、離れたことを印に残す（leaveMark） */
   leave: async (tokenHash: string) => {
     const { taken, value } = await take(db, tokenHash, drop(db, tokenHash), leaveMark(db, tokenHash));
     return { taken, draftIcon: draftIconOf(value) };

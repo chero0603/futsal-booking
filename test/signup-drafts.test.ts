@@ -12,6 +12,7 @@ import {
   comeBack,
   idToken,
   lastCode,
+  pressLeave,
   rows,
   screen,
   signIn,
@@ -86,6 +87,17 @@ test("登録の途中で、同じブラウザで始め直すか、会員がロ�
     assert.deepEqual(left(app), [drafts, 0], name);
     assert.equal(tab.cookies.has("signup"), drafts === 1, name);
   }
+});
+
+test("会員のログイン中に、同じブラウザで LINE から登録を始めた人がいても、会員が退会すると、その人の途中の情報と一時画像は残らない", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  const tab = app.browser();
+  await signIn(app, tab);
+  await startWithLine(t, tab);
+  assert.deepEqual(left(app), [1, 1]);
+  assert.equal((await pressLeave(tab)).location, "/login?done=deleted");
+  assert.deepEqual(left(app), [0, 0]);
 });
 
 test("期限の切れた登録の途中の情報も、始め直すと、画像と一緒に消える。ほかのブラウザのものは残る", async (t) => {
@@ -280,12 +292,32 @@ test("予約の一覧から LINE で始めた登録の完了の途中で、会�
     const result = await tab.post("/signup/verify", { otp });
     app.hook.before = () => {};
     assert.match(result.text, /この端末でほかの人がログインしているときは、先に、マイページでログアウトしてください。/);
-    const link = isLeft ? "/login" : "/login?next=%2Freservations";
-    assert.deepEqual(screen(result).links, [`${link} ログイン画面へ`]);
+    const link = isLeft ? "/login" : "/login?error=signup_registered&next=%2Freservations";
+    assert.deepEqual(screen(result).links, [`${link.replace("&", "&amp;")} ログイン画面へ`]);
     const { location } = await tab.get(link);
     assert.equal(location, isLeft ? "/mypage" : null);
     if (location) assert.match((await tab.get(location)).text, /action="\/logout/, "開いた画面で、ログアウトできる");
     else assert.equal((await signIn(app, tab, NEW, "?next=%2Freservations")).location, "/reservations");
+  }
+});
+
+test("登録の完了の途中で離れた会員の、はじめてのログインは、新しい端末として知らせない。その次に、ほかの端末でログインしたら知らせる", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  const tab = app.browser();
+  await signIn(app, tab, NEW);
+  app.hook.before = async (sql) => {
+    if (!CREATE_USER.test(sql)) return;
+    app.hook.before = () => {};
+    await signIn(app, tab);
+  };
+  assert.equal(screen(await tab.post("/signup", { username: "はなこ" })).heading, "会員登録は完了しました");
+  await app.settle();
+  const told = () => app.mails().filter(({ to, subject }) => to === NEW && subject.includes("新しい端末")).length;
+  for (const expected of [0, 1]) {
+    assert.equal((await signIn(app, app.browser(), NEW)).location, "/mypage");
+    await app.settle();
+    assert.equal(told(), expected);
   }
 });
 
@@ -327,7 +359,8 @@ test("登録の完了の途中で離れた後に、離れたかを確かめる�
       app.hook.before = () => {};
       const at = `${name}・${failure}`;
       const { status, heading, links } = screen(result);
-      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", ["/login ログイン画面へ"]], at);
+      const link = "/login?error=signup_registered ログイン画面へ";
+      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", [link]], at);
       assert.deepEqual(result.headers.getSetCookie(), [], at);
       const mine = await tab.get("/mypage");
       assert.deepEqual([mine.status, mine.text.includes(TARO)], user ? [200, true] : [302, false], at);

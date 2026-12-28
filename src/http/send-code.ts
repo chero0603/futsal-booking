@@ -57,7 +57,10 @@ export const sendSignUpTakenNotice = (c: C, email: string, provider: "LINE" | "G
   sendCodeTo(c, email, to, () =>
     evenly(c, async () => {
       await c.var.store.codes.issue(NOTICE_OTP_TYPE, email);
-      await c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
+      const sent = c.var.sendCodeMail(signUpTakenMail(c.env.config, email, provider));
+      // 画面を閉じられても、送り終わるまで続ける（コードの送信と同じ。src/infra/auth.ts の sendCode）
+      c.executionCtx.waitUntil(sent.catch(() => {}));
+      await sent;
     }),
   );
 
