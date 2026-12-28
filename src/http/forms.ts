@@ -94,9 +94,12 @@ export const readOneOf =
 
 /** 制御文字と、文字の向きを変える文字（見た目と中身が食い違うのを防ぐ） */
 const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
-/** 長さは、画面に出る文字の数（絵文字も 1 文字）で数える */
+/**
+ * 長さは、「😀」や「𠮷」も 1 文字と数える（コードポイント。肌の色や家族のように、つないで作る絵文字は、つないだ数だけ数える）。
+ * 1 文字は UTF-16 で 2 つまでなので、上限の 2 倍を超える長い貼り付けは、数えずに断る
+ */
 const lineProblem = (label: string, max: number, v: string) =>
-  v.length > max && Array.from(v).length > max
+  v.length > max * 2 || (v.length > max && Array.from(v).length > max)
     ? `${label}は${max}文字以内で入力してください。`
     : UNSAFE.test(v.replaceAll("\n", ""))
       ? `${label}に使えない文字が入っています。`
@@ -184,6 +187,9 @@ export function readPrices(kinds: Pick<RateKind, "id" | "name">[], sent: Record<
 /** チェックを付けたか（付けなければ、ブラウザは送らない） */
 export const checked = field.transform((v) => v === "1");
 
+/** お客さんの名前と、チーム名の長さの上限 */
+const MAX_CUSTOMER_NAME = 60;
+const MAX_TEAM_NAME = 30;
 /** 固定電話も受け付ける電話番号の、誤りの文 */
 export const PHONE_ERROR = "電話番号は、0 で始まる 10 桁か 11 桁で入力してください。";
 const DAY = z.iso.date();
@@ -196,7 +202,7 @@ export const CUSTOMER_RULES = {
   name: {
     normalize: (v) => v.trim().replace(/\s+/g, " "),
     problem: (v) =>
-      v ? lineProblem(CUSTOMER_NAME.label, CUSTOMER_NAME.maxlength, v) : `${CUSTOMER_NAME.label}を入力してください。`,
+      v ? lineProblem(CUSTOMER_NAME.label, MAX_CUSTOMER_NAME, v) : `${CUSTOMER_NAME.label}を入力してください。`,
   },
   phone: {
     normalize: (v) => normalizeField("phone", v),
@@ -216,7 +222,7 @@ export const CUSTOMER_RULES = {
 } satisfies Record<string, Rule>;
 /** CUSTOMER_RULES と同じ。予約と休業の取り込みで、台帳の欄（どれも省いてよい）と同じに確かめる */
 export const USE_RULES = {
-  teamName: { normalize: oneLine, problem: (v) => lineProblem(TEAM_NAME.label, TEAM_NAME.maxlength, v) },
+  teamName: { normalize: oneLine, problem: (v) => lineProblem(TEAM_NAME.label, MAX_TEAM_NAME, v) },
   memo: { normalize: lines, problem: (v) => lineProblem("メモ", MAX_MEMO, v) },
   note: { normalize: oneLine, problem: (v) => lineProblem("理由", MAX_NOTE, v) },
 } satisfies Record<string, Rule>;
@@ -228,7 +234,7 @@ const customerField = (id: keyof typeof CUSTOMER_RULES) =>
 /** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う） */
 export const customerName = customerField("name");
 export const customerPhone = customerField("phone");
-export const teamName = optionalLine(TEAM_NAME.label, TEAM_NAME.maxlength);
+export const teamName = optionalLine(TEAM_NAME.label, MAX_TEAM_NAME);
 /** スタッフが入れる、お客さんのメールアドレス。聞いていなければ null */
 export const customerEmail = customerField("email").transform((v) => v || null);
 /** お客さんのメンバーの期限の日。メンバーでなければ null */

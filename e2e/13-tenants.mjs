@@ -67,6 +67,16 @@ await step("招待された人は、メールのコードでログインして�
   await page.click("text=パスキーでログインする");
   await page.waitForURL(`${B}/staff/t/${sakura}/settings/staff`);
   await page.getByRole("button", { name: "招待する" }).waitFor();
+
+  // 誤りのある欄から、選ぶ欄を押して移る。Mac の Firefox は、押した後、離した知らせも click も送らないことがある（一覧が受け取る）
+  await page.fill("#email", "tanto@example");
+  await page.locator("#role").evaluate((select) => {
+    select.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    select.focus();
+  });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "role");
+  await page.locator("#email-error").waitFor({ timeout: 3000 });
+  assert.match(await page.locator("#email-error").textContent(), /^メールアドレスは、/);
 });
 
 await step(

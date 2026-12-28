@@ -62,6 +62,16 @@ const NOBODY = "取り込む人がいません。名簿を、見出しの行か�
 
 const manager = (t: TestContext, role = "admin") => opened(t, role);
 
+test("列を合わせる画面の、見出しと例の文は、絵文字の途中で切らない", async (t) => {
+  const { tab } = await manager(t);
+  // 「あ」を先に置くと、UTF-16 の偶数の位置は、どれも絵文字の途中になる
+  const long = `あ${"😀".repeat(80)}`;
+  const { text } = await pasted(tab, PATH, `お客様名\t${long}\n${long}\t9012345678`);
+  assert.doesNotMatch(text, /\uFFFD/, "壊れた文字が無い");
+  assert.ok(text.includes(`お客様名（例：あ${"😀".repeat(19)}）`), "例は 20 文字まで");
+  assert.ok(text.includes(`1 行目「お客様名・あ${"😀".repeat(54)}」`), "見出しは 60 文字まで");
+});
+
 test("データを渡す・列を合わせる・確認・結果と進む。見出しから列が選ばれ、直しが要る人は、行の番号と理由が出て、その場で直せる", async (t) => {
   const { app, tab } = await manager(t);
   const start = await tab.get(PATH);

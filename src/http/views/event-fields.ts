@@ -23,13 +23,12 @@ export const MAX_COUNT = 999;
 export type ContentChoices = { levels: (Sign & { value: string })[]; marks: Sign[]; deadlines: Choice[] };
 
 export const nameField = (v: Filled) =>
-  lineField({ ...valueOf(v, "name"), label: "名前", required: true, maxlength: MAX_NAME });
+  lineField({ ...valueOf(v, "name"), label: "名前", required: true, hint: `${MAX_NAME}文字まで。` });
 export const aboutField = (v: Filled) =>
   areaField({
     ...valueOf(v, "about"),
     label: "説明",
-    hint: "対象や持ち物など。お客さんに見えます。",
-    maxlength: MAX_ABOUT,
+    hint: `対象や持ち物など。お客さんに見えます。${MAX_ABOUT}文字まで。`,
   });
 
 /** レベルか印の札 1 つ。押して選ぶ */

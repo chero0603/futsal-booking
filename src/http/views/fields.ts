@@ -40,6 +40,8 @@ ${found?.help ? html`<p class="field-help">${helpLink(found.help)}</p>` : ""}
 
 /**
  * 1 行の欄。unit は、欄の後ろに付ける単位（数字の欄）。type の date は、省いてよい日付（必ず入れるものは dateField）。
+ * maxlength は、数字や決まった形の値と、サーバーも同じ数え方をする姓名・カナの欄にだけ付ける。文の欄に付けると、ブラウザが絵文字を
+ * 2 文字と数えて途中で止め、長い文の貼り付けを黙って切る。文の長さは、送ったときに確かめて知らせる（http/forms.ts）
  * rule があれば、画面でも、欄を離れたときに確かめる
  */
 export const lineField = (
@@ -77,12 +79,8 @@ export const dateField = (v: FieldProps & { value: string; min: string; max: str
   );
 
 /** 改行を含む文章の欄 */
-export const areaField = (v: FieldProps & { value: string; maxlength?: number }): Html =>
-  fieldFrame(
-    v,
-    (state) =>
-      html`<textarea id="${v.id}" name="${v.id}" rows="4"${v.maxlength ? html` maxlength="${v.maxlength}"` : ""}${state}>${v.value}</textarea>`,
-  );
+export const areaField = (v: FieldProps & { value: string }): Html =>
+  fieldFrame(v, (state) => html`<textarea id="${v.id}" name="${v.id}" rows="4"${state}>${v.value}</textarea>`);
 
 /** いくつかの欄の組。errors のうち、組（id）のものを上に出す */
 export function groupField(v: FieldProps & { content: Html | Html[] }): Html {

@@ -79,6 +79,14 @@ export const tooLongPage = (c: C, o: OpenedFacility, sheet: Sheet) =>
 
 // ---------- 列を合わせる ----------
 
+/**
+ * はじめの max 文字。絵文字の途中（UTF-16 の 2 つの間）で切ると、壊れた文字が出るので、文字の単位で切る。長い文をすべて文字に
+ * 分けないように、先に、max 文字が必ず入る長さ（1 文字は UTF-16 で 2 つまで）にする
+ */
+const firstChars = (text: string, max: number) =>
+  Array.from(text.slice(0, max * 2))
+    .slice(0, max)
+    .join("");
 /** 表の 1 行目（top 行目の後。先頭の空の行は、とばす）と、見出しを除いた行。sent の skip は、見出しかを選んだ後なら、見出しまでの行の数 */
 function firstOf(table: string[][], { isHeading }: Sheet, { skip }: Sent) {
   const top = table.findIndex(isFilled);
@@ -104,12 +112,12 @@ function columnsPage(c: C, o: OpenedFacility, sheet: Sheet, sent: Sent, errors: 
   if (top < 0 || !rows.length) return dataPage(c, o, sheet, text, errorOn("text", nothing(words)));
   const labels = first.map((heading, i) => {
     const sample = rows.map((cells) => cells[i]).find(Boolean) ?? "";
-    return { value: String(i), label: `${(isHeaded && heading) || `${i + 1} 列目`}（例：${sample.slice(0, 20)}）` };
+    return { value: String(i), label: `${(isHeaded && heading) || `${i + 1} 列目`}（例：${firstChars(sample, 20)}）` };
   });
   const choices = [{ value: "", label: "この表には無い" }, ...labels];
   const heading = {
     id: "skip",
-    label: `${headed} 行目「${first.filter(Boolean).join("・").slice(0, 60)}」`,
+    label: `${headed} 行目「${firstChars(first.filter(Boolean).join("・"), 60)}」`,
     choices: [
       { value: headed, label: "見出しなので、取り込まない" },
       { value: String(top), label: `${words.row}なので、取り込む` },

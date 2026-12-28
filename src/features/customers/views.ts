@@ -16,7 +16,7 @@ import { cautionBand } from "../../http/views/visit.ts";
 
 /** さがす欄に入れられる長さ */
 export const MAX_TEXT = 60;
-/** メモと注意に入れられる長さ。絵文字も 1 文字と数える。欄の maxlength は 2 文字と数えるので付けず、送ったときに知らせる */
+/** メモと注意に入れられる長さ */
 export const MAX_NOTE = 500;
 export const MAX_CAUTION = 50;
 
