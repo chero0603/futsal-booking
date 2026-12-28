@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { z } from "zod";
-import { LEFT, WEEKS } from "../src/domain/booking-mail.ts";
+import { BEFORE_CANCEL, LEFT, WEEKS } from "../src/domain/booking-mail.ts";
 import { contentChange } from "../src/domain/event.ts";
 import { addDays, timeOf } from "../src/domain/jst.ts";
 import { booking, entered, event, facilityDb, fill, FRIDAY, h, log, noMail, span, STAFF } from "./booking.ts";
@@ -2144,4 +2144,203 @@ test("まとめて直した・中止したことが、操作したスタッフ�
     ["staff", "s1", "t1", "event.change", db.idOf(0), "3 回、名前"],
     ["staff", "s1", "t1", "event.cancel", db.idOf(0), "3 回"],
   ]);
+});
+
+// ---------- 申し込んだ人への連絡 ----------
+
+const WRITTEN = { subject: "開始が 30 分遅れます", text: "駐車場の工事のためです" };
+/** 今日（日本時間）の 0 時 */
+const TODAY = timeOf("2026-12-23", 0);
+/** 見たときのまま、申し込んだ人に送る。over は、見せたものから変わった所 */
+async function sendMessage(
+  db: Pick<Db, "events" | "eventMessages"> & { id: string },
+  id: string,
+  { tenantId = "t1", ...over }: Partial<Parameters<typeof db.eventMessages.send>[2]> & { tenantId?: string } = {},
+) {
+  const { version } = (await db.events.find("t1", db.id)) ?? assert.fail();
+  const { entrants, total } = (await db.eventMessages.mark("t1", db.id, TODAY)) ?? assert.fail();
+  const v = { id, people: 2, notice: WRITTEN, entrants, total, since: TODAY, ...over };
+  return db.eventMessages.send(tenantId, { id: db.id, version }, v, log("2人にメール"), NOW);
+}
+/** 送信の行・操作の記録・送信待ちのメールの、それぞれの数 */
+const messageRows = ({ rows }: Db) => [
+  rows("eventMessage").length,
+  rows("auditLog", "action").filter(([action]) => action === "event.message").length,
+  rows("mailOutbox").length,
+];
+
+test("申し込んだ人への連絡は、送ったことと人数を操作の記録に残し、件名と本文は、記録にも送信の行にも残さない", async () => {
+  const db = await setUp();
+  await enter(db, db.id, TARO);
+  await enter(db, db.id, HANAKO, { name: "鈴木 花子" });
+  assert.equal(await sendMessage(db, "m1"), true);
+  assert.deepEqual(db.rows("auditLog", "actorType", "actorId", "tenantId", "action", "targetId", "detail").at(-1), [
+    "staff",
+    "s1",
+    "t1",
+    "event.message",
+    db.id,
+    "2人にメール",
+  ]);
+  assert.deepEqual(
+    new Set(db.rows("mailOutbox", "to", "subject", "text", "push").map(String)),
+    new Set([
+      String([TARO.email, WRITTEN.subject, WRITTEN.text, null]),
+      String([HANAKO.email, WRITTEN.subject, WRITTEN.text, null]),
+    ]),
+  );
+  for (const table of ["auditLog", "eventMessage"]) {
+    const saved = JSON.stringify(db.db.prepare(`SELECT * FROM "${table}"`).all());
+    for (const secret of [WRITTEN.subject, WRITTEN.text, TARO.email, "山田", "鈴木"])
+      assert.ok(!saved.includes(secret), `${table} に「${secret}」が残る`);
+  }
+  assert.deepEqual(await db.eventMessages.find("t1", db.id, "m1"), { sentAt: NOW, people: 2 });
+  assert.deepEqual(await db.eventMessages.mark("t1", db.id, TODAY), {
+    ...(await db.eventMessages.mark("t1", db.id, NOW)),
+    total: 1,
+    today: 1,
+    last: NOW,
+  });
+  const tomorrow = await db.eventMessages.mark("t1", db.id, timeOf("2026-12-24", 0));
+  assert.deepEqual([tomorrow?.total, tomorrow?.today, tomorrow?.last], [1, 0, NOW]);
+});
+
+test("申し込んだ人への連絡は、来なかった人と受付済みの人にも届き、2 件を持つ人にも 1 通だけ。取り消した人・退会した人・アドレスの無い人・待っている人・ほかのイベントの人には入れない", async () => {
+  const db = await setUp({ capacity: 9 });
+  const customer = db.db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "email", "createdAt") VALUES (?, 't1', ?, '', ?, '')`,
+  );
+  const other = (await db.events.add("t1", event({ courtIds: ["A"] }), STAFF)) ?? assert.fail();
+  const put = (
+    id: string,
+    status: string,
+    {
+      name = id,
+      email = `${id}@example.jp`,
+      eventId = db.id,
+    }: { name?: string; email?: string | null; eventId?: string } = {},
+  ) => {
+    fill(db.db, eventId, 1, status);
+    customer.run(id, name, email);
+    db.db
+      .prepare(`UPDATE "eventEntry" SET "customerId" = ? WHERE rowid = (SELECT max(rowid) FROM "eventEntry")`)
+      .run(id);
+  };
+  put("booked", "booked");
+  put("arrived", "arrived");
+  put("noShow", "noShow");
+  put("canceled", "canceled");
+  put("left", "booked", { name: "" });
+  put("noMail", "booked", { email: null });
+  put("other", "booked", { eventId: other });
+  fill(db.db, db.id, 1);
+  db.db.exec(`UPDATE "eventEntry" SET "customerId" = 'booked' WHERE rowid = (SELECT max(rowid) FROM "eventEntry")`);
+  fill(db.db, db.id, 3);
+  assert.ok(
+    await db.waits.add(
+      "t1",
+      { eventId: db.id, customer: { ...JIRO, name: "待つ人", phone: "09000000003" }, counts: { general: 1 } },
+      log(),
+    ),
+  );
+  assert.equal(await sendMessage(db, "m1", { people: 3 }), true);
+  assert.deepEqual(
+    db
+      .rows("mailOutbox", "to")
+      .flat()
+      .sort((a, b) => String(a).localeCompare(String(b))),
+    ["arrived@example.jp", "booked@example.jp", "noShow@example.jp"],
+  );
+});
+
+test("見せたときから、申し込んだ人か、宛先の有無か、送った数か、イベントの内容が変わっていれば、1 通も送らない", async () => {
+  const db = await setUp();
+  const taro = (await enter(db, db.id, TARO)) ?? assert.fail();
+  await enter(db, db.id, HANAKO, { name: "鈴木 花子" });
+  const { entrants } = (await db.eventMessages.mark("t1", db.id, TODAY)) ?? assert.fail();
+  const stays = async (name: string, over: Parameters<typeof sendMessage>[2] = {}) => {
+    const before = messageRows(db);
+    assert.equal(await sendMessage(db, name, over), false, name);
+    assert.deepEqual(messageRows(db), before, name);
+  };
+  await stays("送った数", { total: 1 });
+  db.db.exec(`UPDATE "customer" SET "email" = NULL WHERE "email" = '${HANAKO.email}'`);
+  await stays("宛先の有無", { entrants });
+  db.db.exec(`UPDATE "customer" SET "email" = '${HANAKO.email}' WHERE "email" IS NULL`);
+  // 同じ人数のまま、入れ替わった
+  assert.ok(await cancel(db, taro));
+  assert.ok(await enter(db, db.id, JIRO, { name: "佐藤 次郎" }));
+  await stays("入れ替わり", { entrants });
+  // いまのままなら、送れる
+  assert.equal(await sendMessage(db, "m1"), true);
+  assert.deepEqual(messageRows(db), [1, 1, 2]);
+  db.db.exec(`UPDATE "event" SET "version" = 2`);
+  const old = { entrants: (await db.eventMessages.mark("t1", db.id, TODAY))?.entrants ?? "", total: 1 };
+  assert.equal(
+    await db.eventMessages.send(
+      "t1",
+      { id: db.id, version: 1 },
+      { id: "m2", people: 2, notice: WRITTEN, since: TODAY, ...old },
+      log(),
+      NOW,
+    ),
+    false,
+    "見ていた版",
+  );
+  assert.deepEqual(messageRows(db), [1, 1, 2]);
+});
+
+test("連絡を送り終える前に中止すると、まだ送っていない分にだけ、中止になる前のものだと 1 度だけ書き足す。中止しなかった回の連絡は、変わらない", async () => {
+  const db = await setUpWeekly(3);
+  for (const at of [0, 1, 2]) assert.ok(await enter(db, db.idOf(at), at === 2 ? JIRO : HANAKO));
+  for (const at of [0, 1]) assert.equal(await sendMessage({ ...db, id: db.idOf(at) }, `m${at}`, { people: 1 }), true);
+  const messages = () => db.rows("mailOutbox", "subject", "text").filter(([subject]) => subject !== "中止");
+  const written = [WRITTEN.subject, WRITTEN.text];
+  const weeks = await db.after(1);
+  assert.equal(await cancelAll(db, weeks, "", "t2"), false, "ほかの施設");
+  assert.equal(
+    await cancelAll(
+      db,
+      weeks.map((week) => ({ ...week, version: 9 })),
+    ),
+    false,
+    "先に直された",
+  );
+  assert.deepEqual(messages(), [written, written]);
+  assert.equal(await cancelAll(db, weeks), true);
+  const marked = [BEFORE_CANCEL.subject + WRITTEN.subject, BEFORE_CANCEL.text + WRITTEN.text];
+  assert.deepEqual(messages(), [written, marked]);
+  assert.equal(await cancelAll(db, weeks), false, "2 回めは、何もしない");
+  assert.deepEqual(messages(), [written, marked]);
+  assert.deepEqual(db.rows("mailOutbox", "bulk").flat(), [2, 2, 1, 1], "中止の知らせより後に送る");
+});
+
+test("中止したイベントと、終わったイベントからは送れない", async () => {
+  for (const change of [
+    `"canceledAt" = '${NOW.toISOString()}'`,
+    `"startAt" = '2026-12-23T01:00:00.000Z', "endAt" = '${NOW.toISOString()}'`,
+  ]) {
+    const db = await setUp();
+    await enter(db, db.id, TARO);
+    db.db.exec(`UPDATE "event" SET ${change}`);
+    assert.equal(await sendMessage(db, "m1"), false, change);
+    assert.deepEqual(messageRows(db), [0, 0, 0]);
+  }
+});
+
+test("ほかの施設のイベントには送れず、ほかのイベントの送信は読めない。1 つでも書けなければ、送信の行も、記録も、メールも残らない", async () => {
+  const db = await setUp();
+  await enter(db, db.id, TARO);
+  assert.equal(await sendMessage(db, "m1", { tenantId: "t2" }), false);
+  assert.deepEqual(messageRows(db), [0, 0, 0]);
+  assert.equal(await db.eventMessages.mark("t2", db.id, TODAY), null);
+  db.db.exec(`CREATE TRIGGER "no_mail" BEFORE INSERT ON "mailOutbox" BEGIN SELECT RAISE(ABORT, '書けない'); END`);
+  await assert.rejects(sendMessage(db, "m1"), /書けない/);
+  assert.deepEqual(messageRows(db), [0, 0, 0]);
+  db.db.exec(`DROP TRIGGER "no_mail"`);
+  assert.equal(await sendMessage(db, "m1"), true, "同じ番号で、やり直せる");
+  const other = (await db.events.add("t1", event({ courtIds: ["A"] }), STAFF)) ?? assert.fail();
+  assert.equal(await db.eventMessages.find("t2", db.id, "m1"), null);
+  assert.equal(await db.eventMessages.find("t1", other, "m1"), null);
+  assert.equal((await db.eventMessages.mark("t1", other, TODAY))?.today, 0, "ほかのイベントの分は、数えない");
 });

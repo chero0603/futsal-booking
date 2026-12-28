@@ -15,6 +15,7 @@ import {
   staffPasskeyMail,
   weeklyMail,
 } from "../src/domain/mail.ts";
+import { eventMessageMail } from "../src/domain/booking-mail.ts";
 import { timeOf } from "../src/domain/jst.ts";
 import { type Figures, spansOf, type Summary } from "../src/domain/stats.ts";
 import { appConfig } from "./helpers.ts";
@@ -149,6 +150,22 @@ test("メールアドレスの変更の通知（前のアドレスへ）: 変え
   assert.doesNotMatch(withSupport.text, /example\.jp\/support/, "お問い合わせ先の URL は書かない（リンクを入れない）");
 });
 
+const EVENT = { facility: "うみ", phone: "03-0000-0000", event: "エンジョイ個サル" };
+const FRIDAY = { startAt: timeOf("2026-12-25", 19 * 60), endAt: timeOf("2026-12-25", 21 * 60) };
+test("イベントに申し込んだ人への連絡: 施設・イベント・日時と、施設の電話番号を書き、書いた文の HTML は、そのままの文字で出す", () => {
+  const body = '<b>雨</b>の予報です。\n<a href="x">ここ</a>を見て & 確かめて';
+  const { subject, text } = eventMessageMail(config, EVENT, FRIDAY, { subject: "<i>雨</i>のとき", body });
+  assert.equal(subject, "【テスト会員】<i>雨</i>のとき");
+  for (const part of [
+    /^うみから、/,
+    /\n日時：2026年12月25日（金） 19:00〜21:00\n/,
+    /\nイベント：エンジョイ個サル\n/,
+    /施設（電話 03-0000-0000）へご連絡ください。/,
+  ])
+    assert.match(text, part);
+  assert.ok(text.includes(`\n\n${body}\n\n`), text);
+});
+
 test("どのメールにもリンクを入れず、リンク付きのメールは偽物だと案内する", () => {
   const mails: Mail[] = [
     otpMail(config, "taro@example.jp", "123456", "sign-in"),
@@ -172,6 +189,10 @@ test("どのメールにもリンクを入れず、リンク付きのメール�
       "ne*@example.jp",
     ),
     { to: "taro@example.jp", ...weeklyMail(config, "うみ", summary(), MONDAY) },
+    {
+      to: "taro@example.jp",
+      ...eventMessageMail(config, EVENT, FRIDAY, { subject: "連絡", body: "見て: https://a.jp" }),
+    },
   ];
   for (const m of mails) {
     assert.ok(m);

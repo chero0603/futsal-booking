@@ -9,7 +9,7 @@ import { waitStore } from "../src/infra/db/waits.ts";
 import type { App } from "./app.ts";
 import { fill, log, noMail } from "./booking.ts";
 import { create, EVENTS, make, seen } from "./events.ts";
-import { addStaff, OWNER, press, rows, screen, signedInStaff, staffTab, type Tab, sendOwn } from "./flows.ts";
+import { addStaff, OWNER, press, rows, screen, sentBy, signedInStaff, staffTab, type Tab, sendOwn } from "./flows.ts";
 import {
   addCourts,
   book,
@@ -27,6 +27,7 @@ import {
   send,
   TOP,
 } from "./ledger.ts";
+import { ask, SENT } from "./messages.ts";
 import { codeRoutes } from "./routes.ts";
 
 const EXTERNAL = "gaibu@example.jp";
@@ -78,6 +79,7 @@ const CLOSED = [
   "GET /staff/t/:id/events/:eventId/edit",
   "GET /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "GET /staff/t/:id/events/:eventId/entries/new",
+  "GET /staff/t/:id/events/:eventId/message",
   "GET /staff/t/:id/events/ended",
   "GET /staff/t/:id/events/new",
   "GET /staff/t/:id/events/recent",
@@ -88,6 +90,7 @@ const CLOSED = [
   "POST /staff/t/:id/events/:eventId/entries/:entryId/cancel",
   "POST /staff/t/:id/events/:eventId/entries/:entryId/visit",
   "POST /staff/t/:id/events/:eventId/entries/new",
+  "POST /staff/t/:id/events/:eventId/message",
   "POST /staff/t/:id/events/new",
   "POST /staff/t/:id/events/week",
   "POST /staff/t/:id/events/week/:runId",
@@ -225,7 +228,7 @@ function pathOf(app: App, { paths }: Pick<Filled, "paths">, route: string) {
 }
 /** 外部スタッフが触れてはいけない表の、すべての行 */
 const everything = ({ db }: App) =>
-  "booking courtUse customer event eventEntry eventWait importRun facility court courtRate tenant tenantMember tenantInvitation auditLog mailOutbox weeklyMail"
+  "booking courtUse customer event eventEntry eventWait importRun facility court courtRate tenant tenantMember tenantInvitation auditLog mailOutbox weeklyMail eventMessage"
     .split(" ")
     .map((name) => db.prepare(`SELECT * FROM "${name}"`).all());
 
@@ -295,7 +298,7 @@ const visits = (html: string) =>
 const assertReadOnly = (html: string, label: string) =>
   assert.doesNotMatch(
     html,
-    /<form|<button|<input|#roster|\/(bookings|closures|customers|entries|settings|edit|copy|cancel|new)\b/,
+    /<form|<button|<input|#roster|\/(bookings|closures|customers|entries|settings|edit|copy|cancel|message|new)\b/,
     label,
   );
 
@@ -465,6 +468,7 @@ test("イベントは、一覧と内容を見られるが、作る・直す・�
     `${paths.event}/copy 複製する`,
     `${paths.event}/cancel 中止する`,
     `${paths.event}/entries/new 申し込みを足す`,
+    `${paths.event}/message 申し込んだ人に連絡する`,
     `${paths.event}/entries/${String(rows(app, "eventEntry", "id")[0]?.[0])}/cancel 取り消す`,
   ]);
 });
@@ -506,6 +510,21 @@ test("イベントの名簿とキャンセル待ちの人は、外部スタッ�
   const canceled = (await external.get(paths.event)).text;
   assertHidden(canceled, "中止したイベント");
   assert.doesNotMatch(canceled, /電話で知らせる人/);
+});
+
+test("外部スタッフは、申し込んだ人に連絡できない。担当者の確かめる画面にある値を、そのまま送っても同じ", async (t) => {
+  const { app, external, tab, paths } = await filled(t);
+  const { text } = await ask(tab, paths.event);
+  const [seen = assert.fail("印が無い")] = names(text, /name="seen" value="([^"]*)"/g);
+  const sent = { ...sentBy(text), seen };
+  const before = everything(app);
+  for (const over of [{}, { do: "back" }, { key: "", seen: "" }]) {
+    const page = await external.post(`${paths.event}/message`, { ...sent, ...over });
+    assert.deepEqual([page.status, screen(page).heading], [403, "この画面は使えません"]);
+    assertHidden(page.text, "断った画面");
+  }
+  assert.deepEqual(everything(app), before);
+  assert.match((await tab.post(`${paths.event}/message`, sent)).location ?? "", SENT, "担当者なら、同じ値で送れる");
 });
 
 test("コートがまだ無い施設の台帳では、外部スタッフに、足すボタンを出さない", async (t) => {

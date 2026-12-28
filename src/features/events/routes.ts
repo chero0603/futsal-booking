@@ -1,5 +1,5 @@
 // スタッフが、イベントを見る（docs/booking-staff.md「イベント」）。外部スタッフが使えるのは、ここだけ。作る・複製する所は new.ts、直す所は edit.ts、
-// 中止する所は cancel.ts、1 週間分をまとめて複製する所は week.ts
+// 中止する所は cancel.ts、申し込んだ人に連絡する所は message.ts、1 週間分をまとめて複製する所は week.ts
 import { Hono } from "hono";
 import { priceLines } from "../../domain/court-rate.ts";
 import { EVENT_TYPES } from "../../domain/event.ts";
@@ -16,6 +16,7 @@ import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
 import { cancelEvent } from "./cancel.ts";
 import { editEvent } from "./edit.ts";
 import { endedBody, eventsBody } from "./list-views.ts";
+import { eventMessage } from "./message.ts";
 import { newEntry } from "./new-entry.ts";
 import { newEvent } from "./new.ts";
 import { peopleOf, roster } from "./roster.ts";
@@ -30,6 +31,7 @@ events.route("/", weekCopy);
 events.route("/", newEvent);
 events.route("/", editEvent);
 events.route("/", cancelEvent);
+events.route("/", eventMessage);
 events.route("/", newEntry);
 events.route("/", roster);
 
@@ -49,6 +51,7 @@ const DONE_NOTICES = new Map([
     "series-stopped",
     "この回は、先に中止されたか、終わったので、後の回は変えていません。後の回を直すか中止するときは、「次の回」を開いてください。",
   ],
+  ["message-stopped", "中止されたか、終わったので、連絡は送っていません。"],
   ["entry-canceled", "申し込みを取り消しました。"],
   ["entry-added", "申し込みを足しました。"],
   ["entry-exists", "この人の申し込みは、もう入っています。"],

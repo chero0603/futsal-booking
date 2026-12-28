@@ -799,7 +799,7 @@ test("ほかの施設のスタッフには、イベントの画面と操作が�
     counts(app),
   ];
   const before = all();
-  assert.equal(events.routes.length, 20);
+  assert.equal(events.routes.length, 22);
   for (const { method, path: route } of events.routes) {
     const visit = (who: Tab, tenant: string) => {
       const ids: Record<string, string> = { id: tenant, eventId: id, entryId: String(entry), runId: run };

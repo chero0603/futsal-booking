@@ -84,6 +84,7 @@ test("画面を開いても、認証の API を呼んでも、表の形を確か
         [event]: 8,
         [`${event}/edit`]: 6,
         [`${event}/cancel`]: 7,
+        [`${event}/message`]: 8,
         [weekly]: 9,
         [`${weekly}/edit`]: 7,
         [`${weekly}/cancel`]: 8,
