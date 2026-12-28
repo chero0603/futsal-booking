@@ -42,8 +42,9 @@ ${alert(v.notice, v.failed ? "error" : "info")}
 ${v.publicUrl && v.tab ? "" : html`<section>${publishing(v)}</section>`}
 ${v.content}`;
 
-const publishing = (v: Pick<Parameters<typeof settingsBody>[0], "base" | "publicUrl" | "missing">) =>
-  v.publicUrl
+const publishing = (v: Parameters<typeof settingsBody>[0]) => {
+  const back = setupLink(besideOf(v.base, ""), Boolean(v.notice) && !v.failed);
+  return v.publicUrl
     ? html`<h2>公開しています</h2>
 <p><a href="${v.publicUrl}">${v.publicUrl}</a></p>
 ${postButton(`${v.base}/unpublish`, "公開をやめる", "btn btn-small")}`
@@ -52,8 +53,9 @@ ${
   v.missing.length
     ? html`<p>公開する前に、次のものを入れてください。</p>
 <ul>${v.missing.map((m) => html`<li><a href="${v.base}${m.path}">${m.label}</a></li>`)}</ul>
-${setupLink(besideOf(v.base, ""))}`
+${back}`
     : html`<p>公開すると、お客さんが施設のページを開けるようになります。</p>
-${setupLink(besideOf(v.base, ""))}
+${back}
 ${postButton(`${v.base}/publish`, "公開する", "btn btn-line")}`
 }`;
+};

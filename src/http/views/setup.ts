@@ -2,6 +2,6 @@
 import { html } from "hono/html";
 import type { Html } from "./layout.ts";
 
-/** top は、施設の画面のパス。戻ると、「今日」の一番上に、次の作業が出る */
-export const setupLink = (top: string, cls = "btn"): Html =>
-  html`<a class="${cls}" href="${top}">残りの作業の一覧に戻る</a>`;
+/** top は、施設の画面のパス。戻ると、「今日」の一番上に、次の作業が出る。isDone は、いま 1 つ済ませたところか（次に押すボタンとして、目立たせる） */
+export const setupLink = (top: string, isDone: boolean): Html =>
+  html`<a class="btn${isDone ? "" : " btn-line"} setup-link" href="${top}">残りの作業の一覧に戻る</a>`;
