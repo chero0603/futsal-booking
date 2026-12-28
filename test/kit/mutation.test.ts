@@ -840,21 +840,25 @@ test("2 回目の審査は、1 回目の後に、PR のファイルが新しく�
   });
   const own = manifest({ a: 2 });
   const docs = { "docs/a.md": "2 回目\n" };
-  /** 1 回目の後の変更と、要件の合格を引き継げるか。more は、PR が 1 回目に変えたファイル */
-  const changes: [string, (dir: string) => void, boolean, more?: Record<string, string>][] = [
-    ["main が一覧に足した", (dir) => advanceMain(dir, depended(dir, "kit/gate.ts")), false],
-    ["直しで依存を変えた", (dir) => commit(dir, own), false],
-    ["依存は変わらない", (dir) => commit(dir, docs), true],
-    ["1 回目に変えた依存を、手でまた変えた", (dir) => commit(dir, manifest({ a: 3 })), false, own],
-    ["1 回目に変えた依存は、変わらない", (dir) => commit(dir, docs), true, own],
+  const lock = { "package-lock.json": "{}\n" };
+  /** 1 回目の後の変更と、依存の観点で見直すファイル（無ければ、要件の合格を引き継ぐ）。more は、PR が 1 回目に変えたファイル */
+  const changes: [string, (dir: string) => void, again: string[], more?: Record<string, string>][] = [
+    ["main が一覧に足した", (dir) => advanceMain(dir, depended(dir, "kit/gate.ts")), ["kit/gate.ts"]],
+    ["直しで依存を変えた", (dir) => commit(dir, own), ["package.json"]],
+    ["依存は変わらない", (dir) => commit(dir, docs), []],
+    ["1 回目に変えた依存を、手でまた変えた", (dir) => commit(dir, manifest({ a: 3 })), ["package.json"], own],
     [
-      "1 回目に変えた依存を、main も変え、自動で取り込んだだけ",
-      (dir) => advanceMain(dir, manifest({ e: 2 })),
-      true,
-      own,
+      "1 回目に変えた依存の片方を、main の中身に戻した",
+      (dir) => commit(dir, manifest()),
+      ["package.json"],
+      { ...own, ...lock },
     ],
+    ["1 回目に変えた依存を戻して、依存を変えない PR になった", (dir) => commit(dir, manifest()), [], own],
+    ["1 回目に変えた依存は、変わらない", (dir) => commit(dir, docs), [], own],
+    ["1 回目に変えた依存を、main も変え、自動で取り込んだだけ", (dir) => advanceMain(dir, manifest({ e: 2 })), [], own],
   ];
-  for (const [name, change, canCarry, more = {}] of changes) {
+  for (const [name, change, again, more = {}] of changes) {
+    const canCarry = !again.length;
     const { base, dir } = repo(t);
     advanceMain(dir, manifest());
     const reviewed = commit(dir, { "kit/gate.ts": "export const a = 10;\n", ...more });
@@ -880,8 +884,10 @@ test("2 回目の審査は、1 回目の後に、PR のファイルが新しく�
     // 手で変えたところに無くても、審査役が依存の観点で見るように、名前を渡す
     const told = input.stdout.split("\n").find((path) => path.endsWith("pr-9-dependencies.md"));
     assert.equal(told !== undefined, !canCarry, name);
-    if (told)
-      assert.match(readFileSync(told, "utf8"), /依存の観点で審査する。\n\n- (?:kit\/gate\.ts|package\.json)\n$/, name);
+    if (told) {
+      const [, list] = readFileSync(told, "utf8").split("依存の観点で審査する。\n\n");
+      assert.equal(list, again.map((file) => `- ${file}\n`).join(""), name);
+    }
     assert.ok(second(...passed).posted, `${name}: 要件をやり直せば記録できる`);
   }
 });
