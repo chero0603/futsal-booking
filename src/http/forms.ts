@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.ts";
+import { commas, type CourtRate, MAX_PRICE, type RateKind } from "../domain/court-rate.ts";
 import { type FieldRule, normalizeField } from "../domain/fields.ts";
 import type { AppConfig } from "../config.ts";
 import type { C } from "./context.ts";
@@ -135,16 +135,15 @@ export const readLines =
 export const paragraph = (label: string, max: number, kept?: string) =>
   field.transform(lines).pipe(limited(label, max, kept));
 
-/** 整数。全角の数字も受け取る。断る文は、断るときだけ作る（桁を区切るのに時間がかかり、行の多い表では積み重なるため） */
+/** 整数。全角の数字も受け取る */
 export const readInteger =
   (label: string, min: number, max: number): Read<number> =>
   (sent) => {
     const text = sent.normalize("NFKC").trim();
-    const top = () => max.toLocaleString("ja-JP");
-    if (!/^\d{1,9}$/.test(text)) return { message: `${label}を、${min}〜${top()} の数字で入力してください。` };
+    if (!/^\d{1,9}$/.test(text)) return { message: `${label}を、${min}〜${commas(max)} の数字で入力してください。` };
     const value = Number(text);
     if (value < min) return { message: `${label}は、${min} 以上にしてください。` };
-    return value > max ? { message: `${label}は、${top()} 以下にしてください。` } : { value };
+    return value > max ? { message: `${label}は、${commas(max)} 以下にしてください。` } : { value };
   };
 
 /** 一覧から選ぶ数 */
