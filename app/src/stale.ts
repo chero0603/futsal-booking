@@ -167,11 +167,12 @@ type View = {
   hide: (hidden: Hidden) => void;
 };
 
-/** startedAt に求めた画面で、いま使っている人が分かった */
+/** startedAt に求めた画面で、いま使っている人が分かった。返すのは、いちばん新しい画面か */
 function met(who: Who, startedAt: number) {
   // 前に求めた画面が、後から届いた。スマホの時計が戻ると、どちらが先か比べられないので、後から届いた方にする
-  if (startedAt < user.at && user.at <= Date.now()) return;
+  if (startedAt < user.at && user.at <= Date.now()) return false;
   user = { who, at: startedAt };
+  return true;
 }
 
 /**
@@ -247,7 +248,7 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
     },
     /**
      * 画面が開いた。sending は、その前に送って、まだ済んでいなかったもの。本人でなくなるものを送っても、断られて、本人のままのことがある
-     * （退会）。待つ間に見送った読み直しは、もう一度決める
+     * （退会）。本人のままと分かるのは、送った後に求めた画面だけ。待つ間に見送った読み直しは、もう一度決める
      */
     arrived: async ({ startedAt, isLoggingIn, ...shown }: Shown, sending: Change | null) => {
       const isNew = tab.going !== null && startedAt > 0 && tab.going.from !== startedAt;
@@ -255,9 +256,10 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       // 打っているかの知らせは、これより後に届くことがある（Android）
       if (isNew && tab.startedAt !== startedAt) appeared(tab, startedAt, false);
       const who = shown.who ?? UNKNOWN;
-      const isLeaving = sending !== null && sending.isLeaving && (shown.who === null || !isSame(tab.who, who));
-      const isMixed = who.length > 0 && tab.owner.length > 0 && !isSame(tab.owner, who);
-      met(who, startedAt);
+      const isKept = sending !== null && startedAt >= sending.at && shown.who !== null && isSame(tab.who, who);
+      const isLeaving = sending !== null && sending.isLeaving && !isKept;
+      // 「戻る」で、前に求めた画面がそのまま出たら（iPhone）、いまの人の画面かは、下の refresh で見る
+      const isMixed = met(who, startedAt) && who.length > 0 && tab.owner.length > 0 && !isSame(tab.owner, who);
       Object.assign(tab, { who, isLoggingIn, owner: who.length ? who : tab.owner });
       // 待つ間に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、送った時刻にする
       if (sending) changed(tab, { at: Math.max(sending.at, startedAt), isLeaving });

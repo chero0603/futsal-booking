@@ -71,8 +71,7 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     },
     type: () => appeared(tab, tab.startedAt, true),
     send: (isLeaving = false) => {
-      sending = sent(tab, isLeaving);
-      later();
+      sending = { ...sent(tab, isLeaving), at: later() };
     },
     /** 入力の誤りの画面が出た。読み終わった知らせが、先に届くことがある（Android） */
     refuse: (isLoadedFirst: boolean) => {
@@ -153,6 +152,20 @@ test("同じ人がログインし直したら、どのタブも、戻る履歴�
     assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] }, `${who.join()} → ${next.join()}`);
     await phone.booked.look();
     assert.deepEqual(phone.booked.did, ["reload"]);
+  }
+});
+
+test("登録なしで使っていた人が会員になった後に、「戻る」で、前に求めた画面がそのまま出ても（iPhone）、同じ人なので捨てない。前の人の画面なら捨てる", async () => {
+  const member = ["会員 G", ...GUEST];
+  for (const [who, did] of [
+    [GUEST, []],
+    [B, ["discard"]],
+  ] as const) {
+    const { mypage } = await using(GUEST);
+    const { startedAt } = mypage.tab;
+    await mypage.show(member);
+    await mypage.show([...who], OTHER, startedAt);
+    assert.deepEqual([mypage.did, mypage.hidden()], [did, null]);
   }
 });
 
@@ -245,6 +258,14 @@ test("ログアウト・退会・登録をやめるを送って、本人でな�
     await phone.booked.show(NOBODY);
     assert.deepEqual(phone.booked.did, ["discard", "restart"]);
   }
+  // 結果の画面が開く前に「戻る」で、送る前に求めた画面がそのまま出たら（iPhone）、まだ本人かは分からない
+  const back = await using(A);
+  const { startedAt } = back.mypage.tab;
+  back.booked.type();
+  back.mypage.send(true);
+  await back.mypage.show(A, OTHER, startedAt);
+  assert.deepEqual(both(back).did, [["restart"], ["discard"]]);
+
   const phone = await using(A);
   phone.booked.type();
   phone.mypage.send(true);
