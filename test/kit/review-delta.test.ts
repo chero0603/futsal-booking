@@ -17,8 +17,11 @@ const config = configWith({});
 const text = (changes: Record<number, string> = {}) =>
   Array.from({ length: 20 }, (_, i) => `${changes[i + 1] ?? `${i + 1} 行目`}\n`).join("");
 
-/** origin/main と、a.txt の 2 行目を変えて（more があれば、そのファイルも足して）1 回目の審査を受けた PR の作業ツリー */
-function reviewedPr(t: TestContext, more: Record<string, string> = {}) {
+/**
+ * origin/main（kit.config.json は main）と、a.txt の 2 行目を変えて（more があれば、そのファイルも足して）1 回目の審査を受けた PR の
+ * 作業ツリー
+ */
+function reviewedPr(t: TestContext, more: Record<string, string> = {}, main = config) {
   const base = mkdtempSync(join(tmpdir(), "review-delta-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const origin = join(base, "origin.git");
@@ -26,7 +29,7 @@ function reviewedPr(t: TestContext, more: Record<string, string> = {}) {
   const github = join(base, "github");
   git(base, "init", "-q", "--bare", "-b", "main", origin);
   git(base, "init", "-q", "-b", "main", dir);
-  commit(dir, { "kit.config.json": config, "a.txt": text(), "b.txt": "元の中身\n" });
+  commit(dir, { "kit.config.json": main, "a.txt": text(), "b.txt": "元の中身\n" });
   git(dir, "remote", "add", "origin", origin);
   git(dir, "push", "-q", "origin", "main");
   git(base, "clone", "-q", origin, github);
@@ -42,6 +45,12 @@ function reviewedPr(t: TestContext, more: Record<string, string> = {}) {
       commit(github, files);
       git(github, "push", "-q", "origin", "main");
       git(dir, "fetch", "-q", "origin");
+    },
+    /** 1 回目の審査の入力を作る */
+    first: () => {
+      const headRefOid = git(dir, "rev-parse", "HEAD");
+      const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9" };
+      return runWithPr(dir, pr, INPUT, "9");
     },
     /** 2 回目の審査の入力を作る。correctness は、1 回目のコメントの、正しさの行 */
     input: (correctness = "正しさ 不合格") => {
@@ -77,12 +86,10 @@ test("前の回に正しさの審査が終わっていなければ、手で変�
 });
 
 test("止める指摘がある回のコメントに書く、役ごとの行の形を示す（次の回が、審査の済んだ役を見分ける）", (t) => {
-  const { dir, input } = reviewedPr(t);
-  const headRefOid = git(dir, "rev-parse", "HEAD");
-  const pr = { headRefName: "chore/9-sample", headRefOid, author: { login: "someone" }, body: "Closes #9" };
-  const first = runWithPr(dir, pr, INPUT, "9").stderr;
-  assert.match(first, /「正しさ 不合格」/);
-  assert.doesNotMatch(first, /前の回/);
+  const { dir, first, input } = reviewedPr(t);
+  const { stderr } = first();
+  assert.match(stderr, /「正しさ 不合格」/);
+  assert.doesNotMatch(stderr, /前の回/);
   commit(dir, { "a.txt": text({ 2: "指摘を直した 2 行目" }) });
   assert.match(input().stderr, /やり直さない役は「要件 合格（前の回）」/);
 });
@@ -138,6 +145,23 @@ test("片方が消したファイルの競合は、残し方が自動の結果�
   const delta = deltaOf(input());
   assert.match(delta, /競合[^\n]*a\.txt/);
   assert.doesNotMatch(delta, /手で変えたところはありません/);
+});
+
+test("main の設定に必須の項目が足りなくても、main の一覧のパスは対象に残る。読めなければ、PR で変えたファイルをすべて対象にして、その設定を直す PR の審査を始められる", (t) => {
+  // 一覧からパスを外して、そのファイルを変える PR
+  const paths = (list: unknown[]) => list.filter((path) => path !== "docs/dev-process.md");
+  const files = { ...withList(config, "securityReviewPaths", paths), "docs/dev-process.md": "緩めた決まり\n" };
+  const withoutE2e = config.replace(/"e2e":"[^"]*",/, "");
+  assert.notEqual(withoutE2e, config);
+  for (const [main, targets] of [
+    [withoutE2e, "docs/dev-process.md、kit.config.json"],
+    ["{ 壊れた", "a.txt、docs/dev-process.md、kit.config.json"],
+    ['{ "securityReviewPaths": "src/" }', "a.txt、docs/dev-process.md、kit.config.json"],
+  ] as const) {
+    const { status, stderr } = reviewedPr(t, files, main).first();
+    assert.equal(status, 0, stderr);
+    assert.ok(stderr.includes(`セキュリティの審査: 要る（差分は 3 ファイル。${targets}）`), `${main}\n${stderr}`);
+  }
 });
 
 /** 1 回目に合格したセキュリティの審査の行（審査した差分は files 件） */
