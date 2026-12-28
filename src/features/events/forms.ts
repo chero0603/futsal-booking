@@ -40,14 +40,21 @@ const nameForm = z.object({
   shoes: checked,
 });
 export const typeForm = nameForm.extend({ type: field.pipe(z.enum(EVENT_TYPE_IDS, "一覧から選んでください。")) });
-/** times は、はじまりとおわりに選べる時刻 */
-export const whenForm = (times: number[]) =>
-  z.object({
+/**
+ * times は、はじまりとおわりに選べる時刻。gone は、直すイベントの、もう選べない時刻。直す画面には並ぶ（place.ts の placeChoices）ので、
+ * 「一覧から選んでください。」とは書かない
+ */
+export const whenForm = (times: number[], gone: number[] = []) => {
+  const time = field
+    .refine((v) => !gone.some((at) => String(at) === v), "この時刻は、いまは選べません。ほかの時刻を選んでください。")
+    .pipe(oneOf(times));
+  return z.object({
     date: field.pipe(z.iso.date("日付を入力してください。")),
-    start: oneOf(times),
-    end: oneOf(times),
+    start: time,
+    end: time,
     weeks: oneOf(WEEKS),
   });
+};
 export const limitForm = z.object({
   capacity: integer("定員", 1, MAX_COUNT),
   minimum: optionalInteger("最少の開催人数", 1, MAX_COUNT),

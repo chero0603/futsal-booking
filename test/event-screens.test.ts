@@ -122,7 +122,7 @@ test("「イベントを作る」を押すと、「前のイベントから作�
 test("作る欄には、1 面のコートと、開いている時刻、隠していない種類だけが並ぶ。表に出すかは、施設の設定がはじめの値になる", async (t) => {
   const { app, tab } = await opened(t);
   const { text } = await tab.get(NEW);
-  assert.deepEqual(select(text, "type"), { options: ["個人参加", "大会", "スクール"], disabled: [], value: "pickup" });
+  assert.deepEqual(select(text, "type"), { options: ["個人参加", "スクール", "大会"], disabled: [], value: "pickup" });
   const [start, end] = [select(text, "start"), select(text, "end")];
   assert.deepEqual([start.options[0], start.options.at(-1), start.value], ["10:00", "23:00", String(h(19))]);
   assert.deepEqual([end.options.length, end.value], [27, String(h(21))], "30 分ごと");

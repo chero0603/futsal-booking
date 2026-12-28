@@ -687,6 +687,7 @@ test("本人は、コートの予約とイベントの申し込みを、いっ�
   // 申し込み済みか
   assert.deepEqual(await ownBookings.entered("t1", id, taro), {
     id: mine,
+    isOwn: true,
     counts: { general: 2 },
     name: "山田 次郎",
     phone: "09000000001",
