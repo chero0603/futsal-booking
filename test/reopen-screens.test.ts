@@ -59,6 +59,7 @@ const ONLY_MOVES = [
   "/staff/t/:id/settings/staff/members/:memberId/:operation{role|remove}",
   "/staff/t/:id/settings/staff/members/:memberId/renew",
   "/staff/t/:id/settings/unpublish",
+  "/staff/t/:id/setup",
   "/unlink/line/revoke",
 ];
 

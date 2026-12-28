@@ -275,6 +275,21 @@ test("予約と休業を取り込み、回を取り消すときは、ほかの�
     if (name !== "list") await check(name, read, ["u|courtUse", "startAt|id|bookingId"], "[<=>]");
 });
 
+test("公開するまでの一覧は、その施設の回と、回で入ったものだけを、索引で引く。ほかのお客さん・予約・休業・イベントは読まない", async () => {
+  const { setup, check, planOf } = await opened();
+  const find = () => setup.find("t1");
+  await check("find", find, ["f|i|customer|booking|event", "tenantId|importId"]);
+  await check("find", find, ["courtUse", "id"], ">");
+  const plan = await planOf(find);
+  for (const table of ["i", "customer", "booking", "event", "courtUse"])
+    assert.ok(
+      plan.some((step) => step.startsWith(`SEARCH ${table} `)),
+      table,
+    );
+  await check("choose", () => setup.choose("t1", "events", true), ["facility", "tenantId"]);
+  await check("openPoster", () => setup.openPoster("t1", "umi", "x"), ["facility", "tenantId"]);
+});
+
 test("イベントを取り込み、回を取り消すときは、送られた行と、その回で入れたイベントだけを読む。施設のほかの回・イベント・ふさがりは読まない", async () => {
   const { imports, importEvents, check } = await opened();
   const row = { ...event(), ...span(h(19), h(21)), n: "2", courtIds: ["A", "B"] };

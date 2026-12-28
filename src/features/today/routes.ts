@@ -26,10 +26,12 @@ import {
 } from "../../http/ledger.ts";
 import { render } from "../../http/render.ts";
 import { type OpenedFacility, tenantFrame } from "../../http/staff.ts";
+import { setup, setupFor } from "./setup.ts";
 import { todosOf } from "./todos.ts";
 import { eventRow, glanceRow, todayBody, visitRow } from "./views.ts";
 
 export const today = new Hono<AppEnv>();
+today.route("/", setup);
 
 /** 受け付ける人に見せる、予約の行 */
 const visitOf = (o: OpenedFacility, booking: Booking, now: Date) => {
@@ -93,11 +95,12 @@ today.get(
     const day = [timeOf(date, 0), timeOf(date, DAY_END)] as const;
     const isInside = isInsider(o.role);
     const { store } = c.var;
-    const [bookings, allEvents, visits, todos] = await Promise.all([
+    const [bookings, allEvents, visits, todos, left] = await Promise.all([
       store.bookings.between(o.tenant.id, ...day),
       store.events.between(o.tenant.id, ...day),
       isInside ? store.visits.ofEvents(o.tenant.id, ...day) : null,
       isInside ? todosOf(c, o, now) : null,
+      setupFor(c, o),
     ]);
     const events = allEvents.filter((event) => !event.canceledAt);
     const leftOf = (event: Event) => visits?.find(({ eventId }) => eventId === event.id)?.left ?? 0;
@@ -109,6 +112,7 @@ today.get(
       })),
     ].sort((a, b) => a.at.getTime() - b.at.getTime());
     const body = todayBody({
+      setup: left,
       todos,
       heading: `${date === current ? "今日 " : ""}${fullDate(date)}`,
       previous: goTo(addDays(date, -1)),

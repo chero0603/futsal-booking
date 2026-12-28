@@ -1,6 +1,6 @@
 // 1 件を、広い画面では 1 行に、狭い画面では何行かに分けて出す一覧の見た目（「今日」の予約、イベントとその名簿、お客さん、設定の「スタッフ」と
 // 「操作の記録」）。
-// tasks は、「今日」の一番上の、やること。count は、その日の件数。
+// tasks は、「今日」の一番上の、やること。setup は、その上の、公開するまでの一覧（tasks も付く）、setup-link は、そこへ戻るリンク。count は、その日の件数。
 // full は、狭い画面で 1 行を使い切るもの、do は、ボタンの並び、rest は、広い画面で残りの幅を使うもの（外部スタッフの「今日」の状態）。
 // broad は、読む幅の画面で、一覧があるときに広げる枠
 // イベントの一覧は、狭い画面で列に分けると、申し込みの数が途中で折れるので、1 行に入らないものを、まるごと次の行に送る
@@ -10,13 +10,19 @@ export const LIST_CSS = `
 .entries li:last-child{border-bottom:0}
 .entries .full,.entries .do{grid-column:1/-1}
 .entries .do{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:var(--s2)}
-.visits li{scroll-margin-top:40vh}
+:is(.visits,.setup) li{scroll-margin-top:40vh}
 .visits .do span{font-weight:700}
 .count{font-size:var(--t2)}
 .tasks{max-width:960px;margin:0 0 var(--s5);border-color:var(--ink)}
 .tasks :is(h2,p,.rows){margin:0}
 .tasks li{flex-wrap:wrap;gap:var(--s1) var(--s3);padding:var(--s2) 0}
 .tasks li>div{flex:1 1 240px}
+.setup>div{display:grid;gap:var(--s2);max-width:var(--read);margin-top:var(--s2)}
+.setup h3{margin:0}
+.setup>.alert,.setup>.rows{margin-top:var(--s4)}
+.setup li>div{flex-basis:140px}
+.setup li>form{margin-left:auto}
+.setup-link+form{margin-top:var(--s2)}
 .visits .done{background:var(--ground)}
 :is(.visits,.people,.events) .full a{display:inline-block;padding:var(--s2) 0;font-weight:700}
 :is(.events,.people)+.actions,.actions+.people{margin-top:var(--s4)}

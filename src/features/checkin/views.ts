@@ -74,11 +74,13 @@ export const goneBody = (page: string): Html => html`
 <p>新しい QR を読むか、受付のスタッフに声をかけてください。</p>
 <a class="btn" href="${page}">施設のページを開く</a>`;
 
-/** 貼る紙と、使い方。qr は、QR の絵（qr.ts）。まだ公開していなければ null */
+/** 貼る紙と、使い方。qr は、QR の絵（qr.ts）。公開ページのアドレスが決まっていなければ null で、決める画面（guide）へ案内する */
 export const posterContent = (v: {
   facility: string;
   qr: { size: number; path: string } | null;
+  isPublished: boolean;
   renew: string;
+  guide: string;
 }): Html =>
   v.qr
     ? html`<div class="guide">
@@ -87,6 +89,7 @@ export const posterContent = (v: {
 <svg viewBox="0 0 ${v.qr.size} ${v.qr.size}" role="img" aria-label="受付の QR" shape-rendering="crispEdges"><path d="${v.qr.path}"/></svg>
 <span><span class="keep">カメラで読んで</span><span class="keep">「受付する」を押してください</span></span></div>
 <section><h2>使い方</h2>
+${v.isPublished ? "" : html`<p>お客さんがこの QR を使えるのは、施設を公開した後です。</p>`}
 <p>ブラウザの「印刷」で、紙だけを印刷できます。入口や受付に貼ってください。</p>
 <p>お客さんが読んで「受付する」を押すと、「今日」の画面に「受付済み（QR）」と出ます。イベントは、名簿に出ます。</p>
 <p>支払いは、これまでどおり受付で。間違えて押された受付は、「戻す」で直せます。</p>
@@ -95,7 +98,7 @@ export const posterContent = (v: {
 <a class="btn btn-line" href="${v.renew}">QR を作り直す</a></section>
 </div>`
     : html`<section><h2>受付の QR</h2>
-<p>施設を公開すると、お客さんが自分で受付するための QR を、ここで印刷できます。</p></section>`;
+<p>先に、<a href="${v.guide}">施設の案内</a>で、公開ページのアドレスを決めてください。QR には、そのアドレスが入ります。</p></section>`;
 
 /** 作り直す前に、前の QR が使えなくなることを確かめる */
 export const renewContent = (v: { action: string; back: string }): Html => html`

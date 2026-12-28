@@ -16,6 +16,7 @@ import { importEventStore } from "../src/infra/db/import-events.ts";
 import { importUseStore } from "../src/infra/db/import-uses.ts";
 import { memberStore } from "../src/infra/db/members.ts";
 import { ownBookingStore } from "../src/infra/db/own-bookings.ts";
+import { setupStore } from "../src/infra/db/setup.ts";
 import { shareStore } from "../src/infra/db/shares.ts";
 import { statsStore } from "../src/infra/db/stats.ts";
 import { statsDetailStore } from "../src/infra/db/stats-details.ts";
@@ -146,6 +147,7 @@ export function facilityDb() {
     importEvents: importEventStore(binding),
     importUses: importUseStore(binding),
     members: memberStore(binding),
+    setup: setupStore(binding),
     shares: shareStore(binding),
     stats: statsStore(binding),
     statsDetails: statsDetailStore(binding),
