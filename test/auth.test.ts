@@ -1085,21 +1085,18 @@ test("確認コードと通知のメールは、応答の後も送り終わる�
     .prepare('INSERT INTO "knownDevice" ("id", "userId", "deviceIdHash", "label", "lastSeenAt") VALUES (?, ?, ?, ?, ?)')
     .run("d1", "u1", "x", "", at(0));
   const arrived: string[] = [];
+  const started = Promise.withResolvers<void>();
   t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    started.resolve();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(typeof init.body === "string");
     arrived.push(z.object({ Subject: z.string() }).parse(JSON.parse(init.body)).Subject);
     return new Response("{}");
   });
-  const handed = Promise.withResolvers<void>();
-  const waitUntil = (task: Promise<unknown>) => {
-    app.context.waitUntil(task);
-    handed.resolve();
-  };
-  const auth = createAuth(app.bindings, { waitUntil }, createLogger("http"));
+  const auth = createAuth(app.bindings, app.context, createLogger("http"));
   // 画面を閉じられて、送り終わるのを待つ人がいなくなっても
   void auth.sendLoginCode(TARO);
-  await handed.promise;
+  await started.promise;
   assert.deepEqual(arrived, []);
   await app.settle();
   const otp = /\d{6}/.exec(arrived[0] ?? "")?.[0] ?? assert.fail("コードが届かない");
