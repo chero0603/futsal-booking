@@ -176,6 +176,8 @@ const LEAVES: {
 const CREATE_USER = /^insert into "user"/i;
 /** 登録を済んだ印にし、離れたかを確かめる文 */
 const FINISH = 'UPDATE "verification" SET "value" = ? WHERE "identifier" = ?';
+/** 入力した内容を途中の情報に残す文か */
+const isSave = (sql: string) => sql.startsWith('UPDATE "verification" SET "value" = ?, "updatedAt" = ?');
 /** 会員 u1 のいるアプリで、新しい人が、メールアドレスを確かめて画像を選び、「登録」を押すところ */
 async function pressing(t: TestContext) {
   const app = startApp(t);
@@ -259,7 +261,8 @@ test("登録の完了の途中の、どの問い合わせの直前に離れて�
       made++;
       // 前の人の画面には、登録が済んだことと、ログインしてもらうことだけを出す
       const { status, heading, links } = screen(result);
-      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", ["/login ログイン画面へ"]], at);
+      const link = "/login?error=signup_registered ログイン画面へ";
+      assert.deepEqual([status, heading, links], [200, "会員登録は完了しました", [link]], at);
       assert.match(result.text, /確かめたメールアドレスで、ログインしてください。/);
       assert.doesNotMatch(result.text, /@example|@line|たろう|山田|other/, at);
       assert.deepEqual(result.headers.getSetCookie(), [], at);
@@ -271,7 +274,7 @@ test("登録の完了の途中の、どの問い合わせの直前に離れて�
   }
 });
 
-test("予約の一覧から LINE で始めた登録の完了の途中で、会員がログインしたら、登録した人に、先にログアウトすることも知らせる。離れたか分からないだけなら、ログインの後に、予約の一覧へ戻れる", async (t) => {
+test("予約の一覧から LINE で始めた登録の完了の途中で、会員がログインしたら、登録した人に、先にログアウトすることも知らせる。会員の予約の一覧は開かず、登録した人がログインすると、予約の一覧へ戻れる", async (t) => {
   t.mock.method(console, "error", () => {});
   for (const isLeft of [true, false]) {
     const app = startApp(t);
@@ -292,12 +295,16 @@ test("予約の一覧から LINE で始めた登録の完了の途中で、会�
     const result = await tab.post("/signup/verify", { otp });
     app.hook.before = () => {};
     assert.match(result.text, /この端末でほかの人がログインしているときは、先に、マイページでログアウトしてください。/);
-    const link = isLeft ? "/login" : "/login?error=signup_registered&next=%2Freservations";
+    const link = "/login?error=signup_registered&next=%2Freservations";
     assert.deepEqual(screen(result).links, [`${link.replace("&", "&amp;")} ログイン画面へ`]);
     const { location } = await tab.get(link);
     assert.equal(location, isLeft ? "/mypage" : null);
-    if (location) assert.match((await tab.get(location)).text, /action="\/logout/, "開いた画面で、ログアウトできる");
-    else assert.equal((await signIn(app, tab, NEW, "?next=%2Freservations")).location, "/reservations");
+    if (location) {
+      assert.match((await tab.get(location)).text, /action="\/logout/, "開いた画面で、ログアウトできる");
+      await tab.post("/logout");
+    }
+    assert.equal((await tab.get(link)).status, 200);
+    assert.equal((await signIn(app, tab, NEW, "?next=%2Freservations")).location, "/reservations");
   }
 });
 
@@ -326,6 +333,28 @@ test("登録の完了の途中で離れた会員の、はじめてのログイ�
       assert.equal(told(), expected, `離れた: ${isLeft}`);
     }
   }
+});
+
+test("登録の完了の途中に、同じブラウザの別のタブで、できたばかりの本人がログインしたら、次にほかの端末でログインされたことを知らせる", async (t) => {
+  const app = startApp(t);
+  addMember(app);
+  const tab = app.browser();
+  // 前にログインしたことがあるので、端末の Cookie を持っている
+  await signIn(app, tab);
+  await tab.post("/logout");
+  await signIn(app, tab, NEW);
+  app.hook.before = async (_, batch = []) => {
+    if (!batch.some((text) => text.includes('DELETE FROM "knownDevice"'))) return;
+    app.hook.before = () => {};
+    await signIn(app, tab, NEW);
+  };
+  await tab.post("/signup", { username: "はなこ" });
+  app.hook.before = () => {};
+  await app.settle();
+  assert.equal((await tab.get("/mypage")).status, 200, "別のタブのログインは続く");
+  await signIn(app, app.browser(), NEW);
+  await app.settle();
+  assert.equal(app.mails().filter(({ to, subject }) => to === NEW && subject.includes("新しい端末")).length, 1);
 });
 
 test("登録の完了の途中で会員がログインした後に、できた会員のログイン状態を作れなくても、その会員の画面へは移さない", async (t) => {
@@ -402,9 +431,9 @@ test("画像を送っている途中に「登録をやめる」を押しても�
     const tab = app.browser();
     await signIn(app, tab, NEW);
     let other: string | null = null;
-    app.hook.before = async (sql) => {
+    app.hook.before = async (_, batch = []) => {
       // 画像を置いた後、途中の情報に書く前
-      if (!sql.startsWith('UPDATE "verification" SET "value"')) return;
+      if (!batch.some(isSave)) return;
       app.hook.before = () => {};
       const send = isCancel ? tab.post("/signup/cancel") : tab.post("/signup", { username: "はなこ" });
       other = (await send).location;
@@ -426,13 +455,13 @@ test("画像を外す送信が、登録の完了と重なっても、先に受�
   const iconVersion = /name="iconVersion" value="([a-f0-9]{64})"/.exec(form.text)?.[1] ?? assert.fail("画像が無い");
   const [received, removed] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   const done: ReturnType<Tab["post"]>[] = [];
-  app.hook.before = async (sql) => {
+  app.hook.before = async (sql, batch = []) => {
     // 登録の完了は、途中の情報を受け取った後、会員を作る前で、画像を外す送信が終わるのを待つ
     if (/^insert into "user"/i.test(sql)) {
       received.resolve();
       return removed.promise;
     }
-    if (done.length || !sql.startsWith('UPDATE "verification" SET "value"')) return;
+    if (done.length || !batch.some(isSave)) return;
     done.push(tab.post("/signup", { username: "はなこ", iconVersion }));
     await received.promise;
   };

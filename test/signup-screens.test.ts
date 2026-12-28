@@ -385,13 +385,16 @@ test("会員を作るところで、同じメールアドレスかアカウン�
   ] as const) {
     t.mock.timers.reset();
     const { app, tab } = await signingUp(t, { ...LINE, email: NEW });
-    app.hook.before = (sql) => {
+    let isTaken = false;
+    app.hook.before = (_, batch = []) => {
       // 入力を確かめて、会員を作り始める前
-      if (!sql.startsWith('UPDATE "verification" SET "value"')) return;
+      if (!batch.some((sql) => sql.startsWith('UPDATE "verification" SET "value"'))) return;
+      isTaken = true;
       app.hook.before = () => {};
       take(app);
     };
     assert.equal((await tab.post("/signup", FORM)).location, location);
+    assert.equal(isTaken, true);
     assert.equal(draft(app), null);
     assert.equal(rows(app, "user", "id").length, 1);
   }

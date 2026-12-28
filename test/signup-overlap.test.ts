@@ -124,10 +124,11 @@ test("会員ができた後の、どの問い合わせが失敗しても、選�
   assert.ok(failed > 3, String(failed));
 });
 
-test("予約の一覧から始めた登録の途中で、別の会員がログインしても、登録した人の行き先（next）として、その会員の予約の一覧は開かない", async (t) => {
+test("予約の一覧から始めた登録の途中で、別の会員がログインしても、その会員の予約の一覧は開かない。ログアウトして、登録した人がログインすると、予約の一覧へ進める", async (t) => {
   t.mock.method(console, "error", () => {});
   const FINISH = 'UPDATE "verification" SET "value" = ? WHERE "identifier" = ?';
-  for (const isTaken of [false, true]) {
+  for (const how of ["離れたと分かる", "離れたかを確かめる文が失敗する", "同じアドレスの会員が先にできた"]) {
+    const isTaken = how === "同じアドレスの会員が先にできた";
     const app = startApp(t);
     addMember(app);
     const tab = app.browser();
@@ -142,7 +143,7 @@ test("予約の一覧から始めた登録の途中で、別の会員がログ�
       app.hook.before = () => {};
       await signIn(app, tab);
       if (isTaken) registerElsewhere(app);
-      // 離れたかを確かめる文が失敗する
+      if (how !== "離れたかを確かめる文が失敗する") return;
       app.hook.before = (_, batch = []) => {
         if (batch.includes(FINISH)) throw new Error("D1 の失敗");
       };
@@ -151,10 +152,12 @@ test("予約の一覧から始めた登録の途中で、別の会員がログ�
     app.hook.before = () => {};
     const link = "/login?error=signup_registered&next=%2Freservations";
     if (isTaken) assert.equal(result.location, link);
-    else assert.deepEqual(screen(result).links, [`${link.replace("&", "&amp;")} ログイン画面へ`]);
-    assert.equal((await tab.get(link)).location, "/mypage", "ログアウトできる画面");
+    else assert.deepEqual(screen(result).links, [`${link.replace("&", "&amp;")} ログイン画面へ`], how);
+    assert.equal((await tab.get(link)).location, "/mypage", `${how}: ログアウトできる画面`);
     await tab.post("/logout");
-    assert.equal((await signIn(app, tab, NEW, "?next=%2Freservations")).location, "/reservations");
+    // 同じリンクから開いたログイン画面のフォームで、登録した人がログインする
+    const action = /action="\/login\/email(\?[^"]*)"/.exec((await tab.get(link)).text)?.[1] ?? assert.fail(how);
+    assert.equal((await signIn(app, tab, NEW, action.replaceAll("&amp;", "&"))).location, "/reservations", how);
   }
 });
 

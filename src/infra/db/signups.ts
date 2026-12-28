@@ -88,6 +88,36 @@ async function start(db: D1Database, data: SignUpData, previous: string | undefi
   return { token, draftIcon: draftIconOf(takenValue(dropped)) };
 }
 
+/**
+ * 登録を完了する前に受け取り、markExpiresAt まで残る印にする。受け取れるのは 1 回だけで、その後の cancel は効かない。期限が過ぎていれば
+ * 受け取れない（文が届くまでに過ぎた分も断るよう、D1 の時計で比べる）。
+ * choose は、いまの中身（画面が読んだ後に、別のタブで直されていることがある）から、登録に使う内容を選ぶ。選べなければ（null）、受け取らずに
+ * unready を返す。受け取ってから戻すと、その間に届いた次の送信を、処理が進んでいるものとして断ってしまう
+ */
+async function claim<T extends SignUpData>(
+  db: D1Database,
+  tokenHash: string,
+  markExpiresAt: Date,
+  choose: (data: SignUpData) => T | null,
+): Promise<{ taken: "done"; data: T } | { taken: "busy" | "gone" | "unready"; data: null }> {
+  const isOpen = `"identifier" = ? AND "expiresAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
+  const [open, busy] = await db.batch([
+    db.prepare(`SELECT "value" FROM "verification" WHERE ${isOpen}`).bind(signUpKey(tokenHash)),
+    isClaimed(db, tokenHash),
+  ]);
+  const value = takenValue(open);
+  const current = value === null ? null : parseData(value);
+  if (value === null || !current) return { taken: busy?.results.length ? "busy" : "gone", data: null };
+  const data = choose(current);
+  if (!data) return { taken: "unready", data: null };
+  const { meta } = await db
+    .prepare(`UPDATE "verification" SET "identifier" = ?, "value" = ?, "expiresAt" = ? WHERE ${isOpen} AND "value" = ?`)
+    .bind(claimed(tokenHash), PROCESSING, markExpiresAt.toISOString(), signUpKey(tokenHash), value)
+    .run();
+  // 選んだ後に、直されたか、受け取られたか、消えたか、期限が過ぎたら、読み直す
+  return meta.changes > 0 ? { taken: "done", data } : claim(db, tokenHash, markExpiresAt, choose);
+}
+
 export const signUpStore = (db: D1Database) => ({
   start: (data: SignUpData, previous?: string, now = new Date()) => start(db, data, previous, now),
 
@@ -112,33 +142,24 @@ export const signUpStore = (db: D1Database) => ({
     );
   },
 
-  /** 登録の途中の情報を書き換える（期限はそのまま）。取り消されたか、登録を完了する処理が受け取っていて、もう無ければ false */
+  /**
+   * 登録の途中の情報を書き換え（期限はそのまま）、直前の中身が指していた一時画像（draftIcon。無ければ null）を返す。取り消されたか、登録を完了
+   * する処理が受け取っていて、もう無ければ null
+   */
   save: async (tokenHash: string, data: SignUpData, now: Date) => {
-    const { meta } = await db
-      .prepare('UPDATE "verification" SET "value" = ?, "updatedAt" = ? WHERE "identifier" = ?')
-      .bind(JSON.stringify(data), now.toISOString(), signUpKey(tokenHash))
-      .run();
-    return meta.changes > 0;
+    const key = signUpKey(tokenHash);
+    const [before] = await db.batch([
+      db.prepare('SELECT "value" FROM "verification" WHERE "identifier" = ?').bind(key),
+      db
+        .prepare('UPDATE "verification" SET "value" = ?, "updatedAt" = ? WHERE "identifier" = ?')
+        .bind(JSON.stringify(data), now.toISOString(), key),
+    ]);
+    const value = takenValue(before);
+    return value === null ? null : { draftIcon: draftIconOf(value) };
   },
 
-  /**
-   * 登録を完了する前に受け取り、markExpiresAt まで残る印にする。受け取れるのは 1 回だけで、その後の cancel は効かない。
-   * 期限が過ぎていれば受け取れない（文が届くまでに過ぎた分も断るよう、D1 の時計で比べる）。data は、受け取った時点の中身（画面が読んだ後に、
-   * 別のタブで直されていることがある。UPDATE の RETURNING は、書き換えた後の値しか返さないので、先に読む）
-   */
-  claim: async (tokenHash: string, markExpiresAt: Date) => {
-    const claim = db
-      .prepare(
-        `UPDATE "verification" SET "identifier" = ?, "value" = ?, "expiresAt" = ?
-          WHERE "identifier" = ? AND "expiresAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') RETURNING "value"`,
-      )
-      .bind(claimed(tokenHash), PROCESSING, markExpiresAt.toISOString(), signUpKey(tokenHash));
-    const read = db.prepare('SELECT "value" FROM "verification" WHERE "identifier" = ?').bind(signUpKey(tokenHash));
-    const [before, claimedRow, busy] = await db.batch([read, claim, isClaimed(db, tokenHash)]);
-    const taken: Taken = claimedRow?.results.length ? "done" : busy?.results.length ? "busy" : "gone";
-    const value = takenValue(before);
-    return { taken, data: taken === "done" && value !== null ? parseData(value) : null };
-  },
+  claim: <T extends SignUpData>(tokenHash: string, markExpiresAt: Date, choose: (data: SignUpData) => T | null) =>
+    claim(db, tokenHash, markExpiresAt, choose),
 
   /**
    * 受け取った途中の情報を、入力し直せるよう data にして戻す。expiresAt は、受け取る前の期限。その間に端末が離れていれば（leaveMark）、
@@ -166,11 +187,14 @@ export const signUpStore = (db: D1Database) => ({
     const left = 'SELECT 1 FROM "verification" WHERE "identifier" = ? AND "value" = ?';
     const [found] = await db.batch([
       db.prepare(left).bind(mark, LEFT),
-      // 登録で作った端末の記録は、知らせていない（notifiedAt が無い）。その間に、ほかの端末でログインした分は残す
+      // 登録で作った端末の記録。その間に、本人が別のタブかほかの端末でログインしていれば、残す（同じ端末なら、同じ記録を使っている。消すと、次に
+      // 新しい端末でログインされたときに、最初の端末と取り違えて知らせない）。ほかの端末でログインして知らせた分（notifiedAt）も残す
       db
         .prepare(
-          `DELETE FROM "knownDevice" WHERE "userId" = (SELECT "userId" FROM "session" WHERE "token" = ?)
-            AND "notifiedAt" IS NULL AND EXISTS (${left})`,
+          `DELETE FROM "knownDevice" WHERE "userId" = (SELECT "userId" FROM "session" WHERE "token" = ?1)
+            AND "notifiedAt" IS NULL
+            AND NOT EXISTS (SELECT 1 FROM "session" WHERE "userId" = "knownDevice"."userId" AND "token" <> ?1)
+            AND EXISTS (SELECT 1 FROM "verification" WHERE "identifier" = ?2 AND "value" = ?3)`,
         )
         .bind(session, mark, LEFT),
       db.prepare(`DELETE FROM "session" WHERE "token" = ? AND EXISTS (${left})`).bind(session, mark, LEFT),

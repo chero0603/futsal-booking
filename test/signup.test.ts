@@ -8,7 +8,8 @@ import {
   SIGNUP_METHOD,
   SIGNUP_REQUIRED,
   isReusable,
-  receivedSignUp,
+  readySignUp,
+  type SignUpData,
   signUpCookieName,
   signUpDataSchema,
   signUpExpiresAt,
@@ -56,28 +57,26 @@ test("入力を直して送り直したとき、その登録の画面で 3 回�
   assert.equal(isReusable({ sentAt: T0, wrong: 4 }, T0), false);
 });
 
-test("会員を作る前に受け取った内容: 別のタブで直し終わっていれば、直した後の内容で登録し、直している途中か、アドレスが変わっていれば、入力の画面へ戻す（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）", () => {
+test("会員を作る前に読み直した内容: 別のタブで直し終わっていれば、直した後の内容で登録し、直している途中か、アドレスが変わっていれば、登録しない（docs/rules.md「会員は、必須の情報がそろって確かめられた時点で作る」）", () => {
   const EMAIL = "hanako@example.jp";
   const [OLD, NEW] = ["a".repeat(43), "b".repeat(43)];
   const entered = { email: EMAIL, sentAt: T0, notified: false };
   const sent = { username: "はなこ", draftIcon: OLD, entered };
-  const of = (taken: Parameters<typeof receivedSignUp>[1]) => receivedSignUp(sent, taken, EMAIL);
+  const of = (current: SignUpData) => readySignUp(sent, current, EMAIL);
 
-  assert.deepEqual(of(sent), { data: { ...sent, editing: undefined }, username: "はなこ" }, "直していない");
-  const mine = { ...sent, editing: true };
-  assert.deepEqual(of(mine), { data: { ...sent, editing: undefined }, username: "はなこ" }, "この送信で直した分");
+  assert.deepEqual(of(sent), { ...sent, editing: undefined }, "直していない");
+  assert.deepEqual(of({ ...sent, editing: true }), { ...sent, editing: undefined }, "この送信で直した分");
   for (const change of [{ username: "はなこ2" }, { draftIcon: NEW }]) {
     const changed = { ...sent, ...change };
-    assert.deepEqual(of(changed), { data: changed, username: changed.username }, "直し終わった");
-    const editing = { ...changed, editing: true };
-    assert.deepEqual(of(editing), { data: editing, username: null }, "直している途中");
+    assert.deepEqual(of(changed), { ...changed, editing: undefined }, "直し終わった");
+    assert.equal(of({ ...changed, editing: true }), null, "直している途中");
   }
-  const other = { ...sent, entered: { ...entered, email: "jiro@example.jp" } };
-  assert.equal(of(other).username, null, "確かめていないアドレス");
-  assert.equal(of({ username: "はなこ", draftIcon: OLD }).username, null, "アドレスが無い");
-  assert.equal(of({ entered }).username, null, "ユーザーネームが無い");
-  assert.equal(of({ username: "はなこ", email: EMAIL }).username, "はなこ", "メールのコードで始めたとき");
-  assert.equal(of({ ...sent, email: "jiro@example.jp" }).username, null, "確かめ終えたアドレスを先に見る");
+  assert.equal(of({ ...sent, entered: { ...entered, email: "jiro@example.jp" } }), null, "確かめていないアドレス");
+  assert.equal(of({ username: "はなこ", draftIcon: OLD }), null, "アドレスが無い");
+  assert.equal(of({ entered }), null, "ユーザーネームが無い");
+  const byMail = { username: "はなこ", email: EMAIL };
+  assert.deepEqual(of(byMail), { ...byMail, editing: undefined }, "メールのコードで始めたとき");
+  assert.equal(of({ ...sent, email: "jiro@example.jp" }), null, "確かめ終えたアドレスを先に見る");
 });
 
 test("登録の途中を指す Cookie は、HTTPS で公開しているときは __Host- を付ける", () => {
