@@ -1,6 +1,6 @@
 # 登録・認証の守り
 
-会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`、そのうちイベントは `docs/security-events.md`、お客さんは `docs/security-customers.md`、「数字」は `docs/security-stats.md`、施設さがしと予約は `docs/security-booking.md` にあります。
+会員の登録・認証の守りです（索引は `README.md`）。サービス管理者の画面は `docs/security-admin.md`、施設のスタッフの画面は `docs/security-staff.md`（ルートごとの表は `docs/security-staff-routes.md`）、そのうちイベントは `docs/security-events.md`、お客さんは `docs/security-customers.md`、「数字」は `docs/security-stats.md`、施設さがしと予約は `docs/security-booking.md`（ルートごとの表は `docs/security-booking-routes.md`）にあります。
 
 ## 登録・認証の守り
 
@@ -15,7 +15,7 @@
 - HTML と JSON の応答には `Cache-Control: no-store`、すべての応答にセキュリティのヘッダー（CSP・`X-Frame-Options`・`Referrer-Policy` など。`src/http/headers.ts`）を付けます
 - POST は、ほかのサイトからの送信を拒否します（`hono/csrf`。`src/app.ts`）
 - スマホのアプリの中かは、User-Agent の `FutsalApp/<版>` で見分けます（`src/http/in-app.ts`）。どのタブかも、その後ろに付きます。だれでも名乗れるので、お客さんの画面の見た目・ログイン方法（`docs/rules.md`「アプリでのログイン」）・アプリへの知らせ・チーム名を表に出すか・戻る先の画面の出し分けにだけ使い、権限の判断には使いません（`test/app-screens.test.ts`）
-- 診断ログは固定イベントの JSON です。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。1 つの処理で、同じイベントは 1 回だけ記録します。決めた項目だけを選んで書き（`src/infra/log.ts`）、画像のキー（URL が分かる）、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。基盤側の付加情報・自動ログは別に公開前の確認が必要です
+- 診断ログは固定イベントの JSON です。HTTP と cron ごとにサーバーで `operation_id` を作り、非同期処理は親と同じ ID で `phase` を `background` に分けます。1 つの処理で、同じイベントは 1 回だけ記録します。決めた項目だけを選んで書き（`src/infra/log.ts`）、画像のキー（URL が分かる）、URL、宛先、本文、秘密、例外の詳細は記録しません。Better Auth の標準ログは無効です。ローカルのダミー送信 `[mail]` は別です。ログ障害でも処理を続けるので監査証跡には使えません。Cloudflare の呼び出しごとの自動のログとトレースは、`wrangler.jsonc` の `observability` で止めています（`test/wrangler-config.test.ts`）。Cloudflare がアプリのログや例外に付ける情報は、公開の前に `docs/release-check.md` で確かめます
 - 会員本人の操作は、成功したときだけ操作の記録（`auditLog`）に端末名つきで残します（表の「ログ」の「記録」）。メールアドレス・電話番号の変更は画面が、ほかは `src/infra/member-audit.ts` が書きます。書けなくても操作は止めず `audit.write_failed` を出します。例外は 2 つです。退会は、会員を消すのと同じトランザクションで書きます。審査用の記録（下）は、書けなければ、ログインも会員登録も失敗にします。IP・連絡先・お名前・User-Agent は残しません
 - Cookie はすべて `HttpOnly`・`SameSite=Lax`、https では `Secure` です。画面をまたいで覚える値は暗号化し（`src/http/cookies.ts`。利用者にも読めない）、そのほかは乱数です。選んだ場所（`area`。地域の番号か、施設のページの名前）だけは、だれのものか分からないので、そのまま置きます。選んだ場所と現在地（`here`）は、ログアウトでも消さないので、共用の端末では、次の人に、いまの場所や「前にさがした場所」として出ます（現在地は 30 分まで）。会員のセッションと端末は、延長時にも置きます
 - 画面を開いた後に使う人が替わったので、いまの人の画面を見せ直すときは、その画面のパスと、使っている人の印（だれかは読めない）を Cookie の `switched`（暗号化・10 分）に入れて移し、同じ人が開いたときに消して、わけを 1 回だけ出します。途中で失敗してエラーの画面になったら残し、開き直したときに出します（`src/http/opened-by.ts` の `reopen`）。URL に印を付けると、読み込み直しや「戻る」で、もう一度出るためです。お客さん・スタッフ・サービス管理者のどの画面でも同じなので、表の「置く Cookie」には書きません（`test/switched-once.test.ts`）
