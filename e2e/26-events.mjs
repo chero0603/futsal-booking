@@ -1,6 +1,7 @@
 // e2e の項目: スタッフが、イベントを作り（前のイベントからも作れ、毎週くり返すこともできる）、直し、中止する。お客さんの表と一覧、
 // スタッフの「今日」と台帳に、申し込みの数から決まる状態が出る。複製する画面は 26-events-copy.mjs、1 週間分を
-// まとめて複製する所は 26-events-week.mjs、日時とコートを変える所は 26-events-move.mjs、申し込む所は 27-event-entry.mjs。
+// まとめて複製する所は 26-events-week.mjs、毎週のものをまとめて直し、中止する所は 26-events-series.mjs、日時とコートを変える所は
+// 26-events-move.mjs、申し込む所は 27-event-entry.mjs。
 // scripts/e2e.mjs が順に読む。画面の細かい場合分けは test/event-*screens.test.ts、コートの重なりは test/court-use-db.test.ts
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -372,7 +373,7 @@ await step("中止すると、コートが空き、公開ページに「中止�
   await page.goto(`${TOP}/schedule?date=${day}`);
   assert.match(await textOf(page.locator(".canceled")), /^中止したイベント 19:00〜21:00 Aコート ナイト個サル$/);
   await page.goto(`${LIST}/${eventOf("毎週の個サル").id}/cancel`);
-  await press(page, "中止する");
+  await press(page, "この回だけを中止する");
   await page.waitForURL(/done=canceled$/);
   const left = q(`SELECT COUNT(*) AS n FROM "courtUse" WHERE "tenantId" = 'tsubaki' AND "courtId" = 'tsubaki-B'`);
   assert.equal(left[0].n, 11 + 2, "残りの 11 回と、大会・スクール");

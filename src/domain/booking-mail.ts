@@ -6,7 +6,7 @@ import { clock, yen } from "./court-rate.ts";
 import { EVENT_TYPES, type EventType } from "./event.ts";
 import { dateOf, minutesOf } from "./jst.ts";
 import { framed, type Mail } from "./mail.ts";
-import { pushMessage } from "./push.ts";
+import { pushMessage, RESERVATIONS } from "./push.ts";
 import { dayText, type Period, periodText } from "./schedule.ts";
 
 /** 施設の名前と、電話番号（決めていなければ空） */
@@ -29,8 +29,9 @@ const howToCancel = ({ appName }: AppConfig, v: BookingMail) =>
  * 件名と本文。メールにリンクは入れない（framed が本文の終わりに付ける文にも、そう書いている）ので、施設やお客さんが書いた名前などに
  * 入っていても、開けない形にする。URL は除き、「example.jp」や「Mr.」のような点の後ろには空白を入れる（名前は、読めるまま残す）
  */
-const notice = (config: AppConfig, subject: string, text: string): Notice =>
-  framed(config, subject, text.replace(/[!-~]*:\/\/[!-~]*/g, "（リンクは省略）").replace(/\.(?=\p{L})/gu, ". "));
+const unlinked = (text: string) =>
+  text.replace(/[!-~]*:\/\/[!-~]*/g, "（リンクは省略）").replace(/\.(?=\p{L})/gu, ". ");
+const notice = (config: AppConfig, subject: string, text: string): Notice => framed(config, subject, unlinked(text));
 
 /** スマホの通知でも知らせるもの（docs/booking.md「スマホの通知」）。何のお知らせか（title）は、件名にも通知にも、同じ言葉で書く */
 const pushed = (
@@ -146,20 +147,42 @@ export type Notice = Omit<Mail, "to">;
 type EventMail = Facility & { event: string };
 const eventLines = ({ event }: EventMail, period: Period) => `日時：${periodText(period)}\nイベント：${event}\n`;
 
+const CANCELED = "イベントが中止になりました";
 const ENDED = {
   entered: "申し込みは、取り消しになりました。キャンセル料は、かかりません。",
   waiting: "キャンセル待ちは、終わりました。料金も、キャンセル料もかかりません。",
+  /** いくつもの回のうちの、ある回に申し込んでいて、ほかの回で待っている人 */
+  both: "申し込みは、取り消しになりました。キャンセル料は、かかりません。\nキャンセル待ちは、終わりました。",
 };
+/** 中止を知らせる本文。lines は、中止した回 */
+const canceledLines = (v: Facility, lines: string, to: keyof typeof ENDED) =>
+  `${v.facility}が、次のイベントを中止しました。\n\n${lines}\n${ENDED[to]}\n` +
+  `ご不明な点は、${contact(v)}へご連絡ください。`;
 /** 施設がイベントを中止したとき。to は、申し込んでいる人か、待っている人 */
-export const eventCanceledMail = (config: AppConfig, v: EventMail, period: Period, to: keyof typeof ENDED) =>
-  pushed(
-    config,
-    "イベントが中止になりました",
-    `${v.facility}が、次のイベントを中止しました。\n\n${eventLines(v, period)}\n${ENDED[to]}\n` +
-      `ご不明な点は、${contact(v)}へご連絡ください。`,
-    v,
-    period,
-  );
+export const eventCanceledMail = (config: AppConfig, v: EventMail, period: Period, to: "entered" | "waiting") =>
+  pushed(config, CANCELED, canceledLines(v, eventLines(v, period), to), v, period);
+
+/**
+ * いくつもの回をまとめて中止したときのメールと通知で、その人の回を書く所。人によって違うので、送信待ちに入れるときに、weeks の文に置き換える
+ * （src/infra/db/events.ts）
+ */
+export const WEEKS = "{回}";
+/**
+ * 施設が、いくつもの回をまとめて中止したとき。1 人に 1 通で、回が 1 つの人の文は、eventCanceledMail と同じになる。weeks は、回ごとの文で、line は
+ * 本文に、waitLine は、both の人の待っていた回の本文に、head は、いちばん早い回だけ、通知に書く
+ */
+export function eventCanceledMails(config: AppConfig, v: Facility, events: (Period & { name: string })[]) {
+  const noticeTo = (to: keyof typeof ENDED): Notice => ({
+    ...notice(config, CANCELED, canceledLines(v, WEEKS, to)),
+    push: { title: CANCELED, body: WEEKS, path: RESERVATIONS },
+  });
+  const weeks = events.map(({ name, ...period }) => ({
+    line: unlinked(eventLines({ ...v, event: name }, period)),
+    waitLine: unlinked(eventLines({ ...v, event: `${name}（キャンセル待ち）` }, period)),
+    head: pushMessage(CANCELED, { facility: v.facility, name }, period).body,
+  }));
+  return { notices: { entered: noticeTo("entered"), waiting: noticeTo("waiting"), both: noticeTo("both") }, weeks };
+}
 
 /** 空きが出たときのメールで、空いた人数を書く所。送信待ちに入れるときに、そのときの残りに置き換える（src/infra/db/events.ts） */
 export const LEFT = "{残り}";

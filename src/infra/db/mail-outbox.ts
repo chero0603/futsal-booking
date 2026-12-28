@@ -50,26 +50,16 @@ export const enqueueIfChanged = (db: D1Database, mail: Queued, now: Date, remind
     );
 
 /**
- * イベントの、table の行 v があるお客さんの全員（アドレスを聞いている人だけ）に、同じ文を、一斉のメールとして送る文。body は、本文の
- * 値（?）を使う式
+ * 1 回の操作で、何人にも送るメールを、一斉のメールとして入れる文。select は、宛先ごとに "to"・"subject"・"text"・"push"（知らせないなら
+ * null）の 1 行を返す文で、values は、その ?3 から後の値
  */
-export const toEveryone =
-  (table: "eventEntry" | "eventWait", condition: string, body = "?") =>
-  (db: D1Database, tenantId: string, eventId: string, notice: Notice, now: Date) =>
-    db
-      .prepare(
-        `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "bulk", "expiresAt")
-         SELECT lower(hex(randomblob(16))), p."email", ?, ${body}, ?, 0, 'ready', ?, 1, ?
-         FROM "${table}" v JOIN "customer" p ON p."tenantId" = v."tenantId" AND p."id" = v."customerId"
-         WHERE v."tenantId" = ? AND v."eventId" = ? AND p."email" IS NOT NULL AND ${condition}`,
-      )
-      .bind(notice.subject, notice.text, pushJson(notice), now.toISOString(), expiryOf(now), tenantId, eventId);
-/** 申し込みか待ちの行のイベントを、中止しているか */
-export const IS_CANCELED = `EXISTS (SELECT 1 FROM "event" WHERE "event"."id" = "eventId" AND "canceledAt" IS NOT NULL)`;
-/** 中止したイベントに申し込んでいる全員に送る文 */
-export const enqueueToEntered = toEveryone("eventEntry", `v."status" <> 'canceled' AND ${IS_CANCELED}`);
-/** 直前の文が行を変えたときだけ、イベントを待っている全員に送る文。置く所は、enqueueIfChanged と同じ */
-export const enqueueToWaitingIfChanged = toEveryone("eventWait", "changes() > 0");
+export const enqueueBulk = (db: D1Database, select: string, now: Date, values: string[]) =>
+  db
+    .prepare(
+      `INSERT INTO "mailOutbox" ("id", "to", "subject", "text", "push", "attempts", "state", "nextAttemptAt", "bulk", "expiresAt")
+       SELECT lower(hex(randomblob(16))), m."to", m."subject", m."text", m."push", 0, 'ready', ?1, 1, ?2 FROM (${select}) m`,
+    )
+    .bind(now.toISOString(), expiryOf(now), ...values);
 
 export const mailOutboxStore = (db: D1Database) => ({
   enqueue: async (mail: Mail, now: Date, state: "ready" | "prepared" = "ready") => {
