@@ -66,7 +66,7 @@
 | `GET` `/help/delete-account` | なし | 退会の案内（会員の情報は出さない） | なし | なし | なし |
 | `GET` `/api/me` | なし | ログイン中の本人の情報（JSON。ID・登録した日時・ユーザーネーム・メールアドレスと、確認済みか・アイコンの URL・氏名とその読み・電話番号。未設定の項目は `null`）。未ログインは 401 | なし | なし | なし |
 | `GET` `/api/auth/callback/:provider{line\|google}` | LINE・Google からの code・state | 会員なら、始めたときに決めた画面（`/mypage` など）。新しい人は会員を作らず `/login?error=SIGNUP_REQUIRED`、失敗は `?error` を付けて、始めた画面（`/login` など）。LINE の許可の取り消しなら、ログインさせずに、始めた画面（`/unlink/line` か `/account/delete`。取り消せなければ `?line` か `?choose` を付ける） | 新しい端末の通知（会員で、初めての端末のとき）、ログイン方法を足したら会員情報変更通知 | 会員なら記録（ログイン・LINE と Google の追加）。取り消しの失敗は `line.revoke_failed` | セッション・端末（会員）、`signup`（新しい人）、`line_revoked`（許可を取り消した印。10 分。同意して戻ったのに取り消せなければ消す）。Better Auth の state と `line_revoke` を消す |
-| `GET` `POST` `/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答、登録では画面を開いた会員の番号（`x-opened-by`） | Better Auth の応答。登録はログインから 10 分以内の本人だけ。ログインでは、本文は `{"ok":true}` だけで、ログインのトークンも会員の情報も入れない（`src/http/passkey-api.ts`） | ログインは新しい端末の通知、登録は会員情報変更通知 | 記録（ログイン・パスキーの追加） | チャレンジの Cookie、セッション・端末 |
+| `GET` `POST` `/api/auth/passkey/:operation{generate-register-options\|verify-registration\|generate-authenticate-options\|verify-authentication}` | パスキーの応答、登録では画面を開いた会員の番号（`x-opened-by`） | Better Auth の応答。登録はログインから 10 分以内の本人だけで、同時のログイン（`createSession`）を頼むと 403。ログインでは、本文は `{"ok":true}` だけで、ログインのトークンも会員の情報も入れない（`src/http/passkey-api.ts`） | ログインは新しい端末の通知、登録は会員情報変更通知 | 記録（ログイン・パスキーの追加） | チャレンジの Cookie、セッション・端末 |
 
 ### 観点ごとの守りとテスト
 

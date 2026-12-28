@@ -30,6 +30,7 @@ const newTab = () => ({
   uses: 0,
   who: [],
   isLoggingIn: false,
+  sentBy: [],
   owner: [],
   coveredAt: 0,
 });

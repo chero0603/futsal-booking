@@ -2,7 +2,17 @@
 // 使う人は、画面が知らせる印（src/http/opened-by.ts の appMarks）で見分ける
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { appeared, type Change, type Hidden, keepFresh, loaded, sent, type Tab, watchChanges } from "../src/stale.ts";
+import {
+  appeared,
+  type Change,
+  emptied,
+  type Hidden,
+  keepFresh,
+  loaded,
+  sent,
+  type Tab,
+  watchChanges,
+} from "../src/stale.ts";
 
 /** 会員の印は、会員の番号のものと、アドレスのもの */
 const [A, B] = [
@@ -39,6 +49,7 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     uses: 0,
     who: [],
     isLoggingIn: false,
+    sentBy: [],
     owner: [],
     coveredAt: 0,
   };
@@ -57,12 +68,20 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     },
   });
   closers.push(watchChanges(tab, () => void fresh.heard()));
+  /** 画面のスクリプトが動いた */
+  const tell = (who: string[], startedAt: number, isAnswer: boolean) => {
+    appeared(tab, startedAt, false);
+    sending = fresh.told({ startedAt, who, isAnswer }, sending);
+  };
   return {
     tab,
     did,
     hidden: () => hidden,
-    /** who の画面が開いた */
+    /** who の画面が出たが、読み終わらないうちに、ほかの画面へ進んだ */
+    pass: (who: string[]) => tell(who, later(), false),
+    /** who の画面が開いた。読み終わる前に、だれのものかを知らせてくる。「戻る」で、前の画面がそのまま出たとき（iPhone）は、知らせてこない */
     show: async (who: string[] | null, isLoggingIn = OTHER, startedAt = later()) => {
+      if (who && startedAt > tab.startedAt) tell(who, startedAt, false);
       appeared(tab, startedAt, false);
       const before = sending;
       sending = null;
@@ -73,12 +92,14 @@ function openTab(at: { isSeen: boolean; isReachable?: boolean } = { isSeen: fals
     send: (isLeaving = false) => {
       sending = { ...sent(tab, isLeaving), at: later() };
     },
-    /** 入力の誤りの画面が出た。読み終わった知らせが、先に届くことがある（Android） */
-    refuse: (isLoadedFirst: boolean) => {
+    /** 入力の誤りなどの画面が、転送されずに出た（who のもの）。読み終わった知らせが、先に届くことがある（Android） */
+    refuse: (isLoadedFirst: boolean, who: string[]) => {
       if (isLoadedFirst) loaded(tab);
-      appeared(tab, later(), false);
+      tell(who, later(), true);
       if (!isLoadedFirst) loaded(tab);
     },
+    /** 選んでいるタブをもう一度押した。はじめの画面を、戻る履歴ごと新しくする（web.tsx の reopen） */
+    press: () => void emptied(tab),
     look: () => {
       at.isSeen = true;
       return fresh.opened();
@@ -222,7 +243,7 @@ test("打っている間と、入力の誤りを直している間に、ほか�
     for (let i = 0; i < 2; i++) booked.type();
     if (isRefused) {
       booked.send();
-      booked.refuse(false);
+      booked.refuse(false, A);
     }
     await mypage.show(NOBODY, LOGIN);
     await booked.returned();
@@ -269,9 +290,94 @@ test("ログアウト・退会・登録をやめるを送って、本人でな�
   const phone = await using(A);
   phone.booked.type();
   phone.mypage.send(true);
-  phone.mypage.refuse(false);
+  phone.mypage.refuse(false, A);
   await phone.mypage.show(A);
   assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] });
+});
+
+test("退会を断られた画面から、「戻る」で前の画面がそのまま出ても（iPhone）、選んでいるタブをもう一度押しても、本人のままなので、ほかのタブの打ちかけも戻る先も残る。もう一度押して退会したら、捨てる", async () => {
+  for (const isLoadedFirst of [true, false])
+    for (const next of ["戻る", "タブ", "退会"]) {
+      const phone = await using(A);
+      const { mypage, booked } = phone;
+      const { startedAt } = mypage.tab;
+      booked.type();
+      // 退会の画面。読み終わる前に押すこともある
+      if (isLoadedFirst) await mypage.show(A);
+      else mypage.pass(A);
+      mypage.send(true);
+      mypage.refuse(isLoadedFirst, A);
+      if (next === "退会") {
+        mypage.send(true);
+        await mypage.show(NOBODY, LOGIN);
+        assert.deepEqual(both(phone).did, [["restart"], ["discard"]]);
+        continue;
+      }
+      if (next === "タブ") mypage.press();
+      await mypage.show(A, OTHER, next === "戻る" ? startedAt : later());
+      assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] }, next);
+      // 打ちかけのタブに移っても、読み直さない
+      await booked.look();
+      assert.deepEqual([booked.did, booked.tab.isEditing], [[], true], next);
+    }
+});
+
+test("退会などを断った画面が、別の人のものか、だれのものでもなければ、本人でなくなったとして、ほかのタブも捨てる。送る前に求めた画面が後から出ただけなら、断られたことにしない", async () => {
+  for (const [who, isAnswer] of [
+    [B, true],
+    [NOBODY, true],
+    [A, false],
+  ] as const) {
+    const phone = await using(A);
+    const { startedAt } = phone.mypage.tab;
+    phone.booked.type();
+    phone.mypage.send(true);
+    if (isAnswer) phone.mypage.refuse(false, [...who]);
+    else phone.mypage.pass([...who]);
+    await phone.mypage.show(A, OTHER, startedAt);
+    assert.deepEqual(both(phone).did, [["restart"], ["discard"]], `${who.join()} ${isAnswer}`);
+  }
+});
+
+test("画面が読み終わる前にほかの画面へ進み、その間にログインが切れても、読み終わらなかった画面が、だれのものかが分かる。その人が戻るまで「戻る」を使えず、別の人なら捨てる", async () => {
+  // だれも確かめていなかったタブで、A の画面が読み終わらなかった
+  for (const [next, did, hidden] of [
+    [A, [], null],
+    [B, ["restart"], null],
+  ] as const) {
+    const { mypage } = await using(NOBODY);
+    mypage.pass(A);
+    await mypage.show(NOBODY, LOGIN);
+    assert.deepEqual([mypage.did, mypage.hidden()], [[], "back"]);
+    await mypage.show([...next]);
+    assert.deepEqual([mypage.did, mypage.hidden()], [did, hidden], next.join());
+  }
+  // A の画面を開いた後に、B の画面が読み終わらなかった。2 人の画面が残っているので、どちらが戻っても捨てる
+  for (const next of [A, B]) {
+    const { mypage } = await using(A);
+    mypage.pass(B);
+    assert.deepEqual([mypage.did, mypage.hidden()], [[], "back"]);
+    await mypage.show(NOBODY, LOGIN);
+    assert.deepEqual([mypage.did, mypage.hidden()], [[], "back"]);
+    await mypage.show(next);
+    assert.deepEqual(mypage.did, ["restart"], next.join());
+  }
+  // 読み終わらない画面か、送った結果の画面が出たままのタブも、ログインが切れたと分かったら隠し、開いたら捨てる
+  for (const isAnswer of [true, false]) {
+    const { mypage: other, booked: left } = await using(NOBODY);
+    if (isAnswer) left.refuse(false, A);
+    else left.pass(A);
+    await other.show(A);
+    await other.show(NOBODY, LOGIN);
+    assert.deepEqual([left.did, left.hidden()], [[], "page"]);
+    await left.look();
+    assert.deepEqual(left.did, ["discard"]);
+  }
+  // ほかのタブも、いまの人が替わったと分かる
+  const { mypage, booked } = await using(A);
+  mypage.pass(B);
+  await booked.look();
+  assert.deepEqual(booked.did, ["discard"]);
 });
 
 test("送ったときと、入力の誤りの画面からリンクで進んだときに、ログインが切れていても、隠すだけで、捨てない。同じ人がログインし直したら、打ちかけも戻る履歴も残っている", async () => {
@@ -282,7 +388,7 @@ test("送ったときと、入力の誤りの画面からリンクで進んだ�
       await phone.booked.show(A);
       phone.mypage.type();
       phone.mypage.send();
-      if (isRefused) phone.mypage.refuse(isLoadedFirst);
+      if (isRefused) phone.mypage.refuse(isLoadedFirst, A);
       await phone.mypage.show(NOBODY, LOGIN);
       assert.deepEqual(both(phone), { did: [[], []], hidden: ["back", "page"] }, JSON.stringify({ isRefused }));
       await logIn(phone, A);
@@ -295,7 +401,7 @@ test("入力の誤りの画面から、「別のアドレスにする」でロ�
     const phone = await using(GUEST);
     phone.mypage.type();
     phone.mypage.send();
-    phone.mypage.refuse(isLoadedFirst);
+    phone.mypage.refuse(isLoadedFirst, GUEST);
     // 登録なしの確認は続いているので、ログイン画面も、その人の画面
     await phone.mypage.show(GUEST, LOGIN);
     assert.deepEqual(both(phone), { did: [[], []], hidden: [null, null] }, `読み終わりが先 ${isLoadedFirst}`);
