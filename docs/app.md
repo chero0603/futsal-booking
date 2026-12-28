@@ -71,7 +71,7 @@ Google の Firebase と Expo に、人が 1 回だけ設定します。しなく
 2. Firebase の「プロジェクトの設定」の「サービス アカウント」で、秘密鍵（JSON）を作り、リポジトリの外に保存します。`npm run eas -- credentials` で、Android、Google Service Account、「Manage your Google Service Account Key for Push Notifications (FCM V1)」、「Set up a Google Service Account Key for Push Notifications (FCM V1)」の順に選び、「Path to Google Service Account file」に、そのファイルの場所を入れます。登録したら、手元のファイルは消します
 3. 「Android で動かす」の 1 の `build` をもう一度行って、入れ直します
 
-手元のサーバーから送るには、秘密の値のファイル（`docs/setup.md`「秘密の値の置き場所」）に `PUSH_TRANSPORT=expo` と書いて、`npm run dev` を起動し直します。アプリのマイページで受け取る設定にしてから、ブラウザで施設のスタッフとしてログインし、その会員の予約を直すと届きます。見本の値の `console` と、`npm run dev:isolated` では、送らずに、ターミナルに `[push]` の行だけが出ます。
+手元のサーバーから送るには、秘密の値のファイル（`docs/setup.md`「秘密の値の置き場所」）に `PUSH_TRANSPORT=expo` と書いて、`npm run dev` を起動し直します（Expo の画面でアクセストークンを必須にしていれば、`EXPO_ACCESS_TOKEN` も書く。本番と同じトークンは使わない）。アプリのマイページで受け取る設定にしてから、ブラウザで施設のスタッフとしてログインし、その会員の予約を直すと届きます。見本の値の `console` と、`npm run dev:isolated` では、送らずに、ターミナルに `[push]` の行だけが出ます。
 
 iPhone で通知を受け取れるのは、ストア用のアプリ（下の「ストア用のアプリを作る」）だけです。無料の Apple ID では、通知の入ったアプリを入れられないためです。開発用のアプリで通知のボタンを押すと、「このアプリでは、通知を受け取れません」と出ます。
 
@@ -126,7 +126,7 @@ Mac に Xcode（26.4 以上）を入れ、Xcode の設定で Apple ID を足し�
      - テストトラックの管理、テスターリストの編集
      - ストアでの表示の管理
    - 預ける: `npm run eas -- credentials` の「Google Service Account」、「Manage your Google Service Account Key for Play Store Submissions」で、鍵のファイルの場所を入れます。登録したら、手元のファイルは消します
-5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`）。空のままだと、アプリでは受け取る設定にできるのに、通知は届きません
+5. 本番のサーバーの `PUSH_TRANSPORT` を `expo` にして、デプロイします（`docs/production.md`。アプリを公開する前に、同じ文書の「スマホの通知を、このアプリからしか送れないようにする」も行う）。空のままだと、アプリでは受け取る設定にできるのに、通知は届きません
 6. 作って、上げます。iPhone は TestFlight に、Android は内部テストに上がります（お客さんには、まだ出ない）。App Store Connect のアプリは、はじめて上げるときに、日本語を主言語にして自動で作られます
 
    ```bash
@@ -264,7 +264,7 @@ Please use the sample facility "<facility name>". Only people signed in with the
 | 店頭の QR を読むと「受付の QR ではありません」と出る | 手元のサーバーでは、スタッフの画面を開いたアドレスが QR に入る。「受付の QR」を、アプリのつなぎ先と同じアドレスで開く |
 | マイページや予約でエラーになり、サーバーのターミナルに `no such table` か `no such column`・`has no column named` と出る | 手元のデータベースが、前の版で作ったもの。サーバーを止め、リポジトリの直下の `.wrangler/state`（`npm run dev:isolated` なら `.wrangler/isolated`）を消して、起動し直す（手元のデータは消える） |
 | 「通知を受け取れるようにできませんでした」と出る | 通信できないか、Android なら「Android で通知を受け取る」の設定が入っていない。iPhone は、会社や学校の Wi-Fi が通知の通信を止めていることもあるので、携帯の回線でも試す。何度押しても出るなら、アプリを終了し、開き直してから押す（返事の来ない頼みは、アプリを終了するまで使い回される） |
-| 通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った。どちらも出なければ、`PUSH_TRANSPORT` が空でないか、通知の鍵（Android は「Android で通知を受け取る」の 2、iPhone は「ストア用のアプリを作る」の 3）、スマホの設定の、このアプリの通知を確かめる |
+| 通知が届かない | サーバーのターミナルを見る。`[push]` の行が出ていれば、`PUSH_TRANSPORT` が `console` になっている。`notification.push_failed` が出ていれば、Expo につながらないか、Expo が断った（アクセストークンを必須にしていれば、`EXPO_ACCESS_TOKEN` が無いか、誤っているときも）。どちらも出なければ、`PUSH_TRANSPORT` が空でないか、通知の鍵（Android は「Android で通知を受け取る」の 2、iPhone は「ストア用のアプリを作る」の 3）、スマホの設定の、このアプリの通知を確かめる |
 | Android で、アイコンの画像を選ぶときに「カメラ」が出ない | カメラを許可する前は、画像の一覧からだけ選べる（WebView の決まり）。店頭の QR を読む画面（ホームか予約の一覧の「受付」）で、カメラを許可すると出る |
 | Android で、許可したのに現在地が使えない、許可の窓が出ない | 「おおよその位置情報」では使えない（WebView の決まり）。スマホの設定で「正確な位置情報」をオンにする |
 | iPhone の iOS 16 で「このスマホのカレンダー」が開かない | iOS 17 から使える。「Google カレンダー」を選ぶ |

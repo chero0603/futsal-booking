@@ -31,6 +31,8 @@ import { book, enter as add, termsOf } from "./reserve.ts";
 const pushToken = (name: string) => `ExponentPushToken[${name.repeat(22)}]`;
 const [PHONE, TABLET, OTHER] = [pushToken("x"), pushToken("y"), pushToken("z")];
 const EXPO = "https://exp.host/--/api/v2/push/send";
+/** Expo のアクセストークン（ダミーの値） */
+const ACCESS = "dummy-expo-access-token";
 const MAILPIT = "http://localhost:8025/api/v1/send";
 /** Expo に送る通知。ほかの項目が付いていたら落とす */
 const messageSchema = z.strictObject({
@@ -59,10 +61,20 @@ const answer =
       }),
     });
 
-/** 外の送り先の代わり。通知は Expo（sent に入れる）、メールは、送信方法を mailpit にしたときだけ届く（mailed に件名を入れる） */
+/**
+ * 外の送り先の代わり。通知は Expo（sent に入れ、要求に付いた Authorization を keys に入れる）、メールは、送信方法を mailpit にしたときだけ
+ * 届く（mailed に件名を入れる）
+ */
 function outside(t: TestContext) {
-  const o: { sent: Message[]; mailed: string[]; expo: Reply; mailpit: () => Promise<Response> } = {
+  const o: {
+    sent: Message[];
+    keys: (string | null)[];
+    mailed: string[];
+    expo: Reply;
+    mailpit: () => Promise<Response>;
+  } = {
     sent: [],
+    keys: [],
     mailed: [],
     expo: answer(),
     mailpit: async () => new Response(),
@@ -73,8 +85,9 @@ function outside(t: TestContext) {
       o.mailed.push(z.object({ Subject: z.string() }).parse(body).Subject);
       return o.mailpit();
     }
-    const type = new Headers(init.headers).get("content-type");
-    assert.deepEqual([url, init.method, type], [EXPO, "POST", "application/json"]);
+    const headers = new Headers(init.headers);
+    assert.deepEqual([url, init.method, headers.get("content-type")], [EXPO, "POST", "application/json"]);
+    o.keys.push(headers.get("authorization"));
     const messages = z.array(messageSchema).parse(body);
     o.sent.push(...messages);
     return o.expo(messages, init.signal);
@@ -277,11 +290,30 @@ test("予約と申し込みの確認、本人の取り消し、確認コード�
   assert.deepEqual(out.sent, []);
 });
 
-test("通知を送れなくても、メールは届く。通知は、送り直さない。残すのは、送れなかったことだけで、スマホの番号はログに出さない", async (t) => {
+test("Expo のアクセストークンがあれば、画面の操作の後でも、1 分ごとの処理でも、Expo への要求に付ける。無ければ、付けずに送る", async (t) => {
+  const o = await receiving(t);
+  const { app, tab, out } = o;
+  const booked = await book(tab);
+  await move(o, booked, 10);
+  assert.deepEqual([out.keys, out.sent.length], [[null], 2]);
+  app.bindings.secrets.expoAccessToken = ACCESS;
+  await move(o, booked, 11, 2);
+  t.mock.timers.setTime(timeOf("2026-12-24", h(18)).getTime());
+  await everyMinute(app);
+  assert.deepEqual([out.keys, out.sent.length], [[null, `Bearer ${ACCESS}`, `Bearer ${ACCESS}`], 6]);
+});
+
+test("通知を送れなくても、メールは届く。通知は、送り直さない。残すのは、送れなかったことだけで、スマホの番号と Expo のアクセストークンはログに出さない", async (t) => {
+  /** 断るわけに、番号とトークンが入っているとき */
+  const reason = (messages: Message[]) => `${messages[0]?.to} Bearer ${ACCESS}`;
   const failures: Record<string, Reply> = {
+    "トークンの誤りか、付け忘れで断った": async (messages) =>
+      Response.json({ errors: [{ code: "UNAUTHORIZED", message: reason(messages) }] }, { status: 401 }),
+    "トークンの誤りか、付け忘れで断った（JSON でない）": async (messages) =>
+      new Response(reason(messages), { status: 401 }),
     "Expo が断った": async (messages) => Response.json({ errors: [{ message: messages[0]?.to }] }, { status: 400 }),
-    つながらない: async () => {
-      throw new TypeError("Network connection lost.");
+    つながらない: async (messages) => {
+      throw new TypeError(`Network connection lost. ${reason(messages)}`);
     },
     返事が読めない: async () => new Response("<html>"),
     返事の形が違う: async () => Response.json({ data: { status: "ok" } }),
@@ -290,6 +322,7 @@ test("通知を送れなくても、メールは届く。通知は、送り直�
     await t.test(name, async (s) => {
       const o = await receiving(s);
       const { app, tab, out } = o;
+      app.bindings.secrets.expoAccessToken = ACCESS;
       const booked = await book(tab);
       const errors = s.mock.method(console, "error", () => {});
       out.expo = reply;
@@ -297,7 +330,7 @@ test("通知を送れなくても、メールは届く。通知は、送り直�
       assert.equal(subjects(o).at(-1), "予約の内容が変わりました");
       assert.deepEqual([rows(app, "mailOutbox", "id"), out.sent.length], [[], 2]);
       assert.deepEqual(eventsOf(errors), ["notification.push_failed"]);
-      assert.doesNotMatch([...linesOf(errors), ...app.printed].join("\n"), /ExponentPushToken/);
+      assert.doesNotMatch([...linesOf(errors), ...app.printed].join("\n"), /ExponentPushToken|dummy-expo/);
       assert.deepEqual(devices(app), [PHONE, TABLET]);
       out.expo = answer();
       s.mock.timers.tick(60 * MINUTE);
