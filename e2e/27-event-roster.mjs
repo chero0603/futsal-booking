@@ -189,8 +189,8 @@ await step("イベントを中止すると、申し込んでいる全員にメ�
     ["canceled", 0],
   ]);
   const { text } = await member.get("/reservations?view=past");
-  assert.match(text, /エンジョイ個サル（3人）/);
-  assert.match(text, /取り消し済み（キャンセル料 0円）/);
+  assert.match(text, /エンジョイ個サル<span class="unit">（3人）<\/span>/);
+  assert.match(text, /取り消し済み<span class="unit">（キャンセル料 <span class="keep">0円<\/span>）<\/span>/);
 });
 
 await step("名簿の画面は、長い名前でも、どの幅でも横にはみ出さない", async () => {
