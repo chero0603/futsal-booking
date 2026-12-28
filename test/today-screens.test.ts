@@ -29,6 +29,7 @@ import {
   pasted,
   runOf,
   sender,
+  unescape,
 } from "./importing.ts";
 import {
   book,
@@ -665,7 +666,7 @@ const IMPORTS = {
   events: async (tab: Tab) => sender(EVENT_IMPORT)(tab, await confirmedEvents(tab, eventTable({})), "run"),
 };
 
-test("取り込みは、入ったものが 1 つでもあれば「済み」。手で入れた 1 件・1 週間分の複製・1 人も入らなかった回・取り消した回では、「済み」にしない", async (t) => {
+test("取り込みは、入ったものが 1 つでもあれば「済み」。手で入れた 1 件・1 週間分の複製・1 人も入らなかった回・取り消して何も残らなかった回では、「済み」にしない", async (t) => {
   const { app, tab } = await opened(t, "owner");
   app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
   /** 4 つの取り込みの状態 */
@@ -700,6 +701,28 @@ test("取り込みは、入ったものが 1 つでもあれば「済み」。�
   assert.deepEqual(listed[2], ["お客さん 済み", `${IMPORT}/customers`], "続きを取り込める");
   for (const run of runs) await press(tab, run, "この取り込みを取り消す");
   assert.equal(await states(), LEFT, "取り消した");
+});
+
+test("取り込んだ後に直したものは、回を取り消しても残るので、「済み」のまま", async (t) => {
+  const { app, tab } = await opened(t, "owner");
+  app.db.exec(`UPDATE "facility" SET "publishedAt" = NULL`);
+  for (const [i, [kind, table, change]] of (
+    [
+      ["customers", "customer", { name: "取込 直子" }],
+      ["closures", "courtUse", { note: "点検" }],
+      ["bookings", "booking", { memo: "直した" }],
+      ["events", "event", { name: "朝の個サル" }],
+    ] as const
+  ).entries()) {
+    const run = runOf((await IMPORTS[kind](tab)).text);
+    const edit = `${TOP}/${kind}/${String(rows(app, table, "id").flat()[0])}/edit`;
+    const own = Object.entries(filled((await tab.get(edit)).text, edit)).map(([k, v]) => [k, unescape(v)] as const);
+    const saved = await tab.post(edit, { ...Object.fromEntries(own), ...change, do: "save" });
+    assert.match(saved.location ?? "", /done=/, kind);
+    await press(tab, run, "この取り込みを取り消す");
+    assert.match(plain((await tab.get(run)).text), /この回は、取り消しました .*は、残しました。/, kind);
+    assert.equal((await shownAt(tab)).rows[i + 2]?.[0]?.split(" ").at(-1), "済み", kind);
+  }
 });
 
 test("「使わない」にした後で取り込めば、「済み」になる。その回を取り消すと、「使わない」に戻る", async (t) => {

@@ -53,7 +53,7 @@ test("取り込みで入ったものがあるかは、施設ごとに見る。�
   }
 });
 
-test("取り消した回と、1 週間分の複製の回と、取り消した予約と、中止したイベントは、数えない", async () => {
+test("回を取り消しても、残したものがあれば数える。1 週間分の複製の回と、退会して空になった人と、取り消した予約と、中止したイベントは、数えない", async () => {
   const f = open();
   for (const kind of KINDS) {
     f.addRun(`${kind}-t1`, "t1", kind);
@@ -67,8 +67,9 @@ test("取り消した回と、1 週間分の複製の回と、取り消した予
     return found;
   };
   assert.deepEqual(await importedIn(f), KINDS);
-  assert.deepEqual(await without(`UPDATE "importRun" SET "canceledAt" = 'x'`), []);
+  assert.deepEqual(await without(`UPDATE "importRun" SET "canceledAt" = 'x'`), KINDS);
   assert.deepEqual(await without(`UPDATE "importRun" SET "kind" = 'week'`), []);
+  assert.deepEqual(await without(`UPDATE "customer" SET "name" = ''`), ["bookings", "closures", "events"]);
   assert.deepEqual(await without(`UPDATE "booking" SET "status" = 'canceled'`), ["closures", "customers", "events"]);
   assert.deepEqual(await without(`UPDATE "booking" SET "status" = 'noShow'`), KINDS);
   assert.deepEqual(await without(`UPDATE "event" SET "canceledAt" = 'x'`), ["bookings", "closures", "customers"]);
