@@ -86,14 +86,12 @@ export const FIELDS = {
     rule: "username",
     hint: `1〜${MAX_LENGTH}文字。例：みなとフットサルパーク`,
     autocomplete: "organization",
-    maxlength: MAX_LENGTH,
   },
   reason: {
     id: "reason",
     label: "理由",
     rule: "username",
     hint: `1〜${MAX_LENGTH}文字。例：問い合わせ番号 1234、本人確認済み。お名前・連絡先などの個人情報は書かないでください（操作の記録に残ります）。`,
-    maxlength: MAX_LENGTH,
   },
   email: {
     id: "email",
@@ -128,10 +126,10 @@ export const signInOtp = ({ reviewLogin }: Pick<AppConfig, "reviewLogin">): Fiel
 export { CODE_LENGTH, MAX_LENGTH };
 
 /** 予約で聞くこと（台帳・お客さんの画面・ネットの予約の画面で使う）の決まり。確かめるのは forms.ts */
-export const CUSTOMER_NAME = { label: "名前", required: true, maxlength: 60 };
+export const CUSTOMER_NAME = { label: "名前", required: true };
 export const CUSTOMER_PHONE = { label: "電話番号", required: true, type: "tel", inputmode: "tel" } as const;
 export const CUSTOMER_EMAIL = { label: "メールアドレス", inputmode: "email" } as const;
-export const TEAM_NAME = { label: "チーム名", maxlength: 30 };
+export const TEAM_NAME = { label: "チーム名" };
 /** 予約のメモと、休業の理由の長さの上限 */
 export const MAX_MEMO = 200;
 export const MAX_NOTE = 30;

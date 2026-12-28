@@ -51,10 +51,10 @@ ${lineField({
   hint: `${v.prefix} のあとに続く名前です。英小文字・数字・ハイフンで、3〜${MAX_SLUG}文字。例：minato-futsal。あとで変えると、前のアドレスと、印刷した受付の QR では、開けなくなります。`,
   maxlength: MAX_SLUG,
 })}
-${areaField({ ...valueOf(v, "about"), label: "紹介文", maxlength: MAX_ABOUT })}
+${areaField({ ...valueOf(v, "about"), label: "紹介文", hint: `${MAX_ABOUT}文字まで。` })}
 ${cityField(v, v.cities)}
-${lineField({ ...valueOf(v, "address"), label: "住所", required: true, hint: "例：東京都みなと区港町1-2-3", maxlength: MAX_ADDRESS })}
-${lineField({ ...valueOf(v, "access"), label: "最寄り駅からの行き方", hint: "例：港町駅の東口から歩いて6分", maxlength: MAX_ACCESS })}
+${lineField({ ...valueOf(v, "address"), label: "住所", required: true, hint: "例：東京都みなと区港町1-2-3" })}
+${lineField({ ...valueOf(v, "access"), label: "最寄り駅からの行き方", hint: `${MAX_ACCESS}文字まで。例：港町駅の東口から歩いて6分` })}
 ${lineField({
   ...valueOf(v, "point"),
   label: "施設の位置（緯度と経度）",
@@ -183,12 +183,11 @@ ${single.length < 2 ? "" : joinedCourtForm(v, top, single)}`
 };
 
 const courtFields = (v: Filled, [name, note]: [string, string], example: string) => html`
-${lineField({ ...valueOf(v, name), label: "コートの名前", required: true, hint: `${MAX_COURT_NAME}文字まで。${example}`, maxlength: MAX_COURT_NAME })}
+${lineField({ ...valueOf(v, name), label: "コートの名前", required: true, hint: `${MAX_COURT_NAME}文字まで。${example}` })}
 ${lineField({
   ...valueOf(v, note),
   label: "説明",
   hint: `${MAX_COURT_NOTE}文字まで。広さ・床・屋根など。例：38m×18m、人工芝、屋根あり`,
-  maxlength: MAX_COURT_NOTE,
 })}`;
 
 const joinedCourtForm = (v: Filled, top: string, single: CourtRow[]) =>
