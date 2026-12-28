@@ -347,6 +347,7 @@ const UNCHECKED: [reason: string, routes: string[]][] = [
       "import/closures",
       "import/customers",
       "import/runs/:runId",
+      "stats/:kind{courts|events|cancels|away}/:from/:to",
     ]),
   ],
   [

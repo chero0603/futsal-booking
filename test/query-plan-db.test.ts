@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CustomerFilter, narrowedBy } from "../src/domain/customer.ts";
+import { awayDays } from "../src/domain/stats-details.ts";
 import { recordCourtDays } from "../src/infra/db/court-days.ts";
 import { mergedBy, type Twin } from "../src/domain/customer-merge.ts";
 import { booking, facilityDb, h, log, noMail, span, STAFF } from "./booking.ts";
@@ -178,6 +179,58 @@ test("数字は、期間の営業時間・枠・予約・イベントだけを�
   const parts = /^SCAN (\(subquery-\d+\)|CONSTANT ROW|json_each|s|w|g|o|day|opened|lent|part|h)( |$)/;
   const others = (await planOf(read)).filter((step) => step.startsWith("SCAN") && !parts.test(step));
   assert.deepEqual(others, []);
+});
+
+test("数字の内訳も、期間の営業時間・枠・予約・イベントだけを引く。足が遠のいた人は、150 日分だけを引く。施設の全部は読まない", async () => {
+  const { statsDetails, planOf } = await opened();
+  const spans = {
+    now: { first: "2026-01-01", last: "2026-12-31" },
+    before: { first: "2025-01-01", last: "2025-12-31" },
+  };
+  const paging = { page: 1, limit: 50 };
+  /** 施設と、時刻の始まりと終わりで引く */
+  const inSpan = "(tenantId=? AND startAt>? AND startAt<?)";
+  const entries = "v USING INDEX eventEntry_event (tenantId=? AND eventId=?)";
+  const byId = (table: string, name: string) => `${name} USING INDEX sqlite_autoindex_${table}_1 (id=?)`;
+  const [bookings, events] = [`b USING INDEX booking_start ${inSpan}`, `e USING INDEX event_start ${inSpan}`];
+  const ofAway = [`booking USING INDEX booking_start ${inSpan}`, events, entries, byId("customer", "p")];
+  const days = "courtDayRun USING COVERING INDEX sqlite_autoindex_courtDayRun_1";
+  for (const [name, read, searched] of [
+    [
+      "コート別",
+      () => statsDetails.courts("t1", spans),
+      [
+        "d USING INDEX sqlite_autoindex_courtDay_1 (tenantId=? AND date>? AND date<?)",
+        byId("court", "c"),
+        "o USING AUTOMATIC COVERING INDEX (shape=?)",
+        "u USING INDEX courtUse_court (courtId=? AND startAt>? AND startAt<?)",
+        bookings,
+        events,
+        entries,
+        days,
+        days,
+      ],
+    ],
+    [
+      "イベント別",
+      () => statsDetails.events("t1", spans, { of: "x", ...paging }),
+      [events, byId("event", "event"), `${entries} LEFT-JOIN`],
+    ],
+    ["取り消し", () => statsDetails.cancels("t1", spans.now), [bookings, byId("importRun", "i"), events, entries]],
+    ["足が遠のいた人", () => statsDetails.away("t1", awayDays("2026-12-23"), paging), ofAway],
+  ] as const) {
+    const plan = await planOf(read);
+    assert.deepEqual(
+      plan.flatMap((step) => (step.startsWith("SEARCH ") ? [step.slice(7)] : [])),
+      searched,
+      name,
+    );
+    // 端から端まで読むのは、期間・控えの形・途中の結果だけ
+    const parts =
+      /^SCAN (\(subquery-\d+\)|CONSTANT ROW|json_each|s|w|g|o|day|opened|lent|part|h|held|alike|sums|away)( |$)/;
+    const others = plan.filter((step) => step.startsWith("SCAN") && !parts.test(step));
+    assert.deepEqual(others, [], name);
+  }
 });
 
 test("名簿を取り込んだ回を見て、取り消すときは、ほかの回と、ほかの施設の人を読まない", async () => {

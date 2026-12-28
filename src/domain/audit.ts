@@ -95,6 +95,7 @@ export const AUDIT_ACTIONS = {
   "customer.merge": { label: "お客さんを 1 人にまとめる", target: "customer" },
   "customer.add_phone": { label: "施設に電話番号を登録", target: "customer" },
   "customer.export": { label: "お客さんを CSV に書き出す", target: "tenant" },
+  "stats.export": { label: "数字の内訳を CSV に書き出す", target: "tenant" },
   "customer.import": { label: "お客さんの名簿を取り込む", target: "import" },
   "customer.cancel_import": { label: "名簿の取り込みを取り消し", target: "import" },
   "booking.import": { label: "予約を取り込む", target: "import" },

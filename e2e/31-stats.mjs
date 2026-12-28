@@ -1,11 +1,14 @@
-// e2e の項目: スタッフが、「その他」から「数字」を開き、期間を変えて、いちばん空いている時間から、イベントを作る画面へ進む。
-// scripts/e2e.mjs が順に読む。数え方は test/stats.test.ts・test/stats-db.test.ts、画面の細かい場合分けは test/stats-screens.test.ts
+// e2e の項目: スタッフが、「その他」から「数字」を開き、期間を変えて、いちばん空いている時間から、イベントを作る画面へ進む。数字を押して、内訳の
+// 4 つの画面を開き、イベントとお客さんの画面へ進み、CSV に書き出す。scripts/e2e.mjs が順に読む。数え方は test/stats.test.ts・
+// test/stats-details.test.ts・test/stats-db.test.ts、画面の細かい場合分けは test/stats-screens.test.ts
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { spanText } from "../src/domain/stats.ts";
+import { addEntry, addEvent } from "./events.mjs";
 import { addFacility, fits, fullDate, heading, openAs, openCourts, press, textOf, weekdayOf } from "./facility.mjs";
-import { B, db } from "./harness.mjs";
+import { B, db, q } from "./harness.mjs";
 import { step } from "./helpers.mjs";
 
 const OWNER = "sunahama-owner@example.com";
@@ -27,17 +30,20 @@ for (let date = before; date < today; date = addDays(date, 1)) {
   db.prepare('INSERT OR IGNORE INTO "courtDayRun" ("date") VALUES (?)').run(date);
 }
 let booked = 0;
-/** 来て、受付を済ませた予約。その施設ではじめての人 */
-function visit(date, start, end) {
+function addPerson(id, name) {
+  db.prepare(
+    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'sunahama', ?, '', '2026-01-01T00:00:00.000Z')`,
+  ).run(id, name);
+  return id;
+}
+/** 来て、受付を済ませた予約。person を決めなければ、その施設ではじめての人 */
+function visit(date, start, end, person) {
   const id = `sunahama-${++booked}`;
   const [from, to] = [start, end].map((hour) => timeOf(date, hour * 60).toISOString());
   db.prepare(
-    `INSERT INTO "customer" ("id", "tenantId", "name", "phone", "createdAt") VALUES (?, 'sunahama', '来た 人', '', ?)`,
-  ).run(id, from);
-  db.prepare(
     `INSERT INTO "booking" ("id", "tenantId", "courtId", "customerId", "startAt", "endAt", "kind", "price", "fees", "teamName", "showName",
-       "code", "status", "createdAt") VALUES (?1, 'sunahama', 'sunahama-A', ?1, ?2, ?3, 'general', 8000, '[]', '', 0, ?4, 'arrived', ?2)`,
-  ).run(id, from, to, String(70310000 + booked));
+       "code", "status", "createdAt") VALUES (?1, 'sunahama', 'sunahama-A', ?5, ?2, ?3, 'general', 8000, '[]', '', 0, ?4, 'arrived', ?2)`,
+  ).run(id, from, to, String(70310000 + booked), person ?? addPerson(id, "来た 人"));
   db.prepare(
     `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "bookingId") VALUES (?1, 'sunahama', 'sunahama-A', ?2, ?3, ?1)`,
   ).run(id, from, to);
@@ -59,15 +65,15 @@ const { page } = await openAs(browser, OWNER, {
 });
 const card = (on, name) =>
   on.locator(".figures section", { has: on.getByRole("heading", { name, exact: true }) }).locator(".big");
-/** 1 つの幅で、画面も、表のマスも、はみ出さず、押す所が 48px 以上あること */
-async function fitsAt(width) {
+/** 1 つの幅で、画面も、表のマスも、はみ出さず、押す所が 48px 以上あること。hasTable は、表のある画面か */
+async function fitsAt(width, hasTable = true) {
   await page.setViewportSize({ width, height: 844 });
   await fits(page);
-  const cells = page.locator(".heat :is(th,td)");
-  assert.ok((await cells.count()) > 0);
+  const cells = page.locator("main table :is(th,td)");
+  assert.equal((await cells.count()) > 0, hasTable);
   assert.equal(await cells.evaluateAll((all) => all.some((cell) => cell.scrollWidth > cell.clientWidth)), false);
   const heights = await page
-    .locator("main :is(.picks a,.btn,summary)")
+    .locator("main :is(.picks a,.figures>section>a,.ranks a,.btn,summary)")
     .evaluateAll((all) => all.map((element) => element.getBoundingClientRect().height));
   assert.ok(Math.min(...heights) >= 48, `${width}: ${heights}`);
 }
@@ -146,6 +152,134 @@ await step("担当者には、売上の見込みを出さない", async () => {
   assert.equal(await textOf(card(member, "稼働率")), "93%");
   assert.equal(await member.locator(".figures section").count(), 4);
   assert.doesNotMatch(await member.content(), /売上|56,000/);
+  await member.locator(".figures section > a").first().click();
+  await heading(member, "コート別");
+  assert.doesNotMatch(await member.content(), /売上|56,000|CSV/);
+});
+
+// 内訳の見本。先週に、同じ名前のイベントが 2 回と、1 回だけのイベント。前の日と、4 日前に取り消した予約。2 か月より前に 2 回来た人
+const week = `${monday}/${addDays(monday, 6)}`;
+const SERIES = "朝のエンジョイ個サル";
+for (const [i, title, capacity, people] of [
+  [0, SERIES, 10, 5],
+  [1, SERIES, 10, 2],
+  [2, "ミックス大会", 8, 8],
+]) {
+  const times = [18, 20].map((hour) => timeOf(addDays(monday, i), hour * 60));
+  addEntry(
+    addEvent("sunahama", `event-${i}`, times, {
+      courts: ["A"],
+      prices: { general: { visitor: 1000, member: 1000 } },
+      title,
+      capacity,
+    }),
+    people,
+  );
+}
+/** 使う日の days 日前に、by が取り消した予約 */
+function cancel(days, by) {
+  visit(monday, 20 + days, 21 + days);
+  const id = `sunahama-${booked}`;
+  db.prepare(
+    `UPDATE "booking" SET "status" = 'canceled', "price" = 0, "cancelFee" = 0, "canceledAt" = ?, "canceledBy" = ? WHERE "id" = ?`,
+  ).run(timeOf(addDays(monday, -days), 12 * 60).toISOString(), by, id);
+  db.prepare(`DELETE FROM "courtUse" WHERE "bookingId" = ?`).run(id);
+}
+cancel(1, "customer");
+cancel(4, "staff");
+const gone = addPerson("sunahama-gone", "岬 しばらくぶり");
+for (const days of [70, 80]) visit(addDays(today, -days), 10, 12, gone);
+
+/** 内訳の画面の、並びの行 */
+const ranksOf = (section) => page.locator(".ranks").nth(section).getByRole("listitem");
+const detailsOf = async (section) => {
+  await page.waitForLoadState();
+  const rows = await ranksOf(section).allInnerTexts();
+  return rows.map((row) => row.replace(/\s+/g, " ").trim());
+};
+
+await step(
+  "4 つの数字を押すと、関わる内訳が、同じ期間で開く。どれも、幅 320px でも 390px でも、はみ出さない。「数字」に戻れる",
+  async () => {
+    await page.goto(STATS);
+    for (const [name, title, path, hasTable] of [
+      ["稼働率", "コート別", "courts", false],
+      ["イベントの埋まり具合", "イベント別", "events", false],
+      ["はじめての人", "足が遠のいた人", "away", false],
+      ["来なかった割合", "取り消しと来なかった予約", "cancels", true],
+      ["売上の見込み", "コート別", "courts", false],
+    ]) {
+      const value = await textOf(card(page, name));
+      await page
+        .locator(".figures section", { has: page.getByRole("heading", { name, exact: true }) })
+        .locator(":scope > a")
+        .click();
+      await heading(page, title);
+      assert.equal(page.url(), `${STATS}/${path}/${week}${name === "売上の見込み" ? "#sales" : ""}`);
+      if (path !== "away") assert.ok((await page.locator("main .big").allInnerTexts()).includes(value), name);
+      for (const width of [320, 390]) await fitsAt(width, hasTable);
+      await page.getByRole("link", { name: "「数字」に戻る", exact: true }).click();
+      await page.getByText(`${periodOf(monday, addDays(monday, 6))}の数字です。`).waitFor();
+    }
+  },
+);
+
+await step("取り消しを、お客さんと施設に分けて、何日前かの表で見られる", async () => {
+  await page.goto(`${STATS}/cancels/${week}`);
+  for (const [name, row] of [
+    ["お客さんの取り消し", "1 日前 1 0 1"],
+    ["施設の取り消し", "4〜6 日前 1 0 1"],
+  ]) {
+    const table = page.getByRole("table", { name, exact: true });
+    await table.getByRole("row", { name: row, exact: true }).waitFor();
+    await table.getByRole("row", { name: "合計 1 0 1", exact: true }).waitFor();
+  }
+});
+
+await step("埋まり具合の低いイベントから並び、同じ名前は回の一覧を、1 回だけならイベントを開ける", async () => {
+  await page.goto(`${STATS}/events/${week}`);
+  assert.deepEqual(await detailsOf(0), [
+    `${SERIES} 2 回・申し込み 7 / 定員 20 前の期間には、開いていません。 売上の見込み 0円 35%`,
+    "ミックス大会 1 回・申し込み 8 / 定員 8 前の期間には、開いていません。 売上の見込み 0円 100%",
+  ]);
+  await page.getByRole("link", { name: SERIES, exact: true }).click();
+  await heading(page, SERIES);
+  assert.deepEqual(
+    (await detailsOf(0)).map((row) => /\d+%$/.exec(row)?.[0]),
+    ["20%", "50%"],
+  );
+  for (const width of [320, 390]) await fitsAt(width, false);
+  await ranksOf(0).first().getByRole("link").click();
+  await page.waitForURL(`${B}/staff/t/sunahama/events/sunahama-event-1`);
+  await heading(page, SERIES);
+  await page.goBack();
+  await page.getByRole("link", { name: "イベント別に戻る", exact: true }).click();
+  await heading(page, "イベント別");
+  await page.getByRole("link", { name: "ミックス大会", exact: true }).click();
+  await page.waitForURL(`${B}/staff/t/sunahama/events/sunahama-event-2`);
+});
+
+await step("足が遠のいた人の名前を押すと、お客さんの画面が開く。戻って、CSV に書き出せて、記録に残る", async () => {
+  await page.goto(`${STATS}/away/${week}`);
+  const sunday = addDays(monday, 6);
+  await page.getByText(`${periodOf(sunday, sunday)}までの分で数えます。その後に来た人も入ります。`).waitFor();
+  const last = addDays(today, -70);
+  assert.deepEqual(await detailsOf(0), [`岬 しばらくぶり 3 か月に 2 回 最後は ${longDate(last).split("（")[0]}`]);
+  await page.getByRole("link", { name: "岬 しばらくぶり", exact: true }).click();
+  await page.waitForURL(`${B}/staff/t/sunahama/customers/sunahama-gone`);
+  await page.goBack();
+  const [file] = await Promise.all([page.waitForEvent("download"), press(page, "CSV に書き出す")]);
+  assert.equal(file.suggestedFilename(), `suuji-away-${monday}-${sunday}.csv`);
+  assert.equal(
+    await readFile(await file.path(), "utf8"),
+    `\uFEFF"名前","3 か月の来店（回）","最後に来た日"\r\n"岬 しばらくぶり","2","${last}"\r\n`,
+  );
+  assert.deepEqual(
+    q(`SELECT "detail" FROM "auditLog" WHERE "tenantId" = 'sunahama' AND "action" = 'stats.export'`).map(
+      (v) => v.detail,
+    ),
+    [`足が遠のいた人、${[monday, sunday].map((date) => longDate(date).split("（")[0]).join("〜")}、1 人`],
+  );
 });
 
 await browser.close();
