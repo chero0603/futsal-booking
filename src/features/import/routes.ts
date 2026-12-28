@@ -1,6 +1,7 @@
 // 代表者と管理者が、他社から移すお客さんの名簿・先の予約・休業を取り込み、回ごとに取り消す（docs/booking-staff.md「取り込み」）。画面の
 // 流れは pages.ts、表の種類ごとに違うところは customers.ts・bookings.ts・closures.ts、回の文と取り消し方は runs.ts
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { IMPORT_KINDS, type ImportKind } from "../../domain/import.ts";
 import { formatJst } from "../../domain/ua.ts";
@@ -12,7 +13,7 @@ import { messageBody } from "../../http/views/pages.ts";
 import { bookings } from "./bookings.ts";
 import { closures } from "./closures.ts";
 import { customers } from "./customers.ts";
-import { dataPage, page, receive, topOf } from "./pages.ts";
+import { dataPage, MAX_BODY, page, receive, tooLongPage, topOf } from "./pages.ts";
 import { RUN_KINDS, runPath } from "./runs.ts";
 import type { Sheet, SheetOf } from "./sheet.ts";
 import { runBody } from "./views.ts";
@@ -26,12 +27,14 @@ type Run = Awaited<ReturnType<C["var"]["store"]["imports"]["find"]>>;
 /** 表の種類 1 つの、画面と送る先 */
 function serve<Row>(sheet: SheetOf<Row>) {
   const path = `${PATH}/${sheet.path}`;
+  const opened = { fresh: true, next: `/import/${sheet.path}` } as const;
   imports.get(
     path,
-    managed((c, o) => dataPage(c, o, sheet), { fresh: true, next: `/import/${sheet.path}` }),
+    managed((c, o) => dataPage(c, o, sheet), opened),
   );
   imports.post(
     path,
+    bodyLimit({ maxSize: MAX_BODY, onError: managed((c, o) => tooLongPage(c, o, sheet), opened) }),
     managed((c, o) => receive(c, o, sheet)),
   );
 }
