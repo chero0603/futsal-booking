@@ -159,7 +159,8 @@ test("90 日たった担当者は、その施設の画面を使えなくなる�
   const sato = await staffTab(app, SATO);
   assert.equal((await sato.get("/staff")).location, ACCOUNT, "使えない施設は、直接は開かない");
   for (const { method, path } of await tenantRoutes("t1")) {
-    const stopped = await (method === "GET" ? sato.get(path) : sato.post(path));
+    // member は、自分の設定の画面（stats/mail）が、開いた人を確かめるため
+    const stopped = await (method === "GET" ? sato.get(path) : sato.post(path, { member: "s2" }));
     assert.deepEqual([stopped.status, screen(stopped).heading], [403, "この施設の画面は、いま使えません"], path);
   }
   const stopped = await sato.get(TENANT);
