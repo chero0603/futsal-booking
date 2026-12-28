@@ -6,13 +6,14 @@ export type CalendarEvent = { title: string; place: string; note: string; startA
 
 /**
  * opened: 画面が開いた（address は、そのアドレス、url は、開き直すときのアドレス。isLoggingIn と who は、app/src/stale.ts の Shown）。
- * editing: 欄に打っているか（TELL_EDITING）。どちらの startedAt も、その画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた
- * 時刻（2 つの知らせは、どちらが先に届くか分からない）。sent: 予約・取り消し・ログインなどのフォームを送った（isLeaving は、本人でなくなるもの）。
- * share: スマホの共有の画面を開く。calendar: スマホのカレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は
- * pushReply）
+ * who: 画面のスクリプトが動いた（読み終わる前。app/src/stale.ts の told）。editing: 欄に打っているか（TELL_EDITING）。どの startedAt も、その
+ * 画面をサーバーに求めた時刻で、送った後に転送されたら、転送先を求めた時刻（opened と editing は、どちらが先に届くか分からない）。sent: 予約・
+ * 取り消し・ログインなどのフォームを送った（isLeaving は、本人でなくなるもの）。share: スマホの共有の画面を開く。calendar: スマホの
+ * カレンダーに入れる。scan: 店頭の QR を読む。push: 通知を受け取れるようにする（返事は pushReply）
  */
 export type Message =
   | { type: "opened"; address: string; url: string; isLoggingIn: boolean; startedAt: number; who: string[] | null }
+  | { type: "who"; who: string[]; isAnswer: boolean; startedAt: number }
   | { type: "editing"; isEditing: boolean; startedAt: number }
   | { type: "sent"; isLeaving: boolean }
   | { type: "scan" | "push" }
@@ -21,7 +22,10 @@ export type Message =
 
 /** 読む前の値。中身は、まだ分からない */
 type Raw = Partial<
-  Record<"type" | "url" | "isEditing" | "startedAt" | "who" | "isLeaving" | "text" | keyof CalendarEvent, unknown>
+  Record<
+    "type" | "url" | "isEditing" | "startedAt" | "who" | "isAnswer" | "isLeaving" | "text" | keyof CalendarEvent,
+    unknown
+  >
 >;
 
 /** つなぎ先の画面からの、決まった形のものだけを読む。from は、送ってきた画面のアドレス（Android では、オリジンだけ） */
@@ -43,8 +47,13 @@ export function readMessage(data: string, from: string, server: string): Message
         url: addressToReopen(raw.url),
         isLoggingIn: /^\/login(?:\/|$)/.test(new URL(raw.url).pathname),
         startedAt: Number(raw.startedAt) || 0,
-        who: isText(raw.who) ? raw.who.split(" ").filter(Boolean) : null,
+        who: isText(raw.who) ? marksOf(raw.who) : null,
       };
+    case "who": {
+      const { type, who, startedAt } = raw;
+      if (!isText(who) || typeof startedAt !== "number") return null;
+      return { type, who: marksOf(who), isAnswer: raw.isAnswer === true, startedAt };
+    }
     case "editing": {
       const { type, isEditing, startedAt } = raw;
       return typeof isEditing === "boolean" && typeof startedAt === "number" ? { type, isEditing, startedAt } : null;
@@ -169,6 +178,9 @@ export const pushReply = (token: string) => `{
   if (isOpening) addEventListener("pageshow", () => setTimeout(send), { once: true });
   else send();
 } true;`;
+
+/** 使っている人の印。空白で区切ってある */
+const marksOf = (who: string) => who.split(" ").filter(Boolean);
 
 const isText = (value: unknown) => typeof value === "string";
 

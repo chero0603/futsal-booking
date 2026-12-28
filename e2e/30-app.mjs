@@ -205,25 +205,6 @@ await step(
   },
 );
 
-await step("開いた画面と、フォームを送ったことを、アプリに知らせる。送った後の画面は、知らせない", async () => {
-  const page = await open();
-  await page.goto(`${B}/login`);
-  await arrive(page, "/login", "ログイン・会員登録");
-  told.length = 0;
-  await page.fill("#email", "takibi");
-  await page.locator("#email").blur();
-  await press(page, "コードを送る");
-  await page.locator("[data-error-summary]").waitFor();
-  await page.getByRole("link", { name: "メールアドレスが使えなくなった方" }).tap();
-  await arrive(page, "/help/recovery", "メールアドレスが使えなくなった方");
-  const startedAt = await page.evaluate(() => performance.timing.requestStart);
-  assert.deepEqual(told, [
-    { type: "sent", isLeaving: false },
-    // だれも本人を確かめていないので、使っている人の印は空
-    { type: "opened", url: `${B}/help/recovery`, startedAt, who: "" },
-  ]);
-});
-
 /** 欄に打っているかの、いちばん新しい知らせ。届くのを待つ */
 async function isEditing() {
   await sleep(500);
@@ -419,7 +400,15 @@ await step(
     await arrive(member, "/mypage/public-profile", "マイページ");
     await member.locator("[data-error-summary]").waitFor();
     await sleep(500); // 知らせが届くのを待つ
-    assert.deepEqual(told, [{ type: "sent", isLeaving: false }], "断られた画面は、開いたとは知らせない");
+    const types = told.map(({ type, isAnswer }) => [type, isAnswer]);
+    assert.deepEqual(
+      types,
+      [
+        ["sent", undefined],
+        ["who", true],
+      ],
+      "断られた画面は、開いたとは知らせない",
+    );
     told.length = 0;
     await press(member, "ログアウト");
     await arrive(member, "/login", "ログイン・会員登録");

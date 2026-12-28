@@ -7,8 +7,11 @@ import {
   SIGNUP_EMAIL_TAKEN,
   SIGNUP_METHOD,
   SIGNUP_REQUIRED,
+  editSignUp,
+  enterSignUp,
   isReusable,
   readySignUp,
+  resendSignUp,
   type SignUpData,
   signUpCookieName,
   signUpDataSchema,
@@ -77,6 +80,47 @@ test("会員を作る前に読み直した内容: 別のタブで直し終わっ
   const byMail = { username: "はなこ", email: EMAIL };
   assert.deepEqual(of(byMail), { ...byMail, editing: undefined }, "メールのコードで始めたとき");
   assert.equal(of({ ...sent, email: "jiro@example.jp" }), null, "確かめ終えたアドレスを先に見る");
+});
+
+const [ICON, OTHER_ICON] = ["a".repeat(43), "b".repeat(43)];
+
+test("入力の画面から直したとき: いまの中身に、直した所だけを重ねる。画像を選んだか外したら、LINE・Google の画像という印を外す。見ていない画像に替わっていれば、重ねない", () => {
+  const seen: SignUpData = { username: "はなこ", draftIcon: ICON, socialIcon: true };
+  const [revision, editing] = ["1", true];
+  const edited = (current: SignUpData, username: string | null, icon: { key: string | undefined } | null) =>
+    editSignUp(seen, current, { revision, username, icon });
+  /** 読んだ後に、別のタブで直された中身 */
+  const renamed = { ...seen, username: "はなこ2" };
+  const changed = { ...seen, draftIcon: OTHER_ICON };
+
+  assert.deepEqual(edited(seen, "はなえ", null), { ...seen, username: "はなえ", editing, revision });
+  assert.deepEqual(edited(renamed, null, null), { ...renamed, editing, revision }, "変えていない名前は、いまのまま");
+  assert.equal(edited(changed, "はなえ", null), null, "見ていない画像");
+  for (const current of [renamed, changed]) {
+    const { username } = current;
+    const chosen = { username, draftIcon: OTHER_ICON, socialIcon: undefined, editing, revision };
+    assert.deepEqual(edited(current, null, { key: OTHER_ICON }), chosen, "画像を選んだ");
+    assert.deepEqual(edited(current, null, { key: undefined }), { ...chosen, draftIcon: undefined }, "画像を外した");
+  }
+});
+
+test("コードを送り終えたとき: 送っている間に、別のタブで直し始めていれば、送ったことだけを残し、直し終わっていれば、何も変えない", () => {
+  const entered = { email: "hanako@example.jp", sentAt: T0, notified: false };
+  const mine = { username: "はなこ", editing: true, revision: "1" };
+  assert.deepEqual(enterSignUp(mine, "1", entered), { ...mine, editing: undefined, entered });
+  const others = { ...mine, username: "はなこ2", revision: "2" };
+  assert.deepEqual(enterSignUp(others, "1", entered), { ...others, entered }, "直している途中");
+  const done = { ...others, editing: undefined, entered: { ...entered, email: "jiro@example.jp" } };
+  assert.deepEqual(enterSignUp(done, "1", entered), done, "直し終わった");
+});
+
+test("コードを送り直したとき: 送り直したことを、いまの中身に重ねる。送っている間に、別のタブでアドレスを変え終わっていれば、何も変えない", () => {
+  const entered = { email: "hanako@example.jp", sentAt: T0, notified: false };
+  const again = { ...entered, sentAt: T0 + 60_000 };
+  assert.deepEqual(resendSignUp({ username: "はなこ2", entered }, again), { username: "はなこ2", entered: again });
+  const moved = { username: "はなこ", entered: { ...entered, email: "jiro@example.jp" } };
+  assert.deepEqual(resendSignUp(moved, again), moved);
+  assert.deepEqual(resendSignUp({ username: "はなこ" }, again), { username: "はなこ" }, "アドレスが無い");
 });
 
 test("登録の途中を指す Cookie は、HTTPS で公開しているときは __Host- を付ける", () => {
@@ -181,6 +225,8 @@ test("D1 に置いた登録の途中の情報は、すべての項目を読み�
     socialIcon: true,
     entered: { email: "hanako@example.jp", sentAt: T0, notified: false, wrong: 2, reused: true },
     editing: true,
+    revision: "1",
+    next: "/reservations",
   };
   assert.deepEqual(signUpDataSchema.safeParse(data), { success: true, data });
   assert.deepEqual(signUpDataSchema.parse({}), {}, "どの項目も無くてよい");

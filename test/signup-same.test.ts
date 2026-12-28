@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
+import { maskEmail } from "../src/domain/email.ts";
 import { type App, startApp } from "./app.ts";
 import { writtenRows } from "./d1.ts";
 import { addMember, answerAs, CODE_REFUSED, hideMarks, lastCode, MINUTE, rows, signInWith, TARO } from "./flows.ts";
@@ -76,10 +77,12 @@ async function visitor(t: TestContext, app: App, email: string) {
   const resend = () => tab.post("/signup/resend");
   /** 別のタブで、名前を直して送り直す */
   const edit = () => tab.post("/signup", { username: "はなこ2", email });
+  /** 登録の画面で、アドレス to を入れる */
+  const send = (to: string) => tab.post("/signup", { username: "はなこ", email: to });
   /** ログインの画面でアドレスを入れて、進んだ先 */
   let loginCode = "/login/email/code";
   const steps: Record<string, () => ReturnType<typeof tab.get>> = {
-    enter: () => tab.post("/signup", { username: "はなこ", email }),
+    enter: () => send(email),
     open: () => tab.get("/signup/verify"),
     resend,
     miss,
@@ -115,7 +118,7 @@ async function visitor(t: TestContext, app: App, email: string) {
       });
     }
   };
-  return { seen, watch, miss, resend, edit };
+  return { seen, watch, miss, resend, edit, send };
 }
 /** 空白で区切った操作の名前。「miss*4」は、4 つ並べる */
 const listed = (names: string) =>
@@ -217,6 +220,46 @@ for (const [login, name] of [
     assert.ok((await same(t, login, failFrom)).length > 1, "障害が起きても、見え方が変わっていない");
   });
 }
+
+/** 別のタブで直すとき、はじめに入れたアドレス。会員はいない */
+const FIRST = "first@example.jp";
+for (const how of ["enter", "resend"] as const)
+  test(`会員登録: コードを${how === "enter" ? "送っている" : "送り直している"}間の、どこで、別のタブで名前かアドレスを直しても、応答も、その後の画面も、問い合わせの数も、会員のアドレスでも同じ`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: T0 });
+    const views = async (email: string) => {
+      const found: object[] = [];
+      // はじめから email を入れて名前を直すときと、FIRST から email に直すとき
+      for (const before of [email, FIRST])
+        for (let [place, isHit] = [0, true]; isHit; place++) {
+          t.mock.timers.setTime(T0);
+          const app = startApp(t);
+          addMember(app);
+          const { seen, watch, resend, edit, send } = await visitor(t, app, email);
+          if (how === "resend") {
+            await send(before);
+            t.mock.timers.setTime(T0 + 2 * MINUTE);
+          }
+          const answers: Awaited<ReturnType<typeof resend>>[] = [];
+          let count = 0;
+          app.hook.before = async () => {
+            if (count++ === place) answers.push(await edit());
+          };
+          answers.push(await (how === "enter" ? send(before) : resend()));
+          app.hook.before = () => {};
+          isHit = count > place;
+          await watch("open miss*4 resend enter open");
+          const shown = answers.map(({ status, location, text }) => {
+            const hidden = hideMarks(text).replaceAll(email, "＊").replaceAll(maskEmail(email), "＊");
+            return { status, location, text: hidden };
+          });
+          found.push({ place, count, shown, seen });
+        }
+      return found;
+    };
+    const guest = await views(GUEST);
+    assert.ok(guest.length > 16, String(guest.length));
+    assert.deepEqual(await views(TARO), guest);
+  });
 
 /**
  * 登録の画面とログインの画面の、操作の並び。「+31」は 31 秒進める（再送の間隔は、1 回目が 30 秒、2 回目が 60 秒。コードは 300 秒で切れる）。

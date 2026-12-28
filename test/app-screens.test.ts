@@ -65,13 +65,16 @@ const TELL = "/assets/app.js";
 const OPENED = "/assets/opened.js";
 const SITE = "http://localhost:8787";
 /** アプリに渡す、画面を使っている人の印 */
-const whoOf = ({ text }: Res) => /<body data-who="([^"]*)">/.exec(text)?.[1];
+const whoOf = ({ text }: Res) => /<body data-who="([^"]*)"/.exec(text)?.[1];
+/** 画面のスクリプトが動いたときの知らせ。isAnswer は、フォームを送った結果の画面か */
+const whoTold = (page: Res, isAnswer: boolean) => ({ type: "who", who: whoOf(page), isAnswer, startedAt: 1 });
 /** 画面 page が出て、フォーム action を送ったときに、アプリに届くもの（種類と、ログアウトか） */
 async function toldBy(tab: Tab, page: Res, action: string) {
   const told: unknown[] = [];
+  const answer = / data-answer>/.test(page.text) ? { answer: "" } : {};
   const [view, document] = [
     new EventTarget(),
-    Object.assign(new EventTarget(), { body: { dataset: { who: whoOf(page) } } }),
+    Object.assign(new EventTarget(), { body: { dataset: { who: whoOf(page), ...answer } } }),
   ];
   const context = createContext({
     ReactNativeWebView: { postMessage: (data: string) => told.push(JSON.parse(data)) },
@@ -253,15 +256,17 @@ test("入力を断られた画面からのログアウトと「この端末で�
     const page = await tab.post(path, sent);
     const [, action = ""] = /<form method="post" action="(\/logout[^"]*)">/.exec(page.text) ?? [];
     assert.deepEqual([page.status, action !== ""], [400, true], path);
-    assert.deepEqual(await toldBy(tab, page, action), [{ type: "sent", isLeaving: true }], path);
+    assert.ok(whoOf(page), path);
+    assert.deepEqual(await toldBy(tab, page, action), [whoTold(page, true), { type: "sent", isLeaving: true }], path);
     // 直して送り直すのは、本人でなくなるものではない
-    assert.deepEqual(await toldBy(tab, page, path), [{ type: "sent", isLeaving: false }], path);
+    assert.deepEqual((await toldBy(tab, page, path)).at(-1), { type: "sent", isLeaving: false }, path);
     tab.headers.set("user-agent", SAFARI);
     assert.deepEqual(await toldBy(tab, await tab.post(path, sent), action), [], `ブラウザの ${path}`);
     inApp(tab);
   }
   const mypage = await member.get("/mypage");
   assert.deepEqual(await toldBy(member, mypage, "/logout"), [
+    whoTold(mypage, false),
     { type: "opened", url: `${SITE}/shown`, startedAt: 1, who: whoOf(mypage) },
     { type: "sent", isLeaving: true },
   ]);
@@ -274,6 +279,10 @@ test("入力を断られた画面からのログアウトと「この端末で�
     assert.ok(page.text.includes(`action="${action}"`), path);
     assert.deepEqual((await toldBy(tab, page, action)).at(-1), { type: "sent", isLeaving: true }, action);
   }
+  // 退会の画面を開いた後に、キャンセル料か予約が変わっていて断られたら、本人のままだと伝わる
+  const refused = await member.post("/account/delete", { member: "u1", terms: "前に見せた料金" });
+  assert.deepEqual([refused.status, whoOf(refused)], [400, whoOf(mypage)]);
+  assert.deepEqual((await toldBy(member, refused, "/account/delete"))[0], whoTold(mypage, true));
 });
 
 test("アプリに渡す、使っている人の印は、同じ人なら、前のはじめの印がある。別の人なら無い。ログインか、登録なしの確認が切れると、ログイン画面でも、だれでも開ける画面でも、空になる", async (t) => {

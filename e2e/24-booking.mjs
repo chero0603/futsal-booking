@@ -106,6 +106,11 @@ await step("会員でない人は、メールアドレスと確認コードだ�
   await phone.waitForURL(B + book);
   await heading(phone, "確かめて、確定する");
   await back();
+  // 履歴の一覧から、コードを入れる画面を飛ばして進んでも、「戻る」は 1 回
+  await phone.evaluate(() => setTimeout(() => history.go(2), 0));
+  await phone.waitForURL(B + book);
+  await heading(phone, "確かめて、確定する");
+  await back();
   // コードを入れる画面を、ほかのタブに残していて読み直したときは、選んだ枠へ進む
   await phone.goto(`${B}/login/email/code?${nextOf(book)}`);
   await phone.waitForURL(B + book);

@@ -10,7 +10,7 @@ type Who = readonly string[];
  * 登録なしの人は、アドレスの印で比べる（会員になっても、同じ人）
  */
 const isSame = ([before]: Who, now: Who) => before !== undefined && now.includes(before);
-/** 印の無い画面（デプロイの前から開いていた）の人。だれか分からないので、印のあるどの人とも違うとみなす */
+/** 印の無い画面（デプロイの前から開いていた）の人と、戻る履歴に 2 人の画面があるとき。印のあるどの人とも違うとみなす */
 const UNKNOWN: Who = ["?"];
 /** いま使っている人と、それが分かった画面を、サーバーに求めた時刻 */
 let user: { who: Who; at: number } = { who: [], at: 0 };
@@ -38,6 +38,8 @@ export type Tab = {
   /** 出ている画面の人と、それがログインの途中の画面か */
   who: Who;
   isLoggingIn: boolean;
+  /** 最後に送ったときに、出ていた画面の人 */
+  sentBy: Who;
   /** 出ている画面と戻る履歴に残っている、本人を確かめた人 */
   owner: Who;
   /** 前の人の画面を隠して読み直した時刻。それより後に求めた画面が出たら、隠すのをやめる */
@@ -55,6 +57,7 @@ const EMPTY = {
   going: null,
   who: [],
   isLoggingIn: false,
+  sentBy: [],
   owner: [],
   coveredAt: 0,
 } as const;
@@ -94,7 +97,7 @@ export function resumed(tab: Tab, now: number) {
 
 /** 送った。欄に打ったものは、もう打ちかけではない。返すのは、いまの時刻からの変化 */
 export function sent(tab: Tab, isLeaving: boolean): Change {
-  Object.assign(tab, { isWaiting: true, isEditing: false });
+  Object.assign(tab, { isWaiting: true, isEditing: false, sentBy: tab.who });
   return { at: Date.now(), isLeaving };
 }
 /** 画面が出たときと、打つたびの知らせ（app/src/bridge.ts の TELL_EDITING） */
@@ -247,6 +250,23 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       if (tab.coveredAt && startedAt >= tab.coveredAt) cover("back");
     },
     /**
+     * 画面のスクリプトが動いた。画面が開いた知らせ（arrived）より先に届き、読み終わる前にほかの画面へ進んだときと、フォームを送った結果の画面
+     * （isAnswer）では、これしか届かない。その画面も戻る履歴に残るので、だれのものかを覚える。前の画面と別の人なら、戻る先を隠し、どちらの人が
+     * 戻っても捨てる。使う人が替わったと分かったら、ほかのタブにも、読み終わるのを待たずに見直させる（待つと、その間に読み終わったタブが、
+     * 前の人の画面を残したまま、いまの人のものになる）。退会などを送ったのに、結果の画面が本人のままなら、断られて、何も終わっていない。返すのは、
+     * 送って、まだ済んでいないもの
+     */
+    told: (page: { startedAt: number; who: Who; isAnswer: boolean }, sending: Change | null) => {
+      const { who } = page;
+      if (!who.length) return sending;
+      met(who, page.startedAt);
+      const isMixed = tab.owner.length > 0 && !isSame(tab.owner, who);
+      Object.assign(tab, { who, owner: isMixed ? UNKNOWN : who });
+      if (isMixed && isSeen() && !tab.coveredAt) cover("back");
+      for (const [other, hear] of tabs) if (other !== tab) hear();
+      return page.isAnswer && sending?.isLeaving && isSame(tab.sentBy, who) ? null : sending;
+    },
+    /**
      * 画面が開いた。sending は、その前に送って、まだ済んでいなかったもの。本人でなくなるものを送っても、断られて、本人のままのことがある
      * （退会）。本人のままと分かるのは、送った後に求めた画面だけ。待つ間に見送った読み直しは、もう一度決める
      */
@@ -256,7 +276,7 @@ export function keepFresh(tab: Tab, { isSeen, reload, discard, restart, hide, ..
       // 打っているかの知らせは、これより後に届くことがある（Android）
       if (isNew && tab.startedAt !== startedAt) appeared(tab, startedAt, false);
       const who = shown.who ?? UNKNOWN;
-      const isKept = sending !== null && startedAt >= sending.at && shown.who !== null && isSame(tab.who, who);
+      const isKept = sending !== null && startedAt >= sending.at && shown.who !== null && isSame(tab.sentBy, who);
       const isLeaving = sending !== null && sending.isLeaving && !isKept;
       // 「戻る」で、前に求めた画面がそのまま出たら（iPhone）、いまの人の画面かは、下の refresh で見る
       const isMixed = met(who, startedAt) && who.length > 0 && tab.owner.length > 0 && !isSame(tab.owner, who);

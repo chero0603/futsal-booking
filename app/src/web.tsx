@@ -161,6 +161,7 @@ function Pages({ home, first, sending }: { home: string; first: string; sending:
   };
   const receive = ({ nativeEvent }: WebViewMessageEvent) => {
     const message = readMessage(nativeEvent.data, nativeEvent.url, SERVER);
+    if (message?.type === "who") sending.current = fresh.told(message, sending.current);
     if (message?.type === "opened") opened(message);
     if (message?.type === "editing") fresh.edited(message.startedAt, message.isEditing);
     if (message?.type === "sent") sending.current = sent(tab.current, message.isLeaving);
