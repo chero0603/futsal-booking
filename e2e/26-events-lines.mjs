@@ -1,7 +1,8 @@
 // e2e の項目: 日付・時刻・人数・金額が、行の途中で折れない（幅の狭いスマホと PC）。イベントの一覧と札・イベントのページ・「今日」・台帳・
-// お客さん・予約の一覧・料金の設定を、続けて開く。scripts/e2e.mjs が順に読む。文と折る所の組み立ては src/http/views/whole.ts
+// お客さん・予約の一覧・料金の設定を、続けて開く。scripts/e2e.mjs が順に読む。文と折る所の組み立ては src/http/views/whole.ts。iPhone と同じ系統のブラウザで流すときは、
+// npx playwright install webkit の後に、E2E_BROWSER=webkit node scripts/e2e.mjs 26-events-lines.mjs
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { addDays, dateOf, timeOf } from "../src/domain/jst.ts";
 import { WEEK } from "../src/domain/schedule.ts";
 import { openPage } from "./browser.mjs";
@@ -40,10 +41,10 @@ const pickup = { courts: ["B"], minimum: 8, prices: { general: { visitor: 1500, 
 const BIG = addEvent("kobushi", "cup", at(tomorrow, 19, 21), {
   ...cup,
   title: "はじめての人も入れる大会",
-  capacity: 100,
-  minimum: 10,
+  capacity: 999,
+  minimum: 100,
 });
-const ENTRY = addEntry(BIG, 12, { price: 288000 });
+const ENTRY = addEntry(BIG, 100, { price: 2400000 });
 addEntry(
   addEvent("kobushi", "small", at(addDays(today, 2), 19, 21), { ...cup, title: "大会", capacity: 8, minimum: 1 }),
   1,
@@ -77,6 +78,10 @@ db.prepare(
 ).run(MEMBER, `${year + 1}-12-31`, now);
 // 大会の申し込みは、この会員のものにする
 db.prepare(`UPDATE "eventEntry" SET "customerId" = 'kobushi-customer' WHERE "id" = ?`).run(ENTRY);
+// 祝日の個人参加を、この会員が待っている
+db.prepare(
+  `INSERT INTO "eventWait" ("tenantId", "eventId", "customerId", "counts", "createdAt") VALUES ('kobushi', ?, 'kobushi-customer', '{"general":1}', ?)`,
+).run(HOLIDAY, now);
 /** 会員の、court の予約。取り消したものは、コートをふさがない */
 function book(id, court, times, { status = "booked", price = 16000, cancelFee = null } = {}) {
   const period = times.map((time) => time.toISOString());
@@ -104,13 +109,16 @@ book(1, "A", at(tomorrow, 10, 12), { status: "noShow", cancelFee: 8000 });
 book(2, "B", at(holiday, 13, 15), { price: 124000 });
 book(3, "B", at(addDays(today, -7), 13, 15), { status: "canceled", cancelFee: 8000 });
 book(4, "B", at(addDays(today, -8), 13, 15), { status: "canceled", cancelFee: 124000 });
+// 「これまでの予約」は、日付に年も付く。過ぎた祝日で、いちばん長い文にする
+const past = `${today > `${year}-11-23` ? year : year - 1}-11-23`;
+book(5, "B", at(past, 13, 15), { status: "canceled", cancelFee: 8000 });
 db.prepare(
   `INSERT INTO "courtUse" ("id", "tenantId", "courtId", "startAt", "endAt", "note") VALUES ('kobushi-closure', 'kobushi', 'kobushi-A', ?, ?, '点検')`,
 ).run(...at(holiday, 13, 15).map((time) => time.toISOString()));
 
 // ---------- 画面 ----------
 
-const browser = await chromium.launch();
+const browser = await (process.env.E2E_BROWSER === "webkit" ? webkit : chromium).launch();
 /** area の中の、日付・時刻・人数・金額のうち、2 行に分かれているもの（分かれた所を | で示す） */
 const split = (page, area) =>
   page.locator(area).evaluateAll((boxes) => {
@@ -171,7 +179,7 @@ for (const [who, page] of [
   await step(`${who}のイベントの一覧・イベントの画面・「今日」は、日時・人数・金額が途中で折れない`, async () => {
     await whole(page, `${TOP}/events`, ".events", "待ち 2 組");
     await whole(page, `${TOP}/events/${HOLIDAY}`, "main > dl", "10:00〜12:00");
-    await whole(page, `${TOP}?date=${tomorrow}`, ".visits", "残り 88");
+    await whole(page, `${TOP}?date=${tomorrow}`, ".visits", "残り 899");
   });
 
 await step(
@@ -180,7 +188,7 @@ await step(
     const page = await openPage(browser, PHONE);
     await whole(page, "/f/kobushi/events", ".cards", "祝日の個サル");
     await whole(page, "/?type=tournament", ".cards", "はじめての人も入れる大会");
-    await whole(page, `/f/kobushi/events/${BIG}`, ".facts", "12 / 100チーム");
+    await whole(page, `/f/kobushi/events/${BIG}`, ".facts", "100 / 999チーム");
     await page.context().close();
   },
 );
@@ -189,8 +197,12 @@ await step("予約の一覧は、これからもこれまでも、日時・人�
   const client = new Client(UA.iphone);
   await client.loginByEmail(MEMBER);
   const page = await openPage(browser, PHONE, client);
-  await whole(page, "/reservations", ".tickets", "12チーム");
+  await whole(page, "/reservations", ".tickets, main .rows", "100チーム");
+  // 人数も、イベントの名前から続くリンクの文。下線は切れない
+  const line = await page.locator("a > .unit").evaluate((v) => getComputedStyle(v).textDecorationLine);
+  assert.equal(line, "underline");
   await whole(page, "/reservations?view=past", ".tickets", "キャンセル料 124,000円");
+  assert.match(await page.locator(".tickets").innerText(), /年11月23日（.・祝）/);
   await page.context().close();
 });
 

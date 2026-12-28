@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import { searchField } from "../../http/views/fields.ts";
 import { alert, type Html } from "../../http/views/layout.ts";
+import { dotted } from "../../http/views/whole.ts";
 import { MAX_NAME } from "./views.ts";
 
 type Row = {
@@ -14,8 +15,10 @@ type Row = {
   name: string;
   /** 種類とコート */
   place: string;
-  /** 申し込みの数と、最少の開催人数 */
+  /** 申し込みの数 */
   count: string;
+  /** 最少の開催人数。決めていなければ null */
+  minimum: number | null;
   status: string;
   /** 待っている組の数。無ければ空 */
   waiting: string;
@@ -26,8 +29,8 @@ const row = (v: Row) => html`<li>
 <strong class="full">${v.day} <span class="keep">${v.hours}</span></strong>
 <div class="full" id="n-${v.id}"><a href="${v.href}">${v.name}</a>${v.hidden ? html` <span class="tag">表に出さない</span>` : ""}</div>
 <span class="full">${v.place}</span>
-<span>${v.count}</span>
-<span><span class="unit">${v.status}</span>${v.waiting ? html`　<span class="unit">待ち ${v.waiting}</span>` : ""}</span>
+<span>${v.count}${v.minimum === null ? "" : html`<span class="unit">（最少 ${v.minimum}）</span>`}</span>
+<span>${dotted(v.status)}${v.waiting ? html`　<span class="unit">待ち ${v.waiting}</span>` : ""}</span>
 ${v.copy ? html`<div class="do"><a class="btn btn-small" href="${v.copy}" aria-describedby="n-${v.id}">複製する</a></div>` : ""}
 </li>`;
 const listOf = (rows: Row[], none: string) =>

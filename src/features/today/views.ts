@@ -2,6 +2,7 @@
 import { html } from "hono/html";
 import type { Html } from "../../http/views/layout.ts";
 import { cautionBand, visitForm, type Visits } from "../../http/views/visit.ts";
+import { dotted } from "../../http/views/whole.ts";
 
 /** 日時と場所と、予約した人かイベントの名前。href は、その予約かイベントの画面 */
 type Head = { hours: string; court: string; name: string; href: string };
@@ -49,7 +50,7 @@ ${v.rows.length ? html`<ol class="entries visits">${v.rows}</ol>` : html`<p>予�
 
 /**
  * イベントの行。count は申し込みの数、status は、いまの状態（例: 開催決定・残り 10 人）、roster は、名簿（見せない役割なら null）、left は、受付の
- * 前の申し込みの数。状態は「・」の所でだけ折る（空白を、折れない空白にする）
+ * 前の申し込みの数
  */
 export const eventRow = (
   b: Head & { count: string; status: string; roster: string | null; left: number },
@@ -58,7 +59,7 @@ export const eventRow = (
 <span>${b.court}</span>
 <div class="full"><a href="${b.href}">${b.name}</a></div>
 <span class="price keep">${b.count}</span>
-<span class="now">${b.status.replaceAll(" ", "\u00a0")}</span>
+<span>${dotted(b.status)}</span>
 ${b.roster ? html`<div class="do"><a class="btn btn-small" href="${b.roster}">名簿</a>${b.left ? html` <span>来た人の受付が、まだ ${b.left} 件</span>` : ""}</div>` : ""}
 </li>`;
 
