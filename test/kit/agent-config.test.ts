@@ -235,6 +235,18 @@ test("保護対象（秘密の値のファイル・本番への操作・直接�
   }
 });
 
+test("マージの関門のフックは、GitHub の MCP の道具に、名前の大文字と小文字によらず当たり、直接マージを断る。GitHub でない MCP には当たらない", () => {
+  const input = (tool_name: string) => ({ tool_name, tool_input: { pullNumber: 1 }, cwd: ROOT });
+  for (const cli of CLIS) {
+    for (const server of ["github", "claude_ai_GitHub", "plugin_github_github", "Github", "GITHUB"]) {
+      assert.equal(decide(cli, input(`mcp__${server}__merge_pull_request`)).decision, "deny", `${cli}: ${server}`);
+      assert.equal(decide(cli, input(`mcp__${server}__get_pull_request`)).decision, "defer", `${cli}: ${server}`);
+    }
+    for (const tool of ["mcp__claude_ai_Figma__merge_branch", "mcp__gitlab__merge_pull_request", "GitHub"])
+      assert.deepEqual(commandsFor(cli, "PreToolUse", tool), [], `${cli}: ${tool}`);
+  }
+});
+
 test("Cloudflare のプラグインの MCP の道具は、すべて permissions.deny で拒否する（本番に届く操作は人だけが行う。#344）", () => {
   // MCP の道具はシェルのフックを通らないので、Claude Code 自身の permissions.deny で止める
   assert.ok(listOf(permissions()["deny"]).includes("mcp__plugin_cloudflare_cloudflare__*"));

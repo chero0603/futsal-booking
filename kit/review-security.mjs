@@ -109,27 +109,37 @@ function configsAt(primary, since) {
 }
 
 /**
- * 今の PR の依存のファイルのうち、since（合格した回のコミット）ではそうでなかったもの（既定ブランチが一覧に足したか、PR が後から
- * 変えた）。その回は、依存の観点で見ていない。比べられなければ全部
+ * PR が変える依存のファイルのうち、since（合格した回のコミット）の後に、依存の観点で見ていない変更のあるもの: since ではそうでなかった
+ * もの（既定ブランチが一覧に足したか、PR が後から変えた。#245）と、手で変えたもの（既定ブランチの中身に戻して、差分から消えたものも。
+ * 残した依存のファイルと食い違うことがある。#288）。すべて戻して、依存を変えない PR になっていれば、見るものが無いので空。
+ * 比べられなければ、今の PR の依存のファイルをすべて返す
  */
 export function dependenciesSince(primary, since) {
+  const now = dependencies(primary);
+  if (!now.length) return [];
+  const edits = handEdits(primary, since);
   const configs = configsAt(primary, since);
-  const before = configs ? dependenciesAt(primary, since, configs) : [];
-  return dependencies(primary).filter((file) => !before.includes(file));
+  const before = edits && configs ? dependenciesAt(primary, since, configs) : [];
+  return [...new Set([...now, ...before])].filter((file) => !before.includes(file) || edits.files.includes(file));
 }
 
 /**
- * sensitive（sensitiveFiles）のうち、since（合格した回のコミット）の後に手で変えたものと、since では対象でなかったもの（手を加えて
- * いなくても、既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）と、
- * 新しく依存のファイルになったもの（前から対象でも、依存の観点では見ていない。#245）。比べられなければ全部
+ * sensitive（sensitiveFiles）と、since（合格した回のコミット）で対象だったもののうち、since の後に手で変えたもの（既定ブランチの中身に
+ * 戻して、差分から消えたものも。残したファイルの守りが崩れることがある。#288）と、since では対象でなかったもの（手を加えていなくても、
+ * 既定ブランチでの移動に git が付いていったときと、既定ブランチが対象の一覧にパスを足したときに、対象に入る。#227）と、新しく依存の
+ * ファイルになったもの（前から対象でも、依存の観点では見ていない。#245）。sensitive が空なら、見るものが無いので空。比べられなければ
+ * sensitive の全部
  */
 export function sensitiveSince(primary, sensitive, since) {
+  if (!sensitive.length) return [];
   const edits = handEdits(primary, since);
   const configs = configsAt(primary, since);
   if (!edits || !configs) return sensitive;
   const before = sensitiveAt(primary, since, configs);
   const added = dependenciesSince(primary, since);
-  return sensitive.filter((file) => edits.files.includes(file) || !before.includes(file) || added.includes(file));
+  return [...new Set([...sensitive, ...before])].filter(
+    (file) => edits.files.includes(file) || !before.includes(file) || added.includes(file),
+  );
 }
 
 /**

@@ -88,7 +88,7 @@ type Review = Target & {
   scopeAt: (commit: string) => Scope | null;
   /** そのコミットの後に変わったか、新しく対象に入った、セキュリティの審査の対象のファイル */
   securityChanged: (since: string) => string[];
-  /** そのコミットの後に、新しく依存のファイルになったもの（要件の審査役が見る、依存の観点では見ていない） */
+  /** そのコミットの後に、新しく依存のファイルになったか、手で変えた依存のファイル（要件の審査役が見る、依存の観点では見ていない） */
   dependenciesAdded: (since: string) => string[];
 };
 
@@ -128,7 +128,7 @@ export function reviewProblem(body: string, current: Review): string | null {
         return `合格した回の後に ${changed} が変わったか、新しく対象か依存のファイルに入ったので、セキュリティの合格を引き継げません`;
       const [added] = role === "要件" ? current.dependenciesAdded(commit) : [];
       if (added)
-        return `合格した回の後に ${added} が新しく依存のファイルになり、依存の観点で見ていないので、要件の合格を引き継げません`;
+        return `合格した回の後に ${added} が新しく依存のファイルになったか、手で変わり、依存の観点で見ていないので、要件の合格を引き継げません`;
       continue;
     }
     reviewed++;
