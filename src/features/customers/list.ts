@@ -84,11 +84,14 @@ function filesOf({ text, filter }: Asked, total: number, starts: string[]) {
   });
 }
 
-/** 一覧に出す、書き出しの部分。使えない役割か、当てはまる人がいなければ null */
-async function csvOf(c: C, o: OpenedFacility, asked: Asked, total: number) {
-  if (!isManager(o.role) || !total) return null;
-  const isSplit = o.fresh && total > MAX_EXPORTED;
-  const starts = isSplit ? await c.var.store.customers.fileStarts(o.tenant.id, wantedOf(asked)) : [];
+/** 一覧に出す、書き出しの部分。使えない役割か、当てはまる人がいなければ null。listed は、一覧で数えた人数 */
+async function csvOf(c: C, o: OpenedFacility, asked: Asked, listed: number) {
+  if (!isManager(o.role)) return null;
+  const isSplit = o.fresh && listed > MAX_EXPORTED;
+  const { total, starts } = isSplit
+    ? await c.var.store.customers.fileStarts(o.tenant.id, wantedOf(asked))
+    : { total: listed, starts: [] };
+  if (!total) return null;
   const files = o.fresh ? filesOf(asked, total, starts) : [];
   // 境目は、一覧を出すたびに決め直すので、前の一覧のファイルとは、つなげられない
   const note =
